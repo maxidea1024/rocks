@@ -23,6 +23,22 @@ using world_fixture::ReplicatedPairActor;
 
 namespace {
 
+// 복제를 연 뒤에 등록하는 클래스다.
+class LateClassActor final : public Actor {
+    ROCKS_NATIVE_TYPE(LateClassActor, Actor, 0x6b1f0c52d97e4a38ull, 0x9d24e7315fa0c86bull)
+
+public:
+    explicit LateClassActor(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+};
+
+// 복제하지 않는 까닭의 글이 expected를 담는지다.
+bool IsWhy(ServerWorld& server, ObjectHandle actor, StringView expected) noexcept {
+    StringBuilder<128> text(server.allocator);
+    server.replication->WhyNotReplicated(actor, text);
+    return text.Status() && text.View().Contains(expected, StringComparison::CaseSensitive);
+}
+
 struct PairParts {
     ObjectHandle first;
     ObjectHandle second;
@@ -44,14 +60,16 @@ Result<void> PointSecondAt(ServerWorld& server, ObjectHandle actor, ObjectHandle
     });
 }
 
-// 등록한 부분이 차례대로 이 객체들인지다. 앞의 base개가 기본 부분이다(루트 포함).
+// 등록한 부분이 차례대로 이 객체들인지다. 앞의 base개가 기본 부분이다(루트 포함). 루트 바로 뒤에
+// 언제나 있는 NetTransform은 여기서 보고 objects와 base에서는 뺀다.
 bool PartsAre(ServerWorld& server, ObjectHandle actor, Span<const ObjectHandle> objects,
               usize base) noexcept {
     const Span<const NetObjectPart> parts = server.Server().Parts(server.Find(actor));
-    bool same = parts.Size() == objects.Size();
-    for (usize index = 0; same && index < parts.Size(); ++index) {
-        same =
-            parts[index].object == objects[index] && (parts[index].serial == 0) == (index < base);
+    bool same = parts.Size() == objects.Size() + 1 && parts[0].object == objects[0] &&
+                parts[1].serial == 0 && server.world->HoldsNetObject(actor, parts[1].object);
+    for (usize index = 1; same && index < objects.Size(); ++index) {
+        same = parts[index + 1].object == objects[index] &&
+               (parts[index + 1].serial == 0) == (index < base);
     }
 
     return same;
@@ -95,7 +113,7 @@ TEST(NetWorldReplication_ActorsThatStartedEarlierAreFound) {
     CHECK(!server.Has(actor));
     server.Send();
     CHECK(server.Has(actor) && !server.Has(deferred) && !server.Has(leaving));
-    CHECK(server.Server().Parts(server.Find(actor)).Size() == 3);
+    CHECK(server.Server().Parts(server.Find(actor)).Size() == 4);
 }
 
 // 파괴를 요청한 Actor는 새로 등록하지 않고, 등록된 것은 정리될 때 푼다.
@@ -240,7 +258,7 @@ TEST(NetWorldReplication_PartsComeAndGo) {
     RootRef<Object> early = server.Item(actor);
     REQUIRE(server.AddItem(actor, early.Handle()));
     server.Frame();
-    REQUIRE(server.Server().Parts(server.Find(actor)).Size() == 2);
+    REQUIRE(server.Server().Parts(server.Find(actor)).Size() == 3);
 
     // 복제 필드가 enabled뿐인 component는 부분이 아니다.
     auto plain = world.AddComponent<SceneComponent>(actor);
@@ -268,7 +286,7 @@ TEST(NetWorldReplication_PartsComeAndGo) {
     CHECK(!server.Has(early.Handle()));
     REQUIRE(server.AddItem(actor, early.Handle()));
     CHECK(server.Has(early.Handle()));
-    CHECK(server.Server().Parts(server.Find(actor)).Size() == 2);
+    CHECK(server.Server().Parts(server.Find(actor)).Size() == 3);
 
     // 등록하지 않은 Actor에 더한 것은 등록할 때 읽는다.
     const ObjectHandle later = server.Spawn(ObjectTypeIdOf<Actor>(), false);
@@ -408,6 +426,7 @@ TEST(NetWorldReplication_PermanentFailuresAreReportedOnce) {
     const ObjectHandle refused = server.Spawn(ObjectTypeIdOf<Actor>(), true);
     server.Frame();
     CHECK(!server.Has(refused) && !server.world->WantsActorReplication(refused));
+    CHECK(IsWhy(server, refused, "it could not be registered: "));
     CHECK(logs.errors == 1);
     REQUIRE(server.Configure(refused, NetFilterKind::Always, false));
     server.Send();
@@ -416,14 +435,15 @@ TEST(NetWorldReplication_PermanentFailuresAreReportedOnce) {
     REQUIRE(server.world->DestroyActor(refused));
     server.Frame();
 
-    constexpr usize Limit = 255;
+    // 부분은 루트와 NetTransform까지 256개다.
+    constexpr usize Limit = 254;
     Array<RootRef<Object>> items(server.allocator);
     for (usize index = 0; index < Limit + 2; ++index) {
         REQUIRE(items.TryPushBack(server.Item(actor)));
         REQUIRE(server.AddItem(actor, items.Last().Handle()));
     }
 
-    CHECK(server.Server().Parts(server.Find(actor)).Size() == Limit + 1);
+    CHECK(server.Server().Parts(server.Find(actor)).Size() == Limit + 2);
     CHECK(server.Has(items[Limit - 1].Handle()) && !server.Has(items[Limit].Handle()));
     CHECK(logs.errors == 3 && server.world->WantsActorReplication(actor));
     // 다시 맞춰도 또 알리지 않는다.
@@ -451,6 +471,42 @@ TEST(NetWorldReplication_RefusedActorsCanBeTurnedOnAgain) {
     CHECK(!server.Has(refused));
     REQUIRE(server.SetReplicated(refused, true));
     CHECK(server.Has(refused) && !server.Has(actor));
+    // 앞의 실패는 잊는다.
+    REQUIRE(server.SetReplicated(refused, false));
+    CHECK(IsWhy(server, refused, "Replicates is off"));
+}
+
+// 등록하지 않은 Actor마다 그 까닭을 말한다(net.object).
+TEST(NetWorldReplication_TellsWhyActorsAreNotReplicated) {
+    ServerWorld server;
+    server.Frame();
+    const ObjectHandle off = server.Spawn(ObjectTypeIdOf<Actor>(), false);
+    server.Frame();
+    CHECK(IsWhy(server, off, "Replicates is off"));
+    const ObjectHandle early = server.SpawnDeferred(ObjectTypeIdOf<Actor>(), true);
+    CHECK(IsWhy(server, early, "it has not started yet"));
+    const ObjectHandle stopped = server.Spawn(ObjectTypeIdOf<Actor>(), true);
+    server.Frame();
+    REQUIRE(server.Has(stopped));
+    REQUIRE(server.Stop(stopped, true));
+    CHECK(!server.Has(stopped) && IsWhy(server, stopped, "its replication was stopped"));
+    // 메모리가 없어 등록하지 못한 것은 다음 송신에 다시 한다.
+    server.failing.FailFromAttempt(1);
+    const ObjectHandle late = server.Spawn(ObjectTypeIdOf<Actor>(), true);
+    server.Frame();
+    server.failing.DisableFailure();
+    REQUIRE(!server.Has(late));
+    CHECK(IsWhy(server, late, "it is registered in the next send pass"));
+    server.Send();
+    CHECK(server.Has(late));
+    server.typeSet.Hold(RegisterNativeClass<LateClassActor>(server.types));
+    const ObjectHandle unlisted = server.Spawn(ObjectTypeIdOf<LateClassActor>(), true);
+    server.Frame();
+    CHECK(!server.Has(unlisted) && IsWhy(server, unlisted, "registered after the world opened"));
+    REQUIRE(server.world->DestroyActor(off));
+    CHECK(IsWhy(server, off, "it is being destroyed"));
+    server.Frame();
+    CHECK(IsWhy(server, off, "it is being destroyed"));
 }
 
 // prefab으로 만든 Actor와 레벨에 놓인 Actor는 아직 등록하지 않고 알린다(NW6e).
@@ -487,6 +543,7 @@ TEST(NetWorldReplication_PlacedAndPrefabActorsWait) {
         REQUIRE(server.SetReplicated(actor, true));
         server.Frame();
         CHECK(!server.Has(actor) && logs.warnings == (index == 0 ? 1u : 2u));
+        CHECK(IsWhy(server, actor, "actors spawned from a prefab are not replicated yet"));
     }
 
     world.UnbindActorLedger();
@@ -526,7 +583,8 @@ TEST(NetWorldReplication_PlacedAndPrefabActorsWait) {
     server.Frame();
     uint32 placed = 0;
     world.ForEachActor([&](ObjectHandle actor) noexcept {
-        placed += world.IsActorFromLevel(actor) && world.WantsActorReplication(actor);
+        placed += world.IsActorFromLevel(actor) && world.WantsActorReplication(actor) &&
+                  IsWhy(server, actor, "actors placed in a level are not replicated yet");
     });
     CHECK(placed == 2 && server.Server().ObjectCount() == 0 && logs.warnings == 3);
     server.Send();

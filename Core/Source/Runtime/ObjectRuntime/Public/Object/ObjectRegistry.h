@@ -975,6 +975,12 @@ public:
     // 걸린 sink면 InvalidArgument. 같은 sink를 다시 걸면 성공이다.
     Result<void> SetNetDirtySink(const ObjectAccessContext& access, NetDirtySink* sink) noexcept;
 
+    // 걸린 sink가 있는지다. 켠 객체가 없으면 SetNetDirtySink가 남의 sink를 바꾸므로, 밀어내지
+    // 않아야 하는 쪽이 먼저 묻는다. 소유 스레드에서만 부른다.
+    bool HasNetDirtySink() const noexcept {
+        return netDirtySink_ != nullptr;
+    }
+
     // 이 객체의 복제 필드가 쓰일 때마다 sink에 알리게 한다. 끄기 전까지, 또는 회수될 때까지다.
     // 이미 켰으면 성공이다. 오류: 접근, 종료 뒤 ShuttingDown, 처리 표시·묶음 게시 구간 Busy, 살아
     // 있지 않은 객체(StaleHandle·Destroyed), sink가 없으면 InvalidArgument.

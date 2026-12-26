@@ -72,8 +72,8 @@ Result<void> ReadShapeSource(AssetImportContext& context, BasicShape& out) noexc
 
     const JsonValue shape = root.Find("shape");
     if (!shape.IsString() || !FindBasicShape(shape.GetString(), out)) {
-        return FailShapeSource(context,
-                               "shape must be one of Cube, Sphere, Cylinder, Cone and Plane");
+        return FailShapeSource(
+            context, "shape must be one of Cube, Sphere, Cylinder, Cone, Plane and ShaderBall");
     }
 
     return Result<void>::Success();

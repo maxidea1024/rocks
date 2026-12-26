@@ -155,7 +155,7 @@ public:
                      bool readOnly, const InspectorAssetReferenceArgs& reference) noexcept
         : FieldAssetValue(allocator, asset, readOnly), handle_(handle),
           assetMember_(reference.assetMember), classMember_(reference.classMember),
-          allowedType_(reference.allowedType) {
+          allowedType_(reference.allowedType), filters_(reference.filters) {
     }
 
     void Write(AssetId asset) noexcept override {
@@ -239,7 +239,7 @@ private:
                                    const Result<TypeLease>& expected) const noexcept {
         return InspectorAssetTarget{.context = context,
                                     .types = Types(),
-                                    .meta = nullptr,
+                                    .meta = filters_,
                                     .expected = expected,
                                     .name = assetMember_,
                                     .allocator = GetAllocator()};
@@ -271,6 +271,7 @@ private:
     StringView assetMember_;
     StringView classMember_;
     TypeId allowedType_{};
+    const FieldEditorMeta* filters_ = nullptr;
 };
 
 } // namespace

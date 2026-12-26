@@ -247,7 +247,9 @@ public:
     // LateUpdate 시작 엔진 단계 Timers에서 판정한다(pause 중에는 게임 시계가 멈춰 흐르지 않는다).
     // 편집 World에서 부르면 영속 필드가 transaction 없이 바뀐다(실행 중 API 공통). 비유한 값은
     // InvalidArgument(아무것도 바꾸지 않음)다. World에 들기 전(생성자 — 클래스 기본값)에는
-    // initialLifeSpan만 쓴다. setter 통지가 실패해도(Busy) 값이 쓰였으면 타이머를 맞춘다.
+    // initialLifeSpan만 쓴다. setter 통지가 실패해도(Busy) 값이 쓰였으면 타이머를 맞춘다. 서버에서
+    // 받은 Actor는 서버가 없애므로 값만 쓰고, 서버가 복제를 끝내고 남기면(StopReplication) 그때부터
+    // 센다.
     //
     // 사용 예:
     //   MyProjectile() noexcept { (void)SetLifeSpan(3.0); }   // 시작하고 3초 뒤 파괴
@@ -558,7 +560,8 @@ public:
     // --- 복제(Docs/Design/GameNetworking 6.23절) ---
     // 바꾸는 함수는 서버에서 부른다. 서버에서 받은 Actor에 부르면 InvalidArgument이고 경고를
     // 남긴다. 서버와 클라이언트가 함께 도는 코드에서는 HasAuthority로 가른다. World 밖이면
-    // SetReplicated만 되고 나머지는 InvalidArgument, 파괴 대기면 Destroyed다.
+    // SetReplicated와 SetReplicateTransform만 되고 나머지는 InvalidArgument, 파괴 대기면
+    // Destroyed다.
 
     // 복제 설정이다. 클래스 기본값은 생성자가 PrimaryReplication으로 정한다.
     const ActorReplication& Replication() const noexcept {
@@ -570,6 +573,18 @@ public:
     // 클라이언트에 남겨 둔 것이 있으면 둘이 된다. 변경을 듣는 쪽을 부르다 실패하면 값은 바뀐 채
     // 오류를 돌려준다.
     Result<void> SetReplicated(bool replicated) noexcept;
+
+    // 서버의 위치를 클라이언트가 따라가게 할지 정한다(UE AActor::SetReplicateMovement). 끄면
+    // 클라이언트는 그때의 자리를 받고 그 뒤로는 스스로 움직인다. 나중에 들어온 접속자도 지금 자리에
+    // 만든다. 클라이언트에서 저마다 도는 장식이나 발사체에 쓴다.
+    //
+    // 바꿀 때마다 이 Actor의 모든 복제 필드가 처음부터 다시 간다. 자주 바꾸지 않는다. 짧은 동안
+    // 되풀이하면 앞에 보낸 것이 확인될 때까지 이 Actor의 복제가 잠시 멈춘다. 오류는
+    // SetReplicated와 같다.
+    //
+    // 사용 예:
+    //   (void)SetReplicateTransform(false);
+    Result<void> SetReplicateTransform(bool replicated) noexcept;
 
     // 복제를 끝낸다(UE AActor::TearOff). keepOnClients가 참이면 클라이언트는 지금 모습의 Actor를
     // 갖고 있고 서버는 더 보내지 않는다. 거짓이면 클라이언트에서도 지운다. 복제하지 않는 Actor면
@@ -613,7 +628,8 @@ public:
     }
 
     // 속도(cm/s)다(UE AActor::GetVelocity — 9.3절). 기본은 뿌리 SceneComponent의
-    // ComponentVelocity, 뿌리가 없으면 0이다.
+    // ComponentVelocity이고, 뿌리가 물리로 움직이면 body의 선속도다. 뿌리가 다른 것에 용접돼 있으면
+    // 그 용접 루트의 속도다. 뿌리가 없으면 0이다.
     virtual Vec3d Velocity() const noexcept;
 
     // 이 Actor를 움직이는 경로 추종 컴포넌트(PathFollowingAgentComponent handle)다(Docs/Design/

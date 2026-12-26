@@ -146,6 +146,15 @@ ShellSceneRendering::RenderTargetHandle(ui::UiTextureId target) const noexcept {
     return IsOwnTarget(target) ? ui_.HandleOf(target) : render::RenderHandle{};
 }
 
+Result<ui::UiTextureId> ShellSceneRendering::ShareTexture(render::RenderHandle handle, uint32 width,
+                                                          uint32 height) noexcept {
+    return ui_.RegisterExternalTexture(handle, width, height);
+}
+
+void ShellSceneRendering::ReleaseSharedTexture(ui::UiTextureId texture) noexcept {
+    ui_.ReleaseTexture(texture);
+}
+
 void ShellSceneRendering::NoteTargetDrawn(ui::UiTextureId target) noexcept {
     if (IsOwnTarget(target)) {
         ui_.NoteTextureContentChanged(target);
@@ -769,6 +778,22 @@ bool ShellSceneRendering::ContentLoading(void* user) noexcept {
 
 const MaterialRenderCache* ShellSceneRendering::Materials() const noexcept {
     return caches_ != nullptr ? &caches_->Materials() : nullptr;
+}
+
+Result<void> ShellSceneRendering::AcquireMaterial(AssetId material) noexcept {
+    return caches_ != nullptr ? caches_->Materials().Acquire(material)
+                              : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+void ShellSceneRendering::ReleaseMaterial(AssetId material) noexcept {
+    if (caches_ == nullptr || caches_->Materials().IsShutDown()) {
+        return;
+    }
+
+    if (auto released = caches_->Materials().Release(material); !released) {
+        Log::Error(LogEditorFramework, "A previewed material could not be released ({Error})",
+                   ErrorCodeName(released.Error()));
+    }
 }
 
 bool ShellSceneRendering::IsContentLoading() const noexcept {

@@ -685,7 +685,7 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
         bool abstract;
     };
 
-    // 필드 수는 상속분을 포함한다(Primitive 74 — SceneComponent transformUpdated 사건
+    // 필드 수는 상속분을 포함한다(Primitive 76 — 복제 표지 둘·SceneComponent transformUpdated 사건
     // CM16a2a·간접광 플래그 둘(affectIndirectLightingWhileHidden·emissiveLightSource) 포함, Actor
     // 13 — Actor 표지 셋 WorldSettings 3.4.1절·영속 Entity ID·태그 ER 31.4절·물리 이벤트
     // PH4e·PH5d·returnMaterialOnMove·traceComplexOnMove PH7b3·내비 관여 Navigation NV2a·
@@ -703,9 +703,9 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         {ObjectTypeIdOf<MeshComponent>(), ObjectTypeIdOf<PrimitiveComponent>(),
-         78 + PrimitiveBakeFields + ComponentEditorFields, true},
+         80 + PrimitiveBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<StaticMeshComponent>(), ObjectTypeIdOf<MeshComponent>(),
-         105 + PrimitiveBakeFields + ComponentEditorFields, false},
+         107 + PrimitiveBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<StaticMeshActor>(), ObjectTypeIdOf<Actor>(), 17 + ActorEditorFields, false},
     };
     for (const Expected& entry : expected) {

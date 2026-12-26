@@ -60,7 +60,7 @@ inline constexpr uint32 NetTokenFormBits = 2;
 inline constexpr uint32 NetMaxTokens = 65'535;
 
 // 권한 쪽의 표다. 모든 연결이 함께 쓴다. 번호는 1부터다.
-class NetTokenTable {
+class ROCKS_NETREPLICATION_API NetTokenTable {
 public:
     explicit NetTokenTable(uint32 limit) noexcept;
 
@@ -89,7 +89,7 @@ private:
 };
 
 // 받는 쪽의 표다. 상대가 정의한 것만 안다.
-class NetReceivedTokens {
+class ROCKS_NETREPLICATION_API NetReceivedTokens {
 public:
     // 상대 때문에 이름 표에 새로 넣는 이름은 maxNewNames개까지다. 이름 표는 넣은 것을 놓지 않으므로
     // Clear로 되돌아가지 않는다.
@@ -114,11 +114,13 @@ private:
 };
 
 // 내용을 쓴다. 이름은 text로 준다(Name이 아니면 비어 있다).
-void WriteTokenContent(NetBitWriter& writer, const NetToken& token, StringView text) noexcept;
+ROCKS_NETREPLICATION_API void WriteTokenContent(NetBitWriter& writer, const NetToken& token,
+                                                StringView text) noexcept;
 
 // 자리 하나를 읽고, 정의면 tokens에 적는다. 문법이 틀리면 reader가 실패한다. 오류: OutOfMemory,
 // 이름이 왔는데 names가 null이면 Unsupported, NetReceivedTokens::TryIntern의 오류.
-Result<NetToken> ReadToken(NetBitReader& reader, NetTokenKind kind, NamePool* names,
-                           NetReceivedTokens& tokens) noexcept;
+ROCKS_NETREPLICATION_API Result<NetToken> ReadToken(NetBitReader& reader, NetTokenKind kind,
+                                                    NamePool* names,
+                                                    NetReceivedTokens& tokens) noexcept;
 
 } // namespace rocks::net
