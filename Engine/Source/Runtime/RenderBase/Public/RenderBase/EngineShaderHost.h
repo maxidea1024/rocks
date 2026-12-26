@@ -324,9 +324,12 @@ public:
     // 오류: 준비 전 NotReady, 할당 실패.
     Result<PipelineCache*> UtilityPipelines() noexcept;
 
-    // 그 작업의 결과를 적는다. 지난번과 다른 실패면 true다 — 부른 쪽이 그때만 로그를 남겨, 매
-    // 프레임 같은 까닭으로 실패하는 작업이 로그를 채우지 않는다.
-    bool NoteUtilityResult(ErrorCode error) noexcept;
+    // target에 한 그 작업의 결과를 적는다. 그 대상의 지난번과 다른 실패면 true다 — 부른 쪽이 그때만
+    // 로그를 남겨, 매 프레임 같은 까닭으로 실패하는 작업이 로그를 채우지 않는다. 다른 대상의
+    // 성공은 상관없다. 셰이더를 바꾸면 모두 잊는다. 실패한 대상은 최근의 UtilityFailureLimit개만
+    // 기억한다.
+    bool NoteUtilityResult(RenderHandle target, ErrorCode error) noexcept;
+    static constexpr usize UtilityFailureLimit = 64;
 
     // Open이 쓴 호스트의 공급자다(Retire 뒤·없으면 null — 머티리얼 묶음 공급 상태, MDS-3 세부).
     ShaderProvider* Provider() const noexcept {
@@ -362,7 +365,12 @@ private:
     ShaderSetSlot projectSlot_;
     BuiltinResources builtins_;
     UniquePtr<PipelineCache> utilityPipelines_;
-    ErrorCode utilityFailure_ = ErrorCode::None;
+    // 도우미 작업이 실패한 대상과 그 까닭이다(오래된 것이 앞).
+    struct UtilityFailure {
+        RenderHandle target;
+        ErrorCode error = ErrorCode::None;
+    };
+    Array<UtilityFailure> utilityFailures_;
     // Open이 쓴 호스트(공급자 조회)와 revision: 지금 집합, 마지막으로 열어 본 revision.
     const EngineShaderHost* host_ = nullptr;
     graphics::Device* device_ = nullptr;

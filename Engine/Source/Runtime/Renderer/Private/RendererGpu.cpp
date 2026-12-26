@@ -17773,6 +17773,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 if (!written) {
                     GraphImportOptions targetImport;
                     targetImport.finalAccess = graphics::ResourceAccess::SrvGraphics;
+                    // render target 에셋은 mip이 있을 수 있다(그리는 것은 mip 0이다).
+                    if (auto resource = handles.Texture(RenderHandle{view.view.outputTarget.slot});
+                        resource) {
+                        if (auto shape = device.GetTextureSubresources(resource.Value()); shape) {
+                            targetImport.mipLevels = shape.Value().mipLevels;
+                            targetImport.slices = shape.Value().slices;
+                        }
+                    }
+
                     auto target = graph.ImportTexture(RenderHandle{view.view.outputTarget.slot},
                                                       "ViewOutputTarget", targetImport);
                     if (!target) {

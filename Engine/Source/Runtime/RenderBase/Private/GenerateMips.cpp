@@ -82,6 +82,32 @@ void RetireViews(graphics::Device& device, graphics::TextureHandle* views, uint3
     }
 }
 
+// texture의 mip 하나(모든 slice)를 after로 바꾸는 전이다.
+graphics::ResourceTransition MipTransition(graphics::TextureHandle texture, uint32 mip,
+                                           graphics::ResourceAccess after) noexcept {
+    graphics::ResourceTransition transition;
+    transition.texture = texture;
+    transition.range.firstMip = mip;
+    transition.range.mipCount = 1;
+    transition.after = after;
+    return transition;
+}
+
+// raster pass 밖에서 mip 하나를 셰이더 읽기로 바꾼다. 그리는 pass 안에서는 전이할 수 없다.
+Result<void> MakeMipReadable(graphics::Device& device, graphics::TextureHandle texture,
+                             uint32 mip) noexcept {
+    auto frame = device.BeginPass(graphics::PassDesc{});
+    if (!frame) {
+        return Result<void>::Failure(frame.Error());
+    }
+
+    const graphics::ResourceTransition transition =
+        MipTransition(texture, mip, graphics::ResourceAccess::SrvGraphics);
+    frame.Value()->Transition(Span<const graphics::ResourceTransition>(&transition, 1));
+    auto ended = device.EndFrame();
+    return ended ? Result<void>::Success() : Result<void>::Failure(ended.Error());
+}
+
 Result<void> GenerateCompute(graphics::Device& device, const MipGenerationPipeline& pipeline,
                              graphics::TextureHandle texture,
                              const graphics::TextureDesc& desc) noexcept {
@@ -109,11 +135,19 @@ Result<void> GenerateCompute(graphics::Device& device, const MipGenerationPipeli
             break;
         }
 
+        const graphics::ResourceTransition transitions[2] = {
+            MipTransition(texture, mip - 1, graphics::ResourceAccess::SrvCompute),
+            MipTransition(texture, mip, graphics::ResourceAccess::UavCompute)};
+        frame.Value()->Transition(Span<const graphics::ResourceTransition>(transitions, 2));
         result = RecordMipGeneration(*frame.Value(), pipeline,
                                      MipGenerationConstants(device, desc, mip, 0, pipeline.filter),
                                      read.Value(), write.Value());
     }
 
+    graphics::ResourceTransition readable;
+    readable.texture = texture;
+    readable.after = graphics::ResourceAccess::SrvGraphics;
+    frame.Value()->Transition(Span<const graphics::ResourceTransition>(&readable, 1));
     auto ended = device.EndFrame();
     RetireViews(device, views, viewCount);
     if (!result) {
@@ -127,6 +161,10 @@ Result<void> GenerateRaster(graphics::Device& device, const MipGenerationPipelin
                             graphics::TextureHandle texture,
                             const graphics::TextureDesc& desc) noexcept {
     for (uint32 mip = 1; mip < desc.mipLevels; ++mip) {
+        if (auto readable = MakeMipReadable(device, texture, mip - 1); !readable) {
+            return readable;
+        }
+
         auto read = device.CreateTextureView(texture, MipGenerationSourceView(mip));
         if (!read) {
             return Result<void>::Failure(read.Error());
@@ -163,7 +201,7 @@ Result<void> GenerateRaster(graphics::Device& device, const MipGenerationPipelin
         }
     }
 
-    return Result<void>::Success();
+    return MakeMipReadable(device, texture, desc.mipLevels - 1);
 }
 
 } // namespace

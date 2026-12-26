@@ -471,6 +471,19 @@ Result<bool> RendererGpu::PostMaterialPasses::AddMaterialPass(
             break;
         }
 
+        if (texture.Value() == target.image.texture) {
+            // 자기가 그리는 render target을 읽는다. 읽으면서 쓸 수 없으므로 사용자 장면 텍스처처럼
+            // 검정을 준다.
+            texture = Result<GraphTexture>::Success(black_);
+            if (!material->outputReadReported) {
+                material->outputReadReported = true;
+                Log::Error(LogRenderer,
+                           "Post process material {Index}:{Generation} samples the render target "
+                           "that its view is drawn to; the texture reads black",
+                           item.material.slot.index, item.material.slot.generation);
+            }
+        }
+
         accesses.Texture(texture.Value(), graphics::ResourceAccess::SrvGraphics);
         for (uint32 bindStage = 0; bindStage < MaterialStageCount; ++bindStage) {
             const uint32 bindSlot = shaders.textureSlots[index * MaterialStageCount + bindStage];

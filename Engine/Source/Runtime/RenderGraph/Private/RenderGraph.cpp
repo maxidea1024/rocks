@@ -616,7 +616,6 @@ Result<GraphBuffer> RenderGraph::CreateBuffer(const graphics::BufferDesc& desc,
 
 namespace {
 
-// import 공용 경로다. 성공하면 자원 번호다.
 // import한 3D 텍스처의 깊이를 적는다(그 밖의 차원은 slice 수로 안다).
 void SetImportDepth(ResourceRecord& record, uint32 depth) noexcept {
     if (depth > 1) {
@@ -650,6 +649,7 @@ Result<uint32> ReuseImport(GraphState& state, ResourceRecord& known, uint32 inde
     return Result<uint32>::Success(index);
 }
 
+// import 공용 경로다. 성공하면 자원 번호다.
 Result<uint32> ImportResource(FrameArena& arena, GraphState& state, GraphResourceKind kind,
                               RenderHandle handle, const char* name,
                               const GraphImportOptions& options) noexcept {

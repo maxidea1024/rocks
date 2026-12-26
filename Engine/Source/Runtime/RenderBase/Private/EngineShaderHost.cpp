@@ -215,10 +215,13 @@ StringView EngineShaderFormat(graphics::Backend backend) noexcept {
 }
 
 EngineRenderResources::EngineRenderResources(Allocator& allocator) noexcept
-    : allocator_(allocator), slot_(allocator), projectSlot_(allocator) {
+    : allocator_(allocator), slot_(allocator), projectSlot_(allocator),
+      utilityFailures_(allocator) {
 }
 
 EngineRenderResources::~EngineRenderResources() noexcept {
+    // 파이프라인이 셰이더 집합을 빌리므로 먼저 놓는다(보통은 Retire가 이미 비웠다).
+    utilityPipelines_.Reset();
     projectSlot_.Abandon();
     slot_.Abandon();
 }
@@ -476,7 +479,7 @@ bool EngineRenderResources::ApplyShaderUpdates(PipelineCache* cache) noexcept {
             utilityPipelines_->Clear();
         }
 
-        utilityFailure_ = ErrorCode::None;
+        utilityFailures_.Clear();
         revision_ = pendingRevision_;
         if (auto adopted = builtins_.AdoptShaders(*slot_.Current()); !adopted) {
             Log::Error(LogEngineShaderHost,
@@ -563,10 +566,34 @@ Result<PipelineCache*> EngineRenderResources::UtilityPipelines() noexcept {
     return Result<PipelineCache*>::Success(utilityPipelines_.Get());
 }
 
-bool EngineRenderResources::NoteUtilityResult(ErrorCode error) noexcept {
-    const bool changed = error != ErrorCode::None && error != utilityFailure_;
-    utilityFailure_ = error;
-    return changed;
+bool EngineRenderResources::NoteUtilityResult(RenderHandle target, ErrorCode error) noexcept {
+    for (usize index = 0; index < utilityFailures_.Size(); ++index) {
+        UtilityFailure& known = utilityFailures_[index];
+        if (!(known.target == target)) {
+            continue;
+        }
+
+        if (error == ErrorCode::None) {
+            (void)utilityFailures_.TryRemoveAt(index);
+            return false;
+        }
+
+        const bool changed = known.error != error;
+        known.error = error;
+        return changed;
+    }
+
+    if (error == ErrorCode::None) {
+        return false;
+    }
+
+    if (utilityFailures_.Size() >= UtilityFailureLimit) {
+        (void)utilityFailures_.TryRemoveAt(0);
+    }
+
+    // 적지 못하면 다음에 한 번 더 알릴 뿐이다.
+    (void)utilityFailures_.TryPushBack(UtilityFailure{target, error});
+    return true;
 }
 
 void EngineRenderResources::PublishProjectBundles() noexcept {
@@ -611,7 +638,7 @@ void EngineRenderResources::Retire(graphics::Device& device) noexcept {
         utilityPipelines_.Reset();
     }
 
-    utilityFailure_ = ErrorCode::None;
+    utilityFailures_.Clear();
     builtins_.Retire(device);
     // Project 집합도 같은 규칙이다(lease가 남으면 다음 Open·파괴자에 맡긴다).
     (void)projectSlot_.Shutdown(nullptr);

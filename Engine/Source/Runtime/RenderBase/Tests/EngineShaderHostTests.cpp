@@ -697,6 +697,31 @@ TEST(RenderBase_RenderTargetMipFailuresLogOnce) {
         REQUIRE(rig.lane.Retire(rig.handle));
     }
 
+    // 한 대상의 성공이 다른 대상의 실패를 잊게 하지 않는다.
+    {
+        EngineRenderResources resources(Allocator_());
+        const RenderHandle first{SlotHandle{1, 1}};
+        const RenderHandle second{SlotHandle{2, 1}};
+        CHECK(resources.NoteUtilityResult(first, ErrorCode::NotFound));
+        for (uint32 frame = 0; frame < 3; ++frame) {
+            CHECK(!resources.NoteUtilityResult(second, ErrorCode::None));
+            CHECK(!resources.NoteUtilityResult(first, ErrorCode::NotFound));
+        }
+
+        CHECK(resources.NoteUtilityResult(second, ErrorCode::Unsupported));
+        CHECK(!resources.NoteUtilityResult(first, ErrorCode::NotFound) &&
+              !resources.NoteUtilityResult(second, ErrorCode::Unsupported));
+        CHECK(resources.NoteUtilityResult(first, ErrorCode::OutOfMemory));
+        // 기억하는 수에는 끝이 있다. 밀려난 대상만 다시 알린다.
+        for (uint32 index = 0; index < EngineRenderResources::UtilityFailureLimit; ++index) {
+            CHECK(resources.NoteUtilityResult(RenderHandle{SlotHandle{10 + index, 1}},
+                                              ErrorCode::NotFound));
+        }
+
+        CHECK(!resources.NoteUtilityResult(RenderHandle{SlotHandle{10, 1}}, ErrorCode::NotFound));
+        CHECK(resources.NoteUtilityResult(first, ErrorCode::OutOfMemory));
+    }
+
     MipLaneRig bare;
     bare.processor.offersResources = false;
     REQUIRE(bare.Start());

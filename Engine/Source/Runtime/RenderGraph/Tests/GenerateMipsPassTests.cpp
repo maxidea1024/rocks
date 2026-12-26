@@ -2,6 +2,7 @@
 #include "../../RenderBase/Tests/RegistryShaderSet.h"
 #include "GraphTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/PipelineCache.h>
@@ -23,6 +24,8 @@ using graphics::TextureUsage;
 using Op = RecordingDevice::Op;
 
 namespace {
+
+TraceScopeName ReadName("GenerateMips.Read");
 
 constexpr uint32 Side = 8;
 constexpr uint32 Mips = 4;
@@ -129,6 +132,39 @@ TEST(RenderGraph_GenerateMipsRaster) {
         REQUIRE(graph.Execute());
         CHECK(graph.PassCount() == row.passes && graph.Stats().culledPasses == 0);
         CHECK(bench.Count(Op::Draw) == row.passes && bench.Count(Op::Dispatch) == 0);
+        CHECK(bench.device.ValidationErrorCount() == 0);
+    }
+}
+
+// 같은 그래프의 뒤 pass가 새 mip을 읽는다: 어느 경로든 모든 mip이 읽기로 바뀐 뒤에 그린다.
+TEST(RenderGraph_GenerateMipsThenRead) {
+    for (const TextureUsage usage :
+         {TextureUsage::RenderTarget, TextureUsage::RenderTarget | TextureUsage::Storage}) {
+        MipBench bench;
+        REQUIRE(bench.ready);
+        const graphics::TextureDesc desc = MipBench::Desc(TextureDimension::Texture2D, usage);
+        const RenderHandle handle = bench.ExternalTexture(desc);
+        RenderGraph graph(bench.Next());
+        auto texture = graph.ImportTexture(handle, "Target", RenderTargetImportOptions(desc));
+        REQUIRE(texture);
+        REQUIRE(AddGenerateMipsPass(graph, bench.device, bench.shaders->set, *bench.cache,
+                                    texture.Value(), desc));
+        // 읽는 쪽은 쓰는 쪽을 모르고 따로 import한다.
+        auto read = graph.ImportTexture(handle, "Reader", RenderTargetImportOptions(desc));
+        auto output = graph.CreateTexture(TargetDesc(), "Output");
+        REQUIRE(read && output);
+        GraphPassAccesses accesses(graph);
+        accesses.Texture(read.Value(), ResourceAccess::SrvGraphics).RenderTarget(output.Value());
+        const GraphTexture sampled = read.Value();
+        REQUIRE(graph.AddPass(ReadName, GraphPassKind::Raster, GraphPassFlags::HasSideEffects,
+                              accesses, [sampled](GraphPassContext& pass) noexcept {
+                                  pass.Commands().SetTexture(graphics::ShaderStage::Pixel, 0,
+                                                             pass.Texture(sampled));
+                                  pass.Commands().Draw(3);
+                              }));
+        REQUIRE(graph.Execute());
+        CHECK(graph.Stats().culledPasses == 0 && graph.Stats().validationErrors == 0);
+        // 장치는 mip마다 상태를 보고, 읽기가 아닌 mip을 샘플링하면 검증 오류로 센다.
         CHECK(bench.device.ValidationErrorCount() == 0);
     }
 }
