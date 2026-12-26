@@ -123,7 +123,7 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 | ST10d2b | Simulate | EngineTests: 폰 없는 시작, PlayerStart가 있을 때와 없을 때의 폰. EditorTests: 놓은 화면으로 시작, 한 번만 들임, 보던 자리. self-test: 시작과 잡기, 도는 도중의 Alt+S |
 | ST10d3 | 놓은 화면의 고르기와 기즈모 | EditorTests: 클릭 결과로 고름, 옮김과 undo, Movable이 아닌 것, 게임이 부모를 바꿈. self-test: 도는 큐브를 실제 포인터로 고르고 끎 |
 | ST10d4 | 바뀐 것 가져오기 | EditorTests: 값·변환·참조, 짝 없음, 읽기 전용, undo 하나, 알림 글 |
-| ST10d5 | 여러 세션(35.9절) | PI03·PI04. NetMode는 네트워킹 세션의 게임 서버 단계 뒤 |
+| ST10d5 | 플레이어 여럿. 상세 설계는 [55장](55-TryoutPlayers.ko.md)이다 | 55.5절 |
 
 ### 54.9 한계와 UE와 다른 점
 
