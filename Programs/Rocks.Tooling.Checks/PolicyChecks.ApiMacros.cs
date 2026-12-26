@@ -88,6 +88,15 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/SmartObjects/Private/SmartObjectsSettingsRegistration.h",
         // 시험이 게임플레이 디버거의 Smart Object 항목을 모듈 로드 없이 만든다(GameplayDebugger 4.7절).
         "Engine/Source/Runtime/SmartObjects/Private/Debugger/SmartObjectDebuggerCategories.h",
+        // 시험이 IO 스레드의 요청 순서와 실패를 시험용 저장소로 직접 돌린다(SaveGame SV2 — EngineModular 링크).
+        "Engine/Source/Runtime/SaveGame/Private/SaveRequest.h",
+        "Engine/Source/Runtime/SaveGame/Private/SaveRequestQueue.h",
+        // 시험이 저장 필드의 Record와 World 상태의 형식을 직접 쓰고 읽는다(SaveGame SV5 — EngineModular 링크).
+        "Engine/Source/Runtime/WorldSave/Private/SavedFields.h",
+        "Engine/Source/Runtime/WorldSave/Private/SavedWorldFormat.h",
+        // 시험이 천 인스턴스와 천 로드 사본을 컴포넌트 없이 직접 만든다(EngineModular 링크).
+        "Engine/Source/Runtime/WorldIntegration/Private/Components/SkeletalMeshClothInstance.h",
+        "Engine/Source/Runtime/WorldIntegration/Private/Components/SkinnedMeshClothRead.h",
         "Engine/Source/Runtime/ModularGameplay/Private/ActorExtensionCommands.h",
         // 시험이 설정과 콘솔 명령을 직접 등록한다(ModularGameplay MG6c — EngineModular 링크).
         "Engine/Source/Runtime/GameFeatures/Private/GameFeatureSettings.h",
