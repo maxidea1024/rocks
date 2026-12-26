@@ -99,6 +99,9 @@
 #include <Core/Text/Path.h>
 #include <SparksDictionaryExport/SparksDictionaryExport.h>
 #endif
+#include <Terrain/Polyte/TerrainPolyteGroupCounts.h>
+#include <Terrain/Polyte/TerrainPolyteGroupState.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TextCatalog/HostTextService.h>
 #include <TextCatalog/StartupCulture.h>
 #include <TraceCapture/TraceLogSink.h>
@@ -805,7 +808,8 @@ private:
         }
     }
 
-    // 지금 World의 컴포넌트가 기다리는 에셋이 없는지다. World가 없으면(맵 여는 중) 거짓이다.
+    // 지금 World의 컴포넌트가 기다리는 에셋이 없고 지형의 Polyte 묶음이 모두 정해졌는지다. World가
+    // 없으면(맵 여는 중) 거짓이다.
     bool ComponentAssetsReady() noexcept {
         bool ready = false;
         (void)options_.client->WithInstance([&ready](GameInstance& instance) noexcept {
@@ -816,6 +820,11 @@ private:
 
             const auto* loader = world->GetSubsystem<ComponentAssetLoader>();
             ready = loader == nullptr || loader->Stats().pending == 0;
+            if (const auto* terrains = world->GetSubsystem<TerrainWorldSubsystem>()) {
+                const TerrainPolyteGroupCounts groups = terrains->Polyte().Counts(*world);
+                ready = ready && groups.Of(TerrainPolyteGroupState::Checking) == 0 &&
+                        groups.Of(TerrainPolyteGroupState::Loading) == 0;
+            }
         });
         return ready;
     }
@@ -849,6 +858,10 @@ private:
         }
 
         if (terrainReadyExitFrame_ != 0 && pumped_ == terrainReadyExitFrame_) {
+            // check_polyte_level.sh가 읽는 줄이다.
+            Log::Info(LogSandboxHost,
+                      "Terrain components drawn as a heightmap {Heightmap}, as Polyte {Polyte}",
+                      screen_->DrawnTerrainHeightmapRows(), screen_->DrawnTerrainPolyteRows());
             terrainReadyExitRequested_ = true;
             engine.RequestExit();
         }
@@ -2335,8 +2348,8 @@ bool CheckTerminationRequestBridge() noexcept {
     return passed;
 }
 
-// 레벨 맵: `--level=`이 쿠킹한 레벨을 주 Level로 열고 그 레벨의 PlayerStart에서 플레이어를 시작한다.
-// TestContent 쿠킹이 없으면 NOT RUN(2)이다. 통과 0, 실패 1이다.
+// 레벨 맵: `--level=`이 쿠킹한 레벨을 주 Level로 열고 그 레벨의 PlayerStart에서 플레이어를
+// 시작한다. TestContent 쿠킹이 없으면 NOT RUN(2)이다. 통과 0, 실패 1이다.
 int CheckLevelMap(Allocator& allocator) noexcept {
     String root(allocator);
     if (!FindTestContentCook(root)) {

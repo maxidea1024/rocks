@@ -487,3 +487,7 @@
   - 구멍뿐인 묶음은 목록에서 빼지 않고 `isEmpty`로 적는다. 상태 `Empty`를 더했다.
   - WPO가 있는 머티리얼의 Warning은 두지 않는다(UE와 같다). 도움말에 적는다.
   - 리뷰 반영: 지형 하나의 실패가 다른 지형의 정리를 막지 않는다. 보지 못한 묶음은 끊는다. 다시 해도 같은 실패는 `Missing`으로 정하고 프레임을 돌리지 않는다. World API 밖에서 사라진 지형, component, 메시를 바로잡는다. 없는 메시는 에셋이 바뀌면 다시 찾는다. 바꾼 것이 없는 병합이 끝나도 기다리던 묶음이 다시 본다. 게임은 쿠킹되지 않은 메시를 지형마다 한 번 알린다.
+- 개정 275(2026-12-26): TN15f6 두 경로를 견주는 장면(16.11절)과 f5c 리뷰 반영(16.7절, 미빌드).
+  - `check_polyte_level.sh`가 산맥, 칠 weight, 구멍의 세 장면을 저장하고 쿠킹해 두 경로의 화면을 견준다. 어느 길로 그렸는지는 `terrainPolyteRows`와 로그로 증명한다.
+  - SandboxSource `--save-level-polyte`, `--save-level-terrain-material=<경로>`와 `SourceShowcase::Complete`, 머티리얼 `M_TerrainWeights`를 더했다.
+  - 리뷰 반영: 색인의 정리는 훑다가 실패한 다음이 아니라 훑기 전에 한다(World API 밖의 파괴는 번호를 올리지 않는다). 파괴를 기다리는 메시와 Actor도 사라진 것으로 본다.

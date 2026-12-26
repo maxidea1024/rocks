@@ -604,6 +604,8 @@ struct RenderViewResult {
     // 넣는다(45.2.12절 TNR1d2).
     Array<TerrainDrawItem> terrainBatchDraws;
     uint32 terrainWaiting = 0;
+    // 보이는 지형 행 가운데 Polyte 메시가 대신 그려 visibleTerrain에서 뺀 수다(지형 16.6절).
+    uint32 terrainPolyteRows = 0;
     // 머티리얼을 기다려 그리지 못한 지형 편집 표시의 수다(45.2.14절 — 편집 view가 아니면 0).
     uint32 terrainDisplaysWaiting = 0;
     // 그릴 후처리 머티리얼(51.9.6절 PP6c — SortPostMaterials 순)이다. 후처리를 끈 view, gamma만

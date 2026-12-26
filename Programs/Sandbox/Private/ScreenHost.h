@@ -441,6 +441,15 @@ public:
         return renderer_.LastDrawnTerrainFrame();
     }
 
+    // 그 프레임에서 heightmap으로 그린 지형 행과 Polyte 메시가 대신 그린 지형 행의 수다.
+    uint32 DrawnTerrainHeightmapRows() const noexcept {
+        return renderer_.DrawnTerrainHeightmapRows();
+    }
+
+    uint32 DrawnTerrainPolyteRows() const noexcept {
+        return renderer_.DrawnTerrainPolyteRows();
+    }
+
 private:
     graphics::Device& device_;
     ScreenRenderer renderer_;

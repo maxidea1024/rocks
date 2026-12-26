@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""쿠킹한 산맥 레벨의 화면을 소스 쇼케이스의 화면과 견준다(Docs/Design/Terrain 9.7.7절).
+"""지형 장면의 두 벌의 화면을 견준다(Docs/Design/Terrain 9.7.7절, 16.11절).
 
-사용: python compare_views.py <소스 화면 이름> <쿠킹 화면 이름> [<최대 평균 차이> <최대 먼 화소 비율>]
-  <소스 화면 이름>은 `--showcase terrain-mountain --capture`에 준 PNG다. 나머지 두 화면은 그 이름
-  뒤에 _Middle, _Ground가 붙는다. <쿠킹 화면 이름>도 같은 규칙이다. 화면마다 두 값을 찍는다.
+사용: python compare_views.py [--views=<화면>,...] <기준 화면 이름> <견줄 화면 이름>
+                              [<최대 평균 차이> <최대 먼 화소 비율>]
+  화면 이름은 Overview 화면의 PNG다(`--showcase terrain-mountain --capture`에 준 이름 따위).
+  나머지 화면은 그 이름 뒤에 _Middle, _Ground가 붙는다. --views가 없으면 세 화면을 모두 견준다.
+  화면마다 두 값을 찍는다.
     mean: 채널 차이(0-255)의 평균
     far:  어느 채널이든 FAR_DIFFERENCE보다 많이 다른 화소의 비율(%)
   한도를 주면 어느 화면이든 넘을 때 1로 끝난다. 크기가 다르거나 파일이 없어도 실패다.
@@ -15,7 +17,9 @@ import sys
 import numpy as np
 from PIL import Image
 
-VIEWS = ("", "_Middle", "_Ground")
+# 화면마다 파일 이름 뒤에 붙는 말이다.
+VIEWS = {"Overview": "", "Middle": "_Middle", "Ground": "_Ground"}
+VIEWS_OPTION = "--views="
 # 8비트 값의 차이가 이보다 크면 눈에 띄게 다른 화소로 센다.
 FAR_DIFFERENCE = 24
 
@@ -27,14 +31,17 @@ def load(name, suffix):
 
 
 def main():
-    if len(sys.argv) not in (3, 5):
+    arguments = sys.argv[1:]
+    names = list(VIEWS)
+    if arguments and arguments[0].startswith(VIEWS_OPTION):
+        names = arguments.pop(0)[len(VIEWS_OPTION):].split(",")
+    if len(arguments) not in (2, 4) or any(name not in VIEWS for name in names):
         sys.exit(__doc__)
 
-    limits = tuple(map(float, sys.argv[3:])) if len(sys.argv) == 5 else None
+    limits = tuple(map(float, arguments[2:])) if len(arguments) == 4 else None
     passed = True
-    for suffix in VIEWS:
-        source, cooked = load(sys.argv[1], suffix), load(sys.argv[2], suffix)
-        name = suffix[1:] or "Overview"
+    for name in names:
+        source, cooked = load(arguments[0], VIEWS[name]), load(arguments[1], VIEWS[name])
         if source.shape != cooked.shape:
             sys.exit(f"{name}: the pictures differ in size ({source.shape}, {cooked.shape})")
 

@@ -10,6 +10,7 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Memory/UniquePtr.h>
@@ -20,11 +21,22 @@
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelEditing.h>
+#include <Material/Material.generated.h>
+#include <Material/Material.h>
+#include <Material/MaterialInstance.generated.h>
+#include <Material/MaterialInstance.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectAccessContext.h>
+#include <Object/ObjectHandle.h>
 #include <Object/ObjectRegistry.h>
 #include <Physics/PhysicsWorldSubsystem.h>
+#include <Terrain/Actors/TerrainProxy.generated.h>
+#include <Terrain/Actors/TerrainProxy.h>
+#include <Terrain/Polyte/TerrainPolyteGroup.h>
+#include <Terrain/TerrainAllocator.h>
+#include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
+#include <TerrainTools/Polyte/TerrainPolyteGroupBuild.h>
 #include <World/World.h>
 #include <World/WorldClassesSettings.generated.h>
 #include <World/WorldClassesSettings.h>
@@ -92,10 +104,80 @@ Result<AssetId> FindOrCreateLevel(Allocator& allocator, EditorAssetSourceProject
     return made ? Result<AssetId>::Success(id.Value()) : Result<AssetId>::Failure(made.Error());
 }
 
+// World의 모든 지형 Actor가 path의 머티리얼을 쓰게 한다. 머티리얼이 아닌 에셋은 TypeMismatch다.
+Result<void> AssignTerrainMaterial(Allocator& allocator, EditorAssetSourceProject& project,
+                                   World& world, StringView path) noexcept {
+    auto logical = ParseLogicalPath(allocator, path);
+    if (!logical) {
+        return Result<void>::Failure(logical.Error());
+    }
+
+    auto found = project.Index().FindByPath(logical.Value());
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    if (found.Value()->type != GeneratedType<Material>::Id() &&
+        found.Value()->type != GeneratedType<MaterialInstance>::Id()) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    auto* terrains = world.GetSubsystem<TerrainWorldSubsystem>();
+    if (terrains == nullptr || terrains->InfoCount() == 0) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const AssetId material = found.Value()->id;
+    for (usize index = 0; index < terrains->InfoCount(); ++index) {
+        for (const ObjectHandle proxy : terrains->InfoAt(index).Proxies()) {
+            auto assigned = world.With<TerrainProxy>(proxy, [&](TerrainProxy& value) noexcept {
+                return value.terrainMaterial.TryAssign(material, StringView());
+            });
+            if (!assigned) {
+                return assigned;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// World의 모든 지형 Actor에 Polyte를 켜고 묶음을 적는다. 에디터의 저장 전 처리와 같은 묶음이다.
+Result<void> WritePolyteGroups(World& world, AssetId level) noexcept {
+    auto* terrains = world.GetSubsystem<TerrainWorldSubsystem>();
+    if (terrains == nullptr || terrains->InfoCount() == 0) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    for (usize index = 0; index < terrains->InfoCount(); ++index) {
+        for (const ObjectHandle proxy : terrains->InfoAt(index).Proxies()) {
+            auto enabled = world.With<TerrainProxy>(
+                proxy, [](TerrainProxy& value) noexcept { value.enablePolyte = true; });
+            if (!enabled) {
+                return enabled;
+            }
+
+            Array<TerrainPolyteGroup> groups(TerrainAllocator());
+            if (auto built = BuildTerrainPolyteGroups(world, proxy, level, groups); !built) {
+                return built;
+            }
+
+            auto written = world.With<TerrainProxy>(
+                proxy, [&](TerrainProxy& value) noexcept { value.polyteGroups = Move(groups); });
+            if (!written) {
+                return written;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 채운 World를 레벨로 저장한다. 장면은 persistent Level에 있다.
 bool SaveFilledWorld(Allocator& allocator, EditorAssetSourceProject& project,
                      const AssetDatabaseLock& lock, World& world, const LogicalPath& path,
-                     StringView levelPath) noexcept {
+                     const SourceLevelSaveRequest& request) noexcept {
+    const StringView levelPath = request.level;
     if (auto settled = world.Settle(); !settled) {
         return FailLevelSave(levelPath, "the world did not settle", settled.Error());
     }
@@ -108,6 +190,23 @@ bool SaveFilledWorld(Allocator& allocator, EditorAssetSourceProject& project,
                                  ? StringView("no level can be stored at this path")
                                  : StringView(AssetDiagnosticName(failure.code)),
                              level.Error());
+    }
+
+    if (!request.terrainMaterial.IsEmpty()) {
+        if (auto assigned =
+                AssignTerrainMaterial(allocator, project, world, request.terrainMaterial);
+            !assigned) {
+            return FailLevelSave(levelPath, "the given terrain material could not be assigned",
+                                 assigned.Error());
+        }
+    }
+
+    // 묶음의 머티리얼 슬롯은 지형 머티리얼을 따르므로 머티리얼을 바꾼 다음이다.
+    if (request.usesPolyte) {
+        if (auto written = WritePolyteGroups(world, level.Value()); !written) {
+            return FailLevelSave(levelPath, "the Polyte groups of its terrain could not be built",
+                                 written.Error());
+        }
     }
 
     auto saved = SaveLevel(allocator, project.Packages(), lock, world, world.PersistentLevel(),
@@ -130,7 +229,9 @@ bool SaveFilledWorld(Allocator& allocator, EditorAssetSourceProject& project,
 
 bool SaveSourceShowcaseLevel(Allocator& allocator, ModuleLoader& modules,
                              config::ConfigContext& settings, SandboxShowcase showcase,
-                             StringView projectDirectory, StringView levelPath) noexcept {
+                             StringView projectDirectory,
+                             const SourceLevelSaveRequest& request) noexcept {
+    const StringView levelPath = request.level;
     auto path = ParseLogicalPath(allocator, levelPath);
     if (!path) {
         return FailLevelSave(levelPath, "this is not a logical path", path.Error());
@@ -180,8 +281,10 @@ bool SaveSourceShowcaseLevel(Allocator& allocator, ModuleLoader& modules,
         ObjectAccessScope scope(world.Access());
         if (auto filled = made.Value()->Populate(world); !filled) {
             saved = FailLevelSave(levelPath, "the scene could not be built", filled.Error());
+        } else if (auto completed = made.Value()->Complete(world); !completed) {
+            saved = FailLevelSave(levelPath, "the scene could not be completed", completed.Error());
         } else {
-            saved = SaveFilledWorld(allocator, project, lock, world, path.Value(), levelPath);
+            saved = SaveFilledWorld(allocator, project, lock, world, path.Value(), request);
         }
     }
 
@@ -194,7 +297,7 @@ bool SaveSourceShowcaseLevel(Allocator& allocator, ModuleLoader& modules,
 }
 
 int RunSourceLevelSave(launch::ApplicationContext& context, const EngineHostOptions& options,
-                       StringView levelPath) noexcept {
+                       const SourceLevelSaveRequest& request) noexcept {
     HostSettings settings(context.DefaultAllocator());
     char engineDirectory[SandboxEngineDirectoryBytes] = {};
     if (const int failed =
@@ -205,7 +308,7 @@ int RunSourceLevelSave(launch::ApplicationContext& context, const EngineHostOpti
 
     return SaveSourceShowcaseLevel(context.DefaultAllocator(), context.Modules(),
                                    settings.Context(), options.showcase,
-                                   StringView(options.editorSourceProject), levelPath)
+                                   StringView(options.editorSourceProject), request)
                ? 0
                : 1;
 }

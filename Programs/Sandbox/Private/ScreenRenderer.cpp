@@ -417,17 +417,21 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
         if (output.displayed) {
             ++stats_.rendererSceneFrames;
             uint32 waiting = 0;
-            bool visible = false;
+            uint32 heightmapRows = 0;
+            uint32 polyteRows = 0;
             for (const render::RenderViewResult& view : scenes_.GetRenderer().Views()) {
                 waiting += view.terrainWaiting + view.terrainDisplaysWaiting;
-                visible |= !view.visibleTerrain.IsEmpty();
+                heightmapRows += static_cast<uint32>(view.visibleTerrain.Size());
+                polyteRows += view.terrainPolyteRows;
             }
 
             if (waiting == 0) {
                 lastCompleteTerrainFrame_.Store<platform::MemoryOrder::Relaxed>(packet.number);
             }
 
-            if (waiting == 0 && visible) {
+            if (waiting == 0 && heightmapRows + polyteRows != 0) {
+                drawnTerrainHeightmapRows_.Store<platform::MemoryOrder::Relaxed>(heightmapRows);
+                drawnTerrainPolyteRows_.Store<platform::MemoryOrder::Relaxed>(polyteRows);
                 lastDrawnTerrainFrame_.Store<platform::MemoryOrder::Relaxed>(packet.number);
             }
 

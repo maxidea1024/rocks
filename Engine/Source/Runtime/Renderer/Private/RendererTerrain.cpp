@@ -20,6 +20,7 @@ void Renderer::ClearViewTerrain(RenderViewResult& result) noexcept {
     result.terrainBatchDraws.Clear();
     result.terrainCullRows.Clear();
     result.terrainWaiting = 0;
+    result.terrainPolyteRows = 0;
     result.terrainDisplaysWaiting = 0;
 }
 
@@ -64,7 +65,9 @@ Result<void> Renderer::AddViewTerrain(const RenderScene& scene, RenderViewResult
         }
     }
 
+    const usize visibleRows = result.visibleTerrain.Size();
     terrainPolyte_.FilterTerrain(usesPolyte, result.visibleTerrain);
+    result.terrainPolyteRows = static_cast<uint32>(visibleRows - result.visibleTerrain.Size());
     auto appended = AppendTerrainViewDraws(
         table, materials_, result.visibleTerrain.View(), result.terrainLods.View(),
         result.view.wireframe, result.terrainDraws, result.terrainBatchDraws, editorView);

@@ -275,6 +275,16 @@ public:
         return lastDrawnTerrainFrame_.Load<platform::MemoryOrder::Relaxed>();
     }
 
+    // LastDrawnTerrainFrame의 프레임에서 view마다 보인 지형 행 수의 합이다: heightmap으로 그린 것과
+    // Polyte 메시가 대신 그린 것(Docs/Design/Terrain 16.11절).
+    uint32 DrawnTerrainHeightmapRows() const noexcept {
+        return drawnTerrainHeightmapRows_.Load<platform::MemoryOrder::Relaxed>();
+    }
+
+    uint32 DrawnTerrainPolyteRows() const noexcept {
+        return drawnTerrainPolyteRows_.Load<platform::MemoryOrder::Relaxed>();
+    }
+
     // capture 자리의 마지막 픽셀(RGBA8, 첫 행이 위)이다(비었으면 그 자리에 capture가 없었다).
     const Array<uint8>& CapturedPixels(uint32 slot = 0) const noexcept {
         return captured_[slot < captured_.Size() ? slot : 0];
@@ -399,6 +409,8 @@ private:
     Array<render::RendererSceneOutput> sceneOutputs_;
     platform::Atomic<uint64> lastCompleteTerrainFrame_{0};
     platform::Atomic<uint64> lastDrawnTerrainFrame_{0};
+    platform::Atomic<uint32> drawnTerrainHeightmapRows_{0};
+    platform::Atomic<uint32> drawnTerrainPolyteRows_{0};
     bool scenesWarned_ = false;
     bool opened_ = false;
     // UI를 뺀 프레임의 Warning을 이미 남겼다.

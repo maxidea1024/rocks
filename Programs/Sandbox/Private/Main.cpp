@@ -8,6 +8,7 @@
 #if SANDBOX_EDITOR_SOURCE
 #include "SourceLevelSave.h"
 #endif
+#include "SourceLevelSaveRequest.h"
 
 #include <Core/Guid.h>
 #include <Core/Math/Rotator.h>
@@ -154,7 +155,10 @@
 //                                  --frames는 상한이고 그 전에 다 그려지지 않으면 종료 1)
 //   SandboxSource --showcase <지형 장면> --editor-source=<프로젝트> --save-level=<경로>
 //                                  엔진과 창 없이 장면을 레벨 패키지로 저장하고 끝낸다(지형
-//                                  9.7.7절 — 종료 코드 0 = 저장함, 1 = 실패)
+//                                  9.7.7절 — 종료 코드 0 = 저장함, 1 = 실패). --save-level-polyte를
+//                                  더하면 그 레벨의 모든 지형에 Polyte 메시를 켜고,
+//                                  --save-level-terrain-material=<경로>를 더하면 모든 지형의
+//                                  머티리얼을 바꾼다(지형 16.11절)
 //   Sandbox --hud-self-test
 //                                  게임 HUD 화면 시험만 돈다(UiToolkit 51.5·51.6절, 51.7절 UG3c4c
 //                                  동작 표시줄 — --self-test에도 들어 있다, 종료 코드 0 = 통과, 1 =
@@ -220,7 +224,8 @@ int Usage() noexcept {
             "[--config <file>] [--culture=<tag>] "
             "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>] | "
             "--showcase <terrain showcase> --editor-source=<project> --save-level=<path> "
-            "[--config <file>] [--set=<target>=<value>]...\n");
+            "[--save-level-polyte] [--save-level-terrain-material=<path>] [--config <file>] "
+            " [--set=<target>=<value>]...\n");
     return 2;
 }
 
@@ -232,6 +237,8 @@ constexpr StringView EditorSourcePrefix = "--editor-source=";
 constexpr StringView LevelPrefix = "--level=";
 constexpr StringView ViewTagPrefix = "--view-tag=";
 constexpr StringView SaveLevelPrefix = "--save-level=";
+constexpr const char* SaveLevelPolyte = "--save-level-polyte";
+constexpr StringView SaveLevelTerrainMaterialPrefix = "--save-level-terrain-material=";
 // 받는 창 크기(변마다 픽셀)의 범위다.
 constexpr rocks::uint64 MinWindowExtent = 16;
 constexpr rocks::uint64 MaxWindowExtent = 16384;
@@ -409,7 +416,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     bool previewGiven = false;
     bool skyGiven = false;
     StringView levelArgument;
-    StringView saveLevel;
+    sandbox::SourceLevelSaveRequest saveLevel;
     rocks::uint64 toneSeconds = sandbox::DefaultAudioToneSeconds;
     for (rocks::usize index = 0; index < arguments.Size(); ++index) {
         const StringView argument = arguments[index];
@@ -521,7 +528,12 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             }
         } else if (ParsePrefixed(argument, ViewTagPrefix, options.viewTag)) {
             continue;
-        } else if (ParsePrefixed(argument, SaveLevelPrefix, saveLevel)) {
+        } else if (Is(argument, SaveLevelPolyte)) {
+            saveLevel.usesPolyte = true;
+        } else if (ParsePrefixed(argument, SaveLevelTerrainMaterialPrefix,
+                                 saveLevel.terrainMaterial)) {
+            continue;
+        } else if (ParsePrefixed(argument, SaveLevelPrefix, saveLevel.level)) {
 #if SANDBOX_EDITOR_SOURCE
             continue;
 #else
@@ -677,9 +689,10 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
 #if SANDBOX_EDITOR_SOURCE
     // 레벨 저장은 엔진과 창 없이 소스 쇼케이스를 저장하고 끝낸다(지형 9.7.7절). 다른 실행의 인자를
     // 조용히 버리지 않도록 세 인자와 설정 인자만 받는다.
-    if (!saveLevel.IsEmpty()) {
+    if (!saveLevel.level.IsEmpty()) {
         const rocks::usize saveLevelArguments =
-            4 + settingCount + (options.configPath != nullptr ? 2 : 0);
+            4 + settingCount + (options.configPath != nullptr ? 2 : 0) +
+            (saveLevel.usesPolyte ? 1 : 0) + (saveLevel.terrainMaterial.IsEmpty() ? 0 : 1);
         if (options.editorSourceProject == nullptr ||
             !sandbox::IsSourceShowcase(options.showcase) ||
             arguments.Size() != saveLevelArguments) {
@@ -691,6 +704,10 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     }
 
 #endif
+    if (saveLevel.usesPolyte || !saveLevel.terrainMaterial.IsEmpty()) {
+        return Usage();
+    }
+
     // 첫 프레임을 돌리는 엔진 실행인지다. 엔진을 돌리지 않는 실행과 첫 프레임 전에 끝나는 사전
     // 내보내기는 아니다. 그런 실행에서 레벨이나 소스 옵션을 조용히 버리거나 헛되이 시작하지 않는다.
     const bool engineRun = engine && !splashSelfTest && !showcaseSelfTest && !hudSelfTest &&
