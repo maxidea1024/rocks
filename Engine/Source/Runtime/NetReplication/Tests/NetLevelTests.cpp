@@ -543,6 +543,76 @@ TEST(NetLevel_DifferentContentIsNotSent) {
     }
 }
 
+// 상대가 되풀이해 올려도 서버의 로그는 레벨마다 하나이고, 레벨이 달라도 끝이 있다.
+TEST(NetLevel_OtherPlacesAreReportedOnce) {
+    ReplicationTypes types;
+    LevelRig rig(types, {.maxObjects = 512});
+    LogCounter logs(types.allocator);
+    constexpr uint32 Levels = 20;
+    constexpr uint32 MostReports = 16;
+    const NetLevelPlace here{.location = {100.0, 0.0, 0.0}};
+    const NetLevelPlace there{.location = {200.0, 0.0, 0.0}};
+    for (uint32 key = 1; key <= Levels; ++key) {
+        (void)rig.Open(key, {.members = 1, .place = &here});
+    }
+
+    for (uint32 time = 0; time < 3; ++time) {
+        const uint32 serial = rig.Load(1, {.members = 1, .place = &there});
+        rig.Exchange();
+        CHECK((rig.StateOf(serial) == NetClientLevelState::Bound && logs.errors == 1));
+        rig.Unload(serial);
+        rig.Exchange();
+    }
+
+    (void)rig.Load(2, {.members = 1, .place = &here});
+    rig.Exchange();
+    CHECK(logs.errors == 1);
+    for (uint32 key = 3; key <= Levels; ++key) {
+        (void)rig.Load(key, {.members = 1, .place = &there});
+    }
+
+    rig.Exchange();
+    CHECK((logs.errors == MostReports && logs.warnings == 0));
+}
+
+// 서버가 내린 레벨과, 내렸다 다시 올려 닫는 중인 것이 있는 연결도 보인다.
+TEST(NetLevel_ClosingEntriesAreDescribed) {
+    ReplicationTypes types;
+    LevelRig rig(types);
+    const auto describe = [&](StringBuilder<512>& text) noexcept {
+        text.Clear();
+        CHECK(rig.server.replication.Levels().Describe({}, text));
+        return text.View();
+    };
+    const auto has = [](StringView text, StringView part) noexcept {
+        return text.Find(part) != IndexNone;
+    };
+    (void)rig.Open(1);
+    const uint32 serial = rig.Load(1);
+    rig.Exchange();
+    StringBuilder<512> text(types.allocator);
+    CHECK((has(describe(text), "open on 1 connections") && !has(text.View(), "closing")));
+
+    // 이쪽이 내렸다 다시 올렸다. 앞의 것은 닫음이 도착할 때까지 남는다.
+    rig.Unload(serial);
+    (void)rig.Load(1);
+    rig.Report();
+    while (rig.HearReport()) {
+    }
+
+    rig.Speak();
+    CHECK((has(describe(text), "closing for") && has(text.View(), "unloaded there")));
+    CHECK((has(text.View(), "receiving the numbers") && has(text.View(), "(load 2)")));
+    rig.Exchange();
+    CHECK((has(describe(text), "open on 1 connections") && !has(text.View(), "closing")));
+
+    // 서버가 내렸다.
+    rig.Shut(1);
+    rig.Speak();
+    CHECK((has(describe(text), ": removed; 1 connections have not confirmed it") &&
+           has(text.View(), "closing for") && !has(text.View(), "open on")));
+}
+
 // 다른 월드에서 보낸 메시지는 두 쪽 다 버린다.
 TEST(NetLevel_MessagesOfAnotherWorldAreSkipped) {
     ReplicationTypes types;

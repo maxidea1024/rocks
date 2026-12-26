@@ -197,6 +197,8 @@ public:
     uint32 bound = 0;
     uint32 unbound = 0;
     uint64 lastPartsHash = 0;
+    // Bind가 받은 순서대로 NetPlacedObject::asSaved다. 첫째가 bit 0이다.
+    uint64 boundAsSaved = 0;
     ObjectHandle lastDetached{};
     ObjectHandle lastMade{};     // 마지막에 만든 루트나 subobject다
     ObjectHandle lastFinished{}; // 마지막에 끝낸 것이다

@@ -261,6 +261,37 @@ TEST(NetLevel_UntouchedObjectsSurviveAllocationFailures) {
     CHECK(attempt > 1 && attempt < 400);
 }
 
+// 명단은 번호와 함께 저장된 그대로인지를 알린다. 이쪽만 바뀐 값을 찾는 데 쓴다.
+TEST(NetLevel_RostersTellWhoIsAsSaved) {
+    ReplicationTypes types;
+    constexpr uint32 All = (1u << MemberCount) - 1;
+    for (const uint32 untouched : {0u, All, 0b010110u, 0b100000u}) {
+        LevelRig rig(types);
+        (void)rig.Open(1, {.members = MemberCount, .untouched = untouched});
+        const uint32 serial = rig.Load(1, {.members = MemberCount});
+        rig.Exchange();
+        CHECK((rig.StateOf(serial) == NetClientLevelState::Bound && rig.HasConverged()));
+        CHECK((rig.client.host.bound == MemberCount && rig.client.host.boundAsSaved == untouched));
+    }
+}
+
+// 끝난 구성원에는 묶는 일이 없다. 나머지의 차례가 밀리지 않는다.
+TEST(NetLevel_EndedMembersAreNotAsSaved) {
+    ReplicationTypes types;
+    for (const uint32 untouched : {0b111111u, 0b101010u}) {
+        LevelRig rig(types);
+        (void)rig.Open(1, {.members = MemberCount, .untouched = untouched});
+        rig.server.Pass(); // 그대로인지는 첫 패스가 정한다
+        rig.server.replication.Unregister(rig.IdOf(1, 1));
+        (void)rig.Load(1, {.members = MemberCount});
+        rig.Exchange();
+        // 1번이 빠지고 뒤의 것이 한 자리씩 앞에 온다.
+        const uint32 expected = (untouched & 1u) | (untouched >> 2 << 1);
+        CHECK(
+            (rig.client.host.bound == MemberCount - 1 && rig.client.host.boundAsSaved == expected));
+    }
+}
+
 TEST(NetKeptValues_FindTheFirstFieldThatDiffers) {
     ReplicationTypes types;
     ServerSide server(types);

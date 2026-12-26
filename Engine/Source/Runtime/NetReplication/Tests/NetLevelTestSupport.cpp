@@ -10,6 +10,10 @@ namespace {
 
 constexpr uint32 ListedEntities = 100;
 
+NetLevelPlace PlaceOf(const LevelOptions& options) noexcept {
+    return options.place != nullptr ? *options.place : NetLevelPlace{};
+}
+
 } // namespace
 
 LevelRig::LevelRig(ReplicationTypes& types_, const NetServerReplicationDesc& desc,
@@ -58,7 +62,9 @@ ServerLevel* LevelRig::TryOpen(uint64 key, const LevelOptions& options) noexcept
     auto added = replicated.TryAdd(NetServerLevelDesc{.key = KeyOf(key),
                                                       .name = "TestLevel",
                                                       .memberCount = options.members,
-                                                      .rosterHash = options.hash});
+                                                      .rosterHash = options.hash,
+                                                      .placed = options.place != nullptr,
+                                                      .place = PlaceOf(options)});
     if (!added) {
         CHECK((added.Error() == ErrorCode::OutOfMemory ||
                added.Error() == ErrorCode::CapacityExceeded));
@@ -159,10 +165,13 @@ uint32 LevelRig::Announce(uint64 key, const LevelOptions& options) noexcept {
         CHECK(members.TryPushBack(NetClientLevelMember{.parts = PartsOf(member)}));
     }
 
-    auto added = client.replication.Levels().TryAdd(NetClientLevelDesc{.key = KeyOf(key),
-                                                                       .name = "TestLevel",
-                                                                       .rosterHash = options.hash,
-                                                                       .members = members.View()});
+    auto added =
+        client.replication.Levels().TryAdd(NetClientLevelDesc{.key = KeyOf(key),
+                                                              .name = "TestLevel",
+                                                              .rosterHash = options.hash,
+                                                              .members = members.View(),
+                                                              .placed = options.place != nullptr,
+                                                              .place = PlaceOf(options)});
     if (!added) {
         CHECK(added.Error() == ErrorCode::OutOfMemory);
         return 0;

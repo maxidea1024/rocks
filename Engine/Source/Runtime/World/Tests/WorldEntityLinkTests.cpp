@@ -27,7 +27,7 @@ Guid FieldIdOf(StringView name) noexcept {
         }
     }
 
-    REQUIRE(false);
+    CHECK(false);
     return Guid{};
 }
 
@@ -81,7 +81,7 @@ struct LinkScene {
         CHECK(world->With<Level>(near, [&](Level& level) noexcept {
             Array<LevelEntityLink>& rows = detail::LevelStripAccess::EntityLinks(level);
             LevelEntityLink row(rows.GetAllocator());
-            row.referrer = probe;
+            row.referrer = WeakObjectRef<Object>(probe);
             LevelExpandedReferenceStep step;
             step.field = field;
             step.indexed = index >= 0;
@@ -138,13 +138,18 @@ TEST(WorldEntityLinks_FilledFieldsAreTold) {
                                              FieldIdOf<ExpandedReferenceProbe>("single")));
 
     // 게임이 다른 것을 썼다.
-    scene.Edit([&](ExpandedReferenceProbe& probe) noexcept { probe.single = scene.other; });
+    scene.Edit([&](ExpandedReferenceProbe& probe) noexcept {
+        probe.single = WeakObjectRef<Object>(scene.other);
+    });
     CHECK(!scene.IsFilled("single"));
     // 같은 대상을 다시 썼으면 연결의 값과 가릴 수 없다.
-    scene.Edit([&](ExpandedReferenceProbe& probe) noexcept { probe.single = scene.door; });
+    scene.Edit([&](ExpandedReferenceProbe& probe) noexcept {
+        probe.single = WeakObjectRef<Object>(scene.door);
+    });
     CHECK(scene.IsFilled("single"));
     // 대상이 있는데 지웠다.
-    scene.Edit([](ExpandedReferenceProbe& probe) noexcept { probe.single = ObjectHandle{}; });
+    scene.Edit(
+        [](ExpandedReferenceProbe& probe) noexcept { probe.single = WeakObjectRef<Object>(); });
     CHECK(!scene.IsFilled("single"));
 }
 
@@ -155,7 +160,9 @@ TEST(WorldEntityLinks_UnloadedTargetsAreStillFilled) {
     REQUIRE(scene.world->DestroyLevel(scene.far));
     REQUIRE(scene.world->Settle());
     CHECK(scene.IsFilled("single")); // 비었지만 게임이 지운 것이 아니다
-    scene.Edit([&](ExpandedReferenceProbe& probe) noexcept { probe.single = scene.other; });
+    scene.Edit([&](ExpandedReferenceProbe& probe) noexcept {
+        probe.single = WeakObjectRef<Object>(scene.other);
+    });
     CHECK(!scene.IsFilled("single"));
     // 가리키는 쪽이 내려가면 연결도 없다.
     const Guid field = FieldIdOf<ExpandedReferenceProbe>("single");
@@ -174,11 +181,17 @@ TEST(WorldEntityLinks_ElementsAndMembersAreTold) {
     REQUIRE(scene.world->AdoptEntityLinks(scene.near));
     CHECK((scene.IsFilled("list") && scene.IsFilled("link")));
     // 하나라도 남았으면 그렇다고 한다.
-    scene.Edit([&](ExpandedReferenceProbe& probe) noexcept { probe.list[1] = scene.other; });
+    scene.Edit([&](ExpandedReferenceProbe& probe) noexcept {
+        probe.list[1] = WeakObjectRef<Object>(scene.other);
+    });
     CHECK(scene.IsFilled("list"));
-    scene.Edit([&](ExpandedReferenceProbe& probe) noexcept { probe.list[2] = scene.other; });
+    scene.Edit([&](ExpandedReferenceProbe& probe) noexcept {
+        probe.list[2] = WeakObjectRef<Object>(scene.other);
+    });
     CHECK((!scene.IsFilled("list") && scene.IsFilled("link")));
-    scene.Edit([&](ExpandedReferenceProbe& probe) noexcept { probe.link.target = scene.other; });
+    scene.Edit([&](ExpandedReferenceProbe& probe) noexcept {
+        probe.link.target = WeakObjectRef<Object>(scene.other);
+    });
     CHECK(!scene.IsFilled("link"));
 }
 

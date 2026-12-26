@@ -45,6 +45,8 @@ struct LevelOptions {
     bool publish = true;
     // 저장된 그대로라고 할 구성원의 bit다.
     uint32 untouched = 0;
+    // null이 아니면 인스턴스로 이 자리에 올렸다.
+    const NetLevelPlace* place = nullptr;
 };
 
 class LevelRig {

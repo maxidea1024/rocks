@@ -353,6 +353,7 @@ Result<void> RegistryHost::Bind(NetObjectId id, const NetPlacedObject& placed, u
     made->role = NetRole::Observing;
     made->owned = false;
     lastPartsHash = partsHash;
+    boundAsSaved |= placed.asSaved && bound < 64 ? uint64{1} << bound : 0;
     ++bound;
     Tell(HostCall::Bind, id);
     return Result<void>::Success();

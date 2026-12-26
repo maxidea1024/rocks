@@ -23,7 +23,7 @@ Guid DoorField() noexcept {
         }
     }
 
-    REQUIRE(false);
+    CHECK(false);
     return Guid{};
 }
 
@@ -42,7 +42,7 @@ struct CellLink : PlacementLink {
         CHECK(world.With<Level>(level, [&](Level& owner) noexcept {
             Array<LevelEntityLink>& rows = rocks::detail::LevelStripAccess::EntityLinks(owner);
             LevelEntityLink row(rows.GetAllocator());
-            row.referrer = plain;
+            row.referrer = WeakObjectRef<Object>(plain);
             LevelExpandedReferenceStep step;
             step.field = DoorField();
             CHECK(row.path.TryPushBack(step));
@@ -119,7 +119,7 @@ TEST(NetUntouchedLink_GameWritesAreReported) {
             link.Client().FindActorByEntityId(link.near.entities[LevelFlagged]);
         CHECK(link.Client().With<PlacedActor>(plain, [&](PlacedActor& actor) noexcept {
             if (writesDoor) {
-                actor.door = other;
+                actor.door = WeakObjectRef<Actor>(other);
             } else {
                 actor.score = 5;
             }
