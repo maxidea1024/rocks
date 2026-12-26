@@ -109,7 +109,7 @@ internal static class RunnerCancelSignalTests
         try
         {
             return await CancelSignal.RunAsync([CancelSignal.Option, CancelSignal.StandardInput], cancellation, (_, token) =>
-                SparksCompileRunner.RunAsync(new(args[1], args[2], args[3], args[4], args[5], EditorSave: false, IssueIds: false, Json: true),
+                SparksCompileRunner.RunAsync(new(args[1], args[2], args[3], args[4], args[5], EditorSave: false, IssueIds: false, KeepLocals: false, Json: true),
                     token));
         }
         catch (OperationCanceledException)

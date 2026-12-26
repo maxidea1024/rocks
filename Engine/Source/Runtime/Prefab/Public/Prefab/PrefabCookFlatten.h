@@ -20,7 +20,8 @@ namespace rocks {
 
 // CookPrefabArchetype의 결과다.
 struct PrefabCookedArchetype {
-    explicit PrefabCookedArchetype(Allocator& allocator) noexcept : softUses(allocator) {
+    explicit PrefabCookedArchetype(Allocator& allocator) noexcept
+        : softUses(allocator), classUses(allocator) {
     }
 
     // 쿠킹 원형이다(Cooked 구성, ResolvedRevision = 쿠킹 키). 쿠커는 이 원형의 칸(본문·표·노드
@@ -29,6 +30,10 @@ struct PrefabCookedArchetype {
     SharedPtr<const PrefabArchetype> archetype;
     // Cooked 본문의 Soft 쓰임이다(EncodeWorldBody softUses — 의존 다시 분류 입력).
     Array<WorldBodySoftUse> softUses;
+    // Cooked 본문 값이 고른 클래스다(TypeId 순·중복 없음 — EncodeWorldBody classUses). 쿠커가 그
+    // 클래스의 하드 에셋을 이 prefab과 함께 상주시킨다(Docs/Design/ScriptRuntime/54-EI11.ko.md
+    // 54.4절).
+    Array<TypeId> classUses;
     // 뺀 노드 수다(EditorOnly 노드와 그 Outer 아래).
     uint32 omitted = 0;
 };

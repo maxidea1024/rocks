@@ -66,6 +66,8 @@ internal static partial class MetaTests
                 Verify.Equal("Move", Function("TryMove").GetProperty("scriptName").GetString(), "descriptor scriptName after TryX");
                 Verify.Equal("", Function("Hidden").GetProperty("scriptName").GetString(), "unexposed function");
                 Verify.That(Strings(Function("TryCount").GetProperty("flags")).SequenceEqual(["Const", "Pure", "ReturnsResult", "ScriptCallable"]), "flags");
+                Verify.That(Strings(Function("TryMove").GetProperty("flags")).SequenceEqual(["ReturnsResult", "ScriptCallable", "ScriptIo"]), "io effect flag");
+                Verify.That(!Strings(Function("Jump").GetProperty("flags")).Contains("ScriptIo"), "no io effect");
             }
 
             ProcessResult compiled = await probe.CompileGeneratedAsync();

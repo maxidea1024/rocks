@@ -10,6 +10,7 @@
 #include <ScriptInput/ScriptInputBridge.h>
 #include <ScriptPrefab/ScriptPrefabBridge.h>
 #include <ScriptSave/ScriptSaveBridge.h>
+#include <ScriptStreaming/ScriptStreamingBridge.h>
 #include "ScriptGameLog.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::ScriptProgramHost)
@@ -68,7 +69,8 @@ Result<void> ScriptProgramHost::InstallBridges(const ScriptProgramBridges& bridg
     auto prefab = UniquePtr<ScriptPrefabBridge>::TryMake(allocator_, *assets_);
     auto saves =
         UniquePtr<ScriptSaveBridge>::TryMake(allocator_, bridges.saves, bridges.worldSaves);
-    if (!input || !audio || !prefab || !saves) {
+    auto streaming = UniquePtr<ScriptStreamingBridge>::TryMake(allocator_, *assets_);
+    if (!input || !audio || !prefab || !saves || !streaming) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -76,9 +78,10 @@ Result<void> ScriptProgramHost::InstallBridges(const ScriptProgramBridges& bridg
     audio_ = Move(audio.Value());
     prefab_ = Move(prefab.Value());
     saves_ = Move(saves.Value());
+    streaming_ = Move(streaming.Value());
     const ScriptSessionExtension extensions[] = {assets_->Extension(), input_->Extension(),
-                                                 audio_->Extension(), prefab_->Extension(),
-                                                 saves_->Extension()};
+                                                 audio_->Extension(),  prefab_->Extension(),
+                                                 saves_->Extension(),  streaming_->Extension()};
     for (const ScriptSessionExtension& extension : extensions) {
         if (auto added = session_.AddExtension(extension); !added) {
             return added;
@@ -88,8 +91,8 @@ Result<void> ScriptProgramHost::InstallBridges(const ScriptProgramBridges& bridg
     return Result<void>::Success();
 }
 
-Result<void> ScriptProgramHost::Open(StringView programFile, const ScriptProgramBridges& bridges,
-                                     ScriptProgramMissing missing) noexcept {
+Result<void> ScriptProgramHost::Begin(StringView source,
+                                      const ScriptProgramBridges& bridges) noexcept {
     if (opened_) {
         Log::Error(LogScriptGame, "ScriptProgramHost::Open was called twice; make a new host to "
                                   "start the Sparks program again");
@@ -103,10 +106,16 @@ Result<void> ScriptProgramHost::Open(StringView programFile, const ScriptProgram
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (auto assigned = programFile_.TryAssign(programFile); !assigned) {
-        return assigned;
+    return programFile_.TryAssign(source);
+}
+
+Result<void> ScriptProgramHost::Open(StringView programFile, const ScriptProgramBridges& bridges,
+                                     ScriptProgramMissing missing) noexcept {
+    if (auto begun = Begin(programFile, bridges); !begun) {
+        return begun;
     }
 
+    reloadable_ = true;
     // 프로그램(e-D6): 목록이 없으면 missing에 따라 빈 프로그램이거나 실패다.
     StringBuilder<HostReasonInlineBytes> reason(allocator_);
     auto loaded = ScriptProgram::Load(platform::PhysicalFileSystem(), programFile_.View(), reason);
@@ -129,11 +138,31 @@ Result<void> ScriptProgramHost::Open(StringView programFile, const ScriptProgram
         return Result<void>::Failure(loaded.Error());
     }
 
+    return Adopt(Move(program), bridges);
+}
+
+Result<void> ScriptProgramHost::OpenLoaded(UniquePtr<ScriptProgram> program, StringView source,
+                                           const ScriptProgramBridges& bridges) noexcept {
+    if (auto begun = Begin(source, bridges); !begun) {
+        return begun;
+    }
+
+    if (!program) {
+        Log::Error(LogScriptGame, "ScriptProgramHost::OpenLoaded got no program");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Adopt(Move(program), bridges);
+}
+
+Result<void> ScriptProgramHost::Adopt(UniquePtr<ScriptProgram> program,
+                                      const ScriptProgramBridges& bridges) noexcept {
     auto kept = Keep(Move(program));
     if (!kept) {
         return Result<void>::Failure(kept.Error());
     }
 
+    StringBuilder<HostReasonInlineBytes> reason(allocator_);
     bridges_ = bridges;
     if (auto installed = InstallBridges(bridges); !installed) {
         return installed;
@@ -151,6 +180,16 @@ Result<void> ScriptProgramHost::Open(StringView programFile, const ScriptProgram
         }
     }
 
+    // 두 쪽을 따로 쥔다: 외부 모듈을 넣고 빼거나 게임 쪽만 다시 읽을 때 다시 합친다.
+    const ScriptProgram* const whole[] = {&first};
+    auto game = ScriptProgram::Merge(whole, reason);
+    auto external = ScriptProgram::Merge(Span<const ScriptProgram* const>(), reason);
+    if (!game || !external) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    parts_.game = Move(game.Value());
+    parts_.external = Move(external.Value());
     current_ = &first;
     return Result<void>::Success();
 }
@@ -167,6 +206,9 @@ Result<void> ScriptProgramHost::OpenJoined(ScriptProgramHost& parent) noexcept {
     parent.SettlePending();
     opened_ = true;
     bridges_ = parent.bridges_;
+    // 설정(CVar) 답은 parent가 링크할 때 기록한 것을 쓴다(54.6절 — 쿠킹은 설정 문맥의 스레드 밖에서
+    // 합류한다).
+    session_.UseLinkAnswers(parent.session_);
     if (auto installed = InstallBridges(bridges_); !installed) {
         return installed;
     }
@@ -203,6 +245,14 @@ Result<void> ScriptProgramHost::ReloadProgram() noexcept {
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
+    if (!reloadable_) {
+        Log::Warning(LogScriptGame,
+                     "Sparks program reload was not requested: {Path} was not read from a program "
+                     "list; start the program again to use new cooked content",
+                     programFile_.View());
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     // 적용된 대기 요청이 있으면 그 세대가 기준이다(32.104절 리뷰 S1).
     SettlePending();
     StringBuilder<HostReasonInlineBytes> reason(allocator_);
@@ -237,12 +287,50 @@ Result<void> ScriptProgramHost::ReloadProgram() noexcept {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    // 외부 모듈이 쓰는 interface를 바꾸는 프로그램은 요청하지 않는다(SparksRelease 7.4절).
+    if (gate_ != nullptr) {
+        reason.Clear();
+        if (auto allowed = gate_(gateContext_, *loaded.Value(), reason); !allowed) {
+            Log::Warning(LogScriptGame,
+                         "Sparks program reload was not requested ({Error}): {Reason}; the "
+                         "current program stays",
+                         ErrorCodeName(allowed.Error()), reason.View());
+            return allowed;
+        }
+    }
+
     // 바뀌지 않은 모듈은 runtime이 지금 객체를 계속 쓰므로 그 객체를 새 세대에 둔다(e3b 리뷰 M1).
     if (auto shared = loaded.Value()->ShareUnchangedModules(*current_); !shared) {
         return shared;
     }
 
-    auto kept = Keep(Move(loaded.Value()));
+    reason.Clear();
+    const ScriptProgram* const outside[] = {
+        (pending_ != nullptr ? pendingParts_ : parts_).external.Get()};
+    auto external = ScriptProgram::Merge(outside, reason);
+    if (!external) {
+        return Result<void>::Failure(external.Error());
+    }
+
+    auto requested = RequestParts(Parts{Move(loaded.Value()), Move(external.Value())}, reason);
+    if (!requested && !reason.View().IsEmpty()) {
+        Log::Warning(LogScriptGame,
+                     "Sparks program reload was not requested ({Error}): {Reason}; the current "
+                     "program stays",
+                     ErrorCodeName(requested.Error()), reason.View());
+    }
+
+    return requested;
+}
+
+Result<void> ScriptProgramHost::RequestParts(Parts parts, StringBuilderBase& reason) noexcept {
+    const ScriptProgram* const both[] = {parts.game.Get(), parts.external.Get()};
+    auto merged = ScriptProgram::Merge(both, reason);
+    if (!merged) {
+        return Result<void>::Failure(merged.Error());
+    }
+
+    auto kept = Keep(Move(merged.Value()));
     if (!kept) {
         return Result<void>::Failure(kept.Error());
     }
@@ -255,7 +343,39 @@ Result<void> ScriptProgramHost::ReloadProgram() noexcept {
     }
 
     pending_ = kept.Value();
+    pendingParts_ = Move(parts);
     return Result<void>::Success();
+}
+
+Result<void> ScriptProgramHost::RequestExternal(Span<const ScriptProgram* const> externals,
+                                                StringBuilderBase& reason) noexcept {
+    if (parent_ != nullptr || current_ == nullptr) {
+        reason.Append(parent_ != nullptr
+                          ? "a joined script host cannot change the external modules; use its "
+                            "parent host"
+                          : "the script program is not open");
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    SettlePending();
+    const ScriptProgram* const inside[] = {
+        (pending_ != nullptr ? pendingParts_ : parts_).game.Get()};
+    auto game = ScriptProgram::Merge(inside, reason);
+    if (!game) {
+        return Result<void>::Failure(game.Error());
+    }
+
+    auto external = ScriptProgram::Merge(externals, reason);
+    if (!external) {
+        return Result<void>::Failure(external.Error());
+    }
+
+    return RequestParts(Parts{Move(game.Value()), Move(external.Value())}, reason);
+}
+
+const ScriptProgram* ScriptProgramHost::CurrentAfterSettle() const noexcept {
+    return pending_ != nullptr && session_.LastReload().error == ErrorCode::None ? pending_
+                                                                                 : current_;
 }
 
 void ScriptProgramHost::SettlePending() noexcept {
@@ -263,9 +383,11 @@ void ScriptProgramHost::SettlePending() noexcept {
     if (pending_ != nullptr && !session_.ReloadPending()) {
         if (session_.LastReload().error == ErrorCode::None) {
             current_ = pending_;
+            parts_ = Move(pendingParts_);
         }
 
         pending_ = nullptr;
+        pendingParts_ = Parts{};
     }
 }
 
@@ -311,6 +433,8 @@ Result<void> ScriptProgramHost::Close() noexcept {
 
     current_ = nullptr;
     pending_ = nullptr;
+    parts_ = Parts{};
+    pendingParts_ = Parts{};
     return Result<void>::Success();
 }
 

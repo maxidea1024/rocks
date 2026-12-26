@@ -23,7 +23,44 @@ internal static class MetadataLayoutTests
         OrphanManifestRules();
         OnlyTargetReachableModulesAreChecked();
         IdePlanLayoutCreatesNoDirectories();
-        Console.WriteLine("PASS metadata layout: 9 groups");
+        HostBindingSchemasFollowTheTarget();
+        Console.WriteLine("PASS metadata layout: 10 groups");
+    }
+
+    // host가 정의하는 Sparks 선언 파일(Docs/Design/ScriptRuntime/53-EI12.ko.md 53.3절 a-D5): 리플렉션이 없는 모듈도 내용 그대로 싣고, 같으면 다시
+    // 쓰지 않으며, 선언이 없어졌거나 타깃에서 빠진 모듈의 옛 파일은 지운다. 생성 schema(.sparkbind.json)는 건드리지 않는다.
+    private static void HostBindingSchemasFollowTheTarget()
+    {
+        using var fixture = new Fixture();
+        const string Declared = "{ hostDefined: true } // 주석\n";
+        fixture.Write("A/A.sparkbind.json5", Declared);
+        fixture.Write("B/B.sparkbind.json5", Declared);
+        fixture.Write("out/Metadata/A.sparkbind.json", "{}");
+        NativeModuleInput[] modules = [fixture.Module("A"), fixture.Module("B"), fixture.Module("C"), fixture.Module("D") with { ModuleDirectory = null }];
+        HostBindingSchemas.Publish(fixture.Context, modules);
+        string a = fixture.Path("out/Metadata/A.sparkbind.json5");
+        string b = fixture.Path("out/Metadata/B.sparkbind.json5");
+        Require(File.ReadAllText(a) == Declared && File.ReadAllText(b) == Declared, "Declaration files are copied as they are");
+        Require(Directory.GetFiles(fixture.Path("out/Metadata")).Length == 3, "Only declared modules get a file");
+
+        DateTime old = new(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(a, old);
+        HostBindingSchemas.Publish(fixture.Context, [modules[0], modules[2]]);
+        Require(File.GetLastWriteTimeUtc(a) == old, "An unchanged declaration file is not written again");
+        Require(!File.Exists(b), "The file of a module outside the target is removed");
+
+        fixture.Write("A/A.sparkbind.json5", "{ hostDefined: true, types: [] }");
+        HostBindingSchemas.Publish(fixture.Context, [modules[0]]);
+        Require(File.ReadAllText(a).Contains("types", StringComparison.Ordinal), "A changed declaration file is copied again");
+        File.Delete(fixture.Path("A/A.sparkbind.json5"));
+        HostBindingSchemas.Publish(fixture.Context, [modules[0]]);
+        Require(!File.Exists(a) && File.Exists(fixture.Path("out/Metadata/A.sparkbind.json")), "Only the declaration file is removed");
+
+        fixture.Write("B/B.sparkbind.json5", Declared);
+        HostBindingSchemas.Stage(fixture.Root, modules[1], fixture.Path("sdk/Sparks/Schema"));
+        HostBindingSchemas.Stage(fixture.Root, modules[2], fixture.Path("sdk/Sparks/Schema"));
+        Require(Directory.GetFiles(fixture.Path("sdk/Sparks/Schema")).Select(System.IO.Path.GetFileName).SequenceEqual(["B.sparkbind.json5"]),
+            "The SDK carries the declaration files");
     }
 
     // IDE 계획(Docs/Design/ProjectFiles.ko.md 8.1절)은 같은 배치를 얻되 생성 include 디렉터리를 만들지 않는다.

@@ -8,7 +8,6 @@
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
-#include <World/ObjectName.h>
 
 namespace rocks {
 

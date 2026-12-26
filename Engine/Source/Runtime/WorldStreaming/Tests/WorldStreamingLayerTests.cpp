@@ -56,7 +56,7 @@ bool Incomplete(const Result<bool>& result) noexcept {
 TEST(WorldStreaming_SwitchesLayersAtRuntime) {
     StreamingScene scene({.cells = 2, .stacked = true, .layered = true});
     REQUIRE(scene.ready);
-    // 맵을 편입했지만 셀 표는 첫 판정이 읽는다.
+    // 맵을 편입했지만 셀 표는 BeginPlay나 첫 판정이 읽는다.
     CHECK(scene.streaming->SetLayerState(LayerAsset, WorldLayerState::Activated, false).Error() ==
           ErrorCode::NotReady);
     CHECK(scene.streaming->GetLayerState(LayerAsset).Error() == ErrorCode::NotReady);
@@ -85,6 +85,61 @@ TEST(WorldStreaming_SwitchesLayersAtRuntime) {
     CHECK(scene.streaming->GetLayerState(UnknownLayer).Error() == ErrorCode::NotFound);
     CHECK(scene.streaming->SetLayerState(UnknownLayer, WorldLayerState::Loaded, false).Error() ==
           ErrorCode::NotFound);
+}
+
+// World가 BeginPlay하면 첫 판정 전에도 층을 바꿀 수 있다. 층의 준비는 다음 판정부터 답한다.
+TEST(WorldStreaming_LayerReadinessFollowsCells) {
+    StreamingScene scene({.cells = 2, .stacked = true, .layered = true});
+    scene.control.instant = false;
+    scene.control.cells[0].ready = true;
+    REQUIRE(scene.ready);
+    CHECK(scene.streaming->QueryLayer(LayerAsset).Error() == ErrorCode::NotReady);
+    REQUIRE(scene.world->BeginPlay());
+    CHECK(scene.streaming->State() == WorldStreamingState::Running);
+    REQUIRE(scene.streaming->SetLayerState(LayerAsset, WorldLayerState::Activated, false));
+    auto changed = scene.streaming->QueryLayer(LayerAsset);
+    REQUIRE(changed);
+    CHECK(changed.Value().selecting && changed.Value().IsWaiting());
+    CHECK(!changed.Value().IsCompleted());
+
+    REQUIRE(scene.Frame());
+    auto loading = scene.streaming->QueryLayer(LayerAsset);
+    REQUIRE(loading);
+    // 층에 든 셀만 센다.
+    CHECK(!loading.Value().selecting && loading.Value().cells == 1);
+    CHECK(loading.Value().reachedCells == 0 && loading.Value().IsWaiting());
+
+    scene.control.cells[1].ready = true;
+    REQUIRE(scene.Frames(2));
+    auto shown = scene.streaming->QueryLayer(LayerAsset);
+    REQUIRE(shown);
+    CHECK(shown.Value().reachedCells == 1 && shown.Value().IsCompleted());
+
+    // 끈 층은 셀이 다 내려가면 준비된 것이다.
+    REQUIRE(scene.streaming->SetLayerState(LayerAsset, WorldLayerState::Unloaded, false));
+    CHECK(scene.streaming->QueryLayer(LayerAsset).Value().IsWaiting());
+    REQUIRE(scene.Frames(2));
+    CHECK(scene.StateOf(1) == StreamingCellState::Unloaded);
+    auto hidden = scene.streaming->QueryLayer(LayerAsset);
+    REQUIRE(hidden);
+    CHECK(hidden.Value().cells == 0 && hidden.Value().IsCompleted());
+
+    CHECK(scene.streaming->QueryLayer(UnknownLayer).Error() == ErrorCode::NotFound);
+    StreamingScene plain({.cells = 1, .streaming = false});
+    REQUIRE(plain.ready && plain.world->BeginPlay());
+    CHECK(plain.streaming->QueryLayer(LayerAsset).Error() == ErrorCode::Unsupported);
+}
+
+TEST(WorldStreaming_ReportsFailedLayerCells) {
+    StreamingScene scene({.cells = 2, .stacked = true, .layered = true});
+    scene.control.cells[1].error = ErrorCode::CorruptData;
+    REQUIRE(scene.ready && scene.world->BeginPlay());
+    REQUIRE(scene.streaming->SetLayerState(LayerAsset, WorldLayerState::Activated, false));
+    REQUIRE(scene.Frames(2));
+    auto failed = scene.streaming->QueryLayer(LayerAsset);
+    REQUIRE(failed);
+    CHECK(failed.Value().failedCells == 1 && failed.Value().error == ErrorCode::CorruptData);
+    CHECK(!failed.Value().IsWaiting() && !failed.Value().IsCompleted());
 }
 
 TEST(WorldStreaming_RefusesEditorLayer) {
@@ -209,6 +264,45 @@ TEST(WorldStreaming_AnswersCompletion) {
     CHECK(scene.streaming->IsStreamingCompleted(thereOnly).Error() == ErrorCode::InvalidArgument);
     scene.provider.error = ErrorCode::OutOfMemory;
     CHECK(scene.streaming->IsAllStreamingCompleted().Error() == ErrorCode::OutOfMemory);
+}
+
+// 셀 수로 물으면 기다리는 셀과 실패한 셀을 가른다.
+TEST(WorldStreaming_ReadinessCountsCells) {
+    // 앞의 한 셀은 x = 0, 뒤의 둘은 x = CellSpacing에 있다.
+    StreamingScene scene({.cells = 3, .split = 1});
+    scene.control.instant = false;
+    StreamingSource there(scene.allocator);
+    there.location = Vec3d(CellSpacing, 0.0, 0.0);
+    const Span<const StreamingSource> sources(&there, 1);
+    REQUIRE(scene.ready);
+    auto starting = scene.streaming->QueryStreaming(sources);
+    REQUIRE(starting);
+    CHECK(starting.Value().state == WorldStreamingState::Starting);
+    CHECK(starting.Value().IsWaiting() && !starting.Value().IsCompleted());
+
+    scene.MoveTo(1);
+    REQUIRE(scene.Frame());
+    auto loading = scene.streaming->QueryStreaming(sources);
+    REQUIRE(loading);
+    CHECK(loading.Value().cells == 2 && loading.Value().reachedCells == 0);
+    CHECK(loading.Value().IsWaiting());
+
+    scene.control.cells[1].ready = true;
+    scene.control.cells[2].ready = true;
+    scene.control.cells[2].error = ErrorCode::CorruptData;
+    REQUIRE(scene.Frames(2));
+    auto settled = scene.streaming->QueryStreaming(sources);
+    REQUIRE(settled);
+    CHECK(settled.Value().cells == 2 && settled.Value().reachedCells == 1);
+    CHECK(settled.Value().failedCells == 1 && settled.Value().failedCommonCells == 0);
+    CHECK(settled.Value().error == ErrorCode::CorruptData);
+    // 더 기다려도 이르지 못한다.
+    CHECK(!settled.Value().IsWaiting() && !settled.Value().IsCompleted());
+
+    StreamingScene plain({.cells = 1, .streaming = false});
+    REQUIRE(plain.ready);
+    auto idle = plain.streaming->QueryStreaming(sources);
+    CHECK(idle && idle.Value().IsCompleted() && !idle.Value().IsWaiting());
 }
 
 TEST(WorldStreaming_CompletionFollowsWantedState) {

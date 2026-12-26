@@ -86,6 +86,12 @@ public static class RuleLoader
             throw new ArgumentException($"Target '{target.Name}' is a {target.Type} target; CompileWithEditor and WithEditorData are Program target " +
                 "properties.");
         }
+
+        if (!Enum.IsDefined(target.ScriptEval) || !Enum.IsDefined(target.ExternalModules))
+        {
+            throw new ArgumentException($"Target '{target.Name}' has an unsupported ScriptEval ({(int)target.ScriptEval}) or ExternalModules " +
+                $"({(int)target.ExternalModules}) value.");
+        }
     }
 
     /// <summary>
@@ -179,6 +185,10 @@ public static class RuleLoader
         public override NativeLinkType LinkType => inner.LinkType;
 
         public override LogLevel? LogCompiledMinimum => inner.LogCompiledMinimum;
+
+        public override ScriptEvalPolicy ScriptEval => inner.ScriptEval;
+
+        public override ExternalModulesPolicy ExternalModules => inner.ExternalModules;
 
         public override bool CheckPublicHeaders => inner.CheckPublicHeaders;
 

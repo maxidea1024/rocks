@@ -279,11 +279,62 @@ math::Transform::Ptr Map(A&&... args) {
         new math::Transform(math::MapBase::Ptr(new MapT(std::forward<A>(args)...))));
 }
 
+// SVT 장면 자체 시험의 원본 세 프레임이다(Docs/Design/MaterialSystem 6.14절 11항). 값은 half로
+// 정확히 담기고 축마다 다르다. 프레임 1은 64³에서 page (x + y + z)가 짝수인 16³ 칸, 프레임 2는 빈
+// grid, 프레임 3은 원점의 16³ 칸 하나다.
+constexpr int ScenePageSize = 16;
+constexpr int SceneFrameCount = 3;
+
+bool HasScenePage(int frame, const Coord& page) {
+    return frame == 0 ? (page.x() + page.y() + page.z()) % 2 == 0
+                      : frame == SceneFrameCount - 1 && page == Coord(0, 0, 0);
+}
+
+void WriteSceneFiles() {
+    constexpr int PagesPerAxis = 4;
+    constexpr float Step = 1.0f / 64.0f;
+    for (int frame = 0; frame < SceneFrameCount; ++frame) {
+        auto density = FloatGrid::create(0.0f);
+        density->setName("density");
+        auto emission = Vec3SGrid::create(Vec3s(0.0f));
+        emission->setName("emission");
+        auto densities = density->getAccessor();
+        auto emissions = emission->getAccessor();
+        const CoordBBox pages(Coord(0, 0, 0), Coord(PagesPerAxis - 1));
+        for (auto page = pages.begin(); page; ++page) {
+            if (!HasScenePage(frame, *page)) {
+                continue;
+            }
+
+            const Coord origin((*page).x() * ScenePageSize, (*page).y() * ScenePageSize,
+                               (*page).z() * ScenePageSize);
+            const CoordBBox voxels(origin, origin.offsetBy(ScenePageSize - 1));
+            for (auto at = voxels.begin(); at; ++at) {
+                const Coord voxel = *at;
+                densities.setValue(voxel, 1.0f + float(voxel.x()) * Step);
+                emissions.setValue(
+                    voxel,
+                    Vec3s(float(voxel.x() + 1), float(voxel.y() + 1), float(voxel.z() + 1)) * Step);
+            }
+        }
+
+        WriteFile("SceneBlocks_000" + std::to_string(frame + 1) + ".vdb", {density, emission},
+                  io::COMPRESS_BLOSC | io::COMPRESS_ACTIVE_MASK);
+        std::printf("SceneBlocks frame %d: %llu active voxels\n", frame + 1,
+                    static_cast<unsigned long long>(density->activeVoxelCount()));
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     gOut = argc > 1 ? argv[1] : ".";
     initialize();
+    if (argc > 2 && std::string(argv[2]) == "scene") {
+        WriteSceneFiles();
+        return 0;
+    }
+
     Vec2SGrid::registerGrid();
     Vec2DGrid::registerGrid();
     Vec4SGrid::registerGrid();

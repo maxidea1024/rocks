@@ -484,7 +484,11 @@ enum class AssetDiagnosticCode : uint16 {
     // 컴파일하지 못했다(detail = 첫 오류 진단의 코드 — AnimationGraphDiagnosticCode나 GI 번호).
     AnimationGraphNoSkeleton,
     AnimationGraphReferencesOutOfSync,
-    AnimationGraphCompileFailed
+    AnimationGraphCompileFailed,
+    // 쿠킹 게시(Docs/Design/SparksRelease.ko.md 4.2절 — 오류): PrimaryAsset이나 prefab이 Hard
+    // 의존으로 함께 상주시키는 패키지 크기의 합이 프로파일 hardDependencyBudgetKb를 넘었다(asset =
+    // 그 에셋, related = 폐포에서 가장 큰 에셋 — 크기와 목록은 로그).
+    HardDependencyBudgetExceeded
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

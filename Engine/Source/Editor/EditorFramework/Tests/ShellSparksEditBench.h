@@ -19,11 +19,11 @@
 #include <EditorBackend/Selection/SelectionTypes.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
-#include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <Object/PropertyPath.h>
+#include <Object/TemporaryRegistryBinder.h>
 #include <Projects/ProjectPluginSet.h>
+#include <ScriptGame/ScriptRegistryBinder.h>
 #include <ScriptLevelHooks/ScriptAssetIndexLookup.h>
-#include <ScriptLevelHooks/ScriptWorldRegistryBinder.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <ScriptWorld/ScriptSession.h>
 #include <ScriptWorld/ScriptWorldModule.h>
@@ -195,7 +195,7 @@ private:
 };
 
 // 레벨 세션·셸 바깥 표·알림 목록·프로그램 폴더와 소유자 한 벌이다. 소멸: 종료 시작 → 레벨 세션
-// (World 끝 hook) → 소유자(binder 등록 해제·host 닫기) → 장면(hook 표) → 폴더·컴파일 결과 → 에셋
+// (World 끝 hook) → 소유자(binder 떼기·host 닫기) → 장면(hook 표) → 폴더·컴파일 결과 → 에셋
 // 환경.
 struct EditBench {
     explicit EditBench(const char* tag) noexcept
@@ -306,9 +306,9 @@ struct EditBench {
         return module != nullptr ? Write(module) : FailWith("compile", special.FirstDiagnostic());
     }
 
-    // 레벨 사본 binder 재료다(장면 hook 표·시험 타입 — 사전·설정 없음).
+    // 레벨 사본 binder 재료다(시험 타입 — 사전·설정 없음).
     ShellSparksLevelContext Level() noexcept {
-        return {.hooks = &scene.base.hooks, .types = &env.types};
+        return {.types = &env.types};
     }
 
     // 편집 bridge의 에셋 재료다(프로젝트 색인 — 셸 viewport 장면이 서지 않은 것처럼 AssetManager는
@@ -335,9 +335,9 @@ struct EditBench {
                packages.Close(FixedId(id));
     }
 
-    // 장면 hook 표에서 찾은 레벨 사본 binder다.
-    const LevelScriptRegistryBinder* FoundBinder() const noexcept {
-        return FindLevelScriptRegistryBinder(&scene.base.hooks);
+    // 시험 타입 등록소에 걸린 임시 Registry binder다.
+    const TemporaryRegistryBinder* FoundBinder() const noexcept {
+        return env.types.GetTemporaryRegistryBinder();
     }
 
     // 저장 compile 성공 하나와 셸 Tick 하나다.
