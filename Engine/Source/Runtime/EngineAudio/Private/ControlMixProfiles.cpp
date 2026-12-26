@@ -39,7 +39,7 @@ using ProfileText = StringBuilder<ProfileTextInlineBytes>;
 struct ProfileChange {
     AssetId mix{};
     uint32 index = 0;
-    Span<const ControlMixProfileStage> stages;
+    Span<const ControlMixProfileStage> stages{};
     bool erase = false;
 
     bool Matches(const ControlMixProfile& profile) const noexcept {

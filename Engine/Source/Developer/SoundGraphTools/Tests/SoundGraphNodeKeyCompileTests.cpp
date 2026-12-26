@@ -155,7 +155,7 @@ TEST(SoundGraphNodeKeys_ClipPlayerSyncSetting) {
         const SharedPtr<const SoundGraphProgram> program = CompileKeys(document, true);
         int32 found = -1;
         if (program) {
-            for (const SoundProgramNode& node : program->Nodes()) {
+            for (const SoundGraphNodeRecord& node : program->Nodes()) {
                 found =
                     node.type->id == StringView("Sound.ClipPlayer") ? node.settings.ints[1] : found;
             }

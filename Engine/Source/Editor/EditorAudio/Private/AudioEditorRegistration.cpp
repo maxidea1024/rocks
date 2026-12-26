@@ -165,6 +165,7 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
     if (auto mixEditor = mixEditor_.Register({.extensions = shell.extensions,
                                               .commands = shell.commands,
                                               .menus = shell.menus,
+                                              .notifications = shell.notifications,
                                               .mixes = mixes_},
                                              lease);
         !mixEditor) {
