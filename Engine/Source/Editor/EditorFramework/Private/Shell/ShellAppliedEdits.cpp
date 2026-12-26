@@ -223,8 +223,7 @@ void ShellAppliedEdits::DropSnapshot(Entry& entry) noexcept {
         return;
     }
 
-    EditorPackageSet& packages = editing_.Set();
-    if (auto discarded = packages.Registry().Discard(packages.Access(), package); !discarded) {
+    if (auto discarded = editing_.Set().DiscardTemporary(package); !discarded) {
         Log::Error(LogEditorFramework,
                    "The temporary copy of the applied state of {Asset} could not be discarded "
                    "({Error})",

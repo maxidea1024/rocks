@@ -57,7 +57,7 @@ Result<void> MaterialTemporaryAsset::Discard() noexcept {
     }
 
     // 버린 뒤에만 루트를 놓는다.
-    if (auto discarded = packages_.Registry().Discard(packages_.Access(), package); !discarded) {
+    if (auto discarded = packages_.DiscardTemporary(package); !discarded) {
         return discarded;
     }
 

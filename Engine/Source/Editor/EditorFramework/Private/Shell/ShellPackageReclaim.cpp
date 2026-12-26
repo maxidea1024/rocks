@@ -45,8 +45,8 @@ void ShellPackageReclaim::Tick(double seconds) noexcept {
         }
     }
 
-    // 도중에 닫은 패키지는 다시 기다렸다가 거둔다.
-    active_ = error != ErrorCode::None || packages.IsReclaiming();
+    // 도중에 닫은 패키지와 실패한 회수는 다시 기다렸다가 거둔다.
+    active_ = error == ErrorCode::None && packages.IsReclaiming();
 }
 
 } // namespace rocks::editor

@@ -494,6 +494,7 @@ Result<void> EditorPackageSet::DiscardOpen(usize at, StringView cachePath) noexc
     // 버린 큰 bulk가 객체 회수까지 디스크에 남지 않게 한다(7.1절 28).
     if (open_[at].store != nullptr) {
         open_[at].store->DropSpilled();
+        open_[at].store->ReleaseFile();
     }
 
     if (!cachePath.IsEmpty()) {
@@ -536,7 +537,37 @@ Result<void> EditorPackageSet::Reclaim(GcBudget budget) noexcept {
     }
 
     auto stepped = registry_->StepCollection(access, budget);
-    return stepped ? Result<void>::Success() : Result<void>::Failure(stepped.Error());
+    if (!stepped) {
+        // 추적 오류는 수집을 처음으로 되돌린다. 닫은 객체가 남아 있으므로 다시 할 일로 둔다.
+        closedSinceReclaim_ = closedSinceReclaim_ || registry_->CollectionPhase() == GcPhase::Idle;
+        return Result<void>::Failure(stepped.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> EditorPackageSet::ReclaimAll() noexcept {
+    constexpr GcBudget whole{GcBudget::DefaultMaxObjects, 0};
+    while (NeedsReclaim()) {
+        if (auto reclaimed = Reclaim(whole); !reclaimed) {
+            return reclaimed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> EditorPackageSet::DiscardTemporary(ObjectHandle package) noexcept {
+    if (registry_.Get() == nullptr || packageIds_.Find(package) != nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto discarded = registry_->Discard(Access(), package); !discarded) {
+        return discarded;
+    }
+
+    closedSinceReclaim_ = true;
+    return Result<void>::Success();
 }
 
 Result<void> EditorPackageSet::CloseOpened(Span<const AssetId> before) noexcept {

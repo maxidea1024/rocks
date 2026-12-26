@@ -820,6 +820,25 @@ TEST(EditorPackageSet_ReclaimsClosedPackages) {
         CHECK(!set.NeedsReclaim());
         CHECK(set.Registry().Stats().destroyRequested == 0);
 
+        // 집합이 열지 않은 임시 패키지도 버리면 회수할 것이 된다. 연 패키지는 받지 않는다.
+        {
+            const ObjectHandle base = set.Find(FixedId(BaseId))->package;
+            CHECK(set.DiscardTemporary(base).Error() == ErrorCode::InvalidArgument);
+            ConstructionContext transaction(set.Registry(), set.Access());
+            auto temporary = NewPackage(transaction, FixedId(LeafId), PackageKind::Editor);
+            REQUIRE(temporary);
+            auto root = transaction.Commit();
+            REQUIRE(root);
+            CHECK(!set.NeedsReclaim());
+            REQUIRE(set.DiscardTemporary(temporary.Value()));
+            root.Value() = {};
+            CHECK(set.NeedsReclaim());
+            REQUIRE(set.ReclaimAll());
+            CHECK(!set.NeedsReclaim());
+            auto gone = set.Registry().InspectLifecycle(set.Access(), temporary.Value());
+            CHECK(!gone && gone.Error() == ErrorCode::StaleHandle);
+        }
+
         // 회수하는 도중에 집합을 부숴도 새지 않는다.
         REQUIRE(set.Close(FixedId(BaseId)));
         REQUIRE(set.Reclaim(oneObject));

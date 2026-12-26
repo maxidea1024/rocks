@@ -206,7 +206,7 @@ Result<void> EditorPackageSet::WriteDerivedCopy(
     written = written ? WriteCopyFile(info, AssetId{}, absolutePath, warnings, failure)
                       : fail(written.Error());
     // 쓰지 못했어도 버린다. 남으면 같은 id로 다시 만들 수 없다.
-    const Result<void> discarded = registry_->Discard(access, info.package);
+    const Result<void> discarded = DiscardTemporary(info.package);
     return written && !discarded ? fail(discarded.Error()) : Move(written);
 }
 
