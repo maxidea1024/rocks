@@ -177,6 +177,21 @@ TEST(TranslationWorkspace_RowsFollowTheStatusRules) {
     CHECK(!ok.blocked);
     CHECK(workspace.Rows()[workspace.Find(RadiusKey)].entry != IndexNone);
     CHECK(TextOf(workspace, SpeedKey) == "속도");
+
+    // 영역은 text-status와 같고 이름순이다.
+    const Span<const String> areas = workspace.Areas();
+    REQUIRE(areas.Size() == 4);
+    CHECK(areas[0].View() == "Alpha");
+    CHECK(areas[1].View() == "Common");
+    CHECK(areas[2].View() == "Meta.Animation");
+    CHECK(areas[3].View() == "Meta.Lighting");
+    CHECK(workspace.Rows()[workspace.Find("Alpha.Bye")].area == 0);
+    CHECK(ok.area == 1);
+    CHECK(workspace.Rows()[workspace.Find(LoopKey)].area == 2);
+    CHECK(workspace.Rows()[workspace.Find(SpeedKey)].area == 3);
+    for (const TranslationRow& row : workspace.Rows()) {
+        CHECK(!row.noCultureFolder);
+    }
 }
 
 // 저장한 파일의 글자를 고정한다: 확정 네 필드를 정한 순서로 쓰고 다른 항목은 그대로다. 저장한
@@ -368,6 +383,10 @@ TEST(TranslationWorkspace_NeverAddsALanguage) {
     UseScratch(workspace, scratch);
     REQUIRE(workspace.Open(french.Value()));
     CHECK(workspace.Count(TextSourceState::New) == workspace.Rows().Size());
+    for (const TranslationRow& row : workspace.Rows()) {
+        CHECK(row.noCultureFolder);
+    }
+
     CHECK(SaveIs(workspace, "Alpha.Bye", "Au revoir", TranslationWriteResult::NoCultureFolder));
     CHECK(workspace.Problem().Contains("Engine/Content/Localization",
                                        StringComparison::CaseSensitive));

@@ -10,6 +10,7 @@
 #include <Core/FileError.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/TextKey.h>
 #include <Localization/TextMemory.h>
 #include <Platform/Fatal.h>
 #include <TextCatalog/CatalogFiles.h>
@@ -50,7 +51,7 @@ StringView WorkspaceStateName(TranslationReview review) noexcept {
 
 TranslationWorkspace::Contents::Contents() noexcept
     : folders(TextAllocator()), folderViews(TextAllocator()), cultureFolders(TextAllocator()),
-      rows(TextAllocator()) {
+      rows(TextAllocator()), areas(TextAllocator()) {
 }
 
 TranslationWorkspace::TranslationWorkspace() noexcept
@@ -265,6 +266,124 @@ Result<void> TranslationWorkspace::MakeRows(Contents& contents) noexcept {
                                       rejected.Contains(inspection.sources[index].scope));
     }
 
+    if (auto found = FindMissingFolders(contents); !found) {
+        return found;
+    }
+
+    return MakeAreas(contents);
+}
+
+Result<void> TranslationWorkspace::FindMissingFolders(Contents& contents) noexcept {
+    // 언어 항목이 있으면 그 파일이 있으니 폴더도 있다. 나머지는 원문 파일이 정한다.
+    const TextCatalogInspection& inspection = contents.inspection;
+    constexpr uint8 Unknown = 0;
+    constexpr uint8 Exists = 1;
+    constexpr uint8 Missing = 2;
+    Array<uint8> files(TextAllocator());
+    if (auto sized = files.TryResize(inspection.files.Size()); !sized) {
+        return sized;
+    }
+
+    for (uint8& file : files) {
+        file = Unknown;
+    }
+
+    for (usize index = 0; index < contents.rows.Size(); ++index) {
+        TranslationRow& row = contents.rows[index];
+        if (row.entry != IndexNone) {
+            continue;
+        }
+
+        uint8& file = files[inspection.sources[index].file];
+        if (file == Unknown) {
+            StringBuilder<WorkspacePathBytes> path(TextAllocator());
+            auto missing =
+                AppendTextEntryPath(inspection, index, IndexNone, contents.folderViews.View(),
+                                    contents.cultureFolders.View(), contents.culture, path);
+            if (!missing) {
+                return Result<void>::Failure(missing.Error());
+            }
+
+            file = missing.Value().IsEmpty() ? Exists : Missing;
+        }
+
+        row.noCultureFolder = file == Missing;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TranslationWorkspace::MakeAreas(Contents& contents) noexcept {
+    // 만난 순서로 이름을 모은 뒤 이름순으로 바꾼다. 같은 영역의 원문은 대개 이어져 있어 앞 행의
+    // 영역부터 본다.
+    const TextCatalogInspection& inspection = contents.inspection;
+    Array<String> names(TextAllocator());
+    usize last = 0;
+    for (usize index = 0; index < contents.rows.Size(); ++index) {
+        const TextSourceInspection& source = inspection.sources[index];
+        const StringView prefix = TextAreaPrefixOf(source.scope);
+        const StringView stem = source.scope == TextCatalogScope::Code
+                                    ? TextKeyArea(source.key)
+                                    : TextFileStem(inspection.files[source.file].View());
+        const auto matches = [prefix, stem](StringView name) noexcept {
+            return name.ByteCount() == prefix.ByteCount() + stem.ByteCount() &&
+                   name.StartsWith(prefix) && name.EndsWith(stem);
+        };
+        if (last >= names.Size() || !matches(names[last].View())) {
+            last = 0;
+            while (last < names.Size() && !matches(names[last].View())) {
+                ++last;
+            }
+        }
+
+        if (last == names.Size()) {
+            String name(TextAllocator());
+            if (auto assigned = name.TryAssign(prefix); !assigned) {
+                return assigned;
+            }
+
+            if (auto appended = name.TryAppend(stem); !appended) {
+                return appended;
+            }
+
+            if (auto pushed = names.TryPushBack(Move(name)); !pushed) {
+                return pushed;
+            }
+        }
+
+        contents.rows[index].area = last;
+    }
+
+    Array<usize> order(TextAllocator());
+    Array<usize> places(TextAllocator());
+    if (auto reserved = order.TryReserve(names.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto sized = places.TryResize(names.Size()); !sized) {
+        return sized;
+    }
+
+    for (usize index = 0; index < names.Size(); ++index) {
+        (void)order.TryPushBack(index);
+    }
+
+    algo::Sort(order.View(), [&names](usize left, usize right) noexcept {
+        return StringView::CompareBytes(names[left].View(), names[right].View()) < 0;
+    });
+    if (auto reserved = contents.areas.TryReserve(names.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize place = 0; place < order.Size(); ++place) {
+        places[order[place]] = place;
+        (void)contents.areas.TryPushBack(Move(names[order[place]]));
+    }
+
+    for (TranslationRow& row : contents.rows) {
+        row.area = places[row.area];
+    }
+
     return Result<void>::Success();
 }
 
@@ -278,6 +397,10 @@ Span<const TranslationRow> TranslationWorkspace::Rows() const noexcept {
 
 const TextCatalogInspection& TranslationWorkspace::Inspection() const noexcept {
     return contents_.inspection;
+}
+
+Span<const String> TranslationWorkspace::Areas() const noexcept {
+    return contents_.areas.View();
 }
 
 usize TranslationWorkspace::Count(TextSourceState state) const noexcept {

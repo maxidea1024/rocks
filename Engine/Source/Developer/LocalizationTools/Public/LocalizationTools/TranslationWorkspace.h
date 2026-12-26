@@ -23,6 +23,10 @@ struct TranslationRow {
     // 거부됐거나 언어 파일 둘에 있거나, 항목이 없는데 같은 범위의 언어 파일이 통째로 거부됐다. 그
     // 파일을 손으로 고쳐야 한다(까닭은 Inspection().diagnostics).
     bool blocked = false;
+    // 참이면 이 행을 쓸 파일의 언어 폴더가 없다(Save가 NoCultureFolder를 돌려준다).
+    bool noCultureFolder = false;
+    // 영역(TranslationWorkspace::Areas 색인)이다.
+    usize area = 0;
 };
 
 // 저장할 때 적는 확정 상태다(번역 파일의 state).
@@ -99,6 +103,10 @@ public:
     // 원문마다의 행이다. 다음 읽기(Open·Reload·Written인 Save·Clear)까지 유효하다.
     Span<const TranslationRow> Rows() const noexcept;
 
+    // 행이 있는 영역의 이름이다(byte 순, 겹치지 않는다). text-status의 영역과 같다: 코드 문구는
+    // 키의 첫 segment, 메타데이터는 `Meta.<모듈>`, 에셋은 `Assets.<폴더>`다. 수명은 Rows()와 같다.
+    Span<const String> Areas() const noexcept;
+
     // 읽은 원문·언어 항목·진단이다(행 번호 = sources 색인). 수명은 Rows()와 같다.
     const TextCatalogInspection& Inspection() const noexcept;
 
@@ -153,6 +161,7 @@ private:
         CultureTag culture;
         TextCatalogInspection inspection;
         Array<TranslationRow> rows;
+        Array<String> areas;
         usize counts[TextSourceStateCount] = {};
     };
 
@@ -160,6 +169,8 @@ private:
     Result<void> Load(const CultureTag& culture) noexcept;
     Result<void> ReadContents(Contents& contents) noexcept;
     Result<void> MakeRows(Contents& contents) noexcept;
+    static Result<void> FindMissingFolders(Contents& contents) noexcept;
+    static Result<void> MakeAreas(Contents& contents) noexcept;
     const TranslationRow& RowAt(usize row) const noexcept;
     Result<TranslationWriteResult> Write(usize row, StringView text, StringView state,
                                          bool clear) noexcept;
