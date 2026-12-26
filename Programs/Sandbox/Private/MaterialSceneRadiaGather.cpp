@@ -52,6 +52,9 @@ constexpr GatherPhase GatherPhases[] = {
       RadiaTranslucencyCase::None, false}},
     {GatherSettleFrames, {RadiaGatherCheck::NoWorldProbes, false, false, false, true, false}},
     {GatherSettleFrames, {RadiaGatherCheck::Occlusion, true, false, false, true, true, true}},
+    {GatherSettleFrames,
+     {RadiaGatherCheck::RayOcclusion, true, false, false, true, true, true, 0, false,
+      RadiaTranslucencyCase::None, true, true}},
     {GatherSettleFrames, {RadiaGatherCheck::Reflection, true, false, false, true, true, false, 1}},
     {GatherSettleFrames,
      {RadiaGatherCheck::ReflectionHalf, true, false, false, true, true, false, 2}},
@@ -142,6 +145,8 @@ const char* CheckName(RadiaGatherCheck check) noexcept {
         return "no world probes";
     case RadiaGatherCheck::Occlusion:
         return "short range occlusion";
+    case RadiaGatherCheck::RayOcclusion:
+        return "short range occlusion, traced with rays";
     case RadiaGatherCheck::Reflection:
         return "traced reflections";
     case RadiaGatherCheck::ReflectionHalf:
@@ -292,7 +297,7 @@ struct GatherFrameCounts {
 
 // 이 장치가 그리는 단계인가다.
 bool DrawsPhase(const GatherPhase& phase, bool rayTracing) noexcept {
-    return rayTracing || phase.step.rayTracing;
+    return rayTracing || (phase.step.rayTracing && !phase.step.rayOcclusion);
 }
 
 // 표면 화소마다의 누적된 프레임 수를 센다.
@@ -461,6 +466,7 @@ render::RendererSystemSettings RadiaGatherSceneSettings(const RadiaGatherSceneSt
     settings.radia.occlusion.enabled = step.occlusion;
     settings.radia.reflection.downsample = math::Max(step.reflection, 1u);
     settings.radia.rayTracing.enabled = step.rayTracing;
+    settings.radia.rayTracing.shortRangeOcclusion = step.rayOcclusion;
     SetRadiaTranslucencySettings(step.translucency, settings.radia.translucency);
     settings.heterogeneousVolume = RadiaSmokeSettings(step.translucency);
     return settings;
@@ -540,7 +546,7 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
         return;
     }
 
-    if (step.check == RadiaGatherCheck::Occlusion) {
+    if (step.check == RadiaGatherCheck::Occlusion || step.check == RadiaGatherCheck::RayOcclusion) {
         CheckRadiaOcclusion(view, RadiaGatherSceneSettings(step).radia, gather, check);
         CheckComposition(view, images, true, check);
         return;

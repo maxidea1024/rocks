@@ -3367,6 +3367,9 @@ private:
     Result<ConstantBlock*> RadiaViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     // surface cache 조명의 자원을 그래프에 둔다(37.5h절 3 — 표와 surface cache를 준비한 뒤).
     Result<void> PrepareRadiaLighting(const SceneGpuFrame& frame, RenderSceneId scene) noexcept;
+    // view의 광선 추적 장면을 채운다. 없는 view와 장치는 그대로 두고 거리장을 추적한다
+    // (Docs/Design/RayScene 5.1절).
+    void FillRadiaRays(RenderSceneId scene, ViewId view, RadiaRaySceneBinding& out) const noexcept;
     // 비추는 첫 view에서 이번 몫의 surface cache를 비춘다(37.5h절 4.2–4.6). 다른 view에서는
     // 아무것도 하지 않는다. inputs에는 공유 상수와 광원 텍스처를 채워 넘긴다.
     Result<void> AddRadiaLighting(const SceneGpuFrame& frame, RenderSceneId scene, usize viewIndex,

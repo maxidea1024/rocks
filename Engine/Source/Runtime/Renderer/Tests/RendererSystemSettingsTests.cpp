@@ -385,9 +385,16 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.radia.hardware_ray_tracing", "false"));
     REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.probes", "false"));
     REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.reflections", "false"));
+    REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.direct_shadows", "false"));
+    REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.radiosity", "false"));
+    REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.world_probes", "false"));
+    REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.translucency_volume", "false"));
+    REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.short_range_occlusion", "true"));
     REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.bias", "0.5"));
     REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.normal_bias", "0.25"));
     REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.pullback", "4"));
+    REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.shadow_bias", "2"));
+    REQUIRE(Assign(context, "render.radia.hardware_ray_tracing.shadow_end_bias", "3"));
     REQUIRE(Assign(context, "render.radia.visualize.card_distance", "750"));
     REQUIRE(Assign(context, "render.radia.visualize.card_index", "4"));
     REQUIRE(Assign(context, "render.radia.visualize.card_direction", "2"));
@@ -504,7 +511,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     radia.reflection = render::RadiaReflectionSettings{
         false, 2, 0.3f, 0.2f,  0.2f, 0.3f, 20.0f, false, 30,   0.01f, 0.02f, false, false, 1000.0f,
         false, 6, 4.0f, false, 8,    2.0f, 0.05f, false, 6.0f, 7,     false, true,  false};
-    radia.rayTracing = render::RadiaRayTracingSettings{false, false, false, 0.5f, 0.25f, 4.0f};
+    radia.rayTracing = render::RadiaRayTracingSettings{
+        false, false, false, false, false, false, false, true, 0.5f, 0.25f, 4.0f, 2.0f, 3.0f};
     radia.translucency = render::RadiaTranslucencySettings{
         false, false, 16,    4000.0f, false, 2,       4,    10.0f, -1.0f, 2.0f, false, 2,
         3.0f,  false, false, 0.5f,    false, 1500.0f, 1.5f, 32,    16,    64,   50,    5.0f};

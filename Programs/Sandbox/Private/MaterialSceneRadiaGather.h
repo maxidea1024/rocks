@@ -34,6 +34,8 @@ enum class RadiaGatherCheck : rocks::uint8 {
     NoWorldProbes,
     // 짧은 거리 AO를 켠 그림이다(37.5n절 7). 다른 그림은 AO를 끈다.
     Occlusion,
+    // 짧은 거리 AO를 광선으로 찾은 같은 그림이다. 광선 추적이 되는 장치에만 있다.
+    RayOcclusion,
     // 반사를 추적한 그림이다(37.5o절). 방의 모든 표면을 추적한다. 장면 색의 합성도 본다.
     Reflection,
     // 2 × 2픽셀에 광선 하나로 같은 그림을 그린다.
@@ -68,11 +70,14 @@ struct RadiaGatherSceneStep {
     RadiaTranslucencyCase translucency = RadiaTranslucencyCase::None;
     // 장치가 되면 광선으로 추적한다.
     bool rayTracing = true;
+    // 짧은 거리 AO를 화면의 깊이 대신 광선으로 찾는다.
+    bool rayOcclusion = false;
     // 장면 색을 평균에 더하는 몇 번째 프레임인가다(1부터 센다). 0이면 더하지 않는다.
     rocks::uint32 averaged = 0;
 };
 
-// rayTracing은 장치가 광선을 추적하는가다. 못 하는 장치는 거리장과 견주는 단계를 건너뛴다.
+// rayTracing은 장치가 광선을 추적하는가다. 못 하는 장치는 거리장과 견주는 단계를 건너뛰고, 짧은
+// 거리 AO를 광선으로 찾는 단계도 건너뛴다.
 rocks::uint32 RadiaGatherSceneFrames(bool rayTracing) noexcept;
 RadiaGatherSceneStep RadiaGatherSceneStepOf(rocks::uint32 frame, bool rayTracing) noexcept;
 

@@ -90,6 +90,9 @@ inline constexpr shader::ShaderTypeDesc TileLightsComputeDesc =
     MakeType(RadiaTileLightsComputeType, "/Engine/Private/Radia/RadiaTileLights.rsf",
              shader::ShaderStageCompute, LightingLayouts);
 inline constexpr shader::ShaderTypeDesc LightShadowComputeDesc = MakeLightShadowType();
+inline constexpr shader::ShaderTypeDesc LightRayShadowComputeDesc =
+    MakeRayType(RadiaLightRayShadowComputeType, "/Engine/Private/Radia/RadiaLightRayShadow.rsf",
+                LightingLayouts);
 inline constexpr shader::ShaderTypeDesc DirectLightingComputeDesc =
     MakeType(RadiaDirectLightingComputeType, "/Engine/Private/Radia/RadiaDirectLighting.rsf",
              shader::ShaderStageCompute, LightingLayouts);
@@ -100,6 +103,9 @@ inline constexpr shader::ShaderTypeDesc RadiosityTilesComputeDesc =
 inline constexpr shader::ShaderTypeDesc RadiosityTraceComputeDesc =
     MakeType(RadiaRadiosityTraceComputeType, "/Engine/Private/Radia/RadiaRadiosityTrace.rsf",
              shader::ShaderStageCompute, RadiosityTraceLayouts);
+inline constexpr shader::ShaderTypeDesc RadiosityRayTraceComputeDesc =
+    MakeRayType(RadiaRadiosityRayTraceComputeType,
+                "/Engine/Private/Radia/RadiaRadiosityRayTrace.rsf", RadiosityTraceLayouts);
 inline constexpr shader::ShaderTypeDesc RadiosityFilterComputeDesc =
     MakeType(RadiaRadiosityFilterComputeType, "/Engine/Private/Radia/RadiaRadiosityFilter.rsf",
              shader::ShaderStageCompute, RadiosityLayouts);

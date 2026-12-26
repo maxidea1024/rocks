@@ -483,13 +483,32 @@ TEST(RendererRayScenes_RadiaViewsTraceRays) {
     CHECK(!ViewTracesRadiaRays(plain, caps, settings) &&
           !ViewTracesRadiaRays(radia, IndirectLightingCaps{}, settings));
 
-    settings.probes = false;
+    // 반사만 켜면 추적하는 반사가 있는 view만 쓴다.
+    RadiaRayTracingSettings none;
+    none.probes = none.reflections = none.directShadows = none.radiosity = false;
+    none.worldProbes = none.translucencyVolume = none.shortRangeOcclusion = false;
+    settings = none;
+    settings.reflections = true;
     CHECK(ViewTracesRadiaRays(radia, caps, settings));
     CHECK(!ViewTracesRadiaRays(forward, caps, settings) &&
           !ViewTracesRadiaRays(probesOnly, caps, settings));
 
-    settings.reflections = false;
-    CHECK(!ViewTracesRadiaRays(radia, caps, settings));
+    CHECK(!ViewTracesRadiaRays(radia, caps, none));
+
+    // 나머지는 하나만 켜도 모든 Radia view가 쓴다.
+    bool RadiaRayTracingSettings::* const features[] = {
+        &RadiaRayTracingSettings::probes,
+        &RadiaRayTracingSettings::directShadows,
+        &RadiaRayTracingSettings::radiosity,
+        &RadiaRayTracingSettings::worldProbes,
+        &RadiaRayTracingSettings::translucencyVolume,
+        &RadiaRayTracingSettings::shortRangeOcclusion};
+    for (bool RadiaRayTracingSettings::* const feature : features) {
+        settings = none;
+        settings.*feature = true;
+        CHECK(ViewTracesRadiaRays(forward, caps, settings) &&
+              !ViewTracesRadiaRays(plain, caps, settings));
+    }
 
     settings = RadiaRayTracingSettings{};
     settings.enabled = false;

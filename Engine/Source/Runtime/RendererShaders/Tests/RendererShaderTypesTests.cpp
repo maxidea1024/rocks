@@ -166,7 +166,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 더해졌다.
     // 지형 voxel화 CS(머티리얼 — 45.2.12절 TNR1d3c)가 더해졌다.
     // Radia의 하드웨어 광선 추적 CS 둘(RayScene 5.3절 RT4)이 더해졌다.
-    REQUIRE(types.Size() == 458);
+    REQUIRE(types.Size() == 463);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");

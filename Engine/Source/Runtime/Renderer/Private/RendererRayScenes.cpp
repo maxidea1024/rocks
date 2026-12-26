@@ -9,15 +9,19 @@ namespace rocks::render {
 
 bool ViewTracesRadiaRays(const ViewDesc& view, const IndirectLightingCaps& caps,
                          const RadiaRayTracingSettings& settings) noexcept {
-    if (!settings.enabled || !(settings.probes || settings.reflections)) {
+    if (!settings.enabled) {
         return false;
     }
 
-    // 반사는 화면 probe를 구한 view만 추적한다(RendererGpu::AddRadiaGather).
+    // 반사가 아닌 기능은 Radia GI를 그리는 모든 view에 있다. 반사도 화면 probe를 구한 view만
+    // 추적한다(RendererGpu::AddRadiaGather).
+    const bool everyView = settings.probes || settings.directShadows || settings.radiosity ||
+                           settings.worldProbes || settings.translucencyVolume ||
+                           settings.shortRangeOcclusion;
     const IndirectLightingResolution methods =
         ResolveIndirectLightingMethods(view.post, view.renderPath, caps);
     return methods.gi == DynamicGiMethod::Radia &&
-           (settings.probes || methods.reflection == ReflectionMethod::Radia);
+           (everyView || (settings.reflections && methods.reflection == ReflectionMethod::Radia));
 }
 
 RendererRayScenes::RendererRayScenes(Allocator& allocator) noexcept

@@ -11,6 +11,7 @@
 #include <RendererShaders/RadiaProbeShaderParameters.h>
 #include <RendererShaders/RadiaProbeShaderParameters.shaderparams.h>
 #include <RendererShaders/RadiaShaderTypes.h>
+#include <RendererShaders/RaySceneShaderTypes.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Shared/RadiaLightingLayout.h>
 #include <Shared/RadiaProbeLayout.h>
@@ -21,6 +22,7 @@
 #include "PostPassHelpers.h"
 #include "RadiaLightingPasses.h"
 #include "RadiaProbePasses.h"
+#include "RadiaRayBindings.h"
 #include "RadiaTraceBindings.h"
 
 namespace rocks::render {
@@ -43,11 +45,15 @@ TraceScopeName RadiaProbeIrradiancePassName("Renderer.RadiaProbeIrradiance");
 TraceScopeName RadiaProbeRoughPassName("Renderer.RadiaProbeRough");
 TraceScopeName RadiaProbeIntegratePassName("Renderer.RadiaProbeIntegrate");
 TraceScopeName RadiaShortRangeOcclusionPassName("Renderer.RadiaShortRangeOcclusion");
+TraceScopeName RadiaShortRangeRayOcclusionPassName("Renderer.RadiaShortRangeRayOcclusion");
 TraceScopeName RadiaGatherTemporalPassName("Renderer.RadiaGatherTemporal");
 
 // thread 하나가 probe나 광선 하나인 CS와, 타일 하나인 CS의 묶음 크기다.
 constexpr uint32 RadiaProbeLinearGroup = 64;
 constexpr uint32 RadiaProbeTileGroup = 8;
+// 짧은 거리 AO의 광선 수를 늘리는 모으기 품질이다(UE LumenShortRangeAOHardwareRayTracing.cpp).
+constexpr float RadiaOcclusionFineQuality = 2.0f;
+constexpr float RadiaOcclusionFinestQuality = 6.0f;
 using RadiaProbeRecorder = radia_probe::Recorder<RadiaProbeParameters, RadiaProbeConstants>;
 
 // 읽는 버퍼의 이름은 CS마다 열여섯, 쓰는 자원의 이름은 여덟까지다. 그래서 거리장을 추적하는 쪽과
@@ -86,6 +92,9 @@ graphics::PipelineBindingNames RadiaGatherNames() noexcept {
     graphics::PipelineBindingNames names;
     names.bufferViews[0] = RadiaProbeHeadersName;
     names.bufferViews[1] = RadiaProbePixelsName;
+    names.bufferViews[2] = RaySceneName;
+    names.bufferViews[3] = RayGeometriesName;
+    names.bufferViews[4] = RayTrianglesName;
     names.writableTextures[0] = RadiaGatherTargetName;
     names.writableTextures[1] = RadiaSceneDepthTargetName;
     names.writableTextures[2] = RadiaOcclusionTargetName;
@@ -146,6 +155,15 @@ IntVec2 RadiaOcclusionSizeOf(const RadiaProbeInputs& inputs) noexcept {
 // 확산 간접광의 크기다. 앞면과 뒷면, 거친 반사, 짧은 거리 AO를 위아래로 둔다.
 IntVec2 RadiaGatherSizeOf(IntVec2 renderSize, bool rough, bool occlusion) noexcept {
     return IntVec2{renderSize.x, renderSize.y * (2 + (rough ? 1 : 0) + (occlusion ? 1 : 0))};
+}
+
+// 짧은 거리 AO를 찾는 픽셀 하나의 광선 수다(UE
+// LumenShortRangeAOHardwareRayTracing.cpp와 같은 품질에서 는다).
+float RadiaOcclusionRaysOf(const RadiaProbeInputs& inputs) noexcept {
+    const float quality = inputs.quality.finalGatherQuality;
+    return quality >= RadiaOcclusionFinestQuality ? 16.0f
+           : quality >= RadiaOcclusionFineQuality ? 8.0f
+                                                  : 4.0f;
 }
 
 // 이웃과 섞는 횟수다.
@@ -488,6 +506,7 @@ Result<const RadiaProbeParameters*> MakeRadiaGatherParameters(RenderGraph& graph
         views.Read(previous ? inputs.previous.sceneDepth : fallback.Value());
     parameters->radiaGatherTarget.view = views.Write(target);
     parameters->radiaSceneDepthTarget.view = views.Write(targets.sceneDepth);
+    radia_trace::FillRaySceneBinding(inputs.rayScene, *parameters);
     if (!work.occlusion.IsNull()) {
         parameters->radiaOcclusionTarget.view = views.Write(work.occlusion);
     }
@@ -512,18 +531,24 @@ Result<void> AddRadiaGatherPasses(const SceneGpuFrame& frame, const RadiaProbeSh
     const RadiaProbeSettings& settings = inputs.settings.probe;
     const RadiaOcclusionSettings& occlusion = inputs.settings.occlusion;
     const bool occludes = work.targets.occlusion;
+    // 닿는 거리(픽셀)는 probe 간격의 두 배다. probe가 나타내지 못하는 크기까지다.
+    const float reach = 2.0f * static_cast<float>(inputs.layout.tileSize);
+    const RadiaRayTracingSettings& rays = inputs.settings.rayTracing;
+    const bool tracesRays = radia_trace::TracesRays(
+        rays, inputs.rayScene, shaders.rayOcclusion.shader, rays.shortRangeOcclusion);
     const Step steps[] = {
         {shaders.integrate, RadiaProbeIntegratePassName, work.integrated,
          shader::ShaderFloat4{RadiaGatherJitterWidth(inputs.quality.finalGatherQuality), 0.0f, 0.0f,
                               0.0f},
          inputs.renderSize},
-        // 닿는 거리는 probe 간격의 두 배다. probe가 나타내지 못하는 크기까지다.
         {shaders.occlusion, RadiaShortRangeOcclusionPassName, work.occlusion,
          shader::ShaderFloat4{static_cast<float>(occlusion.slices),
-                              static_cast<float>(occlusion.steps),
-                              2.0f * static_cast<float>(inputs.layout.tileSize),
+                              static_cast<float>(occlusion.steps), reach,
                               1.0f / math::Max(occlusion.foregroundFraction, 1.0e-3f)},
-         RadiaOcclusionSizeOf(inputs), occludes},
+         RadiaOcclusionSizeOf(inputs), occludes && !tracesRays},
+        {shaders.rayOcclusion, RadiaShortRangeRayOcclusionPassName, work.occlusion,
+         shader::ShaderFloat4{RadiaOcclusionRaysOf(inputs), rays.normalBias, reach, 0.0f},
+         RadiaOcclusionSizeOf(inputs), occludes && tracesRays},
         {shaders.temporal, RadiaGatherTemporalPassName, work.targets.gather,
          shader::ShaderFloat4{
              RadiaGatherFrameLimit(settings, inputs.quality.finalGatherLightingUpdateSpeed),
@@ -569,7 +594,7 @@ Result<void> AddRadiaRemainingTrace(const SceneGpuFrame& frame, const RadiaProbe
                                     const RadiaProbeInputs& inputs, const RadiaProbeWork& work,
                                     const RadiaProbeParameters& parameters,
                                     const RadiaProbeConstants& constants) noexcept {
-    if (radia_trace::TracesRays(inputs, shaders.rayTrace, inputs.settings.rayTracing.probes)) {
+    if (radia_trace::ProbesTraceRays(inputs, shaders.rayTrace, inputs.settings.rayTracing.probes)) {
         return radia_trace::AddRayTracePass(frame, inputs, shaders.rayTrace, parameters, constants,
                                             RadiaProbeRayTracePassName, work.remainingArguments);
     }
@@ -702,8 +727,16 @@ Result<void> OpenRadiaProbes(Allocator& allocator, ShaderSet& shaders,
         }
     }
 
-    if (auto rays = radia_trace::OpenRayPass(allocator, shaders, slots,
-                                             RadiaProbeRayTraceComputeType, opened.rayTrace);
+    if (auto rays = radia_trace::OpenRayPass<RadiaProbeParameters>(
+            allocator, shaders, slots, RadiaProbeRayTraceComputeType, radia_trace::RayNames(),
+            opened.rayTrace);
+        !rays) {
+        return rays;
+    }
+
+    if (auto rays = radia_trace::OpenRayPass<RadiaProbeParameters>(
+            allocator, shaders, slots, RadiaShortRangeRayOcclusionComputeType, screen,
+            opened.rayOcclusion);
         !rays) {
         return rays;
     }

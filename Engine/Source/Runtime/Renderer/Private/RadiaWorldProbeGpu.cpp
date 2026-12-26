@@ -3,6 +3,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Platform/Memory.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/InstanceCullingGpu.h>
@@ -12,6 +13,7 @@
 #include <RendererShaders/RadiaShaderTypes.h>
 #include <RendererShaders/RadiaWorldProbeShaderParameters.h>
 #include <RendererShaders/RadiaWorldProbeShaderParameters.shaderparams.h>
+#include <RendererShaders/RaySceneShaderTypes.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Shared/RadiaLightingLayout.h>
 #include <Shared/RadiaProbeLayout.h>
@@ -23,6 +25,8 @@
 #include "PostPassHelpers.h"
 #include "RadiaLightingPasses.h"
 #include "RadiaProbePasses.h"
+#include "RadiaRayBindings.h"
+#include "RadiaTraceBindings.h"
 
 namespace rocks::render {
 
@@ -37,6 +41,7 @@ TraceScopeName WorldProbeRankPassName("Renderer.RadiaWorldProbeRank");
 TraceScopeName WorldProbeBudgetPassName("Renderer.RadiaWorldProbeBudget");
 TraceScopeName WorldProbeSelectPassName("Renderer.RadiaWorldProbeSelect");
 TraceScopeName WorldProbeTracePassName("Renderer.RadiaWorldProbeTrace");
+TraceScopeName WorldProbeRayTracePassName("Renderer.RadiaWorldProbeRayTrace");
 TraceScopeName WorldProbeFilterPassName("Renderer.RadiaWorldProbeFilter");
 
 constexpr char WorldProbeCellsLabel[] = "RadiaWorldProbeCells";
@@ -79,6 +84,16 @@ graphics::PipelineBindingNames WorldProbeNames() noexcept {
     names.writableTextures[5] = RadiaWorldProbeTracedRadianceTargetName;
     names.writableTextures[6] = RadiaWorldProbeHitDistanceTargetName;
     names.writableTextures[7] = RadiaWorldProbeRadianceTargetName;
+    return names;
+}
+
+// 광선을 추적하는 CS는 전역 거리장 셋 대신 광선 추적 장면을 읽는다. 읽는 버퍼의 이름은
+// 열여섯까지다.
+graphics::PipelineBindingNames WorldProbeRayNames() noexcept {
+    graphics::PipelineBindingNames names = WorldProbeNames();
+    names.bufferViews[7] = RaySceneName;
+    names.bufferViews[8] = RayGeometriesName;
+    names.bufferViews[9] = RayTrianglesName;
     return names;
 }
 
@@ -125,9 +140,9 @@ RadiaWorldProbeConstants MakeWorldProbeConstants(const RadiaProbeInputs& inputs,
     constants.worldProbeUpdate =
         shader::ShaderUint4{placement.Number(), settings.keepFrames, budget.cost,
                             settings.spatialFilter ? RadiaWorldProbeFlagFilter : 0u};
-    constants.worldProbeScreen =
-        shader::ShaderUint4{static_cast<uint32>(inputs.layout.ProbeAtlasSize().x),
-                            inputs.layout.maxProbes, inputs.surface.size, 0u};
+    constants.worldProbeScreen = shader::ShaderUint4{
+        static_cast<uint32>(inputs.layout.ProbeAtlasSize().x), inputs.layout.maxProbes,
+        inputs.surface.size, platform::BitCast<uint32>(inputs.rayScene.radius)};
     constants.worldProbeTrace = shader::ShaderFloat4{
         RadiaMaxTraceDistanceOf(inputs.settings, inputs.quality), settings.downsampleDistance,
         layout.cachedPreExposure, math::DegreesToRadians(settings.spatialFilterMaxHitAngle)};
@@ -229,6 +244,7 @@ struct RadiaWorldProbeGpu::Work {
 
         FillGlobalDistanceFieldBinding(inputs.globalField, *parameters);
         parameters->globalDistanceFieldPageObjects.view = inputs.globalField.pageObjects;
+        radia_trace::FillRaySceneBinding(inputs.rayScene, *parameters);
         parameters->radiaCards.view = inputs.scene.cards;
         parameters->radiaMeshCards.view = inputs.scene.meshCards;
         parameters->radiaPages.view = inputs.scene.pages;
@@ -298,6 +314,13 @@ Result<void> OpenRadiaWorldProbes(Allocator& allocator, ShaderSet& shaders,
         if (!made) {
             return made;
         }
+    }
+
+    if (auto rays = radia_trace::OpenRayPass<RadiaWorldProbeParameters>(
+            allocator, shaders, slots, RadiaWorldProbeRayTraceComputeType, WorldProbeRayNames(),
+            opened.rayTrace);
+        !rays) {
+        return rays;
     }
 
     out = Move(opened);
@@ -601,8 +624,12 @@ RadiaWorldProbeGpu::UpdateView(const SceneGpuFrame& frame, const RadiaLightingSh
         return Out::Failure(added.Error());
     }
 
+    const RadiaRayTracingSettings& rayTracing = inputs.settings.rayTracing;
+    const bool rays = radia_trace::TracesRays(rayTracing, inputs.rayScene, shaders_.rayTrace.shader,
+                                              rayTracing.worldProbes);
     recorder.Add(
-        shaders_.trace, names, WorldProbeTracePassName, ComputeGroupCount{},
+        rays ? shaders_.rayTrace : shaders_.trace, rays ? WorldProbeRayNames() : names,
+        rays ? WorldProbeRayTracePassName : WorldProbeTracePassName, ComputeGroupCount{},
         engine_compute::IndirectGroups{work.tileArguments, RadiaLightingArgumentsPerElement});
     recorder.Add(
         shaders_.filter, names, WorldProbeFilterPassName, ComputeGroupCount{},

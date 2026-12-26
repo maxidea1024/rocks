@@ -1,7 +1,6 @@
 // 화면에서 끝나지 않은 반사 광선을 하드웨어 광선 추적으로 잇는다(엔진 셰이더 타입 RadiaReflectionRayTraceCompute —
 // Docs/Design/RayScene 5.3절, UE LumenReflectionHardwareRayTracing.usf). thread 하나가 광선 하나다.
 // RadiaReflectionFieldTrace.rsf와 같은 광선을 받고 같은 것을 적는다.
-#define RADIA_RAY_TRACE 1
 #include "/Engine/Private/Radia/RadiaRayTrace.rsh"
 #include "/Engine/Private/Radia/RadiaReflectionTraceResult.rsh"
 

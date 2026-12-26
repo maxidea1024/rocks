@@ -1220,7 +1220,10 @@ internal static class ShaderParameterGenerator
     {
         foreach (ResourceEntry resource in declaration.Resources.Where(entry => entry.Declaration is not null))
         {
-            text.Append(CultureInfo.InvariantCulture, $"{resource.Declaration} {resource.Name};\n");
+            // 가속 구조를 선언하지 못하는 형식이 있다. 그 형식의 셰이더도 같은 구조체의 다른 자원을 쓴다(7.2절 14항).
+            bool guarded = resource.Shape == "AccelerationStructure";
+            string declared = string.Create(CultureInfo.InvariantCulture, $"{resource.Declaration} {resource.Name};\n");
+            text.Append(guarded ? $"#if ROCKS_FEATURE_RAY_QUERY\n{declared}#endif\n" : declared);
             if (resource.Sampler != "None")
             {
                 string state = resource.Sampler == "Comparison" ? "SamplerComparisonState" : "SamplerState";

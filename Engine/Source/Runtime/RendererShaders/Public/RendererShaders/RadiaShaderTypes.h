@@ -51,12 +51,16 @@ ROCKS_SHADER_TYPE_NAME(RadiaDirectLightingComputeType, "RadiaDirectLightingCompu
 ROCKS_SHADER_TYPE_NAME(RadiaLightingCombineComputeType, "RadiaLightingCombineCompute");
 // RadiaLightShadowCompute가 directional 광원에 메시마다의 거리장을 추적하는가다(0·1 — 37.5i절).
 inline constexpr char RadiaMeshShadowsDimension[] = "RADIA_MESH_SHADOWS";
+// 가려짐을 하드웨어 광선 추적으로 구한다(Docs/Design/RayScene 5.4절). 이름에 Ray가 있는 타입은
+// ShaderFeatureRayQuery가 없는 형식에는 없다.
+ROCKS_SHADER_TYPE_NAME(RadiaLightRayShadowComputeType, "RadiaLightRayShadowCompute");
 // RadiaLightingCombineCompute가 새 간접광을 atlas로 옮기는가다(0·1 — 37.5k절).
 inline constexpr char RadiaStoreIndirectDimension[] = "RADIA_STORE_INDIRECT";
 
 // 간접광(radiosity)의 CS들이다(37.5k절): 추적할 view 고르기, 광선, 공간 필터, SH, texel의 조도.
 ROCKS_SHADER_TYPE_NAME(RadiaRadiosityTilesComputeType, "RadiaRadiosityTilesCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaRadiosityTraceComputeType, "RadiaRadiosityTraceCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaRadiosityRayTraceComputeType, "RadiaRadiosityRayTraceCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaRadiosityFilterComputeType, "RadiaRadiosityFilterCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaRadiosityProbesComputeType, "RadiaRadiosityProbesCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaRadiosityIntegrateComputeType, "RadiaRadiosityIntegrateCompute");
@@ -88,8 +92,10 @@ ROCKS_SHADER_TYPE_NAME(RadiaProbeRoughComputeType, "RadiaProbeRoughCompute");
 // 픽셀마다 probe에서 읽기와 시간 누적이다(37.5m절 6).
 ROCKS_SHADER_TYPE_NAME(RadiaProbeIntegrateComputeType, "RadiaProbeIntegrateCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaGatherTemporalComputeType, "RadiaGatherTemporalCompute");
-// 화면의 깊이로 찾는 짧은 거리 AO다(37.5n절 7).
+// 화면의 깊이나 하드웨어 광선 추적으로 찾는 짧은 거리 AO다(37.5n절 7, RayScene 5.4절).
 ROCKS_SHADER_TYPE_NAME(RadiaShortRangeOcclusionComputeType, "RadiaShortRangeOcclusionCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaShortRangeRayOcclusionComputeType,
+                       "RadiaShortRangeRayOcclusionCompute");
 // 추적하는 반사(37.5o절 5·6): 타일을 고르고, 광선을 고르고, 화면을 추적하고, 끝나지 않은 광선을
 // 모으고, 거리장을 추적하고, 이웃 광선을 모으고, 지난 프레임과 섞고, 흔들리는 픽셀을 이웃과 섞는다.
 ROCKS_SHADER_TYPE_NAME(RadiaReflectionTilesComputeType, "RadiaReflectionTilesCompute");
@@ -109,11 +115,13 @@ ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeRankComputeType, "RadiaWorldProbeRankCompu
 ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeBudgetComputeType, "RadiaWorldProbeBudgetCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeSelectComputeType, "RadiaWorldProbeSelectCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeTraceComputeType, "RadiaWorldProbeTraceCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeRayTraceComputeType, "RadiaWorldProbeRayTraceCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeFilterComputeType, "RadiaWorldProbeFilterCompute");
 // 반투명과 안개가 받는 간접광 볼륨이다(37.5p절 4): world probe에 표시하고, 추적하고, 이웃 칸과
 // 섞고, 지난 프레임과 섞고, probe의 빛과 한 텍스처에 담는다.
 ROCKS_SHADER_TYPE_NAME(RadiaTranslucencyMarkComputeType, "RadiaTranslucencyMarkCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaTranslucencyTraceComputeType, "RadiaTranslucencyTraceCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaTranslucencyRayTraceComputeType, "RadiaTranslucencyRayTraceCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaTranslucencyFilterComputeType, "RadiaTranslucencyFilterCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaTranslucencyTemporalComputeType, "RadiaTranslucencyTemporalCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaTranslucencyPackComputeType, "RadiaTranslucencyPackCompute");

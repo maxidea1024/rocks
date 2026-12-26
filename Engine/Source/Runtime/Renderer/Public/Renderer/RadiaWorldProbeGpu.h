@@ -35,6 +35,8 @@ struct RadiaWorldProbeShaders {
     RadiaProbeShaderPass budget;
     RadiaProbeShaderPass select;
     RadiaProbeShaderPass trace;
+    // 하드웨어 광선 추적이다. 셰이더 집합이나 장치가 받지 않으면 닫혀 있고 trace를 쓴다.
+    RadiaProbeShaderPass rayTrace;
     RadiaProbeShaderPass filter;
 
     bool IsOpen() const noexcept {

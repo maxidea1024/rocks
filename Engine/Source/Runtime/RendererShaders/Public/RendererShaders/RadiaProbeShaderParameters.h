@@ -26,6 +26,13 @@ namespace rocks::render {
 // 샘플러는 bilinear clamp, surface cache 둘은 point clamp, 거리장은 bilinear clamp다.
 ROCKS_SHADER_PARAMETERS(Name = "RadiaProbe")
 struct alignas(16) RadiaProbeParameters {
+    // 하드웨어 광선 추적의 장면(TLAS, 구획 테이블, 삼각형 테이블 — RayTracing/RaySceneCommon.rsh)과
+    // GPU Scene 항목이다. 거리장 대신 광선을 쏘는 CS 셋(RadiaProbeRayTraceCompute·
+    // RadiaReflectionRayTraceCompute·RadiaShortRangeRayOcclusionCompute)만 읽는다.
+    GraphBufferSrvParameter<shader::ShaderAccelerationStructure> rayScene;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> rayGeometries;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayTriangles;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> gpuSceneInstances;
     // 화면의 표면이다. Forward+에는 GBuffer가 없다(RadiaProbeFlagGBuffer가 꺼져 있다).
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> gbufferA;

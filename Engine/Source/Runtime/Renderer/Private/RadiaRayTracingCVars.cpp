@@ -27,6 +27,32 @@ constinit CVar<bool> ReflectionsVar =
         .Help("The traced reflections use hardware ray tracing (UE "
               "r.Lumen.Reflections.HardwareRayTracing).");
 
+constinit CVar<bool> DirectShadowsVar =
+    cvar::Var("render.radia.hardware_ray_tracing.direct_shadows", Defaults.directShadows)
+        .Help("The shadows of the direct light in the surface cache use hardware ray tracing (UE "
+              "r.LumenScene.DirectLighting.HardwareRayTracing).");
+
+constinit CVar<bool> RadiosityVar =
+    cvar::Var("render.radia.hardware_ray_tracing.radiosity", Defaults.radiosity)
+        .Help("The indirect light of the surface cache uses hardware ray tracing (UE "
+              "r.LumenScene.Radiosity.HardwareRayTracing).");
+
+constinit CVar<bool> WorldProbesVar =
+    cvar::Var("render.radia.hardware_ray_tracing.world_probes", Defaults.worldProbes)
+        .Help("The world probes use hardware ray tracing (UE "
+              "r.Lumen.RadianceCache.HardwareRayTracing).");
+
+constinit CVar<bool> TranslucencyVolumeVar =
+    cvar::Var("render.radia.hardware_ray_tracing.translucency_volume", Defaults.translucencyVolume)
+        .Help("The volume that lights translucent surfaces and fog uses hardware ray tracing (UE "
+              "r.Lumen.TranslucencyVolume.HardwareRayTracing).");
+
+constinit CVar<bool> ShortRangeOcclusionVar =
+    cvar::Var("render.radia.hardware_ray_tracing.short_range_occlusion",
+              Defaults.shortRangeOcclusion)
+        .Help("The short range ambient occlusion uses hardware ray tracing instead of the depth "
+              "of the screen (UE r.Lumen.ScreenProbeGather.ShortRangeAO.HardwareRayTracing).");
+
 constinit CVar<float> BiasVar =
     cvar::Var("render.radia.hardware_ray_tracing.bias", Defaults.bias)
         .Help("Distance along a ray, in centimeters, from which it can hit surfaces (UE "
@@ -45,12 +71,28 @@ constinit CVar<float> PullbackVar =
               "(UE r.Lumen.HardwareRayTracing.PullbackBias).")
         .Range(0.0f, 1000.0f);
 
+constinit CVar<float> ShadowBiasVar =
+    cvar::Var("render.radia.hardware_ray_tracing.shadow_bias", Defaults.shadowBias)
+        .Help("Distance, in centimeters, a shadow ray of the surface cache starts away from its "
+              "surface; rays that graze the surface start up to three times as far (UE "
+              "r.LumenScene.DirectLighting.HardwareRayTracing.ShadowRayBias).")
+        .Range(0.0f, 100.0f);
+
+constinit CVar<float> ShadowEndBiasVar =
+    cvar::Var("render.radia.hardware_ray_tracing.shadow_end_bias", Defaults.shadowEndBias)
+        .Help("Distance, in centimeters, a shadow ray of the surface cache stops before a local "
+              "light (UE r.LumenScene.DirectLighting.HardwareRayTracing.EndBias).")
+        .Range(0.0f, 100.0f);
+
 } // namespace radia_ray_tracing_cvars_detail
 
 Result<void> RegisterRadiaRayTracingCVars(config::ConfigContext& context) noexcept {
     namespace cvars = radia_ray_tracing_cvars_detail;
     return context.Register(cvars::EnabledVar, cvars::ProbesVar, cvars::ReflectionsVar,
-                            cvars::BiasVar, cvars::NormalBiasVar, cvars::PullbackVar);
+                            cvars::DirectShadowsVar, cvars::RadiosityVar, cvars::WorldProbesVar,
+                            cvars::TranslucencyVolumeVar, cvars::ShortRangeOcclusionVar,
+                            cvars::BiasVar, cvars::NormalBiasVar, cvars::PullbackVar,
+                            cvars::ShadowBiasVar, cvars::ShadowEndBiasVar);
 }
 
 RadiaRayTracingSettings RadiaRayTracingSettingsFromCVars() noexcept {
@@ -59,9 +101,16 @@ RadiaRayTracingSettings RadiaRayTracingSettingsFromCVars() noexcept {
     settings.enabled = cvars::EnabledVar.Get();
     settings.probes = cvars::ProbesVar.Get();
     settings.reflections = cvars::ReflectionsVar.Get();
+    settings.directShadows = cvars::DirectShadowsVar.Get();
+    settings.radiosity = cvars::RadiosityVar.Get();
+    settings.worldProbes = cvars::WorldProbesVar.Get();
+    settings.translucencyVolume = cvars::TranslucencyVolumeVar.Get();
+    settings.shortRangeOcclusion = cvars::ShortRangeOcclusionVar.Get();
     settings.bias = cvars::BiasVar.Get();
     settings.normalBias = cvars::NormalBiasVar.Get();
     settings.pullback = cvars::PullbackVar.Get();
+    settings.shadowBias = cvars::ShadowBiasVar.Get();
+    settings.shadowEndBias = cvars::ShadowEndBiasVar.Get();
     return settings;
 }
 

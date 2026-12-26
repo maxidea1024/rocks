@@ -103,6 +103,14 @@ Result<void> RecordRadiaGatherHistory(const SceneGpuFrame& frame, const RenderVi
 
 } // namespace
 
+void RendererGpu::FillRadiaRays(RenderSceneId scene, ViewId view,
+                                RadiaRaySceneBinding& out) const noexcept {
+    if (const RaySceneBinding* rays = rayScenes_.FindBinding(scene, view); rays != nullptr) {
+        out.binding = *rays;
+        out.radius = static_cast<float>(renderer_->RayScenes().Settings().cullingRadius);
+    }
+}
+
 Result<void> RendererGpu::PrepareRadiaLighting(const SceneGpuFrame& frame,
                                                RenderSceneId scene) noexcept {
     if (!renderer_->Radia().IsActive()) {
@@ -145,6 +153,7 @@ Result<void> RendererGpu::AddRadiaLighting(const SceneGpuFrame& frame, RenderSce
     for (const uint32 index : lighting.views) {
         const RenderView& view = renderer_->Views()[index].view;
         if (globalDistanceFields_.FindBinding(scene, view.id, views[count].field)) {
+            FillRadiaRays(scene, view.id, views[count].rays);
             views[count++].view = &view;
         } else if (count == 0) {
             return Result<void>::Success();
@@ -333,14 +342,7 @@ Result<void> RendererGpu::AddRadiaGather(const SceneGpuFrame& frame, SceneBuffer
         return Result<void>::Success();
     }
 
-    // 광선 추적 장면이다. 없는 view와 장치는 거리장을 추적한다(Docs/Design/RayScene 5.1절).
-    if (const RaySceneBinding* rays = rayScenes_.FindBinding(scene, view.view.id);
-        rays != nullptr) {
-        inputs.rayScene.binding = *rays;
-        inputs.rayScene.radius =
-            static_cast<float>(renderer_->RayScenes().Settings().cullingRadius);
-    }
-
+    FillRadiaRays(scene, view.view.id, inputs.rayScene);
     auto feedback = RadiaFeedbackFor(frame, scene, view.view.id);
     if (!feedback) {
         return Result<void>::Failure(feedback.Error());

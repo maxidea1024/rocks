@@ -127,6 +127,11 @@ struct alignas(16) RadiaLightingParameters {
     GraphTextureParameter<shader::ShaderTexture3D<float>> distanceFieldAtlas;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaShadowTileList;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaShadowObjectList;
+    // 하드웨어 광선 추적의 장면이다(RayTracing/RaySceneCommon.rsh). RadiaLightRayShadowCompute만
+    // 읽는다.
+    GraphBufferSrvParameter<shader::ShaderAccelerationStructure> rayScene;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> rayGeometries;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayTriangles;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaLightingState;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaTileLights;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaLightTiles;
@@ -139,7 +144,8 @@ struct alignas(16) RadiaLightingParameters {
 // 그 상수다(64 byte): lightingControl = (광원 수, view 수, 프레임, 추적하는 view), lightingLimits =
 // (갱신하는 타일 수의 상한, 그림자 격자 수, view 표에서 격자 표의 시작, 0), lightingScale = (고정
 // 노출 배율, 그림자 광선의 치우침(voxel 반 개 대비), directional 광선의 최대 거리(cm), atlas 한
-// 변의 texel 수), lightingMesh = (메시 거리장 광선의 치우침(cm), 0, 0, 0)이다.
+// 변의 texel 수), lightingMesh = (메시 거리장 광선의 치우침(cm), 하드웨어 광선의
+// 치우침(cm), 지역 광원에 닿기 전에 멈추는 거리(cm), 0)이다.
 ROCKS_SHADER_PARAMETERS(Name = "RadiaLightingRoot", RootConstants)
 struct alignas(16) RadiaLightingConstants {
     shader::ShaderUint4 lightingControl;
@@ -196,6 +202,11 @@ struct alignas(16) RadiaRadiosityParameters {
     GraphTextureParameter<shader::ShaderTexture3D<float>> globalDistanceFieldCoverageAtlas;
     GraphTextureParameter<shader::ShaderTexture3D<float>> globalDistanceFieldMip;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalDistanceFieldPageObjects;
+    // 하드웨어 광선 추적의 장면이다(RayTracing/RaySceneCommon.rsh). RadiaRadiosityRayTraceCompute만
+    // 읽는다.
+    GraphBufferSrvParameter<shader::ShaderAccelerationStructure> rayScene;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> rayGeometries;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayTriangles;
     GraphTextureParameter<shader::ShaderTextureCube<>> radiaSkyCube;
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiosityRays;
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiosityFiltered;

@@ -3746,9 +3746,14 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &radia::ReflectionResolveComputeDesc,
     &radia::ReflectionTemporalComputeDesc,
     &radia::ReflectionSpatialComputeDesc,
-    // 거리장 추적 대신 쓰는 하드웨어 광선 추적 둘이다(Docs/Design/RayScene 5장).
+    // 거리장 추적 대신 쓰는 하드웨어 광선 추적이다(Docs/Design/RayScene 5장).
     &radia::ProbeRayTraceComputeDesc,
     &radia::ReflectionRayTraceComputeDesc,
+    &radia::ShortRangeRayOcclusionComputeDesc,
+    &radia::LightRayShadowComputeDesc,
+    &radia::RadiosityRayTraceComputeDesc,
+    &radia::WorldProbeRayTraceComputeDesc,
+    &radia::TranslucencyRayTraceComputeDesc,
     &radia::WorldProbeMarkComputeDesc,
     &radia::WorldProbeReuseComputeDesc,
     &radia::WorldProbeAllocateComputeDesc,

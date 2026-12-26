@@ -1,6 +1,5 @@
 // Radia 화면 probe의 CS들이 함께 쓰는 함수다(Docs/Design/Renderer 37.5m절, UE LumenScreenProbeCommon.ush). 파라미터 묶음은
-// RadiaProbe이고, CS마다 자기가 쓰는 자원만 묶인다. 광선 추적 CS는 맨 앞에서 RADIA_RAY_TRACE를 1로 정의해 같은 이름의
-// 자원을 RadiaRayTrace 묶음에서 받는다(Radia/RadiaRayTrace.rsh).
+// RadiaProbe이고, CS마다 자기가 쓰는 자원만 묶인다.
 //
 // probe의 번호는 atlas를 줄마다 센 것이다. 타일의 probe는 y × 폭 + x이고 더 놓은 것은 타일 수부터다. "픽셀"은 view
 // 사각형 안의 좌표다. 위치는 카메라에 상대적인 world(cm)다. "칸"은 구를 나눈 것 하나다.
@@ -19,11 +18,7 @@
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
-#if defined(RADIA_RAY_TRACE)
-#include "/Engine/Generated/RendererShaders/RadiaRayTraceParameters.rsh"
-#else
 #include "/Engine/Generated/RendererShaders/RadiaProbeParameters.rsh"
-#endif
 #include "/Engine/Generated/RendererShaders/RadiaProbeConstants.rsh"
 #include "/Engine/Private/Math/LowDiscrepancy.rsh"
 #include "/Engine/Private/Math/UnitVectorEncoding.rsh"

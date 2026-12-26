@@ -31,6 +31,7 @@
 #include "MaterialScenePostMaterials.h"
 #include "MaterialSceneRadiaCards.h"
 #include "MaterialSceneRadiaGather.h"
+#include "MaterialSceneRadiaLeak.h"
 #include "MaterialSceneRadiaSmoke.h"
 #include "MaterialSceneRadiaWorldProbes.h"
 #include "MaterialSceneRadiaLighting.h"
@@ -14713,6 +14714,159 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
 
         if (compares) {
             CheckRadiaGatherScene(step, path, images, state, &Check);
+        }
+    }
+
+    if (skyCube) {
+        RetireHandle(device, handles, skyCube.Value(), removals);
+    }
+
+    close();
+}
+
+// 장면 RK(얇은 벽으로 막은 방의 빛샘 — RayScene 6.3절, MaterialSceneRadiaLeak.h)를 그리고 대조한다.
+void RunRadiaLeakScene(graphics::Device& device, Allocator& allocator,
+                       render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                       render::ShaderSet& projectShaders,
+                       const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                       const MaterialMesh& cube, Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.meshDistanceFieldsCooked = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene RK renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    const render::DistanceFieldCaps caps = gpu.DistanceFieldCapsFor(device);
+    const render::RaySceneCaps rayCaps = gpu.RaySceneCapsFor(device);
+    if (!caps.radia || !rayCaps.supported) {
+        printf("    scene RK: skipped, the device cannot trace rays for Radia\n");
+        close();
+        return;
+    }
+
+    renderer.SetDistanceFieldCaps(caps);
+    renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
+    renderer.SetRaySceneCaps(rayCaps);
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const RadiaCardSceneCards cards;
+    FieldMesh field(allocator);
+    Check(field.Build(FieldShape::Cube), "scene RK the distance field of the cube is built");
+    render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    meshAdds[0].desc.cards = &cards.desc;
+    meshAdds[0].desc.distanceField = &field.storage.desc;
+    const render::RenderMaterialId material = MaterialIdOf(TestMaterial::LitConstant);
+    render::RenderInstanceAdd walls[RadiaLeakSceneWalls];
+    for (uint32 index = 0; index < RadiaLeakSceneWalls; ++index) {
+        render::RenderInstanceAdd& wall = walls[index];
+        wall.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        wall.desc.mesh = meshAdds[0].id;
+        wall.desc.localToWorld = RadiaLeakSceneTransform(index);
+        wall.desc.actorWorldPosition = wall.desc.localToWorld.GetTranslation();
+        wall.desc.sectionMaterials = Span<const render::RenderMaterialId>(&material, 1);
+        wall.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+    }
+
+    const render::RenderLightAdd lightAdds[] = {
+        {render::RenderLightId{SlotHandle{0, 1}}, radia_test::RadiaSceneSun()}};
+    auto skyCube = handles.Reserve(render::RenderResourceKind::Texture);
+    const bool hasSky = skyCube && BindSpecifiedCaptureCube(device, allocator, handles,
+                                                            skyCube.Value(), RadiaGatherSceneSky());
+    Check(hasSky, "scene RK makes its sky cube");
+    render::RenderSkyLightDesc skyLight;
+    skyLight.present = true;
+    skyLight.color = Vec3d::Splat(1.0);
+    skyLight.lowerHemisphereIsBlack = false;
+    skyLight.source = render::RenderSkyLightSource::SpecifiedCubemap;
+    skyLight.cubemap = render::RenderTextureRef{skyCube ? skyCube.Value().slot : SlotHandle{}};
+    skyLight.cubemapMips = SpecifiedCaptureCubeMips;
+    const render::ViewDesc view = MakeRadiaLeakSceneView();
+    RadiaLeakSceneState state;
+    Array<uint8> gather(allocator);
+    bool ok = hasSky;
+    for (uint32 index = 0; ok && index < RadiaLeakSceneFrames(); ++index) {
+        const uint64 frame = FirstFrame + 1 + index;
+        const RadiaLeakSceneStep step = RadiaLeakSceneStepOf(index);
+        const render::RendererSystemSettings settings = RadiaLeakSceneSettings(step);
+        renderer.SetSystemSettings(settings);
+        gpu.SetSystemSettings(settings);
+        gpu.CollectSceneReadbacks(device, RadiaLeakSceneId);
+        render::RendererFramePacket packet;
+        packet.scene = RadiaLeakSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (index == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = walls;
+            packet.changes.lightAdds = lightAdds;
+            packet.changes.skyLightChanged = true;
+            packet.changes.skyLight = skyLight;
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, RadiaLeakSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, RadiaLeakSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 graph.Execute().IsOk();
+            Check(ok, "the scene RK frame is drawn");
+        }
+
+        ok = device.WaitIdle().IsOk() && ok;
+        if (ok && step.compares) {
+            // 간접광의 handle은 렌더러의 것이라 놓지 않는다.
+            const render::RenderHandle latest = gpu.LatestRadiaGather(RadiaLeakSceneId, view.id);
+            ok = !latest.IsNull() &&
+                 ReadExported(device, handles, latest,
+                              static_cast<usize>(RadiaLeakSceneSize.x) * RadiaLeakSceneRows() * 8,
+                              gather);
+            Check(ok, "scene RK the indirect light reads back");
+            if (ok) {
+                CheckRadiaLeakScene(step, gather, state, &Check);
+            }
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
         }
     }
 
@@ -31175,6 +31329,11 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                         cooked.Host().SharedConstantSlots(), content, cube,
                                         gatherPath, removals);
                 }
+
+                // 장면 RK(얇은 벽으로 막은 방의 빛샘 — RayScene 6.3절).
+                RunRadiaLeakScene(device, allocator, handles, *resources.Shaders(),
+                                  *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                                  content, cube, removals);
 
                 // 장면 PT(sprite 입자 — 53.13절 FU13a), PB(ribbon 입자 — 53.13b절 FU13b), PX(mesh
                 // 입자 — 53.13c절 FU13c): 같은 두 렌더 경로다.

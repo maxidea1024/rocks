@@ -56,6 +56,15 @@ MakeType(shader::ShaderTypeName name, StringView source, uint32 stage,
     return desc;
 }
 
+// 하드웨어 광선 추적을 쓰는 CS다(Docs/Design/RayScene 5장). 받지 못하는 형식에는 쿠킹하지 않는다.
+constexpr shader::ShaderTypeDesc
+MakeRayType(shader::ShaderTypeName name, StringView source,
+            Span<const shader::ShaderParameterLayout> layouts) noexcept {
+    shader::ShaderTypeDesc desc = MakeType(name, source, shader::ShaderStageCompute, layouts);
+    desc.requiredFeatures |= shader::ShaderFeatureRayQuery;
+    return desc;
+}
+
 inline constexpr shader::ShaderTypeDesc SceneSampleComputeDesc = MakeType(
     RadiaSceneSampleComputeType, SceneSampleSource, shader::ShaderStageCompute, SceneSampleLayouts);
 inline constexpr shader::ShaderTypeDesc CardPlacementVertexDesc =

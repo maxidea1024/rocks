@@ -2,6 +2,7 @@
 
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Move.h>
 #include <Core/Result.h>
 #include <Graphics/PipelineState.h>
 #include <RenderBase/ShaderSet.h>
@@ -9,11 +10,12 @@
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/RadiaProbeGpu.h>
 #include <RendererShaders/RadiaProbeShaderParameters.h>
-#include <RendererShaders/RadiaRayTraceShaderParameters.h>
 #include <ShaderCore/ShaderType.h>
 #include <TraceCapture/TraceCpuScope.h>
 
 #include "RadiaLightingPasses.h"
+#include "RadiaProbePasses.h"
+#include "RadiaRayBindings.h"
 
 // 화면 probe와 반사가 함께 쓰는, 광선을 추적하는 CS들의 자원과 상수다(Renderer 내부,
 // Docs/Design/Renderer 37.5m절 4·37.5o절 5).
@@ -48,19 +50,35 @@ uint32 FlagsOf(const RadiaProbeInputs& inputs) noexcept;
 
 // ---- 하드웨어 광선 추적(Docs/Design/RayScene 5장) ----
 
+// 화면 probe와 반사의 광선을 추적하는 CS가 쓰는 자원의 이름이다.
+graphics::PipelineBindingNames RayNames() noexcept;
+
 // 광선을 추적하는 CS를 연다. 셰이더 집합에 없거나 장치가 받지 않으면 out을 닫힌 채 두고 성공이다.
 // 오류: 자원 map 오류.
+template <typename Parameters>
 Result<void> OpenRayPass(Allocator& allocator, ShaderSet& shaders,
                          const SharedConstantSlotTable& slots, const shader::ShaderTypeName& type,
-                         RadiaProbeShaderPass& out) noexcept;
+                         const graphics::PipelineBindingNames& names,
+                         RadiaProbeShaderPass& out) noexcept {
+    RadiaProbeShaderPass opened;
+    auto made =
+        radia_probe::OpenPass<Parameters>(allocator, shaders, slots, type, 0, names, opened);
+    if (made && shaders.EntryFeaturesSupported(opened.shader.entry)) {
+        out = Move(opened);
+    }
 
-// 광선 추적을 쓰는가다. 거짓이면 거리장을 추적한다. feature는 그 기능의 설정이다.
-bool TracesRays(const RadiaProbeInputs& inputs, const RadiaProbeShaderPass& pass,
-                bool feature) noexcept;
+    return IgnoreMissingRayPass(made);
+}
 
-// 광선을 추적하는 CS 하나를 넣는다. source와 constants는 거리장을 추적하는 CS의 것이다.
+// 화면 probe나 반사가 광선 추적을 쓰는가다. 거짓이면 거리장을 추적한다. feature는 그 기능의
+// 설정이다.
+bool ProbesTraceRays(const RadiaProbeInputs& inputs, const RadiaProbeShaderPass& pass,
+                     bool feature) noexcept;
+
+// 광선을 추적하는 CS 하나를 넣는다. parameters와 constants는 거리장을 추적하는 CS의 것이다.
 Result<void> AddRayTracePass(const SceneGpuFrame& frame, const RadiaProbeInputs& inputs,
-                             const RadiaProbeShaderPass& pass, const RadiaProbeParameters& source,
+                             const RadiaProbeShaderPass& pass,
+                             const RadiaProbeParameters& parameters,
                              const RadiaProbeConstants& constants, TraceScopeName& name,
                              GraphBuffer arguments) noexcept;
 

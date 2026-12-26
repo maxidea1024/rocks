@@ -63,7 +63,7 @@ internal static partial class MetaTests
             Verify.Contains("cbuffer Pass {\n    float4 tint;\n    float scale;\n};\n\nTexture2D<float4> albedo;\nSamplerState albedoSampler;\n" +
                 "Texture2DArray<uint4> codes;\nTexture2D<float> shadow;\nSamplerComparisonState shadowSampler;\nTexture2DMS<float4> coverage;\n" +
                 "Buffer<float4> lights;\nROCKS_IMAGE_FORMAT(r32f) RWTexture2D<float> target;\nStructuredBuffer<float4x4> bones;\n" +
-                "RWByteAddressBuffer words;\nRaytracingAccelerationStructure rayScene;\nROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> histogram;\n" +
+                "RWByteAddressBuffer words;\n#if ROCKS_FEATURE_RAY_QUERY\nRaytracingAccelerationStructure rayScene;\n#endif\nROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> histogram;\n" +
                 "ROCKS_IMAGE_FORMAT(rg16f) globallycoherent RWTexture2D<float2> mip;\nROCKS_IMAGE_FORMAT(r8) RWTexture2D<float> locks;\n" +
                 "ROCKS_IMAGE_FORMAT(r64ui) RWTexture2D<uint64_t> visibility;\nTexture2D<uint64_t> visible;\n" +
                 "Texture2D<float> scene_depth;\n" +

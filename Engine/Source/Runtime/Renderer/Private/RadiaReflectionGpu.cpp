@@ -381,8 +381,8 @@ Result<void> AddRadiaReflectionDispatches(const SceneGpuFrame& frame,
     }
 
     const RadiaProbeInputs& traceInputs = *inputs.trace;
-    if (radia_trace::TracesRays(traceInputs, shaders.rayTrace,
-                                traceInputs.settings.rayTracing.reflections)) {
+    if (radia_trace::ProbesTraceRays(traceInputs, shaders.rayTrace,
+                                     traceInputs.settings.rayTracing.reflections)) {
         auto added = radia_trace::AddRayTracePass(frame, traceInputs, shaders.rayTrace, *sets.field,
                                                   traceConstants, RadiaReflectionRayTracePassName,
                                                   work.remainingArguments);
@@ -439,8 +439,9 @@ Result<void> OpenRadiaReflections(Allocator& allocator, ShaderSet& shaders,
         }
     }
 
-    if (auto rays = radia_trace::OpenRayPass(allocator, shaders, slots,
-                                             RadiaReflectionRayTraceComputeType, opened.rayTrace);
+    if (auto rays = radia_trace::OpenRayPass<RadiaProbeParameters>(
+            allocator, shaders, slots, RadiaReflectionRayTraceComputeType, radia_trace::RayNames(),
+            opened.rayTrace);
         !rays) {
         return rays;
     }

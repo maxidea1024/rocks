@@ -1,7 +1,6 @@
 #include "RadiaTraceBindings.h"
 
 #include <Core/Math/MathUtility.h>
-#include <Core/Move.h>
 #include <Platform/PlatformMath.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/InstanceCullingGpu.h>
@@ -9,7 +8,6 @@
 #include <Renderer/SceneGpuFrame.h>
 #include <Renderer/SkyLightGpu.h>
 #include <RendererShaders/RadiaProbeShaderParameters.shaderparams.h>
-#include <RendererShaders/RadiaRayTraceShaderParameters.shaderparams.h>
 #include <RendererShaders/RadiaShaderTypes.h>
 #include <RendererShaders/RaySceneShaderTypes.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -19,7 +17,6 @@
 #include "DistanceFieldBindings.h"
 #include "EngineComputeDispatch.h"
 #include "PostPassHelpers.h"
-#include "RadiaProbePasses.h"
 
 namespace rocks::render::radia_trace {
 
@@ -35,7 +32,26 @@ constexpr float RadiaProbeMinFullLeakDistance = 0.1f;
 // half가 담는 가장 큰 값이다.
 constexpr float RadiaProbeMaxLeak = 65504.0f;
 
-// 읽는 버퍼 열넷이다.
+// 거리장의 값이던 칸에 광선의 값을 담는다(Radia/RadiaRayTrace.rsh).
+RadiaProbeConstants RayTraceConstants(const RadiaProbeInputs& inputs,
+                                      const RadiaProbeConstants& traced) noexcept {
+    const RadiaRayTracingSettings& settings = inputs.settings.rayTracing;
+    RadiaProbeConstants constants = traced;
+    constants.probeField.x = settings.bias;
+    constants.probeField.y = inputs.rayScene.radius;
+    constants.probeScale.w = settings.pullback;
+    constants.probeFeedback.w =
+        (traced.probeFeedback.w & 0xffffu) |
+        (uint32{platform::PlatformMath::FloatToHalf(settings.normalBias)} << 16u);
+    return constants;
+}
+
+bool HasTracedScene(const RadiaProbeHistory& previous) noexcept {
+    return !previous.sceneColor.IsNull() && !previous.sceneDepth.IsNull();
+}
+
+} // namespace
+
 graphics::PipelineBindingNames RayNames() noexcept {
     graphics::PipelineBindingNames names;
     names.bufferViews[0] = RadiaWorldProbeTableName;
@@ -57,63 +73,6 @@ graphics::PipelineBindingNames RayNames() noexcept {
     names.writableTextures[2] = RadiaFeedbackTargetName;
     return names;
 }
-
-void FillRayTraceParameters(const RadiaProbeInputs& inputs, const RadiaProbeParameters& source,
-                            RadiaRayTraceParameters& out) noexcept {
-    out.rayScene.view = inputs.rayScene.binding.scene;
-    out.rayGeometries.view = inputs.rayScene.binding.geometries;
-    out.rayTriangles.view = inputs.rayScene.binding.triangles;
-    out.gpuSceneInstances.view = inputs.rayScene.gpuSceneInstances;
-    out.sceneDepth = source.sceneDepth;
-    out.gbufferA = source.gbufferA;
-    out.sceneVelocity = source.sceneVelocity;
-    out.radiaClosestHzb = source.radiaClosestHzb;
-    out.radiaPreviousSceneColor = source.radiaPreviousSceneColor;
-    out.radiaPreviousSceneDepth = source.radiaPreviousSceneDepth;
-    out.radiaProbePosition = source.radiaProbePosition;
-    out.radiaProbeNormal = source.radiaProbeNormal;
-    out.radiaProbePixels = source.radiaProbePixels;
-    out.radiaProbeRayInfo = source.radiaProbeRayInfo;
-    out.radiaReflectionRays = source.radiaReflectionRays;
-    out.radiaReflectionRayDepth = source.radiaReflectionRayDepth;
-    out.radiaRemainingCounts = source.radiaRemainingCounts;
-    out.radiaRemainingRays = source.radiaRemainingRays;
-    out.radiaCards = source.radiaCards;
-    out.radiaMeshCards = source.radiaMeshCards;
-    out.radiaPages = source.radiaPages;
-    out.radiaCardPages = source.radiaCardPages;
-    out.radiaInstances = source.radiaInstances;
-    out.radiaSurfaceDepth = source.radiaSurfaceDepth;
-    out.radiaSurfaceValues = source.radiaSurfaceValues;
-    out.radiaSkyCube = source.radiaSkyCube;
-    out.radiaWorldProbeTable = source.radiaWorldProbeTable;
-    out.radiaWorldProbeCells = source.radiaWorldProbeCells;
-    out.radiaWorldProbeRadiance = source.radiaWorldProbeRadiance;
-    out.radiaWorldProbeHitDistance = source.radiaWorldProbeHitDistance;
-    out.radiaProbeRadianceTarget = source.radiaProbeRadianceTarget;
-    out.radiaProbeHitsTarget = source.radiaProbeHitsTarget;
-    out.radiaFeedbackTarget = source.radiaFeedbackTarget;
-}
-
-// 거리장의 값이던 칸에 광선의 값을 담는다(Radia/RadiaRayTrace.rsh).
-RadiaProbeConstants RayTraceConstants(const RadiaProbeInputs& inputs,
-                                      const RadiaProbeConstants& traced) noexcept {
-    const RadiaRayTracingSettings& settings = inputs.settings.rayTracing;
-    RadiaProbeConstants constants = traced;
-    constants.probeField.x = settings.bias;
-    constants.probeField.y = inputs.rayScene.radius;
-    constants.probeScale.w = settings.pullback;
-    constants.probeFeedback.w =
-        (traced.probeFeedback.w & 0xffffu) |
-        (uint32{platform::PlatformMath::FloatToHalf(settings.normalBias)} << 16u);
-    return constants;
-}
-
-bool HasTracedScene(const RadiaProbeHistory& previous) noexcept {
-    return !previous.sceneColor.IsNull() && !previous.sceneDepth.IsNull();
-}
-
-} // namespace
 
 graphics::PipelineBindingNames FieldNames() noexcept {
     graphics::PipelineBindingNames names;
@@ -189,6 +148,8 @@ void FillInputs(const RadiaProbeInputs& inputs, const RadiaWorldProbeBinding& wo
     out.distanceFieldObjectRows.view = inputs.meshFields.gpuRowObjects;
     FillGlobalDistanceFieldBinding(inputs.globalField, out);
     out.globalDistanceFieldPageObjects.view = inputs.globalField.pageObjects;
+    FillRaySceneBinding(inputs.rayScene, out);
+    out.gpuSceneInstances.view = inputs.rayScene.gpuSceneInstances;
     out.radiaCards.view = inputs.scene.cards;
     out.radiaMeshCards.view = inputs.scene.meshCards;
     out.radiaPages.view = inputs.scene.pages;
@@ -259,45 +220,20 @@ RadiaProbeConstants MakeConstants(const RadiaProbeInputs& inputs) noexcept {
     return constants;
 }
 
-Result<void> OpenRayPass(Allocator& allocator, ShaderSet& shaders,
-                         const SharedConstantSlotTable& slots, const shader::ShaderTypeName& type,
-                         RadiaProbeShaderPass& out) noexcept {
-    RadiaProbeShaderPass opened;
-    auto made = radia_probe::OpenPass<RadiaRayTraceParameters>(allocator, shaders, slots, type, 0,
-                                                               RayNames(), opened);
-    if (!made) {
-        const bool missing =
-            made.Error() == ErrorCode::NotFound || made.Error() == ErrorCode::Unsupported;
-        return missing ? Result<void>::Success() : Result<void>::Failure(made.Error());
-    }
-
-    if (shaders.EntryFeaturesSupported(opened.shader.entry)) {
-        out = Move(opened);
-    }
-
-    return Result<void>::Success();
-}
-
-bool TracesRays(const RadiaProbeInputs& inputs, const RadiaProbeShaderPass& pass,
-                bool feature) noexcept {
-    const RadiaRaySceneBinding& scene = inputs.rayScene;
-    return inputs.settings.rayTracing.enabled && feature && pass.shader.map != nullptr &&
-           !scene.binding.scene.IsNull() && !scene.gpuSceneInstances.IsNull();
+bool ProbesTraceRays(const RadiaProbeInputs& inputs, const RadiaProbeShaderPass& pass,
+                     bool feature) noexcept {
+    return TracesRays(inputs.settings.rayTracing, inputs.rayScene, pass.shader, feature) &&
+           !inputs.rayScene.gpuSceneInstances.IsNull();
 }
 
 Result<void> AddRayTracePass(const SceneGpuFrame& frame, const RadiaProbeInputs& inputs,
-                             const RadiaProbeShaderPass& pass, const RadiaProbeParameters& source,
+                             const RadiaProbeShaderPass& pass,
+                             const RadiaProbeParameters& parameters,
                              const RadiaProbeConstants& constants, TraceScopeName& name,
                              GraphBuffer arguments) noexcept {
-    auto* parameters = frame.graph.AllocateParameters<RadiaRayTraceParameters>();
-    if (parameters == nullptr) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    FillRayTraceParameters(inputs, source, *parameters);
     const RadiaProbeConstants values = RayTraceConstants(inputs, constants);
-    radia_probe::Recorder<RadiaRayTraceParameters, RadiaProbeConstants> recorder(
-        frame, parameters, values, *inputs.bindings);
+    radia_probe::Recorder<RadiaProbeParameters, RadiaProbeConstants> recorder(
+        frame, &parameters, values, *inputs.bindings);
     recorder.Add(pass, RayNames(), name, ComputeGroupCount{},
                  engine_compute::IndirectGroups{arguments, 0});
     return recorder.Status();
