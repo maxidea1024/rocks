@@ -1,5 +1,6 @@
 #include <Core/Memory/FrameArena.h>
 #include <WorldIntegration/Meshes/SceneMesh.h>
+#include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 // 실행 중 메시의 변경을 packet에 싣는다(Docs/Design/DynamicMesh 4.4절). 컴포넌트는 메시만 바꾸고,
