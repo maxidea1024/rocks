@@ -43,7 +43,7 @@ TEST(GameplayAudio_ListenerFollowsTheOutputOverrideWhilePaused) {
     CHECK(game.Audio().Listener().position == player);
 }
 
-// 로컬 플레이어가 없는 동안에는 게임이 넣은 값이 남는다.
+// 로컬 플레이어가 없는 동안에는 게임이 넣은 값이 남고, 플레이어가 생기면 넘겨받는다.
 TEST(GameplayAudio_ListenerKeepsTheGameValueWithoutAPlayer) {
     ListenerGame game;
     REQUIRE(game.Begin(Start));
@@ -53,6 +53,15 @@ TEST(GameplayAudio_ListenerKeepsTheGameValueWithoutAPlayer) {
     game.Audio().SetListener(chosen, Quatd::Identity());
     REQUIRE(game.Frames(2));
     CHECK(game.Audio().Listener().position == chosen);
+
+    const auto joined = game.client->WithInstance([](GameInstance& instance) noexcept {
+        return instance.RemoveLocalPlayer(instance.LocalPlayerAt(0)).IsOk() &&
+               instance.CreateLocalPlayer(0).IsOk();
+    });
+    REQUIRE(joined && joined.Value());
+    REQUIRE(!game.Controller().IsNull() && game.Frames(2));
+    CHECK(game.Audio().Listener().position != chosen);
+    CHECK(game.HearsFromCamera());
 }
 
 // 정한 자리는 컴포넌트를 회전까지 따라가고, 없으면 월드 값이며, 지우면 시점으로 돌아간다.
@@ -70,6 +79,14 @@ TEST(GameplayAudio_ListenerOverride) {
     CHECK(SamePlace(game.Audio().Listener().position, Vec3d(100.0, 50.0, 0.0)));
     CHECK(SamePlace(game.Audio().Listener().rotation.RotateVector(Vec3d(1.0, 0.0, 0.0)),
                     Vec3d(0.0, 1.0, 0.0)));
+
+    // 회전도 주면 차이를 합친 회전(yaw 180°)으로 돌린다.
+    REQUIRE(game.Listener().SetListenerOverride(game.RootOf(followed), Vec3d(50.0, 0.0, 0.0),
+                                                Rotator<double>(0.0, 90.0, 0.0)));
+    REQUIRE(game.Frames(1));
+    CHECK(SamePlace(game.Audio().Listener().position, Vec3d(50.0, 0.0, 0.0)));
+    CHECK(SamePlace(game.Audio().Listener().rotation.RotateVector(Vec3d(1.0, 0.0, 0.0)),
+                    Vec3d(-1.0, 0.0, 0.0)));
 
     const Vec3d fixed(1.0, 2.0, 3.0);
     REQUIRE(game.Listener().SetListenerOverride({}, fixed, Rotator<double>()));
@@ -154,6 +171,18 @@ TEST(GameplayAudio_OverridesFollowRegeneratedComponents) {
     REQUIRE(place.attenuationPosition.HasValue());
     CHECK(*place.attenuationPosition == Vec3d(900.0, 5.0, 0.0));
     CHECK(logs.Has(0));
+
+    // 새 컴포넌트가 없으면 차이 값을 월드 값으로 읽지 않고 시점으로 돌아간다.
+    REQUIRE(game.Current().RemapRegeneratedHandles(
+        [](void* user, ObjectHandle old) noexcept {
+            return old == *static_cast<const ObjectHandle*>(user) ? ObjectHandle{} : old;
+        },
+        &pair[1]));
+    REQUIRE(game.Frames(1));
+    CHECK(!game.Listener().HasListenerOverride() && !game.Listener().HasAttenuationOverride());
+    CHECK(game.HearsFromCamera());
+    CHECK(!game.Audio().Listener().attenuationPosition);
+    CHECK(logs.Has(2));
 }
 
 // 잘못된 값은 거절하고 전에 정한 것을 남긴다.

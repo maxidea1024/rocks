@@ -28,10 +28,10 @@ public:
     static WorldSubsystemType Type() noexcept;
 
     // 듣는 자리를 정한다(UE SetAudioListenerOverride). attachTo가 있으면 그 SceneComponent를
-    // 따라가고, location(cm)과 rotation은 그 회전 기준의 차이다. attachTo가 null이면 월드 값이다.
-    // 컴포넌트가 사라지면 정한 것을 지우고 플레이어의 시점으로 돌아간다(Warning 한 번). 다음
-    // 프레임부터 들린다. 오류: 비유한 값, 이 World의 살아 있는 SceneComponent가 아닌 attachTo는
-    // InvalidArgument이고 전에 정한 것이 남는다.
+    // 따라간다: 회전은 그 회전에 rotation을 합친 것이고, 자리는 location(cm)을 합친 회전으로 돌려
+    // 더한 것이다. attachTo가 null이면 월드 값이다. 컴포넌트가 사라지면 정한 것을 지우고 플레이어의
+    // 시점으로 돌아간다(Warning 한 번). 늦어도 다음 프레임에 들린다. 오류: 비유한 값, 이 World의
+    // 살아 있는 SceneComponent가 아닌 attachTo는 InvalidArgument이고 전에 정한 것이 남는다.
     Result<void> SetListenerOverride(ObjectHandle attachTo, const Vec3d& location,
                                      const Rotator<double>& rotation) noexcept;
     void ClearListenerOverride() noexcept;
@@ -77,6 +77,8 @@ private:
     // 정한 자리를 월드 값으로 바꾼다. 따라가던 컴포넌트가 사라졌으면 지우고 거짓이다.
     static bool ResolveOverride(World& world, Override& wanted, bool rotates, const char* name,
                                 Place& place) noexcept;
+    // 따라가던 컴포넌트가 사라진 자리를 지우고 Warning을 남긴다.
+    static void EndOverride(Override& wanted, const char* name) noexcept;
     Result<void> MakeOverride(ObjectHandle attachTo, const Vec3d& location, const Quatd& rotation,
                               Override& target) noexcept;
 

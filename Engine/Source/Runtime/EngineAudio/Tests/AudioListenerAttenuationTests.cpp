@@ -2,6 +2,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/Rotator.h>
 #include <EngineAudio/AudioListenerPlace.h>
 #include <EngineAudio/AudioOcclusionQuery.h>
 #include <EngineAudio/AudioSpatialization.h>
@@ -156,6 +157,45 @@ TEST(EngineAudio_ListenerAttenuationRanksConcurrency) {
         CHECK(kept->peak > 0.0f);
         fixture.audio->EndInspection();
     }
+}
+
+// 우선순위의 거리는 따로 정한 자리에서 재고, focus는 듣는 자리에서 본다.
+TEST(EngineAudio_ListenerAttenuationPriorityAndFocus) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    REQUIRE(fixture.audio->BeginInspection());
+    const AudioSceneId scene = fixture.audio->RegisterScene();
+    fixture.audio->SetSceneListener(scene, Vec3d(), Quatd::Identity());
+    SoundAttenuation attenuation;
+    attenuation.enablePriorityAttenuation = true;
+    attenuation.priorityAttenuationMin = 1.0f;
+    attenuation.priorityAttenuationMax = 0.0f;
+    attenuation.priorityAttenuationDistanceMin = 0.0f;
+    attenuation.priorityAttenuationDistanceMax = 2000.0f;
+    attenuation.enableListenerFocus = true;
+    attenuation.nonFocusVolumeAttenuation = 0.25f;
+    const Vec3d source(1000.0, 0.0, 0.0);
+    auto played = fixture.audio->PlayAtInScene(scene, Loop(fixture.allocator, attenuation), source);
+    REQUIRE(played);
+    const auto shows = [&](float priority, float focusVolume) noexcept {
+        if (!fixture.Frames(SettleFrames)) {
+            return false;
+        }
+
+        const AudioPlaybackSnapshot* playback = Find(fixture, played.Value());
+        return playback != nullptr && math::Abs(playback->priority - priority) < 1.0e-4f &&
+               math::Abs(playback->focusVolume - focusVolume) < 1.0e-4f;
+    };
+    CHECK(shows(0.5f, 1.0f));
+    // 소리의 뒤편 500 cm다. 그 자리에서 보면 소리가 등 뒤지만 focus는 듣는 자리의 것이다.
+    fixture.audio->SetSceneListenerAttenuation(scene, source + Vec3d(500.0, 0.0, 0.0));
+    CHECK(shows(0.75f, 1.0f));
+    fixture.audio->SetSceneListener(scene, Vec3d(),
+                                    Rotator<double>(0.0, 180.0, 0.0).ToQuaternion());
+    CHECK(shows(0.75f, 0.25f));
+    fixture.audio->SetSceneListenerAttenuation(scene, {});
+    CHECK(shows(0.5f, 0.25f));
+    fixture.audio->EndInspection();
 }
 
 // 차폐는 듣는 자리에서 본다.

@@ -1,5 +1,6 @@
 ## 10. 개정 이력
 
+- 개정 229(2026-12-26): 3.64절 AU12 리뷰 반영 — 듣는 자리의 위치 차이는 UE처럼 합친 회전으로 돌린다. 오디오 엔진이 없는 실행에서는 Tick 함수를 등록하지 않는다. UE와 다른 회전 합성, 모듈 의존, Audio Inspector의 거리 열을 정정.
 - 개정 228(2026-12-26): 3.63.13절 — viewport의 Realtime을 꺼도 늦게 읽은 감쇠 선이 바로 나온다(`RenderVisualizerScene::NotifyVisualizersChanged`). 3.63.14절에 그 시험과 감쇠 에셋을 다시 저장하는 시험. 3.64절 — Sparks 객체 `PlayerListenerSystem`, 듣는 자리의 값 `AudioListenerPlace`, 게임이 직접 넣은 거리 자리는 그대로 두기, 다시 만든 컴포넌트를 이어서 따라가기.
 - 개정 227(2026-12-26): 3.64절 AU12 설계 — 엔진이 플레이어의 시점을 프레임마다 듣는 자리로 넣는다. 지금은 Sandbox만 스스로 넣어, 새 게임과 Tryout에서 레벨 소리의 거리와 방향이 틀린다. Gameplay와 EngineAudio를 잇는 모듈 GameplayAudio와 `PlayerListenerSubsystem`, 듣는 자리와 거리 감쇠를 잴 자리를 따로 정하기, Sparks 함수. AU12a–c로 나눔.
 - 개정 226(2026-12-26): 3.63.13절 — 에디터의 편집 World에는 오디오 엔진이 없어 고른 소리의 감쇠 선이 나오지 않던 것을 고친다. `AudioComponent`가 편집 World에서 소리와 감쇠 에셋을 로드해 감쇠 값만 읽는다. 3.63.14절에 그 시험.

@@ -28,8 +28,8 @@ public:
     explicit PlayerListenerSystem(Allocator& allocator) noexcept;
     ~PlayerListenerSystem() noexcept;
 
-    // 듣는 자리를 정한다. attachTo가 있으면 그것을 따라가고 location(cm)과 rotation(도)은 그 회전
-    // 기준의 차이다. 없으면 월드 값이다.
+    // 듣는 자리를 정한다. attachTo가 있으면 그것을 따라간다: 그 회전에 rotation(도)을 합치고, 합친
+    // 회전으로 돌린 location(cm)을 그 자리에 더한다. 없으면 월드 값이다.
     ROCKS_FUNCTION(ScriptCallable)
     bool SetListenerOverride(WeakObjectRef<SceneComponent> attachTo, Vec3d location,
                              Rotator<double> rotation) const noexcept;

@@ -157,7 +157,8 @@ TEST(GameplayAudio_ScriptsSetTheListener) {
     CHECK(script.Passed(script.Run("Follows", root), "Follows.Passed", 3));
     REQUIRE(game.Frames(1));
     const AudioListenerPlace followed = game.Audio().Listener();
-    CHECK(SamePlace(followed.position, Vec3d(150.0, 0.0, 0.0)));
+    // 차이는 합친 회전(yaw 90°)으로 돌린다.
+    CHECK(SamePlace(followed.position, Vec3d(100.0, 50.0, 0.0)));
     CHECK(SamePlace(followed.rotation.RotateVector(Vec3d(1.0, 0.0, 0.0)), Vec3d(0.0, 1.0, 0.0)));
     REQUIRE(followed.attenuationPosition.HasValue());
     CHECK(SamePlace(*followed.attenuationPosition, Vec3d(100.0, 0.0, 10.0)));

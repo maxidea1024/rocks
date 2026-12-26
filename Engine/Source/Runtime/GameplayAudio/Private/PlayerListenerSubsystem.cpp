@@ -1,5 +1,6 @@
 #include <GameplayAudio/PlayerListenerSubsystem.h>
 
+#include <EngineAudio/AudioEngineSubsystem.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
 #include <Gameplay/Camera/CameraDirector.generated.h>
 #include <Gameplay/Camera/CameraDirector.h>
@@ -19,6 +20,9 @@ namespace {
 // 듣는 자리를 넣는 Tick 함수다. PreRender의 다른 일보다 먼저 돈다.
 constexpr uint8 ListenerTick = 0;
 constexpr int32 ListenerTickPriority = -100;
+// 로그에 쓰는 이름이다.
+constexpr const char* ListenerName = "listener";
+constexpr const char* AttenuationName = "attenuation";
 
 } // namespace
 
@@ -41,8 +45,9 @@ Result<void> PlayerListenerSubsystem::Initialize(World& world) noexcept {
 }
 
 void PlayerListenerSubsystem::PostInitialize(World& world) noexcept {
-    if (world.GetSubsystem<AudioWorldSubsystem>() == nullptr) {
-        // 오디오가 없는 구성이다. 정한 자리는 받아 두지만 넣을 곳이 없다.
+    if (world.GetSubsystem<AudioWorldSubsystem>() == nullptr ||
+        GetEngineSubsystem<AudioEngineSubsystem>(world) == nullptr) {
+        // 오디오가 없는 실행이다(전용 서버). 정한 자리는 받아 두지만 넣을 곳이 없다.
         return;
     }
 
@@ -71,15 +76,25 @@ uint32 PlayerListenerSubsystem::Remap(void* owner, ActorRegenerationRemap remap,
                                       void* user) noexcept {
     auto& self = *static_cast<PlayerListenerSubsystem*>(owner);
     uint32 moved = 0;
-    Override* const places[] = {&self.listener_, &self.attenuation_};
-    for (Override* const wanted : places) {
-        if (wanted->attachTo.IsNull()) {
+    struct Followed {
+        Override* wanted;
+        const char* name;
+    };
+    const Followed places[] = {{&self.listener_, ListenerName},
+                               {&self.attenuation_, AttenuationName}};
+    for (const Followed& place : places) {
+        Override& wanted = *place.wanted;
+        if (wanted.attachTo.IsNull()) {
             continue;
         }
 
-        const ObjectHandle fresh = remap(user, wanted->attachTo);
-        moved += fresh == wanted->attachTo ? 0u : 1u;
-        wanted->attachTo = fresh;
+        const ObjectHandle fresh = remap(user, wanted.attachTo);
+        moved += fresh == wanted.attachTo ? 0u : 1u;
+        wanted.attachTo = fresh;
+        if (fresh.IsNull()) {
+            // null로 두면 차이 값을 월드 값으로 읽는다.
+            EndOverride(wanted, place.name);
+        }
     }
 
     return moved;
@@ -170,22 +185,27 @@ bool PlayerListenerSubsystem::ResolveOverride(World& world, Override& wanted, bo
 
     const auto followed =
         world.With<SceneComponent>(wanted.attachTo, [&](const SceneComponent& component) noexcept {
-            const Quatd base = component.WorldQuaternion();
-            place.location = component.WorldLocation() +
-                             (rotates ? base.RotateVector(wanted.location) : wanted.location);
-            place.rotation = base * wanted.rotation;
+            // 차이는 합친 회전으로 돌린다(UE GetAudioListenerPosition).
+            place.rotation = component.WorldQuaternion() * wanted.rotation;
+            place.location =
+                component.WorldLocation() +
+                (rotates ? place.rotation.RotateVector(wanted.location) : wanted.location);
         });
     if (followed) {
         return true;
     }
 
     // UE는 여기서 차이 값을 월드 값으로 읽어 듣는 자리가 원점 근처로 튄다(3.64.4절).
+    EndOverride(wanted, name);
+    return false;
+}
+
+void PlayerListenerSubsystem::EndOverride(Override& wanted, const char* name) noexcept {
     wanted = {};
     Log::Warning(LogGameplayAudio,
                  "The component that the {Override} override followed is gone; the player view is "
                  "used again",
                  StringView(name));
-    return false;
 }
 
 void PlayerListenerSubsystem::OnTickFunction(World& world, uint8, const TickContext&) noexcept {
@@ -195,14 +215,14 @@ void PlayerListenerSubsystem::OnTickFunction(World& world, uint8, const TickCont
     }
 
     Place place;
-    if (ResolveOverride(world, listener_, true, "listener", place) ||
+    if (ResolveOverride(world, listener_, true, ListenerName, place) ||
         FindPlayerView(world, place)) {
         audio->SetListener(place.location, place.rotation);
     }
 
     // 감쇠 자리는 이 Subsystem이 정한 동안만 넣고, 지운 프레임에 한 번 비운다. 게임이 직접 넣은
     // 값을 프레임마다 지우지 않는다.
-    if (ResolveOverride(world, attenuation_, false, "attenuation", place)) {
+    if (ResolveOverride(world, attenuation_, false, AttenuationName, place)) {
         audio->SetListenerAttenuationPosition(place.location);
         sentAttenuation_ = true;
     } else if (sentAttenuation_) {
