@@ -349,9 +349,9 @@ void SetDoor(World& world, ObjectHandle actor, ObjectHandle door) noexcept {
     MarkField(world, actor, "door");
 }
 
-// 서버가 번호로 가리키지 못하는 것을 가리킨 채 저장되었으면 보낸다. 그대로라고 하면 서버가 나중에
-// 지워도 가지 않아, 이쪽은 저장된 것을 계속 가리킨다.
-TEST(NetWorldUntouched_ReferencesToActorsWithoutNumbersAreSent) {
+// 가리킬 수 있는 것을 가리킨 채 저장되었으면 그대로다. 번호가 없는 배치 객체는 이름으로 가리킨다.
+// 가리킬 수 없으면 보낸다. 그대로라고 하면 이쪽은 저장된 것을 계속 가리킨다.
+TEST(NetWorldUntouched_ReferencesThatCannotBeNamedAreSent) {
     const SavedLevel::Edit edits[] = {
         [](World& author, SavedLevel& saved, ObjectHandle) noexcept {
             SetDoor(author, author.FindActorByEntityId(saved.entities[LevelPlain]),
@@ -365,23 +365,25 @@ TEST(NetWorldUntouched_ReferencesToActorsWithoutNumbersAreSent) {
     for (const bool skips : {true, false}) {
         NetServerReplicationDesc desc;
         desc.skipUntouched = skips;
-        // 복제하는 것이면 그대로다. 바뀌면 간다.
-        UntouchedLink named(edits[0], nullptr, desc);
-        named.OpenBoth();
-        CHECK(!DoorOf(named.Client(), named.Here(LevelPlain)).IsNull()); // 저장된 값이다
-        named.Settle();
-        CHECK((named.TouchOf(LevelPlain) == NetTouch::None) == skips);
-        CHECK(DoorOf(named.Client(), named.Here(LevelPlain)) == named.Here(LevelFlagged));
-        SetDoor(named.Server(), named.There(LevelPlain), {});
-        named.Settle();
-        CHECK(DoorOf(named.Client(), named.Here(LevelPlain)).IsNull());
+        // 복제하는 것과 하지 않는 것이다. 바뀌면 간다.
+        const uint32 targets[] = {LevelFlagged, LevelDormant};
+        for (uint32 index = 0; index < 2; ++index) {
+            UntouchedLink named(edits[index], nullptr, desc);
+            const uint32 target = targets[index];
+            named.OpenBoth();
+            CHECK(!DoorOf(named.Client(), named.Here(LevelPlain)).IsNull()); // 저장된 값이다
+            named.Settle();
+            CHECK(named.TouchOf(LevelPlain) == (skips ? NetTouch::None : NetTouch::Disabled));
+            CHECK(named.HasArrived(LevelPlain) == !skips);
+            CHECK(DoorOf(named.Client(), named.Here(LevelPlain)) == named.Here(target));
 
-        UntouchedLink unnamed(edits[1], nullptr, desc);
-        unnamed.OpenBoth();
-        unnamed.Settle();
-        CHECK(unnamed.TouchOf(LevelPlain) == (skips ? NetTouch::Value : NetTouch::Disabled));
-        CHECK(unnamed.HasArrived(LevelPlain));
-        CHECK(DoorOf(unnamed.Client(), unnamed.Here(LevelPlain)).IsNull());
+            SetDoor(named.Server(), named.There(LevelPlain), {});
+            named.Settle();
+            CHECK(DoorOf(named.Client(), named.Here(LevelPlain)).IsNull());
+            SetDoor(named.Server(), named.There(LevelPlain), named.There(target));
+            named.Settle();
+            CHECK(DoorOf(named.Client(), named.Here(LevelPlain)) == named.Here(target));
+        }
     }
 
     // 견주기 전에 서버가 없앤 것이다. 약한 참조의 handle은 그대로 남는다.
