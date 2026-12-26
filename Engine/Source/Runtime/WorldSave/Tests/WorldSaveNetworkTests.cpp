@@ -13,6 +13,7 @@ using namespace world_save_test;
 namespace {
 
 constexpr Guid ThirdEntity{0x57535645ull, 3};
+constexpr Guid FourthEntity{0x57535645ull, 4};
 const Vec3d LevelPlace(10.0, 0.0, 0.0);
 const Vec3d MovedPlace(700.0, 0.0, 0.0);
 
@@ -71,7 +72,8 @@ TEST(WorldSaveNetwork_OnlyTheServerKeepsState) {
 }
 
 // 스트리밍으로 내려갔다 온 레벨도 전에 없앤 Actor를 클라이언트에 알릴 수 있다. 레벨에서부터 복제한
-// 것은 명단의 빈 자리로, 게임이 복제를 켠 것은 따로, 복제한 적 없는 것은 어디에도 없다.
+// 것은 명단의 빈 자리로, 게임이 복제를 켠 것은 따로, 복제한 적 없는 것은 어디에도 없다. 복제를
+// 남기고 끊은 뒤에 없앤 것은 명단에서 파괴와 가려진다.
 TEST(WorldSaveNetwork_RemembersDestroysClientsMustKnow) {
     SaveScene scene(82);
     REQUIRE(scene.ready && scene.save != nullptr);
@@ -79,14 +81,18 @@ TEST(WorldSaveNetwork_RemembersDestroysClientsMustKnow) {
     LevelBodyEncodeResult body(scene.allocator);
     REQUIRE(scene.Author(body, [](World& world, ObjectHandle level) noexcept {
         return Replicate(world, SpawnCrate(world, level, FirstEntity)) &&
+               Replicate(world, SpawnCrate(world, level, FourthEntity)) &&
                !SpawnCrate(world, level, SecondEntity).IsNull() &&
                !SpawnCrate(world, level, ThirdEntity).IsNull();
     }));
     ObjectHandle level = scene.Load(body, MapOptions());
     REQUIRE(!level.IsNull());
-    CHECK(scene.world->PlacedNetActors(level).Size() == 1);
+    CHECK(scene.world->PlacedNetActors(level).Size() == 2);
     REQUIRE(Replicate(*scene.world, scene.Find(SecondEntity)));
-    for (const Guid& entity : {FirstEntity, SecondEntity, ThirdEntity}) {
+    REQUIRE(scene.world->With<Actor>(scene.Find(FourthEntity), [](Actor& value) noexcept {
+        return value.StopReplication(true);
+    }));
+    for (const Guid& entity : {FirstEntity, SecondEntity, ThirdEntity, FourthEntity}) {
         REQUIRE(scene.world->DestroyActor(scene.Find(entity)));
     }
 
@@ -95,14 +101,17 @@ TEST(WorldSaveNetwork_RemembersDestroysClientsMustKnow) {
         REQUIRE(scene.Unload(level));
         level = scene.Load(body, MapOptions());
         REQUIRE(!level.IsNull() && scene.Frame());
-        for (const Guid& entity : {FirstEntity, SecondEntity, ThirdEntity}) {
+        for (const Guid& entity : {FirstEntity, SecondEntity, ThirdEntity, FourthEntity}) {
             CHECK(scene.save->IsActorRemoved(entity) && scene.Find(entity).IsNull());
         }
 
         const PlacedNetActor* placed = scene.world->FindPlacedNetActor(level, FirstEntity);
         REQUIRE(placed != nullptr);
-        CHECK(placed->actor.IsNull());
-        CHECK(scene.world->PlacedNetActors(level).Size() == 1);
+        CHECK(placed->actor.IsNull() && !placed->keptOnClients);
+        const PlacedNetActor* kept = scene.world->FindPlacedNetActor(level, FourthEntity);
+        REQUIRE(kept != nullptr);
+        CHECK(kept->actor.IsNull() && kept->keptOnClients);
+        CHECK(scene.world->PlacedNetActors(level).Size() == 2);
         const Span<const Guid> removed = scene.world->RemovedNetActors(level);
         CHECK(removed.Size() == 1 && removed[0] == SecondEntity);
     }

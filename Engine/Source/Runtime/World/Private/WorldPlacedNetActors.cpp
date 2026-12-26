@@ -9,6 +9,7 @@
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
+#include <World/WorldSaveSource.h>
 
 // 레벨에 놓인 Actor의 명단이다(Docs/Design/EngineRuntime 44.16절, 게임 네트워킹 6.50절).
 namespace rocks {
@@ -42,13 +43,18 @@ Guid World::GetLevelNetKey(ObjectHandle level) const noexcept {
 }
 
 bool World::KeepsNetRoster(const detail::ActorBatch& batch) const noexcept {
-    if (!batch.fromLevel || batch.received || !RunsGameplayHooks() ||
-        (hasAuthority_ && !keepsPlacedNetActors_)) {
+    const LevelRecord* level = FindLevelRecord(batch.level);
+    if (!batch.fromLevel || batch.received || level == nullptr || level->adoptionFinished) {
         return false;
     }
 
-    const LevelRecord* level = FindLevelRecord(batch.level);
-    return level != nullptr && !level->adoptionFinished && GetLevelNetKey(batch.level) != Guid{};
+    // 배치를 펼친 묶음은 본문을 따른다. 편입 도중에 설정이 바뀌어도 일부만 든 명단이 생기지 않는다.
+    if (!batch.levelBody) {
+        return static_cast<bool>(level->roster);
+    }
+
+    return RunsGameplayHooks() && (!hasAuthority_ || keepsPlacedNetActors_) &&
+           GetLevelNetKey(batch.level) != Guid{};
 }
 
 Result<void> World::RecordPlacedNetActors(detail::ActorBatch& batch) noexcept {
@@ -72,6 +78,7 @@ Result<void> World::RecordPlacedNetActors(detail::ActorBatch& batch) noexcept {
     batch.firstRosterActor = roster.actors.Size();
     batch.firstRosterPart = roster.parts.Size();
     ++roster.batches;
+    roster.state.skippedObjects += batch.skippedObjects;
     for (const detail::BatchActor& actor : batch.actors) {
         ActorReplication settings;
         auto read = With<Actor>(actor.handle,
@@ -107,6 +114,7 @@ Result<void> World::RecordPlacedNetActors(detail::ActorBatch& batch) noexcept {
 
         ActorRecord& record = *FindActorRecord(actor.handle);
         record.netPlaced = true;
+        record.rosterIndex = static_cast<uint32>(roster.actors.Size() - 1);
         // 서버가 정한 것이다. hook이 권한을 물으면 처음부터 없다.
         record.netReceived = !hasAuthority_;
     }
@@ -167,11 +175,17 @@ void World::ForgetPlacedNetActors(detail::ActorBatch& batch) noexcept {
     (void)roster.parts.TryRemoveAt(batch.firstRosterPart,
                                    roster.parts.Size() - batch.firstRosterPart);
     --roster.batches;
+    roster.state.skippedObjects -= batch.skippedObjects;
     batch.inRoster = false;
 }
 
 void World::AnnouncePlacedNetActors(const detail::ActorBatch& batch) noexcept {
-    if (!batch.inRoster) {
+    // 알림을 받은 쪽이 그 Level을 없앨 수 있다. 그 뒤의 Placed는 Removing보다 늦다.
+    const auto leaving = [&]() noexcept {
+        const LevelRecord* level = FindLevelRecord(batch.level);
+        return level == nullptr || level->pendingDestroy;
+    };
+    if (!batch.inRoster || leaving()) {
         return;
     }
 
@@ -187,6 +201,10 @@ void World::AnnouncePlacedNetActors(const detail::ActorBatch& batch) noexcept {
     }
 
     for (const detail::BatchActor& actor : batch.actors) {
+        if (leaving()) {
+            return;
+        }
+
         if (IsPlacedNetActor(actor.handle)) {
             NotifyActorObservers(ActorNotice{ActorNoticeKind::Placed, actor.handle, {}});
         }
@@ -235,6 +253,49 @@ void World::SortPlacedNetActors(LevelRecord& level) noexcept {
         return left.entity.high != right.entity.high ? left.entity.high < right.entity.high
                                                      : left.entity.low < right.entity.low;
     });
+    const Array<PlacedNetActor>& actors = level.roster->actors;
+    for (usize index = 0; index < actors.Size(); ++index) {
+        if (ActorRecord* record = FindActorRecord(actors[index].actor); record != nullptr) {
+            record->rosterIndex = static_cast<uint32>(index);
+        }
+    }
+}
+
+PlacedNetActor* World::PlacedEntryOf(const ActorRecord& record) noexcept {
+    LevelRecord* level = record.netPlaced ? FindLevelRecord(record.level) : nullptr;
+    if (level == nullptr || !level->roster || record.rosterIndex >= level->roster->actors.Size()) {
+        return nullptr;
+    }
+
+    PlacedNetActor& placed = level->roster->actors[record.rosterIndex];
+    return placed.actor == record.handle ? &placed : nullptr;
+}
+
+void World::TakePlacedNetActor(ActorRecord& record, const Guid& entity) noexcept {
+    record.netPlaced = true;
+    PlacedNetActor* placed = FindPlacedEntry(record.level, entity);
+    if (placed == nullptr) {
+        return;
+    }
+
+    placed->actor = record.handle;
+    placed->keptOnClients = false;
+    record.rosterIndex =
+        static_cast<uint32>(placed - FindLevelRecord(record.level)->roster->actors.Data());
+}
+
+void World::NotePlacedNetActorEnding(const ActorRecord& record) noexcept {
+    PlacedNetActor* placed = PlacedEntryOf(record);
+    if (placed == nullptr || record.goneOnClients) {
+        return;
+    }
+
+    // World 밖에서 이미 파괴된 객체는 읽지 못한다. 켜져 있던 것으로 본다.
+    auto enabled = With<Actor>(record.handle,
+                               [](Actor& value) noexcept { return value.replication_.enabled; });
+    if (record.netStopped || record.netRefused || (enabled && !enabled.Value())) {
+        placed->keptOnClients = true;
+    }
 }
 
 PlacedNetActor* World::FindPlacedEntry(ObjectHandle level, const Guid& entity) noexcept {
@@ -341,35 +402,26 @@ bool World::TellsClientsOfDestroy(ObjectHandle actor) noexcept {
 }
 
 void World::DropPlacedNetActor(const ActorRecord& record) noexcept {
-    const LevelRecord* level = FindLevelRecord(record.level);
-    // Level을 통째로 내리는 동안에는 명단을 읽는 쪽이 없다.
-    if (!record.netPlaced || level == nullptr || level->pendingDestroy) {
-        return;
-    }
-
-    if (PlacedNetActor* placed = FindPlacedEntry(record.level, record.entityId);
-        placed != nullptr && placed->actor == record.handle) {
+    if (PlacedNetActor* placed = PlacedEntryOf(record); placed != nullptr) {
         placed->actor = ObjectHandle{};
     }
 }
 
-void World::NoteSavedNetActor(const ActorRecord& record, bool removed) noexcept {
+void World::NoteSavedNetActor(const ActorRecord& record,
+                              const SavedActorArrival& arrival) noexcept {
     LevelRecord* level = FindLevelRecord(record.level);
     if (level == nullptr || !level->roster) {
         return;
     }
 
-    if (record.netPlaced) {
+    if (PlacedNetActor* placed = PlacedEntryOf(record); placed != nullptr) {
         // 없어진 것은 명단에서 빈 자리로 보인다.
-        if (PlacedNetActor* placed = FindPlacedEntry(record.level, record.entityId);
-            placed != nullptr && !removed) {
-            placed->restored = true;
-        }
-
+        placed->restored = arrival.restored && !arrival.removed;
+        placed->keptOnClients = arrival.removed && !arrival.replicated;
         return;
     }
 
-    if (!removed) {
+    if (!arrival.removed || !arrival.replicated) {
         return;
     }
 
@@ -419,7 +471,15 @@ usize World::CountPlacedForRegeneration(Span<const ObjectHandle> actors,
 void World::KeepPlacedForRegeneration(ObjectHandle component) noexcept {
     // 자리는 끝내기 전에 잡았다.
     if (const uint16 placedIndex = GetPlacedIndex(component); placedIndex != 0) {
-        (void)regenerationPlaced_.TryPushBack(RegeneratedPlacement{component, placedIndex});
+        RegeneratedPlacement kept;
+        kept.component = component;
+        kept.placedIndex = placedIndex;
+        kept.received = IsComponentReceived(component);
+        // SceneComponent가 아니면 배치가 없다.
+        (void)With<SceneComponent>(component, [&](SceneComponent& value) noexcept {
+            kept.movedByServer = value.partMovedByServer_;
+        });
+        (void)regenerationPlaced_.TryPushBack(kept);
     }
 }
 
@@ -427,8 +487,16 @@ void World::RemapPlacedComponents(ActorRegenerationRemap remap, void* user) noex
     for (const RegeneratedPlacement& entry : regenerationPlaced_) {
         ObjectHandle moved = entry.component;
         (void)RemapRegenerationHandle(moved, remap, user);
-        if (ComponentRecord* record = FindComponentRecord(moved); record != nullptr) {
-            record->placedIndex = entry.placedIndex;
+        ComponentRecord* record = FindComponentRecord(moved);
+        if (record == nullptr) {
+            continue;
+        }
+
+        record->placedIndex = entry.placedIndex;
+        record->netReceived = record->netReceived || entry.received;
+        if (entry.movedByServer) {
+            // 받는 Actor가 아니게 됐거나 SceneComponent가 아니면 받을 배치가 없다.
+            (void)SetComponentMovedByServer(moved, true);
         }
     }
 

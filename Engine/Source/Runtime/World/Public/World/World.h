@@ -58,6 +58,7 @@ class WorldCreationPermit;
 class PhysicsScene;
 class NavigationSystem;
 class WorldSaveSource;
+struct SavedActorArrival;
 struct SpawnedPrefabInstance;
 class BodyMaterialResolver;
 class ScriptObjectHost;
@@ -827,7 +828,8 @@ public:
     // 서버가 놓은 받은 Actor를 다시 받는 상태로 돌린다(ReleaseReceivedActor의 반대). 레벨에 놓인
     // Actor를 서버가 다시 복제할 때 클라이언트의 복제 계층이 부른다. 수명을 멈춘다. 놓을 때 풀린
     // 객체(NewNetObject)는 다시 쥐지 않으며, 서버가 옮기는지도 바꾸지 않는다. 할당하지 않는다.
-    // 오류: 이 World에 없는 handle이면 StaleHandle, 받은 적이 없으면 InvalidArgument.
+    // 오류: 이 World에 없는 handle이면 StaleHandle, 받은 적이 없으면 InvalidArgument, 파괴를
+    // 기다리는 중이면 Destroyed.
     Result<void> ReclaimReceivedActor(ObjectHandle actor) noexcept;
 
     // --- 레벨에 놓인 Actor의 명단(Docs/Design/EngineRuntime 44.16절, 게임 네트워킹 6f장) ---
@@ -835,7 +837,7 @@ public:
     // 이 뒤에 편입하는 Level마다, 복제가 켜진 채 놓인 Actor의 명단을 적게 한다. 서버의 복제가
     // World에 붙을 때 맵을 편입하기 전에 켠다. 권한이 없는 World(클라이언트)는 켜지 않아도 적고,
     // 명단의 Actor를 서버에서 받은 것으로 표시한다. 편집 World와 레벨 key가 없는 Level에는 적지
-    // 않는다.
+    // 않는다. 편입하는 도중에 부르면 다음 Level부터다.
     void SetKeepsPlacedNetActors(bool keeps) noexcept;
 
     // 같은 레벨인지를 다른 컴퓨터와 견주는 값이다. 레벨 인스턴스 Guid, 레벨 에셋, 스트리밍 셀
@@ -1949,7 +1951,7 @@ public:
     bool IsActorStartAnnounced(ObjectHandle actor) const noexcept;
 
     // actor의 변화를 관찰자에게 알리는 중인지다. Starting을 보낸 Actor와, 아직 시작하지 않았지만
-    // Placed를 보낸 레벨의 Actor다. 정리가 시작되면(Ending) 거짓이다.
+    // Placed를 보냈거나 명단이 있는 Level에서 복제를 켠 Actor다. 정리가 시작되면(Ending) 거짓이다.
     bool IsActorAnnounced(ObjectHandle actor) const noexcept;
 
     // 걸린 소음 처리기다(없으면 null).
@@ -3285,7 +3287,10 @@ private:
         bool fromLevel = false;
         // 그 Level의 명단에 있다(PlacedNetActors).
         bool netPlaced = false;
-        // Starting 전부터 관찰자에게 알린다(Placed를 보낼 때 세우고 Ending이 내린다).
+        // 명단에서의 자리다. netPlaced일 때만 뜻이 있다(PlacedEntryOf).
+        uint32 rosterIndex = 0;
+        // Starting 전부터 관찰자에게 알린다. Placed를 보낼 때나 명단이 있는 Level의 Actor에 복제를
+        // 켤 때 세우고 Ending이 내린다.
         bool placementAnnounced = false;
         // 클라이언트에서 없앴다(StopReplication(false)를 부른 레벨의 Actor).
         bool goneOnClients = false;
@@ -3825,7 +3830,7 @@ private:
     // 함께 복제할 객체의 목록에서 이미 없어진 것을 빼고 SubobjectRemoved를 알린다.
     void DropLostSubobjects(ObjectHandle actor) noexcept;
     // --- 레벨에 놓인 Actor의 명단(WorldPlacedNetActors.cpp) ---
-    // 이 묶음을 명단에 적는지다.
+    // 이 묶음을 명단에 적는지다. 본문 묶음에서 정하고 배치 묶음은 따른다.
     bool KeepsNetRoster(const detail::ActorBatch& batch) const noexcept;
     // RecordActorBatch의 마지막 단계다. 실패하면 ForgetPlacedNetActors가 되돌린다.
     Result<void> RecordPlacedNetActors(detail::ActorBatch& batch) noexcept;
@@ -3838,10 +3843,16 @@ private:
     void HoldPlacedNetActors(const detail::ActorBatch& batch) noexcept;
     void SortPlacedNetActors(LevelRecord& level) noexcept;
     PlacedNetActor* FindPlacedEntry(ObjectHandle level, const Guid& entity) noexcept;
+    // 그 Actor가 지금 쥔 자리다. 없으면 null이다. 찾지 않으므로 편입 중에도 싸다.
+    PlacedNetActor* PlacedEntryOf(const ActorRecord& record) noexcept;
+    // 재생성한 Actor에 entity의 자리를 준다.
+    void TakePlacedNetActor(ActorRecord& record, const Guid& entity) noexcept;
+    // 정리하기 앞에, 복제를 남기고 끊은 Actor인지 적는다.
+    void NotePlacedNetActorEnding(const ActorRecord& record) noexcept;
     // 정리한 Actor를 명단에서 빈 자리로 만든다.
     void DropPlacedNetActor(const ActorRecord& record) noexcept;
-    // 저장 기록이 값을 되살렸거나(removed 거짓) 없앤 Actor를 적는다.
-    void NoteSavedNetActor(const ActorRecord& record, bool removed) noexcept;
+    // 저장 기록이 값을 되살렸거나 없앤 Actor를 적는다.
+    void NoteSavedNetActor(const ActorRecord& record, const SavedActorArrival& arrival) noexcept;
     uint32 RosterBatchCount(ObjectHandle level) const noexcept;
     // 배치 placements개를 펼쳤다. batchesBefore 뒤로 명단에 든 묶음이 모자라면 온전하지 않다.
     void NoteRosterPlacements(ObjectHandle level, uint32 batchesBefore, usize placements,
@@ -3857,6 +3868,8 @@ private:
     Result<void> CheckActorReplicationChange(ObjectHandle actor) noexcept;
     // Actor의 같은 이름 함수가 부른다.
     Result<void> SetActorReplicated(ObjectHandle actor, bool replicated) noexcept;
+    // Actor의 복제 설정이 쓰였다(Actor::OnReplicationAssigned).
+    void OnActorReplicationAssigned(ObjectHandle actor, bool enabled) noexcept;
     Result<void> StopActorReplication(ObjectHandle actor, bool keepOnClients) noexcept;
     Result<void> AddReplicatedSubobject(ObjectHandle actor, ObjectHandle object) noexcept;
     Result<void> RemoveReplicatedSubobject(ObjectHandle actor, ObjectHandle object) noexcept;
@@ -4278,6 +4291,7 @@ private:
         bool spawnedList = false;
         bool fromLevel = false;
         bool netPlaced = false;
+        bool placementAnnounced = false;
         bool goneOnClients = false;
         bool netReceived = false;
         bool netReleased = false;
@@ -4393,6 +4407,9 @@ private:
     struct RegeneratedPlacement {
         ObjectHandle component;
         uint16 placedIndex = 0;
+        // 끝낼 때 서버에서 받던 것과, 서버가 옮기던 것이다.
+        bool received = false;
+        bool movedByServer = false;
     };
     Array<RegeneratedPlacement> regenerationPlaced_;
     // 재생성 handle 옮기기의 장부 밖 listener다(등록 순서 — 31장 32.65절 c5d2-D3).

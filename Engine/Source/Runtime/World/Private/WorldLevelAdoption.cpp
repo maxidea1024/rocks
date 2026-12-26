@@ -159,6 +159,8 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
     batch.instanceGuid = options.levelInstanceGuid;
     batch.clustered = options.clustered;
     batch.fromLevel = true;
+    batch.levelBody = true;
+    batch.skippedObjects = static_cast<uint32>(levelNulls);
     if (auto collected = CollectActorBatch(batch, actors.View()); !collected) {
         return Result<LevelAdoption>::Failure(collected.Error());
     }
@@ -349,6 +351,7 @@ Result<void> World::CollectActorBatch(detail::ActorBatch& batch,
             if (component.IsNull()) {
                 entry.hasNull = true;
                 ++batch.droppedEntries;
+                ++batch.skippedObjects;
                 continue;
             }
 

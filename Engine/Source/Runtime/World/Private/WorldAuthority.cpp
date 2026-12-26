@@ -118,6 +118,10 @@ Result<void> World::ReclaimReceivedActor(ObjectHandle actor) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (record->state == ActorState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
     record->netReleased = false;
     // 힙의 항목은 번호가 달라 무시된다.
     record->lifeSpanSequence = 0;

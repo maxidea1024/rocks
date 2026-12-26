@@ -46,6 +46,8 @@ struct PlacedNetActor {
     bool replicateTransform = false;
     // 저장 기록에서 값이나 자리를 되살렸다. 클라이언트가 로드한 것과 다르다.
     bool restored = false;
+    // 복제를 남기고 끊은 뒤에 없어졌다. 클라이언트의 것은 남아 있어야 한다.
+    bool keptOnClients = false;
 };
 
 // 명단이 온전한지다(World::GetLevelRosterState).
@@ -54,6 +56,9 @@ struct LevelRosterState {
     bool kept = false;
     // 명단에 들지 못한 배치의 수다.
     uint32 failedPlacements = 0;
+    // 모르는 타입이라 건너뛴 Actor와 component의 수다. 상대도 같은 것을 건너뛰었으면 명단이
+    // 같으므로 온전함을 바꾸지 않는다. 명단이 상대와 다를 때 까닭을 찾는 데 쓴다.
+    uint32 skippedObjects = 0;
     // 온전하지 않은 첫 까닭이다. 온전하면 None이다.
     ErrorCode error = ErrorCode::None;
 

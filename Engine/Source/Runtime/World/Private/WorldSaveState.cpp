@@ -153,9 +153,8 @@ void World::ReceiveSavedActorState(detail::ActorBatch& batch) noexcept {
     for (const detail::BatchActor& actor : batch.actors) {
         const SavedActorArrival arrival =
             saveSource_->OnActorArriving(*this, actor.handle, actor.entityId);
-        if (const ActorRecord* record = FindActorRecord(actor.handle);
-            record != nullptr && (arrival.restored || (arrival.removed && arrival.replicated))) {
-            NoteSavedNetActor(*record, arrival.removed);
+        if (const ActorRecord* record = FindActorRecord(actor.handle); record != nullptr) {
+            NoteSavedNetActor(*record, arrival);
         }
 
         // WorldSettings와 레벨 스크립트는 레벨과 수명이 같다. 게임이 지울 수 없으므로 기록도 없다.

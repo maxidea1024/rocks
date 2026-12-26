@@ -10,7 +10,8 @@ class World;
 // World가 Actor 관찰자에게 알리는 일이다(World::AddActorObserver — Docs/Design/EngineRuntime
 // 44.13절). 편집 World처럼 Actor가 시작하지 않는 World에서는 아무 알림도 오지 않는다.
 //
-// "알리는 Actor"는 Starting을 보냈거나 Placed를 보낸 Actor다(World::IsActorAnnounced).
+// "알리는 Actor"는 Starting이나 Placed를 보낸 Actor와, 명단이 있는 Level에 놓였고 그 뒤에 복제를 켠
+// Actor다(World::IsActorAnnounced).
 enum class ActorNoticeKind : uint8 {
     // 레벨에 복제를 켠 채 놓인 Actor를 World에 넣고 묶음의 간선을 고친 뒤다. 저장한 자리와 파괴를
     // 반영하거나 hook을 부르기 전이라, 디스크에서 읽은 그대로의 값을 볼 마지막 때다(저장한 필드

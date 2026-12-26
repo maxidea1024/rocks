@@ -91,6 +91,20 @@ Result<void> World::SetActorReplicated(ObjectHandle actor, bool replicated) noex
     return assigned;
 }
 
+void World::OnActorReplicationAssigned(ObjectHandle actor, bool enabled) noexcept {
+    // 레벨의 Actor는 클라이언트에도 있다. 시작하기 앞에 없어져도 끝을 알리도록 켜는 순간부터
+    // 알린다. 명단의 Actor는 Placed가 표시를 세운다.
+    if (ActorRecord* record = FindActorRecord(actor); enabled && record != nullptr &&
+                                                      record->fromLevel && !record->netPlaced &&
+                                                      record->state != ActorState::PendingDestroy) {
+        const LevelRecord* level = FindLevelRecord(record->level);
+        record->placementAnnounced =
+            record->placementAnnounced || (level != nullptr && level->roster);
+    }
+
+    NoticeAnnouncedActor(ActorNoticeKind::ReplicationChanged, actor, ObjectHandle{});
+}
+
 Result<void> World::StopActorReplication(ObjectHandle actor, bool keepOnClients) noexcept {
     auto found = FindReplicationRecord(actor);
     if (!found) {

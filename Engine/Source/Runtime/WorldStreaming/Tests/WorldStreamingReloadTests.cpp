@@ -53,10 +53,13 @@ TEST(WorldStreamingReload_PreparesWhileTheOldLevelLeaves) {
     CHECK(scene.StateOf(0) == StreamingCellState::Loading);
     CHECK(scene.control.cells[0].starts == 2 && scene.control.cells[0].pending);
     CHECK(scene.streaming->CellLevel(0).IsNull());
-    CHECK(!scene.world->HasLevel(first) && scene.CellLevels() == 0);
+    // 파괴를 요청한 프레임이 끝날 때까지는 레코드가 남는다.
+    const auto leaving = scene.world->IsLevelPendingDestroy(first);
+    CHECK(leaving && leaving.Value() && scene.CellLevels() == 0);
 
     scene.control.cells[0].ready = true;
     REQUIRE(scene.Frame());
+    CHECK(!scene.world->HasLevel(first));
     CHECK(scene.StateOf(0) == StreamingCellState::Activated);
     CHECK(scene.CellLevels() == 1);
     CHECK(scene.control.cells[0].starts == 2 && scene.control.cells[0].cancels == 0);

@@ -210,6 +210,7 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
     }
 
     const EndPlayReason reason = record->endReason;
+    NotePlacedNetActorEnding(*record);
     // Actor 관찰자에 끝을 알린다(44.13절). 표지를 먼저 내려 그 뒤의 정리(Component 하나하나)는 따로
     // 알리지 않는다.
     if (record->startAnnounced || record->placementAnnounced) {

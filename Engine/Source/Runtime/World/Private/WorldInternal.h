@@ -103,6 +103,8 @@ struct ActorBatch {
     bool inspectMembership = false;
     // 레벨이 준 Actor들이다(레벨 본문이나 배치 prefab — ActorRecord::fromLevel).
     bool fromLevel = false;
+    // 레벨 본문이다(AdoptLevel). 명단을 적을지를 이 묶음에서 정한다(World::KeepsNetRoster).
+    bool levelBody = false;
     // 복제로 받은 Actor들이다(ActorAdoptOptions::received).
     bool received = false;
     // Entity ID가 이번 spawn에 새로 낸 난수에서 왔다(ActorAdoptOptions::freshIds).
@@ -121,6 +123,8 @@ struct ActorBatch {
     uint32 firstPosition = 0;
     // 끊거나 비운 항목 수다(LevelAdoption::droppedEntries).
     uint32 droppedEntries = 0;
+    // 모르는 타입이라 빈 원소가 된 Actor와 component의 수다(LevelRosterState::skippedObjects).
+    uint32 skippedObjects = 0;
     // components에 LightComponent가 있다(World::LightRevision을 올린다).
     bool hasLight = false;
     Array<BatchActor> actors;

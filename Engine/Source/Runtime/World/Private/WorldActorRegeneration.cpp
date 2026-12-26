@@ -809,6 +809,7 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
         slot.spawnedList = entry->spawnedList;
         slot.fromLevel = entry->fromLevel;
         slot.netPlaced = entry->netPlaced;
+        slot.placementAnnounced = entry->placementAnnounced;
         slot.netReceived = entry->netReceived;
 #if ROCKS_WITH_EDITOR_DATA
         slot.editorPreview = entry->editorPreview;
@@ -1148,10 +1149,9 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     fresh->netStopped = filled.netStopped;
     fresh->netRefused = filled.netRefused;
     fresh->goneOnClients = filled.goneOnClients;
-    fresh->netPlaced = filled.netPlaced;
-    if (PlacedNetActor* placed =
-            filled.netPlaced ? FindPlacedEntry(filled.level, filled.entity) : nullptr) {
-        placed->actor = spawned.Value();
+    fresh->placementAnnounced = filled.placementAnnounced;
+    if (filled.netPlaced) {
+        TakePlacedNetActor(*fresh, filled.entity);
     }
 
     fresh->netSubobjects = Move(filled.netSubobjects);
