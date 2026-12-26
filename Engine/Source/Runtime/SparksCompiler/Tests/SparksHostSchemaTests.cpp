@@ -490,6 +490,106 @@ TEST(SparksHostSchema_OneFileOfEachKindPerModule) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 유지 자원 타입으로 선언한 엔진 함수 매개변수에는 담은 이름을 그대로 준다(SL 3.14절 SD104). 필드와
+// 지역, 수신자와 같은 값, 괄호, null을 받는다. 기반 타입이나 타입 매개변수로 받는 자리, 새로 얻은
+// 자원, Sparks 함수에 주는 것은 그대로 오류다.
+constexpr StringView BorrowTypes =
+    "{ name: 'Sheet', id: '5a7e0000000000000000000000000070', kind: 'object', base: 'Actor', "
+    "held: true, functions: [ { name: 'Draw', id: '5a7e0000000000000000000000000071', "
+    "parameters: [ { name: 'ink', type: 'Ink?' } ] }, "
+    "{ name: 'Copy', id: '5a7e0000000000000000000000000072', "
+    "parameters: [ { name: 'count', type: 'int' }, { name: 'from', type: 'Sheet?' } ] } ] },\n"
+    "{ name: 'Ink', id: '5a7e0000000000000000000000000073', kind: 'object', held: true },\n"
+    "{ extends: 'World', functions: [ "
+    "{ name: 'MakeSheet', id: '5a7e0000000000000000000000000074', effects: ['acquire'], "
+    "returns: 'Sheet?' }, "
+    "{ name: 'MakeInk', id: '5a7e0000000000000000000000000075', effects: ['acquire'], "
+    "returns: 'Ink?' }, "
+    "{ name: 'Keep', id: '5a7e0000000000000000000000000076', "
+    "parameters: [ { name: 'thing', type: 'Actor?' } ] }, "
+    "{ name: 'Any', id: '5a7e0000000000000000000000000077', "
+    "typeParameters: [ { name: 'T', constraint: 'Actor' } ], "
+    "parameters: [ { name: 'thing', type: 'T?' } ] } ] }";
+
+TEST(SparksHostSchema_HeldArgumentsAreBorrowed) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Schema("Schema/World.sparkbind.json", EngineSchema));
+        REQUIRE(AddHost(fixture, "Schema/Paint.sparkbind.json5", "Paint", BorrowTypes));
+        const uint32 game = fixture.SimplePackage("Game");
+        fixture.Module(game, "Game", "Main.spark",
+                       "class Painter : ScriptableComponent {\n"
+                       "    var Page: Sheet?;\n"
+                       "    var Color: Ink?;\n"
+                       "    fn Paint() {\n"
+                       "        Page = World.MakeSheet();\n"
+                       "        Color = World.MakeInk();\n"
+                       "        Page?.Draw(Color);\n"
+                       "        Page?.Draw((Color));\n"
+                       "        Page?.Draw(null);\n"
+                       "        Page?.Copy(2, Page);\n"
+                       "    }\n"
+                       "    async fn Local() {\n"
+                       "        let page = World.MakeSheet() ?? return;\n"
+                       "        let ink = World.MakeInk() ?? return;\n"
+                       "        page.Draw(ink);\n"
+                       "        await Delay(1.0, Clock.Game);\n"
+                       "    }\n"
+                       "}\n");
+        REQUIRE(fixture.Check());
+        CHECK(fixture.Clean());
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+TEST(SparksHostSchema_HeldArgumentsStayWithTheirVariable) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Schema("Schema/World.sparkbind.json", EngineSchema));
+        REQUIRE(AddHost(fixture, "Schema/Paint.sparkbind.json5", "Paint", BorrowTypes));
+        const uint32 game = fixture.SimplePackage("Game");
+        fixture.Module(game, "Game", "Main.spark",
+                       "class Painter : ScriptableComponent {\n"
+                       "    var Page: Sheet?;\n"
+                       "    var Color: Ink?;\n"
+                       "    fn Take(thing: Actor?) { _ = thing; }\n"
+                       "    fn Paint() {\n"
+                       "        World.Keep(Page);\n"
+                       "        World.Any<Actor>(Page);\n"
+                       "        Take(Page);\n"
+                       "        Page?.Draw(World.MakeInk());\n"
+                       "    }\n"
+                       "}\n");
+        REQUIRE(fixture.Check());
+        const Expected expected[] = {{C::ResourceMoved, "Game/Main.spark", 6, 20},
+                                     {C::ResourceMoved, "Game/Main.spark", 7, 26},
+                                     {C::ResourceMoved, "Game/Main.spark", 8, 14},
+                                     {C::ResourcePlacement, "Game/Main.spark", 9, 20}};
+        CHECK(fixture.Reports(expected));
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 기다리는 엔진 함수는 유지 자원을 받지 않는다(기다리는 동안 담은 변수가 끝날 수 있다).
+TEST(SparksHostSchema_AsyncFunctionsTakeNoHeldResource) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Schema("Schema/World.sparkbind.json", EngineSchema));
+        REQUIRE(AddHost(fixture, "Schema/Paint.sparkbind.json5", "Paint",
+                        "{ name: 'Ink', id: '5a7e0000000000000000000000000073', kind: 'object', "
+                        "held: true },\n"
+                        "{ extends: 'World', functions: [\n"
+                        "{ name: 'Dry', id: '5a7e0000000000000000000000000078', async: true, "
+                        "parameters: [ { name: 'ink', type: 'Ink?' } ] } ] }"));
+        REQUIRE(fixture.Check());
+        CHECK(fixture.Reports(C::InvalidBindingSchema, "Schema/Paint.sparkbind.json5", 4, 1));
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // 어느 할당이 실패해도 새지 않고 실패를 돌려준다.
 TEST(SparksHostSchema_AllocationFailures) {
     SystemAllocator backing;
