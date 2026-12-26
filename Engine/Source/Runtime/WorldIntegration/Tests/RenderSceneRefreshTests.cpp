@@ -503,12 +503,15 @@ TEST(WorldIntegration_RenderSceneRefreshWaitsForShaders) {
     CHECK(rig.resources.lastVerdict == MaterialNextVerdict::Wait);
     CHECK(frame.packets[0].changes.materialReplaces.IsEmpty());
     CHECK(rig.connection->HasReadyRefresh());
+    // 호스트가 프레임을 이어 보내야 렌더 lane이 새 묶음을 채택한다.
+    CHECK(rig.connection->IsWaitingForMaterialShaders());
     rig.connection->Commit(true);
 
     REQUIRE(host.ProjectBundles().Publish(render::ProjectBundleSource::Provider,
                                           StringView(TestFormat), Span<const uint64>(bundles, 2)));
     REQUIRE(rig.Frame(frame));
     CHECK(rig.resources.lastVerdict == MaterialNextVerdict::Publish);
+    CHECK(!rig.connection->IsWaitingForMaterialShaders());
     CHECK(frame.packets[0].changes.materialReplaces.Size() == 1);
     REQUIRE(Accept(rig));
 
@@ -519,6 +522,7 @@ TEST(WorldIntegration_RenderSceneRefreshWaitsForShaders) {
     rig.resources.listedMaterials[0] = MaterialAsset;
     REQUIRE(rig.Frame(frame));
     CHECK(rig.resources.lastVerdict == MaterialNextVerdict::Drop);
+    CHECK(!rig.connection->IsWaitingForMaterialShaders());
     CHECK(frame.packets[0].changes.materialReplaces.IsEmpty());
     CHECK(!rig.connection->HasReadyRefresh());
     REQUIRE(Accept(rig));

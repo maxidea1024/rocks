@@ -89,9 +89,12 @@ bool MaterialEditorWindow::SelfCheckFlatPreview(const PanelSelfCheckContext& con
     };
 
     canvas_->ClearSelection();
-    const bool changed =
-        dropEngineDefault() && choose(FlatCheckDomainField, MaterialDomain::UserInterface) &&
-        choose(FlatCheckBlendField, BlendMode::Translucent) && context.drawFrames.Execute();
+    const bool changed = expect(dropEngineDefault(), "the engine default mark can be removed") &&
+                         expect(choose(FlatCheckDomainField, MaterialDomain::UserInterface),
+                                "the domain can become User Interface") &&
+                         expect(choose(FlatCheckBlendField, BlendMode::Translucent),
+                                "the blend mode can become Translucent") &&
+                         context.drawFrames.Execute();
     if (changed && pins_->Look(MaterialOutputPin::Surface).visible) {
         // 이어진 Surface는 나머지 핀을 가린다.
         (void)done(canvas_->BreakPinLinks(pinOf(MaterialOutputPin::Surface)));
@@ -99,8 +102,10 @@ bool MaterialEditorWindow::SelfCheckFlatPreview(const PanelSelfCheckContext& con
 
     const bool wired =
         changed && context.drawFrames.Execute() &&
-        wire(MaterialOutputPin::EmissiveColor, FlatCheckColorNode, FlatCheckColorPlace) &&
-        wire(MaterialOutputPin::Opacity, FlatCheckOpacityNode, FlatCheckOpacityPlace);
+        expect(wire(MaterialOutputPin::EmissiveColor, FlatCheckColorNode, FlatCheckColorPlace),
+               "a node can be wired to the color") &&
+        expect(wire(MaterialOutputPin::Opacity, FlatCheckOpacityNode, FlatCheckOpacityPlace),
+               "a node can be wired to the opacity");
     if (expect(wired, "the material can become a translucent User Interface material")) {
         canvas_->ClearSelection();
         Update();

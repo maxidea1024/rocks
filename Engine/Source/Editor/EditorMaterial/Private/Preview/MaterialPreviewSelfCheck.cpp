@@ -226,8 +226,18 @@ bool MaterialPreview::WaitUntilShown(const PanelSelfCheckContext& context) noexc
                viewport_->Hint() == EditorPreviewHint::None && viewport_->View().HasSceneImage() &&
                !scenes_->IsContentLoading() && isMaterialReady;
     };
-    return DrawUntil([&]() noexcept { return DrawSelfCheckFrame(context); }, isShown,
-                     [this]() noexcept { return problem_ != MaterialPreviewProblem::None; });
+    if (DrawUntil([&]() noexcept { return DrawSelfCheckFrame(context); }, isShown,
+                  [this]() noexcept { return problem_ != MaterialPreviewProblem::None; })) {
+        return true;
+    }
+
+    Log::Error(LogEditorMaterial,
+               "The preview did not settle: problem {Problem}, flat {Flat}, updating {Updating}, "
+               "frame pending {Pending}, hint {Hint}, image {Image}, loading {Loading}",
+               static_cast<uint32>(problem_), isFlat_, IsScreenUpdating(),
+               viewport_->IsFramePending(), static_cast<uint32>(viewport_->Hint()),
+               viewport_->View().HasSceneImage(), scenes_->IsContentLoading());
+    return false;
 }
 
 bool MaterialPreview::SelfCheckFlat(const PanelSelfCheckContext& context) noexcept {
@@ -288,8 +298,29 @@ bool MaterialPreview::CheckPostProcessing(const PanelSelfCheckContext& context) 
     // 메뉴의 명령은 사용자 프로필에 저장하므로 장면만 바꾼다.
     const bool before = scene_->IsPostProcessingEnabled();
     const auto show = [this, &context](bool enabled) noexcept {
-        return scene_->SetPostProcessingEnabled(enabled).IsOk() && WaitUntilShown(context) &&
-               HasChanged(context, MaterialPreviewMinimumChange);
+        const bool compares =
+            context.keptImage.IsBound() && context.keptImage.Execute(true) >= 0.0f;
+        if (!scene_->SetPostProcessingEnabled(enabled) || !WaitUntilShown(context)) {
+            return false;
+        }
+
+        // 노출과 시간 누적이 새 설정을 따라가는 동안 그림은 프레임마다 조금씩 바뀐다.
+        float change = 0.0f;
+        const auto hasChanged = [&]() noexcept {
+            change = context.keptImage.Execute(false);
+            return change >= MaterialPreviewMinimumChange;
+        };
+        const bool changed =
+            !compares || DrawUntil([&]() noexcept { return DrawSelfCheckFrame(context); },
+                                   hasChanged, []() noexcept { return false; });
+        if (!changed) {
+            Log::Error(LogEditorMaterial,
+                       "Post processing {State} changed only {Change} of the picture",
+                       enabled ? StringView("on") : StringView("off"), change);
+        }
+
+        // 다음 비교의 기준 그림을 남긴다.
+        return HasChanged(context, 0.0f) && changed;
     };
     const bool changed =
         show(!before) && (!before || context.capture.Execute(MaterialPreviewNoPostCaptureName));

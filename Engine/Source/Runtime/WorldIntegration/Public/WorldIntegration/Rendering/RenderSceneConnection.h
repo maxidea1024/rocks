@@ -141,6 +141,10 @@ public:
     // 만드는 프레임부터 제 모습이다. 묶음 만들기가 실패했거나 공급자가 모르는 묶음은 기다림이
     // 아니다(끝없이 참이지 않다). 자원 로드·업로드는 렌더 캐시의 상태로 본다.
     //
+    // 다시 저장한 머티리얼의 새 판이 셰이더 묶음을 기다리는 동안에도 참이다(마지막 BuildFrame의
+    // 판정). 그동안 옛 판을 그리므로 장면은 바뀌지 않지만, 렌더 lane은 프레임을 받아야 새 묶음을
+    // 채택한다. 호스트는 참인 동안 프레임을 보낸다.
+    //
     // 사용 예(다 갖춘 그림을 기다리는 도구):
     //   const bool settled = !loading && !connection.IsWaitingForMaterialShaders();
     bool IsWaitingForMaterialShaders() const noexcept;
@@ -581,6 +585,8 @@ private:
     Array<render::RenderSceneId> removedScenes_;
     // PublishRefreshed가 다시 쓰는 목록이다.
     RenderResourceSwap swap_;
+    // 이번 PublishRefreshed에서 셰이더 묶음을 기다리느라 미룬 새 판이 있다.
+    bool nextWaitsForShaders_ = false;
     // 이번 BuildFrame에 실은 사라진 장면 수다(Commit(true)가 앞에서 그만큼 지운다).
     usize removedScenesInFlight_ = 0;
     uint32 nextSceneIndex_ = 1;
