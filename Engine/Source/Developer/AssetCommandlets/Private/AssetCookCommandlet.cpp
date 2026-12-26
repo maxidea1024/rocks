@@ -31,7 +31,7 @@ constexpr StringView CookName = "asset-cook";
 constexpr StringView CookUsage =
     "usage: asset-cook --profile=<id> [<path>...] [--verify-nuggets] "
     "[--verify-nuggets-source=local|remote] [--json] [--project=<dir>] [--wait=<seconds>] "
-    "[--sparks-program=<file>]\n"
+    "[--sparks-program=<file>...]\n"
     "       asset-cook --engine --profile=<id> [--verify-nuggets] [--json] [--wait=<seconds>]\n";
 // 쿠킹 설정·보고서 struct를 등록하는 모듈이다.
 constexpr StringView CookerModule = "AssetCooker";
@@ -40,9 +40,12 @@ constexpr StringView VerifySourceRemote = "remote";
 // --json이 읽어 쓰는 보고서 크기 상한이다.
 constexpr uint64 CookReportPrintMaxBytes = 64ull * 1024 * 1024;
 
+// `--sparks-program`을 받는 최대 횟수다(뺀 코드의 구분 수).
+constexpr usize MaxSparksPrograms = 3;
+
 // asset-cook의 인자다.
 struct CookArgs {
-    explicit CookArgs(Allocator& allocator) noexcept : paths(allocator) {
+    explicit CookArgs(Allocator& allocator) noexcept : sparksPrograms(allocator), paths(allocator) {
     }
 
     StringView project;
@@ -53,7 +56,8 @@ struct CookArgs {
     bool json = false;
     bool help = false;
     // Sparks 프로그램 목록이다(ScriptRuntime 38-EI6f3b.ko.md 32.129절 b2-D10 — 프로젝트 쿠킹만).
-    StringView sparksProgram;
+    // 뺀 코드의 구분마다 하나씩 여러 번 받는다(SparksRelease 4절).
+    Array<StringView> sparksPrograms;
     // 엔진 전용 쿠킹(10.3.1절 A4f4 4번 — 프로젝트·경로·대조 원천과 함께 쓰지 않는다)이다.
     bool engine = false;
     Array<StringView> paths;
@@ -94,11 +98,31 @@ Result<bool> ParseCook(Span<const StringView> args, CookArgs& out) noexcept {
             }
         }
 
-        StringView* const slots[] = {&out.project, &out.wait, &out.profile, &out.source,
-                                     &out.sparksProgram};
+        constexpr StringView ProgramOption = "--sparks-program=";
+        if (argument.StartsWith(ProgramOption, StringComparison::CaseSensitive)) {
+            const StringView value = argument.SliceBytes(
+                ProgramOption.ByteCount(), argument.ByteCount() - ProgramOption.ByteCount());
+            // 구분이 셋이라 넷은 언제나 겹친다. 같은 파일 둘도 마찬가지다.
+            bool valid = !value.IsEmpty() && out.sparksPrograms.Size() < MaxSparksPrograms;
+            for (StringView known : out.sparksPrograms) {
+                valid = valid && known != value;
+            }
+
+            if (!valid) {
+                return Result<bool>::Success(false);
+            }
+
+            if (auto pushed = out.sparksPrograms.TryPushBack(value); !pushed) {
+                return Result<bool>::Failure(pushed.Error());
+            }
+
+            continue;
+        }
+
+        StringView* const slots[] = {&out.project, &out.wait, &out.profile, &out.source};
         const StringView names[] = {
-            "--project=", "--wait=", "--profile=", "--verify-nuggets-source=", "--sparks-program="};
-        constexpr usize SlotCount = 5;
+            "--project=", "--wait=", "--profile=", "--verify-nuggets-source="};
+        constexpr usize SlotCount = 4;
         for (usize index = 0; index < SlotCount && !matched; ++index) {
             if (argument.StartsWith(names[index], StringComparison::CaseSensitive)) {
                 const StringView value = argument.SliceBytes(
@@ -126,7 +150,7 @@ Result<bool> ParseCook(Span<const StringView> args, CookArgs& out) noexcept {
     // 엔진 전용은 프로젝트·경로 인자·대조 원천(프로젝트 너겟 설정)·Sparks 프로그램(프로젝트
     // 스크립트)과 함께 쓰지 않는다.
     if (out.engine && (!out.project.IsEmpty() || !out.paths.IsEmpty() || !out.source.IsEmpty() ||
-                       !out.sparksProgram.IsEmpty())) {
+                       !out.sparksPrograms.IsEmpty())) {
         return Result<bool>::Success(false);
     }
 
@@ -415,6 +439,12 @@ Result<int32> WriteCookOutcome(CommandletOutput& output, Allocator& allocator,
                         ErrorCodeName(cooked.Error()), root, result.failedText.View());
         }
 
+        if (!result.failedScriptProgram.IsEmpty()) {
+            return Fail(output, allocator, CookName, 1,
+                        "{}: {}: could not write the Sparks program '{}'",
+                        ErrorCodeName(cooked.Error()), root, result.failedScriptProgram.View());
+        }
+
         return Fail(output, allocator, CookName, 1, "{}: {}: the cook failed",
                     ErrorCodeName(cooked.Error()), root);
     }
@@ -478,7 +508,7 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
     }
 
     // Sparks 쿠킹 준비가 없는 호스트(시험 호스트 등)는 옵션을 받지 않는다(b2-D10).
-    if (!parsed.sparksProgram.IsEmpty() && command.cookScripts.begin == nullptr) {
+    if (!parsed.sparksPrograms.IsEmpty() && command.cookScripts.begin == nullptr) {
         return Fail(output, allocator, CookName, 2,
                     "--sparks-program needs a host with Sparks cook support");
     }
@@ -616,6 +646,12 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
         }
     }
 
+    ROCKS_ON_SCOPE_EXIT {
+        if (command.cookProcessors.releaseTypes != nullptr) {
+            command.cookProcessors.releaseTypes(command.cookProcessors.state);
+        }
+    };
+
     // Sparks 프로그램은 처리기 등록 뒤·쿠킹 전에 세운다(b2-D10 — 레벨 처리기에 키 공급을 건다).
     // 원인 로그는 begin이 남긴다(프로그램 없음·링크 거부는 성공 — 그 레벨만 실패한다, R1·R3).
     bool scriptsBegun = false;
@@ -624,24 +660,43 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
             command.cookScripts.end(command.cookScripts.state);
         }
     };
-    if (!parsed.sparksProgram.IsEmpty()) {
-        auto programFile = AbsoluteCommandPath(allocator, parsed.sparksProgram);
-        if (!programFile) {
-            return programFile.Error() == ErrorCode::OutOfMemory
-                       ? Result<int32>::Failure(programFile.Error())
-                       : Fail(output, allocator, CookName, 1,
-                              "{}: {}: cannot resolve the Sparks program path",
-                              ErrorCodeName(programFile.Error()), parsed.sparksProgram);
+    AssetCookScriptOutput scripts;
+    if (!parsed.sparksPrograms.IsEmpty()) {
+        Array<String> programPaths(allocator);
+        Array<StringView> programFiles(allocator);
+        for (StringView program : parsed.sparksPrograms) {
+            auto programFile = AbsoluteCommandPath(allocator, program);
+            if (!programFile) {
+                return programFile.Error() == ErrorCode::OutOfMemory
+                           ? Result<int32>::Failure(programFile.Error())
+                           : Fail(output, allocator, CookName, 1,
+                                  "{}: {}: cannot resolve the Sparks program path",
+                                  ErrorCodeName(programFile.Error()), program);
+            }
+
+            if (auto pushed = programPaths.TryPushBack(Move(programFile.Value())); !pushed) {
+                return Result<int32>::Failure(pushed.Error());
+            }
         }
 
-        if (auto begun = command.cookScripts.begin(command.cookScripts.state, session,
-                                                   programFile.Value().View(), command.settings);
+        // 글자가 옮겨지지 않게 다 모은 뒤 가리킨다.
+        for (const String& path : programPaths) {
+            if (auto pushed = programFiles.TryPushBack(path.View()); !pushed) {
+                return Result<int32>::Failure(pushed.Error());
+            }
+        }
+
+        StringBuilder<256> reason(allocator);
+        if (auto begun =
+                command.cookScripts.begin(command.cookScripts.state, session, programFiles.View(),
+                                          command.settings, scripts, reason);
             !begun) {
             return begun.Error() == ErrorCode::OutOfMemory
                        ? Result<int32>::Failure(begun.Error())
                        : Fail(output, allocator, CookName, 1,
-                              "{}: {}: cannot prepare the Sparks program for cooking",
-                              ErrorCodeName(begun.Error()), programFile.Value().View());
+                              "{}: cannot prepare the Sparks program for cooking{}{}",
+                              ErrorCodeName(begun.Error()), reason.View().IsEmpty() ? "" : ": ",
+                              reason.View());
         }
 
         scriptsBegun = true;
@@ -713,6 +768,8 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
     }
 
     request.texts = textFiles.View();
+    request.scriptPrograms = scripts.programs;
+    request.scriptProgramAssets = scripts.assets;
 
     // 처리기 안 병렬(텍스처 블록 압축)은 쿠킹 전용 scheduler로 한다(12.17.9 4 — 잠금을 잡은 뒤에
     // 띄운다). scratch는 명령의 allocator(프로세스 기본 — 여러 스레드 동시 호출 안전)다.

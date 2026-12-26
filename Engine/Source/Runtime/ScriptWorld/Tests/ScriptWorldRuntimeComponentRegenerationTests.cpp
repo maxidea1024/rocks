@@ -308,11 +308,20 @@ struct Scene {
     ObjectHandle counter;
     ObjectHandle tail;
     ObjectHandle watcher;
+    // Head의 component 목록 자리다(앞은 host가 이미 가진 component — Sparks Actor의 기본 root).
+    usize first = 0;
 };
 
 bool Populate(Fixture& fixture, ObjectHandle host, Scene& scene) noexcept {
     World& world = *fixture.world;
     scene.host = host;
+    auto present =
+        world.With<Actor>(host, [](Actor& actor) noexcept { return actor.Components().Size(); });
+    if (!present) {
+        return FailWith("populate", "host");
+    }
+
+    scene.first = present.Value();
     auto head = world.AddComponent<SceneComponent>(host);
     auto counter = world.AddComponent(host, CounterType);
     auto tail = world.AddComponent<SceneComponent>(host);
@@ -325,7 +334,7 @@ bool Populate(Fixture& fixture, ObjectHandle host, Scene& scene) noexcept {
     scene.counter = counter.Value();
     scene.tail = tail.Value();
     scene.watcher = watcher.Value();
-    if (fixture.ComponentAt(host, CounterPosition) != scene.counter) {
+    if (fixture.ComponentAt(host, scene.first + CounterPosition) != scene.counter) {
         return FailWith("populate", "position");
     }
 
@@ -451,9 +460,10 @@ ObjectHandle ParentOf(Fixture& fixture, ObjectHandle component) noexcept {
 // 새 Rig에 실행 중 component가 옛 순서로 다시 생기고 값·꺼짐·부착·참조가 옮는다.
 void CheckCarried(Fixture& fixture, const RigScene& rig, ObjectHandle fresh) noexcept {
     CHECK(fresh != rig.scene.host);
-    const ObjectHandle head = fixture.ComponentAt(fresh, 0);
-    const ObjectHandle counter = fixture.ComponentAt(fresh, CounterPosition);
-    const ObjectHandle tail = fixture.ComponentAt(fresh, 2);
+    const usize first = rig.scene.first;
+    const ObjectHandle head = fixture.ComponentAt(fresh, first);
+    const ObjectHandle counter = fixture.ComponentAt(fresh, first + CounterPosition);
+    const ObjectHandle tail = fixture.ComponentAt(fresh, first + 2);
     REQUIRE(!head.IsNull() && !counter.IsNull() && !tail.IsNull());
     CHECK(head != rig.scene.head);
     CHECK(counter != rig.scene.counter);
@@ -469,7 +479,8 @@ void CheckCarried(Fixture& fixture, const RigScene& rig, ObjectHandle fresh) noe
     CHECK(!fixture.world->GetComponentState(rig.scene.counter));
 }
 
-// Rig 기반 변경: 실행 중 Head·Counter·Tail이 새 Rig에 순서대로 다시 생긴다(부분 3).
+// Rig 기반 변경: 실행 중 Head·Counter·Tail이 새 Rig에 순서대로 다시 생긴다(부분 4 — 기본 root
+// 포함).
 TEST(ScriptWorld_RegenerationCarriesRuntimeComponents) {
     Logs logs;
     Fixture fixture;
@@ -491,7 +502,7 @@ TEST(ScriptWorld_RegenerationCarriesRuntimeComponents) {
     REQUIRE(result.error == ErrorCode::None || FailWith("reload", result.reason));
     CHECK(result.report.regenerated == 1);
     CHECK(result.report.regenerationLost == 0);
-    CHECK(result.report.regeneratedParts == 3);
+    CHECK(result.report.regeneratedParts == 4);
     CHECK(result.report.regenerationDroppedParts == 0);
     CHECK(!logs.Contains("could not be made again"));
     CHECK(!logs.Contains("Native handles"));
@@ -504,7 +515,8 @@ TEST(ScriptWorld_RegenerationCarriesRuntimeComponents) {
     CHECK(followed && followed.Value());
 
     REQUIRE(fixture.Tick());
-    CHECK(fixture.Int(fixture.ComponentAt(fresh, CounterPosition), ValueId) == 42);
+    CHECK(fixture.Int(fixture.ComponentAt(fresh, rig.scene.first + CounterPosition), ValueId) ==
+          42);
 }
 
 // Rig과 그 실행 중 Counter가 함께 바뀌어도 Counter는 Rig의 부분이다(단독 뿌리에서 옮긴다): 새
@@ -523,12 +535,12 @@ TEST(ScriptWorld_RegenerationCarriesChangedRuntimeComponent) {
     REQUIRE(result.error == ErrorCode::None || FailWith("reload", result.reason));
     CHECK(result.report.regenerated == 1);
     CHECK(result.report.regenerationLost == 0);
-    CHECK(result.report.regeneratedParts == 3);
+    CHECK(result.report.regeneratedParts == 4);
     CHECK(!logs.Contains("listed for regeneration on its own"));
     const ObjectHandle fresh = fixture.world->FindActorByEntityId(rig.entity);
     REQUIRE(!fresh.IsNull());
     CheckCarried(fixture, rig, fresh);
-    CHECK(fixture.Int(fixture.ComponentAt(fresh, CounterPosition), LevelId) == 3);
+    CHECK(fixture.Int(fixture.ComponentAt(fresh, rig.scene.first + CounterPosition), LevelId) == 3);
     REQUIRE(fixture.Tick());
 }
 

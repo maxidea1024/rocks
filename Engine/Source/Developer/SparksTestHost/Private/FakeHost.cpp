@@ -161,6 +161,22 @@ const SchemaType* FakeFindType(const Compilation& compilation, StringView name,
     return nullptr;
 }
 
+// owner 타입의 엔진 함수다. 다른 파일이 `extends`로 더한 함수는 심볼의 schema가 타입의 schema와
+// 다르므로 심볼로 찾는다.
+const SchemaFunction* FakeFindFunction(const Compilation& compilation, StringView owner,
+                                       StringView member,
+                                       const BindingSchema** schemaOut) noexcept {
+    for (const Symbol& symbol : compilation.Symbols()) {
+        if (symbol.kind == SymbolKind::EngineFunction && symbol.name == member &&
+            compilation.Symbols()[symbol.owner].name == owner) {
+            *schemaOut = &compilation.Schema(symbol.index);
+            return &(*schemaOut)->Functions()[symbol.item];
+        }
+    }
+
+    return nullptr;
+}
+
 } // namespace
 
 FakeHost::FakeHost(Allocator& allocator, const Compilation& compilation) noexcept
@@ -308,15 +324,7 @@ Result<VmHostBinding> FakeHost::Bind(const VmBindRequest& original,
     switch (request.kind) {
     case BytecodeRefKind::NativeFunction: {
         const BindingSchema* schema = nullptr;
-        const SchemaType* type = FakeFindType(compilation_, owner, &schema);
-        const SchemaFunction* function = nullptr;
-        for (uint32 index = 0; type != nullptr && index < type->functionCount; ++index) {
-            const SchemaFunction& candidate = schema->Functions()[type->firstFunction + index];
-            if (schema->Text(candidate.name) == member) {
-                function = &candidate;
-            }
-        }
-
+        const SchemaFunction* function = FakeFindFunction(compilation_, owner, member, &schema);
         if (function == nullptr) {
             reason.AppendFormat("no engine function '{}'", request.name);
             return Result<VmHostBinding>::Failure(ErrorCode::NotFound);
@@ -1062,7 +1070,14 @@ VmFaultKind FakeHost::CallNative(VmHostCall& call) noexcept {
             return VmFaultKind::ContractViolation;
         }
 
-        const uint64 request = StartLoadAll(call.Buffers()[0]);
+        // 원소는 Scalar 2 slot이다. VM은 버퍼의 모양을 보지 않으므로 host가 본다.
+        const VmBuffer* const list = call.Buffers()[0];
+        if (list != nullptr && list->count != 0 &&
+            (list->kind != VmBufferKind::Array || list->valueBank != 0 || list->valueSlots != 2)) {
+            return VmFaultKind::ContractViolation;
+        }
+
+        const uint64 request = StartLoadAll(list);
         if (request == 0) {
             call.Fail(ErrorCode::OutOfMemory);
             return VmFaultKind::None;

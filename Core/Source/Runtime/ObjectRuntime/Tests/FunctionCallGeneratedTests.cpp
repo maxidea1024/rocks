@@ -1,7 +1,10 @@
 #include <ReflectionTestFixtures/FunctionFixture.generated.h>
+#include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
+#include <ReflectionTestFixtures/ScriptComputedFixture.generated.h>
 #include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/FunctionCall.h>
+#include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
@@ -231,6 +234,77 @@ TEST(FunctionCall_GeneratedTablesRegisterAndCall) {
             CHECK(CallError(bump.Invoke(registry, access, self)) == ErrorCode::Destroyed);
         }
     }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 계산 속성 setter는 공개 전 객체의 주소로도 부른다(FD7 invokeUnpublished — 선언 subobject의 생성
+// 인자). 여기서는 살아 있는 객체의 주소로 부른다. thunk는 객체가 공개됐는지 보지 않는다.
+TEST(FunctionCall_InvokeUnpublishedCallsSetters) {
+    SystemAllocator allocator;
+    {
+        TypeRegistry types(allocator);
+        ModuleRegistration registration(types, allocator);
+        REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+        {
+            using reflection_fixture::ComputedTarget;
+            const TypeId computed = TypeIdOf<ComputedTarget>();
+            ObjectRegistry registry(allocator, types, {0x46434702, 1});
+            const auto access = registry.OwnerAccess();
+            auto created = registry.NewObject<ComputedTarget>(access, computed, {}, {});
+            REQUIRE(created);
+            auto borrow =
+                registry.ResolveForWrite<ComputedTarget>(access, created.Value().Handle());
+            REQUIRE(borrow);
+            auto resolved = borrow.Value().Get();
+            REQUIRE(resolved);
+            ComputedTarget& target = *resolved.Value();
+            auto type = types.Acquire(computed);
+            auto other = types.Acquire(TypeIdOf<CallTarget>());
+            REQUIRE(type && other);
+
+            auto setterFunction = types.FindFunctionByName(computed, "SetLevel");
+            REQUIRE(setterFunction);
+            FunctionCall setter(allocator, Move(setterFunction.Value()));
+            CHECK(CallError(setter.InvokeUnpublished(target, type.Value())) ==
+                  ErrorCode::InvalidArgument); // 준비 전
+            REQUIRE(setter.Prepare());
+            REQUIRE(setter.SetArgument(registry, access, 0, IntValue(allocator, 7)));
+            REQUIRE(setter.InvokeUnpublished(target, type.Value()));
+            CHECK(setter.FunctionError() == ErrorCode::None);
+            CHECK(target.level == 7 && target.setterCalls == 1);
+
+            // 함수 자신의 거부는 FunctionError에 남고, 다음 성공이 그것을 지운다.
+            REQUIRE(setter.SetArgument(registry, access, 0, IntValue(allocator, -1)));
+            REQUIRE(setter.InvokeUnpublished(target, type.Value()));
+            CHECK(setter.FunctionError() == ErrorCode::InvalidArgument);
+            CHECK(target.level == 7);
+            REQUIRE(setter.SetArgument(registry, access, 0, IntValue(allocator, 8)));
+            REQUIRE(setter.InvokeUnpublished(target, type.Value()));
+            CHECK(setter.FunctionError() == ErrorCode::None && target.level == 8);
+
+            CHECK(CallError(setter.InvokeUnpublished(target, other.Value())) ==
+                  ErrorCode::TypeMismatch);
+            CHECK(target.level == 8);
+
+            // setter가 아닌 함수에는 이 호출이 없다. static 함수는 대상이 없다.
+            auto getterFunction = types.FindFunctionByName(computed, "GetLevel");
+            REQUIRE(getterFunction);
+            FunctionCall getter(allocator, Move(getterFunction.Value()));
+            REQUIRE(getter.Prepare());
+            CHECK(CallError(getter.InvokeUnpublished(target, type.Value())) ==
+                  ErrorCode::Unsupported);
+            auto staticFunction = types.FindFunctionByName(computed, "StaticLevel");
+            REQUIRE(staticFunction);
+            FunctionCall shared(allocator, Move(staticFunction.Value()));
+            REQUIRE(shared.Prepare());
+            CHECK(CallError(shared.InvokeUnpublished(target, type.Value())) ==
+                  ErrorCode::InvalidArgument);
+        }
+
+        REQUIRE(registration.Unregister());
+        REQUIRE(types.Shutdown());
+    }
+
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 

@@ -552,7 +552,9 @@ Result<void> PackageLoadState::CrossCheck(AssetDiagnostic* failure,
             continue;
         }
 
-        if (readOnly_) {
+        // 상주 의존은 값에 없다(reader가 쿠킹 Hard인지 보았다). 값이 가리키는 에셋을 상주로 적은
+        // 파일이면 그 값의 행이 없으므로 아래에서 손상이다.
+        if (readOnly_ || entry.resident) {
             continue;
         }
 

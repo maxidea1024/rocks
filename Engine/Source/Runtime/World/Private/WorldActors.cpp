@@ -1587,6 +1587,7 @@ Result<void> World::DestroyActorFor(ObjectHandle actor, EndPlayReason reason) no
     CutLevelScriptEdge(actor);
 
     ObjectAccessScope scope(Access());
+    JudgeEntityLinksTo(record->entityId);
     record->state = ActorState::PendingDestroy;
     record->endReason = reason;
     // 파괴는 프레임 끝까지 미뤄지지만 Entity 색인에서는 요청 때 뺀다 — 같은 값으로 다시 만들기(삭제

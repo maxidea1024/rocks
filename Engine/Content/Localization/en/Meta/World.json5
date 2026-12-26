@@ -476,6 +476,10 @@
       "source": "The volume contains a fluid like water. Characters swim in it.",
       "context": "rocks::PhysicsVolume::waterVolume_ Help"
     },
+    "0f9325c3-e31e-01de-2de7-aac9b03459a9": {
+      "source": "Level Entity Link",
+      "context": "rocks::LevelEntityLink DisplayName"
+    },
     "0fb39937-e790-ff11-0fba-cc7edd33125d": {
       "source": "Main Grid",
       "context": "rocks::WorldStreamingSettings::mainGrid DisplayName"
@@ -2208,6 +2212,10 @@
       "source": "Group 3",
       "context": "rocks::NavAvoidanceMask::Group3 DisplayName"
     },
+    "44467ab6-cf22-d208-0fee-701bbda03dc6": {
+      "source": "Path",
+      "context": "rocks::LevelEntityLink::path DisplayName"
+    },
     "445ca1d0-72ca-d8e4-d17e-34517ca10bb2": {
       "source": "Late Tick",
       "context": "rocks::TickSettings::lateTick DisplayName"
@@ -2932,6 +2940,10 @@
       "source": "One Shot",
       "context": "rocks::PathMoverBehaviour::OneShot DisplayName"
     },
+    "5d158245-283e-8dac-4652-3c1386eefe38": {
+      "source": "Referrer",
+      "context": "rocks::LevelEntityLink::referrer DisplayName"
+    },
     "5d4ce004-0fb8-50cd-ee91-63d5e9943e4c": {
       "source": "Override Ambient Cubemap Intensity",
       "context": "rocks::PostProcessAssets::overrideAmbientCubemapIntensity DisplayName"
@@ -3203,6 +3215,10 @@
     "6551f902-f63e-6e7f-36e9-96bef51aa2b1": {
       "source": "Method",
       "context": "rocks::PostProcessSettings::localExposureMethod DisplayName"
+    },
+    "655c344a-2467-6778-190e-fe116426bb76": {
+      "source": "Entity Links",
+      "context": "rocks::Level::entityLinks_ DisplayName"
     },
     "656c1776-9eda-23ac-3b26-10d33132c4a3": {
       "source": "Covers a sector of the sphere instead of the whole sphere.",
@@ -5028,6 +5044,10 @@
       "source": "Tracing starts this far from the camera.",
       "context": "rocks::VolumetricCloudComponent::tracingStartDistanceFromCamera_ Help"
     },
+    "9fb1e468-a81e-ed49-9fc8-c1d720f5a2db": {
+      "source": "Target",
+      "context": "rocks::LevelEntityLink::target DisplayName"
+    },
     "9fb8ee98-775a-6935-e95b-bb4d0446c448": {
       "source": "Override Histogram Log Min",
       "context": "rocks::PostProcessSettings::overrideHistogramLogMin DisplayName"
@@ -5099,6 +5119,10 @@
     "a0fcb2e3-2f5a-8f21-e310-2815b688d96e": {
       "source": "#6 Size",
       "context": "rocks::PostProcessSettings::bloom6Size DisplayName"
+    },
+    "a164d9ef-18ae-0467-d1c2-52b4d24c4e74": {
+      "source": "Counts",
+      "context": "rocks::LevelEntityLink::counts DisplayName"
     },
     "a1885641-aa31-7ad1-1ad2-bc93978999a1": {
       "source": "Share of the bandwidth compared with other actors.",
