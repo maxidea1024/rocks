@@ -27,7 +27,6 @@ namespace {
 
 constexpr IntVec2 DebugTextsPixelSize{640, 480};
 constexpr float DebugTextsDpiScale = 1.0f;
-constexpr double DebugTextsTolerance = 0.01;
 
 // 디버그 글자 subsystem이 있는 World다. BeginPlay를 부르지 않는다(편집 World와 같다).
 struct DebugTextsWorld {
@@ -84,21 +83,25 @@ TEST(LevelViewportDebugTexts_FollowTheCamera) {
     REQUIRE(scene.Texts().Add(ahead, "Ahead", {}));
     REQUIRE(scene.Texts().Add(behind, "Behind", {}));
 
-    // 눈앞의 글자만 투영과 같은 자리에 보인다.
+    // 눈앞의 글자만 투영과 같은 자리에 보인다. 걸어 둔 요청은 놓으면 풀린다.
+    CHECK(!texts.IsRequested());
+    texts.Request();
+    CHECK(texts.IsRequested());
     texts.Show(scene.world.Get(), camera, DebugTextsPixelSize, DebugTextsDpiScale);
+    CHECK(!texts.IsRequested());
     REQUIRE(texts.Layer()->Items().Size() == 1);
     const Optional<Vec2d> pixel = projection->WorldToPixel(ahead);
     REQUIRE(pixel);
-    const Vec2 shown = texts.Layer()->Items()[0].position;
-    CHECK(math::Abs(static_cast<double>(shown.x) - pixel->x) <= DebugTextsTolerance);
-    CHECK(math::Abs(static_cast<double>(shown.y) - pixel->y) <= DebugTextsTolerance);
+    // 글자는 온전한 픽셀로 올려 놓는다(DebugTextLayer).
+    const Vec2 snapped(math::Ceil(static_cast<float>(pixel->x)),
+                       math::Ceil(static_cast<float>(pixel->y)));
+    CHECK(static_cast<double>(snapped.x) != pixel->x);
+    CHECK(texts.Layer()->Items()[0].position == snapped);
 
     // 배율이 2면 같은 픽셀이 논리 자리의 절반이다.
     texts.Show(scene.world.Get(), camera, DebugTextsPixelSize, DebugTextsDpiScale * 2.0f);
     REQUIRE(texts.Layer()->Items().Size() == 1);
-    const Vec2 scaled = texts.Layer()->Items()[0].position;
-    CHECK(math::Abs(static_cast<double>(scaled.x) * 2.0 - pixel->x) <= DebugTextsTolerance);
-    CHECK(math::Abs(static_cast<double>(scaled.y) * 2.0 - pixel->y) <= DebugTextsTolerance);
+    CHECK(texts.Layer()->Items()[0].position == snapped / 2.0f);
 
     // World가 없으면 지운다.
     texts.Show(nullptr, camera, DebugTextsPixelSize, DebugTextsDpiScale);
@@ -131,7 +134,9 @@ TEST(LevelViewportDebugTexts_CountsAfterShowing) {
     // 레벨이 바뀌면 지우고, 지운 글자는 세지 않는다.
     REQUIRE(scene.Texts().Add(Vec3d::Zero(), "Next", {}));
     texts.Show(scene.world.Get(), camera, DebugTextsPixelSize, DebugTextsDpiScale);
+    texts.Request();
     texts.Clear();
+    CHECK(!texts.IsRequested());
     CHECK(texts.Layer()->Items().IsEmpty());
     texts.NoteShown(scene.world.Get());
     REQUIRE(scene.Texts().Texts().Size() == 2);

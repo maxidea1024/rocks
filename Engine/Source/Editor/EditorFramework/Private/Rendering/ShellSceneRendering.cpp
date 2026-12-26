@@ -179,6 +179,10 @@ Result<void> ShellSceneRendering::CaptureRenderTarget(ui::UiTextureId target,
     return ui_.TakeCapture(capture.Value(), rgba);
 }
 
+void ShellSceneRendering::BeginWorldFrame() noexcept {
+    views_.NotifyWorldFrame();
+}
+
 void ShellSceneRendering::Frame() noexcept {
     TakeNotices();
     // picking 결과로 바뀐 선택(외곽선 표시)이 이번 프레임 packet에 실리도록 프레임을 짓기 전에

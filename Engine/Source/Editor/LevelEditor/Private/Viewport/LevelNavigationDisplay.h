@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Optional.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringView.h>
@@ -41,7 +42,8 @@ public:
     bool IsAvailable() const noexcept;
     // 지금 켜져 있는가다(마지막 Sync의 값).
     bool IsShown() const noexcept;
-    // 반대 값을 넣는다. 다음 Sync에 적용된다. 거부되면 Warning이고 값은 그대로다.
+    // 반대 값을 넣는다. 다음 Sync에 적용된다. Sync 전에 다시 부르면 넣은 값의 반대다. 거부되면
+    // Warning이고 값은 그대로다.
     void Toggle() noexcept;
     // 지난 Attach나 HasChanged 뒤에 값이 바뀌었는가다(설정 Sync 알림에서 부른다).
     bool HasChanged() noexcept;
@@ -51,6 +53,8 @@ private:
     config::ConfigContext* settings_ = nullptr;
     SharedPtr<config::ConsoleSink> sink_;
     bool shown_ = false;
+    // 넣었고 아직 Sync하지 않은 값이다.
+    Optional<bool> queued_;
 };
 
 } // namespace rocks::editor

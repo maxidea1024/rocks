@@ -111,6 +111,9 @@ public:
     // 달라질 때다(머티리얼 셰이더 컴파일 — 37.16절 STD321). 프레임을 채우기 전에 부른다.
     void NotifyContentChanged() noexcept;
 
+    // 모든 공급자에 OnWorldFrameStarting을 부른다. 셸이 World 프레임을 갱신하기 직전에 부른다.
+    void NotifyWorldFrame() noexcept;
+
     // 이번 프레임 목록의 공급자에 OnSceneViewDrawn을 부르고 목록을 비운다(프레임이 받아들여짐).
     // 이번 프레임에 내용 대기 cut을 실은 등록은 대기를 끈다(37.16절 STD236).
     void NotifyDrawn() noexcept;

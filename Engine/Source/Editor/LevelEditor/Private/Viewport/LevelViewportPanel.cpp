@@ -118,6 +118,7 @@ LevelViewportPanel::~LevelViewportPanel() noexcept {
         viewport_->SetOnRealtimeChanged({});
         viewport_->SetOnExposureCommitted({});
         viewport_->SetOnViewChanged({});
+        viewport_->SetOnCameraChanged({});
         viewport_->SetInteraction(nullptr);
     }
 
@@ -246,6 +247,8 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
         [self]() noexcept { self->SaveViewportSettings(); }));
     viewport_->SetOnViewChanged(EditorViewportView::ViewChangedHandler::CreateLambda(
         [self]() noexcept { self->OnViewChanged(); }));
+    viewport_->SetOnCameraChanged(EditorViewportView::ViewChangedHandler::CreateLambda(
+        [self]() noexcept { self->debugTexts_.Request(); }));
 
     // 조작 설정을 넣고 바뀌면 다시 읽는다(37.15절 2 — Editor Preferences에서 바꾼 값은 Sync로
     // 들어온다).
@@ -484,6 +487,12 @@ Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept 
     }
 
     if (arranged) {
+        // viewport가 새 크기와 배율을 안 뒤에 놓는다.
+        if (debugTexts_.IsRequested()) {
+            debugTexts_.Show(session_.GetWorld(), viewport_->Navigation().Camera(),
+                             viewport_->PixelSize(), viewport_->DpiScale());
+        }
+
         arranged = debugTexts_.Layer()->ArrangeIfNeeded(
             geometry.MakeChild({width, below}, LevelViewportOffset(0, bar), {}, {}));
     }
@@ -558,8 +567,8 @@ bool LevelViewportPanel::FillSceneView(render::ViewDesc& view, render::ViewId id
 void LevelViewportPanel::OnSceneViewDrawn() noexcept {
     picking_.NoteDrawn();
     viewport_->NotifySceneFrame();
-    debugTexts_.Show(session_.GetWorld(), viewport_->Navigation().Camera(), viewport_->PixelSize(),
-                     viewport_->DpiScale());
+    // 이번 World 프레임이 낸 글자는 다음 창 배치에서 보인다.
+    debugTexts_.Request();
     // 결과를 기다리는 동안 프레임을 이어 돌린다(결과 통지는 다음 장면 프레임이 거둔다 — Realtime이
     // 꺼져도 결과 도착으로 끝난다, 42.9절 3).
     if (picking_.HasPending()) {
@@ -567,7 +576,7 @@ void LevelViewportPanel::OnSceneViewDrawn() noexcept {
     }
 }
 
-void LevelViewportPanel::OnSceneFrameDrawn() noexcept {
+void LevelViewportPanel::OnWorldFrameStarting() noexcept {
     debugTexts_.NoteShown(session_.GetWorld());
 }
 

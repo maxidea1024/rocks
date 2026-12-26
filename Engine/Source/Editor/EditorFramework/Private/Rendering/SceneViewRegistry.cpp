@@ -252,6 +252,12 @@ void SceneViewRegistry::NotifyContentChanged() noexcept {
     }
 }
 
+void SceneViewRegistry::NotifyWorldFrame() noexcept {
+    for (const SlotHandle slot : order_) {
+        entries_[slot].provider->OnWorldFrameStarting();
+    }
+}
+
 bool SceneViewRegistry::IsDrawnThisFrame(SlotHandle slot) const noexcept {
     for (const SlotHandle drawn : drawn_) {
         if (drawn == slot) {
@@ -276,12 +282,6 @@ void SceneViewRegistry::NotifyDrawn() noexcept {
             }
 
             entry->provider->OnSceneViewDrawn();
-        }
-    }
-
-    for (usize index = 0; index < drawn_.Size(); ++index) {
-        if (Entry* entry = entries_.Find(drawn_[index])) {
-            entry->provider->OnSceneFrameDrawn();
         }
     }
 

@@ -165,7 +165,7 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
 | 19 | 2026-12-19 | 37.16절: view가 World에 걸린 뒤 렌더 캐시 로드·업로드가 처음 다 끝난 프레임의 view에 cut(STD236 — UE는 맵을 동기로 읽어 첫 프레임에 내용이 있다, 사용자 보고 "큐브가 맨처음에 매우 밝게 빛나"). 37.15절 2 설정 읽는 때(시작·Sync 알림)·없을 때 Warning 한 번, 4 시험 이름을 구현에 맞춤 |
 | 20 | 2026-12-19 | 37.17절: Outliner가 처리하지 않은 키 중 선택에 쓰는 viewport 명령(Frame Selected — UE 레벨 에디터 범위, 선택·변환 모드(Q·W·E·R)·순환·좌표계 — 사용자 요청으로 UE보다 넓힘)을 지금 viewport가 받는다(STD276 — 사용자 보고 "더블클릭으로 포커스한 뒤 W·E·R이 viewport를 눌러야만 된다"). `EditableText`가 글자를 만드는 누름을 삼킨다(UE `HandleKeyDown` — 입력 상자에서 치는 글자가 명령을 부르지 않게) |
 | 21 | 2026-12-19 | 37.18절: 편집 World 시계를 프레임마다 실제 프레임 시간만큼 진행한다(STD278 — 사용자 보고 "뷰를 조작하지 않아도 어두워지는데 매우 느리게 어두워진다"). 원인: 편집 World가 Tick하지 않아 `LastStep` delta가 0이고, view delta가 최소 프레임 시간(0.0005초)으로 올라가 노출 적응이 실제의 약 1/33로 흘렀다. `World::UpdateEditorFrame(realDeltaSeconds)`, `EditorLevelSession::UpdateWorldFrame(realDeltaSeconds)`, 셸 장면 hook이 단조 시계로 잰다. 37.7절 2 갱신 |
-| 29 | 2026-12-26 | 37.19절: 편집 World의 디버그 글자(STD349), Show 메뉴의 Navigation(STD350). 공급자에 `OnSceneFrameDrawn`, 투영에 `ViewProjection()`, 툴바 대상에 추가 표시 명령 |
+| 29 | 2026-12-26 | 37.19절: 편집 World의 디버그 글자(STD349), Show 메뉴의 Navigation(STD350). 공급자에 `OnWorldFrameStarting`, viewport에 `SetOnCameraChanged`, 투영에 `ViewProjection()`, 툴바 대상에 추가 표시 명령 |
 | 28 | 2026-12-24 | 37.10절 1: 셰이더 묶음 교체를 장면 프레임도 받음 — UI 프레임만 받아, 창이 바뀌지 않는 동안 숨은 타깃만 그리는 썸네일이 새로 컴파일한 머티리얼 묶음을 끝내 받지 못했다 |
 | 28 | 2026-12-26 | 37.10절 1: lane이 시작 대기를 실패로 보지 않으므로 셸의 되풀이 대기를 지움 |
 | 27 | 2026-12-24 | 37.10절 1: 셰이더 캐시가 빈 첫 실행에서 렌더 lane 시작이 대기 진단 상한(120초)을 넘겨도 셸이 닫히지 않고 끝날 때까지 기다림 |
@@ -560,19 +560,20 @@ UE 5.8 확인 위치: `UE/Editor/UnrealEd/Private/EditorViewportClient.cpp`(`Inv
 
 1. **UE 확인(5.8).**
    - 디버그 글자: `DrawDebugString`은 `AHUD`가 그리므로 게임 화면에만 보인다. 편집 viewport의 글자(navmesh 번호 등)는 `UDebugDrawService`가 viewport의 Canvas에 그린다.
-   - Navigation: show flag `Navigation`(표시 이름 "Navigation", 툴팁 "Show Navigation")이고 기본 단축키는 P다(`EditorShowFlags.cpp:67`). Show 메뉴의 Common Show Flags에 있다.
+   - Navigation: show flag `Navigation`이고 메뉴의 글은 "Navigation"이다. "Show Navigation"은 단축키 목록에 나오는 명령 이름이다. 메뉴 항목에는 툴팁이 없다. 기본 단축키는 P다(`EditorShowFlags.cpp:67`). Show 메뉴의 Common Show Flags에 있다.
 2. **STD349 — 레벨 viewport가 편집 World의 디버그 글자를 모두 보인다.** Rocks는 두 가지 글자를 `DebugTextSubsystem` 하나로 모으므로 나누지 않는다. `DrawDebugString`이 편집 화면에도 보이는 것은 UE와 다르다(11장 차이표). 편집 중 스크립트와 컴포넌트가 낸 글자를 볼 수 있다.
    - `LevelViewportDebugTexts`가 UiWorld의 `DebugTextLayer`를 들고 있다. 패널은 이 Element를 viewport와 같은 자리에 놓는다. 장면 위, gizmo 가이드와 안내 글 아래다. 포인터는 받지 않는다.
-   - 장면 프레임이 받아들여지면(`OnSceneViewDrawn`) 그 카메라와 물리 픽셀 크기로 글자를 놓는다. 이때는 창 배치가 끝나고 그리기 전이다. 그래서 글자 Element만 바로 다시 배치한다. 글자가 장면보다 한 프레임 늦지 않는다.
+   - 한 차례 안에서 창의 배치와 그리기 기록이 먼저 끝나고, 그다음 World를 갱신하고 장면을 그린다. 그래서 장면을 그린 뒤에 글자를 옮기면 다음 프레임에 보인다. 글자는 창을 배치할 때 그때의 카메라와 물리 픽셀 크기로 놓는다. 입력과 프레임 타이머가 배치보다 앞이므로 장면과 같은 카메라다.
+   - 다시 놓는 때는 둘이다. 카메라가 바뀌었을 때(`EditorViewportView::SetOnCameraChanged`)와 장면을 그렸을 때(`OnSceneViewDrawn`)다. 뒤의 것은 다음 배치에서 놓는다. 그 World 프레임에서 새로 나온 글자는 한 프레임 뒤에 보인다.
    - 행렬은 `EditorViewportProjection::ViewProjection()`이다. `WorldToPixel`과 같은 자리를 낸다.
    - 글자 크기는 모니터 배율을 따른다(`textScale` = 논리 픽셀당 물리 픽셀).
-   - 보인 것으로 세는 일(`DebugTextSubsystem::NoteShown`)은 모든 viewport가 보인 다음이다. 공급자에 `OnSceneFrameDrawn`을 더한다. 등록부가 `OnSceneViewDrawn`을 모두 부른 뒤 그 프레임의 공급자마다 부른다. 한 프레임에 여러 번 세어도 결과가 같다.
+   - 보인 것으로 세는 일(`DebugTextSubsystem::NoteShown`)은 모든 창의 배치가 끝나고 World 프레임을 갱신하기 직전이다. 공급자에 `OnWorldFrameStarting`을 더하고 셸이 부른다. 갱신 뒤에 세면 그 갱신에서 새로 나온 글자까지 보인 것이 되어 한 번도 보이지 않고 사라진다. 한 프레임에 여러 번 세어도 결과가 같다.
    - Realtime이 꺼진 viewport의 글자는 장면을 다시 그릴 때만 바뀐다(UE와 같다). 레벨이 바뀌면 글자를 지운다. 같은 오류가 이어지면 처음 한 번만 Warning이다.
 3. **STD350 — Show 메뉴의 Navigation은 CVar `navigation.draw`를 뒤집는다.** navmesh 표시는 World가 아니라 설정 문맥의 값이다(ND73). 그래서 모든 레벨 viewport가 함께 바뀐다. UE는 viewport마다 따로다(11장 차이표).
-   - 명령은 셋 "LevelEditor"의 `LevelEditorToggleNavigationCommand`다. 글, 툴팁, 단축키 P는 UE와 같다. "EditorViewport" 셋의 P는 에셋 미리보기의 후처리 전환이고 레벨 viewport는 그 명령을 묶지 않으므로 겹치지 않는다. Outliner에는 묶지 않는다.
+   - 명령은 셋 "LevelEditor"의 `LevelEditorToggleNavigationCommand`다. 글과 단축키 P는 UE와 같다. 툴팁 "Show Navigation"은 Grid의 "Show Grid"처럼 Rocks가 더한 것이다. "EditorViewport" 셋의 P는 에셋 미리보기의 후처리 전환이고 레벨 viewport는 그 명령을 묶지 않으므로 겹치지 않는다. Outliner에는 묶지 않는다.
    - `LevelNavigationDisplay`가 셸 설정 문맥에 콘솔 입력으로 넣는다. 값은 다음 Sync에 들고 저장하지 않는다. 변수가 없는 빌드에서는 항목이 꺼진다.
    - 값이 바뀌면 Sync 알림에서 다시 그린다. 콘솔에서 바꿔도 같다.
    - 툴바 대상(`EditorViewportToolbarTarget`)에 `showCommands`·`showFlags`를 더한다. Show 메뉴가 Grid 뒤에 체크 항목으로 넣는다. 에셋 미리보기에는 없다.
 4. **시험.**
-   - EditorTests: 등록부의 프레임 알림 차례, 투영 행렬과 픽셀(원근·직교 보기 종류마다), 글자 자리·배율·카메라 뒤·세는 때·지우기(`LevelViewportDebugTexts`), 변수 뒤집기(`LevelNavigationDisplay`), 툴바 대상과 꺼진 항목(`LevelViewportPanel`).
+   - EditorTests: 등록부의 World 프레임 알림, 카메라 바뀜 알림, 투영 행렬과 픽셀(원근·직교 보기 종류마다), 글자 자리·배율·카메라 뒤·세는 때·지우기(`LevelViewportDebugTexts`), 변수 뒤집기(`LevelNavigationDisplay`), 툴바 대상과 꺼진 항목(`LevelViewportPanel`).
    - self-check: Navigation 명령이 셸 문맥에서 변수를 찾는다. Show 메뉴 캡처로 항목을 본다.

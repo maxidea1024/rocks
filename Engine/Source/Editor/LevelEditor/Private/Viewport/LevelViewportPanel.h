@@ -230,7 +230,7 @@ private:
                           Span<const ObjectHandle> objects) noexcept override;
     bool FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept override;
     void OnSceneViewDrawn() noexcept override;
-    void OnSceneFrameDrawn() noexcept override;
+    void OnWorldFrameStarting() noexcept override;
     void OnSceneChanged() noexcept override;
     Result<void> DrawSceneViewElements(const render::ViewDesc& view,
                                        SceneViewElements& out) noexcept override;

@@ -32,8 +32,16 @@ Result<void> LevelViewportDebugTexts::Initialize(Allocator& allocator,
     return Result<void>::Success();
 }
 
+void LevelViewportDebugTexts::Request() noexcept {
+    requested_ = true;
+    if (layer_) {
+        layer_->InvalidateArrangement();
+    }
+}
+
 void LevelViewportDebugTexts::Show(World* world, const EditorViewportCamera& camera,
                                    IntVec2 pixelSize, float dpiScale) noexcept {
+    requested_ = false;
     shown_ = false;
     if (!layer_) {
         return;
@@ -54,17 +62,10 @@ void LevelViewportDebugTexts::Show(World* world, const EditorViewportCamera& cam
     view.uiScale = dpiScale;
     view.textScale = dpiScale;
     const auto drawn = layer_->Show(view, texts->Texts(), texts->SourceBatch());
-    ErrorCode error = drawn ? ErrorCode::None : drawn.Error();
-    // 셰이핑하지 못한 글자는 다시 해도 같으므로 보인 것으로 친다. 글자를 모두 지운 오류면 다음
-    // 프레임에 다시 보인다.
+    const ErrorCode error = drawn ? ErrorCode::None : drawn.Error();
+    // 셰이핑하지 못한 글자는 다시 해도 같으므로 보인 것으로 친다. 글자를 모두 지운 오류면 세지 않아
+    // 다음에 놓을 때 다시 보인다.
     shown_ = error != ErrorCode::OutOfMemory && error != ErrorCode::NotReady;
-
-    // 창 배치는 이미 끝났다. 새 자리로 바로 놓아야 글자가 장면보다 한 프레임 늦지 않는다.
-    if (auto arranged = layer_->ArrangeIfNeeded(layer_->GetGeometry());
-        !arranged && error == ErrorCode::None) {
-        error = arranged.Error();
-    }
-
     ReportFailure(error);
 }
 
@@ -81,6 +82,7 @@ void LevelViewportDebugTexts::NoteShown(World* world) noexcept {
 }
 
 void LevelViewportDebugTexts::Clear() noexcept {
+    requested_ = false;
     shown_ = false;
     if (layer_) {
         layer_->Clear();

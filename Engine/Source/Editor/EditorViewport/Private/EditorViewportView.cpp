@@ -203,6 +203,11 @@ void EditorViewportView::SetOnViewChanged(ViewChangedHandler&& handler) noexcept
     onViewChanged_ = Move(handler);
 }
 
+void EditorViewportView::SetOnCameraChanged(ViewChangedHandler&& handler) noexcept {
+    onCameraChanged_ = Move(handler);
+    notifiedCamera_ = navigation_.Revision();
+}
+
 bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
                                   bool editorView) noexcept {
     if (scenes_ == nullptr || target_.IsNull() || pixelSize_.x <= 0 || pixelSize_.y <= 0 ||
@@ -920,6 +925,7 @@ void EditorViewportView::SetKeepsDrawing(bool keeps) noexcept {
 void EditorViewportView::MarkChanged() noexcept {
     redraw_.MarkChanged();
     InvalidatePaint();
+    NotifyCamera();
 }
 
 void EditorViewportView::ReportTargetFailure(ErrorCode error, bool resize) noexcept {
@@ -974,8 +980,16 @@ void EditorViewportView::OnFrame(double delta) noexcept {
         InvalidatePaint();
     }
 
+    NotifyCamera();
     // 콜백 안에서 자기 타이머를 놓아도 된다(Application은 약한 참조로 든다).
     UpdateTimer();
+}
+
+void EditorViewportView::NotifyCamera() noexcept {
+    if (navigation_.Revision() != notifiedCamera_) {
+        notifiedCamera_ = navigation_.Revision();
+        onCameraChanged_.ExecuteIfBound();
+    }
 }
 
 void EditorViewportView::AfterInput(uint64 revision) noexcept {
@@ -983,6 +997,7 @@ void EditorViewportView::AfterInput(uint64 revision) noexcept {
         InvalidatePaint();
     }
 
+    NotifyCamera();
     UpdateTimer();
 }
 

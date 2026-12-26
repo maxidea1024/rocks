@@ -349,6 +349,13 @@ TEST(LevelNavigationDisplay_TogglesTheVariable) {
     CHECK(!display.IsShown());
     CHECK(display.HasChanged());
 
+    // Sync 전에 두 번 누르면 그대로다.
+    display.Toggle();
+    display.Toggle();
+    REQUIRE(fixture.config->Sync());
+    CHECK(!display.IsShown());
+    CHECK(!display.HasChanged());
+
     // 다른 viewport가 바꿔도 안다.
     editor::LevelNavigationDisplay other(fixture.allocator);
     other.Attach(fixture.config.Get());

@@ -1174,6 +1174,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                 ? 0.0
                 : static_cast<double>(now - preDraw->lastFrame) * NanosecondsToSeconds;
         preDraw->lastFrame = now;
+        preDraw->sceneRendering->BeginWorldFrame();
         preDraw->levelSession->UpdateWorldFrame(frameSeconds);
         preDraw->lightingValidity->UpdateWorld(preDraw->levelSession->GetWorld());
         preDraw->unbuiltLighting->Update(preDraw->lightingValidity->Provider());

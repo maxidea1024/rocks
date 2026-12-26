@@ -54,9 +54,8 @@ public:
         }
     }
 
-    void OnSceneFrameDrawn() noexcept override {
-        ++framesDrawn;
-        othersDrawn = other != nullptr ? other->drawn : 0;
+    void OnWorldFrameStarting() noexcept override {
+        ++worldFrames;
     }
 
     void OnSceneChanged() noexcept override {
@@ -68,10 +67,7 @@ public:
     uint32 changed = 0;
     render::ViewId lastId{};
     SceneViewRegistration* releaseOnDrawn = nullptr;
-    uint32 framesDrawn = 0;
-    // 프레임 알림을 받을 때 other가 그려진 수다.
-    const CountingProvider* other = nullptr;
-    uint32 othersDrawn = 0;
+    uint32 worldFrames = 0;
 
 private:
     double mark_;
@@ -181,19 +177,21 @@ TEST(EditorFramework_SceneViewRegistryFillsInOrder) {
                                         Span<render::ViewDesc>(otherViews, ViewSlots)) == 1);
     CHECK(otherViews[0].nearPlane == 3.0);
 
-    // 받아들여진 프레임은 채운 공급자 셋에 한 번씩 알린다. 프레임 알림은 모두 알린 다음이다.
-    first.other = &other;
+    // 받아들여진 프레임은 채운 공급자 셋에 한 번씩 알린다.
     registry.NotifyDrawn();
     CHECK(first.drawn == 1);
     CHECK(second.drawn == 1);
     CHECK(other.drawn == 1);
-    CHECK(first.framesDrawn == 1);
-    CHECK(first.othersDrawn == 1);
-    CHECK(second.framesDrawn == 1);
-    CHECK(other.framesDrawn == 1);
     registry.NotifyDrawn();
     CHECK(first.drawn == 1);
-    CHECK(first.framesDrawn == 1);
+
+    // World 프레임 알림은 그린 것과 관계없이 등록한 공급자마다다.
+    CHECK(first.worldFrames == 0);
+    registry.NotifyWorldFrame();
+    CHECK(first.worldFrames == 1);
+    CHECK(second.worldFrames == 1);
+    CHECK(other.worldFrames == 1);
+    CHECK(first.drawn == 1);
 }
 
 TEST(EditorFramework_SceneViewRegistryGenerationAndRelease) {

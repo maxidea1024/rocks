@@ -36,6 +36,7 @@ LevelNavigationDisplay::~LevelNavigationDisplay() noexcept = default;
 
 void LevelNavigationDisplay::Attach(config::ConfigContext* settings) noexcept {
     settings_ = settings;
+    queued_ = {};
     shown_ = IsShown();
 }
 
@@ -69,8 +70,9 @@ void LevelNavigationDisplay::Toggle() noexcept {
         sink_ = Move(sink.Value());
     }
 
+    const bool wanted = !(queued_ ? *queued_ : IsShown());
     const auto queued = settings_->ExecuteConsoleLine(
-        IsShown() ? LevelNavigationHideLine : LevelNavigationShowLine, sink_);
+        wanted ? LevelNavigationShowLine : LevelNavigationHideLine, sink_);
     if (!queued) {
         Log::Warning(LogLevelEditor, "The navigation display could not be changed ({Error})",
                      ErrorCodeName(queued.Error()));
@@ -81,10 +83,14 @@ void LevelNavigationDisplay::Toggle() noexcept {
         Log::Warning(LogLevelEditor,
                      "The navigation display could not be changed (the console refused {Name})",
                      LevelNavigationDrawVariable);
+        return;
     }
+
+    queued_ = wanted;
 }
 
 bool LevelNavigationDisplay::HasChanged() noexcept {
+    queued_ = {};
     const bool shown = IsShown();
     const bool changed = shown != shown_;
     shown_ = shown;

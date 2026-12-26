@@ -145,6 +145,10 @@ public:
     // 보기 종류·보기 모드·Realtime이 바뀌면 부른다(툴바 콤보 글이 따라간다 — 37.12절 6).
     void SetOnViewChanged(ViewChangedHandler&& handler) noexcept;
 
+    // 카메라가 바뀌면 부른다(보기 종류와 화각 포함). 입력과 프레임 타이머에서 부르므로 창 배치보다
+    // 앞이다. viewport 위에 겹친 요소가 같은 프레임의 카메라로 자리를 잡는 데 쓴다(37.19절).
+    void SetOnCameraChanged(ViewChangedHandler&& handler) noexcept;
+
     // 입력 hook을 건다(42.8절 2 STD251 — null이면 뗀다). hook은 요소보다 오래 살거나 부서지기 전에
     // null로 풀어야 한다. 받은 누름이 진행 중이면 그 누름을 잃음으로 끝낸 뒤 바꾼다.
     void SetInteraction(EditorViewportInteraction* interaction) noexcept;
@@ -265,6 +269,8 @@ private:
     void ReportTargetFailure(ErrorCode error, bool resize) noexcept;
     void UpdateTimer() noexcept;
     void OnFrame(double delta) noexcept;
+    // 지난번에 알린 뒤 카메라가 바뀌었으면 알린다.
+    void NotifyCamera() noexcept;
     // 조작이 카메라를 바꿨으면 다시 그린다.
     void AfterInput(uint64 revision) noexcept;
     // 그릴 바뀜을 세고 다시 그리기를 건다.
@@ -275,6 +281,9 @@ private:
     RealtimeChangedHandler onRealtimeChanged_{};
     ExposureCommittedHandler onExposureCommitted_{};
     ViewChangedHandler onViewChanged_{};
+    ViewChangedHandler onCameraChanged_{};
+    // 마지막으로 알린 카메라의 Revision이다.
+    uint64 notifiedCamera_ = 0;
     // 원근·직교 보기 모드다.
     render::RenderViewMode perspectiveViewMode_ = render::RenderViewMode::Lit;
     render::RenderViewMode orthoViewMode_ = render::RenderViewMode::Lit;
