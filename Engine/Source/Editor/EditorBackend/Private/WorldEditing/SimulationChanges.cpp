@@ -7,6 +7,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
@@ -34,6 +35,7 @@ constexpr uint32 LostSimulationReference = 0x80000000u;
 constexpr double SimulationLocationTolerance = 1.0e-3;
 constexpr double SimulationRotationTolerance = 1.0e-6;
 constexpr double SimulationScaleTolerance = 1.0e-6;
+// SceneComponent 상대 변환의 도구 이름이다.
 constexpr StringView RelativeTransformFieldName = "relativeTransform";
 
 // 객체 하나의 다른 값이다.
@@ -47,6 +49,17 @@ struct SimulationDifference {
     Array<uint8> record;
     // 다르지만 짝이 없는 것을 가리켜 둔 필드 수다.
     uint32 skipped = 0;
+    // 상대 변환 대신 월드 자리를 옮겨야 한다.
+    bool movesInWorld = false;
+};
+
+// 월드 자리를 옮길 컴포넌트다.
+struct SimulationPlacement {
+    // 게임 World의 컴포넌트와, 그 Actor의 actors_ 색인이다.
+    ObjectHandle object;
+    usize actor = 0;
+    // 편집 World에서 위에 붙은 부모의 수다.
+    uint32 depth = 0;
 };
 
 // 값을 되쓰는 문맥이다(EditObjects 쓰기 함수).
@@ -97,7 +110,8 @@ bool SameSimulationBytes(Span<const uint8> left, Span<const uint8> right) noexce
 }
 
 StringView FieldNameOf(const FieldSchema& field) noexcept {
-    return StringView(field.name.Data(), field.name.Size());
+    const Span<const char> name = EffectiveToolName(field);
+    return StringView(name.Data(), name.Size());
 }
 
 // 두 World의 같은 Actor를 비교하고 옮긴다. 부르는 동안만 산다.
@@ -105,7 +119,8 @@ class SimulationCopier {
 public:
     SimulationCopier(Allocator& allocator, WorldDocument& document, World& game) noexcept
         : allocator_(allocator), document_(document), edit_(document.GetWorld()), game_(game),
-          actors_(allocator), components_(allocator), numbers_(allocator), handles_(allocator) {
+          actors_(allocator), components_(allocator), placements_(allocator), numbers_(allocator),
+          handles_(allocator) {
     }
 
     // objects의 Actor를 겹치지 않게 모은다.
@@ -129,12 +144,13 @@ private:
     // 인스턴스에서 고칠 수 있고 옮길 수 있는 필드인지다.
     bool IsKeptField(const TypeSchema& schema, const FieldSchema& field, Span<const Guid> all,
                      ObjectHandle target) noexcept;
-    // 붙은 부모가 다르거나 편집 쪽에 앵커가 있어 상대 변환을 그대로 옮길 수 없는지다.
+    // 붙은 부모가 다르거나 어느 쪽에 앵커가 있어 상대 변환을 그대로 옮길 수 없는지다.
     bool MovesInWorld(ObjectHandle object, ObjectHandle target) noexcept;
     // object의 월드 자리가 되는 target의 상대 변환이다. 이미 그 자리면 거짓이다.
     Result<bool> PlaceInWorld(ObjectHandle object, ObjectHandle target,
                               Transform& relative) noexcept;
-    // 둘의 다른 필드를 모은다. firstOnly면 처음 하나를 찾고 끝낸다(로그 없음).
+    // 둘의 다른 필드를 모은다. 월드 자리를 옮길 것은 표시만 한다. firstOnly면 처음 하나를 찾고
+    // 끝낸다(로그 없음, 월드 자리도 필드 하나로 본다).
     Result<void> Compare(ObjectHandle object, ObjectHandle target, bool firstOnly,
                          SimulationDifference& out) noexcept;
     // 다른 필드를 target에 쓴다. 쓴 필드 수를 준다.
@@ -143,8 +159,18 @@ private:
     // difference의 값을 가진 임시 객체에서 값을 떠 values에 담는다.
     Result<void> Capture(ObjectHandle target, const SimulationDifference& difference,
                          TransactionTarget& values, uint32& skipped) noexcept;
-    // 객체 하나를 비교하고 옮긴다. 할당 실패가 아닌 오류는 Warning 뒤 넘어간다.
-    Result<uint32> CopyObject(ObjectHandle object, uint32& skipped) noexcept;
+    // actors_[actor]의 객체 하나를 비교하고 옮긴다. 월드 자리를 옮길 것은 placements_에 더한다.
+    // 할당 실패가 아닌 오류는 Warning 뒤 넘어간다.
+    Result<uint32> CopyObject(ObjectHandle object, usize actor, uint32& skipped) noexcept;
+    // placements_의 자리를 부모부터 옮기고 쓴 수를 properties(actors_의 색인)에 더한다.
+    Result<void> CopyPlacements(Span<uint32> properties, uint32& skipped) noexcept;
+    Result<uint32> CopyPlacement(ObjectHandle object, uint32& skipped) noexcept;
+    // target의 상대 변환이 relative인 Record를 out에 담는다.
+    Result<void> EncodePlacement(ObjectHandle target, const Transform& relative,
+                                 SimulationDifference& out) noexcept;
+    // 할당 실패만 오류로 두고, 그 밖은 Warning과 넘어간 수로 바꾼다.
+    Result<uint32> PassFailure(ObjectHandle target, ErrorCode error, usize fields,
+                               uint32& skipped) noexcept;
 
     Allocator& allocator_;
     WorldDocument& document_;
@@ -152,6 +178,7 @@ private:
     World& game_;
     Array<ObjectHandle> actors_;
     Array<ObjectHandle> components_;
+    Array<SimulationPlacement> placements_;
     // 편집 객체의 참조 번호다(1부터 — handles_의 색인 + 1).
     HashMap<ObjectHandle, uint32> numbers_;
     Array<ObjectHandle> handles_;
@@ -213,34 +240,47 @@ Result<bool> SimulationCopier::HasChanges() noexcept {
 }
 
 Result<void> SimulationCopier::Keep(SimulationChanges& changes) noexcept {
-    for (const ObjectHandle actor : actors_) {
-        auto copied = CopyObject(actor, changes.skipped);
+    Array<uint32> properties(allocator_);
+    if (auto resized = properties.TryResize(actors_.Size()); !resized) {
+        return resized;
+    }
+
+    for (usize index = 0; index < actors_.Size(); ++index) {
+        const ObjectHandle actor = actors_[index];
+        auto copied = CopyObject(actor, index, changes.skipped);
         if (!copied) {
             return Result<void>::Failure(copied.Error());
         }
 
-        uint32 properties = copied.Value();
+        properties[index] = copied.Value();
         if (auto listed = ListComponents(actor); !listed) {
             return listed;
         }
 
         // 컴포넌트의 짝은 쓰기 바로 앞에 찾는다. Actor 값을 쓰면 컴포넌트가 다시 만들어질 수 있다.
         for (const ObjectHandle component : components_) {
-            copied = CopyObject(component, changes.skipped);
+            copied = CopyObject(component, index, changes.skipped);
             if (!copied) {
                 return Result<void>::Failure(copied.Error());
             }
 
-            properties += copied.Value();
+            properties[index] += copied.Value();
         }
+    }
 
-        if (properties == 0) {
+    // 월드 자리는 부모의 값이 모두 정해진 뒤에 맞춘다. 고른 순서가 결과를 바꾸지 않는다.
+    if (auto placed = CopyPlacements(properties.View(), changes.skipped); !placed) {
+        return placed;
+    }
+
+    for (usize index = 0; index < actors_.Size(); ++index) {
+        if (properties[index] == 0) {
             continue;
         }
 
-        changes.properties += properties;
+        changes.properties += properties[index];
         if (changes.actors++ == 0) {
-            changes.firstActor = Counterpart(actor);
+            changes.firstActor = Counterpart(actors_[index]);
         }
     }
 
@@ -268,9 +308,14 @@ Result<ObjectHandle> SimulationCopier::ResolveReference(uint32 wire, bool, void*
 }
 
 ObjectHandle SimulationCopier::Counterpart(ObjectHandle object) noexcept {
+    if (!object.IsNull() && object == game_.MainLevel()) {
+        return edit_.MainLevel();
+    }
+
     // 이름으로 찾는다. Tryout의 본문은 Entity ID와 컴포넌트 이름을 그대로 옮긴다.
     auto ref = game_.MakeEntityRef(allocator_, object);
-    return ref ? edit_.Resolve(ref.Value()) : ObjectHandle();
+    const ObjectHandle found = ref ? edit_.Resolve(ref.Value()) : ObjectHandle();
+    return found.IsNull() || edit_.IsPendingDestroy(found) ? ObjectHandle() : found;
 }
 
 Result<void> SimulationCopier::ListComponents(ObjectHandle actor) noexcept {
@@ -330,7 +375,7 @@ bool SimulationCopier::IsKeptField(const TypeSchema& schema, const FieldSchema& 
 }
 
 bool SimulationCopier::MovesInWorld(ObjectHandle object, ObjectHandle target) noexcept {
-    if (edit_.GetComponentAnchor(target)) {
+    if (edit_.GetComponentAnchor(target) || game_.GetComponentAnchor(object)) {
         return true;
     }
 
@@ -437,14 +482,15 @@ Result<void> SimulationCopier::Compare(ObjectHandle object, ObjectHandle target,
         (void)all.TryPushBack(field.id);
     }
 
-    const FieldSchema* placement = nullptr;
+    Guid placement{};
     const bool scene = editType.Value().IsNativeA(NativeTypeKey<SceneComponent>());
     for (const FieldSchema& field : schema.fields) {
         if (!IsKeptField(schema, field, all.View(), target)) {
             (void)left.TryPushBack(field.id);
         } else if (scene && FieldNameOf(field) == RelativeTransformFieldName &&
                    MovesInWorld(object, target)) {
-            placement = &field;
+            placement = field.id;
+            out.movesInWorld = true;
             (void)left.TryPushBack(field.id);
         } else {
             (void)kept.TryPushBack(&field);
@@ -538,32 +584,14 @@ Result<void> SimulationCopier::Compare(ObjectHandle object, ObjectHandle target,
         }
     }
 
-    if (placement != nullptr) {
+    if (firstOnly && out.movesInWorld) {
         Transform relative;
         auto moved = PlaceInWorld(object, target, relative);
         if (!moved) {
             return Result<void>::Failure(moved.Error());
         }
 
-        if (moved.Value()) {
-            auto type =
-                edit_.Objects().Types().AcquireValueType(placement->value.type, TypeKind::Struct);
-            if (!type) {
-                return Result<void>::Failure(type.Error());
-            }
-
-            auto encoded = SaveStructRecord(allocator_, edit_.Objects(), edit_.Access(),
-                                            type.Value(), &relative);
-            if (!encoded) {
-                return Result<void>::Failure(encoded.Error());
-            }
-
-            if (auto added = add(placement->id, static_cast<uint32>(WireType::Record),
-                                 encoded.Value().View());
-                !added) {
-                return added;
-            }
-        }
+        return moved.Value() ? out.fields.TryPushBack(placement) : Result<void>::Success();
     }
 
     if (out.fields.IsEmpty()) {
@@ -723,7 +751,8 @@ Result<uint32> SimulationCopier::Write(ObjectHandle target, SimulationDifference
     return Result<uint32>::Success(static_cast<uint32>(count));
 }
 
-Result<uint32> SimulationCopier::CopyObject(ObjectHandle object, uint32& skipped) noexcept {
+Result<uint32> SimulationCopier::CopyObject(ObjectHandle object, usize actor,
+                                            uint32& skipped) noexcept {
     const ObjectHandle target = Counterpart(object);
     if (target.IsNull()) {
         return Result<uint32>::Success(0);
@@ -739,15 +768,138 @@ Result<uint32> SimulationCopier::CopyObject(ObjectHandle object, uint32& skipped
         written = Write(target, difference, skipped);
     }
 
-    if (!written && written.Error() != ErrorCode::OutOfMemory) {
-        Log::Warning(LogEditorBackend,
-                     "Keep Simulation Changes could not copy object #{Slot} ({Error})", target.slot,
-                     ErrorCodeName(written.Error()));
-        skipped += static_cast<uint32>(difference.fields.Size());
+    // 나머지 값을 쓰지 못했어도 자리는 옮긴다.
+    if (compared && difference.movesInWorld) {
+        if (auto pushed = placements_.TryPushBack({.object = object, .actor = actor}); !pushed) {
+            return Result<uint32>::Failure(pushed.Error());
+        }
+    }
+
+    if (written) {
+        return written;
+    }
+
+    return PassFailure(target, written.Error(), difference.fields.Size(), skipped);
+}
+
+Result<uint32> SimulationCopier::PassFailure(ObjectHandle target, ErrorCode error, usize fields,
+                                             uint32& skipped) noexcept {
+    if (error == ErrorCode::OutOfMemory) {
+        return Result<uint32>::Failure(error);
+    }
+
+    Log::Warning(LogEditorBackend,
+                 "Keep Simulation Changes could not copy object #{Slot} ({Error})", target.slot,
+                 ErrorCodeName(error));
+    skipped += static_cast<uint32>(fields);
+    return Result<uint32>::Success(0);
+}
+
+Result<void> SimulationCopier::CopyPlacements(Span<uint32> properties, uint32& skipped) noexcept {
+    uint32 deepest = 0;
+    for (SimulationPlacement& placement : placements_) {
+        ObjectHandle above = Counterpart(placement.object);
+        while (!above.IsNull()) {
+            const auto parent = edit_.With<SceneComponent>(
+                above, [](SceneComponent& scene) noexcept { return scene.Parent(); });
+            above = parent ? parent.Value() : ObjectHandle();
+            placement.depth += above.IsNull() ? 0 : 1;
+        }
+
+        deepest = math::Max(deepest, placement.depth);
+    }
+
+    for (uint32 depth = 0; depth <= deepest; ++depth) {
+        // 쓴 상대 변환은 미룬 효과가 돌아야 자식의 월드 자리에 보인다.
+        edit_.FlushDeferredEditEffects();
+        for (const SimulationPlacement& placement : placements_) {
+            if (placement.depth != depth) {
+                continue;
+            }
+
+            auto copied = CopyPlacement(placement.object, skipped);
+            if (!copied) {
+                return Result<void>::Failure(copied.Error());
+            }
+
+            properties[placement.actor] += copied.Value();
+        }
+    }
+
+    edit_.FlushDeferredEditEffects();
+    return Result<void>::Success();
+}
+
+Result<uint32> SimulationCopier::CopyPlacement(ObjectHandle object, uint32& skipped) noexcept {
+    const ObjectHandle target = Counterpart(object);
+    if (target.IsNull()) {
         return Result<uint32>::Success(0);
     }
 
-    return written;
+    Transform relative;
+    const auto moved = PlaceInWorld(object, target, relative);
+    if (!moved) {
+        return PassFailure(target, moved.Error(), 1, skipped);
+    }
+
+    if (!moved.Value()) {
+        return Result<uint32>::Success(0);
+    }
+
+    SimulationDifference difference(allocator_);
+    if (auto encoded = EncodePlacement(target, relative, difference); !encoded) {
+        return PassFailure(target, encoded.Error(), 1, skipped);
+    }
+
+    auto written = Write(target, difference, skipped);
+    if (written) {
+        return written;
+    }
+
+    return PassFailure(target, written.Error(), 1, skipped);
+}
+
+Result<void> SimulationCopier::EncodePlacement(ObjectHandle target, const Transform& relative,
+                                               SimulationDifference& out) noexcept {
+    auto type = edit_.Objects().AcquireType(edit_.Access(), target);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    const TypeSchema& schema = type.Value().Schema();
+    for (const FieldSchema& field : schema.fields) {
+        if (FieldNameOf(field) != RelativeTransformFieldName) {
+            continue;
+        }
+
+        auto value = edit_.Objects().Types().AcquireValueType(field.value.type, TypeKind::Struct);
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        auto encoded =
+            SaveStructRecord(allocator_, edit_.Objects(), edit_.Access(), value.Value(), &relative);
+        if (!encoded) {
+            return Result<void>::Failure(encoded.Error());
+        }
+
+        RecordBuilder changed(allocator_, schema.id, schema.version);
+        if (auto added = changed.AddField(field.id, static_cast<uint32>(WireType::Record),
+                                          encoded.Value().View());
+            !added) {
+            return added;
+        }
+
+        auto built = changed.Build();
+        if (!built) {
+            return Result<void>::Failure(built.Error());
+        }
+
+        out.record = Move(built.Value());
+        return out.fields.TryPushBack(field.id);
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
 }
 
 } // namespace
@@ -757,10 +909,20 @@ Result<SimulationChanges> KeepSimulationChanges(Allocator& allocator, WorldDocum
                                                 Span<const ObjectHandle> gameActors) noexcept {
     using Out = Result<SimulationChanges>;
     TransactionHistory& history = document.History();
+    if (auto entered = history.CheckCommandEntry(); !entered) {
+        return Out::Failure(entered.Error());
+    }
+
     if (history.IsOpen()) {
         return Out::Failure(ErrorCode::Busy);
     }
 
+    if (document.IsReadOnly()) {
+        return Out::Failure(ErrorCode::PermissionDenied);
+    }
+
+    // 앞선 편집이 미룬 효과가 남으면 월드 자리가 옛것이다.
+    document.GetWorld().FlushDeferredEditEffects();
     SimulationCopier copier(allocator, document, game);
     if (auto collected = copier.CollectActors(gameActors); !collected) {
         return Out::Failure(collected.Error());
@@ -779,6 +941,11 @@ Result<SimulationChanges> KeepSimulationChanges(Allocator& allocator, WorldDocum
 
 bool HasSimulationChanges(Allocator& allocator, WorldDocument& document, World& game,
                           Span<const ObjectHandle> gameActors) noexcept {
+    if (document.IsReadOnly() || document.History().IsOpen() ||
+        !document.History().CheckCommandEntry()) {
+        return false;
+    }
+
     SimulationCopier copier(allocator, document, game);
     if (!copier.CollectActors(gameActors)) {
         return false;

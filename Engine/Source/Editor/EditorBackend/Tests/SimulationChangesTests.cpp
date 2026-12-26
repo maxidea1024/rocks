@@ -101,6 +101,8 @@ struct SimulationSide {
     }
 
     Vec3d LocationOf(ObjectHandle component) noexcept {
+        // 편집과 undo가 미룬 변환 전파를 먼저 끝낸다.
+        world->FlushDeferredEditEffects();
         auto at = world->With<SceneComponent>(
             component, [](SceneComponent& scene) noexcept { return scene.WorldLocation(); });
         return at ? at.Value() : Vec3d();
@@ -319,6 +321,113 @@ TEST(SimulationChanges_CopiesPlacement) {
 
     REQUIRE(scene.document->History().Undo());
     CHECK(scene.edit.LocationOf(editRoots[2]).Equals(attachedAt, SimulationTestNear));
+}
+
+// 부모와 떨어져 나간 자식을 함께 골라도, 어느 것을 먼저 골라도 자식은 게임의 월드 자리에 온다.
+TEST(SimulationChanges_PlacesChildrenAfterParents) {
+    const bool orders[] = {false, true};
+    for (const bool childFirst : orders) {
+        SimulationScene scene;
+        REQUIRE(scene.Start());
+        const auto put = [](SimulationSide& side, ObjectHandle root, const Vec3d& at) noexcept {
+            return side.world->With<SceneComponent>(root, [&at](SceneComponent& value) noexcept {
+                value.SetMobility(ComponentMobility::Movable);
+                return value.SetRelativeLocation(at);
+            });
+        };
+        const ObjectHandle editParent = scene.edit.Spawn(1);
+        const ObjectHandle editChild = scene.edit.Spawn(2);
+        const ObjectHandle gameParent = scene.game.Spawn(1);
+        const ObjectHandle gameChild = scene.game.Spawn(2);
+        const ObjectHandle editParentRoot = scene.edit.Add<SceneComponent>(editParent);
+        const ObjectHandle editChildRoot = scene.edit.Add<SceneComponent>(editChild);
+        const ObjectHandle gameParentRoot = scene.game.Add<SceneComponent>(gameParent);
+        const ObjectHandle gameChildRoot = scene.game.Add<SceneComponent>(gameChild);
+        REQUIRE(put(scene.edit, editParentRoot, Vec3d(100.0, 0.0, 0.0)));
+        REQUIRE(put(scene.game, gameParentRoot, Vec3d(100.0, 0.0, 30.0)));
+        REQUIRE(put(scene.game, gameChildRoot, Vec3d(7.0, 8.0, 9.0)));
+        REQUIRE(scene.edit.world->With<SceneComponent>(
+            editChildRoot, [editParentRoot](SceneComponent& value) noexcept {
+                return value.AttachTo(editParentRoot);
+            }));
+        // 월드 자리를 한 번 읽어 옛 행렬이 남게 한다.
+        (void)scene.edit.LocationOf(editChildRoot);
+
+        const ObjectHandle picked[] = {childFirst ? gameChild : gameParent,
+                                       childFirst ? gameParent : gameChild};
+        auto kept = scene.Keep(picked);
+        REQUIRE(kept);
+        CHECK(kept.Value().actors == 2 && kept.Value().properties >= 2);
+        CHECK(scene.edit.LocationOf(editParentRoot)
+                  .Equals(Vec3d(100.0, 0.0, 30.0), SimulationTestNear));
+        CHECK(
+            scene.edit.LocationOf(editChildRoot).Equals(Vec3d(7.0, 8.0, 9.0), SimulationTestNear));
+        CHECK(!scene.Has(picked));
+    }
+}
+
+// 프리팹 인스턴스의 루트는 편집 World에서 앵커를 갖고 게임 World에서는 갖지 않을 수 있다. 움직이지
+// 않았으면 다른 것이 없고, 움직였으면 앵커를 둔 채 월드 자리가 맞는다.
+TEST(SimulationChanges_KeepsAnchoredRoots) {
+    SimulationScene scene;
+    REQUIRE(scene.Start());
+    const ObjectHandle editActor = scene.edit.Spawn(1);
+    const ObjectHandle gameActor = scene.game.Spawn(1);
+    const ObjectHandle editRoot = scene.edit.Add<SceneComponent>(editActor);
+    const ObjectHandle gameRoot = scene.game.Add<SceneComponent>(gameActor);
+    Transform anchor;
+    anchor.translation = Vec3d(200.0, 0.0, 0.0);
+    REQUIRE(scene.edit.world->SetComponentAnchor(editRoot, anchor));
+    const auto move = [&scene, gameRoot](const Vec3d& at) noexcept {
+        return scene.game.world->With<SceneComponent>(
+            gameRoot, [&at](SceneComponent& value) noexcept {
+                value.SetMobility(ComponentMobility::Movable);
+                return value.SetRelativeLocation(at);
+            });
+    };
+    REQUIRE(scene.edit.world->With<SceneComponent>(editRoot, [](SceneComponent& value) noexcept {
+        value.SetMobility(ComponentMobility::Movable);
+        return Result<void>::Success();
+    }));
+    REQUIRE(move(Vec3d(200.0, 0.0, 0.0)));
+    const ObjectHandle picked[] = {gameActor};
+    CHECK(!scene.Has(picked));
+
+    REQUIRE(move(Vec3d(200.0, 50.0, 0.0)));
+    auto kept = scene.Keep(picked);
+    REQUIRE(kept);
+    CHECK(kept.Value().properties == 1);
+    CHECK(scene.edit.LocationOf(editRoot).Equals(Vec3d(200.0, 50.0, 0.0), SimulationTestNear));
+    CHECK(scene.edit.world->GetComponentAnchor(editRoot));
+    CHECK(!scene.Has(picked));
+}
+
+// 읽기 전용 문서와 열린 기록에는 옮기지 않는다.
+TEST(SimulationChanges_RefusesClosedDocuments) {
+    SimulationScene scene;
+    REQUIRE(scene.Start());
+    const ObjectHandle editActor = scene.edit.Spawn(1);
+    const ObjectHandle gameActor = scene.game.Spawn(1);
+    const ObjectHandle editProbe = scene.edit.Add<CommandProbeComponent>(editActor);
+    const ObjectHandle gameProbe = scene.game.Add<CommandProbeComponent>(gameActor);
+    REQUIRE(scene.game.Change(gameProbe, [](CommandProbeComponent& probe) noexcept {
+        probe.count = 12;
+        return Result<void>::Success();
+    }));
+    const ObjectHandle picked[] = {gameActor};
+    scene.document->SetReadOnly(true);
+    CHECK(!scene.Has(picked));
+    auto kept = scene.Keep(picked);
+    CHECK(!kept && kept.Error() == ErrorCode::PermissionDenied);
+
+    scene.document->SetReadOnly(false);
+    auto open = scene.document->History().Begin("Other");
+    REQUIRE(open);
+    CHECK(!scene.Has(picked));
+    kept = scene.Keep(picked);
+    CHECK(!kept && kept.Error() == ErrorCode::Busy);
+    REQUIRE(scene.document->History().Cancel(open.Value()));
+    CHECK(scene.Has(picked) && scene.edit.CountOf(editProbe) == 0);
 }
 
 // 다른 Actor와 컴포넌트를 가리키는 참조는 편집 World의 짝이 된다. 게임에만 있는 것을 가리키면 그

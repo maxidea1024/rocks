@@ -4,6 +4,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/String.h>
+#include <EditorBackend/Documents/EditDocumentGate.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/EditorWorldSource.h>
 #include <EditorBackend/WorldEditing/SimulationChanges.h>
@@ -79,6 +80,22 @@ void NotifySimulationChanges(EditorNotifications* notifications, Allocator& allo
     }
 }
 
+// 게임의 값을 지금 읽을 수 있는지다. 게임 프레임 가운데(스크립트가 멈춘 동안)에는 읽지 않는다.
+// 옮기는 일은 편집 World의 명령이므로 문을 잡지 않고 열리는지만 본다.
+bool IsGameReadable(EditorWorldSource& shown) noexcept {
+    EditDocumentGate* const gate = shown.Document()->Gate();
+    if (gate == nullptr) {
+        return true;
+    }
+
+    if (!gate->Enter()) {
+        return false;
+    }
+
+    gate->Leave();
+    return true;
+}
+
 } // namespace
 
 bool OffersSimulationChanges(const EditorWorldSource& shown,
@@ -111,7 +128,7 @@ Result<void> MapKeepSimulationCommand(ui::CommandList& list, Allocator& allocato
         LevelEditorKeepSimulationChangesCommand,
         {.execute = Delegate<void()>::CreateLambda([&allocator, &shown, &edited,
                                                     notifications]() noexcept {
-             if (!OffersSimulationChanges(shown, edited)) {
+             if (!OffersSimulationChanges(shown, edited) || !IsGameReadable(shown)) {
                  return;
              }
 
@@ -127,7 +144,7 @@ Result<void> MapKeepSimulationCommand(ui::CommandList& list, Allocator& allocato
              NotifySimulationChanges(notifications, allocator, *edited.GetWorld(), kept.Value());
          }),
          .canExecute = Delegate<bool()>::CreateLambda([&allocator, &shown, &edited]() noexcept {
-             return OffersSimulationChanges(shown, edited) &&
+             return OffersSimulationChanges(shown, edited) && IsGameReadable(shown) &&
                     HasSimulationChanges(allocator, *edited.Document(), *shown.GetWorld(),
                                          shown.Document()->Selection().Elements());
          })});

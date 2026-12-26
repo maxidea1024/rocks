@@ -162,6 +162,8 @@ bool LevelViewportPanel::CheckTryoutEditing(const PanelSelfCheckContext& context
     }
 
     const auto heightOf = [world, cube]() noexcept {
+        // 되돌린 상대 변환은 미룬 효과가 돌아야 월드 자리에 보인다.
+        world->FlushDeferredEditEffects();
         const auto root =
             world->With<Actor>(cube, [](Actor& actor) noexcept { return actor.RootComponent(); });
         const auto at = world->With<SceneComponent>(
@@ -239,6 +241,7 @@ bool LevelViewportPanel::CheckTryoutKeeping(const PanelSelfCheckContext& context
         return root ? root.Value() : ObjectHandle();
     };
     const auto locationOf = [](World& world, ObjectHandle root) noexcept {
+        world.FlushDeferredEditEffects();
         const auto at = world.With<SceneComponent>(
             root, [](SceneComponent& value) noexcept { return value.WorldLocation(); });
         return at ? at.Value() : Vec3d();

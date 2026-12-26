@@ -1,6 +1,6 @@
 # Rocks Strata — 54. Tryout World 보기와 조종 놓기(ST10d 상세 설계)
 
-개정 11(2026-12-27 — ST10d4 구현). 개정 10(2026-12-27 — ST10d3 리뷰 반영). 개정 9(2026-12-27 — ST10d3 구현). 개정 8(2026-12-27 — ST10d2b 리뷰 반영). 개정 7(2026-12-27 — ST10d2b 구현). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
+개정 12(2026-12-27 — ST10d4 리뷰 반영). 개정 11(2026-12-27 — ST10d4 구현). 개정 10(2026-12-27 — ST10d3 리뷰 반영). 개정 9(2026-12-27 — ST10d3 구현). 개정 8(2026-12-27 — ST10d2b 리뷰 반영). 개정 7(2026-12-27 — ST10d2b 구현). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
 
 ## 54. Tryout World 보기
 
@@ -108,9 +108,9 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 
 1. 명령은 `Keep Simulation Changes`(K, `LevelEditor` 셋)다. Tryout World에서 고른 Actor 가운데 편집 World의 짝과 다른 값이 있을 때 켜진다.
    Outliner와 조종을 놓은 viewport가 받는다. Outliner 문맥 메뉴에서는 도는 게임의 Actor를 골랐을 때만 나오는 `Preview` 묶음(`ActorPreview`, Actor Options 뒤)에 있다. 값을 떠서 비교하므로 켜짐은 메뉴를 열 때와 키를 눌렀을 때만 묻는다.
-2. Actor와 그 컴포넌트(이름으로 짝지음)의 편집 가능한 필드를 비교해 다른 것만 옮긴다. 잠긴 필드는 다른 필드가 함께 바뀌어 풀리면 옮긴다. 붙은 부모가 같으면 상대 변환을 그대로 옮긴다. 부모가 다르거나 편집 쪽이 프리팹 인스턴스의 루트면 월드 자리를 옮긴다.
+2. Actor와 그 컴포넌트(이름으로 짝지음)의 편집 가능한 필드를 비교해 다른 것만 옮긴다. 잠긴 필드는 다른 필드가 함께 바뀌어 풀리면 옮긴다. 붙은 부모가 같으면 상대 변환을 그대로 옮긴다. 부모가 다르거나 프리팹 인스턴스의 루트면 월드 자리를 옮긴다. 월드 자리는 나머지 값을 모두 쓴 뒤 부모부터 맞춘다. 그래서 고른 순서가 결과를 바꾸지 않는다.
 3. 다른 Actor를 가리키는 참조는 Entity ID로 편집 World의 대상을 찾는다. 짝이 없으면 그 필드를 건너뛰고 Info를 남긴다.
-4. 편집 문서의 기록 하나(`Keep Simulation Changes`)다. 레벨은 dirty가 된다.
+4. 편집 문서의 기록 하나(`Keep Simulation Changes`)다. 레벨은 dirty가 된다. 읽기 전용 문서이거나, 다른 기록이나 끌기가 열려 있거나, 게임 프레임 가운데서 스크립트가 멈춰 있으면 꺼진다.
 5. 알림: `Saved state for {Label} ({Count} properties)`, 여럿이면 `Saved state for {Actors} actors ({Count} properties)`, 없으면 `No properties were copied`(실패 표시). 하나면 `1 property`로 쓴다(UE는 늘 properties).
 
 ### 54.8 단계
@@ -155,3 +155,4 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 | 9 | 2026-12-27 | ST10d3 구현: 놓은 화면의 고르기와 기즈모(54.5절 9), Movable이 아닌 것은 끌 수 없음, 멈춘 동안의 고르기는 열지 않음(STD382) |
 | 10 | 2026-12-27 | ST10d3 리뷰 반영: 화면의 Undo와 Redo가 그 화면의 World로 감, 끄는 동안 사라진 대상만 뺌, 게임이 바꾼 Mobility와 부모를 프레임마다 따라감 |
 | 11 | 2026-12-27 | ST10d4 구현: `KeepSimulationChanges`(EditorBackend), 명령 K, Outliner의 `Preview` 묶음, 결과 알림. 부모가 다르면 월드 자리를 옮김 |
+| 12 | 2026-12-27 | ST10d4 리뷰 반영: 월드 자리를 도구 이름으로 찾음(전에는 옮기지 못했다), 미룬 변환 전파를 끝내고 부모부터 맞춤, 읽기 전용과 게임 프레임 가운데에서는 꺼짐, 파괴를 기다리는 짝은 없는 것으로 봄 |

@@ -299,9 +299,9 @@ private:
     bool CheckAssetDrop(const PanelSelfCheckContext& context) noexcept;
     // 조종을 놓은 화면에서 게임 Actor를 고르고 옮기는지 본다(54.5절 — 게임 World에 둔 큐브는
     // 지운다).
+    bool CheckTryoutEditing(const PanelSelfCheckContext& context) noexcept;
     // 놓은 화면의 Keep Simulation Changes 검사다(54.7절). 편집 레벨은 undo로 되돌린다.
     bool CheckTryoutKeeping(const PanelSelfCheckContext& context) noexcept;
-    bool CheckTryoutEditing(const PanelSelfCheckContext& context) noexcept;
     // 적용한 picking 결과가 target개가 될 때까지 셸 프레임을 돌린다. 상한 시간 안에 안 되거나 셸이
     // 그리지 못하면 false다. self-check에서만 쓴다.
     bool DrawUntilPickApplied(const PanelSelfCheckContext& context, uint64 target) noexcept;
