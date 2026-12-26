@@ -35,6 +35,8 @@
 #include <ReflectionText/TextCodecOptions.h>
 #include <ReflectionText/TextDiagnostics.h>
 
+#include "PlumeScriptSourcePortDefaults.h"
+
 #endif
 
 // Plume 스크립트 텍스트 원본 임포터다(Docs/Design/Plume/06-ScriptGraphAndCompile/
@@ -50,7 +52,7 @@ constexpr StringView ScriptSourceExtensions[] = {"rplumescript"};
 
 constexpr StringView ScriptSourceTopKeys[] = {"format", "formatVersion", "properties", "version",
                                               "graph"};
-constexpr StringView ScriptSourceVersionKeys[] = {"id", "properties", "variables"};
+constexpr StringView ScriptSourceVersionKeys[] = {"id", "properties", "variables", "portDefaults"};
 // version.variables 원소의 키다(06.12.16 PU4f2c1).
 constexpr StringView ScriptSourceVariableKeys[] = {"name", "type", "defaultMode", "defaultBinding"};
 // 속성 칸에서 쓸 수 없는 PlumeScript 칸이다(첫 경로 조각 — 대소문자 무시). 버전 목록·노출 버전은
@@ -58,10 +60,12 @@ constexpr StringView ScriptSourceVariableKeys[] = {"name", "type", "defaultMode"
 constexpr StringView ScriptSourceReservedScript[] = {"versions", "exposedVersion",
                                                      "versioningEnabled", "liveConstants"};
 // 버전 속성 칸에서 쓸 수 없는 PlumeScriptVersion 칸이다. 그래프·배치는 "graph" 칸이, 변수
-// 메타데이터는 "version.variables" 칸이 정한다(첫 경로 조각 — 그래프처럼 원본이 전부 정한다).
+// 메타데이터는 "version.variables" 칸이, 포트 기본값은 "version.portDefaults" 칸이 정한다(첫 경로
+// 조각 — 그래프처럼 원본이 전부 정한다, 09.11.8절).
 // 버전 id는 "version.id" 칸과 version 칸 전체 대입(struct 기본값으로 되돌리면 id가 0이 된다)을
 // 막는다 — version.major·minor는 받는다.
-constexpr StringView ScriptSourceReservedVersion[] = {"graph", "graphLayout", "variables"};
+constexpr StringView ScriptSourceReservedVersion[] = {"graph", "graphLayout", "variables",
+                                                      "portDefaults"};
 constexpr StringView ScriptSourceVersionPaths[] = {"version", "version.id"};
 // Text 칸이다(PlumeScriptVersion의 최상위 Text 필드 전부 — 결정적 id의 Localized로 둔다).
 constexpr StringView ScriptSourceTextFields[] = {"category", "description", "keywords",
@@ -929,6 +933,7 @@ Result<void> ScriptSourceApplyVersion(AssetImportContext& context, ObjectHandle 
                                       Span<const reflection_text::TextAssignment> assignments,
                                       Span<const ScriptSourceText> texts, uint64 dependencyDetail,
                                       Array<PlumeScriptVariable>& variables,
+                                      Span<const PlumeScriptSourcePortDefault> portDefaults,
                                       nodegraph::GraphDocument& document,
                                       nodegraph::GraphDocumentLayout& layout) noexcept {
     ScriptSourceVersionPlan plan(context.Registry().ObjectAllocator());
@@ -967,6 +972,15 @@ Result<void> ScriptSourceApplyVersion(AssetImportContext& context, ObjectHandle 
             });
     }
 
+    // 포트 기본값은 그래프를 쓴 뒤다(테이블 진단이 그 그래프를 본다 — 09.11.8절). 실패하면 이
+    // 가져오기가 만든 포트 객체를 지운다(지운 옛 객체는 되살리지 않는다 — 제자리 갱신).
+    Array<ObjectHandle> createdPorts(context.Registry().ObjectAllocator());
+    bool portsApplied = false;
+    if (applied) {
+        portsApplied = true;
+        applied = PlumeScriptSourceApplyPortDefaults(context, target, portDefaults, createdPorts);
+    }
+
     // 에셋 칸 대입은 버전 쓰기까지 성공한 뒤에 게시한다(실패한 재가져오기가 에셋 칸을 바꾸지
     // 않는다).
     if (applied) {
@@ -974,6 +988,11 @@ Result<void> ScriptSourceApplyVersion(AssetImportContext& context, ObjectHandle 
     }
 
     if (!applied) {
+        // 포트 차례에 들어간 뒤의 실패만 테이블을 비운다(그 앞 실패는 옛 테이블·객체가 그대로다).
+        if (portsApplied) {
+            PlumeScriptSourceDiscardPorts(context, target, createdPorts.View());
+        }
+
         ScriptSourceDiscardCreated(context, created);
         return applied;
     }
@@ -1139,6 +1158,15 @@ Result<void> ScriptSourceImport(AssetImportContext& context) noexcept {
         return read;
     }
 
+    // 포트 기본값 detail은 앞 대입 번호 뒤다(09.11.8절).
+    const uint64 versionCount = versionProperties.IsValid() ? versionProperties.Size() : 0;
+    Array<PlumeScriptSourcePortDefault> portDefaults(allocator);
+    if (auto read = PlumeScriptSourceReadPortDefaults(context, version.Find("portDefaults"),
+                                                      scriptCount + versionCount + 1, portDefaults);
+        !read) {
+        return read;
+    }
+
     nodegraph::GraphDocument document(allocator);
     nodegraph::GraphDocumentLayout layout(allocator);
     if (auto read = ScriptSourceGraph(context, *names, graph, role, document, layout); !read) {
@@ -1147,7 +1175,8 @@ Result<void> ScriptSourceImport(AssetImportContext& context) noexcept {
 
     return ScriptSourceApplyVersion(context, asset, id.Value(), assetId, role,
                                     scriptAssignments.View(), versionAssignments.View(),
-                                    texts.View(), dependencyDetail, variables, document, layout);
+                                    texts.View(), dependencyDetail, variables, portDefaults.View(),
+                                    document, layout);
 }
 
 #endif

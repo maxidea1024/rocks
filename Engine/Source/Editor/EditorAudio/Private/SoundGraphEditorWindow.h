@@ -3,6 +3,7 @@
 #include "Analyzers/SoundAnalyzerFeed.h"
 #include "Analyzers/SoundAnalyzersPanel.h"
 #include "SoundGraphAssetDropTarget.h"
+#include "SoundGraphDetails.h"
 #include "SoundGraphEditing.h"
 #include "SoundGraphEditorChecker.h"
 #include "SoundGraphLiveUpdater.h"
@@ -138,6 +139,11 @@ public:
         return members_.Get();
     }
 
+    // Details 탭이 따라가는 것이다.
+    SoundGraphDetails& NodeDetails() noexcept {
+        return nodeDetails_;
+    }
+
     SoundGraphPinValues& PinValues() noexcept {
         return values_;
     }
@@ -177,6 +183,10 @@ public:
 private:
     Result<void> BuildGraph(const SoundGraphEditorWindowArgs& args) noexcept;
     Result<void> BuildMembers(const SoundGraphEditorWindowArgs& args) noexcept;
+    // 세부 내용을 짓는다(노드 배치를 함께 건다).
+    Result<void> BuildDetails(const SoundGraphEditorWindowArgs& args) noexcept;
+    // Details가 고른 노드와 멤버를 따라가게 한다.
+    Result<void> FollowSelection(const SoundGraphEditorWindowArgs& args) noexcept;
     // Analyzers 탭의 내용과 소리 받기를 잇는다. Patch 창은 할 일이 없다.
     Result<void> BuildAnalyzers(const SoundGraphEditorWindowArgs& args) noexcept;
     // 캔버스에 끌어 놓은 것을 Members 탭과 에셋 놓기로 나눈다.
@@ -204,6 +214,8 @@ private:
     bool SelfCheckView() noexcept;
     bool SelfCheckEdits() noexcept;
     bool SelfCheckMembers(const PanelSelfCheckContext& context) noexcept;
+    // Details 탭이 고른 멤버를 보이고 값을 고치는지 본다(SoundGraphDetailsSelfCheck.cpp).
+    bool SelfCheckDetails(const PanelSelfCheckContext& context) noexcept;
     // clip을 만들어 그래프에 끌어 놓고 노드 메뉴와 놓인 노드의 화면을 남긴다. self-test
     // 프로젝트에서만 한다.
     bool SelfCheckDrop(const PanelSelfCheckContext& context) noexcept;
@@ -243,6 +255,8 @@ private:
     SoundGraphEditorKind kind_ = SoundGraphEditorKind::Graph;
     AssetId asset_{};
     AssetDetailsContent details_{};
+    // details_를 놓은 뒤 놓는다.
+    SoundGraphDetails nodeDetails_;
     SharedPtr<GraphSessionModel> model_;
     SharedPtr<GraphCanvas> canvas_;
     SharedPtr<SoundGraphMembersView> members_;

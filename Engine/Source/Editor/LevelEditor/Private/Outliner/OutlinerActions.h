@@ -44,6 +44,16 @@ struct OutlinerEditTarget {
     }
 };
 
+// 에셋 하나로 놓을 Actor다(PlaceAssetActors의 항목).
+struct OutlinerAssetPlacement {
+    TypeId actor{};
+    // 루트 컴포넌트에서 asset을 쓸 필드 이름이다(예: "staticMesh").
+    StringView rootField{};
+    // label 바탕이다(에셋 이름 — MakeUniqueLabel이 겹치지 않게 만든다).
+    StringView labelBase{};
+    AssetId asset{};
+};
+
 // Outliner 동작 흐름이다(24.5절 세부 11 — UE SSceneOutliner·FActorMode의 이름 바꾸기·지우기·
 // 고르기·놓기). 창이 없어 EditorTests가 시험한다. 모든 동작은 명령(18장)으로 하고, 첫 명령의
 // expectedRevision은 부른 쪽이 준 revision(화면이 본 것 — 그 사이 바뀌면 Conflict)이며 범위 안의
@@ -64,6 +74,8 @@ public:
     // 배치 범위 제목이다(Docs/Design/RocksStrata STD186 — UE
     // SPlacementModeTools.cpp 603행 "Create Actor").
     static constexpr StringView PlaceTitle = "Create Actor";
+    // 뷰포트에 에셋을 끌어 놓은 범위 제목이다(UE LevelEditorViewport.cpp "Place Objects").
+    static constexpr StringView DropTitle = "Place Objects";
     // label 끝 숫자로 읽는 최대 자릿수다(넘으면 끝 숫자가 없는 것으로 본다 — UE Atoi의 int32
     // 넘침 대신 결정적으로 뒤에 숫자를 붙인다).
     static constexpr usize LabelMaxIndexDigits = 9;
@@ -185,22 +197,29 @@ public:
                                     StringView typeName, const Vec3d& location,
                                     bool tryoutRunning) noexcept;
 
-    // 정적 메시 Actor를 놓는다(36.3절 24 STD230 — UE UActorFactoryBasicShape·끌어 놓기):
-    // PlaceActor와 같고, Spawn 뒤 같은 범위에서 루트 컴포넌트 `staticMesh`에 mesh(soft 참조)를
-    // 쓴다. label은 MakeUniqueLabel(labelBase)다(도형 이름·메시 이름). type은 루트가
-    // StaticMeshComponent인 Actor 타입(StaticMeshActor)이다. undo는 하나다.
+    // items마다 Actor 하나를 location(월드 cm)에 놓는다(42.10절 5·36.3절 24 STD230 — UE
+    // UActorFactory·FLevelEditorViewportClient::DropObjectsAtCoordinates). PlaceActor와 같고, Spawn
+    // 뒤 루트 컴포넌트의 rootField에 asset(soft 참조)을 쓴다. 모두 같은 자리에 놓고 모두 고른다.
+    // 기록은 title 하나다. 하나라도 실패하면 범위를 취소해 아무것도 남지 않는다. 결과의 created는
+    // 마지막 Actor다.
     //
-    // 오류: mesh가 비면 Rejected·InvalidValue, 루트가 없거나 `staticMesh` 필드가 없으면 Error 뒤
-    // Rejected·UnknownField(범위 취소), 그 밖은 PlaceActor와 같다.
-    static CommandResult PlaceMeshActor(const OutlinerEditTarget& target, uint64 revision,
-                                        TypeId type, StringView labelBase, const AssetId& mesh,
-                                        const Vec3d& location, bool tryoutRunning) noexcept;
+    // 사용 예(끌어 놓은 사운드 하나):
+    //   const OutlinerAssetPlacement items[] = {{ambientSoundType, "sound", "Rain", rain}};
+    //   auto placed = OutlinerActions::PlaceAssetActors(target, document->Revision(), items, at,
+    //                                                   tryout, OutlinerActions::DropTitle);
+    //
+    // 오류: items가 비면 Rejected·NoTargets, asset이나 rootField가 비면 Rejected·InvalidValue,
+    // 루트가 없거나 rootField가 없으면 Error 뒤 Rejected·UnknownField, 그 밖은 PlaceActor와 같다.
+    static CommandResult PlaceAssetActors(const OutlinerEditTarget& target, uint64 revision,
+                                          Span<const OutlinerAssetPlacement> items,
+                                          const Vec3d& location, bool tryoutRunning,
+                                          StringView title = PlaceTitle) noexcept;
 
 private:
-    // PlaceActor·PlaceMeshActor 공통 몸통이다(mesh가 비면 메시를 쓰지 않는다).
-    static CommandResult PlaceActorWith(const OutlinerEditTarget& target, uint64 revision,
-                                        TypeId type, StringView typeName, const AssetId& mesh,
-                                        const Vec3d& location, bool tryoutRunning) noexcept;
+    // PlaceActor·PlaceAssetActors 공통 몸통이다(asset이 빈 항목은 에셋을 쓰지 않는다).
+    static CommandResult PlaceAll(const OutlinerEditTarget& target, uint64 revision,
+                                  Span<const OutlinerAssetPlacement> items, const Vec3d& location,
+                                  bool tryoutRunning, StringView title) noexcept;
 };
 
 } // namespace rocks::editor

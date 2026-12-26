@@ -992,6 +992,40 @@ Result<void> InspectorSource::ReadEachField(uint64 key, Array<FieldValue>& out) 
     return Result<void>::Success();
 }
 
+Result<InspectorValueState> InspectorSource::ReadTarget(uint64 key, StringView path,
+                                                        FieldValue& out) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    const Span<const ObjectHandle> targets =
+        node != nullptr ? TargetsOf(*node) : Span<const ObjectHandle>{};
+    if (targets.IsEmpty()) {
+        return Result<InspectorValueState>::Failure(ErrorCode::NotFound);
+    }
+
+    FieldValue first(out.GetAllocator());
+    FieldValue current(out.GetAllocator());
+    InspectorValueState state = InspectorValueState::Single;
+    for (usize index = 0; index < targets.Size(); ++index) {
+        // 대상의 클래스가 다를 수 있어 하나씩 푼다.
+        FieldValue& into = index == 0 ? first : current;
+        PropertyPathBuffer parsed;
+        Result<void> read = ParsePropertyPath(Registry(), Access(), targets[index], path, parsed);
+        if (read) {
+            read = PathRead(Registry(), Access(), targets[index], parsed.View(), into);
+        }
+
+        if (!read) {
+            return Result<InspectorValueState>::Failure(read.Error());
+        }
+
+        if (index != 0 && !SameFieldValue(first, current)) {
+            state = InspectorValueState::Multiple;
+        }
+    }
+
+    out = Move(first);
+    return Result<InspectorValueState>::Success(state);
+}
+
 Result<CommandResult> InspectorSource::WriteText(uint64 key,
                                                  Span<const TextEditRequest> requests) noexcept {
     auto node = WritableNode(key);

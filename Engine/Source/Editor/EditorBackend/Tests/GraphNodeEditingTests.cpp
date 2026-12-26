@@ -595,6 +595,74 @@ TEST(GraphNodeEditing_Comments) {
     scene.WithProxy(0, [](GraphNodeObject& proxy) noexcept { CHECK(proxy.hasDescription); });
 }
 
+// 속성만 보이면 설명 행이 없고, 같은 노드를 Show로 다시 보이면 대리 객체를 새로 만든다. 값은 같은
+// 길로 고치고, 밖에서 바뀐 값을 다시 읽어도 설명은 숨은 그대로다.
+TEST(GraphNodeEditing_PropertiesOnly) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    GraphNodeEditing& editing = *scene.editing;
+    const Guid nodes[] = {EditNodeA};
+    REQUIRE(editing.ShowProperties(SampleMain, nodes));
+    REQUIRE(editing.Targets().Size() == 1);
+    scene.WithProxy(0, [&scene](GraphNodeObject& proxy) noexcept {
+        CHECK(!proxy.hasDescription && proxy.nodeType == scene.editType);
+    });
+    REQUIRE(scene.SetLevel(editing.Targets(), StoredLevel + 1).IsSuccess());
+    CHECK(scene.Stored(EditNodeA).level == StoredLevel + 1);
+    REQUIRE(scene.SetOutside(EditNodeA, StoredLevel + 2));
+    editing.Flush();
+    CHECK(scene.ProxyLevel(0) == StoredLevel + 2);
+    scene.WithProxy(0, [](GraphNodeObject& proxy) noexcept { CHECK(!proxy.hasDescription); });
+
+    const ObjectHandle hidden = editing.Targets()[0];
+    REQUIRE(editing.ShowProperties(SampleMain, nodes));
+    CHECK(editing.Targets()[0] == hidden);
+    REQUIRE(editing.Show(SampleMain, nodes));
+    REQUIRE(editing.Targets().Size() == 1);
+    CHECK(!(editing.Targets()[0] == hidden));
+    scene.WithProxy(0, [](GraphNodeObject& proxy) noexcept { CHECK(proxy.hasDescription); });
+}
+
+// 같은 id로 다른 종류의 노드를 다시 만들면(속성 struct와 바이트는 같다) 대리 객체의 종류도 바뀌고
+// TypeRevision이 는다. 값만 바뀌면 그대로다. undo도 같다.
+TEST(GraphNodeEditing_TypeChanges) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    const Name other = scene.Intern("Test.EditOther");
+    REQUIRE(scene.RegisterNode(other, GeneratedType<EditableNodeProperties>::Id()));
+    GraphNodeEditing& editing = *scene.editing;
+    const Guid nodes[] = {EditNodeA};
+    REQUIRE(editing.Show(SampleMain, nodes));
+    REQUIRE(editing.Targets().Size() == 1);
+    const uint32 before = editing.TypeRevision();
+    REQUIRE(scene.SetOutside(EditNodeA, StoredLevel + 1));
+    editing.Flush();
+    CHECK(editing.TypeRevision() == before);
+
+    GraphCommandList list(scene.scene.allocator);
+    GraphNode replaced = MakeNode(scene.scene.nodes, EditNodeA, other);
+    replaced.properties.bytes = scene.Record(StoredLevel + 1);
+    REQUIRE(list.RemoveNodes(SampleMain, nodes));
+    REQUIRE(list.AddNode(SampleMain, replaced, MakeLayout(scene.scene.nodes, EditNodeA, 0, 0)));
+    REQUIRE(scene.Execute(list).IsSuccess());
+    CHECK(editing.HasPending());
+    editing.Flush();
+    REQUIRE(editing.Targets().Size() == 1);
+    CHECK(editing.TypeRevision() == before + 1);
+    scene.WithProxy(0,
+                    [other](GraphNodeObject& proxy) noexcept { CHECK(proxy.nodeType == other); });
+
+    REQUIRE(scene.scene.commands.Undo(scene.scene.Header(*scene.document)).IsSuccess());
+    editing.Flush();
+    CHECK(editing.TypeRevision() == before + 2);
+    scene.WithProxy(
+        0, [&scene](GraphNodeObject& proxy) noexcept { CHECK(proxy.nodeType == scene.editType); });
+}
+
 // 노드마다 따로 정하는 필드(파라미터 이름 등)는 새 노드의 값이라는 기준이 없어 다르다고 하지 않고
 // 되돌리지도 않는다. 같은 종류의 다른 필드는 그대로 견준다. 다시 읽어도(undo) 기준이 남는다.
 TEST(GraphNodeEditing_IdentityHasNoReset) {
