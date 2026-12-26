@@ -41,6 +41,8 @@ struct StaticMeshCopy {
     Array<SoftObjectRef<MaterialBase>> materials;
     // 볼록체로 옮길 수 없는 단순 충돌 형상의 수다.
     usize skippedShapes = 0;
+    // 고른 LOD의 정점이 메모리에 없어 읽지 못했다.
+    bool verticesMissing = false;
 };
 
 Result<void> CopySections(const StaticMeshLodVertices& lod, bool collision,
@@ -163,6 +165,7 @@ Result<void> ReadStaticMesh(ObjectRegistry& registry, ObjectHandle object, uint3
 
     auto vertices = StaticMeshLodVertices::Open(*mesh.Value(), *package.Value(), lod);
     if (!vertices) {
+        out.verticesMissing = vertices.Error() == ErrorCode::Unsupported;
         return Result<void>::Failure(vertices.Error());
     }
     if (auto copied = CopySections(vertices.Value(), collision, out); !copied || !collision) {
@@ -253,7 +256,7 @@ Result<void> CopyFromStaticMeshComponent(World& world, ObjectHandle source, uint
         return Result<void>::Failure(opened.Error());
     }
     if (!read) {
-        if (read.Error() == ErrorCode::Unsupported) {
+        if (copy.verticesMissing) {
             Log::Warning(LogProceduralMesh,
                          "Static mesh {Asset} LOD {Lod} cannot be copied to a procedural mesh: its "
                          "vertices are not in memory. Cook the mesh with zero streamed LODs, for a "

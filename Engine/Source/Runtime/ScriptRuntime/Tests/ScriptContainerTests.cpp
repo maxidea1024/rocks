@@ -475,13 +475,13 @@ TEST(ScriptContainer_MapsContainerFields) {
             CHECK(host.Bind(request, why).Error() == ErrorCode::Unsupported);
 
             // 묶기: Array 결과의 원소 글자가 어긋나면 거부한다(엔진 원소는 i32).
-            request.kind = sparks::BytecodeRefKind::Function;
+            request.kind = sparks::BytecodeRefKind::NativeFunction;
             const Guid copyNumbers = FunctionIdOf(types, "CopyNumbers");
             request.id = sparks::BytecodeStableId{copyNumbers.high, copyNumbers.low};
             request.name = "ContainerTarget.CopyNumbers";
             request.descriptor = "x>A<i64>";
             why.Clear();
-            CHECK(!host.Bind(request, why));
+            CHECK(host.Bind(request, why).Error() == ErrorCode::InvalidArgument);
         }
 
         REQUIRE(registry.Shutdown(access));
@@ -493,7 +493,7 @@ TEST(ScriptContainer_MapsContainerFields) {
 }
 
 // 스크립트가 엔진 함수에 배열을 넘긴다(27장 31.6절): 원소 종류마다 C++ 값, 빈 배열, 다른 인자와
-// 섞인 순서, 자기 필드를 읽은 배열, 죽은 참조 원소, 엔진 정밀도를 넘는 원소와 어긋난 서술자의 거부.
+// 섞인 순서, 자기 필드를 읽은 배열, 엔진 정밀도를 넘는 원소와 어긋난 서술자의 거부.
 TEST(ScriptContainer_PassesArraysToEngineFunctions) {
     SystemAllocator allocator;
     TypeRegistry types(allocator);
@@ -606,7 +606,7 @@ TEST(ScriptContainer_PassesArraysToEngineFunctions) {
             ScriptHost host(allocator, registry, access);
             StringBuilder<256> why(allocator);
             sparks::VmBindRequest request;
-            request.kind = sparks::BytecodeRefKind::Function;
+            request.kind = sparks::BytecodeRefKind::NativeFunction;
             request.owner = sparks::BytecodeStableId{TypeIdOf<ContainerTarget>().high,
                                                      TypeIdOf<ContainerTarget>().low};
             const Guid store = FunctionIdOf(types, "StoreNumbers");

@@ -161,6 +161,22 @@ TEST(MeshSlice_PlanesOutsideTheMesh) {
     }
 }
 
+// 남는 쪽의 끝에 닿기만 한 평면은 닿은 면을 떼어 내지 않는다. 조금이라도 파고들면 자른다.
+TEST(MeshSlice_TouchingPlaneChangesNothing) {
+    SystemAllocator allocator;
+    SliceScene scene(allocator);
+    REQUIRE(scene.ready);
+    // 가장 아래 상자의 바닥이다.
+    MeshSlicePlan touched(allocator);
+    REQUIRE(PlanMeshSlice(scene.Input(ProceduralMeshCapOption::CreateNewSection, -140.0), touched));
+    CHECK(!touched.changed && !touched.addedCapSection);
+    CHECK(touched.otherSections.IsEmpty() && touched.otherConvexes.IsEmpty());
+
+    MeshSlicePlan cut(allocator);
+    REQUIRE(PlanMeshSlice(scene.Input(ProceduralMeshCapOption::CreateNewSection, -139.0), cut));
+    CHECK(cut.changed && cut.addedCapSection);
+}
+
 // 평면이 면을 스치면 두께 없는 볼록체와 넓이 없는 구간을 조각으로 만들지 않는다.
 TEST(MeshSlice_GrazingPlaneMakesNoFlatPieces) {
     SystemAllocator allocator;

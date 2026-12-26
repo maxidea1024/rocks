@@ -3,10 +3,13 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Math/Quaternion.h>
+#include <EngineAssets/ComponentAssetSlots.h>
 #include <Object/SoftObjectRef.h>
 #include <ProceduralMesh/ProceduralMeshGeometry.h>
 #include <ProceduralMesh/ProceduralMeshSlicing.h>
 #include <ProceduralMesh/ProceduralShapes.h>
+#include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/BoxComponent.h>
 
 using namespace procedural_mesh_component_test_support;
 
@@ -193,6 +196,78 @@ TEST(ProceduralMeshSlicing_WarnsAboutOpenMeshes) {
     CHECK(bench.Of([](ProceduralMeshComponent& mesh) noexcept { return mesh.NumSections(); }) == 1);
     CHECK(bench.HitsAt(75.0, 40.0, 0.0));
     CHECK(bench.Misses(25.0, 40.0));
+}
+
+// 새 컴포넌트의 겹침 이벤트를 받은 코드가 원본을 바꾸면 그 값을 덮어쓰지 않고 자르기를 물린다.
+TEST(ProceduralMeshSlicing_KeepsEditsMadeByOverlapHandlers) {
+    MeshBench bench;
+    REQUIRE(bench.ready && FillWithBox(bench));
+    auto triggerActor = bench.world->SpawnActor<Actor>();
+    REQUIRE(triggerActor);
+    auto trigger = bench.world->AddComponent<BoxComponent>(triggerActor.Value());
+    REQUIRE(trigger);
+    uint32 edits = 0;
+    REQUIRE(bench.world->With<BoxComponent>(
+        trigger.Value(), [&](BoxComponent& box) noexcept -> Result<void> {
+            if (auto sized = box.SetBoxExtent(Vec3d(500, 500, 500)); !sized) {
+                return sized;
+            }
+            if (auto set = box.SetCollisionProfileName(ShapeComponent::ShapeCollisionProfileName);
+                !set) {
+                return set;
+            }
+            auto bound = box.componentOverlapBegan.TryAddLambda(
+                [&](WeakObjectRef<PrimitiveComponent>, WeakObjectRef<Actor>,
+                    WeakObjectRef<PrimitiveComponent> other, bool, const HitResult&) noexcept {
+                    if (other.Handle() != bench.component && edits == 0) {
+                        ++edits;
+                        CHECK(bench.CreateQuad(4, Quad(300.0f, 10.0f)));
+                    }
+                });
+            return bound ? Result<void>::Success() : Result<void>::Failure(bound.Error());
+        }));
+
+    ProceduralMeshSliceOptions options;
+    options.createOtherHalf = true;
+    options.cap = ProceduralMeshCapOption::CreateNewSection;
+    CHECK(SliceProceduralMesh(*bench.world, bench.component, Vec3d(), Vec3d(0, 0, 1), options)
+              .Error() == ErrorCode::Busy);
+    CHECK(edits == 1);
+    CHECK(ComponentCount(bench) == 1);
+    CHECK(bench.Of([](ProceduralMeshComponent& mesh) noexcept { return mesh.NumSections(); }) == 5);
+    CHECK(bench.HitsAt(350.0, 40.0, 10.0));
+    CHECK(bench.HitsAt(10.0, 20.0, 50.0));
+
+    // 다시 자르면 바꾼 것까지 함께 잘린다.
+    auto sliced =
+        SliceProceduralMesh(*bench.world, bench.component, Vec3d(), Vec3d(0, 0, 1), options);
+    CHECK(sliced && !sliced.Value().IsNull());
+}
+
+// 자른 면이 머티리얼을 넣을 수 없는 번호에 놓이면 거부하고 아무것도 바꾸지 않는다. 머티리얼이
+// 없으면 자른다.
+TEST(ProceduralMeshSlicing_CapMaterialNeedsALoadableSlot) {
+    MeshBench bench;
+    REQUIRE(bench.ready && FillWithBox(bench));
+    constexpr auto lastLoadable = static_cast<int32>(ComponentMaterialSlotCount) - 1;
+    REQUIRE(bench.CreateQuad(lastLoadable, Quad(300.0f, 10.0f)));
+    SoftObjectRef<MaterialBase> rings(bench.allocator);
+    REQUIRE(rings.TryAssign(RingAsset, {}));
+    ProceduralMeshSliceOptions options;
+    options.createOtherHalf = true;
+    options.cap = ProceduralMeshCapOption::CreateNewSection;
+    options.capMaterial = &rings;
+    const auto slice = [&]() noexcept {
+        return SliceProceduralMesh(*bench.world, bench.component, Vec3d(), Vec3d(0, 0, 1), options);
+    };
+    CHECK(slice().Error() == ErrorCode::CapacityExceeded);
+    CHECK(ComponentCount(bench) == 1);
+    CHECK(bench.Of([](ProceduralMeshComponent& mesh) noexcept { return mesh.NumSections(); }) ==
+          ComponentMaterialSlotCount);
+    CHECK(bench.HitsAt(10.0, 20.0, 50.0));
+    options.capMaterial = nullptr;
+    CHECK(slice());
+    CHECK(ComponentCount(bench) == 2);
 }
 
 } // namespace procedural_mesh_slicing_tests_file

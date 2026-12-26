@@ -31,6 +31,8 @@ struct SliceTransfer {
     // MeshSlicePlan::otherSections와 길이가 같다.
     Array<SoftObjectRef<MaterialBase>> materials;
     bool complexAsSimple = true;
+    // 계산할 때 원본의 내용 번호다.
+    uint64 revision = 0;
 };
 
 // 월드 평면을 mesh의 공간으로 옮긴다. 행 벡터 p의 월드 자리는 p·M이므로 평면의 식에 그대로 넣으면
@@ -131,6 +133,7 @@ Result<void> FillKeptHalf(ProceduralMeshComponent& mesh,
     const bool replaced = !wanted.IsNull() || !before.IsNull();
     if (replaced) {
         if (auto set = mesh.SetMaterial(slot, wanted); !set) {
+            (void)mesh.SetMaterial(slot, before);
             return set;
         }
     }
@@ -153,6 +156,7 @@ Result<ObjectHandle> SliceProceduralMesh(World& world, ObjectHandle component,
     SliceTransfer transfer(allocator);
     auto planned = world.With<ProceduralMeshComponent>(
         component, [&](ProceduralMeshComponent& mesh) noexcept -> Result<void> {
+            transfer.revision = mesh.ContentRevision();
             auto plane = LocalPlane(mesh, planePosition, planeNormal);
             if (!plane) {
                 return Result<void>::Failure(plane.Error());
@@ -202,7 +206,11 @@ Result<ObjectHandle> SliceProceduralMesh(World& world, ObjectHandle component,
 
     auto kept =
         world.With<ProceduralMeshComponent>(component, [&](ProceduralMeshComponent& mesh) noexcept {
-            return FillKeptHalf(mesh, options.capMaterial, allocator, plan);
+            // 새 컴포넌트의 겹침 이벤트를 받은 코드가 원본을 바꿨으면 앞 내용으로 만든 조각을 넣지
+            // 않는다.
+            return mesh.ContentRevision() == transfer.revision
+                       ? FillKeptHalf(mesh, options.capMaterial, allocator, plan)
+                       : Result<void>::Failure(ErrorCode::Busy);
         });
     if (!kept) {
         if (!other.IsNull()) {

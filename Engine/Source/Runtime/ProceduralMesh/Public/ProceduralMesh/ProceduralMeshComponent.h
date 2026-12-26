@@ -106,6 +106,12 @@ public:
     Result<void> ReplaceContents(Array<ProceduralMeshSection>&& sections,
                                  Array<ProceduralCollisionConvex>&& convexes) noexcept;
 
+    // 구간이나 볼록체를 바꿀 때마다 커지는 번호다. 내용을 읽어 오래 계산한 뒤 그사이에 바뀌었는지
+    // 볼 때 쓴다. 저장하지 않는다.
+    uint64 ContentRevision() const noexcept {
+        return contentRevision_;
+    }
+
     // --- 볼록 충돌 ---
 
     // 볼록체를 더한다(UE AddCollisionConvexMesh). 점이 넷보다 적거나 65535보다 많거나 유한하지
@@ -254,11 +260,13 @@ private:
     Result<SharedPtr<TriangleMeshData>> CollisionTriangles() const noexcept;
     // sections의 Apply다.
     void OnSectionsAssigned() noexcept;
+    // collisionConvexes의 Apply다.
+    void OnConvexesAssigned() noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnSectionsAssigned", Name = "sections")
     Array<ProceduralMeshSection> sections_;
     ROCKS_SETTER(AssignSections, sections_)
-    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPhysicsFieldAssigned", Name = "collisionConvexes")
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnConvexesAssigned", Name = "collisionConvexes")
     Array<ProceduralCollisionConvex> collisionConvexes_;
     ROCKS_SETTER(AssignCollisionConvexes, collisionConvexes_)
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPhysicsFieldAssigned",
@@ -281,6 +289,7 @@ private:
     ROCKS_NATIVE() bool bodyRejected_ = false;
     // RefreshCollision을 부른 횟수다.
     ROCKS_NATIVE() uint32 bodyRefreshes_ = 0;
+    ROCKS_NATIVE() uint64 contentRevision_ = 0;
     // 마지막으로 알린 FindProblems의 값이다.
     ROCKS_NATIVE() uint64 reportedProblems_ = 0;
 };

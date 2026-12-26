@@ -21,6 +21,9 @@ enum class PlaneSide : uint8 {
     Both
 };
 
+// 평면에서 이만큼(cm) 안에 있는 점은 평면에 닿은 것으로 본다.
+constexpr double TouchTolerance = 0.0001;
+
 template <class T, class Position>
 PlaneSide SideOf(Span<const T> values, const Plane<double>& plane, Position&& position) noexcept {
     bool front = false;
@@ -73,6 +76,11 @@ public:
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
+        // 뒤쪽에 닿기만 한 평면이 닿은 면을 떼어 내지 않게 한다.
+        if (!HasAnythingBehind()) {
+            return Result<void>::Success();
+        }
+
         for (usize index = 0; index < input_.sections.Size(); ++index) {
             if (auto sliced = AddSection(index); !sliced) {
                 return sliced;
@@ -93,6 +101,37 @@ public:
     }
 
 private:
+    bool IsBehind(const Vec3& point) const noexcept {
+        return input_.plane.SignedDistance(Vec3d(point)) < -TouchTolerance;
+    }
+
+    // 자를 수 있는 구간이나 볼록체에 평면 뒤쪽 점이 있다.
+    bool HasAnythingBehind() const noexcept {
+        for (const ProceduralMeshSection& section : input_.sections) {
+            if (!IsSliceable(section)) {
+                continue;
+            }
+            for (const ProceduralMeshVertex& vertex : section.vertices) {
+                if (IsBehind(vertex.position)) {
+                    return true;
+                }
+            }
+        }
+
+        for (const ProceduralCollisionConvex& convex : input_.convexes) {
+            if (!AreFinite(convex.points.View())) {
+                continue;
+            }
+            for (const Vec3& point : convex.points) {
+                if (IsBehind(point)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     Result<void> AddSection(usize index) noexcept {
         const ProceduralMeshSection& source = input_.sections[index];
         ProceduralMeshSection kept(allocator_);

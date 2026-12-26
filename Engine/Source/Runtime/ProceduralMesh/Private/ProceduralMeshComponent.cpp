@@ -345,6 +345,7 @@ Result<void> ProceduralMeshComponent::PlaceSection(int32 index,
 }
 
 void ProceduralMeshComponent::CommitSections(CollisionChange collision) noexcept {
+    ++contentRevision_;
     InvalidateBounds();
     MarkRenderStateDirtyIfPresent();
     // 알림을 받은 코드가 광선을 쏴도 새 형상에 맞도록 충돌을 먼저 바꾼다.
@@ -406,7 +407,13 @@ Result<void> ProceduralMeshComponent::OnRegister() noexcept {
     return MeshComponent::OnRegister();
 }
 
+void ProceduralMeshComponent::OnConvexesAssigned() noexcept {
+    ++contentRevision_;
+    OnPhysicsFieldAssigned();
+}
+
 void ProceduralMeshComponent::OnSectionsAssigned() noexcept {
+    ++contentRevision_;
     // 앞 구간의 요약으로 새 구간을 읽지 않게 한다.
     sectionStates_.Clear();
     collisionTriangles_.Reset();

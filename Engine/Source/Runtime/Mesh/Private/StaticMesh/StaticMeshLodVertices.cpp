@@ -44,7 +44,10 @@ StaticMeshLodVertices::Open(const StaticMesh& mesh, const Package& package, uint
 
     auto bytes = package.BulkBytes(renderData.lods[lod].data);
     if (!bytes) {
-        return OpenResult::Failure(bytes.Error());
+        // LOD는 있는데 가리키는 byte가 패키지와 맞지 않는 것은 깨진 데이터다.
+        const bool mismatched =
+            bytes.Error() == ErrorCode::NotFound || bytes.Error() == ErrorCode::TypeMismatch;
+        return OpenResult::Failure(mismatched ? ErrorCode::CorruptData : bytes.Error());
     }
     return Open(renderData, lod, bytes.Value());
 }

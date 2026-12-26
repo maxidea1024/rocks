@@ -159,7 +159,8 @@ class ShapeMaker : Checker {
         Expect(shapes.CreateSplitGrid(mesh, 2, 3, 2, 50.0, false).Error == null);
         Expect(mesh.MeshSectionPositions(2).Count == 8 && mesh.MeshSectionIndices(2).Count == 12);
         let center = mesh.MeshSectionUvs(2, 1)[0] ?? return;
-        Expect(Near(center.X, 0.5) && Near(center.Y, 0.5));
+        // 칸 (0, 0)의 가운데다. 칸 수로 나누지 않고 점 수로 나눈다(UE와 같다).
+        Expect(Near(center.X, 0.5 / 3.0) && Near(center.Y, 0.25));
 
         let forward = shapes.GridTriangles(3, 2, false);
         let backward = shapes.GridTriangles(3, 2, true);

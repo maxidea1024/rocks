@@ -95,12 +95,13 @@ C++은 이름공간 함수로 낸다. 컴포넌트를 받는 함수는 `World`�
 **DM5a 자르기** — `SliceProceduralMesh(world, component, planePosition, planeNormal, options)`. `options`는 `createOtherHalf`, `cap`, `capMaterial`이다. 새 반쪽 컴포넌트의 handle을 돌려준다. 만들지 않았으면 null이다.
 
 1. 월드 평면을 컴포넌트 공간으로 옮긴다. 월드 자리는 `p·M`이므로, 지역 법선은 월드 법선과 행렬의 세 축(행)의 내적이고 거리는 월드 거리에서 이동(넷째 행)과의 내적을 뺀 값이다. 축척이 축마다 달라도, 뒤집혀 있어도, shear가 있어도 맞다. 법선의 길이가 0이거나 옮긴 법선이 0이면 `InvalidArgument`다.
-2. 구간마다 어느 쪽에 있는지 먼저 가린다. 앞면 쪽에 통째로 있으면 그대로, 뒤쪽이면 다른 조각으로, 걸치면 `SliceSection`이다. 남는 조각의 구간 번호는 원본과 같다(통째로 빠진 자리는 빈 구간). 번호나 위치가 온전하지 않은 구간은 자르지 않고 남는 조각에 둔다.
+2. 평면 뒤쪽으로 0.0001 cm 넘게 들어간 점이 하나도 없으면 아무것도 바꾸지 않는다(DMD21). 구간마다 어느 쪽에 있는지 먼저 가린다. 앞면 쪽에 통째로 있으면 그대로, 뒤쪽이면 다른 조각으로, 걸치면 `SliceSection`이다. 남는 조각의 구간 번호는 원본과 같다(통째로 빠진 자리는 빈 구간). 번호나 위치가 온전하지 않은 구간은 자르지 않고 남는 조각에 둔다.
 3. 자른 면을 만든다: `NoCap`, `CreateNewSection`(새 구간과 `capMaterial`), `UseLastSection`(마지막 구간에 붙인다). `UseLastSection`인데 다른 조각에 구간이 하나도 없으면 새 구간을 만든다(UE는 빈 배열의 마지막 원소를 읽는다). 새 구간은 자른 구간 가운데 충돌이 켜진 것이 있을 때만 충돌한다.
 4. 볼록마다 같은 평면으로 자른다. 평면이 스쳐서 부피가 남지 않은 볼록 조각과 넓이가 남지 않은 다른 쪽 구간은 버린다.
-5. 계산이 모두 끝난 뒤에 컴포넌트를 바꾼다. `ProceduralMeshComponent::ReplaceContents`가 구간과 볼록을 한꺼번에 넣으므로 경계와 충돌은 한 번만 다시 만든다. 도중에 실패하면 원본은 그대로이고 새 컴포넌트는 없앤다.
+5. 계산이 모두 끝난 뒤에 컴포넌트를 바꾼다. `ProceduralMeshComponent::ReplaceContents`가 구간과 볼록을 한꺼번에 넣으므로 경계와 충돌은 한 번만 다시 만든다. 도중에 실패하면 원본은 그대로이고 새 컴포넌트는 없앤다. 새 컴포넌트가 생기면서 난 겹침 이벤트에서 게임 코드가 원본을 바꾸면 `Busy`로 물린다. 앞 내용으로 만든 조각이 바꾼 것을 덮지 않는다(`ContentRevision`으로 안다).
 6. 다른 조각은 같은 Actor에 새 `ProceduralMeshComponent`로 만든다. 월드 변환, 구간과 머티리얼, 충돌 profile과 충돌 켬, `useComplexAsSimpleCollision`을 옮긴다. 빈 구간은 넣지 않아 번호가 당겨지고, 머티리얼도 함께 당긴다. 조각이 비면 만들지 않는다. 부모에는 붙이지 않는다(UE와 같다). 물리 시뮬레이션은 옮기지 않는다. 월드 변환을 이동·회전·축척으로 나눌 수 없으면(shear) `Unsupported`다.
 7. 열린 메시라 자른 면을 다 메우지 못하면 Warning을 남기고, 자르기는 성공이다.
+8. `CreateNewSection`은 자를 때마다 구간을 하나 더한다(UE와 같다). 컴포넌트가 머티리얼을 넣을 수 있는 슬롯은 64개(`ComponentMaterialSlotCount`)다. 자른 면이 64번 이후에 놓이는데 `capMaterial`이 있으면 `CapacityExceeded`다. 되풀이해 자르는 메시는 `UseLastSection`을 쓰거나 `ReplaceContents`로 빈 구간을 치운다.
 
 **DM5b 정적 메시**
 

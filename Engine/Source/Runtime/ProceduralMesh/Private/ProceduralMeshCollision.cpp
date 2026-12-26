@@ -108,6 +108,7 @@ Result<void> ProceduralMeshComponent::SetCollisionConvexMeshes(
 }
 
 void ProceduralMeshComponent::CommitConvexes() noexcept {
+    ++contentRevision_;
     RefreshCollision();
     if (auto notified = NotifyChanged<&ProceduralMeshComponent::collisionConvexes_>(); !notified) {
         WarnFieldNotify(notified.Error());

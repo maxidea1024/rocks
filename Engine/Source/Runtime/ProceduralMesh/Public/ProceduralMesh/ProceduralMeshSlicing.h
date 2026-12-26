@@ -16,7 +16,8 @@ struct ProceduralMeshSliceOptions {
     // 빠지는 조각을 새 컴포넌트로 만든다. 거짓이면 버린다.
     bool createOtherHalf = false;
     ProceduralMeshCapOption cap = ProceduralMeshCapOption::NoCap;
-    // CreateNewSection으로 만든 자른 면의 머티리얼이다. null이면 엔진 기본 머티리얼이다.
+    // CreateNewSection으로 만든 자른 면의 머티리얼이다. null이면 엔진 기본 머티리얼이다. 머티리얼을
+    // 넣을 수 있는 구간 번호는 ComponentMaterialSlotCount(64)보다 작아야 한다.
     const SoftObjectRef<MaterialBase>* capMaterial = nullptr;
 };
 
@@ -28,12 +29,17 @@ struct ProceduralMeshSliceOptions {
 // 옮기고 부모에는 붙이지 않는다. 물리 시뮬레이션은 옮기지 않는다. 떨어뜨리려면 켠다.
 //
 // 결과: 새 컴포넌트다. 빠지는 조각이 비었거나 createOtherHalf가 거짓이면 null handle이다. 평면이
-// 메시를 비껴가면 아무것도 바뀌지 않는다.
+// 메시를 비껴가거나 남는 쪽에 닿기만 하면 아무것도 바뀌지 않는다.
 // 오류: 유한하지 않은 위치·길이가 0인 법선·component의 월드 변환에서 0이 되는 법선은
-// InvalidArgument, 자른 면을 더할 구간 번호가 없으면 CapacityExceeded, 새 컴포넌트를 만들 월드
-// 변환을 TRS로 나눌 수 없으면(shear) Unsupported, component가 없거나 다른 형식이면 World::With의
-// 오류, 할당 실패 OutOfMemory. 실패하면 component는 그대로이고 새 컴포넌트는 없다.
+// InvalidArgument, 자른 면을 더할 구간 번호가 없거나 그 번호에 capMaterial을 넣을 수 없으면
+// CapacityExceeded, 새 컴포넌트가 낸 겹침 이벤트에서 component를 바꾸면 Busy, 새 컴포넌트를 만들
+// 월드 변환을 TRS로 나눌 수 없으면(shear) Unsupported, component가 없거나 다른 형식이면
+// World::With의 오류, 할당 실패 OutOfMemory. 실패하면 component는 그대로이고 새 컴포넌트는 없다.
 // 메시가 닫혀 있지 않아 자른 면을 다 메우지 못한 것은 오류가 아니다. Warning을 남긴다.
+//
+// 되풀이해 자르기: CreateNewSection은 자를 때마다 구간을 하나 더한다. 통째로 빠진 구간은 빈 채로
+// 번호를 지키므로 줄지 않는다. 같은 메시를 수십 번 자르면 UseLastSection을 쓰거나 ReplaceContents로
+// 빈 구간을 치운다.
 //
 // 스레드: World의 게임 스레드 전용이다. component를 빌린 채로 부르지 않는다.
 //
