@@ -42,6 +42,7 @@
 #if RADIA_RAY_PATHS
 #define PREINTEGRATED_GF_TABLE forwardLight_preintegratedGf
 #define RADIA_SURFACE_SECOND_VALUES radiaSurfaceFinal
+#define RADIA_SURFACE_SECOND_VALUES_SAMPLER radiaSurfaceFinalSampler
 #include "/Engine/Private/Radia/RadiaReflectionSampling.rsh"
 #include "/Engine/Private/Math/SampleWarping.rsh"
 #include "/Engine/Private/RayTracing/RayPath.rsh"

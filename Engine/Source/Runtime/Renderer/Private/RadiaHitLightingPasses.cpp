@@ -239,7 +239,8 @@ MakeHitLightingParameters(const SceneGpuFrame& frame, const RadiaProbeInputs& in
     parameters->rayHitLightsOutput.view = views.Write(streams.lights);
     if (next != nullptr) {
         parameters->forwardLight.preintegratedGf.texture = lighting.preintegratedGf;
-        parameters->radiaSurfaceFinal.view = views.Read(inputs.lighting.final);
+        parameters->radiaSurfaceFinal.texture = inputs.lighting.final;
+        parameters->radiaSurfaceFinal.sampler = radia_lighting::TexelSampler();
         parameters->radiaSkyCube.texture = inputs.skyCube;
         parameters->radiaSkyCube.sampler = SamplerOverride::Of(SkyLightCubeSampler());
         parameters->rayPaths.view = views.Read(next->paths);
