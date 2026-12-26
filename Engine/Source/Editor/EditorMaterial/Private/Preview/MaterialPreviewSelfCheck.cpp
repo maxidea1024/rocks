@@ -121,6 +121,11 @@ bool MaterialPreview::IsScreenUpdating() const noexcept {
            (applying_ != nullptr && applying_->IsUpdating());
 }
 
+bool MaterialPreview::HasFailedToShow() const noexcept {
+    return problem_ != MaterialPreviewProblem::None && !IsScreenUpdating() &&
+           !scenes_->IsContentLoading();
+}
+
 bool MaterialPreview::WaitUntilShown(const PanelSelfCheckContext& context) noexcept {
     const auto isShown = [this]() noexcept {
         MaterialRenderInfo info;
@@ -134,7 +139,7 @@ bool MaterialPreview::WaitUntilShown(const PanelSelfCheckContext& context) noexc
                !scenes_->IsContentLoading() && isMaterialReady;
     };
     if (DrawUntil([&]() noexcept { return DrawSelfCheckFrame(context); }, isShown,
-                  [this]() noexcept { return problem_ != MaterialPreviewProblem::None; })) {
+                  [this]() noexcept { return HasFailedToShow(); })) {
         return true;
     }
 
@@ -156,7 +161,7 @@ bool MaterialPreview::SelfCheckFlat(const PanelSelfCheckContext& context) noexce
                !scenes_->IsContentLoading();
     };
     if (!DrawUntil([&]() noexcept { return DrawSelfCheckFrame(context); }, isShown,
-                   [this]() noexcept { return problem_ != MaterialPreviewProblem::None; })) {
+                   [this]() noexcept { return HasFailedToShow(); })) {
         return false;
     }
 

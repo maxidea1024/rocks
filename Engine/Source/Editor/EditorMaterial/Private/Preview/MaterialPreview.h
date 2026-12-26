@@ -310,6 +310,8 @@ private:
     bool DrawSelfCheckFrame(const PanelSelfCheckContext& context) noexcept;
     // 방금 한 편집의 모습이 아직 오지 않았는가다.
     bool IsScreenUpdating() const noexcept;
+    // 보일 새 판을 더 기다릴 것 없이 문제가 남았는지다. 갱신 중의 문제는 앞 판의 것이다.
+    bool HasFailedToShow() const noexcept;
     bool CaptureLightArrow(const PanelSelfCheckContext& context) noexcept;
     // 후처리를 껐다 켠다. 그림이 두 번 다 바뀌어야 한다.
     bool CheckPostProcessing(const PanelSelfCheckContext& context) noexcept;
