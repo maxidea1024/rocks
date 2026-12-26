@@ -59,12 +59,14 @@ struct SkeletalMeshReductionSettings {
     SkeletalMeshReductionTermination terminationCriterion =
         SkeletalMeshReductionTermination::Triangles;
     ROCKS_PROPERTY(
-        Edit, Category = "Reduction Settings", DisplayName = "Percent of Triangles",
+        Edit, Category = "Reduction Settings", DisplayName = "Percent of Triangles", Min = 0,
+        Max = 1,
         ShowIf = "terminationCriterion == SkeletalMeshReductionTermination::Triangles || "
                  "terminationCriterion == SkeletalMeshReductionTermination::TrianglesOrVertices")
     float percentTriangles = DefaultPercent;
     ROCKS_PROPERTY(
-        Edit, Category = "Reduction Settings", DisplayName = "Percent of Vertices",
+        Edit, Category = "Reduction Settings", DisplayName = "Percent of Vertices", Min = 0,
+        Max = 1,
         ShowIf = "terminationCriterion == SkeletalMeshReductionTermination::Vertices || "
                  "terminationCriterion == SkeletalMeshReductionTermination::TrianglesOrVertices")
     float percentVertices = DefaultPercent;
@@ -129,5 +131,14 @@ struct SkeletalMeshReductionSettings {
 ROCKS_MESH_API bool IsSkeletalMeshReductionActive(const SkeletalMeshReductionSettings& settings,
                                                   uint32 vertexCount,
                                                   uint32 triangleCount) noexcept;
+
+// 두 설정의 모든 필드가 같은지다(실수는 비트 비교 — AreMeshReductionSettingsEqual과 같은 규칙).
+// 필드를 더하면 여기도 더한다.
+//
+// 사용 예:
+//   if (!AreSkeletalMeshReductionSettingsEqual(edited, stored)) { stage(edited); }
+ROCKS_MESH_API bool
+AreSkeletalMeshReductionSettingsEqual(const SkeletalMeshReductionSettings& left,
+                                      const SkeletalMeshReductionSettings& right) noexcept;
 
 } // namespace rocks

@@ -675,6 +675,27 @@ TEST(ClothingEditing_BudgetAndBaked) {
           !HasName(cloth.usedBoneNames.View(), scene.Bone(1)) && scene.Valid());
 }
 
+// 앞 LOD를 줄여 만드는 LOD의 섹션도 줄인 모양에서 뽑는다.
+TEST(ClothingEditing_CreateFromReducedLod) {
+    EditScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Run([&](SkeletalMesh& value) noexcept {
+        SkeletalMeshSourceLod& lod = value.sourceLods[1];
+        lod.hasBakedSource = false;
+        lod.bakedSource = MeshSourceData(scene.allocator);
+        return Result<void>::Success();
+    }));
+    auto made = scene.Create(1, 0, "Reduced");
+    REQUIRE(made);
+    const ClothSimMesh& sim = scene.Mesh()->clothing[made.Value()].lods[0].simMesh;
+    CHECK(sim.positions.Size() >= 3 && sim.positions.Size() < GridVertices);
+    for (const Vec3& position : sim.positions) {
+        CHECK(position.z == 0.0f);
+    }
+
+    CHECK(scene.Valid());
+}
+
 // 섹션 disabled 켜기: 항목이 없으면 슬롯 대응(materialIndex −1) 항목을 정렬 자리에 넣고, LOD 0
 // 항목이 있으면 그 사본(disabled만 참)을 넣고, (lod, section) 항목이 있으면 그 disabled만 켠다.
 // 다른 항목은 그대로다.

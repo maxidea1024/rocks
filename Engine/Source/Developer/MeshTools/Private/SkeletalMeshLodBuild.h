@@ -39,6 +39,15 @@ struct SkeletalLodPlan {
 Result<void> ReadSkeletalLodPlan(const SkeletalMesh& mesh, uint32 lod,
                                  SkeletalLodPlan& out) noexcept;
 
+// 섹션 정보 info인 섹션을 LOD lod를 줄여 만들 때 빼는지다(UE SkeletalMeshReductionPlugin.cpp
+// 625행 — bDisabled·GenerateUpToLodIndex).
+bool IsSectionDropped(const MeshSectionInfo& info, uint32 lod) noexcept;
+
+// choice대로 LOD lod를 줄일 때, 줄이기 전에 섹션 section을 빼는지다(기준 LOD의 섹션 정보로 정한다).
+// 계약: choice는 ChooseSkeletalLodBuild(mesh, lod)이고 reduces가 참이다.
+bool DropsSection(const SkeletalMesh& mesh, uint32 lod, const SkeletalLodBuildChoice& choice,
+                  uint32 section) noexcept;
+
 // 결과를 바꾸는 plan의 값을 키에 쓴다. 원본·빌드 설정·섹션 정보는 부르는 쪽이 쓴다. bones는 메시 본
 // 계층이다(키에 이미 들어 있어야 한다). reduceFrom은 줄일 앞 LOD의 쿠킹 LOD 번호이고 없으면
 // MeshNoIndex다.

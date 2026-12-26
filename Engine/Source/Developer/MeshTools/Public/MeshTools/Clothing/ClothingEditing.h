@@ -44,6 +44,15 @@ struct ClothEditContext {
     Array<MeshDiagnostic>* warnings = nullptr;
 };
 
+// 메시를 고친 뒤 붙일 섹션을 찾지 못해 떨어진 천 바인딩이다(LOD 임포트·LOD 설정 편집이 알린다).
+// 천 에셋은 그대로다.
+struct LostClothBinding {
+    // 고친 뒤의 원본 LOD 번호다.
+    uint32 lod = 0;
+    // 천 번호(SkeletalMesh::clothing)다.
+    uint32 cloth = 0;
+};
+
 // 섹션에서 천 만들기 설정이다(UE FSkeletalMeshClothBuildParams의 데이터 칸).
 struct ClothFromSectionSettings {
     // 천 이름이다(만들기는 앞뒤 공백을 자르지 않는다 — UE Factory). 가리키는 문자열은 부르는 동안

@@ -15,6 +15,8 @@
 namespace rocks {
 namespace {
 
+using mesh_sections::SameSectionInfo;
+
 const MeshSectionInfoEntry* FindEntry(Span<const MeshSectionInfoEntry> table, uint32 lod,
                                       uint32 section) noexcept {
     for (const MeshSectionInfoEntry& entry : table) {
@@ -24,18 +26,6 @@ const MeshSectionInfoEntry* FindEntry(Span<const MeshSectionInfoEntry> table, ui
     }
 
     return nullptr;
-}
-
-// 두 섹션 정보의 모든 필드가 같은지다(MeshSectionInfo에 필드를 더하면 여기도 더한다).
-bool SameSectionInfo(const MeshSectionInfo& left, const MeshSectionInfo& right) noexcept {
-    return left.materialIndex == right.materialIndex &&
-           left.enableCollision == right.enableCollision && left.castShadow == right.castShadow &&
-           left.visibleInRayTracing == right.visibleInRayTracing &&
-           left.affectDistanceFieldLighting == right.affectDistanceFieldLighting &&
-           left.forceOpaque == right.forceOpaque && left.disabled == right.disabled &&
-           left.generateUpToLodIndex == right.generateUpToLodIndex &&
-           left.recomputeTangent == right.recomputeTangent &&
-           left.recomputeTangentsVertexMaskChannel == right.recomputeTangentsVertexMaskChannel;
 }
 
 // (lod, section) 정렬 자리다(첫 뒤 항목, 없으면 끝).
@@ -272,6 +262,72 @@ Result<void> mesh_sections::ListAllSections(Array<MeshSectionInfoEntry>& table, 
     }
 
     return Result<void>::Success();
+}
+
+// 두 섹션 정보의 모든 필드가 같은지다(MeshSectionInfo에 필드를 더하면 여기도 더한다).
+bool mesh_sections::SameSectionInfo(const MeshSectionInfo& left,
+                                    const MeshSectionInfo& right) noexcept {
+    return left.materialIndex == right.materialIndex &&
+           left.enableCollision == right.enableCollision && left.castShadow == right.castShadow &&
+           left.visibleInRayTracing == right.visibleInRayTracing &&
+           left.affectDistanceFieldLighting == right.affectDistanceFieldLighting &&
+           left.forceOpaque == right.forceOpaque && left.disabled == right.disabled &&
+           left.generateUpToLodIndex == right.generateUpToLodIndex &&
+           left.recomputeTangent == right.recomputeTangent &&
+           left.recomputeTangentsVertexMaskChannel == right.recomputeTangentsVertexMaskChannel;
+}
+
+Result<void> mesh_sections::ReplaceLodSections(Array<MeshSectionInfoEntry>& table, uint32 lod,
+                                               Span<const MeshSectionInfo> values) noexcept {
+    if (auto reserved = table.TryReserve(table.Size() + values.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = table.Size(); index-- > 0;) {
+        if (table[index].lod == static_cast<int32>(lod)) {
+            (void)table.TryRemoveAt(index);
+        }
+    }
+
+    for (uint32 section = 0; section < values.Size(); ++section) {
+        WriteEntry(table, lod, section, values[section]);
+    }
+
+    return Result<void>::Success();
+}
+
+bool mesh_sections::DropSectionInfoFrom(Array<MeshSectionInfoEntry>& table, usize count) noexcept {
+    // 표는 LOD 차례다.
+    usize kept = 0;
+    while (kept < table.Size() && table[kept].lod < static_cast<int32>(count)) {
+        ++kept;
+    }
+
+    if (kept == table.Size()) {
+        return false;
+    }
+
+    (void)table.TryRemoveAt(kept, table.Size() - kept);
+    return true;
+}
+
+void mesh_sections::RemoveSectionInfoLod(Array<MeshSectionInfoEntry>& table, uint32 lod) noexcept {
+    // 표는 (LOD, 섹션) 차례다. 지운 LOD의 항목을 빼고 뒤를 당겨도 차례가 남는다.
+    const int32 gone = static_cast<int32>(lod);
+    usize kept = 0;
+    for (usize index = 0; index < table.Size(); ++index) {
+        MeshSectionInfoEntry entry = table[index];
+        if (entry.lod == gone) {
+            continue;
+        }
+
+        entry.lod -= entry.lod > gone ? 1 : 0;
+        table[kept++] = entry;
+    }
+
+    if (kept < table.Size()) {
+        (void)table.TryRemoveAt(kept, table.Size() - kept);
+    }
 }
 
 uint32 StaticMeshSectionLod(const StaticMesh& mesh, uint32 lod) noexcept {

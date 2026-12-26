@@ -21,11 +21,11 @@
 줄여 만드는 LOD의 섹션은 기준 LOD의 섹션이다. 그래서 축소 기준을 바꾸거나 baked 원본·제 원본을 지우면 그 LOD의 섹션 번호가 다른 묶음을 가리킬 수 있다. 섹션 번호로 적은 값은 섹션 정보, `lodMaterialMap`, 천 바인딩이다.
 
 1. 아래 세 함수는 고치기 전과 뒤에 LOD마다 쓰는 원본을 견준다. 묶음의 차례가 달라졌으면 묶음 이름으로 짝을 짓고(10.14절 2와 같은 규칙 — 이름이 같은 것이 여럿이면 차례대로) 값을 옮긴다. 그 LOD를 줄여 만드는 뒤 LOD도 같다.
-2. 짝이 없는 새 섹션의 섹션 정보와 머티리얼 맵은 기준 LOD의 값이다. 묶음이 없어진 천 바인딩은 떼고 천 번호를 `unbound`로 알린다. Details는 천 이름을 적은 Warning을 남긴다.
+2. 짝이 없는 새 섹션의 섹션 정보와 머티리얼 맵은 기준 LOD의 값이다. 묶음이 없어진 천 바인딩은 떼고 (LOD, 천) 번호를 `lost`로 알린다. Details는 천 이름을 적은 Warning을 남긴다.
 3. 기준 LOD의 섹션 값을 이어받던 LOD는 계속 이어받는다. 자기 값을 쓰던 LOD는 고친 뒤에도 그 값을 쓴다. 값이 일부만 적혀 있어 이어받게 될 LOD는 모든 섹션을 적는다(18.2절 1과 같은 까닭).
 4. 묶음 이름은 부르는 쪽이 준다(`SkeletalLodGroupNames` — LOD마다 `source`와 `bakedSource`의 이름). 원본 열기는 메시를 빌린 동안 할 수 없기 때문이다. 읽지 못한 원본은 이름이 없고, 그때는 같은 번호끼리 짝짓는다.
 
-## 19.3 설정과 LOD 수 — `ApplySkeletalMeshLodSettings(mesh, edit) → Result<bool>`(MX10a)
+## 19.3 설정과 LOD 수 — `ApplySkeletalMeshLodSettings(mesh, edit, lost) → Result<bool>`(MX10a)
 
 `edit`은 새 LOD 수, LOD마다의 축소 설정, 묶음 이름이다. 거절 조건은 18.2절 1과 같다(상한은 `SkeletalMeshMaxLods`).
 
@@ -45,14 +45,14 @@
 
 ## 19.4 LOD와 형상 지우기(MX10a)
 
-1. **`RemoveSkeletalMeshLod(mesh, lod, names, unbound)`**(LU 324행 `RemoveLOD`). LOD 1부터다. 섹션 정보 번호와 `lodMap`을 당기고, 뒤 LOD의 기준 번호가 지운 번호보다 크면 하나 줄인다.
-   - **원본은 물려준다.** 제 원본을 쓰는 LOD를 지우고 그것을 줄이는 LOD가 있으면, 원본이 없는 첫 LOD가 원본·빌드 설정·파일 기록·morph 기록을 물려받아 스스로 줄인다. 그 LOD를 뺀 나머지는 물려받은 LOD를 기준으로 삼는다. UE와 같다. 결과를 baked로 쓰는 LOD는 물려받지 않는다.
+1. **`RemoveSkeletalMeshLod(mesh, lod, names, lost)`**(LU 324행 `RemoveLOD`). LOD 1부터다. 섹션 정보 번호와 `lodMap`을 당기고, 뒤 LOD의 기준 번호가 지운 번호보다 크면 하나 줄인다.
+   - **원본은 물려준다.** 제 원본을 쓰는 LOD를 지우고 그것을 줄이는 LOD가 있으면, 원본이 없는 첫 LOD가 원본·빌드 설정·파일 기록·morph 기록을 물려받아 스스로 줄인다. 그 뒤의 LOD는 물려받은 LOD를 기준으로 삼는다(그보다 앞의 LOD는 아래의 "물려줄 원본이 없으면"과 같다). UE와 같다. 결과를 baked로 쓰는 LOD는 물려받지 않는다.
    - 물려줄 원본이 없으면 새 기준은 지운 LOD의 기준이다. 제 원본을 가진 LOD뿐이라 물려받지 못하면 앞의 직접 만든 LOD다(없으면 LOD 0).
    - 지운 LOD를 줄이던 LOD의 비율은 결과의 크기가 남도록 고친다(18.2절 4). UE는 지운 LOD의 비율로 나눠, 줄인 LOD를 지우면 뒤 LOD가 커진다.
    - **뒤 LOD의 모양이 남는다.** 지운 LOD의 섹션 값을 이어받던 LOD는 그 값을 모두 적는다. 지운 LOD에서 꺼 두었거나 Generate Up To로 빠졌던 섹션은 그 LOD에서 `disabled`가 된다.
    - `minLod`, Generate Up To, 가중치 프로필의 시작 LOD, `bonesToRemove`는 고치지 않는다(UE와 같다).
-2. **`RemoveSkeletalMeshLodGeometry(mesh, lod, names, unbound)`**(P 4453행). LOD 1부터, `source`나 `bakedSource`가 있는 LOD다. 둘 다 지우고 파일 기록과 morph 기록도 지운다.
-   - 기준이 자기 번호였으면 바로 앞 LOD로 바꾼다. 이때 비율은 전의 크기가 남도록 고친다. UE는 비율을 두는데, 파일에서 넣은 LOD의 비율은 1이라 앞 LOD의 사본이 된다.
+2. **`RemoveSkeletalMeshLodGeometry(mesh, lod, names, lost)`**(P 4453행). LOD 1부터, `source`나 `bakedSource`가 있는 LOD다. 둘 다 지우고 파일 기록과 morph 기록도 지운다.
+   - 기준이 자기 번호였으면 바로 앞 LOD로 바꾼다. 제 원본을 줄이던 설정이거나 줄이지 않는 설정이었으면 목표(비율, 절대 수)를 전의 크기가 남도록 고친다. 다른 LOD를 줄이는 설정에 baked만 있던 LOD는 그 설정이 이제 쓰이므로 그대로 둔다. UE는 비율을 두는데, 파일에서 넣은 LOD의 비율은 1이라 앞 LOD의 사본이 된다.
    - 섹션 값은 19.2절로 옮긴다.
 
 ## 19.5 축소 묶음(MX10b)
@@ -95,7 +95,6 @@
 
 1. 앞 LOD를 줄이는 LOD의 섹션 행은 쿠킹이 쓰는 값을 보인다(`SkeletalMeshSectionLod`). 고치면 `SetSkeletalMeshSectionInfo`로 쓴다. 이어받던 LOD면 모든 섹션이 적힌다(18.6절 1).
 2. LOD 0의 값을 고칠 때 다른 LOD의 값을 지키는 규칙(8.6절 5)은 LOD 0을 줄여 만드는 LOD에는 쓰지 않는다. 그 LOD는 값을 이어받으므로 함께 바뀐다. UE는 만들 때의 값이 LOD마다 남아 바뀌지 않는다. 지키면 LOD 0을 한 번 고칠 때마다 모든 LOD가 이어받기를 멈춘다.
-3. 슬롯 지우기(`ShiftSlotIndicesAfterRemove`)도 이어받는 LOD에는 항목을 만들지 않는다.
 
 ## 19.8 LOD Bone Reduction 메뉴(MX10c, SK 959행)
 

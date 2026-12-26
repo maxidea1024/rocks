@@ -184,6 +184,50 @@ TEST(SkinnedMeshReduction_KeepsTheSkinOfTheSourceVertex) {
     }
 }
 
+// 위치·속성이 같고 morph 값만 다른 정점은 따로 남는다(다문 입술). morph를 옮기지 않으면 합친다.
+TEST(SkinnedMeshReduction_KeepsVerticesThatMorphApart) {
+    SystemAllocator allocator;
+    SkinGrid grid;
+    grid.sections = 2;
+    SkinnedMeshBuildResult base(allocator);
+    REQUIRE(MakeSkinGrid(grid, base));
+    // 섹션 둘을 하나로 합친다. 경계 줄의 정점은 겹치고 morph target 0의 값만 다르다.
+    MeshBuildSection& whole = base.mesh.sections[0];
+    const uint32 upper = base.mesh.sections[1].minVertex;
+    whole.triangleCount += base.mesh.sections[1].triangleCount;
+    whole.maxVertex = base.mesh.sections[1].maxVertex;
+    REQUIRE(base.mesh.sections.TryRemoveAt(1));
+    const float seam = CellSize * static_cast<float>(grid.cells / 2);
+    for (const bool remaps : {true, false}) {
+        SkeletalMeshReductionSettings settings = Percent(0.8f);
+        settings.remapMorphTargets = remaps;
+        SkinnedMeshBuildResult out(allocator);
+        REQUIRE(Reduce(base, settings, out));
+        REQUIRE(IsConsistent(out));
+        const Array<Vec3>& positions = out.mesh.positions;
+        uint32 pairs = 0;
+        uint32 singles = 0;
+        for (uint32 vertex = 0; vertex < positions.Size(); ++vertex) {
+            uint32 same = 0;
+            bool otherSide = false;
+            for (uint32 other = 0; other < positions.Size(); ++other) {
+                if (other != vertex && positions[other] == positions[vertex]) {
+                    ++same;
+                    otherSide =
+                        remaps && (OriginOf(out, other) < upper) != (OriginOf(out, vertex) < upper);
+                }
+            }
+
+            // 축소기가 경계 정점의 위치를 옮길 수 있다. 그때도 두 쪽은 함께 움직인다.
+            CHECK(same == 0 || (same == 1 && otherSide));
+            pairs += same;
+            singles += same == 0 && positions[vertex].y == seam ? 1u : 0u;
+        }
+
+        CHECK(remaps ? pairs >= 4 && singles == 0 : pairs == 0 && singles >= 2);
+    }
+}
+
 TEST(SkinnedMeshReduction_MorphTargetsNeedRemap) {
     SystemAllocator allocator;
     SkinnedMeshBuildResult base(allocator);
@@ -409,8 +453,10 @@ TEST(SkinnedMeshReduction_KeepsBoneBoundaries) {
         CHECK(!(left && right));
     }
 
-    // 본을 합치면 한 정점이 되고, 묶음으로 나눈 사본은 결과에서 다시 하나다.
+    // 본을 합치면 한 정점이 되고, 묶음으로 나눈 사본은 결과에서 다시 하나다. 이 격자는 정점마다
+    // morph 값이 다르므로 morph는 옮기지 않는다.
     settings.mergeCoincidentVertexBones = true;
+    settings.remapMorphTargets = false;
     settings.percentTriangles = 0.5f;
     REQUIRE(Reduce(base, settings, out));
     CHECK(IsConsistent(out));

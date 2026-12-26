@@ -135,12 +135,39 @@ Result<void> FindKeptPositions(const Reduction& reduction, Array<uint32>& shared
     return Result<void>::Success();
 }
 
+// 정점마다 heads가 준 첫 정점부터 same인 정점을 찾아 out에 적는다. 없으면 자기 번호다. 계약:
+// heads[heads[v]] == heads[v]이고 heads[v] <= v다.
+template <class Same>
+Result<void> SplitGroups(Span<const uint32> heads, Allocator& scratch, Array<uint32>& out,
+                         const Same& same) noexcept {
+    // 첫 정점마다 서로 다른 정점의 사슬이다.
+    Array<uint32> next(scratch);
+    const auto vertices = static_cast<uint32>(heads.Size());
+    if (!Fill(out, vertices, NoVertex) || !Fill(next, vertices, NoVertex)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint32 vertex = 0; vertex < vertices; ++vertex) {
+        uint32 at = heads[vertex];
+        while (at != vertex && !same(at, vertex)) {
+            if (next[at] == NoVertex) {
+                next[at] = vertex;
+            }
+
+            at = next[at];
+        }
+
+        out[vertex] = at;
+    }
+
+    return Result<void>::Success();
+}
+
 // 정점마다 영향을 빌려 올 정점을 고른다. merge면 위치가 같은 첫 정점이고(UE
 // bMergeCoincidentVertBones), 아니면 위치와 영향이 모두 같은 첫 정점이다.
 Result<void> FindInfluenceOwners(const Reduction& reduction, bool merge,
                                  Array<uint32>& owners) noexcept {
     const SkinnedMeshBuildResult& base = reduction.base;
-    const uint32 vertices = base.mesh.VertexCount();
     Array<uint32> shared(reduction.scratch);
     if (auto found = FindKeptPositions(reduction, shared); !found) {
         return found;
@@ -151,26 +178,76 @@ Result<void> FindInfluenceOwners(const Reduction& reduction, bool merge,
         return Result<void>::Success();
     }
 
-    // 위치마다 영향이 서로 다른 정점의 사슬이다.
-    Array<uint32> next(reduction.scratch);
-    if (!Fill(owners, vertices, NoVertex) || !Fill(next, vertices, NoVertex)) {
+    return SplitGroups(
+        shared.View(), reduction.scratch, owners,
+        [&base](uint32 left, uint32 right) noexcept { return SameSkin(base, left, right); });
+}
+
+// 정점 하나의 morph 변화량이 있는 자리다.
+struct MorphEntry {
+    uint32 morph = 0;
+    uint32 delta = 0;
+};
+
+// owners가 같은 정점 가운데 모든 morph의 변화량까지 같은 것만 같은 키로 묶는다. 위치·속성이 같아도
+// 다르게 움직이는 정점(다문 입술의 위아래)은 합치지 않는다(6.8.1절 4).
+Result<void> SplitByMorphs(const Reduction& reduction, Span<const uint32> owners,
+                           Array<uint32>& keys) noexcept {
+    const Array<MorphTargetBuild>& morphs = reduction.base.morphTargets;
+    const uint32 vertices = reduction.base.mesh.VertexCount();
+    // 정점 v의 변화량은 entries의 [starts[v], starts[v + 1])이고 morph 차례다.
+    Array<uint32> starts(reduction.scratch);
+    Array<uint32> filled(reduction.scratch);
+    if (!Fill(starts, vertices + 1, uint32{0}) || !Fill(filled, vertices, uint32{0})) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    for (uint32 vertex = 0; vertex < vertices; ++vertex) {
-        uint32 at = shared[vertex];
-        while (at != vertex && !SameSkin(base, at, vertex)) {
-            if (next[at] == NoVertex) {
-                next[at] = vertex;
-            }
-
-            at = next[at];
+    for (const MorphTargetBuild& morph : morphs) {
+        for (const MorphTargetDelta& delta : morph.deltas) {
+            ++starts[delta.vertex + 1];
         }
-
-        owners[vertex] = at;
     }
 
-    return Result<void>::Success();
+    for (uint32 vertex = 0; vertex < vertices; ++vertex) {
+        starts[vertex + 1] += starts[vertex];
+    }
+
+    Array<MorphEntry> entries(reduction.scratch);
+    if (auto sized = entries.TryResize(starts[vertices]); !sized) {
+        return sized;
+    }
+
+    for (uint32 morph = 0; morph < morphs.Size(); ++morph) {
+        const Array<MorphTargetDelta>& deltas = morphs[morph].deltas;
+        for (uint32 index = 0; index < deltas.Size(); ++index) {
+            const uint32 vertex = deltas[index].vertex;
+            entries[starts[vertex] + filled[vertex]++] = MorphEntry{morph, index};
+        }
+    }
+
+    const auto same = [&](uint32 left, uint32 right) noexcept {
+        const uint32 count = starts[left + 1] - starts[left];
+        if (count != starts[right + 1] - starts[right]) {
+            return false;
+        }
+
+        for (uint32 at = 0; at < count; ++at) {
+            const MorphEntry& a = entries[starts[left] + at];
+            const MorphEntry& b = entries[starts[right] + at];
+            if (a.morph != b.morph) {
+                return false;
+            }
+
+            const MorphTargetDelta& from = morphs[a.morph].deltas[a.delta];
+            const MorphTargetDelta& to = morphs[b.morph].deltas[b.delta];
+            if (from.positionDelta != to.positionDelta || from.normalDelta != to.normalDelta) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    return SplitGroups(owners, reduction.scratch, keys, same);
 }
 
 Result<void> SkinAttributes(const Reduction& reduction, Span<const uint32> owners,
@@ -381,10 +458,18 @@ Result<void> ReduceShape(const Reduction& reduction, Picks& picks, StaticMeshBui
         }
     }
 
+    Array<uint32> morphKeys(scratch);
+    const bool splits = settings.remapMorphTargets && !reduction.base.morphTargets.IsEmpty();
+    if (splits) {
+        if (auto split = SplitByMorphs(reduction, owners.View(), morphKeys); !split) {
+            return split;
+        }
+    }
+
     WorkOptions options;
     options.droppedSections = reduction.input.droppedSections;
     options.triangleGroups = groups.View();
-    options.vertexKeys = owners.View();
+    options.vertexKeys = splits ? morphKeys.View() : owners.View();
     options.extraAttributes = attributes.View();
     options.extraValues = SkinValues;
     options.extraWeight = SkinWeight;

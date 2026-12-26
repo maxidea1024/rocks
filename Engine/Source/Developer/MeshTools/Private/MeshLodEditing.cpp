@@ -1,3 +1,4 @@
+#include "MeshLodCounts.h"
 #include "MeshSectionEntries.h"
 #include "StaticMeshLodInputs.h"
 
@@ -12,6 +13,8 @@
 namespace rocks {
 
 namespace {
+
+using namespace mesh_lod_counts;
 
 // LOD 0의 기본 화면 크기와, 겹친 뒤 LOD를 떼어 놓는 간격이다(UE StaticMeshEditorTools.cpp
 // ApplyChanges).
@@ -102,22 +105,6 @@ bool WriteLodChange(StaticMeshSourceLod& lod, const StaticMeshLodChange& change)
     return true;
 }
 
-// count번 이후 LOD의 섹션 정보를 지운다(표는 LOD 차례다).
-bool DropSectionInfoFrom(StaticMesh& mesh, usize count) noexcept {
-    usize kept = 0;
-    while (kept < mesh.sectionInfo.Size() &&
-           mesh.sectionInfo[kept].lod < static_cast<int32>(count)) {
-        ++kept;
-    }
-
-    if (kept == mesh.sectionInfo.Size()) {
-        return false;
-    }
-
-    (void)mesh.sectionInfo.TryRemoveAt(kept, mesh.sectionInfo.Size() - kept);
-    return true;
-}
-
 // 손으로 정하는 기본 화면 크기를 규칙대로 벌린다(9.6절 4). 바뀌면 참이다.
 bool SeparateScreenSizes(StaticMesh& mesh) noexcept {
     bool changed = false;
@@ -165,24 +152,6 @@ Result<void> AddReducedLod(StaticMesh& mesh) noexcept {
     return Result<void>::Success();
 }
 
-// LOD 하나의 삼각형·정점 수다.
-struct LodCounts {
-    double triangles = 0.0;
-    double vertices = 0.0;
-};
-
-LodCounts CountsOf(const MeshSourceData& data) noexcept {
-    return LodCounts{static_cast<double>(data.triangleCount),
-                     static_cast<double>(data.vertexCount)};
-}
-
-// 수 count에 비율과 최대 수를 적용했을 때 남는 몫이다.
-double KeptFraction(double count, float percent, uint32 maximum) noexcept {
-    const double kept =
-        math::Min(count * static_cast<double>(percent), static_cast<double>(maximum));
-    return count > 0.0 ? math::Clamp(kept / count, 0.0, 1.0) : 1.0;
-}
-
 bool UsesTriangles(const MeshReductionSettings& reduction) noexcept {
     return reduction.terminationCriterion != MeshReductionTermination::Vertices;
 }
@@ -222,15 +191,6 @@ LodCounts EstimateCounts(const StaticMesh& mesh, uint32 lod) noexcept {
     return LodCounts{from.triangles * kept, from.vertices * kept};
 }
 
-// 기준의 수가 before에서 after로 바뀔 때 결과의 수가 남는 비율이다.
-float RescalePercent(float percent, double before, double after) noexcept {
-    if (before <= 0.0 || after <= 0.0) {
-        return percent;
-    }
-
-    return static_cast<float>(math::Min(1.0, static_cast<double>(percent) * before / after));
-}
-
 // LOD 1부터 줄여 만든 LOD가 있는지다. 있으면 자동 화면 크기가 축소 오차에서 나온다. baked 원본을
 // 쓰는 LOD는 오차가 없다.
 bool HasReducedLod(const StaticMesh& mesh) noexcept {
@@ -251,7 +211,7 @@ bool IsStaticMeshReductionAvailable() noexcept {
 }
 
 bool IsSkeletalMeshReductionAvailable() noexcept {
-    return false;
+    return true;
 }
 
 Result<bool> ApplyStaticMeshLodSettings(StaticMesh& mesh,
@@ -301,7 +261,7 @@ Result<bool> ApplyStaticMeshLodSettings(StaticMesh& mesh,
 
     if (after != before) {
         // 늘릴 때도 없는 LOD를 가리키던 항목이 새 LOD에 붙지 않게 한다.
-        (void)DropSectionInfoFrom(mesh, math::Min(before, after));
+        (void)mesh_sections::DropSectionInfoFrom(mesh.sectionInfo, math::Min(before, after));
     }
 
     // 늘린 LOD의 값이 앞 LOD의 맞춘 값을 본다.
@@ -356,23 +316,9 @@ Result<void> RemoveStaticMeshLod(StaticMesh& mesh, uint32 lod) noexcept {
         return removed;
     }
 
-    // 표는 (LOD, 섹션) 차례다. 지운 LOD의 항목을 빼고 뒤를 당겨도 차례가 남는다.
+    mesh_sections::RemoveSectionInfoLod(mesh.sectionInfo, lod);
+
     const int32 gone = static_cast<int32>(lod);
-    usize kept = 0;
-    for (usize index = 0; index < mesh.sectionInfo.Size(); ++index) {
-        MeshSectionInfoEntry entry = mesh.sectionInfo[index];
-        if (entry.lod == gone) {
-            continue;
-        }
-
-        entry.lod -= entry.lod > gone ? 1 : 0;
-        mesh.sectionInfo[kept++] = entry;
-    }
-
-    if (kept < mesh.sectionInfo.Size()) {
-        (void)mesh.sectionInfo.TryRemoveAt(kept, mesh.sectionInfo.Size() - kept);
-    }
-
     // 앞 LOD부터 고쳐야 직접 만든 LOD 판정이 새 번호로 맞는다.
     for (usize index = lod; index < mesh.sourceLods.Size(); ++index) {
         StaticMeshSourceLod& later = mesh.sourceLods[index];

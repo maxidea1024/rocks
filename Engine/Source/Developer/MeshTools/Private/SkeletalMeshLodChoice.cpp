@@ -6,23 +6,14 @@
 
 namespace rocks {
 
-namespace {
-
-namespace skeletal_mesh_lod_choice {
-
-// 생성 LOD lod가 줄일 LOD다(UE ReduceSkeletalMesh의 BaseLOD). 못 쓰는 값이면 LOD 0이고 replaced가
-// 참이다. 자기 번호는 제 원본을 줄이는 것이다.
-uint32 ReductionBase(const SkeletalMeshSourceLod& source, uint32 lod, bool& replaced) noexcept {
+uint32 SkeletalReductionBase(const SkeletalMeshSourceLod& source, uint32 lod,
+                             bool& replaced) noexcept {
     const int32 wanted = source.reduction.baseLod;
     const auto own = static_cast<int32>(lod);
     const bool usable = wanted >= 0 && (wanted < own || (wanted == own && source.hasSource));
     replaced = !usable;
     return usable ? static_cast<uint32>(wanted) : 0;
 }
-
-} // namespace skeletal_mesh_lod_choice
-
-} // namespace
 
 SkeletalLodBuildChoice ChooseSkeletalLodBuild(const SkeletalMesh& mesh, uint32 lod) noexcept {
     const SkeletalMeshSourceLod& source = mesh.sourceLods[lod];
@@ -49,7 +40,7 @@ SkeletalLodBuildChoice ChooseSkeletalLodBuild(const SkeletalMesh& mesh, uint32 l
     if (generated) {
         choice.reduces = true;
         choice.keepsMorphTargets = source.reduction.remapMorphTargets;
-        base = skeletal_mesh_lod_choice::ReductionBase(source, lod, choice.replacedBase);
+        base = SkeletalReductionBase(source, lod, choice.replacedBase);
     }
 
     if (base == lod) {

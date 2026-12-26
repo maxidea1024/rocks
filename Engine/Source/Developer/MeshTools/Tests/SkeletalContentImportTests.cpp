@@ -109,13 +109,13 @@ TEST(SkeletalContentImport_GeometryKeepsSettings) {
     LodScene<SkeletalMesh> scene;
     REQUIRE(scene.ready);
     REQUIRE(scene.Edit([&](SkeletalMesh& mesh, const MeshLodImportContext& context) noexcept {
-        Array<uint32> unbound(scene.allocator);
+        Array<LostClothBinding> lost(scene.allocator);
         MeshSource shared(scene.allocator);
         REQUIRE(mesh_source_test::BuildSharedMesh(shared) &&
                 RigidWeights(shared, 1) != MeshNoAttribute);
         const StringView first[] = {"Body", "Skirt"};
-        CHECK(ImportSkeletalGeometry(mesh, context, scene.Input(shared, first, {}), unbound)
-                  .Error() == ErrorCode::InvalidArgument);
+        CHECK(ImportSkeletalGeometry(mesh, context, scene.Input(shared, first, {}), lost).Error() ==
+              ErrorCode::InvalidArgument);
         REQUIRE(FillMesh(mesh, scene.names, scene.allocator, 2) && scene.AddSlot(mesh, "Body") &&
                 scene.AddSlot(mesh, "Skirt"));
         mesh.sourceLods[0].screenSize.defaultValue = 0.7f;
@@ -128,7 +128,7 @@ TEST(SkeletalContentImport_GeometryKeepsSettings) {
         REQUIRE(mesh.clothing[0].lods.TryPushBack(Move(clothLod)) &&
                 mesh.clothing[0].lodMap.TryPushBack(ClothNoLod) &&
                 mesh.clothing[0].lodMap.TryPushBack(ClothNoLod));
-        REQUIRE(ImportSkeletalGeometry(mesh, context, scene.Input(shared, first, {}), unbound));
+        REQUIRE(ImportSkeletalGeometry(mesh, context, scene.Input(shared, first, {}), lost));
         ClothEditContext clothContext;
         clothContext.registry = scene.registry.Get();
         clothContext.access = &scene.access;
@@ -145,7 +145,7 @@ TEST(SkeletalContentImport_GeometryKeepsSettings) {
 
         const StringView swapped[] = {"Skirt", "Body", "Hat"};
         MeshLodImportInput input = scene.Input(shared, swapped, first);
-        REQUIRE(ImportSkeletalGeometry(mesh, context, Move(input), unbound));
+        REQUIRE(ImportSkeletalGeometry(mesh, context, Move(input), lost));
         const SkeletalMeshSourceLod& lod = mesh.sourceLods[0];
         CHECK(lod.hasSource && lod.source.vertexCount == 6 && lod.importedWithBase &&
               lod.importFile.path.IsEmpty() && lod.screenSize.defaultValue == 0.7f &&
@@ -153,7 +153,7 @@ TEST(SkeletalContentImport_GeometryKeepsSettings) {
         REQUIRE(lod.clothBindings.Size() == 1 && lod.lodMaterialMap.Size() == 3);
         CHECK(lod.clothBindings[0].section == 0 && mesh.clothing[0].lodMap[0] == 0 &&
               lod.lodMaterialMap[0] == 0 && lod.lodMaterialMap[1] == SkeletalMeshNoMaterialRemap &&
-              unbound.IsEmpty());
+              lost.IsEmpty());
         const MeshSectionInfo skirt = SectionInfoForEdit(mesh.sectionInfo.View(), 0, 0);
         const MeshSectionInfo body = SectionInfoForEdit(mesh.sectionInfo.View(), 0, 1);
         CHECK(skirt.materialIndex == 1 && !skirt.castShadow && body.castShadow &&
@@ -197,13 +197,13 @@ TEST(SkeletalContentImport_GeometryKeepsOtherLodSections) {
             REQUIRE(before.TryPushBack(SectionInfoForEdit(mesh.sectionInfo.View(), 1, section)));
         }
 
-        Array<uint32> unbound(scene.allocator);
+        Array<LostClothBinding> lost(scene.allocator);
         MeshSource shared(scene.allocator);
         REQUIRE(mesh_source_test::BuildSharedMesh(shared) &&
                 RigidWeights(shared, 1) != MeshNoAttribute);
         const StringView old[] = {"Body", "Skirt"};
         const StringView swapped[] = {"Skirt", "Body", "Hat"};
-        REQUIRE(ImportSkeletalGeometry(mesh, context, scene.Input(shared, swapped, old), unbound));
+        REQUIRE(ImportSkeletalGeometry(mesh, context, scene.Input(shared, swapped, old), lost));
         const auto table = mesh.sectionInfo.View();
         for (uint32 section = 0; section < 3; ++section) {
             const MeshSectionInfo now = SectionInfoForEdit(table, 1, section);
@@ -225,13 +225,13 @@ TEST(SkeletalContentImport_GeometryReportsUnboundCloth) {
     LodScene<SkeletalMesh> scene;
     REQUIRE(scene.ready);
     REQUIRE(scene.Edit([&](SkeletalMesh& mesh, const MeshLodImportContext& context) noexcept {
-        Array<uint32> unbound(scene.allocator);
+        Array<LostClothBinding> lost(scene.allocator);
         MeshSource shared(scene.allocator);
         REQUIRE(mesh_source_test::BuildSharedMesh(shared) &&
                 RigidWeights(shared, 1) != MeshNoAttribute);
         REQUIRE(FillMesh(mesh, scene.names, scene.allocator, 1));
         const StringView old[] = {"Body", "Skirt"};
-        REQUIRE(ImportSkeletalGeometry(mesh, context, scene.Input(shared, old, {}), unbound));
+        REQUIRE(ImportSkeletalGeometry(mesh, context, scene.Input(shared, old, {}), lost));
         REQUIRE(scene.registry->AddElement(scene.access, scene.mesh, mesh.clothing));
         ClothingLod clothLod(scene.allocator);
         REQUIRE(mesh.clothing[0].lods.TryPushBack(Move(clothLod)) &&
@@ -243,8 +243,8 @@ TEST(SkeletalContentImport_GeometryReportsUnboundCloth) {
         clothContext.names = &scene.names;
         REQUIRE(BindCloth(mesh, clothContext, 0, 1, 0, 0));
         const StringView without[] = {"Body", "Hat"};
-        REQUIRE(ImportSkeletalGeometry(mesh, context, scene.Input(shared, without, old), unbound));
-        CHECK(unbound.Size() == 1 && unbound[0] == 0 &&
+        REQUIRE(ImportSkeletalGeometry(mesh, context, scene.Input(shared, without, old), lost));
+        CHECK(lost.Size() == 1 && lost[0].cloth == 0 &&
               mesh.sourceLods[0].clothBindings.IsEmpty() &&
               mesh.clothing[0].lodMap[0] == ClothNoLod);
     }));

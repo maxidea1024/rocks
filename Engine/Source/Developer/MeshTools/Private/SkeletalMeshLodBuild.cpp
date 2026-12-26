@@ -12,13 +12,9 @@ namespace {
 
 namespace skeletal_mesh_lod_build {
 
-// 기준 LOD의 섹션 가운데 lod를 만들 때 빼는 것을 고른다(UE SkeletalMeshReductionPlugin.cpp 625행 —
-// bDisabled·GenerateUpToLodIndex).
+// 기준 LOD의 섹션 가운데 lod를 만들 때 빼는 것을 고른다.
 Result<void> FindDroppedSections(const SkeletalMesh& mesh, uint32 lod,
                                  const SkeletalLodBuildChoice& choice, Array<uint8>& out) noexcept {
-    const uint32 from = choice.reduceFrom == MeshNoIndex
-                            ? choice.sectionLod
-                            : ChooseSkeletalLodBuild(mesh, choice.reduceFrom).sectionLod;
     const uint32 sections = choice.data->polygonGroupCount;
     if (auto reserved = out.TryReserve(sections); !reserved) {
         return reserved;
@@ -26,9 +22,7 @@ Result<void> FindDroppedSections(const SkeletalMesh& mesh, uint32 lod,
 
     bool drops = false;
     for (uint32 section = 0; section < sections; ++section) {
-        const MeshSectionInfo info = ChooseSectionInfo(mesh.sectionInfo.View(), from, section).info;
-        const bool dropped = info.disabled || (info.generateUpToLodIndex != -1 &&
-                                               info.generateUpToLodIndex < static_cast<int32>(lod));
+        const bool dropped = DropsSection(mesh, lod, choice, section);
         drops = drops || dropped;
         (void)out.TryPushBack(dropped ? uint8{1} : uint8{0});
     }
@@ -77,6 +71,16 @@ Result<void> Build(const SkeletalLodBuildArgs& args, SkinnedMeshBuildResult& out
             return reduced;
         }
 
+        // 기준이 뺀 본은 필요 본에 다시 들어간다(6.8.2절 4). 뺄 본은 자기 목록만 쓴다.
+        const usize bones = args.bones->bones.Size();
+        if (auto resized = out.requiredBones.TryResize(bones); !resized) {
+            return Fail(resized.Error(), failure);
+        }
+
+        for (usize bone = 0; bone < bones; ++bone) {
+            out.requiredBones[bone] = static_cast<uint16>(bone);
+        }
+
         Array<MeshBuildSection>& sections = out.mesh.sections;
         for (usize index = 0; index < sections.Size() && index < args.sectionInfo.Size(); ++index) {
             const MeshBuildSectionInfo& info = args.sectionInfo[index];
@@ -116,6 +120,19 @@ Result<void> Build(const SkeletalLodBuildArgs& args, SkinnedMeshBuildResult& out
 } // namespace skeletal_mesh_lod_build
 
 } // namespace
+
+bool IsSectionDropped(const MeshSectionInfo& info, uint32 lod) noexcept {
+    return info.disabled ||
+           (info.generateUpToLodIndex != -1 && info.generateUpToLodIndex < static_cast<int32>(lod));
+}
+
+bool DropsSection(const SkeletalMesh& mesh, uint32 lod, const SkeletalLodBuildChoice& choice,
+                  uint32 section) noexcept {
+    const uint32 from = choice.reduceFrom == MeshNoIndex
+                            ? choice.sectionLod
+                            : ChooseSkeletalLodBuild(mesh, choice.reduceFrom).sectionLod;
+    return IsSectionDropped(ChooseSectionInfo(mesh.sectionInfo.View(), from, section).info, lod);
+}
 
 Result<void> ReadSkeletalLodPlan(const SkeletalMesh& mesh, uint32 lod,
                                  SkeletalLodPlan& out) noexcept {

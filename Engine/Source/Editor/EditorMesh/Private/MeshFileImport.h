@@ -13,6 +13,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Localization/Text.h>
+#include <MeshTools/Clothing/ClothingEditing.h>
 #include <MeshTools/Import/InterchangeMesh.h>
 
 namespace rocks {
@@ -126,7 +127,7 @@ StringView MeshNameForLog(NamePool& names, Name name, String& buffer) noexcept;
 
 // LOD lod에서 떨어진 천 cloths(메시의 천 번호)를 Warning으로 남긴다.
 void WarnUnboundCloths(Allocator& allocator, const MeshEditTarget& target, NamePool& names,
-                       uint32 lod, Span<const uint32> cloths) noexcept;
+                       Span<const LostClothBinding> cloths) noexcept;
 
 // LOD lod에 파일로 넣은 morph target을 그 LOD의 새 원본 source로 옮긴다(17.10절 MX9f3). 옛 morph는
 // 넣을 때 쓴 원본(FindMorphTargetBase)에서 읽는다. 그 원본을 읽지 못하면 모두 out.dropped가 된다.

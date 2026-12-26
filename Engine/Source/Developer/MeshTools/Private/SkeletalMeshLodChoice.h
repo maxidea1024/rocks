@@ -9,6 +9,8 @@
 // 섹션·morph 목록이 같이 쓴다. 모듈 안 헤더다.
 namespace rocks {
 
+struct SkeletalMeshSourceLod;
+
 // 원본 LOD 하나를 만드는 방법이다.
 struct SkeletalLodBuildChoice {
     // 만들 수 있는지다. 거짓이면 쿠킹은 이 LOD를 뺀다.
@@ -49,5 +51,10 @@ struct SkeletalLodBuildChoice {
 //
 // 계약: lod < mesh.sourceLods.Size().
 SkeletalLodBuildChoice ChooseSkeletalLodBuild(const SkeletalMesh& mesh, uint32 lod) noexcept;
+
+// 생성 LOD lod가 축소 설정대로 줄일 LOD다(UE ReduceSkeletalMesh의 BaseLOD). 못 쓰는 값이면 LOD
+// 0이고 replaced가 참이다. 자기 번호는 제 원본을 줄이는 것이다. baked 원본이 있는지는 보지 않는다.
+uint32 SkeletalReductionBase(const SkeletalMeshSourceLod& source, uint32 lod,
+                             bool& replaced) noexcept;
 
 } // namespace rocks

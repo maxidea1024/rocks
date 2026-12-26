@@ -325,8 +325,9 @@ StringView MeshNameForLog(NamePool& names, Name name, String& buffer) noexcept {
 }
 
 void WarnUnboundCloths(Allocator& allocator, const MeshEditTarget& target, NamePool& names,
-                       uint32 lod, Span<const uint32> cloths) noexcept {
-    for (const uint32 cloth : cloths) {
+                       Span<const LostClothBinding> cloths) noexcept {
+    for (const LostClothBinding& binding : cloths) {
+        const uint32 cloth = binding.cloth;
         Name name;
         (void)target.Visit(
             false, MeshVisitor::CreateLambda([cloth, &name](const MeshView& view) noexcept {
@@ -341,7 +342,7 @@ void WarnUnboundCloths(Allocator& allocator, const MeshEditTarget& target, NameP
             LogEditorMesh,
             "The clothing '{Cloth}' is no longer bound to LOD {Lod}: the new source has no "
             "section it can use",
-            MeshNameForLog(names, name, text), lod);
+            MeshNameForLog(names, name, text), binding.lod);
     }
 }
 

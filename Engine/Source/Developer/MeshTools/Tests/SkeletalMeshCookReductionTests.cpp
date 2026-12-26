@@ -2,7 +2,7 @@
 // 줄이기, 제 원본 줄이기, 못 쓰는 기준, 빼는 섹션, 섹션 정보 이어받기, 머티리얼 맵, morph, 천
 // 바인딩, 본 빼기, 너겟 적중과 키, 서버 프로파일.
 #include "MeshCookNuggetScene.h"
-#include "SkeletalMeshCookScene.h"
+#include "SkeletalMeshReductionScene.h"
 
 #include <Base/InitializerList.h>
 #include <MeshTools/MeshSectionEditing.h>
@@ -22,108 +22,7 @@ using rocks::test::skeletal_mesh_cook_test::CookScene;
 using rocks::test::skeletal_mesh_cook_test::CountWarnings;
 using rocks::test::skeletal_mesh_cook_test::Loaded;
 using rocks::test::skeletal_mesh_cook_test::SameBytes;
-using rocks::test::skeletal_mesh_cook_test::TestBones;
-
-constexpr uint32 SheetCells = 16;
-constexpr uint32 SheetSections = 2;
-constexpr uint32 SheetBones = 4;
-constexpr uint32 SheetTriangles = SheetCells * SheetCells * 2;
-constexpr float SheetSize = 100.0f;
-constexpr float SmileHeight = 5.0f;
-
-// 100 × 100cm 물결 판이다. 아래 절반이 섹션 0, 위 절반이 섹션 1이고, 왼쪽에서 오른쪽으로 본 넷에
-// 차례로 붙는다(열마다 본 하나). morph Smile은 모든 정점을 든다.
-bool BuildSheet(MeshSource& mesh, uint32 cells) noexcept {
-    const uint32 side = cells + 1;
-    const float step = SheetSize / static_cast<float>(cells);
-    Array<Vec3> positions(mesh.GetAllocator());
-    Array<uint32> corners(mesh.GetAllocator());
-    Array<PolygonSpec> polygons(mesh.GetAllocator());
-    if (!corners.TryResize(usize{cells} * cells * 4)) {
-        return false;
-    }
-
-    for (uint32 y = 0; y < side; ++y) {
-        for (uint32 x = 0; x < side; ++x) {
-            const float height = 0.3f * static_cast<float>((x * 7 + y * 13) % 5);
-            if (!positions.TryPushBack(
-                    Vec3(step * static_cast<float>(x), step * static_cast<float>(y), height))) {
-                return false;
-            }
-        }
-    }
-
-    for (uint32 y = 0; y < cells; ++y) {
-        for (uint32 x = 0; x < cells; ++x) {
-            uint32* quad = corners.Data() + usize{y * cells + x} * 4;
-            quad[0] = y * side + x;
-            quad[1] = y * side + x + 1;
-            quad[2] = (y + 1) * side + x + 1;
-            quad[3] = (y + 1) * side + x;
-            const uint32 section = y * SheetSections / cells;
-            if (!polygons.TryPushBack(PolygonSpec{Span<const uint32>(quad, 4), section})) {
-                return false;
-            }
-        }
-    }
-
-    if (!BuildPolygonMesh(mesh, positions.View(), polygons.View(), SheetSections, true)) {
-        return false;
-    }
-
-    const uint32 weights = AddWeights(mesh, MeshAttributeName::SkinWeights);
-    const uint32 smile = AddSparse(mesh, MeshElement::Vertex, "Morph-Smile");
-    if (weights == MeshNoAttribute || smile == MeshNoAttribute) {
-        return false;
-    }
-
-    for (uint32 vertex = 0; vertex < positions.Size(); ++vertex) {
-        const uint32 bone = math::Min((vertex % side) * SheetBones / cells, SheetBones - 1);
-        const BoneInfluence influence{static_cast<uint16>(bone), BoneWeightTotal};
-        if (!SetWeights(mesh, weights, vertex, Span<const BoneInfluence>(&influence, 1)) ||
-            !mesh.SetSparseValue(smile, vertex, Vec3(0.0f, 0.0f, SmileHeight))) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-bool StoreSheet(CookScene& scene, SkeletalMeshSourceLod& lod, uint32 cells) noexcept {
-    MeshSource sheet(scene.allocator);
-    lod.hasSource = true;
-    return BuildSheet(sheet, cells) && sheet.Store(scene.sourceBulk, scene.names, lod.source);
-}
-
-// LOD 0만 판 원본을 갖고, 뒤 LOD는 바로 앞 LOD의 절반이다. 머티리얼 슬롯은 셋이다.
-bool MakeReduced(CookScene& scene, uint64 id, uint32 lods = 3) noexcept {
-    return scene.Make(id, lods, 3) && scene.Edit([&](SkeletalMesh& value) noexcept {
-        for (uint32 bone = TestBones; bone < SheetBones; ++bone) {
-            if (!AddBone(scene.names, value.bones, static_cast<int32>(bone) - 1,
-                         animation_test::PoseFor(bone))) {
-                return false;
-            }
-        }
-
-        for (uint32 lod = 1; lod < lods; ++lod) {
-            value.sourceLods[lod].hasSource = false;
-            value.sourceLods[lod].source = MeshSourceData(scene.allocator);
-            value.sourceLods[lod].reduction.percentTriangles = 0.5f;
-            value.sourceLods[lod].reduction.baseLod = static_cast<int32>(lod) - 1;
-        }
-
-        return StoreSheet(scene, value.sourceLods[0], SheetCells);
-    });
-}
-
-uint32 Triangles(const SkinnedRenderLod& lod) noexcept {
-    uint32 count = 0;
-    for (const MeshRenderSection& section : lod.sections) {
-        count += section.triangleCount;
-    }
-
-    return count;
-}
+using namespace rocks::test::skeletal_mesh_reduction_test;
 
 bool Contains(const Array<uint16>& bones, uint16 bone) noexcept {
     for (const uint16 each : bones) {
@@ -133,14 +32,6 @@ bool Contains(const Array<uint16>& bones, uint16 bone) noexcept {
     }
 
     return false;
-}
-
-MeshSectionInfoEntry EntryFor(int32 lod, int32 section, int32 material) noexcept {
-    MeshSectionInfoEntry entry;
-    entry.lod = lod;
-    entry.section = section;
-    entry.info.materialIndex = material;
-    return entry;
 }
 
 } // namespace
@@ -422,6 +313,8 @@ TEST(SkeletalMeshCookReduction_RemovesBones) {
     // LOD 1은 본을 뺀 LOD 0의 결과를 줄이므로 정점이 본 3에 붙지 않는다.
     const SkinnedRenderLod& second = mesh->renderData.lods[1];
     CHECK(!Contains(second.boneMap, 3));
+    // 그래도 LOD 1의 뺄 본 목록에는 없으므로 본 3을 계산한다.
+    CHECK(second.requiredBones.Size() == SheetBones && Contains(second.requiredBones, 3));
     const SkinnedRenderLod& last = mesh->renderData.lods[2];
     CHECK(last.boneMap.Size() == 1 && last.boneMap[0] == 0);
     CHECK(last.requiredBones.Size() == 2 && Contains(last.requiredBones, 1));
@@ -488,6 +381,78 @@ TEST(SkeletalMeshCookReduction_Nuggets) {
         entry.info.generateUpToLodIndex = 0;
         return value.sectionInfo.TryPushBack(entry).IsOk();
     }));
+}
+
+// 결과를 바꾸는 축소 설정은 하나하나 키를 바꾼다. 줄이는 중간 LOD의 섹션 정보도 그렇다.
+TEST(SkeletalMeshCookReduction_NuggetKeyHoldsEverySetting) {
+    using Settings = SkeletalMeshReductionSettings;
+    CookScene scene;
+    REQUIRE(scene.ready && MakeReduced(scene, 13));
+    NuggetScene nuggets(scene.allocator, "skeletal-mesh-cook-reduction-settings");
+    REQUIRE(nuggets.ready);
+    SkeletalMeshCookProcessor processor;
+    CookOut first(scene.allocator);
+    REQUIRE(scene.Cook(processor, first, nuggets.cache.Get()));
+    ContentHash key = processor.LastNuggetKey();
+    void (*const edits[])(Settings&) = {
+        [](Settings& value) { value.percentVertices = 0.3f; },
+        [](Settings& value) { value.maxTriangles = 300; },
+        [](Settings& value) { value.maxVertices = 300; },
+        [](Settings& value) { value.maxTrianglesFromPercent = 300; },
+        [](Settings& value) { value.maxVerticesFromPercent = 300; },
+        [](Settings& value) { value.remapMorphTargets = !value.remapMorphTargets; },
+        [](Settings& value) { value.maxBonesPerVertex = 2; },
+        [](Settings& value) { value.enforceBoneBoundaries = true; },
+        [](Settings& value) { value.mergeCoincidentVertexBones = false; },
+        [](Settings& value) { value.lockColorBoundaries = true; },
+        [](Settings& value) {
+            value.terminationCriterion = SkeletalMeshReductionTermination::Vertices;
+        }};
+    for (void (*const edit)(Settings&) : edits) {
+        REQUIRE(scene.Edit([&](SkeletalMesh& value) noexcept {
+            edit(value.sourceLods[2].reduction);
+            return true;
+        }));
+        CookOut out(scene.allocator);
+        REQUIRE(scene.Cook(processor, out, nuggets.cache.Get()));
+        CHECK(processor.LastNuggetKey() != key);
+        key = processor.LastNuggetKey();
+    }
+
+    // LOD 1이 자기 값을 모두 적으면 LOD 2가 그것을 이어받는다.
+    REQUIRE(scene.Edit([](SkeletalMesh& value) noexcept {
+        MeshSectionInfo info = SkeletalMeshSectionInfoForEdit(value, 1, 1);
+        info.generateUpToLodIndex = 1;
+        return SetSkeletalMeshSectionInfo(value, 1, 1, info).IsOk();
+    }));
+    CookOut last(scene.allocator);
+    REQUIRE(scene.Cook(processor, last, nuggets.cache.Get()));
+    CHECK(processor.LastNuggetKey() != key);
+}
+
+// 섹션이 모두 빠진 LOD도 쿠킹·로드된다. 삼각형이 없다.
+TEST(SkeletalMeshCookReduction_DropsEverySection) {
+    CookScene scene;
+    REQUIRE(scene.ready && MakeReduced(scene, 14, 2));
+    REQUIRE(scene.Edit([](SkeletalMesh& value) noexcept {
+        for (int32 section = 0; section < static_cast<int32>(SheetSections); ++section) {
+            MeshSectionInfoEntry entry = EntryFor(0, section, section);
+            entry.info.disabled = true;
+            if (!value.sectionInfo.TryPushBack(entry)) {
+                return false;
+            }
+        }
+
+        return true;
+    }));
+    SkeletalMeshCookProcessor processor;
+    CookOut out(scene.allocator);
+    Loaded loaded;
+    const SkeletalMesh* mesh = CookAndLoad(scene, processor, out, loaded);
+    REQUIRE(mesh != nullptr && mesh->renderData.lods.Size() == 2);
+    CHECK(Triangles(mesh->renderData.lods[0]) == SheetTriangles);
+    CHECK(Triangles(mesh->renderData.lods[1]) == 0 &&
+          mesh->renderData.lods[1].sections.Size() == SheetSections);
 }
 
 // 서버 프로파일도 줄인다: stream은 없고 정점·섹션 수는 줄인 값이다.
