@@ -78,8 +78,8 @@ public:
     // AlreadyExists, 할당 실패 OutOfMemory.
     Result<void> Open(GameInstanceClient& client) noexcept;
 
-    // RunFrame 뒤에 부른다. 게임 World가 바뀌었으면 view 등록을 옮기고 플레이어 카메라를 읽는다.
-    // 열지 않았으면 무동작이다.
+    // RunFrame 뒤에 부른다. 게임 World가 바뀌었으면 view 등록을 옮기고, 플레이어 카메라를 읽어 그
+    // 시점을 게임에도 준다. 열지 않았으면 무동작이다.
     void Update(GameInstanceClient& client) noexcept;
 
     // 게임 UI를 화면 크기로 buffer에 쌓고 화면이 그것을 장면 위에 보이게 한다. 화면이 든 창의
@@ -168,6 +168,9 @@ private:
     // world에 view를 건다(이미 건 World면 무동작, null이면 떼기만 한다).
     void FollowWorld(World* world) noexcept;
     void ReadCamera(GameInstanceClient& client) noexcept;
+    // 플레이어가 보는 시점을 게임에 준다(Docs/Design/TouchInput.ko.md 5.5절). 게임은 다음 프레임의
+    // 입력을 이 시점으로 판정한다(마우스와 터치가 가리키는 Actor, 화면과 World 자리 바꾸기).
+    void ShareSceneView(GameInstanceClient& client) noexcept;
 
     Allocator& allocator_;
     TryoutGameScreenArgs args_;

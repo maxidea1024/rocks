@@ -9,6 +9,8 @@
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
+#include <Gameplay/LocalPlayer.generated.h>
+#include <Gameplay/LocalPlayer.h>
 #include <TestSupport/Test.h>
 #include <World/World.h>
 
@@ -37,6 +39,19 @@ World* CurrentWorldOf(TryoutSession& session) noexcept {
     (void)session.Client()->WithInstance(
         [&world](GameInstance& instance) noexcept { world = instance.CurrentWorld(); });
     return world;
+}
+
+// 게임이 받은 첫 플레이어의 시점이다(없으면 빈 값).
+Optional<PlayerSceneView> SceneViewOf(TryoutSession& session) noexcept {
+    Optional<PlayerSceneView> seen;
+    (void)session.Client()->WithInstance([&seen](GameInstance& instance) noexcept {
+        (void)instance.WithLocalPlayer(instance.LocalPlayerAt(0), [&seen](LocalPlayer& player) {
+            if (player.SceneView() != nullptr) {
+                seen = *player.SceneView();
+            }
+        });
+    });
+    return seen;
 }
 
 // 조종을 놓을 수 있는 레벨 viewport 자리다.
@@ -183,6 +198,61 @@ TEST(TryoutGameScreen_EjectsAndPossesses) {
         CHECK(!screen.IsEjected() && slot.hides == 1);
         screen.Close();
         CHECK(slot.hides == 1);
+        session.RequestStop();
+        REQUIRE(session.Step());
+    }
+
+    viewports.Remove(slot);
+}
+
+// 플레이어가 보는 시점을 게임에 준다(Docs/Design/TouchInput 5.5절): 배치 전과 조종을 놓은 동안에는
+// 없다. 화면 가운데의 광선은 카메라가 보는 쪽이다.
+TEST(TryoutGameScreen_SharesTheSceneViewWithTheGame) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditScene scene(env);
+    REQUIRE(scene.ready);
+    EngineGroupHold group;
+    REQUIRE(group.held);
+
+    SceneViewRegistry views(env.allocator);
+    TryoutViewports viewports(env.allocator);
+    EjectingSlot slot;
+    REQUIRE(viewports.Add(slot));
+    {
+        TryoutGameScreen screen(env.allocator, {.views = &views, .viewports = &viewports});
+        TryoutSession session(env.allocator);
+        TryoutStartArgs args = SessionArgs(GameScreenSessionId + 3);
+        args.hooks = &screen;
+        TryoutLevelBody body(env.allocator);
+        REQUIRE(scene.Copy(body));
+        REQUIRE(session.Start(Move(args), Move(body)));
+        REQUIRE(screen.Open(*session.Client()));
+        REQUIRE(session.Step());
+        screen.Update(*session.Client());
+        CHECK(screen.HasCamera() && !SceneViewOf(session));
+
+        REQUIRE(screen.View()->Arrange(ui::Geometry::Root({640.0f, 360.0f}, {})));
+        REQUIRE(session.Step());
+        screen.Update(*session.Client());
+        const Optional<PlayerSceneView> seen = SceneViewOf(session);
+        REQUIRE(seen.HasValue());
+        CHECK(seen->rectMin == Vec2() && seen->rectSize == Vec2(640.0f, 360.0f));
+        CHECK(seen->origin == screen.Camera()->view.location && seen->cursorOverWorld);
+        Vec3d start;
+        Vec3d direction;
+        REQUIRE(seen->RayThrough({320.0f, 180.0f}, start, direction));
+        const Vec3d forward = screen.Camera()->view.rotation.Vector();
+        CHECK(Dot(direction, forward) > 0.9999);
+
+        REQUIRE(screen.Eject());
+        screen.Update(*session.Client());
+        CHECK(!SceneViewOf(session));
+        screen.Possess();
+        screen.Update(*session.Client());
+        CHECK(SceneViewOf(session).HasValue());
+
+        screen.Close();
         session.RequestStop();
         REQUIRE(session.Step());
     }

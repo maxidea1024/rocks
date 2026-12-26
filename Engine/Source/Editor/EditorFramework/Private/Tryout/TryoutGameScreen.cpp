@@ -1,5 +1,6 @@
 #include "TryoutGameScreen.h"
 
+#include "TryoutPlayerView.h"
 #include "TryoutWorldSource.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -246,6 +247,7 @@ void TryoutGameScreen::Update(GameInstanceClient& client) noexcept {
     FollowWorld(world);
     ReadCamera(client);
     input_.Sync();
+    ShareSceneView(client);
     if (hint_) {
         const GameViewportUi* viewport = input_.Viewport();
         hint_->Sync(viewport != nullptr && viewport->IsPlayerCursorHidden(),
@@ -333,6 +335,29 @@ void TryoutGameScreen::ReadCamera(GameInstanceClient& client) noexcept {
     }
 
     cutPending_ = cutPending_ || (hasCamera_ && camera_.view.cameraCut);
+}
+
+void TryoutGameScreen::ShareSceneView(GameInstanceClient& client) noexcept {
+    const IntVec2 size = view_->PixelSize();
+    // 배치 전이거나, 카메라가 없거나, 조종을 놓아 편집 화면이 보이면 플레이어가 보는 장면이 없다.
+    const bool shows = hasCamera_ && size.x > 0 && size.y > 0 && !IsEjected();
+    Result<PlayerSceneView> view = shows ? MakeTryoutPlayerView(camera_, size)
+                                         : Result<PlayerSceneView>::Failure(ErrorCode::NotReady);
+    if (view) {
+        const GameViewportUi* viewport = input_.Viewport();
+        view.Value().cursorOverWorld = viewport == nullptr || viewport->IsCursorOverWorld();
+    }
+
+    (void)client.WithInstance([&view](GameInstance& instance) noexcept {
+        if (instance.LocalPlayerCount() == 0) {
+            return;
+        }
+
+        // 넣지 못한 시점(유한하지 않은 카메라)은 비운 것과 같다.
+        const ObjectHandle player = instance.LocalPlayerAt(0);
+        (void)(view ? instance.SetLocalPlayerView(player, view.Value())
+                    : instance.ClearLocalPlayerView(player));
+    });
 }
 
 bool TryoutGameScreen::FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept {
