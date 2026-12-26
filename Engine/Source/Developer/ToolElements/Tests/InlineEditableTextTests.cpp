@@ -1,13 +1,16 @@
 #include "ToolElementsTestShaper.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <UiCore/InputMetrics.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
+#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -23,6 +26,18 @@ namespace {
 constexpr float InlineTestFontSize = 10.0f;
 constexpr Vec2 InlineTestWindow{300, 60};
 constexpr usize InlineTestMaximumLength = 8;
+
+// 올라온 누름을 capture하는 행이다(ListView 행의 끌기·터치 누름과 같다).
+class CapturingRow final : public Frame {
+    ROCKS_UI_ELEMENT(CapturingRow, Frame)
+
+public:
+    using Frame::Frame;
+
+    PointerReply OnPointerEvent(const PointerEvent& event) noexcept override {
+        return {.handled = true, .capture = event.type == PointerEventType::Down};
+    }
+};
 
 // 사건 기록이다(콜백 순서를 글자로 남긴다: E = 시작, X = 끝, C = 확정).
 struct InlineBench {
@@ -303,6 +318,56 @@ TEST(ToolElements_InlineEditableTextDelaysEnterOnSelectedClickAndCancels) {
     CHECK(!text.HasPendingEnter());
     text.EnterEditingMode();
     CHECK(!text.IsInEditMode());
+    bench.app.Shutdown();
+}
+
+// 행이 누름을 capture해 이동이 글자에 오지 않아도 끌기를 안다(Docs/Design/UiToolkit 20.18절).
+// 손가락으로 목록을 넘기거나 행을 끄는 중에 편집이 열리지 않는다.
+TEST(ToolElements_InlineEditableTextSeesDragsTheRowCaptures) {
+    SystemAllocator allocator;
+    InlineBench bench(allocator);
+    REQUIRE(bench.Make(true));
+    InlineEditableText& text = *bench.text;
+    bench.selected = true;
+    auto row = SharedPtr<CapturingRow>::TryMake(allocator, allocator);
+    REQUIRE(row);
+    bench.app.SetRoot({});
+    REQUIRE(row.Value()->TryAddChild(bench.canvas));
+    bench.app.SetRoot(row.Value());
+    bench.Frame(0);
+    const auto send = [&bench](PointerSource source, PointerEventType type, float dx) noexcept {
+        return bench.app.RoutePointer({type, bench.Center() + Vec2{dx, 0}, 0, 0, source}).IsOk();
+    };
+    for (const PointerSource source : {PointerSource::Mouse, PointerSource::Touch}) {
+        const float threshold =
+            source == PointerSource::Touch ? TouchDragThreshold : PointerDragThreshold;
+        // 문턱 안 움직임은 두드리기다. 놓은 뒤 지연이 지나면 편집을 시작한다.
+        REQUIRE(send(source, PointerEventType::Down, 0));
+        CHECK(text.HasPendingEnter());
+        REQUIRE(send(source, PointerEventType::Move, threshold - 1));
+        CHECK(text.HasPendingEnter());
+        REQUIRE(send(source, PointerEventType::Up, threshold - 1));
+        bench.Frame(0.6);
+        CHECK(text.IsInEditMode());
+        bench.Key(input::Key::Escape);
+        REQUIRE(!text.IsInEditMode());
+
+        // 문턱을 넘으면 예약을 버린다.
+        REQUIRE(send(source, PointerEventType::Down, 0));
+        REQUIRE(text.HasPendingEnter());
+        REQUIRE(send(source, PointerEventType::Move, threshold + 1));
+        CHECK(!text.HasPendingEnter());
+        REQUIRE(send(source, PointerEventType::Up, threshold + 1));
+        bench.Frame(0.6);
+        CHECK(!text.IsInEditMode());
+
+        // 끊긴 누름도 예약을 버린다.
+        REQUIRE(send(source, PointerEventType::Down, 0));
+        REQUIRE(text.HasPendingEnter());
+        REQUIRE(send(source, PointerEventType::Cancel, 0));
+        CHECK(!text.HasPendingEnter());
+    }
+
     bench.app.Shutdown();
 }
 

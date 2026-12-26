@@ -15,15 +15,16 @@ bool WorldWidgetPointer::SetHovered(World& world, uint32 user, ObjectHandle comp
 
     const ObjectHandle previous = hovered_;
     hovered_ = component;
-    if (source_ != PointerSource::Mouse) {
-        return true;
-    }
-
+    // 이어지는 사건은 새 위젯에 가므로 앞 위젯에서 이 포인터의 hover를 지운다(터치도 같다 —
+    // Docs/Design/UiToolkit 20.18절).
     if (auto old =
             world.Objects().ResolveForWrite<WorldWidgetComponent>(world.Access(), previous)) {
         auto& widget = *old.Value().Get().Value();
-        widget.WindowApplication().ClearHover(user);
-        widget.WindowApplication().ForgetPointer(user);
+        widget.WindowApplication().ClearHover(source_, user, index_);
+        if (source_ == PointerSource::Mouse) {
+            widget.WindowApplication().ForgetPointer(user);
+        }
+
         widget.RequestRedraw();
     }
 

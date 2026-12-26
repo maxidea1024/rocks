@@ -45,23 +45,58 @@ bool Application::IsHoveredByAnyUser(const Element& target) const noexcept {
     return false;
 }
 
-void Application::ClearHover(uint32 user) noexcept {
-    CloseToolTip(user);
-    for (usize i = 0; i < hover_.Size(); ++i) {
-        if (hover_[i].user != user) {
+bool Application::IsHeldByOtherPointer(const Element& item, PointerSource source, uint32 user,
+                                       uint32 pointerId) const noexcept {
+    for (const Hover& entry : hover_) {
+        if (entry.user != user || entry.Is(source, user, pointerId)) {
             continue;
         }
 
-        auto path = Move(hover_[i].path);
-        (void)hover_.TryRemoveAt(i);
-        ++hoverVersion_;
-        for (const auto& weak : path) {
-            if (auto item = weak.Lock()) {
-                NotifyHoverChanged(*item, user, false);
+        for (const auto& weak : entry.path) {
+            if (weak.Lock().Get() == &item) {
+                return true;
             }
         }
+    }
 
-        return;
+    return false;
+}
+
+void Application::ReleaseHover(usize index) noexcept {
+    const Hover gone = Move(hover_[index]);
+    (void)hover_.TryRemoveAt(index);
+    ++hoverVersion_;
+    for (const auto& weak : gone.path) {
+        if (auto item = weak.Lock();
+            item && !IsHeldByOtherPointer(*item, gone.source, gone.user, gone.pointerId)) {
+            NotifyHoverChanged(*item, gone.user, false);
+        }
+    }
+}
+
+void Application::ClearHover(uint32 user) noexcept {
+    CloseToolTip(user);
+    // 통지가 목록을 바꿀 수 있어 하나를 뺄 때마다 처음부터 다시 찾는다.
+    for (usize i = 0; i < hover_.Size();) {
+        if (hover_[i].user == user) {
+            ReleaseHover(i);
+            i = 0;
+        } else {
+            ++i;
+        }
+    }
+}
+
+void Application::ClearHover(PointerSource source, uint32 user, uint32 pointerId) noexcept {
+    if (source == PointerSource::Mouse) {
+        CloseToolTip(user);
+    }
+
+    for (usize i = 0; i < hover_.Size(); ++i) {
+        if (hover_[i].Is(source, user, pointerId)) {
+            ReleaseHover(i);
+            return;
+        }
     }
 }
 
@@ -70,6 +105,8 @@ void Application::ReleaseHoverForSubtree(const Element& subtree) noexcept {
     for (;;) {
         SharedPtr<Element> found;
         uint32 user = 0;
+        PointerSource source = PointerSource::Mouse;
+        uint32 pointerId = 0;
         for (Hover& entry : hover_) {
             for (usize i = 0; i < entry.path.Size() && !found; ++i) {
                 SharedPtr<Element> node = entry.path[i].Lock();
@@ -77,6 +114,8 @@ void Application::ReleaseHoverForSubtree(const Element& subtree) noexcept {
                     (void)entry.path.TryRemoveAt(i);
                     found = Move(node);
                     user = entry.user;
+                    source = entry.source;
+                    pointerId = entry.pointerId;
                 }
             }
 
@@ -90,6 +129,11 @@ void Application::ReleaseHoverForSubtree(const Element& subtree) noexcept {
         }
 
         ++hoverVersion_;
+        // 같은 사용자의 다른 포인터가 남았으면 그 포인터에서 뺄 때 한 번만 알린다.
+        if (IsHeldByOtherPointer(*found, source, user, pointerId)) {
+            continue;
+        }
+
         for (PointerMemory& memory : pointerMemory_) {
             if (memory.user == user) {
                 memory.stale = true;
@@ -100,15 +144,15 @@ void Application::ReleaseHoverForSubtree(const Element& subtree) noexcept {
     }
 }
 
-Result<void> Application::UpdateHover(uint32 user, Element* hit,
-                                      const SharedPtr<Element>& scope) noexcept {
+Result<void> Application::UpdateHover(PointerSource source, uint32 user, uint32 pointerId,
+                                      Element* hit, const SharedPtr<Element>& scope) noexcept {
     usize index = 0;
-    while (index < hover_.Size() && hover_[index].user != user) {
+    while (index < hover_.Size() && !hover_[index].Is(source, user, pointerId)) {
         ++index;
     }
 
     if (!hit) {
-        ClearHover(user);
+        ClearHover(source, user, pointerId);
         return Result<void>::Success();
     }
 
@@ -149,7 +193,8 @@ Result<void> Application::UpdateHover(uint32 user, Element* hit,
     }
 
     if (index == hover_.Size()) {
-        auto added = hover_.TryPushBack(Hover{user, Array<WeakPtr<Element>>(allocator_)});
+        auto added =
+            hover_.TryPushBack(Hover{source, user, pointerId, Array<WeakPtr<Element>>(allocator_)});
         if (!added) {
             return added;
         }
@@ -167,13 +212,15 @@ Result<void> Application::UpdateHover(uint32 user, Element* hit,
     // 나감을 먼저, 둘 다 잎에서 루트 쪽으로 보낸다(UE SlateApplication.cpp 5752행 나감, 5910행
     // 들어옴 FBubblePolicy — Docs/Design/UiToolkit 47.6절).
     for (usize i = 0; i < exits && version == hoverVersion_; ++i) {
-        if (auto item = previous[i].Lock()) {
+        if (auto item = previous[i].Lock();
+            item && !IsHeldByOtherPointer(*item, source, user, pointerId)) {
             NotifyHoverChanged(*item, user, false);
         }
     }
     for (usize i = 0; i < enters && version == hoverVersion_; ++i) {
         auto& item = path[i];
-        if (root_ && item->IsInputPathActive(*root_, true)) {
+        if (root_ && item->IsInputPathActive(*root_, true) &&
+            !IsHeldByOtherPointer(*item, source, user, pointerId)) {
             NotifyHoverChanged(*item, user, true);
         }
     }
@@ -181,10 +228,36 @@ Result<void> Application::UpdateHover(uint32 user, Element* hit,
     return Result<void>::Success();
 }
 
-Result<void> Application::NarrowHoverToCaptor(uint32 user, const Element& captor,
+Result<void> Application::EnterTouchHover(const PointerEvent& event,
+                                          Span<const SharedPtr<Element>> path,
+                                          const SharedPtr<Element>& scope) noexcept {
+    Element* hovered = nullptr;
+    for (const SharedPtr<Element>& item : path) {
+        if (root_ && item->IsWithin(*scope) && item->IsInputPathActive(*root_, true)) {
+            hovered = item.Get();
+            break;
+        }
+    }
+
+    for (const auto& capture : captures_) {
+        if (capture.source != event.source || capture.userId != event.userId ||
+            capture.pointerId != event.pointerId) {
+            continue;
+        }
+
+        const SharedPtr<Element> captor = capture.target.Lock();
+        while (captor && hovered && !captor->IsWithin(*hovered)) {
+            hovered = hovered->Parent();
+        }
+    }
+
+    return UpdateHover(event.source, event.userId, event.pointerId, hovered, scope);
+}
+
+Result<void> Application::NarrowHoverToCaptor(const PointerEvent& event, const Element& captor,
                                               const SharedPtr<Element>& scope) noexcept {
     for (const auto& entry : hover_) {
-        if (entry.user != user || entry.path.IsEmpty()) {
+        if (!entry.Is(event.source, event.userId, event.pointerId) || entry.path.IsEmpty()) {
             continue;
         }
 
@@ -201,7 +274,7 @@ Result<void> Application::NarrowHoverToCaptor(uint32 user, const Element& captor
             hovered = hovered->Parent();
         }
 
-        return UpdateHover(user, hovered, scope);
+        return UpdateHover(event.source, event.userId, event.pointerId, hovered, scope);
     }
 
     return Result<void>::Success();

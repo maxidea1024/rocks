@@ -69,21 +69,22 @@ TEST(UiFramework_ButtonDownMethodReleasesOnLeave) {
     CHECK(button.IsPressed());
     button.OnPointerCaptureLost(PointerSource::Mouse, 0, 0);
     REQUIRE(!button.IsPressed());
-    // 터치는 Down·Precise 활성이어도 capture한다 — Rocks 터치에는 이탈이 없어 이탈로 눌림을 풀 수
-    // 없다(20.15절). 뗌이 capture로 돌아와 눌림을 푼다.
+    // Down 활성은 터치도 capture하지 않고 떠나면 눌림을 푼다(20.18절).
     REQUIRE(button.SetInputMethods(ButtonClickMethod::Down, ButtonClickMethod::Down,
                                    ButtonPressMethod::DownAndUp));
     const PointerReply touchDown =
         button.OnPointerEvent({PointerEventType::Down, {5, 5}, 1, 0, PointerSource::Touch});
-    CHECK(touchDown.handled && touchDown.capture);
-    REQUIRE(button.OnPointerEvent({PointerEventType::Up, {60, 5}, 1, 0, PointerSource::Touch})
-                .releaseCapture);
+    CHECK(touchDown.handled && !touchDown.capture && button.IsPressed());
+    button.OnMouseEnter(0);
+    button.OnMouseLeave(0);
     CHECK(!button.IsPressed());
+    // Precise 터치는 capture한다(터치 팬이 그 경로에서 시작한다). 떠나면 역시 눌림을 푼다.
     REQUIRE(button.SetInputMethods(ButtonClickMethod::Down, ButtonClickMethod::Precise,
                                    ButtonPressMethod::DownAndUp));
     CHECK(button.OnPointerEvent({PointerEventType::Down, {5, 5}, 1, 0, PointerSource::Touch})
               .capture);
-    button.OnPointerCaptureLost(PointerSource::Touch, 0, 1);
+    button.OnMouseEnter(0);
+    button.OnMouseLeave(0);
     CHECK(!button.IsPressed());
 }
 

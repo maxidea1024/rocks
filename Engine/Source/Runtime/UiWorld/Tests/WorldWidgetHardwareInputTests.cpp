@@ -490,6 +490,26 @@ TEST(UiWorld_StillMouseFollowsMovingWorldWidgets) {
     CHECK(!bench.IsHovered(panel));
 }
 
+// 손가락의 hover는 그 손가락이 가리키는 위젯에만 있다(Docs/Design/UiToolkit 20.18절).
+TEST(UiWorld_TouchHoverMovesBetweenWorldWidgets) {
+    HardwareBench bench;
+    REQUIRE(bench.ready);
+    InteractionBench::Panel left, right;
+    REQUIRE(bench.MakeHardwarePanel(25, left) && bench.MakeHardwarePanel(-25, right));
+    // 누를 때 실행하는 단추는 capture하지 않아 이동이 다음 위젯으로 간다.
+    REQUIRE(bench.Edit<ButtonWidget>(left.button, [](ButtonWidget& button) noexcept {
+        CHECK(button.SetInputMethods(ButtonClickMethod::Down, ButtonClickMethod::Down,
+                                     ButtonPressMethod::DownAndUp));
+    }));
+    (void)bench.Send(input::InputEvent::TouchBegan(0, 25, 40));
+    CHECK(left.clicks == 1);
+    CHECK(bench.IsHovered(left) && !bench.IsHovered(right));
+    (void)bench.Send(input::InputEvent::TouchMoved(0, 75, 40));
+    CHECK(!bench.IsHovered(left) && bench.IsHovered(right));
+    (void)bench.Send(input::InputEvent::TouchEnded(0, 75, 40));
+    CHECK(!bench.IsHovered(left) && !bench.IsHovered(right));
+}
+
 TEST(UiWorld_TouchesAndPlayersPressWorldWidgetsApart) {
     HardwareBench bench;
     REQUIRE(bench.ready);

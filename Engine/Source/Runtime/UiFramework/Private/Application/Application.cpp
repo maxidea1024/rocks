@@ -1826,6 +1826,16 @@ void Application::CancelPointers(PointerSource source) noexcept {
         }
     }
 
+    // 끊긴 손가락은 hover도 없다. 커서는 자리에 남으므로 그대로 둔다(20.14절).
+    for (usize i = 0; source == PointerSource::Touch && i < hover_.Size();) {
+        if (hover_[i].source == source) {
+            ReleaseHover(i);
+            i = 0;
+        } else {
+            ++i;
+        }
+    }
+
     cancelling_ = false;
     DrainDeferredReleases();
 }
@@ -1985,6 +1995,17 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
         return Result<bool>::Failure(ErrorCode::Busy);
     }
 
+    // 손가락이 떨어지면 그 hover도 끝난다(20.18절). 처리기를 부른 뒤에 알리고, 전처리기가
+    // 삼켰거나 오류로 끝난 사건도 같다.
+    const bool touchEnds =
+        event.source == PointerSource::Touch &&
+        (event.type == PointerEventType::Up || event.type == PointerEventType::Cancel);
+    ROCKS_ON_SCOPE_EXIT {
+        if (touchEnds) {
+            ClearHover(event.source, event.userId, event.pointerId);
+        }
+    };
+
     // 입력 전처리기가 먼저 본다(44.2절 — 소비하면 아무 상태도 바꾸지 않는다). 합성 이동은
     // 전처리기를 거치지 않는다(UE ProcessMouseMoveEvent 6399행, 20.14절). 실제 사건은 먼저 "다시
     // 구함"으로 기억하고 hover를 구한 직후 판을 적는다. 삼킨 사건이나 경로로 보내기 전에 끝난
@@ -2069,9 +2090,14 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
         ReleaseCapture(event.source, event.userId, event.pointerId);
     }
 
+    // 닿은 손가락의 hover는 이동에서만 여기서 구한다. 누름은 처리기 뒤에 들어오고, 뗌은 처리기 뒤에
+    // 나간다(20.18절).
+    const bool updatesHover =
+        event.source == PointerSource::Mouse ||
+        (event.source == PointerSource::Touch && event.type == PointerEventType::Move);
     SharedPtr<Element> recorded;
     Element* hit = nullptr;
-    if (!captured || event.source == PointerSource::Mouse) {
+    if (!captured || updatesHover) {
         if (hitGrid_.HasSnapshot()) {
             recorded = hitGrid_.Find(event.position, *root);
             hit = recorded.Get();
@@ -2084,7 +2110,7 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
     // 끄는 동안 잠갔으면 hover·툴팁을 멈춘다(커서가 보이지 않는다 — 23.5절). 끌어 놓기 중인
     // 사용자도 멈춘다(29.3절 — 끝나면 다시 구한다).
     const bool dragging = IsDragging(event.userId);
-    if (event.source == PointerSource::Mouse && !cursorLocked && !dragging) {
+    if (updatesHover && !cursorLocked && !dragging) {
         const uint64 previousHoverVersion = hoverVersion_;
         // capture 중에는 captor 경로(captor와 조상)에 든 요소만 들어옴·나감을 받는다(UE
         // RoutePointerMoveEvent 5800–5832행). 두 경로 모두 루트에서 이어지므로 겹치는 부분은 맞은
@@ -2096,14 +2122,17 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
             }
         }
 
-        auto updated = UpdateHover(
-            event.userId, event.type == PointerEventType::Cancel ? nullptr : hovered, root);
+        auto updated =
+            UpdateHover(event.source, event.userId, event.pointerId,
+                        event.type == PointerEventType::Cancel ? nullptr : hovered, root);
         if (!updated) {
             return Result<bool>::Failure(updated.Error());
         }
 
         // 이 자리의 hover를 지금 판으로 구했다(들어옴·나감 통지의 다시 그리기까지 든다).
-        ResolvePointer(event.userId);
+        if (event.source == PointerSource::Mouse) {
+            ResolvePointer(event.userId);
+        }
 
         if (!root_ || (scope ? !IsFocusablePath(scope.Get()) : root != root_)) {
             return Result<bool>::Success(false);
@@ -2207,6 +2236,10 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
 
     if (captured && captured->IsInputPathActive(*root, true)) {
         hit = captured.Get();
+    } else if (captured && event.source != PointerSource::Mouse) {
+        // 잡힌 손가락 아래 요소는 hover만 정한다. 잡은 요소가 입력을 못 받으면 아무 데도 가지
+        // 않는다.
+        hit = nullptr;
     }
 
     if (hit == nullptr) {
@@ -2250,9 +2283,8 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
 
             // 잡은 순간 captor 경로 밖 hover 요소가 나간다(UE ProcessReply 3497–3535행). 끌어 놓기
             // 중이거나 잠근 capture면 hover를 멈춰 두었다(29.3절, 23.5절).
-            if (event.source == PointerSource::Mouse && !cursorLocked &&
-                !IsDragging(event.userId)) {
-                auto narrowed = NarrowHoverToCaptor(event.userId, *target, root);
+            if (!cursorLocked && !IsDragging(event.userId)) {
+                auto narrowed = NarrowHoverToCaptor(event, *target, root);
                 if (!narrowed) {
                     return narrowed;
                 }
@@ -2310,6 +2342,7 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
         }
     }
 
+    bool previewHandled = false;
     if (event.type == PointerEventType::Down) {
         for (usize i = captured ? 1 : path.Size(); i > 0; --i) {
             const PointerReply reply = path[i - 1]->OnPreviewPointerDown(event);
@@ -2320,6 +2353,7 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
 
             if (reply.handled) {
                 handled = true;
+                previewHandled = true;
                 break;
             }
         }
@@ -2342,6 +2376,16 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
             if (captured && event.type != PointerEventType::Wheel) {
                 break;
             }
+        }
+    }
+
+    // 손가락의 누름은 처리기 다음에 들어온다(UE SlateApplication.cpp 5466–5481행 — 20.18절).
+    // 들어옴이 메뉴를 바꾸는 요소가 있어 순서가 뒤집히면 같은 누름이 방금 연 메뉴를 닫는다.
+    if (event.source == PointerSource::Touch && event.type == PointerEventType::Down &&
+        !previewHandled && !IsDragging(event.userId)) {
+        auto entered = EnterTouchHover(event, path.View(), root);
+        if (!entered) {
+            return Result<bool>::Failure(entered.Error());
         }
     }
 

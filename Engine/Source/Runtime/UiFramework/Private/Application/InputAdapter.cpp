@@ -44,7 +44,8 @@ Result<bool> InputAdapter::RouteWithin(const input::InputEvent& event,
 
     if (event.type == input::InputEventType::MouseLeave) {
         hasPosition_ = false;
-        application_.ClearHover(event.userId);
+        // 닿아 있는 손가락의 hover는 그대로 둔다(20.18절).
+        application_.ClearHover(PointerSource::Mouse, event.userId, 0);
         // 창 밖 커서로 합성 이동을 보내지 않는다(Win32는 capture가 없으면 창 밖 이동을 보내지
         // 않는다 — 20.14절).
         application_.ForgetPointer(event.userId);
