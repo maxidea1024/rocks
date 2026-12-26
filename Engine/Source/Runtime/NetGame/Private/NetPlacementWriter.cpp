@@ -185,6 +185,17 @@ Result<void> NetPlacementWriter::Write(ObjectHandle actor, NetObjectId object,
     next.teleports = teleported ? NetPlacement::NextCount(current.teleports) : current.teleports;
     Transform world;
     bool hasWorld = false;
+    if (current.mode == NetPlacementMode::None && !state.Value().follows && IsKeptInPlace(actor)) {
+        // 받는 쪽에도 저장된 자리에 있다.
+        auto written = world_.With<NetTransform>(
+            transform, [&](NetTransform& value) noexcept { value.SetPlacement(next); });
+        if (!written) {
+            return written;
+        }
+
+        return world_.TrackActorTransform(actor, ActorTransformTracking::Own);
+    }
+
     if (auto read = ReadRoot(actor, object, state.Value().root, state.Value().follows, last, next,
                              world, hasWorld);
         !read) {
@@ -243,6 +254,13 @@ Result<void> NetPlacementWriter::Write(ObjectHandle actor, NetObjectId object,
     }
 
     return Result<void>::Success();
+}
+
+bool NetPlacementWriter::IsKeptInPlace(ObjectHandle actor) const noexcept {
+    // 위치를 복제하도록 저장된 것은 그사이 껐어도 자리를 보낸다. 옮긴 뒤에 껐을 수 있다. 저장된
+    // 구성을 적어 두지 않은 것은 어느 쪽인지 모르므로 보낸다.
+    const PlacedNetActor* saved = world_.FindSavedNetActor(actor);
+    return saved != nullptr && !saved->replicateTransform;
 }
 
 Result<void> NetPlacementWriter::ReadRoot(ObjectHandle actor, NetObjectId object, ObjectHandle root,

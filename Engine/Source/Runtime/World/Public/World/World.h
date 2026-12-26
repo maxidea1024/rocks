@@ -869,6 +869,9 @@ public:
     Span<const PlacedNetPart> SavedNetParts(ObjectHandle actor) const noexcept;
     // 명단에는 없지만 저장 기록에 따라 없앤, 전에 복제하던 Actor의 Entity ID다.
     Span<const Guid> RemovedNetActors(ObjectHandle level) const noexcept;
+    // LevelChange::AdoptionFinished를 보냈고 아직 없어지는 중이 아닌지다. 뒤늦게 붙은 쪽이 이미
+    // 올라온 Level을 찾을 때 쓴다(ForEachLevel).
+    bool IsLevelAdoptionFinished(ObjectHandle level) const noexcept;
     // 명단이 온전한지다. 온전하지 않으면 상대의 명단과 견줄 수 없다.
     LevelRosterState GetLevelRosterState(ObjectHandle level) const noexcept;
 
@@ -882,6 +885,9 @@ public:
     // 레벨에서 온 actor를 클라이언트에서 없앴는지다(Actor::StopReplication(false)). 참이면 다시
     // 복제할 수 없다.
     bool IsActorGoneOnClients(ObjectHandle actor) const noexcept;
+    // actor를 재생성하려고 없애는 중인지다. Ending을 받은 쪽이 파괴와 가른다. 같은 Entity ID의 새
+    // Actor가 곧 시작한다.
+    bool IsActorBeingRegenerated(ObjectHandle actor) const noexcept;
     // actor를 없앤 것을 클라이언트가 알아야 하는지다. 지금 복제하거나 이미 클라이언트에서 없앴으면
     // 참이다. 파괴를 저장하는 쪽이 함께 적는다(SavedActorArrival::replicated).
     bool TellsClientsOfDestroy(ObjectHandle actor) noexcept;

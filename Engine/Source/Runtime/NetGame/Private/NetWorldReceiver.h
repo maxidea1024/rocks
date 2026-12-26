@@ -7,9 +7,12 @@
 #include <Core/Memory/UniquePtr.h>
 #include <NetGame/NetComponentState.h>
 #include <NetGame/NetTransform.h>
+#include <NetReplication/NetClientLevels.h>
 #include <NetReplication/NetClientReplication.h>
+#include <NetReplication/NetMessageSender.h>
 #include <NetReplication/NetObjectHost.h>
 #include <World/ActorObserver.h>
+#include <World/World.h>
 
 namespace rocks::net {
 
@@ -46,6 +49,10 @@ public:
     // 못 만든 객체와 못 쓴 값을 다시 하고, 받은 켜짐·숨김의 효과를 지금 낸다. nowNs는
     // NetClientReplication::ApplyPending의 것이다. 세션이 끝난 뒤에도 같은 시계여야 한다.
     void Settle(NetStatBlock* stats, uint64 nowNs) noexcept;
+
+    // 올리고 내린 레벨을 서버에 알리고, 서버가 다시 올리라고 한 레벨을 올린 곳에 부탁한다. 서버가
+    // 이 World의 메시지를 받을 때부터, 수신 단계마다 Settle 뒤에 부른다.
+    void SendLevelReports(NetMessageSender& sender) noexcept;
 
     // NetClientReplication의 같은 이름 함수다.
     void SetApplyLog(bool on) noexcept {
@@ -85,8 +92,12 @@ private:
 
         // 아래는 배치다(NetWorldReceiverPlacement.cpp). 위치를 나르는 NetTransform이다.
         ObjectHandle transform{};
-        // Spawn이 만든 부분의 수다. 뒤의 것은 실행 중에 더한 것이다.
+        // Spawn이 만들었거나 Bind가 이은 부분의 수다. 뒤의 것은 실행 중에 더한 것이다.
         uint32 baseParts = 0;
+        // Bind가 이은, 레벨에 놓인 것이다. 처음에는 저장된 설정대로 움직인다.
+        bool bound = false;
+        // 아직 받은 구성에 맞추지 않았다(SettleSavedParts).
+        bool settlesParts = false;
         // Place를 마친 적이 있다.
         bool placed = false;
         // 붙을 곳이 오지 않아 서버가 끝낼 때의 월드 자리를 쓴다.
@@ -107,6 +118,19 @@ private:
     struct ReceivedState {
         NetPlacement placement;
         Vec3d velocity{};
+    };
+
+    // 이쪽에 올라온 레벨 하나다. 명단이 있는 것만 적는다.
+    struct ReceivedLevel {
+        explicit ReceivedLevel(Allocator& allocator) noexcept : unreleased(allocator) {
+        }
+
+        ObjectHandle level{};
+        // NetClientLevels의 번호다. 서버에 알리지 않을 레벨이면 0이다.
+        uint32 serial = 0;
+        // 번호를 받기 전에 서버가 놓았지만 World에 적을 메모리가 없던 구성원이다. 명단만큼 자리를
+        // 잡아 둔다.
+        Array<ObjectHandle> unreleased;
     };
 
     // 받은 배치가 가리키는 붙을 곳이다.
@@ -183,6 +207,24 @@ private:
     // 만든 Actor를 받은 것으로 적고 parts를 채운다.
     Result<void> Adopt(const NetSpawnRequest& request, ObjectHandle actor,
                        Span<ObjectHandle> parts) noexcept;
+    // --- 레벨에 놓인 Actor(NetWorldReceiverLevels.cpp) ---
+
+    static void OnLevel(void* owner, World& world, ObjectHandle level, LevelChange change) noexcept;
+    ReceivedLevel* FindLevel(ObjectHandle level) noexcept;
+    const ReceivedLevel* FindLevel(uint32 serial) const noexcept;
+    // 편입을 마친 level을 알릴 것에 넣는다. 메모리가 없으면 표시만 남기고 RescanLevels가 다시 한다.
+    void AddLevel(ObjectHandle level) noexcept;
+    Result<uint32> TryAddLevel(ObjectHandle level) noexcept;
+    void RemoveLevel(ObjectHandle level) noexcept;
+    void RescanLevels() noexcept;
+    // 앞에서 놓지 못한 구성원을 다시 놓는다.
+    void ReleaseMembers() noexcept;
+    // actor의 Level이 내려가는 중인지다. 그 안의 것이 없어지는 것은 알릴 일이 아니다.
+    bool IsInLeavingLevel(ObjectHandle actor) const noexcept;
+    // 저장된 component 가운데 서버가 더는 복제하지 않는 것을 이쪽 것으로 한다. 처음 상태를 쓴 뒤에
+    // 한 번 한다.
+    void SettleSavedParts(NetObjectId id, ObjectHandle root) noexcept;
+
     // 이쪽이 없앤다. 게임이 없앤 것으로 알리지 않는다.
     void Discard(ObjectHandle actor) noexcept;
     void Release(ObjectHandle actor) noexcept;
@@ -289,6 +331,11 @@ private:
     Array<ObjectHandle> rerooted_;
     // NetComponentState::placement다.
     Guid partPlacementField_{};
+    Array<ReceivedLevel> levels_;
+    // TryAddLevel이 쓰는 자리다.
+    Array<TypeId> memberTypes_;
+    Array<uint32> memberStarts_;
+    Array<NetClientLevelMember> members_;
     // 한 번 알린 타입이다.
     Array<TypeId> toldLocal_;
     Array<TypeId> toldDestroyed_;
@@ -297,7 +344,10 @@ private:
     Array<TypeId> toldUnplaced_;
     // 놓지 못한 Actor가 있다.
     bool releasing_ = false;
+    // 알릴 것에 넣지 못한 레벨이 있다.
+    bool rescanLevels_ = false;
     bool observing_ = false;
+    bool listening_ = false;
     // 위의 것을 쓰므로 맨 뒤다. TryOpen이 만든다.
     UniquePtr<NetClientReplication> replication_;
 };

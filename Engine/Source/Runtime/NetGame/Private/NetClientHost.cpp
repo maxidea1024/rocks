@@ -1,5 +1,6 @@
 #include "NetClientHost.h"
 
+#include "NetConnectionSender.h"
 #include "NetGameLog.h"
 #include "NetHostShared.h"
 #include "NetJoinOptions.h"
@@ -378,7 +379,9 @@ NetFrameOutcome NetClientHost::OnFrame(NetConnection&, NetFrameKind kind,
 }
 
 NetFrameOutcome NetClientHost::OnMessage(NetConnection&, Span<const uint8> message) noexcept {
-    if (message.IsEmpty() || message[0] != NetLargeRecordMessageKind) {
+    const uint8 kind = message.IsEmpty() ? uint8{0} : message[0];
+    if (kind != NetLargeRecordMessageKind && kind != NetLevelBlockMessageKind &&
+        kind != NetLevelClosedMessageKind && kind != NetLevelReloadMessageKind) {
         return NetFrameOutcome::Rejected;
     }
 
@@ -408,7 +411,11 @@ void NetClientHost::SettleReceiver() noexcept {
         return;
     }
 
-    receiver_->Settle(Stats(), platform::MonotonicNanoseconds());
+    if ((!closing_ && !sessionClosed_) || settledNs_ == 0) {
+        settledNs_ = platform::MonotonicNanoseconds();
+    }
+
+    receiver_->Settle(Stats(), settledNs_);
     if (closing_ || sessionClosed_) {
         return;
     }
@@ -424,6 +431,18 @@ void NetClientHost::SettleReceiver() noexcept {
                      "The content of this game differs from the server");
     } else {
         RequestMismatched();
+        ReportLevels();
+    }
+}
+
+void NetClientHost::ReportLevels() noexcept {
+    // WorldReady보다 먼저 가면 서버가 거절한다.
+    const NetSessionClientState state = session_->State();
+    NetConnection* connection = session_->Connection();
+    if (connection != nullptr &&
+        (state == NetSessionClientState::Syncing || state == NetSessionClientState::Playing)) {
+        NetConnectionSender sender(*connection);
+        receiver_->SendLevelReports(sender);
     }
 }
 

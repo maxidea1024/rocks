@@ -2,6 +2,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
+#include <NetReplication/NetServerLevels.h>
 #include <Object/ConstructionContext.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <ReflectionTestFixtures/ReplicatedFixture.generated.h>
@@ -509,8 +510,9 @@ TEST(NetWorldReplication_TellsWhyActorsAreNotReplicated) {
     CHECK(IsWhy(server, off, "it is being destroyed"));
 }
 
-// prefab으로 만든 Actor와 레벨에 놓인 Actor는 아직 등록하지 않고 알린다(NW6e).
-TEST(NetWorldReplication_PlacedAndPrefabActorsWait) {
+// prefab으로 만든 Actor는 아직 등록하지 않고 알린다(NW6e5). key가 없는 레벨(코드로 만든 것)은
+// 클라이언트에 없으므로, 거기 놓인 Actor는 실행 중에 생긴 것처럼 등록한다.
+TEST(NetWorldReplication_PrefabActorsWaitAndUnkeyedLevelsDoNot) {
     ServerWorld server;
     World& world = *server.world;
     GameLogCounter logs(server.allocator);
@@ -583,12 +585,12 @@ TEST(NetWorldReplication_PlacedAndPrefabActorsWait) {
     server.Frame();
     uint32 placed = 0;
     world.ForEachActor([&](ObjectHandle actor) noexcept {
-        placed += world.IsActorFromLevel(actor) && world.WantsActorReplication(actor) &&
-                  IsWhy(server, actor, "actors placed in a level are not replicated yet");
+        placed += world.IsActorFromLevel(actor) && server.Has(actor) ? 1u : 0u;
     });
-    CHECK(placed == 2 && server.Server().ObjectCount() == 0 && logs.warnings == 3);
+    CHECK(placed == 2 && server.Server().ObjectCount() == 2);
+    CHECK(server.Server().Levels().PublishedCount() == 0);
     server.Send();
-    CHECK(logs.warnings == 3 && logs.errors == 0);
+    CHECK(logs.warnings == 2 && logs.errors == 0);
     REQUIRE(author.Shutdown());
 }
 

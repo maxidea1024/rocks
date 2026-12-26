@@ -58,7 +58,11 @@ NetObjectReference NetClientReplication::FindReference(ObjectHandle object) cons
             const Slot& slot = pages_[page]->slots[cell];
             for (usize number = 0; number < slot.parts.Size(); ++number) {
                 const Part& part = slot.parts[number];
-                if ((slot.kept ? part.kept : store_.Object(part.ref)) != object) {
+                // 내린 레벨의 번호는 부분의 타입만 남는다.
+                const ObjectHandle held = slot.kept            ? part.kept
+                                          : part.ref.IsValid() ? store_.Object(part.ref)
+                                                               : ObjectHandle{};
+                if (held != object) {
                     continue;
                 }
 

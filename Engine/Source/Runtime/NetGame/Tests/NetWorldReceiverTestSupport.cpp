@@ -2,6 +2,7 @@
 
 #include <Core/Move.h>
 #include <NetReplication/NetReplicationStats.h>
+#include <NetReplication/NetServerLevels.h>
 #include <NetTransport/NetFrameReader.h>
 #include <Object/ObjectRegistry.h>
 #include <TestSupport/Test.h>
@@ -14,7 +15,7 @@ namespace {
 
 constexpr double ReceiverStep = 1.0 / 60.0;
 
-// 큰 레코드를 바로 읽힌다.
+// 서버의 신뢰 메시지를 바로 읽힌다.
 class DirectMessages final : public NetMessageSender {
 public:
     DirectMessages(ClientWorld& client, Allocator& allocator) noexcept
@@ -44,6 +45,35 @@ private:
 public:
     Array<uint32> delivered;
     ErrorCode error = ErrorCode::None;
+};
+
+// 클라이언트가 알리는 레벨을 바로 읽힌다.
+class DirectReports final : public NetMessageSender {
+public:
+    DirectReports(ServerWorld& server, uint32 connection) noexcept
+        : server_(server), connection_(connection) {
+    }
+
+    Result<uint32> TrySendMessage(Span<const uint8> message) noexcept override {
+        NetFrameOutcome read = NetFrameOutcome::Retry;
+        // 메모리가 모자라면 서버가 반영한 데부터 같은 메시지를 다시 읽는다.
+        for (uint32 round = 0; round < 3 && read == NetFrameOutcome::Retry; ++round) {
+            read = server_.Server().Levels().ReadReport(connection_, message, nullptr);
+        }
+
+        CHECK(read == NetFrameOutcome::Accepted);
+        return Result<uint32>::Success(++next_);
+    }
+
+    NetMessageRoom MessageRoom() const noexcept override {
+        return NetMessageRoom{.now = NetMaxReliableMessageBytes,
+                              .largest = NetMaxReliableMessageBytes};
+    }
+
+private:
+    ServerWorld& server_;
+    uint32 connection_;
+    uint32 next_ = 0;
 };
 
 } // namespace
@@ -135,6 +165,11 @@ OtherClient::OtherClient(ServerWorld& server, Span<const WorldSubsystemType> sub
 }
 
 void OtherClient::Receive() noexcept {
+    if (takesMessages) {
+        DirectReports reports(server, connection);
+        client.receiver->SendLevelReports(reports);
+    }
+
     for (bool more = true; more;) {
         HeldPacket packet;
         more = server.replication->WriteState(connection, packet.writer);
@@ -151,17 +186,33 @@ void OtherClient::Receive() noexcept {
         fate.eliciting = true;
         fate.items = packet.writer.Items();
         server.Server().OnPacketFate(connection, fate);
+        if (takesMessages) {
+            DirectMessages messages(client, server.allocator);
+            server.replication->SendMessages(connection, messages);
+            for (const uint32 sequence : messages.delivered) {
+                server.Server().OnMessageDelivered(connection, sequence);
+            }
+
+            CHECK(messages.error == ErrorCode::None);
+            more = more || !messages.delivered.IsEmpty();
+        }
     }
 
     client.receiver->Settle(nullptr, client.nowNs);
 }
 
-WorldLink::WorldLink(bool playing, Span<const WorldSubsystemType> subsystems) noexcept
-    : server({}, true, subsystems), client(playing, subsystems) {
+WorldLink::WorldLink(bool playing, Span<const WorldSubsystemType> subsystems,
+                     WorldSaveSource* save) noexcept
+    : server({}, true, subsystems, WorldTypes::Fixtures, save), client(playing, subsystems) {
     connection = server.Connect();
 }
 
 bool WorldLink::Exchange() noexcept {
+    if (sendsMessages) {
+        DirectReports reports(server, connection);
+        client.receiver->SendLevelReports(reports);
+    }
+
     server.Send();
     bool complete = true;
     for (uint32 round = 0; round < 1'000; ++round) {
@@ -171,7 +222,10 @@ bool WorldLink::Exchange() noexcept {
         const bool accepted = Resolve(packet, !lost) || lost;
 
         DirectMessages messages(client, server.allocator);
-        server.replication->SendLargeRecords(connection, messages);
+        if (sendsMessages) {
+            server.replication->SendMessages(connection, messages);
+        }
+
         for (const uint32 sequence : messages.delivered) {
             server.Server().OnMessageDelivered(connection, sequence);
         }

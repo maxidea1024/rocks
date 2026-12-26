@@ -376,6 +376,11 @@ Span<const Guid> World::RemovedNetActors(ObjectHandle level) const noexcept {
                                                : Span<const Guid>();
 }
 
+bool World::IsLevelAdoptionFinished(ObjectHandle level) const noexcept {
+    const LevelRecord* record = FindLevelRecord(level);
+    return record != nullptr && record->adoptionFinished && !record->pendingDestroy;
+}
+
 LevelRosterState World::GetLevelRosterState(ObjectHandle level) const noexcept {
     const LevelRecord* record = FindLevelRecord(level);
     return record != nullptr && record->roster ? record->roster->state : LevelRosterState{};

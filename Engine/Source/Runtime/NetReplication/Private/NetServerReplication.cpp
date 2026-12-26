@@ -385,6 +385,7 @@ Result<void> NetServerReplication::FillSlot(uint32 index, const NetObjectDesc& d
     slot.required = desc.required;
     // 레벨에 놓인 객체를 받는 쪽에서 지우면 되살릴 길이 없다.
     slot.keepWhenOutOfScope = desc.keepWhenOutOfScope || slot.level != 0;
+    slot.keptWhenDying = false;
     slot.owner = desc.owner;
     slot.controller = desc.controller;
     slot.group = desc.group;
@@ -410,7 +411,8 @@ void NetServerReplication::Unregister(NetObjectId id) noexcept {
 
     const uint32 index = id.Index();
     if (slot->level != 0) {
-        levels_->NoteEnd(index, NetMemberEnd::Destroyed);
+        levels_->NoteEnd(index,
+                         slot->keptWhenDying ? NetMemberEnd::Detached : NetMemberEnd::Destroyed);
     }
 
     ++slot->knownBy; // 아래에서 연결을 도는 동안 자리를 놓지 않는다
@@ -439,6 +441,11 @@ void NetServerReplication::EndSlot(uint32 index) noexcept {
     }
 }
 
+uint8 NetServerReplication::DyingEnd(const Slot& slot) noexcept {
+    return static_cast<uint8>(slot.keptWhenDying ? NetRecordEnd::Detached
+                                                 : NetRecordEnd::Destroyed);
+}
+
 void NetServerReplication::StopReplication(NetObjectId id,
                                            const NetValueContext& context) noexcept {
     RequireNotSending();
@@ -446,6 +453,8 @@ void NetServerReplication::StopReplication(NetObjectId id,
     if (slot == nullptr) {
         return;
     }
+
+    slot->keptWhenDying = slot->level != 0;
 
     // 마지막 값은 다음 패스의 순번을 받는다. 그래야 이번 패스를 이미 받은 연결에도 간다.
     const uint32 index = id.Index();
@@ -470,8 +479,17 @@ void NetServerReplication::StopReplication(NetObjectId id,
     }
 
     if (!complete) {
-        Log::Error(LogNetRepl, "Object {Index} of {Type} could not be kept on clients", index,
-                   table_->At(slot->parts[0].schema)->Schema().Name());
+        const NetSchema& schema = table_->At(slot->parts[0].schema)->Schema();
+        if (slot->keptWhenDying) {
+            Log::Error(LogNetRepl,
+                       "The last values of object {Index} of {Type} could not be read; clients "
+                       "keep the ones they have",
+                       index, schema.Name());
+        } else {
+            Log::Error(LogNetRepl, "Object {Index} of {Type} could not be kept on clients", index,
+                       schema.Name());
+        }
+
         Unregister(id);
         return;
     }
@@ -1365,8 +1383,8 @@ void NetServerReplication::Leave(uint32 connection, uint32 index) noexcept {
     }
 
     BeginDestroy(target, index,
-                 static_cast<uint8>(slot.state == SlotState::Live ? NetRecordEnd::OutOfScope
-                                                                  : NetRecordEnd::Destroyed));
+                 slot.state == SlotState::Live ? static_cast<uint8>(NetRecordEnd::OutOfScope)
+                                               : DyingEnd(slot));
 }
 
 void NetServerReplication::BeginDestroy(Connection& connection, uint32 index, uint8 end) noexcept {
@@ -1394,7 +1412,7 @@ void NetServerReplication::OpenBinding(Connection& connection, uint32 index) noe
     ROCKS_ASSERT(slot.state != SlotState::Held && slot.state != SlotState::Free);
     const bool reaches = Reaches(slot, connection.number);
     if (slot.state == SlotState::Dying) {
-        BeginDestroy(connection, index, static_cast<uint8>(NetRecordEnd::Destroyed));
+        BeginDestroy(connection, index, DyingEnd(slot));
     } else if (slot.state == SlotState::Stopping && !reaches) {
         BeginDestroy(connection, index, static_cast<uint8>(NetRecordEnd::Detached));
     } else {

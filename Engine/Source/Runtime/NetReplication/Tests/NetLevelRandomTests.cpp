@@ -40,6 +40,7 @@ struct Seen {
     uint32 inherited = 0;
     uint32 reloads = 0;
     uint32 shortages = 0;
+    uint32 ended = 0;
     double stale = 0.0;
 };
 
@@ -91,7 +92,8 @@ public:
                          "a level the server does not have is bound");
         }
 
-        good = good && Holds(rig_.client.replication.Levels().Count() == loaded, "levels remain");
+        good = good && Holds(rig_.client.replication.Levels().Count() == loaded, "levels remain") &&
+               Holds(HoldsEnds(), "an object that ended is still there, or another is gone");
         seen.bound += rig_.client.host.bound;
         seen.detached += rig_.client.host.detached;
         seen.destroyed += rig_.client.host.destroyed;
@@ -101,6 +103,7 @@ public:
         seen.inherited += inherited_;
         seen.reloads += reloads_;
         seen.shortages += shortages_;
+        seen.ended += ended_;
         return good;
     }
 
@@ -111,6 +114,42 @@ private:
         }
 
         return condition;
+    }
+
+    // 두 쪽이 다 올린 레벨에서, 파괴로 끝낸 것만 받는 쪽에 없다.
+    bool HoldsEnds() noexcept {
+        for (uint32 key = 0; key < KeyCount; ++key) {
+            if (loads_[key] == 0 || rig_.FindOpen(key + 1) == nullptr) {
+                continue;
+            }
+
+            for (uint32 member = 0; member < Members.members; ++member) {
+                if (rig_.Placed(loads_[key], member).IsNull() != gone_[key][member]) {
+                    return false;
+                }
+            }
+
+            for (uint32 late = 0; late < LateCount; ++late) {
+                const NetPlacedObject placed{.level = loads_[key],
+                                             .entity = LevelRig::EntityOf(key + 1, 100 + late)};
+                if (gone_[key][Members.members + late] &&
+                    !rig_.client.host.FindPlaced(placed).IsNull()) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    // 끊은 뒤에 없어졌다. 아직 복제하거나 이미 알렸으면 거절된다.
+    void End(uint32 key, ServerLevel& level, uint32 entity, uint32 member) noexcept {
+        const Guid id = LevelRig::EntityOf(key + 1, entity);
+        if (rig_.server.replication.Levels().AddEndedLate(level.id, id, member)) {
+            ++ended_;
+            gone_[key][member == NetLateMemberDesc::NotInRoster ? Members.members + entity - 100
+                                                                : member] = true;
+        }
     }
 
     void Load(uint32 key) noexcept {
@@ -147,6 +186,9 @@ private:
             // 앞에 뺀 레벨의 번호를 아직 쥐고 있으면 모자랄 수 있다.
             if (rig_.server.replication.AwaitingReuse() < 20) {
                 (void)rig_.TryOpen(key + 1, Members);
+                for (bool& gone : gone_[key]) {
+                    gone = false;
+                }
             }
 
             return;
@@ -160,8 +202,12 @@ private:
         const uint32 member = random_.NextUInt32Below(Members.members);
         const NetObjectId id = rig_.server.replication.Find(level->members[member].Root());
         if (pick < 4) {
-            if (random_.NextUInt32Below(4) == 0) {
+            const uint32 how = random_.NextUInt32Below(4);
+            if (how == 0) {
                 rig_.server.replication.Unregister(id);
+                gone_[key][member] = gone_[key][member] || !id.IsNull();
+            } else if (how == 1) {
+                End(key, *level, member, member);
             } else {
                 rig_.server.replication.StopReplication(id, rig_.server.context);
             }
@@ -176,7 +222,7 @@ private:
         }
 
         if (pick < 9) {
-            ToggleLate(*level);
+            ToggleLate(key, *level);
             return;
         }
 
@@ -188,7 +234,7 @@ private:
         Change(level->members[member], static_cast<int32>(random_.NextUInt32Below(200)));
     }
 
-    void ToggleLate(ServerLevel& level) noexcept {
+    void ToggleLate(uint32 key, ServerLevel& level) noexcept {
         if (level.lates.Size() < LateCount) {
             const auto entity = static_cast<uint32>(100 + level.lates.Size());
             CountLate(rig_.AddLate(level, entity));
@@ -203,6 +249,11 @@ private:
             return;
         }
 
+        if (random_.NextUInt32Below(6) == 0) {
+            End(key, level, 100 + late, NetLateMemberDesc::NotInRoster);
+            return;
+        }
+
         NetBasePart parts[1] = {
             {.object = object.writer.Handle(), .type = TypeIdOf<ReplicatedWriter>()}};
         NetObjectDesc desc{.root = object.Root()};
@@ -213,7 +264,9 @@ private:
         auto added = rig_.server.replication.Levels().AddLate(
             level.id, {.entity = LevelRig::EntityOf(level.key, 100 + late), .object = desc},
             rig_.server.context);
-        CHECK((added || added.Error() == ErrorCode::CapacityExceeded));
+        CHECK(
+            (added || added.Error() == ErrorCode::CapacityExceeded ||
+             (added.Error() == ErrorCode::InvalidArgument && gone_[key][Members.members + late])));
         CountLate(added ? added.Value() : NetObjectId{});
     }
 
@@ -435,6 +488,8 @@ private:
     // 추가 객체가 쓴 번호다.
     bool wasLate_[MaxNumbers]{};
     uint32 loads_[KeyCount]{};
+    // 구성원, 추가 객체 순이다.
+    bool gone_[KeyCount][Members.members + LateCount]{};
     Flying flying_[MaxFlying];
     // down의 메시지와 나란하다.
     Array<uint64> stamps_{system_};
@@ -446,6 +501,7 @@ private:
     uint32 inherited_ = 0;
     uint32 reloads_ = 0;
     uint32 shortages_ = 0;
+    uint32 ended_ = 0;
 };
 
 } // namespace
@@ -471,6 +527,7 @@ TEST(NetLevel_ConvergesAfterRandomLoadsAndLoss) {
     CHECK(logs.errors == 0);
     CHECK((seen.bound > 2'000 && seen.detached > 200 && seen.destroyed > 50));
     CHECK((seen.lates > 300 && seen.reloads > 30 && seen.shortages > 100));
+    CHECK(seen.ended > 50);
     CHECK((seen.dynamics > 300 && seen.inherited > 30 && seen.stale > 100.0));
 }
 

@@ -4,6 +4,7 @@
 #include "NetGameLog.h"
 #include "NetTold.h"
 
+#include <Core/Assert.h>
 #include <Core/Move.h>
 #include <NetBase/NetMemory.h>
 #include <NetGame/NetComponentState.generated.h>
@@ -28,11 +29,16 @@ NetValueContext ContextOf(NetStatBlock* stats) noexcept {
 NetWorldReceiver::NetWorldReceiver(World& world) noexcept
     : world_(world), received_(NetAllocator()), baseParts_(NetAllocator()),
       components_(NetAllocator()), toRelease_(NetAllocator()), rerooted_(NetAllocator()),
-      toldLocal_(NetAllocator()), toldDestroyed_(NetAllocator()), toldLostTarget_(NetAllocator()),
-      toldSocket_(NetAllocator()), toldUnplaced_(NetAllocator()) {
+      levels_(NetAllocator()), memberTypes_(NetAllocator()), memberStarts_(NetAllocator()),
+      members_(NetAllocator()), toldLocal_(NetAllocator()), toldDestroyed_(NetAllocator()),
+      toldLostTarget_(NetAllocator()), toldSocket_(NetAllocator()), toldUnplaced_(NetAllocator()) {
 }
 
 NetWorldReceiver::~NetWorldReceiver() noexcept {
+    if (listening_) {
+        (void)world_.RemoveLevelListener(&OnLevel, this);
+    }
+
     if (observing_) {
         (void)world_.RemoveActorObserver(&OnActor, this);
     }
@@ -67,7 +73,13 @@ Result<void> NetWorldReceiver::TryOpen(const NetClientReplicationDesc& options) 
     }
 
     observing_ = true;
+    if (auto added = world_.AddLevelListener(&OnLevel, this); !added) {
+        return added;
+    }
+
+    listening_ = true;
     replication_ = Move(made.Value());
+    RescanLevels(); // 이미 올라온 레벨이다
     return Result<void>::Success();
 }
 
@@ -95,6 +107,8 @@ void NetWorldReceiver::Settle(NetStatBlock* stats, uint64 nowNs) noexcept {
         for (const ObjectHandle actor : toRelease_) {
             Release(actor);
         }
+
+        ReleaseMembers();
     }
 
     // 같은 frame의 ScriptInput부터 켜짐과 숨김이 맞아야 한다(6.22절).
@@ -276,25 +290,13 @@ void NetWorldReceiver::Detach(NetObjectId, ObjectHandle root) noexcept {
     Release(root);
 }
 
-// 아직 레벨을 알리지 않는다(NW6e3). 그래서 셋 다 오지 않는다.
-ObjectHandle NetWorldReceiver::FindPlaced(const NetPlacedObject&) const noexcept {
-    return ObjectHandle{};
-}
-
-Result<void> NetWorldReceiver::Bind(NetObjectId, const NetPlacedObject&, uint64,
-                                    Span<ObjectHandle>) noexcept {
-    return Result<void>::Failure(ErrorCode::NotFound);
-}
-
-void NetWorldReceiver::Unbind(NetObjectId, ObjectHandle) noexcept {
-}
-
 void NetWorldReceiver::Release(ObjectHandle actor) noexcept {
-    // 놓으면 NetTransform도 없어진다.
+    // 놓으면 NetTransform도 없어진다. 자리를 받은 적이 없으면 속도도 없다.
     ReceivedState state;
     const Received* received = received_.Find(actor);
     const bool moves = world_.IsActorMovedByServer(actor) && received != nullptr &&
-                       ReadPlacement(*received, state);
+                       ReadPlacement(*received, state) &&
+                       state.placement.mode != NetPlacementMode::None;
     auto released = world_.ReleaseReceivedActor(actor);
     if (moves) {
         world_.SetReceivedVelocity(actor, state.velocity); // 이제 이쪽이 이어서 움직인다
@@ -307,6 +309,16 @@ void NetWorldReceiver::Release(ObjectHandle actor) noexcept {
 
     if (Received* entry = received_.Find(actor); entry != nullptr) {
         entry->releasing = true;
+        releasing_ = true;
+        return;
+    }
+
+    // 번호를 받기 전에 끝난 명단의 구성원이다.
+    const auto level = world_.GetActorLevel(actor);
+    if (ReceivedLevel* entry = level ? FindLevel(level.Value()) : nullptr;
+        entry != nullptr && !entry->unreleased.Contains(actor)) {
+        auto kept = entry->unreleased.TryPushBack(actor);
+        ROCKS_ASSERT(kept); // 자리를 잡아 두었고 구성원마다 한 번이다
         releasing_ = true;
     }
 }
@@ -367,14 +379,15 @@ void NetWorldReceiver::OnActor(void* context, World& world, const ActorNotice& n
 
         break;
     case ActorNoticeKind::Ending:
-        if (playing && !self.Find(notice.actor).IsNull()) {
+        if (playing && !self.Find(notice.actor).IsNull() && !self.IsInLeavingLevel(notice.actor)) {
             self.WarnDestroyed(notice.actor);
         }
 
         break;
     case ActorNoticeKind::ComponentRemoving:
         // 서버가 뺀 부분은 이미 표에 없다.
-        if (playing && self.IsReceivedPart(notice.actor, notice.object)) {
+        if (playing && self.IsReceivedPart(notice.actor, notice.object) &&
+            !self.IsInLeavingLevel(notice.actor)) {
             self.WarnDestroyed(notice.object);
         }
 
@@ -385,11 +398,13 @@ void NetWorldReceiver::OnActor(void* context, World& world, const ActorNotice& n
 }
 
 bool NetWorldReceiver::IsReleased(ObjectHandle actor) const noexcept {
-    return world_.IsActorReceived(actor) && Find(actor).IsNull();
+    // 번호를 아직 받지 않았거나 서버가 닫은 레벨의 것은 여전히 서버의 것이다.
+    return world_.IsActorReceived(actor) && !world_.IsActorHeldByServer(actor);
 }
 
 bool NetWorldReceiver::IsLocalCopy(ObjectHandle actor, ObjectHandle component) const noexcept {
-    if (IsReceivedPart(actor, component)) {
+    // 저장된 것은 번호를 받기 전에도, 복제를 끈 Actor에서도 서버에 짝이 있다.
+    if (IsReceivedPart(actor, component) || world_.GetPlacedIndex(component) != 0) {
         return false;
     }
 
@@ -405,12 +420,14 @@ bool NetWorldReceiver::IsLocalCopy(ObjectHandle actor, ObjectHandle component) c
 }
 
 void NetWorldReceiver::CheckLocal(ObjectHandle actor) noexcept {
-    // 배치된 Actor는 서버에도 있다(NW6e).
-    if (world_.HasActorAuthority(actor) || world_.IsActorFromLevel(actor) || IsReleased(actor)) {
+    // 레벨에 놓인 Actor는 서버에도 있다. 저장된 component를 가릴 수 있으면 더한 것만 본다.
+    const bool fromLevel = world_.IsActorFromLevel(actor);
+    if (world_.HasActorAuthority(actor) || IsReleased(actor) ||
+        (fromLevel && !world_.IsActorPlacedInNetLevel(actor))) {
         return;
     }
 
-    if (!world_.IsActorReceived(actor) && world_.IsReplicatedClass(actor)) {
+    if (!fromLevel && !world_.IsActorReceived(actor) && world_.IsReplicatedClass(actor)) {
         WarnLocal(actor);
         return;
     }

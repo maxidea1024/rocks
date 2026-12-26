@@ -139,10 +139,13 @@ public:
                                                          const NetLateMemberDesc& desc,
                                                          const NetValueContext& context) noexcept;
 
-    // 명단에 없지만 복제하던 객체가 저장에서 이미 없어졌다. 받는 쪽에서도 없앤다. 오류: 이미 있으면
-    // AlreadyExists, 옛 번호나 빈 ID면 InvalidArgument, OutOfMemory.
-    ROCKS_NETREPLICATION_API Result<void> AddEndedLate(NetServerLevelId level,
-                                                       const Guid& entity) noexcept;
+    // 지금 복제하지 않는 객체가 없어졌다. 받는 쪽에서도 없앤다. 저장에서 이미 없어졌거나, 앞의
+    // 복제가 Detached로 끝난 뒤에 없어진 것이다. member는 명단의 자리다(NetLateMemberDesc와 같다).
+    // 실패하면 아무것도 바뀌지 않는다. 오류: 아직 복제하거나 이미 파괴로 끝냈으면 AlreadyExists,
+    // 옛 번호, 빈 ID, 다른 자리면 InvalidArgument, OutOfMemory.
+    ROCKS_NETREPLICATION_API Result<void>
+    AddEndedLate(NetServerLevelId level, const Guid& entity,
+                 uint32 member = NetLateMemberDesc::NotInRoster) noexcept;
 
     // LevelReport 하나를 처리한다. Retry면 같은 메시지를 다시 넣는다. 반영한 곳 다음부터 잇는다.
     // 다른 월드의 것은 버리고 Accepted다.
@@ -189,7 +192,8 @@ private:
         uint64 partsHash = 0;
         // 켜고 끝낼 때마다 오른다. 1부터다.
         uint32 revision = 0;
-        uint32 index = 0; // 마지막에 켰을 때의 자리다
+        // 마지막에 켰을 때의 자리다. 끝난 뒤에 파괴로 바꿨으면 0이다.
+        uint32 index = 0;
         uint32 member = NetLateMemberDesc::NotInRoster;
         NetMemberEnd end = NetMemberEnd::None;
     };

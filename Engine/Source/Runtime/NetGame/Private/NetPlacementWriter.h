@@ -68,6 +68,9 @@ private:
     // 부모의 이동을 볼지도 여기서 정한다.
     Result<void> ReadRoot(ObjectHandle actor, NetObjectId object, ObjectHandle root, bool follows,
                           bool last, NetPlacement& next, Transform& world, bool& hasWorld) noexcept;
+    // 위치를 복제하지 않도록 저장된, 레벨에 놓인 Actor인지다. 받는 쪽도 저장된 자리에 두므로 켤
+    // 때까지 자리를 보내지 않는다.
+    bool IsKeptInPlace(ObjectHandle actor) const noexcept;
     void FindFields(ObjectHandle transform) noexcept;
     // 배치와 속도를 처음부터 보내는 레코드에만 싣거나 언제나 싣는다.
     Result<void> SendOnlyFirst(ObjectHandle transform, bool first) noexcept;

@@ -170,7 +170,8 @@ public:
     //
     // 이미 파괴 요청한 객체면 마지막으로 담은(BeginPass) 값이 간다. 지금 값을 남기려면 파괴
     // 요청보다 먼저 부른다. 처음 상태를 한 번도 다 담지 못한 subobject(파괴 요청했거나 메모리가
-    // 없을 때)는 빠지고, 루트가 그렇다면 Unregister와 같다.
+    // 없을 때)는 빠지고, 루트가 그렇다면 Unregister와 같다. 레벨의 객체는 그래도 마지막 값 없이
+    // 남긴다. 받는 쪽에서 지우면 되살릴 길이 없다.
     ROCKS_NETREPLICATION_API void StopReplication(NetObjectId id,
                                                   const NetValueContext& context) noexcept;
 
@@ -485,6 +486,8 @@ private:
         NetObjectFilter filter = NetObjectFilter::Always;
         bool required = false;
         bool keepWhenOutOfScope = false;
+        // Dying으로 끝나도 파괴가 아니라 Detached로 알린다. 남기려던 레벨의 객체에만 있다.
+        bool keptWhenDying = false;
         bool touched = false;   // touched_에 있다
         bool switching = false; // switching_에 있다
     };
@@ -641,6 +644,8 @@ private:
                           const NetValueContext& context) noexcept;
     // Live인 객체의 등록을 푼다. 아는 연결이 없으면 자리도 놓는다.
     void EndSlot(uint32 index) noexcept;
+    // Dying인 객체를 아는 연결에 알릴 NetRecordEnd다.
+    static uint8 DyingEnd(const Slot& slot) noexcept;
     void RetireSlot(uint32 index) noexcept;
     void RetireStopped() noexcept;
     void ClearSlot(uint32 index) noexcept;

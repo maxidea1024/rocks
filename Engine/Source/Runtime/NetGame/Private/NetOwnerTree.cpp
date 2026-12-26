@@ -64,7 +64,7 @@ bool NetOwnerTree::IsGone(ObjectHandle actor) const noexcept {
     // 전에 시작 표시를 내린다.
     auto state = world_.GetActorState(actor);
     return !state ||
-           (state.Value() == ActorState::PendingDestroy && !world_.IsActorStartAnnounced(actor));
+           (state.Value() == ActorState::PendingDestroy && !world_.IsActorAnnounced(actor));
 }
 
 ObjectHandle NetOwnerTree::OwnerOf(ObjectHandle actor) const noexcept {
@@ -137,7 +137,7 @@ void NetOwnerTree::Settle(uint32 index) noexcept {
         const ObjectHandle actor = nodes_[index].actor;
         const ObjectHandle owner = OwnerOf(actor);
         // 시작하지 않은 Actor는 소유자가 바뀌어도 알리지 않는다.
-        bool unsettled = !world_.IsActorStartAnnounced(actor);
+        bool unsettled = !world_.IsActorAnnounced(actor);
         uint32 parent = owner.IsNull() ? 0 : Find(owner);
         uint32 added = 0;
         if (!owner.IsNull() && parent == 0) {

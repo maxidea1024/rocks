@@ -62,7 +62,7 @@ struct ClientWorld {
     uint64 nowNs = 0;
 };
 
-// 같은 서버에 붙은 또 하나의 클라이언트다. 잃지 않고, 큰 메시지는 받지 않는다.
+// 같은 서버에 붙은 또 하나의 클라이언트다. 잃지 않는다.
 struct OtherClient {
     explicit OtherClient(ServerWorld& server,
                          Span<const WorldSubsystemType> subsystems = {}) noexcept;
@@ -70,9 +70,15 @@ struct OtherClient {
     // 서버가 마지막으로 담은 상태를 옮기고 수신 단계를 돈다.
     void Receive() noexcept;
 
+    ObjectHandle Remote(ObjectHandle actor) noexcept {
+        return client.Find(server.Find(actor));
+    }
+
     ServerWorld& server;
     ClientWorld client;
     uint32 connection = 0;
+    // 신뢰 메시지(큰 레코드와 레벨)도 주고받는다.
+    bool takesMessages = false;
 
 private:
     uint64 packet_ = 0;
@@ -86,9 +92,9 @@ struct HeldPacket {
 
 // 서버와 클라이언트 World, 그 사이의 연결 하나다.
 struct WorldLink {
-    // subsystems는 두 World가 모두 쓴다.
-    explicit WorldLink(bool playing = true,
-                       Span<const WorldSubsystemType> subsystems = {}) noexcept;
+    // subsystems는 두 World가 모두 쓴다. save는 서버의 것이다.
+    explicit WorldLink(bool playing = true, Span<const WorldSubsystemType> subsystems = {},
+                       WorldSaveSource* save = nullptr) noexcept;
 
     // 서버의 지금 상태를 모두 옮기고 클라이언트의 수신 단계를 돈다. 메모리가 없어 읽지 못한 패킷은
     // 잃은 것으로 하고 거짓이다.
@@ -116,6 +122,8 @@ struct WorldLink {
     uint32 connection = 0;
     // Exchange가 만난, 메모리가 아닌 오류다.
     ErrorCode error = ErrorCode::None;
+    // 거짓이면 신뢰 메시지가 어느 쪽으로도 가지 않는다. 늦는 것을 흉내 낸다.
+    bool sendsMessages = true;
     // 정하면 Exchange의 패킷을 이 비율(%)로 잃는다.
     RandomStream* loss = nullptr;
     uint32 lossPercent = 0;

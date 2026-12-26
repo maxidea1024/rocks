@@ -415,15 +415,39 @@ Result<NetObjectId> NetServerLevels::AddLate(NetServerLevelId id, const NetLateM
     return Added::Success(NetObjectId(index, owner_->slots_[index].generation));
 }
 
-Result<void> NetServerLevels::AddEndedLate(NetServerLevelId id, const Guid& entity) noexcept {
+Result<void> NetServerLevels::AddEndedLate(NetServerLevelId id, const Guid& entity,
+                                           uint32 number) noexcept {
     owner_->RequireNotSending();
+    // 회수된 객체의 끝을 먼저 적는다.
+    owner_->DropLostObjects(owner_->revision_ + 1);
     Level* level = LevelOf(id);
-    if (level == nullptr || entity == Guid{}) {
+    const bool listed = number != NetLateMemberDesc::NotInRoster;
+    if (level == nullptr || entity == Guid{} || (listed && number >= level->members.Size())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (level->lateOf.Contains(entity)) {
+    const uint32* found = level->lateOf.Find(entity);
+    if (found != nullptr && level->lates[*found].member != number) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if ((found != nullptr && level->lates[*found].end != NetMemberEnd::Detached) ||
+        (listed && level->members[number].end != NetMemberEnd::Detached)) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (found != nullptr) {
+        Late& late = level->lates[*found];
+        late.end = NetMemberEnd::Destroyed;
+        // 옛 자리의 끝을 듣는 연결이 이 판까지 들은 것으로 적히지 않게 한다(NoteForgotten).
+        late.index = 0;
+        ++late.revision;
+        if (listed) {
+            level->members[number].end = NetMemberEnd::Destroyed;
+        }
+
+        MarkDirty(id.number);
+        return Result<void>::Success();
     }
 
     if (auto grown = level->lates.TryEnsureCapacity(level->lates.Size() + 1); !grown) {
@@ -436,7 +460,12 @@ Result<void> NetServerLevels::AddEndedLate(NetServerLevelId id, const Guid& enti
     }
 
     (void)level->lates.TryPushBack(
-        Late{.entity = entity, .revision = 1, .end = NetMemberEnd::Destroyed});
+        Late{.entity = entity, .revision = 1, .member = number, .end = NetMemberEnd::Destroyed});
+    if (listed) {
+        level->members[number].late = at + 1;
+        level->members[number].end = NetMemberEnd::Destroyed;
+    }
+
     MarkDirty(id.number);
     return Result<void>::Success();
 }

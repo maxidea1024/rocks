@@ -69,10 +69,11 @@ private:
 };
 
 struct ServerWorld {
-    // subsystems는 World가 끝날 때까지 있어야 한다.
+    // subsystems와 save는 World가 끝날 때까지 있어야 한다.
     explicit ServerWorld(const NetServerReplicationDesc& desc = {}, bool open = true,
                          Span<const WorldSubsystemType> subsystems = {},
-                         WorldTypes set = WorldTypes::Fixtures) noexcept;
+                         WorldTypes set = WorldTypes::Fixtures,
+                         WorldSaveSource* save = nullptr) noexcept;
     ~ServerWorld();
 
     // 복제를 연다.

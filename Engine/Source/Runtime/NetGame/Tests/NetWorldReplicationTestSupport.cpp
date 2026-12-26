@@ -82,7 +82,8 @@ WorldTypeSet::~WorldTypeSet() {
 }
 
 ServerWorld::ServerWorld(const NetServerReplicationDesc& options, bool open,
-                         Span<const WorldSubsystemType> subsystems, WorldTypes set) noexcept
+                         Span<const WorldSubsystemType> subsystems, WorldTypes set,
+                         WorldSaveSource* save) noexcept
     : types(allocator), modules(types, allocator), typeSet(types, modules, allocator, set),
       desc(options) {
     REQUIRE(TryRegisterNetReplicationStats());
@@ -97,6 +98,7 @@ ServerWorld::ServerWorld(const NetServerReplicationDesc& options, bool open,
     REQUIRE(made);
     world = Move(made.Value());
     REQUIRE(world->Initialize());
+    REQUIRE(world->SetSaveSource(save));
     REQUIRE(world->BeginPlay());
     if (open) {
         REQUIRE(Open());

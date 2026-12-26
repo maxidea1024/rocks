@@ -332,6 +332,7 @@ void NetWorldReceiver::PrepareSpawn(NetObjectId id, ObjectHandle root) noexcept 
 }
 
 bool NetWorldReceiver::Place(NetObjectId id, ObjectHandle root) noexcept {
+    SettleSavedParts(id, root); // 통지를 받은 코드가 바꿀 수 있으므로 그 뒤에 찾는다
     Received* entry = received_.Find(root);
     ReceivedState state;
     if (entry == nullptr || !ReadPlacement(*entry, state)) {
@@ -340,11 +341,17 @@ bool NetWorldReceiver::Place(NetObjectId id, ObjectHandle root) noexcept {
 
     const NetPlacement& placement = state.placement;
     const bool follows = placement.Follows();
-    if (!follows && entry->follows == placement.follows) {
+    // 자리가 없으면 속도도 없다. 위치를 복제하지 않는, 레벨에 놓인 물체를 멈추지 않는다.
+    const bool hasPlace = placement.mode != NetPlacementMode::None;
+    // 레벨에 놓인 것은 처음 자리를 정한 적이 없고, 저장된 대로 서버가 옮기는 것일 수 있다.
+    const bool settled = entry->placed || !entry->bound;
+    if (!follows && settled && entry->follows == placement.follows) {
         // 이쪽이 옮기는 객체다. 처음 자리는 끝내기 전에 정했고 처음 속도만 준다.
         if (!entry->placed) {
             entry->placed = true;
-            world_.SetReceivedVelocity(root, state.velocity);
+            if (hasPlace) {
+                world_.SetReceivedVelocity(root, state.velocity);
+            }
         }
 
         return true;
@@ -357,7 +364,7 @@ bool NetWorldReceiver::Place(NetObjectId id, ObjectHandle root) noexcept {
         (void)world_.SetActorMovedByServer(root, true);
     }
 
-    if (placement.mode != NetPlacementMode::None && !MoveRoot(id, root, *entry, placement, speed)) {
+    if (hasPlace && !MoveRoot(id, root, *entry, placement, speed)) {
         return false;
     }
 
@@ -368,7 +375,10 @@ bool NetWorldReceiver::Place(NetObjectId id, ObjectHandle root) noexcept {
         (void)world_.SetActorMovedByServer(root, false);
     }
 
-    world_.SetReceivedVelocity(root, state.velocity);
+    if (hasPlace) {
+        world_.SetReceivedVelocity(root, state.velocity);
+    }
+
     return true;
 }
 
@@ -485,6 +495,7 @@ void NetWorldReceiver::NoteSample(Received& entry, ObjectHandle root, ObjectHand
 }
 
 bool NetWorldReceiver::Hold(NetObjectId id, ObjectHandle root) noexcept {
+    SettleSavedParts(id, root);
     const Received* entry = received_.Find(root);
     ReceivedState state;
     if (entry == nullptr || !ReadPlacement(*entry, state)) {

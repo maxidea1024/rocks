@@ -883,6 +883,16 @@ void World::KeepReplicationForRegeneration(ActorRecord& record) noexcept {
     }
 }
 
+bool World::IsActorBeingRegenerated(ObjectHandle actor) const noexcept {
+    for (const RegenerationSlot& slot : regenerationSlots_) {
+        if (!slot.filled && !slot.released && slot.actor == actor) {
+            return !actor.IsNull();
+        }
+    }
+
+    return false;
+}
+
 usize World::FindOpenRegenerationSlot(Guid entity) const noexcept {
     for (usize index = 0; index < regenerationSlots_.Size(); ++index) {
         const RegenerationSlot& slot = regenerationSlots_[index];

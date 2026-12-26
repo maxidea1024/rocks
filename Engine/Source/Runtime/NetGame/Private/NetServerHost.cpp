@@ -1,5 +1,6 @@
 #include "NetServerHost.h"
 
+#include "NetConnectionSender.h"
 #include "NetGameLog.h"
 #include "NetHostShared.h"
 #include "NetJoinOptions.h"
@@ -80,24 +81,6 @@ Result<PlayerJoinInfo> MakeJoinInfo(NetSessionPlayer& player, bool masksAddresse
     info.developer = (player.AuthFlags() & NetAuthDeveloper) != 0;
     return Made::Success(info);
 }
-
-// 큰 레코드를 한 연결의 신뢰 메시지로 보낸다.
-class ConnectionSender final : public NetMessageSender {
-public:
-    explicit ConnectionSender(NetConnection& connection) noexcept : connection_(connection) {
-    }
-
-    Result<uint32> TrySendMessage(Span<const uint8> message) noexcept override {
-        return connection_.TrySendMessage(message);
-    }
-
-    NetMessageRoom MessageRoom() const noexcept override {
-        return connection_.MessageRoom();
-    }
-
-private:
-    NetConnection& connection_;
-};
 
 } // namespace
 
@@ -348,12 +331,17 @@ void NetServerHost::Replicate() noexcept {
     replication_->Replication().SetTrafficDetail(settings.fieldStats);
     replication_->Replication().AdvanceTraffic(session_.Endpoint().NowNs());
     replication_->Replication().ReportMissingTargets(session_.Endpoint().NowNs());
+    const NetServerLevels& levels = replication_->Replication().Levels();
     for (const Entry& entry : players_) {
         NetSessionPlayer* player =
             entry.link != 0 && !entry.left ? session_.FindPlayer(entry.connectionId) : nullptr;
         if (player != nullptr) {
-            ConnectionSender sender(player->Connection());
-            replication_->SendLargeRecords(entry.link, sender);
+            NetConnectionSender sender(player->Connection());
+            replication_->SendMessages(entry.link, sender);
+            if (levels.MismatchOf(entry.link) != nullptr) {
+                // 다른 내용의 레벨로는 이어 갈 수 없다. 까닭은 등록한 쪽이 남겼다.
+                player->Connection().Close(NetCloseReason::ContentMismatch);
+            }
         }
     }
 }
@@ -406,6 +394,14 @@ bool NetServerHost::WriteFrames(NetSessionPlayer& player, NetPacketWriter& packe
 
 NetFrameOutcome NetServerHost::OnMessage(NetSessionPlayer& player,
                                          Span<const uint8> message) noexcept {
+    if (!message.IsEmpty() && message[0] == NetLevelReportMessageKind) {
+        // World를 바꾸는 동안이면 엇갈린 것이다. 앞 World의 레벨은 이제 없다.
+        const uint32 sender = ReplicationLinkOf(player.Id());
+        return sender != 0 ? replication_->Replication().Levels().ReadReport(
+                                 sender, message, &session_.Endpoint().Stats().Host())
+                           : NetFrameOutcome::Accepted;
+    }
+
     NetStateRequest request;
     if (checksumInterval_ == 0 || !ReadStateRequest(message, request)) {
         return NetFrameOutcome::Rejected;

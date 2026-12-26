@@ -2,16 +2,20 @@
 
 #include "NetComponentWriter.h"
 #include "NetOwnerTree.h"
+#include "NetPlacedParts.h"
 #include "NetPlacementSource.h"
 #include "NetPlacementWriter.h"
 #include "NetReplicatedTypes.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/InlineArray.h>
 #include <Core/Memory/UniquePtr.h>
+#include <NetReplication/NetServerLevels.h>
 #include <NetReplication/NetServerReplication.h>
 #include <World/ActorObserver.h>
 #include <World/ActorReplication.h>
+#include <World/WorldTypes.h>
 
 namespace rocks::net {
 
@@ -29,7 +33,7 @@ namespace rocks::net {
 //   replication.Prepare();
 //   replication.SyncPlayer(connection.Value(), controller, pawn);
 //   replication.Capture(tick);
-//   replication.SendLargeRecords(connection.Value(), sender);
+//   replication.SendMessages(connection.Value(), sender);
 //   // 그다음 세션의 송신이 WriteState를 부른다
 class ROCKS_NETGAME_API NetWorldReplication {
 public:
@@ -39,9 +43,10 @@ public:
     NetWorldReplication(const NetWorldReplication&) = delete;
     NetWorldReplication& operator=(const NetWorldReplication&) = delete;
 
-    // 한 번 부른다. 이미 시작한 Actor는 다음 Prepare가 등록한다. 오류:
-    // NetReplicatedTypes::TryBuild, NetServerReplication::TryInitialize, World::AddActorObserver의
-    // 오류. 실패하면 없앤다.
+    // 한 번 부른다. 이미 시작한 Actor는 다음 Prepare가 등록한다. 레벨에 놓인 Actor는 이 뒤에 올린
+    // 레벨의 것만 복제한다. 그래서 맵을 올리기 앞에 부른다. 오류: NetReplicatedTypes::TryBuild,
+    // NetServerReplication::TryInitialize, World::AddActorObserver, World::AddLevelListener의 오류.
+    // 실패하면 없앤다.
     Result<void> TryOpen(const NetServerReplicationDesc& desc) noexcept;
 
     // NetServerReplication의 같은 이름 함수다. 오류: 그 오류와 OutOfMemory.
@@ -69,7 +74,8 @@ public:
     // 등록하지 않은 actor가 왜 복제되지 않는지 한 구절로 쓴다(net.object).
     void WhyNotReplicated(ObjectHandle actor, StringBuilderBase& out) const noexcept;
 
-    void SendLargeRecords(uint32 connection, NetMessageSender& sender) noexcept;
+    // 레벨의 번호와 큰 레코드다. 레벨이 먼저다.
+    void SendMessages(uint32 connection, NetMessageSender& sender) noexcept;
     bool WriteState(uint32 connection, NetPacketWriter& packet) noexcept;
 
     NetServerReplication& Replication() noexcept {
@@ -95,12 +101,76 @@ private:
         NetObjectId pawn{};
     };
 
+    // 편입을 끝낸, 명단이 있는 Level 하나다.
+    struct PlacedLevel {
+        ObjectHandle level{};
+        NetServerLevelId id{};
+        // 등록할 때까지 기다리는 동안 다시 계산하지 않는다.
+        NetLevelFacts facts;
+        // 여기까지 등록했거나 끝난 것으로 적었다.
+        uint32 nextMember = 0;
+        usize nextRemoved = 0;
+        bool published = false;
+        bool refused = false;
+        bool toldFull = false;
+        // 번호가 모자라 켜지 못한 Actor가 있다. 다음 Prepare가 이 레벨만 다시 맞춘다.
+        bool resync = false;
+    };
+
+    // 등록하지 않은 채 없어진, 레벨에 놓인 Actor다. 클라이언트의 것도 없애야 한다.
+    struct GoneActor {
+        ObjectHandle level{};
+        Guid entity{};
+        // 재생성하느라 끝난 것이면 그 Actor다. 새 Actor가 생기지 않았을 때만 알린다.
+        ObjectHandle regenerated{};
+    };
+
     static void OnActor(void* context, World& world, const ActorNotice& notice) noexcept;
+    static void OnLevel(void* owner, World& world, ObjectHandle level, LevelChange change) noexcept;
+
+    // --- 레벨에 놓인 Actor(NetWorldReplicationLevels.cpp) ---
+
+    PlacedLevel* FindLevel(ObjectHandle level) noexcept;
+    const PlacedLevel* FindLevel(ObjectHandle level) const noexcept;
+    // 편입을 끝낸 level의 등록을 시작한다. 명단이 없으면 아무것도 하지 않는다.
+    void AddLevel(ObjectHandle level) noexcept;
+    void RemoveLevel(ObjectHandle level) noexcept;
+    void RescanLevels() noexcept;
+    // 메모리나 번호가 없어 멈춘 등록을 잇는다.
+    void AdvanceLevels() noexcept;
+    void AdvanceLevel(PlacedLevel& entry) noexcept;
+    // 보내기 시작한 level의 Actor마다 등록과 바라는 복제가 다르면 맞춘다.
+    void SyncLevel(ObjectHandle level) noexcept;
+    Result<void> TryAddLevel(PlacedLevel& entry) noexcept;
+    // 이 레벨을 복제하지 않는다. 다시 올려야 풀린다.
+    void RefuseLevel(PlacedLevel& entry, StringView why, ErrorCode error) noexcept;
+    // 구성원 하나를 등록하거나 끝난 것으로 적는다. 다음에 다시 해야 하면 거짓이다.
+    bool RegisterMember(PlacedLevel& entry, uint32 member) noexcept;
+    // 번호가 모자란다고 레벨마다 한 번 알린다.
+    void ReportFull(PlacedLevel& entry) noexcept;
+    // 명단의 자리다. 명단에 없으면 NetLateMemberDesc::NotInRoster다.
+    uint32 MemberOf(ObjectHandle level, const Guid& entity) const noexcept;
+    // 등록한 레벨의 Actor에 복제를 켰다.
+    void RegisterPlaced(ObjectHandle actor) noexcept;
+    Result<void> StartPlaced(const PlacedLevel& entry, ObjectHandle actor, uint32 member,
+                             bool late) noexcept;
+    // 등록하지 않은 actor가 없어지거나 클라이언트에서만 없앤다. 클라이언트의 것도 없애야 하면
+    // 적는다. 다음 Prepare가 알린다.
+    void NoteGone(ObjectHandle actor, bool regenerated) noexcept;
+    void SendGone() noexcept;
+    // 알렸거나 알릴 까닭이 없어졌다. 거짓이면 다음에 다시 본다.
+    bool TrySendGone(const GoneActor& gone) noexcept;
+
+    // --- Actor ---
 
     NetValueContext Context() const noexcept;
     // actor의 등록을 World가 바라는 대로 맞춘다. 등록한 것이면 거르기만 다시 적는다.
     void SyncActor(ObjectHandle actor) noexcept;
     void Register(ObjectHandle actor) noexcept;
+    // 다시 해도 같은 까닭으로 등록하지 못했다. 적고 알린다.
+    void RefuseActor(ObjectHandle actor, ErrorCode error) noexcept;
+    // baseParts_를 기본 부분으로 쓴다.
+    NetObjectDesc DescOf(ObjectHandle actor, const ActorReplication& settings) noexcept;
     void Unregister(ObjectHandle actor) noexcept;
     // 등록을 풀고 NetTransform과 상태 객체를 놓는다. 등록하지 않은 것이면 아무것도 하지 않는다.
     void EndObject(ObjectHandle actor) noexcept;
@@ -123,6 +193,8 @@ private:
     // World의 Actor를 모두 다시 맞춘다.
     void Sweep() noexcept;
     NetObjectFilter FilterOf(const ActorReplication& settings) noexcept;
+    // 클라이언트의 레벨에도 있지만 명단이 없어 가리킬 수 없는 Actor인지다.
+    bool IsInUnknownLevel(ObjectHandle actor) const noexcept;
     // 등록할 수 없는 자리의 Actor면 한 번 알리고 참이다.
     bool IsUnsupported(ObjectHandle actor) noexcept;
     // 부분 하나를 뺀 까닭을 아직 알리지 않았는지다. 기억할 메모리가 없으면 다음에도 참이다.
@@ -147,9 +219,15 @@ private:
     Array<uint32> toldPrefabs_;
     Array<TypeId> toldTypes_;
     Array<ObjectHandle> toldParts_;
+    Array<PlacedLevel> levels_;
+    Array<GoneActor> gone_;
+    // gone_을 늘릴 메모리가 없을 때 쓴다.
+    InlineArray<GoneActor, 32> spareGone_;
     // 메모리가 없어 못 한 등록이 있다. 다음 Prepare가 모두 훑는다.
     bool sweep_ = true;
+    bool rescanLevels_ = true;
     bool observing_ = false;
+    bool listening_ = false;
     bool captureFailed_ = false;
     bool verifyFailed_ = false;
     bool toldPlaced_ = false;
