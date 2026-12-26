@@ -3,6 +3,7 @@
 // 0 sweep. World·컴포넌트 공개 API만 쓰므로 Modular 시험에서도 돈다.
 #include "PhysicsBodyFixture.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/Quaternion.h>
 #include <World/Physics/WorldCollision.h>
 
@@ -179,6 +180,61 @@ TEST(PhysicsSweep_InitialOverlapReportsMtd) {
     CHECK(all.Value());
     REQUIRE(hits.Size() == 1u);
     CHECK(hits[0].startPenetrating && hits[0].blockingHit);
+}
+
+// 납작한 상자에 깊이 꽂힌 채 시작하는 긴 캡슐이다. Jolt가 밀어낼 방향을 잘못 찾는 자리가 있어도
+// 모두 시작 겹침이다.
+TEST(PhysicsSweep_DeepOverlapIsAlwaysInitial) {
+    constexpr double CapsuleRadius = 50.0;
+    constexpr double CapsuleHalfHeight = 150.0;
+    constexpr double Drop = 1000.0;
+    constexpr int32 Places = 100;
+    const Vec3d plateCenter(850.0, 0.0, 70.0);
+    BodyWorldFixture fixture;
+    REQUIRE(StartWorld(fixture));
+    World& world = *fixture.world;
+    const ObjectHandle plate =
+        fixture.SpawnShape<BoxComponent>([plateCenter](BoxComponent& box) noexcept {
+            (void)box.SetBoxExtent(Vec3d(250.0, 200.0, 10.0));
+            (void)box.SetRelativeLocation(plateCenter);
+            (void)box.SetCollisionResponseToChannel(CollisionChannel::Visibility,
+                                                    CollisionResponse::Block);
+        });
+    REQUIRE(!plate.IsNull());
+    const CollisionShape capsule = CollisionShape::Capsule(CapsuleRadius, CapsuleHalfHeight);
+    QueryParams discard;
+    discard.findInitialOverlaps = false;
+    const auto isStart = [](const HitResult& hit, const Vec3d& start) noexcept {
+        return hit.startPenetrating && hit.time == 0.0 && hit.location == start &&
+               hit.penetrationDepth >= 0.0 && Near(hit.normal.Length(), 1.0, NormalTolerance);
+    };
+    Array<HitResult> hits(fixture.allocator);
+    int32 wrong = 0;
+    for (const double side : {0.0, -0.00003, 0.001, 0.1}) {
+        for (const double height : {60.9, 61.0, 62.0}) {
+            for (int32 place = 0; place < Places; ++place) {
+                const Vec3d start(plateCenter.x + static_cast<double>(place), side, height);
+                const Vec3d end = start - Vec3d(0.0, 0.0, Drop);
+                HitResult hit;
+                const bool found =
+                    ShapeTraceFirst(world, start, end, Quatd(), capsule, Visibility, {}, hit);
+                wrong += found && isStart(hit, start) ? 0 : 1;
+                // 움직이지 않는 질의와 모두 모으는 질의도 같다.
+                const bool stays =
+                    ShapeTraceFirst(world, start, start, Quatd(), capsule, Visibility, {}, hit);
+                wrong += stays && isStart(hit, start) ? 0 : 1;
+                hits.Clear();
+                const auto all =
+                    ShapeTraceAll(world, start, end, Quatd(), capsule, Visibility, {}, hits);
+                wrong += all && hits.Size() == 1 && isStart(hits[0], start) ? 0 : 1;
+                wrong += ShapeTraceTest(world, start, end, Quatd(), capsule, Visibility, discard)
+                             ? 1
+                             : 0;
+            }
+        }
+    }
+
+    CHECK(wrong == 0);
 }
 
 // First는 시작 겹침 중 가장 깊은 것을 고른다(UE — MTD 거리가 더 음수인 쪽). 칸 순서와 반대로

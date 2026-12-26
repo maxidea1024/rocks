@@ -327,7 +327,8 @@ struct SuBlockedCase {
     int32 mode;
     int32 renderer;
     bool playRateScale;
-    StringView function;
+    // 메시지 subject(낮춘 포트 호출의 portType 이름)다.
+    StringView portType;
 };
 
 } // namespace
@@ -523,17 +524,18 @@ TEST(PlumeCook_SubUvOutputBinding) {
     }
 }
 
-// Automatic 설정(렌더러 정보 포트)과 커브(Curve 모드, 재생 배율 커브)는 PU8 전 막힌다: 메시지는
-// 낮춘 포트 호출 노드 하나, subject는 포트 함수 이름, callPath 첫 원소는 모듈 호출 노드다. 기본
+// Automatic 설정(렌더러 정보 포트)과 커브(Curve 모드, 재생 배율 커브)는 PU8e3 전 막힌다(09.11.12절
+// — 엔진 원본의 portType이 PU8 전 이름이라 등록된 포트 타입이 아니다): 메시지는 낮춘 포트 호출 노드
+// 하나의 PortTypeUnknown, subject는 portType 이름, callPath 첫 원소는 모듈 호출 노드다. 기본
 // 호출(static 핀에 저장 값 없음)은 Automatic·Linear·Sprite다.
 TEST(PlumeCook_SubUvBlocked) {
     constexpr int32 automatic = 0;
     const SuBlockedCase cases[] = {
-        {automatic, SubUvLinear, 0, false, "GetSubUVDetails"},
-        {automatic, SubUvLinear, SuMesh, false, "GetSubUVDetails"},
-        {automatic, SubUvDirectIndex, 0, false, "GetSubUVDetails"},
-        {SuManual, SubUvCurve, 0, false, "SampleCurve"},
-        {SuManual, SubUvInfiniteLoop, 0, true, "SampleCurve"},
+        {automatic, SubUvLinear, 0, false, "SpriteRendererInfo"},
+        {automatic, SubUvLinear, SuMesh, false, "MeshRendererInfo"},
+        {automatic, SubUvDirectIndex, 0, false, "SpriteRendererInfo"},
+        {SuManual, SubUvCurve, 0, false, "Curve"},
+        {SuManual, SubUvInfiniteLoop, 0, true, "Curve"},
     };
     ModuleBench bench;
     REQUIRE(bench.ready);
@@ -560,13 +562,15 @@ TEST(PlumeCook_SubUvBlocked) {
         function.update.Then(call);
         BenchFunctionCompile compiled(function, false);
         CHECK(!compiled.compiled.succeeded);
-        if (compiled.compiled.messages.Size() != 1) {
+        if (compiled.compiled.messages.Size() != 1 ||
+            compiled.compiled.messages[0] != PlumeCompileMessageCode::PortTypeUnknown ||
+            compiled.compiled.subjects[0].View() != test.portType) {
             compiled.compiled.PrintMessages();
         }
 
         REQUIRE(compiled.compiled.messages.Size() == 1);
-        CHECK(compiled.compiled.messages[0] == PlumeCompileMessageCode::UnsupportedFeature);
-        CHECK(compiled.compiled.subjects[0].View() == test.function);
+        CHECK(compiled.compiled.messages[0] == PlumeCompileMessageCode::PortTypeUnknown);
+        CHECK(compiled.compiled.subjects[0].View() == test.portType);
         CHECK(compiled.compiled.callHeads[0] == call);
         CHECK(compiled.compiled.nodes[0] != Guid{});
     }

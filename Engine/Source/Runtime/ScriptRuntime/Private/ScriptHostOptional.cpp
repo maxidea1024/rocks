@@ -4,6 +4,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Object/FunctionCall.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>
@@ -354,6 +355,37 @@ sparks::VmFaultKind ScriptHost::WriteOptionalZero(sparks::VmHostCall& call,
 
     for (usize slot = 0; slot <= inner; ++slot) {
         call.Scalars()[slot] = 0;
+    }
+
+    return sparks::VmFaultKind::None;
+}
+
+sparks::VmFaultKind ScriptHost::WriteOptionalMathResult(sparks::VmHostCall& call,
+                                                        const Binding& binding,
+                                                        const FunctionCall& invocation) noexcept {
+    const ValueType& type = invocation.Function().Schema().result.element;
+    const script_math::MathMirror* const mirror = script_math::FindMathMirror(type.type);
+    auto lease = registry_->Types().AcquireValueType(type.type, TypeKind::Struct);
+    const void* value = nullptr;
+    if (mirror == nullptr || !lease || !invocation.OptionalStructResult(lease.Value(), value)) {
+        return Fault(call, binding, "read the result", ErrorCode::TypeMismatch);
+    }
+
+    if (const sparks::VmFaultKind cleared = WriteOptionalZero(call, type);
+        cleared != sparks::VmFaultKind::None || value == nullptr) {
+        return cleared;
+    }
+
+    double values[script_math::MaxMathSlots] = {};
+    uint64 slots[script_math::MaxMathSlots] = {};
+    mirror->fromBox(value, values);
+    if (!script_math::SlotsFromValues(*mirror, values, slots)) {
+        return Fault(call, binding, "convert the result", ErrorCode::InvalidArgument);
+    }
+
+    call.Scalars()[0] = 1;
+    for (usize slot = 0; slot < mirror->slots; ++slot) {
+        call.Scalars()[1 + slot] = slots[slot];
     }
 
     return sparks::VmFaultKind::None;

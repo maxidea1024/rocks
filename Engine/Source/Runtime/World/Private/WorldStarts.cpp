@@ -52,13 +52,36 @@ void World::StartComponent(ObjectHandle component) noexcept {
     // 외부 instance 수명 통로 Start는 C++ OnStart 뒤, Borrow 밖이다(EI3b1a). Pending이면 Start 보류
     // — Tick은 CompleteExternalStart까지 켜지 않는다.
     const RuntimeExternalInstanceOps* startOps = nullptr;
+    bool waiting = false;
     auto started = With<Component>(component, [&](Component& value) noexcept {
+        value.OnFrameworkStart();
+        // 앞 hook이 끄거나 파괴했으면 시작하지 않는다. 다시 켜질 때 큐에 들어간다.
+        if (value.state_ != ComponentState::Initialized || !value.enabledApplied_) {
+            return false;
+        }
+
+        // 앞 hook이 읽기를 시작했으면 준비될 때까지 기다린다.
+        if (!value.IsReadyToStart()) {
+            waiting = true;
+            return false;
+        }
+
         value.OnStart();
         if (value.externalAwake_ && value.enabledApplied_ &&
             value.state_ == ComponentState::Initialized) {
             startOps = ExternalLifecycleOf(value, ExternalLifecycleHook::Start);
         }
+
+        return true;
     });
+    if (started && !started.Value()) {
+        if (waiting) {
+            QueueComponentStart(component);
+        }
+
+        return;
+    }
+
     if (started && startOps != nullptr) {
         ExternalLifecycleCall call = ExternalCall(ExternalLifecycleHook::Start);
         if (RunExternalLifecycle(component, *startOps, call) == ExternalLifecycleOutcome::Pending) {

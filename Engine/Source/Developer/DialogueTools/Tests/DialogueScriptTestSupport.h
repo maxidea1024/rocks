@@ -171,7 +171,7 @@ struct DialogueScene {
 
     bool MovePackage(StringView from, StringView to) noexcept {
         return Edit([&](commandlet_host::EditSession& session) noexcept {
-            AssetMoveResult result;
+            AssetMoveResult result(allocator);
             return session.service->Move(session.lock, from, to, result, &session.warnings, nullptr)
                 .IsOk();
         });

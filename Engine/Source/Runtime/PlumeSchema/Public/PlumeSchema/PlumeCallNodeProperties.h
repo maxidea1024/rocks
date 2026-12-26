@@ -6,6 +6,7 @@
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 #include <Object/AssetId.h>
+#include <Plume/PlumePortSpecifierValue.h>
 #include <PlumeSchema/PlumeFunctionDebugState.h>
 #include <PlumeSchema/PlumeGraphPin.h>
 
@@ -19,7 +20,7 @@ struct PlumeCallNodeProperties {
     ROCKS_GENERATED_BODY()
 
     explicit PlumeCallNodeProperties(Allocator& allocator) noexcept
-        : inputs(allocator), outputs(allocator) {
+        : inputs(allocator), outputs(allocator), specifiers(allocator) {
     }
 
     // 호출 이름이다(UE FunctionDisplayName). 그래프 안에서 고유하고 편집기가 정한다. 컴파일러는 이
@@ -36,6 +37,13 @@ struct PlumeCallNodeProperties {
     ROCKS_PROPERTY() PlumeFunctionDebugState debugState = PlumeFunctionDebugState::NoDebug;
     ROCKS_PROPERTY() Array<PlumeGraphPin> inputs;
     ROCKS_PROPERTY() Array<PlumeGraphPin> outputs;
+    // 포트 함수 호출이면 노드를 만들거나 갱신한 서술 판이다(PlumePortFunction::version — UE
+    // FunctionVersion, Docs/Design/Plume/09-DataPorts/09.7-Pu8aPortFoundation.ko.md 9.7.4절).
+    // 낮으면 PlumeUpgradePortCalls가 올린다. 스크립트 호출은 쓰지 않는다(0).
+    ROCKS_PROPERTY() uint32 functionVersion = 0;
+    // 포트 함수 specifier 값이다(key 차례, key 고유 — UE FunctionSpecifiers). 없는 key는 서술의
+    // 기본값이다. 스크립트 호출은 비운다.
+    ROCKS_PROPERTY() Array<PlumePortSpecifierValue> specifiers;
 };
 
 } // namespace rocks

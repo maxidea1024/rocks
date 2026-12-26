@@ -8,6 +8,8 @@
 
 namespace rocks {
 
+class PlumePortRuntime;
+
 // 시스템 인스턴스 하나의 실행 설정이다(Docs/Design/Plume/08-Simulation/
 // 08.16-Pu5bSimulationCore.ko.md 8.16.4·8.16.6절, 08.20-Pu5fTimeAndDeterminism.ko.md 8.20.3절).
 // - randomSeedOffset: 시드 offset(UE RandomSeedOffset — 컴포넌트 randomSeedOffset, 12장).
@@ -22,6 +24,9 @@ namespace rocks {
 // - ownerVelocity: 처음 소유자 속도(cm/s). 시스템 initialOwnerVelocityFromActor면 이전 위치가 없는
 //   첫 tick(첫 warmup tick 포함)이 Engine.Owner.Velocity로 쓴다(UE 첫 tick이 OwnerActor->
 //   GetVelocity를 읽는 것과 같다 — 8.19.1절). 유한해야 한다(아니면 InvalidArgument).
+// - userPorts: User 포트 근원마다 실행 객체다(User 근원만 센 차례 — Docs/Design/Plume/09-DataPorts/
+//   09.10-Pu8dPortRuntime.ko.md 9.10.3절, 실행 설정 기본 객체나 컴포넌트 override). 수가 다르거나
+//   null이 있으면 InvalidArgument다. 바꾸기는 PlumeSystemInstance::SetUserPorts다.
 //
 // 사용 예:
 //   PlumeInstanceSimSettings instanceSettings;
@@ -30,7 +35,8 @@ namespace rocks {
 //   instanceSettings.warmupTickDelta = 1.0f / 30.0f;
 //   auto instance = batch->AddInstance(instanceSettings);
 //
-// 수명: userValues는 AddInstance 동안만 유효하면 된다(인스턴스 User 저장소에 복사한다).
+// 수명: userValues는 AddInstance 동안만 유효하면 된다(인스턴스 User 저장소에 복사한다). userPorts
+// 배열은 복사하고, 가리키는 실행 객체는 인스턴스가 제거되거나 다른 객체로 바뀔 때까지 살아야 한다.
 struct PlumeInstanceSimSettings {
     int32 randomSeedOffset = 0;
     int32 warmupTickCount = -1;
@@ -38,6 +44,7 @@ struct PlumeInstanceSimSettings {
     Transform transform;
     Span<const PlumeSimUserParameter> userValues;
     Vec3d ownerVelocity = Vec3d::Zero();
+    Span<const PlumePortRuntime* const> userPorts;
 };
 
 } // namespace rocks

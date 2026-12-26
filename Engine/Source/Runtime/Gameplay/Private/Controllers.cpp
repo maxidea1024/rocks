@@ -370,10 +370,11 @@ void Controller::OnFrameworkEndPlay(EndPlayReason reason) noexcept {
 // --- PlayerController ---
 
 PlayerController::PlayerController(Allocator& allocator) noexcept
-    : Controller(allocator), streamingSourceShapes(allocator), actionInput_(allocator),
-      actionBindings_(allocator), haptics_(allocator), inputAssets_(allocator),
-      inputStack_(allocator), inputLayers_(allocator), stackConsumed_(allocator),
-      actorComponents_(allocator) {
+    : Controller(allocator), streamingSourceShapes(allocator), inputInterceptors_(allocator),
+      actionInput_(allocator), actionBindings_(allocator), haptics_(allocator),
+      inputAssets_(allocator), inputStack_(allocator), inputLayers_(allocator),
+      stackConsumed_(allocator), actorComponents_(allocator), controllerComponents_(allocator),
+      tickedComponents_(allocator) {
     wantsPlayerState = true;
     // pause 중에도 Tick한다(UE PlayerController.cpp:204 — TickPlayerInput·Tick).
     PrimaryTick().tick = true;
@@ -397,10 +398,41 @@ void PlayerController::SetPlayer(ObjectHandle localPlayer, const input::InputSta
     gestures_.Reset();
 }
 
+Result<void> PlayerController::AddInputInterceptor(PlayerInputInterceptor& interceptor) noexcept {
+    if (interceptingInput_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    return inputInterceptors_.Contains(&interceptor)
+               ? Result<void>::Failure(ErrorCode::AlreadyExists)
+               : inputInterceptors_.TryPushBack(&interceptor);
+}
+
+Result<void>
+PlayerController::RemoveInputInterceptor(PlayerInputInterceptor& interceptor) noexcept {
+    if (interceptingInput_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    for (usize index = 0; index < inputInterceptors_.Size(); ++index) {
+        if (inputInterceptors_[index] == &interceptor) {
+            return inputInterceptors_.TryRemoveAt(index);
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
 void PlayerController::OnTick(const TickContext& context) noexcept {
     // ① TickPlayerInput → ② OnPlayerTick(pause 중 생략) → ③ OnControllerTick(UE
     // PlayerController.cpp:5504–5519, 5636–5685).
     playerInput_ = inputSource_ != nullptr ? *inputSource_ : input::InputState();
+    interceptingInput_ = true;
+    for (PlayerInputInterceptor* const interceptor : inputInterceptors_) {
+        interceptor->OnPlayerInput(*this, playerInput_);
+    }
+
+    interceptingInput_ = false;
     // 제스처 인식은 입력 스냅숏 다음이다(UE UPlayerInput이 FGestureRecognizer를 부르는 자리).
     if (gestureRecognizerEnabled_) {
         gestures_.Update(playerInput_, static_cast<float>(context.unscaledDeltaSeconds));
@@ -463,6 +495,7 @@ void PlayerController::OnTick(const TickContext& context) noexcept {
         }
 
         OnPlayerTick(context);
+        TickControllerComponents(context);
     }
 
     OnControllerTick(context);

@@ -1,5 +1,6 @@
 #include "AudioEngineTestSupport.h"
 
+#include <Base/NumericLimits.h>
 #include <EngineAudio/AudioComponent.generated.h>
 #include <EngineAudio/AudioComponent.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
@@ -131,6 +132,81 @@ TEST(EngineAudioWorld_AutoDestroyKeepsReplayedComponent) {
         component, [](AudioComponent& audio) noexcept { audio.Stop(); }));
     CHECK(scope.RunUntilGone(component));
     REQUIRE(fixture.RunUntilIdle());
+}
+
+// 자리와 음량, 음높이를 정하면 그 자리에서 시작해 부모를 따라간다. 범위를 벗어난 값은 거절한다.
+TEST(EngineAudioWorld_SpawnSoundAttachedWithOptions) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    SpawnWorld scope(fixture);
+    REQUIRE(scope.world != nullptr && scope.audio != nullptr);
+    ObjectHandle actor;
+    const ObjectHandle root = scope.SpawnRooted(actor);
+    REQUIRE(!root.IsNull());
+    const auto place = [&](const Vec3d& location, const Vec3d& scale) noexcept {
+        return static_cast<bool>(
+            scope.world->With<SceneComponent>(root, [&](SceneComponent& scene) noexcept {
+                return scene.SetRelativeTransform(Transform(Quatd::Identity(), location, scale));
+            }));
+    };
+    REQUIRE(place(Vec3d(10.0, 0.0, 0.0), Vec3d(2.0, 2.0, 2.0)));
+    const SharedPtr<const SoundPcm> pcm =
+        MakeConstantPcm(fixture.allocator, SpawnSoundLevel, ShortSoundFrames);
+    const SoundSourceRef sound = MakeSound(fixture.allocator, pcm, false);
+
+    SoundAttachOptions options;
+    options.socket = "Muzzle";
+    options.place = Transform(Quatd::Identity(), Vec3d(14.0, 2.0, 0.0), Vec3d::One());
+    options.volume = 0.5f;
+    options.pitch = 1.5f;
+    auto spawned = scope.audio->SpawnSoundAttached(root, sound, options);
+    REQUIRE(spawned);
+    const auto isAt = [&](const Vec3d& expected) noexcept {
+        bool matches = false;
+        (void)scope.world->With<AudioComponent>(
+            spawned.Value(), [&](AudioComponent& audio) noexcept {
+                matches = (audio.WorldLocation() - expected).Length() < 1e-6 &&
+                          audio.volumeMultiplier == 0.5f && audio.pitchMultiplier == 1.5f &&
+                          audio.AttachSocketName() == "Muzzle";
+            });
+        return matches;
+    };
+    CHECK(isAt(Vec3d(14.0, 2.0, 0.0)));
+    REQUIRE(place(Vec3d(110.0, 0.0, 0.0), Vec3d(2.0, 2.0, 2.0)));
+    CHECK(isAt(Vec3d(114.0, 2.0, 0.0)));
+
+    SoundAttachOptions loud;
+    loud.volume = audio::MaxVoiceGain + 1.0f;
+    CHECK(scope.audio->SpawnSoundAttached(root, sound, loud).Error() == ErrorCode::InvalidArgument);
+    SoundAttachOptions low;
+    low.pitch = 0.0f;
+    CHECK(scope.audio->SpawnSoundAttached(root, sound, low).Error() == ErrorCode::InvalidArgument);
+    // 거절한 것은 컴포넌트를 남기지 않는다.
+    ObjectHandle quiet;
+    const ObjectHandle quietRoot = scope.SpawnRooted(quiet);
+    REQUIRE(!quietRoot.IsNull());
+    CHECK(scope.audio->SpawnSoundAttached(quietRoot, sound, loud).Error() ==
+          ErrorCode::InvalidArgument);
+    const ObjectHandle left = scope.world->FindComponent<AudioComponent>(quiet);
+    CHECK(left.IsNull() || scope.world->IsPendingDestroy(left));
+    REQUIRE(fixture.RunUntilIdle());
+}
+
+TEST(EngineAudio_MixFramesOfSeconds) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    const AudioEngineSubsystem& mixer = *fixture.audio;
+    CHECK(mixer.MixFramesOf(0.5) == TestRate / 2);
+    CHECK(mixer.MixFramesOf(0.0) == 0 && mixer.MixFramesOf(-1.0) == 0);
+    CHECK(mixer.MixFramesOf(platform::PlatformMath::QuietNaN<double>()) == 0);
+    CHECK(mixer.MixFramesOf(1e12) == NumericLimits<uint32>::Max());
+}
+
+// 장치가 없으면 기본 rate로 센다.
+TEST(EngineAudio_MixFramesWithoutADevice) {
+    AudioEngine fixture(DeterministicOptions(false));
+    REQUIRE(fixture.initialized);
+    CHECK(fixture.audio->MixFramesOf(1.0) == audio::DefaultMixSampleRate);
 }
 
 // 빈 사운드·SceneComponent가 아닌 대상은 InvalidArgument, 엔진 오디오가 없으면 NotReady이고 더한

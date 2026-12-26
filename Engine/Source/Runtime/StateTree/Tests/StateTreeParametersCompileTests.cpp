@@ -299,7 +299,7 @@ TEST(StateTreeParameters_CompileTemplate) {
     const Span<const StateTreePropertyCopy> intoA1 = ParameterCopies(templ, "A1");
     REQUIRE(intoA.Size() == 1 && intoA1.Size() == 1);
     CHECK(intoA[0].sourceHandle.source == Source::GlobalParameterData);
-    CHECK(intoA[0].kind == StateTreeCopyKind::Plain && !intoA[0].output);
+    CHECK(intoA[0].kind == PropertyCopyKind::Plain && !intoA[0].output);
     CHECK(intoA[0].source.slotAccess != nullptr && intoA[0].target.slotAccess != nullptr);
     CHECK(intoA1[0].sourceHandle.source == Source::StateParameterData);
     CHECK(SameHandle(intoA1[0].sourceHandle, a.parameterDataHandle));

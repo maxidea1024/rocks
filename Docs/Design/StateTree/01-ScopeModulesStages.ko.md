@@ -76,8 +76,9 @@ UE 5.8 `StateTreeModule`과 `GameplayStateTreeModule`의 런타임 몫이다. �
 
 | 모듈 | 위치 | 공개 의존 | 내용 |
 |---|---|---|---|
-| `StateTree` | `Engine/Source/Runtime/StateTree/` | `ObjectRuntime`·`CoreTypeBindings`·`AssetRuntime`·`CurveAssets`(consideration 응답 곡선)·`Tags`(태그 사전 `tags::TagDictionary` — Core·ObjectRuntime만 의존). private: `EngineAssets`·`ObjectSerialization` | 에셋, 노드 기반, 컴파일(template), instance data, 실행기, binding·매개변수, event·delegate, 표준 노드(Gameplay가 필요 없는 것) |
-| `GameplayStateTree` | `Engine/Source/Runtime/GameplayStateTree/` | `StateTree`·`World`·`Gameplay`·`Ai`·`GameplayTasks`. `Navigation`은 의존하지 않는다 — MoveTo task는 AiController `MoveTo`(Gameplay — 경로 추종)를 부르고 navmesh 질의는 그 뒤에 있다(UE는 `NavigationSystem` public이지만 쓰는 곳이 `AITask_MoveTo` 경유다) | `StateTreeComponent`·스키마 둘·`StateTreeAiComponent`, AI task·condition, behavior tree task 둘, World 객체를 쓰는 표준 노드(Actor property function, World 객체 handle을 보는 Object condition, DebugText — 나눔은 SR5 세부) |
+| `StateTree` | `Engine/Source/Runtime/StateTree/` | `ObjectRuntime`·`CoreTypeBindings`·`AssetRuntime`·`CurveAssets`(consideration 응답 곡선)·`PropertyBinding`(복사 규칙·값 복사 — 7.7절)·`Tags`(태그 사전 `tags::TagDictionary` — Core·ObjectRuntime만 의존). private: `EngineAssets`·`ObjectSerialization` | 에셋, 노드 기반, 컴파일(template), instance data, 실행기, binding·매개변수, event·delegate, 표준 노드(Gameplay가 필요 없는 것) |
+| `GameplayStateTree` | `Engine/Source/Runtime/GameplayStateTree/` | `StateTree`·`World`·`Gameplay`·`Ai`·`GameplayTasks`. `Navigation`은 의존하지 않는다 — MoveTo task는 `AiTaskMoveTo`(Ai)를 만들고 navmesh 질의는 그 뒤에 있다(UE는 `NavigationSystem` public이지만 쓰는 곳이 `AITask_MoveTo` 경유다) | `StateTreeComponent`·스키마 둘·`StateTreeAiComponent`, AI task·condition, behavior tree task 둘, World 객체를 쓰는 표준 노드(Actor property function, World 객체 handle을 보는 Object condition, DebugText — 나눔은 SR5 세부) |
+| `PropertyBinding` | `Engine/Source/Runtime/PropertyBinding/` | `ObjectRuntime` | 경로 세그먼트 `PropertyBindingSegment`와 경로 풀기 `PropertyBindingPath`, 바꾼 매개변수의 규칙 `PropertyBagOverrides`(11.17절), 복사 판정 `PropertyCopyRules`, 값 복사 `PropertyCopyValues`, 끝·종류 `PropertyCopy`·`PropertyCopyEnd`·`PropertyCopyKind`, 묶음 멤버와 객체 필드를 잇는 `PropertyBagObjectLink`(13.4절). behavior tree 스크립트 노드와 Smart Object의 정의 매개변수([SmartObject 7.3절](../SmartObject/07-EqsScriptCollection.ko.md))도 쓴다(UE `PropertyBindingUtils`가 따로인 것과 같다) |
 
 - 나눔은 Rocks 몫이다. UE `StateTreeModule`은 Engine·AIModule을 public 의존하고 DebugText task와 Object condition을 담지만, Rocks `StateTree`는 World를 모르고 World 객체를 쓰는 노드를 `GameplayStateTree`로 옮긴다. 시간은 Tick 인자로 받고, 문맥 객체와 태그 사전(`const tags::TagDictionary*` — 컴포넌트가 `World::Tags()`를 넘긴다)은 실행기 밖(스키마·컴포넌트)이 넣는다.
 - 이름공간은 `rocks`이고 로그 범주는 `LogStateTree`(UE 이름)다. 모듈 할당기는 두지 않는다. instance data는 그것을 가진 쪽(컴포넌트)의 allocator를 쓴다.
@@ -135,7 +136,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 | `FStateTreeNodeBase`·`FStateTreeTaskBase`·`FStateTreeConditionBase`·`FStateTreeEvaluatorBase`·`FStateTreeConsiderationBase`·`FStateTreePropertyFunctionBase` | 에셋 노드 `StateTreeNode`·`StateTreeTask`·`StateTreeCondition`·`StateTreeEvaluator`·`StateTreeConsideration`·`StateTreePropertyFunction`(리플렉션 클래스) + 실행 노드 `StateTreeRuntimeNode` 파생(C++ — SRD3) |
 | `FStateTreeInstanceData` | `StateTreeInstanceData` |
 | `FStateTreeExecutionContext`·`FStateTreeReadOnlyExecutionContext`·`FStateTreeMinimalExecutionContext`·`FStateTreeWeakExecutionContext`·`TStateTreeStrongExecutionContext` | `StateTreeExecutionContext`·`StateTreeReadOnlyExecutionContext`·(최소 문맥은 SR3에서 정함)·`StateTreeWeakExecutionContext`·`StateTreeStrongExecutionContext` |
-| `FStartParameters`·`FStateTreeExecutionExtension` | `StateTreeStartParameters`·`StateTreeExecutionExtension` |
+| `FStartParameters`·`FStateTreeExecutionExtension` | `StateTreeStartParameters`·`StateTreeTickScheduler` |
 | `EStateTreeRunStatus`·`EStateTreeStateType`·`EStateTreeStateSelectionBehavior`·`EStateTreeTransitionTrigger`·`EStateTreeTransitionType`·`EStateTreeTransitionPriority`·`EStateTreeTaskCompletionType`·`EStateTreeStateChangeType`·`EStateTreeFinishTaskType`·`EStateTreeExpressionOperand`·`EStateTreeSelectionFallback`·`EStateTreeTransitionChangeTypeRules`·`EStateTreeStateSelectionRules` | 같은 이름에서 `E`를 뗀다(`StateTreeRunStatus` 등) |
 | `FStateTreeStateHandle`·`FStateTreeIndex16`·`FStateTreeDataHandle` | `StateTreeStateHandle`·`StateTreeIndex16`·`StateTreeDataHandle` |
 | `FStateTreeActiveStates`·`FStateTreeExecutionFrame`·`FStateTreeTransitionResult` | `StateTreeActiveStates`·`StateTreeExecutionFrame`·`StateTreeTransitionResult` |
@@ -160,9 +161,9 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 | SR3 | event(대기열·소비·필요 event·OnEvent 전환·payload binding), delegate(dispatcher·listener·OnDelegate 전환), 전환 지연과 시작 인자 `RandomSeed`(실행 난수 stream — SRD35), 약한 실행 문맥, 일정 tick(잠들기) | SR2 |
 | SR4 | 연결 하위 트리(Linked·Subtree)·연결 에셋(LinkedAsset)과 frame, 연결 에셋 override, utility·무작위 선택(consideration), property function, consideration·property function의 평가 범위 data(condition 평가 범위는 SR1b)·실행 runtime data, 상태 선택 규칙(fallback NextSelectableSibling은 SR1b). SR4a–SR4e로 나눈다(10.1절) | SR3 |
 | SR5 | 표준 노드(1.1절 목록 중 World가 필요 없는 것) | SR4 |
-| SR6 | `GameplayStateTree`: `StateTreeComponent`(BrainComponent·gameplay task owner·override·event·일정 tick)·스키마 둘·AI 컴포넌트, AI task(MoveTo·RunEnvQuery)·AI condition, behavior tree task 둘, World 객체를 쓰는 표준 노드, 에셋 로드(33장)·패키지 왕복. DebugText task(UE `DrawDebugString`)는 화면 글자가 필요해 CR23(렌더 RS13)을 기다린다 — 그 전에는 들이지 않는다 | SR5, AI8 |
-| SR7 | 스크립트 노드(Sparks — UE `UStateTreeTaskBlueprintBase`·`ConditionBlueprintBase`·`EvaluatorBlueprintBase`·`ConsiderationBlueprintBase`)와 UObject instance data. **함수 리플렉션 FR3을 기다린다**(AI7과 같은 선행 — Sparks 연동 EI10) | SR6, EI10 |
-| SR8 | debugger trace·실행 기록(TraceSystem 위)과 실행 중 검증. 편집기 표시는 Strata, 화면 디버그 그리기는 CR23 | SR6, [trace 시스템](../TraceSystem.ko.md)(T 단계 — 기록 채널·분석) |
+| SR6 | `GameplayStateTree`: `StateTreeComponent`(BrainComponent·gameplay task owner·override·event·일정 tick)·스키마 둘·AI 컴포넌트, AI task(MoveTo·RunEnvQuery)·AI condition, behavior tree task 둘, World 객체를 쓰는 표준 노드, 에셋 로드(33장)·패키지 왕복. DebugText task는 화면 글자(엔진 런타임 45장)가 생긴 뒤 12.12절에서 더했다 | SR5, AI8 |
+| SR7 | 스크립트 노드(Sparks — UE `UStateTreeTaskBlueprintBase`·`ConditionBlueprintBase`·`EvaluatorBlueprintBase`·`ConsiderationBlueprintBase`)와 UObject instance data. 선행(함수 리플렉션 FR3, Sparks 연동 EI10)은 끝났다. SR7a–SR7d로 나눈다(13.1절) | SR6, EI10 |
+| SR8 | debugger trace·실행 기록(TraceSystem 위)과 실행 중 검증. 편집기 표시는 Strata, 화면 디버그 그리기는 CR23. SR8a–SR8c로 나눈다(14.1절) | SR6, [trace 시스템](../TraceSystem.ko.md)(T 단계 — 기록 채널·분석) |
 
 - 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push다. 세부는 그 단계 장에 쓴다(SR0 = 2장).
 - SR1은 UE 실행기 몫이 커서 SR1a(에셋·컴파일·instance data 배치 — 3장)·SR1b(실행기 핵심)·SR1c(시작 인자·나눠 부르는 Tick·요청 API)로 나눈다(SRD16).
@@ -186,6 +187,24 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 70(2026-12-26): 실행을 글로 적는 `DescribeStateTree`와 `StateTreeComponent::DescribeLogic` — [게임플레이 디버거](../GameplayDebugger/04-SystemCategories.ko.md) 4.2절.
+- 개정 69(2026-12-25): 다시 저장된 에셋을 쓰는 때 — 12.7절(SRD151).
+- 개정 68(2026-12-25): DebugText task — 12.12절(SRD150).
+- 개정 67(2026-12-23): binding 경로 세그먼트(`StateTreeBindingSegment` → `PropertyBindingSegment`, 형식 id는 그대로)와 경로 풀기, 바꾼 매개변수의 규칙을 `PropertyBinding`으로 옮김(1.2·7장). Smart Object의 정의 매개변수가 같이 쓴다.
+- 개정 66(2026-12-23): Smart Object의 상호작용([SmartObject 6장](../SmartObject/06-Interaction.ko.md))이 쓰는 것을 더함 — 6.2절 `StateTreeNode::RequiredSchema`, 12.4절 `StateTreeActorContext::SetObject`, 12.7절 `BuildStateTreeTemplates` 공개.
+- 개정 65(2026-12-23): 값 복사 코드를 공용 모듈 `PropertyBinding`으로 뗌(1.2절 — [AiRuntime 14.9절](../AiRuntime/14-ScriptNodes.ko.md) AI7c1이 함께 쓴다). 이름은 `StateTreeCopy*` → `PropertyCopy*`, `StateTreeObjectValueLink` → `PropertyBagObjectLink`. `StateTreePropertyCopy`는 `PropertyCopy`에서 파생하고, property ref 형식 판정은 `StateTreePropertyRefType::Of`가 됐다. 동작은 같다.
+- 개정 64(2026-12-23): SR8c — 14.7절(`StateTreeDebugSubsystem`, 바로 기록하는 `StateTreeRecorder`와 중단점, 시간 이동 `StateTreeDebugger`, 사건·글·실행 수의 상한, SRD146–SRD149). SR8b 리뷰 반영 — `StateTree.Instance`를 활성 경로와 함께 되풀이, 도는 중에 켠 채널의 활성 경로, 어긋난 World 시각, `MissingDefinitions`, 깨진 글과 겹친 형 id, 값의 글을 `StateTreeDebugText`로 모음.
+- 개정 63(2026-12-23): SR8b — 14.5·14.6절(trace 기록기 `StateTreeTraceRecorder`, 채널 `state_tree`·`state_tree.data`, 새 모듈 `StateTreeDebug`, SRD144·SRD145), `StateTreeTemplate::Number`. SR8a 리뷰 반영 — 소비한 event의 사본, host를 먼저 알림. SR7 시험 정정으로 13장의 `$init` 시점 문구를 고침.
+- 개정 62(2026-12-23): SR8 설계 — 14장(실행 사건과 관찰자, trace 채널 둘, `StateTreeDebug` 모듈, 디버거, SRD138–SRD143). SR8a 구현 — `StateTreeDebugObserver`, 주인 검사. 13.11절 리뷰 반영(`references`로 가는 binding은 `ref` 통째만).
+- 개정 61(2026-12-23): SR7d — 13.11절(스크립트의 property ref: `references`, `ReadReference`·`WriteReference`·`IsReferenceValid`, SRD136·SRD137), 8.7절(노드에도 `StateTreeParameterRef`)
+- 개정 60(2026-12-23): SR7c — 13.8절(이름표 셋, `ResolveStateLink`, `outputs`를 먼저 읽기 SRD135, C++ `RunStateTree`), property ref는 SR7d로 나눔.
+- 개정 59(2026-12-23): SR7b — 13.4–13.7절(값 옮기기의 기반 `ObjectFieldEdit`·`StateTreeObjectValueLink`, 다시 적용한 클래스 다시 잇기, 실행 상태를 되돌리는 때), 13.10절 시험.
+- 개정 58(2026-12-23): SR7 — 13장(스크립트 노드 설계 SRD129–SRD134, SR7a Sparks 필드와 `ObjectRefArray` 원소를 읽는 binding 구현), 7·8·12장 문구.
+- 개정 56(2026-12-23): SR6f — 12.10절(객체의 멤버를 읽는 binding, Core `ObjectFieldView`·`ResolveObjectValueLocation`, 객체 → Soft — SRD126–SRD128), 7장·11장 문구, SRD55 갱신, 시험 테이블.
+- 개정 55(2026-12-23): SR6e — 12.9절(behavior tree task 둘, `StateTreeTickScheduler::OnExternalRunFinished` — SRD124·SRD125), 시험 테이블.
+- 개정 54(2026-12-23): SR6d — 12.8절(MoveTo·RunEnvQuery task, `StateTreeBuildContext::HasBinding`, `World::FindComponent`의 interface 형식 — SRD122·SRD123), 시험 테이블.
+- 개정 53(2026-12-23): SR6c — 12.7절(에셋 참조, 로드와 시작 미루기, 매개변수, 바꾸기 표 — SRD120·SRD121), 시험 테이블.
+- 개정 52(2026-12-23): SR6b 구현 — 12.6절(스키마 기반 `SchemaType`, 갱신 밖 알림, 문맥 없는 멈춤, 첫 시작 안의 멈춤, 나가는 동안의 객체 — SRD116–SRD119), 시험 테이블.
 - 개정 51(2026-12-22): SR6 설계(12장) — SR6a–SR6f 나눔, World를 보는 객체 접근, 컴포넌트 스키마 둘, 외부 data 수집기, Actor property function, 컴포넌트(SRD111–SRD115).
 - 개정 50(2026-12-22): SR5c 리뷰 반영 — 옛 배치의 묶음을 지나는 binding은 컴파일 오류, property ref 번호는 묶음 배치까지 같을 때만 공유(8.2절), 나란히 도는 tree는 event 때문에 부모를 더 깨우지 않는다(11.17절), `copyParametersOnTick`과 자는 부모(11.18절).
 - 개정 49(2026-12-22): SR5c3 — binding 경로가 struct의 `PropertyBag` 멤버 안으로 내려간다(8.2절), RunParallel task의 `copyParametersOnTick`·`copyParametersOnExitState`(11.18절).

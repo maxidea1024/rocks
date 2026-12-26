@@ -138,6 +138,10 @@ public:
     // AlreadyExists, 할당 실패.
     Result<uint32> AddPendingFolder(uint32 parent, StringView name) noexcept;
 
+    // folder가 두 설정에서 보이는지다(엔진 소유는 showEngine, 플러그인은 showPlugins가 켜져야
+    // 한다). folder는 있는 번호여야 한다.
+    bool IsShown(uint32 folder, bool showEngine, bool showPlugins) const noexcept;
+
     // folder가 ancestor이거나 그 아래인지다(ancestor가 AssetBrowserNoFolder — All — 면 늘 참).
     bool IsBelow(uint32 folder, uint32 ancestor) const noexcept;
 
@@ -152,7 +156,8 @@ public:
     Result<void> Collect(const AssetBrowserQuery& query, Array<uint64>& out) const noexcept;
 
 private:
-    // key 폴더를 찾거나 만든다(parent의 자식으로).
+    // key 폴더를 찾거나 만든다(parent의 자식으로 — engineOwned·plugin은 parent를 따르고, 뿌리는
+    // Rebuild가 배치에서 정한다).
     Result<uint32> FindOrAddFolder(StringView path, StringView key, uint32 parent,
                                    AssetMount mount) noexcept;
     // id가 null이면 이름 짓기 중인 임시 항목이다(색인에 없다).
@@ -170,7 +175,6 @@ private:
     Result<void> SyncKinds(TypeRegistry* types, const AssetKindRegistry* kinds) noexcept;
     // seed 해시에서 시작해 0·All 키·이미 쓴 키를 비킨 목록 부품 키다.
     uint64 UniqueViewKey(uint64 seed) const noexcept;
-    bool IsShown(uint32 folder, bool showEngine) const noexcept;
     // a가 b 앞인지다(폴더 먼저, 열·방향, 같은 값은 경로 비교 키 오름).
     bool Precedes(uint64 left, uint64 right, const AssetBrowserQuery& query) const noexcept;
     void SortChildren() noexcept;

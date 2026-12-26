@@ -29,7 +29,7 @@ constexpr TextLiteral PathPickerNameText = Loc("AssetBrowser.PathPicker.Name", "
 // 줄 여백·머리글과 상자 사이 간격이다(Asset Browser 막대와 같은 값).
 constexpr float PathPickerPadding = 4.0f;
 constexpr float PathPickerLabelGap = 8.0f;
-// 쓸 수 있는 마운트 뿌리 경로다(경로 선택기는 /Game만 — 38장 세부 5).
+// 처음 고르는 폴더다(선택기는 쓸 수 있는 마운트를 모두 보인다 — 38장 세부 5).
 constexpr StringView PathPickerGameRoot = "/Game";
 
 ui::StackSlot PathPickerPaddedSlot() noexcept {
@@ -239,7 +239,7 @@ uint32 AssetPathPicker::FindNearestFolder(StringView path) const noexcept {
     for (;;) {
         const uint32 folder = model_.FindFolderByPath(current);
         const AssetBrowserFolder* found = model_.Folder(folder);
-        if (found != nullptr && found->mount == AssetMount::Game && !found->pending) {
+        if (found != nullptr && found->IsWritable() && !found->pending) {
             return folder;
         }
 
@@ -449,7 +449,8 @@ StringView AssetPathPicker::FolderLabel(uint32 folder) const noexcept {
         return {};
     }
 
-    if (found->parent == AssetBrowserNoFolder) {
+    // `/Game` 뿌리만 현지화 이름이다(플러그인 뿌리는 이름 값).
+    if (found->parent == AssetBrowserNoFolder && !found->plugin) {
         return rootLabel_.View();
     }
 

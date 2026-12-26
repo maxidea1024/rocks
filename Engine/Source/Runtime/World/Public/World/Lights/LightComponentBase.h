@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Shapes.h>
@@ -21,6 +22,8 @@ namespace rocks {
 //   StaticComponentDataChanged — UE AreDynamicDataChangesAllowed). Stationary는 세기·색 등을 바꿀
 //   수 있다. Spawn·OnAwake 안과 편집 World에서는 막지 않는다.
 // - 세기 단위는 파생이 정한다(IntensityUnits). 세기는 단위가 EV일 때만 음수를 받는다.
+// - 속성 창·undo 등 편집은 필드의 생성 setter(Assign…)로 쓴다. 위 검사를 거치지 않고, 범위 밖 값은
+//   편집 뒤 범위 안으로 옮긴다(24.2.9절).
 //
 // 사용 예(Actor OnAwake):
 //   auto light = GetWorld().AddComponent<PointLightComponent>(Handle());
@@ -155,60 +158,77 @@ protected:
     // 들어가 있는 광원에 값 dirty(id 유지), 다르면 Render 상태를 다시 만든다.
     void MarkLightDataChanged() noexcept;
 
-    // Mobility 검사 → 대입 → 바뀌었으면 MarkLightDataChanged다. 값 검증은 호출 전에 한다.
-    template <typename T>
-    Result<void> ChangeLightData(T& field, const T& value, const char* property,
-                                 bool blockStationary = false) noexcept {
+    // Mobility 검사 → 필드의 생성 setter다(ROCKS_SETTER — 바뀌었으면 MarkLightDataChanged와 필드
+    // 통지). 값 검증은 호출 전에 한다. 예:
+    //   return ChangeLightData(&PointLightComponent::AssignSourceRadius, radius, "sourceRadius");
+    template <typename Light, typename Param, typename Value>
+    Result<void> ChangeLightData(Result<void> (Light::*assign)(Param) noexcept, const Value& value,
+                                 const char* property, bool blockStationary = false) noexcept {
         if (auto allowed = CheckDynamicDataChange(property, blockStationary); !allowed) {
             return allowed;
         }
 
-        if (!(field == value)) {
-            field = value;
-            MarkLightDataChanged();
-        }
-
-        return Result<void>::Success();
+        return (static_cast<Light*>(this)->*assign)(value);
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
     // 파생 생성자가 기본값을 바꾼다(UE 파생 생성자처럼).
-    ROCKS_PROPERTY(ReadOnly, Name = "intensity", Edit, Category = "Light", SliderMin = 0,
-                   SliderMax = 20, Help = "Brightness of the light in its intensity units.")
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "intensity", Edit,
+                   Category = "Light", SliderMin = 0, SliderMax = 20,
+                   Help = "Brightness of the light in its intensity units.")
     float intensity_ = DefaultIntensity;
-    ROCKS_PROPERTY(ReadOnly, Name = "lightColor", Edit, Category = "Light", NoAlpha,
-                   Help = "Filter color of the light.")
+    ROCKS_SETTER(AssignIntensity, intensity_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "lightColor", Edit,
+                   Category = "Light", NoAlpha, Help = "Filter color of the light.")
     Color lightColor_ = Color::White();
+    ROCKS_SETTER(AssignLightColor, lightColor_)
     ROCKS_PROPERTY(
-        ReadOnly, Name = "affectsWorld", Edit, Category = "Light",
+        ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "affectsWorld", Edit,
+        Category = "Light",
         Help = "Whether the light affects the world. Can change only before the game world starts.")
     bool affectsWorld_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "castShadows", Edit, Category = "Light",
-                   Help = "Whether the light casts shadows.")
+    ROCKS_SETTER(AssignAffectsWorld, affectsWorld_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "castShadows", Edit,
+                   Category = "Light", Help = "Whether the light casts shadows.")
     bool castShadows_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "castStaticShadows", Edit, Advanced, Category = "Light",
-                   Help = "Cast shadows into baked lighting.")
+    ROCKS_SETTER(AssignCastShadows, castShadows_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "castStaticShadows",
+                   Edit, Advanced, Category = "Light", Help = "Cast shadows into baked lighting.")
     bool castStaticShadows_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "castDynamicShadows", Edit, Advanced, Category = "Light",
-                   Help = "Cast shadows from movable objects.")
+    ROCKS_SETTER(AssignCastStaticShadows, castStaticShadows_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "castDynamicShadows",
+                   Edit, Advanced, Category = "Light", Help = "Cast shadows from movable objects.")
     bool castDynamicShadows_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "affectTranslucentLighting", Edit, Advanced, Category = "Light",
+    ROCKS_SETTER(AssignCastDynamicShadows, castDynamicShadows_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "affectTranslucentLighting", Edit, Advanced, Category = "Light",
                    Help = "Light translucent surfaces.")
     bool affectTranslucentLighting_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "transmission", Edit, Advanced, Category = "Light",
+    ROCKS_SETTER(AssignAffectTranslucentLighting, affectTranslucentLighting_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "transmission", Edit,
+                   Advanced, Category = "Light",
                    EnableIf = "mobility == ComponentMobility::Movable",
                    Help = "Light passing through thin materials such as subsurface profiles.")
     bool transmission_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "castVolumetricShadow", Edit, Advanced, Category = "Light",
-                   Help = "Cast shadows into volumetric fog.")
+    ROCKS_SETTER(AssignTransmission, transmission_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "castVolumetricShadow",
+                   Edit, Advanced, Category = "Light", Help = "Cast shadows into volumetric fog.")
     bool castVolumetricShadow_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "indirectLightingIntensity", Edit, Category = "Light",
-                   SliderMin = 0, SliderMax = 6,
-                   Help = "Scale of the light contribution to indirect lighting.")
+    ROCKS_SETTER(AssignCastVolumetricShadow, castVolumetricShadow_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "indirectLightingIntensity", Edit, Category = "Light", SliderMin = 0,
+                   SliderMax = 6, Help = "Scale of the light contribution to indirect lighting.")
     float indirectLightingIntensity_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "volumetricScatteringIntensity", Edit, Category = "Light",
+    ROCKS_SETTER(AssignIndirectLightingIntensity, indirectLightingIntensity_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "volumetricScatteringIntensity", Edit, Category = "Light",
                    EnableIf = "mobility != ComponentMobility::Static", SliderMin = 0.25,
                    SliderMax = 4, Help = "Scale of the light contribution to volumetric fog.")
     float volumetricScatteringIntensity_ = 1.0f;
+    ROCKS_SETTER(AssignVolumetricScatteringIntensity, volumetricScatteringIntensity_)
 
 private:
     // 장면 접점의 광원 handle이다(generation 0 = 없음).

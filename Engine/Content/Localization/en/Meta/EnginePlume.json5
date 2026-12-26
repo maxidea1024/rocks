@@ -16,10 +16,6 @@
       "source": "How the effect age advances.",
       "context": "rocks::EffectComponent::ageUpdateMode Help"
     },
-    "1452e28f-bc6f-5807-ab61-6ab838565dd6": {
-      "source": "Effect",
-      "context": "Category Effect"
-    },
     "16985592-e2e4-95f6-1e66-b05823b9ddea": {
       "source": "Warmup Override",
       "context": "rocks::EffectComponent::warmupOverride DisplayName"

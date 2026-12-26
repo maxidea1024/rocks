@@ -4,7 +4,7 @@
 
 ## 25. SplineComponent(D3)
 
-설계일 2026-11-25. [24장](24-ComponentData.ko.md) 데이터 먼저 묶음의 D3다. 24장이 길어져 묶음마다 장을 나눈다(D4는 26장, D5는 27장). 스플라인은 렌더·물리 없이 완결되므로 **끝까지 동작**한다. 디버그 그리기와 편집기 시각화만 RS·Strata 몫이다. UE 경로 약어: `SC` = `Engine/Source/Runtime/Engine/Private/Components/SplineComponent.cpp`, `SC.h` = `Classes/Components/SplineComponent.h`, `IC.h` = `Core/Public/Math/InterpCurve.h`.
+설계일 2026-11-25. [24장](24-ComponentData/README.ko.md) 데이터 먼저 묶음의 D3다. 24장이 길어져 묶음마다 장을 나눈다(D4는 26장, D5는 27장). 스플라인은 렌더·물리 없이 완결되므로 **끝까지 동작**한다. 디버그 그리기와 편집기 시각화만 RS·Strata 몫이다. UE 경로 약어: `SC` = `Engine/Source/Runtime/Engine/Private/Components/SplineComponent.cpp`, `SC.h` = `Classes/Components/SplineComponent.h`, `IC.h` = `Core/Public/Math/InterpCurve.h`.
 
 ### 25.1 기준 경로
 
@@ -129,3 +129,30 @@ UE `SC:1462–2300`의 의미를 따른다. 범위 밖 index는 UE가 조용히 
 7. 회전·up 설정(`SetUpVectorAtSplinePoint`·`SetRotationAtSplinePoint`), 접선 설정과 CurveUser, 점 type.
 8. bounds(곡선 극값 포함, 월드 회전 — 반지름 = |extent|).
 9. 리플렉션·저장 왕복(곡선·설정), 로드 뒤 첫 질의가 표를 만든다.
+
+### 25.10 필드 편집(CR8)
+
+[27.9절](27-EnvironmentComponents.ko.md)과 같은 길을 스플라인에 연다.
+
+- **`Apply`.** `duration`을 뺀 모든 필드는 루프 키와 자동 접선을 다시 계산하고, 거리 표와 bounds를 버리고, Render 다시 보내기를 표시한다. 내비게이션 알림은 `Navigation` 효과로 미룬다. 거리 표는 다음 질의가 만든다. `duration`은 시간 질의가 쓸 때 읽는다.
+- **함께 바뀌는 필드.** 루프 키와 자동 접선은 세 곡선에 저장된다. 그래서 곡선, `closedLoop`, `stationaryEndpoints`, 루프 위치의 편집은 나머지 곡선을 함께 바뀌는 필드로 알린다.
+- **점 맞추기.** 사용자가 곡선 하나를 편집하면 회전과 크기 곡선의 점 수와 키를 위치 곡선에 맞춘다. 모자란 점은 단위 회전과 크기 1로 채우고 남는 점은 버린다. 회전이나 크기에만 점을 더하면 그 점은 사라진다. 점을 더할 때는 위치 곡선에 더한다. 전파처럼 사용자 편집이 아닌 쓰기는 다음 편집 프레임에 맞추고, 그 전에는 세 곡선에 모두 있는 점만 질의와 편집을 받는다.
+- **키 순서.** 키가 뒤바뀌는 편집은 `InterpCurve`의 검사가 거부한다. 그래서 Inspector의 원소 추가(키 0인 기본 원소를 끝에 넣는다)도 거부된다. 점은 마지막 원소를 복제한 뒤 키를 옮겨 더한다. 점을 보고 고치는 전용 편집기(UE `FSplineComponentDetails`)는 에디터 쪽 일로 남긴다.
+- **실행 중 API.** 설정 필드는 생성 setter로 쓰고 나머지 일은 지금처럼 `FinishEdit`가 한다(`updateSpline`이 거짓이면 접선을 다시 계산하지 않는 규칙도 같다). 통지는 다른 World setter처럼 나머지 일보다 먼저 간다. 점을 더하고 빼고 옮기는 API는 곡선을 제자리에서 바꾸고 곡선의 통지를 내지 않는다(점을 더하다 루프 위치가 풀리면 그 설정만 알린다).
+- **범위.** `reparamStepsPerSegment` 4–100, `duration` 0 이상. `defaultUpVector`가 0이면 (0, 0, 1)로 둔다.
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| ERD187 | 점 수가 어긋난 편집을 거부하지 않고 위치 곡선에 맞춘다 | 편집은 곡선 하나씩 온다. 거부하면 위치 점을 하나도 더할 수 없다 |
+
+시험 `World/Tests/WorldSplineEditTests.cpp`:
+
+| 시험 | 보는 것 |
+|---|---|
+| `SplineEdit_EveryEditFieldHasASetter` | 스플라인 자신의 필드 가운데 `duration`만 `Apply`가 없다 |
+| `SplineEdit_ClampsToTheUnrealRange` | 범위 밖 값과 0 벡터 |
+| `SplineEdit_PointEditMovesTheLength` | 점 이동과 undo 뒤의 길이 |
+| `SplineEdit_ClosedLoopFollowsTheEdit` | 세 곡선의 루프, 루프 위치, 길이 |
+| `SplineEdit_WorksWhileABodyEditIsPending` | body를 다시 만들 일이 밀려 있어도 길이가 바로 바뀐다 |
+| `SplineEdit_PropagatedPointIsMatchedAfterTheFlush` | 전파로 어긋난 점 수, 그 전의 질의 거부 |
+| `SplineEdit_AddedPointReachesEveryCurve` | 더한 점과 옮긴 키가 세 곡선에 가고 undo가 모두 되돌린다 |

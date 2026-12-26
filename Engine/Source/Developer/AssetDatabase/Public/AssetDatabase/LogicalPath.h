@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetDatabase/AssetMount.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/NameComponent.h>
@@ -13,11 +14,12 @@
 // 규칙(판정 순서대로 — 앞 단계 위반이 이긴다):
 //   1. 비지 않고 '/'로 시작한다. '\'는 쓸 수 없다(구분자는 '/'만).
 //   2. 빈 구성 요소('//')와 끝 '/'가 없다. 구성 요소는 둘 이상이다(마운트 + 이름).
-//   3. 첫 구성 요소는 등록된 마운트다(`/Game`·`/Engine` — 4.7절. 대소문자 무시로 맞추고 표기는
-//      마운트의 철자로 바꾼다. UE FPackageName 마운트처럼).
-//   4. 나머지 구성 요소마다 NFC로 정규화한 뒤 Core 이름 구성 요소 규칙(ValidateNameComponent — 1–64
+//   3. 구성 요소마다 NFC로 정규화한 뒤 Core 이름 구성 요소 규칙(ValidateNameComponent — 1–64
 //      byte, L*·N*·M*·'_'·'-', 첫 문자 L*·N*, Default_Ignorable·Windows 예약 이름 거부)을 지킨다.
 //      그래서 '.'·'..'·공백·구두점은 들어갈 수 없다.
+//   4. 첫 구성 요소(마운트)도 같은 규칙이다. `/game`·`/engine`은 대소문자를 무시하고 `/Game`·
+//      `/Engine` 철자로 바꾼다. 플러그인 마운트가 있는지와 그 철자는 `ProjectLayout`이 안다 —
+//      사람이나 파일이 준 텍스트는 `ProjectLayout::ParsePath`로 읽는다(4.8절 3).
 //   5. 정규화한 전체가 256 byte 이하다.
 // 비교 키는 구성 요소마다 TryMakeNameComponentKey(NFC(simple case folding(NFD))) 키를 '/'로 이은
 // 것이다(쿠킹 매니페스트 경로 힌트 키와 같은 방식 — 10.1절). 같은 키는 같은 경로다.
@@ -33,36 +35,6 @@ namespace rocks {
 
 // 논리 경로 전체(정규화 뒤 UTF-8)의 byte 상한이다(4.2절).
 inline constexpr usize MaxLogicalPathBytes = 256;
-// 프로젝트 콘텐츠 마운트다(UE `/Game/` → 프로젝트 Content).
-inline constexpr StringView GameMount = "/Game";
-// 엔진 콘텐츠 마운트다(UE `/Engine/` → 엔진 Content — Docs/Design/AssetSystem 4.7절).
-inline constexpr StringView EngineMount = "/Engine";
-
-// 마운트다(4.2·4.7절). 값은 마운트 표의 순서다(ProjectLayout·색인이 마운트마다 루트를 둔다).
-enum class AssetMount : uint8 {
-    Game = 0,
-    Engine = 1
-};
-
-// 마운트 수다.
-inline constexpr usize AssetMountCount = 2;
-
-// 마운트 표기("/Game"·"/Engine")다.
-constexpr StringView AssetMountName(AssetMount mount) noexcept {
-    return mount == AssetMount::Engine ? EngineMount : GameMount;
-}
-
-// 마운트의 비교 키("game"·"engine" — LogicalPath::Key의 첫 구성 요소)다.
-constexpr StringView AssetMountKey(AssetMount mount) noexcept {
-    return mount == AssetMount::Engine ? StringView("engine") : StringView("game");
-}
-
-// text가 마운트 이름(앞 '/' 포함 — "/Game"·"/engine", 비교는 ParseLogicalPath 3번 규칙과 같은
-// caseless 키 — allocator는 긴 입력의 키 저장소)이면 out에 그 마운트를 쓰고 참이다. 오류: 할당
-// 실패(잘못된 UTF-8은 거짓).
-ROCKS_ASSETDATABASE_API Result<bool> TryParseAssetMount(Allocator& allocator, StringView text,
-                                                        AssetMount& out) noexcept;
-
 // ParseLogicalPath가 거부한 사유다(규칙 번호 순).
 enum class LogicalPathError : uint8 {
     None,
@@ -71,7 +43,7 @@ enum class LogicalPathError : uint8 {
     Backslash,        // '\' 구분자
     EmptyComponent,   // '//' 또는 끝 '/'
     MissingName,      // 마운트뿐이다
-    UnknownMount,     // 등록되지 않은 마운트
+    UnknownMount,     // 배치에 없는 마운트(ProjectLayout::ParsePath만 낸다)
     InvalidComponent, // 이름 구성 요소 규칙 위반(componentError·component·offset)
     TooLong,          // 정규화 뒤 256 byte 초과
     NotNfcOnDisk      // 파일 이름이 NFC가 아니고 파일 시스템이 이름을 정규화하지 않는다(7.1절 10)
@@ -110,13 +82,11 @@ public:
         return key_.View();
     }
 
-    // 마운트 표기("/Game"·"/Engine")다.
+    // 마운트 표기("/Game"·"/Engine"·"/Fishing")다. 배치 안의 번호는 ProjectLayout::MountOf다.
     StringView Mount() const noexcept;
 
-    // 마운트다.
-    AssetMount GetMount() const noexcept {
-        return mount_;
-    }
+    // 마운트의 비교 키("game"·"fishing" — Key의 첫 구성 요소)다.
+    StringView MountKey() const noexcept;
 
     // 마운트 뒤 상대 부분("Dir/Name")이다.
     StringView Relative() const noexcept;
@@ -140,7 +110,6 @@ private:
     String text_;
     String key_;
     usize mountBytes_ = 0;
-    AssetMount mount_ = AssetMount::Game;
 };
 
 // text를 규칙대로 검사·정규화한다. 오류: 규칙 위반 InvalidArgument(failure에 사유), 할당 실패는 그

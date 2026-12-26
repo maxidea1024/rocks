@@ -479,6 +479,20 @@ public:
     // 0 벡터, cm).
     Vec3d ActorLocation() const noexcept;
 
+    // Actor를 location(cm)과 rotation으로 바로 옮긴다(UE AActor::TeleportTo —
+    // Docs/Design/PhysicsModule 5.6절). 그 자리가 막혔으면 가까운 빈자리에 놓는다. 반환:
+    // 놓았는지다. 거짓이면 놓을 자리나 루트가 없는 것이고 Actor는 그대로다. 속도는 바뀌지 않는다.
+    // 검사 없이 옮기려면 루트의 SetWorldLocationAndRotation을, 옮기지 않고 물으려면
+    // FindTeleportSpot을 쓴다.
+    //
+    // 사용 예:
+    //   const auto moved = actor.TeleportTo(exit, Quatd::Identity());
+    //   if (moved && !moved.Value()) { ... }   // 출구가 막혔다
+    //
+    // 오류: World에 없거나 유한하지 않은 자리면 InvalidArgument, 할당 실패. 놓을 자리를 찾았는데
+    // 게임 중이고 루트가 Movable이 아니어도 InvalidArgument다.
+    Result<bool> TeleportTo(const Vec3d& location, const Quatd& rotation) noexcept;
+
     // 이 프로세스가 이 Actor를 맡는지다(Docs/Design/EngineRuntime 44.9절 — UE
     // AActor::HasAuthority). 서버와 단독 실행 World에서는 참이다. 클라이언트 World에서는 여기서
     // 만든 로컬 Actor만 참인데, 그 Actor와 Component에 복제 클래스가 섞여 있으면 거짓이다. World
@@ -818,7 +832,7 @@ private:
     }
 
     void ReleaseEditEffect(EditEffect effect) noexcept {
-        pendingEditEffects_ &= static_cast<uint8>(~EditEffectBit(effect));
+        pendingEditEffects_ &= static_cast<uint16>(~EditEffectBit(effect));
     }
 
     // enabled·tickSettings setter의 Apply다(활성 전환·Tick 다시 등록을 미룬다).
@@ -938,7 +952,7 @@ private:
     // RMC2501).
     ROCKS_NATIVE() bool temporarilyHiddenInEditor_ = false;
     // 미룬 편집 효과 비트다(EditEffect — World::FlushDeferredEditEffects가 꺼낸다).
-    ROCKS_NATIVE() uint8 pendingEditEffects_ = 0;
+    ROCKS_NATIVE() uint16 pendingEditEffects_ = 0;
     ROCKS_NATIVE() bool tickEnabled_ = true;
     // 게임 논리 참조다(17.3절). 실행 중 값이라 저장하지 않는다. 언리얼의 Owner·Instigator처럼
     // 복제한다. 실행 중 API는 SetOwner·SetInstigator다.

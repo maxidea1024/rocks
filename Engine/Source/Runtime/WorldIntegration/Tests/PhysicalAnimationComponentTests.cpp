@@ -7,8 +7,10 @@
 // 끌림.
 #include "RagdollTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicalAnimationData.generated.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicalAnimationProfile.generated.h>
+#include <World/Tests/ComponentEditTestSupport.h>
 #include <WorldIntegration/Components/PhysicalAnimationComponent.generated.h>
 #include <WorldIntegration/Components/PhysicalAnimationComponent.h>
 
@@ -205,8 +207,10 @@ bool NearVec(const Vec3d& value, double x, double z) noexcept {
 }
 
 // 중력 아래 arm(Simulated, physics asset constraint 없음 — 떨어진다)을 drive 있이·없이
-// SwingFrames 동안 돌리고 arm body z를 돌려준다.
-double SwingArm(bool driven) noexcept {
+// SwingFrames 동안 돌리고 arm body z를 돌려준다. edit(rig, animation)는 constraint가 생긴 뒤
+// 부른다.
+template <class Edit>
+double SwingArm(bool driven, Edit&& edit) noexcept {
     Ragdoll rig;
     CHECK(rig.ready);
     const ObjectHandle mesh =
@@ -232,6 +236,8 @@ double SwingArm(bool driven) noexcept {
             }));
     }
 
+    rig.Frames(WarmFrames);
+    edit(rig, animation);
     rig.Frames(SwingFrames);
     PhysicsBodyHandle arm;
     rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
@@ -239,6 +245,10 @@ double SwingArm(bool driven) noexcept {
     });
     CHECK(!arm.IsNull());
     return arm.IsNull() ? 0.0 : rig.Read(arm).location.z;
+}
+
+double SwingArm(bool driven) noexcept {
+    return SwingArm(driven, [](Ragdoll&, ObjectHandle) noexcept {});
 }
 
 } // namespace
@@ -732,5 +742,37 @@ TEST(PhysicalAnimation_RotatedTargets) {
     const Vec3d hand = scene.AnchorLocation(1);
     CHECK(Near(hand.x, 0.0) && Near(hand.y, spacing * 2.0) && Near(hand.z, 0.0));
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 편집한 배율은 다음 편집 효과에서 있는 constraint에 간다. 0이면 arm이 떨어지고, undo하면 머문다.
+TEST(PhysicalAnimation_EditedStrengthScalesTheDrives) {
+    using component_edit_test_support::ComponentEditTarget;
+    using component_edit_test_support::EditRecorder;
+    const auto release = [](Ragdoll& rig, ObjectHandle animation, bool undo) noexcept {
+        World& world = *rig.fixture.world;
+        ComponentEditTarget target{&world, &rig.fixture.types, &rig.fixture.allocator, animation,
+                                   GeneratedType<PhysicalAnimationComponent>::Id()};
+        EditRecorder recorder(target);
+        REQUIRE(target.Edit("strengthMultiplier", -2.0f));
+        CHECK(target.Of<PhysicalAnimationComponent>(
+            [](const PhysicalAnimationComponent& value) noexcept {
+                return value.StrengthMultiplier() == 0.0f;
+            }));
+        world.FlushDeferredEditEffects();
+        if (undo) {
+            REQUIRE(recorder.ready && recorder.Undo());
+            world.FlushDeferredEditEffects();
+        }
+    };
+    const double fallen = SwingArm(true, [&](Ragdoll& rig, ObjectHandle animation) noexcept {
+        release(rig, animation, false);
+    });
+    const double held = SwingArm(true, [&](Ragdoll& rig, ObjectHandle animation) noexcept {
+        release(rig, animation, true);
+    });
+    CHECK(fallen < -SwungDistance);
+    CHECK(math::Abs(held) < HeldTolerance);
+}
+#endif
 
 } // namespace rocks::test::physical_animation_tests_file

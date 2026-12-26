@@ -68,7 +68,7 @@ Result<AssetId> AssetTextResolver::ResolveId(StringView head) noexcept {
         return parsed;
     }
 
-    auto path = ParseLogicalPath(*allocator_, head);
+    auto path = index_->Layout().ParsePath(head);
     if (!path) {
         return Result<AssetId>::Failure(path.Error());
     }

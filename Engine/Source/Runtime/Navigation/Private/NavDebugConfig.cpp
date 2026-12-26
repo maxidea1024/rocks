@@ -128,6 +128,19 @@ constinit CVar<bool> DrawInformationVar =
     cvar::Var("navigation.draw_information", false)
         .Help("Lists the settings and the state of the navigation mesh on the screen.");
 
+constexpr int32 DefaultDebuggerTiles = 3;
+constexpr int32 MaxDebuggerTiles = 9;
+
+constinit CVar<int32> DebuggerTilesVar =
+    cvar::Var("navigation.debugger_tiles", DefaultDebuggerTiles)
+        .Help("How many navigation mesh tiles the gameplay debugger shows along each side of the "
+              "area around the target. Rounds up to an odd number.")
+        .Range(int32{1}, MaxDebuggerTiles);
+
+constinit CVar<bool> DebuggerForbiddenVar =
+    cvar::Var("navigation.debugger_forbidden", false)
+        .Help("Paints what the default filter cannot pass black in the gameplay debugger.");
+
 } // namespace
 
 Result<void> RegisterNavDebugConfig(config::ConfigContext& context) noexcept {
@@ -136,13 +149,27 @@ Result<void> RegisterNavDebugConfig(config::ConfigContext& context) noexcept {
         return region;
     }
 
-    return context.Register(DrawVar, DrawAgentVar, DrawPolygonsVar, DrawBoundariesVar, DrawLinksVar,
-                            DrawFailedLinksVar, DrawPolygonEdgesVar, DrawTriangleEdgesVar,
-                            DrawTileBoundsVar, DrawRebuildingVar, DrawRebuiltTimeVar,
-                            DrawForbiddenVar, DrawBuildTimesVar, DrawGeometryVar, DrawElementsVar,
-                            DrawOffsetVar, DrawDistanceVar, DrawFillDistanceVar, DrawTileLabelsVar,
-                            DrawPolygonLabelsVar, DrawPolygonCostsVar, DrawPolygonFlagsVar,
-                            DrawPolygonAreasVar, DrawBuildTimeLabelsVar, DrawInformationVar);
+    return context.Register(
+        DrawVar, DrawAgentVar, DrawPolygonsVar, DrawBoundariesVar, DrawLinksVar, DrawFailedLinksVar,
+        DrawPolygonEdgesVar, DrawTriangleEdgesVar, DrawTileBoundsVar, DrawRebuildingVar,
+        DrawRebuiltTimeVar, DrawForbiddenVar, DrawBuildTimesVar, DrawGeometryVar, DrawElementsVar,
+        DrawOffsetVar, DrawDistanceVar, DrawFillDistanceVar, DrawTileLabelsVar,
+        DrawPolygonLabelsVar, DrawPolygonCostsVar, DrawPolygonFlagsVar, DrawPolygonAreasVar,
+        DrawBuildTimeLabelsVar, DrawInformationVar, DebuggerTilesVar, DebuggerForbiddenVar);
+}
+
+NavDebuggerConfig ReadNavDebuggerConfig(World& world) noexcept {
+    int32 tiles = DefaultDebuggerTiles;
+    NavDebuggerConfig config;
+    if (world.Settings() != nullptr) {
+        const auto scope = world.CVarScope();
+        tiles = DebuggerTilesVar.Get(scope);
+        config.forbidden = DebuggerForbiddenVar.Get(scope);
+    }
+
+    // 대상이 가운데 tile에 있게 홀수로 올린다.
+    config.rings = tiles / 2;
+    return config;
 }
 
 NavDebugConfig ReadNavDebugConfig(World& world) noexcept {

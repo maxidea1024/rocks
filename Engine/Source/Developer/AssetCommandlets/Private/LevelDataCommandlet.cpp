@@ -128,7 +128,7 @@ bool ResolveLevelDataTarget(CommandletOutput& output, Allocator& allocator, Edit
         return true;
     }
 
-    auto path = ParseLogicalPath(allocator, level);
+    auto path = session.layout.ParsePath(level);
     if (!path) {
         if (path.Error() == ErrorCode::OutOfMemory) {
             failure = Result<int32>::Failure(path.Error());

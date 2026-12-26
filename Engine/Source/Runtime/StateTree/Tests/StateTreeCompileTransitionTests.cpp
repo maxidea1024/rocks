@@ -17,7 +17,7 @@ namespace {
 
 using state_tree_fixture::TestCondition;
 using state_tree_fixture::TestEvaluator;
-using state_tree_fixture::TestTask;
+using state_tree_fixture::TestStateTask;
 using state_tree_fixture::TestTaskNoInstance;
 using Trigger = StateTreeTransitionTrigger;
 using Type = StateTreeTransitionType;
@@ -420,27 +420,27 @@ TEST(StateTreeCompile_Failures) {
         ObjectHandle root;
         const ObjectHandle tree = SingleStateTree(scene, id, root);
         const ObjectHandle evaluator = scene.Node<TestEvaluator>(tree, "E");
-        const ObjectHandle good = scene.Node<TestTask>(tree, "Good");
-        const ObjectHandle bad = scene.Node<TestTask>(tree, "Bad");
+        const ObjectHandle good = scene.Node<TestStateTask>(tree, "Good");
+        const ObjectHandle bad = scene.Node<TestStateTask>(tree, "Bad");
         if (tree.IsNull() || !scene.Add(tree, &StateTree::evaluators, evaluator) ||
             !scene.AddTask(root, good) || !scene.AddTask(root, bad)) {
             return false;
         }
 
-        mark(*scene.Get<TestTask>(bad));
+        mark(*scene.Get<TestStateTask>(bad));
         const uint32 before = logs.Count(LogLevel::Error, message);
         auto built = scene.Build(tree);
         return !built && built.Error() == code && scene.live == 0 &&
                logs.Count(LogLevel::Error, message) == before + 1;
     };
     CHECK(expectNodeFailure(
-        80, [](TestTask& task) noexcept { task.failCreate = true; },
+        80, [](TestStateTask& task) noexcept { task.failCreate = true; },
         state_tree_test::CantCreateTemplate, ErrorCode::InvalidArgument));
     CHECK(expectNodeFailure(
-        81, [](TestTask& task) noexcept { task.returnNull = true; },
+        81, [](TestStateTask& task) noexcept { task.returnNull = true; },
         state_tree_test::CantCreateTemplate, ErrorCode::InvalidArgument));
     CHECK(expectNodeFailure(
-        82, [](TestTask& task) noexcept { task.wrongKind = true; },
+        82, [](TestStateTask& task) noexcept { task.wrongKind = true; },
         state_tree_test::OtherKindTemplate, ErrorCode::InvalidArgument));
 
     // 상태·노드·전환 id 빈 값과 중복이다.
@@ -487,9 +487,9 @@ TEST(StateTreeCompile_Failures) {
         ObjectHandle foreignRoot;
         const ObjectHandle foreignTree = SingleStateTree(scene, 85, foreignRoot);
         REQUIRE(!foreignTree.IsNull());
-        const ObjectHandle foreignTask = scene.Node<TestTask>(foreignTree);
+        const ObjectHandle foreignTask = scene.Node<TestStateTask>(foreignTree);
         REQUIRE(scene.AddTask(foreignRoot, foreignTask));
-        scene.Get<TestTask>(foreignTask)->name = foreignName.Value();
+        scene.Get<TestStateTask>(foreignTask)->name = foreignName.Value();
         auto foreignBuilt = scene.Build(foreignTree);
         REQUIRE(!foreignBuilt);
         CHECK(foreignBuilt.Error() == ErrorCode::StaleHandle);
@@ -502,7 +502,7 @@ TEST(StateTreeCompile_Failures) {
     ObjectHandle memoryRoot;
     const ObjectHandle memory = SingleStateTree(scene, 84, memoryRoot);
     REQUIRE(scene.Add(memory, &StateTree::evaluators, scene.Node<TestEvaluator>(memory, "E")));
-    REQUIRE(scene.AddTask(memoryRoot, scene.Node<TestTask>(memory, "T")));
+    REQUIRE(scene.AddTask(memoryRoot, scene.Node<TestStateTask>(memory, "T")));
     REQUIRE(scene.AddEnterCondition(memoryRoot, scene.Node<TestCondition>(memory, "C")));
     const ObjectHandle memoryChild = scene.State(memory, "K");
     REQUIRE(scene.AddChild(memoryRoot, memoryChild));

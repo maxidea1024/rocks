@@ -56,6 +56,18 @@ struct PathRunner {
         return PathCursor(registry, access, target, operation, input, output, failure);
     }
 
+    // object가 null이 아니면 그 객체의 field 멤버 주소를, null이면 그 형식의 값 자리 표만
+    // 찾는다(PathOperation::Locate). ops는 type의 field 함수표다. 주소는 부르는 쪽이 읽기 Borrow를
+    // 쥔 동안만 유효하다. 자리를 줄 수 없는 필드는 Unsupported다.
+    struct MemberLocation {
+        const RuntimeStructFieldOps* ops = nullptr;
+        const void* address = nullptr;
+    };
+
+    static Result<MemberLocation> Locate(ObjectRegistry& registry,
+                                         const ObjectAccessContext& access, const TypeLease& type,
+                                         usize field, Object* object) noexcept;
+
     // Detach의 출력 상자·Attach의 입력 상자와 Attach의 출력 자리를 건다(리플렉션 B9i3c0).
     // validateHooks는 Attach가 상자 값 트리의 검증 hook을 부르는지다(PathPrepareAttach).
     static void BindBox(PathCursor& cursor, DetachedValue& box, PreparedAttach* attach,

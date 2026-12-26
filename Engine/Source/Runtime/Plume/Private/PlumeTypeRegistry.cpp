@@ -1,4 +1,5 @@
 #include "PlumeAllocator.h"
+#include "PlumeEnginePorts.h"
 #include "PlumeEngineTypeTable.h"
 
 #include <Core/Containers/Array.h>
@@ -8,6 +9,7 @@
 #include <Platform/Atomics.h>
 #include <Platform/Sync.h>
 #include <Plume/PlumeEngineTypes.h>
+#include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumeTypeRegistry.h>
 
 namespace rocks {
@@ -339,14 +341,9 @@ Result<void> BuildStruct(UserType& entry, Span<const PlumeStructMember> members,
     return Result<void>::Success();
 }
 
-// 같은 이름이 있으면 같은 정의인지 보고(Same), 없으면 만들어(Build) 게시한다.
-template <class Item, class Same, class Build>
-Result<PlumeTypeId> Register(StringView name, Span<const Item> items, Same same,
-                             Build build) noexcept {
-    if (name.IsEmpty() || items.IsEmpty() || !DistinctNames(items)) {
-        return Result<PlumeTypeId>::Failure(ErrorCode::InvalidArgument);
-    }
-
+// 같은 이름이 있으면 같은 정의인지 보고(Same(existing)), 없으면 만들어(Build(entry)) 게시한다.
+template <class Same, class Build>
+Result<PlumeTypeId> Publish(StringView name, Same same, Build build) noexcept {
     if (BuiltinNamed(name)) {
         return Result<PlumeTypeId>::Failure(ErrorCode::AlreadyExists);
     }
@@ -357,7 +354,7 @@ Result<PlumeTypeId> Register(StringView name, Span<const Item> items, Same same,
     for (uint32 index = 0; index < count; ++index) {
         const UserType& existing = *state.entries[index];
         if (EqualsIgnoringAsciiCase(existing.name.View(), name)) {
-            if (same(existing, items)) {
+            if (same(existing)) {
                 return Result<PlumeTypeId>::Success(PlumeTypeId{PlumeTypes::FirstUserId + index});
             }
 
@@ -379,7 +376,7 @@ Result<PlumeTypeId> Register(StringView name, Span<const Item> items, Same same,
         return Result<PlumeTypeId>::Failure(assigned.Error());
     }
 
-    if (auto built = build(entry, items); !built) {
+    if (auto built = build(entry); !built) {
         return Result<PlumeTypeId>::Failure(built.Error());
     }
 
@@ -389,16 +386,69 @@ Result<PlumeTypeId> Register(StringView name, Span<const Item> items, Same same,
     return Result<PlumeTypeId>::Success(PlumeTypeId{PlumeTypes::FirstUserId + count});
 }
 
+// 항목(값·성분) 목록이 있는 타입을 검사한 뒤 게시한다.
+template <class Item, class Same, class Build>
+Result<PlumeTypeId> Register(StringView name, Span<const Item> items, Same same,
+                             Build build) noexcept {
+    if (name.IsEmpty() || items.IsEmpty() || !DistinctNames(items)) {
+        return Result<PlumeTypeId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Publish(
+        name, [&](const UserType& existing) noexcept { return same(existing, items); },
+        [&](UserType& entry) noexcept { return build(entry, items); });
+}
+
+} // namespace
+
+namespace {
+
+// 엔진 포트 이름은 늦게 등록되므로 공개 등록에서 예약한다(9.11.7절 — 다른 등록이 먼저 차지하지
+// 않게). 내부 엔진 포트 등록(RegisterEnginePortType)만 그 이름을 쓴다.
+bool ReservedForEnginePort(StringView name) noexcept {
+    return detail::IsPlumeEnginePortName(name);
+}
+
+Result<PlumeTypeId> PublishDataPort(StringView name) noexcept {
+    if (name.IsEmpty()) {
+        return Result<PlumeTypeId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Publish(
+        name,
+        [](const UserType& existing) noexcept {
+            // 같은 이름은 늘 겹침이다(포트 등록표가 class마다 한 번만 부른다 — 다른 class가 같은
+            // 이름을 조용히 차지하지 않게).
+            (void)existing;
+            return false;
+        },
+        [](UserType& entry) noexcept {
+            entry.layout.typeClass = PlumeTypeClass::DataPort;
+            entry.layout.valueBytes = 0;
+            entry.layout.valueAlignment = 1;
+            FinishLayoutSpans(entry);
+            return Result<void>::Success();
+        });
+}
+
 } // namespace
 
 Result<PlumeTypeId> PlumeTypeRegistry::RegisterEnum(StringView name,
                                                     Span<const PlumeEnumValue> values) noexcept {
+    if (ReservedForEnginePort(name)) {
+        return Result<PlumeTypeId>::Failure(ErrorCode::AlreadyExists);
+    }
+
     return Register(name, values, SameEnum, BuildEnum);
 }
 
 Result<PlumeTypeId> PlumeTypeRegistry::RegisterStruct(StringView name,
                                                       Span<const PlumeStructMember> members,
                                                       PlumeStructOptions options) noexcept {
+    if (ReservedForEnginePort(name)) {
+        return Result<PlumeTypeId>::Failure(ErrorCode::AlreadyExists);
+    }
+
     return Register(
         name, members,
         [options](const UserType& existing, Span<const PlumeStructMember> items) noexcept {
@@ -407,6 +457,18 @@ Result<PlumeTypeId> PlumeTypeRegistry::RegisterStruct(StringView name,
         [options](UserType& entry, Span<const PlumeStructMember> items) noexcept {
             return BuildStruct(entry, items, options);
         });
+}
+
+Result<PlumeTypeId> PlumeTypeRegistry::RegisterDataPort(StringView name) noexcept {
+    if (ReservedForEnginePort(name)) {
+        return Result<PlumeTypeId>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    return PublishDataPort(name);
+}
+
+Result<PlumeTypeId> detail::RegisterEnginePortType(StringView name) noexcept {
+    return PublishDataPort(name);
 }
 
 namespace {
@@ -433,6 +495,18 @@ Result<PlumeTypeId> RegistryFindRegistered(StringView name) noexcept {
 
 Result<PlumeTypeId> PlumeTypeRegistry::Find(StringView name) noexcept {
     auto found = RegistryFindRegistered(name);
+    if (detail::IsPlumeEnginePortName(name) &&
+        (!found || PlumePortRegistry::Find(found.Value()) == nullptr)) {
+        // 엔진 포트는 처음 찾을 때 등록한다(9.11.7절 — PUD271). 타입은 있는데 포트 서술이 아직
+        // 게시 전이면(다른 스레드가 등록 중) 등록이 그 스레드를 기다려 기존 타입을 돌려준다. 등록
+        // 길은 내장 인자 타입만 찾으므로 여기로 되돌아오지 않는다.
+        if (auto registered = detail::RegisterPlumeEnginePorts(); !registered) {
+            return Result<PlumeTypeId>::Failure(registered.Error());
+        }
+
+        return RegistryFindRegistered(name);
+    }
+
     if (found || found.Error() != ErrorCode::NotFound || !detail::IsPlumeEngineTypeName(name)) {
         return found;
     }

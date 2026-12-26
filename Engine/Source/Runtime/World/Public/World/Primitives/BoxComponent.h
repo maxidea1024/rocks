@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/Vector3.h>
 #include <Meta/Annotations.h>
@@ -52,6 +53,10 @@ protected:
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
 private:
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
     // 편집·경로 쓰기는 setter를 지나 효과를 미룬다. 실행 중 API는 SetBoxExtent다.
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnShapeSizeAssigned", Name = "boxExtent", Edit,
                    Category = "Shape", Min = 0, Units = "Centimeters",

@@ -1,3 +1,5 @@
+#include "CookTagDictionary.h"
+
 #include <ProductCookProcessors/ProductCookProcessors.h>
 
 #include <Core/Module/ModuleEntry.h>
@@ -123,6 +125,60 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
 
     if (auto registered =
             RegisterLevelLightingDataCookProcessor(&processors.levelLightingData, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterGameFeatureDataCookProcessor(&processors.gameFeatureData, table);
+        !registered) {
+        return registered;
+    }
+
+    // 배치가 없는 호스트에서는 능력, 능력 효과, 태그 효과 테이블, 능력 입력 표, 연출을 쿠킹하려 할
+    // 때 처리기가 이유를 남긴다.
+    if (processors.layout != nullptr) {
+        auto built = BuildCookTagDictionary(processors.formats.GetAllocator(), *processors.layout,
+                                            processors.tags);
+        if (!built) {
+            return Result<void>::Failure(built.Error());
+        }
+
+        const tags::TagDictionary* const dictionary = built.Value() ? &processors.tags : nullptr;
+        processors.abilityEffect.SetTags(dictionary);
+        processors.tagEffectTable.SetTags(dictionary);
+        processors.abilityDefinition.SetTags(dictionary);
+        processors.abilityInputMap.SetTags(dictionary);
+        processors.abilityKit.SetTags(dictionary);
+        processors.abilityCue.SetTags(dictionary);
+    }
+
+    if (auto registered = RegisterAbilityEffectCookProcessor(&processors.abilityEffect, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterTagEffectTableCookProcessor(&processors.tagEffectTable, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered =
+            RegisterAbilityDefinitionCookProcessor(&processors.abilityDefinition, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterAbilityInputMapCookProcessor(&processors.abilityInputMap, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterAbilityKitCookProcessor(&processors.abilityKit, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterAbilityCueCookProcessor(&processors.abilityCue, table);
         !registered) {
         return registered;
     }

@@ -66,6 +66,10 @@ inline constexpr float DefaultMaxAngularVelocityDegrees = 3600.0f;
 // UE body 기본 질량 덮어쓰기 값(kg)이다(FBodyInstance::MassInKgOverride — BodyInstance.cpp:399).
 inline constexpr float DefaultMassOverrideKilograms = 100.0f;
 
+// 질량 값의 최소다(UE BodyInstance.h의 ClampMin).
+inline constexpr float MinBodyMassKilograms = 0.001f;
+inline constexpr float MinBodyMassScale = 0.001f;
+
 // UE body 기본 선형 감쇠다(BodyInstance.cpp:401).
 inline constexpr float DefaultLinearDamping = 0.01f;
 
@@ -112,15 +116,15 @@ struct BodySettings {
     Vec3d inertiaTensorScale = Vec3d(1.0, 1.0, 1.0);
     ROCKS_PROPERTY(Edit, Advanced, Category = "Physics") bool updateMassWhenScaleChanges = true;
     // 감쇠(1/s)다.
-    ROCKS_PROPERTY(Edit, Category = "Physics") float linearDamping = DefaultLinearDamping;
-    ROCKS_PROPERTY(Edit, Category = "Physics") float angularDamping = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Physics", Min = 0) float linearDamping = DefaultLinearDamping;
+    ROCKS_PROPERTY(Edit, Category = "Physics", Min = 0) float angularDamping = 0.0f;
     ROCKS_PROPERTY(Edit, Category = "Physics", DisplayName = "Gyroscopic Torque Enabled")
     bool gyroscopicTorque = false;
     ROCKS_PROPERTY(Edit, Category = "Physics", InlineToggle)
     bool overrideMaxAngularVelocity = false;
     // 최대 각속도(도/s)다. overrideMaxAngularVelocity가 거짓이면 프로젝트 물리 설정 값을 쓴다.
     ROCKS_PROPERTY(Edit, Advanced, Category = "Physics", EnableIf = "overrideMaxAngularVelocity",
-                   Units = "DegreesPerSecond")
+                   Min = 0, Units = "DegreesPerSecond")
     float maxAngularVelocity = DefaultMaxAngularVelocityDegrees;
     ROCKS_PROPERTY(Edit, Advanced, Category = "Collision", DisplayName = "Use CCD",
                    Help = "Continuous collision detection for fast bodies.")

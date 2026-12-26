@@ -19,6 +19,21 @@ static_assert(static_cast<uint8>(StateTreeRunStatus::Stopped) ==
 
 } // namespace
 
+StringView StateTreeRunStatusName(StateTreeRunStatus status) noexcept {
+    switch (status) {
+    case StateTreeRunStatus::Running:
+        return "Running";
+    case StateTreeRunStatus::Stopped:
+        return "Stopped";
+    case StateTreeRunStatus::Succeeded:
+        return "Succeeded";
+    case StateTreeRunStatus::Failed:
+        return "Failed";
+    default:
+        return "Unset";
+    }
+}
+
 StateTreeRunStatus StateTreePriorityRunStatus(StateTreeRunStatus a, StateTreeRunStatus b) noexcept {
     return StateTreeRunStatusPriority[static_cast<uint8>(a)] >
                    StateTreeRunStatusPriority[static_cast<uint8>(b)]

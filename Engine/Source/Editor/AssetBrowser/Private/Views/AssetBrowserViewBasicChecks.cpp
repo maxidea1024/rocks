@@ -2,7 +2,6 @@
 
 #include "../Actions/AssetAdvancedCopyPlan.h"
 #include "../Actions/AssetBrowserActions.h"
-#include "../AssetBrowserGamePath.h"
 #include "../AssetBrowserLog.h"
 #include "AssetAdvancedCopyReport.h"
 #include "AssetBrowserAssetRow.h"

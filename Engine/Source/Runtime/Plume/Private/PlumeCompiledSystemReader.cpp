@@ -1,4 +1,3 @@
-#include <Plume/PlumePreviousUniform.h>
 #include <Plume/PlumeCompiledFormat.h>
 
 #include "PlumeAllocator.h"
@@ -7,10 +6,16 @@
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Move.h>
 #include <Core/Text/Name.h>
+#include <Plume/PlumeCompiledPortSourceData.h>
 #include <Plume/PlumeControlColumns.h>
 #include <Plume/PlumeEmitterNameRules.h>
 #include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeEngineTypes.h>
+#include <Plume/PlumePortFunction.h>
+#include <Plume/PlumePortLimits.h>
+#include <Plume/PlumePortRegistry.h>
+#include <Plume/PlumePortSourceKind.h>
+#include <Plume/PlumePreviousUniform.h>
 #include <Plume/PlumeTypeLayout.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <Plume/PlumeUserNamespace.h>
@@ -29,6 +34,8 @@ constexpr uint32 CompiledReadPersistentIdsFlag = 1u << 1;
 constexpr uint32 CompiledReadKnownFlags = CompiledReadEnabledFlag | CompiledReadPersistentIdsFlag;
 // 활성 이미터의 기본 스크립트 수다(입자 생성·갱신 — 처리기 스크립트가 그 뒤에 온다).
 constexpr uint32 CompiledReadEmitterScripts = 2;
+// 시스템 스크립트 수다(형식 스크립트 0·1 — 시스템 생성·갱신).
+constexpr usize CompiledReadSystemScriptCount = 2;
 // 처리기 표지 bit다(08.21.4절).
 constexpr uint32 CompiledReadRandomSpawnFlag = 1u << 0;
 constexpr uint32 CompiledReadUpdateInitialFlag = 1u << 1;
@@ -45,12 +52,14 @@ constexpr StringView CompiledReadEnginePrefix = "Engine.";
 constexpr StringView CompiledReadEmitterPrefix = "Emitter.";
 // 이미터 값 엔진 이름의 첫 마디다(활성 이미터 번호가 있어야 한다 — Emitter.도 이미터 값이다).
 constexpr StringView CompiledReadEmitterEnginePrefix = "Engine.Emitter.";
+// 번호 붙은 Parameter 원소 이름 꼬리의 최소 byte다('#'과 수 하나 — 9.8.3절 이름).
+constexpr usize CompiledReadPortSuffixMinimum = 2;
 
 // 구역 이름이다(로그 원인 칸).
 constexpr const char* CompiledReadSectionNames[PlumeCompiledSectionCount] = {
     "SystemScripts", "EmitterScripts", "ParticleLayouts",  "SystemLayout", "ParameterLayouts",
     "PortBindings",  "LiveConstants",  "RendererBindings", "Stats",        "EventGenerators",
-    "EventHandlers", "EmitterOrder",   "StaticVariables"};
+    "EventHandlers", "EmitterOrder",   "StaticVariables",  "PortSources"};
 
 Result<void> CompiledReadCorrupt(PlumeCompiledSection section, const char* cause) noexcept {
     Log::Error(LogPlume, "Compiled Plume system data is corrupt in {Section}: {Cause}",
@@ -95,6 +104,27 @@ struct CompiledReadCursor {
     bool U64(uint64& value) noexcept {
         value = reader.ReadU64LE();
         return !reader.Failed() || Fail("a value runs past the section");
+    }
+
+    bool U8(uint8& value) noexcept {
+        value = reader.ReadU8();
+        return !reader.Failed() || Fail("a value runs past the section");
+    }
+
+    bool U16(uint16& value) noexcept {
+        value = reader.ReadU16LE();
+        return !reader.Failed() || Fail("a value runs past the section");
+    }
+
+    // 0이어야 하는 u16 예약 칸이다.
+    bool Zero16() noexcept {
+        uint16 value = 0;
+        return U16(value) && (value == 0 || Fail("a reserved field is not zero"));
+    }
+
+    // Guid 16 byte(high·low little-endian)다.
+    bool GuidValue(Guid& out) noexcept {
+        return U64(out.high) && U64(out.low);
     }
 
     bool Pad(usize alignment) noexcept {
@@ -1340,6 +1370,618 @@ Result<bool> CompiledReadStats(CompiledReadCursor& cursor,
     return Result<bool>::Success(true);
 }
 
+// 포트 결합 구역 스크립트마다의 이미터 slot이다(CompiledReadScriptOrder와 같은 차례 — 시스템
+// 스크립트는 -1).
+Result<void> CompiledReadScriptSlots(const PlumeCompiledSystemData& data,
+                                     Array<int32>& slots) noexcept {
+    if (!slots.TryPushBack(CompiledReadNone) || !slots.TryPushBack(CompiledReadNone)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize index = 0; index < data.emitters.Size(); ++index) {
+        const PlumeCompiledEmitterData& emitter = data.emitters[index];
+        const int32 slot = static_cast<int32>(index);
+        if (emitter.enabled && (!slots.TryPushBack(slot) || !slots.TryPushBack(slot))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (usize handler = 0; handler < emitter.eventHandlerScripts.Size(); ++handler) {
+            if (!slots.TryPushBack(slot)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 활성 이미터 이름이면 참이다(대소문자 무시 — 이미터 이름 규칙).
+bool CompiledReadEnabledEmitterName(const PlumeCompiledSystemData& data, StringView name) noexcept {
+    for (const PlumeCompiledEmitterData& emitter : data.emitters) {
+        if (emitter.enabled && EqualsIgnoringAsciiCase(emitter.name.View(), name)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// Parameter 원소 이름은 mapRead이거나 mapRead 뒤에 '#'과 2 이상의 수(앞 0 없음)다(9.8.3절 이름).
+bool CompiledReadParameterPortName(StringView name, StringView mapRead) noexcept {
+    if (name == mapRead) {
+        return true;
+    }
+
+    const usize base = mapRead.ByteCount();
+    if (name.ByteCount() < base + CompiledReadPortSuffixMinimum ||
+        name.SliceBytes(0, base) != mapRead || name.Data()[base] != '#') {
+        return false;
+    }
+
+    const StringView digits = name.SliceBytes(base + 1, name.ByteCount() - base - 1);
+    if (digits.Data()[0] == '0' || (digits.ByteCount() == 1 && digits.Data()[0] == '1')) {
+        return false;
+    }
+
+    for (usize index = 0; index < digits.ByteCount(); ++index) {
+        if (digits.Data()[index] < '0' || digits.Data()[index] > '9') {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 포트 타입 이름이다. 원인 로그는 등록 안 된 이름과 포트 아닌 타입을 나눈다(9.8.8절 읽기 검사).
+bool CompiledReadPortType(CompiledReadCursor& cursor, PlumeTypeId& out) noexcept {
+    StringView name;
+    if (!cursor.Text(name)) {
+        return false;
+    }
+
+    auto found = PlumeTypeRegistry::Find(name);
+    if (!found) {
+        return cursor.Fail("a port type name is not registered");
+    }
+
+    if (PlumePortRegistry::Find(found.Value()) == nullptr) {
+        return cursor.Fail("a port type name is not a port class");
+    }
+
+    out = found.Value();
+    return true;
+}
+
+// 포트 원소 칸의 정합이다(kind·owner·slot·근원 칸·sourceEmitter — slot은 스크립트의 이미터).
+bool CompiledReadPortFields(CompiledReadCursor& cursor, const PlumeCompiledSystemData& data,
+                            int32 slot, const PlumeCompiledPortData& port) noexcept {
+    const bool node = port.kind == PlumeCompiledPortKind::Node;
+    if (node && port.owner != PlumePortOwnerKind::System &&
+        port.owner != PlumePortOwnerKind::Emitter && port.owner != PlumePortOwnerKind::Script) {
+        return cursor.Fail("a node port owner was not composed");
+    }
+
+    if (!node && port.owner != PlumePortOwnerKind::None) {
+        return cursor.Fail("a parameter port has an owner");
+    }
+
+    if (node && (port.node == Guid() || !port.mapRead.IsEmpty())) {
+        return cursor.Fail("a node port has no node or has a map read name");
+    }
+
+    if (!node && (port.mapRead.IsEmpty() || port.node != Guid() || !port.script.IsNull() ||
+                  port.scriptVersion != Guid())) {
+        return cursor.Fail("a parameter port has no map read name or has a source document");
+    }
+
+    if (slot != CompiledReadNone && port.owner == PlumePortOwnerKind::System) {
+        return cursor.Fail("an emitter script port has a system owner");
+    }
+
+    const bool emitterOwner = port.owner == PlumePortOwnerKind::Emitter;
+    const usize emitterCount = data.emitters.Size();
+    if (emitterOwner && (port.emitter < 0 || static_cast<usize>(port.emitter) >= emitterCount ||
+                         !data.emitters[static_cast<usize>(port.emitter)].enabled)) {
+        return cursor.Fail("a port emitter slot is out of range or disabled");
+    }
+
+    if (!emitterOwner && port.emitter != CompiledReadNone) {
+        return cursor.Fail("a port emitter slot is set without an emitter owner");
+    }
+
+    const bool scriptOwner = port.owner == PlumePortOwnerKind::Script;
+    const bool scriptSet = !port.script.IsNull() || port.scriptVersion != Guid();
+    const bool scriptFull = !port.script.IsNull() && port.scriptVersion != Guid();
+    if ((scriptOwner && !scriptFull) || (!scriptOwner && scriptSet)) {
+        return cursor.Fail("a port script or script version does not match its owner");
+    }
+
+    if (slot != CompiledReadNone && emitterOwner && port.emitter != slot) {
+        return cursor.Fail("an emitter script port belongs to another emitter");
+    }
+
+    const StringView source = port.sourceEmitter.View();
+    if (slot != CompiledReadNone &&
+        !EqualsIgnoringAsciiCase(source, data.emitters[static_cast<usize>(slot)].name.View())) {
+        return cursor.Fail("an emitter script port source emitter is not its emitter");
+    }
+
+    if (slot == CompiledReadNone && !source.IsEmpty() &&
+        !CompiledReadEnabledEmitterName(data, source)) {
+        return cursor.Fail("a system script port source emitter is not an enabled emitter");
+    }
+
+    if (emitterOwner && !EqualsIgnoringAsciiCase(
+                            source, data.emitters[static_cast<usize>(port.emitter)].name.View())) {
+        return cursor.Fail("an emitter port source emitter is not its slot emitter");
+    }
+
+    return true;
+}
+
+// 포트 원소 하나를 읽어 ports에 더한다(앞 원소들과의 이름 겹침 포함). slot은 스크립트의 이미터다.
+Result<bool> CompiledReadPort(CompiledReadCursor& cursor, const PlumeCompiledSystemData& data,
+                              int32 slot, Array<PlumeCompiledPortData>& ports) noexcept {
+    PlumeCompiledPortData port(detail::PlumeAllocator());
+    StringView name;
+    uint8 kind = 0;
+    uint8 owner = 0;
+    StringView mapRead;
+    uint32 writeCount = 0;
+    if (!cursor.Text(name) || !CompiledReadPortType(cursor, port.type) || !cursor.U8(kind) ||
+        !cursor.U8(owner) || !cursor.Zero16() || !cursor.I32(port.emitter) ||
+        !cursor.GuidValue(port.script.value) || !cursor.GuidValue(port.scriptVersion) ||
+        !cursor.GuidValue(port.node) || !cursor.Text(mapRead) || !cursor.U32(writeCount)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (kind != static_cast<uint8>(PlumeCompiledPortKind::Node) &&
+        kind != static_cast<uint8>(PlumeCompiledPortKind::Parameter)) {
+        return Result<bool>::Success(cursor.Fail("a port kind is unknown"));
+    }
+
+    if (owner > static_cast<uint8>(PlumePortOwnerKind::Emitter)) {
+        return Result<bool>::Success(cursor.Fail("a port owner is unknown"));
+    }
+
+    port.kind = static_cast<PlumeCompiledPortKind>(kind);
+    port.owner = static_cast<PlumePortOwnerKind>(owner);
+    if (!port.name.TryAppend(name) || !port.mapRead.TryAppend(mapRead)) {
+        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (writeCount != 0 && slot != CompiledReadNone) {
+        return Result<bool>::Success(cursor.Fail("an emitter script port has map writes"));
+    }
+
+    for (uint32 index = 0; index < writeCount; ++index) {
+        StringView write;
+        if (!cursor.Text(write)) {
+            return Result<bool>::Success(false);
+        }
+
+        if (write.IsEmpty()) {
+            return Result<bool>::Success(cursor.Fail("a port map write name is empty"));
+        }
+
+        for (const String& earlier : port.mapWrites) {
+            if (EqualsIgnoringAsciiCase(earlier.View(), write)) {
+                return Result<bool>::Success(cursor.Fail("a port map write name appears twice"));
+            }
+        }
+
+        String text(detail::PlumeAllocator());
+        if (!text.TryAppend(write) || !port.mapWrites.TryPushBack(Move(text))) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    StringView source;
+    if (!cursor.Text(source) || !cursor.U32(port.source)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (!port.sourceEmitter.TryAppend(source)) {
+        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (!CompiledReadPortFields(cursor, data, slot, port)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (name.IsEmpty()) {
+        return Result<bool>::Success(cursor.Fail("a port name is empty"));
+    }
+
+    for (const PlumeCompiledPortData& earlier : ports) {
+        if (EqualsIgnoringAsciiCase(earlier.name.View(), name)) {
+            return Result<bool>::Success(cursor.Fail("a port name appears twice"));
+        }
+    }
+
+    if (port.kind == PlumeCompiledPortKind::Parameter &&
+        !CompiledReadParameterPortName(name, mapRead)) {
+        return Result<bool>::Success(
+            cursor.Fail("a parameter port name is not its map read name or a numbered copy"));
+    }
+
+    if (!ports.TryPushBack(Move(port))) {
+        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<bool>::Success(true);
+}
+
+// 두 외부 함수 선언이 같은 (포트, 함수, specifier 값)이면 참이다.
+bool CompiledReadSameExternal(const PlumeCompiledExternalData& left,
+                              const PlumeCompiledExternalData& right) noexcept {
+    if (left.port != right.port || left.function.View() != right.function.View() ||
+        left.specifiers.Size() != right.specifiers.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.specifiers.Size(); ++index) {
+        if (left.specifiers[index].value.View() != right.specifiers[index].value.View()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 외부 함수 선언 하나를 읽어 script.externals에 더한다(포트 서술과 대조).
+Result<bool> CompiledReadExternal(CompiledReadCursor& cursor,
+                                  PlumeCompiledScriptData& script) noexcept {
+    PlumeCompiledExternalData external(detail::PlumeAllocator());
+    StringView function;
+    uint32 specifierCount = 0;
+    if (!cursor.U16(external.port) || !cursor.Zero16() || !cursor.Text(function) ||
+        !cursor.U32(external.functionVersion) || !cursor.U32(specifierCount)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (external.port >= script.ports.Size()) {
+        return Result<bool>::Success(cursor.Fail("an external port index is out of range"));
+    }
+
+    const PlumePortFunction* described =
+        PlumePortRegistry::FindFunction(script.ports[external.port].type, function);
+    if (described == nullptr) {
+        return Result<bool>::Success(
+            cursor.Fail("an external function is not in its port description"));
+    }
+
+    if (external.functionVersion != described->version) {
+        return Result<bool>::Success(cursor.Fail("an external function version does not match"));
+    }
+
+    if (specifierCount != described->specifiers.Size()) {
+        return Result<bool>::Success(
+            cursor.Fail("external specifiers do not match the function signature"));
+    }
+
+    if (!external.function.TryAppend(function)) {
+        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint32 index = 0; index < specifierCount; ++index) {
+        StringView key;
+        StringView value;
+        if (!cursor.Text(key) || !cursor.Text(value)) {
+            return Result<bool>::Success(false);
+        }
+
+        if (key != described->specifiers[index].key) {
+            return Result<bool>::Success(
+                cursor.Fail("external specifier keys are not in signature order"));
+        }
+
+        PlumeCompiledSpecifierData pair(detail::PlumeAllocator());
+        if (!pair.key.TryAppend(key) || !pair.value.TryAppend(value) ||
+            !external.specifiers.TryPushBack(Move(pair))) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    for (const PlumeCompiledExternalData& earlier : script.externals) {
+        if (CompiledReadSameExternal(earlier, external)) {
+            return Result<bool>::Success(cursor.Fail("an external declaration appears twice"));
+        }
+    }
+
+    if (!script.externals.TryPushBack(Move(external))) {
+        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<bool>::Success(true);
+}
+
+// 포트 결합 구역이다(09.8.8절 — 스크립트 차례는 ParameterLayouts와 같다). 구역이 있으면 원소가
+// 하나 이상이다(정규 꼴).
+Result<bool> CompiledReadPortBindings(CompiledReadCursor& cursor,
+                                      const PlumeCompiledSystemData& data,
+                                      Span<PlumeCompiledScriptData* const> scripts,
+                                      Span<const int32> slots) noexcept {
+    usize total = 0;
+    for (usize index = 0; index < scripts.Size(); ++index) {
+        PlumeCompiledScriptData& script = *scripts[index];
+        uint32 portCount = 0;
+        if (!cursor.U32(portCount)) {
+            return Result<bool>::Success(false);
+        }
+
+        if (portCount > PlumeMaxScriptPorts) {
+            return Result<bool>::Success(cursor.Fail("a script has more ports than the limit"));
+        }
+
+        for (uint32 port = 0; port < portCount; ++port) {
+            auto read = CompiledReadPort(cursor, data, slots[index], script.ports);
+            if (!read || !read.Value()) {
+                return read;
+            }
+        }
+
+        uint32 externalCount = 0;
+        if (!cursor.U32(externalCount)) {
+            return Result<bool>::Success(false);
+        }
+
+        if (externalCount > PlumeVmMaxExternals) {
+            return Result<bool>::Success(
+                cursor.Fail("a script has more external functions than the limit"));
+        }
+
+        for (uint32 external = 0; external < externalCount; ++external) {
+            auto read = CompiledReadExternal(cursor, script);
+            if (!read || !read.Value()) {
+                return read;
+            }
+        }
+
+        total += portCount;
+    }
+
+    if (total == 0) {
+        return Result<bool>::Success(cursor.Fail("an empty section is present"));
+    }
+
+    return Result<bool>::Success(true);
+}
+
+// 포트 근원 하나를 읽어 data.portSources에 더한다(9.9.4절 — 원소와의 대조는 뒤에서).
+Result<bool> CompiledReadPortSource(CompiledReadCursor& cursor,
+                                    PlumeCompiledSystemData& data) noexcept {
+    PlumeCompiledPortSourceData source(detail::PlumeAllocator());
+    uint8 kind = 0;
+    uint8 reserved = 0;
+    StringView name;
+    if (!cursor.U8(kind) || !cursor.U8(reserved) || !cursor.Zero16()) {
+        return Result<bool>::Success(false);
+    }
+
+    if (reserved != 0) {
+        return Result<bool>::Success(cursor.Fail("a reserved field is not zero"));
+    }
+
+    if (kind != static_cast<uint8>(PlumePortSourceKind::User) &&
+        kind != static_cast<uint8>(PlumePortSourceKind::Object)) {
+        return Result<bool>::Success(cursor.Fail("a port source kind is unknown"));
+    }
+
+    if (!CompiledReadPortType(cursor, source.type) || !cursor.Text(name) ||
+        !cursor.I32(source.script) || !cursor.I32(source.element)) {
+        return Result<bool>::Success(false);
+    }
+
+    source.kind = static_cast<PlumePortSourceKind>(kind);
+    if (!source.name.TryAppend(name)) {
+        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (source.kind == PlumePortSourceKind::User) {
+        if (!name.StartsWith(PlumeUserPrefix)) {
+            return Result<bool>::Success(cursor.Fail("a user port source is not a User. name"));
+        }
+
+        if (source.script != CompiledReadNone || source.element != CompiledReadNone) {
+            return Result<bool>::Success(cursor.Fail("a user port source has an origin element"));
+        }
+
+        for (const PlumeCompiledPortSourceData& earlier : data.portSources) {
+            if (earlier.kind == PlumePortSourceKind::User &&
+                EqualsIgnoringAsciiCase(earlier.name.View(), name)) {
+                return Result<bool>::Success(cursor.Fail("a user port source appears twice"));
+            }
+        }
+    }
+
+    if (!data.portSources.TryPushBack(Move(source))) {
+        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<bool>::Success(true);
+}
+
+// 두 Node 원소의 origin 칸(owner·emitter·script·scriptVersion·node·sourceEmitter)이 같은가.
+bool CompiledReadSameOrigin(const PlumeCompiledPortData& left,
+                            const PlumeCompiledPortData& right) noexcept {
+    return left.owner == right.owner && left.emitter == right.emitter &&
+           left.script == right.script && left.scriptVersion == right.scriptVersion &&
+           left.node == right.node && left.sourceEmitter.View() == right.sourceEmitter.View();
+}
+
+// 입자 생성 역할(보간 생성 포함)인가.
+bool CompiledReadParticleSpawnRole(PlumeScriptRole role) noexcept {
+    return role == PlumeScriptRole::ParticleSpawn ||
+           role == PlumeScriptRole::ParticleSpawnInterpolated;
+}
+
+// 시스템 스크립트(형식 스크립트 0·1)의 원소 가운데 mapWrites에 name(대소문자 무시)이 있고 근원이
+// source인 것이 있으면 참이다.
+bool CompiledReadSystemWriteSource(Span<PlumeCompiledScriptData* const> scripts, StringView name,
+                                   uint32 source) noexcept {
+    for (usize index = 0; index < CompiledReadSystemScriptCount; ++index) {
+        for (const PlumeCompiledPortData& port : scripts[index]->ports) {
+            if (port.source != source) {
+                continue;
+            }
+
+            for (const String& write : port.mapWrites) {
+                if (EqualsIgnoringAsciiCase(write.View(), name)) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    return false;
+}
+
+// 근원 하나와 그 origin 원소의 정합이다(9.9.4절 근원 검사).
+bool CompiledReadPortSourceOrigin(CompiledReadCursor& cursor,
+                                  Span<PlumeCompiledScriptData* const> scripts, uint32 number,
+                                  const PlumeCompiledPortSourceData& source) noexcept {
+    if (source.kind != PlumePortSourceKind::Object) {
+        return true;
+    }
+
+    if (source.script < 0 || static_cast<usize>(source.script) >= scripts.Size() ||
+        source.element < 0 ||
+        static_cast<usize>(source.element) >=
+            scripts[static_cast<usize>(source.script)]->ports.Size()) {
+        return cursor.Fail("an object port source origin is out of range");
+    }
+
+    const PlumeCompiledPortData& origin =
+        scripts[static_cast<usize>(source.script)]->ports[static_cast<usize>(source.element)];
+    if (origin.kind != PlumeCompiledPortKind::Node) {
+        return cursor.Fail("an object port source origin is not a node port");
+    }
+
+    if (origin.source != number) {
+        return cursor.Fail("an object port source origin does not use the source");
+    }
+
+    const StringView written =
+        origin.mapWrites.IsEmpty() ? StringView() : origin.mapWrites[0].View();
+    if (source.name.View() != written) {
+        return cursor.Fail("an object port source name is not its origin's first map write");
+    }
+
+    if (source.type != origin.type) {
+        return cursor.Fail("a port source type does not match its origin");
+    }
+
+    return true;
+}
+
+// 원소 하나와 그 근원의 정합이다(9.9.4절 원소 검사). index는 형식 스크립트 번호다.
+bool CompiledReadPortElementSource(CompiledReadCursor& cursor, const PlumeCompiledSystemData& data,
+                                   Span<PlumeCompiledScriptData* const> scripts,
+                                   Span<const int32> slots, usize index, usize element) noexcept {
+    const PlumeCompiledPortData& port = scripts[index]->ports[element];
+    if (port.source >= data.portSources.Size()) {
+        return cursor.Fail("a port source index is out of range");
+    }
+
+    const PlumeCompiledPortSourceData& source = data.portSources[port.source];
+    if (source.type != port.type) {
+        return cursor.Fail("a port type does not match its source");
+    }
+
+    const bool object = source.kind == PlumePortSourceKind::Object;
+    if (port.kind == PlumeCompiledPortKind::Node) {
+        if (!object) {
+            return cursor.Fail("a node port does not use an object source");
+        }
+
+        const usize originScript = static_cast<usize>(source.script);
+        const usize originElement = static_cast<usize>(source.element);
+        if (originScript == index && originElement == element) {
+            return true;
+        }
+
+        // 보간 생성 공유: 갱신 원소가 같은 이미터 입자 생성의 같은 origin 원소를 쓴다.
+        const PlumeCompiledPortData& origin = scripts[originScript]->ports[originElement];
+        const bool shared = scripts[index]->role == PlumeScriptRole::ParticleUpdate &&
+                            slots[index] != CompiledReadNone &&
+                            slots[originScript] == slots[index] &&
+                            CompiledReadParticleSpawnRole(scripts[originScript]->role) &&
+                            CompiledReadSameOrigin(origin, port);
+        return shared || cursor.Fail("a node port shares a source outside interpolated spawn");
+    }
+
+    const StringView read = port.mapRead.View();
+    if (read.StartsWith(PlumeUserPrefix)) {
+        const bool user = !object && EqualsIgnoringAsciiCase(source.name.View(), read);
+        if (!user && !CompiledReadSystemWriteSource(scripts, read, port.source)) {
+            return cursor.Fail("a User. parameter port source is not that user parameter");
+        }
+    }
+
+    if (object) {
+        const usize originScript = static_cast<usize>(source.script);
+        const PlumeCompiledPortData& origin =
+            scripts[originScript]->ports[static_cast<usize>(source.element)];
+        if (originScript >= CompiledReadSystemScriptCount || origin.mapWrites.IsEmpty()) {
+            return cursor.Fail("a parameter port object source is not written by a system script");
+        }
+    }
+
+    return true;
+}
+
+// 포트 근원 구역이다(9.9.4절 — PortBindings를 읽은 뒤). 근원은 하나 이상이고, 원소마다 근원과
+// 맞으며, 번호는 처음 쓰인 차례다.
+Result<bool> CompiledReadPortSources(CompiledReadCursor& cursor, PlumeCompiledSystemData& data,
+                                     Span<PlumeCompiledScriptData* const> scripts,
+                                     Span<const int32> slots) noexcept {
+    uint32 count = 0;
+    if (!cursor.U32(count)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (count == 0) {
+        return Result<bool>::Success(cursor.Fail("an empty section is present"));
+    }
+
+    for (uint32 index = 0; index < count; ++index) {
+        auto read = CompiledReadPortSource(cursor, data);
+        if (!read || !read.Value()) {
+            return read;
+        }
+    }
+
+    for (uint32 index = 0; index < count; ++index) {
+        if (!CompiledReadPortSourceOrigin(cursor, scripts, index, data.portSources[index])) {
+            return Result<bool>::Success(false);
+        }
+    }
+
+    uint32 next = 0;
+    for (usize index = 0; index < scripts.Size(); ++index) {
+        for (usize element = 0; element < scripts[index]->ports.Size(); ++element) {
+            if (!CompiledReadPortElementSource(cursor, data, scripts, slots, index, element)) {
+                return Result<bool>::Success(false);
+            }
+
+            const uint32 source = scripts[index]->ports[element].source;
+            if (source > next) {
+                return Result<bool>::Success(
+                    cursor.Fail("port sources are not numbered in first use order"));
+            }
+
+            next += source == next ? 1 : 0;
+        }
+    }
+
+    if (next != count) {
+        return Result<bool>::Success(cursor.Fail("a port source is not used"));
+    }
+
+    return Result<bool>::Success(true);
+}
+
 Result<void> CompiledReadAll(const PlumeCompiledSections& sections,
                              PlumeCompiledSystemData& data) noexcept {
     const PlumeCompiledSection required[] = {
@@ -1432,7 +2074,38 @@ Result<void> CompiledReadAll(const PlumeCompiledSections& sections,
 
     CompiledReadCursor stats(PlumeCompiledSection::Stats,
                              sections.Get(PlumeCompiledSection::Stats));
-    return CompiledReadFinish(CompiledReadStats(stats, scripts.View()), stats);
+    if (auto read = CompiledReadFinish(CompiledReadStats(stats, scripts.View()), stats); !read) {
+        return read;
+    }
+
+    // 포트 결합·근원(09.8.8·9.9.4절 — 선택 구역 둘은 함께 있거나 함께 없다. 없으면 모든
+    // 스크립트가 원소 0).
+    const Span<const uint8> portBytes = sections.Get(PlumeCompiledSection::PortBindings);
+    const Span<const uint8> sourceBytes = sections.Get(PlumeCompiledSection::PortSources);
+    if (portBytes.IsEmpty() != sourceBytes.IsEmpty()) {
+        return CompiledReadCorrupt(PlumeCompiledSection::PortSources,
+                                   "port sources and port bindings are not both present");
+    }
+
+    if (portBytes.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Array<int32> slots(detail::PlumeAllocator());
+    if (auto listed = CompiledReadScriptSlots(data, slots); !listed) {
+        return listed;
+    }
+
+    CompiledReadCursor ports(PlumeCompiledSection::PortBindings, portBytes);
+    if (auto read = CompiledReadFinish(
+            CompiledReadPortBindings(ports, data, scripts.View(), slots.View()), ports);
+        !read) {
+        return read;
+    }
+
+    CompiledReadCursor sources(PlumeCompiledSection::PortSources, sourceBytes);
+    return CompiledReadFinish(CompiledReadPortSources(sources, data, scripts.View(), slots.View()),
+                              sources);
 }
 
 } // namespace

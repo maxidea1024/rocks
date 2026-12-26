@@ -4,6 +4,7 @@
 #include <Core/Error.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <Core/Text/StringView.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/ComponentAssetSlots.h>
 #include <EnginePlume/EffectComponent.generated.h>
@@ -230,6 +231,7 @@ const PlumeSimUserParameter* EffectComponent::ObjectOverrideDeclared(usize order
 
 bool EffectComponent::ObjectOverrideFits(PlumeTypeId stored, const PlumeSimUserParameter& declared,
                                          bool hasAsset) noexcept {
+    // DataPort 선언은 객체 override가 아니다(User 포트는 UserPortOverride — 9.10.7절).
     if (!IsObjectClass(declared.type)) {
         return false;
     }
@@ -456,9 +458,9 @@ void EffectComponent::SyncObjectLoads(bool live) noexcept {
     }
 
     // 5) 남는 자리는 기록을 옮기고 준비면 다시 넣는다. 바뀐 자리는 연다.
-    for (usize order = 0; order < count; ++order) {
+    for (usize order = 0; order < objectSlots_.Size() && order < count; ++order) {
         if (kept[order]) {
-            desired[order] = objectSlots_[order];
+            desired[order] = Move(objectSlots_[order]);
         }
     }
 

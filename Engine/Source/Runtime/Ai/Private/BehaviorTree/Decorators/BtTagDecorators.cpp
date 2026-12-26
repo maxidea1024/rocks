@@ -19,6 +19,7 @@
 #include <Ai/Blackboard/BlackboardComponent.generated.h>
 #include <Ai/Blackboard/BlackboardComponent.h>
 #include <Core/Move.h>
+#include <Gameplay/FindTagOwner.h>
 #include <Object/Interface.h>
 #include <Tags/ITagOwner.generated.h>
 #include <Tags/ITagOwner.h>
@@ -324,7 +325,7 @@ bool BtRuntimeCheckGameplayTagsOnActor::CalculateRawConditionValue(BehaviorTreeC
         return false;
     }
 
-    auto borrow = world.Resolve<Object>(object);
+    auto borrow = world.Resolve<Object>(FindTagOwner(world, object));
     if (!borrow) {
         return false;
     }

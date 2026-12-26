@@ -13,4 +13,8 @@ class ConfigContext;
 ROCKS_GAMEPLAYSTATETREE_API Result<void>
 RegisterGameplayStateTreeSettings(config::ConfigContext& context) noexcept;
 
+// 컴포넌트가 할 일 없는 tree의 Tick을 끄거나 늦추는지다(CVar
+// state_tree.component.scheduled_tick_enabled — Docs/Design/StateTree 12.6절).
+ROCKS_GAMEPLAYSTATETREE_API bool IsStateTreeScheduledTickEnabled() noexcept;
+
 } // namespace rocks

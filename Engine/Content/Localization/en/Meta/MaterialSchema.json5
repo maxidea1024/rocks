@@ -5360,10 +5360,6 @@
       "source": "Coordinates",
       "context": "rocks::material::SceneAttributeInputMode::Coordinates DisplayName"
     },
-    "d6691105-dac1-39b3-b218-fcce1c01fb2b": {
-      "source": "Reference",
-      "context": "Category Reference"
-    },
     "d66c2902-d392-e1fb-c47e-6a7fdad30715": {
       "source": "Channel Mask Parameter",
       "context": "Category Channel Mask Parameter"

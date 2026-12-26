@@ -73,7 +73,8 @@ ObjectHandle GameplayTask::ConvertToTaskOwner(World& world, ObjectHandle object)
     return world.FindComponent<GameplayTasksComponent>(object);
 }
 
-GameplayTask::GameplayTask(Allocator& allocator) noexcept : allocator_(&allocator) {
+GameplayTask::GameplayTask(Allocator& allocator) noexcept
+    : allocator_(&allocator), children_(allocator) {
 }
 
 GameplayTask::~GameplayTask() noexcept = default;
@@ -185,9 +186,12 @@ void GameplayTask::EndTask() noexcept {
         return;
     }
 
+    // 목록에서 빠지며 마지막 참조가 사라져도 OnDestroy의 재정의는 끝까지 돈다.
+    const SharedPtr<GameplayTask> hold = SharedFromThis();
     if (world_ == nullptr) {
         // 끊긴 task다(UE IsValid 거짓 갈래 — 상태만).
         state_ = GameplayTaskState::Finished;
+        EndChildren(false);
         return;
     }
 
@@ -200,9 +204,11 @@ void GameplayTask::TaskOwnerEnded() noexcept {
         return;
     }
 
+    const SharedPtr<GameplayTask> hold = SharedFromThis();
     ownerFinished_ = true;
     if (world_ == nullptr) {
         state_ = GameplayTaskState::Finished;
+        EndChildren(true);
         return;
     }
 
@@ -223,12 +229,47 @@ void GameplayTask::ExternalCancel() noexcept {
     EndTask();
 }
 
+Result<void> GameplayTask::AddChildTask(const SharedPtr<GameplayTask>& child) noexcept {
+    if (!child || child.Get() == this) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (IsFinished()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (child->IsFinished()) {
+        return Result<void>::Success();
+    }
+
+    // 끝난 자식을 부모가 끝날 때까지 쌓아 두지 않는다.
+    for (usize left = children_.Size(); left != 0; --left) {
+        if (children_[left - 1]->IsFinished()) {
+            (void)children_.TryRemoveAt(left - 1);
+        }
+    }
+
+    return children_.TryPushBack(SharedPtr<GameplayTask>(child));
+}
+
+void GameplayTask::EndChildren(bool ownerFinished) noexcept {
+    while (!children_.IsEmpty()) {
+        const SharedPtr<GameplayTask> child = children_.Last();
+        (void)children_.TryPopBack();
+        // 다른 주인의 자식이면 그 주인은 끝나지 않았으므로 알려야 한다.
+        if (ownerFinished && child->owner_ == owner_) {
+            child->TaskOwnerEnded();
+        } else {
+            child->EndTask();
+        }
+    }
+}
+
 void GameplayTask::Activate() noexcept {
     LogCall("Activate");
 }
 
 void GameplayTask::OnDestroy(bool ownerFinished) noexcept {
-    (void)ownerFinished;
     if (state_ == GameplayTaskState::Finished) {
         Log::Error(LogGameplayTasks, "{Task} OnDestroy called on a finished task", DebugName());
         return;
@@ -238,6 +279,7 @@ void GameplayTask::OnDestroy(bool ownerFinished) noexcept {
     (void)WithComponent([&](GameplayTasksComponent& component) noexcept {
         component.OnGameplayTaskDeactivated(*this);
     });
+    EndChildren(ownerFinished);
 }
 
 void GameplayTask::Pause() noexcept {

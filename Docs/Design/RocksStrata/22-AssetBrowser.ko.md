@@ -43,7 +43,8 @@ struct EditorAssetSessionConfig {
     NamePool* names = nullptr;       // 필수
     const AssetTypeHookTable* hooks = nullptr;   // 필수 — 집합의 저장·복제가 표를 요구한다(시험은 빈 표)
     // 파일 시스템은 언제나 실제 파일 시스템이다(휴지통 잠금이 OS 파일 잠금이라 — ST8a2 리뷰에서 files 칸을 뺐다)
-    AssetChangeSource* sources[AssetMountCount] = {};   // null이면 PlatformAssetChangeSource(시험은 가짜)
+    // 마운트별 변경 소스다(자리는 AssetMountIndex). 짧거나 null이면 PlatformAssetChangeSource(시험은 가짜)
+    Span<AssetChangeSource* const> sources{};
     AssetClock* clock = nullptr;
     WorkerScheduler* scheduler = nullptr;
     EngineVersion engineVersion{};             // 비면 build::CurrentEngineVersion(시험은 시험 패키지 버전)

@@ -50,7 +50,8 @@ public:
 
     // 부모가 활성될 때 실행기가 부른다(UE NotifyParentActivation): 남은 시간이 0 이하면(활성마다
     // 다시 재면 늘) 다음 간격, notifyOnSearch면 OnSearchStart, callTickOnSearchStart면 TickNode(0).
-    void NotifyParentActivation(BtSearchData& search) const noexcept;
+    // 표지가 공유 노드마다 하나라 실행 때 거르는 노드(스크립트 service)만 override한다.
+    virtual void NotifyParentActivation(BtSearchData& search) const noexcept;
 
 protected:
     // UE UBTService 생성자처럼 tick·tick 간격·탐색 알림 표지를 켠다.
@@ -58,6 +59,10 @@ protected:
         notifyTick_ = true;
         tickIntervals_ = true;
     }
+
+    // NotifyParentActivation의 본문이다. ticks·searches는 이 service가 tick하는지·탐색 알림을
+    // 받는지다(둘 다 거짓이면 할 일 없음).
+    void NotifyParentActivation(BtSearchData& search, bool ticks, bool searches) const noexcept;
 
     bool notifyOnSearch_ = true;
 

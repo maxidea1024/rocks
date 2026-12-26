@@ -5,6 +5,7 @@
 #include <Object/ModuleRegistration.h>
 #include <Object/PropertyPath.h>
 #include <ScriptRuntime/ScriptRuntime.h>
+#include <ScriptRuntime/Tests/NamedProgramTestSupport.h>
 #include <ScriptRuntime/Tests/ScriptRuntimeTestSupport.h>
 #include <ScriptWorld/ScriptSession.h>
 #include <ScriptWorld/ScriptWorldModule.h>
@@ -51,7 +52,8 @@ constexpr StringView SchemaText =
   { "name": "StrayBundle", "id": @{ScriptTagActor.strayBundle}, "type": "TagBundle" },
   { "name": "Sequence", "id": @{ScriptTagActor.sequence}, "type": "Array<Tag>", "access": "readWrite" },
   { "name": "ByNumber", "id": @{ScriptTagActor.byNumber}, "type": "Map<int32, Tag>", "access": "readWrite" },
-  { "name": "Broken", "id": @{ScriptTagActor.broken}, "type": "Array<Tag>" } ], "functions": [
+  { "name": "Broken", "id": @{ScriptTagActor.broken}, "type": "Array<Tag>" } ], "events": [
+  { "name": "Tagged", "id": @{ScriptTagActor.tagged}, "parameters": [ { "name": "marker", "type": "Tag?" }, { "name": "traits", "type": "TagSet" } ] } ], "functions": [
   { "name": "Fill", "id": @{ScriptTagActor:Fill} },
   { "name": "Echo", "id": @{ScriptTagActor:Echo}, "parameters": [ { "name": "tag", "type": "Tag?" } ], "returns": "Tag?" },
   { "name": "Take", "id": @{ScriptTagActor:Take}, "parameters": [ { "name": "set", "type": "TagSet" } ], "returns": "int32" },
@@ -182,6 +184,36 @@ constexpr StringView MemberProgram = R"(class Holder : ScriptTagActor {
 }
 )";
 
+// 엔진 event의 태그 인자다. 받은 것마다 Trace에 16진수 한 자리를 더한다.
+constexpr StringView EventProgram = R"(class Holder : Actor {
+    var Source: ScriptTagActor? = null;
+    var Trace: int = 0;
+    var Taken: int32 = 0;
+
+    on Source.Tagged(marker: Tag?, traits: TagSet) {
+        Taken = Taken + 1;
+        var bits = 0;
+        if (let tag = marker) {
+            if (tag == Tag("Item.Key")) {
+                bits = bits + 1;
+            }
+        } else {
+            bits = bits + 2;
+        }
+
+        if (traits.Has(Tag("Item.Coin"))) {
+            bits = bits + 4;
+        }
+
+        if (traits.Has(Tag("Item.Key"))) {
+            bits = bits + 8;
+        }
+
+        Trace = Trace * 16 + bits;
+    }
+}
+)";
+
 // 빈 저장 id 원소(Broken — Fill이 채운다)를 읽으면 계약 위반이다(원소 `Tag`에는 없음이 없다).
 constexpr StringView BrokenProgram = R"(class Holder : ScriptTagActor {
     var Trace: int = 0;
@@ -230,9 +262,17 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Holder.Taken", "id": "00000000000000000000000000000c12", "aliases": [], "retired": false }
 ] })json";
 
+constexpr StringView EventManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Holder", "id": "00000000000000000000000000000c01", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Holder.Trace", "id": "00000000000000000000000000000c11", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Holder.Taken", "id": "00000000000000000000000000000c12", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Holder.Source", "id": "00000000000000000000000000000c13", "aliases": [], "retired": false }
+] })json";
+
 constexpr TypeId HolderType{0, 0xc01};
 constexpr Guid HolderTraceId{0, 0xc11};
 constexpr Guid HolderTakenId{0, 0xc12};
+constexpr Guid HolderSourceId{0, 0xc13};
 
 const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
 
@@ -428,6 +468,60 @@ TEST(ScriptWorld_EngineTagMembers) {
     CHECK(logs.Contains("Engine member 'struct member "));
     CHECK(logs.Contains("holds the unknown tag id"));
     CHECK(logs.Contains("holds 2 empty or unknown tag ids"));
+}
+
+// 엔진 event의 태그 인자는 필드를 읽는 것과 같은 값이 된다: 있음, 비었음, 모르는 id(Warning).
+TEST(ScriptWorld_EngineTagEventArguments) {
+    Logs logs;
+    Fixture fixture("Tag?", EventProgram, EventManifest);
+    REQUIRE(fixture.prepared);
+    fixture.world = fixture.Make(1, &fixture.dictionary);
+    REQUIRE(fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    auto source = world.SpawnActor(TypeIdOf<ScriptTagActor>());
+    auto holder = world.SpawnActorDeferred(HolderType);
+    REQUIRE(source && holder);
+    FieldValue reference(fixture.allocator);
+    reference.kind = ValueKind::WeakObjectReference;
+    reference.reference = source.Value();
+    REQUIRE(
+        SetFieldValue(world.Objects(), world.Access(), holder.Value(), HolderSourceId, reference));
+    REQUIRE(world.FinishSpawning(holder.Value()));
+    REQUIRE(world.Tick(Frame));
+
+    const auto send = [&](Guid marker, std::initializer_list<Guid> traits) noexcept {
+        tags::Tag tag;
+        tag.id = marker;
+        tags::TagSet set(fixture.allocator);
+        for (const Guid& id : traits) {
+            tags::Tag item;
+            item.id = id;
+            if (!set.tags.TryPushBack(item)) {
+                return false;
+            }
+        }
+
+        const auto sent =
+            world.With<ScriptTagActor>(source.Value(), [&](ScriptTagActor& actor) noexcept {
+                actor.tagged.Broadcast(
+                    EventContext{world.Objects(), world.Access(), source.Value()}, tag, set);
+            });
+        return sent.IsOk();
+    };
+    const Guid key = tags::DeriveTagGuid("Item.Key");
+    const Guid coin = tags::DeriveTagGuid("Item.Coin");
+    constexpr Guid Unknown{0x5354524159000000ull, 2};
+    REQUIRE(send(key, {coin}));
+    REQUIRE(send(Guid{}, {}));
+    CHECK(logs.Warnings() == 0);
+    REQUIRE(send(Unknown, {key, Unknown, Guid{}}));
+    REQUIRE(world.Tick(Frame));
+    CHECK(fixture.FieldIs(holder.Value(), HolderTakenId, 3));
+    CHECK(fixture.FieldIs(holder.Value(), HolderTraceId, 0x52A));
+    CHECK(logs.Contains("Engine member 'marker' holds the unknown tag id"));
+    CHECK(logs.Contains("Engine member 'traits' holds 2 empty or unknown tag ids"));
 }
 
 // 엔진 원소 `Tag`의 빈 저장 id는 스크립트가 담을 수 없다(계약 위반 — 원인 로그).

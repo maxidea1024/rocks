@@ -15,26 +15,59 @@ inline constexpr int64 DescriptorFileVersion = 1;
 inline constexpr StringView PluginDescriptorExtension = ".rocksplugin";
 
 // 타깃 종류다(C# TargetType — UE TargetType과 같은 다섯 값).
-enum class DescriptorTargetType : uint8 { Game, Editor, Client, Server, Program };
+enum class DescriptorTargetType : uint8 {
+    Game,
+    Editor,
+    Client,
+    Server,
+    Program
+};
 
 inline constexpr StringView DescriptorTargetTypeNames[] = {"Game", "Editor", "Client", "Server",
                                                            "Program"};
 
 // 플랫폼이다(C# NativePlatform).
-enum class DescriptorPlatform : uint8 { Windows, MacOS, Android, IOS };
+enum class DescriptorPlatform : uint8 {
+    Windows,
+    MacOS,
+    Android,
+    IOS
+};
 
 inline constexpr StringView DescriptorPlatformNames[] = {"Windows", "MacOS", "Android", "IOS"};
 
 // 플러그인 참조 조건의 구성이다(C# PluginConfiguration — Asan·Coverage 빌드는 Debug로 본다).
-enum class DescriptorConfiguration : uint8 { Debug, Development, Release };
+enum class DescriptorConfiguration : uint8 {
+    Debug,
+    Development,
+    Release
+};
 
 inline constexpr StringView DescriptorConfigurationNames[] = {"Debug", "Development", "Release"};
 
 // 기술자 모듈 type이다(C# ModuleType — BuildTargets 3.1절 표).
-enum class DescriptorModuleType : uint8 { Runtime, Developer, Editor, ServerOnly, ClientOnly };
+enum class DescriptorModuleType : uint8 {
+    Runtime,
+    Developer,
+    Editor,
+    ServerOnly,
+    ClientOnly
+};
 
 inline constexpr StringView DescriptorModuleTypeNames[] = {"Runtime", "Developer", "Editor",
                                                            "ServerOnly", "ClientOnly"};
+
+// 게임 기능이 엔진 시작 때 자동으로 갈 상태다(C# GameFeatureState —
+// Docs/Design/ModularGameplay 5.1절).
+enum class DescriptorGameFeatureState : uint8 {
+    Installed,
+    Registered,
+    Loaded,
+    Active
+};
+
+inline constexpr StringView DescriptorGameFeatureStateNames[] = {"Installed", "Registered",
+                                                                 "Loaded", "Active"};
 
 // 기술자 모듈 적재 단계다(C# LoadingPhase — 모듈 로더 3.11절).
 enum class DescriptorLoadingPhase : uint8 {

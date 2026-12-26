@@ -152,8 +152,36 @@ public:
         return view_;
     }
 
-    // 거리로 고르는 그리기(광원 fade — Docs/Design/Renderer 53.4절)의 거리 배율이다: 지금 화각 ÷
-    // DefaultFov()(UE LocalPlayerCachedLODDistanceFactor). 확대하면 1보다 작아 먼 것이 더 남는다.
+    // UpdateCamera가 한 번이라도 돌아 View가 뜻을 갖는지다(UE GetCameraCacheTime > 0).
+    bool HasView() const noexcept {
+        return viewCached_;
+    }
+
+    // --- 화면용 시점(37.6절) ---
+
+    // 게임 카메라는 그대로 두고 화면만 view로 보게 한다. 디버그 카메라처럼 게임이 몰라야 하는
+    // 시점에 쓴다. 게임이 쓸 카메라라면 SetViewTarget이나 modifier를 쓴다. View(),
+    // PlayerViewPoint, shake의 거리는 게임 카메라를 계속 쓴다. 켜져 있는 동안 프레임마다 부른다.
+    //
+    // 사용 예:
+    //   director.SetOutputOverride(freeCamera.View());   // 켜져 있는 동안 프레임마다
+    //   director.ClearOutputOverride();                  // 게임 카메라로 돌아간다
+    void SetOutputOverride(const CameraView& view) noexcept;
+    // 켜져 있지 않으면 아무 일도 없다.
+    void ClearOutputOverride() noexcept;
+
+    bool HasOutputOverride() const noexcept {
+        return hasOutputOverride_;
+    }
+
+    // 화면을 그릴 시점이다. 장면을 그리는 호스트는 View()가 아니라 이것을 읽는다. 켜거나 끈
+    // 프레임과 그다음 프레임에는 cameraCut이 참이다. 프레임 사이에 바꿔도 다음 화면이 알게 한다.
+    // HasOutputOverride가 참이면 호스트는 FadeAmount를 그리지 않는다.
+    CameraView OutputView() const noexcept;
+
+    // 거리로 고르는 그리기(광원 fade — Docs/Design/Renderer 53.4절)의 거리 배율이다: OutputView의
+    // 화각 ÷ DefaultFov()(UE LocalPlayerCachedLODDistanceFactor). 확대하면 1보다 작아 먼 것이 더
+    // 남는다.
     // render::ViewDesc::lodDistanceFactor에 넣는다.
     double LodDistanceFactor() const noexcept;
 
@@ -228,9 +256,9 @@ public:
                                      ObjectHandle assetSource = {}) noexcept;
 
     // 볼륨 위에 섞을 카메라 쪽 층을 순서대로 layers 끝에 붙인다: Base 층 → 카메라(View()) →
-    // Override 층(UE ULocalPlayer::CalcSceneView). 층은 이 Director의 값을 가리키므로 다음
-    // UpdateCamera· AddPostProcessLayer·Director 파괴 전까지만 쓴다. 오류: OutOfMemory(붙인 층은
-    // 뺀다).
+    // Override 층(UE ULocalPlayer::CalcSceneView). 화면용 시점이 있으면 그 시점의 설정만이다. 층은
+    // 이 Director의 값을 가리키므로 다음 UpdateCamera, AddPostProcessLayer, SetOutputOverride,
+    // Director 파괴 전까지만 쓴다. 오류: OutOfMemory(붙인 층은 뺀다).
     //
     // 사용 예(장면 view를 만들 때):
     //   Array<PostProcessLayer> layers(allocator);
@@ -286,6 +314,10 @@ public:
     // 아니면 0. 거리는 director의 마지막 view 위치에서 잰다.
     static double CalcRadialShakeScale(const CameraDirector& director, const Vec3d& epicenter,
                                        double innerRadius, double outerRadius,
+                                       double falloff) noexcept;
+
+    // 위와 같고 거리(cm)를 바로 준다. 카메라가 아닌 곳(Pawn)에서 잴 때 쓴다.
+    static double CalcRadialShakeScale(double distance, double innerRadius, double outerRadius,
                                        double falloff) noexcept;
 
     // World의 PlayerController마다 CameraDirector에 거리 감쇠 배율로 shake를 시작한다(UE
@@ -467,6 +499,12 @@ private:
     ROCKS_NATIVE() uint64 viewFrame_ = 0;
     ROCKS_NATIVE() bool viewCached_ = false;
     ROCKS_NATIVE() bool cameraCutPending_ = false;
+    // 화면용 시점이다(SetOutputOverride).
+    ROCKS_NATIVE() CameraView outputOverride_;
+    ROCKS_NATIVE() bool hasOutputOverride_ = false;
+    // 화면용 시점을 켜거나 끈 적이 있고 마지막은 outputSwitchFrame_이다.
+    ROCKS_NATIVE() bool outputSwitched_ = false;
+    ROCKS_NATIVE() uint64 outputSwitchFrame_ = 0;
     // UpdateCamera·ProcessViewRotation 안이다(재진입 거부).
     ROCKS_NATIVE() bool busy_ = false;
 

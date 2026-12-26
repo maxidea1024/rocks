@@ -110,12 +110,12 @@ struct EditorPackageSet::Pending {
     // Content 경로를 포함한 파일 경로와 Content 상대 이름이다.
     String path;
     String fileName;
-    // 색인 id 조회 대신 열 파일이다(ID 수정의 루트 — 비면 색인). ID 수정은 `/Game`만이다(4.7절 5 —
-    // 엔진 패키지의 ID는 바꾸지 않는다).
+    // 색인 id 조회 대신 열 파일과 그 마운트다(ID 수정의 루트 — 비면 색인).
     StringView forcedFile;
+    AssetMount forcedMount = AssetMount::Game;
     // 사본으로 열기의 루트 소스다(OpenFromCopy — 없으면 null).
     const CopySource* copy = nullptr;
-    // fileName의 마운트다(4.7절 — 색인 항목의 것, ID 수정의 루트는 `/Game`).
+    // fileName의 마운트다(4.7절 — 색인 항목의 것, ID 수정의 루트는 forcedMount).
     AssetMount mount = AssetMount::Game;
     UniquePtr<PackageLoadState> state;
     // Package로 옮겨 간 파일 저장소다(정보에 남긴다).
@@ -603,9 +603,10 @@ Result<void> EditorPackageSet::PrepareRelocate(const LogicalPath& from, const Lo
     for (const EditorPackageInfo& info : open_) {
         EditorRelocation::Change change(*allocator_);
         change.id = info.id;
+        change.mount = config_.layout->MountOf(to);
         if (!info.unsaved) {
             // 저장된 패키지: OS 이동과 같은 규칙(이름 앞부분 바꾸기 — 디스크의 실제 이름).
-            if (fromFile.IsEmpty() || info.mount != from.GetMount() ||
+            if (fromFile.IsEmpty() || info.mount != config_.layout->MountOf(from) ||
                 !IsSameOrUnder(info.fileName.View(), fromFile)) {
                 continue;
             }
@@ -688,6 +689,7 @@ void EditorPackageSet::CommitRelocate(EditorRelocation& plan) noexcept {
         const usize at = LowerBound(change.id);
         ROCKS_ASSERT(at < open_.Size() && open_[at].id == change.id);
         EditorPackageInfo& info = open_[at];
+        info.mount = change.mount;
         if (info.unsaved) {
             info.logicalPath = Move(change.logicalPath);
         } else {
@@ -783,7 +785,7 @@ Result<void> EditorPackageSet::PreparePending(Pending& pending,
     // 색인에서 파일을 찾는다(요청한 패키지가 없으면 진단 None, 의존이면 MissingDependency). ID
     // 수정의 루트는 주어진 파일이다.
     StringView fileName = pending.forcedFile;
-    AssetMount mount = AssetMount::Game;
+    AssetMount mount = pending.forcedMount;
     if (pending.copy != nullptr) {
         // 사본으로 열기: 이름·마운트는 원래 파일(새 패키지는 빈 이름), 읽기는 사본 경로다.
         fileName = pending.copy->fileName;
@@ -932,7 +934,8 @@ Result<void> EditorPackageSet::PreparePending(Pending& pending,
 
 Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning>* warnings,
                                                  AssetDiagnostic* failure, StringView rootFile,
-                                                 const CopySource* copy) noexcept {
+                                                 const CopySource* copy,
+                                                 AssetMount rootMount) noexcept {
     using Out = Result<ObjectHandle>;
     if (const EditorPackageInfo* open = Find(id); open != nullptr) {
         return Out::Success(open->package);
@@ -963,6 +966,7 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
 
     pending[0].id = id;
     pending[0].forcedFile = rootFile;
+    pending[0].forcedMount = rootMount;
     pending[0].copy = copy;
     if (auto pushed = seen.TryPushBack(id); !pushed) {
         return oom(pushed.Error());
@@ -1371,9 +1375,9 @@ Result<ObjectHandle> EditorPackageSet::Create(const LogicalPath& path, TypeId ty
         return fail(AssetDiagnosticCode::None, ErrorCode::Busy);
     }
 
-    // 엔진 콘텐츠를 보호하는 집합은 `/Engine`에 새 패키지를 만들지 않는다(저장할 수 없는 패키지가
-    // 된다 — protectEngineContent).
-    if (ProtectsMount(path.GetMount())) {
+    // 엔진 콘텐츠를 보호하는 집합은 엔진 소유 마운트에 새 패키지를 만들지 않는다(저장할 수 없는
+    // 패키지가 된다 — protectEngineContent).
+    if (ProtectsMount(config_.layout->MountOf(path))) {
         return fail(AssetDiagnosticCode::None, ErrorCode::PermissionDenied);
     }
 
@@ -1437,7 +1441,7 @@ Result<ObjectHandle> EditorPackageSet::Create(const LogicalPath& path, TypeId ty
         return fail(AssetDiagnosticCode::None, assigned.Error());
     }
 
-    info.mount = path.GetMount();
+    info.mount = config_.layout->MountOf(path);
 
     auto store =
         UniquePtr<FilePackageBulkStore>::TryMake(allocator, allocator, *cache_, spill_.Get());
@@ -1674,7 +1678,11 @@ Result<void> EditorPackageSet::MarkWriteProtected(AssetId id) noexcept {
 }
 
 bool EditorPackageSet::ProtectsMount(AssetMount mount) const noexcept {
-    return config_.protectEngineContent && mount == AssetMount::Engine;
+    return config_.protectEngineContent && IsEngineOwned(mount);
+}
+
+bool EditorPackageSet::IsEngineOwned(AssetMount mount) const noexcept {
+    return config_.layout->IsEngineOwned(mount);
 }
 
 Result<BulkDataRef> EditorPackageSet::StageBulk(AssetId id, Array<uint8>&& raw) noexcept {
@@ -1872,7 +1880,7 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
 
     // `/Engine` 대상은 대상 판정부터 엔진 쓰기 잠금 아래에서 한다(4.7절 5).
     EditorEngineWrite engineWrite(*this);
-    if (auto begun = engineWrite.Begin(target.GetMount()); !begun) {
+    if (auto begun = engineWrite.Begin(config_.layout->MountOf(target)); !begun) {
         return fail(AssetDiagnosticCode::None, begun.Error());
     }
 
@@ -1982,7 +1990,7 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
     return Result<void>::Success();
 }
 
-Result<void> EditorPackageSet::FixDuplicateId(StringView fileName, AssetId newId,
+Result<void> EditorPackageSet::FixDuplicateId(AssetMount mount, StringView fileName, AssetId newId,
                                               const AssetDatabaseLock& lock,
                                               Array<EditorWarning>* warnings,
                                               AssetDiagnostic* failure) noexcept {
@@ -1994,7 +2002,7 @@ Result<void> EditorPackageSet::FixDuplicateId(StringView fileName, AssetId newId
         return editor_package_detail::EditorFail<void>(failure, diagnostic);
     };
     if (registry_.Get() == nullptr || config_.hooks == nullptr ||
-        !lock.IsHeldFor(*config_.layout) || newId.IsNull()) {
+        !lock.IsHeldFor(*config_.layout) || newId.IsNull() || IsEngineOwned(mount)) {
         return fail(AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
@@ -2005,7 +2013,7 @@ Result<void> EditorPackageSet::FixDuplicateId(StringView fileName, AssetId newId
     // 그 파일의 색인 항목(같은 id 둘 이상이어야 한다).
     const AssetIndexEntry* entry = nullptr;
     for (usize index = 0; index < config_.index->Count() && entry == nullptr; ++index) {
-        if (config_.index->At(index).mount == AssetMount::Game &&
+        if (config_.index->At(index).mount == mount &&
             config_.index->At(index).fileName.View() == fileName) {
             entry = &config_.index->At(index);
         }
@@ -2050,7 +2058,7 @@ Result<void> EditorPackageSet::FixDuplicateId(StringView fileName, AssetId newId
         (void)before.TryPushBack(info.id);
     }
 
-    if (auto opened = OpenEntry(oldId, warnings, failure, file.View()); !opened) {
+    if (auto opened = OpenEntry(oldId, warnings, failure, file.View(), nullptr, mount); !opened) {
         return Result<void>::Failure(opened.Error());
     }
 
@@ -2068,7 +2076,7 @@ Result<void> EditorPackageSet::FixDuplicateId(StringView fileName, AssetId newId
 
     SavePlan plan(allocator);
     plan.startGeneration = info.generation;
-    plan.mount = AssetMount::Game;
+    plan.mount = mount;
     const StringView content = config_.layout->ContentDirectory(plan.mount);
     Result<void> step = plan.fileName.TryAssign(file.View());
     if (step) {
@@ -2442,7 +2450,7 @@ Result<void> EditorPackageSet::PlanNewTarget(const LogicalPath& path, AssetId id
         return fail(AssetDiagnosticCode::DuplicatePath, ErrorCode::AlreadyExists);
     }
 
-    plan.mount = path.GetMount();
+    plan.mount = config_.layout->MountOf(path);
     const StringView content = config_.layout->ContentDirectory(plan.mount);
     const StringView target = plan.target.View();
     if (auto assigned = plan.fileName.TryAssign(StringView(
@@ -2510,10 +2518,9 @@ Result<void> EditorPackageSet::PlanHookOutputs(const EditorPackageInfo& info, As
         Result<void> step = config_.hooks->CollectTags(*registry_, access, representative.Value(),
                                                        typeId, asset, tags);
         // bundle 태그는 모든 에셋에 쓴다(필드 지정자 AssetBundles — PrimaryAsset 여부는 쿠킹
-        // 설정이 정하므로 저장 때 알 수 없다, AS 10.2절 A4e2b).
+        // 설정이 정하므로 저장 때 알 수 없다, AS 10.2절 A4e2b). 하위 객체의 필드도 본다.
         if (step) {
-            step =
-                CollectAssetBundleTags(*registry_, access, representative.Value(), allocator, tags);
+            step = CollectPackageBundleTags(*registry_, access, info.package, allocator, tags);
         }
 
         // 임포터 태그(A2f3a UXR8): 이번에 쓸 기록이 소유 기록이면 그 태그를 그대로 낸다(소스가
@@ -3366,33 +3373,25 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         }
     }
 
-    // `/Engine` 패키지는 `/Game` 객체를 참조하지 않는다(4.7절 5 "EC1b 구현 세부" 4 — 반대 방향은
-    // 정상). 대상의 마운트는 열린 패키지면 정보, 아니면 색인 항목이다(없는 대상은 다른 규칙).
-    if (plan.mount == AssetMount::Engine) {
-        for (const PackageDependencyEntry& dependency : reread.contents.dependencies) {
-            if (dependency.kind != PackageDependencyKind::Hard &&
-                dependency.kind != PackageDependencyKind::Soft &&
-                dependency.kind != PackageDependencyKind::EditorOnly) {
-                continue;
-            }
+    // 참조 방향(4.8절 5 — 4.7절 5 "EC1b 구현 세부" 4를 모든 마운트로 넓힌 것). 대상의 마운트는 열린
+    // 패키지면 정보, 아니면 색인 항목이다(없는 대상은 다른 규칙).
+    for (const PackageDependencyEntry& dependency : reread.contents.dependencies) {
+        if (dependency.kind != PackageDependencyKind::Hard &&
+            dependency.kind != PackageDependencyKind::Soft &&
+            dependency.kind != PackageDependencyKind::EditorOnly) {
+            continue;
+        }
 
-            AssetMount target = AssetMount::Engine;
-            if (const EditorPackageInfo* opened = Find(dependency.asset); opened != nullptr) {
-                target = opened->mount;
-            } else if (auto found = config_.index->FindById(dependency.asset); found) {
-                target = found.Value()->mount;
-            } else if (found.Error() == ErrorCode::AlreadyExists) {
-                // 같은 id 파일이 여럿이면 어느 마운트인지 가릴 수 없다 — 거부하는 쪽으로 본다.
-                target = AssetMount::Game;
-            }
-
-            if (target == AssetMount::Game) {
-                discard();
-                diagnostic = editor_package_detail::EditorDiagnostic(
-                    AssetDiagnosticCode::CrossMountReference, ErrorCode::InvalidArgument, id);
-                diagnostic.related = dependency.asset;
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
-            }
+        const EditorPackageInfo* opened = Find(dependency.asset);
+        const bool allowed = opened != nullptr
+                                 ? config_.layout->CanReference(plan.mount, opened->mount)
+                                 : config_.index->CanReference(plan.mount, dependency.asset);
+        if (!allowed) {
+            discard();
+            diagnostic = editor_package_detail::EditorDiagnostic(
+                AssetDiagnosticCode::CrossMountReference, ErrorCode::InvalidArgument, id);
+            diagnostic.related = dependency.asset;
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
