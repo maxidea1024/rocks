@@ -38,6 +38,10 @@ CURL_SEEDS = (0, 1, 12345, 0xFFFFFFFF)
 
 # Points cover the origin, fractions on both sides of lattice planes, negatives, large values,
 # corners outside int32 after the x6 hash scale (UE x64 truncation, both signs) and NaN·infinity.
+# At +-1e11 the float spacing (8192) absorbs every seed offset (all below 4096), so the three
+# components stay equal, every corner lands on the point (rel 0) and the corner hash of 6e11 reaches
+# the output: above int32 it truncates to INT_MIN, below it truncates to INT_MIN and the floor
+# borrow wraps to 0x7FFFFFFF. A saturating floor or a floor without the wrap changes these values.
 CURL_POINTS = (
     (0.0, 0.0, 0.0),
     (0.25, -0.5, 0.75),
@@ -48,6 +52,8 @@ CURL_POINTS = (
     (4.0e8, -4.0e8, 1.0),
     (float("nan"), 0.5, 0.5),
     (float("inf"), 1.0, 2.0),
+    (1.0e11, 1.0e11, 1.0e11),
+    (-1.0e11, -1.0e11, -1.0e11),
 )
 
 
@@ -76,7 +82,9 @@ def ue_floor_to_int(value):
 
 
 def ue_clamp(value, minimum, maximum):
-    return minimum if value < minimum else (value if value < maximum else maximum)
+    # UE FMath::Clamp = Max(Min(X, Max), Min) with Min(A, B) = A < B ? A : B, Max(A, B) = B < A ? A : B.
+    upper = value if value < maximum else maximum
+    return upper if minimum < upper else minimum
 
 
 def simplex_gvec(rand):

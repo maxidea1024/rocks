@@ -1,5 +1,7 @@
 #include "PlumeCurlNoisePortNames.h"
 #include "PlumeCurvePortNames.h"
+#include "PlumeEmitterPropertiesInstance.h"
+#include "PlumeEmitterPropertiesPortNames.h"
 #include "PlumeEnginePorts.h"
 
 #include <Base/TypeTraits.h>
@@ -7,9 +9,11 @@
 #include <Plume/ColorCurvePort.generated.h>
 #include <Plume/CurlNoisePort.generated.h>
 #include <Plume/CurvePort.generated.h>
+#include <Plume/EmitterPropertiesPort.generated.h>
 #include <Plume/PlumeDataPort.h>
 #include <Plume/PlumePortArgument.h>
 #include <Plume/PlumePortFunction.h>
+#include <Plume/PlumePortRoles.h>
 #include <Plume/Vector2CurvePort.generated.h>
 #include <Plume/Vector4CurvePort.generated.h>
 #include <Plume/VectorCurvePort.generated.h>
@@ -87,6 +91,116 @@ constexpr PlumePortFunction CurlNoiseFunctions[] = {
                       .flags = PlumePortFunctionFlags::Member},
 };
 
+namespace emitter_properties = plume_emitter_properties_port;
+
+// bool 기본값 참이다(VM 표현 — 참 = 모든 비트, 5장).
+constexpr int32 BoolTrueDefault[] = {-1};
+
+constexpr PlumePortArgument LocalSpaceOutputs[] = {
+    {"IsLocalSpace",
+     "bool",
+     {"Plume.EmitterPropertiesPort.IsLocalSpace", "True if the emitter simulates in local space"},
+     {},
+     {}},
+};
+
+constexpr PlumePortArgument BoundsOutputs[] = {
+    {"Valid",
+     "bool",
+     {"Plume.EmitterPropertiesPort.Valid", "True if the bounds are valid"},
+     {},
+     {}},
+    {"Local Min",
+     "vec3",
+     {"Plume.EmitterPropertiesPort.LocalMin", "Local space minimum corner"},
+     {},
+     {}},
+    {"Local Max",
+     "vec3",
+     {"Plume.EmitterPropertiesPort.LocalMax", "Local space maximum corner"},
+     {},
+     {}},
+};
+
+constexpr PlumePortArgument SetFixedBoundsInputs[] = {
+    {"Execute",
+     "bool",
+     {"Plume.EmitterPropertiesPort.Execute", "Only rows with Execute set write the bounds"},
+     {},
+     BoolTrueDefault},
+    {"Valid",
+     "bool",
+     {"Plume.EmitterPropertiesPort.SetValid", "False clears the runtime fixed bounds"},
+     {},
+     BoolTrueDefault},
+    {"Local Min",
+     "vec3",
+     {"Plume.EmitterPropertiesPort.LocalMin", "Local space minimum corner"},
+     {},
+     {}},
+    {"Local Max",
+     "vec3",
+     {"Plume.EmitterPropertiesPort.LocalMax", "Local space maximum corner"},
+     {},
+     {}},
+};
+
+// UE ModuleUsageBitmask Emitter | System의 단계 bit다(Module·DynamicInput·Function bit는 Plume
+// roles가 받지 않아 뺀다 — 9.12.3절).
+constexpr uint32 EmitterAndSystemRoles = PlumePortRoleBit(PlumeScriptRole::EmitterSpawn) |
+                                         PlumePortRoleBit(PlumeScriptRole::EmitterUpdate) |
+                                         PlumePortRoleBit(PlumeScriptRole::SystemSpawn) |
+                                         PlumePortRoleBit(PlumeScriptRole::SystemUpdate);
+
+constexpr PlumePortFunction EmitterPropertiesRead(StringView name,
+                                                  Span<const PlumePortArgument> outputs,
+                                                  PlumePortText description) noexcept {
+    return PlumePortFunction{.name = name,
+                             .inputs = {},
+                             .outputs = outputs,
+                             .specifiers = {},
+                             .description = description,
+                             .experimentalMessage = {},
+                             .version = 0,
+                             .targets = PlumePortTargets::Cpu,
+                             .roles = 0,
+                             .flags = PlumePortFunctionFlags::Member};
+}
+
+// 설명 글은 UE 원문이다(NiagaraDataInterfaceEmitterProperties.cpp).
+constexpr PlumePortFunction EmitterPropertiesFunctions[] = {
+    EmitterPropertiesRead(emitter_properties::GetLocalSpace, LocalSpaceOutputs,
+                          {"Plume.EmitterPropertiesPort.GetLocalSpace",
+                           "Returns if the emitter is using local space or world space."}),
+    EmitterPropertiesRead(emitter_properties::GetBounds, BoundsOutputs,
+                          {"Plume.EmitterPropertiesPort.GetBounds",
+                           "Get local space bounds for the emitter, this is the bounds calculated "
+                           "from the last frame, either dynamic or fixed bounds depending on what "
+                           "is set."}),
+    EmitterPropertiesRead(
+        emitter_properties::GetFixedBounds, BoundsOutputs,
+        {"Plume.EmitterPropertiesPort.GetFixedBounds",
+         "Get the runtime set local space fixed bounds for the emitter.  If Valid "
+         "is false then no runtime fixed bounds has been set, the emitter will be "
+         "use the asset fixed bounds or dynamically generated bounds."}),
+    PlumePortFunction{.name = emitter_properties::SetFixedBounds,
+                      .inputs = SetFixedBoundsInputs,
+                      .outputs = {},
+                      .specifiers = {},
+                      .description = {"Plume.EmitterPropertiesPort.SetFixedBounds",
+                                      "Set the runtime local space fixed bounds for the emitter, "
+                                      "this stomps any fixed bounds set from Blueprint.  If Valid "
+                                      "is set to false the emitter will fallback to the asset "
+                                      "bounds setup, i.e. fixed / dynamic / programmable."},
+                      .experimentalMessage = {},
+                      .version = 0,
+                      .targets = PlumePortTargets::Cpu,
+                      .roles = EmitterAndSystemRoles,
+                      .flags = PlumePortFunctionFlags::Member |
+                               PlumePortFunctionFlags::RequiresExecPin |
+                               PlumePortFunctionFlags::RequiresSerial},
+};
+
 // 엔진 포트 class를 컴파일 시간에 검사하고 서술을 만든다(lease 검사 대신 — PUD271).
 template <class Port>
 constexpr PlumePortClassDesc
@@ -131,6 +245,9 @@ constexpr EnginePort EnginePortTable[] = {
      plume_curve_ports::ColorNames.type},
     {EngineDesc<CurlNoisePort>(plume_curl_noise_port::MemberPin, CurlNoiseFunctions),
      plume_curl_noise_port::Type},
+    {EngineDesc<EmitterPropertiesPort>(emitter_properties::MemberPin, EmitterPropertiesFunctions,
+                                       static_cast<uint32>(sizeof(PlumeEmitterPropertiesInstance))),
+     emitter_properties::Type},
 };
 
 constexpr usize EnginePortCount = sizeof(EnginePortTable) / sizeof(EnginePortTable[0]);

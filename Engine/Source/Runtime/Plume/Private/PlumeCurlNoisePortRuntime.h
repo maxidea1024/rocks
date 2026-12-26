@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PlumeSimplexNoise.h"
+
 #include <Base/Types.h>
 #include <Plume/PlumePortRuntime.h>
 
@@ -21,7 +23,7 @@ public:
     }
 
 private:
-    float offset_[3] = {};
+    float offset_[detail::PlumeSimplexAxes] = {};
 };
 
 } // namespace rocks

@@ -27,7 +27,7 @@ constexpr float CornerHashScale = 6.0f;
 constexpr float CornerHashBias = 0.5f;
 constexpr float SmoothScale = 1024.0f / 375.0f;
 constexpr int32 CornerCount = 4;
-constexpr int32 Axes = 3;
+constexpr int32 Axes = static_cast<int32>(PlumeSimplexAxes);
 constexpr float Int32RangeEnd = 2147483648.0f;
 constexpr int32 Int32Min = NumericLimits<int32>::Min();
 
@@ -65,9 +65,12 @@ int32 UeFloorToInt(float value) noexcept {
     return static_cast<int32>(static_cast<uint32>(truncated) - borrow);
 }
 
-// UE FMath::Clamp(X, Min, Max) = X < Min ? Min : (X < Max ? X : Max)다(NaN이면 Max).
+// UE FMath::Clamp(X, Min, Max) = Max(Min(X, Max), Min)다(UnrealMathUtility.h — Min(A, B) =
+// A < B ? A : B, Max(A, B) = B < A ? A : B, GenericPlatformMath.h). NaN이면 Max이고, −0은 +0이 된다
+// (Rocks Clamp는 NaN을 그대로 돌려주므로 쓰지 않는다 — PUD284).
 float UeClamp(float value, float minimum, float maximum) noexcept {
-    return value < minimum ? minimum : (value < maximum ? value : maximum);
+    const float upper = value < maximum ? value : maximum;
+    return minimum < upper ? upper : minimum;
 }
 
 // UE SimplexGvec: 세 bit를 −1·+1 기울기 성분으로 바꾼다.
@@ -84,7 +87,7 @@ float Dot(const float (&a)[Axes], const float (&b)[Axes]) noexcept {
 
 } // namespace
 
-void PlumeSimplexNoiseOffset(uint32 seed, float (&offset)[3]) noexcept {
+void PlumeSimplexNoiseOffset(uint32 seed, float (&offset)[PlumeSimplexAxes]) noexcept {
     const int32 lane = static_cast<int32>(seed);
     const int32 p[Axes] = {lane, lane, lane};
     uint32 rand[Axes] = {};
@@ -95,7 +98,9 @@ void PlumeSimplexNoiseOffset(uint32 seed, float (&offset)[3]) noexcept {
     }
 }
 
-void PlumeJacobianSimplex(const float (&v)[3], float (&jacobian)[3][4]) noexcept {
+void PlumeJacobianSimplex(
+    const float (&v)[PlumeSimplexAxes],
+    float (&jacobian)[PlumeSimplexAxes][PlumeSimplexJacobianColumns]) noexcept {
     const float skew = (v[0] + v[1] + v[2]) * SkewFactor;
     const float tet[Axes] = {math::Floor(v[0] + skew), math::Floor(v[1] + skew),
                              math::Floor(v[2] + skew)};
@@ -153,7 +158,7 @@ void PlumeJacobianSimplex(const float (&v)[3], float (&jacobian)[3][4]) noexcept
     }
 }
 
-void PlumeCurlNoise(const float (&v)[3], float (&value)[3]) noexcept {
+void PlumeCurlNoise(const float (&v)[PlumeSimplexAxes], float (&value)[PlumeSimplexAxes]) noexcept {
     float jacobian[3][4] = {};
     PlumeJacobianSimplex(v, jacobian);
     value[0] = jacobian[1][2] - jacobian[2][1];

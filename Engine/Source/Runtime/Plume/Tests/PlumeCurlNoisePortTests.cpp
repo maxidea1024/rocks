@@ -14,10 +14,19 @@
 #include <Plume/PlumeCompiledSpecifierData.h>
 #include <Plume/PlumeDataPort.generated.h>
 #include <Plume/PlumeModule.h>
+#include <Plume/PlumePortArgument.h>
 #include <Plume/PlumePortBindInfo.h>
+#include <Plume/PlumePortClassDesc.h>
 #include <Plume/PlumePortCopy.h>
+#include <Plume/PlumePortFunction.h>
+#include <Plume/PlumePortFunctionFlags.h>
+#include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumePortRuntime.h>
+#include <Plume/PlumePortRuntimeFlags.h>
 #include <Plume/PlumePortRuntimeSource.h>
+#include <Plume/PlumePortTargets.h>
+#include <Plume/PlumeTypeId.h>
+#include <Plume/PlumeTypeRegistry.h>
 #include <PlumeTestFixtures/PlumeFixturePorts.h>
 #include <PlumeVm/PlumeVmExecution.h>
 #include <PlumeVm/PlumeVmExternal.h>
@@ -28,7 +37,8 @@
 // PU8f1 curl noise 포트
 // 시험이다(Docs/Design/Plume/09-DataPorts/09.12-Pu8fDataPorts.ko.md 9.12.7절): UE CPU 판을
 // float32로 옮긴 모의(Tools/PlumeUeGraphImport/port_goldens.py)와 비트 대조(Golden), offset
-// 비트(Offsets), 식 확인 — 발산·격자 경계 연속(Field), 결합 거절·같음·복사(Functions).
+// 비트(Offsets), 식 확인 — 발산·격자 경계 연속(Field), 결합 거절·같음·복사·서술·이름
+// 예약(Functions).
 namespace plume_curl_noise_port_tests_file {
 
 using namespace rocks;
@@ -49,10 +59,15 @@ constexpr float DifferenceStep = 1.0f / 64.0f;
 // 발산은 편미분 크기 합의 이 비율 + 바닥 아래여야 한다(차분 절단·반올림 오차 몫).
 constexpr float DivergenceRatio = 0.05f;
 constexpr float DivergenceFloor = 1.0e-3f;
-// 격자 면 양쪽 두 점(간격 2^-16)의 값 차이 상한이다(연속 — 꼭짓점이 바뀌어도 값은 이어진다).
+// 면 양쪽 두 점(간격 2^-16)의 값 차이 상한이다(연속 — 꼭짓점이 바뀌어도 값은 이어진다).
 constexpr float BoundaryStep = 1.0f / 65536.0f;
 constexpr float BoundaryJump = 1.0e-2f;
-constexpr float BoundaryPlanes[] = {1.0f, -2.0f, 5.0f};
+// 점 (t ± δ, t, t)에서 v_i + (x + y + z) / 3 = 2t + O(δ)다. 2t가 정수면 Tet(격자 셀)가 바뀐다(격자
+// 면). 2t가 정수가 아니면 같은 셀 안에서 F.x ≥ F.y 비교만 뒤집힌다(사면체 면).
+constexpr float LatticeFaceCoordinates[] = {0.5f, -1.5f, 2.5f};
+constexpr float TetrahedronFaceCoordinates[] = {1.0f / 3.0f, -2.0f / 3.0f, 5.0f / 3.0f};
+// golden::Seeds 가운데 편집기 보통 값(12345)의 차례다.
+constexpr usize TypicalSeedIndex = 2;
 constexpr uint32 DifferenceRows = 6;
 
 Allocator& TestAllocator() noexcept {
@@ -298,7 +313,7 @@ TEST(PlumeCurlNoisePort_Field) {
     ObjectHandle handle;
     CurlNoisePort* port = scene.New("Curl", handle);
     REQUIRE(port != nullptr);
-    port->seed = golden::Seeds[2];
+    port->seed = golden::Seeds[TypicalSeedIndex];
     RandomStream random(FieldSeed);
 
     // 발산: 점마다 축 셋 ± 간격(여섯 행)을 한 번에 표본해 중심 차분으로 ∂vx/∂x + ∂vy/∂y + ∂vz/∂z.
@@ -332,16 +347,19 @@ TEST(PlumeCurlNoisePort_Field) {
         CHECK(math::Abs(divergence) <= DivergenceRatio * magnitude + DivergenceFloor);
     }
 
-    // 격자 면(x + y + z가 정수 — skew 뒤 Tet가 바뀌는 곳) 양쪽 두 점의 값이 이어진다.
-    for (const float plane : BoundaryPlanes) {
-        const float third = plane / 3.0f;
-        const float below[Axes] = {third - BoundaryStep, third, third};
-        const float above[Axes] = {third + BoundaryStep, third, third};
-        float columns[Axes * 2] = {below[0], above[0], below[1], above[1], below[2], above[2]};
-        constexpr int32 TwoRows = 2;
-        REQUIRE(SamplePort(*port, Span<const float>(columns, Axes * 2), TwoRows, out));
-        for (uint32 axis = 0; axis < Axes; ++axis) {
-            CHECK(math::Abs(out[axis * 2] - out[axis * 2 + 1]) <= BoundaryJump);
+    // 격자 면(Tet가 바뀌는 곳)과 사면체 면(같은 셀 안 꼭짓점 차례가 바뀌는 곳) 양쪽 두 점의 값이
+    // 이어진다.
+    for (const Span<const float> coordinates : {Span<const float>(LatticeFaceCoordinates),
+                                                Span<const float>(TetrahedronFaceCoordinates)}) {
+        for (const float t : coordinates) {
+            const float below[Axes] = {t - BoundaryStep, t, t};
+            const float above[Axes] = {t + BoundaryStep, t, t};
+            float columns[Axes * 2] = {below[0], above[0], below[1], above[1], below[2], above[2]};
+            constexpr int32 TwoRows = 2;
+            REQUIRE(SamplePort(*port, Span<const float>(columns, Axes * 2), TwoRows, out));
+            for (uint32 axis = 0; axis < Axes; ++axis) {
+                CHECK(math::Abs(out[axis * 2] - out[axis * 2 + 1]) <= BoundaryJump);
+            }
         }
     }
 }
@@ -387,6 +405,35 @@ TEST(PlumeCurlNoisePort_Functions) {
     REQUIRE(other != nullptr);
     CHECK(other->seed == OtherSeed);
     CHECK(port->Equals(*other));
+
+    // 서술: 멤버 핀 NoiseField, 인스턴스 데이터 없음(공유 결합), 함수 하나(vec3 → vec3, 모든 역할).
+    auto type = PlumeTypeRegistry::Find("CurlNoisePort");
+    REQUIRE(type.IsOk());
+    const PlumePortClassDesc* desc = PlumePortRegistry::Find(type.Value());
+    REQUIRE(desc != nullptr);
+    CHECK(desc->objectType == TypeIdOf<CurlNoisePort>());
+    CHECK(desc->memberPinName == "NoiseField");
+    CHECK(desc->instanceDataSize == 0);
+    CHECK(desc->targets == PlumePortTargets::Cpu);
+    CHECK(desc->runtime == PlumePortRuntimeFlags::None);
+    REQUIRE(desc->functions.Size() == 1);
+    const PlumePortFunction& function = desc->functions[0];
+    CHECK(function.name == "SampleNoiseField");
+    CHECK(function.version == 0);
+    CHECK(function.roles == 0);
+    CHECK(function.flags == PlumePortFunctionFlags::Member);
+    REQUIRE((function.inputs.Size() == 1 && function.outputs.Size() == 1));
+    CHECK(function.inputs[0].name == "XYZ");
+    CHECK(function.outputs[0].name == "Value");
+    for (const PlumePortArgument& argument : {function.inputs[0], function.outputs[0]}) {
+        CHECK(argument.type == "vec3");
+        auto argumentType = PlumeTypeRegistry::Find(argument.type);
+        REQUIRE(argumentType.IsOk());
+        CHECK(argumentType.Value().value <= PlumeTypes::BuiltinCount);
+    }
+
+    // 이름 예약: 대소문자를 바꾼 공개 등록은 AlreadyExists다(9.12.5절).
+    CHECK(PlumeTypeRegistry::RegisterDataPort("curlnoiseport").Error() == ErrorCode::AlreadyExists);
 }
 
 } // namespace plume_curl_noise_port_tests_file

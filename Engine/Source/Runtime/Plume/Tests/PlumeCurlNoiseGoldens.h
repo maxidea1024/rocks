@@ -8,7 +8,7 @@
 namespace rocks::plume_curl_noise_goldens {
 
 inline constexpr uint32 SeedCount = 4;
-inline constexpr uint32 PointCount = 9;
+inline constexpr uint32 PointCount = 11;
 inline constexpr uint32 Axes = 3;
 
 inline constexpr uint32 Seeds[SeedCount] = {0x00000000u, 0x00000001u, 0x00003039u, 0xFFFFFFFFu};
@@ -19,7 +19,8 @@ inline constexpr uint32 Points[PointCount][Axes] = {
     {0x3F800000u, 0x40000000u, 0x40400000u}, {0xC0580000u, 0x40840000u, 0xBD800000u},
     {0x418C0000u, 0xC2290000u, 0x41000000u}, {0x4640E6B6u, 0xC61A522Cu, 0x45870800u},
     {0x4DBEBC20u, 0xCDBEBC20u, 0x3F800000u}, {0x7FC00000u, 0x3F000000u, 0x3F000000u},
-    {0x7F800000u, 0x3F800000u, 0x40000000u},
+    {0x7F800000u, 0x3F800000u, 0x40000000u}, {0x51BA43B7u, 0x51BA43B7u, 0x51BA43B7u},
+    {0xD1BA43B7u, 0xD1BA43B7u, 0xD1BA43B7u},
 };
 
 // seed마다 offset(xyz float 비트)이다.
@@ -42,6 +43,8 @@ inline constexpr uint32 Values[SeedCount][PointCount][Axes] = {
         {0x00000000u, 0x00000000u, 0x00000000u},
         {0x7FC00000u, 0x7FC00000u, 0x7FC00000u},
         {0xFFC00000u, 0xFFC00000u, 0xFFC00000u},
+        {0xC1AEC33Eu, 0x00000000u, 0xC1AEC33Eu},
+        {0xC1AEC33Eu, 0x41AEC33Eu, 0x00000000u},
     },
     {
         {0x4016AB77u, 0xBF2923C8u, 0x3EAA10B8u},
@@ -53,6 +56,8 @@ inline constexpr uint32 Values[SeedCount][PointCount][Axes] = {
         {0xBDAF91F3u, 0x3DAF91F3u, 0x00000000u},
         {0x7FC00000u, 0x7FC00000u, 0x7FC00000u},
         {0xFFC00000u, 0xFFC00000u, 0xFFC00000u},
+        {0xC1AEC33Eu, 0x00000000u, 0xC1AEC33Eu},
+        {0xC1AEC33Eu, 0x41AEC33Eu, 0x00000000u},
     },
     {
         {0xC038F2A8u, 0xC0864D35u, 0xBFB56C22u},
@@ -64,6 +69,8 @@ inline constexpr uint32 Values[SeedCount][PointCount][Axes] = {
         {0x00000000u, 0x00000000u, 0x00000000u},
         {0x7FC00000u, 0x7FC00000u, 0x7FC00000u},
         {0xFFC00000u, 0xFFC00000u, 0xFFC00000u},
+        {0xC1AEC33Eu, 0x00000000u, 0xC1AEC33Eu},
+        {0xC1AEC33Eu, 0x41AEC33Eu, 0x00000000u},
     },
     {
         {0xBF128874u, 0xC028AFDEu, 0x403E01D1u},
@@ -75,6 +82,8 @@ inline constexpr uint32 Values[SeedCount][PointCount][Axes] = {
         {0x00000000u, 0x00000000u, 0x00000000u},
         {0x7FC00000u, 0x7FC00000u, 0x7FC00000u},
         {0xFFC00000u, 0xFFC00000u, 0xFFC00000u},
+        {0xC1AEC33Eu, 0x00000000u, 0xC1AEC33Eu},
+        {0xC1AEC33Eu, 0x41AEC33Eu, 0x00000000u},
     },
 };
 

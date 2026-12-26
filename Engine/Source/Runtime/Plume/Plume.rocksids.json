@@ -101,6 +101,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::EmitterPropertiesPort::emitterBinding",
+      "id": "f54c64dd856f41b2acd521d3163797d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeAssetVersion::id",
       "id": "5a802ccfd76946e1970876f5e1847bcc",
       "aliases": [],
@@ -341,6 +348,20 @@
       "kind": "field",
       "name": "rocks::PlumeEmitter::versions",
       "id": "6141a1cf4d5e482892ac779c208b5722",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterBinding::emitterName",
+      "id": "5b3e7d9f8aba4aad93e5273119ce4b0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterBinding::mode",
+      "id": "6af9483d53234222b86b2e5460aa7c2c",
       "aliases": [],
       "retired": false
     },
@@ -3090,6 +3111,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::EmitterPropertiesPort",
+      "id": "c24b02a0ef494ea586588243ac5e9979",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ParticleAllocationMode",
       "id": "ffc2d36983cc4db9aacc208652589788",
       "aliases": [],
@@ -3197,6 +3225,20 @@
       "kind": "type",
       "name": "rocks::PlumeEmitter",
       "id": "2ee268beeff9435dab4718c1b0cdb93a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeEmitterBinding",
+      "id": "94900d30dd074489b185db8cd65d9262",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeEmitterBindingMode",
+      "id": "6df26467cc4e45ed94acaca2fd82424f",
       "aliases": [],
       "retired": false
     },

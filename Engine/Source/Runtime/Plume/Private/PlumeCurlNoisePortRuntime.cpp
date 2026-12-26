@@ -10,7 +10,7 @@ namespace rocks {
 
 namespace {
 
-constexpr uint32 Axes = 3;
+constexpr uint32 Axes = static_cast<uint32>(detail::PlumeSimplexAxes);
 
 // 행마다 XYZ(입력 0–2)에 offset을 더해 curl을 쓴다(출력 0–2).
 ErrorCode SampleNoiseFieldRows(const PlumeVmExternalContext& context) noexcept {
