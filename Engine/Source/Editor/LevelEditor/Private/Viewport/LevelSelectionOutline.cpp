@@ -7,7 +7,6 @@
 #include <Core/Move.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Selection/SelectionSet.h>
-#include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/World.h>
 
 namespace rocks::editor {
@@ -207,13 +206,6 @@ bool LevelSelectionOutline::CollectDesired(Array<LevelSelectionMark>& out) noexc
 
         for (const ObjectHandle component : components_) {
             if (world_->IsPendingDestroy(component)) {
-                continue;
-            }
-
-            // 프리미티브가 아니면(SceneComponent·광원 등) 그릴 외곽선이 없다.
-            auto primitive = world_->With<PrimitiveComponent>(
-                component, [](PrimitiveComponent&) noexcept { return true; });
-            if (!primitive) {
                 continue;
             }
 

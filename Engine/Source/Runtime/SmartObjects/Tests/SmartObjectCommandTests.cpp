@@ -59,6 +59,31 @@ TEST(SmartObjectCommand_LastStartedWorldAnswers) {
     CHECK(console.Run(Dump).EndsWith("\n2 smart objects\n"));
 }
 
+// 나중에 시작한 World가 끝나면 아직 도는 앞의 World가 다시 받는다. Tryout이 끝난 뒤의 편집 World가
+// 그렇다.
+TEST(SmartObjectCommand_ReturnsToTheWorldThatStillRuns) {
+    ConditionLogs logs;
+    SmartObjectConsole other;
+    SmartObjectConsole console;
+    WorldScene first(1, WorldKind::Game, {}, &console.context);
+    REQUIRE(first.Open() && first.Put().IsSet());
+    // 다른 콘솔의 World는 섞이지 않는다.
+    WorldScene elsewhere(1, WorldKind::Game, {}, &other.context);
+    REQUIRE(elsewhere.Open());
+    WorldScene second(1, WorldKind::Game, {}, &console.context);
+    WorldScene third(1, WorldKind::Game, {}, &console.context);
+    REQUIRE(second.Open() && third.Open() && third.Put().IsSet() && third.Put().IsSet());
+    // 가운데 것이 먼저 끝나도 그대로다.
+    REQUIRE(second.world->EndPlay(EndPlayReason::Quit));
+    CHECK(console.Run(Dump).EndsWith("\n2 smart objects\n"));
+    REQUIRE(third.world->EndPlay(EndPlayReason::Quit));
+    CHECK(console.Run(Dump).EndsWith("\n1 smart objects\n"));
+    CHECK(other.Run(Dump) == "0 smart objects\n");
+    REQUIRE(first.world->EndPlay(EndPlayReason::Quit));
+    CHECK(console.Run(Dump) == NoWorld && other.Run(Dump) == "0 smart objects\n");
+    CHECK(logs.Total() == 0);
+}
+
 // 출시 빌드에는 치트 명령이 없으므로 시험할 것도 없다.
 TEST(SmartObjectCommand_TakesComponentsOutAndBack) {
     if constexpr (IsReleaseBuild) {

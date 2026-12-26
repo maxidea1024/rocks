@@ -175,6 +175,77 @@ TEST(SmartObjectEditor_ListenerCanStopTheStart) {
     CHECK(logs.Total() == 0);
 }
 
+// 등록의 거꾸로 순서로 없앤다. 알림을 받은 쪽이 그때 등록한 컴포넌트는 다음 시작에 돈다.
+TEST(SmartObjectEditor_StopsInReverseOrder) {
+    ConditionLogs logs;
+    DrawScene scene;
+    REQUIRE(scene.Ready() && scene.Shape());
+    SmartObjectSubsystem& objects = scene.Objects();
+    ObjectHandle seats[2];
+    REQUIRE(!scene.Seat(BenchPlace, seats[0]).IsNull() &&
+            !scene.Seat(OtherPlace, seats[1]).IsNull());
+    auto late =
+        scene.world->AddComponent<SmartObjectComponent>(scene.world->GetOwningActor(seats[1]));
+    REQUIRE(late);
+    usize gone = 0;
+    usize goneAt[2] = {};
+    bool given = false;
+    for (usize index = 0; index < 2; ++index) {
+        REQUIRE(scene.On(seats[index], [&, index](SmartObjectComponent& value) noexcept {
+            return value.onSmartObjectEvent
+                .TryAddLambda(
+                    [&, index](const SmartObjectEvent& event, WeakObjectRef<Actor>) noexcept {
+                        if (event.reason != Reason::ComponentUnbound) {
+                            return;
+                        }
+
+                        goneAt[index] = ++gone;
+                        given = given ||
+                                scene.On(late.Value(), [&](SmartObjectComponent& other) noexcept {
+                                    return other.SetDefinition(scene.Shape()).IsOk();
+                                });
+                    })
+                .IsOk();
+        }));
+    }
+
+    REQUIRE(objects.StartInEditor() && objects.StopInEditor());
+    CHECK(goneAt[1] == 1 && goneAt[0] == 2 && given);
+    CHECK(objects.ObjectCount() == 0 && !scene.ObjectOf(late.Value()).IsSet());
+    REQUIRE(objects.StartInEditor());
+    CHECK(objects.ObjectCount() == 3 && scene.ObjectOf(late.Value()).IsSet());
+    CHECK(logs.Total() == 0);
+}
+
+// 등록을 푸는 알림 안에서 멈춰도 그 컴포넌트는 풀린 채다.
+TEST(SmartObjectEditor_ListenerStopsWhileUnregistering) {
+    ConditionLogs logs;
+    DrawScene scene;
+    REQUIRE(scene.Ready());
+    SmartObjectSubsystem& objects = scene.Objects();
+    ObjectHandle seats[2];
+    REQUIRE(!scene.Seat(BenchPlace, seats[0]).IsNull() &&
+            !scene.Seat(OtherPlace, seats[1]).IsNull() && objects.StartInEditor());
+    bool stopped = false;
+    REQUIRE(scene.On(seats[0], [&](SmartObjectComponent& value) noexcept {
+        return value.onSmartObjectEvent
+            .TryAddLambda([&](const SmartObjectEvent& event, WeakObjectRef<Actor>) noexcept {
+                if (event.reason == Reason::ComponentUnbound && !stopped) {
+                    stopped = objects.StopInEditor().IsOk();
+                }
+            })
+            .IsOk();
+    }));
+    REQUIRE(scene.On(seats[0], [&](SmartObjectComponent& value) noexcept {
+        return objects.Unregister(value).IsOk();
+    }));
+    CHECK(stopped && !objects.IsRunning() && objects.ObjectCount() == 0);
+    REQUIRE(objects.StartInEditor());
+    CHECK(objects.ObjectCount() == 1 && !scene.ObjectOf(seats[0]).IsSet() &&
+          scene.ObjectOf(seats[1]).IsSet());
+    CHECK(logs.Total() == 0);
+}
+
 // 돌리는 채로 World를 닫아도 객체의 조건이 끝난다.
 TEST(SmartObjectEditor_ClosesWhileRunning) {
     ConditionLogs logs;
@@ -218,8 +289,10 @@ TEST(SmartObjectEditor_CollectionFollowsTheSave) {
 
     // 도는 중에 하나를 빼고 하나를 더해 다시 저장한다.
     const SmartObjectHandle kept = scene.ObjectOf(seats[2]);
-    REQUIRE(scene.world->DestroyActor(first) && scene.world->Settle() &&
-            !scene.Put(2, BenchPlace, seats[1]).IsNull() && scene.Settle());
+    const SmartObjectHandle removed = scene.ObjectOf(seats[0]);
+    REQUIRE(scene.world->DestroyActor(first) && scene.world->Settle());
+    CHECK(objects.ObjectCount() == 1 && !objects.IsValid(removed));
+    REQUIRE(!scene.Put(2, BenchPlace, seats[1]).IsNull() && scene.Settle());
     CHECK(objects.ObjectCount() == 2 && !objects.IsInCollection(scene.ObjectOf(seats[1])));
     REQUIRE(scene.world->NotifyLevelSaving(scene.level));
     CHECK(objects.IsValid(kept) && scene.ObjectOf(seats[2]) == kept);
@@ -229,6 +302,21 @@ TEST(SmartObjectEditor_CollectionFollowsTheSave) {
 
     REQUIRE(objects.StopInEditor() && objects.StartInEditor());
     CHECK(objects.ObjectCount() == 2 && objects.IsInCollection(scene.ObjectOf(seats[2])));
+    CHECK(scene.logs.Total() == 0);
+}
+
+// 레벨만 내리면 모음의 객체는 모음과 함께 없어지고, 모음이 있는 채로 닫아도 된다.
+TEST(SmartObjectEditor_ClosesWithACollection) {
+    EditorAssetScene scene;
+    REQUIRE(scene.Ready());
+    ObjectHandle seat;
+    ObjectHandle collection;
+    REQUIRE(!scene.Put(1, BenchPlace, seat).IsNull() && scene.PutCollection(collection) &&
+            scene.world->NotifyLevelSaving(scene.level) && scene.Settle() &&
+            scene.Objects().StartInEditor());
+    CHECK(scene.Objects().ObjectCount() == 1 && scene.Objects().IsRunning());
+    REQUIRE(scene.world->Shutdown());
+    scene.world.Reset();
     CHECK(scene.logs.Total() == 0);
 }
 

@@ -28,7 +28,8 @@ struct SmartObjectTestRun {
         : actor(owner), tests(allocator), read(allocator) {
     }
 
-    // Actor의 값을 읽는다. Actor가 없으면 거짓이다.
+    // Actor의 값을 읽는다. Actor가 없거나 곧 파괴되면 거짓이다. 시험의 목록을 읽지 못하면
+    // readable이 거짓이고, 다음 frame에 다시 읽는다.
     bool Read(World& world) noexcept;
     // 다시 돌 까닭이 있으면 시험을 모두 돌린다.
     void Update(World& world, SmartObjectSubsystem& objects) noexcept;
@@ -49,6 +50,7 @@ struct SmartObjectTestRun {
     // 시험이 결과를 가지고 있다.
     bool ran = false;
     bool closed = false;
+    bool readable = false;
     // 시험을 읽지 못했다고 알렸다.
     bool reported = false;
 };

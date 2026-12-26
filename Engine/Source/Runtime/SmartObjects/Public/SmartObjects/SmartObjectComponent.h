@@ -155,6 +155,8 @@ private:
     void UseEditedDefinition() noexcept;
     // 정의가 있으면 subsystem에 등록한다. 실패는 Warning이다.
     void RegisterSmartObject() noexcept;
+    // 파괴된 컴포넌트의 객체를 없앤다. 모음에 든 객체도 없앤다. 다시 등록하지 못한다.
+    void DestroySmartObject() noexcept;
     // subsystem이 부른다. 듣는 쪽이 이 컴포넌트를 없애도 된다(파괴는 미뤄진다).
     void DeliverEvent(const SmartObjectEvent& event) noexcept;
 

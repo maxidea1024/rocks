@@ -381,6 +381,12 @@ Result<void> SmartObjectComponent::OnRegister() noexcept {
 }
 
 void SmartObjectComponent::OnUnregister() noexcept {
+    // 편집 World의 컴포넌트는 깨어나지 않아 OnDestroy가 오지 않는다.
+    if (GetWorld().Kind() == WorldKind::Editor && GetWorld().IsPendingDestroy(Handle()) &&
+        GetEndReason() == EndPlayReason::Destroyed) {
+        DestroySmartObject();
+    }
+
     // 아래 event를 받은 쪽이 다시 등록하지 못하게 먼저 내린다.
     active_ = false;
     if (SmartObjectSubsystem* const objects = Subsystem()) {
@@ -400,21 +406,28 @@ void SmartObjectComponent::OnUnregister() noexcept {
 void SmartObjectComponent::OnDestroy(EndPlayReason reason) noexcept {
     // 레벨을 내리는 것은 OnUnregister가 푼다. 파괴한 것은 모음에 든 객체라도 없앤다(4.9절).
     if (reason == EndPlayReason::Destroyed) {
-        // OnUnregister보다 먼저 온다. 아래 event를 받은 쪽이 다시 등록하지 못하게 한다.
-        active_ = false;
-        if (SmartObjectSubsystem* const objects = Subsystem()) {
-            // 정의를 기다리다 파괴되면 아직 묶이지 않았다.
-            const auto destroyed =
-                object_.IsSet() ? objects->Destroy(object_) : objects->DestroyUnbound(*this);
-            if (!destroyed && destroyed.Error() != ErrorCode::StaleHandle) {
-                Log::Error(LogSmartObjects,
-                           "The smart object of the destroyed actor {Owner} remains: {Error}",
-                           GetWorld().GetEntityId(GetOwner()), ErrorCodeName(destroyed.Error()));
-            }
-        }
+        DestroySmartObject();
     }
 
     SceneComponent::OnDestroy(reason);
+}
+
+void SmartObjectComponent::DestroySmartObject() noexcept {
+    // 아래 event를 받은 쪽이 다시 등록하지 못하게 먼저 내린다.
+    active_ = false;
+    SmartObjectSubsystem* const objects = Subsystem();
+    if (objects == nullptr) {
+        return;
+    }
+
+    // 정의를 기다리다 파괴되면 아직 묶이지 않았다.
+    const auto destroyed =
+        object_.IsSet() ? objects->Destroy(object_) : objects->DestroyUnbound(*this);
+    if (!destroyed && destroyed.Error() != ErrorCode::StaleHandle) {
+        Log::Error(LogSmartObjects,
+                   "The smart object of the destroyed actor {Owner} remains: {Error}",
+                   GetWorld().GetEntityId(GetOwner()), ErrorCodeName(destroyed.Error()));
+    }
 }
 
 void SmartObjectComponent::OnTransformUpdated() noexcept {

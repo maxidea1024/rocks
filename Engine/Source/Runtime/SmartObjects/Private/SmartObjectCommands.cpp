@@ -1,5 +1,6 @@
 #include "SmartObjectCommands.h"
 
+#include "SmartObjectWorldState.h"
 #include "SmartObjectsLog.h"
 
 #include <Config/CVarCommand.h>
@@ -117,22 +118,13 @@ const cvar::ConsoleCommand* const SmartObjectCommandList[] = {
     &RegisterSmartObjectsCommand,
 };
 
-} // namespace
+// 마지막에 시작한 것이다. 설정 문맥은 스레드 하나가 쓰므로 목록도 스레드마다 둔다.
+constinit thread_local SmartObjectCommandTarget* t_lastSmartObjectTarget = nullptr;
 
-Result<void> RegisterSmartObjectCommands(config::ConfigContext& context) noexcept {
-    return context.Register(DumpSmartObjectsCommand, UnregisterSmartObjectsCommand,
-                            RegisterSmartObjectsCommand);
-}
-
-void BindSmartObjectCommands(const World& world, SmartObjectSubsystem& objects) noexcept {
-    config::ConfigContext* const settings = world.Settings();
-    if (settings == nullptr) {
-        return;
-    }
-
+void PointSmartObjectCommandsAt(const SmartObjectCommandTarget& target) noexcept {
     for (const cvar::ConsoleCommand* const command : SmartObjectCommandList) {
         // 명령을 등록하지 않은 문맥일 수 있다. 명령이 없어도 게임은 된다.
-        if (auto bound = settings->BindCommand(*command, objects); !bound) {
+        if (auto bound = target.settings->BindCommand(*command, *target.objects); !bound) {
             Log::Warning(LogSmartObjects, "The smart_object commands are not available: {Error}",
                          ErrorCodeName(bound.Error()));
             return;
@@ -140,14 +132,48 @@ void BindSmartObjectCommands(const World& world, SmartObjectSubsystem& objects) 
     }
 }
 
-void UnbindSmartObjectCommands(const World& world, SmartObjectSubsystem& objects) noexcept {
-    config::ConfigContext* const settings = world.Settings();
-    if (settings == nullptr) {
+} // namespace
+
+Result<void> RegisterSmartObjectCommands(config::ConfigContext& context) noexcept {
+    return context.Register(DumpSmartObjectsCommand, UnregisterSmartObjectsCommand,
+                            RegisterSmartObjectsCommand);
+}
+
+void BindSmartObjectCommands(const World& world, SmartObjectCommandTarget& target) noexcept {
+    target.settings = world.Settings();
+    if (target.settings == nullptr) {
         return;
     }
 
+    target.previous = t_lastSmartObjectTarget;
+    t_lastSmartObjectTarget = &target;
+    PointSmartObjectCommandsAt(target);
+}
+
+void UnbindSmartObjectCommands(SmartObjectCommandTarget& target) noexcept {
+    if (target.settings == nullptr) {
+        return;
+    }
+
+    config::ConfigContext& settings = *target.settings;
+    SmartObjectCommandTarget** link = &t_lastSmartObjectTarget;
+    while (*link != &target) {
+        link = &(*link)->previous;
+    }
+
+    *link = target.previous;
+    target.settings = nullptr;
+    target.previous = nullptr;
     for (const cvar::ConsoleCommand* const command : SmartObjectCommandList) {
-        (void)settings->UnbindCommand(*command, objects);
+        (void)settings.UnbindCommand(*command, *target.objects);
+    }
+
+    for (const SmartObjectCommandTarget* left = t_lastSmartObjectTarget; left != nullptr;
+         left = left->previous) {
+        if (left->settings == &settings) {
+            PointSmartObjectCommandsAt(*left);
+            return;
+        }
     }
 }
 

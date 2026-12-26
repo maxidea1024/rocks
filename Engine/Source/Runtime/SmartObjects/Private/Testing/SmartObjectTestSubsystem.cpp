@@ -82,7 +82,7 @@ void SmartObjectTestSubsystem::OnTick(World& world, const TickContext& context) 
 
     for (usize index = 0; index < count; ++index) {
         detail::SmartObjectTestRun& run = *runs_[index];
-        if (run.closed) {
+        if (run.closed || !run.readable) {
             continue;
         }
 

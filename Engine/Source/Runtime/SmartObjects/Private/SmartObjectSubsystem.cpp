@@ -110,7 +110,8 @@ void SmartObjectSubsystem::OnWorldBeginPlay(World&) noexcept {
 
 void SmartObjectSubsystem::Start() noexcept {
     state_->phase = SmartObjectPhase::Running;
-    detail::BindSmartObjectCommands(*world_, *this);
+    state_->commandTarget.objects = this;
+    detail::BindSmartObjectCommands(*world_, state_->commandTarget);
     AddPendingCollections();
     RegisterPending();
 }
@@ -165,8 +166,9 @@ void SmartObjectSubsystem::OnWorldEndPlay(World& world) noexcept {
 }
 
 void SmartObjectSubsystem::Stop(bool canStartAgain) noexcept {
-    detail::UnbindSmartObjectCommands(*world_, *this);
+    detail::UnbindSmartObjectCommands(state_->commandTarget);
     state_->phase = SmartObjectPhase::Ending;
+    state_->collectsWhileEnding = canStartAgain;
     const auto keep = [this](ObjectHandle component, uint64 order) noexcept {
         if (auto kept = state_->pending.Insert(component, order); !kept) {
             Log::Error(LogSmartObjects,
@@ -188,7 +190,8 @@ void SmartObjectSubsystem::Stop(bool canStartAgain) noexcept {
             continue;
         }
 
-        if (canStartAgain && !object->component.IsNull()) {
+        // 없어지던 객체의 컴포넌트는 등록을 푸는 중이다.
+        if (canStartAgain && !object->destroying && !object->component.IsNull()) {
             keep(object->component, object->serial);
         }
 
@@ -207,6 +210,7 @@ void SmartObjectSubsystem::Stop(bool canStartAgain) noexcept {
     }
 
     state_->moved.Clear();
+    state_->collectsWhileEnding = false;
     if (canStartAgain) {
         state_->phase = SmartObjectPhase::BeforeStart;
     }
@@ -231,8 +235,8 @@ Result<void> SmartObjectSubsystem::Register(SmartObjectComponent& component) noe
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (state_->phase != SmartObjectPhase::BeforeStart) {
-        // 시작에 실패해 정리하는 동안이면 모아 둔 것을 지우지 않는다.
+    if (state_->phase != SmartObjectPhase::BeforeStart && !state_->collectsWhileEnding) {
+        // World가 끝나는 동안이면 모아 둔 것을 지우지 않는다.
         if (auto running = CheckRunning("Register"); !running) {
             return running;
         }

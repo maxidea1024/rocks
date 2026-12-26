@@ -167,7 +167,7 @@ TEST(SmartObjectDraw_EveryComponentOfTheActor) {
     CHECK(Near(scene.Lines(Color::Yellow()).min, OtherPlace + Vec3d(-40.0, -40.0, -100.0)));
 
     // 없앤 component는 그리지 않는다.
-    REQUIRE(scene.world->DestroyComponent(drawer));
+    REQUIRE(scene.world->DestroyComponent(drawer) && scene.world->Settle());
     CHECK(scene.Count() == 0);
 }
 

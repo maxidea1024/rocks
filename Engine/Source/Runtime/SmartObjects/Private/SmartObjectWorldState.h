@@ -10,6 +10,10 @@
 
 namespace rocks {
 
+namespace config {
+class ConfigContext;
+} // namespace config
+
 // SmartObjectSubsystem이 있는 때다(Docs/Design/SmartObject 4.2절).
 enum class SmartObjectPhase : uint8 {
     // 등록을 모은다.
@@ -30,6 +34,14 @@ struct SmartObjectCollectionRecord {
     uint64 order = 0;
     // 모음의 레벨 인스턴스 GUID다. 객체를 만들 때 정한다. 풀 때는 레벨에 묻지 못할 수 있다.
     Guid levelInstance;
+};
+
+// 콘솔 명령이 다룰 수 있는 subsystem 하나다. 시작한 차례로 잇는다(Docs/Design/SmartObject 8.6절).
+struct SmartObjectCommandTarget {
+    SmartObjectSubsystem* objects = nullptr;
+    config::ConfigContext* settings = nullptr;
+    // 바로 앞에 시작한 것이다. 다른 설정 문맥의 것일 수 있다.
+    SmartObjectCommandTarget* previous = nullptr;
 };
 
 // SmartObjectSubsystem의 상태다.
@@ -65,6 +77,9 @@ struct SmartObjectWorldState {
     uint32 lastUser = 0;
     uint32 lastWatch = 0;
     SmartObjectPhase phase = SmartObjectPhase::BeforeStart;
+    // Ending 뒤에 다시 시작할 수 있다. 그동안의 등록은 다음 시작을 기다린다.
+    bool collectsWhileEnding = false;
+    SmartObjectCommandTarget commandTarget;
 };
 
 inline SlotHandle ToSlotHandle(SmartObjectHandle object) noexcept {

@@ -175,7 +175,7 @@ class SeatFinder : AiController {
 
 쿠킹이 아니라 저장이 모은다. 쿠킹은 prefab 배치를 펼치지 않아 그 안의 컴포넌트를 볼 수 없다. 저장하는 편집 World에는 펼친 Actor가 있다. UE도 편집기에서 모은다.
 
-- 컴포넌트에 가상 함수 `Component::OnLevelSaving()`을 더한다(UE `PreSave`). 에디터 데이터가 있는 빌드에만 있다. `World::NotifyLevelSaving(level)`이 그 Level의 컴포넌트마다 부른다. 저장·레벨 사본·Tryout이 배치 기록을 맞추기 앞에 부른다. 함수는 자기 필드만 고친다. Actor나 컴포넌트를 만들거나 없애면 `Busy`다. 오류는 저장의 실패다.
+- 컴포넌트에 가상 함수 `Component::OnLevelSaving()`을 더한다(UE `PreSave`). 에디터 데이터가 있는 빌드에만 있다. `World::NotifyLevelSaving(level)`이 그 Level의 컴포넌트마다 부른다. 저장·레벨 사본·Tryout이 배치 기록을 맞추기 앞에 부른다. 함수는 자기 필드만 고친다. 도는 편집 World의 모음은 객체도 다시 등록하므로(8.5절) Smart Object의 알림이 간다. 알림을 받은 쪽도 아래 규칙을 따라야 한다. Actor나 컴포넌트를 만들거나 없애면 `Busy`다. 오류는 저장의 실패다.
 - 모으는 것: 같은 Level의 `SmartObjectComponent` 가운데 `canBePartOfCollection`이 켜졌고, 정의 에셋이 있고, EditorOnly가 아니고, 월드 층이 모음 Actor와 같은 것. 펼친 prefab의 것도 든다. 레벨 인스턴스 안의 것은 그 Level의 모음에 든다. 정의가 하위 객체 경로면 컴포넌트도 로드하지 않으므로 Warning 뒤 뺀다.
 - 월드 층: 두 Actor의 층 집합(에셋 id. 순서와 겹침은 보지 않는다)이 같아야 한다. 층이 꺼지면 모음과 객체가 함께 사라져야 하기 때문이다. 층에 든 Actor를 모으려면 같은 층들에 든 모음을 하나 더 놓는다. 배치에서 펼친 Actor는 스트리밍처럼 배치의 첫 Actor의 층을 쓴다(WorldStreaming 2.5절). UE는 층에 든 모음이 그 층 가운데 하나라도 든 Actor를 모은다. 그러면 켜진 층이 서로 다를 때 없는 Actor의 객체가 남으므로 따르지 않는다. `Editor` 종류 층도 층으로 친다. `SmartObjects`는 층 에셋의 종류를 읽지 않는다.
 - 한 Level에 월드 층이 같은 모음이 둘 이상이면 Entity GUID가 가장 작은 것만 채우고 나머지는 비운 뒤 Warning을 남긴다. 한 Actor에 둘이면 앞의 컴포넌트만 채운다.

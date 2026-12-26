@@ -38,9 +38,9 @@ UE 5.8 원본: `SOM/Private/SmartObjectRenderingComponent.cpp`·`SmartObjectCont
 - `drawOnlyWhenSelected`(기본 참)면 편집 World에서 그 Actor를 고른 동안만 그린다. 다른 World에는 고르기가 없으므로 늘 그린다. UE는 로드하지 않고 새로 놓은 Actor를 늘 그린다. 새로 놓은 Actor는 이미 골라져 있으므로 따로 나누지 않는다.
 - 숨긴 component와 Actor는 그리지 않는다. 정의를 아직 읽지 못했으면 그릴 것이 없다.
 
-편집 World에서도 정의를 읽어야 하므로 `SmartObjectSubsystem`을 편집 World에도 만든다(8.5절). 정의를 다시 저장하면 그림이 바로 바뀐다.
+편집 World에서도 정의를 읽어야 하므로 `SmartObjectSubsystem`을 편집 World에도 만든다(8.5절). 정의를 다시 저장하면 그림이 바로 바뀐다. 편집 World를 돌리는 동안에는 등록한 컴포넌트가 옛 정의를 쥐므로(4.9절) 멈춘 뒤에 바뀐다.
 
-고른 상태를 묻는 함수(`IsActorSelectedInEditor`)는 EQS의 그리기 component와 같이 쓴다. `Ai`의 비공개 함수를 `WorldIntegration`으로 옮긴다.
+고른 상태를 묻는 함수(`IsActorSelectedInEditor`)는 EQS의 그리기 component와 같이 쓴다. `Ai`의 비공개 함수를 `WorldIntegration`으로 옮긴다. 이 함수는 에디터가 고른 Actor의 컴포넌트에 남긴 표시를 읽는다. 에디터는 `PrimitiveComponent`에만 표시했으므로, 메시 없이 자리만 있는 Actor와 모음 Actor도 알 수 있게 모든 컴포넌트에 표시한다(`LevelSelectionOutline`).
 
 ### 8.4 등록한 객체와 모음
 
@@ -58,6 +58,8 @@ UE 5.8 원본: `SOM/Private/SmartObjectRenderingComponent.cpp`·`SmartObjectCont
 | `IsRunning()` | 돌고 있는지다. 게임 World에서도 쓴다 |
 
 - 돌리는 동안에는 편집 프레임마다 밀린 이동을 반영한다(`TickInEditor`).
+- 돌리는 동안 지운 Actor나 컴포넌트의 객체는 모음에 든 것이라도 없앤다(7.4절). 편집 World의 컴포넌트는 `OnDestroy`를 받지 않으므로 `OnUnregister`가 그 일을 한다.
+- 멈추는 알림을 받은 쪽이 등록한 컴포넌트는 다음 시작을 기다린다. 등록을 푸는 알림 안에서 멈추면 풀던 컴포넌트는 다시 모으지 않는다.
 - 돌리는 동안 등록한 컴포넌트의 정의는 상세 창에서 바꿀 수 없다(4.9절). 멈추면 다시 바꿀 수 있다.
 - World를 닫을 때 돌고 있으면 먼저 멈춘다. 객체의 조건이 World의 다른 subsystem보다 먼저 끝난다.
 - 레벨의 저장 값은 바뀌지 않는다. 실행 상태는 모두 저장하지 않는 값이다.
@@ -71,7 +73,7 @@ UE 5.8 원본: `SOM/Private/SmartObjectRenderingComponent.cpp`·`SmartObjectCont
 | `smart_object.unregister_all` | 등록한 컴포넌트를 모두 푼다. 푼 것을 기억한다 | `ai.debug.so.UnregisterAllSmartObjects` |
 | `smart_object.register_all` | 위에서 푼 것 가운데 아직 있고 등록하지 않은 것을 다시 등록한다 | `ai.debug.so.RegisterAllSmartObjects` |
 
-뒤의 둘은 치트라 출시 빌드에 없다. 마지막에 시작한 World가 명령을 받는다. 도는 World가 없으면 그렇다고 쓴다.
+뒤의 둘은 치트라 출시 빌드에 없다. 도는 World 가운데 마지막에 시작한 것이 명령을 받는다. Tryout이 끝나면 돌던 편집 World가 다시 받는다. 도는 World가 없으면 그렇다고 쓴다.
 
 UE의 `ai.smartobject.DisableRuntime`은 이미 `smart_object.enabled`다.
 
@@ -83,7 +85,7 @@ UE의 `ai.smartobject.DisableRuntime`은 이미 `smart_object.enabled`다.
 |---|---|---|---|
 | `tests` | 빔 | 돌릴 시험 | `Tests` |
 | `runEveryFrame` | 거짓 | 프레임마다 다시 돈다. 끄면 Actor를 옮기거나 필드를 고치거나 객체가 등록되고 풀릴 때 돈다 | `bRunTestsEachFrame` |
-| `runSmartObjectsInEditor` | 거짓 | 편집 World에서 `StartInEditor`를 부른다. 이 값을 켠 Actor가 하나도 없으면 `StopInEditor`를 부른다 | 단추 `Initialize Runtime`·`Cleanup Runtime` |
+| `runSmartObjectsInEditor` | 거짓 | 편집 World에서 `StartInEditor`를 부른다. 이 값을 켠 Actor가 하나도 없으면 `StopInEditor`를 부른다. 시험용 Actor가 시작한 것이 아니면 멈추지 않는다 | 단추 `Initialize Runtime`·`Cleanup Runtime` |
 | `runInGame` | 거짓 | 게임과 Tryout에서도 돈다 | 없음(늘 돈다) |
 
 `SmartObjectTest`의 함수:
@@ -98,7 +100,7 @@ UE의 `ai.smartobject.DisableRuntime`은 이미 `smart_object.enabled`다.
 
 `SmartObjectQueryTest`는 Actor를 중심으로 한 상자 안의 자리를 찾는다(UE `USmartObjectSimpleQueryTest`). 필드는 `queryBox`(Actor 기준, 기본은 한 변 1000cm의 정육면체)와 `filter`다. 사용자는 시험용 Actor다. 찾는 상자와, 찾은 자리마다 한 변 20cm의 상자를 노랗게 그리고 Actor까지 주황색 선으로 잇는다. UE의 기본 상자는 비어 있어 처음 놓으면 아무것도 찾지 못한다.
 
-프레임마다 돌리는 것은 `SmartObjectTestSubsystem`이다. 편집 World에서는 Actor가 Tick하지 않기 때문이다(`EqsTestSubsystem`과 같은 까닭 — AiRuntime 16.1절). 그림은 Actor를 고르지 않아도 나온다(UE와 같다). 시험 도중에 시험이 Actor를 없애면 그 Actor의 남은 시험은 돌리지 않는다.
+프레임마다 돌리는 것은 `SmartObjectTestSubsystem`이다. 편집 World에서는 Actor가 Tick하지 않기 때문이다(`EqsTestSubsystem`과 같은 까닭 — AiRuntime 16.1절). 그림은 Actor를 고르지 않아도 나온다(UE와 같다). 시험 도중에 시험이 Actor를 없애면 그 Actor의 남은 시험은 돌리지 않는다. 메모리가 모자라 시험의 목록을 읽지 못하면 다음 프레임에 다시 읽는다.
 
 ### 8.8 결정
 
@@ -115,5 +117,6 @@ UE의 `ai.smartobject.DisableRuntime`은 이미 `smart_object.enabled`다.
 - 등록한 객체의 상자: CVar를 켜고 끄기, 꺼진 객체, 옮긴 객체, 돌지 않는 편집 World.
 - 모음의 화살표: 항목 수, 고르기, `drawEntries`, 빈 목록.
 - 편집 World: 시작과 멈춤, 두 번 부르기, 게임 World에서의 거부, CVar가 꺼진 때, 도는 중에 더하고 뺀 컴포넌트, 멈춘 뒤의 편집, 도는 채 World를 닫기, 모음이 있는 레벨, 도는 중에 레벨을 저장하기.
-- 콘솔 명령: 출력, 풀고 다시 등록하기, 그사이 없어진 컴포넌트, 도는 World가 없을 때.
+- 멈출 때의 순서와 알림 안의 등록·멈추기, 도는 중에 모음에 든 Actor를 지우기.
+- 콘솔 명령: 출력, 나중에 시작한 World가 먼저 끝날 때, 풀고 다시 등록하기, 그사이 없어진 컴포넌트, 도는 World가 없을 때.
 - 시험용 Actor: 옮기기, 필드 고치기, 객체의 등록과 해제에 따른 다시 돌기, `runEveryFrame`, `runInGame`, 두 Actor가 편집 World를 돌릴 때, 시험이 없는 Actor, 시험 도중에 없어지는 Actor.

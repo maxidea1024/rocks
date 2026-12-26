@@ -24,6 +24,11 @@ bool SameSmartObjectTestPlace(const Transform& left, const Transform& right) noe
 } // namespace
 
 bool SmartObjectTestRun::Read(World& world) noexcept {
+    // 파괴는 frame 끝에 하므로 그때까지 Actor가 남아 있다.
+    if (world.IsPendingDestroy(actor)) {
+        return false;
+    }
+
     ObjectHandle root;
     read.Clear();
     Result<void> listed = Result<void>::Success();
@@ -44,7 +49,8 @@ bool SmartObjectTestRun::Read(World& world) noexcept {
         return false;
     }
 
-    if (!listed) {
+    readable = listed.IsOk();
+    if (!readable) {
         if (!reported) {
             reported = true;
             Log::Warning(LogSmartObjects,
@@ -53,7 +59,7 @@ bool SmartObjectTestRun::Read(World& world) noexcept {
                          world.GetEntityId(actor), ErrorCodeName(listed.Error()));
         }
 
-        return false;
+        return true;
     }
 
     for (Test& test : read) {
@@ -85,7 +91,10 @@ void SmartObjectTestRun::Update(World& world, SmartObjectSubsystem& objects) noe
     ranLayout = objects.LayoutSerial();
     ran = true;
     const SmartObjectTestContext context{world, objects, actor, transform};
-    for (usize index = 0; index < tests.Size() && !closed && objects.IsRunning(); ++index) {
+    const auto canGoOn = [&]() noexcept {
+        return !closed && !world.IsPendingDestroy(actor) && objects.IsRunning();
+    };
+    for (usize index = 0; index < tests.Size() && canGoOn(); ++index) {
         (void)world.With<SmartObjectTest>(
             tests[index].object, [&](SmartObjectTest& value) noexcept { value.Run(context); });
     }

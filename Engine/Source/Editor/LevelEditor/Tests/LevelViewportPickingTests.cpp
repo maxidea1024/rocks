@@ -744,7 +744,7 @@ TEST(LevelViewportPicking_MarqueeRulesFollowUnreal) {
     CHECK(fixture.Records() == ++records);
 }
 
-TEST(LevelSelectionOutline_MarksPrimitiveComponentsOfSelection) {
+TEST(LevelSelectionOutline_MarksEveryComponentOfSelection) {
     PickFixture fixture;
     REQUIRE(fixture.Start());
     const ObjectHandle a = fixture.Spawn(0);
@@ -787,20 +787,23 @@ TEST(LevelSelectionOutline_MarksPrimitiveComponentsOfSelection) {
         return found;
     };
 
-    // a를 고르면 a의 프리미티브 둘에 Selected(프리미티브가 아닌 것은 없다).
+    // a를 고르면 a의 컴포넌트 셋에 Selected다. 프리미티브가 아닌 것도 고른 동안 그림을 그릴 수
+    // 있다.
     fixture.Click(EditorViewportButton::Left, NoKeys, 0);
-    CHECK(marks.Size() == 2);
+    CHECK(marks.Size() == 3);
     CHECK(count(fixture.components[0], EditorSelectionMark::Selected) == 1);
     CHECK(count(extra.Value(), EditorSelectionMark::Selected) == 1);
-    CHECK(outline.Marked().Size() == 2);
+    CHECK(count(plain.Value(), EditorSelectionMark::Selected) == 1);
+    CHECK(outline.Marked().Size() == 3);
     CHECK(changes == 1);
 
-    // b로 바꾸면 a의 둘은 None, b의 것은 Selected(차이만).
+    // b로 바꾸면 a의 셋은 None, b의 것은 Selected(차이만).
     marks.Clear();
     fixture.Click(EditorViewportButton::Left, NoKeys, 1);
-    CHECK(marks.Size() == 3);
+    CHECK(marks.Size() == 4);
     CHECK(count(fixture.components[0], EditorSelectionMark::None) == 1);
     CHECK(count(extra.Value(), EditorSelectionMark::None) == 1);
+    CHECK(count(plain.Value(), EditorSelectionMark::None) == 1);
     CHECK(count(fixture.components[1], EditorSelectionMark::Selected) == 1);
 
     // 같은 선택으로 다시 맞추면 보낼 것이 없다.
