@@ -28,6 +28,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
 #include <RenderBase/EngineShaderTypes.h>
+#include <Texture/RenderTargetTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 #include <ToolElements/Docking/DockManager.h>
@@ -62,7 +63,11 @@ void TextureSelfExpect(bool condition, StringView what, bool& passed) noexcept {
 
 } // namespace
 
-uint32 InitialTextureChannels(const Texture& texture) noexcept {
+uint32 InitialTextureChannels(const Texture& texture, bool isRenderTarget) noexcept {
+    if (isRenderTarget) {
+        return render::TextureInspectorColorChannels;
+    }
+
     switch (texture.compressionSettings) {
     case TextureCompressionSettings::Normalmap:
     case TextureCompressionSettings::Grayscale:
@@ -156,7 +161,14 @@ Result<void> TextureEditorWindow::BuildPanel(const TextureEditorWindowArgs& args
             return Result<void>::Failure(pointer.Error());
         }
 
-        panelArgs.channels = InitialTextureChannels(*pointer.Value());
+        auto type = history.Registry().AcquireType(history.Access(), editor.details.object);
+        if (!type) {
+            return Result<void>::Failure(type.Error());
+        }
+
+        TextureDimension dimension = TextureDimension::Texture2D;
+        panelArgs.channels = InitialTextureChannels(
+            *pointer.Value(), RenderTargetDimensionOf(type.Value(), dimension));
     }
 
     auto panel =

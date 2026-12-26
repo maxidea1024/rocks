@@ -672,9 +672,10 @@ MaterialRenderCache::ToonPatternTexture(AssetId material, AssetId texture) const
         return out;
     }
 
-    if (info.dimension != graphics::TextureDimension::Texture2D) {
+    if (info.dimension != graphics::TextureDimension::Texture2D || !ReadsAsFloat(info)) {
         Log::Warning(LogMaterialRenderCache,
-                     "Material {Asset} toon pattern texture {Texture} is not a 2D texture; it is "
+                     "Material {Asset} toon pattern texture {Texture} is not a 2D texture that "
+                     "shaders read as float; it is "
                      "drawn without that pattern",
                      material, texture);
         return out;
@@ -749,6 +750,12 @@ bool MaterialRenderCache::TexturesSettled(AssetId material, Version& version, bo
             continue;
         }
 
+        if (!ReadsAsFloat(info)) {
+            // 빈 칸으로 둔다. 형식이 바뀌면 RefillTextures가 채운다.
+            storage.textureShapes[index] = TextureShape{true, false, info.dimension};
+            continue;
+        }
+
         // Uploading·Ready·Failed(장치 생성 실패)는 handle이 있다. CpuPlaceholder·로드 실패는
         // null이다.
         storage.textures[index] = render::RenderTextureRef{info.handle.slot};
@@ -758,7 +765,26 @@ bool MaterialRenderCache::TexturesSettled(AssetId material, Version& version, bo
 
     storage.desc.textures = storage.textures.View();
     storage.desc.textureExtents = storage.textureExtents.View();
-    return ToonPatternsSettled(material, storage);
+    if (!ToonPatternsSettled(material, storage)) {
+        return false;
+    }
+
+    // 칸을 다 채운 때에 한 번만 알린다(위 loop는 다른 텍스처를 기다리는 동안 되풀이된다).
+    for (const AssetId texture : storage.textureAssets) {
+        TextureRenderInfo info;
+        if (!texture.IsNull() && textures_.Find(texture, info) && !ReadsAsFloat(info)) {
+            ReportIntegerTexture(material, texture);
+        }
+    }
+
+    return true;
+}
+
+void MaterialRenderCache::ReportIntegerTexture(AssetId material, AssetId texture) const noexcept {
+    Log::Error(LogMaterialRenderCache,
+               "Material {Asset} cannot sample texture {Texture}: it is a render target with an "
+               "integer format; the material is drawn without it",
+               material, texture);
 }
 
 bool MaterialRenderCache::RefillTextures(AssetId material, Version& version,
@@ -813,6 +839,14 @@ bool MaterialRenderCache::RefillTextures(AssetId material, Version& version,
                          texture, material);
             storage.textures[index] = render::RenderTextureRef{};
             storage.textureExtents[index] = render::RenderTextureExtent{};
+            continue;
+        }
+
+        if (!ReadsAsFloat(info)) {
+            ReportIntegerTexture(material, texture);
+            storage.textures[index] = render::RenderTextureRef{};
+            storage.textureExtents[index] = render::RenderTextureExtent{};
+            shape = TextureShape{true, false, info.dimension};
             continue;
         }
 

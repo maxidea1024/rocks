@@ -1,3 +1,4 @@
+#include <GraphicsTypes/TextureDimension.h>
 #include <Object/TypeRegistry.h>
 #include <Texture/RenderTargetTexture.generated.h>
 #include <Texture/RenderTargetTexture.h>
@@ -224,6 +225,34 @@ RenderTargetTextureDesc ReadRenderTargetDesc(const RenderTargetTexture& texture,
     }
 
     return desc;
+}
+
+void ReadRenderTargetAddress(const RenderTargetTexture& texture, TextureDimension dimension,
+                             TextureSamplerSettings& sampler) noexcept {
+    sampler.addressU = TextureAddress::Clamp;
+    sampler.addressV = TextureAddress::Clamp;
+    sampler.addressW = TextureAddress::Clamp;
+    if (dimension == TextureDimension::Texture2D) {
+        const auto& typed = static_cast<const RenderTargetTexture2D&>(texture);
+        sampler.addressU = typed.addressX;
+        sampler.addressV = typed.addressY;
+    } else if (dimension == TextureDimension::Texture2DArray) {
+        const auto& typed = static_cast<const RenderTargetTexture2DArray&>(texture);
+        sampler.addressU = typed.addressX;
+        sampler.addressV = typed.addressY;
+    }
+}
+
+uint64 RenderTargetBytes(const RenderTargetTextureDesc& desc) noexcept {
+    if (CheckRenderTargetDesc(desc) != RenderTargetTextureIssue::None) {
+        return 0;
+    }
+
+    const uint64 layers =
+        desc.dimension == TextureDimension::TextureCube ? graphics::CubeFaceCount : desc.slices;
+    return graphics::MipChainBytes(RenderTargetPixelFormat(desc.format), desc.sizeX, desc.sizeY,
+                                   desc.sizeZ, RenderTargetMipCount(desc)) *
+           layers;
 }
 
 void NormalizeRenderTargetSettings(RenderTargetTexture& texture,

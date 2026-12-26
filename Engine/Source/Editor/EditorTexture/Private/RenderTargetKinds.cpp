@@ -68,6 +68,10 @@ RenderTargetKindRow RenderTargetKindOf(usize index) noexcept {
 
 } // namespace
 
+TypeId RenderTargetKindType(usize index) noexcept {
+    return RenderTargetKindOf(index).type;
+}
+
 Result<void> FillNewRenderTarget(ObjectRegistry& objects, const ObjectAccessContext& access,
                                  ObjectHandle object) noexcept {
     auto type = objects.AcquireType(access, object);

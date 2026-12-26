@@ -254,6 +254,32 @@ TEST(RenderTargetTexture_MipCountAndStorage) {
     CHECK(SameRenderTargetStorage(one, oneMips));
 }
 
+TEST(RenderTargetTexture_Bytes) {
+    RenderTargetTextureDesc desc = DescOf(TextureDimension::Texture2D, 4, 2);
+    CHECK(RenderTargetBytes(desc) == 4 * 2 * 8);
+    desc.format = RenderTargetTextureFormat::R8;
+    desc.autoGenerateMips = true;
+    // 4×2, 2×1, 1×1이다.
+    CHECK(RenderTargetBytes(desc) == 8 + 2 + 1);
+
+    desc = DescOf(TextureDimension::Texture2DArray, 4, 4, 1, 3);
+    desc.format = RenderTargetTextureFormat::RGBA8;
+    CHECK(RenderTargetBytes(desc) == 4 * 4 * 4 * 3);
+    desc = DescOf(TextureDimension::TextureCube, 4, 4);
+    desc.format = RenderTargetTextureFormat::RGBA8;
+    CHECK(RenderTargetBytes(desc) == 4 * 4 * 4 * 6);
+    desc = DescOf(TextureDimension::Volume, 4, 4, 5);
+    desc.format = RenderTargetTextureFormat::R32Uint;
+    CHECK(RenderTargetBytes(desc) == 4 * 4 * 5 * 4);
+
+    // 32 bit를 넘는 크기와 만들 수 없는 값이다.
+    desc = DescOf(TextureDimension::Texture2D, 16384, 16384);
+    desc.format = RenderTargetTextureFormat::RGBA32Float;
+    CHECK(RenderTargetBytes(desc) == uint64{4} << 30);
+    desc.sizeX = 0;
+    CHECK(RenderTargetBytes(desc) == 0);
+}
+
 TEST(RenderTargetTexture_Normalize) {
     SystemAllocator allocator;
     RenderTargetTexture2D flat(allocator);

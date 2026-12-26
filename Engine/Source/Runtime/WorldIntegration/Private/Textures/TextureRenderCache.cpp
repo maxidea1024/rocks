@@ -72,6 +72,11 @@ Result<void> WithLeasedTexture(AssetManager& manager, const AssetLease& lease, F
 
 } // namespace
 
+bool ReadsAsFloat(const TextureRenderInfo& info) noexcept {
+    const graphics::PixelShaderType type = graphics::SampledShaderType(info.format);
+    return type == graphics::PixelShaderType::Float || type == graphics::PixelShaderType::None;
+}
+
 const char* TextureRenderStateName(TextureRenderState state) noexcept {
     switch (state) {
     case TextureRenderState::Loading:

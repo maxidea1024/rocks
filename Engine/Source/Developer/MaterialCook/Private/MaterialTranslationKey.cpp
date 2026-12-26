@@ -96,6 +96,8 @@ void WriteFacts(NuggetKeyWriter& writer, const material::MaterialTextureFacts& f
     writer.WriteU32(static_cast<uint32>(facts.lodGroup));
     writer.WriteBool(facts.srgb);
     writer.WriteBool(facts.virtualTexture);
+    // 정수 형식의 render target(Docs/Design/RenderTargetTexture 4.4절 — 키 layout 12).
+    writer.WriteBool(facts.integerFormat);
     for (TextureAddress address : facts.address) {
         writer.WriteU32(static_cast<uint32>(address));
     }

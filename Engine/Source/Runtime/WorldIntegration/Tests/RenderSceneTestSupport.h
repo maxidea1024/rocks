@@ -77,6 +77,7 @@ struct FakeResources final : public RenderSceneResources {
         int32 meshAddsUnsent = 0;
         int32 svtAddsUnsent = 0;
         graphics::TextureDimension dimension = graphics::TextureDimension::TextureCube;
+        graphics::PixelFormat textureFormat = graphics::PixelFormat::RGBA8Unorm;
         // 쿠킹 mip 수와 건너뛴 선택 mip 수다(GPU mip 수 = 차).
         uint32 textureMips = 3;
         uint32 textureBaseMip = 1;
@@ -241,6 +242,7 @@ struct FakeResources final : public RenderSceneResources {
         out.refreshing = entry->textureRefreshing;
         out.refreshFailed = entry->textureRefreshFailed;
         out.dimension = entry->dimension;
+        out.format = entry->textureFormat;
         out.mips = entry->textureMips;
         out.baseMip = entry->textureBaseMip;
         out.width = entry->textureWidth;

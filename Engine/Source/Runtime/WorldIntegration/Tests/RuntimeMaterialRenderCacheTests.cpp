@@ -240,6 +240,18 @@ TEST(WorldIntegration_RuntimeMaterialCacheTextures) {
     CHECK(shown() == bench.resources.TextureSlot(SecondTexture));
     CHECK(bench.cache.CheckLatest(bench.id).Error() == ErrorCode::DependencyFailed);
 
+    // 정수 형식의 render target도 묶지 않는다.
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+    bench.resources.Ensure(FirstTexture).textureFormat = graphics::PixelFormat::R32Uint;
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(SecondTexture)));
+    bench.cache.Update();
+    REQUIRE(bench.cache.CheckLatest(bench.id).IsOk());
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(FirstTexture)));
+    bench.cache.Update();
+    CHECK(shown() == bench.resources.TextureSlot(SecondTexture));
+    CHECK(bench.cache.CheckLatest(bench.id).Error() == ErrorCode::DependencyFailed);
+    bench.resources.Ensure(FirstTexture).textureFormat = graphics::PixelFormat::RGBA8Unorm;
+
     // 삽입 텍스처: 쓰는 동안 UsesLaneTexture가 참이다.
     const render::RenderHandle lane{SlotHandle{70, 3}};
     CHECK(!bench.cache.UsesLaneTexture(lane));

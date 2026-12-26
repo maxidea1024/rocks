@@ -50,6 +50,7 @@ constexpr Guid MaskId{0x54455854ull, 4};
 constexpr Guid MissingId{0x54455854ull, 9};
 constexpr Guid MovieId{0x54455854ull, 5};
 constexpr Guid ClampedId{0x54455854ull, 6};
+constexpr Guid IntegerTargetId{0x54455854ull, 7};
 constexpr Guid ParameterId{0x50415254ull, 1};
 
 MaterialTextureFacts
@@ -73,6 +74,14 @@ MaterialTextureFacts ClampedFacts() noexcept {
     return facts;
 }
 
+// 정수 형식의 render target이다.
+MaterialTextureFacts IntegerTargetFacts() noexcept {
+    MaterialTextureFacts facts = Facts(IntegerTargetId, IrTextureKind::Texture2D,
+                                       TextureCompressionSettings::Default, false);
+    facts.integerFormat = true;
+    return facts;
+}
+
 const MaterialTextureFacts TestTextures[] = {
     Facts(BrickId),
     Facts(NormalId, IrTextureKind::Texture2D, TextureCompressionSettings::Normalmap, false),
@@ -80,6 +89,7 @@ const MaterialTextureFacts TestTextures[] = {
     Facts(MaskId, IrTextureKind::Texture2D, TextureCompressionSettings::Normalmap, true),
     Facts(MovieId, IrTextureKind::External),
     ClampedFacts(),
+    IntegerTargetFacts(),
 };
 
 bool TranslateTextures(GraphFixture& fixture, MaterialTranslation& out,
@@ -230,6 +240,25 @@ TEST(MaterialTexture_MissingAndUnresolved) {
     expected << "Could not resolve referenced texture '" << AssetId{MissingId} << "'.";
     REQUIRE(expected.Status());
     CHECK(HasMessage(unresolved, expected.View()));
+}
+
+// 정수 형식의 render target은 샘플러 종류가 맞아도 읽지 못한다. 샘플하지 않는 텍스처 객체도 같다.
+TEST(MaterialTexture_RejectsIntegerRenderTargets) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    SystemAllocator scratch;
+    StringBuilder<> expected(scratch);
+    expected << "Materials cannot sample an integer render target: " << AssetId{IntegerTargetId};
+    REQUIRE(expected.Status());
+    GraphFixture sampled(env);
+    const Guid sample =
+        sampled.Add("Material.TextureSample",
+                    env.Save(SampleOf(env, IntegerTargetId, SamplerType::LinearColor)));
+    ToAo(sampled, sample);
+    MaterialTranslation rejected(env.allocator);
+    REQUIRE(TranslateTextures(sampled, rejected));
+    CHECK(HasOnlyErrorAt(rejected, MaterialDiagnosticCode::InvalidProperty, sample));
+    CHECK(HasMessage(rejected, expected.View()));
 }
 
 // V10: 노멀맵을 Color로 샘플하면 UE 문구, sRGB 노멀맵을 Normal로 샘플하면 sRGB 문구다. 맞는

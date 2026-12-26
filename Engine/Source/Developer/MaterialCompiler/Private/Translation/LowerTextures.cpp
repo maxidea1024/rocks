@@ -159,6 +159,30 @@ Result<bool> ReadSampleSettings(LoweringContext& context, SampleSettings& out) n
     return Result<bool>::Success(true);
 }
 
+// 머티리얼이 읽지 못하는 정수 형식의 텍스처면 진단하고 true다(Docs/Design/RenderTargetTexture
+// 4.4절).
+Result<bool> RejectsIntegerTexture(LoweringContext& context,
+                                   const MaterialTextureFacts& facts) noexcept {
+    if (!facts.integerFormat) {
+        return Result<bool>::Success(false);
+    }
+
+    SystemAllocator scratch;
+    StringBuilder<> message(scratch);
+    message << "Materials cannot sample an integer render target: ";
+    if (auto appended = AppendAsset(message, facts.asset); !appended) {
+        return Result<bool>::Failure(appended.Error());
+    }
+
+    if (auto reported =
+            context.Error(MaterialDiagnosticCode::InvalidProperty, StringView(), message.View());
+        !reported) {
+        return Result<bool>::Failure(reported.Error());
+    }
+
+    return Result<bool>::Success(true);
+}
+
 // 참조 텍스처 값이다. 사실이 없으면 UE 문구로 진단하고 NoIrValue다.
 Result<IrValueId> AssetTexture(LoweringContext& context, Guid asset, uint8 samplerType) noexcept {
     const MaterialTextureFacts* facts = context.FindTexture(asset);
@@ -182,6 +206,12 @@ Result<IrValueId> AssetTexture(LoweringContext& context, Guid asset, uint8 sampl
         }
 
         return Result<IrValueId>::Success(NoIrValue);
+    }
+
+    auto rejected = RejectsIntegerTexture(context, *facts);
+    if (!rejected || rejected.Value()) {
+        return rejected ? Result<IrValueId>::Success(NoIrValue)
+                        : Result<IrValueId>::Failure(rejected.Error());
     }
 
     IrTexture texture;
@@ -225,6 +255,12 @@ Result<IrValueId> ParameterTexture(LoweringContext& context, Guid parameter, Gui
     const MaterialTextureFacts* facts = context.FindTexture(asset);
     if (facts == nullptr) {
         return AssetTexture(context, asset, samplerType);
+    }
+
+    auto rejected = RejectsIntegerTexture(context, *facts);
+    if (!rejected || rejected.Value()) {
+        return rejected ? Result<IrValueId>::Success(NoIrValue)
+                        : Result<IrValueId>::Failure(rejected.Error());
     }
 
     MaterialParameterMetadata metadata;

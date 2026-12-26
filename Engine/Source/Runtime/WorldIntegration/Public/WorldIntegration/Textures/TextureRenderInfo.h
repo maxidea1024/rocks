@@ -76,4 +76,8 @@ struct TextureRenderInfo {
     bool refreshFailed = false;
 };
 
+// 셰이더의 float 텍스처 자리(머티리얼, UI, 후처리, 조명)에 묶을 수 있는 형식인가다. 정수 형식의
+// render target만 거짓이다. 형식을 아직 모르면(Loading) 참이다.
+ROCKS_WORLDINTEGRATION_API bool ReadsAsFloat(const TextureRenderInfo& info) noexcept;
+
 } // namespace rocks

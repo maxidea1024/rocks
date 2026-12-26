@@ -4,6 +4,7 @@
 #include <Core/Result.h>
 #include <EditorFramework/Shell/AssetCreateArgs.h>
 #include <EditorFramework/Shell/AssetKindToken.h>
+#include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
@@ -23,9 +24,12 @@ class ShellExtensions;
 // render target 종류의 수다(2D·2D 배열·cube·volume).
 inline constexpr usize RenderTargetKindCount = 4;
 
+// index번째 종류의 타입이다(RenderTargetKindCount보다 작다).
+TypeId RenderTargetKindType(usize index) noexcept;
+
 // render target 에셋의 셸 등록이다(Docs/Design/RenderTargetTexture.ko.md 4.3절). 종류 넷의 표시
-// 이름·아이콘과 새 에셋 메뉴(Texture 묶음)를 올린다. 편집기는 아직 없어서 셸의 일반 에셋 창으로
-// 열린다. 소유 스레드 전용이다.
+// 이름·아이콘과 새 에셋 메뉴(Texture 묶음)를 올린다. 편집기와 썸네일은 텍스처 편집기의 것을 나눠
+// 쓴다(TextureEditorRegistration). 소유 스레드 전용이다.
 //
 // 사용 예(모듈 Startup·Shutdown):
 //   (void)renderTargets.Register(shell->AssetKinds(), shell->Extensions(),

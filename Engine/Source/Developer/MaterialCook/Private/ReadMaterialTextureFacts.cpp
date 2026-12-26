@@ -1,10 +1,30 @@
 #include <MaterialCook/ReadMaterialTextureFacts.h>
 
 #include <MaterialCook/MaterialTextureKind.h>
+#include <Texture/RenderTargetTexture.generated.h>
+#include <Texture/RenderTargetTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 
 namespace rocks {
+
+namespace {
+
+// render target의 사실이다. sRGB인지는 형식이 정한다(srgb 필드는 저장할 때 형식에 맞춰지므로 편집
+// 중에는 옛 값일 수 있다).
+void ReadRenderTargetFacts(const RenderTargetTexture& target, TextureDimension dimension,
+                           material::MaterialTextureFacts& facts) noexcept {
+    facts.srgb = target.targetFormat == RenderTargetTextureFormat::RGBA8Srgb;
+    facts.integerFormat = IsIntegerRenderTargetFormat(target.targetFormat);
+    facts.virtualTexture = false;
+    TextureSamplerSettings sampler;
+    ReadRenderTargetAddress(target, dimension, sampler);
+    facts.address[0] = sampler.addressU;
+    facts.address[1] = sampler.addressV;
+    facts.address[2] = sampler.addressW;
+}
+
+} // namespace
 
 Result<bool> ReadMaterialTextureFacts(ObjectRegistry& registry, const ObjectAccessContext& access,
                                       Guid asset, ObjectHandle texture,
@@ -31,6 +51,13 @@ Result<bool> ReadMaterialTextureFacts(ObjectRegistry& registry, const ObjectAcce
     facts.lodGroup = source.lodGroup;
     facts.srgb = source.srgb != 0;
     facts.virtualTexture = source.virtualTextureStreaming != 0;
+    if (TextureDimension dimension = TextureDimension::Texture2D;
+        RenderTargetDimensionOf(type.Value(), dimension)) {
+        ReadRenderTargetFacts(static_cast<const RenderTargetTexture&>(source), dimension, facts);
+        out = facts;
+        return Result<bool>::Success(true);
+    }
+
     // 주소 모드는 클래스마다 다르다(2D X·Y, 배열 X·Y·Z, 볼륨 한 값, 큐브는 기본 Wrap).
     if (facts.kind == material::IrTextureKind::Texture2D) {
         const Texture2D& flat = static_cast<const Texture2D&>(source);

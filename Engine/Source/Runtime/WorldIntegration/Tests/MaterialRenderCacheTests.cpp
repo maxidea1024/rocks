@@ -1232,6 +1232,45 @@ TEST(WorldIntegration_MaterialRenderCacheRenderTargetReshape) {
     CHECK(rig.textures->Count() == 0);
 }
 
+// 정수 형식의 render target은 머티리얼의 칸에 묶지 않는다. 처음부터 정수여도, 실행 중에 정수로
+// 바뀌어도 그 칸은 비고, float 형식이 되면 다시 채운다.
+TEST(WorldIntegration_MaterialRenderCacheIntegerRenderTarget) {
+    MaterialCacheRig rig;
+    RenderTargetNode integer{TextureA};
+    integer.format = RenderTargetTextureFormat::R32Uint;
+    REQUIRE(rig.ready && rig.AddRenderTarget(integer) &&
+            rig.AddTextureMaterial(TexturedMaterial, {TextureA}) && rig.Start(true));
+    MaterialRenderCache& cache = *rig.materials;
+    REQUIRE(cache.Acquire(FixedId(TexturedMaterial)));
+    REQUIRE(rig.RunTexturedStart());
+    REQUIRE(rig.InfoOf(TexturedMaterial).state == MaterialRenderState::Ready);
+    CHECK(!ReadsAsFloat(rig.TextureOf(TextureA)));
+    const SlotHandle none = render::RenderTextureRef{}.slot;
+    CHECK(rig.InfoOf(TexturedMaterial).desc->textures[0].slot == none);
+
+    const auto reshape = [&rig](RenderTargetTextureFormat format) noexcept {
+        RenderTargetShape shape;
+        shape.sizeX = 8;
+        shape.sizeY = 4;
+        shape.format = format;
+        return rig.textures->ReshapeRenderTarget(FixedId(TextureA), shape).IsOk() &&
+               rig.RunFrame() && rig.PublishAll() == 0 && rig.refilled.Size() == 1;
+    };
+    REQUIRE(reshape(RenderTargetTextureFormat::R32Float));
+    const render::RenderHandle readable = rig.TextureOf(TextureA).handle;
+    CHECK(ReadsAsFloat(rig.TextureOf(TextureA)));
+    CHECK(rig.InfoOf(TexturedMaterial).desc->textures[0].slot == readable.slot);
+    CHECK(rig.InfoOf(TexturedMaterial).desc->textureExtents[0].x == 8);
+
+    REQUIRE(reshape(RenderTargetTextureFormat::R32Sint));
+    CHECK(rig.InfoOf(TexturedMaterial).desc->textures[0].slot == none);
+    CHECK(rig.InfoOf(TexturedMaterial).desc->textureExtents[0].x ==
+          render::RenderTextureExtent{}.x);
+    rig.ReleaseRetired();
+    REQUIRE(cache.Release(FixedId(TexturedMaterial)));
+    CHECK(rig.textures->Count() == 0);
+}
+
 // 텍스처의 새 판을 준비하는 동안 처음 준비된 머티리얼은 그 칸을 비우고 Ready가 된다. 텍스처의 새
 // 판이 실패하면 바뀐 텍스처가 없어도 옛 handle로 칸을 채워 다시 보낸다.
 TEST(WorldIntegration_MaterialRenderCacheRefreshTextureFailureFillsBlank) {

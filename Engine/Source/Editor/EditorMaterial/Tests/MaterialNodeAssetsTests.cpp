@@ -65,6 +65,23 @@ TEST(MaterialNodeAssets_FillTexture) {
                      bench.Record(Constant)));
 }
 
+// render target은 차원이 같은 텍스처처럼 들어가고, 샘플러 종류는 형식이 정한다.
+TEST(MaterialNodeAssets_FillRenderTarget) {
+    NodeAssetsBench bench;
+    REQUIRE(bench.ok);
+    constexpr StringView Flat = "Material.TextureSampleParameter2D";
+    constexpr StringView Cube = "Material.TextureSampleParameterCube";
+    const auto linear =
+        bench.Look(Flat, "texture", bench.Filled(Flat, {FixedId(RenderTargetId), {}}).View());
+    CHECK(linear.asset == FixedId(RenderTargetId));
+    CHECK(linear.sampler == static_cast<int64>(SamplerType::LinearColor));
+    const auto srgb =
+        bench.Look(Flat, "texture", bench.Filled(Flat, {FixedId(SrgbRenderTargetId), {}}).View());
+    CHECK(srgb.asset == FixedId(SrgbRenderTargetId));
+    CHECK(srgb.sampler == static_cast<int64>(SamplerType::Color));
+    CHECK(SameRecord(bench.Filled(Cube, {FixedId(RenderTargetId), {}}), bench.Record(Cube)));
+}
+
 // 고른 함수(인스턴스는 부모)의 핀이 새 호출에 들어간다. 함수를 읽지 못하면 빈 노드다.
 TEST(MaterialNodeAssets_FillFunction) {
     NodeAssetsBench bench;

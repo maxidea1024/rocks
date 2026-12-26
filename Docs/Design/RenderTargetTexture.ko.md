@@ -2,7 +2,7 @@
 
 GPU가 그린 결과를 담고, 머티리얼과 도구가 보통 텍스처처럼 읽는 에셋이다(UE `UTextureRenderTarget`과 그 파생). 지형의 가져오기·내보내기, Plume의 RenderTarget 포트, 뒤에 올 scene capture가 함께 쓴다.
 
-상태: 개정 4(2026-12-26, RT1 코드 작성 — 아직 빌드하지 않음). 담당은 Terrain 세션이다. 구현은 브랜치 `terrain-rt`에서 하고, Terrain 둘째 묶음이 본선에 들어간 뒤에 합친다.
+상태: 개정 7(2026-12-26, RT1과 RT2 코드 작성 — 아직 빌드하지 않음). 담당은 Terrain 세션이다. 구현은 브랜치 `terrain-rt`에서 하고, Terrain 둘째 묶음이 본선에 들어간 뒤에 합친다.
 
 ## 1. 범위
 
@@ -99,7 +99,7 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 - sRGB 형식은 storage로 쓸 수 없다. 두 설정을 함께 고르면 쿠킹과 만들기가 오류를 낸다.
 - 32 bit float의 bilinear 필터를 못 하는 GLES 장치(`GL_OES_texture_float_linear` 없음)는 장치 계층이 이미 가장 가까운 점으로 바꾼다. 캐시가 에셋마다 한 번 Warning을 남긴다.
 - 블렌드하며 그리는 pass(7장)는 `Blendable`도 본다. GLES의 32 bit float는 `GL_EXT_float_blend`가 있어야 한다.
-- GLES의 형식 테이블은 float 형식의 렌더 타깃을 확장 없이 된다고 적는다. ES 3.2 밖의 장치에서 맞는지 RT2가 `EXT_color_buffer_float`까지 확인한다.
+- GLES의 형식 테이블은 float 형식의 렌더 타깃을 확장 없이 된다고 적는다. 맞다: ES 3.2가 `EXT_color_buffer_float`를 core로 넣었고, Rocks는 ES 3.2보다 낮은 context를 받지 않는다(`EglPlatform.cpp`).
 
 ### 4.3 쿠킹과 만들기
 
@@ -108,7 +108,7 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 - 값 검사 `CheckRenderTargetDesc`를 쿠킹과 실행 중 만들기가 함께 쓴다. 크기 범위, sRGB와 storage의 조합, 정수 형식과 자동 mip의 조합(만들 수 없다)을 본다. 쿠킹 진단은 `InvalidSetting`이고 `detail`이 `RenderTargetTextureIssue`의 번호다.
 - 편집하면 정리 hook(`NormalizeRenderTargetSettings`)이 크기와 층을 범위 안으로 자르고 `srgb`를 형식에 맞춘다. 함께 쓸 수 없는 조합은 고치지 않고 저장도 막지 않는다. 텍스처의 다른 설정과 같은 방식이다.
 - 만드는 길은 셋이다: 명령 `asset-new RenderTargetTexture2D /Game/…`, Strata의 새 에셋 메뉴(Texture 묶음. 2D는 바로, 나머지 셋은 "Render Target" 제목 아래), 다른 에셋 편집기의 새로 만들기. 메뉴에서 만든 크기는 2D, 배열(층 하나), cube가 한 변 256, volume이 64다(UE `EditorFactories.cpp`의 render target factory 넷과 같다).
-- 한 변이 2048을 넘게 바꾸면 Inspector가 메모리 크기를 경고 줄로 보인다. UE처럼 창을 띄워 묻지 않는다. 메모리 크기를 보이는 세부 배치와 함께 RT2에서 넣는다.
+- 가로나 세로가 2048을 넘으면 텍스처 편집기의 세부가 메모리 크기를 경고 줄로 보인다. UE처럼 창을 띄워 묻지 않는다. 저장하기 전의 편집 값으로 셈하고, 값이 바뀌면 글도 따라간다(`RenderTargetMemoryRow`).
 
 ### 4.4 타입이나 원본을 보는 코드
 
@@ -120,10 +120,11 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 | `MaterialCook`: `MaterialTextureKindOf` | 다섯 클래스만 받는다 | 차원이 같은 종류로 받는다. 정수 형식은 "머티리얼이 샘플링할 수 없다"는 쿠킹 오류다 | RT2 |
 | `MaterialCook`: `ReadMaterialTextureFacts` | 종류를 보고 `Texture2D` 등으로 `static_cast`한다 | 타입을 확인한 뒤 render target은 자기 필드에서 읽는다. 앞 줄만 고치면 잘못된 cast가 된다 | RT2 |
 | `MaterialCook`: `MaterialTextureSamplerType` | `srgb`로 Color와 LinearColor를 가른다 | 그대로다. 앞줄이 render target의 `srgb`를 필드가 아니라 `targetFormat`에서 준다. 편집 중에는 형식만 바뀌고 `srgb`는 저장할 때 맞춰지기 때문이다 | RT2(시험만) |
-| `EditorMaterial`: `MaterialNodeAssets` | 받는 클래스가 정해져 있다 | render target도 텍스처 노드가 된다 | RT2 |
+| `EditorMaterial`: `MaterialNodeAssets` | `MaterialTextureKindOf`를 따른다 | 그대로다. 위의 두 함수를 고치면 render target도 텍스처 노드가 된다 | RT2(시험만) |
 | `EditorTexture`: `TextureEditorWindow`, `TextureDetailsLayout` | 원본과 압축 결과를 보인다 | 8장 | RT2 |
 | `UiWorld`: `UiAssetBrushes` | `Texture2D`만 받고, Ready가 된 뒤에는 새 판을 보지 않는다 | `RenderTargetTexture2D`도 받는다. handle이 바뀌면 다시 등록한다 | RT5b |
-| `Ignis`: `ExtractMaterialTextures`, `BakeTextureSource`, `PlumeCook`: `PlumeCutoutCook` | 원본을 읽는다 | 내용이 실행 중에 정해지므로 구울 수 없다. 그 에셋을 가리키는 오류를 낸다 | RT2 |
+| `Ignis`: `ExtractMaterialTextures`, `BakeTextureSource`, 하늘 cube, IES | 원본을 읽는다 | 내용이 실행 중에 정해지므로 구울 수 없다. 머티리얼의 텍스처는 IGN034의 새 이유 5(render target)다. 하늘 cube와 IES 자리는 이미 IGN030(형 다름)이다 | RT2 |
+| `PlumeCook`: `PlumeCutoutCook` | `Texture2D` 자리의 원본을 읽는다 | 그대로다. 그 자리는 `Texture2D`만 받으므로 render target이 들어오지 못한다 | — |
 
 `UiAssetBrushes`는 지금 게임 쪽만 쓰고 게임의 텍스처는 판이 바뀌지 않아 문제가 없었다. 실행 중 크기 바꾸기가 이 전제를 깬다. `TextureRenderCache` 헤더의 같은 설명도 RT2에서 고친다.
 
@@ -240,8 +241,10 @@ UE `DrawMaterialToRenderTarget`에 대응한다. 머티리얼을 대상 전체�
 
 ## 8. 에디터
 
-- 텍스처 편집기가 이 타입도 연다. 압축 결과 대신 GPU 텍스처를 그대로 보인다. 처음에는 clear 색이다. mip, 층, 면, 노출은 지금 조작 그대로다.
-- 콘텐츠 브라우저의 미리 보기 그림은 clear 색과 크기 글이다. 실행 중 내용은 저장되지 않으므로 싣지 않는다.
+- 텍스처 편집기가 이 타입도 연다. 압축 결과 대신 GPU 텍스처를 그대로 보인다. 처음에는 clear 색이다. mip, 층, 면, 노출은 지금 조작 그대로다. 정수 형식은 미리 보기 셰이더가 이미 따로 읽는다.
+- 창을 열 때 알파 채널은 끈다. 장면을 담은 대상의 알파는 덮은 정도가 아니라서 그림이 투명하게 보인다(UE `InitTextureEditor`).
+- 세부의 정보 행에는 가져온 크기와 원본 형식이 없다(원본이 없다).
+- 콘텐츠 브라우저의 미리 보기 그림은 텍스처와 같은 길로 그린다(UE `UTextureThumbnailRenderer`도 같다). 에디터의 GPU 텍스처이므로 보통은 clear 색이다. 크기는 글로 쓰지 않는다.
 - **정적 텍스처로 바꾸기.** 메뉴 "Create Static Texture"가 읽어 온 값으로 새 텍스처 에셋을 만든다(2D → `Texture2D`, 배열 → `Texture2DArray`, cube → `TextureCube`, volume → `VolumeTexture`). 원본 형식은 정밀도를 잃지 않는 것으로 고른다. `R16Float`은 R16F, `RG16Float`은 RGBA16F, `RG32Float`은 RGBA32F다. RGB10A2는 RGBA16이다. 정수 형식은 받지 않는다. mip 0만 옮기고 나머지 mip은 텍스처 빌드가 만든다. 압축 설정은 UE처럼 R16Float과 R32Float이 HalfFloat, 그 밖의 float가 HDR, 나머지가 Default다.
 - **파일로 내보내기.** 8 bit 형식과 RGB10A2는 PNG(RGB10A2는 16 bit PNG), float는 EXR이다. UE는 RGBA16f와 RGBA32f만 EXR로 쓰고 나머지 float를 8 bit PNG로 줄인다. Rocks는 줄이지 않는다. UE의 `.hdr` 출력은 Rocks에 HDR 인코더가 없으므로 넣지 않는다. 정수 형식은 받지 않는다.
 
@@ -285,3 +288,4 @@ UE `DrawMaterialToRenderTarget`에 대응한다. 머티리얼을 대상 전체�
 - 개정 4(2026-12-26): RT1 코드를 썼다. 함께 쓸 수 없는 조합을 어디서 막는지 바로잡았다: 편집은 범위와 `srgb`만 정리하고, 쿠킹과 만들기가 오류를 낸다. 메모리 경고 줄은 텍스처 편집기의 세부 배치와 함께 RT2로 옮겼다.
 - 개정 5(2026-12-26): RT1 리뷰 반영. `HideFields`를 Inspector가 읽지 않던 것(EditorMetadata 2.12절의 소비 쪽이 없었다)과, 에디터의 저장이 설정 정리 hook을 부르지 않던 것을 고쳤다. 저장 직전의 정리는 모든 에셋 타입에 걸린다(MaterialEditor 5.4절). 만들기 메뉴는 UE처럼 2D만 바로 보이고 나머지 셋은 "Render Target" 제목 아래에 모인다(RocksStrata 33.12절 10). 5.1절에 `Device::SetTextureSampler`를 더했다.
 - 개정 6(2026-12-26): RT2의 캐시 코드를 썼다. 다시 저장한 에셋은 다음 판의 자리가 아니라 따로 읽고, lease는 판이 아니라 항목이 갖는다(5.2절 4). `refreshing`은 다시 저장한 경우에만 참이다. 버린 판이 놓기 대기 줄에 들어간 수를 `PublishNext`가 알린다. RT4 전의 `autoGenerateMips`는 만들되 Error를 남긴다.
+- 개정 7(2026-12-26): RT2의 나머지를 썼다. 머티리얼 쿠킹은 render target을 차원이 같은 텍스처로 받고, sRGB와 주소는 필드에서 읽는다(`ReadRenderTargetAddress` — 에디터 객체의 `platformData.sampler`는 기본값이다). 정수 형식은 `MaterialTextureFacts::integerFormat`으로 번역이 거절하고, 쿠킹 뒤에 형식이 바뀐 경우는 `ReadsAsFloat`로 렌더 캐시가 빈 텍스처와 Error로 막는다. 텍스처 편집기와 미리 보기 그림이 네 타입을 받는다. 미리 보기 그림에 크기 글을 넣지 않기로 했다(UE도 없다). 굽는 쪽의 이유(IGN034 5)를 더했다. GLES의 float 렌더 타깃은 ES 3.2 core라 확인할 것이 없다.

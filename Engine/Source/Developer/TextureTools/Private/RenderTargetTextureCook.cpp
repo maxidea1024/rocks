@@ -87,19 +87,7 @@ TextureSamplerSettings RenderTargetCookSampler(const RenderTargetTexture& textur
     sampler.filter = TextureCookSamplerFilter(texture.filter, group);
     // 음수 maxAniso는 프로필 검증이 거른다(0 = 전역 값).
     sampler.maxAniso = group.maxAniso > 0 ? static_cast<uint32>(group.maxAniso) : 0u;
-    sampler.addressU = TextureAddress::Clamp;
-    sampler.addressV = TextureAddress::Clamp;
-    sampler.addressW = TextureAddress::Clamp;
-    if (dimension == TextureDimension::Texture2D) {
-        const auto& typed = static_cast<const RenderTargetTexture2D&>(texture);
-        sampler.addressU = typed.addressX;
-        sampler.addressV = typed.addressY;
-    } else if (dimension == TextureDimension::Texture2DArray) {
-        const auto& typed = static_cast<const RenderTargetTexture2DArray&>(texture);
-        sampler.addressU = typed.addressX;
-        sampler.addressV = typed.addressY;
-    }
-
+    ReadRenderTargetAddress(texture, dimension, sampler);
     return sampler;
 }
 

@@ -2,6 +2,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/RenderTargetKinds.h"
 #include "../Private/TextureEditorRegistration.h"
 
 #include <EditorFramework/Commands/EditorCommands.h>
@@ -85,6 +86,14 @@ bool HasNothing(const TextureEditorTestShell& shell) noexcept {
         }
     }
 
+    for (usize index = 0; index < editor::RenderTargetKindCount; ++index) {
+        const TypeId type = editor::RenderTargetKindType(index);
+        if (!shell.extensions.AssetEditorName(type).IsEmpty() ||
+            shell.extensions.FindAssetThumbnail(type) != nullptr) {
+            return false;
+        }
+    }
+
     return shell.commands.FindSet(TextureEditorCommandSetName) == nullptr;
 }
 
@@ -120,6 +129,14 @@ TEST(TextureEditor_RegistersKindsAndOneEditor) {
         CHECK(height == 0);
         CHECK(shell.extensions.AssetEditorLayoutVersion(row.type) == 1);
         CHECK(shell.extensions.FindAssetThumbnail(row.type) != nullptr);
+    }
+
+    // render target 넷도 같은 편집기와 썸네일을 쓴다(종류는 RenderTargetKinds가 올린다).
+    for (usize index = 0; index < editor::RenderTargetKindCount; ++index) {
+        const TypeId type = editor::RenderTargetKindType(index);
+        CHECK(shell.kinds.FindExact(type) == nullptr);
+        CHECK(shell.extensions.AssetEditorName(type) == TextureEditorName);
+        CHECK(shell.extensions.FindAssetThumbnail(type) != nullptr);
     }
 
     const ui::CommandSet* set = shell.commands.FindSet(TextureEditorCommandSetName);

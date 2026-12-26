@@ -231,6 +231,17 @@ ROCKS_TEXTURE_API bool RenderTargetDimensionOf(const TypeLease& type,
 ROCKS_TEXTURE_API RenderTargetTextureDesc ReadRenderTargetDesc(const RenderTargetTexture& texture,
                                                                TextureDimension dimension) noexcept;
 
+// texture의 주소 모드를 sampler의 addressU·V·W에 쓴다(다른 칸은 그대로다). 2D와 배열은 U와 V가
+// 에셋의 것이고, 나머지는 Clamp다. 쿠킹하지 않은 에디터 객체에서도 맞는 값이다. dimension의 규칙은
+// ReadRenderTargetDesc와 같다.
+ROCKS_TEXTURE_API void ReadRenderTargetAddress(const RenderTargetTexture& texture,
+                                               TextureDimension dimension,
+                                               TextureSamplerSettings& sampler) noexcept;
+
+// desc로 만든 GPU 텍스처의 바이트 수다(모든 mip과 층, cube는 여섯 면). 만들 수 없는 크기나 형식이면
+// 0이다.
+ROCKS_TEXTURE_API uint64 RenderTargetBytes(const RenderTargetTextureDesc& desc) noexcept;
+
 // 편집한 값을 쓸 수 있는 범위로 옮긴다: 크기와 층을 1과 상한 사이로 자르고(UE
 // PostEditChangeProperty), srgb를 targetFormat에 맞춘다. sRGB와 storage처럼 함께 쓸 수 없는 조합은
 // 고치지 않는다(쿠킹이 오류로 알린다). dimension의 규칙은 ReadRenderTargetDesc와 같다.

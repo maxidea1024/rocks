@@ -230,6 +230,8 @@ private:
     void AcquireToonPatterns(AssetId material, Storage& storage) noexcept;
     // 패턴 텍스처가 모두 정해졌으면 렌더 텍스처를 채우고 참이다.
     bool ToonPatternsSettled(AssetId material, Storage& storage) noexcept;
+    // 정수 형식이라 읽지 못하는 텍스처를 Error로 알린다(그 칸은 비워 둔다).
+    void ReportIntegerTexture(AssetId material, AssetId texture) const noexcept;
     // 패턴 텍스처 하나의 지금 렌더 텍스처다(없거나 2D가 아니면 빈 값 — 그 패턴 없이 그린다).
     render::RenderToonProfileTexture ToonPatternTexture(AssetId material,
                                                         AssetId texture) const noexcept;

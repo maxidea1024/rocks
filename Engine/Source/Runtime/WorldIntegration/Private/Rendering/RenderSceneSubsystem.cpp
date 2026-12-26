@@ -85,7 +85,8 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       freeLights_(allocator), lightIdGenerations_(allocator), freeLightIds_(allocator),
       lightRemoves_(allocator), captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
       heterogeneousVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
-      visualizerLines_(allocator), visualizerForegroundLines_(allocator), visualizerPoints_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
+      visualizerLines_(allocator), visualizerForegroundLines_(allocator),
+      visualizerPoints_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
       visualizerShapeLines_(allocator), visualizerPickFrames_(allocator),
       visualizerBuiltComponents_(allocator), editorSelections_(allocator),
       editorOutlines_(allocator), terrainTextures_(allocator), terrainTextureRetires_(allocator),
@@ -2549,17 +2550,20 @@ RenderSceneSubsystem::LightTextureState RenderSceneSubsystem::ResolveLightTextur
     }
 
     if (info.state != TextureRenderState::Ready || info.dimension != want.dimension ||
-        info.mips <= info.baseMip) {
+        info.mips <= info.baseMip || !ReadsAsFloat(info)) {
         if (!use.reported) {
             use.reported = true;
             Log::Warning(
                 LogRenderScene,
                 "Light texture {Asset} of a {Kind} cannot be used (state {State}, error {Error}, "
-                "texture dimension {Dimension}, {Mips} mips from {BaseMip}; a ready texture of "
-                "dimension {Required} with GPU mips is required); it is not used",
+                "texture dimension {Dimension}, {Mips} mips from {BaseMip}, format {Format}; a "
+                "ready "
+                "texture of dimension {Required} with GPU mips and a float format is required); it "
+                "is not used",
                 use.texture, want.kind, TextureRenderStateName(info.state),
                 ErrorCodeName(info.error), static_cast<uint32>(info.dimension), info.mips,
-                info.baseMip, static_cast<uint32>(want.dimension));
+                info.baseMip, graphics::PixelFormatName(info.format),
+                static_cast<uint32>(want.dimension));
         }
 
         return LightTextureState::Missing;

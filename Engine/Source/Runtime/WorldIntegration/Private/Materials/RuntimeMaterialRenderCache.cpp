@@ -393,7 +393,8 @@ void RuntimeMaterialRenderCache::NoteRefreshed(const RenderResourceSwap& swap) n
 void RuntimeMaterialRenderCache::RefreshShown(const Entry& entry, Cell& cell) noexcept {
     TextureRenderInfo info;
     if (resources_.FindTexture(cell.shown.asset, info) && !info.handle.IsNull() &&
-        info.state != TextureRenderState::Failed && RuntimeTextureFits(cell.kind, info.dimension)) {
+        info.state != TextureRenderState::Failed && ReadsAsFloat(info) &&
+        RuntimeTextureFits(cell.kind, info.dimension)) {
         cell.shownRef = render::RenderTextureRef{info.handle.slot};
         cell.shownExtent = MaterialTextureExtentOf(info);
         return;
@@ -401,9 +402,10 @@ void RuntimeMaterialRenderCache::RefreshShown(const Entry& entry, Cell& cell) no
 
     Log::Warning(LogRuntimeMaterial,
                  "Runtime material of {Asset} cannot use the new version of texture {Texture} "
-                 "({State}, dimension {Dimension}); the texture of the parent is drawn instead",
+                 "({State}, dimension {Dimension}, format {Format}); the texture of the parent is "
+                 "drawn instead",
                  entry.parent, cell.shown.asset, TextureRenderStateName(info.state),
-                 static_cast<uint32>(info.dimension));
+                 static_cast<uint32>(info.dimension), graphics::PixelFormatName(info.format));
     cell.rejected = cell.rejected || (cell.hasWanted && cell.wanted == cell.shown);
     Drop(cell.shown);
     cell.hasShown = false;
@@ -825,6 +827,16 @@ bool RuntimeMaterialRenderCache::ResolveCell(Entry& entry, Cell& cell) noexcept 
                          entry.parent, cell.wanted.asset,
                          found ? TextureRenderStateName(info.state) : "missing",
                          ErrorCodeName(info.error));
+            return false;
+        }
+
+        if (!ReadsAsFloat(info)) {
+            cell.rejected = true;
+            Log::Error(LogRuntimeMaterial,
+                       "Runtime material of {Asset} cannot sample texture {Texture}: it is a "
+                       "render target with the integer format {Format}; the previous texture "
+                       "stays",
+                       entry.parent, cell.wanted.asset, graphics::PixelFormatName(info.format));
             return false;
         }
 
