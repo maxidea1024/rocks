@@ -32,10 +32,14 @@ public:
     // 비례한다. 오류: allocator 오류(전에 담은 것이 그대로 남는다).
     Result<void> Capture(const DynamicMesh& before, const DynamicMesh& after) noexcept;
 
-    // before 상태의 메시를 after로 바꾼다. 기록하지 않은 자리는 보지도 고치지도 않으므로, 떨어진
-    // 곳을 고친 다른 기록과는 차례를 바꿔도 된다. 없앤 층의 포인터는 무효가 된다. 오류: 기록한
-    // 자리의 지금 값이나 켜 둔 층이 before와 다르면 InvalidArgument, 그 밖은 allocator 오류다.
-    // 실패하면 메시는 그대로다(잡아 둔 용량만 늘 수 있다).
+    // before 상태의 메시를 after로 바꾼다. 기록하지 않은 자리는 고치지 않으므로, 켜 둔 층이 같으면
+    // 떨어진 곳을 고친 다른 기록과는 차례를 바꿔도 된다. 없앤 층의 포인터는 무효가 된다.
+    // 오류: allocator 오류나, 아래의 경우에 InvalidArgument다. 실패하면 메시는 그대로다(잡아 둔
+    // 용량만 늘 수 있다).
+    // - 기록한 자리의 지금 값이 before와 다르다.
+    // - 켜 둔 층이 before와 다르다. 위치만 바꾼 기록도 마찬가지다.
+    // - 기록하지 않은 자리와 어긋난다. 이미 이어진 두 정점을 또 잇거나, 코너의 원소가 삼각형과 다른
+    //   정점에 있거나, 없앨 층에 기록하지 않은 값이 있거나, 켤 층의 값을 둘 요소가 없는 경우다.
     Result<void> Apply(DynamicMesh& mesh) const noexcept;
 
     // after 상태의 메시를 before로 바꾼다. 나머지는 Apply와 같다.

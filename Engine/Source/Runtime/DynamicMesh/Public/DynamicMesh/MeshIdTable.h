@@ -3,6 +3,7 @@
 #include <Core/Assert.h>
 #include <Core/Containers/Array.h>
 #include <DynamicMesh/MeshIndexPair.h>
+#include <Platform/Memory.h>
 
 namespace rocks::detail {
 
@@ -20,7 +21,9 @@ public:
 
     void Set(uint32 id, const Value& value) noexcept {
         if (id >= values_.Size()) {
-            if (value == Value{}) {
+            // -0도 적은 값이다. 버리면 복사한 메시의 값이 비트까지 같지 않다.
+            const Value unset{};
+            if (platform::MemoryEquals(&value, &unset, sizeof(Value))) {
                 return;
             }
 

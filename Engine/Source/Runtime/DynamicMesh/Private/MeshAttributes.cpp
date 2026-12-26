@@ -454,7 +454,7 @@ MeshEditStatus MeshAttributes::PrepareAppend(const MeshAttributes& other,
 }
 
 void MeshAttributes::AdoptLayers(MeshAttributes& added) noexcept {
-    // 자리는 PrepareAppend가 잡았다.
+    // 자리는 PrepareLayers가 잡았다.
     const auto appendAll = [](auto& mine, auto& made) noexcept {
         for (auto& layer : made) {
             const bool pushed = mine.TryPushBack(Move(layer)).IsOk();

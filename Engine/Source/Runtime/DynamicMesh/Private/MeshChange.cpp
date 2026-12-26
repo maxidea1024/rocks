@@ -223,7 +223,9 @@ struct MeshChange::Views {
             }
         }
 
-        return Result<void>::Success();
+        // 되돌리기 기록은 오래 쌓이므로 늘리며 생긴 여유를 돌려준다.
+        auto shrunk = beforeSlots.TryShrink();
+        return shrunk ? afterSlots.TryShrink() : Move(shrunk);
     }
 
     template <typename View, typename Value>
@@ -325,6 +327,26 @@ struct MeshChange::Views {
         return free;
     }
 
+    // 새로 잇거나 끝이 바뀔 모서리마다, 같은 두 정점을 잇는 다른 모서리가 메시에 남지 않는지다.
+    // 합친 정점의 모서리는 다른 끝의 칸을 그대로 둔 채 옮겨 오므로, 두 편집이 같은 칸을 고치지
+    // 않고도 같은 두 정점을 이을 수 있다.
+    static bool KeepsEdgesUnique(const DynamicMesh& mesh, const Side& from,
+                                 const Side& to) noexcept {
+        for (const Side::Slot<DynamicMesh::Edge>& slot : to.edges) {
+            const DynamicMesh::Edge* const old = Find(from.edges, slot.id);
+            if (old != nullptr && old->vertices == slot.value.vertices) {
+                continue;
+            }
+
+            const uint32 existing = mesh.FindEdge(slot.value.vertices[0], slot.value.vertices[1]);
+            if (existing != InvalidMeshId && Find(from.edges, existing) == nullptr) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     // 번호로 찾는 값이다. 없으면 nullptr이다.
     template <typename Value>
     static const Value* Find(const Side::Slots<Value>& slots, uint32 id) noexcept {
@@ -409,7 +431,8 @@ struct MeshChange::Views {
         if (attributes.Layers() != from.layers ||
             !Matches(Items(mesh.vertices_), from.vertices, to.vertices) ||
             !Matches(Items(mesh.edges_), from.edges, to.edges) ||
-            !Matches(Items(mesh.triangles_), from.triangles, to.triangles)) {
+            !Matches(Items(mesh.triangles_), from.triangles, to.triangles) ||
+            !KeepsEdgesUnique(mesh, from, to)) {
             return false;
         }
 

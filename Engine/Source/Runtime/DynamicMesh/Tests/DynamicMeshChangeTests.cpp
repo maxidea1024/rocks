@@ -11,11 +11,33 @@ namespace dynamic_mesh_change_tests_file {
 
 using namespace rocks::dynamic_mesh_test;
 
+// 정점마다 고리의 첫 모서리가, 모서리마다 앞뒤 번호가 같은지다. 기록과 상관없이 저장소를 바로 본다.
+bool IsSameRings(const DynamicMesh& left, const DynamicMesh& right) noexcept {
+    using Access = rocks::detail::DynamicMeshAccess;
+    bool same = true;
+    for (const uint32 vertex : left.Vertices()) {
+        same = same && Access::Vertices(left)[vertex].firstEdge ==
+                           Access::Vertices(right)[vertex].firstEdge;
+    }
+
+    for (const uint32 edge : left.Edges()) {
+        const auto& mine = Access::Edges(left)[edge];
+        const auto& theirs = Access::Edges(right)[edge];
+        for (uint32 end = 0; end < 2; ++end) {
+            same = same && mine.next[end] == theirs.next[end] &&
+                   mine.previous[end] == theirs.previous[end];
+        }
+    }
+
+    return same;
+}
+
 // 두 메시가 고리의 차례와 값의 비트까지 같은지다.
 bool IsExactlySame(const DynamicMesh& left, const DynamicMesh& right) noexcept {
     MeshChange change(right.GetAllocator());
     CHECK(change.Capture(left, right));
-    return change.IsEmpty() && IsSameMesh(left, right) && IsSameAttributes(left, right);
+    return IsSameMesh(left, right) && IsSameRings(left, right) && IsSameAttributes(left, right) &&
+           change.IsEmpty();
 }
 
 // 모든 층에 정점마다 다른 값을 채운다.
@@ -56,7 +78,7 @@ void EditRandomly(DynamicMesh& mesh, RandomStream& random) noexcept {
     const uint32 edge = random.NextUInt32Below(mesh.EdgeIdLimit() + 1);
     const uint32 triangle = random.NextUInt32Below(mesh.TriangleIdLimit() + 1);
     const double t = random.NextDouble01();
-    const uint32 kind = random.NextUInt32Below(20);
+    const uint32 kind = random.NextUInt32Below(23);
     if (kind == 0) {
         MeshEdgeSplit split;
         (void)mesh.SplitEdge(edge, t, split);
@@ -123,7 +145,7 @@ void EditRandomly(DynamicMesh& mesh, RandomStream& random) noexcept {
         (void)attributes.WeightLayer(0)->Set(vertex, static_cast<float>(t));
     } else if (kind == 16 && random.NextUInt32Below(4) == 0) {
         CHECK(mesh.Compact());
-    } else if (kind == 17) {
+    } else if (kind == 17 || kind >= 20) {
         MeshVertexMerge merge;
         (void)mesh.MergeVertices(vertex, other, t, {}, merge);
     }
@@ -184,10 +206,11 @@ TEST(DynamicMeshChange_OtherMeshesAreRefusedOrStaySound) {
         SystemAllocator allocator;
         RandomStream random(seed);
         DynamicMesh start(allocator);
-        BuildGrid(start, 3, 3);
+        // 띠에서는 모든 정점이 경계라 합치기가 잘 된다.
+        BuildGrid(start, seed % 2 == 0 ? 3 : 6, seed % 2 == 0 ? 3 : 1);
         FillLayers(start);
-        REQUIRE(start.Attributes().Normals()->UnsetTriangle(static_cast<uint32>(seed % 18)) ==
-                MeshEditStatus::Ok);
+        const uint32 unset = static_cast<uint32>(seed % start.TriangleCount());
+        REQUIRE(start.Attributes().Normals()->UnsetTriangle(unset) == MeshEditStatus::Ok);
         DynamicMesh first(allocator);
         DynamicMesh second(allocator);
         REQUIRE(first.CopyFrom(start) && second.CopyFrom(start));
@@ -217,6 +240,100 @@ TEST(DynamicMeshChange_OtherMeshesAreRefusedOrStaySound) {
     CHECK(refused > 600 && applied > 600);
 }
 
+// 정점을 합치면 이웃의 칸은 그대로인데 이웃으로 가는 모서리의 끝이 바뀐다. 두 편집이 같은 칸을
+// 고치지 않고도 같은 두 정점을 이으면 거부한다.
+TEST(DynamicMeshChange_RefusesASecondEdgeBetweenTwoVertices) {
+    SystemAllocator allocator;
+    DynamicMesh strip(allocator);
+    BuildGrid(strip, 6, 1);
+    DynamicMesh collapsed(allocator);
+    DynamicMesh merged(allocator);
+    REQUIRE(collapsed.CopyFrom(strip) && merged.CopyFrom(strip));
+    MeshEdgeCollapse collapse;
+    MeshVertexMerge merge;
+    REQUIRE(collapsed.CollapseEdge(2, 3, 0.0, {}, collapse) == MeshEditStatus::Ok);
+    REQUIRE(merged.MergeVertices(4, 1, 0.0, {}, merge) == MeshEditStatus::Ok);
+    MeshChange change(allocator);
+    REQUIRE(change.Capture(strip, collapsed));
+    DynamicMesh mesh(allocator);
+    REQUIRE(mesh.CopyFrom(merged));
+    CHECK(mesh.FindEdge(2, 4) != InvalidMeshId && collapsed.FindEdge(2, 4) != InvalidMeshId);
+    CHECK(change.Apply(mesh).Error() == ErrorCode::InvalidArgument);
+    CHECK(IsSound(mesh) && IsExactlySame(mesh, merged));
+
+    // 되돌리는 쪽도 같다. 나눈 정점의 모서리를 도로 옮기면 뒤에 합친 정점의 모서리와 겹친다.
+    DynamicMesh start(allocator);
+    BuildGrid(start, 4, 2);
+    REQUIRE(mesh.CopyFrom(start));
+    const uint32 fan[] = {2};
+    MeshVertexSplit split;
+    REQUIRE(mesh.SplitVertex(1, Span<const uint32>(fan, 1), split) == MeshEditStatus::Ok);
+    REQUIRE(change.Capture(start, mesh));
+    REQUIRE(mesh.MergeVertices(2, 0, 0.0, {}, merge) == MeshEditStatus::Ok);
+    DynamicMesh kept(allocator);
+    REQUIRE(kept.CopyFrom(mesh));
+    CHECK(change.Revert(mesh).Error() == ErrorCode::InvalidArgument);
+    CHECK(IsSound(mesh) && IsExactlySame(mesh, kept));
+}
+
+// -0인 가중치도 적은 값이다. 사본이 0으로 바꾸면 다음 기록이 끼어들어 앞의 기록을 막는다.
+TEST(DynamicMeshChange_NegativeZeroWeightsSurvive) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    BuildGrid(mesh, 2, 1);
+    REQUIRE(mesh.Attributes().SetWeightLayerCount(1));
+    DynamicMesh start(allocator);
+    REQUIRE(start.CopyFrom(mesh));
+    MeshVertexLayer& weights = *mesh.Attributes().WeightLayer(0);
+    REQUIRE(weights.Set(3, -0.0f) == MeshEditStatus::Ok);
+    MeshChange first(allocator);
+    REQUIRE(first.Capture(start, mesh));
+    CHECK(!first.IsEmpty());
+    DynamicMesh middle(allocator);
+    REQUIRE(middle.CopyFrom(mesh));
+    MeshChange nothing(allocator);
+    REQUIRE(nothing.Capture(middle, mesh));
+    CHECK(nothing.IsEmpty());
+    REQUIRE(weights.Set(1, 1.0f) == MeshEditStatus::Ok);
+    MeshChange second(allocator);
+    REQUIRE(second.Capture(middle, mesh));
+    REQUIRE(second.Revert(mesh) && first.Revert(mesh));
+    CHECK(IsExactlySame(mesh, start));
+    REQUIRE(first.Apply(mesh) && first.Revert(mesh) && first.Apply(mesh) && second.Apply(mesh));
+
+    // 층을 켜며 적은 -0도 같다.
+    DynamicMesh bare(allocator);
+    BuildGrid(bare, 2, 1);
+    REQUIRE(first.Capture(bare, mesh) && first.Revert(mesh) && first.Apply(mesh));
+    CHECK(first.Revert(mesh));
+}
+
+TEST(DynamicMeshChange_MovesBetweenAllocators) {
+    SystemAllocator longLived;
+    SystemAllocator allocator;
+    DynamicMesh start(longLived);
+    BuildGrid(start, 1, 1);
+    DynamicMesh mesh(longLived);
+    REQUIRE(mesh.CopyFrom(start));
+    REQUIRE(mesh.SetPosition(0, Vec3d(1, 2, 3)) == MeshEditStatus::Ok);
+    MeshChange kept(longLived);
+    REQUIRE(kept.Capture(start, mesh));
+    MeshChange change(allocator);
+    REQUIRE(change.Capture(mesh, start));
+    change = Move(kept);
+    CHECK(kept.IsEmpty() && !change.IsEmpty());
+    MeshChange& same = change;
+    change = Move(same);
+    CHECK(!change.IsEmpty() && change.Revert(mesh) && IsExactlySame(mesh, start));
+
+    // 다시 담으면 전의 것은 없다. 같은 두 상태를 담으면 비워진다.
+    REQUIRE(mesh.SetPosition(2, Vec3d(4, 5, 6)) == MeshEditStatus::Ok);
+    REQUIRE(change.Capture(start, mesh) && change.Revert(mesh));
+    CHECK(IsExactlySame(mesh, start));
+    REQUIRE(change.Capture(start, mesh));
+    CHECK(change.IsEmpty() && kept.Capture(start, mesh) && kept.IsEmpty());
+}
+
 TEST(DynamicMeshChange_DistantEditsUndoInAnyOrder) {
     SystemAllocator allocator;
     DynamicMesh mesh(allocator);
@@ -236,7 +353,10 @@ TEST(DynamicMeshChange_DistantEditsUndoInAnyOrder) {
     REQUIRE(right.Capture(middle, mesh));
     CHECK(left.ChangesTopology() && right.ChangesTopology());
 
+    const uint64 topology = mesh.TopologyVersion();
+    const uint64 before = mesh.ShapeVersion();
     REQUIRE(left.Revert(mesh));
+    CHECK(mesh.TopologyVersion() > topology && mesh.ShapeVersion() > before);
     CHECK(IsSound(mesh) && !mesh.IsTriangle(15) && !mesh.IsVertex(poke.newVertex));
     // 이미 되돌린 것은 다시 되돌리지 못하고, 메시도 그대로다.
     const uint64 version = mesh.ShapeVersion();
@@ -281,6 +401,15 @@ TEST(DynamicMeshChange_VersionsFollowWhatChanged) {
     // 속성만 바꾼다.
     MeshUvOverlay& uv = *mesh.Attributes().UvLayer(1);
     REQUIRE(uv.SetValue(uv.ElementAt(0, 0), Vec2(7, 7)) == MeshEditStatus::Ok);
+    REQUIRE(change.Capture(start, mesh));
+    attributes = mesh.AttributeVersion();
+    REQUIRE(change.Revert(mesh));
+    CHECK(mesh.AttributeVersion() > attributes);
+    REQUIRE(mesh.Attributes().MaterialIds()->Set(0, 9) == MeshEditStatus::Ok);
+    REQUIRE(change.Capture(start, mesh));
+    attributes = mesh.AttributeVersion();
+    REQUIRE(change.Revert(mesh));
+    CHECK(mesh.AttributeVersion() > attributes && IsExactlySame(mesh, start));
     REQUIRE(mesh.Attributes().WeightLayer(0)->Set(3, 0.25f) == MeshEditStatus::Ok);
     REQUIRE(change.Capture(start, mesh));
     CHECK(!change.IsEmpty() && !change.ChangesTopology());
@@ -322,6 +451,12 @@ TEST(DynamicMeshChange_LayersComeAndGo) {
     mesh.Attributes().DisableTangents();
     CHECK(change.Revert(mesh).Error() == ErrorCode::InvalidArgument);
     CHECK(mesh.Attributes().Normals() != nullptr);
+    REQUIRE(mesh.CopyFrom(filled) && mesh.Attributes().SetUvLayerCount(3));
+    CHECK(change.Revert(mesh).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(mesh.CopyFrom(filled) && mesh.Attributes().SetGroupLayerCount(3));
+    CHECK(change.Revert(mesh).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(mesh.CopyFrom(filled) && mesh.Attributes().SetWeightLayerCount(3));
+    CHECK(change.Revert(mesh).Error() == ErrorCode::InvalidArgument);
     REQUIRE(mesh.CopyFrom(filled));
 
     // 기록에 없는 값이 더 든 층은 없애지 않는다.
@@ -332,8 +467,18 @@ TEST(DynamicMeshChange_LayersComeAndGo) {
     REQUIRE(mesh.Attributes().WeightLayer(1)->Set(extra, 0.5f) == MeshEditStatus::Ok);
     CHECK(change.Revert(mesh).Error() == ErrorCode::InvalidArgument);
     CHECK(mesh.IsVertex(extra) && mesh.Attributes().WeightLayerCount() == 2);
-    // 기본값만 든 요소는 잃을 것이 없다.
     REQUIRE(mesh.Attributes().WeightLayer(1)->Set(extra, 0.0f) == MeshEditStatus::Ok);
+    const uint32 face = AddFace(mesh, extra, AddPoint(mesh, 1, 5, 0), AddPoint(mesh, 0, 6, 0));
+    MeshTriangleLayer* const triangleLayers[] = {mesh.Attributes().MaterialIds(),
+                                                 mesh.Attributes().GroupLayer(1)};
+    for (MeshTriangleLayer* const layer : triangleLayers) {
+        REQUIRE(layer->Set(face, 7) == MeshEditStatus::Ok);
+        CHECK(change.Revert(mesh).Error() == ErrorCode::InvalidArgument);
+        CHECK(layer->Get(face) == 7);
+        REQUIRE(layer->Set(face, 0) == MeshEditStatus::Ok);
+    }
+
+    // 기본값만 든 요소는 잃을 것이 없다.
     REQUIRE(change.Revert(mesh));
     CHECK(mesh.IsVertex(extra) && mesh.Attributes().WeightLayerCount() == 0);
 
@@ -465,6 +610,22 @@ TEST(DynamicMeshChange_OutOfMemoryChangesNothing) {
             CHECK(!applied || IsExactlySame(mesh, large));
             return applied ? ErrorCode::None : applied.Error();
         });
+
+    // 켜 둔 코너 층의 원소 자리만 모자란다.
+    const auto enable = [](DynamicMesh& mesh) noexcept {
+        BuildGrid(mesh, 1, 1);
+        REQUIRE(mesh.Attributes().EnableNormals() && mesh.Attributes().EnableColors());
+    };
+    DynamicMesh plain(system);
+    enable(plain);
+    DynamicMesh shaded(system);
+    REQUIRE(shaded.CopyFrom(plain) && shaded.Attributes().Normals()->CreatePerVertex());
+    REQUIRE(shaded.Attributes().Colors()->CreatePerVertex() && change.Capture(plain, shaded));
+    CheckFailures(2, enable, [&](DynamicMesh& mesh) noexcept {
+        const auto applied = change.Apply(mesh);
+        CHECK(!applied || IsExactlySame(mesh, shaded));
+        return applied ? ErrorCode::None : applied.Error();
+    });
 
     bool finished = false;
     uint32 failures = 0;
