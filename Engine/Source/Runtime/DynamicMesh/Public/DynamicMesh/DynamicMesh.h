@@ -403,13 +403,18 @@ public:
     //
     // 결과 구조체는 성공할 때만 채운다. t는 0–1이다. 벗어나거나 유한하지 않으면 InvalidValue다.
     //
-    // 사용 예(긴 모서리를 나눈다. 새로 생긴 모서리는 다시 보지 않는다):
+    // 사용 예(긴 모서리를 한 번씩 나눈다. 새 모서리가 지운 번호를 다시 쓰면 그것도 볼 수 있다):
     //   const uint32 limit = mesh.EdgeIdLimit();
     //   for (uint32 edge = 0; edge < limit; ++edge) {
+    //       if (!mesh.IsEdge(edge) || LengthOf(mesh, edge) <= longest) {
+    //           continue;
+    //       }
+    //
     //       MeshEdgeSplit split;
-    //       if (mesh.IsEdge(edge) && LengthOf(mesh, edge) > longest &&
-    //           mesh.SplitEdge(edge, 0.5, split) == MeshEditStatus::OutOfMemory) {
-    //           return Result<void>::Failure(ErrorCode::OutOfMemory);
+    //       const MeshEditStatus status = mesh.SplitEdge(edge, 0.5, split);
+    //       if (status == MeshEditStatus::OutOfMemory ||
+    //           status == MeshEditStatus::TooManyElements) {
+    //           return Result<void>::Failure(ToErrorCode(status));
     //       }
     //   }
 
@@ -424,13 +429,15 @@ public:
     MeshEditStatus FlipEdge(uint32 edge, MeshEdgeFlip& flip) noexcept;
 
     // 삼각형 안에 정점을 넣어 셋으로 나눈다. weights는 세 정점의 무게다. 성분마다 0–1이고 합이
-    // 1이어야 한다(오차 1e-6). 거부: NotATriangle, InvalidValue.
+    // 1이어야 한다(오차 1e-6). 결과에는 합을 1로 맞춘 값을 담는다. 거부: NotATriangle,
+    // InvalidValue.
     MeshEditStatus PokeTriangle(uint32 triangle, const Vec3d& weights,
                                 MeshTrianglePoke& poke) noexcept;
 
     // remove를 keep으로 옮기고 그 사이의 모서리와 양쪽 삼각형을 없앤다. 거부: NotAVertex, NotAnEdge
-    // (두 정점이 이어져 있지 않다), InvalidValue, InvalidNeighborhood, CollapsesComponent,
-    // AttributeSeam(이음매가 끝나는 모서리다. MeshOverlayBase::IsSeamEndEdge).
+    // (두 정점이 이어져 있지 않다), InvalidValue, InvalidNeighborhood, OrientationMismatch(메울
+    // 구멍의 두 모서리가 같은 방향으로 돈다), CollapsesComponent, AttributeSeam(이음매가 끝나는
+    // 모서리다. MeshOverlayBase::IsSeamEndEdge).
     MeshEditStatus CollapseEdge(uint32 keep, uint32 remove, double t,
                                 const MeshCollapseOptions& options,
                                 MeshEdgeCollapse& collapse) noexcept;
@@ -439,14 +446,16 @@ public:
     MeshEditStatus CanCollapseEdge(uint32 keep, uint32 remove,
                                    const MeshCollapseOptions& options) const noexcept;
 
-    // 경계 모서리 discard를 keep에 붙인다. 두 모서리가 정점 하나를 나눠 써도 된다. 거부: NotAnEdge,
+    // 경계 모서리 discard를 keep에 붙인다. 두 모서리가 정점 하나를 나눠 써도 된다. 합친 정점의 다른
+    // 경계 모서리도 같은 두 정점을 잇게 되면 함께 붙는다. 하나라도 붙일 수 없으면(두 삼각형이
+    // 포개지거나 도는 방향이 어긋난다) 전체를 거부한다. 거부: NotAnEdge,
     // NotABoundaryEdge, InvalidValue, OrientationMismatch, InvalidNeighborhood.
     MeshEditStatus MergeEdges(uint32 keep, uint32 discard, double t,
                               const MeshEdgeMergeOptions& options, MeshEdgeMerge& merge) noexcept;
 
-    // remove를 keep에 합친다. 모서리로 이어졌으면 접고(접기 옵션을 모두 켠다), 한 정점 건너면 두
-    // 경계 모서리를 붙이고, 더 멀면 한 정점에서만 만나게 한다. 거부: NotAVertex, InvalidValue(두
-    // 정점이 같다), CreatesBowtie와 CollapseEdge·MergeEdges의 것.
+    // remove를 keep에 합친다. 모서리로 이어졌으면 접고(접기 옵션을 모두 켠다), 함께 아는 정점이
+    // 있으면 그리로 가는 경계 모서리를 모두 붙이고, 없으면 한 정점에서만 만나게 한다. 거부:
+    // NotAVertex, InvalidValue(두 정점이 같다), CreatesBowtie와 CollapseEdge·MergeEdges의 것.
     MeshEditStatus MergeVertices(uint32 keep, uint32 remove, double t,
                                  const MeshVertexMergeOptions& options,
                                  MeshVertexMerge& merge) noexcept;

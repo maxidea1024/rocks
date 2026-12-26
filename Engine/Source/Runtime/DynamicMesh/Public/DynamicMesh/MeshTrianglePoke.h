@@ -11,7 +11,7 @@ struct MeshTrianglePoke {
     // 원래 삼각형이다. 나눈 뒤에는 [vertices[0], vertices[1], newVertex]다.
     uint32 triangle = InvalidMeshId;
     MeshIndexTriple vertices;
-    // newVertex의 위치를 정한 세 정점의 무게다.
+    // newVertex의 위치를 정한 세 정점의 무게다. 합은 1이다.
     Vec3d weights;
     uint32 newVertex = InvalidMeshId;
     // [vertices[1], vertices[2], newVertex]와 [vertices[2], vertices[0], newVertex]다.

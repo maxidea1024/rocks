@@ -1,4 +1,5 @@
 #include "DynamicMeshStorage.h"
+#include "DynamicMeshWeld.h"
 
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
@@ -7,26 +8,6 @@
 namespace rocks {
 
 namespace {
-
-// 두 정점이 함께 아는, opposing에 없는 정점을 allowHoles에 따라 받아들이는지다. 받아들이는 것은 두
-// 모서리가 모두 경계인 것, 곧 접으면 메워지는 삼각형 구멍이다.
-bool AreSharedNeighborsAllowed(const DynamicMesh& mesh, uint32 keep, uint32 remove,
-                               const MeshIndexPair& opposing, bool allowHoles) noexcept {
-    for (const uint32 edge : mesh.VertexEdges(remove)) {
-        const uint32 neighbor = mesh.OtherVertex(edge, remove);
-        if (neighbor == keep || opposing.Contains(neighbor)) {
-            continue;
-        }
-
-        const uint32 other = mesh.FindEdge(neighbor, keep);
-        if (other != InvalidMeshId &&
-            (!allowHoles || !mesh.IsBoundaryEdge(edge) || !mesh.IsBoundaryEdge(other))) {
-            return false;
-        }
-    }
-
-    return true;
-}
 
 // 접을 모서리가 사면체의 한 변인지다. 두 정점에 다른 부채꼴이 더 붙어 있어도 사면체는 포개진다.
 bool IsTetrahedronEdge(const DynamicMesh& mesh, uint32 keep, uint32 remove,
@@ -60,12 +41,19 @@ MeshEditStatus DynamicMesh::CanCollapseEdge(uint32 keep, uint32 remove,
         return MeshEditStatus::CollapsesComponent;
     }
 
-    if (!AreSharedNeighborsAllowed(*this, keep, remove, opposing, options.allowHoleCollapse)) {
+    // 두 정점이 함께 아는 다른 정점은 삼각형 구멍의 셋째 정점이다. 접으면 구멍이 메워진다.
+    const detail::SharedNeighbors shared =
+        detail::FindSharedNeighbors(*this, remove, keep, opposing);
+    if (shared.blocked || (shared.any && !options.allowHoleCollapse)) {
         return MeshEditStatus::InvalidNeighborhood;
     }
 
-    if (!boundary && !options.allowTetrahedronCollapse &&
-        IsTetrahedronEdge(*this, keep, remove, opposing)) {
+    if (shared.turns) {
+        return MeshEditStatus::OrientationMismatch;
+    }
+
+    if (!options.allowTetrahedronCollapse &&
+        (shared.folds || (!boundary && IsTetrahedronEdge(*this, keep, remove, opposing)))) {
         return MeshEditStatus::CollapsesComponent;
     }
 

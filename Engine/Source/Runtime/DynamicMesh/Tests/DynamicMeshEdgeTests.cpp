@@ -3,6 +3,7 @@
 #include "DynamicMeshTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
 #include <TestSupport/Test.h>
 
 using namespace rocks;
@@ -92,8 +93,9 @@ TEST(DynamicMeshEdge_RefusesBadSplits) {
     CHECK(split.edge == InvalidMeshId && mesh.ShapeVersion() == version);
 
     DynamicMesh sheet(allocator);
+    // 부채꼴의 삼각형은 [0, 2, 1]이다. 뒷면을 붙인다.
     BuildFan(sheet, 1, false);
-    (void)AddFace(sheet, 0, 2, 1);
+    (void)AddFace(sheet, 0, 1, 2);
     CHECK(sheet.SplitEdge(0, 0.5, split) == MeshEditStatus::InvalidNeighborhood);
     MeshEdgeFlip flip;
     CHECK(sheet.FlipEdge(0, flip) == MeshEditStatus::InvalidNeighborhood);
@@ -175,15 +177,75 @@ TEST(DynamicMeshEdge_PokesATriangle) {
     CHECK(mesh.ShapeVersion() == version);
 }
 
+TEST(DynamicMeshEdge_PokeStaysOnATriangleFarAway) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    constexpr double Far = 1.0e9;
+    (void)AddPoint(mesh, Far, Far, Far);
+    (void)AddPoint(mesh, Far + 3, Far, Far);
+    (void)AddPoint(mesh, Far, Far + 3, Far);
+    const uint32 triangle = AddFace(mesh, 0, 1, 2);
+    MeshTrianglePoke poke;
+    // 합이 1에서 받아들이는 만큼 어긋난 무게다.
+    REQUIRE(mesh.PokeTriangle(triangle, Vec3d(0.3333333, 0.3333333, 0.3333333), poke) ==
+            MeshEditStatus::Ok);
+    CHECK(Distance(mesh.Position(poke.newVertex), Vec3d(Far + 1, Far + 1, Far)) < 1.0e-6);
+    CHECK(math::Abs(poke.weights.x + poke.weights.y + poke.weights.z - 1.0) < 1.0e-15);
+}
+
+TEST(DynamicMeshEdge_PokeReadsWeightsBeforeGrowing) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    (void)AddPoint(mesh, 0.5, 0.25, 0.25);
+    (void)AddPoint(mesh, 1, 0, 0);
+    (void)AddPoint(mesh, 0, 1, 0);
+    const uint32 triangle = AddFace(mesh, 0, 1, 2);
+    MakeTight(mesh);
+    // 정점의 위치를 그대로 무게로 준다. 자리를 늘리면 그 정점이 옮겨 간다.
+    MeshTrianglePoke poke;
+    REQUIRE(mesh.PokeTriangle(triangle, mesh.Position(0), poke) == MeshEditStatus::Ok);
+    CHECK(poke.weights == Vec3d(0.5, 0.25, 0.25) && IsSound(mesh));
+    CHECK(Distance(mesh.Position(poke.newVertex), Vec3d(0.5, 0.375, 0.125)) < 1.0e-12);
+}
+
+TEST(DynamicMeshEdge_WorksWithSparseIds) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    REQUIRE(mesh.InsertVertex(1000, Vec3d(0, 0, 0)) == MeshEditStatus::Ok);
+    REQUIRE(mesh.InsertVertex(2000, Vec3d(1, 0, 0)) == MeshEditStatus::Ok);
+    REQUIRE(mesh.InsertVertex(500, Vec3d(0, 1, 0)) == MeshEditStatus::Ok);
+    REQUIRE(mesh.InsertTriangle(300, {{1000, 2000, 500}}) == MeshEditStatus::Ok);
+    MeshEdgeSplit split;
+    REQUIRE(mesh.SplitEdge(mesh.FindEdge(1000, 2000), 0.5, split) == MeshEditStatus::Ok);
+    CHECK(IsSound(mesh) && mesh.Position(split.newVertex) == Vec3d(0.5, 0, 0));
+    MeshTrianglePoke poke;
+    REQUIRE(mesh.PokeTriangle(300, Vec3d(0.5, 0.25, 0.25), poke) == MeshEditStatus::Ok);
+    CHECK(IsSound(mesh) && mesh.TriangleCount() == 4 && mesh.VertexCount() == 5);
+    const uint32 moved[1] = {300};
+    MeshVertexSplit parted;
+    REQUIRE(mesh.SplitVertex(poke.newVertex, Span<const uint32>(moved, 1), parted) ==
+            MeshEditStatus::Ok);
+    CHECK(IsSound(mesh) && mesh.VertexTriangleCount(parted.newVertex) == 1);
+    MeshVertexMerge merge;
+    REQUIRE(mesh.MergeVertices(parted.newVertex, poke.newVertex, 0.0, {}, merge) ==
+            MeshEditStatus::Ok);
+    CHECK(IsSound(mesh) && merge.kind == MeshVertexMergeKind::EdgesMerged);
+    CHECK(mesh.VertexTriangleCount(parted.newVertex) == 3);
+}
+
 TEST(DynamicMeshEdge_OutOfMemoryChangesNothing) {
     const auto build = [](DynamicMesh& mesh) noexcept { BuildGrid(mesh, 1, 1); };
     CheckFailures(3, build, [](DynamicMesh& mesh) noexcept {
         MeshEdgeSplit split;
-        return ToErrorCode(mesh.SplitEdge(mesh.FindEdge(1, 2), 0.5, split));
+        const MeshEditStatus status = mesh.SplitEdge(mesh.FindEdge(1, 2), 0.5, split);
+        CHECK((status == MeshEditStatus::Ok) == (split.newVertex != InvalidMeshId));
+        return ToErrorCode(status);
     });
     CheckFailures(3, build, [](DynamicMesh& mesh) noexcept {
         MeshTrianglePoke poke;
-        return ToErrorCode(mesh.PokeTriangle(0, Vec3d(0.5, 0.25, 0.25), poke));
+        const MeshEditStatus status = mesh.PokeTriangle(0, Vec3d(0.5, 0.25, 0.25), poke);
+        CHECK((status == MeshEditStatus::Ok) == (poke.newVertex != InvalidMeshId));
+        return ToErrorCode(status);
     });
     // 돌리기는 할당하지 않는다.
     CheckFailures(0, build, [](DynamicMesh& mesh) noexcept {

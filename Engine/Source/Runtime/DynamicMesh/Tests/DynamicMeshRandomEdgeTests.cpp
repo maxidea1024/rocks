@@ -326,6 +326,57 @@ private:
         return true;
     }
 
+    static bool SameCorners(const MeshIndexTriple& a, const MeshIndexTriple& b) noexcept {
+        return a.Contains(b[0]) && a.Contains(b[1]) && a.Contains(b[2]);
+    }
+
+    // 이름을 바꾸어 새로 포개진 두 삼각형이 있는지다.
+    bool Folds(const DynamicMeshModel& after) const noexcept {
+        for (uint32 first = 0; first < after.TriangleLimit(); ++first) {
+            for (uint32 second = first + 1; second < after.TriangleLimit(); ++second) {
+                if (after.IsTriangle(first) && after.IsTriangle(second) &&
+                    SameCorners(after.Triangle(first), after.Triangle(second)) &&
+                    !SameCorners(model_.Triangle(first), model_.Triangle(second))) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    // from에서 to로 도는 삼각형 수다.
+    uint32 CountDirected(uint32 from, uint32 to) const noexcept {
+        uint32 count = 0;
+        for (uint32 triangle = 0; triangle < model_.TriangleLimit(); ++triangle) {
+            for (uint32 side = 0; model_.IsTriangle(triangle) && side < 3; ++side) {
+                const MeshIndexTriple& corners = model_.Triangle(triangle);
+                count += corners[side] == from && corners[(side + 1) % 3] == to ? 1 : 0;
+            }
+        }
+
+        return count;
+    }
+
+    // a와 b를 합치면 정점 other로 가는 두 모서리가 붙는지다.
+    bool Shares(uint32 a, uint32 b, uint32 other) const noexcept {
+        return other != a && other != b && model_.CountEdgeUses(other, a, InvalidMeshId) != 0 &&
+               model_.CountEdgeUses(other, b, InvalidMeshId) != 0;
+    }
+
+    // a와 b를 합칠 때 함께 붙는 두 경계 모서리가 같은 방향으로 도는 곳이 있는지다. 같은 정점이면
+    // 붙을 것이 없다.
+    bool Turns(uint32 a, uint32 b, const MeshIndexPair& except) const noexcept {
+        for (uint32 other = 0; other < model_.VertexLimit(); ++other) {
+            if (a != b && !except.Contains(other) && Shares(a, b, other) &&
+                CountDirected(a, other) + CountDirected(b, other) != 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     bool IsBoundary(uint32 a, uint32 b) const noexcept {
         return model_.CountEdgeUses(a, b, InvalidMeshId) == 1;
     }
@@ -356,11 +407,17 @@ private:
         }
 
         CHECK(!model_.IsVertex(split.newVertex) && mesh_.Position(split.newVertex) == position);
+        CHECK(split.edge == edge && split.vertices == ends && split.t == t);
+        CHECK(mesh_.FindEdge(ends[0], split.newVertex) == edge);
+        CHECK(mesh_.FindEdge(split.newVertex, ends[1]) == split.newEdge);
         model_.SetVertex(split.newVertex, true);
         for (uint32 side = 0; side < sideCount; ++side) {
             const uint32 triangle = split.triangles[side];
             CHECK(sides.Contains(triangle) && !model_.IsTriangle(split.newTriangles[side]));
             const MeshIndexTriple before = model_.Triangle(triangle);
+            const uint32 opposing = Opposing(triangle, ends[0], ends[1]);
+            CHECK(split.opposingVertices[side] == opposing);
+            CHECK(split.newSpokes[side] == mesh_.FindEdge(split.newVertex, opposing));
             model_.SetTriangle(triangle, Renamed(before, ends[1], split.newVertex));
             model_.SetTriangle(split.newTriangles[side], Renamed(before, ends[0], split.newVertex));
             InheritMaterial(split.newTriangles[side], triangle);
@@ -395,6 +452,9 @@ private:
 
         MeshEdgeFlip flip;
         if (Count(Flip, mesh_.FlipEdge(edge, flip), expected)) {
+            CHECK(flip.edge == edge && flip.triangles == sides);
+            CHECK(flip.oldVertices.Contains(ends[0]) && flip.oldVertices.Contains(ends[1]));
+            CHECK((flip.newVertices == MeshIndexPair{{first[0], first[1]}}));
             model_.SetTriangle(sides[0], first);
             model_.SetTriangle(sides[1], second);
         }
@@ -410,6 +470,11 @@ private:
         }
 
         const uint32 center = poke.newVertex;
+        CHECK(poke.triangle == triangle && poke.vertices == corners);
+        for (uint32 corner = 0; corner < 3; ++corner) {
+            CHECK(poke.newEdges[corner] == mesh_.FindEdge(corners[corner], center));
+        }
+
         CHECK(!model_.IsVertex(center));
         model_.SetVertex(center, true);
         InheritMaterial(poke.newTriangles[0], triangle);
@@ -440,18 +505,18 @@ private:
 
         bool shares = false;
         for (uint32 other = 0; other < model_.VertexLimit(); ++other) {
-            shares = shares || (other != keep && other != remove && other != c && other != d &&
-                                model_.CountEdgeUses(other, keep, InvalidMeshId) != 0 &&
-                                model_.CountEdgeUses(other, remove, InvalidMeshId) != 0);
+            shares = shares || (other != c && other != d && Shares(keep, remove, other));
         }
 
         if (shares && !options.allowHoleCollapse) {
             return MeshEditStatus::InvalidNeighborhood;
         }
 
-        // 두 정점의 건너편 면이 모두 있으면 사면체다.
-        if (inner && !options.allowTetrahedronCollapse && HasTriangle(c, d, remove) &&
-            HasTriangle(c, d, keep)) {
+        if (Turns(keep, remove, {{c, d}})) {
+            return MeshEditStatus::OrientationMismatch;
+        }
+
+        if (!options.allowTetrahedronCollapse && Folds(renaming.model)) {
             return MeshEditStatus::CollapsesComponent;
         }
 
@@ -468,18 +533,6 @@ private:
 
         return AllowsCollapse(mesh_.FindEdge(keep, remove)) ? MeshEditStatus::Ok
                                                             : MeshEditStatus::AttributeSeam;
-    }
-
-    bool HasTriangle(uint32 a, uint32 b, uint32 c) const noexcept {
-        for (uint32 triangle = 0; triangle < model_.TriangleLimit(); ++triangle) {
-            const MeshIndexTriple corners =
-                model_.IsTriangle(triangle) ? model_.Triangle(triangle) : MeshIndexTriple{};
-            if (corners.Contains(a) && corners.Contains(b) && corners.Contains(c)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     void CollapseEdge() noexcept {
@@ -501,8 +554,28 @@ private:
         const Vec3d position = Lerp(mesh_.Position(keep), mesh_.Position(remove), t);
         MeshEdgeCollapse collapse;
         if (Count(Collapse, mesh_.CollapseEdge(keep, remove, t, options, collapse), expected)) {
-            CHECK(mesh_.Position(keep) == position);
+            CHECK(mesh_.Position(keep) == position && collapse.t == t);
+            CheckCollapse(collapse, sides, keep, remove);
             AdoptCollapse(renaming, sides, keep, remove);
+        }
+    }
+
+    // 접기의 결과 구조체다. 정답은 아직 접기 전이다.
+    void CheckCollapse(const MeshEdgeCollapse& collapse, const MeshIndexPair& sides, uint32 keep,
+                       uint32 remove) const noexcept {
+        CHECK(collapse.keptVertex == keep && collapse.removedVertex == remove);
+        CHECK(!mesh_.IsEdge(collapse.removedEdge));
+        CHECK(sides.Contains(collapse.removedTriangles[0]) &&
+              sides.Contains(collapse.removedTriangles[1]));
+        CHECK((sides[1] == InvalidMeshId) == (collapse.removedTriangles[1] == InvalidMeshId));
+        for (uint32 side = 0; side < 2; ++side) {
+            const uint32 triangle = collapse.removedTriangles[side];
+            const uint32 opposing =
+                triangle == InvalidMeshId ? InvalidMeshId : Opposing(triangle, keep, remove);
+            CHECK(collapse.opposingVertices[side] == opposing);
+            const bool stays = opposing != InvalidMeshId && mesh_.IsVertex(opposing);
+            CHECK(collapse.keptEdges[side] ==
+                  (stays ? mesh_.FindEdge(keep, opposing) : InvalidMeshId));
         }
     }
 
@@ -545,8 +618,6 @@ private:
         const MeshIndexPair kept = Oriented(keep);
         const MeshIndexPair ends = Oriented(discard);
         const MeshIndexPair removed{{ends[1], ends[0]}};
-        const uint32 keptOpposing = Opposing(Sides(kept[0], kept[1])[0], kept[0], kept[1]);
-        const uint32 movedOpposing = Opposing(Sides(ends[0], ends[1])[0], ends[0], ends[1]);
         Renaming renaming(mesh_.GetAllocator());
         REQUIRE(renaming.model.Read(mesh_));
         // 한 짝의 이름을 바꾸고 나면 다른 짝의 없어질 정점도 바뀌었을 수 있다.
@@ -559,14 +630,28 @@ private:
             Rename(renaming, second, kept[1]);
         }
 
-        const bool legal =
-            renaming.degenerate == 0 && keptOpposing != movedOpposing && IsManifold(renaming.model);
+        MeshEditStatus expected = MeshEditStatus::Ok;
+        if (kept[0] == ends[0] || kept[1] == ends[1]) {
+            expected = MeshEditStatus::OrientationMismatch;
+        } else if (renaming.degenerate != 0 || Folds(renaming.model) ||
+                   !IsManifold(renaming.model)) {
+            expected = MeshEditStatus::InvalidNeighborhood;
+        } else if (Turns(kept[0], removed[0], {{kept[1], removed[1]}}) ||
+                   Turns(kept[1], removed[1], {{kept[0], removed[0]}})) {
+            expected = MeshEditStatus::OrientationMismatch;
+        }
+
         MeshEdgeMergeOptions options;
         options.checkPositions = false;
         MeshEdgeMerge merge;
-        if (Count(MergeEdge, mesh_.MergeEdges(keep, discard, 0.5, options, merge),
-                  legal ? MeshEditStatus::Ok : MeshEditStatus::InvalidNeighborhood)) {
+        if (Count(MergeEdge, mesh_.MergeEdges(keep, discard, 0.5, options, merge), expected)) {
+            CHECK(merge.keptEdge == keep && merge.removedEdge == discard && merge.t == 0.5);
             CHECK(merge.keptVertices == kept);
+            for (uint32 end = 0; end < 2; ++end) {
+                CHECK(merge.removedVertices[end] ==
+                      (removed[end] == kept[end] ? InvalidMeshId : removed[end]));
+            }
+
             Adopt(renaming);
         }
     }
@@ -587,9 +672,7 @@ private:
         Rename(renaming, remove, keep);
         bool shares = false;
         for (uint32 other = 0; other < model_.VertexLimit(); ++other) {
-            shares = shares || (other != keep && other != remove &&
-                                model_.CountEdgeUses(other, keep, InvalidMeshId) != 0 &&
-                                model_.CountEdgeUses(other, remove, InvalidMeshId) != 0);
+            shares = shares || Shares(keep, remove, other);
         }
 
         MeshVertexMergeOptions options;
@@ -605,13 +688,15 @@ private:
             connected = ExpectCollapse(keep, remove, everything, renaming);
         }
 
-        const MeshEditStatus status = mesh_.MergeVertices(keep, remove, 0.5, options, merge);
+        const bool turns = Turns(keep, remove, {});
+        const Vec3d position = Lerp(mesh_.Position(keep), mesh_.Position(remove), 0.25);
+        const MeshEditStatus status = mesh_.MergeVertices(keep, remove, 0.25, options, merge);
         MeshEditStatus expected = connected;
         if (sides[0] == InvalidMeshId && shares) {
-            // 도는 방향이 같은 두 모서리는 붙일 수 없으므로, 규칙을 지키는 결과도 거부할 수 있다.
-            expected = status;
-            CHECK(status == MeshEditStatus::Ok || status == MeshEditStatus::InvalidNeighborhood);
-            CHECK(status != MeshEditStatus::Ok || IsManifold(renaming.model));
+            expected = !IsManifold(renaming.model) || Folds(renaming.model)
+                           ? MeshEditStatus::InvalidNeighborhood
+                       : turns ? MeshEditStatus::OrientationMismatch
+                               : MeshEditStatus::Ok;
         } else if (sides[0] == InvalidMeshId && bothUsed && !bothBoundary &&
                    !options.allowInteriorBowties) {
             expected = MeshEditStatus::CreatesBowtie;
@@ -621,8 +706,11 @@ private:
             return;
         }
 
+        CHECK(merge.keptVertex == keep && merge.removedVertex == remove && merge.t == 0.25);
+        CHECK(mesh_.Position(keep) == position);
         if (sides[0] != InvalidMeshId) {
             CHECK(merge.kind == MeshVertexMergeKind::EdgeCollapsed);
+            CheckCollapse(merge.collapse, sides, keep, remove);
             AdoptCollapse(renaming, sides, keep, remove);
         } else {
             CHECK(merge.kind == (shares ? MeshVertexMergeKind::EdgesMerged
@@ -646,7 +734,7 @@ private:
             return;
         }
 
-        CHECK(!model_.IsVertex(split.newVertex));
+        CHECK(!model_.IsVertex(split.newVertex) && split.vertex == vertex);
         model_.SetVertex(split.newVertex, true);
         for (const uint32 triangle : triangles) {
             model_.SetTriangle(triangle,

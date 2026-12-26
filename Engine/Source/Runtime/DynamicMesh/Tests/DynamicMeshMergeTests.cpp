@@ -82,6 +82,17 @@ TEST(DynamicMeshMerge_RefusesBadEdges) {
     CheckMergeRefused(mesh, keep, keep, MeshEditStatus::InvalidNeighborhood);
     // 한 사각형의 마주 보는 두 변은 짝이 모서리로 이어져 있다.
     CheckMergeRefused(mesh, keep, mesh.FindEdge(0, 2), MeshEditStatus::InvalidNeighborhood);
+    // 모서리의 고리에서 이웃한 두 변은 나눠 쓰는 정점에서 하나는 들어오고 하나는 나간다. 삼각형
+    // 하나를 뒤집으면 둘 다 나간다.
+    DynamicMesh apart(allocator);
+    for (uint32 point = 0; point < 5; ++point) {
+        (void)AddPoint(apart, point, point * point, 0);
+    }
+
+    (void)AddFace(apart, 0, 1, 2);
+    (void)AddFace(apart, 0, 3, 4);
+    CheckMergeRefused(apart, apart.FindEdge(0, 1), apart.FindEdge(0, 3),
+                      MeshEditStatus::OrientationMismatch);
     MeshEdgeMerge merge;
     CHECK(mesh.MergeEdges(keep, mesh.FindEdge(4, 6), 2.0, Checked, merge) ==
           MeshEditStatus::InvalidValue);
@@ -109,10 +120,10 @@ TEST(DynamicMeshMerge_ZipsEdgesThatShareAVertex) {
     REQUIRE(mesh.RemoveTriangle(mesh.FindTriangle(0, 2, 5)) == MeshEditStatus::Ok);
     MeshEdgeMergeOptions options;
     options.checkPositions = false;
-    // 3과 5는 구멍 밖의 모서리로도 1과 4에 이어져 있다.
+    // 3과 5는 구멍 밖에서 1에도 함께 이어져 있다. 두 삼각형의 건너편 정점이 4로 같기도 하다.
     CheckMergeRefused(mesh, mesh.FindEdge(0, 3), mesh.FindEdge(0, 5),
                       MeshEditStatus::InvalidNeighborhood, options);
-    // 0과 2를 합치면 반대편의 두 모서리도 함께 붙는다.
+    // 건너편 정점은 1과 4로 다르다. 0과 2를 합치면 반대편의 두 모서리도 함께 붙는다.
     MeshEdgeMerge merge;
     REQUIRE(mesh.MergeEdges(mesh.FindEdge(0, 3), mesh.FindEdge(2, 3), 0.5, options, merge) ==
             MeshEditStatus::Ok);
@@ -147,7 +158,89 @@ TEST(DynamicMeshMerge_VerticesPickTheRightEdit) {
     // 이어진 두 정점은 접는다.
     REQUIRE(mesh.MergeVertices(0, 2, 1.0, {}, merge) == MeshEditStatus::Ok);
     CHECK(IsSound(mesh) && merge.kind == MeshVertexMergeKind::EdgeCollapsed);
+    CHECK(merge.collapse.keptVertex == 0 && merge.collapse.removedVertex == 2);
+    CHECK(!mesh.IsTriangle(merge.collapse.removedTriangles[0]));
     CHECK(mesh.TriangleCount() == 3 && mesh.Position(0) == Vec3d(0, 1, 0));
+}
+
+// 정점 0과 1이 정점 둘을 함께 안다. faces의 차례가 정점 1의 모서리 차례를 정한다.
+void BuildTwoShared(DynamicMesh& mesh, Span<const MeshIndexTriple> faces) noexcept {
+    for (uint32 point = 0; point < 8; ++point) {
+        (void)AddPoint(mesh, point, point * point, point % 3);
+    }
+
+    for (const MeshIndexTriple& face : faces) {
+        (void)AddFace(mesh, face[0], face[1], face[2]);
+    }
+}
+
+void CheckVerticesRefused(DynamicMesh& mesh, MeshEditStatus expected) noexcept {
+    const uint64 version = mesh.ShapeVersion();
+    MeshVertexMerge merge;
+    CHECK(mesh.MergeVertices(0, 1, 0.5, {}, merge) == expected);
+    CHECK(mesh.MergeVertices(1, 0, 0.5, {}, merge) == expected);
+    CHECK(merge.keptVertex == InvalidMeshId && mesh.ShapeVersion() == version && IsSound(mesh));
+}
+
+TEST(DynamicMeshMerge_EverySharedNeighborDecides) {
+    SystemAllocator allocator;
+    // 정점 2로 가는 두 모서리는 맞물리지만 정점 3으로 가는 두 모서리는 같은 쪽으로 돈다.
+    const MeshIndexTriple twisted[2][4] = {
+        {{{0, 2, 4}}, {{2, 1, 5}}, {{0, 3, 6}}, {{1, 3, 7}}},
+        {{{1, 3, 7}}, {{0, 3, 6}}, {{2, 1, 5}}, {{0, 2, 4}}},
+    };
+    // 정점 2로 가는 두 모서리의 삼각형은 셋째 정점도 같다.
+    const MeshIndexTriple folded[2][4] = {
+        {{{0, 2, 3}}, {{1, 3, 2}}, {{4, 0, 5}}, {{1, 4, 6}}},
+        {{{4, 0, 5}}, {{1, 4, 6}}, {{0, 2, 3}}, {{1, 3, 2}}},
+    };
+    const MeshIndexTriple sound[2][4] = {
+        {{{0, 2, 4}}, {{2, 1, 5}}, {{3, 0, 6}}, {{1, 3, 7}}},
+        {{{1, 3, 7}}, {{3, 0, 6}}, {{2, 1, 5}}, {{0, 2, 4}}},
+    };
+    for (uint32 order = 0; order < 2; ++order) {
+        DynamicMesh twist(allocator);
+        BuildTwoShared(twist, Span<const MeshIndexTriple>(twisted[order], 4));
+        CheckVerticesRefused(twist, MeshEditStatus::OrientationMismatch);
+        // 맞물리는 쪽의 두 모서리를 골라도 나머지가 함께 붙으므로 거부한다.
+        MeshEdgeMergeOptions options;
+        options.checkPositions = false;
+        CheckMergeRefused(twist, twist.FindEdge(0, 2), twist.FindEdge(1, 2),
+                          MeshEditStatus::OrientationMismatch, options);
+
+        DynamicMesh fold(allocator);
+        BuildTwoShared(fold, Span<const MeshIndexTriple>(folded[order], 4));
+        CheckVerticesRefused(fold, MeshEditStatus::InvalidNeighborhood);
+        CheckMergeRefused(fold, fold.FindEdge(0, 4), fold.FindEdge(1, 4),
+                          MeshEditStatus::InvalidNeighborhood, options);
+
+        DynamicMesh mesh(allocator);
+        BuildTwoShared(mesh, Span<const MeshIndexTriple>(sound[order], 4));
+        const Vec3d expected = Lerp(mesh.Position(0), mesh.Position(1), 0.25);
+        const uint32 edges = mesh.EdgeCount();
+        MeshVertexMerge merge;
+        REQUIRE(mesh.MergeVertices(0, 1, 0.25, {}, merge) == MeshEditStatus::Ok);
+        CHECK(IsSound(mesh) && merge.kind == MeshVertexMergeKind::EdgesMerged);
+        CHECK(mesh.EdgeCount() == edges - 2 && mesh.Position(0) == expected && merge.t == 0.25);
+        CHECK(!mesh.IsBoundaryEdge(mesh.FindEdge(0, 2)) &&
+              !mesh.IsBoundaryEdge(mesh.FindEdge(0, 3)));
+        CHECK(merge.collapse.keptVertex == InvalidMeshId);
+    }
+}
+
+TEST(DynamicMeshMerge_InnerSharedEdgesBlock) {
+    SystemAllocator allocator;
+    // 정점 0은 부채꼴의 가운데라 0–2가 안쪽 모서리다. 떨어진 삼각형이 정점 2를 나눠 쓴다.
+    DynamicMesh mesh(allocator);
+    BuildFan(mesh, 4, true);
+    const uint32 loose = AddPoint(mesh, 5, 0, 0);
+    (void)AddFace(mesh, 2, loose, AddPoint(mesh, 5, 5, 0));
+    MeshVertexMergeOptions options;
+    options.allowInteriorBowties = true;
+    MeshVertexMerge merge;
+    CHECK(mesh.MergeVertices(0, loose, 0.5, options, merge) == MeshEditStatus::InvalidNeighborhood);
+    CHECK(mesh.MergeVertices(loose, 0, 0.5, options, merge) == MeshEditStatus::InvalidNeighborhood);
+    CHECK(IsSound(mesh) && merge.keptVertex == InvalidMeshId);
 }
 
 TEST(DynamicMeshMerge_InnerVerticesNeedAnOption) {
@@ -241,7 +334,10 @@ TEST(DynamicMeshMerge_OutOfMemoryChangesNothing) {
         [](DynamicMesh& mesh) noexcept {
             const uint32 triangles[1] = {mesh.EdgeTriangles(mesh.FindEdge(4, 1))[0]};
             MeshVertexSplit split;
-            return ToErrorCode(mesh.SplitVertex(4, Span<const uint32>(triangles, 1), split));
+            const MeshEditStatus status =
+                mesh.SplitVertex(4, Span<const uint32>(triangles, 1), split);
+            CHECK((status == MeshEditStatus::Ok) == (split.newVertex != InvalidMeshId));
+            return ToErrorCode(status);
         });
     // 합치기는 할당하지 않는다.
     CheckFailures(0, BuildCrack, [](DynamicMesh& mesh) noexcept {

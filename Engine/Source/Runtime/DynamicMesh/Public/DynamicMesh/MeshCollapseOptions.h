@@ -8,7 +8,7 @@ struct MeshCollapseOptions {
     bool allowHoleCollapse = false;
     // 두 끝이 모두 경계에 닿는 안쪽 모서리를 접는다. 메시가 한 정점에서만 이어질 수 있다.
     bool allowBoundaryBridge = false;
-    // 사면체를 앞뒤로 포갠 두 삼각형으로 접는다.
+    // 접으면 두 삼각형이 앞뒤로 포개지는 것을 받아들인다. 사면체와 한 면이 뚫린 사면체다.
     bool allowTetrahedronCollapse = false;
 };
 

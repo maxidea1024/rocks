@@ -164,6 +164,8 @@ MeshEditStatus DynamicMesh::PokeTriangle(uint32 triangle, const Vec3d& weights,
         return MeshEditStatus::InvalidValue;
     }
 
+    // 자리를 늘리면 weights가 가리키는 값이 옮겨 갈 수 있어 먼저 베낀다. 합의 오차는 없앤다.
+    const Vec3d normalized = weights * (1.0 / (weights.x + weights.y + weights.z));
     if (const MeshEditStatus reserved = ReserveMore(1, 3, 2); reserved != MeshEditStatus::Ok) {
         return reserved;
     }
@@ -177,11 +179,12 @@ MeshEditStatus DynamicMesh::PokeTriangle(uint32 triangle, const Vec3d& weights,
     MeshTrianglePoke result;
     result.triangle = triangle;
     result.vertices = before.vertices;
-    result.weights = weights;
+    result.weights = normalized;
     Vertex center;
-    center.position = vertices_[before.vertices[0]].position * weights.x +
-                      vertices_[before.vertices[1]].position * weights.y +
-                      vertices_[before.vertices[2]].position * weights.z;
+    // 첫 정점에서 잰 차이로 더해야 원점에서 먼 메시에서도 자리가 밀리지 않는다.
+    const Vec3d& origin = vertices_[before.vertices[0]].position;
+    center.position = origin + (vertices_[before.vertices[1]].position - origin) * normalized.y +
+                      (vertices_[before.vertices[2]].position - origin) * normalized.z;
     center.triangleCount = 3;
     result.newVertex = detail::AddReserved(vertices_, center);
     for (uint32 corner = 0; corner < 3; ++corner) {

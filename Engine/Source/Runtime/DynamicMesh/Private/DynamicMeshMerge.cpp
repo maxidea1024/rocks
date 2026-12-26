@@ -1,4 +1,5 @@
 #include "DynamicMeshStorage.h"
+#include "DynamicMeshWeld.h"
 
 #include <Core/Math/MathUtility.h>
 #include <DynamicMesh/DynamicMesh.h>
@@ -13,18 +14,6 @@ MeshIndexPair OrientedEnds(const DynamicMesh& mesh, uint32 edge) noexcept {
     const uint32 slot = mesh.TriangleEdges(triangle).IndexOf(edge);
     const MeshIndexTriple corners = mesh.TriangleVertices(triangle);
     return {{corners[slot], corners[(slot + 1) % 3]}};
-}
-
-// from을 to에 합칠 때 두 정점이 함께 아는 정점마다 두 모서리를 붙일 수 있는지다.
-bool CanWeldSharedNeighbors(const DynamicMesh& mesh, uint32 from, uint32 to) noexcept {
-    for (const uint32 edge : mesh.VertexEdges(from)) {
-        const uint32 other = mesh.FindEdge(mesh.OtherVertex(edge, from), to);
-        if (other != InvalidMeshId && (!mesh.IsBoundaryEdge(edge) || !mesh.IsBoundaryEdge(other))) {
-            return false;
-        }
-    }
-
-    return true;
 }
 
 } // namespace
@@ -52,6 +41,11 @@ MeshEditStatus DynamicMesh::MergeEdges(uint32 keep, uint32 discard, double t,
     const MeshIndexPair kept = OrientedEnds(*this, keep);
     const MeshIndexPair ends = OrientedEnds(*this, discard);
     const MeshIndexPair removed{{ends[1], ends[0]}};
+    // 나눠 쓰는 정점에서 둘 다 나가거나 둘 다 들어오면 짝이 어긋난다.
+    if (kept[0] == ends[0] || kept[1] == ends[1]) {
+        return MeshEditStatus::OrientationMismatch;
+    }
+
     const uint32 movedTriangle = edges_[discard].triangles[0];
     if (OpposingVertex(keep, edges_[keep].triangles[0]) == OpposingVertex(discard, movedTriangle)) {
         return MeshEditStatus::InvalidNeighborhood;
@@ -69,11 +63,19 @@ MeshEditStatus DynamicMesh::MergeEdges(uint32 keep, uint32 discard, double t,
     }
 
     const bool moves[2] = {kept[0] != removed[0], kept[1] != removed[1]};
+    bool turns = false;
     for (uint32 end = 0; end < 2; ++end) {
-        if (moves[end] && (FindEdge(kept[end], removed[end]) != InvalidMeshId ||
-                           !CanWeldSharedNeighbors(*this, removed[end], kept[end]))) {
+        if (!moves[end]) {
+            continue;
+        }
+
+        const detail::SharedNeighbors shared =
+            detail::FindSharedNeighbors(*this, removed[end], kept[end], {});
+        if (shared.blocked || shared.folds || FindEdge(kept[end], removed[end]) != InvalidMeshId) {
             return MeshEditStatus::InvalidNeighborhood;
         }
+
+        turns = turns || shared.turns;
     }
 
     // 짝이 아닌 두 끝이 이어져 있으면 붙인 뒤 모서리 하나에 셋이 모인다.
@@ -81,6 +83,10 @@ MeshEditStatus DynamicMesh::MergeEdges(uint32 keep, uint32 discard, double t,
         (FindEdge(kept[0], removed[1]) != InvalidMeshId ||
          FindEdge(kept[1], removed[0]) != InvalidMeshId)) {
         return MeshEditStatus::InvalidNeighborhood;
+    }
+
+    if (turns) {
+        return MeshEditStatus::OrientationMismatch;
     }
 
     MeshEdgeMerge result;
@@ -126,8 +132,8 @@ MeshEditStatus DynamicMesh::MergeVertices(uint32 keep, uint32 remove, double t,
         collapseOptions.allowHoleCollapse = true;
         collapseOptions.allowBoundaryBridge = true;
         collapseOptions.allowTetrahedronCollapse = true;
-        MeshEdgeCollapse collapse;
-        const MeshEditStatus status = CollapseEdge(keep, remove, t, collapseOptions, collapse);
+        const MeshEditStatus status =
+            CollapseEdge(keep, remove, t, collapseOptions, result.collapse);
         if (status == MeshEditStatus::Ok) {
             result.kind = MeshVertexMergeKind::EdgeCollapsed;
             merge = result;
@@ -136,39 +142,30 @@ MeshEditStatus DynamicMesh::MergeVertices(uint32 keep, uint32 remove, double t,
         return status;
     }
 
-    for (const uint32 discard : VertexEdges(remove)) {
-        const uint32 kept = FindEdge(OtherVertex(discard, remove), keep);
-        if (kept == InvalidMeshId) {
-            continue;
-        }
+    // 함께 아는 정점이 여럿이면 모두 한꺼번에 붙는다. 하나라도 붙일 수 없으면 거부한다.
+    const detail::SharedNeighbors shared = detail::FindSharedNeighbors(*this, remove, keep, {});
+    if (shared.blocked || shared.folds) {
+        return MeshEditStatus::InvalidNeighborhood;
+    }
 
-        if (!IsBoundaryEdge(kept) || !IsBoundaryEdge(discard)) {
-            return MeshEditStatus::InvalidNeighborhood;
-        }
-
-        MeshEdgeMergeOptions edgeOptions;
-        edgeOptions.checkPositions = false;
-        MeshEdgeMerge edgeMerge;
-        const MeshEditStatus status = MergeEdges(kept, discard, t, edgeOptions, edgeMerge);
-        if (status == MeshEditStatus::Ok) {
-            result.kind = MeshVertexMergeKind::EdgesMerged;
-            merge = result;
-        }
-
-        return status;
+    if (shared.turns) {
+        return MeshEditStatus::OrientationMismatch;
     }
 
     const bool joinsFans =
         vertices_[keep].triangleCount != 0 && vertices_[remove].triangleCount != 0;
-    if (joinsFans && !options.allowInteriorBowties &&
+    if (!shared.any && joinsFans && !options.allowInteriorBowties &&
         (!IsBoundaryVertex(keep) || !IsBoundaryVertex(remove))) {
         return MeshEditStatus::CreatesBowtie;
     }
 
     const Vec3d position = Lerp(vertices_[keep].position, vertices_[remove].position, t);
+    // 함께 아는 정점으로 가는 두 모서리는 옮기면서 붙는다.
     MoveVertexInto(remove, keep);
     attributes_.OnMergeVertex(keep, remove, t);
     vertices_[keep].position = position;
+    result.kind =
+        shared.any ? MeshVertexMergeKind::EdgesMerged : MeshVertexMergeKind::VerticesJoined;
     MarkTopologyChanged();
     merge = result;
     return MeshEditStatus::Ok;
@@ -203,9 +200,10 @@ MeshEditStatus DynamicMesh::SplitVertex(uint32 vertex, Span<const uint32> triang
         return reserved;
     }
 
-    // 갈라지는 모서리는 이 정점의 모서리 가운데 있다.
+    // 갈라지는 모서리는 이 정점의 모서리이면서 옮길 삼각형의 모서리다.
     const uint32 edgeCount = vertices_[vertex].edgeCount;
-    if (const MeshEditStatus reserved = ReserveMore(1, edgeCount, 0);
+    const uint32 splitLimit = cornerCount < edgeCount / 2 ? cornerCount * 2 : edgeCount;
+    if (const MeshEditStatus reserved = ReserveMore(1, splitLimit, 0);
         reserved != MeshEditStatus::Ok) {
         return reserved;
     }

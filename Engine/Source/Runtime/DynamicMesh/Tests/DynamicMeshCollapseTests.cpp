@@ -82,7 +82,8 @@ TEST(DynamicMeshCollapse_RefusesToLoseAWholePiece) {
     DynamicMesh triangle(allocator);
     BuildFan(triangle, 1, false);
     CheckRefused(triangle, 0, 1, Everything, MeshEditStatus::CollapsesComponent);
-    (void)AddFace(triangle, 0, 2, 1);
+    // 부채꼴의 삼각형은 [0, 2, 1]이다. 뒷면을 붙인다.
+    (void)AddFace(triangle, 0, 1, 2);
     CheckRefused(triangle, 0, 1, Everything, MeshEditStatus::CollapsesComponent);
 
     DynamicMesh quad(allocator);
@@ -108,6 +109,40 @@ TEST(DynamicMeshCollapse_TetrahedronNeedsAnOption) {
     REQUIRE(mesh.CollapseEdge(0, 1, 0.5, options, collapse) == MeshEditStatus::Ok);
     CHECK(IsSound(mesh) && mesh.IsClosed());
     CHECK(mesh.VertexCount() == 3 && mesh.EdgeCount() == 3 && mesh.TriangleCount() == 2);
+}
+
+TEST(DynamicMeshCollapse_OpenTetrahedronNeedsAnOption) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    BuildTetrahedron(mesh);
+    REQUIRE(mesh.RemoveTriangle(mesh.FindTriangle(0, 1, 2)) == MeshEditStatus::Ok);
+    MeshCollapseOptions options = Everything;
+    options.allowTetrahedronCollapse = false;
+    CheckRefused(mesh, 0, 1, options, MeshEditStatus::CollapsesComponent);
+    CheckRefused(mesh, 1, 0, options, MeshEditStatus::CollapsesComponent);
+    options = Everything;
+    options.allowHoleCollapse = false;
+    CheckRefused(mesh, 0, 1, options, MeshEditStatus::InvalidNeighborhood);
+    MeshEdgeCollapse collapse;
+    REQUIRE(mesh.CollapseEdge(0, 1, 0.5, Everything, collapse) == MeshEditStatus::Ok);
+    CHECK(IsSound(mesh) && mesh.IsClosed() && mesh.TriangleCount() == 2);
+}
+
+TEST(DynamicMeshCollapse_RefusesToTwistAHole) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    for (uint32 point = 0; point < 7; ++point) {
+        (void)AddPoint(mesh, point, point * point, 0);
+    }
+
+    // 모서리 0–1과 정점 3이 구멍을 둘러싸지만 3으로 가는 두 모서리가 모두 3으로 들어간다.
+    (void)AddFace(mesh, 0, 1, 2);
+    (void)AddFace(mesh, 1, 4, 2);
+    const uint32 first = AddFace(mesh, 0, 3, 5);
+    (void)AddFace(mesh, 1, 3, 6);
+    CheckRefused(mesh, 0, 1, Everything, MeshEditStatus::OrientationMismatch);
+    REQUIRE(mesh.ReverseTriangle(first) == MeshEditStatus::Ok);
+    CHECK(mesh.CanCollapseEdge(0, 1, Everything) == MeshEditStatus::Ok);
 }
 
 TEST(DynamicMeshCollapse_RefusesFoldingTriangles) {
