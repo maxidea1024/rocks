@@ -38,6 +38,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::CurlNoisePort::seed",
+      "id": "29e313848d6f40d78e6a2589d1d25637",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::CurvePort::curve",
       "id": "905ae91f0fcd43d5949b18a86387e36a",
       "aliases": [],
@@ -3057,6 +3064,13 @@
       "kind": "type",
       "name": "rocks::ColorCurvePort",
       "id": "051b7b81a87042e5b3f832e70f5c75d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CurlNoisePort",
+      "id": "d16ba1422a674d048a8a23149842178d",
       "aliases": [],
       "retired": false
     },
