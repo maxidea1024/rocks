@@ -87,7 +87,8 @@ void RenderSceneCaches::PublishNext(MaterialNextJudge judge, void* context,
                                     RenderResourceSwap& out) noexcept {
     out.Clear();
     if (textures_.NextCount() == 0 && sparseVolumeTextures_.NextCount() == 0 &&
-        materials_.NextCount() == 0 && !materials_.HasBlankTextures()) {
+        materials_.NextCount() == 0 && !materials_.HasBlankTextures() &&
+        !materials_.HasDraftChanges()) {
         return;
     }
 
@@ -118,7 +119,7 @@ void RenderSceneCaches::ReleaseRetired(const RenderResourceRetired& count) noexc
 
 bool RenderSceneCaches::HasReadyNext() const noexcept {
     return textures_.HasReadyNext() || sparseVolumeTextures_.HasReadyNext() ||
-           materials_.HasReadyNext();
+           materials_.HasReadyNext() || materials_.HasDraftChanges();
 }
 
 uint32 RenderSceneCaches::HandleNotices(Span<const render::RenderNotice> notices) noexcept {

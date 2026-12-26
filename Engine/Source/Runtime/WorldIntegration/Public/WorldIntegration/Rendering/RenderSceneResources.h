@@ -43,7 +43,8 @@ struct RenderResourceSwap {
     Array<AssetId> textures;
     Array<AssetId> sparseVolumeTextures;
     Array<AssetId> materials;
-    // 텍스처 handle만 바뀐 머티리얼이다(profile·SVT 목록은 그대로다). materials와 겹치지 않는다.
+    // 텍스처 handle이나 저장하지 않은 기본값만 바뀐 머티리얼이다(profile·SVT 목록은 그대로다).
+    // materials와 겹치지 않는다.
     Array<AssetId> refilledMaterials;
     // 이번에 놓기 대기 줄에 들어간 옛 판 수다.
     RenderResourceRetired retired;
@@ -96,7 +97,7 @@ public:
     // 먼저 바뀐 것부터 count만큼 옛 판을 놓는다. 옛 판을 쓰는 마지막 packet이 렌더 lane에서 끝난
     // 뒤에 부른다.
     virtual void ReleaseRetired(const RenderResourceRetired& count) noexcept = 0;
-    // PublishNext가 옮기거나 물어볼 새 판이 있는가다.
+    // PublishNext가 옮기거나 물어볼 새 판이나 다시 채울 값이 있는가다.
     virtual bool HasReadyNext() const noexcept = 0;
 };
 

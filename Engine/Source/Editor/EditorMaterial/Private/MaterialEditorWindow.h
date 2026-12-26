@@ -90,6 +90,7 @@ class MaterialNodePreviews;
 class MaterialNodeViewing;
 class MaterialOverviewTab;
 class MaterialRerouteTab;
+class MaterialDraftValues;
 class MaterialPalette;
 class MaterialPaletteFeed;
 class MaterialParameterGroups;
@@ -424,6 +425,11 @@ private:
     void RevealStats() noexcept;
     // 지금 상태를 적용한 상태로 붙잡는다(MaterialEditorWindowApply.cpp).
     Result<void> BuildApply(const MaterialEditorWindowArgs& args) noexcept;
+    // 편집한 수 기본값을 레벨에 보인다(15.9절 MED116).
+    Result<void> BuildDraftValues(const MaterialEditorWindowArgs& args) noexcept;
+    bool DraftValuesNeedFrames() const noexcept;
+    void UpdateDraftValues() noexcept;
+    void ReleaseDraftValues() noexcept;
     // 바뀐 그래프를 지금 진단하고 앞의 오류 몇 개를 준다. 오류: 진단하지 못함.
     Result<void> ReadApplyErrors(MaterialApplyErrors& out) noexcept;
     // 에셋의 논리 경로다. 오류: 색인과 패키지에 없음 NotFound, 할당 실패.
@@ -737,6 +743,7 @@ private:
     bool offersNodeViewing_ = false;
     // 미리보기가 빌린다(Release가 미리보기를 놓은 뒤 멈춘다).
     SharedPtr<MaterialApplyFlow> apply_;
+    UniquePtr<MaterialDraftValues> draftValues_;
     SharedPtr<MaterialPreview> preview_;
     // 미리보기 장면을 빌린다(Release가 미리보기보다 먼저 놓는다).
     SharedPtr<PreviewSceneTab> previewScene_;

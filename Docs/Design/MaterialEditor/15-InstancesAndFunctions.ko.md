@@ -90,7 +90,7 @@
 - **MED113 Hierarchy는 에셋 색인에서 읽는다.** 저장된 것은 `AssetIndex::Referencers`에서 인스턴스 타입만 고른다. Hard 참조에는 부모가 아닌 것도 있으므로 `parent`를 읽어 확인한다. 열린 패키지는 저장하지 않은 부모를 본다: 부모가 바뀐 것은 빼고, 새로 붙은 것은 더한다. 메뉴를 열 때 읽는다. 자식이 없으면 두 창 모두 "No Instances Found"다. 머티리얼 창의 콤보에는 "Material Instances"만 있다. 함수 창의 콤보는 "Function Instances"를 보인다(ME9e3). UE의 함수 창은 이 콤보가 비어 있다.
 - **MED114 새로 만들기.** Asset Browser의 Material 분류에 Material Instance, Material Function, Material Layer, Material Layer Blend, Material Function Instance를 더한다. 부모 없이 만든 함수 인스턴스는 쓰임이 없으므로(쓰임은 고른 부모가 정한다) 레이어와 혼합의 줄을 따로 두지 않는다. 머티리얼과 인스턴스의 메뉴에 "Create Material Instance", 함수의 메뉴에 "Create Function Instance"(레이어면 "Create Layer Instance", 혼합이면 "Create Blend Instance")를 더한다. 이름은 `{이름}_Inst`다.
 - **MED115 묶음의 차례.** `Material::parameterGroups`(EditorOnly, 이름 목록)를 더한다. 앞에 적은 묶음이 앞이다. UE `ParameterGroupData`는 이름과 수의 목록이고, 머티리얼 세부의 "Group Sorting"에서 수를 고친다. 우리는 Parameters 탭에서 묶음을 끌어 옮긴다. 수가 없어도 차례가 정해지므로 이름만 적는다. 목록은 세부의 "Group Sorting"에도 보인다.
-- **MED116 숫자 기본값은 Apply 전에도 보인다.** UE와 같다. 머티리얼 창이나 함수 창에서 숫자 파라미터의 기본값을 바꾸면 레벨에 있는 그 머티리얼과, 그 값을 덮지 않은 인스턴스에 바로 보인다. 셰이더가 바뀌지 않는 값만이다. 창을 되돌리고 닫으면 원래대로다. 다시 쿠킹하지 않고 렌더 캐시의 값만 바꾼다. `MaterialRenderCache`에 그런 API가 없으므로 ME9g에서 만든다.
+- **MED116 숫자 기본값은 Apply 전에도 보인다.** UE와 같다. 머티리얼 창이나 함수 창에서 숫자 파라미터의 기본값을 바꾸면 레벨에 있는 그 머티리얼과, 그 값을 덮지 않은 인스턴스에 바로 보인다. 셰이더가 바뀌지 않는 값만이다. 창을 되돌리고 닫으면 원래대로다. 다시 쿠킹하지 않고 렌더 캐시의 값만 바꾼다(15.9절).
 - **MED117 Apply는 파생 인스턴스의 오류도 묻는다.** 저장된 에셋 가운데 이 머티리얼의 static 변형 인스턴스를 번역해 본다. static 값이 같은 것은 하나로 센다. 셰이더 컴파일은 기다리지 않는다. UE는 기본으로 수에 한도가 없다. 우리는 열 개까지만 보고, 넘으면 물음에 "N more instances were not checked."를 적는다. Apply를 오래 붙들지 않기 위해서다.
 - **MED118 다른 창이 붙든 에셋은 적용된 판을 읽는다.** 머티리얼과 함수 창의 편집은 Apply할 때까지 붙들려 있고, 화면은 적용된 판을 보인다. 그런데 열린 패키지에는 적용하지 않은 판이 있다. 인스턴스 창이 이것을 읽으면 미리보기에 없는 파라미터가 줄로 보인다. 그래서 남의 그래프를 읽는 곳(파라미터 목록, 부모의 값, 호출 노드의 핀, 진단, Overview와 Find의 함수 안)은 모두 적용된 판을 읽는다. 자기 창이 붙든 에셋만 편집 중인 판이다.
   - `EditorFramework`에 `AppliedDependencyOpener`를 둔다. `CookDependencyOpener`를 구현하고, 붙들린 에셋이면 붙들 때 적어 둔 상태(`ObjectCapture`)를 임시 패키지에 되살려 준다. 되살린 것은 적용할 때까지 다시 쓴다. 나머지는 `EditorDependencyOpener`에 넘긴다. 적용한 판을 되살리는 일과 바뀜을 견줄 도장은 `AppliedAssetReader`(`OpenApplied`·`StampApplied`)가 주고 `ShellAppliedEdits`가 구현한다. 함께 쓰는 `EditorDependencyOpener`는 고치지 않는다. 쿠킹, Ignis, 저장 때의 참조 맞춤도 쓰기 때문이다.
@@ -411,7 +411,11 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
   - 처음 옮길 때 보이는 묶음을 모두 적는다. 그래서 하나를 옮겨도 나머지는 제자리다. 보이지 않는 이름(함수의 묶음, 지운 묶음)은 지우지 않는다.
   - 함수의 묶음도 이름이 같으면 함께 움직인다. 함수 창에는 적을 곳이 없어 손잡이가 없다.
   - 차례는 번역과 관계없다(semantic hash 밖). 바꿔도 셰이더를 다시 만들지 않는다.
-- **숫자 기본값(MED116).** 창이 `MaterialRenderCache`의 값 바꾸기를 쓴다. 그 API가 렌더러에 없으면 이 단계에서 렌더 세션과 정한다.
+- **숫자 기본값(MED116).** 창이 문서가 바뀔 때마다 수 파라미터(Scalar·Vector·DoubleVector·DynamicBool)의 기본값을 모두 보낸다. 값을 끄는 동안에는 프레임마다 보낸다. Live Update와 관계없다. 구현했다(`MaterialDraftValues`, `MaterialRenderCache::SetDraftDefaults`).
+  - 캐시는 값을 준 에셋의 파라미터를 쓰는 머티리얼만 다시 푼다. 에셋을 다시 읽거나 셰이더를 만들지 않는다. 인스턴스의 override가 먼저다. 값은 `MaterialDraftDefault`이고 `ResolveMaterialInstanceParameters`가 쿠킹한 기본값 대신 쓴다.
+  - 어느 에셋의 값인지는 쿠킹한 표의 `MaterialParameterInfo::defaultOwner`로 안다. 함수의 값은 그 함수를 함수 인스턴스로 부른 곳에도 보인다. 함수 인스턴스가 바꾼 값은 그대로다. UE는 이름으로 찾아서 함수 인스턴스가 바꾼 값까지 덮는다.
+  - 커브 아틀라스의 행은 보내지 않는다. 그 기본값은 쿠킹이 정한다.
+  - 창을 닫을 때는 마지막 문서의 값을 한 번 더 보내고 놓는다. 적용했으면 적용한 값이고, 버렸으면 되돌린 값이다. 놓은 값은 지금 보이는 판에만 남고, 뒤에 준비하는 판은 저장된 값을 쓴다. 그래서 적용한 새 판을 준비하는 동안 옛 값이 보이지 않는다.
 - **파생 인스턴스의 오류(MED117).** `MaterialApplyFlow::readErrors`에 인스턴스의 번역 오류를 더한다. 줄은 "인스턴스 이름 — 노드 이름: 까닭"이다. 구현했다(`ReadMaterialInstanceApplyErrors`).
   - 볼 인스턴스는 Platform Stats와 같은 목록이다(15.5b절). 번역 키가 머티리얼이나 앞의 인스턴스와 같으면 번역하지 않는다. 머티리얼에도 있는 오류는 빼고 센다.
   - 번역은 열 개, 여는 파일은 64개까지다. 못 본 수는 물음을 띄울 때만 적는다. 물음이 없으면 알리지 않는다.
@@ -440,7 +444,13 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
   - 번역기는 적지 않은 `defaultValue`의 알파를 0으로 읽었다. 에셋의 기본값과 UE는 1이므로 1로 고쳤다.
 - **핀을 채운 Convert.** 노드 메뉴와 Palette에 "Make Vector2"–"Make Vector4"와 "Break Float2"–"Break Float4"가 있다(UE `UMaterialExpressionConvert::RegisterAdditionalMenuActions`). Scalar들을 벡터로 모으거나 벡터를 나누는 핀과 연결을 채운 Convert이고, 노드의 이름은 항목의 이름이다. 핀에서 연 메뉴에는 그 핀과 이을 수 있는 것만 나온다. 구현했다(`MaterialConvertEntries`).
 - **Shading Model.** 8장의 핀 활성 판정이 부르는 함수 안의 노드도 센다(MEP8). 구현했다(`MaterialCalledShadingModels`). 그래프가 바로 부르는 함수와 읽은 함수가 그대로면 다시 걷지 않는다.
-- **Layer Stack의 입력.** `layerInputs`를 채운다. UE `UMaterialExpressionLayerStack::ResolveLayerInputs`다. 고를 수 있는 함수 모두의 입력에서 혼합 전용이 아닌 것을 이름과 타입으로 모은다. 있던 것은 남기고, 없어진 것은 빼고, 타입과 이름 순으로 둔다. 두 목록이 바뀔 때와 머티리얼을 열 때 채운다.
+- **Layer Stack의 입력.** `layerInputs`를 채운다. UE `UMaterialExpressionLayerStack::ResolveLayerInputs`다. 고를 수 있는 함수 모두의 입력에서 혼합 전용이 아닌 것을 이름과 타입으로 모은다. 있던 것은 남기고, 없어진 것은 빼고, 타입과 이름 순으로 둔다. 구현했다(`MaterialLayerStackInputs`, `CollectLayerStackInputs`).
+  - 채우는 때는 셋이다: Details에서 두 목록을 바꿀 때(같은 편집), 그래프를 열거나 노드를 붙여 넣었을 때, 고른 함수의 적용된 판이 바뀔 때. 뒤의 둘은 함수 호출과 같은 길이다(`MaterialCallPins`, MED110). undo 하나이고, 되돌리면 함수가 다시 바뀔 때까지 그대로 둔다. UE는 두 목록을 바꿀 때와 열 때만 채운다.
+  - StaticBool 입력은 받지 않는다(UE). 이름은 대소문자를 가리지 않는다.
+  - 핀의 키와 표시 이름은 "이름 (종류)"다(UE `FMaterialLayerInput::GetInputName`). 이름이 같고 종류가 다르면 다른 핀이다. 함수가 입력의 종류를 바꾸면 옛 핀이 없어지고 새 핀이 생긴다.
+  - 없어진 입력의 연결은 함께 끊는다(UE). 함수 호출은 연결을 남은 핀으로 남긴다.
+  - 고른 함수 가운데 하나라도 읽지 못하면 Warning을 남기고 입력을 그대로 둔다. 무엇이 없어졌는지 알 수 없기 때문이다. UE는 읽지 못한 함수의 입력을 뺀다.
+  - 함수 창에서는 고치는 함수에 닿는 함수를 목록에 넣을 수 없다(MED111).
 - **Stats의 오류.** 부르는 함수 안에서 난 오류의 줄을 두 번 누르면 함수 창을 열고 그 노드로 간다. 줄의 메뉴에도 "Go to Node in Function"이 있다. 위치 글을 누르거나 Enter를 치면 전과 같이 부르는 노드를 고른다. UE는 늘 부르는 노드로 간다. 함수 안의 노드를 가리킬 수 없기 때문이다(`HLSLMaterialTranslator.cpp:4394`). 구현했다.
   - 번역기가 진단과 펼친 노드마다 안쪽 자리(`MaterialInnerSite` — 에셋과 노드)를 함께 낸다. 여러 겹으로 부르면 가장 안쪽 함수다. 함수 인스턴스로 불렀으면 그래프를 가진 부모 함수다.
   - 함수의 용도가 틀린 오류처럼 노드가 없으면 함수만 열고, 메뉴 항목은 "Open Function"이다.
@@ -501,3 +511,5 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | 30 | 2026-12-26 | ME9g: Convert의 성분 잇기와 핀을 채운 Convert의 메뉴 항목 구현(15.9절) |
 | 31 | 2026-12-26 | ME9g: 부르는 함수 안의 Shading Model 노드도 셈(8.2절 MEP8, 15.9절) |
 | 32 | 2026-12-26 | ME9g: Stats의 함수 안 오류에서 그 함수의 노드로 감(15.9절) |
+| 33 | 2026-12-26 | ME9g: Layer Stack의 입력을 쓸 수 있는 레이어와 혼합에 맞춤, 핀 이름에 종류를 붙임(15.9절) |
+| 34 | 2026-12-26 | ME9g: 숫자 기본값을 Apply 전에도 레벨에 보임(MED116) |

@@ -19,6 +19,7 @@
 namespace rocks {
 
 class MaterialRenderCache;
+struct MaterialDraftDefault;
 class RenderSceneCaches;
 class RenderSceneConnection;
 class TextureRenderCache;
@@ -223,6 +224,12 @@ public:
     Result<void> AcquireMaterial(AssetId material) noexcept;
     // 사용을 그친다. 연결이 이미 없으면(셸 종료) 무동작이다.
     void ReleaseMaterial(AssetId material) noexcept;
+    // owner(머티리얼이나 함수)의 아직 적용하지 않은 수 기본값을 모든 장면과 미리보기에 보인다
+    // (MaterialRenderCache::SetDraftDefaults). 오류: 연결이 없음 NotReady, 캐시의 오류.
+    Result<void> SetDraftDefaults(AssetId owner, Span<const MaterialDraftDefault> drafts) noexcept;
+    // 값을 더 주지 않는다(MaterialRenderCache::ReleaseDraftDefaults). 연결이 이미 없으면
+    // 무동작이다.
+    void ReleaseDraftDefaults(AssetId owner) noexcept;
 
     // 장면이 쓰는 메시·머티리얼·텍스처의 로드나 업로드, 머티리얼 셰이더 컴파일이 남았는가다(연결이
     // 없으면 거짓). 컴파일이 실패한 머티리얼은 기다리지 않는다.

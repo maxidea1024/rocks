@@ -2177,6 +2177,7 @@ TEST(MaterialCook_ProcessorFunctionInstanceOverrides) {
         for (const material::MaterialParameterInfo& info : cooked->parameters) {
             if (info.key.parameterId == InnerId) {
                 copy.key.ownerAssetId = info.key.ownerAssetId;
+                copy.defaultOwner = info.defaultOwner;
                 copy.defaults[0] = info.defaults[0];
                 return 1;
             }
@@ -2199,6 +2200,8 @@ TEST(MaterialCook_ProcessorFunctionInstanceOverrides) {
     REQUIRE(cookInner(hit, inner) == 1);
     CHECK(inner.key.ownerAssetId == asset_test::FixedId(NumericIdValue));
     CHECK(inner.defaults[0] == static_cast<double>(OverrideValue));
+    // 인스턴스가 바꾼 값은 함수의 기본값이 아니다.
+    CHECK(inner.defaultOwner == asset_test::FixedId(NumericIdValue));
 
     // static override 거짓: 상수 가지라 Inner가 테이블에 없다.
     REQUIRE(callInstance(StaticIdValue));
@@ -2212,6 +2215,7 @@ TEST(MaterialCook_ProcessorFunctionInstanceOverrides) {
     REQUIRE(scene.Cook(plain));
     REQUIRE(cookInner(plain, inner) == 1);
     CHECK(inner.key.ownerAssetId == asset_test::FixedId(FunctionIdValue));
+    CHECK(inner.defaultOwner == asset_test::FixedId(FunctionIdValue));
     CHECK(inner.defaults[0] == static_cast<double>(InnerDefault));
 
     // 머티리얼 인스턴스 static 값(원래 parameterId)이 함수 안 static 파라미터에 걸리고 함수

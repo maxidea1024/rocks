@@ -796,6 +796,19 @@ void ShellSceneRendering::ReleaseMaterial(AssetId material) noexcept {
     }
 }
 
+Result<void>
+ShellSceneRendering::SetDraftDefaults(AssetId owner,
+                                      Span<const MaterialDraftDefault> drafts) noexcept {
+    return caches_ != nullptr ? caches_->Materials().SetDraftDefaults(owner, drafts)
+                              : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+void ShellSceneRendering::ReleaseDraftDefaults(AssetId owner) noexcept {
+    if (caches_ != nullptr) {
+        caches_->Materials().ReleaseDraftDefaults(owner);
+    }
+}
+
 bool ShellSceneRendering::IsContentLoading() const noexcept {
     return connection_ != nullptr && (SceneLoadsInFlight(*connection_, *caches_, *textures_) ||
                                       connection_->IsWaitingForMaterialShaders());

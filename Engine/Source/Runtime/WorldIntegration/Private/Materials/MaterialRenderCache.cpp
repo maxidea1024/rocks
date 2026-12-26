@@ -33,6 +33,44 @@ namespace {
 
 inline constexpr LogCategory LogMaterialRenderCache{"WorldIntegration.Materials"};
 
+// 화면에 같은 값이다(NaN은 NaN과 같다).
+bool SameNumber(double left, double right) noexcept {
+    return left == right || (left != left && right != right);
+}
+
+Vec4d BaseValueOf(const material::MaterialParameterInfo& parameter,
+                  Span<const MaterialDraftDefault> drafts) noexcept {
+    const MaterialDraftDefault* draft = FindMaterialDraftDefault(drafts, parameter);
+    const double* values = draft != nullptr ? draft->values : parameter.defaults;
+    return Vec4d(values[0], values[1], values[2], values[3]);
+}
+
+// material 사슬의 artifact 주인이 쿠킹한 파라미터 표를 visit에 준다.
+template <class Visitor>
+Result<void> VisitOwnerParameters(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                  const MaterialInstanceResolution& resolution,
+                                  Visitor visit) noexcept {
+    if (resolution.artifactOwner == resolution.root) {
+        auto root = registry.Resolve<Material>(access, resolution.root);
+        auto value = root ? root.Value().Get() : Result<Material*>::Failure(root.Error());
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        visit(value.Value()->parameters.View());
+        return Result<void>::Success();
+    }
+
+    auto owner = registry.Resolve<MaterialInstance>(access, resolution.artifactOwner);
+    auto value = owner ? owner.Value().Get() : Result<MaterialInstance*>::Failure(owner.Error());
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    visit(value.Value()->staticPermutation.parameters.View());
+    return Result<void>::Success();
+}
+
 } // namespace
 
 const char* MaterialRenderStateName(MaterialRenderState state) noexcept {
@@ -53,7 +91,8 @@ const char* MaterialRenderStateName(MaterialRenderState state) noexcept {
 MaterialRenderCache::MaterialRenderCache(Allocator& allocator, AssetManager& manager,
                                          TextureRenderCache& textures) noexcept
     : allocator_(allocator), manager_(manager), textures_(textures), entries_(allocator),
-      retired_(allocator) {
+      retired_(allocator), drafts_(allocator), draftChanges_(allocator),
+      releasedDrafts_(allocator) {
 }
 
 MaterialRenderCache::~MaterialRenderCache() noexcept {
@@ -100,6 +139,7 @@ Result<void> MaterialRenderCache::Request(AssetId material, Version& version) no
     }
 
     version.serial = nextSerial_++;
+    version.shown = version.serial;
     version.ticket = Move(ticket.Value());
     auto callback = AssetReadyCallback::TryCreate(
         allocator_, [this, material, serial = version.serial](Result<AssetLease> lease,
@@ -285,8 +325,10 @@ uint32 MaterialRenderCache::PublishNext(Span<const AssetId> changedTextures,
                                         Array<AssetId>& refilled) noexcept {
     uint32 count = 0;
     entries_.ForEach([&](const AssetId& material, Entry& entry) noexcept {
-        const bool filled = RefillTextures(material, entry.current, changedTextures);
+        const bool redrawn = RefillDrafts(material, entry.current);
+        const bool filled = RefillTextures(material, entry.current, changedTextures) || redrawn;
         if (entry.next) {
+            (void)RefillDrafts(material, *entry.next);
             (void)RefillTextures(material, *entry.next, changedTextures);
         }
 
@@ -319,7 +361,167 @@ uint32 MaterialRenderCache::PublishNext(Span<const AssetId> changedTextures,
             (void)refilled.TryPushBack(material);
         }
     });
+    draftChanges_.Clear();
+    for (const AssetId& owner : releasedDrafts_) {
+        EraseDrafts(owner);
+    }
+
+    releasedDrafts_.Clear();
     return count;
+}
+
+Result<void>
+MaterialRenderCache::SetDraftDefaults(AssetId owner,
+                                      Span<const MaterialDraftDefault> drafts) noexcept {
+    if (shutDown_) {
+        return Result<void>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    usize kept = 0;
+    bool same = true;
+    for (const MaterialDraftDefault& draft : drafts_) {
+        if (!(draft.owner == owner)) {
+            continue;
+        }
+
+        same = same && kept < drafts.Size() && draft.parameterId == drafts[kept].parameterId &&
+               draft.type == drafts[kept].type;
+        for (usize component = 0; same && component < material::MaterialParameterComponents;
+             ++component) {
+            same = SameNumber(draft.values[component], drafts[kept].values[component]);
+        }
+
+        ++kept;
+    }
+
+    const bool wasReleased = releasedDrafts_.Contains(owner);
+    if (same && kept == drafts.Size() && !wasReleased) {
+        return Result<void>::Success();
+    }
+
+    // 자리를 먼저 잡는다(실패하면 앞의 값이 남는다).
+    if (auto reserved = drafts_.TryEnsureCapacity(drafts_.Size() + drafts.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (!draftChanges_.Contains(owner)) {
+        if (auto added = draftChanges_.TryPushBack(owner); !added) {
+            return added;
+        }
+    }
+
+    if (wasReleased) {
+        (void)releasedDrafts_.TryRemoveAt(releasedDrafts_.Find(owner));
+    }
+
+    EraseDrafts(owner);
+    for (const MaterialDraftDefault& draft : drafts) {
+        MaterialDraftDefault copy = draft;
+        copy.owner = owner;
+        (void)drafts_.TryPushBack(copy);
+    }
+
+    return Result<void>::Success();
+}
+
+void MaterialRenderCache::ReleaseDraftDefaults(AssetId owner) noexcept {
+    if (!draftChanges_.Contains(owner)) {
+        EraseDrafts(owner);
+        return;
+    }
+
+    // 마지막으로 준 값이 화면에 가야 한다. 적어 두지 못하면 다음 SetDraftDefaults까지 남는다.
+    if (!releasedDrafts_.Contains(owner)) {
+        (void)releasedDrafts_.TryPushBack(owner);
+    }
+}
+
+void MaterialRenderCache::EraseDrafts(AssetId owner) noexcept {
+    for (usize index = drafts_.Size(); index-- > 0;) {
+        if (drafts_[index].owner == owner) {
+            (void)drafts_.TryRemoveAt(index);
+        }
+    }
+}
+
+bool MaterialRenderCache::RefillDrafts(AssetId material, Version& version) noexcept {
+    // Resolve를 거치지 않은 판은 Resolve가 지금 값을 쓴다.
+    const MaterialRenderState state = version.info.state;
+    if (draftChanges_.IsEmpty() ||
+        (state != MaterialRenderState::Ready && state != MaterialRenderState::WaitingTextures)) {
+        return false;
+    }
+
+    Storage& storage = *version.storage;
+    bool uses = false;
+    for (const material::MaterialParameterInfo& parameter : storage.parameters) {
+        uses = uses || draftChanges_.Contains(parameter.defaultOwner);
+    }
+
+    if (!uses) {
+        return false;
+    }
+
+    bool changed = false;
+    ErrorCode error = ErrorCode::None;
+    auto opened = manager_.With(version.lease, [&](ObjectHandle object) noexcept {
+        ObjectRegistry& registry = manager_.Registry();
+        const ObjectAccessContext access = registry.OwnerAccess();
+        Array<material::MaterialParameterInfo> parameters(allocator_);
+        Array<ObjectHandle> textures(allocator_);
+        auto resolved = ResolveMaterialInstanceParameters(registry, access, object, parameters,
+                                                          textures, drafts_.View());
+        if (!resolved || parameters.Size() != storage.parameters.Size()) {
+            error = resolved ? ErrorCode::CorruptData : resolved.Error();
+            return;
+        }
+
+        // 텍스처 번호는 덧붙인 표의 번호라 그대로 둔다. desc가 이 칸들을 가리킨다.
+        for (usize index = 0; index < parameters.Size(); ++index) {
+            for (usize component = 0; component < material::MaterialParameterComponents;
+                 ++component) {
+                const double value = parameters[index].defaults[component];
+                double& shown = storage.parameters[index].defaults[component];
+                changed = changed || !SameNumber(shown, value);
+                shown = value;
+            }
+        }
+
+        if (!storage.hasPostProcess) {
+            return;
+        }
+
+        const auto refill = [&](Span<const material::MaterialParameterInfo> table) noexcept {
+            for (usize index = 0; index < table.Size() && index < storage.baseValues.Size();
+                 ++index) {
+                const Vec4d value = BaseValueOf(table[index], drafts_.View());
+                Vec4d& shown = storage.baseValues[index];
+                changed =
+                    changed || !(SameNumber(shown.x, value.x) && SameNumber(shown.y, value.y) &&
+                                 SameNumber(shown.z, value.z) && SameNumber(shown.w, value.w));
+                shown = value;
+            }
+        };
+        if (auto visited = VisitOwnerParameters(registry, access, resolved.Value(), refill);
+            !visited) {
+            error = visited.Error();
+        }
+    });
+    if (!opened) {
+        error = opened.Error();
+    }
+
+    if (error != ErrorCode::None) {
+        Log::Error(LogMaterialRenderCache,
+                   "The edited default values could not be shown on material {Asset} ({Error})",
+                   material, ErrorCodeName(error));
+    }
+
+    if (changed) {
+        version.shown = nextSerial_++;
+    }
+
+    return changed && state == MaterialRenderState::Ready;
 }
 
 void MaterialRenderCache::ReleaseRetired(uint32 count) noexcept {
@@ -378,8 +580,8 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
         ObjectRegistry& registry = manager_.Registry();
         const ObjectAccessContext access = registry.OwnerAccess();
         Array<ObjectHandle> parameterTextures(allocator_);
-        auto resolved = ResolveMaterialInstanceParameters(registry, access, object,
-                                                          storage.parameters, parameterTextures);
+        auto resolved = ResolveMaterialInstanceParameters(
+            registry, access, object, storage.parameters, parameterTextures, drafts_.View());
         if (!resolved) {
             error = resolved.Error();
             return;
@@ -598,8 +800,7 @@ Result<void> MaterialRenderCache::ResolvePostProcess(
     }
 
     for (const material::MaterialParameterInfo& parameter : table) {
-        (void)storage.baseValues.TryPushBack(Vec4d(parameter.defaults[0], parameter.defaults[1],
-                                                   parameter.defaults[2], parameter.defaults[3]));
+        (void)storage.baseValues.TryPushBack(BaseValueOf(parameter, drafts_.View()));
     }
 
     // 이 이름으로 쓰는 머티리얼은 보통 장면 색에 쓴다(UE NAME_SceneColor).
@@ -859,7 +1060,7 @@ bool MaterialRenderCache::Find(AssetId material, MaterialRenderInfo& out) const 
     }
 
     out = entry->current.info;
-    out.version = entry->current.serial;
+    out.version = entry->current.shown;
     out.refreshFailed = entry->refreshFailed;
     out.isRefreshing = static_cast<bool>(entry->next);
     return true;

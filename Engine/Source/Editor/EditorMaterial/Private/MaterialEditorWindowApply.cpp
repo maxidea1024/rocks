@@ -5,6 +5,7 @@
 #include "MaterialEditorWindow.h"
 
 #include "Apply/MaterialApplyFlow.h"
+#include "Apply/MaterialDraftValues.h"
 #include "Apply/MaterialInstanceApplyErrors.h"
 #include "EditorMaterialLog.h"
 #include "Functions/MaterialFunctionPreviewWriter.h"
@@ -24,6 +25,7 @@
 #include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 #include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphSessionModel.h>
 #include <Material/EngineMaterialIds.h>
 #include <UiFramework/Application/Commands.h>
 
@@ -65,6 +67,55 @@ Result<void> MaterialEditorWindow::BuildApply(const MaterialEditorWindowArgs& ar
                                    : Delegate<Result<Optional<Text>>()>(),
          .readName = Delegate<Result<void>(String&)>::CreateLambda(
              [this](String& out) noexcept { return ReadAssetName(out); })});
+}
+
+Result<void> MaterialEditorWindow::BuildDraftValues(const MaterialEditorWindowArgs& args) noexcept {
+    // 붙잡지 못한 창의 편집은 저절로 레벨에 간다.
+    if (args.editor->appliedEdits == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto values = UniquePtr<MaterialDraftValues>::TryMake(allocator_, allocator_);
+    if (!values) {
+        return Result<void>::Failure(values.Error());
+    }
+
+    draftValues_ = Move(values.Value());
+    draftValues_->Start(asset_, *nodeCatalog_, MakeShellDraftTarget(args.editor->preview.scenes),
+                        document_->Revision());
+    return Result<void>::Success();
+}
+
+bool MaterialEditorWindow::DraftValuesNeedFrames() const noexcept {
+    // 값을 끄는 동안에는 그 프레임이 이어진다.
+    return draftValues_ && draftValues_->HasWork(document_->Revision(), false);
+}
+
+void MaterialEditorWindow::UpdateDraftValues() noexcept {
+    if (!draftValues_ ||
+        !draftValues_->HasWork(document_->Revision(), document_->OpenDrags() != 0)) {
+        return;
+    }
+
+    if (auto read = model_->Read()) {
+        draftValues_->Update(read.Value().View(), document_->Revision());
+    }
+}
+
+void MaterialEditorWindow::ReleaseDraftValues() noexcept {
+    if (!draftValues_) {
+        return;
+    }
+
+    auto read = model_ ? model_->Read() : Result<GraphViewRead>::Failure(ErrorCode::NotFound);
+    if (read) {
+        const nodegraph::GraphReadView view = read.Value().View();
+        draftValues_->Stop(&view);
+    } else {
+        draftValues_->Stop(nullptr);
+    }
+
+    draftValues_.Reset();
 }
 
 Result<void> MaterialEditorWindow::ReadAssetPath(String& out) const noexcept {

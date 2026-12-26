@@ -4,6 +4,8 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 190 | 2026-12-26 | 12.8절(MaterialEditor MED116): 쿠킹한 파라미터 표의 항목에 기본값을 정한 에셋(`MaterialParameterInfo::defaultOwner`)을 더함. `ResolveMaterialInstanceParameters`가 저장하지 않은 기본값(`MaterialDraftDefault`)을 받음 |
+| 189 | 2026-12-26 | 19.13.3절·6.12절(MaterialEditor ME9g): LayerStack의 입력 핀은 키와 표시 이름이 "이름 (종류)"다(UE `GetInputName`). 이름이 같고 종류가 다른 입력을 함께 가질 수 있다. 연결하지 않은 입력의 문구도 이 이름을 쓴다 |
 | 188 | 2026-12-26 | 4.6.1절: `MaterialLayerStack` struct를 없애고 레이어 배열과 지운 부모 레이어의 id를 `MaterialInstance`의 최상위 필드(`layers`·`deletedParentLayerIds`)로 둠. undo가 강한 참조를 담은 배열을 최상위 필드에서만 기록하기 때문(MaterialEditor ME9f2) |
 | 187 | 2026-12-26 | 12.9절 MS6c 11항(MaterialEditor ME9e1): 함수 인스턴스의 static override는 `callPath`가 비면 안쪽 함수의 모든 호출에 걸린다. 번역 규칙 버전 3. 노드 보기(`AssetCopyUse::previewNode`)를 static 변형 인스턴스의 쿠킹에도 적용한다. 닿는 파라미터는 주 그래프에 있는 함수 출력 노드에서도 시작한다 |
 | 186 | 2026-12-26 | 12.8절: 부모를 따라가는 곳이 `CookDependencyOpener::Substitute`를 거친다(MaterialEditor MED118 — 편집기는 적용한 판을 읽는다). 참조 표를 넣다가 실패하면 모두 되돌린다. 뒤처진 저장된 표가 쿠킹 대상을 늘리는 한계를 적었다 |

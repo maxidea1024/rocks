@@ -1606,6 +1606,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::material::MaterialParameterInfo::defaultOwner",
+      "id": "decf2a1ed1234857aa912be09e2f1751",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::material::MaterialParameterInfo::defaults",
       "id": "a9c25e1b48c043b1993985e9fa0081cb",
       "aliases": [],

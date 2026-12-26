@@ -12,6 +12,7 @@
 #include <EditorMaterial/MaterialEditorIds.h>
 
 #include "Apply/MaterialApplyFlow.h"
+#include "Apply/MaterialDraftValues.h"
 #include "Code/MaterialCodeTab.h"
 #include "EditorMaterialLog.h"
 #include "Functions/MaterialCallGuard.h"
@@ -230,6 +231,10 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
 
     if (built) {
         built = BuildApply(args);
+    }
+
+    if (built) {
+        built = BuildDraftValues(args);
     }
 
     if (built) {
@@ -1372,6 +1377,7 @@ void MaterialEditorWindow::Release() noexcept {
 
     released_ = true;
     StopDetails();
+    ReleaseDraftValues();
     if (paletteFeed_) {
         paletteFeed_->Stop();
     }

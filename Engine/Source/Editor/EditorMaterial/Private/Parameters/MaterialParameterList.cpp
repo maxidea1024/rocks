@@ -97,6 +97,7 @@ Result<void> CollectMaterialParameters(Allocator& allocator, const nodegraph::Gr
             entry.parameterId = metadata.parameterId;
             entry.sortPriority = metadata.sortPriority;
             entry.primitiveDataIndex = metadata.primitiveDataIndex;
+            entry.usesAtlasRow = metadata.usedAsAtlasPosition;
             for (usize channel = 0; channel < material::MaterialParameterComponents; ++channel) {
                 entry.defaults[channel] = metadata.defaults[channel];
             }
