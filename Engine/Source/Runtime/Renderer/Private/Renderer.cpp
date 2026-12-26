@@ -43,8 +43,8 @@ static_assert(ViewFlagRadiaGather == VIEW_FLAG_RADIA_GATHER);
 
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
-      meshes_(allocator), subsurfaceProfiles_(allocator), toonProfiles_(allocator),
-      materials_(allocator), sparseVolumeTextures_(allocator),
+      meshes_(allocator), lightmapAtlases_(allocator), subsurfaceProfiles_(allocator),
+      toonProfiles_(allocator), materials_(allocator), sparseVolumeTextures_(allocator),
       sparseVolumeTextureStreaming_(allocator), distanceFields_(allocator), polyte_(allocator),
       radia_(allocator), radiaLighting_(allocator), scenes_(allocator), gpuScenes_(allocator),
       instanceIndices_(allocator), instanceCandidates_(allocator), editorPicks_(allocator),
@@ -118,6 +118,7 @@ void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcep
     SetShadowAtlasDeviceLimit(shadowAtlasDeviceLimit_);
     occlusion_ = settings.occlusion;
     lightGrid_.contactShadows = settings.contactShadows;
+    lightGrid_.unbuiltShadows = settings.shadows.unbuilt;
     volumetricFog_ = settings.volumetricFog;
     localFogVolume_ = settings.localFogVolume;
     lightShaft_ = settings.lightShaft;
@@ -232,6 +233,10 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return reserved;
     }
 
+    if (auto reserved = lightmapAtlases_.Reserve(packet.changes.lightmapAtlasAdds); !reserved) {
+        return reserved;
+    }
+
     if (auto reserved = materials_.Reserve(packet.changes.materialAdds); !reserved) {
         return reserved;
     }
@@ -251,7 +256,8 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     }
 
     // 23.4절 적용 순서: profile 추가·갱신(32.6.5절) → SVT 추가(48.8절 2) → 머티리얼 추가·교체·갱신
-    // → 메시 추가 → 장면(인스턴스 제거·추가·변환·플래그·머티리얼 배정) → 메시 제거 → 머티리얼 제거
+    // → 라이트맵 atlas 추가·교체 → 메시 추가 → 장면(인스턴스 제거·추가·변환·플래그·머티리얼 배정) →
+    // 메시·라이트맵 atlas 제거 → 머티리얼 제거
     // → SVT 제거 → profile 제거.
     const uint64 frame = frameNumber;
     if (auto updated = AddAndUpdateProfiles(packet.changes); !updated) {
@@ -293,6 +299,10 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     // 텍스처 Pending → Ready 등 기다리던 머티리얼을 다시 판정한다(인스턴스 적용 전 — 이번 프레임
     // 항목이 새 판정을 쓴다).
     materials_.RefreshWaiting();
+    if (auto added = AddAndReplaceLightmapAtlases(packet.changes); !added) {
+        return added;
+    }
+
     if (auto added = AddMeshes(packet.changes, meshAddsConsumed); !added) {
         return added;
     }
@@ -318,6 +328,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     // 행은 아래 gpuScene.Update가 올린다.
     scene.Terrains().Apply(packet.changes, materials_, gpuScene);
     RemoveMeshes(packet.changes);
+    RemoveLightmapAtlases(packet.changes);
     RemoveMaterials(packet.changes);
     RemoveSparseVolumeTextures(packet.changes);
     RemoveProfiles(packet.changes);
@@ -540,6 +551,7 @@ Result<usize> Renderer::FindOrCreateScene(RenderSceneId id) noexcept {
         return Result<usize>::Failure(created.Error());
     }
 
+    created.Value()->SetLightmapAtlases(&lightmapAtlases_);
     auto gpu = UniquePtr<GpuScene>::TryMake(*allocator_, *allocator_,
                                             GpuSceneDesc{gpuSceneCapacity_, frameSlots_});
     if (!gpu) {
@@ -719,6 +731,47 @@ void Renderer::RemoveMaterials(const SceneChangeList& changes) noexcept {
             ++materialContractViolations_;
             Log::Error(LogRenderer,
                        "Render material remove ignored for material {Index}:{Generation}: {Error}",
+                       id.slot.index, id.slot.generation, ErrorCodeName(removed.Error()));
+        }
+    }
+}
+
+Result<void> Renderer::AddAndReplaceLightmapAtlases(const SceneChangeList& changes) noexcept {
+    for (const RenderLightmapAtlasAdd& add : changes.lightmapAtlasAdds) {
+        auto added = lightmapAtlases_.Add(add.id, add.desc);
+        if (added) {
+            continue;
+        }
+
+        if (added.Error() == ErrorCode::OutOfMemory) {
+            return added;
+        }
+
+        Log::Error(LogRenderer,
+                   "Render lightmap atlas add ignored for atlas {Index}:{Generation}: {Error}",
+                   add.id.slot.index, add.id.slot.generation, ErrorCodeName(added.Error()));
+    }
+
+    for (const RenderLightmapAtlasAdd& replace : changes.lightmapAtlasReplaces) {
+        if (auto replaced = lightmapAtlases_.Replace(replace.id, replace.desc); !replaced) {
+            Log::Error(LogRenderer,
+                       "Render lightmap atlas replace ignored for atlas {Index}:{Generation}: "
+                       "{Error}",
+                       replace.id.slot.index, replace.id.slot.generation,
+                       ErrorCodeName(replaced.Error()));
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void Renderer::RemoveLightmapAtlases(const SceneChangeList& changes) noexcept {
+    for (const RenderLightmapAtlasId id : changes.lightmapAtlasRemoves) {
+        if (auto removed = lightmapAtlases_.Remove(id); !removed) {
+            // Busy = 인스턴스가 쓰는 atlas(남는다), StaleHandle = 없는 id.
+            Log::Error(LogRenderer,
+                       "Render lightmap atlas remove ignored for atlas {Index}:{Generation}: "
+                       "{Error}",
                        id.slot.index, id.slot.generation, ErrorCodeName(removed.Error()));
         }
     }
@@ -984,7 +1037,8 @@ bool SameSkyLightCapture(const RenderSkyLightDesc& left, const RenderSkyLightDes
            left.realTimeCapture == right.realTimeCapture &&
            left.cubemapResolution == right.cubemapResolution && left.source == right.source &&
            left.cubemap == right.cubemap && left.sourceCubemapAngle == right.sourceCubemapAngle &&
-           (!sceneViews || left.skyDistanceThreshold == right.skyDistanceThreshold);
+           (!sceneViews || (left.skyDistanceThreshold == right.skyDistanceThreshold &&
+                            left.captureRevision == right.captureRevision));
 }
 
 void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {

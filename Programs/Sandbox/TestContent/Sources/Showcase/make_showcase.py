@@ -1000,7 +1000,7 @@ def m_glass(g):
               Opacity=g.lerp(0.12, 0.6, edge))
     g.out(Refraction=(1.5, 0.0, 0.0))
     props = dict(LIGHT_TRANSLUCENCY)
-    props.update({"traits.usesDistortion": True, "traits.refractionMethod": "IndexOfRefraction"})
+    props.update({"traits.refractionMethod": "IndexOfRefraction"})
     return "Lit translucent glass: Fresnel opacity and refraction (IOR 1.5).", props
 
 
@@ -1166,7 +1166,7 @@ def m_carbon_fiber(g):
     return "ClearCoat carbon fiber: woven checker of strands under a glossy coat.", {}
 
 
-REFRACTION_IOR = {"traits.usesDistortion": True, "traits.refractionMethod": "IndexOfRefraction"}
+REFRACTION_IOR = {"traits.refractionMethod": "IndexOfRefraction"}
 
 
 def m_water(g):
@@ -1228,8 +1228,7 @@ def m_heat_haze(g):
               Opacity=g.mul(rim, 0.15))
     g.out(Refraction=g.append(g.mul(g.append(nx, ny), 0.12), 0.0))
     return ("Heat haze: noise drifting over Time pushes the scene behind it (2D offset "
-            "refraction).", {"traits.blendMode": "Translucent", "traits.usesDistortion": True,
-                             "traits.refractionMethod": "Offset2D"})
+            "refraction).", {"traits.blendMode": "Translucent", "traits.refractionMethod": "Offset2D"})
 
 
 def m_ghost(g):
