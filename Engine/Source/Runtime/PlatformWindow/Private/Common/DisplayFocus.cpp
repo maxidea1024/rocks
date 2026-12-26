@@ -16,6 +16,23 @@ DisplayFocus::Action DisplayFocus::Settle(Front front, uint64 now) noexcept {
         return Action::None;
     }
 
+    if (front == Front::Hidden) {
+        if (!hidden_) {
+            hidden_ = true;
+            hiddenAt_ = now;
+        }
+
+        if (now - hiddenAt_ < HiddenNanoseconds || hiddenReclaims_ == MaxHiddenReclaims) {
+            return Action::None;
+        }
+
+        hiddenAt_ = now;
+        ++hiddenReclaims_;
+        return Action::Reclaim;
+    }
+
+    hidden_ = false;
+    hiddenReclaims_ = 0;
     if (front == Front::Ours) {
         left_ = false;
         return Action::None;

@@ -21,6 +21,7 @@
 #include "../Common/TextInputSession.h"
 #include "Win64Accessibility.h"
 #include "Win64FileDropTarget.h"
+#include "Win64FrontWindow.h"
 #include "Win64TextServices.h"
 
 #include <Platform/Win64/WindowsHeadersBegin.h>
@@ -2502,66 +2503,36 @@ private:
             return;
         }
 
-        const HWND front = GetForegroundWindow();
+        const Win64FrontWindow front = Win64FrontWindow::Current();
         // 해상도를 바꾸는 동안 놓친 활성화다. 창이 이미 앞에 있으면 WM_ACTIVATE가 다시 오지 않는다.
-        if (front == window_ && !IsIconic(window_)) {
+        if (front.window == window_ && !IsIconic(window_)) {
             HandleActivation();
         }
 
-        if (changedDisplay_[0] == L'\0') {
+        if (changedDisplay_[0] == L'\0' || !displayFocus_.HasLeft()) {
             return;
         }
 
-        DWORD process = 0;
-        if (front != nullptr) {
-            (void)GetWindowThreadProcessId(front, &process);
+        DisplayFocus::Front place = DisplayFocus::Front::Nobody;
+        if (front.process == GetCurrentProcessId()) {
+            place = DisplayFocus::Front::Ours;
+        } else if (front.process != 0) {
+            place = front.IsSeen() ? DisplayFocus::Front::Other : DisplayFocus::Front::Hidden;
         }
 
-        const DisplayFocus::Front place = process == 0 ? DisplayFocus::Front::Nobody
-                                          : process == GetCurrentProcessId()
-                                              ? DisplayFocus::Front::Ours
-                                              : DisplayFocus::Front::Other;
         switch (displayFocus_.Settle(place, MonotonicNanoseconds())) {
         case DisplayFocus::Action::None:
             break;
         case DisplayFocus::Action::Reclaim:
-            LogFront("The window comes back to the front after its display change", process);
+            front.Report("The full screen window comes back to the front");
             (void)SetForegroundWindow(window_);
             break;
         case DisplayFocus::Action::Leave:
-            LogFront("The full screen window is minimized for another program", process);
+            front.Report("The full screen window is minimized for another program");
             RestoreDisplay();
             ShowWindow(window_, SW_SHOWMINNOACTIVE);
             break;
         }
-    }
-
-    // 앞 자리를 가져간 프로그램의 파일 이름을 남긴다. 읽지 못하면 번호만 남는다.
-    static void LogFront(StringView what, DWORD process) noexcept {
-        wchar_t path[MAX_PATH] = {};
-        DWORD length = MAX_PATH;
-        if (const HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process)) {
-            if (!QueryFullProcessImageNameW(handle, 0, path, &length)) {
-                length = 0;
-            }
-
-            CloseHandle(handle);
-        } else {
-            length = 0;
-        }
-
-        const wchar_t* name = path;
-        for (DWORD index = 0; index < length; ++index) {
-            if (path[index] == L'\\') {
-                name = path + index + 1;
-            }
-        }
-
-        char text[MAX_PATH * 3] = {};
-        const int bytes = WideCharToMultiByte(CP_UTF8, 0, name, -1, text,
-                                              static_cast<int>(sizeof(text)), nullptr, nullptr);
-        Log::Info(LogPlatformWindow, "{What}: {Program} (process {Process})", what,
-                  StringView(bytes > 0 ? text : ""), static_cast<uint32>(process));
     }
 
     void ToggleBorderlessFullscreen() noexcept {
