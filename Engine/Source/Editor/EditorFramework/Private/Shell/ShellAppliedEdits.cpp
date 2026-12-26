@@ -58,6 +58,12 @@ Result<void> AppliedEditsHold::SetUse(const AssetCopyUse& use) noexcept {
                              : Result<void>::Failure(ErrorCode::NotReady);
 }
 
+void AppliedEditsHold::RenewPreview() noexcept {
+    if (owner_ != nullptr) {
+        owner_->edits_.RenewPreview(asset_);
+    }
+}
+
 bool AppliedEditsHold::IsUpdating() const noexcept {
     return owner_ != nullptr && owner_->edits_.IsUpdating();
 }
@@ -122,7 +128,8 @@ void ShellAppliedEdits::Capture(Entry& entry) noexcept {
 }
 
 Result<AppliedEditsHold> ShellAppliedEdits::Hold(AssetId asset, AssetId preview, bool live,
-                                                 AssetPreviewWriter writer) noexcept {
+                                                 AssetPreviewWriter writer,
+                                                 AssetPreviewBase base) noexcept {
     using Outcome = Result<AppliedEditsHold>;
     Entry added;
     added.asset = asset;
@@ -130,7 +137,7 @@ Result<AppliedEditsHold> ShellAppliedEdits::Hold(AssetId asset, AssetId preview,
         return Outcome::Failure(reserved.Error());
     }
 
-    if (auto held = edits_.Hold(asset, preview, live, Move(writer)); !held) {
+    if (auto held = edits_.Hold(asset, preview, live, Move(writer), Move(base)); !held) {
         return Outcome::Failure(held.Error());
     }
 

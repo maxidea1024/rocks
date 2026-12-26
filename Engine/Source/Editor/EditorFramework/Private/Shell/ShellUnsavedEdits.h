@@ -67,7 +67,8 @@ public:
     // 이어서 한 번만 알린다). 저장 뒤 또 고친 에셋은 편집본을 둔다 — 다음 Tick이 새로 쓴다.
     void ForgetSaved(Span<const AssetId> changed) noexcept;
 
-    // 끄는 도중의 값도 보일 에셋을 정한다(머티리얼 인스턴스 — STD320). 고치는 도중의 사본은
+    // 끄는 도중의 값도 보일 에셋을 정한다(머티리얼 인스턴스 — STD320). 붙잡은 에셋이면 미리보기
+    // 에셋에만 보인다. 고치는 도중의 사본은
     // 저장할 때 맞추는 값을 맞추지 않고 쓰고, 끝나면 맞춰서 한 번 더 쓴다. 여러 번 켜도 하나다.
     // 오류: 할당 실패(끄기는 실패하지 않는다).
     Result<void> SetShownWhileEditing(AssetId asset, bool isShown) noexcept;
@@ -76,9 +77,10 @@ public:
     // 않는다. preview는 색인에 없는 에셋이고, live이면 여기서 바로 asset의 사본이 된다. 사본을 쓸
     // 수 없으면(새 패키지·읽기 전용 — WhyNoPreview) HasPreview가 거짓이고 붙잡기는 성공한다. 오류:
     // 켜지 않았으면 NotReady, 열리지 않은 패키지 NotFound, 이미 붙잡았으면 AlreadyExists, 할당
-    // 실패. writer가 있으면 asset의 사본 대신 writer가 쓴 에셋이 preview다.
-    Result<void> Hold(AssetId asset, AssetId preview, bool live,
-                      AssetPreviewWriter writer = {}) noexcept;
+    // 실패, base의 id와 writer 가운데 하나만 있으면 InvalidArgument. writer가 있으면 asset의 사본
+    // 대신 writer가 쓴 에셋이 preview다. base가 있으면 preview를 쓰기 전에 그것도 쓴다.
+    Result<void> Hold(AssetId asset, AssetId preview, bool live, AssetPreviewWriter writer = {},
+                      AssetPreviewBase base = {}) noexcept;
     // 붙잡기를 풀고 미리보기 에셋을 거둔다. 적용하지 않은 변경은 다른 에셋처럼 보인다. 붙잡지
     // 않았으면 무동작이다.
     void Release(AssetId asset) noexcept;
@@ -91,6 +93,9 @@ public:
     // 수 없는 패키지면 DependencyFailed, 쓰기 실패(Error 로그). 새로 볼 노드를 넘기지 못했으면 앞의
     // use 그대로이고, 그 밖에는 다음에 사본을 쓸 때 다시 넘긴다.
     Result<void> SetUse(AssetId asset, const AssetCopyUse& use) noexcept;
+    // 다음 Tick이 바탕과 미리보기 에셋을 다시 쓴다(AppliedEditsHold::RenewPreview). 붙잡지
+    // 않았으면 무동작이다.
+    void RenewPreview(AssetId asset) noexcept;
     // 적용한 뒤 바뀌었는가다(붙잡지 않았으면 거짓).
     bool HasUnapplied(AssetId asset) const noexcept;
     // 미리보기 에셋을 읽을 수 있는가다.
@@ -149,7 +154,7 @@ private:
 
     // 편집 창이 붙잡은 에셋 하나다.
     struct Held {
-        explicit Held(Allocator& allocator) noexcept : preview(allocator) {
+        explicit Held(Allocator& allocator) noexcept : preview(allocator), base(allocator) {
         }
 
         AssetId asset;
@@ -160,11 +165,20 @@ private:
         Edit preview;
         // 미리보기 에셋을 쓰는 이다(묶이지 않았으면 asset의 사본을 쓴다).
         AssetPreviewWriter writer;
+        // 미리보기 에셋의 바탕이다(asset이 null이면 없다). package와 generation은 쓰지 않는다.
+        Edit base;
+        AssetPreviewWriter baseWriter;
+        // 바탕을 읽히는 방식이다. use와 다르면 아직 넘기지 않았다.
+        AssetCopyUse baseUse{};
+        // 바탕을 새로 써야 한다. 쓰지 못하면 다음에 미리보기를 쓸 때 다시 한다.
+        bool needsBase = true;
         // 미리보기 에셋을 어떻게 보이는가다.
         AssetCopyUse use{};
         bool live = true;
         // live가 아니어도 사본을 한 번 새로 쓴다(새로 볼 노드가 낡은 사본에 없을 수 있다).
         bool needsCopy = false;
+        // 바탕과 미리보기를 만드는 데 쓴 다른 에셋이 바뀌었다. live가 아니어도 다시 쓴다.
+        bool isStale = false;
         // 마지막 쓰기가 실패해 사본이 더 앞의 상태다.
         bool isBehind = false;
     };
@@ -184,21 +198,27 @@ private:
     bool CanCopy(const EditorPackageInfo& package) const noexcept;
     // 붙잡은 에셋의 미리보기 사본을 지금 다시 써야 하는가다.
     bool NeedsPreview(const Held& held) const noexcept;
-    // held의 미리보기 사본을 package의 지금 상태로 쓰려고 했는가다(실패도 센다).
-    static bool IsCurrent(const Held& held, const EditorPackageInfo& package) noexcept;
+    // held의 미리보기 사본을 package의 지금 상태로 쓰려고 했는가다(실패도 센다). 다시 쓰라고 한
+    // 것과 끝나면 맞춰 쓸 것은 아니다.
+    bool IsCurrent(const Held& held, const EditorPackageInfo& package) const noexcept;
     void WritePreviews() noexcept;
-    // 새로 볼 노드 때문에 사본을 곧 쓰는가다.
+    // 새로 볼 노드나 다른 에셋의 바뀜 때문에 사본을 곧 쓰는가다.
     bool OwesPreview(const Held& held) const noexcept;
     // held의 미리보기 사본을 쓴다. 실패는 Warning으로도 남긴다.
     Result<void> WritePreview(Held& held) noexcept;
     // 지금 상태의 새 사본으로 held.use를 넘긴다. 고치는 도중이면 Tick에 맡긴다.
-    Result<void> RenewPreview(Held& held, const EditorPackageInfo* package) noexcept;
+    Result<void> ShowNewCopy(Held& held, const EditorPackageInfo* package) noexcept;
     // 쓴 사본을 held.use로 다시 읽힌다.
-    Result<void> ReusePreview(const Held& held) noexcept;
-    // held의 미리보기 에셋을 absolutePath에 쓴다.
-    Result<void> WritePreviewFile(const Held& held, StringView absolutePath) noexcept;
-    // asset을 edit의 새 사본으로 쓰고 읽게 한다. edit.asset이 asset과 다르면 미리보기 에셋이다.
-    Result<void> WriteCopyOf(AssetId asset, Edit& edit) noexcept;
+    Result<void> ReusePreview(Held& held) noexcept;
+    // held의 바탕이 있으면 쓸 것은 쓰고 held.use로 읽힌다.
+    Result<void> UpdateBase(Held& held) noexcept;
+    // held의 미리보기 에셋이나 바탕을 떼고 파일을 버린다.
+    void DropPreviewCopy(AssetId asset, Edit& copy) noexcept;
+    // asset을 edit의 새 사본으로 쓰고 읽게 한다. held가 있으면 edit은 그 미리보기 에셋이다.
+    Result<void> WriteCopyOf(AssetId asset, Edit& edit, Held* held) noexcept;
+    // 새 번호의 파일을 만들어 edit이 읽는 것을 바꾼다. held가 있으면 edit은 그 미리보기 에셋이나
+    // 바탕이다. 실패하면 앞의 파일 그대로다.
+    Result<void> ReplaceCopy(AssetId asset, Edit& edit, const Held* held) noexcept;
     // 저장할 때 맞추는 값을 맞춘다. 그 일이 세대를 올리면 이미 맞춘 상태들도 따라 올린다.
     Result<void> Prepare(AssetId asset) noexcept;
     // 고치는 도중이라 asset의 사본을 미루는가다.

@@ -46,12 +46,13 @@ public:
     ShellAppliedEdits& operator=(const ShellAppliedEdits&) = delete;
 
     // 열린 asset의 지금 상태를 적용한 상태로 붙잡고, 색인에 없는 id preview를 그 사본으로 만든다.
-    // writer가 있으면 사본 대신 writer가 쓴 에셋이다.
+    // writer가 있으면 사본 대신 writer가 쓴 에셋이고, base가 있으면 그 에셋의 부모도 함께 쓴다.
     // 에셋 하나는 한 번만 붙잡는다. 오류: 화면 갱신이 켜지지 않았으면(사람 없는 실행) NotReady,
     // 열리지 않은 에셋 NotFound, 이미 붙잡았으면 AlreadyExists, 할당 실패. 적용한 상태를 뜨지
     // 못하면 Error 로그를 남기고 성공한다 — 그때 Revert가 실패한다.
     Result<AppliedEditsHold> Hold(AssetId asset, AssetId preview, bool live,
-                                  AssetPreviewWriter writer = {}) noexcept;
+                                  AssetPreviewWriter writer = {},
+                                  AssetPreviewBase base = {}) noexcept;
 
     // asset을 붙잡은 편집기에 적용하지 않은 편집이 있는가다(붙잡지 않았으면 거짓). 그 에셋을 읽는
     // 다른 편집기(머티리얼 인스턴스 창)가 적용할 때까지 기다리는 데 쓴다.
@@ -66,8 +67,9 @@ public:
     UnshownEditsReason WhyUnshown(AssetId asset) const noexcept;
 
     // asset의 값을 끄는 도중에도 화면에 보인다(Docs/Design/RocksStrata 50장 STD320). 편집이 바로
-    // 보이는 에셋(머티리얼 인스턴스)의 창이 여는 동안 켜고 닫을 때 끈다. 사본을 하나씩 쿠킹하므로
-    // 쿠킹이 빠른 에셋에만 쓴다. 오류: 할당 실패(끄기는 실패하지 않는다).
+    // 보이는 에셋(머티리얼 인스턴스)의 창이 여는 동안 켜고 닫을 때 끈다. 붙잡은 에셋(머티리얼 함수
+    // 인스턴스)이면 끄는 도중의 값이 미리보기에만 보인다. 사본을 하나씩 쿠킹하므로 쿠킹이 빠른
+    // 에셋에만 쓴다. 오류: 할당 실패(끄기는 실패하지 않는다).
     Result<void> SetShownWhileEditing(AssetId asset, bool isShown) noexcept;
 
     // 저장된 에셋의 적용한 상태를 저장한 상태로 옮긴다. 셸이 프레임마다 ShellUnsavedEdits::Tick

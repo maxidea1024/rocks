@@ -51,6 +51,10 @@ public:
     // 실패(Error 로그). 새로 볼 노드에서 실패하면 앞에 보이던 대로이고, 그 밖에는 다음에 사본을 쓸
     // 때 다시 넘긴다.
     Result<void> SetUse(const AssetCopyUse& use) noexcept;
+    // 미리보기 에셋을 만드는 데 쓴 다른 에셋이 바뀌었다. 다음 프레임에 바탕(AssetPreviewBase)과
+    // 미리보기를 모두 다시 쓴다. 고치는 도중이면 끝난 뒤에 쓴다. SetLive(false)여도 쓰므로, 그때는
+    // 이 에셋의 변경도 함께 보인다. 놓았으면 무동작이다.
+    void RenewPreview() noexcept;
     // 바뀐 미리보기가 아직 화면에 가지 않았는가다(사본 쓰기, 쿠킹, 로드 — 다른 에셋을 새로 읽는
     // 동안에도 참일 수 있다). 붙잡지 않았으면 거짓이다.
     bool IsUpdating() const noexcept;

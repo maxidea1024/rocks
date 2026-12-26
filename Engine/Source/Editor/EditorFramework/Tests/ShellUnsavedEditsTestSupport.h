@@ -23,6 +23,7 @@ inline constexpr uint64 HeroEditId = 3290;
 inline constexpr uint64 OtherEditId = 3291;
 inline constexpr uint64 NewEditId = 3292;
 inline constexpr uint64 PreviewEditId = 3293;
+inline constexpr uint64 PreviewBaseEditId = 3294;
 inline constexpr StringView HeroEditPath = "/Game/ShellEdits/Hero";
 inline constexpr StringView OtherEditPath = "/Game/ShellEdits/Other";
 inline constexpr StringView NewEditPath = "/Game/ShellEdits/New";
@@ -73,6 +74,10 @@ public:
     Result<void> UsePreviewCopy(AssetId preview, AssetId original, StringView path,
                                 const AssetCopyUse& use) noexcept override {
         ++previewCalls;
+        if (preview == refusedPreview) {
+            return Result<void>::Failure(ErrorCode::IoError);
+        }
+
         return previewError == ErrorCode::None ? Keep(preview, original, path, use)
                                                : Result<void>::Failure(previewError);
     }
@@ -166,6 +171,8 @@ public:
     ErrorCode useError = ErrorCode::None;
     ErrorCode previewError = ErrorCode::None;
     ErrorCode savedError = ErrorCode::None;
+    // 이 미리보기 에셋만 거부한다(null이면 없다).
+    AssetId refusedPreview{};
     ErrorCode refreshError = ErrorCode::None;
 };
 

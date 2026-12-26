@@ -27,4 +27,13 @@ namespace rocks::editor {
 using AssetPreviewWriter = Delegate<Result<void>(EditorPackageSet& packages, AssetId asset,
                                                  AssetId preview, StringView absolutePath)>;
 
+// 미리보기 에셋이 부모로 쓰는 또 하나의 미리보기 에셋이다(머티리얼 함수 인스턴스의 바탕 — Docs/
+// Design/MaterialEditor 15.7절). asset이 비면 없다. 셸은 미리보기 에셋보다 먼저 쓴다. 붙잡은
+// 에셋을 고칠 때마다 쓰지는 않고, 처음과 AppliedEditsHold::RenewPreview 뒤에 쓴다. writer의 첫
+// AssetId는 붙잡은 에셋이고 둘째가 이 asset이다.
+struct AssetPreviewBase {
+    AssetId asset;
+    AssetPreviewWriter writer;
+};
+
 } // namespace rocks::editor

@@ -1,6 +1,6 @@
 # Rocks Strata — 50. 저장하지 않은 변경을 화면에 보이기(AP3b 상세 설계)
 
-개정 6(2026-12-26 — 끄는 동안에도 보이는 에셋). [48장](48-AssetPreview.ko.md) 48.5절 2항의 상세 설계다. 원천이 편집본을 쿠킹하는 계약은 [AssetSystem 22.10절](../AssetSystem/22-EditorPackageSource/22.10-EditedCopies.ko.md), 새 판으로 옮기는 규칙은 [49장](49-AssetRefresh.ko.md)이다. 이 장은 편집본을 언제 쓰고 지우는지를 정한다.
+개정 7(2026-12-26 — 미리보기 에셋의 바탕, 붙잡은 에셋의 끌기). [48장](48-AssetPreview.ko.md) 48.5절 2항의 상세 설계다. 원천이 편집본을 쿠킹하는 계약은 [AssetSystem 22.10절](../AssetSystem/22-EditorPackageSource/22.10-EditedCopies.ko.md), 새 판으로 옮기는 규칙은 [49장](49-AssetRefresh.ko.md)이다. 이 장은 편집본을 언제 쓰고 지우는지를 정한다.
 
 ## 50. 저장하지 않은 변경을 화면에 보이기
 
@@ -21,6 +21,8 @@
 - **STD320 끄는 도중에는 쓰지 않는다.** 거래나 끌기가 끝나지 않았으면 기다린다(자동 저장이 미루는 조건과 같다 — `AssetEditing::Autosave().AutosaveBlocked()`). 손을 떼면 쓴다.
   - 예외는 창이 `ShellAppliedEdits::SetShownWhileEditing(asset, true)`로 표시한 에셋이다. 끄는 동안에도 쓴다. 머티리얼 인스턴스 창이 쓴다. 값 하나를 바꾼 인스턴스는 쿠킹이 짧아서 끄는 동안 레벨이 따라올 수 있다. 앞의 사본이 끝나야 다음을 쓰는 규칙(STD319)은 같다.
   - 저장 전 hook은 Transaction이 열려 있으면 돌지 못한다. 그래서 끄는 동안의 사본은 맞추지 않고 쓰고, 끝나면 세대가 같아도 맞춘 사본을 한 번 더 쓴다.
+  - 붙잡은 에셋(머티리얼 함수 인스턴스)도 이렇게 정할 수 있다. 그때 끄는 도중의 값은 미리보기 에셋에만 보인다. 레벨은 적용한 상태 그대로다.
+- **미리보기 에셋의 바탕**(개정 7). 미리보기 에셋이 색인에 없는 다른 에셋을 부모로 가리킬 수 있다(`AssetPreviewBase`). 바탕을 먼저 쓰고, 보는 방식(`AssetCopyUse`)은 둘에 같이 넘긴다. 고칠 때는 미리보기만 다시 쓴다. 만드는 데 쓴 다른 에셋이 바뀌면 편집기가 `AppliedEditsHold::RenewPreview`로 둘 다 다시 쓰게 한다. 바탕을 쓰지 못하면 미리보기도 앞의 것 그대로다.
 
 ### 50.3 `ShellUnsavedEdits`
 
@@ -75,6 +77,7 @@ EditorFramework 비공개다. 셸 갱신마다 `Tick()`을 부른다. 자리는 
 |---|---|---|
 | 1 | 2026-12-23 | 설계: UE 사실, STD317–STD320, 상태마다 하는 일, 비용, 시험, AP3b1·AP3b2 |
 | 2 | 2026-12-23 | 구현: 에셋마다 묻는 `IsRefreshing`은 두지 않고 49장의 남은 일 판정을 쓴다. 끌기 판정은 자동 저장과 같다. 실패 글은 왼쪽 아래 글 상자. self-test는 연결 옮기기 |
+| 7 | 2026-12-26 | 미리보기 에셋의 바탕을 함께 씀, 붙잡은 에셋도 끄는 동안 미리보기에 보일 수 있음(MaterialEditor ME9e2) |
 | 6 | 2026-12-26 | STD320의 예외: 끄는 동안에도 보이는 에셋(MaterialEditor ME9b4) |
 | 5 | 2026-12-25 | 미리보기 사본의 용도를 다시 넘기는 일(MaterialEditor ME6b2) |
 | 4 | 2026-12-25 | STD318을 뒤집음: 머티리얼 창의 편집은 적용할 때 레벨에 보인다(MaterialEditor ME6a) |
