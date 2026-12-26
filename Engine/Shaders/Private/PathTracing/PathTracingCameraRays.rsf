@@ -1,6 +1,7 @@
 // 픽셀마다 카메라 광선을 하나 고른다(엔진 셰이더 타입 PathTracingCameraRaysCompute — Docs/Design/RayScene 10.4절, UE
 // PathTracing.usf의 카메라 광선). 자리는 폭이 pathTracingScale.x인 Gaussian 필터의 분포를 따르고, 필터의 밖은 자른다.
-// 렌즈가 있으면 렌즈의 한 점에서 쏘고, 렌즈의 가운데를 지나는 광선과 초점면에서 만난다(11.3절).
+// 렌즈가 있으면 렌즈의 한 점에서 쏘고, 렌즈의 가운데를 지나는 광선과 초점면에서 만난다(11.3절). 적응 표본에서 다 모인 픽셀은
+// 쏘지 않는다(11.4절).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
@@ -10,6 +11,7 @@
 #include "/Engine/Private/DistanceField/DistanceFieldViewRay.rsh"
 #include "/Engine/Private/Math/MathConstants.rsh"
 #include "/Engine/Private/Math/SampleWarping.rsh"
+#include "/Engine/Private/PathTracing/PathTracingAdaptive.rsh"
 #include "/Engine/Private/PathTracing/PathTracingCommon.rsh"
 #include "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldPetzval.rsh"
 #include "/Engine/Private/RayTracing/RayPath.rsh"
@@ -64,6 +66,10 @@ void PathTracingCameraRaysCompute(uint3 groupId : SV_GroupID, uint groupIndex : 
         path.direction = view.direction;
         path.width = perspective ? 0.0 : pixelWidth;
         path.spread = perspective ? pixelWidth : 0.0;
+        if (PathPixelRests(PathTracingPixelOf(slot))) {
+            path = RestingRayPath();
+        }
+
         StoreRayPath(rayPathsOutput, slot, path);
         // 유리나 물 속의 카메라는 그 매질에서 시작한다.
         StorePathMedium(rayPathsOutput, PathMediumAddress(slot), LoadPathMedium(pathTracingStartMedium, 0u));

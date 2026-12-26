@@ -44,6 +44,7 @@ TraceScopeName PathTracingAccumulatePassName("Renderer.PathTracingAccumulate");
 TraceScopeName PathTracingStartTracePassName("Renderer.PathTracingStartMediumTrace");
 TraceScopeName PathTracingStartGatherPassName("Renderer.PathTracingStartMediumGather");
 TraceScopeName PathTracingSkyTablePassName("Renderer.PathTracingSkyTable");
+TraceScopeName PathTracingStatsReducePassName("Renderer.PathTracingStatsReduce");
 TraceScopeName PathTracingCompositePassName("Renderer.PathTracingComposite");
 
 // 광선마다 가장 큰 칸이 표면이다. 띠의 줄 수를 그것으로 정한다.
@@ -78,6 +79,14 @@ graphics::PipelineBindingNames PathTracingNames() noexcept {
     names.writableTextures[5] = PathTracingBackgroundOutputName;
     names.writableBuffers[6] = PathTracingStartMediumOutputName;
     names.writableBuffers[7] = PathTracingSkyTableOutputName;
+    return names;
+}
+
+// 통계를 쓰는 CS 둘의 이름이다. 히트를 쓰지 않으므로 그 자리에 통계를 둔다.
+graphics::PipelineBindingNames PathTracingStatsNames() noexcept {
+    graphics::PipelineBindingNames names = PathTracingNames();
+    names.writableBuffers[0] = {};
+    names.writableTextures[0] = PathTracingStatsOutputName;
     return names;
 }
 
@@ -119,7 +128,8 @@ bool HasPathTracingInputs(const PathTracingInputs& inputs) noexcept {
     return inputs.renderSize.x > 0 && inputs.renderSize.y > 0 && inputs.bindings != nullptr &&
            !inputs.scene.scene.IsNull() && inputs.lighting != nullptr &&
            inputs.lighting->surfaces != nullptr && !inputs.skyCube.IsNull() &&
-           (inputs.sample == 0 || history);
+           (inputs.sample == 0 || (history && (inputs.settings.adaptiveErrorThreshold <= 0.0f ||
+                                               !inputs.historyStats.IsNull())));
 }
 
 // source가 있으면 그것을, 없으면 0만 담은 작은 버퍼를 읽는 view다.
@@ -161,6 +171,19 @@ MakePathTracingParameters(RenderGraph& graph, const PathTracingInputs& inputs,
     parameters->rayGeometries.view = inputs.scene.geometries;
     parameters->rayTriangles.view = inputs.scene.triangles;
 
+    // 적응 표본이 아니면 누적하는 CS가 쓰지 않는다. 자리만 묶는다.
+    const bool adaptive = !targets.stats.IsNull();
+    auto unused = adaptive ? Result<GraphTexture>::Success(targets.stats)
+                           : post_pass::CreateTexture(graph, IntVec2(1, 1), 1,
+                                                      graphics::PixelFormat::RGBA32Float,
+                                                      "PathTracingNoStats");
+    auto stats =
+        unused ? post_pass::CreateMipView(graph, unused.Value(), 0, graphics::ViewAccess::ReadWrite)
+               : Result<GraphTextureView>::Failure(unused.Error());
+    if (!stats) {
+        return Out::Failure(stats.Error());
+    }
+
     radia_lighting::GraphViews views(graph);
     parameters->rayHits.view = views.Read(streams.hits);
     parameters->rayHitPlaces.view = views.Read(streams.places);
@@ -172,6 +195,7 @@ MakePathTracingParameters(RenderGraph& graph, const PathTracingInputs& inputs,
     parameters->pathTracingLightsOutput.view = views.Write(streams.lights);
     parameters->pathTracingColorOutput.view = views.Write(targets.color);
     parameters->pathTracingBackgroundOutput.view = views.Write(targets.background);
+    parameters->pathTracingStatsOutput.view = stats.Value();
     // 0만 담은 매질은 매질이 없는 자리다.
     auto medium = ReadOrZeros(graph, views, targets.medium, "PathTracingNoStartMedium");
     auto skyTable = ReadOrZeros(graph, views, targets.skyTable, "PathTracingNoSkyTable");
@@ -340,23 +364,26 @@ Result<void> AddPathTracingFirstSample(const SceneGpuFrame& frame,
     return Result<void>::Success();
 }
 
-// 첫 표본은 이력을 읽지 않는다. 그 자리에 묶을 텍스처 하나를 둔다.
+// 첫 표본은 이력을 읽지 않고, 적응 표본이 아니면 통계를 읽지 않는다. 그 자리에 묶을 텍스처 하나를
+// 둔다.
 Result<void> FillPathTracingHistory(RenderGraph& graph, const PathTracingInputs& inputs,
                                     PathTracingParameters& out) noexcept {
-    if (inputs.sample != 0) {
-        out.pathTracingHistoryColor.texture = inputs.historyColor;
-        out.pathTracingHistoryBackground.texture = inputs.historyBackground;
-        return Result<void>::Success();
+    const bool continues = inputs.sample != 0;
+    const bool adaptive = continues && !inputs.historyStats.IsNull();
+    GraphTexture none;
+    if (!adaptive) {
+        auto empty = post_pass::AddEmptyTexture(graph, 1, graphics::PixelFormat::RGBA32Float,
+                                                "PathTracingNoHistory");
+        if (!empty) {
+            return Result<void>::Failure(empty.Error());
+        }
+
+        none = empty.Value();
     }
 
-    auto none = post_pass::AddEmptyTexture(graph, 1, graphics::PixelFormat::RGBA32Float,
-                                           "PathTracingNoHistory");
-    if (!none) {
-        return Result<void>::Failure(none.Error());
-    }
-
-    out.pathTracingHistoryColor.texture = none.Value();
-    out.pathTracingHistoryBackground.texture = none.Value();
+    out.pathTracingHistoryColor.texture = continues ? inputs.historyColor : none;
+    out.pathTracingHistoryBackground.texture = continues ? inputs.historyBackground : none;
+    out.pathTracingHistoryStats.texture = adaptive ? inputs.historyStats : none;
     return Result<void>::Success();
 }
 
@@ -376,6 +403,7 @@ uint32 PathTracingFlagsOf(const PathTracingInputs& inputs, uint32 trace, uint32 
     return (trace == 0 ? PathTracingPrimary : 0u) | (trace + 1 == count ? PathTracingLast : 0u) |
            (inputs.settings.approximateCaustics ? PathTracingRoughens : 0u) |
            (inputs.sample != 0 ? PathTracingBlendsHistory : 0u) |
+           (inputs.settings.adaptiveErrorThreshold > 0.0f ? PathTracingAdaptive : 0u) |
            PathTracingPartsOf(inputs.settings);
 }
 
@@ -403,6 +431,8 @@ Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingSha
     constants.pathTracingPetzval =
         shader::ShaderFloat4{lens.petzvalStrength, lens.petzvalFalloff, lens.petzvalBoxExtents[0],
                              lens.petzvalBoxExtents[1]};
+    constants.pathTracingAdaptive =
+        shader::ShaderFloat4{settings.adaptiveErrorThreshold, 0.0f, 0.0f, 0.0f};
 
     const graphics::PipelineBindingNames names = PathTracingNames();
     const ComputeGroupCount groups = WrapGroupCount(GroupsFor(rays, RayHitGroupSize));
@@ -427,7 +457,44 @@ Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingSha
     }
 
     recorder.SetParameters(&shared);
-    recorder.Add(shaders.accumulate, names, PathTracingAccumulatePassName, groups);
+    recorder.Add(shaders.accumulate, PathTracingStatsNames(), PathTracingAccumulatePassName,
+                 groups);
+    return recorder.Status();
+}
+
+// 이번 표본까지의 통계의 거친 mip을 만든다. 다음 표본이 읽는다(11.4절).
+Result<void> AddPathTracingStatsMips(const SceneGpuFrame& frame, const PathTracingShaders& shaders,
+                                     const PathTracingInputs& inputs, GraphTexture stats) noexcept {
+    RenderGraph& graph = frame.graph;
+    const graphics::PipelineBindingNames names = PathTracingStatsNames();
+    const uint32 mips = PathTracingStatsMips(inputs.renderSize);
+    PathTracingConstants constants{};
+    PathTracingRecorder recorder(frame, nullptr, constants, *inputs.bindings);
+    uint32 width = static_cast<uint32>(inputs.renderSize.x);
+    uint32 height = static_cast<uint32>(inputs.renderSize.y);
+    for (uint32 mip = 1; mip < mips; ++mip) {
+        auto* const parameters = graph.AllocateParameters<PathTracingParameters>();
+        auto source = post_pass::CreateMipView(graph, stats, mip - 1, graphics::ViewAccess::Read);
+        auto target = post_pass::CreateMipView(graph, stats, mip, graphics::ViewAccess::ReadWrite);
+        if (parameters == nullptr || !source || !target) {
+            return Result<void>::Failure(!source   ? source.Error()
+                                         : !target ? target.Error()
+                                                   : ErrorCode::OutOfMemory);
+        }
+
+        parameters->pathTracingStatsSource.view = source.Value();
+        parameters->pathTracingStatsOutput.view = target.Value();
+        const uint32 nextWidth = math::Max(width / 2, 1u);
+        const uint32 nextHeight = math::Max(height / 2, 1u);
+        constants.pathTracingControl = shader::ShaderUint4{width, height, nextWidth, nextHeight};
+        recorder.SetParameters(parameters);
+        recorder.Add(shaders.statsReduce, names, PathTracingStatsReducePassName,
+                     ComputeGroupCount{GroupsFor(nextWidth, PathTracingStatsGroupSide),
+                                       GroupsFor(nextHeight, PathTracingStatsGroupSide), 1});
+        width = nextWidth;
+        height = nextHeight;
+    }
+
     return recorder.Status();
 }
 
@@ -504,19 +571,24 @@ Result<void> OpenPathTracing(Allocator& allocator, ShaderSet& shaders,
     struct Request {
         const shader::ShaderTypeName& type;
         RadiaProbeShaderPass& target;
+        const graphics::PipelineBindingNames& names;
     };
 
     PathTracingShaders opened;
-    const Request requests[] = {{PathTracingCameraRaysComputeType, opened.cameraRays},
-                                {PathTracingTraceComputeType, opened.trace},
-                                {PathTracingShadeComputeType, opened.shade},
-                                {PathTracingAccumulateComputeType, opened.accumulate},
-                                {PathTracingStartMediumTraceComputeType, opened.startMediumTrace},
-                                {PathTracingStartMediumGatherComputeType, opened.startMediumGather},
-                                {PathTracingSkyTableComputeType, opened.skyTable}};
+    const graphics::PipelineBindingNames names = PathTracingNames();
+    const graphics::PipelineBindingNames statsNames = PathTracingStatsNames();
+    const Request requests[] = {
+        {PathTracingCameraRaysComputeType, opened.cameraRays, names},
+        {PathTracingTraceComputeType, opened.trace, names},
+        {PathTracingShadeComputeType, opened.shade, names},
+        {PathTracingAccumulateComputeType, opened.accumulate, statsNames},
+        {PathTracingStartMediumTraceComputeType, opened.startMediumTrace, names},
+        {PathTracingStartMediumGatherComputeType, opened.startMediumGather, names},
+        {PathTracingSkyTableComputeType, opened.skyTable, names},
+        {PathTracingStatsReduceComputeType, opened.statsReduce, statsNames}};
     for (const Request& request : requests) {
         auto made = radia_trace::OpenRayPass<PathTracingParameters>(
-            allocator, shaders, slots, request.type, 0, PathTracingNames(), request.target);
+            allocator, shaders, slots, request.type, 0, request.names, request.target);
         if (!made) {
             return made;
         }
@@ -567,6 +639,17 @@ uint32 PathTracingSkyNodes(uint32 levels) noexcept {
     return ((1u << (2u * (levels + 1))) - 1u) / 3u;
 }
 
+uint32 PathTracingStatsMips(IntVec2 renderSize) noexcept {
+    uint32 mips = 1;
+    int32 side = math::Min(renderSize.x, renderSize.y) / 2;
+    while (mips < PathTracingMaxStatsMips && side > 0) {
+        ++mips;
+        side /= 2;
+    }
+
+    return mips;
+}
+
 uint32 PathTracingBandRows(IntVec2 renderSize, uint64 bufferBytes) noexcept {
     if (renderSize.x <= 0 || renderSize.y <= 0) {
         return 0;
@@ -600,6 +683,17 @@ Result<PathTracingTargets> AddPathTracingPasses(const SceneGpuFrame& frame,
     PathTracingTargets targets;
     targets.color = color.Value();
     targets.background = background.Value();
+    if (inputs.settings.adaptiveErrorThreshold > 0.0f) {
+        auto stats = post_pass::CreateTexture(
+            graph, inputs.renderSize, PathTracingStatsMips(inputs.renderSize),
+            graphics::PixelFormat::RGBA32Float, "PathTracingStats");
+        if (!stats) {
+            return Out::Failure(stats.Error());
+        }
+
+        targets.stats = stats.Value();
+    }
+
     if (inputs.sample == 0) {
         if (auto made = AddPathTracingFirstSample(frame, shaders, inputs, targets); !made) {
             return Out::Failure(made.Error());
@@ -630,6 +724,12 @@ Result<PathTracingTargets> AddPathTracingPasses(const SceneGpuFrame& frame,
         auto added = AddPathTracingBand(frame, shaders, inputs, *shared.Value(), targets.skyLevels,
                                         first, math::Min(bandRows, rows - first));
         if (!added) {
+            return Out::Failure(added.Error());
+        }
+    }
+
+    if (!targets.stats.IsNull()) {
+        if (auto added = AddPathTracingStatsMips(frame, shaders, inputs, targets.stats); !added) {
             return Out::Failure(added.Error());
         }
     }

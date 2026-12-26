@@ -4,6 +4,7 @@
 #include <Platform/Memory.h>
 #include <stdio.h>
 
+#include "MaterialScenePathAdaptive.h"
 #include "MaterialScenePathDecals.h"
 #include "MaterialScenePathLens.h"
 #include "MaterialScenePathMedium.h"
@@ -31,6 +32,8 @@ using radia_test::RadiaSurfaceHit;
 // 하늘 cube와 BLAS, 셰이더가 준비되는 데 걸리는 수보다 넉넉하다.
 constexpr uint32 PathSceneWarmupFrames = 16;
 constexpr uint32 PathSceneSamples = 64;
+// 적응 표본의 픽셀이 쉴 수 있는 가장 적은 표본 수다.
+constexpr uint32 PathSceneAdaptiveSamples = 8;
 // 목표 수에 이른 뒤에 더 그리는 수다.
 constexpr uint32 PathSceneIdleFrames = 3;
 constexpr uint32 PathSceneRoomBounces = 4;
@@ -77,7 +80,7 @@ bool IsRoom(PathTracingSceneContent content) noexcept {
 bool HasEveryLight(PathTracingSceneContent content) noexcept {
     return content == PathTracingSceneContent::Lights ||
            content == PathTracingSceneContent::DirectDiffuse ||
-           content == PathTracingSceneContent::DirectSpecular;
+           content == PathTracingSceneContent::DirectSpecular || PathSceneIsAdaptive(content);
 }
 
 // 이 내용의 물체만 본 첫 히트다.
@@ -318,6 +321,8 @@ PathTracingSceneStep PathTracingSceneStepOf(uint32 frame) noexcept {
     if (frame == PathSceneWarmupFrames) {
         step.image = PathTracingSceneImage::First;
         step.cut = true;
+    } else if (frame == PathSceneWarmupFrames + PathSceneAdaptiveSamples - 1) {
+        step.image = PathTracingSceneImage::Eighth;
     } else if (frame == LastSample) {
         step.image = PathTracingSceneImage::Full;
     } else if (frame == LastSample + PathSceneIdleFrames) {
@@ -368,6 +373,10 @@ const char* PathTracingSceneName(PathTracingSceneContent content) noexcept {
         return "a mirror floor without specular bounces";
     case PathTracingSceneContent::Lens:
         return "a thin lens";
+    case PathTracingSceneContent::Adaptive:
+        return "every kind of light with adaptive sampling";
+    case PathTracingSceneContent::AdaptiveStopped:
+        return "adaptive sampling that stops early";
     case PathTracingSceneContent::Count:
         break;
     }
@@ -384,6 +393,8 @@ bool PathTracingSceneShows(PathTracingSceneContent content, uint32 object) noexc
     case PathTracingSceneContent::SunnySkyUnsampled:
     case PathTracingSceneContent::DirectDiffuse:
     case PathTracingSceneContent::DirectSpecular:
+    case PathTracingSceneContent::Adaptive:
+    case PathTracingSceneContent::AdaptiveStopped:
         return object == radia_test::RadiaSceneFloor;
     case PathTracingSceneContent::Room:
     case PathTracingSceneContent::DirectOnly:
@@ -435,6 +446,8 @@ uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept {
     case PathTracingSceneContent::Lights:
     case PathTracingSceneContent::DirectDiffuse:
     case PathTracingSceneContent::DirectSpecular:
+    case PathTracingSceneContent::Adaptive:
+    case PathTracingSceneContent::AdaptiveStopped:
         return PathTracingSceneMaxLights;
     case PathTracingSceneContent::Room:
     case PathTracingSceneContent::DirectOnly:
@@ -539,7 +552,8 @@ render::RendererSystemSettings PathTracingSceneSettings(PathTracingSceneContent 
     }
 
     settings.pathTracing.skyLightSampling = content != PathTracingSceneContent::SunnySkyUnsampled;
-
+    settings.pathTracing.adaptiveSampling = PathSceneIsAdaptive(content);
+    settings.pathTracing.adaptiveErrorThreshold = PathAdaptiveThreshold(content);
     return settings;
 }
 
@@ -585,6 +599,8 @@ void CheckPathTracingScene(PathTracingSceneContent content, const PathTracingSce
     case PathTracingSceneContent::Lens:
         CheckPathLens(run, check);
         break;
+    case PathTracingSceneContent::AdaptiveStopped:
+        break;
     default:
         CheckAgainstReference(content, run, check);
         break;
@@ -592,6 +608,10 @@ void CheckPathTracingScene(PathTracingSceneContent content, const PathTracingSce
 
     if (content == PathTracingSceneContent::Furnace) {
         CheckCoverage(run, check);
+    }
+
+    if (PathSceneIsAdaptive(content)) {
+        CheckPathAdaptive(content, run, check);
     }
 
     check(SameBytes(run.Of(PathTracingSceneImage::Full), run.Of(PathTracingSceneImage::Finished)),

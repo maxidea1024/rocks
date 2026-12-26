@@ -33,6 +33,8 @@ struct SceneGpuFrame;
 inline constexpr float PathTracingRayLength = 1.0e9f;
 // 하늘의 테이블이 갖는 가장 많은 단계다(한 변 1024칸 — 11.1.1절).
 inline constexpr uint32 PathTracingMaxSkyLevels = 10;
+// 적응 표본의 통계가 갖는 가장 많은 mip이다(11.4절).
+inline constexpr uint32 PathTracingMaxStatsMips = 5;
 
 // 열린 셰이더들이다. 엔진 집합에 없거나 장치가 받지 않으면 IsOpen이 거짓이다.
 struct PathTracingShaders {
@@ -44,6 +46,7 @@ struct PathTracingShaders {
     RadiaProbeShaderPass startMediumTrace;
     RadiaProbeShaderPass startMediumGather;
     RadiaProbeShaderPass skyTable;
+    RadiaProbeShaderPass statsReduce;
     FullscreenPixelShader composite;
     uint32 vertexEntry = NoShaderSetEntry;
 
@@ -51,7 +54,8 @@ struct PathTracingShaders {
         return cameraRays.shader.map != nullptr && trace.shader.map != nullptr &&
                shade.shader.map != nullptr && accumulate.shader.map != nullptr &&
                startMediumTrace.shader.map != nullptr && startMediumGather.shader.map != nullptr &&
-               skyTable.shader.map != nullptr && composite.IsOpen();
+               skyTable.shader.map != nullptr && statsReduce.shader.map != nullptr &&
+               composite.IsOpen();
     }
 };
 
@@ -71,6 +75,8 @@ struct PathTracingInputs {
     uint32 sample = 0;
     GraphTexture historyColor;
     GraphTexture historyBackground;
+    // settings.adaptiveErrorThreshold가 0보다 클 때만 있다.
+    GraphTexture historyStats;
     // 첫 표본이 구한 카메라의 매질이다. 그때 null이었으면 null이다.
     GraphBuffer historyMedium;
     // 첫 표본이 만든 하늘의 테이블과 그 단계 수다. 그때 없었으면 null이고 0이다.
@@ -82,6 +88,8 @@ struct PathTracingInputs {
 struct PathTracingTargets {
     GraphTexture color;
     GraphTexture background;
+    // 적응 표본의 통계다. 적응 표본이 아니면 null이다.
+    GraphTexture stats;
     // 카메라의 매질이다. 유리도 물도 없는 장면이면 null이다.
     GraphBuffer medium;
     // 하늘의 테이블과 그 단계 수다. 하늘을 광원처럼 고르지 않으면 null이고 0이다.
@@ -117,6 +125,10 @@ ROCKS_RENDERER_API uint32 PathTracingTraceCount(const PathTracingSettings& setti
 ROCKS_RENDERER_API uint32 PathTracingSkyLevels(uint32 cubeSize) noexcept;
 // 그 테이블의 마디 수다(뿌리부터 잎까지).
 ROCKS_RENDERER_API uint32 PathTracingSkyNodes(uint32 levels) noexcept;
+
+// 크기가 renderSize인 view의 통계가 갖는 mip 수다. 짧은 변이 1이 되거나 PathTracingMaxStatsMips에
+// 이르면 멈춘다.
+ROCKS_RENDERER_API uint32 PathTracingStatsMips(IntVec2 renderSize) noexcept;
 
 // 한 번에 추적하는 줄의 수다. 광선마다의 기록이 bufferBytes를 넘지 않는 가장 큰 띠이고, 한 줄도
 // 담지 못하면 0이다.

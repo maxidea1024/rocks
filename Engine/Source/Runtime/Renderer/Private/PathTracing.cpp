@@ -35,6 +35,8 @@ PathTracingSettings PathTracingSettingsOf(const PostSettings& post,
         system.maxTransparentLayers > 0 ? static_cast<uint32>(system.maxTransparentLayers) : 0u;
     settings.decalRoughnessCutoff = system.decalRoughnessCutoff;
     settings.skyLightSampling = system.skyLightSampling;
+    settings.adaptiveErrorThreshold =
+        system.adaptiveSampling ? system.adaptiveErrorThreshold : 0.0f;
     return settings;
 }
 

@@ -4,7 +4,8 @@
 // 줄, 표본 번호, 추적의 번호), pathTracingState = (광원 수, 띠의 광선 수, PathTracing* flag, 최대 튕김 수), pathTracingScale = (픽셀 필터의
 // 폭(픽셀), 튕긴 빛의 상한(0이면 자르지 않음), 광선의 길이(cm), 새 표본의 비율), pathTracingSky.x = 하늘의 테이블의 단계 수(0이면
 // 없음), pathTracingLens = (렌즈의 가로와 세로 반지름, 초점 거리(cm, 0이면 렌즈 없음), Petzval 사각형의 모서리 반경),
-// pathTracingPetzval = (세기, 감쇠 지수, 제외 사각형의 반 크기 x와 y)이다.
+// pathTracingPetzval = (세기, 감쇠 지수, 제외 사각형의 반 크기 x와 y), pathTracingAdaptive.x = 적응 표본의 오차 문턱이다.
+// PathTracingAdaptive flag가 있으면 자원 pathTracingHistoryStats도 묶는다(PathTracingAdaptive.rsh).
 #pragma once
 
 #include "/Engine/Private/Math/IntegerHash.rsh"
@@ -35,10 +36,20 @@ uint2 PathTracingPixelOf(uint slot) {
     return uint2(slot % width, PathTracingRoot.pathTracingControl.y + slot / width);
 }
 
+// 이 픽셀이 지금까지 쌓은 표본의 수다. 적응 표본은 픽셀마다 다르다(11.4절).
+uint PathTracingSampleOf(uint2 pixel) {
+    uint count = PathTracingRoot.pathTracingControl.z;
+    if (PathTracingHas(PathTracingAdaptive) && PathTracingHas(PathTracingBlendsHistory)) {
+        count = (uint)pathTracingHistoryStats.Load(int3(pixel, 0)).z;
+    }
+
+    return count;
+}
+
 // 프레임 번호를 쓰지 않으므로 같은 장면은 같은 그림이 된다.
 float2 PathTracingRandomOf(uint slot, uint salt) {
     const uint2 pixel = PathTracingPixelOf(slot);
-    return SobolOwen2D(PathTracingRoot.pathTracingControl.z, HashCombine(HashCombine(pixel.x, pixel.y), salt));
+    return SobolOwen2D(PathTracingSampleOf(pixel), HashCombine(HashCombine(pixel.x, pixel.y), salt));
 }
 
 float2 PathTracingRandom(uint slot, uint use) {
@@ -50,6 +61,17 @@ float3 LimitPathLight(float3 light) {
     const float limit = PathTracingRoot.pathTracingScale.y;
     const float brightest = max(light.x, max(light.y, light.z)) * preExposure;
     return limit > 0.0 && brightest > limit ? light * (limit / brightest) : light;
+}
+
+// 이번 표본을 쏘지 않는 픽셀의 경로다. 끝난 경로 가운데 straight가 남은 것은 이것뿐이라, 누적하는 CS가 알아본다.
+RayPath RestingRayPath() {
+    RayPath path = EndedRayPath();
+    path.straight = true;
+    return path;
+}
+
+bool IsRestingRayPath(RayPath path) {
+    return !path.alive && path.straight;
 }
 
 // 광선의 매질이 있는 byte다. 경로의 버퍼에서 모든 RayPath 뒤다.

@@ -33,6 +33,10 @@ struct PathTracingSystemSettings {
     // 하늘의 밝은 쪽으로 그림자 광선을 쏜다(11.1절). 거짓이면 빗나간 광선만 하늘을 보므로 잡음이
     // 늘고 답은 같다.
     bool skyLightSampling = true;
+    // 이미 충분히 고른 픽셀은 더 쏘지 않는다(11.4절). 톤매핑 뒤의 오차가
+    // adaptiveErrorThreshold(0보다 큼)보다 작으면 쉰다.
+    bool adaptiveSampling = false;
+    float adaptiveErrorThreshold = 0.001f;
 
     bool operator==(const PathTracingSystemSettings&) const noexcept = default;
 };

@@ -33,6 +33,9 @@ inline constexpr shader::ShaderParameterLayout SkyTableLayouts[] = {
     shader::ShaderParameterLayoutOf<SkyLightConstants>(),
     shader::ShaderParameterLayoutOf<PathTracingParameters>(),
     shader::ShaderParameterLayoutOf<PathTracingConstants>()};
+inline constexpr shader::ShaderParameterLayout StatsReduceLayouts[] = {
+    shader::ShaderParameterLayoutOf<PathTracingParameters>(),
+    shader::ShaderParameterLayoutOf<PathTracingConstants>()};
 inline constexpr shader::ShaderParameterLayout CompositeLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
@@ -72,6 +75,9 @@ inline constexpr shader::ShaderTypeDesc StartMediumGatherComputeDesc =
 inline constexpr shader::ShaderTypeDesc SkyTableComputeDesc =
     MakeType(PathTracingSkyTableComputeType, "/Engine/Private/PathTracing/PathTracingSkyTable.rsf",
              shader::ShaderStageCompute, SkyTableLayouts);
+inline constexpr shader::ShaderTypeDesc StatsReduceComputeDesc = MakeType(
+    PathTracingStatsReduceComputeType, "/Engine/Private/PathTracing/PathTracingStatsReduce.rsf",
+    shader::ShaderStageCompute, StatsReduceLayouts);
 inline constexpr shader::ShaderTypeDesc CompositePixelDesc =
     MakeType(PathTracingCompositePixelType, "/Engine/Private/PathTracing/PathTracingComposite.rsf",
              shader::ShaderStagePixel, CompositeLayouts);

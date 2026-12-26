@@ -25,6 +25,9 @@ struct PathTracingHistory {
     // 크기는 view 사각형과 같다.
     RenderHandle color;
     RenderHandle background;
+    // 적응 표본의 통계다(RGBA32Float, mip PathTracingStatsMips개 — RayScene 11.4절). 적응 표본이
+    // 아니면 null이다.
+    RenderHandle stats;
     // 카메라의 매질이다(PathTracingStartMediumBytes — 10.14.4절). 유리도 물도 없는 장면이면
     // null이다.
     RenderHandle medium;

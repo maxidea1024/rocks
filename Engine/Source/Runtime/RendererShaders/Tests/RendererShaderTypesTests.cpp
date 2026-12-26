@@ -172,7 +172,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // RT7b), 히트를 비추는 CS(8.4절 RT7c), 튕긴 광선을 쏘는 CS(8.4.7절 RT7e), 선형
     // 깊이를 적는 CS(9.2.4절 RT9a), 광선 추적 GI의 CS 다섯(9.3절 RT9b), 경로 추적의 CS 넷과 PS
     // 하나(10장 PT1), 히트에 데칼을 쌓는 CS 둘(10.15절 PT2c)이 더해졌다.
-    REQUIRE(types.Size() == 495);
+    REQUIRE(types.Size() == 496);
     CHECK(FindType("RadiaSceneDepthCompute") != nullptr);
     // 광선을 추적하지 못하는 형식은 광선 추적 GI와 경로 추적의 셰이더를 굽지 않는다.
     const StringView rayTraced[] = {"RayTracedGiRaysCompute",
@@ -187,7 +187,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                                     "PathTracingCompositePixel",
                                     "PathTracingStartMediumTraceCompute",
                                     "PathTracingStartMediumGatherCompute",
-                                    "PathTracingSkyTableCompute"};
+                                    "PathTracingSkyTableCompute",
+                                    "PathTracingStatsReduceCompute"};
     for (const StringView name : rayTraced) {
         const shader::ShaderTypeDesc* type = FindType(name);
         REQUIRE(type != nullptr);

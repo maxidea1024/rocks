@@ -64,6 +64,12 @@ Result<void> RecordPathTracing(const SceneGpuFrame& frame, ViewId view,
     auto background = frame.graph.ExportTexture(traced.background);
     history.background = background ? background.Value() : RenderHandle{};
     ErrorCode error = background ? ErrorCode::None : background.Error();
+    if (error == ErrorCode::None && !traced.stats.IsNull()) {
+        auto stats = frame.graph.ExportTexture(traced.stats);
+        history.stats = stats ? stats.Value() : RenderHandle{};
+        error = stats ? ErrorCode::None : stats.Error();
+    }
+
     if (error == ErrorCode::None) {
         auto medium = KeepBuffer(frame.graph, kept.medium, traced.medium, exported.medium);
         history.medium = medium ? medium.Value() : RenderHandle{};
@@ -81,6 +87,7 @@ Result<void> RecordPathTracing(const SceneGpuFrame& frame, ViewId view,
     if (!recorded) {
         HandBackResource(history.color, frame.retired, PathTracingImageLabel);
         HandBackResource(history.background, frame.retired, PathTracingImageLabel);
+        HandBackResource(history.stats, frame.retired, PathTracingImageLabel);
         HandBackResource(exported.medium, frame.retired, PathTracingImageLabel);
         HandBackResource(exported.skyTable, frame.retired, PathTracingImageLabel);
     }
@@ -159,6 +166,15 @@ Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffer
             return Result<void>::Failure(!color ? color.Error() : background.Error());
         }
 
+        if (!history->stats.IsNull()) {
+            auto stats = frame.graph.ImportTexture(history->stats, "PathTracingPreviousStats");
+            if (!stats) {
+                return Result<void>::Failure(stats.Error());
+            }
+
+            image.stats = stats.Value();
+        }
+
         kept = KeptPathTracingBuffers{history->medium, history->skyTable};
         auto medium = ImportKeptBuffer(frame.graph, kept.medium, "PathTracingPreviousMedium");
         auto skyTable = ImportKeptBuffer(frame.graph, kept.skyTable, "PathTracingPreviousSkyTable");
@@ -176,6 +192,7 @@ Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffer
     if (inputs.sample < inputs.settings.samplesPerPixel) {
         inputs.historyColor = image.color;
         inputs.historyBackground = image.background;
+        inputs.historyStats = image.stats;
         inputs.historyMedium = image.medium;
         inputs.historySkyTable = image.skyTable;
         inputs.historySkyLevels = image.skyLevels;

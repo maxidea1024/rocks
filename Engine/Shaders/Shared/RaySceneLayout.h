@@ -257,6 +257,9 @@ ROCKS_RAY_SCENE_CONSTANT PathTracingPartIndirectSpecular = 512u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingPartIndirectVolume = 1024u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingPartBouncedEmissive = 2048u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingScatteringParts = 2016u;
+// 픽셀마다 표본 수가 다르고, 다 모인 픽셀은 쉰다(11.4절). 표본이 PathTracingAdaptiveSamples보다 적은 픽셀은 쉬지 않는다.
+ROCKS_RAY_SCENE_CONSTANT PathTracingAdaptive = 4096u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingAdaptiveSamples = 8u;
 // 하늘의 테이블을 만드는 CS가 할 일이다(11.1.1절): 잎을 잰다, 자식 넷을 더한다, 잎에서 평균을 뺀다.
 ROCKS_RAY_SCENE_CONSTANT PathTracingSkyMeasure = 0u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingSkyGather = 1u;
@@ -267,6 +270,8 @@ ROCKS_RAY_SCENE_CONSTANT RayTriangleGroupSize = 64u;
 ROCKS_RAY_SCENE_CONSTANT RayInstanceGroupSize = 64u;
 ROCKS_RAY_SCENE_CONSTANT RayDeformGroupSize = 64u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingSkyGroupSize = 64u;
+// 한 변이다(8 × 8).
+ROCKS_RAY_SCENE_CONSTANT PathTracingStatsGroupSide = 8u;
 
 ROCKS_SHADER_STATIC_ASSERT(RayInstanceRowMask == (1u << 24u) - 1u, "the instance id has 24 bits");
 ROCKS_SHADER_STATIC_ASSERT(RayHitPlaceLit == 1u << (2u * RayHitPlaceNormalBits),

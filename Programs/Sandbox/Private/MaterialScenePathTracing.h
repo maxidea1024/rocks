@@ -13,11 +13,13 @@
 // 장면 PA(경로 추적 렌더 모드 — Docs/Design/RayScene 10장)다. 장면 RG의 카메라로 내용 열을 그리고
 // CPU가 구한 답과 견준다. 반투명 내용의 물체와 답은 MaterialScenePathTranslucency.h, 유리와 물의
 // 답은 MaterialScenePathMedium.h, 데칼과 그 답은 MaterialScenePathDecals.h, 해가 있는 하늘은
-// MaterialScenePathSky.h, 빛의 몫은 MaterialScenePathParts.h, 렌즈는 MaterialScenePathLens.h에
-// 있다. 광선을 추적하고 히트의 머티리얼을 평가하는 장치에서만 돈다.
+// MaterialScenePathSky.h, 빛의 몫은 MaterialScenePathParts.h, 렌즈는 MaterialScenePathLens.h, 적응
+// 표본은 MaterialScenePathAdaptive.h에 있다. 광선을 추적하고 히트의 머티리얼을 평가하는 장치에서만
+// 돈다.
 //
-// 내용마다 첫 표본, 목표 수까지 쌓은 그림, 다 쌓은 뒤의 그림, 다시 시작한 첫 표본을 읽는다. 난수가
-// 프레임 번호를 쓰지 않으므로 첫 표본 둘과 다 쌓은 그림 둘은 byte까지 같아야 한다.
+// 내용마다 첫 표본, 여덟째 표본까지, 목표 수까지 쌓은 그림, 다 쌓은 뒤의 그림, 다시 시작한 첫
+// 표본을 읽는다. 난수가 프레임 번호를 쓰지 않으므로 첫 표본 둘과 다 쌓은 그림 둘은 byte까지 같아야
+// 한다.
 namespace sandbox {
 
 inline constexpr rocks::render::RenderSceneId PathTracingSceneId{84, 1, 0};
@@ -56,6 +58,9 @@ enum class PathTracingSceneContent : rocks::uint8 {
     DiffuseBounces,
     // 초점면과 그 앞뒤에 놓인 상자를 렌즈로 본다.
     Lens,
+    // Lights를 적응 표본으로 그린다. 뒤의 것은 문턱이 커서 최소 표본 수에서 모두 쉰다.
+    Adaptive,
+    AdaptiveStopped,
     Count
 };
 
@@ -63,6 +68,7 @@ inline constexpr rocks::uint32 PathTracingSceneMaxLights = 5;
 
 enum class PathTracingSceneImage : rocks::uint8 {
     First,
+    Eighth,
     Full,
     Finished,
     Restarted,
@@ -70,7 +76,7 @@ enum class PathTracingSceneImage : rocks::uint8 {
     None
 };
 
-inline constexpr rocks::usize PathTracingSceneImages = 4;
+inline constexpr rocks::usize PathTracingSceneImages = 5;
 
 struct PathTracingSceneStep {
     PathTracingSceneImage image = PathTracingSceneImage::None;
@@ -103,7 +109,8 @@ PathTracingSceneSettings(PathTracingSceneContent content) noexcept;
 struct PathTracingSceneReadback {
     explicit PathTracingSceneReadback(rocks::Allocator& allocator) noexcept
         : images{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
-                 rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)} {
+                 rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
+                 rocks::Array<rocks::uint8>(allocator)} {
     }
 
     rocks::Array<rocks::uint8>& Of(PathTracingSceneImage image) noexcept {

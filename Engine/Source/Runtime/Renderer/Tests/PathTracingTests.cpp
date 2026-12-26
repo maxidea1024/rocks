@@ -128,6 +128,9 @@ TEST(PathTracing_ResetRules) {
     frame.settings.skyLightSampling = false;
     CHECK(ResetsAfter(frame));
     frame = BaseFrame();
+    frame.settings.adaptiveErrorThreshold = 0.001f;
+    CHECK(ResetsAfter(frame));
+    frame = BaseFrame();
     frame.settings.maxPathIntensity = 8.0f;
     CHECK(ResetsAfter(frame));
     frame = BaseFrame();
@@ -186,6 +189,11 @@ TEST(PathTracing_SystemSettingsOverrideTheView) {
     CHECK(!settings.emissiveMaterials);
     CHECK(!settings.approximateCaustics && settings.maxTransparentLayers == 0);
     CHECK(settings.decalRoughnessCutoff == 0.75f && !settings.skyLightSampling);
+    // 끈 적응 표본의 문턱은 누적을 다시 시작하게 하지 않는다.
+    system.adaptiveErrorThreshold = 0.25f;
+    CHECK(render::PathTracingSettingsOf(post, system) == settings);
+    system.adaptiveSampling = true;
+    CHECK(render::PathTracingSettingsOf(post, system).adaptiveErrorThreshold == 0.25f);
     system.samplesPerPixel = 64;
     system.maxBounces = -1;
     system.maxPathIntensity = -1.0f;
@@ -284,7 +292,9 @@ TEST(PathTracing_SystemSettingsFromCVars) {
                                           {"render.path_tracing.approximate_caustics", "false"},
                                           {"render.path_tracing.max_transparent_layers", "3"},
                                           {"render.path_tracing.decal_roughness_cutoff", "0.5"},
-                                          {"render.path_tracing.sky_light_sampling", "false"}};
+                                          {"render.path_tracing.sky_light_sampling", "false"},
+                                          {"render.path_tracing.adaptive_sampling", "true"},
+                                          {"render.path_tracing.adaptive_error_threshold", "0.5"}};
     for (const auto& assignment : assignments) {
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                       assignment[1]));
@@ -299,7 +309,8 @@ TEST(PathTracing_SystemSettingsFromCVars) {
                                       {"render.path_tracing.max_transparent_layers", "-1"},
                                       {"render.path_tracing.max_transparent_layers", "65"},
                                       {"render.path_tracing.decal_roughness_cutoff", "-0.1"},
-                                      {"render.path_tracing.decal_roughness_cutoff", "1.1"}};
+                                      {"render.path_tracing.decal_roughness_cutoff", "1.1"},
+                                      {"render.path_tracing.adaptive_error_threshold", "0"}};
     for (const auto& assignment : refused) {
         CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                      assignment[1]));
@@ -314,6 +325,7 @@ TEST(PathTracing_SystemSettingsFromCVars) {
     CHECK(!settings.approximateCaustics && settings.maxTransparentLayers == 3);
     CHECK(settings.decalRoughnessCutoff == 0.5f && !settings.skyLightSampling);
     CHECK(settings.emissiveMaterials == 0 && settings.referenceDepthOfField == 1);
+    CHECK(settings.adaptiveSampling && settings.adaptiveErrorThreshold == 0.5f);
 }
 
 // 반투명한 구획이 있는 장면만 지나갈 여유를 더한다(10.13.2절).
@@ -380,6 +392,14 @@ TEST(PathTracing_ViewDropsScreenSpaceLighting) {
 }
 
 // 광선마다의 기록이 버퍼에 담기는 만큼씩 줄을 나눈다.
+TEST(PathTracing_StatsStopAtTheShortSide) {
+    CHECK(render::PathTracingStatsMips(IntVec2(1920, 1080)) == render::PathTracingMaxStatsMips);
+    CHECK(render::PathTracingStatsMips(IntVec2(16, 400)) == 5);
+    CHECK(render::PathTracingStatsMips(IntVec2(400, 15)) == 4);
+    CHECK(render::PathTracingStatsMips(IntVec2(3, 3)) == 2);
+    CHECK(render::PathTracingStatsMips(IntVec2(1, 64)) == 1);
+}
+
 TEST(PathTracing_BandsFitTheBufferLimit) {
     const IntVec2 size(100, 50);
     // 표면과 그 투과다.
@@ -436,11 +456,13 @@ struct HistoryBench {
     }
 
     bool Record(uint32 view, bool colorReady = true, bool backgroundReady = true,
-                render::RenderHandle medium = {}, render::RenderHandle skyTable = {}) noexcept {
+                render::RenderHandle medium = {}, render::RenderHandle skyTable = {},
+                render::RenderHandle stats = {}) noexcept {
         render::PathTracingHistory history;
         history.view = ViewOf(view);
         history.color = Texture(colorReady);
         history.background = Texture(backgroundReady);
+        history.stats = stats;
         history.medium = medium;
         history.skyTable = skyTable;
         history.accumulation.sampleIndex = view;
@@ -515,6 +537,20 @@ TEST(PathTracingHistory_KeepsTheSkyTable) {
     CHECK(bench.retired[4] == table);
     REQUIRE(bench.Record(3, true, true, medium, bench.Buffer(false)) && bench.Begin());
     CHECK(bench.list.Find(ViewOf(3)) == nullptr && bench.retired.Size() == 11);
+}
+
+// 적응 표본의 통계는 그림과 함께 표본마다 바뀐다(11.4절).
+TEST(PathTracingHistory_ReplacesTheStats) {
+    HistoryBench bench;
+    const render::RenderHandle stats = bench.Texture(true);
+    REQUIRE(bench.Record(3, true, true, {}, {}, stats));
+    REQUIRE(bench.Record(3, true, true, {}, {}, bench.Texture(true)));
+    REQUIRE(bench.retired.Size() == 3);
+    CHECK(bench.retired[2] == stats);
+    REQUIRE(bench.AddView(3, false) && bench.Begin());
+    REQUIRE(bench.list.Find(ViewOf(3)) != nullptr);
+    REQUIRE(bench.Record(3, true, true, {}, {}, bench.Texture(false)) && bench.Begin());
+    CHECK(bench.list.Find(ViewOf(3)) == nullptr && bench.retired.Size() == 9);
 }
 
 // 끊긴 view, 사라진 view, 준비되지 않은 텍스처는 버린다. 버린 handle은 모두 놓는다.

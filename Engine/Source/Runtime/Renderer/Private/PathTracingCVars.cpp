@@ -76,6 +76,16 @@ constinit CVar<bool> SkyLightSamplingVar =
         .Help("Send shadow rays toward the bright parts of the sky. The result is the same without "
               "it, but small bright areas such as a sun in the sky cube become noisy.");
 
+constinit CVar<bool> AdaptiveSamplingVar =
+    cvar::Var("render.path_tracing.adaptive_sampling", Defaults.adaptiveSampling)
+        .Help("Stop sampling pixels that are already smooth (UE r.PathTracing.AdaptiveSampling).");
+
+constinit CVar<float> AdaptiveErrorThresholdVar =
+    cvar::Var("render.path_tracing.adaptive_error_threshold", Defaults.adaptiveErrorThreshold)
+        .Help("Adaptive sampling stops at a pixel when its error after tone mapping falls below "
+              "this value (UE r.PathTracing.AdaptiveSampling.ErrorThreshold).")
+        .Range(0.000001f, 1.0f);
+
 } // namespace path_tracing_cvars_detail
 
 Result<void> RegisterPathTracingCVars(config::ConfigContext& context) noexcept {
@@ -84,7 +94,8 @@ Result<void> RegisterPathTracingCVars(config::ConfigContext& context) noexcept {
                             cvars::FilterWidthVar, cvars::MaxPathIntensityVar,
                             cvars::EmissiveMaterialsVar, cvars::ReferenceDepthOfFieldVar,
                             cvars::ApproximateCausticsVar, cvars::MaxTransparentLayersVar,
-                            cvars::DecalRoughnessCutoffVar, cvars::SkyLightSamplingVar);
+                            cvars::DecalRoughnessCutoffVar, cvars::SkyLightSamplingVar,
+                            cvars::AdaptiveSamplingVar, cvars::AdaptiveErrorThresholdVar);
 }
 
 PathTracingSystemSettings PathTracingSystemSettingsFromCVars() noexcept {
@@ -101,6 +112,8 @@ PathTracingSystemSettings PathTracingSystemSettingsFromCVars() noexcept {
     settings.maxTransparentLayers = cvars::MaxTransparentLayersVar.Get();
     settings.decalRoughnessCutoff = cvars::DecalRoughnessCutoffVar.Get();
     settings.skyLightSampling = cvars::SkyLightSamplingVar.Get();
+    settings.adaptiveSampling = cvars::AdaptiveSamplingVar.Get();
+    settings.adaptiveErrorThreshold = cvars::AdaptiveErrorThresholdVar.Get();
     return settings;
 }
 

@@ -7,13 +7,14 @@ namespace rocks::render {
 
 namespace {
 
-constexpr usize PathTracingHistoryResources = 4;
+constexpr usize PathTracingHistoryResources = 5;
 constexpr char PathTracingHistoryLabel[] = "Path tracing history";
 
 void HandBackPathTracingHistory(PathTracingHistory& history,
                                 Array<RenderHandle>& retired) noexcept {
     HandBackResource(history.color, retired, PathTracingHistoryLabel);
     HandBackResource(history.background, retired, PathTracingHistoryLabel);
+    HandBackResource(history.stats, retired, PathTracingHistoryLabel);
     HandBackResource(history.medium, retired, PathTracingHistoryLabel);
     HandBackResource(history.skyTable, retired, PathTracingHistoryLabel);
 }
@@ -22,6 +23,7 @@ bool IsReadyPathTracingHistory(const RenderHandleTable& handles,
                                const PathTracingHistory& history) noexcept {
     return IsReadyResource(handles, history.color) &&
            IsReadyResource(handles, history.background) &&
+           (history.stats.IsNull() || IsReadyResource(handles, history.stats)) &&
            (history.medium.IsNull() || IsReadyResource(handles, history.medium)) &&
            (history.skyTable.IsNull() || IsReadyResource(handles, history.skyTable));
 }
