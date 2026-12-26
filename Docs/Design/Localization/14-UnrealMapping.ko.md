@@ -2,7 +2,7 @@
 
 | UE 5.8 | Rocks | 비고 |
 |---|---|---|
-| `FText` | `Text` | 이력 DAG, 형태 Empty·Invariant·Localized·Format·Integer(지금과 같음) |
+| `FText` | `Text` | 이력 DAG, 형태 Empty·Invariant·Localized·CodeLiteral과 조합 이력(Format·숫자·날짜 등 표기·대소문자 — 4.9절) |
 | `LOCTEXT`·`NSLOCTEXT`(I18N 281–286행) | `Loc("키", "원문")` | 매크로 없음, namespace 없음, 컴파일 때 검사 |
 | `NOTELOCTEXT`(I18N 289–302행) | `Loc("키", "원문", {.note = "...", .maxChars = N})` | 실행 파일에 넣지 않음 |
 | `INVTEXT`(I18N 308행) | `Invariant("...")` | |

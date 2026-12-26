@@ -12,7 +12,8 @@ namespace case_mapping_icu_tests_file {
 
 // Core의 언어별 대소문자 바꾸기(Core/Text/CaseMapping.h)가 vendored ICU와 같은지 본다: UE
 // FText::ToUpper·ToLower가 쓰는 u_strToUpper·u_strToLower가 기준이다(Docs/Design/Localization
-// 5.10절). ICU는 이 모듈만 링크하므로 시험이 여기 있다.
+// 5.10절). ICU를 가진 모듈이 여기라 시험도 여기 있고, ICU를 직접 부르므로 Monolithic 시험 실행
+// 파일에서만 돈다(FoundationTests.Build.cs GlobalStateDirectSources — BuildTargets 3.8절).
 namespace {
 
 struct IcuCaseRule {

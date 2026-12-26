@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/LocalizedAssetRedirects.h>
+#include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
@@ -28,7 +29,7 @@ namespace engine_assets_detail {
 class ROCKS_ENGINEASSETS_API AssetCultureGroups {
 public:
     // 찾지 못한 그룹의 색인이다.
-    static constexpr usize NotFoundIndex = ~usize{0};
+    static constexpr usize NotFoundIndex = IndexNone;
 
     explicit AssetCultureGroups(Allocator& allocator) noexcept;
 

@@ -80,7 +80,7 @@ Map 키 대상: 지금 등록·lease·codec frame은 필드당 대상 하나다(
 | Set | 15 | u32 원소 wire, u32 count, 원소 payload × count |
 | Map | 16 | u32 키 wire, u32 값 wire, u32 count, (키 payload, 값 payload) × count. 값이 Record면 u64 길이 + Record. 값이 InstancedStruct면 u64 길이 + (0이면 비어 있음, 아니면 Record) |
 | InstancedStruct | 17 | 필드 값으로는 빈 payload(0 byte) = 비어 있음, 아니면 Record(schema = 실제 struct ID, version = 저장 당시 struct 버전). ValueArray 원소·Map 값 자리에서는 u64 길이 + 같은 내용 |
-| Text | 18 | u8 형태. 0 = 비어 있음, 1 = Invariant(String), 2 = Localized(Guid textId, U64 sourceRevision, String fallback), 3 = CodeLiteral(String 키 — 비어 있지 않고 128 byte 이하, String 저장 당시 원문 — 현지화 LZ1d, [현지화](Localization/README.ko.md) 4.9절), 4 = Composed(U64 길이 + 이력 byte, 비지 않음 — Format·Integer 조합 이력, 현지화 LZ7). 그 밖은 CorruptData |
+| Text | 18 | u8 형태. 0 = 비어 있음, 1 = Invariant(String), 2 = Localized(Guid textId, U64 sourceRevision, String fallback), 3 = CodeLiteral(String 키 — 비어 있지 않고 128 byte 이하, String 저장 당시 원문 — 현지화 LZ1d, [현지화](Localization/README.ko.md) 4.9절), 4 = Composed(U64 길이 + 이력 byte, 비지 않음 — Format·숫자·대소문자 조합 이력, 현지화 LZ7·LZ12). 그 밖은 CorruptData |
 
 - ValueArray·Set·Map 원소·키·값으로 받는 tag는 Bool·U32·U64·I64·F32·F64·Guid·String·Bytes·SoftObjectReference(지금, RF 5.4절)와 InstancedStruct(17)·Text(18)이고, 자리마다 1.3절 성질 표로 좁힌다(B9a3 — 아래 "구현(B9a3)에서 정한 점"의 자리 표): Set 원소·Map 키는 실수·InstancedStruct·Text를 받지 않고, Map 값은 Record(값 struct)도 받는다. Record·RecordList·ValueArray·Optional·Set·Map은 원소·키 tag가 아니다. struct 원소 배열은 지금처럼 RecordList다.
 - reader는 tag가 schema 종류의 wire와 같은지 보고, count를 할당 전에 schema 종류의 최소 크기(InstancedStruct 8, Map 값 Record 52 = u64 길이 + Record header 44, Text 1, 그 밖은 RF 5.4절)로 남은 byte와 비교하며, count만큼 work를 먼저 청구한다.
@@ -1395,7 +1395,7 @@ Core 커밋(B9b1·B9c1·B9f1·B9i1)은 다른 단계와 독립이라 먼저 해�
 
 | 항목 | UE 5.8 | Rocks | 다른 이유 |
 |---|---|---|---|
-| 저장 | Flags + HistoryType, Base 이력은 namespace·key·source(Text.cpp:950·962-988, TextHistory.cpp:905-912), 이력 종류 여럿(TextHistory.h:24-42) | 잎 넷(비어 있음 따로)과 조합 이력 형태 하나(Format·Integer — Localization 4.9절 LZ7) | 지역화 설계 범위를 최소로 |
+| 저장 | Flags + HistoryType, Base 이력은 namespace·key·source(Text.cpp:950·962-988, TextHistory.cpp:905-912), 이력 종류 여럿(TextHistory.h:24-42) | 잎 넷(비어 있음 따로)과 조합 이력 형태 하나(Format·숫자·대소문자 — Localization 4.9절 LZ7) | 지역화 설계 범위를 최소로 |
 | 식별·재발급 | namespace + key. 편집기 저장 때 패키지 namespace가 어긋나면 새 GUID 키를 발급하고(복제한 에셋의 키 충돌 방지), 키가 비어도 발급한다. 복제(PPF_Duplicate) 중에는 발급하지 않는다(TextHistory.cpp:868-893) | TextId(Guid), 재발급 규칙은 열린 문제 | Localization Catalog 설계 |
 | invariant | HistoryType None + 문자열(Text.cpp:969·976-988) | 형태 1 | 같다 |
 | 텍스트 | `INVTEXT`·`NSLOCTEXT`(Text.cpp:2052-2059, TextHistory.cpp:1151-1176) | 명령행 Invariant, JSON 문자열·객체 | AS 13절·JSON |

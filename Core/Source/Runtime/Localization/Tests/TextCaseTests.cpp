@@ -68,6 +68,26 @@ TEST(TextCase_FollowsTheTextLanguage) {
     CHECK(Shows(Text::FromValue("I\u0301").ToLower(), ContextOf("lt", "lt"), "i\u0307\u0301"));
 }
 
+TEST(TextCase_AliasesAndRootNumbersKeepTheLanguageRules) {
+    // 별칭(ISO 639-2 세 글자)은 푼 언어의 규칙이다.
+    const Text upper = Text::FromValue("diz").ToUpper();
+    CHECK(Shows(upper, ContextOf("tur", "en"), "D\u0130Z"));
+    CHECK(Shows(upper, ContextOf("aze", "en"), "D\u0130Z"));
+
+    // 숫자 데이터가 없어 root 숫자를 쓰는 규칙도 그 언어의 대소문자다.
+    SystemAllocator allocator;
+    auto rootNumbers = CultureRules::FindWithRootNumbers(TagOf("tr"));
+    REQUIRE(rootNumbers);
+    String out(allocator);
+    REQUIRE(rootNumbers.Value().TryToUpper("i", out));
+    CHECK(out.View() == StringView("\u0130"));
+
+    // 그런 언어의 문맥(az-Arab — 숫자 데이터가 없는 문자 체계)도 같다.
+    const TextContextSnapshot arabic = ContextOf("az-Arab", "az-Arab");
+    CHECK(arabic.UsesRootNumbers());
+    CHECK(Shows(upper, arabic, "D\u0130Z"));
+}
+
 TEST(TextCase_TranslationIsMappedAfterTheLanguageSwitch) {
     constexpr StringView Source = "Quests";
     const Text upper = Text(Loc("TextCaseTest.Quests", "Quests")).ToUpper();
