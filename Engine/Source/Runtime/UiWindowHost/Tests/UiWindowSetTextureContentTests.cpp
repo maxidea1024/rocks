@@ -158,6 +158,46 @@ TEST(UiWindowHost_ChangedTextureResubmitsOnlyWindowsDrawingIt) {
     CHECK(StepTargets(windows, renderer) == 0);
 }
 
+// 머티리얼로 그린 상자의 명령에는 텍스처가 없다. 머티리얼이 읽는 텍스처의 내용이 바뀌면 그 창만
+// 다시 제출한다.
+TEST(UiWindowHost_MaterialTextureContentResubmitsDrawingWindow) {
+    SystemAllocator allocator;
+    NullUiRenderer renderer(allocator);
+    VectorImageAtlas icons(allocator, renderer);
+    UiWindowSet windows(allocator, renderer, {}, icons, {});
+    auto read = renderer.CreateRenderTarget(ContentTextureSide, ContentTextureSide,
+                                            UiTextureSampling::Image);
+    auto other = renderer.CreateRenderTarget(ContentTextureSide, ContentTextureSide,
+                                             UiTextureSampling::Image);
+    REQUIRE(read && other);
+    const UiTextureId slots[] = {read.Value()};
+    UiMaterialDesc desc;
+    desc.referencedTextureCount = 1;
+    desc.textures = Span<const UiTextureId>(slots, 1);
+    auto material = renderer.CreateMaterial(desc);
+    REQUIRE(material);
+
+    auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto image = SharedPtr<Image>::TryMake(allocator, allocator);
+    auto native = UniquePtr<FakeContentWindow>::TryMake(allocator);
+    REQUIRE(root && image && native);
+    Brush brush;
+    brush.material = material.Value();
+    brush.imageSize = {ContentImageSide, ContentImageSide};
+    REQUIRE(image.Value()->SetBrush(brush));
+    REQUIRE(root.Value()->TryAddChild(image.Value()));
+    REQUIRE(windows.Add(UniquePtr<platform::Window>(Move(native.Value())), root.Value(),
+                        Invariant("Material")));
+    CHECK(StepTargets(windows, renderer) == 1);
+    CHECK(StepTargets(windows, renderer) == 0);
+
+    renderer.NoteTextureContentChanged(other.Value());
+    CHECK(StepTargets(windows, renderer) == 0);
+    renderer.NoteTextureContentChanged(read.Value());
+    CHECK(StepTargets(windows, renderer) == 1);
+    CHECK(StepTargets(windows, renderer) == 0);
+}
+
 // UI가 스스로 올린 SVG atlas 페이지는 UI 밖 내용 변경이 아니다(41.18절 2 개정 36): 한 창이 새
 // 그림을 그려 같은 페이지에 올려도, 그 페이지를 그리는 다른 창은 다시 제출하지 않는다. 그 뒤 UI
 // 밖 텍스처 변경은 여전히 그 텍스처를 그리는 창을 다시 제출한다.

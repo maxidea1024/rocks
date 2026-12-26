@@ -1,3 +1,4 @@
+#include <Core/Math/MathUtility.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <MaterialSchema/MaterialParameterCopy.h>
@@ -389,6 +390,17 @@ void LaneUiRenderer::ClearMaterials() noexcept {
 
 usize LaneUiRenderer::LiveMaterials() const noexcept {
     return materials_.Size();
+}
+
+uint64 LaneUiRenderer::MaterialContentRevision(UiMaterialId material) const noexcept {
+    uint64 revision = 0;
+    if (const MaterialEntry* entry = materials_.Find(material)) {
+        for (const UiTextureId texture : entry->textures) {
+            revision = math::Max(revision, TextureContentRevision(texture));
+        }
+    }
+
+    return revision;
 }
 
 void LaneUiRenderer::PostMaterialTextureUpdates(UiTextureId texture) noexcept {

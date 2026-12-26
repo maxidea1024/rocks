@@ -1,5 +1,6 @@
 #include <UiCore/Rendering/SurfaceRecorder.h>
 #include <UiCore/DrawBatch.h>
+#include <UiCore/Rendering/ContentRevision.h>
 #include <UiCore/Rendering/UiSceneExtract.h>
 #include <UiCore/Rendering/ViewportSource.h>
 
@@ -219,13 +220,8 @@ bool SurfaceRecorder::CaptureChangedContent(bool materialsChanged) noexcept {
             continue;
         }
 
-        for (const DrawCommand& command : entry->batch.Commands()) {
-            if ((materialsChanged && !command.material.IsNull()) ||
-                (!command.resource.IsNull() &&
-                 renderer_.TextureContentRevision(command.resource) > textureContentSeen_)) {
-                entry->forceCapture = true;
-                break;
-            }
+        if (DrawsChangedContent(renderer_, entry->batch, textureContentSeen_, materialsChanged)) {
+            entry->forceCapture = true;
         }
     }
 

@@ -13,6 +13,7 @@
 #include <TerrainTools/Files/TerrainFileSize.h>
 #include <TerrainTools/Files/TerrainSampleImage.h>
 #include <TestSupport/Test.h>
+#include <WorldIntegration/Textures/TerrainTargetFormats.h>
 
 #include "../Private/RenderTargets/TerrainTargetImage.h"
 #include "../Private/RenderTargets/TerrainTargetPixels.h"

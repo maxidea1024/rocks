@@ -101,6 +101,7 @@ public:
     void NoteTextureContentChanged(UiTextureId texture) noexcept override;
     uint64 TextureContentRevision() const noexcept override;
     uint64 TextureContentRevision(UiTextureId texture) const noexcept override;
+    uint64 MaterialContentRevision(UiMaterialId material) const noexcept override;
     WeakPtr<UiRendererLifetime> LifetimeToken() const noexcept override;
 
     // 보류한 머티리얼 갱신을 id마다 렌더 lane 작업 하나로 보낸다(41.12절 4항). 텍스처 칸은 이때
@@ -126,7 +127,7 @@ public:
     // FSlateUTextureResource처럼 픽셀을 복사하지 않는다. 형식·mip·sRGB·swizzle은 장치 텍스처와 그
     // view가 정한다). desc는 형식 External·용도 Static·샘플 Image이고, width·height는 논리 크기다.
     // handle은 이 렌더러와 같은 RenderLane의 장치 자원이 이어진(Ready) 텍스처다. 2D인지는 호출자가
-    // 본다(UiAssetBrushes가 Texture2D만 넘긴다). ReleaseTexture·소멸자는 id만 치우고(그 id를 쓰는
+    // 본다(UiAssetBrushes가 2D 텍스처만 넘긴다). ReleaseTexture·소멸자는 id만 치우고(그 id를 쓰는
     // 머티리얼 칸은 해제가 된다) handle을 Retire하지 않는다 — 주인은 handle을 Retire하기 전에 id를
     // 놓거나 ReplaceExternalTexture로 바꾼다(이미 넘긴 프레임은 lane 규칙대로 GPU 완료 뒤
     // 회수된다). UpdateTexture· ResizeRenderTarget·RequestCapture·IsInitialUploadComplete는

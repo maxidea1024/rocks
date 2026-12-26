@@ -48,7 +48,8 @@ namespace rocks {
 // 새 판(Docs/Design/RocksStrata 49.3절): 에셋이 다시 저장되면(AssetManager::AssetRevision이 바뀐다)
 // Update가 새 판을 옆에 준비한다. 새 판이 Ready가 되고 PublishNext가 바꿀 때까지 Find는 옛 판을
 // 준다. 바꾼 뒤 옛 handle은 ReleaseRetired까지 살아 있다. 두 함수는 packet 경계를 아는 장면
-// 연결(RenderSceneConnection)만 부른다. 쿠킹한 텍스처만 있는 실행(게임)에서는 할 일이 없지만,
+// 연결(RenderSceneConnection)이 부른다. 장면 연결이 없는 호스트는 스스로 부른다(Docs/Design/
+// RenderTargetTexture 6.1절). 쿠킹한 텍스처만 있는 실행(게임)에서는 할 일이 없지만,
 // render target의 모양은 게임에서도 바뀐다.
 //
 // render target(Docs/Design/RenderTargetTexture 5장): 에셋이 RenderTargetTexture면 올리는

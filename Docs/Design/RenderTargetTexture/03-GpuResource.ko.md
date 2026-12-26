@@ -131,10 +131,12 @@ mip을 만드는 길은 쓴 곳을 따라 둘이다. 셰이더와 경로 고르�
 UI의 에셋 브러시(`UiAssetBrushes`)가 render target을 텍스처처럼 그린다(UE는 `FSlateBrush`에 `UTextureRenderTarget2D`를 넣는다).
 
 - **받는 것.** `RenderTargetTexture2D` 에셋과 실행 중 render target이다. 실행 중 render target은 `UiAssetKeyOf(RuntimeRenderTargetId)`로 키를 만들어 에셋처럼 쓴다(`image->SetAssetBrush(ui::UiAssetKeyOf(id))`). 키는 번호를 그대로 담은 값이라 저장하지 않는다. 매니페스트에 같은 id가 있으면 에셋이 먼저다.
-- 배열, cube, volume과 정수 형식은 `InvalidArgument`다. 모양을 바꾸어 정수 형식이 되면 그 브러시는 실패로 바뀌고 Warning을 남긴다. 그 텍스처를 읽는 머티리얼 브러시도 함께 실패한다.
+- 배열, cube, volume과 정수 형식은 `InvalidArgument`다. 모양을 바꾸어 정수 형식이 되면 그 브러시는 실패로 바뀌고 Warning을 남긴다. 그 텍스처를 읽는 머티리얼 브러시도 함께 실패한다. 읽을 수 있는 형식으로 돌리면 둘 다 돌아온다.
+- **다시 저장한 에셋.** 실패한 텍스처와 머티리얼도 캐시가 새 텍스처나 새 판을 내면 다시 판정한다. 머티리얼은 새 판으로 다시 만들어 UI id가 바뀐다. 텍스처가 이미 올라가 있으면 비는 프레임이 없다. 이미 만든 동적 머티리얼은 옛 판으로 남는다. GPU에 올리지 않는 텍스처로 다시 저장하면 `Unsupported`로 실패한다.
+- **수명.** 브러시는 저장소의 사용자가 되지 않는다. 만든 쪽이 갖고 있는 동안 쓰고 모양을 바꾼다. 놓으면 이미 그리던 브러시만 마지막 내용을 그린다. 저장소를 캐시에 붙이기 전에 잡은 키는 `NotFound`로 실패하고 lease가 모두 풀릴 때까지 그대로다.
 - **크기를 바꾸면** UI 텍스처 번호는 그대로이고 그 번호가 가리키는 GPU 텍스처와 크기만 바뀐다(`LaneUiRenderer::ReplaceExternalTexture`). 번호를 담아 둔 요소, 동적 머티리얼, 그리기 목록을 다시 만들지 않아도 된다. 크기가 달라졌을 때만 `Revision`이 올라 배치를 다시 잰다. 보통 텍스처의 새 판도 같은 길로 따라간다.
-- **내용이 바뀌면**(`contentRevision`) `NoteTextureContentChanged`로 알린다. 그 텍스처를 그리는 창과 표면만 다시 그린다. 배치는 다시 재지 않는다.
-- **같은 프레임의 읽기.** 게임 화면의 UI는 장면과 같은 그래프에서 그려진다. UI는 바깥 텍스처를 선언 없이 읽어 왔는데, 그 그래프가 그 텍스처를 쓰면 상태 전이가 빠진다. 그래서 UI pass는 이 그래프에 이미 들어온 텍스처(`RenderGraph::FindImportedTexture`)를 읽기로 선언한다. 명령의 텍스처와 머티리얼의 텍스처가 모두 그렇다. 자기가 그리는 대상은 뺀다.
+- **내용이 바뀌면**(`contentRevision`) `NoteTextureContentChanged`로 알린다. 그 텍스처를 그리는 창, 보관 표면, 월드 위젯만 다시 그린다. 배치는 다시 재지 않는다. 머티리얼로 그린 상자의 명령에는 텍스처가 없으므로 머티리얼이 읽는 텍스처의 번호도 함께 본다(`UiRenderer::MaterialContentRevision`, `DrawsChangedContent`).
+- **같은 프레임의 읽기.** 게임 화면의 UI는 장면과 같은 그래프에서 그려진다. UI는 바깥 텍스처를 선언 없이 읽어 왔는데, 그 그래프가 그 텍스처를 쓰면 상태 전이가 빠진다. 그래서 UI pass는 이 그래프에 이미 들어온 텍스처(`RenderGraph::FindImportedTexture`)를 읽기로 선언한다. 명령의 텍스처와 머티리얼의 텍스처가 모두 그렇다. 자기가 그리는 대상은 뺀다. 월드 위젯은 장면보다 먼저 따로 그려지므로 앞 프레임의 내용이 보인다.
 - **순서.** 옛 GPU 텍스처는 장면 연결이 놓는다. 그때는 UI의 새 handle을 실은 작업이 아직 없을 수 있지만, 놓기와 갱신이 모두 lane의 줄에 서고 UI 프레임은 갱신 뒤에 기록되므로 놓은 텍스처를 그리지 않는다.
-- **장면이 없는 호스트**(UiDemo의 갤러리)는 `TextureRenderCache::Update` 뒤에 `PublishNext`를, `UiAssetBrushes::Update` 뒤에 `ReleaseRetired`를 부른다.
+- **장면 연결이 없는 호스트**(UiDemo의 갤러리, Sandbox의 HUD만 그리는 실행)는 `TextureRenderCache::Update` 뒤에 `PublishNext`를, `UiAssetBrushes::Update` 뒤에 `ReleaseRetired`를 부른다. 만들고 있는 새 판이 있으면 쉬지 않는다.
 - 머티리얼이 아닌 이미지는 UI 셰이더의 샘플러로 읽는다. render target의 샘플러 설정은 따르지 않는다. 다른 텍스처 브러시와 같다.

@@ -464,7 +464,8 @@ bool GalleryMaterials::Tick(GalleryAssetWait wait) noexcept {
     const bool loading = assetBrushes_->Update();
     textureCache_->ReleaseRetired(replaced);
     RunSettledWaits();
-    return loading;
+    // 만들고 있는 새 판이 있으면 쉬지 않는다(통지를 받아야 바꾼다).
+    return loading || textureCache_->NextCount() != 0;
 }
 
 Result<void> GalleryMaterials::SettleAssets() noexcept {

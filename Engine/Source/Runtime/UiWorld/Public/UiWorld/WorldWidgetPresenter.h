@@ -73,6 +73,8 @@ private:
     LinearColor clear_{0.0f, 0.0f, 0.0f, 0.0f};
     // 렌더 lane이 앞 프레임의 대상을 버렸거나 Invalidate를 불러 surface_도 다시 그려야 한다.
     bool redraw_ = false;
+    // 마지막으로 본 텍스처 내용 revision이다(DrawsChangedContent).
+    uint64 textureContentSeen_ = 0;
     UiStatisticsPublisher statistics_;
 };
 

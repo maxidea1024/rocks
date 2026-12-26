@@ -1,5 +1,6 @@
 #include <UiCore/Rendering/NullUiRenderer.h>
 
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 
 namespace rocks::ui {
@@ -152,6 +153,17 @@ uint64 NullUiRenderer::TextureContentRevision(UiTextureId texture) const noexcep
     return 0;
 }
 
+uint64 NullUiRenderer::MaterialContentRevision(UiMaterialId material) const noexcept {
+    uint64 revision = 0;
+    if (const MaterialShape* shape = materials_.Find(material)) {
+        for (const UiTextureId texture : shape->textures) {
+            revision = math::Max(revision, TextureContentRevision(texture));
+        }
+    }
+
+    return revision;
+}
+
 Result<UiMaterialId> NullUiRenderer::CreateMaterial(const UiMaterialDesc& desc) noexcept {
     if (desc.textures.Size() < desc.referencedTextureCount) {
         return Result<UiMaterialId>::Failure(ErrorCode::InvalidArgument);
@@ -166,7 +178,14 @@ Result<UiMaterialId> NullUiRenderer::CreateMaterial(const UiMaterialDesc& desc) 
         lifetime_ = Move(made.Value());
     }
 
-    return materials_.TryAdd({desc.parameters.Size(), desc.referencedTextureCount});
+    MaterialShape shape(allocator_);
+    shape.parameterCount = desc.parameters.Size();
+    shape.referencedTextureCount = desc.referencedTextureCount;
+    if (auto copied = shape.textures.TryAppend(desc.textures); !copied) {
+        return Result<UiMaterialId>::Failure(copied.Error());
+    }
+
+    return materials_.TryAdd(Move(shape));
 }
 
 Result<void> NullUiRenderer::UpdateMaterial(UiMaterialId material,
@@ -182,6 +201,12 @@ Result<void> NullUiRenderer::UpdateMaterial(UiMaterialId material,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    Array<UiTextureId> copy(allocator_);
+    if (auto copied = copy.TryAppend(textures); !copied) {
+        return copied;
+    }
+
+    shape->textures = Move(copy);
     if (!shape->pending) {
         shape->pending = true;
         ++pendingMaterials_;

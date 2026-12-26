@@ -21,6 +21,9 @@ namespace rocks::ui {
 // 사용 예:
 //   auto target = scene->RenderTargets().Create(desc);
 //   image->SetAssetBrush(ui::UiAssetKeyOf(target.Value()));
+//
+// 브러시는 저장소의 사용자가 되지 않는다. 만든 쪽이 갖고 있는 동안 쓰고 모양을 바꿀 수 있고, 놓으면
+// 이미 그리던 브러시만 마지막 내용을 그린다.
 ROCKS_UIWORLD_API UiAssetKey UiAssetKeyOf(RuntimeRenderTargetId target) noexcept;
 
 // UiAssetKeyOf가 만든 키의 번호다. 그런 키가 아니면 빈 번호다.
@@ -45,7 +48,11 @@ ROCKS_UIWORLD_API RuntimeRenderTargetId RuntimeRenderTargetOf(UiAssetKey key) no
 //   텍스처는 같은 텍스처 기록(Image 키와 나눔)으로 잇는다. 모든 칸이 Ready일 때만 Ready이고,
 //   하나라도 Failed면 Failed다(원인은 그 텍스처 오류). 캐시가 요청하지 못한 칸도 Failed다. 칸
 //   텍스처도 2D만 받는다(UI 셰이더 — cube·배열·volume 칸은 InvalidArgument).
-// - 실패는 키마다 Warning 한 번이고, 마지막 lease가 풀릴 때까지 다시 읽지 않는다.
+// - 머티리얼을 다시 저장하면 새 판으로 다시 만든다(UI id가 바뀐다 — Revision을 올린다). 이미 만든
+//   동적 머티리얼은 옛 판으로 남는다.
+// - 실패는 한 번 Warning을 남기고 해석기가 다시 읽지 않는다. 캐시가 새 텍스처나 새 판을 내면(다시
+//   저장, render target의 모양 바꾸기) 다시 판정한다. 요청조차 못한 키는 마지막 lease가 풀릴
+//   때까지 실패로 남는다.
 //
 // 사용 예(게임 lane — 호스트 프레임마다 이 순서):
 //   assets.Pump();                                   // 에셋 Pump(엔진 EndFrame)
@@ -54,9 +61,8 @@ ROCKS_UIWORLD_API RuntimeRenderTargetId RuntimeRenderTargetOf(UiAssetKey key) no
 //   textures.Update();
 //   materials.Update();
 //   const bool loading = brushes.Update();           // 참이면 아직 읽는 키가 있다
-//   // 장면 연결이 없는 호스트는 textures.Update() 뒤에 textures.PublishNext(...)를,
-//   brushes.Update()
-//   // 뒤에 textures.ReleaseRetired(...)를 부른다. 있으면 연결이 부른다.
+//   // 장면 연결이 없으면 textures.Update() 뒤에 textures.PublishNext(...)를 부르고,
+//   // brushes.Update() 뒤에 textures.ReleaseRetired(...)를 부른다. 있으면 연결이 부른다.
 //   // 종료: windows.SetAssetResolver(nullptr); brushes.Shutdown(); materials.Shutdown();
 //   //       textures.Shutdown();
 //
@@ -129,6 +135,10 @@ private:
         // 텍스처의 거리장 메타다(거리장이 아니면 spread 0).
         UiAssetDistanceField distanceField{};
         UiMaterialId material = NoUiMaterial;
+        // 머티리얼을 만든 캐시의 판이다(MaterialRenderInfo::version — desc가 그 판을 빌린다).
+        uint64 version = 0;
+        // 머티리얼을 실패하게 한 칸 텍스처다(다른 까닭이면 null).
+        AssetId failedTexture;
         // 머티리얼 칸마다 텍스처 에셋(null이면 없음)과 UI id다. desc.textures가 textureIds를
         // 빌린다.
         Array<AssetId> textureAssets;
@@ -150,10 +160,18 @@ private:
     void ReleaseResources(AssetId asset, Record& record) noexcept;
     // 텍스처·머티리얼 Loading 기록을 진행한다. 바뀌었으면 참이다.
     bool UpdateTexture(AssetId asset, Record& record) noexcept;
-    // Ready 텍스처가 캐시의 새 handle, 크기, 내용을 따라간다. 상태나 크기가 바뀌었으면 참이다.
+    // 정해진 텍스처가 캐시의 새 handle, 크기, 내용을 따라간다. 실패한 것은 새 handle이 오면 다시
+    // 판정한다. 상태나 크기가 바뀌었으면 참이다.
     bool FollowTexture(AssetId asset, Record& record) noexcept;
-    // Ready 머티리얼의 칸 텍스처가 실패로 바뀌었으면 머티리얼도 실패로 바꾼다. 바꿨으면 참이다.
-    bool FollowMaterial(AssetId asset, Record& record) noexcept;
+    // 머티리얼이 칸 텍스처의 실패와 회복, 다시 저장한 판을 따라간다. 상태가 바뀌었으면
+    // 참이다. replaced에는 놓을 옛 칸 텍스처를 붙인다.
+    bool FollowMaterial(AssetId asset, Record& record, Array<AssetId>& replaced) noexcept;
+    // UI 머티리얼을 놓고 Loading으로 되돌린다.
+    void RestartMaterial(Record& record) noexcept;
+    // Update의 세 단계다. 상태나 크기가 바뀌었으면 참이다. holds는 칸 텍스처를 잡을 머티리얼이다.
+    bool UpdateTextures() noexcept;
+    bool UpdateMaterials(Array<AssetId>& holds, Array<AssetId>& replaced) noexcept;
+    bool HoldTextures(Span<const AssetId> holds) noexcept;
     // info를 UI 셰이더가 읽을 수 있는지 본다. 없으면 Failed로 바꾸고 거짓이다.
     bool CheckDrawable(AssetId asset, Record& record, const TextureRenderInfo& info) noexcept;
     // record의 handle, 크기, 거리장, 내용 번호를 info로 채운다.
