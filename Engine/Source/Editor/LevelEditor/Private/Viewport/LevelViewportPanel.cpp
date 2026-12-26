@@ -3,6 +3,7 @@
 #include "../LevelEditorLog.h"
 #include "../LevelEditorTryoutKeys.h"
 #include "../Modes/LevelModeCommands.h"
+#include "../Outliner/OutlinerLevelTarget.h"
 #include "../Selection/LevelCommandMapping.h"
 #include "../Selection/LevelEditorCommands.h"
 #include "../Selection/LevelSelectionDelete.h"
