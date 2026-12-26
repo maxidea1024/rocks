@@ -583,7 +583,7 @@ Result<TranslationSaveSummary> TranslationEditing::SaveDrafts() noexcept {
     return Outcome::Success(summary);
 }
 
-Result<TranslationSaveSummary> TranslationEditing::SaveEveryCulture() noexcept {
+Result<TranslationSaveSummary> TranslationEditing::SaveAllDrafts() noexcept {
     using Outcome = Result<TranslationSaveSummary>;
     // 아직 저장하지 못한 언어를 하나씩 연다. 저장하면 초안이 줄고, 남으면 멈추므로 끝난다.
     const CultureTag original = workspace_.Culture();
@@ -616,16 +616,6 @@ Result<TranslationSaveSummary> TranslationEditing::SaveEveryCulture() noexcept {
     }
 
     return Outcome::Success(total);
-}
-
-Result<TranslationSaveSummary> TranslationEditing::SaveAllDrafts() noexcept {
-    auto saved = SaveEveryCulture();
-    savedAll_.ExecuteIfBound();
-    return saved;
-}
-
-void TranslationEditing::SetOnSavedAll(Delegate<void()>&& callback) noexcept {
-    savedAll_ = Move(callback);
 }
 
 } // namespace rocks::editor

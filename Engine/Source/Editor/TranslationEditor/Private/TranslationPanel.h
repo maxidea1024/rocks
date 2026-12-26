@@ -1,0 +1,167 @@
+#pragma once
+
+#include "TranslationDetailsView.h"
+#include "TranslationSaveSummary.h"
+
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <Localization/CultureTag.h>
+#include <Localization/Text.h>
+#include <LocalizationTools/TranslationWorkspace.h>
+#include <UiCore/Element.h>
+#include <UiFramework/Application/Platform.h>
+
+namespace rocks::ui {
+
+class ActionButton;
+class HorizontalStack;
+class MessageDialog;
+class SearchBox;
+class SegmentedControl;
+class Switcher;
+class TextComboBox;
+class TextLabel;
+class TextShaper;
+class VerticalStack;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class MenuRegistry;
+class TranslationEditing;
+class TranslationListView;
+struct PanelSelfCheckContext;
+
+// 번역 패널이다(Docs/Design/Localization 7.10절 "LZ18b 구현 규칙" — UE Localization Dashboard와
+// Translation Editor). 위에 도구 줄과 탭, 아래에 목록과 세부가 있다. 편집 상태는 모듈이 쥐고 이
+// 화면보다 오래 산다. 패널을 닫아도 저장하지 않은 글이 남는다. UI 스레드 전용이다.
+class TranslationPanel final : public ui::Element {
+    ROCKS_UI_ELEMENT(TranslationPanel, ui::Element)
+
+public:
+    struct Args {
+        // 문구 파일을 찾을 폴더다(글은 복사한다). 프로젝트가 없으면 빈 값이다.
+        StringView engineDirectory{};
+        StringView projectDirectory{};
+        // 처음 보일 언어다. 그 언어의 폴더가 없으면 첫 언어다.
+        StringView preferredCulture{};
+    };
+
+    TranslationPanel(Allocator& allocator, SharedPtr<ui::TextShaper> shaper, ui::Platform platform,
+                     TranslationEditing& editing) noexcept;
+    ~TranslationPanel() noexcept override;
+
+    // 화면을 만들고 문구 파일을 읽는다. 파일을 읽지 못하면 까닭을 화면에 보이고 성공이다. 오류:
+    // 할당 실패, 두 번 부르면 AlreadyExists.
+    Result<void> Initialize(const Args& args) noexcept;
+
+    // 문구 파일과 언어 목록을 다시 읽는다. 저장하지 않은 글은 남는다.
+    void Reload() noexcept;
+    // 편집 상태가 밖에서 바뀐 뒤 모두 다시 보인다.
+    void Refresh() noexcept;
+    // 고른 행에 세부 단추의 일을 한다. Clear는 먼저 묻는다.
+    void Execute(TranslationDetailsCommand command) noexcept;
+    // 연 언어의 저장하지 않은 글을 모두 저장한다.
+    void SaveAll() noexcept;
+    // 한꺼번에 저장한 결과를 보인다. 쓰지 못한 것이 있으면 그 첫 행의 까닭을 세부에 보인다.
+    void ShowSaveSummary(const TranslationSaveSummary& summary) noexcept;
+
+    TranslationListView* List() const noexcept {
+        return list_.Get();
+    }
+
+    TranslationDetailsView* Details() const noexcept {
+        return details_.Get();
+    }
+
+    ui::SegmentedControl* Tabs() const noexcept {
+        return tabs_.Get();
+    }
+
+    ui::TextComboBox* CultureCombo() const noexcept {
+        return cultures_.Get();
+    }
+
+    ui::TextComboBox* AreaCombo() const noexcept {
+        return areas_.Get();
+    }
+
+    ui::SearchBox* Search() const noexcept {
+        return search_.Get();
+    }
+
+    ui::ActionButton* SaveAllButton() const noexcept {
+        return saveAll_.Get();
+    }
+
+    // 도구 줄의 완료율과 탭 오른쪽의 마지막 결과다(시험).
+    StringView ProgressText() const noexcept;
+    StringView StatusText() const noexcept;
+    // 목록 자리에 보이는 안내다. 목록이 보이면 빈 값이다.
+    StringView NoticeText() const noexcept;
+
+    // 셸 self-test 검사다. 버려도 되는 프로젝트면 문구 파일을 만들어 고치고 저장한 뒤 지운다.
+    // 실패한 검사마다 Error 로그를 남기고 거짓이다.
+    bool SelfCheck(const PanelSelfCheckContext& context, MenuRegistry& menus) noexcept;
+
+    Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
+    void ApplyTextContext(const ui::UiHostServices& host) noexcept override;
+
+private:
+    Result<SharedPtr<ui::Element>> MakeToolBar() noexcept;
+    Result<SharedPtr<ui::Element>> MakeTabRow() noexcept;
+    Result<SharedPtr<ui::Element>> MakeBody() noexcept;
+    Result<SharedPtr<ui::ActionButton>> MakeButton(TextLiteral text, TextLiteral toolTip,
+                                                   ui::VectorImageKey icon,
+                                                   Delegate<void()>&& onClicked) noexcept;
+    Text CultureLabel(usize index) const noexcept;
+    Text AreaLabel(usize index) const noexcept;
+    void OpenCulture(usize index) noexcept;
+    void Search(StringView text) noexcept;
+    // 목록에서 행을 골랐다.
+    void SelectRow(usize row) noexcept;
+    void ShowDraft() noexcept;
+    void Save(TranslationReview review, bool next) noexcept;
+    void AskToClear() noexcept;
+    void ApplyClear() noexcept;
+    // 쓰기의 결과를 보인다. 썼으면(이미 같으면) 참이다.
+    bool ShowWriteResult(const Result<TranslationWriteResult>& written) noexcept;
+    // 파일을 읽거나 쓰지 못한 까닭이다(작업 모델의 Problem).
+    Text ReadProblem() const noexcept;
+    void UpdateOptions() noexcept;
+    void UpdateCounts() noexcept;
+    void UpdateNotice() noexcept;
+    void SetStatus(const Text& text) noexcept;
+    void WarnFailure(StringView action, ErrorCode error) const noexcept;
+    bool CheckEditing(const PanelSelfCheckContext& context) noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<ui::TextShaper> shaper_;
+    ui::Platform platform_;
+    TranslationEditing& editing_;
+    String engineDirectory_;
+    String projectDirectory_;
+    String preferredCulture_;
+    SharedPtr<ui::VerticalStack> stack_;
+    SharedPtr<ui::TextComboBox> cultures_;
+    SharedPtr<ui::TextLabel> progress_;
+    SharedPtr<ui::TextComboBox> areas_;
+    SharedPtr<ui::SearchBox> search_;
+    SharedPtr<ui::ActionButton> reload_;
+    SharedPtr<ui::ActionButton> saveAll_;
+    SharedPtr<ui::SegmentedControl> tabs_;
+    SharedPtr<ui::TextLabel> status_;
+    // 0은 목록과 세부, 1은 안내 글이다.
+    SharedPtr<ui::Switcher> body_;
+    SharedPtr<ui::TextLabel> notice_;
+    SharedPtr<TranslationListView> list_;
+    SharedPtr<TranslationDetailsView> details_;
+    SharedPtr<ui::MessageDialog> dialog_;
+    // 마지막 읽기가 실패했다.
+    bool failed_ = false;
+};
+
+} // namespace rocks::editor

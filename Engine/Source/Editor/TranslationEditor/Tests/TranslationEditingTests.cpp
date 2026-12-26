@@ -256,12 +256,10 @@ TEST(TranslationEditing_SavesEveryDraft) {
     CHECK(scene.editing.OpenDraftCount() == 1);
 }
 
-// 모든 언어를 저장하면 처음 언어로 돌아온다. 남는 것이 있으면 그 언어에서 멈춘다. 끝나면 알린다.
+// 모든 언어를 저장하면 처음 언어로 돌아온다. 남는 것이 있으면 그 언어에서 멈춘다.
 TEST(TranslationEditing_SavesEveryLanguage) {
     EditingScene scene;
     REQUIRE(scene.Start());
-    uint32 told = 0;
-    scene.editing.SetOnSavedAll(Delegate<void()>::CreateLambda([&told]() noexcept { ++told; }));
     const CultureTag korean = scene.editing.Workspace().Culture();
     auto french = CultureTag::Parse("fr");
     REQUIRE(french);
@@ -271,7 +269,7 @@ TEST(TranslationEditing_SavesEveryLanguage) {
     REQUIRE(scene.editing.OpenCulture(korean));
     auto saved = scene.editing.SaveAllDrafts();
     REQUIRE(saved);
-    CHECK(saved.Value().saved == 2 && saved.Value().left == 0 && told == 1);
+    CHECK(saved.Value().saved == 2 && saved.Value().left == 0);
     CHECK(scene.editing.Workspace().Culture() == korean && scene.editing.DraftCount() == 0);
     CHECK(scene.scratch.Read("Engine/Content/Localization/fr/Beta.json5")
               .View()
@@ -282,7 +280,7 @@ TEST(TranslationEditing_SavesEveryLanguage) {
     REQUIRE(scene.editing.OpenCulture(korean));
     saved = scene.editing.SaveAllDrafts();
     REQUIRE(saved);
-    CHECK(saved.Value().left == 1 && told == 2);
+    CHECK(saved.Value().left == 1);
     CHECK(scene.editing.Workspace().Culture() == french.Value());
     CHECK(scene.editing.SelectedRow() == scene.Row("Alpha.Hello"));
 }

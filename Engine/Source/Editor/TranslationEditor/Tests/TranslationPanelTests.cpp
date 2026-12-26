@@ -1,0 +1,421 @@
+#include "TranslationEditorTestSupport.h"
+
+#include "../../SettingsEditor/Tests/SettingsViewTestShaper.h"
+#include "../Private/TranslationDetailsView.h"
+#include "../Private/TranslationListRow.h"
+#include "../Private/TranslationListView.h"
+#include "../Private/TranslationPanel.h"
+
+#include <Base/InitializerList.h>
+#include <Localization/TextContext.h>
+#include <ToolElements/Controls/ActionButton.h>
+#include <UiCore/ManualClock.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Controls/SearchBox.h>
+#include <UiFramework/Controls/SegmentedControl.h>
+#include <UiFramework/Controls/TextComboBox.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Lists/HeaderRow.h>
+#include <UiFramework/Lists/ListView.h>
+
+// 번역 패널의 화면이다(Docs/Design/Localization 7.10절 "LZ18b 구현 규칙", 10장 "번역 패널(LZ18b)"):
+// 행의 글과 그림, 고르기, 초안, 저장과 다음 행, 쓸 수 없는 행, 거르기와 정렬, 언어, 안내 글.
+using namespace rocks;
+
+namespace translation_panel_tests_file {
+
+using namespace rocks::translation_editor_test;
+using editor::TranslationColumn;
+using editor::TranslationDetailsCommand;
+using editor::TranslationTab;
+
+namespace {
+
+constexpr Vec2 PanelTestViewport{1000, 800};
+
+String* gPanelClipboard = nullptr;
+
+Result<void> WritePanelClipboard(StringView text) noexcept {
+    return gPanelClipboard != nullptr ? gPanelClipboard->TryAssign(text)
+                                      : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+// 패널 하나를 창 없는 Application에 둔 것이다.
+struct PanelScene {
+    PanelScene() noexcept : app(files.allocator), clipboard(files.allocator) {
+        gPanelClipboard = &clipboard;
+    }
+
+    ~PanelScene() noexcept {
+        app.SetRoot({});
+        gPanelClipboard = nullptr;
+    }
+
+    bool Make(StringView culture = "ko", StringView engineFolder = "Engine") {
+        Allocator& allocator = files.allocator;
+        auto shaper =
+            SharedPtr<settings_editor_test::SettingsViewTestShaper>::TryMake(allocator, allocator);
+        auto root = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+        if (!shaper || !root) {
+            return false;
+        }
+
+        auto made = SharedPtr<editor::TranslationPanel>::TryMake(
+            allocator, allocator, SharedPtr<ui::TextShaper>(shaper.Value()),
+            ui::Platform{.writeClipboardText = &WritePanelClipboard}, files.editing);
+        const String engine = files.scratch.Path(engineFolder);
+        if (!made ||
+            !made.Value()->Initialize(
+                {.engineDirectory = engine.View(), .preferredCulture = culture}) ||
+            !root.Value()->TryAddChild(made.Value())) {
+            return false;
+        }
+
+        panel = made.Value();
+        host = root.Value();
+        app.SetTextContextProvider(&texts);
+        app.SetClock(clock.Function());
+        app.SetRoot(host);
+        return Frame();
+    }
+
+    bool Frame(double seconds = 0) {
+        clock.Advance(seconds);
+        app.BeginFrame();
+        return static_cast<bool>(
+            app.UpdatePaintCache(ui::Geometry::Root(PanelTestViewport, {}), 1));
+    }
+
+    // 목록에서 행을 고른다(사용자가 누른 것과 같은 알림이 온다).
+    bool Select(StringView key) {
+        const usize row = files.Row(key);
+        return row != IndexNone &&
+               panel->List()->List()->SetItemSelection(static_cast<uint64>(row) + 1, true) &&
+               Frame();
+    }
+
+    editor::TranslationListRow* ShownRow(StringView key) const {
+        return panel->List()->FindRow(files.Row(key));
+    }
+
+    ui::EditableText& Translation() const noexcept {
+        return panel->Details()->TranslationBox()->Editor();
+    }
+
+    // 번역 상자에 친 것처럼 글을 넣는다.
+    bool Type(StringView text) {
+        return TypeInto(Translation(), text);
+    }
+
+    // 상자의 글을 모두 바꿔 친다.
+    bool TypeInto(ui::EditableText& editor, StringView text) {
+        if (!app.SetFocus(0, editor)) {
+            return false;
+        }
+
+        // 고른 글을 첫 글자가 바꾼다.
+        editor.SelectAllText();
+        auto points = text.TryCodePoints();
+        if (!points) {
+            return false;
+        }
+
+        for (const char32_t point : points.Value()) {
+            if (!app.RouteKey(0, input::InputEvent::Text(static_cast<uint32>(point)))) {
+                return false;
+            }
+        }
+
+        return Frame();
+    }
+
+    bool PressControlEnter() {
+        return app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl)) &&
+               app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter)) &&
+               app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl)) && Frame();
+    }
+
+    // 요소의 가운데를 누른다.
+    bool Click(const ui::Element& target) {
+        const ui::Geometry& place = target.GetGeometry();
+        const Vec2 at = place.render.Apply(place.size * 0.5f);
+        return app.RoutePointer({.type = ui::PointerEventType::Down, .position = at}) &&
+               app.RoutePointer({.type = ui::PointerEventType::Up, .position = at}) && Frame();
+    }
+
+    // 원문 언어로 보인다. 창보다 오래 산다.
+    SourceTextContextProvider texts;
+    EditingScene files;
+    ui::ManualClock clock;
+    ui::Application app;
+    String clipboard;
+    SharedPtr<ui::Overlay> host;
+    SharedPtr<editor::TranslationPanel> panel;
+};
+
+} // namespace
+
+// 도구 줄과 탭, 행의 글이 편집 상태와 같다. 처음에는 고른 행이 없다.
+TEST(TranslationPanel_ShowsTheTexts) {
+    PanelScene scene;
+    REQUIRE(scene.Make());
+    editor::TranslationPanel& panel = *scene.panel;
+    CHECK(panel.NoticeText().IsEmpty());
+    CHECK(panel.CultureCombo()->OptionCount() == 2);
+    CHECK(panel.CultureCombo()->SelectedText() == "ko");
+    CHECK(panel.AreaCombo()->OptionCount() == 3 && panel.AreaCombo()->SelectedIndex() == 0);
+    CHECK(panel.ProgressText() == "33% complete");
+    CHECK(!panel.SaveAllButton()->IsEnabled());
+    CHECK(panel.List()->List()->RowCount() == 6);
+
+    editor::TranslationListRow* hello = scene.ShownRow("Alpha.Hello");
+    REQUIRE(hello != nullptr);
+    CHECK(hello->CellText(TranslationColumn::Key) == "Alpha.Hello");
+    CHECK(hello->CellText(TranslationColumn::Source) == "Hello {Name}");
+    CHECK(hello->CellText(TranslationColumn::Translation).IsEmpty());
+    editor::TranslationListRow* close = scene.ShownRow("Alpha.Close");
+    REQUIRE(close != nullptr);
+    CHECK(close->CellText(TranslationColumn::Translation) == "닫기" && !close->ShowsDraft());
+}
+
+// 행을 고르면 원문과 번역, 정보가 보인다. 낡은 번역은 번역했을 때의 원문도 보인다.
+TEST(TranslationPanel_ShowsTheDetails) {
+    PanelScene scene;
+    REQUIRE(scene.Make());
+    REQUIRE(scene.Select("Alpha.Open"));
+    editor::TranslationDetailsView& details = *scene.panel->Details();
+    CHECK(details.SourceBox()->Editor().GetText() == "Open File");
+    CHECK(details.SourceBox()->Editor().IsReadOnly());
+    CHECK(scene.Translation().GetText() == "열기" && !scene.Translation().IsReadOnly());
+    // 이름과 값이 번갈아 나온다: 키, 상태, 번역했을 때의 원문, 파일.
+    REQUIRE(details.FactCount() == 8);
+    CHECK(details.FactText(1) == "Alpha.Open");
+    CHECK(details.FactText(3) == "The source text changed");
+    CHECK(details.FactText(5) == "Open");
+    CHECK(details.FactText(7).EndsWith("en/Alpha.json5:8"));
+    CHECK(!details.Button(TranslationDetailsCommand::Revert)->IsEnabled());
+    CHECK(details.Button(TranslationDetailsCommand::Clear)->IsEnabled());
+
+    REQUIRE(scene.Select("Alpha.Hello"));
+    CHECK(scene.Translation().GetText().IsEmpty() && details.MessageCount() == 0);
+    CHECK(details.FactText(5) == "Shown at startup");
+    CHECK(!details.Button(TranslationDetailsCommand::Save)->IsEnabled());
+    CHECK(!details.Button(TranslationDetailsCommand::Clear)->IsEnabled());
+}
+
+// 치는 동안 초안이 목록에 보이고 틀린 글은 바로 까닭이 보인다. 틀린 글은 저장되지 않고 초안으로
+// 남는다. 되돌리면 저장된 번역이다.
+TEST(TranslationPanel_ChecksWhileTyping) {
+    PanelScene scene;
+    REQUIRE(scene.Make());
+    REQUIRE(scene.Select("Alpha.Hello"));
+    editor::TranslationDetailsView& details = *scene.panel->Details();
+    REQUIRE(scene.Type("안녕 {Other}"));
+    CHECK(details.MessageCount() != 0);
+    CHECK(details.MessageText(0).StartsWith("The translation "));
+    CHECK(scene.panel->SaveAllButton()->IsEnabled());
+    editor::TranslationListRow* row = scene.ShownRow("Alpha.Hello");
+    REQUIRE(row != nullptr);
+    CHECK(row->ShowsDraft() && row->CellText(TranslationColumn::Translation) == "안녕 {Other}");
+
+    scene.panel->Execute(TranslationDetailsCommand::Save);
+    REQUIRE(scene.Frame());
+    CHECK(scene.files.editing.HasDraft(scene.files.Row("Alpha.Hello")));
+    CHECK(details.MessageText(0) == "Not saved. Fix the errors below and save again.");
+    CHECK(details.MessageCount() >= 2);
+
+    REQUIRE(scene.Type("안녕 {Name}"));
+    CHECK(details.MessageCount() == 0);
+    scene.panel->Execute(TranslationDetailsCommand::Revert);
+    REQUIRE(scene.Frame());
+    CHECK(scene.Translation().GetText().IsEmpty() && !scene.panel->SaveAllButton()->IsEnabled());
+    row = scene.ShownRow("Alpha.Hello");
+    REQUIRE(row != nullptr);
+    CHECK(!row->ShowsDraft() && row->CellText(TranslationColumn::Translation).IsEmpty());
+}
+
+// Ctrl+Enter는 저장하고 다음 행으로 간다. 저장한 행은 탭에 맞지 않으므로 고름이 옮겨지면 빠진다.
+// 줄바꿈은 들어가지 않는다.
+TEST(TranslationPanel_SavesAndGoesToTheNextText) {
+    PanelScene scene;
+    REQUIRE(scene.Make());
+    REQUIRE(scene.files.editing.SetTab(TranslationTab::Untranslated));
+    scene.panel->Refresh();
+    REQUIRE(scene.Frame());
+    CHECK(scene.panel->List()->List()->RowCount() == 3);
+    REQUIRE(scene.Select("Alpha.Hello"));
+    REQUIRE(scene.Type("안녕 {Name}"));
+    REQUIRE(scene.PressControlEnter());
+    CHECK(scene.files.scratch.Read(AlphaKoreanFile)
+              .View()
+              .Contains("\"text\": \"안녕 {Name}\"", StringComparison::CaseSensitive));
+    CHECK(scene.files.editing.SelectedRow() == scene.files.Row("Beta.Apple"));
+    CHECK(scene.panel->List()->List()->SelectedKey() ==
+          Optional<uint64>(static_cast<uint64>(scene.files.Row("Beta.Apple")) + 1));
+    CHECK(scene.panel->Details()->SourceBox()->Editor().GetText() == "apple");
+    CHECK(scene.panel->StatusText() == "Saved.");
+    CHECK(scene.panel->List()->List()->RowCount() == 2);
+    CHECK(scene.panel->ProgressText() == "50% complete");
+
+    // 단추로 저장하면 그 행에 머물고 목록에도 남는다.
+    REQUIRE(scene.Type("사과"));
+    scene.panel->Execute(TranslationDetailsCommand::SaveAsReviewed);
+    REQUIRE(scene.Frame());
+    CHECK(scene.files.editing.SelectedRow() == scene.files.Row("Beta.Apple"));
+    CHECK(scene.panel->List()->List()->RowCount() == 2);
+    CHECK(scene.files.editing.Workspace().Rows()[scene.files.Row("Beta.Apple")].state ==
+          TextSourceState::Reviewed);
+    REQUIRE(scene.Select("Beta.Zebra"));
+    CHECK(scene.panel->List()->List()->RowCount() == 1);
+
+    // 마지막 행이면 머문다.
+    REQUIRE(scene.Type("얼룩말"));
+    REQUIRE(scene.PressControlEnter());
+    CHECK(scene.files.editing.SelectedRow() == scene.files.Row("Beta.Zebra"));
+    CHECK(scene.panel->StatusText() == "Saved. This is the last text in the list.");
+}
+
+// 읽은 뒤 다른 프로그램이 항목을 고쳤으면 다시 읽고 까닭을 보인다. 초안은 남는다.
+TEST(TranslationPanel_TellsWhenTheFileChanged) {
+    PanelScene scene;
+    REQUIRE(scene.Make());
+    REQUIRE(scene.Select("Alpha.Close"));
+    REQUIRE(scene.Type("닫음"));
+    StringBuilder<1024> korean(TextAllocator());
+    AppendEntry(korean, "Alpha.Close", "그만", "Close", "translated");
+    WriteTexts(scene.files.scratch, "ko", "Alpha", korean.View());
+    scene.panel->Execute(TranslationDetailsCommand::Save);
+    REQUIRE(scene.Frame());
+    CHECK(scene.Translation().GetText() == "닫음");
+    CHECK(scene.panel->Details()->MessageText(0).Contains("Another program changed the file"));
+    scene.panel->Execute(TranslationDetailsCommand::Save);
+    REQUIRE(scene.Frame());
+    CHECK(scene.panel->Details()->MessageCount() == 0 && scene.panel->StatusText() == "Saved.");
+}
+
+// 손으로 고쳐야 하는 항목은 읽기 전용이고 파일의 진단이 보인다.
+TEST(TranslationPanel_ExplainsBlockedTexts) {
+    PanelScene scene;
+    WriteTexts(scene.files.scratch, "ko", "Alpha", "    \"Alpha.Close\": { text: 12 },\n");
+    REQUIRE(scene.Make());
+    REQUIRE(scene.Select("Alpha.Close"));
+    CHECK(scene.Translation().IsReadOnly());
+    REQUIRE(scene.panel->Details()->MessageCount() >= 2);
+    CHECK(scene.panel->Details()->MessageText(0).Contains("cannot be edited here"));
+    CHECK(scene.panel->Details()->MessageText(1).Contains("ko/Alpha.json5:6"));
+    for (const auto command :
+         {TranslationDetailsCommand::Save, TranslationDetailsCommand::SaveAndNext,
+          TranslationDetailsCommand::SaveAsReviewed, TranslationDetailsCommand::Clear}) {
+        CHECK(!scene.panel->Details()->Button(command)->IsEnabled());
+    }
+}
+
+// 헤더를 누르면 정렬이 바뀌고 다시 누르면 거꾸로다. 고른 행은 그대로다.
+TEST(TranslationPanel_SortsByColumn) {
+    PanelScene scene;
+    REQUIRE(scene.Make());
+    REQUIRE(scene.Select("Beta.Zebra"));
+    ui::HeaderRow& header = *scene.panel->List()->Header();
+    CHECK(header.GetSortMode(static_cast<usize>(TranslationColumn::Key)) ==
+          ui::ColumnSortMode::Ascending);
+    const usize source = static_cast<usize>(TranslationColumn::Source);
+    header.RequestSort(source);
+    REQUIRE(scene.Frame());
+    CHECK(header.GetSortMode(source) == ui::ColumnSortMode::Ascending);
+    CHECK(header.GetSortMode(static_cast<usize>(TranslationColumn::Key)) ==
+          ui::ColumnSortMode::None);
+    CHECK(scene.files.ShownKeys().View() ==
+          "Beta.Apple,Alpha.Close,Alpha.Hello,Alpha.Open,Alpha.Save,Beta.Zebra");
+    header.RequestSort(source);
+    REQUIRE(scene.Frame());
+    CHECK(header.GetSortMode(source) == ui::ColumnSortMode::Descending);
+    CHECK(scene.files.editing.Shown()[0] == scene.files.Row("Beta.Zebra"));
+    CHECK(scene.files.editing.SelectedRow() == scene.files.Row("Beta.Zebra"));
+}
+
+// 탭과 영역, 찾기가 목록을 거른다. 틀린 식은 상자에 오류가 보이고 앞 결과가 그대로다.
+TEST(TranslationPanel_FiltersTheList) {
+    PanelScene scene;
+    REQUIRE(scene.Make());
+    REQUIRE(scene.panel->AreaCombo()->Select(2, ui::SelectionCause::Pointer));
+    REQUIRE(scene.Frame());
+    CHECK(scene.files.ShownKeys().View() == "Beta.Apple,Beta.Zebra");
+    CHECK(scene.panel->AreaCombo()->SelectedText() == "Beta");
+    REQUIRE(scene.panel->AreaCombo()->Select(0, ui::SelectionCause::Pointer));
+
+    ui::EditableText& search = scene.panel->Search()->Box()->Editor();
+    REQUIRE(scene.TypeInto(search, "close"));
+    REQUIRE(scene.Frame(1.0));
+    CHECK(scene.files.ShownKeys().View() == "Alpha.Close");
+    REQUIRE(scene.TypeInto(search, "close AND ("));
+    REQUIRE(scene.Frame(1.0));
+    CHECK(scene.panel->Search()->Box()->HasError());
+    CHECK(scene.files.ShownKeys().View() == "Alpha.Close");
+    scene.panel->Search()->Clear(0);
+    REQUIRE(scene.Frame(1.0));
+    CHECK(!scene.panel->Search()->Box()->HasError());
+
+    REQUIRE(
+        scene.Click(*scene.panel->Tabs()->Segment(static_cast<usize>(TranslationTab::Completed))));
+    CHECK(scene.files.ShownKeys().View() == "Alpha.Close,Alpha.Save");
+}
+
+// 언어를 바꾸면 그 언어의 번역이 보이고 앞 언어의 초안은 남는다.
+TEST(TranslationPanel_ChangesTheLanguage) {
+    PanelScene scene;
+    REQUIRE(scene.Make());
+    REQUIRE(scene.Select("Alpha.Close"));
+    REQUIRE(scene.Type("닫음"));
+    REQUIRE(scene.panel->CultureCombo()->Select(0, ui::SelectionCause::Pointer));
+    REQUIRE(scene.Frame());
+    CHECK(scene.files.editing.Workspace().Culture().View() == "fr");
+    CHECK(scene.panel->ProgressText() == "0% complete");
+    CHECK(scene.Translation().GetText().IsEmpty());
+    CHECK(!scene.panel->SaveAllButton()->IsEnabled());
+    REQUIRE(scene.panel->CultureCombo()->Select(1, ui::SelectionCause::Pointer));
+    REQUIRE(scene.Frame());
+    CHECK(scene.Translation().GetText() == "닫음");
+    scene.panel->SaveAll();
+    REQUIRE(scene.Frame());
+    CHECK(scene.panel->StatusText() == "1 translation was saved.");
+}
+
+// 언어가 없거나 파일을 읽지 못하면 목록 대신 안내가 보인다. 고친 뒤 다시 읽으면 목록이 돌아온다.
+TEST(TranslationPanel_ExplainsAnEmptyList) {
+    PanelScene scene;
+    scene.files.scratch.MakeFolder("Other/Content/Localization/en");
+    REQUIRE(scene.Make("ko", "Other"));
+    CHECK(scene.panel->NoticeText().StartsWith("There is no language"));
+    CHECK(!scene.panel->CultureCombo()->IsEnabled());
+    CHECK(!scene.panel->Tabs()->IsEnabled());
+
+    PanelScene broken;
+    REQUIRE(broken.Make());
+    // 두 파일의 같은 키가 원문이 다르다.
+    WriteTexts(broken.files.scratch, "en", "Beta", "    \"Alpha.Close\": { source: \"Shut\" },\n");
+    broken.panel->Reload();
+    REQUIRE(broken.Frame());
+    CHECK(broken.panel->NoticeText().StartsWith("The text files could not be read."));
+    WriteTexts(broken.files.scratch, "en", "Beta", "    \"Beta.Apple\": { source: \"apple\" },\n");
+    broken.panel->Reload();
+    REQUIRE(broken.Frame());
+    CHECK(broken.panel->NoticeText().IsEmpty());
+    CHECK(broken.panel->List()->List()->RowCount() == 5);
+}
+
+// 목록에서 복사 키는 고른 행의 키를 복사한다.
+TEST(TranslationPanel_CopiesTheKey) {
+    PanelScene scene;
+    REQUIRE(scene.Make());
+    REQUIRE(scene.Select("Alpha.Save"));
+    const auto down = input::InputEvent::KeyDown(input::Key::C);
+    CHECK(scene.panel->List()
+              ->OnKeyEvent(ui::KeyEvent{.input = down, .chord = {.control = true}})
+              .IsHandled());
+    CHECK(scene.clipboard.View() == "Alpha.Save");
+}
+
+} // namespace translation_panel_tests_file

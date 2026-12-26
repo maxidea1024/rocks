@@ -6,7 +6,6 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
-#include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
@@ -84,6 +83,11 @@ public:
     // 찾기 식이다(TextFilterExpression — 키·원문·번역·메모에서 찾고 Key·Source·Translation·Note·
     // Area·State로 비교한다). 해석할 수 없으면 InvalidArgument이고 앞 식과 목록이 그대로다.
     Result<void> SetSearch(StringView text) noexcept;
+    // 지금 쓰는 찾기 식이다.
+    StringView Search() const noexcept {
+        return search_.View();
+    }
+
     Result<void> SetSortOrder(TranslationSortOrder order) noexcept;
     // 화면 언어가 바뀐 뒤 다시 정렬한다.
     Result<void> RefreshOrder() noexcept;
@@ -135,11 +139,8 @@ public:
     // 맞지 않아도 그 행은 목록에 보인다. 오류: 할당 실패.
     Result<TranslationSaveSummary> SaveDrafts() noexcept;
     // 모든 언어의 초안을 저장한다. 쓰지 못한 것이 있으면 그 언어를 연 채 멈추고, 다 썼으면 처음
-    // 언어로 돌아온다. 끝나면 SetOnSavedAll의 함수를 부른다. 오류: 할당 실패, 언어를 열지 못함.
+    // 언어로 돌아온다. 오류: 할당 실패, 언어를 열지 못함.
     Result<TranslationSaveSummary> SaveAllDrafts() noexcept;
-    // SaveAllDrafts가 끝나면 부른다(에디터를 끝내기 전 물음에서 저장했을 때 열린 화면이 다시
-    // 보인다).
-    void SetOnSavedAll(Delegate<void()>&& callback) noexcept;
 
 private:
     // 저장하지 않은 글이다.
@@ -172,7 +173,6 @@ private:
     // 쓰기의 결과를 초안에 반영한다. key는 작업 모델 밖의 글이다.
     Result<TranslationWriteResult> AfterWrite(StringView key,
                                               Result<TranslationWriteResult>&& written) noexcept;
-    Result<TranslationSaveSummary> SaveEveryCulture() noexcept;
 
     Allocator& allocator_;
     TranslationWorkspace workspace_;
@@ -186,7 +186,6 @@ private:
     String selected_;
     // 고른 행이 거르기에 맞지 않아도 목록에 남긴다(저장했거나 다시 읽은 뒤).
     bool pinned_ = false;
-    Delegate<void()> savedAll_;
 };
 
 } // namespace rocks::editor
