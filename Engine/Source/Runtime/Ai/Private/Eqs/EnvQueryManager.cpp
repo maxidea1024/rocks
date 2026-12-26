@@ -1,8 +1,14 @@
 #include "../AiLog.h"
+#include "../AiVariables.h"
+#include "Script/EnvQueryScriptContextRuntime.h"
+#include "Script/EnvQueryScriptGeneratorRuntime.h"
+#include "Script/EnvQueryScriptInstance.h"
 
 #include <Ai/AiSettings.h>
 #include <Ai/Eqs/Contexts/EnvQueryContextRegistry.h>
 #include <Ai/Eqs/EnvQueryManager.h>
+#include <Ai/Eqs/EnvQueryRecord.h>
+#include <Ai/Eqs/Script/EnvQueryScriptGenerator.generated.h>
 #include <Core/Move.h>
 #include <Object/ObjectRegistry.h>
 #include <World/World.h>
@@ -15,13 +21,6 @@ namespace rocks {
 
 namespace {
 
-// UE는 AI 시스템이 있는 게임 World에서 EQS 관리자를 만든다(AiSystem과 같은 World 종류).
-bool EnvQueryManagerWanted(const void* owner) noexcept {
-    const auto* world = static_cast<const World*>(owner);
-    const WorldKind kind = world->Kind();
-    return kind == WorldKind::Game || kind == WorldKind::Tryout || kind == WorldKind::Preview;
-}
-
 // 초 → 밀리초다(로그).
 constexpr double EqsLogMillisecondsPerSecond = 1000.0;
 
@@ -29,8 +28,11 @@ constexpr double EqsLogMillisecondsPerSecond = 1000.0;
 
 EnvQueryManager::EnvQueryManager(Allocator& allocator) noexcept
     : allocator_(allocator), timeSource_(&EnvQueryMonotonicSeconds), running_(allocator),
-      external_(allocator), templates_(allocator), contexts_(allocator) {
+      external_(allocator), templates_(allocator), contexts_(allocator),
+      scriptGenerators_(allocator), records_(allocator) {
 }
+
+EnvQueryManager::~EnvQueryManager() noexcept = default;
 
 WorldSubsystemType EnvQueryManager::Type() noexcept {
     WorldSubsystemType type;
@@ -45,7 +47,8 @@ WorldSubsystemType EnvQueryManager::Type() noexcept {
         return Result<UniquePtr<WorldSubsystem>>::Success(
             UniquePtr<WorldSubsystem>(Move(created.Value())));
     };
-    type.shouldCreate = &EnvQueryManagerWanted;
+    // AiSystem과 같은 World에 있다. 편집 World에서는 Tick하지 않는다(Docs/Design/AiRuntime 16.1절).
+    type.shouldCreate = &WorldSubsystemWithPreview;
     return type;
 }
 
@@ -81,7 +84,8 @@ void EnvQueryManager::Deinitialize(World& world) noexcept {
     }
 
     external_.Clear();
-    templates_.Clear();
+    ClearTemplateCache();
+    const auto contexts = Move(contexts_);
     contexts_.Clear();
 }
 
@@ -179,6 +183,7 @@ void EnvQueryManager::RunInstantQuery(const SharedPtr<EnvQueryInstance>& instanc
         instance->ExecuteOneStep(EnvQueryUnlimitedStepTime);
     }
 
+    StoreRecord(*instance);
     UnregisterExternalQuery(instance);
 }
 
@@ -309,12 +314,14 @@ Result<const EnvQueryRuntimeContext*> EnvQueryManager::LocalContext(const Guid& 
         }
     }
 
-    const EnvQueryContextFactory factory = FindEnvQueryContext(context);
-    if (factory == nullptr) {
-        return Found::Failure(ErrorCode::NotFound);
+    if (world_ == nullptr) {
+        return Found::Failure(ErrorCode::NotReady);
     }
 
-    auto made = factory(allocator_);
+    const EnvQueryContextFactory factory = FindEnvQueryContext(context);
+    auto made = factory != nullptr
+                    ? factory(allocator_)
+                    : EnvQueryScriptContextRuntime::Make(*world_, allocator_, context);
     if (!made) {
         return Found::Failure(made.Error());
     }
@@ -330,6 +337,137 @@ Result<const EnvQueryRuntimeContext*> EnvQueryManager::LocalContext(const Guid& 
     }
 
     return Found::Success(created);
+}
+
+void EnvQueryManager::ClearTemplateCache() noexcept {
+    // 스크립트 객체의 끝내기는 스크립트를 부를 수 있다 — 목록에서 뺀 뒤에 없앤다.
+    const Array<ScriptGeneratorEntry> removed = Move(scriptGenerators_);
+    scriptGenerators_.Clear();
+    records_.Clear();
+    templates_.Clear();
+}
+
+void EnvQueryManager::RemoveExpiredScriptGenerators() noexcept {
+    usize index = 0;
+    while (index < scriptGenerators_.Size()) {
+        if (!scriptGenerators_[index].owner.IsExpired()) {
+            ++index;
+            continue;
+        }
+
+        // 없애는 동안 목록이 바뀔 수 있으므로 처음부터 다시 본다.
+        const ScriptGeneratorEntry removed = Move(scriptGenerators_[index]);
+        static_cast<void>(scriptGenerators_.TryRemoveAt(index));
+        index = 0;
+    }
+}
+
+Result<EnvQueryScriptInstance*>
+EnvQueryManager::ScriptGenerator(const EnvQueryInstance& query,
+                                 const EnvQueryScriptGeneratorRuntime& generator) noexcept {
+    using Found = Result<EnvQueryScriptInstance*>;
+    if (shuttingDown_ || world_ == nullptr) {
+        return Found::Failure(ErrorCode::ShuttingDown);
+    }
+
+    for (const ScriptGeneratorEntry& entry : scriptGenerators_) {
+        if (entry.generator == &generator && !entry.owner.IsExpired()) {
+            return Found::Success(entry.instance.Get());
+        }
+    }
+
+    RemoveExpiredScriptGenerators();
+    auto made = EnvQueryScriptInstance::Make(*world_, allocator_, generator.ScriptClass(),
+                                             TypeIdOf<EnvQueryScriptGenerator>(),
+                                             &generator.ScriptValues(), generator.NodeName());
+    if (!made) {
+        return Found::Failure(made.Error());
+    }
+
+    EnvQueryScriptInstance* const created = made.Value().Get();
+    if (auto added = scriptGenerators_.TryPushBack(
+            ScriptGeneratorEntry{query.template_, &generator, Move(made.Value())});
+        !added) {
+        return Found::Failure(added.Error());
+    }
+
+    return Found::Success(created);
+}
+
+// --- 기록 ---
+
+bool EnvQueryManager::RecordsQueries() const noexcept {
+    return ai_variables::RecordedQueriesVar.GetOrDefault() > 0;
+}
+
+Result<void>
+EnvQueryManager::RecordsOf(ObjectHandle owner,
+                           Array<SharedPtr<const EnvQueryRecord>>& out) const noexcept {
+    const usize before = out.Size();
+    for (usize index = records_.Size(); index-- > 0;) {
+        if (!(records_[index]->owner == owner)) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(records_[index]); !pushed) {
+            (void)out.TryResize(before);
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void EnvQueryManager::StoreRecord(EnvQueryInstance& instance) noexcept {
+    const SharedPtr<const EnvQueryRecord> record = Move(instance.record_);
+    if (!record || instance.storageFailed_) {
+        return;
+    }
+
+    const EnvQueryRecord::Key key = record->QueryKey();
+    for (usize index = 0; index < records_.Size(); ++index) {
+        if (records_[index]->QueryKey() == key) {
+            (void)records_.TryRemoveAt(index);
+            break;
+        }
+    }
+
+    if (auto stored = records_.TryPushBack(record); !stored) {
+        instance.StopRecording(stored.Error());
+        return;
+    }
+
+    recordsChanged_ = true;
+    TrimRecords();
+}
+
+void EnvQueryManager::RemoveOrphanRecords() noexcept {
+    if (!recordsChanged_) {
+        return;
+    }
+
+    recordsChanged_ = false;
+    usize kept = 0;
+    for (usize index = 0; index < records_.Size(); ++index) {
+        if (!world_->Resolve<Object>(records_[index]->owner)) {
+            continue;
+        }
+
+        if (kept != index) {
+            records_[kept] = Move(records_[index]);
+        }
+
+        ++kept;
+    }
+
+    (void)records_.TryRemoveAt(kept, records_.Size() - kept);
+}
+
+void EnvQueryManager::TrimRecords() noexcept {
+    const auto limit = static_cast<usize>(ai_variables::RecordedQueriesVar.GetOrDefault());
+    if (records_.Size() > limit) {
+        (void)records_.TryRemoveAt(0, records_.Size() - limit);
+    }
 }
 
 // --- 설정 ---
@@ -379,6 +517,8 @@ void EnvQueryManager::FinishQuery(usize index, double& handlingSeconds) noexcept
 
 void EnvQueryManager::Tick() noexcept {
     CheckQueryCount();
+    TrimRecords();
+    RemoveOrphanRecords();
     double timeLeft = config_.maxAllowedTestingTime;
     int32 finishedDuringUpdate = 0;
     // 시작 때 수만큼만 돈다 — delegate가 더한 질의는 다음 Tick부터다(UE).
@@ -407,6 +547,7 @@ void EnvQueryManager::Tick() noexcept {
                     instance->hasLoggedTimeLimitWarning_ = true;
                 }
 
+                StoreRecord(*instance);
                 FinishQuery(static_cast<usize>(index), handlingSeconds);
                 ++finishedDuringUpdate;
                 ++index;

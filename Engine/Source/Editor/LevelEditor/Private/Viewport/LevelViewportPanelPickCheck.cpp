@@ -124,9 +124,10 @@ bool LevelViewportPanel::CheckPicking(const PanelSelfCheckContext& context) noex
         return false;
     }
 
-    // 넣은 요청의 결과가 모두 적용될 때까지 셸 프레임을 돌린다.
-    const auto drawUntilApplied = [this, &context](uint64 target,
-                                                   const PickCheckDeadline& deadline) noexcept {
+    // 넣은 요청의 결과가 모두 적용될 때까지 셸 프레임을 돌린다. 상한은 기다림마다 새로 잰다(앞
+    // 단계가 느려도 뒤 단계의 시간이 줄지 않게).
+    const auto drawUntilApplied = [this, &context](uint64 target) noexcept {
+        const PickCheckDeadline deadline;
         while (picking_.AppliedResults() < target) {
             if (deadline.Passed() || !context.drawFrames.Execute()) {
                 return false;
@@ -135,13 +136,12 @@ bool LevelViewportPanel::CheckPicking(const PanelSelfCheckContext& context) noex
 
         return true;
     };
-    const auto click = [this, &drawUntilApplied](IntVec2 pixel,
-                                                 const PickCheckDeadline& deadline) noexcept {
+    const auto click = [this, &drawUntilApplied](IntVec2 pixel) noexcept {
         const uint64 target = picking_.AppliedResults() + 1;
         EditorViewportClick request;
         request.pointer.pixel = Vec2d(static_cast<double>(pixel.x), static_cast<double>(pixel.y));
         interaction_->OnClick(request);
-        return drawUntilApplied(target, deadline);
+        return drawUntilApplied(target);
     };
 
     const usize undoBefore = document->History().UndoCount();
@@ -164,8 +164,7 @@ bool LevelViewportPanel::CheckPicking(const PanelSelfCheckContext& context) noex
     const IntVec2 empty(size.x / PickCheckEmptyDivisor, size.y / PickCheckEmptyDivisor);
     const IntVec2 center(size.x / 2, size.y / 2);
 
-    const PickCheckDeadline deadline;
-    expect(click(empty, deadline) && selection.Count() == 0 && outline_.Marked().IsEmpty(),
+    expect(click(empty) && selection.Count() == 0 && outline_.Marked().IsEmpty(),
            "clicking an empty spot clears the selection and its outline");
 
     // 메시가 아직 올라오지 않았으면 결과가 빈 곳이다 — 그려질 때까지 다시 누른다.
@@ -176,13 +175,12 @@ bool LevelViewportPanel::CheckPicking(const PanelSelfCheckContext& context) noex
                "the picked level viewport is captured");
     }
 
-    expect(click(empty, deadline) && selection.Count() == 0,
-           "clicking an empty spot clears the picked cube");
+    expect(click(empty) && selection.Count() == 0, "clicking an empty spot clears the picked cube");
     const uint64 target = picking_.AppliedResults() + 1;
     EditorViewportMarquee marquee;
     marquee.end = IntVec2(size.x - 1, size.y - 1);
     interaction_->OnMarquee(marquee);
-    expect(drawUntilApplied(target, deadline) && cubeSelected(),
+    expect(drawUntilApplied(target) && cubeSelected(),
            "a marquee over the viewport selects the cube");
 
     // 놓기와 선택 기록을 모두 되돌린다.
@@ -218,10 +216,10 @@ bool LevelViewportPanel::CheckPicking(const PanelSelfCheckContext& context) noex
     }
 
     const ObjectHandle trigger = selection.Elements()[0];
-    expect(click(empty, deadline) && selection.Count() == 0,
+    expect(click(empty) && selection.Count() == 0,
            "clicking an empty spot clears the trigger box selection");
     const IntVec2 wire(static_cast<int32>(edge.Value().x), static_cast<int32>(edge.Value().y));
-    expect(click(wire, deadline) && selection.Count() == 1 && selection.Contains(trigger),
+    expect(click(wire) && selection.Count() == 1 && selection.Contains(trigger),
            "clicking a trigger box wire selects the trigger box");
     if (context.capture.IsBound()) {
         expect(context.capture.Execute(PickCheckTriggerCaptureFileName),
@@ -243,7 +241,7 @@ bool LevelViewportPanel::CheckPicking(const PanelSelfCheckContext& context) noex
     }
 
     const ObjectHandle light = selection.Elements()[0];
-    expect(click(empty, deadline) && selection.Count() == 0,
+    expect(click(empty) && selection.Count() == 0,
            "clicking an empty spot clears the point light selection");
     expect(ClickUntilPicked(context, center, light),
            "clicking the point light icon selects the light");

@@ -12,12 +12,6 @@ namespace rocks::world_save {
 
 namespace {
 
-bool IsSavedField(const FieldSchema& field) noexcept {
-    return HasFlag(field.flags, FieldFlags::SaveGame) &&
-           !HasFlag(field.flags, FieldFlags::Transient) &&
-           !HasFlag(field.flags, FieldFlags::EditorOnly);
-}
-
 Result<RecordReader> OpenSavedRecord(Allocator& allocator, Span<const uint8> record,
                                      RecordHeader& header) noexcept {
     auto read = ReadRecordHeader(record);
@@ -153,6 +147,12 @@ Result<bool> MigrateSavedRecord(Allocator& allocator, const TypeLease& type, uin
 
 } // namespace
 
+bool IsSavedField(const FieldSchema& field) noexcept {
+    return HasFlag(field.flags, FieldFlags::SaveGame) &&
+           !HasFlag(field.flags, FieldFlags::Transient) &&
+           !HasFlag(field.flags, FieldFlags::EditorOnly);
+}
+
 bool HasSavedFields(const TypeLease& type) noexcept {
     for (const FieldSchema& field : type.Schema().fields) {
         if (IsSavedField(field)) {
@@ -165,7 +165,8 @@ bool HasSavedFields(const TypeLease& type) noexcept {
 
 Result<Array<uint8>> EncodeSavedFields(Allocator& allocator, ObjectRegistry& registry,
                                        const ObjectAccessContext& access, ObjectHandle object,
-                                       const SavedObjectName& name) noexcept {
+                                       const SavedObjectName& name,
+                                       Span<const Guid> leaveOut) noexcept {
     using Out = Result<Array<uint8>>;
     auto type = registry.AcquireType(access, object);
     if (!type) {
@@ -174,6 +175,10 @@ Result<Array<uint8>> EncodeSavedFields(Allocator& allocator, ObjectRegistry& reg
 
     // 포함 필터는 struct 멤버마다 표시를 요구하므로 쓰지 않고, 표시 없는 최상위 필드를 뺀다.
     Array<Guid> skipped(allocator);
+    if (auto added = skipped.TryAppend(leaveOut); !added) {
+        return Out::Failure(added.Error());
+    }
+
     for (const FieldSchema& field : type.Value().Schema().fields) {
         if (IsSavedField(field)) {
             continue;

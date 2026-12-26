@@ -30,7 +30,7 @@ SR1c는 3.1절 테이블의 SR1c 줄이다. 4장 실행기 위에 다음을 더�
 |---|---|
 | `RandomSeed`와 실행 난수 stream | SR3b(9.11절) — 첫 소비자인 전환 지연의 편차와 함께 넣었다(SRD35·SRD66) |
 | 초기 전역 매개변수(`InitialGlobalParameters`) | SR2c2(8.5절) |
-| 실행 확장(`ExecutionExtension`), 요청 소스 종류 `ExternalRequest`의 trace | SR8 |
+| 실행 확장(`ExecutionExtension`) | 두지 않는다. 다음 tick 알림은 `StateTreeTickScheduler`(9장), 사건은 `StateTreeDebugObserver`(14.2절)가 한다 |
 | 공유 event 대기열(`SharedEventQueue`), 다음 Tick 예약(`ScheduleNextTick`), task 완료 dispatcher, 약한 문맥의 비동기 요청·끝내기 | SR3 |
 
 ### 5.2 시작 인자

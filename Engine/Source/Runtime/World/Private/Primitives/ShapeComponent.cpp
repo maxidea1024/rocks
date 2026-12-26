@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -16,16 +17,40 @@ Result<void> ShapeComponent::SetLineThickness(float thickness) noexcept {
         return component_checks::Invalid();
     }
 
-    Change(lineThickness_, thickness);
-    return Result<void>::Success();
+    return AssignLineThickness(thickness);
+}
+
+void ShapeComponent::OnShapeSizeAssigned() noexcept {
+    InvalidateBounds();
+    DeferEditEffect(EditEffect::Geometry);
+}
+
+void ShapeComponent::RefreshShape() noexcept {
+    InvalidateBounds();
+    MarkRenderStateDirtyIfPresent();
 }
 
 void ShapeComponent::OnGeometryEdited() noexcept {
-    InvalidateBounds();
-    MarkRenderStateDirtyIfPresent();
+    RefreshShape();
+    RebuildEditedBody();
+    NotifyChildrenShapeChanged();
+}
+
+void ShapeComponent::ApplyShapeSize() noexcept {
+    RefreshShape();
     UpdateBodyGeometry();
     NotifyChildrenShapeChanged();
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> ShapeComponent::SettleEditedField(Guid field) noexcept {
+    if (field == GeneratedType<ShapeComponent>::NotifyId<&ShapeComponent::lineThickness_>()) {
+        return AssignLineThickness(math::Max(lineThickness_, 0.0f));
+    }
+
+    return PrimitiveComponent::SettleEditedField(field);
+}
+#endif
 
 bool ShapeComponent::WantsSystemState(SystemStateKind kind) const noexcept {
     return kind == SystemStateKind::Render || PrimitiveComponent::WantsSystemState(kind);

@@ -82,6 +82,9 @@ public:
     // 다각형은 두 끝점 가운데). 실패는 PolyArea와 같다(로그 없음 — crowd 따라가기가 매 Tick
     // 부른다).
     Result<Vec3d> PolyCenter(NavPolyRef poly) const noexcept;
+    // poly 둘레의 점을 vertices에 담는다(앞 내용은 버린다 — UE GetPolyVerts). off-mesh 연결은 두
+    // 끝점이다. 실패는 PolyArea와 같고 할당 실패가 더 있다.
+    Result<void> PolyVertices(NavPolyRef poly, Array<Vec3d>& vertices) const noexcept;
     // poly가 off-mesh 연결 다각형이면 참이고 start·end에 연결 시작·끝점을 쓴다(UE GetLinkEndPoints
     // — UE는 Detour prevRef 0 차례라 점이 거꾸로일 수 있다, 7.8절 50). 지면 다각형·무효 ref·빈
     // navmesh는 거짓이고 출력은 그대로다.

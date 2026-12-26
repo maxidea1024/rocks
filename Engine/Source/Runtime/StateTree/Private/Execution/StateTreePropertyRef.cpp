@@ -9,7 +9,7 @@ namespace rocks {
 
 Result<void> StateTreePropertyRef::Read(StateTreeExecutionContext& context,
                                         const StateTreePropertyRefType& type,
-                                        const StateTreeCopyEnd& end, void* value) const noexcept {
+                                        const PropertyCopyEnd& end, void* value) const noexcept {
     StateTreeExecutionCore* const core = context.CallbackCore();
     if (!IsBound() || core == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
@@ -20,7 +20,7 @@ Result<void> StateTreePropertyRef::Read(StateTreeExecutionContext& context,
 
 Result<void> StateTreePropertyRef::Write(StateTreeExecutionContext& context,
                                          const StateTreePropertyRefType& type,
-                                         const StateTreeCopyEnd& end,
+                                         const PropertyCopyEnd& end,
                                          const void* value) const noexcept {
     StateTreeExecutionCore* const core = context.CallbackCore();
     if (!IsBound() || core == nullptr) {

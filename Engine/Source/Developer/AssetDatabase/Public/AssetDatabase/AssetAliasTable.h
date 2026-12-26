@@ -98,7 +98,8 @@ struct AssetAliasUse {
     AssetAliasUse(AssetAliasUse&&) noexcept = default;
     AssetAliasUse& operator=(AssetAliasUse&&) noexcept = default;
 
-    // 그 항목의 옛 경로와 프로젝트 루트 상대 파일 경로(표시 이름 — 제어 문자 escape)·줄(1부터)이다.
+    // 그 항목의 옛 경로와 파일 경로·줄(1부터)이다. 파일 경로는 마운트의 표시 폴더(MountLabel)부터의
+    // 경로다("Config/Game.ini"·"Plugins/Fishing/Config/Game.ini" — 제어 문자 escape).
     String alias;
     String file;
     uint64 line = 0;
@@ -125,9 +126,9 @@ class ROCKS_ASSETDATABASE_API AssetAliasTable {
 public:
     // layout은 빌린다(표보다 오래 산다). maxEntries는 항목 수 상한이다(읽기·쓰기 — 시험이 줄여
     // 경계를 본다, 기본 MaxAssetAliases). mount는 표의 마운트다(Docs/Design/AssetSystem 4.7절 5
-    // "EC1b 구현 세부" 3): `/Game`은 `<프로젝트>/Config/AssetAliases.json`, `/Engine`은
-    // `<엔진>/Config/AssetAliases.json`이고 항목 경로는 그 마운트여야 한다. 배치에 그 마운트가
-    // 없으면 Load는 빈 표이고 Write·Restore·Prune은 InvalidArgument다.
+    // "EC1b 구현 세부" 3, 4.8절 7): 파일은 그 마운트의 Config(ProjectLayout::MountConfigDirectory)
+    // 아래고 항목 경로는 그 마운트여야 한다. 배치에 그 마운트가 없으면 Load는 빈 표이고
+    // Write·Restore·Prune은 InvalidArgument다.
     AssetAliasTable(Allocator& allocator, const ProjectLayout& layout,
                     usize maxEntries = MaxAssetAliases,
                     AssetMount mount = AssetMount::Game) noexcept;
@@ -164,8 +165,8 @@ public:
     // 엔진 표 — 4.7절 5). 오류: Load의 오류, 대조 읽기 IO.
     Result<void> Refresh(platform::FileSystem& files, AssetDiagnostic* failure = nullptr) noexcept;
 
-    // `/Engine` 표 쓰기(Write·Restore·Prune)가 확인할 엔진 쓰기 잠금이다(빌림 — 엔진 전용 배치는
-    // 프로젝트 잠금이 곧 엔진 잠금이라 없어도 된다). 엔진 잠금을 쥐지 않은 쓰기는
+    // 엔진 소유 마운트의 표 쓰기(Write·Restore·Prune)가 확인할 엔진 쓰기 잠금이다(빌림 — 엔진 전용
+    // 배치는 프로젝트 잠금이 곧 엔진 잠금이라 없어도 된다). 엔진 잠금을 쥐지 않은 쓰기는
     // InvalidArgument다.
     void SetEngineLock(const AssetDatabaseLock* lock) noexcept {
         engineLock_ = lock;

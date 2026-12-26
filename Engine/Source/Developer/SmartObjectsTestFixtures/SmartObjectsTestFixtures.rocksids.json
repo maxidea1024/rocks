@@ -1,0 +1,194 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestCheckedData::level",
+      "id": "7952a9a7e37748e595484504738e2c6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestIntrudingUser::slotHandle",
+      "id": "b278a8d6ab4b437dac6e1a65e98e3423",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestIntrudingUser::smartObjectActor",
+      "id": "224e6046f38d43128454cc9b8fd1b0a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestIntrudingUser::smartObjectHandle",
+      "id": "335dc5aa5d534376b5d6204a9191137a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestIntrudingUser::userActor",
+      "id": "c83df46dda5e4746a4edfa344adc3b71",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestMoodUser::mood",
+      "id": "7d03922200804fa399df25e4c9b7424e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestMoodUser::otherMood",
+      "id": "b589166152784410ba458ebe81960967",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestMoodUser::slotHandle",
+      "id": "9207c7ddc2af4a20b16ff344d06a68f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestMoveOnlyData::price",
+      "id": "cc99a13cfd664a079e6cfba3f9bd6fff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestSlotBehavior::failCreate",
+      "id": "fd73378b81e347f8ad03d441d8808465",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestSlotBehavior::marker",
+      "id": "d3b442b672da4175b470dfb87d6bddac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestSlotBehavior::returnNull",
+      "id": "27ad14a61ede43c0b7b8a13d5ffec667",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestSlotData::handle",
+      "id": "ff8b4b45f1b2463aa26b3eb820371adb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestSlotData::price",
+      "id": "f15c9b4bb96e4edea19ba8741471545f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestAbstractFilter",
+      "id": "24b51b9f8b2541fb9342ca51a8768ede",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestCheckedData",
+      "id": "3b36d8fc3ec54a22966e7cec99d46a80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestEditorSmartObjectComponent",
+      "id": "62373eee0e2d41bbad8b2198cac008d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestIntrudingUser",
+      "id": "518e447574784e22b6b91de9dfc96b70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestMoodSchema",
+      "id": "549c05b3122f44e9908261378bfa1901",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestMoodUser",
+      "id": "e92c2c6131b54801a48e62304bf8a5d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestMoveOnlyData",
+      "id": "df093a2de23f4b33b98378dd0893be41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestOtherBehavior",
+      "id": "efaa210efb1d4d19aabad8c8172c1b9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestSitBehavior",
+      "id": "cadee61ad1d44651969be82f50bf8404",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestSlotBehavior",
+      "id": "7e996f75a1e64c9ebe07c6e616643b47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestSlotData",
+      "id": "36ac48291e624321a3ba368d3b184cc4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestSlotFilter",
+      "id": "ee273e4d2fb74d4ca631fd97bab11ad2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestWideFilter",
+      "id": "b8dedeea22d1425db00469bc88bb6d68",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

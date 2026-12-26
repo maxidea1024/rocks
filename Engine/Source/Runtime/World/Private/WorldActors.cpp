@@ -12,6 +12,7 @@
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/ScriptCreationScope.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
 #include <World/WorldSaveSource.h>
@@ -39,6 +40,12 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     if (!CanMutate()) {
         return Result<ObjectHandle>::Failure(
             state_ == WorldState::Created ? ErrorCode::InvalidArgument : ErrorCode::ShuttingDown);
+    }
+
+    // 스크립트 안에서 부른 생성이면 새 객체의 생성 hook이 그 조각 안에서 돈다(17.11절).
+    const ScriptCreationScope creation(*this);
+    if (creation.Refusal() != ErrorCode::None) {
+        return Result<ObjectHandle>::Failure(creation.Refusal());
     }
 
     const ObjectHandle level = params.level.IsNull() ? persistentLevel_ : params.level;
@@ -327,6 +334,22 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     return Result<ObjectHandle>::Success(handle);
 }
 
+namespace {
+
+// root 상대 × spawn이다(UE RootRelative * UserSpawnTransform). 0인 크기가 있으면 곱한 행렬에서
+// 회전을 되찾을 수 없으므로 성분별로 곱한다.
+Result<Transform> PlaceRoot(const Transform& relative, const Transform& spawn) noexcept {
+    const Vec3d scale = relative.scale * spawn.scale;
+    if (scale.x != 0.0 && scale.y != 0.0 && scale.z != 0.0) {
+        return Transform::TryMultiply(relative, spawn);
+    }
+
+    return Result<Transform>::Success(Transform(spawn.rotation * relative.rotation,
+                                                spawn.TransformPoint(relative.translation), scale));
+}
+
+} // namespace
+
 Result<Transform> World::GetPendingRootWorld(ObjectHandle actor) noexcept {
     const ActorRecord* record = FindActorRecord(actor);
     if (record == nullptr || !record->hasSpawnTransform) {
@@ -342,10 +365,9 @@ Result<Transform> World::GetPendingRootWorld(ObjectHandle actor) noexcept {
         return Result<Transform>::Success(record->spawnTransform);
     }
 
-    // world = root 상대 × spawn(UE RootRelative * UserSpawnTransform).
     auto relative = With<SceneComponent>(
         root.Value(), [](SceneComponent& scene) noexcept { return scene.RelativeTransform(); });
-    return relative ? Transform::TryMultiply(relative.Value(), record->spawnTransform)
+    return relative ? PlaceRoot(relative.Value(), record->spawnTransform)
                     : Result<Transform>::Failure(relative.Error());
 }
 
@@ -616,6 +638,12 @@ void World::ExpireLifeSpans() noexcept {
 }
 
 Result<ObjectHandle> World::SpawnActor(TypeId type, const SpawnParams& params) noexcept {
+    // 스크립트 안에서 부른 생성이면 새 객체의 생성 hook이 그 조각 안에서 돈다(17.11절).
+    const ScriptCreationScope creation(*this);
+    if (creation.Refusal() != ErrorCode::None) {
+        return Result<ObjectHandle>::Failure(creation.Refusal());
+    }
+
     auto spawned = SpawnActorDeferred(type, params);
     if (!spawned) {
         return spawned;
@@ -630,6 +658,13 @@ Result<ObjectHandle> World::SpawnActor(TypeId type, const SpawnParams& params) n
 }
 
 Result<void> World::FinishSpawning(ObjectHandle actor) noexcept {
+    const ScriptCreationScope creation(*this);
+    if (creation.Refusal() != ErrorCode::None) {
+        // 깨우기 실패와 같이 만들던 Actor를 없앤다.
+        (void)DestroyActor(actor);
+        return Result<void>::Failure(creation.Refusal());
+    }
+
     // 깨우기·켜기가 한 활성 전환 범위다(hook이 낸 지연 변경은 Spawn이 끝난 뒤 적용 — b2d).
     ActivationScope activation(*this);
     auto awoke = AwakenActor(actor);
@@ -1358,7 +1393,7 @@ void World::FlushAllEditEffects() noexcept {
 }
 
 void World::FlushEditEffects(ObjectHandle object) noexcept {
-    uint8 bits = 0;
+    uint16 bits = 0;
     const bool actor = FindActorRecord(object) != nullptr;
     auto take = [&](auto& value) noexcept {
         bits = value.pendingEditEffects_;
@@ -1370,12 +1405,13 @@ void World::FlushEditEffects(ObjectHandle object) noexcept {
         return;
     }
 
-    constexpr uint8 SceneEffects =
+    constexpr uint16 ComponentEffects =
         EditEffectBit(EditEffect::Transform) | EditEffectBit(EditEffect::AbsoluteFlags) |
-        EditEffectBit(EditEffect::Visibility) | EditEffectBit(EditEffect::Geometry);
-    if ((bits & SceneEffects) != 0) {
-        (void)With<SceneComponent>(
-            object, [bits](SceneComponent& value) noexcept { value.ApplyEditEffects(bits); });
+        EditEffectBit(EditEffect::Visibility) | EditEffectBit(EditEffect::Rebuild) |
+        EditEffectBit(EditEffect::Navigation) | EditEffectBit(EditEffect::Geometry);
+    if (!actor && (bits & ComponentEffects) != 0) {
+        (void)With<Component>(object,
+                              [bits](Component& value) noexcept { value.ApplyEditEffects(bits); });
     }
 
     if ((bits & EditEffectBit(EditEffect::Enabled)) != 0) {
@@ -1399,8 +1435,8 @@ void World::FlushEditEffects(ObjectHandle object) noexcept {
         RefreshTicks(object);
     }
 
-    // Actor의 숨김·충돌 표지 편집이다(Docs/Design/WorldSettings 3.4.1절 — 위 SceneComponent 분기는
-    // Actor handle에서 아무것도 하지 않는다).
+    // Actor의 숨김·충돌 표지 편집이다(Docs/Design/WorldSettings 3.4.1절 — 위 컴포넌트 분기는
+    // Actor handle을 받지 않는다).
     if (actor && (bits & EditEffectBit(EditEffect::Visibility)) != 0) {
         ApplyActorVisibility(object);
     }

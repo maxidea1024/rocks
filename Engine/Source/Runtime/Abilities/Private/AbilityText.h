@@ -1,0 +1,37 @@
+#pragma once
+
+#include <Core/Containers/Span.h>
+#include <Core/Text/StringBuilder.h>
+#include <Core/Text/StringView.h>
+#include <Object/ObjectHandle.h>
+#include <Tags/TagDictionary.h>
+#include <Tags/TagId.h>
+
+namespace rocks {
+
+class World;
+
+namespace detail {
+
+struct AbilityGrant;
+struct AttributeNode;
+
+// 진단 글의 조각들이다(Docs/Design/Abilities 11.1.1절). 실패는 out이 기억한다
+// (StringBuilderBase::Status).
+
+// "State.Stunned, State.Rooted"다.
+void AppendTagNames(const tags::TagDictionary& dictionary, Span<const tags::TagId> tags,
+                    StringBuilderBase& out) noexcept;
+
+// "HealthSet.health"다. 값이 있는 수치여야 한다.
+void AppendAttributeName(const AttributeNode& node, StringBuilderBase& out) noexcept;
+
+// 에셋의 경로다. 경로를 모르면 에셋 id다.
+void AppendAssetPath(const World& world, AssetId asset, StringBuilderBase& out) noexcept;
+
+// 능력 정의의 이름이다. 아직 읽고 있으면 AppendAssetPath와 같다.
+void AppendAbilityName(const World& world, const AbilityGrant& grant,
+                       StringBuilderBase& out) noexcept;
+
+} // namespace detail
+} // namespace rocks

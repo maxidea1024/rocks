@@ -495,3 +495,4 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 101(2026-12-24): NV9e 상세와 구현(8.6.1·8.6.2절) — 셀 tile의 붙이기·떼기를 줄 하나에 쌓아 Tick마다 `maxStreamedTilesPerTick`개씩, 편입 데이터는 byte를 옮겨 받을 수 있는 `LevelNavigationData`, `HasPendingLevelTiles`·`OnStreamingBlocked`, 자리 키우기는 Detour navmesh를 바꾸지 않아 crowd 다시 묶기를 거둠(5.5·6.4·6.5·6.11·7.6절), 비용을 다시 재서 표를 새로 씀(8.6절)
 - 개정 102(2026-12-24): 9장 디버그 표시 설계(NV8a·b·c, ND73–ND78). 렌더 RS13이 끝나 NV8을 시작한다
 - 개정 103(2026-12-24): NV8b 상세(9.6절, ND79·ND80)
+- 개정 106(2026-12-24): `NavigationSystem::AgentStepHeight` 질의(3.7.6절) — Smart Object 입구 찾기가 쓴다.

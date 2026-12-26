@@ -18,9 +18,7 @@ Result<void> PlaneReflectionCaptureComponent::SetInfluenceRadiusScale(float scal
         return component_checks::Invalid();
     }
 
-    influenceRadiusScale_ = scale;
-    MarkCaptureValuesDirty();
-    return Result<void>::Success();
+    return AssignInfluenceRadiusScale(scale);
 }
 
 double PlaneReflectionCaptureComponent::InfluenceBoundingRadius() const noexcept {

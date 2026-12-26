@@ -16,6 +16,8 @@
 #include <AiTestFixtures/AiTestFixtures.module.generated.h>
 #include <AiTestFixtures/TestTagOwnerActor.generated.h>
 #include <AiTestFixtures/TestTagOwnerActor.h>
+#include <AiTestFixtures/TestTagOwnerComponent.generated.h>
+#include <AiTestFixtures/TestTagOwnerComponent.h>
 #include <Gameplay/Ai/AiController.generated.h>
 #include <Gameplay/Ai/AiController.h>
 #include <Gameplay/Controller.generated.h>
@@ -413,8 +415,9 @@ TEST(BtSetTagCooldown_DecoratorAndTask) {
     CHECK(logs.Count(LogLevel::Warning, TagCooldownWarnTemplate) == 0);
 }
 
-// 8.19절: CheckGameplayTagsOnActor는 key 객체의 ITagOwner 태그를 Any·All로 본다(부모 태그 일치,
-// 빈 목록, 반전). interface가 없는 객체·빈 key는 거짓, 사전에 없는 태그는 Warning이다.
+// 8.19절: CheckGameplayTagsOnActor는 key 객체나 거기 붙은 컴포넌트의 ITagOwner 태그를 Any·All로
+// 본다(부모 태그 일치, 빈 목록, 반전). interface가 없는 객체·빈 key는 거짓, 사전에 없는 태그는
+// Warning이다.
 TEST(BtDecoratorCheckGameplayTagsOnActor) {
     ai_bt_test::TreeLogs logs;
     LogInstallScope installed(logs.logs);
@@ -514,6 +517,17 @@ TEST(BtDecoratorCheckGameplayTagsOnActor) {
     CHECK(!evaluate(anyEmpty.Value(), tagged.Value()));
     CHECK(evaluate(notAnyOther.Value(), tagged.Value()));
     CHECK(!evaluate(anyStatus.Value(), plain.Value()));
+    // 태그가 Actor에 붙은 컴포넌트에 있다.
+    auto holder = world.Current().SpawnActor<Actor>();
+    REQUIRE(holder);
+    auto part = world.Current().AddComponent<ai_fixture::TestTagOwnerComponent>(holder.Value());
+    REQUIRE(part);
+    CHECK(!evaluate(anyStatus.Value(), holder.Value()));
+    REQUIRE(world.Current().With<ai_fixture::TestTagOwnerComponent>(
+        part.Value(),
+        [&](ai_fixture::TestTagOwnerComponent& value) noexcept { value.SetOwnedTags(&owned); }));
+    CHECK(evaluate(anyStatus.Value(), holder.Value()));
+    CHECK(!evaluate(allStatusOther.Value(), holder.Value()));
     CHECK(!evaluate(anyStatus.Value(), ObjectHandle{}));
     CHECK(logs.Count(LogLevel::Warning, UnknownTagTemplate) == 0);
     CHECK(evaluate(anyUnknown.Value(), tagged.Value()));

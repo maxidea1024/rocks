@@ -812,6 +812,11 @@ void PlayerScreenUi::Sync(ObjectHandle controllerHandle, PlayerController* contr
     ReportCursor();
     if (GameViewportUi* viewport = LiveViewport(); viewport != nullptr) {
         SelectRouter(*viewport);
+        if (!state.removed) {
+            // layer가 아직 없으면 숨길 것도 없다. 생긴 다음 Sync가 맞춘다.
+            (void)viewport->SetPlayerUiHidden(player_, controller != nullptr &&
+                                                           controller->IsGameUiHidden());
+        }
     }
 
     // 라우터를 고른 뒤 활성 동작 목록의 지문을 본다(PC가 없어도 — "UG3b2 구현 세부" 7항).

@@ -10,8 +10,9 @@
 // 8절).
 namespace rocks::state_tree_test {
 
-TreeScene::TreeScene() noexcept
-    : registry(*env.source), access(registry.OwnerAccess()), packages(env.allocator) {
+TreeScene::TreeScene(PackageKind kind) noexcept
+    : registry(*env.source), access(registry.OwnerAccess()), packages(env.allocator),
+      packageKind(kind) {
     registered =
         env.Ready() && generated::CoreTypeBindings::RegisterModuleTypes(env.modules).IsOk() &&
         RegisterCurvesTypes(env.modules).IsOk() && RegisterCurveAssetsTypes(env.modules).IsOk() &&

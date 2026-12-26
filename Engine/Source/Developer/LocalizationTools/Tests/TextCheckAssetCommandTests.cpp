@@ -140,12 +140,11 @@ TEST(TextCheckAssetCommand_MatchingFilesPass) {
     CommandScratch scratch;
     MakeCheckAssetRepository(scratch);
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
+        {"/Engine", "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
          Span<const FakeText>(MenuTexts), ErrorCode::None, StringView(),
          Span<const FakeCode>(EngineCodes)},
-        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, "Proj/Content/Shop.rasset",
-         Span<const FakeText>(ShopTexts), ErrorCode::None, StringView(),
-         Span<const FakeCode>(EngineCodes)},
+        {"/Game", "/Game/Shop", ShopId, "Proj/Content/Shop.rasset", Span<const FakeText>(ShopTexts),
+         ErrorCode::None, StringView(), Span<const FakeCode>(EngineCodes)},
     };
     FakeAssetSource source(scratch, Span<const FakeAsset>(assets));
     const CheckAssetArgs args(scratch);
@@ -188,10 +187,10 @@ TEST(TextCheckAssetCommand_SameIdInTwoAssetsFails) {
     CommandScratch scratch;
     MakeCheckAssetRepository(scratch);
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
+        {"/Engine", "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
          Span<const FakeText>(MenuTexts)},
-        {TextSyncAssetMount::Engine, "/Engine/UI/MenuCopy", CopyId,
-         "Engine/Content/UI/MenuCopy.rasset", Span<const FakeText>(MenuTexts)},
+        {"/Engine", "/Engine/UI/MenuCopy", CopyId, "Engine/Content/UI/MenuCopy.rasset",
+         Span<const FakeText>(MenuTexts)},
     };
     FakeAssetSource source(scratch, Span<const FakeAsset>(assets));
     const CheckAssetArgs args(scratch);
@@ -208,7 +207,7 @@ TEST(TextCheckAssetCommand_ChangedTextDoesNotMatch) {
     CommandScratch scratch;
     MakeCheckAssetRepository(scratch);
     const FakeAsset before[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
+        {"/Engine", "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
          Span<const FakeText>(MenuTexts)},
     };
     FakeAssetSource synced(scratch, Span<const FakeAsset>(before));
@@ -216,7 +215,7 @@ TEST(TextCheckAssetCommand_ChangedTextDoesNotMatch) {
     SyncAssets(registry.types, synced, args);
 
     const FakeAsset after[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
+        {"/Engine", "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
          Span<const FakeText>(ChangedMenuTexts)},
     };
     FakeAssetSource changed(scratch, Span<const FakeAsset>(after));
@@ -233,7 +232,7 @@ TEST(TextCheckAssetCommand_AssetFormatErrorIsReported) {
     CommandScratch scratch;
     MakeCheckAssetRepository(scratch);
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
+        {"/Engine", "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
          Span<const FakeText>(BrokenMenuTexts)},
     };
     FakeAssetSource source(scratch, Span<const FakeAsset>(assets));
@@ -253,22 +252,20 @@ TEST(TextCheckAssetCommand_GatherFailureSkipsTheAssetComparison) {
     CommandScratch scratch;
     MakeCheckAssetRepository(scratch);
     const FakeAsset good[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
+        {"/Engine", "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
          Span<const FakeText>(MenuTexts)},
-        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, "Proj/Content/Shop.rasset",
-         Span<const FakeText>(ShopTexts), ErrorCode::None, StringView(),
-         Span<const FakeCode>(MissingCodes)},
+        {"/Game", "/Game/Shop", ShopId, "Proj/Content/Shop.rasset", Span<const FakeText>(ShopTexts),
+         ErrorCode::None, StringView(), Span<const FakeCode>(MissingCodes)},
     };
     FakeAssetSource synced(scratch, Span<const FakeAsset>(good));
     const CheckAssetArgs args(scratch);
     SyncAssets(registry.types, synced, args);
 
     const FakeAsset broken[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
+        {"/Engine", "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
          Span<const FakeText>(MenuTexts), ErrorCode::CorruptData, "bad body"},
-        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, "Proj/Content/Shop.rasset",
-         Span<const FakeText>(ShopTexts), ErrorCode::None, StringView(),
-         Span<const FakeCode>(MissingCodes)},
+        {"/Game", "/Game/Shop", ShopId, "Proj/Content/Shop.rasset", Span<const FakeText>(ShopTexts),
+         ErrorCode::None, StringView(), Span<const FakeCode>(MissingCodes)},
     };
     FakeAssetSource failing(scratch, Span<const FakeAsset>(broken));
     CapturedOutput checked;
@@ -295,12 +292,11 @@ TEST(TextCheckAssetCommand_CodeTextKeysMustBeDefined) {
     CommandScratch scratch;
     MakeCheckAssetRepository(scratch);
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
+        {"/Engine", "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
          Span<const FakeText>(MenuTexts), ErrorCode::None, StringView(),
          Span<const FakeCode>(MixedCodes)},
-        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, "Proj/Content/Shop.rasset",
-         Span<const FakeText>(ShopTexts), ErrorCode::None, StringView(),
-         Span<const FakeCode>(MissingCodes)},
+        {"/Game", "/Game/Shop", ShopId, "Proj/Content/Shop.rasset", Span<const FakeText>(ShopTexts),
+         ErrorCode::None, StringView(), Span<const FakeCode>(MissingCodes)},
     };
     FakeAssetSource source(scratch, Span<const FakeAsset>(assets));
     const CheckAssetArgs args(scratch);
@@ -332,12 +328,11 @@ TEST(TextCheckAssetCommand_ToolTextKeysAreErrors) {
                   "auto o = Loc(\"Panel.Open\", \"Open\");\n"
                   "auto k = Loc(\"Ui.Ok\", \"OK\");\n");
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
+        {"/Engine", "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
          Span<const FakeText>(MenuTexts), ErrorCode::None, StringView(),
          Span<const FakeCode>(ToolCodes)},
-        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, "Proj/Content/Shop.rasset",
-         Span<const FakeText>(ShopTexts), ErrorCode::None, StringView(),
-         Span<const FakeCode>(ToolCodes)},
+        {"/Game", "/Game/Shop", ShopId, "Proj/Content/Shop.rasset", Span<const FakeText>(ShopTexts),
+         ErrorCode::None, StringView(), Span<const FakeCode>(ToolCodes)},
     };
     FakeAssetSource source(scratch, Span<const FakeAsset>(assets));
     const CheckAssetArgs args(scratch);
@@ -370,12 +365,11 @@ TEST(TextCheckAssetCommand_PluginKeysFollowTheRoots) {
     MakeCheckAssetRepository(scratch);
     AddCheckAssetPlugins(scratch);
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
+        {"/Engine", "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
          Span<const FakeText>(MenuTexts), ErrorCode::None, StringView(),
          Span<const FakeCode>(PluginCodes)},
-        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, "Proj/Content/Shop.rasset",
-         Span<const FakeText>(ShopTexts), ErrorCode::None, StringView(),
-         Span<const FakeCode>(PluginCodes)},
+        {"/Game", "/Game/Shop", ShopId, "Proj/Content/Shop.rasset", Span<const FakeText>(ShopTexts),
+         ErrorCode::None, StringView(), Span<const FakeCode>(PluginCodes)},
     };
     FakeAssetSource source(scratch, Span<const FakeAsset>(assets));
     const CheckAssetArgs args(scratch);
@@ -421,14 +415,14 @@ TEST(TextCheckAssetCommand_SourceFailuresStopTheCommand) {
     CommandScratch scratch;
     MakeCheckAssetRepository(scratch);
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
+        {"/Engine", "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
          Span<const FakeText>(MenuTexts)},
     };
     const CheckAssetArgs args(scratch);
 
     FakeAssetSource late(scratch, Span<const FakeAsset>(assets));
     late.listFailure = ErrorCode::WrongContext;
-    late.listFailureMount = TextSyncAssetMount::Game;
+    late.listFailureMount = "/Game";
     CapturedOutput listed;
     CHECK(CheckAssets(registry.types, &late, args, listed) == TextCheckCommandFailed);
     CHECK(listed.err.View() == "text-check: failed (WrongContext)\n");
@@ -453,7 +447,7 @@ TEST(TextCheckAssetCommand_ScanErrorsSkipTheAssets) {
     MakeCheckAssetRepository(scratch);
     scratch.Write("Engine/Source/Runtime/Ui/Private/Bad.cpp", "auto b = Loc(name, \"x\");\n");
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
+        {"/Engine", "/Engine/UI/Menu", MenuId, "Engine/Content/UI/Menu.rasset",
          Span<const FakeText>(MenuTexts)},
     };
     FakeAssetSource source(scratch, Span<const FakeAsset>(assets));

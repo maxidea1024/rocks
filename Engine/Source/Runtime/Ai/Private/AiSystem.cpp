@@ -9,18 +9,6 @@ ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::AiSystem)
 // World의 AI 공용 상태다(UE UAISystem — Docs/Design/AiRuntime 2.8절).
 namespace rocks {
 
-namespace {
-
-// UE는 게임 World에서 AI 시스템을 만든다(UWorld::CreateAISystem). 편집·비활성 World는 만들지
-// 않는다.
-bool AiSystemWanted(const void* owner) noexcept {
-    const auto* world = static_cast<const World*>(owner);
-    const WorldKind kind = world->Kind();
-    return kind == WorldKind::Game || kind == WorldKind::Tryout || kind == WorldKind::Preview;
-}
-
-} // namespace
-
 AiSystem::AiSystem(Allocator& allocator) noexcept : entries_(allocator) {
 }
 
@@ -37,7 +25,8 @@ WorldSubsystemType AiSystem::Type() noexcept {
         return Result<UniquePtr<WorldSubsystem>>::Success(
             UniquePtr<WorldSubsystem>(Move(created.Value())));
     };
-    type.shouldCreate = &AiSystemWanted;
+    // 편집 World에도 있다(Docs/Design/AiRuntime 16.1절). 시험용 EQS Pawn이 난수를 쓴다.
+    type.shouldCreate = &WorldSubsystemWithPreview;
     return type;
 }
 

@@ -71,14 +71,15 @@ bool IsSparksDictionarySourcePath(StringView path) noexcept {
 }
 
 ShellSparksDictionary::ShellSparksDictionary(Allocator& allocator, const ProjectLayout& layout,
+                                             const ProjectPluginSet& plugins,
                                              const config::ConfigContext* settings) noexcept
-    : allocator_(allocator), layout_(layout), settings_(settings), configs_(allocator),
-      directory_(allocator), filePath_(allocator) {
+    : allocator_(allocator), layout_(layout), plugins_(plugins), settings_(settings),
+      configs_(allocator), directory_(allocator), filePath_(allocator), watches_(allocator) {
 }
 
 ShellSparksDictionary::~ShellSparksDictionary() noexcept {
-    for (platform::DirectoryWatcher& watcher : watchers_) {
-        watcher.Close();
+    for (ConfigWatch& watch : watches_) {
+        watch.watcher->Close();
     }
 }
 
@@ -87,9 +88,9 @@ Result<void> ShellSparksDictionary::Start(SparksDictionaryOutput output) noexcep
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    // 엔진 Config 다음 프로젝트 Config다(STD170 — 셸 태그 사전과 같은 목록, 40.12절 SN1b).
-    if (auto collected = CollectSparksConfigDirectories(allocator_, layout_.EngineDirectory(),
-                                                        layout_.ConfigDirectory(), configs_);
+    // 엔진, 프로젝트, 켜진 플러그인 순서다(STD170 — 셸 태그 사전과 같은 목록, 40.12절 SN1b).
+    if (auto collected = CollectSparksConfigDirectories(
+            allocator_, layout_.EngineDirectory(), layout_.ConfigDirectory(), plugins_, configs_);
         !collected) {
         return collected;
     }
@@ -115,7 +116,9 @@ Result<void> ShellSparksDictionary::Start(SparksDictionaryOutput output) noexcep
 
     // 감시를 먼저 연다(처음 쓰기와 감시 사이의 바뀜을 놓치지 않게).
     if (output_ == SparksDictionaryOutput::WatchedFile) {
-        OpenWatches();
+        if (auto opened = OpenWatches(); !opened) {
+            return opened;
+        }
     }
 
     AfterExport(Export());
@@ -214,23 +217,49 @@ Result<void> ShellSparksDictionary::BuildSources(tags::TagDictionary& tags,
     return BuildSparksSource(allocator_, actionBuilder, actions, "input action");
 }
 
-void ShellSparksDictionary::OpenWatches() noexcept {
-    for (usize index = 0; index < configs_.Size() && index < SparksDictionaryWatchCount; ++index) {
+Result<void> ShellSparksDictionary::OpenWatches() noexcept {
+    for (usize index = 0; index < configs_.Size(); ++index) {
+        auto watcher = UniquePtr<platform::DirectoryWatcher>::TryMake(allocator_);
+        if (!watcher) {
+            return Result<void>::Failure(watcher.Error());
+        }
+
         const StringView config = configs_[index].View();
         if (const platform::FileStatus opened =
-                watchers_[index].Open(config.Data(), config.ByteCount());
+                watcher.Value()->Open(config.Data(), config.ByteCount());
             !opened) {
-            // 시작 때 쓴 사전으로 계속한다(STD173).
-            Log::Warning(LogEditorFramework,
-                         "Sparks dictionary sources under {Directory} are not watched: {Error}",
-                         config, ErrorCodeName(FileErrorCode(opened)));
+            const ErrorCode error = FileErrorCode(opened);
+            if (error == ErrorCode::NotFound) {
+                // 플러그인은 대개 Config 폴더가 없다. 나중에 만든 폴더는 다음 시작에 본다.
+                Log::Info(LogEditorFramework,
+                          "{Directory} does not exist; Sparks dictionary sources added there are "
+                          "read when the editor starts again",
+                          config);
+            } else {
+                // 시작 때 쓴 사전으로 계속한다(STD173).
+                Log::Warning(LogEditorFramework,
+                             "Sparks dictionary sources under {Directory} are not watched: "
+                             "{Error}",
+                             config, ErrorCodeName(error));
+            }
+
+            continue;
+        }
+
+        if (auto added = watches_.TryPushBack(
+                ConfigWatch{.watcher = Move(watcher.Value()), .config = index});
+            !added) {
+            return added;
         }
     }
+
+    return Result<void>::Success();
 }
 
 void ShellSparksDictionary::PollWatches(double nowSeconds) noexcept {
-    for (usize index = 0; index < SparksDictionaryWatchCount; ++index) {
-        platform::DirectoryWatcher& watcher = watchers_[index];
+    for (ConfigWatch& watch : watches_) {
+        platform::DirectoryWatcher& watcher = *watch.watcher;
+        const StringView config = configs_[watch.config].View();
         if (!watcher.IsOpen()) {
             continue;
         }
@@ -250,24 +279,24 @@ void ShellSparksDictionary::PollWatches(double nowSeconds) noexcept {
         if (!polled) {
             // 감시는 열린 채 다음 Poll이 Overflow부터 보낸다(DirectoryWatcher 계약). 실패가
             // 이어져도 최대 대기가 다시 쓰기를 막지 않는다(STD173).
-            if (!pollFailureNoted_[index]) {
-                pollFailureNoted_[index] = true;
+            if (!watch.pollFailureNoted) {
+                watch.pollFailureNoted = true;
                 Log::Warning(LogEditorFramework,
                              "Sparks dictionary sources under {Directory} could not be polled "
                              "({Error}); the dictionary is rebuilt from the folder",
-                             configs_[index].View(), ErrorCodeName(FileErrorCode(polled)));
+                             config, ErrorCodeName(FileErrorCode(polled)));
             }
 
             MarkStale(nowSeconds);
         } else {
-            pollFailureNoted_[index] = false;
+            watch.pollFailureNoted = false;
         }
 
         if (visit.rootRemoved) {
             Log::Warning(LogEditorFramework,
                          "The Sparks dictionary source folder {Directory} was removed; it is no "
                          "longer watched",
-                         configs_[index].View());
+                         config);
             watcher.Close();
         }
     }

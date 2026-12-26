@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Projects/DescriptorValues.h>
 
 // 플러그인 해석 문맥이다(C# PluginContext — Docs/Design/BuildTargets 3.6절 BS4): 이번 빌드·실행의
@@ -23,5 +24,31 @@ struct PluginResolveContext {
     // 플랫폼으로 해석하므로 C#에 대응이 없다(BuildTargets 3.10절 2항, 개정 51).
     bool hostTool = false;
 };
+
+// 이 프로세스의 플랫폼과 구성으로 만든 문맥이다. 게임은 자기 타깃 종류로 부른다.
+//
+//   plugins.Resolve(MakePluginContext(DescriptorTargetType::Server));
+constexpr PluginResolveContext MakePluginContext(DescriptorTargetType targetType) noexcept {
+    static_assert(ROCKS_PLATFORM_WINDOWS || ROCKS_PLATFORM_MAC || ROCKS_PLATFORM_ANDROID ||
+                      ROCKS_PLATFORM_IOS,
+                  "DescriptorPlatform has no value for this platform");
+    return PluginResolveContext{.targetType = targetType,
+                                .platform = ROCKS_PLATFORM_WINDOWS   ? DescriptorPlatform::Windows
+                                            : ROCKS_PLATFORM_ANDROID ? DescriptorPlatform::Android
+                                            : ROCKS_PLATFORM_IOS     ? DescriptorPlatform::IOS
+                                                                     : DescriptorPlatform::MacOS,
+                                .configuration = ROCKS_BUILD_DEBUG ? DescriptorConfiguration::Debug
+                                                 : ROCKS_BUILD_DEVELOPMENT
+                                                     ? DescriptorConfiguration::Development
+                                                     : DescriptorConfiguration::Release};
+}
+
+// 프로젝트를 여는 도구(에셋 명령, 에디터의 콘텐츠와 Tryout)의 문맥이다. Editor 타깃을 호스트 도구
+// 규칙으로 본다(Docs/Design/BuildTargets 3.10절 2항).
+constexpr PluginResolveContext MakeToolPluginContext() noexcept {
+    PluginResolveContext context = MakePluginContext(DescriptorTargetType::Editor);
+    context.hostTool = true;
+    return context;
+}
 
 } // namespace rocks

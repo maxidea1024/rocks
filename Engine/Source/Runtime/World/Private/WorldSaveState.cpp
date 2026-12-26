@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Object/ConstructionContext.h>
 #include <World/Actor.generated.h>
+#include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/ScriptObjectHost.h>
 #include <World/World.h>
@@ -110,6 +111,25 @@ void World::NotifySavedValuesRestored(ObjectHandle object) noexcept {
     if (scriptObjectHost_ != nullptr) {
         scriptObjectHost_->OnSavedValuesRestored(object);
     }
+}
+
+bool World::SavesField(ObjectHandle object, const Guid& field) noexcept {
+    // Actor면 TypeMismatch다.
+    const auto saves = With<Component>(
+        object, [&](Component& component) noexcept { return component.SavesField(field); });
+    return !saves || saves.Value();
+}
+
+Result<void> World::NotifySavingState(ObjectHandle object) noexcept {
+    Result<void> filled = Result<void>::Success();
+    (void)With<Component>(
+        object, [&](Component& component) noexcept { filled = component.OnSavingWorldState(); });
+    return filled;
+}
+
+void World::NotifyStateSaved(ObjectHandle object) noexcept {
+    (void)With<Component>(object,
+                          [](Component& component) noexcept { component.OnWorldStateSaved(); });
 }
 
 bool World::IsActorFromLevel(ObjectHandle actor) const noexcept {

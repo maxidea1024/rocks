@@ -121,7 +121,8 @@ inline bool CallsAre(const TestCallLog& log, StringView expected, uint32 only = 
 
 // probe 트리 하나의 환경이다.
 struct ExecScene {
-    explicit ExecScene(uint64 treeId) noexcept : tree(scene.Tree(treeId)) {
+    explicit ExecScene(uint64 treeId, PackageKind kind = PackageKind::Editor) noexcept
+        : scene(kind), tree(scene.Tree(treeId)) {
     }
 
     // 맨 위 뿌리 상태를 만든다(처음 것이 Root).

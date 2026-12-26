@@ -3,21 +3,16 @@
 
 #include "../AiLog.h"
 
+#include <Ai/ActorNavAgent.h>
 #include <Ai/Eqs/EnvQueryBuildContext.h>
 #include <Base/Compiler.h>
 #include <Ai/Eqs/EnvQueryContextData.h>
 #include <Ai/Eqs/EnvQueryInstance.h>
 #include <Ai/Eqs/Items/EnvQueryItemTypeActorBase.h>
 #include <Core/Text/NamePool.h>
-#include <Gameplay/Controller.generated.h>
-#include <Gameplay/Controller.h>
-#include <Gameplay/Pawn.generated.h>
-#include <Gameplay/Pawn.h>
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
-#include <World/Movement/NavMovementComponent.generated.h>
-#include <World/Movement/NavMovementComponent.h>
 #include <World/Navigation/NavigationSystem.h>
 #include <World/Navigation/NavProjectionWork.h>
 #include <World/Physics/WorldCollision.h>
@@ -115,29 +110,6 @@ Result<void> EnvTraceRuntime::CopyFrom(const EnvTraceData& data,
     return Result<void>::Success();
 }
 
-Optional<NavAgentProperties> EqsNavAgentOf(World& world, ObjectHandle actor) noexcept {
-    ObjectHandle pawn = actor;
-    if (auto controlled = world.With<Controller>(
-            actor, [](Controller& controller) noexcept { return controller.PawnHandle(); })) {
-        pawn = controlled.Value();
-    }
-
-    auto movement = world.With<Pawn>(
-        pawn, [](Pawn& value) noexcept { return value.MovementComponentHandle(); });
-    if (!movement || movement.Value().IsNull()) {
-        return {};
-    }
-
-    auto properties = world.With<NavMovementComponent>(
-        movement.Value(),
-        [](NavMovementComponent& value) noexcept { return value.NavAgentPropertiesForPaths(); });
-    if (!properties) {
-        return {};
-    }
-
-    return properties.Value();
-}
-
 Optional<NavAgentProperties> FindEqsNavAgent(EnvQueryInstance& query,
                                              const Guid& overrideContext) noexcept {
     World& world = query.GetWorld();
@@ -159,7 +131,8 @@ Optional<NavAgentProperties> FindEqsNavAgent(EnvQueryInstance& query,
             const auto& actors = static_cast<const EnvQueryItemTypeActorBase&>(*data.valueType);
             const uint8* raw = data.rawData.Data();
             for (int32 index = 0; index < data.numValues; ++index) {
-                if (auto agent = EqsNavAgentOf(world, actors.ItemActor(raw)); agent.HasValue()) {
+                if (auto agent = FindActorNavAgent(world, actors.ItemActor(raw));
+                    agent.HasValue()) {
                     return EqsUsableNavAgent(*navigation, agent.Value());
                 }
 
@@ -168,7 +141,7 @@ Optional<NavAgentProperties> FindEqsNavAgent(EnvQueryInstance& query,
         }
     }
 
-    if (auto agent = EqsNavAgentOf(world, query.owner); agent.HasValue()) {
+    if (auto agent = FindActorNavAgent(world, query.owner); agent.HasValue()) {
         return EqsUsableNavAgent(*navigation, agent.Value());
     }
 

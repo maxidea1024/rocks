@@ -63,6 +63,30 @@ Result<Vec3d> NavMesh::PolyCenter(NavPolyRef poly) const noexcept {
     return Result<Vec3d>::Success(sum / static_cast<double>(found->vertCount));
 }
 
+Result<void> NavMesh::PolyVertices(NavPolyRef poly, Array<Vec3d>& vertices) const noexcept {
+    vertices.Clear();
+    if (!IsValid()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    const dtMeshTile* tile = nullptr;
+    const dtPoly* found = nullptr;
+    if (dtStatusFailed(state_->mesh->getTileAndPolyByRef(poly, &tile, &found))) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (unsigned int i = 0; i < found->vertCount; ++i) {
+        const Vec3d vertex =
+            navigation::FromRecastPoint(&tile->verts[found->verts[i] * 3], state_->origin);
+        if (auto added = vertices.TryPushBack(vertex); !added) {
+            vertices.Clear();
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 bool NavMesh::LinkEndPoints(NavPolyRef poly, Vec3d& start, Vec3d& end) const noexcept {
     if (!IsValid()) {
         return false;

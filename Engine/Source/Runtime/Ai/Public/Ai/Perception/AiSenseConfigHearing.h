@@ -20,6 +20,10 @@ struct ROCKS_AI_API AiSenseConfigHearing : public AiSenseConfig {
         detectionByAffiliation.detectEnemies = true;
     }
 
+    // 듣는 거리를 글과 도형으로 쓴다.
+    void DescribeTo(StringView sense, const AiPerceptionComponent& perception,
+                    GameplayDebuggerReport& out) const noexcept;
+
     // 듣는 거리(cm)다(UE HearingRange — 소리 loudness를 곱한다).
     ROCKS_PROPERTY(Edit, Category = "Sense", Units = "Centimeters",
                    Help = "Hearing range in cm, scaled by the noise loudness.")

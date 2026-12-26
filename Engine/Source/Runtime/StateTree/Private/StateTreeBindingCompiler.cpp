@@ -7,7 +7,6 @@
 #include <Core/Text/EditDistance.h>
 #include <Core/Text/StringBuilder.h>
 #include <Object/PropertyBag.h>
-#include <Object/PropertyBagLayout.h>
 #include <Object/PropertyBagLayouts.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeRegistry.h>
@@ -19,8 +18,8 @@
 
 // StateTree property binding 컴파일이다(Docs/Design/StateTree 7.4–7.7절). 소스 찾기·접근 규칙·경로
 // 풀기·호환은 이 파일, delegate는
-// StateTreeBindingDelegates.cpp, 아무 enum 값은 StateTreeBindingAnyEnum.cpp, 호환 표는
-// StateTreeCopyRules.cpp다.
+// StateTreeBindingDelegates.cpp, 객체를 지나는 소스는 StateTreeBindingObjects.cpp, 아무 enum 값은
+// StateTreeBindingAnyEnum.cpp, 호환 표는 PropertyCopyRules.cpp다.
 namespace rocks {
 
 namespace {
@@ -29,7 +28,7 @@ namespace {
 constexpr usize StateTreeMaxCopies = StateTreeIndex16::InvalidValue;
 constexpr usize StateTreeMaxCopyBatches = StateTreeIndex16::InvalidValue;
 
-// 공용 단계 pool 상한이다(StateTreeCopyEnd::stepsBegin이 uint16).
+// 공용 단계 pool 상한이다(PropertyCopyEnd::stepsBegin이 uint16).
 constexpr usize StateTreeMaxCopySteps = NumericLimits<uint16>::Max();
 
 // 정렬 키의 멤버 순번 자리다(아래 32 bit는 원소 index + 1).
@@ -58,13 +57,6 @@ bool SameTargetPath(Span<const StateTreeBindingSegment> left,
     }
 
     return true;
-}
-
-void ClearArrayPromotion(StateTreeCopyEnd& end) noexcept {
-    end.elementAddress = nullptr;
-    end.elementOps = nullptr;
-    end.elementSlotAccess = nullptr;
-    end.arrayResize = nullptr;
 }
 
 } // namespace
@@ -410,38 +402,16 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
     }
 
     WarnOwnStateSource(info);
-    if (source.object && !binding.sourceSegments.IsEmpty()) {
-        Log::Error(LogStateTree,
-                   "State Tree ({Asset}) {Owner}: binding into object members is not "
-                   "supported yet ({Source})",
-                   compiler_.AssetName(), target_.label.View(), info.name.View());
-        compiler_.Fail(ErrorCode::Unsupported);
-        return Result<void>::Success();
-    }
-
-    if (!source.object) {
-        if (!ConvertPath(binding.sourceSegments, info.value, source)) {
-            return Result<void>::Success();
-        }
-
-        auto sourceResolved = ResolveSide(source);
+    // 실행이 소스 자리를 확인할 형식이다. 객체를 지나면 source.root는 바뀐다.
+    const TypeId sourceType = source.root.Id();
+    if (!source.object || !binding.sourceSegments.IsEmpty()) {
+        auto sourceResolved = ResolveSource(binding, source, info);
         if (!sourceResolved) {
             return Result<void>::Failure(sourceResolved.Error());
         }
 
         if (!sourceResolved.Value()) {
             return Result<void>::Success();
-        }
-
-        if (info.IsEvent()) {
-            auto known = CheckEventPayload(source, info);
-            if (!known) {
-                return Result<void>::Failure(known.Error());
-            }
-
-            if (!known.Value()) {
-                return Result<void>::Success();
-            }
         }
     }
 
@@ -479,24 +449,40 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
         return Result<void>::Success();
     }
 
+    // 객체 필드에는 쓸 수 있는 주소가 없다(12.10절).
+    const bool objectMember = source.objectHopsCount != 0;
+    if (objectMember && IsReference(target.location)) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) {Owner}: property reference {Target} can't point into "
+                   "object member {Source}",
+                   compiler_.AssetName(), target_.label.View(), PathText(target).View(),
+                   SideText(info.name.View(), source).View());
+        compiler_.Fail(ErrorCode::Unsupported);
+        return Result<void>::Success();
+    }
+
     // 대상이 property ref면 복사가 아니라 참조다(8.7절).
     if (IsReference(target.location)) {
         return CompileReference(target, source, info);
     }
 
     // 전역 매개변수에 든 ref의 번호는 부른 에셋의 것이다. 복사하면 이 에셋의 번호로 읽힌다(SRD93).
-    if (info.kind == SourceKind::GlobalParameters && !IsReference(source.location)) {
+    // 객체에 든 ref의 번호도 이 에셋의 것이 아니다.
+    if (objectMember ||
+        (info.kind == SourceKind::GlobalParameters && !IsReference(source.location))) {
         auto held = HoldsReference(source);
         if (!held) {
             return Result<void>::Failure(held.Error());
         }
 
         if (held.Value()) {
-            Log::Error(LogStateTree,
-                       "State Tree ({Asset}) {Owner}: global parameter {Source} holds a property "
-                       "reference and can't be copied",
-                       compiler_.AssetName(), target_.label.View(),
-                       SideText(info.name.View(), source).View());
+            Log::Error(
+                LogStateTree,
+                "State Tree ({Asset}) {Owner}: {Kind} {Source} holds a property reference and "
+                "can't be copied",
+                compiler_.AssetName(), target_.label.View(),
+                objectMember ? "object member" : "global parameter",
+                SideText(info.name.View(), source).View());
             compiler_.Fail(ErrorCode::Unsupported);
             return Result<void>::Success();
         }
@@ -512,7 +498,7 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
     }
 
     const String sourceText = SideText(info.name.View(), source);
-    if (output && source.object) {
+    if (output && (source.object || objectMember)) {
         const String targetText = PathText(target);
         Log::Error(LogStateTree,
                    "State Tree ({Asset}) {Owner}: output property {Target} cannot be bound "
@@ -543,26 +529,10 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
     }
 
     // 4. 호환과 복사 종류(7.7절 — 출력은 뒤집은 쌍).
-    StateTreeCopyRules::Decision decision;
-    if (source.object) {
-        const ValueKind kind = target.location.IsBit() ? ValueKind::Bool : target.location.Kind();
-        if (kind == ValueKind::SoftObjectReference) {
-            const String targetText = PathText(target);
-            Log::Error(LogStateTree,
-                       "State Tree ({Asset}) {Owner}: binding object {Source} to the soft "
-                       "reference {Target} is not supported yet",
-                       compiler_.AssetName(), target_.label.View(), sourceText.View(),
-                       targetText.View());
-            compiler_.Fail(ErrorCode::Unsupported);
-            return Result<void>::Success();
-        }
-
-        if (kind == ValueKind::WeakObjectReference &&
-            StateTreeCopyRules::ReferenceDerives(types_, source.root.Id(),
-                                                 target.location.TargetType())) {
-            decision.compatible = true;
-            decision.kind = StateTreeCopyKind::ObjectHandle;
-        }
+    PropertyCopyRules::Decision decision;
+    if (!output && DecideObject(source, target, decision)) {
+        // ObjectRef의 값은 handle만 읽는다. 출력으로 ObjectRef에 쓰는 것은 아래에서 맞지 않는
+        // 형식이다.
     } else if (!output && IsAnyEnum(target.location) && !source.location.IsWholeValue() &&
                source.location.Kind() == ValueKind::Enum) {
         auto anyEnum = OpenAnyEnum(binding, source, sourceText.View(), target, decision);
@@ -574,12 +544,12 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
             return Result<void>::Success();
         }
     } else {
-        const StateTreeCopyRules::EndType sourceEnd =
-            StateTreeCopyRules::EndTypeOf(types_, source.location);
-        const StateTreeCopyRules::EndType targetEnd =
-            StateTreeCopyRules::EndTypeOf(types_, target.location);
-        decision = output ? StateTreeCopyRules::Decide(types_, targetEnd, sourceEnd)
-                          : StateTreeCopyRules::Decide(types_, sourceEnd, targetEnd);
+        const PropertyCopyRules::EndType sourceEnd =
+            PropertyCopyRules::EndTypeOf(types_, source.location);
+        const PropertyCopyRules::EndType targetEnd =
+            PropertyCopyRules::EndTypeOf(types_, target.location);
+        decision = output ? PropertyCopyRules::Decide(types_, targetEnd, sourceEnd)
+                          : PropertyCopyRules::Decide(types_, sourceEnd, targetEnd);
     }
 
     if (!decision.compatible) {
@@ -597,7 +567,7 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
     const Side& to = output ? source : target;
     const Side& from = output ? target : source;
     const bool needsCopy =
-        decision.kind == StateTreeCopyKind::Struct || decision.kind == StateTreeCopyKind::Complex;
+        decision.kind == PropertyCopyKind::Struct || decision.kind == PropertyCopyKind::Complex;
     const Side* uncopyable = nullptr;
     if (needsCopy) {
         if (!source.location.CanCopy()) {
@@ -605,7 +575,7 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
         } else if (!target.location.CanCopy()) {
             uncopyable = &target;
         }
-    } else if (decision.kind == StateTreeCopyKind::PromoteArray) {
+    } else if (decision.kind == PropertyCopyKind::PromoteArray) {
         // 길이를 맞추고 원소를 읽고 쓴다 — 참조 원소는 원소 값 연산 copy를 쓴다.
         const bool referenceElements = decision.promoteFrom == ValueKind::Opaque;
         if (from.location.ElementAddress() == nullptr) {
@@ -633,7 +603,9 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
     // 6. 복사를 만든다(정렬 키는 lease를 옮기기 전에 — InstancedStruct 단계 형식을 쓴다).
     PendingCopy pending;
     pending.copy.sourceHandle = info.handle;
-    pending.copy.sourceType = source.root.Id();
+    pending.copy.sourceType = sourceType;
+    pending.copy.objectHopsBegin = static_cast<uint16>(source.objectHopsBegin);
+    pending.copy.objectHopsCount = static_cast<uint8>(source.objectHopsCount);
     pending.copy.kind = decision.kind;
     pending.copy.promoteFrom = decision.promoteFrom;
     pending.copy.promoteTo = decision.promoteTo;
@@ -662,21 +634,9 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
         return Result<void>::Success();
     }
 
-    // 배열 승격 칸은 PromoteArray만 쓴다(그 밖은 비운다 — 7.7절). 길이 함수는 복사 방향의 대상
-    // 배열 것만 남긴다.
-    if (decision.kind != StateTreeCopyKind::PromoteArray) {
-        ClearArrayPromotion(pending.copy.source);
-        ClearArrayPromotion(pending.copy.target);
-    } else {
-        (output ? pending.copy.target : pending.copy.source).arrayResize = nullptr;
-    }
-
-    // 상자 복사 함수는 BagContainer의 복사 방향 대상 것만 남긴다.
-    (output ? pending.copy.target : pending.copy.source).erasedCopy = nullptr;
-    if (decision.kind != StateTreeCopyKind::BagContainer) {
-        (output ? pending.copy.source : pending.copy.target).erasedCopy = nullptr;
-    }
-
+    PropertyCopyRules::KeepUsedColumns(decision.kind,
+                                       output ? pending.copy.target : pending.copy.source,
+                                       output ? pending.copy.source : pending.copy.target);
     return (output ? outputs : inputs).TryPushBack(pending);
 }
 
@@ -866,98 +826,44 @@ Result<bool> StateTreeBindingCompiler::CheckEventPayload(Side& side,
 
 bool StateTreeBindingCompiler::ConvertPath(Span<const StateTreeBindingSegment> segments,
                                            const void* value, Side& side) noexcept {
-    if (segments.Size() > MaxPropertyPathSteps) {
+    usize failedStep = 0;
+    const PropertyPathError failure = side.Assign(segments, &failedStep);
+    if (failure == PropertyPathError::TooDeep) {
         Log::Error(LogStateTree,
                    "State Tree ({Asset}) {Owner}: failed to resolve binding path of {Count} "
                    "segments: {Reason}",
                    compiler_.AssetName(), target_.label.View(), segments.Size(),
-                   PropertyPathErrorName(PropertyPathError::TooDeep));
+                   PropertyPathErrorName(failure));
         compiler_.Fail(ErrorCode::InvalidArgument);
         return false;
     }
 
-    side.stepCount = segments.Size();
-    for (usize index = 0; index < segments.Size(); ++index) {
-        const StateTreeBindingSegment& segment = segments[index];
-        if (segment.arrayIndex == StateTreeBindingNoIndex) {
-            side.steps[index] = PathStep{segment.field};
-        } else if (segment.arrayIndex >= 0) {
-            side.steps[index] = PathStep{segment.field, static_cast<uint32>(segment.arrayIndex),
-                                         PathSelector::Index};
-        } else {
-            Log::Error(LogStateTree,
-                       "State Tree ({Asset}) {Owner}: failed to resolve binding path: "
-                       "array index {Index} is negative",
-                       compiler_.AssetName(), target_.label.View(), segment.arrayIndex);
-            compiler_.Fail(ErrorCode::InvalidArgument);
-            return false;
-        }
-
-        side.instanced[index] = segment.instancedType;
+    if (failure != PropertyPathError::None) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) {Owner}: failed to resolve binding path: "
+                   "array index {Index} is negative",
+                   compiler_.AssetName(), target_.label.View(), segments[failedStep].arrayIndex);
+        compiler_.Fail(ErrorCode::InvalidArgument);
+        return false;
     }
 
     return value == nullptr || FillInstancedFromValue(side, value);
 }
 
-// 노드 instance 기본값을 경로대로 따라가 InstancedStruct·PropertyBag에 지금 담긴 형식을 쓴다(UE
-// UpdateSegmentsFromValue — 저장된 형식은 쓰지 않는다). 따라갈 수 없으면 그 단계 형식을 비워 둔다
-// (풀기가 InstancedEmpty 등으로 알린다).
+// 노드 instance 기본값에서 InstancedStruct·PropertyBag에 지금 담긴 형식을 채운다(UE
+// UpdateSegmentsFromValue).
 bool StateTreeBindingCompiler::FillInstancedFromValue(Side& side, const void* value) noexcept {
-    for (usize index = 0; index < side.stepCount; ++index) {
-        side.instanced[index] = TypeId{};
+    if (side.ReadInstancedTypes(types_, side.root, value)) {
+        return true;
     }
 
-    for (usize index = 0; index + 1 < side.stepCount; ++index) {
-        ValueLocation prefix;
-        const PropertyPath path{Span<const PathStep>(side.steps, index + 1)};
-        auto resolved = ResolveValueLocation(types_, side.root, path,
-                                             Span<const TypeId>(side.instanced, index + 1), prefix);
-        if (!resolved) {
-            return true;
-        }
-
-        const bool bag = prefix.Kind() == ValueKind::PropertyBag;
-        if (!bag &&
-            (prefix.Kind() != ValueKind::InstancedStruct || prefix.InstancedContent() == nullptr)) {
-            continue;
-        }
-
-        // 읽기만 한다(값 자리 단계는 쓰기 가능한 주소를 받는다).
-        void* at = ResolveValueSteps(prefix.Steps(), const_cast<void*>(value));
-        if (at == nullptr) {
-            return true;
-        }
-
-        if (bag) {
-            const PropertyBag& content = *static_cast<const PropertyBag*>(at);
-            if (content.IsEmpty()) {
-                continue;
-            }
-
-            side.instanced[index] = content.StructType().Id();
-
-            // 경로는 id로 지금 배치를 연다. 멤버 형식이 바뀌기 전의 값이면 자리가 어긋난다.
-            auto current = types_.PropertyBags().AcquireById(side.instanced[index]);
-            if (!current || PropertyBagLayoutOf(current.Value()) != content.Layout()) {
-                const String text = PathText(side);
-                Log::Error(LogStateTree,
-                           "State Tree ({Asset}) {Owner}: property bag in binding path {Path} has "
-                           "an outdated layout",
-                           compiler_.AssetName(), target_.label.View(), text.View());
-                compiler_.Fail(ErrorCode::TypeMismatch);
-                return false;
-            }
-
-            continue;
-        }
-
-        const TypeLease* type = nullptr;
-        if (prefix.InstancedContent()(at, type) != nullptr && type != nullptr) {
-            side.instanced[index] = type->Id();
-        }
-    }
-
-    return true;
+    const String text = PathText(side);
+    Log::Error(LogStateTree,
+               "State Tree ({Asset}) {Owner}: property bag in binding path {Path} has "
+               "an outdated layout",
+               compiler_.AssetName(), target_.label.View(), text.View());
+    compiler_.Fail(ErrorCode::TypeMismatch);
+    return false;
 }
 
 Result<bool> StateTreeBindingCompiler::ResolveSide(Side& side) noexcept {
@@ -966,21 +872,21 @@ Result<bool> StateTreeBindingCompiler::ResolveSide(Side& side) noexcept {
     auto resolved = ResolveValueLocation(types_, side.root, path,
                                          Span<const TypeId>(side.instanced, side.stepCount),
                                          side.location, &failure);
-    if (resolved) {
-        return Result<bool>::Success(true);
+    return resolved ? Result<bool>::Success(true)
+                    : ReportUnresolved(PathText(side).View(), resolved.Error(), failure.reason);
+}
+
+Result<bool> StateTreeBindingCompiler::ReportUnresolved(StringView path, ErrorCode code,
+                                                        PropertyPathError reason) noexcept {
+    if (code == ErrorCode::OutOfMemory) {
+        return Result<bool>::Failure(code);
     }
 
-    if (resolved.Error() == ErrorCode::OutOfMemory) {
-        return Result<bool>::Failure(resolved.Error());
-    }
-
-    const String text = PathText(side);
     Log::Error(LogStateTree,
                "State Tree ({Asset}) {Owner}: failed to resolve binding path {Path}: "
                "{Reason}",
-               compiler_.AssetName(), target_.label.View(), text.View(),
-               PropertyPathErrorName(failure.reason));
-    compiler_.Fail(resolved.Error());
+               compiler_.AssetName(), target_.label.View(), path, PropertyPathErrorName(reason));
+    compiler_.Fail(code);
     return Result<bool>::Success(false);
 }
 
@@ -993,7 +899,7 @@ Result<void> StateTreeBindingCompiler::CheckUsage(const TypeLease& instanceType,
         const bool input = HasFlag(field.flags, FieldFlags::BindInput) &&
                            !HasFlag(field.flags, FieldFlags::BindOptional);
         const bool context = HasFlag(field.flags, FieldFlags::BindContext);
-        const bool reference = IsReferenceField(field);
+        const bool reference = IsReferenceField(field) || IsParameterReferenceField(field);
         // 묶인 listener의 용도는 CompileListener가 본다.
         const bool listener =
             IsListenerField(field) && (context || HasFlag(field.flags, FieldFlags::BindOutput));
@@ -1083,7 +989,7 @@ Result<void> StateTreeBindingCompiler::BindContext(const FieldSchema& field,
 
             matches = type && type.Value().IsA(field.value.type);
         } else if (kind == ValueKind::WeakObjectReference && desc.kind == TypeKind::Class) {
-            matches = StateTreeCopyRules::ReferenceDerives(types_, desc.type, field.value.type);
+            matches = PropertyCopyRules::ReferenceDerives(types_, desc.type, field.value.type);
         }
 
         if (!matches) {
@@ -1187,16 +1093,29 @@ Result<void> StateTreeBindingCompiler::AppendBatch(Array<PendingCopy>& copies,
     return Result<void>::Success();
 }
 
-Result<bool> StateTreeBindingCompiler::AppendEnd(Side& side, StateTreeCopyEnd& end) noexcept {
+Result<bool> StateTreeBindingCompiler::AppendEnd(Side& side, PropertyCopyEnd& end) noexcept {
     const ValueLocation& location = side.location;
-    const Span<const ValueLocationStep> steps = location.Steps();
+    auto appended = AppendSteps(location.Steps(), end.stepsBegin, end.stepsCount);
+    if (!appended || !appended.Value()) {
+        return appended;
+    }
+
+    PropertyCopyRules::DescribeEnd(location, end);
+    end.whole = end.whole || side.object;
+
+    auto held = HoldTypes(side);
+    return held ? Result<bool>::Success(true) : Result<bool>::Failure(held.Error());
+}
+
+Result<bool> StateTreeBindingCompiler::AppendSteps(Span<const ValueLocationStep> steps,
+                                                   uint16& begin, uint8& count) noexcept {
     if (template_.copySteps_.Size() + steps.Size() > StateTreeMaxCopySteps) {
         ReportTooManyCopies();
         return Result<bool>::Success(false);
     }
 
-    end.stepsBegin = static_cast<uint16>(template_.copySteps_.Size());
-    end.stepsCount = static_cast<uint8>(steps.Size());
+    begin = static_cast<uint16>(template_.copySteps_.Size());
+    count = static_cast<uint8>(steps.Size());
     for (const ValueLocationStep& step : steps) {
         auto pushed = template_.copySteps_.TryPushBack(step);
         if (!pushed) {
@@ -1204,31 +1123,19 @@ Result<bool> StateTreeBindingCompiler::AppendEnd(Side& side, StateTreeCopyEnd& e
         }
     }
 
-    end.whole = side.object || location.IsWholeValue();
-    end.ops = location.Ops();
-    end.readBit = location.ReadBit();
-    end.writeBit = location.WriteBit();
-    end.elementAddress = location.ElementAddress();
-    end.elementOps = location.ElementOps();
-    end.elementSlotAccess = location.ElementSlotAccess();
-    end.slotAccess = location.SlotAccess();
-    end.erasedCopy = location.ErasedCopy();
-    end.arrayResize = location.ArrayResize();
+    return Result<bool>::Success(true);
+}
 
+Result<void> StateTreeBindingCompiler::HoldTypes(Side& side) noexcept {
     // 단계 thunk와 값 연산 표가 가리키는 등록을 template이 붙잡는다(7.2절 수명).
     for (TypeLease& lease : side.location.InstancedLeases()) {
         auto pushed = template_.bindingTypes_.TryPushBack(Move(lease));
         if (!pushed) {
-            return Result<bool>::Failure(pushed.Error());
+            return pushed;
         }
     }
 
-    auto pushedRoot = template_.bindingTypes_.TryPushBack(Move(side.root));
-    if (!pushedRoot) {
-        return Result<bool>::Failure(pushedRoot.Error());
-    }
-
-    return Result<bool>::Success(true);
+    return template_.bindingTypes_.TryPushBack(Move(side.root));
 }
 
 Result<void> StateTreeBindingCompiler::AppendSortKeys(Side& target, PendingCopy& pending) noexcept {

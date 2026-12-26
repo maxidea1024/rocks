@@ -218,6 +218,11 @@ public:
     // viewport는 PC가 있는 첫 플레이어의 값을 쓴다(UE GetFirstLocalPlayerController — 51.6절 UG2a
     // 3항). 없는 플레이어는 NotFound다.
     Result<void> SetPlayerCursor(ObjectHandle player, bool hasController, bool showCursor) noexcept;
+    // 플레이어의 layer와 월드 위젯 canvas를 숨기거나 보인다(PlayerScreenUi가 PC의 IsGameUiHidden을
+    // 알린다). 전체 화면 canvas는 숨긴 플레이어가 하나라도 있으면 숨는다. 숨긴 UI는 포인터가
+    // 지나가고 키보드 focus와 화면 라우터는 그대로다. 디버그 글자는 남는다. 없는 플레이어는
+    // NotFound다.
+    Result<void> SetPlayerUiHidden(ObjectHandle player, bool isHidden) noexcept;
     // viewport에 키보드 focus를 준다(GameViewportHost::FocusViewport — 실패하면 Warning).
     void FocusViewport() noexcept;
     // 커서를 viewport 가운데로 옮긴다(GameViewportHost::SetCursorPosition — 실패하면 Warning).
@@ -259,8 +264,12 @@ private:
         // PC가 있는지와 PC 커서 표시다(PlayerScreenUi::Sync가 알린다).
         bool hasController = false;
         bool showCursor = false;
+        // layer와 worldWidgets를 숨겼다.
+        bool isUiHidden = false;
     };
 
+    // 숨긴 플레이어가 있는지를 전체 화면 canvas에 맞춘다.
+    void SyncFullScreenVisibility() noexcept;
     const PlayerEntry* FindPlayer(ObjectHandle player) const noexcept;
     PlayerEntry* FindPlayerForWrite(ObjectHandle player) noexcept;
     uint32 FreeUser() const noexcept;

@@ -43,12 +43,15 @@ public:
     EditorPackageTextSource(const EditorPackageTextSource&) = delete;
     EditorPackageTextSource& operator=(const EditorPackageTextSource&) = delete;
 
+    // 배치에 mount(`/Fishing` — 대소문자 무시)가 있는지다. 오류: 할당 실패.
+    Result<bool> HasMount(StringView mount) noexcept override;
+
     // mount의 색인 항목을 out에 둔다(path, id, `<Content 폴더>/<fileName>`). 실패면 out은 빈다.
-    // 오류: mount가 범위 밖 InvalidArgument, 배치에 그 마운트가 없거나 그 Content 폴더가
+    // 오류: 배치에 그 마운트가 없거나 그 Content 폴더가
     // contentFolder와 다름 WrongContext, 색인에 그 마운트(진단 상대 포함)의 읽지 못한
     // 패키지(Warning 아닌 진단)나 같은 id·같은 경로 항목이 있음 CorruptData(그 진단마다 Error 로그
     // — 빠진 에셋의 번역을 지우지 않게), 열거·할당 실패는 그 오류.
-    Result<void> ListAssets(TextSyncAssetMount mount, StringView contentFolder,
+    Result<void> ListAssets(StringView mount, StringView contentFolder,
                             Array<TextSyncAssetEntry>& out) noexcept override;
 
     // entry를 열어 모은다(out을 비우고 채운다 — 실패면 out은 빈다). 성공·실패 모두 이 호출에서 연

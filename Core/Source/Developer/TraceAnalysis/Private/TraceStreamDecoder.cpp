@@ -176,8 +176,10 @@ bool TraceStreamDecoder::DecodeSchemas() noexcept {
             schema.fields[index].name = reader.ReadText();
         }
 
+        // 세션은 형 id를 다시 쓰지 않는다. 겹치면 이름으로 찾은 배치와 기록을 나눈 배치가 달라져
+        // 고정부 밖을 읽을 수 있다.
         if (reader.failed || reader.position - start != recordBytes ||
-            !schemas_.TryPushBack(schema)) {
+            FindSchema(schema.typeId) != nullptr || !schemas_.TryPushBack(schema)) {
             return false;
         }
     }

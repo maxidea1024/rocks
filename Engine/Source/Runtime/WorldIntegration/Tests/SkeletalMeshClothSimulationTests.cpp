@@ -2,6 +2,7 @@
 
 #include "../Private/Components/SkeletalMeshClothHitch.h"
 
+#include <Base/Compiler.h>
 #include <Cloth/ClothCollisionSourceBodies.h>
 #include <Cloth/ClothEnvironmentSettings.h>
 #include <Core/Diagnostics/LogSystem.h>
@@ -9,6 +10,7 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Platform/Fatal.h>
 #include <Task/WorkerScheduler.h>
+#include <World/Tests/ComponentEditTestSupport.h>
 #include <WorldIntegration/Components/ClothSimulationUpdate.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
@@ -2621,5 +2623,38 @@ TEST(SkeletalMeshClothSim_LeaderWriteback) {
         rig.fixture.world.Reset();
     }
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 천을 만들 때 읽는 값의 편집은 천을 다시 만든다(EngineRuntime 38.15절). 실행 중 setter는 다음
+// 만들기 때 쓰인다.
+TEST(ClothSimulation_EditRecreatesTheCloth) {
+    using namespace component_edit_test_support;
+    ClothSimRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = rig.AddMesh(1);
+    REQUIRE(!mesh.IsNull());
+    World& world = *rig.fixture.world;
+    ComponentEditTarget target{&world, &rig.fixture.types, &rig.fixture.allocator, mesh,
+                               GeneratedType<SkeletalMeshComponent>::Id()};
+    const auto simulates = [&]() noexcept {
+        return target.Of<SkeletalMeshComponent>(
+            [](const SkeletalMeshComponent& c) noexcept { return c.HasClothingSimulation(); });
+    };
+    REQUIRE(simulates());
+    REQUIRE(target.Edit("allowClothActors", false));
+    CHECK(simulates());
+    world.FlushDeferredEditEffects();
+    CHECK(!simulates());
+    REQUIRE(target.Edit("allowClothActors", true));
+    world.FlushDeferredEditEffects();
+    CHECK(simulates());
+
+    REQUIRE(
+        rig.With(mesh, [](SkeletalMeshComponent& c) noexcept { c.SetAllowClothActors(false); }));
+    REQUIRE(target.Edit("overrideMinLod", true));
+    world.FlushDeferredEditEffects();
+    CHECK(simulates());
+}
+#endif
 
 } // namespace rocks::test::skeletal_mesh_cloth_simulation_tests_file

@@ -22,65 +22,6 @@ SamplerState materialTestPerlinNoise3DSampler;
 // closure 여럿 함수도 컴파일한다(LayeredSurface 8.9절).
 #define MATERIAL_PASS_LAYERED_SURFACE 1
 
-// MATERIAL_TEST_PARTICLE_SUPPLY는 입자 공급 함수의 실제 원문을 컴파일하는 판이다(6.9절 "입자 공급 함수").
-// 렌더러 공급 헤더(MaterialPassSupply.rsh·MaterialPassSceneSupply.rsh)의 자원 없이, 그 헤더에서 읽는 이름만
-// 같은 꼴로 둔다.
-#if MATERIAL_TEST_PARTICLE_SUPPLY
-#include "/Engine/Private/Common/ShaderPrelude.rsh"
-#include "/Engine/Private/Material/MaterialContext.rsh"
-
-static float3 cameraPositionHigh;
-static float3 cameraPositionLow;
-static float3 prevCameraPositionHigh;
-static float3 prevCameraPositionLow;
-
-MaterialDouble3 MaterialPassDoubleFromParts(float3 high, float3 low) {
-    const float3 tile = round(high * MaterialDoubleTileSizeRcp);
-    return MakeMaterialDouble3(tile, (high - tile * MaterialDoubleTileSize) + low);
-}
-
-float3 MaterialPassRelativeFromDouble(MaterialDouble3 world, float3 positionHigh) {
-    return (world.tile * MaterialDoubleTileSize - positionHigh) + world.offset;
-}
-
-float4x4 MaterialPassAffine(float3x3 localToWorld3x3, float3 translation) {
-    return float4x4(float4(localToWorld3x3[0], 0.0), float4(localToWorld3x3[1], 0.0), float4(localToWorld3x3[2], 0.0),
-                    float4(translation, 1.0));
-}
-
-#if MATERIAL_SUPPLY_SCENE
-float MaterialPassSceneDepthAtUv(float2 bufferUv) {
-    return bufferUv.x + bufferUv.y;
-}
-#endif
-
-#include "/Engine/Private/Material/MaterialPassParticleSupply.rsh"
-
-// 정점 입력이 할 일을 흉내 낸다. 값은 실행 값이다(하위 컴파일러가 접지 않게).
-void MaterialTestFillParticleState(float seed) {
-    cameraPositionHigh = float3(seed, seed + 1.0, seed + 2.0);
-    cameraPositionLow = cameraPositionHigh * 0.25;
-    prevCameraPositionHigh = cameraPositionHigh * 0.5;
-    prevCameraPositionLow = cameraPositionHigh * 0.125;
-    MaterialPassParticle.radius = seed;
-    MaterialPassParticle.spriteRotation = seed * 0.5;
-    MaterialPassParticle.macroUv = float4(seed, seed + 1.0, seed + 2.0, seed + 3.0);
-    MaterialPassParticle.dynamicParameterValidMask = asuint(seed);
-    MaterialPassParticle.dynamicParameter0 = seed.xxxx;
-    MaterialPassParticle.dynamicParameter1 = seed.xxxx * 2.0;
-    MaterialPassParticle.dynamicParameter2 = seed.xxxx * 3.0;
-    MaterialPassParticle.dynamicParameter3 = seed.xxxx * 4.0;
-    MaterialPassParticle.particleToWorld3x3 = float3x3(seed, 0.0, 0.0, 0.0, seed, 0.0, 0.0, 0.0, seed);
-    MaterialPassParticle.worldToParticle3x3 = float3x3(0.0, seed, 0.0, seed, 0.0, 0.0, 0.0, 0.0, seed);
-    MaterialPassParticle.originTranslated = float3(seed, seed, seed + 1.0);
-}
-
-// 노드가 만들지 않는 공급 함수를 직접 부른다. 벡터 변환 노드는 World를 거치므로 입자 벡터 →
-// TranslatedWorld는 생성 원문에 나오지 않는다.
-#define MATERIAL_TEST_PARTICLE_DIRECT_CALLS(c, value)                                                        \
-    MaterialContextTransformParticleVectorToTranslatedWorld(c, value)
-#endif
-
 #include "/Engine/Private/Material/MaterialCommon.rsh"
 
 // 생성 원문이 이미 넣었다. 워커에 보낼 파일 목록에 들게 여기에도 쓴다.
@@ -128,22 +69,11 @@ float3 MaterialTestLayeredClosures(MaterialInputs inputs) {
 float4 MaterialTestVertex(uint vertexId : SV_VertexID) : SV_Position {
     // 입력은 실행 값이다(상수면 FXC가 접어 상수 경고를 낸다 — 실제 pass처럼).
     MaterialVertexInputs inputs = (MaterialVertexInputs)float(vertexId);
-#if MATERIAL_TEST_PARTICLE_SUPPLY
-    MaterialTestFillParticleState(float(vertexId));
-    MATERIAL_PASS_FILL_PARTICLE_DEFAULTS(inputs);
-    MATERIAL_PASS_FILL_PREVIOUS_PARTICLE_DEFAULTS(inputs);
-    MATERIAL_PASS_FILL_PARTICLE_TRANSFORM_FIELDS(inputs);
-    inputs.particlePositionTranslated = float(vertexId).xxx;
-    inputs.previousParticlePositionTranslated = float(vertexId).xxx * 0.5;
-#endif
     MaterialVertexResult current = (MaterialVertexResult)0;
     MaterialVertexResult previous = (MaterialVertexResult)0;
     EvaluateMaterialVertex(inputs, current);
     EvaluateMaterialVertexPrevious(inputs, previous);
     float3 total = current.worldPositionOffset + previous.worldPositionOffset;
-#if MATERIAL_TEST_PARTICLE_SUPPLY
-    total += MATERIAL_TEST_PARTICLE_DIRECT_CALLS(inputs, float(vertexId).xxx);
-#endif
     for (uint index = 0; index < MATERIAL_MAX_TEXCOORDS; ++index) {
         total.xy += current.customizedUvs[index];
     }
@@ -166,12 +96,6 @@ float4 MaterialTestPixel(float4 position : SV_Position) : SV_Target0 {
     MaterialNeighborY.svPosition = position + float4(0.0, 1.0, 0.0, 0.0);
     MaterialNeighborY.derivativeCorner = 2u;
 #endif
-#if MATERIAL_TEST_PARTICLE_SUPPLY
-    MaterialTestFillParticleState(position.x);
-    MATERIAL_PASS_FILL_PARTICLE_DEFAULTS(inputs);
-    MATERIAL_PASS_FILL_PARTICLE_TRANSFORM_FIELDS(inputs);
-    inputs.particlePositionTranslated = position.xyz;
-#endif
     inputs.pixelNormal = EvaluateMaterialNormal(inputs);
     const SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
     float4 result = float4(surface.baseColor + surface.emissive + surface.normal +
@@ -185,9 +109,6 @@ float4 MaterialTestPixel(float4 position : SV_Position) : SV_Target0 {
     result += EvaluateMaterialPreview(inputs);
 #if defined(MATERIAL_LAYERED_CLOSURES)
     result.xyz += MaterialTestLayeredClosures(inputs);
-#endif
-#if MATERIAL_TEST_PARTICLE_SUPPLY
-    result.xyz += MATERIAL_TEST_PARTICLE_DIRECT_CALLS(inputs, position.xyz);
 #endif
 #if defined(MATERIAL_HAS_CUSTOM_OUTPUT_BENTNORMAL0)
     result += EvaluateMaterialCustomOutput_BentNormal0(inputs);

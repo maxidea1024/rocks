@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Collision/CollisionShape.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>
@@ -31,6 +32,18 @@ Result<void> BoxComponent::SetBoxExtent(const Vec3d& extent) noexcept {
     return ChangeShapeSize([&]() noexcept { return AssignBoxExtent(extent); },
                            [&]() noexcept { return boxExtent_ == extent; });
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> BoxComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<BoxComponent>;
+    if (field == Type::NotifyId<&BoxComponent::boxExtent_>()) {
+        return AssignBoxExtent(Vec3d(math::Max(boxExtent_.x, 0.0), math::Max(boxExtent_.y, 0.0),
+                                     math::Max(boxExtent_.z, 0.0)));
+    }
+
+    return ShapeComponent::SettleEditedField(field);
+}
+#endif
 
 bool BoxComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
     // UE FBoxSphereBounds(FBox(-E, E)): 중심 0, extent E, 반지름 |E|.

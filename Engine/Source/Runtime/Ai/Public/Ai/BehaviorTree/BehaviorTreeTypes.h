@@ -56,7 +56,7 @@ enum class BtNodeRelativePriority : uint8 {
 
 // 노드 실행 결과다(UE EBTNodeResult — 쓰는 곳은 AI2b 실행기). 표준 노드 속성(LoopUntil·
 // FinishWithResult — 8장)이 값 또는 key로 받는다.
-ROCKS_ENUM()
+ROCKS_ENUM(ScriptType)
 enum class BtNodeResult : uint8 {
     Succeeded,
     Failed,

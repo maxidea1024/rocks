@@ -22,7 +22,8 @@ Result<void> DirectionalLightComponent::SetLightSourceAngle(float degrees) noexc
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(lightSourceAngle_, degrees, "lightSourceAngle");
+    return ChangeLightData(&DirectionalLightComponent::AssignLightSourceAngle, degrees,
+                           "lightSourceAngle");
 }
 
 Result<void> DirectionalLightComponent::SetLightSourceSoftAngle(float degrees) noexcept {
@@ -30,7 +31,8 @@ Result<void> DirectionalLightComponent::SetLightSourceSoftAngle(float degrees) n
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(lightSourceSoftAngle_, degrees, "lightSourceSoftAngle");
+    return ChangeLightData(&DirectionalLightComponent::AssignLightSourceSoftAngle, degrees,
+                           "lightSourceSoftAngle");
 }
 
 Result<void> DirectionalLightComponent::SetShadowAmount(float amount) noexcept {
@@ -38,7 +40,7 @@ Result<void> DirectionalLightComponent::SetShadowAmount(float amount) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(shadowAmount_, amount, "shadowAmount");
+    return ChangeLightData(&DirectionalLightComponent::AssignShadowAmount, amount, "shadowAmount");
 }
 
 Result<void>
@@ -47,8 +49,8 @@ DirectionalLightComponent::SetDynamicShadowDistanceMovableLight(float distance) 
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(dynamicShadowDistanceMovableLight_, distance,
-                           "dynamicShadowDistanceMovableLight");
+    return ChangeLightData(&DirectionalLightComponent::AssignDynamicShadowDistanceMovableLight,
+                           distance, "dynamicShadowDistanceMovableLight");
 }
 
 Result<void>
@@ -57,8 +59,8 @@ DirectionalLightComponent::SetDynamicShadowDistanceStationaryLight(float distanc
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(dynamicShadowDistanceStationaryLight_, distance,
-                           "dynamicShadowDistanceStationaryLight");
+    return ChangeLightData(&DirectionalLightComponent::AssignDynamicShadowDistanceStationaryLight,
+                           distance, "dynamicShadowDistanceStationaryLight");
 }
 
 Result<void> DirectionalLightComponent::SetDynamicShadowCascades(int32 cascades) noexcept {
@@ -66,7 +68,8 @@ Result<void> DirectionalLightComponent::SetDynamicShadowCascades(int32 cascades)
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(dynamicShadowCascades_, cascades, "dynamicShadowCascades");
+    return ChangeLightData(&DirectionalLightComponent::AssignDynamicShadowCascades, cascades,
+                           "dynamicShadowCascades");
 }
 
 Result<void> DirectionalLightComponent::SetCascadeDistributionExponent(float exponent) noexcept {
@@ -75,7 +78,8 @@ Result<void> DirectionalLightComponent::SetCascadeDistributionExponent(float exp
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(cascadeDistributionExponent_, exponent, "cascadeDistributionExponent");
+    return ChangeLightData(&DirectionalLightComponent::AssignCascadeDistributionExponent, exponent,
+                           "cascadeDistributionExponent");
 }
 
 Result<void> DirectionalLightComponent::SetCascadeTransitionFraction(float fraction) noexcept {
@@ -84,7 +88,8 @@ Result<void> DirectionalLightComponent::SetCascadeTransitionFraction(float fract
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(cascadeTransitionFraction_, fraction, "cascadeTransitionFraction");
+    return ChangeLightData(&DirectionalLightComponent::AssignCascadeTransitionFraction, fraction,
+                           "cascadeTransitionFraction");
 }
 
 Result<void>
@@ -93,8 +98,8 @@ DirectionalLightComponent::SetShadowCascadeBiasDistribution(float distribution) 
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(shadowCascadeBiasDistribution_, distribution,
-                           "shadowCascadeBiasDistribution");
+    return ChangeLightData(&DirectionalLightComponent::AssignShadowCascadeBiasDistribution,
+                           distribution, "shadowCascadeBiasDistribution");
 }
 
 Result<void> DirectionalLightComponent::SetShadowDistanceFadeoutFraction(float fraction) noexcept {
@@ -102,8 +107,8 @@ Result<void> DirectionalLightComponent::SetShadowDistanceFadeoutFraction(float f
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(shadowDistanceFadeoutFraction_, fraction,
-                           "shadowDistanceFadeoutFraction");
+    return ChangeLightData(&DirectionalLightComponent::AssignShadowDistanceFadeoutFraction,
+                           fraction, "shadowDistanceFadeoutFraction");
 }
 
 Result<void> DirectionalLightComponent::SetFarShadowCascadeCount(int32 count) noexcept {
@@ -111,7 +116,8 @@ Result<void> DirectionalLightComponent::SetFarShadowCascadeCount(int32 count) no
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(farShadowCascadeCount_, count, "farShadowCascadeCount");
+    return ChangeLightData(&DirectionalLightComponent::AssignFarShadowCascadeCount, count,
+                           "farShadowCascadeCount");
 }
 
 Result<void> DirectionalLightComponent::SetFarShadowDistance(float distance) noexcept {
@@ -119,7 +125,8 @@ Result<void> DirectionalLightComponent::SetFarShadowDistance(float distance) noe
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(farShadowDistance_, distance, "farShadowDistance");
+    return ChangeLightData(&DirectionalLightComponent::AssignFarShadowDistance, distance,
+                           "farShadowDistance");
 }
 
 Result<void> DirectionalLightComponent::SetForwardShadingPriority(int32 priority) noexcept {
@@ -127,11 +134,13 @@ Result<void> DirectionalLightComponent::SetForwardShadingPriority(int32 priority
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(forwardShadingPriority_, priority, "forwardShadingPriority");
+    return ChangeLightData(&DirectionalLightComponent::AssignForwardShadingPriority, priority,
+                           "forwardShadingPriority");
 }
 
 Result<void> DirectionalLightComponent::SetAtmosphereSunLight(bool sun) noexcept {
-    return ChangeLightData(atmosphereSunLight_, sun, "atmosphereSunLight");
+    return ChangeLightData(&DirectionalLightComponent::AssignAtmosphereSunLight, sun,
+                           "atmosphereSunLight");
 }
 
 Result<void> DirectionalLightComponent::SetAtmosphereSunLightIndex(int32 index) noexcept {
@@ -139,7 +148,8 @@ Result<void> DirectionalLightComponent::SetAtmosphereSunLightIndex(int32 index) 
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(atmosphereSunLightIndex_, index, "atmosphereSunLightIndex");
+    return ChangeLightData(&DirectionalLightComponent::AssignAtmosphereSunLightIndex, index,
+                           "atmosphereSunLightIndex");
 }
 
 Result<void>
@@ -148,7 +158,8 @@ DirectionalLightComponent::SetAtmosphereSunDiskColorScale(const LinearColor& sca
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(atmosphereSunDiskColorScale_, scale, "atmosphereSunDiskColorScale");
+    return ChangeLightData(&DirectionalLightComponent::AssignAtmosphereSunDiskColorScale, scale,
+                           "atmosphereSunDiskColorScale");
 }
 
 Result<void>
@@ -157,11 +168,13 @@ DirectionalLightComponent::SetCloudScatteredLuminanceScale(const LinearColor& sc
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(cloudScatteredLuminanceScale_, scale, "cloudScatteredLuminanceScale");
+    return ChangeLightData(&DirectionalLightComponent::AssignCloudScatteredLuminanceScale, scale,
+                           "cloudScatteredLuminanceScale");
 }
 
 Result<void> DirectionalLightComponent::SetEnableLightShaftOcclusion(bool enable) noexcept {
-    return ChangeLightData(enableLightShaftOcclusion_, enable, "enableLightShaftOcclusion");
+    return ChangeLightData(&DirectionalLightComponent::AssignEnableLightShaftOcclusion, enable,
+                           "enableLightShaftOcclusion");
 }
 
 Result<void> DirectionalLightComponent::SetOcclusionMaskDarkness(float darkness) noexcept {
@@ -169,11 +182,13 @@ Result<void> DirectionalLightComponent::SetOcclusionMaskDarkness(float darkness)
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(occlusionMaskDarkness_, darkness, "occlusionMaskDarkness");
+    return ChangeLightData(&DirectionalLightComponent::AssignOcclusionMaskDarkness, darkness,
+                           "occlusionMaskDarkness");
 }
 
 Result<void> DirectionalLightComponent::SetCastCloudShadows(bool cast) noexcept {
-    return ChangeLightData(castCloudShadows_, cast, "castCloudShadows");
+    return ChangeLightData(&DirectionalLightComponent::AssignCastCloudShadows, cast,
+                           "castCloudShadows");
 }
 
 Result<void> DirectionalLightComponent::SetCloudShadowStrength(float strength) noexcept {
@@ -181,7 +196,8 @@ Result<void> DirectionalLightComponent::SetCloudShadowStrength(float strength) n
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(cloudShadowStrength_, strength, "cloudShadowStrength");
+    return ChangeLightData(&DirectionalLightComponent::AssignCloudShadowStrength, strength,
+                           "cloudShadowStrength");
 }
 
 Result<void>
@@ -190,8 +206,8 @@ DirectionalLightComponent::SetCloudShadowOnAtmosphereStrength(float strength) no
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(cloudShadowOnAtmosphereStrength_, strength,
-                           "cloudShadowOnAtmosphereStrength");
+    return ChangeLightData(&DirectionalLightComponent::AssignCloudShadowOnAtmosphereStrength,
+                           strength, "cloudShadowOnAtmosphereStrength");
 }
 
 Result<void> DirectionalLightComponent::SetCloudShadowOnSurfaceStrength(float strength) noexcept {
@@ -199,7 +215,8 @@ Result<void> DirectionalLightComponent::SetCloudShadowOnSurfaceStrength(float st
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(cloudShadowOnSurfaceStrength_, strength, "cloudShadowOnSurfaceStrength");
+    return ChangeLightData(&DirectionalLightComponent::AssignCloudShadowOnSurfaceStrength, strength,
+                           "cloudShadowOnSurfaceStrength");
 }
 
 Result<void> DirectionalLightComponent::SetCloudShadowDepthBias(float bias) noexcept {
@@ -207,7 +224,8 @@ Result<void> DirectionalLightComponent::SetCloudShadowDepthBias(float bias) noex
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(cloudShadowDepthBias_, bias, "cloudShadowDepthBias");
+    return ChangeLightData(&DirectionalLightComponent::AssignCloudShadowDepthBias, bias,
+                           "cloudShadowDepthBias");
 }
 
 Result<void> DirectionalLightComponent::SetCloudShadowExtent(float extent) noexcept {
@@ -215,7 +233,8 @@ Result<void> DirectionalLightComponent::SetCloudShadowExtent(float extent) noexc
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(cloudShadowExtent_, extent, "cloudShadowExtent");
+    return ChangeLightData(&DirectionalLightComponent::AssignCloudShadowExtent, extent,
+                           "cloudShadowExtent");
 }
 
 Result<void> DirectionalLightComponent::SetCloudShadowMapResolutionScale(float scale) noexcept {
@@ -223,7 +242,8 @@ Result<void> DirectionalLightComponent::SetCloudShadowMapResolutionScale(float s
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(cloudShadowMapResolutionScale_, scale, "cloudShadowMapResolutionScale");
+    return ChangeLightData(&DirectionalLightComponent::AssignCloudShadowMapResolutionScale, scale,
+                           "cloudShadowMapResolutionScale");
 }
 
 Result<void> DirectionalLightComponent::SetCloudShadowRaySampleCountScale(float scale) noexcept {
@@ -231,21 +251,23 @@ Result<void> DirectionalLightComponent::SetCloudShadowRaySampleCountScale(float 
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(cloudShadowRaySampleCountScale_, scale,
+    return ChangeLightData(&DirectionalLightComponent::AssignCloudShadowRaySampleCountScale, scale,
                            "cloudShadowRaySampleCountScale");
 }
 
 Result<void> DirectionalLightComponent::SetCastShadowsOnClouds(bool cast) noexcept {
-    return ChangeLightData(castShadowsOnClouds_, cast, "castShadowsOnClouds");
+    return ChangeLightData(&DirectionalLightComponent::AssignCastShadowsOnClouds, cast,
+                           "castShadowsOnClouds");
 }
 
 Result<void> DirectionalLightComponent::SetCastShadowsOnAtmosphere(bool cast) noexcept {
-    return ChangeLightData(castShadowsOnAtmosphere_, cast, "castShadowsOnAtmosphere");
+    return ChangeLightData(&DirectionalLightComponent::AssignCastShadowsOnAtmosphere, cast,
+                           "castShadowsOnAtmosphere");
 }
 
 Result<void> DirectionalLightComponent::SetPerPixelAtmosphereTransmittance(bool enable) noexcept {
-    return ChangeLightData(perPixelAtmosphereTransmittance_, enable,
-                           "perPixelAtmosphereTransmittance");
+    return ChangeLightData(&DirectionalLightComponent::AssignPerPixelAtmosphereTransmittance,
+                           enable, "perPixelAtmosphereTransmittance");
 }
 
 Result<void> DirectionalLightComponent::SetOcclusionDepthRange(float range) noexcept {
@@ -253,7 +275,8 @@ Result<void> DirectionalLightComponent::SetOcclusionDepthRange(float range) noex
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(occlusionDepthRange_, range, "occlusionDepthRange");
+    return ChangeLightData(&DirectionalLightComponent::AssignOcclusionDepthRange, range,
+                           "occlusionDepthRange");
 }
 
 Result<void>
@@ -263,10 +286,72 @@ DirectionalLightComponent::SetLightShaftOverrideDirection(const Vec3d& direction
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(lightShaftOverrideDirection_, direction, "lightShaftOverrideDirection");
+    return ChangeLightData(&DirectionalLightComponent::AssignLightShaftOverrideDirection, direction,
+                           "lightShaftOverrideDirection");
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+Result<void> DirectionalLightComponent::SettleEditedField(Guid field) noexcept {
+    // UE UDirectionalLightComponent::PostEditChangeProperty.
+    using Type = GeneratedType<DirectionalLightComponent>;
+    if (field == Type::NotifyId<&DirectionalLightComponent::lightSourceAngle_>()) {
+        return AssignLightSourceAngle(math::Max(lightSourceAngle_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&DirectionalLightComponent::lightSourceSoftAngle_>()) {
+        return AssignLightSourceSoftAngle(math::Max(lightSourceSoftAngle_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&DirectionalLightComponent::dynamicShadowDistanceMovableLight_>()) {
+        return AssignDynamicShadowDistanceMovableLight(
+            math::Max(dynamicShadowDistanceMovableLight_, 0.0f));
+    }
+
+    if (field ==
+        Type::NotifyId<&DirectionalLightComponent::dynamicShadowDistanceStationaryLight_>()) {
+        return AssignDynamicShadowDistanceStationaryLight(
+            math::Max(dynamicShadowDistanceStationaryLight_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&DirectionalLightComponent::shadowCascadeBiasDistribution_>()) {
+        return AssignShadowCascadeBiasDistribution(
+            math::Clamp(shadowCascadeBiasDistribution_, 0.0f, 1.0f));
+    }
+
+    if (field == Type::NotifyId<&DirectionalLightComponent::dynamicShadowCascades_>()) {
+        return AssignDynamicShadowCascades(
+            math::Clamp(dynamicShadowCascades_, 0, MaxShadowCascades));
+    }
+
+    if (field == Type::NotifyId<&DirectionalLightComponent::farShadowCascadeCount_>()) {
+        return AssignFarShadowCascadeCount(
+            math::Clamp(farShadowCascadeCount_, 0, MaxShadowCascades));
+    }
+
+    if (field == Type::NotifyId<&DirectionalLightComponent::cascadeDistributionExponent_>()) {
+        return AssignCascadeDistributionExponent(math::Clamp(cascadeDistributionExponent_,
+                                                             MinCascadeDistributionExponent,
+                                                             MaxCascadeDistributionExponent));
+    }
+
+    if (field == Type::NotifyId<&DirectionalLightComponent::cascadeTransitionFraction_>()) {
+        return AssignCascadeTransitionFraction(math::Clamp(cascadeTransitionFraction_,
+                                                           MinCascadeTransitionFraction,
+                                                           MaxCascadeTransitionFraction));
+    }
+
+    if (field == Type::NotifyId<&DirectionalLightComponent::shadowDistanceFadeoutFraction_>()) {
+        return AssignShadowDistanceFadeoutFraction(
+            math::Clamp(shadowDistanceFadeoutFraction_, 0.0f, 1.0f));
+    }
+
+    if (field == Type::NotifyId<&DirectionalLightComponent::shadowAmount_>()) {
+        return AssignShadowAmount(math::Clamp(shadowAmount_, 0.0f, 1.0f));
+    }
+
+    return LightComponent::SettleEditedField(field);
+}
+
 AssetId DirectionalLightComponent::EditorSprite() const noexcept {
     return editor_sprites::DirectionalLight;
 }

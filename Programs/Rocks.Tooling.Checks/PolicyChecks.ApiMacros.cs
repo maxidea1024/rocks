@@ -71,11 +71,56 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/EngineAudio/Private/StreamedBulkPayload.h",
         // 시험이 콘솔 영역과 CVar를 직접 등록한다(StateTree SR6a — EngineModular 링크).
         "Engine/Source/Runtime/GameplayStateTree/Private/GameplayStateTreeSettings.h",
+        // 시험이 게임플레이 디버거의 AI 항목을 모듈 로드 없이 만든다(AiRuntime 15.10절).
+        "Engine/Source/Runtime/Ai/Private/Debugger/AiDebuggerCategories.h",
+        // 시험이 AI 모듈의 콘솔 영역과 CVar를 직접 등록한다(AiRuntime 15.10절).
+        "Engine/Source/Runtime/Ai/Private/AiVariables.h",
+        // 시험이 할당 실패를 넣어 단계를 직접 만든다(AiRuntime 17.7절 — EngineModular 링크).
+        "Engine/Source/Runtime/Ai/Private/BehaviorTree/Debugger/BehaviorTreeStepWriter.h",
         // 시험이 접근성 발행의 차이와 글 단위 계산을 OS 없이 직접 부른다(UiToolkit 53.14.5·53.14.6절).
         "Engine/Source/Runtime/PlatformWindow/Private/Common/AccessibilityChanges.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/AccessibilityTextView.h",
         // 시험이 콘솔 영역과 디버그 표시 CVar를 직접 등록한다(Navigation 9.5절 — EngineModular 링크).
         "Engine/Source/Runtime/Navigation/Private/NavDebugConfig.h",
+        // 시험이 게임플레이 디버거의 navmesh 항목을 모듈 로드 없이 만든다(GameplayDebugger 4.7절).
+        "Engine/Source/Runtime/Navigation/Private/Debugger/NavigationDebuggerCategories.h",
+        // 시험이 새 정의의 기본 정책 설정을 직접 등록한다(Smart Object SMO2 — EngineModular 링크).
+        "Engine/Source/Runtime/SmartObjects/Private/SmartObjectsSettingsRegistration.h",
+        // 시험이 게임플레이 디버거의 Smart Object 항목을 모듈 로드 없이 만든다(GameplayDebugger 4.7절).
+        "Engine/Source/Runtime/SmartObjects/Private/Debugger/SmartObjectDebuggerCategories.h",
+        "Engine/Source/Runtime/ModularGameplay/Private/ActorExtensionCommands.h",
+        // 시험이 설정과 콘솔 명령을 직접 등록한다(ModularGameplay MG6c — EngineModular 링크).
+        "Engine/Source/Runtime/GameFeatures/Private/GameFeatureSettings.h",
+        // 시험이 게임플레이 디버거의 능력 항목을 모듈 로드 없이 만든다(GameplayDebugger 4.7절).
+        "Engine/Source/Runtime/Abilities/Private/Debugger/AbilitiesDebuggerCategories.h",
+        // 시험이 콘솔 명령을 직접 등록하고 묶는다(Abilities AB10b — EngineModular 링크).
+        "Engine/Source/Runtime/Abilities/Private/AbilityCommands.h",
+        "Engine/Source/Runtime/Abilities/Private/AbilityConsole.h",
+        "Engine/Source/Runtime/Abilities/Private/AbilityConsoleSubsystem.h",
+        // 시험이 명령을 직접 등록하고, 키와 항목의 상태를 게임 없이 돌린다(GameplayDebugger GD2 — EngineModular 링크).
+        "Engine/Source/Runtime/GameplayDebugger/Private/DebuggerCommands.h",
+        "Engine/Source/Runtime/GameplayDebugger/Private/DebuggerConsole.h",
+        "Engine/Source/Runtime/GameplayDebugger/Private/DebuggerGameSubsystem.h",
+        "Engine/Source/Runtime/GameplayDebugger/Private/DebuggerInput.h",
+        "Engine/Source/Runtime/GameplayDebugger/Private/DebuggerKeys.h",
+        "Engine/Source/Runtime/GameplayDebugger/Private/DrawReport.h",
+        // 시험이 자유 카메라의 이동과 조작을 게임 없이 돌린다(GameplayDebugger 5.8절).
+        "Engine/Source/Runtime/GameplayDebugger/Private/FlyCamera.h",
+        "Engine/Source/Runtime/GameplayDebugger/Private/ReadFlyCameraInput.h",
+        // 시험이 저장한 상태의 글을 직접 쓰고 읽는다(Abilities AB8c — EngineModular 링크).
+        "Engine/Source/Runtime/Abilities/Private/Script/AbilityStateText.h",
+        // 시험이 수치의 합산과 다시 세는 순서, 태그의 수, 적용 값의 셈, 효과의 일정을 직접 돌린다(Abilities AB1·AB2 — EngineModular 링크).
+        "Engine/Source/Runtime/Abilities/Private/AbilitySystemAccess.h",
+        "Engine/Source/Runtime/Abilities/Private/AbilitySystemState.h",
+        "Engine/Source/Runtime/Abilities/Private/ActiveEffectList.h",
+        "Engine/Source/Runtime/Abilities/Private/AttributeAggregate.h",
+        "Engine/Source/Runtime/Abilities/Private/AttributeTable.h",
+        "Engine/Source/Runtime/Abilities/Private/CapturedAttribute.h",
+        "Engine/Source/Runtime/Abilities/Private/EffectSchedule.h",
+        "Engine/Source/Runtime/Abilities/Private/EffectSpecState.h",
+        "Engine/Source/Runtime/Abilities/Private/TagCountMap.h",
+        // 시험이 쿠킹 검사의 태그 사전을 직접 만든다(Abilities AB2d3).
+        "Engine/Source/Developer/ProductCookProcessors/Private/CookTagDictionary.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadMotorMapping.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadSlotTable.h",
         // 시험이 iOS·Mac 입력 대응 표를 Windows에서 직접 푼다.
@@ -110,9 +155,6 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/ToolElements/Private/PropertyGrid/PropertyGridRow.h",
         // 시험이 Tryout 셀 공급자를 직접 만든다(WorldStreaming 4.12절).
         "Engine/Source/Editor/EditorBackend/Private/Tryout/TryoutCellSource.h",
-        // 시험이 매개변수 묶음 복사의 종류 판정과 값 쓰기를 직접 부른다(StateTree SR2c1 — 8.8절).
-        "Engine/Source/Runtime/StateTree/Private/StateTreeCopyRules.h",
-        "Engine/Source/Runtime/StateTree/Private/StateTreeCopyValues.h",
         "Engine/Source/Runtime/UiFramework/Private/Text/Markdown/Md4cFaults.h",
         // 시험이 객체 배열 필드 읽기와 접근성 형식 옮기기를 직접 부른다(UiToolkit 53.7.4·53.14.5절).
         "Engine/Source/Runtime/UiWidget/Private/Core/ObjectArrayField.h",

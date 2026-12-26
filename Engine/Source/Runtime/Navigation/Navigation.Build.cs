@@ -21,6 +21,6 @@ public sealed class Navigation : EngineModuleRules
     // triangle mesh surfaces for the geometry collection (ExtractBodyElementSurface). SpatialIndex: the nav element index (LooseOctree)
     // that finds the elements of a dirty tile. ContentHashing: the build fingerprint of level navigation data (NavBuildFingerprint).
     // ModuleLoader: the module object offers its World subsystem in the World subsystem catalog (Docs/Design/EngineRuntime
-    // chapter 40 ERD135).
-    protected override string[] PrivateDependencies => ["Recast", "Task", "Physics", "SpatialIndex", "ContentHashing", "ModuleLoader"];
+    // chapter 40 ERD135). GameplayDebugger: the navmesh category (Docs/Design/GameplayDebugger section 4.5).
+    protected override string[] PrivateDependencies => ["Recast", "Task", "Physics", "SpatialIndex", "ContentHashing", "ModuleLoader", "GameplayDebugger"];
 }

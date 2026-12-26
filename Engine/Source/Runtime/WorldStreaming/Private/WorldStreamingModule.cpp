@@ -6,6 +6,8 @@
 #include <ModuleLoader/ModuleStartContext.h>
 #include <World/SubsystemCatalogOffer.h>
 #include <World/WorldSubsystemCatalog.h>
+#include <WorldStreaming/WorldStreaming.module.generated.h>
+#include <WorldStreaming/WorldStreamingModule.h>
 #include <WorldStreaming/WorldStreamingSubsystem.h>
 
 namespace rocks {
@@ -35,6 +37,10 @@ private:
 };
 
 } // namespace
+
+Result<void> RegisterWorldStreamingTypes(ModuleRegistration& registration) noexcept {
+    return generated::WorldStreaming::RegisterModuleTypes(registration);
+}
 
 } // namespace rocks
 

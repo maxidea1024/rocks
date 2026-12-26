@@ -114,6 +114,11 @@ Result<uint32> ScriptRuntime::CancelPendingCalls(ObjectHandle object) noexcept {
     return Result<uint32>::Success(session_.CancelWaitingCalls(instance));
 }
 
+bool ScriptRuntime::RefusesCalls(ObjectHandle object) const noexcept {
+    const auto encoded = host_.ToVm(object);
+    return encoded && session_.RefusesCalls(session_.Find(encoded.Value()));
+}
+
 Result<ExternalLifecycleOutcome>
 ScriptRuntime::RunLifecycle(ObjectHandle handle, const ExternalLifecycleCall& call) noexcept {
     using Out = Result<ExternalLifecycleOutcome>;
@@ -151,6 +156,14 @@ ScriptRuntime::RunLifecycle(ObjectHandle handle, const ExternalLifecycleCall& ca
         call.hook != ExternalLifecycleHook::Destroy && host_.IsPendingDestroy(vm)) {
         ++pendingHookSkips_;
         return Out::Success(ExternalLifecycleOutcome::Done);
+    }
+
+    // 만들기와 깨우기를 나눈 생성은 instance를 다른 범위에서 붙였다. 깨우는 범위로 옮겨 그 Awake·
+    // Enable과 실패 정리를 받는다(25장 29.18절 b-D9).
+    if (session_.Running() && call.hook != ExternalLifecycleHook::Enable) {
+        if (auto joined = session_.JoinSpawn(instance); !joined) {
+            return Out::Failure(joined.Error());
+        }
     }
 
     ScriptLifecycleEntry entry(*this);

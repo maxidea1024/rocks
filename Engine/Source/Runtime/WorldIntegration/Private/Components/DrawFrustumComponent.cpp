@@ -1,7 +1,12 @@
+#include <Base/Compiler.h>
 #include <WorldIntegration/Components/DrawFrustumComponent.h>
 
 #include <Core/Math/MathUtility.h>
+#include <World/Component.generated.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <WorldIntegration/Components/DrawFrustumComponent.generated.h>
 
 // 절두체 선 표시다(Docs/Design/Renderer 39.5e절 RS13d2a — UE DrawFrustumComponent.cpp).
 namespace rocks {
@@ -30,8 +35,7 @@ Result<void> DrawFrustumComponent::SetFrustumAngle(float degrees) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    Change(frustumAngle_, degrees);
-    return Result<void>::Success();
+    return AssignFrustumAngle(degrees);
 }
 
 Result<void> DrawFrustumComponent::SetFrustumAspectRatio(float ratio) noexcept {
@@ -39,8 +43,7 @@ Result<void> DrawFrustumComponent::SetFrustumAspectRatio(float ratio) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    Change(frustumAspectRatio_, ratio);
-    return Result<void>::Success();
+    return AssignFrustumAspectRatio(ratio);
 }
 
 Result<void> DrawFrustumComponent::SetFrustumStartDistance(float distance) noexcept {
@@ -48,8 +51,7 @@ Result<void> DrawFrustumComponent::SetFrustumStartDistance(float distance) noexc
         return valid;
     }
 
-    Change(frustumStartDistance_, distance);
-    return Result<void>::Success();
+    return AssignFrustumStartDistance(distance);
 }
 
 Result<void> DrawFrustumComponent::SetFrustumEndDistance(float distance) noexcept {
@@ -57,8 +59,7 @@ Result<void> DrawFrustumComponent::SetFrustumEndDistance(float distance) noexcep
         return valid;
     }
 
-    Change(frustumEndDistance_, distance);
-    return Result<void>::Success();
+    return AssignFrustumEndDistance(distance);
 }
 
 Result<void>
@@ -67,11 +68,7 @@ DrawFrustumComponent::SetFrustumTexture(const SoftObjectRef<Texture>& texture) n
         return valid;
     }
 
-    if (texture_ == texture) {
-        return Result<void>::Success();
-    }
-
-    return texture_.TryAssign(texture);
+    return AssignTexture(texture);
 }
 
 bool DrawFrustumComponent::WantsSystemState(SystemStateKind kind) const noexcept {
@@ -94,5 +91,28 @@ void DrawFrustumComponent::DestroySystemState(SystemStateKind kind) noexcept {
 
     visualizer_.Destroy(HasWorld() ? &GetWorld() : nullptr);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> DrawFrustumComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<DrawFrustumComponent>;
+    if (field == Type::NotifyId<&DrawFrustumComponent::frustumAngle_>()) {
+        return AssignFrustumAngle(math::Min(frustumAngle_, MaxFrustumAngle));
+    }
+
+    if (field == Type::NotifyId<&DrawFrustumComponent::frustumAspectRatio_>()) {
+        return AssignFrustumAspectRatio(math::Max(frustumAspectRatio_, MinFrustumAspectRatio));
+    }
+
+    if (field == Type::NotifyId<&DrawFrustumComponent::frustumStartDistance_>()) {
+        return AssignFrustumStartDistance(math::Max(frustumStartDistance_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&DrawFrustumComponent::frustumEndDistance_>()) {
+        return AssignFrustumEndDistance(math::Max(frustumEndDistance_, 0.0f));
+    }
+
+    return PrimitiveComponent::SettleEditedField(field);
+}
+#endif
 
 } // namespace rocks

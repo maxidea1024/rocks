@@ -82,6 +82,30 @@ TEST(LineBatcher_BoxAndShapesMatchUe) {
     CHECK(batcher.Triangles().Size() == 12 && batcher.Lines().IsEmpty());
 }
 
+// 꽉 찬 구의 꼭짓점은 반지름에 닿고, 면은 꽉 찬 상자처럼 바깥에서 볼 때 시계 방향이다.
+TEST(LineBatcher_SolidSphere) {
+    SystemAllocator allocator;
+    LineBatcher batcher(allocator);
+    const Vec3d center(10.0, 20.0, 30.0);
+    batcher.DrawSolidSphere(center, 5.0f, Color::Green(), DebugDepthGroup::World, 1.5f, MyBatch);
+    REQUIRE(batcher.Triangles().Size() == 20 && batcher.Lines().IsEmpty());
+    Vec3d sum;
+    for (const BatchedTriangle& triangle : batcher.Triangles()) {
+        const Vec3d a = triangle.a - center;
+        const Vec3d b = triangle.b - center;
+        const Vec3d c = triangle.c - center;
+        CHECK(math::Abs(a.Length() - 5.0) <= 1.0e-6 && math::Abs(b.Length() - 5.0) <= 1.0e-6);
+        CHECK(math::Abs(c.Length() - 5.0) <= 1.0e-6);
+        CHECK(Dot(Cross(b - a, c - a), a + b + c) < 0.0);
+        CHECK(triangle.color == Color::Green() && triangle.batchId == MyBatch);
+        CHECK(triangle.remainingLifeTime == 1.5f);
+        sum += Cross(b - a, c - a);
+    }
+
+    // 닫힌 면이다. 빠지거나 겹친 면이 있으면 0이 아니다.
+    CHECK(sum.Length() <= 1.0e-6);
+}
+
 // 수명 > 0은 Tick으로 줄어 0 이하에서 빠지고, 0 이하 수명은 남는다. ClearBatch는 그 batch만,
 // RemoveBefore는 앞 프레임만 뺀다. 잘못된 메시는 넣지 않는다.
 TEST(LineBatcher_LifetimeBatchesAndFrames) {
