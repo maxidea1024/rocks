@@ -174,8 +174,9 @@ TEST(MaterialFunctionInstanceEditing_WritesTheInstance) {
 // 속성은 부모 함수와 미리보기 메시다. 부모를 바꾸면 이름이 같은 파라미터로 override를 옮긴다.
 TEST(MaterialFunctionInstanceEditing_ChangesTheParent) {
     FunctionInstanceBench bench;
-    REQUIRE(bench.ok && bench.OverrideFunctionScalar(ChildFunctionInstanceId, BaseFunctionId,
-                                                     GlossParameter, EditedGloss));
+    REQUIRE(bench.ok && bench.MakeLayers());
+    REQUIRE(bench.OverrideFunctionScalar(ChildFunctionInstanceId, BaseFunctionId, GlossParameter,
+                                         EditedGloss));
     REQUIRE(bench.Start(ChildFunctionInstanceId));
     CHECK(bench.ShowSettings([](MaterialInstanceObject& settings) noexcept {
         return settings.showsFunctionParent && settings.parent.assetId.IsNull() &&
@@ -199,7 +200,7 @@ TEST(MaterialFunctionInstanceEditing_ChangesTheParent) {
 // 자기 자신이나 자식을 부모로 고르면 거절하고 앞의 부모를 보인다.
 TEST(MaterialFunctionInstanceEditing_RefusesACycle) {
     FunctionInstanceBench bench;
-    REQUIRE(bench.ok && bench.Start(ParentFunctionInstanceId));
+    REQUIRE(bench.ok && bench.MakeLayers() && bench.Start(ParentFunctionInstanceId));
     ErrorCode error = ErrorCode::None;
     WatchRejected(*bench.instances, error);
     const uint64 parents[] = {ChildFunctionInstanceId, ParentFunctionInstanceId};

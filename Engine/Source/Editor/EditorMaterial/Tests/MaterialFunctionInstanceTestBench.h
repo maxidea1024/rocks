@@ -70,6 +70,18 @@ struct FunctionInstanceBench : MaterialInstanceBench {
             });
     }
 
+    // 함수 둘을 레이어로 바꾼다. 인스턴스의 창은 레이어와 혼합에서만 부모 줄을 보인다.
+    bool MakeLayers() noexcept {
+        const auto change = [&](uint64 id) noexcept {
+            return WithBorrow<MaterialFunction>(
+                set->Registry(), RepresentativeOf(*set, id), [](MaterialFunction& value) noexcept {
+                    value.usage = material::MaterialFunctionUsage::Layer;
+                    return true;
+                });
+        };
+        return change(BaseFunctionId) && change(NextFunctionId);
+    }
+
     template <class Body>
     bool WithFunction(uint64 instance, Body&& body) noexcept {
         return WithBorrow<MaterialFunctionInstance>(
