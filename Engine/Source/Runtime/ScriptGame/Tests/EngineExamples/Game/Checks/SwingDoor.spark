@@ -1,0 +1,28 @@
+// 언어 2.2절 문 예제의 회전 부분을 한 Actor로 옮긴 것이다. Seconds 동안 Angle만큼 열린다.
+event Actor.DoorPushed();
+
+class SwingDoor : Actor {
+    let Frame = SceneComponent();
+    let Panel = SceneComponent();
+    @edit var Angle: float = 90.0;
+    @edit(Min: 0.05) var Seconds: float = 0.1;
+    var Swing = 0.0;
+    var Opened: int = 0;
+    var Yaw: float = 0.0;
+
+    on Start() {
+        emit this.DoorPushed();
+    }
+
+    @skipWhileBusy
+    on this.DoorPushed() {
+        await Delay(Seconds, Clock.Game);
+        Opened = 1;
+    }
+
+    on Tick(dt: float) {
+        Swing = Math.Min(Swing + dt / Seconds, 1.0);
+        Panel.RelativeRotation.Yaw = Angle * Math.EaseOut(Swing);
+        Yaw = Panel.RelativeRotation.Yaw;
+    }
+}

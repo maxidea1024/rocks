@@ -19,9 +19,9 @@ class SoundSourceRef;
 
 // `World.Audio`(schema 타입 `AudioSystem`) 함수의 schema ID다(Docs/Design/ScriptRuntime/
 // 26-EI5f.ko.md 30.1절 f-D2):
-//   Play2D(sound: SoundAsset)                    — oneShot
-//   PlayAt(sound: SoundAsset, location: vec3)    — oneShot
-//   StartLoop(sound: SoundAsset): LoopHandle?    — effects: acquire
+//   Play2D(sound: SoundSource)                   — oneShot
+//   PlayAt(sound: SoundSource, location: vec3)   — oneShot
+//   StartLoop(sound: SoundSource): LoopHandle?   — effects: acquire
 inline constexpr Guid ScriptAudioPlay2DFunctionId{0x53415544ull, 0x504c324401ull};
 inline constexpr Guid ScriptAudioPlayAtFunctionId{0x53415544ull, 0x504c415401ull};
 inline constexpr Guid ScriptAudioStartLoopFunctionId{0x53415544ull, 0x534c4f5001ull};

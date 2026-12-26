@@ -28,7 +28,7 @@ fn Quiet() { Hum?.Pause(); }                                      // 담긴 자�
 
 ### 7.2 에셋 참조
 
-- **하드 참조** `@edit var OpenSound: SoundAsset = Asset("...")`: 이 클래스를 사용하는 prefab·셀의 의존성으로 함께 로드된다(스크립트 모듈의 의존성이 아니다). 엔진 표현은 `SoftObjectRef<T>` 필드와 instance가 보유하는 `AssetLease`이며, "하드"는 그 World 데이터를 담는 레벨·prefab 패키지의 Dependencies(Hard)로 나타낸다(AssetSystem 6.3절 — World 객체는 에셋을 `ObjectRef`로 가리킬 수 없다). 함수 본문의 하드 `Asset(...)` 리터럴도 같은 방식으로 클래스의 의존성이 된다. instance override가 값을 바꾸면 바뀐 에셋이 의존성이 된다. null이 아니다. 필드 초기값의 참조는 클래스 기본값 레코드에 들어가며, override하지 않은 값의 레코드 참조도 패키지 Dependencies에 넣고 로드 대조도 기준 적용 결과로 한다 — 이 의존 수집이 L2의 선행 조건이며 그 전에는 레코드의 참조 기본값(Soft 포함)이 null만 허용된다([RuntimeClassMetadata](../RuntimeClassMetadata.ko.md) '클래스 기본값 결정'). 하드 참조를 담는 패키지 밖에서 만든 instance(`World.SpawnActor` 등)는 그 에셋이 상주가 아니면 값을 쓰는 자리(엔진 함수 인자·`World.Spawn`)에서 실패한다 — 먼저 `Soft<T>`로 로드하거나 그 에셋을 담는 prefab으로 만든다(ScriptRuntime 25장 29.27절 c-D6).
+- **하드 참조** `@edit var OpenSound: SoundSource = Asset("...")`: 이 클래스를 사용하는 prefab·셀의 의존성으로 함께 로드된다(스크립트 모듈의 의존성이 아니다). 엔진 표현은 `SoftObjectRef<T>` 필드와 instance가 보유하는 `AssetLease`이며, "하드"는 그 World 데이터를 담는 레벨·prefab 패키지의 Dependencies(Hard)로 나타낸다(AssetSystem 6.3절 — World 객체는 에셋을 `ObjectRef`로 가리킬 수 없다). 함수 본문의 하드 `Asset(...)` 리터럴도 같은 방식으로 클래스의 의존성이 된다. instance override가 값을 바꾸면 바뀐 에셋이 의존성이 된다. null이 아니다. 필드 초기값의 참조는 클래스 기본값 레코드에 들어가며, override하지 않은 값의 레코드 참조도 패키지 Dependencies에 넣고 로드 대조도 기준 적용 결과로 한다 — 이 의존 수집이 L2의 선행 조건이며 그 전에는 레코드의 참조 기본값(Soft 포함)이 null만 허용된다([RuntimeClassMetadata](../RuntimeClassMetadata.ko.md) '클래스 기본값 결정'). 하드 참조를 담는 패키지 밖에서 만든 instance(`World.SpawnActor` 등)는 그 에셋이 상주가 아니면 값을 쓰는 자리(엔진 함수 인자·`World.Spawn`)에서 실패한다 — 먼저 `Soft<T>`로 로드하거나 그 에셋을 담는 prefab으로 만든다(ScriptRuntime 25장 29.27절 c-D6).
 - **소프트 참조** `Soft<T>`: AssetId만 가진다. 빈 값이 없으므로 선택 값은 `Soft<T>?`로 쓴다(SD19). `T`가 필요한 자리에 쓰면 오류이며 빠른 수정이 `try await X.Load()`를 삽입한다.
 - prefab·PrimaryAsset별 하드 의존 크기 예산을 두고 초과하면 쿡 오류다. 셀 경계를 넘는 하드 edge도 쿡이 진단한다(전체 계획 §10.2).
 - 로드한 결과 `T`는 lease를 공유하는 복사 가능한 값이며, 보관하는 동안 상주를 유지한다. `@net`·RPC·`@save`에는 `T`를 둘 수 없고 `Soft<T>`를 쓴다(빠른 수정 제공).
@@ -82,10 +82,10 @@ async fn LoadPreviews() {                          // 진행률이 필요할 때
 ### 7.6 생성·이동·travel·스트리밍
 
 - **생성:** `World.Spawn(prefab, at)`은 상주한 prefab만 받으며 Prefab의 instancing 경로(ConstructionContext, 미공개 graph rollback)로 생성한다 — 엔진 `World::SpawnActor`에는 아직 prefab·transform 인자가 없으므로 Prefab PF 단계가 선행 조건이다. 한 실행 조각에서 1,024개, 한 스크립트 단계에서 8,192개를 넘으면 `BudgetExceeded`다(§8.4). 소프트 prefab은 `let p = try await DoorRef.Load(); let door = try World.Spawn(p, at);`로 쓴다. 생성된 Actor는 prefab 의존 묶음의 lease를 스스로 보유하므로 `p`가 사라져도 prefab이 해제되지 않는다.
-- **이동:** `try await Owner.Teleport(position)`은 목적지 prefetch·commit gate를 내부에서 처리하고 관심을 streaming source로 이관한다(전체 계획 §10.2). 직접 prefetch(`World.Prefetch`)는 full이다.
+- **이동:** `try await Owner.Teleport(location, rotation)`은 목적지 셀을 먼저 읽게 하고, 셀이 World에 들어온 뒤 옮긴다. 옮긴 뒤에는 플레이어의 스트리밍 소스가 따라올 때까지 목적지 셀을 붙든다(전체 계획 §10.2). 스트리밍하지 않는 맵에서는 바로 옮긴다. 목적지가 막혔으면 가까운 빈자리에 놓고, 빈자리가 없으면 옮기지 않고 `Failed`다. 목적지 셀을 읽지 못하면 옮기지 않고 `LoadFailed`다. 서버·단독 실행 전용이다(클라이언트는 `NotAuthority`). 셀을 미리 읽어만 두려면 `World.Prefetch(location, radius)`가 주는 `StreamingHold`를 쥔다(full). 놓으면 셀이 내려간다.
 - **travel:** `Session.Travel(map): Result<void>`은 서버·단독 실행 전용이며 기다리지 않고 요청만 접수한다. 클라이언트 호출은 `NotAuthority`, 중복 호출은 `AlreadyTraveling`이다. 이전 World에 속한 호출 실행은 World 종료 취소로 끝나며 fault로 보고하지 않는다. 로딩 화면은 엔진이 프로젝트 설정으로 관리하여 PrepareDestination에 표시하고 새 World의 초기 준비 mask가 충족된 뒤 숨긴다(전체 계획 §10.3). 직접 제어하는 로딩 화면·seamless travel은 full이다.
 - **다른 셀의 Actor:** `@edit var Target: Door?`가 다른 셀의 Actor를 가리키면 SoftEntityId로 저장되고, 셀이 상주할 때 자동 해석되며 unload되면 null이다. `on Target.Opened()` 연결도 이를 따른다. 셀 unload는 그 셀 객체들의 정상 Disable·Destroy(§5.1 종료 경로 표)이며 scope revoke가 아니다.
-- **data layer(full):** `World.SetDataLayer(layer, DataLayerState.Active)`는 서버 전용이며 복제·저장되는 World 상태다. 준비는 `await World.DataLayerReady(layer)`로 기다린다. late join 클라이언트는 현재 상태를 받는다.
+- **월드 층:** `World.SetLayer(layer, WorldLayerState.Activated)`는 full이고 서버·단독 실행 전용이다. `World.LayerState(layer)`로 읽고, 준비는 `await World.LayerReady(layer)`로 기다린다(core도 된다). `on Start`에서 쓸 수 있다. 복제는 네트워크 단계가 넣는다. 그때 late join 클라이언트는 현재 상태를 받는다.
 - **컷씬 준비:** `await World.Sequencer.Prepare(seq)`는 shot 예측으로 texture mip·오디오 chunk를 미리 상주시킨다. 일반 로드의 준비 mask에는 이것이 포함되지 않는다(전체 계획 §9.5).
 
 ### 7.6 저장(`Saves`)

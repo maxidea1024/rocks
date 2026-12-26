@@ -454,6 +454,41 @@ Vec3d Actor::ActorLocation() const noexcept {
     return location ? location.Value() : Vec3d();
 }
 
+Result<void> Actor::SetActorLocation(const Vec3d& location) noexcept {
+    if (world_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const ObjectHandle root = RootComponent();
+    if (root.IsNull()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return world_->With<SceneComponent>(root, [&](SceneComponent& scene) noexcept {
+        return scene.SetWorldLocationAndRotation(location, scene.WorldQuaternion());
+    });
+}
+
+Rotator<double> Actor::ActorRotation() const noexcept {
+    auto rotator = Rotator<double>::TryFromQuaternion(RootQuaternion());
+    return rotator ? rotator.Value() : Rotator<double>();
+}
+
+Result<void> Actor::SetActorRotation(const Rotator<double>& rotation) noexcept {
+    if (world_ == nullptr || !rotation.IsFinite()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const ObjectHandle root = RootComponent();
+    if (root.IsNull()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return world_->With<SceneComponent>(root, [&](SceneComponent& scene) noexcept {
+        return scene.SetWorldLocationAndRotation(scene.WorldLocation(), rotation.ToQuaternion());
+    });
+}
+
 Result<bool> Actor::TeleportTo(const Vec3d& location, const Quatd& rotation) noexcept {
     if (world_ == nullptr) {
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
@@ -493,28 +528,45 @@ Result<bool> Actor::TeleportTo(const Vec3d& location, const Quatd& rotation) noe
     });
 }
 
+Quatd Actor::RootQuaternion() const noexcept {
+    const ObjectHandle root = RootComponent();
+    if (world_ == nullptr || root.IsNull()) {
+        return Quatd::Identity();
+    }
+
+    auto quaternion = world_->With<SceneComponent>(
+        root, [](SceneComponent& scene) noexcept { return scene.WorldQuaternion(); });
+    return quaternion ? quaternion.Value() : Quatd::Identity();
+}
+
+Vec3d Actor::ActorForwardVector() const noexcept {
+    return RootQuaternion().GetForwardVector();
+}
+
+Vec3d Actor::ActorRightVector() const noexcept {
+    return RootQuaternion().GetRightVector();
+}
+
+Vec3d Actor::ActorUpVector() const noexcept {
+    return RootQuaternion().GetUpVector();
+}
+
 bool Actor::HasAuthority() const noexcept {
     return world_ == nullptr || world_->HasActorAuthority(Handle());
+}
+
+WeakObjectRef<Component> Actor::FindComponentByClass(ClassRef<Component> type) const noexcept {
+    if (world_ == nullptr) {
+        return WeakObjectRef<Component>();
+    }
+
+    return WeakObjectRef<Component>(world_->FindComponent(Handle(), type.Id()));
 }
 
 bool Actor::ActorEyesViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept {
     // UE AActor::GetActorEyesViewPoint: Actor 위치·회전.
     location = ActorLocation();
-    rotation = Rotator<double>();
-    const ObjectHandle root = RootComponent();
-    if (world_ == nullptr || root.IsNull()) {
-        return true;
-    }
-
-    auto quaternion = world_->With<SceneComponent>(
-        root, [](SceneComponent& scene) noexcept { return scene.WorldQuaternion(); });
-    if (quaternion) {
-        auto rotator = Rotator<double>::TryFromQuaternion(quaternion.Value());
-        if (rotator) {
-            rotation = rotator.Value();
-        }
-    }
-
+    rotation = ActorRotation();
     return true;
 }
 
@@ -601,14 +653,31 @@ Result<void> Actor::SetRootComponent(ObjectHandle component) noexcept {
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+namespace {
+
+// 등록이 기본 뿌리를 넣은 스크립트 클래스(파생 포함)인지다(ScriptRuntime 08장 f9-D2).
+bool HasDefaultRoot(const TypeSchema& schema) noexcept {
+    for (const SubobjectSchema& entry : schema.subobjects) {
+        if (entry.id == DefaultSceneRootId) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace
+
 AssetId Actor::RootEditorSprite() const noexcept {
     if (world_ == nullptr) {
         return AssetId{};
     }
 
-    // 파괴 요청된 객체는 타입을 조회할 수 없다 — 아이콘도 없다.
+    // 파괴 요청된 객체는 타입을 조회할 수 없다 — 아이콘도 없다. 스크립트 클래스의 기본 뿌리도 빈
+    // Actor처럼 보인다(UE DefaultSceneRoot의 bVisualizeComponent).
     const auto type = TryGetType();
-    if (!type || type.Value().Id() != ObjectTypeIdOf<Actor>()) {
+    if (!type ||
+        (type.Value().Id() != ObjectTypeIdOf<Actor>() && !HasDefaultRoot(type.Value().Schema()))) {
         return AssetId{};
     }
 

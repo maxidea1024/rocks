@@ -118,12 +118,24 @@ int CompareArtifactKey(CookArtifactKind leftKind, StringView leftName, StringVie
     return 0;
 }
 
-bool IsKnownArtifactName(StringView name) noexcept {
-    return name == CookedArtifactEngineName || name == CookedArtifactProjectName;
+// 종류가 받는 이름인지다(스크립트는 프로젝트에만 있다).
+bool IsKnownArtifactName(CookArtifactKind kind, StringView name) noexcept {
+    return name == CookedArtifactProjectName ||
+           (kind == CookArtifactKind::ShaderLibrary && name == CookedArtifactEngineName);
 }
 
 bool IsKnownArtifactKind(CookArtifactKind kind) noexcept {
-    return kind == CookArtifactKind::ShaderLibrary;
+    return kind == CookArtifactKind::ShaderLibrary || kind == CookArtifactKind::ScriptProgram;
+}
+
+// 종류가 받는 형식 칸의 문법인지다(셰이더 형식이 backend 표에 있는지는 매니페스트 검증이 본다).
+bool IsArtifactFormatId(CookArtifactKind kind, StringView id) noexcept {
+    if (kind == CookArtifactKind::ScriptProgram) {
+        return id == CookedScriptProgramAll || id == CookedScriptProgramNoServer ||
+               id == CookedScriptProgramNoClient;
+    }
+
+    return IsValidShaderFormatId(id);
 }
 
 // backend 표(10.3절 4항 — 번호 순: 이름 어휘 → 이름 중복 → 미리보기 순서 → 형식 수 → 형식 id
@@ -189,7 +201,8 @@ bool HasShaderFormat(const CookedManifest& manifest, StringView id) noexcept {
     return false;
 }
 
-// artifact 표(10.3절 4항 — 번호 순: kind → 이름 → formatId가 backend 표에 있음 → bytes → 정렬)다.
+// artifact 표(10.3절 4항 — 번호 순: kind → 이름 → formatId가 backend 표에 있음(ScriptProgram은
+// 구분 이름) → bytes → 정렬)다.
 Result<void> ValidateArtifacts(const CookedManifest& manifest, AssetDiagnostic* failure) noexcept {
     const Array<CookedManifestArtifact>& artifacts = manifest.artifacts;
     if (artifacts.Size() > CookedManifestMaxArtifacts) {
@@ -202,11 +215,14 @@ Result<void> ValidateArtifacts(const CookedManifest& manifest, AssetDiagnostic* 
             return ManifestCorrupt<void>(failure, Field::ArtifactKind, index);
         }
 
-        if (!IsKnownArtifactName(artifact.name.View())) {
+        if (!IsKnownArtifactName(artifact.kind, artifact.name.View())) {
             return ManifestCorrupt<void>(failure, Field::ArtifactName, index);
         }
 
-        if (!HasShaderFormat(manifest, artifact.formatId.View())) {
+        const bool knownFormat = artifact.kind == CookArtifactKind::ScriptProgram
+                                     ? IsArtifactFormatId(artifact.kind, artifact.formatId.View())
+                                     : HasShaderFormat(manifest, artifact.formatId.View());
+        if (!knownFormat) {
             return ManifestCorrupt<void>(failure, Field::ArtifactFormat, index);
         }
 
@@ -1616,11 +1632,14 @@ Result<void> AppendCookedSidecarPath(StringBuilderBase& out, AssetId asset, cons
 Result<void> AppendCookedArtifactPath(StringBuilderBase& out,
                                       const CookedManifestArtifact& artifact) noexcept {
     // 10.3절 4항: Shaders/<이름>-<formatId>-<h>.rshl — h = SHA-256 앞 16자. 칸이 경로 조각이라 먼저
-    // 본다(out은 그대로).
-    if (!IsKnownArtifactKind(artifact.kind) || !IsKnownArtifactName(artifact.name.View()) ||
-        !IsValidShaderFormatId(artifact.formatId.View())) {
+    // 본다(out은 그대로). 스크립트는 폴더와 확장자만 다르다(SparksRelease 4절).
+    if (!IsKnownArtifactKind(artifact.kind) ||
+        !IsKnownArtifactName(artifact.kind, artifact.name.View()) ||
+        !IsArtifactFormatId(artifact.kind, artifact.formatId.View())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
+    const bool script = artifact.kind == CookArtifactKind::ScriptProgram;
 
     char hex[ContentHash::HexBytes + 1];
     artifact.hash.ToHex(hex);
@@ -1630,13 +1649,14 @@ Result<void> AppendCookedArtifactPath(StringBuilderBase& out,
             error = result.Error();
         }
     };
-    step(out.TryAppend("Shaders/"));
+    step(out.TryAppend(script ? CookedScriptsDirectoryName : StringView("Shaders")));
+    step(out.TryAppendAscii('/'));
     step(out.TryAppend(artifact.name.View()));
     step(out.TryAppendAscii('-'));
     step(out.TryAppend(artifact.formatId.View()));
     step(out.TryAppendAscii('-'));
     step(out.TryAppend(StringView(hex, ArtifactHashChars)));
-    step(out.TryAppend(".rshl"));
+    step(out.TryAppend(script ? CookedScriptsExtension : StringView(".rshl")));
     return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
 }
 

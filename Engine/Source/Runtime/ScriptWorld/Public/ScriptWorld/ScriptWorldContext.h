@@ -31,7 +31,7 @@ class ScriptWorldSubsystem;
 // instance는 `services`가 쥔다(19.3절 f2-D3).
 //
 // 스레드: World의 게임 스레드에서만 접근한다.
-ROCKS_CLASS(ScriptType)
+ROCKS_CLASS(ScriptType, Name = "World")
 class ROCKS_SCRIPTWORLD_API ScriptWorldContext : public Object {
     ROCKS_GENERATED_BODY()
 
@@ -80,9 +80,12 @@ public:
     // 보인다.
     //
     // 사용 예(Sparks — 스크립트는 null 아님으로 받는다, ScriptNonNull):
-    //   class Score : WorldService { var Total: int = 0; }
+    //   class Score : WorldService {
+    //       var Total: int = 0;
+    //       fn Add(amount: int) { Total += amount; }
+    //   }
     //   class Coin : Actor {
-    //       fn Collect() { World.Service<Score>().Total = World.Service<Score>().Total + 1; }
+    //       fn Collect() { World.Service<Score>().Add(1); }
     //   }
     // 찾지 못하면 host가 호출을 계약 위반으로 멈춘다(원인 Error 로그).
     ROCKS_FUNCTION(ScriptCallable, Pure, ScriptNonNull)

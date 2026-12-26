@@ -58,8 +58,8 @@ constexpr StringView SchemaText =
   { "name": "OnLoaded", "id": @{SaveData:OnLoaded}, "overridable": true, "parameters": [ { "name": "storedVersion", "type": "uint32" } ] } ] },
 { "name": "AbstractSave", "id": @{AbstractSave}, "kind": "object", "base": "SaveData" },
 { "name": "Error", "id": "53524553000000000000000000000001", "kind": "enum", "cases": [ "NotFound", "InvalidArgument", "LoadFailed", "SpawnFailed", "NotAuthority", "AlreadyTraveling", "ModuleUnloading", "Unsupported", "Busy", "Failed" ] },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "events": [
-  { "name": "GameStarted", "id": @{ScriptWorldContext.gameStarted} } ], "functions": [
+{ "name": "World", "id": @{World}, "kind": "object", "events": [
+  { "name": "GameStarted", "id": @{World.gameStarted} } ], "functions": [
   { "name": "SpawnActor", "id": "00000000535753410000005350415701", "parameters": [ { "name": "type", "type": "Class<Actor>" }, { "name": "at", "type": "Transform" } ], "returns": "Result<Actor>", "effects": [ "spawn" ] } ] }
 ] })";
 

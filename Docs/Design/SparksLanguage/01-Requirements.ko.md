@@ -36,7 +36,7 @@
 | 프로필 | 포함 |
 |---|---|
 | core | `import`, `class`(Sparks 클래스끼리 상속 불가), `struct`, `enum`, `event`, `fn`/`async fn`, `const`, `var`/`let`, `if`/`for`/`while`/`switch`, `on`, `emit`, `await`, `try`, `override`(엔진 가상 함수 재정의); `@edit`·`@save`·`@net`·`@authorityOnly`·`@formerly`·`@restart`·`@skipWhileBusy`·`@tableRow`; 모든 수명 hook(`Validate` 제외); `All`·`Race`·`Delay`·`NextTick`·`NextFixedTick`; `Load`·`Assets.LoadAll`·`Owner.Teleport`·`Session.Travel`; 부록 B의 core 표준 API |
-| full | `interface`, `open`(Sparks 클래스 상속·재정의 허용), `Class<T>`, `@rpc`, `@worker`·`@deterministic`·`@pure`, `@tick(Phase:, Interval:, Priority:)`, `@cheat`·`@editorButton`, `@cvar`, hook `Validate`, 실행 중 component 추가, bundle·우선순위 지정 로드, `World.Prefetch`·스트리밍 source·data layer 제어, 로딩 화면 직접 제어, `@test` |
+| full | `interface`, `open`(Sparks 클래스 상속·재정의 허용), `Class<T>`, `@rpc`, `@worker`·`@deterministic`·`@pure`, `@tick(Phase:, Interval:, Priority:)`, `@cheat`·`@editorButton`, `@cvar`, hook `Validate`, 실행 중 component 추가, bundle·우선순위 지정 로드, `World.Prefetch`·`World.SetLayer`, 로딩 화면 직접 제어, `@test` |
 
 사용자 정의 오류 타입은 두지 않는다(SD38). 오류는 엔진이 정한 닫힌 enum `Error`(부록 B) 하나다. core 패키지에서 full 문법을 작성하면 컴파일 오류이며 기능 이름과 core 대안을 제시한다. core 코드도 full 패키지가 제공하는 함수·이벤트는 호출·수신할 수 있다. 언어 서버는 core 패키지에서 full 전용 후보를 표시하지 않는다.
 

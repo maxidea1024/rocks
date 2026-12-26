@@ -18,4 +18,11 @@ SourceSpan JsonValueSpan(StringView text, JsonPosition position) noexcept;
 // MaxSyntaxNesting까지다.
 bool IsValidTypeNotation(StringView text) noexcept;
 
+// binding schema 진단의 고치는 법이다. 생성 파일은 다시 만들고, host가 정의하는 선언 파일은 사람이
+// 고친다.
+constexpr StringView BindingSchemaFix(bool hostDefined) noexcept {
+    return hostDefined ? StringView("Fix the declaration file next to the module's Build.cs.")
+                       : StringView("Regenerate the binding schema; do not edit it by hand.");
+}
+
 } // namespace rocks::sparks::detail

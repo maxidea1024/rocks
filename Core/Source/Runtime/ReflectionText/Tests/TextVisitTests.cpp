@@ -4,6 +4,7 @@
 #include <Object/RuntimeTypeOps.h>
 #include <Platform/Math/GenericPlatformMath.h>
 #include <TestSupport/NFailAllocator.h>
+#include <ReflectionTestFixtures/AssignFixture.generated.h>
 #include <ReflectionTestFixtures/BytesFixture.generated.h>
 #include <ReflectionTestFixtures/InstancedStructFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
@@ -19,6 +20,7 @@ namespace text_visit_tests_file {
 
 using namespace rocks::reflection_text;
 using namespace rocks::test::assign;
+using reflection_fixture::AssignHolder;
 using reflection_fixture::BytesHolder;
 using reflection_fixture::InstancedHolder;
 using reflection_fixture::TextHolder;
@@ -100,10 +102,37 @@ public:
     // 유효 플래그에 EditorOnly가 있으면 이름 앞에 "E"를 붙여 적는다(전파 확인 — 에셋 A4e2b).
     Result<void> Field(StringView name, const FieldSchema& field, uint32 flags) noexcept override {
         lastField = &field;
+        askedInField = 0;
         return Note(HasFlag(flags, FieldFlags::EditorOnly) ? "FE:" : "F:", name);
     }
 
     const FieldSchema* lastField = nullptr;
+
+    // 필드의 몇 번째 물음인지로 값을 고른다. 0은 필드 값 전체, 그 뒤는 원소다. 필드 순서는 schema가
+    // 정하므로 이름으로 찾는다.
+    struct Asked {
+        const char* field;
+        usize at;
+    };
+
+    // skipAsked에 든 값은 필요 없다고 답한다.
+    bool WantsValue() noexcept override {
+        const usize at = askedInField++;
+        ++asked;
+        for (const Asked& skipped : skipAsked) {
+            if (skipped.at == at && lastField != nullptr &&
+                StringView(lastField->name.Data(), lastField->name.Size()) ==
+                    StringView(skipped.field)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    usize asked = 0;
+    usize askedInField = 0;
+    Span<const Asked> skipAsked;
 
     Result<void> Value(const FieldValue& value) noexcept override {
         return NoteValue("V:", value);
@@ -219,6 +248,69 @@ bool Has(const String& text, StringView part) noexcept {
 // 모든 종류의 이벤트: 필드 이름 순서(스키마), 단일 값, unset·set Optional(단일 값·struct), struct,
 // Array·StaticArray·Array<struct>, Set·Map 저장 순서(정렬하지 않는다), Map<.., struct>. Edit·
 // Report는 Transient를 빼고 ReadOnly는 넘긴다. 시작·끝 이벤트는 짝이 맞는다.
+// 필요 없다고 답한 값은 읽지도 넘기지도 않고, 이름·key 이벤트와 컨테이너의 끝은 그대로 온다.
+TEST(TextVisit_SkipsValuesTheVisitorDoesNotWant) {
+    VisitObjects fixture;
+    auto root = fixture.Make<AssignHolder>();
+    const AssignmentTarget live =
+        AssignmentTarget::Live(fixture.objects, fixture.access, root.Handle());
+    const TextAssignment inputs[] = {Set("numbers", "10,11,12"), Set("scores", "a:1,b:2", 1)};
+    REQUIRE(fixture.Apply(live, inputs));
+    LogVisitor all(fixture.system);
+    REQUIRE(VisitValues(live, all, fixture.options));
+
+    // count의 값과 numbers의 둘째 원소다.
+    const LogVisitor::Asked skipped[] = {{"count", 0}, {"numbers", 2}};
+    LogVisitor some(fixture.system);
+    some.skipAsked = skipped;
+    REQUIRE(VisitValues(live, some, fixture.options));
+    const uint32 number = static_cast<uint32>(ValueKind::Int32);
+    StringBuilder<128> expected(fixture.system);
+    REQUIRE(expected.TryAppendFormat("F:numbers\n[3\nV:{}=10\nV:{}=12\n]\n", number, number));
+    CHECK(Has(some.log, "F:count\n") && !Has(some.log, "F:count\nV:"));
+    CHECK(Has(some.log, expected.View()));
+    CHECK(some.asked == all.asked);
+    CHECK(some.events == all.events - 2);
+
+    // 통째로 건너뛴 배열은 원소를 묻지 않는다. 사전은 key마다 묻는다.
+    const LogVisitor::Asked array[] = {{"numbers", 0}};
+    LogVisitor without(fixture.system);
+    without.skipAsked = array;
+    REQUIRE(VisitValues(live, without, fixture.options));
+    CHECK(Has(without.log, "F:numbers\n") && !Has(without.log, "F:numbers\n["));
+    CHECK(without.asked == all.asked - 3);
+}
+
+// Transient 필드는 달라고 할 때만 온다(실행 중 상태를 보는 디버거).
+TEST(TextVisit_TransientFieldsOnRequest) {
+    VisitObjects fixture;
+    auto root = fixture.Make<TextHolder>();
+    fixture.With<TextHolder>(root.Handle(), [](TextHolder& holder) noexcept { holder.cache = 5; });
+    const AssignmentTarget live =
+        AssignmentTarget::Live(fixture.objects, fixture.access, root.Handle());
+    TextCodecOptions options = fixture.options;
+    options.use = TextUse::Report;
+    LogVisitor stored(fixture.system);
+    REQUIRE(VisitValues(live, stored, options));
+    CHECK(!Has(stored.log, "F:cache\n"));
+    options.includeTransient = true;
+    LogVisitor running(fixture.system);
+    REQUIRE(VisitValues(live, running, options));
+    CHECK(Has(running.log, "F:cache\n"));
+
+    // 쓰기도 같다.
+    const TextAssignment change[] = {Set("cache", "8")};
+    TextDiagnostics refused(fixture.system);
+    CHECK(!PrepareAssignments(live, change, fixture.options, refused));
+    options.use = TextUse::Edit;
+    TextDiagnostics accepted(fixture.system);
+    auto prepared = PrepareAssignments(live, change, options, accepted);
+    REQUIRE(prepared);
+    REQUIRE(prepared.Value().Publish());
+    fixture.With<TextHolder>(root.Handle(),
+                             [](TextHolder& holder) noexcept { CHECK(holder.cache == 8); });
+}
+
 TEST(TextVisit_WalksEveryKindInStoredOrder) {
     VisitObjects fixture;
     auto root = fixture.Make<TextHolder>();

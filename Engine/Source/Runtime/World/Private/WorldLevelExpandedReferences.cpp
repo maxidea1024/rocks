@@ -1,3 +1,5 @@
+#include "LevelReferenceRows.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogContext.h>
 #include <Core/Guid.h>
@@ -123,16 +125,8 @@ Result<LevelExpandedReferenceResult> World::ApplyLevelExpandedReferences(ObjectH
     PathStep steps[MaxPropertyPathSteps];
     for (const LevelExpandedReference& row : rows) {
         const ObjectHandle referrer = row.referrer.Handle();
-        const usize stepCount = row.path.Size();
-        const bool validPath = stepCount != 0 && stepCount <= MaxPropertyPathSteps;
-        for (usize index = 0; validPath && index < stepCount; ++index) {
-            const LevelExpandedReferenceStep& saved = row.path[index];
-            steps[index].fieldId = saved.field;
-            steps[index].index = saved.indexed ? saved.index : 0;
-            steps[index].selector = saved.indexed ? PathSelector::Index : PathSelector::None;
-        }
-
-        const Span<const PathStep> path(steps, validPath ? stepCount : 0);
+        const Span<const PathStep> path = level_reference_rows::LoadPath(row.path.View(), steps);
+        const bool validPath = !path.IsEmpty();
         // 표시 텍스트는 고아·실패 갈래에서만 만든다(되살린 행은 로그가 없다).
         auto describe = [&]() noexcept {
             level_expanded_references::FormatRowPath(objects_, Access(), referrer, path, pathText);

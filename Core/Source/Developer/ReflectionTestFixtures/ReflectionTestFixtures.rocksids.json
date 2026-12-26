@@ -7747,6 +7747,20 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::SubobjectLabeledPart::GetLoad",
+      "id": "a916907d70f84d31a3f7dea6892c9c9a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::SubobjectLabeledPart::SetLoad",
+      "id": "a386fbc817d2464d936158b5cecb96e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "subobject",
       "name": "rocks::reflection_fixture::SubobjectOwner::arm",
       "id": "cefdd342c0794b389922d427cb0ec590",

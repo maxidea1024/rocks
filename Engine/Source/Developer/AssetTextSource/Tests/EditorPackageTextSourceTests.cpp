@@ -420,8 +420,7 @@ struct ReadSide {
         : layout(scene.project.layout),
           service(env.allocator, scene.project.layout, ReadConfig(env, scene.project, context)),
           ready(service.Initialize().IsOk()),
-          source(env.types, env.names, scene.project.layout, service, nullptr),
-          entries(TextAllocator()) {
+          source(env.types, env.names, scene.project.layout, service), entries(TextAllocator()) {
     }
 
     Result<void> List() noexcept {

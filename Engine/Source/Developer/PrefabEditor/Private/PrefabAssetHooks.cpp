@@ -4,6 +4,7 @@
 
 #include <AssetRuntime/AssetDuplicateGroup.h>
 #include <AssetRuntime/Package.generated.h>
+#include <Base/Compiler.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashMap.h>
@@ -22,6 +23,7 @@
 #include <PrefabEditor/PrefabAssetHooks.h>
 #include <PrefabEditor/PrefabDuplicateRecord.h>
 #include <World/EntityRemap.h>
+#include <WorldBody/WorldBodyRegistryBinding.h>
 
 // PrefabAsset 에셋 hook이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.4절, 복제는
 // 26-Pf7fDuplicate.ko.md 16.34절).
@@ -76,6 +78,22 @@ Result<void> PrefabTags(const AssetTypeHookContext& context, AssetTagSink& sink)
         !collected) {
         return collected;
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 값이 고른 클래스도 실행 중에 만들 수 있는 타입이다.
+    for (const Guid& type : prefab.classTypes) {
+        bool listed = false;
+        for (const TypeId& added : addedTypes) {
+            listed = listed || added == type;
+        }
+
+        if (!listed) {
+            if (auto pushed = addedTypes.TryPushBack(type); !pushed) {
+                return pushed;
+            }
+        }
+    }
+#endif
 
     for (const TypeId& type : addedTypes) {
         bool listed = false;
@@ -1201,7 +1219,17 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
         options.names = registry.Names();
         ObjectRegistry temporary(allocator, context.types, PrefabDuplicateRegistryContext, options);
         const ObjectAccessContext access = temporary.OwnerAccess();
-        {
+        WorldBodyRegistryBinding binding("Prefab", original.value, "duplicating");
+        if (WorldBodyNeedsBinding(context.types, types.View())) {
+            step = "binding the Sparks program";
+            if (auto bound = binding.Bind(temporary); !bound) {
+                error = bound.Error();
+            } else {
+                step = "loading the body";
+            }
+        }
+
+        if (error == ErrorCode::None) {
             WorldBodyLoadOptions load;
             load.limits = MakePrefabGraphLimits();
             load.configuration = ClassDefaultsConfiguration::Editor;
@@ -1336,7 +1364,9 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
             }
         }
 
-        if (auto closed = temporary.Shutdown(access); !closed && error == ErrorCode::None) {
+        const auto closed = temporary.Shutdown(access);
+        binding.Release(closed.IsOk());
+        if (!closed && error == ErrorCode::None) {
             error = closed.Error();
             step = "closing the temporary registry";
         }

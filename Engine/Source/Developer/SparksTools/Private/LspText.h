@@ -38,4 +38,8 @@ Result<void> LspUriFromPath(StringView path, String& uri) noexcept;
 // 경로 비교 key다: `\`를 `/`로, 끝 `/`를 떼고, Windows 드라이브 글자는 소문자로. 실패: 할당 실패.
 Result<void> LspPathKey(StringView path, String& key) noexcept;
 
+// 사람이 적은 폴더 path의 전체 경로다: 절대 경로는 그대로, 상대 경로는 base 아래(base가 비면 작업
+// 디렉터리 아래)다. 작업 디렉터리를 얻지 못하면 상대 경로 그대로다. 실패: 할당 실패.
+Result<void> LspFullPath(StringView path, StringView base, String& full) noexcept;
+
 } // namespace rocks::sparks::tools::detail

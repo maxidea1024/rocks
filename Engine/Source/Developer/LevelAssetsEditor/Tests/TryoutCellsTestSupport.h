@@ -71,7 +71,7 @@ struct TryoutCellsScene {
         }
 
         if (auto encoded =
-                EncodeLevelForTryout(scene.env.allocator, *scene.world, scene.level, nullptr, body);
+                EncodeLevelForTryout(scene.env.allocator, *scene.world, scene.level, body);
             !encoded) {
             return encoded;
         }
@@ -81,8 +81,7 @@ struct TryoutCellsScene {
     }
 
     Result<PreparedLevel> Prepare(AssetDiagnosticCode* code) noexcept {
-        return PrepareTryoutStreamingLevel(host.allocator, *host.world, body, nullptr, cells,
-                                           report, code);
+        return PrepareTryoutStreamingLevel(host.allocator, *host.world, body, cells, report, code);
     }
 
     // 주 본문을 나눠 편입한다.

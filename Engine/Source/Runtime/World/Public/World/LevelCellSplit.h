@@ -29,6 +29,11 @@ struct LevelCellSplit {
 // 더하고, level에는 주 본문 몫만 남는다. 펼친 노드 참조 행은 참조하는 객체의 Actor를 따라간다.
 // 옮긴 것과 남은 것 모두 원래 순서를 지킨다. 새 Level의 이름은 비어 있다.
 //
+// 느슨한 참조(FieldFlags::LooseReference)의 대상이 다른 본문으로 가면 가리키는 쪽 본문에 셀 사이
+// 참조 행(Level::EntityLinks)을 만든다(Docs/Design/ScriptRuntime/52-EI4e.ko.md 52.2절). 펼친 노드를
+// 가리키는 느슨한 행은 배치의 셀을 알 수 없으므로 모두 그 행으로 바꾼다. 그 밖의 weak 참조는 본문이
+// 갈라지면 null이다(호출자가 한 셀로 묶는다).
+//
 // WorldSettings와 레벨 스크립트는 맵에 하나뿐이고 늘 있어야 하므로 셀로 옮길 수 없다. Actor
 // 사이의 강한 참조는 보지 않는다 — 셀이 다른 Actor를 가리키면 인코딩이 그 Actor까지 담으므로
 // 호출자가 본문마다 확인한다.

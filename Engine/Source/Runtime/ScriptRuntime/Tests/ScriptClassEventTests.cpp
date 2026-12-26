@@ -685,6 +685,7 @@ TEST(ScriptClassEvent_NameClashRefusesClass) {
     StringBuilder<256> reason(allocator);
     CHECK(!TryRegister(allocator, scene, reason));
     CHECK(Says(reason.View(), "Sparks class 'Clash': the type registry refused it"));
+    CHECK(Says(reason.View(), "its member 'Total' has the name of the inherited engine field "));
     CHECK(!scene.types.Acquire(ClashType));
     REQUIRE(scene.registration.Unregister());
     REQUIRE(scene.types.Shutdown());

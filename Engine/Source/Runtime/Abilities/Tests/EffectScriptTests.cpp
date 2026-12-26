@@ -574,11 +574,12 @@ TEST(EffectScript_AnUnansweredConditionRefuses) {
     struct Case {
         StringView script;
         int32 fault;
-        uint32 errors;
+        // Assert의 메시지는 부를 때마다, 멈춘 위치는 처음 한 번만 남는다.
+        uint32 asserts;
+        uint32 stops;
     };
-    // 멈춘 까닭은 스크립트가 부를 때마다 따로 남긴다.
     const Case cases[] = {
-        {"OnlyWeak", Error, 0}, {"OnlyWeak", Fault, 1}, {"SilentCondition", 0, 0}};
+        {"OnlyWeak", Error, 0, 0}, {"OnlyWeak", Fault, 1, 1}, {"SilentCondition", 0, 0, 0}};
     for (const Case& item : cases) {
         EffectScriptScene scene;
         REQUIRE(scene.ready);
@@ -589,8 +590,8 @@ TEST(EffectScript_AnUnansweredConditionRefuses) {
         }
 
         CHECK(scene.Apply().refusal == AbilityEffectRefusal::Rule);
-        CHECK(logs.Took(item.errors, 1, "the effect is not applied"));
-        CHECK(scene.Apply().refusal == AbilityEffectRefusal::Rule && logs.Took(item.errors));
+        CHECK(logs.Took(item.asserts + item.stops, 1, "the effect is not applied"));
+        CHECK(scene.Apply().refusal == AbilityEffectRefusal::Rule && logs.Took(item.asserts));
     }
 }
 
@@ -606,7 +607,8 @@ TEST(EffectScript_AnswersOthersAfterManyFaults) {
         CHECK(scene.Apply(spec).refusal == AbilityEffectRefusal::Rule);
     }
 
-    CHECK(logs.Took(3, 1));
+    // Assert의 메시지 셋과 멈춘 위치 하나다.
+    CHECK(logs.Took(4, 1));
     const auto other = scene.Abilities().ApplyEffect(spec);
     CHECK(other && other.Value().outcome == AbilityEffectOutcome::Executed);
     // 새 객체여도 같은 스크립트라 다시 알리지 않는다.
@@ -659,12 +661,13 @@ TEST(EffectScript_AnUnansweredMagnitudeRefuses) {
         ScriptMagnitudeCalculation& calculation = scene.AddMagnitude(scene.program.ClassId("Lost"));
         scene.SetInt(calculation.values, "Fault", fault);
         CHECK(scene.Apply().refusal == AbilityEffectRefusal::InvalidMagnitude);
-        // Assert는 스크립트가 따로 남긴다.
-        const uint32 stopped = fault == Fault ? 1 : 0;
+        // Assert의 메시지는 부를 때마다, 스크립트가 멈춘 위치는 처음 한 번만 남는다.
+        const uint32 asserted = fault == Fault ? 1 : 0;
+        const uint32 stopped = fault == Error ? 0 : 1;
         const StringView reason = "its calculation failed";
-        CHECK(logs.Took(1 + stopped, 1, reason));
+        CHECK(logs.Took(1 + asserted + stopped, 1, reason));
         CHECK(scene.Apply().refusal == AbilityEffectRefusal::InvalidMagnitude);
-        CHECK(logs.Took(1 + stopped, 0, reason) && scene.Now(scene.keys.maxHealth) == 100.0f);
+        CHECK(logs.Took(1 + asserted, 0, reason) && scene.Now(scene.keys.maxHealth) == 100.0f);
     }
 }
 
@@ -731,10 +734,12 @@ TEST(EffectScript_AnUnansweredExecutionDoesNothing) {
         uint32 warnings;
         // 까닭을 부를 때마다 알리는지다. 스크립트의 답이 없는 것만 한 번 알린다.
         bool repeats;
+        // 스크립트가 멈춘 위치다. 처음 한 번만 남는다.
+        uint32 stops = 0;
     };
     const Case cases[] = {{Error, 1, 1, false},
-                          {Fault, 2, 1, false},
-                          {Infinite, 1, 1, false},
+                          {Fault, 2, 1, false, 1},
+                          {Infinite, 1, 1, false, 1},
                           {4, 1, 1, true},
                           {5, 1, 2, true}};
     for (const Case& item : cases) {
@@ -744,7 +749,7 @@ TEST(EffectScript_AnUnansweredExecutionDoesNothing) {
         scene.SetInt(scene.AddExecution(scene.program.ClassId("Strike")).values, "Way", item.way);
         (void)scene.Apply();
         CHECK(scene.Now(scene.keys.health) == 100.0f);
-        CHECK(logs.Took(item.errors, item.warnings, "skips its execution 0"));
+        CHECK(logs.Took(item.errors + item.stops, item.warnings, "skips its execution 0"));
         (void)scene.Apply();
         CHECK(logs.Took(item.errors, item.repeats ? item.warnings : 0, "skips its execution 0"));
     }

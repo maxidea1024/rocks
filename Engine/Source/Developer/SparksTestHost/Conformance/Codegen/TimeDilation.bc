@@ -11,13 +11,14 @@ t2 = "Time.Dilation"
 t3 = "f64>f64"
 t4 = "Time.SetDilation"
 t5 = "Slower.Applied"
-t6 = "Slower.$init"
+t6 = "this"
 t7 = "Slower"
-t8 = "Actor"
-t9 = "Applied"
-t10 = "float"
-t11 = "sparks 0.4.0"
-t12 = "Main"
+t8 = "Slower.$init"
+t9 = "Actor"
+t10 = "Applied"
+t11 = "float"
+t12 = "sparks 0.4.0"
+t13 = "Main"
 ref0 = language Time.Dilation args ">f64"
 ref1 = language Time.SetDilation args "f64>f64"
 ref2 = field Slower.Applied args ">f64"
@@ -27,6 +28,8 @@ class0 = Slower : Actor s1 r0 b0 init Slower.$init base 5a7e00000000000000000000
 
 function Slower.on Tick  scalar=2/3 ref=1/1 buf=0/0 params=0/1/0 returns sx0
   body 02338fae2da9268e743e1f9e30567f3ad75139f1210bb2a362c5349405077d14
+  param this: Slower  r0  0000..0014
+  @5:9
   0000  CALLL  ref0    ; 5:36
   0001  MOV.S  s0, s2    ; 5:36
   0002  LOADK  s1, k0    ; 5:52
@@ -35,14 +38,18 @@ function Slower.on Tick  scalar=2/3 ref=1/1 buf=0/0 params=0/1/0 returns sx0
   0005  CALLL  ref1    ; 5:19
   0006  MOV.S  s0, s2    ; 5:19
   0007  SETF.S  r0, s0, ref2    ; 5:9
+  @6:9
   0009  LOADK  s0, k1    ; 6:30
   0010  MOV.S  s2, s0    ; 6:13
   0011  CALLL  ref1    ; 6:13
   0012  MOV.S  s0, s2    ; 6:13
+  @7:5
   0013  RET  -    ; 7:5
 
 function Slower.$init  scalar=1/1 ref=1/1 buf=0/0 params=0/1/0 returns sx0
   body 70afa72b59c78a45270674263a78ab4310cdb54adfb191a3f5345e3306aaa31a
+  param this: Slower  r0  0000..0004
+  @2:9
   0000  LOADK  s0, k1    ; 2:5
   0001  SETF.S  r0, s0, ref2    ; 2:5
   0003  RET  -    ; 8:1

@@ -86,8 +86,21 @@ inline constexpr StringView CookedArtifactProjectName = "Project";
 // 비에셋 산출물 종류다(0은 쓰지 않는다 — 손상 판정).
 enum class CookArtifactKind : uint8 {
     // 셰이더 라이브러리(`Shaders/<이름>-<형식>-<hash>.rshl`)다.
-    ShaderLibrary = 1
+    ShaderLibrary = 1,
+    // Sparks 프로그램 묶음(`Scripts/Project-<구분>-<hash>.sparkpack` — Docs/Design/SparksRelease
+    // 3·4절)이다. 형식 칸은 셰이더 형식이 아니라 아래 구분이고 backend 표와 무관하다.
+    ScriptProgram = 2
 };
+
+// ScriptProgram의 구분(뺀 코드)이다. All은 빼지 않은 것, NoServer는 서버 코드를 뺀 것(Client 타깃),
+// NoClient는 클라이언트 코드를 뺀 것(Server 타깃)이다.
+inline constexpr StringView CookedScriptProgramAll = "ALL";
+inline constexpr StringView CookedScriptProgramNoServer = "NO_SERVER";
+inline constexpr StringView CookedScriptProgramNoClient = "NO_CLIENT";
+
+// 프로그램 묶음 파일을 두는 쿠킹 루트 아래 폴더와 확장자다.
+inline constexpr StringView CookedScriptsDirectoryName = "Scripts";
+inline constexpr StringView CookedScriptsExtension = ".sparkpack";
 
 // backend 이름 어휘다(`D3D12`·`D3D11`·`Vulkan`·`Metal`·`OpenGL` — 구현 여부와 무관, 대소문자 구분,
 // 10.3절 1항). TargetProfile 구조 검증과 매니페스트 검증이 같은 함수를 쓴다.
@@ -298,7 +311,7 @@ struct CookedManifestArtifact {
     CookArtifactKind kind = CookArtifactKind::ShaderLibrary;
     // CookedArtifactEngineName 또는 CookedArtifactProjectName이다.
     String name;
-    // backend 표에 있는 셰이더 형식 id다.
+    // backend 표에 있는 셰이더 형식 id다(ScriptProgram은 CookedScriptProgram* 구분).
     String formatId;
     uint64 bytes = 0;
     ContentHash hash{};
@@ -547,8 +560,8 @@ ROCKS_ASSETRUNTIME_API Result<void> AppendCookedSidecarPath(StringBuilderBase& o
                                                             SidecarKind kind) noexcept;
 
 // 쿠킹 루트 기준 artifact 파일 경로(`Shaders/<이름>-<formatId>-<hash 앞 16 hex>.rshl` — 10.3절
-// 4항)를 out 뒤에 붙인다. kind·이름·formatId 칸 규칙을 다시 본다(경로 조각이라 검증하지 않은 항목도
-// 쿠킹 루트 밖을 가리키지 못한다).
+// 4항, ScriptProgram은 `Scripts/….sparkpack`)를 out 뒤에 붙인다. kind·이름·formatId 칸 규칙을 다시
+// 본다(경로 조각이라 검증하지 않은 항목도 쿠킹 루트 밖을 가리키지 못한다).
 //
 // 오류: 칸 규칙 위반 InvalidArgument(out은 그대로), out의 할당 실패는 그 오류다(out 길이는 그대로가
 // 아닐 수 있다 — 호출자가 버린다).

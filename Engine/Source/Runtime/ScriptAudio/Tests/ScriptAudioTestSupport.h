@@ -193,7 +193,7 @@ struct ScriptAudioScene {
 
         audioBridge = Move(sound.Value());
         const NamedTypeId named[] = {{"SoundSource", TypeIdOf<SoundSource>()},
-                                     {"ScriptAudioSystem", TypeIdOf<ScriptAudioSystem>()},
+                                     {"AudioSystem", TypeIdOf<ScriptAudioSystem>()},
                                      {"AudioPlayState", GeneratedType<AudioPlayState>::Id()},
                                      {"AudioFadeCurve", GeneratedType<AudioFadeCurve>::Id()}};
         if (!ExpandSchema(env.types, named, script.schema, schema)) {

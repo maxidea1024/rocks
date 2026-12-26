@@ -220,6 +220,7 @@ inline Array<uint8> DependenciesBytes(Allocator& allocator,
         (void)out.WriteU32(kindOverride != 0 ? kindOverride : static_cast<uint32>(entry.kind));
         (void)out.WriteGuid(entry.expectedType);
         (void)out.WriteU32((entry.required ? package_detail::DependencyRequiredFlag : 0) |
+                           (entry.resident ? package_detail::DependencyResidentFlag : 0) |
                            extraFlags);
     }
 

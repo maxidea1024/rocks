@@ -164,6 +164,29 @@ struct Formatter<Wide> {
 
 } // namespace rocks
 
+// 설치된 것을 찾아 도는 중에 sink를 붙이고 뗀다(스크립트 디버거의 출력 창).
+TEST(LogSystemInstalledIsTheOneInScope) {
+    SystemAllocator allocator;
+    LogSystem* const before = LogSystem::Installed();
+    LogSystem logs(allocator, Config(LogMode::Manual));
+    REQUIRE(logs.Start().IsOk());
+    {
+        LogInstallScope installed(logs);
+        REQUIRE(LogSystem::Installed() == &logs);
+        LineSink sink;
+        REQUIRE(LogSystem::Installed()->AddSink(sink).IsOk());
+        Log::Info(LogSystemTests, "seen");
+        CHECK(logs.Pump() == 1);
+        CHECK(sink.records == 1);
+        REQUIRE(LogSystem::Installed()->RemoveSink(sink).IsOk());
+        Log::Info(LogSystemTests, "not seen");
+        static_cast<void>(logs.Pump());
+        CHECK(sink.records == 1);
+    }
+
+    CHECK(LogSystem::Installed() == before);
+}
+
 TEST(LogSystemManualPumpRendersAndStamps) {
     ResetUninstalledDrops();
     SystemAllocator allocator;

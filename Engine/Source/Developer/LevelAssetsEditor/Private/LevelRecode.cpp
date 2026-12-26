@@ -11,8 +11,7 @@
 #include <World/Level.h>
 #include <World/LevelStrip.h>
 #include <World/World.h>
-
-#include "LevelScriptBind.h"
+#include <WorldBody/WorldBodyRegistryBinding.h>
 
 namespace rocks::level_detail {
 
@@ -39,6 +38,20 @@ Result<void> CollectRecodedPlacementValues(Allocator& allocator, ObjectRegistry&
     if (placements.softValues != nullptr) {
         if (auto collected = CollectLevelPlacementSoftValues(allocator, placements.hooks, held,
                                                              *placements.softValues);
+            !collected) {
+            return collected;
+        }
+    }
+
+    if (placements.classTypes != nullptr) {
+        if (auto collected = CollectLevelPlacementTypes(allocator, placements.hooks, held,
+                                                        *placements.classTypes);
+            !collected) {
+            return collected;
+        }
+
+        if (auto collected = CollectLevelPlacementClassUses(
+                allocator, placements.hooks, registry.Types(), held, *placements.classTypes);
             !collected) {
             return collected;
         }
@@ -121,7 +134,8 @@ Result<void> EncodeRecodedLevel(Allocator& allocator, ObjectRegistry& registry,
     }
 
     if (placements == nullptr ||
-        (placements->softValues == nullptr && placements->entityValues == nullptr)) {
+        (placements->softValues == nullptr && placements->entityValues == nullptr &&
+         placements->classTypes == nullptr)) {
         return Result<void>::Success();
     }
 
@@ -188,6 +202,7 @@ Result<void> EncodeRecodedCell(Allocator& allocator, ObjectRegistry& registry,
     if (placements != nullptr) {
         own = *placements;
         own.softValues = placements->softValues != nullptr ? &part.placementSoft : nullptr;
+        own.classTypes = placements->classTypes != nullptr ? &part.placementTypes : nullptr;
     }
 
     if (auto encoded = EncodeRecodedLevel(allocator, registry, access, cell, asset, use,
@@ -264,12 +279,14 @@ Result<void> CookRecodedPlacements(Allocator& allocator, ObjectRegistry& registr
     return cooked == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(cooked);
 }
 
-Result<void> RecodeLevelBodyCooked(
-    Allocator& allocator, ObjectRegistry& registry, AssetId asset, Span<const uint8> editorBytes,
-    const WorldBodyTables& tables, ContextId context, StringView use, LevelBodyEncodeResult& out,
-    LevelRecodeReport& report, const LevelRecodePlacements* placements,
-    const LevelRecodeNodeCheck* nodeCheck, const LevelRecodeComponentData* componentData,
-    const LevelRecodeCells* cells, const LevelScriptRegistryBinder* binder) noexcept {
+Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registry, AssetId asset,
+                                   Span<const uint8> editorBytes, const WorldBodyTables& tables,
+                                   ContextId context, StringView use, LevelBodyEncodeResult& out,
+                                   LevelRecodeReport& report,
+                                   const LevelRecodePlacements* placements,
+                                   const LevelRecodeNodeCheck* nodeCheck,
+                                   const LevelRecodeComponentData* componentData,
+                                   const LevelRecodeCells* cells) noexcept {
     report = LevelRecodeReport{};
     RegistryOptions options;
     options.names = registry.Names();
@@ -281,9 +298,8 @@ Result<void> RecodeLevelBodyCooked(
     ObjectAccessScope scope(access);
     ErrorCode error = ErrorCode::None;
     // Sparks 클래스 객체를 만들 수 있게 runtime을 묶는다(03-SaveLoad.ko.md 3.7절 LP8a).
-    bool bound = false;
-    if (auto bindResult = BindLevelScriptRegistry(binder, temporary, asset, use, bound);
-        !bindResult) {
+    WorldBodyRegistryBinding binding("Level", asset.value, use);
+    if (auto bindResult = binding.Bind(temporary); !bindResult) {
         error = bindResult.Error();
     }
 
@@ -431,7 +447,7 @@ Result<void> RecodeLevelBodyCooked(
         error = closed.Error();
     }
 
-    ReleaseLevelScriptRegistry(binder, temporary, bound, closed.IsOk(), asset, use);
+    binding.Release(closed.IsOk());
 
     return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
 }

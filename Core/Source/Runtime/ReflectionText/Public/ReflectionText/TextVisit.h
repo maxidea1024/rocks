@@ -17,6 +17,8 @@ namespace rocks::reflection_text {
 //   사전     := BeginMap(n) (MapKey 값)×n EndMap      (Map 항목 — 저장 순서)
 //   인스턴스 := Absent | Instanced(type, 이름) struct (InstancedStruct — PropertyBag은 배치
 //               struct, 이름은 비어 있다)
+// 필드·배열 원소·사전 항목의 값마다 그 앞에서 WantsValue를 묻고, 거짓이면 그 값의 이벤트 없이
+// 다음으로 간다(필드의 Field·사전의 MapKey는 이미 왔다. 집합 원소의 Value는 묻지 않는다).
 // 실패를 돌려주면 순회가 그 오류로 멈춘다(VisitValues가 그대로 돌려준다).
 class ValueVisitor {
 public:
@@ -32,6 +34,15 @@ public:
     // 플래그 — 에셋 A4e2b bundle 태그 수집이 EditorOnly 경로를 거른다).
     virtual Result<void> Field(StringView name, const FieldSchema& field,
                                uint32 flags) noexcept = 0;
+    // 곧 올 값 하나(필드 값·배열 원소·사전 항목의 값)가 필요한지다. 거짓이면 순회는 그 값을 읽지
+    // 않는다: 큰 배열에서 몇 개만 보는 소비자(스크립트 디버거의 변수 창)가 나머지를 건너뛴다.
+    //
+    // 사용 예(앞의 100개만 본다):
+    //   bool WantsValue() noexcept override { return index_++ < 100; }
+    virtual bool WantsValue() noexcept {
+        return true;
+    }
+
     // 단일 값이다(PathRead의 FieldValue 그대로 — enum은 정수, Text·참조도 FieldValue로). 값은 이
     // 호출 동안만 유효하다.
     virtual Result<void> Value(const FieldValue& value) noexcept = 0;

@@ -1108,8 +1108,10 @@ void TypeChecker::CollectBodyEffects(uint32 bodyIndex) noexcept {
     const uint32 module = effectBodies_[bodyIndex].module;
     const uint32 function = effectBodies_[bodyIndex].node;
     const bool handler = tree.Node(function).kind == SyntaxKind::Handler;
-    const uint32 block = tree.Child(function, handler ? 4 : 5);
-    const bool async = handler || (tree.Node(function).flags & SyntaxFlags::Async) != 0;
+    // 디버거 식은 문장 하나가 본문이다. 기다림은 금지 효과로 알린다(S0602).
+    const bool probe = IsProbe(module, function);
+    const uint32 block = tree.Child(function, probe ? 0 : handler ? 4 : 5);
+    const bool async = handler || probe || (tree.Node(function).flags & SyntaxFlags::Async) != 0;
     CheckContext context;
     context.module = module;
     effectBodies_[bodyIndex].firstSite = static_cast<uint32>(effectSites_.Size());
@@ -1153,6 +1155,14 @@ void TypeChecker::CollectBodyEffects(uint32 bodyIndex) noexcept {
         switch (entry.kind) {
         case SyntaxKind::Await:
         case SyntaxKind::Try:
+            if (probe && entry.kind == SyntaxKind::Try) {
+                Report(context, DiagnosticCode::ContextEffect, node,
+                       "A debugger expression cannot use 'try'.",
+                       "'try' leaves the function when it fails, and a debugger expression is not "
+                       "part of one.",
+                       "Evaluate the expression without 'try'.");
+            }
+
             if (entry.kind == SyntaxKind::Await || (entry.flags & SyntaxFlags::Await) != 0) {
                 if (!async) {
                     // S0601: 그 await는 효과로 전하지 않는다(부르는 쪽의 S0602 연쇄 방지).
@@ -1307,7 +1317,7 @@ void TypeChecker::CollectBodyEffects(uint32 bodyIndex) noexcept {
         const bool negated = isIf && IsNegatedAuthorityTest(module, tree.Child(node, 0));
         bool guarded = false;
         for (const uint32 child : tree.Children(node)) {
-            if (child == NoNode) {
+            if (child == NoNode || (child == probeNode_ && module == c.probeModule_)) {
                 continue;
             }
 
@@ -1525,6 +1535,7 @@ void TypeChecker::AnalyzeEffects() noexcept {
         }
     }
 
+    AddProbeBody();
     const uint32 bodyCount = static_cast<uint32>(effectBodies_.Size());
     for (uint32 index = 0; index < bodyCount && binder_.error_ == ErrorCode::None; ++index) {
         CollectBodyEffects(index);
@@ -1910,6 +1921,7 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
     const SyntaxTree& tree = c.trees_[body.module];
     const SyntaxNode& entry = tree.Node(body.node);
     const bool handler = entry.kind == SyntaxKind::Handler;
+    const bool probe = IsProbe(body.module, body.node);
     uint32 forbidden = 0;
     uint32 constForbidden = 0; // const 재정의 문맥만 막는 효과(attribute 문맥과 문장을 나눈다)
     StringBuilder<CompilationMessageInlineBytes> where(allocator_);
@@ -1950,6 +1962,9 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
             forbidden = Await;
             where.Append("A 'Changed' handler");
         }
+    } else if (probe) {
+        forbidden = EffectBits::PureForbidden;
+        where.Append("A debugger expression");
     } else {
         const StringView context = ContextAttribute(bodyIndex);
         if (context == "pure") {
@@ -2041,7 +2056,9 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
             }
 
             const StringView fix =
-                contextBits != 0
+                probe ? StringView("Read values and call '@pure' functions only.")
+                : place.Contains("on Start()") ? StringView("Move this code to an event handler.")
+                : contextBits != 0
                     ? StringView("Move this code to a hook or function that allows it, such as "
                                  "'on Start()' or an event handler.")
                     : StringView("Keep the override read-only; make the change in a hook or an "
@@ -2096,6 +2113,10 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
                              : StringView("Wrap it in 'if (Owner.HasAuthority) { ... }'."));
             }
         }
+    }
+
+    if (probe) {
+        return; // 식에는 반복문이 없다
     }
 
     // `while`: 대기할 수 있는 본문에서만, 회차마다 `await`(3.13절 S0603).

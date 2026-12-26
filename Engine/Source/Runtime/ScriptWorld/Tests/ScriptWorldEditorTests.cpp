@@ -571,12 +571,15 @@ TEST(ScriptWorld_EditorWorldAppliesReloads) {
     const ObjectHandle fresh = world.FindActorByEntityId(entity);
     REQUIRE(!fresh.IsNull());
     CHECK(fresh != marker.Value());
-    // R3 재생성 쌍은 코어 ObjectReplacement(옛 from → 새 to)로 온다.
+    // R3 재생성 쌍은 코어 ObjectReplacement(옛 from → 새 to)로 온다. 둘째 쌍은 기본 root다.
     {
         const ScriptEditChanges changes = fixture.session.DrainEditChanges();
-        REQUIRE(changes.pairs.Size() == 1);
+        REQUIRE(changes.pairs.Size() == 2);
         CHECK(changes.pairs[0].from == marker.Value());
         CHECK(changes.pairs[0].to == fresh);
+        auto root =
+            world.With<Actor>(fresh, [](Actor& actor) noexcept { return actor.RootComponent(); });
+        CHECK(root && !root.Value().IsNull() && changes.pairs[1].to == root.Value());
         CHECK(changes.ended.IsEmpty());
         CHECK(!changes.revisedTypes.IsEmpty());
         CHECK(!changes.incomplete);

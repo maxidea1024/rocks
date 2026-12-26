@@ -49,8 +49,8 @@ constexpr StringView SchemaText =
   { "name": "Call", "id": @{ScriptObjectProbe:Call}, "parameters": [ { "name": "code", "type": "int32" } ] },
   { "name": "Signal", "id": @{ScriptObjectProbe:Signal}, "static": true, "parameters": [ { "name": "code", "type": "int32" } ] } ] },
 { "name": "WorldService", "id": @{WorldService}, "kind": "object", "scriptExtensible": true },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "events": [
-  { "name": "GameStarted", "id": @{ScriptWorldContext.gameStarted} } ] }
+{ "name": "World", "id": @{World}, "kind": "object", "events": [
+  { "name": "GameStarted", "id": @{World.gameStarted} } ] }
 ] })";
 
 // Probe 파생(hook 없음)과 WorldService 파생(hook·handler)이다. Keeper의 Trace는 hook 순서의 십진

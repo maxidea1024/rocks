@@ -148,6 +148,11 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 constexpr TypeId WalkerType{0, 0xc01};
 constexpr Guid StepsId{0, 0xc11};
 constexpr Guid FailId{0, 0xc13};
+// Walker와 같은 타입 ID를 써서 등록하지 못하는 Extra다.
+constexpr StringView ClashManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Extra.Sparkle", "id": "00000000000000000000000000000c01", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Extra.Sparkle.Glow", "id": "00000000000000000000000000000c21", "aliases": [], "retired": false }
+] })json";
 constexpr TypeId SparkleType{0, 0xc03};
 constexpr Guid GlowId{0, 0xc21};
 
@@ -563,10 +568,9 @@ TEST(ScriptWorld_ReloadRefusalKeepsRevision) {
     CHECK(fixture.StepsAre(walker.Value(), 2));
     CHECK(logs.Contains("Sparks reload rejected (Unsupported)"));
 
-    CHECK(fixture.session
-              .RequestReload(Span<const sparks::BytecodeModule* const>(),
-                             sparks::VmReloadExecutions::Cancel)
-              .Error() == ErrorCode::InvalidArgument);
+    const sparks::BytecodeModule* const missing[] = {nullptr};
+    CHECK(fixture.session.RequestReload(missing, sparks::VmReloadExecutions::Cancel).Error() ==
+          ErrorCode::InvalidArgument);
     const sparks::BytecodeModule* const twice[] = {fixture.v2, fixture.v2};
     REQUIRE(fixture.session.RequestReload(twice, sparks::VmReloadExecutions::Cancel));
     REQUIRE(fixture.Tick());
@@ -619,8 +623,7 @@ TEST(ScriptWorld_ReloadAddsAndRemovesModule) {
 }
 
 // 묶이지 않은 동안의 목록 변경: runtime이 없으면 목록만 바꾸고(다음 묶기가 프로그램 순으로
-// 등록한다), travel로 runtime이 남았으면 추가 모듈은 목록 끝에 두어 다시 묶을 때 등록하고 빠진
-// 등록 모듈은 runtime이 지운다.
+// 등록한다), travel로 runtime이 남았으면 다시 묶은 직후에 runtime이 더하고 지운다.
 TEST(ScriptWorld_ReloadModuleListUnbound) {
     Logs logs;
     Fixture fixture;
@@ -649,7 +652,7 @@ TEST(ScriptWorld_ReloadModuleListUnbound) {
     REQUIRE(fixture.Tick());
     CHECK(fixture.StepsAre(walker.Value(), 1));
 
-    // travel 사이에 다시 더한다(목록 끝 — 다시 묶을 때 등록한다).
+    // travel 사이에 다시 더한다(다시 묶은 직후에 등록한다).
     REQUIRE(fixture.Leave());
     REQUIRE(fixture.RequestWithExtra(fixture.v1));
     REQUIRE(fixture.Open());
@@ -659,6 +662,30 @@ TEST(ScriptWorld_ReloadModuleListUnbound) {
     REQUIRE(again);
     REQUIRE(fixture.Tick());
     CHECK(fixture.Glow(again.Value()) == 1);
+}
+
+// travel 사이에 요청한 프로그램을 등록할 수 없으면 그 reload만 거부되고 World는 이전 프로그램으로
+// 열린다(Docs/Design/SparksRelease.ko.md 7.4절).
+TEST(ScriptWorld_RefusedReloadBetweenWorldsKeepsTheWorld) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Open());
+    Compiled clash(fixture.allocator);
+    const sparks::BytecodeModule* const broken =
+        clash.Build(fixture.schema.View(), ExtraProgram, "Extra.spark", ClashManifest);
+    REQUIRE(broken != nullptr);
+    REQUIRE(fixture.Leave());
+    const sparks::BytecodeModule* const program[] = {fixture.v2, broken};
+    REQUIRE(fixture.session.RequestReload(program, sparks::VmReloadExecutions::Cancel));
+    REQUIRE(fixture.Open());
+    CHECK(!fixture.session.ReloadPending());
+    CHECK(fixture.session.LastReload().error != ErrorCode::None);
+    CHECK(fixture.session.ModuleCount() == 1);
+    auto walker = fixture.world->SpawnActor(WalkerType);
+    REQUIRE(walker);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.StepsAre(walker.Value(), 1));
 }
 
 } // namespace script_world_reload_tests_file

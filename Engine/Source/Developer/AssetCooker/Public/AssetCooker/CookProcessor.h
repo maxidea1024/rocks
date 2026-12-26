@@ -6,6 +6,7 @@
 #include <AssetDatabase/DerivedAssetGeneratorTable.h>
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetKey.h>
+#include <AssetNugget/ScriptClassCookSource.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/PackageWriter.h>
 #include <Object/TypeRegistry.h>
@@ -94,6 +95,10 @@ struct CookContext {
     Allocator* scratch = nullptr;
     // 의존 패키지 열기다(MAS7 — null이면 처리기는 Build 의존을 열 수 없다).
     CookDependencyOpener* dependencies = nullptr;
+    // 저장한 값에 없는 Hard 의존이다(에셋이 고른 Sparks 클래스가 함수에서 쓰는 에셋 —
+    // Docs/Design/ScriptRuntime/54-EI11.ko.md 54.8절. 실행기가 채운다, AssetId 순·중복 없음). 기본
+    // 쓰기(WriteCookedPackage)가 쿠킹 패키지의 Hard 의존에 더한다.
+    Span<const PackageDependencyEntry> residentDependencies{};
     // 이 대상이 저장 태그로 선언한 파생 에셋의 id다(id 순 — Docs/Design/AssetSystem 24.5절). 선언을
     // 받는 타입의 처리기는 dependencies->Open으로 열어 그 대표 에셋을 쿠킹 패키지의 참조 필드에
     // 넣는다. 하나라도 쿠킹 패키지의 Hard 의존이 되지 않으면 실행기가 MissingDependency로
@@ -188,6 +193,33 @@ public:
         (void)profile;
         (void)dependency;
         return CookDependencyRule::Default;
+    }
+
+    // entry가 저장한 의존에 없는 Hard 의존을 out 끝에 더한다(Docs/Design/SparksRelease.ko.md 4.1절
+    // — 예: 레벨에 든 Sparks 클래스가 함수에서 쓰는 에셋). 쿠커는 이 간선을 저장한 Hard와 같게
+    // 본다: 대상으로 따라가고(없으면 MissingDependency, 쿠킹에서 뺀 에셋이면 NeverCookReferenced),
+    // entry의 cookKey에 그 대상의 키를 넣고, 그 대상을 먼저 쿠킹한다. Cook이 쿠킹 패키지에 Hard로
+    // 남기는 의존은 저장한 것이거나 여기서 준 것이어야 한다. 순서·중복·빈 id·이미 저장한 Hard는
+    // 쿠커가 정리한다. 입력과 스레드 규칙은 ClassifyCookDependency와 같다. 다만 할당할 수 있다.
+    // 기본은 더하지 않는다. 오류: 할당 실패.
+    //
+    // 사용 예:
+    //   Result<void> AppendCookDependencies(const AssetIndexEntry& entry,
+    //                                       Array<AssetId>& out) const noexcept override {
+    //       return out.TryPushBack(themeOf(entry));
+    //   }
+    virtual Result<void> AppendCookDependencies(const AssetIndexEntry& entry,
+                                                Array<AssetId>& out) const noexcept {
+        (void)entry;
+        (void)out;
+        return Result<void>::Success();
+    }
+
+    // 이 타입의 에셋을 하드 의존 예산(TargetProfile hardDependencyBudgetKb)으로 보는지다. 참이면
+    // 게시 전에 에셋마다 Hard 의존 폐포의 패키지 크기를 본다(PrimaryAsset은 타입과 무관하게 본다).
+    // 한 번에 통째로 만드는 에셋(prefab)이 참이다. 기본은 거짓이다.
+    virtual bool BudgetsHardDependencies() const noexcept {
+        return false;
     }
 
     // 이 타입과 그 파생의 에셋이 cook 설정의 규칙 없이도 PrimaryAsset인지다(Docs/Design/AssetSystem
@@ -293,6 +325,27 @@ public:
         return *types_;
     }
 
+    // 에셋이 고른 Sparks 클래스(색인 태그 Asset.ScriptClass — Docs/Design/ScriptRuntime/
+    // 54-EI11.ko.md 54.8절)의 쿠킹 공급을 건다. 처리기와 관계없이 모든 타입의 에셋에 쓴다. null이면
+    // Sparks 클래스가 없는 것으로 본다. 공급은 표보다 오래 산다(프로그램을 여닫는 쪽은
+    // ScriptClassCookSourceLink를 건다). 처리기 등록과 같은 때에 부른다.
+    //
+    // 사용 예: table.SetScriptClassCookSource(&processors.scriptClasses);
+    void SetScriptClassCookSource(const ScriptClassCookSource* source) noexcept {
+        scriptClasses_ = source;
+    }
+
+    // entry가 고른 Sparks 클래스들이 함수에서 쓰는 하드 에셋을 out 끝에 더한다(순서·중복은 정하지
+    // 않는다). 해석하지 못한 태그 값은 건너뛴다(WriteScriptClassKey가 그 수를 키에 담는다). 오류:
+    // 할당 실패.
+    Result<void> AppendScriptClassAssets(const AssetIndexEntry& entry,
+                                         Array<AssetId>& out) const noexcept;
+
+    // entry가 고른 Sparks 클래스들의 코드를 writer에 쓰고 true다. 고른 클래스가 없으면 쓰지 않고
+    // false다(그런 에셋의 cookKey는 그대로다). 오류: 공급의 오류, 할당 실패.
+    Result<bool> WriteScriptClassKey(NuggetKeyWriter& writer,
+                                     const AssetIndexEntry& entry) const noexcept;
+
     // 이 실행의 쿠킹 규칙이다(호스트가 처리기를 등록하기 전에 건다 — 빌리고, 표보다 오래 산다).
     // 결과가 쿠킹 규칙에 달린 처리기가 등록 때 읽는다(예: 머티리얼의 렌더 경로 — LayeredSurface
     // 8.4절). 걸지 않으면 null이다(기본 규칙으로 본다).
@@ -312,6 +365,7 @@ private:
 
     TypeRegistry* types_;
     const CookProcessor* fallback_;
+    const ScriptClassCookSource* scriptClasses_ = nullptr;
     const CookSettings* settings_ = nullptr;
     Array<Entry> entries_;
     DerivedAssetGeneratorTable derivedGenerators_;

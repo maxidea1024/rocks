@@ -73,9 +73,9 @@ public:
     // --- 점프(UE ACharacter — Character.cpp) ---
 
     // 점프 버튼을 눌렀다(UE Jump — 다음 이동에서 처리).
-    void Jump() noexcept;
+    ROCKS_FUNCTION(ScriptCallable) void Jump() noexcept;
     // 점프 버튼을 뗐다(UE StopJumping — 점프 상태 정리).
-    void StopJumping() noexcept;
+    ROCKS_FUNCTION(ScriptCallable) void StopJumping() noexcept;
     // 지금 점프할 수 있는지다(UE CanJump — 웅크림 아님 + 횟수·hold 규칙).
     bool CanJump() const noexcept;
     // 떨어지는 중 첫 점프를 허용하는지다(UE CanJumpWhileFalling — 기본 거짓).
@@ -181,6 +181,7 @@ public:
     void NotifyMoveBlockedBy(const HitResult& hit) noexcept;
 
     // 속도를 주고 Falling으로 날린다(UE LaunchCharacter — 덮지 않는 성분은 지금 속도를 더한다).
+    ROCKS_FUNCTION(ScriptCallable)
     void LaunchCharacter(const Vec3d& launchVelocity, bool xyOverride, bool zOverride) noexcept;
 
     // --- 이동 컴포넌트가 부르는 알림(UE ACharacter 함수 — 이벤트를 낸다) ---

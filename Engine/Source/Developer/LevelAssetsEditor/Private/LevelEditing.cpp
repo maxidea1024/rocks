@@ -874,6 +874,13 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
                 return types;
             }
 
+            if (auto classes =
+                    CollectLevelPlacementClassUses(allocator, set.Hooks(), world.Objects().Types(),
+                                                   owner.Placements(), out.placementTypes);
+                !classes) {
+                return classes;
+            }
+
             if (auto entities = CollectLevelPlacementEntityValues(
                     allocator, set.Hooks(), owner.Placements(), placementEntities);
                 !entities) {
@@ -887,6 +894,12 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
             return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, collected.Error(), asset);
         }
 
+        // 본문 값이 고른 클래스도 실행 중에 만들 수 있는 타입이다(SparksRelease 4.1.1절).
+        if (auto added = out.placementTypes.TryAppend(encoded.classUses.View()); !added) {
+            return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, added.Error(), asset);
+        }
+
+        SortLevelTypes(out.placementTypes);
         if (auto merged = AddWorldBodyPlainSoftUses(placementValues.View(), encoded.softUses);
             !merged) {
             return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, merged.Error(), asset);

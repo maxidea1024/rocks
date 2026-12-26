@@ -485,7 +485,7 @@ TEST(ShellSparksEditScripts_ShutdownDoesNotRebuild) {
     CHECK(before->BoundWorld() == nullptr);
 }
 
-// 레벨 사본 binder(32.129절 c-D2·c-D3·R4·R5): Start가 장면 hook 표에 binder를 건다(목록이 깨져
+// 레벨 사본 binder(32.129절 c-D2·c-D3·R4·R5): Start가 타입 등록소에 binder를 건다(목록이 깨져
 // host가 없어도 — 묶지 않은 성공이라 Marker는 모르는 형). 다시 세우면 binder가 새 host를 쓴다.
 // 레벨 World가 묶여 있으면 합류만 한다(등록 수 그대로). binder가 묶인 동안 Tick은 적용 구간을
 // 건너뛰고(대기 reload 그대로), 레벨 없이 다시 세우기는 막힌다. 풀면 둘 다 진행한다.
@@ -496,14 +496,14 @@ TEST(ShellSparksEditScripts_RegistersLevelBinder) {
     REQUIRE(bench.folder.WriteList(EditBrokenList));
     bench.Start();
     REQUIRE(bench.edit.LevelBinder() != nullptr);
-    const LevelScriptRegistryBinder* binder = bench.FoundBinder();
+    const TemporaryRegistryBinder* binder = bench.FoundBinder();
     REQUIRE(binder != nullptr);
-    CHECK(binder == static_cast<const LevelScriptRegistryBinder*>(bench.edit.LevelBinder()));
+    CHECK(binder == static_cast<const TemporaryRegistryBinder*>(bench.edit.LevelBinder()));
     uint64 round = 1;
     {
         ObjectRegistry registry(bench.env.allocator, bench.env.types, {EditBinderContext, round++});
         REQUIRE(binder->Bind(registry));
-        CHECK(bench.edit.LevelBinder()->IsBound());
+        CHECK(bench.edit.LevelBinder()->BoundCount() == 1);
         CHECK(!registry.NewObject<Actor>(registry.OwnerAccess(), EditMarkerType));
         REQUIRE(registry.Shutdown(registry.OwnerAccess()));
         binder->Release(registry);
@@ -517,7 +517,7 @@ TEST(ShellSparksEditScripts_RegistersLevelBinder) {
     {
         ObjectRegistry registry(bench.env.allocator, bench.env.types, {EditBinderContext, round++});
         REQUIRE(binder->Bind(registry));
-        CHECK(bench.edit.LevelBinder()->IsBound());
+        CHECK(bench.edit.LevelBinder()->BoundCount() == 1);
         {
             auto marker = registry.NewObject<Actor>(registry.OwnerAccess(), EditMarkerType);
             REQUIRE(marker);
@@ -525,7 +525,7 @@ TEST(ShellSparksEditScripts_RegistersLevelBinder) {
 
         REQUIRE(registry.Shutdown(registry.OwnerAccess()));
         binder->Release(registry);
-        CHECK(!bench.edit.LevelBinder()->IsBound());
+        CHECK(bench.edit.LevelBinder()->BoundCount() == 0);
     }
 
     // 레벨 World가 묶이면 합류만 한다. 묶인 동안 Tick은 대기 reload를 적용하지 않는다(R4).
@@ -576,11 +576,11 @@ TEST(ShellSparksEditScripts_RegistersLevelBinder) {
     CHECK(bench.FoundBinder() == binder);
 }
 
-// 셸 hook 표 binder의 레벨 사본(Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.7절 LP8b2, 32.129절
+// 셸 binder의 레벨 사본(Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.7절 LP8b2, 32.129절
 // c-D4): session이 레벨 World에 묶인 채 Marker와 native payload Actor를 둔 레벨을 저장하면, 셸 에셋
-// 세션 복제(복제 hook 임시 Registry)가 셸 binder로 묶여 성공한다. ShellTryout과 같은 Encode(셸 hook
-// 표에서 찾은 binder)는 성공하고 native 노드가 하나이며 binder가 풀려 있다. binder가 없으면 native
-// 노드 확인 다시 쓰기가 Marker를 만들지 못해 WrongContext다.
+// 세션 복제(복제 hook 임시 Registry)가 셸 binder로 묶여 성공한다. ShellTryout과 같은 Encode(타입
+// 등록소에 걸린 binder)는 성공하고 native 노드가 하나이며 binder가 풀려 있다. binder가 없으면
+// native 노드 확인 다시 쓰기가 Marker를 만들지 못해 WrongContext다.
 TEST(ShellSparksEditScripts_LevelCopiesUseShellBinder) {
     Logs logs;
     EditBench bench("level-copies");
@@ -607,28 +607,28 @@ TEST(ShellSparksEditScripts_LevelCopiesUseShellBinder) {
     REQUIRE(world.FinishSpawning(holder.Value()));
     REQUIRE(bench.scene.SaveSettled());
 
-    const LevelScriptRegistryBinder* binder = bench.FoundBinder();
+    const TemporaryRegistryBinder* binder = bench.FoundBinder();
     REQUIRE(binder != nullptr);
     AssetOperationReport report(bench.env.allocator);
     REQUIRE(bench.scene.base.session.Duplicate(MainLevelPath, report));
     CHECK(!report.path.IsEmpty());
-    CHECK(!bench.edit.LevelBinder()->IsBound());
+    CHECK(bench.edit.LevelBinder()->BoundCount() == 0);
     // 합류 host가 임시 Registry를 묶고 풀어도 레벨 World 묶음은 그대로다.
     CHECK(bench.edit.Session()->BoundWorld() == &world);
 
     REQUIRE(SyncLevelsForTryout(world));
     TryoutLevelBody body(bench.env.allocator);
-    REQUIRE(EncodeLevelForTryout(bench.env.allocator, world, bench.scene.levels->Level(), binder,
-                                 body));
+    REQUIRE(EncodeLevelForTryout(bench.env.allocator, world, bench.scene.levels->Level(), body));
     CHECK(body.nativeNodes.Size() == 1);
-    CHECK(!bench.edit.LevelBinder()->IsBound());
+    CHECK(bench.edit.LevelBinder()->BoundCount() == 0);
     CHECK(bench.edit.Session()->BoundWorld() == &world);
     CHECK(logs.Warnings() == 0);
 
+    REQUIRE(bench.env.types.SetTemporaryRegistryBinder(nullptr));
     TryoutLevelBody refused(bench.env.allocator);
-    CHECK(EncodeLevelForTryout(bench.env.allocator, world, bench.scene.levels->Level(), nullptr,
-                               refused)
+    CHECK(EncodeLevelForTryout(bench.env.allocator, world, bench.scene.levels->Level(), refused)
               .Error() == ErrorCode::WrongContext);
+    REQUIRE(bench.env.types.SetTemporaryRegistryBinder(binder));
     CHECK(refused.bytes.IsEmpty());
     CHECK(logs.Contains("can only be made in the World its script session is bound to"));
     // Warning: Sparks 객체 거절 하나. Error: native 노드 확인·native 복사 실패.

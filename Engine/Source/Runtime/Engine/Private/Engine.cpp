@@ -8,6 +8,7 @@
 #include <Core/ScopeExit.h>
 #include <Engine/Engine.h>
 #include <Engine/EngineLog.h>
+#include <Engine/EngineSubsystemCatalog.h>
 #include <Engine/ModuleStartProgress.h>
 #include <Localization/Loc.h>
 #include <Localization/Text.h>
@@ -530,10 +531,11 @@ Result<void> Engine::Initialize(const EngineConfig& config) noexcept {
 
     {
         InitStageContext stage(InitStage::Subsystems);
-        Result<void> subsystems = Result<void>::Success();
-        {
+        Array<EngineSubsystemType> types(allocator_);
+        Result<void> subsystems = CollectSubsystemTypes(types);
+        if (subsystems) {
             ObjectAccessScope scope(objects_->OwnerAccess());
-            subsystems = subsystems_.Initialize(config_.subsystems, *this);
+            subsystems = subsystems_.Initialize(types.View(), *this);
         }
 
         if (!subsystems) {
@@ -718,6 +720,64 @@ void Engine::Teardown(uint32 completedSteps, const char* stage) noexcept {
     }
 
     initializedSteps_ = 0;
+}
+
+Result<void> Engine::CollectSubsystemTypes(Array<EngineSubsystemType>& out) const noexcept {
+    const Span<const EngineSubsystemType> listed = config_.subsystems;
+    if (auto appended = out.TryAppend(listed); !appended || !config_.moduleSubsystems) {
+        return appended;
+    }
+
+    const auto* catalog = config_.modules->Services().Find<EngineSubsystemCatalog>();
+    if (catalog == nullptr) {
+        Log::Error(LogEngine, "EngineConfig::moduleSubsystems is set but the engine module loader "
+                              "offers no engine subsystem catalog");
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (auto collected = catalog->Collect(out); !collected) {
+        return collected;
+    }
+
+    const auto find = [&out](SubsystemKey key, usize end) noexcept {
+        usize at = 0;
+        while (at < end && out[at].key != key) {
+            ++at;
+        }
+
+        return at;
+    };
+    for (usize at = listed.Size(); at < out.Size(); ++at) {
+        if (find(out[at].key, listed.Size()) != listed.Size()) {
+            Log::Error(LogEngine,
+                       "The engine subsystem {Subsystem} is listed in EngineConfig and also "
+                       "offered by module {Owner}",
+                       out[at].name, catalog->OwnerOf(out[at].key));
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    // 뺀 항목에 의존하는 항목도 빠져야 하므로 더 빠질 것이 없을 때까지 본다.
+    for (usize at = listed.Size(); at < out.Size();) {
+        bool complete = true;
+        for (const SubsystemKey dependency : out[at].dependencies) {
+            complete = complete && find(dependency, out.Size()) != out.Size();
+        }
+
+        if (complete) {
+            ++at;
+            continue;
+        }
+
+        Log::Info(LogEngine,
+                  "The engine subsystem {Subsystem} of module {Owner} is not used: this host does "
+                  "not have a subsystem it requires",
+                  out[at].name, catalog->OwnerOf(out[at].key));
+        static_cast<void>(out.TryRemoveAt(at)); // 줄이기는 실패하지 않는다
+        at = listed.Size();
+    }
+
+    return Result<void>::Success();
 }
 
 void Engine::BindConsoleCommands() noexcept {
@@ -1273,6 +1333,7 @@ Result<void> Engine::RunFrame() noexcept {
     //    5단계로 미룬다.
     Result<void> outcome = Move(synced);
     const uint64 worldStart = platform::MonotonicNanoseconds();
+    const uint64 excludedBeforeWorlds = excludedNanoseconds_;
     deferWorldDestroy_ = true;
     worldTicking_ = true;
     for (usize index = 0; index < worlds_.Size(); ++index) {
@@ -1296,7 +1357,8 @@ Result<void> Engine::RunFrame() noexcept {
     }
 
     worldTicking_ = false;
-    worldTickNanoseconds_ = platform::MonotonicNanoseconds() - worldStart;
+    worldTickNanoseconds_ = platform::MonotonicNanoseconds() - worldStart -
+                            (excludedNanoseconds_ - excludedBeforeWorlds);
     BlockRequestedStreaming();
     deferWorldDestroy_ = false;
 
@@ -1749,6 +1811,17 @@ void Engine::LogShutdownFailure(const char* stage, ErrorCode error) const noexce
                "pending destroys, {LiveObjects} live objects)",
                stage, ErrorCodeName(error), static_cast<uint32>(worlds_.Size()), pending,
                liveObjects);
+}
+
+bool Engine::IsExitPending() noexcept {
+    return exitRequested_ || (config_.hooks != nullptr && config_.hooks->IsExitPending(*this));
+}
+
+void Engine::ResumeAfterStop(uint64 stoppedNanoseconds) noexcept {
+    ExcludeElapsedTime(stoppedNanoseconds);
+    if (config_.hooks != nullptr) {
+        config_.hooks->OnExecutionResumed(*this);
+    }
 }
 
 EngineStats Engine::Stats() const noexcept {

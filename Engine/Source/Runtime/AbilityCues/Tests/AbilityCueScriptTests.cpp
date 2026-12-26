@@ -387,7 +387,8 @@ TEST(AbilityCueScript_IsNotKeptWithoutAnAnswer) {
         StringView text{};
     };
 
-    constexpr Case Cases[] = {{0}, {1}, {2, 0, 1, "ReceiveRecycle"}, {3, 1, 1, "ReceiveRecycle"}};
+    // 3은 스크립트가 멈춘다. Assert의 메시지와 멈춘 위치가 따로 남는다.
+    constexpr Case Cases[] = {{0}, {1}, {2, 0, 1, "ReceiveRecycle"}, {3, 2, 1, "ReceiveRecycle"}};
     for (const Case& item : Cases) {
         ScriptCueScene scene;
         REQUIRE(scene.ready);

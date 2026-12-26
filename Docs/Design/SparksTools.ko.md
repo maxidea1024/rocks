@@ -150,12 +150,13 @@ Rocks.Build compile action(ScriptRuntime 33장 32.83절)이 쓰는 모드다. �
 - **`--issue-ids`:** `build`만, 한 번. 대기가 있으면 `ids`와 같은 편집·확인 컴파일·잠금 쓰기를 하고(manifest마다 `<경로>: N new, R renamed` 줄), 확인 컴파일의 결과로 모듈을 쓴다. 대기가 없으면 발급하지 않는다.
 - **`--strip server|client`(개정 34):** `build`·`dump`만, 한 번. 대상 빌드가 돌리지 않는 코드의 본문을 뺀다(SL 14.7절). 진단과 발급은 이 값과 무관하다. `--issue-ids`의 확인 컴파일도 같은 값이다.
 - **`--program <파일>`(관리 출력 모드):** `build`만, 한 번.
+  - `--declarations`를 함께 주면 선언 묶음 `.sparkdecl`을 모듈 폴더에 쓰고 목록의 `declarations` 칸에 적는다. source eval이 읽는다([출시](SparksRelease.ko.md) 8.1절). `--program` 없이는 쓸 수 없다.
   - 모듈 이름은 내용 주소 `<out>/<패키지>/<모듈 경로>.<h>.sparkc`(`h`는 파일 byte BLAKE3의 앞 32 hex)다.
   - 모듈을 모두 쓴 뒤 프로그램 목록(`{"format": 1, "modules": [...]}` — 적재 순서, `package`·`path`·`file`·`fileHash`·`contentHash`·`interfaceHash`, 순환 묶음 `cycle`)을 원자적으로 교체한다. `--strip`을 줬으면 `format` 다음에 `"strip": "server"|"client"`를 적는다(개정 34 — 없으면 뺀 코드가 없는 프로그램이다).
   - `file`은 목록 파일 폴더 기준 상대 경로(`/` 구분 — 예: 목록 `<출력>/Sparks/Program.sparkprogram.json`, `--out` `<출력>/Sparks/Modules`이면 `Modules/<패키지>/<모듈 경로>.<h>.sparkc`)다(개정 24). 그래서 `--out`은 목록 폴더이거나 그 아래여야 한다. 두 경로는 작업 폴더 기준으로 절대 경로로 만든 뒤 구간 단위로 비교한다(링크를 따라가지 않는다). Windows는 ASCII 대소문자를 가리지 않는다(호출자마다 표기가 다를 수 있다 — `file` 앞 폴더는 `--out` 표기를 따른다). 경로로 쓸 수 없는 값(형식 거부)은 사용법 오류가 아니라 실패 1과 "the '--out' and '--program' paths could not be compared (<오류>)"다(EI6e2 리뷰 반영).
   - 새 목록과 바로 앞 목록 어디에도 없는 `.sparkc`를 파일 이름으로 비교해 지운다.
   - `<out>/.lock`을 CreateNew로 잡고 끝에 지운다(있으면 1).
-  - 출력 줄: `wrote K of M modules` 다음에 `program changed`·`program unchanged`, 지운 것이 있으면 `removed N modules that are not in the program`.
+  - 출력 줄: `wrote K of M modules` 다음에 `program changed`·`program unchanged`, 지운 것이 있으면 `removed N files that are not in the program`(모듈과 선언 묶음을 함께 센다).
   - 목록의 수정 시각은 작업 공간을 읽기 전에 잡은 시각으로 찍는다(개정 26 — 새로 쓴 목록도, compile 도중 저장한 원천이 목록보다 늦게 남아 원천보다 오래됨으로 보이게). `program unchanged`여도 그렇다(개정 25 — 목록 시각은 마지막 성공한 compile 시각이다. 주석만 고친 저장도 원천보다 오래된 목록으로 보이지 않게). 바꾸지 못하면 "cannot update the file time"과 1이다.
   - 경로가 없으면(개정 23) 작업 공간을 읽지 않고 빈 프로그램(`"modules": []`)을 쓰고 정리한다(`0 errors in 0 modules`). 경로를 줬는데 패키지가 없으면 지금처럼 오류다(`no package found`). 관리 출력이 아닌 명령은 지금처럼 `no path given`이다.
 - **사용법 오류:** `'--program' is only for 'build'`, `'build' takes one --program`, `'--program' needs a file`, `'--issue-ids' is only for 'build'`, `'--issue-ids' is given twice`, `'--strip' is only for 'build' and 'dump'`, `'--strip' is given twice`, `'--strip' needs 'server' or 'client'`, `'--out' must be the folder of the --program file or a folder below it`(개정 24 — 작업 공간을 읽기 전에 본다).
@@ -488,6 +489,8 @@ Rocks.Build compile action(ScriptRuntime 33장 32.83절)이 쓰는 모드다. �
 - **언어 설정:** 주석 `//`·`/* */`, 괄호 `{}`·`[]`·`()`, 자동 닫기(`"`는 문자열·주석 밖에서만), Enter 규칙(`///` 줄에서 Enter면 다음 줄도 `/// `), 들여쓰기 규칙(`{`·`[`·`(`로 끝나는 줄 뒤 + 1, `}`·`]`·`)`로 시작하는 줄 − 1).
 
 ### 12.5 시험(LC8g)
+
+확장은 DAP adapter(`sparks dap`)도 띄운다. 실행 구성과 breakpoint 언어 등록은 [디버거](SparksDebugger.ko.md) 7절에 있다.
 
 - **교체 구조:** 확장 코드(TypeScript)라 자동 시험 밖이다 — 사람 확인에서 서버가 켜진 채 `RocksTarget=SparksLsp`를 다시 빌드해 링크가 성공하고 서버가 새 칸으로 바뀌는지 본다.
 - **C# (`Rocks.ToolTests` self 묶음 `SparksVSCode.*`):** manifest 필드(12.2절 — 이름·표시 이름·publisher·license·id·별칭·확장자·문법 scopeName·설정 셋의 타입과 기본값·명령과 제목·활성화 이벤트·서식 기본값·`main`이 `tsconfig`의 `outDir`과 맞음), 의존 판이 모두 정확한 판(범위 기호 없음)이고 lock 파일(`lockfileVersion` 3)의 같은 판·integrity와 같음, 언어 설정·문법 파일이 있고 JSON으로 읽힘, 문법의 모든 `include "#x"`가 repository에 있고 모든 정규식이 .NET 정규식으로 컴파일됨(Oniguruma 근사 — 문법 실수 대부분을 잡는다), `.gitignore`가 `node_modules/`·`out/`을 뺌.

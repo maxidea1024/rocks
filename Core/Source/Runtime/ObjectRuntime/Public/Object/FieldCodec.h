@@ -582,4 +582,12 @@ inline Result<void> FieldCodecContext::CollectSoftReference(AssetId asset, Strin
     return hooks_->CollectSoftReference(info);
 }
 
+inline Result<void> FieldCodecContext::NoteClassReference(TypeId type) noexcept {
+    if (!recording_ || skipping_ != 0 || !hooks_) {
+        return Result<void>::Success();
+    }
+
+    return hooks_->NoteClassReference(type, EffectiveFlags());
+}
+
 } // namespace rocks

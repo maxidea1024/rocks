@@ -45,7 +45,7 @@ constexpr StringView SchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
 { "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
 { "name": "Error", "id": "53524553000000000000000000000001", "kind": "enum", "cases": [ "NotFound", "InvalidArgument", "LoadFailed", "SpawnFailed", "NotAuthority", "AlreadyTraveling", "ModuleUnloading", "Unsupported", "Busy", "Failed" ] },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "functions": [
+{ "name": "World", "id": @{World}, "kind": "object", "functions": [
   { "name": "SpawnActor", "id": "00000000535753410000005350415701", "parameters": [ { "name": "type", "type": "Class<Actor>" }, { "name": "at", "type": "Transform" } ], "returns": "Result<Actor>", "effects": [ "spawn" ] } ] }
 ] })";
 
@@ -502,7 +502,7 @@ uint32 LostRemapObserve(void* owner, ActorRegenerationRemap remap, void* user) n
 // 묶음의 item을 모두 잃어도(regenerated 0) 장부 밖 handle listener가 한 번 불리고 그 안에서 옛
 // Walker가 끝난 객체다(c6b 리뷰 must 1 — 32.80절 c6c-D5). Awake fault는 옮긴 뒤의 생성 끝 실패라
 // remap은 버려질 새 Walker를 준다(c6b-D6 한계). 짝 0개(옮기기 전 잃음)는 할당 실패 전수가 센다.
-// 결과는 pairs 비었음·ended {옛 Walker}다.
+// 결과는 pairs 비었음·ended {옛 Walker, 그 기본 root}다.
 TEST(ScriptWorld_RegenerationRemapsWhenAllLost) {
     Logs logs;
     Fixture fixture;
@@ -527,7 +527,7 @@ TEST(ScriptWorld_RegenerationRemapsWhenAllLost) {
     CHECK(seen.calls == 1);
     CHECK(seen.ended);
     CHECK(result.regeneration.pairs.IsEmpty());
-    REQUIRE(result.regeneration.ended.Size() == 1);
+    REQUIRE(result.regeneration.ended.Size() == 2);
     CHECK(result.regeneration.ended[0] == fragile.Value());
     // 표는 listener 뒤에 비었다.
     CHECK(!world.IsEndedForRegeneration(fragile.Value()));
@@ -865,11 +865,12 @@ TEST(ScriptWorld_RegenerationIsolatesAwakeFault) {
     CHECK(world.FindActorByEntityId(fragileEntity).IsNull());
     const ObjectHandle fresh = world.FindActorByEntityId(sturdyEntity);
     REQUIRE(!fresh.IsNull());
-    // 재생성 결과(32.80절 c6c-D1): 잃은 Walker는 ended에만, 살아남은 Walker는 쌍이다.
-    REQUIRE(result.regeneration.pairs.Size() == 1);
+    // 재생성 결과(32.80절 c6c-D1): 잃은 Walker는 ended에만, 살아남은 Walker는 쌍이다(둘 다 뒤에
+    // 기본 root가 따른다).
+    REQUIRE(result.regeneration.pairs.Size() == 2);
     CHECK(result.regeneration.pairs[0].old == sturdy.Value());
     CHECK(result.regeneration.pairs[0].fresh == fresh);
-    REQUIRE(result.regeneration.ended.Size() == 1);
+    REQUIRE(result.regeneration.ended.Size() == 2);
     CHECK(result.regeneration.ended[0] == fragile.Value());
     CHECK(fixture.Int(fresh, LevelId) == 7);
     CHECK(fixture.Int(fresh, StepsId) == 2);
@@ -933,7 +934,8 @@ TEST(ScriptWorld_RegenerationKeepsAttachmentWhenParentRegenerates) {
         const ScriptSessionReload& result = fixture.session.LastReload();
         REQUIRE(result.error == ErrorCode::None);
         CHECK(result.report.regenerated == 2);
-        CHECK(result.report.regeneratedParts == 2);
+        // Actor마다 실행 중 더한 root와 기본 root다.
+        CHECK(result.report.regeneratedParts == 4);
         const ObjectHandle freshHolder = world.FindActorByEntityId(holderEntity);
         const ObjectHandle freshWalker = world.FindActorByEntityId(walkerEntity);
         REQUIRE(!freshHolder.IsNull() && !freshWalker.IsNull());
@@ -1000,7 +1002,8 @@ TEST(ScriptWorld_RegenerationKeepsParentAttachment) {
     const ScriptSessionReload& result = fixture.session.LastReload();
     REQUIRE(result.error == ErrorCode::None);
     CHECK(result.report.regenerated == 1);
-    CHECK(result.report.regeneratedParts == 1);
+    // 실행 중 더한 root와 기본 root다.
+    CHECK(result.report.regeneratedParts == 2);
     const ObjectHandle fresh = world.FindActorByEntityId(entity);
     REQUIRE(!fresh.IsNull());
     auto root =

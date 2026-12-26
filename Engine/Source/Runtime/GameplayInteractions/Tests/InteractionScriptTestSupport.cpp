@@ -21,8 +21,8 @@ constexpr StringView InteractionScriptSchema =
 { "name": "AiController", "id": @{AiController}, "kind": "object", "base": "Actor" },
 { "name": "BlackboardComponent", "id": @{BlackboardComponent}, "kind": "object" },
 { "name": "ScriptWorldSystem", "id": @{ScriptWorldSystem}, "kind": "object" },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "functions": [
-  { "name": "System", "id": @{ScriptWorldContext:System}, "typeParameters": [ { "name": "T", "constraint": "ScriptWorldSystem" } ], "returns": "T", "pure": true } ] },
+{ "name": "World", "id": @{World}, "kind": "object", "functions": [
+  { "name": "System", "id": @{World:System}, "typeParameters": [ { "name": "T", "constraint": "ScriptWorldSystem" } ], "returns": "T", "pure": true } ] },
 { "name": "SmartObjectBehaviorDefinition", "id": @{SmartObjectBehaviorDefinition}, "kind": "object" },
 { "name": "SmartObjectChangeReason", "id": @{SmartObjectChangeReason}, "kind": "enum", "cases": [ "Event", "TagAdded", "TagRemoved", "SlotClaimed", "SlotOccupied", "SlotReleased", "SlotEnabled", "SlotDisabled", "ObjectEnabled", "ObjectDisabled", "ComponentBound", "ComponentUnbound" ] },
 { "name": "SmartObjectClaimHandle", "id": @{SmartObjectClaimHandle}, "kind": "struct", "constructible": false, "fields": [

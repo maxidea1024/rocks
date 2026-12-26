@@ -187,6 +187,8 @@ struct PlacementScene {
         // pool이다(prefab 중첩 저장은 패키지 집합과 같은 pool을 요구한다 — 15.29.3절).
         desc.objects.names = worldNames != nullptr ? worldNames : &names;
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        desc.subsystems = worldSubsystems;
+        desc.outerSubsystems = worldOuter;
         auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
         if (!made || !made.Value()->Initialize()) {
             return UniquePtr<World>();
@@ -271,6 +273,10 @@ struct PlacementScene {
     NamePool names;
     // 뒤에 만드는 World의 이름 pool이다(null이면 names — 저작 World는 생성자에서 만든다).
     NamePool* worldNames = nullptr;
+    // 뒤에 만드는 World의 Subsystem 종류와 바깥 계층 조회 창이다(기본은 없음 — Sparks 클래스를 담은
+    // prefab 시험이 스크립트 session을 묶는다). 배열은 World를 만들 때까지 산다.
+    Span<const WorldSubsystemType> worldSubsystems;
+    OuterSubsystemLookup worldOuter;
     UniquePtr<World> author;
     ObjectHandle authored{};
     bool ready = false;

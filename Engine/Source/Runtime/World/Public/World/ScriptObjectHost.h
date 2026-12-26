@@ -48,6 +48,11 @@ public:
     // 스크립트 필드의 값을 `@edit` 범위 안으로 고치는 자리다. 스크립트 객체가 아니면 할 일이 없다.
     virtual void OnSavedValuesRestored(ObjectHandle object) noexcept = 0;
 
+    // object를 World 상태에 담아도 되는지다. 게임 밖에서 적재한 모듈의 객체면 거짓이다: 그 모듈이
+    // 없는 게임도 저장을 읽을 수 있어야 한다(Docs/Design/SparksRelease.ko.md 7.6절). 스크립트
+    // 객체가 아니면 참이다.
+    virtual bool MaySaveWithWorld(ObjectHandle object) const noexcept = 0;
+
     // World가 Actor·Component를 만들거나 깨우는 구간의 시작과 끝이다(Docs/Design/EngineRuntime
     // 17.11절). 스크립트가 부른 엔진 함수가 Sparks 클래스를 만들면 그 생성 hook이 부른 조각 안에서
     // 돌 자리를 연다. 직접 부르지 않고 ScriptCreationScope를 쓴다. BeginCreation의 반환을

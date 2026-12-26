@@ -110,7 +110,8 @@ inline constexpr Guid ScriptWorldAddComponentFunctionId{0x53574143ull, 0x4144444
 // ScriptSession이 runtime을 만들 때 공급자를 넣는 확장이다(Docs/Design/ScriptRuntime/
 // 20-EI5c.ko.md 24.5절 c2-D3 — 입력·CVar 등 시스템 bridge가 리터럴 공급자·host 언어 함수·host 값
 // 종류를 등록한다). install은 runtime 생성 직후·모듈 등록 전에 불리고, 실패하면 reason(영어 한
-// 줄)과 함께 오류를 돌려준다(그 BindWorld가 실패한다). name·context는 session보다 오래 산다.
+// 줄)과 함께 오류를 돌려준다(그 BindWorld가 실패한다). name·context는 session보다 오래 살거나 먼저
+// RemoveExtension으로 뺀다.
 //
 // 사용 예:
 //   ScriptSessionExtension input{"ScriptInput", &bridge, &ScriptInputBridge::Install};
@@ -119,10 +120,16 @@ using ScriptSessionInstall = Result<void> (*)(void* context, ScriptSession& sess
                                               ScriptRuntime& runtime,
                                               StringBuilderBase& reason) noexcept;
 
+// session이 world에 묶인 직후, 그 World의 첫 스크립트 수명 hook보다 먼저 불린다(BindWorld가 성공한
+// 뒤 — travel의 다시 묶기도). 스크립트 디버거가 여기서 breakpoint가 정해지기를 기다린다. VM 실행을
+// 열지 않는다. 임시 Registry 묶기(BindRegistry)에는 불리지 않는다.
+using ScriptSessionBound = void (*)(void* context, ScriptSession& session, World& world) noexcept;
+
 struct ScriptSessionExtension {
     StringView name;
     void* context = nullptr;
     ScriptSessionInstall install = nullptr;
+    ScriptSessionBound bound = nullptr; // 없어도 된다
 };
 
 // 소유 계층(게임·Tryout session)의 Sparks 묶음이다(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절
@@ -187,9 +194,17 @@ public:
     // install이 null이면 InvalidArgument, 같은 이름은 AlreadyExists, 상한은 CapacityExceeded.
     Result<void> AddExtension(const ScriptSessionExtension& extension) noexcept;
 
+    // 이름이 name인 확장을 뺀다. session보다 먼저 끝나는 쪽이 부른다. 이미 만든 runtime에 넣은
+    // 것(공급자·listener)은 그대로이므로 넣은 쪽이 따로 뺀다. 없으면 아무 일도 하지 않는다.
+    void RemoveExtension(StringView name) noexcept;
+
     usize ExtensionCount() const noexcept {
         return extensionCount_;
     }
+
+    // 모듈 상태를 답하는 쪽을 둔다(ScriptModuleStanding — 기본은 없음). 지금 runtime과 앞으로 만들
+    // runtime이 모두 쓴다.
+    void SetModuleStandingSource(const ScriptModuleStandingSource& source) noexcept;
 
     // world의 Registry로 runtime을 만들고 목록의 모듈을 등록한 뒤 Start 완료 관찰자를
     // World::CompleteExternalStart에 잇는다(World 서비스 Initialize가 부른다). 실패하면 만든 것을
@@ -290,6 +305,18 @@ public:
     // context의 settings다(없으면 nullptr — CVar 리터럴 링크가 거부된다).
     config::ConfigContext* LinkSettings() const noexcept;
 
+    // 같은 모듈 객체를 이미 링크한 linked의 답으로 링크하게 한다(Docs/Design/ScriptRuntime/
+    // 54-EI11.ko.md 54.6절). 설정 문맥은 만든 스레드에서만 부를 수 있으므로, 합류 session은 CVar와
+    // 설정 struct를 문맥에 다시 묻지 않고 linked가 기록한 번호를 쓴다. 두 session의
+    // LinkSettings가 같은 문맥일 때만 쓴다(다르면 자기 문맥에 묻는다). linked는 이 session보다 오래
+    // 살고, 이 session이 링크하는 동안 바뀌지 않는다. BindRegistry 앞에 부른다.
+    //
+    // 사용 예(ScriptProgramHost::OpenJoined):
+    //   session_.UseLinkAnswers(parent.session_);
+    void UseLinkAnswers(const ScriptSession& linked) noexcept {
+        linkAnswers_ = &linked;
+    }
+
     // 클래스 등록 공유 객체다(32.129절 b2-D1 — 합류 session이 쓴다): 생성자에 준 객체, 없으면
     // runtime의 객체, runtime도 없으면 nullptr이다.
     ScriptTypeShare* TypeShare() noexcept {
@@ -315,10 +342,12 @@ public:
     // 산다)로 reload를 요청한다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 a-D6·32.26절
     // b6-D6). 요청은 한 칸이고
     // 앞 요청을 덮는다. 묶인 World가 있으면 ScriptWorldSubsystem의 프레임 끝 단계가, 없으면 다음
-    // BindWorld가 묶기 전에 ApplyPendingReload로 적용한다(그 프레임의 Tick은 옛 본문, 다음
-    // 프레임부터 새 본문). 결과는 LastReload와 reload 관찰자로 알린다.
+    // BindWorld가 ApplyPendingReload로 적용한다(첫 묶기는 목록을 바꾼 뒤에 묶고, runtime이 남은
+    // 묶기는 묶은 뒤에 적용한다 — 거부된 reload가 World를 막지 않는다 — 그 프레임의 Tick은 옛 본문,
+    // 다음 프레임부터 새 본문). 결과는 LastReload와 reload 관찰자로 알린다.
     //   (void)session.RequestReload(program, sparks::VmReloadExecutions::Cancel);
-    // 실패: 빈 목록·null 모듈 InvalidArgument, 할당 실패 OutOfMemory(앞 요청은 그대로).
+    // 빈 목록은 모든 모듈을 지운다(마지막 외부 모듈 내리기 — Docs/Design/SparksRelease.ko.md
+    // 7.4절). 실패: null 모듈 InvalidArgument, 할당 실패 OutOfMemory(앞 요청은 그대로).
     Result<void> RequestReload(Span<const sparks::BytecodeModule* const> modules,
                                sparks::VmReloadExecutions executions) noexcept;
 
@@ -451,6 +480,14 @@ private:
     World* world_ = nullptr;
     // 진입 경계 콜백이 알리는 World다(SetWorldCallbacks가 둔다 — 풀면 nullptr).
     World* entryWorld_ = nullptr;
+    friend class detail::ScriptCVarSupport;
+    // 링크 답을 빌려 줄 session이다(UseLinkAnswers — 없으면 null).
+    const ScriptSession* linkAnswers_ = nullptr;
+    // 묶기가 끝났다고 확장에 알린다.
+    void NotifyBound(World& world) noexcept;
+
+    // 모듈 상태를 답하는 쪽이다(만드는 runtime마다 넘긴다).
+    ScriptModuleStandingSource standing_{};
     // 바깥 진입 끝의 일이다(SetEntryEndWork — so-D5).
     EntryEndWork entryEndWork_ = nullptr;
     void* entryEndContext_ = nullptr;

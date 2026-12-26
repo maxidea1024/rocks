@@ -468,7 +468,31 @@ private:
             out_.AppendFormat("] else {:04}\n", table.defaultTarget);
         }
 
+        for (; local_ < module_.locals.Size() && module_.locals[local_].function == index_;
+             ++local_) {
+            const BytecodeLocal& local = module_.locals[local_];
+            const char letter = BankLetter(static_cast<uint32>(local.bank));
+            out_.AppendFormat("  {} ",
+                              (local.flags & BytecodeLocalParameter) != 0 ? "param" : "local");
+            out_.Append(module_.String(local.name));
+            out_.Append(": ");
+            out_.Append(module_.String(local.type));
+            out_.AppendFormat("  {}{}", letter, local.first);
+            if (local.slots > 1) {
+                out_.AppendFormat("..{}{}", letter, local.first + local.slots - 1);
+            }
+
+            out_.AppendFormat("  {:04}..{:04}\n", local.firstAddress, local.endAddress);
+        }
+
         for (uint32 address = 0; address < function.wordCount; ++address) {
+            // 문장 시작은 명령 앞의 `@줄:열` 줄이다(형식 25).
+            if (statement_ < module_.statements.Size() &&
+                module_.statements[statement_].word == function.firstWord + address) {
+                const BytecodeStatement& statement = module_.statements[statement_++];
+                out_.AppendFormat("  @{}:{}\n", statement.line, statement.column);
+            }
+
             const uint32 word = module_.words[function.firstWord + address];
             const OpcodeInfo& info = InfoOf(DecodeOpcode(word));
             const bool hasExtra = info.extra && address + 1 < function.wordCount;
@@ -479,6 +503,8 @@ private:
             out_.AppendFormat("    ; {}:{}\n", at.line, at.column);
             address += hasExtra ? 1 : 0;
         }
+
+        ++index_;
     }
 
     void Ref(uint32 index) noexcept {
@@ -716,6 +742,10 @@ private:
 
     StringBuilderBase& out_;
     const BytecodeModule& module_;
+    // Function이 차례로 쓰는 자리다: 함수 번호와 다음 지역 변수·문장 항목.
+    uint32 index_ = 0;
+    usize local_ = 0;
+    usize statement_ = 0;
 };
 
 } // namespace

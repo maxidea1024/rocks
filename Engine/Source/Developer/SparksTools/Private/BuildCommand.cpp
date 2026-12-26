@@ -3,6 +3,7 @@
 #include <Core/Move.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/Path.h>
+#include <SparksCompiler/ScriptDeclarations.h>
 #include <SparksVm/BytecodeFile.h>
 #include "CommandInternal.h"
 #include "ProgramList.h"
@@ -12,12 +13,14 @@
 // `.sparkc`를 출력 폴더에 원자적으로 쓴다(내용이 같으면 쓰지 않는다). 발급 대기 ID가 있으면
 // 거부하거나(`--issue-ids`면) 먼저 발급한다. `--program`(관리 출력 모드)이면 모듈 이름을 내용
 // 주소로 하고, 끝에 프로그램 목록을 쓰고, 두 세대 목록 밖 `.sparkc`를 지운다
-// (Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.83절 d-D3·d-D4·d-D5).
+// (Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.83절 d-D3·d-D4·d-D5). `--declarations`면 선언 묶음도
+// 내용 주소 이름으로 쓴다(Docs/Design/SparksRelease.ko.md 8.1절).
 namespace rocks::sparks::tools::detail {
 
 namespace {
 
 constexpr StringView BytecodeExtension = ".sparkc";
+constexpr StringView DeclarationsExtension = ".sparkdecl";
 constexpr StringView OutputLockName = ".lock";
 
 // 관리 출력 모듈 이름에 넣는 파일 hash hex 글자 수(128 bit)다.
@@ -29,7 +32,7 @@ constexpr uint64 MaxPreviousProgramBytes = 16ull * 1024 * 1024;
 
 constexpr StringView PreviousProgramProblem = "cannot read the previous program";
 
-// 출력 폴더 아래 `.sparkc`를 모으는 열거 상태다(목록 밖 파일 지우기).
+// 출력 폴더 아래 `.sparkc`와 `.sparkdecl`을 모으는 열거 상태다(목록 밖 파일 지우기).
 struct StaleScan {
     Allocator* allocator = nullptr;
     platform::FileSystem* files = nullptr;
@@ -59,6 +62,12 @@ bool KeptName(Span<const String> kept, StringView name) noexcept {
     return false;
 }
 
+// path의 마지막 구간을 남길 이름 names에 더한다. 값 false는 할당 실패다.
+bool KeepName(CommandContext& context, StringView path, Array<String>& names) noexcept {
+    String name(context.allocator);
+    return name.TryAssign(LastSegment(path)).IsOk() && names.TryPushBack(Move(name)).IsOk();
+}
+
 bool CollectStale(const platform::DirectoryEntry& entry, void* raw) noexcept;
 
 // folder 아래를 훑는다. 값 false는 할당 실패(scan.error)다. 열 수 없는 폴더는 건너뛴다(목록이
@@ -80,7 +89,8 @@ bool CollectStale(const platform::DirectoryEntry& entry, void* raw) noexcept {
 
     const bool directory = entry.info.type == platform::FileType::Directory;
     if (!directory && (entry.info.type != platform::FileType::File ||
-                       !name.EndsWith(BytecodeExtension, StringComparison::CaseSensitive) ||
+                       (!name.EndsWith(BytecodeExtension, StringComparison::CaseSensitive) &&
+                        !name.EndsWith(DeclarationsExtension, StringComparison::CaseSensitive)) ||
                        KeptName(scan.kept, name))) {
         return true;
     }
@@ -103,10 +113,10 @@ bool CollectStale(const platform::DirectoryEntry& entry, void* raw) noexcept {
     return true;
 }
 
-// 바로 앞 프로그램 목록의 모듈 파일 이름을 names에 더한다. 목록이 없으면 아무것도 더하지 않는다.
-// 읽지 못하거나(크기 상한 초과 포함) 형식이 다르면(`format`이 1이 아니거나 `modules` 배열이 없음)
-// 표준 오류에 한 줄로 알리고 더하지 않는다(그 세대 파일은 지워질 수 있다). 값은 종료 코드다(할당·
-// 출력 실패면 ExitError).
+// 바로 앞 프로그램 목록의 모듈·선언 묶음 파일 이름을 names에 더한다. 목록이 없으면 아무것도 더하지
+// 않는다. 읽지 못하거나(크기 상한 초과 포함) 형식이 다르면(`format`이 1이 아니거나 `modules` 배열이
+// 없음) 표준 오류에 한 줄로 알리고 더하지 않는다(그 세대 파일은 지워질 수 있다). 값은 종료
+// 코드다(할당· 출력 실패면 ExitError).
 int32 ReadPreviousNames(CommandContext& context, Array<String>& names) noexcept {
     const StringView target = context.arguments.program;
     platform::File file;
@@ -149,14 +159,17 @@ int32 ReadPreviousNames(CommandContext& context, Array<String>& names) noexcept 
         return ReportProblem(context, target, PreviousProgramProblem, ExitSuccess);
     }
 
-    for (usize at = 0; at < modules.Size(); ++at) {
-        const JsonValue item = modules.At(at).Find("file");
-        if (!item.IsString()) {
-            continue;
-        }
+    auto keep = [&](const JsonValue& entry) noexcept {
+        const JsonValue item = entry.Find("file");
+        return !item.IsString() || KeepName(context, item.GetString(), names);
+    };
+    const JsonValue declarations = document.Root().Find("declarations");
+    if (declarations.IsObject() && !keep(declarations)) {
+        return ExitError;
+    }
 
-        String name(context.allocator);
-        if (!name.TryAssign(LastSegment(item.GetString())) || !names.TryPushBack(Move(name))) {
+    for (usize at = 0; at < modules.Size(); ++at) {
+        if (!keep(modules.At(at))) {
             return ExitError;
         }
     }
@@ -189,15 +202,14 @@ int32 RemoveEmptyFolders(CommandContext& context, StringView path) noexcept {
     return ExitSuccess;
 }
 
-// 새 목록과 바로 앞 목록 어디에도 없는 `.sparkc`를 지우고(파일 이름 비교) 비게 된 폴더도 지운다.
-// 지우지 못한 파일·폴더는 표준 오류에 한 줄로 알리고 계속한다. removed는 지운 모듈 수, 값은 종료
-// 코드다(할당·출력 실패면 ExitError).
+// 새 목록과 바로 앞 목록 어디에도 없는 `.sparkc`·`.sparkdecl`을 지우고(파일 이름 비교) 비게 된
+// 폴더도 지운다. 지우지 못한 파일·폴더는 표준 오류에 한 줄로 알리고 계속한다. removed는 지운 파일
+// 수, 값은 종료 코드다(할당·출력 실패면 ExitError).
 int32 RemoveStale(CommandContext& context, Span<const ProgramModule> modules, Array<String>& kept,
                   uint32& removed) noexcept {
     removed = 0;
     for (const ProgramModule& module : modules) {
-        String name(context.allocator);
-        if (!name.TryAssign(LastSegment(module.file.View())) || !kept.TryPushBack(Move(name))) {
+        if (!KeepName(context, module.file.View(), kept)) {
             return ExitError;
         }
     }
@@ -235,20 +247,178 @@ int32 RemoveStale(CommandContext& context, Span<const ProgramModule> modules, Ar
     return ExitSuccess;
 }
 
-// 프로그램 목록을 쓴다(내용이 같으면 쓰지 않는다). 목록의 수정 시각은 명령 시작 시각이다(7.5절
-// 개정 26 — compile 도중 저장한 원천이 목록보다 늦게 남는다). 값은 종료 코드, changed는 쓴 여부다.
-int32 WriteProgram(CommandContext& context, const Compilation& compilation,
-                   Span<const ProgramModule> modules, bool& changed) noexcept {
+// `--out` 아래 relative 파일의 내용이 bytes가 되게 한다(폴더를 만들고, 같으면 쓰지 않는다). 값은
+// 종료 코드, changed는 쓴 여부다.
+int32 WriteOutputFile(CommandContext& context, StringView relative, Span<const uint8> bytes,
+                      bool& changed) noexcept {
     changed = false;
-    Array<uint32> order(context.allocator);
-    Array<uint32> cycles(context.allocator);
-    if (!OrderProgram(context.allocator, compilation, modules, order, cycles)) {
+    auto target = Path::Combine(context.allocator, context.arguments.out, relative);
+    if (!target) {
+        return target.Error() == ErrorCode::OutOfMemory
+                   ? ExitError
+                   : ReportProblem(context, context.arguments.out, "cannot use the output folder",
+                                   ExitError);
+    }
+
+    const StringView path = target.Value().View();
+    auto folder = Path::Parent(path);
+    if (!folder) {
+        return folder.Error() == ErrorCode::OutOfMemory
+                   ? ExitError
+                   : ReportProblem(context, context.arguments.out, "cannot use the output folder",
+                                   ExitError);
+    }
+
+    if (!folder.Value().IsEmpty() &&
+        !platform::MakeDirectoryTree(context.files, folder.Value().Data(),
+                                     folder.Value().ByteCount())) {
+        return ReportProblem(context, folder.Value(), "cannot create the folder", ExitError);
+    }
+
+    auto compared = CompareFile(context.allocator, context.files, path, bytes);
+    if (!compared) {
         return ExitError;
     }
 
+    if (!compared.Value().status) {
+        return ReportProblem(context, path, "cannot read the file", ExitError);
+    }
+
+    if (compared.Value().same) {
+        return ExitSuccess;
+    }
+
+    auto replaced = ReplaceFile(context.allocator, context.files, path, bytes);
+    if (!replaced) {
+        return ExitError;
+    }
+
+    if (!replaced.Value()) {
+        return ReportProblem(context, path,
+                             replaced.Value().code == platform::FileCode::NotDurable
+                                 ? NotDurableMessage
+                                 : StringView("cannot write the file"),
+                             ExitError);
+    }
+
+    changed = true;
+    return ExitSuccess;
+}
+
+// 쓸 컴파일이다: 진단과 발급 대기가 없다(원래 컴파일이거나 발급 뒤의 확인 컴파일).
+struct BuiltProgram {
+    const Compilation& compilation;
+    const SourceSet& sources;
+    Span<const uint32> modules;  // 작업 공간 파일마다
+    Span<const uint32> packages; // 작업 공간 패키지마다
+    Span<const WorkspaceInput> inputs;
+};
+
+static_assert(static_cast<uint8>(WorkspaceFileKind::Schema) ==
+                      static_cast<uint8>(DeclarationKind::Schema) &&
+                  static_cast<uint8>(WorkspaceFileKind::Dictionary) ==
+                      static_cast<uint8>(DeclarationKind::Dictionary) &&
+                  static_cast<uint8>(WorkspaceFileKind::Manifest) ==
+                      static_cast<uint8>(DeclarationKind::Manifest) &&
+                  static_cast<uint8>(WorkspaceFileKind::Ids) ==
+                      static_cast<uint8>(DeclarationKind::Ids) &&
+                  static_cast<uint8>(WorkspaceFileKind::Module) ==
+                      static_cast<uint8>(DeclarationKind::Module),
+              "the declaration bundle keeps the order of the workspace inputs");
+
+// 선언 묶음을 `--out`에 쓴다: `Declarations.<파일 hash 앞 32 hex>.sparkdecl`. 프로그램의 정체는
+// 적재 순서(order)의 모듈로 정한다(게임이 읽은 프로그램에서 같은 값을 구한다). 값은 종료 코드다.
+int32 WriteDeclarations(CommandContext& context, const BuiltProgram& built,
+                        Span<const ProgramModule> modules, Span<const uint32> order,
+                        ProgramDeclarations& out) noexcept {
+    ScriptDeclarations declarations(context.allocator);
+    StringBuilder<256> name(context.allocator);
+    auto failed = [&](ErrorCode error) noexcept {
+        return error == ErrorCode::CapacityExceeded
+                   ? ReportProblem(context, context.arguments.out,
+                                   "the declarations are too large for a .sparkdecl file",
+                                   ExitError)
+                   : int32{ExitError};
+    };
+    for (const WorkspaceInput& input : built.inputs) {
+        // 진단 경로에는 빌드한 기계의 폴더가 들 수 있어 싣지 않는다.
+        const SourceFile& source = built.sources.Get(input.source);
+        name.Clear();
+        if (input.kind == WorkspaceFileKind::Module) {
+            name.Append(built.compilation.ModulePath(input.module));
+        } else {
+            if (input.kind == WorkspaceFileKind::Manifest || input.kind == WorkspaceFileKind::Ids) {
+                name.AppendFormat("{}/", built.compilation.Manifest(input.package).Name());
+            }
+
+            name.Append(LastSegment(source.Path()));
+        }
+
+        if (name.HasFailed()) {
+            return ExitError;
+        }
+
+        if (auto added = declarations.Add(static_cast<DeclarationKind>(input.kind), input.package,
+                                          name.View(), source.Text());
+            !added) {
+            return failed(added.Error());
+        }
+    }
+
+    Array<const BytecodeModule*> loaded(context.allocator);
+    for (const uint32 at : order) {
+        if (!loaded.TryPushBack(modules[at].bytecode)) {
+            return ExitError;
+        }
+    }
+
+    Array<uint8> bytes(context.allocator);
+    if (auto encoded = declarations.Write(HashScriptProgram(loaded.View()), bytes); !encoded) {
+        return failed(encoded.Error());
+    }
+
+    out.fileHash = ContentHasher::Hash(bytes.View());
+    char hex[ContentHash::HexBytes + 1];
+    out.fileHash.ToHex(hex);
+    name.Clear();
+    name.AppendFormat("Declarations.{}{}", StringView(hex, ModuleNameHashDigits),
+                      DeclarationsExtension);
+    if (name.HasFailed() || !out.file.TryAssign(name.View())) {
+        return ExitError;
+    }
+
+    bool changed = false;
+    return WriteOutputFile(context, out.file.View(), bytes.View(), changed);
+}
+
+// 프로그램 목록을 쓴다(내용이 같으면 쓰지 않는다). `--declarations`면 그 앞에 선언 묶음을 쓰고
+// 이름을 kept에 더한다. 목록의 수정 시각은 명령 시작 시각이다(7.5절 개정 26 — compile 도중 저장한
+// 원천이 목록보다 늦게 남는다). 값은 종료 코드, changed는 쓴 여부다.
+int32 WriteProgram(CommandContext& context, const BuiltProgram& built,
+                   Span<const ProgramModule> modules, Array<String>& kept, bool& changed) noexcept {
+    changed = false;
+    Array<uint32> order(context.allocator);
+    Array<uint32> cycles(context.allocator);
+    if (!OrderProgram(context.allocator, built.compilation, modules, order, cycles)) {
+        return ExitError;
+    }
+
+    ProgramDeclarations declarations(context.allocator);
+    if (context.arguments.declarations) {
+        if (const int32 code =
+                WriteDeclarations(context, built, modules, order.View(), declarations);
+            code != ExitSuccess) {
+            return code;
+        }
+
+        if (!KeepName(context, declarations.file.View(), kept)) {
+            return ExitError;
+        }
+    }
+
     StringBuilder<OutputInlineBytes> list(context.allocator);
-    if (auto appended = AppendProgramList(list, compilation, modules, order.View(), cycles.View(),
-                                          context.moduleFolder.View());
+    if (auto appended = AppendProgramList(list, built.compilation, modules, order.View(),
+                                          cycles.View(), context.moduleFolder.View(), declarations);
         !appended) {
         return ExitError; // 이름은 컴파일러가 검사한 UTF-8이라 할당 실패만 남는다
     }
@@ -336,10 +506,8 @@ Result<void> ModuleRelative(const Compilation& compilation, const WorkspaceFile&
     return relative.TryAppend(BytecodeExtension);
 }
 
-// 진단·발급 대기 없는 컴파일(compilation — 작업 공간 파일마다 modules, 작업 공간 패키지마다
-// packages)의 모듈을 쓰고, `--program`이면 목록을 쓰고 두 세대 목록 밖 모듈을 지운다.
-int32 WriteModules(CommandContext& context, const Compilation& compilation,
-                   Span<const uint32> modules, Span<const uint32> packages,
+// built의 모듈을 쓰고, `--program`이면 목록을 쓰고 두 세대 목록 밖 파일을 지운다.
+int32 WriteModules(CommandContext& context, const BuiltProgram& built,
                    StringBuilderBase& text) noexcept {
     const bool managed = context.arguments.hasProgram;
     Array<usize> order(context.allocator);
@@ -359,7 +527,7 @@ int32 WriteModules(CommandContext& context, const Compilation& compilation,
 
     for (const usize at : order) {
         const WorkspaceFile& file = files[at];
-        const BytecodeModule* module = compilation.ModuleBytecode(modules[at]);
+        const BytecodeModule* module = built.compilation.ModuleBytecode(built.modules[at]);
         if (module == nullptr) {
             return ExitError; // 진단 없는 컴파일의 모듈은 모두 bytecode가 있다
         }
@@ -373,72 +541,25 @@ int32 WriteModules(CommandContext& context, const Compilation& compilation,
         }
 
         ProgramModule entry(context.allocator);
-        entry.module = modules[at];
+        entry.module = built.modules[at];
         entry.bytecode = module;
         entry.fileHash = ContentHasher::Hash(bytes.View());
-        if (!ModuleRelative(compilation, file, packages[file.package],
+        if (!ModuleRelative(built.compilation, file, built.packages[file.package],
                             managed ? &entry.fileHash : nullptr, entry.file)) {
             return ExitError;
         }
 
-        auto target = Path::Combine(context.allocator, context.arguments.out, entry.file.View());
-        if (!target) {
-            return target.Error() == ErrorCode::OutOfMemory
-                       ? ExitError
-                       : ReportProblem(context, context.arguments.out,
-                                       "cannot use the output folder", ExitError);
-        }
-
-        const StringView targetPath = target.Value().View();
-        auto folder = Path::Parent(targetPath);
-        if (!folder) {
-            return folder.Error() == ErrorCode::OutOfMemory
-                       ? ExitError
-                       : ReportProblem(context, context.arguments.out,
-                                       "cannot use the output folder", ExitError);
-        }
-
-        if (!folder.Value().IsEmpty() &&
-            !platform::MakeDirectoryTree(context.files, folder.Value().Data(),
-                                         folder.Value().ByteCount())) {
-            return ReportProblem(context, folder.Value(), "cannot create the folder", ExitError);
-        }
-
-        auto compared = CompareFile(context.allocator, context.files, targetPath, bytes.View());
-        if (!compared) {
-            return ExitError;
-        }
-
-        if (!compared.Value().status) {
-            return ReportProblem(context, targetPath, "cannot read the file", ExitError);
+        bool changed = false;
+        if (const int32 code = WriteOutputFile(context, entry.file.View(), bytes.View(), changed);
+            code != ExitSuccess) {
+            return code;
         }
 
         if (managed && !program.TryPushBack(Move(entry))) {
             return ExitError;
         }
 
-        if (compared.Value().same) {
-            if (!EmitProgress(context, "write", ++done, total)) {
-                return ExitError;
-            }
-
-            continue;
-        }
-
-        auto replaced = ReplaceFile(context.allocator, context.files, targetPath, bytes.View());
-        if (!replaced) {
-            return ExitError;
-        }
-
-        if (!replaced.Value()) {
-            return ReportProblem(context, targetPath,
-                                 replaced.Value().code == platform::FileCode::NotDurable
-                                     ? NotDurableMessage
-                                     : StringView("cannot write the file"),
-                                 ExitError);
-        }
-
-        ++written;
+        written += changed ? 1 : 0;
         if (!EmitProgress(context, "write", ++done, total)) {
             return ExitError;
         }
@@ -458,7 +579,7 @@ int32 WriteModules(CommandContext& context, const Compilation& compilation,
     }
 
     bool changed = false;
-    if (const int32 code = WriteProgram(context, compilation, program.View(), changed);
+    if (const int32 code = WriteProgram(context, built, program.View(), kept, changed);
         code != ExitSuccess) {
         return code;
     }
@@ -474,7 +595,7 @@ int32 WriteModules(CommandContext& context, const Compilation& compilation,
 
     text.AppendFormat("program {}\n", changed ? StringView("changed") : StringView("unchanged"));
     if (removed != 0) {
-        text.AppendFormat("removed {} modules that are not in the program\n", removed);
+        text.AppendFormat("removed {} files that are not in the program\n", removed);
     }
 
     return ExitSuccess;
@@ -640,8 +761,11 @@ int32 RunBuild(CommandContext& context, StringBuilderBase& text) noexcept {
     const uint32 pending = context.compilation.PendingIdCount();
     if (pending == 0) {
         return WithOutputLock(context, [&]() noexcept {
-            return WriteModules(context, context.compilation, context.modules.View(),
-                                context.packages.View(), text);
+            return WriteModules(context,
+                                BuiltProgram{context.compilation, context.sources,
+                                             context.modules.View(), context.packages.View(),
+                                             context.inputs.View()},
+                                text);
         });
     }
 
@@ -663,8 +787,11 @@ int32 RunBuild(CommandContext& context, StringBuilderBase& text) noexcept {
     }
 
     return WithOutputLock(context, [&]() noexcept {
-        return WriteModules(context, verified.compilation, verified.modules.View(),
-                            verified.packages.View(), text);
+        return WriteModules(context,
+                            BuiltProgram{verified.compilation, verified.sources,
+                                         verified.modules.View(), verified.packages.View(),
+                                         verified.inputs.View()},
+                            text);
     });
 }
 

@@ -39,9 +39,11 @@ constexpr StringView PackageSchemaText =
 { "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true, "functions": [
   { "name": "RequestDestroy", "id": @{Actor:RequestDestroy}, "deferred": true } ] },
 { "name": "LevelScript", "id": @{LevelScript}, "kind": "object", "base": "Actor", "scriptExtensible": true },
+{ "name": "Component", "id": @{Component}, "kind": "object" },
+{ "name": "SceneComponent", "id": @{SceneComponent}, "kind": "object", "base": "Component" },
 { "name": "WorldService", "id": @{WorldService}, "kind": "object", "scriptExtensible": true },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "functions": [
-  { "name": "Service", "id": @{ScriptWorldContext:Service}, "typeParameters": [ { "name": "T", "constraint": "WorldService" } ], "returns": "T", "pure": true } ] },
+{ "name": "World", "id": @{World}, "kind": "object", "functions": [
+  { "name": "Service", "id": @{World:Service}, "typeParameters": [ { "name": "T", "constraint": "WorldService" } ], "returns": "T", "pure": true } ] },
 { "name": "ScriptPack", "id": @{ScriptPack}, "kind": "asset" }
 ] })";
 
@@ -346,7 +348,7 @@ struct PackageScene {
         return (world.Shutdown().IsOk() && saved) || FailWith("plain", "save");
     }
 
-    // id 레벨을 processor로 쿠킹한다(hook 표는 장면의 것 — binder는 거기서 찾는다).
+    // id 레벨을 processor로 쿠킹한다(hook 표는 장면의 것이다).
     Result<void> Cook(const LevelCookProcessor& processor, uint64 id, CookedLevel& out) noexcept {
         AssetEnv& env = types.env;
         auto entry = project.index.FindById(asset_test::FixedId(id));

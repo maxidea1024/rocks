@@ -159,6 +159,15 @@ void WriteModule(NuggetKeyWriter& writer, const sparks::BytecodeModule& module,
     }
 }
 
+// 모듈 기록 뒤의 상주 에셋 목록이다: 중복 없는 GUID 순이고 빈 GUID로 끝난다.
+void WriteResident(NuggetKeyWriter& writer, Span<const AssetId> assets = {}) noexcept {
+    for (const AssetId& asset : assets) {
+        writer.WriteGuid(asset.value);
+    }
+
+    writer.WriteGuid(Guid{});
+}
+
 // type의 키 기록을 다 쓴 writer의 digest다. written은 공급의 참·거짓이다.
 ContentHash KeyOf(const ScriptClassKeys& keys, TypeId type, bool& written) noexcept {
     NuggetKeyWriter writer;
@@ -215,18 +224,21 @@ TEST(ScriptClassKeys_ClosureInPathOrder) {
     derived.WriteU32(2);
     WriteModule(derived, program.Lib());
     WriteModule(derived, program.Main());
+    WriteResident(derived);
     CHECK(KeyOf(keys, DerivedType, written) == Finished(derived));
     CHECK(written);
 
     NuggetKeyWriter base;
     base.WriteU32(1);
     WriteModule(base, program.Lib());
+    WriteResident(base);
     CHECK(KeyOf(keys, BaseType, written) == Finished(base));
     CHECK(written);
 
     NuggetKeyWriter other;
     other.WriteU32(1);
     WriteModule(other, program.Other());
+    WriteResident(other);
     CHECK(KeyOf(keys, OtherType, written) == Finished(other));
     CHECK(written);
 
@@ -265,7 +277,7 @@ TEST(ScriptClassKeys_ChangesFollowImports) {
 
 // 에셋 리터럴의 답(51장 ea-D7): 같은 프로그램에서 `/Game/P1`이 다른 에셋을 가리키면 Lib을 닫힘에 둔
 // Base·Derived 키가 다르고 Other 키는 같다. 기록은 모듈마다 리터럴 수와 AssetId이고, 찾지 못한
-// 경로는 빈 id다.
+// 경로는 빈 id다. 리터럴이 Soft 값이므로 클래스가 상주시킬 에셋에는 들지 않는다.
 TEST(ScriptClassKeys_FollowsLiteralAssets) {
     constexpr uint64 FirstAsset = 6301;
     constexpr uint64 SecondAsset = 6302;
@@ -299,12 +311,14 @@ TEST(ScriptClassKeys_FollowsLiteralAssets) {
     expected.WriteU32(2);
     WriteModule(expected, program.Lib(), found);
     WriteModule(expected, program.Main());
+    WriteResident(expected);
     CHECK(derived == Finished(expected));
 
     const AssetId missing[] = {AssetId{}};
     NuggetKeyWriter blind;
     blind.WriteU32(1);
     WriteModule(blind, program.Lib(), missing);
+    WriteResident(blind);
     CHECK(KeyOf(blindKeys, BaseType, written) == Finished(blind));
 }
 

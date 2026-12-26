@@ -1,5 +1,7 @@
 #include <AssetCooker/CookProcessor.h>
+#include <AssetDatabase/ScriptClassTags.h>
 #include <AssetRuntime/PackageFormat.h>
+#include <Core/Algorithms.h>
 #include <Core/Optional.h>
 
 namespace rocks {
@@ -68,6 +70,7 @@ Result<void> CookProcessor::WriteCookedPackage(CookContext& context,
         profileAlignment < minimumBulkAlignment ? minimumBulkAlignment : profileAlignment;
     options.bulkSource = context.bulkSource;
     options.softReferenceCheck = context.softReferenceCheck;
+    options.residentDependencies = context.residentDependencies;
     options.sidecar = context.sidecar;
     options.optionalSidecar = context.optionalSidecar;
     Optional<PlacementFallback> fallback;
@@ -100,6 +103,52 @@ Result<void> CookProcessorTable::Register(TypeId type, const CookProcessor& proc
     }
 
     return entries_.TryPushBack(Entry{type, &processor});
+}
+
+Result<void> CookProcessorTable::AppendScriptClassAssets(const AssetIndexEntry& entry,
+                                                         Array<AssetId>& out) const noexcept {
+    if (scriptClasses_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    Array<TypeId> classes(out.GetAllocator());
+    if (auto listed = AppendTypeTags(entry, ScriptClassTagKey, classes); !listed) {
+        return Result<void>::Failure(listed.Error());
+    }
+
+    for (const TypeId& type : classes) {
+        if (auto appended = scriptClasses_->AppendClassAssets(type, out); !appended) {
+            return appended;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<bool> CookProcessorTable::WriteScriptClassKey(NuggetKeyWriter& writer,
+                                                     const AssetIndexEntry& entry) const noexcept {
+    Allocator& allocator = entries_.GetAllocator();
+    Array<TypeId> classes(allocator);
+    auto invalid = AppendTypeTags(entry, ScriptClassTagKey, classes);
+    if (!invalid) {
+        return Result<bool>::Failure(invalid.Error());
+    }
+
+    if (classes.IsEmpty() && invalid.Value() == 0) {
+        return Result<bool>::Success(false);
+    }
+
+    // 색인의 태그는 (키, 값) 순이고 같은 쌍이 없지만, 키가 그 순서에 기대지 않게 Guid 순으로 쓴다.
+    algo::Sort(classes.View(), [](const TypeId& left, const TypeId& right) noexcept {
+        return GuidLess(left, right);
+    });
+    writer.WriteU32(invalid.Value());
+    if (auto written = WriteScriptClassKeys(writer, scriptClasses_, classes.View(), allocator);
+        !written) {
+        return Result<bool>::Failure(written.Error());
+    }
+
+    return Result<bool>::Success(true);
 }
 
 Result<const CookProcessor*> CookProcessorTable::Find(TypeId type) const noexcept {

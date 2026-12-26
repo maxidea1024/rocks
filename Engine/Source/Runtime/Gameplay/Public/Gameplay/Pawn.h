@@ -139,6 +139,13 @@ public:
     void AddMovementInput(const Vec3d& worldDirection, double scale = 1.0,
                           bool force = false) noexcept;
 
+    // Sparks가 부르는 위의 함수다(scale 1, force 없음 — 언어에 기본 인자가 없다). 길이 1이 이동
+    // 컴포넌트의 최대 속도다.
+    //
+    // 사용 예(Sparks):
+    //   AddMovement(GetForwardVector() * axis.X);
+    ROCKS_FUNCTION(ScriptCallable) void AddMovement(const Vec3d& direction) noexcept;
+
     // 쌓인(아직 소비하지 않은) 이동 입력이다(UE GetPendingMovementInputVector).
     const Vec3d& PendingMovementInputVector() const noexcept {
         return controlInputVector_;

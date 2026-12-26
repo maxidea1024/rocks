@@ -1367,6 +1367,48 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::Character::Jump",
+      "id": "f8553a7c58934d5380ead76297162f73",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Character::LaunchCharacter",
+      "id": "705ab3d064354b8d9ddfaaf9d7a72721",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Character::StopJumping",
+      "id": "475b14dbbaaf4bb78eebb964d27db614",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::CharacterMovementComponent::MaxWalkSpeed",
+      "id": "62177197d65c4115ba01315b19bc06c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::CharacterMovementComponent::SetMaxWalkSpeed",
+      "id": "945e633efd504f9a92b7fa97787185e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Pawn::AddMovement",
+      "id": "3446372847ea48d2860ef98df76ce18f",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "subobject",
       "name": "rocks::AiController::pathFollowing",
       "id": "b09f7aa1b7e740f1847030d7fc712f9c",

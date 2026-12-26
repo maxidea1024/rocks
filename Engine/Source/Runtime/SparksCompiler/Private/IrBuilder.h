@@ -42,6 +42,9 @@ private:
     // Sparks struct 기본값 함수 `<Struct>.$default`(ScriptRuntime 12절 EI2f8e3b — `S()`와 같은
     // 내림).
     bool BuildStructDefault() noexcept;
+    // 디버거 식 `$probe`(SparksDebugger 6.3절): `this`와 식이 읽는 지역 변수를 받아 식의 값을
+    // 돌려준다.
+    bool BuildProbe() noexcept;
     void Fail(ErrorCode error) noexcept;
 
     // ---- 블록·명령·값(IrBuilder.cpp) ----
@@ -74,6 +77,10 @@ private:
     // 지역 이름(인자·지역·binding)의 첫 레지스터다.
     uint32 LocalRegister(uint32 symbol) const noexcept;
     void BindLocal(uint32 symbol, uint32 first) noexcept;
+    // 지역 이름 locals_[mark..)의 범위를 지금 명령에서 끝내고 뗀다(블록을 떠난다).
+    void EndLocals(usize mark) noexcept;
+    // 묶음 first의 보이는 범위를 지금 명령에서 시작한다(이름을 값보다 먼저 잡은 for 이름).
+    void StartLocal(uint32 first) noexcept;
     uint32 AddOperands(Span<const uint32> values) noexcept;
     uint32 AddString(StringView text) noexcept;
 
@@ -166,6 +173,8 @@ private:
     void LowerSwitch(uint32 node) noexcept;
     // `return [값]`. node가 NoNode면 본문 끝의 암묵 반환이다.
     void LowerReturn(uint32 valueNode, uint32 node) noexcept;
+    // 실행 중에 보낸 문장의 마지막 식이다(TypeChecker::IsSnippetResult). 그 값을 돌려준다.
+    void LowerSnippetResult(uint32 node) noexcept;
     void LowerEmit(uint32 node) noexcept;
     void LowerJump(bool isBreak, uint32 node) noexcept;
     // 유지 자원 지역 중 held_[mark..)를 선언 역순으로 해제한다(블록·반복을 떠나는 경로).
@@ -187,6 +196,9 @@ private:
     SourceSpan spanOverride_;
     bool overrideSpan_ = false;
     uint32 current_ = NoIrBlock;
+    // 다음 명령이 시작하는 문장의 원문 위치다(없으면 NoIrStatement).
+    uint32 statement_ = NoIrStatement;
+    uint32 body_ = NoNode; // 함수 본문 블록 — 지역이 닫는 `}`의 반환까지 보인다
     uint32 this_ = NoIrRegister;
     // `await F()`의 호출 노드(Sparks async 함수): 그 호출은 대기 handle 대신 반환 값을 직접 낸다 —
     // 호출된 함수 안의 기본 대기가 호출 사슬 전체를 정지한다(SparksRuntime 2.4절).

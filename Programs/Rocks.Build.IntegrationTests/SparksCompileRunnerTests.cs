@@ -125,6 +125,45 @@ internal static class SparksCompileRunnerTests
             [.. expected[..9], "--strip", "server", .. expected[9..]]), "a Client target leaves out server code");
         Require(SparksCompileRunner.Arguments(output, [], false, [], strip: SparksCompileRunner.StripSide(TargetType.Server)).SequenceEqual(
             ["build", "--out", expected[6], "--program", expected[8], "--strip", "client"]), "a Server target leaves out client code");
+        // 디버거가 볼 지역 변수를 남기는 구성이다(SparksDebugger 3절).
+        Require(SparksCompileRunner.Arguments(output, schemas, true, roots, keepLocals: true).SequenceEqual(
+            [.. expected[..9], "--keep-locals", .. expected[9..]]), "a debuggable build keeps local variables");
+        // source eval을 담는 실행 파일의 선언 묶음이다(SparksRelease 8.1절).
+        Require(SparksCompileRunner.Arguments(output, schemas, true, roots, declarations: true).SequenceEqual(
+            [.. expected[..9], "--declarations", .. expected[9..]]), "a build that allows source eval writes the declarations");
+        (ScriptEvalPolicy Policy, NativeConfiguration Configuration, bool Expected)[] table =
+        [
+            (ScriptEvalPolicy.Off, NativeConfiguration.Debug, false), (ScriptEvalPolicy.Off, NativeConfiguration.Development, false),
+            (ScriptEvalPolicy.Off, NativeConfiguration.Release, false), (ScriptEvalPolicy.DevOnly, NativeConfiguration.Debug, true),
+            (ScriptEvalPolicy.DevOnly, NativeConfiguration.Development, true), (ScriptEvalPolicy.DevOnly, NativeConfiguration.Release, false),
+            (ScriptEvalPolicy.On, NativeConfiguration.Debug, true), (ScriptEvalPolicy.On, NativeConfiguration.Development, true),
+            (ScriptEvalPolicy.On, NativeConfiguration.Release, true)
+        ];
+        foreach ((ScriptEvalPolicy policy, NativeConfiguration configuration, bool allowed) in table)
+        {
+            Require(new ScriptPolicies(policy).AllowsEval(configuration) == allowed, $"{policy} in {configuration}");
+        }
+
+        // 편집기 저장은 앞 목록을 따른다. 목록이 없거나 깨졌으면 정책의 기본이다.
+        string saved = Directory.CreateTempSubdirectory("rocks-sparks-list-").FullName;
+        try
+        {
+            Require(SparksCompileRunner.KeepsDeclarations(saved, NativeConfiguration.Development) &&
+                !SparksCompileRunner.KeepsDeclarations(saved, NativeConfiguration.Release), "without a list the default policy decides");
+            string list = SparksCompileRunner.ProgramFile(saved);
+            Directory.CreateDirectory(Path.GetDirectoryName(list)!);
+            File.WriteAllText(list, "{\"format\": 1, \"declarations\": {}, \"modules\": []}");
+            Require(SparksCompileRunner.KeepsDeclarations(saved, NativeConfiguration.Release), "a list with declarations keeps them");
+            File.WriteAllText(list, "{\"format\": 1, \"modules\": []}");
+            Require(!SparksCompileRunner.KeepsDeclarations(saved, NativeConfiguration.Development), "a list without declarations stays without them");
+            File.WriteAllText(list, "{");
+            Require(SparksCompileRunner.KeepsDeclarations(saved, NativeConfiguration.Development), "an unreadable list falls back to the default policy");
+        }
+        finally
+        {
+            Directory.Delete(saved, recursive: true);
+        }
+
         foreach (TargetType kind in (TargetType[])[TargetType.Game, TargetType.Editor, TargetType.Program])
         {
             Require(SparksCompileRunner.StripSide(kind) is null, $"{kind} leaves out nothing");
@@ -133,6 +172,7 @@ internal static class SparksCompileRunnerTests
         foreach (NativeConfiguration configuration in Enum.GetValues<NativeConfiguration>())
         {
             Require(SparksCompileRunner.IssuesIds(configuration) == (configuration != NativeConfiguration.Release), $"{configuration} issue rule");
+            Require(SparksCompileRunner.KeepsLocals(configuration) == (configuration != NativeConfiguration.Release), $"{configuration} keep-locals rule");
         }
 
         Require(SparksCompileRunner.SdkSchemaFolder("S", NativeConfiguration.Debug, SdkVariant.Game) == Path.Combine("S", "Configurations", "Debug", "Sparks", "Schema") &&
@@ -233,29 +273,29 @@ internal static class SparksCompileRunnerTests
 
         // 패키지가 없고 목록도 없으면 도구 없이 성공이다(Info 한 줄).
         string printed = await CaptureAsync(async () => Require(await SparksCompileRunner.RunAsync(new(project, output, sdk, missingTool, schema,
-            EditorSave: false, IssueIds: true), CancellationToken.None) == 0, "no packages and no program succeed without the tool"));
+            EditorSave: false, IssueIds: true, KeepLocals: false), CancellationToken.None) == 0, "no packages and no program succeed without the tool"));
         Require(printed == $"Sparks: no packages in {project}{Environment.NewLine}", "no-package notice: " + printed);
         printed = await CaptureAsync(async () => Require(await SparksCompileRunner.RunAsync(new(project, output, sdk, missingTool, schema,
-            EditorSave: false, IssueIds: true, Json: true), CancellationToken.None) == 0, "JSON no packages"));
+            EditorSave: false, IssueIds: true, KeepLocals: false, Json: true), CancellationToken.None) == 0, "JSON no packages"));
         Require(printed == SparksRunOutput.LogLine("info", $"Sparks: no packages in {project}") + Environment.NewLine, "JSON no-package notice: " + printed);
 
         // 은퇴는 발급하는 구성에서만, 패키지가 있을 때만이다(b-D4).
         await ThrowsAsync<InvalidOperationException>(() => SparksCompileRunner.RunAsync(new(project, output, sdk, missingTool, schema, false,
-            IssueIds: false, RetireIds: [OpenEntry]), CancellationToken.None), "Retiring stable IDs needs a configuration that issues IDs (not Release).");
+            IssueIds: false, KeepLocals: false, RetireIds: [OpenEntry]), CancellationToken.None), "Retiring stable IDs needs a configuration that issues IDs (not Release).");
         await ThrowsAsync<InvalidOperationException>(() => SparksCompileRunner.RunAsync(new(project, output, sdk, missingTool, schema, false,
-            IssueIds: true, RetireIds: [OpenEntry]), CancellationToken.None), "There are no Sparks packages to retire IDs in.");
+            IssueIds: true, KeepLocals: false, RetireIds: [OpenEntry]), CancellationToken.None), "There are no Sparks packages to retire IDs in.");
 
         // 목록이 있으면 비우려고 도구가 있어야 한다.
         Write(output, "Sparks/Program.sparkprogram.json", "{ \"format\": 1, \"modules\": [] }\n");
-        await ThrowsAsync<InvalidOperationException>(() => SparksCompileRunner.RunAsync(new(project, output, sdk, missingTool, schema, false, true),
+        await ThrowsAsync<InvalidOperationException>(() => SparksCompileRunner.RunAsync(new(project, output, sdk, missingTool, schema, false, true, KeepLocals: false),
             CancellationToken.None), $"The installed SDK carries no Sparks compiler at {missingTool}; export the SDK again.");
 
         // 패키지가 있으면 도구와 SDK schema가 있어야 한다.
         Write(project, "Scripts/SparksPackage.json5", PackageManifest);
-        await ThrowsAsync<InvalidOperationException>(() => SparksCompileRunner.RunAsync(new(project, output, sdk, missingTool, schema, false, true),
+        await ThrowsAsync<InvalidOperationException>(() => SparksCompileRunner.RunAsync(new(project, output, sdk, missingTool, schema, false, true, KeepLocals: false),
             CancellationToken.None), "The installed SDK carries no Sparks compiler at ");
         string fakeTool = Write(sdk, "Tools/SparksCli/SparksCli.exe", "");
-        await ThrowsAsync<InvalidOperationException>(() => SparksCompileRunner.RunAsync(new(project, output, sdk, fakeTool, schema, false, true),
+        await ThrowsAsync<InvalidOperationException>(() => SparksCompileRunner.RunAsync(new(project, output, sdk, fakeTool, schema, false, true, KeepLocals: false),
             CancellationToken.None), $"The installed SDK carries no Sparks schema folder at {schema}; export the SDK again.");
 
         // sparks 명령은 native 빌드 없이 게임 schema 폴더 검사에 닿는다(먼저 게임 타깃을 빌드해야 한다).
@@ -314,7 +354,7 @@ internal static class SparksCompileRunnerTests
 
         // Release(발급 없음)는 대기가 있으면 실패하고 아무것도 쓰지 않는다.
         string printed = await CaptureAsync(async () => Require(await SparksCompileRunner.RunAsync(new(project, output, sdk, tool, schema,
-            EditorSave: true, IssueIds: false), CancellationToken.None) == 1, "pending IDs fail without --issue-ids"));
+            EditorSave: true, IssueIds: false, KeepLocals: false), CancellationToken.None) == 1, "pending IDs fail without --issue-ids"));
         Require(printed.Contains(DictionaryNotice, StringComparison.Ordinal) && printed.Contains("Sparks: compile failed (exit 1), ", StringComparison.Ordinal),
             "Release failure output: " + printed);
         Require(!File.Exists(program) && !File.Exists(ids), "a failed compile writes no program and no ID manifest");
@@ -323,7 +363,7 @@ internal static class SparksCompileRunnerTests
         Require(SparksCompileRunner.DictionaryFolder(project) == Path.Combine(project, "Intermediate", "Sparks"), "the dictionary folder follows STD171");
         Directory.CreateDirectory(SparksCompileRunner.DictionaryFolder(project));
         printed = await CaptureAsync(async () => Require(await SparksCompileRunner.RunAsync(new(project, output, sdk, tool, schema,
-            EditorSave: true, IssueIds: true), CancellationToken.None) == 0, "a development compile issues the pending IDs"));
+            EditorSave: true, IssueIds: true, KeepLocals: false), CancellationToken.None) == 0, "a development compile issues the pending IDs"));
         Require(printed.Contains("Game.rocksids.json: 2 new, 0 renamed", StringComparison.Ordinal) &&
             printed.Contains("Sparks: wrote 1 of 1 modules, program changed, ", StringComparison.Ordinal) &&
             !printed.Contains(DictionaryNotice, StringComparison.Ordinal), "development output: " + printed);
@@ -335,10 +375,10 @@ internal static class SparksCompileRunnerTests
         // 패키지를 모두 지우면 빈 프로그램이 되고, 모듈은 한 세대 뒤에 지워진다.
         Directory.Delete(Path.Combine(project, "Scripts"), recursive: true);
         printed = await CaptureAsync(async () => Require(await SparksCompileRunner.RunAsync(new(project, output, sdk, tool, schema,
-            EditorSave: true, IssueIds: true), CancellationToken.None) == 0, "removing every package empties the program"));
+            EditorSave: true, IssueIds: true, KeepLocals: false), CancellationToken.None) == 0, "removing every package empties the program"));
         Require(printed.Contains("Sparks: wrote 0 of 0 modules, program changed, ", StringComparison.Ordinal), "empty program output: " + printed);
         await CaptureAsync(async () => Require(await SparksCompileRunner.RunAsync(new(project, output, sdk, tool, schema,
-            EditorSave: true, IssueIds: true), CancellationToken.None) == 0, "the second empty compile succeeds"));
+            EditorSave: true, IssueIds: true, KeepLocals: false), CancellationToken.None) == 0, "the second empty compile succeeds"));
         Require(Directory.GetFiles(SparksCompileRunner.ModulesFolder(output), "*.sparkc", SearchOption.AllDirectories).Length == 0,
             "the modules are removed one generation later");
         Console.WriteLine("PASS Sparks compile with SparksCli");
@@ -350,7 +390,7 @@ internal static class SparksCompileRunnerTests
     {
         Write(project, "Scripts/Door.spark", DoorWithoutOpen);
         string printed = await CaptureAsync(async () => Require(await SparksCompileRunner.RunAsync(new(project, output, sdk, tool, schema,
-            EditorSave: true, IssueIds: true, Json: true), CancellationToken.None) == 1, "a lost ID fails the compile"));
+            EditorSave: true, IssueIds: true, KeepLocals: false, Json: true), CancellationToken.None) == 1, "a lost ID fails the compile"));
         List<JsonElement> lines = JsonLines(printed);
         Require(lines.Any(line => Kind(line) == "diagnostic" && line.GetProperty("code").GetString() == "S1005" &&
             line.GetProperty("actions")[0].GetProperty("entry").GetString() == OpenEntry), "S1005 with a retire action: " + printed);
@@ -360,7 +400,7 @@ internal static class SparksCompileRunnerTests
 
         // 은퇴는 compile 앞에 돈다. ids의 진단·result는 흘려보내지 않아 S1005가 두 번 나오지 않는다.
         printed = await CaptureAsync(async () => Require(await SparksCompileRunner.RunAsync(new(project, output, sdk, tool, schema,
-            EditorSave: true, IssueIds: true, Json: true, RetireIds: [OpenEntry]), CancellationToken.None) == 0, "retiring the lost ID compiles"));
+            EditorSave: true, IssueIds: true, KeepLocals: false, Json: true, RetireIds: [OpenEntry]), CancellationToken.None) == 0, "retiring the lost ID compiles"));
         lines = JsonLines(printed);
         Require(!lines.Any(line => Kind(line) == "diagnostic"), "no diagnostics after retiring: " + printed);
         Require(lines.Count(line => Kind(line) == "result") == 1, "only the build result is passed: " + printed);
@@ -371,7 +411,7 @@ internal static class SparksCompileRunnerTests
 
         // 다시 은퇴하면 ids가 거부한다(stderr → log error). compile은 돌고 종료는 1이다. 글 모드도 같은 판정이다.
         printed = await CaptureAsync(async () => Require(await SparksCompileRunner.RunAsync(new(project, output, sdk, tool, schema,
-            EditorSave: true, IssueIds: true, Json: true, RetireIds: [OpenEntry]), CancellationToken.None) == 1, "retiring twice fails"));
+            EditorSave: true, IssueIds: true, KeepLocals: false, Json: true, RetireIds: [OpenEntry]), CancellationToken.None) == 1, "retiring twice fails"));
         lines = JsonLines(printed);
         Require(lines.Any(line => Kind(line) == "log" && line.GetProperty("level").GetString() == "error" &&
             line.GetProperty("message").GetString()!.EndsWith("cannot retire field Game/Door.Door.Open: it is already retired", StringComparison.Ordinal)),
@@ -381,7 +421,7 @@ internal static class SparksCompileRunnerTests
         Require(lines[^1].GetProperty("message").GetString()!.StartsWith("Sparks: wrote 0 of 1 modules, program unchanged, ", StringComparison.Ordinal),
             "the compile still runs: " + printed);
         printed = await CaptureAsync(async () => Require(await SparksCompileRunner.RunAsync(new(project, output, sdk, tool, schema,
-            EditorSave: true, IssueIds: true, RetireIds: [OpenEntry]), CancellationToken.None) == 1, "retiring twice fails in text mode"));
+            EditorSave: true, IssueIds: true, KeepLocals: false, RetireIds: [OpenEntry]), CancellationToken.None) == 1, "retiring twice fails in text mode"));
         Require(printed.Contains("Sparks: retiring the stable IDs failed (exit 1)", StringComparison.Ordinal) &&
             printed.Contains("Sparks: wrote 0 of 1 modules, program unchanged, ", StringComparison.Ordinal), "text retire failure: " + printed);
         Console.WriteLine("PASS Sparks JSON output and retiring");

@@ -237,6 +237,64 @@ TEST(CookProject_Texts) {
     CHECK(!scene.files.Has(koreanFile.View()));
 }
 
+// Sparks 프로그램(SparksRelease 4절): 같은 묶음이면 매니페스트 byte가 같다. 묶음이 바뀌어도 에셋
+// 행은 그대로다. 보고서에 행이 있고, 쓰지 못하면 그 구분을 말하며 지난 결과가 그대로다.
+TEST(CookProject_ScriptPrograms) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ProjectScene scene(env, "cook-project-scripts");
+    REQUIRE(scene.ready);
+    const uint8 client[] = {1, 2, 3, 4};
+    const uint8 server[] = {5, 6, 7};
+    const uint8 changedServer[] = {5, 6, 8};
+    const CookScriptProgramFile programs[] = {{CookedScriptProgramNoServer, client},
+                                              {CookedScriptProgramNoClient, server}};
+    const CookScriptProgramFile changedPrograms[] = {{CookedScriptProgramNoServer, client},
+                                                     {CookedScriptProgramNoClient, changedServer}};
+    CookProjectRequest request = scene.Request();
+    CookProjectResult plain(env.allocator);
+    REQUIRE(CookProject(env.allocator, request, plain) && plain.published);
+    auto bare = ReadCookedManifest(env.allocator, scene.files.Bytes(Manifest));
+    REQUIRE(bare);
+    const usize shaders = bare.Value().artifacts.Size();
+
+    request.scriptPrograms = programs;
+    CookProjectResult full(env.allocator);
+    REQUIRE(CookProject(env.allocator, request, full) && full.published);
+    CHECK(full.failedScriptProgram.IsEmpty() && full.cooked == 0 &&
+          full.artifacts.Size() == plain.artifacts.Size() + 2);
+    const CookArtifactRow& reported = full.artifacts[full.artifacts.Size() - 1];
+    CHECK(reported.kind == CookArtifactKind::ScriptProgram &&
+          reported.formatId.View() == CookedScriptProgramNoClient &&
+          reported.bytes == sizeof(server));
+    const Array<uint8> first = scene.Copy(Manifest);
+    CookProjectResult again(env.allocator);
+    REQUIRE(CookProject(env.allocator, request, again) && again.published);
+    CHECK(again.bytesWritten == 0 && Same(scene.files.Bytes(Manifest), first.View()));
+
+    request.scriptPrograms = changedPrograms;
+    scene.files.faults.move = asset_database_test::MemoryError;
+    CookProjectResult refused(env.allocator);
+    CHECK(CookProject(env.allocator, request, refused).Error() ==
+          FileErrorCode(asset_database_test::MemoryError));
+    scene.files.faults.move = {};
+    CHECK(!refused.published && refused.failedScriptProgram.View() == CookedScriptProgramNoServer);
+    CHECK(Same(scene.files.Bytes(Manifest), first.View()));
+
+    CookProjectResult changed(env.allocator);
+    REQUIRE(CookProject(env.allocator, request, changed) && changed.published);
+    CHECK(changed.cooked == 0 && changed.bytesWritten == sizeof(changedServer));
+    auto after = ReadCookedManifest(env.allocator, scene.files.Bytes(Manifest));
+    REQUIRE(after && after.Value().artifacts.Size() == shaders + 2);
+    // 프로그램 행을 빼면 프로그램 없는 쿠킹과 같은 매니페스트다.
+    REQUIRE(after.Value().artifacts.TryRemoveAt(shaders, 2));
+    Array<uint8> without(env.allocator);
+    Array<uint8> expected(env.allocator);
+    REQUIRE(WriteCookedManifest(env.allocator, after.Value(), without) &&
+            WriteCookedManifest(env.allocator, bare.Value(), expected));
+    CHECK(Same(without.View(), expected.View()));
+}
+
 // verify(10.2절 결정 12 — A4e1): 재사용 없이 모든 대상을 쿠킹하고(기본 처리기 — 같은 매니페스트
 // byte), 처리기의 대조 실패 NuggetMismatch는 에셋 오류 진단이다(게시하지 않음·보고서 코드).
 // verify가 아니면 같은 처리기도 대조하지 않는다(전부 재사용).

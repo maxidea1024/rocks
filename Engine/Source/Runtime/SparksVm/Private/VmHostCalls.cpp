@@ -23,6 +23,11 @@ bool VmExecution::HostCallsBlocked() const noexcept {
     return session_ != nullptr && session_->capturing_;
 }
 
+bool VmExecution::FillsInitialValues() const noexcept {
+    return HostCallsBlocked() ||
+           (session_ != nullptr && nestedDepth_ == 0 && session_->staging_.module != nullptr);
+}
+
 bool VmExecution::Alive(uint64 handle) noexcept {
     // 0이 아니고 host가 보인다고 답한 handle만 있음이다(SL 4.1절 — 파괴된 객체는 null, 4.3절 —
     // 파괴 적용 뒤 null, 정리 hook의 같은 수명 묶음만 예외 — ScriptRuntime 12장 15절 b2-D7). 캡처의
@@ -152,8 +157,8 @@ VmFaultKind VmExecution::EmitEvent(uint32 word, const Banks& banks, ErrorCode& e
         return VmFaultKind::ContractViolation;
     }
 
-    // 초기값 캡처 중에는 발행하지 않는다(ScriptRuntime 9절).
-    if (HostCallsBlocked()) {
+    // 초기값을 만드는 동안에는 발행하지 않는다(ScriptRuntime 9절).
+    if (FillsInitialValues()) {
         return VmFaultKind::ContractViolation;
     }
 
@@ -468,6 +473,12 @@ uint64 VmHost::RandomSeed(uint64 handle) noexcept {
 void VmHost::OnIgnored(const VmIgnoredSite&) noexcept {
 }
 
+void VmHost::OnFault(const VmFault&, uint64) noexcept {
+}
+
+void VmHost::OnTryFailed(const VmFailedTrySite&) noexcept {
+}
+
 bool VmHost::OnScriptLog(const VmLogSite&, VmLogLevel, StringView) noexcept {
     return false;
 }
@@ -500,6 +511,27 @@ void VmExecution::NoteIgnored(uint32 word) noexcept {
     if (link_ != nullptr && link_->host_ != nullptr) {
         link_->host_->OnIgnored(site);
     }
+}
+
+void VmExecution::NoteFailedTry(uint32 word, uint64 errorCode) noexcept {
+    // session이 없으면 부른 쪽이 결과(Ended·errorCode)를 바로 본다. 초기값 캡처와 reload의 새
+    // 기본값 만들기는 host를 부르지 않고 기록도 남기지 않는다(FillsInitialValues).
+    if (session_ == nullptr || frames_.IsEmpty() || FillsInitialValues()) {
+        return;
+    }
+
+    VmFailedTrySite site;
+    const uint32 function = frames_[frames_.Size() - 1].function;
+    site.module = link_;
+    site.generation = link_ != nullptr ? link_->generation_ : 0;
+    site.function = function;
+    site.address = word - module_->functions[function].firstWord;
+    site.errorCode = errorCode;
+    if (word < module_->locations.Size()) {
+        site.location = module_->locations[word];
+    }
+
+    session_->RecordFailedTry(site);
 }
 
 bool VmHost::IsVisible(uint64 handle, uint64) noexcept {

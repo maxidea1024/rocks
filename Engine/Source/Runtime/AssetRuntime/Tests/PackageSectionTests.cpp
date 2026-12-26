@@ -625,7 +625,13 @@ TEST(AssetPackage_DependenciesFields) {
             PackageSectionKind::Dependencies));
     }
 
-    CHECK(reader.Corrupt(with(base.cooked, single, 1, 2), PackageSectionKind::Dependencies));
+    // flags: 1은 필수, 2는 상주(값에 나타나지 않는 쿠킹 Hard)다. 정의되지 않은 비트, 둘을 함께 쓴
+    // 값, 쿠킹 Hard가 아닌 곳의 상주는 손상이다.
+    CHECK(reader.Opens(with(base.cooked, single, 1, 2), PackageKind::Cooked, false));
+    CHECK(reader.Corrupt(with(base.cooked, single, 1, 4), PackageSectionKind::Dependencies));
+    CHECK(reader.Corrupt(with(base.cooked, single, 1, 3), PackageSectionKind::Dependencies));
+    const PackageDependencyEntry softOnly[] = {soft};
+    CHECK(reader.Corrupt(with(base.cooked, softOnly, 1, 2), PackageSectionKind::Dependencies));
     const PackageDependencyEntry nullAsset[] = {
         {AssetId{}, PackageDependencyKind::Hard, hard.expectedType, false}};
     const PackageDependencyEntry selfAsset[] = {

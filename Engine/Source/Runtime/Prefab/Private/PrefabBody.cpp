@@ -880,6 +880,7 @@ void MoveEncoded(EncodedNodes& encoded, Array<PrefabNodeInfo>&& nodeInfo,
     out.nodeInfo = Move(nodeInfo);
     out.description = Move(encoded.encoded.description);
     out.softUses = Move(encoded.encoded.softUses);
+    out.classUses = Move(encoded.encoded.classUses);
     out.crossReferences = Move(encoded.rows);
 }
 
@@ -1085,16 +1086,41 @@ Result<void> CollectGraphActorEntities(ObjectRegistry& objects, TypeRegistry& ty
     return Result<void>::Success();
 }
 
+// TypeId 순·중복 없는 more를 같은 꼴인 out에 합친다. 오류: 할당 실패(out은 그대로다).
+Result<void> MergeClassUses(Span<const TypeId> more, Array<TypeId>& out) noexcept {
+    if (more.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Array<TypeId> merged(out.GetAllocator());
+    if (auto reserved = merged.TryReserve(out.Size() + more.Size()); !reserved) {
+        return reserved;
+    }
+
+    usize left = 0;
+    usize right = 0;
+    while (left < out.Size() || right < more.Size()) {
+        const bool takeLeft =
+            right == more.Size() || (left < out.Size() && !GuidLess(more[right], out[left]));
+        const TypeId type = takeLeft ? out[left] : more[right];
+        right += right < more.Size() && more[right] == type ? 1 : 0;
+        left += left < out.Size() && out[left] == type ? 1 : 0;
+        (void)merged.TryPushBack(type);
+    }
+
+    out = Move(merged);
+    return Result<void>::Success();
+}
+
 // EncodePrefabGraphs 본체다(out은 비어 있다).
-Result<void> EncodePrefabGraphsImpl(Allocator& allocator, ObjectRegistry& objects,
-                                    TypeRegistry& types, const ObjectAccessContext& access,
-                                    ClassDefaultsConfiguration configuration,
-                                    Span<const ObjectHandle> nodes,
-                                    Span<const PrefabNodeInfo> nodeInfo,
-                                    Span<const Guid> nodeEntities, Span<const uint32> graphStarts,
-                                    Array<PrefabArchetypeGraph>& out, AssetDiagnostic* failure,
-                                    const PrefabOmittedNodes* omitted,
-                                    Array<WorldBodySoftUse>* softUses) noexcept {
+Result<void>
+EncodePrefabGraphsImpl(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
+                       const ObjectAccessContext& access, ClassDefaultsConfiguration configuration,
+                       Span<const ObjectHandle> nodes, Span<const PrefabNodeInfo> nodeInfo,
+                       Span<const Guid> nodeEntities, Span<const uint32> graphStarts,
+                       Array<PrefabArchetypeGraph>& out, AssetDiagnostic* failure,
+                       const PrefabOmittedNodes* omitted, Array<WorldBodySoftUse>* softUses,
+                       Array<TypeId>* classUses) noexcept {
     bool shaped = !graphStarts.IsEmpty() && graphStarts[0] == 0 &&
                   graphStarts.Size() <= MaxPrefabGraphs && nodeInfo.Size() == nodes.Size() &&
                   nodeEntities.Size() == nodes.Size();
@@ -1117,8 +1143,14 @@ Result<void> EncodePrefabGraphsImpl(Allocator& allocator, ObjectRegistry& object
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    // 그래프마다 Soft 쓰임을 합친다(쿠킹 — 16.38.1절 E7).
+    // 그래프마다 Soft 쓰임과 고른 클래스를 합친다(쿠킹 — 16.38.1절 E7).
     auto collect = [&](const PrefabBodyEncodeResult& encoded) noexcept {
+        if (classUses != nullptr) {
+            if (auto merged = MergeClassUses(encoded.classUses.View(), *classUses); !merged) {
+                return merged;
+            }
+        }
+
         return softUses != nullptr ? MergeWorldBodySoftUses(encoded.softUses.View(), *softUses)
                                    : Result<void>::Success();
     };
@@ -1252,6 +1284,7 @@ void ClearEncodeResult(PrefabBodyEncodeResult& out) noexcept {
     out.description.subobjects.Clear();
     out.description.objectCount = 0;
     out.softUses.Clear();
+    out.classUses.Clear();
     out.crossReferences.Clear();
 }
 
@@ -1294,7 +1327,8 @@ Result<void> EncodePrefabGraphs(Allocator& allocator, ObjectRegistry& objects, T
                                 Span<const Guid> nodeEntities, Span<const uint32> graphStarts,
                                 Array<PrefabArchetypeGraph>& out, AssetDiagnostic* failure,
                                 const PrefabOmittedNodes* omitted,
-                                Array<WorldBodySoftUse>* softUses) noexcept {
+                                Array<WorldBodySoftUse>* softUses,
+                                Array<TypeId>* classUses) noexcept {
     if (failure != nullptr) {
         *failure = AssetDiagnostic{};
     }
@@ -1304,13 +1338,21 @@ Result<void> EncodePrefabGraphs(Allocator& allocator, ObjectRegistry& objects, T
         softUses->Clear();
     }
 
-    auto made =
-        EncodePrefabGraphsImpl(allocator, objects, types, access, configuration, nodes, nodeInfo,
-                               nodeEntities, graphStarts, out, failure, omitted, softUses);
+    if (classUses != nullptr) {
+        classUses->Clear();
+    }
+
+    auto made = EncodePrefabGraphsImpl(allocator, objects, types, access, configuration, nodes,
+                                       nodeInfo, nodeEntities, graphStarts, out, failure, omitted,
+                                       softUses, classUses);
     if (!made) {
         out.Clear();
         if (softUses != nullptr) {
             softUses->Clear();
+        }
+
+        if (classUses != nullptr) {
+            classUses->Clear();
         }
     }
 

@@ -1,0 +1,6 @@
+// 예제가 쓰는 태그다.
+{
+    tags: [
+        { name: "Item.Key.Iron" },
+    ],
+}

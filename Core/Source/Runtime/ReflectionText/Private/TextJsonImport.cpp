@@ -214,7 +214,8 @@ Result<void> Importer::Field(const SchemaScope& scope, usize index, uint32 flags
     }
 
     Result<void> result = Result<void>::Success();
-    if (ClassifyTextInput(Context().Options().use, slot.flags) == TextFieldInput::Excluded) {
+    if (ClassifyTextInput(Context().Options().use, Context().Options().JudgedFlags(slot.flags)) ==
+        TextFieldInput::Excluded) {
         result = Report(TextDiagnosticCode::ExcludedProperty, value,
                         "property is excluded from input for this use");
     } else if (detail::HasNoJsonForm(*slot.field)) {

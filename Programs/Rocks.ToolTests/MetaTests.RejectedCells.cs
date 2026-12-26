@@ -187,6 +187,25 @@ internal static partial class MetaTests
         new(Regex.Matches(stderr, @"error (RMC\d{4})", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)).Select(match => match.Groups[1].Value),
             StringComparer.Ordinal);
 
+    // 칸 시험 하나가 한 묶음에서 확인하는 칸 수다. 칸마다 MetaCompiler와 Clang을 띄우므로 크면 그 시험 혼자 끝까지 남는다.
+    private const int CellsPerPart = 8;
+
+    // 서로 독립인 칸들을 CellsPerPart개씩 나눠 이름.Part01, 이름.Part02, … 시험으로 등록한다. 묶음마다 자기 Probe(임시
+    // 디렉터리)를 쓰므로 러너의 동시 실행 상한 안에서 함께 돈다.
+    private static void AddCellParts<T>(MetaContext context, string name, IReadOnlyList<T> cells, Func<Probe, IReadOnlyList<T>, Task> check)
+    {
+        int part = 0;
+        foreach (T[] chunk in cells.Chunk(CellsPerPart))
+        {
+            ++part;
+            context.Suite.Add($"{name}.Part{part:D2}", async () =>
+            {
+                using Probe probe = new(context.Options, context.Environment, context.Generator, context.Compiler, MetaCompilerArguments.Module);
+                await check(probe, chunk);
+            });
+        }
+    }
+
     private static void RegisterRejectedCells(MetaContext context)
     {
         // 표의 종류 행마다 철자가 있다(새 종류는 KindSpellings에 더해야 이 시험이 그 행의 거부 칸을 만든다).
@@ -215,11 +234,11 @@ internal static partial class MetaTests
         });
 
         // 대조: 같은 preamble·명세·철자로 표가 ○인 자리를 모두 선언하면 생성에 성공한다(거부 시험의 거부가 칸 때문임을 보장).
-        context.Suite.Add("Meta.EveryValueKindSpellingIsAcceptedWhereAllowed", async () =>
+        IReadOnlyList<(string Kind, string Source)> allowed = AllowedSpellingSources();
+        context.Suite.Add("Meta.EveryValueKindSpellingIsAcceptedWhereAllowed", () =>
+            Verify.Equal(KindSpellings.Count, allowed.Count, "every spelling has a control source"));
+        AddCellParts(context, "Meta.EveryValueKindSpellingIsAcceptedWhereAllowed", allowed, async (probe, sources) =>
         {
-            IReadOnlyList<(string Kind, string Source)> sources = AllowedSpellingSources();
-            Verify.Equal(KindSpellings.Count, sources.Count, "every spelling has a control source");
-            using Probe probe = new(context.Options, context.Environment, context.Generator, context.Compiler, MetaCompilerArguments.Module);
             foreach ((string kind, string source) in sources)
             {
                 try
@@ -235,13 +254,15 @@ internal static partial class MetaTests
 
         // 거부 칸마다 MetaCompiler가 위치·hint가 붙은 기대 RMC 진단 하나로 거부하고 이전 출력을 바꾸지 않는다. 진단 코드 집합이 기대
         // 코드 하나와 같아야 하므로 명세 누락(RMC2100)·입력 오류(RMC1xxx)·엉뚱한 Clang 오류(철자 검사 칸의 RMC3000)는 실패다.
-        context.Suite.Add("Meta.EveryRejectedValueKindCellIsRejected", async () =>
+        IReadOnlyList<(string Kind, ValueKindProperty Property, string Position, string Source)> rejected = RejectedElementCells();
+        context.Suite.Add("Meta.EveryRejectedValueKindCellIsRejected", () =>
         {
-            IReadOnlyList<(string Kind, ValueKindProperty Property, string Position, string Source)> cells = RejectedElementCells();
-            Verify.That(cells.Count > 30, "rejected cells enumerated: " + cells.Count);
-            Verify.That(cells.Any(cell => ExpectedRejection(cell.Kind, cell.Property) == "RMC3000") &&
-                cells.Any(cell => ExpectedRejection(cell.Kind, cell.Property) != "RMC3000"), "both rejection stages are exercised");
-            using Probe probe = new(context.Options, context.Environment, context.Generator, context.Compiler, MetaCompilerArguments.Module);
+            Verify.That(rejected.Count > 30, "rejected cells enumerated: " + rejected.Count);
+            Verify.That(rejected.Any(cell => ExpectedRejection(cell.Kind, cell.Property) == "RMC3000") &&
+                rejected.Any(cell => ExpectedRejection(cell.Kind, cell.Property) != "RMC3000"), "both rejection stages are exercised");
+        });
+        AddCellParts(context, "Meta.EveryRejectedValueKindCellIsRejected", rejected, async (probe, cells) =>
+        {
             List<string> mismatches = [];
             foreach ((string kind, ValueKindProperty property, string position, string source) in cells)
             {

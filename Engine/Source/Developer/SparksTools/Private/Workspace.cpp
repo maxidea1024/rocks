@@ -123,10 +123,10 @@ Workspace::Workspace(Allocator& allocator) noexcept
       skippedLinks_(allocator) {
 }
 
-Result<bool> Workspace::ReadInto(platform::FileSystem& files, StringView full, WorkspaceFile& file,
-                                 StringBuilderBase& problem, bool& ioFailure) noexcept {
+Result<bool> ReadWorkspaceText(platform::FileSystem& files, StringView full, Array<char>& text,
+                               StringView& reason) noexcept {
     platform::File handle;
-    StringView reason;
+    reason = StringView();
     if (auto opened =
             handle.Open(files, full.Data(), full.ByteCount(), platform::FileOpenMode::ReadExisting);
         !opened) {
@@ -140,14 +140,13 @@ Result<bool> Workspace::ReadInto(platform::FileSystem& files, StringView full, W
         }
 
         if (reason.IsEmpty()) {
-            if (auto resized = file.text.TryResize(static_cast<usize>(size)); !resized) {
+            if (auto resized = text.TryResize(static_cast<usize>(size)); !resized) {
                 static_cast<void>(handle.Close());
                 return Result<bool>::Failure(resized.Error());
             }
 
-            const platform::FileTransfer read =
-                handle.ReadExact(file.text.Data(), file.text.Size());
-            if (!read.status || read.bytes != file.text.Size()) {
+            const platform::FileTransfer read = handle.ReadExact(text.Data(), text.Size());
+            if (!read.status || read.bytes != text.Size()) {
                 reason = "cannot read the file";
             }
         }
@@ -157,8 +156,15 @@ Result<bool> Workspace::ReadInto(platform::FileSystem& files, StringView full, W
         }
     }
 
-    if (reason.IsEmpty()) {
-        return Result<bool>::Success(true);
+    return Result<bool>::Success(reason.IsEmpty());
+}
+
+Result<bool> Workspace::ReadInto(platform::FileSystem& files, StringView full, WorkspaceFile& file,
+                                 StringBuilderBase& problem, bool& ioFailure) noexcept {
+    StringView reason;
+    auto read = ReadWorkspaceText(files, full, file.text, reason);
+    if (!read || read.Value()) {
+        return read;
     }
 
     ioFailure = true;
@@ -497,7 +503,8 @@ Result<bool> Workspace::Load(platform::FileSystem& files, Span<const StringView>
                 continue;
             }
 
-            const bool schema = HasExtension(entry.name.View(), SchemaExtension);
+            const bool schema = HasExtension(entry.name.View(), SchemaExtension) ||
+                                HasExtension(entry.name.View(), HostDefinedSchemaExtension);
             if (!schema && !HasExtension(entry.name.View(), DictionaryExtension)) {
                 continue;
             }
@@ -554,7 +561,8 @@ uint32 Workspace::IdsFile(uint32 package) const noexcept {
 
 Result<void> Workspace::AddTo(SourceSet& sources, Compilation& compilation,
                               DiagnosticList& diagnostics, Array<uint32>& modules,
-                              Array<uint32>& packages, Span<const IdsOverride> ids) noexcept {
+                              Array<uint32>& packages, Span<const IdsOverride> ids,
+                              Array<WorkspaceInput>* inputs) noexcept {
     if (auto resized = modules.TryResize(files_.Size()); !resized) {
         return resized;
     }
@@ -568,6 +576,12 @@ Result<void> Workspace::AddTo(SourceSet& sources, Compilation& compilation,
         return resized;
     }
 
+    auto record = [&](WorkspaceFileKind kind, uint32 package, uint32 module,
+                      SourceId source) noexcept {
+        return inputs == nullptr
+                   ? Result<void>::Success()
+                   : inputs->TryPushBack(WorkspaceInput{kind, package, module, source});
+    };
     auto idsText = [&](uint32 package) noexcept {
         return ids.IsEmpty() ? StringView() : ids[package].text;
     };
@@ -590,6 +604,12 @@ Result<void> Workspace::AddTo(SourceSet& sources, Compilation& compilation,
 
                 if (auto added = compilation.AddIdManifest(packages[package], id.Value()); !added) {
                     return added;
+                }
+
+                if (auto recorded =
+                        record(WorkspaceFileKind::Ids, packages[package], NoModule, id.Value());
+                    !recorded) {
+                    return recorded;
                 }
             }
         }
@@ -649,6 +669,13 @@ Result<void> Workspace::AddTo(SourceSet& sources, Compilation& compilation,
                 modules[at] = module.Value();
                 break;
             }
+            }
+
+            const bool owned = file.package != NoPackage;
+            if (auto recorded =
+                    record(kind, owned ? packages[file.package] : 0, modules[at], id.Value());
+                !recorded) {
+                return recorded;
             }
         }
     }

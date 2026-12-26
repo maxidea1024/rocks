@@ -1,0 +1,17 @@
+{
+    // 실행 host가 정의하는 Sparks 선언이다(Docs/Design/ScriptRuntime/53-EI12.ko.md 53.3절).
+    format: 1,
+    package: "Rocks",
+    module: "ScriptRuntime",
+    hostDefined: true,
+    types: [
+        // 엔진 실패의 닫힌 enum이다. case 순서는 sparks::VmScriptError와 같아야 한다.
+        {
+            name: "Error", id: "53524553000000000000000000000001", kind: "enum",
+            cases: [
+                "NotFound", "InvalidArgument", "LoadFailed", "SpawnFailed", "NotAuthority",
+                "AlreadyTraveling", "ModuleUnloading", "Unsupported", "Busy", "Failed",
+            ],
+        },
+    ],
+}

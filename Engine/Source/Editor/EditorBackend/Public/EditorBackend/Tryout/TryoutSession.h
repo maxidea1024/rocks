@@ -103,8 +103,9 @@ public:
     // Busy, 로더 없음 InvalidArgument, Engine 초기화·맵 열기·편입의 오류, 할당 실패.
     Result<void> Start(TryoutStartArgs&& args, TryoutLevelBody&& body) noexcept;
 
-    // 끝내기를 요청한다(표시만 — 다음 Step이 끝낸다, UE RequestEndPlayMap). Running이 아니면
-    // 아무것도 하지 않는다.
+    // 끝내기를 요청한다(표시만 — 다음 Step이 끝낸다, UE RequestEndPlayMap). Start 안에서 불러도
+    // 된다: 시작을 마친 뒤 첫 Step이 끝낸다(첫 Awake에서 디버거에 멈춘 채 Stop을 누른 때). 그 밖에
+    // Running이 아니면 아무것도 하지 않는다.
     void RequestStop() noexcept;
 
     // 셸 프레임 한 번이다: 끝내기 요청이 있거나 Stopping이면 Engine Shutdown(Busy면 Stopping에
@@ -186,6 +187,9 @@ public:
     }
 
 private:
+    // 레벨 사본의 Sparks 클래스가 쓰는 에셋을 상주시킨다(Docs/Design/SparksRelease.ko.md 4.1.1절).
+    void HoldLevelAssets() noexcept;
+
     // GameInstanceClient가 기본 맵을 열 때 부른다(MapPrepare — 본문이 주 Level일 때만 단다). 복제
     // 본문을 편입 전 PreparedLevel로 준비한다(adoption_의 제거 수를 채운다).
     static Result<PreparedLevel> PrepareTryoutWorld(World& world, void* context) noexcept;
@@ -206,6 +210,8 @@ private:
     TryoutState state_ = TryoutState::Idle;
     uint32 sessionId_ = 0;
     bool stopRequested_ = false;
+    // Start가 Engine을 초기화하는 중이다(게임 코드가 돈다).
+    bool starting_ = false;
     bool stopBusyNoted_ = false;
     bool paused_ = false;
     // 시작 실패 뒤 Engine 정리가 Busy로 남아 Stopping이다(끝나면 Failed).

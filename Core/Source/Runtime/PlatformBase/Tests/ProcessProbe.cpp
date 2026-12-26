@@ -1,6 +1,7 @@
 #include <Base/Compiler.h>
 #include <Platform/DynamicLibrary.h>
 #include <Platform/File.h>
+#include <Platform/LocalChannel.h>
 #include <Platform/Memory.h>
 #include <Platform/Path.h>
 #include <Platform/Process.h>
@@ -298,6 +299,30 @@ int DetachGated(int argc, const char* const* argv) noexcept {
     return WriteText(1, line) ? 0 : 74;
 }
 
+// 로컬 채널을 열고 "ready\n"을 쓴 뒤, 연결마다 받은 byte를 그대로 돌려준다. 스스로 끝나지 않는다
+// (LocalChannelTests.cpp가 강제 종료해 정리하지 못한 채널을 만든다).
+int ChannelEcho(const char* prefix) noexcept {
+    LocalListener listener;
+    if (!listener.Open(prefix, strlen(prefix)) || !WriteText(1, "ready\n")) {
+        return 60;
+    }
+
+    LocalConnection connection;
+    while (listener.Accept(connection)) {
+        char chunk[4096];
+        for (;;) {
+            const FileTransfer read = connection.Read(chunk, sizeof(chunk));
+            if (!read.status || !connection.Write(chunk, read.bytes).status) {
+                break;
+            }
+        }
+
+        connection.Close();
+    }
+
+    return 61;
+}
+
 } // namespace
 
 // probe 모드:
@@ -320,6 +345,7 @@ int DetachGated(int argc, const char* const* argv) noexcept {
 //   crash                       중단점으로 끝난다(처리되지 않은 예외·SIGTRAP).
 //   parent-alive <pid>          IsProcessRunning(pid)이면 0, 아니면 1이다.
 //   wait-gate <gate>            gate 파일이 없어질 때까지 기다린 뒤 0으로 끝난다.
+//   channel-echo <prefix>       로컬 채널을 열고 받은 byte를 돌려준다(강제 종료로 끝난다).
 //   detach-gated <gate>         "wait-gate <gate>"를 분리 실행하고 "<pid> <bound 0|1>\n"을 쓴다.
 //   dynamic-library <how> <path> [dir]
 //                               DynamicLibrary 음성 시험(OpenDynamicLibrary 주석).
@@ -412,6 +438,10 @@ int RunProcessProbe(int argc, const char* const* argv) noexcept {
 
     if (Equal(mode, "wait-gate")) {
         return WaitGate(argc, argv);
+    }
+
+    if (Equal(mode, "channel-echo") && argc == 4) {
+        return ChannelEcho(argv[3]);
     }
 
     if (Equal(mode, "detach-gated")) {

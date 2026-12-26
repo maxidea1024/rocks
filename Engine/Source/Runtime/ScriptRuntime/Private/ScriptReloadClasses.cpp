@@ -11,6 +11,7 @@
 #include <Platform/Memory.h>
 #include "ScriptClasses.h"
 #include "ScriptRegenerationWork.h"
+#include "ScriptTypeRefusal.h"
 
 // R2 제자리 migration의 클래스 쪽이다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.7절 b-D2–b-D7
 // — EI6b1, 32.9절 EI6b2, 32.11절 EI6b3): 등록 서명이 바뀐 모듈의 클래스를 새 기록·TypeSchema로
@@ -742,9 +743,8 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
                         ? types_->RegisterRevision(*staged.holder.token, staged.schema, Move(ops))
                         : types_->Register(staged.schema, Move(ops));
                 if (!token) {
-                    reason.AppendFormat(
-                        "Sparks class '{}': the type registry refused its new revision ({})", name,
-                        ErrorCodeName(token.Error()));
+                    detail::AppendClassRefusal(reason, name, staged.schema, token.Error(),
+                                               "its new revision");
                     undoTypes();
                     return token.Error();
                 }
@@ -1138,30 +1138,10 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
     }
 
     // 캡처를 새 revision으로 다시 만든다(b-D5 4 — 배치가 바뀌었다). 실패는 원인을 남기고 attach가
-    // `$init`을 돌린다.
+    // `$init`을 돌린다. 소유 component 초안의 대조는 모든 기록이 새 모듈로 옮겨진 뒤
+    // ReloadModulesIn이 한다(바뀌지 않은 component 클래스의 기록은 아직 옛 모듈이다).
     for (detail::ScriptClassRecord* record : fresh) {
-        auto captured =
-            session_.CaptureInitialValues(*record->module, record->classIndex, record->initial);
-        record->captured = captured && captured.Value() == sparks::VmCaptureOutcome::Captured;
-        record->captureDeferred = false;
-        if (!captured) {
-            Log::Warning(LogScriptReloadClasses,
-                         "Sparks class {Class}: initial values were not captured after the reload "
-                         "({Error}); new objects run its initializer",
-                         record->name.View(), ErrorCodeName(captured.Error()));
-        }
-
-        // 소유 component 초안 대조(32.31절 c1-D2): 실패하면 그 클래스 spawn이 원인 로그 뒤
-        // 거부한다(인자 없이 만들지 않는다).
-        if (!record->owned.IsEmpty()) {
-            StringBuilder<256> why(*allocator_);
-            if (auto matched = detail::MatchScriptComponentDrafts(*this, *record, why); !matched) {
-                Log::Error(LogScriptReloadClasses,
-                           "Sparks class {Class}: owned components were not matched after the "
-                           "reload ({Error}): {Reason}",
-                           record->name.View(), ErrorCodeName(matched.Error()), why.View());
-            }
-        }
+        RecaptureInitialValues(*record);
     }
 
     // 확정한 기록은 모두 캡처를 시도했다(32.61절 c5b5-D2). 남은 미룬 캡처는 계약 위반이다 — 그
@@ -1225,6 +1205,38 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
 
     report.pendingReplacements = static_cast<uint32>(pendingReplacements_.Size());
     return Out::Success();
+}
+
+void ScriptRuntime::RecaptureInitialValues(detail::ScriptClassRecord& record) noexcept {
+    session_.ReleaseInitialValues(record.initial);
+    auto captured =
+        session_.CaptureInitialValues(*record.module, record.classIndex, record.initial);
+    record.captured = captured && captured.Value() == sparks::VmCaptureOutcome::Captured;
+    record.captureDeferred = false;
+    if (!captured) {
+        Log::Warning(LogScriptReloadClasses,
+                     "Sparks class {Class}: initial values were not captured after the reload "
+                     "({Error}); new objects run its initializer",
+                     record.name.View(), ErrorCodeName(captured.Error()));
+    }
+}
+
+void ScriptRuntime::MatchOwnedComponents(detail::ScriptClassRecord& record) noexcept {
+    if (record.owned.IsEmpty()) {
+        return;
+    }
+
+    for (detail::ScriptOwnedComponent& owned : record.owned) {
+        owned.draft = sparks::NoBytecodeIndex;
+    }
+
+    StringBuilder<256> why(*allocator_);
+    if (auto matched = detail::MatchScriptComponentDrafts(*this, record, why); !matched) {
+        Log::Error(LogScriptReloadClasses,
+                   "Sparks class {Class}: owned components were not matched after the reload "
+                   "({Error}): {Reason}",
+                   record.name.View(), ErrorCodeName(matched.Error()), why.View());
+    }
 }
 
 void ScriptRuntime::ReleaseRetiredClasses() noexcept {

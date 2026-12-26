@@ -105,6 +105,7 @@ class FlowAnalyzer;
 class IrBuilder;
 class IrWriter;
 class BytecodeEncoder;
+struct IrFunction;
 
 class TypeChecker final {
 public:
@@ -445,12 +446,32 @@ private:
     template <typename Visit>
     void ForEachReference(uint32 module, uint32 start, Visit&& visit) noexcept;
 
+    // ---- 디버거 식(CheckProbe.cpp, SparksDebugger 6.3절) ----
+    // SetProbe로 알린 문장인지다.
+    bool IsProbe(uint32 module, uint32 node) const noexcept;
+    // 그 문장의 식이 기대한 값인지 본다.
+    void CheckProbe(const CheckContext& context, uint32 valueNode) noexcept;
+    // 식을 담은 본문을 찾아 식을 별도 효과 본문으로 더한다. 둘러싼 본문의 효과에는 넣지 않는다.
+    void AddProbeBody() noexcept;
+    // 식만 내린다.
+    void LowerProbe() noexcept;
+
+    // ---- 실행 중에 보낸 문장(CheckSnippet.cpp, SparksRelease 8.2절) ----
+    // 그 값이 결과인 마지막 식 문장인지다.
+    bool IsSnippetResult(uint32 module, uint32 node) const noexcept;
+    // 결과가 될 문장을 찾아 둔다.
+    void FindSnippetResult() noexcept;
+
     // ---- typed IR 내림(IrDump.cpp, LC4 — Codegen 단계, 진단 없는 컴파일에서만) ----
     void LowerProgram() noexcept;
     // 모듈 interface의 정규 텍스트(SparksBytecode 6.2절 — interface hash의 입력)다.
     void AppendInterfaceText(StringBuilderBase& out, uint32 module) noexcept;
     void AppendInterfaceType(StringBuilderBase& out, uint32 module, uint32 type) noexcept;
     void LowerModule(uint32 module) noexcept;
+    // 내린 함수와 낸 모듈이 규칙을 지키는지 본다. 어긴 것은 컴파일러의 결함이라 까닭을 남기고
+    // 멈춘다.
+    void RequireLowered(const IrBuilder& builder, const IrFunction& function) const noexcept;
+    void RequireVerified(const BytecodeModule& bytecode) const noexcept;
     // 획득한 지역 자원 뒤의 정지하는 await(S0905 — 효과 분석 뒤).
     void CheckResourceWaits() noexcept;
 
@@ -724,6 +745,11 @@ private:
     Array<uint32> extensionEvents_;
     // 효과 분석(3.13절)의 본문·자리와 함수 심볼 → 본문 번호(NoLocalIndex 없음)다.
     Array<EffectBody> effectBodies_;
+    // 디버거 식의 문장 노드와 그것을 담은 class·struct다(AddProbeBody).
+    uint32 probeNode_ = NoNode;
+    uint32 probeOwner_ = NoSymbol;
+    // 실행 중에 보낸 문장의 결과 식이다(FindSnippetResult).
+    uint32 snippetResult_ = NoNode;
     Array<EffectSite> effectSites_;
     Array<uint32> effectOfSymbol_;
     // 엔진 interface를 구현한 함수 심볼의 표시다(심볼 번호 — 진입 본문, 3.15절 S1003).

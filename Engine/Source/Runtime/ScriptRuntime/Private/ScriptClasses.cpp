@@ -1,4 +1,5 @@
 #include "ScriptClasses.h"
+#include "ScriptModuleOrder.h"
 
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <Base/Compiler.h>
@@ -33,6 +34,7 @@
 #include <Tags/Tag.generated.h>
 
 #include "ScriptTagValues.h"
+#include "ScriptTypeRefusal.h"
 
 // Sparks 클래스의 런타임 타입 등록(Docs/Design/ScriptRuntime/README.ko.md 10절 —
 // SR-D8·SR-D9·SR-D10): TypeSchema·함수표 합성, 스크립트 필드의 객체 밖 함수표(VM instance 저장소 ↔
@@ -51,6 +53,9 @@ constexpr uint8 BufBank = static_cast<uint8>(sparks::BytecodeBank::Buf);
 
 // 도구 이름을 만드는 임시 버퍼 크기다(넘치면 builder가 늘린다).
 constexpr usize ToolNameBytes = 128;
+
+// 기본 뿌리 component의 소유 필드·객체 이름이다(f9-D2 — UE DefaultSceneRoot와 같다).
+constexpr StringView DefaultRootName = "DefaultSceneRoot";
 
 Guid GuidOf(const sparks::BytecodeStableId& id) noexcept {
     return Guid{id.high, id.low};
@@ -277,6 +282,14 @@ bool LazySoftSlots(const ValueType& value, const ValueType& element, const Value
     note(element, elementHost);
     note(key, keyHost);
     return soft && !hard;
+}
+
+// 필드·멤버에 느슨한 참조 표지(`FieldFlags::LooseReference`)를 다는지다(52장 e1-D1): 없을 수 있는
+// 객체 참조 `T?`와, 사라진 원소의 자리가 null로 남는 `Array<T>`다. `T`는 대상과 함께 상주한다.
+bool IsLooseNotation(const ValueType& value, const ValueType& element, StringView type) noexcept {
+    return value.kind == ValueKind::WeakObjectReference
+               ? type.EndsWith("?")
+               : value.kind == ValueKind::Array && element.kind == ValueKind::WeakObjectReference;
 }
 
 // CLAS 필드 타입 표기가 `Class<…>`(Scalar 1)·`Class<…>?`(Scalar 2)인지다(23장 27.7절 g4a-D2).
@@ -3572,7 +3585,8 @@ struct ScriptClassOps {
             return Result<void>::Success();
         }
 
-        if (!record.owned.IsEmpty() && !record.captured) {
+        // 기본 뿌리는 생성 인자가 없어 캡처가 필요 없다. 그것만 가진 클래스는 볼 초안이 없다.
+        if (DeclaresOwnedComponent(record) && !record.captured) {
             return refuse(ErrorCode::Unsupported,
                           "owned component fields need captured initial values (the class "
                           "initializer could not be captured without the engine)",
@@ -3667,15 +3681,15 @@ struct ScriptClassOps {
                 !replayable) {
                 return refuse(replayable.Error(),
                               replayable.Error() == ErrorCode::Unsupported
-                                  ? "a construction argument sets a computed engine property "
-                                    "(getter or setter functions run only on published objects)"
+                                  ? "a construction argument sets an engine property whose setter "
+                                    "cannot run before the component is published"
                                   : "a construction argument is not a field of the component type",
                               owner->name);
             }
         }
 
         for (const ScriptOwnedComponent& owned : record.owned) {
-            if (owned.draft == sparks::NoBytecodeIndex) {
+            if (!owned.defaultRoot && owned.draft == sparks::NoBytecodeIndex) {
                 return refuse(ErrorCode::InvalidArgument,
                               "the owned component field has no captured construction", owned.name);
             }
@@ -3684,9 +3698,117 @@ struct ScriptClassOps {
         return Result<void>::Success();
     }
 
+    // component 타입이 baseSchema의 Root 필드에 들어갈 수 있는지다(그 필드의 대상 타입의 파생).
+    static bool FitsRootField(const TypeSchema& baseSchema, const TypeLease& component) noexcept {
+        if (baseSchema.subobjectRootField == Guid{}) {
+            return false;
+        }
+
+        for (const FieldSchema& field : baseSchema.fields) {
+            if (field.id == baseSchema.subobjectRootField) {
+                return component.IsA(field.value.type);
+            }
+        }
+
+        return false;
+    }
+
+    // 클래스가 스크립트로 선언한 소유 component가 있는지다(등록이 넣은 기본 뿌리는 세지 않는다).
+    static bool DeclaresOwnedComponent(const ScriptClassRecord& record) noexcept {
+        for (const ScriptOwnedComponent& owned : record.owned) {
+            if (!owned.defaultRoot) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // 기본 뿌리를 더한다(f9-D2 — UE DefaultSceneRoot). 기반 표에 Root 항목이 없고 자기 소유
+    // component 가운데 Root 필드에 들어가는 것도 없으면, Root 필드의 대상 타입(SceneComponent)
+    // 하나를 자기 소유 component로 넣는다. Root 필드가 없는 기반(Actor가 아님)과
+    // NoDefaultRoot 클래스는 그대로다.
+    static Result<void> AddDefaultRoot(TypeRegistry& types, ScriptClassRecord& record,
+                                       const TypeSchema& baseSchema, const RuntimeTypeOps& baseOps,
+                                       StringView className, StringBuilderBase& reason) noexcept {
+        if (baseSchema.subobjectRootField == Guid{} ||
+            HasFlag(baseSchema.flags, TypeFlags::NoDefaultRoot)) {
+            return Result<void>::Success();
+        }
+
+        for (const SubobjectSchema& entry : baseSchema.subobjects) {
+            if ((entry.flags & static_cast<uint32>(SubobjectFlags::Root)) != 0) {
+                return Result<void>::Success();
+            }
+        }
+
+        for (const ScriptOwnedComponent& owned : record.owned) {
+            auto component = types.Acquire(owned.type);
+            if (!component) {
+                return Result<void>::Failure(component.Error());
+            }
+
+            if (FitsRootField(baseSchema, component.Value())) {
+                return Result<void>::Success();
+            }
+        }
+
+        const auto refuse = [&](ErrorCode error, StringView why) noexcept {
+            reason.AppendFormat("Sparks class '{}': {}", className, why);
+            return Result<void>::Failure(error);
+        };
+        if (baseOps.referenceSlotCount + record.owned.Size() >= MaxReferenceSlots ||
+            baseSchema.subobjects.Size() + record.owned.Size() >= MaxClassSubobjects) {
+            return refuse(ErrorCode::CapacityExceeded, "has too many owned components");
+        }
+
+        TypeId rootType{};
+        for (const FieldSchema& field : baseSchema.fields) {
+            if (field.id == baseSchema.subobjectRootField) {
+                rootType = field.value.type;
+            }
+        }
+
+        auto root = types.Acquire(rootType);
+        if (!root || root.Value().Ops().construct == nullptr) {
+            return refuse(ErrorCode::Unsupported,
+                          "the default root component type is not a registered concrete class");
+        }
+
+        // 사용자가 그 이름을 뿌리가 될 수 없는 필드에 쓰면 도구 이름이 겹친다.
+        for (const FieldSchema& field : record.fields) {
+            if (StringView(field.name.Data(), field.name.Size()) == DefaultRootName) {
+                return refuse(ErrorCode::AlreadyExists,
+                              "a field named 'DefaultSceneRoot' hides the default root component; "
+                              "rename the field, or declare a SceneComponent");
+            }
+        }
+
+        ScriptOwnedComponent owned;
+        owned.id = DefaultSceneRootId;
+        owned.type = rootType;
+        owned.name = DefaultRootName;
+        owned.refLocation = sparks::NoBytecodeIndex;
+        owned.defaultRoot = true;
+        FieldSchema schema;
+        schema.id = owned.id;
+        schema.kind = FieldKind::ObjectReference;
+        schema.flags = FlagBits(FieldFlags::ReadOnly) | FlagBits(FieldFlags::ScriptReadOnly);
+        schema.name = Span<const char>(owned.name.Data(), owned.name.ByteCount());
+        schema.value = ValueType{ValueKind::ObjectReference, rootType};
+        const uint32 slot = baseOps.referenceSlotCount + static_cast<uint32>(record.owned.Size());
+        if (!record.owned.TryPushBack(owned)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        static_cast<void>(record.fields.TryPushBack(schema)); // 예약했다
+        static_cast<void>(record.fieldOps.TryPushBack(MakeReferenceSlotFieldOps(owned.id, slot)));
+        return Result<void>::Success();
+    }
+
     // 펼친 subobject 표를 만든다(기반 표 + 자기 항목). 부착(f9-D2 — UE SCS 기본): 기반 표에 Root
-    // 항목이 있고 component 타입에 부착 필드가 있으며 그 필드의 기대 타입이 Root 항목 타입을 받으면
-    // Root에 붙인다.
+    // 항목이 없으면 Root 필드에 들어가는 첫 자기 component가 Root다. Root 항목이 있고 component
+    // 타입에 부착 필드가 있으며 그 필드의 기대 타입이 Root 항목 타입을 받으면 Root에 붙인다.
     static Result<void> BuildSubobjectTable(TypeRegistry& types, ScriptClassRecord& record,
                                             const TypeSchema& baseSchema,
                                             const RuntimeTypeOps& baseOps) noexcept {
@@ -3717,8 +3839,11 @@ struct ScriptClassOps {
             }
 
             const Guid attach = component.Value().Schema().subobjectAttachField;
-            if (root >= 0 && attach != Guid{}) {
-                auto rootType = types.Acquire(baseSchema.subobjects[root].type);
+            if (root < 0 && FitsRootField(baseSchema, component.Value())) {
+                entry.flags |= static_cast<uint32>(SubobjectFlags::Root);
+                root = static_cast<int32>(record.subobjects.Size());
+            } else if (root >= 0 && attach != Guid{}) {
+                auto rootType = types.Acquire(record.subobjects[root].type);
                 for (const FieldSchema& field : component.Value().Schema().fields) {
                     if (field.id == attach && rootType && rootType.Value().IsA(field.value.type)) {
                         entry.attachParent = root;
@@ -3766,6 +3891,10 @@ struct ScriptClassOps {
             return Result<void>::Failure(ErrorCode::Unsupported);
         };
         for (const ScriptOwnedComponent& owned : record.owned) {
+            if (owned.defaultRoot) {
+                continue; // 생성 인자가 없다 — component 클래스 기본값 그대로다
+            }
+
             const usize index = context.IndexOf(owned.id);
             Object* subobject = context.Subobject(index);
             if (index == SubobjectDefaultsContext::NoIndex || subobject == nullptr) {
@@ -3796,11 +3925,11 @@ struct ScriptClassOps {
                     return Result<void>::Failure(ErrorCode::InvalidArgument);
                 }
 
-                auto replayed =
-                    runtime.host_.ReplayFieldWrite(call, PathTarget::Raw(*subobject, *lease));
+                auto replayed = runtime.host_.ReplayFieldWrite(
+                    call, PathTarget::Raw(*subobject, *lease), *subobject, *lease);
                 if (!replayed && replayed.Error() == ErrorCode::Unsupported) {
                     return unrecordable(owned, "sets an argument that a defaults record cannot "
-                                               "hold (an object reference or a computed property)");
+                                               "hold (an object reference)");
                 }
 
                 if (!replayed) {
@@ -3858,10 +3987,21 @@ struct ScriptClassOps {
         const sparks::VmInstanceStorage storage = runtime.session_.InstanceStorage(instance);
         auto& initial = const_cast<sparks::VmInitialValues&>(record.initial);
         for (const ScriptOwnedComponent& owned : record.owned) {
+            if (owned.defaultRoot) {
+                continue; // 생성 인자도 스크립트 필드도 없다
+            }
+
             const usize index = context.IndexOf(owned.id);
             const ObjectHandle subobject = context.SubobjectHandle(index);
-            if (index == SubobjectDefaultsContext::NoIndex || subobject.IsNull()) {
+            Object* const object = context.Subobject(index);
+            if (index == SubobjectDefaultsContext::NoIndex || subobject.IsNull() ||
+                object == nullptr) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            auto type = runtime.types_->Acquire(owned.type);
+            if (!type) {
+                return Result<void>::Failure(type.Error());
             }
 
             // reload 뒤 캡처·대조가 실패한 revision은 생성 인자를 모른다(32.31절 c1-D2 — 인자
@@ -3894,7 +4034,7 @@ struct ScriptClassOps {
                     }
 
                     replayed = runtime.host_.ReplayFieldWrite(
-                        call, PathTarget::Staged(*transaction, subobject));
+                        call, PathTarget::Staged(*transaction, subobject), *object, type.Value());
                 }
 
                 if (!replayed) {
@@ -3966,6 +4106,16 @@ struct ScriptClassOps {
                              record.name.View());
                 return Result<void>::Failure(ErrorCode::Busy);
             }
+        }
+
+        // 내리는 중인 외부 모듈의 객체는 만들지 않는다(SparksRelease 7.6절).
+        const StringView path = ScriptModuleOrderPath(record.module->Module());
+        if (runtime.ModuleStanding(path) == ScriptModuleStanding::Closing) {
+            Log::Warning(LogScriptClass,
+                         "Sparks object of class {Class} cannot be made because its module "
+                         "{Module} is being unloaded",
+                         record.name.View(), path);
+            return Result<void>::Failure(ErrorCode::ShuttingDown);
         }
 
         auto encoded = runtime.host_.ToVm(handle);
@@ -5019,6 +5169,7 @@ struct ScriptClassOps {
             schema.id = record.id;
             schema.name = Span<const char>(record.toolName.Data(), record.toolName.ByteCount());
             schema.underlying = ValueKind::Int64;
+            schema.flags = static_cast<uint32>(EnumFlags::Script);
             schema.values = values.View();
             if (runtime.joining_) {
                 // 합류(16장 20.3절 g2-D4): 등록 runtime이 등록한 enum을 쓴다.
@@ -5714,6 +5865,8 @@ struct ScriptClassOps {
                 (LazySoftSlots(value, element, key, valueHost, elementHost, keyHost)
                      ? FlagBits(FieldFlags::LazyLoad)
                      : 0u) |
+                (IsLooseNotation(value, element, text) ? FlagBits(FieldFlags::LooseReference)
+                                                       : 0u) |
                 (requiredSoft ? FlagBits(FieldFlags::Required) : 0u);
             schema.name = Span<const char>(owner.member.Data(), owner.member.ByteCount());
             schema.value = value;
@@ -5870,6 +6023,7 @@ struct ScriptClassOps {
         TypeSchema schema;
         schema.id = record.id;
         schema.version = 1;
+        schema.flags = static_cast<uint32>(TypeFlags::Script);
         schema.fields = record.fields.View();
         schema.name = Span<const char>(name.Data(), name.ByteCount());
         schema.toolName =
@@ -6162,8 +6316,8 @@ struct ScriptClassOps {
                        className);
         if (toolName.HasFailed() || !record.name.TryAssign(className) ||
             !record.toolName.TryAssign(toolName.View()) ||
-            !record.fields.TryReserve(baseSchema.fields.Size() + entry.fieldCount) ||
-            !record.fieldOps.TryReserve(baseOps.fields.Size() + entry.fieldCount) ||
+            !record.fields.TryReserve(baseSchema.fields.Size() + entry.fieldCount + 1) ||
+            !record.fieldOps.TryReserve(baseOps.fields.Size() + entry.fieldCount + 1) ||
             !record.scriptFields.TryReserve(entry.fieldCount)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
@@ -6705,6 +6859,8 @@ struct ScriptClassOps {
                 (LazySoftSlots(value, element, key, fieldHost, elementHost, keyHost)
                      ? FlagBits(FieldFlags::LazyLoad)
                      : 0u) |
+                (IsLooseNotation(value, element, type) ? FlagBits(FieldFlags::LooseReference)
+                                                       : 0u) |
                 (requiredSoft ? FlagBits(FieldFlags::Required) : 0u);
             const StringView name = bytecode.String(field.name);
             schema.name = Span<const char>(name.Data(), name.ByteCount());
@@ -6747,6 +6903,11 @@ struct ScriptClassOps {
             static_cast<void>(record.fields.TryPushBack(schema));
             static_cast<void>(record.fieldOps.TryPushBack(ops));
             static_cast<void>(record.scriptFields.TryPushBack(Move(fieldMade.Value())));
+        }
+
+        if (auto added = AddDefaultRoot(types, record, baseSchema, baseOps, className, reason);
+            !added) {
+            return added;
         }
 
         // 이 클래스의 이벤트(13장 17.4절 — 노출 이벤트는 값 필드 뒤의 이벤트 필드, 연산표는 기반
@@ -6807,7 +6968,8 @@ struct ScriptClassOps {
         schema.fields = record.fields.View();
         schema.name = Span<const char>(record.name.View().Data(), record.name.View().ByteCount());
         schema.baseType = GuidOf(entry.baseId);
-        schema.flags = baseSchema.flags & ~static_cast<uint32>(TypeFlags::Abstract);
+        schema.flags = (baseSchema.flags & ~static_cast<uint32>(TypeFlags::Abstract)) |
+                       static_cast<uint32>(TypeFlags::Script);
         schema.toolName =
             Span<const char>(record.toolName.View().Data(), record.toolName.View().ByteCount());
         schema.withinType = baseSchema.withinType;
@@ -6861,7 +7023,7 @@ struct ScriptClassOps {
         ops.subobjects = record.owned.IsEmpty() ? baseOps.subobjects : record.subobjectOps.View();
         // 기반 hook은 Core가 사슬로 부른다 — 물려 싣지 않는다(f9-D5). 자기 소유 component가 있으면
         // 생성 인자 재생 hook이다.
-        ops.initSubobjectDefaults = record.owned.IsEmpty() ? nullptr : &SubobjectDefaults;
+        ops.initSubobjectDefaults = DeclaresOwnedComponent(record) ? &SubobjectDefaults : nullptr;
         ops.subobjectListAccess = baseOps.subobjectListAccess;
         ops.subobjectRootAccess = baseOps.subobjectRootAccess;
         ops.subobjectAttachAccess = baseOps.subobjectAttachAccess;
@@ -6898,8 +7060,7 @@ struct ScriptClassOps {
         if (!registered) {
             runtime.share_->RemoveClass(record.shared);
             runtime.session_.ReleaseInitialValues(record.initial);
-            reason.AppendFormat("Sparks class '{}': the type registry refused it ({})", className,
-                                ErrorCodeName(registered.Error()));
+            AppendClassRefusal(reason, className, schema, registered.Error(), "it");
             return Result<void>::Failure(registered.Error());
         }
 

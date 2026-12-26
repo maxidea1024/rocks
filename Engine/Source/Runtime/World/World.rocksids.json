@@ -1403,6 +1403,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Level::entityLinks_",
+      "id": "07e71a4c6aca4a2c9efa4fa4bf769395",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Level::expandedReferences_",
       "id": "4d774580bb2b4169b6700b7f8d8265a7",
       "aliases": [],
@@ -1440,6 +1447,34 @@
       "kind": "field",
       "name": "rocks::Level::spawnedActors_",
       "id": "a088800ad6394f528089a362d47d88de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelEntityLink::counts",
+      "id": "1fd29538740b4bd6842f127741e4b4e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelEntityLink::path",
+      "id": "2c544a60ae9247a2a5a8bbfea5ff1558",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelEntityLink::referrer",
+      "id": "34cf62439161477caf9ca8e046d6f154",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelEntityLink::target",
+      "id": "8e85d36339884b448c981ca20d5a0f27",
       "aliases": [],
       "retired": false
     },
@@ -7500,8 +7535,50 @@
     },
     {
       "kind": "function",
+      "name": "rocks::Actor::ActorForwardVector",
+      "id": "1f8157652aa44f48ae5883cedad87ae2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Actor::ActorLocation",
+      "id": "bcd2758fb6554539a7668d65cd2e9680",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Actor::ActorRightVector",
+      "id": "73c9c0bef40b4593b7719b33b4685e31",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Actor::ActorRotation",
+      "id": "a8f29814bb2548de91ef00bd78b46305",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Actor::ActorUpVector",
+      "id": "823b608cb62743ffbaceffd879ee934e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::Actor::CheckStillInWorld",
       "id": "e72f9494f6f8471d8a10718da37b2901",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Actor::FindComponentByClass",
+      "id": "883bcfe31ded416ba5d3ff3067d427f4",
       "aliases": [],
       "retired": false
     },
@@ -7535,8 +7612,71 @@
     },
     {
       "kind": "function",
+      "name": "rocks::Actor::SetActorLocation",
+      "id": "e796a4d1e362467da682b75377bef188",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Actor::SetActorRotation",
+      "id": "92ff902049b846aca7dcca857ca28f1d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::Actor::SetEnabled",
       "id": "b56eab3fddca400f83c396858c89a8c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::BoxComponent::BoxExtentValue",
+      "id": "ca48a1555bb54eb48e26f18fe6dbac76",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::BoxComponent::SetBoxExtent",
+      "id": "79ed5b71bfdc4dafb48fcae6474a8d5c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::CapsuleComponent::SetCapsuleHalfHeight",
+      "id": "c67cdee05bb24cc7b0edebbf44359b81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::CapsuleComponent::SetCapsuleRadius",
+      "id": "a48d8353cb344077a1fe2ee74f5ca1b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::CapsuleComponent::UnscaledCapsuleHalfHeight",
+      "id": "27615df5d2584eb8a0c1263e742ccdcb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::CapsuleComponent::UnscaledCapsuleRadius",
+      "id": "9617976a7b3f453798230355799e308f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Component::OwnerActor",
+      "id": "84671eb83d8b4bd5a0298ed3725ecbf9",
       "aliases": [],
       "retired": false
     },
@@ -7570,6 +7710,20 @@
     },
     {
       "kind": "function",
+      "name": "rocks::SceneComponent::RelativeRotator",
+      "id": "dff47ba27b0e494db3de0dc8efc43237",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SceneComponent::RelativeScale",
+      "id": "c82573eba63247bab4d2fe3176f78c78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::SceneComponent::SetMobility",
       "id": "2c5699c2b3d942a6a4d6aae5a855cf35",
       "aliases": [],
@@ -7584,6 +7738,20 @@
     },
     {
       "kind": "function",
+      "name": "rocks::SceneComponent::SetRelativeRotator",
+      "id": "0db6811a5f1b4cae885df7df1a542a28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SceneComponent::SetRelativeScale",
+      "id": "8f3dbbf85b164d9a8a3827d731b29c61",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::SceneComponent::TryWorldTransform",
       "id": "699a31c9da1b4bf696251a1c215257e1",
       "aliases": [],
@@ -7593,6 +7761,27 @@
       "kind": "function",
       "name": "rocks::SceneComponent::WorldLocation",
       "id": "9b968ec84a104ffd9583245f8d2cd499",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SceneComponent::WorldRotation",
+      "id": "2c897defad7a48869ff0b54f9fd1ea27",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SphereComponent::SetSphereRadius",
+      "id": "8eb1b67da248472f8bc3fbc36969b332",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SphereComponent::UnscaledSphereRadius",
+      "id": "d46ce6c43658402396f9cfc2f25554ce",
       "aliases": [],
       "retired": false
     },
@@ -8055,6 +8244,13 @@
       "kind": "type",
       "name": "rocks::Level",
       "id": "89bc060c498a4459862422d6f0867062",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LevelEntityLink",
+      "id": "ab7dc2905cbc4deebf54834e5e68977a",
       "aliases": [],
       "retired": false
     },

@@ -289,6 +289,16 @@ public:
 
     LogSystemStats Stats() const noexcept;
 
+    // 지금 전역 로그 대상으로 설치된 LogSystem이다(LogInstallScope — 없으면 nullptr). 부르는 쪽은
+    // 그 설치 범위 안에 있어야 한다: 호스트가 로그를 내리기 전에 끝나는 서비스가 sink를 붙일 때
+    // 쓴다.
+    //
+    // 사용 예:
+    //   if (LogSystem* logs = LogSystem::Installed()) {
+    //       static_cast<void>(logs->AddSink(sink));   // 서비스가 끝날 때 RemoveSink
+    //   }
+    static LogSystem* Installed() noexcept;
+
     // 비정상 종료 직전의 best effort flush다(크래시 수집기의 종료 콜백이 크래시 처리 스레드에서
     // 부른다, Docs/Design/CrashHandlingAndLaunch.ko.md 19절). 막히는 lock을 쓰지 않는다. Async는
     // 출력 스레드를 TrySignal로 깨우고, 이 호출 전에 넣은 기록이 sink flush까지 끝났는지 원자

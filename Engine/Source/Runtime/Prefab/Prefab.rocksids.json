@@ -108,6 +108,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrefabAsset::classTypes",
+      "id": "1cee289e42cf4b84910485914e6402f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrefabAsset::contentRevision",
       "id": "0b3326f0b9ba45c6b06bcb161739cae7",
       "aliases": [],

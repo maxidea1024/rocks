@@ -51,7 +51,8 @@ public:
         return root_.View();
     }
 
-    // relative(`/` 구분)에 content를 쓴다(폴더를 만든다).
+    // relative(`/` 구분)에 content를 쓴다(폴더를 만든다). 옆에 쓴 뒤 교체한다 — 있던 파일을 바로
+    // 자르면 백신·색인기가 방금 바뀐 그 파일을 열고 있는 순간에 실패할 수 있다. 교체는 그때도 된다.
     bool Write(StringView relative, StringView content) noexcept {
         platform::FileSystem& files = platform::PhysicalFileSystem();
         auto path = Path::Combine(*allocator_, root_.View(), relative);
@@ -69,15 +70,22 @@ public:
             return false;
         }
 
+        String fresh(*allocator_);
+        if (!fresh.TryAssign(full) || !fresh.TryAppend(".fresh")) {
+            return false;
+        }
+
         platform::File file;
-        if (!file.Open(files, full.Data(), full.ByteCount(),
+        if (!file.Open(files, fresh.Data(), fresh.ByteCount(),
                        platform::FileOpenMode::CreateAlways)) {
             return false;
         }
 
         const platform::FileTransfer written = file.WriteAll(content.Data(), content.ByteCount());
         const bool closed = static_cast<bool>(file.Close());
-        return static_cast<bool>(written.status) && closed;
+        return static_cast<bool>(written.status) && closed &&
+               static_cast<bool>(files.Move(fresh.Data(), fresh.ByteCount(), full.Data(),
+                                            full.ByteCount(), true));
     }
 
     // root 아래 relative의 경로다.

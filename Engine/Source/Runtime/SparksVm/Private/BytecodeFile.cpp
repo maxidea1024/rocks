@@ -47,7 +47,7 @@ constexpr usize ClassNativeBytes = 1 + 3 + 16 + 16 + 4 + 4 + 4;
 constexpr usize ClassInterfaceBytes = 16;
 constexpr usize ClassNativePadding = 3;
 constexpr usize FunctionBytes =
-    4 * 3 + 2 * 3 * BytecodeBankCount + 2 + BytecodeHashBytes + 4 * 4 + 2 * 2;
+    4 * 3 + 2 * 3 * BytecodeBankCount + 2 + BytecodeHashBytes + 4 * 4 + 2 * 2 + 4 * 2;
 constexpr usize WordBytes = 4;
 // 형식 v4 표지 u8, v5 타입·옛 이름, v6 형태.
 constexpr usize ClassFieldBytes = TypeFieldBytes + 1 + 4 + 4 + 4 + 16 + 4 + 16 + 16;
@@ -78,6 +78,8 @@ bool CarriesValueTarget(const BytecodeModule& module, const BytecodeTypeField& f
            field.type < strings && module.String(field.type).StartsWith("Map<");
 }
 constexpr usize LocationBytes = 8;
+constexpr usize StatementBytes = 12;
+constexpr usize LocalBytes = 4 * 5 + 2 + 1 + 1 + 1;
 
 // profile 값의 상한(0 core, 1 full)이다.
 constexpr uint8 MaxProfile = 1;
@@ -430,6 +432,8 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteU32LE(function.awaitCount);
             writer.WriteU16LE(function.heldFirst);
             writer.WriteU16LE(function.heldCount);
+            writer.WriteU32LE(function.firstLine);
+            writer.WriteU32LE(function.lastLine);
         }
 
         writer.WriteU32LE(static_cast<uint32>(module.words.Size()));
@@ -469,6 +473,26 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
         for (const BytecodeLocation& at : module.locations) {
             writer.WriteU32LE(at.line);
             writer.WriteU32LE(at.column);
+        }
+
+        writer.WriteU32LE(static_cast<uint32>(module.statements.Size()));
+        for (const BytecodeStatement& statement : module.statements) {
+            writer.WriteU32LE(statement.word);
+            writer.WriteU32LE(statement.line);
+            writer.WriteU32LE(statement.column);
+        }
+
+        writer.WriteU32LE(static_cast<uint32>(module.locals.Size()));
+        for (const BytecodeLocal& local : module.locals) {
+            writer.WriteU32LE(local.function);
+            writer.WriteU32LE(local.name);
+            writer.WriteU32LE(local.type);
+            writer.WriteU32LE(local.firstAddress);
+            writer.WriteU32LE(local.endAddress);
+            writer.WriteU16LE(local.first);
+            writer.WriteU8(local.slots);
+            writer.WriteU8(static_cast<uint8>(local.bank));
+            writer.WriteU8(local.flags);
         }
     });
     return writer.Status();
@@ -948,6 +972,8 @@ private:
             function.awaitCount = reader.ReadU32LE();
             function.heldFirst = reader.ReadU16LE();
             function.heldCount = reader.ReadU16LE();
+            function.firstLine = reader.ReadU32LE();
+            function.lastLine = reader.ReadU32LE();
         }
 
         if (!Count(reader, WordBytes, count) || !Resize(out_.words, count)) {
@@ -1014,6 +1040,37 @@ private:
         for (BytecodeLocation& at : out_.locations) {
             at.line = reader.ReadU32LE();
             at.column = reader.ReadU32LE();
+        }
+
+        if (!Count(reader, StatementBytes, count) || !Resize(out_.statements, count)) {
+            return Failure();
+        }
+
+        for (BytecodeStatement& statement : out_.statements) {
+            statement.word = reader.ReadU32LE();
+            statement.line = reader.ReadU32LE();
+            statement.column = reader.ReadU32LE();
+        }
+
+        if (!Count(reader, LocalBytes, count) || !Resize(out_.locals, count)) {
+            return Failure();
+        }
+
+        for (BytecodeLocal& local : out_.locals) {
+            local.function = reader.ReadU32LE();
+            local.name = reader.ReadU32LE();
+            local.type = reader.ReadU32LE();
+            local.firstAddress = reader.ReadU32LE();
+            local.endAddress = reader.ReadU32LE();
+            local.first = reader.ReadU16LE();
+            local.slots = reader.ReadU8();
+            const uint8 bank = reader.ReadU8();
+            local.flags = reader.ReadU8();
+            if (bank >= BytecodeBankCount) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+
+            local.bank = static_cast<BytecodeBank>(bank);
         }
 
         return Result<void>::Success();
@@ -1099,6 +1156,84 @@ public:
         return true;
     }
 
+    // 디버거 표(형식 25 — SparksDebugger 3절)다. 함수 표 검사 뒤에 부른다(함수의 단어는 모두 아는
+    // 명령이다 — 함수 밖의 단어는 검사하지 않았으므로 읽지 않는다). 문장은 단어 번호가 커지는
+    // 순서로 함수 안의 명령 시작이고, 지역 변수는 함수 안의 구간과 그 함수가 할당한 레지스터를
+    // 가리키며 정해진 순서다.
+    bool DebugTablesValid() const noexcept {
+        const usize strings = module_.stringOffsets.Size();
+        uint32 owner = 0; // 문장이 든 함수
+        uint32 at = 0;    // 그 함수에서 지금까지 걸은 명령 시작
+        for (const BytecodeStatement& statement : module_.statements) {
+            if (statement.line == 0 || statement.column == 0) {
+                return false;
+            }
+
+            while (owner < module_.functions.Size() &&
+                   statement.word >=
+                       module_.functions[owner].firstWord + module_.functions[owner].wordCount) {
+                ++owner;
+            }
+
+            if (owner == module_.functions.Size()) {
+                return false;
+            }
+
+            const uint32 first = module_.functions[owner].firstWord;
+            at = at < first ? first : at;
+            if (statement.word < at) {
+                return false; // 함수 밖이거나 순서가 틀렸거나 같은 단어가 둘이다
+            }
+
+            while (at < statement.word) {
+                at += InfoOf(DecodeOpcode(module_.words[at])).extra ? 2 : 1;
+            }
+
+            if (at != statement.word) {
+                return false; // EXTRA 단어다
+            }
+
+            at += InfoOf(DecodeOpcode(module_.words[at])).extra ? 2 : 1; // 단어마다 하나까지다
+        }
+
+        const BytecodeLocal* before = nullptr;
+        for (const BytecodeLocal& local : module_.locals) {
+            if (local.function >= module_.functions.Size() || local.name >= strings ||
+                local.type >= strings || (local.flags & ~BytecodeLocalFlagsMask) != 0 ||
+                local.slots == 0 || local.firstAddress >= local.endAddress) {
+                return false;
+            }
+
+            const BytecodeFunction& function = module_.functions[local.function];
+            if (local.endAddress > function.wordCount ||
+                usize(local.first) + local.slots >
+                    function.registers[static_cast<uint32>(local.bank)]) {
+                return false;
+            }
+
+            if (before != nullptr && !LocalBefore(*before, local)) {
+                return false;
+            }
+
+            before = &local;
+        }
+
+        return true;
+    }
+
+    // 지역 변수 표의 순서다(함수, 시작 주소, bank, 레지스터 — 같은 자리는 하나다).
+    static bool LocalBefore(const BytecodeLocal& left, const BytecodeLocal& right) noexcept {
+        if (left.function != right.function) {
+            return left.function < right.function;
+        }
+
+        if (left.firstAddress != right.firstAddress) {
+            return left.firstAddress < right.firstAddress;
+        }
+
+        return left.bank != right.bank ? left.bank < right.bank : left.first < right.first;
+    }
+
     BytecodeRejection Run() noexcept {
         const usize strings = module_.stringOffsets.Size();
         if (module_.stringLengths.Size() != strings ||
@@ -1111,6 +1246,11 @@ public:
         for (usize index = 0; index < strings; ++index) {
             if (usize(module_.stringOffsets[index]) + module_.stringLengths[index] >
                 module_.stringBytes.Size()) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+
+            // 이름·서술자·문자열 상수는 host의 문자열이 된다. 컴파일러는 바른 UTF-8만 쓴다.
+            if (!module_.String(static_cast<uint32>(index)).IsValidUtf8()) {
                 return Reject(BytecodeLoadError::BadTable);
             }
         }
@@ -1232,6 +1372,10 @@ public:
                 rejection.error != BytecodeLoadError::None) {
                 return rejection;
             }
+        }
+
+        if (!DebugTablesValid()) {
+            return Reject(BytecodeLoadError::BadTable);
         }
 
         // TYPE struct 기본값 함수(형식 13 — 함수 검사 뒤: 함수 표의 사유가 먼저다).
@@ -1802,6 +1946,8 @@ private:
             usize(function.firstSwitch) + function.switchCount > module_.switches.Size() ||
             usize(function.firstAwait) + function.awaitCount > module_.awaits.Size() ||
             function.returnBank >= BytecodeBankCount || function.returnSlots > MaxMarkerSlots ||
+            function.firstLine > function.lastLine ||
+            (function.firstLine == 0 && function.lastLine != 0) ||
             (function.heldCount != 0 &&
              (function.heldFirst < function.parameters[1] ||
               (function.returnBank == static_cast<uint8>(BytecodeBank::Ref) &&
@@ -1919,6 +2065,11 @@ private:
         return BytecodeRejection{};
     }
 
+    // 피연산자가 A·B인 명령 가운데 C에 slot 수를 적는 것이다(필드 명령·TOSTR).
+    static bool CountsInC(Opcode op) noexcept {
+        return op == Opcode::ToStr || (op >= Opcode::GetFS && op <= Opcode::SetSFB);
+    }
+
     // 호출 창(frame의 할당 수 위)에 bank마다 count slot이 들어가는지다.
     bool Window(uint32 bank, uint32 count) const noexcept {
         return current_->registers[bank] + count <= current_->frame[bank];
@@ -2001,6 +2152,13 @@ private:
         auto ok = [](bool condition, BytecodeLoadError error) noexcept {
             return condition ? BytecodeLoadError::None : error;
         };
+        // 쓰지 않는 칸은 0이다. VM은 산술 명령을 한 모양으로 읽는다(부호 바꾸기도 C 레지스터를
+        // 읽는다).
+        if ((info.form == OperandForm::A && (b != 0 || c != 0)) ||
+            (info.form == OperandForm::AB && c != 0 && !CountsInC(info.op))) {
+            return BytecodeLoadError::BadOperand;
+        }
+
         switch (info.op) {
         case Opcode::LoadK:
             return !Tuple(S, a, 1)                ? BytecodeLoadError::BadRegister
@@ -2174,6 +2332,12 @@ private:
                 return BytecodeLoadError::BadOperand;
             }
 
+            // 자기 자신을 필드에 넣으면 순환이 된다(다른 레지스터에 있는 같은 버퍼는 참조가 둘이라
+            // 복제된다 — 순환이 아니다).
+            if (info.op == Opcode::SetSFB && a == b) {
+                return BytecodeLoadError::BadOperand;
+            }
+
             const bool registers = get ? Tuple(valueBank, a, c) && Tuple(bankOf(info.b), b, 1)
                                        : Tuple(bankOf(info.a), a, 1) && Tuple(valueBank, b, c);
             if (!registers) {
@@ -2271,6 +2435,15 @@ private:
             const uint32 valueSlots = ax & 0x1F;
             const uint32 keyBank = (ax >> 13) & 0x3;
             const uint32 keySlots = (ax >> 8) & 0x1F;
+            // 자기 자신을 원소·key로 넣으면 순환이 된다(SETSF.B와 같다).
+            const uint32 value = info.op == Opcode::Append ? b : c;
+            const bool stores =
+                info.op == Opcode::Append || info.op == Opcode::Put || info.op == Opcode::SetE;
+            if (stores && ((valueBank == B && value == a) ||
+                           (info.op != Opcode::Append && keyBank == B && b == a))) {
+                return BytecodeLoadError::BadOperand;
+            }
+
             bool registers = false;
             switch (info.op) {
             case Opcode::GetE:

@@ -218,6 +218,15 @@ Result<LevelAdoption> AdoptPreparedLevel(World& world, PreparedLevel&& prepared)
         result.orphanedReferences = static_cast<uint32>(count);
     }
 
+    // 다른 셀과 이어진 참조를 잇는다(Docs/Design/ScriptRuntime/52-EI4e.ko.md 52.2절). 못 이은
+    // 참조는 null이라 편입 실패가 아니다.
+    if (auto linked = world.AdoptEntityLinks(result.level); !linked) {
+        Log::Error(LogLevelAdopt,
+                   "Level {Level} could not connect its references to other streaming cells: "
+                   "{Error}",
+                   checks.level.value, linked.Error());
+    }
+
     // 게임이 만들었던 Actor를 되살린다(Docs/Design/SaveGame.ko.md 7.1절 SV-D30). 레벨 스크립트가 볼
     // 수 있게 그보다 먼저 한다.
     world.RestoreSpawnedActors(result.level);

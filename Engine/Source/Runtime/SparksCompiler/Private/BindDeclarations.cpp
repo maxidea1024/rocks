@@ -1755,6 +1755,13 @@ void NameBinder::CheckInheritedNames(uint32 module) noexcept {
                  ++event) {
                 checkName(classSymbol, base, schema.Text(schema.Events()[event].name));
             }
+
+            // host가 정의하는 선언 파일이 더한 멤버다.
+            for (uint32 member = firstExtensionMember_; member < endExtensionMember_; ++member) {
+                if (c.symbols_[member].owner == base) {
+                    checkName(classSymbol, base, c.symbols_[member].name);
+                }
+            }
         }
     }
 }

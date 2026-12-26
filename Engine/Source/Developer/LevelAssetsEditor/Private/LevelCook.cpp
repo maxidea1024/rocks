@@ -12,6 +12,8 @@
 #include <Core/Text/NamePool.h>
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
+#include <AssetDatabase/ScriptClassTags.h>
+#include <WorldBodyEditor/WorldBodyClassUses.h>
 
 #include "LevelComponentCook.h"
 #include "LevelCookParts.h"
@@ -254,6 +256,27 @@ CookDependencyRule LevelCookProcessor::ClassifyCookDependency(
     return CookDependencyRule::Default;
 }
 
+Result<void> LevelCookProcessor::AppendCookDependencies(const AssetIndexEntry& entry,
+                                                        Array<AssetId>& out) const noexcept {
+    if (scriptClasses_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 해석하지 못한 태그 값은 여기서 보지 않는다(cookKey가 그 수를 담고 본문 해석이 판정한다).
+    Array<TypeId> bodyTypes(out.GetAllocator());
+    if (auto listed = AppendTypeTags(entry, LevelBodyTypeTagKey, bodyTypes); !listed) {
+        return Result<void>::Failure(listed.Error());
+    }
+
+    for (const TypeId& type : bodyTypes) {
+        if (auto appended = scriptClasses_->AppendClassAssets(type, out); !appended) {
+            return appended;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     if (context.allocator == nullptr || context.registry == nullptr || context.entry == nullptr ||
         context.index == nullptr || context.hooks == nullptr || context.dependencies == nullptr ||
@@ -315,6 +338,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         }
 
         streaming.enabled = level.streaming;
+        streaming.scripts = scriptClasses_;
         if (level.streaming) {
             editorLighting = level.lightingData.asset;
         } else if (auto copied = values.lightingData.TryAssign(level.lightingData); !copied) {
@@ -429,6 +453,8 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     // (07-ComponentData.ko.md 7.4절 — 임시 Registry의 실린 노드).
     LevelBodyEncodeResult cooked(allocator);
     Array<Guid> placementEntities(allocator);
+    // 주 본문의 배치가 만들 수 있는 타입이다(Sparks 공급이 있을 때만 모은다).
+    Array<TypeId> placementTypes(allocator);
     // 셀 본문이다(셀 번호 순 — 쿠킹 패키지를 다 쓸 때까지 bulk가 byte를 빌린다).
     Array<level_detail::LevelRecodePart> parts(allocator);
     {
@@ -443,6 +469,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         placements.hooks = context.hooks;
         placements.softValues = &placementSoft;
         placements.entityValues = &placementEntities;
+        placements.classTypes = scriptClasses_ != nullptr ? &placementTypes : nullptr;
         level_detail::LevelRecodeComponentData componentData;
         componentData.locate = &level_detail::LocateLevelComponentRows;
         componentData.cook = &level_detail::CookLevelComponentRows;
@@ -458,8 +485,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
             allocator, registry, context.entry->id, editorBytes.Value(),
             WorldBodyTables{values.types.View(), values.subobjects.View()},
             LevelCookRegistryContext, "cooking", cooked, report, &placements, nullptr,
-            cookComponents ? &componentData : nullptr, &cells,
-            FindLevelScriptRegistryBinder(context.hooks));
+            cookComponents ? &componentData : nullptr, &cells);
         if (!recoded) {
             // 배치 쿠커가 둔 진단은 그대로 둔다(본문 진단이 없을 때).
             if (report.code == AssetDiagnosticCode::None && context.failure != nullptr &&
@@ -492,6 +518,13 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     }
 
     {
+        // 본문에 들었거나 본문이 고른 Sparks 클래스가 함수에서 쓰는 에셋도 함께 상주한다
+        // (SparksRelease 4.1절·4.1.1절).
+        if (auto added = reader.AddScriptAssets(scriptClasses_, placementTypes.View(), cooked);
+            !added) {
+            return added;
+        }
+
         level_detail::LevelCookReferences references(allocator);
         if (auto read = reader.Read(cooked.softUses.View(), references); !read) {
             return read;
@@ -710,14 +743,14 @@ Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
     }
 
     Array<TypeId> bodyTypes(*allocator_);
-    auto invalid = AppendWorldBodyTagTypes(entry, LevelBodyTypeTagKey, bodyTypes);
+    auto invalid = AppendTypeTags(entry, LevelBodyTypeTagKey, bodyTypes);
     if (!invalid) {
         return Result<bool>::Failure(invalid.Error());
     }
 
     uint32 invalidTypes = invalid.Value();
     for (const AssetIndexEntry* level : embedded) {
-        auto more = AppendWorldBodyTagTypes(*level, LevelBodyTypeTagKey, bodyTypes);
+        auto more = AppendTypeTags(*level, LevelBodyTypeTagKey, bodyTypes);
         if (!more) {
             return Result<bool>::Failure(more.Error());
         }
@@ -762,44 +795,11 @@ Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
         return Result<bool>::Failure(written.Error());
     }
 
-    // Sparks 클래스 입력(03-SaveLoad.ko.md 3.7절 LP8a): 본문 형마다 공급이 쓴 byte의 digest다.
-    // Sparks 클래스가 하나라도 있을 때만 목록을 쓴다(없으면 공급이 없을 때와 같은 키). 길이 표지
-    // 없이 빠질 수 있는 구간이라 늘 키의 마지막이다(뒤에 입력을 더하면 framing이 필요하다).
-    if (scriptClassKeys_ != nullptr) {
-        Array<ContentHash> classKeys(*allocator_);
-        Array<TypeId> classTypes(*allocator_);
-        for (const TypeId& type : bodyTypes) {
-            NuggetKeyWriter part;
-            auto scripted = scriptClassKeys_->WriteClassKey(part, type);
-            if (!scripted) {
-                return Result<bool>::Failure(scripted.Error());
-            }
-
-            if (!scripted.Value()) {
-                continue;
-            }
-
-            auto digest = part.Finish();
-            if (!digest) {
-                return Result<bool>::Failure(digest.Error());
-            }
-
-            if (auto pushed = classTypes.TryPushBack(type); !pushed) {
-                return Result<bool>::Failure(pushed.Error());
-            }
-
-            if (auto pushed = classKeys.TryPushBack(digest.Value()); !pushed) {
-                return Result<bool>::Failure(pushed.Error());
-            }
-        }
-
-        if (!classTypes.IsEmpty()) {
-            writer.WriteList(classTypes.Size());
-            for (usize at = 0; at < classTypes.Size(); ++at) {
-                writer.WriteGuid(classTypes[at]);
-                writer.WriteDigest(classKeys[at]);
-            }
-        }
+    // Sparks 클래스 입력(03-SaveLoad.ko.md 3.7절 LP8a)이다(rows_.Write가 bodyTypes를 중복 없이
+    // 줄였다).
+    if (auto written = WriteScriptClassKeys(writer, scriptClasses_, bodyTypes.View(), *allocator_);
+        !written) {
+        return Result<bool>::Failure(written.Error());
     }
 
     return Result<bool>::Success(true);

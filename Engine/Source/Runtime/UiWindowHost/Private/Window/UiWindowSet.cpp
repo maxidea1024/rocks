@@ -619,7 +619,7 @@ Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
     // 시스템 모달 task 동안은 그리지 않는다(입력을 끌 수 없는 플랫폼의 재진입 — STD59).
     host.window_->SetLiveResizeHandler(
         platform::Window::LiveResizeHandler::CreateLambda([this, source = &host]() noexcept {
-            if (!systemModal_) {
+            if (!systemModal_ && !holding_) {
                 RenderNow(*source);
             }
         }));
@@ -727,7 +727,17 @@ Result<bool> UiWindowSet::Update(UiWindow& host, UiDrawBuffer& buffer) noexcept 
     ROCKS_ON_SCOPE_EXIT {
         host.updating_ = false;
     };
-    // 모달 프레임 동안 쥐어 둔 창 상태 이벤트가 먼저다(33.17절 — 그 뒤에 온 입력보다 앞선다).
+    // 게임 스레드가 프레임 가운데에서 멈춰 있다(HoldFrames). 모달이 막은 창도 같다: 모달을 앞으로
+    // 가져오는 일과 닫기 요청은 정지 뒤의 갱신이 처리한다.
+    if (holding_) {
+        RouteHeldInput(host);
+        return host.liveResizeError_ != ErrorCode::None
+                   ? Result<bool>::Failure(host.liveResizeError_)
+                   : Render(host, true, buffer);
+    }
+
+    // 모달 프레임 동안 쥐어 둔 창 상태 이벤트가 먼저다(33.17절 — 그 뒤에 온 입력보다 앞선다). 정지
+    // 중에 미룬 이벤트도 여기에 있다.
     for (const input::InputEvent& held : host.held_) {
         (void)host.queue_.Push(held);
     }
@@ -749,6 +759,8 @@ Result<bool> UiWindowSet::Update(UiWindow& host, UiDrawBuffer& buffer) noexcept 
         }
 
         events = FilterBlockedInput(events);
+    } else if (!host.heldPresses_.IsEmpty()) {
+        events = FilterHeldReleases(host, events);
     }
 
     host.wasActive_ = active;
@@ -1240,6 +1252,22 @@ bool UiWindowSet::HandleOsFileDrag(UiWindow& window, platform::OsFileDragPhase p
         return false;
     }
 
+    // 정지 동안도 받지 않는다(놓기는 임포트를 시작하고 바로 그리기는 World를 갱신한다). 끌기가
+    // 끝났으면 세션만 끝낸다(대상 요소에는 끌기가 나갔다고 알린다).
+    if (holding_) {
+        if (phase == platform::OsFileDragPhase::Leave || phase == platform::OsFileDragPhase::Drop) {
+            window.osFileDragSession_ = false;
+            window.app_.LeaveExternalDrag();
+            if (auto cleared = window.osFileDrag_->SetPaths({}); !cleared) {
+                Log::Warning(LogUiWindowHost,
+                             "The dragged file paths could not be cleared: {Error}",
+                             ErrorCodeName(cleared.Error()));
+            }
+        }
+
+        return false;
+    }
+
     const Vec2 point{static_cast<float>(position.x), static_cast<float>(position.y)};
     Application& app = window.app_;
     const bool sessionBefore = app.IsExternalDragging();
@@ -1389,7 +1417,9 @@ Result<bool> UiWindowSet::Step() noexcept {
     // 거리장 생성 Task를 거두고 반영한다(49.2절 UO1b4 — 반영했으면 이번 Step에서 모든 창을 그린다).
     PumpFontDistanceFields();
     // 창 집합을 바꿔도 되는 자리다(33.16절 — 아직 창을 돌지 않는다).
+    frameUpdating_ = true;
     frameUpdate_.ExecuteIfBound();
+    frameUpdating_ = false;
     bool painted = false;
     // 앞 Step이 오류로 끝났으면 쌓인 대상이 남아 있다(지금은 없을 수 있는 창의 batch를 가리킨다).
     frame_.Clear();
@@ -1528,16 +1558,16 @@ Result<void> UiWindowSet::CaptureWindow(UiWindow& window, Array<uint8>& rgba, ui
     ROCKS_ON_SCOPE_EXIT {
         renderer_.ReleaseTexture(target.Value());
     };
-    frame_.Clear();
+    // 멈춘 프레임에서도 부르므로 Step의 공용 버퍼를 쓰지 않는다.
+    UiDrawBuffer buffer(allocator_);
     const LinearColor background = window.app_.Theme().Get(ThemeSlot::Background);
     auto added =
-        frame_.AddOffscreen(target.Value(), targetWidth, targetHeight, background, window.batch_);
+        buffer.AddOffscreen(target.Value(), targetWidth, targetHeight, background, window.batch_);
     if (!added) {
-        frame_.Clear();
         return added;
     }
 
-    if (auto drawn = DrawFrame(frame_); !drawn) {
+    if (auto drawn = DrawFrame(buffer); !drawn) {
         return drawn;
     }
 

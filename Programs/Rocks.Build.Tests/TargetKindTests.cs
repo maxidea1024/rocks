@@ -39,6 +39,7 @@ internal static class TargetKindTests
         Check(new TargetKind(TargetType.Server).Defines.All(define => arguments.Contains((request.Toolchain.Platform == NativePlatform.Windows ? "/D" : "-D") + define)),
             "the target compile arguments carry the target macros: " + string.Join(" ", arguments));
         pass("target kinds: reserved ROCKS_WITH_ prefix and target-wide compile arguments");
+        ScriptPolicyTests.Run(request, pass);
 
         // Base/Compiler.h 검사: 빌드가 넘긴 값을 번역 단위가 지우거나 바꾸면 #error다(기본값 없음 — 정의 누락, 0·1 밖, 에디터 코드에 에디터
         // 데이터 없음, 서버·클라이언트 둘 다 없음). 저장소 헤더를 그대로 컴파일한다.

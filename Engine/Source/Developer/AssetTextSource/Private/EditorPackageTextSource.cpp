@@ -17,7 +17,6 @@
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAsset.h>
 #include <LevelAssets/LevelBody.h>
-#include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <LocalizationTools/AssetTextGather.h>
 #include <Object/ObjectAccessContext.h>
 #include <Prefab/PrefabAsset.generated.h>
@@ -152,7 +151,6 @@ struct PackageGatherRun {
     EditorPackageSet& set;
     PrefabArchetypeCache& cache;
     PrefabEditorArchetypes& archetypes;
-    const LevelScriptRegistryBinder* binder = nullptr;
     const TextSyncAssetEntry& entry;
     StringView asset;
     AssetTextGatherResult& out;
@@ -339,7 +337,6 @@ struct PackageGatherRun {
         input.names = &names;
         input.bytes = bytes.Value();
         input.tables = WorldBodyTables{bodyTypes.View(), bodySubobjects.View()};
-        input.binder = binder;
         input.levelPlacements = &placements;
         input.asset = asset;
         input.file = entry.file.View();
@@ -468,7 +465,6 @@ struct PackageGatherRun {
         input.bytes = bytes;
         input.tables = WorldBodyTables{bodyTypes.View(), bodySubobjects.View()};
         input.prefabNodes = nodes.View();
-        input.binder = binder;
         input.asset = asset;
         input.file = entry.file.View();
         if (auto gathered = GatherWorldBodyTexts(input, out); !gathered) {
@@ -570,10 +566,10 @@ struct PackageGatherRun {
 } // namespace
 
 EditorPackageTextSource::EditorPackageTextSource(TypeRegistry& types, NamePool& names,
-                                                 const ProjectLayout& layout, AssetService& service,
-                                                 const AssetTypeHookTable* hooks) noexcept
+                                                 const ProjectLayout& layout,
+                                                 AssetService& service) noexcept
     : types_(&types), names_(&names), layout_(&layout), service_(&service),
-      binder_(FindLevelScriptRegistryBinder(hooks)), cache_(detail::AssetTextSourceAllocator()) {
+      cache_(detail::AssetTextSourceAllocator()) {
     archetypes_.set = &service.Packages();
     archetypes_.cache = &cache_;
     archetypes_.types = &types;
@@ -698,8 +694,7 @@ Result<void> EditorPackageTextSource::GatherAsset(const TextSyncAssetEntry& entr
         (void)before.TryPushBack(set.At(index).id);
     }
 
-    PackageGatherRun run{*types_, *names_, set, cache_, archetypes_, binder_,
-                         entry,   asset,   out, {},     {}};
+    PackageGatherRun run{*types_, *names_, set, cache_, archetypes_, entry, asset, out, {}, {}};
     auto gathered = run.Gather();
 
     // 이번에 연 패키지의 원형을 캐시에서 지운 뒤 닫는다(닫힌 패키지의 원형을 남기지 않는다).

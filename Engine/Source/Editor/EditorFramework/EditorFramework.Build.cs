@@ -44,11 +44,13 @@ public sealed class EditorFramework : EngineModuleRules
     // section 32.122 d1-D2).
     // ScriptGame and ScriptWorld: Tryout runs the project's Sparks program through the ScriptGame engine subsystem, and ScriptWorld offers the
     // script World service to the World catalog of the host closure (Docs/Design/ScriptRuntime/35-EI6f.ko.md section 32.93 f-D1).
+    // ScriptDebug: the shell keeps the Sparks debugger channel open and Tryout binds its scripts to it (Docs/Design/SparksDebugger.ko.md
+    // section 5.3). Rocks Strata has no Release configuration, so no Release executable links it.
     // SaveGame: Tryout stores saves in the project's Saved/SaveGames folder (Docs/Design/SaveGame.ko.md section 8.3).
     // WorldSave: Tryout worlds keep the state of levels and cells that leave and come back; the module offers its subsystem to the World
     // catalog (Docs/Design/SaveGame.ko.md section 7).
-    // ScriptLevelHooks: level copies (LP7 duplicate, new level, Tryout encoding) bind the Sparks classes of the level editor program through a
-    // registry binder in the shell asset hook table (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md section 32.129 c-D3).
+    // ScriptLevelHooks: the shell links the level editor program with the authoring index lookup (ScriptAssetIndexLookup). ScriptGame also gives
+    // the registry binder that lets level and prefab copies make Sparks class objects (Docs/Design/ScriptRuntime/54-EI11.ko.md section 54.3).
     // RenderGraph: the texture preview draws one full screen pass for each preview (Docs/Design/TextureEditor.ko.md section 7.2).
     // Ignis and StaticLightingWorld: the shell installs the baked lighting validity check over the asset session's packages and updates the lighting
     // registry of the editing World and the Tryout Worlds (Docs/Design/Ignis section 14.9.10, IG4b3).
@@ -60,7 +62,7 @@ public sealed class EditorFramework : EngineModuleRules
         [
             "EditorAssetSourceHost", "EngineAssets", "ToolFontSet", "UiWindowHost", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader", "AssetDatabase", "HostConfig",
             "ProductAssetHooks", "ProductAssetImporters", "TextureTools", "AssetRuntime", "LevelAssets",
-            "Projects", "SparksDictionaryExport", "Tags", "InputActions", "TextCatalog", "Gameplay", "GameFeatures", "ScriptGame", "ScriptWorld", "ScriptLevelHooks", "SaveGame", "WorldSave",
+            "Projects", "SparksDictionaryExport", "Tags", "InputActions", "TextCatalog", "Gameplay", "GameFeatures", "ScriptDebug", "ScriptGame", "ScriptWorld", "ScriptLevelHooks", "SaveGame", "WorldSave",
             "SourceCodeAccess", "WorldIntegration", "Ignis", "StaticLightingWorld", "RenderGraph",
             "AssetNugget", "AssetCooker", "TargetProfiles", "MaterialCook", "ShaderCore", "RasterCodec", "ContentHashing",
         ];

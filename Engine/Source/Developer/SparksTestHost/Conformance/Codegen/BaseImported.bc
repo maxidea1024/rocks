@@ -5,26 +5,39 @@ profile full
 content c87ad4602bfd03f0dcb649e9d1715412f1ab2becf610249bdeef82b140098899
 interface 68e3e5f2ee0cd434a35b7ad8f583c08499e022c889f57132fef1a75f26e2d460
 t0 = "Fixture.Step"
-t1 = "Fixture.Interact"
-t2 = "Fixture.Press"
-t3 = "Fixture"
-t4 = "ScriptableComponent"
-t5 = "sparks 0.4.0"
-t6 = "Base"
+t1 = "this"
+t2 = "Fixture"
+t3 = "count"
+t4 = "int"
+t5 = "Fixture.Interact"
+t6 = "by"
+t7 = "Actor"
+t8 = "Fixture.Press"
+t9 = "ScriptableComponent"
+t10 = "sparks 0.4.0"
+t11 = "Base"
 class0 = Fixture : ScriptableComponent s0 r0 b0 base 5a7e0000000000000000000000000007
 
 function Fixture.Step  scalar=2/2 ref=1/1 buf=0/0 params=1/1/0 returns sx1
   body 8fe0df950e83e02e78c46c1aa2c5aa3569836f2aa0bfcb8f30aebce97eb91e3e
+  param count: int  s0  0000..0003
+  param this: Fixture  r0  0000..0003
+  @3:9
   0000  LOADI  s1, 1    ; 3:24
   0001  ADD.I64  s1, s0, s1    ; 3:16
   0002  RET  s1 x1    ; 3:9
 
 function Fixture.Interact  scalar=0/0 ref=2/2 buf=0/0 params=0/2/0 returns sx0
   body ee2c5538c0aaa2f9b482c8f879699efc076750794795e7024c60a32ff13ca170
+  param this: Fixture  r0  0000..0001
+  param by: Actor  r1  0000..0001
+  @8:5
   0000  RET  -    ; 8:5
 
 function Fixture.Press  scalar=0/0 ref=1/1 buf=0/0 params=0/1/0 returns sx0
   body dfa5ca27d90c9c72a5dafe8f858dd05d80713d74600ccf4d9c4f9b78e052f7b2
+  param this: Fixture  r0  0000..0001
+  @11:5
   0000  RET  -    ; 11:5
 == Game/Main.spark
 module "Main"
@@ -35,14 +48,17 @@ interface 439d4d7a545d70c2271d02e2505cc4127073eb89af544c78dcc1238531c1fc57
 t0 = "Door.Step"
 t1 = "x,i64>i64"
 t2 = "Base:Fixture.Step"
-t3 = "Door"
-t4 = "Base:Fixture"
-t5 = "x>void"
-t6 = "Press"
-t7 = "x,x>void"
-t8 = "Interact"
-t9 = "sparks 0.4.0"
-t10 = "Main"
+t3 = "this"
+t4 = "Door"
+t5 = "count"
+t6 = "int"
+t7 = "Base:Fixture"
+t8 = "x>void"
+t9 = "Press"
+t10 = "x,x>void"
+t11 = "Interact"
+t12 = "sparks 0.4.0"
+t13 = "Main"
 ref0 = import Base:Fixture.Step args "x,i64>i64"
 class0 = Door : Base:Fixture s0 r0 b0
   native interface owner 5a7e0000000000000000000000000032 function 5a7e0000000000000000000000000321 -> (inherited) "x>void" member Press
@@ -52,6 +68,9 @@ class0 = Door : Base:Fixture s0 r0 b0
 
 function Door.Step  scalar=3/4 ref=1/2 buf=0/0 params=1/1/0 returns sx1
   body 0ae5d43cf8a9d15e9752b06939b6c2961c8e77d441c25892fc0b0dbca99e8fc4
+  param count: int  s0  0000..0007
+  param this: Door  r0  0000..0007
+  @7:9
   0000  MOV.R  r1, r0    ; 7:16
   0001  MOV.S  s3, s0    ; 7:16
   0002  CALL  ref0    ; 7:16

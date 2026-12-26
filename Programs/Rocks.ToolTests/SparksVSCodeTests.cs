@@ -58,7 +58,8 @@ internal static class SparksVSCodeTests
         Verify.Equal("^" + Text(manifest.GetProperty("devDependencies"), "@types/vscode"), Text(manifest.GetProperty("engines"), "vscode"),
             "@types/vscode matches the engine floor");
         string[] activation = Strings(manifest.GetProperty("activationEvents"));
-        Verify.That(activation.Contains("onLanguage:sparks") && activation.Contains("workspaceContains:**/SparksPackage.json5"), "activation events");
+        Verify.That(activation.Contains("onLanguage:sparks") && activation.Contains("workspaceContains:**/SparksPackage.json5") &&
+            activation.Contains("onDebugResolve:sparks"), "activation events");
 
         // main은 tsconfig의 outDir 아래 src/extension.ts의 출력이다.
         JsonElement tsconfig = ReadJson(ExtensionPath(root, "tsconfig.json")).GetProperty("compilerOptions");
@@ -91,15 +92,40 @@ internal static class SparksVSCodeTests
         Verify.Equal("off", trace.GetProperty("default").GetString(), "trace default");
         Verify.Equal(3, properties.EnumerateObject().Count(), "no other settings");
 
-        JsonElement command = Single(contributes.GetProperty("commands"), "command");
+        JsonElement commands = contributes.GetProperty("commands");
+        Verify.Equal(2, commands.GetArrayLength(), "command count");
+        JsonElement command = commands[0];
         Verify.Equal("sparks.restartServer", Text(command, "command"), "restart command");
         Verify.Equal("Restart Language Server", Text(command, "title"), "restart command title");
         Verify.Equal("Sparks", Text(command, "category"), "restart command category");
+        Verify.Equal("sparks.pickProcess", Text(commands[1], "command"), "process picker command");
+
+        Debugger(contributes);
 
         JsonElement defaults = contributes.GetProperty("configurationDefaults").GetProperty("[sparks]");
         Verify.That(defaults.GetProperty("editor.insertSpaces").GetBoolean(), "spaces (official format)");
         Verify.Equal(4, defaults.GetProperty("editor.tabSize").GetInt32(), "indent width (official format)");
         Verify.That(defaults.GetProperty("editor.semanticHighlighting.enabled").GetBoolean(), "semantic highlighting on");
+    }
+
+    // 디버거 항목(Docs/Design/SparksDebugger.ko.md 7절)이 어댑터가 읽는 attach 인자와 맞는지 본다.
+    private static void Debugger(JsonElement contributes)
+    {
+        Verify.Equal("sparks", Text(Single(contributes.GetProperty("breakpoints"), "breakpoint language"), "language"), "breakpoint language");
+        JsonElement debugger = Single(contributes.GetProperty("debuggers"), "debugger");
+        Verify.Equal("sparks", Text(debugger, "type"), "debugger type");
+        Verify.That(Strings(debugger.GetProperty("languages")).SequenceEqual(["sparks"]), "debugger language");
+        Verify.Equal("sparks.pickProcess", Text(debugger.GetProperty("variables"), "PickProcess"), "process picker variable");
+        JsonElement requests = debugger.GetProperty("configurationAttributes");
+        Verify.That(requests.EnumerateObject().Select(request => request.Name).SequenceEqual(["attach"]), "attach is the only request");
+        Verify.That(requests.GetProperty("attach").GetProperty("properties").EnumerateObject().Select(property => property.Name)
+            .SequenceEqual(["processId", "allProcesses", "workspaceFolders", "schemas"]), "attach arguments");
+        foreach (JsonElement configuration in debugger.GetProperty("initialConfigurations").EnumerateArray()
+            .Concat(debugger.GetProperty("configurationSnippets").EnumerateArray().Select(snippet => snippet.GetProperty("body"))))
+        {
+            Verify.Equal("sparks", Text(configuration, "type"), "configuration type");
+            Verify.Equal("attach", Text(configuration, "request"), "configuration request");
+        }
     }
 
     private static void DependenciesArePinned(string root)

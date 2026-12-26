@@ -36,9 +36,9 @@ constexpr StringView SchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
 { "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
 { "name": "WorldService", "id": @{WorldService}, "kind": "object", "scriptExtensible": true },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "events": [
-  { "name": "GameStarted", "id": @{ScriptWorldContext.gameStarted} } ], "functions": [
-  { "name": "Service", "id": @{ScriptWorldContext:Service}, "typeParameters": [ { "name": "T", "constraint": "WorldService" } ], "returns": "T", "pure": true } ] }
+{ "name": "World", "id": @{World}, "kind": "object", "events": [
+  { "name": "GameStarted", "id": @{World.gameStarted} } ], "functions": [
+  { "name": "Service", "id": @{World:Service}, "typeParameters": [ { "name": "T", "constraint": "WorldService" } ], "returns": "T", "pure": true } ] }
 ] })";
 
 // service는 모듈 안 클래스 순으로 만든다(19.5절 f2b-D3). Tally의 Awake는 앞서 만든 Score를 찾아

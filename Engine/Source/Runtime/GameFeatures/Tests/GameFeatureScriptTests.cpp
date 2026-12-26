@@ -25,8 +25,8 @@ constexpr StringView FeatureScriptSchema =
 { "name": "GameFeatureState", "id": @{GameFeatureState}, "kind": "enum", "cases": [ "Installed", "Registered", "Loaded", "Active" ] },
 { "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
 { "name": "ScriptWorldSystem", "id": @{ScriptWorldSystem}, "kind": "object" },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "functions": [
-  { "name": "System", "id": @{ScriptWorldContext:System}, "typeParameters": [ { "name": "T", "constraint": "ScriptWorldSystem" } ], "returns": "T", "pure": true } ] },
+{ "name": "World", "id": @{World}, "kind": "object", "functions": [
+  { "name": "System", "id": @{World:System}, "typeParameters": [ { "name": "T", "constraint": "ScriptWorldSystem" } ], "returns": "T", "pure": true } ] },
 { "name": "GameFeatureSystem", "id": @{GameFeatureSystem}, "kind": "object", "base": "ScriptWorldSystem", "events": [
   { "name": "StateChanged", "id": @{GameFeatureSystem.stateChanged}, "parameters": [ { "name": "feature", "type": "string" }, { "name": "state", "type": "GameFeatureState" } ] },
   { "name": "Failed", "id": @{GameFeatureSystem.failed}, "parameters": [ { "name": "feature", "type": "string" }, { "name": "state", "type": "GameFeatureState" } ] } ], "functions": [

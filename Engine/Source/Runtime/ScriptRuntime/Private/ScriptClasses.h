@@ -191,6 +191,9 @@ struct ScriptOwnedComponent {
     // VM instance Ref 자리(기반 사슬 위치 — hook이 subobject handle을 둔다)와 캡처 초안 번호다.
     uint32 refLocation = 0;
     uint32 draft = sparks::NoBytecodeIndex;
+    // 등록이 넣은 기본 뿌리다(f9-D2 — DefaultSceneRootId). 스크립트 선언이 아니라 VM 자리와 캡처
+    // 초안이 없다(둘 다 NoBytecodeIndex).
+    bool defaultRoot = false;
 };
 
 // 클래스 기록의 자기 메서드 하나다(가상 호출 대상 표 — 33.8.14): 메서드 이름(모듈 문자열)과 그

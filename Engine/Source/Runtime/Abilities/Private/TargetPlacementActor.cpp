@@ -18,7 +18,7 @@ TargetPlacementActor::~TargetPlacementActor() noexcept {
 }
 
 Result<void> TargetPlacementActor::CheckSettings() const noexcept {
-    if (!rotation.IsFinite() || (previewMaterial.IsNull() && !blockedMaterial.IsNull())) {
+    if (!placedRotation.IsFinite() || (previewMaterial.IsNull() && !blockedMaterial.IsNull())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -64,7 +64,7 @@ void TargetPlacementActor::OnAim() noexcept {
         preview_, [](const Actor& preview) noexcept { return preview.RootComponent(); });
     (void)world.With<SceneComponent>(
         root ? root.Value() : ObjectHandle{}, [&](SceneComponent& scene) noexcept {
-            return scene.SetWorldLocationAndRotation(AimLocation(), rotation.ToQuaternion());
+            return scene.SetWorldLocationAndRotation(AimLocation(), placedRotation.ToQuaternion());
         });
     if (!previewMaterial.IsNull()) {
         const bool blocked = !blockedMaterial.IsNull() && !CanConfirm();

@@ -254,6 +254,7 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 - 개정 85(2026-12-25): AB11을 구현했다. 연출은 사본과 `Cue` 묶음을 함께 바꾸고, 바꾼 옛 사본을 World가 끝날 때까지 쥔다(3.7절).
 - 개정 86(2026-12-25): AB11의 리뷰를 반영했다(3.7절).
 - 개정 87(2026-12-26): 게임플레이 디버거의 `Abilities` 항목을 더했다([게임플레이 디버거](../GameplayDebugger/04-SystemCategories.ko.md) 4.3절). 모듈이 `GameplayDebugger`에 비공개로 기댄다.
+- 개정 88(2026-12-26): `TargetPlacementActor::rotation`을 `placedRotation`으로 바꿨다. Sparks가 `Actor.Rotation`(Actor 자신의 방향)을 노출하면서 이름이 겹쳤다.
   - 다른 에셋의 쿠킹이 남아 저장이 끝나지 않은 동안 읽은 연출의 이펙트가 옛것으로 남지 않는다.
   - 처음 쓸 때 읽지 못한 이펙트의 오류를 두 번 남기지 않는다.
   - 시작마다 객체를 만드는 Sparks 능력도 스크립트가 돌아온 뒤에 바꾼다.

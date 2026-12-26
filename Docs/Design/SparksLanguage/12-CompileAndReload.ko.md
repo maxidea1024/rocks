@@ -129,6 +129,8 @@
 
 두 정책은 빌드 상수다. `Off`이면 해당 기능을 링크하지 않고, `DevOnly`·`On` 안에서 실제로 켜는 것은 `BootCVar`(`sparks.eval.enabled`, `sparks.modules.enabled`)다. 스크립팅 backend 선택(§12.5)과는 독립이다 — AOT 구성에서도 eval·외부 모듈은 VM으로 실행한다.
 
+개발 구성(`Debug`·`Development`)의 기본은 둘 다 `DevOnly`다. 값은 게임 타깃의 규칙(`ScriptEval`, `ExternalModules`)에서 정하고 실행 파일의 `BuildInfo`에 실린다([출시](../SparksRelease.ko.md) 6절).
+
 `Off` target에는 컴파일러를 링크하지 않는다. JIT가 아니므로 실행 가능한 메모리를 할당하지 않으며, 마켓 판단 대상은 다운로드한 코드로 기능을 변경하는 것을 제한하는 규정이다(App Store 2.5.2).[R31] 콘솔 규정은 공개 자료로 확인하지 못하였다.
 
 ### 12.7 eval·외부 모듈의 수명

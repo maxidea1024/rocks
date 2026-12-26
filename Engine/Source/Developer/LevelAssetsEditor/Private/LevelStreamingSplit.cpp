@@ -158,6 +158,10 @@ private:
 
         const Level& level = *owner.Value();
         for (const LevelExpandedReference& row : level.ExpandedReferences()) {
+            if (IsLooseReferenceRow(registry_, access_, row)) {
+                continue;
+            }
+
             if (auto pushed = referrers_.TryPushBack(row.referrer.Handle()); !pushed) {
                 return pushed;
             }
@@ -392,7 +396,9 @@ private:
             }
 
             targets.Clear();
-            if (auto collected = CollectActorReferences(registry_, access_, actor, targets);
+            // 느슨한 참조는 본문이 갈라져도 행으로 남는다(SplitLevelForCells).
+            if (auto collected = CollectActorReferences(registry_, access_, actor, targets,
+                                                        LooseReferences::Skip);
                 !collected) {
                 return collected;
             }
@@ -717,7 +723,7 @@ private:
     ObjectHandle script_;
     Array<ObjectHandle> actors_;
     Array<PlacementFact> placements_;
-    // 펼친 노드 참조 행의 참조하는 객체다.
+    // 펼친 노드 참조 행의 참조하는 객체다(느슨한 행 제외).
     Array<ObjectHandle> referrers_;
     // 맵 층 에셋과 그 종류다(같은 순서).
     Array<AssetId> layerAssets_;

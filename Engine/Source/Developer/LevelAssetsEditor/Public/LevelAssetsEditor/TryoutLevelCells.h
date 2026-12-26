@@ -16,7 +16,6 @@
 namespace rocks {
 
 class EditorPackageSet;
-class LevelScriptRegistryBinder;
 class AssetTypeHookTable;
 
 // 나눈 셀이다. 셀 번호는 records의 자리다.
@@ -59,7 +58,7 @@ struct TryoutLevelCells {
 // 접근 오류, 할당 실패. 실패하면 body.streaming은 비고 본문은 그대로다.
 //
 // 사용 예:
-//   auto encoded = EncodeLevelForTryout(allocator, edit, level, binder, body);
+//   auto encoded = EncodeLevelForTryout(allocator, edit, level, body);
 //   if (encoded) {
 //       encoded = EncodeLevelStreamingForTryout(allocator, edit, level, hooks, packages, body);
 //   }
@@ -77,20 +76,19 @@ EncodeLevelStreamingForTryout(Allocator& allocator, World& edit, ObjectHandle le
 //
 // 사용 예:
 //   TryoutLevelCells cells(allocator);
-//   auto map = PrepareTryoutStreamingLevel(allocator, world, body, binder, cells, report, &code);
+//   auto map = PrepareTryoutStreamingLevel(allocator, world, body, cells, report, &code);
 //   ... map을 편입한다 ...
 //   auto cell = PrepareTryoutCell(allocator, world, body, cells, 0, &code);
 ROCKS_LEVELASSETSEDITOR_API Result<PreparedLevel>
 PrepareTryoutStreamingLevel(Allocator& allocator, World& tryout, const TryoutLevelBody& body,
-                            const LevelScriptRegistryBinder* binder, TryoutLevelCells& cells,
-                            TryoutLevelAdoption& report, AssetDiagnosticCode* diagnostic) noexcept;
+                            TryoutLevelCells& cells, TryoutLevelAdoption& report,
+                            AssetDiagnosticCode* diagnostic) noexcept;
 
 // body에서 셀 본문을 다시 뜬다. Cooked 본문은 클래스가 뜰 때와 다르면 읽을 수 없으므로 스크립트를
 // 다시 읽은 뒤에 부른다. 셀 번호와 자리는 그대로다. 오류: PrepareTryoutStreamingLevel의 나누기
 // 오류. 실패하면 cells는 그대로다.
 ROCKS_LEVELASSETSEDITOR_API Result<void> RefreshTryoutCells(Allocator& allocator, World& tryout,
                                                             const TryoutLevelBody& body,
-                                                            const LevelScriptRegistryBinder* binder,
                                                             TryoutLevelCells& cells) noexcept;
 
 // 셀 cell을 편입 전까지 준비한다(PreparedLevel::StreamingCell()이 cell). native 편집 데이터를 읽지

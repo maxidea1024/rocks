@@ -194,8 +194,8 @@ struct WorldBodyEncodeOptions {
 // EncodeWorldBody의 결과다.
 struct WorldBodyEncodeResult {
     explicit WorldBodyEncodeResult(Allocator& allocator) noexcept
-        : bytes(allocator), description(allocator), softUses(allocator), externals(allocator),
-          nodes(allocator) {
+        : bytes(allocator), description(allocator), softUses(allocator), classUses(allocator),
+          externals(allocator), nodes(allocator) {
     }
 
     // graph v2 본문(NodeTable 있음, BaseOuter 없음).
@@ -204,6 +204,10 @@ struct WorldBodyEncodeResult {
     WorldBodyDescription description;
     // 본문 Soft 값과 쓰임 표지((asset, 경로) byte 순 정렬, 같은 값은 하나).
     Array<WorldBodySoftUse> softUses;
+    // 본문 ClassRef 값이 고른 클래스다(TypeId 순·중복 없음, EditorOnly 위치 제외). 실행 중에 만들
+    // 수 있는 클래스라 쿠킹이 그 클래스의 스크립트 에셋을 함께 상주시킨다(Docs/Design/
+    // SparksRelease.ko.md 4.1.1절).
+    Array<TypeId> classUses;
     // 외부 참조 대상이다(slot − 1 위치 — graph 저장 결과 Externals(), Fixed만 비지 않을 수 있다).
     // 해석은 type을 importTypes로, target이 가리키는 객체를 imports로 준다(16.38.1절 W2).
     Array<GraphExternal> externals;

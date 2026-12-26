@@ -54,6 +54,10 @@ void Pawn::AddMovementInput(const Vec3d& worldDirection, double scale, bool forc
     InternalAddMovementInput(input, force);
 }
 
+void Pawn::AddMovement(const Vec3d& direction) noexcept {
+    AddMovementInput(direction);
+}
+
 Vec3d Pawn::ConsumeMovementInputVector() noexcept {
     // UE ConsumeMovementInputVector(:845).
     const ObjectHandle movement = MovementComponentHandle();

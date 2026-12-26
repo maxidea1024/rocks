@@ -46,6 +46,9 @@ struct VmBuffer {
     uint8 valueSlots = 0;
     uint8 keyBank = 0;
     uint8 keySlots = 0;
+    // 안에 든 버퍼의 최대 중첩 수다(없으면 0). 넣을 때 VmHoldChild가 올리고 내리지 않는다. 다른
+    // 버퍼에 든 버퍼는 참조가 둘 이상이라 고칠 때 복제되므로, 넣은 뒤에 깊어지지 않는다.
+    uint8 depth = 0;
     // 원소 수(문자열은 byte 수, struct는 slot 수, Result는 1 + 값 slot 수).
     uint32 count = 0;
     // 내용 자리의 원소 수(struct는 끝의 Buf slot 수 — 원소 버퍼로 놓는 자리).
@@ -62,6 +65,23 @@ struct VmBuffer {
         return reinterpret_cast<const char*>(this + 1);
     }
 };
+
+// 버퍼 안의 버퍼가 겹칠 수 있는 최대 깊이다. 타입이 있는 소스로는 닿지 않는다(컨테이너 타입을
+// 그만큼 겹쳐 적어야 한다). 외부 bytecode가 끝없이 겹친 값을 만들어 재귀로 훑는 코드의 스택을
+// 넘기지 못하게 한다.
+inline constexpr uint8 MaxBufferDepth = 64;
+
+// child를 다른 버퍼에 넣을 수 있는지다(null은 언제나 된다).
+inline bool VmMayHoldChild(const VmBuffer* child) noexcept {
+    return child == nullptr || child->depth < MaxBufferDepth;
+}
+
+// owner에 child를 넣었다고 적는다(VmMayHoldChild가 참일 때만). child는 owner가 아니어야 한다.
+inline void VmHoldChild(VmBuffer* owner, const VmBuffer* child) noexcept {
+    if (child != nullptr && owner->depth <= child->depth) {
+        owner->depth = static_cast<uint8>(child->depth + 1);
+    }
+}
 
 static_assert(sizeof(VmBuffer) <= VmBufferHeaderBytes, "VmBuffer header grew past its budget size");
 

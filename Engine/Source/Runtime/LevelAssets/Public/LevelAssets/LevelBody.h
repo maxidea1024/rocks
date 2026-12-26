@@ -48,7 +48,7 @@ DescribeLevelBody(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& 
 // EncodeLevelBody의 결과다.
 struct LevelBodyEncodeResult {
     explicit LevelBodyEncodeResult(Allocator& allocator) noexcept
-        : bytes(allocator), description(allocator), softUses(allocator),
+        : bytes(allocator), description(allocator), softUses(allocator), classUses(allocator),
           crossLevelEntities(allocator), nodes(allocator) {
     }
 
@@ -58,6 +58,8 @@ struct LevelBodyEncodeResult {
     WorldBodyDescription description;
     // 본문 Soft 값과 쓰임 표지((asset, 경로) byte 순 정렬, 같은 값은 하나 — 2.4절).
     Array<WorldBodySoftUse> softUses;
+    // 본문 ClassRef 값이 고른 클래스다(WorldBodyEncodeResult::classUses).
+    Array<TypeId> classUses;
     // 다른 Level을 가리키는 SoftEntityId 값의 entity다(이 본문 Actor의 entityGuid가 아닌 null 아닌
     // 값 — 정렬, 중복 없음 — 4.4절 entityLevels의 입력).
     Array<Guid> crossLevelEntities;

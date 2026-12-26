@@ -86,6 +86,8 @@ public static class MetadataRunner
         HashSet<string> entryModules = ModuleDefinitions.EntryModules(plan.Modules);
         List<MetadataModule> runs = order.Where(metadata.ContainsKey).Select(name => metadata[name]).ToList();
         List<NativeModuleInput> imported = order.Select(name => byName[name]).Where(module => module.ImportedMetadata is not null).ToList();
+        // host가 정의하는 Sparks 선언 파일은 리플렉션이 없는 모듈에도 있으므로 생성할 모듈이 없어도 싣는다.
+        HostBindingSchemas.Publish(context, order.Select(name => byName[name]));
         if (runs.Count == 0)
         {
             return 0;

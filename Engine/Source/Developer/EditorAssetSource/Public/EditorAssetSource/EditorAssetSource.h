@@ -58,6 +58,7 @@ namespace rocks {
 
 class AssetDatabaseLock;
 class AssetIndex;
+class EditorSourceTypeUpdater;
 class EditorAssetSourceClient;
 class AssetTypeHookTable;
 class CookProcessorTable;
@@ -101,6 +102,9 @@ struct EditorAssetSourceConfig {
     // Initialize 동안 쥔 에셋 DB 잠금이다(IsHeldFor(layout)이 아니면 InvalidArgument). Initialize
     // 동안만 빌리고 저장하지 않는다(호스트는 Initialize 뒤 바로 놓는다 — RocksStrata 39장 개정 4).
     const AssetDatabaseLock* lock = nullptr;
+    // 일을 넘기기 직전에 types의 타입을 맞추는 쪽이다(null이면 타입이 바뀌지 않는다). 소스보다 오래
+    // 산다(ScriptRuntime 54.6절 11b-D2).
+    EditorSourceTypeUpdater* typeUpdater = nullptr;
     // 소스 패키지 집합의 타입 hook 테이블이다(소스는 저장하지 않지만 집합 규칙상 필수).
     const AssetTypeHookTable* hooks = nullptr;
     const CookProcessorTable* processors = nullptr;

@@ -63,8 +63,8 @@ public:
     // 놓을 물체다. 정해야 한다.
     ROCKS_PROPERTY(Edit, ScriptWritable, Category = "Placement") ClassRef<Actor> placedClass;
     // 미리보기의 방향(도)이다. 조준하는 동안 바꿀 수 있다. 고른 자리에는 방향이 없으므로 능력이 이
-    // 값으로 만든다.
-    ROCKS_PROPERTY(Edit, ScriptWritable, Category = "Placement") Rotator<double> rotation;
+    // 값으로 만든다. Actor 자신의 방향(Sparks `Rotation`)과는 다른 값이다.
+    ROCKS_PROPERTY(Edit, ScriptWritable, Category = "Placement") Rotator<double> placedRotation;
     // 미리보기의 모든 슬롯에 쓸 머티리얼이다. 비면 물체의 것을 그대로 쓴다.
     ROCKS_PROPERTY(Edit, Category = "Placement") SoftObjectRef<Object> previewMaterial;
     // 놓을 수 없는 자리일 때 쓸 머티리얼이다. 비면 previewMaterial이다. previewMaterial이 있어야

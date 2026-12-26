@@ -18,7 +18,7 @@ namespace rocks {
 //
 // 사용 예(처리기 WriteDerivedKey):
 //   Array<TypeId> bodyTypes(allocator);
-//   auto invalid = AppendWorldBodyTagTypes(entry, LevelBodyTypeTagKey, bodyTypes);
+//   auto invalid = AppendTypeTags(entry, LevelBodyTypeTagKey, bodyTypes);
 //   if (auto written = rows_.Write(writer, bodyTypes); !written) { return written.Error(); }
 class ROCKS_WORLDBODYEDITOR_API WorldBodyCookKeyRows {
 public:
@@ -29,6 +29,11 @@ public:
 
     // 지문을 구할 등록소를 건다(다른 등록소면 기억을 비운다).
     void Bind(TypeRegistry* types) noexcept;
+
+    // 기억한 지문을 비운다. 같은 등록소라도 타입 등록이 바뀌면(Sparks 프로그램을 갈아 끼움) 부른다.
+    void Clear() noexcept {
+        cached_.Clear();
+    }
 
     TypeRegistry* Types() const noexcept {
         return types_;
@@ -58,12 +63,6 @@ private:
     // 타입 Guid 순이다.
     mutable Array<Cached> cached_;
 };
-
-// entry의 tagKey 태그 값(TypeId Guid 문자열)을 out 끝에 더하고 해석하지 못한 값 수를 돌려준다.
-// 오류: 할당 실패.
-ROCKS_WORLDBODYEDITOR_API Result<uint32> AppendWorldBodyTagTypes(const AssetIndexEntry& entry,
-                                                                 StringView tagKey,
-                                                                 Array<TypeId>& out) noexcept;
 
 // starts에서 색인 Hard 의존을 따라 걸은 에셋을 out에 담는다(starts 포함, 처음 만난 순 — 중복
 // 없음). representative가 0이 아니면 대표 타입(AssetIndexEntry::type)이 그것인 항목만 따라간다(그

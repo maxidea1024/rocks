@@ -1,4 +1,5 @@
 #include <Core/Math/MathUtility.h>
+#include <SparksVm/VmDebugger.h>
 #include <SparksVm/VmSession.h>
 
 // async 실행의 구현이다(Docs/Design/SparksRuntime.ko.md 2.4·2.5절, LC6c): AWAIT 정지(frame stack
@@ -517,6 +518,7 @@ VmFaultKind VmSession::Suspend(uint64 wait, uint32 resultRegister, uint32 result
     // Start 실행: Start hook 조각이나 그 재개가 루트 실행으로 정지했다(하위 실행 제외).
     entry.start = currentStart_ && currentChildWait_ == 0;
     entry.depthOffset = execution_.depthBase_;
+    entry.debugId = execution_.debugger_ != nullptr ? execution_.debugger_->current_ : 0;
     uint32 childIndex = NoBytecodeIndex;
     if (currentChildWait_ != 0 && DecodeWait(currentChildWait_, childIndex)) {
         waits_[childIndex].child = number;
@@ -633,6 +635,8 @@ VmFaultKind VmSession::SuspendChild(usize boundary, uint64 wait, uint32 resultRe
     entry.childWait = handle;
     entry.start = false; // 하위 실행은 Start 실행이 아니다
     entry.depthOffset = execution_.depthBase_ + static_cast<uint32>(boundary);
+    entry.debugId =
+        execution_.debugger_ != nullptr ? execution_.debugger_->Split(entry.depthOffset) : 0;
     entry.live = true;
     CountSuspended(entry);
 
@@ -679,6 +683,9 @@ void VmSession::ReleaseSuspended(Suspended& entry) noexcept {
     entry.childWait = 0;
     if (entry.live) {
         UncountSuspended(entry);
+        if (execution_.debugger_ != nullptr) {
+            execution_.debugger_->Finish(entry.debugId, 0); // 취소된 실행의 step은 끝난다
+        }
     }
 
     entry.live = false;
@@ -1016,6 +1023,7 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
         if (loadError == 0) {
             // 버퍼 값은 Result가 참조 하나를 더 쥔다(대기의 참조는 대기를 놓을 때 놓는다).
             const bool buffered = loadBuffer != nullptr;
+            VmHoldChild(loadResult, loadBuffer);
             loadResult->count = 2;
             loadResult->valueBank =
                 static_cast<uint8>(buffered ? BytecodeBank::Buf : BytecodeBank::Ref);
@@ -1104,7 +1112,15 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
     currentRoot_ = root;
     execution_.depthBase_ = depthOffset;
     currentStart_ = start;
+    VmDebugger* const debugger = execution_.debugger_;
+    const uint64 debugExecution = debugger != nullptr ? debugger->Begin(entry.debugId) : 0;
     auto continued = execution_.Continue(FragmentLimits(false));
+    if (debugger != nullptr && (!continued || continued.Value().outcome != VmOutcome::Suspended)) {
+        // 하위 실행이 끝났으면 step은 그 끝을 기다리는 실행으로 간다. fault는 부모까지 끝낸다.
+        const bool completed = continued && continued.Value().outcome != VmOutcome::Faulted;
+        debugger->Finish(debugExecution, completed ? WaitingDebugId(childWait) : 0);
+    }
+
     currentStart_ = false;
     execution_.depthBase_ = 0;
     currentInstance_ = outerInstance;
@@ -1169,6 +1185,24 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
     }
 
     return inDrain ? Result<void>::Success() : Drain();
+}
+
+uint64 VmSession::WaitingDebugId(uint64 childWait) noexcept {
+    uint32 node = NoBytecodeIndex;
+    if (childWait == 0 || !DecodeWait(childWait, node)) {
+        return 0;
+    }
+
+    const uint32 owner = waits_[WaitRoot(node)].suspension;
+    if (owner == NoBytecodeIndex || owner >= suspended_.Size() || !suspended_[owner].live) {
+        return 0;
+    }
+
+    if (suspended_[owner].debugId == 0) {
+        suspended_[owner].debugId = ++debugExecutions_; // 디버거를 붙이기 전에 정지했다
+    }
+
+    return suspended_[owner].debugId;
 }
 
 Result<void> VmSession::FinishChild(uint64 childWait, const VmCallResult& result, uint32 depth,

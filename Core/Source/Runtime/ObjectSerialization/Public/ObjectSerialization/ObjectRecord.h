@@ -409,6 +409,27 @@ ROCKS_OBJECTSERIALIZATION_API Result<WireSoftScan>
 ScanWireSoftReferences(Allocator& scratch, uint32 wireType, Span<const uint8> payload,
                        WireSoftVisit visit, void* user) noexcept;
 
+// ScanWireGuids가 찾은 0이 아닌 Guid 값 하나를 받는 콜백이다. 실패를 돌려주면 걷기가 그 오류로
+// 끝난다.
+using WireGuidVisit = Result<void> (*)(const Guid& value, void* user) noexcept;
+
+// ScanWireGuids의 결과다(뜻은 WireSoftScan과 같다).
+struct WireGuidScan {
+    usize values = 0;
+    usize opaque = 0;
+};
+
+// 스키마 없이 wireType 값 하나의 Guid wire 값(Guid·AssetId·ClassRef 필드)을 모두 찾아 visit에
+// 넘긴다. 0은 넘기지 않는다. wire는 셋을 구별하지 않으므로 부른 쪽이 고른다(예: 등록한 클래스의
+// TypeId인 것만). Soft 값과 Text 안의 Guid는 넘기지 않는다. 내려가는 곳과 오류는
+// ScanWireSoftReferences와 같다.
+//
+// 사용 예(override payload가 고른 클래스 — Docs/Design/SparksRelease.ko.md 4.1.1절):
+//   auto scanned = ScanWireGuids(allocator, value.wireType, value.payload.View(), &AddGuid, &out);
+ROCKS_OBJECTSERIALIZATION_API Result<WireGuidScan>
+ScanWireGuids(Allocator& scratch, uint32 wireType, Span<const uint8> payload, WireGuidVisit visit,
+              void* user) noexcept;
+
 // RewriteWireSoftReferences가 Soft 값 asset 하나의 새 id를 묻는 콜백이다(user는 부른 쪽이 넘긴
 // 불투명 값 — World EntityRemapAssets::softAsset과 같은 차례). 바꾸지 않으면 asset을 그대로
 // 돌려준다.

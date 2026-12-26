@@ -42,7 +42,22 @@ internal static class TargetKindRulesTests
         Require(RuleLoader.Select(set, "Game", NativePlatform.Android).Target.Name == "Game", "an Android Game build with an Editor target in the rule set");
         Expect(true, () => RuleLoader.Select(set, "Strata", NativePlatform.Android), "an Android Editor build");
         Expect(true, () => RuleLoader.ValidateTargetProperties(new Probe(TargetType.Game) { Editor = true }), "property check on Game");
-        Console.WriteLine("PASS target kinds: Program properties, platform table, Editor link type");
+        Expect(true, () => RuleLoader.ValidateTargetProperties(new Probe(TargetType.Game) { Eval = (ScriptEvalPolicy)3 }), "an undefined ScriptEval");
+        Expect(true, () => RuleLoader.ValidateTargetProperties(new Probe(TargetType.Game) { External = (ExternalModulesPolicy)4 }),
+            "an undefined ExternalModules");
+        Require(new Probe(TargetType.Game).ScriptPolicies == ScriptPolicies.Default, "the default script policies");
+        // 동반 타깃을 더한 타깃도 정책을 그대로 나른다.
+        TargetRules main = new Probe(TargetType.Program)
+        {
+            Named = "Main",
+            Selected = ["Main"],
+            Companions = ["Probe"],
+            Eval = ScriptEvalPolicy.Off,
+            External = ExternalModulesPolicy.Signed
+        };
+        Require(RuleLoader.WithCompanions(main, [main, new Probe(TargetType.Program) { Selected = ["Probe"] }]) is var combined && combined != main &&
+            combined.ScriptPolicies == new ScriptPolicies(ScriptEvalPolicy.Off, ExternalModulesPolicy.Signed), "companions keep the script policies");
+        Console.WriteLine("PASS target kinds: Program properties, platform table, Editor link type, script policies");
 
         // type 사이 의존 규칙(3.3절 BD25): 의존·동적 모듈 모두 본다. 실행 파일은 빌드 입력의 도달 검사를 받으므로 예외다.
         NativeModuleInput Module(string name, ModuleType type, params string[] dependencies) =>
@@ -122,5 +137,17 @@ internal static class TargetKindRulesTests
         public override bool CompileWithEditor => Editor;
 
         public override bool WithEditorData => EditorData;
+
+        public ScriptEvalPolicy Eval { get; init; } = ScriptEvalPolicy.DevOnly;
+
+        public ExternalModulesPolicy External { get; init; } = ExternalModulesPolicy.DevOnly;
+
+        public IReadOnlyList<string> Companions { get; init; } = [];
+
+        public override ScriptEvalPolicy ScriptEval => Eval;
+
+        public override ExternalModulesPolicy ExternalModules => External;
+
+        public override IReadOnlyList<string> CompanionTargets => Companions;
     }
 }

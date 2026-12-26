@@ -26,7 +26,7 @@ namespace rocks {
 // subsystem이 RootRef로 수명을 쥔다. 저장·복제되지 않는다.
 //
 // 스레드: World의 게임 스레드에서만 접근한다.
-ROCKS_CLASS(ScriptType)
+ROCKS_CLASS(ScriptType, Name = "InputSystem")
 class ROCKS_SCRIPTWORLD_API ScriptInputSystem : public Object {
     ROCKS_GENERATED_BODY()
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetCooker/CookScriptProgramFile.h>
 #include <AssetCooker/CookProcessor.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/AssetImportArguments.h>
@@ -117,7 +118,9 @@ struct EditSession;
 
 // asset-cook의 쿠킹 처리기 등록이다(Docs/Design/AssetSystem 12.14절 — 표를 만든 뒤 부른다):
 // table(기본 처리기를 fallback으로 둔 세션 표)에 처리기를 등록한다. 처리기는 state가 소유하고 명령
-// 동안 산다. 실패하면 그 오류로 명령이 실패한다. 없으면 기본 처리기만 쓴다. 제품은 텍스처·정적
+// 동안 산다. 실패하면 그 오류로 명령이 실패한다. 없으면 기본 처리기만 쓴다. releaseTypes는 등록에
+// 성공한 명령이 끝날 때, 세션의 TypeRegistry가 없어지기 전에 부른다: state가 명령보다 오래 살면
+// 처리기가 기억한 TypeLease를 여기서 놓는다(놓을 것이 없으면 null이어도 된다). 제품은 텍스처·정적
 // 메시·스킨 메시·physics asset·애니메이션 클립·사운드 클립·SoundGraph·WaveTable bank·커브 표·
 // 레벨·prefab·레벨 조명·게임 기능 데이터·능력 효과·머티리얼·머티리얼 인스턴스 처리기 묶음을 건다
 // (ProductCookProcessors 모듈 — 명령 실행 파일은 전역 머티리얼 원천 연결을 더한 감싸개, RocksStrata
@@ -129,17 +132,28 @@ struct AssetCookProcessorSetup {
     Result<void> (*registerProcessors)(void* state, CookProcessorTable& table) noexcept = nullptr;
     void* state = nullptr;
     Result<void> (*prepare)(void* state, const EditSession& session) noexcept = nullptr;
+    void (*releaseTypes)(void* state) noexcept = nullptr;
 };
 
-// asset-cook의 Sparks 쿠킹 준비다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D10):
-// `--sparks-program=<목록>`이 있으면 처리기 등록 뒤·CookProject 전에 begin(state, 세션, 목록 절대
-// 경로, 프로세스 설정 문맥 — null 가능)을 부르고, begin이 성공했으면 명령 끝에 end(state)를
-// 부른다. begin은 세션 hook 표에 레벨 binder를, 레벨 처리기에 클래스 키 공급을 건다(제품 호스트
-// — CommandletHost). begin 실패는 명령 실패이고 begin이 자기 준비를 되돌린다. begin이 없으면
-// 옵션은 사용법 오류다.
+// asset-cook의 Sparks 쿠킹 준비다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D10,
+// Docs/Design/SparksRelease.ko.md 4절): `--sparks-program=<목록>`이 하나라도 있으면 처리기 등록
+// 뒤·CookProject 전에 begin(state, 세션, 목록 절대 경로들 — 받은 순서, 프로세스 설정 문맥 — null
+// 가능, programs, reason)을 부르고, begin이 성공했으면 명령 끝에 end(state)를 부른다. begin은 세션
+// hook 표에 레벨 binder를, 레벨 처리기에 클래스 키 공급을 걸고(제품 호스트 — CommandletHost),
+// cooked에 쿠킹 결과에 실을 묶음과 그것이 가리키는 에셋을 준다(end까지 살아 있다). begin 실패는
+// 명령 실패이고 begin이 자기 준비를 되돌린 뒤 reason에 영어 한 줄을 적는다(없으면 빈 글자). begin이
+// 없으면 옵션은 사용법 오류다.
+struct AssetCookScriptOutput {
+    // 구분마다 하나인 프로그램 묶음이다(CookProjectRequest::scriptPrograms).
+    Span<const CookScriptProgramFile> programs{};
+    // 묶음의 에셋 리터럴이다(CookProjectRequest::scriptProgramAssets).
+    Span<const AssetId> assets{};
+};
+
 struct AssetCookScriptSetup {
-    Result<void> (*begin)(void* state, EditSession& session, StringView programFile,
-                          config::ConfigContext* settings) noexcept = nullptr;
+    Result<void> (*begin)(void* state, EditSession& session, Span<const StringView> programFiles,
+                          config::ConfigContext* settings, AssetCookScriptOutput& cooked,
+                          StringBuilderBase& reason) noexcept = nullptr;
     void (*end)(void* state) noexcept = nullptr;
     void* state = nullptr;
 };

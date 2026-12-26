@@ -284,7 +284,10 @@ TEST(Enums_ManualRegisterEnumValidatesAndDeepCopies) {
          ErrorCode::InvalidArgument},
         {[](EnumSchema& s, EnumeratorSchema*) noexcept { s.underlying = ValueKind::Float32; },
          ErrorCode::InvalidArgument},
-        {[](EnumSchema& s, EnumeratorSchema*) noexcept { s.flags = 2; },
+        // 정의된 마지막 flag의 다음 비트
+        {[](EnumSchema& s, EnumeratorSchema*) noexcept {
+             s.flags = static_cast<uint32>(EnumFlags::Script) << 1;
+         },
          ErrorCode::InvalidArgument},
         {[](EnumSchema& s, EnumeratorSchema*) noexcept { s.values = {}; },
          ErrorCode::InvalidArgument},

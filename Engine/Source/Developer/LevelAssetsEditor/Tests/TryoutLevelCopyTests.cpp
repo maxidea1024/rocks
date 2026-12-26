@@ -1,6 +1,6 @@
 #include "../../AssetDatabase/Tests/AssetDatabaseTestSupport.h"
 #include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
-#include "RecordingLevelScriptBinder.h"
+#include "RecordingRegistryBinder.h"
 
 #include <Core/Memory/UniquePtr.h>
 #include <ObjectSerialization/ObjectGraph.h>
@@ -33,7 +33,8 @@
 // Sparks binder는 두 함수의 임시 Registry에 Bind·Release 한 번씩이다(LevelPackage 3.7절 LP8b1).
 using namespace rocks;
 using namespace rocks::editor_set_test;
-using level_script_test::RecordingLevelScriptBinder;
+using registry_binder_test::HungRegistryBinder;
+using registry_binder_test::RecordingRegistryBinder;
 using world_fixture::LinkedLevelScript;
 using world_fixture::NativeInnerComponent;
 using world_fixture::NativePayloadActor;
@@ -391,7 +392,7 @@ bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
 // TRP1).
 bool AdoptInSteps(Allocator& allocator, World& tryout, const TryoutLevelBody& body,
                   TryoutLevelAdoption& report) noexcept {
-    auto prepared = PrepareTryoutLevel(allocator, tryout, body, nullptr, report, nullptr);
+    auto prepared = PrepareTryoutLevel(allocator, tryout, body, report, nullptr);
     if (!prepared) {
         return false;
     }
@@ -446,7 +447,7 @@ TEST(TryoutLevelCopy_CopiesAcrossTypeRegistries) {
 
     REQUIRE(SyncLevelsForTryout(*edit));
     TryoutLevelBody body(env.allocator);
-    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, nullptr, body));
+    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, body));
     // 본문은 편집 Level의 WorldSettings도 담는다.
     CHECK(body.actorCount == CopyActors + 3);
     CHECK(!body.bytes.IsEmpty());
@@ -456,7 +457,7 @@ TEST(TryoutLevelCopy_CopiesAcrossTypeRegistries) {
     REQUIRE(tryout.Get() != nullptr);
     const uint32 tryoutLevels = CountLevels(*tryout);
     AssetDiagnosticCode code = AssetDiagnosticCode::CorruptPackage;
-    auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr, &code);
+    auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, &code);
     REQUIRE(adopted);
     CHECK(code == AssetDiagnosticCode::None);
     CHECK(adopted.Value().removedActors == 1);
@@ -496,7 +497,7 @@ TEST(TryoutLevelCopy_CopiesAcrossTypeRegistries) {
 
     // 같은 본문을 다시 편입하면 같은 Entity ID라 AlreadyExists이고 Actor가 늘지 않는다.
     const uint32 afterFirst = CountActors(*tryout);
-    CHECK(AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr, nullptr).Error() ==
+    CHECK(AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr).Error() ==
           ErrorCode::AlreadyExists);
     CHECK(CountActors(*tryout) == afterFirst);
 
@@ -511,6 +512,40 @@ TEST(TryoutLevelCopy_CopiesAcrossTypeRegistries) {
 // Docs/Design/Prefab/34-Pf9LevelInstance.ko.md 16.42.2절 T5a: 레벨 Transform으로 옮긴 편집 Level을
 // 복제하면 본문은 레벨 좌표로 쓰이고 body.levelTransform이 그 Transform을 담아, Tryout에서도 편집
 // World와 같은 자리에 놓인다(편집 World 값은 그대로다).
+// 사본의 클래스 목록은 본문 타입과, 본문에 객체가 없어도 값이 고른 클래스다(TypeId 순·중복 없음).
+TEST(TryoutLevelCopy_ListsClassTypes) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(env.modules));
+    UniquePtr<World> edit = MakeCopyWorld(env.allocator, env.types, WorldKind::Editor, 1);
+    REQUIRE(edit.Get() != nullptr);
+    ObjectHandle level{};
+    Array<Guid> guids(env.allocator);
+    Guid cache{};
+    REQUIRE(BuildEditLevel(*edit, level, guids, cache));
+    const TypeId picked = GeneratedType<Actor>::Id();
+    REQUIRE(edit->With<WorldSettings>(edit->LevelWorldSettings(level),
+                                      [picked](WorldSettings& value) noexcept {
+                                          value.directorOverride = ClassRef<Actor>(picked);
+                                      }));
+    REQUIRE(SyncLevelsForTryout(*edit));
+    TryoutLevelBody body(env.allocator);
+    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, body));
+    bool listed = false;
+    for (usize index = 0; index < body.classTypes.Size(); ++index) {
+        listed = listed || body.classTypes[index] == picked;
+        CHECK(index == 0 || GuidLess(body.classTypes[index - 1], body.classTypes[index]));
+    }
+
+    CHECK(listed);
+    CHECK(body.classTypes.Size() == body.types.Size() + 1);
+    for (const WorldBodyType& row : body.types) {
+        CHECK(!(row.type == picked));
+    }
+}
+
 TEST(TryoutLevelCopy_KeepsLevelTransform) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -571,14 +606,14 @@ TEST(TryoutLevelCopy_KeepsLevelTransform) {
 
     REQUIRE(SyncLevelsForTryout(*edit));
     TryoutLevelBody body(env.allocator);
-    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, nullptr, body));
+    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, body));
     CHECK(body.levelTransform.translation == Vec3d(500.0, 0.0, 0.0));
     CHECK(body.levelInstanceGuid == (Guid{0x54524d56ull, 1}));
 
     UniquePtr<World> tryout =
         MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 4);
     REQUIRE(tryout.Get() != nullptr);
-    auto copied = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr, nullptr);
+    auto copied = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr);
     REQUIRE(copied);
     auto copiedTransform = tryout->GetLevelTransform(copied.Value().adopted.level);
     REQUIRE(copiedTransform);
@@ -619,7 +654,7 @@ TEST(TryoutLevelCopy_FailuresLeaveNoLevel) {
     REQUIRE(BuildEditLevel(*edit, level, guids, cache));
     REQUIRE(SyncLevelsForTryout(*edit));
     TryoutLevelBody body(env.allocator);
-    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, nullptr, body));
+    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, body));
 
     // 편집 World가 아니면 쓰지 않는다.
     {
@@ -630,10 +665,10 @@ TEST(TryoutLevelCopy_FailuresLeaveNoLevel) {
         REQUIRE(game.Get() != nullptr);
         const uint32 levels = CountLevels(*game);
         TryoutLevelBody wrong(env.allocator);
-        CHECK(EncodeLevelForTryout(env.allocator, *game, level, nullptr, wrong).Error() ==
+        CHECK(EncodeLevelForTryout(env.allocator, *game, level, wrong).Error() ==
               ErrorCode::InvalidArgument);
         // Tryout World가 아니면 편입하지 않는다.
-        CHECK(AdoptTryoutLevel(tryoutTypes.allocator, *game, body, nullptr, nullptr).Error() ==
+        CHECK(AdoptTryoutLevel(tryoutTypes.allocator, *game, body, nullptr).Error() ==
               ErrorCode::InvalidArgument);
         CHECK(CountLevels(*game) == levels);
         REQUIRE(game->Shutdown());
@@ -647,7 +682,7 @@ TEST(TryoutLevelCopy_FailuresLeaveNoLevel) {
             MakeCopyWorld(missing.allocator, missing.types, WorldKind::Tryout, 5);
         REQUIRE(tryout.Get() != nullptr);
         const uint32 levels = CountLevels(*tryout);
-        CHECK(AdoptTryoutLevel(missing.allocator, *tryout, body, nullptr, nullptr).Error() ==
+        CHECK(AdoptTryoutLevel(missing.allocator, *tryout, body, nullptr).Error() ==
               ErrorCode::NotFound);
         CHECK(CountLevels(*tryout) == levels);
         CHECK(CountActors(*tryout) == 0);
@@ -669,8 +704,8 @@ TEST(TryoutLevelCopy_FailuresLeaveNoLevel) {
         REQUIRE(corrupt.subobjects.TryAppend(body.subobjects.View()));
         REQUIRE(corrupt.bytes.TryResize(corrupt.bytes.Size() / 2));
         AssetDiagnosticCode corruptCode = AssetDiagnosticCode::None;
-        CHECK(AdoptTryoutLevel(tryoutTypes.allocator, *tryout, corrupt, nullptr, &corruptCode)
-                  .Error() == ErrorCode::CorruptData);
+        CHECK(AdoptTryoutLevel(tryoutTypes.allocator, *tryout, corrupt, &corruptCode).Error() ==
+              ErrorCode::CorruptData);
         CHECK(corruptCode == AssetDiagnosticCode::CorruptPackage);
         CHECK(CountLevels(*tryout) == levels);
         CHECK(CountActors(*tryout) == 0);
@@ -702,7 +737,7 @@ TEST(TryoutLevelCopy_PrepareThenAdopt) {
     REQUIRE(BuildEditLevel(*edit, level, guids, cache));
     REQUIRE(SyncLevelsForTryout(*edit));
     TryoutLevelBody body(env.allocator);
-    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, nullptr, body));
+    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, body));
     // CreateLevel은 주 Level을 정하지 않으므로 Encode 결과는 main=false다. 맵 열기 prepare의 주
     // 편입(예약 포함)을 보려고 참으로 둔다.
     CHECK(!body.main);
@@ -718,7 +753,7 @@ TEST(TryoutLevelCopy_PrepareThenAdopt) {
         {
             TryoutLevelAdoption report;
             auto prepared =
-                PrepareTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr, report, nullptr);
+                PrepareTryoutLevel(tryoutTypes.allocator, *tryout, body, report, nullptr);
             REQUIRE(prepared);
             dropped = prepared.Value().Level();
             REQUIRE(tryout->ReserveMainLevel(dropped));
@@ -738,7 +773,7 @@ TEST(TryoutLevelCopy_PrepareThenAdopt) {
     UniquePtr<World> reference =
         MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 18);
     REQUIRE(reference.Get() != nullptr);
-    auto whole = AdoptTryoutLevel(tryoutTypes.allocator, *reference, body, nullptr, nullptr);
+    auto whole = AdoptTryoutLevel(tryoutTypes.allocator, *reference, body, nullptr);
     REQUIRE(whole);
     CHECK(reference->MainLevel() == whole.Value().adopted.level);
 
@@ -756,8 +791,7 @@ TEST(TryoutLevelCopy_PrepareThenAdopt) {
     report.nativeDataNodes = DirtyReportValue;
     report.nativeDataError = ErrorCode::CorruptData;
     AssetDiagnosticCode code = AssetDiagnosticCode::CorruptPackage;
-    auto prepared =
-        PrepareTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr, report, &code);
+    auto prepared = PrepareTryoutLevel(tryoutTypes.allocator, *tryout, body, report, &code);
     REQUIRE(prepared);
     CHECK(code == AssetDiagnosticCode::None);
     CHECK(prepared.Value().IsMain());
@@ -811,7 +845,7 @@ TEST(TryoutLevelCopy_PrepareThenAdopt) {
     REQUIRE(game.Get() != nullptr);
     TryoutLevelAdoption wrong;
     wrong.removedActors = DirtyReportValue;
-    CHECK(PrepareTryoutLevel(tryoutTypes.allocator, *game, body, nullptr, wrong, nullptr).Error() ==
+    CHECK(PrepareTryoutLevel(tryoutTypes.allocator, *game, body, wrong, nullptr).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(wrong.removedActors == 0);
     REQUIRE(game->Shutdown());
@@ -841,12 +875,12 @@ TEST(TryoutLevelCopy_CarriesNativeEditData) {
         REQUIRE(BuildEditLevel(*edit, level, guids, cache));
         REQUIRE(SyncLevelsForTryout(*edit));
         TryoutLevelBody body(env.allocator);
-        REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, nullptr, body));
+        REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, body));
         CHECK(body.nativeData.IsEmpty() && body.nativeNodes.IsEmpty());
         UniquePtr<World> tryout =
             MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 8);
         REQUIRE(tryout.Get() != nullptr);
-        auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr, nullptr);
+        auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr);
         REQUIRE(adopted);
         CHECK(adopted.Value().nativeDataNodes == 0);
         CHECK(adopted.Value().nativeDataError == ErrorCode::None);
@@ -858,7 +892,7 @@ TEST(TryoutLevelCopy_CarriesNativeEditData) {
     REQUIRE(BuildNativeLevel(*edit, bytes, native));
     REQUIRE(SyncLevelsForTryout(*edit));
     TryoutLevelBody body(env.allocator);
-    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, native.level, nullptr, body));
+    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, native.level, body));
     REQUIRE(body.nativeNodes.Size() == 1);
     CHECK(!body.nativeData.IsEmpty());
     // EditorOnly Actor 아래 payload는 노드가 아니다(쿠킹이 Actor째 뺀다).
@@ -870,7 +904,7 @@ TEST(TryoutLevelCopy_CarriesNativeEditData) {
         UniquePtr<World> tryout =
             MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 9);
         REQUIRE(tryout.Get() != nullptr);
-        auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr, nullptr);
+        auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr);
         REQUIRE(adopted);
         CHECK(adopted.Value().removedActors == 1);
         CHECK(adopted.Value().nativeDataNodes == 1);
@@ -901,12 +935,12 @@ TEST(TryoutLevelCopy_CarriesNativeEditData) {
     // 읽기 실패 형(poison): 편입은 되고 첫 오류가 결과에 남는다.
     const uint8 poisoned[] = {world_fixture::NativePayloadPoison, 2};
     REQUIRE(SetPayload(*edit, native.payload, poisoned));
-    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, native.level, nullptr, body));
+    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, native.level, body));
     {
         UniquePtr<World> tryout =
             MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 10);
         REQUIRE(tryout.Get() != nullptr);
-        auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr, nullptr);
+        auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr);
         REQUIRE(adopted);
         CHECK(adopted.Value().nativeDataError == ErrorCode::CorruptData);
         TryoutPayload copied(tryoutTypes.allocator);
@@ -927,7 +961,7 @@ TEST(TryoutLevelCopy_CarriesNativeEditData) {
 
     // 쓰기 실패 형: Encode가 실패하고 본문이 빈다.
     REQUIRE(SetPayload(*edit, native.payload, bytes, ErrorCode::OutOfMemory));
-    CHECK(EncodeLevelForTryout(env.allocator, *edit, native.level, nullptr, body).Error() ==
+    CHECK(EncodeLevelForTryout(env.allocator, *edit, native.level, body).Error() ==
           ErrorCode::OutOfMemory);
     CHECK(body.bytes.IsEmpty() && body.nativeData.IsEmpty() && body.nativeNodes.IsEmpty());
     REQUIRE(edit->Shutdown());
@@ -952,7 +986,7 @@ TEST(TryoutLevelCopy_NativeNodesFollowTheBody) {
     REQUIRE(BuildNodeLevel(*edit, nodes));
     REQUIRE(SyncLevelsForTryout(*edit));
     TryoutLevelBody body(env.allocator);
-    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, nodes.level, nullptr, body));
+    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, nodes.level, body));
     REQUIRE(body.nativeNodes.Size() == 2);
     // 본문 노드 순서: Level의 Actor(hook Actor 먼저) 다음에 Component의 Inner다.
     CHECK(edit->Resolve(body.nativeNodes[0], nodes.level) == nodes.hookActor);
@@ -969,7 +1003,7 @@ TEST(TryoutLevelCopy_NativeNodesFollowTheBody) {
         UniquePtr<World> tryout =
             MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 12);
         REQUIRE(tryout.Get() != nullptr);
-        auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr, nullptr);
+        auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr);
         REQUIRE(adopted);
         CHECK(adopted.Value().nativeDataNodes == 2);
         CHECK(adopted.Value().nativeDataError == ErrorCode::None);
@@ -997,7 +1031,7 @@ TEST(TryoutLevelCopy_NativeNodesFollowTheBody) {
         UniquePtr<World> tryout =
             MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 13);
         REQUIRE(tryout.Get() != nullptr);
-        auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr, nullptr);
+        auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr);
         REQUIRE(adopted);
         CHECK(adopted.Value().nativeDataNodes == 2);
         CHECK(adopted.Value().nativeDataError == ErrorCode::NotFound);
@@ -1019,11 +1053,11 @@ TEST(TryoutLevelCopy_NativeNodesFollowTheBody) {
     REQUIRE(edit->Shutdown());
 }
 
-// Sparks binder(LevelPackage 3.7절 LP8b1): Encode는 native 노드 확인 다시 쓰기의 임시 Registry에만
-// 묶고(노드 후보가 없으면 부르지 않음), Adopt는 편집 본문 다시 쓰기의 임시 Registry에 묶는다 —
-// 둘 다 Bind·Release 한 번, World Registry가 아님, 그때 객체 0, 같은 Registry. Bind 실패는 그
-// 오류이고 Release가 없다: Encode는 본문이 비고, Adopt는 진단 None·Level·Actor가 남지 않는다.
-// 오류를 지우면 다음 호출이 다시 묶고 푼다.
+// Sparks binder(LevelPackage 3.7절 LP8b1, ScriptRuntime 54.3절 — TypeRegistry에 건다): Encode는
+// native 노드 확인 다시 쓰기의 임시 Registry에만 묶고(노드 후보가 없으면 부르지 않음), Adopt는 편집
+// 본문 다시 쓰기의 임시 Registry에 묶는다 — 둘 다 Bind·Release 한 번, World Registry가 아님, 그때
+// 객체 0, 같은 Registry. Bind 실패는 그 오류이고 Release가 없다: Encode는 본문이 비고, Adopt는 진단
+// None·Level·Actor가 남지 않는다. 오류를 지우면 다음 호출이 다시 묶고 푼다.
 TEST(TryoutLevelCopy_BindsScriptRegistries) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -1036,15 +1070,17 @@ TEST(TryoutLevelCopy_BindsScriptRegistries) {
     REQUIRE(edit.Get() != nullptr);
 
     // native 노드가 없는 레벨: Encode에 임시 Registry가 없어 부르지 않는다.
-    RecordingLevelScriptBinder plainBinder;
     TryoutLevelBody plain(env.allocator);
     {
+        RecordingRegistryBinder plainBinder;
+        HungRegistryBinder hung(env.types, plainBinder);
+        REQUIRE(hung.ready);
         ObjectHandle level{};
         Array<Guid> guids(env.allocator);
         Guid cache{};
         REQUIRE(BuildEditLevel(*edit, level, guids, cache));
         REQUIRE(SyncLevelsForTryout(*edit));
-        REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, &plainBinder, plain));
+        REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, plain));
         CHECK(plain.nativeNodes.IsEmpty());
         CHECK(plainBinder.binds == 0u && plainBinder.releases == 0u);
     }
@@ -1055,9 +1091,14 @@ TEST(TryoutLevelCopy_BindsScriptRegistries) {
     REQUIRE(SyncLevelsForTryout(*edit));
 
     // 편집 쪽: native 노드 확인 다시 쓰기에 Bind·Release 한 번.
-    RecordingLevelScriptBinder editBinder;
+    RecordingRegistryBinder editBinder;
     TryoutLevelBody body(env.allocator);
-    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, native.level, &editBinder, body));
+    {
+        HungRegistryBinder hung(env.types, editBinder);
+        REQUIRE(hung.ready);
+        REQUIRE(EncodeLevelForTryout(env.allocator, *edit, native.level, body));
+    }
+
     REQUIRE(body.nativeNodes.Size() == 1);
     CHECK(editBinder.binds == 1u && editBinder.releases == 1u);
     CHECK(editBinder.bindRegistry != nullptr);
@@ -1072,9 +1113,11 @@ TEST(TryoutLevelCopy_BindsScriptRegistries) {
         UniquePtr<World> tryout =
             MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 15);
         REQUIRE(tryout.Get() != nullptr);
-        RecordingLevelScriptBinder tryoutBinder;
+        RecordingRegistryBinder tryoutBinder;
+        HungRegistryBinder hung(tryoutTypes.types, tryoutBinder);
+        REQUIRE(hung.ready);
         AssetDiagnosticCode code = AssetDiagnosticCode::CorruptPackage;
-        auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, &tryoutBinder, &code);
+        auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, &code);
         REQUIRE(adopted);
         CHECK(code == AssetDiagnosticCode::None);
         CHECK(adopted.Value().nativeDataError == ErrorCode::None);
@@ -1091,15 +1134,17 @@ TEST(TryoutLevelCopy_BindsScriptRegistries) {
     }
 
     // 편집 쪽 Bind 실패: 그 오류, 본문이 비고 Release가 없다. 오류를 지우면 다시 묶고 푼다.
-    RecordingLevelScriptBinder failingEdit;
+    RecordingRegistryBinder failingEdit;
     failingEdit.bindError = ErrorCode::Busy;
+    HungRegistryBinder hungEdit(env.types, failingEdit);
+    REQUIRE(hungEdit.ready);
     TryoutLevelBody failed(env.allocator);
-    CHECK(EncodeLevelForTryout(env.allocator, *edit, native.level, &failingEdit, failed).Error() ==
+    CHECK(EncodeLevelForTryout(env.allocator, *edit, native.level, failed).Error() ==
           ErrorCode::Busy);
     CHECK(failed.bytes.IsEmpty() && failed.nativeData.IsEmpty() && failed.nativeNodes.IsEmpty());
     CHECK(failingEdit.binds == 1u && failingEdit.releases == 0u);
     failingEdit.bindError = ErrorCode::None;
-    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, native.level, &failingEdit, failed));
+    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, native.level, failed));
     CHECK(failingEdit.binds == 2u && failingEdit.releases == 1u);
     CHECK(!failed.bytes.IsEmpty() && failed.nativeNodes.Size() == 1);
 
@@ -1110,18 +1155,19 @@ TEST(TryoutLevelCopy_BindsScriptRegistries) {
             MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 16);
         REQUIRE(tryout.Get() != nullptr);
         const uint32 levels = CountLevels(*tryout);
-        RecordingLevelScriptBinder failingTryout;
+        RecordingRegistryBinder failingTryout;
         failingTryout.bindError = ErrorCode::Busy;
+        HungRegistryBinder hung(tryoutTypes.types, failingTryout);
+        REQUIRE(hung.ready);
         AssetDiagnosticCode code = AssetDiagnosticCode::CorruptPackage;
-        CHECK(
-            AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, &failingTryout, &code).Error() ==
-            ErrorCode::Busy);
+        CHECK(AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, &code).Error() ==
+              ErrorCode::Busy);
         CHECK(code == AssetDiagnosticCode::None);
         CHECK(CountLevels(*tryout) == levels);
         CHECK(CountActors(*tryout) == 0);
         CHECK(failingTryout.binds == 1u && failingTryout.releases == 0u);
         failingTryout.bindError = ErrorCode::None;
-        REQUIRE(AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, &failingTryout, nullptr));
+        REQUIRE(AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr));
         CHECK(failingTryout.binds == 2u && failingTryout.releases == 1u);
         CHECK(CountLevels(*tryout) == levels + 1);
         REQUIRE(tryout->Shutdown());
@@ -1163,11 +1209,11 @@ TEST(LevelScript_TryoutCopyRebindsInsideCopy) {
 
     REQUIRE(SyncLevelsForTryout(*edit));
     TryoutLevelBody body(env.allocator);
-    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, nullptr, body));
+    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, body));
     UniquePtr<World> tryout =
         MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 32);
     REQUIRE(tryout.Get() != nullptr);
-    auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr, nullptr);
+    auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr);
     REQUIRE(adopted);
     const ObjectHandle copyLevel = adopted.Value().adopted.level;
     const ObjectHandle copyScript = tryout->GetLevelScript(copyLevel);
@@ -1193,7 +1239,7 @@ TEST(LevelScript_TryoutCopyRebindsInsideCopy) {
         return true;
     }));
     TryoutLevelBody rejected(env.allocator);
-    CHECK(EncodeLevelForTryout(env.allocator, *edit, level, nullptr, rejected).Error() ==
+    CHECK(EncodeLevelForTryout(env.allocator, *edit, level, rejected).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(rejected.bytes.IsEmpty());
 

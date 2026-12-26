@@ -201,8 +201,7 @@ Result<void> SpawnedActorKeeper::ReportMapActors(World& world, ObjectHandle leve
             continue;
         }
 
-        auto saves =
-            world.With<Actor>(actor, [](Actor& value) noexcept { return value.SavesWithWorld(); });
+        auto saves = world.SavesActor(actor);
         if (saves && saves.Value()) {
             WarnMapActor(world.GetEntityId(actor));
         }
@@ -246,8 +245,7 @@ Result<void> SpawnedActorKeeper::CaptureFrom(World& world, ObjectHandle level,
             continue;
         }
 
-        auto saves =
-            world.With<Actor>(actor, [](Actor& value) noexcept { return value.SavesWithWorld(); });
+        auto saves = world.SavesActor(actor);
         if (!saves) {
             // World 밖에서 파괴된 Actor다.
             if (saves.Error() == ErrorCode::Destroyed || saves.Error() == ErrorCode::StaleHandle) {

@@ -1,9 +1,12 @@
 #include "ShellSelfTestTryout.h"
 
 #include "ShellAssets.h"
+#include "ShellCapture.h"
 #include "ShellCommandSets.h"
 #include "ShellLevels.h"
+#include "ShellPixelChecks.h"
 #include "ShellPreviewText.h"
+#include "ShellSparksDebug.h"
 #include "ShellTryout.h"
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
@@ -28,6 +31,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Notifications/NotificationItem.h>
 #include <UiWindowHost/Window/UiWindow.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 #include <World/Actor.generated.h>
@@ -57,6 +61,8 @@ constexpr uint32 TryoutSelfTestFrames = 3;
 // World Override 메뉴가 쓰는 Transaction 제목이다(LevelEditor DirectorOverrideTitle — 41장 41.6절
 // 1, UE "Set Override Game Mode Class").
 constexpr StringView TryoutDirectorOverrideTitle = "Set Override Director Class";
+// 스크립트가 멈춘 동안의 주 창 캡처 파일이다(ShellSnapshotDirectory 안 — 사람·도구가 본다).
+constexpr StringView ScriptStoppedFileName = "SparksStopped.ppm";
 
 // 주 창에 키를 누르고 뗀다(alt면 왼쪽 Alt를 함께 — 초점 경로·창 단위 명령을 거치는 실제 단축키
 // 경로다). 키 누름이 처리됐으면 참이다.
@@ -145,6 +151,71 @@ void CheckTryoutPause(ui::UiWindowSet& windows, ui::Application& app,
     const bool resumed = StepTryoutFrames(windows);
     expect(resumed && world->Clock().GameTimeSeconds() > stepped,
            "the resumed Tryout world advances its game time");
+}
+
+// 스크립트가 디버거에 멈춘 동안의 명령이다(SparksDebugger 7절 DB-D18): Resume과 Stop만 보이고
+// 켜진다. 정지는 채널의 기다림으로 흉내 낸다(셸 프레임 밖이라 창은 그리지 않는다 — 그리는 일은
+// CheckTryoutStopScreen).
+void CheckTryoutScriptStop(const ui::CommandList& commands, ShellTryout& tryout,
+                           const auto& expect) noexcept {
+    ShellSparksDebug* const debugger = tryout.SparksDebug();
+    if (!expect(debugger != nullptr, "the Tryout has a Sparks debugger channel")) {
+        return;
+    }
+
+    ScriptDebugStop stop;
+    stop.path = "Game/Door.spark";
+    stop.line = 12;
+    debugger->Pump().Stopped(stop);
+    expect(tryout.IsScriptStopped() && commands.IsVisible(PlayWorldResumeCommand) &&
+               commands.IsEnabled(PlayWorldResumeCommand) &&
+               commands.IsEnabled(PlayWorldStopCommand) &&
+               !commands.IsVisible(PlayWorldPauseCommand) &&
+               !commands.IsEnabled(PlayWorldTogglePauseCommand) &&
+               !commands.IsEnabled(PlayWorldSkipCommand),
+           "a stopped script leaves only Resume and Stop");
+    debugger->Pump().Resumed(0);
+    expect(!tryout.IsScriptStopped() && commands.IsVisible(PlayWorldPauseCommand) &&
+               !commands.IsVisible(PlayWorldResumeCommand),
+           "the commands return when the script continues");
+}
+
+// 멈춘 동안의 화면이다(SparksDebugger 7절 DB-D18, 8절 DB6c). 세션 시작 알림은 셸 프레임 갱신
+// 안이라 첫 BeginPlay에서 멈춘 것과 같은 자리다. 알림과 그 단추를 그리고 주 창을 캡처한다.
+void CheckTryoutStopScreen(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                           ShellTryout& tryout, const auto& expect) noexcept {
+    ShellSparksDebug* const debugger = tryout.SparksDebug();
+    if (!expect(debugger != nullptr, "the starting Tryout has a Sparks debugger channel")) {
+        return;
+    }
+
+    ScriptDebugStop stop;
+    stop.path = "Game/Door.spark";
+    stop.line = 12;
+    stop.fault = "IndexOutOfRange";
+    debugger->Pump().Stopped(stop);
+    expect(windows.CanDrawHeldFrame(), "a script can stop while the Tryout session starts");
+    debugger->DrawStopped();
+    const SharedPtr<ui::NotificationItem> notice = debugger->Notice().Shown();
+    if (expect(static_cast<bool>(notice), "the stop notification is shown")) {
+        notice->FinishIntro();
+        // 바뀐 크기로 배치한 다음 프레임에 자리가 맞는다.
+        debugger->DrawStopped();
+        debugger->DrawStopped();
+        ShellImage image(allocator);
+        auto captured = windows.CaptureWindow(primary, image.rgba, image.width, image.height);
+        if (expect(captured.IsOk(), "the main window is captured while the script is stopped")) {
+            auto bounds = notice->GetGeometry().WindowBounds();
+            const PixelRect rect =
+                bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+            expect(HasMarksOnOwnBackground(image.View(), rect), "the stop notification is drawn");
+            expect(WriteShellCapture(allocator, image, ScriptStoppedFileName),
+                   "the stopped script capture is written");
+        }
+    }
+
+    debugger->Pump().Resumed(0);
+    expect(!windows.IsHoldingFrames(), "the shell frame continues after the script");
 }
 
 // Tryout World의 Director가 고른 override 형인지 본다(41장 41.6절 1 — Ignis 요청: 유효 override가
@@ -303,6 +374,7 @@ struct TryoutNotices {
              .started = Delegate<void(Engine&)>::CreateLambda([self](Engine& engine) noexcept {
                  ++self->started;
                  self->running = &engine;
+                 self->whenStarted.ExecuteIfBound();
              }),
              .ending = Delegate<void(Engine&)>::CreateLambda([self,
                                                               registry](Engine& engine) noexcept {
@@ -326,17 +398,23 @@ struct TryoutNotices {
     uint32 started = 0;
     uint32 ended = 0;
     Engine* running = nullptr;
+    // 시작 알림 안에서 더 할 일이다(비우면 없음).
+    Delegate<void()> whenStarted;
     // 끝 알림이 시작한 그 Engine과 왔고 그 안의 RunInSession이 Busy였다.
     bool matched = true;
 };
 
 // 세션이 끝나는 길마다 확장이 끝 알림을 한 번 받는지 본다(Stop은 앞에서 봤다). 재시작, 게임의
 // 끝내기 요청, 확장을 놓기 차례다. 끝나면 세션이 없다.
-void CheckTryoutEndings(ui::UiWindowSet& windows, ShellTryout& tryout, ShellExtensions& extensions,
-                        TryoutNotices& notices, ShellExtensionToken& token,
-                        const auto& expect) noexcept {
+void CheckTryoutEndings(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                        ShellTryout& tryout, ShellExtensions& extensions, TryoutNotices& notices,
+                        ShellExtensionToken& token, const auto& expect) noexcept {
+    // 두 번째 세션은 시작하다가 스크립트에서 멈춘다.
+    notices.whenStarted = Delegate<void()>::CreateLambda(
+        [&]() noexcept { CheckTryoutStopScreen(allocator, windows, primary, tryout, expect); });
     tryout.RequestPlay();
     const bool replayed = StepTryoutFrames(windows);
+    notices.whenStarted = {};
     expect(replayed && tryout.CanStop() && notices.started == 2 && notices.ended == 1,
            "a Tryout extension hears about the second session");
     tryout.RequestRestart();
@@ -458,6 +536,7 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
         CheckTryoutSettings(allocator, tryout, *session, settings, expect);
         CheckTryoutExtensions(extensions, *session->GetEngine(), expect);
         CheckTryoutPause(windows, app, *commands, tryout, expect);
+        CheckTryoutScriptStop(*commands, tryout, expect);
     }
 
     // Stop(Esc)도 표시만 하고 다음 프레임이 끝낸다.
@@ -472,7 +551,8 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
         UndoTryoutDirector(level, expect);
     }
 
-    CheckTryoutEndings(windows, tryout, extensions, notices, noticesToken, expect);
+    CheckTryoutEndings(allocator, windows, primary, tryout, extensions, notices, noticesToken,
+                       expect);
 
     // 레벨을 닫으면 세션이 끝난다(35.5절 6).
     if (auto registered = notices.Register(extensions);

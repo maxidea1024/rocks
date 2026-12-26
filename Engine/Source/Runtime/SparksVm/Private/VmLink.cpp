@@ -233,6 +233,14 @@ bool VmHostCall::PutBuffer(uint32 at, VmBuffer* value) noexcept {
     return true;
 }
 
+namespace {
+
+// 마지막으로 준 링크 번호다. 번호가 process에서 겹치지 않아야 놓은 모듈의 자리에 만든 다른 모듈을
+// 옛것으로 보지 않는다(디버거의 정지 자리 표 — SparksDebugger 4.2절).
+platform::Atomic<uint64> g_lastLinkGeneration{0};
+
+} // namespace
+
 Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModule& out,
                         StringBuilderBase& reason) noexcept {
     out.module_ = &module;
@@ -246,7 +254,7 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
     out.keys_.Clear();
     out.importsLinked_ = false;
     out.linked_ = false;
-    ++out.generation_;
+    out.generation_ = g_lastLinkGeneration.FetchAdd<platform::MemoryOrder::Relaxed>(1) + 1;
     const usize count = module.refs.Size();
     if (auto resized = out.hosts_.TryResize(count); !resized) {
         return resized;

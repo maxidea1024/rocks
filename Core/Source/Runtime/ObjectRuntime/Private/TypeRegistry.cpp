@@ -836,8 +836,12 @@ Result<void> TypeRegistry::ListTypeVersions(Array<TypeVersionEntry>& out) const 
             }
 
             // enum 레코드도 schema.id를 채운다(RegisterEnum). enum은 스키마 버전이 없다.
-            const uint32 version = record->kind == TypeKind::Enum ? 0u : record->schema.version;
-            (void)out.TryPushBack(TypeVersionEntry{record->schema.id, record->kind, version});
+            const bool enumeration = record->kind == TypeKind::Enum;
+            const uint32 version = enumeration ? 0u : record->schema.version;
+            const bool script = enumeration ? HasFlag(record->enumSchema.flags, EnumFlags::Script)
+                                            : HasFlag(record->schema.flags, TypeFlags::Script);
+            (void)out.TryPushBack(
+                TypeVersionEntry{record->schema.id, record->kind, version, script});
         }
     }
 

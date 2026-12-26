@@ -3,6 +3,7 @@
 #include <Core/Containers/HashMap.h>
 #include <SparksVm/Bytecode.h>
 
+#include "CompilerVersion.h"
 #include "Ir.h"
 #include "TypeChecker.h"
 
@@ -12,12 +13,11 @@
 
 namespace rocks::sparks::detail {
 
-// bytecode 모듈 머리의 compiler version이다(형식·코드 생성이 바뀌면 올린다).
-inline constexpr StringView SparksCompilerVersion = "sparks 0.4.0";
-
 class BytecodeEncoder final {
 public:
-    BytecodeEncoder(TypeChecker& checker, uint32 module, BytecodeModule& out) noexcept;
+    // probe면 디버거 식의 모듈이다: module의 선언도 다른 모듈의 것처럼 가리킨다.
+    BytecodeEncoder(TypeChecker& checker, uint32 module, BytecodeModule& out,
+                    bool probe = false) noexcept;
 
     // 같은 모듈 함수 심볼을 함수 표 번호에 묶는다(그 함수를 부르는 CALL의 참조).
     void Declare(uint32 symbol, uint32 index) noexcept;
@@ -38,6 +38,10 @@ public:
     bool MemberRangesFlushed() noexcept;
     // struct symbol의 TYPE 항목에 기본값 함수 번호를 싣는다(형식 13 — ScriptRuntime 12절 EI2f8e3b).
     bool SetStructDefault(uint32 symbol, uint32 function) noexcept;
+
+    // type과 그 타입 인자의 Sparks struct·enum을 TYPE 표에 싣는다(디버거 식의 결과 — 값을 펼쳐 볼
+    // 때 쓴다).
+    void AddTypes(uint32 type) noexcept;
 
     // 문자열 표에 넣고 번호를 돌려준다(모듈 머리의 이름).
     uint32 String(StringView text) noexcept {
@@ -95,6 +99,8 @@ private:
     uint32 HostDescriptor(BytecodeRefKind kind, uint32 symbol) noexcept;
     // 다른 모듈의 Sparks 선언이면 name에 `<import 경로>:`를 붙이고 true.
     bool Qualify(StringBuilderBase& name, uint32 symbol) noexcept;
+    // 최상위에 선언한 이벤트(`event Actor.X` — 언어 3.12절)인지다.
+    bool IsExtensionEvent(const Symbol& entry) const noexcept;
     // types는 호출의 타입 인자 목록(IrInstruction::types), 없으면 NoIrRegister.
     uint32 SymbolRef(BytecodeRefKind kind, uint32 symbol, uint32 types = NoIrRegister,
                      uint32 arguments = NoBytecodeIndex) noexcept;
@@ -107,7 +113,16 @@ private:
     uint32 Bx(uint32 index) noexcept;
 
     // ---- 할당 ----
-    bool Allocate() noexcept;
+    // keepLocals면 이름 있는 지역의 생존을 보이는 범위 끝까지 늘린다(SparksDebugger 3절 DB-D6).
+    // 자리가 모자라면 false이고 tooLarge_가 선다.
+    bool Allocate(bool keepLocals) noexcept;
+    // 함수 본문 하나를 할당하고 인코딩한다(Encode가 부른다 — keepLocals로 넘치면 Encode가 되돌리고
+    // 늘리지 않고 다시 한다).
+    bool EncodeBody(uint32 index, bool keepLocals) noexcept;
+    // 문장 표·지역 변수 표에 지금 함수의 항목을 붙인다.
+    void RecordLocals(uint32 index) noexcept;
+    // 가상 레지스터 묶음의 타입 표기 문자열 번호다.
+    uint32 LocalTypeName(uint32 type) noexcept;
     uint32 TupleFirst(uint32 vreg) const noexcept;
     uint32 Phys(uint32 vreg) const noexcept;
     uint32 BankOf(uint32 vreg) const noexcept;
@@ -115,6 +130,9 @@ private:
     // ---- 인코딩 ----
     bool Fail(ErrorCode error) noexcept;
     void TooLarge() noexcept;
+    // 레지스터·호출 창·명령 수의 한도다. 늘린 할당이면 진단 없이 멈추고 Encode가 늘리지 않고 다시
+    // 한다(표의 한도는 다시 해도 같으므로 TooLarge가 바로 진단한다).
+    void AllocationTooLarge() noexcept;
     void Word(uint32 word, SourceSpan span) noexcept;
     void Branch(Opcode op, uint32 a, uint32 block, SourceSpan span) noexcept;
     void JumpTo(uint32 block, uint32 layoutIndex, SourceSpan span) noexcept;
@@ -138,7 +156,8 @@ private:
 
     TypeChecker& checker_;
     Compilation& c_;
-    uint32 module_;
+    uint32 module_; // 원문을 읽는 모듈
+    uint32 own_;    // out_이 선언을 가진 모듈(디버거 식이면 NoModule — 모든 선언이 import다)
     BytecodeModule& out_;
     HashMap<uint64, uint32> scalarIndex_;
     HashMap<uint64, uint32> stringIndex_; // 내용 hash → 첫 번호(같은 hash는 stringNext_ 사슬)
@@ -151,6 +170,8 @@ private:
     // struct 멤버의 `@edit` 범위 항목(형식 20 — typeFields 순, EncodeDeclaredTypes가 붙인다).
     Array<BytecodeEditRange> memberRanges_;
     bool tooLarge_ = false;
+    bool keptLocals_ = false;    // 지금 본문은 지역을 범위 끝까지 살리고 문장마다 단어를 남긴다
+    bool allocateAgain_ = false; // 그 할당이 한도를 넘었다(늘리지 않고 다시 한다)
 
     // 함수 하나의 상태.
     const IrFunction* f_ = nullptr;
@@ -163,6 +184,8 @@ private:
     Array<uint32> physFirst_; // 묶음 첫 레지스터 → 실제 레지스터
     Array<uint32> stringOf_;  // 가상 레지스터 → LOADSTR한 문자열 번호(리터럴 생성의 이름)
     Array<uint32> blockAddress_;
+    Array<uint32> addresses_;          // 배치 순서의 명령 → 함수 안 주소(끝에 함수 길이)
+    uint32 statement_ = NoIrStatement; // 다음 단어가 시작하는 문장의 원문 위치
     Array<Fixup> fixups_;
     Array<uint32> switchFixups_; // 모듈 switch 표 번호(이 함수의 것)
     uint32 firstWord_ = 0;

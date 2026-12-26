@@ -32,6 +32,15 @@ struct ProgramModule {
     ContentHash fileHash;                     // `.sparkc` 파일 byte의 BLAKE3
 };
 
+// 목록에 적을 선언 묶음(`.sparkdecl` — Docs/Design/SparksRelease.ko.md 8.1절)이다.
+struct ProgramDeclarations {
+    explicit ProgramDeclarations(Allocator& allocator) noexcept : file(allocator) {
+    }
+
+    String file;          // `--out` 기준 상대 경로(`/` 구분). 비면 묶음이 없다.
+    ContentHash fileHash; // 파일 byte의 BLAKE3
+};
+
 // modules의 적재 순서를 order(modules 색인)에 채운다. import 간선의 강하게 연결된 묶음(SCC)을
 // 위상 순(import되는 쪽 먼저)으로 놓고, 놓을 수 있는 묶음이 여럿이면 (패키지 이름, import 경로)
 // byte 순으로 가장 앞선 구성원을 가진 묶음 먼저, 묶음 안은 그 순서다. cycles는 order 자리마다 순환
@@ -49,10 +58,12 @@ Result<void> OrderProgram(Allocator& allocator, const Compilation& compilation,
 // `cycle`, 들여쓰기 2칸·LF·끝 LF(Core JsonWriter 기본 형식). `file`은 목록 폴더 기준이다:
 // moduleFolder(`--out`의 목록 폴더 기준 상대 경로, `/` 구분, 같으면 빈 값) + `/` + 모듈의 `--out`
 // 기준 경로(SparksTools 7.5절 개정 24). 코드를 뺀 컴파일(Compilation::Strip)이면 `format` 다음에
-// `"strip": "server"|"client"`를 적는다(SparksLanguage 14.7절). 실패: 할당 실패, 잘못된
+// `"strip": "server"|"client"`를 적는다(SparksLanguage 14.7절). declarations에 묶음이 있으면
+// `modules` 앞에 `"declarations": {"file", "fileHash"}`를 적는다. 실패: 할당 실패, 잘못된
 // UTF-8(InvalidArgument).
 Result<void> AppendProgramList(StringBuilderBase& out, const Compilation& compilation,
                                Span<const ProgramModule> modules, Span<const uint32> order,
-                               Span<const uint32> cycles, StringView moduleFolder) noexcept;
+                               Span<const uint32> cycles, StringView moduleFolder,
+                               const ProgramDeclarations& declarations) noexcept;
 
 } // namespace rocks::sparks::tools::detail

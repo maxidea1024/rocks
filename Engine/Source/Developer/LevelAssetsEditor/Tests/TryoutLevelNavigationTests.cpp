@@ -199,8 +199,8 @@ TEST(TryoutLevelNavigation_RefreshKeepsTheData) {
     REQUIRE(tryout.Encode());
     REQUIRE(tryout.OpenMap());
     REQUIRE(HasCellsOf(tryout.cells, whole.View()));
-    REQUIRE(RefreshTryoutCells(tryout.host.allocator, *tryout.host.world, tryout.body, nullptr,
-                               tryout.cells));
+    REQUIRE(
+        RefreshTryoutCells(tryout.host.allocator, *tryout.host.world, tryout.body, tryout.cells));
     CHECK(HasCellsOf(tryout.cells, whole.View()));
 }
 

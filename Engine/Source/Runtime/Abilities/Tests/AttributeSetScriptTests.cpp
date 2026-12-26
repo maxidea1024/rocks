@@ -608,8 +608,8 @@ TEST(AttributeSetScript_AFaultDoesNotClamp) {
     AbilityLogs logs;
     scene.SetInt(set, "BrokenSet.BaseFault", Fault);
     REQUIRE(scene.SetBase("BrokenSet.Base", 20.0f));
-    // 스크립트의 오류는 스크립트가 따로 남긴다.
-    CHECK(scene.Is("BrokenSet.Base", 20.0f) && logs.Took(1, 1, "'ReceiveClampBase'"));
+    // 스크립트의 오류는 스크립트가 따로 남긴다(Assert의 메시지와 멈춘 위치).
+    CHECK(scene.Is("BrokenSet.Base", 20.0f) && logs.Took(2, 1, "'ReceiveClampBase'"));
 }
 
 // 유한하지 않은 셈은 스크립트를 멈추므로 답이 없는 것과 같다.
@@ -620,10 +620,11 @@ TEST(AttributeSetScript_ANumberThatIsNotFiniteIsNoAnswer) {
     AbilityLogs logs;
     scene.SetInt(set, "BrokenSet.BaseFault", Infinite);
     REQUIRE(scene.SetBase("BrokenSet.Base", 20.0f));
-    CHECK(scene.Is("BrokenSet.Base", 20.0f) && logs.Took(0, 1, "'ReceiveClampBase'"));
+    CHECK(scene.Is("BrokenSet.Base", 20.0f) && logs.Took(1, 1, "'ReceiveClampBase'"));
     scene.SetInt(set, "BrokenSet.BaseFault", 0);
     scene.SetInt(set, "BrokenSet.CurrentFault", Infinite);
     REQUIRE(scene.SetBase("BrokenSet.Base", 30.0f));
+    // 두 함수가 같은 줄(`Answer`)에서 멈춘다. 멈춘 위치는 한 번만 남는다.
     CHECK(scene.Is("BrokenSet.Base", 30.0f) && logs.Took(0, 1, "'ReceiveClampCurrent'"));
 }
 
@@ -662,7 +663,7 @@ TEST(AttributeSetScript_AnUnansweredRuleCountsEverything) {
     REQUIRE(scene.ready);
     AbilityLogs logs;
     (void)scene.Add("RulelessSet");
-    CHECK(logs.Took(1, 1, "every modifier counts"));
+    CHECK(logs.Took(2, 1, "every modifier counts"));
     scene.Contribute("RulelessSet.Speed", -10.0f);
     scene.Contribute("RulelessSet.Speed", -20.0f);
     CHECK(scene.world.Current(scene.component, scene.Key("RulelessSet.Speed")) == 70.0f);

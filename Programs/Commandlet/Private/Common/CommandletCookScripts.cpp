@@ -3,13 +3,17 @@
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetDatabase/ToolPlugins.h>
 #include <Core/Move.h>
+#include <Platform/File.h>
 #include <Projects/ProjectPluginSet.h>
+#include <ScriptGame/CookedScriptProgram.h>
 
 namespace rocks {
 
 Result<void> BeginCommandletCookScripts(void* state, commandlet_host::EditSession& session,
-                                        StringView programFile,
-                                        config::ConfigContext* settings) noexcept {
+                                        Span<const StringView> programFiles,
+                                        config::ConfigContext* settings,
+                                        commandlet_host::AssetCookScriptOutput& cooked,
+                                        StringBuilderBase& reason) noexcept {
     if (state == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -17,6 +21,12 @@ Result<void> BeginCommandletCookScripts(void* state, commandlet_host::EditSessio
     auto& cookScripts = *static_cast<CommandletCookScripts*>(state);
     if (cookScripts.scripts) {
         return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (auto loaded =
+            cookScripts.programs.Load(platform::PhysicalFileSystem(), programFiles, reason);
+        !loaded) {
+        return loaded;
     }
 
     auto made = UniquePtr<ScriptCookScripts>::TryMake(cookScripts.allocator, cookScripts.allocator);
@@ -30,21 +40,42 @@ Result<void> BeginCommandletCookScripts(void* state, commandlet_host::EditSessio
         return resolved;
     }
 
-    if (auto started = made.Value()->Start(
-            programFile, session.layout.EngineDirectory(), session.layout.ConfigDirectory(),
-            plugins, session.service->Index(), session.types.Types(), settings, session.hooks);
+    if (auto started =
+            made.Value()->Start(cookScripts.programs.CookFile(), session.layout.EngineDirectory(),
+                                session.layout.ConfigDirectory(), plugins, session.service->Index(),
+                                session.types.Types(), settings);
         !started) {
         return started;
     }
 
+    // 구분마다 하나뿐이라 셋을 넘지 않는다(ScriptCookPrograms::Load가 본다).
+    const usize count = cookScripts.programs.Count();
+    const ScriptProgram* shipped[MaxCommandletCookPrograms] = {};
+    for (usize at = 0; at < count; ++at) {
+        shipped[at] = &cookScripts.programs.Program(at);
+    }
+
+    if (auto added =
+            made.Value()->AddPrograms(Span<const ScriptProgram* const>(shipped, count), reason);
+        !added) {
+        return added;
+    }
+
     cookScripts.scripts = Move(made.Value());
-    cookScripts.cook.processors.level.SetScriptClassKeySource(cookScripts.scripts->KeySource());
+    SetProductScriptClassCookSource(cookScripts.cook.processors, cookScripts.scripts->KeySource());
+    for (usize at = 0; at < count; ++at) {
+        cookScripts.files[at].formatId = CookedScriptProgramFormat(cookScripts.programs.Strip(at));
+        cookScripts.files[at].bytes = cookScripts.programs.Bytes(at);
+    }
+
+    cooked.programs = Span<const CookScriptProgramFile>(cookScripts.files, count);
+    cooked.assets = cookScripts.scripts->ProgramAssets();
     return Result<void>::Success();
 }
 
 void EndCommandletCookScripts(void* state) noexcept {
     auto& cookScripts = *static_cast<CommandletCookScripts*>(state);
-    cookScripts.cook.processors.level.SetScriptClassKeySource(nullptr);
+    SetProductScriptClassCookSource(cookScripts.cook.processors, nullptr);
     cookScripts.scripts.Reset();
 }
 

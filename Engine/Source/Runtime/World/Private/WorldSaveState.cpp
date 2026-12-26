@@ -96,8 +96,7 @@ void World::NotifyPrefabSpawned(const SpawnedPrefabInstance& spawned) noexcept {
     }
 
     for (const ObjectHandle actor : spawned.actors) {
-        auto saves =
-            With<Actor>(actor, [](Actor& value) noexcept { return value.SavesWithWorld(); });
+        auto saves = SavesActor(actor);
         if (saves && saves.Value()) {
             SpawnedPrefabInstance told = spawned;
             told.byMapCode = !CreatesRuntimeObjects() && !saveSource_->IsRespawning();
@@ -105,6 +104,15 @@ void World::NotifyPrefabSpawned(const SpawnedPrefabInstance& spawned) noexcept {
             return;
         }
     }
+}
+
+Result<bool> World::SavesActor(ObjectHandle actor) noexcept {
+    auto saves = With<Actor>(actor, [](Actor& value) noexcept { return value.SavesWithWorld(); });
+    if (saves && saves.Value() && scriptObjectHost_ != nullptr) {
+        return Result<bool>::Success(scriptObjectHost_->MaySaveWithWorld(actor));
+    }
+
+    return saves;
 }
 
 void World::NotifySavedValuesRestored(ObjectHandle object) noexcept {

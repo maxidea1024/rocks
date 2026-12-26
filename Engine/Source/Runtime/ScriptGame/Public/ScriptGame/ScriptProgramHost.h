@@ -20,6 +20,7 @@ class ScriptAudioBridge;
 class ScriptInputBridge;
 class ScriptPrefabBridge;
 class ScriptSaveBridge;
+class ScriptStreamingBridge;
 class SaveGameSubsystem;
 class WorldSaveEngineSubsystem;
 
@@ -59,6 +60,11 @@ enum class ScriptProgramMissing : uint8 {
     Fail,
 };
 
+// 게임 쪽 프로그램을 바꾸는 reload를 요청하기 전에 묻는다(ScriptProgramHost::SetGameReloadGate).
+// next는 새 게임 프로그램이다. 실패를 돌려주면 reload를 요청하지 않는다(reason에 영어 한 줄).
+using ScriptProgramGate = Result<void> (*)(void* context, const ScriptProgram& next,
+                                           StringBuilderBase& reason) noexcept;
+
 // Sparks 프로그램 세대와 그것을 실행하는 ScriptSession 하나의 소유자다(Docs/Design/ScriptRuntime/
 // 35-EI6f.ko.md 32.102절 f3-D1·32.103절 — 34장 32.92절 e-D6–e-D9의 세대 규칙을 게임과 레벨 편집기가
 // 함께 쓴다). 목록(`sparks build --program`이 쓴 Program.sparkprogram.json)을 읽어 묶음 순으로
@@ -79,7 +85,7 @@ enum class ScriptProgramMissing : uint8 {
 // 처음부터 다시 세우려면(f3-D9) 닫고 새 host를 만든다. 스레드: session과 같은 스레드 전용이다.
 //
 // 합류 host(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D2 — 임시 Registry 묶기)는
-// OpenJoined로 연 host다: parent의 지금 세대와 bridge 설정을 빌리고 자기 bridge 넷을 만든다.
+// OpenJoined로 연 host다: parent의 지금 세대와 bridge 설정을 빌리고 자기 bridge들을 만든다.
 //   ScriptProgramHost joined(allocator, parent.Session().TypeShare());
 //   if (joined.OpenJoined(parent)) { (void)joined.Session().BindRegistry(...); }
 //   ... (void)joined.Session().ReleaseRegistry(registry); (void)joined.Close();
@@ -100,9 +106,16 @@ public:
     Result<void> Open(StringView programFile, const ScriptProgramBridges& bridges,
                       ScriptProgramMissing missing) noexcept;
 
+    // 이미 읽은 program으로 연다(쿠킹한 묶음, 스크립트 없는 출시 게임 — Docs/Design/
+    // SparksRelease.ko.md 5절). source는 ProgramFile과 로그에 적는 이름이다. 파일을 다시 읽지
+    // 않으므로 ReloadProgram은 Unsupported다. 실패는 Open과 같다(program이 null이면
+    // InvalidArgument).
+    Result<void> OpenLoaded(UniquePtr<ScriptProgram> program, StringView source,
+                            const ScriptProgramBridges& bridges) noexcept;
+
     // parent의 지금 세대(CurrentProgram)와 bridge 설정(Bridges)으로 연다(32.129절 b2-D2·R4):
     // 프로그램을 다시 읽지 않고 parent 세대를 빌리며(같은 모듈 객체라 공유 객체 합류의 경로·
-    // contentHash가 같다), bridge 넷은 새로 만든다(bridge 하나는 session 하나만 섬긴다). parent의
+    // contentHash가 같다), bridge들은 새로 만든다(bridge 하나는 session 하나만 섬긴다). parent의
     // 합류 수를 올리고 Close가 내린다 — 합류가 있는 동안 parent Close는 Busy, Collect는 세대를
     // 놓지 않는다. parent가 이미 적용한 reload는 Collect 전이라도 지금 세대로 친다.
     // 실패(Error 로그): 두 번째 열기·parent 미열림·자기 자신 WrongContext, bridge
@@ -114,9 +127,36 @@ public:
     // 덮는다(덮인 세대는 Collect가 놓는다). 먼저 풀린 대기 요청을 정리해(Collect 첫 단계) 바뀌지
     // 않은 모듈의 기준이 실제 적용된 세대가 되게 한다(Collect 없이 다시 불러도 적용된 세대를 놓지
     // 않는다). 실패: 열기 전·합류 host WrongContext, 읽기 실패는 요청하지 않고
-    // 앞 프로그램을 유지한다(그 오류 — Warning 로그), 모듈 없는 목록 Unsupported, 할당 실패
-    // OutOfMemory.
+    // 앞 프로그램을 유지한다(그 오류 — Warning 로그), 모듈 없는 목록과 OpenLoaded로 연 host는
+    // Unsupported, 할당 실패 OutOfMemory.
     Result<void> ReloadProgram() noexcept;
+
+    // 외부 모듈의 프로그램 전체를 externals(적재 순)로 바꾸는 reload를 요청한다(Docs/Design/
+    // SparksRelease.ko.md 7.4절). 게임 쪽 프로그램은 그대로이고, 빈 목록은 외부 모듈을 모두
+    // 뺀다. externals의 모듈 객체를 함께 쥐므로 부른 뒤 externals를 놓아도 된다. 적용과 거부는
+    // ReloadProgram과 같은 자리에서 일어나고, 거부되면 앞 외부 모듈이 남는다. 대기 요청이 있으면
+    // 그 게임 쪽 프로그램에 붙인 새 요청이 칸을 덮는다. OpenLoaded로 연 host도 된다.
+    // 실패(reason에 영어 한 줄, 아무것도 바꾸지 않는다): 열기 전·합류 host WrongContext, 그 밖은
+    // ScriptProgram::Merge와 ScriptSession::RequestReload의 오류.
+    //
+    // 사용 예:
+    //   const ScriptProgram* const externals[] = {&racing.Program()};
+    //   (void)host.RequestExternal(externals, reason);
+    Result<void> RequestExternal(Span<const ScriptProgram* const> externals,
+                                 StringBuilderBase& reason) noexcept;
+
+    // 마지막으로 요청한 프로그램이다: 대기 요청이 있으면 그 세대, 없으면 CurrentProgram이다. 새로
+    // 더할 모듈을 무엇과 맞춰 볼지 정할 때 쓴다. 열기 전에는 null이다.
+    const ScriptProgram* RequestedProgram() const noexcept {
+        return pending_ != nullptr && session_.ReloadPending() ? pending_ : CurrentAfterSettle();
+    }
+
+    // ReloadProgram이 새 게임 프로그램을 요청하기 전에 묻는 함수를 둔다(null이면 묻지 않는다).
+    // context는 host나 다음 SetGameReloadGate까지 산다.
+    void SetGameReloadGate(ScriptProgramGate gate, void* context) noexcept {
+        gate_ = gate;
+        gateContext_ = context;
+    }
 
     // 세대를 정리한다(32.103절 f3-D1 — 게임은 프레임 끝, 편집기는 적용 직후): 대기 요청이 풀렸으면
     // 적용이면 현재 세대로 옮기고 거부면 버린다. 현재·대기 밖 세대는 runtime이 옛 bytecode를 놓은
@@ -142,6 +182,15 @@ public:
         return current_;
     }
 
+    // 지금 도는 게임 프로그램이다: CurrentProgram에서 외부 모듈을 뺀 것이고, 선언 묶음
+    // (ScriptProgram::Declarations)은 여기에만 있다. 합류 host와 열기 전에는 null이다. 다음
+    // Collect나 reload 요청까지 유효하다.
+    const ScriptProgram* GameProgram() const noexcept {
+        const bool applied = pending_ != nullptr && !session_.ReloadPending() &&
+                             session_.LastReload().error == ErrorCode::None;
+        return (applied ? pendingParts_ : parts_).game.Get();
+    }
+
     // Open이 받은 bridge 설정이다(OpenJoined는 parent 것 — 열기 전이면 기본값).
     const ScriptProgramBridges& Bridges() const noexcept {
         return bridges_;
@@ -165,9 +214,24 @@ public:
 private:
     // 세대 하나를 programs_에 넣고 그 포인터를 돌려준다.
     Result<const ScriptProgram*> Keep(UniquePtr<ScriptProgram> program) noexcept;
+    // 프로그램의 두 쪽이다. 세대(programs_)는 둘을 합친 것이다.
+    struct Parts {
+        UniquePtr<ScriptProgram> game;     // 목록이나 묶음에서 읽은 게임 프로그램
+        UniquePtr<ScriptProgram> external; // 외부 모듈(없으면 빈 프로그램)
+    };
+
+    // parts를 합쳐 세대로 넣고 reload를 요청한다. 실패하면 아무것도 바꾸지 않는다.
+    Result<void> RequestParts(Parts parts, StringBuilderBase& reason) noexcept;
+    // 대기 요청이 풀렸지만 아직 정리하지 않은 때도 맞는 현재 세대다.
+    const ScriptProgram* CurrentAfterSettle() const noexcept;
     // 풀린 대기 요청을 정리한다: 적용이면 현재 세대로 옮기고 거부면 버린다(Collect 첫 단계).
     void SettlePending() noexcept;
-    // bridge 넷을 만들어 session 확장으로 넣는다.
+    // 여는 두 길의 공통 앞부분과 뒷부분이다: 두 번째 열기·잘못된 bridge를 거부하고 이름을 적는다.
+    // program을 첫 세대로 삼아 bridge와 모듈을 session에 넣는다.
+    Result<void> Begin(StringView source, const ScriptProgramBridges& bridges) noexcept;
+    Result<void> Adopt(UniquePtr<ScriptProgram> program,
+                       const ScriptProgramBridges& bridges) noexcept;
+    // bridge들을 만들어 session 확장으로 넣는다.
     Result<void> InstallBridges(const ScriptProgramBridges& bridges) noexcept;
 
     Allocator& allocator_;
@@ -179,13 +243,21 @@ private:
     UniquePtr<ScriptAudioBridge> audio_;
     UniquePtr<ScriptPrefabBridge> prefab_;
     UniquePtr<ScriptSaveBridge> saves_;
+    UniquePtr<ScriptStreamingBridge> streaming_;
     ScriptSession session_;
     String programFile_;
     // session 목록의 세대와 대기 reload 요청의 세대다(programs_ 안 — 없으면 null).
     const ScriptProgram* current_ = nullptr;
     const ScriptProgram* pending_ = nullptr;
+    // current_와 pending_의 두 쪽이다(합류 host는 비어 있다).
+    Parts parts_;
+    Parts pendingParts_;
+    ScriptProgramGate gate_ = nullptr;
+    void* gateContext_ = nullptr;
     // Open을 불렀는지다(성공·실패 모두 — 두 번째 Open 거부).
     bool opened_ = false;
+    // 목록 파일에서 읽었는지다(다시 읽을 수 있다).
+    bool reloadable_ = false;
     ScriptProgramBridges bridges_{};
     // 합류 host면 세대를 빌린 parent다(Close가 합류 수를 내린다).
     ScriptProgramHost* parent_ = nullptr;

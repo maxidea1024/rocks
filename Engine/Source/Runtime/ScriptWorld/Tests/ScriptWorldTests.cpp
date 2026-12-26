@@ -53,8 +53,8 @@ constexpr StringView SchemaText =
   { "name": "SetEnabled", "id": @{Component:SetEnabled}, "parameters": [ { "name": "enabled", "type": "bool" } ], "returns": "Result<void>", "deferred": true },
   { "name": "RequestDestroy", "id": @{Component:RequestDestroy}, "deferred": true } ] },
 { "name": "ScriptableComponent", "id": @{ScriptableComponent}, "kind": "object", "base": "Component", "scriptExtensible": true },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "events": [
-  { "name": "GameStarted", "id": @{ScriptWorldContext.gameStarted} } ] }
+{ "name": "World", "id": @{World}, "kind": "object", "events": [
+  { "name": "GameStarted", "id": @{World.gameStarted} } ] }
 ] })";
 
 // Trace는 hook 순서의 십진 기록이다: Awake 1, Enable 2, Start 3(정지 뒤 4), Disable 5, Destroy 6.
@@ -1313,7 +1313,10 @@ TEST(ScriptWorld_AppliedInstanceDoesNotResume) {
     CHECK(fixture.IntIs(report.Value(), ResumedId, 1));
     CHECK(fixture.IntIs(kept.Value(), TraceId, 1234));
     CHECK(!world.HasActor(doomed.Value()));
-    CHECK(logs.Warnings() == 0);
+    // 기록은 Destroy hook이 일부러 낸 fault 하나뿐이다(취소된 Delay는 알리지 않는다).
+    CHECK(logs.Warnings() == 1);
+    CHECK(logs.Errors() == 1);
+    CHECK(logs.Contains("in Mover.TripPieceMissing"));
 }
 
 // 스크립트의 RequestDestroy(b2-D3): 같은 단계 안 반복 요청은 안전하고, 다른 Actor·Component의
@@ -1661,7 +1664,8 @@ TEST(ScriptWorld_SelfDestroyInAwakeKeepsSpawn) {
     CHECK(!world.HasActor(actor.Value()));
     CHECK(FaultCount(fixture, "Faulter.TripDestroy") == 1);
     CHECK(TotalFaults(fixture) == 1);
-    CHECK(logs.Warnings() == 0);
+    CHECK(logs.Warnings() == 1);
+    CHECK(logs.Contains("in Faulter.TripDestroy"));
 }
 
 // Teardown 명령 예산(SL 9.3절): 끝나지 않는 Destroy hook은 예산이 끊고(fault 기록 하나) 정리가

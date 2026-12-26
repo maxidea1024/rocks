@@ -247,7 +247,7 @@ UE의 `WaitConfirm`은 서버가 예측을 확인하기를 기다리는 것이�
 - 정적 메시, 인스턴스 메시, 스킨 메시를 계층과 socket 그대로 본뜬다. 머티리얼, 보임, 그림자도 베낀다. 스킨 메시는 기본 자세다. 메시가 아닌 컴포넌트와 게임이 만든 메시 종류는 보이지 않는다. `OnAwake`에서 더하는 컴포넌트도 없다.
 - 미리보기는 충돌, 겹침, 내비게이션에 끼지 않는다. 덧씌우는 머티리얼, 인스턴스마다의 값, 강제 LOD는 베끼지 않는다.
 - `previewMaterial`이 있으면 모든 슬롯에 쓴다. UE는 첫 슬롯만 바꾼다. `blockedMaterial`이 있으면 놓을 수 없는 자리일 때 그것을 쓴다. `previewMaterial` 없이 `blockedMaterial`만 정하면 `InvalidArgument`다.
-- `rotation`은 미리보기의 방향이다. 조준하는 동안 바꿀 수 있다. 고른 자리에는 방향이 없으므로 능력은 이 값을 읽어 같은 방향으로 만든다.
+- `placedRotation`은 미리보기의 방향이다. 조준하는 동안 바꿀 수 있다. 고른 자리에는 방향이 없으므로 능력은 이 값을 읽어 같은 방향으로 만든다.
 - `placedClass`가 비었거나 Actor가 아니면 `InvalidArgument`, 등록되지 않았으면 `NotFound`로 시작하지 못한다. 미리보기를 만들다가 실패하면 Error를 남기고 미리보기 없이 조준한다. 가늠쇠와 함께 쓸 수 있다.
 
 **입력(AB5a4c).** `AbilityInputMap`의 `confirmAction`과 `cancelAction`이 컴포넌트의 `Confirm()`과 `CancelTargeting()`을 부른다(6.7절). UE의 `ConfirmTargetCommand`와 `CancelTargetCommand`다. 듣는 조준이 있는 누름은 능력에 가지 않으므로, 능력을 시작하는 버튼으로 확인도 할 수 있다.

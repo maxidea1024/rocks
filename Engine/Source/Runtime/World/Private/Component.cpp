@@ -22,6 +22,10 @@ World& Component::GetWorld() const noexcept {
     return *world_;
 }
 
+WeakObjectRef<Actor> Component::OwnerActor() const noexcept {
+    return WeakObjectRef<Actor>(owner_);
+}
+
 bool Component::HasAuthority() const noexcept {
     return world_ == nullptr || world_->HasActorAuthority(owner_);
 }

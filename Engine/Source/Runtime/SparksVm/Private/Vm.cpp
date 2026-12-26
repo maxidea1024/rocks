@@ -1,4 +1,5 @@
 #include <SparksVm/Vm.h>
+#include <SparksVm/VmDebugger.h>
 #include <SparksVm/VmSession.h>
 
 #include <Platform/FloatingPointEnvironment.h>
@@ -48,6 +49,33 @@ const char* VmFaultKindName(VmFaultKind kind) noexcept {
     }
 
     return "?";
+}
+
+StringView VmScriptErrorName(VmScriptError error) noexcept {
+    switch (error) {
+    case VmScriptError::NotFound:
+        return "NotFound";
+    case VmScriptError::InvalidArgument:
+        return "InvalidArgument";
+    case VmScriptError::LoadFailed:
+        return "LoadFailed";
+    case VmScriptError::SpawnFailed:
+        return "SpawnFailed";
+    case VmScriptError::NotAuthority:
+        return "NotAuthority";
+    case VmScriptError::AlreadyTraveling:
+        return "AlreadyTraveling";
+    case VmScriptError::ModuleUnloading:
+        return "ModuleUnloading";
+    case VmScriptError::Unsupported:
+        return "Unsupported";
+    case VmScriptError::Busy:
+        return "Busy";
+    case VmScriptError::Failed:
+        return "Failed";
+    }
+
+    return {};
 }
 
 VmExecution::VmExecution(Allocator& allocator) noexcept
@@ -140,6 +168,7 @@ Result<VmCallResult> VmExecution::Call(const VmLinkedModule& linked, uint32 func
         session_->TraceSegmentBegin(linked, function);
     }
 
+    const uint64 debugExecution = debugger_ != nullptr ? debugger_->Begin(0) : 0;
     running_ = true;
     platform::RunWithDeterministicFloatingPoint(
         [](void* context) noexcept {
@@ -150,6 +179,11 @@ Result<VmCallResult> VmExecution::Call(const VmLinkedModule& linked, uint32 func
     running_ = false;
     hostLimits_ = nullptr;
     runSteps_ = nullptr;
+    if (debugger_ != nullptr &&
+        (!job.result || job.result.Value().outcome != VmOutcome::Suspended)) {
+        debugger_->Finish(debugExecution, 0);
+    }
+
     if (session_ != nullptr) {
         // 실행 중 정한 격리를 맨 바깥 실행이 끝난 지금 적용한다(그 길들의 NoteFault 자리 —
         // ScriptRuntime 33.9절 e10c-D6).
@@ -377,6 +411,11 @@ Result<VmCallResult> VmExecution::MakeFault(VmFaultKind kind, uint32 word, uint6
         result.fault.location = module_->locations[word];
     }
 
+    // 디버거는 stack을 풀기 전에 멈춘다(SparksDebugger 4.4절). 결과는 바꾸지 않는다.
+    if (debugger_ != nullptr) {
+        debugger_->Fault(*this, kind, word);
+    }
+
     Unwind();
     return Result<VmCallResult>::Success(result);
 }
@@ -522,6 +561,13 @@ Result<VmBuffer*> VmExecution::NewResult(uint64 code, uint8 valueBank,
         return fail(ErrorCode::InvalidArgument);
     }
 
+    const bool buffers = valueBank == static_cast<uint8>(BytecodeBank::Buf);
+    for (const uint64 slot : values) {
+        if (buffers && !VmMayHoldChild(reinterpret_cast<VmBuffer*>(static_cast<usize>(slot)))) {
+            return fail(ErrorCode::InvalidArgument);
+        }
+    }
+
     const Allocation allocation =
         Allocate(VmBufferKind::Result, uint64(values.Size()) + 1, sizeof(uint64), 0);
     if (allocation.error != ErrorCode::None) {
@@ -540,6 +586,9 @@ Result<VmBuffer*> VmExecution::NewResult(uint64 code, uint8 valueBank,
     slots[0] = code;
     for (usize at = 0; at < values.Size(); ++at) {
         slots[at + 1] = values[at];
+        if (buffers) {
+            VmHoldChild(result, reinterpret_cast<VmBuffer*>(static_cast<usize>(values[at])));
+        }
     }
 
     return Result<VmBuffer*>::Success(result);
@@ -555,6 +604,12 @@ Result<VmBuffer*> VmExecution::NewStruct(Span<const uint64> scalars, Span<const 
 
         return Result<VmBuffer*>::Failure(error);
     };
+    for (const VmBuffer* child : children) {
+        if (!VmMayHoldChild(child)) {
+            return fail(ErrorCode::InvalidArgument);
+        }
+    }
+
     const uint64 slots = uint64(scalars.Size()) + refs.Size() + children.Size();
     const Allocation allocation = Allocate(VmBufferKind::Struct, slots, sizeof(uint64), 0);
     if (allocation.error != ErrorCode::None) {
@@ -582,6 +637,7 @@ Result<VmBuffer*> VmExecution::NewStruct(Span<const uint64> scalars, Span<const 
     }
 
     for (VmBuffer* child : children) {
+        VmHoldChild(value, child);
         target[at++] = static_cast<uint64>(reinterpret_cast<usize>(child));
     }
 
@@ -591,7 +647,7 @@ Result<VmBuffer*> VmExecution::NewStruct(Span<const uint64> scalars, Span<const 
 bool VmExecution::SetStructChild(VmBuffer* target, uint32 index, VmBuffer* child) noexcept {
     // 자기 자신을 자식으로 두면 순환이라 해제가 끝나지 않는다.
     if (target == nullptr || target->kind != VmBufferKind::Struct || index >= target->capacity ||
-        target->references > 1 || child == target) {
+        target->references > 1 || child == target || !VmMayHoldChild(child)) {
         Release(child);
         return false;
     }
@@ -600,6 +656,7 @@ bool VmExecution::SetStructChild(VmBuffer* target, uint32 index, VmBuffer* child
         reinterpret_cast<uint64*>(target->Bytes())[target->count - target->capacity + index];
     VmBuffer* previous = reinterpret_cast<VmBuffer*>(static_cast<usize>(slot));
     slot = static_cast<uint64>(reinterpret_cast<usize>(child));
+    VmHoldChild(target, child);
     Release(previous);
     return true;
 }

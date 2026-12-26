@@ -230,6 +230,33 @@ TEST(AssetPackage_PrepareCrossChecks) {
             deps[0], deps[1], {FixedId(799), PackageDependencyKind::Soft, TypeId{}, false}};
         CHECK(CorruptAt(env, withDeps(loaded.cooked, extra), PackageKind::Cooked,
                         PackageSectionKind::Dependencies));
+        // 값에 없는 Hard는 상주 의존이라고 적은 것만 받는다. 상주 표시는 쿠킹 Hard에만 있고
+        // required와 함께일 수 없으며, 값이 가리키는 행을 대신하지 못한다.
+        extra[2] = {FixedId(799), PackageDependencyKind::Hard, deps[0].expectedType, false};
+        CHECK(CorruptAt(env, withDeps(loaded.cooked, extra), PackageKind::Cooked,
+                        PackageSectionKind::Dependencies));
+        extra[2].resident = true;
+        bool accepted = false;
+        (void)PrepareOf(env, withDeps(loaded.cooked, extra), PackageKind::Cooked, accepted);
+        CHECK(accepted);
+        extra[2].required = true;
+        CHECK(CorruptAt(env, withDeps(loaded.cooked, extra), PackageKind::Cooked,
+                        PackageSectionKind::Dependencies));
+        extra[2] = {FixedId(799), PackageDependencyKind::Soft, TypeId{}, false, true};
+        CHECK(CorruptAt(env, withDeps(loaded.cooked, extra), PackageKind::Cooked,
+                        PackageSectionKind::Dependencies));
+        for (PackageDependencyEntry& entry : deps) {
+            if (entry.kind == PackageDependencyKind::Hard) {
+                const bool required = entry.required;
+                entry.resident = true;
+                entry.required = false;
+                CHECK(CorruptAt(env, withDeps(loaded.cooked, deps.View()), PackageKind::Cooked,
+                                PackageSectionKind::Dependencies));
+                entry.resident = false;
+                entry.required = required;
+            }
+        }
+
         // Soft 쓰임을 Hard로 적었다(같은 에셋, 다른 종류 — 정렬 유지).
         PackageDependencyEntry kind[2] = {
             deps[0], {deps[1].asset, PackageDependencyKind::Hard, deps[0].expectedType, false}};
@@ -427,9 +454,8 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 Plume 쓰지 않는 포트 기본값 경고다(Polyte 경고 뒤 — Docs/Design/Plume/09-DataPorts/
-    // 09.9-Pu8cPortCook.ko.md 9.9.6절).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::PlumePortDefaultUnused);
+    // 마지막 값은 하드 의존 예산 오류다(Docs/Design/SparksRelease.ko.md 4.2절).
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::HardDependencyBudgetExceeded);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));
@@ -480,5 +506,6 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumePortDefaultInvalid));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeUserPortParameterInvalid));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumePortDefaultUnused));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::HardDependencyBudgetExceeded));
 }
 } // namespace package_load_tests_file

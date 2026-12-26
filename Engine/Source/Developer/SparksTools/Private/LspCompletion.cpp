@@ -205,6 +205,15 @@ void LspCompletionCollector::Add(LspCompletionItem item) noexcept {
         return;
     }
 
+    // core 패키지는 full 전용 엔진 함수를 부를 수 없다(S1113).
+    if (core_ && item.source == LspCompletionSource::Symbol) {
+        const Symbol& symbol = SymbolAt(item.symbol);
+        if (symbol.kind == SymbolKind::EngineFunction &&
+            compilation_.Schema(symbol.index).Functions()[symbol.item].fullOnly) {
+            return;
+        }
+    }
+
     if (item.label.StartsWith(prefix_)) {
         item.order = static_cast<uint32>(items_.Size());
         if (auto pushed = items_.TryPushBack(item); !pushed) {

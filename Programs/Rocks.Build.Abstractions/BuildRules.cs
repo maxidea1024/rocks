@@ -114,6 +114,28 @@ public abstract class TargetRules
     /// </summary>
     public virtual LogLevel? LogCompiledMinimum => null;
 
+    /// <summary>
+    /// 실행 중에 받은 Sparks 소스를 컴파일해 실행하는 기능(source eval)을 넣는 구성이다(Docs/Design/SparksRelease.ko.md 6절). 기본은 Release가
+    /// 아닌 구성만이다. 꺼진 구성의 Game·Client·Server는 Sparks 컴파일러에 닿으면 빌드 오류다. 넣은 실행 파일에서 실제로 켜는 것은 부팅 CVar다.
+    /// Release에 넣으면(<see cref="ScriptEvalPolicy.On"/>) 빌드가 경고한다. 사용 예:
+    /// <code>
+    /// public override ScriptEvalPolicy ScriptEval =&gt; ScriptEvalPolicy.Off;
+    /// </code>
+    /// </summary>
+    public virtual ScriptEvalPolicy ScriptEval => ScriptEvalPolicy.DevOnly;
+
+    /// <summary>
+    /// 쿠킹 매니페스트 밖의 Sparks 모듈(모드)을 적재하는 기능을 넣는 구성과 받는 모듈이다(Docs/Design/SparksRelease.ko.md 6·7절). 기본은 Release가
+    /// 아닌 구성만이다. 모드를 받는 출시 게임은 <see cref="ExternalModulesPolicy.Signed"/>를 고른다. Release에 넣으면 빌드가 경고한다. 사용 예:
+    /// <code>
+    /// public override ExternalModulesPolicy ExternalModules =&gt; ExternalModulesPolicy.Signed;
+    /// </code>
+    /// </summary>
+    public virtual ExternalModulesPolicy ExternalModules => ExternalModulesPolicy.DevOnly;
+
+    /// <summary>두 Sparks 정책을 묶은 값이다(<see cref="Rocks.Build.ScriptPolicies"/>).</summary>
+    public ScriptPolicies ScriptPolicies => new(ScriptEval, ExternalModules);
+
     public virtual bool CheckPublicHeaders => false;
 
     public virtual string? TestExecutable => null;

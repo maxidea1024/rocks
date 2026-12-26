@@ -8,6 +8,7 @@
 #include <ObjectSerialization/ClassDefaults.h>
 #include <Platform/Fatal.h>
 #include "ScriptClasses.h"
+#include "ScriptModuleOrder.h"
 #include "ScriptTraceRecorder.h"
 #include "ScriptEventLinks.h"
 
@@ -31,13 +32,14 @@ ScriptRuntime::ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
     : allocator_(&allocator), types_(&registry.Types()), ownShare_(allocator, registry.Types()),
       share_(share != nullptr ? share : &ownShare_), shared_(allocator),
       registeredModules_(allocator), host_(allocator, registry, access), modules_(allocator),
-      retired_(allocator), retiredClasses_(allocator), retiredValues_(allocator),
-      pendingReplacements_(allocator), classes_(allocator), enums_(allocator), structs_(allocator),
-      instances_(allocator), eventKeys_(allocator), eventScalars_(allocator), eventRefs_(allocator),
-      eventBuffers_(allocator), overrideScratch_(allocator), dirty_(allocator),
-      flushing_(allocator), notifying_(allocator), starts_(allocator), startsDone_(allocator),
-      listeners_(allocator), regenerationPairs_(allocator), regenerationEnded_(allocator),
-      revisedTypes_(allocator), retriedTypes_(allocator), session_(allocator, &host_) {
+      retired_(allocator), snippets_(allocator), retiredClasses_(allocator),
+      retiredValues_(allocator), pendingReplacements_(allocator), classes_(allocator),
+      enums_(allocator), structs_(allocator), instances_(allocator), eventKeys_(allocator),
+      eventScalars_(allocator), eventRefs_(allocator), eventBuffers_(allocator),
+      overrideScratch_(allocator), dirty_(allocator), flushing_(allocator), notifying_(allocator),
+      starts_(allocator), startsDone_(allocator), listeners_(allocator),
+      regenerationPairs_(allocator), regenerationEnded_(allocator), revisedTypes_(allocator),
+      retriedTypes_(allocator), session_(allocator, &host_) {
     // VM Text 버퍼의 host 값(엔진 Text)을 놓는 hook(23.2절 b-D5 — host_가 session_보다 오래 산다).
     static_cast<void>(session_.Execution().SetHostValueHooks(&ScriptHost::ReleaseTextValue,
                                                              &ScriptHost::SameTextValue, &host_));
@@ -334,16 +336,28 @@ Result<void> ScriptRuntime::AddListener(const ScriptRuntimeListener& listener) n
     }
 
     if (listener.frameEnd == nullptr && listener.closed == nullptr &&
-        listener.worldEnding == nullptr) {
+        listener.worldEnding == nullptr && listener.resuming == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     return listeners_.TryPushBack(listener);
 }
 
+void ScriptRuntime::RemoveListener(const void* context) noexcept {
+    for (usize at = listeners_.Size(); at > 0; --at) {
+        if (listeners_[at - 1].context == context) {
+            static_cast<void>(listeners_.TryRemoveAt(at - 1)); // 범위 안이다
+        }
+    }
+}
+
 void ScriptRuntime::NotifyFrameEnd() noexcept {
     if (listenersClosed_) {
         return;
+    }
+
+    if (!snippets_.IsEmpty()) {
+        ReleaseSnippets();
     }
 
     if (!retired_.IsEmpty() && !session_.Running()) {
@@ -371,6 +385,18 @@ void ScriptRuntime::NotifyFrameEnd() noexcept {
     for (const ScriptRuntimeListener& listener : listeners_) {
         if (listener.frameEnd != nullptr) {
             listener.frameEnd(listener.context, *this);
+        }
+    }
+}
+
+void ScriptRuntime::NotifyResuming() noexcept {
+    if (listenersClosed_) {
+        return;
+    }
+
+    for (const ScriptRuntimeListener& listener : listeners_) {
+        if (listener.resuming != nullptr) {
+            listener.resuming(listener.context, *this);
         }
     }
 }
@@ -467,6 +493,32 @@ Result<const sparks::VmLinkedModule*> ScriptRuntime::AddModule(const sparks::Byt
         AddedGroup{modules_.Size() - 1,     1, bindings, scriptClasses, host_.BindingCount(),
                    host_.ScriptClassCount()};
     return Out::Success(result);
+}
+
+ScriptModuleStanding ScriptRuntime::ModuleStanding(StringView path) const noexcept {
+    return standing_.query != nullptr ? standing_.query(standing_.context, path)
+                                      : ScriptModuleStanding::Game;
+}
+
+StringView ScriptRuntime::ClassModule(TypeId type) const noexcept {
+    for (const UniquePtr<detail::ScriptClassRecord>& record : classes_) {
+        if (record->id == type && record->registered) {
+            return detail::ScriptModuleOrderPath(record->module->Module());
+        }
+    }
+
+    return StringView();
+}
+
+Result<void> ScriptRuntime::ModuleInstances(StringView path,
+                                            Array<ObjectHandle>& out) const noexcept {
+    Result<void> listed = Result<void>::Success();
+    instances_.ForEach([&](const uint64&, const InstanceState& state) noexcept {
+        if (listed && detail::ScriptModuleOrderPath(state.record->module->Module()) == path) {
+            listed = out.TryPushBack(state.object);
+        }
+    });
+    return listed;
 }
 
 Result<sparks::VmCallResult> ScriptRuntime::Initialize(ObjectHandle handle) noexcept {

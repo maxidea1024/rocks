@@ -1,6 +1,7 @@
 #include "VmLibrary.h"
 
 #include <Platform/Memory.h>
+#include <SparksVm/VmHost.h>
 #include <SparksVm/VmSession.h>
 
 #include "VmArithmetic.h"
@@ -542,6 +543,10 @@ bool VmLibrary::Capturable(StringView name) noexcept {
 } // namespace rocks::sparks::detail
 
 namespace rocks::sparks {
+
+bool IsHostLanguageFunction(StringView name) noexcept {
+    return detail::VmLibrary::Deferred(name);
+}
 
 const char* VmLogLevelName(VmLogLevel level) noexcept {
     switch (level) {
