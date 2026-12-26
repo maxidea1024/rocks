@@ -84,3 +84,4 @@
 - [52. 반투명 조명 볼륨 설계(TLV1–TLV7 — cascade 볼륨·광원 주입·그림자·ambient cubemap·temporal·반투명 머티리얼 소비·시각화)](52-TranslucencyLightingVolumeDesign.ko.md)
 - [53. 후속 묶음 설계(FU1–FU13 — 앞 장들이 RS-T로 남긴 일)](53-FollowupStages/README.ko.md)
 - [54. temporal super resolution 설계(TS1–TS5 — 이력 누적 업스케일·깜박임·가는 물체·되살리기)](54-TemporalSuperResolution/README.ko.md)
+- [55. 프레임 생성 설계(FG1–FG6 — optical flow·보간·표시 간격·창 층 합성·지연)](55-FrameGenerationDesign.ko.md)
