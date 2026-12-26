@@ -2456,10 +2456,6 @@
       "source": "Override Bloom Threshold",
       "context": "rocks::PostProcessSettings::overrideBloomThreshold DisplayName"
     },
-    "4dcfe7a2-4ff7-3ca9-4cff-069f12fc5cb0": {
-      "source": "Control",
-      "context": "Category Control"
-    },
     "4dd3e072-5d99-b65c-77b8-822867e23d07": {
       "source": "How the strength falls off with distance.",
       "context": "rocks::RadialForceComponent::falloff_ Help"
