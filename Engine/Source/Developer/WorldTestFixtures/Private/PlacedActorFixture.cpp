@@ -131,6 +131,11 @@ Result<void> PlacedActor::InitSubobjectDefaults(SubobjectDefaultsContext& contex
     });
 }
 
+Result<void> FlaggedArmActor::InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept {
+    return context.With(&PlacedActor::arm,
+                        [](PlacedArm& value) noexcept { return value.SetReplicated(true); });
+}
+
 void LateRootActor::SetRootAtRegister(bool atRegister) noexcept {
     placementHooks.rootAtRegister = atRegister;
 }

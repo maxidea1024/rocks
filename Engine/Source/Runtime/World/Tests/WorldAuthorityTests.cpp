@@ -496,6 +496,13 @@ TEST(WorldAuthority_ReceivedObjectsNeedALiveActor) {
            world.HoldsNetObject(actor, second.Value())));
 
     CHECK(world.NewNetObject(ObjectHandle{}, item).Error() == ErrorCode::StaleHandle);
+    // World의 장부에 들어야 하는 것은 만들지 않는다.
+    for (const TypeId type : {ObjectTypeIdOf<Actor>(), ObjectTypeIdOf<ReplicatedActor>(),
+                              ObjectTypeIdOf<Component>(), ObjectTypeIdOf<SceneComponent>()}) {
+        CHECK(world.NewNetObject(actor, type).Error() == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(world.NewNetObject(actor, TypeId{1, 2}).Error() == ErrorCode::NotFound);
     REQUIRE(world.DestroyActor(actor));
     CHECK(world.NewNetObject(actor, item).Error() == ErrorCode::Destroyed);
     REQUIRE(fixture.Frames(3));

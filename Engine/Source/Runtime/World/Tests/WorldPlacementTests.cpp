@@ -47,7 +47,10 @@ Transform At(double x, double y, double z) noexcept {
 
 enum class RootSource : uint8 {
     Before,
+    // component의 OnRegister다.
     Registering,
+    // Actor가 등록 hook을 받을 때다. 다음에 쓰는 자리는 OnAwake 뒤다.
+    Registered,
     OnAwake
 };
 
@@ -70,7 +73,7 @@ public:
 protected:
     void OnFrameworkComponentsRegistered() noexcept override {
         Actor::OnFrameworkComponentsRegistered();
-        if (g_spawn.source == RootSource::Registering) {
+        if (g_spawn.source == RootSource::Registered) {
             MakeRoot();
         }
 
@@ -91,6 +94,24 @@ private:
     void MakeRoot() noexcept {
         auto root = GetWorld().AddComponent<SceneComponent>(Handle());
         CHECK(root && SetRootComponent(root.Value()));
+    }
+};
+
+// 등록되면서 자기 Actor의 루트를 만든다.
+class RootMaker final : public Component {
+    ROCKS_NATIVE_TYPE(RootMaker, Component, 0x58c1f09e7ab2463dull, 0xa4376be0d95f1c28ull)
+
+public:
+    explicit RootMaker(Allocator& allocator) noexcept : Component(allocator) {
+    }
+
+protected:
+    Result<void> OnRegister() noexcept override {
+        auto root = GetWorld().AddComponent<SceneComponent>(GetOwner());
+        CHECK(root && GetWorld().With<Actor>(GetOwner(), [&](Actor& owner) noexcept {
+            return owner.SetRootComponent(root.Value());
+        }));
+        return Component::OnRegister();
     }
 };
 
@@ -115,7 +136,7 @@ struct Fixture {
         g_spawn = SpawnLog{};
         CountingScene::updates = 0;
         bool ready = RegisterWorldTypes(modules).IsOk() && Register<LateRootActor>() &&
-                     Register<CountingScene>();
+                     Register<CountingScene>() && Register<RootMaker>();
         WorldDesc desc;
         desc.name = "Placement";
         desc.context = {0x504c4143ull, 1};
@@ -224,7 +245,7 @@ struct Fixture {
         return complete;
     }
 
-    static constexpr uint32 MaxTokens = 2;
+    static constexpr uint32 MaxTokens = 3;
     SystemAllocator system;
     test::NFailAllocator failing;
     TypeRegistry types;
@@ -493,8 +514,8 @@ TEST(WorldPlacement_MarksSurviveMemoryFailure) {
 
 // 처음 위치는 루트가 언제 생겨도 월드 값 그대로다.
 TEST(WorldPlacement_SpawnTransformReachesEveryRoot) {
-    for (const RootSource source :
-         {RootSource::Before, RootSource::Registering, RootSource::OnAwake}) {
+    for (const RootSource source : {RootSource::Before, RootSource::Registering,
+                                    RootSource::Registered, RootSource::OnAwake}) {
         Fixture fixture;
         REQUIRE(fixture.valid);
         World& world = *fixture.world;
@@ -509,6 +530,8 @@ TEST(WorldPlacement_SpawnTransformReachesEveryRoot) {
             REQUIRE(world.With<Actor>(actor.Value(), [&](Actor& value) noexcept {
                 return value.SetRootComponent(root);
             }));
+        } else if (source == RootSource::Registering) {
+            REQUIRE(world.AddComponent<RootMaker>(actor.Value()));
         }
 
         Transform broken = place;
@@ -521,10 +544,8 @@ TEST(WorldPlacement_SpawnTransformReachesEveryRoot) {
         CHECK(fixture.On(fixture.Root(actor.Value()), [&](SceneComponent& scene) noexcept {
             CHECK(NearVector(scene.WorldTransformOrComponents().scale, place.scale));
         }));
-        if (source == RootSource::Before) {
+        if (source == RootSource::Before || source == RootSource::Registering) {
             CHECK(NearVector(g_spawn.atRegister, place.translation));
-            CHECK(NearVector(g_spawn.atAwake, place.translation));
-        } else if (source == RootSource::Registering) {
             CHECK(NearVector(g_spawn.atAwake, place.translation));
         }
 
@@ -583,7 +604,7 @@ TEST(WorldPlacement_ReceivedPlacementIsOneWrite) {
                      [&](SceneComponent& scene) noexcept { CHECK(scene.AttachTo(root)); }));
     bad.parent = parentRoot;
     CHECK(fixture.Apply(root, bad).Error() == ErrorCode::InvalidArgument);
-    bad.parent = ObjectHandle{0x7ffffffe, 5};
+    bad.parent = ObjectHandle{0x7ffffffe, 5, 1};
     CHECK(!fixture.Apply(root, bad));
     bad.parent = {};
     bad.transform.rotation = Quatd(0.0, 0.0, 0.0, 0.0);

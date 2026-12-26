@@ -3155,6 +3155,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::FlaggedArmActor",
+      "id": "ce34a09cef4f401eadb2cb836380dd91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::InheritedTextBlock",
       "id": "8fb41af03d4e4fc7bd9b77d635c60f72",
       "aliases": [],

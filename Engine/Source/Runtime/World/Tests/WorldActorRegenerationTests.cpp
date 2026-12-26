@@ -463,7 +463,8 @@ TEST(ActorRegeneration_EndSpawnRestoreRoundTrip) {
     CHECK(Near(record.children[1].relative.translation, Vec3d(0.0, 0.0, 5.0)));
     CHECK(record.children[1].index == 0);
 
-    // 즉시 종료: Disable → Destroy hook, Entity 해제, 붙은 자식은 월드 위치를 지키며 떨어진다.
+    // 즉시 종료: Disable → Destroy hook, Entity 해제. 붙은 자식은 월드 위치를 지키며 살아남을 바깥
+    // 조상에 붙는다(ERD210).
     const Vec3d riderWorld = fixture.WorldOf(riderRoot);
     const Vec3d badgeWorld = fixture.WorldOf(badgeRoot);
     CHECK(Near(riderWorld, Vec3d(110.0, 20.0, 5.0)));
@@ -476,11 +477,11 @@ TEST(ActorRegeneration_EndSpawnRestoreRoundTrip) {
     CHECK(regenHooks.entries[1].actor == target.Value());
     CHECK(world.FindActorByEntityId(entity).IsNull());
     CHECK(world.GetEntityId(target.Value()) == Guid{});
-    CHECK(fixture.ParentOf(riderRoot).IsNull());
-    CHECK(fixture.ParentOf(badgeRoot).IsNull());
+    CHECK(fixture.ParentOf(riderRoot) == holderRoot);
+    CHECK(fixture.ParentOf(badgeRoot) == holderRoot);
     CHECK(Near(fixture.WorldOf(riderRoot), riderWorld));
     CHECK(Near(fixture.WorldOf(badgeRoot), badgeWorld));
-    CHECK(fixture.ChildAt(holderRoot, 0).IsNull());
+    CHECK(!fixture.ChildAt(holderRoot, 1).IsNull() && fixture.ChildAt(holderRoot, 2).IsNull());
 
     // 같은 Entity로 지연 생성한다(hook 없음). 새 revision의 root는 c5 대신 시험이 더한다.
     auto fresh = world.SpawnActorForRegeneration(record.type, record);
@@ -753,8 +754,8 @@ TEST(ActorRegeneration_ComponentRoundTrip) {
     CHECK(record.fields[0].object == arm);
     CHECK(record.unrecordedFields == 0);
 
-    // 즉시 종료: 꺼진 arm은 Destroy hook만, 붙은 component는 월드 위치를 지키며 떨어진다. 소유
-    // Actor와 다른 component는 남는다.
+    // 즉시 종료: 꺼진 arm은 Destroy hook만, 붙은 component는 월드 위치를 지키며 arm의 부모에
+    // 붙는다(ERD210). 소유 Actor와 다른 component는 남는다.
     const Vec3d tipWorld = fixture.WorldOf(tip);
     const Vec3d riderWorld = fixture.WorldOf(riderRoot);
     CHECK(Near(tipWorld, Vec3d(100.0, 10.0, 5.0)));
@@ -768,11 +769,11 @@ TEST(ActorRegeneration_ComponentRoundTrip) {
     CHECK(fixture.StateOf(host.Value()) == ActorState::Initialized);
     CHECK(fixture.ComponentAt(host.Value(), 0) == hostRoot);
     CHECK(fixture.ComponentAt(host.Value(), 1) == tip);
-    CHECK(fixture.ParentOf(tip).IsNull());
-    CHECK(fixture.ParentOf(riderRoot).IsNull());
+    CHECK(fixture.ParentOf(tip) == hostRoot);
+    CHECK(fixture.ParentOf(riderRoot) == hostRoot);
     CHECK(Near(fixture.WorldOf(tip), tipWorld));
     CHECK(Near(fixture.WorldOf(riderRoot), riderWorld));
-    CHECK(fixture.ChildAt(hostRoot, 0).IsNull());
+    CHECK(!fixture.ChildAt(hostRoot, 1).IsNull() && fixture.ChildAt(hostRoot, 2).IsNull());
 
     // 같은 자리에 hook 없이 만든다.
     auto fresh = world.AddComponentForRegeneration(host.Value(), record.type, record);

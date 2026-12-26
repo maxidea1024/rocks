@@ -6,6 +6,7 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/Level.generated.h>
 #include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
 
 // 받은 상태로 클라이언트 World를 만드는 규칙의 시험이다(Docs/Design/GameNetworking 6.24절).
@@ -229,6 +230,50 @@ TEST(NetWorldReceiver_WarnsAboutLocalChanges) {
 
     REQUIRE((link.Step() && link.Step()));
     CHECK((logs.warnings == 4 && logs.errors == 0 && link.error == ErrorCode::None));
+}
+
+// 복제 필드가 없어도 처음부터 표지를 가진 component다.
+class FlaggedComponent final : public Component {
+    ROCKS_NATIVE_TYPE(FlaggedComponent, Component, 0x37d9a1c4508e4f6bull, 0x8b52e07fd6139ca4ull)
+
+public:
+    explicit FlaggedComponent(Allocator& allocator) noexcept : Component(allocator) {
+        CHECK(SetReplicated(true));
+    }
+};
+
+// 받은 Actor에 이쪽 코드가 더한, 표지를 가진 component도 서버에는 없다.
+TEST(NetWorldReceiver_WarnsAboutFlaggedCopies) {
+    GameLogCounter logs(NetAllocator());
+    WorldLink link;
+    link.client.typeSet.Hold(RegisterNativeClass<FlaggedComponent>(link.client.types));
+    World& world = *link.client.world;
+    const ObjectHandle actor = link.server.Spawn(ObjectTypeIdOf<ReplicatedActor>(), true);
+    REQUIRE((link.Step() && link.Step()));
+    const ObjectHandle mine = link.Remote(actor);
+    REQUIRE((world.AddComponent<Component>(mine) && link.Step()));
+    CHECK(logs.warnings == 0);
+    REQUIRE((world.AddComponent<FlaggedComponent>(mine) && link.Step()));
+    CHECK((logs.warnings == 1 && link.error == ErrorCode::None));
+}
+
+// 만들 수 없는 클래스를 부분으로 받으면 거절한다. 내용이 다르거나 망가진 서버가 보낼 수 있다.
+TEST(NetWorldReceiver_RefusesWrongPartClasses) {
+    WorldLink link;
+    const ObjectHandle actor = link.server.Spawn(ObjectTypeIdOf<ReplicatedActor>(), true);
+    REQUIRE((link.Step() && link.Step()));
+    const ObjectHandle mine = link.Remote(actor);
+    const NetObjectId id = link.server.Find(actor);
+    // NetClientReplication이 부르는 그대로 부른다. 밖에는 감춘 상속이라 이렇게만 닿는다.
+    auto& host = (NetObjectHost&)*link.client.receiver;
+    const auto errorOf = [&](TypeId type) noexcept {
+        return host.SpawnSubobject(id, mine, type).Error();
+    };
+    CHECK(errorOf(ObjectTypeIdOf<ReplicatedActor>()) == ErrorCode::InvalidArgument);
+    CHECK(errorOf(ObjectTypeIdOf<Level>()) == ErrorCode::NotFound);
+    CHECK(errorOf(TypeId{1, 2}) == ErrorCode::NotFound);
+    auto count = link.client.world->GetComponents(mine, {});
+    CHECK((count && count.Value() == 0));
 }
 
 // World가 끝나며 없앤 것은 알리지 않는다. 받는 쪽을 먼저 없애면 Actor는 남는다.
@@ -496,6 +541,52 @@ TEST(NetWorldReceiver_HooksMayFinishOrDestroyOtherActors) {
         CHECK(link.error == ErrorCode::None);
         CHECK(logs.warnings == (destroys ? 1u : 0u));
     }
+}
+
+// 먼저 끝낸 component의 hook이 함께 받은 다른 component를 끝내도 둘 다 산다.
+TEST(NetWorldReceiver_HooksMayFinishOtherParts) {
+    GameLogCounter logs(NetAllocator());
+    WorldLink link;
+    ServerWorld& server = link.server;
+    const ObjectHandle actor = server.Spawn(ObjectTypeIdOf<ReplicatedActor>(), true);
+    REQUIRE((link.Step() && link.Step()));
+    REQUIRE((server.world->AddComponent<ReplicatedComponent>(actor) &&
+             server.world->AddComponent<ReplicatedComponent>(actor)));
+    AwakeHooks hooks(
+        [](ReplicatedComponent& component, AwakeHooks& self) noexcept {
+            World& world = component.GetWorld();
+            if (self.calls++ > 0) {
+                return Result<void>::Success();
+            }
+
+            uint32 finished = 0;
+            ObjectHandle all[4];
+            auto count = world.GetComponents(component.GetOwner(), all);
+            CHECK(count && count.Value() == 2);
+            for (const ObjectHandle other : all) {
+                auto state = world.GetComponentState(other);
+                if (other != component.Handle() && state &&
+                    state.Value() == ComponentState::Constructed) {
+                    CHECK(world.FinishAddingComponent(other));
+                    ++finished;
+                }
+            }
+
+            CHECK(finished == 1);
+            return Result<void>::Success();
+        },
+        nullptr);
+    REQUIRE((link.Step() && link.Step()));
+    CHECK(hooks.calls == 2);
+    const NetObjectId id = server.Find(actor);
+    for (const uint32 part : {2u, 3u}) {
+        const ObjectHandle component = link.client.FindPart(id, part);
+        auto state = link.client.world->GetComponentState(component);
+        CHECK((state && state.Value() == ComponentState::Playing));
+    }
+
+    CHECK((logs.warnings == 0 && logs.errors == 0 && logs.replicationErrors == 0));
+    CHECK(link.error == ErrorCode::None);
 }
 
 // 켜짐과 숨김의 효과는 받은 단계 안에서 난다. 다음 Tick을 기다리지 않는다(6.22절).

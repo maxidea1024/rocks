@@ -826,7 +826,8 @@ public:
     // actor와 함께 복제되는, Component가 아닌 객체를 actor 아래에 만들고 actor가 없어질 때까지
     // 살려 둔다. 받은 객체와, 복제 계층이 Actor마다 두는 객체에 쓴다. 이름은 AddComponent처럼
     // 자동으로 붙인다. World가 쥐므로 World를 닫는 데 방해가 되지 않는다. World가 시작하기 전이어도
-    // Runtime 출처다. 오류: 이 World에 없는 actor면 StaleHandle, 파괴 대기면 Destroyed, World가
+    // Runtime 출처다. 오류: 이 World에 없는 actor면 StaleHandle, 파괴 대기면 Destroyed, type이
+    // Actor나 Component를 물려받았으면 InvalidArgument, 등록하지 않은 타입이면 NotFound, World가
     // 끝나는 중이면 ShuttingDown, 객체 생성의 오류, OutOfMemory. 실패하면 아무것도 남지 않는다.
     Result<ObjectHandle> NewNetObject(ObjectHandle actor, TypeId type) noexcept;
     // 그렇게 잡은 객체를 놓는다. 잡지 않은 객체면 거짓이다.

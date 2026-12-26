@@ -17,6 +17,7 @@
 // GameNetworking 6.35·6.36절).
 namespace rocks::net::test::net_component_state_tests_file {
 
+using world_fixture::FlaggedArmActor;
 using world_fixture::PlacedArm;
 using world_fixture::PlacedMount;
 
@@ -257,6 +258,27 @@ TEST(NetComponentState_TheFlagCanChange) {
         MoveComponent(server, MountOf(server, actor), Vec3d(3.0, 3.0, 3.0));
         link.Settle();
         CHECK(link.MatchesPart(MountOf(server, actor)));
+        CHECK((logs.warnings == 0 && logs.errors == 0 && logs.replicationErrors == 0));
+    }
+}
+
+// 선언한 component가 클래스의 기본값으로 표지를 가졌어도 서버가 끄면 이쪽 것이다. 양쪽에 하나씩
+// 있는 것이 맞으므로 이쪽에서 만든 것으로 알리지 않는다.
+TEST(NetComponentState_DeclaredFlagsMayBeOff) {
+    for (const bool on : {true, false}) {
+        GameLogCounter logs(NetAllocator());
+        PlacementLink link;
+        World& server = link.Server();
+        World& client = link.Client();
+        const ObjectHandle actor = link.Add(ObjectTypeIdOf<FlaggedArmActor>());
+        const ObjectHandle arm = ArmOf(server, actor);
+        FlagComponent(server, arm, on);
+        MoveComponent(server, arm, Vec3d(31.0, 0.0, 0.0));
+        link.Settle();
+        const ObjectHandle mine = ArmOf(client, link.Remote(actor));
+        REQUIRE(!mine.IsNull());
+        CHECK((IsHeld(client, mine) == on && client.IsComponentReceived(mine) == on));
+        CHECK(link.MatchesPart(arm) == on);
         CHECK((logs.warnings == 0 && logs.errors == 0 && logs.replicationErrors == 0));
     }
 }

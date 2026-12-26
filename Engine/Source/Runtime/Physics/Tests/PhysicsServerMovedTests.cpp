@@ -541,13 +541,20 @@ TEST(PhysicsServerMoved_SpringsLeaveReceivedRidersAlone) {
         Scene scene(fixture);
         REQUIRE(scene.ready);
         World& world = *fixture.world;
-        const auto spring =
-            fixture.SpawnShape<PhysicsSpringComponent>([](PhysicsSpringComponent& value) noexcept {
+        // 용수철은 부모가 물체일 때만 돈다.
+        ObjectHandle carrier;
+        ObjectHandle spring;
+        REQUIRE((fixture.SpawnAttached<BoxComponent, PhysicsSpringComponent>(
+            carrier, spring,
+            [](BoxComponent& value) noexcept {
+                CHECK(value.SetBoxExtent(Vec3d(BoxHalf, BoxHalf, BoxHalf)));
                 CHECK(value.SetRelativeLocation(Vec3d(0.0, 0.0, FloatHeight)));
-            });
+            },
+            [](PhysicsSpringComponent&) noexcept {})));
         const ObjectHandle rider =
-            scene.Box(Vec3d(0.0, 0.0, 0.0), received, BoxOptions{.simulate = false});
-        REQUIRE(!spring.IsNull() && !rider.IsNull());
+            scene.Box(Vec3d(0.0, 0.0, 0.0), received,
+                      BoxOptions{.simulate = false, .collision = CollisionEnabled::NoCollision});
+        REQUIRE(!rider.IsNull());
         CHECK(Apply<PrimitiveComponent>(world, rider, [&](PrimitiveComponent& value) noexcept {
             ReceivedPlacement placement;
             placement.parent = spring;

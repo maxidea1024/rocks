@@ -123,6 +123,18 @@ Result<ObjectHandle> World::NewNetObject(ObjectHandle actor, TypeId type) noexce
         return Made::Failure(ErrorCode::Destroyed);
     }
 
+    // Actor와 Component는 World의 장부에 들어야 한다. 여기서 만들면 아무도 깨우거나 정리하지
+    // 않는다.
+    auto wanted = objects_.Types().Acquire(type);
+    if (!wanted) {
+        return Made::Failure(wanted.Error());
+    }
+
+    if (wanted.Value().IsA(ObjectTypeIdOf<Actor>()) ||
+        wanted.Value().IsA(ObjectTypeIdOf<Component>())) {
+        return Made::Failure(ErrorCode::InvalidArgument);
+    }
+
     ObjectAccessScope scope(Access());
 
     // 만든 뒤에는 실패하지 않게 자리부터 잡는다.

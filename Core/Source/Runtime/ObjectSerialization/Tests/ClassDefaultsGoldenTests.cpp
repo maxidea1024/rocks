@@ -32,7 +32,8 @@ namespace {
 // wrapperByKey 필드 — 리플렉션 B9n3a, 2026-12-18 ScriptOverrideMute·ScriptOverrideShapes·
 // ScriptScoreHolder·ScriptObjectProbe 추가 — Sparks EI10d·EI10e·S1–S3, 같은 날 ScriptNodeSpec
 // 추가 — Sparks EI10f, 2026-12-24 ReplicatedReferences 추가·ReplicatedLinks 필드 추가 —
-// NetReplication NW6c).
+// NetReplication NW6c, 2026-12-26 ReplicatedPlace·ReplicatedLinksChild 추가 — NetReplication
+// NW6d5).
 constexpr const char* GoldenLines[] = {
     "030270f0-1ebf-46a8-8fe9-b961b318b41b present "
     "6cf3a0dccaaa56dbb293b53edbfee752d2c550892e06609eef2c4cdfe2fadbe7 "
@@ -125,6 +126,9 @@ constexpr const char* GoldenLines[] = {
     "2a57318a-d0a6-4f0d-a745-8e7b1545328a present "
     "8ea823bdc234b1f7dc279214590f90b3f9ae5ef7d5612efc38302f40979e2321 "
     "ccf9e417c9acf74e2b384382ee498fdefe989963461aa7c6f8099d2840c39c61",
+    "2bce07a9-b8e1-4f43-af99-0a76577f7bb8 present "
+    "53f52dac45a20b3c646eccaae63f557c391f1bb3a6862d579c7409d1b540f2b6 "
+    "978e62da97dafc1248971bbe2c385ba7acf45f1121b07e9d5a43a9d53bb878ad",
     "2c9b8bcb-f065-4051-a68f-77de6f7161c8 present "
     "20936136f13aead9be6d2d52afddb6ceeb65c70852b88319618953bc6728281b "
     "ce37897fe6db6395a0216f4d9233533c42368ecfbbbbff9710e08a751bd28b0c",
@@ -191,6 +195,9 @@ constexpr const char* GoldenLines[] = {
     "4f044773-20eb-4280-a73b-a9445b927ace present "
     "b6d76af2f388813f1033dd617fc2bf00a6c45cfa488df4c274083fb6425e97f3 "
     "30c20ace0c2b22b76fa04c0be918c324a96e7b1b88000df53c04502956e649c3",
+    "53be0c66-244c-4ac4-bd82-b14948b0d2bb present "
+    "bafa47c5661dc502c6f0f3f5a19618ae32ff76e813a93dfa6784b0625bdb957b "
+    "c9068ed71b531ad7f47b731aa9cf21f5c09bb4f8ff0edcd3efa9178aa1dab783",
     "5426736c-ac7f-4886-9d13-5f5e315d3b02 present "
     "947f4defc6ffef8f0ab5cf2a0c22883a2ab887cc7fe700e70ac909e8bdf96abb "
     "f7f6482620d8b556e322a3a9a017237dcf38feae0ab29e9ad15363fc1b218ba7",

@@ -102,6 +102,19 @@ private:
     ROCKS_WORLDTESTFIXTURES_API void OnScore() noexcept;
 };
 
+// 선언한 arm이 처음부터 복제 표지를 가진 Actor다.
+ROCKS_CLASS()
+class FlaggedArmActor final : public PlacedActor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit FlaggedArmActor(Allocator& allocator) noexcept : PlacedActor(allocator) {
+    }
+
+    ROCKS_WORLDTESTFIXTURES_API static Result<void>
+    InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept;
+};
+
 // 루트를 스스로 만드는 Actor다.
 ROCKS_CLASS()
 class LateRootActor final : public Actor {

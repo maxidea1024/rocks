@@ -166,10 +166,21 @@ ObjectHandle WeldBox(Ragdoll& rig, ObjectHandle mesh, double x, StringView socke
 
         component.SetEnableGravity(false);
         component.SetSimulatePhysics(simulate);
-        component.WeldTo(mesh, socket, weldToKinematicParent);
         return true;
     });
-    return configured && configured.Value() ? box : ObjectHandle{};
+    if (!configured || !configured.Value()) {
+        return {};
+    }
+
+    // 시뮬레이션하는 component는 시작할 때 부모에서 떨어진다. 그 뒤에 합친다.
+    if (simulate) {
+        rig.Frames(1);
+    }
+
+    auto welded = world.With<BoxComponent>(box, [&](BoxComponent& component) noexcept {
+        component.WeldTo(mesh, socket, weldToKinematicParent);
+    });
+    return welded ? box : ObjectHandle{};
 }
 
 template <class Fn>
