@@ -7,7 +7,7 @@ using Rocks.Build.Rules;
 // (AnimationClipCookProcessor, AssetCooker); clip import joins in MA6b2.
 // AnimationComposition ACM1 adds the composition cook processor (AnimationCompositionCookProcessor) and its Build dependency hook;
 // ACM9 adds the composition import service (ImportAnimationComposition). AnimationBlend (Docs/Design/AnimationBlend) AB1 adds the blend
-// cook processor (AnimationBlendCookProcessor) and its Build dependency hook.
+// cook processor (AnimationBlendCookProcessor) and its Build dependency hook. AB8b adds the clip analysis (AnalyzeAnimationClip).
 // Developer module: editors, cookers and tool programs link it.
 public sealed class AnimationTools : EngineModuleRules
 {
@@ -20,5 +20,6 @@ public sealed class AnimationTools : EngineModuleRules
 
     // Animation: Skeleton, BoneHierarchy, the merge decision and clip cooking functions. AssetDatabase: AssetImportContext (the import
     // service runs inside an importer's Import call). AssetCooker: CookProcessor and the chained cooked bulk source.
-    protected override string[] PublicDependencies => ["Animation", "AssetDatabase", "AssetCooker"];
+    // AnimationRuntime: the clip analysis evaluates poses.
+    protected override string[] PublicDependencies => ["Animation", "AssetDatabase", "AssetCooker", "AnimationRuntime"];
 }

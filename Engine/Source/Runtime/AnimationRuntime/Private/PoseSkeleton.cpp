@@ -35,8 +35,8 @@ Transform3f SocketLocal(const BoneSocket& socket) noexcept {
         .RoundToTransform3f();
 }
 
-bool IsSocketOnMesh(const SkeletalMesh& mesh, Name name) noexcept {
-    for (const BoneSocket& socket : mesh.sockets) {
+bool IsSocketOnMesh(Span<const BoneSocket> meshSockets, Name name) noexcept {
+    for (const BoneSocket& socket : meshSockets) {
         if (socket.name == name) {
             return true;
         }
@@ -95,9 +95,9 @@ const PoseBlendProfile* PoseSkeleton::FindBlendProfile(Name name) const noexcept
     return nullptr;
 }
 
-Result<void> BuildPoseSkeleton(const SkeletalMesh& mesh, const Skeleton& skeleton,
-                               PoseSkeleton& out, PoseSkeletonReport& report,
-                               SkeletonDiagnostic* failure) noexcept {
+Result<void> PoseSkeleton::Build(const BoneHierarchy& meshBones, Span<const BoneSocket> meshSockets,
+                                 const Skeleton& skeleton, PoseSkeleton& out,
+                                 PoseSkeletonReport& report, SkeletonDiagnostic* failure) noexcept {
     report.warnings.Clear();
     if (skeleton.bones.bones.IsEmpty()) {
         // UE IsCompatibleMesh는 일치 본이 0개면 거부한다(Skeleton.cpp:722). Merge는 빈 스켈레톤을
@@ -109,12 +109,12 @@ Result<void> BuildPoseSkeleton(const SkeletalMesh& mesh, const Skeleton& skeleto
 
     Allocator& allocator = out.names_.GetAllocator();
     BoneMergeResult merged(allocator);
-    if (auto compatible = MergeBoneHierarchy(skeleton.bones, mesh.bones, merged, failure);
+    if (auto compatible = MergeBoneHierarchy(skeleton.bones, meshBones, merged, failure);
         !compatible) {
         return compatible;
     }
 
-    const usize rawCount = mesh.bones.bones.Size();
+    const usize rawCount = meshBones.bones.Size();
     const usize skeletonCount = skeleton.bones.bones.Size();
     const usize capacity = rawCount + skeleton.virtualBones.Size();
     PoseSkeleton built(allocator);
@@ -147,8 +147,8 @@ Result<void> BuildPoseSkeleton(const SkeletalMesh& mesh, const Skeleton& skeleto
     }
 
     for (usize bone = 0; bone < rawCount; ++bone) {
-        const BoneInfo& info = mesh.bones.bones[bone];
-        const Transform3f local = mesh.bones.referencePose[bone].RoundToTransform3f();
+        const BoneInfo& info = meshBones.bones[bone];
+        const Transform3f local = meshBones.referencePose[bone].RoundToTransform3f();
         const Transform3f component = info.parentIndex < 0
                                           ? local
                                           : Transform3f::MultiplyDiscardShear(
@@ -250,14 +250,14 @@ Result<void> BuildPoseSkeleton(const SkeletalMesh& mesh, const Skeleton& skeleto
     };
 
     // 메시 소켓, 이어서 메시에 같은 이름이 없는 스켈레톤 소켓(UE GetActiveSocketList).
-    for (const BoneSocket& socket : mesh.sockets) {
+    for (const BoneSocket& socket : meshSockets) {
         if (auto added = addSocket(socket); !added) {
             return added;
         }
     }
 
     for (const BoneSocket& socket : skeleton.sockets) {
-        if (IsSocketOnMesh(mesh, socket.name)) {
+        if (IsSocketOnMesh(meshSockets, socket.name)) {
             continue;
         }
 
@@ -299,6 +299,17 @@ Result<void> BuildPoseSkeleton(const SkeletalMesh& mesh, const Skeleton& skeleto
 
     out = Move(built);
     return Result<void>::Success();
+}
+
+Result<void> BuildPoseSkeleton(const SkeletalMesh& mesh, const Skeleton& skeleton,
+                               PoseSkeleton& out, PoseSkeletonReport& report,
+                               SkeletonDiagnostic* failure) noexcept {
+    return PoseSkeleton::Build(mesh.bones, mesh.sockets.View(), skeleton, out, report, failure);
+}
+
+Result<void> BuildPoseSkeleton(const Skeleton& skeleton, PoseSkeleton& out,
+                               PoseSkeletonReport& report, SkeletonDiagnostic* failure) noexcept {
+    return PoseSkeleton::Build(skeleton.bones, {}, skeleton, out, report, failure);
 }
 
 } // namespace rocks

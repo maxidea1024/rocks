@@ -203,6 +203,51 @@ TEST(PoseSkeleton_RawBonesAndMaps) {
     CHECK(NearVector(bones.ReferenceLocal()[4].translation, Vec3(10.0f, 0.0f, 0.0f)));
 }
 
+// 스켈레톤만으로 만든 연결은 같은 본의 메시로 만든 것과 같고, 본 번호가 스켈레톤 본 번호다.
+TEST(PoseSkeleton_FromSkeletonOnly) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    HumanAssets assets(fixture);
+    REQUIRE(assets.ready);
+    REQUIRE(assets.AddVirtual(fixture, "tail", "head", "VB tail_head"));
+    REQUIRE(assets.skeleton.sockets.TryPushBack(MakeSocket(fixture, "sk", "arm", false)));
+    SkeletalMesh same(fixture.allocator);
+    for (const BoneInfo& source : assets.skeleton.bones.bones) {
+        BoneInfo bone(fixture.allocator);
+        bone.name = source.name;
+        bone.parentIndex = source.parentIndex;
+        REQUIRE(same.bones.bones.TryPushBack(Move(bone)));
+    }
+
+    REQUIRE(same.bones.referencePose.TryAppend(assets.skeleton.bones.referencePose.View()));
+    PoseSkeleton bones(fixture.allocator);
+    PoseSkeleton expected(fixture.allocator);
+    PoseSkeletonReport report(fixture.allocator);
+    REQUIRE(BuildPoseSkeleton(same, assets.skeleton, expected, report));
+    REQUIRE(BuildPoseSkeleton(assets.skeleton, bones, report));
+    CHECK(report.warnings.IsEmpty());
+    REQUIRE(bones.BoneCount() == 7 && expected.BoneCount() == 7);
+    CHECK(bones.RawBoneCount() == 6 && bones.SkeletonBoneCount() == 6);
+    for (uint32 bone = 0; bone < 7; ++bone) {
+        CHECK(bones.BoneName(bone) == expected.BoneName(bone));
+        CHECK(bones.ParentIndex(bone) == expected.ParentIndex(bone));
+        CHECK(bones.MeshToSkeleton(bone) == (bone < 6 ? static_cast<int32>(bone) : -1));
+        CHECK(bones.RetargetMode(bone) == expected.RetargetMode(bone));
+        CHECK(NearTransform(bones.ReferenceComponent()[bone], expected.ReferenceComponent()[bone]));
+    }
+
+    CHECK(bones.RetargetMode(2) == BoneTranslationRetarget::AnimationRelative);
+    REQUIRE(bones.Sockets().Size() == 1);
+    CHECK(bones.Sockets()[0].bone == 4);
+
+    // 빈 스켈레톤은 거부하고 out은 그대로다.
+    Skeleton empty(fixture.allocator);
+    SkeletonDiagnostic failure;
+    CHECK(BuildPoseSkeleton(empty, bones, report, &failure).Error() == ErrorCode::InvalidArgument);
+    CHECK(failure.issue == SkeletonIssue::MissingAncestor);
+    CHECK(bones.BoneCount() == 7);
+}
+
 // 가상 본: 원본·대상이 원본 본, 원본이 앞 가상 본, 대상이 가상 본, 없는 원본·대상.
 TEST(PoseSkeleton_VirtualBones) {
     Fixture fixture;

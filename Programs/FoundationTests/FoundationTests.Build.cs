@@ -200,7 +200,7 @@ public abstract class TestsModule : ModuleRules
         ["GameplayStateTree"] = ["GameplayStateTreeTestFixtures", "StateTreeTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing",
             "EngineAssets", "LevelAssets", "WorldBody", "AiTestFixtures", "Navigation", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost",
             "StateTreeDebug", "TraceAnalysis", "TraceCapture"],
-        ["AnimationTools"] = ["AssetTestFixtures"],
+        ["AnimationTools"] = ["AnimationRuntime", "AssetTestFixtures"],
         // The animation graph asset tests (Docs/Design/AnimationGraph section 13.13) cook the clips and blends of the Animation test scene.
         ["AnimationGraphTools"] = ["AnimationTools", "AssetTestFixtures", "ContentHashing"],
         // The model tests reuse the editor asset session scene (EditorBackend/Tests/EditorAssetSessionTestSupport.h).

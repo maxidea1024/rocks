@@ -166,7 +166,9 @@ UE는 표본을 더하거나 지울 때마다 `PreviewBasePose`를 다시 정한
 | `characterForward`, `characterUp` | `PlusY`, `PlusZ` | 방향을 재는 셋 |
 | `yawFrom` | `AimDirection` | 방향을 재는 셋. Yaw를 본의 오른쪽 축에서(`AimDirection`), 앞 축에서(`PointDirection`) 구한다 |
 
-구간의 처음과 끝은 비율에 프레임 수를 곱해 내림한 프레임이다. 끝이 처음보다 앞이면 처음과 같다. 빠르기를 재는 함수의 마지막 프레임은 끝에서 하나 앞까지다.
+구간의 처음과 끝은 비율에 프레임 수를 곱해 내림한 프레임이다. 끝이 처음보다 앞이면 처음과 같다. 빠르기를 재는 함수에서는 처음과 끝 모두 마지막에서 하나 앞까지다. UE는 처음을 자르지 않아서 구간이 클립의 끝에서 시작하면 마지막 프레임과 첫 프레임의 차이를 잰다.
+
+각은 이웃한 프레임에서 가까운 쪽으로 잇는다(ABD20). 방향의 평균은 이은 각을 평균한 뒤 ±180도로 되돌리고, `DeltaOrientation`은 ±180도 안의 차이다. 각속도도 두 회전 사이의 짧은 쪽으로 잰다.
 
 | 공간 | 뜻 |
 |---|---|
@@ -180,19 +182,25 @@ UE의 `World`는 캐릭터 원점 기준인데 이름이 World 좌표로 읽히�
 ```cpp
 // 클립에서 축 하나의 값을 잰다(UE BlendSpaceAnalysis — Docs/Design/AnimationBlend 10.4절).
 //
-// 오류: 함수가 None이거나 클립의 프레임이 하나뿐 NotReady, 본이나 소켓이 스켈레톤에 없음, 가산인데
-// 기준 클립이 필요하고 base가 null NotFound, 유한하지 않은 결과 CorruptData, 할당 실패.
+// 오류: 함수가 None이거나 클립의 프레임이 하나뿐 NotReady, 본이나 소켓이 스켈레톤에 없음 NotFound,
+// 구간이나 배율이 유한하지 않거나 방향을 재는 두 축이 나란함 InvalidArgument, 기준 자리의 크기가
+// 0이거나 결과가 유한하지 않음 CorruptData, 할당 실패.
 Result<float> AnalyzeAnimationClip(const AnimationClipAnalysisInput& input,
                                    const AnimationBlendAnalysis& analysis) noexcept;
+
+// 분석할 재생 자료를 원본에서 만든다.
+Result<void> BuildClipAnalysisPlayback(const ClipSource& source, const Skeleton& skeleton,
+                                       ClipInterpolation interpolation,
+                                       ClipPlayback& out) noexcept;
 ```
 
-- `AnimationClipAnalysisInput`은 스켈레톤, 클립의 재생 자료(`ClipPlayback`)와 길이, 가산 설정, 기준 클립의 재생 자료(`base`), 클립의 `rateScale`과 표본의 `rateScale`이다. 빠르기를 재는 함수는 두 배율을 곱한다.
-- **자료는 원본에서 만든다.** 편집기가 연 클립에는 쿠킹한 재생 자료가 없다. `source`를 `BuildClipPlayback`에 원본의 frame rate로 넣어 만든다. 쿠킹을 기다리지 않으므로 막 가져온 클립을 끌어 놓아도 바로 잴 수 있고, UE처럼 원본 프레임을 잰다. 창이 클립마다 하나씩 갖고 있다가 클립이 바뀌거나 창이 닫히면 버린다.
-- 자세는 프레임마다 스켈레톤의 비율로 구한다. 식과 프레임을 고르는 규칙은 UE를 따르고 golden으로 비교한다(10.10절). `None`이나 없는 본에서 0을 돌려주지 않는다. 0은 뜻 있는 값이다.
+- `AnimationClipAnalysisInput`은 스켈레톤, 클립의 재생 자료(`ClipPlayback`)와 보간 방식과 `retargetSource`, 클립의 `rateScale`과 표본의 `rateScale`이다. 빠르기를 재는 함수는 두 배율을 곱한다.
+- **자료는 원본에서 만든다.** 편집기가 연 클립에는 쿠킹한 재생 자료가 없다. `BuildClipAnalysisPlayback`이 `source`를 `BuildClipPlayback`에 원본의 frame rate로 넣어 만든다. 커브는 넣지 않는다. 쿠킹을 기다리지 않으므로 막 가져온 클립을 끌어 놓아도 바로 잴 수 있고, UE처럼 원본 프레임을 잰다. 창이 클립마다 하나씩 갖고 있다가 클립이 바뀌거나 창이 닫히면 버린다.
+- 자세는 프레임마다 스켈레톤의 비율로 구한다. 메시 없이 스켈레톤만으로 만든 `PoseSkeleton`([AnimationRuntime](../AnimationRuntime/03-PoseSkeleton.ko.md) 3.3절)을 쓴다. 식과 프레임을 고르는 규칙은 UE를 따르고 golden으로 비교한다(10.10절). `None`이나 없는 본에서 0을 돌려주지 않는다. 0은 뜻 있는 값이다.
 - 프레임이 둘인 클립도 그 사이의 빠르기를 잰다. UE는 0으로 둔다.
 - root는 고정하지 않는다. root motion을 켰거나 `forceRootLock`이 참이어도 실제로 간 거리가 나와야 하기 때문이다(UE `bIncorporateRootMotionIntoPose`). 평가의 문맥(`ClipPoseContext`)에 둘 다 거짓으로 준다. `AnimationTools`가 `AnimationRuntime`에 의존하게 된다.
 - 한 장 표본이 하나라도 있으면 분석을 쓸 수 없다. Details가 함수를 고르는 줄 대신 까닭을 보인다(UE와 같다).
-- 가산 클립은 차이만이 아니라 기준 자세에 더한 전체 자세로 잰다(UE `bRetrieveAdditiveAsFullPose`). 조준 각도는 바탕이 있어야 뜻이 있다.
+- 가산 클립은 차이가 아니라 원본의 자세 그대로 잰다. UE는 기준 자세를 뺀 차이를 만든 뒤 같은 기준 자세에 다시 더한다(`bRetrieveAdditiveAsFullPose`). 결과가 원본의 자세이므로 기준 클립이 없어도 된다.
 
 **쓰는 곳.**
 
@@ -348,6 +356,8 @@ Result<void> SetPreviewBaseClip(const SoftObjectRef<AnimationClip>& clip) noexce
 | 표본의 가중 | `Alt`를 누르는 동안의 숫자와 막대 | 늘 원의 크기, `Alt`면 숫자도 | 움직이는 동안 바로 보인다 |
 | "Analyze" | 하나씩 옮긴다 | 한꺼번에 옮긴다 | 누를 때마다 결과가 달라지지 않는다 |
 | 프레임이 둘인 클립의 빠르기 | 0 | 두 프레임의 차이로 잰다 | 0은 멈춰 있다는 뜻이 된다 |
+| ±180도를 넘는 방향의 분석 | 넘는 프레임에서 360도를 뛴 것으로 센다 | 가까운 쪽으로 잇는다 | 제자리에서 도는 클립의 빠르기가 0에 가깝게 나온다(ABD20) |
+| 없는 기준 본의 분석 | 캐릭터 원점을 쓴다 | 재지 않고 알린다 | 이름을 잘못 적은 것을 알 수 없다 |
 | 복사와 "Duplicate" | 클립만 가져온다 | 배율과 한 장까지 모두 | 복사한 것이 같게 재생된다 |
 | 하나뿐인 표본의 클립 바꾸기 | 가산 종류가 다르면 막는다 | 받는다 | 지우고 다시 넣는 것과 같다 |
 | 두 번 누르기, Open Asset | 그래프 안의 블렌드에서만 연다 | 클립을 연다 | 다른 편집기와 같은 조작이다 |
@@ -366,7 +376,7 @@ Result<void> SetPreviewBaseClip(const SoftObjectRef<AnimationClip>& clip) noexce
 - 문제 모으기: 첫째가 지금 함수의 결과와 같다. 3.2절의 규칙마다 하나, 둘 이상이 함께 있는 것.
 - 편집기 전용 필드의 저장과 읽기, 쿠킹한 패키지에 없음, UE에서 가져오기(넷의 왕복, 플러그인 함수의 경고).
 
-**AB8b(EngineTests).** 손으로 만든 클립(일정한 속도, 일정한 회전, 원을 도는 본, 뿌리가 움직이는 클립)에서 함수 일곱과 공간 넷의 값. 구간의 처음과 끝, 두 프레임 클립, 배율(음수 포함), 소켓, 없는 본. 끝이 처음보다 앞인 구간, Yaw를 구하는 두 방법, ±180도 근처. `forceRootLock`이 참인 클립, 쿠킹하지 않은 클립, 가산 클립과 기준 클립이 없는 가산 클립. UE에서 같은 클립을 잰 값과의 golden 비교.
+**AB8b(EngineTests).** 손으로 만든 클립(일정한 속도, 일정한 회전, 원을 도는 본, 뿌리가 움직이는 클립)에서 함수 일곱과 공간 넷의 값. 구간의 처음과 끝, 두 프레임 클립, 배율(음수 포함), 소켓, 없는 본. 끝이 처음보다 앞인 구간, Yaw를 구하는 두 방법, ±180도 근처(평균, 차이, 여러 바퀴). 쿠킹하지 않은 클립, 리타깃 방식, 가상 본. 할당 실패. UE에서 같은 클립을 잰 값과의 golden 비교.
 
 **AB8c(EngineTests).** 가산 블렌드의 자세가 바탕에 더한 것과 같다. 바탕이 없을 때 전과 bit까지 같다. 바탕의 반복, 역재생, 멈춤, 위치 옮기기, 커브, 메시 공간 가산, 메시와 LOD 바꾸기, 가산이 아닌 블렌드에 준 바탕, 잘못된 바탕, 재생 중에 바꾸기. 섞인 길이와 바퀴 수(모두 한 장, 한 프레임에 여러 바퀴, 거꾸로).
 
