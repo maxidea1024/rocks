@@ -35,7 +35,7 @@ struct TerrainMaterialInputs {
     Span<const TerrainMaterialParameterValue> parameters;
     // Polyte 메시의 정규 좌표를 weightmap 텍스처의 자리로 옮기는 scale(xy)과 bias(zw)다(Terrain
     // 16.5절). heightmap으로 그리는 조합에는 없다.
-    Optional<Vec4> weightmapUvScaleBias;
+    Optional<Vec4> weightmapUvScaleBias{};
 };
 
 // heightmap으로 그리는 component의 instance들이다. CreateMaterialInstances 호출 동안만 쓴다.

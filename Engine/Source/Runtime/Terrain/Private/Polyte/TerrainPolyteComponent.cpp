@@ -7,6 +7,7 @@
 #include <Terrain/Polyte/TerrainPolyteComponent.generated.h>
 #include <Terrain/Polyte/TerrainPolyteComponent.h>
 #include <Terrain/Render/TerrainCombinationSource.h>
+#include <Terrain/Render/TerrainMaterialCombinationText.h>
 #include <Terrain/Render/TerrainMaterialParameterValue.h>
 #include <World/SceneComponent.generated.h>
 

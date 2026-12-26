@@ -88,7 +88,7 @@
 - **LOD.** LOD 0의 머티리얼을 쓴다. UE와 같이 `perLodOverrideMaterials`는 듣지 않는다.
 - **Polyte만 갖는 머티리얼.** 지금 렌더러는 `StaticMesh` 셰이더가 없으면 섹션을 엔진 기본 머티리얼로 바꾸고, Polyte 셰이더의 준비도 `StaticMesh`가 있을 때만 참이다. 그대로 두면 지형이 기본 머티리얼로 그려지고 16.6절의 조건도 통과한다. `RenderMaterialTable`은 `polyteShaders`를 `StaticMesh`와 따로 보고, 셋(`StaticMesh`, `Terrain`, `Polyte`)이 모두 없을 때만 미완성으로 본다. 엔진 기본 머티리얼은 지금처럼 `StaticMesh`가 있어야 한다. `RenderScene`은 `RenderInstancePolyteOnly` 행이면 `meshReady` 대신 `polyteShaders`로 고르고, 없으면 이유가 `NoPolyteShaders`인 기본 머티리얼이다(16.6절의 조건 2가 heightmap으로 돌린다). 이 플래그가 바뀌면 행의 섹션을 다시 고른다. Polyte 6.2.5절의 "`StaticMesh`와 함께만 더한다"를 고친다.
 - **Polyte를 끈 프로필.** 조합의 레시피와 id는 그대로다. 쿠킹이 정점 입력을 정한 뒤 profile이 Polyte를 끄면 `Polyte`를 뺀다(지금은 더하기만 profile을 본다). 남은 정점 입력이 없으면 셰이더가 없고 오류가 아니다. 생성기의 `isCooked`(16.2절)는 이름만 보므로 조합에는 쓰지 못한다. 셰이더 없는 작은 instance가 남는 것은 받아들인다.
-- **WPO.** `TerrainPolyteComponent`는 `evaluateWorldPositionOffset`을 끈다(UE 16.1절 7). 머티리얼에 WPO가 있으면 heightmap 경로와 모양이 달라지므로 켤 때 Warning을 한 번 남긴다.
+- **WPO.** `TerrainPolyteComponent`는 `evaluateWorldPositionOffset`을 끈다(UE 16.1절 7). 머티리얼에 WPO가 있으면 heightmap 경로와 모양이 달라지므로 묶음을 만드는 저장 전 처리(16.7절, TN15f5c)가 proxy마다 Warning을 남긴다.
 
 ## 16.6 그리기 — 두 경로의 전환
 
@@ -121,20 +121,21 @@
 | `Mixed` | component끼리 그리기 설정이 다르다 | 없음 |
 | `DrawDistance` | 최대 그리기 거리가 있다. 거리는 component마다 재므로 묶음 하나의 거리로 나타낼 수 없다 | 없음 |
 | `Hidden` | 모든 component가 숨었다 | 없음 |
-| `Checking` | 저장된 해시가 지금 데이터와 같은지 아직 보지 않았다(에디터 데이터 빌드) | 없음 |
-| `Stale` | 저장된 묶음이 없거나 첫 칸, 설정, 해시가 지금과 다르다 | 없음 |
-| `Missing` | 메시 에셋이 없다(저장에 실패함, 쿠킹하지 않는 대상) | 없음 |
+| `Checking` | 저장된 해시가 지금 데이터와 같은지 아직 보지 않았거나(에디터 데이터 빌드) component의 렌더 자료가 아직 없다 | 앞의 것을 두되 잇지 않음 |
+| `Stale` | 저장된 묶음이 없거나 첫 칸, 설정, 해시가 지금과 다르다. 첫 칸과 설정은 해시를 보지 않고 `Checking`보다 먼저 가른다 | 없음 |
+| `Missing` | 메시 에셋이 없다(저장에 실패함, 쿠킹하지 않는 대상). 읽지 못했거나 Polyte 데이터가 없는 메시, 머티리얼 조합을 얻지 못한 묶음도 이것이다 | 에셋이 없으면 없음, 나머지는 그리지 않음 |
 | `Loading` | 메시를 만들거나 읽는 중이다 | 있음, 아직 그리지 않음 |
 | `Ready` | 메시를 읽었다 | 있음 |
 
 - **묶음은 지금 component로 나눈다.** proxy의 등록된 component를 `TerrainPolyteGroups`로 나누고, 저장된 `polyteGroups`에서 첫 칸이 든 묶음 칸이 같은 것을 짝지운다. 섹션 n은 묶음의 n번째 component다.
 - **다시 보는 때.** 지형 색인이 `RenderInputSerial`을 센다: proxy와 component가 들고 날 때, 병합 결과나 편집 소스가 바뀔 때, component가 렌더 값을 다시 보낼 때, `polyteGroups`를 고쳤을 때 오른다. 번호와 렌더 연결이 그대로고 기다리는 것도 없으면 지형을 훑지 않는다. 멈춘 화면에서 비용은 없다.
-- **해시 검사.** 묶음마다 component의 `MergedRevision` 가운데 가장 큰 값과 component 목록을 기억한다. 달라지면 `Checking`이 되고 그 Tick에 메시를 내린다. 해시는 앞 Tick 뒤로 바뀌지 않은 묶음만, Tick마다 넷까지 구한다: 붓질하는 동안에는 구하지 않고, 큰 레벨을 열어도 한 프레임이 길어지지 않는다. 남은 병합이 있는 지형은 기다린다. undo로 되돌아오면 해시가 같으므로 그대로 다시 쓴다. 쿠킹한 게임에는 이 상태가 없다(저장된 묶음을 믿는다).
+- **해시 검사.** 묶음마다 component의 `MergedRevision` 가운데 가장 큰 값과 component 목록을 기억한다. 달라지면 `Checking`이 되고 그 Tick에 연결을 끊는다. 메시는 지우지 않는다: 모양을 바꾸지 않은 붓질(칠하기)이나 undo 뒤에 곧 다시 잇는다. 해시가 달라 `Stale`이 되면 지운다. 해시는 앞 Tick 뒤로 바뀌지 않은 묶음만, Tick마다 넷까지 구한다: 붓질하는 동안에는 구하지 않고, 큰 레벨을 열어도 한 프레임이 길어지지 않는다. 높이나 weight의 병합이 남은 지형은 기다린다(충돌 병합은 기다리지 않고, 기다리는 동안 프레임을 이어 달라고 하지 않는다). undo로 되돌아오면 해시가 같으므로 그대로 다시 쓴다. 쿠킹한 게임에는 이 상태가 없다(저장된 묶음을 믿는다).
 - **메시가 있는가.** 파생 에셋 id를 `AssetManager::AssetType`에 묻는다. 에디터는 색인이, 게임은 매니페스트가 답한다. 게임은 묶음마다 한 번, 에디터는 `Missing`인 동안 다시 볼 때마다 묻는다.
 - **머티리얼.** `TerrainPolyteComponent`가 섹션마다 Polyte 조합의 런타임 머티리얼을 갖는다. 값은 heightmap 경로와 같은 곳(`TerrainComponentMaterials`)에서 넣고 `TerrainWeightmapUvScaleBias`를 더한다. component의 weightmap 묶음, 조합, proxy의 머티리얼 값 번호가 바뀐 섹션만 새로 만든다. 그리는 동안 weightmap 텍스처를 component와 따로 잡는다. 텍스처의 내용만 바뀐 붓질은 새로 만들지 않는다. 조합을 얻지 못한 섹션은 엔진 기본 머티리얼이 아니라 **묶음 전체를 heightmap으로** 그린다(16.6절의 조건 2가 null 머티리얼을 바뀐 것으로 보지 않으므로 여기서 막는다. 원본이 null인 component는 그대로 null이다).
-- **물리 재질과 충돌은 없다.** 런타임 머티리얼은 부모를 override로 적지 않는 길(`SetRenderMaterials`)로 넣는다. 보통 길(`SetRuntimeMaterial`)은 물리 재질을 읽으려고 부모 에셋을 따로 요청한다.
+- **물리 재질과 충돌은 없다.** 섹션의 런타임 머티리얼은 `MeshComponent::RenderMaterial`(virtual)을 덮어써 렌더 쪽에만 준다. 보통 길(`SetRuntimeMaterial`)은 물리 재질을 읽으려고 부모 에셋을 따로 요청한다.
 - **그리기 설정**은 묶음의 component에서 옮긴다: 그림자(동적, contact, 볼륨 반투명), decal, holdout, custom depth와 stencil, 주 pass, 이동성. 물체별 그림자, 반사 capture 제외, 거리장, 간접광은 메시에 켜지 않는다(16.6절). Actor 자리 노드가 같은 값을 읽도록 메시의 Actor 자리는 지형 Actor의 자리다. 물체의 중심과 bounds를 읽는 노드는 component가 아니라 묶음의 값을 준다(UE와 같다. 문서에 적는다).
 - **연결.** `RenderTerrainScene::SetPolyteMesh(component, mesh)`가 지형 component와 메시 component를 잇는다. `RenderSceneSubsystem`은 메시의 인스턴스가 렌더러에 있거나 이번 packet에 실릴 때만 그 id를 보낸다. 지형의 추가와 값 교체는 `polyteInstance`에, 인스턴스만 바뀌었으면 `SceneChangeList::terrainPolyteUpdates`에 싣는다. 뒤의 갱신은 지형 값을 다시 보내지 않으므로 머티리얼을 기다리는 component도 메시의 교체와 같은 packet에 간다. 메시는 묶음마다 하나이므로 packet마다 메시만 찾고(`TerrainPolyteLinks`), 인스턴스가 바뀌었을 때만 component를 훑는다. 행 revision은 오르지 않는다: 무엇으로 그리는지가 바뀌면 그림자의 정적 caster 목록이 바뀐다.
+- **실패.** 할당이나 렌더 접점이 실패한 묶음은 heightmap으로 그린다. Warning 한 번을 남기고 성공할 때까지 Tick마다 다시 한다(`NeedsEditorFrame`이 참이다). 다른 묶음은 그대로다.
 - **메시를 내릴 때**는 연결을 끊고 component를 지운다. 둘이 같은 packet에 가지 않아도 16.6절의 판정이 한쪽만 그린다.
 
 **에디터.**

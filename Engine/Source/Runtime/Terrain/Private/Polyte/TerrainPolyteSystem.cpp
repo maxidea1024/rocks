@@ -105,7 +105,7 @@ void TerrainPolyteSystem::Idle() noexcept {
 
 bool TerrainPolyteSystem::HasPendingWork(uint64 inputSerial) const noexcept {
     return state_ && state_->isRunning &&
-           (state_->inputSerial != inputSerial || state_->hasPendingHashes);
+           (state_->needsVisit || state_->inputSerial != inputSerial || state_->hasPendingHashes);
 }
 
 Optional<Transform> TerrainPolyteSystem::FrameOf(TerrainWorldSubsystem& terrains,

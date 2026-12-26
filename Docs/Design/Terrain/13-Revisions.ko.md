@@ -477,3 +477,8 @@
 - 개정 272(2026-12-26): TN15f5의 설계(16.7절)와 TN15f5a(미빌드).
   - TN15f5를 셋으로 나눴다: 렌더 접점(f5a), `TerrainPolyteSystem`(f5b), 저장 전 처리와 상세 패널(f5c). 묶음의 상태 여덟과 해시 검사의 때를 정했다. 메시는 저장할 때 새로 생기고, 자동 저장의 사본은 묶음을 고치지 않는다.
   - f5a: `RenderTerrainScene::SetPolyteMesh`와 `TerrainPolyteLinks`. 메시 인스턴스의 교체는 `terrainPolyteUpdates`로 같은 packet에 간다. 집기와 선택 외곽선은 거르기 전의 지형 목록(`editorTerrain`)으로 그린다.
+- 개정 273(2026-12-26): TN15f5b — `TerrainPolyteSystem`, `TerrainPolyteActor`, `TerrainPolyteComponent`(16.7절, 미빌드).
+  - 데이터가 바뀐 묶음은 연결만 끊고 메시는 남긴다. 칠하기나 undo 뒤에 같은 메시를 다시 읽지 않는다. 해시가 다르면 지운다.
+  - 머티리얼 조합을 얻지 못한 묶음과 Polyte 데이터가 없는 메시도 `Missing`이다. 렌더 자료가 아직 없는 묶음은 `Checking`이다.
+  - 섹션 머티리얼은 `MeshComponent::RenderMaterial`을 virtual로 바꿔 렌더 쪽에만 준다. 설계의 `SetRenderMaterials`는 두지 않았다.
+  - WPO Warning은 묶음을 만드는 저장 전 처리(TN15f5c)로 옮겼다.

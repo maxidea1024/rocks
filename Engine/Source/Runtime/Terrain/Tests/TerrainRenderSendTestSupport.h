@@ -55,12 +55,14 @@ struct SendTerrain {
     ObjectHandle level{};
 };
 
-// 주인 지형 하나와 bases마다 component 하나를 만든다. handle은 components 끝에 붙인다.
-inline ObjectHandle SendSpawn(World& world, const SendTerrain& desc, Span<const IntVec2> bases,
-                              Array<ObjectHandle>& components) noexcept {
+// 지형 Actor(기본은 주인) 하나와 bases마다 component 하나를 만든다. handle은 components 끝에
+// 붙인다.
+template <class ActorType = Terrain>
+ObjectHandle SendSpawn(World& world, const SendTerrain& desc, Span<const IntVec2> bases,
+                       Array<ObjectHandle>& components) noexcept {
     SpawnParams params;
     params.level = desc.level;
-    auto spawned = world.SpawnActorDeferred<Terrain>(params);
+    auto spawned = world.SpawnActorDeferred<ActorType>(params);
     SendMust(spawned);
     const ObjectHandle actor = spawned.Value();
     auto root = world.With<TerrainProxy>(actor, [&](TerrainProxy& proxy) noexcept {
