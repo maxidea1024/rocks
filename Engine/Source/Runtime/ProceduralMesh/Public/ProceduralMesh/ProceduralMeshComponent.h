@@ -24,17 +24,21 @@ namespace detail {
 struct ProceduralCollisionShape;
 } // namespace detail
 
-// 게임 코드가 넣은 정점과 삼각형으로 충돌하는 메시 컴포넌트다(UE UProceduralMeshComponent —
-// Docs/Design/DynamicMesh 4장). 메시는 번호가 붙은 구간으로 나뉘고, 구간 번호가 머티리얼 슬롯
-// 번호다. 그리기는 DM4에서 더한다. 그때까지는 충돌만 한다.
+// 게임 코드가 넣은 정점과 삼각형을 그리고 그것으로 충돌하는 메시 컴포넌트다(UE
+// UProceduralMeshComponent — Docs/Design/DynamicMesh 4장). 메시는 번호가 붙은 구간으로 나뉘고, 구간
+// 번호가 머티리얼 슬롯 번호다(SetMaterial).
+//
+// 그리기: 구간의 모양을 바꾸면 그 프레임에 새 모양으로 바뀐다. 길이가 0이거나 유한하지 않은 법선과
+// 접선은 고쳐 그리고 Warning을 한 번 남긴다. 저장한 값은 그대로다.
 //
 // 충돌: collisionEnabled인 구간의 삼각형이 메시 충돌 하나가 되고, AddCollisionConvexMesh로 넣은
 // 볼록체가 단순 충돌이 된다. 물리로 움직이는 body는 삼각형으로 부딪칠 수 없으므로, 움직이려면
 // 볼록체를 넣는다.
 //
-// 갱신: UpdateMeshSection은 삼각형을 그대로 두고 정점만 바꾼다. 충돌이 켜진 구간의 위치를 바꾸면
-// 충돌 메시와 navmesh도 따라간다. 프레임마다 바꾸는 메시는 SetCanEverAffectNavigation(false)로
-// navmesh 다시 만들기를 끈다. 정점 수나 삼각형이 바뀌면 CreateMeshSection을 쓴다.
+// 갱신: UpdateMeshSection은 삼각형을 그대로 두고 정점만 바꾼다. 그릴 때는 그 구간의 정점만 GPU로
+// 보낸다. 충돌이 켜진 구간의 위치를 바꾸면 충돌 메시와 navmesh도 따라간다. 프레임마다 바꾸는 메시는
+// SetCanEverAffectNavigation(false)로 navmesh 다시 만들기를 끈다. 정점 수나 삼각형이 바뀌면
+// CreateMeshSection을 쓴다.
 //
 // 큰 메시: 충돌 형상을 만드는 데 오래 걸리면 SetUseAsyncCooking(true)로 작업 스레드에 맡긴다. 끝날
 // 때까지 앞 형상으로 충돌한다.
@@ -53,7 +57,8 @@ struct ProceduralCollisionShape;
 //
 // 오류: 번호가 음수이거나 MaxMaterialSlots 이상이면 InvalidArgument, 없는 구간을 바꾸면 NotFound,
 // 할당 실패 OutOfMemory. 필드 통지를 낼 수 없는 문맥이면 그 오류다. 실패하면 값은 그대로다. 충돌
-// 형상을 만들지 못한 것은 오류가 아니다: 값은 바뀌고 앞 형상이 남으며 Warning으로 알린다.
+// 형상을 만들지 못한 것은 오류가 아니다: 값은 바뀌고 앞 형상이 남으며 Warning으로 알린다. 그릴
+// 메시를 만들지 못해도 값은 바뀐다: 다음에 바꿀 때까지 그리지 않고 Error로 알린다.
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS(DisplayName = "Procedural Mesh", Category = "Rendering")
@@ -180,6 +185,13 @@ public:
         return sections_.Size();
     }
 
+    // 그리는 메시다. 모든 구간을 이은 것이고 구간 번호가 같다. 그리지 않는 동안(장면이 없거나
+    // 숨었거나 그릴 삼각형이 없다)에는 null이다.
+    SharedPtr<SceneMesh> RuntimeMesh() const noexcept override;
+
+    // UE 절차 메시의 Wireframe 색(하늘색)이다.
+    Color WireframeColorForSceneProxy() const noexcept override;
+
     // 충돌 삼각형이 속한 구간의 번호다(UE GetMaterialFromCollisionFaceIndex). face는
     // QueryParams::returnFaceIndex를 켠 질의의 HitResult::faceIndex다. 삼각형이 아니면 -1이다.
     //
@@ -250,8 +262,11 @@ protected:
     BodyMaterial FallbackBodyMaterial() const noexcept override;
     Result<void> BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept override;
     void ApplyEditEffects(uint16 effects) noexcept override;
-    // 물리가 형상을 거부해도 등록은 성공한다. Error를 남기고 body 없이 둔다.
+    bool WantsSystemState(SystemStateKind kind) const noexcept override;
+    // 물리가 형상을 거부하거나 그릴 메시를 만들지 못해도 등록은 성공한다. Error를 남기고 body나
+    // 그림 없이 둔다.
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
+    void DestroySystemState(SystemStateKind kind) noexcept override;
 
 private:
     friend class ProceduralMeshCookSubsystem;
@@ -274,6 +289,16 @@ private:
         Shape
     };
 
+    // 구간을 바꾼 뒤 그리는 메시에서 다시 만들 것이다.
+    enum class DrawChange : uint8 {
+        None,
+        // 한 구간의 정점 값만 바뀌었다.
+        Vertices,
+        // 한 구간의 보이기만 바뀌었다.
+        Visibility,
+        Mesh
+    };
+
     enum class CookState : uint8 {
         Idle,
         // 하위 시스템이 다음 갱신에 작업을 보낸다.
@@ -292,12 +317,27 @@ private:
     bool IsCollisionSection(usize index) const noexcept;
     // 모든 구간의 요약을 다시 센다. 쓸 수 없는 구간과 볼록체는 Error로 남긴다(읽어 온 값).
     Result<void> MeasureSections() noexcept;
-    // 그릴 구간이 있으면 아직 그리지 않는다고 알린다(DM4에서 지운다).
-    void WarnNotDrawnIfNeeded() const noexcept;
     // 구간을 넣고 알린다. 실패하면 값은 그대로다.
     Result<void> PlaceSection(int32 index, ProceduralMeshSection&& section) noexcept;
-    // 구간을 바꾼 뒤 경계·렌더·충돌을 맞추고 알린다.
-    void CommitSections(CollisionChange collision) noexcept;
+    // 구간을 바꾼 뒤 경계·렌더·충돌을 맞추고 알린다. section은 draw가 Vertices나 Visibility일 때 그
+    // 구간이다.
+    void CommitSections(CollisionChange collision, DrawChange draw, usize section = 0) noexcept;
+
+    // 그릴 삼각형이 있는 구간이면 true다. 숨긴 구간도 센다.
+    bool IsDrawnSection(usize index) const noexcept;
+    // 그릴 메시를 준비하고 프리미티브를 장면에 넣는다.
+    Result<void> CreateRenderState() noexcept;
+    // drawMesh_를 지금 값으로 만든다. 실패하면 비우고 Error를 남긴다.
+    void BuildDrawMesh() noexcept;
+    // 모든 구간을 이은 메시다. 그릴 삼각형이 없으면 null이다.
+    Result<SharedPtr<SceneMesh>> MakeDrawMesh() noexcept;
+    void ReportDrawRepair(usize vertices) noexcept;
+    // 다음에 장면을 맞출 때 메시를 새로 만든다.
+    void RebuildDrawMesh() noexcept;
+    // 구간 index의 정점 값을 그리는 메시에 옮긴다.
+    void MoveDrawVertices(usize index) noexcept;
+    // 구간 index의 보이기를 그리는 메시에 옮긴다.
+    void ShowDrawSection(usize index) noexcept;
     // 볼록체를 바꾼 뒤 충돌을 맞추고 알린다.
     void CommitConvexes() noexcept;
     // 충돌 형상을 지금 값으로 다시 만든다. 비동기면 작업을 부탁한다.
@@ -371,6 +411,14 @@ private:
 
     // sections_와 길이가 같다. 리플렉션이 sections_를 바꾸면 비우고, 편집 효과가 다시 센다.
     ROCKS_NATIVE() Array<SectionState> sectionStates_;
+    // 그리는 메시다. 처음 그릴 때 만들고, 숨거나 등록을 풀면 놓는다.
+    ROCKS_NATIVE() SharedPtr<SceneMesh> drawMesh_;
+    // drawMesh_가 지금 구간과 다르다. 새로 만들 때까지 앞 모양을 그린다.
+    ROCKS_NATIVE() bool drawMeshStale_ = false;
+    // 메시를 만들지 못했다고 알렸다. 만들면 지운다.
+    ROCKS_NATIVE() bool drawMeshFailed_ = false;
+    // 고쳐 그린 정점이 있다고 알렸다. 고칠 것 없이 메시를 새로 만들면 지운다.
+    ROCKS_NATIVE() bool drawRepairReported_ = false;
     // body가 쓰는 형상이다. 새 형상을 만드는 동안에는 앞 형상이다. 없으면 지금 값으로 만든다.
     ROCKS_NATIVE() mutable SharedPtr<detail::ProceduralCollisionShape> collisionShape_;
     ROCKS_NATIVE() CookState cookState_ = CookState::Idle;

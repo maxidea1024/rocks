@@ -267,6 +267,9 @@ protected:
     // caster일 때 월드 렌더 장면에 프리미티브로 넣는다(UE ShouldComponentAddToScene — 가시성이
     // 바뀌면 Render 상태를 다시 만든다). 오류: 장면 할당 실패.
     Result<void> CreateRenderPrimitive(bool hasMesh) noexcept;
+    // 월드에 렌더러와 이어진 장면이 있고 컴포넌트가 거기 들어가야 하는지다(보이거나 숨은 그림자
+    // caster이거나 숨어도 간접 조명에 기여한다). 메시를 만들기 전에 필요한지 볼 때 쓴다.
+    bool WantsRenderPrimitive() const noexcept;
     void DestroyRenderPrimitive() noexcept;
     // 프리미티브가 있으면 변환 마커를 세운다.
     void MarkRenderPrimitiveTransformDirty() noexcept;

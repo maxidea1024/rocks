@@ -495,6 +495,10 @@ void ProceduralMeshComponent::ApplyCollisionShape(
 }
 
 Result<void> ProceduralMeshComponent::CreateSystemState(SystemStateKind kind) noexcept {
+    if (kind == SystemStateKind::Render) {
+        return CreateRenderState();
+    }
+
     auto created = MeshComponent::CreateSystemState(kind);
     if (kind != SystemStateKind::Physics) {
         return created;

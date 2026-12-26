@@ -28,6 +28,7 @@
 #include "MaterialSceneParticles.h"
 #include "MaterialScenePolyte.h"
 #include "MaterialScenePostMaterials.h"
+#include "MaterialSceneProceduralMesh.h"
 #include "MaterialSceneRadiaCards.h"
 #include "MaterialSceneRadiaGather.h"
 #include "MaterialSceneRadiaSmoke.h"
@@ -21175,12 +21176,13 @@ void RunTerrainPickScene(graphics::Device& device, Allocator& allocator, render:
 }
 
 #if SANDBOX_EDITOR_SOURCE
-// 장면 TW(MaterialSceneTerrainWorld.h)에 이 self-test의 장치·lane·쿠킹 콘텐츠를 넘긴다.
-void RunTerrainWorldContent(const char* name, graphics::Device& device, Allocator& allocator,
-                            render::RenderLane& lane, render::EngineRenderResources& resources,
-                            const render::EngineShaderHost& shaderHost, LoadedContent& content,
-                            config::ConfigContext& settings, StringView cookRoot,
-                            Array<render::RenderHandle>& removals) noexcept {
+// 장면 TW와 PM(MaterialSceneTerrainWorld.h, MaterialSceneProceduralMesh.h)에 이 self-test의
+// 장치·lane·쿠킹 콘텐츠를 넘긴다.
+void RunWorldScenes(const char* name, graphics::Device& device, Allocator& allocator,
+                    render::RenderLane& lane, render::EngineRenderResources& resources,
+                    const render::EngineShaderHost& shaderHost, LoadedContent& content,
+                    config::ConfigContext& settings, StringView cookRoot,
+                    Array<render::RenderHandle>& removals) noexcept {
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     TerrainWorldSceneInput input;
@@ -21203,6 +21205,22 @@ void RunTerrainWorldContent(const char* name, graphics::Device& device, Allocato
     input.cookRoot = cookRoot;
     input.removals = &removals;
     RunTerrainWorldScene(input, &Check);
+
+    ProceduralMeshSceneInput procedural;
+    procedural.host = input;
+    procedural.host.scene = "PM";
+    for (uint32 index = 0; index < materialAddCount; ++index) {
+        const render::RenderMaterialAdd& add = materialAdds[index];
+        if (add.id == MaterialIdOf(TestMaterial::UnlitConstant)) {
+            procedural.flat = add.desc;
+        } else if (add.id == MaterialIdOf(TestMaterial::LitConstant)) {
+            procedural.lit = add.desc;
+        } else if (add.id == MaterialIdOf(TestMaterial::PolyteAttributes)) {
+            procedural.attributes = add.desc;
+        }
+    }
+
+    RunProceduralMeshScene(procedural, &Check);
 }
 #endif
 
@@ -31029,13 +31047,14 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             }
 
             // 장면 TW(World 지형 — 지형 3.10.4절 TN4d, 45.4절 TNR1b4): World에서 만든 지형의 깊이가
-            // 직접 packet 지형과 같고 LOD 이음매에 틈이 없다.
+            // 직접 packet 지형과 같고 LOD 이음매에 틈이 없다. 장면 PM(절차 메시 — DynamicMesh
+            // 4.4절)도 여기서 그린다.
             if (testContent) {
 #if SANDBOX_EDITOR_SOURCE
-                RunTerrainWorldContent(name, device, allocator, lane, resources, cooked.Host(),
-                                       content, host.Context(), root.View(), removals);
+                RunWorldScenes(name, device, allocator, lane, resources, cooked.Host(), content,
+                               host.Context(), root.View(), removals);
 #else
-                printf("  [NOT RUN] %s scene TW: World terrain needs editor data (SandboxSource)\n",
+                printf("  [NOT RUN] %s scenes TW and PM: they need editor data (SandboxSource)\n",
                        name);
 #endif
             }
