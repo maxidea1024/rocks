@@ -4,49 +4,137 @@
   "culture": "en",
   "domain": "EditorMaterial",
   "texts": {
+    "09847b79-c5ae-d4a5-eaf0-b422956496d7": {
+      "source": "Realtime Nodes",
+      "context": "rocks::editor::MaterialEditorSettings::realtimeNodes DisplayName"
+    },
     "0be9e122-0a85-77e6-c4b9-ab2ee1b6792f": {
       "source": "Cube",
       "context": "rocks::editor::MaterialPreviewShape::Cube DisplayName"
+    },
+    "0cf1dd35-4475-2817-9a51-b0cb4e757adb": {
+      "source": "Show Border",
+      "context": "rocks::editor::MaterialEditorSettings::flatShowsBorder DisplayName"
+    },
+    "2902db9a-3ac5-18d6-ec79-de543ee877c7": {
+      "source": "Draw a line around the preview when its editor opens.",
+      "context": "rocks::editor::MaterialEditorSettings::flatShowsBorder Help"
     },
     "2f7c3f3c-4946-45e1-c4d0-57bd8e24d7bf": {
       "source": "Sphere",
       "context": "rocks::editor::MaterialPreviewShape::Sphere DisplayName"
     },
+    "38a9abd9-2e6b-4f28-b4a8-697d916282c2": {
+      "source": "Background Type",
+      "context": "rocks::editor::MaterialEditorSettings::flatBackground DisplayName"
+    },
     "5106d879-de9c-91c2-fd94-75bf5d094dcc": {
       "source": "Material Preview Shape",
       "context": "rocks::editor::MaterialPreviewShape DisplayName"
+    },
+    "52a0a143-9ec9-81d3-1ef6-4eebbcdfbb8c": {
+      "source": "What is drawn behind the preview when its editor opens.",
+      "context": "rocks::editor::MaterialEditorSettings::flatBackground Help"
     },
     "5490d047-9851-2e8a-194f-cbe93161355a": {
       "source": "Cylinder",
       "context": "rocks::editor::MaterialPreviewShape::Cylinder DisplayName"
     },
+    "59cf942c-227b-b1f1-9f8e-5729e0daad98": {
+      "source": "Solid Color",
+      "context": "rocks::editor::MaterialPreviewBackground::SolidColor DisplayName"
+    },
+    "66d4061f-7b90-b157-2317-09f1c6d776d7": {
+      "source": "User Interface Domain",
+      "context": "Category User Interface Domain"
+    },
+    "6b9e89c7-e32e-6a45-1342-ddffc7dc8401": {
+      "source": "Default Preview Height",
+      "context": "rocks::editor::MaterialEditorSettings::flatPreviewHeight DisplayName"
+    },
     "70157294-0237-3198-5f29-2403f540fda7": {
       "source": "Plane",
       "context": "rocks::editor::MaterialPreviewShape::Plane DisplayName"
+    },
+    "7dea0a6b-f834-1075-e89b-ed3da8aef0d3": {
+      "source": "Checkerboard",
+      "context": "rocks::editor::MaterialPreviewBackground::Checkerboard DisplayName"
+    },
+    "80a5e62d-9bc3-3c4d-7cd3-bc3bc8159a5e": {
+      "source": "Border Color",
+      "context": "rocks::editor::MaterialEditorSettings::flatBorderColor DisplayName"
+    },
+    "8e98322f-75f6-14cc-5669-0203dfffc301": {
+      "source": "All Node Previews",
+      "context": "rocks::editor::MaterialEditorSettings::allNodePreviews DisplayName"
     },
     "a17bcbd1-8650-56c2-2a75-39412c8b5b14": {
       "source": "Live Preview",
       "context": "rocks::editor::MaterialEditorSettings::livePreview DisplayName"
     },
+    "b8daeef6-13da-6bb7-d5eb-0caf179a28ab": {
+      "source": "Checker Size",
+      "context": "rocks::editor::MaterialEditorSettings::flatCheckerSize DisplayName"
+    },
     "b90617ea-1250-ae2d-1918-0c649f183f28": {
       "source": "Preview Shape",
       "context": "rocks::editor::MaterialEditorSettings::previewShape DisplayName"
+    },
+    "bdcdc48a-7084-bd9e-d312-8e55acb54c07": {
+      "source": "The width of the checkerboard pattern, which is two squares wide.",
+      "context": "rocks::editor::MaterialEditorSettings::flatCheckerSize Help"
     },
     "c660f5f6-aff5-b12c-8cd3-789da915eb94": {
       "source": "Preview Mesh",
       "context": "rocks::editor::MaterialEditorSettings::previewMesh DisplayName"
     },
+    "ccf01478-067d-5e90-b2a1-589ad21a42c6": {
+      "source": "Default Preview Width",
+      "context": "rocks::editor::MaterialEditorSettings::flatPreviewWidth DisplayName"
+    },
     "d6b844d7-2872-6e08-b69b-dbbe3bc12155": {
-      "source": "Mesh",
-      "context": "rocks::editor::MaterialPreviewShape::Mesh DisplayName"
+      "source": "Shader Ball",
+      "context": "rocks::editor::MaterialPreviewShape::ShaderBall DisplayName"
+    },
+    "d7e107c6-cc21-bc91-522d-8cdbae4bab2a": {
+      "source": "The width of the preview when the editor of a User Interface material opens.",
+      "context": "rocks::editor::MaterialEditorSettings::flatPreviewWidth Help"
+    },
+    "d996af3f-af28-959e-4b9b-196ff2aba23e": {
+      "source": "The height of the preview when the editor of a User Interface material opens.",
+      "context": "rocks::editor::MaterialEditorSettings::flatPreviewHeight Help"
+    },
+    "dc5a5a4f-c986-3a68-013b-9fe826742ca3": {
+      "source": "Checker Color One",
+      "context": "rocks::editor::MaterialEditorSettings::flatCheckerColorOne DisplayName"
+    },
+    "df3fb414-7a22-20ba-1074-c7b3db2dfb0f": {
+      "source": "Preview Slots",
+      "context": "rocks::editor::MaterialEditorSettings::previewSlots DisplayName"
+    },
+    "e8030100-af1f-2064-963e-12db9d9f20ad": {
+      "source": "Background Color",
+      "context": "rocks::editor::MaterialEditorSettings::flatBackgroundColor DisplayName"
     },
     "e8c46bbd-51ff-eb6f-3e2e-539af65c0e4f": {
       "source": "Material Editor",
       "context": "rocks::editor::MaterialEditorSettings DisplayName"
     },
+    "f090a184-681c-d0bd-10ec-6bd6f833a642": {
+      "source": "Mesh",
+      "context": "rocks::editor::MaterialPreviewShape::Mesh DisplayName"
+    },
     "f2297a65-baa8-d9a3-dfab-c4faf3ff283b": {
       "source": "How the material editor previews materials.",
       "context": "rocks::editor::MaterialEditorSettings Help"
+    },
+    "fa549f29-314b-22b6-e4f6-72942c5a4e4b": {
+      "source": "Checker Color Two",
+      "context": "rocks::editor::MaterialEditorSettings::flatCheckerColorTwo DisplayName"
+    },
+    "fd3f5515-9c3f-5305-a4c9-640e410ceca0": {
+      "source": "Material Preview Background",
+      "context": "rocks::editor::MaterialPreviewBackground DisplayName"
     }
   }
 }

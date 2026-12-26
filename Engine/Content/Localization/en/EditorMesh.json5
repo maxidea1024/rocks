@@ -641,9 +641,6 @@
     "MeshEditor.Preview.Lod.ToolTip": {
       "source": "Set the Level of Detail of the viewport."
     },
-    "MeshEditor.Tab.PreviewScene": {
-      "source": "Preview Scene Settings"
-    },
     "MeshEditor.ToolBar.ReimportOptions": {
       "source": "Reimport Options"
     },

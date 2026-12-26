@@ -108,6 +108,10 @@
       "source": "Pin Direction",
       "context": "rocks::nodegraph::PinDirection DisplayName"
     },
+    "547d3048-9a10-f22a-3bcc-9ad953991315": {
+      "source": "Body Live",
+      "context": "rocks::nodegraph::NodeLayout::bodyLive DisplayName"
+    },
     "555cd938-2ac7-66c1-2077-5930d169ecf7": {
       "source": "Graph Document",
       "context": "rocks::nodegraph::GraphDocument DisplayName"

@@ -39,8 +39,17 @@
     "MaterialEditor.Apply.Title": {
       "source": "Material Editor"
     },
+    "MaterialEditor.Apply.ViewNodeFailed": {
+      "source": "This node could not be shown in the preview ({Error}). See the Output Log for details."
+    },
     "MaterialEditor.Apply.WithErrors": {
       "source": "This material has errors and may not render correctly.\n\n{Errors}\n\nApply the changes anyway?"
+    },
+    "MaterialEditor.Commands.AllNodePreviews": {
+      "source": "All Node Previews"
+    },
+    "MaterialEditor.Commands.AllNodePreviewsToolTip": {
+      "source": "All node previews are updated upon any change to the graph."
     },
     "MaterialEditor.Commands.Apply": {
       "source": "Apply"
@@ -75,6 +84,24 @@
     "MaterialEditor.Commands.LivePreviewToolTip": {
       "source": "Toggles real time update of the preview material."
     },
+    "MaterialEditor.Commands.PreviewHoveredNode": {
+      "source": "Preview Hovered Node"
+    },
+    "MaterialEditor.Commands.PreviewHoveredNodeToolTip": {
+      "source": "Previews the currently-hovered node"
+    },
+    "MaterialEditor.Commands.RealtimeNodes": {
+      "source": "Realtime Nodes"
+    },
+    "MaterialEditor.Commands.RealtimeNodesToolTip": {
+      "source": "Nodes impacted by time-based functions such as panners, etc. will update realtime."
+    },
+    "MaterialEditor.Commands.RefreshPreviews": {
+      "source": "Force Refresh Previews"
+    },
+    "MaterialEditor.Commands.RefreshPreviewsToolTip": {
+      "source": "Forces a refresh of all previews"
+    },
     "MaterialEditor.Commands.Search": {
       "source": "Search"
     },
@@ -93,6 +120,66 @@
     "MaterialEditor.Details.EditRejected": {
       "source": "The node could not be changed"
     },
+    "MaterialEditor.FlatPreview.Background": {
+      "source": "Background"
+    },
+    "MaterialEditor.FlatPreview.BackgroundToolTip": {
+      "source": "Configure the preview's background."
+    },
+    "MaterialEditor.FlatPreview.Checkerboard": {
+      "source": "Checkerboard"
+    },
+    "MaterialEditor.FlatPreview.CheckerboardToolTip": {
+      "source": "Displays a checkerboard behind the preview."
+    },
+    "MaterialEditor.FlatPreview.DisplayedSize": {
+      "source": "Currently displayed at: {Width}x{Height}"
+    },
+    "MaterialEditor.FlatPreview.OptionsHeading": {
+      "source": "Viewport Options"
+    },
+    "MaterialEditor.FlatPreview.Settings": {
+      "source": "Settings"
+    },
+    "MaterialEditor.FlatPreview.SettingsToolTip": {
+      "source": "Opens the material editor preferences pane."
+    },
+    "MaterialEditor.FlatPreview.ShowBorder": {
+      "source": "Show Border"
+    },
+    "MaterialEditor.FlatPreview.ShowBorderToolTip": {
+      "source": "Displays a border around the preview bounds."
+    },
+    "MaterialEditor.FlatPreview.Size": {
+      "source": "Preview Size"
+    },
+    "MaterialEditor.FlatPreview.SolidColor": {
+      "source": "Solid Color"
+    },
+    "MaterialEditor.FlatPreview.SolidColorToolTip": {
+      "source": "Displays a solid background color behind the preview."
+    },
+    "MaterialEditor.FlatPreview.View": {
+      "source": "View"
+    },
+    "MaterialEditor.FlatPreview.ViewToolTip": {
+      "source": "Zoom, background and border options"
+    },
+    "MaterialEditor.FlatPreview.Zoom": {
+      "source": "Zoom: {Zoom, number, percent}",
+      "args": {
+        "Zoom": "number"
+      }
+    },
+    "MaterialEditor.FlatPreview.ZoomHeading": {
+      "source": "Zoom"
+    },
+    "MaterialEditor.FlatPreview.ZoomToActual": {
+      "source": "Zoom to 100%"
+    },
+    "MaterialEditor.FlatPreview.ZoomToActualToolTip": {
+      "source": "Resets the zoom to 100% and centers the preview."
+    },
     "MaterialEditor.Name": {
       "source": "Material Editor"
     },
@@ -101,6 +188,50 @@
     },
     "MaterialEditor.NodeKeys.ToolTip": {
       "source": "Hold down the bound keys and left click in the graph panel to spawn a {Node} node."
+    },
+    "MaterialEditor.NodeMenu.DisableRealtimePreview": {
+      "source": "Disable Realtime Preview"
+    },
+    "MaterialEditor.NodeMenu.DisableRealtimePreviewToolTip": {
+      "source": "Disables realtime previewing of this expression node"
+    },
+    "MaterialEditor.NodeMenu.EnableRealtimePreview": {
+      "source": "Enable Realtime Preview"
+    },
+    "MaterialEditor.NodeMenu.EnableRealtimePreviewToolTip": {
+      "source": "Enables realtime previewing of this expression node"
+    },
+    "MaterialEditor.NodeMenu.StartPreviewingNode": {
+      "source": "Start Previewing Node"
+    },
+    "MaterialEditor.NodeMenu.StartPreviewingNodeToolTip": {
+      "source": "Makes the preview viewport start previewing this node"
+    },
+    "MaterialEditor.NodeMenu.StopPreviewingNode": {
+      "source": "Stop Previewing Node"
+    },
+    "MaterialEditor.NodeMenu.StopPreviewingNodeToolTip": {
+      "source": "Stops the preview viewport from previewing this node"
+    },
+    "MaterialEditor.NodePreview.Failed": {
+      "source": "The preview of this node could not be made",
+      "note": "Tooltip of the warning icon inside a material node"
+    },
+    "MaterialEditor.NodePreview.NoOutput": {
+      "source": "The material has no Material Output node"
+    },
+    "MaterialEditor.NodePreview.NotAdopted": {
+      "source": "The renderer did not take the shaders of this node"
+    },
+    "MaterialEditor.NodePreview.Stopped": {
+      "source": "The shaders of this node were not compiled. Use Force Refresh Previews to try again."
+    },
+    "MaterialEditor.NodePreview.Texture": {
+      "source": "A texture that this node uses could not be loaded"
+    },
+    "MaterialEditor.NodeViewing.Banner": {
+      "source": "Previewing: {Name}",
+      "note": "A bar over the preview viewport. Name is the title of a graph node."
     },
     "MaterialEditor.Palette.All": {
       "source": "All"
@@ -114,11 +245,17 @@
     "MaterialEditor.Palette.Functions": {
       "source": "Functions"
     },
-    "MaterialEditor.Preview.ChooseStaticMesh": {
-      "source": "Static Mesh..."
+    "MaterialEditor.Preview.AllSlots": {
+      "source": "All Slots"
     },
-    "MaterialEditor.Preview.ChooseStaticMeshToolTip": {
-      "source": "Show the material on a static mesh"
+    "MaterialEditor.Preview.AllSlotsToolTip": {
+      "source": "Apply the preview material to all slots."
+    },
+    "MaterialEditor.Preview.ChooseMesh": {
+      "source": "Mesh..."
+    },
+    "MaterialEditor.Preview.ChooseMeshToolTip": {
+      "source": "Show the material on a static or skeletal mesh"
     },
     "MaterialEditor.Preview.Cube": {
       "source": "Cube"
@@ -127,13 +264,16 @@
       "source": "Cylinder"
     },
     "MaterialEditor.Preview.DomainNotSupported": {
-      "source": "The preview supports Surface materials only."
+      "source": "The preview supports Surface and User Interface materials only."
     },
     "MaterialEditor.Preview.LiveUpdateOff": {
       "source": "Live Update is off."
     },
     "MaterialEditor.Preview.MaterialFailed": {
       "source": "The material could not be shown. See the Output Log for details."
+    },
+    "MaterialEditor.Preview.Mesh": {
+      "source": "Mesh"
     },
     "MaterialEditor.Preview.MeshFailed": {
       "source": "The preview mesh could not be shown. See the Output Log for details."
@@ -144,17 +284,52 @@
     "MaterialEditor.Preview.MeshToolTip": {
       "source": "Choose the mesh that shows the material"
     },
+    "MaterialEditor.Preview.NoSlots": {
+      "source": "None",
+      "note": "A menu entry that turns off every material slot of the preview mesh."
+    },
+    "MaterialEditor.Preview.NoSlotsToolTip": {
+      "source": "Apply the preview material to no slots."
+    },
     "MaterialEditor.Preview.OldVersion": {
       "source": "The latest changes could not be shown. See the Output Log for details."
+    },
+    "MaterialEditor.Preview.ParameterCollection": {
+      "source": "User Interface materials cannot read parameter collections."
     },
     "MaterialEditor.Preview.Plane": {
       "source": "Plane"
     },
+    "MaterialEditor.Preview.ShaderBall": {
+      "source": "Shader Ball",
+      "note": "A preview mesh made to judge materials: a ball on a stand."
+    },
+    "MaterialEditor.Preview.Shaders": {
+      "source": "Shaders: {Count}",
+      "note": "The number of compiled shaders of the material, shown over the preview."
+    },
+    "MaterialEditor.Preview.Slot": {
+      "source": "{Index}: {Name}",
+      "note": "A material slot of the preview mesh: its number and its name."
+    },
+    "MaterialEditor.Preview.Slots": {
+      "source": "Material Slots"
+    },
+    "MaterialEditor.Preview.SlotsToolTip": {
+      "source": "Mesh material slots to use when previewing material"
+    },
     "MaterialEditor.Preview.Sphere": {
       "source": "Sphere"
     },
-    "MaterialEditor.Preview.StaticMesh": {
-      "source": "Static Mesh"
+    "MaterialEditor.Preview.TextureFailed": {
+      "source": "A texture of the material could not be shown. See the Output Log for details."
+    },
+    "MaterialEditor.Preview.TextureKind": {
+      "source": "User Interface materials can only read 2D textures."
+    },
+    "MaterialEditor.Preview.UnnamedSlot": {
+      "source": "{Index}",
+      "note": "A material slot of the preview mesh without a name: its number."
     },
     "MaterialEditor.Stats.Empty": {
       "source": "No errors or warnings"

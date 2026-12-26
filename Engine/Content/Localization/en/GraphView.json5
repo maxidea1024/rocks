@@ -424,6 +424,18 @@
     "GraphView.Node.WarningMark": {
       "source": "WARNING!"
     },
+    "GraphView.NodeBody.DisableLive": {
+      "source": "Disable Realtime Preview"
+    },
+    "GraphView.NodeBody.EnableLive": {
+      "source": "Enable Realtime Preview"
+    },
+    "GraphView.NodeBody.Hide": {
+      "source": "Hide Node Preview"
+    },
+    "GraphView.NodeBody.Show": {
+      "source": "Show Node Preview"
+    },
     "GraphView.NudgeComment": {
       "source": "Nudge Comment"
     },
