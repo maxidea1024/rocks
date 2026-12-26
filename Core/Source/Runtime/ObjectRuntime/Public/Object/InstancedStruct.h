@@ -231,6 +231,21 @@ public:
                    : nullptr;
     }
 
+    // 담긴 값이 리플렉션 struct S이거나 그 파생이면 S 부분의 주소, 아니면(비어 있음 포함)
+    // nullptr이다 (UE FInstancedStruct::GetPtr). 수명은 Get과 같다.
+    //
+    // 사용 예:
+    //   if (const ActorUser* user = value.GetAs<ActorUser>()) { ... }   // ActorUser의 파생도 된다
+    template <class S>
+    const S* GetAs() const noexcept {
+        if (value_ == nullptr || type_.StructOps().reflectedBase == nullptr) {
+            return Get<S>();
+        }
+
+        return static_cast<const S*>(
+            type_.StructOps().reflectedBase(value_, GeneratedType<S>::Id()));
+    }
+
     // 비운다(담긴 값을 소멸·반환하고 lease를 놓는다).
     void Reset() noexcept {
         if (value_) {

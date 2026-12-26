@@ -33,7 +33,7 @@ using state_tree_fixture::TestExternalDataTaskRuntime;
 using state_tree_fixture::TestOtherSchema;
 using state_tree_fixture::TestOtherValue;
 using state_tree_fixture::TestSchema;
-using state_tree_fixture::TestTask;
+using state_tree_fixture::TestStateTask;
 using state_tree_fixture::TestTaskNoInstance;
 using Requirement = StateTreeExternalDataRequirement;
 
@@ -105,11 +105,11 @@ TEST(StateTreeSchema_Compile) {
     ObjectHandle nodeRoot;
     const ObjectHandle nodes = RootTree(scene, 2, nodeRoot);
     REQUIRE(!nodes.IsNull());
-    scene.Schema(nodes)->rejectedNodeType = GeneratedType<TestTask>::Id();
+    scene.Schema(nodes)->rejectedNodeType = GeneratedType<TestStateTask>::Id();
     REQUIRE(scene.AddTask(nodeRoot, scene.Node<TestTaskNoInstance>(nodes, "Allowed")));
-    const ObjectHandle rejectedTask = scene.Node<TestTask>(nodes, "Rejected");
+    const ObjectHandle rejectedTask = scene.Node<TestStateTask>(nodes, "Rejected");
     REQUIRE(scene.AddTask(nodeRoot, rejectedTask));
-    scene.Get<TestTask>(rejectedTask)->returnNull = true;
+    scene.Get<TestStateTask>(rejectedTask)->returnNull = true;
     auto nodeBuilt = scene.Build(nodes);
     REQUIRE(!nodeBuilt);
     CHECK(nodeBuilt.Error() == ErrorCode::InvalidArgument);
@@ -263,10 +263,10 @@ TEST(StateTreeContextData_Compile) {
     ObjectHandle crossRoot;
     const ObjectHandle cross = RootTree(scene, 30, crossRoot);
     REQUIRE(!cross.IsNull());
-    const ObjectHandle task = scene.Node<TestTask>(cross, "Task");
+    const ObjectHandle task = scene.Node<TestStateTask>(cross, "Task");
     REQUIRE(scene.AddTask(crossRoot, task));
     const StateTreeExternalDataDesc sameAsNode[] = {{GeneratedType<TestContextValue>::Id(), "Value",
-                                                     scene.Get<TestTask>(task)->id,
+                                                     scene.Get<TestStateTask>(task)->id,
                                                      Requirement::Required}};
     scene.Schema(cross)->contextDescs = sameAsNode;
     const uint32 twiceBefore = logs.Count(LogLevel::Error, state_tree_test::IdTwiceTemplate);
@@ -278,7 +278,7 @@ TEST(StateTreeContextData_Compile) {
     CHECK(logs.CountContaining(LogLevel::Error, "node (Task) id") == 0);
 
     scene.Schema(cross)->contextDescs = Span<const StateTreeExternalDataDesc>();
-    scene.Get<TestTask>(task)->id = scene.Get<StateTreeState>(crossRoot)->id;
+    scene.Get<TestStateTask>(task)->id = scene.Get<StateTreeState>(crossRoot)->id;
     auto stateNodeBuilt = scene.Build(cross);
     REQUIRE(!stateNodeBuilt);
     CHECK(logs.Count(LogLevel::Error, state_tree_test::IdTwiceTemplate) == twiceBefore + 2);

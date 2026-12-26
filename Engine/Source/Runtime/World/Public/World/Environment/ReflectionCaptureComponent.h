@@ -130,43 +130,59 @@ protected:
     void MarkCaptureValuesDirty() noexcept;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "sourceType", Edit, Category = "Reflection Capture",
-                   DisplayName = "Reflection Source Type",
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCaptureValuesDirty", Name = "sourceType", Edit,
+                   Category = "Reflection Capture", DisplayName = "Reflection Source Type",
                    Help = "Where the capture gets its reflection.")
     ReflectionSourceType sourceType_ = ReflectionSourceType::CapturedScene;
-    ROCKS_PROPERTY(ReadOnly, Name = "cubemap", Edit, Category = "Reflection Capture",
+    ROCKS_SETTER(AssignSourceType, sourceType_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCaptureValuesDirty", Name = "cubemap", Edit,
+                   Category = "Reflection Capture",
                    EnableIf = "sourceType == ReflectionSourceType::SpecifiedCubemap",
                    Help = "Cube texture used when the source type is a specified cubemap.")
     SoftObjectRef<Object> cubemap_;
-    ROCKS_PROPERTY(ReadOnly, Name = "sourceCubemapAngle", Edit, Category = "Reflection Capture",
-                   SliderMin = 0, SliderMax = 360, Units = "Degrees",
+    ROCKS_SETTER(AssignCubemap, cubemap_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCaptureValuesDirty", Name = "sourceCubemapAngle",
+                   Edit, Category = "Reflection Capture", SliderMin = 0, SliderMax = 360,
+                   Units = "Degrees",
                    EnableIf = "sourceType == ReflectionSourceType::SpecifiedCubemap",
                    Help = "Rotation of the source cubemap around the up axis.")
     float sourceCubemapAngle_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "brightness", Edit, Category = "Reflection Capture",
-                   SliderMin = 0.5, SliderMax = 4, Help = "Brightness of the captured reflection.")
+    ROCKS_SETTER(AssignSourceCubemapAngle, sourceCubemapAngle_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCaptureValuesDirty", Name = "brightness", Edit,
+                   Category = "Reflection Capture", SliderMin = 0.5, SliderMax = 4,
+                   Help = "Brightness of the captured reflection.")
     float brightness_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "captureOffset", Edit, Advanced,
-                   Category = "Reflection Capture", Units = "Centimeters",
+    ROCKS_SETTER(AssignBrightness, brightness_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCaptureValuesDirty", Name = "captureOffset", Edit,
+                   Advanced, Category = "Reflection Capture", Units = "Centimeters",
                    Help = "Offset of the capture point from the component.")
     Vec3d captureOffset_;
-    ROCKS_PROPERTY(ReadOnly, Name = "runtimeSkylightScale", Edit, Category = "Reflection Capture",
+    ROCKS_SETTER(AssignCaptureOffset, captureOffset_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCaptureValuesDirty",
+                   Name = "runtimeSkylightScale", Edit, Category = "Reflection Capture",
                    Help = "Scale applied to the sky light in runtime captures.")
     LinearColor runtimeSkylightScale_ =
         LinearColor(DefaultRuntimeSkylightScale, DefaultRuntimeSkylightScale,
                     DefaultRuntimeSkylightScale, 1.0f);
-    ROCKS_PROPERTY(ReadOnly, Name = "runtimeCapture", Edit, Category = "Runtime Capture",
+    ROCKS_SETTER(AssignRuntimeSkylightScale, runtimeSkylightScale_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCaptureValuesDirty", Name = "runtimeCapture",
+                   Edit, Category = "Runtime Capture",
                    Help = "Capture the reflection at runtime instead of loading a baked one.")
     bool runtimeCapture_ = false;
+    ROCKS_SETTER(AssignRuntimeCapture, runtimeCapture_)
     ROCKS_PROPERTY(
-        ReadOnly, Name = "maxViewDistance", Edit, Category = "Runtime Capture",
-        ShowIf = "runtimeCapture", SliderMin = 0, SliderMax = 100000, Units = "Centimeters",
+        ReadOnly, Notify, Apply = "MarkCaptureValuesDirty", Name = "maxViewDistance", Edit,
+        Category = "Runtime Capture", ShowIf = "runtimeCapture", SliderMin = 0, SliderMax = 100000,
+        Units = "Centimeters",
         Help = "Distance beyond which runtime captures skip geometry. Zero means no limit.")
     float maxViewDistance_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "finiteFarPlane", Edit, Category = "Runtime Capture",
+    ROCKS_SETTER(AssignMaxViewDistance, maxViewDistance_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCaptureValuesDirty", Name = "finiteFarPlane",
+                   Edit, Category = "Runtime Capture",
                    ShowIf = "runtimeCapture && maxViewDistance > 0",
                    Help = "Use the max view distance as the far plane of runtime captures.")
     bool finiteFarPlane_ = false;
+    ROCKS_SETTER(AssignFiniteFarPlane, finiteFarPlane_)
     // 렌더 장면 항목 handle이다(RenderLightScene::AddLight — generation 0이면 없음).
     ROCKS_NATIVE() uint32 renderCaptureIndex_ = 0;
     ROCKS_NATIVE() uint32 renderCaptureGeneration_ = 0;

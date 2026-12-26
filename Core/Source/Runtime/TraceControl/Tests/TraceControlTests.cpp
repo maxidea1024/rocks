@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <TraceAnalysis/TraceModel.h>
 #include <TraceCapture/TraceCounter.h>
@@ -101,17 +102,74 @@ TEST(TraceControl_PresetsExpandFromConfigLayers) {
         CHECK(TraceStatsChannel.IsEnabled());
         CHECK(!TraceTaskChannel.IsEnabled());
 
-        const StringView arguments[] = {"--frames=3", "--trace=-cpu, mark", "--trace=bogus"};
+        // 채널 이름이 될 수 없는 것만 모르는 이름이다.
+        const StringView arguments[] = {"--frames=3", "--trace=-cpu, mark", "--trace=Bogus!"};
         auto applied = control.ApplyCommandLine(Span<const StringView>(arguments, 3));
         REQUIRE(applied);
         CHECK(applied.Value().applied == 2);
         CHECK(applied.Value().unknown == 1);
+        CHECK(applied.Value().awaited == 0);
         CHECK(!TraceCpuChannel.IsEnabled());
         CHECK(TraceMarkChannel.IsEnabled());
         CHECK(TraceStatsChannel.IsEnabled());
     }
 
     session.Stop();
+}
+
+// 호스트는 모듈이 채널을 올리기 전에 명령줄을 적용한다. 아직 없는 채널은 등록될 때 바뀐다.
+TEST(TraceControl_CommandLineWaitsForAChannel) {
+    ConfigFixture fixture;
+    PrepareTraceSettings(fixture);
+    config::ConfigContext& settings = fixture.Context();
+    REQUIRE(settings.AddLayerText(config::ConfigLayer::Engine, "Engine.json5", "Engine", "<engine>",
+                                  R"({ "TracePresets": { "default": ["cpu", "test.preset"] } })"));
+    REQUIRE(settings.Sync());
+    static TraceChannel wanted{"test.wanted", "Named on the command line"};
+    static TraceChannel unwanted{"test.unwanted", "Turned off on the command line"};
+    static TraceChannel fromPreset{"test.preset", "Named by a preset"};
+    static TraceChannel fixed{"test.fixed", "Read-only", true};
+    static TraceChannel other{"test.other", "Not named"};
+
+    SystemAllocator allocator;
+    TraceSession session;
+    REQUIRE(session.Start(ManualSettings(allocator)));
+    {
+        TraceController control(allocator, session, settings);
+        const StringView arguments[] = {"--trace=default,test.wanted,-test.unwanted",
+                                        "--trace=-test.wanted", "--trace=test.wanted,test.fixed"};
+        const auto applied = control.ApplyCommandLine(Span<const StringView>(arguments, 3));
+        REQUIRE(applied);
+        CHECK(applied.Value().applied == 1 && applied.Value().unknown == 0);
+        CHECK(applied.Value().awaited == 6);
+        // 콘솔의 이름은 기다리지 않는다.
+        const auto typed = control.SetChannels("test.other", true);
+        REQUIRE(typed);
+        CHECK(typed.Value().unknown == 1 && typed.Value().awaited == 0);
+    }
+
+    // 나중에 적은 것이 남는다. 등록하는 쪽이 정한 처음 상태보다 앞선다.
+    REQUIRE(session.RegisterChannel(wanted) && session.RegisterChannel(unwanted, true));
+    REQUIRE(session.RegisterChannel(fromPreset) && session.RegisterChannel(fixed));
+    REQUIRE(session.RegisterChannel(other));
+    CHECK(wanted.IsEnabled() && fromPreset.IsEnabled());
+    CHECK(!unwanted.IsEnabled() && !fixed.IsEnabled() && !other.IsEnabled());
+    // 한 번만 쓴다.
+    REQUIRE(session.UnregisterChannel(wanted) && session.RegisterChannel(wanted));
+    CHECK(!wanted.IsEnabled());
+
+    // 이미 있는 채널은 바로 바뀐다.
+    const auto changed = session.SetChannelEnabledWhenRegistered("test.wanted", true);
+    CHECK(changed && changed.Value() && wanted.IsEnabled());
+    CHECK(session.SetChannelEnabledWhenRegistered("test.fixed", true).Error() ==
+          ErrorCode::Unsupported);
+    for (const StringView name : {StringView(), StringView("Upper"), StringView("a..b")}) {
+        CHECK(session.SetChannelEnabledWhenRegistered(name, true).Error() ==
+              ErrorCode::InvalidArgument);
+    }
+
+    session.Stop();
+    CHECK(session.SetChannelEnabledWhenRegistered("cpu", true).Error() == ErrorCode::WrongContext);
 }
 
 // 콘솔 명령 trace.enable·trace.file·trace.stop·trace.snapshot·trace.disable은 Sync에서 실행되어

@@ -148,9 +148,32 @@ class Door : ScriptableComponent {
 }
 )";
 
-bool LowerProgram(Allocator& allocator, StringView program, StringBuilderBase& dump) noexcept {
+// 기본값이 있는 엔진 struct와 없는(`?` 없는 Tag를 가진) 엔진 struct다.
+constexpr StringView StructSchema =
+    R"({ "format": 1, "package": "Rocks", "module": "Engine", "types": [
+{ "name": "Component", "id": "5a7e0000000000000000000000000002", "kind": "object" },
+{ "name": "ScriptableComponent", "id": "5a7e0000000000000000000000000003", "kind": "object", "base": "Component", "scriptExtensible": true },
+{ "name": "Error", "id": "5a7e0000000000000000000000000008", "kind": "enum", "cases": [ "NotFound", "Busy" ] },
+{ "name": "Limits", "id": "5a7e0000000000000000000000000021", "kind": "struct", "fields": [ { "name": "Count", "id": "5a7e0000000000000000000000002101", "type": "int", "access": "readWrite" } ] },
+{ "name": "Wanted", "id": "5a7e0000000000000000000000000022", "kind": "struct", "fields": [ { "name": "Label", "id": "5a7e0000000000000000000000002201", "type": "Tag", "access": "readWrite" } ] }
+] })";
+
+constexpr StringView StructProgram = R"(struct Pack {
+    var Inside: Limits;
+}
+
+class Door : ScriptableComponent {
+    var Held: Limits;
+    var Maybe: Limits?;
+    @edit var Asked: Wanted;
+    var Packed: Pack;
+}
+)";
+
+bool LowerProgram(Allocator& allocator, StringView program, StringBuilderBase& dump,
+                  StringView schema = EngineSchema) noexcept {
     Fixture fixture(allocator);
-    if (!fixture.Schema(EngineSchema)) {
+    if (!fixture.Schema(schema)) {
         return false;
     }
 
@@ -355,6 +378,20 @@ TEST(SparksCodegen_Deterministic) {
     REQUIRE(LowerProgram(allocator, CodegenProgram, second));
     CHECK(!first.View().IsEmpty());
     CHECK(first.View() == second.View());
+}
+
+// 초기값 없는 엔진 struct 필드도 기본값으로 시작한다(SL 3.2절). 기본값이 없는 struct는 비워 둔다.
+TEST(SparksCodegen_EngineStructFieldsStartAtTheirDefault) {
+    SystemAllocator allocator;
+    StringBuilder<16384> dump(allocator);
+    REQUIRE(LowerProgram(allocator, StructProgram, dump, StructSchema));
+    const StringView text = dump.View();
+    CHECK(text.Contains("SETF r0.Door.Held"));
+    CHECK(text.Contains("SETF r0.Door.Packed"));
+    CHECK(text.Contains("NEW Limits()"));
+    CHECK(text.Contains("NEW Pack(Inside"));
+    CHECK(!text.Contains("SETF r0.Door.Maybe"));
+    CHECK(!text.Contains("SETF r0.Door.Asked"));
 }
 
 TEST(SparksCodegen_DeepChainsStayWithinTheStack) {

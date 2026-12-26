@@ -2,6 +2,7 @@
 #include "../Private/WidgetSurfaceMaterials.h"
 #include "../Private/WidgetSurfaceShape.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/FileRead.h>
 #include <Core/Math/MathUtility.h>
@@ -20,6 +21,7 @@
 #include <UiWidget/Layout/SizeBoxWidget.generated.h>
 #include <UiWorld/WorldWidgetComponent.generated.h>
 #include <UiWorld/WorldWidgetSubsystem.h>
+#include <World/Tests/ComponentEditTestSupport.h>
 
 // 월드 위젯이 장면에 보이는 면의 시험이다(Docs/Design/UiToolkit 53.11.7절 UH6e3): 면의 정점, 엔진
 // 머티리얼 고르기, 장면에 들어가고 빠지는 때, 타깃과 색 넣기.
@@ -875,6 +877,72 @@ TEST(UiWorld_WidgetSurfaceColors) {
     CHECK((clear(WidgetBlendMode::Opaque) == LinearColor(1.0f, 0.5f, 0.0f, 1.0f)));
     CHECK((clear(WidgetBlendMode::Masked) == LinearColor(0.0f, 0.0f, 0.0f, 0.0f)));
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 상세 패널에서 고친 값과 undo도 코드로 바꾼 것처럼 면에 보인다: 섞는 방법과 양면은 머티리얼을
+// 바꾸고, 색은 다시 그리지 않고 들어가고, 모양은 메시를 바꾸고, 화면 공간은 면을 뺀다.
+TEST(UiWorld_WidgetSurfaceFollowsEdits) {
+    using component_edit_test_support::ComponentEditTarget;
+    using component_edit_test_support::EditRecorder;
+    SurfaceBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Edit([](WorldWidgetComponent& widget) noexcept {
+        widget.SetManualRedraw(true);
+        return Result<void>::Success();
+    }));
+    REQUIRE(bench.Frame() != nullptr);
+    REQUIRE(bench.Frame() != nullptr);
+    ComponentEditTarget target{bench.world.Get(), &bench.types, &bench.allocator, bench.component,
+                               GeneratedType<WorldWidgetComponent>::Id()};
+    // 편집을 마친 뒤의 한 프레임이다.
+    const auto frame = [&]() noexcept {
+        bench.world->FlushDeferredEditEffects();
+        return bench.Frame();
+    };
+    const auto parent = [&]() noexcept {
+        return target.Of<WorldWidgetComponent>([](WorldWidgetComponent& widget) noexcept {
+            const SharedPtr<SceneMaterialInstance> instance = widget.MaterialInstance(0);
+            return instance ? instance->Parent() : AssetId{};
+        });
+    };
+
+    REQUIRE(target.EditEnum("blendMode", WidgetBlendMode::Transparent) &&
+            target.Edit("twoSided", true));
+    REQUIRE(frame() != nullptr);
+    REQUIRE(frame() != nullptr);
+    CHECK(parent() == WidgetSurfaceMaterialId(WidgetBlendMode::Transparent, true));
+
+    REQUIRE(target.Edit("opacityFromTexture", -2.0f) && target.Edit("tintColorAndOpacity.r", 0.5f));
+    const render::SceneChangeList* changes = frame();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->adds.IsEmpty() && bench.buffer.PendingPassCount() == 0);
+    REQUIRE(changes->materialUpdates.Size() == 1);
+    REQUIRE(changes->materialUpdates[0].parameters.Size() == 3);
+    CHECK(changes->materialUpdates[0].parameters[1].defaults[0] == 0.5);
+    CHECK(changes->materialUpdates[0].parameters[2].defaults[0] == 0.0);
+    CHECK(target.Of<WorldWidgetComponent>(
+        [](WorldWidgetComponent& widget) noexcept { return widget.OpacityFromTexture() == 0.0f; }));
+
+    REQUIRE(target.Edit("backgroundColor.a", 1.0f));
+    REQUIRE(frame() != nullptr);
+    CHECK(bench.buffer.PendingPassCount() == 1);
+
+    REQUIRE(target.Edit("pivot.x", 1.0f));
+    changes = frame();
+    REQUIRE(changes != nullptr && changes->meshAdds.Size() == 1);
+    CHECK(changes->meshAdds[0].desc.bounds.center == Vec3d(0.0, 20.0, 0.0));
+
+    EditRecorder recorder(target);
+    REQUIRE(target.EditEnum("space", WidgetSpace::Screen));
+    changes = frame();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->removes.Size() == 1 && bench.Shown().IsNull());
+    REQUIRE(recorder.ready && recorder.Undo());
+    changes = frame();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->adds.Size() == 1 && !bench.Shown().IsNull());
+}
+#endif
 
 // 코드의 고정 id가 필수 콘텐츠 표와 같다. 어긋나면 쿠킹한 게임에서 월드 위젯이 기본 머티리얼로
 // 보인다.

@@ -38,6 +38,8 @@ bool StateTreeExecutionCore::TriggerTransitions() noexcept {
         return false;
     }
 
+    const StateTreeDebugPhaseScope phase(*this, StateTreeDebugPhase::TriggerTransitions);
+
     // 4.11절 1 뒤: 판정 밖에서 넣은 요청(5.4절 4).
     ConsumePendingRequests();
     uint32 pathEnd = state_.activeStates.Num();
@@ -73,7 +75,7 @@ bool StateTreeExecutionCore::CompleteLinkedState(uint32& pathEnd) noexcept {
     Log::Debug(LogStateTree, "Completed subtree of state '{State}' from state '{Source}': {Status}",
                StateNameAt(active, linked),
                hasSource ? StateNameAt(active, source) : StringView("(global)"),
-               RunStatusName(status));
+               StateTreeRunStatusName(status));
     StateTasksStatus(linked).SetCompletionStatus(StateTreeToTaskStatus(status));
     state_.hasPendingCompletedState = true;
     state_.lastTickStatus = status;
@@ -175,6 +177,8 @@ void StateTreeExecutionCore::EvaluateTransitions(uint32 pathEnd) noexcept {
                                                    ? StateTreeStateHandle::Invalid()
                                                    : active[handler.activeIndex].state;
             static_cast<void>(CopyInputs(task));
+            ReportNode(StateTreeDebugEventKind::Task, StateTreeDebugEventType::Evaluating, owner,
+                       handler.task.value, StateTreeRunStatus::Running);
             CallNode(owner, task, [&]() noexcept { task.TriggerTransitions(context_); });
         } else {
             TriggerStateTransitions(handler.activeIndex);
@@ -194,6 +198,8 @@ void StateTreeExecutionCore::TriggerStateTransitions(uint32 activeIndex) noexcep
     const StateTreeActiveState source = state_.activeStates[activeIndex];
     const StateTreeCompactState& state = StateOf(source.state);
     const Span<const StateTreeCompactTransition> transitions = templ_->Transitions();
+    const StateTreeDebugPhaseScope phase(*this, StateTreeDebugPhase::TriggerTransitions,
+                                         source.state);
     for (uint32 offset = 0; offset < state.transitionsNum; ++offset) {
         const StateTreeIndex16 transitionIndex{
             static_cast<uint16>(static_cast<uint32>(state.transitionsBegin) + offset)};
@@ -233,6 +239,8 @@ void StateTreeExecutionCore::TriggerStateTransitions(uint32 activeIndex) noexcep
             onEvent ? QueuedEvents(transition.requiredEvent) : EventCandidates::Single(nullptr);
         StateTreeSharedEvent event;
         while (NextEvent(candidates, event)) {
+            ReportTransition(StateTreeDebugEventType::Evaluating, source.state, transitionIndex,
+                             transition.state, transition.priority);
             if (!TestTransitionConditions(source.state, transition, event) ||
                 (delays && DelayTransition(source, transitionIndex, event)) ||
                 !RequestTransition(source.id, transition.state, transition.priority,
@@ -241,8 +249,9 @@ void StateTreeExecutionCore::TriggerStateTransitions(uint32 activeIndex) noexcep
                 continue;
             }
 
+            ReportRequest(source.state, transitionIndex);
             if (onEvent && transition.consumeEventOnSelect) {
-                static_cast<void>(data_.Root().events_.Consume(event));
+                static_cast<void>(ConsumeEvent(event));
             }
 
             break;
@@ -295,9 +304,12 @@ void StateTreeExecutionCore::TriggerCompletionTransitions() noexcept {
             continue;
         }
 
+        const StateTreeDebugPhaseScope phase(*this, StateTreeDebugPhase::TriggerTransitions,
+                                             source.state);
         for (uint32 offset = 0; offset < state.transitionsNum; ++offset) {
-            const StateTreeCompactTransition& transition =
-                transitions[static_cast<uint32>(state.transitionsBegin) + offset];
+            const StateTreeIndex16 transitionIndex{
+                static_cast<uint16>(static_cast<uint32>(state.transitionsBegin) + offset)};
+            const StateTreeCompactTransition& transition = transitions[transitionIndex.value];
             if (!transition.transitionEnabled) {
                 continue;
             }
@@ -305,11 +317,17 @@ void StateTreeExecutionCore::TriggerCompletionTransitions() noexcept {
             const bool accepted =
                 !stopped ? StateTreeTriggerHasAny(transition.trigger, trigger)
                          : transition.trigger == StateTreeTransitionTrigger::OnStateCompleted;
-            if (accepted &&
-                TestConditions(source.state, transition.conditionsBegin,
-                               transition.conditionsNum) &&
+            if (!accepted) {
+                continue;
+            }
+
+            ReportTransition(StateTreeDebugEventType::Evaluating, source.state, transitionIndex,
+                             transition.state, transition.priority);
+            if (TestConditions(source.state, transition.conditionsBegin, transition.conditionsNum,
+                               StateTreeDebugPhase::TransitionConditions) &&
                 RequestTransition(source.id, transition.state, StateTreeTransitionPriority::Normal,
                                   transition.fallback, transition.changeTypeTargetStateRule)) {
+                ReportRequest(source.state, transitionIndex);
                 break;
             }
         }
@@ -329,7 +347,10 @@ void StateTreeExecutionCore::TriggerCompletionTransitions() noexcept {
                      "failure.",
                      templ_->AssetName());
         RequestStop(StateTreeRunStatus::Failed);
+        return;
     }
+
+    ReportRequest(active[0].state, StateTreeIndex16{});
 }
 
 bool StateTreeExecutionCore::RequestTransition(uint32 sourceStateId, StateTreeStateHandle target,

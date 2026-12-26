@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Object/ClassRef.h>
 #include <Object/SoftObjectRef.h>
 #include <UiFramework/Application/Application.h>
@@ -210,6 +211,12 @@ protected:
     bool WantsSystemState(SystemStateKind kind) const noexcept override;
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;
+    // 편집한 크기·모양·공간·플레이어를 그림, 충돌과 화면 층에 맞춘다.
+    void ApplyEditEffects(uint16 effects) noexcept override;
+
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
 
 private:
     // 슬롯 0을 그릴 동적 머티리얼이다. 건 것이 없으면 제 것을 (필요하면 새로) 만든다. 오류: 할당
@@ -219,7 +226,7 @@ private:
     bool IsSurfaceCurrent() const noexcept;
     // 그림과 색을 머티리얼에 넣는다. 오류: 할당 실패.
     Result<void> ApplySurfaceMaterial() noexcept;
-    // 색만 바뀌었을 때 보이는 머티리얼에 넣는다(실패는 Warning).
+    // 색 필드의 Apply다. 보이는 머티리얼에 넣는다(실패는 Warning).
     void ApplySurfaceColors() noexcept;
     // 위젯이 없으면 widgetAsset_을 준비하거나 widgetClass_로 만든다. 둘 다 없으면 아무것도 하지
     // 않는다.
@@ -235,6 +242,8 @@ private:
     // 크기나 모양이 바뀌었다: bounds와 충돌 상자, 면을 맞춘다. 면은 보이는 타깃의 크기를 따르므로
     // 그리기 크기만 바뀌었으면(reshaped가 거짓) 다시 그릴 때까지 그대로다.
     void RefreshShape(bool reshaped) noexcept;
+    // RefreshShape에서 충돌을 뺀 것이다(편집 효과는 기반이 body를 다시 만든다).
+    void RefreshSurfaceShape(bool reshaped) noexcept;
     // shownMaterial_과 replacedMaterials_에 넣어 둔 타깃을 뺀다. 같은 인스턴스를 쓰는 다른 위젯이
     // 넣은 것은 두고 간다.
     void ReleaseShownTexture() noexcept;
@@ -245,85 +254,114 @@ private:
     Result<Vec2> CylinderRayToLocal(const Vec3d& at, const Vec3d& ray,
                                     double* distance) const noexcept;
     Result<void> EnsureRoot() noexcept;
+    // 지금 공간에 맞게 화면 층에서 떼고 창 root를 다시 정한다. 화면 공간이면 장면의 면도 뺀다.
+    void RefreshLayer() noexcept;
+    // 크기·모양·공간·플레이어 필드의 Apply다.
+    void OnLayoutFieldAssigned() noexcept;
     void DetachLayer() noexcept;
     // 창을 비운다. 가져온 Element는 owner 위젯의 명시 ReleaseElements로 푼다(UE
     // UWidgetComponent::ReleaseResources — Docs/Design/UiToolkit 21.4절).
     void ResetWindow(ObjectHandle owner) noexcept;
     ROCKS_PROPERTY(ReadOnly, Name = "widget", Edit, Category = "User Interface")
     ObjectRef<UserWidget> widget_;
-    ROCKS_PROPERTY(ReadOnly, Name = "widgetClass", Edit, Category = "User Interface",
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "widgetClass", Edit, Category = "User Interface",
                    Help = "Widget class created when the game starts and no widget is set.")
     ClassRef<UserWidget> widgetClass_;
-    ROCKS_PROPERTY(ReadOnly, Name = "widgetAsset", Edit, Category = "User Interface",
+    ROCKS_SETTER(AssignWidgetClass, widgetClass_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "widgetAsset", Edit, Category = "User Interface",
                    Help = "Widget asset created when the game starts and no widget is set. It is "
                           "used instead of the widget class.")
     SoftObjectRef<WidgetAsset> widgetAsset_;
-    ROCKS_PROPERTY(ReadOnly, Name = "drawSize", Edit, Category = "User Interface", Min = 1)
+    ROCKS_SETTER(AssignWidgetAsset, widgetAsset_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLayoutFieldAssigned", Name = "drawSize", Edit,
+                   Category = "User Interface", Min = 1)
     Vec2 drawSize_{500, 500};
-    ROCKS_PROPERTY(ReadOnly, Name = "drawAtDesiredSize", Edit, Category = "User Interface",
+    ROCKS_SETTER(AssignDrawSize, drawSize_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLayoutFieldAssigned", Name = "drawAtDesiredSize",
+                   Edit, Category = "User Interface",
                    Help = "Draw at the size the widget asks for instead of the draw size.")
     bool drawAtDesiredSize_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "pivot", Edit, Category = "User Interface", Min = 0, Max = 1)
+    ROCKS_SETTER(AssignDrawAtDesiredSize, drawAtDesiredSize_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLayoutFieldAssigned", Name = "pivot", Edit,
+                   Category = "User Interface", Min = 0, Max = 1)
     Vec2 pivot_{0.5f, 0.5f};
-    ROCKS_PROPERTY(ReadOnly, Name = "space", Edit, Category = "User Interface")
+    ROCKS_SETTER(AssignPivot, pivot_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLayoutFieldAssigned", Name = "space", Edit,
+                   Category = "User Interface")
     WidgetSpace space_ = WidgetSpace::World;
-    ROCKS_PROPERTY(ReadOnly, Name = "playerId", Edit, Category = "Interaction",
-                   EnableIf = "space == WidgetSpace::Screen",
+    ROCKS_SETTER(AssignSpace, space_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLayoutFieldAssigned", Name = "playerId", Edit,
+                   Category = "Interaction", EnableIf = "space == WidgetSpace::Screen",
                    Help = "Local player whose screen draws the widget in screen space.")
     uint32 playerId_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "geometryMode", Edit, Category = "User Interface",
-                   EnableIf = "space == WidgetSpace::World",
+    ROCKS_SETTER(AssignPlayerId, playerId_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLayoutFieldAssigned", Name = "geometryMode", Edit,
+                   Category = "User Interface", EnableIf = "space == WidgetSpace::World",
                    Help = "Shape of the surface the widget is drawn on.")
     WidgetGeometryMode geometryMode_ = WidgetGeometryMode::Plane;
-    ROCKS_PROPERTY(ReadOnly, Name = "cylinderArcAngle", Edit, Category = "User Interface", Min = 1,
-                   Max = 180, Units = "Degrees",
+    ROCKS_SETTER(AssignGeometryMode, geometryMode_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLayoutFieldAssigned", Name = "cylinderArcAngle",
+                   Edit, Category = "User Interface", Min = 1, Max = 180, Units = "Degrees",
                    EnableIf = "geometryMode == WidgetGeometryMode::Cylinder",
                    Help = "Angle the cylinder surface covers.")
     float cylinderArcAngle_ = 180.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "blendMode", Edit, Category = "Rendering",
-                   EnableIf = "space == WidgetSpace::World",
+    ROCKS_SETTER(AssignCylinderArcAngle, cylinderArcAngle_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "blendMode",
+                   Edit, Category = "Rendering", EnableIf = "space == WidgetSpace::World",
                    Help = "How the widget surface blends with the scene.")
     WidgetBlendMode blendMode_ = WidgetBlendMode::Masked;
-    ROCKS_PROPERTY(ReadOnly, Name = "twoSided", Edit, Category = "Rendering",
-                   EnableIf = "space == WidgetSpace::World",
+    ROCKS_SETTER(AssignBlendMode, blendMode_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "twoSided",
+                   Edit, Category = "Rendering", EnableIf = "space == WidgetSpace::World",
                    Help = "Draw the back of the widget surface too.")
     bool twoSided_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "backgroundColor", Edit, Category = "Rendering",
+    ROCKS_SETTER(AssignTwoSided, twoSided_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "backgroundColor", Edit, Category = "Rendering",
                    EnableIf = "space == WidgetSpace::World",
                    Help = "Color drawn behind the widget. Masked surfaces do not draw it.")
     LinearColor backgroundColor_{0.0f, 0.0f, 0.0f, 0.0f};
-    ROCKS_PROPERTY(ReadOnly, Name = "tintColorAndOpacity", Edit, Category = "Rendering",
-                   EnableIf = "space == WidgetSpace::World",
+    ROCKS_SETTER(AssignBackgroundColor, backgroundColor_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "ApplySurfaceColors", Name = "tintColorAndOpacity",
+                   Edit, Category = "Rendering", EnableIf = "space == WidgetSpace::World",
                    Help = "Color and opacity the widget image is multiplied by.")
     LinearColor tintColorAndOpacity_{1.0f, 1.0f, 1.0f, 1.0f};
-    ROCKS_PROPERTY(ReadOnly, Name = "opacityFromTexture", Edit, Category = "Rendering", Min = 0,
-                   Max = 1, EnableIf = "space == WidgetSpace::World",
+    ROCKS_SETTER(AssignTintColorAndOpacity, tintColorAndOpacity_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "ApplySurfaceColors", Name = "opacityFromTexture",
+                   Edit, Category = "Rendering", Min = 0, Max = 1,
+                   EnableIf = "space == WidgetSpace::World",
                    Help = "How much of the widget opacity the surface uses; 0 makes the whole "
                           "surface opaque.")
     float opacityFromTexture_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "redrawInterval", Edit, Category = "Rendering",
+    ROCKS_SETTER(AssignOpacityFromTexture, opacityFromTexture_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "redrawInterval", Edit, Category = "Rendering",
                    Units = "Milliseconds", EnableIf = "space == WidgetSpace::World",
                    Help = "Time between redraws of the widget; 0 redraws every frame.")
     uint32 redrawInterval_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "manualRedraw", Edit, Category = "Rendering",
+    ROCKS_SETTER(AssignRedrawInterval, redrawInterval_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "manualRedraw", Edit, Category = "Rendering",
                    EnableIf = "space == WidgetSpace::World",
                    Help = "Redraw only after a redraw is requested.")
     bool manualRedraw_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "tickWhenOffscreen", Edit, Category = "Rendering",
+    ROCKS_SETTER(AssignManualRedraw, manualRedraw_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "tickWhenOffscreen", Edit, Category = "Rendering",
                    EnableIf = "space == WidgetSpace::World",
                    Help = "Keep redrawing the widget while no player sees it.")
     bool tickWhenOffscreen_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "timingPolicy", Edit, Category = "Rendering",
+    ROCKS_SETTER(AssignTickWhenOffscreen, tickWhenOffscreen_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "timingPolicy", Edit, Category = "Rendering",
                    EnableIf = "space == WidgetSpace::World",
                    Help = "Clock that drives the redraw interval and widget animations.")
     WidgetTimingPolicy timingPolicy_ = WidgetTimingPolicy::RealTime;
-    ROCKS_PROPERTY(ReadOnly, Name = "receiveHardwareInput", Edit, Category = "Interaction",
+    ROCKS_SETTER(AssignTimingPolicy, timingPolicy_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "receiveHardwareInput", Edit, Category = "Interaction",
                    EnableIf = "space == WidgetSpace::World",
                    Help = "Let players use the widget directly with the mouse, touch and keyboard.")
     bool receiveHardwareInput_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "windowFocusable", Edit, Category = "Interaction",
+    ROCKS_SETTER(AssignReceiveHardwareInput, receiveHardwareInput_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "windowFocusable", Edit, Category = "Interaction",
                    Help = "Let the widget take keyboard focus when it is pressed.")
     bool windowFocusable_ = true;
+    ROCKS_SETTER(AssignWindowFocusable, windowFocusable_)
     ROCKS_NATIVE() Vec2 currentDrawSize_ {};
     ROCKS_NATIVE() bool started_ = false;
     ROCKS_NATIVE() bool redrawRequested_ = true;

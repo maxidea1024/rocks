@@ -16,6 +16,8 @@
 #include <Ai/Eqs/EnvQueryTest.generated.h>
 #include <Ai/Eqs/EnvQueryTest.h>
 #include <Ai/Eqs/Items/EnvQueryItemType.h>
+#include <Ai/Eqs/Script/EnvQueryScriptContext.generated.h>
+#include <Ai/Eqs/Script/EnvQueryScriptContext.h>
 #include <Core/Move.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
@@ -138,13 +140,24 @@ Result<void> EnvQueryTemplateBuilder::CheckContextType(const Guid& context,
 
     TypeRegistry& types = assets_.Types();
     auto lease = types.AcquireValueType(context, TypeKind::Struct);
-    if (!lease) {
-        ReportInvalid(field, "the context type is not a registered struct");
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    if (!lease && lease.Error() == ErrorCode::NotFound) {
+        // Sparks 클래스는 World의 script session이 등록한다 — 질의가 값을 준비할 때 푼다(AID114).
+        return Result<void>::Success();
     }
 
-    if (!lease.Value().IsA(GeneratedType<EnvQueryContext>::Id())) {
-        ReportInvalid(field, "the type does not derive from EnvQueryContext");
+    if (!lease && lease.Error() != ErrorCode::TypeMismatch) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    // struct가 아니면 스크립트 context 클래스다(기반 자신은 안 된다).
+    const TypeId scriptBase = GeneratedType<EnvQueryScriptContext>::Id();
+    if (!lease && context != scriptBase && types.AcquireDerivedClass(context, scriptBase)) {
+        return Result<void>::Success();
+    }
+
+    if (!lease || !lease.Value().IsA(GeneratedType<EnvQueryContext>::Id())) {
+        ReportInvalid(field, "the type is neither an EnvQueryContext struct nor a Sparks class "
+                             "derived from EnvQueryScriptContext");
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

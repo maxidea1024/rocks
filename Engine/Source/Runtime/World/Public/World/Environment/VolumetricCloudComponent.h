@@ -225,109 +225,150 @@ protected:
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;
 
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
     // 값이 바뀌었으면 렌더 장면 항목을 다시 보내게 한다.
     void MarkCloudValuesDirty() noexcept;
     // 유한하고 [minimum, maximum] 안이면 넣는다(바뀌면 dirty).
-    Result<void> AssignChecked(float& field, float value, float minimum, float maximum) noexcept;
-    template <typename T>
-    Result<void> AssignValue(T& field, const T& value) noexcept {
-        if (!(field == value)) {
-            field = value;
-            MarkCloudValuesDirty();
-        }
-
-        return Result<void>::Success();
-    }
-
-    ROCKS_PROPERTY(ReadOnly, Name = "layerBottomAltitude", Edit, Category = "Layer", SliderMin = 0,
-                   SliderMax = 20, Units = "Kilometers",
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty", Name = "layerBottomAltitude",
+                   Edit, Category = "Layer", SliderMin = 0, SliderMax = 20, Units = "Kilometers",
                    Help = "Altitude of the bottom of the cloud layer.")
     float layerBottomAltitude_ = DefaultLayerBottomAltitude;
-    ROCKS_PROPERTY(ReadOnly, Name = "layerHeight", Edit, Category = "Layer", Min = 0.1,
-                   SliderMax = 20, Units = "Kilometers", Help = "Height of the cloud layer.")
+    ROCKS_SETTER(AssignLayerBottomAltitude, layerBottomAltitude_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty", Name = "layerHeight", Edit,
+                   Category = "Layer", Min = 0.1, SliderMax = 20, Units = "Kilometers",
+                   Help = "Height of the cloud layer.")
     float layerHeight_ = DefaultLayerHeight;
-    ROCKS_PROPERTY(ReadOnly, Name = "tracingStartMaxDistance", Edit, Category = "Layer", Min = 1,
+    ROCKS_SETTER(AssignLayerHeight, layerHeight_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty",
+                   Name = "tracingStartMaxDistance", Edit, Category = "Layer", Min = 1,
                    SliderMin = 100, SliderMax = 500, Units = "Kilometers",
                    Help = "Clouds whose layer entry is farther than this are not traced.")
     float tracingStartMaxDistance_ = DefaultTracingStartMaxDistance;
-    ROCKS_PROPERTY(ReadOnly, Name = "tracingStartDistanceFromCamera", Edit, Category = "Layer",
-                   Min = 0, SliderMax = 100, Units = "Kilometers",
+    ROCKS_SETTER(AssignTracingStartMaxDistance, tracingStartMaxDistance_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty",
+                   Name = "tracingStartDistanceFromCamera", Edit, Category = "Layer", Min = 0,
+                   SliderMax = 100, Units = "Kilometers",
                    Help = "Tracing starts this far from the camera.")
     float tracingStartDistanceFromCamera_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "tracingMaxDistanceMode", Edit, Category = "Layer",
+    ROCKS_SETTER(AssignTracingStartDistanceFromCamera, tracingStartDistanceFromCamera_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty",
+                   Name = "tracingMaxDistanceMode", Edit, Category = "Layer",
                    Help = "Where the tracing max distance is measured from.")
     VolumetricCloudTracingMaxDistanceMode tracingMaxDistanceMode_ =
         VolumetricCloudTracingMaxDistanceMode::DistanceFromCloudLayerEntryPoint;
-    ROCKS_PROPERTY(ReadOnly, Name = "tracingMaxDistance", Edit, Category = "Layer", Min = 0.1,
-                   SliderMin = 1, SliderMax = 500, Units = "Kilometers",
-                   Help = "Maximum traced distance.")
+    ROCKS_SETTER(AssignTracingMaxDistanceMode, tracingMaxDistanceMode_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty", Name = "tracingMaxDistance",
+                   Edit, Category = "Layer", Min = 0.1, SliderMin = 1, SliderMax = 500,
+                   Units = "Kilometers", Help = "Maximum traced distance.")
     float tracingMaxDistance_ = DefaultTracingMaxDistance;
-    ROCKS_PROPERTY(ReadOnly, Name = "planetRadius", Edit, Category = "Planet", Min = 0.1,
-                   Max = 10000, SliderMin = 100, SliderMax = 7000, Units = "Kilometers",
-                   Help = "Radius of the planet the cloud layer surrounds.")
+    ROCKS_SETTER(AssignTracingMaxDistance, tracingMaxDistance_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty", Name = "planetRadius", Edit,
+                   Category = "Planet", Min = 0.1, Max = 10000, SliderMin = 100, SliderMax = 7000,
+                   Units = "Kilometers", Help = "Radius of the planet the cloud layer surrounds.")
     float planetRadius_ = DefaultPlanetRadius;
-    ROCKS_PROPERTY(ReadOnly, Name = "groundAlbedo", Edit, Category = "Planet",
-                   Help = "Albedo of the ground under the clouds.")
+    ROCKS_SETTER(AssignPlanetRadius, planetRadius_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty", Name = "groundAlbedo", Edit,
+                   Category = "Planet", Help = "Albedo of the ground under the clouds.")
     Color groundAlbedo_ = Color(DefaultGroundAlbedo, DefaultGroundAlbedo, DefaultGroundAlbedo);
-    ROCKS_PROPERTY(ReadOnly, Name = "material", Edit, Category = "Cloud Material",
+    ROCKS_SETTER(AssignGroundAlbedo, groundAlbedo_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty", Name = "material", Edit,
+                   Category = "Cloud Material",
                    Help = "Volume material that defines the cloud medium.")
     SoftObjectRef<Object> material_;
-    ROCKS_PROPERTY(ReadOnly, Name = "usePerSampleAtmosphericLightTransmittance", Edit,
+    ROCKS_SETTER(AssignMaterial, material_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty",
+                   Name = "usePerSampleAtmosphericLightTransmittance", Edit,
                    Category = "Cloud Tracing",
                    Help = "Evaluate the atmospheric light transmittance at every sample.")
     bool usePerSampleAtmosphericLightTransmittance_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "skyLightCloudBottomOcclusion", Edit,
-                   Category = "Cloud Tracing", Min = 0, Max = 1,
+    ROCKS_SETTER(AssignUsePerSampleAtmosphericLightTransmittance,
+                 usePerSampleAtmosphericLightTransmittance_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty",
+                   Name = "skyLightCloudBottomOcclusion", Edit, Category = "Cloud Tracing", Min = 0,
+                   Max = 1,
                    Help = "How much the sky light is occluded at the bottom of the clouds.")
     float skyLightCloudBottomOcclusion_ = DefaultSkyLightCloudBottomOcclusion;
-    ROCKS_PROPERTY(ReadOnly, Name = "viewSampleCountScale", Edit, Category = "Cloud Tracing",
-                   Min = 0.05, SliderMax = 8, Help = "Scale of the view ray sample count.")
+    ROCKS_SETTER(AssignSkyLightCloudBottomOcclusion, skyLightCloudBottomOcclusion_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty", Name = "viewSampleCountScale",
+                   Edit, Category = "Cloud Tracing", Min = 0.05, SliderMax = 8,
+                   Help = "Scale of the view ray sample count.")
     float viewSampleCountScale_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "reflectionViewSampleCountScale", Edit,
-                   Category = "Cloud Tracing", Min = 0.05, SliderMax = 8,
+    ROCKS_SETTER(AssignViewSampleCountScale, viewSampleCountScale_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty",
+                   Name = "reflectionViewSampleCountScale", Edit, Category = "Cloud Tracing",
+                   Min = 0.05, SliderMax = 8,
                    Help = "Scale of the sample count in reflection views.")
     float reflectionViewSampleCountScale_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "shadowViewSampleCountScale", Edit, Category = "Cloud Tracing",
+    ROCKS_SETTER(AssignReflectionViewSampleCountScale, reflectionViewSampleCountScale_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty",
+                   Name = "shadowViewSampleCountScale", Edit, Category = "Cloud Tracing",
                    Min = 0.05, SliderMax = 8, Help = "Scale of the shadow ray sample count.")
     float shadowViewSampleCountScale_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "shadowReflectionViewSampleCountScale", Edit,
-                   Category = "Cloud Tracing", Min = 0.05, SliderMax = 8,
+    ROCKS_SETTER(AssignShadowViewSampleCountScale, shadowViewSampleCountScale_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty",
+                   Name = "shadowReflectionViewSampleCountScale", Edit, Category = "Cloud Tracing",
+                   Min = 0.05, SliderMax = 8,
                    Help = "Scale of the shadow ray sample count in reflection views.")
     float shadowReflectionViewSampleCountScale_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "shadowTracingDistance", Edit, Category = "Cloud Tracing",
-                   Min = 0.01, SliderMin = 0.1, SliderMax = 50, Units = "Kilometers",
+    ROCKS_SETTER(AssignShadowReflectionViewSampleCountScale, shadowReflectionViewSampleCountScale_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty", Name = "shadowTracingDistance",
+                   Edit, Category = "Cloud Tracing", Min = 0.01, SliderMin = 0.1, SliderMax = 50,
+                   Units = "Kilometers",
                    Help = "Distance traced toward the light for cloud self shadowing.")
     float shadowTracingDistance_ = DefaultShadowTracingDistance;
-    ROCKS_PROPERTY(ReadOnly, Name = "stopTracingTransmittanceThreshold", Edit,
-                   Category = "Cloud Tracing", Min = 0, Max = 1,
+    ROCKS_SETTER(AssignShadowTracingDistance, shadowTracingDistance_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty",
+                   Name = "stopTracingTransmittanceThreshold", Edit, Category = "Cloud Tracing",
+                   Min = 0, Max = 1,
                    Help = "Tracing stops when the transmittance falls below this value.")
     float stopTracingTransmittanceThreshold_ = DefaultStopTracingTransmittanceThreshold;
-    ROCKS_PROPERTY(ReadOnly, Name = "aerialPerspectiveRayleighScatteringStartDistance", Edit,
+    ROCKS_SETTER(AssignStopTracingTransmittanceThreshold, stopTracingTransmittanceThreshold_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty",
+                   Name = "aerialPerspectiveRayleighScatteringStartDistance", Edit,
                    Category = "Art Direction", Min = 0, SliderMax = 100, Units = "Kilometers",
                    Help = "Distance at which Rayleigh aerial perspective starts on clouds.")
     float aerialPerspectiveRayleighScatteringStartDistance_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "aerialPerspectiveRayleighScatteringFadeDistance", Edit,
+    ROCKS_SETTER(AssignAerialPerspectiveRayleighScatteringStartDistance,
+                 aerialPerspectiveRayleighScatteringStartDistance_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty",
+                   Name = "aerialPerspectiveRayleighScatteringFadeDistance", Edit,
                    Category = "Art Direction", Min = 0, SliderMax = 100, Units = "Kilometers",
                    Help = "Distance over which Rayleigh aerial perspective fades in.")
     float aerialPerspectiveRayleighScatteringFadeDistance_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "aerialPerspectiveMieScatteringStartDistance", Edit,
+    ROCKS_SETTER(AssignAerialPerspectiveRayleighScatteringFadeDistance,
+                 aerialPerspectiveRayleighScatteringFadeDistance_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty",
+                   Name = "aerialPerspectiveMieScatteringStartDistance", Edit,
                    Category = "Art Direction", Min = 0, SliderMax = 100, Units = "Kilometers",
                    Help = "Distance at which Mie aerial perspective starts on clouds.")
     float aerialPerspectiveMieScatteringStartDistance_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "aerialPerspectiveMieScatteringFadeDistance", Edit,
+    ROCKS_SETTER(AssignAerialPerspectiveMieScatteringStartDistance,
+                 aerialPerspectiveMieScatteringStartDistance_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty",
+                   Name = "aerialPerspectiveMieScatteringFadeDistance", Edit,
                    Category = "Art Direction", Min = 0, SliderMax = 100, Units = "Kilometers",
                    Help = "Distance over which Mie aerial perspective fades in.")
     float aerialPerspectiveMieScatteringFadeDistance_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "holdout", Edit, Advanced, Category = "Rendering",
-                   Help = "Render the clouds as a holdout.")
+    ROCKS_SETTER(AssignAerialPerspectiveMieScatteringFadeDistance,
+                 aerialPerspectiveMieScatteringFadeDistance_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty", Name = "holdout", Edit,
+                   Advanced, Category = "Rendering", Help = "Render the clouds as a holdout.")
     bool holdout_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "renderInMainPass", Edit, Advanced, Category = "Rendering",
+    ROCKS_SETTER(AssignHoldout, holdout_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty", Name = "renderInMainPass",
+                   Edit, Advanced, Category = "Rendering",
                    Help = "Render the clouds in the main view.")
     bool renderInMainPass_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "visibleInRealTimeSkyCaptures", Edit, Advanced,
-                   Category = "Rendering", Help = "Render the clouds in real time sky captures.")
+    ROCKS_SETTER(AssignRenderInMainPass, renderInMainPass_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCloudValuesDirty",
+                   Name = "visibleInRealTimeSkyCaptures", Edit, Advanced, Category = "Rendering",
+                   Help = "Render the clouds in real time sky captures.")
     bool visibleInRealTimeSkyCaptures_ = true;
+    ROCKS_SETTER(AssignVisibleInRealTimeSkyCaptures, visibleInRealTimeSkyCaptures_)
     // 렌더 장면 항목(RenderLightScene — generation 0이면 없음)이다.
     ROCKS_NATIVE() uint32 renderCloudIndex_ = 0;
     ROCKS_NATIVE() uint32 renderCloudGeneration_ = 0;

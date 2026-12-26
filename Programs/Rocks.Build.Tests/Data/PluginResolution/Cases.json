@@ -62,6 +62,10 @@
     { "name": "project-plugins-in-game", "project": "ProjectPlugins", "context": { "target": "Game", "platform": "Windows", "configuration": "Development" },
       "enabled": [ "Art", "Foam", "Tools", "Steam", "Water" ], "built": [ "Steam", "Water" ] },
     { "name": "plugin-dependency-cycle", "project": "Cycle", "context": { "target": "Editor", "platform": "Windows", "configuration": "Debug" },
-      "error": "plugin dependency cycle reaches 'Ping'." }
+      "error": "plugin dependency cycle reaches 'Ping'." },
+    { "name": "game-features-depend-on-features-and-plugins", "project": "Features", "context": { "target": "Game", "platform": "Windows", "configuration": "Debug" },
+      "enabled": [ "Art", "Inventory", "Fishing", "Racing", "Tools" ], "built": [] },
+    { "name": "plain-plugin-depends-on-game-feature", "project": "FeatureBehind", "context": { "target": "Game", "platform": "Windows", "configuration": "Debug" },
+      "error": "plugin 'Shop' depends on game feature 'Fishing', but it is not a game feature itself; only a game feature can depend on a game feature." }
   ]
 }

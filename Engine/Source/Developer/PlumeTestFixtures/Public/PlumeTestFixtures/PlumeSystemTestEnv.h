@@ -20,6 +20,8 @@ inline constexpr float SystemEmitterRate = 4.0f;
 inline constexpr int32 SystemSpawnedBefore = 10;
 inline constexpr StringView SystemEmitterA = "A";
 inline constexpr StringView SystemEmitterB = "B";
+// SystemDoc이 EmitterRef를 둘 수 있는 이미터 slot 수다.
+inline constexpr usize SystemDocMaxEmitters = 4;
 
 // 이미터 그래프다: map 입력과 이미터 생성·갱신·입자 생성·갱신 출력 노드 넷.
 struct SystemEmitterDoc {
@@ -116,12 +118,15 @@ struct SystemDoc {
     // 속성으로 만든다(System State 대신 시험이 프레임마다 값을 고치는 System. 값 — 06.12.24절).
     // openUpdate면 시스템 갱신의 입력 맵(updateMap)과 출력만 만들고 잇지 않는다: 시험이
     // updateMap에서 사슬(모듈 호출·덮기·probe)을 만든 뒤 CloseUpdate로 EmitterRef → 출력을 잇는다
-    // (시스템 갱신 모듈 — 06.12.25절).
+    // (시스템 갱신 모듈 — 06.12.25절). emitterCount는 EmitterRef를 둘 이미터 slot 수다(slot 0부터
+    // 차례로 — 이미터가 여럿인 요청은 모든 slot이 EmitterRef를 가져야 한다, EmitterRefMissing).
     explicit SystemDoc(ScriptEnv& environment, bool writeState = true,
                        StringView probeRead = StringView(),
-                       std::initializer_list<ScriptPin> spawnZeros = {},
-                       bool openUpdate = false) noexcept
-        : doc(environment) {
+                       std::initializer_list<ScriptPin> spawnZeros = {}, bool openUpdate = false,
+                       usize emitterCount = 1) noexcept
+        : doc(environment), refCount(emitterCount) {
+        Need(emitterCount >= 1 && emitterCount <= SystemDocMaxEmitters,
+             "SystemDoc emitter count is out of range");
         const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
         spawn = doc.Output(PlumeScriptRole::SystemSpawn);
         Guid front = map;
@@ -152,21 +157,30 @@ struct SystemDoc {
             frontPin = "Dest";
         }
 
-        spawnEmitterRef = StageEmitterRef(doc, StageEmitterId(0), PlumeScriptRole::EmitterSpawn);
-        StageChain(doc, front, frontPin, {spawnEmitterRef}, spawn);
-        updateEmitterRef = StageEmitterRef(doc, StageEmitterId(0), PlumeScriptRole::EmitterUpdate);
-        if (!openUpdate) {
-            update = StageSystem(doc, PlumeScriptRole::SystemUpdate, {updateEmitterRef});
-            return;
+        for (usize slot = 0; slot < refCount; ++slot) {
+            spawnRefs[slot] =
+                StageEmitterRef(doc, StageEmitterId(slot), PlumeScriptRole::EmitterSpawn);
         }
 
+        spawnEmitterRef = spawnRefs[0];
+        StageChainSpan(doc, front, frontPin, Span<const Guid>(spawnRefs, refCount), spawn);
+        for (usize slot = 0; slot < refCount; ++slot) {
+            updateRefs[slot] =
+                StageEmitterRef(doc, StageEmitterId(slot), PlumeScriptRole::EmitterUpdate);
+        }
+
+        updateEmitterRef = updateRefs[0];
         updateMap = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
         update = doc.Output(PlumeScriptRole::SystemUpdate);
+        if (!openUpdate) {
+            CloseUpdate(updateMap, "Output");
+            updateMap = Guid();
+        }
     }
 
-    // openUpdate 문서의 시스템 갱신 사슬을 닫는다: node의 맵 출력(pin) → EmitterRef → 출력.
+    // openUpdate 문서의 시스템 갱신 사슬을 닫는다: node의 맵 출력(pin) → EmitterRef들 → 출력.
     void CloseUpdate(Guid node, StringView pin) noexcept {
-        StageChain(doc, node, pin, {updateEmitterRef}, update);
+        StageChainSpan(doc, node, pin, Span<const Guid>(updateRefs, refCount), update);
     }
 
     // 이 문서와 필드로 만든 요청이다(문서를 정규 순서로 둔다 — 키 시험도 같은 요청을 쓴다).
@@ -201,6 +215,10 @@ struct SystemDoc {
     // 이미터 A의 EmitterRef 노드다(시스템 생성·갱신 — 메시지 callPath의 바깥 원소).
     Guid spawnEmitterRef;
     Guid updateEmitterRef;
+    // slot마다 EmitterRef 노드다(앞 refCount개).
+    usize refCount = 1;
+    Guid spawnRefs[SystemDocMaxEmitters];
+    Guid updateRefs[SystemDocMaxEmitters];
     // openUpdate 문서의 시스템 갱신 입력 맵 노드다(아니면 빈 id).
     Guid updateMap;
     // 요청 trimAttributes다(PU4e2b).

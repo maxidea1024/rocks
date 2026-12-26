@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicalAnimationData.generated.h>
@@ -80,7 +81,8 @@ Result<void> PhysicalAnimationComponent::SetStrengthMultiplier(float multiplier)
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    strengthMultiplier_ = multiplier;
+    ChangeFieldNow(EditEffect::Rebuild, &PhysicalAnimationComponent::AssignStrengthMultiplier,
+                   multiplier);
     RefreshConstraintDrives();
     return Result<void>::Success();
 }
@@ -882,5 +884,27 @@ void PhysicalAnimationComponent::OnTick(const TickContext&) noexcept {
         }
     });
 }
+
+void PhysicalAnimationComponent::OnStrengthAssigned() noexcept {
+    DeferEditEffect(EditEffect::Rebuild);
+}
+
+void PhysicalAnimationComponent::ApplyEditEffects(uint16 effects) noexcept {
+    Component::ApplyEditEffects(effects);
+    if ((effects & EditEffectBit(EditEffect::Rebuild)) != 0) {
+        RefreshConstraintDrives();
+    }
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> PhysicalAnimationComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<PhysicalAnimationComponent>;
+    if (field == Type::NotifyId<&PhysicalAnimationComponent::strengthMultiplier_>()) {
+        return AssignStrengthMultiplier(math::Max(strengthMultiplier_, 0.0f));
+    }
+
+    return Component::SettleEditedField(field);
+}
+#endif
 
 } // namespace rocks

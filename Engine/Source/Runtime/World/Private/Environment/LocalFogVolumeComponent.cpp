@@ -20,20 +20,13 @@ bool FiniteColor(const LinearColor& color) noexcept {
            math::IsFinite(color.a);
 }
 
-// 유한한 값을 [minimum, maximum]으로 잘라 바뀌었으면 넣는다.
-Result<void> AssignClamped(float& field, float value, float minimum, float maximum,
-                           bool& changed) noexcept {
-    if (!math::IsFinite(value)) {
-        return component_checks::Invalid();
-    }
-
-    const float clamped = math::Clamp(value, minimum, maximum);
-    changed = field != clamped;
-    field = clamped;
-    return Result<void>::Success();
-}
-
 constexpr float LocalFogVolumeUnbounded = 3.0e38f;
+
+// 성분마다 [0, maximum]으로 자른다.
+LinearColor ClampedFogColor(const LinearColor& color, float maximum) noexcept {
+    return LinearColor(math::Clamp(color.r, 0.0f, maximum), math::Clamp(color.g, 0.0f, maximum),
+                       math::Clamp(color.b, 0.0f, maximum), math::Clamp(color.a, 0.0f, maximum));
+}
 
 } // namespace
 
@@ -46,65 +39,52 @@ void LocalFogVolumeComponent::MarkFogValuesDirty() noexcept {
 }
 
 Result<void> LocalFogVolumeComponent::SetRadialFogExtinction(float value) noexcept {
-    bool changed = false;
-    auto set = AssignClamped(radialFogExtinction_, value, 0.0f, LocalFogVolumeUnbounded, changed);
-    if (set && changed) {
-        MarkFogValuesDirty();
+    if (!math::IsFinite(value)) {
+        return component_checks::Invalid();
     }
 
-    return set;
+    return AssignRadialFogExtinction(math::Clamp(value, 0.0f, LocalFogVolumeUnbounded));
 }
 
 Result<void> LocalFogVolumeComponent::SetHeightFogExtinction(float value) noexcept {
-    bool changed = false;
-    auto set = AssignClamped(heightFogExtinction_, value, 0.0f, LocalFogVolumeUnbounded, changed);
-    if (set && changed) {
-        MarkFogValuesDirty();
+    if (!math::IsFinite(value)) {
+        return component_checks::Invalid();
     }
 
-    return set;
+    return AssignHeightFogExtinction(math::Clamp(value, 0.0f, LocalFogVolumeUnbounded));
 }
 
 Result<void> LocalFogVolumeComponent::SetFogStartDistance(float value) noexcept {
-    bool changed = false;
-    auto set = AssignClamped(fogStartDistance_, value, 0.0f, LocalFogVolumeUnbounded, changed);
-    if (set && changed) {
-        MarkFogValuesDirty();
+    if (!math::IsFinite(value)) {
+        return component_checks::Invalid();
     }
 
-    return set;
+    return AssignFogStartDistance(math::Clamp(value, 0.0f, LocalFogVolumeUnbounded));
 }
 
 Result<void> LocalFogVolumeComponent::SetHeightFogFalloff(float value) noexcept {
-    bool changed = false;
-    auto set = AssignClamped(heightFogFalloff_, value, MinHeightFogFalloff, LocalFogVolumeUnbounded,
-                             changed);
-    if (set && changed) {
-        MarkFogValuesDirty();
+    if (!math::IsFinite(value)) {
+        return component_checks::Invalid();
     }
 
-    return set;
+    return AssignHeightFogFalloff(math::Clamp(value, MinHeightFogFalloff, LocalFogVolumeUnbounded));
 }
 
 Result<void> LocalFogVolumeComponent::SetHeightFogOffset(float value) noexcept {
-    bool changed = false;
-    auto set = AssignClamped(heightFogOffset_, value, -LocalFogVolumeUnbounded,
-                             LocalFogVolumeUnbounded, changed);
-    if (set && changed) {
-        MarkFogValuesDirty();
+    if (!math::IsFinite(value)) {
+        return component_checks::Invalid();
     }
 
-    return set;
+    return AssignHeightFogOffset(
+        math::Clamp(value, -LocalFogVolumeUnbounded, LocalFogVolumeUnbounded));
 }
 
 Result<void> LocalFogVolumeComponent::SetFogPhaseG(float value) noexcept {
-    bool changed = false;
-    auto set = AssignClamped(fogPhaseG_, value, 0.0f, MaxFogPhaseG, changed);
-    if (set && changed) {
-        MarkFogValuesDirty();
+    if (!math::IsFinite(value)) {
+        return component_checks::Invalid();
     }
 
-    return set;
+    return AssignFogPhaseG(math::Clamp(value, 0.0f, MaxFogPhaseG));
 }
 
 Result<void> LocalFogVolumeComponent::SetFogAlbedo(const LinearColor& value) noexcept {
@@ -112,14 +92,7 @@ Result<void> LocalFogVolumeComponent::SetFogAlbedo(const LinearColor& value) noe
         return component_checks::Invalid();
     }
 
-    const LinearColor clamped(math::Clamp(value.r, 0.0f, 1.0f), math::Clamp(value.g, 0.0f, 1.0f),
-                              math::Clamp(value.b, 0.0f, 1.0f), math::Clamp(value.a, 0.0f, 1.0f));
-    if (!(clamped == fogAlbedo_)) {
-        fogAlbedo_ = clamped;
-        MarkFogValuesDirty();
-    }
-
-    return Result<void>::Success();
+    return AssignFogAlbedo(ClampedFogColor(value, 1.0f));
 }
 
 Result<void> LocalFogVolumeComponent::SetFogEmissive(const LinearColor& value) noexcept {
@@ -127,22 +100,12 @@ Result<void> LocalFogVolumeComponent::SetFogEmissive(const LinearColor& value) n
         return component_checks::Invalid();
     }
 
-    const LinearColor clamped(math::Max(value.r, 0.0f), math::Max(value.g, 0.0f),
-                              math::Max(value.b, 0.0f), math::Max(value.a, 0.0f));
-    if (!(clamped == fogEmissive_)) {
-        fogEmissive_ = clamped;
-        MarkFogValuesDirty();
-    }
-
-    return Result<void>::Success();
+    return AssignFogEmissive(ClampedFogColor(value, LocalFogVolumeUnbounded));
 }
 
 void LocalFogVolumeComponent::SetFogSortPriority(int32 value) noexcept {
     const int32 clamped = math::Clamp(value, -MaxFogSortPriority, MaxFogSortPriority);
-    if (clamped != fogSortPriority_) {
-        fogSortPriority_ = clamped;
-        MarkFogValuesDirty();
-    }
+    ChangeField(&LocalFogVolumeComponent::AssignFogSortPriority, clamped);
 }
 
 double LocalFogVolumeComponent::FogRadius() const noexcept {
@@ -202,6 +165,46 @@ void LocalFogVolumeComponent::OnTransformUpdated() noexcept {
 #if ROCKS_WITH_EDITOR_DATA
 AssetId LocalFogVolumeComponent::EditorSprite() const noexcept {
     return editor_sprites::HeightFog;
+}
+#endif
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> LocalFogVolumeComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<LocalFogVolumeComponent>;
+    if (field == Type::NotifyId<&LocalFogVolumeComponent::radialFogExtinction_>()) {
+        return AssignRadialFogExtinction(math::Max(radialFogExtinction_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&LocalFogVolumeComponent::heightFogExtinction_>()) {
+        return AssignHeightFogExtinction(math::Max(heightFogExtinction_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&LocalFogVolumeComponent::fogStartDistance_>()) {
+        return AssignFogStartDistance(math::Max(fogStartDistance_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&LocalFogVolumeComponent::heightFogFalloff_>()) {
+        return AssignHeightFogFalloff(math::Max(heightFogFalloff_, MinHeightFogFalloff));
+    }
+
+    if (field == Type::NotifyId<&LocalFogVolumeComponent::fogPhaseG_>()) {
+        return AssignFogPhaseG(math::Clamp(fogPhaseG_, 0.0f, MaxFogPhaseG));
+    }
+
+    if (field == Type::NotifyId<&LocalFogVolumeComponent::fogAlbedo_>()) {
+        return AssignFogAlbedo(ClampedFogColor(fogAlbedo_, 1.0f));
+    }
+
+    if (field == Type::NotifyId<&LocalFogVolumeComponent::fogEmissive_>()) {
+        return AssignFogEmissive(ClampedFogColor(fogEmissive_, LocalFogVolumeUnbounded));
+    }
+
+    if (field == Type::NotifyId<&LocalFogVolumeComponent::fogSortPriority_>()) {
+        return AssignFogSortPriority(
+            math::Clamp(fogSortPriority_, -MaxFogSortPriority, MaxFogSortPriority));
+    }
+
+    return SceneComponent::SettleEditedField(field);
 }
 #endif
 

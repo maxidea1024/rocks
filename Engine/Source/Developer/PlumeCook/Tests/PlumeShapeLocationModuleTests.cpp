@@ -224,10 +224,11 @@ TEST(PlumeCook_ShapeLocationShapes) {
     }
 }
 
-// Lathe를 켠 Cylinder는 PU8 전에 막힌다: 메시지는 낮춘 포트 호출 노드마다 SampleCurve 하나이고
-// Lathe Profile 마커 쪽 메시지는 없다(PUD112). 위치 쪽 SampleCurve001은 늘 낮추고, 미분 쪽
-// SampleCurve는 Surface Only 참 경우에만 낮춘다. 메시지 노드는 그 호출 노드이고 차례는 낮추는
-// 차례(MapSet_19 핀 차례 — SampleCurve001 다음 SampleCurve)다.
+// Lathe를 켠 Cylinder는 PU8e3 전에 막힌다(09.11.12절 — 엔진 원본의 portType이 PU8 전 이름이라
+// 등록된 포트 타입이 아니다): 메시지는 낮춘 포트 호출 노드마다 PortTypeUnknown(subject portType
+// Curve) 하나이고 Lathe Profile 마커 쪽 메시지는 없다(PUD112). 위치 쪽 SampleCurve001은 늘 낮추고,
+// 미분 쪽 SampleCurve는 Surface Only 참 경우에만 낮춘다. 메시지 노드는 그 호출 노드이고 차례는
+// 낮추는 차례(MapSet_19 핀 차례 — SampleCurve001 다음 SampleCurve)다.
 TEST(PlumeCook_ShapeLocationLatheBlocked) {
     ModuleBench bench;
     REQUIRE(bench.ready);
@@ -250,6 +251,11 @@ TEST(PlumeCook_ShapeLocationLatheBlocked) {
     const Guid order[SlLatheSurfaceMessages] = {position, derivative};
     for (const LatheCase& test : cases) {
         SlCompile(test.shape, [&test, &order](BenchFunctionCompile& compiled) {
+            if (compiled.compiled.messages.Size() != test.messages ||
+                compiled.compiled.messages[0] != PlumeCompileMessageCode::PortTypeUnknown) {
+                compiled.compiled.PrintMessages();
+            }
+
             REQUIRE(compiled.compiled.nodes.Size() == compiled.compiled.messages.Size());
             for (usize index = 0; index < test.messages && index < SlLatheSurfaceMessages;
                  ++index) {
@@ -257,15 +263,11 @@ TEST(PlumeCook_ShapeLocationLatheBlocked) {
             }
 
             CHECK(!compiled.compiled.succeeded);
-            if (compiled.compiled.messages.Size() != test.messages) {
-                compiled.compiled.PrintMessages();
-            }
-
             REQUIRE(compiled.compiled.messages.Size() == test.messages);
             for (usize index = 0; index < test.messages; ++index) {
                 CHECK(compiled.compiled.messages[index] ==
-                      PlumeCompileMessageCode::UnsupportedFeature);
-                CHECK(compiled.compiled.subjects[index].View() == "SampleCurve");
+                      PlumeCompileMessageCode::PortTypeUnknown);
+                CHECK(compiled.compiled.subjects[index].View() == "Curve");
             }
         });
     }

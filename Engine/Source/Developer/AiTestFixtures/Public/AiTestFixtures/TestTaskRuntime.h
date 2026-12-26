@@ -70,6 +70,10 @@ public:
             owner.StopTree(BtStopMode::Safe);
         }
 
+        if (control->pauseOnExecute) {
+            owner.PauseLogic("test");
+        }
+
         if (control->requestOnExecute) {
             owner.RequestExecution(control->requestResult);
         }

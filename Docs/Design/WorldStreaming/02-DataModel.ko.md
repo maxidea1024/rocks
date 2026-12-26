@@ -141,7 +141,8 @@ bounds 규칙:
 
 | 칸 | 형 | 기본 | 뜻 |
 | --- | --- | --- | --- |
-| `name` | `Name` | 빈 값 | 진단 이름 |
+| `name` | `Name` | 빈 값 | 진단 이름. 비어도 된다 |
+| `owner` | `ObjectHandle`(native) | null | 제공자의 주인. World가 모을 때 채우고 진단이 번호를 적는다 |
 | `location` | `Vec3d` | 0 | 월드 위치 |
 | `rotation` | `Quatd` | 항등 | 부채꼴 모양 방향 |
 | `targetState` | `StreamingSourceTargetState` | `Activated` | `Loaded`·`Activated` |
@@ -175,7 +176,7 @@ public:
     // 이번 프레임의 소스를 out 끝에 더한다. 낼 것이 없으면 아무것도 더하지 않는다.
     // 오류: 할당 실패(OutOfMemory) — 정책이 이번 판정을 버리고 다음 프레임에 다시 한다.
     virtual Result<void> AppendStreamingSources(Array<StreamingSource>& out) const noexcept = 0;
-    // 진단 이름의 주인이다(소스 name이 비면 이 객체 이름을 쓴다).
+    // 진단 이름의 주인이다(World가 `StreamingSource::owner`에 적는다).
     virtual ObjectHandle StreamingSourceOwner() const noexcept = 0;
 protected:
     ~IStreamingSourceProvider() = default;
@@ -204,4 +205,27 @@ protected:
 
 ### 2.6.4 `StreamingSourceComponent`(Components CM11)
 
-`Component` 파생, tick 없음, 제공자(UE `WorldPartitionStreamingSourceComponent.h:56-90`, 기본값 `.cpp:11-23`). 칸: `streamingSourceEnabled`(참) · `targetState`(`Activated`) · `priority`(128) · `targetBehavior`(`Include`) · `targetGrids` · `shapes`. 위치·회전은 소유 Actor root Component의 월드 값이다. Register에서 `World::AddStreamingSourceProvider`, Unregister에서 `RemoveStreamingSourceProvider`. 층을 고르는 칸은 없다(UE 소스도 층이 아니라 격자를 고른다 — 층은 4.4절 상태 API가 켠다). 완료 질의 `IsStreamingCompleted()`는 4.7절 API를 이 소스 하나로 부른다.
+`Component` 파생, tick 없음, 제공자(UE `WorldPartitionStreamingSourceComponent.h:56-90`, 기본값 `.cpp:11-23`). 모듈은 `WorldStreaming`이다. 완료 질의가 Subsystem을 부르고, 스트리밍을 쓰지 않는 게임은 이 컴포넌트도 쓰지 않는다.
+
+| 칸 | 형 | 기본 |
+| --- | --- | --- |
+| `streamingSourceEnabled` | `bool` | 참 |
+| `targetState` | `StreamingSourceTargetState` | `Activated` |
+| `priority` | `uint8` | 128 |
+| `targetBehavior` | `StreamingSourceTargetBehavior` | `Include` |
+| `targetGrids` | `Array<Name>` | 빈 목록 |
+| `shapes` | `Array<StreamingSourceShape>` | 빈 목록 |
+
+- **자리**: 위치는 소유 Actor의 `ActorLocation()`, 회전은 뿌리 Component의 월드 회전이다. 뿌리가 없으면 원점과 항등 회전이다(UE `GetActorLocation`과 같다).
+- **등록**: `OnRegister`에서 `World::AddStreamingSourceProvider`, `OnUnregister`에서 `RemoveStreamingSourceProvider`를 부른다. Game·Tryout World에서만 한다(UE `IsGameWorld`). 편집 World와 미리보기 World에서는 아무 일도 하지 않는다.
+- **레벨에 놓기**: 소유 Actor의 `spatiallyLoaded`를 끈다. 켜져 있으면 Actor가 셀에 들어가, 다른 소스가 그 셀을 읽기 전에는 이 소스도 없다. 끄면 자기 셀과 함께 내려가 다시 켤 수도 없다(UE도 막지 않는다).
+- **검사**: `SetTargetGrids`는 World 안에서 그 World의 이름 pool이 발급하지 않은 이름을, `SetShapes`는 비유한 수를 거부한다. 이름 없는 주 격자는 `DefaultStreamingGridName`으로 고른다.
+- **진단**: 이름은 비워 둔다. World가 모을 때 `StreamingSource::owner`에 이 컴포넌트를 적고, 버린 소스 경고가 그 번호를 적는다(UE는 Actor 이름을 넣는다).
+- **켜고 끄기**: `streamingSourceEnabled`만 본다. Component의 활성(`SetEnabled`)은 보지 않는다(UE와 같다).
+- **편집**: 여섯 칸 모두 private이고 생성 setter와 통지가 있다([엔진 런타임](../EngineRuntime/README.ko.md) 24.3.10절). 소스를 모을 때 값을 읽으므로 Apply는 없다. 바꾼 값은 다음 판정부터 쓰인다. Sparks에서는 켜기·상태·우선순위와 `targetBehavior`를 바꿀 수 있다. `targetGrids`와 `shapes`는 아직 Sparks에서 읽거나 쓸 수 없다(UE는 `BlueprintReadWrite`).
+- **없는 칸**: 층을 고르는 칸은 없다(UE 소스도 층이 아니라 격자를 고른다 — 층은 4.4절 상태 API가 켠다). UE `DebugColor`는 `StreamingSource`에 디버그 색이 없어 두지 않는다. `blockOnSlowLoading`과 `force2D`는 UE 컴포넌트에도 칸이 없어 기본값(거짓)이다.
+- **완료 질의**: `Result<bool> IsStreamingCompleted()`는 4.7.1절 API를 이 소스 하나로 부른다. 지금 자리와 값으로 묻고 셀을 읽기 시작하지 않는다. 소스가 꺼졌거나 스트리밍하는 맵이 없으면 참이다(UE와 같다). Sparks에서도 부른다.
+- **뒤에 하는 것**: 고른 컴포넌트의 범위를 viewport에 그리는 것(UE `DrawVisualization`과 `DefaultVisualizerLoadingRange` 칸)은 에디터에 Component별 표시 그리기가 생긴 뒤에 한다.
+- **시험**: 완료 질의(로드 전·뒤, 옮긴 뒤, 끈 뒤), 소유 Actor 자리의 셀을 편입하고 상태·켜기·파괴를 따라감, 칸이 소스에 그대로 옮겨짐, 뿌리 없는 Actor(처음부터·뿌리만 없앤 뒤), Component 활성과 무관, 다른 pool 이름과 비유한 범위 거부, World 종류마다 등록 여부, 칸마다 setter와 undo.
+
+Rocks Strata는 이 모듈을 엔진 런타임 모듈로 싣는다(컴포넌트를 레벨에 놓으려고). 편집 World에는 `WorldStreamingSubsystem`이 없고, 셀 공급자 없이 연 Tryout은 4.1.2절대로 레벨 전체를 편입한 채 돈다.

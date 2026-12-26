@@ -18,12 +18,7 @@ Result<void> HeightFogComponent::SetSettings(const HeightFogSettings& settings) 
         return component_checks::Invalid();
     }
 
-    if (!(settings_ == settings)) {
-        settings_ = settings;
-        MarkRenderStateDirtyIfPresent();
-    }
-
-    return Result<void>::Success();
+    return AssignSettings(settings);
 }
 
 bool HeightFogComponent::IsFogVisible() const noexcept {
@@ -95,6 +90,19 @@ void HeightFogComponent::OnTransformUpdated() noexcept {
 #if ROCKS_WITH_EDITOR_DATA
 AssetId HeightFogComponent::EditorSprite() const noexcept {
     return editor_sprites::HeightFog;
+}
+#endif
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> HeightFogComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<HeightFogComponent>;
+    if (field == Type::NotifyId<&HeightFogComponent::settings_>()) {
+        HeightFogSettings settings = settings_;
+        ClampHeightFogSettings(settings);
+        return AssignSettings(settings);
+    }
+
+    return SceneComponent::SettleEditedField(field);
 }
 #endif
 

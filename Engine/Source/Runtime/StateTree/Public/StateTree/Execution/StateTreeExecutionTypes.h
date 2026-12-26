@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Text/StringView.h>
 #include <StateTree/StateTreeTypes.h>
 
 namespace rocks {
@@ -23,6 +24,9 @@ enum class StateTreeTaskStatus : uint8 {
     Succeeded,
     Failed
 };
+
+// 실행 상태의 영어 이름이다("Running" — 로그와 진단용).
+ROCKS_STATETREE_API StringView StateTreeRunStatusName(StateTreeRunStatus status) noexcept;
 
 // 둘 중 우선하는 실행 결과다(UE GetPriorityRunStatus — Unset < Running < Stopped < Succeeded <
 // Failed).

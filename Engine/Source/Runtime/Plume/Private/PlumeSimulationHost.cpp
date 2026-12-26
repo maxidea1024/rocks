@@ -548,6 +548,14 @@ Result<void> PlumeSimulationHost::MoveInstance(PlumeSystemInstance& instance,
         }
     }
 
+    // 포트 데이터·결합은 인스턴스가 가지고 옮겨 가므로 포트 실행 객체 테이블도 같아야 한다
+    // (09-DataPorts/09.10-Pu8dPortRuntime.ko.md 9.10.3절).
+    for (usize index = 0; index < source.ports_.Size(); ++index) {
+        if (source.ports_[index] != target.ports_[index]) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     if (Busy() || instance.removed_) {
         return Result<void>::Failure(ErrorCode::WrongContext);
     }

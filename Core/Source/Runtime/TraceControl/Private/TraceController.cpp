@@ -208,14 +208,28 @@ Result<void> TraceController::RegisterConsoleCommands() noexcept {
 }
 
 Result<void> TraceController::SetChannel(StringView name, bool enabled, bool fromPreset,
-                                         TraceChannelChange& change) noexcept {
-    const Result<void> set = session_.SetChannelEnabled(name, enabled);
+                                         Missing missing, TraceChannelChange& change) noexcept {
+    Result<bool> set = Result<bool>::Success(true);
+    if (missing == Missing::Await) {
+        set = session_.SetChannelEnabledWhenRegistered(name, enabled);
+    } else if (const auto changed = session_.SetChannelEnabled(name, enabled); !changed) {
+        set = Result<bool>::Failure(changed.Error());
+    }
+
     if (set) {
-        ++change.applied;
+        ++(set.Value() ? change.applied : change.awaited);
+        if (!set.Value() && !fromPreset) {
+            Log::Info(
+                LogTraceControl,
+                "Trace channel '{Name}' isn't registered yet; it is turned {State} when it is",
+                name, enabled ? StringView("on") : StringView("off"));
+        }
+
         return Result<void>::Success();
     }
 
     switch (set.Error()) {
+    case ErrorCode::InvalidArgument:
     case ErrorCode::NotFound:
         ++change.unknown;
         // 묶음의 이름은 아직 등록되지 않은 모듈의 채널일 수 있다(기능이 꺼진 빌드 등).
@@ -235,15 +249,15 @@ Result<void> TraceController::SetChannel(StringView name, bool enabled, bool fro
     }
 }
 
-Result<void> TraceController::ApplyName(StringView name, bool enabled,
+Result<void> TraceController::ApplyName(StringView name, bool enabled, Missing missing,
                                         TraceChannelChange& change) noexcept {
     const Array<String>* preset = FindPreset(config_.Get<TracePresetSettings>(), name);
     if (preset == nullptr) {
-        return SetChannel(name, enabled, false, change);
+        return SetChannel(name, enabled, false, missing, change);
     }
 
     for (const String& channel : *preset) {
-        if (auto set = SetChannel(channel.View(), enabled, true, change); !set) {
+        if (auto set = SetChannel(channel.View(), enabled, true, missing, change); !set) {
             return set;
         }
     }
@@ -252,6 +266,11 @@ Result<void> TraceController::ApplyName(StringView name, bool enabled,
 }
 
 Result<TraceChannelChange> TraceController::SetChannels(StringView list, bool enabled) noexcept {
+    return ApplyList(list, enabled, Missing::Count);
+}
+
+Result<TraceChannelChange> TraceController::ApplyList(StringView list, bool enabled,
+                                                      Missing missing) noexcept {
     if (!session_.IsRunning()) {
         return Result<TraceChannelChange>::Failure(ErrorCode::WrongContext);
     }
@@ -270,7 +289,7 @@ Result<TraceChannelChange> TraceController::SetChannels(StringView list, bool en
                 item = item.TryRightBytes(item.ByteCount() - 1).Value().TrimAscii();
             }
 
-            if (auto applied = ApplyName(item, itemEnabled, change); !applied) {
+            if (auto applied = ApplyName(item, itemEnabled, missing, change); !applied) {
                 return Result<TraceChannelChange>::Failure(applied.Error());
             }
         }
@@ -298,13 +317,14 @@ TraceController::ApplyCommandLine(Span<const StringView> arguments) noexcept {
             return Result<TraceChannelChange>::Failure(list.Error());
         }
 
-        auto change = SetChannels(list.Value(), true);
+        auto change = ApplyList(list.Value(), true, Missing::Await);
         if (!change) {
             return change;
         }
 
         total.applied += change.Value().applied;
         total.unknown += change.Value().unknown;
+        total.awaited += change.Value().awaited;
         total.readOnly += change.Value().readOnly;
     }
 

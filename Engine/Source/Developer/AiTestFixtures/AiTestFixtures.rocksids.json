@@ -339,6 +339,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ai_fixture::TestTagOwnerComponent",
+      "id": "00f77fa0c6a04d27a1573bec275126a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ai_fixture::TestTask",
       "id": "de6a449bd04e4b42b231020f445e58c3",
       "aliases": [],

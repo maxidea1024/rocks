@@ -16,7 +16,7 @@ namespace rocks {
 // 사용 예(시간 범위 — 모든 채널의 키를 합친 범위):
 //   auto range = curve.TryGetTimeRange();
 //   if (range) { const float length = range.Value().max - range.Value().min; }
-ROCKS_CLASS(Abstract)
+ROCKS_CLASS(ScriptType, Abstract)
 class ROCKS_CURVEASSETS_API CurveAsset : public Asset {
     ROCKS_GENERATED_BODY()
 

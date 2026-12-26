@@ -52,10 +52,7 @@ bool IsOpaqueWidgetMaterial(AssetId parent) noexcept {
 } // namespace
 
 void WorldWidgetComponent::SetBlendMode(WidgetBlendMode mode) noexcept {
-    if (blendMode_ != mode) {
-        blendMode_ = mode;
-        MarkRenderStateDirtyIfPresent();
-    }
+    ChangeField(&WorldWidgetComponent::AssignBlendMode, mode);
 }
 
 WidgetBlendMode WorldWidgetComponent::BlendMode() const noexcept {
@@ -63,10 +60,7 @@ WidgetBlendMode WorldWidgetComponent::BlendMode() const noexcept {
 }
 
 void WorldWidgetComponent::SetTwoSided(bool twoSided) noexcept {
-    if (twoSided_ != twoSided) {
-        twoSided_ = twoSided;
-        MarkRenderStateDirtyIfPresent();
-    }
+    ChangeField(&WorldWidgetComponent::AssignTwoSided, twoSided);
 }
 
 bool WorldWidgetComponent::IsTwoSided() const noexcept {
@@ -78,7 +72,7 @@ Result<void> WorldWidgetComponent::SetBackgroundColor(const LinearColor& color) 
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    backgroundColor_ = color;
+    ChangeField(&WorldWidgetComponent::AssignBackgroundColor, color);
     return Result<void>::Success();
 }
 
@@ -91,8 +85,7 @@ Result<void> WorldWidgetComponent::SetTintColorAndOpacity(const LinearColor& col
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    tintColorAndOpacity_ = color;
-    ApplySurfaceColors();
+    ChangeField(&WorldWidgetComponent::AssignTintColorAndOpacity, color);
     return Result<void>::Success();
 }
 
@@ -105,8 +98,7 @@ Result<void> WorldWidgetComponent::SetOpacityFromTexture(float amount) noexcept 
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    opacityFromTexture_ = math::Clamp(amount, 0.0f, 1.0f);
-    ApplySurfaceColors();
+    ChangeField(&WorldWidgetComponent::AssignOpacityFromTexture, math::Clamp(amount, 0.0f, 1.0f));
     return Result<void>::Success();
 }
 

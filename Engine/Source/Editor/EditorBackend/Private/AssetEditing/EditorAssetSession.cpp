@@ -1,4 +1,5 @@
 #include <AssetDatabase/AssetIndexCache.h>
+#include <AssetDatabase/ProjectPluginMounts.h>
 #include <Core/Build/BuildInfo.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
@@ -31,9 +32,9 @@ Result<void> JoinPath(String& out, StringView base, StringView name) noexcept {
     return out.TryAppend(name);
 }
 
-// mount의 휴지통 뿌리(그 마운트 뿌리의 Saved/AssetTrash — 같은 볼륨 안 이동)를 out에 둔다.
-Result<void> TrashRoot(const ProjectLayout& layout, AssetMount mount, String& out) noexcept {
-    if (mount == AssetMount::Game) {
+// owner의 휴지통 뿌리(그 소유자 루트의 Saved/AssetTrash — 같은 볼륨 안 이동)를 out에 둔다.
+Result<void> TrashRoot(const ProjectLayout& layout, AssetMountOwner owner, String& out) noexcept {
+    if (owner == AssetMountOwner::Project) {
         return JoinPath(out, layout.SavedDirectory(), AssetTrashDirectoryName);
     }
 
@@ -43,6 +44,11 @@ Result<void> TrashRoot(const ProjectLayout& layout, AssetMount mount, String& ou
     }
 
     return JoinPath(out, saved.View(), AssetTrashDirectoryName);
+}
+
+// 휴지통 소유자의 로그 이름이다.
+StringView TrashOwnerName(AssetMountOwner owner) noexcept {
+    return owner == AssetMountOwner::Engine ? StringView("engine") : StringView("project");
 }
 
 // 휴지통 뿌리 아래 디렉터리 이름을 모은다.
@@ -77,8 +83,8 @@ bool CollectDirectory(const platform::DirectoryEntry& entry, void* context) noex
 } // namespace
 
 EditorAssetSession::EditorAssetSession(Allocator& allocator) noexcept
-    : allocator_(&allocator), layout_(allocator), trash_{TrashRun{allocator}, TrashRun{allocator}},
-      history_(allocator), pending_(allocator) {
+    : allocator_(&allocator), layout_(allocator), watches_(allocator), projectTrash_(allocator),
+      engineTrash_(allocator), history_(allocator), pending_(allocator) {
 }
 
 EditorAssetSession::~EditorAssetSession() noexcept {
@@ -111,6 +117,15 @@ Result<void> EditorAssetSession::Open(const EditorAssetSessionConfig& config) no
         return initialized;
     }
 
+    // 켜진 플러그인의 콘텐츠 마운트다(색인이 배치를 쓰기 전에 건다 — AssetSystem 4.8절 1).
+    String pluginError(*allocator_);
+    if (auto mounted = MountProjectPlugins(layout_, pluginError); !mounted) {
+        Log::Error(LogEditorBackend,
+                   "The plugin content of '{Project}' could not be mounted ({Error}): {Reason}",
+                   config.projectRoot, ErrorCodeName(mounted.Error()), pluginError.View());
+        return mounted;
+    }
+
     files_ = &platform::PhysicalFileSystem();
     history_.SetFileSystem(files_);
     clock_ = config.clock != nullptr ? config.clock : &systemClock_;
@@ -118,10 +133,8 @@ Result<void> EditorAssetSession::Open(const EditorAssetSessionConfig& config) no
     read_.expectedKind = PackageKind::Editor;
     read_.engineVersion =
         config.engineVersion.IsEmpty() ? build::CurrentEngineVersion() : config.engineVersion;
-    for (usize mount = 0; mount < AssetMountCount; ++mount) {
-        sources_[mount] =
-            config.sources[mount] != nullptr ? config.sources[mount] : &platformSources_[mount];
-        pumpErrors_[mount] = ErrorCode::None;
+    if (auto prepared = PrepareWatches(config.sources); !prepared) {
+        return prepared;
     }
 
     AssetServiceConfig service;
@@ -153,36 +166,24 @@ Result<void> EditorAssetSession::Open(const EditorAssetSessionConfig& config) no
         return initialized;
     }
 
-    // 휴지통: 주 마운트(프로젝트면 /Game, 엔진 전용이면 /Engine) 실패는 열기 실패다(삭제를 되돌릴
-    // 수 없게 되므로). 프로젝트가 있을 때 /Engine 실패(읽기 전용 엔진 설치)는 Warning이고 그
-    // 마운트 삭제만 거부된다(HasTrash).
-    const AssetMount primary =
-        layout_.HasMount(AssetMount::Game) ? AssetMount::Game : AssetMount::Engine;
-    for (usize at = 0; at < AssetMountCount; ++at) {
-        const auto mount = static_cast<AssetMount>(at);
-        if (!layout_.HasMount(mount)) {
-            continue;
-        }
-
-        auto prepared = PrepareTrash(mount);
-        if (prepared) {
-            continue;
-        }
-
-        if (mount != primary) {
-            Log::Warning(LogEditorBackend,
-                         "The {Mount} asset trash could not be prepared ({Error}); deleting assets "
-                         "of that mount is refused in this run",
-                         AssetMountName(mount), ErrorCodeName(prepared.Error()));
-            continue;
-        }
-
-        for (usize made = 0; made < AssetMountCount; ++made) {
-            RemoveTrash(static_cast<AssetMount>(made));
-        }
-
+    // 휴지통: 주 소유자(프로젝트가 있으면 프로젝트, 엔진 전용이면 엔진) 실패는 열기 실패다(삭제를
+    // 되돌릴 수 없게 되므로). 프로젝트가 있을 때 엔진 실패(읽기 전용 엔진 설치)는 Warning이고 엔진
+    // 소유 마운트 삭제만 거부된다(HasTrash).
+    const bool hasProject = layout_.HasMount(AssetMount::Game);
+    if (auto prepared =
+            PrepareTrash(hasProject ? AssetMountOwner::Project : AssetMountOwner::Engine);
+        !prepared) {
         service_.Reset();
         return prepared;
+    }
+
+    if (hasProject && layout_.HasMount(AssetMount::Engine)) {
+        if (auto prepared = PrepareTrash(AssetMountOwner::Engine); !prepared) {
+            Log::Warning(LogEditorBackend,
+                         "The {Owner} asset trash could not be prepared ({Error}); deleting "
+                         "engine assets is refused in this run",
+                         TrashOwnerName(AssetMountOwner::Engine), ErrorCodeName(prepared.Error()));
+        }
     }
 
     ++generation_;
@@ -204,6 +205,28 @@ Result<void> EditorAssetSession::Open(const EditorAssetSessionConfig& config) no
     return Result<void>::Success();
 }
 
+Result<void> EditorAssetSession::PrepareWatches(Span<AssetChangeSource* const> sources) noexcept {
+    watches_.Clear();
+    if (auto reserved = watches_.TryReserve(layout_.MountCount()); !reserved) {
+        return reserved;
+    }
+
+    for (usize at = 0; at < layout_.MountCount(); ++at) {
+        auto made = UniquePtr<ContentWatch>::TryMake(*allocator_);
+        if (!made) {
+            watches_.Clear();
+            return Result<void>::Failure(made.Error());
+        }
+
+        ContentWatch& content = *made.Value();
+        content.source =
+            at < sources.Size() && sources[at] != nullptr ? sources[at] : &content.platformSource;
+        (void)watches_.TryPushBack(rocks::Move(made.Value()));
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> EditorAssetSession::StartWatches() noexcept {
     // 감시 Start는 그 마운트를 다시 검색한다 — Open이 쓴 캐시를 읽어 바뀌지 않은 파일을 재사용한다
     // (캐시를 못 읽으면 전체 읽기 — 느릴 뿐 결과는 같다). 지금 색인을 지문 원천으로 쓰는 감시
@@ -219,20 +242,20 @@ Result<void> EditorAssetSession::StartWatches() noexcept {
                      ErrorCodeName(loaded.Error()));
     }
 
-    for (usize at = 0; at < AssetMountCount; ++at) {
-        const auto mount = static_cast<AssetMount>(at);
+    for (usize at = 0; at < watches_.Size(); ++at) {
+        const AssetMount mount = AssetMountAt(at);
         if (!layout_.HasMount(mount)) {
             continue;
         }
 
         auto made =
             UniquePtr<AssetIndexWatch>::TryMake(*allocator_, *allocator_, service_->Index(), mount,
-                                                *files_, read_, *sources_[at], *clock_);
+                                                *files_, read_, *watches_[at]->source, *clock_);
         if (!made) {
             Log::Warning(LogEditorBackend,
                          "The {Mount} content watch could not be created ({Error}); it is not "
                          "refreshed automatically",
-                         AssetMountName(mount), ErrorCodeName(made.Error()));
+                         layout_.MountName(mount), ErrorCodeName(made.Error()));
             continue;
         }
 
@@ -240,19 +263,19 @@ Result<void> EditorAssetSession::StartWatches() noexcept {
             Log::Warning(LogEditorBackend,
                          "The {Mount} content watch could not start ({Error}); it is not "
                          "refreshed automatically",
-                         AssetMountName(mount), ErrorCodeName(started.Error()));
+                         layout_.MountName(mount), ErrorCodeName(started.Error()));
             continue;
         }
 
-        watches_[at] = rocks::Move(made.Value());
+        watches_[at]->watch = rocks::Move(made.Value());
     }
 
     return Result<void>::Success();
 }
 
 bool EditorAssetSession::IsWatching(AssetMount mount) const noexcept {
-    const auto& watch = watches_[static_cast<usize>(mount)];
-    return open_ && watch && watch->IsStarted();
+    const usize at = AssetMountIndex(mount);
+    return open_ && at < watches_.Size() && watches_[at]->watch && watches_[at]->watch->IsStarted();
 }
 
 uint64 EditorAssetSession::Revision() const noexcept {
@@ -266,21 +289,22 @@ void EditorAssetSession::Tick() noexcept {
 }
 
 void EditorAssetSession::PumpWatches() noexcept {
-    for (usize at = 0; at < AssetMountCount; ++at) {
-        if (!watches_[at]) {
+    for (usize at = 0; at < watches_.Size(); ++at) {
+        ContentWatch& content = *watches_[at];
+        if (!content.watch) {
             continue;
         }
 
-        auto pumped = watches_[at]->Pump();
+        auto pumped = content.watch->Pump();
         const ErrorCode error = pumped ? ErrorCode::None : pumped.Error();
-        if (error != ErrorCode::None && error != pumpErrors_[at]) {
+        if (error != ErrorCode::None && error != content.pumpError) {
             Log::Warning(LogEditorBackend,
                          "The {Mount} content changes could not be applied ({Error}); the next "
                          "tick tries again",
-                         AssetMountName(static_cast<AssetMount>(at)), ErrorCodeName(error));
+                         layout_.MountName(AssetMountAt(at)), ErrorCodeName(error));
         }
 
-        pumpErrors_[at] = error;
+        content.pumpError = error;
     }
 }
 
@@ -333,9 +357,9 @@ void EditorAssetSession::FlushCache() noexcept {
     flushedRevision_ = revision;
 }
 
-Result<void> EditorAssetSession::PrepareTrash(AssetMount mount) noexcept {
+Result<void> EditorAssetSession::PrepareTrash(AssetMountOwner owner) noexcept {
     String root(*allocator_);
-    if (auto made = TrashRoot(layout_, mount, root); !made) {
+    if (auto made = TrashRoot(layout_, owner, root); !made) {
         return made;
     }
 
@@ -412,7 +436,7 @@ Result<void> EditorAssetSession::PrepareTrash(AssetMount mount) noexcept {
     // 다시 한다.
     Result<void> made = Result<void>::Failure(ErrorCode::Busy);
     for (uint32 attempt = 0; attempt < MaxTrashRunAttempts; ++attempt) {
-        made = MakeTrashRun(mount, root.View());
+        made = MakeTrashRun(owner, root.View());
         if (made || made.Error() != ErrorCode::Busy) {
             break;
         }
@@ -421,8 +445,8 @@ Result<void> EditorAssetSession::PrepareTrash(AssetMount mount) noexcept {
     return made;
 }
 
-Result<void> EditorAssetSession::MakeTrashRun(AssetMount mount, StringView root) noexcept {
-    TrashRun& run = trash_[static_cast<usize>(mount)];
+Result<void> EditorAssetSession::MakeTrashRun(AssetMountOwner owner, StringView root) noexcept {
+    TrashRun& run = TrashOf(owner);
     auto guid = TryNewGuid();
     if (!guid) {
         return Result<void>::Failure(guid.Error());
@@ -474,8 +498,8 @@ Result<void> EditorAssetSession::MakeTrashRun(AssetMount mount, StringView root)
     return Result<void>::Success();
 }
 
-void EditorAssetSession::RemoveTrash(AssetMount mount) noexcept {
-    TrashRun& run = trash_[static_cast<usize>(mount)];
+void EditorAssetSession::RemoveTrash(AssetMountOwner owner) noexcept {
+    TrashRun& run = TrashOf(owner);
     if (run.directory.IsEmpty()) {
         return;
     }
@@ -514,12 +538,14 @@ void EditorAssetSession::Close() noexcept {
                    groupDepth_, pending_.steps.Size());
     }
 
-    for (usize at = 0; at < AssetMountCount; ++at) {
-        if (watches_[at]) {
-            watches_[at]->Stop();
-            watches_[at].Reset();
+    for (const UniquePtr<ContentWatch>& content : watches_) {
+        if (content->watch) {
+            content->watch->Stop();
         }
     }
+
+    // 감시는 색인을 빌리므로 서비스보다 먼저 없앤다.
+    watches_.Clear();
 
     service_.Reset();
     // 기록을 비운다 — 휴지통 파일은 아래에서 폴더째 지운다(다음 실행에는 되돌릴 수 없다).
@@ -527,9 +553,8 @@ void EditorAssetSession::Close() noexcept {
     pending_.steps.Clear();
     pending_.applied = 0;
     groupDepth_ = 0;
-    for (usize at = 0; at < AssetMountCount; ++at) {
-        RemoveTrash(static_cast<AssetMount>(at));
-    }
+    RemoveTrash(AssetMountOwner::Project);
+    RemoveTrash(AssetMountOwner::Engine);
 
     closer_ = nullptr;
     types_ = nullptr;

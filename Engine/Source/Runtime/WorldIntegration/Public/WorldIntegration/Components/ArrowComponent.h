@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Math/Color.h>
 #include <Core/Result.h>
@@ -34,6 +35,9 @@ public:
     static constexpr float DefaultArrowLength = 80.0f;
     // 화면 크기 배율 기준(UE DEFAULT_SCREEN_SIZE)이다.
     static constexpr float DefaultScreenSize = 0.0025f;
+    // 편집한 값의 하한이다(0이면 그릴 것이 없다).
+    static constexpr float MinArrowScale = 0.001f;
+    static constexpr float MinScreenSize = 0.0001f;
     // 클래스 기본 충돌 profile이다(UE NoCollision).
     static constexpr const char* ArrowCollisionProfileName = "NoCollision";
 
@@ -48,7 +52,7 @@ public:
     }
 
     void SetArrowColor(Color color) noexcept {
-        Change(arrowColor_, color);
+        ChangeField(&ArrowComponent::AssignArrowColor, color);
     }
 
     float ArrowSize() const noexcept {
@@ -72,7 +76,7 @@ public:
 
     // 참이면 멀어질수록 줄인다(UE bIsScreenSizeScaled — 원근 view만).
     void SetScreenSizeScaled(bool scaled) noexcept {
-        Change(screenSizeScaled_, scaled);
+        ChangeField(&ArrowComponent::AssignScreenSizeScaled, scaled);
     }
 
     float ScreenSize() const noexcept {
@@ -87,23 +91,35 @@ protected:
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;
 
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "arrowColor", Edit, Category = "ArrowComponent",
-                   Help = "Color of the arrow.")
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "arrowColor",
+                   Edit, Category = "ArrowComponent", Help = "Color of the arrow.")
     Color arrowColor_ = DefaultArrowColor;
-    ROCKS_PROPERTY(ReadOnly, Name = "arrowSize", Edit, Category = "ArrowComponent", Min = 0,
+    ROCKS_SETTER(AssignArrowColor, arrowColor_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "arrowSize",
+                   Edit, Category = "ArrowComponent", Min = 0,
                    Help = "Relative size of the arrow (head and shaft thickness).")
     float arrowSize_ = DefaultArrowSize;
-    ROCKS_PROPERTY(ReadOnly, Name = "arrowLength", Edit, Category = "ArrowComponent", Min = 0,
-                   Units = "Centimeters", Help = "Length of the arrow at size 1.")
+    ROCKS_SETTER(AssignArrowSize, arrowSize_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "arrowLength",
+                   Edit, Category = "ArrowComponent", Min = 0, Units = "Centimeters",
+                   Help = "Length of the arrow at size 1.")
     float arrowLength_ = DefaultArrowLength;
-    ROCKS_PROPERTY(ReadOnly, Name = "isScreenSizeScaled", Edit, Category = "Rendering",
+    ROCKS_SETTER(AssignArrowLength, arrowLength_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "isScreenSizeScaled", Edit, Category = "Rendering",
                    Help = "Shrink the arrow with distance from the camera.")
     bool screenSizeScaled_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "screenSize", Edit, Category = "Rendering", Min = 0,
-                   EnableIf = "isScreenSizeScaled",
+    ROCKS_SETTER(AssignScreenSizeScaled, screenSizeScaled_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "screenSize",
+                   Edit, Category = "Rendering", Min = 0, EnableIf = "isScreenSizeScaled",
                    Help = "Screen size factor below which the arrow is scaled down.")
     float screenSize_ = DefaultScreenSize;
+    ROCKS_SETTER(AssignScreenSize, screenSize_)
 
     // 렌더 장면 시각화 항목이다(Render 상태).
     ROCKS_NATIVE() RenderVisualizerSlot visualizer_;

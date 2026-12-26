@@ -125,6 +125,9 @@ struct CookProjectRequest {
     // "EC2 구현 세부" 4).
     const EngineContentSettings* engineContent = nullptr;
     ContentHash engineContentSettings{};
+    // 쿠킹 대상에서 꺼지는 플러그인의 마운트다(CookTargetRequest::disabledMounts와 같다 — 호출자가
+    // ProjectCookPluginMounts로 모은다, Docs/Design/AssetSystem 4.8절 8).
+    Span<const AssetMount> disabledMounts{};
     // 부분 쿠킹의 인자 경로다(비면 전체 쿠킹). 기존 매니페스트가 없으면 부분 쿠킹은 전체 쿠킹과
     // 같다 (결정 10 — 인자를 무시한다).
     Span<const StringView> paths{};

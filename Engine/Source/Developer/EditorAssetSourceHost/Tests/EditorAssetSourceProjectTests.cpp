@@ -120,7 +120,7 @@ TEST(EditorAssetSourceProject_StartsProjectPlugins) {
     const auto failed =
         project.Open(test::ProcessModules(), scene.root.Root(), ProjectFixtureOptions());
     CHECK(!failed && failed.Error() == ErrorCode::CorruptData);
-    CHECK(logs.Count(LogLevel::Error, "The project plugins could not be resolved",
+    CHECK(logs.Count(LogLevel::Error, "The project plugin content could not be mounted",
                      "NoSuchPlugin") == 1);
 }
 

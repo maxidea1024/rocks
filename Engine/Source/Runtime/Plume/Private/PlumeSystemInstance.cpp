@@ -3,6 +3,7 @@
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Platform/Fatal.h>
 #include <Plume/ParticleSet.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeScriptInputPlan.h>
@@ -16,7 +17,20 @@ PlumeSystemInstance::PlumeSystemInstance() noexcept
     : emitterFixedBounds_(detail::PlumeAllocator()), users_({.userRedirection = true}),
       userIndices_(detail::PlumeAllocator()), userWarnings_(detail::PlumeAllocator()),
       emitters_(detail::PlumeAllocator()), emitterFrames_(detail::PlumeAllocator()),
-      previousEmitterFrames_(detail::PlumeAllocator()) {
+      previousEmitterFrames_(detail::PlumeAllocator()), userPorts_(detail::PlumeAllocator()),
+      portInitUserPorts_(detail::PlumeAllocator()), portLive_(detail::PlumeAllocator()),
+      spawnPortBindings_(detail::PlumeAllocator()), updatePortBindings_(detail::PlumeAllocator()) {
+}
+
+PlumeSystemInstance::~PlumeSystemInstance() noexcept {
+    // 포트 데이터는 묶음이 먼저 해제했다(제거·묶음 파괴 — 9.10.4절). 블록 메모리만 놓는다.
+    if (portsReady_) {
+        platform::Fatal("Plume system instance was destroyed with live port data");
+    }
+
+    if (portBlock_ != nullptr) {
+        (void)detail::PlumeAllocator().Deallocate(portBlock_);
+    }
 }
 
 PlumeSystemInstanceState PlumeSystemInstance::State() const noexcept {
@@ -162,6 +176,15 @@ PlumeParameterStore& PlumeSystemInstance::Users() noexcept {
 
 const PlumeParameterStore& PlumeSystemInstance::Users() const noexcept {
     return users_;
+}
+
+Result<void>
+PlumeSystemInstance::SetUserPorts(Span<const PlumePortRuntime* const> userPorts) noexcept {
+    return batch_->SetInstanceUserPorts(*this, userPorts);
+}
+
+PlumePortTickGroups PlumeSystemInstance::PortTickGroups() const noexcept {
+    return batch_->InstancePortTickGroups(*this);
 }
 
 void PlumeSystemInstance::RefreshUserIndices() noexcept {

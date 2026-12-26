@@ -113,7 +113,25 @@ FrontDefaultUse PlumeScriptTranslator::ClassifyDefault(uint32 node, Name key, Pl
         return FrontDefaultUse::Failed;
     }
 
-    // dataPort 출력은 그래프 결함 검사만 한다: 값은 막힌 포트 마커라 연결을 컴파일하지 않는다
+    // 구체 포트 타입 출력은 포트 분류다(9.8.4절 기본값 분류). Needed면 숫자처럼 맵 근원을 본다.
+    if (IsPortType(type.type)) {
+        const FrontDefaultUse portUse = ClassifyPortDefault(node, key, name, text, head, mapFailed);
+        if (portUse != FrontDefaultUse::Needed) {
+            return portUse;
+        }
+
+        bool portShared = false;
+        if (!DefaultMapSourceValid(node, defaultPin, head, portShared)) {
+            Report(portShared ? PlumeCompileMessageCode::BeginDefaultsShared
+                              : PlumeCompileMessageCode::InvalidDefaultPinMapSource,
+                   id, defaultPin, keyText);
+            return FrontDefaultUse::Failed;
+        }
+
+        return FrontDefaultUse::Needed;
+    }
+
+    // 일반 dataPort 출력은 그래프 결함 검사만 한다: 값은 막힌 포트 마커라 연결을 컴파일하지 않는다
     // (06.12.19절 PUD112).
     if (IsDataPort(type.type)) {
         return FrontDefaultUse::Blocked;

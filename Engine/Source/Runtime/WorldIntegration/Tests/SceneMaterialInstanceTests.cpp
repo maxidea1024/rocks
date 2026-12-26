@@ -1,5 +1,6 @@
 #include "RenderSceneTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -13,6 +14,7 @@
 #include <World/Component.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Tests/ComponentEditTestSupport.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
@@ -877,5 +879,33 @@ TEST(WorldIntegration_MeshComponentCreateMaterialInstance) {
             CHECK(!mesh.MaterialInstance(0) && mesh.RenderMaterialAsset(0) == MaterialAsset);
         }));
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 상세 패널에서 슬롯의 머티리얼을 바꾸면 그 슬롯의 동적 머티리얼은 빠진다(SetMaterial과 같다). 다른
+// 필드의 편집은 그대로 둔다.
+TEST(WorldIntegration_MeshComponentEditDropsMaterialInstance) {
+    using component_edit_test_support::ComponentEditTarget;
+    InstanceScene scene;
+    REQUIRE(scene.Begin(true));
+    REQUIRE(scene.Assign(scene.component, scene.instance));
+    World& world = *scene.rig.world;
+    ComponentEditTarget target{&world, &scene.rig.types, &scene.rig.allocator, scene.component,
+                               GeneratedType<StaticMeshComponent>::Id()};
+    const auto holds = [&]() noexcept {
+        return target.Of<StaticMeshComponent>([&scene](StaticMeshComponent& mesh) noexcept {
+            return mesh.MaterialInstance(0) == scene.instance;
+        });
+    };
+    REQUIRE(target.Edit("multiBodyOverlap", true));
+    world.FlushDeferredEditEffects();
+    CHECK(holds());
+
+    REQUIRE(target.EditAsset("overrideMaterials[0]", MaterialAsset));
+    world.FlushDeferredEditEffects();
+    CHECK(target.Of<StaticMeshComponent>([](StaticMeshComponent& mesh) noexcept {
+        return !mesh.MaterialInstance(0) && mesh.RenderMaterialAsset(0) == MaterialAsset;
+    }));
+}
+#endif
 
 } // namespace scene_material_instance_tests_file
