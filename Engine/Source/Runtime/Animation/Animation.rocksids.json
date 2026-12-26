@@ -493,6 +493,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationCompositionSection::linkMethod",
+      "id": "1008fae828054a42819d7c5898d57fa0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionSection::linkSlot",
+      "id": "47c57064e52f47308833fe72387d4df0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationCompositionSection::name",
       "id": "b85578dce3694170b9a4d10deb4d8fb1",
       "aliases": [],
@@ -793,6 +807,20 @@
       "kind": "field",
       "name": "rocks::ClipEvent::immediate",
       "id": "74732d0fe62841678b8b4a5285b37085",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClipEvent::linkMethod",
+      "id": "93bb14b9faa345e386064c6b2e954573",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClipEvent::linkSlot",
+      "id": "4a2819e8d79e43958005a761ee6bf420",
       "aliases": [],
       "retired": false
     },
@@ -1297,6 +1325,13 @@
       "kind": "type",
       "name": "rocks::AnimationGraphBase",
       "id": "ed2d10f1950345ac9208a26fa33cd4e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationLinkMethod",
+      "id": "66edfcd3cb9645f5879b2149eaf79bc9",
       "aliases": [],
       "retired": false
     },

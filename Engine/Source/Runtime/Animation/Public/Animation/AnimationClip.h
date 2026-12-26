@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Animation/Composition/AnimationLinkMethod.h>
 #include <Animation/Skeleton.h>
 #include <AssetRuntime/BulkData.h>
 #include <Core/Containers/OrderedMap.h>
@@ -102,6 +103,14 @@ struct ClipEvent {
     // 처리기를 부르고, 처리기가 섹션을 옮기면 그 프레임의 남은 시간이 새 섹션에서 흐른다.
     // 컴포지션의 events에서만 쓴다. 클립에 있으면 클립 검증이 거부한다(ClipIssue::ImmediateEvent).
     ROCKS_PROPERTY() bool immediate = false;
+    // 컴포지션을 편집할 때 세그먼트를 따라가는 방법과 그 세그먼트가 있는 슬롯이다
+    // (Docs/Design/AnimationComposition 13.4.3절). 구간이면 시작과 끝에 함께 쓴다. 클립의
+    // 이벤트에는 세그먼트가 없으므로 읽지 않는다.
+#if ROCKS_WITH_EDITOR_DATA
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Link")
+    AnimationLinkMethod linkMethod = AnimationLinkMethod::Absolute;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Link") Name linkSlot;
+#endif
 };
 
 // 동기 마커 하나다(UE FAnimSyncMarker).
