@@ -243,7 +243,7 @@ struct WindowBench {
 
     void AddHome(DockHome& home, IntVec2 origin,
                  DockWindowController::WindowOpened&& opened = {}) noexcept {
-        auto area = SharedPtr<DockManager>::TryMake(allocator, allocator);
+        auto area = SharedPtr<DockManager>::TryMake(homeAllocator, homeAllocator);
         REQUIRE(area);
         home.area = area.Value();
         for (StringView id :
@@ -329,6 +329,8 @@ struct WindowBench {
     }
 
     SystemAllocator allocator;
+    // 집 영역은 제품처럼 제어와 다른 할당자를 쓴다(편집기 모듈마다 자기 것이 있다).
+    SystemAllocator homeAllocator;
     FakeDesktop desktop;
     NullUiRenderer renderer{allocator};
     VectorImageAtlas icons{allocator, renderer};

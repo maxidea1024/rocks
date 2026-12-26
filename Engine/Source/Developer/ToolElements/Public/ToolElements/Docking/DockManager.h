@@ -108,6 +108,11 @@ public:
                          DockTabMode tabMode = DockTabMode::Dockable) noexcept;
     ~DockManager() noexcept override;
 
+    // 이 영역을 만든 할당자다. 탭을 주고받을 영역은 같은 할당자로 만든다(TransferTabTo).
+    Allocator& GetAllocator() const noexcept {
+        return allocator_;
+    }
+
     // 탭 머리 글자(닫기 버튼 툴팁 "Close Tab")에 쓸 셰이퍼다(Docs/Design/UiToolkit 6.1절). 탭을
     // 열기 전에 준다 — 없으면 툴팁이 없다. 떼어 낸 창의 영역은 원래 영역의 셰이퍼를 물려받는다.
     void SetTextShaper(SharedPtr<TextShaper> shaper) noexcept;
