@@ -8,7 +8,10 @@ namespace rocks::render {
 
 namespace {
 
-constexpr usize RadiaGatherHistoryTextures = 10;
+constexpr usize RadiaViewHistoryTextures = 10;
+constexpr usize RadiaClosureHistoryTextures = 3;
+constexpr usize RadiaGatherHistoryTextures =
+    RadiaViewHistoryTextures + RadiaClosureHistoryTextures * RadiaClosureHistoryCount;
 constexpr char RadiaGatherHistoryLabel[] = "Radia gather history";
 
 bool IsReadyTexture(const RenderHandleTable& handles, RenderHandle texture) noexcept {
@@ -16,8 +19,13 @@ bool IsReadyTexture(const RenderHandleTable& handles, RenderHandle texture) noex
     return state && state.Value() == RenderResourceState::Ready;
 }
 
+// 만들지 않은 것은 null이다.
+bool IsReadyOrNull(const RenderHandleTable& handles, RenderHandle texture) noexcept {
+    return texture.IsNull() || IsReadyTexture(handles, texture);
+}
+
 bool IsReadyHistory(const RenderHandleTable& handles, const RadiaGatherHistory& history) noexcept {
-    // 앞의 넷은 늘 있고, 반사와 반투명 볼륨은 만든 view만 있다.
+    // 앞의 넷은 늘 있고, 반사와 반투명 볼륨, 둘째부터의 closure는 만든 view만 있다.
     const RenderHandle required[] = {history.probePosition, history.probeRadiance, history.gather,
                                      history.sceneDepth};
     for (const RenderHandle texture : required) {
@@ -30,7 +38,15 @@ bool IsReadyHistory(const RenderHandleTable& handles, const RadiaGatherHistory& 
                                      history.frontLayerReflection, history.frontLayerFrames,
                                      history.frontLayerDepth,      history.translucency};
     for (const RenderHandle texture : optional) {
-        if (!texture.IsNull() && !IsReadyTexture(handles, texture)) {
+        if (!IsReadyOrNull(handles, texture)) {
+            return false;
+        }
+    }
+
+    for (const RadiaClosureHistory& closure : history.closures) {
+        if (!IsReadyOrNull(handles, closure.gather) ||
+            !IsReadyOrNull(handles, closure.reflection) ||
+            !IsReadyOrNull(handles, closure.reflectionFrames)) {
             return false;
         }
     }
@@ -49,13 +65,21 @@ bool ContinuesView(Span<const RenderViewResult> views, ViewId view) noexcept {
 }
 
 void HandBackHistory(RadiaGatherHistory& history, Array<RenderHandle>& retired) noexcept {
-    RenderHandle* textures[RadiaGatherHistoryTextures] = {
+    RenderHandle* textures[RadiaViewHistoryTextures] = {
         &history.probePosition,        &history.probeRadiance,    &history.gather,
         &history.sceneDepth,           &history.reflection,       &history.reflectionFrames,
         &history.frontLayerReflection, &history.frontLayerFrames, &history.frontLayerDepth,
         &history.translucency};
     for (RenderHandle* texture : textures) {
         HandBackResource(*texture, retired, RadiaGatherHistoryLabel);
+    }
+
+    for (RadiaClosureHistory& closure : history.closures) {
+        RenderHandle* handles[RadiaClosureHistoryTextures] = {&closure.gather, &closure.reflection,
+                                                              &closure.reflectionFrames};
+        for (RenderHandle* texture : handles) {
+            HandBackResource(*texture, retired, RadiaGatherHistoryLabel);
+        }
     }
 }
 

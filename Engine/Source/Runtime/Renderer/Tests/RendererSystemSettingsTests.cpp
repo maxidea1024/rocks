@@ -264,6 +264,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.radia.lighting.frustum_distance", "-1"));
     REQUIRE(Assign(context, "render.radia.lighting.update_all", "true"));
     REQUIRE(Assign(context, "render.radia.trace_distance_scale", "0.5"));
+    REQUIRE(Assign(context, "render.radia.layered_closures", "2"));
     REQUIRE(Assign(context, "render.radia.radiosity", "false"));
     REQUIRE(Assign(context, "render.radia.radiosity.update_factor", "16"));
     REQUIRE(Assign(context, "render.radia.radiosity.probe_spacing", "2"));
@@ -474,6 +475,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     radia.dilation = render::RadiaDilation::MostlyTwoSided;
     radia.cachedExposure = 3.0f;
     radia.traceDistanceScale = 0.5f;
+    radia.layeredClosures = 2;
     radia.lighting =
         render::RadiaLightingSettings{false, 8.0f, 2.0f, false, 3.0f, 400.0f, 64, -1.0f, true};
     radia.radiosity = render::RadiaRadiositySettings{false, 16.0f, 2,    8,     2, false, 50.0f,

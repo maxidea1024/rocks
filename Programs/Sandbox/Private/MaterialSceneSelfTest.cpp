@@ -14,6 +14,7 @@
 #include "MaterialSceneDepthOfField.h"
 #include "MaterialSceneCustomDepth.h"
 #include "MaterialSceneLayered.h"
+#include "MaterialSceneLayeredRadia.h"
 #include "MaterialSceneSky.h"
 #include "MaterialSceneSkyValues.h"
 #include "MaterialSceneToon.h"
@@ -14660,6 +14661,205 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
 
     if (skyCube) {
         RetireHandle(device, handles, skyCube.Value(), removals);
+    }
+
+    close();
+}
+
+// 장면 LG(다층 표면의 Radia 간접광 — LayeredSurface 14.8절, MaterialSceneLayeredRadia.h)를 다층
+// 저장으로 그리고 대조한다.
+void RunLayeredRadiaScene(graphics::Device& device, Allocator& allocator,
+                          render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                          render::ShaderSet& projectShaders,
+                          const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                          const MaterialMesh& cube,
+                          Array<render::RenderHandle>& removals) noexcept {
+    const shader::ShaderFormatFacts& facts = projectShaders.Library().Facts();
+    if (render::SelectDeferredStorage(facts.renderPaths, device.Caps().features.pixelStores,
+                                      true) != render::DeferredStorage::LayeredSurface) {
+        printf("    scene LG: skipped, this device has no layered surface storage\n");
+        return;
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.layeredSurfaceStorage = true;
+    gpuDesc.meshDistanceFieldsCooked = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene LG renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    const render::DistanceFieldCaps caps = gpu.DistanceFieldCapsFor(device);
+    if (!caps.radia) {
+        printf("    scene LG: skipped, the device cannot gather Radia lighting\n");
+        close();
+        return;
+    }
+
+    renderer.SetDistanceFieldCaps(caps);
+    renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const RadiaCardSceneCards cards;
+    FieldMesh field(allocator);
+    Check(field.Build(FieldShape::Cube), "scene LG the distance field of the cube is built");
+    render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    meshAdds[0].desc.cards = &cards.desc;
+    meshAdds[0].desc.distanceField = &field.storage.desc;
+    const auto materialOf = [](LayeredRadiaMaterial material) noexcept {
+        switch (material) {
+        case LayeredRadiaMaterial::A:
+            return MaterialIdOf(TestMaterial::LayerA);
+        case LayeredRadiaMaterial::B:
+            return MaterialIdOf(TestMaterial::LayerB);
+        case LayeredRadiaMaterial::Mix:
+            return MaterialIdOf(TestMaterial::LayerMix);
+        case LayeredRadiaMaterial::Coat:
+            return MaterialIdOf(TestMaterial::LayerCoat);
+        case LayeredRadiaMaterial::Lit:
+            break;
+        }
+
+        return MaterialIdOf(TestMaterial::LitConstant);
+    };
+    // 바닥 다음이 벽이다.
+    constexpr uint32 Wall = radia_test::RadiaSceneFloor + 1;
+    LayeredRadiaStep last = LayeredRadiaSceneStepOf(0);
+    render::RenderMaterialId materials[radia_test::RadiaSceneObjects];
+    render::RenderInstanceAdd instances[radia_test::RadiaSceneObjects];
+    for (uint32 index = 0; index < radia_test::RadiaSceneObjects; ++index) {
+        const bool floor = index == radia_test::RadiaSceneFloor;
+        materials[index] = materialOf(floor           ? last.floor
+                                      : index == Wall ? last.wall
+                                                      : LayeredRadiaMaterial::Lit);
+        render::RenderInstanceAdd& instance = instances[index];
+        instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instance.desc.mesh = meshAdds[0].id;
+        instance.desc.localToWorld = radia_test::RadiaSceneTransform(index);
+        instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
+        instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&materials[index], 1);
+        instance.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+        if (floor) {
+            // 바닥의 색이 방의 빛을 바꾸지 않게 Radia의 장면에서 뺀다.
+            instance.desc.flags = instance.desc.flags | render::RenderInstanceNoDistanceField |
+                                  render::RenderInstanceNoDynamicIndirect;
+        }
+    }
+
+    const render::RenderLightAdd lightAdds[] = {
+        {render::RenderLightId{SlotHandle{0, 1}}, radia_test::RadiaSceneSun()}};
+    const render::ViewDesc view = MakeLayeredRadiaSceneView();
+    const usize bytes =
+        static_cast<usize>(view.renderSize.x) * static_cast<usize>(view.renderSize.y) * 8;
+    LayeredRadiaSceneImages images(allocator);
+    Array<uint8> color(allocator);
+    bool complete = true;
+    for (uint32 index = 0; complete && index < LayeredRadiaSceneFrames(); ++index) {
+        const uint64 frame = FirstFrame + 1 + index;
+        const LayeredRadiaStep step = LayeredRadiaSceneStepOf(index);
+        const render::RendererSystemSettings settings = LayeredRadiaSceneSettings(step);
+        renderer.SetSystemSettings(settings);
+        gpu.SetSystemSettings(settings);
+        gpu.CollectSceneReadbacks(device, LayeredRadiaSceneId);
+        render::RendererFramePacket packet;
+        packet.scene = LayeredRadiaSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (index == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = instances;
+            packet.changes.lightAdds = lightAdds;
+        }
+
+        const render::RenderMaterialAssignment assignments[] = {
+            {instances[radia_test::RadiaSceneFloor].id, 0, materialOf(step.floor)},
+            {instances[Wall].id, 0, materialOf(step.wall)}};
+        if (step.floor != last.floor || step.wall != last.wall) {
+            packet.changes.materialAssignments = assignments;
+        }
+
+        last = step;
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            complete = renderer.ApplyFrame(packet, frame).IsOk() &&
+                       gpu.UploadScene(device, handles, LayeredRadiaSceneId).IsOk() &&
+                       gpu.AddScenePasses(device, handles, graph, cache, LayeredRadiaSceneId,
+                                          outputs, frameRetired)
+                           .IsOk();
+            Check(complete, "scene LG applies, uploads and adds the scene passes");
+            if (complete && step.averaged > 0) {
+                auto handle = outputs.IsEmpty()
+                                  ? Result<render::RenderHandle>::Failure(ErrorCode::NotFound)
+                                  : graph.ExportTexture(outputs[0].sceneColor);
+                complete = handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+                Check(complete, "scene LG scene color exports");
+            }
+
+            auto executed =
+                complete ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene LG graph executes");
+            if (!executed && complete) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            complete = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene LG frame");
+        if (complete && step.averaged > 0) {
+            complete =
+                ReadExported(device, handles, exported, bytes, color) && images.Add(step, color);
+            Check(complete, "scene LG the scene color adds to its average");
+        }
+
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    }
+
+    if (complete) {
+        CheckLayeredRadiaScene(images, &Check);
     }
 
     close();
@@ -29674,6 +29874,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             // 장면 LS(같은 장면을 GBuffer 저장과 다층 저장으로 — LayeredSurface 8.1절 LS2g4)다.
             if (meshes && kind == SceneContent::Layered) {
                 CheckLayeredStorages(device, allocator, handles, *resources.Shaders(),
+                                     *resources.ProjectShaders(),
+                                     cooked.Host().SharedConstantSlots(), content, cube, removals);
+                // 장면 LG(다층 표면의 Radia 간접광 — LayeredSurface 14.8절 LS7)다.
+                RunLayeredRadiaScene(device, allocator, handles, *resources.Shaders(),
                                      *resources.ProjectShaders(),
                                      cooked.Host().SharedConstantSlots(), content, cube, removals);
                 // 장면 TN(Toon — ToonShading TO5)이다.

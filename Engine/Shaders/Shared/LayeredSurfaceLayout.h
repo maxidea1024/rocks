@@ -74,6 +74,11 @@ ROCKS_LAYERED_UINT LayeredLightAll = 0;
 ROCKS_LAYERED_UINT LayeredLightWithoutTop = 1;
 ROCKS_LAYERED_UINT LayeredLightTopOnly = 2;
 
+// closure 조명 PS에 묶은 간접광 텍스처의 뜻(14.3절)이다: 화면 간접광과 반사 층이 그리는 closure의
+// 것이다.
+ROCKS_LAYERED_UINT LayeredIndirectOwnGather = 1;
+ROCKS_LAYERED_UINT LayeredIndirectOwnReflection = 2;
+
 // 복합 경로다.
 ROCKS_LAYERED_UINT LayeredComplexPathSlab = 0;
 ROCKS_LAYERED_UINT LayeredComplexPathSpecialSlab = 1;

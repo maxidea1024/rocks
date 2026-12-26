@@ -9,6 +9,7 @@
 #include <RenderData/ViewDesc.h>
 #include <Renderer/RadiaProbeLayout.h>
 #include <Renderer/RadiaTranslucencyLayout.h>
+#include <Shared/LayeredSurfaceLayout.h>
 
 // 화면 probe와 확산 간접광, 반사, 반투명 볼륨의 지난 프레임이다(Docs/Design/Renderer 37.5m절
 // 6·37.5o절 3·37.5p절 3). 렌더 lane에서만 쓴다.
@@ -21,6 +22,17 @@ namespace rocks::render {
 
 struct RenderViewResult;
 
+// 여러 겹 화소에서 둘째부터의 closure 하나가 다음 프레임에 넘기는 텍스처들이다(LayeredSurface
+// 14.4절). 구하지 않은 것은 null이다.
+struct RadiaClosureHistory {
+    RenderHandle gather;
+    RenderHandle reflection;
+    RenderHandle reflectionFrames;
+};
+
+// 첫 closure의 것은 view의 것(RadiaGatherHistory::gather, reflection, reflectionFrames)이다.
+inline constexpr uint32 RadiaClosureHistoryCount = LayeredMaxClosures - 1;
+
 // view 하나가 다음 프레임에 넘기는 텍스처들이다.
 struct RadiaGatherHistory {
     ViewId view;
@@ -31,6 +43,8 @@ struct RadiaGatherHistory {
     // 추적한 반사(RadiaReflectionTargets::accumulated·frames)다. 추적하지 않은 view는 null이다.
     RenderHandle reflection;
     RenderHandle reflectionFrames;
+    // 칸 i가 closure i + 1의 것이다.
+    RadiaClosureHistory closures[RadiaClosureHistoryCount];
     // 앞층의 반사(37.5r절 — 위와 같은 둘)와 그 층의 선형 깊이다. 앞층이 없던 view는 null이다.
     RenderHandle frontLayerReflection;
     RenderHandle frontLayerFrames;

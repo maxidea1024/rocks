@@ -185,4 +185,15 @@ ROCKS_RENDERER_API Result<RadiaProbeTargets>
 AddRadiaProbePasses(const SceneGpuFrame& frame, const RadiaProbeShaders& shaders,
                     const RadiaLightingShaders& lighting, const RadiaProbeInputs& inputs) noexcept;
 
+// 이미 구한 probe로 다른 표면의 확산 간접광을 하나 더 구한다(LayeredSurface 14.2절). 적분과 짧은
+// 거리 AO, 시간 누적만 한다. probes는 AddRadiaProbePasses의 결과이고, inputs는 그때의 것에서
+// gbufferA, gbufferB, gbufferD와 previous.gather만 그 표면의 것으로 바꾼 것이다. 돌려주는 것은 그
+// 표면의 RadiaProbeTargets::gather이고 칸의 배치는 probes의 것과 같다. 오류: probes에 거친 반사가
+// 없거나(GBuffer 없이 구한 view) 입력이 비었거나 열지 않은 셰이더면 InvalidArgument, 그 밖에는
+// 할당·파이프라인·그래프 오류다.
+ROCKS_RENDERER_API Result<GraphTexture>
+AddRadiaSurfaceGatherPasses(const SceneGpuFrame& frame, const RadiaProbeShaders& shaders,
+                            const RadiaProbeInputs& inputs,
+                            const RadiaProbeTargets& probes) noexcept;
+
 } // namespace rocks::render

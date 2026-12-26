@@ -13,13 +13,19 @@ struct LayeredSkyInput {
     float viewDepth;
     float gbufferAo;
     float screenAo;
-    // 화면 반사다(맨 위 closure만 받는다).
+    // 화면 반사다. reflectsEveryClosure가 거짓이면 맨 위 closure만 받는다.
     float4 ssr;
-    // GBuffer에 담긴 맨 위의 거칠기다. 화면 probe의 거친 반사는 이 거칠기로 구한 것이다.
+    bool reflectsEveryClosure;
+    // 묶은 화면 probe의 거친 반사를 구한 거칠기다. closure마다 구하지 않은 view는 GBuffer에 담긴 맨 위의 것이다.
     float screenRoughness;
 };
 
-// 화면 probe로 구한 거친 반사에서 이 lobe의 몫이다. 픽셀마다 하나뿐이라, 맨 위보다 거친 lobe는 확산 간접광 쪽으로 옮긴다
+// closure가 묶은 화면 반사를 받는가다.
+bool LayeredReceivesScreenReflection(LayeredSkyInput sky, LayeredSlab slab) {
+    return sky.reflectsEveryClosure || HasLayeredState(slab.state, LayeredStateTopLayer);
+}
+
+// 화면 probe로 구한 거친 반사에서 이 lobe의 몫이다. 한 거칠기로 구한 것이라, 그보다 거친 lobe는 확산 간접광 쪽으로 옮긴다
 // (Docs/Design/Renderer 37.5o절 RDD126).
 float3 LayeredRoughReflection(LayeredSkyInput sky, float roughness) {
     const float widest = 0.8;
@@ -33,7 +39,7 @@ float3 LayeredSkySpecular(ShadingParameters shading, LayeredSkyInput sky, float 
     const float3 f90 = LayeredSlabF90(slab);
     const float ao = sky.gbufferAo * sky.screenAo;
     const float hazeWeight = LayeredHazeShare(slab);
-    const float ssrWeight = HasLayeredState(slab.state, LayeredStateTopLayer) ? 1.0 - hazeWeight : 0.0;
+    const float ssrWeight = LayeredReceivesScreenReflection(sky, slab) ? 1.0 - hazeWeight : 0.0;
     const bool fromScreen = ScreenIndirectFromRadia();
     float3 specular = float3(0.0, 0.0, 0.0);
     [loop]
@@ -81,7 +87,7 @@ LightingSplit LayeredSkyLighting(ShadingParameters shading, LayeredSkyInput sky)
     const float skyVisibility = min(sky.gbufferAo, sky.screenAo);
     LightingSplit result = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
     if (shading.shadingModel == ShadingModelClearCoat) {
-        const float4 ssr = HasLayeredState(slab.state, LayeredStateTopLayer) ? sky.ssr : float4(0.0, 0.0, 0.0, 0.0);
+        const float4 ssr = LayeredReceivesScreenReflection(sky, slab) ? sky.ssr : float4(0.0, 0.0, 0.0, 0.0);
         result = DeferredSkyLightingSurface(shading, sky.normal, sky.cameraVector, shading.roughness, sky.gbufferAo,
                                             sky.screenAo, sky.position, sky.svPosition, sky.viewDepth, ssr);
         result.specular *= LayeredSpecularProfileClearCoat(slab, NoV);

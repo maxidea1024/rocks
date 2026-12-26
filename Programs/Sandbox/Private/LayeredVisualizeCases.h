@@ -7,7 +7,8 @@
 
 namespace sandbox {
 
-// 시각화 시험의 장면 화소 격자다. 화소마다 사례가 하나다.
+// 손으로 묶은 화소의 시험(LayeredVisualizeSelfTest, LayeredRadiaSurfaceSelfTest)의 장면 화소
+// 격자다. 화소마다 사례가 하나다.
 inline constexpr rocks::IntVec2 LayeredVisualizeGrid{8, 2};
 inline constexpr rocks::uint32 LayeredVisualizeCaseCount = 16;
 
@@ -36,8 +37,9 @@ struct LayeredVisualizeCase {
     double occlusion = 0.0;
     double topRoughness = 0.0;
     rocks::Vec3d topNormal{0.0, 0.0, 1.0};
-    // closure마다의 법선과, 화면에 준 무게 × (확산색 + F0)(선형)다.
+    // closure마다의 법선과 거칠기, 화면에 준 무게 × (확산색 + F0)(선형)다. 거칠기는 slab만 있다.
     rocks::Vec3d normals[rocks::render::LayeredMaxClosures];
+    double roughness[rocks::render::LayeredMaxClosures] = {};
     rocks::Vec3d colors[rocks::render::LayeredMaxClosures];
     LayeredVisualizeRow rows[MaxRows];
     rocks::uint32 rowCount = 0;

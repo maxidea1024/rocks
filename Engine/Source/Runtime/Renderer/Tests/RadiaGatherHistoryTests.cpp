@@ -164,6 +164,44 @@ TEST(RadiaGatherHistory_CarriesTheFrontLayer) {
     CHECK(bench.retired.Size() == 2 * (HistoryTextures + 3));
 }
 
+// 둘째부터의 closure의 것(LayeredSurface 14.4절)도 함께 넘기고 함께 놓는다.
+TEST(RadiaGatherHistory_CarriesClosures) {
+    constexpr uint32 LastClosure = render::RadiaClosureHistoryCount - 1;
+    HistoryBench bench;
+    RenderHandle expected[3];
+    for (uint32 view = 0; view < 2; ++view) {
+        RadiaGatherHistory history;
+        history.view = ViewOf(view);
+        history.probePosition = bench.Texture();
+        history.probeRadiance = bench.Texture();
+        history.gather = bench.Texture();
+        history.sceneDepth = bench.Texture();
+        history.closures[0].gather = bench.Texture();
+        history.closures[0].reflection = bench.Texture();
+        history.closures[0].reflectionFrames = bench.Texture();
+        // 추적하지 않은 closure는 간접광만 있다. 둘째 view의 것은 아직 준비되지 않았다.
+        history.closures[LastClosure].gather = bench.Texture(view == 0);
+        if (view == 0) {
+            expected[0] = history.closures[0].gather;
+            expected[1] = history.closures[0].reflectionFrames;
+            expected[2] = history.closures[LastClosure].gather;
+        }
+
+        REQUIRE(bench.list.Record(history).IsOk() && bench.AddView(view, false));
+    }
+
+    REQUIRE(bench.list.BeginFrame(bench.handles, bench.views.View(), bench.retired).IsOk());
+    const RadiaGatherHistory* carried = bench.list.Previous(ViewOf(0));
+    REQUIRE(carried != nullptr);
+    CHECK(carried->closures[0].gather == expected[0]);
+    CHECK(carried->closures[0].reflectionFrames == expected[1]);
+    CHECK(carried->closures[LastClosure].gather == expected[2]);
+    CHECK(carried->closures[LastClosure].reflection.IsNull());
+    CHECK(carried->closures[1].gather.IsNull());
+    CHECK(bench.list.Previous(ViewOf(1)) == nullptr);
+    CHECK(bench.retired.Size() == 2 * (HistoryTextures + 4));
+}
+
 TEST(RadiaGatherHistory_CarriesTheTranslucencyVolume) {
     HistoryBench bench;
     RadiaGatherHistory history;

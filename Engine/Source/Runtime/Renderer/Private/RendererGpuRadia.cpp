@@ -16,14 +16,40 @@ namespace {
 
 constexpr char RadiaGatherLabel[] = "RadiaGather";
 
+// 이력으로 넘길 텍스처와 그 handle을 둘 자리다.
+struct RadiaHistoryExport {
+    GraphTexture source;
+    RenderHandle* target;
+};
+
+// 비어 있지 않은 것만 export한다.
+Result<void> ExportRadiaHistory(RenderGraph& graph,
+                                Span<const RadiaHistoryExport> requests) noexcept {
+    for (const RadiaHistoryExport& request : requests) {
+        if (request.source.IsNull()) {
+            continue;
+        }
+
+        auto exported = graph.ExportTexture(request.source);
+        if (!exported) {
+            return Result<void>::Failure(exported.Error());
+        }
+
+        *request.target = exported.Value();
+    }
+
+    return Result<void>::Success();
+}
+
 // 이력으로 넘길 텍스처를 export해 담는다. 추적하지 않은 view의 reflections와 앞층이 없는 view의
-// frontLayer, 볼륨을 누적하지 않은 view의 translucency는 비어 있다. 실패하면 이미 export한 것을
-// 놓는다.
+// frontLayer, 볼륨을 누적하지 않은 view의 translucency, 구하지 않은 closure의 closures는 비어 있다.
+// 실패하면 이미 export한 것을 놓는다.
 Result<void> RecordRadiaGatherHistory(const SceneGpuFrame& frame, const RenderView& view,
                                       const RadiaProbeTargets& targets,
                                       const RadiaReflectionTargets& reflections,
                                       const RadiaReflectionTargets& frontLayer,
                                       const RadiaTranslucencyTargets& translucency,
+                                      const RadiaClosureTargets& closures,
                                       RadiaGatherHistoryList& list) noexcept {
     RadiaGatherHistory history;
     history.view = view.id;
@@ -32,34 +58,30 @@ Result<void> RecordRadiaGatherHistory(const SceneGpuFrame& frame, const RenderVi
     history.occlusion = targets.occlusion;
     history.roughReflection = targets.roughReflection;
     history.translucencyLayout = translucency.layout;
-    struct Request {
-        GraphTexture source;
-        RenderHandle* target;
-    };
+    const RadiaHistoryExport requests[] = {{targets.position, &history.probePosition},
+                                           {targets.radiance, &history.probeRadiance},
+                                           {targets.gather, &history.gather},
+                                           {targets.sceneDepth, &history.sceneDepth},
+                                           {reflections.accumulated, &history.reflection},
+                                           {reflections.frames, &history.reflectionFrames},
+                                           {frontLayer.accumulated, &history.frontLayerReflection},
+                                           {frontLayer.frames, &history.frontLayerFrames},
+                                           {translucency.frontLayerDepth, &history.frontLayerDepth},
+                                           {translucency.accumulated, &history.translucency}};
+    constexpr usize ClosureTextures = 3;
+    RadiaHistoryExport closureRequests[RadiaClosureHistoryCount * ClosureTextures];
+    for (uint32 index = 0; index < RadiaClosureHistoryCount; ++index) {
+        RadiaClosureHistory& target = history.closures[index];
+        const RadiaReflectionTargets& traced = closures.reflections[index];
+        RadiaHistoryExport* const slots = closureRequests + index * ClosureTextures;
+        slots[0] = {closures.gather[index], &target.gather};
+        slots[1] = {traced.accumulated, &target.reflection};
+        slots[2] = {traced.frames, &target.reflectionFrames};
+    }
 
-    const Request requests[] = {{targets.position, &history.probePosition},
-                                {targets.radiance, &history.probeRadiance},
-                                {targets.gather, &history.gather},
-                                {targets.sceneDepth, &history.sceneDepth},
-                                {reflections.accumulated, &history.reflection},
-                                {reflections.frames, &history.reflectionFrames},
-                                {frontLayer.accumulated, &history.frontLayerReflection},
-                                {frontLayer.frames, &history.frontLayerFrames},
-                                {translucency.frontLayerDepth, &history.frontLayerDepth},
-                                {translucency.accumulated, &history.translucency}};
-    Result<void> status = Result<void>::Success();
-    for (const Request& request : requests) {
-        if (request.source.IsNull()) {
-            continue;
-        }
-
-        auto exported = frame.graph.ExportTexture(request.source);
-        if (!exported) {
-            status = Result<void>::Failure(exported.Error());
-            break;
-        }
-
-        *request.target = exported.Value();
+    auto status = ExportRadiaHistory(frame.graph, requests);
+    if (status) {
+        status = ExportRadiaHistory(frame.graph, closureRequests);
     }
 
     if (status) {
@@ -67,7 +89,11 @@ Result<void> RecordRadiaGatherHistory(const SceneGpuFrame& frame, const RenderVi
     }
 
     if (!status) {
-        for (const Request& request : requests) {
+        for (const RadiaHistoryExport& request : requests) {
+            HandBackResource(*request.target, frame.retired, RadiaGatherLabel);
+        }
+
+        for (const RadiaHistoryExport& request : closureRequests) {
             HandBackResource(*request.target, frame.retired, RadiaGatherLabel);
         }
     }
@@ -269,8 +295,9 @@ Result<void> RendererGpu::ImportRadiaGatherHistory(const SceneGpuFrame& frame,
 Result<void> RendererGpu::AddRadiaGather(const SceneGpuFrame& frame, SceneBuffers& buffers,
                                          const RenderViewResult& view, RadiaProbeInputs& inputs,
                                          const RadiaReflectionSurface& frontLayer,
+                                         const LayeredRadiaSurfaces& surfaces,
                                          GraphTexture& importedHistory, GraphTexture& irradiance,
-                                         GraphTexture& reflection,
+                                         GraphTexture& reflection, LayeredRadiaLighting& closures,
                                          RadiaTranslucencyBinding& translucency) noexcept {
     const RendererRadia& radia = renderer_->Radia();
     const RenderSceneId scene = buffers.scene;
@@ -329,6 +356,13 @@ Result<void> RendererGpu::AddRadiaGather(const SceneGpuFrame& frame, SceneBuffer
     inputs.sceneId = scene;
     inputs.view = view.view.id;
     inputs.cameraLocation = view.view.cameraLocation;
+    // 여러 겹 화소의 첫 closure로 probe를 놓는다(LayeredSurface 14.2절).
+    if (surfaces.count != 0) {
+        inputs.gbufferA = surfaces.closures[0].gbufferA;
+        inputs.gbufferB = surfaces.closures[0].gbufferB;
+        inputs.gbufferD = surfaces.closures[0].gbufferD;
+    }
+
     if (auto imported = ImportRadiaGatherHistory(frame, buffers, view, inputs, importedHistory);
         !imported) {
         return imported;
@@ -340,7 +374,8 @@ Result<void> RendererGpu::AddRadiaGather(const SceneGpuFrame& frame, SceneBuffer
     }
 
     irradiance = gathered.Value().gather;
-    auto traced = AddRadiaReflections(frame, buffers, view.view, inputs, RadiaReflectionSurface{});
+    auto traced =
+        AddRadiaReflections(frame, buffers, view.view, inputs, RadiaReflectionSurface{}, 0);
     if (!traced) {
         return Result<void>::Failure(traced.Error());
     }
@@ -348,7 +383,7 @@ Result<void> RendererGpu::AddRadiaGather(const SceneGpuFrame& frame, SceneBuffer
     reflection = traced.Value().layer;
     RadiaReflectionTargets front;
     if (!frontLayer.IsNull()) {
-        auto layer = AddRadiaReflections(frame, buffers, view.view, inputs, frontLayer);
+        auto layer = AddRadiaReflections(frame, buffers, view.view, inputs, frontLayer, 0);
         if (!layer) {
             return Result<void>::Failure(layer.Error());
         }
@@ -372,8 +407,66 @@ Result<void> RendererGpu::AddRadiaGather(const SceneGpuFrame& frame, SceneBuffer
         translucency = volume.Value().binding;
     }
 
+    RadiaClosureTargets closureTargets;
+    if (surfaces.count > 1) {
+        if (auto added = AddRadiaClosures(frame, buffers, view.view, inputs, surfaces,
+                                          gathered.Value(), closureTargets);
+            !added) {
+            return added;
+        }
+
+        closures.count = surfaces.count;
+        closures.irradiance[0] = irradiance;
+        closures.reflection[0] = reflection;
+        for (uint32 index = 1; index < surfaces.count; ++index) {
+            closures.irradiance[index] = closureTargets.gather[index - 1];
+            closures.reflection[index] = closureTargets.reflections[index - 1].layer;
+        }
+    }
+
     return RecordRadiaGatherHistory(frame, view.view, gathered.Value(), traced.Value(), front,
-                                    volume.Value(), buffers.radiaGather);
+                                    volume.Value(), closureTargets, buffers.radiaGather);
+}
+
+Result<void> RendererGpu::AddRadiaClosures(const SceneGpuFrame& frame, const SceneBuffers& buffers,
+                                           const RenderView& view, const RadiaProbeInputs& first,
+                                           const LayeredRadiaSurfaces& surfaces,
+                                           const RadiaProbeTargets& probes,
+                                           RadiaClosureTargets& out) noexcept {
+    const RadiaGatherHistory* history = buffers.radiaGather.Previous(view.id);
+    for (uint32 index = 1; index < surfaces.count; ++index) {
+        const uint32 slot = index - 1;
+        RadiaProbeInputs inputs = first;
+        inputs.gbufferA = surfaces.closures[index].gbufferA;
+        inputs.gbufferB = surfaces.closures[index].gbufferB;
+        inputs.gbufferD = surfaces.closures[index].gbufferD;
+        inputs.previous.gather = GraphTexture{};
+        if (history != nullptr && !history->closures[slot].gather.IsNull()) {
+            auto imported = frame.graph.ImportTexture(history->closures[slot].gather,
+                                                      "RadiaPreviousClosureGather");
+            if (!imported) {
+                return Result<void>::Failure(imported.Error());
+            }
+
+            inputs.previous.gather = imported.Value();
+        }
+
+        auto gathered = AddRadiaSurfaceGatherPasses(frame, radiaProbes_, inputs, probes);
+        if (!gathered) {
+            return Result<void>::Failure(gathered.Error());
+        }
+
+        auto traced =
+            AddRadiaReflections(frame, buffers, view, inputs, RadiaReflectionSurface{}, index);
+        if (!traced) {
+            return Result<void>::Failure(traced.Error());
+        }
+
+        out.gather[slot] = gathered.Value();
+        out.reflections[slot] = traced.Value();
+    }
+
+    return Result<void>::Success();
 }
 
 Result<RadiaTranslucencyTargets>
@@ -437,7 +530,7 @@ RendererGpu::LatestRadiaTranslucency(RenderSceneId scene, ViewId view) const noe
 Result<RadiaReflectionTargets>
 RendererGpu::AddRadiaReflections(const SceneGpuFrame& frame, const SceneBuffers& buffers,
                                  const RenderView& view, const RadiaProbeInputs& trace,
-                                 const RadiaReflectionSurface& surface) noexcept {
+                                 const RadiaReflectionSurface& surface, uint32 closure) noexcept {
     using Out = Result<RadiaReflectionTargets>;
     if (view.indirectLighting.reflection != ReflectionMethod::Radia || trace.gbufferA.IsNull()) {
         return Out::Success(RadiaReflectionTargets{});
@@ -461,16 +554,24 @@ RendererGpu::AddRadiaReflections(const SceneGpuFrame& frame, const SceneBuffers&
     inputs.surface = surface;
     const bool front = !surface.IsNull();
     const RadiaGatherHistory* history = buffers.radiaGather.Previous(view.id);
-    if (history != nullptr &&
-        !(front ? history->frontLayerReflection : history->reflection).IsNull()) {
-        auto accumulated =
-            front ? frame.graph.ImportTexture(history->frontLayerReflection,
-                                              "RadiaPreviousFrontLayerReflection")
-                  : frame.graph.ImportTexture(history->reflection, "RadiaPreviousReflection");
-        auto frames = front ? frame.graph.ImportTexture(history->frontLayerFrames,
-                                                        "RadiaPreviousFrontLayerFrames")
-                            : frame.graph.ImportTexture(history->reflectionFrames,
-                                                        "RadiaPreviousReflectionFrames");
+    // 이 표면이 지난 프레임에 남긴 반사와 센 프레임 수다.
+    RadiaReflectionHistoryInfo previous;
+    if (history != nullptr && front) {
+        previous = {history->frontLayerReflection, history->frontLayerFrames};
+    } else if (history != nullptr && closure != 0) {
+        const RadiaClosureHistory& layer = history->closures[closure - 1];
+        previous = {layer.reflection, layer.reflectionFrames};
+    } else if (history != nullptr) {
+        previous = {history->reflection, history->reflectionFrames};
+    }
+
+    if (!previous.accumulated.IsNull()) {
+        auto accumulated = frame.graph.ImportTexture(previous.accumulated,
+                                                     front ? "RadiaPreviousFrontLayerReflection"
+                                                           : "RadiaPreviousReflection");
+        auto frames =
+            frame.graph.ImportTexture(previous.frames, front ? "RadiaPreviousFrontLayerFrames"
+                                                             : "RadiaPreviousReflectionFrames");
         auto depth = front ? frame.graph.ImportTexture(history->frontLayerDepth,
                                                        "RadiaPreviousFrontLayerDepth")
                            : Result<GraphTexture>::Success(trace.previous.sceneDepth);

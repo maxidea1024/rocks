@@ -641,13 +641,19 @@ inline constexpr uint32 LayeredGBufferResolveCustomData = 4;
 // 여러 겹 화소의 조명 PS 둘이다(LayeredSurface 8.7절, 원문
 // /Engine/Private/Layered/LayeredClosureLighting.rsf — 렌더 경로 DeferredLayered만). 화소
 // 데이터에서 closure마다 직접광, sky light·반사를 평가한다. 퍼뮤테이션은 DeferredLightingPixel과
-// 같고, 파라미터는 거기에 draw 상수 LayeredClosureLight(더할 빛 — 11.2절)를 더한 것이다.
+// 같고, 파라미터는 거기에 draw 상수 LayeredClosureLight(더할 빛 — 11.2절, 그릴 closure —
+// 14.3절)를 더한 것이다.
 ROCKS_SHADER_TYPE_NAME(LayeredClosureLightingPixelType, "LayeredClosureLightingPixel");
 ROCKS_SHADER_TYPE_NAME(LayeredClosureReflectionPixelType, "LayeredClosureReflectionPixel");
 // 겉층의 거친 굴절을 흐리는 PS다(LayeredSurface 11.2절, 원문
 // /Engine/Private/Layered/LayeredRoughRefraction.rsf — 렌더 경로 DeferredLayered만, 퍼뮤테이션
 // 없음). FullscreenTriangleVertex와 짝으로 가로·세로 두 번 그린다.
 ROCKS_SHADER_TYPE_NAME(LayeredRoughRefractionPixelType, "LayeredRoughRefractionPixel");
+// closure 하나를 Radia가 읽는 GBuffer 칸으로 옮기는 PS다(LayeredSurface 14.2절, 원문
+// /Engine/Private/Layered/LayeredRadiaSurface.rsf — 렌더 경로 DeferredLayered만,
+// FullscreenTriangleVertex와 짝). 색 타깃은 GBuffer A·B의 형식이고, 퍼뮤테이션
+// LAYERED_RADIA_CUSTOM_DATA(1)면 D까지다.
+ROCKS_SHADER_TYPE_NAME(LayeredRadiaSurfacePixelType, "LayeredRadiaSurfacePixel");
 // 표면 저장 시각화 PS다(LayeredSurface 13.4절, 원문 /Engine/Private/Layered/LayeredVisualize.rsf —
 // Deferred 렌더 경로 둘, 퍼뮤테이션 없음). FullscreenTriangleVertex와 짝이다.
 ROCKS_SHADER_TYPE_NAME(LayeredVisualizePixelType, "LayeredVisualizePixel");

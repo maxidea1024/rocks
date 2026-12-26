@@ -662,10 +662,11 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator),
       distanceFields_(allocator), globalDistanceFields_(allocator), polyte_(allocator),
-      layeredVisualize_(allocator), polyteViews_(allocator), polyteShadowLists_(allocator),
-      polyteViewLists_(allocator), polyteCardLists_(allocator), radiaScenes_(allocator),
-      radiaSurfaces_(allocator), radiaLighting_(allocator), radiaWorldProbes_(allocator),
-      radiaTranslucencyProbes_(allocator), radiaPlacementCards_(allocator) {
+      layeredRadiaSurface_(allocator), layeredVisualize_(allocator), polyteViews_(allocator),
+      polyteShadowLists_(allocator), polyteViewLists_(allocator), polyteCardLists_(allocator),
+      radiaScenes_(allocator), radiaSurfaces_(allocator), radiaLighting_(allocator),
+      radiaWorldProbes_(allocator), radiaTranslucencyProbes_(allocator),
+      radiaPlacementCards_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
     renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
     // Automatic 노출 전 배율은 이 객체의 readback 값으로 정한다(51.4.1절 PP1a).
@@ -1198,6 +1199,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     DeferredLightingShaders layeredClosureLighting;
     DeferredLightingShaders layeredClosureReflection;
     LayeredRoughRefractionShaders layeredRoughRefraction;
+    layeredRadiaSurface_.Close();
     if (layeredGBufferResolve.IsOpen()) {
         auto opened = OpenDeferredLighting(*allocator_, shaders, slots, desc_.clearCoatBottomNormal,
                                            desc_.irisNormal, layeredClosureLighting,
@@ -1213,17 +1215,21 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
                 OpenLayeredRoughRefraction(*allocator_, shaders, slots, layeredRoughRefraction);
         }
 
+        if (opened) {
+            opened = layeredRadiaSurface_.Open(shaders);
+        }
+
         if (!opened) {
             if (opened.Error() != ErrorCode::NotFound) {
                 return opened;
             }
 
-            Log::Error(
-                LogRenderer,
-                "Renderer has {Resolve} but no {Direct}, {Reflection} or {RoughRefraction} in the "
-                "engine shader set (recook the engine shaders)",
-                LayeredGBufferResolvePixelType.name, LayeredClosureLightingPixelType.name,
-                LayeredClosureReflectionPixelType.name, LayeredRoughRefractionPixelType.name);
+            Log::Error(LogRenderer,
+                       "Renderer has {Resolve} but no {Direct}, {Reflection}, {RoughRefraction} or "
+                       "{RadiaSurface} in the engine shader set (recook the engine shaders)",
+                       LayeredGBufferResolvePixelType.name, LayeredClosureLightingPixelType.name,
+                       LayeredClosureReflectionPixelType.name, LayeredRoughRefractionPixelType.name,
+                       LayeredRadiaSurfacePixelType.name);
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
     }
@@ -3277,6 +3283,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     layeredClosureLighting_ = DeferredLightingShaders{};
     layeredClosureReflection_ = DeferredLightingShaders{};
     layeredRoughRefraction_ = LayeredRoughRefractionShaders{};
+    layeredRadiaSurface_.Close();
     layeredVisualize_.Close();
     rectAtlas_ = RectLightAtlasShaders{};
     rectAtlasOpen_ = false;
@@ -10979,6 +10986,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         GraphTexture viewIrradiance = irradianceBlack;
         // 추적한 Radia 반사 층(37.5o절)이다. 구하지 않으면 null이다.
         GraphTexture viewRadiaReflection{};
+        // 여러 겹 화소의 closure마다의 간접광과 반사다(LayeredSurface 14.2절). 구하지 않은 view는
+        // count가 0이다.
+        LayeredRadiaLighting layeredRadia;
         // voxel 반사(36.4d절 VC6 — 모드 2 Deferred view만, 아니면 검은(α 0) 1×1)다.
         GraphTexture viewSpecular = irradianceBlack;
         // 반투명 GI 볼륨(36.4e절 VC7a — 모드 ≥ 1·볼륨 켬 view만, 아니면 검은 1×1 — 반투명 pass가
@@ -12759,7 +12769,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // surface cache 조명은 이 그래프의 첫 Radia view에서 이미 비췄다.
         const auto addRadiaGather =
             [&](GraphTexture gbufferA, GraphTexture gbufferB, GraphTexture gbufferD,
-                const RadiaReflectionSurface& frontLayer) noexcept -> Result<void> {
+                const RadiaReflectionSurface& frontLayer,
+                const LayeredRadiaSurfaces& surfaces) noexcept -> Result<void> {
             if (captureFaceView || !radiaView) {
                 return Result<void>::Success();
             }
@@ -12787,9 +12798,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             gatherInputs.gbufferD = gbufferD;
             gatherInputs.clearCoatBottomNormal = desc_.clearCoatBottomNormal;
             gatherInputs.velocity = output.velocity;
-            return AddRadiaGather(sceneFrame, buffers, view, gatherInputs, frontLayer,
+            return AddRadiaGather(sceneFrame, buffers, view, gatherInputs, frontLayer, surfaces,
                                   importedTemporalHistory, viewIrradiance, viewRadiaReflection,
-                                  viewRadiaTranslucency);
+                                  layeredRadia, viewRadiaTranslucency);
         };
 
         // Forward+ 화면 AO(30.4절 RS7c2 — HZB 뒤·base pass 앞, prepass 끔이면 없음)다.
@@ -12810,7 +12821,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             if (auto added = addRadiaGather(GraphTexture{}, GraphTexture{}, GraphTexture{},
-                                            RadiaReflectionSurface{});
+                                            RadiaReflectionSurface{}, LayeredRadiaSurfaces{});
                 !added) {
                 return added;
             }
@@ -13042,8 +13053,30 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return added;
             }
 
-            if (auto added =
-                    addRadiaGather(output.gbufferA, output.gbufferB, output.gbufferD, frontLayer);
+            // closure가 둘 이상 보이는 다층 저장 view는 closure마다 구한다(LayeredSurface 14.1절).
+            LayeredRadiaSurfaces layeredSurfaces;
+            const uint32 layeredRadiaClosures =
+                radiaView && !captureFaceView && output.layeredClosures
+                    ? LayeredRadiaClosureCount(output.layeredClosureCount,
+                                               renderer_->Radia().Settings().layeredClosures)
+                    : 1u;
+            if (layeredRadiaClosures > 1) {
+                LayeredRadiaSurfaceInputs surfaceInputs;
+                surfaceInputs.layeredSurface = output.layeredSurface;
+                surfaceInputs.gbuffer = {output.gbufferA, output.gbufferB, output.gbufferD};
+                surfaceInputs.bufferSize = IntVec2(static_cast<int32>(depthDesc.width),
+                                                   static_cast<int32>(depthDesc.height));
+                surfaceInputs.viewRectMin = view.view.viewRectMin;
+                surfaceInputs.viewRectSize = view.view.renderSize;
+                if (auto added = layeredRadiaSurface_.AddPasses(
+                        sceneFrame, surfaceInputs, layeredRadiaClosures, layeredSurfaces);
+                    !added) {
+                    return added;
+                }
+            }
+
+            if (auto added = addRadiaGather(output.gbufferA, output.gbufferB, output.gbufferD,
+                                            frontLayer, layeredSurfaces);
                 !added) {
                 return added;
             }
@@ -13441,9 +13474,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             bool topLightWritten = false;
+            // source의 closure 구간과 간접광으로 그린다(14.3절). 나머지 자리는 여기서 채운다.
             const auto addLayeredLighting = [&](const DeferredLightingShaders& opened,
+                                                const DeferredLightingInputs& source,
                                                 bool reflection) noexcept -> Result<void> {
-                DeferredLightingInputs closures = lighting;
+                DeferredLightingInputs closures = source;
                 closures.layeredSurface = output.layeredSurface;
                 closures.specularProfileAtlas = specularProfileAtlas;
                 closures.layeredLight = roughRefraction ? LayeredLightWithoutTop : LayeredLightAll;
@@ -13470,7 +13505,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 if (output.layeredClosures) {
-                    if (auto added = addLayeredLighting(layeredClosureLighting_, false); !added) {
+                    if (auto added = addLayeredLighting(layeredClosureLighting_, lighting, false);
+                        !added) {
                         return added;
                     }
                 }
@@ -13944,8 +13980,32 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             if (output.layeredClosures) {
-                if (auto added = addLayeredLighting(layeredClosureReflection_, true); !added) {
-                    return added;
+                // closure마다 구한 빛이 있으면 번호마다 한 번 그린다. 그 뒤의 closure와, 구하지
+                // 않은 view는 화면 전체의 빛으로 한 번에 그린다(LayeredSurface 14.3절).
+                for (uint32 index = 0; index < layeredRadia.count; ++index) {
+                    DeferredLightingInputs closure = lighting;
+                    closure.layeredClosureFirst = index;
+                    closure.layeredClosureEnd = index + 1;
+                    closure.screenIndirectIrradiance = layeredRadia.irradiance[index];
+                    closure.layeredIndirect = LayeredIndirectOwnGather;
+                    if (!layeredRadia.reflection[index].IsNull()) {
+                        closure.screenSpaceReflections = layeredRadia.reflection[index];
+                        closure.layeredIndirect |= LayeredIndirectOwnReflection;
+                    }
+
+                    if (auto added = addLayeredLighting(layeredClosureReflection_, closure, true);
+                        !added) {
+                        return added;
+                    }
+                }
+
+                if (layeredRadia.count < output.layeredClosureCount) {
+                    DeferredLightingInputs rest = lighting;
+                    rest.layeredClosureFirst = layeredRadia.count;
+                    if (auto added = addLayeredLighting(layeredClosureReflection_, rest, true);
+                        !added) {
+                        return added;
+                    }
                 }
             }
 

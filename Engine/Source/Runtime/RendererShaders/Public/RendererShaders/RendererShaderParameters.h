@@ -2116,8 +2116,26 @@ struct alignas(16) LayeredVisualizeConstants {
 // LayeredClosureLight.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "LayeredClosureLight", RootConstants)
 struct alignas(16) LayeredClosureLightingConstants {
-    // (더할 빛 LayeredLight* — Shared/LayeredSurfaceLayout.h, 0, 0, 0)이다.
+    // (더할 빛 LayeredLight*, 그릴 closure 번호의 처음과 끝, 묶은 간접광의 뜻 LayeredIndirect* —
+    // Shared/LayeredSurfaceLayout.h)이다.
     shader::ShaderUint4 controls;
+};
+
+// closure 하나를 Radia가 읽는 GBuffer 칸으로 옮기는 PS의 draw 상수와 자원이다(LayeredSurface 14.2절
+// — 엔진 타입 LayeredRadiaSurfacePixel). 자원은 모두 Load로 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "LayeredRadiaSurface", RootConstants)
+struct alignas(16) LayeredRadiaSurfaceConstants {
+    // (closure 번호, 0, 0, 0)이다.
+    shader::ShaderUint4 controls;
+};
+
+ROCKS_SHADER_PARAMETERS(Name = "LayeredRadiaSurfaceResources")
+struct alignas(16) LayeredRadiaSurfaceParameters {
+    GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> layeredSurface;
+    GraphTextureParameter<shader::ShaderTexture2D<>> layeredRadiaGBufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> layeredRadiaGBufferB;
+    // GBuffer D가 있는 view의 퍼뮤테이션만 읽는다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> layeredRadiaGBufferD;
 };
 
 // 겉층의 거친 굴절을 흐리는 PS의 draw 상수와 자원이다(LayeredSurface 11.2절 — 엔진 타입

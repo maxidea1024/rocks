@@ -181,6 +181,7 @@ constexpr char TranslucencyVolumeMarkCopySource[] =
 constexpr char LayeredGBufferResolveSource[] = "/Engine/Private/Layered/LayeredGBufferResolve.rsf";
 constexpr char LayeredRoughRefractionSource[] =
     "/Engine/Private/Layered/LayeredRoughRefraction.rsf";
+constexpr char LayeredRadiaSurfaceSource[] = "/Engine/Private/Layered/LayeredRadiaSurface.rsf";
 constexpr char LayeredVisualizeSource[] = "/Engine/Private/Layered/LayeredVisualize.rsf";
 constexpr char LayeredClosureLightingSource[] =
     "/Engine/Private/Layered/LayeredClosureLighting.rsf";
@@ -2770,6 +2771,27 @@ constexpr shader::ShaderTypeDesc MakeLayeredRoughRefractionPixel() noexcept {
 constexpr shader::ShaderTypeDesc LayeredRoughRefractionPixelDesc =
     MakeLayeredRoughRefractionPixel();
 
+// closure 하나를 Radia의 GBuffer 칸으로 옮기는 PS(LayeredSurface 14.2절 — DeferredLayered만)다.
+constexpr shader::ShaderParameterLayout LayeredRadiaSurfaceLayouts[] = {
+    shader::ShaderParameterLayoutOf<LayeredRadiaSurfaceParameters>(),
+    shader::ShaderParameterLayoutOf<LayeredRadiaSurfaceConstants>()};
+
+constexpr shader::ShaderPermutationDimension LayeredRadiaSurfaceDimensions[] = {
+    shader::ShaderPermutationDimension::Bool("LAYERED_RADIA_CUSTOM_DATA")};
+
+constexpr shader::ShaderTypeDesc MakeLayeredRadiaSurfacePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        LayeredRadiaSurfacePixelType, LayeredRadiaSurfaceSource, "LayeredRadiaSurfacePixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::ShaderRenderPathDeferredLayered;
+    desc.requiredFeatures = shader::ShaderFeatureAdaptiveSurface;
+    desc.parameterLayouts = LayeredRadiaSurfaceLayouts;
+    desc.permutation.dimensions = LayeredRadiaSurfaceDimensions;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc LayeredRadiaSurfacePixelDesc = MakeLayeredRadiaSurfacePixel();
+
 // 표면 저장 시각화 PS(LayeredSurface 13.4절)다. GBuffer 저장 view도 쓴다.
 constexpr shader::ShaderParameterLayout LayeredVisualizeLayouts[] = {
     shader::ShaderParameterLayoutOf<LayeredVisualizeParameters>(),
@@ -3719,6 +3741,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &LayeredClosureLightingPixelDesc,
     &LayeredClosureReflectionPixelDesc,
     &LayeredRoughRefractionPixelDesc,
+    &LayeredRadiaSurfacePixelDesc,
     &LayeredVisualizePixelDesc,
     &TranslucencyVolumeMarkVertexDesc,
     &TranslucencyVolumeMarkPixelDesc,

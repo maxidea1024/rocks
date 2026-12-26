@@ -13,6 +13,7 @@
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/VolumetricCloudShadow.h>
+#include <Shared/LayeredSurfaceLayout.h>
 
 // Deferred 조명 pass의 그래프 쪽이다(Docs/Design/Renderer 7.3절·25.4절 RS2b). 엔진 셰이더
 // FullscreenTriangleVertex·DeferredLightingPixel로 SceneColor에 직접광을 가산한다(깊이 attachment
@@ -25,6 +26,7 @@
 //       ErrorCode::NotFound) { /* Deferred를 쿠킹하지 않았다 — Deferred view는 그리지 않는다 */ }
 //   render::DeferredLightingInputs inputs{...};
 //   render::AddDeferredLightingPass(graph, cache, engineSet, shaders, inputs);
+
 namespace rocks::render {
 
 // 열린 조명 pass 셰이더다.
@@ -95,6 +97,12 @@ struct DeferredLightingInputs {
     // closure 조명이 더하는 빛(LayeredLight* — Shared/LayeredSurfaceLayout.h, LayeredSurface
     // 11.2절)이다. 다른 pass는 읽지 않는다.
     uint32 layeredLight = 0;
+    // closure 조명 pass가 그리는 closure 번호의 구간 [처음, 끝)과, screenIndirectIrradiance와
+    // screenSpaceReflections가 그 closure의 것인가다(LayeredIndirect* — LayeredSurface 14.3절).
+    // 뒤의 것은 반사 pass만 읽고, 0이면 화면 전체의 값에서 어림한다.
+    uint32 layeredClosureFirst = 0;
+    uint32 layeredClosureEnd = LayeredMaxClosures;
+    uint32 layeredIndirect = 0;
     // 참이면 더하기 전에 sceneColor를 0으로 지운다(거친 굴절의 최상층 빛 텍스처를 처음 쓸 때).
     bool clearSceneColor = false;
     // toon profile atlas(ToonShading 5절)다. Toon 조명 PS를 연 pass만 읽는다. 다른 pass에서는

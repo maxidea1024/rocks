@@ -23,6 +23,7 @@
 #include <Renderer/AmbientOcclusionGpu.h>
 #include <Renderer/ClothRecords.h>
 #include <Renderer/LayeredGBufferResolveGpu.h>
+#include <Renderer/LayeredRadiaSurfaceGpu.h>
 #include <Renderer/LayeredRoughRefractionGpu.h>
 #include <Renderer/LayeredSurfaceTargets.h>
 #include <Renderer/CustomDepth.h>
@@ -3098,20 +3099,31 @@ private:
     // 셰이더나 Radia 장면이 없으면 한 번 알리고, 자원이 아직 없는 프레임은 그냥 넘긴다(irradiance와
     // reflection, translucency는 그대로다). 반사 방식이 Radia인 view는 추적한 반사 층(37.5o절)을
     // reflection에 둔다. 간접광 볼륨(37.5p절)을 만들면 translucency에 둔다. frontLayer가 null이
-    // 아니면 그 표면의 반사(37.5r절)도 추적해 볼륨과 함께 담는다.
+    // 아니면 그 표면의 반사(37.5r절)도 추적해 볼륨과 함께 담는다. surfaces.count가 2 이상이면
+    // closure마다의 빛도 구해 closures에 둔다(LayeredSurface 14.2절). 그때 첫 closure의 표면이
+    // inputs의 GBuffer를 대신한다.
     Result<void> AddRadiaGather(const SceneGpuFrame& frame, SceneBuffers& buffers,
                                 const RenderViewResult& view, RadiaProbeInputs& inputs,
                                 const RadiaReflectionSurface& frontLayer,
-                                GraphTexture& importedHistory, GraphTexture& irradiance,
-                                GraphTexture& reflection,
+                                const LayeredRadiaSurfaces& surfaces, GraphTexture& importedHistory,
+                                GraphTexture& irradiance, GraphTexture& reflection,
+                                LayeredRadiaLighting& closures,
                                 RadiaTranslucencyBinding& translucency) noexcept;
     // 반사 방식이 Radia인 Deferred view의 반사를 추적한다(37.5o절 5·6). trace는 화면 probe에 넘긴
-    // 입력이다. surface가 null이 아니면 불투명한 장면 대신 그 표면(앞층)의 반사다. 아닌 view와,
-    // 셰이더가 없는 view(한 번 알린다)는 빈 결과다.
+    // 입력이다. surface가 null이 아니면 불투명한 장면 대신 그 표면(앞층)의 반사다. closure는 이력을
+    // 고르는 closure 번호다(여러 겹이 아니면 0). 아닌 view와, 셰이더가 없는 view(한 번 알린다)는 빈
+    // 결과다.
     Result<RadiaReflectionTargets>
     AddRadiaReflections(const SceneGpuFrame& frame, const SceneBuffers& buffers,
                         const RenderView& view, const RadiaProbeInputs& trace,
-                        const RadiaReflectionSurface& surface) noexcept;
+                        const RadiaReflectionSurface& surface, uint32 closure) noexcept;
+    // 둘째부터의 closure의 간접광과 반사를 구한다(LayeredSurface 14.2절). first는 첫 closure의
+    // 입력이고 probes는 그 결과다.
+    Result<void> AddRadiaClosures(const SceneGpuFrame& frame, const SceneBuffers& buffers,
+                                  const RenderView& view, const RadiaProbeInputs& first,
+                                  const LayeredRadiaSurfaces& surfaces,
+                                  const RadiaProbeTargets& probes,
+                                  RadiaClosureTargets& out) noexcept;
     // 반투명과 볼륨 안개가 읽는 간접광 볼륨(37.5p절)을 만든다. trace는 위와 같다. 설정에서 껐거나
     // 셰이더가 없으면(한 번 알린다) 빈 결과다. frontDepth와 frontReflection은 앞층의 깊이와 그
     // 반사이고, null이면 앞층이 없다.
@@ -3688,6 +3700,8 @@ private:
     GlobalDistanceFieldGpu globalDistanceFields_;
     // Polyte page 버퍼와 표다(Docs/Design/Polyte 4.1절).
     PolyteGpu polyte_;
+    // closure마다의 Radia 표면을 만드는 pass(LayeredSurface 14.2절)다. 해독 PS와 같이 열린다.
+    LayeredRadiaSurfaceGpu layeredRadiaSurface_;
     // 표면 저장 시각화(LayeredSurface 13장)와, 그리지 못하는 까닭을 알렸는가다.
     LayeredVisualizeGpu layeredVisualize_;
     bool layeredVisualizeReported_ = false;

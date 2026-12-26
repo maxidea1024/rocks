@@ -85,6 +85,9 @@ public:
         for (Vec3d& normal : drawn.normals) {
             normal = NormalFront;
         }
+
+        // 단일 전용 배치는 최상층 데이터의 거칠기를 쓴다.
+        drawn.roughness[0] = drawn.topRoughness;
     }
 
     void Header(uint32 layout, uint32 fields) noexcept {
@@ -121,7 +124,12 @@ public:
     void Core(uint32 roughness, uint32 anisotropy = 128, uint32 phase = 128) noexcept {
         Colors(DiffuseOf(closure_));
         Add(F0.code >> 12 | roughness << 8 | anisotropy << 16 | phase << 24);
-        Numbers(LayeredVisualizeRowRoughness, 1, Vec3d(Unorm(roughness, 8), 0.0, 0.0));
+        Roughness(Unorm(roughness, 8));
+    }
+
+    void Roughness(double value) noexcept {
+        drawn_.roughness[closure_] = value;
+        Numbers(LayeredVisualizeRowRoughness, 1, Vec3d(value, 0.0, 0.0));
     }
 
     void Weight(const Vec3d& weight) noexcept {
@@ -166,7 +174,7 @@ void MakeSimple(LayeredVisualizeCase& drawn) noexcept {
     CaseWriter writer(drawn, LayeredKindSimple, "Simple");
     writer.Header(LayeredKindSimple, 153u << 16 | F0High());
     writer.Colors(DiffuseOf(0));
-    writer.Numbers(LayeredVisualizeRowRoughness, 1, Vec3d(0.6, 0.0, 0.0));
+    writer.Roughness(0.6);
     writer.Text(LayeredVisualizeRowF90, "-");
     writer.Text(LayeredVisualizeRowModelValues, "-");
     writer.Finish(1, false);
@@ -330,7 +338,7 @@ void MakeDedicated(LayeredVisualizeCase& drawn, uint32 dedicated) noexcept {
     if (dedicated == LayeredDedicatedClearCoat) {
         // 단어의 거칠기가 아래층의 것이다.
         writer.Add(204u | 127u << 8 | 0x8000u | 128u << 16 | 128u << 24);
-        writer.Numbers(LayeredVisualizeRowRoughness, 1, Vec3d(0.8, 0.0, 0.0));
+        writer.Roughness(0.8);
         writer.Numbers(LayeredVisualizeRowHaze, 2, Vec3d(1.0, drawn.topRoughness, 0.0));
     } else if (dedicated == LayeredDedicatedCloth) {
         writer.Add(255u | 51u << 8 | 0u << 16 | 153u << 24);

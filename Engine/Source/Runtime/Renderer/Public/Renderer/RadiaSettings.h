@@ -170,6 +170,9 @@ struct RadiaSettings {
     // 광선이 가는 가장 먼 거리(PostRadiaSettings::maxTraceDistance)에 곱한다
     // (r.Lumen.TraceDistanceScale).
     float traceDistanceScale = 1.0f;
+    // 다층 저장 view에서 간접광과 반사를 따로 구하는 closure의 최대 수(1–8)다. 1이면 화소마다 한
+    // 번만 구한다(LayeredSurface 14.1절).
+    uint32 layeredClosures = 8;
     RadiaPlacementSettings placement{};
     RadiaVisualizeSettings visualize{};
     RadiaLightingSettings lighting{};

@@ -1,6 +1,6 @@
 # 다층 표면(UE Substrate 전체 대응) 후속 계획
 
-상태: LS0·LS1 끝, LS2는 타일 분류(LS2d)만 남기고 구현(개정 15, 2026-12-24 — 단계는 8.1절), LS3([10장](LayeredSurface/10-Forward.ko.md)), LS4([11장](LayeredSurface/11-Scatter.ko.md)), LS5([12장](LayeredSurface/12-Features.ko.md))와 LS6([13장](LayeredSurface/13-Visualization.ko.md))은 구현, LS7은 계획이다. 담당은 렌더 세션(셰이더·렌더러)과 머티리얼 세션(그래프·번역기)이다.
+상태: LS0·LS1 끝, LS2는 타일 분류(LS2d)만 남기고 구현(개정 15, 2026-12-24 — 단계는 8.1절), LS3([10장](LayeredSurface/10-Forward.ko.md)), LS4([11장](LayeredSurface/11-Scatter.ko.md)), LS5([12장](LayeredSurface/12-Features.ko.md)), LS6([13장](LayeredSurface/13-Visualization.ko.md)), LS7([14장](LayeredSurface/14-Radia.ko.md))은 구현이다. 레이 트레이싱과 패스 트레이싱의 closure는 Radia RD11에서 만든다. 담당은 렌더 세션(셰이더·렌더러)과 머티리얼 세션(그래프·번역기)이다.
 
 ## 1. 목적과 지금 범위
 
@@ -101,7 +101,7 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 | LS4 | 표면 산란, rough refraction(LS-R5) — [11장](LayeredSurface/11-Scatter.ko.md). DBuffer(LS-R4)는 LS2g3에서 끝났고 확률적 조명(LS-R3)은 최적화 단계로 미뤘다 | Renderer 데칼·SSS 단계 |
 | LS5 | glint, specular profile, rough diffuse·haziness·fuzz, Toon(LS-F1–F4) — [12장](LayeredSurface/12-Features.ko.md) | LS2 |
 | LS6 | 시각화(LS-V1) — [13장](LayeredSurface/13-Visualization.ko.md) | LS2 |
-| LS7 | Radia·RT·패스 트레이싱 연결(LS-X1) | 그 기능들의 단계(큰 기능 후속) |
+| LS7 | Radia 연결(LS-X1) — [14장](LayeredSurface/14-Radia.ko.md). RT·패스 트레이싱은 Radia RD11이 맡는다 | 그 기능들의 단계(큰 기능 후속) |
 
 순서는 계획 고정 순서를 따른다. 화면 마일스톤 뒤 렌더러 RS 단계와 머티리얼 SF1–SF3가 먼저다. 이 문서는 그 뒤에 이어지는 후속 단계를 확보해 두는 것이다.
 
@@ -446,3 +446,4 @@ closure를 단어로 묶는 반복문은 펼치지 않는다. 펼치면 closure 
 - 개정 19(2026-12-26): LS5b를 구현했다. 조각 수는 Poisson 근사로 뽑고, 조각 밀도는 칸마다 4워드로 담으며, 번역기가 글린트를 뭉쳐 굽던 자리를 closure의 네 값(밀도·uv·두 미분)으로 바꿨다. 합칠 수 없는 slab은 평균 밀도로 굽는다.
 - 개정 20(2026-12-26): LS5c(specular profile)의 세부를 12.3절에 적었다. profile마다 직접광 표와 환경광 표를 atlas 한 장에 담고, 구울 때는 문맥 값 하나로 색을 읽는다. 결정 LSD42–LSD44를 더했다.
 - 개정 21(2026-12-26): LS6(시각화)의 세부를 [13장](LayeredSurface/13-Visualization.ko.md)에 적었다. 보기는 다섯이고, 속성표의 숫자는 셰이더가 찍는다. 결정 LSD45–LSD49를 더했다.
+- 개정 22(2026-12-26): LS7(Radia)의 세부를 [14장](LayeredSurface/14-Radia.ko.md)에 적었다. 화면 간접광과 추적한 반사를 closure마다 구하고, surface cache의 색은 closure의 무게 합이다. RT와 패스 트레이싱은 Radia RD11로 넘겼다. 결정 LSD50–LSD54를 더했다.

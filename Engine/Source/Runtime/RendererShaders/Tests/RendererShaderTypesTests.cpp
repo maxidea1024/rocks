@@ -164,7 +164,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // Polyte culling CS 다섯(Polyte 5.4.3절 PY5)과 래스터 타입 다섯(5.5절 PY6a)이 더해졌다.
     // Polyte 셰이딩 준비 타입 다섯(6.2.2절 PY7b)과 Overdraw·Fallback 타입 넷(6.5절 PY10b)이
     // 더해졌다.
-    REQUIRE(types.Size() == 450);
+    REQUIRE(types.Size() == 451);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -420,6 +420,17 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(roughLayer->parameterLayouts.Size() == 3);
     CHECK(roughLayer->permutation.dimensions.Size() == 0);
 
+    // closure 하나를 Radia의 GBuffer 칸으로 옮기는 PS(14.2절)다.
+    const shader::ShaderTypeDesc* radiaSurface = FindType("LayeredRadiaSurfacePixel");
+    REQUIRE(radiaSurface != nullptr);
+    CHECK(radiaSurface->renderPaths == shader::ShaderRenderPathDeferredLayered);
+    CHECK(radiaSurface->requiredFeatures == shader::ShaderFeatureAdaptiveSurface);
+    CHECK(radiaSurface->stage == shader::ShaderStagePixel && radiaSurface->flags == 0);
+    CHECK(radiaSurface->parameterLayouts.Size() == 2);
+    REQUIRE(radiaSurface->permutation.dimensions.Size() == 1);
+    CHECK(radiaSurface->permutation.dimensions[0].defineName ==
+          StringView("LAYERED_RADIA_CUSTOM_DATA"));
+
     // 표면 저장 시각화 PS(13.4절)다. 두 저장이 같은 셰이더를 쓴다.
     const shader::ShaderTypeDesc* visualizeLayers = FindType("LayeredVisualizePixel");
     REQUIRE(visualizeLayers != nullptr);
@@ -497,6 +508,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             type->name == StringView("LayeredClosureLightingPixel") ||
             type->name == StringView("LayeredClosureReflectionPixel") ||
             type->name == StringView("LayeredRoughRefractionPixel") ||
+            type->name == StringView("LayeredRadiaSurfacePixel") ||
             type->name == StringView("LayeredVisualizePixel")) {
             return true;
         }
