@@ -15,7 +15,9 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorViewport/EditorViewportProjection.h>
+#include <LevelEditor/LevelEditorIds.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/Commands.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
@@ -32,6 +34,10 @@ namespace {
 constexpr StringView TryoutCheckCubePath = "/Engine/BasicShapes/Cube";
 constexpr StringView TryoutCheckPickFileName = "TryoutEjectedPicking.ppm";
 constexpr StringView TryoutCheckDragFileName = "TryoutEjectedDrag.ppm";
+constexpr StringView TryoutCheckKeepFileName = "TryoutKeepChanges.ppm";
+// 게임에서 Actor를 옮기는 거리(cm)와, 알림이 다 나타날 때까지 그리는 횟수의 상한이다.
+constexpr double TryoutCheckKeepOffset = 25.0;
+constexpr uint32 TryoutCheckKeepDraws = 4;
 // 이동 Z축 화살표 몸통(gizmo 단위)과 끄는 거리(논리 픽셀)다.
 constexpr double TryoutCheckHandleUnits = 79.0;
 constexpr float TryoutCheckDragPixels = -60.0f;
@@ -203,6 +209,102 @@ bool LevelViewportPanel::CheckTryoutEditing(const PanelSelfCheckContext& context
     expect(inGame([&]() noexcept { (void)world->DestroyActor(cube); }) &&
                context.drawFrames.Execute() && document->Selection().Count() == 0,
            "the destroyed cube leaves the selection of the running game");
+    return CheckTryoutKeeping(context) && passed;
+}
+
+bool LevelViewportPanel::CheckTryoutKeeping(const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView what) noexcept {
+        if (!condition) {
+            Log::Error(LogLevelEditor, "Shell self-test check failed: {What}", what);
+            passed = false;
+        }
+
+        return condition;
+    };
+
+    World& game = *worldSource_->GetWorld();
+    WorldDocument& document = *worldSource_->Document();
+    World* const edit = session_.GetWorld();
+    WorldDocument* const edited = session_.Document();
+    if (!expect(edit != nullptr && edited != nullptr && static_cast<bool>(levelCommands_),
+                "the edited level is still open while the game runs")) {
+        return false;
+    }
+
+    // 두 World에 모두 있고 움직일 수 있는 첫 Actor다.
+    const auto rootOf = [](World& world, ObjectHandle actor) noexcept {
+        const auto root =
+            world.With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
+        return root ? root.Value() : ObjectHandle();
+    };
+    const auto locationOf = [](World& world, ObjectHandle root) noexcept {
+        const auto at = world.With<SceneComponent>(
+            root, [](SceneComponent& value) noexcept { return value.WorldLocation(); });
+        return at ? at.Value() : Vec3d();
+    };
+    ObjectHandle playing{};
+    ObjectHandle placedRoot{};
+    edit->ForEachActor([&](ObjectHandle actor) noexcept {
+        const ObjectHandle root = rootOf(*edit, actor);
+        const ObjectHandle counterpart = game.FindActorByEntityId(edit->GetEntityId(actor));
+        const auto movable = game.With<SceneComponent>(
+            rootOf(game, counterpart), [](SceneComponent& value) noexcept {
+                return value.Mobility() == ComponentMobility::Movable;
+            });
+        if (playing.IsNull() && !root.IsNull() && movable && movable.Value()) {
+            playing = counterpart;
+            placedRoot = root;
+        }
+    });
+    if (!expect(!playing.IsNull(), "an actor of the edited level is in the running game")) {
+        return false;
+    }
+
+    const Vec3d before = locationOf(*edit, placedRoot);
+    const ObjectHandle playingRoot = rootOf(game, playing);
+    const ObjectHandle handles[] = {playing};
+    CommandHeader header;
+    header.document = document.Id();
+    bool moved = false;
+    if (document.Gate() != nullptr && document.Gate()->Enter()) {
+        moved = game.With<SceneComponent>(playingRoot,
+                                          [](SceneComponent& value) noexcept {
+                                              return value.SetRelativeLocation(
+                                                  value.RelativeLocation() +
+                                                  Vec3d::UnitZ() * TryoutCheckKeepOffset);
+                                          })
+                    .IsOk();
+        document.Gate()->Leave();
+    }
+
+    expect(moved && worldSource_->Commands()
+                        .Select(header,
+                                SelectionEdit{.mode = SelectionMode::Replace, .handles = handles})
+                        .IsSuccess(),
+           "an actor of the running game is moved and selected");
+    const Vec3d target = locationOf(game, playingRoot);
+    const usize records = edited->History().UndoCount();
+    expect(levelCommands_->IsEnabled(LevelEditorKeepSimulationChangesCommand) &&
+               levelCommands_->Execute(LevelEditorKeepSimulationChangesCommand),
+           "the changes of the running game can be kept");
+    expect((locationOf(*edit, placedRoot) - target).Length() <= TryoutCheckTolerance &&
+               edited->History().UndoCount() == records + 1,
+           "Keep Simulation Changes moves the actor of the edited level");
+    if (context.capture.IsBound()) {
+        bool drawn = true;
+        for (uint32 draw = 0; draw < TryoutCheckKeepDraws; ++draw) {
+            drawn = drawn && context.drawFrames.Execute();
+        }
+
+        expect(drawn && context.capture.Execute(TryoutCheckKeepFileName),
+               "the notification of the kept changes is captured");
+    }
+
+    header.document = edited->Id();
+    expect(session_.Commands().Undo(header).IsSuccess() &&
+               (locationOf(*edit, placedRoot) - before).Length() <= TryoutCheckTolerance,
+           "undo takes the kept changes back");
     return passed;
 }
 

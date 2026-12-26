@@ -7,6 +7,7 @@
 #include "../LevelEditorTryoutKeys.h"
 #include "../Selection/LevelCommandMapping.h"
 #include "../Selection/LevelSelection.h"
+#include "../Selection/SimulationKeeping.h"
 #include "../Viewport/LevelViewportTracker.h"
 
 #include <EditorBackend/Commands/EditCommands.h>
@@ -559,6 +560,12 @@ Result<void> OutlinerView::BuildLevelCommands() noexcept {
                                     .canExecute = canEdit()});
     }
 
+    // 바뀐 값 가져오기다(54.7절).
+    if (browse) {
+        browse = MapKeepSimulationCommand(*list.Value(), allocator_, worldSource_, session_,
+                                          notifications_);
+    }
+
     if (!browse) {
         return browse;
     }
@@ -661,6 +668,15 @@ void OutlinerView::FillMenuSection(OutlinerMenuSection section, ui::MenuBuilder&
 
     if (section == OutlinerMenuSection::ActorOptions) {
         FillActorOptions(menu);
+        return;
+    }
+
+    if (section == OutlinerMenuSection::ActorPreview) {
+        // 도는 게임의 Actor를 골랐을 때만이다. 바뀐 값이 없으면 항목이 꺼진다.
+        if (levelCommands_ && OffersSimulationChanges(worldSource_, session_)) {
+            menu.AddCommand(LevelEditorKeepSimulationChangesCommand, *levelCommands_);
+        }
+
         return;
     }
 

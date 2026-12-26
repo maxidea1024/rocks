@@ -58,5 +58,8 @@ inline constexpr Guid LevelEditorShowAllCommand{LevelEditorCommandDomain, 17};
 // 레벨 viewport의 navmesh 표시를 뒤집는다(Docs/Design/RocksStrata 37.19절 — UE show flag
 // Navigation).
 inline constexpr Guid LevelEditorToggleNavigationCommand{LevelEditorCommandDomain, 18};
+// 도는 게임에서 고른 Actor의 값을 편집 레벨에 남긴다(Docs/Design/RocksStrata 54.7절 — UE
+// FLevelEditorCommands::KeepSimulationChanges).
+inline constexpr Guid LevelEditorKeepSimulationChangesCommand{LevelEditorCommandDomain, 19};
 
 } // namespace rocks::editor

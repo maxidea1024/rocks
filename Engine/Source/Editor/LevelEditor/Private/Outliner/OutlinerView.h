@@ -46,6 +46,7 @@ class EditDocument;
 class EditorAssetSession;
 class EditorCommands;
 class EditorLevelSession;
+class EditorNotifications;
 class EditorWorldSource;
 class EditorWorldView;
 class LevelViewportTracker;
@@ -185,6 +186,12 @@ public:
     // 객체, 셸 수명). 설정 메뉴에 World 고르기가 나온다. null이면 worldSource만 보인다(셸 밖 시험).
     void SetWorldView(EditorWorldView* view) noexcept {
         worldView_ = view;
+    }
+
+    // 셸 알림이다(54.7절 — 값을 가져온 결과, 셸 모듈 수명). Initialize 전에 단다. null이면 로그에만
+    // 남긴다(셸 밖 시험).
+    void SetNotifications(EditorNotifications* notifications) noexcept {
+        notifications_ = notifications;
     }
 
     // 지금 도는 게임의 World를 보이는지다.
@@ -573,6 +580,7 @@ private:
     SharedPtr<EditConfirmToken> editConfirmToken_;
     MenuRegistry* menus_ = nullptr;
     EditorCommands* shellCommands_ = nullptr;
+    EditorNotifications* notifications_ = nullptr;
     ShellExtensions* extensions_ = nullptr;
     LevelViewportTracker* viewports_ = nullptr;
     // 행의 클래스 아이콘이다(TypeId마다 기억한다 — ClassIcon).

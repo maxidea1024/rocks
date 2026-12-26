@@ -52,6 +52,7 @@ namespace rocks::editor {
 class AssetKindRegistry;
 class EditorAssetSession;
 class EditorCommands;
+class EditorNotifications;
 class EditorViewportGizmoGuideView;
 class LevelViewportKeys;
 class EditorLevelSession;
@@ -107,6 +108,8 @@ struct LevelViewportPanelArgs {
     PlacementMenus* placement = nullptr;
     // 도는 게임의 World다(54장 STD371 — null이면 조종을 놓을 수 없다). 패널보다 오래 산다.
     EditorWorldSource* tryoutWorld = nullptr;
+    // 셸 알림이다(54.7절 — null이면 값을 가져온 결과를 로그에만 남긴다). 패널보다 오래 산다.
+    EditorNotifications* notifications = nullptr;
 };
 
 // 레벨 viewport 패널이다(Docs/Design/RocksStrata 37.12절 5 — UE SLevelViewport). 세로로 툴바 줄
@@ -296,6 +299,8 @@ private:
     bool CheckAssetDrop(const PanelSelfCheckContext& context) noexcept;
     // 조종을 놓은 화면에서 게임 Actor를 고르고 옮기는지 본다(54.5절 — 게임 World에 둔 큐브는
     // 지운다).
+    // 놓은 화면의 Keep Simulation Changes 검사다(54.7절). 편집 레벨은 undo로 되돌린다.
+    bool CheckTryoutKeeping(const PanelSelfCheckContext& context) noexcept;
     bool CheckTryoutEditing(const PanelSelfCheckContext& context) noexcept;
     // 적용한 picking 결과가 target개가 될 때까지 셸 프레임을 돌린다. 상한 시간 안에 안 되거나 셸이
     // 그리지 못하면 false다. self-check에서만 쓴다.

@@ -372,26 +372,37 @@ struct EjectedGameView {
         return app.PrepareLayout(ui::Geometry::Root(ViewportPanelFrameSize, {}), 1).IsOk();
     }
 
-    // location에 루트만 있는 Actor를 만든다(실패하면 null).
+    // 게임 World의 location에 루트만 있는 Actor를 만든다(실패하면 null).
     ObjectHandle SpawnActor(const Vec3d& location, ComponentMobility mobility) noexcept {
-        auto actor = game->SpawnActor<Actor>(SpawnParams{});
-        auto root = actor ? game->AddComponent<SceneComponent>(actor.Value())
+        return SpawnActorIn(*game, location, mobility, Guid{});
+    }
+
+    // world에 entity를 Entity ID로 갖는 Actor를 만든다(비면 새 ID).
+    static ObjectHandle SpawnActorIn(World& world, const Vec3d& location,
+                                     ComponentMobility mobility, const Guid& entity) noexcept {
+        SpawnParams params;
+        params.entityGuid = entity;
+        auto actor = world.SpawnActor<Actor>(params);
+        auto root = actor ? world.AddComponent<SceneComponent>(actor.Value())
                           : Result<ObjectHandle>::Failure(actor.Error());
         const bool placed =
             root &&
-            game->With<Actor>(
+            world
+                .With<Actor>(
                     actor.Value(),
                     [&root](Actor& value) noexcept { return value.SetRootComponent(root.Value()); })
                 .IsOk() &&
-            game->With<SceneComponent>(root.Value(),
-                                       [&location](SceneComponent& value) noexcept {
-                                           return value.SetRelativeLocation(location);
-                                       })
+            world
+                .With<SceneComponent>(root.Value(),
+                                      [&location](SceneComponent& value) noexcept {
+                                          return value.SetRelativeLocation(location);
+                                      })
                 .IsOk() &&
-            game->With<SceneComponent>(root.Value(),
-                                       [mobility](SceneComponent& value) noexcept {
-                                           return value.SetMobility(mobility);
-                                       })
+            world
+                .With<SceneComponent>(root.Value(),
+                                      [mobility](SceneComponent& value) noexcept {
+                                          return value.SetMobility(mobility);
+                                      })
                 .IsOk();
         return placed ? actor.Value() : ObjectHandle();
     }
@@ -1292,6 +1303,75 @@ TEST(LevelViewportPanel_MovesActorsOfTheEjectedGame) {
         CHECK(ViewportPanelNear(ViewportPanelWorldLocation(world, keptRoot), Vec3d()));
         CHECK(generic->IsEnabled(GenericRedoCommand) && generic->Execute(GenericRedoCommand));
         CHECK(ViewportPanelWorldLocation(world, keptRoot).x > 1.0);
+    }
+
+    REQUIRE(scene.levels->Close(true));
+}
+
+// 놓은 화면의 K가 고른 Actor의 값을 편집 레벨의 같은 Actor에 남긴다(54.7절 — ST10d4). 기록은 편집
+// 레벨의 것 하나다. 편집 World에 없는 Actor만 골랐거나 다른 값이 없으면 꺼진다.
+TEST(LevelViewportPanel_KeepsTheChangesOfTheGame) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    {
+        EjectedGameView view(env.allocator);
+        REQUIRE(view.Start(env, scene));
+        World& game = *view.game;
+        World& edit = *scene.levels->GetWorld();
+        constexpr Guid entity{0x4B454550ull, 1};
+        const ObjectHandle placed =
+            EjectedGameView::SpawnActorIn(edit, Vec3d(), ComponentMobility::Movable, entity);
+        const ObjectHandle playing =
+            EjectedGameView::SpawnActorIn(game, Vec3d(), ComponentMobility::Movable, entity);
+        const ObjectHandle spawned = view.SpawnActor(Vec3d(), ComponentMobility::Movable);
+        REQUIRE(!placed.IsNull() && !playing.IsNull() && !spawned.IsNull());
+        const ObjectHandle placedRoot = ViewportPanelRoot(edit, placed);
+        const ui::CommandList* const commands = view.panel->LevelCommands();
+        REQUIRE(commands != nullptr);
+        CHECK(commands->IsMapped(LevelEditorKeepSimulationChangesCommand));
+        CHECK(!commands->IsEnabled(LevelEditorKeepSimulationChangesCommand));
+
+        const ObjectHandle onlyPlaying[] = {playing};
+        REQUIRE(view.Select(onlyPlaying));
+        CHECK(!commands->IsEnabled(LevelEditorKeepSimulationChangesCommand));
+        const auto move = [&game](ObjectHandle actor, const Vec3d& to) noexcept {
+            return game
+                .With<SceneComponent>(
+                    ViewportPanelRoot(game, actor),
+                    [&to](SceneComponent& value) noexcept { return value.SetRelativeLocation(to); })
+                .IsOk();
+        };
+        const Vec3d moved(30.0, 40.0, 50.0);
+        REQUIRE(move(playing, moved) && move(spawned, moved));
+        CHECK(commands->IsEnabled(LevelEditorKeepSimulationChangesCommand));
+        const ObjectHandle onlySpawned[] = {spawned};
+        REQUIRE(view.Select(onlySpawned));
+        CHECK(!commands->IsEnabled(LevelEditorKeepSimulationChangesCommand));
+
+        const ObjectHandle both[] = {spawned, playing};
+        REQUIRE(view.Select(both));
+        TransactionHistory& history = scene.levels->Document()->History();
+        const usize gameRecords = view.source.Document()->History().UndoCount();
+        const usize records = history.UndoCount();
+        CHECK(view.panel
+                  ->OnKeyEvent(ui::KeyEvent{.input = input::InputEvent::KeyDown(input::Key::K),
+                                            .chord = {.key = input::Key::K}})
+                  .IsHandled());
+        CHECK(ViewportPanelNear(ViewportPanelRelative(edit, placedRoot).translation, moved));
+        CHECK(history.UndoCount() == records + 1);
+        CHECK(view.source.Document()->History().UndoCount() == gameRecords);
+        CHECK(!commands->IsEnabled(LevelEditorKeepSimulationChangesCommand));
+
+        CommandHeader header;
+        header.document = scene.levels->Document()->Id();
+        CHECK(scene.levels->Commands().Undo(header).IsSuccess());
+        CHECK(ViewportPanelNear(ViewportPanelRelative(edit, placedRoot).translation, Vec3d()));
+
+        // 편집 World를 보이면 가져올 것이 없다.
+        view.viewports.Possess();
+        CHECK(!commands->IsEnabled(LevelEditorKeepSimulationChangesCommand));
     }
 
     REQUIRE(scene.levels->Close(true));

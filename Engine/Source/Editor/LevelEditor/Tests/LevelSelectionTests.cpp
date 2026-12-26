@@ -1,6 +1,7 @@
 #include "../Private/Selection/LevelEditorCommands.h"
 #include "../Private/Selection/LevelSelectMenu.h"
 #include "../Private/Selection/LevelSelection.h"
+#include "../Private/Selection/SimulationKeeping.h"
 
 #include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -10,8 +11,10 @@
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
+#include <EditorBackend/WorldEditing/SimulationChanges.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <Localization/TextContext.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
@@ -389,11 +392,15 @@ TEST(LevelEditorCommands_DefinesSelectionCommands) {
     REQUIRE(editor::DefineLevelEditorCommands(set));
     // 다시 정의해도 그대로다.
     REQUIRE(editor::DefineLevelEditorCommands(set));
-    CHECK(set.Commands().Size() == 18);
+    CHECK(set.Commands().Size() == 19);
     const ui::CommandInfo* navigation = set.Find(editor::LevelEditorToggleNavigationCommand);
     REQUIRE(navigation != nullptr);
     CHECK(navigation->label.SourcePattern() == "Navigation");
     CHECK(navigation->defaults.primary.key == input::Key::P);
+    const ui::CommandInfo* keep = set.Find(editor::LevelEditorKeepSimulationChangesCommand);
+    REQUIRE(keep != nullptr);
+    CHECK(keep->label.SourcePattern() == "Keep Simulation Changes");
+    CHECK(keep->defaults.primary.key == input::Key::K);
     const ui::CommandInfo* none = set.Find(editor::LevelEditorSelectNoneCommand);
     REQUIRE(none != nullptr);
     CHECK(none->label.SourcePattern() == "Unselect All");
@@ -441,6 +448,20 @@ TEST(LevelEditorCommands_DefinesSelectionCommands) {
           "prompt");
     CHECK(edits->defaults.primary.key == input::Key::E && edits->defaults.primary.control &&
           edits->defaults.primary.shift);
+}
+
+// 옮긴 결과를 알리는 글이다(Docs/Design/RocksStrata 54.7절 5).
+TEST(SimulationKeeping_DescribesTheResult) {
+    const auto shown = [](uint32 actors, uint32 properties) noexcept {
+        const Text text = editor::SimulationChangesText(
+            {.actors = actors, .properties = properties}, Text::FromValue("Crate"));
+        auto resolved = ResolveText(text, TextContextSnapshot::Source());
+        return resolved ? Move(resolved.Value()) : ResolvedText();
+    };
+    CHECK(shown(1, 1).value.View() == "Saved state for Crate (1 property)");
+    CHECK(shown(1, 3).value.View() == "Saved state for Crate (3 properties)");
+    CHECK(shown(2, 5).value.View() == "Saved state for 2 actors (5 properties)");
+    CHECK(shown(0, 0).value.View() == "No properties were copied");
 }
 
 TEST(LevelSelectMenu_CanSelectNeedsLevelAndSelection) {

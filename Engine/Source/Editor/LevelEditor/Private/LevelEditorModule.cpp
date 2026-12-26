@@ -75,6 +75,7 @@ Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context,
     panel.Value()->SetWorldView(context.worldView);
     panel.Value()->SetMenus(context.menus);
     panel.Value()->SetCommands(context.commands);
+    panel.Value()->SetNotifications(context.notifications);
     // World 줄이 World Settings 패널을 연다(41장 41.4절 4).
     panel.Value()->SetExtensions(extensions);
     // Actor 줄 더블클릭이 레벨 viewport들을 그 Actor에 맞춘다(37.15절 3).
@@ -136,7 +137,8 @@ MakeLevelViewportPanel(const PanelContext& context,
         .assets = context.assets,
         .kinds = context.kinds,
         .placement = services.placement,
-        .tryoutWorld = context.worldView != nullptr ? &context.worldView->TryoutSource() : nullptr};
+        .tryoutWorld = context.worldView != nullptr ? &context.worldView->TryoutSource() : nullptr,
+        .notifications = context.notifications};
     auto panel = SharedPtr<LevelViewportPanel>::TryMake(context.allocator, context.allocator,
                                                         *context.levels, context.shaper, args);
     if (!panel) {

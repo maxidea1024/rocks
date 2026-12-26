@@ -7,6 +7,7 @@
 #include "../Selection/LevelCommandMapping.h"
 #include "../Selection/LevelEditorCommands.h"
 #include "../Selection/LevelSelection.h"
+#include "../Selection/SimulationKeeping.h"
 #include "LevelViewportFocus.h"
 #include "LevelViewportGizmo.h"
 #include "LevelViewportInteraction.h"
@@ -1138,6 +1139,13 @@ Result<void> LevelViewportPanel::BuildLevelCommands() noexcept {
     }
 
     if (auto mapped = MapLevelCommands(*list.Value(), allocator_, *worldSource_); !mapped) {
+        return mapped;
+    }
+
+    // 조종을 놓은 화면에서 바뀐 값을 가져온다(54.7절).
+    if (auto mapped = MapKeepSimulationCommand(*list.Value(), allocator_, *worldSource_, session_,
+                                               args_.notifications);
+        !mapped) {
         return mapped;
     }
 

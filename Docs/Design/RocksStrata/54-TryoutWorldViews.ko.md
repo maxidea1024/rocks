@@ -1,6 +1,6 @@
 # Rocks Strata — 54. Tryout World 보기와 조종 놓기(ST10d 상세 설계)
 
-개정 10(2026-12-27 — ST10d3 리뷰 반영). 개정 9(2026-12-27 — ST10d3 구현). 개정 8(2026-12-27 — ST10d2b 리뷰 반영). 개정 7(2026-12-27 — ST10d2b 구현). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
+개정 11(2026-12-27 — ST10d4 구현). 개정 10(2026-12-27 — ST10d3 리뷰 반영). 개정 9(2026-12-27 — ST10d3 구현). 개정 8(2026-12-27 — ST10d2b 리뷰 반영). 개정 7(2026-12-27 — ST10d2b 구현). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
 
 ## 54. Tryout World 보기
 
@@ -107,10 +107,11 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 ### 54.7 바뀐 것 가져오기
 
 1. 명령은 `Keep Simulation Changes`(K, `LevelEditor` 셋)다. Tryout World에서 고른 Actor 가운데 편집 World의 짝과 다른 값이 있을 때 켜진다.
-2. Actor와 그 컴포넌트(이름으로 짝지음)의 편집 가능한 필드를 비교해 다른 것만 옮긴다. 월드 변환은 루트의 상대 변환으로 옮긴다.
-3. 다른 Actor를 가리키는 참조는 Guid로 편집 World의 대상을 찾는다. 짝이 없으면 그 필드를 건너뛰고 Info를 남긴다.
+   Outliner와 조종을 놓은 viewport가 받는다. Outliner 문맥 메뉴에서는 도는 게임의 Actor를 골랐을 때만 나오는 `Preview` 묶음(`ActorPreview`, Actor Options 뒤)에 있다. 값을 떠서 비교하므로 켜짐은 메뉴를 열 때와 키를 눌렀을 때만 묻는다.
+2. Actor와 그 컴포넌트(이름으로 짝지음)의 편집 가능한 필드를 비교해 다른 것만 옮긴다. 잠긴 필드는 다른 필드가 함께 바뀌어 풀리면 옮긴다. 붙은 부모가 같으면 상대 변환을 그대로 옮긴다. 부모가 다르거나 편집 쪽이 프리팹 인스턴스의 루트면 월드 자리를 옮긴다.
+3. 다른 Actor를 가리키는 참조는 Entity ID로 편집 World의 대상을 찾는다. 짝이 없으면 그 필드를 건너뛰고 Info를 남긴다.
 4. 편집 문서의 기록 하나(`Keep Simulation Changes`)다. 레벨은 dirty가 된다.
-5. 알림: `Saved state for {Label} ({Count} properties)`, 여럿이면 `Saved state for {Actors} actors ({Count} properties)`, 없으면 `No properties were copied`(실패 표시).
+5. 알림: `Saved state for {Label} ({Count} properties)`, 여럿이면 `Saved state for {Actors} actors ({Count} properties)`, 없으면 `No properties were copied`(실패 표시). 하나면 `1 property`로 쓴다(UE는 늘 properties).
 
 ### 54.8 단계
 
@@ -137,6 +138,7 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 - 스크립트가 중단점에 멈춰 있는 동안에는 Actor를 고를 수 없다(STD382). UE는 이때도 Outliner와 Details를 누를 수 있다. 첫 `BeginPlay`에서 멈추면 패널은 아직 편집 World를 보인다.
 - 기즈모를 끄는 동안 게임도 그 Actor를 움직이면, 마우스가 움직일 때마다 끌기 시작 자리를 기준으로 다시 놓는다. UE는 지금 자리에 움직인 만큼을 더한다. 떨어지거나 움직이는 것을 손에 쥔 듯이 다룰 수 있게 이쪽을 골랐다.
 - Keep Simulation Changes의 애니메이션 저장은 스켈레탈 메시 녹화가 생긴 뒤에 한다.
+- Keep Simulation Changes가 구조체 배열을 옮기면 그 원소 안의 EditorOnly 값은 사라진다. 게임 World에는 그 값이 없고, 원소는 짝을 정할 수 없다.
 
 ### 54.10 개정 이력
 
@@ -152,3 +154,4 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 | 8 | 2026-12-27 | ST10d2b 리뷰 반영: 놓은 동안의 `Play`는 다시 잡음(54.5절 8), 플레이어를 들이는 동안 게임이 연 맵은 다음 프레임으로 미룸(`GameInstance::JoinSpectator`), 구경은 맵을 여는 동안 들어온 플레이어만 |
 | 9 | 2026-12-27 | ST10d3 구현: 놓은 화면의 고르기와 기즈모(54.5절 9), Movable이 아닌 것은 끌 수 없음, 멈춘 동안의 고르기는 열지 않음(STD382) |
 | 10 | 2026-12-27 | ST10d3 리뷰 반영: 화면의 Undo와 Redo가 그 화면의 World로 감, 끄는 동안 사라진 대상만 뺌, 게임이 바꾼 Mobility와 부모를 프레임마다 따라감 |
+| 11 | 2026-12-27 | ST10d4 구현: `KeepSimulationChanges`(EditorBackend), 명령 K, Outliner의 `Preview` 묶음, 결과 알림. 부모가 다르면 월드 자리를 옮김 |
