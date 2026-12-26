@@ -6,6 +6,7 @@
 #include "PlumeModuleBench.h"
 
 #include <Core/Guid.h>
+#include <Platform/Memory.h>
 #include <Plume/ColorCurvePort.generated.h>
 #include <Plume/CurvePort.generated.h>
 #include <Plume/PlumeCurveLutBake.h>
@@ -31,6 +32,30 @@ constexpr usize UeLutCount = 7;
 static_assert(sizeof(CurveUeLuts) / sizeof(CurveUeLuts[0]) == UeLutCount);
 // 엔진 원본 경로를 논리 패키지 경로로 바꾸는 머리다.
 constexpr StringView UeLutPackageRoot = "/Engine/Plume/";
+
+// UE 저장 LUT와 float 반올림 한 단위만큼 다른 기록이다(9.11.9절 규칙으로 가린 원인 — 개정 157).
+// - 셋 모두 가중치 없는 Cubic 구간만 가진 커브다. Linear 키만 가진 나머지 넷은 비트가 같다.
+// - UE 5.8 식(BuildLUT·EvalForTwoKeys·BezierInterp, /fp:precise·FMA 없음)으로 구운 값이 구운
+//   쪽이고, 저장 LUT는 그 패키지를 마지막으로 저장한 빌드의 값이다. 그 빌드의 식은 재현하지
+//   못했다(FMA 축약·double 중간값·Hermite·시간 식 변형 모두 불일치 — 9.11.12절 개정 157).
+// - UE 5.8 에디터는 패키지를 읽을 때 LUT를 키에서 다시 굽고(NiagaraDataInterfaceCurveBase.cpp
+//   Serialize 216 UpdateLUT(true)), 쿠킹은 그 값을 쓴다. 그래서 기준은 다시 구운 값이다.
+// 시험은 이 기록들의 LUT 칸 넷·원소 수가 같고, 값마다 절대 차이가 UeLutRebakeMaxError 이하이며,
+// 다른 값이 하나 이상인지 본다(생성 헤더를 새로 만들어 같아지면 이 테이블에서 뺀다).
+struct UeLutRebake {
+    StringView script;
+    StringView input;
+};
+
+constexpr UeLutRebake UeLutRebakes[] = {
+    {.script = "Modules/Spawn/Location/V2/ShapeLocation", .input = "LatheCurve"},
+    {.script = "Modules/Update/SubUV/V2/SubUVAnimation", .input = "DefaultCurve"},
+    {.script = "Modules/Update/SubUV/V2/SubUVAnimation", .input = "DefaultScaleCurve"},
+};
+
+// 다시 구운 값과 저장 값의 허용 절대 차이다: 2^-23(크기 1 근처 De Casteljau 중간값의 float 반올림
+// 한 단위). 비트 거리로 재면 0 근처 값에서 32 ulp까지 커지므로 절대 차이로 잰다(개정 157).
+constexpr float UeLutRebakeMaxError = 1.0f / 8388608.0f;
 
 // record.script의 고정 id 표 줄이다(없으면 null).
 const PlumeEngineScriptEntry* UeLutEntry(const PlumeCurveUeLut& record) noexcept {
@@ -110,7 +135,24 @@ uint32 UeLutBits(float value) noexcept {
     return plume_compiler_test::FloatBits(value);
 }
 
-// 구운 lut가 record와 비트로 같은가. 다르면 첫 차이를 stderr에 찍는다.
+// record가 UeLutRebakes에 있는가.
+bool UeLutRebaked(const PlumeCurveUeLut& record) noexcept {
+    for (const UeLutRebake& rebake : UeLutRebakes) {
+        if (rebake.script == record.script && rebake.input == record.input) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 두 float의 절대 차이다.
+float UeLutError(float left, float right) noexcept {
+    return left > right ? left - right : right - left;
+}
+
+// 구운 lut가 record와 비트로 같은가(UeLutRebakes 기록은 값마다 절대 차이가 UeLutRebakeMaxError
+// 이하이고 다른 값이 하나 이상). 어긋나면 첫 차이를 stderr에 찍는다.
 bool UeLutSame(const PlumeCurveUeLut& record, const PlumeCurveLut& lut) noexcept {
     const uint32 fields[] = {UeLutBits(lut.minTime), UeLutBits(lut.maxTime),
                              UeLutBits(lut.invTimeRange), UeLutBits(lut.samplesMinusOne)};
@@ -134,14 +176,30 @@ bool UeLutSame(const PlumeCurveUeLut& record, const PlumeCurveLut& lut) noexcept
         return false;
     }
 
+    const bool rebaked = UeLutRebaked(record);
+    usize differing = 0;
     for (usize index = 0; index < record.valueCount; ++index) {
-        if (UeLutBits(lut.values[index]) != record.values[index]) {
+        const uint32 bits = UeLutBits(lut.values[index]);
+        if (bits == record.values[index]) {
+            continue;
+        }
+
+        ++differing;
+        const float stored = platform::BitCast<float>(record.values[index]);
+        if (!rebaked || UeLutError(lut.values[index], stored) > UeLutRebakeMaxError) {
             fprintf(stderr, "%.*s %.*s: LUT value %u is 0x%08X, UE stored 0x%08X\n",
                     static_cast<int>(record.script.ByteCount()), record.script.Data(),
                     static_cast<int>(record.input.ByteCount()), record.input.Data(),
-                    static_cast<uint32>(index), UeLutBits(lut.values[index]), record.values[index]);
+                    static_cast<uint32>(index), bits, record.values[index]);
             return false;
         }
+    }
+
+    if (rebaked && differing == 0) {
+        fprintf(stderr, "%.*s %.*s: LUT now equals UE stored values, remove it from UeLutRebakes\n",
+                static_cast<int>(record.script.ByteCount()), record.script.Data(),
+                static_cast<int>(record.input.ByteCount()), record.input.Data());
+        return false;
     }
 
     return true;
@@ -150,11 +208,14 @@ bool UeLutSame(const PlumeCurveUeLut& record, const PlumeCurveLut& lut) noexcept
 } // namespace
 
 // 원소마다: 고정 id 표의 스크립트를 찾고, 그 판 테이블의 노드 원소가 기록한 class의 객체이며,
-// 그 객체를 구운 LUT(UE 5.8 식 — PUD273)가 UE 저장 값과 비트가 같다.
+// 그 객체를 구운 LUT(UE 5.8 식 — PUD273)가 UE 저장 값과 비트가 같다(UeLutRebakes 기록은 절대
+// 차이 2^-23 이내 — 개정 157).
 TEST(PlumeCurvePort_UeStoredLuts) {
     ModuleBench bench;
     REQUIRE(bench.ready && bench.ImportAll());
+    usize rebaked = 0;
     for (const PlumeCurveUeLut& record : CurveUeLuts) {
+        rebaked += UeLutRebaked(record) ? 1 : 0;
         const PlumeEngineScriptEntry* entry = UeLutEntry(record);
         REQUIRE(entry != nullptr);
         auto node = TryParseGuid(record.node);
@@ -174,6 +235,9 @@ TEST(PlumeCurvePort_UeStoredLuts) {
         CHECK(read);
         CHECK(same);
     }
+
+    // UeLutRebakes의 줄마다 기록이 하나다(오래된 줄이 남지 않음).
+    CHECK(rebaked == sizeof(UeLutRebakes) / sizeof(UeLutRebakes[0]));
 }
 
 // 엔진 스크립트마다 판 테이블 원소 수가 그 스크립트의 기록 수와 같다 — 커브 Input이 없는
