@@ -18,16 +18,16 @@
 #include <Localization/Text.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
 
-// 머티리얼 편집기 창의 함수 호출 노드를 부르는 함수에 맞추는 부분이다(Docs/Design/MaterialEditor
-// 15.1절 MED110).
+// 머티리얼 편집기 창의 함수 호출과 Layer Stack 노드를 쓰는 함수에 맞추는 부분이다
+// (Docs/Design/MaterialEditor 15.1절 MED110·15.9절).
 namespace rocks::editor {
 
 namespace {
 
 constexpr TextLiteral MaterialCallPinsUpdatedText =
     Loc("MaterialEditor.CallPins.Updated",
-        "{Count, plural, one {# function call was} other {# function calls were}} updated to match "
-        "the inputs and outputs of the function");
+        "{Count, plural, one {# node was} other {# nodes were}} updated to match the inputs and "
+        "outputs of the functions");
 
 } // namespace
 
@@ -59,7 +59,8 @@ void MaterialEditorWindow::UpdateCallPins() noexcept {
     const Result<usize> fixed = callPins_->Update(*model_, document_->Revision());
     if (!fixed) {
         Log::Error(LogEditorMaterial,
-                   "The function calls of the material {Asset} could not be updated ({Error})",
+                   "The function inputs and outputs of the material {Asset} could not be updated "
+                   "({Error})",
                    asset_, ErrorCodeName(fixed.Error()));
         return;
     }

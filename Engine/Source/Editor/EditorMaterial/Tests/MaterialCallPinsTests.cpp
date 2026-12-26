@@ -15,6 +15,7 @@ using editor::MaterialCallPins;
 namespace {
 
 constexpr StringView CallType = "Material.FunctionCall";
+constexpr StringView StackType = "Material.LayerStack";
 constexpr Guid NewInput{0x4e46, 1};
 
 // 할당을 한 번 실패시킨다.
@@ -61,6 +62,31 @@ struct CallPinsBench {
                edges.TryPushBack(NodeAssetsBench::Edge(ConstantNode, nodes.Intern("Result"),
                                                        CallNode, nodes.Pin(second))) &&
                tools.Open();
+    }
+
+    // Constant가 stackInputs(저장된 입력) 모두에 이어진 Layer Stack을 더하고 연다.
+    bool OpenStack(Span<const uint64> layers, Span<const uint64> blends,
+                   Span<const StringView> stackInputs) noexcept {
+        NodeAssetsBench& nodes = tools.nodes;
+        const Array<uint8> record = nodes.StackRecord(layers, blends, stackInputs);
+        if (!tools.ok || !tools.Add(0, ConstantNode, "Material.Constant") ||
+            !tools.Add(0, CallNode, nodes.Intern(StackType), record.View())) {
+            return false;
+        }
+
+        for (const StringView name : stackInputs) {
+            String pin(nodes.env.allocator);
+            if (!pin.TryAssign(name) || !pin.TryAppend(" (Vector3)") ||
+                !tools.Wire(0, ConstantNode, "Result", CallNode, pin.View())) {
+                return false;
+            }
+        }
+
+        return tools.Open();
+    }
+
+    bool HasStackInputs(Span<const StringView> names) noexcept {
+        return tools.nodes.HasStackInputs(tools.Stored(CallNode), names);
     }
 
     // 함수의 입력을 kept와 NewInput으로 바꾼다. 저장하지 않은 편집이다.
@@ -270,6 +296,67 @@ TEST(MaterialCallPins_KeepsUnreadableCalls) {
         CHECK(CallPinsBench::SameRecord(changed, bench.tools.Stored(CallNode)));
         CHECK(!bench.pins.HasWork(bench.revision));
     }
+}
+
+// Layer Stack의 입력을 쓸 수 있는 레이어와 혼합에 맞춘다. 없어진 입력의 연결은 함께 끊기고,
+// 되돌리면 연결까지 돌아오며 다시 고치지 않는다.
+TEST(MaterialCallPins_FillsLayerStacks) {
+    CallPinsBench bench;
+    const uint64 layers[] = {FirstFunctionId};
+    const uint64 blends[] = {SecondFunctionId};
+    const StringView stored[] = {"A", "Old"};
+    const StringView filled[] = {"A", "B", "C"};
+    REQUIRE(bench.OpenStack(layers, blends, stored));
+    REQUIRE(bench.pins.HasWork(bench.revision));
+    CHECK(bench.Update() == 1 && bench.HasStackInputs(filled));
+    CHECK(bench.tools.HasWire(ConstantNode, "Result", CallNode, "A (Vector3)"));
+    CHECK(!bench.tools.HasWire(ConstantNode, "Result", CallNode, "Old (Vector3)"));
+    CHECK(bench.tools.Find(CallNode)->retainedPins.IsEmpty());
+    CHECK(bench.Update() == 0 && !bench.pins.HasWork(bench.revision));
+
+    REQUIRE(bench.tools.model->Undo().IsSuccess());
+    ++bench.revision;
+    CHECK(bench.HasStackInputs(stored) && !bench.tools.model->CanUndo());
+    CHECK(bench.tools.HasWire(ConstantNode, "Result", CallNode, "Old (Vector3)"));
+    CHECK(bench.Update() == 0 && bench.HasStackInputs(stored));
+    CHECK(!bench.pins.HasWork(bench.revision));
+}
+
+// 쓸 수 있는 함수 가운데 하나만 바뀌어도 맞춘다. 맞는 입력의 차례만 다르면 그대로 둔다.
+TEST(MaterialCallPins_LayerStacksFollowFunctions) {
+    CallPinsBench bench;
+    const uint64 layers[] = {FirstFunctionId, SecondFunctionId};
+    const StringView stored[] = {"C", "B", "A"};
+    const StringView changed[] = {"A", "C", "New", "Renamed"};
+    REQUIRE(bench.OpenStack(layers, {}, stored));
+    CHECK(bench.Update() == 0 && bench.HasStackInputs(stored));
+    REQUIRE(bench.ChangeFunction(FirstFunctionId, FirstA, "Renamed", FirstResult));
+    REQUIRE(bench.pins.HasWork(bench.revision));
+    CHECK(bench.Update() == 1 && bench.HasStackInputs(changed));
+    CHECK(bench.tools.HasWire(ConstantNode, "Result", CallNode, "C (Vector3)"));
+    CHECK(!bench.tools.HasWire(ConstantNode, "Result", CallNode, "B (Vector3)"));
+}
+
+// 고른 함수가 없는 Layer Stack에 남은 입력은 비운다.
+TEST(MaterialCallPins_ClearsEmptyLayerStacks) {
+    CallPinsBench bench;
+    const StringView stored[] = {"Old"};
+    REQUIRE(bench.OpenStack({}, {}, stored));
+    REQUIRE(bench.pins.HasWork(bench.revision));
+    CHECK(bench.Update() == 1 && bench.HasStackInputs({}));
+    CHECK(bench.tools.document.graphs[0].edges.IsEmpty());
+    CHECK(bench.Update() == 0 && !bench.pins.HasWork(bench.revision));
+}
+
+// 하나라도 읽지 못하면 입력과 연결을 그대로 둔다.
+TEST(MaterialCallPins_KeepsUnreadableLayerStacks) {
+    CallPinsBench bench;
+    const uint64 layers[] = {FirstFunctionId, BrokenFunctionId};
+    const StringView stored[] = {"Old"};
+    REQUIRE(bench.OpenStack(layers, {}, stored));
+    CHECK(bench.Update() == 0 && bench.HasStackInputs(stored));
+    CHECK(bench.tools.HasWire(ConstantNode, "Result", CallNode, "Old (Vector3)"));
+    CHECK(!bench.pins.HasWork(bench.revision));
 }
 
 } // namespace material_call_pins_tests_file

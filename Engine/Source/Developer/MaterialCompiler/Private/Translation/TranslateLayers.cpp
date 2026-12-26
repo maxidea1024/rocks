@@ -37,9 +37,10 @@ struct LayerEntry {
     bool visible = true;
 };
 
-// LayerStack layerInputs 항목 하나다(동적 입력 키와 이름·종류).
+// LayerStack layerInputs 항목 하나다(동적 입력 키와 이름·종류). label은 핀에 보이는 이름이다.
 struct LayerStackInputEntry {
     StringView name;
+    StringView label;
     FunctionInputType type = FunctionInputType::Vector3;
     Name key;
 };
@@ -198,6 +199,8 @@ Result<void> Translator::ExpandLayers(usize index, bool stack) noexcept {
     Array<Guid> availableLayers(scratch);
     Array<Guid> availableBlends(scratch);
     Array<LayerStackInputEntry> layerInputs(scratch);
+    // layerInputs의 label이 이 목록의 글자를 가리킨다.
+    nodegraph::PinList stackPins(scratch);
     Optional<nodegraph::GraphEdge> inputEdge;
     {
         const nodegraph::GraphNode& node = expanded_.nodes[index];
@@ -269,11 +272,10 @@ Result<void> Translator::ExpandLayers(usize index, bool stack) noexcept {
             }
 
             // layerInputs의 동적 입력 키는 노드의 동적 핀 순서다(UE LayerInputs — 19.13.3절).
-            nodegraph::PinList pins(scratch);
             if (read && definition->dynamicPins != nullptr) {
                 const nodegraph::DynamicPinsInput pinsInput{input_.document, expanded_, node,
                                                             input_.names};
-                read = definition->dynamicPins(pinsInput, pins);
+                read = definition->dynamicPins(pinsInput, stackPins);
             }
 
             auto list =
@@ -292,16 +294,16 @@ Result<void> Translator::ExpandLayers(usize index, bool stack) noexcept {
                                 ? element.Value().ReadInteger(
                                       "inputType", static_cast<int64>(FunctionInputType::Vector3))
                                 : Result<int64>::Failure(element.Error());
-                if (!name || !kind || at >= pins.View().Size()) {
+                if (!name || !kind || at >= stackPins.Size()) {
                     read = Result<void>::Failure(!name   ? name.Error()
                                                  : !kind ? kind.Error()
                                                          : ErrorCode::InvalidArgument);
                     break;
                 }
 
-                read = layerInputs.TryPushBack(
-                    LayerStackInputEntry{name.Value(), static_cast<FunctionInputType>(kind.Value()),
-                                         pins.View()[at].key});
+                read = layerInputs.TryPushBack(LayerStackInputEntry{
+                    name.Value(), stackPins.View()[at].displayName,
+                    static_cast<FunctionInputType>(kind.Value()), stackPins.View()[at].key});
             }
         }
 
@@ -535,7 +537,7 @@ Result<void> Translator::ExpandLayers(usize index, bool stack) noexcept {
 
             if (!connected) {
                 const DiagnosticTextPart parts[] = {
-                    DiagnosticWord("LayerStack \""), DiagnosticWord(item.name),
+                    DiagnosticWord("LayerStack \""), DiagnosticWord(item.label),
                     DiagnosticWord("\" input pin must be connected.")};
                 if (auto added = diagnose(parts, true); !added) {
                     return added;

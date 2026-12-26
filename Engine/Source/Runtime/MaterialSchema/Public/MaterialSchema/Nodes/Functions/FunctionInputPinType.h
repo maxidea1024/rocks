@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Optional.h>
+#include <Core/Text/StringView.h>
 #include <MaterialSchema/MaterialPinType.h>
 #include <MaterialSchema/Nodes/Functions/FunctionsNodeEnums.h>
 
@@ -25,5 +26,13 @@ ROCKS_MATERIALSCHEMA_API MaterialPinType FunctionInputPinType(FunctionInputType 
 //   FunctionInputTypeForPin(MaterialPinType::Float2); // FunctionInputType::Vector2
 ROCKS_MATERIALSCHEMA_API Optional<FunctionInputType>
 FunctionInputTypeForPin(MaterialPinType type) noexcept;
+
+// 함수 입력 종류의 표시 이름이다(UE UMaterialExpressionFunctionInput::GetInputTypeDisplayName —
+// 이름은 데이터라 번역하지 않는다). LayerStack의 입력 핀 이름에 붙는다. 모르는 종류면
+// "Unknown"이다.
+//
+// 사용 예:
+//   FunctionInputTypeDisplayName(FunctionInputType::Vector3); // "Vector3"
+ROCKS_MATERIALSCHEMA_API StringView FunctionInputTypeDisplayName(FunctionInputType type) noexcept;
 
 } // namespace rocks::material

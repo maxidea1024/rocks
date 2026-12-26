@@ -173,8 +173,11 @@ TEST(MaterialInstanceErrors_FunctionInstance) {
     EditorPackageSet& set = *bench.nodes.set;
     Allocator& allocator = bench.nodes.env.allocator;
     const ObjectHandle instance = RepresentativeOf(set, FunctionInstanceId);
-    editor::MaterialFunctionInstanceStandIn standIn(
-        allocator, {.packages = set, .instance = instance, .asset = FixedId(FunctionInstanceId)});
+    editor::MaterialFunctionInstanceStandIn standIn(allocator,
+                                                    {.packages = set,
+                                                     .catalog = bench.nodes.catalog,
+                                                     .instance = instance,
+                                                     .asset = FixedId(FunctionInstanceId)});
     REQUIRE(standIn.Refresh());
     const MaterialDiagnosis::Sources sources{.packages = set,
                                              .catalog = bench.nodes.catalog,

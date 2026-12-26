@@ -17,6 +17,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
+#include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <Material/MaterialBase.generated.h>
 #include <Material/MaterialBase.h>
@@ -220,9 +221,11 @@ Result<void> SuggestMaterialInstancePath(EditorAssetSession& session, AssetId pa
         return Result<void>::Failure(path.Error());
     }
 
-    const bool isGame = path.Value().GetMount() == AssetMount::Game;
+    // 고쳐 저장할 수 없는 곳(엔진 콘텐츠)의 부모면 프로젝트 콘텐츠에 만든다.
+    const bool isEditable =
+        IsEditableContentMount(session.Layout(), session.Layout().MountOf(path.Value()));
     String wanted(allocator);
-    Result<void> built = folder.TryAssign(isGame ? path.Value().Directory() : GameMount);
+    Result<void> built = folder.TryAssign(isEditable ? path.Value().Directory() : GameMount);
     for (const StringView part :
          {folder.View(), StringView("/"), path.Value().Name(), InstanceNameSuffix}) {
         if (built) {

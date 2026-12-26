@@ -20,6 +20,7 @@
 #include <MaterialSchema/Nodes/Coordinates/CoordinatesNodeEnums.h>
 #include <MaterialSchema/Nodes/Decals/DecalsNodeEnums.generated.h>
 #include <MaterialSchema/Nodes/Decals/DecalsNodeEnums.h>
+#include <MaterialSchema/Nodes/Functions/FunctionInputPinType.h>
 #include <MaterialSchema/Nodes/Functions/FunctionsNodeEnums.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionsNodeEnums.h>
 #include <MaterialSchema/Nodes/Math/MathNodeEnums.generated.h>
@@ -292,38 +293,10 @@ Result<void> WriteNeuralTitle(const MaterialNodeTitleQuery& query, StringView te
         type.Value() == static_cast<int64>(NeuralIndexType::TextureIndex) ? texture : buffer);
 }
 
-// UE UMaterialExpressionFunctionInput::GetCaption의 TypeNames다.
+// UE UMaterialExpressionFunctionInput::GetCaption의 TypeNames다. External만 표시 이름과 다르다.
 StringView FunctionInputTypeName(FunctionInputType type) noexcept {
-    switch (type) {
-    case FunctionInputType::Scalar:
-        return "Scalar";
-    case FunctionInputType::Vector2:
-        return "Vector2";
-    case FunctionInputType::Vector3:
-        return "Vector3";
-    case FunctionInputType::Vector4:
-        return "Vector4";
-    case FunctionInputType::Texture2D:
-        return "Texture2D";
-    case FunctionInputType::TextureCube:
-        return "TextureCube";
-    case FunctionInputType::Texture2DArray:
-        return "Texture2DArray";
-    case FunctionInputType::Texture3D:
-        return "VolumeTexture";
-    case FunctionInputType::StaticBool:
-        return "StaticBool";
-    case FunctionInputType::MaterialAttributes:
-        return "MaterialAttributes";
-    case FunctionInputType::TextureExternal:
-        return "External";
-    case FunctionInputType::Bool:
-        return "Bool";
-    case FunctionInputType::Surface:
-        return "Surface";
-    }
-
-    return "Unknown";
+    return type == FunctionInputType::TextureExternal ? StringView("External")
+                                                      : FunctionInputTypeDisplayName(type);
 }
 
 // 문서의 이름 있는 재경유 선언 노드다(노드 id는 문서 전체에서 하나다). 없으면 null이다.

@@ -32,6 +32,10 @@
 #include <MaterialSchema/Nodes/Functions/FunctionCallInput.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallOutput.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallOutput.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackInput.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackInput.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackProperties.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackProperties.h>
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.h>
 #include <NodeGraph/GraphMenu.h>
@@ -439,6 +443,24 @@ struct NodeAssetsBench {
             }
         }
 
+        return ApplyEdits(edits);
+    }
+
+    // node의 속성 전체를 properties로 바꾸는 편집을 처리기에 넘기고, 성공하면 문서에 적용한다.
+    Result<void> ChangeRecord(Guid node, Array<uint8>&& properties) noexcept {
+        Array<GraphNodePropertyEdit> edits(env.allocator);
+        GraphNodePropertyEdit edit(env.allocator);
+        edit.place = {.graph = NodeAssetsGraph, .node = node};
+        edit.properties = Move(properties);
+        if (auto added = edits.TryPushBack(Move(edit)); !added) {
+            return added;
+        }
+
+        return ApplyEdits(edits);
+    }
+
+    Result<void> ApplyEdits(Array<GraphNodePropertyEdit>& edits) noexcept {
+        const GraphReadView view = mutator->View();
         GraphCommandList list(env.allocator);
         GraphCommandList after(env.allocator);
         Array<editor::GraphNodeDescriptionEdit> descriptions(env.allocator);
@@ -490,6 +512,75 @@ struct NodeAssetsBench {
         auto bytes = writer.Finish();
         out = bytes ? Move(bytes.Value()) : Array<uint8>(env.allocator);
         return bytes.IsOk();
+    }
+
+    // 쓸 수 있는 레이어와 혼합, Vector3 입력들을 담은 Layer Stack의 Record다.
+    Array<uint8> StackRecord(Span<const uint64> layers, Span<const uint64> blends,
+                             Span<const StringView> inputs) noexcept {
+        NodePropertyWriter writer(env.allocator,
+                                  GeneratedType<material::LayerStackProperties>::Schema());
+        const TypeSchema& inputSchema = GeneratedType<material::LayerStackInput>::Schema();
+        Array<Array<uint8>> records(env.allocator);
+        bool isMade = true;
+        for (const StringView name : inputs) {
+            NodePropertyWriter input(env.allocator, inputSchema);
+            auto bytes = input.WriteText("inputName", name) &&
+                                 input.WriteEnum("inputType", material::FunctionInputType::Vector3)
+                             ? input.Finish()
+                             : Result<Array<uint8>>::Failure(ErrorCode::InvalidArgument);
+            isMade = isMade && bytes && records.TryPushBack(Move(bytes.Value()));
+        }
+
+        isMade = isMade && WriteFunctionList(writer, "availableLayers", layers) &&
+                 WriteFunctionList(writer, "availableBlends", blends) &&
+                 writer.WriteRecordArray("layerInputs", inputSchema, records.View());
+        CHECK(isMade);
+        auto made = writer.Finish();
+        CHECK(made);
+        return made ? Move(made.Value()) : Array<uint8>(env.allocator);
+    }
+
+    bool WriteFunctionList(NodePropertyWriter& writer, StringView field,
+                           Span<const uint64> functions) noexcept {
+        const TypeSchema& schema = GeneratedType<material::MaterialAssetReference>::Schema();
+        Array<Array<uint8>> records(env.allocator);
+        for (const uint64 function : functions) {
+            NodePropertyWriter reference(env.allocator, schema);
+            auto bytes = reference.WriteGuid("assetId", FixedId(function).value)
+                             ? reference.Finish()
+                             : Result<Array<uint8>>::Failure(ErrorCode::InvalidArgument);
+            if (!bytes || !records.TryPushBack(Move(bytes.Value()))) {
+                return false;
+            }
+        }
+
+        return writer.WriteRecordArray(field, schema, records.View()).IsOk();
+    }
+
+    // Layer Stack의 Record가 차례로 names인 Vector3 입력을 갖는지다.
+    bool HasStackInputs(Span<const uint8> properties, Span<const StringView> names) noexcept {
+        auto reader = NodePropertyReader::Open(
+            env.allocator, properties, GeneratedType<material::LayerStackProperties>::Schema());
+        if (!reader) {
+            return false;
+        }
+
+        auto list = reader.Value().OpenStructArray(
+            "layerInputs", GeneratedType<material::LayerStackInput>::Schema());
+        if (!list || list.Value().Count() != names.Size()) {
+            return false;
+        }
+
+        for (usize index = 0; index < names.Size(); ++index) {
+            auto input = list.Value().Element(index);
+            if (!input || input.Value().ReadText("inputName").Value() != names[index] ||
+                input.Value().ReadInteger("inputType", -1).Value() !=
+                    static_cast<int64>(material::FunctionInputType::Vector3)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // Record의 참조 field와 샘플러 종류다.

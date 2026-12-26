@@ -15,6 +15,7 @@
 #include <MaterialSchema/MaterialAssetReferenceField.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.h>
+#include <NodeGraph/GraphDocument.h>
 #include <Object/AssetId.h>
 
 namespace rocks::material {
@@ -28,7 +29,6 @@ namespace rocks::nodegraph {
 class GraphReadView;
 class NodePropertyReader;
 class NodePropertyWriter;
-struct GraphNode;
 struct GraphNodePrepareArgs;
 
 } // namespace rocks::nodegraph
@@ -131,34 +131,41 @@ public:
     Result<void> CollectSamplerFixes(const nodegraph::GraphReadView& view,
                                      Array<PropertyFix>& out) noexcept;
 
-    // 함수 호출 노드 하나다.
+    // 함수의 입출력을 사본으로 담는 노드 하나다. functions는 함수 호출이면 부르는 함수 하나고,
+    // Layer Stack이면 쓸 수 있는 레이어와 혼합 모두다(고른 것이 없으면 비어 있다).
     struct FunctionCall {
+        explicit FunctionCall(Allocator& allocator) noexcept : functions(allocator) {
+        }
+
         Guid graph{};
         Guid node{};
-        AssetId function{};
-
-        friend bool operator==(const FunctionCall&, const FunctionCall&) noexcept = default;
+        Array<AssetId> functions;
     };
 
-    // view의 문서에 있는 함수 호출 노드를 out에 담는다(먼저 비운다). 함수를 고르지 않은 노드는
-    // 뺀다. 속성을 읽지 못하는 노드는 건너뛴다(진단이 알린다). 오류: 할당 실패.
+    // view의 문서에 있는 함수 호출과 Layer Stack 노드를 out에 담는다(먼저 비운다). 함수를 고르지
+    // 않은 호출은 뺀다. 속성을 읽지 못하는 노드는 건너뛴다(진단이 알린다). 오류: 할당 실패.
     Result<void> CollectCalls(const nodegraph::GraphReadView& view,
                               Array<FunctionCall>& out) noexcept;
 
     // 호출 노드 하나를 함수의 지금 입출력과 견준 것이다.
     struct CallPins {
-        explicit CallPins(Allocator& allocator) noexcept : properties(allocator) {
+        explicit CallPins(Allocator& allocator) noexcept
+            : call(allocator), properties(allocator), lostEdges(allocator) {
         }
 
-        FunctionCall call{};
-        // 함수의 지금 입출력을 가리는 값이다. 함수를 읽지 못했으면 0이다.
+        FunctionCall call;
+        // 함수들의 지금 입출력을 가리는 값이다. 함수를 읽지 못했으면 0이다.
         uint64 signature = 0;
         // 고친 뒤의 속성 전체다. 사본이 이미 맞거나 함수를 읽지 못했으면 비어 있다.
         Array<uint8> properties;
+        // properties를 쓰기 전에 끊을 간선이다. Layer Stack에서 없어진 입력의 것이다(UE처럼 연결도
+        // 없앤다). 함수 호출은 비어 있다 — 없어진 핀의 연결이 남은 핀으로 남는다.
+        Array<nodegraph::GraphEdge> lostEdges;
     };
 
-    // functions를 부르는 노드마다 하나씩 out에 담는다(먼저 비운다, Docs/Design/MaterialEditor
-    // 15.1절 MED110). 읽지 못한 함수는 Warning을 한 번 남긴다. 오류: 할당 실패.
+    // functions 가운데 하나라도 쓰는 노드와 함수를 고르지 않은 Layer Stack마다 하나씩 out에
+    // 담는다(먼저 비운다, Docs/Design/MaterialEditor 15.1절 MED110·15.9절). 읽지 못한 함수는
+    // Warning을 한 번 남긴다. 오류: 할당 실패.
     Result<void> CompareCallPins(const nodegraph::GraphReadView& view,
                                  const Array<AssetId>& functions, Array<CallPins>& out) noexcept;
 
@@ -216,11 +223,26 @@ private:
     Result<void> FillAsset(const material::MaterialNodeDefinition& definition,
                            const material::MaterialAssetReferenceField& reference, AssetId asset,
                            StringView typeName, Array<uint8>& properties) noexcept;
-    // node가 함수 호출이면 부르는 함수다(아니면 빈 id).
-    Result<AssetId> ReadCalledFunction(const nodegraph::GraphNode& node) noexcept;
-    // out.call의 노드를 함수의 지금 입출력과 견준다. 오류: 함수를 읽지 못함, 노드가 가질 수 없는
-    // 핀, 할당 실패.
-    Result<void> ComparePins(const nodegraph::GraphNode& node, CallPins& out) noexcept;
+    // node가 함수의 입출력을 담는 노드면 그 함수들을 out.functions에 담고 참이다. 오류: 속성
+    // Record 오류, 할당 실패.
+    Result<bool> ReadCalledFunctions(const nodegraph::GraphNode& node, FunctionCall& out) noexcept;
+    // out.call의 노드 node를 함수의 지금 입출력과 견준다. 실패하게 한 함수가 있으면 failed에
+    // 적는다. 오류: 함수를 읽지 못함, 노드가 가질 수 없는 핀, 할당 실패.
+    Result<void> ComparePins(const nodegraph::GraphReadView& view, const nodegraph::Graph& graph,
+                             const nodegraph::GraphNode& node, CallPins& out,
+                             AssetId& failed) noexcept;
+    // Layer Stack의 properties에 있는 입력을 functions에 맞춘다. 바꿨으면 참이다. signature는
+    // 함수들의 지금 입력을 가리는 값이다. 오류는 ComparePins와 같고, 실패하면 모두 그대로다.
+    Result<bool> MatchLayerStack(const material::MaterialNodeDefinition& definition,
+                                 Span<const AssetId> functions, Array<uint8>& properties,
+                                 uint64& signature, AssetId& failed) noexcept;
+    // 쓸 수 있는 레이어나 혼합이 바뀐 Layer Stack의 입력과 연결을 맞춘다. 함수를 읽지 못하면 입력을
+    // 그대로 둔다(MaterialCallPins가 알리고, 함수가 바뀌면 다시 맞춘다). 오류: 고치는 함수를 다시
+    // 부르게 될 함수 DependencyFailed, 속성 Record 오류, 할당 실패.
+    Result<void> AdjustLayerStack(const material::MaterialNodeDefinition& definition,
+                                  const nodegraph::Graph& graph, const nodegraph::GraphNode& node,
+                                  GraphNodePropertyEdit& edit,
+                                  GraphNodePropertyChange& change) noexcept;
     Result<AssetId> ReadNodeReference(const material::MaterialNodeDefinition& definition,
                                       StringView field, Span<const uint8> properties) noexcept;
     // asset 패키지를 열고 대표 객체를 돌려준다.

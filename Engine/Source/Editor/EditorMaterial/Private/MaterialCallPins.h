@@ -24,7 +24,8 @@ class AppliedAssetReader;
 class GraphViewModel;
 
 // 열린 그래프의 함수 호출 노드를 부르는 함수의 지금 입출력에 맞춘다(Docs/Design/MaterialEditor
-// 15.1절 MED110 — UE UMaterialExpressionMaterialFunctionCall::UpdateFromFunctionResource). 그래프를
+// 15.1절 MED110 — UE UMaterialExpressionMaterialFunctionCall::UpdateFromFunctionResource). Layer
+// Stack의 입력도 쓸 수 있는 레이어와 혼합에 맞춘다(15.9절 — UE ResolveLayerInputs). 그래프를
 // 연 뒤 처음 한 번, 새 호출 노드가 생길 때(붙여 넣기), 그리고 부르는 함수가 바뀔 때마다 본다.
 // 달라진 노드가 있으면 undo 하나인 편집을 한다. 노드마다 마지막으로 맞춘 입출력을 기억하므로,
 // 사용자가 그 편집을 되돌리면 함수의 입출력이 다시 바뀔 때까지 그대로 둔다(함수를 저장하는 것은
@@ -78,15 +79,17 @@ private:
         bool isDue = true;
     };
 
-    // 맞춰 본 호출과 그때 함수의 입출력이다.
+    // 맞춰 본 호출과 그때 쓰던 함수들, 그 함수들의 입출력이다. 둘 다 가리는 값으로만 견준다.
     struct HandledCall {
-        MaterialNodeAssets::FunctionCall call;
+        Guid graph{};
+        Guid node{};
+        uint64 functions = 0;
         uint64 signature = 0;
     };
 
     EditorPackageStamp Stamp(AssetId asset) const noexcept;
     bool HasChanges(const WatchedFunction& watched) const noexcept;
-    // 모델이 부르는 함수만 남기고 새 함수를 더한다. 새 호출이 있는 함수도 다시 맞춰 본다.
+    // 모델이 쓰는 함수만 남기고 새 함수를 더한다. 새 호출이 있는 함수도 다시 맞춰 본다.
     Result<void> Collect(GraphViewModel& model) noexcept;
     Result<void> ReadChain(WatchedFunction& watched) noexcept;
     HandledCall* FindHandled(const MaterialNodeAssets::FunctionCall& call) noexcept;
@@ -110,6 +113,8 @@ private:
     Array<WatchedFunction> watched_;
     // 지운 노드의 것도 남긴다(지우기를 되돌려도 같은 노드다).
     Array<HandledCall> handled_;
+    // 아직 맞춰 보지 않은 호출이 있다. 함수를 고르지 않은 Layer Stack은 watched_에 없다.
+    bool hasNewCalls_ = false;
     // 부르는 함수를 모은 문서 revision이다(0은 아직 모으지 않았다).
     uint64 seenRevision_ = 0;
     // 오류로 멈춘 문서 revision이다(0은 없다).

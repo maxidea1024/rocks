@@ -1,7 +1,6 @@
 #include "AssetBrowserView.h"
 
 #include "../Actions/AssetBrowserActions.h"
-#include "../AssetBrowserGamePath.h"
 #include "../AssetBrowserLog.h"
 #include "AssetBrowserAssetRow.h"
 #include "AssetBrowserCreateMenu.h"
@@ -97,7 +96,7 @@ Result<void> AssetBrowserView::BeginCreate(AssetInlineCreateArgs&& args) noexcep
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (found->pending || args.name.IsEmpty() || !IsAssetBrowserGamePath(found->path.View())) {
+    if (found->pending || args.name.IsEmpty() || !found->IsWritable()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

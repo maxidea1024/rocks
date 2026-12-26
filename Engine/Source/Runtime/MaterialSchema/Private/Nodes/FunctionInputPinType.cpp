@@ -89,4 +89,37 @@ Optional<FunctionInputType> FunctionInputTypeForPin(MaterialPinType type) noexce
     }
 }
 
+StringView FunctionInputTypeDisplayName(FunctionInputType type) noexcept {
+    switch (type) {
+    case FunctionInputType::Scalar:
+        return "Scalar";
+    case FunctionInputType::Vector2:
+        return "Vector2";
+    case FunctionInputType::Vector3:
+        return "Vector3";
+    case FunctionInputType::Vector4:
+        return "Vector4";
+    case FunctionInputType::Texture2D:
+        return "Texture2D";
+    case FunctionInputType::TextureCube:
+        return "TextureCube";
+    case FunctionInputType::Texture2DArray:
+        return "Texture2DArray";
+    case FunctionInputType::Texture3D:
+        return "VolumeTexture";
+    case FunctionInputType::StaticBool:
+        return "StaticBool";
+    case FunctionInputType::MaterialAttributes:
+        return "MaterialAttributes";
+    case FunctionInputType::TextureExternal:
+        return "TextureExternal";
+    case FunctionInputType::Bool:
+        return "Bool";
+    case FunctionInputType::Surface:
+        return "Surface";
+    }
+
+    return "Unknown";
+}
+
 } // namespace rocks::material

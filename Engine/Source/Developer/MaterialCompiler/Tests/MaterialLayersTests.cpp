@@ -550,7 +550,8 @@ TEST(MaterialLayers_LayerStackValidation) {
         MaterialTranslation out(env.allocator);
         REQUIRE(TranslateWithSources(main, &sources, out));
         CHECK(HasMessageAt(out, stack,
-                           "LayerValidation:LayerStack \"Tint\" input pin must be connected."));
+                           "LayerValidation:LayerStack \"Tint (Vector3)\" input pin must be "
+                           "connected."));
     }
 
     {
@@ -762,7 +763,7 @@ TEST(MaterialLayers_LayerStackRules) {
         const LayerSpec specs[] = {{LayerPass, Guid{}}};
         const StringView inputs[] = {"tint"};
         const Guid stack = AddLayerStack(main, specs, tintedAvailable, {}, inputs);
-        main.Connect(AddConstant(main, 0.6f), "Result", stack, "tint");
+        main.Connect(AddConstant(main, 0.6f), "Result", stack, "tint (Vector3)");
         EmitBaseColor(main, stack);
         MaterialTranslation out(env.allocator);
         REQUIRE(TranslateWithSources(main, &sources, out));

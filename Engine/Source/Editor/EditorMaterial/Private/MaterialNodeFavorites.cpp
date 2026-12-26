@@ -32,7 +32,7 @@ Result<void> MaterialNodeFavorites::Set(StringView type, bool isFavorite) noexce
 
     Array<String> next(allocator_);
     StringBuilder<MaterialFavoriteTextBytes> text(allocator_);
-    const Result<void> made = ToggleMaterialName(Types(), type, isFavorite, next, text);
+    Result<void> made = ToggleMaterialName(Types(), type, isFavorite, next, text);
     if (!made) {
         Log::Error(LogEditorMaterial, "The favorite nodes could not be changed ({Error})",
                    ErrorCodeName(made.Error()));

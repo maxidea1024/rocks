@@ -6,6 +6,7 @@
 
 #include "EditorMaterialLog.h"
 #include "Functions/MaterialCallGuard.h"
+#include "Layers/MaterialLayerStackInputs.h"
 #include "MaterialFunctionRelink.h"
 #include "MaterialReferenceCell.h"
 #include "Parameters/MaterialParameterList.h"
@@ -33,6 +34,7 @@
 #include <MaterialSchema/Nodes/Functions/FunctionCallInput.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallOutput.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallOutput.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackInput.h>
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.h>
 #include <NodeGraph/GraphDocument.h>
@@ -266,6 +268,37 @@ Result<bool> HaveSameCallPins(Allocator& allocator, const MaterialNodeDefinition
     return HaveSamePinList(leftReader.Value(), rightReader.Value(), NodeFunctionOutputsField,
                            GeneratedType<material::FunctionCallOutput>::Schema(),
                            NodePinOutputNameField, false);
+}
+
+// 그래프를 가진 함수 객체의 문서를 use에 넘긴다. 오류: 함수가 사라짐, use의 오류.
+template <class Use>
+Result<void> WithFunctionGraph(EditorPackageSet& packages, ObjectHandle function,
+                               Use&& use) noexcept {
+    auto borrow = packages.Registry().Resolve<MaterialFunction>(packages.Access(), function);
+    auto pointer =
+        borrow ? borrow.Value().Get() : Result<MaterialFunction*>::Failure(borrow.Error());
+    return pointer ? use(pointer.Value()->graph) : Result<void>::Failure(pointer.Error());
+}
+
+// 함수들이 주는 입력을 가리는 값이다(0이 아니다). 이름의 대소문자는 가리지 않는다.
+Result<uint64> HashLayerStackInputs(NamePool& names,
+                                    Span<const material::LayerStackInput> inputs) noexcept {
+    uint64 hash = 1;
+    for (const material::LayerStackInput& input : inputs) {
+        uint64 name = 0;
+        if (!input.inputName.IsNone()) {
+            const auto text = names.Acquire(input.inputName);
+            if (!text) {
+                return Result<uint64>::Failure(text.Error());
+            }
+
+            name = HashStringBytesIgnoringAsciiCase(text.Value().View());
+        }
+
+        hash = HashCombine(hash, HashCombine(name, static_cast<uint64>(input.inputType)));
+    }
+
+    return Result<uint64>::Success(hash != 0 ? hash : 1);
 }
 
 } // namespace
@@ -596,16 +629,12 @@ Result<void> MaterialNodeAssets::WriteFunctionPins(AssetId function,
         return Result<void>::Failure(source.Error());
     }
 
-    ObjectRegistry& registry = sources_.packages.Registry();
-    auto borrow = registry.Resolve<MaterialFunction>(sources_.packages.Access(), source.Value());
-    auto pointer =
-        borrow ? borrow.Value().Get() : Result<MaterialFunction*>::Failure(borrow.Error());
-    if (!pointer) {
-        return Result<void>::Failure(pointer.Error());
-    }
-
-    return material::WriteMaterialFunctionCallPins(allocator_, *registry.Names(), sources_.catalog,
-                                                   pointer.Value()->graph, writer);
+    return WithFunctionGraph(sources_.packages, source.Value(),
+                             [&](const nodegraph::GraphDocument& graph) noexcept -> Result<void> {
+                                 return material::WriteMaterialFunctionCallPins(
+                                     allocator_, *sources_.packages.Registry().Names(),
+                                     sources_.catalog, graph, writer);
+                             });
 }
 
 Result<void> MaterialNodeAssets::FillNew(const nodegraph::GraphNodePrepareArgs& args,
@@ -969,22 +998,23 @@ Result<void> MaterialNodeAssets::CollectCalls(const nodegraph::GraphReadView& vi
     out.Clear();
     for (const nodegraph::Graph& graph : view.Document().graphs) {
         for (const nodegraph::GraphNode& node : graph.nodes) {
-            auto function = ReadCalledFunction(node);
-            if (!function) {
-                if (function.Error() == ErrorCode::OutOfMemory) {
-                    return Result<void>::Failure(function.Error());
+            FunctionCall call(allocator_);
+            call.graph = graph.id;
+            call.node = node.id;
+            const auto found = ReadCalledFunctions(node, call);
+            if (!found) {
+                if (found.Error() == ErrorCode::OutOfMemory) {
+                    return Result<void>::Failure(found.Error());
                 }
 
                 continue;
             }
 
-            if (function.Value().IsNull()) {
+            if (!found.Value()) {
                 continue;
             }
 
-            if (auto added = out.TryPushBack(
-                    FunctionCall{.graph = graph.id, .node = node.id, .function = function.Value()});
-                !added) {
+            if (auto added = out.TryPushBack(Move(call)); !added) {
                 return added;
             }
         }
@@ -993,15 +1023,30 @@ Result<void> MaterialNodeAssets::CollectCalls(const nodegraph::GraphReadView& vi
     return Result<void>::Success();
 }
 
-Result<AssetId> MaterialNodeAssets::ReadCalledFunction(const nodegraph::GraphNode& node) noexcept {
+Result<bool> MaterialNodeAssets::ReadCalledFunctions(const nodegraph::GraphNode& node,
+                                                     FunctionCall& out) noexcept {
+    using Out = Result<bool>;
+    const Span<const uint8> properties = node.properties.bytes.View();
     const MaterialNodeDefinition* definition = sources_.catalog.Find(node.type);
+    if (definition != nullptr && IsLayerStackNode(*definition)) {
+        // 고른 것이 없는 Layer Stack도 낸다. 남은 입력이 있으면 비워야 한다.
+        const auto read = ReadLayerStackFunctions(allocator_, properties, out.functions);
+        return read ? Out::Success(true) : Out::Failure(read.Error());
+    }
+
     const MaterialAssetReferenceField* reference = FilledReference(definition);
     if (reference == nullptr || reference->role != MaterialAssetReferenceRole::Function ||
         !HasMaterialNodeField(definition->propertiesSchema(), NodeFunctionInputsField)) {
-        return Result<AssetId>::Success(AssetId{});
+        return Out::Success(false);
     }
 
-    return ReadNodeReference(*definition, reference->field, node.properties.bytes.View());
+    const auto function = ReadNodeReference(*definition, reference->field, properties);
+    if (!function || function.Value().IsNull()) {
+        return function ? Out::Success(false) : Out::Failure(function.Error());
+    }
+
+    const auto added = out.functions.TryPushBack(function.Value());
+    return added ? Out::Success(true) : Out::Failure(added.Error());
 }
 
 Result<void> MaterialNodeAssets::CompareCallPins(const nodegraph::GraphReadView& view,
@@ -1013,27 +1058,44 @@ Result<void> MaterialNodeAssets::CompareCallPins(const nodegraph::GraphReadView&
         return collected;
     }
 
-    Array<AssetId> failed(allocator_);
-    for (const FunctionCall& call : calls) {
-        if (!functions.Contains(call.function)) {
+    const auto usesAny = [](const FunctionCall& call, const Array<AssetId>& of) noexcept {
+        for (const AssetId function : call.functions) {
+            if (of.Contains(function)) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    Array<AssetId> unreadable(allocator_);
+    for (FunctionCall& call : calls) {
+        if (!call.functions.IsEmpty() && !usesAny(call, functions)) {
             continue;
         }
 
         CallPins pins(allocator_);
-        pins.call = call;
-        if (!failed.Contains(call.function)) {
-            const nodegraph::GraphNode& node =
-                *view.FindNode(*view.FindGraph(call.graph), call.node);
-            if (auto compared = ComparePins(node, pins); !compared) {
-                if (compared.Error() == ErrorCode::OutOfMemory) {
-                    return compared;
-                }
+        pins.call = Move(call);
+        if (!usesAny(pins.call, unreadable)) {
+            const nodegraph::Graph& graph = *view.FindGraph(pins.call.graph);
+            const nodegraph::GraphNode& node = *view.FindNode(graph, pins.call.node);
+            AssetId failed{};
+            const Result<void> compared = ComparePins(view, graph, node, pins, failed);
+            if (!compared && compared.Error() == ErrorCode::OutOfMemory) {
+                return Result<void>::Failure(compared.Error());
+            }
 
+            if (!compared && failed.IsNull()) {
+                Log::Warning(LogEditorMaterial,
+                             "The inputs of a {Node} node could not be updated ({Error}); they are "
+                             "unchanged",
+                             sources_.catalog.Find(node.type)->type,
+                             ErrorCodeName(compared.Error()));
+            } else if (!compared) {
                 Log::Warning(LogEditorMaterial,
                              "The inputs and outputs of the material function {Asset} could not be "
-                             "read ({Error}); its calls are unchanged",
-                             call.function.value, ErrorCodeName(compared.Error()));
-                if (auto kept = failed.TryPushBack(call.function); !kept) {
+                             "read ({Error}); the nodes that use it are unchanged",
+                             failed.value, ErrorCodeName(compared.Error()));
+                if (auto kept = unreadable.TryPushBack(failed); !kept) {
                     return kept;
                 }
             }
@@ -1047,25 +1109,52 @@ Result<void> MaterialNodeAssets::CompareCallPins(const nodegraph::GraphReadView&
     return Result<void>::Success();
 }
 
-Result<void> MaterialNodeAssets::ComparePins(const nodegraph::GraphNode& node,
-                                             CallPins& out) noexcept {
+Result<void> MaterialNodeAssets::ComparePins(const nodegraph::GraphReadView& view,
+                                             const nodegraph::Graph& graph,
+                                             const nodegraph::GraphNode& node, CallPins& out,
+                                             AssetId& failed) noexcept {
     const MaterialNodeDefinition& definition = *sources_.catalog.Find(node.type);
     const Span<const uint8> properties = node.properties.bytes.View();
+    Array<uint8> rewritten(allocator_);
+    if (auto copied = rewritten.TryAppend(properties); !copied) {
+        return copied;
+    }
+
+    if (IsLayerStackNode(definition)) {
+        uint64 signature = 0;
+        const auto changed =
+            MatchLayerStack(definition, out.call.functions.View(), rewritten, signature, failed);
+        if (!changed) {
+            return Result<void>::Failure(changed.Error());
+        }
+
+        if (changed.Value()) {
+            if (auto found = AppendLostLayerStackEdges(
+                    allocator_, *sources_.packages.Registry().Names(), definition, rewritten.View(),
+                    view.EdgesInto(graph, node.id), out.lostEdges);
+                !found) {
+                return found;
+            }
+
+            out.properties = Move(rewritten);
+        }
+
+        out.signature = signature;
+        return Result<void>::Success();
+    }
+
+    const AssetId function = out.call.functions[0];
+    failed = function;
     // 핀만 쓴 기록의 해시다(함수가 같으면 노드의 다른 속성과 무관하게 같다).
     NodePropertyWriter pins(allocator_, definition.propertiesSchema());
     Array<uint8> written(allocator_);
-    Result<void> made = WriteFunctionPins(out.call.function, pins);
+    Result<void> made = WriteFunctionPins(function, pins);
     if (made) {
         made = FinishProperties(pins, written);
     }
 
-    Array<uint8> rewritten(allocator_);
     if (made) {
-        made = rewritten.TryAppend(properties);
-    }
-
-    if (made) {
-        made = RewriteFunctionPins(definition, out.call.function, rewritten);
+        made = RewriteFunctionPins(definition, function, rewritten);
     }
 
     if (!made) {
@@ -1087,6 +1176,117 @@ Result<void> MaterialNodeAssets::ComparePins(const nodegraph::GraphNode& node,
     return Result<void>::Success();
 }
 
+Result<bool> MaterialNodeAssets::MatchLayerStack(const MaterialNodeDefinition& definition,
+                                                 Span<const AssetId> functions,
+                                                 Array<uint8>& properties, uint64& signature,
+                                                 AssetId& failed) noexcept {
+    using Out = Result<bool>;
+    NamePool& names = *sources_.packages.Registry().Names();
+    Array<material::LayerStackInput> inputs(allocator_);
+    for (const AssetId function : functions) {
+        auto source = OpenFunction(function);
+        const Result<void> collected =
+            source ? WithFunctionGraph(
+                         sources_.packages, source.Value(),
+                         [&](const nodegraph::GraphDocument& graph) noexcept -> Result<void> {
+                             return material::CollectLayerStackInputs(
+                                 allocator_, names, sources_.catalog, graph, inputs);
+                         })
+                   : Result<void>::Failure(source.Error());
+        if (!collected) {
+            failed = function;
+            return Out::Failure(collected.Error());
+        }
+    }
+
+    const auto hash = HashLayerStackInputs(names, inputs.View());
+    if (!hash) {
+        return Out::Failure(hash.Error());
+    }
+
+    Array<uint8> matched(allocator_);
+    if (auto copied = matched.TryAppend(properties.View()); !copied) {
+        return Out::Failure(copied.Error());
+    }
+
+    auto changed = UpdateLayerStackInputs(allocator_, names, inputs.View(), matched);
+    if (!changed) {
+        return changed;
+    }
+
+    if (changed.Value()) {
+        if (auto checked = CheckCallPins(allocator_, names, definition, matched.View()); !checked) {
+            return Out::Failure(checked.Error());
+        }
+
+        properties = Move(matched);
+    }
+
+    signature = hash.Value();
+    return changed;
+}
+
+Result<void> MaterialNodeAssets::AdjustLayerStack(const MaterialNodeDefinition& definition,
+                                                  const nodegraph::Graph& graph,
+                                                  const nodegraph::GraphNode& node,
+                                                  GraphNodePropertyEdit& edit,
+                                                  GraphNodePropertyChange& change) noexcept {
+    Array<AssetId> before(allocator_);
+    if (auto read = ReadLayerStackFunctions(allocator_, node.properties.bytes.View(), before);
+        !read) {
+        return read;
+    }
+
+    Array<AssetId> after(allocator_);
+    if (auto read = ReadLayerStackFunctions(allocator_, edit.properties.View(), after); !read) {
+        return read;
+    }
+
+    bool isSame = before.Size() == after.Size();
+    for (const AssetId function : after) {
+        if (before.Contains(function)) {
+            continue;
+        }
+
+        isSame = false;
+        if (callGuard_ != nullptr) {
+            if (auto allowed = callGuard_->Check(function); !allowed) {
+                return allowed;
+            }
+        }
+    }
+
+    if (isSame) {
+        return Result<void>::Success();
+    }
+
+    uint64 signature = 0;
+    AssetId failed{};
+    const auto matched =
+        MatchLayerStack(definition, after.View(), edit.properties, signature, failed);
+    if (!matched || !matched.Value()) {
+        return !matched && matched.Error() == ErrorCode::OutOfMemory
+                   ? Result<void>::Failure(matched.Error())
+                   : Result<void>::Success();
+    }
+
+    Array<nodegraph::GraphEdge> lost(allocator_);
+    if (auto found = AppendLostLayerStackEdges(allocator_, change.view.Registry().Names(),
+                                               definition, edit.properties.View(),
+                                               change.view.EdgesInto(graph, node.id), lost);
+        !found) {
+        return found;
+    }
+
+    for (const nodegraph::GraphEdge& edge : lost) {
+        if (auto cut = change.before.Disconnect(graph.id, edge); !cut) {
+            return cut;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> MaterialNodeAssets::Adjust(GraphNodePropertyChange& change) noexcept {
     Array<usize> calls(allocator_);
     for (usize index = 0; index < change.nodes.Size(); ++index) {
@@ -1096,6 +1296,15 @@ Result<void> MaterialNodeAssets::Adjust(GraphNodePropertyChange& change) noexcep
             graph != nullptr ? change.view.FindNode(*graph, edit.place.node) : nullptr;
         const MaterialNodeDefinition* definition =
             node != nullptr ? sources_.catalog.Find(node->type) : nullptr;
+        if (definition != nullptr && IsLayerStackNode(*definition)) {
+            if (auto adjusted = AdjustLayerStack(*definition, *graph, *node, edit, change);
+                !adjusted) {
+                return adjusted;
+            }
+
+            continue;
+        }
+
         const MaterialAssetReferenceField* reference = FilledReference(definition);
         if (reference == nullptr) {
             continue;

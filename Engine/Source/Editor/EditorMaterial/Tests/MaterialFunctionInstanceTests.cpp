@@ -24,6 +24,7 @@ struct StandInRig {
     StandInRig() noexcept
         : standIn(bench.env.allocator,
                   {.packages = *bench.set,
+                   .catalog = bench.catalog,
                    .instance = RepresentativeOf(*bench.set, ChildFunctionInstanceId),
                    .asset = FixedId(ChildFunctionInstanceId),
                    .applied = &bench.applied}) {
