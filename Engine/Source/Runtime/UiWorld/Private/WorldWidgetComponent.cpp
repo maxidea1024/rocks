@@ -273,6 +273,7 @@ Result<void> WorldWidgetComponent::OnRegister() noexcept {
 void WorldWidgetComponent::OnUnregister() noexcept {
     // 보관 타깃은 아래에서 사라진다.
     HideSurface();
+    ReleaseSurfaceMaterial();
     if (auto* widgets = GetWorld().GetSubsystem<WorldWidgetSubsystem>()) {
         widgets->RemoveComponent(Handle());
     }

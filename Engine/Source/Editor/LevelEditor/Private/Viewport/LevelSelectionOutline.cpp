@@ -217,9 +217,10 @@ bool LevelSelectionOutline::CollectDesired(Array<LevelSelectionMark>& out) noexc
                 continue;
             }
 
-            const EditorSelectionMark mark = componentsSelected && !selected_.Contains(component)
-                                                 ? EditorSelectionMark::Subdued
-                                                 : EditorSelectionMark::Selected;
+            const EditorSelectionMark mark = !componentsSelected ? EditorSelectionMark::Selected
+                                             : selected_.Contains(component)
+                                                 ? EditorSelectionMark::SelectedComponent
+                                                 : EditorSelectionMark::Subdued;
             if (auto pushed = out.TryPushBack(LevelSelectionMark{component, mark}); !pushed) {
                 Log::Warning(LogLevelEditor,
                              "The selection outline could not gather components ({Error})",

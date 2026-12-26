@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Object/ClassRef.h>
 #include <Object/SoftObjectRef.h>
+#include <RenderData/RenderMaterialDesc.h>
 #include <UiFramework/Application/Application.h>
 #include <UiWidget/Core/UserWidget.h>
 #include <UiWidget/Core/WidgetAsset.h>
@@ -12,6 +13,10 @@
 #include <UiWorld/WidgetTimingPolicy.h>
 #include <UiWorld/WorldWidgetPlayerView.h>
 #include <WorldIntegration/Components/MeshComponent.h>
+
+namespace rocks {
+class RuntimeMaterialStore;
+}
 
 namespace rocks::ui {
 
@@ -41,7 +46,7 @@ namespace rocks::ui {
 //
 // 머티리얼: 슬롯은 0번 하나다. SetMaterial(0, …)로 바꾸면 그 머티리얼이 그림과 색을 파라미터로
 // 받는다. 이름은 WidgetTexture(알파를 미리 곱한 그림), TintColorAndOpacity, OpacityFromTexture다.
-// 색과 불투명도는 기본값(흰색, 1)이면 넣지 않고 머티리얼의 값을 쓴다.
+// 그 이름이 없는 머티리얼에서는 경고 없이 빠진다.
 // 바꾸지 않으면 BlendMode와 TwoSided로 엔진 머티리얼을 고른다.
 // 스레드: World의 게임 lane 전용이다.
 ROCKS_CLASS(DisplayName = "World Widget", Category = "User Interface")
@@ -182,12 +187,14 @@ public:
     // 면이 장면에 있는지다. 숨겼거나 장면 상태를 만들지 못했으면 거짓이다.
     bool IsSurfaceShown() const noexcept;
 
-    AssetId RenderMaterialAsset(uint32 slot) const noexcept override;
-    // 슬롯 0에 건 것이 없으면 이 컴포넌트가 만든 것이다. 섞는 방법·양면·슬롯의 머티리얼을 바꾸면
-    // 새로 만들어지므로, 넣은 값은 다시 넣는다(UE와 같다). 여러 컴포넌트에 같은 인스턴스를 걸면
-    // 마지막에 그린 위젯이 모두에 보인다.
-    SharedPtr<SceneMaterialInstance> MaterialInstance(uint32 index) const noexcept override;
-    Result<SharedPtr<SceneMaterialInstance>> CreateMaterialInstance(int32 index) noexcept override;
+    // 슬롯 0에 런타임 머티리얼을 건 것이 없으면 이 컴포넌트가 만든 것이다. 여러 컴포넌트에 같은
+    // 런타임 머티리얼을 걸면 마지막에 그린 위젯이 모두에 보인다.
+    SceneMaterialRef RenderMaterial(uint32 slot) const noexcept override;
+    // 슬롯 0은 이 컴포넌트가 그리는 런타임 머티리얼이다(저장되는 override는 source가 있을 때만
+    // 바뀐다). 섞는 방법·양면·슬롯의 머티리얼을 바꾸거나 등록을 해제하면 새로 만들어지므로, 넣은
+    // 값은 다시 넣는다(UE와 같다).
+    Result<RuntimeMaterialId> CreateRuntimeMaterial(int32 index,
+                                                    AssetId source = {}) noexcept override;
     SharedPtr<SceneMesh> RuntimeMesh() const noexcept override;
     usize NumMaterials() const noexcept override {
         return 1;
@@ -205,6 +212,8 @@ public:
     void OnDestroy(EndPlayReason reason) noexcept override;
 
 protected:
+    // 섞는 방법과 양면이 고르는 엔진 머티리얼이다.
+    AssetId MeshSlotMaterial(uint32 slot) const noexcept override;
     Result<void> OnRegister() noexcept override;
     void OnUnregister() noexcept override;
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
@@ -219,9 +228,15 @@ protected:
 #endif
 
 private:
-    // 슬롯 0을 그릴 동적 머티리얼이다. 건 것이 없으면 제 것을 (필요하면 새로) 만든다. 오류: 할당
-    // 실패.
-    Result<SharedPtr<SceneMaterialInstance>> EnsureSurfaceMaterial() noexcept;
+    // World의 런타임 머티리얼 저장소다(렌더 장면이 없으면 null).
+    RuntimeMaterialStore* SurfaceMaterialStore() const noexcept;
+    // 슬롯 0을 그릴 런타임 머티리얼이다. 건 것이 없으면 제 것을 (필요하면 새로) 만든다. 오류: 렌더
+    // 장면이 없으면 NotReady, 할당 실패.
+    Result<RuntimeMaterialId> EnsureSurfaceMaterial() noexcept;
+    // 제 런타임 머티리얼의 사용자를 놓는다(없으면 무동작).
+    void ReleaseSurfaceMaterial() noexcept;
+    // 머티리얼 파라미터 이름을 발급받는다(처음 한 번). 오류: 할당 실패.
+    Result<void> InternSurfaceNames() noexcept;
     // 지금 보이는 면이 모양과 머티리얼에 맞는지다.
     bool IsSurfaceCurrent() const noexcept;
     // 그림과 색을 머티리얼에 넣는다. 오류: 할당 실패.
@@ -244,8 +259,10 @@ private:
     void RefreshShape(bool reshaped) noexcept;
     // RefreshShape에서 충돌을 뺀 것이다(편집 효과는 기반이 body를 다시 만든다).
     void RefreshSurfaceShape(bool reshaped) noexcept;
-    // shownMaterial_과 replacedMaterials_에 넣어 둔 타깃을 뺀다. 같은 인스턴스를 쓰는 다른 위젯이
-    // 넣은 것은 두고 간다.
+    // material에 넣어 둔 타깃을 빼고 사용자를 놓는다. 같은 머티리얼을 쓰는 다른 위젯이 넣은 것은
+    // 두고 간다.
+    void LeaveMaterial(RuntimeMaterialStore& store, RuntimeMaterialId material) noexcept;
+    // shownMaterial_과 replacedMaterials_를 모두 떠난다(LeaveMaterial).
     void ReleaseShownTexture() noexcept;
     // 장면이 그리는 옛 머티리얼에 지금 타깃을 넣고, 더 그리지 않는 것은 타깃을 빼고 놓는다.
     void UpdateReplacedMaterials() noexcept;
@@ -375,12 +392,20 @@ private:
     // 타깃 크기·pivot·모양이 surfaceMesh_를 만든 뒤 바뀌었다.
     ROCKS_NATIVE() bool surfaceMeshStale_ = false;
     // 슬롯 0에 건 것이 없을 때 쓰는 머티리얼과, 지금 그림을 넣어 둔 머티리얼과 그 그림이다.
-    ROCKS_NATIVE() SharedPtr<SceneMaterialInstance> surfaceMaterial_;
-    ROCKS_NATIVE() SharedPtr<SceneMaterialInstance> shownMaterial_;
+    // 셋(surfaceMaterial_, shownMaterial_, replacedMaterials_) 모두 저장소의 사용자를 하나씩
+    // 잡는다.
+    ROCKS_NATIVE() RuntimeMaterialId surfaceMaterial_;
+    // surfaceMaterial_의 부모다. 고른 머티리얼이 이것과 다르면 새로 만든다.
+    ROCKS_NATIVE() AssetId surfaceParent_;
+    ROCKS_NATIVE() RuntimeMaterialId shownMaterial_;
     ROCKS_NATIVE() render::RenderTextureRef shownTexture_ {};
     // 바꾸기 전의 머티리얼이다. 새 머티리얼이 준비될 때까지 장면이 앞 면을 그리므로 타깃을 계속
     // 넣어 준다.
-    ROCKS_NATIVE() Array<SharedPtr<SceneMaterialInstance>> replacedMaterials_;
+    ROCKS_NATIVE() Array<RuntimeMaterialId> replacedMaterials_;
+    // 머티리얼 파라미터 이름이다(InternSurfaceNames).
+    ROCKS_NATIVE() Name textureName_;
+    ROCKS_NATIVE() Name tintName_;
+    ROCKS_NATIVE() Name opacityName_;
 };
 
 ROCKS_UIWORLD_API Result<void> RegisterUiWorldTypes(ModuleRegistration& registration) noexcept;

@@ -48,10 +48,6 @@ public:
                                                      uint32 sparseVolumeTextureCount,
                                                      Allocator& allocator) noexcept;
 
-    // 부모 표와 지금 값, 텍스처 칸 수가 같은 것을 하나 더 만든다(부모 표가 이미 없어도 된다).
-    // 새것의 Version은 0이다. 오류: 할당 실패.
-    Result<DynamicMaterialInstance> TryClone(Allocator& allocator) const noexcept;
-
     DynamicMaterialInstance(DynamicMaterialInstance&& other) noexcept;
     DynamicMaterialInstance& operator=(DynamicMaterialInstance&& other) noexcept;
     DynamicMaterialInstance(const DynamicMaterialInstance&) = delete;

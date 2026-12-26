@@ -10,6 +10,7 @@
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/RenderMaterialTable.h>
+#include <Renderer/RenderTerrainEditorDisplays.h>
 #include <Renderer/TerrainMaterialPick.h>
 
 namespace rocks::render {
@@ -58,9 +59,10 @@ public:
     // 추가 id의 행까지 용량을 확보한다(Apply 전에 부른다 — 실패는 OutOfMemory, 테이블은 그대로).
     Result<void> Reserve(const SceneChangeList& changes) noexcept;
 
-    // 제거 → 추가 → 값 교체 순으로 적용하고 GPU 행이 없는 component의 행을 다시 잡는다(Reserve가
-    // 성공한 뒤에만 부른다). 머티리얼 사용자는 materials에, GPU 행은 gpuScene에 잡고 놓는다. 값
-    // 사본(머티리얼·LOD 머티리얼 번호·mip 높이 차)을 만들지 못하면 그 명령을 버리고 Error다.
+    // 제거 → 추가 → 값 교체 → 편집 선택 표시 → 편집 표시 순으로 적용하고 GPU 행이 없는 component의
+    // 행을 다시 잡는다(Reserve가 성공한 뒤에만 부른다). 머티리얼 사용자는 materials에, GPU 행은
+    // gpuScene에 잡고 놓는다. 값 사본(머티리얼·LOD 머티리얼 번호·mip 높이 차)을 만들지 못하면 그
+    // 명령을 버리고 Error다.
     void Apply(const SceneChangeList& changes, RenderMaterialTable& materials,
                GpuScene& gpuScene) noexcept;
 
@@ -86,6 +88,11 @@ public:
         return rows_[row].gpuRow;
     }
 
+    // 행 id의 generation이다(picking 결과가 지형 id를 만든다 — 45.2.13절).
+    uint32 Generation(uint32 row) const noexcept {
+        return rows_[row].generation;
+    }
+
     // 행 값 revision이다(45.2.9절 — 추가·값 교체마다 테이블 전체 counter에서 새 값을 받는다. 제거·
     // 재추가에도 앞 값으로 돌아가지 않는다). 그림자 캐시 서명이 읽는다.
     uint64 Revision(uint32 row) const noexcept {
@@ -97,16 +104,21 @@ public:
         return rows_[row].negativeDeterminant;
     }
 
-    // 살아 있는 행의 LOD 하나에 쓸 머티리얼을 고른다(45.2.9절 TNR1b3). own은 holeMaterial이 있으면
-    // 그것, 없으면 materials[lodToMaterial[lod]]다. Volume 영역은 Skip(TNR1d — 머티리얼마다 Error
-    // 한 번), 그 밖의 표면이 아닌 영역은 엔진 기본, null은 엔진 기본이고, 고르기는
-    // ChooseSectionMaterial(23.6절)이다. 고른 머티리얼이 투명·물이면 Skip이다(TNR1d — 머티리얼마다
-    // Error 한 번). 대체·대기·기본 없음 로그는 행·목록 번호마다 선택이 바뀔 때 한 번이다(값 교체로
-    // 목록이 바뀌면 처음부터). lod는 lastLodIndex 이하다.
+    // 살아 있는 행의 LOD 하나에 쓸 머티리얼을 고른다(45.2.9절 TNR1b3). own은
+    // materials[lodToMaterial[lod]]다. null, 표면·Volume이 아닌 영역(decal 등),
+    // Terrain 셰이더가 없는 머티리얼은 엔진 기본이고 고르기는 ChooseSectionMaterial(24.6절)이다.
+    // 고른 머티리얼을 어느 pass에 그릴지는 받은 쪽이 traits로 나눈다(45.2.12절 TNR1d2 —
+    // 불투명·마스크, 투명, 물, Volume). 대체·대기·기본 없음 로그는 행·목록 번호마다 선택이 바뀔 때
+    // 한 번이다(값 교체로 목록이 바뀌면 처음부터). lod는 lastLodIndex 이하다.
     //
     // 스레드: 렌더러 lane 전용이다(로그 기억을 바꾼다).
     TerrainMaterialPick ChooseMaterial(uint32 row, uint32 lod,
                                        const RenderMaterialTable& materials) const noexcept;
+
+    // 행의 편집 표시다(45.2.14절 TNR5). editor view를 그리는 쪽만 읽는다.
+    const RenderTerrainEditorDisplays& EditorDisplays() const noexcept {
+        return editorDisplays_;
+    }
 
     RenderTerrainId IdOf(uint32 row) const noexcept {
         return RenderTerrainId{SlotHandle{row, rows_[row].generation}};
@@ -163,18 +175,21 @@ private:
         RenderMaterialVerdict verdict = RenderMaterialVerdict::Skip;
         RenderMaterialReason reason = RenderMaterialReason::NoMaterial;
         SectionMaterialChoice choice = SectionMaterialChoice::Wait;
+        // 고른 것이 하늘 머티리얼이라 그리지 않는지다.
+        bool isSky = false;
     };
 
     struct Row {
         explicit Row(Allocator& allocator) noexcept
             : materials(allocator), lodToMaterial(allocator), mipToMipMaxDeltas(allocator),
-              choices(allocator) {
+              heightBlocks(allocator), choices(allocator) {
         }
 
         TerrainRenderDesc desc;
         Array<RenderMaterialId> materials;
         Array<uint8> lodToMaterial;
         Array<float> mipToMipMaxDeltas;
+        Array<Vec2> heightBlocks;
         // 목록 번호마다(끝 칸은 구멍 머티리얼) 직전 고르기다(ChooseMaterial — const에서 바꾼다).
         mutable Array<MaterialState> choices;
         uint64 revision = 0;
@@ -189,6 +204,9 @@ private:
     };
 
     bool IsLive(RenderTerrainId id) const noexcept;
+    // 편집 표시 하나를 적용한다. 계약에 어긋나면 앞 표시가 남고, 할당하지 못하면 앞 표시도 없앤다.
+    void ApplyEditorDisplay(const RenderTerrainEditorDisplayUpdate& update,
+                            RenderMaterialTable& materials) noexcept;
     void Violation(const char* command, RenderTerrainId id, const char* reason) noexcept;
     // 머티리얼이 모두 살아 있는가(null은 허용)다.
     static bool MaterialsLive(const TerrainRenderDesc& desc,
@@ -202,8 +220,6 @@ private:
     // LOD 그룹·칸을 다시 만든다. 할당 실패면 그룹을 비우고(그리지 않는다) Error, 다음 Apply가 다시
     // 만든다.
     void RebuildLodGroups() noexcept;
-    // 머티리얼마다 한 번 내는 거부 Error다(이미 냈으면 거짓).
-    bool FirstRejection(RenderMaterialId material) const noexcept;
 
     Allocator* allocator_;
     Array<Row> rows_;
@@ -218,8 +234,7 @@ private:
     bool lodGroupsDirty_ = false;
     // 행 값 revision counter다(Revision).
     uint64 revisionCounter_ = 0;
-    // Volume·투명·물로 거부해 Error를 낸 머티리얼이다(머티리얼마다 한 번).
-    mutable Array<RenderMaterialId> rejectedMaterials_;
+    RenderTerrainEditorDisplays editorDisplays_;
 };
 
 } // namespace rocks::render

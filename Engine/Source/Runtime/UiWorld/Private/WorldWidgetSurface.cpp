@@ -1,52 +1,31 @@
 #include <UiWorld/WorldWidgetComponent.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Text/NamePool.h>
+#include <World/World.h>
+#include <WorldIntegration/Materials/RuntimeMaterialStore.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 #include "WidgetSurfaceMaterials.h"
 #include "WidgetSurfaceShape.h"
 
 // WorldWidgetComponent가 장면에 보이는 면이다(Docs/Design/UiToolkit 53.11.7절 UH6e3): 모양의 장면
-// 메시와, 보관 타깃·색을 받는 동적 머티리얼.
+// 메시와, 보관 타깃·색을 받는 런타임 머티리얼.
 namespace rocks::ui {
 
 namespace {
 
 constexpr LogCategory LogWidgetSurface{"UiWorld.WorldWidget"};
-constexpr LinearColor DefaultTint(1.0f, 1.0f, 1.0f, 1.0f);
-constexpr float DefaultOpacityFromTexture = 1.0f;
 
-// 이 이름으로 넣은 값이다(없으면 null).
-const SceneMaterialInstance::Parameter* FindValue(const SceneMaterialInstance& instance,
-                                                  StringView name) noexcept {
-    for (const SceneMaterialInstance::Parameter& parameter : instance.Parameters()) {
-        if (parameter.name.View() == name) {
-            return &parameter;
-        }
-    }
-
-    return nullptr;
+render::RenderHandle LaneHandle(render::RenderTextureRef texture) noexcept {
+    return render::RenderHandle{texture.slot};
 }
 
 // 그림 파라미터가 texture인지다(다른 위젯이 바꿔 넣었으면 거짓).
-bool HoldsTexture(const SceneMaterialInstance& instance,
+bool HoldsTexture(const RuntimeMaterialStore& store, RuntimeMaterialId material, Name parameter,
                   render::RenderTextureRef texture) noexcept {
-    const auto* held = FindValue(instance, WidgetTextureParameter);
-    return held != nullptr && held->usesRenderTexture && held->renderTexture == texture;
-}
-
-// 넣어 둔 texture를 뺀다(다른 위젯이 넣은 것은 둔다).
-void ClearTexture(SceneMaterialInstance& instance, render::RenderTextureRef texture) noexcept {
-    if (HoldsTexture(instance, texture)) {
-        // 이미 있는 값을 바꾸는 것이라 할당하지 않는다.
-        (void)instance.SetTexture(WidgetTextureParameter, AssetId{});
-    }
-}
-
-// 엔진의 불투명 위젯 머티리얼인지다. 불투명도 파라미터가 없다.
-bool IsOpaqueWidgetMaterial(AssetId parent) noexcept {
-    return parent == WidgetSurfaceMaterialId(WidgetBlendMode::Opaque, false) ||
-           parent == WidgetSurfaceMaterialId(WidgetBlendMode::Opaque, true);
+    const RuntimeMaterialValue* held = store.FindValue(material, parameter);
+    return held != nullptr && !texture.IsNull() && held->texture.lane == LaneHandle(texture);
 }
 
 } // namespace
@@ -121,50 +100,112 @@ LinearColor WorldWidgetComponent::SurfaceClearColor() const noexcept {
                        backgroundColor_.b * alpha, alpha);
 }
 
-AssetId WorldWidgetComponent::RenderMaterialAsset(uint32 slot) const noexcept {
-    const AssetId chosen = MeshComponent::RenderMaterialAsset(slot);
-    return chosen.IsNull() && slot == 0 ? WidgetSurfaceMaterialId(blendMode_, twoSided_) : chosen;
+AssetId WorldWidgetComponent::MeshSlotMaterial(uint32 slot) const noexcept {
+    return slot == 0 ? WidgetSurfaceMaterialId(blendMode_, twoSided_) : AssetId{};
 }
 
-SharedPtr<SceneMaterialInstance>
-WorldWidgetComponent::MaterialInstance(uint32 index) const noexcept {
-    SharedPtr<SceneMaterialInstance> chosen = MeshComponent::MaterialInstance(index);
-    return chosen || index != 0 ? chosen : surfaceMaterial_;
+SceneMaterialRef WorldWidgetComponent::RenderMaterial(uint32 slot) const noexcept {
+    const SceneMaterialRef chosen = MeshComponent::RenderMaterial(slot);
+    const bool own = slot == 0 && !chosen.IsRuntime() && !surfaceMaterial_.IsNull() &&
+                     chosen.asset == surfaceParent_;
+    return own ? SceneMaterialRef(surfaceMaterial_) : chosen;
 }
 
-Result<SharedPtr<SceneMaterialInstance>>
-WorldWidgetComponent::CreateMaterialInstance(int32 index) noexcept {
-    return index == 0 ? EnsureSurfaceMaterial() : MeshComponent::CreateMaterialInstance(index);
+Result<RuntimeMaterialId> WorldWidgetComponent::CreateRuntimeMaterial(int32 index,
+                                                                      AssetId source) noexcept {
+    using Created = Result<RuntimeMaterialId>;
+    if (index != 0) {
+        return MeshComponent::CreateRuntimeMaterial(index, source);
+    }
+
+    if (!IsRegistered()) {
+        return Created::Failure(ErrorCode::NotReady);
+    }
+
+    if (!source.IsNull()) {
+        SoftObjectRef<MaterialBase> material(replacedMaterials_.GetAllocator());
+        material.asset = source;
+        if (auto assigned = SetMaterial(0, material); !assigned) {
+            return Created::Failure(assigned.Error());
+        }
+    }
+
+    return EnsureSurfaceMaterial();
 }
 
 SharedPtr<SceneMesh> WorldWidgetComponent::RuntimeMesh() const noexcept {
     return surfaceMesh_;
 }
 
-Result<SharedPtr<SceneMaterialInstance>> WorldWidgetComponent::EnsureSurfaceMaterial() noexcept {
-    using Ensured = Result<SharedPtr<SceneMaterialInstance>>;
-    if (SharedPtr<SceneMaterialInstance> chosen = MeshComponent::MaterialInstance(0)) {
-        surfaceMaterial_.Reset();
-        return Ensured::Success(Move(chosen));
+RuntimeMaterialStore* WorldWidgetComponent::SurfaceMaterialStore() const noexcept {
+    auto* scene = HasWorld() ? GetWorld().GetSubsystem<RenderSceneSubsystem>() : nullptr;
+    return scene != nullptr ? &scene->RuntimeMaterials() : nullptr;
+}
+
+Result<RuntimeMaterialId> WorldWidgetComponent::EnsureSurfaceMaterial() noexcept {
+    using Ensured = Result<RuntimeMaterialId>;
+    RuntimeMaterialStore* store = SurfaceMaterialStore();
+    if (store == nullptr) {
+        return Ensured::Failure(ErrorCode::NotReady);
     }
 
-    const AssetId parent = RenderMaterialAsset(0);
-    if (!surfaceMaterial_ || !(surfaceMaterial_->Parent() == parent)) {
-        auto made = SceneMaterialInstance::TryCreate(parent);
-        if (!made) {
-            return made;
+    const SceneMaterialRef drawn = RenderMaterial(0);
+    if (drawn.IsRuntime()) {
+        if (!(drawn.runtime == surfaceMaterial_)) {
+            ReleaseSurfaceMaterial();
         }
 
-        surfaceMaterial_ = Move(made.Value());
+        return Ensured::Success(drawn.runtime);
     }
 
-    return Ensured::Success(surfaceMaterial_);
+    auto made = store->Create(drawn.asset);
+    if (made) {
+        ReleaseSurfaceMaterial();
+        surfaceMaterial_ = made.Value();
+        surfaceParent_ = drawn.asset;
+    }
+
+    return made;
+}
+
+void WorldWidgetComponent::ReleaseSurfaceMaterial() noexcept {
+    if (RuntimeMaterialStore* store = SurfaceMaterialStore()) {
+        // null 번호는 무동작이다.
+        (void)store->Release(surfaceMaterial_);
+    }
+
+    surfaceMaterial_ = {};
+    surfaceParent_ = {};
 }
 
 bool WorldWidgetComponent::IsSurfaceCurrent() const noexcept {
     return HasSystemState(SystemStateKind::Render) && surfaceMesh_ && !surfaceMeshStale_ &&
-           shownMaterial_ && shownMaterial_ == MaterialInstance(0) &&
-           shownMaterial_->Parent() == RenderMaterialAsset(0);
+           !shownMaterial_.IsNull() && RenderMaterial(0) == SceneMaterialRef(shownMaterial_);
+}
+
+Result<void> WorldWidgetComponent::InternSurfaceNames() noexcept {
+    if (textureName_.IsValid() && !textureName_.IsNone()) {
+        return Result<void>::Success();
+    }
+
+    NamePool* names = GetWorld().Objects().Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto tint = names->TryIntern(WidgetTintParameter);
+    auto opacity = names->TryIntern(WidgetOpacityParameter);
+    auto texture = names->TryIntern(WidgetTextureParameter);
+    if (!tint || !opacity || !texture) {
+        return Result<void>::Failure(!tint      ? tint.Error()
+                                     : !opacity ? opacity.Error()
+                                                : texture.Error());
+    }
+
+    tintName_ = tint.Value();
+    opacityName_ = opacity.Value();
+    textureName_ = texture.Value();
+    return Result<void>::Success();
 }
 
 Result<void> WorldWidgetComponent::ApplySurfaceMaterial() noexcept {
@@ -173,72 +214,96 @@ Result<void> WorldWidgetComponent::ApplySurfaceMaterial() noexcept {
         return Result<void>::Failure(material.Error());
     }
 
-    SceneMaterialInstance& instance = *material.Value();
-    if (auto set =
-            instance.SetRenderTexture(WidgetTextureParameter, surfaceTexture_, surfaceExtent_);
+    if (auto named = InternSurfaceNames(); !named) {
+        return named;
+    }
+
+    // EnsureSurfaceMaterial이 성공했으므로 저장소가 있다.
+    RuntimeMaterialStore& store = *SurfaceMaterialStore();
+    const RuntimeMaterialId id = material.Value();
+    if (auto set = store.SetTexture(
+            id, textureName_, RuntimeMaterialTexture(LaneHandle(surfaceTexture_), surfaceExtent_));
         !set) {
         return set;
     }
 
-    // 앞 머티리얼은 새 머티리얼이 준비될 때까지 장면이 그릴 수 있다. 기억하지 못하면 타깃을 뺀다.
-    if (shownMaterial_ && shownMaterial_ != material.Value() &&
-        !replacedMaterials_.TryPushBack(shownMaterial_)) {
-        ClearTexture(*shownMaterial_, shownTexture_);
+    if (!(shownMaterial_ == id)) {
+        if (auto added = store.AddUser(id); !added) {
+            return added;
+        }
+
+        // 앞 머티리얼은 새 머티리얼이 준비될 때까지 장면이 그릴 수 있다. 기억하지 못하면 타깃을
+        // 뺀다.
+        if (!shownMaterial_.IsNull() && !replacedMaterials_.TryPushBack(shownMaterial_)) {
+            LeaveMaterial(store, shownMaterial_);
+        }
+
+        shownMaterial_ = id;
     }
 
-    shownMaterial_ = Move(material.Value());
     UpdateReplacedMaterials();
     shownTexture_ = surfaceTexture_;
-    // 기본값은 머티리얼에 맡긴다. 그 파라미터가 없는 머티리얼(불투명 머티리얼, 사용자가 건 것)에
-    // 없는 값을 넣어 Warning을 남기지 않는다.
-    if (tintColorAndOpacity_ != DefaultTint ||
-        FindValue(instance, WidgetTintParameter) != nullptr) {
-        if (auto set = instance.SetVector(WidgetTintParameter, tintColorAndOpacity_); !set) {
-            return set;
-        }
+    // 색 파라미터가 없는 머티리얼(불투명 머티리얼, 사용자가 건 것)에는 조용히 넣지 않는다.
+    constexpr bool Optional = true;
+    if (auto set = store.SetVector(id, tintName_, tintColorAndOpacity_, Optional); !set) {
+        return set;
     }
 
     // 저장된 값은 setter를 거치지 않는다.
-    const float opacity = math::Clamp(opacityFromTexture_, 0.0f, 1.0f);
-    if (!IsOpaqueWidgetMaterial(instance.Parent()) &&
-        (opacity != DefaultOpacityFromTexture ||
-         FindValue(instance, WidgetOpacityParameter) != nullptr)) {
-        return instance.SetScalar(WidgetOpacityParameter, opacity);
+    return store.SetScalar(id, opacityName_, math::Clamp(opacityFromTexture_, 0.0f, 1.0f),
+                           Optional);
+}
+
+void WorldWidgetComponent::LeaveMaterial(RuntimeMaterialStore& store,
+                                         RuntimeMaterialId material) noexcept {
+    if (HoldsTexture(store, material, textureName_, shownTexture_)) {
+        (void)store.Clear(material, textureName_);
     }
 
-    return Result<void>::Success();
+    (void)store.Release(material);
 }
 
 void WorldWidgetComponent::ReleaseShownTexture() noexcept {
-    if (shownMaterial_) {
-        ClearTexture(*shownMaterial_, shownTexture_);
-        shownMaterial_.Reset();
+    if (RuntimeMaterialStore* store = SurfaceMaterialStore()) {
+        if (!shownMaterial_.IsNull()) {
+            LeaveMaterial(*store, shownMaterial_);
+        }
+
+        for (const RuntimeMaterialId replaced : replacedMaterials_) {
+            LeaveMaterial(*store, replaced);
+        }
     }
 
-    for (const SharedPtr<SceneMaterialInstance>& replaced : replacedMaterials_) {
-        ClearTexture(*replaced, shownTexture_);
-    }
-
+    shownMaterial_ = {};
     replacedMaterials_.Clear();
     shownTexture_ = {};
 }
 
 void WorldWidgetComponent::UpdateReplacedMaterials() noexcept {
     const auto* scene = HasWorld() ? GetWorld().GetSubsystem<RenderSceneSubsystem>() : nullptr;
+    RuntimeMaterialStore* store = SurfaceMaterialStore();
+    if (scene == nullptr || store == nullptr) {
+        return;
+    }
+
     for (usize index = replacedMaterials_.Size(); index-- > 0;) {
-        SceneMaterialInstance& instance = *replacedMaterials_[index];
+        const RuntimeMaterialId replaced = replacedMaterials_[index];
         // 다시 건 머티리얼은 이미 지금 타깃을 가졌고, 다른 위젯이 바꿔 넣은 것은 그 위젯이 맡는다.
-        const bool ours =
-            replacedMaterials_[index] != shownMaterial_ && HoldsTexture(instance, shownTexture_);
-        if (ours && scene != nullptr && scene->UsesMaterialInstance(instance)) {
-            // 이미 있는 값을 바꾸는 것이라 할당하지 않는다.
-            (void)instance.SetRenderTexture(WidgetTextureParameter, surfaceTexture_,
-                                            surfaceExtent_);
-            continue;
+        const bool ours = !(replaced == shownMaterial_) &&
+                          HoldsTexture(*store, replaced, textureName_, shownTexture_);
+        if (ours && scene->UsesRuntimeMaterial(replaced)) {
+            // 이미 있는 값을 바꾼다. 실패하면(할당) 앞 타깃을 남기지 않고 뺀다.
+            if (store->SetTexture(
+                    replaced, textureName_,
+                    RuntimeMaterialTexture(LaneHandle(surfaceTexture_), surfaceExtent_))) {
+                continue;
+            }
         }
 
-        if (ours) {
-            ClearTexture(instance, shownTexture_);
+        if (replaced == shownMaterial_) {
+            (void)store->Release(replaced);
+        } else {
+            LeaveMaterial(*store, replaced);
         }
 
         (void)replacedMaterials_.TryRemoveAt(index);

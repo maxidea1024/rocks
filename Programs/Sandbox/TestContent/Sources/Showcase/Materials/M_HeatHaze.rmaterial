@@ -5,7 +5,6 @@
   "properties": {
     "usage.vertexInputs": "StaticMesh",
     "traits.blendMode": "Translucent",
-    "traits.usesDistortion": true,
     "traits.refractionMethod": "Offset2D"
   },
   "graph": {

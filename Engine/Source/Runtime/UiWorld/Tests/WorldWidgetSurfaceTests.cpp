@@ -8,7 +8,9 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
+#include <MaterialSchema/MaterialArtifact.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
+#include <MaterialSchema/MaterialTextureKind.h>
 #include <Platform/File.h>
 #include <Platform/Memory.h>
 #include <Projects/EngineDirectory.h>
@@ -171,23 +173,30 @@ TEST(UiWorld_WidgetSurfaceCylinderMesh) {
 
 // 위젯 머티리얼의 파라미터 표를 가진 가짜 부모다.
 struct WidgetMaterialTable {
-    WidgetMaterialTable() noexcept : names(allocator), table(allocator) {
+    WidgetMaterialTable() noexcept : names(allocator), table(allocator), artifacts(allocator) {
         ready = names.Initialize().IsOk() &&
                 Add(MaterialParameterType::Texture, WidgetTextureParameter) &&
                 Add(MaterialParameterType::Vector, WidgetTintParameter) &&
-                Add(MaterialParameterType::Scalar, WidgetOpacityParameter);
+                Add(MaterialParameterType::Scalar, WidgetOpacityParameter) &&
+                artifacts.TryEmplaceBack(allocator).IsOk();
         if (!ready) {
             return;
         }
 
         table[0].texture = 0;
+        material::MaterialTextureSlot slot;
+        slot.source = material::MaterialTextureSource::Parameter;
+        slot.kind = material::MaterialTextureKind::Texture2D;
+        slot.parameter = 0;
+        slot.texture = 0;
+        ready = artifacts[0].textures.TryPushBack(slot).IsOk();
         desc.parameters = table.View();
+        desc.artifacts = artifacts.View();
         desc.referencedTextureCount = 1;
         desc.textures = Span<const render::RenderTextureRef>(&texture, 1);
         desc.textureExtents = Span<const render::RenderTextureExtent>(&extent, 1);
         info.state = MaterialRenderState::Ready;
         info.desc = &desc;
-        info.names = &names;
     }
 
     bool Add(MaterialParameterType type, StringView name) noexcept {
@@ -206,6 +215,7 @@ struct WidgetMaterialTable {
     SystemAllocator allocator;
     NamePool names;
     Array<MaterialParameterInfo> table;
+    Array<material::MaterialArtifact> artifacts;
     render::RenderTextureRef texture{SlotHandle{90, 1}};
     render::RenderTextureExtent extent{4, 4, 1};
     render::RenderMaterialDesc desc;
@@ -232,6 +242,7 @@ struct SurfaceBench {
         desc.context = {0x574944, 6};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         desc.subsystems = Span<const WorldSubsystemType>(subsystems);
+        desc.objects.names = &material.names;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         auto linked =
             UniquePtr<RenderSceneConnection>::TryMake(allocator, allocator, resources, lane);
@@ -249,7 +260,7 @@ struct SurfaceBench {
         }
 
         Publish(MaterialAsset);
-        auto* scene = world->GetSubsystem<RenderSceneSubsystem>();
+        scene = world->GetSubsystem<RenderSceneSubsystem>();
         widgets = world->GetSubsystem<WorldWidgetSubsystem>();
         if (scene == nullptr || widgets == nullptr || !scene->AttachConnection(connection.Get()) ||
             !world->BeginPlay() || !widgets->AttachRenderer(renderer)) {
@@ -324,6 +335,31 @@ struct SurfaceBench {
         return render::RenderTextureRef{renderer.HandleOf(widgets->Resource(component)).slot};
     }
 
+    // 슬롯 0을 그리는 런타임 머티리얼이다(에셋을 그대로 그리면 null 번호).
+    RuntimeMaterialId Material() noexcept {
+        RuntimeMaterialId drawn;
+        (void)Edit([&](WorldWidgetComponent& widget) noexcept {
+            drawn = widget.RenderMaterial(0).runtime;
+            return Result<void>::Success();
+        });
+        return drawn;
+    }
+
+    // 런타임 머티리얼의 부모다(지워졌으면 null).
+    AssetId Parent(RuntimeMaterialId id) const noexcept {
+        const RuntimeMaterialStore::Record* record = scene->RuntimeMaterials().Find(id);
+        return record != nullptr ? record->parent : AssetId{};
+    }
+
+    // 런타임 머티리얼에 넣어 둔 위젯 타깃이다(없거나 머티리얼이 지워졌으면 null).
+    render::RenderTextureRef Held(RuntimeMaterialId id) noexcept {
+        auto name = material.names.TryIntern(WidgetTextureParameter);
+        const RuntimeMaterialValue* value =
+            name ? scene->RuntimeMaterials().FindValue(id, name.Value()) : nullptr;
+        return value != nullptr ? render::RenderTextureRef{value->texture.lane.slot}
+                                : render::RenderTextureRef{};
+    }
+
     // 장면에 있는 면의 타깃이다(없으면 null).
     render::RenderTextureRef Shown() noexcept {
         render::RenderTextureRef shown;
@@ -347,6 +383,7 @@ struct SurfaceBench {
     UiDrawBuffer buffer;
     UniquePtr<RenderSceneConnection> connection;
     UniquePtr<World> world;
+    RenderSceneSubsystem* scene = nullptr;
     WorldWidgetSubsystem* widgets = nullptr;
     ObjectHandle actor;
     ObjectHandle component;
@@ -467,12 +504,13 @@ TEST(UiWorld_WidgetSurfaceLeavesWithItsComponent) {
     REQUIRE(bench.Frame() != nullptr);
     REQUIRE(bench.Frame() != nullptr);
     REQUIRE(bench.connection->LiveSceneMeshes() == 1);
+    const RuntimeMaterialId material = bench.Material();
+    REQUIRE(!bench.Parent(material).IsNull());
     REQUIRE(bench.world->DestroyComponent(bench.component));
     const render::SceneChangeList* changes = bench.Frame();
     REQUIRE(changes != nullptr);
     CHECK(changes->removes.Size() == 1 && changes->meshRemoves.Size() == 1);
-    CHECK(bench.connection->LiveSceneMeshes() == 0 &&
-          bench.connection->LiveMaterialInstances() == 0);
+    CHECK(bench.connection->LiveSceneMeshes() == 0 && bench.Parent(material).IsNull());
 }
 
 // 다시 그리기를 부탁하지 않는 위젯도 숨었다가 돌아오면 다음 프레임에 장면에 있다. 한 프레임 안에서
@@ -623,39 +661,36 @@ TEST(UiWorld_WidgetSurfaceIsNotDrawnWhileDestroyed) {
     SurfaceBench bench;
     REQUIRE(bench.ready);
     REQUIRE(bench.Frame() != nullptr);
-    SharedPtr<SceneMaterialInstance> instance;
-    REQUIRE(bench.Edit([&](WorldWidgetComponent& widget) noexcept {
-        instance = widget.MaterialInstance(0);
-        return widget.SetDrawSize({60, 20});
-    }));
-    REQUIRE(instance && instance->Parameters().Size() == 1);
-    CHECK(instance->Parameters()[0].usesRenderTexture);
+    const RuntimeMaterialId material = bench.Material();
+    REQUIRE(bench.Edit(
+        [](WorldWidgetComponent& widget) noexcept { return widget.SetDrawSize({60, 20}); }));
+    REQUIRE(!bench.Held(material).IsNull());
     REQUIRE(bench.world->DestroyComponent(bench.component));
     bench.buffer.Clear();
     auto drawn = bench.widgets->Draw(++bench.frame, bench.buffer);
     REQUIRE(drawn);
     CHECK(drawn.Value() == 0 && bench.buffer.PendingPassCount() == 0);
-    CHECK(!instance->Parameters()[0].usesRenderTexture);
+    CHECK(bench.Held(material).IsNull());
     const render::SceneChangeList* changes = bench.Frame();
     REQUIRE(changes != nullptr);
     CHECK(changes->removes.Size() == 1);
 }
 
-// 두 위젯이 같은 인스턴스를 쓰면 마지막에 그린 것이 모두에 보인다. 다른 위젯을 숨겨도 그 그림을
-// 지우지 않는다.
-TEST(UiWorld_WidgetSurfacesShareAnInstance) {
+// 두 위젯이 같은 런타임 머티리얼을 쓰면 마지막에 그린 것이 모두에 보인다. 다른 위젯을 숨겨도 그
+// 그림을 지우지 않는다.
+TEST(UiWorld_WidgetSurfacesShareAMaterial) {
     SurfaceBench bench;
     REQUIRE(bench.ready);
     auto second = bench.world->SpawnActor<Actor>();
     REQUIRE(second);
     auto added = bench.world->AddComponent<WorldWidgetComponent>(second.Value());
     REQUIRE(added);
-    auto made = SceneMaterialInstance::TryCreate(MaterialAsset);
+    auto made = bench.scene->RuntimeMaterials().Create(MaterialAsset);
     REQUIRE(made);
-    const SharedPtr<SceneMaterialInstance> shared = made.Value();
+    const RuntimeMaterialId shared = made.Value();
     const auto give = [&](WorldWidgetComponent& widget) noexcept {
         widget.SetManualRedraw(true);
-        return widget.SetMaterialInstance(0, shared);
+        return widget.SetRuntimeMaterial(0, shared);
     };
     REQUIRE(bench.Edit(give));
     REQUIRE(bench.world->With<WorldWidgetComponent>(
@@ -671,19 +706,19 @@ TEST(UiWorld_WidgetSurfacesShareAnInstance) {
             bench.renderer.HandleOf(bench.widgets->Resource(component)).slot};
     };
     const render::RenderTextureRef last = target(added.Value());
-    REQUIRE(shared->Parameters().Size() == 1 && !last.IsNull());
-    CHECK(shared->Parameters()[0].renderTexture == last);
+    REQUIRE(!last.IsNull());
+    CHECK(bench.Held(shared) == last);
 
     REQUIRE(
         bench.Edit([](WorldWidgetComponent& widget) noexcept { return widget.SetEnabled(false); }));
     REQUIRE(bench.Frame() != nullptr);
-    CHECK(shared->Parameters()[0].usesRenderTexture &&
-          shared->Parameters()[0].renderTexture == last);
+    CHECK(bench.Held(shared) == last);
     REQUIRE(bench.world->With<WorldWidgetComponent>(
         added.Value(),
         [](WorldWidgetComponent& widget) noexcept { return widget.SetEnabled(false); }));
     REQUIRE(bench.Frame() != nullptr);
-    CHECK(!shared->Parameters()[0].usesRenderTexture);
+    CHECK(bench.Held(shared).IsNull());
+    CHECK(bench.scene->RuntimeMaterials().Release(shared).IsOk());
 }
 
 // 섞는 방법과 양면이 엔진 머티리얼을 고르고, 슬롯 0에 건 머티리얼이 그것을 이긴다. 저장되는
@@ -693,15 +728,8 @@ TEST(UiWorld_WidgetSurfaceChoosesItsMaterial) {
     REQUIRE(bench.ready);
     REQUIRE(bench.Frame() != nullptr);
     const auto shown = [&]() noexcept {
-        AssetId parent;
         (void)bench.Frame();
-        (void)bench.Edit([&](WorldWidgetComponent& widget) noexcept {
-            const SharedPtr<SceneMaterialInstance> instance = widget.MaterialInstance(0);
-            parent = instance ? instance->Parent() : AssetId{};
-            CHECK(parent == widget.RenderMaterialAsset(0));
-            return Result<void>::Success();
-        });
-        return parent;
+        return bench.Parent(bench.Material());
     };
     for (const bool twoSided : {false, true}) {
         for (const WidgetBlendMode mode :
@@ -715,21 +743,10 @@ TEST(UiWorld_WidgetSurfaceChoosesItsMaterial) {
         }
     }
 
-    // 불투명 머티리얼에는 불투명도 파라미터가 없어 넣지 않는다.
-    REQUIRE(bench.Edit([](WorldWidgetComponent& widget) noexcept {
-        widget.SetBlendMode(WidgetBlendMode::Opaque);
-        return widget.SetOpacityFromTexture(0.5f);
-    }));
-    CHECK(shown() == WidgetSurfaceMaterialId(WidgetBlendMode::Opaque, true));
-    REQUIRE(bench.Edit([](WorldWidgetComponent& widget) noexcept {
-        CHECK(widget.MaterialInstance(0)->Parameters().Size() == 1);
-        return widget.SetOpacityFromTexture(1.0f);
-    }));
-
     REQUIRE(bench.Edit([](WorldWidgetComponent& widget) noexcept {
         CHECK(widget.NumOverrideMaterials() == 0);
-        auto own = widget.CreateMaterialInstance(0);
-        CHECK(own && own.Value() == widget.MaterialInstance(0));
+        auto own = widget.CreateRuntimeMaterial(0);
+        CHECK(own && own.Value() == widget.RenderMaterial(0).runtime);
         CHECK(widget.NumOverrideMaterials() == 0);
         return Result<void>::Success();
     }));
@@ -741,26 +758,33 @@ TEST(UiWorld_WidgetSurfaceChoosesItsMaterial) {
     }));
     CHECK(shown() == MaterialAsset);
 
-    // 직접 만든 인스턴스를 걸면 그것이 타깃을 받고, 빼면 놓는다.
-    auto made = SceneMaterialInstance::TryCreate(MaterialAsset);
+    // 직접 만든 런타임 머티리얼을 걸면 그것이 타깃을 받고, 에셋을 다시 넣으면 놓는다.
+    auto made = bench.scene->RuntimeMaterials().Create(MaterialAsset);
     REQUIRE(made);
-    const SharedPtr<SceneMaterialInstance> given = made.Value();
+    const RuntimeMaterialId given = made.Value();
     REQUIRE(bench.Edit([&](WorldWidgetComponent& widget) noexcept {
-        return widget.SetMaterialInstance(0, given);
+        return widget.SetRuntimeMaterial(0, given);
     }));
     REQUIRE(bench.Frame() != nullptr);
-    REQUIRE(given->Parameters().Size() == 1);
-    CHECK(given->Parameters()[0].usesRenderTexture &&
-          given->Parameters()[0].renderTexture == bench.Target());
+    CHECK(bench.Material() == given && bench.Held(given) == bench.Target());
     REQUIRE(bench.Edit([&](WorldWidgetComponent& widget) noexcept {
-        return widget.SetMaterialInstance(0, nullptr);
+        SoftObjectRef<MaterialBase> plain(bench.allocator);
+        plain.asset = MaterialAsset;
+        return widget.SetMaterial(0, plain);
     }));
-    CHECK(shown() == MaterialAsset);
+    CHECK(shown() == MaterialAsset && !(bench.Material() == given));
     // 옛 면을 뺀 packet이 나가면 다음 장면 갱신이 머티리얼을 놓고, 그다음 위젯 그리기가 타깃을
     // 뺀다.
     REQUIRE(bench.Frame() != nullptr);
     REQUIRE(bench.Frame() != nullptr);
-    CHECK(!given->Parameters()[0].usesRenderTexture && given->Parameters()[0].texture.IsNull());
+    CHECK(bench.Held(given).IsNull());
+
+    // 컴포넌트가 사라지면 제 머티리얼도 저장소에서 사라진다(남은 하나는 위에서 만든 것이다).
+    CHECK(bench.scene->RuntimeMaterials().Count() == 2);
+    REQUIRE(bench.world->DestroyComponent(bench.component));
+    REQUIRE(bench.Frame() != nullptr);
+    CHECK(bench.scene->RuntimeMaterials().Count() == 1);
+    CHECK(bench.scene->RuntimeMaterials().Release(given).IsOk());
 }
 
 // 바꾼 머티리얼을 읽는 동안 앞 면을 그리므로, 앞 머티리얼도 지금 타깃을 따라간다. 새 머티리얼이
@@ -769,20 +793,18 @@ TEST(UiWorld_WidgetSurfaceKeepsTheOldMaterialWhileLoading) {
     for (const bool hides : {false, true}) {
         SurfaceBench bench;
         REQUIRE(bench.ready);
-        SharedPtr<SceneMaterialInstance> old;
         REQUIRE(bench.Frame() != nullptr);
         REQUIRE(bench.Frame() != nullptr);
         const AssetId next = WidgetSurfaceMaterialId(WidgetBlendMode::Opaque, false);
         bench.resources.Ensure(next).state = MaterialRenderState::Loading;
-        REQUIRE(bench.Edit([&](WorldWidgetComponent& widget) noexcept {
-            old = widget.MaterialInstance(0);
+        const RuntimeMaterialId old = bench.Material();
+        REQUIRE(bench.Edit([](WorldWidgetComponent& widget) noexcept {
             widget.SetBlendMode(WidgetBlendMode::Opaque);
             return Result<void>::Success();
         }));
-        REQUIRE(old && old->Parameters().Size() == 1);
+        REQUIRE(!bench.Held(old).IsNull());
         const auto holds = [&](render::RenderTextureRef target) noexcept {
-            const SceneMaterialInstance::Parameter& value = old->Parameters()[0];
-            return value.usesRenderTexture && value.renderTexture == target;
+            return bench.Held(old) == target;
         };
         const render::RenderTextureRef first = bench.Target();
         const render::SceneChangeList* changes = bench.Frame();
@@ -811,7 +833,7 @@ TEST(UiWorld_WidgetSurfaceKeepsTheOldMaterialWhileLoading) {
                 widget.HideSurface();
                 return Result<void>::Success();
             }));
-            CHECK(!old->Parameters()[0].usesRenderTexture);
+            CHECK(bench.Held(old).IsNull());
             continue;
         }
 
@@ -822,7 +844,7 @@ TEST(UiWorld_WidgetSurfaceKeepsTheOldMaterialWhileLoading) {
         // 장면 갱신은 위젯 그리기 뒤이므로, 갱신이 머티리얼을 놓은 다음 프레임에 뺀다.
         REQUIRE(bench.Frame() != nullptr);
         REQUIRE(bench.Frame() != nullptr);
-        CHECK(!old->Parameters()[0].usesRenderTexture);
+        CHECK(bench.Held(old).IsNull() && bench.Parent(old).IsNull());
     }
 }
 
@@ -899,12 +921,7 @@ TEST(UiWorld_WidgetSurfaceFollowsEdits) {
         bench.world->FlushDeferredEditEffects();
         return bench.Frame();
     };
-    const auto parent = [&]() noexcept {
-        return target.Of<WorldWidgetComponent>([](WorldWidgetComponent& widget) noexcept {
-            const SharedPtr<SceneMaterialInstance> instance = widget.MaterialInstance(0);
-            return instance ? instance->Parent() : AssetId{};
-        });
-    };
+    const auto parent = [&]() noexcept { return bench.Parent(bench.Material()); };
 
     REQUIRE(target.EditEnum("blendMode", WidgetBlendMode::Transparent) &&
             target.Edit("twoSided", true));

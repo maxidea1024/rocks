@@ -16,9 +16,11 @@ namespace sandbox {
 
 // 정적 메시 액터 하나를 at에 둔다. material이 null이 아니면 슬롯 0을 그 머티리얼로 덮는다.
 // Static mobility라 메시·머티리얼은 지연 스폰 안에서 넣는다(초기화 뒤에는 바꿀 수 없다).
+// component가 있으면 메시 컴포넌트의 handle을 준다(성공했을 때만 쓴다).
 // 오류: 스폰·컴포넌트 설정의 오류(실패하면 액터를 지운다).
 rocks::Result<void> SpawnMesh(rocks::World& world, rocks::AssetId mesh, const rocks::Transform& at,
-                              rocks::AssetId material = rocks::AssetId{}) noexcept;
+                              rocks::AssetId material = rocks::AssetId{},
+                              rocks::ObjectHandle* component = nullptr) noexcept;
 
 // 하늘 구성 sky를 둔다(`--sky` — Renderer 28.10.2절).
 // - Atmosphere: 원점에 height fog·sky atmosphere·real-time capture sky light(28.6절 RS5e·30.2절

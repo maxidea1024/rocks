@@ -69,6 +69,9 @@
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyAtmosphereGpu.h>
 #include <Renderer/TerrainBindingSlots.h>
+#include <Renderer/TerrainDrawItem.h>
+#include <Renderer/TerrainDrawRecord.h>
+#include <Renderer/TerrainRecordFailure.h>
 #include <Renderer/TerrainGeometryCache.h>
 #include <Renderer/SkyLightGpu.h>
 #include <Renderer/SkyLightTimeSlice.h>
@@ -81,8 +84,10 @@
 #include <Renderer/TemporalUpscalerViewStates.h>
 #include <Renderer/TextureReportSet.h>
 #include <Renderer/TranslucencyComposeGpu.h>
+#include <Renderer/TranslucencyComposition.h>
 #include <Renderer/TranslucentHoldoutGpu.h>
 #include <Renderer/TranslucencyLightingVolumeGpu.h>
+#include <Renderer/TerrainVoxelsGpu.h>
 #include <Renderer/TranslucencyLightingVolumeDebugGpu.h>
 #include <Renderer/TranslucencyLightingVolumeVisualizeGpu.h>
 #include <Renderer/VoxelConeTracingGpu.h>
@@ -144,7 +149,11 @@ class RenderHandleTable;
 class RenderLane;
 struct ImportedTexture;
 struct ImportedBuffer;
+struct DrawBatch;
 struct MaterialDraw;
+struct RenderMeshSection;
+class GraphPassAccesses;
+class RenderTerrainTable;
 struct MorphFrameData;
 namespace polyte_bins {
 struct Draw;
@@ -429,9 +438,13 @@ struct RendererSceneOutput {
     // 장면 그림자 atlas(26.6절 RS3b — 장면의 view들이 같은 텍스처, 그림자가 없으면 비어 있다)다.
     GraphTexture shadowAtlas{};
     // GPU 인스턴스 culling 결과(27.8절 — 시험·진단이 export해 읽는다): 후보 마커(R32Uint, 그 view
-    // RenderViewResult::MeshRows 순 — 비트 0 1차 보임, 비트 1 2차 보임), occlusion을 했는가, 1차
+    // RenderViewResult::MeshRows 다음 terrainCullRows 순 — 비트 0 1차 보임, 비트 1 2차 보임),
+    // depth prepass P1·P2와 base pass의 간접 인자(DrawIndexedIndirectArguments 배열 — 그리기가
+    // 없으면 null, 지형 그리기의 자리는 TerrainDrawRecord::indirectArg), occlusion을 했는가, 1차
     // 깊이의 현재 HZB furthest(V3 — occlusion일 때만)다.
     GraphBuffer cullingFlags{};
+    GraphBuffer depthIndirectArgs[2] = {};
+    GraphBuffer baseIndirectArgs{};
     bool occlusion = false;
     GraphTexture occlusionHzb{};
     // sky atmosphere LUT(28.5절 RS5d2 — 시험·진단이 export해 읽는다, 대기가 없거나 머티리얼 pass가
@@ -710,7 +723,7 @@ struct HeterogeneousVolumeVoxelGridShaders {
     }
 };
 
-// voxel 격자 엔진 CS를 연다(47.5f절 HV7b1·HV7b2 — slots는 디버그 보기의 View 상수 표). 하나라도
+// voxel 격자 엔진 CS를 연다(47.5f절 HV7b1·HV7b2 — slots는 디버그 보기의 View 상수 테이블). 하나라도
 // 집합에 없으면 비워 두고 NotFound다. 지도를 만들지 못하면 Log Error와 그 오류다.
 ROCKS_RENDERER_API Result<void>
 OpenHeterogeneousVolumeVoxelGrid(Allocator& allocator, ShaderSet& shaders,
@@ -734,7 +747,7 @@ struct HeterogeneousVolumeOutputs {
     GraphBufferView avsm;
 };
 
-// 이종 볼륨 합성 PS의 이름 표다(47.5e절 HV6c1 — 버퍼 view slot 0 광원 데이터, 1 AVSM 버퍼).
+// 이종 볼륨 합성 PS의 이름 테이블이다(47.5e절 HV6c1 — 버퍼 view slot 0 광원 데이터, 1 AVSM 버퍼).
 ROCKS_RENDERER_API graphics::PipelineBindingNames HeterogeneousVolumeComposeBindingNames() noexcept;
 
 class ROCKS_RENDERER_API RendererGpu final : public ExposureFeedbackSource {
@@ -764,7 +777,7 @@ public:
 
     // 머티리얼 판정 문맥(RendererMaterialContext — 23.5절)을 만들어 Renderer::SetMaterialContext로
     // 건다: 형식 사실은 Project 집합 라이브러리의 facts, 품질 None, 묶음 판정은
-    // MaterialBundlePasses(Project 집합, StaticMesh), 텍스처 상태는 handles, 텍스처 크기는 hooks.
+    // MaterialBundlePasses(Project 집합, 정점 입력), 텍스처 상태는 handles, 텍스처 크기는 hooks.
     // Close가 뗀다. handles는 Close까지 살아야 한다. 오류: Open 전이거나 Project 집합 없음
     // NotReady(문맥이 없으면 머티리얼은 Wait — 그리지 않는다).
     // Project 집합을 바꾼다(MaterialSystem 11.6절 MDS-3 세부 MRD19 — 프레임 첫머리, 그래프
@@ -1064,10 +1077,26 @@ public:
         return lastFrameVolumetricFogHistoryViews_;
     }
 
+    // 머티리얼 GPU 자원을 새로 만든 횟수(셰이더 열기 포함)와 값(상수·텍스처 묶기)만 바꾼 횟수다
+    // (누적 — 45.2.11절 TNR1c0, 시험·진단).
+    uint64 MaterialBuildCount() const noexcept {
+        return materialBuilds_;
+    }
+
+    uint64 MaterialValueUpdateCount() const noexcept {
+        return materialValueUpdates_;
+    }
+
     // 마지막 AddScenePasses의 그림자 view(ShadowFrame::views 순)마다 캐시 방식이다(43.5c절 BW3a —
     // 시험·진단). 그림자를 그리지 않은 프레임은 비어 있다.
     Span<const ShadowCacheMode> LastFrameShadowCacheModes() const noexcept {
         return lastFrameShadowCacheModes_.View();
+    }
+
+    // 마지막 AddScenePasses가 기록한 지형 그리기다(45.2.10절 TNR1b3b2 — 기록 순, 시험·진단). pass
+    // 묶음마다 pass·행·레코드 시작·LOD 블록 시작·LOD index 범위·fallback heightmap 여부다.
+    Span<const TerrainDrawRecord> LastFrameTerrainDraws() const noexcept {
+        return lastFrameTerrainDraws_.View();
     }
 
     // 마지막 AddScenePasses가 export한 view의 HZB다(시험·진단 readback, 다음 프레임의 PreviousHzb).
@@ -1480,7 +1509,7 @@ private:
 
     // whole-scene 그림자 캐시 항목 하나다(43.5c절 BW3a — UE FCachedShadowMapData): (광원 행, 면)의
     // 정적 깊이(타일 크기, atlas 형식 — export handle, 다시 그리는 중이면 null)와 만들 때의
-    // 투영·정적 시전 서명·머티리얼 revision, 마지막 사용 시각(초)이다.
+    // 투영·정적 시전 서명(머티리얼 변화 포함 — ShadowStaticCaster), 마지막 사용 시각(초)이다.
     struct ShadowCacheEntry {
         explicit ShadowCacheEntry(Allocator& allocator) noexcept : casters(allocator) {
         }
@@ -1488,12 +1517,21 @@ private:
         RenderHandle depth;
         ShadowViewSetup projection;
         Array<ShadowStaticCaster> casters;
-        uint64 materialRevision = 0;
         // Polyte로 그린 몫이 있으면 그때의 PolyteListGpu::Revision이다(없으면 0).
         uint64 polyteRevision = 0;
         double lastUsedSeconds = 0.0;
         // 텍스처 byte 수(예산 계산)다.
         uint64 bytes = 0;
+        // 정적 pass가 서명의 caster를 모두 제대로 그렸는가다(45.2.10절 TNR1b3b2 — 지형 caster를
+        // heightmap Pending fallback·상한 초과·공유 기하·셰이더·기록 실패로 덜 그리면 거짓). 거짓인
+        // 항목은 서명이 같아도 재사용하지 않는다. ExportShadowCacheEntry가 값을 다 쓴 뒤 정한다.
+        bool complete = false;
+    };
+
+    // 지형 행의 heightmap 상태를 마지막으로 알린 값이다(45.2.10절 — 상태가 바뀔 때 Warning 한 번).
+    struct TerrainHeightmapReport {
+        RenderHandle heightmap;
+        RenderResourceState state = RenderResourceState::Ready;
     };
 
     struct SceneBuffers {
@@ -1506,9 +1544,10 @@ private:
               postMaterialConstants(allocator), postMaterialOverrides(allocator),
               particleMaterialConstants(allocator), fogConstants(allocator),
               skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
-              captureSkyLightConstants(allocator), volumetricCloudConstants(allocator),
-              volumetricCloudShadowConstants(allocator), latestVolumetricCloudShadow(allocator),
-              cloudShadowSamplingConstants(allocator), cloudSkyAoSamplingConstants(allocator),
+              captureSkyLightConstants(allocator), dynamicGiSkyLightConstants(allocator),
+              volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
+              latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
+              cloudSkyAoSamplingConstants(allocator),
               translucencyLightingVolumeConstants(allocator),
               translucencyVolumeMarkViewConstants(allocator),
               translucencyVolumeMarkConstants(allocator),
@@ -1531,6 +1570,7 @@ private:
               latestVolumetricCloud(allocator), previousVolumetricCloud(allocator),
               toonProfileAtlasLayout(allocator), rectLightAtlasLayout(allocator),
               lightProfileAtlasLayout(allocator), voxelViews(allocator),
+              terrainHeightmapReports(allocator), terrainRecordFailures(allocator),
               radiaFeedbackBytes(allocator) {
         }
 
@@ -1580,6 +1620,9 @@ private:
         Array<UniquePtr<ConstantBlock>> forwardSsrConstants;
         // sky light 색 배율을 준 반사 capture의 상수 블록(job마다 하나 — 53.9절)이다.
         Array<UniquePtr<ConstantBlock>> captureSkyLightConstants;
+        // view 순번마다 구운 하늘빛 대신 동적 하늘빛을 받는 SkyLight 상수 블록이다(30.6.5절 — 동적
+        // 확산 GI를 그리고 sky light를 구운 view만 채운다).
+        Array<UniquePtr<ConstantBlock>> dynamicGiSkyLightConstants;
         // view 순번마다 VolumetricCloud 상수 블록이다(44.5b절 VC2 — 구름을 그리는 view만 채운다).
         Array<UniquePtr<ConstantBlock>> volumetricCloudConstants;
         // 구름 맵 추적 상수(44.5d절 VC4·44.5e절 VC5b — view × 맵 칸(VolumetricCloudMapSlots)마다)와
@@ -1731,6 +1774,13 @@ private:
         bool lightProfileAtlasRenderTarget = false;
         // VoxelConeTracing을 요청한 view 상태(36.5절 VC2b — 그 프레임에 요청이 없으면 버린다)다.
         Array<UniquePtr<VoxelConeTracingViewState>> voxelViews;
+        // 지형 행마다 heightmap 상태를 알린 값이다(45.2.10절 TNR1b3b2 — 행 번호 순, 처음 쓰는
+        // 행까지 늘린다).
+        Array<TerrainHeightmapReport> terrainHeightmapReports;
+        // 지형 행마다 기록 실패를 알린 단계다(같은 배열 규칙)와 이 장면의 지형 기록 프레임
+        // 번호(AddScenePasses마다 1 는다)다.
+        Array<TerrainRecordFailure> terrainRecordFailures;
+        uint64 terrainRecordFrame = 0;
         // surface cache 되먹임의 판을 읽을 때 쓴다(프레임 사이에 다시 쓴다).
         Array<uint8> radiaFeedbackBytes;
     };
@@ -1803,19 +1853,30 @@ private:
     // 텍스처다. 채우기 셰이더가 없으면 Error 한 번 뒤 같은 검은 텍스처다.
     // VoxelConeTracing을 요청한 view마다 clipmap 갱신 페이지를 voxel화하고 페이지 테이블을
     // 올린다(36.5절 VC2b). 장치 능력·셰이더·설정이 없으면 렌더러마다 Warning·Error 한 번이고
-    // 아무것도 넣지 않는다. imported는 같은 그래프의 메시 버퍼 import 목록이다(handle마다 한 번).
+    // 아무것도 넣지 않는다. imported·importedTextures는 같은 그래프의 메시 버퍼·텍스처 import
+    // 목록이다(handle마다 한 번).
     Result<void> AddVoxelConeTracingPasses(graphics::Device& device,
                                            const RenderHandleTable& handles, RenderGraph& graph,
                                            PipelineCache& cache, SceneBuffers& buffers,
                                            const RenderScene& scene,
                                            Array<ImportedBuffer>& imported,
+                                           Array<ImportedTexture>& importedTextures,
                                            Array<RenderHandle>& retired) noexcept;
-    Result<void> AddVoxelViewPasses(const RenderHandleTable& handles, RenderGraph& graph,
-                                    PipelineCache& cache, const RenderScene& scene,
-                                    const Vec3d& camera, uint32 materialUpdateLimit,
-                                    VoxelConeTracingViewState& state,
+    Result<void> AddVoxelViewPasses(graphics::Device& device, const RenderHandleTable& handles,
+                                    RenderGraph& graph, PipelineCache& cache,
+                                    const RenderScene& scene, const Vec3d& camera,
+                                    uint32 materialUpdateLimit, VoxelConeTracingViewState& state,
                                     Array<ImportedBuffer>& imported,
+                                    Array<ImportedTexture>& importedTextures,
                                     Array<RenderHandle>& retired) noexcept;
+    // 결정 GI가 VoxelConeTracing이고 이번 그래프에 voxel 자원이 있는 view의 상태다(없으면
+    // nullptr).
+    VoxelConeTracingViewState* FindVoxelView(SceneBuffers& buffers,
+                                             const RenderViewResult& view) const noexcept;
+    // view가 voxel 확산 GI를 그리는가다. AddVoxelAmbientOcclusion이 화면 irradiance를 쓰는 조건과
+    // 같다. 복셀 주입 뒤에 부른다.
+    bool DrawsVoxelDiffuse(SceneBuffers& buffers, const RenderViewResult& view, bool deferred,
+                           bool prepass) const noexcept;
     // 결정 GI가 VoxelConeTracing인 view의 화면 AO를 voxel AO로 바꾼다(36.4a절 VC3b — 화면 AO =
     // V × lerp(1, screen, ssaoAmount)). capture face view, 그 view의 voxel 상태가 없음(장치 능력·
     // 셰이더 없음 — 그쪽이 알린다)은 그대로 둔다. Forward+ prepass 끔은 Info 한 번, voxel AO
@@ -1879,9 +1940,10 @@ private:
     Result<void> PrepareShadowCache(RenderHandleTable& handles, RenderGraph& graph,
                                     SceneBuffers& buffers, const ShadowFrame& frame, double now,
                                     ShadowCachePlan& plan, Array<RenderHandle>& retired) noexcept;
+    // complete는 정적 pass가 서명의 caster를 모두 그렸는가다(ShadowCacheEntry::complete).
     Result<void> ExportShadowCacheEntry(RenderGraph& graph, SceneBuffers& buffers,
                                         const ShadowFrame& frame, const ShadowCachePlan& plan,
-                                        usize view) noexcept;
+                                        usize view, bool complete) noexcept;
     Result<void> AddShadowCacheCopyPass(RenderGraph& graph, PipelineCache& cache,
                                         GraphTexture atlas,
                                         Span<const ShadowCacheCopyDraw> copies) noexcept;
@@ -2147,6 +2209,10 @@ private:
         Array<uint32> sparseVolumeSlots;
         // 지형 heightmap 묶기 자리다(45.2.10절 TNR1b3b1 — Terrain 정점 입력 pass만).
         TerrainBindingSlots terrainSlots;
+        // 라이트맵 계수 atlas의 픽셀 단계 텍스처·샘플러 자리다(30.6.4절 RS7e1 — 라이트맵 정책
+        // 퍼뮤테이션만, 아니면 없음).
+        uint32 lightmapTextureSlot = 0xFFFF'FFFFu;
+        uint32 lightmapSamplerSlot = 0xFFFF'FFFFu;
         bool ready = false;
     };
 
@@ -2177,7 +2243,8 @@ private:
     // 머티리얼 하나의 GPU 자원이다(23.5절).
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
-            : base(allocator), gbuffer(allocator), layeredGBuffer(allocator), depth(allocator),
+            : base(allocator), gbuffer(allocator), baseLightmap(allocator),
+              gbufferLightmap(allocator), layeredGBuffer(allocator), depth(allocator),
               velocity(allocator), shadow(allocator), wireframe(allocator), hitProxy(allocator),
               editorSelection(allocator), polyteCustomDepth(allocator), voxel(allocator),
               radia(allocator), frontLayer(allocator), translucent(allocator),
@@ -2199,14 +2266,21 @@ private:
         }
 
         RenderMaterialId id;
+        // 상수·텍스처 묶기를 만든 RenderMaterial::revision과 셰이더를 연 structureRevision이다
+        // (45.2.11절 TNR1c0 — 구조가 같으면 상수·텍스처만 바꾼다).
         uint64 revision = 0;
-        // 자원·셰이더를 갖췄는가(아니면 그리지 않는다 — 실패는 revision마다 한 번 로그).
+        uint64 structureRevision = 0;
+        // 자원·셰이더를 갖췄는가(아니면 그리지 않는다 — 실패는 구조가 바뀔 때마다 한 번 로그).
         bool ready = false;
         graphics::ConstantBufferHandle constants;
         // 경로별 base pass다(25.4절 RS2b): base는 ForwardOpaque(Project 라이브러리 경로에
         // ForwardPlus가 있을 때), gbuffer는 GBuffer(Deferred가 있을 때).
         MaterialPassShaders base;
         MaterialPassShaders gbuffer;
+        // 라이트맵 정책의 base·gbuffer다(30.6.4절 RS7e1 — 라이브러리가 정적 조명을 쿠킹했고
+        // StaticLightingPassNeeded인 머티리얼의 StaticMesh 입력만 연다).
+        MaterialPassShaders baseLightmap;
+        MaterialPassShaders gbufferLightmap;
         // GBuffer pass가 쿠킹 형식에 없다(32.3절 RS9a1 — GBuffer D 모델 머티리얼 × MRT 4 형식, 결정
         // RN4: Forward+ view에서만 그린다, Deferred view는 Error 한 번과 함께 뺀다).
         bool gbufferUnsupported = false;
@@ -2289,15 +2363,15 @@ private:
         ShaderBindingMap decalConstants[DecalPassCount];
         bool hasDecal[DecalPassCount] = {};
         // 광원 함수 atlas slot PS(32.14.7절 RS9e4 — atlas 호환 LightFunction 영역만)와 없다고
-        // 알렸는가(revision마다 한 번)다.
+        // 알렸는가(구조가 바뀔 때마다 한 번)다.
         MaterialPassShaders lightFunction;
         bool hasLightFunction = false;
         bool lightFunctionFailureReported = false;
         // 후처리 머티리얼 PS(51.9.6절 PP6c — PostProcess 영역만)다.
         MaterialPassShaders postMaterial;
         bool hasPostMaterial = false;
-        // 볼륨 머티리얼 voxel화(40.5i절 VF5 — Volume 영역만)와 없다고 알렸는가(revision마다 한
-        // 번)다.
+        // 볼륨 머티리얼 voxel화(40.5i절 VF5 — Volume 영역만)와 없다고 알렸는가(구조가 바뀔 때마다
+        // 한 번)다.
         MaterialPassShaders volumetricFogVoxelize;
         bool hasVolumetricFogVoxelize = false;
         bool volumetricFogVoxelizeFailureReported = false;
@@ -2306,7 +2380,8 @@ private:
         MaterialPassShaders volumetricFogVoxelizeSprite;
         bool hasVolumetricFogVoxelizeSprite = false;
         bool volumetricFogVoxelizeSpriteFailureReported = false;
-        // 볼륨 구름 추적 PS(44.5b절 VC2 — Volume 영역만)와 없다고 알렸는가(revision마다 한 번)다.
+        // 볼륨 구름 추적 PS(44.5b절 VC2 — Volume 영역만)와 없다고 알렸는가(구조가 바뀔 때마다 한
+        // 번)다.
         MaterialPassShaders volumetricCloud;
         bool hasVolumetricCloud = false;
         bool volumetricCloudFailureReported = false;
@@ -2326,7 +2401,8 @@ private:
         MaterialPassShaders volumetricCloudShadow;
         bool hasVolumetricCloudShadow = false;
         // 이종 볼륨 단일 산란 CS(47.5b절 HV2 — Volume 영역, 형식이 compute·typed UAV load를
-        // 컴파일했을 때만)와 HeterogeneousVolume 상수 지도, 없다고 알렸는가(revision마다 한 번)다.
+        // 컴파일했을 때만)와 HeterogeneousVolume 상수 지도, 없다고 알렸는가(구조가 바뀔 때마다 한
+        // 번)다.
         MaterialPassShaders heterogeneousVolume;
         ShaderBindingMap heterogeneousVolumeConstants;
         // 조명 캐시 CS와 그 상수 지도(47.5c절 HV3 — 단일 산란 CS와 같은 형식 조건, 둘이 함께 있어야
@@ -2336,25 +2412,25 @@ private:
         bool hasHeterogeneousVolume = false;
         bool heterogeneousVolumeFailureReported = false;
         // Beer 그림자 맵 CS와 그 상수 지도(47.5e절 HV6a — 같은 형식 조건, 옛 쿠킹이면 없다), 없다고
-        // 알렸는가(revision마다 한 번)다.
+        // 알렸는가(구조가 바뀔 때마다 한 번)다.
         MaterialPassShaders heterogeneousVolumeShadow;
         ShaderBindingMap heterogeneousVolumeShadowConstants;
         bool hasHeterogeneousVolumeShadow = false;
         // AVSM 그림자 맵 CS와 그 상수 지도(47.5e절 HV6b — 같은 형식 조건, 옛 쿠킹이면 없다)다. 두
-        // 종류의 CS 없음은 위 표지 하나로 알린다.
+        // 종류의 CS 없음은 위 마커 하나로 알린다.
         MaterialPassShaders heterogeneousVolumeAvsmShadow;
         ShaderBindingMap heterogeneousVolumeAvsmShadowConstants;
         bool hasHeterogeneousVolumeAvsmShadow = false;
         bool heterogeneousVolumeShadowFailureReported = false;
         // voxel 격자 래스터 CS와 그 상수 지도(47.5f절 HV7b1 — 같은 형식 조건, 옛 쿠킹이면 없다),
-        // 없다고 알렸는가(revision마다 한 번)다.
+        // 없다고 알렸는가(구조가 바뀔 때마다 한 번)다.
         MaterialPassShaders heterogeneousVolumeGridRasterize;
         ShaderBindingMap heterogeneousVolumeGridRasterizeConstants;
         bool hasHeterogeneousVolumeGridRasterize = false;
         bool heterogeneousVolumeGridFailureReported = false;
         // preshading 굽기 CS(47.5f절 HV7a — 형식 퍼뮤테이션마다, HeterogeneousVolumeBakeFormat
         // 순서, 같은 형식 조건)와 상수 지도, 연 형식 bit(옛 쿠킹이면 0), preshading으로 그리지
-        // 못한다고 알렸는가(revision마다 한 번)다.
+        // 못한다고 알렸는가(구조가 바뀔 때마다 한 번)다.
         MaterialPassShaders heterogeneousVolumeBakeR16;
         MaterialPassShaders heterogeneousVolumeBakeR11G11B10;
         MaterialPassShaders heterogeneousVolumeBakeRgba16;
@@ -2367,13 +2443,13 @@ private:
         // 텍스처 slot k의 매개변수 번호다(없으면 NoMaterialReference).
         Array<uint32> textureParameters;
         Array<MaterialSparseVolumeSlot> sparseVolumeSlots;
-        // 그리기 기록 실패(텍스처 import 등)를 알렸는가(revision마다 한 번).
+        // 그리기 기록 실패(텍스처 import 등)를 알렸는가(값이나 구조가 바뀔 때마다 한 번).
         bool recordFailureReported = false;
-        // decal을 그리지 못한다고 알린 원인 bit다(DecalDrawFailure* — 원인마다 revision마다 한 번,
-        // 30.5절 RS7d2·RS7d3).
+        // decal을 그리지 못한다고 알린 원인 bit다(DecalDrawFailure* — 원인마다 구조가 바뀔 때마다
+        // 한 번, 30.5절 RS7d2·RS7d3).
         uint8 decalFailuresReported = 0;
-        // GBuffer D 그리기를 뺀다고 알린 원인 bit다(GBufferDrawFailure* — 원인마다 revision마다 한
-        // 번, 32.3절 RS9a1).
+        // GBuffer D 그리기를 뺀다고 알린 원인 bit다(GBufferDrawFailure* — 원인마다 구조가 바뀔
+        // 때마다 한 번, 32.3절 RS9a1).
         uint8 gbufferFailuresReported = 0;
         // 머티리얼 shading model 비트 집합이다(MaterialShaderTraitsFixed::shadingModels — view
         // shading model mask, 32.6.13절 RS9b2b).
@@ -2381,7 +2457,7 @@ private:
         // SkinnedMesh 정점 입력의 메시 pass다(38.5a절 RS12a — 메시 pass 셰이더만 채운다,
         // 텍스처·상수는 이 항목 것). 묶음에 SkinnedMesh pass가 없으면 null이다.
         UniquePtr<MaterialGpu> skinned;
-        // skinned 그리기를 엔진 기본 머티리얼로 대체한다고 알렸는가(revision마다 한 번)다.
+        // skinned 그리기를 엔진 기본 머티리얼로 대체한다고 알렸는가(구조가 바뀔 때마다 한 번)다.
         bool skinnedFallbackReported = false;
         // SkinnedMeshMorph 정점 입력의 메시 pass와 대체 알림이다(38.5c절 RS12c — skinned와 같은
         // 규칙).
@@ -2391,10 +2467,11 @@ private:
         // skinned와 같은 규칙 — UE MATUSAGE_Clothing 없는 머티리얼은 Warning 뒤 기본 머티리얼).
         UniquePtr<MaterialGpu> cloth;
         bool clothFallbackReported = false;
-        // Terrain 정점 입력의 메시 pass와 대체 알림이다(45.2.10절 TNR1b3b1 — skinned와 같은 규칙,
-        // 묶음이 Terrain pass를 모두 가질 때만 연다. 없으면 엔진 기본 머티리얼 + Warning 한 번).
+        // Terrain 정점 입력의 메시 pass다(45.2.10절 TNR1b3b1 — 묶음이 Terrain pass를 모두 가질 때만
+        // 연다). 없는 머티리얼은 고르기가 엔진 기본으로 바꾸고(45.2.12절 TNR1d2), 엔진 기본에도
+        // 없으면 terrainMissingReported로 Error를 한 번 낸다.
         UniquePtr<MaterialGpu> terrain;
-        bool terrainFallbackReported = false;
+        bool terrainMissingReported = false;
         // 입자 모양(RenderParticleShape)마다 정점 입력의 메시 pass와 대체 알림이다(53.13절 FU13 —
         // skinned와 같은 규칙).
         UniquePtr<MaterialGpu> particles[ParticleShapeCount];
@@ -2447,9 +2524,10 @@ private:
     // 놓을 머티리얼 GPU 자원이다(revision이 바뀌었거나 테이블에서 빠졌다). 같은 lane 프레임의
     // 그래프에 그 자원을 가리키는 그리기가 기록됐을 수 있으므로(장면 여럿이 한 그래프 — 앞 장면
     // 기록 뒤 다음 장면 packet이 머티리얼을 바꿈) Renderer 프레임 번호가 넘어간 뒤에 놓는다(그
-    // 프레임 그래프는 이미 실행됐다).
+    // 프레임 그래프는 이미 실행됐다). 값만 바뀐 머티리얼은 state 없이 옛 상수 버퍼만 둔다.
     struct RetiringMaterial {
         UniquePtr<MaterialGpu> state;
+        graphics::ConstantBufferHandle constants;
         uint64 frame = 0;
     };
 
@@ -2471,7 +2549,8 @@ private:
     // skinned 위치 전용 pass(depth·velocity·그림자 — 38.5a절 RS12a)의 파이프라인이다(배치는 VS
     // attributeMask로 만든 메시 배치).
     // shaders는 그 pass의 skinned(또는 morph — 38.5c절 RS12c, 지형 — 45.2.10절 TNR1b3b1) 위치 전용
-    // 셰이더다. input은 실패 로그의 정점 입력 이름이다("skinned"·"terrain").
+    // 셰이더다. input은 실패 로그의 정점 입력 이름이다("skinned"). null이면 로그 없이 오류만
+    // 준다(호출자가 알린다 — 지형은 행마다 한 번).
     Result<graphics::PipelineHandle>
     SkinnedPositionPipelineFor(PipelineCache& cache, MeshPass pass, graphics::CullMode cull,
                                const MaterialVertexLayout& layout, uint32 sampleCount,
@@ -2518,13 +2597,187 @@ private:
                      uint32 pixelEntry, uint32 textureCount, MaterialPassShaders& out,
                      const shader::ShaderParameterLayout* polyteLayout = nullptr) noexcept;
     // 머티리얼 compute pass를 연다(44.5g절 VC8a — UE SetupComputeBindings): layout 하나로 공유
-    // 상수 지도·자원 지도·머티리얼 자리를 만든다. names는 파이프라인 이름 표다(쓰기 텍스처는
-    // 구조체 멤버가 아니라 이 표로 자리를 정한다).
+    // 상수 지도·자원 지도·머티리얼 자리를 만든다. names는 파이프라인 이름 테이블이다(쓰기 텍스처는
+    // 구조체 멤버가 아니라 이 테이블로 자리를 정한다).
     Result<void> OpenMaterialComputePass(ShaderSet& set, uint32 entry,
                                          const graphics::PipelineBindingNames& names,
                                          uint32 textureCount, MaterialPassShaders& out) noexcept;
     // 머티리얼의 GPU 자원이다(없거나 revision이 바뀌었으면 만든다). 만들지 못하면 null이다.
     MaterialGpu* PrepareMaterial(graphics::Device& device, RenderMaterialId id) noexcept;
+    // 머티리얼 값(텍스처 묶기·상수 버퍼)을 entry에 채운다. 실패하면 까닭(영어 — 로그)이고 상수
+    // 버퍼는 그대로다. 성공하면 nullptr이고 앞 상수 버퍼를 replaced에 돌려준다(없으면 null).
+    const char* FillMaterialValues(graphics::Device& device, const RenderMaterial& material,
+                                   MaterialGpu& entry,
+                                   graphics::ConstantBufferHandle& replaced) noexcept;
+    // 그리기 하나가 머티리얼 대신 쓰는 값이다. 빈 값은 머티리얼 것을 쓴다.
+    struct MaterialDrawOverrides {
+        Span<const RenderMaterialTextureOverride> textures;
+        // null이면 머티리얼의 상수 버퍼다.
+        graphics::ConstantBufferHandle constants;
+        // 라이트맵 계수 atlas다(30.6.4절 RS7e1). null이면 묶지 않는다. 라이트맵 정책 셰이더와
+        // 함께만 준다(MaterialPassShaderChoice::lightmap).
+        RenderHandle lightmap;
+    };
+
+    // 머티리얼 그리기의 묶기 값을 그래프 arena에 만든다(24.5절): material의 텍스처를 import해
+    // 처음 보는 것만 pass 접근에 SRV로 선언하고(declared에 더한다) shaders의 단계별 자리에 둔다.
+    // 상수·공유 샘플러 자리도 shaders 값이다. 실패하면 failedStep에 단계 이름("texture import"·
+    // "lightmap atlas import"·"sparse volume texture bindings"·"frame arena")을 둔다. SVT 묶기는
+    // 프레임 0이다(48.10절 4). overrides는 입자 묶음이 덮어쓴 값이다(53.13절). 오류: import 실패는
+    // 그 오류, 할당 실패 OutOfMemory.
+    Result<MaterialDraw*>
+    BuildMaterialDraw(graphics::Device& device, const RenderHandleTable& handles,
+                      RenderGraph& graph, Array<ImportedTexture>& importedTextures,
+                      Array<GraphTexture>& declared, GraphPassAccesses& accesses,
+                      const MaterialGpu& material, const MaterialPassShaders& shaders,
+                      const char*& failedStep,
+                      const MaterialDrawOverrides& overrides = {}) noexcept;
+
+    // 지형 그리기 기록(45.2.10절 TNR1b3b2 — RendererTerrainGpu.cpp)이다.
+    //
+    // 한 장면 기록 동안 같은 값이다(AddScenePasses가 채운다). fallbackHeightmap은 처음 쓰는
+    // 그리기가 만드는 1×1 검정 텍스처다(UE GBlackTexture).
+    struct TerrainDrawFrame {
+        graphics::Device* device = nullptr;
+        RenderHandleTable* handles = nullptr;
+        RenderGraph* graph = nullptr;
+        PipelineCache* cache = nullptr;
+        SceneBuffers* buffers = nullptr;
+        const RenderTerrainTable* table = nullptr;
+        Array<ImportedBuffer>* imported = nullptr;
+        Array<ImportedTexture>* importedTextures = nullptr;
+        Array<RenderHandle>* retired = nullptr;
+        GraphTexture fallbackHeightmap;
+    };
+
+    // 지형 그리기를 붙이는 pass 묶음이다(항목 pass로 거른다): Depth는 PositionDepth·MaterialDepth,
+    // Shadow는 ShadowDepth·ShadowMaterial이다.
+    enum class TerrainPassGroup : uint8 {
+        Depth,
+        Base,
+        Shadow,
+        Wireframe
+    };
+
+    // pass 묶음 하나의 기록 요청이다. blockStart는 LOD 블록 시작(float 번호 — view는 view 번호 ×
+    // LodCellCount, 그림자는 terrainLodBlock × LodCellCount)이다. sampleCount는 대상 표본
+    // 수(그림자는 1), viewConstantSamples는 묶인 View 블록의 표본 수다. gbuffer는 Deferred
+    // view(base는 GBuffer pass, depth는 GBuffer가 거부하는 머티리얼을 뺀다), gbufferD는 그 base
+    // pass에 GBuffer D가 붙었는가, prepass는 깊이를 prepass가 만들었는가(base 깊이 상태)다.
+    // layered는 다층 저장 Deferred view인가(LayeredSurface 8.6절 — gbuffer와 함께 참이고 거부
+    // 규칙이 없다)다. withoutDepth·translucentBlend는 투명 pass 상태이고 translucentVolumeView는
+    // 투명 pass가 볼륨 조명 셰이더를 고르는 view인가다(셋 다 메시 묶음과 섞는 pass — 45.2.12절
+    // TNR1d2). shadowCache는 그림자 캐시 정적 pass에 그리는가다(진단 값). skipUnready는 heightmap이
+    // Ready가 아닌 행을 검정 fallback으로 그리지 않고 빼는가다(voxel 태양 그림자 — voxel에 없는
+    // 표면이 그림자만 드리우지 않게, 45.2.12절 TNR1d3c). phase는 가림 단계다(Direct가 아니면 부르는
+    // 쪽이 그 단계의 간접 인자를 만든다 — NoteTerrainIndirect).
+    struct TerrainDrawRequest {
+        TerrainPassGroup group = TerrainPassGroup::Base;
+        Span<const TerrainDrawItem> items;
+        uint32 blockStart = 0;
+        uint32 sampleCount = 1;
+        uint32 viewConstantSamples = 1;
+        bool gbuffer = false;
+        bool gbufferD = false;
+        bool prepass = false;
+        bool withoutDepth = false;
+        TranslucentBlendPass translucentBlend = TranslucentBlendPass::Standard;
+        bool translucentVolumeView = false;
+        // 투명 pass가 responsive AA 스텐실을 쓰는가(53.8절), 굴절 누적 pass가 거친 굴절 대상 둘도
+        // 쓰는가(53.10절)다.
+        bool responsiveStencil = false;
+        bool roughDistortion = false;
+        bool layered = false;
+        bool shadowCache = false;
+        bool skipUnready = false;
+        TerrainDrawPhase phase = TerrainDrawPhase::Direct;
+    };
+
+    // 기록 결과다. incomplete는 그려야 할 항목을 하나라도 제대로 그리지 못했는가(heightmap Pending
+    // fallback·상한 초과·레코드 없음·공유 기하·셰이더·기록 실패 — 그림자 캐시 완전성), pending은
+    // heightmap Pending·상한 초과로 덜 그렸는가(capture를 다시 찍는다)다. 뒤의 둘은
+    // MaterialPassShaderChoice의 같은 이름 값이다.
+    struct TerrainDrawOutcome {
+        bool incomplete = false;
+        bool pending = false;
+        bool translucentVolume = false;
+        bool translucencyVolumeMarkMissing = false;
+    };
+
+    // 머티리얼 pass 셰이더를 고르는 조건이다. gbuffer는 Deferred view(base·물은 GBuffer 셰이더,
+    // depth는 GBuffer가 거부하는 머티리얼을 뺀다), gbufferD는 base pass에 GBuffer D가 붙었는가,
+    // translucentVolumeView는 투명 pass가 볼륨 조명 셰이더를 고르는 view인가(52.12절 TLV6a),
+    // layered는 다층 저장 Deferred view인가(LayeredSurface 8.6절 — base는 다층 저장 셰이더이고
+    // GBuffer 거부 규칙이 없다), lightmap은 그릴 인스턴스에 라이트맵이 있는가(30.6.4절 RS7e1 — base
+    // pass만)다.
+    struct MaterialPassSelection {
+        MeshPass pass = MeshPass::BasePass;
+        bool gbuffer = false;
+        bool gbufferD = false;
+        bool translucentVolumeView = false;
+        bool layered = false;
+        bool lightmap = false;
+    };
+
+    // 고른 셰이더다. shaders가 null이면 그 pass에 그리지 않는다(원인은 고르기가 알렸거나 묶음에 그
+    // pass가 없다).
+    struct MaterialPassShaderChoice {
+        const MaterialPassShaders* shaders = nullptr;
+        // GBuffer PS가 GBuffer D를 쓰는가다(base pass).
+        bool writesGBufferD = false;
+        // 라이트맵 정책의 셰이더를 골랐는가다. 라이트맵이 있는데 거짓이면 그 셰이더가 없어 라이트맵
+        // 없이 그린다(다층 저장 view, 정적 조명을 끄고 쿠킹한 라이브러리).
+        bool lightmap = false;
+        // 볼륨 조명 투명 셰이더를 골랐는가다(pass가 볼륨과 파란 잡음을 묶어야 한다).
+        bool translucentVolume = false;
+        // 투명 머티리얼인데 반투명 조명 볼륨 마커 셰이더가 없다(그 view는 마커를 쓰지 않는다 —
+        // 52.11절 TLV5b3).
+        bool translucencyVolumeMarkMissing = false;
+    };
+
+    // passes(정적·skinned·지형 등 정점 입력마다의 pass 묶음)에서 pass의 셰이더를 고른다. owner는
+    // 텍스처·상수 주인이다(로그의 머티리얼 id).
+    MaterialPassShaderChoice
+    ChooseMaterialPassShaders(const graphics::DeviceFeatures& features, MaterialGpu& owner,
+                              MaterialGpu& passes, const MaterialPassSelection& selection) noexcept;
+
+    // 지형 머티리얼의 Terrain pass 묶음(passes)과 텍스처·상수 주인(owner)이다. Terrain 셰이더가
+    // 없는 머티리얼은 고르기(RenderTerrainTable::ChooseMaterial)가 이미 엔진 기본으로 바꿨다. 엔진
+    // 기본에도 없으면 둘 다 null이다(Error 한 번).
+    struct TerrainMaterialPasses {
+        MaterialGpu* owner = nullptr;
+        MaterialGpu* passes = nullptr;
+    };
+
+    // request 묶음의 지형 그리기를 만든다(그래프 arena — 직접 그리기, instance 1). 그리지 못한
+    // 항목은 건너뛰고 outcome에 적는다(원인 로그는 한 번). 오류: 할당·그래프 기록 실패.
+    Result<Span<const DrawBatch>> RecordTerrainDraws(TerrainDrawFrame& frame,
+                                                     const TerrainDrawRequest& request,
+                                                     GraphPassAccesses& accesses,
+                                                     TerrainDrawOutcome& outcome) noexcept;
+    // 간접으로 바꾼 지형 그리기(draws — RecordTerrainDraws가 방금 만든 것과 같은 순서)의 인자
+    // 번호를 진단 기록에 적는다.
+    void NoteTerrainIndirect(Span<const DrawBatch> draws) noexcept;
+    // 항목 하나를 draw·section에 만든다(그렸으면 참).
+    Result<bool> RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest& request,
+                                   const TerrainDrawItem& item, GraphPassAccesses& accesses,
+                                   Array<GraphTexture>& declared, DrawBatch& draw,
+                                   RenderMeshSection& section,
+                                   TerrainDrawOutcome& outcome) noexcept;
+    TerrainMaterialPasses TerrainPassesOf(graphics::Device& device, RenderMaterialId id) noexcept;
+    Result<graphics::PipelineHandle> TerrainMaterialPipelineFor(
+        PipelineCache& cache, const TerrainDrawItem& item, const MaterialGpu& owner,
+        const MaterialGpu& passes, const MaterialPassShaders& shaders,
+        const TerrainDrawRequest& request, bool writesGBufferD, uint32& targetSamples) noexcept;
+    // 행의 heightmap 상태가 바뀌었으면 알린다(Ready가 아니면 Warning).
+    void ReportTerrainHeightmapState(SceneBuffers& buffers, uint32 row, RenderHandle heightmap,
+                                     RenderResourceState state) noexcept;
+    Result<GraphTexture> TerrainFallbackHeightmap(TerrainDrawFrame& frame) noexcept;
+    // 행의 기록 실패를 Error로 알린다(행·단계마다 이어지는 실패에서 한 번 —
+    // TerrainRecordFailure). detail은 단계의 영어 설명, device는 장치 오류 글(없으면 빈 글)이다.
+    void ReportTerrainRecordFailure(SceneBuffers& buffers, uint32 row, TerrainRecordStep step,
+                                    const char* detail, ErrorCode error,
+                                    StringView device) noexcept;
     // DeferredDecal 머티리얼의 decal PS를 연다(30.5절 RS7d2 — RendererDecals.cpp). 실패면 영어
     // 이유다.
     const char* PrepareDecalPasses(const RenderMaterial& material, uint32 textureCount,
@@ -2752,18 +3005,20 @@ private:
                                     const graphics::DeviceFeatures& features) noexcept;
     // 거부 원인을 원인마다 revision마다 한 번 Error로 알린다.
     static void ReportGBufferDrawFailure(MaterialGpu& material, uint8 failure) noexcept;
-    // view의 base pass에 GBuffer D가 필요한가(그 view 묶음의 GBuffer PS 가운데 그릴 수 있고 D를
-    // 쓰는 것이 있다)다. 머티리얼을 준비하므로 recordMaterialDraws 전에 부른다.
-    bool ViewNeedsGBufferD(graphics::Device& device, Span<const InstanceBatch> batches) noexcept;
+    // view의 base pass에 GBuffer D가 필요한가(그 view 묶음과 지형 base 그리기의 GBuffer PS 가운데
+    // 그릴 수 있고 D를 쓰는 것이 있다)다. 머티리얼을 준비하므로 recordMaterialDraws 전에 부른다.
+    bool ViewNeedsGBufferD(graphics::Device& device, Span<const InstanceBatch> batches,
+                           Span<const TerrainDrawItem> terrain) noexcept;
     // view의 다층 저장 base pass에 prepass 깊이 사본이 필요한가다(LayeredSurface 8.6절).
-    bool LayeredStorageNeedsDepthCopy(graphics::Device& device,
-                                      Span<const InstanceBatch> batches) noexcept;
+    bool LayeredStorageNeedsDepthCopy(graphics::Device& device, Span<const InstanceBatch> batches,
+                                      Span<const TerrainDrawItem> terrain) noexcept;
     // view의 GBuffer base pass가 그리는 머티리얼의 shading model 비트 OR다(32.6.13절 RS9b2b — UE
     // ShadingModelMaskInView). Deferred view에서 거부되는 머티리얼은 빼고, 열리지 않은 머티리얼은
     // 그리지 않으므로 뺀다. 불변식: GBuffer를 쓰는 그리기 전부(불투명·masked 목록)의 상위 집합이다.
-    // layered면 다층 저장 view라 GBuffer 거부 규칙이 없다.
+    // 지형 base 그리기의 머티리얼(지형 pass 묶음 — 45.2.10절)도 넣는다. layered면 다층 저장 view라
+    // GBuffer 거부 규칙이 없다.
     uint32 ViewShadingModelMask(graphics::Device& device, Span<const InstanceBatch> batches,
-                                bool layered) noexcept;
+                                Span<const TerrainDrawItem> terrain, bool layered) noexcept;
     // bin 하나의 그리기를 out에 적는다. state는 pass의 상태이고 셰이더와 그리기 상수는 이 함수가
     // 채운다. 거짓이면 그리지 않는다(이유는 머티리얼마다 한 번 로그에).
     bool RecordPolyteBinDraw(const SceneGpuFrame& frame, const PolyteShadingBin& bin,
@@ -2963,9 +3218,9 @@ private:
                                            Span<const GraphColorTarget> targets,
                                            bool motionVectorOffset, GraphPassAccesses& accesses,
                                            Array<ImportedTexture>& importedTextures) noexcept;
-    // 다층 저장 view가 그리는 머티리얼의 저장을 합친 값이다(단어 수는 최댓값).
-    LayeredMaterialUse ViewLayeredUse(graphics::Device& device,
-                                      Span<const InstanceBatch> batches) noexcept;
+    // 다층 저장 view가 그리는 머티리얼(지형 포함)의 저장을 합친 값이다(단어 수는 최댓값).
+    LayeredMaterialUse ViewLayeredUse(graphics::Device& device, Span<const InstanceBatch> batches,
+                                      Span<const TerrainDrawItem> terrain) noexcept;
     // view의 decal stage 하나를 그래프에 넣는다(30.5절 RS7d2 — 정렬·대상 모드 구간마다 pass 하나).
     // 그릴 decal이 없으면 아무것도 하지 않는다. 오류: 할당 실패·그래프 기록 실패.
     struct DecalStageInputs {
@@ -3044,6 +3299,15 @@ private:
     Result<ConstantBlock*> ViewSkyLightConstantBlock(graphics::Device& device, SceneBuffers& scene,
                                                      const RenderViewResult& view,
                                                      const SkyLightGraphResources& sky) noexcept;
+    // 동적 확산 GI를 그리는 view의 상수를 바꾼다(30.6.5절): 라이트맵 배율을 0으로 하고, 구운 sky
+    // light 확산은 동적으로 더하는 블록을 bindings에 다시 묶는다. constants는 이미 채운 view
+    // 상수이고 viewBlock은 그것을 올린 블록이다.
+    Result<void> UseDynamicDiffuseLighting(graphics::Device& device, SceneBuffers& buffers,
+                                           usize viewIndex, bool deferred,
+                                           const ViewConstants& constants,
+                                           const SkyLightGraphResources& sky,
+                                           ConstantBlock& viewBlock,
+                                           SharedConstantBindings& bindings) noexcept;
     Result<ConstantBlock*> ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> ShadowViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> TranslucentShadowConstantBlock(SceneBuffers& scene,
@@ -3186,6 +3450,8 @@ private:
     PassShaders shadowTerrainShaders_;
     bool terrainPositionOpen_ = false;
     bool terrainPositionMissingReported_ = false;
+    // 지형 위치 전용 Wireframe 셰이더가 없다고 알렸는가(한 번)다.
+    bool terrainWireframeMissingReported_ = false;
     // 편집 Wireframe pass(42.5c절 RN6c — 엔진 WireframeVertex·WireframePixel, 정점 입력마다)와
     // 없다고 알렸는가(한 번)다.
     PassShaders wireframeShaders_;
@@ -3204,14 +3470,16 @@ private:
     uint32 illuminanceMeterStampEntries_[2] = {NoShaderSetEntry, NoShaderSetEntry};
     bool illuminanceMeterStampMissingReported_[2] = {false, false};
     // 편집 hit proxy·선택 깊이 pass(49.4·49.5절 SP-RN2 — 엔진 HitProxyVertex와 HitProxyPixel·
-    // EditorSelectionPixel)의 정점 입력마다(Static 0, Skinned 1, Morph 2, Cloth 3) 셰이더와
-    // 열렸는가, 없다고 알렸는가(한 번)다.
-    static constexpr uint32 EditorMeshInputCount = 4;
+    // EditorSelectionPixel)의 정점 입력마다(Static 0, Skinned 1, Morph 2, Cloth 3,
+    // Terrain 4) 셰이더와 열렸는가, 없다고 알렸는가(한 번)다.
+    static constexpr uint32 EditorMeshInputCount = 5;
+    static constexpr uint32 EditorTerrainInput = 4;
     PassShaders hitProxyShaders_[EditorMeshInputCount];
     PassShaders editorSelectionShaders_[EditorMeshInputCount];
     bool hitProxyOpen_[EditorMeshInputCount] = {};
     bool editorSelectionOpen_[EditorMeshInputCount] = {};
     bool hitProxyMissingReported_ = false;
+    bool hitProxyTerrainMissingReported_ = false;
     // morph gather를 못 했다고 알렸는가(파이프라인 없음·자료 상한 — 한 번)다.
     bool morphGatherFailureReported_ = false;
     // 천 변형을 못 했다고 알렸는가(파이프라인 없음 — 한 번)와 천 자료가 장치 상한을 넘었다고
@@ -3296,6 +3564,10 @@ private:
     // 설정 오류·위치 stream 없는 메시 Error — 렌더러마다 한 번).
     VoxelizeShaders voxelize_;
     bool voxelizeOpen_ = false;
+    // 지형 voxel화 CS(45.2.12절 TNR1d3c)와 옛 쿠킹 알림 마커다.
+    VoxelizeTerrainShaders voxelizeTerrain_;
+    bool voxelizeTerrainOpen_ = false;
+    bool voxelizeTerrainMissingReported_ = false;
     // voxel AO CS(36.4a절 VC3b)와 알림 마커·묶기 실패 수다.
     VoxelAmbientOcclusionShaders voxelAmbientOcclusion_;
     bool voxelAmbientOcclusionOpen_ = false;
@@ -3315,6 +3587,7 @@ private:
     uint32 voxelReduceBindFailures_ = 0;
     bool voxelBounceMissingReported_ = false;
     bool voxelForwardSpecularReported_ = false;
+    bool voxelBakedLightingReported_ = false;
     uint32 voxelInjectBindFailures_ = 0;
     uint32 voxelGatherBindFailures_ = 0;
     bool voxelMaterialMissingReported_ = false;
@@ -3618,6 +3891,8 @@ private:
     // Deferred view에서 DBuffer 조회를 쓰는 불투명 머티리얼을 알렸는가(28.7.2절 RS5f2b — Deferred
     // view에는 DBuffer가 없어 (0, 0, 0, 1), Warning 한 번)다.
     bool deferredDBufferLookupReported_ = false;
+    // 라이트맵이 있는 물체를 라이트맵 없이 그린 것을 알렸는가(30.6.4절 RS7e1)다.
+    bool lightmapUnavailableReported_ = false;
     // 쓰이지 않는 렌더 경로를 고른 view를 알렸는가(경로별 한 번 — 25.4절)다.
     bool renderPathMissingReported_[2] = {};
     // Deferred view인데 장치가 SceneColor를 블렌드하지 못함을 알렸는가(한 번)다.
@@ -3632,8 +3907,11 @@ private:
     Array<UniquePtr<SceneBuffers>> scenes_;
     Array<PipelineKey> pipelines_;
     Array<MeshState> meshStates_;
+    // RenderMaterialId.slot.index로 찾는다(쓴 적 없는 칸은 null — 45.2.11절 TNR1c0).
     Array<UniquePtr<MaterialGpu>> materials_;
     Array<RetiringMaterial> retiringMaterials_;
+    uint64 materialBuilds_ = 0;
+    uint64 materialValueUpdates_ = 0;
     // Warning을 남긴 실패 sprite 텍스처다(텍스처마다 한 번 — 39.5c절 RS13c).
     Array<RenderTextureRef> simpleSpriteFailedReports_;
     // 실패 로그를 한 번만 내는 마커다(성공하면 다시 낸다).
@@ -3646,6 +3924,8 @@ private:
     bool particleIndicesFailureReported_ = false;
     // 지형 공유 기하 GPU 캐시다(45.2.10절 TNR1b3b1 — 장치 수명, Close가 놓는다).
     TerrainGeometryCache terrainGeometry_;
+    // 마지막 장면 기록의 지형 그리기(진단)다(45.2.10절 TNR1b3b2).
+    Array<TerrainDrawRecord> lastFrameTerrainDraws_;
     // 장면 거리장의 GPU 자원이다(37.5b절 3.4).
     DistanceFieldGpu distanceFields_;
     GlobalDistanceFieldGpu globalDistanceFields_;

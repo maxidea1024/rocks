@@ -340,6 +340,12 @@ Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphR
         }
     }
 
+    if (ids != nullptr && definition->newProperties != nullptr) {
+        if (auto written = definition->newProperties(writer, *ids, allocator); !written) {
+            return written;
+        }
+    }
+
     auto bytes = writer.Finish();
     if (!bytes) {
         return Result<void>::Failure(bytes.Error());

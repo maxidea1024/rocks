@@ -474,11 +474,10 @@ TEST(WorldIntegration_RenderSceneRuntimeMeshReleasedWithConnection) {
     REQUIRE(scene.Begin());
     scene.rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
     SharedPtr<SceneMesh> mesh = MakeQuad(10.0f, 10.0f);
-    auto instance = SceneMaterialInstance::TryCreate(MaterialAsset);
-    REQUIRE(mesh && instance && scene.SetMesh(mesh));
+    REQUIRE(mesh && scene.SetMesh(mesh));
     REQUIRE(IsTrue(scene.rig.world->With<RuntimeMeshComponent>(
-        scene.component, [&instance](RuntimeMeshComponent& value) noexcept {
-            return value.SetMaterialInstance(0, instance.Value()).IsOk();
+        scene.component, [](RuntimeMeshComponent& value) noexcept {
+            return value.CreateRuntimeMaterial(0, MaterialAsset).IsOk();
         })));
     REQUIRE(scene.Build() != nullptr);
     REQUIRE(Accept(scene.rig));
@@ -519,7 +518,7 @@ TEST(WorldIntegration_RenderSceneRuntimeMeshReleasedBeforeLaneCloses) {
     CHECK(scene.RetiredBuffers() == 1);
 }
 
-// section 번호가 머티리얼 슬롯이다. override와 동적 머티리얼이 그대로 듣는다.
+// section 번호가 머티리얼 슬롯이다. override와 런타임 머티리얼이 그대로 듣는다.
 TEST(WorldIntegration_RenderSceneRuntimeMeshMaterials) {
     RuntimeMeshScene scene;
     REQUIRE(scene.Begin());
@@ -528,11 +527,10 @@ TEST(WorldIntegration_RenderSceneRuntimeMeshMaterials) {
     const SceneMeshSection sections[] = {{0, 1}, {3, 1}};
     quad.desc.sections = Span<const SceneMeshSection>(sections, 2);
     auto mesh = SceneMesh::TryCreate(quad.desc);
-    auto instance = SceneMaterialInstance::TryCreate(MaterialAsset);
-    REQUIRE(mesh && instance && scene.SetMesh(mesh.Value()));
+    REQUIRE(mesh && scene.SetMesh(mesh.Value()));
     REQUIRE(IsTrue(scene.rig.world->With<RuntimeMeshComponent>(
-        scene.component, [&instance](RuntimeMeshComponent& value) noexcept {
-            return value.SetMaterialInstance(1, instance.Value()).IsOk();
+        scene.component, [](RuntimeMeshComponent& value) noexcept {
+            return value.CreateRuntimeMaterial(1, MaterialAsset).IsOk();
         })));
     const render::SceneChangeList* changes = scene.Build();
     REQUIRE(changes != nullptr);
@@ -540,12 +538,10 @@ TEST(WorldIntegration_RenderSceneRuntimeMeshMaterials) {
     const Span<const render::RenderMaterialId> materials = changes->adds[0].desc.sectionMaterials;
     REQUIRE(materials.Size() == 2);
     CHECK(materials[0].IsNull() && !materials[1].IsNull());
-    // 부모와 인스턴스가 함께 추가된다.
-    CHECK(changes->materialAdds.Size() == 2);
-    const render::RenderMaterialId instanceId = materials[1];
+    const render::RenderMaterialId runtimeId = materials[1];
     REQUIRE(Accept(scene.rig));
 
-    // 메시를 바꿔도 인스턴스는 그대로 쓴다.
+    // 메시를 바꿔도 런타임 머티리얼은 그대로 쓴다.
     SharedPtr<SceneMesh> next;
     {
         Quad wide(20.0f, 10.0f);
@@ -561,25 +557,26 @@ TEST(WorldIntegration_RenderSceneRuntimeMeshMaterials) {
     REQUIRE(changes->adds.Size() == 1 && changes->meshAdds.Size() == 1);
     CHECK(changes->materialAdds.IsEmpty() && changes->materialRemoves.IsEmpty());
     REQUIRE(changes->adds[0].desc.sectionMaterials.Size() == 2);
-    CHECK(changes->adds[0].desc.sectionMaterials[1] == instanceId);
+    CHECK(changes->adds[0].desc.sectionMaterials[1] == runtimeId);
     REQUIRE(Accept(scene.rig));
 
     // 슬롯 수는 section 수다. override 머티리얼은 그 슬롯에만 듣고, 머티리얼이 없는 슬롯에서는
-    // 인스턴스를 만들 수 없다.
+    // 런타임 머티리얼을 만들 수 없다. 에셋을 다시 넣으면 런타임 머티리얼이 빠진다.
     REQUIRE(scene.rig.world->With<RuntimeMeshComponent>(
         scene.component, [&scene](RuntimeMeshComponent& value) noexcept {
             CHECK(value.NumMaterials() == 2);
-            CHECK(value.CreateMaterialInstance(0).Error() == ErrorCode::NotFound);
+            CHECK(value.CreateRuntimeMaterial(0).Error() == ErrorCode::NotFound);
             SoftObjectRef<MaterialBase> plain(scene.rig.allocator);
             plain.asset = MaterialAsset;
             CHECK(value.SetMaterial(0, plain).IsOk());
-            CHECK(value.SetMaterialInstance(1, nullptr).IsOk());
+            CHECK(value.SetMaterial(1, plain).IsOk());
         }));
     changes = scene.Build();
     REQUIRE(changes != nullptr);
     REQUIRE(changes->adds.Size() == 1 && changes->adds[0].desc.sectionMaterials.Size() == 2);
     CHECK(!changes->adds[0].desc.sectionMaterials[0].IsNull());
-    CHECK(!(changes->adds[0].desc.sectionMaterials[0] == instanceId));
+    CHECK(!(changes->adds[0].desc.sectionMaterials[0] == runtimeId));
+    CHECK(changes->adds[0].desc.sectionMaterials[1] == changes->adds[0].desc.sectionMaterials[0]);
     REQUIRE(Accept(scene.rig));
 }
 

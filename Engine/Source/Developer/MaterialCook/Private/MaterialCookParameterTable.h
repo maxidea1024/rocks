@@ -19,15 +19,15 @@
 #include <NodeGraph/GraphDocument.h>
 #include <Object/AssetId.h>
 
-// 쿠킹 파라미터 표다(Docs/Design/MaterialSystem 12.8절 MS3d3 7단계·리뷰 반영 — UE cached expression
-// data의 파라미터 목록). 번역 값의 출처마다 소유 그래프의 같은 parameterId 파라미터 노드를 모두 값
-// hook으로 읽어 대조하고(다르면 충돌 — 기본값은 semantic hash 밖이라 적중이면 번역의 충돌 진단이
-// 돌지 않는다), custom primitive data 파라미터를 그래프에서 훑어 넣는다. 문서마다 파라미터 노드를
-// 한 번만 훑어 parameterId 순 목록으로 두고 출처마다 이진 탐색한다. 항목은 늘 CompareParameterKeys
-// 순이다(키 순 삽입).
+// 쿠킹 파라미터 테이블이다(Docs/Design/MaterialSystem 12.8절 MS3d3 7단계·리뷰 반영 — UE cached
+// expression data의 파라미터 목록). 번역 값의 출처마다 소유 그래프의 같은 parameterId 파라미터
+// 노드를 모두 값 hook으로 읽어 대조하고(다르면 충돌 — 기본값은 semantic hash 밖이라 적중이면 번역의
+// 충돌 진단이 돌지 않는다), custom primitive data 파라미터를 그래프에서 훑어 넣는다. 문서마다
+// 파라미터 노드를 한 번만 훑어 parameterId 순 목록으로 두고 출처마다 이진 탐색한다. 항목은 늘
+// CompareParameterKeys 순이다(키 순 삽입).
 namespace rocks::detail {
 
-// 표 입력이다(모두 빌린다).
+// 테이블 입력이다(모두 빌린다).
 struct ParameterTableInputs {
     const material::MaterialNodeCatalog* catalog = nullptr;
     const nodegraph::GraphDocument* root = nullptr;
@@ -54,14 +54,20 @@ public:
 
     // statics에서 루트·모은 그래프의 static 파라미터 노드(StaticSwitch → Bool, StaticComponentMask
     // → ComponentMask) 기본값과 다른 값만 남긴다(12.9절 MS6b 3항 — 그 parameterId 노드가 없거나
-    // 모든 노드 기본값과 같으면 뺀다, 순서는 그대로). 모은 함수 인스턴스 override 표에
+    // 모든 노드 기본값과 같으면 뺀다, 순서는 그대로). 모은 함수 인스턴스 override 테이블에
     // (parameterId, 종류)가 있으면 늘 남긴다(MS6c 7항). 오류: AddOrigin과 같은 읽기 실패, 할당
     // 실패.
     Result<void>
     KeepChangedStatics(const ParameterTableInputs& inputs,
                        Array<material::MaterialStaticParameterValue>& statics) noexcept;
 
-    // 출처의 표 번호다(없으면 NoMaterialReference — 키 사본 없이 이진 탐색, 할당하지 않는다).
+    // 만들어진 파라미터(IrParameterOrigin::generated — 지형 14.6.2절)와 이름이 같은 그래프
+    // 파라미터가 있는가다(대소문자를 구분하지 않는다). 있으면 이름마다 영어 Log Error를 남긴다.
+    // 키가 서로 달라 이름으로 찾는 쪽이 어느 것인지 알 수 없으므로 쿠킹하지 않는다. 출처를 모두
+    // 더한 뒤 부른다.
+    bool HasReservedName(const ParameterTableInputs& inputs) const noexcept;
+
+    // 출처의 테이블 번호다(없으면 NoMaterialReference — 키 사본 없이 이진 탐색, 할당하지 않는다).
     uint32 IndexOf(const ParameterTableInputs& inputs,
                    const material::IrParameterOrigin& origin) const noexcept;
 
@@ -72,10 +78,11 @@ public:
         return entries_.Size();
     }
 
-    // 표를 out으로 옮긴다(out을 비우고 채운다 — 이름은 names에 intern, Texture·SparseVolumeTexture
-    // 파라미터의 기본 에셋은 textureIndex(type, asset)가 그 종류의 주인 번호 공간 번호로 바꾼다 —
-    // 없으면 NoMaterialReference를 돌려주는 함수, null 기본값은 NoMaterialReference 그대로).
-    // 오류: 기본 에셋을 찾지 못함 InvalidArgument, intern 실패, 할당 실패.
+    // 테이블을 out으로 옮긴다(out을 비우고 채운다 — 이름은 names에 intern,
+    // Texture·SparseVolumeTexture 파라미터의 기본 에셋은 textureIndex(type, asset)가 그 종류의 주인
+    // 번호 공간 번호로 바꾼다 — 없으면 NoMaterialReference를 돌려주는 함수, null 기본값은
+    // NoMaterialReference 그대로). 오류: 기본 에셋을 찾지 못함 InvalidArgument, intern 실패, 할당
+    // 실패.
     template <class TextureIndex>
     Result<void> Emit(NamePool& names, TextureIndex&& textureIndex,
                       Array<material::MaterialParameterInfo>& out) const noexcept;
@@ -114,8 +121,8 @@ private:
         int32 primitiveDataIndex = material::NoPrimitiveDataIndex;
         double defaults[material::MaterialParameterComponents] = {0.0, 0.0, 0.0, 0.0};
         Guid texture;
-        // 커브 atlas 행 기본값을 정하지 못했다(커브가 atlas에 없음 — 표에 합칠 때 실패한다, 연결
-        // 안 된 노드는 번역도 보지 않으므로 훑기에서는 실패하지 않는다).
+        // 커브 atlas 행 기본값을 정하지 못했다(커브가 atlas에 없음 — 테이블에 합칠 때 실패한다,
+        // 연결 안 된 노드는 번역도 보지 않으므로 훑기에서는 실패하지 않는다).
         bool curveMissing = false;
         Guid node;
         Guid curve;
