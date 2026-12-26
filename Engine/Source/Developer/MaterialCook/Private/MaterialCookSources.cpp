@@ -21,6 +21,8 @@
 #include <Material/ParameterCollection.generated.h>
 #include <Material/ParameterCollection.h>
 #include <Material/ParameterCollectionFlatten.h>
+#include <Material/SpecularProfile.generated.h>
+#include <Material/SpecularProfile.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
 #include <Material/ToonProfile.generated.h>
@@ -369,6 +371,17 @@ Result<void> MaterialCookSources::Visit(const MaterialCookGatherContext& context
         if (!type.Value().IsA(TypeIdOf<ToonProfile>())) {
             Log::Warning(LogMaterialCook,
                          "Toon profile reference {Asset} is not a ToonProfile asset",
+                         reference.asset);
+            return Result<void>::Success();
+        }
+
+        reference.object = object.Value();
+        return Result<void>::Success();
+    case MaterialAssetReferenceRole::SpecularProfile:
+        // 규칙은 SubsurfaceProfile과 같다(LayeredSurface 12.3절).
+        if (!type.Value().IsA(TypeIdOf<SpecularProfile>())) {
+            Log::Warning(LogMaterialCook,
+                         "Specular profile reference {Asset} is not a SpecularProfile asset",
                          reference.asset);
             return Result<void>::Success();
         }

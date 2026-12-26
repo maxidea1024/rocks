@@ -278,6 +278,11 @@ uint32 MaterialRenderCache::Advance(AssetId material, const Entry& entry,
         info.toonProfileOverride = profiles.toonOverride;
         info.toonProfileOverrideData =
             profiles.toonOverride.IsNull() ? nullptr : &profiles.toonOverrideProfile;
+        info.specularProfileAssets = profiles.specularAssets.View();
+        info.specularProfiles = profiles.specularProfiles.View();
+        info.specularProfileOverride = profiles.specularOverride;
+        info.specularProfileOverrideData =
+            profiles.specularOverride.IsNull() ? nullptr : &profiles.specularOverrideProfile;
         info.sparseVolumeTextureAssets = storage.sparseVolumeTextureAssets.View();
         info.firstSparseVolumeTexture = storage.firstSparseVolumeTexture;
         if (storage.hasPostProcess) {
@@ -510,11 +515,12 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
             }
         }
 
-        // subsurface·toon profile 칸과 override다(Renderer 32.6.12절 — 칸 수 = 쿠킹 데이터 검증의
-        // profile 표 크기).
+        // profile 칸과 override다(Renderer 32.6.12절 — 칸 수 = 쿠킹 데이터 검증의 profile 표 크기).
+        const MaterialProfileHandles handles{owner.subsurfaceProfiles.View(),
+                                             owner.toonProfiles.View(),
+                                             owner.specularProfiles.View()};
         if (auto profiles =
-                BuildMaterialProfileTable(registry, access, owner.subsurfaceProfiles.View(),
-                                          owner.toonProfiles.View(), object, storage.profiles);
+                BuildMaterialProfileTable(registry, access, handles, object, storage.profiles);
             !profiles) {
             error = profiles.Error();
             return;
@@ -538,6 +544,7 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
         desc.parameters = storage.parameters.View();
         desc.subsurfaceProfileCount = static_cast<uint32>(storage.profiles.assets.Size());
         desc.toonProfileCount = static_cast<uint32>(storage.profiles.toonAssets.Size());
+        desc.specularProfileCount = static_cast<uint32>(storage.profiles.specularAssets.Size());
         desc.referencedTextureCount = static_cast<uint32>(storage.textureAssets.Size());
         desc.parameterCollectionCount = static_cast<uint32>(owner.collections.Size());
         desc.referencedSparseVolumeTextureCount =
@@ -573,7 +580,7 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
         }
     }
 
-    AcquireToonPatterns(material, storage);
+    AcquireProfileTextures(material, storage);
     version.info.state = MaterialRenderState::WaitingTextures;
 }
 
@@ -632,37 +639,53 @@ Result<void> MaterialRenderCache::ResolvePostProcess(
 }
 
 template <class Visitor>
-void MaterialRenderCache::ForEachToonProfile(Storage& storage, Visitor visit) noexcept {
-    for (const SharedPtr<ToonProfileRenderData>& profile : storage.profiles.toonProfiles) {
-        visit(*profile);
-    }
-
-    if (storage.profiles.toonOverrideProfile) {
-        visit(*storage.profiles.toonOverrideProfile);
-    }
-}
-
-void MaterialRenderCache::AcquireToonPatterns(AssetId material, Storage& storage) noexcept {
-    ForEachToonProfile(storage, [this, &material](ToonProfileRenderData& profile) noexcept {
-        for (AssetId& texture : profile.patternAssets) {
-            if (texture.IsNull()) {
-                continue;
-            }
-
-            if (auto acquired = textures_.Acquire(texture); !acquired) {
-                Log::Warning(LogMaterialRenderCache,
-                             "Material {Asset} toon pattern texture {Texture} could not be "
-                             "requested: {Error}; it is drawn without that pattern",
-                             material, texture, ErrorCodeName(acquired.Error()));
-                texture = AssetId{};
-            }
+void MaterialRenderCache::ForEachProfileTexture(Storage& storage, Visitor visit) noexcept {
+    const auto visitTexture = [&visit](AssetId& asset,
+                                       render::RenderProfileTexture& texture) noexcept {
+        if (!asset.IsNull()) {
+            visit(asset, texture);
         }
-    });
+    };
+    const auto visitToon = [&visitTexture](ToonProfileRenderData& profile) noexcept {
+        for (uint32 pattern = 0; pattern < ToonProfileRenderData::PatternCount; ++pattern) {
+            visitTexture(profile.patternAssets[pattern], profile.patterns[pattern]);
+        }
+    };
+    MaterialProfileTable& profiles = storage.profiles;
+    for (const SharedPtr<ToonProfileRenderData>& profile : profiles.toonProfiles) {
+        visitToon(*profile);
+    }
+
+    if (profiles.toonOverrideProfile) {
+        visitToon(*profiles.toonOverrideProfile);
+    }
+
+    for (const SharedPtr<SpecularProfileRenderData>& profile : profiles.specularProfiles) {
+        visitTexture(profile->textureAsset, profile->texture);
+    }
+
+    if (profiles.specularOverrideProfile) {
+        visitTexture(profiles.specularOverrideProfile->textureAsset,
+                     profiles.specularOverrideProfile->texture);
+    }
 }
 
-render::RenderToonProfileTexture
-MaterialRenderCache::ToonPatternTexture(AssetId material, AssetId texture) const noexcept {
-    render::RenderToonProfileTexture out;
+void MaterialRenderCache::AcquireProfileTextures(AssetId material, Storage& storage) noexcept {
+    ForEachProfileTexture(
+        storage, [this, &material](AssetId& asset, render::RenderProfileTexture&) noexcept {
+            if (auto acquired = textures_.Acquire(asset); !acquired) {
+                Log::Warning(LogMaterialRenderCache,
+                             "Material {Asset} profile texture {Texture} could not be requested: "
+                             "{Error}; it is drawn without that texture",
+                             material, asset, ErrorCodeName(acquired.Error()));
+                asset = AssetId{};
+            }
+        });
+}
+
+render::RenderProfileTexture MaterialRenderCache::ProfileTexture(AssetId material,
+                                                                 AssetId texture) const noexcept {
+    render::RenderProfileTexture out;
     TextureRenderInfo info;
     if (texture.IsNull() || !textures_.Find(texture, info) || info.handle.IsNull()) {
         return out;
@@ -670,8 +693,8 @@ MaterialRenderCache::ToonPatternTexture(AssetId material, AssetId texture) const
 
     if (info.dimension != graphics::TextureDimension::Texture2D) {
         Log::Warning(LogMaterialRenderCache,
-                     "Material {Asset} toon pattern texture {Texture} is not a 2D texture; it is "
-                     "drawn without that pattern",
+                     "Material {Asset} profile texture {Texture} is not a 2D texture; it is drawn "
+                     "without that texture",
                      material, texture);
         return out;
     }
@@ -684,26 +707,25 @@ MaterialRenderCache::ToonPatternTexture(AssetId material, AssetId texture) const
     return out;
 }
 
-bool MaterialRenderCache::ToonPatternsSettled(AssetId material, Storage& storage) noexcept {
+bool MaterialRenderCache::ProfileTexturesSettled(AssetId material, Storage& storage) noexcept {
     bool settled = true;
-    ForEachToonProfile(storage, [this, &settled](ToonProfileRenderData& profile) noexcept {
-        for (const AssetId texture : profile.patternAssets) {
-            TextureRenderInfo info;
-            settled = settled && (texture.IsNull() || !textures_.Find(texture, info) ||
-                                  info.state != TextureRenderState::Loading);
-        }
+    ForEachProfileTexture(storage, [this, &settled](const AssetId& asset,
+                                                    render::RenderProfileTexture&) noexcept {
+        TextureRenderInfo info;
+        settled =
+            settled && (!textures_.Find(asset, info) || info.state != TextureRenderState::Loading);
     });
     if (!settled) {
         return false;
     }
 
-    // 패턴은 늘 2D라 텍스처의 새 판을 기다리지 않는다(새 판이 오면 RefillTextures가 바꾼다).
-    ForEachToonProfile(storage, [this, &material](ToonProfileRenderData& profile) noexcept {
-        for (uint32 pattern = 0; pattern < ToonProfileRenderData::PatternCount; ++pattern) {
-            profile.patterns[pattern] =
-                ToonPatternTexture(material, profile.patternAssets[pattern]);
-        }
-    });
+    // profile 텍스처는 늘 2D라 텍스처의 새 판을 기다리지 않는다(새 판이 오면 RefillTextures가
+    // 바꾼다).
+    ForEachProfileTexture(
+        storage,
+        [this, &material](const AssetId& asset, render::RenderProfileTexture& texture) noexcept {
+            texture = ProfileTexture(material, asset);
+        });
     return true;
 }
 
@@ -754,7 +776,7 @@ bool MaterialRenderCache::TexturesSettled(AssetId material, Version& version, bo
 
     storage.desc.textures = storage.textures.View();
     storage.desc.textureExtents = storage.textureExtents.View();
-    return ToonPatternsSettled(material, storage);
+    return ProfileTexturesSettled(material, storage);
 }
 
 bool MaterialRenderCache::RefillTextures(AssetId material, Version& version,
@@ -775,15 +797,13 @@ bool MaterialRenderCache::RefillTextures(AssetId material, Version& version,
 
         return false;
     };
-    ForEachToonProfile(storage, [&](ToonProfileRenderData& profile) noexcept {
-        for (uint32 pattern = 0; pattern < ToonProfileRenderData::PatternCount; ++pattern) {
-            const AssetId texture = profile.patternAssets[pattern];
-            if (!texture.IsNull() && isChanged(texture)) {
-                profile.patterns[pattern] = ToonPatternTexture(material, texture);
+    ForEachProfileTexture(
+        storage, [&](const AssetId& asset, render::RenderProfileTexture& texture) noexcept {
+            if (isChanged(asset)) {
+                texture = ProfileTexture(material, asset);
                 refilled = true;
             }
-        }
-    });
+        });
     for (usize index = 0; index < storage.textureAssets.Size(); ++index) {
         const AssetId texture = storage.textureAssets[index];
         const bool listed = isChanged(texture);
@@ -852,13 +872,10 @@ void MaterialRenderCache::ReleaseTextures(Version& version) noexcept {
         }
     }
 
-    ForEachToonProfile(*version.storage, [this](const ToonProfileRenderData& profile) noexcept {
-        for (const AssetId texture : profile.patternAssets) {
-            if (!texture.IsNull()) {
-                (void)textures_.Release(texture);
-            }
-        }
-    });
+    ForEachProfileTexture(*version.storage,
+                          [this](const AssetId& asset, render::RenderProfileTexture&) noexcept {
+                              (void)textures_.Release(asset);
+                          });
 
     version.storage->textureAssets.Clear();
     version.storage->textureErrors.Clear();

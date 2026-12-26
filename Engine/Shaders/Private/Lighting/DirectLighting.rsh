@@ -20,6 +20,8 @@
 //   #define DIRECT_LIGHTING_RECT_ATLAS forwardLight_rectLightAtlas  // rect source texture(32.14.5절 RS9e2c)
 //   #define DIRECT_LIGHTING_RECT_ATLAS_SAMPLER forwardLight_rectLightAtlasSampler
 //   #define TOON_PROFILE_ATLAS forwardLight_toonProfileAtlas // TOON_SHADING이 1일 때(ToonShading 5절, Texture2DArray)
+//   #define SPECULAR_PROFILE_ATLAS forwardLight_specularProfileAtlas // LAYERED_SLAB_SHADING이 1일 때(LayeredSurface
+//                                             // 12.3절, Texture2DArray)
 //   #define DIRECT_LIGHTING_RECEIVER_BIAS 1   // Deferred 조명만(UE Deferred 수신자 bias — 26.7절)
 //   #define DIRECT_LIGHTING_TRANSMISSION 1    // Deferred 조명만(UE USE_TRANSMISSION profile 투과 — 32.6.19절)
 //   #define DIRECT_LIGHTING_CONTACT_SHADOWS 1 // Deferred 조명만(UE SUPPORT_CONTACT_SHADOWS — 34.2절 RS10e, 장면

@@ -150,6 +150,12 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (layered && inputs.specularProfileAtlas.IsNull()) {
+        Log::Error(LogRenderer, "Renderer closure lighting pass needs the specular profile atlas "
+                                "(a white one when there is no profile)");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 구름 그림자 맵은 직접광 pass만 읽는다(44.5d절 VC4b3 — 없는 광원도 검정 1×1).
     if (!reflection && (inputs.cloudShadowMaps[0].IsNull() || inputs.cloudShadowMaps[1].IsNull())) {
         Log::Error(LogRenderer,
@@ -251,6 +257,7 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
 
     if (layered) {
         parameters->layeredSurface.texture = inputs.layeredSurface;
+        parameters->forwardLight.specularProfileAtlas.texture = inputs.specularProfileAtlas;
     }
 
     if (toon) {
@@ -295,7 +302,8 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
     }
 
     if (layered) {
-        accesses.Texture(inputs.layeredSurface, graphics::ResourceAccess::SrvGraphics);
+        accesses.Texture(inputs.layeredSurface, graphics::ResourceAccess::SrvGraphics)
+            .Texture(inputs.specularProfileAtlas, graphics::ResourceAccess::SrvGraphics);
     }
 
     if (toon) {

@@ -66,7 +66,8 @@ float3 LayeredSkySpecular(ShadingParameters shading, LayeredSkyInput sky, float 
 
         const float3 radiance = screen.rgb / preExposure + environment;
         const float2 ab = PreintegratedGfLookup(NoV, roughness);
-        specular += radiance * (shading.f0 * ab.x + f90 * ab.y) * (haze ? hazeWeight : 1.0 - hazeWeight);
+        specular += radiance * (shading.f0 * ab.x + f90 * ab.y) * (haze ? hazeWeight : 1.0 - hazeWeight) *
+                    LayeredSpecularProfileEnvironment(slab, NoV, roughness);
     }
 
     return specular * LayeredGlintMean(slab);
@@ -83,6 +84,7 @@ LightingSplit LayeredSkyLighting(ShadingParameters shading, LayeredSkyInput sky)
         const float4 ssr = HasLayeredState(slab.state, LayeredStateTopLayer) ? sky.ssr : float4(0.0, 0.0, 0.0, 0.0);
         result = DeferredSkyLightingSurface(shading, sky.normal, sky.cameraVector, shading.roughness, sky.gbufferAo,
                                             sky.screenAo, sky.position, sky.svPosition, sky.viewDepth, ssr);
+        result.specular *= LayeredSpecularProfileClearCoat(slab, NoV);
     } else {
         if (SkyLightingDiffusePresent()) {
             const float3 front = SkyLightingShDiffuse(sky.normal) * skyLightColor.rgb * LayeredSkyDiffuseColor(shading);

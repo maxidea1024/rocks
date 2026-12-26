@@ -90,6 +90,8 @@ struct DeferredLightingInputs {
     // 다층 표면 화소 데이터의 단어 배열(LayeredSurface 8.7절)이다. closure 조명 PS를 연 pass만
     // 읽는다. GBuffer 조명 pass에서는 비운다.
     GraphTexture layeredSurface;
+    // specular profile atlas(LayeredSurface 12.3절)다. layeredSurface와 함께 준다.
+    GraphTexture specularProfileAtlas;
     // closure 조명이 더하는 빛(LayeredLight* — Shared/LayeredSurfaceLayout.h, LayeredSurface
     // 11.2절)이다. 다른 pass는 읽지 않는다.
     uint32 layeredLight = 0;
@@ -134,6 +136,7 @@ ROCKS_RENDERER_API bool DeferredLightingUsesDefaultLitPixel(uint32 shadingModelM
 // arena·파이프라인 오류(그래프 오류로도 남는다).
 // reflection이 참이면 반사 합성 pass 이름으로 기록한다(34.2절 RS10a — 같은 가산 전체 화면 PS).
 // inputs.layeredSurface가 있으면 여러 겹 화소의 조명 pass다(opened가 closure 조명 PS여야 한다).
+// specularProfileAtlas도 있어야 한다.
 // inputs.toonProfileAtlas가 있으면 Toon 픽셀의 조명 pass다(opened가 Toon 조명 PS여야 한다). 둘을
 // 함께 주면 InvalidArgument다.
 ROCKS_RENDERER_API Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache,

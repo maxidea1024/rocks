@@ -256,6 +256,9 @@ struct alignas(16) ForwardLightResources {
     // toon profile atlas(Docs/Design/ToonShading 5절 — RGBA16Float 2D 배열, 정수 Load)다. Toon
     // 머티리얼의 base pass·투명 pass와 Deferred Toon 조명 pass만 읽는다.
     GraphTextureParameter<shader::ShaderTexture2DArray<>> toonProfileAtlas;
+    // specular profile atlas(Docs/Design/LayeredSurface 12.3절 — RGBA16Float 2D 배열, 정수 Load)다.
+    // specular profile이 있는 머티리얼의 base pass·투명 pass와 closure 조명 pass만 읽는다.
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> specularProfileAtlas;
     // Radia view의 반투명과 볼륨 안개가 읽는 간접광 볼륨의 배치(Shared/RadiaTranslucencyLayout.h —
     // 볼륨은 indirectIrradiance다)와, 그 world probe의 표와 칸(Shared/RadiaWorldProbeLayout.h)이다
     // (37.5p절). 그 두 pass만 읽고, 볼륨이 없으면 모두 0이다. 이때 indirectIrradiance의 짝
@@ -325,6 +328,25 @@ struct alignas(16) ToonProfileAtlasParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> specularOffsetTexture;
     GraphTextureParameter<shader::ShaderTexture2D<>> hatchingTexture;
     GraphTextureSrvParameter<shader::ShaderTexture2D<>> profileRows;
+};
+
+// specular profile atlas 채우기 PS의 draw 상수다(Docs/Design/LayeredSurface 12.3절). Renderer
+// SpecularProfileAtlasGpu가 채운다.
+ROCKS_SHADER_PARAMETERS(Name = "SpecularProfileAtlas", RootConstants)
+struct alignas(16) SpecularProfileAtlasConstants {
+    // x = atlas 폭 N, y = 곡선 텍스처에서 이 slice의 첫 행, z = 찾는 방식
+    // (Shared/SpecularProfileLayout.h), w = 곡선 표본 수다.
+    shader::ShaderInt4 atlas;
+    // x = 원본 텍스처에서 읽을 밉, y = 원본 텍스처를 쓴다(1·0), z = 환경광 표의 GGX 표본 수다.
+    shader::ShaderFloat4 source;
+};
+
+// specular profile atlas 채우기 PS의 자원이다(엔진 타입 SpecularProfileAtlasFillPixel). 곡선은 정수
+// Load로, 원본 텍스처는 trilinear clamp로 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "SpecularProfileAtlasResources")
+struct alignas(16) SpecularProfileAtlasParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> profileTexture;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<>> profileCurves;
 };
 
 // sky light 셰이딩 상수 slot `SkyLight`다(Renderer 30.2절 RS7a2 — 장면마다 블록 하나, HLSL 이름은

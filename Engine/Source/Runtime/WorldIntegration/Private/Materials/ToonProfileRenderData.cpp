@@ -1,5 +1,6 @@
 #include <WorldIntegration/Materials/ToonProfileRenderData.h>
 
+#include "ProfileCurveKeys.h"
 #include "ResolvedAssetId.h"
 
 #include <Material/ToonProfile.generated.h>
@@ -14,11 +15,6 @@ namespace rocks {
 
 namespace {
 
-bool HasToonRamp(const ColorCurveSource& source) noexcept {
-    return source.HasAsset() || !source.r.Keys().IsEmpty() || !source.g.Keys().IsEmpty() ||
-           !source.b.Keys().IsEmpty();
-}
-
 bool HasToonRamp(const FloatCurveSource& source) noexcept {
     return source.HasAsset() || !source.curve.Keys().IsEmpty();
 }
@@ -28,7 +24,7 @@ Result<void> SampleToonRamp(ObjectRegistry& registry, const ObjectAccessContext&
                             const ColorCurveSource& source,
                             Span<const material::ToonRampKey> defaults, float position,
                             float (&out)[3]) noexcept {
-    if (!HasToonRamp(source)) {
+    if (!detail::HasColorCurve(source)) {
         out[0] = out[1] = out[2] = material::EvaluateToonRampKeys(defaults, position);
         return Result<void>::Success();
     }
@@ -102,7 +98,7 @@ Result<void> BuildToonProfileRenderData(ObjectRegistry& registry, const ObjectAc
         }
 
         out.patternAssets[pattern] = asset.Value();
-        out.patterns[pattern] = render::RenderToonProfileTexture{};
+        out.patterns[pattern] = render::RenderProfileTexture{};
     }
 
     render::RenderToonProfileSettings& settings = out.settings;

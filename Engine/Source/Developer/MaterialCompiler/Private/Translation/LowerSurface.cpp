@@ -311,32 +311,17 @@ Result<void> EmitSurface(LoweringContext& context, const SurfaceRecord& record) 
     return context.Output("Result", surface.Value());
 }
 
-// 값이 있는 specular profile 속성은 선행(MPQ-SpecularProfile)이 없어 그 노드 자리의 늦은 진단이다.
-Result<bool> ProfilePending(LoweringContext& context, StringView field,
-                            MaterialPrerequisite prerequisite) noexcept {
+// 노드 specularProfile 속성의 profile 값이다(LayeredSurface 12.3절 — IR SpecularProfile(asset id)).
+// 속성이 비었으면 NoIrValue다(각도마다 바꾸는 색이 없다).
+Result<IrValueId> SpecularProfileValue(LoweringContext& context) noexcept {
     Guid profile;
-    auto read = context.ReadAssetReference(field, profile);
+    auto read = context.ReadAssetReference("specularProfile", profile);
     if (!read) {
-        return Result<bool>::Failure(read.Error());
+        return Result<IrValueId>::Failure(read.Error());
     }
 
-    if (!read.Value() || profile == Guid{}) {
-        return Result<bool>::Success(false);
-    }
-
-    // TODO(MPQ-SpecularProfile): specular profile 에셋이 생기면 F0·F90에 굽는다(UE
-    // SubstrateBakeSpecularProfileToReflectivity).
-    auto pending = context.Builder().Pending(IrSurfaceType(), IrPendingKind::PrerequisiteMissing,
-                                             static_cast<uint8>(prerequisite), context.Node().id);
-    if (!pending) {
-        return Result<bool>::Failure(pending.Error());
-    }
-
-    if (auto written = context.Output("Result", pending.Value()); !written) {
-        return Result<bool>::Failure(written.Error());
-    }
-
-    return Result<bool>::Success(true);
+    return read.Value() && !(profile == Guid{}) ? context.Builder().SpecularProfile(profile)
+                                                : Result<IrValueId>::Success(NoIrValue);
 }
 
 // 노드 subsurfaceProfile 속성의 profile 값이다(Renderer 32.6.5절 — IR SubsurfaceProfile(asset id),
@@ -1227,10 +1212,9 @@ Result<void> LowerSurfaceSlab(LoweringContext& context) noexcept {
         return Result<void>::Failure(profile.Error());
     }
 
-    auto specular =
-        ProfilePending(context, "specularProfile", MaterialPrerequisite::SpecularProfile);
-    if (!specular || specular.Value()) {
-        return specular ? Result<void>::Success() : Result<void>::Failure(specular.Error());
+    auto specular = SpecularProfileValue(context);
+    if (!specular) {
+        return Result<void>::Failure(specular.Error());
     }
 
     int64 type = static_cast<int64>(SubsurfaceType::Diffusion);
@@ -1244,6 +1228,7 @@ Result<void> LowerSurfaceSlab(LoweringContext& context) noexcept {
     record.flow = SurfaceFlowBit(SurfaceFlow::Slab);
     SurfaceSlab& slab = record.slab;
     slab[SlabValue::SubsurfaceProfileId] = profile.Value();
+    slab[SlabValue::SpecularProfileId] = specular.Value();
     const SurfaceInput inputs[] = {
         {"DiffuseAlbedo", 3, SurfaceDefaultDiffuseAlbedo, &slab[SlabValue::DiffuseAlbedo]},
         {"F0", 3, SurfaceDefaultF0, &slab[SlabValue::F0]},
@@ -1339,7 +1324,12 @@ Result<void> LowerSurfaceSlab(LoweringContext& context) noexcept {
     }
 
     slab[SlabValue::SimpleClearCoat] = simple.Value();
-    // UE BSDF 기능(MES:1236–1244 — 연결로 정한다, 6.11절 LS-G3). profile 둘은 위에서 늦은 진단이다.
+    // UE BSDF 기능(MES:1236–1244 — 연결로 정한다, 6.11절 LS-G3). specular profile은 속성이 정한다.
+    if (specular.Value() != NoIrValue) {
+        record.features = static_cast<uint16>(record.features |
+                                              SurfaceFeatureBit(SurfaceFeature::SpecularProfile));
+    }
+
     const struct {
         StringView key;
         uint16 feature;

@@ -145,6 +145,11 @@ void ReadSlabFeatures(inout LayeredReader reader, inout LayeredSlab slab) {
         slab.glintUvDy = UnpackHalf2(ReadLayeredWord(reader));
     }
 #endif
+#if LAYERED_SURFACE_SPECULAR_PROFILE
+    if (HasLayeredState(slab.state, LayeredStateSpecularProfile)) {
+        slab.specularProfile = DecodeUnorm(ReadLayeredWord(reader) & 0xFFu, 8u);
+    }
+#endif
 }
 
 // 전용 배치의 셋째 단어다. slab.roughness는 부르는 쪽이 최상층 데이터의 값으로 채워 둔다.

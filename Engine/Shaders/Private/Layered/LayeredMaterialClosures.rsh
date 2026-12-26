@@ -38,6 +38,8 @@ struct LayeredMaterialClosure {
     float2 glintUv;
     float2 glintUvDx;
     float2 glintUvDy;
+    // specular profile(12.3절)의 행 / 255다. MATERIAL_LAYERED_SPECULAR_PROFILE에 있는 closure만 채운다.
+    float specularProfile;
     // LayeredScatter* 종류다.
     uint scatter;
     bool hasF90;

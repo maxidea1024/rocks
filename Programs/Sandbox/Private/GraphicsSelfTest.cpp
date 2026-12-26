@@ -90,6 +90,7 @@
 #include "SampleRenderer.h"
 #include "SandboxShaders.h"
 #include "SelfTestEnvironment.h"
+#include "SpecularProfileAtlasSelfTest.h"
 #include "VisualizeMotionSelfTest.h"
 #include <stdio.h>
 #include <Platform/Memory.h>
@@ -655,6 +656,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunAmbientCubemapChecks(name, device, result.triangle.GetAllocator());
         failures += RunExposureIlluminanceChecks(name, device, result.triangle.GetAllocator());
         failures += RunToonProfileAtlasChecks(name, device, result.triangle.GetAllocator());
+        failures += RunSpecularProfileAtlasChecks(name, device, result.triangle.GetAllocator());
         failures += RunDepthOfFieldChecks(name, device, result.triangle.GetAllocator());
         failures += RunDepthOfFieldTemporalChecks(name, device, result.triangle.GetAllocator());
         failures += RunDepthOfFieldGatherChecks(name, device, result.triangle.GetAllocator());

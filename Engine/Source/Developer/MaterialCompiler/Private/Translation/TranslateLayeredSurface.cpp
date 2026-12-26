@@ -169,10 +169,22 @@ Result<void> Translator::TranslateLayeredSurface(LoweringContext& context, IrVal
             return added;
         }
 
+        // 값이 늘 0이면 specular profile이 없다.
+        const IrValueId profile = closure.slab[SlabValue::SpecularProfileId];
+        float constant = 0.0f;
+        if (!context.ConstantFloat(profile, constant) || constant != 0.0f) {
+            layered.specularProfileClosures |= static_cast<uint8>(1u << index);
+            if (auto added = add(LayeredClosureSlotNames[index][static_cast<usize>(
+                                     LayeredClosureSlot::SpecularProfile)],
+                                 profile);
+                !added) {
+                return added;
+            }
+        }
+
         // 비율이 늘 1이면 글린트가 없다. 미분은 해석 미분을 쓰는 pass에서도 맞도록 여기서 구한다.
         const IrValueId density = closure.slab[SlabValue::GlintDensity];
         const IrValueId uv = closure.slab[SlabValue::GlintUv];
-        float constant = 0.0f;
         if (context.ConstantFloat(density, constant) && constant == 1.0f) {
             continue;
         }

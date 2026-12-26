@@ -48,6 +48,7 @@ constexpr char ScreenSpaceReflectionsTemporalSource[] =
 constexpr char RectLightAtlasSource[] = "/Engine/Private/Lighting/RectLightAtlas.rsf";
 constexpr char LightProfileAtlasSource[] = "/Engine/Private/Lighting/LightProfileAtlas.rsf";
 constexpr char ToonProfileAtlasSource[] = "/Engine/Private/Lighting/ToonProfileAtlas.rsf";
+constexpr char SpecularProfileAtlasSource[] = "/Engine/Private/Lighting/SpecularProfileAtlas.rsf";
 constexpr char SingleLayerWaterCompositeSource[] =
     "/Engine/Private/Deferred/SingleLayerWaterComposite.rsf";
 constexpr char SubsurfaceRecombineSource[] = "/Engine/Private/Deferred/SubsurfaceRecombine.rsf";
@@ -1347,6 +1348,22 @@ constexpr shader::ShaderTypeDesc MakeToonProfileAtlasPixel() noexcept {
 }
 
 constexpr shader::ShaderTypeDesc ToonProfileAtlasFillPixelDesc = MakeToonProfileAtlasPixel();
+
+// specular profile atlas 채우기 PS(Docs/Design/LayeredSurface 12.3절 — 두 경로, 퍼뮤테이션 없음)다.
+constexpr shader::ShaderParameterLayout SpecularProfileAtlasLayouts[] = {
+    shader::ShaderParameterLayoutOf<SpecularProfileAtlasConstants>(),
+    shader::ShaderParameterLayoutOf<SpecularProfileAtlasParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeSpecularProfileAtlasPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        SpecularProfileAtlasFillPixelType, SpecularProfileAtlasSource,
+        "SpecularProfileAtlasFillPixel", shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = SpecularProfileAtlasLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SpecularProfileAtlasFillPixelDesc =
+    MakeSpecularProfileAtlasPixel();
 
 // SubsurfaceProfile 재합성 PS다(32.6.13절 RS9b2b·32.8.5절 RS9b3c — 정점 입력 축·퍼뮤테이션 없음,
 // 모드는 draw 상수, 렌더 경로 Deferred일 때만).
@@ -3457,6 +3474,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &RectLightAtlasFilterPixelDesc,
     &LightProfileAtlasFillPixelDesc,
     &ToonProfileAtlasFillPixelDesc,
+    &SpecularProfileAtlasFillPixelDesc,
     &SubsurfaceRecombinePixelDesc,
     &SubsurfaceTileMarkComputeDesc,
     &SubsurfaceTileListComputeDesc,

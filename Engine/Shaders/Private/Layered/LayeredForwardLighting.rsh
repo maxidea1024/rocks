@@ -108,7 +108,7 @@ void ApplyCaptureFaceToSlab(inout LayeredSlab slab) {
         slab.diffuseAlbedo += ForwardFullyRoughDiffuseScale * LayeredGlintMean(slab) * slab.f0;
         slab.f0 = float3(0.0, 0.0, 0.0);
         slab.roughness = 1.0;
-        slab.state &= ~(LayeredStateHaze | LayeredStateAnisotropy | LayeredStateGlint);
+        slab.state &= ~(LayeredStateHaze | LayeredStateAnisotropy | LayeredStateGlint | LayeredStateSpecularProfile);
         slab.simpleClearCoat = false;
         slab.hazeWeight = 0.0;
     }
@@ -142,7 +142,8 @@ float3 LayeredForwardSpecular(ShadingParameters shading, LayeredForwardInput inp
                                                                 input.svPosition, viewDepth, topLayer && !haze);
         const float3 radiance = environment * ((1.0 - screen.a) * occlusion) + screen.rgb;
         const float2 ab = EnvironmentBrdfApprox(NoV, roughness);
-        specular += radiance * (shading.f0 * ab.x + f90 * ab.y) * (haze ? hazeWeight : 1.0 - hazeWeight);
+        specular += radiance * (shading.f0 * ab.x + f90 * ab.y) * (haze ? hazeWeight : 1.0 - hazeWeight) *
+                    LayeredSpecularProfileEnvironment(slab, NoV, roughness);
     }
 
     return specular * LayeredGlintMean(slab);
@@ -160,6 +161,7 @@ LightingSplit LayeredForwardSky(ShadingParameters shading, LayeredForwardInput i
         const float4 ssr = topLayer ? input.ssr : float4(0.0, 0.0, 0.0, 0.0);
         result = ForwardSkyLightingSurface(shading, normal, input.cameraVector, shading.roughness, ao, input.screenAo,
                                            input.position, input.svPosition, viewDepth, true, ssr, topLayer);
+        result.specular *= LayeredSpecularProfileClearCoat(slab, saturate(dot(normal, input.cameraVector)));
     } else
 #endif
     {

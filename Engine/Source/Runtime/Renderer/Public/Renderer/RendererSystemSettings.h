@@ -22,6 +22,7 @@
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyLightTimeSlice.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
+#include <Renderer/SpecularProfileAtlas.h>
 #include <Renderer/ToonProfileAtlas.h>
 #include <Renderer/TranslucencyLightingVolume.h>
 #include <Renderer/VolumetricFogGrid.h>
@@ -137,6 +138,7 @@ struct RendererStartupSettings {
     bool dbufferDecals = true;
     bool layeredSurfaceStorage = true;
     uint32 toonProfileResolution = DefaultToonProfileResolution;
+    uint32 specularProfileResolution = DefaultSpecularProfileResolution;
     bool toonUnifiedDiffuse = false;
     bool toonReflectionQuantization = false;
     uint32 msaaSampleCount = 1;

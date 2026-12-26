@@ -53,7 +53,7 @@ LayeredClosurePixel LayeredPixelFromClosures(LayeredMaterialClosures closures, L
             visibleCount += 1u;
             const uint scatterKind = LayeredScatterKind(slab.state);
             scatters = scatters || (scatterKind != LayeredScatterNone && scatterKind != LayeredScatterSimpleVolume);
-            special = special || HasLayeredState(slab.state, LayeredStateGlint);
+            special = special || HasLayeredState(slab.state, LayeredStateGlint | LayeredStateSpecularProfile);
             weightSum += slab.weight;
             result.f0 += slab.f0 * slab.weight * LayeredGlintMean(slab);
             result.diffuse += slab.diffuseAlbedo * slab.weight;

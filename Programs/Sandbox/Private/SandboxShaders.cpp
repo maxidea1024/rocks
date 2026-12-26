@@ -54,6 +54,8 @@ const ShaderTypeDesc* const Types[] = {
     &LayeredRoughRefractionProbe,
     &LayeredGlintPackingProbe,
     &LayeredGlintDistributionProbe,
+    &LayeredSpecularProfilePackingProbe,
+    &LayeredSpecularProfileLookupProbe,
     &GroupOperationsProbe,
     &UtilityProbe,
     &MipPatternProbe,

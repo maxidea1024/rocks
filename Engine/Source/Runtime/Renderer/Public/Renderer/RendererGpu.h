@@ -75,6 +75,7 @@
 #include <Renderer/SkyLightTimeSlice.h>
 #include <Renderer/SparseVolumeTextureGpu.h>
 #include <Renderer/SparseVolumeTextureStreaming.h>
+#include <Renderer/SpecularProfileAtlasGpu.h>
 #include <Renderer/SubsurfaceProfileAtlasCache.h>
 #include <Renderer/ToonProfileAtlasGpu.h>
 #include <Renderer/TemporalUpscalerAdapter.h>
@@ -543,6 +544,9 @@ struct RendererGpuDesc {
     // toon profile atlas의 폭이다(render.toon.profile_resolution — ToonProfileResolutionSetting(),
     // 64·128·256으로 올린다). ramp 표본 수이자 패턴 타일 한 변이다.
     uint32 toonProfileResolution = DefaultToonProfileResolution;
+    // specular profile atlas의 폭이다(render.material.specular_profile_resolution —
+    // SpecularProfileResolutionSetting(), 64·128·256으로 올린다).
+    uint32 specularProfileResolution = DefaultSpecularProfileResolution;
     // Deferred view의 Toon 표면이 모든 광원을 모은 뒤 확산 ramp를 한 번만 읽는가다
     // (render.toon.unified_diffuse — ToonUnifiedDiffuseSetting(), ToonShading 6.2절).
     bool toonUnifiedDiffuse = false;
@@ -948,6 +952,15 @@ public:
         uint32 slices = 0;
     };
     ToonProfileAtlasHandles LatestToonProfileAtlas(RenderSceneId scene) const noexcept;
+
+    // 장면의 specular profile atlas(SpecularProfileAtlasFormat, 시험 readback)와 폭·slice 수다.
+    // 아직 없으면 null·0이다.
+    struct SpecularProfileAtlasHandles {
+        RenderHandle texture;
+        uint32 resolution = 0;
+        uint32 slices = 0;
+    };
+    SpecularProfileAtlasHandles LatestSpecularProfileAtlas(RenderSceneId scene) const noexcept;
 
     // 마지막 AddScenePasses가 view 하나에 export한 볼륨 구름 재구성 결과(44.5c절 VC3 — Mode 0
     // history, 시험 readback: (휘도, 투과율) RGBA16Float·(앞 깊이 km, 깊이 버퍼 거리 km)
@@ -1534,9 +1547,9 @@ private:
               latestLightShaft(allocator), previousLightShaft(allocator),
               latestRoughRefraction(allocator), previousRoughRefraction(allocator),
               latestVolumetricCloud(allocator), previousVolumetricCloud(allocator),
-              toonProfileAtlasLayout(allocator), rectLightAtlasLayout(allocator),
-              lightProfileAtlasLayout(allocator), voxelViews(allocator),
-              radiaFeedbackBytes(allocator) {
+              toonProfileAtlasLayout(allocator), specularProfileAtlasLayout(allocator),
+              rectLightAtlasLayout(allocator), lightProfileAtlasLayout(allocator),
+              voxelViews(allocator), radiaFeedbackBytes(allocator) {
         }
 
         RenderSceneId scene;
@@ -1723,6 +1736,9 @@ private:
         // import하고, 바뀌면 새로 만들어 export한다(옛 handle은 retired).
         RenderHandle toonProfileAtlas;
         ToonProfileAtlasLayout toonProfileAtlasLayout;
+        // specular profile atlas(LayeredSurface 12.3절)다. 규칙은 toon profile atlas와 같다.
+        RenderHandle specularProfileAtlas;
+        SpecularProfileAtlasLayout specularProfileAtlasLayout;
         // rect light source texture atlas(32.14.5절 RS9e2c — export handle과 그 배치)다. 배치가
         // 같으면 import하고, 바뀌면 새로 그려 export한다(옛 handle은 retired).
         RenderHandle rectLightAtlas;
@@ -1933,6 +1949,12 @@ private:
     Result<void> PrepareToonProfileAtlas(const RenderHandleTable& handles, RenderGraph& graph,
                                          PipelineCache& cache, SceneBuffers& buffers,
                                          Array<RenderHandle>& retired, GraphTexture& out) noexcept;
+    // 장면의 specular profile atlas를 이번 프레임 셰이딩 자원으로 둔다(규칙은
+    // PrepareToonProfileAtlas와 같다).
+    Result<void> PrepareSpecularProfileAtlas(const RenderHandleTable& handles, RenderGraph& graph,
+                                             PipelineCache& cache, SceneBuffers& buffers,
+                                             Array<RenderHandle>& retired,
+                                             GraphTexture& out) noexcept;
     Result<void> PrepareSubsurfaceProfileAtlas(graphics::Device& device,
                                                const RenderHandleTable& handles, RenderGraph& graph,
                                                SceneBuffers& buffers, Array<RenderHandle>& retired,
@@ -3339,6 +3361,11 @@ private:
     bool toonProfileAtlasOpen_ = false;
     bool toonProfileAtlasMissingReported_ = false;
     Array<ToonProfileAtlasSource> toonSources_;
+    // specular profile atlas 채우기 셰이더와, slice마다 읽을 텍스처(프레임마다 다시 채운다)다.
+    SpecularProfileAtlasShaders specularProfileAtlas_;
+    bool specularProfileAtlasOpen_ = false;
+    bool specularProfileAtlasMissingReported_ = false;
+    Array<RenderTextureRef> specularProfileTextures_;
     bool waterCompositeMissingReported_ = false;
     // SubsurfaceProfile 재합성 PS(32.6.13절 RS9b2b — Deferred와 같이 쿠킹, 없으면 열리지 않는다)와
     // 재합성이 필요한 view에서 없음을 알렸는가(한 번)다.

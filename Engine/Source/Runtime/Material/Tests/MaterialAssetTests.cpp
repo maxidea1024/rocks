@@ -31,6 +31,8 @@
 #include <Material/ParameterCollection.h>
 #include <Material/MaterialReferenceTables.h>
 #include <Material/MaterialSurfaceSidesResolution.h>
+#include <Material/SpecularProfile.generated.h>
+#include <Material/SpecularProfile.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
 #include <Material/ToonProfile.generated.h>
@@ -1384,10 +1386,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
              m.virtualizedGeometryOverride.assetId = asset_test::FixedId(1);
          },
          MaterialPrerequisite::VirtualizedGeometry, "virtualizedGeometryOverride"},
-        {[](Material& m) noexcept {
-             (void)m.specularProfiles.TryPushBack(material::MaterialAssetReference{});
-         },
-         MaterialPrerequisite::SpecularProfile, "specularProfiles"},
         {[](Material& m) noexcept { m.neuralProfile.assetId = asset_test::FixedId(1); },
          MaterialPrerequisite::NeuralProfile, "neuralProfile"},
     };
@@ -1442,10 +1440,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
              i.traitOverrides.displacementCenter = 0.1f;
          },
          MaterialPrerequisite::VirtualizedGeometry, "traitOverrides.displacement"},
-        {[](MaterialInstance& i, Allocator&) noexcept {
-             i.specularProfileOverride = material::MaterialAssetReference{};
-         },
-         MaterialPrerequisite::SpecularProfile, "specularProfileOverride"},
     };
 
     for (const InstanceCase& testCase : instanceCases) {
@@ -1931,6 +1925,57 @@ TEST(Material_SubsurfaceProfileOverrideChain) {
     CHECK(ResaveSame(env, files[2], loaded.packages[2]));
 }
 
+// specular profile 에셋(LayeredSurface 12.3절): 기본은 ViewLight이고 키가 없다.
+// TrySetDefaultColors가 두 곡선을 흰색으로 채운다. 필드와 Material::specularProfiles(Hard)는
+// 저장·로드에서 그대로다.
+TEST(Material_SpecularProfileRoundTrip) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    CHECK(IsA(env.types, TypeOf<SpecularProfile>(), GeneratedType<Asset>::Id()));
+    RootRef<Package> profilePackage;
+    const ObjectHandle profile = MakeAsset<SpecularProfile>(env, 0x710, profilePackage);
+    RootRef<Package> materialPackage;
+    const ObjectHandle material = MakeAsset<Material>(env, 0x711, materialPackage);
+    REQUIRE(!profile.IsNull() && !material.IsNull());
+    REQUIRE(asset_test::WithBorrow<SpecularProfile>(
+        source, profile, [&](SpecularProfile& value) noexcept {
+            const bool defaults = value.format == SpecularProfileFormat::ViewLight &&
+                                  value.viewColor.r.KeyCount() == 0 &&
+                                  value.texture.Handle().IsNull();
+            value.format = SpecularProfileFormat::HalfVector;
+            return defaults && value.TrySetDefaultColors().IsOk() &&
+                   value.lightColor.b.TryAddKey(0.5f, 0.25f).IsOk();
+        }));
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        return source.AddReference(access, material, value.specularProfiles, profile).IsOk();
+    }));
+
+    const Array<uint8> files[2] = {asset_test::Write(env.allocator, source, profilePackage.Handle(),
+                                                     asset_test::EditorOptions()),
+                                   asset_test::Write(env.allocator, source,
+                                                     materialPackage.Handle(),
+                                                     asset_test::EditorOptions())};
+    REQUIRE(!files[0].IsEmpty() && !files[1].IsEmpty());
+    CHECK(HasDependency(env, files[1], asset_test::FixedId(0x710), PackageDependencyKind::Hard));
+    Loaded loaded;
+    REQUIRE(LoadFiles(env, files, loaded));
+    const SpecularProfile* copy =
+        asset_test::Pointer<SpecularProfile>(*env.target, loaded.assets[0]);
+    const Material* materialCopy = asset_test::Pointer<Material>(*env.target, loaded.assets[1]);
+    REQUIRE(copy != nullptr && materialCopy != nullptr);
+    CHECK(copy->format == SpecularProfileFormat::HalfVector);
+    CHECK(copy->viewColor.r.Evaluate(0.3f) == 1.0f);
+    CHECK(copy->lightColor.g.Evaluate(0.5f) == 1.0f);
+    CHECK(copy->lightColor.b.Evaluate(0.5f) == 0.25f);
+    REQUIRE(materialCopy->specularProfiles.Size() == 1);
+    CHECK(materialCopy->specularProfiles[0] == loaded.assets[0]);
+    CHECK(ResaveSame(env, files[0], loaded.packages[0]));
+    CHECK(ResaveSame(env, files[1], loaded.packages[1]));
+}
+
 // toon profile override 사슬이다(ToonShading 4.2절 — UE MaterialInstance.cpp ToonProfileOverride).
 // 규칙은 subsurface profile과 같다.
 TEST(Material_ToonProfileOverrideChain) {
@@ -1988,6 +2033,66 @@ TEST(Material_ToonProfileOverrideChain) {
     REQUIRE(copy != nullptr);
     CHECK(copy->overrideToonProfile);
     CHECK(copy->toonProfileOverride.Handle() == loaded.assets[0]);
+    CHECK(ResaveSame(env, files[2], loaded.packages[2]));
+}
+
+// specular profile override 사슬이다(LayeredSurface 12.3절 — UE SpecularProfileOverride). 규칙은
+// toon profile과 같다.
+TEST(Material_SpecularProfileOverrideChain) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    RootRef<Package> packages[5];
+    const ObjectHandle first = MakeAsset<SpecularProfile>(env, 0x720, packages[0]);
+    const ObjectHandle second = MakeAsset<SpecularProfile>(env, 0x721, packages[1]);
+    const ObjectHandle root = MakeAsset<Material>(env, 0x722, packages[2]);
+    const ObjectHandle own = MakeAsset<MaterialInstance>(env, 0x723, packages[3]);
+    const ObjectHandle leaf = MakeAsset<MaterialInstance>(env, 0x724, packages[4]);
+    REQUIRE(!first.IsNull() && !second.IsNull() && !root.IsNull() && !own.IsNull() &&
+            !leaf.IsNull());
+    const auto instance = [&](ObjectHandle target, ObjectHandle parent, bool override,
+                              ObjectHandle profile) noexcept {
+        return asset_test::WithBorrow<MaterialInstance>(
+            source, target, [&](MaterialInstance& value) noexcept {
+                value.overrideSpecularProfile = override;
+                return source.SetReference(access, target, value.parent, parent).IsOk() &&
+                       source.SetReference(access, target, value.specularProfileOverride, profile)
+                           .IsOk();
+            });
+    };
+    const auto resolve = [&](ObjectHandle material) noexcept {
+        return ResolveMaterialSpecularProfileOverride(source, access, material);
+    };
+    REQUIRE(instance(own, root, true, first));
+    // 토글이 꺼져 있으면 자기 값(second)은 쓰지 않는다.
+    REQUIRE(instance(leaf, own, false, second));
+    CHECK(resolve(root) && resolve(root).Value().IsNull());
+    CHECK(resolve(own) && resolve(own).Value() == first);
+    CHECK(resolve(leaf) && resolve(leaf).Value() == first);
+    REQUIRE(instance(leaf, own, true, second));
+    CHECK(resolve(leaf) && resolve(leaf).Value() == second);
+    REQUIRE(instance(leaf, own, true, ObjectHandle{}));
+    CHECK(resolve(leaf) && resolve(leaf).Value().IsNull());
+    // toon profile override와 섞이지 않는다.
+    CHECK(ResolveMaterialToonProfileOverride(source, access, own).Value().IsNull());
+    CHECK(resolve(first).Error() == ErrorCode::TypeMismatch);
+
+    const Array<uint8> files[3] = {
+        asset_test::Write(env.allocator, source, packages[0].Handle(), asset_test::EditorOptions()),
+        asset_test::Write(env.allocator, source, packages[2].Handle(), asset_test::EditorOptions()),
+        asset_test::Write(env.allocator, source, packages[3].Handle(),
+                          asset_test::EditorOptions())};
+    REQUIRE(!files[0].IsEmpty() && !files[1].IsEmpty() && !files[2].IsEmpty());
+    CHECK(HasDependency(env, files[2], asset_test::FixedId(0x720), PackageDependencyKind::Hard));
+    Loaded loaded;
+    REQUIRE(LoadFiles(env, files, loaded));
+    const MaterialInstance* copy =
+        asset_test::Pointer<MaterialInstance>(*env.target, loaded.assets[2]);
+    REQUIRE(copy != nullptr);
+    CHECK(copy->overrideSpecularProfile);
+    CHECK(copy->specularProfileOverride.Handle() == loaded.assets[0]);
     CHECK(ResaveSame(env, files[2], loaded.packages[2]));
 }
 

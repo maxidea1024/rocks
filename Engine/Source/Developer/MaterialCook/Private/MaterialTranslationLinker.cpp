@@ -26,11 +26,13 @@ enum class LinkTable : uint8 {
     Collections,
     SubsurfaceProfiles,
     SparseVolumeTextures,
-    ToonProfiles
+    ToonProfiles,
+    SpecularProfiles
 };
 
 // role이 table의 참조인가(텍스처는 Texture·CurveAtlas, 컬렉션은 Collection, profile은
-// SubsurfaceProfile, SVT는 SparseVolumeTexture, toon profile은 ToonProfile 역할).
+// SubsurfaceProfile, SVT는 SparseVolumeTexture, toon·specular profile은 ToonProfile·
+// SpecularProfile 역할).
 bool InLinkTable(material::MaterialAssetReferenceRole role, LinkTable table) noexcept {
     switch (table) {
     case LinkTable::Textures:
@@ -44,6 +46,8 @@ bool InLinkTable(material::MaterialAssetReferenceRole role, LinkTable table) noe
         return role == material::MaterialAssetReferenceRole::SparseVolumeTexture;
     case LinkTable::ToonProfiles:
         return role == material::MaterialAssetReferenceRole::ToonProfile;
+    case LinkTable::SpecularProfiles:
+        return role == material::MaterialAssetReferenceRole::SpecularProfile;
     }
 
     return false;
@@ -99,6 +103,40 @@ const material::IrParameterOrigin* FindOrigin(Span<const material::IrParameterOr
     return nullptr;
 }
 
+// 노드마다 profile이 따로인 연산 op의 단계마다 field 번호를 links에 더한다. null은 profile이 없는
+// 노드라 none이 된다. subsurface profile과 달리 첫 profile로 바꾸지 않는다(UE 상수 0 — ToonShading
+// 4.2절, LayeredSurface 12.3절). label은 오류 문구의 종류 이름이다.
+Result<void> LinkNodeProfiles(const MaterialTranslationLinkInputs& inputs,
+                              Span<const material::IrValue> steps, material::IrOp op,
+                              Span<const ObjectHandle> field, LinkTable table, uint64 none,
+                              StringView label, Array<uint32>& links) noexcept {
+    links.Clear();
+    for (const material::IrValue& step : steps) {
+        if (step.op != op) {
+            continue;
+        }
+
+        const Guid profile{step.immediate[0], step.immediate[1]};
+        uint32 index = static_cast<uint32>(none);
+        if (!(profile == Guid{})) {
+            index = ReferenceIndex(inputs, field, profile, table);
+            if (index == material::NoMaterialReference) {
+                Log::Error(LogMaterialCook,
+                           "Material {Asset}: {Kind} profile {Profile} is not in the material's "
+                           "profile list",
+                           inputs.asset, label, AssetId{profile});
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+
+        if (auto pushed = links.TryPushBack(index); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 detail::ParameterTableInputs TableInputs(const MaterialTranslationLinkInputs& inputs) noexcept {
     return detail::ParameterTableInputs{inputs.catalog, inputs.root, inputs.rootAsset,
                                         inputs.sources};
@@ -112,7 +150,7 @@ MaterialTranslationLinker::MaterialTranslationLinker(
     Allocator& allocator, const MaterialTranslationLinkInputs& inputs) noexcept
     : allocator_(&allocator), inputs_(inputs), parameterLinks_(allocator), textureLinks_(allocator),
       textureParameterLinks_(allocator), collectionLinks_(allocator), profileLinks_(allocator),
-      toonProfileLinks_(allocator) {
+      toonProfileLinks_(allocator), specularProfileLinks_(allocator) {
 }
 
 MaterialTranslationLinker::~MaterialTranslationLinker() = default;
@@ -335,34 +373,18 @@ MaterialTranslationLinker::LinkProfiles(const MaterialTranslationLinkSource& sou
 Result<void>
 MaterialTranslationLinker::LinkToonProfiles(const MaterialTranslationLinkSource& source) noexcept {
     using namespace material_translation_linker_file;
-    toonProfileLinks_.Clear();
-    // null은 profile이 없는 노드다. subsurface profile과 달리 첫 profile로 바꾸지 않는다(UE 상수 0
-    // — ToonShading 4.2절).
-    for (const material::IrValue& step : source.steps) {
-        if (step.op != material::IrOp::ToonProfile) {
-            continue;
-        }
+    return LinkNodeProfiles(inputs_, source.steps, material::IrOp::ToonProfile,
+                            inputs_.references->toonProfiles.View(), LinkTable::ToonProfiles,
+                            material::DefaultToonProfileReference, "toon", toonProfileLinks_);
+}
 
-        const Guid profile{step.immediate[0], step.immediate[1]};
-        uint32 index = static_cast<uint32>(material::DefaultToonProfileReference);
-        if (!(profile == Guid{})) {
-            index = ReferenceIndex(inputs_, inputs_.references->toonProfiles.View(), profile,
-                                   LinkTable::ToonProfiles);
-            if (index == material::NoMaterialReference) {
-                Log::Error(LogMaterialCook,
-                           "Material {Asset}: toon profile {Profile} is not in the material's "
-                           "toon profiles",
-                           inputs_.asset, AssetId{profile});
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
-            }
-        }
-
-        if (auto pushed = toonProfileLinks_.TryPushBack(index); !pushed) {
-            return pushed;
-        }
-    }
-
-    return Result<void>::Success();
+Result<void> MaterialTranslationLinker::LinkSpecularProfiles(
+    const MaterialTranslationLinkSource& source) noexcept {
+    using namespace material_translation_linker_file;
+    return LinkNodeProfiles(inputs_, source.steps, material::IrOp::SpecularProfile,
+                            inputs_.references->specularProfiles.View(),
+                            LinkTable::SpecularProfiles, material::DefaultSpecularProfileReference,
+                            "specular", specularProfileLinks_);
 }
 
 Result<MaterialArtifactLinks>
@@ -392,6 +414,10 @@ MaterialTranslationLinker::Link(const MaterialTranslationLinkSource& source) noe
         return LinkResult::Failure(linked.Error());
     }
 
+    if (auto linked = LinkSpecularProfiles(source); !linked) {
+        return LinkResult::Failure(linked.Error());
+    }
+
     MaterialArtifactLinks links;
     links.parameters = parameterLinks_.View();
     links.textures = textureLinks_.View();
@@ -399,6 +425,7 @@ MaterialTranslationLinker::Link(const MaterialTranslationLinkSource& source) noe
     links.collections = collectionLinks_.View();
     links.subsurfaceProfiles = profileLinks_.View();
     links.toonProfiles = toonProfileLinks_.View();
+    links.specularProfiles = specularProfileLinks_.View();
     return LinkResult::Success(links);
 }
 

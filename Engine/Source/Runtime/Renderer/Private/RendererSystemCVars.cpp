@@ -720,6 +720,7 @@ RendererStartupSettings RendererStartupSettingsFromCVars() noexcept {
     settings.dbufferDecals = DBufferDecalsSetting();
     settings.layeredSurfaceStorage = LayeredSurfaceStorageSetting();
     settings.toonProfileResolution = ToonProfileResolutionSetting();
+    settings.specularProfileResolution = SpecularProfileResolutionSetting();
     settings.toonUnifiedDiffuse = ToonUnifiedDiffuseSetting();
     settings.toonReflectionQuantization = ToonReflectionQuantizationSetting();
     settings.msaaSampleCount = MsaaCountSetting();
@@ -737,6 +738,7 @@ void ApplyRendererStartupSettings(const RendererStartupSettings& settings, Rende
     gpuDesc.dbufferDecals = settings.dbufferDecals;
     gpuDesc.layeredSurfaceStorage = settings.layeredSurfaceStorage;
     gpuDesc.toonProfileResolution = settings.toonProfileResolution;
+    gpuDesc.specularProfileResolution = settings.specularProfileResolution;
     gpuDesc.toonUnifiedDiffuse = settings.toonUnifiedDiffuse;
     gpuDesc.toonReflectionQuantization = settings.toonReflectionQuantization;
     gpuDesc.msaaSampleCount = settings.msaaSampleCount;

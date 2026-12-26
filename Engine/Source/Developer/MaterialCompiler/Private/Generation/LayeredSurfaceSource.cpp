@@ -47,6 +47,7 @@ void AppendLayeredSurfaceDefines(StringBuilder<>& out, const IrLayeredSurface& l
         {"TOP_MASK", layered.topClosures, true},
         {"BOTTOM_MASK", layered.bottomClosures, true},
         {"GLINT", layered.glintClosures, true},
+        {"SPECULAR_PROFILE", layered.specularProfileClosures, true},
         {"OPERATORS", operators},
         {"SHADING_MODELS", layered.shadingModels},
     };

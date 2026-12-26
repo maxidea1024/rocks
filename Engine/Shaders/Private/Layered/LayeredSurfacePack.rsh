@@ -131,6 +131,11 @@ void PackSlabFeatures(inout LayeredWords words, LayeredSlab slab, float noise) {
         AppendLayeredWord(words, PackHalf2(slab.glintUvDy));
     }
 #endif
+#if LAYERED_SURFACE_SPECULAR_PROFILE
+    if (HasLayeredState(slab.state, LayeredStateSpecularProfile)) {
+        AppendLayeredWord(words, EncodeUnorm(slab.specularProfile, 8u));
+    }
+#endif
 }
 
 void PackLayeredSimple(inout LayeredWords words, LayeredHeader header, LayeredSlab slab, float noise) {

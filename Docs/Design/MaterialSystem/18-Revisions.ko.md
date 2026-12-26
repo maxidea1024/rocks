@@ -5,6 +5,7 @@
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 178 | 2026-12-26 | 블렌드 모드 `TranslucentColoredTransmittance`와 `SurfaceUnlit`의 `TransmittanceColor`를 그린다(LayeredSurface 10장 LS3). 전제 `MPQ-ColoredTransmittance`를 지우고, 반투명 slab도 closure를 낸다. traits에 `composesTransmittance`(판 21)를 더했다 |
+| 181 | 2026-12-26 | specular profile(LayeredSurface 12.3절 LS5c): `SpecularProfile` 에셋, `MaterialBase::specularProfiles`, 인스턴스 override, IR `SpecularProfile`. `MPQ-SpecularProfile` 해소. 개정 178–180은 다른 세션이 쓴다 |
 | 177 | 2026-12-25 | 결정 MD4: D3D11 SM5의 단계당 텍스처 상한 16 → 128(Renderer 결정 RN13 개정 746, 사용자 결정). 생성 원문은 바뀌지 않는다 |
 | 176 | 2026-12-25 | 7.9절 추가: 암묵 미분이 있는 함수는 기울기를 직접 계산하는 값 블록을 함께 낸다(`MATERIAL_ANALYTIC_DERIVATIVES` — Polyte PY7a, PYR3). `MaterialInputs`에 그때만 `derivativeCorner` 칸이 있다. 보통 pass가 컴파일하는 내용은 바뀌지 않는다. |
 | 175 | 2026-12-25 | 5.6.1절: 교환이 고전 루트를 결과 노드 고전 핀에 바로 잇는 것(UnrealExchange UX11)을 반영했다. 연결 없는 Tangent 핀은 world 공간에서도 핀 값 (1, 0, 0)임을 UE 근거와 함께 적고 시험을 더했다(동작은 그대로) |

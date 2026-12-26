@@ -527,6 +527,7 @@ void IrModule::SetLayeredSurface(const IrLayeredSurface& layered) noexcept {
     WriteU32(hasher, layered.topClosures);
     WriteU32(hasher, layered.bottomClosures);
     WriteU32(hasher, layered.glintClosures);
+    WriteU32(hasher, layered.specularProfileClosures);
     WriteU32(hasher, layered.basisCount);
     WriteU32(hasher, layered.basisTangents);
     for (uint8 basis : layered.basisOf) {

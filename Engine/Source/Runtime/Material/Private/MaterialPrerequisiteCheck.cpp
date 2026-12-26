@@ -63,8 +63,6 @@ bool SameDisplacement(const material::MaterialDisplacementTraits& left,
 Result<void> CollectUsedPrerequisites(const MaterialBase& base,
                                       Array<MaterialPrerequisiteUse>& out) noexcept {
     const Use uses[] = {
-        {!base.specularProfiles.IsEmpty(), MaterialPrerequisite::SpecularProfile,
-         "specularProfiles"},
         {!base.neuralProfile.IsNull(), MaterialPrerequisite::NeuralProfile, "neuralProfile"},
     };
     return AddUses(out, uses);
@@ -120,8 +118,6 @@ Result<void> CollectUsedPrerequisites(const MaterialInstance& instance,
         {HasOverride(instance.virtualizedGeometryOverride),
          MaterialPrerequisite::VirtualizedGeometry, "virtualizedGeometryOverride"},
         {displacement, MaterialPrerequisite::VirtualizedGeometry, "traitOverrides.displacement"},
-        {HasOverride(instance.specularProfileOverride), MaterialPrerequisite::SpecularProfile,
-         "specularProfileOverride"},
     };
     return AddUses(out, uses);
 }

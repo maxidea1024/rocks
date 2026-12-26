@@ -96,6 +96,13 @@ LayeredSlab LayeredSlabFromClosure(LayeredMaterialClosure closure, uint index, f
         slab.glintUvDy = closure.glintUvDy;
     }
 #endif
+#if LAYERED_SURFACE_SPECULAR_PROFILE
+    // 행 0은 흰색이라 담지 않는다.
+    if ((MATERIAL_LAYERED_SPECULAR_PROFILE & bit) != 0u && closure.specularProfile > 0.0) {
+        slab.state |= LayeredStateSpecularProfile;
+        slab.specularProfile = saturate(closure.specularProfile);
+    }
+#endif
 
     // 바닥이 아닌 closure의 산란은 그 MFP의 얇은 부피다. MFP가 0이면 산란이 없다.
     const uint scatter = isBottom ? closure.scatter : LayeredScatterSimpleVolume;

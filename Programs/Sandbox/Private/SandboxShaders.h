@@ -262,6 +262,12 @@ inline constexpr ShaderTypeDesc LayeredGlintPackingProbe =
 inline constexpr ShaderTypeDesc LayeredGlintDistributionProbe = EngineShaderComputeProbeType(
     "EngineShaderLayeredGlintDistributionProbe", "LayeredGlintDistributionProbe",
     "/Plugin/EngineShaderTests/Layered/LayeredGlintProbes.rsf");
+inline constexpr ShaderTypeDesc LayeredSpecularProfilePackingProbe = EngineShaderComputeProbeType(
+    "EngineShaderLayeredSpecularProfilePackingProbe", "LayeredSpecularProfilePackingProbe",
+    "/Plugin/EngineShaderTests/Layered/LayeredSpecularProfileProbes.rsf");
+inline constexpr ShaderTypeDesc LayeredSpecularProfileLookupProbe = EngineShaderComputeProbeType(
+    "EngineShaderLayeredSpecularProfileLookupProbe", "LayeredSpecularProfileLookupProbe",
+    "/Plugin/EngineShaderTests/Layered/LayeredSpecularProfileProbes.rsf");
 
 // sprite 입자의 기저·모서리 식 probe다(Docs/Design/Renderer 53.13절 FU13a).
 inline constexpr ShaderTypeDesc ParticleSpriteProbe =

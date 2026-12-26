@@ -70,6 +70,13 @@ constexpr double GlintDensity = 0.5;
 constexpr double GlintMeanTolerance = 0.06;
 constexpr double MinimumGlintDeviation = 0.08;
 constexpr double MaximumSmoothDeviation = 0.02;
+// SpecularProfile 벽의 두 곡선 색과, B에 그 곱을 곱한 값과의 차다. GBuffer 저장은 F90을 담지 못해
+// 조금 더 다르다.
+constexpr float SpecularProfileView[3] = {0.5f, 1.0f, 1.0f};
+constexpr float SpecularProfileLight[3] = {1.0f, 0.8f, 1.0f};
+constexpr double SpecularProfileMeanTolerance = 0.01;
+constexpr double SpecularProfileBakedMeanTolerance = 0.03;
+constexpr double SpecularProfilePixelTolerance = 0.05;
 // 어두운 자리의 상대 오차가 커지지 않게 하는 바닥 값이다.
 constexpr double BrightnessFloor = 0.02;
 // 자리마다 최소 밝기와, A와 B 벽이 서로 다른 정도의 하한이다.
@@ -368,6 +375,26 @@ void CheckGlintWall(const LayeredSceneImages& images, bool closures, const char*
           text);
 }
 
+// SpecularProfile 벽은 B에 두 곡선의 곱을 곱한 것이다.
+void CheckSpecularProfileWall(const LayeredSceneImages& images, bool closures, const char* run,
+                              LayeredSceneCheck check) noexcept {
+    const Array<uint8>& slab = images.At(LayeredSceneWall::SlabB);
+    const Region bare = WallRegion(LayeredSceneDecalCount);
+    char text[128];
+    snprintf(text, sizeof(text), "%s specular profile", run);
+    Expect(text, bare,
+           CompareRegion(bare, images.At(LayeredSceneWall::SpecularProfile),
+                         [&slab](usize texel) noexcept {
+                             const LinearColor base = MsaaSceneColor(slab, texel);
+                             return LinearColor(
+                                 base.r * SpecularProfileView[0] * SpecularProfileLight[0],
+                                 base.g * SpecularProfileView[1] * SpecularProfileLight[1],
+                                 base.b * SpecularProfileView[2] * SpecularProfileLight[2], 1.0f);
+                         }),
+           closures ? SpecularProfileMeanTolerance : SpecularProfileBakedMeanTolerance,
+           SpecularProfilePixelTolerance, check);
+}
+
 // 거친 확산이 A를 바꾼 비율이 GBuffer 저장과 같은가다.
 void CheckRoughDiffuseWall(const LayeredSceneImages& gbuffer, const LayeredSceneImages& images,
                            const char* name, LayeredSceneCheck check) noexcept {
@@ -476,10 +503,10 @@ LayeredSceneImages::LayeredSceneImages(Allocator& allocator) noexcept
             Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
             Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
             Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
-            Array<uint8>(allocator)},
+            Array<uint8>(allocator), Array<uint8>(allocator)},
       panels{Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
              Array<uint8>(allocator), Array<uint8>(allocator)} {
-    static_assert(LayeredSceneWallCount == 13 && LayeredScenePanelCount == 5,
+    static_assert(LayeredSceneWallCount == 14 && LayeredScenePanelCount == 5,
                   "LayeredSceneImages initializes one image per wall material and panel");
 }
 
@@ -506,6 +533,16 @@ bool LayeredSceneRoughRefraction(LayeredSceneFrame frame) noexcept {
 bool LayeredSceneRoughDiffuse(LayeredSceneFrame frame) noexcept {
     return !frame.panel &&
            static_cast<LayeredSceneWall>(frame.index) == LayeredSceneWall::RoughDiffuse;
+}
+
+render::RenderSpecularProfileSample LayeredSceneSpecularProfile() noexcept {
+    render::RenderSpecularProfileSample sample;
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        sample.view[channel] = SpecularProfileView[channel];
+        sample.light[channel] = SpecularProfileLight[channel];
+    }
+
+    return sample;
 }
 
 render::ViewDesc MakeLayeredSceneView(LayeredSceneRun run, LayeredSceneFrame frame) noexcept {
@@ -610,6 +647,8 @@ void CheckLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImag
     CheckRoughDiffuseWall(gbuffer, layered, "rough diffuse in layered storage", check);
     CheckGlintWall(gbuffer, false, "GBuffer", check);
     CheckGlintWall(layered, true, "layered", check);
+    CheckSpecularProfileWall(gbuffer, false, "GBuffer", check);
+    CheckSpecularProfileWall(layered, true, "layered", check);
 }
 
 void CheckForwardLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImages& forward,
@@ -641,6 +680,7 @@ void CheckForwardLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSc
 
     CheckRoughDiffuseWall(gbuffer, forward, "Forward+ rough diffuse", check);
     CheckGlintWall(forward, closures, "Forward+", check);
+    CheckSpecularProfileWall(forward, closures, "Forward+", check);
 
     const Array<uint8>& background = forward.At(LayeredScenePanel::Background);
     const auto glass = [&background](double coverage, bool colored) noexcept {

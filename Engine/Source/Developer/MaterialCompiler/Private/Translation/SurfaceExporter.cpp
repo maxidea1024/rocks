@@ -561,6 +561,10 @@ Result<void> SurfaceExporter::BuildSlab(const SurfaceSlab& in, SlabSubsurface ty
         out[SlabValue::GlintUv] = m.Vector2(0.0f, 0.0f);
     }
 
+    if (in[SlabValue::SpecularProfileId] == NoIrValue) {
+        out[SlabValue::SpecularProfileId] = m.Scalar(0.0f);
+    }
+
     out[SlabValue::Coverage] = m.Scalar(1.0f);
     out[SlabValue::IsThin] = bottom && context_.Traits().thinSurface ? mfpPlugged : m.Bool(false);
     // 표지는 값으로 정한다(S:1657–1714).
@@ -779,6 +783,8 @@ void SurfaceExporter::BlendHorizontal(SurfaceSlab& background, SurfaceSlab& fore
     BakeGlint(foreground);
     BakeF90(background, SlabNoV(background));
     BakeF90(foreground, SlabNoV(foreground));
+    BakeSpecularProfile(background, SlabNoV(background));
+    BakeSpecularProfile(foreground, SlabNoV(foreground));
     const IrValueId safeMix = m.Saturate(mix);
     const IrValueId cB = m.Saturate(background[SlabValue::Coverage]);
     const IrValueId cF = m.Saturate(foreground[SlabValue::Coverage]);
@@ -805,6 +811,7 @@ void SurfaceExporter::BlendHorizontal(SurfaceSlab& background, SurfaceSlab& fore
     result[SlabValue::HasF90] = m.Bool(false);
     result[SlabValue::GlintDensity] = background[SlabValue::GlintDensity];
     result[SlabValue::GlintUv] = background[SlabValue::GlintUv];
+    result[SlabValue::SpecularProfileId] = background[SlabValue::SpecularProfileId];
     const IrValueId profile = m.UInt(ExportSubsurface(SlabSubsurface::Profile));
     const IrValueId merged =
         m.MaxUInt(background[SlabValue::Subsurface], foreground[SlabValue::Subsurface]);
@@ -844,6 +851,8 @@ void SurfaceExporter::BlendAdd(SurfaceSlab& a, SurfaceSlab& b, SurfaceSlab& out)
     BakeGlint(b);
     BakeF90(a, SlabNoV(a));
     BakeF90(b, SlabNoV(b));
+    BakeSpecularProfile(a, SlabNoV(a));
+    BakeSpecularProfile(b, SlabNoV(b));
     const IrValueId cA = m.Saturate(a[SlabValue::Coverage]);
     const IrValueId cB = m.Saturate(b[SlabValue::Coverage]);
     const IrValueId mixA = m.Div(cA, m.Max(m.Scalar(ExportEpsilon), m.Add(cA, cB)));
@@ -874,6 +883,7 @@ void SurfaceExporter::BlendAdd(SurfaceSlab& a, SurfaceSlab& b, SurfaceSlab& out)
     result[SlabValue::HasF90] = m.Bool(false);
     result[SlabValue::GlintDensity] = a[SlabValue::GlintDensity];
     result[SlabValue::GlintUv] = a[SlabValue::GlintUv];
+    result[SlabValue::SpecularProfileId] = a[SlabValue::SpecularProfileId];
     const IrValueId profile = m.UInt(ExportSubsurface(SlabSubsurface::Profile));
     const IrValueId radius =
         m.Select(m.Equal(a[SlabValue::Subsurface], profile), a[SlabValue::RadiusScale],
@@ -903,6 +913,8 @@ void SurfaceExporter::BlendVertical(SurfaceSlab& top, SurfaceSlab& base,
     BakeGlint(base);
     BakeF90(top, topNoV);
     BakeF90(base, SlabNoV(base));
+    BakeSpecularProfile(top, topNoV);
+    BakeSpecularProfile(base, SlabNoV(base));
     const IrValueId cT = m.Saturate(top[SlabValue::Coverage]);
     const IrValueId cB = m.Saturate(base[SlabValue::Coverage]);
     const IrValueId originalBaseMfp = base[SlabValue::MeanFreePath];
@@ -973,6 +985,7 @@ void SurfaceExporter::BlendVertical(SurfaceSlab& top, SurfaceSlab& base,
     result[SlabValue::HasF90] = m.Bool(false);
     result[SlabValue::GlintDensity] = base[SlabValue::GlintDensity];
     result[SlabValue::GlintUv] = base[SlabValue::GlintUv];
+    result[SlabValue::SpecularProfileId] = base[SlabValue::SpecularProfileId];
     // haze는 위층 것만, fuzz는 둘 다, thin은 아래층 것이다. SSS는 아래층만(profile은 버린다).
     result[SlabValue::HasHaze] = top[SlabValue::HasHaze];
     result[SlabValue::SimpleClearCoat] =
@@ -1049,6 +1062,27 @@ void SurfaceExporter::BakeGlint(SurfaceSlab& slab) noexcept {
     slab[SlabValue::GlintUv] = m.Vector2(0.0f, 0.0f);
 }
 
+void SurfaceExporter::BakeSpecularProfile(SurfaceSlab& slab, IrValueId noV) noexcept {
+    SurfaceMath& m = math_;
+    const IrValueId profile = slab[SlabValue::SpecularProfileId];
+    if (ExportConstantEquals(context_.Builder(), profile, 0.0f)) {
+        return;
+    }
+
+    slab[SlabValue::SpecularProfileId] = m.Scalar(0.0f);
+    // 방향이 없는 굽기 결과에는 보는 방향의 색을 남기지 않는다(결정 LSD44). 빛을 받는 표면은
+    // Surface 영역뿐이다.
+    if (context_.Traits().domain != MaterialDomain::Surface ||
+        context_.Target(MaterialTargetField::LightBake).lightBake) {
+        return;
+    }
+
+    const IrValueId arguments[] = {profile, noV};
+    const IrValueId color = m.Track(context_.ContextValue("SpecularProfileReflectance", arguments));
+    slab[SlabValue::F0] = m.Mul(slab[SlabValue::F0], color);
+    slab[SlabValue::F90] = m.Mul(slab[SlabValue::F90], color);
+}
+
 SurfaceExporter::SlabModelConditions
 SurfaceExporter::SlabConditions(const SurfaceSlab& slab) noexcept {
     // shading model 사슬(SE:1137–1300, S:4080–4110 — 위가 우선). Profile은 RadiusScale이 문턱
@@ -1116,6 +1150,11 @@ void SurfaceExporter::LimitSlabFeatures(uint16 features, bool bottom, SurfaceSla
 
     if (!has(SurfaceFeature::Glint)) {
         BakeGlint(slab);
+    }
+
+    if (!has(SurfaceFeature::SpecularProfile) &&
+        !ExportConstantEquals(context_.Builder(), slab[SlabValue::SpecularProfileId], 0.0f)) {
+        BakeSpecularProfile(slab, SlabNoV(slab));
     }
 
     // 산란 단어는 바닥 closure의 산란이나 위층의 MFP일 때 센다(SurfaceBudget Count와 같은 조건).
@@ -1297,6 +1336,7 @@ Result<void> SurfaceExporter::ExportSlab(const SurfaceSlab& input, const Guid& o
                         slab[SlabValue::HazeWeight]),
                  slab[SlabValue::Roughness]);
     BakeF90(slab, noV);
+    BakeSpecularProfile(slab, noV);
     const IrValueId roughness = slab[SlabValue::Roughness];
     const IrValueId f0 = slab[SlabValue::F0];
     const IrValueId f0Max = m.Max3(f0);

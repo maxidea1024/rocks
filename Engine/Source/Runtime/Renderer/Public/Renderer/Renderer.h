@@ -708,6 +708,11 @@ public:
         return toonProfiles_;
     }
 
+    // specular profile 표다(Docs/Design/LayeredSurface 12.3절 — 렌더러 전역, 머티리얼이 행을 쓴다).
+    const RenderSpecularProfileTable& SpecularProfiles() const noexcept {
+        return specularProfiles_;
+    }
+
     // atlas를 만드는 쪽(RendererGpu — 바뀐 행을 반영한 뒤 비운다)이 쓰는 테이블이다.
     RenderSubsurfaceProfileTable& SubsurfaceProfiles() noexcept {
         return subsurfaceProfiles_;
@@ -1210,6 +1215,7 @@ private:
     // 지운다.
     RenderSubsurfaceProfileTable subsurfaceProfiles_;
     RenderToonProfileTable toonProfiles_;
+    RenderSpecularProfileTable specularProfiles_;
     SubsurfaceSamplingChannel subsurfaceSamplingChannel_ =
         SubsurfaceSamplingChannel::MaxMeanFreePath;
     uint32 maxAnisotropy_ = 0;

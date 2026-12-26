@@ -2882,9 +2882,7 @@
       "supply": "",
       "source": "",
       "prerequisite": "",
-      "propertyPrerequisites": [
-        "MPQ-SpecularProfile"
-      ]
+      "propertyPrerequisites": []
     },
     {
       "unrealClass": "UMaterialExpressionSubstrateSimpleClearCoatBSDF",

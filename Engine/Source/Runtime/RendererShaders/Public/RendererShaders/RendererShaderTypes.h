@@ -107,6 +107,10 @@ ROCKS_SHADER_TYPE_NAME(LightProfileAtlasFillPixelType, "LightProfileAtlasFillPix
 // /Engine/Private/Lighting/ToonProfileAtlas.rsf — 두 경로)다. VS는 엔진
 // FullscreenTriangleVertex이고 대상은 atlas slice 하나 전체다.
 ROCKS_SHADER_TYPE_NAME(ToonProfileAtlasFillPixelType, "ToonProfileAtlasFillPixel");
+// specular profile atlas 채우기 PS(Docs/Design/LayeredSurface 12.3절, 원문
+// /Engine/Private/Lighting/SpecularProfileAtlas.rsf — 두 경로)다. VS는 엔진
+// FullscreenTriangleVertex이고 대상은 atlas slice 하나 전체다.
+ROCKS_SHADER_TYPE_NAME(SpecularProfileAtlasFillPixelType, "SpecularProfileAtlasFillPixel");
 // DeferredLightingPixel의 퍼뮤테이션 id 비트다(Bool 차원 CLEAR_COAT_BOTTOM_NORMAL — 32.4절 RS9a2,
 // IRIS_NORMAL — 32.10.4절 RS9b5b, 선언 순 혼합 기수): 0은 둘 다 끔, 비트를 OR한다.
 inline constexpr uint32 DeferredLightingClearCoatBottomNormal = 1;

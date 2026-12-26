@@ -17,6 +17,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderMaterialDesc.h>
 #include <Renderer/RenderSubsurfaceProfileTable.h>
+#include <Renderer/RenderSpecularProfileTable.h>
 #include <Renderer/RenderToonProfileTable.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <ShaderCore/ShaderFormatFacts.h>
@@ -133,7 +134,7 @@ struct RendererMaterialContext {
 struct RenderMaterial {
     explicit RenderMaterial(Allocator& allocator) noexcept
         : textures(allocator), textureExtents(allocator), subsurfaceProfiles(allocator),
-          toonProfiles(allocator), sparseVolumeTextures(allocator),
+          toonProfiles(allocator), specularProfiles(allocator), sparseVolumeTextures(allocator),
           userSceneTextureOverrides(allocator), constants(allocator) {
     }
 
@@ -155,6 +156,10 @@ struct RenderMaterial {
     Array<RenderToonProfileId> toonProfiles;
     uint32 toonProfileCount = 0;
     RenderToonProfileId toonProfileOverride;
+    // specular profile 표와 override다(LayeredSurface 12.3절 — 규칙은 같다).
+    Array<RenderSpecularProfileId> specularProfiles;
+    uint32 specularProfileCount = 0;
+    RenderSpecularProfileId specularProfileOverride;
     // Material::referencedSparseVolumeTextures 순 SVT(복사본 — null은 없음 binding)와 검증 표
     // 크기다(48.10절 3).
     Array<RenderSparseVolumeTextureId> sparseVolumeTextures;
@@ -221,6 +226,11 @@ public:
         toonProfiles_ = profiles;
     }
 
+    // specular profile 표다(LayeredSurface 12.3절 — 규칙은 SetSubsurfaceProfiles와 같다).
+    void SetSpecularProfiles(RenderSpecularProfileTable* profiles) noexcept {
+        specularProfiles_ = profiles;
+    }
+
     // SVT 표다(48.10절 3 — 렌더러가 생성 때 준다). 머티리얼 추가·갱신이 null이 아닌 SVT id가 살아
     // 있는지 본다(사용자 수는 잡지 않는다 — 나중에 지워진 SVT는 binding 조회가 없음으로 본다).
     // null이면 SVT를 가리키는 머티리얼 추가·갱신이 NotFound다.
@@ -229,7 +239,7 @@ public:
     }
 
     // 머티리얼을 넣고 판정한다. 오류: InvalidArgument(null id, RenderIdIndexLimit 이상 index,
-    // textures 수가 referencedTextureCount와 다름, subsurfaceProfiles·toonProfiles 수가 desc의 수와
+    // textures 수가 referencedTextureCount와 다름, profile 표들의 수가 desc의 수와
     // 다름, sparseVolumeTextures 수가 referencedSparseVolumeTextureCount와 다름), NotFound(살아
     // 있지 않은 profile·override·SVT), AlreadyExists(같은 index가 살아 있음), StaleHandle(그
     // index의 지난 generation 이하), 할당 실패(표는 그대로). 쿠킹 데이터 손상은 오류가 아니라 자원
@@ -333,8 +343,8 @@ private:
     material::MaterialTextureExtent TextureExtentOf(const RenderMaterial& material,
                                                     const material::MaterialArtifact& artifact,
                                                     usize slot) const noexcept;
-    // 상수 평가의 profile 행(profileRows_·toonProfileRows_)을 채우고 subsurface 기본 칸의 행을
-    // 준다. 오류: 할당 실패.
+    // 상수 평가의 profile 행(profileRows_·toonProfileRows_·specularProfileRows_)을 채우고
+    // subsurface 기본 칸의 행을 준다. 오류: 할당 실패.
     Result<uint32> FillProfileRows(const RenderMaterial& material) noexcept;
     void SetVerdict(uint32 row, RenderMaterialVerdict verdict,
                     RenderMaterialReason reason) noexcept;
@@ -358,10 +368,12 @@ private:
     Allocator* allocator_;
     RenderSubsurfaceProfileTable* profiles_ = nullptr;
     RenderToonProfileTable* toonProfiles_ = nullptr;
+    RenderSpecularProfileTable* specularProfiles_ = nullptr;
     const RenderSparseVolumeTextureTable* sparseVolumeTextureTable_ = nullptr;
     // 상수 평가의 profile 행 입력이다(Evaluate 작업 공간).
     Array<uint32> profileRows_;
     Array<uint32> toonProfileRows_;
+    Array<uint32> specularProfileRows_;
     RendererMaterialContext context_;
     bool hasContext_ = false;
     Array<uint32> generations_;

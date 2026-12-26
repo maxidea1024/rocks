@@ -343,10 +343,11 @@ enum class TestMaterial : uint8 {
     LayerGlassGrey,
     UnlitTransmittance,
     LayerHalfLit,
-    // 장면 LS의 산란 벽과 거친 굴절 벽(11.4절 LS4), 글린트 벽(12.4절 LS5)이다.
+    // 장면 LS의 산란 벽과 거친 굴절 벽(11.4절 LS4), 글린트·specular profile 벽(12.4절 LS5)이다.
     LayerScatter,
     LayerRough,
     LayerGlint,
+    LayerSpecularProfile,
     // Toon 재질 둘(ToonShading TO5 — TestContentLayered, 장면 TN만 쓴다): 비금속과 금속이다.
     ToonLit,
     ToonMetal,
@@ -521,6 +522,7 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_LayerScatter",
     "/Game/Materials/M_LayerRough",
     "/Game/Materials/M_LayerGlint",
+    "/Game/Materials/M_LayerSpecularProfile",
     "/Game/Materials/M_ToonLit",
     "/Game/Materials/M_ToonMetal",
     "/Game/Materials/M_SkyDome",
@@ -555,41 +557,41 @@ static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCo
 
 // 원본(.rmaterial)의 상수 emissive다(선형). 텍스처 머티리얼은 쓰지 않는다.
 constexpr float ConstantEmissive[][3] = {
-    {0.25f, 0.5f, 0.75f},  {0.0f, 0.0f, 0.0f},    {0.9f, 0.3f, 0.1f},    {0.2f, 0.8f, 0.2f},
-    {0.8f, 0.8f, 0.2f},    {0.5f, 0.2f, 0.8f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f},    {0.1f, 0.3f, 0.6f},    {0.5f, 0.8f, 0.3f},
-    {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.01f, 0.01f, 0.01f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {1.6f, 0.4f, 1.2f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.9f, 0.2f, 0.1f},    {0.1f, 0.3f, 0.6f},
-    {0.5f, 0.8f, 0.3f},    {0.2f, 0.4f, 0.6f},    {0.1f, 0.6f, 0.3f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f},
-    {0.002f, 0.0f, 0.0f},  {0.2f, 0.3f, 0.4f},    {0.9f, 0.2f, 0.1f},    {0.002f, 0.0f, 0.0f},
-    {0.002f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.1f, 0.4f, 0.9f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.5f, 0.25f, 0.125f}, {0.2f, 0.6f, 0.4f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.9f, 0.2f, 0.1f},    {0.9f, 0.2f, 0.1f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.01f, 0.01f, 0.01f}, {0.01f, 0.01f, 0.01f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.25f, 0.5f, 0.75f},
-    {0.1f, 0.4f, 0.9f},    {0.1f, 0.4f, 0.9f},    {0.25f, 0.5f, 0.75f},  {0.25f, 0.5f, 0.75f},
-    {0.5f, 0.25f, 1.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f}};
+    {0.25f, 0.5f, 0.75f},  {0.0f, 0.0f, 0.0f},   {0.9f, 0.3f, 0.1f},    {0.2f, 0.8f, 0.2f},
+    {0.8f, 0.8f, 0.2f},    {0.5f, 0.2f, 0.8f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f},   {0.1f, 0.3f, 0.6f},    {0.5f, 0.8f, 0.3f},
+    {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.01f, 0.01f, 0.01f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {1.6f, 0.4f, 1.2f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.9f, 0.2f, 0.1f},    {0.1f, 0.3f, 0.6f},
+    {0.5f, 0.8f, 0.3f},    {0.2f, 0.4f, 0.6f},   {0.1f, 0.6f, 0.3f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f},
+    {0.002f, 0.0f, 0.0f},  {0.2f, 0.3f, 0.4f},   {0.9f, 0.2f, 0.1f},    {0.002f, 0.0f, 0.0f},
+    {0.002f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.1f, 0.4f, 0.9f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.5f, 0.25f, 0.125f},
+    {0.2f, 0.6f, 0.4f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.9f, 0.2f, 0.1f},    {0.9f, 0.2f, 0.1f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.01f, 0.01f, 0.01f}, {0.01f, 0.01f, 0.01f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.25f, 0.5f, 0.75f},  {0.1f, 0.4f, 0.9f},   {0.1f, 0.4f, 0.9f},    {0.25f, 0.5f, 0.75f},
+    {0.25f, 0.5f, 0.75f},  {0.5f, 0.25f, 1.0f},  {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1738,9 +1740,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
-          profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 137, "LoadedContent initializes one array per material");
+          profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator),
+          specularProfileAdds(allocator) {
+        static_assert(TestMaterialCount == 138, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -1775,6 +1779,11 @@ struct LoadedContent {
     AssetId toonProfileAsset;
     Array<render::RenderToonProfileAdd> toonProfileAdds;
     uint32 toonProfileCounts[TestMaterialCount] = {};
+    // 같은 규칙의 specular profile(SPR_LayerTint — LayeredSurface 12.5절 LS5c)이다.
+    SharedPtr<SpecularProfileRenderData> specularProfile;
+    AssetId specularProfileAsset;
+    Array<render::RenderSpecularProfileAdd> specularProfileAdds;
+    uint32 specularProfileCounts[TestMaterialCount] = {};
     render::RenderSubsurfaceProfileId profileIds[TestMaterialCount][MaxTestMaterialProfiles] = {};
     uint32 profileCounts[TestMaterialCount] = {};
     // 프로젝트 쿠킹 매니페스트의 ClearCoat 아래 법선 설정이다(Renderer 32.4절 RS9a2 — 렌더러
@@ -1805,10 +1814,35 @@ constexpr usize TestContentProfileCount = 3;
 
 // LoadedContent::toonProfile의 렌더러 id다.
 constexpr render::RenderToonProfileId TestToonProfileId{SlotHandle{0, 1}};
+// LoadedContent::specularProfile의 렌더러 id다.
+constexpr render::RenderSpecularProfileId TestSpecularProfileId{SlotHandle{0, 1}};
 
 // LoadedContent::profiles 위치의 렌더러 profile id다.
 render::RenderSubsurfaceProfileId ProfileIdAt(usize position) noexcept {
     return render::RenderSubsurfaceProfileId{SlotHandle{static_cast<uint32>(position), 1}};
+}
+
+// 시험 머티리얼이 모두 함께 쓰는 profile 하나를 content의 칸에 넣는다. override가 있거나 다른
+// profile을 쓰면 원인을 찍고 거짓이다.
+template <class RenderData>
+bool ShareTestProfile(uint32 index, const char* kind, const Array<AssetId>& assets,
+                      const Array<SharedPtr<RenderData>>& profiles, AssetId override,
+                      AssetId& sharedAsset, SharedPtr<RenderData>& shared, uint32& count) noexcept {
+    if (!override.IsNull() || assets.Size() > 1 ||
+        (!assets.IsEmpty() && shared && sharedAsset != assets[0])) {
+        printf("    material %s needs %zu %s profiles (override %s) - the test host takes one "
+               "profile shared by every material and no override\n",
+               MaterialPaths[index], assets.Size(), kind, override.IsNull() ? "none" : "set");
+        return false;
+    }
+
+    if (!assets.IsEmpty() && !shared) {
+        shared = profiles[0];
+        sharedAsset = assets[0];
+    }
+
+    count = static_cast<uint32>(assets.Size());
+    return true;
 }
 
 // 머티리얼 object(시험 머티리얼 index)의 profile 테이블을 월드 경로와 같은 규칙으로 풀어
@@ -1827,9 +1861,10 @@ bool LoadMaterialProfiles(ObjectRegistry& registry, const ObjectAccessContext& a
         return false;
     }
 
-    if (auto built = BuildMaterialProfileTable(registry, access, tables.subsurfaceProfiles.View(),
-                                               tables.toonProfiles.View(), object, table);
-        !built) {
+    const MaterialProfileHandles handles{tables.subsurfaceProfiles.View(),
+                                         tables.toonProfiles.View(),
+                                         tables.specularProfiles.View()};
+    if (auto built = BuildMaterialProfileTable(registry, access, handles, object, table); !built) {
         printf("    material %s profile table failed to build (%s)\n", MaterialPaths[index],
                ErrorCodeName(built.Error()));
         return false;
@@ -1861,23 +1896,12 @@ bool LoadMaterialProfiles(ObjectRegistry& registry, const ObjectAccessContext& a
 
     content.profileCounts[index] = static_cast<uint32>(table.assets.Size());
 
-    if (!table.toonOverride.IsNull() || table.toonAssets.Size() > 1 ||
-        (!table.toonAssets.IsEmpty() && content.toonProfile &&
-         content.toonProfileAsset != table.toonAssets[0])) {
-        printf("    material %s needs %zu toon profiles (override %s) - the test host takes one "
-               "profile shared by every material and no override\n",
-               MaterialPaths[index], table.toonAssets.Size(),
-               table.toonOverride.IsNull() ? "none" : "set");
-        return false;
-    }
-
-    if (!table.toonAssets.IsEmpty() && !content.toonProfile) {
-        content.toonProfile = table.toonProfiles[0];
-        content.toonProfileAsset = table.toonAssets[0];
-    }
-
-    content.toonProfileCounts[index] = static_cast<uint32>(table.toonAssets.Size());
-    return true;
+    return ShareTestProfile(index, "toon", table.toonAssets, table.toonProfiles, table.toonOverride,
+                            content.toonProfileAsset, content.toonProfile,
+                            content.toonProfileCounts[index]) &&
+           ShareTestProfile(index, "specular", table.specularAssets, table.specularProfiles,
+                            table.specularOverride, content.specularProfileAsset,
+                            content.specularProfile, content.specularProfileCounts[index]);
 }
 
 // 화면 AO 프레임 수다(30.4절 RS7c1·개정 121·RS7c3): 품질 50의 level 3·1, 품질 100(level 3·셰이더
@@ -2599,6 +2623,10 @@ uint32 FillMaterialAdds(const LoadedContent& content,
         materialDesc.toonProfileCount = toonCount;
         materialDesc.toonProfiles =
             Span<const render::RenderToonProfileId>(&TestToonProfileId, toonCount);
+        const uint32 specularCount = engineDefault ? 0u : content.specularProfileCounts[index];
+        materialDesc.specularProfileCount = specularCount;
+        materialDesc.specularProfiles =
+            Span<const render::RenderSpecularProfileId>(&TestSpecularProfileId, specularCount);
     }
 
     return count;
@@ -11621,12 +11649,20 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
         TestMaterial::LitConstant, TestMaterial::UnlitConstant, TestMaterial::Subsurface,
         TestMaterial::ClearCoat,   TestMaterial::Cloth,         TestMaterial::TwoSidedFoliage,
         TestMaterial::Eye,         TestMaterial::Hair,          TestMaterial::ProfileSkinDefault};
-    const TestMaterial wallMaterials[LayeredSceneWallCount] = {
-        TestMaterial::LitConstant,  TestMaterial::LayerA,       TestMaterial::LayerB,
-        TestMaterial::LayerMix,     TestMaterial::LayerCoat,    TestMaterial::LayerCoat,
-        TestMaterial::LayerScatter, TestMaterial::LayerScatter, TestMaterial::LayerRough,
-        TestMaterial::LayerRough,   TestMaterial::LayerA,       TestMaterial::LayerGlint,
-        TestMaterial::LayerA};
+    const TestMaterial wallMaterials[LayeredSceneWallCount] = {TestMaterial::LitConstant,
+                                                               TestMaterial::LayerA,
+                                                               TestMaterial::LayerB,
+                                                               TestMaterial::LayerMix,
+                                                               TestMaterial::LayerCoat,
+                                                               TestMaterial::LayerCoat,
+                                                               TestMaterial::LayerScatter,
+                                                               TestMaterial::LayerScatter,
+                                                               TestMaterial::LayerRough,
+                                                               TestMaterial::LayerRough,
+                                                               TestMaterial::LayerA,
+                                                               TestMaterial::LayerGlint,
+                                                               TestMaterial::LayerSpecularProfile,
+                                                               TestMaterial::LayerA};
     // 판이 없는 프레임(Background)의 값은 쓰지 않는다.
     const TestMaterial panelMaterials[LayeredScenePanelCount] = {
         TestMaterial::LayerGlass, TestMaterial::LayerGlass, TestMaterial::LayerGlassGrey,
@@ -11679,6 +11715,17 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
         lights[index] = {lightIds[index], LayeredSceneLight(index)};
     }
 
+    // 에셋의 곡선은 흰색이다. 색은 시험이 정한다.
+    Array<render::RenderSpecularProfileSample> specularCurves(allocator);
+    bool tinted = true;
+    for (uint32 sample = 0; tinted && sample < render::RenderSpecularProfileSamples; ++sample) {
+        tinted = specularCurves.TryPushBack(LayeredSceneSpecularProfile()).IsOk();
+    }
+
+    render::RenderSpecularProfileAdd specularProfile;
+    specularProfile.id = TestSpecularProfileId;
+    specularProfile.desc.curves = specularCurves.View();
+
     const render::RenderSkyLightDesc sky = SceneESkyLight();
     const render::DeferredStorage expectedStorage =
         run == LayeredSceneRun::ForwardPlus
@@ -11716,6 +11763,8 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.toonProfileAdds = content.toonProfileAdds.View();
+            packet.changes.specularProfileAdds =
+                Span<const render::RenderSpecularProfileAdd>(&specularProfile, 1);
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
             packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, InstanceCount);
             packet.changes.lightAdds = lights;
@@ -11961,6 +12010,7 @@ bool RunToonScene(graphics::Device& device, Allocator& allocator,
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.toonProfileAdds =
                 Span<const render::RenderToonProfileAdd>(&profileAdd, 1);
+            packet.changes.specularProfileAdds = content.specularProfileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
             packet.changes.adds = Span<const render::RenderInstanceAdd>(&instances[WallIndex], 1);
             packet.changes.skyLightChanged = true;
@@ -28387,6 +28437,13 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 add.id = TestToonProfileId;
                 add.desc = content.toonProfile->Desc();
                 loaded = content.toonProfileAdds.TryPushBack(add).IsOk();
+            }
+
+            if (loaded && content.specularProfile) {
+                render::RenderSpecularProfileAdd add;
+                add.id = TestSpecularProfileId;
+                add.desc = content.specularProfile->Desc();
+                loaded = content.specularProfileAdds.TryPushBack(add).IsOk();
             }
 
             if (testContent && content.profiles.Size() != TestContentProfileCount) {

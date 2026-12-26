@@ -653,12 +653,12 @@ uint32 HzbMipCountFor(IntVec2 hzbSize) noexcept {
 RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
                          const RendererGpuDesc& desc) noexcept
     : allocator_(&allocator), renderer_(&renderer), desc_(desc), frameCloth_(allocator),
-      lastFrameShadowCacheModes_(allocator), toonSources_(allocator), decalSkipReports_(allocator),
-      aoRandom_(allocator), sparseVolumeTextureGpu_(allocator),
-      sparseVolumeTextureUpdates_(allocator), outputTargetsWritten_(allocator),
-      temporalUpscalerRetired_(allocator), editorPickResults_(allocator),
-      editorPickAnswered_(allocator), preintegratedGf_(allocator), ltcTable_(allocator),
-      subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
+      lastFrameShadowCacheModes_(allocator), toonSources_(allocator),
+      specularProfileTextures_(allocator), decalSkipReports_(allocator), aoRandom_(allocator),
+      sparseVolumeTextureGpu_(allocator), sparseVolumeTextureUpdates_(allocator),
+      outputTargetsWritten_(allocator), temporalUpscalerRetired_(allocator),
+      editorPickResults_(allocator), editorPickAnswered_(allocator), preintegratedGf_(allocator),
+      ltcTable_(allocator), subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator),
       distanceFields_(allocator), globalDistanceFields_(allocator), polyte_(allocator),
@@ -1234,6 +1234,17 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     bool toonProfileAtlasOpen = false;
     if (auto opened = OpenToonProfileAtlas(*allocator_, shaders, toonProfileAtlas); opened) {
         toonProfileAtlasOpen = true;
+    } else if (opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
+    // specular profile atlas 채우기(LayeredSurface 12.3절): NotFound(옛 쿠킹)면 profile을 만날 때
+    // Error 한 번이고 흰색으로 그린다.
+    SpecularProfileAtlasShaders specularProfileAtlas;
+    bool specularProfileAtlasOpen = false;
+    if (auto opened = OpenSpecularProfileAtlas(*allocator_, shaders, specularProfileAtlas);
+        opened) {
+        specularProfileAtlasOpen = true;
     } else if (opened.Error() != ErrorCode::NotFound) {
         return opened;
     }
@@ -1902,6 +1913,9 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     toonProfileAtlas_ = Move(toonProfileAtlas);
     toonProfileAtlasOpen_ = toonProfileAtlasOpen;
     toonProfileAtlasMissingReported_ = false;
+    specularProfileAtlas_ = Move(specularProfileAtlas);
+    specularProfileAtlasOpen_ = specularProfileAtlasOpen;
+    specularProfileAtlasMissingReported_ = false;
     lightProfileAtlas_ = Move(lightProfileAtlas);
     lightProfileAtlasOpen_ = lightProfileAtlasOpen;
     lightProfileAtlasMissingReported_ = false;
@@ -2690,6 +2704,18 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.toonProfileAtlas = RenderHandle{};
     scene.toonProfileAtlasLayout.Clear();
+    // specular profile atlas(LayeredSurface 12.3절)다.
+    if (!scene.specularProfileAtlas.IsNull()) {
+        if (auto pushed = retired.TryPushBack(scene.specularProfileAtlas); !pushed) {
+            Log::Error(LogRenderer,
+                       "Specular profile atlas handle {Index} could not be handed back for "
+                       "retire: {Error}",
+                       scene.specularProfileAtlas.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
+    scene.specularProfileAtlas = RenderHandle{};
+    scene.specularProfileAtlasLayout.Clear();
     // rect light source texture atlas(32.14.5절 RS9e2c)다.
     if (!scene.rectLightAtlas.IsNull()) {
         if (auto pushed = retired.TryPushBack(scene.rectLightAtlas); !pushed) {
@@ -3256,6 +3282,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     voxelizeOpen_ = false;
     toonProfileAtlas_ = ToonProfileAtlasShaders{};
     toonProfileAtlasOpen_ = false;
+    specularProfileAtlas_ = SpecularProfileAtlasShaders{};
+    specularProfileAtlasOpen_ = false;
     lightProfileAtlas_ = LightProfileAtlasShaders{};
     lightProfileAtlasOpen_ = false;
     ambientOcclusion_ = AmbientOcclusionShaders{};
@@ -9573,6 +9601,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return prepared;
     }
 
+    // specular profile atlas(LayeredSurface 12.3절)다.
+    GraphTexture specularProfileAtlas{};
+    if (auto prepared = PrepareSpecularProfileAtlas(handles, graph, cache, buffers, retired,
+                                                    specularProfileAtlas);
+        !prepared) {
+        return prepared;
+    }
+
     // rect light source texture atlas(32.14.5절 RS9e2c — 직접광 pass가 읽는다)다.
     GraphTexture rectLightAtlas{};
     if (auto prepared =
@@ -11370,14 +11406,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             skyAerialPerspective = skyEmptyVolume;
         }
 
-        // 머티리얼의 하늘 값(53.6절)을 읽는 메시 pass가 묶는 LUT 셋과 AP 볼륨이다.
+        // 머티리얼의 하늘 값(53.6절)과 specular profile(LayeredSurface 12.3절)을 읽는 메시 pass가
+        // 묶는 LUT 셋, AP 볼륨, profile atlas다.
         const auto bindSkyValues = [&](MeshPassParameters& target,
                                        GraphPassAccesses& accesses) noexcept {
             target.skyTransmittanceLut.texture = skyTransmittance;
             target.skyViewLut.texture = skyViewLut;
             target.skyDistantLightLut.texture = skyDistantLight;
             target.aerialPerspectiveVolume.texture = skyAerialPerspective;
-            accesses.Texture(skyAerialPerspective, graphics::ResourceAccess::SrvGraphics)
+            target.forwardLight.specularProfileAtlas.texture = specularProfileAtlas;
+            accesses.Texture(specularProfileAtlas, graphics::ResourceAccess::SrvGraphics)
+                .Texture(skyAerialPerspective, graphics::ResourceAccess::SrvGraphics)
                 .Texture(skyTransmittance, graphics::ResourceAccess::SrvGraphics);
             if (skyViewLut != skyTransmittance) {
                 accesses.Texture(skyViewLut, graphics::ResourceAccess::SrvGraphics)
@@ -13394,6 +13433,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                 bool reflection) noexcept -> Result<void> {
                 DeferredLightingInputs closures = lighting;
                 closures.layeredSurface = output.layeredSurface;
+                closures.specularProfileAtlas = specularProfileAtlas;
                 closures.layeredLight = roughRefraction ? LayeredLightWithoutTop : LayeredLightAll;
                 auto added =
                     AddDeferredLightingPass(graph, cache, *shaders_, opened, closures, reflection);

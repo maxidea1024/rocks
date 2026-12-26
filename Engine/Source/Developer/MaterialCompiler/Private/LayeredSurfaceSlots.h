@@ -39,10 +39,12 @@ enum class LayeredClosureSlot : uint8 {
     GlintDensity,
     GlintUv,
     GlintUvDx,
-    GlintUvDy
+    GlintUvDy,
+    // specular profile이 있는 closure만 낸다(IrLayeredSurface::specularProfileClosures).
+    SpecularProfile
 };
 
-inline constexpr uint32 LayeredClosureSlotCount = 29;
+inline constexpr uint32 LayeredClosureSlotCount = 30;
 // 공유 기저 한도다(LayeredMaxBases — UE SUBSTRATE_MAX_SHAREDLOCALBASES_REGISTERS).
 inline constexpr uint32 LayeredBasisSlotCount = 4;
 
@@ -75,7 +77,8 @@ inline constexpr uint32 LayeredBasisSlotCount = 4;
      "items[" #index "].glintDensity",                                                             \
      "items[" #index "].glintUv",                                                                  \
      "items[" #index "].glintUvDx",                                                                \
-     "items[" #index "].glintUvDy"}
+     "items[" #index "].glintUvDy",                                                                \
+     "items[" #index "].specularProfile"}
 
 inline constexpr StringView LayeredClosureSlotNames[IrMaxLayeredClosures][LayeredClosureSlotCount] =
     {ROCKS_LAYERED_CLOSURE_SLOTS(0), ROCKS_LAYERED_CLOSURE_SLOTS(1), ROCKS_LAYERED_CLOSURE_SLOTS(2),

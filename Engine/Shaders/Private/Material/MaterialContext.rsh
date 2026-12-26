@@ -662,10 +662,12 @@ static MaterialInputs MaterialNeighborY;
 #define MaterialContextLightVector(c) ((c).lightVector)
 #define MaterialContextMainDirectionalLightIlluminance(c) MaterialPassMainDirectionalLightIlluminance(c)
 #define MaterialContextMainDirectionalLightDirection(c) MaterialPassMainDirectionalLightDirection(c)
+#define MaterialContextSpecularProfileReflectance(c, a0, a1) MaterialPassSpecularProfileReflectance(c, a0, a1)
 #else
 #define MaterialContextLightVector(c) float3(0.0, 0.0, 0.0)
 #define MaterialContextMainDirectionalLightIlluminance(c) float3(0.0, 0.0, 0.0)
 #define MaterialContextMainDirectionalLightDirection(c) float3(0.0, 0.0, 1.0)
+#define MaterialContextSpecularProfileReflectance(c, a0, a1) float3(1.0, 1.0, 1.0)
 #endif
 
 #if MATERIAL_SUPPLY_SKY

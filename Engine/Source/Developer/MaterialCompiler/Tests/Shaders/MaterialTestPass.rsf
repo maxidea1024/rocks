@@ -109,6 +109,9 @@ float3 MaterialTestLayeredClosures(MaterialInputs inputs) {
         total.x += closure.glintDensity;
         total.xy += closure.glintUv + closure.glintUvDx + closure.glintUvDy;
 #endif
+#if MATERIAL_LAYERED_SPECULAR_PROFILE != 0
+        total.x += closure.specularProfile;
+#endif
         placements[leaf] = BeginLayeredPlacement(closure.coverage, closure.roughness);
         leaves[leaf].coverage = closure.coverage;
         leaves[leaf].throughput = closure.diffuseAlbedo;

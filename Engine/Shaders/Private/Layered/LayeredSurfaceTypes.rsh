@@ -32,6 +32,16 @@ static const uint LayeredTangentAngleBits = 8u;
 #define LAYERED_SURFACE_GLINT 1
 #endif
 #endif
+// specular profile(12.3절)이 있을 수 있는가다. 규칙은 위와 같다.
+#if !defined(LAYERED_SURFACE_SPECULAR_PROFILE)
+#if defined(MATERIAL_LAYERED_CLOSURES)
+#define LAYERED_SURFACE_SPECULAR_PROFILE (MATERIAL_LAYERED_SPECULAR_PROFILE != 0)
+#elif defined(ROCKS_LAYERED_SURFACE_WORDS)
+#define LAYERED_SURFACE_SPECULAR_PROFILE 0
+#else
+#define LAYERED_SURFACE_SPECULAR_PROFILE 1
+#endif
+#endif
 // 글린트 UV를 저장하는 주기와 그 칸 수다.
 static const float LayeredGlintUvPeriod = 64.0;
 static const float LayeredGlintUvSteps = 16777216.0;
@@ -64,6 +74,7 @@ struct LayeredSlab {
     float3 fuzzColor;
     float fuzzAmount;
     float fuzzRoughness;
+    // specular profile(LayeredStateSpecularProfile)의 행 / 255다.
     float specularProfile;
     // 글린트(LayeredStateGlint)다: 조각이 덮는 비율과, LayeredGlintUvPeriod로 나눈 나머지 UV, 화면 미분이다.
     float glintDensity;

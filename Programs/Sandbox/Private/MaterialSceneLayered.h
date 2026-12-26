@@ -6,6 +6,7 @@
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
 #include <RenderData/RenderLightDesc.h>
+#include <RenderData/RenderSpecularProfileDesc.h>
 #include <RenderData/ViewDesc.h>
 
 // 장면 LS(다층 표면 저장 — Docs/Design/LayeredSurface 8.1절 LS2g4)다. 원점 카메라가 +X를 본다. 위쪽
@@ -23,7 +24,8 @@
 //
 // 거친 확산(12.1절 LS5a)을 켠 벽은 어느 저장에서나 같은 비율로 바뀐다. 글린트 벽(12.2절 LS5b)은 B의
 // 절반을 조각으로 덮은 것이라 평균이 B의 절반이고 화소마다 밝기가 다르다. GBuffer 저장은 고르게
-// 절반이다.
+// 절반이다. SpecularProfile 벽은 B에 각도와 무관한 색을 곱한 것이라 어느 저장에서나 B의 그
+// 배다(12.3절 LS5c).
 namespace sandbox {
 
 inline constexpr rocks::IntVec2 LayeredSceneSize(256, 256);
@@ -45,7 +47,8 @@ enum class LayeredSceneBox : rocks::uint8 {
 // 벽의 머티리얼이다. A와 B는 slab 하나씩이고, Mix는 A와 B를 가로로 섞은 것, Coat는 A를 일부 덮은
 // B다. CoatRough는 거친 굴절을 켠 Coat다(겉층이 얇아 흐려지지 않는다). Scatter는 MFP로 산란하는
 // slab이고 ScatterOff는 산란을 끈 것이다. RoughOff와 Rough는 두꺼운 거친 겉층의 벽을 거친 굴절
-// 없이, 있이 그린 것이다. RoughDiffuse는 거친 확산을 켠 A이고 Glint는 글린트를 더한 B다. SlabASky는
+// 없이, 있이 그린 것이다. RoughDiffuse는 거친 확산을 켠 A이고 Glint는 글린트를 더한 B,
+// SpecularProfile은 specular profile을 더한 B다. SlabASky는
 // 광원을 모두 뺀 A이고, 광원을 되돌리지 않으므로 마지막이다.
 enum class LayeredSceneWall : rocks::uint8 {
     DefaultLit,
@@ -60,6 +63,7 @@ enum class LayeredSceneWall : rocks::uint8 {
     Rough,
     RoughDiffuse,
     Glint,
+    SpecularProfile,
     SlabASky,
     Count
 };
@@ -141,6 +145,8 @@ rocks::render::ViewDesc MakeLayeredSceneView(LayeredSceneRun run, LayeredSceneFr
 bool LayeredSceneRoughRefraction(LayeredSceneFrame frame) noexcept;
 // 이 프레임이 거친 확산을 켜는가다.
 bool LayeredSceneRoughDiffuse(LayeredSceneFrame frame) noexcept;
+// SpecularProfile 벽의 profile 곡선이다. 두 곡선 모두 각도와 무관한 색이다.
+rocks::render::RenderSpecularProfileSample LayeredSceneSpecularProfile() noexcept;
 // 그림자 없는 directional과 point다.
 rocks::render::RenderLightDesc LayeredSceneLight(rocks::uint32 index) noexcept;
 // cube mesh(한 변 100 cm)의 local → world다.

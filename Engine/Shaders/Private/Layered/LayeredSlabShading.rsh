@@ -8,6 +8,7 @@
 #include "/Engine/Private/Layered/LayeredFuzz.rsh"
 #include "/Engine/Private/Layered/LayeredGlint.rsh"
 #include "/Engine/Private/Layered/LayeredOperators.rsh"
+#include "/Engine/Private/Layered/LayeredSpecularProfile.rsh"
 #include "/Engine/Private/Layered/LayeredVolumeAlbedo.rsh"
 #include "/Engine/Private/Shading/SubsurfacePerPixel.rsh"
 
@@ -181,10 +182,13 @@ float3 LayeredTransmittanceTowardLight(LayeredSlab slab, float3 N, float3 L) {
     return transmittance;
 }
 
-// fuzz 층과 위층 투과를 결과에 얹는다. 산란 종류와 무관하게 마지막에 한 번 부른다.
+// specular profile, fuzz 층, 위층 투과를 결과에 얹는다. 산란 종류와 무관하게 마지막에 한 번 부른다.
 void ApplyLayeredSlabCover(ShadingParameters shading, float3 N, float3 V, ForwardAreaLight area,
                            inout float3 diffuse, inout float3 specular, inout float3 transmission) {
     const LayeredSlab slab = shading.slab;
+#if LAYERED_SURFACE_SPECULAR_PROFILE
+    specular *= LayeredSpecularProfileLight(slab, N, V, area.specularL);
+#endif
     if (HasLayeredState(slab.state, LayeredStateFuzz)) {
         const float NoV = saturate(abs(dot(N, V)) + 1.0e-5);
         const float below = LayeredFuzzTransmission(slab.fuzzRoughness, slab.fuzzAmount, NoV);

@@ -46,7 +46,7 @@ static_assert(ViewFlagRoughDiffuse == VIEW_FLAG_ROUGH_DIFFUSE);
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
       meshes_(allocator), subsurfaceProfiles_(allocator), toonProfiles_(allocator),
-      materials_(allocator), sparseVolumeTextures_(allocator),
+      specularProfiles_(allocator), materials_(allocator), sparseVolumeTextures_(allocator),
       sparseVolumeTextureStreaming_(allocator), distanceFields_(allocator), polyte_(allocator),
       radia_(allocator), radiaLighting_(allocator), scenes_(allocator), gpuScenes_(allocator),
       instanceIndices_(allocator), instanceCandidates_(allocator), editorPicks_(allocator),
@@ -74,6 +74,7 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       reflectionCaptureUpdate_(desc.reflectionCaptureUpdate) {
     materials_.SetSubsurfaceProfiles(&subsurfaceProfiles_);
     materials_.SetToonProfiles(&toonProfiles_);
+    materials_.SetSpecularProfiles(&specularProfiles_);
     materials_.SetSparseVolumeTextures(&sparseVolumeTextures_);
     // capture cube 크기(30.3절 — sky light와 같은 규칙: 2의 거듭제곱으로 올림, [16, 1024])다.
     bool clamped = false;
@@ -247,6 +248,10 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     }
 
     if (auto reserved = toonProfiles_.Reserve(packet.changes.toonProfileAdds); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = specularProfiles_.Reserve(packet.changes.specularProfileAdds); !reserved) {
         return reserved;
     }
 
@@ -853,14 +858,24 @@ Result<void> Renderer::AddAndUpdateProfiles(const SceneChangeList& changes) noex
         return applied;
     }
 
-    return ApplyProfileChanges(toonProfiles_, changes.toonProfileAdds, changes.toonProfileUpdates,
-                               "toon", materialContractViolations_);
+    if (auto applied =
+            ApplyProfileChanges(toonProfiles_, changes.toonProfileAdds, changes.toonProfileUpdates,
+                                "toon", materialContractViolations_);
+        !applied) {
+        return applied;
+    }
+
+    return ApplyProfileChanges(specularProfiles_, changes.specularProfileAdds,
+                               changes.specularProfileUpdates, "specular",
+                               materialContractViolations_);
 }
 
 void Renderer::RemoveProfiles(const SceneChangeList& changes) noexcept {
     RemoveProfileIds(subsurfaceProfiles_, changes.subsurfaceProfileRemoves, "subsurface",
                      materialContractViolations_);
     RemoveProfileIds(toonProfiles_, changes.toonProfileRemoves, "toon",
+                     materialContractViolations_);
+    RemoveProfileIds(specularProfiles_, changes.specularProfileRemoves, "specular",
                      materialContractViolations_);
 }
 

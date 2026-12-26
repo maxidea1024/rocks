@@ -16,6 +16,18 @@ using namespace material_graph_fixture;
 
 namespace {
 
+// 문맥 값 표에서 name의 번호다(없으면 표 크기).
+uint64 ContextIndex(StringView name) noexcept {
+    const Span<const MaterialContextValue> table = MaterialContextValues();
+    for (usize index = 0; index < table.Size(); ++index) {
+        if (table[index].name == name) {
+            return index;
+        }
+    }
+
+    return table.Size();
+}
+
 // UE 최대 예산이다.
 constexpr uint32 LargeBytes = 256;
 constexpr uint32 LargeClosures = 8;
@@ -29,9 +41,12 @@ MaterialTranslationTarget LayeredTarget(uint32 bytes = LargeBytes,
     return target;
 }
 
-// 거칠기가 roughness인 slab이다.
-Guid AddSlab(GraphFixture& fixture, float roughness) noexcept {
+constexpr Guid SpecularProfileAsset{0x53504543ull, 9};
+
+// 거칠기가 roughness이고 specular profile이 profile(null이면 없음)인 slab이다.
+Guid AddSlab(GraphFixture& fixture, float roughness, Guid profile = Guid{}) noexcept {
     SurfaceSlabProperties properties;
+    properties.specularProfile.assetId = AssetId{profile};
     const Guid slab = fixture.Add("Material.SurfaceSlab", fixture.env.Save(properties));
     fixture.Connect(AddConstant(fixture, roughness), "Result", slab, "Roughness");
     return slab;
@@ -70,6 +85,17 @@ bool IsFalse(const MaterialTranslation& out, StringView slot) noexcept {
 bool Contains(StringView source, StringView text) noexcept {
     for (usize at = 0; at + text.ByteCount() <= source.ByteCount(); ++at) {
         if (StringView(source.Data() + at, text.ByteCount()) == text) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 문맥 값 name을 읽는 값이 있는가다.
+bool ReadsContext(const MaterialTranslation& out, StringView name) noexcept {
+    for (const IrValue& value : out.module.Values()) {
+        if (value.op == IrOp::Extern && value.immediate[0] == ContextIndex(name)) {
             return true;
         }
     }
@@ -418,6 +444,63 @@ TEST(MaterialLayeredSurface_GlintBakes) {
     }
 }
 
+// specular profile은 행 값을 closure에 그대로 넘기고 F0에 굽지 않는다(LayeredSurface 12.3절).
+// profile이 없으면 값을 내지 않는다.
+TEST(MaterialLayeredSurface_SpecularProfile) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const BlendMode blends[] = {BlendMode::Opaque, BlendMode::Translucent};
+    for (const BlendMode blend : blends) {
+        GraphFixture fixture(env);
+        const Guid slab = AddSlab(fixture, 0.25f, SpecularProfileAsset);
+        fixture.Connect(AddConstant(fixture, 0.5f), "Result", slab, "F0");
+        ConnectSurface(fixture, Mix(fixture, AddSlab(fixture, 0.5f), slab, 0.5f));
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(blend), out, LayeredTarget()));
+        REQUIRE(out.succeeded);
+        CHECK(out.module.LayeredSurface().specularProfileClosures == 0b10);
+        CHECK(FindResult(out, "items[0].specularProfile") == nullptr);
+        const IrResult* profile = FindResult(out, "items[1].specularProfile");
+        REQUIRE(profile != nullptr);
+        const IrValue& value = ValueOf(out, profile->value);
+        CHECK(value.op == IrOp::SpecularProfile);
+        CHECK((Guid{value.immediate[0], value.immediate[1]} == SpecularProfileAsset));
+        const float f0[] = {0.5f, 0.5f, 0.5f};
+        CHECK(IsFloatResult(out, "items[1].f0", Span<const float>(f0, 3)));
+    }
+}
+
+// slab 하나로 접거나 예산이 profile을 끄면 문맥 값 SpecularProfileReflectance로 F0에 굽는다.
+TEST(MaterialLayeredSurface_SpecularProfileBakes) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const struct {
+        uint32 bytes;
+        uint32 closures;
+        bool mixed;
+    } cases[] = {{LargeBytes, 1, true}, {20, LargeClosures, false}};
+    for (const auto& item : cases) {
+        GraphFixture fixture(env);
+        const Guid slabs[] = {AddSlab(fixture, 0.25f, SpecularProfileAsset),
+                              AddSlab(fixture, 0.5f, SpecularProfileAsset)};
+        // 단어를 넘기는 다른 기능이다.
+        const StringView keys[] = {"F90", "FuzzAmount", "SSSMFP"};
+        for (StringView key : keys) {
+            fixture.Connect(AddConstant(fixture, 0.5f), "Result", slabs[0], key);
+        }
+
+        ConnectSurface(fixture, item.mixed ? Mix(fixture, slabs[0], slabs[1], 0.5f) : slabs[0]);
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), out, LayeredTarget(item.bytes, item.closures)));
+        REQUIRE(out.succeeded);
+        const IrLayeredSurface& layered = out.module.LayeredSurface();
+        CHECK(layered.closureCount == 1);
+        CHECK(layered.specularProfileClosures == 0);
+        CHECK(FindResult(out, "items[0].specularProfile") == nullptr);
+        CHECK(ReadsContext(out, "SpecularProfileReflectance"));
+    }
+}
+
 // 내보내기는 다른 진입점 값을 바꾸지 않고 IR hash는 바꾼다. 원문에는 정의와 함수 둘이 있다.
 TEST(MaterialLayeredSurface_GeneratedSource) {
     TranslatorEnv env;
@@ -443,6 +526,7 @@ TEST(MaterialLayeredSurface_GeneratedSource) {
         "#define MATERIAL_LAYERED_TOP_MASK 5u\n",
         "#define MATERIAL_LAYERED_BOTTOM_MASK 6u\n",
         "#define MATERIAL_LAYERED_GLINT 0u\n",
+        "#define MATERIAL_LAYERED_SPECULAR_PROFILE 0u\n",
         "#define MATERIAL_LAYERED_SHADING_MODELS 2\n",
         "void EvaluateMaterialLayeredClosures(in MaterialInputs c",
         "LayeredNode CombineMaterialLayeredClosures(LayeredMaterialClosures closures,\n",

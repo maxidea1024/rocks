@@ -12,7 +12,6 @@ static_assert(ToonProfileRowCount == ToonAtlasPatternRow,
 
 namespace {
 
-constexpr uint32 MinToonProfileResolution = 64;
 constexpr float ToonHalfMax = 65504.0f;
 // 에셋의 소멸 계수는 1/m이고 셰이더의 두께는 cm다.
 constexpr float ToonPerMeterToPerCentimeter = 0.01f;
@@ -25,19 +24,10 @@ uint16 ToonHalf(float value) noexcept {
 
 } // namespace
 
-uint32 ResolveToonProfileResolution(uint32 requested) noexcept {
-    uint32 resolution = MinToonProfileResolution;
-    while (resolution < requested && resolution < MaxToonProfileResolution) {
-        resolution *= 2;
-    }
-
-    return resolution;
-}
-
 Result<void> BuildToonProfileRows(const RenderToonProfileRow& profile,
                                   const ToonPatternAvailability& patterns, uint32 resolution,
                                   Span<uint16> out) noexcept {
-    if (resolution == 0 || resolution != ResolveToonProfileResolution(resolution) ||
+    if (resolution == 0 || resolution != ResolveProfileAtlasResolution(resolution) ||
         out.Size() != ToonProfileRowValues(resolution) ||
         profile.ramp.Size() != RenderToonRampSamples) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -80,7 +70,7 @@ Result<void> BuildToonProfileRows(const RenderToonProfileRow& profile,
     return Result<void>::Success();
 }
 
-float ToonPatternMip(const RenderToonProfileTexture& pattern, uint32 resolution) noexcept {
+float ToonPatternMip(const RenderProfileTexture& pattern, uint32 resolution) noexcept {
     const uint32 largest = math::Max(pattern.width, pattern.height);
     if (pattern.mips <= 1 || largest <= resolution) {
         return 0.0f;

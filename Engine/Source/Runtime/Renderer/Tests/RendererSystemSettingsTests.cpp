@@ -136,6 +136,7 @@ TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
     CHECK(appliedGpu.dbufferDecals == gpuDesc.dbufferDecals);
     CHECK(appliedGpu.layeredSurfaceStorage == gpuDesc.layeredSurfaceStorage);
     CHECK(appliedGpu.toonProfileResolution == gpuDesc.toonProfileResolution);
+    CHECK(appliedGpu.specularProfileResolution == gpuDesc.specularProfileResolution);
     CHECK(appliedGpu.toonUnifiedDiffuse == gpuDesc.toonUnifiedDiffuse);
     CHECK(appliedGpu.toonReflectionQuantization == gpuDesc.toonReflectionQuantization);
     CHECK(appliedGpu.msaaSampleCount == gpuDesc.msaaSampleCount);

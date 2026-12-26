@@ -381,6 +381,37 @@ constexpr TableGroup GlintDistributionGroups[] = {
 
 constexpr float GlintDistributionTolerance = 0.06f;
 
+// specular profile 화소 데이터의 되돌림이다(LayeredSpecularProfileProbes.rsf). 단어 수는 글린트만
+// 있는 closure보다 하나 많다.
+constexpr float ExpectedSpecularProfilePacking[][TableRecordWords] = {{37.0f, 0.5f, 13.0f, 0.0f},
+                                                                      {0.6f, 0.2f, 1.0f, 0.0f}};
+
+constexpr uint32 SpecularProfilePackingRecords = static_cast<uint32>(
+    sizeof(ExpectedSpecularProfilePacking) / sizeof(ExpectedSpecularProfilePacking[0]));
+
+constexpr TableGroup SpecularProfilePackingGroups[] = {
+    {"profile row", 1},
+    {"following closure", SpecularProfilePackingRecords},
+};
+
+// 찾는 각도 둘과 표 번호다. 넘는 자리는 첫·마지막 텍셀의 가운데(0.5 / 64, 63.5 / 64)다.
+constexpr float ExpectedSpecularProfileLookups[][TableRecordWords] = {
+    {0.25f, 0.75f, 0.0f, 0.0f},
+    {0.1f, 0.9f, 0.0f, 0.0f},
+    {0.3f, 0.6f, 1.0f, 0.0f},
+    {0.0078125f, 0.9921875f, 0.0f, 0.0f}};
+
+constexpr uint32 SpecularProfileLookupRecords = static_cast<uint32>(
+    sizeof(ExpectedSpecularProfileLookups) / sizeof(ExpectedSpecularProfileLookups[0]));
+
+constexpr TableGroup SpecularProfileLookupGroups[] = {
+    {"direct light angles", 2},
+    {"environment row", 3},
+    {"table edges", SpecularProfileLookupRecords},
+};
+
+constexpr float SpecularProfileLookupTolerance = 1.0e-4f;
+
 void CheckTable(ProbeContext& context, const ProbeTable& table,
                 const Array<uint32>& words) noexcept {
     uint32 record = 0;
@@ -481,7 +512,13 @@ void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
          GlintPackingRecords, Span<const TableGroup>(GlintPackingGroups), GlintPackingTolerance},
         {"LayeredSurface.GlintDistribution", &shaders::LayeredGlintDistributionProbe,
          ExpectedGlintDistributions, GlintDistributionRecords,
-         Span<const TableGroup>(GlintDistributionGroups), GlintDistributionTolerance}};
+         Span<const TableGroup>(GlintDistributionGroups), GlintDistributionTolerance},
+        {"LayeredSurface.SpecularProfilePacking", &shaders::LayeredSpecularProfilePackingProbe,
+         ExpectedSpecularProfilePacking, SpecularProfilePackingRecords,
+         Span<const TableGroup>(SpecularProfilePackingGroups), GlintPackingTolerance},
+        {"LayeredSurface.SpecularProfileLookup", &shaders::LayeredSpecularProfileLookupProbe,
+         ExpectedSpecularProfileLookups, SpecularProfileLookupRecords,
+         Span<const TableGroup>(SpecularProfileLookupGroups), SpecularProfileLookupTolerance}};
     for (const ProbeTable& table : tables) {
         RunTable(context, device, table);
     }
