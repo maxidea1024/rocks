@@ -32,7 +32,11 @@ Result<void> ReadSkinnedPerPolySource(const SkeletalMesh& mesh, const Package* p
 
     const Array<SkinnedRenderLod>& lods = mesh.renderData.lods;
     if (lods.IsEmpty()) {
-        DeferPerPoly(out, TriangleMeshDeferral::NoRenderLods);
+        // 쿠킹한 빈 메시(MeshAnimationAssets 6.7.2절)는 미룬 것이 아니라 삼각형이 없는 것이다.
+        if (package == nullptr || package->Kind() != PackageKind::Cooked) {
+            DeferPerPoly(out, TriangleMeshDeferral::NoRenderLods);
+        }
+
         return Result<void>::Success();
     }
 

@@ -37,6 +37,8 @@ const char* MeshRenderStateName(MeshRenderState state) noexcept {
         return "Ready";
     case MeshRenderState::Failed:
         return "Failed";
+    case MeshRenderState::Empty:
+        return "Empty";
     }
 
     return "Unknown";
@@ -255,6 +257,11 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
             }
 
             const StaticMesh& asset = *meshValue.Value();
+            if (asset.renderData.lods.IsEmpty()) {
+                entry.info.state = MeshRenderState::Empty;
+                return;
+            }
+
             if (key.lod >= asset.renderData.lods.Size()) {
                 error = ErrorCode::CorruptData;
                 return;
@@ -399,6 +406,11 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
         }
 
         const SkeletalMesh& asset = *meshValue.Value();
+        if (asset.renderData.lods.IsEmpty()) {
+            entry.info.state = MeshRenderState::Empty;
+            return;
+        }
+
         if (key.lod >= asset.renderData.lods.Size()) {
             error = ErrorCode::CorruptData;
             return;

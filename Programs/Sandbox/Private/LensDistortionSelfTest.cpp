@@ -68,17 +68,20 @@ constexpr Case Cases[] = {
 
 struct Images {
     explicit Images(Allocator& allocator) noexcept
-        : scene(allocator), ids(allocator), depth(allocator), lut(allocator), result(allocator),
-          distortedIds(allocator), distortedDepth(allocator), warped(allocator),
-          straightened(allocator) {
+        : scene(allocator), ids(allocator), sections(allocator), depth(allocator), lut(allocator),
+          result(allocator), distortedIds(allocator), distortedSections(allocator),
+          distortedDepth(allocator), warped(allocator), straightened(allocator) {
     }
 
     Image scene;
     Image ids;
+    // 섹션 번호 대상(49.10절 SP-RN2d)이다.
+    Image sections;
     Image depth;
     Image lut;
     Image result;
     Image distortedIds;
+    Image distortedSections;
     Image distortedDepth;
     Image warped;
     Image straightened;
@@ -106,7 +109,7 @@ double LinearToEncoded(double value) noexcept {
 // 장면은 표시 대상 크기의 선형 색이다. 출력 사각형 밖은 초록이라 섞이면 드러난다.
 bool BuildImages(Images& out) noexcept {
     if (!out.scene.Resize(TargetSize, true) || !out.ids.Resize(RectSize, true) ||
-        !out.depth.Resize(RectSize, false)) {
+        !out.sections.Resize(RectSize, true) || !out.depth.Resize(RectSize, false)) {
         return false;
     }
 
@@ -125,13 +128,17 @@ bool BuildImages(Images& out) noexcept {
         }
     }
 
-    // texel마다 다른 id와 깊이다.
+    // texel마다 다른 id·섹션·깊이다(id와 섹션은 서로 다른 식이라 같은 texel에서 왔는지 드러난다).
     for (int32 y = 0; y < RectSize.y; ++y) {
         for (int32 x = 0; x < RectSize.x; ++x) {
             out.ids.Set(x, y, 0, static_cast<float>(x + 1) / 255.0f);
             out.ids.Set(x, y, 1, static_cast<float>(y + 1) / 255.0f);
             out.ids.Set(x, y, 2, static_cast<float>((x * 7 + y * 13) % 256) / 255.0f);
             out.ids.Set(x, y, 3, 1.0f);
+            out.sections.Set(x, y, 0, static_cast<float>((x * 11 + y * 3 + 1) % 256) / 255.0f);
+            out.sections.Set(x, y, 1, static_cast<float>((x + y * 5) % 256) / 255.0f);
+            out.sections.Set(x, y, 2, 0.0f);
+            out.sections.Set(x, y, 3, 0.0f);
             out.depth.Set(x, y, 0, static_cast<float>(1 + x + y * RectSize.x) / 8192.0f);
         }
     }
@@ -146,6 +153,7 @@ bool AddPasses(void* user, render::RenderGraph& graph, render::PipelineCache& ca
     const render::LensDistortionPlan& plan = context.plan;
     render::GraphTexture scene;
     render::GraphTexture ids;
+    render::GraphTexture sections;
     render::GraphTexture depth;
     graphics::TextureDesc display;
     display.width = static_cast<uint32>(TargetSize.x);
@@ -157,6 +165,8 @@ bool AddPasses(void* user, render::RenderGraph& graph, render::PipelineCache& ca
         !post_test::Upload(graph, context.allocator, images.scene, "LensDistortionTestScene",
                            scene) ||
         !post_test::Upload(graph, context.allocator, images.ids, "LensDistortionTestIds", ids) ||
+        !post_test::Upload(graph, context.allocator, images.sections, "LensDistortionTestSections",
+                           sections) ||
         !post_test::Upload(graph, context.allocator, images.depth, "LensDistortionTestDepth",
                            depth)) {
         return false;
@@ -182,8 +192,9 @@ bool AddPasses(void* user, render::RenderGraph& graph, render::PipelineCache& ca
         return false;
     }
 
-    auto proxies = render::AddHitProxyDistortPass(graph, cache, context.set, context.opened, ids,
-                                                  depth, RectSize, lut.Value(), plan.lutSize);
+    auto proxies =
+        render::AddHitProxyDistortPass(graph, cache, context.set, context.opened, ids, sections,
+                                       depth, RectSize, lut.Value(), plan.lutSize);
     render::LensWarpInputs warp;
     warp.color = scene;
     warp.extent = TargetSize;
@@ -207,6 +218,7 @@ bool AddPasses(void* user, render::RenderGraph& graph, render::PipelineCache& ca
     return proxies && captures.AddFloat(lut.Value(), images.lut, plan.lutSize) &&
            captures.AddLdr(output.Value(), images.result, TargetSize) &&
            captures.AddLdr(proxies.Value().ids, images.distortedIds, RectSize) &&
+           captures.AddLdr(proxies.Value().sections, images.distortedSections, RectSize) &&
            captures.Add(proxies.Value().depth, images.distortedDepth, RectSize, false);
 }
 
@@ -533,24 +545,30 @@ void CheckHitProxies(const Context& context) noexcept {
                 continue;
             }
 
-            const auto equals = [&](double red, double green, double blue, double alpha,
+            // id·섹션·깊이가 모두 한 texel에서 왔는가다.
+            const float zero[4] = {};
+            const auto equals = [&](const float* expectedId, const float* expectedSection,
                                     double depth) noexcept {
                 const float* id = images.distortedIds.Texel(x, y);
+                const float* section = images.distortedSections.Texel(x, y);
                 constexpr double IdTolerance = 0.25 / 255.0;
-                return math::Abs(id[0] - red) < IdTolerance &&
-                       math::Abs(id[1] - green) < IdTolerance &&
-                       math::Abs(id[2] - blue) < IdTolerance &&
-                       math::Abs(id[3] - alpha) < IdTolerance &&
+                bool same = true;
+                for (uint32 channel = 0; channel < 4; ++channel) {
+                    same = same && math::Abs(id[channel] - expectedId[channel]) < IdTolerance &&
+                           math::Abs(section[channel] - expectedSection[channel]) < IdTolerance;
+                }
+
+                return same &&
                        math::Abs(images.distortedDepth.At(x, y, 0) - depth) < DepthTolerance;
             };
             const bool matches =
                 InsideScreen(uv) ? AnyNearest(uv,
                                               [&](int32 column, int32 row) noexcept {
-                                                  const float* id = images.ids.Texel(column, row);
-                                                  return equals(id[0], id[1], id[2], id[3],
+                                                  return equals(images.ids.Texel(column, row),
+                                                                images.sections.Texel(column, row),
                                                                 images.depth.At(column, row, 0));
                                               })
-                                 : equals(0.0, 0.0, 0.0, 0.0, 0.0);
+                                 : equals(zero, zero, 0.0);
             wrong += matches ? 0u : 1u;
         }
     }

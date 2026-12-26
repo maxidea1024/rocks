@@ -89,6 +89,11 @@ public:
         return documents_;
     }
 
+    // 이 세션 표가 붙은 에셋 편집 기반이다. 화면 없이 그래프를 고치는 쪽이 문서를 여는 데 쓴다.
+    AssetEditing& Assets() noexcept {
+        return assets_;
+    }
+
 private:
     friend class detail::GraphRegistryWatch;
 
