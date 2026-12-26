@@ -211,14 +211,24 @@ TEST(StaticMeshDraft_NeedsATriangle) {
 TEST(StaticMeshDraft_ReportsReplacedValues) {
     LogCounts logs;
     MeshBench bench;
-    REQUIRE(logs.ready && bench.ready);
-    const float nan = platform::PlatformMath::QuietNaN<float>();
-    const Quad quad(0.0f, 0.0f);
-    const Vec2 uvs[] = {Vec2(nan, 0), Vec2(1, 0), Vec2(1, 1), Vec2(0, 1)};
-    ProceduralMeshStreams streams = quad.Streams();
-    streams.uvs[0] = Span<const Vec2>(uvs);
-    REQUIRE(bench.Edit([&](ProceduralMeshComponent& mesh) noexcept {
-        return mesh.CreateMeshSection(0, streams, Span<const uint32>(QuadIndices), false);
+    REQUIRE(logs.ready && bench.ready && CreateFullQuad(bench, 0, 0.0f));
+    // 구간을 만드는 함수는 이런 값을 받지 않는다. 저장된 레벨에서 읽은 값이라고 본다.
+    REQUIRE(bench.Edit([&](ProceduralMeshComponent& mesh) noexcept -> Result<void> {
+        Array<ProceduralMeshSection> sections(bench.allocator);
+        ProceduralMeshSection section(bench.allocator);
+        const ProceduralMeshSection& source = mesh.MeshSections()[0];
+        if (!section.vertices.TryAppend(source.vertices.View()) ||
+            !section.indices.TryAppend(source.indices.View())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        section.vertices[0].uv0.x = platform::PlatformMath::QuietNaN<float>();
+        if (!sections.TryPushBack(Move(section))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return mesh.ReplaceContents(Move(sections),
+                                    Array<ProceduralCollisionConvex>(bench.allocator));
     }));
 
     const uint32 before = logs.Warnings();
