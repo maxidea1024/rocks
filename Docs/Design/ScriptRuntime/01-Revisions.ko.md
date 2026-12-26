@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 430(2026-12-27): EI13 단계를 더한다(55장 — 설계 초안, 구현 전). 에디터 C++이 편집 World의 Sparks 재정의 함수를 부르는 구간과 세부 패널의 버튼이다. 지형 스크립트 brush의 선행이다.
 - 개정 429(2026-12-27): Visual Studio 찾기의 시간 초과를 NotReady로 나눈다(36장 32.125절 d2-D1). vswhere의 실패 종료는 그대로 DependencyFailed다.
 - 개정 428(2026-12-27): 스크립트 `Text`에 `ToUpper()`·`ToLower()`를 더한다(19장 23.15절 b-D10 — 현지화 5.10절).
 - 개정 427(2026-12-27): 객체 없는 실행의 fault·`try` 실패 로그는 `object #0` 대신 `no object`다(48장 35.4절 lg-D6). slot 0도 쓰는 번호라 구별되지 않았다. 시험 `ScriptLog_EngineFaultWithoutObject`.

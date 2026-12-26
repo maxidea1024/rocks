@@ -172,7 +172,7 @@
   - Sparks 노드는 Game lane 전용이다. worker 스레드에서 도는 실행(UE Mass StateTree 같은 것)은 33.4절 첫 행에 걸린다. AI7·SR7 알림에 넣는다.
 - **e10-D15 편집 모드.**
   - 편집 모드(편집 World·임시 Registry)에서 스크립트는 Construct hook만 실행한다(35장 f3c). 그래서 dispatch는 VM이 이미 실행 중일 때만 VM을 부른다. 즉 Sparks hook 실행 안에서 C++을 거쳐 온 중첩 호출이다. UE construction script가 BP 함수를 부르는 것과 같다.
-  - VM 밖에서 온 호출(편집기 C++이 객체의 가상 함수를 부름)은 VM을 부르지 않는다(33.4절 행).
+  - VM 밖에서 온 호출(편집기 C++이 객체의 가상 함수를 부름)은 VM을 부르지 않는다(33.4절 행). 부르는 쪽이 구간을 열어 허용하는 길은 EI13a다([55장](55-EI13.ko.md) — 구현 전).
 
 ### 33.4 대리 함수 본문과 결과 규칙
 
