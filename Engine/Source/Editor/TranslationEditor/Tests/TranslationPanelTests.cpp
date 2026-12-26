@@ -1,7 +1,7 @@
 #include "TranslationEditorTestSupport.h"
 
 #include "../../../Developer/ToolElements/Tests/DialogTestBench.h"
-#include "../../SettingsEditor/Tests/SettingsViewTestShaper.h"
+#include "TranslationTestShaper.h"
 #include "../Private/TranslationDetailsView.h"
 #include "../Private/TranslationListRow.h"
 #include "../Private/TranslationListView.h"
@@ -69,8 +69,8 @@ struct PanelScene {
     bool Make(StringView culture = "ko", StringView engineFolder = "Engine",
               ui::UiRenderer* renderer = nullptr) {
         Allocator& allocator = files.allocator;
-        auto shaper =
-            SharedPtr<settings_editor_test::SettingsViewTestShaper>::TryMake(allocator, allocator);
+        auto shaper = SharedPtr<translation_editor_test::TranslationTestShaper>::TryMake(allocator,
+                                                                                         allocator);
         auto root = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
         if (!shaper || !root) {
             return false;

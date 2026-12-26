@@ -345,7 +345,7 @@ public:
 
         ++nodes_;
         if (value.IsString()) {
-            return Invariant(value, role);
+            return InvariantNode(value, role);
         }
 
         if (!value.IsObject()) {
@@ -461,7 +461,9 @@ private:
         writer_.WriteBytes(TextHistoryBytes(text));
     }
 
-    Result<void> Invariant(JsonValue value, TextHistoryRole role) noexcept {
+    // 문자열 하나로 적은 번역하지 않는 문구다. 문구 수집기가 문구 호출로 읽지 않게 이름을
+    // Invariant로 두지 않는다.
+    Result<void> InvariantNode(JsonValue value, TextHistoryRole role) noexcept {
         const StringView source = value.GetString();
         if (role == TextHistoryRole::CaseSource && source.IsEmpty()) {
             return Reject(value, "the text to change the case of is empty");

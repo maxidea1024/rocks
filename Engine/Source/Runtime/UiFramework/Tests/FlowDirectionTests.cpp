@@ -259,11 +259,12 @@ TEST(UiFramework_FlowDirectionFollowsTheTextContext) {
     CHECK(first->GetGeometry().layout.tx == 0);
     CHECK(second->GetGeometry().layout.tx == 10);
 
+    // 오른쪽→왼쪽 stack은 자식을 거꾸로 앞에서부터 놓는다(남는 공간은 끝에 남는다).
     provider.Set(MakeTestTextContext("ar", {}));
     for (int frame = 0; frame < 2; ++frame) {
         REQUIRE(app.UpdatePaintCache(geometry, 1));
-        CHECK(first->GetGeometry().layout.tx == 90);
-        CHECK(second->GetGeometry().layout.tx == 75);
+        CHECK(first->GetGeometry().layout.tx == 15);
+        CHECK(second->GetGeometry().layout.tx == 0);
         REQUIRE(other.UpdatePaintCache(geometry, 1));
         CHECK(otherLeaf->GetGeometry().layout.tx == 0);
     }
@@ -273,10 +274,12 @@ TEST(UiFramework_FlowDirectionFollowsTheTextContext) {
     CHECK(first->GetGeometry().layout.tx == 0);
     CHECK(second->GetGeometry().layout.tx == 10);
 
-    // 공급자를 떼면 기본 방향으로 돌아간다. 문맥이 없던 Application은 값을 건드리지 않는다.
+    // 공급자를 떼면 기본 방향으로 돌아간다. 문맥이 없던 Application은 값을 건드리지 않는다. 시험
+    // 실행기가 걸어 둔 기본 공급자는 이 동안 가린다.
+    const TextContextProviderScope none(nullptr);
     provider.Set(MakeTestTextContext("he", {}));
     REQUIRE(app.UpdatePaintCache(geometry, 1));
-    CHECK(first->GetGeometry().layout.tx == 90);
+    CHECK(first->GetGeometry().layout.tx == 15);
     app.SetTextContextProvider(nullptr);
     CHECK(GetLocalizedLayoutDirection() == FlowDirection::LeftToRight);
     REQUIRE(app.UpdatePaintCache(geometry, 1));
