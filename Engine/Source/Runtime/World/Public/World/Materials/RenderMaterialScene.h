@@ -8,6 +8,7 @@
 #include <Core/Text/Name.h>
 #include <Object/AssetId.h>
 #include <World/Materials/SceneMaterialRef.h>
+#include <World/Textures/RenderTargetRef.h>
 
 namespace rocks {
 
@@ -100,6 +101,14 @@ public:
         RuntimeMaterialId id, Name parameter, SlotHandle texture,
         RuntimeMaterialMissing missing = RuntimeMaterialMissing::Report) noexcept = 0;
 
+    // 실행 중에 만든 render target이다(Docs/Design/RenderTargetTexture.ko.md 6장 — UE
+    // SetTextureParameterValue에 UTextureRenderTarget2D를 주는 것). 값이 사용자 하나를 더하므로
+    // 만든 쪽은 자기 몫을 놓아도 된다. 모양을 바꿔도 다시 넣지 않는다. 오류: 위와 같고, 이 World의
+    // 번호가 아니거나 지워졌으면 NotFound, null이면 InvalidArgument.
+    virtual Result<void>
+    SetRenderTarget(RuntimeMaterialId id, Name parameter, RuntimeRenderTargetId target,
+                    RuntimeMaterialMissing missing = RuntimeMaterialMissing::Report) noexcept = 0;
+
     // 바꾼 값을 지워 부모 값으로 되돌린다(바꾼 적이 없으면 무동작). 오류: 모르는 번호 NotFound.
     virtual Result<void> ClearValue(RuntimeMaterialId id, Name parameter) noexcept = 0;
     virtual Result<void> ClearValues(RuntimeMaterialId id) noexcept = 0;
@@ -112,8 +121,13 @@ public:
     // 이름 NotFound, 다른 종류 TypeMismatch.
     virtual Result<float> GetScalar(RuntimeMaterialId id, Name parameter) const noexcept = 0;
     virtual Result<LinearColor> GetVector(RuntimeMaterialId id, Name parameter) const noexcept = 0;
-    // 텍스처 에셋이다(텍스처 없음이면 null). 오류: 위와 같고, 삽입 텍스처면 Unsupported.
+    // 텍스처 에셋이다(텍스처 없음이면 null). 오류: 위와 같고, 삽입 텍스처나 실행 중 render
+    // target이면 Unsupported.
     virtual Result<AssetId> GetTexture(RuntimeMaterialId id, Name parameter) const noexcept = 0;
+    // SetRenderTarget으로 넣은 render target이다. 오류: 위와 같고, 지금 값이 다른 텍스처면
+    // Unsupported.
+    virtual Result<RuntimeRenderTargetId> GetRenderTarget(RuntimeMaterialId id,
+                                                          Name parameter) const noexcept = 0;
 
     // material에 kind 종류의 parameter가 있는지다(에셋이면 그 에셋, 런타임 머티리얼이면 부모).
     virtual RuntimeMaterialParameterState

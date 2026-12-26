@@ -233,6 +233,16 @@ RenderSceneConnection::CheckMaterialTextures(const MaterialRenderInfo& info) con
                  texture.state == TextureRenderState::Failed;
     }
 
+    for (const RuntimeRenderTargetId target : info.renderTargets) {
+        TextureRenderInfo texture;
+        if (!resources_.FindTexture(target, texture) ||
+            texture.state == TextureRenderState::Uploading) {
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
+
+        failed = failed || texture.state == TextureRenderState::Failed;
+    }
+
     return failed ? Result<void>::Failure(ErrorCode::DependencyFailed) : Result<void>::Success();
 }
 

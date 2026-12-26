@@ -2,7 +2,7 @@
 
 GPU가 그린 결과를 담고, 머티리얼과 도구가 보통 텍스처처럼 읽는 에셋이다(UE `UTextureRenderTarget`과 그 파생). 지형의 가져오기·내보내기, Plume의 RenderTarget 포트, 뒤에 올 scene capture가 함께 쓴다.
 
-상태: 개정 11(2026-12-27, RT1–RT4 코드 작성 — 아직 빌드하지 않음). 담당은 Terrain 세션이다. 구현은 브랜치 `terrain-rt`에서 하고, Terrain 둘째 묶음이 본선에 들어간 뒤에 합친다.
+상태: 개정 13(2026-12-27, RT1–RT5a 코드 작성 — 아직 빌드하지 않음). 담당은 Terrain 세션이다. 구현은 브랜치 `terrain-rt`에서 하고, Terrain 둘째 묶음이 본선에 들어간 뒤에 합친다.
 
 ## 1. 범위
 
@@ -146,7 +146,7 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 
 ### 5.2 크기와 형식 바꾸기
 
-실행 중에는 `TextureRenderCache::ReshapeRenderTarget(AssetId, RenderTargetShape)`와 `RuntimeRenderTargetStore::Reshape`다. `RenderTargetShape`는 크기(층, 깊이 포함), 형식, mip 자동 생성 여부다. 차원과 storage 여부는 바꾸지 못한다. 에셋과 실행 중 render target이 같은 규칙을 따른다. 이 문서의 "크기 바꾸기"는 셋 모두를 말한다. 에셋 객체의 필드는 바꾸지 않는다. UE는 객체의 값을 바꾸므로 저장하면 남는다. Rocks에서 저장되는 값은 편집만 바꾼다.
+실행 중에는 `TextureRenderCache::ReshapeRenderTarget(RenderTargetRef, RenderTargetShape)`와 `RuntimeRenderTargetStore::Reshape`다. `RenderTargetShape`는 크기(층, 깊이 포함), 형식, mip 자동 생성 여부다. 차원과 storage 여부는 바꾸지 못한다. 에셋과 실행 중 render target이 같은 규칙을 따른다. 이 문서의 "크기 바꾸기"는 셋 모두를 말한다. 에셋 객체의 필드는 바꾸지 않는다. UE는 객체의 값을 바꾸므로 저장하면 남는다. Rocks에서 저장되는 값은 편집만 바꾼다.
 
 저장하지 않은 편집은 편집본(RocksStrata 50장)으로 온다. 이 캐시에는 다시 저장한 것과 같은 새 판이다. 편집 통지를 따로 받지 않는다.
 
@@ -180,7 +180,7 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 
 쓰기는 렌더 lane의 일이다. 두 길이 있다.
 
-- **렌더 그래프 안:** `WriteTarget`의 handle을 그래프에 `ImportTexture`로 넣는다. import한 자원에 쓰는 pass는 지워지지 않는다. 한 프레임에 여러 pass나 여러 view가 차례로 쓸 수 있다. 한 pass가 같은 텍스처를 읽으면서 쓰면 그래프가 거절한다. 읽는 pass도 그 텍스처를 그래프에 선언해야 한다. 선언이 있어야 같은 프레임의 쓰기 뒤에 상태 전이가 들어가고, compute queue에서 쓴 것을 graphics queue가 기다린다(그래프의 fork·join은 import한 자원도 똑같이 다룬다). 렌더러는 머티리얼이 읽는 텍스처를 pass마다 이미 선언한다(`ImportTextureOnce`). 다만 쓰는 쪽과 읽는 쪽이 같은 handle을 따로 import하면 그래프에는 서로 모르는 자원 둘이 된다. 그래서 그래프가 같은 handle의 import를 하나로 묶는다(RenderBase 7.4절, RT4). volume의 깊이 한 장에 그리려면 import할 때 깊이를 준다(`GraphImportOptions::depth`). 쓰는 쪽은 `RenderTargetImportOptions(desc)`로 import 설정을 얻는다.
+- **렌더 그래프 안:** `WriteTarget`의 handle을 그래프에 `ImportTexture`로 넣는다. import한 자원에 쓰는 pass는 지워지지 않는다. 한 프레임에 여러 pass나 여러 view가 차례로 쓸 수 있다. 한 pass가 같은 텍스처를 읽으면서 쓰면 그래프가 거절한다. 그래서 view의 출력 대상을 후처리 머티리얼이나 단순 요소의 sprite가 읽으면 렌더러가 검정을 주거나 그리지 않고 한 번 알린다(그렇지 않으면 view 전체가 실패한다). 장면을 그리는 머티리얼은 지난 프레임의 내용을 읽는다. 읽는 pass도 그 텍스처를 그래프에 선언해야 한다. 선언이 있어야 같은 프레임의 쓰기 뒤에 상태 전이가 들어가고, compute queue에서 쓴 것을 graphics queue가 기다린다(그래프의 fork·join은 import한 자원도 똑같이 다룬다). 렌더러는 머티리얼이 읽는 텍스처를 pass마다 이미 선언한다(`ImportTextureOnce`). 다만 쓰는 쪽과 읽는 쪽이 같은 handle을 따로 import하면 그래프에는 서로 모르는 자원 둘이 된다. 그래서 그래프가 같은 handle의 import를 하나로 묶는다(RenderBase 7.4절, RT4). volume의 깊이 한 장에 그리려면 import할 때 깊이를 준다(`GraphImportOptions::depth`). 쓰는 쪽은 `RenderTargetImportOptions(desc)`로 import 설정을 얻는다.
 - **렌더 그래프 밖:** lane 작업이 handle로 직접 쓴다(`ClearRenderTarget`, `UploadRenderTarget`). 게임 lane이 부른 순서대로, 그 틱의 packet보다 먼저 실행된다.
 
 **CPU 값 올리기** `UploadRenderTarget(id, mip, 영역, 행 간격, 값)`의 영역은 층(cube는 면, volume은 깊이)과 사각형이다. 값의 형식은 대상과 같아야 한다. 틀린 영역과 크기는 부른 자리에서 거절한다. 장치 함수는 `Device::UpdateTextureRegion`이다. `TextureRegion2D::layer`가 층이고, render target과 배열, cube, volume을 받는다. view, 깊이, 비디오, MSAA, placed 텍스처는 모든 백엔드가 같은 오류로 거절한다. `CopyTexture`는 mip 0 전체만 옮기므로 쓰지 않는다.
@@ -207,7 +207,7 @@ mip을 만드는 길은 쓴 곳을 따라 둘이다. 셰이더와 경로 고르�
 
 그래프 밖의 mip을 packet에 싣지 않는 까닭은 셋이다(개정 9까지는 실으려 했다). 작업의 순서가 올리기와 저절로 맞고, 그릴 장면이 없는 호스트에서도 되고, 거부된 packet의 요청을 다시 싣는 규칙이 필요 없다.
 
-- **lane 작업의 셰이더.** 렌더 lane 처리기가 `RenderLaneProcessor::EngineResources()`로 자기 `EngineRenderResources`를 내놓는다. 작업은 거기서 셰이더 집합과 도우미 파이프라인 캐시(`UtilityPipelines()`)를 얻는다. 캐시는 집합과 수명이 같고, 셰이더 교체 때 옛 항목을 놓는다. 처리기가 내놓지 않으면 mip을 만들지 않고 Error를 남긴다. 같은 까닭의 실패가 이어지면 한 번만 알린다.
+- **lane 작업의 셰이더.** 렌더 lane 처리기가 `RenderLaneProcessor::EngineResources()`로 자기 `EngineRenderResources`를 내놓는다. 작업은 거기서 셰이더 집합과 도우미 파이프라인 캐시(`UtilityPipelines()`)를 얻는다. 캐시는 집합과 수명이 같고, 셰이더 교체 때 옛 항목을 놓는다. 처리기가 내놓지 않으면 mip을 만들지 않고 Error를 남긴다. 한 대상에서 같은 까닭의 실패가 이어지면 한 번만 알린다. mip마다 읽기와 쓰기의 전이를 직접 내고, 끝나면 텍스처 전체를 셰이더 읽기로 둔다.
 - **그래프 pass의 셰이더.** 그래프를 짜는 쪽이 셰이더 집합과 파이프라인 캐시를 준다. compute 경로는 mip마다 compute pass 하나, raster 경로는 mip과 층마다 raster pass 하나다.
 - 2D, 2D 배열, volume은 compute나 raster, cube는 raster다. cube 배열은 지원하지 않고, 그런 에셋 타입도 없다.
 - 만든 render target에는 늘 그릴 수 있으므로 raster 경로는 늘 된다. compute 경로는 형식과 장치가 받을 때 먼저 고른다.
@@ -223,20 +223,34 @@ mip을 만드는 길은 쓴 곳을 따라 둘이다. 셰이더와 경로 고르�
 - 읽는 판은 요청할 때 `WriteTarget`이 주는 판이다. 크기와 형식도 그때 적어 둔다.
 - 층은 배열의 층, cube의 면, volume의 깊이 한 장이다. 모든 백엔드가 volume도 한 장만 준다. 전체를 읽으려면 층마다 요청한다. 기록(sim cache)처럼 한 번에 읽는 요청은 쓰는 곳이 생길 때 더한다.
 - 장치 함수는 `Device::RequestReadback(대상, mip, 층)`이다. 결과는 그 mip의 폭과 높이에 형식의 texel 크기를 곱한 byte이고 행 사이에 빈 곳이 없다.
-- `RenderLane::RequestReadback(텍스처, 표시, mip, 층)`의 요청은 `CancelReadback(번호)`로 놓는다. 캐시의 요청은 `CancelRenderTargetRead(번호)`다. 끝나기 전에 놓으면 끝나는 대로 버린다. 요청한 저장소나 연결이 없어지면 남은 요청을 모두 놓는다. 종료한 뒤에는 어느 요청이든 `ShuttingDown`이다.
+- `RenderLane::RequestReadback(텍스처, 표시, mip, 층)`의 요청은 `CancelReadback(번호)`로 놓는다. 캐시의 요청은 `CancelRenderTargetRead(번호)`다. 끝나기 전에 놓으면 끝나는 대로 버린다. World가 연결에서 떨어지면 `RenderTargetScene`이 남은 요청을 모두 놓는다. 캐시를 직접 쓰는 도구는 스스로 놓는다. 종료한 뒤에는 어느 요청이든 `ShuttingDown`이다.
 - 아직 끝나지 않은 요청은 `NotReady`, 읽지 못한 요청은 그 오류를 한 번 준다(장치 손실은 `Destroyed`). 가져간 요청은 지워진다. 결과의 크기가 이미지와 다르면 `CorruptData`다. lane이 메모리가 모자라 통지를 버렸으면, 온 결과는 직접 가져오고 결과가 없는 요청은 `OutOfMemory`로 끝낸다. 기다리는 요청이 영원히 남지 않는다.
 - 요청 줄은 `RenderTargetReadQueue`다. 실행 중 render target(6장)도 같은 클래스를 쓴다. lane 통지는 `RenderTargetReadbackTag`로 가린다. 에디터의 picking 결과와 섞이지 않는다.
 - 변환 함수 `RenderTargetToLinear`가 형식마다 `LinearColor` 배열로 푼다. sRGB는 선형으로 푼다. 없는 채널은 셰이더가 읽는 값과 같이 G와 B가 0, 알파가 1이다. 정수 형식은 받지 않고 원래 byte를 쓰게 한다.
 
 ## 6. 실행 중 render target
 
+**값과 GPU 텍스처.** 값은 저장소가, GPU 텍스처는 텍스처 캐시가 갖는다.
+
 - `RuntimeRenderTargetStore`는 World에 매이지 않은 클래스다. `Create(desc) → RuntimeRenderTargetId`, `AddUser`, `Release`, `Reshape`, `Find`가 있다. 마지막 사용자가 놓으면 지운다(UE `ReleaseRenderTarget2D`는 자원만 놓고 객체는 GC가 지운다).
-- World마다 `RenderSceneSubsystem`이 하나를 갖고 연결에 붙인다. `RuntimeMaterialStore`와 같다. World 없이 도는 도구는 스스로 하나를 만들어 붙인다. 붙이고 떼는 함수는 `RuntimeMaterialRenderCache`의 `AttachStore`, `DetachStore`와 같은 모양이다.
-- `RuntimeRenderTargetId`는 slot과 저장소 번호다(`RuntimeMaterialId`와 같다). 다른 저장소의 번호는 `NotFound`다.
-- `desc`의 샘플러는 부른 쪽이 정한 값이다. 기본값은 bilinear, 비등방 없음, Clamp다. 쿠킹한 텍스처 묶음 설정을 실행 중에 찾지 않으므로 필터의 `Default`는 받지 않는다.
-- 렌더 쪽 사본은 장면 연결이 갖는다. 화면이 없는 실행(전용 서버)에서는 번호와 값만 있고 GPU 자원이 없다. 쓰기와 읽기는 `Unsupported`다. 기다려도 되지 않으므로 `NotReady`가 아니다.
-- `RuntimeMaterialTexture`에 `renderTarget` 칸을 더한다. 지금 있는 삽입 텍스처(`lane`)는 handle을 직접 담아서, 크기를 바꾸면 부른 쪽이 다시 넣어야 한다. 번호로 담으면 캐시가 새 handle을 찾는다.
+- GPU 텍스처는 `TextureRenderCache`가 갖는다. 저장소를 `AttachStore`로 붙이면 에셋의 render target과 같은 항목이 되고, 5장의 판 규칙, 쓰기, mip, 읽기, 내용 번호를 그대로 따른다. 처음 쓰거나 읽을 때 만든다. 만든 틱에 바로 쓸 수 있다.
+- 쓰는 쪽은 저장소의 사용자이기만 하면 되고 캐시에 `Acquire`하지 않아도 된다. 읽는 쪽(머티리얼의 칸)만 캐시의 사용자다. 저장소에서 지워진 render target은 캐시의 사용자가 모두 놓은 뒤의 `Update`가 놓는다. 그때까지 그리던 머티리얼은 마지막 내용으로 그린다. 지워진 번호로 쓰거나 읽으면 `NotFound`다.
+- `RuntimeRenderTargetId`는 slot과 저장소 번호다(`RuntimeMaterialId`와 같다). 다른 저장소의 번호는 `NotFound`다. World의 `World/Textures/RenderTargetRef.h`에 있다. 머티리얼 창구(`RenderMaterialScene`)가 받기 때문이다.
 - 텍스처 에셋과 실행 중 render target을 함께 받는 인자는 `RenderTargetRef{AssetId 또는 RuntimeRenderTargetId}`다. 5장의 함수는 모두 이것을 받는다.
+- `desc`의 샘플러는 부른 쪽이 정한 값이다. 기본값은 UE의 실행 중 render target과 같이 bilinear, 비등방 없음이고, 주소는 2D와 배열이 Wrap, cube와 volume이 늘 Clamp다. 쿠킹한 텍스처 묶음 설정은 실행 중에 찾지 않는다.
+
+**World의 창구.** `RenderTargetScene`이 저장소를 하나 갖고, `RenderSceneSubsystem::RenderTargets()`가 준다. 만들기, 사용자, 모양, 쓰기, 읽기를 에셋과 실행 중 render target에 같은 함수로 한다.
+
+- 화면이 없는 실행(전용 서버)에서는 번호와 값만 있고 GPU 자원이 없다. 만들기, 사용자, 모양은 되고, 쓰기와 읽기는 `Unsupported`다. 기다려도 되지 않으므로 `NotReady`가 아니다.
+- 연결을 떼면 GPU의 내용과 끝나지 않은 읽기가 없어지고 번호와 값은 남는다. 다시 붙으면 clear 색으로 다시 만든다.
+- World 없이 도는 도구는 저장소를 스스로 만들어 캐시에 붙이고 캐시의 함수를 직접 부른다.
+
+**런타임 머티리얼.** `RuntimeMaterialTexture`에 `renderTarget` 칸을 더한다. 삽입 텍스처(`lane`)는 handle을 직접 담아서, 크기를 바꾸면 부른 쪽이 다시 넣어야 한다. 번호로 담으면 캐시가 새 handle을 찾는다.
+
+- 머티리얼의 값은 저장소의 사용자다(UE의 MID도 텍스처를 붙잡는다). 만든 쪽은 머티리얼에 넣은 뒤 자기 몫을 놓아도 된다. `RuntimeMaterialStore`는 사용자를 셀 저장소를 만들 때 받는다. 받지 않은 저장소나 다른 저장소의 번호를 넣으면 `NotFound`다.
+- 창구는 `RenderMaterialScene::SetRenderTarget`과 `GetRenderTarget`이다.
+- 새 판으로 바뀌면 `PublishNext`가 그 번호를 알리고, 머티리얼의 사본이 새 handle과 크기로 다시 만들어진다. 셰이더와 다른 차원이거나 정수 형식이면 에셋처럼 앞 텍스처가 남고 Error를 남긴다. 모양을 바꾸어 정수 형식이 되면 부모의 텍스처로 돌아가고, 다시 바꾸면 돌아온다.
+- 컴포넌트의 텍스처 필드(rect light의 소스 등)는 에셋만 받는다. 실행 중 render target은 저장되지 않기 때문이다. UI 브러시는 RT5b다.
 
 ## 7. 머티리얼로 그리기
 
@@ -303,3 +317,5 @@ UE `DrawMaterialToRenderTarget`에 대응한다. 머티리얼을 대상 전체�
 - 개정 9(2026-12-26): RT3의 나머지를 썼다. 올리기, 지우기, 쓰기의 끝(내용 번호), 읽어 오기(`RenderTargetReadQueue`), `RenderTargetToLinear`다. packet이 없는 틱의 읽기는 연결이 아니라 캐시의 `Update`가 올린다(연결이 없는 호스트에서도 된다). 머티리얼이 읽는 render target을 그래프에 선언하는 일을 RT6에서 RT4로 옮겼다: mip pass와 Plume의 async compute 쓰기가 같은 프레임에 읽히려면 먼저 있어야 한다.
 - 개정 10(2026-12-26): RT3 리뷰 반영. 크래시와 수명 결함은 없었다. 내용 번호가 광원의 텍스처(rect light 소스, sky light와 반사 capture의 지정 cube)에도 닿게 했다. 잔디 맵은 따라가지 않는다고 적었다. 거부된 packet은 읽기를 올리지 않고, 버린 통지와 크기가 다른 결과도 요청을 끝낸다(5.5절). 교체에 실패해 내용을 놓은 머티리얼은 값 갱신을 조용히 지나친다(프레임마다 Error를 남기던 것). 장치: Vulkan의 staging 올리기가 다른 백엔드처럼 render target과 깊이를 거절하고, GLES의 읽기가 기록 중을 먼저 본다. Metal의 volume·배열 복사에 이미지 간격을 준다(Mac에서 확인하지 않았다).
 - 개정 11(2026-12-27): RT4의 설계를 고쳤다. 렌더러는 머티리얼 텍스처를 이미 pass마다 선언한다. 개정 9가 틀렸다. 모자란 것은 같은 handle을 따로 import한 쓰는 쪽과 읽는 쪽을 잇는 일이라, 그래프가 import를 하나로 묶는다. 그래프 밖 쓰기의 mip은 packet이 아니라 lane 작업이 만든다(5.4절). 무게가 0인 texel을 읽지 않게 했다.
+- 개정 12(2026-12-27): RT5a의 설계를 정했다. 실행 중 render target의 GPU 텍스처는 따로 두지 않고 `TextureRenderCache`의 항목으로 한다. 5장의 규칙이 한 벌로 끝난다. World의 창구 `RenderTargetScene`을 더했고, 머티리얼의 값이 저장소의 사용자가 된다. UE 소스를 확인해 샘플러의 기본 주소를 Clamp에서 Wrap으로 고쳤다(2D와 배열).
+- 개정 13(2026-12-27): RT4 리뷰 반영. GPU 쪽 결함은 없었다. 그래프 밖의 mip 만들기가 전이를 장치의 암묵 전이에 맡기던 것을 명시로 바꿨다. import를 묶으면서 자기 출력을 읽는 후처리 머티리얼과 sprite가 view 전체를 실패시키게 된 것을 막았다(5.3절). mip이 있는 render target도 view의 출력이 된다. 실패를 대상마다 따로 기억한다.

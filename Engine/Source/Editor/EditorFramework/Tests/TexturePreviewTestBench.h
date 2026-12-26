@@ -164,7 +164,7 @@ struct TexturePreviewTestBench {
     // 준비를 마친 새 판으로 바꾼다(제품에서는 장면 연결이 프레임을 만들 때 부른다). 바뀐 수다.
     uint32 PublishSaved() noexcept {
         Array<AssetId> changed(assets.allocator);
-        return assets.cache->PublishNext(changed);
+        return assets.PublishNext(changed);
     }
 
     uint32 Draws() const noexcept {

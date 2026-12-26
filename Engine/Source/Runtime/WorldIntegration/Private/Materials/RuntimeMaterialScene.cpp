@@ -166,6 +166,21 @@ Result<void> RuntimeMaterialScene::SetInsertedTexture(RuntimeMaterialId id, Name
                         missing);
 }
 
+Result<void> RuntimeMaterialScene::SetRenderTarget(RuntimeMaterialId id, Name parameter,
+                                                   RuntimeRenderTargetId target,
+                                                   RuntimeMaterialMissing missing) noexcept {
+    if (target.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 머티리얼이 그 파라미터를 받지 않아 값을 적지 않아도 틀린 번호는 알린다.
+    if (scene_.RenderTargets().Store().Find(target) == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return StoreTexture(id, parameter, RuntimeMaterialTexture(target), missing);
+}
+
 Result<void> RuntimeMaterialScene::ClearValue(RuntimeMaterialId id, Name parameter) noexcept {
     return scene_.RuntimeMaterials().Clear(id, parameter);
 }
@@ -268,8 +283,23 @@ Result<AssetId> RuntimeMaterialScene::GetTexture(RuntimeMaterialId id,
     }
 
     const RuntimeMaterialTexture& texture = value.Value()->texture;
-    return texture.lane.IsNull() ? Result<AssetId>::Success(texture.asset)
-                                 : Result<AssetId>::Failure(ErrorCode::Unsupported);
+    return texture.lane.IsNull() && texture.renderTarget.IsNull()
+               ? Result<AssetId>::Success(texture.asset)
+               : Result<AssetId>::Failure(ErrorCode::Unsupported);
+}
+
+Result<RuntimeRenderTargetId> RuntimeMaterialScene::GetRenderTarget(RuntimeMaterialId id,
+                                                                    Name parameter) const noexcept {
+    using Found = Result<RuntimeRenderTargetId>;
+    auto value = ReadValue(id, parameter, material::MaterialParameterType::Texture);
+    if (!value) {
+        return Found::Failure(value.Error());
+    }
+
+    // 바꾼 값이 없으면 부모의 텍스처이고, 부모는 에셋만 가리킨다.
+    return value.Value() != nullptr && !value.Value()->texture.renderTarget.IsNull()
+               ? Found::Success(value.Value()->texture.renderTarget)
+               : Found::Failure(ErrorCode::Unsupported);
 }
 
 RuntimeMaterialParameterState

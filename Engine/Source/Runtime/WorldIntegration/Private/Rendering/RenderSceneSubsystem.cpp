@@ -76,7 +76,8 @@ Result<Span<const T>> CopyToArena(FrameArena& arena, Span<const T> source) noexc
 } // namespace
 
 RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
-    : allocator_(allocator), runtimeMaterials_(allocator), postProcessAssets_(allocator),
+    : allocator_(allocator), renderTargets_(allocator),
+      runtimeMaterials_(allocator, &renderTargets_.Store()), postProcessAssets_(allocator),
       staticLighting_(allocator), primitives_(allocator), clothScratch_(allocator),
       freePrimitives_(allocator), heldInstances_(allocator), releasedMeshes_(allocator),
       releasedMaterials_(allocator), instanceGenerations_(allocator),
@@ -211,6 +212,7 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
 
         connection_->RemoveWorld(*this);
         connection_ = nullptr;
+        renderTargets_.Detach();
         // 삽입 텍스처가 모두 사라졌다 — 그것을 가리키던 값도 지운다(지형 14.4.2절).
         runtimeMaterials_.DropLaneTextures();
     }
@@ -229,8 +231,15 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
         return collected;
     }
 
+    if (TextureRenderCache* textures = connection->RenderTargetCache()) {
+        if (auto attached = renderTargets_.Attach(*textures); !attached) {
+            return attached;
+        }
+    }
+
     auto added = connection->AddWorld(*this);
     if (!added) {
+        renderTargets_.Detach();
         return Result<void>::Failure(added.Error());
     }
 

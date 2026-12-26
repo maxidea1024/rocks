@@ -126,7 +126,7 @@ TEST(WorldIntegration_RenderTargetClearAndFinish) {
     REQUIRE(cache.FinishRenderTargetWrite(target));
     REQUIRE(rig.RunFrame());
     Array<AssetId> changed(rig.allocator);
-    cache.ReleaseRetired(cache.PublishNext(changed));
+    cache.ReleaseRetired(rig.PublishNext(changed));
     CHECK(rig.InfoOf(TargetA).width == 32 && rig.InfoOf(TargetA).contentRevision == 2);
 
     CHECK(cache.FinishRenderTargetWrite(FixedId(TextureB)).Error() == ErrorCode::TypeMismatch);

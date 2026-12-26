@@ -7,6 +7,7 @@
 #include <MaterialSchema/SubsurfaceProfileSettings.h>
 #include <Object/AssetId.h>
 #include <RenderData/RenderMaterialDesc.h>
+#include <World/Textures/RenderTargetRef.h>
 #include <WorldIntegration/Materials/ToonProfileRenderData.h>
 
 // 머티리얼 렌더 캐시 항목의 상태·표시 값이다(Docs/Design/Renderer 23.7절 RS0b4b —
@@ -41,6 +42,9 @@ struct MaterialRenderInfo {
     // 칸은 textureAssets가 null이고 여기 오류가 있다 — 장면은 그 텍스처 없이 그리고, UI 에셋
     // brush는 그 머티리얼을 Failed로 둔다(41.16절 6항). 수명은 textureAssets와 같다.
     Span<const ErrorCode> textureErrors;
+    // 이 머티리얼이 읽는 실행 중 render target이다(런타임 머티리얼만 — 칸은 textureAssets에서
+    // null이다). 순서에 뜻이 없고 겹칠 수 있다. 수명은 textureAssets와 같다.
+    Span<const RuntimeRenderTargetId> renderTargets;
     // artifact 주인 번호 공간 순 subsurface profile 에셋과 그 값이다(ResolveMaterialReferenceTables
     // subsurfaceProfiles — Docs/Design/Renderer 32.6.12절). 렌더러 profile id는 장면 연결이 매긴다
     // (RenderSceneConnection): desc는 subsurfaceProfileCount만 채우고 subsurfaceProfiles는 비워

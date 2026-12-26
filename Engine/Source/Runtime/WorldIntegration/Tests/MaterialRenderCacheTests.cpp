@@ -602,7 +602,7 @@ struct MaterialCacheRig {
         changedTextures.Clear();
         changed.Clear();
         refilled.Clear();
-        (void)textures->PublishNext(changedTextures);
+        (void)textures->PublishNext(changedTextures, changedTargets);
         if (!changed.TryReserve(materials->Count()) || !refilled.TryReserve(materials->Count())) {
             return 0;
         }
@@ -684,6 +684,7 @@ struct MaterialCacheRig {
     UniquePtr<MaterialRenderCache> materials;
     Array<render::RenderNotice> notices{allocator};
     Array<AssetId> changedTextures{allocator};
+    Array<RuntimeRenderTargetId> changedTargets{allocator};
     Array<AssetId> changed{allocator};
     Array<AssetId> refilled{allocator};
     bool ready = false;

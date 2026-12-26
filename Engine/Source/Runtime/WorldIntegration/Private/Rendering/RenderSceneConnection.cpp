@@ -2062,7 +2062,7 @@ uint64 RenderSceneConnection::TextureContentOf(const MaterialRenderInfo& info,
                                                bool& readsRenderTarget) const noexcept {
     uint64 newest = 0;
     readsRenderTarget = false;
-    for (const AssetId texture : info.textureAssets) {
+    const auto note = [&](const RenderTargetRef& texture) noexcept {
         TextureRenderInfo shown;
         // 정수 형식은 빈 텍스처로 보이므로 내용이 바뀌어도 머티리얼은 그대로다.
         if (!texture.IsNull() && resources_.FindTexture(texture, shown) && shown.isRenderTarget &&
@@ -2070,6 +2070,13 @@ uint64 RenderSceneConnection::TextureContentOf(const MaterialRenderInfo& info,
             readsRenderTarget = true;
             newest = shown.contentRevision > newest ? shown.contentRevision : newest;
         }
+    };
+    for (const AssetId texture : info.textureAssets) {
+        note(texture);
+    }
+
+    for (const RuntimeRenderTargetId target : info.renderTargets) {
+        note(target);
     }
 
     return newest;

@@ -98,14 +98,14 @@ TextureRenderCache::TextureRenderCache(Allocator& allocator, AssetManager& manag
                                        render::RenderLane& lane,
                                        const graphics::Device& device) noexcept
     : allocator_(allocator), manager_(manager), lane_(lane), device_(device), entries_(allocator),
-      handles_(allocator), retired_(allocator), reads_(allocator, lane) {
+      handles_(allocator), retired_(allocator), stores_(allocator), reads_(allocator, lane) {
 }
 
 TextureRenderCache::~TextureRenderCache() noexcept {
     Shutdown();
 }
 
-Result<void> TextureRenderCache::Acquire(AssetId texture) noexcept {
+Result<void> TextureRenderCache::Acquire(const RenderTargetRef& texture) noexcept {
     if (texture.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -119,15 +119,25 @@ Result<void> TextureRenderCache::Acquire(AssetId texture) noexcept {
         return Result<void>::Success();
     }
 
+    if (texture.IsRuntime()) {
+        auto opened = OpenRuntime(texture.runtime);
+        if (!opened) {
+            return Result<void>::Failure(opened.Error());
+        }
+
+        ++opened.Value()->users;
+        return Result<void>::Success();
+    }
+
     Entry entry;
     entry.users = 1;
-    entry.watch.Note(manager_, texture);
+    entry.watch.Note(manager_, texture.asset);
     if (auto inserted = entries_.Insert(texture, Move(entry)); !inserted) {
         return Result<void>::Failure(inserted.Error());
     }
 
     // 요청이 실패하면 callback은 등록되지 않으므로 항목(티켓)을 지워도 늦은 통지가 없다.
-    if (auto requested = Request(texture, entries_.Find(texture)->current); !requested) {
+    if (auto requested = Request(texture.asset, entries_.Find(texture)->current); !requested) {
         (void)entries_.Erase(texture);
         return requested;
     }
@@ -158,13 +168,14 @@ Result<void> TextureRenderCache::Request(AssetId texture, Version& version) noex
     return manager_.OnReady(version.ticket, TaskLane::Game, Move(callback.Value()));
 }
 
-Result<void> TextureRenderCache::Release(AssetId texture) noexcept {
+Result<void> TextureRenderCache::Release(const RenderTargetRef& texture) noexcept {
     Entry* entry = entries_.Find(texture);
-    if (entry == nullptr) {
+    if (entry == nullptr || entry->users == 0) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (--entry->users != 0) {
+    if (--entry->users != 0 || texture.IsRuntime()) {
+        // 실행 중 render target의 내용은 저장소에 있는 동안 남는다. 지워졌으면 Update가 놓는다.
         return Result<void>::Success();
     }
 
@@ -260,7 +271,7 @@ void TextureRenderCache::RequestNewVersion(AssetId texture, Entry& entry,
     }
 }
 
-void TextureRenderCache::DropNext(AssetId texture, Entry& entry) noexcept {
+void TextureRenderCache::DropNext(const RenderTargetRef& texture, Entry& entry) noexcept {
     if (!entry.next) {
         return;
     }
@@ -271,7 +282,7 @@ void TextureRenderCache::DropNext(AssetId texture, Entry& entry) noexcept {
     Discard(texture, *dropped);
 }
 
-void TextureRenderCache::Discard(AssetId texture, Version& version) noexcept {
+void TextureRenderCache::Discard(const RenderTargetRef& texture, Version& version) noexcept {
     if (!version.handedOut || version.info.handle.IsNull()) {
         RetireHandle(texture, version);
         return;
@@ -300,15 +311,22 @@ uint32 TextureRenderCache::Update() noexcept {
 
     reads_.AdvanceFrame();
     uint32 processed = 0;
-    const auto advance = [this, &processed](AssetId texture, Entry& entry,
+    const auto advance = [this, &processed](const RenderTargetRef& texture, Entry& entry,
                                             Version& version) noexcept {
         if (version.info.state == TextureRenderState::Loading && version.lease.IsValid()) {
             Upload(texture, entry, version);
             ++processed;
         }
     };
-    entries_.ForEach([this, &advance](const AssetId& texture, Entry& entry) noexcept {
-        StartNext(texture, entry);
+    bool isReleased = false;
+    entries_.ForEach([&](const RenderTargetRef& texture, Entry& entry) noexcept {
+        if (texture.IsRuntime()) {
+            const bool isStored = RecordOf(texture.runtime) != nullptr;
+            isReleased = isReleased || (!isStored && entry.users == 0);
+        } else {
+            StartNext(texture.asset, entry);
+        }
+
         advance(texture, entry, entry.current);
         ApplyReload(texture, entry);
         if (entry.next) {
@@ -324,15 +342,24 @@ uint32 TextureRenderCache::Update() noexcept {
             }
         }
 
+        if (texture.IsRuntime()) {
+            SyncRuntime(texture.runtime, entry);
+        }
+
         if (entry.target) {
             // 실패는 안에서 적고 알린다.
             (void)ReconcileRenderTarget(texture, entry);
         }
     });
+    while (isReleased) {
+        isReleased = DropOneReleased();
+    }
+
     return processed;
 }
 
-void TextureRenderCache::Upload(AssetId texture, Entry& entry, Version& version) noexcept {
+void TextureRenderCache::Upload(const RenderTargetRef& texture, Entry& entry,
+                                Version& version) noexcept {
     RenderTargetAsset target;
     if (auto read = ReadRenderTargetAsset(version.lease, target); !read) {
         Fail(texture, entry, version, read.Error(), render::CookedTextureIssue::None, "uploaded");
@@ -421,7 +448,7 @@ void TextureRenderCache::Upload(AssetId texture, Entry& entry, Version& version)
     }
 }
 
-void TextureRenderCache::Fail(AssetId texture, const Entry& entry, Version& version,
+void TextureRenderCache::Fail(const RenderTargetRef& texture, const Entry& entry, Version& version,
                               ErrorCode error, render::CookedTextureIssue issue,
                               const char* reason) noexcept {
     RetireHandle(texture, version);
@@ -442,7 +469,7 @@ void TextureRenderCache::Fail(AssetId texture, const Entry& entry, Version& vers
                  render::CookedTextureIssueName(issue));
 }
 
-void TextureRenderCache::RetireHandle(AssetId texture, Version& version) noexcept {
+void TextureRenderCache::RetireHandle(const RenderTargetRef& texture, Version& version) noexcept {
     if (version.info.handle.IsNull()) {
         return;
     }
@@ -464,13 +491,16 @@ bool TextureRenderCache::IsPublishable(const Version& version) noexcept {
            version.info.state == TextureRenderState::CpuPlaceholder;
 }
 
-uint32 TextureRenderCache::PublishNext(Array<AssetId>& changed) noexcept {
-    entries_.ForEach([&](const AssetId& texture, Entry& entry) noexcept {
+uint32 TextureRenderCache::PublishNext(Array<AssetId>& changed,
+                                       Array<RuntimeRenderTargetId>& changedTargets) noexcept {
+    entries_.ForEach([&](const RenderTargetRef& texture, Entry& entry) noexcept {
         if (!entry.next || !IsPublishable(*entry.next)) {
             return;
         }
 
-        if (!retired_.TryEnsureCapacity(retired_.Size() + 1) || !changed.TryPushBack(texture)) {
+        if (!retired_.TryEnsureCapacity(retired_.Size() + 1) ||
+            !(texture.IsRuntime() ? changedTargets.TryPushBack(texture.runtime).IsOk()
+                                  : changed.TryPushBack(texture.asset).IsOk())) {
             Log::Error(LogTextureRenderCache,
                        "The new version of texture {Asset} could not be shown (out of memory); it "
                        "is tried again next frame",
@@ -504,7 +534,7 @@ void TextureRenderCache::ReleaseRetired(uint32 count) noexcept {
 
 uint32 TextureRenderCache::NextCount() const noexcept {
     uint32 count = 0;
-    entries_.ForEach([&count](const AssetId&, const Entry& entry) noexcept {
+    entries_.ForEach([&count](const RenderTargetRef&, const Entry& entry) noexcept {
         count += entry.next || (entry.target && entry.target->reload) ? 1u : 0u;
     });
     return count;
@@ -520,7 +550,7 @@ bool TextureRenderCache::IsRefreshing(const Entry& entry) noexcept {
 
 uint32 TextureRenderCache::RefreshingCount() const noexcept {
     uint32 count = 0;
-    entries_.ForEach([&count](const AssetId&, const Entry& entry) noexcept {
+    entries_.ForEach([&count](const RenderTargetRef&, const Entry& entry) noexcept {
         count += IsRefreshing(entry) ? 1u : 0u;
     });
     return count;
@@ -528,7 +558,7 @@ uint32 TextureRenderCache::RefreshingCount() const noexcept {
 
 bool TextureRenderCache::HasReadyNext() const noexcept {
     bool ready = false;
-    entries_.ForEach([&ready](const AssetId&, const Entry& entry) noexcept {
+    entries_.ForEach([&ready](const RenderTargetRef&, const Entry& entry) noexcept {
         ready = ready || (entry.next && IsPublishable(*entry.next));
     });
     return ready;
@@ -543,7 +573,7 @@ uint32 TextureRenderCache::HandleNotices(Span<const render::RenderNotice> notice
             continue;
         }
 
-        const AssetId* texture = handles_.Find(HandleKey(notice.handle));
+        const RenderTargetRef* texture = handles_.Find(HandleKey(notice.handle));
         Entry* entry = texture != nullptr ? entries_.Find(*texture) : nullptr;
         if (entry == nullptr) {
             continue;
@@ -587,7 +617,8 @@ uint32 TextureRenderCache::HandleNotices(Span<const render::RenderNotice> notice
     return changed;
 }
 
-bool TextureRenderCache::Find(AssetId texture, TextureRenderInfo& out) const noexcept {
+bool TextureRenderCache::Find(const RenderTargetRef& texture,
+                              TextureRenderInfo& out) const noexcept {
     const Entry* entry = entries_.Find(texture);
     if (entry == nullptr) {
         return false;
@@ -633,7 +664,7 @@ void TextureRenderCache::Shutdown() noexcept {
     reads_.Shutdown();
     // 모든 handle을 먼저 Retire하고, 그다음 항목을 지워 lease·티켓을 놓는다(RenderBase 6.5절).
     ReleaseRetired(RetiredCount());
-    entries_.ForEach([this](const AssetId& texture, Entry& entry) noexcept {
+    entries_.ForEach([this](const RenderTargetRef& texture, Entry& entry) noexcept {
         if (entry.next) {
             RetireHandle(texture, *entry.next);
         }
@@ -642,17 +673,18 @@ void TextureRenderCache::Shutdown() noexcept {
     });
     entries_.Clear();
     handles_.Clear();
+    stores_.Clear();
 }
 
 uint32 TextureRenderCache::CountIn(TextureRenderState state) const noexcept {
     uint32 count = 0;
-    entries_.ForEach([state, &count](const AssetId&, const Entry& entry) noexcept {
+    entries_.ForEach([state, &count](const RenderTargetRef&, const Entry& entry) noexcept {
         count += entry.current.info.state == state ? 1u : 0u;
     });
     return count;
 }
 
-uint32 TextureRenderCache::UsersOf(AssetId texture) const noexcept {
+uint32 TextureRenderCache::UsersOf(const RenderTargetRef& texture) const noexcept {
     const Entry* entry = entries_.Find(texture);
     return entry != nullptr ? entry->users : 0u;
 }

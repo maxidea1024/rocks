@@ -51,7 +51,7 @@ bool IsSize(const TextureRenderInfo& info, uint32 width, uint32 height) noexcept
 // 새 판을 옮기고 옛 판을 바로 놓는다. 옮긴 항목 수를 준다.
 usize PublishAndRelease(TextureRenderCacheRig& rig) noexcept {
     Array<AssetId> changed(rig.allocator);
-    rig.cache->ReleaseRetired(rig.cache->PublishNext(changed));
+    rig.cache->ReleaseRetired(rig.PublishNext(changed));
     return changed.Size();
 }
 
@@ -314,7 +314,7 @@ TEST(WorldIntegration_RenderTargetCacheSaveNewSize) {
     CHECK(cache.HasReadyNext());
     CHECK(rig.InfoOf(TargetA).handle == old.handle && rig.InfoOf(TargetA).refreshing);
     Array<AssetId> changed(rig.allocator);
-    CHECK(cache.PublishNext(changed) == 1 && changed.Size() == 1);
+    CHECK(rig.PublishNext(changed) == 1 && changed.Size() == 1);
     CHECK(IsSize(rig.InfoOf(TargetA), 32, 4) && !rig.InfoOf(TargetA).refreshing);
     CHECK(!(rig.InfoOf(TargetA).handle == old.handle));
     CHECK(rig.lane.Handles().Texture(old.handle));
@@ -528,9 +528,9 @@ TEST(WorldIntegration_RenderTargetCacheDropsWrittenVersion) {
         REQUIRE(rig.lane.DrainRetires());
         CHECK(rig.lane.Handles().Count() == (isWritten ? 2u : 1u));
         Array<AssetId> changed(rig.allocator);
-        const uint32 retired = cache.PublishNext(changed);
+        const uint32 retired = rig.PublishNext(changed);
         CHECK(retired == (isWritten ? 1u : 0u) && changed.IsEmpty());
-        CHECK(cache.UnreportedRetired() == 0 && cache.PublishNext(changed) == 0);
+        CHECK(cache.UnreportedRetired() == 0 && rig.PublishNext(changed) == 0);
         cache.ReleaseRetired(retired);
         REQUIRE(rig.lane.DrainRetires());
         CHECK(rig.lane.Handles().Count() == 1);
@@ -773,7 +773,7 @@ TEST(WorldIntegration_RenderTargetCacheClassChange) {
     auto mismatch = cache.WriteTarget(target);
     CHECK(!mismatch && mismatch.Error() == ErrorCode::TypeMismatch);
     Array<AssetId> changed(rig.allocator);
-    const uint32 retired = cache.PublishNext(changed);
+    const uint32 retired = rig.PublishNext(changed);
     CHECK(retired == 2 && changed.Size() == 1);
     cache.ReleaseRetired(retired);
     CHECK(!rig.InfoOf(TargetA).isRenderTarget && IsSize(rig.InfoOf(TargetA), Side, Side));

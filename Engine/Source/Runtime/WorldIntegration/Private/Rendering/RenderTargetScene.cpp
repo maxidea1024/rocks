@@ -1,0 +1,245 @@
+#include <WorldIntegration/Rendering/RenderTargetScene.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <WorldIntegration/Textures/TextureRenderCache.h>
+
+namespace rocks {
+
+namespace {
+
+inline constexpr LogCategory LogRenderTargetScene{"WorldIntegration.RenderTargets"};
+
+} // namespace
+
+RenderTargetScene::RenderTargetScene(Allocator& allocator) noexcept
+    : store_(allocator), assets_(allocator), reads_(allocator) {
+}
+
+RenderTargetScene::~RenderTargetScene() noexcept {
+    Detach();
+}
+
+Result<void> RenderTargetScene::Attach(TextureRenderCache& textures) noexcept {
+    Detach();
+    if (auto attached = textures.AttachStore(store_); !attached) {
+        return attached;
+    }
+
+    textures_ = &textures;
+    for (AssetUse& use : assets_) {
+        auto acquired = textures.Acquire(use.asset);
+        use.held = static_cast<bool>(acquired);
+        if (!acquired) {
+            Log::Error(LogRenderTargetScene,
+                       "Render target {Asset} could not be requested for the new render "
+                       "connection: {Error}; writes to it fail",
+                       use.asset, ErrorCodeName(acquired.Error()));
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void RenderTargetScene::Detach() noexcept {
+    if (textures_ == nullptr) {
+        return;
+    }
+
+    for (const uint64 number : reads_) {
+        textures_->CancelRenderTargetRead(number);
+    }
+
+    reads_.Clear();
+    for (AssetUse& use : assets_) {
+        if (use.held) {
+            (void)textures_->Release(use.asset);
+            use.held = false;
+        }
+    }
+
+    textures_->DetachStore(store_);
+    textures_ = nullptr;
+}
+
+Result<RuntimeRenderTargetId>
+RenderTargetScene::Create(const RenderTargetTextureDesc& desc) noexcept {
+    return store_.Create(desc);
+}
+
+RenderTargetScene::AssetUse* RenderTargetScene::FindUse(AssetId asset) noexcept {
+    for (AssetUse& use : assets_) {
+        if (use.asset == asset) {
+            return &use;
+        }
+    }
+
+    return nullptr;
+}
+
+Result<void> RenderTargetScene::AddUser(const RenderTargetRef& target) noexcept {
+    if (target.IsRuntime()) {
+        return store_.AddUser(target.runtime);
+    }
+
+    if (target.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    AssetUse* use = FindUse(target.asset);
+    if (use != nullptr && (use->held || textures_ == nullptr)) {
+        ++use->users;
+        return Result<void>::Success();
+    }
+
+    if (use == nullptr) {
+        if (auto reserved = assets_.TryEnsureCapacity(assets_.Size() + 1); !reserved) {
+            return reserved;
+        }
+    }
+
+    if (textures_ != nullptr) {
+        if (auto acquired = textures_->Acquire(target.asset); !acquired) {
+            return acquired;
+        }
+    }
+
+    if (use == nullptr) {
+        (void)assets_.TryPushBack(AssetUse{target.asset, 0, false});
+        use = &assets_[assets_.Size() - 1];
+    }
+
+    ++use->users;
+    use->held = textures_ != nullptr;
+    return Result<void>::Success();
+}
+
+Result<void> RenderTargetScene::Release(const RenderTargetRef& target) noexcept {
+    if (target.IsRuntime()) {
+        return store_.Release(target.runtime);
+    }
+
+    AssetUse* use = FindUse(target.asset);
+    if (use == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (--use->users != 0) {
+        return Result<void>::Success();
+    }
+
+    if (use->held) {
+        (void)textures_->Release(target.asset);
+    }
+
+    return assets_.TryRemoveAtSwap(static_cast<usize>(use - assets_.Data()));
+}
+
+Result<void> RenderTargetScene::Reshape(const RenderTargetRef& target,
+                                        const RenderTargetShape& shape) noexcept {
+    if (textures_ != nullptr) {
+        return textures_->ReshapeRenderTarget(target, shape);
+    }
+
+    return target.IsRuntime() ? store_.Reshape(target.runtime, shape)
+                              : Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+Result<RenderTargetShape>
+RenderTargetScene::FindShape(const RenderTargetRef& target) const noexcept {
+    using Shape = Result<RenderTargetShape>;
+    if (target.IsRuntime()) {
+        const RuntimeRenderTargetStore::Record* record = store_.Find(target.runtime);
+        return record != nullptr ? Shape::Success(RenderTargetShapeOf(record->desc))
+                                 : Shape::Failure(ErrorCode::NotFound);
+    }
+
+    return textures_ != nullptr ? textures_->FindRenderTargetShape(target)
+                                : Shape::Failure(ErrorCode::Unsupported);
+}
+
+Result<RenderTargetWriteTarget>
+RenderTargetScene::WriteTarget(const RenderTargetRef& target) noexcept {
+    return textures_ != nullptr ? textures_->WriteTarget(target)
+                                : Result<RenderTargetWriteTarget>::Failure(ErrorCode::Unsupported);
+}
+
+Result<void> RenderTargetScene::Upload(const RenderTargetRef& target, uint32 mipLevel,
+                                       const graphics::TextureRegion2D& region,
+                                       uint64 sourceRowPitch, Span<const uint8> pixels) noexcept {
+    return textures_ != nullptr
+               ? textures_->UploadRenderTarget(target, mipLevel, region, sourceRowPitch, pixels)
+               : Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+Result<void> RenderTargetScene::Clear(const RenderTargetRef& target,
+                                      const LinearColor& color) noexcept {
+    return textures_ != nullptr ? textures_->ClearRenderTarget(target, color)
+                                : Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+Result<void> RenderTargetScene::FinishWrite(const RenderTargetRef& target,
+                                            RenderTargetMips mips) noexcept {
+    return textures_ != nullptr ? textures_->FinishRenderTargetWrite(target, mips)
+                                : Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+Result<uint64> RenderTargetScene::Read(const RenderTargetRef& target, uint32 layer,
+                                       uint32 mipLevel) noexcept {
+    if (textures_ == nullptr) {
+        return Result<uint64>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (auto reserved = reads_.TryEnsureCapacity(reads_.Size() + 1); !reserved) {
+        return Result<uint64>::Failure(reserved.Error());
+    }
+
+    auto number = textures_->ReadRenderTarget(target, layer, mipLevel);
+    if (number) {
+        (void)reads_.TryPushBack(number.Value());
+    }
+
+    return number;
+}
+
+Result<RenderTargetRead> RenderTargetScene::TakeRead(uint64 number) noexcept {
+    using Taken = Result<RenderTargetRead>;
+    if (textures_ == nullptr) {
+        return Taken::Failure(ErrorCode::Unsupported);
+    }
+
+    bool known = false;
+    for (const uint64 read : reads_) {
+        known = known || read == number;
+    }
+
+    if (!known) {
+        return Taken::Failure(ErrorCode::NotFound);
+    }
+
+    auto taken = textures_->TakeRenderTargetRead(number);
+    if (taken || taken.Error() != ErrorCode::NotReady) {
+        (void)DropRead(number);
+    }
+
+    return taken;
+}
+
+void RenderTargetScene::CancelRead(uint64 number) noexcept {
+    if (textures_ != nullptr && DropRead(number)) {
+        textures_->CancelRenderTargetRead(number);
+    }
+}
+
+bool RenderTargetScene::DropRead(uint64 number) noexcept {
+    for (usize index = 0; index < reads_.Size(); ++index) {
+        if (reads_[index] == number) {
+            (void)reads_.TryRemoveAtSwap(index);
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace rocks

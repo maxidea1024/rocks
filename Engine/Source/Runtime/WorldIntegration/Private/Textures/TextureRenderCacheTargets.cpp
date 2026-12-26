@@ -64,7 +64,8 @@ Result<void> TextureRenderCache::ReadRenderTargetAsset(const AssetLease& lease,
     return result;
 }
 
-void TextureRenderCache::AdoptRenderTarget(AssetId texture, Entry& entry, Version& version,
+void TextureRenderCache::AdoptRenderTarget(const RenderTargetRef& texture, Entry& entry,
+                                           Version& version,
                                            const RenderTargetAsset& asset) noexcept {
     version.info.isRenderTarget = true;
     version.target = asset.desc;
@@ -104,8 +105,8 @@ void TextureRenderCache::AdoptRenderTarget(AssetId texture, Entry& entry, Versio
     }
 }
 
-Result<void> TextureRenderCache::CreateRenderTarget(AssetId texture, RenderTargetState& state,
-                                                    Version& version,
+Result<void> TextureRenderCache::CreateRenderTarget(const RenderTargetRef& texture,
+                                                    RenderTargetState& state, Version& version,
                                                     const RenderTargetTextureDesc& desc) noexcept {
     auto deviceDesc = MakeRenderTargetDeviceDesc(desc, device_);
     if (!deviceDesc) {
@@ -160,7 +161,7 @@ Result<void> TextureRenderCache::CreateRenderTarget(AssetId texture, RenderTarge
     return Result<void>::Success();
 }
 
-void TextureRenderCache::ApplyReload(AssetId texture, Entry& entry) noexcept {
+void TextureRenderCache::ApplyReload(const RenderTargetRef& texture, Entry& entry) noexcept {
     if (!entry.target || !entry.target->reload) {
         return;
     }
@@ -213,7 +214,8 @@ void TextureRenderCache::ApplyReload(AssetId texture, Entry& entry) noexcept {
     }
 }
 
-Result<void> TextureRenderCache::ReconcileRenderTarget(AssetId texture, Entry& entry) noexcept {
+Result<void> TextureRenderCache::ReconcileRenderTarget(const RenderTargetRef& texture,
+                                                       Entry& entry) noexcept {
     RenderTargetState& state = *entry.target;
     if (Version* newest = NewestRenderTarget(entry);
         newest != nullptr && SameRenderTargetStorage(newest->target, state.desired)) {
@@ -320,7 +322,7 @@ Result<void> TextureRenderCache::CheckRenderTargetEntry(const Entry* entry) noex
         info.state == TextureRenderState::Failed ? info.error : ErrorCode::TypeMismatch);
 }
 
-void TextureRenderCache::LogRenderTargetFailure(AssetId texture,
+void TextureRenderCache::LogRenderTargetFailure(const RenderTargetRef& texture,
                                                 const RenderTargetTextureDesc& desc,
                                                 ErrorCode error) noexcept {
     Log::Error(LogRenderTargetCache,
@@ -331,8 +333,23 @@ void TextureRenderCache::LogRenderTargetFailure(AssetId texture,
                ErrorCodeName(error));
 }
 
-Result<void> TextureRenderCache::ReshapeRenderTarget(AssetId texture,
+Result<void> TextureRenderCache::ReshapeRenderTarget(const RenderTargetRef& texture,
                                                      const RenderTargetShape& shape) noexcept {
+    if (texture.IsRuntime()) {
+        RuntimeRenderTargetStore* store = StoreOf(texture.runtime);
+        if (store == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        if (auto reshaped = store->Reshape(texture.runtime, shape); !reshaped) {
+            return reshaped;
+        }
+
+        auto opened = OpenRuntime(texture.runtime);
+        return opened ? ReconcileRenderTarget(texture, *opened.Value())
+                      : Result<void>::Failure(opened.Error());
+    }
+
     Entry* entry = entries_.Find(texture);
     if (auto checked = CheckRenderTargetEntry(entry); !checked) {
         return checked;
@@ -350,8 +367,26 @@ Result<void> TextureRenderCache::ReshapeRenderTarget(AssetId texture,
     return ReconcileRenderTarget(texture, *entry);
 }
 
+Result<TextureRenderCache::Entry*>
+TextureRenderCache::OpenTarget(const RenderTargetRef& texture) noexcept {
+    if (texture.IsRuntime()) {
+        return OpenRuntime(texture.runtime);
+    }
+
+    Entry* entry = entries_.Find(texture);
+    auto checked = CheckRenderTargetEntry(entry);
+    return checked ? Result<Entry*>::Success(entry) : Result<Entry*>::Failure(checked.Error());
+}
+
 Result<RenderTargetShape>
-TextureRenderCache::FindRenderTargetShape(AssetId texture) const noexcept {
+TextureRenderCache::FindRenderTargetShape(const RenderTargetRef& texture) const noexcept {
+    if (texture.IsRuntime()) {
+        const RuntimeRenderTargetStore::Record* record = RecordOf(texture.runtime);
+        return record != nullptr
+                   ? Result<RenderTargetShape>::Success(RenderTargetShapeOf(record->desc))
+                   : Result<RenderTargetShape>::Failure(ErrorCode::NotFound);
+    }
+
     const Entry* entry = entries_.Find(texture);
     if (auto checked = CheckRenderTargetEntry(entry); !checked) {
         return Result<RenderTargetShape>::Failure(checked.Error());
@@ -360,13 +395,15 @@ TextureRenderCache::FindRenderTargetShape(AssetId texture) const noexcept {
     return Result<RenderTargetShape>::Success(RenderTargetShapeOf(entry->target->desired));
 }
 
-Result<TextureRenderCache::Version*> TextureRenderCache::WritableVersion(AssetId texture) noexcept {
+Result<TextureRenderCache::Version*>
+TextureRenderCache::WritableVersion(const RenderTargetRef& texture) noexcept {
     using Target = Result<Version*>;
-    Entry* entry = entries_.Find(texture);
-    if (auto checked = CheckRenderTargetEntry(entry); !checked) {
-        return Target::Failure(checked.Error());
+    auto opened = OpenTarget(texture);
+    if (!opened) {
+        return Target::Failure(opened.Error());
     }
 
+    Entry* const entry = opened.Value();
     // 만들지 못한 새 판은 다음 Update가 버린다. 그때까지 지금 판에 쓴다.
     Version* version = NewestRenderTarget(*entry);
     if (version == entry->next.Get() && version != nullptr &&
@@ -388,7 +425,8 @@ Result<TextureRenderCache::Version*> TextureRenderCache::WritableVersion(AssetId
     return Target::Success(version);
 }
 
-Result<RenderTargetWriteTarget> TextureRenderCache::WriteTarget(AssetId texture) noexcept {
+Result<RenderTargetWriteTarget>
+TextureRenderCache::WriteTarget(const RenderTargetRef& texture) noexcept {
     auto version = WritableVersion(texture);
     if (!version) {
         return Result<RenderTargetWriteTarget>::Failure(version.Error());
@@ -419,7 +457,7 @@ Result<RenderTargetWriteTarget> TextureRenderCache::WriteTarget(AssetId texture)
     return Result<RenderTargetWriteTarget>::Success(target);
 }
 
-Result<void> TextureRenderCache::UploadRenderTarget(AssetId texture, uint32 mipLevel,
+Result<void> TextureRenderCache::UploadRenderTarget(const RenderTargetRef& texture, uint32 mipLevel,
                                                     const graphics::TextureRegion2D& region,
                                                     uint64 sourceRowPitch,
                                                     Span<const uint8> pixels) noexcept {
@@ -449,7 +487,7 @@ Result<void> TextureRenderCache::UploadRenderTarget(AssetId texture, uint32 mipL
                                      Move(blob.Value()));
 }
 
-Result<void> TextureRenderCache::ClearRenderTarget(AssetId texture,
+Result<void> TextureRenderCache::ClearRenderTarget(const RenderTargetRef& texture,
                                                    const LinearColor& color) noexcept {
     auto version = WritableVersion(texture);
     if (!version) {
@@ -462,14 +500,14 @@ Result<void> TextureRenderCache::ClearRenderTarget(AssetId texture,
     return lane_.PostResource(Move(clear), &render::ClearRenderTargetOnLane);
 }
 
-Result<void> TextureRenderCache::FinishRenderTargetWrite(AssetId texture,
+Result<void> TextureRenderCache::FinishRenderTargetWrite(const RenderTargetRef& texture,
                                                          RenderTargetMips mips) noexcept {
-    Entry* entry = entries_.Find(texture);
-    if (auto checked = CheckRenderTargetEntry(entry); !checked) {
-        return checked;
+    auto opened = OpenTarget(texture);
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
     }
 
-    entry->contentRevision = ++contentEpoch_;
+    opened.Value()->contentRevision = ++contentEpoch_;
     auto target = WriteTarget(texture);
     if (!target) {
         // 만들지 못한 render target이다. 쓴 것이 없다.
@@ -488,7 +526,7 @@ Result<void> TextureRenderCache::FinishRenderTargetWrite(AssetId texture,
     return lane_.PostResource(Move(generation), &render::GenerateRenderTargetMipsOnLane);
 }
 
-Result<uint64> TextureRenderCache::ReadRenderTarget(AssetId texture, uint32 layer,
+Result<uint64> TextureRenderCache::ReadRenderTarget(const RenderTargetRef& texture, uint32 layer,
                                                     uint32 mipLevel) noexcept {
     if (shutDown_) {
         return Result<uint64>::Failure(ErrorCode::ShuttingDown);

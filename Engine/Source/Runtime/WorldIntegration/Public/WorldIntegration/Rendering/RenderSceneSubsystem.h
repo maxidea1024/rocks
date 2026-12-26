@@ -34,6 +34,7 @@
 #include <WorldIntegration/Rendering/RenderSceneInstanceLighting.h>
 #include <WorldIntegration/Rendering/RenderSceneResources.h>
 #include <WorldIntegration/Rendering/RenderSceneStaticLighting.h>
+#include <WorldIntegration/Rendering/RenderTargetScene.h>
 #include <WorldIntegration/Rendering/SparseVolumeStreamingMip.h>
 #include <WorldIntegration/Textures/SparseVolumeTextureRenderInfo.h>
 
@@ -127,6 +128,16 @@ public:
 
     const RuntimeMaterialStore& RuntimeMaterials() const noexcept {
         return runtimeMaterials_;
+    }
+
+    // 이 World의 render target 창구다(Docs/Design/RenderTargetTexture.ko.md 6장 — 연결이 없어도
+    // 만들고 모양을 바꾼다).
+    RenderTargetScene& RenderTargets() noexcept {
+        return renderTargets_;
+    }
+
+    const RenderTargetScene& RenderTargets() const noexcept {
+        return renderTargets_;
     }
 
     // --- 후처리 에셋(51.9.3절 PP6a2·51.9.7절 PP6d) ---
@@ -817,6 +828,7 @@ private:
     // 연결을 붙인 횟수다(ConnectionSerial — 1부터).
     uint64 connectionSerial_ = 0;
     render::RenderSceneId scene_{};
+    RenderTargetScene renderTargets_;
     RuntimeMaterialStore runtimeMaterials_;
     RuntimeMaterialScene runtimeMaterialScene_{*this};
     PostProcessAssetCache postProcessAssets_;

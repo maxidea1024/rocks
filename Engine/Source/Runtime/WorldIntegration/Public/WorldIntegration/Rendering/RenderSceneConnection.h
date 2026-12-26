@@ -177,6 +177,11 @@ public:
 
     bool FindMaterial(const SceneMaterialRef& material, MaterialRenderInfo& out) const noexcept;
     // 런타임 머티리얼의 렌더 쪽 사본이다(값 종류 확인·삽입 텍스처 사용 여부를 묻는다).
+    // render target을 쓰고 읽는 캐시다(없으면 null — RenderSceneResources::RenderTargetCache).
+    TextureRenderCache* RenderTargetCache() noexcept {
+        return resources_.RenderTargetCache();
+    }
+
     const RuntimeMaterialRenderCache& RuntimeMaterials() const noexcept {
         return runtimeMaterials_;
     }

@@ -65,7 +65,8 @@ struct FakeResources final : public RenderSceneResources {
     static constexpr usize MaxEntries = 12;
 
     struct Entry {
-        AssetId asset{};
+        // 메시, 머티리얼, 텍스처의 id이거나 실행 중 render target의 번호다.
+        RenderTargetRef asset{};
         int32 users = 0;
         int32 releases = 0;
         MaterialRenderState state = MaterialRenderState::Loading;
@@ -227,15 +228,16 @@ struct FakeResources final : public RenderSceneResources {
         return true;
     }
 
-    Result<void> AcquireTexture(AssetId texture) noexcept override {
+    Result<void> AcquireTexture(const RenderTargetRef& texture) noexcept override {
         return Acquire(texture);
     }
 
-    void ReleaseTexture(AssetId texture) noexcept override {
+    void ReleaseTexture(const RenderTargetRef& texture) noexcept override {
         Release(texture);
     }
 
-    bool FindTexture(AssetId texture, TextureRenderInfo& out) const noexcept override {
+    bool FindTexture(const RenderTargetRef& texture,
+                     TextureRenderInfo& out) const noexcept override {
         const Entry* entry = Find(texture);
         if (entry == nullptr) {
             return false;
@@ -260,6 +262,10 @@ struct FakeResources final : public RenderSceneResources {
         return true;
     }
 
+    TextureRenderCache* RenderTargetCache() noexcept override {
+        return targetCache;
+    }
+
     uint64 TextureContentEpoch() const noexcept override {
         return contentEpoch;
     }
@@ -269,7 +275,7 @@ struct FakeResources final : public RenderSceneResources {
     }
 
     // render target의 쓰기를 끝낸 것처럼 내용 번호를 올린다.
-    void FinishWrite(AssetId texture) noexcept {
+    void FinishWrite(const RenderTargetRef& texture) noexcept {
         Entry& entry = Ensure(texture);
         entry.isRenderTarget = true;
         entry.contentRevision = ++contentEpoch;
@@ -315,9 +321,11 @@ struct FakeResources final : public RenderSceneResources {
     void PublishNext(MaterialNextJudge judge, void* context,
                      RenderResourceSwap& out) noexcept override {
         out.Clear();
-        out.retired.textures = MoveListed(listedTextures, out.textures);
-        out.retired.sparseVolumeTextures = MoveListed(listedVolumes, out.sparseVolumeTextures);
-        (void)MoveListed(refilledMaterials, out.refilledMaterials);
+        out.retired.textures = MoveListed(Span(listedTextures), out.textures);
+        out.retired.textures += MoveListed(Span(listedTargets), out.renderTargets);
+        out.retired.sparseVolumeTextures =
+            MoveListed(Span(listedVolumes), out.sparseVolumeTextures);
+        (void)MoveListed(Span(refilledMaterials), out.refilledMaterials);
         for (AssetId& material : listedMaterials) {
             MaterialRenderInfo info;
             if (material.IsNull() || !FindMaterial(material, info)) {
@@ -345,20 +353,21 @@ struct FakeResources final : public RenderSceneResources {
     bool HasReadyNext() const noexcept override {
         bool ready = false;
         for (usize index = 0; index < MaxListed; ++index) {
-            ready = ready || !listedTextures[index].IsNull() || !listedVolumes[index].IsNull() ||
-                    !listedMaterials[index].IsNull();
+            ready = ready || !listedTextures[index].IsNull() || !listedTargets[index].IsNull() ||
+                    !listedVolumes[index].IsNull() || !listedMaterials[index].IsNull();
         }
 
         return ready;
     }
 
     // 적힌 에셋을 out으로 옮기고 그 수를 돌려준다.
-    static uint32 MoveListed(Span<AssetId> list, Array<AssetId>& out) noexcept {
+    template <class Id>
+    static uint32 MoveListed(Span<Id> list, Array<Id>& out) noexcept {
         uint32 moved = 0;
-        for (AssetId& asset : list) {
+        for (Id& asset : list) {
             if (!asset.IsNull()) {
                 (void)out.TryPushBack(asset);
-                asset = AssetId{};
+                asset = Id{};
                 ++moved;
             }
         }
@@ -366,11 +375,14 @@ struct FakeResources final : public RenderSceneResources {
         return moved;
     }
 
+    // World의 render target 창구가 붙을 캐시다(null이면 전용 서버처럼 값만 있다).
+    TextureRenderCache* targetCache = nullptr;
     uint64 contentEpoch = 0;
     // PostTextureReads가 불린 수다.
     uint32 textureReadPosts = 0;
     static constexpr usize MaxListed = 4;
     AssetId listedTextures[MaxListed] = {};
+    RuntimeRenderTargetId listedTargets[MaxListed] = {};
     AssetId listedVolumes[MaxListed] = {};
     AssetId listedMaterials[MaxListed] = {};
     AssetId refilledMaterials[MaxListed] = {};
@@ -379,7 +391,7 @@ struct FakeResources final : public RenderSceneResources {
     RenderResourceRetired released{};
 
     // 텍스처 항목의 가짜 lane handle이다(항목 index + 1).
-    SlotHandle TextureSlot(AssetId texture) const noexcept {
+    SlotHandle TextureSlot(const RenderTargetRef& texture) const noexcept {
         const Entry* entry = Find(texture);
         return entry == nullptr ? SlotHandle{}
                                 : SlotHandle{static_cast<uint32>(entry - entries) + 1u,
@@ -387,7 +399,7 @@ struct FakeResources final : public RenderSceneResources {
     }
 
     // 항목을 찾거나 만든다(요청 전에 상태를 정할 때도 쓴다).
-    Entry& Ensure(AssetId asset) noexcept {
+    Entry& Ensure(const RenderTargetRef& asset) noexcept {
         Entry* entry = Find(asset);
         if (entry == nullptr) {
             entry = &entries[count++];
@@ -399,19 +411,19 @@ struct FakeResources final : public RenderSceneResources {
         return *entry;
     }
 
-    Result<void> Acquire(AssetId asset) noexcept {
+    Result<void> Acquire(const RenderTargetRef& asset) noexcept {
         ++Ensure(asset).users;
         return Result<void>::Success();
     }
 
-    void Release(AssetId asset) noexcept {
+    void Release(const RenderTargetRef& asset) noexcept {
         if (Entry* entry = Find(asset)) {
             --entry->users;
             ++entry->releases;
         }
     }
 
-    Entry* Find(AssetId asset) noexcept {
+    Entry* Find(const RenderTargetRef& asset) noexcept {
         for (usize index = 0; index < count; ++index) {
             if (entries[index].asset == asset) {
                 return &entries[index];
@@ -421,7 +433,7 @@ struct FakeResources final : public RenderSceneResources {
         return nullptr;
     }
 
-    const Entry* Find(AssetId asset) const noexcept {
+    const Entry* Find(const RenderTargetRef& asset) const noexcept {
         return const_cast<FakeResources*>(this)->Find(asset);
     }
 

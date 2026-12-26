@@ -252,6 +252,13 @@ struct TextureRenderCacheRig {
         return cache->HandleNotices(notices.View());
     }
 
+    // 준비가 끝난 새 판을 옮긴다(TextureRenderCache::PublishNext). 바뀐 실행 중 render target은
+    // changedTargets에 남는다.
+    uint32 PublishNext(Array<AssetId>& changed) noexcept {
+        changedTargets.Clear();
+        return cache->PublishNext(changed, changedTargets);
+    }
+
     uint32 CountOps(render::testing::RecordingDevice::Op op) const noexcept {
         uint32 count = 0;
         for (const render::testing::RecordingDevice::Call& call : device.Calls()) {
@@ -306,6 +313,7 @@ struct TextureRenderCacheRig {
     bool laneStarted = false;
     UniquePtr<TextureRenderCache> cache;
     Array<render::RenderNotice> notices{allocator};
+    Array<RuntimeRenderTargetId> changedTargets{allocator};
     bool ready = false;
 };
 
