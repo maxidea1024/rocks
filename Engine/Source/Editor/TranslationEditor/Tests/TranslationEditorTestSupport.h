@@ -12,6 +12,12 @@ namespace rocks::translation_editor_test {
 
 inline constexpr StringView AlphaKoreanFile = "Engine/Content/Localization/ko/Alpha.json5";
 
+// scratch 아래 path의 상대 경로다.
+inline StringView RelativeTo(const texttooltest::CommandScratch& scratch, StringView path) {
+    const usize skipped = scratch.View().ByteCount() + 1;
+    return path.SliceBytes(skipped, path.ByteCount() - skipped);
+}
+
 // 원문 언어 파일이나 언어 파일 하나를 쓴다. entries는 texts 안의 줄이다.
 inline void WriteTexts(const texttooltest::CommandScratch& scratch, StringView culture,
                        StringView domain, StringView entries) {

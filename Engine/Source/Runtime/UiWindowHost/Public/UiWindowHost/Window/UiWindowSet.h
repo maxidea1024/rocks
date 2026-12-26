@@ -4,8 +4,10 @@
 #include <Core/Containers/SlotArray.h>
 #include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
+#include <Core/Math/Rect.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Input/InputEvent.h>
 #include <PlatformWindow/Window.h>
 #include <PlatformWindow/WindowIconImage.h>
@@ -20,6 +22,7 @@
 #include <UiWindowHost/Text/FontText.h>
 #include <UiWindowHost/Window/FrameSamples.h>
 #include <UiWindowHost/Window/FrameStats.h>
+#include <UiWindowHost/Window/PickedText.h>
 #include <UiWindowHost/Window/UiWindow.h>
 #include <UiWindowHost/Window/UiWindowSetListener.h>
 
@@ -166,18 +169,22 @@ public:
     //   }
     Result<void> SetTextKeyViewer(const SharedPtr<TextShaper>& shaper) noexcept;
 
+    // 고른 문구를 받을 쪽이다.
+    using TextPickHandler = Delegate<void(const PickedText&)>;
+
     // 모든 창(이미 있는 창과 이후의 창)의 키 보기에서 Ctrl+Alt+Shift+K로 고른 문구를 받을 쪽이다
-    // (TextKeyViewer::SetOnTextPicked — Docs/Design/Localization 7.10절 "LZ18c 구현 규칙").
-    // SetTextKeyViewer와 부르는 순서는 상관없다. 키 보기를 걸지 않은 창 집합에서는 아무 일도 없다.
-    // 빈 delegate면 떼고, 그 단축키는 지나간다. handler 안에서 창을 더하거나 닫기를 요청해도 된다.
+    // (Docs/Design/Localization 7.10절 "LZ18c 구현 규칙"). SetTextKeyViewer와 부르는 순서는
+    // 상관없다. 키 보기를 걸지 않은 창 집합에서는 아무 일도 없다. 빈 delegate면 떼고, 그 단축키는
+    // 지나간다.
+    //
+    // 단축키를 누른 다음 Step의 맨 앞에서 부른다. 그래서 handler 안에서 CaptureWindow로 문구가
+    // 보이던 화면을 찍고 창을 더하거나 닫아도 된다. 그 전에 다시 고르면 마지막 것만 부른다.
     // handler를 바꾸지는 않는다.
     //
     // 사용 예:
-    //   windows.SetOnTextPicked(TextKeyViewer::TextPickHandler::CreateLambda(
-    //       [&extensions](const Text& text, const TextContextSnapshot& context) noexcept {
-    //           extensions.PickText(text, context);
-    //       }));
-    void SetOnTextPicked(TextKeyViewer::TextPickHandler&& handler) noexcept;
+    //   windows.SetOnTextPicked(UiWindowSet::TextPickHandler::CreateLambda(
+    //       [this](const PickedText& picked) noexcept { OpenTranslation(picked.text); }));
+    void SetOnTextPicked(TextPickHandler&& handler) noexcept;
 
     // 모든 창(이미 있는 창과 이후의 창 — 모달·떼어 낸 창 포함)의 Application에 UI 에셋 해석기를
     // 단다(Docs/Design/UiToolkit 41.16절 4항 — Application::SetAssetResolver). 소유하지 않는다.
@@ -554,8 +561,18 @@ private:
     void RunSystemModalTasks() noexcept;
     void EnterSystemModal(SlotHandle owner) noexcept;
     void LeaveSystemModal() noexcept;
-    // viewer가 고른 문구를 onTextPicked_에 넘기게 한다.
-    void ConnectTextPicker(TextKeyViewer& viewer) noexcept;
+    // 고른 문구를 다음 Step까지 보관하는 것이다.
+    struct PendingTextPick {
+        Text text;
+        TextContextSnapshot context;
+        // 문구가 있던 창이다. 그사이 닫혔을 수 있으므로 windows_에서 찾은 뒤에만 쓴다.
+        const UiWindow* window = nullptr;
+        Box2<float> area{};
+    };
+    // window의 키 보기가 고른 문구를 pendingTextPick_에 두게 한다.
+    void ConnectTextPicker(UiWindow& window, TextKeyViewer& viewer) noexcept;
+    // 보관한 문구를 onTextPicked_에 넘긴다.
+    void DeliverTextPick() noexcept;
 
     Allocator& allocator_;
     UiRenderer& renderer_;
@@ -565,7 +582,8 @@ private:
     // 창마다 거는 키 보기의 shaper다(SetTextKeyViewer — null이면 걸지 않는다).
     SharedPtr<TextShaper> textKeyShaper_;
     // 키 보기에서 고른 문구를 받을 쪽이다(SetOnTextPicked).
-    TextKeyViewer::TextPickHandler onTextPicked_;
+    TextPickHandler onTextPicked_;
+    Optional<PendingTextPick> pendingTextPick_;
     // 글꼴 언어 맞추기가 마지막으로 실패한 문맥 revision이다(같은 문맥의 실패를 한 번만 남긴다).
     uint64 fontCultureFailedRevision_ = 0;
     TitleFactory makeTitle_;

@@ -5,13 +5,18 @@
 #include "../Private/TranslationListRow.h"
 #include "../Private/TranslationListView.h"
 #include "../Private/TranslationPanel.h"
+#include "../Private/TranslationScreens.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Containers/Array.h>
+#include <Core/Math/MathUtility.h>
+#include <EditorFramework/Shell/TextPick.h>
 #include <Localization/CultureTag.h>
 #include <Localization/Loc.h>
 #include <Localization/TextContext.h>
 #include <ToolElements/Controls/ActionButton.h>
 #include <UiCore/ManualClock.h>
+#include <UiCore/Rendering/NullUiRenderer.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/EditableText.h>
@@ -56,7 +61,8 @@ struct PanelScene {
         gPanelClipboard = nullptr;
     }
 
-    bool Make(StringView culture = "ko", StringView engineFolder = "Engine") {
+    bool Make(StringView culture = "ko", StringView engineFolder = "Engine",
+              ui::UiRenderer* renderer = nullptr) {
         Allocator& allocator = files.allocator;
         auto shaper =
             SharedPtr<settings_editor_test::SettingsViewTestShaper>::TryMake(allocator, allocator);
@@ -70,8 +76,9 @@ struct PanelScene {
             ui::Platform{.writeClipboardText = &WritePanelClipboard}, files.editing);
         const String engine = files.scratch.Path(engineFolder);
         if (!made ||
-            !made.Value()->Initialize(
-                {.engineDirectory = engine.View(), .preferredCulture = culture}) ||
+            !made.Value()->Initialize({.engineDirectory = engine.View(),
+                                       .preferredCulture = culture,
+                                       .renderer = renderer}) ||
             !root.Value()->TryAddChild(made.Value())) {
             return false;
         }
@@ -434,7 +441,8 @@ TEST(TranslationPanel_RevealsAPickedText) {
     REQUIRE(korean);
     const auto shown = TextContextSnapshot::Create(korean.Value(), {});
     REQUIRE(shown);
-    scene.panel->Reveal(Loc("Beta.Apple", "apple"), shown.Value());
+    const Text apple = Loc("Beta.Apple", "apple");
+    scene.panel->Reveal({.text = apple, .context = shown.Value()});
     REQUIRE(scene.Frame());
     CHECK(scene.files.editing.SelectedRow() == scene.files.Row("Beta.Apple"));
     CHECK(scene.panel->Tabs()->HasValue(static_cast<uint64>(TranslationTab::All)));
@@ -447,14 +455,15 @@ TEST(TranslationPanel_RevealsAPickedText) {
     // 서식 문구는 패턴과 인자의 항목을 함께 보인다.
     const Text greeting = Text::Format(Loc("Alpha.Hello", "Hello {Name}"),
                                        {{"Name", Text(Loc("Beta.Zebra", "Zebra"))}});
-    scene.panel->Reveal(greeting, shown.Value());
+    scene.panel->Reveal({.text = greeting, .context = shown.Value()});
     REQUIRE(scene.Frame());
     CHECK(scene.files.ShownKeys().View() == "Alpha.Hello,Beta.Zebra");
     CHECK(scene.files.editing.SelectedRow() == scene.files.Row("Alpha.Hello"));
     CHECK(scene.panel->Search()->GetText() == "Key=+Alpha.Hello OR Key=+Beta.Zebra");
     CHECK(scene.panel->StatusText().StartsWith("The picked text is made of 2 texts."));
 
-    scene.panel->Reveal(Loc("TranslationPanelTest.Unknown", "Unknown"), shown.Value());
+    const Text unknown = Loc("TranslationPanelTest.Unknown", "Unknown");
+    scene.panel->Reveal({.text = unknown, .context = shown.Value()});
     REQUIRE(scene.Frame());
     CHECK(scene.panel->StatusText().StartsWith("The picked text is not in the text files."));
     CHECK(scene.files.editing.SelectedRow() == scene.files.Row("Alpha.Hello"));
@@ -466,7 +475,8 @@ TEST(TranslationPanel_RevealsAfterALanguageIsAdded) {
     scene.files.scratch.MakeFolder("Other/Content/Localization/en");
     REQUIRE(scene.Make("ko", "Other"));
     const Text missing = Loc("Other.Title", "Title");
-    scene.panel->Reveal(missing, TextContextSnapshot::Source());
+    const TextContextSnapshot source = TextContextSnapshot::Source();
+    scene.panel->Reveal({.text = missing, .context = source});
     REQUIRE(scene.Frame());
     CHECK(scene.panel->NoticeText().StartsWith("There is no language"));
 
@@ -474,10 +484,106 @@ TEST(TranslationPanel_RevealsAfterALanguageIsAdded) {
                               "{\n  format: 1,\n  culture: \"en\",\n  domain: \"Other\",\n"
                               "  texts: {\n    \"Other.Title\": { source: \"Title\" },\n  },\n}\n");
     scene.files.scratch.MakeFolder("Other/Content/Localization/fr");
-    scene.panel->Reveal(missing, TextContextSnapshot::Source());
+    scene.panel->Reveal({.text = missing, .context = source});
     REQUIRE(scene.Frame());
     CHECK(scene.panel->NoticeText().IsEmpty());
     CHECK(scene.files.editing.SelectedRow() == scene.files.Row("Other.Title"));
+}
+
+// 고른 문구의 화면을 항목마다 남기고 세부에 보인다("LZ18d 구현 규칙"). 다른 행에서는 사라지고,
+// 텍스처는 하나만 산다. 파일이 깨지면 그림 없이 보인다.
+TEST(TranslationPanel_ShowsThePickedScreen) {
+    SystemAllocator allocator;
+    ui::NullUiRenderer renderer(allocator);
+    PanelScene scene;
+    REQUIRE(scene.Make("ko", "Engine", &renderer));
+    editor::TranslationDetailsView& details = *scene.panel->Details();
+    Array<uint8> pixels(allocator);
+    constexpr uint32 Width = 1000;
+    constexpr uint32 Height = 500;
+    REQUIRE(pixels.TryResize(usize{Width} * Height * 4));
+    const TextContextSnapshot source = TextContextSnapshot::Source();
+    const Text greeting = Text::Format(Loc("Alpha.Hello", "Hello {Name}"),
+                                       {{"Name", Text(Loc("Beta.Zebra", "Zebra"))}});
+    editor::TextPick pick{.text = greeting,
+                          .context = source,
+                          .pixels = pixels.View(),
+                          .width = Width,
+                          .height = Height,
+                          .area = {{100, 100}, {200, 120}}};
+    scene.panel->Reveal(pick);
+    // 폭을 잰 뒤 높이가 맞고, 스크롤바가 생기면 폭이 한 번 더 준다.
+    for (uint32 frame = 0; frame < 4; ++frame) {
+        REQUIRE(scene.Frame());
+    }
+
+    REQUIRE(details.Screen() != nullptr);
+    CHECK(renderer.LiveTextures() == 1);
+    CHECK(details.FactText(details.FactCount() - 2) == "Screen");
+    // 칸의 폭에 맞춰 줄고 비율은 그대로다.
+    const Vec2 shown = details.Screen()->GetGeometry().size;
+    CHECK(shown.x > 100 && shown.x < 640);
+    CHECK(math::Abs(shown.y - shown.x * 360 / 640) < 1.0f);
+
+    // 서식 문구의 인자에도 같은 화면이 남는다. 그림은 다시 만들지 않는다.
+    REQUIRE(scene.Select("Beta.Zebra"));
+    CHECK(details.Screen() != nullptr && renderer.LiveTextures() == 1);
+    const ui::Element* kept = details.Screen();
+    REQUIRE(scene.Type("얼룩말"));
+    details.Refresh(Text());
+    CHECK(details.Screen() == kept);
+
+    // 다른 부분만 보이는 목록에서 고르기를 풀고, 화면이 없는 행을 고른다.
+    const Text apple = Loc("Beta.Apple", "apple");
+    scene.panel->Reveal({.text = apple, .context = source});
+    REQUIRE(scene.Frame());
+    CHECK(scene.files.editing.SelectedRow() == scene.files.Row("Beta.Apple"));
+    CHECK(details.Screen() == nullptr && renderer.LiveTextures() == 0);
+
+    // 깨진 파일은 Reload한 뒤 그림 없이 보인다.
+    scene.panel->Reveal(pick);
+    REQUIRE(scene.Frame() && details.Screen() != nullptr);
+    editor::TranslationScreens screens(allocator, platform::PhysicalFileSystem());
+    REQUIRE(screens.SetRoot(scene.files.scratch.Path("Engine").View()));
+    String path(allocator);
+    REQUIRE(screens.PathOf("Alpha.Hello", path));
+    scene.files.scratch.Write(RelativeTo(scene.files.scratch, path.View()), "broken");
+    scene.panel->Reload();
+    REQUIRE(scene.Frame());
+    CHECK(scene.files.editing.SelectedRow() == scene.files.Row("Alpha.Hello"));
+    CHECK(details.Screen() == nullptr && renderer.LiveTextures() == 0);
+
+    // 패널이 사라지면 텍스처를 놓는다.
+    scene.panel->Reveal(pick);
+    CHECK(renderer.LiveTextures() == 1);
+    scene.app.SetRoot({});
+    scene.host.Reset();
+    scene.panel.Reset();
+    CHECK(renderer.LiveTextures() == 0);
+}
+
+// 렌더러가 없으면 그림을 보이지 않는다. 남긴 파일은 다음에 렌더러가 있을 때 보인다.
+TEST(TranslationPanel_KeepsTheScreenWithoutARenderer) {
+    PanelScene scene;
+    REQUIRE(scene.Make());
+    SystemAllocator allocator;
+    Array<uint8> pixels(allocator);
+    REQUIRE(pixels.TryResize(usize{100} * 50 * 4));
+    const TextContextSnapshot source = TextContextSnapshot::Source();
+    const Text apple = Loc("Beta.Apple", "apple");
+    scene.panel->Reveal({.text = apple,
+                         .context = source,
+                         .pixels = pixels.View(),
+                         .width = 100,
+                         .height = 50,
+                         .area = {{10, 10}, {40, 20}}});
+    REQUIRE(scene.Frame());
+    CHECK(scene.panel->Details()->Screen() == nullptr);
+    editor::TranslationScreens screens(allocator, platform::PhysicalFileSystem());
+    REQUIRE(screens.SetRoot(scene.files.scratch.Path("Engine").View()));
+    raster::RasterImage image(allocator);
+    const auto found = screens.Load("Beta.Apple", image);
+    CHECK(found && found.Value() && image.width == 100 && image.height == 50);
 }
 
 } // namespace translation_panel_tests_file

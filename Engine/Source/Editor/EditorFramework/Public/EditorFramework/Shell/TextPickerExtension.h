@@ -1,10 +1,10 @@
 #pragma once
 
+#include <EditorFramework/Shell/TextPick.h>
+
 #include <Core/Delegate.h>
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Text/StringView.h>
-#include <Localization/Text.h>
-#include <Localization/TextContext.h>
 
 namespace rocks::editor {
 
@@ -13,20 +13,19 @@ namespace rocks::editor {
 // (개발 빌드). 번역 패널 모듈이 하나 등록한다.
 //
 // - owner: 등록한 쪽 이름이다(등록을 놓을 때까지 산다 — 모듈 상수).
-// - pick: 고른 문구와 그 문구를 보인 문맥이다. 번역 대상 부분이 하나 이상 있는 문구만 온다. 인자는
-//   부르는 동안만 유효하므로 나중에 쓰려면 Text는 Clone하고 문맥은 복사한다. 패널을 열어도 된다. 이
-//   안에서 등록하거나 토큰을 놓지 않는다.
+// - pick: 고른 문구와 그때의 화면이다(TextPick). 번역 대상 부분이 하나 이상 있는 문구만 온다.
+// 패널을
+//   열어도 된다. 이 안에서 등록하거나 토큰을 놓지 않는다.
 // - lease: 등록한 모듈의 코드 lease다.
 //
 // 사용 예(기능 모듈 Startup):
 //   auto token = shell->Extensions().RegisterTextPicker(
 //       {.owner = "TranslationEditor",
-//        .pick = Delegate<void(const Text&, const TextContextSnapshot&)>::CreateRaw(
-//            this, &Module::RevealText),
+//        .pick = Delegate<void(const TextPick&)>::CreateRaw(this, &Module::RevealText),
 //        .lease = context.Lease()});
 struct TextPickerExtension {
     StringView owner{};
-    Delegate<void(const Text&, const TextContextSnapshot&)> pick{};
+    Delegate<void(const TextPick&)> pick{};
     ModuleLease lease{};
 };
 

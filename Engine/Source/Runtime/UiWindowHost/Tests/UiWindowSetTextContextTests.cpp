@@ -932,31 +932,67 @@ TEST(UiWindowHost_PicksTextInEveryWindow) {
     REQUIRE(firstWindow);
     REQUIRE(windows.Step());
     Application& firstApp = firstWindow.Value()->App();
-    uint32 picked = 0;
-    const auto count = [&picked]() noexcept {
-        return TextKeyViewer::TextPickHandler::CreateLambda(
-            [&picked](const Text&, const TextContextSnapshot&) noexcept { ++picked; });
+    struct Picked {
+        UiWindowSet* windows = nullptr;
+        uint32 count = 0;
+        UiWindow* window = nullptr;
+        Box2<float> area{};
+        Result<void> captured = Result<void>::Success();
+    } picked{.windows = &windows};
+    const auto handler = [&picked]() noexcept {
+        return UiWindowSet::TextPickHandler::CreateLambda([&picked](
+                                                              const PickedText& pick) noexcept {
+            ++picked.count;
+            picked.window = pick.window;
+            picked.area = pick.area;
+            // 문구가 보이던 화면을 이 안에서 찍을 수 있다.
+            SystemAllocator memory;
+            Array<uint8> rgba(memory);
+            uint32 width = 0;
+            uint32 height = 0;
+            if (pick.window != nullptr) {
+                picked.captured = picked.windows->CaptureWindow(*pick.window, rgba, width, height);
+            }
+        });
     };
-    windows.SetOnTextPicked(count());
+    windows.SetOnTextPicked(handler());
     CHECK(!PressKeyViewerOver(firstApp, *first.Value(), true));
 
+    // 누른 다음 Step이 한 번 넘긴다. 그때까지 창 집합은 기다리지 않는다.
     REQUIRE(windows.SetTextKeyViewer(shaper.Value()));
     CHECK(PressKeyViewerOver(firstApp, *first.Value(), true));
-    CHECK(picked == 1);
+    CHECK(picked.count == 0 && windows.IdleWaitMilliseconds() == 0);
+    REQUIRE(windows.Step());
+    CHECK(picked.count == 1 && picked.window == firstWindow.Value() && picked.captured);
+    CHECK(picked.area.IsValid() && picked.area.Area() > 0);
+    REQUIRE(windows.Step());
+    CHECK(picked.count == 1);
+
     auto secondWindow = windows.Add(UniquePtr<platform::Window>(Move(secondNative.Value())),
                                     second.Value(), Invariant("Second"));
     REQUIRE(secondWindow);
     REQUIRE(windows.Step());
     Application& secondApp = secondWindow.Value()->App();
     CHECK(PressKeyViewerOver(secondApp, *second.Value(), true));
-    CHECK(picked == 2);
+    REQUIRE(windows.Step());
+    CHECK(picked.count == 2 && picked.window == secondWindow.Value() && picked.captured);
 
+    // 떼면 아직 넘기지 않은 것도 버린다.
+    CHECK(PressKeyViewerOver(secondApp, *second.Value(), true));
+    windows.SetOnTextPicked({});
+    windows.SetOnTextPicked(handler());
+    REQUIRE(windows.Step());
+    CHECK(picked.count == 2);
     windows.SetOnTextPicked({});
     CHECK(!PressKeyViewerOver(firstApp, *first.Value(), true));
     CHECK(!PressKeyViewerOver(secondApp, *second.Value(), true));
-    windows.SetOnTextPicked(count());
-    CHECK(PressKeyViewerOver(firstApp, *first.Value(), true));
-    CHECK(picked == 3);
+
+    // 그사이 창이 닫혔으면 창 없이 넘긴다.
+    windows.SetOnTextPicked(handler());
+    CHECK(PressKeyViewerOver(secondApp, *second.Value(), true));
+    windows.Remove(*secondWindow.Value());
+    REQUIRE(windows.Step());
+    CHECK(picked.count == 3 && picked.window == nullptr);
 }
 
 // 거리장 글리프는 셰이핑 때 자리표시로 그려지고 생성 작업이 남는다. 그 Step 끝의 Pump가 생성

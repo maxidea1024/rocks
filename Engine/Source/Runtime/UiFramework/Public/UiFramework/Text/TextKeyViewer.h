@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
+#include <Core/Math/Rect.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
@@ -67,8 +68,9 @@ class ROCKS_UIFRAMEWORK_API TextKeyViewer {
     };
 
 public:
-    // 고른 문구와 그 문구를 보인 문맥이다(부르는 동안만 유효하다).
-    using TextPickHandler = Delegate<void(const Text&, const TextContextSnapshot&)>;
+    // 고른 문구, 그 문구를 보인 문맥, 레이블의 자리(창 좌표)다(부르는 동안만 유효하다).
+    using TextPickHandler =
+        Delegate<void(const Text&, const TextContextSnapshot&, const Box2<float>&)>;
 
     // app의 Engine 구간에 전처리기를 붙인다. 오류: 빈 shaper InvalidArgument, 할당 실패.
     //   auto viewer = TextKeyViewer::Attach(app, allocator, shaper);  // 버리면 뗀다

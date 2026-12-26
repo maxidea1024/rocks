@@ -365,7 +365,8 @@ void TextKeyViewer::Pick(uint32 user) noexcept {
     // 받는 쪽이 화면을 바꿔 레이블이 없어질 수 있으므로 사본을 넘긴다.
     const Text text = label->BoundText().Clone();
     const TextContextSnapshot context = host->TextContext();
-    onTextPicked_.Execute(text, context);
+    const auto bounds = label->GetGeometry().WindowBounds();
+    onTextPicked_.Execute(text, context, bounds ? bounds.Value() : Box2<float>{});
 }
 
 void TextKeyViewer::Show(uint32 user) noexcept {

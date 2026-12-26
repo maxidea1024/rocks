@@ -26,6 +26,7 @@ namespace {
 
 constexpr StringView TranslationsCaptureFileName = "Translations.ppm";
 constexpr StringView TranslationsSavedCaptureFileName = "TranslationsSaved.ppm";
+constexpr StringView TranslationsPickedCaptureFileName = "TranslationsPicked.ppm";
 
 // 만드는 문구다. 언어는 엔진에 폴더가 없어도 되는 것이다.
 constexpr StringView SelfTestCulture = "ko";
@@ -147,7 +148,7 @@ bool TranslationPanel::SelfCheck(const PanelSelfCheckContext& context,
     return edited && log.passed;
 }
 
-bool TranslationPanel::PickReloadText() noexcept {
+bool TranslationPanel::PickReloadText(const PanelSelfCheckContext& context) noexcept {
     ui::Application* app = ui::Application::Find(*this);
     const auto bounds = reload_->GetGeometry().WindowBounds();
     if (app == nullptr || !bounds) {
@@ -169,8 +170,13 @@ bool TranslationPanel::PickReloadText() noexcept {
         (void)app->RouteKey(0, input::InputEvent::KeyUp(key));
     }
 
+    // 고른 문구는 다음 셸 프레임이 넘긴다.
+    if (!context.drawFrames.Execute()) {
+        return false;
+    }
+
     const usize row = editing_.Workspace().Find(SelfTestReloadKey);
-    return row != IndexNone && editing_.SelectedRow() == row;
+    return row != IndexNone && editing_.SelectedRow() == row && details_->Screen() != nullptr;
 }
 
 bool TranslationPanel::CheckEditing(const PanelSelfCheckContext& context) noexcept {
@@ -221,8 +227,15 @@ bool TranslationPanel::CheckEditing(const PanelSelfCheckContext& context) noexce
         // 키 보기는 개발 빌드에만 있다.
         if constexpr (!IsReleaseBuild) {
             if (context.drawFrames.IsBound()) {
-                log.Expect(context.drawFrames.Execute() && PickReloadText(),
-                           "Ctrl+Alt+Shift+K over the Reload button shows its translation entry");
+                log.Expect(context.drawFrames.Execute() && PickReloadText(context),
+                           "Ctrl+Alt+Shift+K over the Reload button shows its translation entry "
+                           "and its screen");
+                if (context.capture.IsBound()) {
+                    log.Expect(context.capture.Execute(TranslationsPickedCaptureFileName),
+                               "the picked text and its screen are captured");
+                }
+
+                (void)editing_.Select(IndexNone);
             }
         }
     }

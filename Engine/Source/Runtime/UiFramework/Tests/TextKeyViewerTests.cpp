@@ -642,12 +642,15 @@ TEST(TextKeyViewer_PicksTheTextUnderThePointer) {
         uint32 count = 0;
         Text text;
         TextContextSnapshot context;
+        Box2<float> area;
         AnchorCanvas* clearFrom = nullptr;
         Element* clear = nullptr;
     } picked;
     viewer.Value()->SetOnTextPicked(TextKeyViewer::TextPickHandler::CreateLambda(
-        [&picked](const Text& text, const TextContextSnapshot& context) noexcept {
+        [&picked](const Text& text, const TextContextSnapshot& context,
+                  const Box2<float>& area) noexcept {
             ++picked.count;
+            picked.area = area;
             if (picked.clearFrom != nullptr) {
                 (void)picked.clearFrom->RemoveChild(*picked.clear);
             }
@@ -658,6 +661,7 @@ TEST(TextKeyViewer_PicksTheTextUnderThePointer) {
     CHECK(!bench.PressAt(*labelPoint, {.shift = true}));
     CHECK(picked.count == 1 && !app.IsToolTipOpen(0));
     CHECK(picked.context.Culture() == "de");
+    CHECK(picked.area.ContainsStrictly(*labelPoint));
     CHECK(KeyViewerLines(bench.allocator, picked.text, picked.context).View() == KeyViewerSaveLine);
 
     // 툴팁은 번역 대상 문구에만 단축키를 알린다.

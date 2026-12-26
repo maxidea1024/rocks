@@ -1455,11 +1455,13 @@ TEST(ShellExtensions_TextPicker) {
     const auto makeExtension = [&picked]() noexcept {
         return editor::TextPickerExtension{
             .owner = "Probe",
-            .pick = Delegate<void(const Text&, const TextContextSnapshot&)>::CreateLambda(
-                [&picked](const Text&, const TextContextSnapshot&) noexcept { ++picked; })};
+            .pick = Delegate<void(const editor::TextPick&)>::CreateLambda(
+                [&picked](const editor::TextPick&) noexcept { ++picked; })};
     };
     const Text text = Loc("ShellExtensionsTest.Picked", "Picked");
-    extensions.PickText(text, TextContextSnapshot::Source());
+    const TextContextSnapshot source = TextContextSnapshot::Source();
+    CHECK(!extensions.HasTextPicker());
+    extensions.PickText({.text = text, .context = source});
     auto unbound = extensions.RegisterTextPicker({.owner = "Probe"});
     CHECK(!unbound && unbound.Error() == ErrorCode::InvalidArgument);
     auto unnamed = makeExtension();
@@ -1471,11 +1473,13 @@ TEST(ShellExtensions_TextPicker) {
     REQUIRE(token);
     auto second = extensions.RegisterTextPicker(makeExtension());
     CHECK(!second && second.Error() == ErrorCode::AlreadyExists);
-    extensions.PickText(text, TextContextSnapshot::Source());
+    CHECK(extensions.HasTextPicker());
+    extensions.PickText({.text = text, .context = source});
     CHECK(picked == 1);
 
     token.Value().Reset();
-    extensions.PickText(text, TextContextSnapshot::Source());
+    CHECK(!extensions.HasTextPicker());
+    extensions.PickText({.text = text, .context = source});
     CHECK(picked == 1);
     CHECK(extensions.RegisterTextPicker(makeExtension()));
 }

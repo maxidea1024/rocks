@@ -21,8 +21,9 @@ public sealed class TranslationEditor : EngineModuleRules
     // TextCatalog: culture tags, the display order of names, the inspection the rows come from and the language names. Projects: the engine
     // directory. Config: the project directory of the shell settings. EditorFramework and EditorShellApi: the panel, the Tools menu entry, the
     // unsaved work question and the panel context. ToolElements: the search expression, buttons and the tool bar parts. UiFramework and UiCore:
-    // the list, splitter and labels. PlatformWindow: the clipboard of the text boxes.
+    // the list, splitter and labels. PlatformWindow: the clipboard of the text boxes. RasterCodec and ContentHashing: the PNG files of the screens
+    // where a text was picked (LZ18d).
     protected override string[] PrivateDependencies =>
         ["ModuleLoader", "LocalizationTools", "Localization", "TextCatalog", "Projects", "Config", "EditorFramework", "EditorShellApi",
-         "ToolElements", "UiFramework", "UiCore", "PlatformWindow"];
+         "ToolElements", "UiFramework", "UiCore", "PlatformWindow", "RasterCodec", "ContentHashing"];
 }

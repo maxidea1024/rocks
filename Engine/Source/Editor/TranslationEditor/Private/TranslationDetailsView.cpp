@@ -3,20 +3,26 @@
 #include "TranslationEditing.h"
 #include "TranslationEditorLog.h"
 #include "TranslationPanelText.h"
+#include "TranslationScreens.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
+#include <RasterCodec/RasterDecode.h>
 #include <TextCatalog/TranslatedTextCheck.h>
 #include <ToolElements/Controls/ActionButton.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/KeyEvent.h>
+#include <UiCore/Rendering/UiRenderer.h>
+#include <UiCore/Brush.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/StyleBrush.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Controls/Image.h>
+#include <UiFramework/Layout/FitBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/Splitter.h>
 #include <UiFramework/Layout/Switcher.h>
@@ -110,10 +116,12 @@ TranslationDetailsView::TranslationDetailsView(Allocator& allocator,
                                                ui::Platform platform,
                                                TranslationEditing& editing) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
-      editing_(editing) {
+      editing_(editing), screenKey_(allocator) {
 }
 
-TranslationDetailsView::~TranslationDetailsView() noexcept = default;
+TranslationDetailsView::~TranslationDetailsView() noexcept {
+    ReleaseScreen();
+}
 
 Result<void> TranslationDetailsView::Initialize(Args&& args) noexcept {
     if (pages_) {
@@ -521,7 +529,83 @@ Result<void> TranslationDetailsView::ShowFacts(usize row) noexcept {
         }
     }
 
-    return added;
+    return added ? ShowScreen(source.key) : Move(added);
+}
+
+Result<void> TranslationDetailsView::ShowScreen(StringView key) noexcept {
+    if (args_.screens == nullptr || args_.renderer == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (!screenRead_ || screenKey_.View() != key) {
+        ReleaseScreen();
+        Result<void> read = screenKey_.TryAssign(key);
+        if (read) {
+            read = ReadScreen(key);
+        }
+
+        if (!read) {
+            // 그림이 없어도 번역할 수 있다.
+            ReleaseScreen();
+            Log::Warning(LogTranslationEditor, "The screen of {Key} could not be shown ({Error})",
+                         key, ErrorCodeName(read.Error()));
+        }
+
+        screenRead_ = true;
+    }
+
+    if (!screen_) {
+        return Result<void>::Success();
+    }
+
+    auto added = AddCaption(*facts_, Loc("TranslationEditor.Fact.Screen", "Screen"));
+    return added ? facts_->TryAddSlot(screen_, {}) : Move(added);
+}
+
+Result<void> TranslationDetailsView::ReadScreen(StringView key) noexcept {
+    raster::RasterImage pixels(allocator_);
+    const auto found = args_.screens->Load(key, pixels);
+    if (!found || !found.Value()) {
+        return found ? Result<void>::Success() : Result<void>::Failure(found.Error());
+    }
+
+    auto fit = SharedPtr<ui::FitBox>::TryMake(allocator_, allocator_);
+    auto image = SharedPtr<ui::Image>::TryMake(allocator_, allocator_);
+    if (!fit || !image) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    const auto texture = args_.renderer->CreateTexture(
+        {.width = pixels.width, .height = pixels.height, .format = ui::UiTextureFormat::Rgba8Srgb},
+        pixels.pixels.View());
+    if (!texture) {
+        return Result<void>::Failure(texture.Error());
+    }
+
+    screenTexture_ = texture.Value();
+    Result<void> built = image.Value()->SetBrush(
+        {.mode = ui::BrushMode::Image,
+         .resource = screenTexture_,
+         .imageSize = {static_cast<float>(pixels.width), static_cast<float>(pixels.height)}});
+    if (built) {
+        fit.Value()->SetFit(ui::FitMode::FitWidth, ui::FitDirection::ShrinkOnly);
+        fit.Value()->SetAlignment(ui::StackAlignment::Start, ui::StackAlignment::Start);
+        built = fit.Value()->TryAddChild(image.Value());
+    }
+
+    if (built) {
+        screen_ = fit.Value();
+    }
+
+    return built;
+}
+
+void TranslationDetailsView::ReleaseScreen() noexcept {
+    screen_.Reset();
+    if (screenTexture_ != ui::NoUiTexture) {
+        args_.renderer->ReleaseTexture(screenTexture_);
+        screenTexture_ = ui::NoUiTexture;
+    }
 }
 
 Result<void> TranslationDetailsView::AddFact(TextLiteral name, const Text& value) noexcept {

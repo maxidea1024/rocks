@@ -2,13 +2,14 @@
 
 #include "TranslationDetailsView.h"
 #include "TranslationSaveSummary.h"
+#include "TranslationScreens.h"
 
+#include <Core/Containers/Span.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Localization/CultureTag.h>
 #include <Localization/Text.h>
-#include <Localization/TextContext.h>
 #include <LocalizationTools/TranslationWorkspace.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Platform.h>
@@ -24,6 +25,7 @@ class Switcher;
 class TextComboBox;
 class TextLabel;
 class TextShaper;
+class UiRenderer;
 class VerticalStack;
 
 } // namespace rocks::ui
@@ -34,6 +36,7 @@ class MenuRegistry;
 class TranslationEditing;
 class TranslationListView;
 struct PanelSelfCheckContext;
+struct TextPick;
 
 // 번역 패널이다(Docs/Design/Localization 7.10절 "LZ18b 구현 규칙" — UE Localization Dashboard와
 // Translation Editor). 위에 도구 줄과 탭, 아래에 목록과 세부가 있다. 편집 상태는 모듈이 쥐고 이
@@ -48,6 +51,8 @@ public:
         StringView projectDirectory{};
         // 처음 보일 언어다. 그 언어의 폴더가 없으면 첫 언어다.
         StringView preferredCulture{};
+        // 문구가 보이던 화면을 그릴 렌더러다(화면보다 오래 산다). 없으면 그림을 보이지 않는다.
+        ui::UiRenderer* renderer = nullptr;
     };
 
     TranslationPanel(Allocator& allocator, SharedPtr<ui::TextShaper> shaper, ui::Platform platform,
@@ -66,9 +71,10 @@ public:
     void Execute(TranslationDetailsCommand command) noexcept;
     // 연 언어의 저장하지 않은 글을 모두 저장한다.
     void SaveAll() noexcept;
-    // 화면에서 고른 문구의 항목을 보이고 번역 상자에 초점을 둔다. context는 그 문구를 보인
-    // 문맥이고, 그 언어의 폴더가 있으면 언어를 바꾼다. 찾지 못하면 까닭을 상태 글로 보인다.
-    void Reveal(const Text& text, const TextContextSnapshot& context) noexcept;
+    // 화면에서 고른 문구의 항목을 보이고 번역 상자에 초점을 둔다. 그 문구를 보인 문맥의 언어
+    // 폴더가 있으면 언어를 바꾼다. 화면 그림이 있으면 찾은 항목마다 남긴다. 찾지 못하면 까닭을
+    // 상태 글로 보인다.
+    void Reveal(const TextPick& pick) noexcept;
     // 한꺼번에 저장한 결과를 보인다. 쓰지 못한 것이 있으면 그 첫 행의 까닭을 세부에 보인다.
     void ShowSaveSummary(const TranslationSaveSummary& summary) noexcept;
 
@@ -142,10 +148,13 @@ private:
     // 찾은 수와 부분 수로 고른 문구의 상태 글을 만든다.
     Text RevealStatus(usize found, usize parts) const noexcept;
     void FocusTranslation() noexcept;
+    // 문구 파일에 있는 keys마다 고른 화면을 남긴다("LZ18d 구현 규칙").
+    void KeepScreen(const TextPick& pick, Span<const StringView> keys) noexcept;
     void WarnFailure(StringView action, ErrorCode error) const noexcept;
     bool CheckEditing(const PanelSelfCheckContext& context) noexcept;
-    // Reload 단추 위에서 Ctrl+Alt+Shift+K를 눌러 그 문구의 항목이 골라지는지 본다.
-    bool PickReloadText() noexcept;
+    // Reload 단추 위에서 Ctrl+Alt+Shift+K를 눌러 그 문구의 항목이 골라지고 화면 그림이 보이는지
+    // 본다.
+    bool PickReloadText(const PanelSelfCheckContext& context) noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
@@ -154,6 +163,9 @@ private:
     String engineDirectory_;
     String projectDirectory_;
     String preferredCulture_;
+    ui::UiRenderer* renderer_ = nullptr;
+    // details_가 가리킨다.
+    TranslationScreens screens_;
     SharedPtr<ui::VerticalStack> stack_;
     SharedPtr<ui::TextComboBox> cultures_;
     SharedPtr<ui::TextLabel> progress_;

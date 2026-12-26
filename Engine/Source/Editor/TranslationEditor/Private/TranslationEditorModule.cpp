@@ -13,6 +13,7 @@
 #include <EditorFramework/Panels/PanelContext.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellMenuNames.h>
+#include <EditorFramework/Shell/TextPick.h>
 #include <EditorFramework/Shell/UnsavedWorkExtension.h>
 #include <EditorShellApi/EditorShell.h>
 #include <Localization/Loc.h>
@@ -98,7 +99,7 @@ private:
         unsaved_ = Move(unsaved.Value());
         auto picker = shell_->Extensions().RegisterTextPicker(
             {.owner = TranslationEditorModuleName,
-             .pick = Delegate<void(const Text&, const TextContextSnapshot&)>::CreateRaw(
+             .pick = Delegate<void(const TextPick&)>::CreateRaw(
                  this, &TranslationEditorModule::RevealText),
              .lease = context.Lease()});
         if (!picker) {
@@ -144,10 +145,10 @@ private:
     }
 
     // 화면에서 고른 문구의 항목을 패널에 보인다(Ctrl+Alt+Shift+K — 7.10절 "LZ18c 구현 규칙").
-    void RevealText(const Text& text, const TextContextSnapshot& context) noexcept {
+    void RevealText(const TextPick& pick) noexcept {
         OpenPanel();
         if (const SharedPtr<TranslationPanel> shown = shown_.Lock(); shown) {
-            shown->Reveal(text, context);
+            shown->Reveal(pick);
         }
     }
 
@@ -214,7 +215,8 @@ private:
             {.engineDirectory = StringView(engine, found.Value()),
              .projectDirectory =
                  context.settings != nullptr ? context.settings->ProjectDirectory() : StringView(),
-             .preferredCulture = shown.Culture()});
+             .preferredCulture = shown.Culture(),
+             .renderer = context.renderer});
         if (!ready) {
             Log::Error(LogTranslationEditor, "The Translations panel could not be built ({Error})",
                        ErrorCodeName(ready.Error()));

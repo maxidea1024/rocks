@@ -810,14 +810,13 @@ ShellExtensions::RegisterTextPicker(TextPickerExtension&& extension) noexcept {
     return Result<ShellExtensionToken>::Success(ShellExtensionToken(*this, textPickerHandle_));
 }
 
-void ShellExtensions::PickText(const Text& text,
-                               const TextContextSnapshot& context) const noexcept {
+void ShellExtensions::PickText(const TextPick& pick) const noexcept {
     if (!textPicker_.pick.IsBound()) {
         Log::Info(LogEditorFramework, "No panel is registered to translate the picked text");
         return;
     }
 
-    textPicker_.pick.Execute(text, context);
+    textPicker_.pick.Execute(pick);
 }
 
 void ShellExtensions::Release(uint64 handle) noexcept {

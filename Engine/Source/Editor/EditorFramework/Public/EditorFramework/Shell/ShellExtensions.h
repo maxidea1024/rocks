@@ -424,8 +424,12 @@ public:
     // 함수(그 lease)를 놓는다. 오류: 빈 owner나 함수 없음 InvalidArgument, 이미 있음 AlreadyExists.
     Result<ShellExtensionToken> RegisterTextPicker(TextPickerExtension&& extension) noexcept;
 
+    bool HasTextPicker() const noexcept {
+        return textPicker_.pick.IsBound();
+    }
+
     // 등록한 쪽에 고른 문구를 넘긴다. 등록이 없으면 Info 로그만 남긴다. 셸의 창 집합이 부른다.
-    void PickText(const Text& text, const TextContextSnapshot& context) const noexcept;
+    void PickText(const TextPick& pick) const noexcept;
 
     // Tryout 세션마다 할 일을 등록한다(설명은 TryoutExtension). 다음 세션부터 들어간다. 토큰을
     // 놓으면 이 확장이 든 도는 세션을 먼저 끝낸다(ending이 온 뒤 Engine이 없다). Tryout 프레임이나

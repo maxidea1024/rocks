@@ -10,9 +10,12 @@
 #include <Core/Guid.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
+#include <EditorFramework/Shell/TextPick.h>
 #include <Localization/Loc.h>
 #include <Localization/TextContext.h>
 #include <Localization/TextKeyView.h>
+#include <Platform/File.h>
+#include <RasterCodec/RasterDecode.h>
 #include <TextCatalog/CultureNames.h>
 #include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/Dialogs/MessageDialog.h>
@@ -105,7 +108,7 @@ TranslationPanel::TranslationPanel(Allocator& allocator, SharedPtr<ui::TextShape
                                    ui::Platform platform, TranslationEditing& editing) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
       editing_(editing), engineDirectory_(allocator), projectDirectory_(allocator),
-      preferredCulture_(allocator) {
+      preferredCulture_(allocator), screens_(allocator, platform::PhysicalFileSystem()) {
 }
 
 TranslationPanel::~TranslationPanel() noexcept = default;
@@ -123,6 +126,13 @@ Result<void> TranslationPanel::Initialize(const Args& args) noexcept {
     if (built) {
         built = preferredCulture_.TryAssign(args.preferredCulture);
     }
+
+    if (built) {
+        built = screens_.SetRoot(args.projectDirectory.IsEmpty() ? args.engineDirectory
+                                                                 : args.projectDirectory);
+    }
+
+    renderer_ = args.renderer;
 
     if (!built) {
         return built;
@@ -384,7 +394,9 @@ Result<SharedPtr<ui::Element>> TranslationPanel::MakeBody() noexcept {
         built = details_->Initialize(
             {.onCommand = Delegate<void(TranslationDetailsCommand)>::CreateRaw(
                  this, &TranslationPanel::Execute),
-             .onDraftChanged = Delegate<void()>::CreateRaw(this, &TranslationPanel::ShowDraft)});
+             .onDraftChanged = Delegate<void()>::CreateRaw(this, &TranslationPanel::ShowDraft),
+             .screens = &screens_,
+             .renderer = renderer_});
     }
 
     if (built) {
@@ -461,6 +473,7 @@ void TranslationPanel::Reload() noexcept {
         WarnFailure("read", started.Error());
     }
 
+    details_->ForgetScreen();
     SetStatus(Text());
     Refresh();
 }
@@ -675,7 +688,7 @@ void TranslationPanel::ShowSaveSummary(const TranslationSaveSummary& summary) no
     list_->RevealSelected();
 }
 
-void TranslationPanel::Reveal(const Text& text, const TextContextSnapshot& context) noexcept {
+void TranslationPanel::Reveal(const TextPick& pick) noexcept {
     if (failed_ || editing_.Workspace().Cultures().IsEmpty()) {
         // 폴더를 더했거나 파일을 고친 뒤일 수 있다. 그래도 안 되면 안내 글이 까닭을 보인다.
         Reload();
@@ -687,7 +700,7 @@ void TranslationPanel::Reveal(const Text& text, const TextContextSnapshot& conte
     Array<Text> parts(allocator_);
     Array<String> names(allocator_);
     Array<StringView> keys(allocator_);
-    const auto collected = CollectTextKeyParts(text, parts, TextKeyViewMaxParts);
+    const auto collected = CollectTextKeyParts(pick.text, parts, TextKeyViewMaxParts);
     Result<void> read =
         collected ? Result<void>::Success() : Result<void>::Failure(collected.Error());
     for (const Text& part : parts) {
@@ -717,10 +730,12 @@ void TranslationPanel::Reveal(const Text& text, const TextContextSnapshot& conte
         }
     }
 
-    const Result<usize> found = read ? editing_.Reveal(keys.View(), context.Culture())
+    const Result<usize> found = read ? editing_.Reveal(keys.View(), pick.context.Culture())
                                      : Result<usize>::Failure(read.Error());
     if (!found) {
         WarnFailure("shown", found.Error());
+    } else if (found.Value() != 0) {
+        KeepScreen(pick, keys.View());
     }
 
     // 거르기를 바꿨을 수 있으므로 상자와 탭을 맞춘다(둘 다 알리지 않는다).
@@ -743,6 +758,29 @@ void TranslationPanel::Reveal(const Text& text, const TextContextSnapshot& conte
         list_->RevealSelected();
         FocusTranslation();
     }
+}
+
+void TranslationPanel::KeepScreen(const TextPick& pick, Span<const StringView> keys) noexcept {
+    // 셸이 창을 찍지 못했으면 까닭은 로그에 있다. 앞서 남긴 그림을 그대로 둔다.
+    if (pick.pixels.IsEmpty()) {
+        return;
+    }
+
+    raster::RasterImage image(allocator_);
+    Result<void> kept = MakeTranslationScreen(pick, image);
+    for (const StringView key : keys) {
+        if (kept && editing_.Workspace().Find(key) != IndexNone) {
+            kept = screens_.Save(key, image);
+        }
+    }
+
+    if (!kept) {
+        Log::Warning(LogTranslationEditor,
+                     "The screen of the picked text could not be kept ({Error})",
+                     ErrorCodeName(kept.Error()));
+    }
+
+    details_->ForgetScreen();
 }
 
 Text TranslationPanel::RevealStatus(usize found, usize parts) const noexcept {
