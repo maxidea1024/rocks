@@ -111,7 +111,7 @@ struct AnimationBlendImportSpec {
 | `MetaData`, `ParentAsset`, `AssetMappingTable` | 없음 | 비어 있지 않으면 경고 |
 | `SampleData` | 없음 | 덤프에 없는 자리 표시. 표본의 경고가 이 행을 쓴다 |
 | `MirrorDataTable` | 없음 | 반전하는 표본이 있을 때만 경고 |
-| `PreviewBasePose`, `PreviewPoseAsset`, `PreviewSkeletalMesh`, `AssetUserData`, `ThumbnailInfo` | 버림 | 편집기 값. 미리 보기용 바탕 pose는 AB8에서 옮긴다 |
+| `PreviewBasePose`, `PreviewPoseAsset`, `PreviewSkeletalMesh`, `AssetUserData`, `ThumbnailInfo` | 버림 | 편집기 값. 미리 보기용 바탕 pose와 메시, 분석 설정은 AB8a에서 옮긴다([애니메이션 블렌드 10.3.4절](../AnimationBlend/10-EditorDetail.ko.md)) |
 
 - **재생 속도를 맞추는 축이 감싸는 축일 때:** Rocks의 검증이 거부하는 조합이다. `rateAxis`를 `None`으로 바꾸고 그 행의 경고를 낸다. 에셋 전체를 못 쓰게 하는 것보다 낫다.
 - 범위나 완화 값이 유한하지 않거나 음수인 것처럼 UE 편집기가 막는 값은(본별 속도의 음수는 편집기가 막지 않으므로 위 표를 따른다) 고치지 않고 23.5절의 검증이 알린다.
