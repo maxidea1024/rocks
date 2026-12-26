@@ -209,6 +209,7 @@ TEST(GraphView_HideUnrelatedWires) {
     test.hide.SetHiding(false);
     test.hide.Update();
     CHECK(test.ShowsAll());
+    REQUIRE(test.bench.Paint());
     CHECK(canvas.PaintedWireLook(half)->color == before->color);
 }
 

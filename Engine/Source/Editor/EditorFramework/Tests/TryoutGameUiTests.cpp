@@ -4,6 +4,8 @@
 #include "../../../Runtime/UiWorld/Tests/IdleViewportHost.h"
 
 #include <Base/Compiler.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
 #include <Engine/Engine.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
@@ -96,8 +98,7 @@ struct GameUiRig {
           picture(MakePicture()), assets(env.allocator, picture),
           screen(env.allocator, {.ui = {.renderer = withRenderer ? &renderer : nullptr,
                                         .assets = &assets,
-                                        .shaper = shaper}}),
-          session(env.allocator) {
+                                        .shaper = shaper}}) {
     }
 
     ~GameUiRig() {
@@ -122,19 +123,27 @@ struct GameUiRig {
             return false;
         }
 
+        // 끝난 세션은 다시 시작하지 않는다. 셸처럼 새로 만든다.
+        auto fresh = UniquePtr<TryoutSession>::TryMake(env.allocator, env.allocator);
+        if (!fresh) {
+            return false;
+        }
+
+        session = Move(fresh.Value());
         TryoutStartArgs args = SessionArgs(GameUiSessionId);
         args.hooks = &screen;
         args.subsystems = EngineTypes;
         args.game.localPlayerSubsystems = PlayerTypes;
         args.game.worldSubsystems = Span<const WorldSubsystemType>(&worldWidgets, 1);
         TryoutLevelBody body(env.allocator);
-        return scene.Copy(body) && session.Start(Move(args), Move(body)) &&
-               session.State() == TryoutState::Running && screen.Open(*session.Client()) && Frame();
+        return scene.Copy(body) && session->Start(Move(args), Move(body)) &&
+               session->State() == TryoutState::Running && screen.Open(*session->Client()) &&
+               Frame();
     }
 
     bool Frame() noexcept {
-        const bool stepped = session.Step().IsOk();
-        screen.Update(*session.Client());
+        const bool stepped = session->Step().IsOk();
+        screen.Update(*session->Client());
         return stepped;
     }
 
@@ -142,16 +151,16 @@ struct GameUiRig {
     bool Draw(Vec2 size) noexcept {
         buffer.Clear();
         const bool arranged = screen.View()->Arrange(ui::Geometry::Root(size, {})).IsOk();
-        screen.DrawUi(*session.Client(), buffer);
+        screen.DrawUi(*session->Client(), buffer);
         return arranged;
     }
 
     void End() noexcept {
         buffer.Clear();
         screen.Close();
-        if (session.State() == TryoutState::Running) {
-            session.RequestStop();
-            CHECK(session.Step().IsOk());
+        if (session && session->State() == TryoutState::Running) {
+            session->RequestStop();
+            CHECK(session->Step().IsOk());
         }
     }
 
@@ -165,7 +174,7 @@ struct GameUiRig {
     OneTextureAssets assets;
     WorldSubsystemType worldWidgets = ui::WorldWidgetSubsystem::Type();
     TryoutGameScreen screen;
-    TryoutSession session;
+    UniquePtr<TryoutSession> session;
 };
 
 // 게임이 화면 전체에 놓은 상자다.
@@ -239,7 +248,7 @@ TEST(TryoutGameUi_GameWidgetsUseTheShellFontAndAssets) {
     REQUIRE(viewport->FullScreenLayer()->TryAddSlot(
         image.Value(), {.anchorMax = Vec2(1.0f, 1.0f), .offset = Vec4()}));
 
-    auto* viewports = rig.session.GetEngine()->GetSubsystem<GameViewportUiSubsystem>();
+    auto* viewports = rig.session->GetEngine()->GetSubsystem<GameViewportUiSubsystem>();
     REQUIRE(viewports != nullptr);
     CHECK(viewports->TextShaper().Get() == rig.shaper.Get());
     REQUIRE(rig.Draw(FirstSize));
@@ -259,7 +268,7 @@ TEST(TryoutGameUi_MapMoveReattachesWorldWidgets) {
     REQUIRE(rig.Draw(FirstSize));
     const auto current = [&rig]() noexcept {
         World* world = nullptr;
-        (void)rig.session.Client()->WithInstance(
+        (void)rig.session->Client()->WithInstance(
             [&world](GameInstance& instance) noexcept { world = instance.CurrentWorld(); });
         return world != nullptr ? world->GetSubsystem<ui::WorldWidgetSubsystem>() : nullptr;
     };
@@ -270,7 +279,7 @@ TEST(TryoutGameUi_MapMoveReattachesWorldWidgets) {
     REQUIRE(current() != nullptr);
     CHECK(current()->AttachViewport(other).Error() == ErrorCode::Busy);
 
-    REQUIRE(rig.session.Client()->WithInstance([](GameInstance& instance) noexcept {
+    REQUIRE(rig.session->Client()->WithInstance([](GameInstance& instance) noexcept {
         MapDesc next;
         next.name = "Next";
         return instance.OpenWorld(next);
@@ -317,7 +326,7 @@ TEST(TryoutGameUi_ClosedScreenDrawsNothing) {
     rig.buffer.Clear();
     rig.screen.Close();
     CHECK(view->GameUi().IsNull());
-    rig.screen.DrawUi(*rig.session.Client(), rig.buffer);
+    rig.screen.DrawUi(*rig.session->Client(), rig.buffer);
     CHECK(rig.buffer.Passes().Size() == 0);
 }
 

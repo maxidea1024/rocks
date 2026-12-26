@@ -44,6 +44,14 @@ constexpr Guid GraphToolCommandIds[] = {editor::MaterialEditorCleanUpCommand,
                                         editor::MaterialEditorFocusWholeChainCommand,
                                         editor::MaterialEditorSelectFocusedNodesCommand};
 
+// 미리 볼 품질과 기능 등급을 고르는 명령이다.
+constexpr Guid PreviewStateCommandIds[] = {
+    editor::MaterialEditorQualityAllCommand,  editor::MaterialEditorQualityEpicCommand,
+    editor::MaterialEditorQualityHighCommand, editor::MaterialEditorQualityMediumCommand,
+    editor::MaterialEditorQualityLowCommand,  editor::MaterialEditorTierAllCommand,
+    editor::MaterialEditorTierMobileCommand,  editor::MaterialEditorTierSm5Command,
+    editor::MaterialEditorTierSm6Command,     editor::MaterialEditorHideDisabledCommand};
+
 bool DefineMaterialTestCommands(ui::CommandSet& set) noexcept {
     for (const Guid id : MaterialCommandIds) {
         if (!set.Add(id, Text(Invariant("Material command")), {})) {
@@ -53,6 +61,12 @@ bool DefineMaterialTestCommands(ui::CommandSet& set) noexcept {
 
     for (const Guid id : GraphToolCommandIds) {
         if (!set.Add(id, Text(Invariant("Graph tool")), {})) {
+            return false;
+        }
+    }
+
+    for (const Guid id : PreviewStateCommandIds) {
+        if (!set.Add(id, Text(Invariant("Preview state")), {})) {
             return false;
         }
     }

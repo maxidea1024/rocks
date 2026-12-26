@@ -113,8 +113,9 @@ Text TryoutMouseLabel::CurrentText() const noexcept {
         const ui::KeyChord bound =
             command != nullptr ? ui::FirstValidChord(args_.commands->Bindings().Chords(*command))
                                : ui::KeyChord{};
-        // 단축키를 지웠으면 기본 단축키를 보인다(UE GetMouseCaptureLabelText).
-        if (bound.IsValid()) {
+        // 단축키를 지웠으면 기본 단축키를 보인다(UE GetMouseCaptureLabelText). IsValid는 빈
+        // 단축키에도 참이다.
+        if (bound != ui::KeyChord{}) {
             chord = bound;
         }
     }

@@ -267,6 +267,7 @@ TEST(MaterialNodeOpener_KeepsAnUntouchedColor) {
     GraphToolsBench bench;
     REQUIRE(bench.ok);
     const Guid input = ToolNode(1);
+    bench.document.domain = bench.nodes.Intern(rocks::material::MaterialFunctionDomainName);
     const TypeSchema& vector = GeneratedType<Vec4>::Schema();
     NodePropertyWriter channels(bench.nodes.env.allocator, vector);
     REQUIRE(channels.WriteFloat("x", -1.0f) && channels.WriteFloat("w", 1.0f));
@@ -302,6 +303,8 @@ TEST(MaterialNodeOpener_FunctionInputColor) {
     GraphToolsBench bench;
     REQUIRE(bench.ok);
     const Guid input = ToolNode(1);
+    // 함수의 입력은 함수의 그래프에만 있는 종류다.
+    bench.document.domain = bench.nodes.Intern(rocks::material::MaterialFunctionDomainName);
     REQUIRE(bench.Add(0, input, InputType) && bench.Open());
     OpenerBench opening(bench);
     REQUIRE(opening.ok);

@@ -18,6 +18,7 @@
 #include <EditorBackend/AssetEditing/AssetEditing.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocuments.h>
+#include <EditorMaterial/EditorMaterial.module.generated.h>
 #include <EditorMaterial/MaterialInstanceObject.generated.h>
 #include <EditorMaterial/MaterialInstanceObject.h>
 #include <EditorMaterial/MaterialParameterObject.generated.h>
@@ -106,7 +107,8 @@ struct MaterialInstanceBench {
     bool Make() noexcept {
         Allocator& allocator = env.allocator;
         if (!env.Ready() || !project.ready || !project.files.Ready() || !project.Rebuild() ||
-            !root.made || !RegisterMaterialTypes(env.modules) || !catalog.Initialize() ||
+            !root.made || !RegisterMaterialTypes(env.modules) ||
+            !generated::EditorMaterial::RegisterModuleTypes(env.modules) || !catalog.Initialize() ||
             !RegisterMaterialAssetHooks(hooks, registrations)) {
             return false;
         }

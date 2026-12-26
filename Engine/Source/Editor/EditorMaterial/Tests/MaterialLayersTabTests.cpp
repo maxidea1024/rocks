@@ -91,10 +91,24 @@ struct LayersTabBench : LayerInstanceBench {
         return tab.Start(Move(args)).IsOk();
     }
 
-    // 시험대는 노드를 더한 차례로 둔다. 문서는 저장할 수 있는 차례여야 한다.
+    // 시험대는 노드를 더한 차례로 두고 자리를 주지 않는다. 문서는 노드마다 자리가 있고 저장할 수
+    // 있는 차례여야 한다.
     bool MakeCanonical(uint64 id) noexcept {
         return WithBorrow<Material>(
             set->Registry(), RepresentativeOf(*set, id), [&](Material& material) noexcept {
+                for (const GraphNode& node : material.graph.graphs[0].nodes) {
+                    if (nodegraph::FindNodeLayout(material.layout, material.graph.graphs[0].id,
+                                                  node.id) != nullptr) {
+                        continue;
+                    }
+
+                    nodegraph::NodeLayout place(set->Registry().ObjectAllocator());
+                    place.node = node.id;
+                    if (!material.layout.graphs[0].nodes.TryPushBack(Move(place))) {
+                        return false;
+                    }
+                }
+
                 editor::MaterialCheckGraph graph(env.allocator, catalog, env.names, material.graph,
                                                  material.layout);
                 return graph.Finish().IsOk();

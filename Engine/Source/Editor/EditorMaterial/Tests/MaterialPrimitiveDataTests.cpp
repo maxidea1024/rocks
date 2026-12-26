@@ -188,6 +188,13 @@ struct PanelBench {
         return label != nullptr ? label->GetText() : StringView();
     }
 
+    // 값을 고칠 수 없는 까닭을 칸에 달았는지다. 잘린 글을 보이는 툴팁은 늘 있어 보지 않는다.
+    bool TellsWhy(usize row, usize column) noexcept {
+        String reason(allocator);
+        CHECK(CellAt(row, column)->GetToolTipText(reason));
+        return !reason.IsEmpty();
+    }
+
     ui::SpinBox* ValueAt(usize row) noexcept {
         auto* value = ui::ElementCast<ui::SpinBox>(CellAt(row, ValueCell));
         CHECK(value != nullptr);
@@ -321,8 +328,8 @@ TEST(MaterialPrimitiveDataPanel_ShowsSlots) {
     CHECK(bench.TextAt(3, SlotCell) == StringView("36"));
     CHECK(bench.ValueAt(0)->IsEnabled() && !bench.ValueAt(1)->IsEnabled());
     CHECK(!bench.ValueAt(2)->IsEnabled() && !bench.ValueAt(3)->IsEnabled());
-    CHECK(!bench.CellAt(0, NameCell)->HasToolTip() && bench.CellAt(1, NameCell)->HasToolTip());
-    CHECK(bench.CellAt(3, SlotCell)->HasToolTip());
+    CHECK(!bench.TellsWhy(0, NameCell) && bench.TellsWhy(1, NameCell));
+    CHECK(bench.TellsWhy(3, SlotCell));
 }
 
 // 켰을 때만 값을 알린다. 값은 0번부터 마지막 번호까지이고 빈 번호는 0이다.

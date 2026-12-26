@@ -398,9 +398,12 @@ TEST(GraphView_InnerPinsBreak) {
         REQUIRE(panel != nullptr && panel->ChildCount() == 1u &&
                 panel->ChildAt(0)->IsA<ui::MenuRow>());
         ui::MenuRow& row = ui::StaticElementCast<ui::MenuRow>(*panel->ChildAt(0));
-        CHECK(row.LabelText() == each.label);
-        row.Invoke();
-        breaks += each.isEnabled ? 1 : 0;
+        CHECK(row.LabelText() == each.label && row.IsEnabled() == each.isEnabled);
+        if (each.isEnabled) {
+            row.Invoke();
+            ++breaks;
+        }
+
         CHECK(probe.breaks == breaks && (!each.isEnabled || probe.lastPin == each.pin));
         canvas.CloseContextMenu();
         REQUIRE(bench.Frame());
@@ -423,7 +426,8 @@ TEST(GraphView_InnerPinsValues) {
     // 받지 않으면 앞 값으로 돌아간다.
     bench.probe->takesValues = false;
     REQUIRE(bench.Type(probe.Out(0), "9"));
-    CHECK(probe.sets == 2u && probe.lastPin == probe.Out(0));
+    // 앞 칸은 초점을 잃을 때 제 값을 한 번 더 보낸다. 값이 같은 것은 받는 쪽이 버린다.
+    CHECK(probe.sets == 3u && probe.lastPin == probe.Out(0));
     CHECK(*bench.Editor(probe.Out(0))->Numeric()->Value() == 3.0);
 }
 

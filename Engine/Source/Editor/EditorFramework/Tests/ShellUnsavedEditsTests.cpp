@@ -592,11 +592,14 @@ TEST(ShellUnsavedEdits_HeldPreviewFollowsTheDrag) {
     REQUIRE(edits.SetShownWhileEditing(hero, true));
     edits.Tick();
     REQUIRE(rig.host.previewCalls == 1);
+    // 처음 모습도 맞춰서 썼다(만들고 저장한 에셋이라 연 뒤로 바뀌었다).
+    const uint32 prepared = rig.host.prepareCalls;
     rig.host.isEditing = true;
     REQUIRE(rig.Edit(HeroEditId, 5));
     CHECK(edits.HasPendingWork());
     edits.Tick();
-    CHECK(rig.host.previewCalls == 2 && rig.host.useCalls == 0 && rig.host.prepareCalls == 0);
+    CHECK(rig.host.previewCalls == 2 && rig.host.useCalls == 0);
+    CHECK(rig.host.prepareCalls == prepared);
     CHECK(!edits.HasPendingWork());
 
     // 앞의 모습이 나오기 전에는 다음 것을 쓰지 않는다.
@@ -611,7 +614,8 @@ TEST(ShellUnsavedEdits_HeldPreviewFollowsTheDrag) {
     rig.host.isEditing = false;
     CHECK(edits.HasPendingWork());
     edits.Tick();
-    CHECK(rig.host.previewCalls == 4 && rig.host.prepareCalls == 1 && rig.host.useCalls == 0);
+    CHECK(rig.host.previewCalls == 4 && rig.host.useCalls == 0);
+    CHECK(rig.host.prepareCalls == prepared + 1);
     CHECK(!edits.HasPendingWork() && edits.HasUnapplied(hero));
 }
 

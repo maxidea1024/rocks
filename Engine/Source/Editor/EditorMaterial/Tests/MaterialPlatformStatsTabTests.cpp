@@ -59,8 +59,8 @@ struct PlatformTabBench {
                          .hasDerivedInstances = true,
                          .shaper = shaper,
                          .platform = {.writeClipboardText = &PlatformTabClipboardWrite}})
-                 .IsOk();
-        app.SetRoot(tab->Content());
+                 .IsOk() &&
+             ShowTab(*tab);
     }
 
     ~PlatformTabBench() {
@@ -70,6 +70,18 @@ struct PlatformTabBench {
         }
 
         platformTabClipboard = nullptr;
+    }
+
+    // shown을 Overlay에 담아 보인다. 메뉴는 위에 있는 Overlay에 뜬다.
+    bool ShowTab(MaterialPlatformStatsTab& shown) noexcept {
+        Allocator& allocator = stats.diagnosed.nodes.env.allocator;
+        auto overlay = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+        if (!overlay || !overlay.Value()->TryAddChild(shown.Content())) {
+            return false;
+        }
+
+        app.SetRoot(overlay.Value());
+        return true;
     }
 
     bool Frame() noexcept {
@@ -271,8 +283,7 @@ TEST(MaterialPlatformStatsTab_ChoosesDerivedInstances) {
     MaterialPlatformStatsTab other(bench.stats.diagnosed.nodes.env.allocator);
     REQUIRE(other.Start(
         {.stats = bench.stats.stats.Get(), .choice = &bench.stats.choice, .shaper = bench.shaper}));
-    bench.app.SetRoot(other.Content());
-    REQUIRE(bench.Frame() && other.SettingsButton()->Open());
+    REQUIRE(bench.ShowTab(other) && bench.Frame() && other.SettingsButton()->Open());
     root = other.SettingsButton()->MenuContent();
     CHECK(FindMenuRow(root, "Global Quality Settings") != nullptr);
     CHECK(FindMenuRow(root, "Ignore derived material instances") == nullptr);

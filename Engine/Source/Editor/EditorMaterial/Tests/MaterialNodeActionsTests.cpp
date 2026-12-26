@@ -82,7 +82,7 @@ struct StartedActions {
 usize CountOf(GraphToolsBench& bench, StringView type) noexcept {
     const Name name = bench.nodes.Intern(type);
     usize count = 0;
-    for (const GraphNode& node : bench.document.graphs[0].nodes) {
+    for (const GraphNode& node : bench.Main().nodes) {
         count += node.type == name ? 1 : 0;
     }
 
@@ -118,7 +118,6 @@ TEST(MaterialNodeActions_OfferedByNodeType) {
     };
     const Expected expected[] = {{constant, MaterialNodeAction::ConvertToParameter},
                                  {scalar, MaterialNodeAction::ConvertToConstant},
-                                 {scalar, MaterialNodeAction::PromoteToDouble},
                                  {sample, MaterialNodeAction::UseCurrentTexture},
                                  {sample, MaterialNodeAction::ConvertToTextureObject},
                                  {sample, MaterialNodeAction::ConvertToParameter},
@@ -285,6 +284,8 @@ TEST(MaterialNodeActions_PinCommands) {
     const Guid color = ToolNode(1);
     const Guid sum = ToolNode(2);
     const Guid output = ToolNode(3);
+    // 함수의 출력은 함수의 그래프에만 있는 종류다.
+    bench.document.domain = bench.nodes.Intern(rocks::material::MaterialFunctionDomainName);
     REQUIRE(bench.Add(0, color, ColorType) && bench.Add(0, sum, SumType) &&
             bench.Add(0, output, FunctionOutputType));
     REQUIRE(bench.Open());

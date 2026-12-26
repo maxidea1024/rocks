@@ -11,11 +11,13 @@
 // AssetDatabase 시험 공용 도구다(Docs/Design/AssetSystem 7.1절 — A2).
 namespace rocks::asset_database_test {
 
-// 시험 프로젝트 디렉터리다(현재 디렉터리 아래 `rocks-asset-database-<tag>-<pid>` — 끝나면 지운다).
+// 시험 프로젝트 디렉터리다(현재 디렉터리 아래 `rocks-asset-database-<tag>-<pid>-<번호>` — 끝나면
+// 지운다). 번호가 있어 한 시험이 같은 tag로 둘을 열 수 있다.
 struct TempProject {
     explicit TempProject(const char* tag) noexcept {
-        const int count = snprintf(root, sizeof(root), "rocks-asset-database-%s-%u", tag,
-                                   static_cast<unsigned>(platform::CurrentProcessId()));
+        static unsigned next = 0;
+        const int count = snprintf(root, sizeof(root), "rocks-asset-database-%s-%u-%u", tag,
+                                   static_cast<unsigned>(platform::CurrentProcessId()), next++);
         rootBytes = count > 0 ? static_cast<usize>(count) : 0;
         made = rootBytes != 0 && rootBytes < sizeof(root) &&
                platform::MakeDirectoryTree(platform::PhysicalFileSystem(), root, rootBytes);

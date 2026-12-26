@@ -118,6 +118,17 @@ struct GraphToolsBench {
             .IsOk();
     }
 
+    // 주 그래프다. Open이 그래프를 id의 차례로 놓으므로 번호는 접은 그래프가 있으면 0이 아니다.
+    const Graph& Main() const noexcept {
+        for (const Graph& graph : document.graphs) {
+            if (graph.id == NodeAssetsGraph) {
+                return graph;
+            }
+        }
+
+        return document.graphs[0];
+    }
+
     // id 노드에 종류에서 사라진 key 핀을 남긴다. 그 핀에 연결 하나를 이어야 문서가 맞다.
     bool Retain(Guid id, StringView key, PinDirection direction) noexcept {
         for (GraphNode& node : document.graphs[0].nodes) {
@@ -190,7 +201,7 @@ struct GraphToolsBench {
 
     // 주 그래프의 노드다(없으면 null).
     const GraphNode* Find(Guid id) const noexcept {
-        for (const GraphNode& node : document.graphs[0].nodes) {
+        for (const GraphNode& node : Main().nodes) {
             if (node.id == id) {
                 return &node;
             }
@@ -203,7 +214,7 @@ struct GraphToolsBench {
     bool HasWire(Guid from, StringView fromPin, Guid to, StringView toPin) noexcept {
         const Name output = nodes.Intern(fromPin);
         const Name input = nodes.Intern(toPin);
-        for (const GraphEdge& edge : document.graphs[0].edges) {
+        for (const GraphEdge& edge : Main().edges) {
             if (edge.fromNode == from && edge.fromPin == output && edge.toNode == to &&
                 edge.toPin == input) {
                 return true;
@@ -238,7 +249,7 @@ struct GraphToolsBench {
     }
 
     Span<const uint8> Stored(Guid id) const noexcept {
-        for (const GraphNode& node : document.graphs[0].nodes) {
+        for (const GraphNode& node : Main().nodes) {
             if (node.id == id) {
                 return node.properties.bytes.View();
             }

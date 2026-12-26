@@ -68,6 +68,7 @@ struct TryoutPreferencesFixture {
         REQUIRE(context);
         config = Move(context.Value());
         REQUIRE(config->Initialize());
+        REQUIRE(config->RegisterConsoleRegion(editor::TryoutSettingRegion));
         REQUIRE(config->RegisterSettings<TryoutPlaySettings>());
         REQUIRE(config->Sync());
     }

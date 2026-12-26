@@ -281,7 +281,7 @@ TEST(MaterialNodeConversion_KeepsWiresAndPlace) {
     const Guid sum = ToolNode(3);
     REQUIRE(bench.Add(0, constant, "Material.Constant4") &&
             bench.Add(0, mask, "Material.ComponentMask") && bench.Add(0, sum, SumType) &&
-            bench.Wire(0, constant, "Result", mask, "Input") &&
+            bench.Wire(0, constant, "RGBA", mask, "Input") &&
             bench.Wire(0, mask, "Result", sum, "A"));
     NodeLayout& place = bench.layout.graphs[0].nodes[0];
     place.position = {32, 48};
@@ -308,7 +308,7 @@ TEST(MaterialNodeConversion_KeepsWiresAndPlace) {
     // undo 하나로 모두 돌아온다.
     CHECK(bench.model->Undo().IsSuccess());
     CHECK(bench.Has(constant) && bench.Has(mask) && !bench.Has(parameter) &&
-          bench.HasWire(constant, "Result", mask, "Input"));
+          bench.HasWire(constant, "RGBA", mask, "Input"));
 }
 
 // 종류에서 사라진 핀에 이은 연결도 새 노드를 따라가고 그 핀이 남는다.
