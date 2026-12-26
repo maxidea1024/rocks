@@ -47,3 +47,4 @@
 - 개정 19(2026-12-27): UserInterface 머티리얼은 새 셰이더 대신 이미 쿠킹한 UI 셰이더로 그린다(7.3절). 용도를 켜지 않아도 되고 화면의 UI와 값이 같다.
 - 개정 20(2026-12-27): RT6a를 썼다. 정점 입력 `RenderTargetQuad`와 pass 타입 둘, 용도 이름, 판정(`RenderTargetDrawSupported`, `MaterialHasRenderTargetDrawPasses`, `quadReady`)이다. UI pass의 이름과 상수를 RenderBase로 옮겼다. Thin Translucent의 알파와 블렌드 상태를 정했다(7.2절).
 - 개정 21(2026-12-27): RT6a 리뷰 반영. 셰이더, 필터, 판정에 막는 결함은 없었다. Modulate도 65504에서 자른다(자르지 않으면 무한대 × 0이 NaN으로 남는다). 두 삼각형을 도는 방향을 맞췄다. 컴파일 시험은 물체 행의 값을 이 pass가 내보내는 핀에 잇고, 장면의 물체 행을 읽는 자리가 남지 않았는지 binding으로 본다. Thin Translucent의 더하는 색이 덮은 정도를 곱한 값임을 7.2절에 적었다.
+- 개정 22(2026-12-27): RT6b를 썼다. 줄(`RenderTargetDrawQueue`)과 요청(`RenderTargetDrawing`)은 WorldIntegration에, 막힌 번호(`RenderTargetDrawOrder`), 블렌드 표(`RenderTargetDrawBlend`), pass(`RendererTargetDraws.cpp`)는 Renderer에 있다. 아직 읽지 못한 대상은 받아 두고 기다린다. 에셋 머티리얼도 사본처럼 120 프레임 동안 렌더러에 남긴다. packet은 대상의 모양을 함께 싣는다. UI 머티리얼의 정점 배치와 noise의 이름, 샘플러를 RenderBase(`UiMaterialShaders.h`)로 옮겨 두 렌더러가 함께 쓴다.

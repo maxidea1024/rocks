@@ -1071,7 +1071,7 @@ void ScreenHost::ProcessNotices() noexcept {
     }
 
     if (scenes_ != nullptr) {
-        scenes_->DeliverTerrainGrassMaps(notices_.View());
+        scenes_->DeliverResults(notices_.View());
     }
 
     for (const render::RenderNotice& notice : notices_) {

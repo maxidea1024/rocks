@@ -15,6 +15,7 @@
 #include <RenderBase/ShaderResourceMap.h>
 #include <RenderBase/SharedConstantSlotMap.h>
 #include <RenderBase/SharedConstantSlotTable.h>
+#include <RenderBase/UiMaterialShaders.h>
 #include <RenderData/PostSettings.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RendererFramePacket.h>
@@ -105,6 +106,7 @@
 #include <Renderer/PostMotionBlurGpu.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
+#include <Renderer/RenderTargetDrawOrder.h>
 #include <ShaderCore/ShaderType.h>
 
 // 렌더러의 렌더 lane GPU 쪽이다(Docs/Design/Renderer 22.9.2절 RS0a2d, 23.5절 RS0b3). Renderer(CPU
@@ -909,6 +911,13 @@ public:
                                    Span<const RendererFramePacket> packets,
                                    Array<RenderHandle>& retired) noexcept;
 
+    // 이번 프레임의 render target 그리기 결과를 게시한다(Docs/Design/RenderTargetTexture 7.4절).
+    // PostEditorPickReadbacks와 같은 때에 부른다. packets의 모든 요청이 빈 blob의 통지를 꼭 하나
+    // 받는다(tag EncodeRenderTargetDrawTag). 장면을 기록하지 못했거나 그래프를 실행하지 못했으면
+    // NotReady다.
+    void PostTargetDrawResults(RenderLane& lane, bool executed,
+                               Span<const RendererFramePacket> packets) noexcept;
+
     // 마지막 AddScenePasses가 export한 view의 노출 텍스처(29.3절 — PostExposureFormat 1×1, 다음
     // 프레임의 이력, 시험 readback)다. 없으면 null이다.
     RenderHandle LatestExposure(RenderSceneId scene, ViewId view) const noexcept;
@@ -1547,17 +1556,17 @@ private:
         explicit SceneBuffers(Allocator& allocator) noexcept
             : replacedInstanceData(allocator), viewConstants(allocator),
               editorViewConstants(allocator), customDepthViewConstants(allocator),
-              terrainGrassViewConstants(allocator), translucentVelocityViewConstants(allocator),
-              shadowConstants(allocator), shadowViewConstants(allocator),
-              translucentShadowConstants(allocator), shadowCache(allocator),
-              voxelMaterialConstants(allocator), radiaViewConstants(allocator),
-              postMaterialConstants(allocator), postMaterialOverrides(allocator),
-              particleMaterialConstants(allocator), fogConstants(allocator),
-              skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
-              captureSkyLightConstants(allocator), dynamicGiSkyLightConstants(allocator),
-              volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
-              latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
-              cloudSkyAoSamplingConstants(allocator),
+              terrainGrassViewConstants(allocator), targetDrawViewConstants(allocator),
+              translucentVelocityViewConstants(allocator), shadowConstants(allocator),
+              shadowViewConstants(allocator), translucentShadowConstants(allocator),
+              shadowCache(allocator), voxelMaterialConstants(allocator),
+              radiaViewConstants(allocator), postMaterialConstants(allocator),
+              postMaterialOverrides(allocator), particleMaterialConstants(allocator),
+              fogConstants(allocator), skyAtmosphereConstants(allocator),
+              forwardSsrConstants(allocator), captureSkyLightConstants(allocator),
+              dynamicGiSkyLightConstants(allocator), volumetricCloudConstants(allocator),
+              volumetricCloudShadowConstants(allocator), latestVolumetricCloudShadow(allocator),
+              cloudShadowSamplingConstants(allocator), cloudSkyAoSamplingConstants(allocator),
               translucencyLightingVolumeConstants(allocator),
               translucencyVolumeMarkViewConstants(allocator),
               translucencyVolumeMarkConstants(allocator),
@@ -1610,6 +1619,9 @@ private:
         Array<UniquePtr<ConstantBlock>> customDepthViewConstants;
         // grass map 요청 순번마다 View 상수 블록이다(55.7절 TNR10).
         Array<UniquePtr<ConstantBlock>> terrainGrassViewConstants;
+        // render target 그리기 요청의 자리마다 View 블록 하나다(Docs/Design/RenderTargetTexture
+        // 7.2절).
+        Array<UniquePtr<ConstantBlock>> targetDrawViewConstants;
         // view 순번마다 MSAA view의 반투명 velocity pass(54.6절)가 쓰는 1표본 View 상수 블록이다.
         Array<UniquePtr<ConstantBlock>> translucentVelocityViewConstants;
         // 그림자 view 순번마다 ShadowDepth 상수 블록이다(26.6절).
@@ -2276,6 +2288,13 @@ private:
     // decal stage 수(GBuffer·DBuffer·Emissive·AO — 30.5절 RS7d2)다.
     static constexpr uint32 DecalPassCount = 4;
 
+    // UserInterface 머티리얼의 render target pass가 noise 시스템 텍스처를 묶는 자리다([noise][단계]
+    // — 셰이더가 읽지 않으면 NoMaterialBindingSlot).
+    struct TargetDrawNoiseSlots {
+        uint32 textures[UiMaterialNoiseCount][2] = {};
+        uint32 samplers[UiMaterialNoiseCount][2] = {};
+    };
+
     // 머티리얼 하나의 GPU 자원이다(23.5절).
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
@@ -2284,7 +2303,7 @@ private:
               velocity(allocator), shadow(allocator), wireframe(allocator), hitProxy(allocator),
               editorSelection(allocator), polyteCustomDepth(allocator), voxel(allocator),
               radia(allocator), frontLayer(allocator), terrainGrass(allocator),
-              translucent(allocator), translucentVolume(allocator),
+              targetDraw(allocator), translucent(allocator), translucentVolume(allocator),
               translucencyVolumeMark(allocator), translucentShadowDepth(allocator),
               distortion(allocator), water(allocator), waterGBuffer(allocator),
               decalGBuffer(allocator), decalDBuffer(allocator), decalEmissive(allocator),
@@ -2363,6 +2382,12 @@ private:
         // pass 아님)이다. 셰이더가 없으면 요청이 DependencyFailed를 받는다.
         MaterialPassShaders terrainGrass;
         bool hasTerrainGrass = false;
+        // render target에 그리는 pass(Docs/Design/RenderTargetTexture 7.3절 — Surface와
+        // UserInterface, quadReady인 머티리얼만)다. UserInterface는 장면 자원과 공유 상수를 읽지
+        // 않아 slotMap·resourceMap이 비어 있다.
+        MaterialPassShaders targetDraw;
+        TargetDrawNoiseSlots targetDrawNoise;
+        bool hasTargetDraw = false;
         bool frontLayerMissingReported = false;
         // 투명 pass(28.3절 — 투명 블렌드 머티리얼은 이것만 있다)다.
         MaterialPassShaders translucent;
@@ -2834,6 +2859,55 @@ private:
     void FailTerrainGrass(uint32 request, ErrorCode error) noexcept;
     // 게시하지 않은 결과를 버린다(handle은 retired로).
     void DropTerrainGrassResults(Array<RenderHandle>& retired) noexcept;
+
+    // render target 그리기다(Docs/Design/RenderTargetTexture 7장 — RendererTargetDraws.cpp).
+    //
+    // 한 장면 기록 동안 같은 값이다(AddScenePasses가 채운다).
+    struct TargetDrawFrame {
+        graphics::Device* device = nullptr;
+        RenderHandleTable* handles = nullptr;
+        RenderGraph* graph = nullptr;
+        PipelineCache* cache = nullptr;
+        SceneBuffers* buffers = nullptr;
+        Array<ImportedTexture>* importedTextures = nullptr;
+    };
+
+    struct TargetDrawResult {
+        uint64 number = 0;
+        ErrorCode error = ErrorCode::None;
+    };
+
+    // 이번 장면의 요청을 번호 순서로 그린다. parameters는 장면 자원을 채운 메시 pass 파라미터이고
+    // bufferReads는 그 가운데 pass가 읽는다고 선언할 view다. 그리지 못한 요청은 오류를 남긴다.
+    // NotReady인 요청 뒤의 것은 모두 NotReady다(순서 — 7.4절). 오류: 할당 실패.
+    Result<void> AddTargetDrawPasses(TargetDrawFrame& frame, const MeshPassParameters& parameters,
+                                     Span<const GraphBufferView> bufferReads) noexcept;
+    // 요청 하나의 pass를 넣는다. 오류는 요청의 결과다. index는 요청의 자리(View 블록)다.
+    Result<void> AddTargetMaterialPass(TargetDrawFrame& frame,
+                                       const RenderTargetDrawRequest& request, usize index,
+                                       const MeshPassParameters& parameters,
+                                       Span<const GraphBufferView> bufferReads) noexcept;
+    Result<void> AddTargetClearPasses(TargetDrawFrame& frame,
+                                      const RenderTargetDrawRequest& request) noexcept;
+    Result<void> AddTargetDrawMips(TargetDrawFrame& frame,
+                                   const RenderTargetDrawRequest& request) noexcept;
+    Result<GraphTexture> ImportTargetDrawTarget(TargetDrawFrame& frame,
+                                                const RenderTargetDrawRequest& request) noexcept;
+    // 요청을 그릴 머티리얼이다. 오류: NotReady(기다림), 그 밖은 그릴 수 없는 까닭(7.4절).
+    Result<MaterialGpu*> TargetDrawMaterialOf(TargetDrawFrame& frame,
+                                              const RenderTargetDrawRequest& request) noexcept;
+    Result<const SharedConstantBindings*> BindTargetDrawView(TargetDrawFrame& frame,
+                                                             const RenderTargetDrawRequest& request,
+                                                             usize index) noexcept;
+    Result<ConstantBlock*> TargetDrawViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    // 머티리얼의 render target pass를 연다. 실패하면 까닭(영어 — 로그)이다.
+    const char* PrepareTargetDrawPass(const RenderMaterial& material, uint32 textureCount,
+                                      MaterialGpu& entry) noexcept;
+    // UserInterface 셰이더(장면 자원이 없다)의 자리를 찾아 entry.targetDraw를 채운다.
+    Result<void> OpenUiMaterialPass(uint32 vertexEntry, uint32 pixelEntry, uint32 textureCount,
+                                    MaterialGpu& entry) noexcept;
+    // 이미 적은 결과의 오류를 바꾼다(그래프가 실행되는 동안 실패했거나 mip을 만들지 못했다).
+    void SetTargetDrawError(uint64 number, ErrorCode error) noexcept;
 
     // request 묶음의 지형 그리기를 만든다(그래프 arena — 직접 그리기, instance 1). 그리지 못한
     // 항목은 건너뛰고 outcome에 적는다(원인 로그는 한 번). 오류: 할당·그래프 기록 실패.
@@ -3912,6 +3986,11 @@ private:
     // PostTerrainGrassReadbacks가 게시하고 비운다.
     Array<TerrainGrassExport> terrainGrassResults_;
     uint64 terrainGrassResultsFrame_ = 0;
+    // 이번 프레임 AddScenePasses가 남긴 render target 그리기 결과와 그 프레임 번호다.
+    // PostTargetDrawResults가 게시하고 비운다.
+    Array<TargetDrawResult> targetDrawResults_;
+    uint64 targetDrawResultsFrame_ = 0;
+    RenderTargetDrawOrder targetDrawOrder_;
     // PostEditorPickReadbacks가 게시한 요청 번호다(재사용 — 거부 결과 고르기).
     Array<uint64> editorPickAnswered_;
     uint64 editorPickResultsFrame_ = 0;

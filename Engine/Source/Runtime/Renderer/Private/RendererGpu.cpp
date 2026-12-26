@@ -588,8 +588,9 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       aoRandom_(allocator), sparseVolumeTextureGpu_(allocator),
       sparseVolumeTextureUpdates_(allocator), outputTargetsWritten_(allocator),
       temporalUpscalerRetired_(allocator), editorPickResults_(allocator),
-      terrainGrassResults_(allocator), editorPickAnswered_(allocator), preintegratedGf_(allocator),
-      ltcTable_(allocator), subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
+      terrainGrassResults_(allocator), targetDrawResults_(allocator), targetDrawOrder_(allocator),
+      editorPickAnswered_(allocator), preintegratedGf_(allocator), ltcTable_(allocator),
+      subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator),
       lastFrameTerrainDraws_(allocator), distanceFields_(allocator),
@@ -2188,6 +2189,10 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
         block->Release(device);
     }
 
+    for (UniquePtr<ConstantBlock>& block : scene.targetDrawViewConstants) {
+        block->Release(device);
+    }
+
     for (UniquePtr<ConstantBlock>& block : scene.translucentVelocityViewConstants) {
         block->Release(device);
     }
@@ -3291,6 +3296,7 @@ void RendererGpu::RemoveScene(graphics::Device& device, RenderSceneId scene,
 
     // 줄이기만 하므로 실패하지 않는다.
     (void)decalSkipReports_.TryResize(kept);
+    targetDrawOrder_.Remove(scene);
     distanceFields_.RemoveScene(scene, retired);
     globalDistanceFields_.RemoveScene(scene, retired);
     radiaScenes_.RemoveScene(scene, retired);
@@ -5203,7 +5209,15 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     }
 
     // 메시 pass가 없는 영역이다.
-    const bool meshless = decal || lightFunction || volume || postProcess;
+    const bool meshless = decal || lightFunction || volume || postProcess ||
+                          found->traits.domain == MaterialDomain::UserInterface;
+
+    // render target에 그리는 pass(Docs/Design/RenderTargetTexture 7.3절)다.
+    if (found->quadReady) {
+        if (const char* reason = PrepareTargetDrawPass(*found, textureCount, *entry)) {
+            return fail(reason);
+        }
+    }
 
     // 메시 pass(투명·물·base·GBuffer·머티리얼 depth·그림자·voxel)를 meshInput으로 target에 연다.
     // 실패 원인 또는 nullptr이다.
@@ -6456,6 +6470,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         terrainGrassResultsFrame_ = renderer_->FrameNumber();
     }
 
+    if (targetDrawResultsFrame_ != renderer_->FrameNumber()) {
+        if (!targetDrawResults_.IsEmpty()) {
+            Log::Error(LogRenderer,
+                       "{Count} render target draw results were not posted (FinishFrame was not "
+                       "called after the graph); they are dropped",
+                       static_cast<uint64>(targetDrawResults_.Size()));
+            targetDrawResults_.Clear();
+        }
+
+        targetDrawResultsFrame_ = renderer_->FrameNumber();
+    }
+
     // view·묶음은 마지막 ApplyFrame 것이다(다른 장면의 버퍼에 쓰지 않게 장면을 맞춘다).
     SceneBuffers* found = FindScene(scene);
     if (!(renderer_->LastScene() == scene) || found == nullptr ||
@@ -7343,13 +7369,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     parameters->sceneResources.clothVertices.view = clothVerticesView;
-    // VoxelConeTracing voxel화(36.5절 VC2b — 화면 pass와 독립, 메시 버퍼 import를 같이 쓴다)다.
-    if (auto added = AddVoxelConeTracingPasses(device, handles, graph, cache, buffers, *renderScene,
-                                               *gpuScene, imported, importedTextures, retired);
-        !added) {
-        return added;
-    }
-
     // 머티리얼 noise LUT 시스템 텍스처(21.13절)다. 모든 메시 pass 파라미터(decal 포함)가 이
     // 구조체를 복사한다. 문맥 전이면 머티리얼을 그리지 않으므로 비워 둔다.
     if (!systemTextures_.perlinNoiseGradient.IsNull()) {
@@ -7363,6 +7382,26 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         parameters->systemTextures.perlinNoiseGradient.texture = gradient.Value();
         parameters->systemTextures.perlinNoise3D.texture = volume.Value();
+    }
+
+    // render target 그리기(Docs/Design/RenderTargetTexture 7.4절)다. 이 장면의 머티리얼이 결과를
+    // 같은 프레임에 읽도록 머티리얼을 그리는 첫 pass보다 앞에 둔다. view가 없어도 그린다.
+    if (!renderer_->TargetDraws().requests.IsEmpty()) {
+        TargetDrawFrame targetDraw{&device, &handles, &graph, &cache, &buffers, &importedTextures};
+        const GraphBufferView targetReads[] = {
+            instanceDataView.Value(), groupViews.groups,       groupViews.custom,
+            skinDataView.Value(),     terrainDataView.Value(), particleDataView.Value(),
+            morphDeltasView,          clothVerticesView,       instanceIndicesView.Value()};
+        if (auto added = AddTargetDrawPasses(targetDraw, *parameters, targetReads); !added) {
+            return added;
+        }
+    }
+
+    // VoxelConeTracing voxel화(36.5절 VC2b — 화면 pass와 독립, 메시 버퍼 import를 같이 쓴다)다.
+    if (auto added = AddVoxelConeTracingPasses(device, handles, graph, cache, buffers, *renderScene,
+                                               *gpuScene, imported, importedTextures, retired);
+        !added) {
+        return added;
     }
 
     // 메시 pass(그림자·capture 포함)가 인스턴스 묶음 버퍼 둘(55.4절)과 그 텍스처 둘을 읽는다고

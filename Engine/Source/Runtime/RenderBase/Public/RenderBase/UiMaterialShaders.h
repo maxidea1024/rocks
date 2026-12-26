@@ -1,7 +1,11 @@
 #pragma once
 
+#include <Base/Types.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/Vector4.h>
+#include <Core/Text/StringView.h>
+#include <Graphics/PipelineState.h>
+#include <GraphicsTypes/Sampler.h>
 #include <ShaderCore/ShaderType.h>
 
 // UserInterface 영역 머티리얼을 그리는 셰이더의 이름과 상수다(Docs/Design/RenderTargetTexture
@@ -63,5 +67,39 @@ struct UiMaterialConstants {
 inline constexpr uint32 UiMaterialConstantBytes = 96;
 static_assert(sizeof(UiMaterialConstants) == UiMaterialConstantBytes,
               "UiMaterialConstants must match UiMaterial.rsf");
+
+// UiMaterial.rsf UiMaterialInput의 정점 값(위치, 색, uv, material) 수다.
+inline constexpr uint32 UiMaterialAttributeCount = 4;
+
+// 정점 구조체 안 네 값의 자리(byte)로 정점 attribute를 만든다. 위치와 uv는 float2, 색과
+// material(로컬 uv xy, 요소의 픽셀 크기 zw)은 float4다.
+constexpr void MakeUiMaterialVertexAttributes(
+    uint32 position, uint32 color, uint32 uv, uint32 material,
+    graphics::VertexAttribute (&out)[UiMaterialAttributeCount]) noexcept {
+    out[0] = {0, graphics::VertexFormat::Float2, 0, position};
+    out[1] = {1, graphics::VertexFormat::Float4, 0, color};
+    out[2] = {2, graphics::VertexFormat::Float2, 0, uv};
+    out[3] = {3, graphics::VertexFormat::Float4, 0, material};
+}
+
+// noise 시스템 텍스처 수와 순서다(UiToolkit 41.17절 — 0 gradient 2D, 1 3D). 이름은
+// UiMaterialSupply.rsh의 선언과 같다.
+inline constexpr uint32 UiMaterialNoiseCount = 2;
+inline constexpr StringView UiMaterialNoiseTextureNames[UiMaterialNoiseCount] = {
+    StringView("uiMaterialPerlinNoiseGradient"), StringView("uiMaterialPerlinNoise3D")};
+inline constexpr StringView UiMaterialNoiseSamplerNames[UiMaterialNoiseCount] = {
+    StringView("uiMaterialPerlinNoiseGradientSampler"),
+    StringView("uiMaterialPerlinNoise3DSampler")};
+
+// noise 텍스처의 샘플러다(UE View: gradient 2D point, 3D bilinear, 둘 다 wrap, 이방성 없음).
+constexpr graphics::SamplerDesc UiMaterialNoiseSampler(uint32 noise) noexcept {
+    graphics::SamplerDesc desc;
+    desc.filter = noise == 0 ? graphics::Filter::Point : graphics::Filter::Bilinear;
+    desc.addressU = graphics::AddressMode::Wrap;
+    desc.addressV = graphics::AddressMode::Wrap;
+    desc.addressW = graphics::AddressMode::Wrap;
+    desc.maxAnisotropy = 1;
+    return desc;
+}
 
 } // namespace rocks::render

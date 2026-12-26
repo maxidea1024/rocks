@@ -1,10 +1,8 @@
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 
 #include <Core/Diagnostics/Log.h>
-#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Config/ConfigSnapshot.h>
-#include <Core/Time/GameClock.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Material/EngineMaterialIds.h>
 #include <Platform/Memory.h>
@@ -14,6 +12,7 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 #include "../RenderLodSettings.h"
+#include "SceneFrameTime.h"
 #include "SceneMeshRecord.h"
 
 namespace rocks {
@@ -2013,6 +2012,11 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         }
 
         packet.scene = world.SceneId();
+        if (auto built = world.RenderTargets().Drawing().Build(arena, packet); !built) {
+            ClearInFlight();
+            return built;
+        }
+
         if (auto built = world.BuildTerrainGrassMaps(arena, packet); !built) {
             ClearInFlight();
             return built;
@@ -2041,18 +2045,15 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
 
         World* host = world.GetWorldOrNull();
         if (views != nullptr && host != nullptr) {
-            // view 시간은 월드 시계다(Docs/Design/Renderer 23장 RS0b 송신 — UE UWorld::GetTime()).
-            // deltaTime은 UE DeltaTimeSeconds처럼 시간 배율을 곱한 delta이고 pause에도 흐른다(UE
-            // LevelTick.cpp — pause는 TimeSeconds만 멈춘다). 그래서 pause 중에도 자동 노출 적응이
-            // 이어진다. 공급 함수는 카메라 칸만 채우고, 시간을 고정하려는 시험만 덮어쓴다. 칸마다
-            // 같은 시간을 먼저 채운다(41.6b절 RS14b — World당 view 목록).
+            // 공급 함수는 카메라 칸만 채우고, 시간을 고정하려는 시험만 덮어쓴다. 칸마다 같은 시간을
+            // 먼저 채운다(41.6b절 RS14b — World당 view 목록).
             auto slots = arena.TryNewArray<render::ViewDesc>(RenderSceneMaxViewsPerWorld);
             if (!slots) {
                 ClearInFlight();
                 return Result<void>::Failure(slots.Error());
             }
 
-            const GameClock& clock = host->Clock();
+            const SceneFrameTime frameTime = MakeSceneFrameTime(*host);
             // 지형 view 강제 LOD(Renderer 45.2.9절 — UE GetViewLodOverride가 r.ForceLOD를 읽는다)는
             // render.force_lod다. UE처럼 음수는 모두 끔(−1)이다. CVar는 설정 문맥이 묶인
             // 스레드에서만 읽는다. 설정 문맥 없이 장면을 만드는 호스트(시험·도구)는 기본값(−1)이다.
@@ -2064,15 +2065,10 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
 
             for (render::ViewDesc& slot : slots.Value()) {
                 slot.forcedLod = forcedLod;
-                slot.time = static_cast<float>(clock.GameTimeSeconds());
-                slot.realTime = static_cast<float>(clock.UnscaledTimeSeconds());
-                // 프레임 시간 범위로 자른 값이다(UE DeltaTimeSeconds는 FixupDeltaSeconds를 거친다 —
-                // WorldSettings 3.4.5절).
-                slot.deltaTime = static_cast<float>(
-                    clock.ClampGameFrameSeconds(host->LastStep().unscaledDeltaSeconds) *
-                    clock.TimeScale());
-                slot.realDeltaTime =
-                    static_cast<float>(math::Max(host->LastStep().unscaledDeltaSeconds, 0.0));
+                slot.time = frameTime.time;
+                slot.realTime = frameTime.realTime;
+                slot.deltaTime = frameTime.deltaTime;
+                slot.realDeltaTime = frameTime.realDeltaTime;
                 slot.worldPaused = host->IsFramePaused();
             }
 

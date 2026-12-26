@@ -13,10 +13,11 @@ inline constexpr LogCategory LogRenderTargetScene{"WorldIntegration.RenderTarget
 } // namespace
 
 RenderTargetScene::RenderTargetScene(Allocator& allocator) noexcept
-    : store_(allocator), assets_(allocator), reads_(allocator) {
+    : store_(allocator), assets_(allocator), reads_(allocator), drawing_(allocator, *this) {
 }
 
 RenderTargetScene::~RenderTargetScene() noexcept {
+    drawing_.Detach(false);
     Detach();
 }
 
@@ -172,6 +173,16 @@ RenderTargetScene::FindShape(const RenderTargetRef& target) const noexcept {
                                 : Shape::Failure(ErrorCode::Unsupported);
 }
 
+Result<uint64> RenderTargetScene::DrawMaterial(const RenderTargetRef& target,
+                                               const SceneMaterialRef& material,
+                                               RenderTargetDrawDone done) noexcept {
+    return drawing_.Draw(target, material, Move(done));
+}
+
+void RenderTargetScene::CancelDraw(uint64 number) noexcept {
+    drawing_.Cancel(number);
+}
+
 Result<RenderTargetWriteTarget>
 RenderTargetScene::WriteTarget(const RenderTargetRef& target) noexcept {
     auto usable = CheckUsable(target);
@@ -186,6 +197,11 @@ Result<void> RenderTargetScene::Upload(const RenderTargetRef& target, uint32 mip
         return usable;
     }
 
+    // lane 작업은 packet보다 앞선다. 먼저 부른 그리기가 새 내용을 보게 된다.
+    if (drawing_.IsBusy()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     return textures_->UploadRenderTarget(target, mipLevel, region, sourceRowPitch, pixels);
 }
 
@@ -195,7 +211,8 @@ Result<void> RenderTargetScene::Clear(const RenderTargetRef& target,
         return usable;
     }
 
-    return textures_->ClearRenderTarget(target, color);
+    return drawing_.IsBusy() ? drawing_.Clear(target, color)
+                             : textures_->ClearRenderTarget(target, color);
 }
 
 Result<void> RenderTargetScene::FinishWrite(const RenderTargetRef& target,

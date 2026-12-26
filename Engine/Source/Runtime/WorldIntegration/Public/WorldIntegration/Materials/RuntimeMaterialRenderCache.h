@@ -223,6 +223,8 @@ private:
     Result<void> BuildCurrent(Entry& entry, const RuntimeMaterialStore::Record& record) noexcept;
     // 렌더러가 새 사본을 받았다 — 앞 사본을 놓을 목록에 넣는다.
     void RetireAccepted(Entry& entry) noexcept;
+    // 쓸 수 없는 cell.wanted를 로그로 알려야 하는가다(같은 문제를 이미 알렸으면 거짓).
+    bool ReportsTexture(const Entry& entry, const Layout& layout, const Cell& cell) const noexcept;
     void ReportIgnored(Entry& entry, const RuntimeMaterialValue& value, ErrorCode error) noexcept;
     Result<void> Hold(const RuntimeMaterialTexture& texture) noexcept;
     void Drop(const RuntimeMaterialTexture& texture) noexcept;

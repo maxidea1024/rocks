@@ -314,17 +314,64 @@ Result<void> RuntimeMaterialStore::CopyValues(RuntimeMaterialId from,
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (source == target) {
-        return Result<void>::Success();
+    return source == target ? Result<void>::Success() : ReplaceValues(*source, *target, false);
+}
+
+Result<void> RuntimeMaterialStore::CaptureValues(RuntimeMaterialId from,
+                                                 RuntimeMaterialId to) noexcept {
+    const Record* source = Find(from);
+    Record* target = FindRecord(to);
+    if (source == nullptr || target == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    if (source == target) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto replaced = ReplaceValues(*source, *target, true); !replaced) {
+        return replaced;
+    }
+
+    // 원본의 원본을 따라간다. 사본을 다시 담아도 알림은 한 자리에 모인다.
+    const RuntimeMaterialId origin = source->source.IsNull() ? from : source->source;
+    if (target->source != origin) {
+        target->source = origin;
+        target->reported.Clear();
+    }
+
+    return Result<void>::Success();
+}
+
+bool RuntimeMaterialStore::NoteReported(RuntimeMaterialId id, uint64 problem) const noexcept {
+    const Record* record = Find(id);
+    if (record == nullptr) {
+        return true;
+    }
+
+    if (const Record* origin = Find(record->source)) {
+        record = origin;
+    }
+
+    for (const uint64 known : record->reported) {
+        if (known == problem) {
+            return false;
+        }
+    }
+
+    (void)record->reported.TryPushBack(problem);
+    return true;
+}
+
+Result<void> RuntimeMaterialStore::ReplaceValues(const Record& source, Record& target,
+                                                 bool keepsSerials) noexcept {
     Array<RuntimeMaterialValue> values(allocator_);
-    if (auto reserved = values.TryEnsureCapacity(source->values.Size()); !reserved) {
+    if (auto reserved = values.TryEnsureCapacity(source.values.Size()); !reserved) {
         return reserved;
     }
 
-    uint32 serial = target->nextSerial;
-    for (const RuntimeMaterialValue& value : source->values) {
+    uint32 serial = target.nextSerial;
+    for (const RuntimeMaterialValue& value : source.values) {
         RuntimeMaterialValue copy(allocator_);
         if (auto copied = CopyRuntimeParameterKey(value.key, copy.key); !copied) {
             return copied;
@@ -336,7 +383,7 @@ Result<void> RuntimeMaterialStore::CopyValues(RuntimeMaterialId from,
         platform::MemoryCopy(copy.numbers, value.numbers, sizeof(copy.numbers));
         copy.texture = value.texture;
         copy.optional = value.optional;
-        copy.serial = serial++;
+        copy.serial = keepsSerials ? value.serial : serial++;
         (void)values.TryPushBack(Move(copy));
     }
 
@@ -350,10 +397,10 @@ Result<void> RuntimeMaterialStore::CopyValues(RuntimeMaterialId from,
         }
     }
 
-    DropTextureUses(target->values);
-    target->values = Move(values);
-    target->nextSerial = serial;
-    NoteRuntimeValueChange(*target, true);
+    DropTextureUses(target.values);
+    target.values = Move(values);
+    target.nextSerial = keepsSerials ? source.nextSerial : serial;
+    NoteRuntimeValueChange(target, true);
     return Result<void>::Success();
 }
 

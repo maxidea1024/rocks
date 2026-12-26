@@ -339,17 +339,18 @@ public:
     // lane 마커를 단다.
     void Commit(bool accepted) noexcept;
 
-    // --- 지형 grass map(Renderer 55.7절 TNR10) ---
+    // --- 렌더러의 결과(지형 grass map — Renderer 55.7절 TNR10, render target 그리기) ---
     // 이 프로세스에서 겹치지 않는 요청 번호다(0은 주지 않는다). 연결을 다시 만들어도 lane에 남은 옛
     // 통지와 섞이지 않는다.
     static uint32 NextTerrainGrassMapRequest() noexcept;
-    // 거둔 통지 가운데 grass map의 결과를 가져와 그것을 요청한 월드에 넘긴다. 호스트가 lane의
-    // 통지를 거둔 뒤 프레임마다 한 번 부른다(다른 통지는 보지 않는다).
+    // 거둔 통지 가운데 grass map과 render target 그리기(Docs/Design/RenderTargetTexture 7.4절)의
+    // 결과를 가져와 그것을 요청한 월드에 넘기고, 끝난 그리기의 done을 부른다. 호스트가 lane의
+    // 통지를 거둔 뒤 프레임마다 한 번 부른다(다른 통지는 보지 않는다). 통지가 없어도 부른다.
     //
     // 사용 예(호스트 — 게임 lane, 프레임 처음):
     //   lane.Notices().TakeAll(notices);
-    //   connection.DeliverTerrainGrassMaps(notices.View());
-    void DeliverTerrainGrassMaps(Span<const render::RenderNotice> notices) noexcept;
+    //   connection.DeliverResults(notices.View());
+    void DeliverResults(Span<const render::RenderNotice> notices) noexcept;
 
     uint32 WorldCount() const noexcept {
         return static_cast<uint32>(worlds_.Size());
@@ -680,6 +681,9 @@ private:
     // 준비된 새 판을 보이는 판으로 바꾸고, 다시 보낼 머티리얼·광원·SVT에 표시를 남긴다(BuildFrame
     // 시작 — 월드 Prepare 전).
     void PublishRefreshed() noexcept;
+    // render target 그리기 하나의 결과를 그 World에 넘기고 lane의 자리를 비운다.
+    void DeliverTargetDraw(const render::RenderNotice& notice, uint64 number,
+                           ErrorCode error) noexcept;
     // info의 텍스처가 모두 저장한 내용 그대로 보이는가다(CheckMaterialIsLatest의 텍스처 몫). info는
     // Ready다. 오류: 읽거나 올리는 중이면 NotReady, 실패한 텍스처나 읽지 못하는 칸이 있으면
     // DependencyFailed.
@@ -731,7 +735,7 @@ private:
     Array<render::RenderSceneId> removedScenes_;
     // PublishRefreshed가 다시 쓰는 목록이다.
     RenderResourceSwap swap_;
-    // DeliverTerrainGrassMaps가 본, lane이 메모리 부족으로 버린 통지 수다.
+    // DeliverResults가 본, lane이 메모리 부족으로 버린 통지 수다.
     uint64 noticesDropped_ = 0;
     // 이번 PublishRefreshed에서 셰이더 묶음을 기다리느라 미룬 새 판이 있다.
     bool nextWaitsForShaders_ = false;

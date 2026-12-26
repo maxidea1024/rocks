@@ -55,6 +55,10 @@ Result<uint32> FindRuntimeParameter(const MaterialRenderInfo& parent,
                : material::FindMaterialParameter(parent.desc->parameters, parameter.name);
 }
 
+// 이미 알린 문제(RuntimeMaterialStore::NoteReported) 가운데 텍스처의 것이다. 나머지는 값의
+// 번호(32 bit)다.
+constexpr uint64 TextureProblemBit = 1ull << 63;
+
 } // namespace
 
 // 렌더러가 빌리는 값 사본 하나다. 만든 뒤 바뀌지 않는다.
@@ -118,7 +122,7 @@ struct RuntimeMaterialRenderCache::Layout {
 
 struct RuntimeMaterialRenderCache::Entry {
     Entry(Allocator& allocator, RuntimeMaterialId ownId, AssetId parentAsset) noexcept
-        : id(ownId), parent(parentAsset), layout(allocator), reported(allocator) {
+        : id(ownId), parent(parentAsset), layout(allocator) {
     }
 
     RuntimeMaterialId id;
@@ -134,8 +138,6 @@ struct RuntimeMaterialRenderCache::Entry {
     UniquePtr<Layout> kept;
     // kept 배치로 만든, 아직 보내지 않은 사본이다.
     UniquePtr<Snapshot> held;
-    // 문제를 알린 값의 번호다(RuntimeMaterialValue::serial).
-    Array<uint32> reported;
     // 보이는 삽입 텍스처의 내용이 바뀐 번호다(RenderMaterialDesc::textureContentRevision).
     uint64 textureContentRevision = 0;
     // 지금 사본이 옛 판을 빌린다(새 판으로 다시 만들어야 한다).
@@ -818,15 +820,11 @@ RuntimeMaterialRenderCache::AppliedValue(RuntimeMaterialId id,
 
 void RuntimeMaterialRenderCache::ReportIgnored(Entry& entry, const RuntimeMaterialValue& value,
                                                ErrorCode error) noexcept {
-    for (const uint32 serial : entry.reported) {
-        if (serial == value.serial) {
-            return;
-        }
+    const AttachedStore* attached = StoreOf(entry.id);
+    if (attached != nullptr && !attached->store->NoteReported(entry.id, value.serial)) {
+        return;
     }
 
-    // 기억하지 못하면 되풀이해 알릴 뿐이다.
-    (void)entry.reported.TryPushBack(value.serial);
-    const AttachedStore* attached = StoreOf(entry.id);
     const Name name = value.name;
     if (attached != nullptr && attached->names != nullptr && !value.byKey) {
         if (auto lease = attached->names->Acquire(name)) {
@@ -844,6 +842,25 @@ void RuntimeMaterialRenderCache::ReportIgnored(Entry& entry, const RuntimeMateri
                  entry.parent, value.byKey ? value.key.parameterId.high : name.domain,
                  value.byKey ? value.key.parameterId.low : name.id, value.byKey ? "key" : "name",
                  ErrorCodeName(error));
+}
+
+bool RuntimeMaterialRenderCache::ReportsTexture(const Entry& entry, const Layout& layout,
+                                                const Cell& cell) const noexcept {
+    if (layout.kept) {
+        return false;
+    }
+
+    // 그릴 때마다 값을 다시 담는 사본은 같은 텍스처를 되풀이해 거절한다. 원본의 것으로 한 번만
+    // 알린다.
+    const AttachedStore* attached = StoreOf(entry.id);
+    const RuntimeMaterialStore::Record* record =
+        attached != nullptr ? attached->store->Find(entry.id) : nullptr;
+    if (record == nullptr || record->source.IsNull()) {
+        return true;
+    }
+
+    return attached->store->NoteReported(
+        entry.id, TextureProblemBit | Hash<RenderTargetRef>{}(cell.wanted.Cached()));
 }
 
 void RuntimeMaterialRenderCache::SyncCells(Layout& layout,
@@ -896,7 +913,7 @@ bool RuntimeMaterialRenderCache::ResolveCell(const Entry& entry, Layout& layout,
             }
 
             cell.rejected = true;
-            if (!layout.kept) {
+            if (ReportsTexture(entry, layout, cell)) {
                 Log::Warning(LogRuntimeMaterial,
                              "Runtime material of {Asset} could not request texture {Texture}: "
                              "{Error}; it is not drawn",
@@ -925,7 +942,7 @@ bool RuntimeMaterialRenderCache::ResolveCell(const Entry& entry, Layout& layout,
 
         if (!found || info.handle.IsNull() || info.state == TextureRenderState::Failed) {
             cell.rejected = true;
-            if (!layout.kept) {
+            if (ReportsTexture(entry, layout, cell)) {
                 Log::Warning(LogRuntimeMaterial,
                              "Runtime material of {Asset} cannot use texture {Texture} ({State}, "
                              "{Error}); it is not drawn",
@@ -939,11 +956,14 @@ bool RuntimeMaterialRenderCache::ResolveCell(const Entry& entry, Layout& layout,
 
         if (!ReadsAsFloat(info)) {
             cell.rejected = true;
-            Log::Error(LogRuntimeMaterial,
-                       "Runtime material of {Asset} cannot sample texture {Texture}: it is a "
-                       "render target with the integer format {Format}; the previous texture "
-                       "stays",
-                       entry.parent, cached, graphics::PixelFormatName(info.format));
+            if (ReportsTexture(entry, layout, cell)) {
+                Log::Error(LogRuntimeMaterial,
+                           "Runtime material of {Asset} cannot sample texture {Texture}: it is a "
+                           "render target with the integer format {Format}; the previous texture "
+                           "stays",
+                           entry.parent, cached, graphics::PixelFormatName(info.format));
+            }
+
             return false;
         }
 
@@ -958,7 +978,7 @@ bool RuntimeMaterialRenderCache::ResolveCell(const Entry& entry, Layout& layout,
     // 없음(null)은 렌더러의 기본 텍스처라 차원을 보지 않는다.
     if (!cell.wanted.IsNull() && !RuntimeTextureFits(cell.kind, dimension)) {
         cell.rejected = true;
-        if (!layout.kept) {
+        if (ReportsTexture(entry, layout, cell)) {
             Log::Error(LogRuntimeMaterial,
                        "Runtime material of {Asset} cannot use texture {Texture}: its dimension "
                        "{Dimension} does not match the shader texture kind {Kind}; it is not drawn",
@@ -1008,7 +1028,7 @@ RuntimeMaterialRenderCache::MakeSnapshot(Entry& entry, const Layout& layout,
     const usize total = base + layout.cells.Size();
     if (!snapshot.textures.TryResize(total) || !snapshot.textureExtents.TryResize(total) ||
         !snapshot.textureAssets.TryResize(total) || !snapshot.textureErrors.TryResize(total) ||
-        !snapshot.renderTargets.TryEnsureCapacity(layout.cells.Size()) ||
+        !snapshot.renderTargets.TryResize(total) ||
         !snapshot.held.TryEnsureCapacity(layout.cells.Size())) {
         return Made::Failure(ErrorCode::OutOfMemory);
     }
@@ -1073,12 +1093,10 @@ RuntimeMaterialRenderCache::MakeSnapshot(Entry& entry, const Layout& layout,
             snapshot.textures[slot] = cell.shownRef;
             snapshot.textureExtents[slot] = cell.shownExtent;
             snapshot.textureAssets[slot] = cell.shown.asset;
+            snapshot.renderTargets[slot] = cell.shown.renderTarget;
             held = Hold(cell.shown);
             if (held) {
                 (void)snapshot.held.TryPushBack(cell.shown);
-                if (!cell.shown.renderTarget.IsNull()) {
-                    (void)snapshot.renderTargets.TryPushBack(cell.shown.renderTarget);
-                }
             }
         }
     }

@@ -4,6 +4,7 @@
 
 ## 20. 개정 이력
 
+- 개정 761(2026-12-27): 머티리얼을 render target에 그리는 pass(`RendererTargetDraws.cpp`, [RenderTargetTexture 7장](../RenderTargetTexture/04-DrawMaterial.ko.md)). 장면의 그래프에서 voxel 만들기와 view보다 먼저 그린다. 그래서 noise 시스템 텍스처의 import를 cone tracing 앞으로 옮겼다. 결과는 `RendererLaneScenes::FinishFrame`이 요청마다 통지 하나로 돌려준다.
 - 개정 760(2026-12-26): self-test의 화면 비교(engine host: world screen)가 Vulkan 장치 손실을 [NOT RUN]으로 감추던 것을 고쳤다. 자식 로그에 장치를 만든 줄이 있으면 그 뒤의 실패는 [FAIL]이고 자식 로그를 함께 찍는다. 장치를 만들지 못했을 때만 [NOT RUN]이다.
 - 개정 759(2026-12-26): 지형 브랜치의 인스턴스 묶음·스플라인 메시와 라이트맵(RS7e1)을 합쳤다(30.6.3절). 라이트맵 행은 인스턴스 행 바로 다음 행이고, 있다는 것은 인스턴스 표지 `GpuSceneInstanceFlagLightmap`(64)으로 안다. 항목 9번의 w는 묶음과 스플라인의 연결만 담는다. 휘어서 굽는 스플라인 메시도 라이트맵을 가진다(`CanHaveLightmap`, `HasLightmapPolicy`). 인스턴스 묶음은 가지지 않는다.
 - 개정 758(2026-12-26): `SceneChangeList::terrainPolyteUpdates`(지형 component를 대신 그리는 메시만 바꾼다)와 에디터 view의 `editorTerrain`(집기와 선택 외곽선의 지형 행)을 더했다(45.2.13절, 지형 16.6·16.7절).

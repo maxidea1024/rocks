@@ -28,7 +28,8 @@ constexpr SlotHandle ShellTestViewSlot{0, 1};
 constexpr float ShellTestFogDensity = 2.0e-3f;
 
 // 프레임에 실을 일이 있는가다: 장면 제거, view가 있는 packet, 바뀜이 있는 packet(37.13절 4), 지형
-// grass map 요청이 있는 packet(Renderer 55.7절 — view가 없어도 그린다).
+// grass map(Renderer 55.7절)이나 render target 그리기(RenderTargetTexture 7.4절) 요청이 있는
+// packet(view가 없어도 그린다).
 bool CarriesSceneWork(Span<const render::RendererFramePacket> packets,
                       Span<const render::RenderSceneId> removed) noexcept {
     if (!removed.IsEmpty()) {
@@ -37,7 +38,7 @@ bool CarriesSceneWork(Span<const render::RendererFramePacket> packets,
 
     for (const render::RendererFramePacket& packet : packets) {
         if (!packet.views.IsEmpty() || !packet.terrainGrassMaps.IsEmpty() ||
-            render::HasSceneChanges(packet.changes)) {
+            !packet.targetDraws.requests.IsEmpty() || render::HasSceneChanges(packet.changes)) {
             return true;
         }
     }
@@ -417,7 +418,7 @@ void ShellSceneRendering::UpdateConnection() noexcept {
 
     (void)textures_->HandleNotices(notices_.View());
     (void)caches_->HandleNotices(notices_.View());
-    connection_->DeliverTerrainGrassMaps(notices_.View());
+    connection_->DeliverResults(notices_.View());
     (void)textures_->Update();
     caches_->Update();
     connection_->Update();

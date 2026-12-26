@@ -27,9 +27,6 @@ constexpr LogCategory LogUiLaneMaterialDraw{"UiRender"};
 constexpr uint8 WhitePixel[] = {255, 255, 255, 255};
 constexpr uint32 WhiteTextureSize = 1;
 
-// UiMaterial.rsf UiMaterialInput 정점 attribute 수다(위치·색·uv·material).
-constexpr uint32 UiMaterialAttributeCount = 4;
-
 // UI 머티리얼 공유 샘플러 고정 desc다(Wrap·Clamp, 선형, 명시 이방성 1 — 2D라 장치 기본 이방성을
 // 쓰지 않는다, Docs/Design/Renderer 33.2절).
 graphics::SamplerDesc SharedSamplerDesc(graphics::AddressMode address) noexcept {
@@ -38,22 +35,6 @@ graphics::SamplerDesc SharedSamplerDesc(graphics::AddressMode address) noexcept 
     desc.addressU = address;
     desc.addressV = address;
     desc.addressW = address;
-    desc.maxAnisotropy = 1;
-    return desc;
-}
-
-// noise 시스템 텍스처 샘플러 filter다(UiMaterialNoiseTextureNames 순 — 41.17절 5항, UE View:
-// gradient 2D point, 3D bilinear).
-constexpr graphics::Filter NoiseFilters[detail::UiMaterialNoiseCount] = {
-    graphics::Filter::Point, graphics::Filter::Bilinear};
-
-// noise 시스템 텍스처 샘플러 desc다(wrap, 이방성 없음).
-graphics::SamplerDesc NoiseSamplerDesc(uint32 noise) noexcept {
-    graphics::SamplerDesc desc;
-    desc.filter = NoiseFilters[noise];
-    desc.addressU = graphics::AddressMode::Wrap;
-    desc.addressV = graphics::AddressMode::Wrap;
-    desc.addressW = graphics::AddressMode::Wrap;
     desc.maxAnisotropy = 1;
     return desc;
 }
@@ -121,7 +102,7 @@ bool RecordUiMaterialDraw(graphics::CommandContext& commands, const UiMaterialBi
 
         for (uint32 noise = 0; noise < UiMaterialNoiseCount; ++noise) {
             const uint32 slot = binding.noiseSamplerSlots[noise][stage];
-            const graphics::SamplerDesc desc = NoiseSamplerDesc(noise);
+            const graphics::SamplerDesc desc = render::UiMaterialNoiseSampler(noise);
             if (slot != NoUiMaterialSlot &&
                 !commands.SetSampler(UiMaterialStages[stage], slot, &desc)) {
                 bound = false;
@@ -661,11 +642,10 @@ UiLaneRenderer::PrepareMaterialPipeline(graphics::Device& device, const UiMateri
 
     // 셰이더 attribute 순서(0 위치·1 색·2 uv·3 material)에 의미마다 offsetof를 준다 — 메모리 순서는
     // 위치·uv·색·material이다(41.11절 10항).
-    const graphics::VertexAttribute attributes[UiMaterialAttributeCount] = {
-        {0, graphics::VertexFormat::Float2, 0, offsetof(DrawVertex, position)},
-        {1, graphics::VertexFormat::Float4, 0, offsetof(DrawVertex, color)},
-        {2, graphics::VertexFormat::Float2, 0, offsetof(DrawVertex, uv)},
-        {3, graphics::VertexFormat::Float4, 0, offsetof(DrawVertex, material)}};
+    graphics::VertexAttribute attributes[render::UiMaterialAttributeCount];
+    render::MakeUiMaterialVertexAttributes(offsetof(DrawVertex, position),
+                                           offsetof(DrawVertex, color), offsetof(DrawVertex, uv),
+                                           offsetof(DrawVertex, material), attributes);
     const graphics::VertexStream streams[] = {
         {sizeof(DrawVertex), graphics::VertexStepRate::Vertex}};
     graphics::PipelineDesc desc;

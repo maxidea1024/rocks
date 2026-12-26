@@ -46,6 +46,10 @@ struct RenderTargetWriteTarget {
     // 배열의 층 수, cube의 면 수(6)다(그 밖은 1).
     uint32 slices = 1;
     uint32 mips = 1;
+    // 정수 형식이다. 머티리얼로 그리거나 float 텍스처로 읽지 못한다.
+    bool isInteger = false;
+    // 이 장치가 이 형식에 블렌드하며 그릴 수 있다.
+    bool supportsBlend = false;
     // compute가 쓸 수 있는가다. 거짓인데 UAV로 쓰려고 하면 쓰는 쪽이 Unsupported로 끝낸다.
     bool supportsStorage = false;
     // 이 GPU 텍스처의 번호다. 앞서 받은 값과 다르면 새 텍스처이고 내용은 clear 색이다.

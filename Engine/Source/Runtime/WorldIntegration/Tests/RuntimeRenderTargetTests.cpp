@@ -710,8 +710,19 @@ TEST(WorldIntegration_RuntimeRenderTargetMaterialFollowsShape) {
     REQUIRE(info().desc != nullptr);
     // 칸의 원하는 값, 보이는 값과 사본이 저마다 잡는다.
     CHECK(isShown() && resources.Find(id)->users > 0);
-    REQUIRE(info().renderTargets.Size() == 1);
-    CHECK(info().renderTargets[0] == id);
+    // 칸은 desc.textures와 나란하다. 이 render target을 읽는 칸은 하나다.
+    const auto cellsReading = [&]() noexcept {
+        const MaterialRenderInfo shown = info();
+        CHECK(shown.renderTargets.Size() == shown.desc->textures.Size());
+        uint32 count = 0;
+        for (const RuntimeRenderTargetId target : shown.renderTargets) {
+            count += target == id ? 1u : 0u;
+        }
+
+        return count;
+    };
+    REQUIRE(cellsReading() == 1);
+    CHECK(info().renderTargets[info().desc->parameters[WeightsParameter].texture] == id);
     cache.MarkSent(material.Value());
 
     const auto publish = [&]() noexcept {
@@ -738,7 +749,7 @@ TEST(WorldIntegration_RuntimeRenderTargetMaterialFollowsShape) {
     publish();
     CHECK(info().desc->parameters[WeightsParameter].texture == 0);
     // 다시 쓸 수 있게 되면 알아채도록 칸이 계속 잡는다.
-    CHECK(info().renderTargets.IsEmpty() && resources.Find(id)->users > 0);
+    CHECK(cellsReading() == 0 && resources.Find(id)->users > 0);
     CHECK(cache.CheckLatest(material.Value()).Error() == ErrorCode::DependencyFailed);
     cache.MarkSent(material.Value());
 

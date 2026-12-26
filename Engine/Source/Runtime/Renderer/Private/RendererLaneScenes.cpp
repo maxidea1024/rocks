@@ -191,6 +191,7 @@ void RendererLaneScenes::FinishFrame(RenderLane& lane, bool executed,
     packetsApplied_ = false;
     gpu_.PostEditorPickReadbacks(lane, executed, packets, retired);
     gpu_.PostTerrainGrassReadbacks(lane, executed, packets, retired);
+    gpu_.PostTargetDrawResults(lane, executed, packets);
 }
 
 void RendererLaneScenes::RegisterPluginUpscalers(graphics::Device& device) noexcept {

@@ -461,6 +461,9 @@ TextureRenderCache::WriteTarget(const RenderTargetRef& texture) noexcept {
     target.depth = info.depth;
     target.slices = info.slices;
     target.mips = info.mips;
+    target.isInteger = IsIntegerRenderTargetFormat(version.Value()->target.format);
+    target.supportsBlend = graphics::HasPixelFormatCaps(
+        device_.GetPixelFormatCaps(desc.Value().format), graphics::PixelFormatCaps::Blendable);
     target.supportsStorage = info.supportsStorage;
     target.version = version.Value()->serial;
     target.isWritten = version.Value()->written;

@@ -157,6 +157,8 @@ Result<void> RenderSceneSubsystem::Initialize(World& world) noexcept {
 }
 
 void RenderSceneSubsystem::Deinitialize(World& world) noexcept {
+    // World를 닫는 중이라 남은 그리기의 done을 부르지 않는다.
+    renderTargets_.Drawing().Detach(false);
     (void)AttachConnection(nullptr);
     ClearWorldScenes(world);
 }
@@ -213,6 +215,7 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
         }
 
         staticLighting_.Clear(*connection_);
+        renderTargets_.Drawing().Detach(true);
 
         connection_->RemoveWorld(*this);
         connection_ = nullptr;
@@ -252,6 +255,7 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
     }
 
     connection_ = connection;
+    renderTargets_.Drawing().Attach(*connection, runtimeMaterials_, world_);
     ++connectionSerial_;
     scene_ = added.Value();
     defaultSent_ = false;
@@ -2004,6 +2008,7 @@ Result<bool> RenderSceneSubsystem::BuildClothUpdate(FrameArena& arena, Primitive
 }
 
 void RenderSceneSubsystem::Commit(bool accepted) noexcept {
+    renderTargets_.Drawing().Commit(accepted);
     for (Primitive& primitive : primitives_) {
         if (accepted && primitive.addInFlight) {
             primitive.addSent = true;
