@@ -14,6 +14,7 @@
 #include <Renderer/LocalFogVolume.h>
 #include <Renderer/ParticleDrawSettings.h>
 #include <Renderer/PolyteSettings.h>
+#include <Renderer/RaySceneSettings.h>
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/ReflectionCapture.h>
 #include <Renderer/RenderLightTable.h>
@@ -107,6 +108,8 @@ struct RendererSystemSettings {
     PolyteSettings polyte;
     // render.radia.*다(37.5f절).
     RadiaSettings radia;
+    // render.ray_scene.*다(Docs/Design/RayScene 4.5절).
+    RaySceneSettings rayScene;
     // render.graph.transient_aliasing(UE r.RDG.TransientAllocator)이다. 그래프를 만드는 쪽이
     // GraphResourcePool::SetTransientAliasing으로 넘긴다.
     bool transientAliasing = true;

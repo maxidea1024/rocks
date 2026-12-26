@@ -25,6 +25,7 @@
 #include "RadiaTranslucencyShaderTypeDescs.h"
 #include "RadiaWorldProbeShaderTypeDescs.h"
 #include "RadiaShaderTypeDescs.h"
+#include "RaySceneShaderTypeDescs.h"
 #include "RoughRefractionShaderTypeDescs.h"
 #include "SuperResolutionShaderTypeDescs.h"
 
@@ -3686,6 +3687,11 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &distance_field_trace::VisualizeGlobalComputeDesc,
     &distance_field_trace::VisualizeMeshComputeDesc,
     &distance_field_trace::VisualizeApplyPixelDesc,
+    // 광선 추적 장면을 만들고 대조하고 그리는 CS 넷이다(Docs/Design/RayScene 4장).
+    &ray_scene::TriangleBuildComputeDesc,
+    &ray_scene::InstanceFillComputeDesc,
+    &ray_scene::TraceSampleComputeDesc,
+    &ray_scene::VisualizeComputeDesc,
     // Radia 장면 표의 대조와 카드 배치 시각화(37.5f절 RD3b2)다.
     &radia::SceneSampleComputeDesc,
     &radia::CardPlacementVertexDesc,

@@ -106,6 +106,21 @@ enum class DistanceFieldVisualization : uint8 {
 inline constexpr uint8 LastDistanceFieldVisualization =
     static_cast<uint8>(DistanceFieldVisualization::Global);
 
+// 광선 추적 장면의 시각화다(Docs/Design/RayScene 4.6절). 카메라 광선이 맞은 자리의 값으로 장면 색을
+// 덮는다.
+enum class RaySceneVisualization : uint8 {
+    None = 0,
+    // 맞은 삼각형의 법선이다.
+    Normals = 1,
+    // 인스턴스마다, 삼각형마다의 색이다.
+    Instances = 2,
+    Triangles = 3,
+    Distance = 4,
+    // 구획의 종류다: 불투명 회색, 마스크 초록, 반투명 파랑. 뒷면은 빨강을 섞는다.
+    Masks = 5
+};
+inline constexpr uint8 LastRaySceneVisualization = static_cast<uint8>(RaySceneVisualization::Masks);
+
 // Radia 시각화다(Renderer 37.5f절 4.3·37.5j절 5 — UE r.Lumen.Visualize). CardPlacement는 메시마다
 // 놓은 surface cache 카드의 상자를 장면 위에 그린다. 나머지는 카메라 광선이 거리장에서 맞은 자리를
 // surface cache에서 읽어 장면 색을 덮는다.
@@ -388,6 +403,10 @@ struct ViewDesc {
     // 장면 색을 거리장 그림으로 덮는다(Renderer 37.5d절 RD2c — 에디터 보기 메뉴·시험). 켜면 필요한
     // 거리장을 만들고, 끄면 몇 초 뒤에 놓는다. 만들 수 없으면 한 번 알리고 장면을 그대로 그린다.
     DistanceFieldVisualization distanceFieldVisualization = DistanceFieldVisualization::None;
+    // 장면 색을 광선 추적 장면의 그림으로 덮는다(Docs/Design/RayScene 4.6절 — 에디터 보기
+    // 메뉴·시험). 켜면 그 장면을 만들고, 끄면 몇 초 뒤에 놓는다. 장치가 광선 추적을 지원하지 않으면
+    // 한 번 알리고 장면을 그대로 그린다.
+    RaySceneVisualization raySceneVisualization = RaySceneVisualization::None;
     // 장면 위에 Radia의 상태를 그린다(Renderer 37.5f절 4.3 — 에디터 보기 메뉴·시험). 켜면 Radia
     // 장면을 만들고, 끄면 몇 초 뒤에 놓는다. 만들 수 없으면 한 번 알리고 장면을 그대로 그린다.
     RadiaVisualization radiaVisualization = RadiaVisualization::None;

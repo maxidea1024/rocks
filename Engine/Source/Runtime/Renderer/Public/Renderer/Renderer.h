@@ -47,6 +47,7 @@
 #include <Renderer/RendererPolyte.h>
 #include <Renderer/RadiaLightingUpdate.h>
 #include <Renderer/RendererRadia.h>
+#include <Renderer/RendererRayScenes.h>
 #include <Renderer/RendererSystemSettings.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
@@ -844,6 +845,19 @@ public:
         return radia_;
     }
 
+    // 광선 추적 장면(Docs/Design/RayScene 4장)이다. 장치 능력은 RendererLaneScenes가 준다.
+    void SetRaySceneCaps(const RaySceneCaps& caps) noexcept {
+        rayScenes_.SetCaps(caps);
+    }
+
+    RendererRayScenes& RayScenes() noexcept {
+        return rayScenes_;
+    }
+
+    const RendererRayScenes& RayScenes() const noexcept {
+        return rayScenes_;
+    }
+
     // 이번 프레임에 surface cache를 비추는 view와 광원이다(37.5h절 4.3).
     const RadiaLightingFrame& RadiaLighting() const noexcept {
         return radiaLighting_;
@@ -1268,6 +1282,7 @@ private:
     RendererPolyte polyte_;
     // 장면마다의 카드와 surface cache다(37.5f절).
     RendererRadia radia_;
+    RendererRayScenes rayScenes_;
     RadiaLightingFrame radiaLighting_;
     bool radiaViewsOverLimitReported_ = false;
     bool radiaLightsOverLimitReported_ = false;

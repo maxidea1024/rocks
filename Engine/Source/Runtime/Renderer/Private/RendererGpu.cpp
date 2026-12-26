@@ -590,9 +590,10 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       lastFrameTerrainDraws_(allocator), distanceFields_(allocator),
       globalDistanceFields_(allocator), polyte_(allocator), layeredRadiaSurface_(allocator),
       layeredVisualize_(allocator), polyteViews_(allocator), polyteShadowLists_(allocator),
-      polyteViewLists_(allocator), polyteCardLists_(allocator), radiaScenes_(allocator),
-      radiaSurfaces_(allocator), radiaLighting_(allocator), radiaWorldProbes_(allocator),
-      radiaTranslucencyProbes_(allocator), radiaPlacementCards_(allocator) {
+      polyteViewLists_(allocator), polyteCardLists_(allocator), rayScenes_(allocator),
+      radiaScenes_(allocator), radiaSurfaces_(allocator), radiaLighting_(allocator),
+      radiaWorldProbes_(allocator), radiaTranslucencyProbes_(allocator),
+      radiaPlacementCards_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
     renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
     // Automatic 노출 전 배율은 이 객체의 readback 값으로 정한다(51.4.1절 PP1a).
@@ -1764,6 +1765,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
                    ErrorCodeName(opened.Error()));
     }
 
+    OpenRayScene(shaders, slots);
     radiaScenes_.SetShaders(Move(radiaSceneShaders));
     radiaSurfaces_.SetShaders(Move(radiaSurfaceShaders));
     radiaLighting_.SetShaders(Move(radiaLightingShaders));
@@ -3156,6 +3158,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     polyteShadowLists_.Release(device, retired);
     polyteViewLists_.Release(device, retired);
     polyteCardLists_.Release(device, retired);
+    rayScenes_.Release(device, retired);
     radiaScenes_.Release(retired);
     radiaSurfaces_.Release(retired);
     radiaLighting_.Release(retired);
@@ -3286,6 +3289,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     distanceFields_.SetShaders(DistanceFieldShaders{});
     globalDistanceFields_.SetShaders(GlobalDistanceFieldShaders{});
     distanceFieldVisualize_ = DistanceFieldVisualizeShaders{};
+    rayScenes_.SetShaders(RaySceneShaders{});
+    raySceneVisualize_ = RaySceneVisualizeShaders{};
     radiaScenes_.SetShaders(RadiaSceneShaders{});
     radiaSurfaces_.SetShaders(RadiaSurfaceShaders{});
     radiaLighting_.SetShaders(RadiaLightingShaders{});
@@ -3353,6 +3358,7 @@ void RendererGpu::RemoveScene(graphics::Device& device, RenderSceneId scene,
     (void)decalSkipReports_.TryResize(kept);
     distanceFields_.RemoveScene(scene, retired);
     globalDistanceFields_.RemoveScene(scene, retired);
+    rayScenes_.RemoveScene(scene, retired);
     radiaScenes_.RemoveScene(scene, retired);
     radiaSurfaces_.RemoveScene(scene, retired);
     radiaLighting_.RemoveScene(scene, retired);
@@ -7208,6 +7214,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     const Span<const RenderViewResult> views = frameViews;
     Array<ImportedBuffer> imported(*allocator_);
     Array<ImportedTexture> importedTextures(*allocator_);
+    // 광선 추적 장면이다(Docs/Design/RayScene 4.4절 — GPU Scene 뒤, 이것을 읽는 첫 pass 앞).
+    if (auto prepared = rayScenes_.Prepare(sceneFrame, renderer_->RayScenes(), scene,
+                                           renderer_->Meshes(), instanceDataView.Value(), imported);
+        stopsScene(prepared)) {
+        return prepared;
+    }
+
     // 지형 그리기 기록 문맥과 진단 목록이다(45.2.10절 TNR1b3b2).
     TerrainDrawFrame terrainDraw;
     terrainDraw.device = &device;
@@ -17186,6 +17199,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             visualize.skyCube = sky.cube;
             visualize.sceneColor = output.sceneColor;
             if (auto added = AddRadiaVisualization(sceneFrame, scene, view.view, visualize);
+                !added) {
+                return added;
+            }
+        }
+
+        // 광선 추적 장면 시각화(Docs/Design/RayScene 4.6절 — 같은 자리)다.
+        if (view.view.raySceneVisualization != RaySceneVisualization::None && !captureView &&
+            !output.sceneColor.IsNull()) {
+            RaySceneVisualizeInputs visualize;
+            visualize.bindings = &bindings;
+            visualize.sceneColor = output.sceneColor;
+            if (auto added = AddRaySceneVisualization(sceneFrame, scene, view.view, visualize);
                 !added) {
                 return added;
             }

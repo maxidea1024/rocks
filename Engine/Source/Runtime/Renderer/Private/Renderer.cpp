@@ -50,10 +50,10 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       meshes_(allocator), lightmapAtlases_(allocator), subsurfaceProfiles_(allocator),
       toonProfiles_(allocator), specularProfiles_(allocator), materials_(allocator),
       sparseVolumeTextures_(allocator), sparseVolumeTextureStreaming_(allocator),
-      distanceFields_(allocator), polyte_(allocator), radia_(allocator), radiaLighting_(allocator),
-      scenes_(allocator), gpuScenes_(allocator), instanceIndices_(allocator),
-      instanceCandidates_(allocator), editorPicks_(allocator), editorPickInstanceIds_(allocator),
-      editorSelectedRows_(allocator), listMeshRows_(allocator),
+      distanceFields_(allocator), polyte_(allocator), radia_(allocator), rayScenes_(allocator),
+      radiaLighting_(allocator), scenes_(allocator), gpuScenes_(allocator),
+      instanceIndices_(allocator), instanceCandidates_(allocator), editorPicks_(allocator),
+      editorPickInstanceIds_(allocator), editorSelectedRows_(allocator), listMeshRows_(allocator),
       gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
@@ -146,6 +146,7 @@ void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcep
     distanceFields_.SetSettings(settings.distanceFields);
     polyte_.SetSettings(settings.polyte);
     radia_.SetSettings(settings.radia);
+    rayScenes_.SetSettings(settings.rayScene);
 
     // CVar에서 온 값은 이미 범위 안이다. 코드가 만든 값만 여기서 잘린다.
     const bool printClamped = ClampDebugPrintSettings(debugPrint_);
@@ -394,6 +395,12 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return updated;
     }
 
+    // 광선 추적 장면(Docs/Design/RayScene 4장)이다. GPU Scene 행과 머티리얼 판정 뒤다.
+    if (auto updated = rayScenes_.Update(scene, gpuScene, meshes_, materials_, packet.views, frame);
+        !updated) {
+        return updated;
+    }
+
     sceneConstants_ = ComputeSceneConstants(scene.Lights(), gpuScene.InstanceCount());
     // sky light 프레임 값과 장면 capture sky 계획(30.3절 RS7b5c2 — sky face view가 BuildViews에서
     // 반사 capture view 앞에 덧붙는다)이다.
@@ -522,6 +529,7 @@ Result<void> Renderer::RemoveScene(RenderSceneId id) noexcept {
             scenes_[index]->Clear(meshes_, materials_);
             distanceFields_.RemoveScene(id);
             radia_.RemoveScene(id);
+            rayScenes_.RemoveScene(id);
             polyte_.RemoveScene(id);
             (void)gpuScenes_.TryRemoveAt(index);
             usize kept = 0;
@@ -668,6 +676,7 @@ void Renderer::RemoveMeshes(const SceneChangeList& changes) noexcept {
             distanceFields_.UntrackMesh(id.slot.index);
             polyte_.UntrackMesh(id.slot.index);
             radia_.UntrackMesh(id.slot.index);
+            rayScenes_.RemoveMesh(id);
         }
     }
 }

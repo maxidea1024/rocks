@@ -1,0 +1,38 @@
+#pragma once
+
+#include <ShaderCore/ShaderType.h>
+
+// 광선 추적 장면의 엔진 셰이더 타입 이름이다(Docs/Design/RayScene 4장). 원문은
+// /Engine/Private/RayTracing/ 아래 같은 이름의 .rsf, 파라미터 구조체는
+// RendererShaders/RaySceneShaderParameters.h다. 모두 ShaderFeatureRayQuery가 필요하므로 하드웨어
+// 광선 추적이 없는 장치에서는 열리지 않는다.
+//
+// 사용 예:
+//   auto entry = set.FindEntry(render::RayInstanceFillComputeType.hash,
+//                              shader::NoVertexInputType);
+namespace rocks::render {
+
+// 장면을 만드는 CS 둘이다(64 스레드): 삼각형 테이블, RayInstance 배열.
+ROCKS_SHADER_TYPE_NAME(RayTriangleBuildComputeType, "RayTriangleBuildCompute");
+ROCKS_SHADER_TYPE_NAME(RayInstanceFillComputeType, "RayInstanceFillCompute");
+// 추적 대조 CS다(64 스레드 — 시험·진단).
+ROCKS_SHADER_TYPE_NAME(RaySceneTraceSampleComputeType, "RaySceneTraceSampleCompute");
+// 시각화 CS다(8×8 묶음). 그림은 DistanceFieldVisualizeApplyPixel이 덮는다.
+ROCKS_SHADER_TYPE_NAME(RaySceneVisualizeComputeType, "RaySceneVisualizeCompute");
+
+// 자원의 이름이다(PipelineBindingNames에 적는다). 앞의 셋은 장면을 읽는 모든 셰이더가 함께 쓴다
+// (RayTracing/RaySceneCommon.rsh).
+inline constexpr char RaySceneName[] = "rayScene";
+inline constexpr char RayGeometriesName[] = "rayGeometries";
+inline constexpr char RayTrianglesName[] = "rayTriangles";
+inline constexpr char RayMeshVerticesName[] = "rayMeshVertices";
+inline constexpr char RayMeshIndicesName[] = "rayMeshIndices";
+inline constexpr char RayTrianglesOutputName[] = "rayTrianglesOutput";
+inline constexpr char RayInstanceInputsName[] = "rayInstanceInputs";
+inline constexpr char RayGpuSceneInstancesName[] = "gpuSceneInstances";
+inline constexpr char RayInstancesOutputName[] = "rayInstancesOutput";
+inline constexpr char RaySceneTraceInputsName[] = "raySceneTraceInputs";
+inline constexpr char RaySceneTraceResultsName[] = "raySceneTraceResults";
+inline constexpr char RaySceneVisualizeOutputName[] = "raySceneVisualizeOutput";
+
+} // namespace rocks::render

@@ -1,0 +1,63 @@
+#include "RaySceneCVars.h"
+
+#include <Config/CVar.h>
+#include <Renderer/RaySceneSettings.h>
+#include <Renderer/RendererSettings.h>
+
+// 광선 추적 장면의 설정이다(Docs/Design/RayScene 4.5절 — UE r.RayTracing.*). 범위 밖 대입은
+// 거부한다.
+namespace rocks::render {
+
+namespace ray_scene_cvars_detail {
+
+constexpr RaySceneSettings Defaults;
+
+constinit CVar<bool> EnabledVar =
+    cvar::Var("render.ray_scene.enabled", Defaults.enabled)
+        .Help("Build the ray scene for features that can trace rays with the hardware. Off makes "
+              "every feature trace distance fields (UE r.RayTracing.Enable).");
+
+constinit CVar<float> CullingRadiusVar =
+    cvar::Var("render.ray_scene.culling_radius", static_cast<float>(Defaults.cullingRadius))
+        .Help("Instances farther from the camera than this distance, in centimeters, are left out "
+              "of the ray scene (UE r.RayTracing.Culling.Radius).")
+        .Range(0.0f, 100000000.0f);
+
+constinit CVar<float> CullingAngleVar =
+    cvar::Var("render.ray_scene.culling_angle", static_cast<float>(Defaults.cullingAngleDegrees))
+        .Help("Instances that look smaller than this angle, in degrees, are left out of the ray "
+              "scene. 0 keeps them (UE r.RayTracing.Culling.Angle).")
+        .Range(0.0f, 89.0f);
+
+constinit CVar<int32> BuildTrianglesPerFrameVar =
+    cvar::Var("render.ray_scene.build_triangles_per_frame",
+              static_cast<int32>(Defaults.buildTrianglesPerFrame))
+        .Help("Mesh triangles whose acceleration structures are built in one frame. One mesh is "
+              "always built (UE r.RayTracing.Geometry.MaxBuiltPrimitivesPerFrame).")
+        .Range(1, 1000000000);
+
+constinit CVar<bool> FastBuildVar =
+    cvar::Var("render.ray_scene.fast_build", Defaults.fastBuild)
+        .Help("Build the ray scene of each view for build speed instead of trace speed (UE "
+              "r.RayTracing.Scene.BuildMode).");
+
+} // namespace ray_scene_cvars_detail
+
+Result<void> RegisterRaySceneCVars(config::ConfigContext& context) noexcept {
+    namespace cvars = ray_scene_cvars_detail;
+    return context.Register(cvars::EnabledVar, cvars::CullingRadiusVar, cvars::CullingAngleVar,
+                            cvars::BuildTrianglesPerFrameVar, cvars::FastBuildVar);
+}
+
+RaySceneSettings RaySceneSettingsFromCVars() noexcept {
+    namespace cvars = ray_scene_cvars_detail;
+    RaySceneSettings settings;
+    settings.enabled = cvars::EnabledVar.Get();
+    settings.cullingRadius = static_cast<double>(cvars::CullingRadiusVar.Get());
+    settings.cullingAngleDegrees = static_cast<double>(cvars::CullingAngleVar.Get());
+    settings.buildTrianglesPerFrame = static_cast<uint32>(cvars::BuildTrianglesPerFrameVar.Get());
+    settings.fastBuild = cvars::FastBuildVar.Get();
+    return settings;
+}
+
+} // namespace rocks::render

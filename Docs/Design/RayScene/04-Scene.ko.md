@@ -2,32 +2,33 @@
 
 ## 4.1 하위 가속 구조(`RayGeometryCache`)
 
-- 열쇠는 (렌더 메시 handle, LOD, 구획 opaque 표시)다. 메시 내용이 바뀌면 handle이 바뀌므로 revision을 따로 두지 않는다.
+- 열쇠는 렌더 메시 handle이다(RYD15). 메시 내용이 바뀌면 handle이 바뀌므로 revision을 따로 두지 않는다. 장면들이 캐시 하나를 함께 쓴다.
 - 인스턴스 선별을 통과한 메시만 요청된다. 요청되지 않은 채 120프레임이 지나면 놓는다. 렌더 메시가 회수되면 바로 놓는다.
 - 프레임마다 빌드하는 삼각형 수에 상한이 있다(`render.ray_scene.build_triangles_per_frame`, 기본 2,000,000). 상한을 넘은 것은 다음 프레임으로 미루고, 그동안 그 인스턴스는 장면에 없다. 메시 하나가 상한보다 커도 그 프레임의 첫 빌드면 빌드한다.
-- 저장소는 16 MB 덩어리에서 나눠 준다(UE와 같은 크기). 큰 구조는 자기 버퍼를 갖는다.
-- 움직이는 표면(skinned, WPO)은 인스턴스마다 BLAS를 갖고 프레임마다 갱신한다(RT5). 그 전 단계에서는 skinned 인스턴스가 장면에 없고, WPO 인스턴스는 변위 없는 모양으로 들어간다. 이 한계는 단계 테이블에 적는다.
+- 저장소는 16 MB 덩어리에서 256 byte 단위로 나눠 준다(UE와 같은 크기). 덩어리보다 큰 구조는 자기 버퍼를 갖는다. 빈 덩어리는 놓는다.
+- 위치 stream이 Float3이 아니거나 삼각형이 없는 메시, 정점·index 버퍼를 장치가 빌드 입력으로 받지 않는 메시는 장면에 넣지 않고 까닭을 메시마다 한 번 알린다. 버퍼가 아직 올라오지 않은 메시는 기다린다.
+- 움직이는 표면(skinned, WPO)은 인스턴스마다 BLAS를 갖고 프레임마다 갱신한다(RT5). 그 전 단계에서는 skinned 인스턴스, 입자, 지형이 장면에 없고, WPO 인스턴스는 변위 없는 모양으로 들어간다. 이 한계는 단계 테이블에 적는다.
 
 ## 4.2 삼각형 테이블과 지오메트리 테이블
 
-- `RayTriangles`: 삼각형마다 uint32 하나. local 공간 면 법선을 8면체로 16 + 16 bit에 담는다. 넓이가 0인 삼각형은 +Z다. BLAS를 빌드하는 pass 앞에서 compute 셰이더 `RayTriangleBuild.rsf`가 정점·index 버퍼로 채운다.
-- `RayGeometries`: 구획마다 `RayGeometryRecord`(16 byte): 첫 삼각형, 구획 flag(마스크, 양면, 그림자, 반투명), 예약 둘.
+- `RayTriangles`: 삼각형마다 uint32 하나. local 공간 면 법선(반시계 앞면의 바깥 방향)을 8면체로 16 + 16 bit에 담는다. 넓이가 0인 삼각형은 +Z다. BLAS를 빌드하는 pass 앞에서 compute 셰이더 `RayTriangleBuild.rsf`가 정점·index 버퍼로 채운다. 모든 메시가 버퍼 하나를 나눠 쓰고, 모자라면 두 배로 늘리며 옛 내용을 복사한다.
+- `RayGeometries`: 장면마다 하나이고 (인스턴스, 삼각형이 있는 구획)마다 `RayGeometryRecord`(16 byte)다: 첫 삼각형, 구획 flag(마스크 1, 양면 2, 그림자 4, 반투명 8, 뺀 구획 16), 구획 번호, 예약 하나. 인스턴스의 기록은 이어져 있다.
 - 셰이더는 히트의 `InstanceContributionToHitGroupIndex`와 `GeometryIndex`를 더해 `RayGeometries`를 읽고, 그 첫 삼각형에 `PrimitiveIndex`를 더해 `RayTriangles`를 읽는다. GPU Scene 행은 `InstanceID`다.
-- 구획 번호가 24 bit를 넘으면 그 메시는 장면에 넣지 않고 경고를 한 번 남긴다.
+- 기록 자리가 24 bit를 넘으면 그 인스턴스는 장면에 넣지 않고 경고를 한 번 남긴다. GPU Scene 행의 상한은 24 bit보다 작다.
 
 ## 4.3 인스턴스 모으기
 
-1. 렌더 장면의 보이는(숨기지 않은) 메시 인스턴스를 돈다. view 절두체 밖도 든다. 광선은 화면 밖을 본다.
+1. 렌더 장면의 정적 메시 인스턴스를 돈다. view 절두체 밖도 든다. 광선은 화면 밖을 본다.
 2. 가려낸다(RYD11). 카메라에서 경계 상자까지의 거리로 판정한다. 최소 그리기 거리와 최대 그리기 거리도 지킨다.
-3. LOD를 고르고(RYD12) BLAS를 요청한다. 준비되지 않았으면 이번 프레임에서 뺀다.
-4. 마스크와 flag를 정한다(1.4절). 양면 머티리얼이 있으면 면 가리기를 끈다. 변환의 행렬식이 음수면 앞면 방향을 뒤집는다.
-5. CPU 서술자(GPU Scene 행, BLAS 주소, 마스크, flag, 첫 구획)를 올리고 compute가 `RayInstance`로 채운다.
+3. BLAS를 요청한다. 이번 프레임까지 빌드된 메시의 인스턴스만 TLAS에 넣는다. 같은 프레임에 빌드한 것도 든다.
+4. 마스크와 flag를 정한다(1.4절). 양면 머티리얼이 있으면 면 가리기를 끈다. 앞면은 늘 반시계다(RYD18).
+5. CPU 서술자(16 byte — `RayInstance`의 뒤 네 word와 같다: GPU Scene 행과 마스크, 첫 기록과 flag, BLAS 주소)를 올리고 compute `RayInstanceFill.rsf`가 GPU Scene의 변환을 붙여 `RayInstance`로 채운다. 위치는 카메라에 상대적인 값으로 바꾼다.
 
-인스턴스 수는 8192의 배수로 올려 버퍼를 잡는다. 필요한 크기가 절반 아래로 내려가면 줄인다.
+TLAS의 저장소·scratch·인스턴스 버퍼는 그래프 풀의 버퍼다. 인스턴스 수를 8192의 배수로 올린 크기로 잡으므로 수가 조금 바뀌어도 같은 버퍼를 다시 쓴다. TLAS는 view마다 프레임마다 처음부터 빌드한다.
 
 ## 4.4 프레임 안의 자리
 
-GPU Scene 갱신 → 삼각형 테이블 → BLAS 빌드 → 인스턴스 채우기 → TLAS 빌드 → 이것을 읽는 첫 pass(Radia의 직접광 그림자) 순서다. 모두 렌더 그래프의 compute pass다. 읽는 pass가 없으면 그래프가 잘라내고, 그 프레임은 비용이 없다.
+GPU Scene 갱신 → 삼각형 테이블 → BLAS 빌드 → 인스턴스 채우기 → TLAS 빌드 → 이것을 읽는 첫 pass(Radia의 직접광 그림자) 순서다. 모두 렌더 그래프의 compute pass다. TLAS를 읽는 pass가 없으면 그래프가 인스턴스 채우기와 TLAS 빌드를 잘라낸다. BLAS와 삼각형 테이블은 프레임을 넘어 살므로 자르지 않는다. 거리장·Radia와 같이 장면이 필요한 view가 300프레임 동안 없으면 모두 놓는다.
 
 ## 4.5 CVar
 
@@ -35,8 +36,22 @@ GPU Scene 갱신 → 삼각형 테이블 → BLAS 빌드 → 인스턴스 채우
 | --- | --- | --- |
 | `render.ray_scene.enabled` | true | 거짓이면 모든 기능이 거리장 추적으로 간다 |
 | `render.ray_scene.culling_radius` | 30000 | 이 거리(cm) 밖은 입체각으로 가린다 |
-| `render.ray_scene.culling_angle` | 1.0 | 입체각의 한계(도) |
+| `render.ray_scene.culling_angle` | 1.0 | 이 각(도)보다 작게 보이는 인스턴스를 뺀다. 0이면 각으로 가리지 않는다 |
 | `render.ray_scene.build_triangles_per_frame` | 2000000 | 프레임마다 빌드하는 삼각형의 상한 |
 | `render.ray_scene.fast_build` | false | TLAS를 `PreferFastBuild`로 빌드 |
 
 통계는 `RaySceneStats`(BLAS 수, 저장소 byte, 이번 프레임의 빌드 수와 삼각형 수, 인스턴스 수, 가려낸 수, 미룬 수)로 낸다.
+
+## 4.6 시각화
+
+`ViewDesc::raySceneVisualization`(에디터 메뉴 "Ray Scene Visualization")이 카메라 광선을 TLAS에 쏘아 맞은 자리의 값으로 장면 색을 덮는다. 켜면 광선 추적 장면을 만든다. 추적은 `RaySceneVisualize.rsf`, 덮기는 거리장 시각화의 셰이더(37.5d절)를 쓴다.
+
+| 값 | 이름 | 색 |
+| --- | --- | --- |
+| 1 | `Normals` | 맞은 삼각형의 world 법선 × 0.5 + 0.5. 광선 쪽으로 돌리지 않는다 |
+| 2 | `Instances` | GPU Scene 행마다의 색 |
+| 3 | `Triangles` | 삼각형마다의 색 |
+| 4 | `Distance` | 거리 ÷ (거리 + 1000 cm)의 회색 |
+| 5 | `Masks` | 구획의 종류: 불투명 회색, 마스크 초록, 반투명 파랑. 뒷면은 빨강을 섞는다 |
+
+못 맞은 자리는 검정이다. 장면 색은 pre-exposure를 곱한 값이므로 색을 그대로 적으면 노출과 상관없이 같은 밝기로 보인다(37.5j절의 조명이 아닌 종류와 같다). 이 그림은 `RayGeometries`와 `RayTriangles`도 함께 읽으므로 장면 테이블의 시험을 겸한다.

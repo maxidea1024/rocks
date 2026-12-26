@@ -142,6 +142,30 @@ constexpr EditorViewportVisualizationItem LayeredItems[] = {
          "Draws the share of each closure as a tile")},
 };
 
+constexpr EditorViewportVisualizationItem RaySceneItems[] = {
+    {EditorViewportVisualization::Of(render::RaySceneVisualization::Normals),
+     Loc("EditorViewport.Visualization.RaySceneNormals", "Normals"),
+     Loc("EditorViewport.Visualization.RaySceneNormalsToolTip",
+         "Draws the normals of the triangles the camera rays hit")},
+    {EditorViewportVisualization::Of(render::RaySceneVisualization::Instances),
+     Loc("EditorViewport.Visualization.RaySceneInstances", "Instances"),
+     Loc("EditorViewport.Visualization.RaySceneInstancesToolTip",
+         "Draws a color for each instance")},
+    {EditorViewportVisualization::Of(render::RaySceneVisualization::Triangles),
+     Loc("EditorViewport.Visualization.RaySceneTriangles", "Triangles"),
+     Loc("EditorViewport.Visualization.RaySceneTrianglesToolTip",
+         "Draws a color for each triangle")},
+    {EditorViewportVisualization::Of(render::RaySceneVisualization::Distance),
+     Loc("EditorViewport.Visualization.RaySceneDistance", "Distance"),
+     Loc("EditorViewport.Visualization.RaySceneDistanceToolTip",
+         "Shows how far the camera rays travel")},
+    {EditorViewportVisualization::Of(render::RaySceneVisualization::Masks),
+     Loc("EditorViewport.Visualization.RaySceneMasks", "Section Kinds"),
+     Loc("EditorViewport.Visualization.RaySceneMasksToolTip",
+         "Shows opaque sections in gray, masked in green and translucent in blue, with back faces "
+         "tinted red")},
+};
+
 constexpr EditorViewportVisualizationMenu Menus[] = {
     {Kind::Polyte, Loc("EditorViewport.Visualization.Polyte", "Polyte Visualization"),
      Loc("EditorViewport.Visualization.PolyteToolTip", "Select a mode for Polyte visualization"),
@@ -157,7 +181,11 @@ constexpr EditorViewportVisualizationMenu Menus[] = {
      Loc("EditorViewport.Visualization.DistanceField", "Distance Field Visualization"),
      Loc("EditorViewport.Visualization.DistanceFieldToolTip",
          "Select a mode for distance field visualization"),
-     Span<const EditorViewportVisualizationItem>(DistanceFieldItems)}};
+     Span<const EditorViewportVisualizationItem>(DistanceFieldItems)},
+    {Kind::RayScene, Loc("EditorViewport.Visualization.RayScene", "Ray Scene Visualization"),
+     Loc("EditorViewport.Visualization.RaySceneToolTip",
+         "Select a mode for ray tracing scene visualization"),
+     Span<const EditorViewportVisualizationItem>(RaySceneItems)}};
 
 } // namespace editor_viewport_visualization
 
@@ -191,6 +219,8 @@ void ApplyEditorViewportVisualization(const EditorViewportVisualization& visuali
         static_cast<render::PolyteVisualization>(valueOf(EditorViewportVisualizationKind::Polyte));
     view.layeredVisualization = static_cast<render::LayeredVisualization>(
         valueOf(EditorViewportVisualizationKind::Layered));
+    view.raySceneVisualization = static_cast<render::RaySceneVisualization>(
+        valueOf(EditorViewportVisualizationKind::RayScene));
 }
 
 } // namespace rocks::editor

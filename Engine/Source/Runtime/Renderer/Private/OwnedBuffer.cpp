@@ -8,14 +8,20 @@ namespace rocks::render {
 Result<RenderHandle> CreateOwnedBuffer(graphics::Device& device, RenderHandleTable& handles,
                                        graphics::BufferUsage usage, Span<const uint8> contents,
                                        const char* name) noexcept {
+    graphics::BufferDesc desc;
+    desc.size = contents.Size();
+    desc.usage = usage;
+    return CreateOwnedBuffer(device, handles, desc, contents, name);
+}
+
+Result<RenderHandle> CreateOwnedBuffer(graphics::Device& device, RenderHandleTable& handles,
+                                       const graphics::BufferDesc& desc, Span<const uint8> contents,
+                                       const char* name) noexcept {
     auto handle = handles.Reserve(RenderResourceKind::Buffer);
     if (!handle) {
         return Result<RenderHandle>::Failure(handle.Error());
     }
 
-    graphics::BufferDesc desc;
-    desc.size = contents.Size();
-    desc.usage = usage;
     auto buffer = device.CreateBuffer(desc, contents);
     const auto abandon = [&handles, &handle, name](ErrorCode error) noexcept {
         (void)handles.MarkFailed(handle.Value(), error);

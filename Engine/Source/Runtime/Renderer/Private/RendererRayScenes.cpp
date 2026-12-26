@@ -1,0 +1,107 @@
+#include <Renderer/RendererRayScenes.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <Renderer/RenderScene.h>
+#include <Renderer/RendererLog.h>
+
+namespace rocks::render {
+
+RendererRayScenes::RendererRayScenes(Allocator& allocator) noexcept
+    : allocator_(&allocator), geometries_(allocator), scenes_(allocator), views_(allocator) {
+    geometries_.SetTriangleBudget(settings_.buildTrianglesPerFrame);
+}
+
+bool RendererRayScenes::ViewTracesRays(const ViewDesc& view) const noexcept {
+    return settings_.enabled && caps_.supported &&
+           view.raySceneVisualization != RaySceneVisualization::None;
+}
+
+Result<void> RendererRayScenes::Update(const RenderScene& scene, const GpuScene& gpuScene,
+                                       const RenderMeshTable& meshes,
+                                       const RenderMaterialTable& materials,
+                                       Span<const ViewDesc> views, uint64 frame) noexcept {
+    views_.Clear();
+    for (const ViewDesc& view : views) {
+        if (view.raySceneVisualization != RaySceneVisualization::None && !caps_.supported &&
+            !unsupportedReported_) {
+            unsupportedReported_ = true;
+            Log::Warning(LogRenderer,
+                         "Ray scene visualization needs a device with ray queries and shaders "
+                         "cooked for them; the view shows the scene unchanged (reported once)");
+        }
+
+        if (ViewTracesRays(view)) {
+            if (auto pushed = views_.TryPushBack(RaySceneViewDesc{view.id, view.cameraLocation});
+                !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    if (!views_.IsEmpty()) {
+        lastRequestFrame_ = frame;
+        active_ = true;
+    } else if (active_ && (!settings_.enabled || !caps_.supported ||
+                           frame > lastRequestFrame_ + RaySceneKeepFrames)) {
+        Release();
+    }
+
+    if (!active_) {
+        return Result<void>::Success();
+    }
+
+    auto instances = FindOrCreate(scene.Id());
+    if (!instances) {
+        return Result<void>::Failure(instances.Error());
+    }
+
+    geometries_.BeginRequests(frame);
+    return instances.Value()->Update(scene, gpuScene, meshes, materials, geometries_, views_.View(),
+                                     settings_, frame);
+}
+
+void RendererRayScenes::RemoveScene(RenderSceneId scene) noexcept {
+    for (usize index = 0; index < scenes_.Size(); ++index) {
+        if (scenes_[index]->id == scene) {
+            (void)scenes_.TryRemoveAt(index);
+            return;
+        }
+    }
+}
+
+RaySceneInstances* RendererRayScenes::FindScene(RenderSceneId scene) noexcept {
+    for (UniquePtr<SceneEntry>& entry : scenes_) {
+        if (entry->id == scene) {
+            return &entry->instances;
+        }
+    }
+
+    return nullptr;
+}
+
+void RendererRayScenes::Release() noexcept {
+    scenes_.Clear();
+    geometries_.Clear();
+    active_ = false;
+}
+
+Result<RaySceneInstances*> RendererRayScenes::FindOrCreate(RenderSceneId scene) noexcept {
+    using Out = Result<RaySceneInstances*>;
+    if (RaySceneInstances* found = FindScene(scene); found != nullptr) {
+        return Out::Success(found);
+    }
+
+    auto made = UniquePtr<SceneEntry>::TryMake(*allocator_, *allocator_, scene);
+    if (!made) {
+        return Out::Failure(made.Error());
+    }
+
+    if (auto pushed = scenes_.TryPushBack(Move(made.Value())); !pushed) {
+        return Out::Failure(pushed.Error());
+    }
+
+    return Out::Success(&scenes_.Last()->instances);
+}
+
+} // namespace rocks::render

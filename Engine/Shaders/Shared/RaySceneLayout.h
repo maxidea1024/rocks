@@ -1,0 +1,60 @@
+// 광선 추적 장면의 배치다(Docs/Design/RayScene 1.4·4.2절 — UE RayTracingDefinitions.h, RayTracingHitGroupCommon.ush).
+// 채우는 쪽은 Renderer/RaySceneInstances와 RayTracing/RayTriangleBuild.rsf, 읽는 쪽은 RayTracing/RaySceneCommon.rsh다.
+#pragma once
+
+#include "ShaderStaticAssert.h"
+
+#if defined(ROCKS_SHADER_MODEL_MAJOR)
+#define ROCKS_RAY_SCENE_CONSTANT static const uint
+#else
+#include <Base/Types.h>
+namespace rocks::render {
+#define ROCKS_RAY_SCENE_CONSTANT inline constexpr rocks::uint32
+#endif
+
+// ---- 인스턴스 마스크: 광선이 볼 것을 고른다 ----
+// 불투명·마스크 머티리얼(GI)과 반투명 머티리얼이다.
+ROCKS_RAY_SCENE_CONSTANT RayMaskOpaque = 1u;
+ROCKS_RAY_SCENE_CONSTANT RayMaskTranslucent = 2u;
+// 그림자를 드리우는 불투명·마스크와 반투명이다.
+ROCKS_RAY_SCENE_CONSTANT RayMaskOpaqueShadow = 4u;
+ROCKS_RAY_SCENE_CONSTANT RayMaskTranslucentShadow = 8u;
+// 반사가 보는 불투명·마스크다.
+ROCKS_RAY_SCENE_CONSTANT RayMaskOpaqueReflection = 16u;
+
+// ---- 구획 테이블: (인스턴스, 삼각형이 있는 구획)마다 uint4 하나 ----
+// x = 삼각형 테이블의 첫 삼각형, y = 아래 flag, z = 메시의 구획 번호, w = 0이다.
+ROCKS_RAY_SCENE_CONSTANT RayGeometryUint4Count = 1u;
+ROCKS_RAY_SCENE_CONSTANT RayGeometryMasked = 1u;
+ROCKS_RAY_SCENE_CONSTANT RayGeometryTwoSided = 2u;
+ROCKS_RAY_SCENE_CONSTANT RayGeometryCastShadow = 4u;
+ROCKS_RAY_SCENE_CONSTANT RayGeometryTranslucent = 8u;
+// 장면에 없는 구획이다(기다리는 머티리얼, 하늘, 물). 셰이더가 후보를 받지 않는다.
+ROCKS_RAY_SCENE_CONSTANT RayGeometryHidden = 16u;
+
+// ---- 삼각형 테이블: 삼각형마다 4 byte(local 면 법선의 8면체 16 + 16 bit) ----
+ROCKS_RAY_SCENE_CONSTANT RayTriangleBytes = 4u;
+
+// ---- 인스턴스 서술자(CPU → RayInstanceFill.rsf): 인스턴스마다 uint4 하나 ----
+// RayInstance의 뒤 네 word와 같다: 행 | 마스크 << 24, 첫 구획 | flag << 24, BLAS 주소의 아래·위 32 bit.
+ROCKS_RAY_SCENE_CONSTANT RayInstanceRowMask = 16777215u;
+// 채운 인스턴스 하나의 byte다.
+ROCKS_RAY_SCENE_CONSTANT RayInstanceBytes = 64u;
+
+// ---- 시각화의 종류(RenderData RaySceneVisualization과 같은 값) ----
+ROCKS_RAY_SCENE_CONSTANT RaySceneVisualizeNormals = 1u;
+ROCKS_RAY_SCENE_CONSTANT RaySceneVisualizeInstances = 2u;
+ROCKS_RAY_SCENE_CONSTANT RaySceneVisualizeTriangles = 3u;
+ROCKS_RAY_SCENE_CONSTANT RaySceneVisualizeDistance = 4u;
+ROCKS_RAY_SCENE_CONSTANT RaySceneVisualizeMasks = 5u;
+
+// ---- 한 그룹의 스레드 수 ----
+ROCKS_RAY_SCENE_CONSTANT RayTriangleGroupSize = 64u;
+ROCKS_RAY_SCENE_CONSTANT RayInstanceGroupSize = 64u;
+
+ROCKS_SHADER_STATIC_ASSERT(RayInstanceRowMask == (1u << 24u) - 1u, "the instance id has 24 bits");
+
+#undef ROCKS_RAY_SCENE_CONSTANT
+#if !defined(ROCKS_SHADER_MODEL_MAJOR)
+} // namespace rocks::render
+#endif

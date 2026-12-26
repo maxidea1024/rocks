@@ -145,6 +145,7 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
         PolyteCaps polyteCaps = PolyteCapsOf(device);
         polyteCaps.deferredShaders = gpu_.HasDeferredShaders();
         renderer_.SetPolyteCaps(polyteCaps);
+        renderer_.SetRaySceneCaps(gpu_.RaySceneCapsFor(device));
         // Wireframe 보기 모드 능력도 이 장치의 것이다(42.5c절 RN6c).
         renderer_.SetWireframeFill(device.Caps().features.wireframeFill);
         // 노출 readback 회수는 BuildViews(ApplyFrame) 앞이다(51.4.1절 — UE 지연 2프레임).

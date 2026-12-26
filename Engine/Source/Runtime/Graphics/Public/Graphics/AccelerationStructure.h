@@ -94,7 +94,7 @@ enum class RayInstanceFlags : uint8 {
     None = 0,
     // 앞뒤 면 가리기를 하지 않는다(양면 머티리얼).
     DisableTriangleCull = 1u << 0,
-    // 반시계 방향이 앞면이다(변환이 거울상인 인스턴스).
+    // 반시계 방향이 앞면이다. 앞뒤는 물체 공간의 정점 순서로 정하므로 거울상 변환이 바꾸지 않는다.
     FrontCounterClockwise = 1u << 1,
     // 구획의 opaque 값을 무시하고 모두 불투명·모두 후보로 본다. 둘을 함께 켜지 않는다.
     ForceOpaque = 1u << 2,

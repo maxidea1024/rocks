@@ -314,6 +314,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "unknown distance field visualization";
     }
 
+    if (static_cast<uint8>(desc.raySceneVisualization) > LastRaySceneVisualization) {
+        return "unknown ray scene visualization";
+    }
+
     if (static_cast<uint8>(desc.radiaVisualization) > LastRadiaVisualization) {
         return "unknown Radia visualization";
     }
@@ -439,6 +443,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.visualizeReprojection = desc.visualizeReprojection;
     view.visualizeSuperResolution = desc.visualizeSuperResolution;
     view.distanceFieldVisualization = desc.distanceFieldVisualization;
+    view.raySceneVisualization = desc.raySceneVisualization;
     view.radiaVisualization = desc.radiaVisualization;
     view.polyteVisualization = desc.polyteVisualization;
     view.layeredVisualization = desc.layeredVisualization;

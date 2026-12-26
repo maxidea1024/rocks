@@ -67,6 +67,9 @@
 #include <Renderer/RadiaSceneGpu.h>
 #include <Renderer/RadiaSurfaceGpu.h>
 #include <Renderer/RadiaVisualizeGpu.h>
+#include <Renderer/RaySceneGpu.h>
+#include <Renderer/RaySceneSettings.h>
+#include <Renderer/RaySceneVisualizeGpu.h>
 #include <Renderer/SceneColorCopyGpu.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyAtmosphereGpu.h>
@@ -1204,6 +1207,23 @@ public:
         DistanceFieldCaps caps = DistanceFieldCapsOf(device);
         caps.radia = caps.global && RadiaLightingSupported(device);
         return caps;
+    }
+
+    // 이 장치에서 쓸 수 있는 광선 추적 장면의 능력이다(Docs/Design/RayScene 4장). 호스트가
+    // Renderer::SetRaySceneCaps로 넣는다.
+    RaySceneCaps RaySceneCapsFor(const graphics::Device& device) const noexcept {
+        RaySceneCaps caps;
+        caps.supported = device.Caps().features.rayQuery && rayScenes_.IsOpen();
+        return caps;
+    }
+
+    // 광선 추적 장면의 GPU 자원이다(시험·진단).
+    RaySceneGpu& RayScenes() noexcept {
+        return rayScenes_;
+    }
+
+    const RaySceneGpu& RayScenes() const noexcept {
+        return rayScenes_;
     }
 
     // Polyte의 지금 상태다. 화면의 값은 몇 프레임 늦다(Docs/Design/Polyte 6.5.3절).
@@ -3357,6 +3377,13 @@ private:
     Result<void> AddRadiaVisualization(const SceneGpuFrame& frame, RenderSceneId scene,
                                        const RenderView& view,
                                        RadiaVisualizeInputs& inputs) noexcept;
+    // 광선 추적 장면의 셰이더를 연다. 없거나 장치가 받지 않으면 닫힌 채 둔다.
+    void OpenRayScene(ShaderSet& shaders, const SharedConstantSlotTable& slots) noexcept;
+    // 광선 추적 장면(Docs/Design/RayScene 4.6절)으로 장면 색을 덮는다. inputs에는 공유 상수와 장면
+    // 색을 채워 넘긴다. 그리지 못하면 한 번 알리고 넘긴다.
+    Result<void> AddRaySceneVisualization(const SceneGpuFrame& frame, RenderSceneId scene,
+                                          const RenderView& view,
+                                          RaySceneVisualizeInputs& inputs) noexcept;
     // GI 방식이 Radia인 view의 확산 간접광(37.5m절)을 구해 irradiance에 둔다. inputs에는 공유
     // 상수와 view의 텍스처(sky cube, 파란 잡음, 깊이, HZB, GBuffer, velocity)를 채워 넘긴다.
     // importedHistory는 이 그래프가 이미 import한 TAA history이고, 여기서 import하면 채운다.
@@ -3742,6 +3769,10 @@ private:
     // surface cache 시각화 셰이더(37.5j절 5)다. 덮는 셰이더는 distanceFieldVisualize_의 것이다.
     RadiaVisualizeShaders radiaVisualize_;
     bool radiaVisualizeReported_ = false;
+    // 광선 추적 장면의 시각화 셰이더와, 켰는데 그리지 못함을 알렸는가(한 번)다. 덮는 셰이더는 위와
+    // 같다.
+    RaySceneVisualizeShaders raySceneVisualize_;
+    bool raySceneVisualizeReported_ = false;
     // 화면 probe의 셰이더(37.5m절)와, Radia view를 비추지 못함을 알렸는가(한 번)다.
     RadiaProbeShaders radiaProbes_;
     bool radiaGatherReported_ = false;
@@ -3996,6 +4027,8 @@ private:
     uint32 polyteListVertices_[PolyteListPassCount] = {
         NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry};
     bool polyteVisualizeReported_ = false;
+    // 메시마다의 BLAS와 view마다의 TLAS다(Docs/Design/RayScene 4장).
+    RaySceneGpu rayScenes_;
     // 장면마다의 Radia 표다(37.5f절 4.1).
     RadiaSceneGpu radiaScenes_;
     // 장면마다의 surface cache atlas(37.5g절)와, 카드 캡처 묶음이 목록 상한을 넘었음을 알렸는가다.

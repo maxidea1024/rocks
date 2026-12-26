@@ -1,0 +1,29 @@
+#pragma once
+
+#include <Base/Types.h>
+
+namespace rocks::render {
+
+// 광선 추적 장면의 설정이다(Docs/Design/RayScene 4.5절 — CVar render.ray_scene.*).
+struct RaySceneSettings {
+    // 거짓이면 장면을 만들지 않고 모든 기능이 거리장 추적으로 간다.
+    bool enabled = true;
+    // 카메라에서 상자까지 이 거리(cm)보다 먼 인스턴스를 뺀다(r.RayTracing.Culling.Radius).
+    double cullingRadius = 30000.0;
+    // 이 각(도)보다 작게 보이는 인스턴스를 뺀다. 0이면 각으로 가리지 않는다
+    // (r.RayTracing.Culling.Angle).
+    double cullingAngleDegrees = 1.0;
+    // 한 프레임에 빌드하는 메시 삼각형의 상한이다. 첫 메시는 상한보다 커도 빌드한다.
+    uint32 buildTrianglesPerFrame = 2000000;
+    // 장면(TLAS)을 추적 속도보다 빌드 속도를 앞세워 만든다.
+    bool fastBuild = false;
+
+    bool operator==(const RaySceneSettings&) const noexcept = default;
+};
+
+// 장치와 셰이더 집합이 광선 추적 장면을 만들 수 있는가다(RaySceneCapsOf).
+struct RaySceneCaps {
+    bool supported = false;
+};
+
+} // namespace rocks::render

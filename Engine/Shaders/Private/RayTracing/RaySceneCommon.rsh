@@ -1,0 +1,83 @@
+// 광선 추적 장면에 광선을 쏘는 함수와 맞은 자리의 값이다(Docs/Design/RayScene 4.2절 — UE
+// RayTracingHitGroupCommon.ush, LumenHardwareRayTracingCommon.ush의 inline 추적).
+//
+// include하기 전에 파라미터 묶음이 rayScene(TLAS), rayGeometries(구획 테이블), rayTriangles(삼각형 테이블)를 선언해야
+// 한다. 광선의 시작은 view 카메라에 상대적인 world(cm)다.
+//
+// 사용 예:
+//   const RayDesc ray = MakeRay(start, 0.0, direction, 1.0e5);
+//   const RaySceneHit hit = TraceRayScene(ray, RAY_FLAG_NONE, RayMaskOpaque);
+//   if (hit.found) { ... hit.normal, hit.sceneRow ... }
+#pragma once
+
+#include "/Engine/Private/Math/UnitVectorEncoding.rsh"
+#include "/Engine/Private/RayTracing/RayQueryCommon.rsh"
+#include "/Engine/Shared/RaySceneLayout.h"
+
+#define RayMaskAnyShadow (RayMaskOpaqueShadow | RayMaskTranslucentShadow)
+
+// 맞은 자리다. found가 거짓이면 distanceAlong은 광선의 끝이고 나머지는 0이다.
+struct RaySceneHit {
+    bool found;
+    float distanceAlong;
+    // GPU Scene 행이다.
+    uint sceneRow;
+    // 메시의 구획 번호와 RayGeometry* flag다.
+    uint section;
+    uint flags;
+    // 삼각형 테이블의 자리다.
+    uint triangleNumber;
+    float2 barycentrics;
+    // 앞면 쪽을 보는 world 면 법선이다. 광선 쪽으로 돌리지 않는다.
+    float3 normal;
+    bool frontFace;
+};
+
+// 비불투명 후보를 받을지 정한다. 인스턴스의 마스크는 구획들을 모은 것이라 구획마다 다시 본다.
+// TODO(RT5): 마스크 머티리얼은 머티리얼을 평가해 정한다. 지금은 구멍 없는 면이다.
+bool AcceptsRaySection(uint flags, uint mask) {
+    const uint wanted = (flags & RayGeometryTranslucent) != 0u
+                            ? RayMaskTranslucent | RayMaskTranslucentShadow
+                            : RayMaskOpaque | RayMaskOpaqueShadow | RayMaskOpaqueReflection;
+    const bool shadowOnly = (mask & ~RayMaskAnyShadow) == 0u;
+    return (flags & RayGeometryHidden) == 0u && (mask & wanted) != 0u &&
+           (!shadowOnly || (flags & RayGeometryCastShadow) != 0u);
+}
+
+// mask는 RayMask*의 조합이다.
+RaySceneHit TraceRayScene(RayDesc ray, uint rayFlags, uint mask) {
+    SceneRayQuery query;
+    query.TraceRayInline(rayScene, rayFlags, mask, ray);
+    while (query.Proceed()) {
+        if (IsTriangleCandidate(query)) {
+            const uint section = query.CandidateInstanceContributionToHitGroupIndex() + query.CandidateGeometryIndex();
+            if (AcceptsRaySection(rayGeometries[section].y, mask)) {
+                query.CommitNonOpaqueTriangleHit();
+            }
+        }
+    }
+
+    const RayHit committed = CommittedHit(query, ray);
+    RaySceneHit hit;
+    hit.found = committed.hit;
+    hit.distanceAlong = committed.distance;
+    hit.sceneRow = committed.instanceId;
+    hit.section = 0u;
+    hit.flags = 0u;
+    hit.triangleNumber = 0u;
+    hit.barycentrics = committed.barycentrics;
+    hit.normal = float3(0.0, 0.0, 0.0);
+    hit.frontFace = committed.frontFace;
+    if (committed.hit) {
+        const uint4 geometry = rayGeometries[committed.geometry];
+        hit.flags = geometry.y;
+        hit.section = geometry.z;
+        hit.triangleNumber = geometry.x + committed.primitive;
+        const uint encoded = rayTriangles.Load(hit.triangleNumber * RayTriangleBytes);
+        const float3 local = DequantizeOctahedral(uint2(encoded & 0xFFFFu, encoded >> 16u), 16u);
+        // 면 법선은 역행렬의 전치로 옮긴다. 거울상 변환에서도 바깥을 본다.
+        hit.normal = normalize(mul(local, (float3x3)query.CommittedWorldToObject3x4()));
+    }
+
+    return hit;
+}

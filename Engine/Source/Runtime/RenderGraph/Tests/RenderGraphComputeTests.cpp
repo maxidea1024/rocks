@@ -133,6 +133,7 @@ graphics::BufferViewDesc StructureView() noexcept {
 // raster에서 모두 AccelerationStructureRead로 선언된다.
 TEST(RenderGraph_AccelerationStructuresTransitionBetweenBuildsAndReads) {
     GraphBench bench;
+    graphics::BufferViewHandle built;
     {
         RenderGraph graph(bench.Next());
         auto structure = graph.CreateBuffer(StructureDesc(), "Structure");
@@ -141,9 +142,13 @@ TEST(RenderGraph_AccelerationStructuresTransitionBetweenBuildsAndReads) {
         REQUIRE(view);
         for (uint32 build = 0; build < 2; ++build) {
             GraphPassAccesses accesses(graph);
-            accesses.Buffer(structure.Value(), ResourceAccess::AccelerationStructureWrite);
+            // 빌드는 결과를 view로 받는다.
+            accesses.BufferView(view.Value(), ResourceAccess::AccelerationStructureWrite);
+            const GraphBufferView destination = view.Value();
             REQUIRE(graph.AddPass(ItemsName, GraphPassKind::Compute, GraphPassFlags::HasSideEffects,
-                                  accesses, NoBind()));
+                                  accesses, [destination, &built](GraphPassContext& pass) noexcept {
+                                      built = pass.View(destination);
+                                  }));
         }
 
         auto* trace = graph.AllocateParameters<shader_test_fixtures::FixtureTrace>();
@@ -170,6 +175,7 @@ TEST(RenderGraph_AccelerationStructuresTransitionBetweenBuildsAndReads) {
         reads += call.after == ResourceAccess::AccelerationStructureRead ? 1u : 0u;
     }
 
+    CHECK(!built.IsNull());
     CHECK(writes == 2);
     CHECK(reads == 1);
     CHECK(bench.device.ValidationErrorCount() == 0);
@@ -404,7 +410,7 @@ TEST(RenderGraph_ComputePassRejectsInvalidDispatches) {
             .Error();
     }));
 
-    // 가속 구조 버퍼는 가속 구조 접근만, 가속 구조 view는 읽기 접근 하나만 받는다.
+    // 가속 구조 버퍼는 가속 구조 접근만, 가속 구조 view도 가속 구조 접근만 받는다.
     CHECK(RejectsThenFails(bench, "only go together", [&](RenderGraph& graph) noexcept {
         auto structure = graph.CreateBuffer(StructureDesc(), "Structure");
         GraphPassAccesses accesses(graph);

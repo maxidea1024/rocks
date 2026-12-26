@@ -125,6 +125,7 @@ struct RenderView {
     bool visualizeSuperResolution = false;
     // 거리장 시각화(ViewDesc 값 그대로 — 37.5d절 RD2c)다. capture view는 그리지 않는다.
     DistanceFieldVisualization distanceFieldVisualization = DistanceFieldVisualization::None;
+    RaySceneVisualization raySceneVisualization = RaySceneVisualization::None;
     RadiaVisualization radiaVisualization = RadiaVisualization::None;
     PolyteVisualization polyteVisualization = PolyteVisualization::None;
     LayeredVisualization layeredVisualization = LayeredVisualization::None;
