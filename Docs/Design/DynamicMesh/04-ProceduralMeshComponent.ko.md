@@ -86,21 +86,27 @@
 
 ## 4.5 라이브러리와 스크립트(DM5)
 
-`ProceduralMeshLibrary`는 정적 함수를 가진 클래스다. 3장의 도형 함수와 `CalculateMeshTangents`를 스크립트에 그대로 내놓고, 다음을 더한다.
+C++은 이름공간 함수로 낸다. 컴포넌트를 받는 함수는 `World`와 handle을 받는다. 스크립트에는 `ProceduralMeshSystem`이 같은 기능을 내놓는다(DM5c).
 
-- `SectionFromStaticMesh(mesh, lod, section, out)`: 정적 메시 LOD의 한 구간을 꺼낸다. 쓰인 정점만 담는다. 렌더 데이터의 CPU 사본이 있어야 한다. 쿠킹된 게임에서 사본이 없으면 `NotReady`가 아니라 `Unsupported`이고, 에셋의 "CPU 접근 허용"을 켜라는 Warning을 남긴다. 이 설정이 정적 메시에 없으면 DM5에서 먼저 더한다.
-- `CopyFromStaticMeshComponent(source, lod, target, collision)`: 모든 구간, 볼록 충돌, 머티리얼을 복사한다. UE는 대상에 남은 뒤쪽 구간을 지우지 않는다. Rocks는 지운다(복사한 결과가 원본과 같아야 한다).
-- `SectionFromProceduralMesh(component, section, out)`.
-- `SliceProceduralMesh(component, planePosition, planeNormal, createOtherHalf, cap, capMaterial)`: 반쪽 컴포넌트의 handle을 돌려준다(만들지 않았으면 null).
+**DM5a 자르기** — `SliceProceduralMesh(world, component, planePosition, planeNormal, options)`. `options`는 `createOtherHalf`, `cap`, `capMaterial`이다. 새 반쪽 컴포넌트의 handle을 돌려준다. 만들지 않았으면 null이다.
 
-자르기의 차례:
-
-1. 월드 평면을 컴포넌트 공간으로 옮긴다. 법선은 회전을 되돌린 뒤 축척을 곱하고 단위로 만든다. 법선이 0이거나 축척에 0이 있으면 `InvalidArgument`다.
-2. 구간마다 상자로 먼저 거른다. 앞면 쪽에 통째로 있으면 그대로, 뒤쪽이면 다른 조각으로, 걸치면 `SliceSection`이다.
-3. 자른 면을 만든다: `NoCap`, `CreateNewSection`(새 구간과 `capMaterial`), `UseLastSection`(마지막 구간에 붙인다). `UseLastSection`인데 다른 조각에 구간이 하나도 없으면 새 구간을 만든다(UE는 빈 배열의 마지막 원소를 읽는다).
+1. 월드 평면을 컴포넌트 공간으로 옮긴다. 월드 자리는 `p·M`이므로, 지역 법선은 월드 법선과 행렬의 세 축(행)의 내적이고 거리는 월드 거리에서 이동(넷째 행)과의 내적을 뺀 값이다. 축척이 축마다 달라도, 뒤집혀 있어도, shear가 있어도 맞다. 법선의 길이가 0이거나 옮긴 법선이 0이면 `InvalidArgument`다.
+2. 구간마다 어느 쪽에 있는지 먼저 가린다. 앞면 쪽에 통째로 있으면 그대로, 뒤쪽이면 다른 조각으로, 걸치면 `SliceSection`이다. 남는 조각의 구간 번호는 원본과 같다(통째로 빠진 자리는 빈 구간). 번호나 위치가 온전하지 않은 구간은 자르지 않고 남는 조각에 둔다.
+3. 자른 면을 만든다: `NoCap`, `CreateNewSection`(새 구간과 `capMaterial`), `UseLastSection`(마지막 구간에 붙인다). `UseLastSection`인데 다른 조각에 구간이 하나도 없으면 새 구간을 만든다(UE는 빈 배열의 마지막 원소를 읽는다). 새 구간은 자른 구간 가운데 충돌이 켜진 것이 있을 때만 충돌한다.
 4. 볼록마다 같은 평면으로 자른다.
-5. 계산이 모두 끝난 뒤에 컴포넌트를 바꾼다. 도중에 실패하면 아무것도 바뀌지 않는다.
-6. 다른 조각은 같은 Actor에 새 `ProceduralMeshComponent`로 만든다. 월드 변환, 구간과 머티리얼, 충돌 profile과 충돌 켬, `useComplexAsSimpleCollision`을 옮기고 등록한다. 조각이 비면 만들지 않는다. 부모에는 붙이지 않는다(UE와 같다). 잘린 조각을 물리로 떨어뜨리는 것이 흔한 쓰임이다.
+5. 계산이 모두 끝난 뒤에 컴포넌트를 바꾼다. `ProceduralMeshComponent::ReplaceContents`가 구간과 볼록을 한꺼번에 넣으므로 경계와 충돌은 한 번만 다시 만든다. 도중에 실패하면 원본은 그대로이고 새 컴포넌트는 없앤다.
+6. 다른 조각은 같은 Actor에 새 `ProceduralMeshComponent`로 만든다. 월드 변환, 구간과 머티리얼, 충돌 profile과 충돌 켬, `useComplexAsSimpleCollision`을 옮긴다. 빈 구간은 넣지 않아 번호가 당겨지고, 머티리얼도 함께 당긴다. 조각이 비면 만들지 않는다. 부모에는 붙이지 않는다(UE와 같다). 물리 시뮬레이션은 옮기지 않는다. 월드 변환을 이동·회전·축척으로 나눌 수 없으면(shear) `Unsupported`다.
+7. 열린 메시라 자른 면을 다 메우지 못하면 Warning을 남기고, 자르기는 성공이다.
+
+**DM5b 정적 메시**
+
+- `SectionFromStaticMesh(mesh, package, lod, section, out)`: 정적 메시 LOD의 한 구간을 꺼낸다. 그 구간이 쓰는 정점만 담는다. 위치, 법선·접선, UV 넷까지, 색을 옮긴다. 색 stream이 없으면 흰색이다. LOD나 구간이 없으면 `NotFound`, 정점 데이터가 메모리에 없으면(서버 쿠킹, 스트리밍하는 LOD) `Unsupported`, 데이터가 깨졌으면 `CorruptData`다.
+- 데이터는 로드한 패키지의 bulk byte를 읽는다(DMD15). 스트리밍하는 LOD를 고르면 Warning이 메시의 `numStreamedLods`를 0으로 두라고 알린다.
+- `CopyFromStaticMeshComponent(world, source, lod, target, collision)`: 모든 구간, 단순 충돌, 머티리얼을 복사한다. UE는 대상에 남은 뒤쪽 구간을 지우지 않는다. Rocks는 지운다(복사한 결과가 원본과 같아야 한다). 원본의 메시가 아직 로드되지 않았으면 `NotReady`다.
+- 머티리얼은 원본 컴포넌트의 override가 먼저이고, 없으면 메시 슬롯의 머티리얼이다(DMD16).
+- `collision`이 참이면 볼록 원소와 상자 원소를 볼록체로 옮긴다. 구·캡슐·원기둥은 옮기지 않고 Warning 하나에 개수를 적는다(UE는 볼록만 옮긴다). 구간의 충돌은 `collision`과 원본 구간의 `enableCollision`이 모두 참일 때 켠다.
+
+**DM5c 스크립트** — `ProceduralMeshSystem`(`ScriptWorldSystem`). 3장의 상자·격자·접선, 구간 만들기와 갱신, 자르기, 정적 메시 복사를 내놓는다. 실패는 Warning과 `false`(값이 있으면 빈 `Optional`)다.
 
 네트워크로 보내지 않는다(UE와 같다). 서버와 클라이언트가 같은 결과를 원하면 자르는 평면을 보내 각자 자른다.
 

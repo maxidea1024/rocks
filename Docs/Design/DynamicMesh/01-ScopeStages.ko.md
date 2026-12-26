@@ -19,7 +19,7 @@
 
 | 모듈 | 내용 | 의존 |
 |---|---|---|
-| `ProceduralMesh`(`Engine/Source/Runtime/ProceduralMesh`) | 구간 구조체, 계산 함수, `ProceduralMeshComponent`, 라이브러리 | 공개: `World`, `WorldIntegration`. 비공개: `Physics`(DM6 — 충돌 쿠킹 함수) |
+| `ProceduralMesh`(`Engine/Source/Runtime/ProceduralMesh`) | 구간 구조체, 계산 함수, `ProceduralMeshComponent`, 라이브러리 | 공개: `World`, `WorldIntegration`. 비공개: `Mesh`·`AssetRuntime`·`EngineAssets`·`PhysicsAssets`(DM5b — 로드한 정적 메시), `Physics`(DM6 — 충돌 쿠킹 함수) |
 | `Physics`(있음) | 실행 중 만든 볼록 원소(DM1) | |
 | `WorldIntegration`·`Renderer`(있음) | 장면 메시의 정점 갱신(DM4) | |
 
@@ -33,7 +33,7 @@ UE도 플러그인 하나로 나눴다. 쓰지 않는 게임은 이 모듈을 �
 | `FProcMeshTangent` | `ProceduralMeshTangent` |
 | `FProcMeshVertex` | `ProceduralMeshVertex` |
 | `FProcMeshSection` | `ProceduralMeshSection` |
-| `UKismetProceduralMeshLibrary` | 계산 함수는 이름공간 함수(3장), 컴포넌트를 받는 함수와 스크립트용 정적 함수는 `ProceduralMeshLibrary` |
+| `UKismetProceduralMeshLibrary` | C++은 이름공간 함수(3장, 4.5절), 스크립트는 `ProceduralMeshSystem` |
 | `EProcMeshSliceCapOption` | `ProceduralMeshCapOption` |
 | `FDynamicMesh3`, `UDynamicMesh`, `UDynamicMeshComponent` | DM8에서 정한다 |
 
@@ -45,7 +45,7 @@ UE도 플러그인 하나로 나눴다. 쓰지 않는 게임은 이 모듈을 �
 | DM2 | 모듈, 구간 구조체, 계산 함수(상자·격자·접선·자르기·자른 면·볼록 자르기) | — | 구현(빌드 전) |
 | DM3 | `ProceduralMeshComponent`의 데이터·경계·충돌·재질·저장 | DM1, DM2 | 구현(빌드 전) |
 | DM4 | 렌더: DM4a `SceneMesh`의 UV 넷·빈 구간·정점 갱신, DM4b 장면 연결과 경계 갱신, DM4c 컴포넌트 연결과 화면 시험 | DM3, UH6e(UI 세션의 push) | 설계 |
-| DM5 | 라이브러리: 정적 메시에서 구간 꺼내기·복사, 컴포넌트 자르기, 스크립트 함수 | DM3 | 설계 |
+| DM5 | 라이브러리: DM5a 컴포넌트 자르기, DM5b 정적 메시에서 구간 꺼내기·컴포넌트 복사, DM5c 스크립트 함수 | DM3 | DM5a 구현(빌드 전), 나머지 설계 |
 | DM6 | 비동기 충돌 쿠킹(`useAsyncCooking`) | DM3 | 설계 |
 | DM7 | 편집기: 정적 메시 에셋으로 바꾸기 | DM5 | 설계 |
 | DM8 | 편집할 수 있는 메시(UE `FDynamicMesh3`) | — | 설계 전 |
@@ -71,3 +71,5 @@ DM5·DM6은 DM4를 기다리지 않는다. DM4가 막혀 있는 동안 DM3의 �
 | DMD12 | 자른 선은 속이 찬 쪽을 한쪽에 두는 방향을 가진다. 한 점에 선이 넷 이상 모이면 속이 찬 쐐기 하나를 사이에 둔 두 선끼리 잇는다 | 한 점에서 만나는 윤곽을 거리나 번호로 이으면 줄이 서로 가로질러 자른 면이 빠지거나 두 번 덮인다(UE가 그렇다). 바깥 윤곽의 오목한 모서리에 닿은 구멍은 한 줄로 이어져야 삼각형으로 나눌 수 있다 |
 | DMD13 | 똑같은 자리의 끝점을 먼저 묶고, 짝이 없는 끝점에만 0.01 cm를 허용한다 | 같은 모서리를 자른 점은 값이 똑같다. 모두에 허용 거리를 쓰면 그보다 짧은 선이 이어지며 사라진다 |
 | DMD14 | 포개진 다각형은 도는 방향으로 가린다. 같은 방향이면 하나만 남기고, 반대 방향이면 다른 다각형 안에서는 함께 없앤다 | 두 번 든 메시는 한 겹으로 메우고, 구멍을 꼭 채운 덩어리는 이어진 면이 된다 |
+| DMD15 | 정적 메시에 "CPU 접근 허용" 설정을 더하지 않는다. 스트리밍하지 않는 LOD는 패키지가 메모리에 들고 있으므로 그대로 읽고, 스트리밍하는 LOD는 `Unsupported`로 거부한다 | 이미 있는 `numStreamedLods`를 0으로 두면 모든 LOD가 메모리에 남는다. 뜻이 같은 설정이 둘이면 서로 어긋난다 |
+| DMD16 | 정적 메시에서 복사한 구간의 머티리얼은 그 구간의 `materialIndex`가 가리키는 슬롯에서 가져온다 | UE는 구간 번호를 슬롯 번호로 그대로 써서, 두 구간이 한 슬롯을 나눠 쓰는 메시의 머티리얼이 밀린다 |

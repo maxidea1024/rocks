@@ -79,6 +79,19 @@ public:
     // 번호는 InvalidArgument다. section은 이 컴포넌트의 구간이어도 된다.
     Result<void> SetMeshSection(int32 index, const ProceduralMeshSection& section) noexcept;
 
+    Span<const ProceduralMeshSection> MeshSections() const noexcept {
+        return sections_.View();
+    }
+
+    // 모든 구간과 볼록체를 한 번에 바꾼다. 충돌 형상도 한 번만 다시 만든다. 온전하지 않은 구간과
+    // 볼록체는 Error를 남기고 충돌과 경계에서 뺀다. 구간이 MaxMaterialSlots보다 많으면
+    // CapacityExceeded다. 실패하면 두 인자도 그대로다.
+    //
+    // 사용 예(미리 계산한 동굴을 넣는다):
+    //   mesh.ReplaceContents(Move(cave.sections), Move(cave.convexes));
+    Result<void> ReplaceContents(Array<ProceduralMeshSection>&& sections,
+                                 Array<ProceduralCollisionConvex>&& convexes) noexcept;
+
     // --- 볼록 충돌 ---
 
     // 볼록체를 더한다(UE AddCollisionConvexMesh). 점이 넷보다 적거나 유한하지 않으면
@@ -140,6 +153,8 @@ private:
     bool IsCollisionSection(usize index) const noexcept;
     // 모든 구간의 요약을 다시 센다. 쓸 수 없는 구간과 볼록체는 Error로 남긴다(읽어 온 값).
     Result<void> MeasureSections() noexcept;
+    // 그릴 구간이 있으면 아직 그리지 않는다고 알린다(DM4에서 지운다).
+    void WarnNotDrawnIfNeeded() const noexcept;
     // 구간을 넣고 알린다. 실패하면 값은 그대로다.
     Result<void> PlaceSection(int32 index, ProceduralMeshSection&& section) noexcept;
     // 구간을 바꾼 뒤 경계·렌더·충돌을 맞추고 알린다.

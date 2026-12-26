@@ -2,6 +2,7 @@
 // ProceduralMeshCollision.cpp에 있다.
 #include "MeshInputChecks.h"
 #include "ProceduralMeshLog.h"
+#include "ProceduralSectionCopy.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -24,19 +25,6 @@ bool HasFinitePositions(const ProceduralMeshSection& section) noexcept {
     }
 
     return true;
-}
-
-Result<void> CopySection(const ProceduralMeshSection& from, ProceduralMeshSection& to) noexcept {
-    if (auto appended = to.vertices.TryAppend(from.vertices.View()); !appended) {
-        return appended;
-    }
-    if (auto appended = to.indices.TryAppend(from.indices.View()); !appended) {
-        return appended;
-    }
-
-    to.collisionEnabled = from.collisionEnabled;
-    to.visible = from.visible;
-    return Result<void>::Success();
 }
 
 // 그리기(DM4)를 더하기 전까지 프로세스에서 한 번 알린다. 빈 화면의 까닭을 찾게 한다.
@@ -184,10 +172,47 @@ ProceduralMeshComponent::SetMeshSection(int32 index,
     }
 
     ProceduralMeshSection copy(sections_.GetAllocator());
-    if (auto copied = CopySection(section, copy); !copied) {
+    if (auto copied = detail::CopyMeshSection(section, copy); !copied) {
         return copied;
     }
     return PlaceSection(index, Move(copy));
+}
+
+Result<void>
+ProceduralMeshComponent::ReplaceContents(Array<ProceduralMeshSection>&& sections,
+                                         Array<ProceduralCollisionConvex>&& convexes) noexcept {
+    if (sections.Size() > static_cast<usize>(MaxMaterialSlots)) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+    if (auto ready = CheckNotifyAccess(); !ready) {
+        return ready;
+    }
+    if (auto reserved = sectionStates_.TryEnsureCapacity(sections.Size()); !reserved) {
+        return reserved;
+    }
+
+    sections_ = Move(sections);
+    collisionConvexes_ = Move(convexes);
+    // 자리를 앞에서 잡았으므로 실패하지 않는다.
+    (void)MeasureSections();
+    if (IsRegistered()) {
+        WarnNotDrawnIfNeeded();
+    }
+
+    CommitSections(true);
+    if (auto notified = NotifyChanged<&ProceduralMeshComponent::collisionConvexes_>(); !notified) {
+        WarnFieldNotify(notified.Error());
+    }
+    return Result<void>::Success();
+}
+
+void ProceduralMeshComponent::WarnNotDrawnIfNeeded() const noexcept {
+    for (const SectionState& state : sectionStates_) {
+        if (state.usable) {
+            WarnNotDrawnOnce();
+            return;
+        }
+    }
 }
 
 Result<void> ProceduralMeshComponent::CheckSectionEdit(int32 index) const noexcept {
@@ -341,13 +366,7 @@ Result<void> ProceduralMeshComponent::OnRegister() noexcept {
     bodyShapeStale_ = false;
     vertexMoveFailed_ = false;
     InvalidateBounds();
-    for (const SectionState& state : sectionStates_) {
-        if (state.usable) {
-            WarnNotDrawnOnce();
-            break;
-        }
-    }
-
+    WarnNotDrawnIfNeeded();
     return MeshComponent::OnRegister();
 }
 

@@ -136,6 +136,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ProceduralMeshCapOption",
+      "id": "6b83c1868c3146959e2d58f9f26a36e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ProceduralMeshComponent",
       "id": "ecd4da79c4f34227b8d26f06e6a0a006",
       "aliases": [],
