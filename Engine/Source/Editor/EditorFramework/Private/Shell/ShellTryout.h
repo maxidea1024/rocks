@@ -185,8 +185,14 @@ public:
     Result<void> AttachCommands(ui::Application& app) noexcept;
 
     // Play다: 다음 Tick에 열린 레벨로, 마지막으로 고른 방식대로 세션을 시작한다(UE RepeatLastPlay).
-    // CanPlay가 거짓이면 Info를 남기고 무시한다.
-    void RequestPlay() noexcept;
+    // CanPlay가 거짓이면 Info를 남기고 무시한다. simulate면 방식과 상관없이 레벨 viewport에서
+    // 조종을 놓은 화면으로 시작하고 플레이어는 폰 없이 구경한다(54.6절).
+    void RequestPlay(bool simulate = false) noexcept;
+    // Simulate다(UE Simulate_Clicked): 세션이 없으면 조종을 놓은 화면으로 시작하고, 있으면 조종을
+    // 놓는다. 할 수 없으면 무시한다.
+    void Simulate() noexcept;
+    // Simulate가 켜지는지다: 시작할 수 있거나 도는 게임의 조종을 놓을 수 있다.
+    bool CanSimulate() const noexcept;
     // 방식을 골라 Play한다(UE PlayInViewport_Clicked·PlayInEditorFloating_Clicked). mode를 마지막
     // 방식으로 기억하고 시작한다. 이미 돌고 있으면 기억만 하고 세션을 끝낸다.
     void PlayIn(TryoutPlayMode mode) noexcept;
@@ -302,6 +308,12 @@ private:
     void FollowWorld() noexcept;
     // 청한 놓기나 잡기를 한다. 게임 프레임과 FollowWorld 뒤, 세션 밖에서 부른다.
     void TogglePossession() noexcept;
+    // Simulate로 시작한 세션의 화면을 놓는다. 게임 World를 따라간 뒤, 세션 밖에서 부른다. 놓을
+    // 자리가 없으면 Warning 뒤 플레이어를 바로 들인다.
+    void StartEjected() noexcept;
+    // 폰 없이 구경하던 플레이어를 놓은 화면이 보는 자리에 들인다(아니면 무동작). 세션 밖에서
+    // 부른다.
+    void StartSpectator() noexcept;
     // 게임 World의 선택을 비우고, 놓았으면 편집 World에서 고른 Actor의 짝을 고른다.
     void SelectForPossession() noexcept;
     Result<void> CollectCounterparts(World& game, Array<ObjectHandle>& out) noexcept;
@@ -414,6 +426,10 @@ private:
     bool inSession_ = false;
     // 다음 Tick 끝에 조종을 놓거나 잡는다.
     bool possessEjectRequested_ = false;
+    // 마지막으로 받은 시작 요청이 Simulate다(재시작도 따른다).
+    bool simulate_ = false;
+    // 이번 Tick 끝에 처음부터 놓은 화면으로 바꾼다.
+    bool ejectOnStart_ = false;
     bool reentryReported_ = false;
     bool pendingWorkFailing_ = false;
 };

@@ -2,6 +2,7 @@
 
 #include "ShellLevels.h"
 #include "ShellPreviewText.h"
+#include "../Tryout/TryoutSpectator.h"
 
 #include <Config/CVarAccess.h>
 #include <Core/Diagnostics/Log.h>
@@ -102,6 +103,7 @@ void ShellTryout::TogglePossession() noexcept {
     }
 
     if (screen_->IsEjected()) {
+        StartSpectator();
         screen_->Possess();
     } else if (auto ejected = screen_->Eject(); !ejected) {
         Log::Warning(LogEditorFramework, "The Tryout player could not be ejected ({Error})",
@@ -112,6 +114,41 @@ void ShellTryout::TogglePossession() noexcept {
     Log::Info(LogEditorFramework, "Tryout session {Id}: the player was {Change}", session_->Id(),
               screen_->IsEjected() ? StringView("ejected") : StringView("possessed"));
     SelectForPossession();
+}
+
+void ShellTryout::StartEjected() noexcept {
+    if (!CanStop() || !screen_) {
+        return;
+    }
+
+    if (auto ejected = screen_->StartEjected(); !ejected) {
+        Log::Warning(LogEditorFramework,
+                     "Simulate needs a level viewport ({Error}); the player joins the game instead",
+                     ErrorCodeName(ejected.Error()));
+        StartSpectator();
+        return;
+    }
+
+    SelectForPossession();
+}
+
+void ShellTryout::StartSpectator() noexcept {
+    const TryoutViewPoint at = screen_->EjectedViewPoint().ValueOr(TryoutViewPoint{});
+    bool started = false;
+    const auto run =
+        RunInSession(Delegate<void(Engine&)>::CreateLambda([this, &at, &started](Engine&) noexcept {
+            if (GameInstanceClient* const client = session_->Client(); client != nullptr) {
+                started = StartTryoutSpectator(*client, at);
+            }
+        }));
+    if (!run) {
+        Log::Warning(LogEditorFramework,
+                     "The spectating Tryout player could not join the game ({Error})",
+                     ErrorCodeName(run.Error()));
+    } else if (started) {
+        Log::Info(LogEditorFramework, "Tryout session {Id}: the spectating player joined the game",
+                  session_->Id());
+    }
 }
 
 void ShellTryout::SelectForPossession() noexcept {

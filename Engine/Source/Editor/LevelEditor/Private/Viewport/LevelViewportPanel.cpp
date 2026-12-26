@@ -493,6 +493,16 @@ void LevelViewportPanel::EjectTryoutView(const Optional<TryoutViewPoint>& point)
     FocusViewport();
 }
 
+TryoutViewPoint LevelViewportPanel::EjectedViewPoint() const noexcept {
+    const EditorViewportCamera& camera = viewport_->Navigation().Camera();
+    TryoutViewPoint point{.location = camera.Transform().location};
+    if (camera.IsPerspective()) {
+        point.rotation = camera.perspective.rotation;
+    }
+
+    return point;
+}
+
 void LevelViewportPanel::RestoreEditView() noexcept {
     if (!editCamera_.HasValue()) {
         return;

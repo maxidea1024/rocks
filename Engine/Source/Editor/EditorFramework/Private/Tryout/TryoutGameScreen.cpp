@@ -189,18 +189,30 @@ bool TryoutGameScreen::IsEjected() const noexcept {
 }
 
 Result<void> TryoutGameScreen::Eject() noexcept {
-    if (!CanEject()) {
-        return Result<void>::Failure(ErrorCode::NotReady);
-    }
-
-    input_.ReleaseToEditor();
     Optional<TryoutViewPoint> point;
     if (hasCamera_) {
         point =
             TryoutViewPoint{.location = camera_.view.location, .rotation = camera_.view.rotation};
     }
 
+    return EjectAt(point);
+}
+
+Result<void> TryoutGameScreen::StartEjected() noexcept {
+    return EjectAt({});
+}
+
+Result<void> TryoutGameScreen::EjectAt(const Optional<TryoutViewPoint>& point) noexcept {
+    if (!CanEject()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    input_.ReleaseToEditor();
     return args_.viewports->Eject(point);
+}
+
+Optional<TryoutViewPoint> TryoutGameScreen::EjectedViewPoint() const noexcept {
+    return IsEjected() ? args_.viewports->EjectedViewPoint() : Optional<TryoutViewPoint>();
 }
 
 void TryoutGameScreen::Possess() noexcept {

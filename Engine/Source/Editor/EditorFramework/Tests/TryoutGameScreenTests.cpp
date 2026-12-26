@@ -1,11 +1,15 @@
 #include "../../EditorBackend/Tests/TryoutSessionTestSupport.h"
 #include "../Private/Tryout/TryoutGameScreen.h"
+#include "../Private/Tryout/TryoutSpectator.h"
 
 #include <Base/Compiler.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorFramework/Shell/TryoutViewports.h>
+#include <Gameplay/Controller.generated.h>
+#include <Gameplay/Controller.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
+#include <Gameplay/GameplayWorldSubsystem.h>
 #include <TestSupport/Test.h>
 #include <World/World.h>
 
@@ -57,6 +61,10 @@ public:
     void EjectTryoutView(const Optional<editor::TryoutViewPoint>& at) noexcept override {
         shown.Reset();
         point = at;
+    }
+
+    editor::TryoutViewPoint EjectedViewPoint() const noexcept override {
+        return {.location = Vec3d(1.0, 2.0, 3.0), .rotation = Rotator<double>(0.0, 45.0, 0.0)};
     }
 
     SharedPtr<ui::Element> shown;
@@ -176,6 +184,70 @@ TEST(TryoutGameScreen_EjectsAndPossesses) {
         CHECK(!screen.IsEjected() && slot.hides == 1);
         screen.Close();
         CHECK(slot.hides == 1);
+        session.RequestStop();
+        REQUIRE(session.Step());
+    }
+
+    viewports.Remove(slot);
+}
+
+// Simulate다(54.6절): 카메라 자리를 넘기지 않고 처음부터 놓은 화면이다. 플레이어는 폰이 없고, 처음
+// 잡을 때 놓은 화면이 보던 쪽을 보는 폰을 한 번 받는다.
+TEST(TryoutGameScreen_StartsEjectedWithASpectator) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditScene scene(env);
+    REQUIRE(scene.ready);
+    EngineGroupHold group;
+    REQUIRE(group.held);
+
+    SceneViewRegistry views(env.allocator);
+    TryoutViewports viewports(env.allocator);
+    EjectingSlot slot;
+    REQUIRE(viewports.Add(slot));
+    {
+        TryoutGameScreen screen(env.allocator, {.views = &views, .viewports = &viewports});
+        TryoutSession session(env.allocator);
+        TryoutStartArgs args = SessionArgs(GameScreenSessionId + 2);
+        args.hooks = &screen;
+        args.game.defaultMap.options = "?SpectatorOnly=1";
+        TryoutLevelBody body(env.allocator);
+        REQUIRE(scene.Copy(body));
+        REQUIRE(session.Start(Move(args), Move(body)));
+        CHECK(screen.StartEjected().Error() == ErrorCode::NotReady);
+        REQUIRE(screen.Open(*session.Client()));
+        REQUIRE(session.Step());
+        screen.Update(*session.Client());
+        CHECK(!screen.EjectedViewPoint().HasValue());
+        REQUIRE(screen.StartEjected());
+        CHECK(screen.IsEjected() && !slot.shown && !slot.point.HasValue());
+
+        World* const world = CurrentWorldOf(session);
+        REQUIRE(world != nullptr);
+        const auto* gameplay = world->GetSubsystem<GameplayWorldSubsystem>();
+        REQUIRE(gameplay != nullptr && gameplay->Controllers().Size() == 1);
+        const ObjectHandle controller = gameplay->Controllers()[0];
+        const auto hasPawn = [world, controller]() noexcept {
+            auto pawn = world->With<Controller>(controller, [](Controller& value) noexcept {
+                return !value.PawnHandle().IsNull();
+            });
+            return pawn && pawn.Value();
+        };
+        CHECK(!hasPawn());
+        const Optional<editor::TryoutViewPoint> at = screen.EjectedViewPoint();
+        REQUIRE(at.HasValue());
+        CHECK(at->location == Vec3d(1.0, 2.0, 3.0));
+        CHECK(editor::StartTryoutSpectator(*session.Client(), *at));
+        CHECK(hasPawn());
+        auto yaw = world->With<Controller>(
+            controller, [](Controller& value) noexcept { return value.ControlRotation().yaw; });
+        CHECK(yaw && yaw.Value() == 45.0);
+        // 들인 뒤에는 할 일이 없다.
+        CHECK(!editor::StartTryoutSpectator(*session.Client(), *at));
+
+        screen.Possess();
+        CHECK(slot.shown && !screen.IsEjected());
+        screen.Close();
         session.RequestStop();
         REQUIRE(session.Step());
     }

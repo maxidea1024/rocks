@@ -987,6 +987,9 @@ TEST(LevelViewportPanel_EjectShowsTheGameWorld) {
     CHECK(ejected.perspective.location == point.location);
     CHECK(math::Abs(ejected.perspective.rotation.yaw - 45.0) < 1.0e-6);
     CHECK(ejected.perspective.rotation.roll == 0.0);
+    REQUIRE(viewports.EjectedViewPoint().HasValue());
+    CHECK(viewports.EjectedViewPoint()->location == point.location);
+    CHECK(viewports.EjectedViewPoint()->rotation.yaw == ejected.perspective.rotation.yaw);
     // 레벨 섬네일은 편집 카메라로 찍는다.
     CHECK(panel.EditCamera().perspective.location == before.perspective.location);
 
@@ -1014,6 +1017,9 @@ TEST(LevelViewportPanel_EjectShowsTheGameWorld) {
     REQUIRE(viewports.Eject(point));
     CHECK(viewport.ViewportType() == EditorViewportType::Top);
     CHECK(viewport.Navigation().Camera().ortho.location == point.location);
+    REQUIRE(viewports.EjectedViewPoint().HasValue());
+    CHECK(viewports.EjectedViewPoint()->location == point.location &&
+          viewports.EjectedViewPoint()->rotation.pitch == 0.0);
     CHECK(viewport.Navigation().Camera().perspective.location == before.perspective.location);
     // 놓은 동안 바꾼 보기 종류도 돌아온다.
     viewport.SetViewportType(EditorViewportType::Left);

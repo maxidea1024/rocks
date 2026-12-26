@@ -43,6 +43,26 @@ uint64 SpawnOrderOf(World& world, ObjectHandle actor) noexcept {
     return order ? order.Value() : NumericLimits<uint64>::Max();
 }
 
+// 로컬 플레이어가 구경만 할 맵인지다(UE InitNewPlayer의 SpectatorOnly 옵션).
+bool WantsSpectatorOnly(StringView options) noexcept {
+    StringView value;
+    return FindMapOption(options, "SpectatorOnly", value) && value == StringView("1");
+}
+
+// controller의 PlayerState에 구경만 하는지를 적는다(PlayerState가 없으면 무동작).
+void SetOnlySpectator(World& world, ObjectHandle controller, bool spectates) noexcept {
+    auto playerState = world.With<Controller>(
+        controller, [](Controller& value) noexcept { return value.PlayerStateHandle(); });
+    if (!playerState) {
+        return;
+    }
+
+    (void)world.With<PlayerState>(playerState.Value(), [spectates](PlayerState& value) noexcept {
+        value.SetIsSpectator(spectates);
+        value.SetIsOnlySpectator(spectates);
+    });
+}
+
 } // namespace
 
 // --- GameplayWorldSubsystem ---
@@ -306,6 +326,11 @@ Result<ObjectHandle> GameDirector::SpawnPlayerController(ObjectHandle player,
         return Result<ObjectHandle>::Failure(finished.Error());
     }
 
+    // UE InitNewPlayer → StartSpectatingOnly. 파생의 InitNewPlayer가 기본을 부르지 않아도 듣는다.
+    if (login != nullptr && !login->remote && WantsSpectatorOnly(options_.View())) {
+        SetOnlySpectator(world, spawned.Value(), true);
+    }
+
     return spawned;
 }
 
@@ -317,8 +342,53 @@ void GameDirector::PostLogin(ObjectHandle playerController) noexcept {
     HandleStartingNewPlayer(playerController);
 }
 
+bool GameDirector::MustSpectate(ObjectHandle controller) noexcept {
+    World& world = GetWorld();
+    auto playerState = world.With<Controller>(
+        controller, [](Controller& value) noexcept { return value.PlayerStateHandle(); });
+    if (!playerState || playerState.Value().IsNull()) {
+        return false;
+    }
+
+    auto spectates = world.With<PlayerState>(
+        playerState.Value(), [](PlayerState& value) noexcept { return value.IsOnlySpectator(); });
+    return spectates && spectates.Value();
+}
+
+void GameDirector::StartSpectatorAt(ObjectHandle controller, const Vec3d& location,
+                                    const Rotator<double>& rotation) noexcept {
+    World& world = GetWorld();
+    SetOnlySpectator(world, controller, false);
+    RestartPlayer(controller);
+    if (!FindPlayerStart(controller, StringView()).IsNull()) {
+        return;
+    }
+
+    const Rotator<double> facing(rotation.pitch, rotation.yaw, 0.0);
+    auto pawn = world.With<Controller>(controller, [facing](Controller& value) noexcept {
+        if (!value.PawnHandle().IsNull()) {
+            value.SetControlRotation(facing);
+        }
+
+        return value.PawnHandle();
+    });
+    if (!pawn || pawn.Value().IsNull()) {
+        return;
+    }
+
+    auto moved = world.With<Pawn>(pawn.Value(), [&location, facing](Pawn& value) noexcept {
+        return value.TeleportTo(location, facing.ToQuaternion());
+    });
+    if (!moved) {
+        Log::Warning(LogGameplay, "StartSpectatorAt could not move the pawn to the view: {Error}",
+                     ErrorCodeName(moved.Error()));
+    }
+}
+
 void GameDirector::HandleStartingNewPlayer(ObjectHandle playerController) noexcept {
-    RestartPlayer(playerController);
+    if (!MustSpectate(playerController)) {
+        RestartPlayer(playerController);
+    }
 }
 
 void GameDirector::RestartPlayer(ObjectHandle controller) noexcept {
@@ -326,7 +396,7 @@ void GameDirector::RestartPlayer(ObjectHandle controller) noexcept {
     // 있으면 그 Pawn을 다시 Possess한다(새로 만들지 않는다).
     World& world = GetWorld();
     auto state = world.GetActorState(controller);
-    if (!state || state.Value() == ActorState::PendingDestroy) {
+    if (!state || state.Value() == ActorState::PendingDestroy || MustSpectate(controller)) {
         return;
     }
 
@@ -858,6 +928,7 @@ void PlayerState::SaveForRegeneration(GameplayWorldSubsystem& gameplay) noexcept
     record.object = Handle();
     record.playerId = playerId_;
     record.isSpectator = isSpectator_;
+    record.isOnlySpectator = isOnlySpectator_;
     record.isBot = isBot_;
     record.inactive = inactive_;
     auto saved = record.playerName.TryAssign(playerName_.View());

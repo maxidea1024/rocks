@@ -10,6 +10,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <EditorFramework/Rendering/SceneViewProvider.h>
 #include <EditorFramework/Rendering/SceneViewRegistration.h>
+#include <EditorFramework/Shell/TryoutViewports.h>
 #include <Engine/Engine.h>
 #include <Gameplay/Camera/PlayerCamera.h>
 #include <Object/ObjectAccessContext.h>
@@ -25,7 +26,6 @@ namespace rocks::editor {
 
 class SceneViewRegistry;
 class ShellSceneRendering;
-class TryoutViewports;
 class TryoutWorldSource;
 
 // 게임 화면 재료다. 모두 화면보다 오래 산다.
@@ -104,6 +104,11 @@ public:
     // 조종을 놓는다: 입력을 에디터에 돌려주고 자리가 게임 World를 편집 화면으로 보이게 한다. 게임은
     // 계속 돌고 플레이어와 폰은 그대로다. 세션 밖에서 부른다. 오류: CanEject가 거짓이면 NotReady.
     Result<void> Eject() noexcept;
+    // 처음부터 놓은 화면으로 시작한다(54.6절 Simulate): Eject와 같지만 카메라가 편집 카메라 자리에
+    // 남는다. 오류는 Eject와 같다.
+    Result<void> StartEjected() noexcept;
+    // 놓은 화면이 지금 보는 자리다(TryoutViewports::EjectedViewPoint).
+    Optional<TryoutViewPoint> EjectedViewPoint() const noexcept;
     // 다시 잡는다: 게임 화면을 되돌리고 키보드 초점을 준다. 마우스는 누를 때 잡는다. 놓지 않았으면
     // 무동작이다.
     void Possess() noexcept;
@@ -151,6 +156,8 @@ private:
     void OnSceneViewDrawn() noexcept override;
     void OnSceneChanged() noexcept override;
 
+    // 입력을 에디터에 돌려주고 화면을 놓는다(point가 비면 카메라는 그대로다).
+    Result<void> EjectAt(const Optional<TryoutViewPoint>& point) noexcept;
     // 자리에 끼울 요소를 만든다: 안내 글이 있으면 화면과 글을 겹친 것, 없으면 화면이다.
     Result<SharedPtr<ui::Element>> MakeContent() noexcept;
     // viewport 툴바의 마우스 안내를 만든다. 실패하면 Warning 뒤 없이 간다.

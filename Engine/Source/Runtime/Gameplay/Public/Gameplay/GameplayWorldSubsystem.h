@@ -31,6 +31,7 @@ struct PlayerStateRecord {
     String accountId;
     int32 playerId = 0;
     bool isSpectator = false;
+    bool isOnlySpectator = false;
     bool isBot = false;
     bool inactive = false;
 };

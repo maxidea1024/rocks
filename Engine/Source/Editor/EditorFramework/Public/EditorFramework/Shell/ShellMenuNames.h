@@ -86,6 +86,7 @@ inline constexpr StringView ShellPlayOptionsModesSection = "Modes";
 inline constexpr StringView ShellPlayOptionsTipSection = "Tip";
 inline constexpr StringView ShellPlayOptionsSelectedViewportEntry = "SelectedViewport";
 inline constexpr StringView ShellPlayOptionsNewWindowEntry = "NewWindow";
+inline constexpr StringView ShellPlayOptionsSimulateEntry = "Simulate";
 inline constexpr StringView ShellToolBarSparksEntry = "OpenSparks";
 // Tryout 동안 레벨 viewport 툴바의 Settings 콤보가 여는 메뉴와 첫 묶음이다(Docs/Design/RocksStrata
 // 53.5d절 — UE CreatePIESettingsSubmenu). LevelEditor가 등록하고 기능 모듈이 묶음을 더한다(음량 —

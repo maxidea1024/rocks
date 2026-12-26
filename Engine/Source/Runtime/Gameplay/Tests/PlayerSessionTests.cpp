@@ -850,6 +850,8 @@ TEST(PlayerSession_RegenerationKeepsPlayersConnected) {
     REQUIRE(fixture.Login(player));
     const ObjectHandle state = fixture.StateOf(player);
     const int32 id = fixture.IdOf(state);
+    CHECK(world.With<PlayerState>(
+        state, [](PlayerState& value) noexcept { value.SetIsOnlySpectator(true); }));
     eventCount = 0;
 
     const ObjectHandle controller = Regenerate(fixture, fixture.ControllerOf(player));
@@ -869,7 +871,7 @@ TEST(PlayerSession_RegenerationKeepsPlayersConnected) {
     const auto keepsIdentity = [&world](ObjectHandle handle) noexcept {
         auto same = world.With<PlayerState>(handle, [](PlayerState& value) noexcept {
             return value.AccountId() == StringView("acct-1") &&
-                   value.PlayerName() == StringView("Mina");
+                   value.PlayerName() == StringView("Mina") && value.IsOnlySpectator();
         });
         return same && same.Value();
     };
@@ -885,6 +887,20 @@ TEST(PlayerSession_RegenerationKeepsPlayersConnected) {
     CHECK(fixture.InactiveCount() == 1 && fixture.ActiveCount() == 0);
     REQUIRE(fixture.Login(player));
     CHECK(fixture.StateOf(player) == kept);
+}
+
+// 맵 options의 SpectatorOnly는 그 프로세스의 로컬 플레이어에만 듣는다. 접속한 사람은 여느
+// 플레이어다.
+TEST(PlayerSession_SpectatorOnlyMapLeavesRemotePlayersAlone) {
+    Fixture fixture;
+    fixture.game.defaultMap.options = "?SpectatorOnly=1";
+    REQUIRE(fixture.Start());
+    const ObjectHandle player = fixture.Join("acct-1", "Mina");
+    REQUIRE(fixture.Login(player));
+    auto pawn = fixture.Current()->With<PlayerController>(
+        fixture.ControllerOf(player),
+        [](PlayerController& value) noexcept { return value.PawnHandle(); });
+    CHECK(pawn && !pawn.Value().IsNull());
 }
 
 // World를 직접 파괴해도 접속한 사람이 낡은 PlayerController를 가리키지 않는다.

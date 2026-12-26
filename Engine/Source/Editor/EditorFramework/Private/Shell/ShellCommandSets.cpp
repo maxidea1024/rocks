@@ -241,6 +241,15 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
                                    PlayWorldCommandCategory);
         }
 
+        // 조종을 놓은 화면으로 시작한다(54.6절 — UE DebuggerCommands.cpp 347행).
+        if (added) {
+            added = playWorld_.Add(
+                PlayWorldSimulateCommand, Loc("Shell.Commands.Simulate", "Simulate"),
+                Loc("Shell.Commands.SimulateToolTip",
+                    "Simulate this level in the active level editor viewport"),
+                {.primary = PlayWorldSimulateChord, .secondary = {}}, PlayWorldCommandCategory);
+        }
+
         // Play 방식이다(53.5c절 — UE DebuggerCommands.cpp 338–340행).
         if (added) {
             added = playWorld_.Add(PlayWorldPlayInViewportCommand,

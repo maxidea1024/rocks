@@ -55,6 +55,11 @@ public:
         point = at;
     }
 
+    editor::TryoutViewPoint EjectedViewPoint() const noexcept override {
+        CHECK(ejected);
+        return {.location = Vec3d(7.0, 8.0, 9.0)};
+    }
+
     void AdjustTryoutView(render::ViewDesc& view) noexcept override {
         ++adjusts;
         view.viewMode = render::RenderViewMode::Unlit;
@@ -202,6 +207,8 @@ TEST(TryoutViewports_EjectsAndPossesses) {
         const editor::TryoutViewPoint point{.location = Vec3d(1.0, 2.0, 3.0)};
         REQUIRE(viewports.Eject(point));
         CHECK(viewports.IsEjected() && viewports.IsShownIn(slot) && slot.ejected);
+        CHECK(viewports.EjectedViewPoint().HasValue() &&
+              viewports.EjectedViewPoint()->location == Vec3d(7.0, 8.0, 9.0));
         CHECK(slot.point.HasValue() && slot.point.Value().location == point.location);
         CHECK(viewports.Eject(point).Error() == ErrorCode::NotReady);
         // 놓은 동안 게임 view의 표시 값은 고치지 않는다.
@@ -210,6 +217,7 @@ TEST(TryoutViewports_EjectsAndPossesses) {
         CHECK(slot.adjusts == 0);
 
         viewports.Possess();
+        CHECK(!viewports.EjectedViewPoint().HasValue());
         CHECK(!viewports.IsEjected() && slot.shown == view && slot.hint == hint);
         CHECK(slot.hides == 0);
         viewports.Possess();
@@ -252,6 +260,7 @@ TEST(TryoutViewports_EjectedViewMovesWithItsSlot) {
         // 자리가 없는 동안에도 놓은 상태는 남는다.
         viewports.Remove(second);
         CHECK(!viewports.IsShown() && viewports.IsEjected());
+        CHECK(!viewports.EjectedViewPoint().HasValue());
         REQUIRE(viewports.Add(fixed));
         CHECK(fixed.shown == view && !viewports.IsEjected());
         viewports.Remove(fixed);

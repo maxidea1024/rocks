@@ -201,10 +201,10 @@ constexpr usize SparksRetirePromptCancelButton = 1;
 constexpr StringView MessageLogSelfTestId = "SelfTest";
 constexpr TextLiteral MessageLogSelfTestName = Invariant("Self Test");
 // 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Add 콤보(36장 36.3절
-// 16)·구분선·Play·Resume·Pause·Skip·Stop·Eject·Play Options 콤보 — 44장 44.4.1). LevelEditor가
-// Sparks 콤보를 Add 뒤에 달면 하나 늘고 뒤 블록이 한 칸씩 밀린다(41장 41.6절 1).
+// 16)·구분선·Play·Resume·Pause·Skip·Stop·Simulate·Eject·Play Options 콤보 — 44장 44.4.1).
+// LevelEditor가 Sparks 콤보를 Add 뒤에 달면 하나 늘고 뒤 블록이 한 칸씩 밀린다(41장 41.6절 1).
 constexpr StringView ToolBarFileName = "ToolBar.ppm";
-constexpr usize ToolBarSelfTestBlockCount = 12;
+constexpr usize ToolBarSelfTestBlockCount = 13;
 // 상태 표시줄·주 툴바의 높이다(논리 픽셀 — UE 값, 44장 44.4.3 1).
 constexpr float StatusBarSelfTestHeight = 32.0f;
 constexpr float MainToolBarSelfTestHeight = 40.0f;
@@ -931,7 +931,8 @@ void CheckCommands(EditorCommands& commands, const ShellMenuBar& menuBar, MenuRe
                playWorld->Find(PlayWorldResumeCommand) != nullptr &&
                playWorld->Find(PlayWorldSkipCommand) != nullptr &&
                playWorld->Find(PlayWorldMouseControlCommand) != nullptr &&
-               playWorld->Find(PlayWorldPossessEjectCommand) != nullptr,
+               playWorld->Find(PlayWorldPossessEjectCommand) != nullptr &&
+               playWorld->Find(PlayWorldSimulateCommand) != nullptr,
            "the command registry starts with the Generic, MainFrame, AssetEditor, PlayWorld "
            "and Sparks sets");
     // Generic 편집 명령과 UE 기본 단축키다(Docs/Design/NodeGraph 11.4.8절 GD-V61 — Delete 보조
@@ -4119,10 +4120,11 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
                blockIs(7 + shift, ui::ToolBarBlockKind::Button, ui::icons::Pause) &&
                blockIs(8 + shift, ui::ToolBarBlockKind::Button, ui::icons::Skip) &&
                blockIs(9 + shift, ui::ToolBarBlockKind::Button, ui::icons::Stop) &&
-               main->BlockAt(10 + shift)->command == PlayWorldPossessEjectCommand &&
-               blockIs(11 + shift, ui::ToolBarBlockKind::ComboButton, {}),
+               main->BlockAt(10 + shift)->command == PlayWorldSimulateCommand &&
+               main->BlockAt(11 + shift)->command == PlayWorldPossessEjectCommand &&
+               blockIs(12 + shift, ui::ToolBarBlockKind::ComboButton, {}),
            "the main tool bar has Save, Browse Level, Add, Play, Resume, Pause, Skip, Stop, "
-           "Possess or Eject and Play Options in order");
+           "Simulate, Possess or Eject and Play Options in order");
     // Add 콤보는 초록 + 배지를 겹치고(44.4.1 5), Play 묶음은 backplate 칸 스타일이며 Play Options는
     // 세션이 없어 켜진다(44.4.1 4).
     const ui::ToolBarBlock* addBlock = main->BlockAt(ToolBarAddBlock);
@@ -4133,7 +4135,7 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
         ui::BackplateLeftPlayToolBarStyleName,   ui::BackplateLeftToolBarStyleName,
         ui::BackplateLeftToolBarStyleName,       ui::BackplateCenterToolBarStyleName,
         ui::BackplateCenterStopToolBarStyleName, ui::BackplateCenterToolBarStyleName,
-        ui::BackplateRightComboToolBarStyleName};
+        ui::BackplateCenterToolBarStyleName,     ui::BackplateRightComboToolBarStyleName};
     bool playStyled = main->BlockStyleName(0).IsEmpty();
     for (usize i = 0; i < sizeof(playStyles) / sizeof(playStyles[0]); ++i) {
         const usize index = 5 + shift + i;
@@ -4142,20 +4144,22 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
     }
 
     expect(playStyled, "the Play group blocks use the backplate block styles");
-    const ui::ToolBarBlock* playOptions = main->BlockAt(11 + shift);
+    const ui::ToolBarBlock* playOptions = main->BlockAt(12 + shift);
     expect(playOptions != nullptr && playOptions->canExecute.IsBound() &&
                playOptions->canExecute.Execute(),
            "the Play Options combo is enabled without a session");
-    // Play 묶음은 PlayWorld 명령이고 레벨이 없으면 모두 꺼지며 Play·Skip·Stop만 보인다(35.14절 4).
+    // Play 묶음은 PlayWorld 명령이고 레벨이 없으면 모두 꺼지며 Play·Skip·Stop·Simulate만
+    // 보인다(35.14절 4, 54.6절).
     struct PlayBlockExpectation {
         Guid command;
         bool visible = false;
     };
 
     constexpr PlayBlockExpectation playBlocks[] = {
-        {PlayWorldPlayCommand, true},   {PlayWorldResumeCommand, false},
-        {PlayWorldPauseCommand, false}, {PlayWorldSkipCommand, true},
-        {PlayWorldStopCommand, true},   {PlayWorldPossessEjectCommand, false}};
+        {PlayWorldPlayCommand, true},         {PlayWorldResumeCommand, false},
+        {PlayWorldPauseCommand, false},       {PlayWorldSkipCommand, true},
+        {PlayWorldStopCommand, true},         {PlayWorldSimulateCommand, true},
+        {PlayWorldPossessEjectCommand, false}};
     constexpr usize playFirstBlock = 5;
     usize blockIndex = playFirstBlock + shift;
     bool playCommandsMatch = true;
@@ -4177,7 +4181,7 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
 
     expect(playCommandsMatch, "the Play group buttons are the PlayWorld commands");
     expect(playDisabled, "the Play group is disabled without a level");
-    expect(playVisibility, "only Play, Skip and Stop show without a session");
+    expect(playVisibility, "only Play, Skip, Stop and Simulate show without a session");
     const ui::ToolBarBlock* combo = settings->BlockAt(0);
     expect(settings->BlockCount() == 1 && combo != nullptr &&
                combo->kind == ui::ToolBarBlockKind::ComboButton &&

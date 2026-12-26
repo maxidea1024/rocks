@@ -79,6 +79,10 @@ constexpr TextLiteral TryoutPossessToolTip =
         "Attaches to the player controller, allowing normal gameplay controls");
 constexpr ui::VectorImageKey EjectIcon = ui::VectorImageKey::FromPath("Toolbar/Eject");
 constexpr ui::VectorImageKey PossessIcon = ui::VectorImageKey::FromPath("Toolbar/Possess");
+constexpr ui::VectorImageKey SimulateIcon = ui::VectorImageKey::FromPath("Toolbar/Simulate");
+
+// Simulate로 시작한 맵의 options다. 플레이어가 폰 없이 구경만 한다(MapDesc::options).
+constexpr StringView SimulateMapOptions = "?SpectatorOnly=1";
 
 } // namespace
 
@@ -163,7 +167,7 @@ bool ShellTryout::EndSessionOf(uint64 extension) noexcept {
 
     FinishSession();
     if (playRequests_.TakeRestart()) {
-        RequestPlay();
+        RequestPlay(simulate_);
     }
 
     return true;
@@ -274,7 +278,10 @@ Result<void> ShellTryout::Initialize(const ui::CommandSet& playWorld,
             PlayWorldResumeCommand,
             {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->Resume(); }),
              .canExecute = Delegate<bool()>::CreateLambda(resumable),
-             .isVisible = Delegate<bool()>::CreateLambda(resumable)});
+             .isVisible = Delegate<bool()>::CreateLambda(resumable),
+             .icon = Delegate<ui::VectorImageKey()>::CreateLambda([self]() noexcept {
+                 return self->IsEjected() ? SimulateIcon : ui::icons::Play;
+             })});
     }
 
     if (mapped) {
@@ -292,6 +299,16 @@ Result<void> ShellTryout::Initialize(const ui::CommandSet& playWorld,
                                         }
                                     }),
                                     .canExecute = Delegate<bool()>::CreateLambda(running)});
+    }
+
+    if (mapped) {
+        mapped = list.Value()->Map(
+            PlayWorldSimulateCommand,
+            {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->Simulate(); }),
+             .canExecute =
+                 Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanSimulate(); }),
+             .isVisible = Delegate<bool()>::CreateLambda(
+                 [self]() noexcept { return !self->HasSession(); })});
     }
 
     if (mapped) {
@@ -450,7 +467,7 @@ void ShellTryout::Skip() noexcept {
     }
 }
 
-void ShellTryout::RequestPlay() noexcept {
+void ShellTryout::RequestPlay(bool simulate) noexcept {
     if (!CanPlay()) {
         StringView reason = "a Tryout session is already running";
         if (!levels_.Session().IsOpen()) {
@@ -465,9 +482,29 @@ void ShellTryout::RequestPlay() noexcept {
         return;
     }
 
+    simulate_ = simulate;
     playRequests_.RequestPlay();
     // 이번 Step의 유휴 대기 상한은 입력 처리 전에 정해졌으므로 깨워 다음 셸 프레임을 바로 돈다.
     platform::WakeMessageWait();
+}
+
+bool ShellTryout::CanSimulate() const noexcept {
+    return HasSession() ? CanPossessEject() && !IsEjected() : CanPlay();
+}
+
+void ShellTryout::Simulate() noexcept {
+    if (!CanSimulate()) {
+        return;
+    }
+
+    if (HasSession()) {
+        RequestPossessEject();
+        return;
+    }
+
+    // 다음 Play는 레벨 viewport에서 돈다(UE GetLastPlaySessionCommand의 PlayMode_Simulate).
+    preferences_.SetPlayMode(TryoutPlayMode::SelectedViewport);
+    RequestPlay(true);
 }
 
 void ShellTryout::PlayIn(TryoutPlayMode mode) noexcept {
@@ -604,7 +641,7 @@ void ShellTryout::CloseGameWindow() noexcept {
 void ShellTryout::RequestRestart() noexcept {
     CloseRestartNotice();
     if (!session_) {
-        RequestPlay();
+        RequestPlay(simulate_);
         return;
     }
 
@@ -662,6 +699,11 @@ void ShellTryout::Tick() noexcept {
     TickSession();
     ticking_ = false;
     FollowWorld();
+    if (ejectOnStart_) {
+        ejectOnStart_ = false;
+        StartEjected();
+    }
+
     if (possessEjectRequested_) {
         possessEjectRequested_ = false;
         TogglePossession();
@@ -704,7 +746,7 @@ void ShellTryout::TickSession() noexcept {
                 ReleaseSession();
                 // 재시작은 세션을 놓은 다음 Tick에 Play다(c-D4).
                 if (playRequests_.TakeRestart()) {
-                    RequestPlay();
+                    RequestPlay(simulate_);
                 }
             }
 
@@ -886,6 +928,9 @@ void ShellTryout::StartSession() noexcept {
 
     // 편집 레벨을 연다(UE PIE는 설정의 기본 맵이 아니라 지금 편집 맵이다 — 세션이 mapName을 쓴다).
     start_->Game().defaultMap.name = StringView();
+    if (simulate_) {
+        start_->Game().defaultMap.options = SimulateMapOptions;
+    }
 
     auto made = UniquePtr<TryoutSession>::TryMake(allocator_, allocator_);
     if (!made) {
@@ -901,7 +946,8 @@ void ShellTryout::StartSession() noexcept {
     screenArgs.input = {.session = this, .commands = commands_, .pollGamepads = true};
     screenArgs.ui.assets = sceneConnection_ != nullptr ? sceneConnection_->UiAssets() : nullptr;
     const TryoutPlaySettings play = preferences_.Read();
-    const bool newWindow = play.lastPlayMode == TryoutPlayMode::NewWindow && windows_ != nullptr;
+    const bool newWindow =
+        !simulate_ && play.lastPlayMode == TryoutPlayMode::NewWindow && windows_ != nullptr;
     if (newWindow) {
         const Result<void> opened = gameWindow_.Open(
             *windows_, {.settings = play, .title = MakeWindowTitle(), .commands = commands_});
@@ -979,7 +1025,7 @@ void ShellTryout::StartSession() noexcept {
     // 관찰자를 건다(32.98절 c-D3 — Engine 호출은 Tryout 설정 묶음 안).
     CloseRestartNotice();
     const bool scripts = sparks.Scripts();
-    const bool focusGame = play.gameGetsMouseControl;
+    const bool focusGame = play.gameGetsMouseControl && !simulate_;
     tryoutSettings_.Run([this, scripts, focusGame]() noexcept {
         sparksReload_.OnSessionStarted(*session_, scripts);
         sessionExtensions_.NotifyStarted(*session_->GetEngine());
@@ -996,6 +1042,7 @@ void ShellTryout::StartSession() noexcept {
 
         screen_->Update(*session_->Client());
     });
+    ejectOnStart_ = simulate_;
 }
 
 Result<void> ShellTryout::CollectSubsystems(const ShellTryoutSparks& sparks) noexcept {

@@ -138,6 +138,16 @@ public:
         isSpectator_ = spectator;
     }
 
+    // 구경만 하는 플레이어인지다(UE IsOnlyASpectator). 참이면 GameDirector가 Pawn을 주지 않는다.
+    // 맵 options `?SpectatorOnly=1`이 로컬 플레이어에 켠다(MapDesc::options).
+    bool IsOnlySpectator() const noexcept {
+        return isOnlySpectator_;
+    }
+
+    void SetIsOnlySpectator(bool spectator) noexcept {
+        isOnlySpectator_ = spectator;
+    }
+
     bool IsBot() const noexcept {
         return isBot_;
     }
@@ -178,6 +188,7 @@ private:
     ROCKS_NATIVE() ObjectHandle pawn_;
     ROCKS_NATIVE() int32 playerId_ = 0;
     ROCKS_NATIVE() bool isSpectator_ = false;
+    ROCKS_NATIVE() bool isOnlySpectator_ = false;
     ROCKS_NATIVE() bool isBot_ = false;
     ROCKS_NATIVE() bool inactive_ = false;
 };

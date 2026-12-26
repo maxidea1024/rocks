@@ -970,6 +970,75 @@ TEST(ControllerPawn_TransitionKeepsPlacedPawnAndRestartReusesPawn) {
           IndexOf("pawn.destroy") < MaxEvents);
 }
 
+// 19.9절: `?SpectatorOnly=1`로 연 맵의 로컬 플레이어는 Pawn 없이 구경한다. RestartPlayer도 주지
+// 않는다. StartSpectatorAt이 들이면 PlayerStart 자리에, 없으면 보던 자리에 선다.
+TEST(ControllerPawn_SpectatorOnlyPlayerJoinsLater) {
+    for (const bool placeStart : {false, true}) {
+        Fixture fixture;
+        fixture.game.defaultMap.options = "?SpectatorOnly=1";
+        REQUIRE(fixture.Start());
+        World& world = fixture.Current();
+        const ObjectHandle controller = fixture.PlayerControllerOf(0);
+        REQUIRE(!controller.IsNull());
+        const ObjectHandle director = fixture.Gameplay().Director();
+        const auto mustSpectate = [&]() noexcept {
+            auto must =
+                world.With<GameDirector>(director, [controller](GameDirector& value) noexcept {
+                    return value.MustSpectate(controller);
+                });
+            return must && must.Value();
+        };
+        const auto flags = [&](bool spectates) noexcept {
+            auto playerState = world.With<Controller>(
+                controller, [](Controller& value) noexcept { return value.PlayerStateHandle(); });
+            auto same = world.With<PlayerState>(
+                playerState.Value(), [spectates](PlayerState& value) noexcept {
+                    return value.IsSpectator() == spectates && value.IsOnlySpectator() == spectates;
+                });
+            return same && same.Value();
+        };
+        CHECK(mustSpectate() && flags(true) && fixture.PawnOf(controller).IsNull());
+        REQUIRE(world.With<GameDirector>(director, [controller](GameDirector& value) noexcept {
+            value.RestartPlayer(controller);
+        }));
+        CHECK(fixture.PawnOf(controller).IsNull());
+        const Vec3d startAt(500.0, 0.0, 20.0);
+        if (placeStart) {
+            REQUIRE(world.SpawnActor<PlayerStart>(SpawnParams::At(
+                Transform(Rotator<double>(0.0, 90.0, 0.0).ToQuaternion(), startAt, Vec3d::One()))));
+        }
+
+        REQUIRE(fixture.engine->RunFrame());
+        const Vec3d viewAt(10.0, 20.0, 30.0);
+        REQUIRE(
+            world.With<GameDirector>(director, [controller, &viewAt](GameDirector& value) noexcept {
+                value.StartSpectatorAt(controller, viewAt, Rotator<double>(-10.0, 45.0, 15.0));
+            }));
+        CHECK(!mustSpectate() && flags(false));
+        const ObjectHandle pawn = fixture.PawnOf(controller);
+        REQUIRE(!pawn.IsNull());
+        auto root =
+            world.With<Actor>(pawn, [](Actor& value) noexcept { return value.RootComponent(); });
+        REQUIRE(root && !root.Value().IsNull());
+        auto at = world.With<SceneComponent>(
+            root.Value(), [](SceneComponent& value) noexcept { return value.WorldLocation(); });
+        REQUIRE(at);
+        CHECK(Distance(at.Value(), placeStart ? startAt : viewAt) < 1.0e-6);
+        auto facing = world.With<Controller>(
+            controller, [](Controller& value) noexcept { return value.ControlRotation(); });
+        REQUIRE(facing);
+        CHECK(math::Abs(facing.Value().yaw - (placeStart ? 90.0 : 45.0)) < 1.0e-6);
+        CHECK(math::Abs(facing.Value().pitch - (placeStart ? 0.0 : -10.0)) < 1.0e-6);
+        CHECK(facing.Value().roll == 0.0);
+    }
+
+    // 값이 1이 아니면 여느 플레이어다.
+    Fixture fixture;
+    fixture.game.defaultMap.options = "?SpectatorOnly=0";
+    REQUIRE(fixture.Start());
+    CHECK(!fixture.PawnOf(fixture.PlayerControllerOf(0)).IsNull());
+}
+
 // 18.4절(S12 리뷰 보강): 게임 중 CreateLocalPlayer의 Login이 실패하면 LocalPlayer도 되돌린다.
 TEST(ControllerPawn_CreateLocalPlayerRollsBackWhenLoginFails) {
     Fixture fixture;

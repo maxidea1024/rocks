@@ -29,6 +29,8 @@ constexpr TextLiteral PlayTipText =
     Loc("Shell.ToolBar.PlayTip", "Launching a game (preview or on device) with a different mode "
                                  "will change your default 'Play' mode in the toolbar");
 
+constexpr StringView PlayOptionsSimulateSeparator = "SimulateSeparator";
+
 // 안내 글 줄바꿈 폭과 여백이다(UE WrapTextAt(250)·SBox Padding(16, 3)).
 constexpr float PlayTipWrapWidth = 250.0f;
 constexpr Vec4 PlayTipPadding{16.0f, 3.0f, 16.0f, 3.0f};
@@ -64,6 +66,22 @@ Result<void> ShellToolBar::RegisterPlayOptionsEntries() noexcept {
                  .action = {.check = ui::MenuCheckKind::Check, .icon = entry.icon},
                  .command = entry.command});
         }
+    }
+
+    // Simulate는 구분선 아래에 있고 마지막 방식의 체크가 없다(54.6절 — UE "SimulateSeparator").
+    if (added) {
+        added = registry_.AddEntry(
+            owner_, ShellPlayOptionsMenuName, ShellPlayOptionsModesSection,
+            {.kind = MenuEntryKind::Separator, .name = PlayOptionsSimulateSeparator});
+    }
+
+    if (added) {
+        added = registry_.AddEntry(
+            owner_, ShellPlayOptionsMenuName, ShellPlayOptionsModesSection,
+            {.kind = MenuEntryKind::Command,
+             .name = ShellPlayOptionsSimulateEntry,
+             .action = {.icon = ui::VectorImageKey::FromPath("Toolbar/Simulate")},
+             .command = PlayWorldSimulateCommand});
     }
 
     // Tip: 구분선 + 흐린 안내 글이다(UE "LevelEditorPlayTip" — 위젯이라 동적 묶음이 짓는다).

@@ -1,6 +1,6 @@
 # Rocks Strata — 54. Tryout World 보기와 조종 놓기(ST10d 상세 설계)
 
-개정 6(2026-12-27 — ST10d2a 리뷰 반영). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
+개정 7(2026-12-27 — ST10d2b 구현). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
 
 ## 54. Tryout World 보기
 
@@ -94,9 +94,12 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 
 ### 54.6 Simulate
 
-1. Play 방식에 `Simulate`(Alt+S)를 더한다. 플레이어는 폰 없이 관전하고, 처음부터 조종을 놓은 화면이다. 카메라는 편집 카메라 자리 그대로다.
-2. 도는 도중의 Alt+S는 조종 놓기와 같다. 이미 놓았으면 꺼진다.
-3. 처음 잡을 때 `GameDirector`가 폰을 준다. 자동 조종 폰, PlayerStart, 카메라 자리 순으로 찾는다.
+1. 명령은 `Simulate`(Alt+S, `Strata.PlayWorld`)다. 플레이어는 폰 없이 구경하고, 처음부터 조종을 놓은 화면이다. 카메라는 편집 카메라 자리 그대로다. 시작 테두리는 놓을 때와 같은 노란색이다.
+2. 늘 레벨 viewport에서 돈다. Play 방식은 `Selected Viewport`로 바뀐다. 그래서 다음 Play는 viewport에서 여느 게임으로 시작한다(UE도 마지막 방식이 Simulate면 Play가 viewport에서 돈다). 레벨 viewport가 없으면 Warning을 남기고 플레이어를 바로 들인다.
+3. 툴바에서는 Stop 뒤의 한 칸이다. 세션이 없으면 `Simulate`, 있으면 그 자리가 `Eject`나 `Possess`다. Play Options 메뉴에서는 방식들 아래 구분선 다음이고 체크가 없다. 놓은 채 멈추면 Resume의 그림이 Simulate의 것이다(모두 UE와 같다).
+4. 도는 도중의 Alt+S는 조종 놓기와 같다. 이미 놓았거나 새 창에서 돌거나 스크립트가 멈춰 있으면 꺼진다.
+5. 처음 잡을 때 `GameDirector::StartSpectatorAt`이 폰을 준다(EngineRuntime 19.9절). PlayerStart가 있으면 거기서, 없으면 놓은 화면이 보던 자리에서 시작한다. 두 번째부터는 같은 폰을 다시 잡는다.
+6. Sparks 변경으로 다시 시작하면 앞 세션과 같은 방식(Simulate)으로 시작한다.
 
 ### 54.7 바뀐 것 가져오기
 
@@ -113,7 +116,7 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 | ST10d1a | `EditorWorldSource`를 뽑아 패널을 옮김(동작은 그대로) | 있는 EditorTests와 self-test |
 | ST10d1b | `TryoutWorldSource`, `EditorWorldView`, Outliner와 Inspector의 전환 | EditorTests: 시작·끝·맵 이동에서 문서 수명, 죽은 Actor가 선택에서 빠짐, 구조 명령이 꺼짐, 편집 선택이 남음. self-test: 도는 동안 Outliner를 갈무리 |
 | ST10d2a | 조종 놓기와 잡기 | EditorTests: 화면과 입력이 바뀜, 카메라 자리, 끝난 뒤의 편집 카메라, 켜짐 조건. self-test: 놓은 화면을 갈무리 |
-| ST10d2b | Simulate | EditorTests: 폰 없는 시작, 잡을 때의 폰 셋. self-test: 시작과 잡기 |
+| ST10d2b | Simulate | EngineTests: 폰 없는 시작, PlayerStart가 있을 때와 없을 때의 폰. EditorTests: 놓은 화면으로 시작, 한 번만 들임, 보던 자리. self-test: 시작과 잡기, 도는 도중의 Alt+S |
 | ST10d3 | 놓은 화면의 고르기와 기즈모, 중단점에 멈춘 동안의 고르기 | EditorTests: 고른 Tryout Actor를 옮김, undo, 게임 프레임 안에서 고름. self-test: 실제 클릭 |
 | ST10d4 | 바뀐 것 가져오기 | EditorTests: 값·변환·참조, 짝 없음, 읽기 전용, undo 하나, 알림 글 |
 | ST10d5 | 여러 세션(35.9절) | PI03·PI04. NetMode는 네트워킹 세션의 게임 서버 단계 뒤 |
@@ -124,6 +127,8 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 - 잠근 Inspector는 보는 World가 바뀌면 풀린다. UE는 편집 World의 객체를 계속 보인다.
 - 고르기는 World마다 따로다. Tryout이 시작돼도 편집 World에서 고른 Actor의 짝을 고르지 않는다(놓을 때 고르는 것은 54.5절).
 - UE의 Update In PIE 설정(끄면 Outliner가 게임 도중 갱신을 멈춘다)은 넣지 않는다. 갱신을 모아서 하므로 끌 까닭이 없다. 큰 레벨에서 느리면 다시 본다.
+- UE는 처음 잡을 때 World에 놓인 자동 조종 폰(`AutoPossessPlayer`)을 먼저 찾는다. Rocks의 Pawn에 이 설정이 생기면 맞춘다.
+- UE는 Ctrl을 누른 채 Play하면 구경만 하는 플레이어로 시작한다. 넣지 않는다. Simulate와 하는 일이 겹친다.
 - 다시 잡아도 Tryout World의 undo 기록은 남는다. UE는 비운다. 기록이 World와 함께 사라지므로(STD372) 비울 까닭이 없다.
 - 놓은 동안 듣는 자리는 플레이어 카메라 그대로다. UE는 편집 카메라로 옮긴다. AudioSystem의 듣는 자리(AU12)가 끝나면 맞춘다.
 - 스크립트가 중단점에 멈춰 있는 동안에는 Outliner에서 다른 Actor를 고를 수 없다(명령이 Busy로 거부된다). 게임 프레임 가운데라 선택 기록을 열 수 없다. ST10d3에서 고르기를 다룰 때 함께 연다. 첫 `BeginPlay`에서 멈추면 패널은 아직 편집 World를 보인다.
@@ -139,3 +144,4 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 | 4 | 2026-12-27 | ST10d2a 구현: 조종 놓기와 잡기(F8), 툴바 단추, `TryoutViewports`의 놓기, viewport의 `EditorWorldView`와 Realtime 덮어쓰기. 끝날 때 되돌리는 것을 카메라와 Realtime으로 정함 |
 | 5 | 2026-12-27 | ST10d1b 리뷰 반영: 끝나기 전 알림을 플레이어가 나가기 앞으로 옮김, Undo와 Redo가 보는 World에 감, 편집 이름과 폴더를 게임 World로 옮김, 접힌 줄을 게임이 도는 동안에도 지킴, 게임이 바꾼 이름과 루트를 따라감 |
 | 6 | 2026-12-27 | ST10d2a 리뷰 반영: 놓은 화면에서 끌던 기즈모와 누른 키를 잡기 전에 끝냄, 게임 World가 없는 동안 편집 World를 보이지 않음(`TryoutOnly`), 디버그 글자를 문 안에서 만듦 |
+| 7 | 2026-12-27 | ST10d2b 구현: Simulate(Alt+S), 툴바와 메뉴 자리, 처음 잡을 때 폰을 줌(EngineRuntime 19.9절). 자동 조종 폰은 뒤로 미룸 |

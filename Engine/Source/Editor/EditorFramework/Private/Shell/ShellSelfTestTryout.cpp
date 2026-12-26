@@ -32,6 +32,8 @@
 #include <Engine/Engine.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
+#include <Gameplay/Controller.generated.h>
+#include <Gameplay/Controller.h>
 #include <Gameplay/GameState.generated.h>
 #include <Gameplay/GameState.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
@@ -95,6 +97,7 @@ constexpr StringView TryoutStartFileName = "TryoutStart.ppm";
 constexpr StringView TryoutMouseHintFileName = "TryoutMouseHint.ppm";
 constexpr StringView TryoutPanelsFileName = "TryoutPanels.ppm";
 constexpr StringView TryoutEjectedFileName = "TryoutEjected.ppm";
+constexpr StringView TryoutSimulateFileName = "TryoutSimulate.ppm";
 // 게임이 만든 Actor의 이름이다(Outliner가 다른 색으로 보인다).
 constexpr StringView TryoutSpawnedLabel = "Spawned By Game";
 constexpr StringView TryoutEditedLabel = "Edited In Tryout";
@@ -881,6 +884,62 @@ void CheckTryoutEject(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWind
            "the player can be ejected twice");
 }
 
+// 첫 플레이어에게 폰이 있는지다.
+bool TryoutPlayerHasPawn(World& world) noexcept {
+    const auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
+    if (gameplay == nullptr || gameplay->Controllers().Size() == 0) {
+        return false;
+    }
+
+    auto pawn = world.With<Controller>(gameplay->Controllers()[0], [](Controller& value) noexcept {
+        return !value.PawnHandle().IsNull();
+    });
+    return pawn && pawn.Value();
+}
+
+// Simulate다(54.6절): Alt+S가 조종을 놓은 화면으로 시작하고 플레이어는 폰이 없다. F8로 처음 잡을 때
+// 폰이 생긴다.
+void CheckTryoutSimulate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                         ShellTryout& tryout, ShellSceneRendering& scenes,
+                         const auto& expect) noexcept {
+    const SharedPtr<const ui::CommandList> commands = tryout.CommandList();
+    expect(commands->IsVisible(PlayWorldSimulateCommand) &&
+               commands->IsEnabled(PlayWorldSimulateCommand),
+           "the tool bar offers Simulate when nothing runs");
+    ui::Application& app = primary.App();
+    const bool pressed = PressTryoutKey(app, PlayWorldSimulateChord.key, true);
+    bool stepped = StepTryoutFrames(windows);
+    World* const world = TryoutGameWorld(tryout);
+    if (expect(pressed && stepped && world != nullptr && tryout.IsEjected() &&
+                   scenes.Views().ViewCount(*world) == 2,
+               "Alt+S starts with the ejected view")) {
+        expect(!TryoutPlayerHasPawn(*world), "the simulated player only spectates");
+        expect(!commands->IsVisible(PlayWorldSimulateCommand) &&
+                   !commands->IsEnabled(PlayWorldSimulateCommand),
+               "Simulate is off while the player is ejected");
+        const double startedAt = world->Clock().GameTimeSeconds();
+        for (uint32 frame = 0; frame < TryoutPanelFrames; ++frame) {
+            stepped = stepped && StepTryoutFrame(windows);
+        }
+
+        ShellImage image(allocator);
+        expect(stepped && world->Clock().GameTimeSeconds() > startedAt &&
+                   CaptureShellWindow(windows, primary, image) &&
+                   WriteShellCapture(allocator, image, TryoutSimulateFileName),
+               "the window with the simulated level is captured");
+        expect(PressTryoutKey(app, PlayWorldPossessEjectChord.key, false) &&
+                   StepTryoutFrames(windows) && !tryout.IsEjected() && TryoutPlayerHasPawn(*world),
+               "possessing for the first time gives the player a pawn");
+        // 도는 중의 Alt+S는 조종 놓기다.
+        expect(commands->Execute(PlayWorldSimulateCommand) && StepTryoutFrames(windows) &&
+                   tryout.IsEjected() && TryoutPlayerHasPawn(*world),
+               "Simulate ejects the player of a running session");
+    }
+
+    tryout.RequestStop();
+    expect(StepTryoutFrames(windows) && !tryout.HasSession(), "the simulation stops");
+}
+
 // 시작 테두리와 마우스 안내 글이다(53.5b절). 안내 글은 시작한 뒤 1.5초에 걸쳐 나타난다.
 void CheckTryoutStart(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                       ShellTryout& tryout, const auto& expect) noexcept {
@@ -1150,6 +1209,7 @@ bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::U
            "Stop removes the game view and its render target");
     expect(!tryout.PanelWorld().ShowsTryout(),
            "the editor panels return to the edited level after Stop");
+    CheckTryoutSimulate(allocator, windows, primary, tryout, scenes, expect);
     CheckTryoutNewWindow(allocator, windows, primary, tryout, scenes, expect);
     tryout.SetFixedFrameDelta(0.0);
     return passed;

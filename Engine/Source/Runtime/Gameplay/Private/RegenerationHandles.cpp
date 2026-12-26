@@ -98,6 +98,7 @@ uint32 PlayerState::RemapRegenerationHandles(ActorRegenerationRemap remap, void*
             accountId_ = Move(record.accountId);
             playerId_ = record.playerId;
             isSpectator_ = record.isSpectator;
+            isOnlySpectator_ = record.isOnlySpectator;
             isBot_ = record.isBot;
             inactive_ = record.inactive;
             record.object = {};

@@ -53,6 +53,11 @@ public:
     virtual void EjectTryoutView(const Optional<TryoutViewPoint>&) noexcept {
     }
 
+    // 조종을 놓은 화면이 지금 보는 자리다(직교 보기면 회전은 0이다). 놓은 동안에만 부른다.
+    virtual TryoutViewPoint EjectedViewPoint() const noexcept {
+        return {};
+    }
+
     // 보이는 동안 프레임마다 다 채운 게임 view를 자리의 표시 값(보기 모드, 표시 항목)으로 고친다.
     // 카메라, 크기, 출력은 바꾸지 않는다. 기본은 그대로 둔다.
     virtual void AdjustTryoutView(render::ViewDesc&) noexcept {
@@ -120,6 +125,9 @@ public:
     bool IsEjected() const noexcept {
         return ejected_;
     }
+
+    // 조종을 놓은 화면이 지금 보는 자리다. 놓지 않았거나 화면을 보이는 자리가 없으면 비어 있다.
+    Optional<TryoutViewPoint> EjectedViewPoint() const noexcept;
 
     // 화면을 보이는 자리의 표시 값을 view에 넣는다(AdjustTryoutView). 보이지 않으면 무동작이다.
     void AdjustView(render::ViewDesc& view) const noexcept;

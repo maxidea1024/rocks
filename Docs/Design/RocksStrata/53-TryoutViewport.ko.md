@@ -134,7 +134,7 @@ UE 5.8의 `SLevelViewport`(`OnGetViewportBorderBrush`, `ShowMouseCaptureLabel`, 
 
 UE 5.8의 `PlayLevel.cpp`(`GeneratePIEViewportWindow`, `TeardownPlaySession`)와 `DebuggerCommands.cpp`(`PlayInViewport`, `PlayInEditorFloating`, `RepeatLastPlay`)를 따른다.
 
-1. Play 방식은 둘이다: `Selected Viewport`(지금 레벨 viewport 안)와 `New Editor Window`(새 창). 툴바 Play Options 메뉴와 단축키 설정에 명령으로 있다(기본 키 없음).
+1. Play 방식은 둘이다: `Selected Viewport`(지금 레벨 viewport 안)와 `New Editor Window`(새 창). 메뉴에는 그 아래에 Simulate가 있다([54.6절](54-TryoutWorldViews.ko.md)). 툴바 Play Options 메뉴와 단축키 설정에 명령으로 있다(기본 키 없음).
    - 고르면 그 방식을 `TryoutPlaySettings::lastPlayMode`에 기억하고 바로 시작한다. 이미 돌고 있으면 기억하고 세션을 끝낸다.
    - 툴바의 Play와 Alt+P는 마지막 방식으로 시작한다. 아이콘과 툴팁도 그 방식의 것이다(`CommandAction::icon`, UiToolkit 32장 개정 7).
    - 메뉴 끝의 `Advanced Settings...`는 Editor Preferences의 Tryout 절을 연다(SettingsEditor 모듈이 더한다).
