@@ -26,10 +26,13 @@ enum class MaterialAssetReferenceRole : uint8 {
     // sparse volume texture(SparseVolumeTexture 파생 — Hard, referencedSparseVolumeTextures,
     // 6.14절 MS12).
     SparseVolumeTexture = 8,
-    // toon profile(ToonProfile — Hard, 렌더러 profile 표 행 — ToonShading 4.2절).
+    // toon profile(ToonProfile — Hard, 렌더러 profile 테이블 행 — ToonShading 4.2절).
     ToonProfile = 9,
-    // specular profile(SpecularProfile — Hard, 렌더러 profile 표 행 — LayeredSurface 12.3절).
-    SpecularProfile = 10
+    // 물리 재질(PhysicalMaterial — Build 의존. 번역은 내용을 읽지 않는다. 지형 물리 재질 출력을
+    // 읽는 쪽이 출력 번호와 짝지운다, Docs/Design/Terrain 14.6.3절).
+    PhysicalMaterial = 10,
+    // specular profile(SpecularProfile — Hard, 렌더러 profile 테이블 행 — LayeredSurface 12.3절).
+    SpecularProfile = 11
 };
 
 // 마지막 역할이다(등록 검사의 범위).

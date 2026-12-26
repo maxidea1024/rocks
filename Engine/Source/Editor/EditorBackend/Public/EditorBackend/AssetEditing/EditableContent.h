@@ -1,6 +1,7 @@
 #pragma once
 
-#include <AssetDatabase/LogicalPath.h>
+#include <AssetDatabase/AssetMount.h>
+#include <AssetDatabase/ProjectLayout.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 
@@ -13,15 +14,16 @@ class EditorPackageSet;
 namespace rocks::editor {
 
 // 편집기에서 고쳐 저장할 수 있는 콘텐츠의 마운트인지다(Docs/Design/MaterialEditor 5.7절 ME1b4 —
-// UE `UContentBrowserDataSubsystem::GetEditableFolderPermissionList`에 대응한다). `/Game`만
-// 참이다. `/Engine`은 원본과 임포트 도구로 만드는 콘텐츠라 에셋 창·레벨이 읽기 전용으로 연다(UE는
-// 기본 목록이 비어 엔진 콘텐츠도 편집으로 연다 — 이것은 Rocks 결정이다). Asset Browser의 경로
-// 판정(`IsAssetBrowserGamePath` — 새로 만들기·Import·Delete·Save All)과 같은 규칙이다.
+// UE `UContentBrowserDataSubsystem::GetEditableFolderPermissionList`에 대응한다). 프로젝트 소유
+// 마운트(`/Game`과 프로젝트 플러그인 — AssetSystem 4.8절 4)만 참이다. 엔진 소유 마운트(`/Engine`과
+// 엔진 플러그인)는 원본과 임포트 도구로 만드는 콘텐츠라 에셋 창·레벨이 읽기 전용으로 연다(UE는
+// 기본 목록이 비어 엔진 콘텐츠도 편집으로 연다 — 이것은 Rocks 결정이다). layout에 없는 마운트는
+// 거짓이다. Asset Browser의 폴더 판정(새로 만들기·Import·Delete·Save All)과 같은 규칙이다.
 //
 // 사용 예:
-//   if (!IsEditableContentMount(info.mount)) { /* 읽기 전용으로 연다 */ }
-constexpr bool IsEditableContentMount(AssetMount mount) noexcept {
-    return mount == AssetMount::Game;
+//   if (!IsEditableContentMount(session.Layout(), info.mount)) { /* 읽기 전용으로 연다 */ }
+inline bool IsEditableContentMount(const ProjectLayout& layout, AssetMount mount) noexcept {
+    return layout.HasMount(mount) && !layout.IsEngineOwned(mount);
 }
 
 // 열린 패키지 id가 쓸 수 없는 콘텐츠(IsEditableContentMount 거짓)면 쓰기 보호한다

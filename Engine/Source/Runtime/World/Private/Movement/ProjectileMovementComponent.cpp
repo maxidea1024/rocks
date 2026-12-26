@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/VectorUtility.h>
@@ -29,8 +30,7 @@ Result<void> ProjectileMovementComponent::SetInitialSpeed(double speed) noexcept
         return component_checks::Invalid();
     }
 
-    initialSpeed_ = speed;
-    return Result<void>::Success();
+    return AssignInitialSpeed(speed);
 }
 
 Result<void> ProjectileMovementComponent::SetMaxSpeed(double speed) noexcept {
@@ -38,8 +38,7 @@ Result<void> ProjectileMovementComponent::SetMaxSpeed(double speed) noexcept {
         return component_checks::Invalid();
     }
 
-    maxSpeed_ = speed;
-    return Result<void>::Success();
+    return AssignMaxSpeed(speed);
 }
 
 Result<void> ProjectileMovementComponent::SetProjectileGravityScale(double scale) noexcept {
@@ -47,8 +46,7 @@ Result<void> ProjectileMovementComponent::SetProjectileGravityScale(double scale
         return component_checks::Invalid();
     }
 
-    projectileGravityScale_ = scale;
-    return Result<void>::Success();
+    return AssignProjectileGravityScale(scale);
 }
 
 Result<void>
@@ -57,8 +55,7 @@ ProjectileMovementComponent::SetHomingAccelerationMagnitude(double magnitude) no
         return component_checks::Invalid();
     }
 
-    homingAccelerationMagnitude_ = magnitude;
-    return Result<void>::Success();
+    return AssignHomingAccelerationMagnitude(magnitude);
 }
 
 Result<void> ProjectileMovementComponent::SetMaxSimulationTimeStep(double seconds) noexcept {
@@ -67,8 +64,7 @@ Result<void> ProjectileMovementComponent::SetMaxSimulationTimeStep(double second
         return component_checks::Invalid();
     }
 
-    maxSimulationTimeStep_ = seconds;
-    return Result<void>::Success();
+    return AssignMaxSimulationTimeStep(seconds);
 }
 
 Result<void> ProjectileMovementComponent::SetMaxSimulationIterations(int32 iterations) noexcept {
@@ -76,8 +72,7 @@ Result<void> ProjectileMovementComponent::SetMaxSimulationIterations(int32 itera
         return component_checks::Invalid();
     }
 
-    maxSimulationIterations_ = iterations;
-    return Result<void>::Success();
+    return AssignMaxSimulationIterations(iterations);
 }
 
 Result<void> ProjectileMovementComponent::SetBounciness(double bounciness) noexcept {
@@ -85,8 +80,7 @@ Result<void> ProjectileMovementComponent::SetBounciness(double bounciness) noexc
         return component_checks::Invalid();
     }
 
-    bounciness_ = bounciness;
-    return Result<void>::Success();
+    return AssignBounciness(bounciness);
 }
 
 Result<void> ProjectileMovementComponent::SetFriction(double friction) noexcept {
@@ -94,8 +88,7 @@ Result<void> ProjectileMovementComponent::SetFriction(double friction) noexcept 
         return component_checks::Invalid();
     }
 
-    friction_ = friction;
-    return Result<void>::Success();
+    return AssignFriction(friction);
 }
 
 Result<void>
@@ -104,8 +97,7 @@ ProjectileMovementComponent::SetBounceVelocityStopSimulatingThreshold(double spe
         return component_checks::Invalid();
     }
 
-    bounceVelocityStopSimulatingThreshold_ = speed;
-    return Result<void>::Success();
+    return AssignBounceVelocityStopSimulatingThreshold(speed);
 }
 
 Result<void> ProjectileMovementComponent::SetMinFrictionFraction(double fraction) noexcept {
@@ -113,8 +105,7 @@ Result<void> ProjectileMovementComponent::SetMinFrictionFraction(double fraction
         return component_checks::Invalid();
     }
 
-    minFrictionFraction_ = fraction;
-    return Result<void>::Success();
+    return AssignMinFrictionFraction(fraction);
 }
 
 Result<void> ProjectileMovementComponent::SetBounceAdditionalIterations(int32 iterations) noexcept {
@@ -122,8 +113,7 @@ Result<void> ProjectileMovementComponent::SetBounceAdditionalIterations(int32 it
         return component_checks::Invalid();
     }
 
-    bounceAdditionalIterations_ = iterations;
-    return Result<void>::Success();
+    return AssignBounceAdditionalIterations(iterations);
 }
 
 double ProjectileMovementComponent::GravityZ() const noexcept {
@@ -562,5 +552,57 @@ uint32 ProjectileMovementComponent::RemapRegenerationHandles(ActorRegenerationRe
     const uint32 changed = RemapRegenerationHandle(homingTarget_, remap, user);
     return changed + MovementComponent::RemapRegenerationHandles(remap, user);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> ProjectileMovementComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<ProjectileMovementComponent>;
+    if (field == Type::NotifyId<&ProjectileMovementComponent::initialSpeed_>()) {
+        return AssignInitialSpeed(math::Max(initialSpeed_, 0.0));
+    }
+
+    if (field == Type::NotifyId<&ProjectileMovementComponent::maxSpeed_>()) {
+        return AssignMaxSpeed(math::Max(maxSpeed_, 0.0));
+    }
+
+    if (field == Type::NotifyId<&ProjectileMovementComponent::homingAccelerationMagnitude_>()) {
+        return AssignHomingAccelerationMagnitude(math::Max(homingAccelerationMagnitude_, 0.0));
+    }
+
+    if (field == Type::NotifyId<&ProjectileMovementComponent::bounciness_>()) {
+        return AssignBounciness(math::Max(bounciness_, 0.0));
+    }
+
+    if (field == Type::NotifyId<&ProjectileMovementComponent::friction_>()) {
+        return AssignFriction(math::Max(friction_, 0.0));
+    }
+
+    if (field ==
+        Type::NotifyId<&ProjectileMovementComponent::bounceVelocityStopSimulatingThreshold_>()) {
+        return AssignBounceVelocityStopSimulatingThreshold(
+            math::Max(bounceVelocityStopSimulatingThreshold_, 0.0));
+    }
+
+    if (field == Type::NotifyId<&ProjectileMovementComponent::maxSimulationTimeStep_>()) {
+        return AssignMaxSimulationTimeStep(
+            math::Clamp(maxSimulationTimeStep_, MinSimulationTimeStep, MaxSimulationTimeStepLimit));
+    }
+
+    if (field == Type::NotifyId<&ProjectileMovementComponent::maxSimulationIterations_>()) {
+        return AssignMaxSimulationIterations(
+            math::Clamp(maxSimulationIterations_, 1, MaxSimulationIterationsLimit));
+    }
+
+    if (field == Type::NotifyId<&ProjectileMovementComponent::minFrictionFraction_>()) {
+        return AssignMinFrictionFraction(math::Clamp(minFrictionFraction_, 0.0, 1.0));
+    }
+
+    if (field == Type::NotifyId<&ProjectileMovementComponent::bounceAdditionalIterations_>()) {
+        return AssignBounceAdditionalIterations(
+            math::Clamp(bounceAdditionalIterations_, 0, MaxBounceAdditionalIterations));
+    }
+
+    return MovementComponent::SettleEditedField(field);
+}
+#endif
 
 } // namespace rocks

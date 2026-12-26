@@ -2,6 +2,7 @@
 
 - 패키지 파일이 유일한 진실이다. 헤더·섹션 표·Summary·Exports·ObjectImports·Dependencies·ImportRecord·Tags만 읽는다.
 - 조회: ID·경로 키·타입(상속 포함)·디렉터리·태그, 정방향·역방향 의존(종류별), 별칭.
+- 파생 에셋 태그(24.2절, 2026-12-23): `DerivedAsset.` 접두사는 파생 에셋의 선언이 쓴다. 타입의 태그 hook은 `AssetTagSink::AddDerivedAsset`으로만 쓰고, 그 접두사의 키를 직접 넣으면 InvalidArgument다. 색인의 가상 항목은 경로·목록·태그·참조자 조회에 나오지 않는다(24.4절).
 - 임포터 태그(Unreal 교환 UXR2, 2026-11-20): Tags 섹션의 키는 타입이 정하는 것 외에 임포터가 정하는 키도 둘 수 있다. 임포터 키는 `<임포터 이름>.` 접두로 타입 키와 겹치지 않게 한다(예: Unreal 교환의 `UnrealExchange.ObjectPath`·`UnrealExchange.FormerPaths` — [Unreal 교환 형식](../UnrealExchange/09-IdentityPaths.ko.md) 9.2절). AssetIndex는 임포터 키도 같은 방식으로 색인하고 값 일치 조회를 제공한다. 값이 목록인 키(옛 경로 목록)는 원소마다 색인한다.
 - 일관성: 프로세스 로컬 최종 일관 인덱스. 쓰기 결정은 잠금 아래에서 디스크를 다시 확인.
 - 갱신: 자기 명령은 즉시. 외부 변경은 `DirectoryWatcher`(계약은 `Platform/DirectoryWatch.h`): 감시 시작 → 검색 → 쌓인 이벤트 적용. 이벤트 종류를 믿지 않고 경로를 다시 Stat·범위 읽기(레벨 트리거). `Overflow(path)`는 그 하위 트리 재검색, `RootRemoved`는 감시를 닫고 `RootLost` 진단·1초 간격으로 루트 재출현을 확인해 다시 연다. 쓰는 중이라 `CorruptPackage`인 파일은 크기·시각이 두 번 연속 같아질 때까지 최대 10초 기다린 뒤 다시 읽고, 그래도 손상이면 진단으로 남긴다.
@@ -461,6 +462,7 @@ A2는 에디터 쪽 에셋 데이터베이스다(4·5.4·5.5·7·8·13·16절). 
        - 쓰기 때 `to`가 이 패키지가 바꾸지 않고 import하는 다른 패키지의 id와 같으면 InvalidArgument다. Soft 값끼리의 겹침은 보지 않는다(`to`는 새 id여야 한다 — 부르는 쪽 계약, 세션은 `AssetId::TryNew`로 발급한다).
        - ObjectImports의 패키지 id(Hard·EditorOnly 외부 참조와 그 Outer 사슬)와 Soft 값의 id가 `from`이면 `to`로 쓴다. Dependencies도 바꾼 id로 만든다(Hard 의존의 `expectedType`은 원본 대표 에셋 타입 — 사본도 같은 타입이다). import 차례는 바꾼 id로 정렬한다(5.2절). 객체 경로는 그대로다(사본은 원본과 같은 내부 경로다).
        - 바꾸지 않는 것: 일반 `AssetId` 값 필드와 그것을 따르는 Build 의존(`extraDependencies` — hook 데이터), 값 그래프 본문 bulk(레벨·prefab 본문) 안의 Soft 값과 본문 revision(UE 헤더 패치 길도 이름 표·Soft 경로만 고친다).
+       - 색인 태그도 같은 표를 따른다(2026-12-22, Terrain TN4d). 태그는 쓰기 전에 원본 필드에서 모으므로 writer가 바꾸지 못한다. 그래서 값이 에셋인 태그는 `AssetTagSink::AddAsset(key, asset)`으로 내고, 집합이 복제 때 원본 id·사본 id·remap을 준 sink가 바꾼 id를 쓴다. `Bundle.<이름>`(10.2절), 조명 자료의 텍스처 태그, 레벨 노드 태그(Terrain 3.10.4절)가 이 길을 쓴다. 에셋 id를 `Add`의 글로 내면 사본 태그가 원본을 가리킨 채 남는다.
        - 바꾼 id의 패키지가 아직 없어도 쓴다(쓰기는 대상을 읽지 않는다 — 여럿을 차례로 쓰는 세션이 끝에서 모두 있게 한다).
     2. **집합** `EditorPackageSet::Duplicate(source, target, newId, remap, lock, warnings, failure)`: remap을 writer에 넘긴다. 다른 검사는 그대로이고, 지금 함수는 빈 remap이다. remap이 있고 원본 대표 타입이 값 그래프 본문 대표(`IsValueGraphRepresentative` — 레벨·prefab)인데 쓴 사본의 의존이 함께 복사한 다른 사본(`to` ≠ `duplicateId`)을 가리키면 쓰지 않고 Unsupported다(본문 안 참조가 원본을 가리킨 채 남는다 — 진단 related = 그 사본 id, 본문 바꾸기는 Strata 36.5절 PA1f3).
     3. **서비스** `AssetDuplicateRequest { StringView source; StringView target; AssetId id{}; Span<const PackageAssetRemap> remap{}; }`와 `AssetService::Duplicate(lock, request, result, warnings, failure)`: id가 null이면 새로 발급하고(지금과 같다) 아니면 그 id를 쓴다(열려 있거나 색인에 있으면 `DuplicateAssetId` / AlreadyExists — 집합 검사). 지금 `Duplicate(lock, source, target, …)`은 빈 요청이다.

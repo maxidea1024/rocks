@@ -110,6 +110,8 @@ inline constexpr char DiagDeferredChangeFailed[] = "DeferredChangeFailed";
 // - DeferredChangesDropped: 종료 정리(Shutdown·EndPlay)가 끝날 때 남은 지연 변경을 버렸다(Info
 //   — 버린 수, 대상은 어차피 정리됐다).
 inline constexpr char DiagDeferredChangesDropped[] = "DeferredChangesDropped";
+// 스크립트가 돌아온 뒤에 부를 요청이 한도를 넘어 남았다(World::MaxAfterScriptCalls).
+inline constexpr char DiagAfterScriptCallsCarried[] = "AfterScriptCallsCarried";
 // - ExternalLifecycleFailed: 외부 instance 수명 통로(스크립트 hook 등)가 기반 오류를 돌려줬다
 //   (Warning — 객체·hook·오류, ScriptRuntime 11장 14절 EI3b1a).
 //   WorldStats::externalLifecycleFailures.

@@ -1,5 +1,6 @@
 #include <ProductAssetHooks/ProductAssetHooks.h>
 
+#include <AbilitiesCook/AbilityCueTypeHooks.h>
 #include <AnimationTools/AnimationTypeHooks.h>
 #include <AudioAssets/WaveTableBankAssetHooks.h>
 #include <Core/Module/ModuleEntry.h>
@@ -15,6 +16,7 @@
 #include <PrefabEditor/PrefabPlacementTypes.h>
 #include <SoundGraph/SoundGraphAssetHooks.h>
 #include <StaticLightingCook/LightingDataTags.h>
+#include <TerrainTools/World/TerrainLevelTags.h>
 #include <TextureTools/TextureImport.h>
 
 // 제품 에셋 타입 hook 묶음이다(Docs/Design/RocksStrata 22장 STD42 — Programs/Commandlet에서 옮김).
@@ -60,6 +62,11 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
 
     // 레벨 조명 자료의 atlas 텍스처 역할 태그(Docs/Design/Ignis 14.6.9절 IG1c2).
     if (auto registered = RegisterLevelLightingDataTypeHooks(state, table, tokens); !registered) {
+        return registered;
+    }
+
+    // 연출 에셋이 맡은 태그(Docs/Design/Abilities 8.5절).
+    if (auto registered = RegisterAbilityCueTypeHooks(table, tokens); !registered) {
         return registered;
     }
 
@@ -120,7 +127,13 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
         return Result<void>::Failure(types.Error());
     }
 
-    return tokens.TryPushBack(Move(types.Value()));
+    if (auto pushed = tokens.TryPushBack(Move(types.Value())); !pushed) {
+        return pushed;
+    }
+
+    // 레벨 저장의 지형 머티리얼 태그(머티리얼 쿠킹의 지형 정점 입력 —
+    // Docs/Design/Terrain 3.10.4절).
+    return RegisterTerrainLevelTags(table, tokens);
 }
 
 } // namespace rocks

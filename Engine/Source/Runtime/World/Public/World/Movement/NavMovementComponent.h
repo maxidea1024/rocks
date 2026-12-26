@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Optional.h>
 #include <Meta/Annotations.h>
 #include <World/Movement/MovementComponent.h>
@@ -174,13 +175,19 @@ protected:
     void NotifyPathFollowingStartedFalling() noexcept;
     void NotifyPathFollowingLanded() noexcept;
 
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "navMovementProperties", Edit, Category = "Nav Movement",
-                   DisplayName = "Nav Movement Properties")
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "navMovementProperties", Edit,
+                   Category = "Nav Movement", DisplayName = "Nav Movement Properties")
     NavMovementProperties navMovementProperties_;
-    ROCKS_PROPERTY(ReadOnly, Name = "navAgentProperties", Edit, Category = "Nav Movement",
+    ROCKS_SETTER(AssignNavMovementProperties, navMovementProperties_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "navAgentProperties", Edit, Category = "Nav Movement",
                    DisplayName = "Movement Capabilities")
     NavAgentProperties navAgentProperties_;
+    ROCKS_SETTER(AssignNavAgentProperties, navAgentProperties_)
     // 알릴 경로 추종 컴포넌트다(UE PathFollowingComp — 영속하지 않음).
     ROCKS_NATIVE() ObjectHandle pathFollowingAgent_;
 };

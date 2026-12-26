@@ -19,6 +19,7 @@
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
 #include "/Engine/Private/Shading/ClearCoatBottomNormal.rsh"
 #include "/Engine/Private/Shading/HairShading.rsh"
+#include "/Engine/Private/Shading/IndirectDiffuse.rsh"
 #include "/Engine/Private/Lighting/ReflectionCaptures.rsh"
 #include "/Engine/Shared/ViewFlagDefinitions.h"
 
@@ -49,8 +50,10 @@
 #include "/Engine/Private/Lighting/RadiaTranslucencyLight.rsh"
 #endif
 
-bool SkyLightingDiffusePresent() {
-    bool present = SkyLightingPresent();
+// 표면 화소에 sky light 확산을 더하는가다. 라이트맵에 구운 하늘빛(SkyLightingDiffusePresent, staticLighting = 라이트맵으로
+// 그린 화소)과 Radia 화면 간접광이 이미 담은 하늘빛은 더하지 않는다.
+bool SkyLightingSurfaceDiffusePresent(bool staticLighting) {
+    bool present = SkyLightingDiffusePresent(staticLighting);
 #if SKY_LIGHTING_DIFFUSE_FROM_SCREEN
     present = present && (viewFlags & VIEW_FLAG_RADIA_GATHER) == 0u;
 #endif
@@ -99,18 +102,6 @@ bool SkyLightingUsesClearCoatLayers(ShadingParameters shading) {
     return shading.shadingModel == ShadingModelClearCoat;
 }
 
-// ClearCoat 바닥층 법선이다(32.4절 RS9a2 — CLEAR_COAT_BOTTOM_NORMAL이 켜진 ClearCoat는 아래 법선, 나머지는 위 법선).
-// sky 확산 SH 방향(UE SkyLightDiffuse GetClearCoatBottomNormal·forward InputBentNormal)과 바닥층 반사 방향이 쓴다.
-float3 SkyLightingBottomNormal(ShadingParameters shading, float3 normal) {
-#if CLEAR_COAT_BOTTOM_NORMAL
-    if (shading.shadingModel == ShadingModelClearCoat) {
-        return shading.clearCoatBottomNormal;
-    }
-#endif
-
-    return normal;
-}
-
 // 간접광 확산·반사 색이다(Renderer 32.3절 RS9a1). ClearCoat 두 층이면 UE RemapClearCoatDiffuseAndSpecularColor
 // (ClearCoatCommon.ush:22–42 — 위층 감쇠·굴절 흡수로 base color·specular를 바꿔 다시 계산, SpecularOverride 없음)다.
 // roughness는 바닥층 roughness(UE GBuffer.Roughness)다. 확산 색의 모델별 덧셈은 SkyLightingIndirectDiffuseColor다.
@@ -145,26 +136,6 @@ SkyLightingColors SkyLightingSurfaceColors(ShadingParameters shading, float roug
     const float dielectricF0 = DielectricSpecularScale * specular;
     colors.specular = lerp(float3(dielectricF0, dielectricF0, dielectricF0), baseColor, shading.metallic);
     return colors;
-}
-
-// sky 확산에 곱하는 색이다(UE SkyLightDiffuse·forward DiffuseColorForIndirect — SkyLightingDiffuseShared.ush:107–126,
-// BasePassPixelShader.usf:1328–1341): Subsurface는 subsurfaceColor를, Cloth는 fuzz 색 × cloth를 더한다.
-float3 SkyLightingIndirectDiffuseColor(ShadingParameters shading, float3 diffuseColor) {
-    if (shading.shadingModel == ShadingModelSubsurface) {
-        return diffuseColor + shading.subsurfaceColor;
-    }
-
-    if (shading.shadingModel == ShadingModelCloth) {
-        return diffuseColor + shading.subsurfaceColor * shading.customData0;
-    }
-
-#if TOON_SHADING
-    if (shading.shadingModel == ShadingModelToon) {
-        return diffuseColor * shading.toon.diffuseIndirectScale;
-    }
-#endif
-
-    return diffuseColor;
 }
 
 // 뒷면 sky 확산이다(UE TwoSidedFoliage — SkyLightDiffuse의 SH(−N) × sky 색 × subsurfaceColor,
@@ -207,10 +178,11 @@ float3 ForwardRadiaTranslucencyDiffuse(ForwardRadiaTranslucency volume, float3 n
 }
 #endif
 
-// Forward의 확산 환경광(조도 ÷ π — 색과 AO를 곱하기 전)이다: sky SH, 간접광 볼륨이 있으면 그 빛이 앞선다.
-float3 ForwardSkyIrradiance(float3 normal, float4 svPosition, float viewDepth) {
+// Forward의 확산 환경광(조도 ÷ π — 색과 AO를 곱하기 전)이다: sky SH, 간접광 볼륨이 있으면 그 빛이 앞선다. 라이트맵에
+// 구운 하늘빛(staticLighting)은 더하지 않는다.
+float3 ForwardSkyIrradiance(float3 normal, bool staticLighting, float4 svPosition, float viewDepth) {
     float3 irradiance = float3(0.0, 0.0, 0.0);
-    if (SkyLightingDiffusePresent()) {
+    if (SkyLightingSurfaceDiffusePresent(staticLighting)) {
         irradiance = SkyLightingShDiffuse(normal) * skyLightColor.rgb;
     }
 
@@ -261,9 +233,10 @@ LightingSplit ForwardSkyLightingSurface(ShadingParameters shading, float3 normal
     const SkyLightingColors colors = SkyLightingSurfaceColors(shading, roughness, noV, clearCoatLayers);
     const float3 diffuseColor = SkyLightingIndirectDiffuseColor(shading, colors.diffuse);
     const float3 bottomNormal = SkyLightingBottomNormal(shading, normal);
-    float3 diffuse = ForwardSkyIrradiance(bottomNormal, svPosition, viewDepth) * diffuseColor;
+    float3 diffuse = ForwardSkyIrradiance(bottomNormal, shading.staticLighting, svPosition, viewDepth) * diffuseColor;
     if (shading.shadingModel == ShadingModelTwoSidedFoliage) {
-        diffuse += ForwardSkyIrradiance(-normal, svPosition, viewDepth) * shading.subsurfaceColor;
+        diffuse +=
+            ForwardSkyIrradiance(-normal, shading.staticLighting, svPosition, viewDepth) * shading.subsurfaceColor;
     }
 
     diffuse *= indirectOcclusion * AmbientOcclusionMultiBounce(shading.baseColor, ao);
@@ -312,7 +285,7 @@ LightingSplit ForwardSkyLighting(ShadingParameters shading, float3 normal, float
         float3 lookup;
         const float3 hairColor = HairEnvDiffuseColor(shading, cameraVector, normal, lookup);
         result.diffuse =
-            ForwardSkyIrradiance(lookup, svPosition, viewDepth) * hairColor *
+            ForwardSkyIrradiance(lookup, shading.staticLighting, svPosition, viewDepth) * hairColor *
             (indirectOcclusion * AmbientOcclusionMultiBounce(shading.baseColor, ao));
     } else {
         result = ForwardSkyLightingSurface(shading, normal, cameraVector, roughness, ao, indirectOcclusion, P, svPosition,
@@ -361,7 +334,7 @@ LightingSplit DeferredSkyLightingSurface(ShadingParameters shading, float3 norma
     const float3 diffuseColor = SkyLightingIndirectDiffuseColor(shading, colors.diffuse);
     const float3 bottomNormal = SkyLightingBottomNormal(shading, normal);
     float3 diffuse = float3(0.0, 0.0, 0.0);
-    if (SkyLightingDiffusePresent()) {
+    if (SkyLightingSurfaceDiffusePresent(shading.staticLighting)) {
         diffuse = min(gbufferAo, screenAo) * (SkyLightingShDiffuse(bottomNormal) * skyLightColor.rgb * diffuseColor +
                                               SkyLightingBackfaceDiffuse(shading, normal));
     }
@@ -454,7 +427,7 @@ LightingSplit DeferredSkyLighting(ShadingParameters shading, float3 normal, floa
     if (shading.shadingModel == ShadingModelHair) {
         float3 lookup;
         const float3 hairColor = HairEnvDiffuseColor(shading, cameraVector, normal, lookup);
-        if (SkyLightingDiffusePresent()) {
+        if (SkyLightingSurfaceDiffusePresent(shading.staticLighting)) {
             result.diffuse = min(gbufferAo, screenAo) * SkyLightingShDiffuse(lookup) * skyLightColor.rgb * hairColor;
         }
     } else {

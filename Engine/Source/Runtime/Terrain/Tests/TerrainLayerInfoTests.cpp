@@ -379,6 +379,8 @@ TEST(Terrain_LayerInfoMakePaintLayerBlend) {
     REQUIRE(rig.Ready());
     const Name group = rig.Intern("Rocks");
     rig.info->blendGroup = group;
+    const Name layerName = rig.Intern("Gravel");
+    rig.info->layerName = layerName;
     ObjectRegistry& source = *rig.env.source;
     // 대표 에셋이 아닌 layer info(대표 에셋 아래 하위 객체 — Id가 null)다.
     const ObjectHandle extra = asset_test::Make<TerrainLayerInfo>(
@@ -397,6 +399,7 @@ TEST(Terrain_LayerInfoMakePaintLayerBlend) {
         REQUIRE(info.MakePaintLayerBlend(blend));
         CHECK(blend.layerInfo == asset_test::FixedId(LayerInfoPackageId));
         CHECK(blend.blendMethod == method);
+        CHECK(blend.layerName == layerName);
         CHECK(blend.blendGroup ==
               (method == TerrainLayerBlendMethod::PremultipliedAlphaBlending ? group : Name()));
         CHECK(!blend.hole);

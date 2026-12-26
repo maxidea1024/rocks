@@ -4,7 +4,7 @@
 
 ## 26. 이동 컴포넌트(D4)
 
-설계일 2026-11-25. [24장](24-ComponentData.ko.md) 데이터 먼저 묶음의 D4다. 충돌 sweep 없이 **끝까지 동작**한다. **2026-12-04:** 충돌 sweep·bounce·대기·probe와 Pawn 이동 계열은 [34장](34-MovementCollision.ko.md)(CM12)이 붙인다. 이 장의 "sweep 없음"·"데이터만"·"teleport" 서술은 D4 시점 기록이다. 모든 이동은 순간 이동(teleport)이고 충돌은 일어나지 않는다. sweep·충돌 응답·bounce는 물리(CR16) 때 붙인다. UE 경로 약어(`RE` = `Engine/Source/Runtime/Engine`): `MC` = `Engine/Source/Runtime/Engine/Private/Components/MovementComponent.cpp`, `PMC` = `…/ProjectileMovementComponent.cpp`, `SA` = `…/Private/GameFramework/SpringArmComponent.cpp`, `IT` = `…/Private/Components/InterpToMovementComponent.cpp`.
+설계일 2026-11-25. [24장](24-ComponentData/README.ko.md) 데이터 먼저 묶음의 D4다. 충돌 sweep 없이 **끝까지 동작**한다. **2026-12-04:** 충돌 sweep·bounce·대기·probe와 Pawn 이동 계열은 [34장](34-MovementCollision.ko.md)(CM12)이 붙인다. 이 장의 "sweep 없음"·"데이터만"·"teleport" 서술은 D4 시점 기록이다. 모든 이동은 순간 이동(teleport)이고 충돌은 일어나지 않는다. sweep·충돌 응답·bounce는 물리(CR16) 때 붙인다. UE 경로 약어(`RE` = `Engine/Source/Runtime/Engine`): `MC` = `Engine/Source/Runtime/Engine/Private/Components/MovementComponent.cpp`, `PMC` = `…/ProjectileMovementComponent.cpp`, `SA` = `…/Private/GameFramework/SpringArmComponent.cpp`, `IT` = `…/Private/Components/InterpToMovementComponent.cpp`.
 
 ### 26.1 클래스
 
@@ -109,3 +109,51 @@ UE `SA:18–289`. 필드(영속): `targetArmLength` 300, `socketOffset`·`target
 | ERD50 | 공용 수학 | VInterpTo·QInterpTo·ClampedToMaxSize·평면 투영·방향 회전을 Core에 | 공용 기능 중복 금지 |
 
 시험 `World/Tests/WorldMovementComponentTests.cpp`(`Movement_` 접두): 갱신 대상 자동 등록·Tick 간선, 평면 제약 셋과 snap, 정지·속도·최대 속도, Static 대상 거부; 회전(local·world·pivot); 발사체 초기 속도(local·속도), 중력 궤적(Verlet — 손계산), substep 분할, 최대 속도, homing, 회전 따름·수직 유지, `StopSimulating`; PathMover 네 동작(OneShot 정지 위치·hook, Reverse, LoopReset, PingPong 반전), 상대·절대 점, speedMultiplier; SpringArm 팔 끝 위치·자식 카메라 위치(이름 없는 부착), socketOffset·targetOffset, inherit 끄기, 위치·회전 지연(substep 포함, 최대 거리), Pawn control rotation(Gameplay 시험). Core 수학은 `Core/Tests`에 UE 식 대조 시험을 더한다. 이벤트 필드(2026-11-28): hook과 같은 횟수·인자(시간)로 발행, 빈 충돌 결과, hook 뒤 순서, World 밖 미발행.
+
+### 26.9 이동·물리 보조 필드 편집(CR8)
+
+[27.9절](27-EnvironmentComponents.ko.md)과 같은 길을 이동 컴포넌트와 물리 보조 컴포넌트(스프링, 추진기, 방사형 힘, 핸들, constraint)에 연다.
+
+**`Apply`가 하는 일.**
+
+| 필드 | `Apply` |
+|---|---|
+| 이동 컴포넌트의 필드, 스프링·추진기·방사형 힘의 필드, 핸들의 `interpolateTarget`·`interpolationSpeed` | 없음(Tick이나 다음 시작·등록·대상 지정이 읽는다) |
+| 경로 이동의 `controlPoints` | 다음 Tick이 구간 시간을 다시 계산하게 표시한다 |
+| 핸들의 drive 필드 | 잡고 있는 constraint에 바로 넘긴다. 장면이 거부하면 경고하고 값은 남긴다 |
+| constraint의 모든 필드 | 다시 묶기를 `Rebuild` 효과로 미룬다 |
+
+- **평면 제약.** 축을 고르면 법선이 그 축으로 바뀌고, 법선을 고치면 축은 `Custom`이 된다(UE `UMovementComponent::PostEditChangeProperty`). 서로를 함께 바뀌는 필드로 알린다. 축이 두었던 법선은 `Custom`으로 바꿔도 남는다.
+- **경로 이동의 `duration`.** 시작할 때 시간 배율로 바뀐다. 움직이는 동안 편집하면 다음 시작부터 쓴다(UE와 같다).
+- **constraint.** 이미 묶여 있고 끊기지 않았으면 지금 자세로 다시 묶는다. 묶은 적이 없으면 값만 바꾸고, 끊긴 constraint는 되살리지 않는다.
+- **통지하지 않는 변경.** `SetVelocity`는 매 Tick 바뀌는 값이라 통지하지 않는다. 경로 점과 방사형 힘 채널을 실행 중에 더하고 빼는 API도 배열을 제자리에서 바꾸고 통지하지 않는다.
+- 핸들의 실행 중 setter는 지금처럼 장면이 받은 값만 쓴다. 거부하면 이전 값으로 돌리고 오류를 돌려준다.
+
+**범위.**
+
+| 필드 | 범위 |
+|---|---|
+| 경로 이동의 `duration` | `MinDuration` 이상 |
+| 경로 이동·발사체의 최대 시간 간격, 최대 반복 | 실행 중 setter의 범위 |
+| 발사체의 속도, 유도 가속, 튕김, 마찰, 멈춤 속도 | 0 이상 |
+| `minFrictionFraction`, `bounceAdditionalIterations` | 0–1, 0–`MaxBounceAdditionalIterations` |
+| 내비게이션 에이전트의 반지름·높이, 제동 거리 | 음수는 모름(`UnknownSize`), 0 이상 |
+| `springLengthAtRest`, `springRadius` | `MinSpringLength` 이상 |
+| 방사형 힘의 `radius`, 핸들의 강성·감쇠·보간 속도 | 0 이상 |
+| constraint의 선형 한계·강성·감쇠·최대 힘·끊김 문턱 | 0 이상 |
+| constraint의 각도 한계, 반발 | 0–`MaxLimitDegrees`, 0–1 |
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| ERD186 | constraint 편집은 필드마다 부분 갱신하지 않고 통째로 다시 묶는다 | UE도 편집하면 frame을 다시 잡고 다시 등록한다. 편집은 드물고, 필드마다 다른 길을 두면 undo가 빠뜨리는 조합이 생긴다 |
+
+시험:
+
+| 시험 | 보는 것 |
+|---|---|
+| `MovementEdit_EveryEditFieldHasASetter` | 형식마다 `Edit` 필드가 모두 setter와 통지를 갖는다. Tick이 읽는 필드를 빼면 `Apply`도 갖는다 |
+| `MovementEdit_PlaneAxisAndNormalFollowEachOther` | 축과 법선, undo |
+| `MovementEdit_ClampsToTheUnrealRange` | 범위 밖 값. 내비게이션 필드의 범위는 Gameplay의 시험이 본다 |
+| `MovementEdit_PathFollowsEditedPoints` | 움직이는 동안 고친 점이 시간 몫을 다시 나눈다 |
+| `PhysicsConstraintEdit_RebindsAfterTheFlush` | 편집과 undo가 한 번 다시 묶고, 묶지 않았거나 끊긴 constraint는 그대로 둔다 |
+| `PhysicsHandleEdit_DriveReachesTheGrabbedBody` | 잡고 있는 body에 새 drive가 닿는다 |

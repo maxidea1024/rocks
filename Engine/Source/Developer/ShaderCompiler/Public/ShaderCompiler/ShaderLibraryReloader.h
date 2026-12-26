@@ -73,6 +73,8 @@ struct ShaderLibraryReloaderDesc {
     // 라이브러리 렌더 경로(ShaderRenderPathBits — 12.2절 SSD25 개정 75, 하나 이상의 아는 비트)다.
     // 형식 정의 snapshot의 renderPaths에 넣는다. 잘못된 값이면 Build가 InvalidArgument다.
     uint32 renderPaths = ShaderRenderPathForwardPlus;
+    // 구운 조명을 읽는 퍼뮤테이션을 담는가(ShaderFormatFacts::staticLighting)다.
+    bool staticLighting = false;
     // Start된 관리자다(이 객체보다 오래 산다).
     ShaderCompileManager* manager = nullptr;
     // 형식 정의 디렉터리(<engine>/Config/ShaderFormats)다. 복사한다.

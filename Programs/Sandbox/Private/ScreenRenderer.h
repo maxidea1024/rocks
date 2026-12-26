@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ScreenTerrainShadowDraws.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
@@ -11,6 +13,7 @@
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderLane.h>
 #include <Meta/LaneTransfer.h>
+#include <Platform/Atomics.h>
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderGraph/RenderGraph.h>
@@ -159,6 +162,8 @@ struct ScreenPacket {
     // 스왑체인과 같은 크기)에 복사하고 lane이 captureSlot 자리에 읽어 둔다(self-test).
     render::RenderHandle capture;
     uint32 captureSlot = 0;
+    // 이 프레임의 번호다(ScreenHost::FramesSubmitted — 1부터).
+    uint64 number = 0;
     // 참이면 장면 대신 텍스처 표시를 그린다(SM6·SM7). 층·mip은 게임 lane이 범위 안으로 맞춘다.
     bool inspecting = false;
     InspectorTexture inspector;
@@ -258,9 +263,20 @@ public:
         return stats_;
     }
 
+    // 머티리얼을 기다리는 지형이나 지형 편집 표시가 없이 장면을 그린 마지막 프레임의 번호다(없으면
+    // 0). lane이 도는 동안에도 게임 lane에서 읽을 수 있다.
+    uint64 LastCompleteTerrainFrame() const noexcept {
+        return lastCompleteTerrainFrame_.Load<platform::MemoryOrder::Relaxed>();
+    }
+
     // capture 자리의 마지막 픽셀(RGBA8, 첫 행이 위)이다(비었으면 그 자리에 capture가 없었다).
     const Array<uint8>& CapturedPixels(uint32 slot = 0) const noexcept {
         return captured_[slot < captured_.Size() ? slot : 0];
+    }
+
+    // 그 자리의 마지막 capture 프레임이 지형을 그림자에 그린 수다(capture가 없었으면 모두 0).
+    const ScreenTerrainShadowDraws& CapturedTerrainShadowDraws(uint32 slot) const noexcept {
+        return capturedTerrainShadows_[slot < MaxCaptureSlots ? slot : 0];
     }
 
     uint32 CaptureWidth() const noexcept {
@@ -364,6 +380,9 @@ private:
     uint32 tonemapTextureSlot_ = graphics::MaxResourceSlots;
     uint32 inspectorTextureSlots_[InspectorKindCount] = {};
     Array<Array<uint8>> captured_;
+    // capture 자리마다의 지형 그림자 그리기 수와, 지금까지 캐시에 그린 수의 합이다.
+    ScreenTerrainShadowDraws capturedTerrainShadows_[MaxCaptureSlots];
+    uint64 terrainShadowCacheDraws_ = 0;
     uint32 captureWidth_ = 0;
     uint32 captureHeight_ = 0;
     ScreenRendererStats stats_;
@@ -372,6 +391,7 @@ private:
     render::RendererLaneScenes scenes_;
     Array<render::RenderHandle> sceneRetired_;
     Array<render::RendererSceneOutput> sceneOutputs_;
+    platform::Atomic<uint64> lastCompleteTerrainFrame_{0};
     bool scenesWarned_ = false;
     bool opened_ = false;
     // UI를 뺀 프레임의 Warning을 이미 남겼다.

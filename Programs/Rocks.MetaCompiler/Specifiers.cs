@@ -46,6 +46,10 @@ internal sealed record SubobjectClassSpec(string Field, string Spelling);
 internal sealed record ScriptTypeSpec(bool Type, bool NotType, bool Extensible, bool NotExtensible)
 {
     public static readonly ScriptTypeSpec None = new(false, false, false, false);
+
+    // ScriptWorldAccess다(클래스만 — Docs/Design/SparksBinding.ko.md B1). 객체가 World 안에만 있어 파생 Sparks class가 문맥 이름 World·Session·Time을
+    // 쓴다.
+    public bool WorldAccess { get; init; }
 }
 
 // STRUCT 지정자 결과다. Version은 Record schema version(없으면 1)이다. Binds는 미러 선언이 결합하는 실제 C++ 타입의
@@ -275,7 +279,7 @@ internal static class Specifiers
         foreach ((string key, Value? value) in values)
         {
             bool flag = key is "Abstract" or "WorldOnly" or "Transient" or "Deprecated" or "EditorOnly" or "ScriptType" or "NotScriptType" or
-                "ScriptExtensible" or "NotScriptExtensible" or "HiddenInPicker" or "NotPlaceable";
+                "ScriptExtensible" or "NotScriptExtensible" or "ScriptWorldAccess" or "HiddenInPicker" or "NotPlaceable";
             bool number = key is "Version";
             bool label = key is "Name" or "Within" or "SubobjectList" or "SubobjectRoot" or "SubobjectAttach" or "DisplayName" or "Category" or "Help" ||
                 EditorSpecifiers.TypeListKeys.Contains(key) || EditorSpecifiers.FieldListKeys.Contains(key);
@@ -875,7 +879,10 @@ internal static class Specifiers
     private static ScriptTypeSpec ScriptType(Dictionary<string, Value?> values, string symbol, bool classes)
     {
         ScriptTypeSpec spec = new(values.ContainsKey("ScriptType"), values.ContainsKey("NotScriptType"),
-            classes && values.ContainsKey("ScriptExtensible"), classes && values.ContainsKey("NotScriptExtensible"));
+            classes && values.ContainsKey("ScriptExtensible"), classes && values.ContainsKey("NotScriptExtensible"))
+        {
+            WorldAccess = classes && values.ContainsKey("ScriptWorldAccess")
+        };
         if (spec.Type && spec.NotType)
         {
             throw new MetadataException($"{symbol}: ScriptType and NotScriptType cannot be combined", "RMC2603",
@@ -892,6 +899,12 @@ internal static class Specifiers
         {
             throw new MetadataException($"{symbol}: ScriptExtensible and NotScriptType cannot be combined", "RMC2603",
                 "A class Sparks can derive from is visible to scripts; remove NotScriptType or ScriptExtensible.");
+        }
+
+        if (spec.WorldAccess && spec.NotType)
+        {
+            throw new MetadataException($"{symbol}: ScriptWorldAccess and NotScriptType cannot be combined", "RMC2603",
+                "ScriptWorldAccess gives World, Session and Time to the Sparks classes that derive from the class; remove NotScriptType or ScriptWorldAccess.");
         }
 
         return spec;

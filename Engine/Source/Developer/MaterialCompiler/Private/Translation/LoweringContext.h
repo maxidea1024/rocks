@@ -6,11 +6,13 @@
 #include <Core/Result.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringView.h>
+#include <MaterialCompiler/MaterialAttributeEntry.h>
 #include <MaterialCompiler/MaterialDiagnosticCode.h>
 #include <MaterialCompiler/MaterialCollectionLayout.h>
 #include <MaterialCompiler/MaterialColorCurveSnapshot.h>
 #include <MaterialCompiler/MaterialSourceProvider.h>
 #include <MaterialCompiler/MaterialIrBuilder.h>
+#include <MaterialCompiler/MaterialStaticLayerWeight.h>
 #include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <MaterialCompiler/MaterialSparseVolumeTextureFacts.h>
 #include <MaterialCompiler/MaterialTextureFacts.h>
@@ -25,7 +27,6 @@
 
 #include "AggregateLayout.h"
 #include "FunctionOverrideHit.h"
-#include "AttributeEntry.h"
 #include "SurfaceBasisVector.h"
 #include "SurfaceRecord.h"
 
@@ -80,6 +81,8 @@ public:
     }
 
     IrBuilder& Builder() noexcept;
+    // 번역 결과를 담는 allocator다.
+    Allocator& GetAllocator() noexcept;
 
     // 번역 입력의 이름 pool이다(동적 핀 키 원문 등).
     NamePool& Names() noexcept;
@@ -125,12 +128,19 @@ public:
 
     // 도달 판정 모드인가다(MaterialTranslationInput::allStaticBranches — 5.4절 V12 개정 65).
     bool AllStaticBranches() const noexcept;
+    // 번역 입력의 칠 layer weight와 미리보기 여부다(지형 14.6.2절).
+    Span<const MaterialStaticLayerWeight> LayerWeights() const noexcept;
+    bool Preview() const noexcept;
     // 도달 판정 모드에서 고르지 않은 값 alternative를 고른 값 chosen에 묶는다(Translator
     // AddStaticAlternative — 타입과 무관하게 alternative 위쪽이 조건부로 닿는다).
     Result<void> KeepStaticAlternative(IrValueId chosen, IrValueId alternative) noexcept;
     // 입력 key에 이어진 원본 값이다(static 전용·타입 검사 없음 — 연결이 없으면 NoIrValue). 도달
     // 판정이 static 입력 위쪽을 따라가는 데 쓴다.
     Result<IrValueId> RawInput(StringView key) noexcept;
+    Result<IrValueId> RawInput(Name key) noexcept;
+    // 도달 판정 모드의 static 선택이다: chosen과 others의 원본 값을 모두 번역하고 chosen 값(없으면
+    // 처음으로 값이 있는 others)을 고른 값으로 삼아 나머지를 묶는다(KeepStaticAlternative).
+    Result<IrValueId> ChooseStaticInput(Name chosen, Span<const Name> others) noexcept;
 
     // 번역 입력의 컬렉션 layout이다. 없으면 nullptr이다.
     const MaterialCollectionLayout* FindCollection(Guid asset) const noexcept;
@@ -141,10 +151,10 @@ public:
     const SurfaceRecord* SurfaceOf(IrValueId value) const noexcept;
 
     // 속성 집합 값을 만든다(6.12절 MS2e1 — entries는 설정된 칸, 번역기 기록 밖의 배열이어야 한다).
-    Result<IrValueId> MakeAttributes(Span<const AttributeEntry> entries) noexcept;
+    Result<IrValueId> MakeAttributes(Span<const MaterialAttributeEntry> entries) noexcept;
     // 속성 집합 값의 칸을 out에 복사한다(속성 집합 값이 아니면 false).
-    Result<bool> CopyAttributes(IrValueId value, Array<AttributeEntry>& out) const noexcept;
-    // 속성 정의다(내장 → 등록 표, 없으면 nullptr).
+    Result<bool> CopyAttributes(IrValueId value, Array<MaterialAttributeEntry>& out) const noexcept;
+    // 속성 정의다(내장 → 등록 테이블, 없으면 nullptr).
     const MaterialAttributeDefinition* FindAttribute(Guid id) const noexcept;
     const MaterialAttributeDefinition* FindAttributeByName(StringView name) const noexcept;
     // 키가 key인 내장 속성이다(Aggregate 동적 핀 — 키 = 속성 이름, 없으면 nullptr).
@@ -153,7 +163,7 @@ public:
     // FrontMaterial은 NoIrValue(표면 변환이 정한다).
     Result<IrValueId> AttributeDefault(const MaterialAttributeDefinition& definition) noexcept;
     // 칸 값(없으면 기본값)이다.
-    Result<IrValueId> AttributeValue(Span<const AttributeEntry> entries,
+    Result<IrValueId> AttributeValue(Span<const MaterialAttributeEntry> entries,
                                      const MaterialAttributeDefinition& definition) noexcept;
     // 칸에 넣을 값을 속성 형으로 맞춘다(5.3절 Coerce — UE ValidCast). 표면 칸은 표면 값만 받는다.
     Result<IrValueId> FitAttribute(IrValueId value, const MaterialAttributeDefinition& definition,
@@ -220,10 +230,10 @@ public:
     // 노드 위치에 V9를 진단하고 false다.
     Result<bool> UseCollection(Guid asset) noexcept;
 
-    // 문맥 값 표(19.3.2절)의 name 값이다(IR Extern — 6.9절). 이전 정점 문맥에서 이전 변형이 있는
-    // 값은 이전 프레임 값이다. arguments는 함수형 값의 인자(표의 argumentCount개)이고, 하나라도
-    // NoIrValue면 진단 없이 NoIrValue다. 오류: 표에 없는 이름이나 인자 수 불일치는 lowering 함수의
-    // 잘못이라 InvalidArgument.
+    // 문맥 값 테이블(19.3.2절)의 name 값이다(IR Extern — 6.9절). 이전 정점 문맥에서 이전 변형이
+    // 있는 값은 이전 프레임 값이다. arguments는 함수형 값의 인자(테이블의 argumentCount개)이고,
+    // 하나라도 NoIrValue면 진단 없이 NoIrValue다. 오류: 테이블에 없는 이름이나 인자 수 불일치는
+    // lowering 함수의 잘못이라 InvalidArgument.
     Result<IrValueId> ContextValue(StringView name, Span<const IrValueId> arguments = {}) noexcept;
 
     // 연결된 입력이 값 없이(오류가 이미 난 위쪽 노드) 들어왔는가. 그러면 이 노드는 실패로 끝나고,
@@ -262,8 +272,8 @@ public:
     // 진단).
     Result<bool> ReadRawParameterId(Guid& out) noexcept;
 
-    // 이 노드가 MaterialSample로 펼친 표본 머티리얼(이나 그 안 함수)의 사본인가(머티리얼 인스턴스
-    // static 값은 표본 안에 걸지 않는다 — 12.9절 MS6c 10항).
+    // 이 노드가 MaterialSample로 펼친 샘플 머티리얼(이나 그 안 함수)의 사본인가(머티리얼 인스턴스
+    // static 값은 샘플 안에 걸지 않는다 — 12.9절 MS6c 10항).
     bool SampledCopy() const noexcept;
 
     // 이 파라미터 노드의 출처를 기록한다(identity는 ReadGuid("parameterId")가 준 정체 — 공유
@@ -282,6 +292,11 @@ public:
 
     // 정적 입력 key에 실제 연결이 있는가(비활성 노드는 통과 쌍을 따라간다 — 끊기면 연결 없음).
     Result<bool> IsConnected(StringView key) noexcept;
+
+    // 정적·동적 입력 key에 실제 연결이 있는가.
+    bool HasConnection(Name key) const noexcept;
+    // 입력 key에 이어진 출력이 속성 집합인가다(번역하지 않는다 — Translator::InputIsAttributes).
+    Result<bool> InputIsAttributes(Name key) const noexcept;
 
     // 정적 입력 key의 값이다: 연결 → 핀 사용자 값 → 정의 기본값(Float 상수). 셋 다 없으면 필수
     // 입력은 MissingInput을 진단하고, 아니면 진단 없이 NoIrValue다(IsConnected로 구분한다).
@@ -305,6 +320,10 @@ public:
     Result<void> Error(MaterialDiagnosticCode code, StringView pin, StringView message) noexcept;
     Result<void> Warning(MaterialDiagnosticCode code, StringView pin, StringView message) noexcept;
     Result<void> Info(MaterialDiagnosticCode code, StringView pin, StringView message) noexcept;
+
+    // 이름으로 가리킨 핀(동적 핀 — None이면 노드 전체)의 진단이다.
+    Result<void> ReportAt(nodegraph::GraphDiagnosticSeverity severity, MaterialDiagnosticCode code,
+                          Name pin, StringView message) noexcept;
 
     // 잇지 않은 필수 입력의 오류다. 글에 핀의 표시 이름을 적는다("Missing input Alpha" — 이름이
     // 없는 핀은 "Missing input").

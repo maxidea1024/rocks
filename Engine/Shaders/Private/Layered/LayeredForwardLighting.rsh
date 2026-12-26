@@ -8,6 +8,8 @@
 //                                      빛은 pass가 result.diffuseColor에 한 번 곱한다(LSD28).
 //   LAYERED_FORWARD_SPECULAR           환경 반사(기본 1).
 //   LAYERED_FORWARD_SCREEN_INDIRECT    화면 간접 확산광(기본 0 — 불투명만 1).
+//   LAYERED_FORWARD_STATIC_LIGHTING    라이트맵(기본 0). 1이면 pass가 StaticLighting/LightmapSample.rsh를 먼저 넣고
+//                                      input.staticLighting을 채운다.
 //
 // 사용 예:
 //   LayeredMaterialClosures closures = EvaluateForwardClosures(inputs);
@@ -29,6 +31,9 @@
 #ifndef LAYERED_FORWARD_SCREEN_INDIRECT
 #define LAYERED_FORWARD_SCREEN_INDIRECT 0
 #endif
+#ifndef LAYERED_FORWARD_STATIC_LIGHTING
+#define LAYERED_FORWARD_STATIC_LIGHTING 0
+#endif
 
 struct LayeredForwardInput {
     // 셰이딩 위치(카메라 상대 world — PDO를 옮긴 위치)다.
@@ -43,6 +48,10 @@ struct LayeredForwardInput {
     float screenAo;
     // 화면 반사다(rgb는 노출을 뺀 값, a는 환경을 가리는 비율). 맨 위 closure의 첫 lobe만 받는다.
     float4 ssr;
+#if LAYERED_FORWARD_STATIC_LIGHTING
+    // 이 화소의 라이트맵 표본이다. closure마다 자기 법선으로 푼다.
+    StaticLightingSample staticLighting;
+#endif
 };
 
 struct LayeredForwardResult {
@@ -78,6 +87,9 @@ LayeredForwardInput MakeLayeredForwardInput(MaterialInputs inputs) {
     input.cloudShadow = 1.0;
     input.screenAo = 1.0;
     input.ssr = float4(0.0, 0.0, 0.0, 0.0);
+#if LAYERED_FORWARD_STATIC_LIGHTING
+    input.staticLighting = (StaticLightingSample)0;
+#endif
     return input;
 }
 
@@ -165,9 +177,12 @@ LightingSplit LayeredForwardSky(ShadingParameters shading, LayeredForwardInput i
     } else
 #endif
     {
-        result.diffuse = ForwardSkyIrradiance(normal, input.svPosition, viewDepth) * LayeredSkyDiffuseColor(shading);
+        const bool baked = shading.staticLighting;
+        result.diffuse =
+            ForwardSkyIrradiance(normal, baked, input.svPosition, viewDepth) * LayeredSkyDiffuseColor(shading);
         if (shading.shadingModel == ShadingModelTwoSidedFoliage) {
-            result.diffuse += ForwardSkyIrradiance(-normal, input.svPosition, viewDepth) * shading.subsurfaceColor;
+            result.diffuse +=
+                ForwardSkyIrradiance(-normal, baked, input.svPosition, viewDepth) * shading.subsurfaceColor;
         }
 
         result.diffuse *= input.screenAo * AmbientOcclusionMultiBounce(shading.diffuseColor, ao);
@@ -183,7 +198,8 @@ LightingSplit LayeredForwardSky(ShadingParameters shading, LayeredForwardInput i
         const float NoV = saturate(dot(normal, input.cameraVector));
         const float below = LayeredFuzzTransmission(slab.fuzzRoughness, slab.fuzzAmount, NoV);
         // fuzz의 환경광은 방향성이 약해 확산 SH로 받는다.
-        const float3 fuzz = ForwardSkyIrradiance(normal, input.svPosition, viewDepth) * slab.fuzzColor *
+        const float3 fuzz = ForwardSkyIrradiance(normal, shading.staticLighting, input.svPosition, viewDepth) *
+                            slab.fuzzColor *
                             (slab.fuzzAmount * LayeredFuzzAlbedo(slab.fuzzRoughness, NoV));
         result.diffuse = result.diffuse * below + min(ao, input.screenAo) * fuzz;
         result.specular *= below;
@@ -191,6 +207,31 @@ LightingSplit LayeredForwardSky(ShadingParameters shading, LayeredForwardInput i
 
     return result;
 }
+
+#if LAYERED_FORWARD_STATIC_LIGHTING
+// closure 하나가 라이트맵에서 받는 확산이다(closure 무게를 곱하기 전 — Renderer 30.6.5절의 식). fuzz는 하늘과 같이
+// 확산 조도를 받고, 그만큼 아래 확산을 줄인다.
+float3 LayeredForwardStaticDiffuse(ShadingParameters shading, LayeredForwardInput input, float3 normal, float ao) {
+    const LayeredSlab slab = shading.slab;
+    const LightmapLighting lighting =
+        StaticIrradiance(input.staticLighting, SkyLightingBottomNormal(shading, normal));
+    float3 diffuse = lighting.diffuse * LayeredSkyDiffuseColor(shading);
+    if (shading.shadingModel == ShadingModelTwoSidedFoliage) {
+        diffuse += lighting.subsurface * shading.subsurfaceColor;
+    }
+
+    diffuse *= input.screenAo * AmbientOcclusionMultiBounce(shading.diffuseColor, ao);
+    if (HasLayeredState(slab.state, LayeredStateFuzz)) {
+        const float NoV = saturate(dot(normal, input.cameraVector));
+        const float3 fuzz =
+            lighting.diffuse * slab.fuzzColor * (slab.fuzzAmount * LayeredFuzzAlbedo(slab.fuzzRoughness, NoV));
+        diffuse = diffuse * LayeredFuzzTransmission(slab.fuzzRoughness, slab.fuzzAmount, NoV) +
+                  min(ao, input.screenAo) * fuzz;
+    }
+
+    return diffuse * StaticLightingIndirectScale();
+}
+#endif
 
 // 자리를 정한 closure들의 빛을 더한다. ao는 재질 AO다.
 LayeredForwardResult ShadeForwardClosures(LayeredMaterialClosures closures, PlacedLayeredClosures placed,
@@ -225,7 +266,8 @@ LayeredForwardResult ShadeForwardClosures(LayeredMaterialClosures closures, Plac
             ApplyCaptureFaceToSlab(slab);
             const uint basis = LayeredBasisIndex(slab.state);
             const float3 normal = placed.bases.normals[basis];
-            const ShadingParameters shading = LayeredSlabShadingParameters(slab, normal, placed.bases.tangents[basis]);
+            ShadingParameters shading = LayeredSlabShadingParameters(slab, normal, placed.bases.tangents[basis]);
+            shading.staticLighting = LAYERED_FORWARD_STATIC_LIGHTING != 0;
             result.diffuseColor += shading.diffuseColor * slab.weight;
             float3 light = float3(0.0, 0.0, 0.0);
 #if LAYERED_FORWARD_DIRECT_LIGHTING
@@ -252,6 +294,9 @@ LayeredForwardResult ShadeForwardClosures(LayeredMaterialClosures closures, Plac
 #if LAYERED_FORWARD_SCREEN_INDIRECT
             light += LightingSplitSum(
                 LayeredScreenIndirect(shading, normal, input.cameraVector, ao, input.svPosition));
+#endif
+#if LAYERED_FORWARD_STATIC_LIGHTING
+            light += LayeredForwardStaticDiffuse(shading, input, normal, ao);
 #endif
             result.light += light * slab.weight;
         }

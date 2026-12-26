@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Transform.h>
 #include <Core/Result.h>
@@ -147,7 +148,7 @@ public:
 
     // 바로 쓴다(UE BlueprintReadWrite).
     void SetInterpolateTarget(bool interpolate) noexcept {
-        interpolateTarget_ = interpolate;
+        ChangeField(&PhysicsHandleComponent::AssignInterpolateTarget, interpolate);
     }
 
     void OnTick(const TickContext& context) noexcept override;
@@ -158,40 +159,76 @@ protected:
 
     void OnUnregister() noexcept override;
 
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
     bool Grab(ObjectHandle component, rocks::Name bone, const Vec3d& location,
               const Rotator<double>& rotation, bool constrainRotation) noexcept;
     void BuildSettings(ConstraintLimits& limits, ConstraintDrives& drives) const noexcept;
     Result<void> UpdateDriveSettings() noexcept;
-    Result<void> ApplyDriveValue(double& field, double value) noexcept;
-    Result<void> ApplySoftChange(bool& field, bool soft) noexcept;
+    // drive 필드 setter다. 장면이 받는지 먼저 보고, 거부하면 이전 값으로 돌려놓고 그 오류를
+    // 돌려준다.
+    template <typename Value>
+    Result<void> ApplyDriveField(Value& field,
+                                 Result<void> (PhysicsHandleComponent::*assign)(Value) noexcept,
+                                 Value value) noexcept {
+        const Value previous = field;
+        field = value;
+        auto applied = UpdateDriveSettings();
+        field = previous;
+        if (!applied) {
+            // 한계만 바뀌고 drive가 빠진 상태로 두지 않는다.
+            (void)UpdateDriveSettings();
+            return applied;
+        }
+
+        ChangeFieldNow(EditEffect::Rebuild, assign, value);
+        return Result<void>::Success();
+    }
+
+    // drive 필드의 Apply다. 잡고 있는 constraint에 새 값을 넘긴다(잡지 않았으면 다음에 잡을 때
+    // 쓴다).
+    void OnDriveFieldAssigned() noexcept;
     void UpdateHandleTransform() noexcept;
     bool IsConstraintAttached() const noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "softLinearConstraint", Edit, Category = "PhysicsHandle",
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnDriveFieldAssigned", Name = "softLinearConstraint",
+                   Edit, Category = "PhysicsHandle",
                    Help = "Pull the grabbed body with a linear drive instead of locking it.")
     bool softLinearConstraint_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "softAngularConstraint", Edit, Category = "PhysicsHandle",
+    ROCKS_SETTER(AssignSoftLinearConstraint, softLinearConstraint_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnDriveFieldAssigned", Name = "softAngularConstraint",
+                   Edit, Category = "PhysicsHandle",
                    Help = "Turn the grabbed body with an angular drive instead of locking it.")
     bool softAngularConstraint_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "interpolateTarget", Edit, Category = "PhysicsHandle",
+    ROCKS_SETTER(AssignSoftAngularConstraint, softAngularConstraint_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "interpolateTarget", Edit, Category = "PhysicsHandle",
                    Help = "Move the handle toward the target over time instead of jumping.")
     bool interpolateTarget_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "linearDamping", Edit, Category = "PhysicsHandle", Min = 0,
-                   Help = "Damping of the linear drive.")
+    ROCKS_SETTER(AssignInterpolateTarget, interpolateTarget_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnDriveFieldAssigned", Name = "linearDamping", Edit,
+                   Category = "PhysicsHandle", Min = 0, Help = "Damping of the linear drive.")
     double linearDamping_ = DefaultLinearDamping;
-    ROCKS_PROPERTY(ReadOnly, Name = "linearStiffness", Edit, Category = "PhysicsHandle", Min = 0,
-                   Help = "Stiffness of the linear drive.")
+    ROCKS_SETTER(AssignLinearDamping, linearDamping_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnDriveFieldAssigned", Name = "linearStiffness", Edit,
+                   Category = "PhysicsHandle", Min = 0, Help = "Stiffness of the linear drive.")
     double linearStiffness_ = DefaultLinearStiffness;
-    ROCKS_PROPERTY(ReadOnly, Name = "angularDamping", Edit, Category = "PhysicsHandle", Min = 0,
-                   Help = "Damping of the angular drive.")
+    ROCKS_SETTER(AssignLinearStiffness, linearStiffness_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnDriveFieldAssigned", Name = "angularDamping", Edit,
+                   Category = "PhysicsHandle", Min = 0, Help = "Damping of the angular drive.")
     double angularDamping_ = DefaultAngularDamping;
-    ROCKS_PROPERTY(ReadOnly, Name = "angularStiffness", Edit, Category = "PhysicsHandle", Min = 0,
+    ROCKS_SETTER(AssignAngularDamping, angularDamping_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnDriveFieldAssigned", Name = "angularStiffness",
+                   Edit, Category = "PhysicsHandle", Min = 0,
                    Help = "Stiffness of the angular drive.")
     double angularStiffness_ = DefaultAngularStiffness;
-    ROCKS_PROPERTY(ReadOnly, Name = "interpolationSpeed", Edit, Category = "PhysicsHandle", Min = 0,
-                   Help = "How fast the handle moves toward the target (per second).")
+    ROCKS_SETTER(AssignAngularStiffness, angularStiffness_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "interpolationSpeed", Edit, Category = "PhysicsHandle",
+                   Min = 0, Help = "How fast the handle moves toward the target (per second).")
     double interpolationSpeed_ = DefaultInterpolationSpeed;
+    ROCKS_SETTER(AssignInterpolationSpeed, interpolationSpeed_)
 
     // 실행 상태(영속하지 않는다).
     ROCKS_NATIVE() WeakObjectRef<PrimitiveComponent> grabbedComponent_;

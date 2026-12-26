@@ -100,6 +100,7 @@ RuntimeExternalFieldOps MakeExternalFieldOps() noexcept {
     ops.enter = &PathEnterDetached<Target, T>;
     ops.encodeValue = &EncodeExternalValue<T>;
     ops.decodeValue = &DecodeExternalValue<T>;
+    ops.member = &ClassMemberValueOps<T>();
     return ops;
 }
 
@@ -641,6 +642,10 @@ private:
 ROCKS_OBJECTRUNTIME_API ErasedSlot* ErasedStructSlots(void* value) noexcept;
 ROCKS_OBJECTRUNTIME_API const ErasedSlot* ErasedStructSlots(const void* value) noexcept;
 ROCKS_OBJECTRUNTIME_API const ErasedStructLayout* ErasedStructLayoutOf(const void* value) noexcept;
+// 값 없이 struct 함수표에서 찾은 배치다(런타임 struct가 아니면 nullptr). 함수표를 가진 등록이
+// 살아 있는 동안 유효하다.
+ROCKS_OBJECTRUNTIME_API const ErasedStructLayout*
+RuntimeStructLayoutOf(const RuntimeStructOps& ops) noexcept;
 
 // kind 자리(필드·멤버의 값 종류)에 놓인 ops 형식 값 value의 struct 데이터 깊이다
 // (ExternalFieldStorage XF-D31): 런타임 struct 값과 런타임 struct를 담은 형식 지움 배열·Map·

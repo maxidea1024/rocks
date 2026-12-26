@@ -27,8 +27,9 @@ namespace rocks {
 
 // 캐시 파일 이름이다(Intermediate 아래).
 inline constexpr StringView AssetIndexCacheFileName = "AssetIndex.cache";
-// 형식 버전(헤더·본문 배치)이다. 2: 헤더에 마운트 루트 SHA-256(4.7절 EC1a).
-inline constexpr uint32 AssetIndexCacheFormatVersion = 3;
+// 형식 버전(헤더·본문 배치)이다. 2: 헤더에 마운트 루트 SHA-256(4.7절 EC1a). 4: 마운트 루트 칸이
+// 플러그인을 포함한 모든 마운트의 (이름, 루트)다(4.8절 6).
+inline constexpr uint32 AssetIndexCacheFormatVersion = 4;
 // 항목 스키마 버전(본문 항목의 칸)이다. AssetIndexEntry·요약 칸이 바뀌면 올린다.
 // 2: 요약의 출력 수가 출력 id 목록이 됐다(7.1절 17 A2e4). 4: export 타입 목록(A5c). 5: 항목
 // 마운트(4.7절 EC1a). 6: 원본 없이 만든 에셋 표시(Docs/Design/Ignis 14.16.2절).

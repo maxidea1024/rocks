@@ -187,14 +187,14 @@ struct BtWorld {
     }
 
     Result<void> Start() noexcept {
-        auto madeClient = UniquePtr<GameInstanceClient>::TryMake(allocator, allocator, game);
+        auto madeClient = UniquePtr<GameInstanceClient>::TryMake(*memory, *memory, game);
         if (!madeClient) {
             return Result<void>::Failure(madeClient.Error());
         }
 
         client = Move(madeClient.Value());
         config.client = client.Get();
-        auto madeEngine = UniquePtr<Engine>::TryMake(allocator, allocator);
+        auto madeEngine = UniquePtr<Engine>::TryMake(*memory, *memory);
         if (!madeEngine) {
             return Result<void>::Failure(madeEngine.Error());
         }
@@ -360,6 +360,8 @@ struct BtWorld {
     }
 
     SystemAllocator allocator;
+    // Engine과 World가 쓰는 메모리다. World보다 오래 쥘 것이 있으면 Start 전에 바꾼다.
+    Allocator* memory = &allocator;
     GameInstanceConfig game;
     EngineConfig config;
     UniquePtr<GameInstanceClient> client;

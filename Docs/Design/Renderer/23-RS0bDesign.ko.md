@@ -113,7 +113,7 @@
     - 묶음 판정 hook은 `MaterialBundlePasses(project, bundle, StaticMesh, traits)`다.
     - 텍스처 상태·크기 hook은 handle 표(`RenderTextureRef` slot)에서 읽는다.
     - `Close`가 문맥을 뗀다.
-  - **머티리얼 GPU 자원.** `Draw` 판정인 머티리얼마다 처음 그릴 때 만들고, 머티리얼 revision이 바뀌면 다시 만든다. revision은 판정·렌더 상태·상수가 바뀔 때와 **텍스처만 바꾼 갱신**(`RenderMaterialUpdate::textures`가 다름) 때 오른다(개정 35 — 올리지 않으면 GPU 자원이 옛 텍스처를 계속 묶는다, RS0b3c 리뷰에서 발견). 머티리얼이 표에서 빠지면 Retire한다.
+  - **머티리얼 GPU 자원.** `Draw` 판정인 머티리얼마다 처음 그릴 때 만들고, 머티리얼 revision이 바뀌면 다시 만든다(개정 640부터 구조가 같으면 상수·묶기만 바꾼다 — 45.2.11). revision은 판정·렌더 상태·상수가 바뀔 때와 **텍스처만 바꾼 갱신**(`RenderMaterialUpdate::textures`가 다름) 때 오른다(개정 35 — 올리지 않으면 GPU 자원이 옛 텍스처를 계속 묶는다, RS0b3c 리뷰에서 발견). 머티리얼이 표에서 빠지면 Retire한다.
     - 상수 버퍼: `ConstantBufferLifetime::MultiFrame`, `constants` float 수를 16 byte로 올린 크기. 상수가 없으면 만들지 않는다.
     - pass마다(base pass, 필요하면 머티리얼 depth) 묶음 항목 VS·PS와 그 binding layout에서 찾은 자리를 둔다.
       - `MaterialConstants`(단계마다 `FindConstantBufferSlot`).
@@ -162,7 +162,7 @@
     | 없음(null·표에 없음) 또는 `Skip` | `Draw` | `EngineDefault` |
     | 〃 | `Wait` | `Wait` |
     | 〃 | 없음 또는 `Skip` | 문맥 없으면 `Wait`, 있으면 `MissingDefault` |
-  - `SceneChangeList::engineDefaultMaterial`(null이면 그대로): 같은 packet의 머티리얼 추가 뒤 `RenderMaterialTable::SetEngineDefault`가 받는다. 표가 사용자 하나를 잡아 그 머티리얼은 지워지지 않는다(바꾸면 옛 것의 사용자를 놓는다). 살아 있지 않은 id는 계약 위반(Log Error, 그대로)이다. 바꾸면 그 id를 바뀐 목록에 넣어 `Skip` section이 있는 행을 다시 만든다. 기본 머티리얼의 판정이 바뀔 때도 같다(`RebuildRowsUsing`이 기본 머티리얼 id를 `Skip` section의 사용으로 본다). `releaseEngineDefaultMaterial`이 참이면 같은 packet의 머티리얼 제거 바로 앞에서 그 사용자를 놓는다(`ReleaseEngineDefault`, 2026-12-22 — lane은 도는데 연결이 먼저 사라지는 에디터 셸 종료에서만 쓴다. 모든 장면이 빠진 뒤 보낸다).
+  - `SceneChangeList::engineDefaultMaterial`(null이면 그대로): 같은 packet의 머티리얼 추가 뒤 `RenderMaterialTable::SetEngineDefault`가 받는다. 표가 사용자 하나를 잡아 그 머티리얼은 지워지지 않는다(바꾸면 옛 것의 사용자를 놓는다). 살아 있지 않은 id는 계약 위반(Log Error, 그대로)이다. 바꾸면 그 id를 바뀐 목록에 넣어 `Skip` section이 있는 행을 다시 만든다. 기본 머티리얼의 판정이 바뀔 때도 같다(`ApplyMaterialChanges`가 기본 머티리얼 id를 `Skip` section의 사용으로 본다). `releaseEngineDefaultMaterial`이 참이면 같은 packet의 머티리얼 제거 바로 앞에서 그 사용자를 놓는다(`ReleaseEngineDefault`, 2026-12-22 — lane은 도는데 연결이 먼저 사라지는 에디터 셸 종료에서만 쓴다. 모든 장면이 빠진 뒤 보낸다).
   - `RenderScene` section 상태는 section 머티리얼 자신의 판정·원인에 `choice`를 더한다. 대체한 section의 그리기 항목은 기본 머티리얼 id로 만들고 컬·material depth 여부도 기본 머티리얼 것이다. 상태가 바뀔 때 `EngineDefault`는 Warning("drawn with the engine default material"), `MissingDefault`는 Error 로그다. 장면은 `MissingDefault` section 수를 센다.
   - 리뷰 반영(개정 38): 판정 문맥을 붙이거나 떼면(`SetContext`) 다음 적용에서 모든 장면의 모든 행을 다시 만든다(문맥 유무가 머티리얼 없는 section의 `Wait`·`MissingDefault`를 가른다 — 빠지면 Fatal 검출이 조용히 빠진다). 기본 머티리얼은 교체만 있고 해제는 없다(렌더러 전역 — 월드를 내려도 남고 표와 함께 사라진다). 게임 lane은 기본 머티리얼을 **어느 장면이든 렌더러에 처음 적용되는 packet**에 싣는다(렌더러 전역이라 다른 장면 packet에 실으면 앞 장면 적용이 Fatal). Project 셰이더 집합 교체(감시 재컴파일)는 아직 없다 — 생기면 새 집합을 모두 연 뒤 문맥을 바꿔 그 사이 기본 머티리얼이 `Incomplete`로 판정되지 않게 한다.
   - `Renderer::ApplyFrame`은 머티리얼 변경을 반영한 뒤 어느 장면이든 `MissingDefault` section이 있으면 `Log::Fatal`이다(쿠킹 완결 검사와 시작 gate를 지킨 게임에서는 일어나지 않는 계약 위반 — 21.4절). 판정 시험은 함수 단위로만 한다.
@@ -197,7 +197,7 @@
   - **구현 나눔(개정 40).** RS0b4b1(push c16718a51): World 변환 규칙, `MaterialRenderCache`, `BuildMaterialTextureTable`(parameter 단위 표 — 시험 `WorldIntegration_MaterialTextureTableIsPerParameter`). RS0b4b2: 아래 구조.
     - **메시·머티리얼 id는 연결이 정한다**(렌더러 메시·머티리얼 표는 렌더러 전역 — 월드마다 정하면 두 월드가 같은 머티리얼을 각자 추가해 AlreadyExists). `RenderSceneConnection`이 에셋 → `RenderMeshId`·`RenderMaterialId` 표(모든 월드의 사용자 수, 보냄 표지, Release 대기)를 갖고, 월드 `RenderSceneSubsystem`은 프리미티브와 인스턴스 id만 갖는다. 한 프레임의 packet은 월드 순서이며 전역 추가(메시·머티리얼)는 첫 packet, 전역 제거는 마지막 packet에 싣는다(인스턴스 제거 뒤 — 렌더러 적용 순서 23.4절).
     - 연결의 자원 접근은 `RenderSceneResources` 인터페이스(메시·머티리얼 Acquire·Release·Find)로 둔다. 실제 구현 `RenderSceneCaches`가 `StaticMeshRenderCache`·`MaterialRenderCache`를 갖고, 시험은 가짜 구현으로 장면·연결 규칙을 본다.
-    - 메시 slot 기본 머티리얼 에셋 id는 메시마다 불변이라 공유 `StaticMeshLoadInfo::renderSlotMaterials`에 둔다(물리 슬롯 재질과 같은 읽기 자리). 컴포넌트 `RenderMaterialAsset(slot)` = override 에셋(비어 있지 않으면) 또는 그 값.
+    - 메시 slot 기본 머티리얼 에셋 id는 메시마다 불변이라 공유 `StaticMeshLoadInfo::renderSlotMaterials`에 둔다(물리 슬롯 재질과 같은 읽기 자리). 컴포넌트 `RenderMaterial(slot)` = 런타임 머티리얼, override 에셋(비어 있지 않으면), 그 값 순이다(지형 14.4.2).
     - 연결은 엔진 서브시스템 `RenderSceneEngineSubsystem`이 들고(호스트가 `Attach`), 월드 서브시스템은 `Initialize`에서 그것을 찾아 연결에 등록한다(없으면 렌더 없음 — 무동작).
     - **구현 리뷰 반영(개정 41).** (1) `BuildFrame`은 모든 월드의 `Prepare`를 먼저 돌린 뒤 전역 추가를 정한다(같은 프레임에 준비된 인스턴스가 추가되지 않은 메시를 가리켜 영영 안 보이던 결함). 방어로 인스턴스 추가는 메시·모든 머티리얼이 렌더러에 갔거나 이번 packet에 실린 것만이다(`IsMeshSendable`·`IsMaterialSendable`). (2) lane 처리기는 `removedScenes`를 packet보다 먼저 적용한다(`RendererLaneScenes::Record`). 월드가 없어도 전역 제거가 쌓이면 관리용 장면(index 0) packet 하나로 보낸다. (3) `BuildFrame`과 `Commit` 사이의 프리미티브 제거·자원 놓기는 Fatal이다(계약 — 호스트 흐름에서 그 사이에 게임 코드가 돌지 않는다). (4) 머티리얼 요청 실패 Warning, 기본 머티리얼을 `RenderSceneLongWaitFrames` 넘게 기다리면 Info 한 번. (5) 가시성은 `SceneComponent::IsVisible`(visible·게임 World의 hiddenInGame)이다 — 액터 숨김 표지는 Rocks에 아직 없다.
     - **RS0b4c — 렌더 lane 도우미 `RendererLaneScenes`**(Renderer 모듈): Renderer·RendererGpu를 갖고 `Open`(RendererGpu Open + 머티리얼 문맥) → 프레임마다 `Record(device, handles, graph, cache, lane 프레임 번호, packets, removedScenes, outputs, retired)`(사라진 장면 먼저, packet마다 적용·업로드·장면 pass, 한 장면 실패는 Log Error 후 계속) → `Close`. tone map·UI·present는 처리기(Sandbox `ScreenRenderer`) 몫이다(설계 초안의 별도 `RendererLaneProcessor` 대신 — UI 덧그리기가 같은 그래프여야 한다). 텍스처 크기는 머티리얼 기술이 싣는다(53.4절 FU4).
@@ -205,7 +205,7 @@
       - `ScreenPacket`에 `scenes`·`removedScenes`를 싣는다. `ScreenRenderer`는 `RendererLaneScenes`를 lane 시작에 열고(못 열면 Warning 후 내장 장면), 장면 색이 나오면 그것을 tone map한다(없으면 내장 장면). 그래프 실행 뒤 장면 도우미의 handle을 lane Retire한다. 통계 `rendererSceneFrames`.
       - `ScreenHost::AttachRenderScenes(connection, caches)`: 통지를 캐시에도 넘기고, 프레임마다 캐시 Update → 연결 Update → `BuildFrame`(view = 플레이어 카메라) → `SubmitFrame` 결과로 `Commit`.
       - `EngineHost`: 엔진 서브시스템 목록에 `RenderSceneEngineSubsystem`, 렌더 lane과 텍스처 목록이 생긴 뒤 `RenderSceneCaches`·`RenderSceneConnection`을 만들어 화면·엔진 서브시스템·이미 있는 월드에 붙인다. 종료 hook은 장면 캐시를 텍스처 목록보다 먼저 끝낸다.
-      - 월드가 연결보다 먼저 생기면(엔진 초기화 뒤에 lane을 연다) `AttachConnection`이 이미 등록된 정적 메시 컴포넌트의 Render 상태를 다시 만들게 표시한다(액터마다 `RenderSceneRescanComponents` 개까지 — 넘으면 Warning).
+      - 월드가 연결보다 먼저 생기면(엔진 초기화 뒤에 lane을 연다) `AttachConnection`이 이미 등록된 정적 메시 컴포넌트의 Render 상태를 다시 만들게 표시한다(처음에는 액터마다 64개까지였고 개정 601이 제한을 없앴다 — 45.2.1절).
       - Sandbox 기본 맵: PlayerStart 앞 400 cm에 TestContent `SM_Cube`, 바닥에 `SM_Plane`(×6)을 지연 스폰으로 둔다(Static mobility라 스폰 전에 메시를 넣는다). 시험 콘텐츠 쿠킹(`--set=asset.cooked_root=<TestContent 쿠킹>`)으로 돌리면 두 인스턴스가 엔진 기본 머티리얼로 그려진다(메시 slot 머티리얼이 비어 있다). 엔진 전용 쿠킹에서는 메시 로드 Warning 뒤 내장 장면이다.
       - 확인: `--engine --window --frames 240`(TestContent 쿠킹, D3D12) 무오류, `--self-test` 전체 PASS(화면·engine host 포함), `--renderer-self-test` 장치 6개 PASS. 화면 픽셀 대조는 RS0b4e 기준 영상(사람 확인)이다.
     - **RS0b4e — 기준 영상 설계(개정 44).**

@@ -64,6 +64,34 @@ public:
     bool WasPressed(Key key) const noexcept;
     bool WasReleased(Key key) const noexcept;
 
+    // key를 이 스냅샷에서 지운다. IsDown, WasPressed, WasReleased가 모두 거짓이 된다. 게임보다 먼저
+    // 입력을 쓰는 쪽이 사본에서 자기 키를 숨길 때 쓴다(PlayerInputInterceptor). 이번 프레임의
+    // 문자(Text)는 남는다.
+    void Hide(Key key) noexcept;
+
+    // 아래 셋은 입력을 통째로 가로채는 쪽이 게임에 줄 사본에 쓴다. 커서 위치와 패드의 연결 상태는
+    // 입력이 아니라 장치의 상태이므로 언제나 남긴다.
+    //
+    // 사용 예(디버그 카메라가 입력을 쓰는 동안):
+    //   held = input;                                      // 끈 뒤에 쓸 것
+    //   Fly(input);                                        // 카메라가 읽는다
+    //   isFirst ? input.ReleaseHeld() : input.HideAll();   // 게임은 읽지 못한다
+    //   // 끈 뒤의 프레임마다
+    //   input.HideHeld(held);
+
+    // 앞 프레임부터 누르고 있던 것을 이번 프레임에 뗀 것으로 바꾸고 나머지를 비운다. 가로채기
+    // 시작하는 프레임에 한 번 쓴다. 게임이 뗌을 보지 못해 눌린 채로 남지 않게 한다. 이번 프레임에
+    // 처음 누른 것은 눌림도 뗌도 남기지 않는다. 닿아 있던 손가락은 취소된 끝이 된다.
+    void ReleaseHeld() noexcept;
+
+    // 모두 비운다. 누르고 있는 것이 없고 축과 이동량이 0이다. 뗌도 만들지 않는다.
+    void HideAll() noexcept;
+
+    // held에서 누르고 있던 키, 버튼, 손가락을 뗄 때까지 숨긴다. 떼는 프레임의 뗌도 숨기고 held에서
+    // 지운다. 그 뒤에 다시 누른 것은 보인다. 스틱과 트리거의 값은 숨기지 않는다. held는 이 함수가
+    // 고치므로 가로채는 쪽이 가진 사본이어야 한다.
+    void HideHeld(InputState& held) noexcept;
+
     bool IsDown(MouseButton button) const noexcept;
     bool WasPressed(MouseButton button) const noexcept;
     bool WasReleased(MouseButton button) const noexcept;
@@ -180,6 +208,7 @@ private:
         float force = 1.0f;
     };
 
+    void ClearMotion() noexcept;
     void ApplyGamepad(uint32 index, const GamepadSnapshot& snapshot) noexcept;
     void ApplyTouch(const InputEvent& event) noexcept;
     void ReleaseAll() noexcept;

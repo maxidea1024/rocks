@@ -186,7 +186,7 @@ RS13d는 둘로 나눈다: **RS13d1** World 디버그 그리기(line batcher·`D
 - **`LineBatcher`(UE `ULineBatchComponent` 대응 — 컴포넌트가 아니라 World 서브시스템이 갖는 객체).**
   - 항목: 선(시작·끝 world cm, 색 sRGB RGBA8, 두께 픽셀, 남은 수명, batch id), 점(위치, 색, 크기, 남은 수명, batch id), 메시(world 정점·삼각형 index, 색, 남은 수명, batch id).
   - 기본 수명 1초(`LineBatcherDefaultLifeTime`)다. 남은 수명 ≤ 0은 "시간으로 빼지 않음"(일시 batcher의 매 프레임 비움, 지속 −1 영구)이다.
-  - `DrawLine`·`DrawLines`·`DrawPoint`·`DrawMesh`, 도형(`DrawBox`·`DrawSolidBox`·`DrawDirectionalArrow`·`DrawCircle`·`DrawSphere`·`DrawCone`·`DrawCapsule`), `Flush`, `ClearBatch(id)`, `Tick(seconds)`(수명 줄임 — 0 이하가 된 항목 제거, 순서 유지).
+  - `DrawLine`·`DrawLines`·`DrawPoint`·`DrawMesh`, 도형(`DrawBox`·`DrawSolidBox`·`DrawDirectionalArrow`·`DrawCircle`·`DrawSphere`·`DrawSolidSphere`(정이십면체)·`DrawCone`·`DrawCapsule`), `Flush`, `ClearBatch(id)`, `Tick(seconds)`(수명 줄임 — 0 이하가 된 항목 제거, 순서 유지).
   - 상한은 batcher마다 선·점·메시 정점 수(`LineBatcherMax*`)이고, 넘으면 그 항목을 넣지 않고 Warning 한 번이다(조용히 자르지 않는다).
 - **`LineBatchSubsystem`(World 서브시스템).** batcher 넷(`LineBatcherType` World·WorldPersistent·Foreground·ForegroundPersistent)을 갖는다. `IsTickable`·`TickWhenPaused` 참이다.
   - 일시 batcher 둘의 항목은 그린 World 프레임 번호(`GameClock::FrameIndex`)를 단다. `OnTick`(LateUpdate 시작)이 지금 프레임보다 앞 프레임 항목을 뺀다 — 한 프레임에 그린 선은 그 프레임 끝 packet에 한 번 실린다(UE는 view를 그린 뒤 비운다 — 결과가 같다). 렌더 장면·연결 준비와 무관하다(연결이 없어도 쌓이지 않는다).

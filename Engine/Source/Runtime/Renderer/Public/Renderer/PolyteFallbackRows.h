@@ -32,10 +32,12 @@ enum class PolyteFallbackReason : uint8 {
     // Masked이고 render.polyte.allow_masked가 꺼졌다.
     Masked,
     // 머티리얼에 Polyte 셰이더가 없거나, 섹션 표나 셰이딩 bin이 찼다.
-    Shaders
+    Shaders,
+    // 라이트맵을 가졌다. 라이트맵은 보통 메시의 base pass만 읽는다(Renderer 30.6.1절 RS7e6).
+    Lightmap
 };
 
-inline constexpr uint32 PolyteFallbackReasonCount = 9;
+inline constexpr uint32 PolyteFallbackReasonCount = 10;
 
 // 이유의 색(sRGB)과 화면에 쓰는 이름이다. None은 이름이 비었다.
 ROCKS_RENDERER_API Color PolyteFallbackColorOf(PolyteFallbackReason reason) noexcept;

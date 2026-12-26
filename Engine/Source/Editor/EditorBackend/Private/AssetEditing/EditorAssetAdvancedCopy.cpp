@@ -3,6 +3,7 @@
 #include <AssetRuntime/AssetDuplicateGroup.h>
 #include <Base/Guid.h>
 #include <Core/Diagnostics/Log.h>
+#include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/EditorBackendLog.h>
 
@@ -26,9 +27,9 @@ struct AdvancedCopyEntry {
 };
 
 // text를 논리 경로로 푼다. 규칙 위반은 report 진단 InvalidPath이고 report.path가 그 글이다.
-Result<LogicalPath> ParseAdvancedCopyPath(Allocator& allocator, StringView text,
+Result<LogicalPath> ParseAdvancedCopyPath(const ProjectLayout& layout, StringView text,
                                           AssetOperationReport& report) noexcept {
-    auto path = ParseLogicalPath(allocator, text);
+    auto path = layout.ParsePath(text);
     if (!path) {
         if (path.Error() == ErrorCode::InvalidArgument) {
             report.diagnostic.code = AssetDiagnosticCode::InvalidPath;
@@ -79,17 +80,17 @@ Result<void> EditorAssetSession::AdvancedCopy(Span<const AssetCopyRequest> items
 
     // 1. 경로 규칙·대상 마운트·대상 겹침(쓰기 구간 밖 — 디스크를 보지 않는다).
     for (const AssetCopyRequest& item : items) {
-        auto source = ParseAdvancedCopyPath(*allocator_, item.source, report);
+        auto source = ParseAdvancedCopyPath(layout_, item.source, report);
         if (!source) {
             return Result<void>::Failure(source.Error());
         }
 
-        auto target = ParseAdvancedCopyPath(*allocator_, item.target, report);
+        auto target = ParseAdvancedCopyPath(layout_, item.target, report);
         if (!target) {
             return Result<void>::Failure(target.Error());
         }
 
-        if (target.Value().GetMount() != AssetMount::Game) {
+        if (!IsEditableContentMount(layout_, layout_.MountOf(target.Value()))) {
             (void)report.path.TryAssign(target.Value().Text());
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }

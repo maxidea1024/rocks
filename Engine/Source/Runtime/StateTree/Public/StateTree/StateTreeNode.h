@@ -6,6 +6,7 @@
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
+#include <Meta/TypeSchema.h>
 #include <Object/Object.h>
 #include <StateTree/StateTreeInstanceDefaults.h>
 
@@ -43,6 +44,17 @@ public:
     // 실패는 컴파일 Error로 전파된다. 빈 포인터 성공은 InvalidArgument로 본다.
     virtual Result<UniquePtr<StateTreeRuntimeNode>>
     CreateRuntimeNode(StateTreeBuildContext& context) const noexcept = 0;
+
+    // 이 노드를 놓을 수 있는 스키마다(UE의 도메인별 노드 기반과 스키마의 형식 확인 —
+    // Docs/Design/StateTree 6.2절). 비면 스키마의 IsNodeTypeAllowed만 본다. tree의 스키마가 이
+    // 클래스이거나 그 파생이 아니면 컴파일 Error다. 한 도메인의 문맥이 있어야 도는 노드의 기반이
+    // 재정의한다.
+    //
+    // 사용 예:
+    //   TypeId RequiredSchema() const noexcept final { return TypeIdOf<MyTreeSchema>(); }
+    virtual TypeId RequiredSchema() const noexcept {
+        return TypeId{};
+    }
 
     // instance data 형식과 기본값이다(StateTreeInstanceDefaults::Of(field)). 없는 노드는 빈 값이다.
     virtual StateTreeInstanceDefaults InstanceDefaults() const noexcept {

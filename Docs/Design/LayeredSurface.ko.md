@@ -384,7 +384,7 @@ closure를 단어로 묶는 반복문은 펼치지 않는다. 펼치면 closure 
 
 ### 8.10 decal
 
-저장한 단어에는 블렌드할 수 없다. 그래서 다층 저장 view는 Forward+처럼 decal을 DBuffer에 모으고 base pass가 적용한다([렌더러](Renderer/30-RS7Design.ko.md) 30.5절). GBuffer decal pass는 돌지 않는다.
+저장한 단어에는 블렌드할 수 없다. 그래서 다층 저장 view는 Forward+처럼 decal을 DBuffer에 모으고 base pass가 적용한다([렌더러](Renderer/30-RS7Design/30.05-Decal.ko.md) 30.5절). GBuffer decal pass는 돌지 않는다.
 
 | 순서 | pass |
 |---|---|
@@ -447,3 +447,4 @@ closure를 단어로 묶는 반복문은 펼치지 않는다. 펼치면 closure 
 - 개정 20(2026-12-26): LS5c(specular profile)의 세부를 12.3절에 적었다. profile마다 직접광 표와 환경광 표를 atlas 한 장에 담고, 구울 때는 문맥 값 하나로 색을 읽는다. 결정 LSD42–LSD44를 더했다.
 - 개정 21(2026-12-26): LS6(시각화)의 세부를 [13장](LayeredSurface/13-Visualization.ko.md)에 적었다. 보기는 다섯이고, 속성표의 숫자는 셰이더가 찍는다. 결정 LSD45–LSD49를 더했다.
 - 개정 22(2026-12-26): LS7(Radia)의 세부를 [14장](LayeredSurface/14-Radia.ko.md)에 적었다. 화면 간접광과 추적한 반사를 closure마다 구하고, surface cache의 색은 closure의 무게 합이다. RT와 패스 트레이싱은 Radia RD11로 넘겼다. 결정 LSD50–LSD54를 더했다.
+- 개정 23(2026-12-26): Forward+ 불투명 slab이 라이트맵을 closure마다 받는다(10.2절). Deferred 다층 저장 view는 Renderer RS7e5 전까지 라이트맵 없이 그린다.

@@ -283,19 +283,28 @@ Result<void> ScriptTexts::Load(const ProjectLayout& layout, const ScriptCulture&
 
     Array<String> folders(*allocator_);
     Array<StringView> roots(*allocator_);
-    const AssetMount mounts[] = {AssetMount::Engine, AssetMount::Game};
-    for (const AssetMount mount : mounts) {
+    const auto addFolder = [&](AssetMount mount) noexcept -> Result<void> {
         if (!layout.HasMount(mount)) {
-            continue;
+            return Result<void>::Success();
         }
 
         auto folder =
             Path::Combine(*allocator_, layout.ContentDirectory(mount), LocalizationFolderName);
-        if (!folder) {
-            return Result<void>::Failure(folder.Error());
+        return folder ? folders.TryPushBack(Move(folder.Value()))
+                      : Result<void>::Failure(folder.Error());
+    };
+    // 엔진이 먼저고 그 밖은 마운트 번호 순(게임, 플러그인)이다.
+    if (auto added = addFolder(AssetMount::Engine); !added) {
+        return added;
+    }
+
+    for (usize at = 0; at < layout.MountCount(); ++at) {
+        const AssetMount mount = AssetMountAt(at);
+        if (mount == AssetMount::Engine) {
+            continue;
         }
 
-        if (auto added = folders.TryPushBack(Move(folder.Value())); !added) {
+        if (auto added = addFolder(mount); !added) {
             return added;
         }
     }
@@ -557,9 +566,10 @@ StringView RecordingCodeOf(StringView name) noexcept {
     return code;
 }
 
-Result<LogicalPath> LocalizedClipPath(Allocator& allocator, const LogicalPath& clip,
-                                      const CultureTag& culture) noexcept {
-    if (clip.GetMount() != AssetMount::Game ||
+Result<LogicalPath> LocalizedClipPath(const ProjectLayout& layout, Allocator& allocator,
+                                      const LogicalPath& clip, const CultureTag& culture) noexcept {
+    const AssetMount mount = layout.MountOf(clip);
+    if (!layout.HasMount(mount) || layout.IsEngineOwned(mount) ||
         SplitLocalizedAssetPath(clip).kind != LocalizedAssetPathKind::Source) {
         return Result<LogicalPath>::Failure(ErrorCode::InvalidArgument);
     }

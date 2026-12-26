@@ -5,6 +5,7 @@
 #include <Core/Containers/OrderedMap.h>
 #include <Core/Memory/Allocator.h>
 #include <Meta/Annotations.h>
+#include <Object/Event.h>
 #include <Tags/Tag.h>
 #include <World/Actor.h>
 
@@ -34,7 +35,7 @@ public:
     explicit ScriptTagActor(Allocator& allocator) noexcept
         : Actor(allocator), traits(allocator), mixed(allocator), received(allocator),
           bundle(allocator), strayBundle(allocator), sequence(allocator), byNumber(allocator),
-          broken(allocator) {
+          broken(allocator), tagged(allocator) {
     }
 
     ROCKS_PROPERTY(ScriptWritable) tags::Tag marker;
@@ -60,6 +61,10 @@ public:
     ROCKS_FUNCTION(ScriptCallable) int32 Take(const tags::TagSet& set) noexcept;
     // mixed의 사본이다(원소 순서 그대로 — 할당 실패면 빈 집합).
     ROCKS_FUNCTION(ScriptCallable) tags::TagSet Snapshot() const noexcept;
+
+    // C++ 시험이 태그 인자로 발행한다(22.6절).
+    ROCKS_PROPERTY(ScriptAssignable, Params = "marker,traits")
+    Event<const tags::Tag&, const tags::TagSet&> tagged;
 };
 
 } // namespace rocks::world_fixture

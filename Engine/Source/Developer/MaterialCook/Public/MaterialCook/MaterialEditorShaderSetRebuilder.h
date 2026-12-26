@@ -27,6 +27,10 @@ public:
     Result<bool> Rebuild(const CookArtifactRequest& request, const CookedManifestEntry& package,
                          MaterialShaderBundleRecord& out) noexcept override;
 
+    uint64 NodeRevision() const noexcept override {
+        return processor_->NodeRevision();
+    }
+
 private:
     const MaterialCookProcessor* processor_;
 };

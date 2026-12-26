@@ -942,7 +942,7 @@ uint32 NameBinder::ContextNamesOf(uint32 classSymbol) const noexcept {
         return ContextBits::World | ContextBits::Session | ContextBits::Input | ContextBits::Time;
     }
 
-    if (EngineChainHas(at, worldService_)) {
+    if (EngineChainHas(at, worldService_) || EngineChainHasWorldAccess(at)) {
         return ContextBits::World | ContextBits::Session | ContextBits::Time;
     }
 

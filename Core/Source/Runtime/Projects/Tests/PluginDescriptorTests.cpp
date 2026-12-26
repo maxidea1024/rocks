@@ -55,8 +55,7 @@ TEST(PluginDescriptor_ReadsEveryKey) {
     CHECK(plugin.Name() == StringView("Water") && plugin.Version() == 3);
     CHECK(plugin.VersionName() == StringView("3.0") &&
           plugin.FriendlyName() == StringView("Water Tools"));
-    CHECK(plugin.Description() == StringView("Rivers") &&
-          plugin.Category() == StringView("World"));
+    CHECK(plugin.Description() == StringView("Rivers") && plugin.Category() == StringView("World"));
     CHECK(plugin.EnabledByDefault());
     REQUIRE(plugin.ModuleCount() == 2);
     CHECK(plugin.Module(1).name == StringView("WaterEditor") &&
@@ -84,14 +83,68 @@ TEST(PluginDescriptor_ReadsEveryKey) {
     CHECK(!plugin.Platforms().listed && plugin.Platforms().Contains(DescriptorPlatform::IOS));
 }
 
+// 게임 기능(Docs/Design/ModularGameplay 5.1절): 네 상태를 읽고, 없으면 게임 기능이 아니며, 다시
+// 읽으면 이전 값이 남지 않는다. initialState가 없거나 틀리면 오류다.
+TEST(PluginDescriptor_GameFeature) {
+    ProjectTestTree tree;
+    REQUIRE(tree.ready);
+    PluginDescriptor plugin;
+    REQUIRE(WriteAndRead(tree, "Plugins/Water", "Water.rocksplugin", MinimalPlugin, plugin));
+    CHECK(!plugin.IsGameFeature());
+    const auto readFeature = [&](StringView feature) noexcept {
+        char text[384];
+        FixedStringBuilder textBuilder{Span<char>(text)};
+        (void)textBuilder.TryAppendFormat("{{\"fileVersion\": 1, \"version\": 1, \"versionName\": "
+                                          "\"1\", \"friendlyName\": \"W\", \"gameFeature\": {}}}",
+                                          feature);
+        return WriteAndRead(tree, "Plugins/Water", "Water.rocksplugin", textBuilder.View(), plugin);
+    };
+    struct State {
+        const char* text;
+        DescriptorGameFeatureState state;
+    };
+    const State states[] = {
+        {"{\"initialState\": \"Installed\"}", DescriptorGameFeatureState::Installed},
+        {"{\"initialState\": \"Registered\"}", DescriptorGameFeatureState::Registered},
+        {"{\"initialState\": \"Loaded\"}", DescriptorGameFeatureState::Loaded},
+        {"{\"initialState\": \"Active\"}", DescriptorGameFeatureState::Active}};
+    for (const State& state : states) {
+        REQUIRE(readFeature(state.text));
+        CHECK(plugin.IsGameFeature() && plugin.GameFeatureInitialState() == state.state);
+    }
+
+    // 실패한 읽기와 기능이 아닌 기술자의 읽기는 이전 값을 남기지 않는다.
+    struct Bad {
+        const char* text;
+        const char* reason;
+    };
+    const Bad bads[] = {
+        {"true", "gameFeature must be a JSON object."},
+        {"{}", "'initialState' is required and must be a non-empty string."},
+        {"{\"initialState\": \"active\"}",
+         "'initialState' value 'active' is not one of: Installed, Registered, Loaded, Active."},
+        {"{\"initialState\": \"Active\", \"autoLoad\": true}",
+         "unknown gameFeature field 'autoLoad'."}};
+    for (const Bad& bad : bads) {
+        const Result<void> read = readFeature(bad.text);
+        CHECK(!read && read.Error() == ErrorCode::CorruptData);
+        CHECK(plugin.ErrorText().Contains(bad.reason, StringComparison::CaseSensitive));
+        CHECK(!plugin.IsGameFeature());
+    }
+
+    REQUIRE(readFeature("{\"initialState\": \"Active\"}"));
+    REQUIRE(WriteAndRead(tree, "Plugins/Water", "Water.rocksplugin", MinimalPlugin, plugin));
+    CHECK(!plugin.IsGameFeature());
+}
+
 TEST(PluginDescriptor_RejectsBadNamesAndContent) {
     ProjectTestTree tree;
     REQUIRE(tree.ready);
     PluginDescriptor plugin;
 
     // 파일 이름은 폴더 이름과 같아야 한다(대소문자 구분).
-    Result<void> read = WriteAndRead(tree, "Plugins/Ocean", "Water.rocksplugin", MinimalPlugin,
-                                     plugin);
+    Result<void> read =
+        WriteAndRead(tree, "Plugins/Ocean", "Water.rocksplugin", MinimalPlugin, plugin);
     CHECK(!read && read.Error() == ErrorCode::CorruptData);
     CHECK(plugin.ErrorText().Contains("plugin descriptor name 'Water' must match its folder "
                                       "'Ocean'.",

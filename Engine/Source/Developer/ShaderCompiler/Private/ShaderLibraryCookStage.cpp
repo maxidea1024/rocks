@@ -336,6 +336,8 @@ private:
             }
 
             created.Value()->definition.renderPaths = formatPaths;
+            created.Value()->definition.staticLighting =
+                request_.profile->shaderSettings.allowStaticLighting;
             if (!snapshots_.TryPushBack(Move(created.Value()))) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }

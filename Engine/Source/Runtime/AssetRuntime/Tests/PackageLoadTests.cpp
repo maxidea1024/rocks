@@ -1,4 +1,5 @@
 #include "PackageEditing.h"
+#include <Base/InitializerList.h>
 #include <ContentHashing/ContentHasher.h>
 
 // 로드 단계 시험이다(Docs/Design/AssetSystem 5.7절 8–10, 11.2절): Prepare의 대조(대표 에셋
@@ -464,6 +465,14 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutUnsupportedFormat));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutDegenerateHull));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeMeshLodBindingUnresolved));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidGameFeatureData));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityEffect));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidTagEffectTable));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityDefinition));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityInputMap));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityKit));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityCue));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::DuplicateAbilityCueTag));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteTooManyMaterials));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteTooLarge));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteUnreducible));

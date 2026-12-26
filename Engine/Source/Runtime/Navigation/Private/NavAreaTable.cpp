@@ -12,6 +12,8 @@ namespace rocks {
 
 namespace {
 
+constexpr Color UnknownAreaColor(255, 0, 0);
+
 // 기본 area 하나다(이름 문자열은 Create가 pool에 넣는다).
 struct NavBuiltInArea {
     uint8 number;
@@ -143,6 +145,10 @@ float NavAreaTable::EnteringCost(usize area) const noexcept {
 
 uint16 NavAreaTable::Flags(usize area) const noexcept {
     return IsDefined(area) ? areas_[area].areaFlags : static_cast<uint16>(0);
+}
+
+Color NavAreaTable::DrawColor(usize area) const noexcept {
+    return IsDefined(area) ? areas_[area].drawColor : UnknownAreaColor;
 }
 
 } // namespace rocks

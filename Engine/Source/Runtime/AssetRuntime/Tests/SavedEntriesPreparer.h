@@ -75,7 +75,8 @@ public:
 
     Result<void> Pump(AssetEntrySink& sink, AssetPrepareWork) noexcept override {
         for (Handle& handle : handles_) {
-            if (handle.used && handle.status.state == AssetPrepareState::Pending) {
+            if (handle.used && handle.status.state == AssetPrepareState::Pending &&
+                handle.asset != held) {
                 Deliver(handle, sink);
             }
         }
@@ -102,9 +103,45 @@ public:
     Result<void> PrimaryInfo(AssetId asset, AssetPrimaryInfo& out) const noexcept override {
         out.primary = false;
         out.bundles.Clear();
-        return Find(asset) != nullptr ? Result<void>::Success()
-                                      : Result<void>::Failure(ErrorCode::NotFound);
+        const CookedManifestEntry* const entry = Find(asset);
+        if (entry == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        if (!IsPrimary(*entry)) {
+            return Result<void>::Success();
+        }
+
+        if (!CopyBundles(*entry, out)) {
+            out.bundles.Clear();
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        out.primary = true;
+        return Result<void>::Success();
     }
+
+    // 대표 타입이 정확히 type인 것만 답한다. 순서는 처음 Save한 순서이므로 AssetId 순으로 넣는다.
+    Result<void> ListPrimaryAssets(TypeId type, Array<AssetId>& out) const noexcept override {
+        if (type == TypeId{}) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        for (const CookedManifestEntry& entry : saved_) {
+            if (entry.type != type || !IsPrimary(entry)) {
+                continue;
+            }
+
+            if (auto added = out.TryPushBack(entry.asset); !added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 준비를 끝내지 않을 에셋이다. 쿠킹이 오래 걸리는 에셋을 흉내 낸다. 비우면 다음 Pump에 끝난다.
+    AssetId held{};
 
 private:
     struct Handle {
@@ -112,6 +149,31 @@ private:
         AssetId asset;
         AssetPrepareStatus status;
     };
+
+    static bool IsPrimary(const CookedManifestEntry& entry) noexcept {
+        return (entry.flags & static_cast<uint32>(CookedManifestFlags::PrimaryAsset)) != 0;
+    }
+
+    static bool CopyBundles(const CookedManifestEntry& entry, AssetPrimaryInfo& out) noexcept {
+        for (const CookedManifestBundle& bundle : entry.bundles) {
+            AssetPrimaryBundle copy(out.bundles.GetAllocator());
+            if (!copy.name.TryAssign(bundle.name.View())) {
+                return false;
+            }
+
+            for (const AssetId member : bundle.members) {
+                if (!copy.members.TryPushBack(member)) {
+                    return false;
+                }
+            }
+
+            if (!out.bundles.TryPushBack(Move(copy))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     const CookedManifestEntry* Find(AssetId asset) const noexcept {
         for (const CookedManifestEntry& entry : saved_) {

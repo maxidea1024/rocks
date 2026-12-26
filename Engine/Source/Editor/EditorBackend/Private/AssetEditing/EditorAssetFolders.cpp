@@ -43,7 +43,7 @@ Result<void> EditorAssetSession::RemoveFolder(StringView path,
 Result<void> EditorAssetSession::RemoveFolderStep(StringView path, bool replay,
                                                   AssetOperationReport& report) noexcept {
     report.Clear();
-    auto folder = ParseLogicalPath(*allocator_, path);
+    auto folder = layout_.ParsePath(path);
     if (!folder) {
         if (folder.Error() == ErrorCode::InvalidArgument) {
             report.diagnostic.code = AssetDiagnosticCode::InvalidPath;
@@ -94,7 +94,7 @@ Result<void> EditorAssetSession::RestoreFolderStep(StringView path,
         return assigned;
     }
 
-    auto folder = ParseLogicalPath(*allocator_, path);
+    auto folder = layout_.ParsePath(path);
     if (!folder) {
         return Result<void>::Failure(folder.Error());
     }
@@ -112,7 +112,7 @@ Result<void> EditorAssetSession::RestoreFolderStep(StringView path,
     // 이미 있음은 그 자리가 디렉터리일 때만 목표가 이뤄진 것이다(파일이 그 이름·조상 자리를
     // 차지했으면 폴더가 되살아나지 않았다).
     String full(*allocator_);
-    const StringView pieces[] = {Layout().ContentDirectory(folder.Value().GetMount()), "/",
+    const StringView pieces[] = {layout_.ContentDirectory(layout_.MountOf(folder.Value())), "/",
                                  folder.Value().Relative()};
     for (const StringView piece : pieces) {
         if (auto appended = full.TryAppend(piece); !appended) {

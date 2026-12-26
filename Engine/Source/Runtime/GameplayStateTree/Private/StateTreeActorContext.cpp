@@ -79,10 +79,19 @@ bool StateTreeActorContext::Apply(StateTreeExecutionContext& context, bool logEr
     return false;
 }
 
+bool StateTreeActorContext::SetObject(StateTreeExecutionContext& context, StringView name,
+                                      ObjectHandle object) noexcept {
+    return context.SetContextDataByName(name, ViewOf(object));
+}
+
 ObjectHandle StateTreeActorContext::PawnOf(ObjectHandle controller) const noexcept {
     const auto pawn = access_.GetWorld().With<AiController>(
         controller, [](const AiController& value) noexcept { return value.PawnHandle(); });
-    return pawn ? pawn.Value() : ObjectHandle{};
+    return pawn && access_.IsValid(pawn.Value()) ? pawn.Value() : access_.ExitActor();
+}
+
+ObjectHandle StateTreeActorContext::ControlledActor() const noexcept {
+    return aiController_.IsNull() ? access_.Owner() : PawnOf(aiController_);
 }
 
 ObjectHandle StateTreeActorContext::FindContextActor(TypeId classType) const noexcept {
@@ -90,7 +99,7 @@ ObjectHandle StateTreeActorContext::FindContextActor(TypeId classType) const noe
         return aiController_;
     }
 
-    const ObjectHandle actor = aiController_.IsNull() ? access_.Owner() : PawnOf(aiController_);
+    const ObjectHandle actor = ControlledActor();
     return access_.IsA(actor, classType) ? actor : ObjectHandle{};
 }
 

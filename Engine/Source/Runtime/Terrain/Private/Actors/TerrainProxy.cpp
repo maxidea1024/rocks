@@ -66,8 +66,13 @@ Result<void> CollectTerrainProxyParts(const TerrainProxy& proxy,
 } // namespace
 
 TerrainProxy::TerrainProxy(Allocator& allocator) noexcept
-    : Actor(allocator), targetLayers(allocator), defaultPhysicalMaterial(allocator),
-      bodyCollision(allocator) {
+    : Actor(allocator), scalableLod0ScreenSize(allocator, TerrainLodInput{}.lod0ScreenSize),
+      scalableLod0DistributionSetting(allocator, TerrainLodInput{}.lod0Distribution),
+      scalableLodDistributionSetting(allocator, TerrainLodInput{}.lodDistribution),
+      targetLayers(allocator), terrainMaterial(allocator), terrainHoleMaterial(allocator),
+      perLodOverrideMaterials(allocator), defaultPhysicalMaterial(allocator),
+      bodyCollision(allocator), pendingRenderData_(TerrainAllocator()),
+      materialParameters_(TerrainAllocator()) {
 }
 
 TerrainProxy::~TerrainProxy() noexcept = default;
@@ -78,6 +83,25 @@ Result<void> TerrainProxy::InitSubobjectDefaults(SubobjectDefaultsContext& conte
         root.SetMobility(ComponentMobility::Static);
         return Result<void>::Success();
     });
+}
+
+TerrainLodInput TerrainProxy::LodInput(int32 quality) const noexcept {
+    TerrainLodInput input;
+    input.scalable = useScalableLodSettings;
+    if (useScalableLodSettings) {
+        input.lod0ScreenSize = scalableLod0ScreenSize.ValueFor(quality);
+        input.lod0Distribution = scalableLod0DistributionSetting.ValueFor(quality);
+        input.lodDistribution = scalableLodDistributionSetting.ValueFor(quality);
+    } else {
+        input.lod0ScreenSize = lod0ScreenSize;
+        input.lod0Distribution = lod0DistributionSetting;
+        input.lodDistribution = lodDistributionSetting;
+    }
+
+    input.lodBlendRange = lodBlendRange;
+    input.maxLodLevel = maxLodLevel;
+    input.subsectionSizeQuads = subsectionSizeQuads;
+    return input;
 }
 
 TerrainSharedRenderSettings TerrainProxy::SharedRenderSettings() const noexcept {
@@ -153,6 +177,88 @@ Result<void> TerrainProxy::PushSharedRenderSettings() noexcept {
     return first;
 }
 
+Result<void> TerrainProxy::SetRenderData(Span<TerrainRenderDataAssignment> slots) noexcept {
+    if (!HasWorld()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    World& world = GetWorld();
+    const ObjectHandle self = Handle();
+    for (const TerrainRenderDataAssignment& entry : slots) {
+        auto valid = world.With<TerrainComponent>(
+            entry.component, [&](TerrainComponent& value) noexcept -> Result<void> {
+                if (value.GetOwner() != self) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                if (auto slot = value.ValidateHeightmapSlot(entry.slot); !slot) {
+                    return slot;
+                }
+
+                return value.ValidateWeightmaps(entry.weightmaps.Get());
+            });
+        if (!valid) {
+            return Result<void>::Failure(valid.Error() == ErrorCode::TypeMismatch
+                                             ? ErrorCode::InvalidArgument
+                                             : valid.Error());
+        }
+    }
+
+    // 위에서 모두 검사했고 넣기는 할당하지 않으므로 여기서는 실패하지 않는다.
+    for (TerrainRenderDataAssignment& entry : slots) {
+        (void)world.With<TerrainComponent>(entry.component, [&](TerrainComponent& value) noexcept {
+            return value.SetRenderData(Move(entry.slot), Move(entry.weightmaps));
+        });
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TerrainProxy::SetWeightmaps(Span<TerrainWeightmapsAssignment> assignments) noexcept {
+    if (!HasWorld()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    World& world = GetWorld();
+    const ObjectHandle self = Handle();
+    for (const TerrainWeightmapsAssignment& entry : assignments) {
+        auto valid = world.With<TerrainComponent>(
+            entry.component, [&](TerrainComponent& value) noexcept -> Result<void> {
+                return value.GetOwner() == self ? value.ValidateWeightmaps(entry.weightmaps.Get())
+                                                : Result<void>::Failure(ErrorCode::InvalidArgument);
+            });
+        if (!valid) {
+            return Result<void>::Failure(valid.Error() == ErrorCode::TypeMismatch
+                                             ? ErrorCode::InvalidArgument
+                                             : valid.Error());
+        }
+    }
+
+    // SetRenderData와 같이 넣기는 실패하지 않는다.
+    for (TerrainWeightmapsAssignment& entry : assignments) {
+        (void)world.With<TerrainComponent>(entry.component, [&](TerrainComponent& value) noexcept {
+            return value.SetWeightmaps(Move(entry.weightmaps));
+        });
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TerrainProxy::ResendRenderValues() noexcept {
+    Array<ObjectHandle> components(TerrainAllocator());
+    if (auto collected = TerrainComponents(components); !collected) {
+        return collected;
+    }
+
+    World& world = GetWorld();
+    for (const ObjectHandle component : components) {
+        (void)world.With<TerrainComponent>(
+            component, [](TerrainComponent& value) noexcept { value.ResendRenderValues(); });
+    }
+
+    return Result<void>::Success();
+}
+
 Result<TerrainSharedCollisionSettings> TerrainProxy::SharedCollisionSettings() const noexcept {
     TerrainSharedCollisionSettings settings(TerrainAllocator());
     if (auto copied = CopyBodyCollisionDefaults(bodyCollision, settings.bodyCollision); !copied) {
@@ -190,6 +296,8 @@ Result<void> TerrainProxy::PushSharedCollisionSettings() noexcept {
 }
 
 void TerrainProxy::OnFrameworkComponentsRegistered() noexcept {
+    // 등록하지 못한 component의 자리가 CPU heightmap을 붙들지 않게 버린다.
+    pendingRenderData_.Clear();
     if (!HasWorld()) {
         return;
     }
@@ -223,7 +331,7 @@ void TerrainProxy::AfterEdit(const EditChange& change) noexcept {
         return;
     }
 
-    // 주인의 LOD 그룹 키·칠 layer 사용 표가 바뀌었으면 지형 색인을 고친다(2.7절 TN2c1·TN2c2a).
+    // 주인의 LOD 그룹 키·칠 layer 사용 테이블이 바뀌었으면 지형 색인을 고친다(2.7절 TN2c1·TN2c2a).
     if (auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>()) {
         subsystem->RefreshOwnerSettings(*this);
     }
@@ -233,6 +341,13 @@ void TerrainProxy::AfterEdit(const EditChange& change) noexcept {
                    "Terrain render settings could not be applied to the components after an "
                    "edit: {Error}",
                    ErrorCodeName(pushed.Error()));
+    }
+
+    // LOD·머티리얼·bounds 값은 component 필드가 아니라 렌더 값으로만 간다.
+    if (auto resent = ResendRenderValues(); !resent) {
+        Log::Error(terrain::LogTerrain,
+                   "Terrain render values could not be sent again after an edit: {Error}",
+                   ErrorCodeName(resent.Error()));
     }
 
     if (auto pushed = PushSharedCollisionSettings(); !pushed) {
@@ -264,6 +379,12 @@ void TerrainProxy::AfterUndo(const UndoEvent& event) noexcept {
                    "Terrain render settings could not be applied to the components after undo or "
                    "redo: {Error}",
                    ErrorCodeName(pushed.Error()));
+    }
+
+    if (auto resent = ResendRenderValues(); !resent) {
+        Log::Error(terrain::LogTerrain,
+                   "Terrain render values could not be sent again after undo or redo: {Error}",
+                   ErrorCodeName(resent.Error()));
     }
 
     if (auto pushed = PushSharedCollisionSettings(); !pushed) {

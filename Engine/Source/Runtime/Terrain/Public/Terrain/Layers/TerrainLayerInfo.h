@@ -131,9 +131,9 @@ public:
     // 예: if (auto valid = info.Validate(); !valid) { /* Inspector에 범위 밖 표시 */ }
     Result<void> Validate() const noexcept;
 
-    // 병합 입력 값으로 바꾼다(layerInfo = 이 에셋 id, blendGroup은 PremultipliedAlphaBlending일
-    // 때만 — UE GetBlendGroup, hole = 구멍 layer 엔진 에셋인지). 오류: Validate의 오류, 대표
-    // 에셋이 아님(id null — InvalidArgument). 실패하면 out을 바꾸지 않는다.
+    // 병합 입력 값으로 바꾼다(layerInfo = 이 에셋 id, layerName은 그대로, blendGroup은
+    // PremultipliedAlphaBlending일 때만 — UE GetBlendGroup, hole = 구멍 layer 엔진 에셋인지). 오류:
+    // Validate의 오류, 대표 에셋이 아님(id null — InvalidArgument). 실패하면 out을 바꾸지 않는다.
     Result<void> MakePaintLayerBlend(TerrainPaintLayerBlend& out) const noexcept;
 
     // 패키지 경로에서 사용 표시 색을 만든다(UTF-8 경로의 엔진 콘텐츠 해시(BLAKE3 ContentHasher)

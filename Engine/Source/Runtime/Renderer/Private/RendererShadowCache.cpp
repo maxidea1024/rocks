@@ -140,7 +140,6 @@ Result<void> RendererGpu::PrepareShadowCache(RenderHandleTable& handles, RenderG
     }
 
     const uint64 budget = static_cast<uint64>(settings.wholeSceneCacheMb) * ShadowCacheBytesPerMib;
-    const uint64 materialRevision = renderer_->MaterialRevision();
     for (usize index = 0; index < viewCount; ++index) {
         const ShadowViewSetup& setup = frame.views[index];
         if (!setup.placed || setup.group != 0 || !ShadowCacheKindEnabled(settings, setup.kind)) {
@@ -177,11 +176,11 @@ Result<void> RendererGpu::PrepareShadowCache(RenderHandleTable& handles, RenderG
             query.castersSame =
                 query.castersSame && (range.polyteStaticCount == 0 ||
                                       entry.polyteRevision == polyteShadowLists_.Revision());
-            query.materialRevisionSame = entry.materialRevision == materialRevision;
             const auto state = entry.depth.IsNull()
                                    ? Result<RenderResourceState>::Failure(ErrorCode::NotFound)
                                    : handles.State(entry.depth);
             query.textureReady = state && state.Value() == RenderResourceState::Ready;
+            query.entryComplete = entry.complete;
         }
 
         const uint64 replaced = query.entryExists ? buffers.shadowCache[found]->bytes : 0u;
@@ -275,13 +274,16 @@ Result<void> RendererGpu::PrepareShadowCache(RenderHandleTable& handles, RenderG
 
 Result<void> RendererGpu::ExportShadowCacheEntry(RenderGraph& graph, SceneBuffers& buffers,
                                                  const ShadowFrame& frame,
-                                                 const ShadowCachePlan& plan, usize view) noexcept {
+                                                 const ShadowCachePlan& plan, usize view,
+                                                 bool complete) noexcept {
     ShadowCacheEntry& entry = *buffers.shadowCache[plan.entries[view]];
     auto exported = graph.ExportTexture(plan.textures[view]);
     if (!exported) {
         return Result<void>::Failure(exported.Error());
     }
 
+    // 값을 다 쓰기 전에 실패하면 재사용하지 않게 먼저 불완전으로 둔다(45.2.10절 TNR1b3b2).
+    entry.complete = false;
     const ShadowViewBatches& range = frame.ranges[view];
     entry.casters.Clear();
     if (auto copied = entry.casters.TryAppend(
@@ -291,7 +293,7 @@ Result<void> RendererGpu::ExportShadowCacheEntry(RenderGraph& graph, SceneBuffer
     }
 
     entry.depth = exported.Value();
-    entry.materialRevision = renderer_->MaterialRevision();
+    entry.complete = complete;
     entry.polyteRevision = range.polyteStaticCount != 0 ? polyteShadowLists_.Revision() : 0u;
     return Result<void>::Success();
 }
