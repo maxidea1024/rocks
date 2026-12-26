@@ -754,7 +754,9 @@ TEST(UiWorld_WidgetSurfaceChoosesItsMaterial) {
         return widget.SetMaterialInstance(0, nullptr);
     }));
     CHECK(shown() == MaterialAsset);
-    // 옛 면을 뺀 packet이 나간 다음 그리기에서 놓는다.
+    // 옛 면을 뺀 packet이 나가면 다음 장면 갱신이 머티리얼을 놓고, 그다음 위젯 그리기가 타깃을
+    // 뺀다.
+    REQUIRE(bench.Frame() != nullptr);
     REQUIRE(bench.Frame() != nullptr);
     CHECK(!given->Parameters()[0].usesRenderTexture && given->Parameters()[0].texture.IsNull());
 }
@@ -815,6 +817,8 @@ TEST(UiWorld_WidgetSurfaceKeepsTheOldMaterialWhileLoading) {
         changes = bench.Frame();
         REQUIRE(changes != nullptr);
         CHECK(changes->adds.Size() == 1 && changes->removes.Size() == 1);
+        // 장면 갱신은 위젯 그리기 뒤이므로, 갱신이 머티리얼을 놓은 다음 프레임에 뺀다.
+        REQUIRE(bench.Frame() != nullptr);
         REQUIRE(bench.Frame() != nullptr);
         CHECK(!old->Parameters()[0].usesRenderTexture);
     }
