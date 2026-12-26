@@ -674,7 +674,27 @@ bool NetWorldReplication::IsFirstRefusal(ObjectHandle part) noexcept {
 void NetWorldReplication::Sweep() noexcept {
     // 도는 동안 또 실패하면 다시 선다.
     sweep_ = false;
-    world_.ForEachActor([this](ObjectHandle actor) noexcept { SyncActor(actor); });
+    const bool restarts = restartPlacements_;
+    restartPlacements_ = false;
+    world_.ForEachActor([this, restarts](ObjectHandle actor) noexcept {
+        SyncActor(actor);
+        if (restarts) {
+            RestartPlacement(actor);
+        }
+    });
+}
+
+void NetWorldReplication::RestartPlacement(ObjectHandle actor) noexcept {
+    const Span<const NetObjectPart> parts = replication_.Parts(replication_.Find(actor));
+    if (parts.Size() < 2) {
+        return; // 등록하지 않았다
+    }
+
+    // 1번 부분은 언제나 NetTransform이다. 이미 시작한 것이면 바뀌는 것이 없다.
+    if (!placements_.TryStart(actor, parts[1].object)) {
+        restartPlacements_ = true;
+        sweep_ = true;
+    }
 }
 
 } // namespace rocks::net

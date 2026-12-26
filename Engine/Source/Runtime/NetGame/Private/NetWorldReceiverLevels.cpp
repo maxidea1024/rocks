@@ -76,7 +76,8 @@ void NetWorldReceiver::AddLevel(ObjectHandle level) noexcept {
         return;
     }
 
-    // 다시 해도 같다. serial이 0인 채 남겨 한 번만 알린다.
+    // 다시 해도 같다. 레벨의 수가 상한이면 다른 것을 내린 뒤에는 될 수 있지만, 이 레벨을 다시
+    // 올려야 한다. serial이 0인 채 남겨 한 번만 알린다.
     (void)world_.With<Level>(level, [&](Level& value) noexcept {
         const StringView why = !roster.IsComplete()
                                    ? StringView("its placed actors could not all be loaded")

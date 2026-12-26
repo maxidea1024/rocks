@@ -192,6 +192,9 @@ private:
     void ReportUnlisted(const TypeLease& type) noexcept;
     // World의 Actor를 모두 다시 맞춘다.
     void Sweep() noexcept;
+    // 위치를 복제하지 않는 Actor의 배치를 처음 한 번만 싣게 하고, 배치를 다시 쓰게 한다. 메모리가
+    // 없으면 Sweep이 다시 한다. 등록하지 않은 Actor면 아무 일도 하지 않는다.
+    void RestartPlacement(ObjectHandle actor) noexcept;
     NetObjectFilter FilterOf(const ActorReplication& settings) noexcept;
     // 클라이언트의 레벨에도 있지만 명단이 없어 가리킬 수 없는 Actor인지다.
     bool IsInUnknownLevel(ObjectHandle actor) const noexcept;
@@ -225,6 +228,8 @@ private:
     InlineArray<GoneActor, 32> spareGone_;
     // 메모리가 없어 못 한 등록이 있다. 다음 Prepare가 모두 훑는다.
     bool sweep_ = true;
+    // Sweep이 배치도 다시 시작해야 한다.
+    bool restartPlacements_ = false;
     bool rescanLevels_ = true;
     bool observing_ = false;
     bool listening_ = false;

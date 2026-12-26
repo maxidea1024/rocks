@@ -115,6 +115,15 @@ Result<void> World::StopActorReplication(ObjectHandle actor, bool keepOnClients)
         return Result<void>::Success();
     }
 
+    // 레벨과 수명이 같은 것은 클라이언트에서도 지울 수 없다.
+    if (!keepOnClients && (IsProtectedWorldSettings(actor) || IsProtectedLevelScript(actor))) {
+        Log::Error(LogWorld,
+                   "Actor #{Slot} lives as long as its level, so clients cannot remove it. End its "
+                   "replication with StopReplication(true)",
+                   actor.slot);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     ActorRecord& record = *found.Value();
     record.netStopped = true;
     // 레벨에서 온 것은 클라이언트도 레벨을 올려 만든다. 없앤 것을 되살릴 길이 없다.

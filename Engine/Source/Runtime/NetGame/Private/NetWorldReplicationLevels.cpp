@@ -176,6 +176,16 @@ void NetWorldReplication::AdvanceLevel(PlacedLevel& entry) noexcept {
         }
     }
 
+    // component의 상태가 모자란 채 첫 레코드가 가면, 받는 쪽은 서버가 놓은 component로 알고 제
+    // 것으로 만든다.
+    if (sweep_) {
+        Sweep();
+    }
+
+    if (sweep_) {
+        return;
+    }
+
     entry.published = replication_.Levels().Publish(entry.id);
     ROCKS_ASSERT(entry.published);
     // 여러 패스에 걸쳐 등록하는 동안 이미 지나간 구성원도 켜고 껐을 수 있다.
@@ -281,11 +291,9 @@ Result<void> NetWorldReplication::StartPlaced(const PlacedLevel& entry, ObjectHa
         return done;
     }
 
-    // 여기서부터 되돌리면 받는 쪽의 것이 끝난다. 못 한 것은 다음 Prepare가 잇는다. 받는 쪽에는
-    // 저장된 자리에 있으므로 잠시 빠져도 틀린 자리에 나타나지 않는다.
-    if (!placements_.TryStart(actor, transform.Value())) {
-        placements_.MarkChanged(actor); // 바뀌지 않는 배치를 매번 싣지 않게 할 뿐이다
-    }
+    // 여기서부터 되돌리면 받는 쪽의 것이 끝난다. 못 한 것은 다음 Prepare의 Sweep이 잇는다. 명단은
+    // 그 뒤에야 보낸다. 추가 block은 바로 가지만, 레코드는 받는 쪽의 확인이 온 뒤에 간다.
+    RestartPlacement(actor);
 
     (void)SyncParts(actor, object);
     if (!owners_.TryTrack(actor, object)) {

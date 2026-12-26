@@ -26,12 +26,13 @@ constexpr AssetId SavedMap{Guid{0x4e574c564c000000ull, 1}};
 } // namespace
 
 SavedLevel::SavedLevel(Allocator& memory, TypeRegistry& types, Edit edit, Edit clientEdit,
-                       uint64 context) noexcept
+                       uint64 context, WorldKind kind) noexcept
     : allocator(memory), bytes(memory), clientBytes(memory) {
     WorldDesc desc;
     desc.name = "Author";
     desc.context = {0x4e574c5600000000ull, context};
     desc.timeStep = {1.0 / 60.0, 0.25, 8};
+    desc.kind = kind;
     World author(allocator, types, desc);
     REQUIRE(author.Initialize());
     auto level = author.CreateLevel("Placed");
@@ -116,8 +117,9 @@ ObjectHandle SavedLevel::Open(World& world, TypeRegistry& types,
 }
 
 LevelLink::LevelLink(SavedLevel::Edit edit, SavedLevel::Edit clientEdit, WorldSaveSource* save,
-                     const NetServerReplicationDesc& desc) noexcept
-    : PlacementLink(true, {}, save, desc), saved(server.allocator, server.types, edit, clientEdit) {
+                     const NetServerReplicationDesc& desc, WorldKind author) noexcept
+    : PlacementLink(true, {}, save, desc),
+      saved(server.allocator, server.types, edit, clientEdit, 1, author) {
 }
 
 bool LevelLink::IsJoined(uint32 member) noexcept {

@@ -6,6 +6,7 @@
 
 #include <Core/Assert.h>
 #include <Core/Move.h>
+#include <Core/Optional.h>
 #include <NetBase/NetMemory.h>
 #include <NetGame/NetComponentState.generated.h>
 #include <NetGame/NetTransform.generated.h>
@@ -182,9 +183,26 @@ Result<void> NetWorldReceiver::Adopt(const NetSpawnRequest& request, ObjectHandl
 }
 
 void NetWorldReceiver::Discard(ObjectHandle actor) noexcept {
-    (void)received_.Erase(actor);
-    // 이미 없으면 할 일이 없다.
-    (void)world_.DestroyActor(actor);
+    const Received* known = received_.Find(actor);
+    const Optional<Received> entry =
+        known != nullptr ? Optional<Received>(*known) : Optional<Received>();
+    (void)received_.Erase(actor); // 남아 있으면 이쪽에서 없앤 것으로 안다
+    auto destroyed = world_.DestroyActor(actor);
+    if (destroyed || IsGoneError(destroyed.Error())) {
+        return;
+    }
+
+    // 레벨과 함께만 없어지는 Actor다. 서버의 것으로 남겨 두면 누구도 바꾸지 못한다.
+    TypeId type;
+    Log::Error(LogNetGame,
+               "The server removed a {Type}, but it cannot be removed here ({Error}). It stays "
+               "and no longer follows the server",
+               TypeNameOf(actor, type), ErrorCodeName(destroyed.Error()));
+    if (entry) {
+        (void)received_.InsertOrAssign(actor, *entry);
+    }
+
+    Release(actor);
 }
 
 Result<NetFinishResult> NetWorldReceiver::FinishSpawn(NetObjectId id, ObjectHandle root) noexcept {
@@ -317,8 +335,9 @@ void NetWorldReceiver::Release(ObjectHandle actor) noexcept {
     const auto level = world_.GetActorLevel(actor);
     if (ReceivedLevel* entry = level ? FindLevel(level.Value()) : nullptr;
         entry != nullptr && !entry->unreleased.Contains(actor)) {
-        auto kept = entry->unreleased.TryPushBack(actor);
-        ROCKS_ASSERT(kept); // 자리를 잡아 두었고 구성원마다 한 번이다
+        // 명단의 것은 자리를 잡아 두었다. 그 밖의 것은 없애지 못한 것이고, 잃어도 수명만 걸리지
+        // 않는다.
+        (void)entry->unreleased.TryPushBack(actor);
         releasing_ = true;
     }
 }
