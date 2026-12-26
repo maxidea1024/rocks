@@ -3592,9 +3592,10 @@ public:
             const DWORD result = getState_(index, &state);
             if (result != ERROR_SUCCESS) {
                 slot.lastProbe = now;
-                if (slot.connected) {
+                // 큐가 가득 차 넣지 못한 변화는 기억하지 않는다. 다음 Poll이 다시 알린다.
+                if (slot.connected &&
+                    queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(index), {}))) {
                     slot.connected = false;
-                    queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(index), {}));
                 }
 
                 continue;
@@ -3606,8 +3607,6 @@ public:
                 slot.motors = {};
             }
 
-            slot.connected = true;
-            slot.packet = state.dwPacketNumber;
             if (!changed) {
                 continue;
             }
@@ -3627,7 +3626,10 @@ public:
                 static_cast<float>(state.Gamepad.bLeftTrigger) / 255.0f;
             snapshot.axes[static_cast<uint32>(input::GamepadAxis::RightTrigger)] =
                 static_cast<float>(state.Gamepad.bRightTrigger) / 255.0f;
-            queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(index), snapshot));
+            if (queue.Push(input::InputEvent::Gamepad(static_cast<uint8>(index), snapshot))) {
+                slot.connected = true;
+                slot.packet = state.dwPacketNumber;
+            }
         }
     }
 

@@ -11,6 +11,7 @@
 #include <UiRender/LaneUiRenderer.h>
 #include <WorldIntegration/Rendering/RenderSceneCaches.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 #include <WorldIntegration/Rendering/SceneLoadsInFlight.h>
 
@@ -347,6 +348,15 @@ void ShellSceneRendering::UpdateConnection() noexcept {
     }
 
     shadersWaiting_ = waiting;
+
+    // 시각화 항목(아이콘과 편집 선)도 packet의 바뀜이 아니다. 에셋을 늦게 읽어 생긴 선이 Realtime이
+    // 꺼진 viewport에도 바로 나오게, 그 장면을 이번 프레임에 다시 그린다.
+    for (uint32 index = 0; index < connection_->WorldCount(); ++index) {
+        RenderSceneSubsystem& scene = connection_->WorldAt(index);
+        if (scene.TakeVisualizersChanged()) {
+            views_.NotifySceneChanged(scene.SceneId());
+        }
+    }
 }
 
 bool ShellSceneRendering::HasConnectionWork() const noexcept {

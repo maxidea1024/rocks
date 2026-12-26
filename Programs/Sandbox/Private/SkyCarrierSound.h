@@ -34,8 +34,7 @@ struct SkyCarrierSoundSource {
 
 // 공중 항모 데모의 소리를 내는 Actor다(Docs/Design/SkyCarrierDemo.ko.md "소리"). 프레임마다 음원을
 // 기체에 맞춰 옮기고 도플러·구름·조종석에 따라 음높이와 음색을 정한다. 카메라가 정해진 뒤(PreRender
-// 단계)에 돌고, 듣는 점도 이 프레임의 화면으로 다시 넣는다(pawn은 카메라보다 먼저 돌아 한 프레임
-// 늦다 — 장면이 바뀌는 프레임에 음원과 어긋난다).
+// 단계)에 돌아, 엔진이 넣는 듣는 점(PlayerListenerSubsystem)과 같은 프레임의 화면으로 계산한다.
 //
 // 사용 예(맵 채우기 — FinishSpawning 전에 음원과 투어를 넣는다):
 //   world.With<SkyCarrierSound>(sound, [&](SkyCarrierSound& value) noexcept {

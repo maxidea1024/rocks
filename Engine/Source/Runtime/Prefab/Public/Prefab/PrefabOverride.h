@@ -257,7 +257,8 @@ ROCKS_PREFAB_API void ClearPrefabOverrideSet(PrefabOverrideSet& set) noexcept;
 // 모아 out에 합친다(Docs/Design/Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절 N2). 걷는 곳은 값
 // 항목 payload, key 항목의 Map 값, Soft 종류 key(PathKey byte = wire payload), 추가 노드 record다.
 // 리플렉션 인코딩은 payload byte 안을 보지 못하므로 레벨·prefab 저장이 이 값을 의존 표에 더한다.
-// 검토·carry 항목(옛 버전 payload)도 걸으므로 EditorOnly·LazyLoad·Required는 모른다. out은 결과가
+// 검토·carry 항목(옛 버전 payload)도 걸으므로 EditorOnly·LazyLoad·Required는 모른다(EditorOnly를
+// 나누려면 아래 고르기 꼴을 쓴다). out은 결과가
 // (asset Guid high·low, 경로 byte) 순 정렬·중복 없음이 되게 합친다(들어올 때 그 순서여야 한다 —
 // 이 함수의 출력이나 빈 배열). Bytes 블록·모르는 tag처럼 걷지 못한 자리가 있으면 Debug 로그를
 // 남긴다(그 안 Soft 값은 놓친다). 어느 스레드에서나 부른다(set만 읽는다).
@@ -272,6 +273,31 @@ ROCKS_PREFAB_API void ClearPrefabOverrideSet(PrefabOverrideSet& set) noexcept;
 // OutOfMemory. 실패하면 out은 들어올 때 그대로다.
 ROCKS_PREFAB_API Result<void> CollectPrefabOverrideSoftValues(Allocator& allocator,
                                                               const PrefabOverrideSet& set,
+                                                              Array<SoftObjectRef<>>& out) noexcept;
+
+// Soft 값 모으기가 걸을 자리를 고르는 콜백이다(타입을 아는 쪽이 준다 — 이 모듈은 payload를 스키마
+// 없이 걷는다). null 콜백은 모두 걷는다. 콜백은 모으기 호출 동안만 불린다.
+struct PrefabSoftValueFilter {
+    void* user = nullptr;
+    // 값·key 항목의 단위 경로(필드 ID 사슬 — 비지 않는다)를 걸을지다.
+    bool (*acceptPath)(void* user, Span<const Guid> path) noexcept = nullptr;
+    // set.added[index]의 record 대신 걸을 record다(빈 Span이면 건너뛴다). 다음 호출까지
+    // 유효하면 된다. record가 빈 노드에는 부르지 않는다.
+    Result<Span<const uint8>> (*selectRecord)(void* user, usize index) noexcept = nullptr;
+};
+
+// 위와 같되 filter가 고른 자리만 걷는다.
+//
+// 사용 예(PrefabEditor가 EditorOnly 필드가 아닌 자리의 값만 모은다):
+//   PrefabSoftValueFilter filter;
+//   filter.user = &schemas;
+//   filter.acceptPath = &AcceptRuntimePath;
+//   auto done = CollectPrefabOverrideSoftValues(allocator, set, filter, runtimeValues);
+//
+// 오류: 위와 같고, selectRecord의 오류는 그대로다.
+ROCKS_PREFAB_API Result<void> CollectPrefabOverrideSoftValues(Allocator& allocator,
+                                                              const PrefabOverrideSet& set,
+                                                              const PrefabSoftValueFilter& filter,
                                                               Array<SoftObjectRef<>>& out) noexcept;
 
 // set의 payload byte 안 0이 아닌 Guid 값(Guid·AssetId·ClassRef 필드 — wire는 구별하지 않는다)을 out

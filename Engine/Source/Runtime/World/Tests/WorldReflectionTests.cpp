@@ -280,7 +280,9 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
     const Expected expected[] = {
         // tickSettings(A5c)가 Actor·Component에 하나씩, 태그(31.4절 tags·componentTags)가 하나씩,
         // Actor 이벤트 필드 셋(actorHit·actorOverlapBegan·actorOverlapEnded — PhysicsModule
-        // 7.1.14절)이 더해졌다(파생은 상속 필드를 함께 센다). Actor 마커 셋(hidden·
+        // 7.1.14절)과 가리키기 이벤트 넷(actorPointerPressed 등 — TouchInput 5.5절)이
+        // 더해졌다(파생은 상속
+        // 필드를 함께 센다). Actor 마커 셋(hidden·
         // actorEnableCollision·initialLifeSpan — WorldSettings 3.4.1절)도 더해졌다. 소유자와
         // 원인(owner·instigator — 엔진 런타임 44.13절), 복제 설정(replication — 게임 네트워킹
         // 6.1절)도 필드다.
@@ -289,7 +291,7 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         // 레벨 스크립트 levelScript(LevelScript LS1) + Actor 사이 연결 entityLinks(ScriptRuntime
         // 54장).
         {ObjectTypeIdOf<Level>(), TypeId{}, 7 + LevelEditorFields},
-        {ObjectTypeIdOf<Actor>(), TypeId{}, 16 + ActorEditorFields},
+        {ObjectTypeIdOf<Actor>(), TypeId{}, 20 + ActorEditorFields},
         {ObjectTypeIdOf<Component>(), TypeId{}, 4 + ComponentEditorFields},
         // SceneComponent: relativeTransform + CM0b 부착·절대·Mobility·가시성 8개(23.3절) + 변환
         // 사건
@@ -298,7 +300,7 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         // 네트워킹
         // 6.35절)도 필드다.
         {ObjectTypeIdOf<SceneComponent>(), ObjectTypeIdOf<Component>(), 17 + ComponentEditorFields},
-        {ObjectTypeIdOf<SaveActor>(), ObjectTypeIdOf<Actor>(), 20 + ActorEditorFields},
+        {ObjectTypeIdOf<SaveActor>(), ObjectTypeIdOf<Actor>(), 24 + ActorEditorFields},
         {ObjectTypeIdOf<SaveComponent>(), ObjectTypeIdOf<SceneComponent>(),
          19 + ComponentEditorFields},
     };

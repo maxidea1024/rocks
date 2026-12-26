@@ -31,6 +31,7 @@
 #include <EngineAudio/AudioControlStats.h>
 #include <EngineAudio/AudioEngineHostOptions.h>
 #include <EngineAudio/AudioInspection.h>
+#include <EngineAudio/AudioListenerPlace.h>
 #include <EngineAudio/AudioPlayback.h>
 #include <EngineAudio/AudioRunTraits.h>
 #include <EngineAudio/AudioVisualization.h>
@@ -207,6 +208,12 @@ public:
     // scene 리스너다(UE 좌표·cm). 부르지 않으면 원점·항등 회전이다. 낡은 id는 무시한다.
     void SetSceneListener(AudioSceneId scene, const Vec3d& position,
                           const Quatd& rotation) noexcept;
+    // 거리를 잴 자리다(cm — 3.64.5절). 비면 리스너 위치에서 잰다. 거리 감쇠, 공기 흡수, 거리로
+    // 정하는 send, 우선순위, 가청 판정, 동시 발음 거리가 이 자리를 쓴다. 방향, focus, 벌림, 차폐,
+    // 리버브 영역은 늘 리스너다. 낡은 id와 비유한 값은 무시한다.
+    void SetSceneListenerAttenuation(AudioSceneId scene, const Optional<Vec3d>& position) noexcept;
+    // scene에 지금 넣어 둔 리스너다(다음 프레임 끝에 제어 쪽으로 간다). 낡은 id면 기본값이다.
+    AudioListenerPlace SceneListener(AudioSceneId scene) const noexcept;
 
     // scene 일시정지다(3.44.1절 — UE SetGamePaused의 오디오 쪽). 실효값은 이 값 OR World 값(World의
     // pause, 디버그 단일 스텝 frame은 아님)이다. 일시정지된 scene의 UI 아닌 재생(PlayOptions
@@ -1096,8 +1103,7 @@ private:
     struct GameScene {
         // 0이면 빈 칸이다.
         uint32 epoch = 0;
-        Vec3d listenerPosition;
-        Quatd listenerRotation = Quatd::Identity();
+        AudioListenerPlace listener;
         bool listenerDirty = false;
         // 리스너를 한 번이라도 받았는지다(리버브 영역 질의 참여 — 3.48.5절).
         bool listenerSet = false;

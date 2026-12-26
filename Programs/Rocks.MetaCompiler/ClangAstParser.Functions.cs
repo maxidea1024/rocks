@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Rocks.Tooling.Common;
 
 namespace Rocks.MetaCompiler;
 
@@ -9,15 +10,15 @@ namespace Rocks.MetaCompiler;
 internal sealed partial class ClangAstParser
 {
     // 함수 형식 철자(`R (A, B) const noexcept`)의 끝 한정자다.
-    private static readonly Regex FunctionQualifiers = new(@"\)\s*(?<qualifiers>[^()]*)$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex FunctionQualifiers = new(@"\)\s*(?<qualifiers>[^()]*)$", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     // `noexcept(true)`는 `noexcept`와 같다. 그 밖의 `noexcept(...)`(false·조건식)는 받지 않는다.
-    private static readonly Regex NoexceptTrue = new(@"\bnoexcept\s*\(\s*true\s*\)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex NoexceptTrue = new(@"\bnoexcept\s*\(\s*true\s*\)", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
-    private static readonly Regex NoexceptExpression = new(@"\bnoexcept\s*\(", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex NoexceptExpression = new(@"\bnoexcept\s*\(", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     // 함수·매개변수 이름은 ASCII 식별자다(연산자 함수·유니코드 이름은 ID 명세·생성 thunk 이름·descriptor에 쓸 수 없다).
-    private static readonly Regex AsciiIdentifier = new(@"^[A-Za-z_][A-Za-z0-9_]*\z", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex AsciiIdentifier = new(@"^[A-Za-z_][A-Za-z0-9_]*\z", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     // 클래스 members 중 ROCKS_FUNCTION을 단 멤버를 해석해 model.Functions에 더한다. 그 밖의 멤버는 무시한다.
     // access는 클래스 첫 멤버의 접근 수준(class면 private)이고, private·protected 함수는 생성 thunk가 GeneratedType<T>의 friend로 부르므로
@@ -102,7 +103,7 @@ internal sealed partial class ClangAstParser
             }
 
             string qualifiers = FunctionQualifiers.Match(shape) is { Success: true } match ? match.Groups["qualifiers"].Value : "";
-            if (!Regex.IsMatch(qualifiers, @"\bnoexcept\b", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
+            if (!Regex.IsMatch(qualifiers, @"\bnoexcept\b", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout))
             {
                 throw new MetadataException($"{symbol}: a reflected function must be noexcept", "RMC2701",
                     "Declare the function noexcept; the engine reports failures with Result instead of exceptions.");
@@ -115,7 +116,7 @@ internal sealed partial class ClangAstParser
             }
 
             bool isStatic = Text(member, "storageClass") == "static";
-            bool isConst = Regex.IsMatch(qualifiers, @"\bconst\b", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+            bool isConst = Regex.IsMatch(qualifiers, @"\bconst\b", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
             FunctionModel function = new()
             {
                 Id = Identity("function", symbol),

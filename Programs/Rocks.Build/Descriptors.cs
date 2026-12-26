@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Rocks.Build.Rules;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build.Descriptors;
 
@@ -162,7 +163,7 @@ public sealed record PluginReferrer(string Label, string? FilePath)
 public static class TargetPluginReferences
 {
     private static readonly Regex Identifier = new("^[A-Za-z][A-Za-z0-9_]{0,63}$",
-        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     /// <summary>
     /// 타깃 규칙의 참조 목록을 검사한다. 이름은 기술자와 같은 식별자여야 하고, 같은 이름(대소문자 무시)을 두 번 적으면 오류다.
@@ -283,12 +284,12 @@ public static class DescriptorReader
     private const long MaximumBytes = 1024 * 1024;
 
     private static readonly Regex Identifier = new("^[A-Za-z][A-Za-z0-9_]{0,63}$",
-        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     // 정규 10진 "주.부"다(앞자리 0 없음, ASCII 숫자만). 각 값의 범위(0–65535)는 ReadProject가 따로 본다. 끝은 \z다(.NET의 $는 마지막
     // 줄바꿈 앞에서도 맞아 "0.1\n"을 받는다).
     private static readonly Regex VersionText = new("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\z",
-        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     /// <summary>
     /// 프로젝트 기술자를 읽는다.

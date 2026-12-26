@@ -30,7 +30,7 @@ public static class FormatCheck
     // 경로·위치·규칙 ID는 번역되지 않는다.
     private static readonly Regex Diagnostic = new(
         @"^(?<path>.+?)\((?<line>\d+),(?<column>\d+)\): (?<severity>\w+) (?<rule>[A-Za-z0-9_]+): (?<message>.*?)(?: \[[^\]]+\])?$",
-        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     /// <summary>
     /// C++과 C# 서식을 모두 검사한다. apply=false이면 소스를 바꾸지 않고, 위반을 한 줄에 하나씩 모아 InvalidOperationException으로

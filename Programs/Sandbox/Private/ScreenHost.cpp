@@ -612,6 +612,7 @@ Result<void> ScreenHost::Start(platform::Window& window, render::RenderLaneMode 
 
 void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
     if (!started_ || failed_ || surfaceLost_ || width_ == 0 || height_ == 0) {
+        ShareSceneView(client, nullptr);
         return;
     }
 
@@ -621,6 +622,7 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         failed_ = true;
         Log::Error(LogSandboxScreen, "Screen rendering stopped: the render lane failed ({Error})",
                    ErrorCodeName(ticket.Error()));
+        ShareSceneView(client, nullptr);
         return;
     }
 
@@ -642,6 +644,7 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
     auto items = arena.TryNewArray<ScreenItem>(scene.Size());
     if (!view || !items) {
         lane_.AbandonFrame(Move(ticket.Value()));
+        ShareSceneView(client, nullptr);
         return;
     }
 
@@ -679,16 +682,18 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
     // 막대는 고른 텍스처의 상태라 월드 장면을 보는 동안은 뜻이 없다.
     const bool overlay =
         overlay_ && overlayVisible_ && (builtinScene || selected_ < inspectors_.Size());
-    if (overlay || gameViewport_ != nullptr) {
-        // UI의 시점은 게임 장면을 그리는 시점(--camera-path를 더한 카메라)과 같다.
-        CameraView gameCamera = camera;
-        if (scenes_ != nullptr) {
-            (void)ApplyCameraPath(cameraPath_, SceneFrame(), gameCamera);
-        }
+    // UI와 게임이 보는 시점은 게임 장면을 그리는 시점(--camera-path를 더한 카메라)과 같다.
+    CameraView gameCamera = camera;
+    if (scenes_ != nullptr) {
+        (void)ApplyCameraPath(cameraPath_, SceneFrame(), gameCamera);
+    }
 
-        auto gameView = MakeScreenView(gameCamera, width_, height_);
-        auto recorded = RecordUi(arena, overlay, client, gameView ? gameView.Value() : view.Value(),
-                                 packet.surfaces);
+    auto movedView = MakeScreenView(gameCamera, width_, height_);
+    const ScreenView& gameView = movedView ? movedView.Value() : view.Value();
+    // 게임 장면을 그리지 않는 프레임에는 시점이 없다.
+    ShareSceneView(client, scenes_ != nullptr ? &gameView : nullptr);
+    if (overlay || gameViewport_ != nullptr) {
+        auto recorded = RecordUi(arena, overlay, client, gameView, packet.surfaces);
         if (recorded) {
             packet.ui = Move(recorded.Value());
         } else if (!overlayWarned_) {
@@ -1433,13 +1438,35 @@ Result<void> ScreenHost::CreateWindowSurface(platform::Window& window) noexcept 
     return Result<void>::Success();
 }
 
+PlayerSceneView ScreenHost::PlayerViewOf(const ScreenView& view) const noexcept {
+    PlayerSceneView player;
+    player.viewProjection = Mat4d::Translation(Vec3d() - view.origin) * view.relativeWorldToClip;
+    player.origin = view.origin;
+    player.rectSize = Vec2(static_cast<float>(width_), static_cast<float>(height_));
+    // 게임 UI가 없으면 커서를 가릴 것이 없다.
+    player.cursorOverWorld = gameViewport_ == nullptr || gameViewport_->IsCursorOverWorld();
+    return player;
+}
+
+void ScreenHost::ShareSceneView(GameInstanceClient* client, const ScreenView* view) noexcept {
+    if (client == nullptr) {
+        return;
+    }
+
+    // 첫 플레이어가 화면 전체를 본다. 플레이어가 없으면 넣을 곳이 없다.
+    (void)client->WithInstance([this, view](GameInstance& instance) noexcept {
+        const ObjectHandle first = instance.LocalPlayerAt(0);
+        (void)(view != nullptr ? instance.SetLocalPlayerView(first, PlayerViewOf(*view))
+                               : instance.ClearLocalPlayerView(first));
+        return true;
+    });
+}
+
 void ScreenHost::ShowGameDebugTexts(GameInstanceClient* client, const ScreenView& view) noexcept {
     const SharedPtr<ui::TextShaper> shaper =
         fonts_ != nullptr ? fonts_->Shaper() : SharedPtr<ui::TextShaper>{};
     ui::WorldWidgetPlayerView player;
-    player.viewProjection = Mat4d::Translation(Vec3d() - view.origin) * view.relativeWorldToClip;
-    player.origin = view.origin;
-    player.rectSize = Vec2(static_cast<float>(width_), static_cast<float>(height_));
+    static_cast<PlayerSceneView&>(player) = PlayerViewOf(view);
     Result<void> shown = Result<void>::Success();
     // 게임 장면을 그리지 않는 프레임에는 시점이 없다.
     const bool drawsScene = scenes_ != nullptr;

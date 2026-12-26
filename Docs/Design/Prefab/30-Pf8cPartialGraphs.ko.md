@@ -64,7 +64,7 @@
 - **E7 쿠킹 평탄화**(`CookPrefabArchetype`). 편집기 원형을 E5 부품으로 임시 Registry에 올리고, EditorOnly 노드를 빼고, 그래프마다 Cooked로 다시 인코딩한다. 나누기는 편집기 원형의 그래프 구간을 그대로 쓴다. 뺀 노드만큼 구간이 줄고, 비게 된 그래프는 없앤다. import는 남은 노드 번호로 다시 매긴다. 뺀 노드를 가리키던 강한 참조는 C5 검사가 이미 거부하고, weak는 `PrefabGraphImportNone`이 된다. 그래프 수가 줄기만 하므로 새로 나누지 않는다.
   - 구현 세부(PF8c3):
     - `EncodePrefabGraphs`에 `omitted`(쿠킹이 뺀 노드)와 `softUses` 출력(선택)을 더한다. 여러 그래프 인코딩의 weak Import 정책은 hook에 묻지 않으므로, import 표를 만들 때 대상이 `omitted.handles`에 있으면 `PrefabGraphImportNone`이다(살아 있는 대상이지만 게임에 없다 — 그래프 하나일 때 hook이 null로 쓰는 것과 같은 결과). 그래프 하나면 지금처럼 hook이 null로 쓴다.
-    - 그래프마다 나온 Soft 쓰임은 WorldBody 공개 함수 `MergeWorldBodySoftUses(added, uses)`로 합친다(같은 값은 plain·lazy·editorOnly·required를 OR — 정렬·유일 유지). `AddWorldBodyPlainSoftUses`도 이 함수로 합친다.
+    - 그래프마다 나온 Soft 쓰임은 WorldBody 공개 함수 `MergeWorldBodySoftUses(added, uses)`로 합친다(같은 값은 plain·lazy·editorOnly·required를 OR — 정렬·유일 유지). override payload의 쓰임(16.36.3절 N2a)도 이 함수로 합친다.
     - 남은 구간 시작은 편집기 그래프마다 남은 첫 노드의 새 번호다. 남은 노드가 없는 그래프는 시작을 두지 않는다.
     - 그래프마다 `CheckWorldBodyTables`(Cooked)로 `judged`를 채우고 `AppendPrefabGraphNodeTable`로 표를 잇는다.
 - **E8 노드 표 읽기 공용 함수.** 원형 본문 NodeTable을 읽던 곳(override 수집·번호 다시 매기기·제자리 갱신·되돌리기 계획·쿠킹 평탄화·`SamePrefabArchetypeShape`)은 Prefab 공개 함수 `ReadPrefabArchetypeNodes(allocator, archetype, Array<GraphNodeTableEntry>& out)`를 쓴다.

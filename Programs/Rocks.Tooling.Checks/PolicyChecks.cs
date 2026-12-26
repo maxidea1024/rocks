@@ -17,7 +17,7 @@ public static partial class PolicyChecks
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     private static Regex Pattern(string value) => new(value,
-        RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.Compiled, RegexLimits.MatchTimeout);
 
     private static readonly Regex BannedRuntime = Pattern(
         "#\\s*include\\s*[<\"](?:vector|string|array|deque|list|map|set|unordered_map|unordered_set|memory|functional|thread|mutex|future|iostream|fstream|sstream|algorithm|ranges|span|filesystem|utility|tuple|type_traits)[>\"]|\\bstd\\s*::");

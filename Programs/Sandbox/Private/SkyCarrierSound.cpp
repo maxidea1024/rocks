@@ -192,13 +192,9 @@ void SkyCarrierSound::OnTick(const rocks::TickContext& context) noexcept {
 
 SkyCarrierSound::Hearing SkyCarrierSound::Listen() noexcept {
     Hearing hearing;
-    const rocks::CameraView& camera = hearing.view.camera;
-    if (FindLocalView(GetWorld(), hearing.view)) {
-        GetWorld().GetSubsystem<rocks::AudioWorldSubsystem>()->SetListener(
-            camera.location, camera.rotation.ToQuaternion());
-    }
-
-    hearing.cloud = CloudAt(camera.location.z);
+    // 듣는 자리는 엔진이 같은 시점으로 넣는다(PlayerListenerSubsystem).
+    (void)FindLocalView(GetWorld(), hearing.view);
+    hearing.cloud = CloudAt(hearing.view.camera.location.z);
     const double seconds = SkyCarrierTourSecondsIn(GetWorld(), tour_);
     hearing.radio = SkyCarrierRadioTalkAt(seconds);
     SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;

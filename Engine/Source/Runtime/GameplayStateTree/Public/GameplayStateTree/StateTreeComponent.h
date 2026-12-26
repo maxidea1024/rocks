@@ -21,7 +21,6 @@
 #include <Object/PropertyBag.h>
 #include <Meta/TypeSchema.h>
 #include <StateTree/Execution/StateTreeScheduledTick.h>
-#include <StateTree/Execution/StateTreeTickScheduler.h>
 #include <StateTree/StateTreeInstanceData.h>
 #include <StateTree/StateTreeTemplate.h>
 #include <StateTree/StateTreeTypes.h>
@@ -209,20 +208,8 @@ protected:
 #endif
 
 private:
-    // 할 일이 생긴 tree가 부르면 다음 frame에 돌게 Tick만 켠다(UE
-    // FStateTreeComponentExecutionExtension).
-    class TickWaker final : public StateTreeTickScheduler {
-    public:
-        explicit TickWaker(StateTreeComponent& owner) noexcept : owner_(owner) {
-        }
-
-        void ScheduleNextTick(StateTreeTickReason reason) noexcept override {
-            owner_.ApplySchedule(StateTreeScheduledTick::NextFrame(reason));
-        }
-
-    private:
-        StateTreeComponent& owner_;
-    };
+    // 할 일이 생긴 tree가 부르면 다음 frame에 돌게 Tick만 켠다(StateTreeComponent.cpp).
+    class TickWaker;
 
     // Tick이 할 일이 있는지다.
     bool NeedsTick() const noexcept {
@@ -360,7 +347,8 @@ private:
     ROCKS_NATIVE() bool startWaitsForLoad_ = false;
     // data_의 약한 문맥이 빌려 쓰므로 data_보다 오래 산다.
     ROCKS_NATIVE() UniquePtr<StateTreeWorldAccess> access_;
-    ROCKS_NATIVE() TickWaker waker_;
+    // data_가 부르므로 data_보다 오래 산다. 실행을 처음 준비할 때 만든다.
+    ROCKS_NATIVE() UniquePtr<TickWaker> waker_;
     ROCKS_NATIVE() StateTreeInstanceData data_;
     ROCKS_NATIVE() bool running_ = false;
     ROCKS_NATIVE() bool paused_ = false;
