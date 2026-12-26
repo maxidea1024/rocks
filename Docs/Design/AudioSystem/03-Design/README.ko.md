@@ -72,3 +72,4 @@
 - [3.61 AU8b — 재생 들여다보기, 월드 표시, AudioInspector(개정 221)](03.61-Au8bVisualization.ko.md)
 - [3.62 AU9e — 앱 수명과 모바일 오디오 세션(개정 210)](03.62-Au9eAppLifecycle.ko.md)
 - [3.63 AU11 — 레벨에 놓는 소리(개정 226)](03.63-Au11LevelSounds.ko.md)
+- [3.64 AU12 — 플레이어의 시점을 듣는 자리로(개정 227)](03.64-Au12PlayerListener.ko.md)
