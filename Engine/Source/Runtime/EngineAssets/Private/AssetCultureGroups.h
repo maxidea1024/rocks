@@ -55,7 +55,8 @@ public:
     bool HasChanges() const noexcept;
     // 바뀐 값을 확정하고 그룹마다 Info 로그를 남긴다.
     void Commit() noexcept;
-    // 마지막 Commit의 값으로 되돌린다.
+    // 마지막 Commit의 값으로 되돌린다. 되돌린 값이 설정에서 왔으면 다음 ApplySettings가 그 설정을
+    // 다시 읽는다(값이 그대로여도).
     void Revert() noexcept;
 
     // 언어를 따로 고른 그룹의 타입을 out 뒤에 더한다. 오류: 할당 실패.
@@ -73,8 +74,11 @@ private:
 
         String name;
         Array<TypeId> types;
-        // 마지막으로 본 설정 값이다.
+        // 마지막으로 본 설정 값이다(settingSeen이 거짓이면 아직 보지 않았거나 다시 읽어야 한다).
         String setting;
+        bool settingSeen = false;
+        // Commit 전의 culture가 설정에서 왔는지다(Revert가 그 설정을 다시 읽게 한다).
+        bool cultureFromSetting = false;
         CultureTag culture;
         CultureTag committed;
     };

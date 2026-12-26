@@ -1028,7 +1028,9 @@ TEST(EngineAssets_ModuleEntryRegistersSettings) {
         }
     }
 
-    REQUIRE(found != nullptr && found->registerSettings != nullptr);
+    // 호스트는 registerSettings와 registerTypes가 모두 있는 모듈의 설정 타입만 올린다.
+    REQUIRE(found != nullptr && found->registerSettings != nullptr &&
+            found->registerTypes != nullptr);
     AssetConfigFixture fixture(DevelopmentRules());
     config::ConfigContext& context = fixture.Context();
     REQUIRE(found->registerSettings(context));

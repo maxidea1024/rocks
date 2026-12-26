@@ -1,6 +1,7 @@
 #include "AssetCultureGroups.h"
 #include "EngineAssetsInternal.h"
 
+#include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Diagnostics/Log.h>
 #include <Object/ClassRef.h>
@@ -66,14 +67,14 @@ Result<void> AssetCultureGroups::ReadGroupTypes(const AssetCultureGroup& source,
         ClassReferenceTextFailure why{};
         auto type = ParseClassReferenceText(types, text.View(), ObjectTypeIdOf<Asset>(), &why);
         // `none`은 클래스 참조의 빈 값이라 그룹에 적을 타입이 아니다.
-        const bool isEmpty = type && type.Value() == TypeId{};
-        if (!type || isEmpty) {
+        const bool isNone = type && type.Value() == TypeId{};
+        if (!type || isNone) {
             Log::Error(LogEngineAssets,
                        "The type '{Type}' of asset culture group '{Group}' cannot be used: "
                        "{Reason}",
                        text.View(), source.name.View(),
-                       ClassReferenceTextFailureReason(
-                           isEmpty ? ClassReferenceTextFailure::NotATypeName : why));
+                       isNone ? StringView("'none' does not name an asset type")
+                              : StringView(ClassReferenceTextFailureReason(why)));
             return Result<void>::Failure(type ? ErrorCode::InvalidArgument : type.Error());
         }
 
@@ -139,19 +140,36 @@ Result<void> AssetCultureGroups::ReadCultures(const AssetCultureGroupSettings& s
         values[index] = row.value.View();
     }
 
+    // 할당은 모두 여기서 한다 — 실패하면 어느 그룹도 바뀌지 않는다.
+    Array<String> settingTexts(*allocator_);
+    if (auto reserved = settingTexts.TryReserve(groups_.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const StringView value : values) {
+        auto added = settingTexts.TryEmplaceBack(*allocator_);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        if (auto copied = added.Value()->TryAssign(value); !copied) {
+            return copied;
+        }
+    }
+
     for (usize index = 0; index < groups_.Size(); ++index) {
         Group& group = groups_[index];
-        if (group.setting.View() == values[index]) {
+        if (group.settingSeen && group.setting.View() == values[index]) {
             continue;
         }
 
-        if (auto remembered = group.setting.TryAssign(values[index]); !remembered) {
-            return remembered;
-        }
-
+        group.setting = Move(settingTexts[index]);
+        group.settingSeen = true;
         if (!applies) {
             continue;
         }
+
+        group.cultureFromSetting = true;
 
         auto culture = ParseCulture(values[index]);
         if (!culture) {
@@ -187,6 +205,7 @@ usize AssetCultureGroups::Find(StringView group) const noexcept {
 
 void AssetCultureGroups::SetCulture(usize index, const CultureTag& culture) noexcept {
     groups_[index].culture = culture;
+    groups_[index].cultureFromSetting = false;
 }
 
 const CultureTag& AssetCultureGroups::Culture(usize index) const noexcept {
@@ -205,6 +224,7 @@ bool AssetCultureGroups::HasChanges() const noexcept {
 
 void AssetCultureGroups::Commit() noexcept {
     for (Group& group : groups_) {
+        group.cultureFromSetting = false;
         if (group.culture.View() == group.committed.View()) {
             continue;
         }
@@ -223,6 +243,9 @@ void AssetCultureGroups::Commit() noexcept {
 void AssetCultureGroups::Revert() noexcept {
     for (Group& group : groups_) {
         group.culture = group.committed;
+        // 쓰지 못한 설정 값은 다음에 설정이 바뀔 때 다시 읽는다.
+        group.settingSeen = group.settingSeen && !group.cultureFromSetting;
+        group.cultureFromSetting = false;
     }
 }
 

@@ -119,7 +119,7 @@ TEST(LocalizedAssetRedirects_ChainOrder) {
     CHECK(redirects.Entries().IsEmpty());
 }
 
-// 타입별 언어(LZ11): 1·2는 음성, 3·5는 그림, 6은 음성의 파생이 아닌 다른 타입이다.
+// 타입별 언어(LZ11): 1·2는 음성, 3–6은 그림이다.
 constexpr TypeId VoiceType{0x4C5A3131564F4943, 1};
 constexpr TypeId ImageType{0x4C5A3131494D4147, 2};
 

@@ -8,6 +8,7 @@
 #include <AssetRuntime/AssetPrepareService.h>
 #include <AssetRuntime/CookedManifestFile.h>
 #include <Config/ConfigContext.h>
+#include <EngineAssets/AssetCultureGroupSettings.generated.h>
 #include <EngineAssets/AssetCultureGroupSettings.h>
 #include <EngineAssets/EngineAssetManager.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
@@ -527,6 +528,10 @@ Result<void> EngineAssetsSubsystem::SetAssetGroupCulture(StringView group,
 Result<CultureTag> EngineAssetsSubsystem::AssetGroupCulture(StringView group) const noexcept {
     if (manager_.Get() == nullptr) {
         return Result<CultureTag>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (platform::CurrentThreadId() != ownerThread_) {
+        return Result<CultureTag>::Failure(ErrorCode::WrongThread);
     }
 
     const usize index = cultureGroups_->Find(group);

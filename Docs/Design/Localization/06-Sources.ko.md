@@ -322,7 +322,7 @@ assets->SetAssetGroupCulture("Voice", "");     // 다시 화면 언어를 따른
 - **LZ11b 설정과 API**(EngineAssets):
   - 프로젝트 설정 `AssetCultureGroupSettings`(Branch `Engine`, Section `AssetCultureGroups`, Project Settings 화면에 나온다): `groups`(`name`, `types` — 타입 도구 이름이나 TypeId 텍스트. `ParseClassReferenceText`로 엔진 시작 때 한 번 푼다, ERD133과 같다)와 `cultures`(`UserConfig` — 그룹 이름 → 언어 태그, `{ "Voice": "en" }`. 플레이어가 고른 값이 사용자 층에 저장된다). struct는 EngineAssets에 있고 그래서 이 모듈이 리플렉션 모듈이 된다(`HostSettings`는 `RegisterSettings`와 타입 등록이 모두 있는 모듈의 타입만 미리 올린다). `groups`는 시작 때만 읽는다(`RestartRequired`).
   - 그룹 이름은 ASCII 대소문자를 가리지 않는다(UE `FName`). 빈 이름, 같은 이름 둘, 풀 수 없는 타입, 두 그룹에 든 타입은 프로젝트 설정의 잘못이라 Error를 남기고 엔진 시작이 실패한다(ERD134와 같다. UE도 모르는 클래스는 Fatal이다. 두 그룹에 든 클래스는 UE가 경고 뒤 앞 것을 쓰지만 어느 쪽인지 조용히 고르지 않는다).
-  - `cultures`의 모르는 그룹이나 쓸 수 없는 언어, 대소문자만 다른 같은 그룹의 둘째 줄은 플레이어 환경이라 Warning 뒤 그 줄만 뺀다(화면 언어를 따른다). 설정이 실행 중 바뀌면 다음 프레임 시작에 다시 맞춘다.
+  - `cultures`의 모르는 그룹이나 쓸 수 없는 언어, 대소문자만 다른 같은 그룹의 둘째 줄은 플레이어 환경이라 Warning 뒤 그 줄만 뺀다(화면 언어를 따른다). 설정이 실행 중 바뀌면 다음 프레임 시작에 다시 맞춘다. 표를 짓지 못하면 앞 언어를 두고, 그 설정 값은 다음에 설정이 바뀔 때 다시 읽는다.
   - `--culture=`가 있으면 시작 때의 `cultures`를 쓰지 않는다(UE — 언어를 덮은 단계보다 낮은 설정은 보지 않는다. `--culture=ja`로 확인할 때 음성도 `ja`다). 그 뒤 설정을 바꾸면 따른다.
   - `SetAssetGroupCulture(group, culture)`: 설정보다 먼저인 실행 중 값이다. 그 그룹의 설정 값이 바뀌면 설정 값이 된다(다른 그룹의 변경에는 남는다). 빈 값이면 화면 언어를 따른다. 다음 프레임이 아니라 바로 표를 다시 짓는다. 설정에는 저장하지 않는다(저장하려면 설정을 바꾼다). 오류: 모르는 그룹 NotFound, 태그 문법 InvalidArgument, 표에 없는 언어 Unsupported, 다른 스레드 WrongThread, 에디터 Engine·원천 모드 Unsupported. 실패하면 그대로다.
   - `AssetGroupCulture(group)`: 그 그룹이 쓰는 언어다(따로 고르지 않았으면 화면 언어, 텍스트 언어를 아직 보지 못했으면 원문 언어).

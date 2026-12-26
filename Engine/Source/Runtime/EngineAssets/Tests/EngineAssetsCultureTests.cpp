@@ -446,6 +446,11 @@ TEST(EngineAssets_GroupCulturesYieldToTheCommandLine) {
     REQUIRE(addGroup("Voice", "TestAsset") && addGroup("Bundle", "BundleAsset"));
     REQUIRE(setCulture("Voice", "en") && setCulture("Bundle", "en"));
 
+    // 초기화하지 않은 Subsystem에는 그룹이 없다.
+    EngineAssetsSubsystem idle(env.allocator);
+    CHECK(idle.SetAssetGroupCulture("Voice", "ko").Error() == ErrorCode::InvalidArgument);
+    CHECK(idle.AssetGroupCulture("Voice").Error() == ErrorCode::InvalidArgument);
+
     engine_assets_detail::AssetCultureGroups groups(env.allocator);
     REQUIRE(groups.Initialize(settings, env.types, true));
     CHECK(!groups.HasChanges());
@@ -458,8 +463,21 @@ TEST(EngineAssets_GroupCulturesYieldToTheCommandLine) {
     REQUIRE(groups.AppendTypeCultures(rows));
     REQUIRE(rows.Size() == 1);
     CHECK(rows[0].culture.View() == "ko");
+    // 쓰지 못한 설정 값은 되돌린 뒤 다시 읽는다. 앞서 확정한 직접 고른 값은 되돌리기가 건드리지
+    // 않는다.
     groups.Revert();
     CHECK(!groups.HasChanges());
+    groups.ApplySettings(settings);
+    CHECK(groups.Culture(groups.Find("Bundle")).View() == "ko");
+    groups.Commit();
+    groups.SetCulture(groups.Find("Bundle"), CultureTag::Parse("ja").Value());
+    groups.Commit();
+    groups.SetCulture(groups.Find("Voice"), CultureTag::Parse("ko").Value());
+    groups.Revert();
+    groups.ApplySettings(settings);
+    CHECK(!groups.HasChanges());
+    CHECK(groups.Culture(groups.Find("Bundle")).View() == "ja");
+    CHECK(groups.Culture(groups.Find("Voice")).IsEmpty());
 
     REQUIRE(groups.Initialize(settings, env.types, false));
     CHECK(groups.Culture(groups.Find("Voice")).View() == "en");

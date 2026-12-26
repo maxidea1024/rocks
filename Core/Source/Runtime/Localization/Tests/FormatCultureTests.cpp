@@ -109,12 +109,13 @@ TEST(FormatCulture_FormatsFollowTheFormatCulture) {
                                  FormatCultureTestContext("en", "ar-EG"),
                                  "\xD9\xA1\xD9\xAC\xD9\xA2\xD9\xA3\xD9\xA4 other"));
     // 복수형·조사가 없는 문구는 모든 표기 종류가 서식 언어를 화면 언어로 고른 것과 같다.
-    for (const Text& text : {values, dates}) {
-        auto expected = ResolveText(text, FormatCultureTestContext("ar-EG", "ar-EG"));
-        auto english = ResolveText(text, FormatCultureTestContext("en", "en"));
+    const Text* const texts[] = {&values, &dates};
+    for (const Text* text : texts) {
+        auto expected = ResolveText(*text, FormatCultureTestContext("ar-EG", "ar-EG"));
+        auto english = ResolveText(*text, FormatCultureTestContext("en", "en"));
         REQUIRE(expected && english);
-        CHECK(expected.Value().value != english.Value().value);
-        CHECK(FormatCultureTestShows(text, FormatCultureTestContext("en", "ar-EG"),
+        CHECK(expected.Value().value.View() != english.Value().value.View());
+        CHECK(FormatCultureTestShows(*text, FormatCultureTestContext("en", "ar-EG"),
                                      expected.Value().value.View()));
     }
 }
@@ -215,7 +216,7 @@ TEST(FormatCulture_RulesCombineForEveryPair) {
                 String expected(allocator);
                 mixed.FormatNumber(value, true, shown);
                 formats.FormatNumber(value, true, expected);
-                CHECK(shown == expected);
+                CHECK(shown.View() == expected.View());
             }
         }
     }

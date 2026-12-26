@@ -167,6 +167,8 @@ TEST(EngineAssets_EditorSourceStarts) {
         CHECK(!stats.contentSigned && stats.contentVersion == 0);
         CHECK(service.creates == 1 && service.destroys == 0);
         CHECK(assets->Manager().Loader().EntryCount() == 0);
+        // 원천 모드에는 언어별 판의 짝 테이블이 없어 그룹 언어를 고를 수 없다(Localization 6.5절).
+        CHECK(assets->SetAssetGroupCulture("Voice", "ko").Error() == ErrorCode::Unsupported);
         logs.Pump();
         CHECK(CapturedLogs.Count(LogLevel::Info, SourceStartedLog) == 1);
         CHECK(LoggedWith(LogLevel::Info, SourceStartedLog, disk.Root()));

@@ -146,7 +146,7 @@ struct TextCultureSettings {
 // SetCulture로 언어를 바꾼다. 데이터는 문구 allocator(TextAllocator)에 둔다.
 //
 // 스레드: Create·SetCulture·SetCultures·SetFormatCulture·Culture·OnTextRevisionChanged 등록과 알림,
-// 감시(StartWatching· NoteFileChange·ReloadChangedFiles — platform::DirectoryWatcher는 열고
+// 감시(StartWatching·NoteFileChange·ReloadChangedFiles — platform::DirectoryWatcher는 열고
 // Poll하고 닫는 스레드가 같아야 한다)와 파괴는 게임 스레드(ReloadAtConfigSync면 설정 문맥의 소유
 // 스레드)다. Acquire는 어느 스레드에서 불러도 된다(게시 중이면 이전 문맥이나 새 문맥 하나를
 // 받는다). 이미 받은 문맥은 서비스가 사라져도 유효하다.

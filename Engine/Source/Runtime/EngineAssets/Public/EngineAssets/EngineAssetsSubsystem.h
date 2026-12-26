@@ -98,7 +98,7 @@ struct EngineAssetsStats {
     // 프레임에 여럿이 바뀌어도 한 번)와 고르지 못한 횟수다(Docs/Design/Localization 6.5절
     // LZ5d4·LZ11 — 프레임 시작의 실패는 Warning 한 번씩, 앞 언어 그대로). 처음 건 언어도 바꾼
     // 횟수에 든다(원문 공급자의 en 포함 — 표는 원본 그대로여도). 에디터 Engine과 원천
-    // 모드는 걸지 않아 둘 다 0이다(LZ5d5).
+    // 모드는 걸지 않아 둘 다 0이다(LZ5d5). SetAssetGroupCulture의 실패는 돌려주는 오류로만 알린다.
     uint64 assetCultureChanges = 0;
     uint64 assetCultureFailures = 0;
 };
@@ -147,7 +147,8 @@ public:
     // CookedManifest.rman을 읽는다(ContentSigning.ko.md 7절 4). 원천 모드는 매니페스트를 읽지 않고
     // 서비스의 것을 빌리며 `asset.cooked_root`·`asset.runtime_profile`은 무시한다(설정돼 있으면
     // Info 로그). 오류: 엔진 설정 문맥 없음 InvalidArgument, 에셋 그룹 설정의 잘못(빈 이름·같은
-    // 이름·두 번 적은 타입 InvalidArgument, 모르는 타입 NotFound), 봉투가 있는데 신뢰 정보 없음
+    // 이름·두 번 적은 타입·`none`·에셋이 아닌 클래스 InvalidArgument, 모르는 타입 NotFound), 봉투가
+    // 있는데 신뢰 정보 없음
     // InvalidArgument, 봉투 검증(ContentNotTrusted / AuthenticationFailed 등), 쿠킹 루트 결정·
     // 매니페스트 읽기(없으면 NotFound)·검증(CorruptPackage 진단)·IO context 시작·scheduler 시작·
     // 준비자 만들기(서비스 CreatePreparer)·AssetManager 초기화(프로파일 다름 IncompatibleCook 등)의
