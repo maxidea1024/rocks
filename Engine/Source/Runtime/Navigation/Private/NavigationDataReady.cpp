@@ -101,7 +101,8 @@ bool NavigationWorldSubsystem::IsDataReadyAround(const Vec3d& start, const Vec3d
         return false;
     }
 
-    const usize index = SelectAgent(agent);
+    // 모르는 이름과 크기의 Warning은 이어지는 질의가 남긴다.
+    const usize index = FindAgent(agent).index;
     const NavMesh::State* state = NavMeshInternal::StateOf(navMeshes_[index]);
     if (state == nullptr || state->bounds.IsEmpty()) {
         return false;
