@@ -6,6 +6,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
 #include <Core/Hash/TypeHash.h>
+#include <Core/Math/Color.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
@@ -17,6 +18,7 @@
 #include <RenderBase/RenderNotices.h>
 #include <Texture/RenderTargetTexture.h>
 #include <WorldIntegration/Textures/PlatformTextureSource.h>
+#include <WorldIntegration/Textures/RenderTargetReads.h>
 #include <WorldIntegration/Textures/RenderTargetSource.h>
 #include <WorldIntegration/Textures/TextureRenderInfo.h>
 
@@ -95,7 +97,8 @@ public:
     uint32 Update() noexcept;
 
     // lane 소유자가 거둔 렌더 통지를 넘긴다. 캐시 handle의 ResourceReady는 Ready, ResourceFailed는
-    // Failed(오류)로 바꾸고 다른 통지는 무시한다. 바뀐 항목 수를 돌려준다.
+    // Failed(오류)로 바꾸고, ReadRenderTarget의 ReadbackReady는 결과를 받아 둔다. 다른 통지는
+    // 무시한다. 바뀐 항목 수를 돌려준다(읽기는 세지 않는다).
     uint32 HandleNotices(Span<const render::RenderNotice> notices) noexcept;
 
     // 준비가 끝난 새 판을 모두 항목으로 옮기고 그 id를 changed 뒤에 붙인다. 옛 판의 handle과
@@ -150,6 +153,51 @@ public:
     // 다시 묻는다. 쓰는 쪽도 Acquire해 두고, Release는 이 값을 실은 packet을 낸 뒤에 부른다.
     // 오류: FindRenderTargetShape의 오류, 만들지 못한 render target은 그 오류.
     Result<RenderTargetWriteTarget> WriteTarget(AssetId texture) noexcept;
+
+    // 렌더 그래프 밖에서 CPU 값을 올린다(5.3절). WriteTarget의 텍스처 mip 하나에서 region(층은
+    // region.layer)을 바꾼다. pixels는 대상과 같은 형식이고 sourceRowPitch byte 간격의 행이며 호출
+    // 뒤 버려도 된다. 앞서 부른 올리기·지우기 뒤, 다음 packet의 그래프보다 먼저 실행된다. 다 쓰면
+    // FinishRenderTargetWrite를 부른다.
+    // 오류: WriteTarget의 오류, 영역이나 크기가 틀림(CheckTextureRegion) InvalidArgument, 할당·게시
+    // 실패.
+    // 사용 예:
+    //   cache.UploadRenderTarget(targetId, 0, graphics::TextureRegion2D{0, 0, 16, 16},
+    //                            16 * sizeof(float), bytes);
+    //   cache.FinishRenderTargetWrite(targetId);
+    Result<void> UploadRenderTarget(AssetId texture, uint32 mipLevel,
+                                    const graphics::TextureRegion2D& region, uint64 sourceRowPitch,
+                                    Span<const uint8> pixels) noexcept;
+    // WriteTarget의 텍스처를 모든 mip과 층까지 color로 지운다(UE ClearRenderTarget2D). 순서는
+    // UploadRenderTarget과 같다. 오류: WriteTarget의 오류, 게시 실패.
+    Result<void> ClearRenderTarget(AssetId texture, const LinearColor& color) noexcept;
+    // 이번에 쓰기를 끝냈다고 알린다. 렌더 그래프로 쓰든 위 두 함수로 쓰든 쓴 쪽이 부른다. 내용
+    // 번호를 올려, 이 텍스처를 읽는 머티리얼이 다음 packet에서 새 내용으로 다시 그려지게
+    // 한다(그림자처럼 결과를 쥐고 있는 pass가 있다). 오류: FindRenderTargetShape의 오류.
+    Result<void> FinishRenderTargetWrite(AssetId texture) noexcept;
+    // 지금까지 나간 가장 큰 내용 번호다. 앞서 본 값과 같으면 바뀐 내용이 없다.
+    uint64 ContentEpoch() const noexcept {
+        return contentEpoch_;
+    }
+
+    // WriteTarget의 텍스처에서 이미지 한 장(mip의 배열 층, cube 면, volume 깊이 한 장)을 읽어 오는
+    // 요청이다. 번호를 주고 결과는 몇 프레임 뒤 TakeRenderTargetRead로 받는다. 같은 틱에 쓴
+    // 내용까지 보인다: 요청은 그 틱의 packet을 낸 뒤 lane에 오른다. 요청한 뒤 모양을 바꿔도 요청할
+    // 때의 텍스처를 읽는다. 오류: WriteTarget의 오류, 없는 mip이나 층 InvalidArgument, Shutdown 뒤
+    // ShuttingDown, 할당 실패. 사용 예:
+    //   auto number = cache.ReadRenderTarget(targetId);
+    //   // 프레임마다:
+    //   auto image = cache.TakeRenderTargetRead(number.Value());
+    //   if (image) { /* image.Value().pixels */ }
+    //   else if (image.Error() != ErrorCode::NotReady) { /* 읽지 못했다 */ }
+    Result<uint64> ReadRenderTarget(AssetId texture, uint32 layer = 0,
+                                    uint32 mipLevel = 0) noexcept;
+    // 결과를 가져간다(RenderTargetReadQueue::Take의 규칙 — 아직이면 NotReady).
+    Result<RenderTargetRead> TakeRenderTargetRead(uint64 number) noexcept;
+    // 가져가지 않을 읽기를 놓는다. 모르는 번호는 무시한다.
+    void CancelRenderTargetRead(uint64 number) noexcept;
+    // 쌓인 읽기를 lane에 올린다. 장면 연결이 packet을 낸 뒤에 부른다. packet을 내지 않는
+    // 호스트에서는 다음 Update가 올린다.
+    void PostRenderTargetReads() noexcept;
 
     // 쿠킹 데이터 방문 함수다(data는 방문 동안만 유효 — reader·readerContext로 bulk를 읽는다).
     using PlatformDataVisitor = void (*)(void* context, const TexturePlatformData& data,
@@ -243,6 +291,8 @@ private:
         UniquePtr<Version> next;
         // 가장 새 에셋이 render target이면 그 상태다(아니면 null).
         UniquePtr<RenderTargetState> target;
+        // 내용이 마지막으로 바뀐 번호다. 새 판으로 바뀌어도 이어진다.
+        uint64 contentRevision = 0;
     };
 
     // 놓기를 기다리는 옛 판이다.
@@ -275,8 +325,10 @@ private:
     Result<void> ReadRenderTargetAsset(const AssetLease& lease,
                                        RenderTargetAsset& out) const noexcept;
     // 읽은 에셋이 render target인 첫 판이나 새 판이다. 항목의 상태를 만들고 GPU 텍스처를 만든다.
-    void UploadRenderTarget(AssetId texture, Entry& entry, Version& version,
-                            const RenderTargetAsset& asset) noexcept;
+    void AdoptRenderTarget(AssetId texture, Entry& entry, Version& version,
+                           const RenderTargetAsset& asset) noexcept;
+    // 이번 프레임에 쓸 판이다(WriteTarget의 규칙과 오류). 나간 적이 있다고 적는다.
+    Result<Version*> WritableVersion(AssetId texture) noexcept;
     // reload의 lease가 왔으면 원하는 값에 반영한다. render target이 아니게 됐으면 보통 새 판으로
     // 돌린다.
     void ApplyReload(AssetId texture, Entry& entry) noexcept;
@@ -316,6 +368,8 @@ private:
     Array<Retired> retired_;
     // retired_의 앞에서부터 PublishNext가 알린 수다.
     uint32 reportedRetired_ = 0;
+    RenderTargetReadQueue reads_;
+    uint64 contentEpoch_ = 0;
     uint64 nextSerial_ = 1;
     bool shutDown_ = false;
 };

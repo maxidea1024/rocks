@@ -64,8 +64,8 @@ Result<void> TextureRenderCache::ReadRenderTargetAsset(const AssetLease& lease,
     return result;
 }
 
-void TextureRenderCache::UploadRenderTarget(AssetId texture, Entry& entry, Version& version,
-                                            const RenderTargetAsset& asset) noexcept {
+void TextureRenderCache::AdoptRenderTarget(AssetId texture, Entry& entry, Version& version,
+                                           const RenderTargetAsset& asset) noexcept {
     version.info.isRenderTarget = true;
     version.target = asset.desc;
     ErrorCode error = ErrorCode::None;
@@ -367,8 +367,8 @@ TextureRenderCache::FindRenderTargetShape(AssetId texture) const noexcept {
     return Result<RenderTargetShape>::Success(RenderTargetShapeOf(entry->target->desired));
 }
 
-Result<RenderTargetWriteTarget> TextureRenderCache::WriteTarget(AssetId texture) noexcept {
-    using Target = Result<RenderTargetWriteTarget>;
+Result<TextureRenderCache::Version*> TextureRenderCache::WritableVersion(AssetId texture) noexcept {
+    using Target = Result<Version*>;
     Entry* entry = entries_.Find(texture);
     if (auto checked = CheckRenderTargetEntry(entry); !checked) {
         return Target::Failure(checked.Error());
@@ -387,12 +387,21 @@ Result<RenderTargetWriteTarget> TextureRenderCache::WriteTarget(AssetId texture)
                                                                          : ErrorCode::NotReady);
     }
 
-    const TextureRenderInfo& info = version->info;
-    if (info.state == TextureRenderState::Failed) {
-        return Target::Failure(info.error);
+    if (version->info.state == TextureRenderState::Failed) {
+        return Target::Failure(version->info.error);
     }
 
     version->handedOut = true;
+    return Target::Success(version);
+}
+
+Result<RenderTargetWriteTarget> TextureRenderCache::WriteTarget(AssetId texture) noexcept {
+    auto version = WritableVersion(texture);
+    if (!version) {
+        return Result<RenderTargetWriteTarget>::Failure(version.Error());
+    }
+
+    const TextureRenderInfo& info = version.Value()->info;
     RenderTargetWriteTarget target;
     target.handle = info.handle;
     target.dimension = info.dimension;
@@ -403,8 +412,92 @@ Result<RenderTargetWriteTarget> TextureRenderCache::WriteTarget(AssetId texture)
     target.slices = info.slices;
     target.mips = info.mips;
     target.supportsStorage = info.supportsStorage;
-    target.version = version->serial;
-    return Target::Success(target);
+    target.version = version.Value()->serial;
+    return Result<RenderTargetWriteTarget>::Success(target);
+}
+
+Result<void> TextureRenderCache::UploadRenderTarget(AssetId texture, uint32 mipLevel,
+                                                    const graphics::TextureRegion2D& region,
+                                                    uint64 sourceRowPitch,
+                                                    Span<const uint8> pixels) noexcept {
+    auto version = WritableVersion(texture);
+    if (!version) {
+        return Result<void>::Failure(version.Error());
+    }
+
+    auto desc = MakeRenderTargetDeviceDesc(version.Value()->target, device_);
+    if (!desc) {
+        return Result<void>::Failure(desc.Error());
+    }
+
+    // lane에서 거절되면 부른 쪽이 알 수 없으므로 여기서 본다.
+    auto layout =
+        graphics::CheckTextureRegion(desc.Value(), mipLevel, region, sourceRowPitch, pixels.Size());
+    if (!layout) {
+        return Result<void>::Failure(layout.Error());
+    }
+
+    auto blob = render::RenderBlob::TryCopy(allocator_, pixels);
+    if (!blob) {
+        return Result<void>::Failure(blob.Error());
+    }
+
+    return lane_.UpdateTextureRegion(version.Value()->info.handle, mipLevel, region, sourceRowPitch,
+                                     Move(blob.Value()));
+}
+
+Result<void> TextureRenderCache::ClearRenderTarget(AssetId texture,
+                                                   const LinearColor& color) noexcept {
+    auto version = WritableVersion(texture);
+    if (!version) {
+        return Result<void>::Failure(version.Error());
+    }
+
+    render::RenderTargetClear clear;
+    clear.handle = version.Value()->info.handle;
+    clear.color = graphics::ClearColor{color.r, color.g, color.b, color.a};
+    return lane_.PostResource(Move(clear), &render::ClearRenderTargetOnLane);
+}
+
+Result<void> TextureRenderCache::FinishRenderTargetWrite(AssetId texture) noexcept {
+    Entry* entry = entries_.Find(texture);
+    if (auto checked = CheckRenderTargetEntry(entry); !checked) {
+        return checked;
+    }
+
+    entry->contentRevision = ++contentEpoch_;
+    return Result<void>::Success();
+}
+
+Result<uint64> TextureRenderCache::ReadRenderTarget(AssetId texture, uint32 layer,
+                                                    uint32 mipLevel) noexcept {
+    if (shutDown_) {
+        return Result<uint64>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    auto version = WritableVersion(texture);
+    if (!version) {
+        return Result<uint64>::Failure(version.Error());
+    }
+
+    auto desc = MakeRenderTargetDeviceDesc(version.Value()->target, device_);
+    if (!desc) {
+        return Result<uint64>::Failure(desc.Error());
+    }
+
+    return reads_.Request(version.Value()->info.handle, desc.Value(), mipLevel, layer);
+}
+
+Result<RenderTargetRead> TextureRenderCache::TakeRenderTargetRead(uint64 number) noexcept {
+    return reads_.Take(number);
+}
+
+void TextureRenderCache::CancelRenderTargetRead(uint64 number) noexcept {
+    reads_.Cancel(number);
+}
+
+void TextureRenderCache::PostRenderTargetReads() noexcept {
+    reads_.PostAll();
 }
 
 } // namespace rocks

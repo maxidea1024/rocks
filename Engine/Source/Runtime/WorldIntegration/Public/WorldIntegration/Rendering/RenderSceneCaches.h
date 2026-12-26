@@ -37,6 +37,8 @@ public:
     Result<void> AcquireTexture(AssetId texture) noexcept override;
     void ReleaseTexture(AssetId texture) noexcept override;
     bool FindTexture(AssetId texture, TextureRenderInfo& out) const noexcept override;
+    uint64 TextureContentEpoch() const noexcept override;
+    void PostTextureReads() noexcept override;
     Result<void> AcquireSparseVolumeTexture(AssetId svt) noexcept override;
     void ReleaseSparseVolumeTexture(AssetId svt) noexcept override;
     bool FindSparseVolumeTexture(AssetId svt,

@@ -62,4 +62,18 @@ void SetTextureSamplerOnLane(RenderLaneContext& context, TextureSamplerChange& c
     }
 }
 
+void ClearRenderTargetOnLane(RenderLaneContext& context, RenderTargetClear& clear) noexcept {
+    auto texture = context.Handles().Texture(clear.handle);
+    if (!texture) {
+        return;
+    }
+
+    if (auto cleared = context.Device().ClearRenderTexture(texture.Value(), clear.color);
+        !cleared) {
+        Log::Error(LogRenderTargetResource,
+                   "A render target could not be cleared: {Error}; its contents stay",
+                   ErrorCodeName(cleared.Error()));
+    }
+}
+
 } // namespace rocks::render

@@ -46,7 +46,20 @@ struct TextureSamplerChange {
 ROCKS_RENDERBASE_API void SetTextureSamplerOnLane(RenderLaneContext& context,
                                                   TextureSamplerChange& change) noexcept;
 
+// 내용을 지울 render target이다.
+struct RenderTargetClear {
+    RenderHandle handle;
+    graphics::ClearColor color;
+};
+
+// 렌더 lane 작업이다: clear.handle의 모든 mip과 층을 color로 지운다(Device::ClearRenderTexture).
+// 장치 텍스처가 없으면(만들지 못했거나 이미 Retire) 아무것도 하지 않는다. 장치가 거절하면 Error를
+// 남기고 내용은 그대로다.
+ROCKS_RENDERBASE_API void ClearRenderTargetOnLane(RenderLaneContext& context,
+                                                  RenderTargetClear& clear) noexcept;
+
 } // namespace rocks::render
 
 ROCKS_LANE_TRANSFERABLE(rocks::render::RenderTargetCreation);
 ROCKS_LANE_TRANSFERABLE(rocks::render::TextureSamplerChange);
+ROCKS_LANE_TRANSFERABLE(rocks::render::RenderTargetClear);

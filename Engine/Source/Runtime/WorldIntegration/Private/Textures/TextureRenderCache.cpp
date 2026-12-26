@@ -98,7 +98,7 @@ TextureRenderCache::TextureRenderCache(Allocator& allocator, AssetManager& manag
                                        render::RenderLane& lane,
                                        const graphics::Device& device) noexcept
     : allocator_(allocator), manager_(manager), lane_(lane), device_(device), entries_(allocator),
-      handles_(allocator), retired_(allocator) {
+      handles_(allocator), retired_(allocator), reads_(allocator, lane) {
 }
 
 TextureRenderCache::~TextureRenderCache() noexcept {
@@ -298,6 +298,7 @@ uint32 TextureRenderCache::Update() noexcept {
         return 0;
     }
 
+    reads_.AdvanceFrame();
     uint32 processed = 0;
     const auto advance = [this, &processed](AssetId texture, Entry& entry,
                                             Version& version) noexcept {
@@ -339,7 +340,7 @@ void TextureRenderCache::Upload(AssetId texture, Entry& entry, Version& version)
     }
 
     if (target.isRenderTarget) {
-        UploadRenderTarget(texture, entry, version, target);
+        AdoptRenderTarget(texture, entry, version, target);
         return;
     }
 
@@ -446,6 +447,8 @@ void TextureRenderCache::RetireHandle(AssetId texture, Version& version) noexcep
         return;
     }
 
+    // 놓은 handle은 읽을 수 없다. 쌓아 둔 읽기를 먼저 올린다.
+    reads_.PostReadsOf(version.info.handle);
     (void)handles_.Erase(HandleKey(version.info.handle));
     if (auto retired = lane_.Retire(version.info.handle); !retired) {
         Log::Warning(LogTextureRenderCache, "Texture {Asset} handle could not be retired: {Error}",
@@ -532,6 +535,7 @@ bool TextureRenderCache::HasReadyNext() const noexcept {
 }
 
 uint32 TextureRenderCache::HandleNotices(Span<const render::RenderNotice> notices) noexcept {
+    reads_.HandleNotices(notices);
     uint32 changed = 0;
     for (const render::RenderNotice& notice : notices) {
         if (notice.kind != render::RenderNoticeKind::ResourceReady &&
@@ -590,6 +594,7 @@ bool TextureRenderCache::Find(AssetId texture, TextureRenderInfo& out) const noe
     }
 
     out = entry->current.info;
+    out.contentRevision = entry->contentRevision;
     out.refreshing = IsRefreshing(*entry);
     out.refreshFailed =
         entry->nextFailed ||
@@ -625,6 +630,7 @@ void TextureRenderCache::Shutdown() noexcept {
     }
 
     shutDown_ = true;
+    reads_.Shutdown();
     // 모든 handle을 먼저 Retire하고, 그다음 항목을 지워 lease·티켓을 놓는다(RenderBase 6.5절).
     ReleaseRetired(RetiredCount());
     entries_.ForEach([this](const AssetId& texture, Entry& entry) noexcept {

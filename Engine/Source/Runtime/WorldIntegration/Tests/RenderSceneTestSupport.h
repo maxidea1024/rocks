@@ -121,6 +121,9 @@ struct FakeResources final : public RenderSceneResources {
         // 텍스처의 새 판을 준비하고 있거나 마지막 새 판이 실패했다.
         bool textureRefreshing = false;
         bool textureRefreshFailed = false;
+        // render target이면 참이고 내용 번호다(FinishWrite가 올린다).
+        bool isRenderTarget = false;
+        uint64 contentRevision = 0;
         // Ready 머티리얼의 첫 SVT 파라미터 값이다(Renderer 47.5g절 6).
         AssetId firstVolume{};
     };
@@ -251,8 +254,25 @@ struct FakeResources final : public RenderSceneResources {
         out.lightProfile = entry->lightProfile;
         out.lightProfileBrightness = entry->lightProfileBrightness;
         out.lightProfileTextureMultiplier = entry->lightProfileTextureMultiplier;
+        out.isRenderTarget = entry->isRenderTarget;
+        out.contentRevision = entry->contentRevision;
         out.handle.slot = TextureSlot(texture);
         return true;
+    }
+
+    uint64 TextureContentEpoch() const noexcept override {
+        return contentEpoch;
+    }
+
+    void PostTextureReads() noexcept override {
+        ++textureReadPosts;
+    }
+
+    // render target의 쓰기를 끝낸 것처럼 내용 번호를 올린다.
+    void FinishWrite(AssetId texture) noexcept {
+        Entry& entry = Ensure(texture);
+        entry.isRenderTarget = true;
+        entry.contentRevision = ++contentEpoch;
     }
 
     Result<void> AcquireSparseVolumeTexture(AssetId svt) noexcept override {
@@ -346,6 +366,9 @@ struct FakeResources final : public RenderSceneResources {
         return moved;
     }
 
+    uint64 contentEpoch = 0;
+    // PostTextureReads가 불린 수다.
+    uint32 textureReadPosts = 0;
     static constexpr usize MaxListed = 4;
     AssetId listedTextures[MaxListed] = {};
     AssetId listedVolumes[MaxListed] = {};

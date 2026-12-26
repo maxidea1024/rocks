@@ -82,6 +82,14 @@ public:
         return false;
     }
 
+    // 텍스처가 없으므로 바뀌는 내용도 읽을 것도 없다.
+    rocks::uint64 TextureContentEpoch() const noexcept override {
+        return 0;
+    }
+
+    void PostTextureReads() noexcept override {
+    }
+
     rocks::Result<void> AcquireSparseVolumeTexture(rocks::AssetId svt) noexcept override {
         (void)svt;
         return rocks::Result<void>::Failure(rocks::ErrorCode::NotFound);

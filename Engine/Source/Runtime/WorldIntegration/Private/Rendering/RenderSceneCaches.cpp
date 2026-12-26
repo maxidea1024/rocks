@@ -62,6 +62,14 @@ bool RenderSceneCaches::FindTexture(AssetId texture, TextureRenderInfo& out) con
     return textures_.Find(texture, out);
 }
 
+uint64 RenderSceneCaches::TextureContentEpoch() const noexcept {
+    return textures_.ContentEpoch();
+}
+
+void RenderSceneCaches::PostTextureReads() noexcept {
+    textures_.PostRenderTargetReads();
+}
+
 Result<void> RenderSceneCaches::AcquireSparseVolumeTexture(AssetId svt) noexcept {
     return sparseVolumeTextures_.Acquire(svt);
 }

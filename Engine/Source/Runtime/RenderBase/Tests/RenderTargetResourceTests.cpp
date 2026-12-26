@@ -105,6 +105,25 @@ TEST(RenderBase_RenderTargetCreatesAndClears) {
     REQUIRE(rig.lane.Retire(rig.handle));
 }
 
+// 있는 render target을 다시 지운다. 장치가 거절하거나 장치 텍스처가 없으면 통지 없이 끝난다.
+TEST(RenderBase_RenderTargetClearOnLane) {
+    TargetLaneRig rig;
+    REQUIRE(rig.ready && rig.Create());
+    const auto clear = [&rig](float red) noexcept {
+        RenderTargetClear value;
+        value.handle = rig.handle;
+        value.color = graphics::ClearColor{red, 0.0f, 0.0f, 0.0f};
+        return rig.lane.PostResource(Move(value), &ClearRenderTargetOnLane).IsOk() && rig.Finish();
+    };
+    REQUIRE(clear(0.75f));
+    CHECK(rig.CountOps(RecordingDevice::Op::ClearRenderTexture) == 2);
+    CHECK(rig.device.LastRenderTextureClear().r == 0.75f);
+    REQUIRE(rig.lane.Retire(rig.handle));
+    REQUIRE(clear(0.25f));
+    CHECK(rig.CountOps(RecordingDevice::Op::ClearRenderTexture) == 2);
+    CHECK(rig.CountNotices(RenderNoticeKind::ResourceFailed) == 0);
+}
+
 // 기록 장치의 ClearRenderTexture는 실제 장치와 같은 것을 거부한다.
 TEST(RenderBase_RecordingDeviceClearRules) {
     SystemAllocator allocator;

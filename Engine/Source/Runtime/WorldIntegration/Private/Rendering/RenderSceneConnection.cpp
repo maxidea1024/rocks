@@ -1078,6 +1078,7 @@ RenderSceneConnection::FillSparseVolumeIds(FrameArena& arena, const SceneMateria
 }
 
 void RenderSceneConnection::ClearInFlight() noexcept {
+    contentEpochCarried_ = false;
     meshes_.ForEach(
         [](const RenderMeshKey&, Shared& shared) noexcept { shared.addInFlight = false; });
     materials_.ForEach([](const SceneMaterialRef&, Shared& shared) noexcept {
@@ -1660,6 +1661,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
                                                  ? materialAddArray.Value()[material++]
                                                  : materialReplaceArray.Value()[replace++];
             add = render::RenderMaterialAdd{render::RenderMaterialId{shared.slot}, *info.desc};
+            CarryTextureContent(info, shared, add.desc);
             if (filled) {
                 filled = CopyTextures(arena, add.desc);
             }
@@ -1984,10 +1986,22 @@ Result<Span<const render::RenderMaterialUpdate>>
 RenderSceneConnection::BuildMaterialUpdates(FrameArena& arena) noexcept {
     using Built = Result<Span<const render::RenderMaterialUpdate>>;
     usize count = 0;
+    contentEpochInFlight_ = resources_.TextureContentEpoch();
+    const bool contentChanged = contentEpochInFlight_ != contentEpochSent_;
     materials_.ForEach([&](const SceneMaterialRef& ref, Shared& shared) noexcept {
         // 통째 교체를 기다리면 렌더러의 파라미터 테이블이 새 값과 맞지 않는다. 교체가 값도 싣는다.
-        shared.updateInFlight = ref.IsRuntime() && shared.added && !shared.replaceNeeded &&
-                                runtimeMaterials_.HasUnsentValues(ref.runtime);
+        const bool updatable = shared.added && !shared.replaceNeeded;
+        shared.updateInFlight =
+            updatable && ref.IsRuntime() && runtimeMaterials_.HasUnsentValues(ref.runtime);
+        // 다시 만들지 못한 런타임 사본은 만들어진 뒤 값과 함께 실린다.
+        if (updatable && !shared.updateInFlight && contentChanged && shared.readsRenderTarget &&
+            !(ref.IsRuntime() && runtimeMaterials_.IsRebuildPending(ref.runtime))) {
+            MaterialRenderInfo info;
+            bool reads = false;
+            shared.updateInFlight = FindMaterial(ref, info) && info.desc != nullptr &&
+                                    TextureContentOf(info, reads) != shared.contentSent;
+        }
+
         count += shared.updateInFlight ? 1u : 0u;
     });
     auto updates = arena.TryNewArray<render::RenderMaterialUpdate>(count);
@@ -1997,15 +2011,20 @@ RenderSceneConnection::BuildMaterialUpdates(FrameArena& arena) noexcept {
 
     usize written = 0;
     Result<void> filled = Result<void>::Success();
-    materials_.ForEach([&](const SceneMaterialRef& ref, const Shared& shared) noexcept {
+    materials_.ForEach([&](const SceneMaterialRef& ref, Shared& shared) noexcept {
         MaterialRenderInfo info;
         if (!filled || !shared.updateInFlight || !FindMaterial(ref, info)) {
             return;
         }
 
-        // profile·SVT id는 추가 때 잡은 목록 그대로다(추가와 같은 채우기로 수를 맞춘다).
         render::RenderMaterialDesc desc = *info.desc;
-        filled = FillProfileIds(arena, ref, desc);
+        CarryTextureContent(info, shared, desc);
+        filled = CopyTextures(arena, desc);
+        // profile·SVT id는 추가 때 잡은 목록 그대로다(추가와 같은 채우기로 수를 맞춘다).
+        if (filled) {
+            filled = FillProfileIds(arena, ref, desc);
+        }
+
         if (filled) {
             filled = FillSparseVolumeIds(arena, ref, desc);
         }
@@ -2030,8 +2049,32 @@ RenderSceneConnection::BuildMaterialUpdates(FrameArena& arena) noexcept {
         return Built::Failure(filled.Error());
     }
 
+    contentEpochCarried_ = true;
     return Built::Success(
         Span<const render::RenderMaterialUpdate>(updates.Value().Data(), written));
+}
+
+uint64 RenderSceneConnection::TextureContentOf(const MaterialRenderInfo& info,
+                                               bool& readsRenderTarget) const noexcept {
+    uint64 newest = 0;
+    readsRenderTarget = false;
+    for (const AssetId texture : info.textureAssets) {
+        TextureRenderInfo shown;
+        if (!texture.IsNull() && resources_.FindTexture(texture, shown) && shown.isRenderTarget) {
+            readsRenderTarget = true;
+            newest = shown.contentRevision > newest ? shown.contentRevision : newest;
+        }
+    }
+
+    return newest;
+}
+
+void RenderSceneConnection::CarryTextureContent(const MaterialRenderInfo& info, Shared& shared,
+                                                render::RenderMaterialDesc& desc) const noexcept {
+    shared.contentInFlight = TextureContentOf(info, shared.readsRenderTarget);
+    // 삽입 텍스처의 번호와 더한다. 둘 다 줄지 않으므로 어느 쪽이 바뀌어도 값이 달라진다(텍스처를
+    // 바꿔 끼워 줄어드는 때는 텍스처 id가 다르다).
+    desc.textureContentRevision += shared.contentInFlight;
 }
 
 bool RenderSceneConnection::HasPendingAssets() const noexcept {
@@ -2068,6 +2111,14 @@ bool RenderSceneConnection::IsMaterialSendable(const SceneMaterialRef& material)
 
 void RenderSceneConnection::Commit(bool accepted) noexcept {
     buildOpen_ = false;
+    // 이 틱의 packet이 lane에 있다. 이제 읽기를 올려야 그 packet의 그래프가 쓴 내용까지 읽는다.
+    // 아래 마커보다 먼저라 옛 판을 읽는 요청도 그 텍스처를 놓기 전에 돈다.
+    resources_.PostTextureReads();
+    if (accepted && contentEpochCarried_) {
+        contentEpochSent_ = contentEpochInFlight_;
+    }
+
+    contentEpochCarried_ = false;
     for (RenderSceneSubsystem* world : worlds_) {
         world->Commit(accepted);
     }
@@ -2086,6 +2137,10 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
         if (accepted && ref.IsRuntime() &&
             (shared.addInFlight || shared.updateInFlight || shared.replaceInFlight)) {
             runtimeMaterials_.MarkSent(ref.runtime);
+        }
+
+        if (accepted && (shared.addInFlight || shared.updateInFlight || shared.replaceInFlight)) {
+            shared.contentSent = shared.contentInFlight;
         }
 
         shared.added = shared.added || (accepted && shared.addInFlight);

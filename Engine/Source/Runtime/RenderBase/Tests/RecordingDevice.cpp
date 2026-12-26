@@ -256,6 +256,10 @@ Result<ReadbackRequest> RecordingDevice::RequestReadback(TextureHandle target, u
                                                            : ErrorCode::StaleHandle);
     }
 
+    if (readbackError_ != ErrorCode::None) {
+        return Result<ReadbackRequest>::Failure(readbackError_);
+    }
+
     // 앞서 기록한 staging 업로드도 이 제출의 fence 뒤에 돌아간다.
     Record(Op::RequestReadback);
     lastReadbackMip_ = mipLevel;

@@ -67,6 +67,9 @@ struct TextureRenderInfo {
     bool isRenderTarget = false;
     // render target이고 compute가 쓸 수 있다(에셋의 supportsStorage).
     bool supportsStorage = false;
+    // render target의 내용이 바뀐 번호다(TextureRenderCache::FinishRenderTargetWrite — 쓴 적이
+    // 없으면 0). 캐시 하나에서 하나씩 오르는 번호라 큰 쪽이 나중에 쓴 것이다.
+    uint64 contentRevision = 0;
     // 에셋이 다시 저장되어 새 판을 준비하고 있다(이 값은 아직 옛 판이다 — Docs/Design/RocksStrata
     // 49.3절). 도구 창이 "준비 중"을 보이는 데 쓰고, 머티리얼은 텍스처가 바뀔 때까지 기다린다.
     // 실행 중에 render target의 모양만 바꾸는 동안은 거짓이다(옛 텍스처로 그려도 옳다).

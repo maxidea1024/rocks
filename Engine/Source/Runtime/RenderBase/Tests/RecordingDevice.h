@@ -503,6 +503,11 @@ public:
         readbackFill_ = value;
     }
 
+    // None이 아니면 RequestReadback이 이 오류로 실패한다(장치 손실 경로 시험).
+    void SetReadbackError(ErrorCode error) noexcept {
+        readbackError_ = error;
+    }
+
     graphics::GpuFencePoint LastSubmittedFence(
         graphics::QueueKind queue = graphics::QueueKind::Graphics) const noexcept override;
     Result<void> QueueWait(graphics::QueueKind queue,
@@ -957,6 +962,7 @@ private:
     CpuStaging stagingSource_;
     graphics::StagingPool staging_;
     uint8 readbackFill_ = 0;
+    ErrorCode readbackError_ = ErrorCode::None;
     graphics::ClearColor lastClear_{};
     ErrorCode clearRenderTextureError_ = ErrorCode::None;
     graphics::SamplerDesc lastSampler_{};

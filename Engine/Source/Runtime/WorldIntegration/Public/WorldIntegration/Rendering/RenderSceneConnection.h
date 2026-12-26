@@ -378,8 +378,14 @@ private:
         bool replaceNeeded = false;
         // 이번 BuildFrame에 교체를 실었다.
         bool replaceInFlight = false;
-        // 이번 BuildFrame에 런타임 머티리얼 값 교체를 실었다.
+        // 이번 BuildFrame에 머티리얼 값 교체를 실었다(런타임 머티리얼의 새 값, render target의 새
+        // 내용).
         bool updateInFlight = false;
+        // 머티리얼이 render target을 읽는다(마지막으로 실은 텍스처 기준).
+        bool readsRenderTarget = false;
+        // 렌더러가 받은, 그리고 이번 BuildFrame에 실은 render target 내용 번호다.
+        uint64 contentSent = 0;
+        uint64 contentInFlight = 0;
         // 라이트맵 atlas의 새 판을 그릴 수 없다고 알렸다(그릴 수 있게 되면 지운다).
         bool replaceFailureReported = false;
         // 기록한 profile·SVT 목록이 지난 판의 것이다(새 목록을 잡으면 지운다).
@@ -529,7 +535,7 @@ private:
     // 텍스처의 새 판을 받은 material의 toon 패턴을 그 profile의 보내는 값에 옮긴다(나머지 값은
     // 그대로 — 다른 머티리얼이 먼저 가져온 새 값을 옛 값으로 덮지 않는다).
     void RefreshToonPatterns(AssetId material) noexcept;
-    // 머티리얼 추가 desc 복사본의 텍스처 테이블을 arena로 옮긴다.
+    // 머티리얼 추가·갱신 desc 복사본의 텍스처 테이블을 arena로 옮긴다.
     static Result<void> CopyTextures(FrameArena& arena, render::RenderMaterialDesc& desc) noexcept;
     // 기록한 profile의 연결 id 테이블(arena)과 override id다(기록이 null이면 비어 있다).
     template <class Id, class Value>
@@ -552,10 +558,16 @@ private:
     // 머티리얼 추가 desc 복사본에 기록한 SVT의 연결 id를 채운다(arena — 실을 수 없는 칸은 null).
     Result<void> FillSparseVolumeIds(FrameArena& arena, const SceneMaterialRef& material,
                                      render::RenderMaterialDesc& desc) const noexcept;
-    // 렌더러가 가진 런타임 머티리얼 가운데 값이 바뀐 것의 값 교체를 arena에 만든다(updateInFlight를
-    // 세운다). 오류: arena 할당 실패.
+    // 렌더러가 가진 머티리얼 가운데 값이 바뀐 런타임 머티리얼과, 읽는 render target의 내용이 바뀐
+    // 머티리얼의 값 교체를 arena에 만든다(updateInFlight를 세운다). 오류: arena 할당 실패.
     Result<Span<const render::RenderMaterialUpdate>>
     BuildMaterialUpdates(FrameArena& arena) noexcept;
+    // 머티리얼이 읽는 render target의 내용 번호 가운데 가장 큰 것이다(없으면 0).
+    uint64 TextureContentOf(const MaterialRenderInfo& info, bool& readsRenderTarget) const noexcept;
+    // desc에 render target의 내용 번호를 싣고 shared에 적는다(Commit이 받아들여지면 contentSent가
+    // 된다).
+    void CarryTextureContent(const MaterialRenderInfo& info, Shared& shared,
+                             render::RenderMaterialDesc& desc) const noexcept;
     // 이번 BuildFrame에 실은 메시·SVT 추가의 소스 참조를 더한다(BuildFrame 성공 직전 — 제출 전).
     void NoteStreamedAddsSent() noexcept;
     // --- 새 판(Docs/Design/RocksStrata 49.4절) ---
@@ -621,6 +633,11 @@ private:
     bool shaderFatalReported_ = false;
     const render::EngineShaderHost* shaderHost_ = nullptr;
     bool buildOpen_ = false;
+    // 렌더러에 다 전한 내용 번호와, 이번 BuildFrame이 전하는 번호다. 갱신을 싣지 않은
+    // BuildFrame(관리용 packet)이면 contentEpochCarried_가 거짓이다.
+    uint64 contentEpochSent_ = 0;
+    uint64 contentEpochInFlight_ = 0;
+    bool contentEpochCarried_ = false;
     bool highQualityLightmaps_ = true;
     bool staticLighting_ = true;
     uint32 notReadyFrames_ = 0;
