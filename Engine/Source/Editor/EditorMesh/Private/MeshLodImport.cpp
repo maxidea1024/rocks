@@ -640,7 +640,6 @@ void MeshLodImport::Run(uint32 lod, StringView path) noexcept {
         auto name = Path::BaseFileName(path);
         progress.EnterItem(name ? name.Value() : path);
         outcome = Perform(lod, path);
-        progress.FinishItem();
     }
 
     if (!outcome.reason.IsEmpty()) {

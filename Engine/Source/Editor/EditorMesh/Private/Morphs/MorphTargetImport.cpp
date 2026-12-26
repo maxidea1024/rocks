@@ -356,7 +356,6 @@ void MorphTargetImport::Run(Name target, StringView path) noexcept {
         ImportProgress progress(ImportProgressKind::Import, 1, 0, progressWarned_);
         progress.EnterItem(name.View());
         done = Perform(name.View(), path, reason);
-        progress.FinishItem();
     }
 
     if (!done) {
