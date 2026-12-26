@@ -1,6 +1,6 @@
 # 애니메이션 예산
 
-기준일: 2026-12-27, 개정 1. 상태: 설계.
+기준일: 2026-12-27, 개정 2. 상태: BG1 구현.
 
 화면에 캐릭터가 많을 때 pose 계산에 쓰는 시간을 정한 값 안에 묶는다. 중요한 캐릭터는 매 프레임 계산하고, 덜 중요한 캐릭터는 몇 프레임에 한 번 계산하면서 그 사이를 보간하거나 그대로 둔다. UE `AnimationBudgetAllocator` 플러그인에 해당한다. [컴포넌트 카탈로그](ComponentCatalog/09-Plugins.ko.md)의 선행 CR44와 묶음 CM22의 `BudgetedSkeletalMeshComponent`를 정한다.
 
@@ -31,7 +31,7 @@
 | `IAnimationBudgetAllocator`, `FAnimationBudgetAllocator` | `AnimationBudgetSubsystem` |
 | `FAnimationBudgetAllocatorParameters` | `AnimationBudgetParameters` |
 | `FAnimBudgetAllocatorComponentData` | `AnimationBudgetEntry` |
-| `CalculateWorkDistributionAndQueue`의 계산 | `PlanAnimationBudget`(2.2절) |
+| `CalculateWorkDistributionAndQueue`의 계산 | `AnimationBudgetPlanner`(2.2절) |
 | `SetComponentSignificance(significance, bNeverSkip, bTickEvenIfNotRendered, bAllowReducedWork, bForceInterpolate)` | `SetBudgetPriority(AnimationBudgetPriority)` |
 | `OnReduceWork` | `workReductionChanged` |
 | `OnCalculateSignificance`(전역 delegate) | `AnimationBudgetSubsystem::SetSignificanceFunction` |
@@ -47,7 +47,7 @@
 |---|---|---|
 | BGD1 | 간격이 길어도 애니메이션의 시간은 매 프레임 진행하고, pose 계산과 skinning만 건너뛴다 | UE는 건너뛴 프레임의 시간을 모았다가 한꺼번에 진행한다. 그래서 이벤트가 늦고, root motion은 비율로 나눠 흘려야 하고, 건너뛰는 사이에 시작한 montage가 시작하기 전의 시간까지 받는다. Rocks는 시간 진행과 pose 계산이 이미 나뉘어 있고 진행은 싸다. 얼마나 싼지는 BG4에서 잰다(5.2절) |
 | BGD2 | 컴포넌트의 Tick 등록을 끄지 않는다. Tick 안에서 이번 프레임의 할 일만 바꾼다 | 등록을 껐다 켜면 천의 보조 Tick도 풀렸다 다시 걸리고, 게임이 끈 것과 구별할 수 없다 |
-| BGD3 | 배분 계산은 World를 모르는 순수 함수다 | UE 식을 옮긴 시험용 함수와 바로 견줄 수 있다 |
+| BGD3 | 배분 계산은 World를 모르는 클래스다. 같은 차례로 같은 입력을 주면 결과가 같다 | UE 식을 옮긴 시험용 함수와 바로 견줄 수 있다 |
 | BGD4 | 한 컴포넌트의 비용은 마지막으로 pose를 계산한 Tick의 시간이다 | UE는 마지막 Tick의 시간이라, 보간만 한 프레임이 섞이면 평균이 떨어지고 예산이 남는 것으로 보인다 |
 | BGD5 | 새로 등록한 컴포넌트는 첫 계산 뒤 바로 정한 간격을 쓴다 | UE는 30프레임 동안 매 프레임 계산한다. 적 200명이 한꺼번에 나타나면 그동안 예산을 지키지 못한다 |
 | BGD6 | 화면에 있는지는 게임 쪽 시점(`PlayerSceneView::MightSee`)으로 정한다. 물체에 가린 것은 화면에 있는 것으로 본다 | 렌더러의 가려짐 결과를 게임으로 되돌리지 않기로 했다(UiToolkit 53.11절 15항과 같다). 상자를 여유 거리만큼 키워, 화면 바로 밖에 있는 캐릭터의 그림자가 멈춘 채 보이는 일을 줄인다 |
@@ -103,8 +103,9 @@ maxRate = min(ceil(max(1, wait / max(left, 1)) × 2), maxSkipRate)
 | 건너뛰기 | 나머지 | 2에서 `maxRate`까지 차례에 비례 | 그대로 둔다 |
 
 - 예산이 넉넉하면(`B ≥ n`) 모두 매 프레임 계산한다. 조금 넘으면 뒤쪽부터 보간하고, 많이 넘으면 뒤쪽부터 건너뛴다.
-- 간격은 pose를 계산한 프레임에만 바꾼다. 보간하는 도중에 바꾸면 pose가 튄다. 한 번 바꾸면 `stateChangeFrames`(여유가 있으면 4, 압박이 커질수록 이 값에 가까워진다) 동안 다시 바꾸지 않는다. 재는 시간이 프레임마다 흔들리기 때문이다. 매 프레임 묶음에 든 것은 바로 1로 바꾼다.
-- 계산할 프레임은 `(프레임 번호 + 컴포넌트의 어긋남) % 간격 == 0`이다. 어긋남을 등록할 때마다 1씩 늘려 계산이 한 프레임에 몰리지 않게 한다.
+- 간격과 보간할지는 pose를 계산한 프레임에만 함께 바꾼다. 보간하는 도중에 바꾸면 pose가 튄다. 한 번 바꾸면 `stateChangeFrames`(여유가 있으면 4, 압박이 커질수록 이 값에 가까워진다) 동안 다시 바꾸지 않는다. 재는 시간이 프레임마다 흔들리기 때문이다. 매 프레임 묶음에 든 것은 바로 1로 바꾼다.
+- 계산할 프레임은 `(프레임 번호 + 컴포넌트의 어긋남) % 간격 == 0`이다. 어긋남을 등록할 때마다 1씩 늘려 계산이 한 프레임에 몰리지 않게 한다. 바로 계산해야 해서 이 차례를 벗어난 프레임이 있어도 어긋남은 바꾸지 않는다. UE는 그 프레임이 차례가 되게 어긋남을 고쳐서, 카메라가 바뀌어 300개가 한꺼번에 보이면 그 뒤로도 300개가 늘 같은 프레임에 계산된다.
+- 간격은 배분이 정한 상한(`interpolationMaxRate`, `maxRate`)과 `maxSkipRate`를 넘지 않는다. UE는 소수를 버리는 과정에서 하나 넘을 때가 있다.
 - `neverSkip`인 것이 예산보다 많으면 예산을 넘는다. 숫자가 아니라 게임이 정한 뜻을 지킨다(UE와 같다).
 - 비용은 이번 프레임에 pose를 계산한 컴포넌트의 것만 바뀐다. 한 번도 재지 않은 컴포넌트는 `initialWorkUnitMs`다.
 - 부드럽게 하는 식은 UE `FInterpTo`(`지금 + (목표 − 지금) × clamp(시간 × 속도, 0, 1)`)와 같다.
@@ -117,8 +118,10 @@ maxRate = min(ceil(max(1, wait / max(left, 1)) × 2), maxSkipRate)
 | `reducedWorkPressure`보다 큼 | 매 프레임 묶음이 아닌 것 가운데 덜 중요한 것부터 줄인다 |
 | `emergencyPressure` 이상 | `allowReducedWork`가 거짓인 것도 줄인다. `neverSkip`은 줄이지 않는다 |
 
+- 압박은 `2 × max(emergencyPressure, aggressivePressure + 2)`를 넘지 않게 자른다. 이보다 커도 하는 일은 같고, 예산이 0이면(바깥에서 다 씀) UE의 값은 무한대가 되어 다시 내려오지 않는다.
+- 급하게 줄이는 상태는 `emergencyPressure`에서 시작해 `emergencyPressure − reducedWorkHysteresis`보다 작아지면 끝난다.
 - 한 번에 바꾸는 수는 1에서 `reducedWorkMaxPerStep`까지, 바꾸는 사이의 프레임은 `reducedWorkMaxFrames`에서 `reducedWorkMinFrames`까지다. 압박이 `aggressivePressure`를 넘은 만큼 더 많이, 더 자주 바꾼다.
-- `allowReducedWork`가 거짓으로 바뀐 컴포넌트는 압박과 상관없이 바로 되돌린다. `emergencyPressure`로 줄인 동안은 예외다. UE는 급할 때 줄인 것을 다음 프레임에 이 규칙으로 되돌려서, 줄이기와 되돌리기를 되풀이한다.
+- 게임이 `allowReducedWork`를 거짓으로, 또는 `neverSkip`을 참으로 바꾼 컴포넌트는 압박과 상관없이 바로 되돌린다. 급해서 줄인 `allowReducedWork`가 거짓인 컴포넌트는 급한 상태가 끝난 뒤 다른 것보다 먼저, 위의 빠르기로 하나씩 되돌린다. UE는 급할 때 줄인 것을 다음 프레임에 바로 되돌려서, 줄이기와 되돌리기를 되풀이한다.
 
 ### 2.3 화면 밖
 
@@ -127,10 +130,12 @@ maxRate = min(ceil(max(1, wait / max(left, 1)) × 2), maxSkipRate)
 | 상태 | 하는 일 |
 |---|---|
 | 화면에 있음 | 2.2절의 배분에 넣는다 |
-| 화면 밖, `updateOffScreen`이고 중요도 > 0 | 이런 것들 가운데 중요한 차례로 `maxOffScreenComponents`개만 배분에 넣는다. 보간하지 않는다. `allowReducedWork`면 일을 줄인다 |
+| 화면 밖, `updateOffScreen`이고 중요도 > 0 | 이런 것들 가운데 중요한 차례로 `maxOffScreenComponents`개만 배분에 넣는다. 보간하지 않는다. 넣지 못한 것까지 모두 `allowReducedWork`면 일을 줄인다 |
 | 그 밖의 화면 밖 | pose를 계산하지 않는다. 시간은 `visibilityBasedPoseTick`이 정한 대로 진행한다(AnimationComposition 8.4절). `AlwaysTickPoseAndRefreshBones`면 계산이 필요하다는 뜻이므로 화면에 있는 것처럼 배분에 넣는다 |
 
 - 이 판정은 `SkinnedMeshComponent::IsPoseVisible()`에도 들어간다. 예산을 쓰는 컴포넌트는 화면 밖에서 `visibilityBasedPoseTick`의 표를 따르게 된다.
+- 화면 밖이라서 줄인 일은 화면에 다시 들어온 프레임에 되돌린다. 압박이 `reducedWorkPressure`보다 크면 줄인 채로 둔다. UE는 압박이 낮아도 20프레임에 하나씩 되돌려서, 돌아본 캐릭터에 그림자가 한참 없다.
+- leader pose로 묶인 것은 하나라도 화면에 있으면 모두 화면에 있는 것으로 본다. 몸을 숨기고 옷만 그리는 캐릭터에서 몸의 pose가 필요하다.
 - 화면에 다시 들어온 프레임에는 간격과 상관없이 바로 계산하고, 보간하지 않는다. 숨어 있던 동안의 오래된 pose에서 움직이는 것이 보이면 안 된다.
 - UE의 기본 `VisibilityBasedAnimTickOption`은 `AlwaysTickPose`이고 이때 그래프만 갱신한다. UE의 배분기는 `AlwaysTickPose`도 화면에 있는 것처럼 배분에 넣는다. Rocks는 이 값에서 pose를 계산하지 않으므로 넣지 않는다.
 - `BudgetedSkeletalMeshComponent`의 `visibilityBasedPoseTick` 기본값은 `OnlyTickAnimationCompositionsWhenNotRendered`다. 상속한 기본값(`AlwaysTickPoseAndRefreshBones`)이면 화면 밖을 거르는 일이 아예 없다.
@@ -152,7 +157,7 @@ struct PoseUpdateStep {
 void SetPoseUpdateStep(const PoseUpdateStep& step) noexcept;
 ```
 
-간격이 `N`이고 계산한 뒤 `k`프레임이 지났으면(계산한 프레임이 0) `blend = 1 / (N − k)`다. 계산한 프레임부터 조금씩 옮겨서 다음 계산 바로 앞 프레임에 그 pose에 닿는다. 그래서 보간하는 메시는 최대 `N − 1`프레임 늦게 보인다(UE와 같다).
+다음에 계산할 프레임까지 `r`프레임이 남았으면(계산한 프레임에는 간격과 같다) `blend = 1 / r`이다. 계산한 프레임부터 조금씩 옮겨서 다음 계산 바로 앞 프레임에 그 pose에 닿는다. 그래서 간격이 `N`이면 최대 `N − 1`프레임 늦게 보인다(UE와 같다).
 
 - 보간은 component 공간의 본 변환과 커브(morph)에 한다. 회전은 짧은 쪽으로 돈다. 다시 계산하지 않으므로 FK를 거치지 않는다.
 - 보간한 프레임에도 skinning을 갱신하고, 물리 body와 소켓에 붙은 자식을 옮기고, pose가 확정됐다고 알린다. 건너뛴 프레임에는 모두 하지 않는다.
@@ -278,4 +283,5 @@ Development 빌드에서 본 70개인 메시 300개와 1,000개로 잰다. 표�
 
 ## 변경 이력
 
+- 개정 2(2026-12-27): BG1을 쓰면서 정했다. 보간 비율은 남은 프레임으로 정하고, 어긋남을 바꾸지 않고, 압박을 자르고, 급한 상태에 여유를 두고, 화면 밖이라 줄인 일은 돌아올 때 되돌린다.
 - 개정 1(2026-12-27): 처음 썼다. UE 5.8 `AnimationBudgetAllocator`와 스켈레탈 메시의 외부 갱신 제어를 대조했다.
