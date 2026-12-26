@@ -10,11 +10,13 @@
 #include "/Engine/Private/RayTracing/RayMaterialCommon.rsh"
 #include "/Engine/Private/RayTracing/RayHitRecord.rsh"
 #include "/Engine/Private/RayTracing/RaySurface.rsh"
+#include "/Engine/Private/RayTracing/RaySurfaceTransparency.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
 #if defined(MATERIAL_LAYERED_CLOSURES)
 #include "/Engine/Private/Layered/LayeredClosurePlacement.rsh"
 #include "/Engine/Private/Layered/LayeredClosureSurface.rsh"
 #endif
+#include "/Engine/Private/RayTracing/RayMaterialTransparency.rsh"
 
 // 광선 번호마다의 표면이다.
 RWByteAddressBuffer raySurfacesOutput;
@@ -78,7 +80,7 @@ MaterialInputs RayHitInputs(VertexInputVaryings varyings, uint corner, RayHitRec
 
 #if defined(MATERIAL_LAYERED_CLOSURES)
 // closure의 무게 합이다. 무게는 광선 방향에서 본 것이다.
-void EvaluateRayHitMaterial(MaterialInputs inputs, inout RaySurface surface) {
+RayMaterialTransparency EvaluateRayHitMaterial(MaterialInputs inputs, inout RaySurface surface) {
     LayeredMaterialClosures closures = (LayeredMaterialClosures)0;
     closures.ambientOcclusion = 1.0;
     EvaluateMaterialLayeredClosures(inputs, closures);
@@ -120,9 +122,14 @@ void EvaluateRayHitMaterial(MaterialInputs inputs, inout RaySurface surface) {
 
     surface.roughness = total > 0.0 ? roughness / total : 1.0;
     surface.normal = dot(normal, normal) > 1.0e-8 ? normalize(normal) : inputs.pixelNormal;
+#if RAY_MATERIAL_TRANSLUCENT
+    return LayeredRayMaterialTransparency(inputs, placed.root);
+#else
+    return OpaqueRayMaterial();
+#endif
 }
 #else
-void EvaluateRayHitMaterial(MaterialInputs inputs, inout RaySurface surface) {
+RayMaterialTransparency EvaluateRayHitMaterial(MaterialInputs inputs, inout RaySurface surface) {
     const SurfaceAttributes attributes = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
     const ShadingParameters shading = MakeShadingParameters(attributes);
     const bool transmits = attributes.shadingModel == ShadingModelSubsurface ||
@@ -136,10 +143,15 @@ void EvaluateRayHitMaterial(MaterialInputs inputs, inout RaySurface surface) {
     surface.emissive = max(attributes.emissive, float3(0.0, 0.0, 0.0));
     surface.opacity = transmits ? saturate(attributes.opacity) : 1.0;
     surface.normal = inputs.pixelNormal;
+#if RAY_MATERIAL_TRANSLUCENT
+    return EvaluateRayMaterialTransparency(inputs, attributes, shading.f0);
+#else
+    return OpaqueRayMaterial();
+#endif
 }
 #endif
 
-RaySurface EvaluateRayHit(uint4 source, RayHitRecord hit, uint slot) {
+RaySurface EvaluateRayHit(uint4 source, RayHitRecord hit, uint slot, out RaySurfaceTransparency behind) {
 #if VERTEX_INPUT_TERRAIN
     RayTerrainLodBias = LoadRayMeshTerrainLodBias();
 #endif
@@ -168,10 +180,12 @@ RaySurface EvaluateRayHit(uint4 source, RayHitRecord hit, uint slot) {
     RaySurface surface = (RaySurface)0;
     surface.found = true;
     surface.opacity = 1.0;
-    EvaluateRayHitMaterial(inputs, surface);
+    const RayMaterialTransparency look = EvaluateRayHitMaterial(inputs, surface);
+    behind.transparency = look.transparency;
+    behind.coverage = look.coverage;
     surface.normal = all(MaterialIsFinite(surface.normal)) ? surface.normal : geometryNormal;
     surface.geometryNormal = geometryNormal;
-    surface.emissive *= preExposure;
+    surface.emissive *= preExposure * look.emission;
     return surface;
 }
 
@@ -186,5 +200,11 @@ void RayHitSurfaceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Group
     }
 
     const uint slot = rayHitLists.Load((source.w + 1u) * RayHitBinBytes + (range.y + number) * 4u);
-    StoreRaySurface(raySurfacesOutput, slot, EvaluateRayHit(source, LoadRayHitRecord(rayHits, slot), slot));
+    const uint transparencyByte = rayHitLists.Load(source.w * RayHitBinBytes + 4u);
+    RaySurfaceTransparency behind;
+    const RaySurface surface = EvaluateRayHit(source, LoadRayHitRecord(rayHits, slot), slot, behind);
+    StoreRaySurface(raySurfacesOutput, slot, surface);
+    if (transparencyByte != 0u) {
+        StoreRaySurfaceTransparency(raySurfacesOutput, transparencyByte, slot, behind);
+    }
 }

@@ -1,12 +1,12 @@
 # RayScene — 하드웨어 광선 추적 장면
 
-상태: 설계(개정 16, 2026-12-27). 구현은 6장의 단계 순서대로 한다.
+상태: 설계(개정 17, 2026-12-27). 구현은 6장의 단계 순서대로 한다.
 
 `RayScene`은 하드웨어 광선 추적(ray tracing)이 쓰는 장면 표현이다. 메시마다의 하위 가속 구조(BLAS)와 프레임마다의 상위 가속 구조(TLAS)를 소유하고, 이를 쓰는 기능(Radia의 추적, 반사, 그림자, `DynamicGiMethod::RayTraced`, `RenderMode::PathTracing`)에 같은 장면을 준다. 계획 14.4절과 Renderer 12.3절이 가리키는 "별도 스펙"이 이 문서다.
 
 | 장 | 내용 |
 | --- | --- |
-| [1. 근거와 결정](01-BasisDecisions.ko.md) | UE 5.8 방식, 결정 RYD1–RYD66, UE와 다른 점 |
+| [1. 근거와 결정](01-BasisDecisions.ko.md) | UE 5.8 방식, 결정 RYD1–RYD70, UE와 다른 점 |
 | [2. Graphics API](02-GraphicsApi.ko.md) | 가속 구조 버퍼, 크기 질의, 빌드 명령, 접근 상태, D3D12·Vulkan 낮추기 |
 | [3. 셰이더 바인딩](03-ShaderBinding.ko.md) | `RaytracingAccelerationStructure` 자원, 서술자, 리플렉션, 렌더 그래프 |
 | [4. 장면](04-Scene.ko.md) | BLAS 수명, 삼각형 테이블, 인스턴스 선별·마스크, TLAS, 프레임 순서, 움직이는 표면, 지형 |
@@ -19,6 +19,7 @@
 
 ## 개정
 
+- 개정 17(2026-12-27): 경로 추적의 반투명(PT2a)을 10.13절에 정하고 구현한다(RYD67–RYD70). PT2를 PT2a–PT2c로 나눈다. 반투명 구획도 `RayMaskCamera`와 `RayMaskPathIndirect`를 켠다. 경로 추적은 dual-source 블렌드를 요구한다.
 - 개정 16(2026-12-27): 경로 추적 렌더 모드를 10장에 정하고 PT1을 구현한다(RYD62–RYD66). 인스턴스 마스크에 `RayMaskCamera`와 `RayMaskPathIndirect`가 늘었다.
 - 개정 15(2026-12-27): RT9b의 세부를 9.3절에 적는다(RYD56–RYD61). 확산 간접광을 픽셀의 광선과 재표본추출로 구하고, 결과를 Radia 확산 간접광의 텍스처로 낸다.
 - 개정 14(2026-12-27): RT9를 RT9a(반사)와 RT9b(GI)로 나누고 RT9a의 세부를 9장에 적는다(RYD54, RYD55). 비용을 줄이는 RT8은 기능 단계가 끝난 뒤로 미룬다.

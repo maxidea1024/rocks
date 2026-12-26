@@ -38,20 +38,21 @@ struct alignas(16) PathTracingParameters {
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitPlacesOutput;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayPathsOutput;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> pathTracingLightsOutput;
-    // 지난 표본까지의 평균과 가장 가까운 깊이, 그리고 새 표본을 섞은 것이다.
+    // 지난 표본까지의 평균 둘(색, 배경의 투과와 깊이)과, 새 표본을 섞은 것이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> pathTracingHistoryColor;
-    GraphTextureParameter<shader::ShaderTexture2D<float>> pathTracingHistoryDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> pathTracingHistoryBackground;
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba32f>>
         pathTracingColorOutput;
-    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
-        pathTracingDepthOutput;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba32f>>
+        pathTracingBackgroundOutput;
 };
 
-// 그 상수다(48 byte): pathTracingControl = (view의 폭, 띠의 첫 줄, 표본 번호, 튕긴 횟수),
-// pathTracingState = (광원 수, 띠의 광선 수, PathTracing* flag, 0), pathTracingScale = (픽셀
-// 필터의 폭(픽셀), 튕긴 빛의 상한(노출을 곱한 값, 0이면 자르지 않음), 광선의 길이(cm), 새 표본의
-// 비율)이다.
+// 그 상수다(48 byte): pathTracingControl = (view의 폭, 띠의 첫 줄, 표본 번호, 추적의 번호),
+// pathTracingState = (광원 수, 띠의 광선 수, PathTracing* flag, 최대 튕김 수), pathTracingScale =
+// (픽셀 필터의 폭(픽셀), 튕긴 빛의 상한(노출을 곱한 값, 0이면 자르지 않음), 광선의 길이(cm), 새
+// 표본의 비율)이다.
 ROCKS_SHADER_PARAMETERS(Name = "PathTracingRoot", RootConstants)
 struct alignas(16) PathTracingConstants {
     shader::ShaderUint4 pathTracingControl;
@@ -63,7 +64,7 @@ struct alignas(16) PathTracingConstants {
 ROCKS_SHADER_PARAMETERS(Name = "PathTracingComposite")
 struct alignas(16) PathTracingCompositeParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> pathTracingColor;
-    GraphTextureParameter<shader::ShaderTexture2D<float>> pathTracingDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> pathTracingBackground;
     GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
 };
 

@@ -71,7 +71,8 @@ TEST(RaySceneInstances_MaskFollowsMaterialsAndFlags) {
     constexpr uint32 Front = static_cast<uint32>(Flags::FrontCounterClockwise);
     constexpr uint32 Forced = Front | static_cast<uint32>(Flags::ForceNonOpaque);
     constexpr uint32 Hidden = RayMaskOpaque | RayMaskOpaqueReflection;
-    constexpr uint32 Seen = Hidden | RayMaskCamera | RayMaskPathIndirect;
+    constexpr uint32 PathRays = RayMaskCamera | RayMaskPathIndirect;
+    constexpr uint32 Seen = Hidden | PathRays;
     struct Case {
         uint32 material;
         uint32 instanceFlags;
@@ -99,9 +100,17 @@ TEST(RaySceneInstances_MaskFollowsMaterialsAndFlags) {
         {TwoSidedMaterial, PlainInstanceFlags, Seen | RayMaskOpaqueShadow,
          Front | static_cast<uint32>(Flags::DisableTriangleCull),
          RayGeometryTwoSided | RayGeometryCastShadow},
-        {TranslucentMaterial, PlainInstanceFlags, RayMaskTranslucent | RayMaskTranslucentShadow,
-         Forced, RayGeometryTranslucent | RayGeometryCastShadow},
-        {AdditiveMaterial, PlainInstanceFlags, RayMaskTranslucent, Forced, RayGeometryTranslucent},
+        // 반투명한 구획도 경로 추적의 광선에 보인다. 조건은 불투명과 같다.
+        {TranslucentMaterial, PlainInstanceFlags,
+         RayMaskTranslucent | PathRays | RayMaskTranslucentShadow, Forced,
+         RayGeometryTranslucent | RayGeometryCastShadow},
+        {TranslucentMaterial, PlainInstanceFlags | RenderInstanceNoDynamicIndirect,
+         RayMaskTranslucent | RayMaskCamera | RayMaskTranslucentShadow, Forced,
+         RayGeometryTranslucent | RayGeometryCastShadow},
+        {TranslucentMaterial, RenderInstanceCastShadow, RayMaskTranslucentShadow, Forced,
+         RayGeometryTranslucent | RayGeometryCastShadow},
+        {AdditiveMaterial, PlainInstanceFlags, RayMaskTranslucent | PathRays, Forced,
+         RayGeometryTranslucent},
         {SkyMaterial, PlainInstanceFlags, 0, 0, 0},
     };
     for (const Case& test : cases) {

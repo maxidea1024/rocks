@@ -205,7 +205,8 @@ MakeHitLightingParameters(const SceneGpuFrame& frame, const RadiaProbeInputs& in
         return Out::Failure(made.Error());
     }
 
-    auto surfaces = lighting.surfaces->AddSurfaces(frame, hits, static_cast<uint32>(rays), groups);
+    auto surfaces = lighting.surfaces->AddSurfaces(frame, hits, static_cast<uint32>(rays), groups,
+                                                   RaySurfaceContent::Surface);
     auto* const parameters = frame.graph.AllocateParameters<RadiaRayHitLightingParameters>();
     if (!surfaces || parameters == nullptr) {
         return Out::Failure(!surfaces ? surfaces.Error() : ErrorCode::OutOfMemory);

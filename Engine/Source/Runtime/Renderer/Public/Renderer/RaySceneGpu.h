@@ -52,6 +52,8 @@ struct RaySceneBinding {
     // 광선 시작의 원점(world — view 카메라)이다.
     Vec3d origin;
     uint32 instanceCount = 0;
+    // 광선에 보이는 반투명한 구획이 있다.
+    bool translucents = false;
     // TLAS에 든 인스턴스와 구획 레코드의 지문이다. BLAS나 불투명도가 늦게 준비되어도 바뀐다. 자리는
     // 들지 않는다.
     uint64 contents = 0;

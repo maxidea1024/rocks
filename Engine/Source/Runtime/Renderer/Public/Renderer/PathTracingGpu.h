@@ -61,13 +61,13 @@ struct PathTracingInputs {
     // 이번에 구하는 표본의 번호다. 0이 아니면 이력이 있어야 한다.
     uint32 sample = 0;
     GraphTexture historyColor;
-    GraphTexture historyDepth;
+    GraphTexture historyBackground;
 };
 
 // 이번 표본까지의 그림이다. 배치는 PathTracingHistory와 같다.
 struct PathTracingTargets {
     GraphTexture color;
-    GraphTexture depth;
+    GraphTexture background;
 };
 
 struct PathTracingCompositeInputs {
@@ -87,6 +87,11 @@ struct PathTracingCompositeInputs {
 ROCKS_RENDERER_API Result<void> OpenPathTracing(Allocator& allocator, ShaderSet& shaders,
                                                 const SharedConstantSlotTable& slots,
                                                 PathTracingShaders& out) noexcept;
+
+// 표본 하나에서 광선을 쏘고 비추기를 되풀이하는 수다. translucents는 장면에 반투명한 구획이
+// 있는가다(그때만 지나갈 여유를 더한다 — 10.13.2절).
+ROCKS_RENDERER_API uint32 PathTracingTraceCount(const PathTracingSettings& settings,
+                                                bool translucents) noexcept;
 
 // 한 번에 추적하는 줄의 수다. 광선마다의 기록이 bufferBytes를 넘지 않는 가장 큰 띠이고, 한 줄도
 // 담지 못하면 0이다.

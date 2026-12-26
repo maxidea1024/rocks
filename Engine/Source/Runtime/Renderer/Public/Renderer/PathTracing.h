@@ -32,6 +32,8 @@ struct PathTracingSettings {
     float filterWidth = PathTracingSystemSettings{}.filterWidth;
     float maxPathIntensity = PathTracingSystemSettings{}.maxPathIntensity;
     bool approximateCaustics = PathTracingSystemSettings{}.approximateCaustics;
+    uint32 maxTransparentLayers =
+        static_cast<uint32>(PathTracingSystemSettings{}.maxTransparentLayers);
 
     bool operator==(const PathTracingSettings&) const noexcept = default;
 };

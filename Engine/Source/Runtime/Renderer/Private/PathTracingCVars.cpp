@@ -44,13 +44,20 @@ constinit CVar<bool> ApproximateCausticsVar =
         .Help("Treat surfaces behind a rough bounce as at least as rough. Removes bright dots and "
               "blurs caustics (UE r.PathTracing.ApproximateCaustics).");
 
+constinit CVar<int32> MaxTransparentLayersVar =
+    cvar::Var("render.path_tracing.max_transparent_layers", Defaults.maxTransparentLayers)
+        .Help("Translucent surfaces that a path can pass straight through in addition to its "
+              "bounces. What lies behind further surfaces is black. Each one adds passes to every "
+              "sample of a scene that has translucent surfaces.")
+        .Range(0, 64);
+
 } // namespace path_tracing_cvars_detail
 
 Result<void> RegisterPathTracingCVars(config::ConfigContext& context) noexcept {
     namespace cvars = path_tracing_cvars_detail;
     return context.Register(cvars::EnabledVar, cvars::SamplesPerPixelVar, cvars::MaxBouncesVar,
                             cvars::FilterWidthVar, cvars::MaxPathIntensityVar,
-                            cvars::ApproximateCausticsVar);
+                            cvars::ApproximateCausticsVar, cvars::MaxTransparentLayersVar);
 }
 
 PathTracingSystemSettings PathTracingSystemSettingsFromCVars() noexcept {
@@ -62,6 +69,7 @@ PathTracingSystemSettings PathTracingSystemSettingsFromCVars() noexcept {
     settings.filterWidth = cvars::FilterWidthVar.Get();
     settings.maxPathIntensity = cvars::MaxPathIntensityVar.Get();
     settings.approximateCaustics = cvars::ApproximateCausticsVar.Get();
+    settings.maxTransparentLayers = cvars::MaxTransparentLayersVar.Get();
     return settings;
 }
 

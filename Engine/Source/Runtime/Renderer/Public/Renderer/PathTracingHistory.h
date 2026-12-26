@@ -21,10 +21,10 @@ struct RenderViewResult;
 
 struct PathTracingHistory {
     ViewId view;
-    // 색의 평균과 덮인 비율(RGBA32Float), 가장 가까운 device 깊이(R32Float)다. 크기는 view 사각형과
-    // 같다.
+    // 색의 평균과 덮인 비율, 배경의 투과(rgb)와 가장 가까운 device 깊이다. 둘 다 RGBA32Float이고
+    // 크기는 view 사각형과 같다.
     RenderHandle color;
-    RenderHandle depth;
+    RenderHandle background;
     PathTracingAccumulation accumulation;
 };
 

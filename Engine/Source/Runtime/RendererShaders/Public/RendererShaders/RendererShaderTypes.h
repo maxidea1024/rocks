@@ -1414,8 +1414,12 @@ RayVertexDeformNeeded(const material::MaterialShaderTraitsFixed& traits) noexcep
 // RayOpacityCompute: Surface 영역이고 opacity mask를 쓴다(Docs/Design/RayScene 8.2절).
 ROCKS_RENDERERSHADERS_API bool
 RayOpacityNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
-// RayHitSurfaceCompute: Surface 영역의 불투명·마스크 머티리얼이고 물이나 하늘이 아니다
-// (Docs/Design/RayScene 8.3.3절).
+// 같은 CS가 반투명 머티리얼의 투과를 구한다(10.13.4절). 가리는 것이 없는 Additive는 빼고, 히트의
+// 머티리얼을 쿠킹하는 형식(rayHitMaterials)에만 있다.
+ROCKS_RENDERERSHADERS_API bool
+RayTransmissionNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// RayHitSurfaceCompute: Surface 영역이고 물이나 하늘이 아니다(Docs/Design/RayScene 8.3.3절과
+// 10.13.1절).
 ROCKS_RENDERERSHADERS_API bool
 RayHitSurfaceNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // HitProxyMaterial*·EditorSelectionMaterialPixel: Surface 영역이고 마스크·양면·WPO·PDO 가운데

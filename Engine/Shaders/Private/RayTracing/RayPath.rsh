@@ -24,6 +24,10 @@ struct RayPath {
     // 시작에서 광선의 폭(cm)과, 1 cm마다 넓어지는 폭이다.
     float width;
     float spread;
+    // 경로 추적만 쓴다: 카메라에서 튕기지 않고 왔다, 그렇게 배경에 닿아 끝났다(weight가 배경의 투과), 튕긴 횟수다.
+    bool straight;
+    bool background;
+    uint bounces;
 };
 
 // 아직 튕기지 않은 광선이다.
@@ -44,10 +48,13 @@ void StoreRayPath(RWByteAddressBuffer output, uint slot, RayPath path) {
     // half의 최댓값이다.
     const float width = min(path.width, 65504.0);
     const uint2 direction = QuantizeOctahedral(path.direction, 16u);
+    const uint state = (path.alive ? RayPathAlive : 0u) | (path.straight ? RayPathStraight : 0u) |
+                       (path.background ? RayPathBackground : 0u) |
+                       (min(path.bounces, RayPathBounceMask) << RayPathBounceShift);
     const uint address = slot * RayPathBytes;
     output.Store4(address, uint4(asuint(path.start), direction.x | (direction.y << 16u)));
     output.Store4(address + 16u, uint4(PackHalf2(path.weight.xy), PackHalf2(float2(path.weight.z, path.roughness)),
-                                       PackHalf2(float2(width, path.spread)), path.alive ? RayPathAlive : 0u));
+                                       PackHalf2(float2(width, path.spread)), state));
 }
 
 RayPath LoadRayPathWords(uint4 first, uint4 second) {
@@ -55,6 +62,9 @@ RayPath LoadRayPathWords(uint4 first, uint4 second) {
     const float2 cone = UnpackHalf2(second.z);
     RayPath path;
     path.alive = (second.w & RayPathAlive) != 0u;
+    path.straight = (second.w & RayPathStraight) != 0u;
+    path.background = (second.w & RayPathBackground) != 0u;
+    path.bounces = (second.w >> RayPathBounceShift) & RayPathBounceMask;
     path.start = asfloat(first.xyz);
     path.direction = DequantizeOctahedral(uint2(first.w & 0xFFFFu, first.w >> 16u), 16u);
     path.weight = float3(UnpackHalf2(second.x), last.x);

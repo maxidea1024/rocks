@@ -1,7 +1,7 @@
 // 경로 추적 pass들이 함께 쓰는 자리, 난수, 빛의 버퍼다(Docs/Design/RayScene 10장, 배치는 Shared/RaySceneLayout.h).
 //
 // include하기 전에 PathTracingConstants를 선언해야 한다. root 상수 PathTracingRoot: pathTracingControl = (view의 폭, 띠의 첫
-// 줄, 표본 번호, 튕긴 횟수), pathTracingState = (광원 수, 띠의 광선 수, PathTracing* flag, 0), pathTracingScale = (픽셀 필터의
+// 줄, 표본 번호, 추적의 번호), pathTracingState = (광원 수, 띠의 광선 수, PathTracing* flag, 최대 튕김 수), pathTracingScale = (픽셀 필터의
 // 폭(픽셀), 튕긴 빛의 상한(0이면 자르지 않음), 광선의 길이(cm), 새 표본의 비율)이다.
 #pragma once
 
@@ -9,13 +9,13 @@
 #include "/Engine/Private/Math/LowDiscrepancy.rsh"
 #include "/Engine/Shared/RaySceneLayout.h"
 
-// 한 번 튕길 때 쓰는 난수의 쓰임새다.
+// 추적 한 번에 쓰는 난수의 쓰임새다. 둘째 값까지 쓰는 것은 PathRandomChoice(광원, 끝내기)와 PathRandomLobe(lobe, 지나치기)다.
 static const uint PathRandomLight = 0u;
 static const uint PathRandomChoice = 1u;
 static const uint PathRandomDirection = 2u;
 static const uint PathRandomLobe = 3u;
 static const uint PathRandomCount = 4u;
-// 카메라 광선의 자리다. 튕긴 횟수와 겹치지 않는다.
+// 카메라 광선의 자리다. 추적의 번호와 겹치지 않는다.
 static const uint PathRandomCamera = 0x9E3779B9u;
 
 bool PathTracingHas(uint flag) {

@@ -5,6 +5,7 @@
 #include <stdio.h>
 
 #include "MaterialScenePathTracingReference.h"
+#include "MaterialScenePathTranslucency.h"
 #include "MaterialSceneRadiaCommon.h"
 
 using namespace rocks;
@@ -295,6 +296,12 @@ const char* PathTracingSceneName(PathTracingSceneContent content) noexcept {
         return "every kind of light";
     case PathTracingSceneContent::Room:
         return "a room";
+    case PathTracingSceneContent::Layers:
+        return "stacked translucent plates";
+    case PathTracingSceneContent::FewLayers:
+        return "stacked plates with no room for more layers";
+    case PathTracingSceneContent::ColoredShadows:
+        return "colored shadows";
     case PathTracingSceneContent::Count:
         break;
     }
@@ -310,6 +317,9 @@ bool PathTracingSceneShows(PathTracingSceneContent content, uint32 object) noexc
         return object == radia_test::RadiaSceneFloor;
     case PathTracingSceneContent::Room:
         return object < RadiaSceneObjects;
+    case PathTracingSceneContent::Layers:
+    case PathTracingSceneContent::FewLayers:
+    case PathTracingSceneContent::ColoredShadows:
     case PathTracingSceneContent::Count:
         break;
     }
@@ -318,7 +328,7 @@ bool PathTracingSceneShows(PathTracingSceneContent content, uint32 object) noexc
 }
 
 bool PathTracingSceneHasSky(PathTracingSceneContent content) noexcept {
-    return content != PathTracingSceneContent::Lights;
+    return content == PathTracingSceneContent::Furnace || content == PathTracingSceneContent::Room;
 }
 
 Vec3 PathTracingSceneSky() noexcept {
@@ -330,8 +340,11 @@ uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept {
     case PathTracingSceneContent::Lights:
         return PathTracingSceneMaxLights;
     case PathTracingSceneContent::Room:
+    case PathTracingSceneContent::ColoredShadows:
         return 1;
     case PathTracingSceneContent::Furnace:
+    case PathTracingSceneContent::Layers:
+    case PathTracingSceneContent::FewLayers:
     case PathTracingSceneContent::Count:
         break;
     }
@@ -399,11 +412,15 @@ render::ViewDesc MakePathTracingSceneView(PathTracingSceneContent content,
     return view;
 }
 
-render::RendererSystemSettings PathTracingSceneSettings() noexcept {
+render::RendererSystemSettings PathTracingSceneSettings(PathTracingSceneContent content) noexcept {
     render::RendererSystemSettings settings;
     // CPU 답에는 상한도, 튕긴 뒤에 표면을 거칠게 보는 어림도 없다.
     settings.pathTracing.maxPathIntensity = 0.0f;
     settings.pathTracing.approximateCaustics = false;
+    if (content == PathTracingSceneContent::FewLayers) {
+        settings.pathTracing.maxTransparentLayers = 0;
+    }
+
     return settings;
 }
 
@@ -421,7 +438,19 @@ void CheckPathTracingScene(PathTracingSceneContent content, const PathTracingSce
         return;
     }
 
-    CheckAgainstReference(content, run, check);
+    switch (content) {
+    case PathTracingSceneContent::Layers:
+    case PathTracingSceneContent::FewLayers:
+        CheckPathLayers(content, run, check);
+        break;
+    case PathTracingSceneContent::ColoredShadows:
+        CheckPathColoredShadows(run, check);
+        break;
+    default:
+        CheckAgainstReference(content, run, check);
+        break;
+    }
+
     if (content == PathTracingSceneContent::Furnace) {
         CheckCoverage(run, check);
     }

@@ -47,6 +47,8 @@ struct RaySceneViewInstances {
     ElementRange candidates;
     // 거리와 크기로 뺀 인스턴스 수다.
     uint32 culled = 0;
+    // 광선에 보이는 반투명한 구획이 있다.
+    bool translucents = false;
 };
 
 // 장면 하나의 광선 추적 인스턴스와 구획 테이블이다(Docs/Design/RayScene 4.2·4.3절, UE
@@ -76,8 +78,8 @@ public:
                         Span<const RaySceneViewDesc> views, const RaySceneSettings& settings,
                         uint64 frame, RayHitBins* hitBins = nullptr) noexcept;
 
-    // 이번 Update가 고른 마스크 구획의 기록에 불투명도 테이블의 자리를 적는다. 오류: 할당
-    // 실패(기록은 그대로다).
+    // 이번 Update가 고른 마스크 구획과 투과 테이블을 요청한 반투명 구획의 기록에 테이블의 자리를
+    // 적는다. 오류: 할당 실패(기록은 그대로다).
     Result<void> ApplyOpacity(const RayOpacityCache& opacity) noexcept;
 
     Span<const RaySceneViewInstances> Views() const noexcept {
@@ -116,6 +118,8 @@ private:
         uint32 deformedGeneration = 0;
         // 마스크 구획이 있다.
         bool masked = false;
+        // 반투명 구획이 있다.
+        bool translucent = false;
         // 불투명도 테이블을 마지막으로 요청한 Update의 번호다.
         uint64 opacityUpdate = 0;
         // 묶음을 마지막으로 요청한 Update의 번호다.
@@ -145,9 +149,11 @@ private:
     Array<RayOpacityRef> opacityRefs_;
     // 기록마다 그 구획이 받은 묶음이다.
     Array<RayHitBinRef> hitRefs_;
-    // 이번 Update가 고른 마스크 구획이다(지형의 것도 든다).
+    // 이번 Update가 고른, 테이블을 쓰는 구획이다(지형의 것도 든다).
     Array<RayMaskedRecord> maskedRecords_;
     uint64 update_ = 0;
+    // 이번 Update에 경로 추적 view가 있다. 반투명 구획의 머티리얼은 그때만 평가한다.
+    bool pathTraced_ = false;
     RaySceneTerrain terrain_;
 };
 

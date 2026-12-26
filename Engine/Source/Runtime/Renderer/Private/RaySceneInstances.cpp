@@ -81,6 +81,11 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
                                        const RaySceneSettings& settings, uint64 frame,
                                        RayHitBins* hitBins) noexcept {
     ++update_;
+    pathTraced_ = false;
+    for (const RaySceneViewDesc& view : views) {
+        pathTraced_ = pathTraced_ || view.pathTraced;
+    }
+
     maskedRecords_.Clear();
     views_.Clear();
     candidates_.Clear();
@@ -108,8 +113,8 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
         out.origin = view.origin;
         out.candidates.first = static_cast<uint32>(candidates_.Size());
         const RayCullingView culling =
-            view.keepsAll ? MakeRayKeepingView(view.origin, scene.ViewDistanceScale())
-                          : MakeRayCullingView(settings, view.origin, scene.ViewDistanceScale());
+            view.pathTraced ? MakeRayKeepingView(view.origin, scene.ViewDistanceScale())
+                            : MakeRayCullingView(settings, view.origin, scene.ViewDistanceScale());
         // 빌드 상한이 모자랄 때 땅이 먼저 생기게 지형을 앞에 둔다.
         if (auto added = terrain_.AddView(terrain, view, culling, candidates_, out.culled);
             !added) {
@@ -165,7 +170,9 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
                 continue;
             }
 
-            if (entry.masked && entry.opacityUpdate != update_) {
+            out.translucents = out.translucents || entry.translucent;
+            if ((entry.masked || (entry.translucent && pathTraced_)) &&
+                entry.opacityUpdate != update_) {
                 if (auto requested =
                         RequestOpacity(scene, meshes, materials, settings, opacity, row, gpuRow);
                     !requested) {
@@ -248,6 +255,7 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
 
     const RenderMesh& mesh = *meshes.Find(geometry.mesh);
     bool masked = false;
+    bool translucent = false;
     RayInstanceTraits traits;
     uint32 triangle = geometry.firstTriangle;
     uint32 record = entry.records.first;
@@ -264,12 +272,14 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
         opacityRefs_[record] = RayOpacityRef{};
         hitRefs_[record] = RayHitBinRef{};
         masked = masked || (sectionFlags & RayGeometryMasked) != 0;
+        translucent = translucent || (sectionFlags & RayGeometryTranslucent) != 0;
         triangle += triangles;
         ++record;
     }
 
     entry.traits = traits;
     entry.masked = masked;
+    entry.translucent = translucent;
     entry.generation = generation;
     entry.flags = flags;
     entry.materialStamp = stamp;
@@ -277,7 +287,8 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
     return Result<void>::Success();
 }
 
-// 마스크 구획마다 테이블을 요청하고 기록을 목록에 넣는다.
+// 마스크 구획마다, 경로 추적 view가 있으면 반투명 구획마다도 테이블을 요청하고 기록을 목록에
+// 넣는다.
 Result<void> RaySceneInstances::RequestOpacity(const RenderScene& scene,
                                                const RenderMeshTable& meshes,
                                                const RenderMaterialTable& materials,
@@ -290,23 +301,26 @@ Result<void> RaySceneInstances::RequestOpacity(const RenderScene& scene,
     for (uint32 index = 0; index < entry.records.count; ++index) {
         const uint32 record = entry.records.first + index;
         const shader::ShaderUint4 value = records_.Values()[record];
-        if ((value.y & RayGeometryMasked) == 0) {
+        const bool transmission = pathTraced_ && (value.y & RayGeometryTranslucent) != 0;
+        if ((value.y & RayGeometryMasked) == 0 && !transmission) {
             continue;
         }
 
-        // 마스크 구획의 머티리얼은 늘 구획의 것이다(엔진 기본 머티리얼은 불투명이다).
+        // 이런 구획의 머티리얼은 늘 구획의 것이다(엔진 기본 머티리얼은 불투명이다).
         const uint32 section = value.z;
         const RenderMaterialId id = scene.SectionMaterials(row)[section];
         const RenderMaterial* const material = materials.Find(id);
-        if (material == nullptr || !RayOpacityNeeded(material->traits)) {
+        if (material == nullptr || !(transmission ? RayTransmissionNeeded(material->traits)
+                                                  : RayOpacityNeeded(material->traits))) {
             continue;
         }
 
         // 껐으면 캐시가 테이블을 모두 놓았으므로 목록에만 넣어 기록의 옛 자리를 지운다.
         if (settings.opacity) {
-            if (auto requested =
-                    opacity.Request(opacityRefs_[record], RayOpacityKey{meshId, section, id},
-                                    {mesh.sections[section].indexCount / 3, gpuRow});
+            RayOpacityKey key{meshId, section, id};
+            key.transmission = transmission;
+            if (auto requested = opacity.Request(opacityRefs_[record], key,
+                                                 {mesh.sections[section].indexCount / 3, gpuRow});
                 !requested) {
                 return requested;
             }
@@ -344,7 +358,9 @@ Result<void> RaySceneInstances::RequestHits(const RenderScene& scene,
         key.material = SectionMaterialOf(scene, materials, row, key.section);
         const RenderMaterial* const material = materials.Find(key.material);
         uint32 bin = NoRayHitBin;
-        if (material != nullptr && RayHitSurfaceNeeded(material->traits)) {
+        // 반투명 구획은 경로 추적의 광선만 맞는다.
+        const bool hit = pathTraced_ || (value.y & RayGeometryTranslucent) == 0;
+        if (hit && material != nullptr && RayHitSurfaceNeeded(material->traits)) {
             if (auto requested = hitBins.Request(hitRefs_[record], key); !requested) {
                 return requested;
             }

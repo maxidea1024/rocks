@@ -1,0 +1,387 @@
+#include "MaterialScenePathTranslucency.h"
+
+#include <Core/Math/MathUtility.h>
+#include <stdio.h>
+
+#include "MaterialScenePathTracingReference.h"
+#include "MaterialSceneRadiaCommon.h"
+
+using namespace rocks;
+
+namespace sandbox {
+
+namespace {
+
+using radia_test::LargestRelativeError;
+using radia_test::PixelColor;
+using radia_test::RadiaCameraRays;
+using radia_test::RadiaFaceSum;
+
+constexpr double CubeHalf = 50.0;
+constexpr double PlateHalf = 2.0;
+
+// 하늘 → 뒤의 불투명한 상자 → 판의 차례일 필요는 없다. 광선이 만나는 순서는 추적해서 정한다.
+const PathTranslucencyBox LayerBoxes[] = {
+    {Vec3d(0.0, 0.0, 0.0), Vec3d(5000.0, 5000.0, 5000.0), PathTranslucencyMaterial::SkyDome},
+    {Vec3d(0.0, 0.0, -20.0), Vec3d(400.0, 400.0, 20.0), PathTranslucencyMaterial::UnlitConstant},
+    {Vec3d(-110.0, 90.0, 190.0), Vec3d(110.0, 90.0, PlateHalf),
+     PathTranslucencyMaterial::Translucent},
+    {Vec3d(-60.0, 30.0, 110.0), Vec3d(130.0, 110.0, PlateHalf),
+     PathTranslucencyMaterial::AlphaComposite},
+    {Vec3d(-100.0, 130.0, 50.0), Vec3d(110.0, 190.0, PlateHalf),
+     PathTranslucencyMaterial::Modulate},
+    // 뒤에 하늘만 있는 판이다.
+    {Vec3d(-20.0, 150.0, 310.0), Vec3d(PlateHalf, 130.0, 60.0),
+     PathTranslucencyMaterial::Translucent}};
+
+// 판은 스스로 빛나지 않아 바닥을 비추지 않는다.
+const PathTranslucencyBox ShadowBoxes[] = {
+    {Vec3d(0.0, 0.0, -20.0), Vec3d(400.0, 400.0, 20.0), PathTranslucencyMaterial::LitConstant},
+    {Vec3d(130.0, 150.0, 60.0), Vec3d(150.0, 130.0, PlateHalf), PathTranslucencyMaterial::Modulate},
+    {Vec3d(-30.0, -130.0, 60.0), Vec3d(150.0, 110.0, PlateHalf),
+     PathTranslucencyMaterial::ThinTranslucent}};
+constexpr usize ShadowFloor = 0;
+constexpr usize ShadowModulate = 1;
+constexpr usize ShadowThin = 2;
+
+// TestContent의 머티리얼이 갖는 값이다.
+const Vec3d UnlitEmissive(0.25, 0.5, 0.75);
+const Vec3d TranslucentEmissive(0.9, 0.2, 0.1);
+constexpr double TranslucentOpacity = 0.35;
+const Vec3d CompositeEmissive(0.2, 0.4, 0.6);
+constexpr double CompositeOpacity = 0.6;
+const Vec3d ModulateColor(0.5, 0.8, 0.3);
+const Vec3d ThinColor(0.9, 0.5, 0.2);
+constexpr double ThinOpacity = 0.25;
+constexpr double ThinCoverage = 0.8;
+constexpr double ThinF0 = 0.04;
+const Vec3d SkyEmissive(0.5, 0.25, 0.125);
+
+// 필터(폭 3픽셀)가 닿는 자리다.
+constexpr double FilterHalf = 1.5;
+constexpr double LayerTolerance = 0.01;
+constexpr double LayerFloor = 0.02;
+constexpr uint32 LayerMinimumPixels = 100;
+// 판 하나와 두 겹 이상의 픽셀이다.
+constexpr usize LayerGroups = 3;
+constexpr uint32 ShadowPixelStep = 2;
+constexpr double ShadowTolerance = 0.03;
+constexpr double ShadowPixelTolerance = 0.25;
+constexpr double ShadowFloorValue = 0.05;
+constexpr uint32 ShadowMinimumPixels = 8;
+constexpr uint32 ShadowWrongShare = 20;
+// 해의 반그림자와 픽셀 필터보다 넓다(cm).
+constexpr double ShadowMargin = 15.0;
+
+// 광선이 상자의 앞면으로 들어가는 거리다. 만나지 않으면 음수, 상자 안에서 시작하면 0이다.
+double EnterBox(const PathTranslucencyBox& box, const Vec3d& start, const Vec3d& direction,
+                double margin) noexcept {
+    double enter = 0.0;
+    double leave = 1.0e9;
+    for (uint32 axis = 0; axis < 3; ++axis) {
+        // 0으로 나누지 않게 한다. 이만큼 기울어도 닿는 자리는 그대로다.
+        const double slope = math::Abs(direction[axis]) < 1.0e-9 ? 1.0e-9 : direction[axis];
+        const double half = box.half[axis] + margin;
+        const double relative = start[axis] - box.center[axis];
+        const double first = (-half - relative) / slope;
+        const double second = (half - relative) / slope;
+        enter = math::Max(enter, math::Min(first, second));
+        leave = math::Min(leave, math::Max(first, second));
+    }
+
+    return enter < leave ? enter : -1.0;
+}
+
+struct LayerLook {
+    Vec3d emission = Vec3d::Zero();
+    Vec3d transparency = Vec3d::Zero();
+};
+
+LayerLook LookOf(PathTranslucencyMaterial material) noexcept {
+    LayerLook look;
+    switch (material) {
+    case PathTranslucencyMaterial::UnlitConstant:
+        look.emission = UnlitEmissive;
+        break;
+    case PathTranslucencyMaterial::Translucent:
+        look.emission = TranslucentEmissive * TranslucentOpacity;
+        look.transparency = Vec3d::Splat(1.0 - TranslucentOpacity);
+        break;
+    case PathTranslucencyMaterial::AlphaComposite:
+        look.emission = CompositeEmissive;
+        look.transparency = Vec3d::Splat(1.0 - CompositeOpacity);
+        break;
+    case PathTranslucencyMaterial::Modulate:
+        look.transparency = ModulateColor;
+        break;
+    case PathTranslucencyMaterial::LitConstant:
+    case PathTranslucencyMaterial::ThinTranslucent:
+    case PathTranslucencyMaterial::SkyDome:
+        break;
+    }
+
+    return look;
+}
+
+struct LayerColor {
+    Vec3d color = Vec3d::Zero();
+    // 지나간 판의 수다.
+    uint32 plates = 0;
+};
+
+// traces번까지 추적한 광선이 가져오는 색이다. 하늘에 닿으면 하늘을 더한다.
+LayerColor ColorAlong(Span<const PathTranslucencyBox> boxes, const Vec3d& start,
+                      const Vec3d& direction, uint32 traces) noexcept {
+    LayerColor result;
+    Vec3d weight = Vec3d::Splat(1.0);
+    double last = 0.0;
+    for (uint32 trace = 0; trace < traces; ++trace) {
+        const PathTranslucencyBox* nearest = nullptr;
+        double distance = 1.0e9;
+        for (const PathTranslucencyBox& box : boxes) {
+            const double enter = EnterBox(box, start, direction, 0.0);
+            if (enter > last && enter < distance) {
+                nearest = &box;
+                distance = enter;
+            }
+        }
+
+        if (nearest == nullptr) {
+            result.color = result.color + weight * SkyEmissive;
+            break;
+        }
+
+        const LayerLook look = LookOf(nearest->material);
+        result.color = result.color + weight * look.emission;
+        if (look.transparency.MaxComponent() <= 0.0) {
+            break;
+        }
+
+        weight = weight * look.transparency;
+        last = distance;
+        ++result.plates;
+    }
+
+    return result;
+}
+
+// 필터의 가운데와 네 귀가 모두 같은 색인가다. 물체는 볼록하고 필터보다 커서 귀만 보면 된다.
+bool IsEven(Span<const PathTranslucencyBox> boxes, const RadiaCameraRays& rays, const Vec3d& start,
+            uint32 column, uint32 row, uint32 traces, const LayerColor& middle) noexcept {
+    bool even = true;
+    for (uint32 corner = 0; corner < 4; ++corner) {
+        const double x = (corner & 1u) != 0u ? FilterHalf : -FilterHalf;
+        const double y = (corner & 2u) != 0u ? FilterHalf : -FilterHalf;
+        const LayerColor other =
+            ColorAlong(boxes, start, rays.DirectionOf(column + x, row + y), traces);
+        even = even && other.plates == middle.plates &&
+               (other.color - middle.color).LengthSquared() < 1.0e-12;
+    }
+
+    return even;
+}
+
+// 그림자 광선은 판의 윗면과 아랫면을 모두 지난다.
+Vec3d ShadowOf(usize plate) noexcept {
+    Vec3d face = ModulateColor;
+    if (plate == ShadowThin) {
+        const double passed = (1.0 - ThinF0) * (1.0 - ThinF0) * (1.0 - ThinOpacity);
+        face = Vec3d::Splat(1.0 - ThinCoverage) + ThinColor * (passed * ThinCoverage);
+    }
+
+    return face * face;
+}
+
+// 광선이 판을 지나는가다. 가장자리에서 가까우면 Unknown이다.
+enum class PlateCrossing : uint8 {
+    Misses,
+    Crosses,
+    Unknown
+};
+
+PlateCrossing CrossingOf(usize plate, const Vec3d& start, const Vec3d& direction) noexcept {
+    const PathTranslucencyBox& box = ShadowBoxes[plate];
+    PathTranslucencyBox inner = box;
+    // 두께는 줄이지 않는다.
+    inner.half = Vec3d(box.half.x - ShadowMargin, box.half.y - ShadowMargin, box.half.z);
+    PlateCrossing crossing = PlateCrossing::Unknown;
+    if (EnterBox(inner, start, direction, 0.0) >= 0.0) {
+        crossing = PlateCrossing::Crosses;
+    } else if (EnterBox(box, start, direction, ShadowMargin) < 0.0) {
+        crossing = PlateCrossing::Misses;
+    }
+
+    return crossing;
+}
+
+const char* const LayerGroupNames[LayerGroups] = {"no plate", "one plate", "stacked plates"};
+
+enum class ShadowGroup : uint8 {
+    Open,
+    Colored,
+    Thin,
+    Through,
+    ThroughColored,
+    Count
+};
+
+const char* const ShadowGroupNames[] = {"open floor", "modulate shadow", "thin glass shadow",
+                                        "behind the modulate plate",
+                                        "modulate shadow behind its plate"};
+
+} // namespace
+
+Span<const PathTranslucencyBox> PathTranslucencyBoxes(PathTracingSceneContent content) noexcept {
+    static_assert(sizeof(LayerBoxes) / sizeof(LayerBoxes[0]) <= PathTranslucencyMaxBoxes);
+    static_assert(sizeof(ShadowBoxes) / sizeof(ShadowBoxes[0]) <= PathTranslucencyMaxBoxes);
+    Span<const PathTranslucencyBox> boxes;
+    if (content == PathTracingSceneContent::Layers ||
+        content == PathTracingSceneContent::FewLayers) {
+        boxes = LayerBoxes;
+    } else if (content == PathTracingSceneContent::ColoredShadows) {
+        boxes = ShadowBoxes;
+    }
+
+    return boxes;
+}
+
+Mat4d PathTranslucencyTransform(const PathTranslucencyBox& box) noexcept {
+    return Mat4d::Scale(box.half * (1.0 / CubeHalf)) * Mat4d::Translation(box.center);
+}
+
+void CheckPathLayers(PathTracingSceneContent content, const PathTracingSceneReadback& run,
+                     PathTracingSceneCheckFn check) noexcept {
+    const Span<const PathTranslucencyBox> all = PathTranslucencyBoxes(content);
+    // 첫 상자는 하늘이라 광선이 보지 않는다.
+    const Span<const PathTranslucencyBox> boxes(all.Data() + 1, all.Size() - 1);
+    const render::ViewDesc view = MakePathTracingSceneView(content, {});
+    const RadiaCameraRays rays(view, PathTracingSceneSize);
+    const uint32 traces = view.post.pathTracingMaxBounces + 1 +
+                          PathTracingSceneSettings(content).pathTracing.maxTransparentLayers;
+    const uint32 width = static_cast<uint32>(PathTracingSceneSize.x);
+    const uint32 height = static_cast<uint32>(PathTracingSceneSize.y);
+    uint32 counts[LayerGroups] = {};
+    uint32 wrong[LayerGroups] = {};
+    double worst = 0.0;
+    for (uint32 row = 0; row < height; ++row) {
+        for (uint32 column = 0; column < width; ++column) {
+            const LayerColor expected =
+                ColorAlong(boxes, view.cameraLocation, rays.DirectionOf(column, row), traces);
+            if (!IsEven(boxes, rays, view.cameraLocation, column, row, traces, expected)) {
+                continue;
+            }
+
+            const usize index = static_cast<usize>(row) * width + column;
+            const double first =
+                LargestRelativeError(PixelColor(run.Of(PathTracingSceneImage::First), index),
+                                     expected.color, LayerFloor);
+            const double full = LargestRelativeError(
+                PixelColor(run.Of(PathTracingSceneImage::Full), index), expected.color, LayerFloor);
+            const double error = math::Max(first, full);
+            const usize group = math::Min<usize>(expected.plates, LayerGroups - 1);
+            ++counts[group];
+            wrong[group] += error > LayerTolerance ? 1u : 0u;
+            worst = math::Max(worst, error);
+        }
+    }
+
+    bool enough = true;
+    bool right = true;
+    for (usize group = 0; group < LayerGroups; ++group) {
+        printf("        %s: %u pixels, %u wrong\n", LayerGroupNames[group], counts[group],
+               wrong[group]);
+        enough = enough && counts[group] >= LayerMinimumPixels;
+        right = right && wrong[group] == 0;
+    }
+
+    printf("        largest error %.5f\n", worst);
+    check(enough, "scene PA shows single and stacked plates over the floor and the sky");
+    check(right, "scene PA translucent plates blend with the surfaces and the sky behind them");
+}
+
+void CheckPathColoredShadows(const PathTracingSceneReadback& run,
+                             PathTracingSceneCheckFn check) noexcept {
+    constexpr PathTracingSceneContent Content = PathTracingSceneContent::ColoredShadows;
+    constexpr usize Groups = static_cast<usize>(ShadowGroup::Count);
+    const render::ViewDesc view = MakePathTracingSceneView(Content, {});
+    const render::RenderLightDesc sun = PathTracingSceneLight(Content, 0);
+    const RadiaCameraRays rays(view, PathTracingSceneSize);
+    const Vec3d start = view.cameraLocation;
+    const uint32 width = static_cast<uint32>(PathTracingSceneSize.x);
+    const uint32 height = static_cast<uint32>(PathTracingSceneSize.y);
+    RadiaFaceSum groups[Groups];
+    uint32 count = 0;
+    uint32 wrong = 0;
+    for (uint32 row = 0; row < height; row += ShadowPixelStep) {
+        for (uint32 column = 0; column < width; column += ShadowPixelStep) {
+            const Vec3d direction = rays.DirectionOf(column, row);
+            const double distance = EnterBox(ShadowBoxes[ShadowFloor], start, direction, 0.0);
+            const Vec3d position = start + direction * distance;
+            // 바닥의 윗면에서 가장자리와 먼 자리만 본다.
+            const Vec3d& half = ShadowBoxes[ShadowFloor].half;
+            if (distance <= 0.0 || math::Abs(position.x) > half.x - ShadowMargin ||
+                math::Abs(position.y) > half.y - ShadowMargin) {
+                continue;
+            }
+
+            const PlateCrossing shadeColored = CrossingOf(ShadowModulate, position, sun.direction);
+            const PlateCrossing shadeThin = CrossingOf(ShadowThin, position, sun.direction);
+            const PlateCrossing seenColored = CrossingOf(ShadowModulate, start, direction);
+            // 얇은 유리는 스스로도 빛을 되비추므로 그 너머는 견주지 않는다.
+            if (shadeColored == PlateCrossing::Unknown || shadeThin == PlateCrossing::Unknown ||
+                seenColored == PlateCrossing::Unknown ||
+                CrossingOf(ShadowThin, start, direction) != PlateCrossing::Misses) {
+                continue;
+            }
+
+            const bool colored = shadeColored == PlateCrossing::Crosses;
+            const bool thin = shadeThin == PlateCrossing::Crosses;
+            const bool through = seenColored == PlateCrossing::Crosses;
+            // 두 판을 함께 지난 자리는 견주지 않는다.
+            if (thin && (colored || through)) {
+                continue;
+            }
+
+            Vec3d light =
+                PathReferenceLight({position, Vec3d(0.0, 0.0, 1.0), direction * -1.0}, sun);
+            light = colored ? light * ShadowOf(ShadowModulate) : light;
+            light = thin ? light * ShadowOf(ShadowThin) : light;
+            Vec3d expected = light + Vec3d::Splat(radia_test::RadiaSceneEmissive);
+            expected = through ? expected * ModulateColor : expected;
+            ShadowGroup group = ShadowGroup::Open;
+            if (thin) {
+                group = ShadowGroup::Thin;
+            } else if (colored) {
+                group = through ? ShadowGroup::ThroughColored : ShadowGroup::Colored;
+            } else if (through) {
+                group = ShadowGroup::Through;
+            }
+
+            const usize index = static_cast<usize>(row) * width + column;
+            const Vec3d value = PixelColor(run.Of(PathTracingSceneImage::Full), index);
+            groups[static_cast<usize>(group)].Add(value, expected);
+            wrong += LargestRelativeError(value, expected, ShadowFloorValue) > ShadowPixelTolerance
+                         ? 1u
+                         : 0u;
+            ++count;
+        }
+    }
+
+    printf("        %u pixels, %u far from the reference\n", count, wrong);
+    check(count > 0 && wrong * ShadowWrongShare <= count,
+          "scene PA colored shadows are close to the reference at most pixels");
+    for (usize group = 0; group < Groups; ++group) {
+        const RadiaFaceSum& face = groups[group];
+        const Vec3d value = face.AverageValue();
+        const Vec3d expected = face.AverageExpected();
+        const double error = LargestRelativeError(value, expected, ShadowFloorValue);
+        printf("        %s: %u pixels, (%.4f, %.4f, %.4f), expected (%.4f, %.4f, %.4f), error "
+               "%.4f\n",
+               ShadowGroupNames[group], face.count, value.x, value.y, value.z, expected.x,
+               expected.y, expected.z, error);
+        check(face.count >= ShadowMinimumPixels && error <= ShadowTolerance,
+              "scene PA light passes the plates with their color");
+    }
+}
+
+} // namespace sandbox

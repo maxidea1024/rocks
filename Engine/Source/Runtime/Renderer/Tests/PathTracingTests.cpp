@@ -116,6 +116,9 @@ TEST(PathTracing_ResetRules) {
     frame = BaseFrame();
     frame.settings.approximateCaustics = false;
     CHECK(ResetsAfter(frame));
+    frame = BaseFrame();
+    frame.settings.maxTransparentLayers = 3;
+    CHECK(ResetsAfter(frame));
     // 늦게 준비된 메시나 머티리얼이 들어왔다.
     frame = BaseFrame();
     frame.contents = 5;
@@ -146,10 +149,11 @@ TEST(PathTracing_SystemSettingsOverrideTheView) {
     system.filterWidth = 1.0f;
     system.maxPathIntensity = 0.0f;
     system.approximateCaustics = false;
+    system.maxTransparentLayers = 0;
     render::PathTracingSettings settings = render::PathTracingSettingsOf(post, system);
     CHECK(settings.samplesPerPixel == 5 && settings.maxBounces == 0);
     CHECK(settings.filterWidth == 1.0f && settings.maxPathIntensity == 0.0f);
-    CHECK(!settings.approximateCaustics);
+    CHECK(!settings.approximateCaustics && settings.maxTransparentLayers == 0);
     system.samplesPerPixel = 64;
     system.maxBounces = -1;
     settings = render::PathTracingSettingsOf(post, system);
@@ -165,7 +169,8 @@ TEST(PathTracing_SystemSettingsFromCVars) {
                                           {"render.path_tracing.max_bounces", "6"},
                                           {"render.path_tracing.filter_width", "1.5"},
                                           {"render.path_tracing.max_path_intensity", "10"},
-                                          {"render.path_tracing.approximate_caustics", "false"}};
+                                          {"render.path_tracing.approximate_caustics", "false"},
+                                          {"render.path_tracing.max_transparent_layers", "3"}};
     for (const auto& assignment : assignments) {
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                       assignment[1]));
@@ -174,7 +179,9 @@ TEST(PathTracing_SystemSettingsFromCVars) {
     const char* const refused[][2] = {{"render.path_tracing.samples_per_pixel", "-2"},
                                       {"render.path_tracing.max_bounces", "-2"},
                                       {"render.path_tracing.filter_width", "-1"},
-                                      {"render.path_tracing.max_path_intensity", "-1"}};
+                                      {"render.path_tracing.max_path_intensity", "-1"},
+                                      {"render.path_tracing.max_transparent_layers", "-1"},
+                                      {"render.path_tracing.max_transparent_layers", "65"}};
     for (const auto& assignment : refused) {
         CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                      assignment[1]));
@@ -186,7 +193,20 @@ TEST(PathTracing_SystemSettingsFromCVars) {
         render::RendererSystemSettingsFromCVars().pathTracing;
     CHECK(!settings.enabled && settings.samplesPerPixel == 128 && settings.maxBounces == 6);
     CHECK(settings.filterWidth == 1.5f && settings.maxPathIntensity == 10.0f);
-    CHECK(!settings.approximateCaustics);
+    CHECK(!settings.approximateCaustics && settings.maxTransparentLayers == 3);
+}
+
+// 반투명한 구획이 있는 장면만 지나갈 여유를 더한다(10.13.2절).
+TEST(PathTracing_TranslucentScenesTraceMore) {
+    render::PathTracingSettings settings;
+    settings.maxBounces = 4;
+    settings.maxTransparentLayers = 8;
+    CHECK(render::PathTracingTraceCount(settings, false) == 5);
+    CHECK(render::PathTracingTraceCount(settings, true) == 13);
+    settings.maxTransparentLayers = 0;
+    CHECK(render::PathTracingTraceCount(settings, true) == 5);
+    settings.maxBounces = 0;
+    CHECK(render::PathTracingTraceCount(settings, false) == 1);
 }
 
 // 화면에서 어림하는 것은 모두 끄고, 무엇을 그릴지와 크기는 그대로 둔다.
@@ -219,7 +239,8 @@ TEST(PathTracing_ViewDropsScreenSpaceLighting) {
 // 광선마다의 기록이 버퍼에 담기는 만큼씩 줄을 나눈다.
 TEST(PathTracing_BandsFitTheBufferLimit) {
     const IntVec2 size(100, 50);
-    constexpr uint64 Row = 100ull * render::RayHitRecordBytes;
+    // 표면과 그 투과다.
+    constexpr uint64 Row = 100ull * (render::RaySurfaceBytes + render::RaySurfaceTransparencyBytes);
     CHECK(render::PathTracingBandRows(size, Row * 50) == 50);
     CHECK(render::PathTracingBandRows(size, Row * 1000) == 50);
     CHECK(render::PathTracingBandRows(size, Row * 50 - 1) == 49);
@@ -257,11 +278,11 @@ struct HistoryBench {
         return handle.Value();
     }
 
-    bool Record(uint32 view, bool colorReady = true, bool depthReady = true) noexcept {
+    bool Record(uint32 view, bool colorReady = true, bool backgroundReady = true) noexcept {
         render::PathTracingHistory history;
         history.view = ViewOf(view);
         history.color = Texture(colorReady);
-        history.depth = Texture(depthReady);
+        history.background = Texture(backgroundReady);
         history.accumulation.sampleIndex = view;
         return list.Record(history, retired).IsOk();
     }
@@ -298,10 +319,10 @@ TEST(PathTracingHistory_StaysUntilReplaced) {
     const render::PathTracingHistory before = *bench.list.Find(ViewOf(3));
     CHECK(before.accumulation.sampleIndex == 3);
     REQUIRE(bench.Record(3) && bench.retired.Size() == 2);
-    CHECK(bench.retired[0] == before.color && bench.retired[1] == before.depth);
+    CHECK(bench.retired[0] == before.color && bench.retired[1] == before.background);
     const render::PathTracingHistory* const after = bench.list.Find(ViewOf(3));
     REQUIRE(after != nullptr);
-    CHECK(after->color != before.color && after->depth != before.depth);
+    CHECK(after->color != before.color && after->background != before.background);
 }
 
 // 끊긴 view, 사라진 view, 준비되지 않은 텍스처는 버린다. 버린 handle은 모두 놓는다.

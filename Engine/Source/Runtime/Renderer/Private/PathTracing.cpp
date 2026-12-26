@@ -16,6 +16,8 @@ PathTracingSettings PathTracingSettingsOf(const PostSettings& post,
     settings.filterWidth = system.filterWidth;
     settings.maxPathIntensity = system.maxPathIntensity;
     settings.approximateCaustics = system.approximateCaustics;
+    settings.maxTransparentLayers =
+        system.maxTransparentLayers > 0 ? static_cast<uint32>(system.maxTransparentLayers) : 0u;
     return settings;
 }
 

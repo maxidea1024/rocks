@@ -32,6 +32,7 @@
 #include "MaterialSceneRadiaCards.h"
 #include "MaterialSceneRadiaGather.h"
 #include "MaterialScenePathTracing.h"
+#include "MaterialScenePathTranslucency.h"
 #include "MaterialSceneRadiaHitLighting.h"
 #include "MaterialSceneRadiaLeak.h"
 #include "MaterialSceneRadiaSmoke.h"
@@ -15345,6 +15346,59 @@ void RunRadiaHitLightingScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
+render::RenderMaterialId PathTranslucencyMaterialId(PathTranslucencyMaterial material) noexcept {
+    switch (material) {
+    case PathTranslucencyMaterial::LitConstant:
+        break;
+    case PathTranslucencyMaterial::UnlitConstant:
+        return MaterialIdOf(TestMaterial::UnlitConstant);
+    case PathTranslucencyMaterial::Translucent:
+        return MaterialIdOf(TestMaterial::Translucent);
+    case PathTranslucencyMaterial::AlphaComposite:
+        return MaterialIdOf(TestMaterial::AlphaComposite);
+    case PathTranslucencyMaterial::Modulate:
+        return MaterialIdOf(TestMaterial::Modulate);
+    case PathTranslucencyMaterial::ThinTranslucent:
+        return MaterialIdOf(TestMaterial::ThinTranslucent);
+    case PathTranslucencyMaterial::SkyDome:
+        return MaterialIdOf(TestMaterial::SkyDome);
+    }
+
+    return MaterialIdOf(TestMaterial::LitConstant);
+}
+
+// 장면 PA의 물체를 채우고 그 수를 돌려준다. materials는 물체가 가리키므로 장면보다 오래 산다.
+constexpr uint32 PathSceneMaxObjects =
+    math::Max(radia_test::RadiaSceneObjects, PathTranslucencyMaxBoxes);
+
+uint32 FillPathTracingObjects(PathTracingSceneContent content, render::RenderMeshId mesh,
+                              render::RenderMaterialId (&materials)[PathSceneMaxObjects],
+                              render::RenderInstanceAdd (&objects)[PathSceneMaxObjects]) noexcept {
+    uint32 count = 0;
+    const auto add = [&](const Mat4d& localToWorld, PathTranslucencyMaterial material) noexcept {
+        materials[count] = PathTranslucencyMaterialId(material);
+        render::RenderInstanceAdd& object = objects[count];
+        object.id = render::RenderInstanceId{SlotHandle{count, 1}};
+        object.desc.mesh = mesh;
+        object.desc.localToWorld = localToWorld;
+        object.desc.actorWorldPosition = localToWorld.GetTranslation();
+        object.desc.sectionMaterials = Span<const render::RenderMaterialId>(&materials[count], 1);
+        object.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+        ++count;
+    };
+    for (uint32 index = 0; index < radia_test::RadiaSceneObjects; ++index) {
+        if (PathTracingSceneShows(content, index)) {
+            add(radia_test::RadiaSceneTransform(index), PathTranslucencyMaterial::LitConstant);
+        }
+    }
+
+    for (const PathTranslucencyBox& box : PathTranslucencyBoxes(content)) {
+        add(PathTranslucencyTransform(box), box.material);
+    }
+
+    return count;
+}
+
 // 장면 PA(경로 추적 렌더 모드 — RayScene 10장, MaterialScenePathTracing.h)의 내용 하나를 그리고
 // 대조한다.
 void RunPathTracingScene(PathTracingSceneContent sceneContent, graphics::Device& device,
@@ -15382,7 +15436,7 @@ void RunPathTracingScene(PathTracingSceneContent sceneContent, graphics::Device&
         return;
     }
 
-    const render::RendererSystemSettings settings = PathTracingSceneSettings();
+    const render::RendererSystemSettings settings = PathTracingSceneSettings(sceneContent);
     renderer.SetSystemSettings(settings);
     gpu.SetSystemSettings(settings);
     const render::RaySceneCaps rayCaps = gpu.RaySceneCapsFor(device);
@@ -15398,24 +15452,10 @@ void RunPathTracingScene(PathTracingSceneContent sceneContent, graphics::Device&
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     const render::RenderMeshAdd meshAdds[] = {
         {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
-    const render::RenderMaterialId material = MaterialIdOf(TestMaterial::LitConstant);
-    render::RenderInstanceAdd objects[radia_test::RadiaSceneObjects];
-    uint32 objectCount = 0;
-    for (uint32 index = 0; index < radia_test::RadiaSceneObjects; ++index) {
-        if (!PathTracingSceneShows(sceneContent, index)) {
-            continue;
-        }
-
-        render::RenderInstanceAdd& object = objects[objectCount];
-        object.id = render::RenderInstanceId{SlotHandle{objectCount, 1}};
-        object.desc.mesh = meshAdds[0].id;
-        object.desc.localToWorld = radia_test::RadiaSceneTransform(index);
-        object.desc.actorWorldPosition = object.desc.localToWorld.GetTranslation();
-        object.desc.sectionMaterials = Span<const render::RenderMaterialId>(&material, 1);
-        object.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
-        ++objectCount;
-    }
-
+    render::RenderMaterialId objectMaterials[PathSceneMaxObjects];
+    render::RenderInstanceAdd objects[PathSceneMaxObjects];
+    const uint32 objectCount =
+        FillPathTracingObjects(sceneContent, meshAdds[0].id, objectMaterials, objects);
     render::RenderLightAdd lightAdds[PathTracingSceneMaxLights];
     const uint32 lightCount = PathTracingSceneLights(sceneContent);
     for (uint32 light = 0; light < lightCount; ++light) {
@@ -32545,7 +32585,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, cube, plane, removals);
 
-                // 장면 PA(경로 추적 렌더 모드 — RayScene 10장): 내용 셋이다.
+                // 장면 PA(경로 추적 렌더 모드 — RayScene 10장): 내용 여섯이다.
                 for (uint32 pathContent = 0;
                      pathContent < static_cast<uint32>(PathTracingSceneContent::Count);
                      ++pathContent) {

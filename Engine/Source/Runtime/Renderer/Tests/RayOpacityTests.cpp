@@ -127,6 +127,52 @@ TEST(RayOpacityTable_LevelFollowsTheTriangleCount) {
           place >> RayOpacityLevelShift == 9);
 }
 
+// 투과 테이블은 구획 하나에 1 MB까지 쓰는 가장 큰 level을 고르고, level은 나눈 지수보다 하나 크다
+// (10.13.4절).
+TEST(RayOpacityTable_TransmissionLevelsFollowTheTriangleCount) {
+    constexpr RayOpacityLayout Transmission{true};
+    constexpr RayOpacityLayout Mask{};
+    constexpr uint32 Cases[][2] = {{1, 9}, {2, 9}, {3, 8}, {8, 8}, {9, 7}, {32768, 2}, {32769, 1}};
+    for (const auto& test : Cases) {
+        const uint32 level = Transmission.LevelFor(test[0]);
+        CHECK(level == test[1]);
+        CHECK(level == RayTransmissionMinLevel ||
+              uint64{test[0]} * Transmission.WordsPerTriangle(level) * sizeof(uint32) <=
+                  1024 * 1024);
+    }
+
+    CHECK(Transmission.MinLevel() == 1 && Transmission.Subdivision(1) == 0);
+    CHECK(Transmission.CellsPerTriangle(1) == 1 && Transmission.WordsPerTriangle(1) == 2);
+    CHECK(Transmission.CellsPerTriangle(4) == 64 && Transmission.WordsPerTriangle(4) == 128);
+    CHECK(Mask.Subdivision(5) == 5 && Mask.WordsPerTriangle(5) == RayOpacityWordsPerTriangle(5));
+    CHECK(Mask.MinLevel() == RayOpacityMinLevel && Mask.LevelFor(5) == RayOpacityLevelFor(5));
+}
+
+// 투과 테이블은 같은 구획의 마스크와 따로다. 자리와 프레임의 몫을 작은 삼각형마다의 크기로 센다.
+TEST(RayOpacityCache_TransmissionTablesUseTheirOwnLayout) {
+    constexpr RayOpacityLayout Layout{true};
+    constexpr uint32 Triangles = 12;
+    const uint32 level = Layout.LevelFor(Triangles);
+    CacheBench bench(1u << 24, 5 * Layout.CellsPerTriangle(level));
+    RayOpacityKey key = CacheBench::KeyOf(0);
+    key.transmission = true;
+    RayOpacityRef ref;
+    bench.Begin();
+    REQUIRE(bench.Request(ref, key, Triangles));
+    const RayOpacitySlot& slot = bench.cache.Slot(ref.slot);
+    CHECK(slot.level == level && slot.firstWord % RayOpacityWordStep == 0);
+    CHECK(slot.words.count == Triangles * Layout.WordsPerTriangle(level) + 1);
+    CHECK(bench.AcceptAll() == 1 && bench.last.triangleCount == 5 && bench.last.key.transmission);
+    bench.Begin();
+    REQUIRE(bench.Request(ref, key, Triangles));
+    CHECK(bench.AcceptAll() == 1 && bench.last.firstTriangle == 5);
+    CHECK(bench.last.firstWord == slot.firstWord + 5 * Layout.WordsPerTriangle(level));
+
+    RayOpacityRef mask;
+    REQUIRE(bench.Request(mask, CacheBench::KeyOf(0), Triangles));
+    CHECK(mask.slot != ref.slot && bench.cache.TableCount() == 2);
+}
+
 // 열쇠가 같으면 테이블 하나를 쓰고, 메시·구획·머티리얼 가운데 하나라도 다르면 따로다.
 TEST(RayOpacityCache_SharesTablesByKey) {
     CacheBench bench;
@@ -431,6 +477,40 @@ TEST(RaySceneInstances_RecordsPointToTheOpacityTable) {
     REQUIRE(bench.Apply());
     REQUIRE(bench.instances.ApplyOpacity(bench.opacity));
     CHECK(placeOf(1) == 0 && bench.opacity.TableCount() == 0);
+}
+
+// 반투명 구획의 투과 테이블은 경로 추적 view가 있을 때만 요청한다. 빛을 가리지 않는 Additive에는
+// 없다. 반투명한 것이 보이는 view를 표시한다.
+TEST(RaySceneInstances_PathTracedViewsRequestTransmission) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId translucent = MaterialId(TranslucentMaterial);
+    const RenderMaterialId additive = MaterialId(AdditiveMaterial);
+    REQUIRE(bench.Add(InstanceAddOf(0, TranslationOf(0.0))));
+    REQUIRE(bench.instances.Views().Size() == 1);
+    CHECK(!bench.instances.Views()[0].translucents);
+    RenderInstanceAdd add = InstanceAddOf(1, TranslationOf(200.0));
+    add.desc.sectionMaterials = Span<const RenderMaterialId>(&additive, 1);
+    REQUIRE(bench.Add(add));
+    CHECK(bench.instances.Views()[0].translucents);
+    add = InstanceAddOf(2, TranslationOf(400.0));
+    add.desc.sectionMaterials = Span<const RenderMaterialId>(&translucent, 1);
+    REQUIRE(bench.Add(add));
+    CHECK(bench.opacity.TableCount() == 0);
+
+    bench.pathTraced = true;
+    REQUIRE(bench.Apply());
+    CHECK(bench.opacity.TableCount() == 1);
+    RayOpacityJob job;
+    REQUIRE(bench.opacity.NextJob(AnyWords, job));
+    CHECK(job.key.transmission && job.key.material == translucent);
+    bench.opacity.Accept(job);
+    REQUIRE(bench.instances.ApplyOpacity(bench.opacity));
+    REQUIRE(bench.instances.Candidates().Size() == 3);
+    const auto placeOf = [&bench](usize candidate) noexcept {
+        return bench.instances.Records()[bench.FirstRecordOf(candidate)].w;
+    };
+    CHECK(placeOf(0) == 0 && placeOf(1) == 0 && placeOf(2) != 0);
 }
 
 } // namespace ray_opacity_tests_file

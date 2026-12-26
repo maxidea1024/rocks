@@ -148,7 +148,8 @@ struct Bench {
         geometries.BeginRequests(frame);
         opacity.BeginRequests(frame);
         hits.BeginRequests(frame);
-        const RaySceneViewDesc view = ViewAt(origin);
+        RaySceneViewDesc view = ViewAt(origin);
+        view.pathTraced = pathTraced;
         return instances
             .Update(scene, gpu, meshes, materials, geometries, opacity,
                     Span<const RaySceneViewDesc>(&view, traced ? 1u : 0u), settings, frame,
@@ -206,6 +207,8 @@ struct Bench {
     Vec3d origin{-500.0, 0.0, 0.0};
     uint64 frame = 0;
     bool traced = true;
+    // MainView가 경로 추적 view다.
+    bool pathTraced = false;
     // 히트에서 머티리얼을 평가하는 view가 있다.
     bool shadesHits = false;
     bool ready = false;

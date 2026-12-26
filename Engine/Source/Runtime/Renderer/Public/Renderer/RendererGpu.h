@@ -1233,7 +1233,9 @@ public:
         caps.supported = device.Caps().features.rayQuery && rayScenes_.IsOpen();
         caps.hitMaterials = caps.supported && rayHitGather_.IsOpen() && project_ != nullptr &&
                             project_->Library().Facts().rayHitMaterials;
-        caps.pathTracing = caps.supported && pathTracing_.IsOpen();
+        // 배경의 색 있는 투과를 dual-source로 합성한다(RayScene 10.13.3절).
+        caps.pathTracing =
+            caps.supported && pathTracing_.IsOpen() && device.Caps().features.dualSourceBlend;
         return caps;
     }
 

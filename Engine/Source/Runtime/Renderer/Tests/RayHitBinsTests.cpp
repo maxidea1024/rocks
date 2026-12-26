@@ -144,7 +144,7 @@ TEST(RayHitBins_RecordsCarryTheBin) {
     CHECK(!bench.hits.IsRequested(number));
 }
 
-// 구획마다 묶음이 다르고, 반투명과 하늘 구획에는 없다.
+// 구획마다 묶음이 다르고, 하늘 구획에는 없다. 반투명 구획은 경로 추적 view가 있을 때만 있다.
 TEST(RayHitBins_OnlyShadedSectionsHaveBins) {
     Bench bench;
     REQUIRE(bench.ready);
@@ -163,6 +163,15 @@ TEST(RayHitBins_OnlyShadedSectionsHaveBins) {
     const uint32 record = bench.FirstRecordOf(0);
     CHECK((bench.instances.Records()[record].y & RayGeometryMasked) != 0);
     CHECK((bench.instances.Records()[record + 1].y & RayGeometryTranslucent) != 0);
+
+    bench.pathTraced = true;
+    REQUIRE(bench.Apply());
+    const uint32 translucent = BinOf(bench, 0, 1);
+    REQUIRE(translucent != NoRayHitBin && translucent != BinOf(bench, 0, 0));
+    CHECK(bench.hits.Bin(translucent).key == MeshKey(1, 2, TranslucentMaterial));
+    bench.pathTraced = false;
+    REQUIRE(bench.Apply());
+    CHECK(BinOf(bench, 0, 1) == NoRayHitBin);
 }
 
 // 프로젝트가 셰이더를 쿠킹했을 때만, 히트의 표면을 보는 view가 있을 때만 묶음을 요청한다.

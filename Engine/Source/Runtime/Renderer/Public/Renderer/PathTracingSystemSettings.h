@@ -19,6 +19,9 @@ struct PathTracingSystemSettings {
     float maxPathIntensity = 24.0f;
     // 거친 면에서 튕긴 뒤에 만나는 표면을 그만큼 거칠게 본다. 흰 점이 줄고 caustics가 흐려진다.
     bool approximateCaustics = true;
+    // 경로 하나가 튕기지 않고 지나갈 수 있는 반투명 면의 여유다(10.13.2절). 하나마다 pass가 늘고,
+    // 다 쓴 경로의 뒤는 검다.
+    int32 maxTransparentLayers = 8;
 
     bool operator==(const PathTracingSystemSettings&) const noexcept = default;
 };

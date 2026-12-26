@@ -5587,9 +5587,11 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             }
         }
 
-        // 광선 추적 장면의 마스크(Docs/Design/RayScene 8.2.3절)다. 셰이더는 정적
-        // 메시와 지형 입력에만 있다.
-        if (!meshless && RayOpacityNeeded(traits)) {
+        // 광선 추적 장면의 마스크(Docs/Design/RayScene 8.2.3절)와 반투명의 투과(10.13.4절)다.
+        // 셰이더는 정적 메시와 지형 입력에만 있다.
+        const bool rayHitMaterials = project_->Library().Facts().rayHitMaterials;
+        if (!meshless &&
+            (RayOpacityNeeded(traits) || (rayHitMaterials && RayTransmissionNeeded(traits)))) {
             if (const char* reason =
                     PrepareRayOpacityPass(*found, meshInput, textureCount, *target)) {
                 return reason;
@@ -5598,8 +5600,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
 
         // 광선 추적 장면의 히트에서 구하는 표면(Docs/Design/RayScene 8.3절)이다. 쿠킹하지 않은
         // 프로젝트에는 없다.
-        if (!meshless && RayHitSurfaceNeeded(traits) &&
-            project_->Library().Facts().rayHitMaterials) {
+        if (!meshless && RayHitSurfaceNeeded(traits) && rayHitMaterials) {
             return PrepareRayHitSurfacePass(*found, meshInput, textureCount, *target);
         }
 

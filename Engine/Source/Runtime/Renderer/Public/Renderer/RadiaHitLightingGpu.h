@@ -31,8 +31,8 @@ public:
     // hits는 광선마다 히트 기록 하나인 raw 읽기 view이고, 나머지는 RayHitGatherInputs와 같다.
     // 돌려주는 raw 읽기 view는 광선마다 표면 하나다(RayTracing/RaySurface.rsh).
     virtual Result<GraphBufferView> AddSurfaces(const SceneGpuFrame& frame, GraphBufferView hits,
-                                                uint32 rayCount,
-                                                const RayHitGroups& groups) noexcept = 0;
+                                                uint32 rayCount, const RayHitGroups& groups,
+                                                RaySurfaceContent content) noexcept = 0;
 
     // 광선이 많아 장치의 버퍼에 담지 못해 surface cache로 비추는 것을 알린다.
     virtual void ReportTooManyRays(uint64 rayCount) noexcept = 0;

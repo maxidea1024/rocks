@@ -71,8 +71,8 @@ const char* ExecuteRayOpacity(GraphPassContext& pass, const RayOpacityRecord& re
 
 } // namespace
 
-// 머티리얼의 마스크를 평가할 셰이더의 번호다. 아직 쓸 수 없으면 NotReady다. 셰이더가 없는
-// 머티리얼은 한 번 알리고 구멍 없는 면으로 둔다. 정점 입력의 pass가 아예 없는 머티리얼은 래스터가
+// 머티리얼의 마스크나 투과를 평가할 셰이더의 번호다. 아직 쓸 수 없으면 NotReady다. 셰이더가 없는
+// 머티리얼은 한 번 알리고 테이블 없는 면으로 둔다. 정점 입력의 pass가 아예 없는 머티리얼은 래스터가
 // 구멍 없는 엔진 기본 머티리얼로 그린다.
 Result<uint32> RendererGpu::RayOpacityPasses::EvaluatorOf(const SceneGpuFrame& frame,
                                                           RenderMaterialId id,
@@ -89,7 +89,8 @@ Result<uint32> RendererGpu::RayOpacityPasses::EvaluatorOf(const SceneGpuFrame& f
             owner->rayOpacityMissingReported = true;
             Log::Warning(LogRenderer,
                          "Render material {Index}:{Generation} has no usable ray tracing opacity "
-                         "shader; rays see its masked surfaces without holes",
+                         "shader; rays see its masked surfaces without holes and its translucent "
+                         "surfaces cast no shadows",
                          id.slot.index, id.slot.generation);
         }
 
@@ -141,7 +142,8 @@ Result<bool> RendererGpu::RayOpacityPasses::PlanMesh(const SceneGpuFrame& frame,
             state->rayOpacityReported = true;
             Log::Warning(LogRenderer,
                          "Mesh {Mesh} has vertex streams that ray tracing cannot read; rays see "
-                         "its masked surfaces without holes",
+                         "its masked surfaces without holes and its translucent surfaces cast no "
+                         "shadows",
                          id.slot.index);
         }
 
@@ -215,7 +217,8 @@ RendererGpu::RayOpacityPasses::UploadRecords(const SceneGpuFrame& frame) noexcep
         record[0] = shader::ShaderUint4{
             job.gpuRow, static_cast<uint32>(mesh.indices.offset) + firstIndex * indexBytes,
             indexBytes, job.firstWord * RayTriangleBytes};
-        record[1] = shader::ShaderUint4{job.triangleCount, job.level, 0u, 0u};
+        const RayOpacityLayout layout{job.key.transmission};
+        record[1] = shader::ShaderUint4{job.triangleCount, layout.Subdivision(job.level), 0u, 0u};
         for (uint32 pair = 0; pair < RayDeformStreamUint4Count; ++pair) {
             record[RayOpacityStreamsUint4 + pair] = source.streams[pair];
         }
@@ -294,9 +297,10 @@ Result<void> RendererGpu::RayOpacityPasses::AddOpacityPass(const SceneGpuFrame& 
             record.heightmap = dispatch.heightmap;
         }
 
-        record.groups = WrapGroupCount(
-            GroupsFor(dispatch.job.triangleCount * RayOpacityMicroTriangles(dispatch.job.level),
-                      RayOpacityGroupSize));
+        const RayOpacityJob& job = dispatch.job;
+        const uint32 cells =
+            RayOpacityLayout{job.key.transmission}.CellsPerTriangle(job.level) * job.triangleCount;
+        record.groups = WrapGroupCount(GroupsFor(cells, RayOpacityGroupSize));
     }
 
     const Span<const RayOpacityRecord> written(list.Value().Data(), list.Value().Size());
@@ -309,8 +313,8 @@ Result<void> RendererGpu::RayOpacityPasses::AddOpacityPass(const SceneGpuFrame& 
                     failed != nullptr) {
                     // RaySceneGpu가 다음 프레임에 모두 다시 구한다.
                     Log::Error(LogRenderer,
-                               "Masked surfaces for ray tracing could not bind their {What}; "
-                               "they are evaluated again",
+                               "Masked and translucent surfaces for ray tracing could not bind "
+                               "their {What}; they are evaluated again",
                                failed);
                     return;
                 }

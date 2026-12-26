@@ -30,6 +30,8 @@ struct RayOpacityKey {
     RenderSceneId scene = {};
     uint32 row = NoRayOpacityRow;
     ViewId view = {};
+    // 반투명 구획의 투과 테이블이다(10.13.4절). 아니면 마스크의 불투명도 테이블이다.
+    bool transmission = false;
 
     bool operator==(const RayOpacityKey&) const noexcept = default;
 };
@@ -54,7 +56,7 @@ struct RayOpacityRequest {
     uint64 stamp = 0;
 };
 
-// 마스크 구획 하나의 테이블이다.
+// 구획 하나의 테이블이다.
 struct RayOpacitySlot {
     RayOpacityKey key;
     // 칸을 얻을 때마다 새 값이다. 0이면 빈 칸이다.
@@ -69,7 +71,7 @@ struct RayOpacitySlot {
     uint64 stamp = 0;
     uint64 passStamp = 0;
     uint64 readyStamp = 0;
-    // 0이면 자리를 잡지 못했다. 구멍 없는 면이다.
+    // 0이면 자리를 잡지 못했다. 구멍 없는 면이거나, 투과 테이블이면 빛을 막지 않는 면이다.
     uint32 level = 0;
     // 테이블의 첫 word(짝수)와 잡은 구간이다.
     uint32 firstWord = 0;
@@ -102,8 +104,9 @@ struct RayOpacityJob {
     uint32 firstWord = 0;
 };
 
-// 마스크 구획의 불투명도 테이블을 언제 잡고 평가하고 놓을지 정한다(Docs/Design/RayScene 8.2.2절과
-// 8.2.3절). 자리는 RayGeometryCache의 삼각형 테이블에서 얻고, 평가는 GPU 쪽(RaySceneGpu)이 맡는다.
+// 마스크 구획의 불투명도 테이블과 반투명 구획의 투과 테이블을 언제 잡고 평가하고 놓을지 정한다
+// (Docs/Design/RayScene 8.2.2절, 8.2.3절, 10.13.4절). 자리는 RayGeometryCache의 삼각형 테이블에서
+// 얻고, 평가는 GPU 쪽(RaySceneGpu)이 맡는다.
 //
 // 사용 예(장면 적용 하나):
 //   cache.BeginRequests(frame);

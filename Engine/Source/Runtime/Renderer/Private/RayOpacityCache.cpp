@@ -15,6 +15,10 @@ constexpr uint64 PackedSlotOf(const SlotHandle& slot) noexcept {
     return static_cast<uint64>(slot.generation) << 32 | static_cast<uint64>(slot.index);
 }
 
+constexpr uint32 CellsPerTriangleOf(const RayOpacityKey& key, uint32 level) noexcept {
+    return RayOpacityLayout{key.transmission}.CellsPerTriangle(level);
+}
+
 } // namespace
 
 uint64 RayOpacityKeyHash::operator()(const RayOpacityKey& key) const noexcept {
@@ -23,6 +27,7 @@ uint64 RayOpacityKeyHash::operator()(const RayOpacityKey& key) const noexcept {
     hash = HashCombine(hash, key.scene.session);
     hash = HashCombine(hash, uint64{key.scene.worldEpoch} << 32 | key.scene.index);
     hash = HashCombine(hash, key.row);
+    hash = HashCombine(hash, key.transmission ? 1u : 0u);
     return HashCombine(hash, PackedSlotOf(key.view.slot));
 }
 
@@ -161,10 +166,10 @@ Result<uint32> RayOpacityCache::Acquire(const RayOpacityKey& key, uint32 triangl
 // 상한 안에 드는 가장 큰 level의 자리를 잡는다. 없으면 level은 0이다.
 Result<void> RayOpacityCache::TakeWords(RayOpacitySlot& slot) noexcept {
     slot.deniedRelease = releases_;
-    for (uint32 level = RayOpacityLevelFor(slot.triangleCount); level >= RayOpacityMinLevel;
-         --level) {
+    const RayOpacityLayout layout{slot.key.transmission};
+    for (uint32 level = layout.LevelFor(slot.triangleCount); level >= layout.MinLevel(); --level) {
         // 첫 word를 짝수로 맞출 하나를 더 잡는다.
-        const uint64 count = uint64{slot.triangleCount} * RayOpacityWordsPerTriangle(level) + 1u;
+        const uint64 count = uint64{slot.triangleCount} * layout.WordsPerTriangle(level) + 1u;
         if (usedWords_ + count > limitWords_ || count > MaxRayTriangles) {
             continue;
         }
@@ -188,9 +193,9 @@ Result<void> RayOpacityCache::TakeWords(RayOpacitySlot& slot) noexcept {
     if (!fullReported_) {
         fullReported_ = true;
         Log::Warning(LogRenderer,
-                     "The opacity tables of the ray scene are full; rays see masked surfaces "
-                     "beyond that without holes (reported once). Raise "
-                     "render.ray_scene.opacity.memory_megabytes");
+                     "The opacity tables of the ray scene are full; beyond that, rays see masked "
+                     "surfaces without holes and translucent surfaces cast no shadows (reported "
+                     "once). Raise render.ray_scene.opacity.memory_megabytes");
     }
 
     return Result<void>::Success();
@@ -229,7 +234,7 @@ RayOpacityCache::SweepStep RayOpacityCache::Advance(Sweep& sweep, bool staleOnly
         const bool wanted =
             table.ready && table.evaluatedFrame != frame_ && (!staleOnly || table.IsStale());
         if (wanted && evaluated_ != 0 &&
-            evaluated_ + RayOpacityMicroTriangles(table.level) > evaluationLimit_) {
+            evaluated_ + CellsPerTriangleOf(table.key, table.level) > evaluationLimit_) {
             // 몫이 모자란 테이블을 넘기지 않는다. 다음 프레임이 여기서 시작한다.
             return SweepStep::OutOfBudget;
         }
@@ -252,7 +257,7 @@ bool RayOpacityCache::Offer(uint32 slot, uint32 wordCapacity, RayOpacityJob& out
     }
 
     const uint64 left = evaluationLimit_ > evaluated_ ? evaluationLimit_ - evaluated_ : 0u;
-    uint64 room = left / RayOpacityMicroTriangles(table.level);
+    uint64 room = left / CellsPerTriangleOf(table.key, table.level);
     if (evaluated_ == 0) {
         room = math::Max(room, uint64{1});
     }
@@ -270,13 +275,15 @@ bool RayOpacityCache::Offer(uint32 slot, uint32 wordCapacity, RayOpacityJob& out
     out.firstTriangle = table.nextTriangle;
     out.triangleCount =
         static_cast<uint32>(math::Min(room, uint64{table.triangleCount - table.nextTriangle}));
-    out.firstWord = table.firstWord + table.nextTriangle * RayOpacityWordsPerTriangle(table.level);
+    out.firstWord =
+        table.firstWord +
+        table.nextTriangle * RayOpacityLayout{table.key.transmission}.WordsPerTriangle(table.level);
     return true;
 }
 
 void RayOpacityCache::Accept(const RayOpacityJob& job) noexcept {
     RayOpacitySlot& table = slots_[job.slot];
-    evaluated_ += uint64{job.triangleCount} * RayOpacityMicroTriangles(job.level);
+    evaluated_ += uint64{job.triangleCount} * CellsPerTriangleOf(job.key, job.level);
     table.evaluatedFrame = frame_;
     if (job.firstTriangle == 0) {
         table.passStamp = table.stamp;

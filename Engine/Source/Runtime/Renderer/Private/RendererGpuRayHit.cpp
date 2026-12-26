@@ -387,10 +387,9 @@ Result<void> RendererGpu::RayHitPasses::AddSurfacePass(const SceneGpuFrame& fram
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 
-Result<GraphBufferView>
-RendererGpu::RayHitPasses::AddSurfaces(const SceneGpuFrame& frame, ViewId view,
-                                       const RaySceneBinding& binding, GraphBufferView hits,
-                                       uint32 rayCount, const RayHitGroups& groups) noexcept {
+Result<GraphBufferView> RendererGpu::RayHitPasses::AddSurfaces(
+    const SceneGpuFrame& frame, ViewId view, const RaySceneBinding& binding, GraphBufferView hits,
+    uint32 rayCount, const RayHitGroups& groups, RaySurfaceContent content) noexcept {
     using Out = Result<GraphBufferView>;
     const RayHitBins& bins = gpu_.renderer_->RayScenes().HitBins();
     RayHitGatherInputs inputs;
@@ -399,6 +398,7 @@ RendererGpu::RayHitPasses::AddSurfaces(const SceneGpuFrame& frame, ViewId view,
     inputs.rayCount = rayCount;
     inputs.groups = groups;
     inputs.binCount = bins.Count();
+    inputs.content = content;
     auto gathered =
         AddRayHitGatherPasses(frame.graph, frame.cache, frame.shaders, gpu_.rayHitGather_, inputs);
     if (!gathered) {
@@ -420,9 +420,10 @@ RendererGpu::RayHitPasses::AddSurfaces(const SceneGpuFrame& frame, ViewId view,
 
 Result<GraphBufferView>
 RendererGpu::RadiaHitSurfaces::AddSurfaces(const SceneGpuFrame& frame, GraphBufferView hits,
-                                           uint32 rayCount, const RayHitGroups& groups) noexcept {
+                                           uint32 rayCount, const RayHitGroups& groups,
+                                           RaySurfaceContent content) noexcept {
     RayHitPasses passes(gpu_, sceneId_, context_);
-    return passes.AddSurfaces(frame, view_, *binding_, hits, rayCount, groups);
+    return passes.AddSurfaces(frame, view_, *binding_, hits, rayCount, groups, content);
 }
 
 void RendererGpu::RadiaHitSurfaces::ReportTooManyRays(uint64 rayCount) noexcept {

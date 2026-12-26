@@ -42,9 +42,10 @@ TraceScopeName PathTracingShadePassName("Renderer.PathTracingShade");
 TraceScopeName PathTracingAccumulatePassName("Renderer.PathTracingAccumulate");
 TraceScopeName PathTracingCompositePassName("Renderer.PathTracingComposite");
 
-// 광선마다 가장 큰 칸이 히트 기록이다. 띠의 줄 수를 그것으로 정한다.
-static_assert(RaySurfaceBytes <= RayHitRecordBytes && RayHitPlaceBytes <= RayHitRecordBytes &&
-              RayPathBytes <= RayHitRecordBytes && PathTracingLightBytes <= RayHitRecordBytes);
+// 광선마다 가장 큰 칸이 표면이다. 띠의 줄 수를 그것으로 정한다.
+constexpr uint32 PathTracingRayBytes = RaySurfaceBytes + RaySurfaceTransparencyBytes;
+static_assert(RayHitRecordBytes <= PathTracingRayBytes && RayHitPlaceBytes <= PathTracingRayBytes &&
+              RayPathBytes <= PathTracingRayBytes && PathTracingLightBytes <= PathTracingRayBytes);
 
 using PathTracingRecorder = radia_probe::Recorder<PathTracingParameters, PathTracingConstants>;
 
@@ -64,7 +65,7 @@ graphics::PipelineBindingNames PathTracingNames() noexcept {
     names.writableBuffers[2] = RayPathsOutputName;
     names.writableBuffers[3] = PathTracingLightsOutputName;
     names.writableTextures[4] = PathTracingColorOutputName;
-    names.writableTextures[5] = PathTracingDepthOutputName;
+    names.writableTextures[5] = PathTracingBackgroundOutputName;
     return names;
 }
 
@@ -102,7 +103,7 @@ Result<PathTracingStreams> CreatePathTracingStreams(RenderGraph& graph, uint64 r
 }
 
 bool HasPathTracingInputs(const PathTracingInputs& inputs) noexcept {
-    const bool history = !inputs.historyColor.IsNull() && !inputs.historyDepth.IsNull();
+    const bool history = !inputs.historyColor.IsNull() && !inputs.historyBackground.IsNull();
     return inputs.renderSize.x > 0 && inputs.renderSize.y > 0 && inputs.bindings != nullptr &&
            !inputs.scene.scene.IsNull() && inputs.lighting != nullptr &&
            inputs.lighting->surfaces != nullptr && !inputs.skyCube.IsNull() &&
@@ -150,7 +151,7 @@ MakePathTracingParameters(RenderGraph& graph, const PathTracingInputs& inputs,
     parameters->rayPathsOutput.view = views.Write(streams.paths);
     parameters->pathTracingLightsOutput.view = views.Write(streams.lights);
     parameters->pathTracingColorOutput.view = views.Write(targets.color);
-    parameters->pathTracingDepthOutput.view = views.Write(targets.depth);
+    parameters->pathTracingBackgroundOutput.view = views.Write(targets.background);
     auto made = views.Status();
     return made ? Out::Success(parameters) : Out::Failure(made.Error());
 }
@@ -160,7 +161,7 @@ Result<void> FillPathTracingHistory(RenderGraph& graph, const PathTracingInputs&
                                     PathTracingParameters& out) noexcept {
     if (inputs.sample != 0) {
         out.pathTracingHistoryColor.texture = inputs.historyColor;
-        out.pathTracingHistoryDepth.texture = inputs.historyDepth;
+        out.pathTracingHistoryBackground.texture = inputs.historyBackground;
         return Result<void>::Success();
     }
 
@@ -171,13 +172,12 @@ Result<void> FillPathTracingHistory(RenderGraph& graph, const PathTracingInputs&
     }
 
     out.pathTracingHistoryColor.texture = none.Value();
-    out.pathTracingHistoryDepth.texture = none.Value();
+    out.pathTracingHistoryBackground.texture = none.Value();
     return Result<void>::Success();
 }
 
-uint32 PathTracingFlagsOf(const PathTracingInputs& inputs, uint32 bounce) noexcept {
-    return (bounce == 0 ? PathTracingPrimary : 0u) |
-           (bounce == inputs.settings.maxBounces ? PathTracingLast : 0u) |
+uint32 PathTracingFlagsOf(const PathTracingInputs& inputs, uint32 trace, uint32 count) noexcept {
+    return (trace == 0 ? PathTracingPrimary : 0u) | (trace + 1 == count ? PathTracingLast : 0u) |
            (inputs.settings.approximateCaustics ? PathTracingRoughens : 0u) |
            (inputs.sample != 0 ? PathTracingBlendsHistory : 0u);
 }
@@ -190,10 +190,12 @@ Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingSha
     const uint32 width = static_cast<uint32>(inputs.renderSize.x);
     const uint32 rays = width * rows;
     const PathTracingSettings& settings = inputs.settings;
+    const uint32 traces = PathTracingTraceCount(settings, inputs.scene.translucents);
     PathTracingConstants constants{};
     constants.pathTracingControl = shader::ShaderUint4{width, firstRow, inputs.sample, 0u};
     constants.pathTracingState =
-        shader::ShaderUint4{inputs.lighting->lightCount, rays, PathTracingFlagsOf(inputs, 0), 0u};
+        shader::ShaderUint4{inputs.lighting->lightCount, rays,
+                            PathTracingFlagsOf(inputs, 0, traces), settings.maxBounces};
     constants.pathTracingScale =
         shader::ShaderFloat4{settings.filterWidth, settings.maxPathIntensity, PathTracingRayLength,
                              1.0f / (static_cast<float>(inputs.sample) + 1.0f)};
@@ -202,17 +204,17 @@ Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingSha
     const ComputeGroupCount groups = WrapGroupCount(GroupsFor(rays, RayHitGroupSize));
     PathTracingRecorder recorder(frame, &shared, constants, *inputs.bindings);
     recorder.Add(shaders.cameraRays, names, PathTracingCameraRaysPassName, groups);
-    for (uint32 bounce = 0; bounce <= settings.maxBounces; ++bounce) {
-        constants.pathTracingControl.w = bounce;
-        constants.pathTracingState.z = PathTracingFlagsOf(inputs, bounce);
+    for (uint32 trace = 0; trace < traces; ++trace) {
+        constants.pathTracingControl.w = trace;
+        constants.pathTracingState.z = PathTracingFlagsOf(inputs, trace, traces);
         recorder.SetParameters(&shared);
         recorder.Add(shaders.trace, names, PathTracingTracePassName, groups);
         if (auto added = recorder.Status(); !added) {
             return added;
         }
 
-        auto surfaces = inputs.lighting->surfaces->AddSurfaces(frame, shared.rayHits.view, rays,
-                                                               RayHitGroups{});
+        auto surfaces = inputs.lighting->surfaces->AddSurfaces(
+            frame, shared.rayHits.view, rays, RayHitGroups{}, RaySurfaceContent::Transparency);
         auto* const parameters = frame.graph.AllocateParameters<PathTracingParameters>();
         if (!surfaces || parameters == nullptr) {
             return Result<void>::Failure(!surfaces ? surfaces.Error() : ErrorCode::OutOfMemory);
@@ -260,8 +262,7 @@ void ExecutePathTracingComposite(GraphPassContext& pass,
     DrawFullscreenTriangle(commands);
 }
 
-// 색은 덮인 비율을 알파로 하는 premultiplied 값이고, 덮은 만큼 장면 알파의 투명함을 없앤다. 깊이는
-// 늘 쓴다.
+// 색 + 배경의 투과(둘째 출력) × 장면 색이고, 덮은 만큼 장면 알파의 투명함을 없앤다. 깊이는 늘 쓴다.
 Result<graphics::PipelineHandle>
 FindPathTracingCompositePipeline(const SceneGpuFrame& frame, const PathTracingShaders& shaders,
                                  graphics::PixelFormat depthFormat) noexcept {
@@ -277,7 +278,7 @@ FindPathTracingCompositePipeline(const SceneGpuFrame& frame, const PathTracingSh
     graphics::ColorTargetBlend blend;
     blend.enable = true;
     blend.sourceColor = graphics::BlendFactor::One;
-    blend.destinationColor = graphics::BlendFactor::InverseSourceAlpha;
+    blend.destinationColor = graphics::BlendFactor::Source1Color;
     blend.sourceAlpha = graphics::BlendFactor::Zero;
     blend.destinationAlpha = graphics::BlendFactor::InverseSourceAlpha;
     blend.writeMask = graphics::ColorWriteMask::All;
@@ -342,6 +343,10 @@ Result<void> OpenPathTracing(Allocator& allocator, ShaderSet& shaders,
     return Result<void>::Success();
 }
 
+uint32 PathTracingTraceCount(const PathTracingSettings& settings, bool translucents) noexcept {
+    return settings.maxBounces + 1 + (translucents ? settings.maxTransparentLayers : 0u);
+}
+
 uint32 PathTracingBandRows(IntVec2 renderSize, uint64 bufferBytes) noexcept {
     if (renderSize.x <= 0 || renderSize.y <= 0) {
         return 0;
@@ -349,7 +354,7 @@ uint32 PathTracingBandRows(IntVec2 renderSize, uint64 bufferBytes) noexcept {
 
     const uint64 width = static_cast<uint64>(renderSize.x);
     const uint64 rays =
-        math::Min(bufferBytes / RayHitRecordBytes, uint64{NumericLimits<uint32>::Max()});
+        math::Min(bufferBytes / PathTracingRayBytes, uint64{NumericLimits<uint32>::Max()});
     return static_cast<uint32>(math::Min(rays / width, static_cast<uint64>(renderSize.y)));
 }
 
@@ -366,13 +371,13 @@ Result<PathTracingTargets> AddPathTracingPasses(const SceneGpuFrame& frame,
     RenderGraph& graph = frame.graph;
     auto color = post_pass::CreateTexture(graph, inputs.renderSize, 1,
                                           graphics::PixelFormat::RGBA32Float, "PathTracingColor");
-    auto depth = post_pass::CreateTexture(graph, inputs.renderSize, 1,
-                                          graphics::PixelFormat::R32Float, "PathTracingDepth");
-    if (!color || !depth) {
-        return Out::Failure(!color ? color.Error() : depth.Error());
+    auto background = post_pass::CreateTexture(
+        graph, inputs.renderSize, 1, graphics::PixelFormat::RGBA32Float, "PathTracingBackground");
+    if (!color || !background) {
+        return Out::Failure(!color ? color.Error() : background.Error());
     }
 
-    const PathTracingTargets targets{color.Value(), depth.Value()};
+    const PathTracingTargets targets{color.Value(), background.Value()};
     const uint32 rows = static_cast<uint32>(inputs.renderSize.y);
     auto streams = CreatePathTracingStreams(graph, static_cast<uint64>(inputs.renderSize.x) *
                                                        static_cast<uint64>(bandRows));
@@ -404,7 +409,7 @@ Result<void> AddPathTracingCompositePass(const SceneGpuFrame& frame,
                                          const PathTracingShaders& shaders,
                                          const PathTracingCompositeInputs& inputs) noexcept {
     if (!shaders.IsOpen() || inputs.bindings == nullptr || inputs.traced.color.IsNull() ||
-        inputs.traced.depth.IsNull() || inputs.aerialPerspective.IsNull() ||
+        inputs.traced.background.IsNull() || inputs.aerialPerspective.IsNull() ||
         inputs.sceneColor.IsNull() || inputs.sceneDepth.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -422,7 +427,7 @@ Result<void> AddPathTracingCompositePass(const SceneGpuFrame& frame,
     }
 
     parameters->pathTracingColor.texture = inputs.traced.color;
-    parameters->pathTracingDepth.texture = inputs.traced.depth;
+    parameters->pathTracingBackground.texture = inputs.traced.background;
     parameters->aerialPerspectiveVolume.texture = inputs.aerialPerspective;
 
     GraphColorTarget color;
@@ -436,7 +441,7 @@ Result<void> AddPathTracingCompositePass(const SceneGpuFrame& frame,
     accesses.ColorTarget(color)
         .DepthTarget(depth)
         .Texture(inputs.traced.color, graphics::ResourceAccess::SrvGraphics)
-        .Texture(inputs.traced.depth, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.traced.background, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.aerialPerspective, graphics::ResourceAccess::SrvGraphics);
 
     const PathTracingCompositeRecord record{

@@ -119,8 +119,12 @@ Result<RayHitGatherResult> AddRayHitGatherPasses(RenderGraph& graph, PipelineCac
     const uint64 headerBytes = (uint64{inputs.binCount} + 1) * RayHitBinBytes;
     auto lists = CreateRawBuffer(graph, headerBytes + uint64{inputs.rayCount} * sizeof(uint32),
                                  "RayHitLists");
-    auto surfaces =
-        CreateRawBuffer(graph, uint64{inputs.rayCount} * RaySurfaceBytes, "RaySurfaces");
+    // "없음"인 표면의 투과는 채우지 않는다.
+    const bool transparency = inputs.content == RaySurfaceContent::Transparency;
+    const uint64 surfaceBytes = uint64{inputs.rayCount} * RaySurfaceBytes;
+    const uint64 behindBytes =
+        transparency ? uint64{inputs.rayCount} * RaySurfaceTransparencyBytes : 0u;
+    auto surfaces = CreateRawBuffer(graph, surfaceBytes + behindBytes, "RaySurfaces");
     auto* const parameters = graph.AllocateParameters<RayHitGatherParameters>();
     if (!lists || !surfaces || parameters == nullptr) {
         return Out::Failure(!lists      ? lists.Error()
@@ -152,7 +156,9 @@ Result<RayHitGatherResult> AddRayHitGatherPasses(RenderGraph& graph, PipelineCac
     }
 
     RayHitGatherConstants constants{};
-    constants.gatherControl = shader::ShaderUint4{inputs.rayCount, inputs.binCount, 0u, 0u};
+    constants.gatherControl =
+        shader::ShaderUint4{inputs.rayCount, inputs.binCount,
+                            transparency ? static_cast<uint32>(surfaceBytes) : 0u, 0u};
     const engine_compute::IndirectGroups rays{inputs.groups.buffer, inputs.groups.offset};
     const auto add = [&](const PostShaderPass& pass, uint32 threads, TraceScopeName& name,
                          const engine_compute::IndirectGroups& indirect) noexcept {

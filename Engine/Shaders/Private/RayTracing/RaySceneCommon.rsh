@@ -44,7 +44,7 @@ struct RaySceneHit {
 // 비불투명 후보를 받을지 정한다. 인스턴스의 마스크는 구획들을 모은 것이라 구획마다 다시 본다.
 bool AcceptsRaySection(uint flags, uint mask) {
     const uint wanted = (flags & RayGeometryTranslucent) != 0u
-                            ? RayMaskTranslucent | RayMaskTranslucentShadow
+                            ? RayMaskTranslucent | RayMaskTranslucentShadow | RayMaskCamera | RayMaskPathIndirect
                             : RayMaskOpaque | RayMaskOpaqueShadow | RayMaskOpaqueReflection | RayMaskCamera |
                                   RayMaskPathIndirect;
     const bool shadowOnly = (mask & ~RayMaskAnyShadow) == 0u;
@@ -53,11 +53,11 @@ bool AcceptsRaySection(uint flags, uint mask) {
 }
 
 // 마스크 머티리얼의 구멍이 아닌 자리인가다(8.2절). geometry는 구획 테이블의 값이다. 불투명도 테이블이 없는 구획은 구멍
-// 없는 면이다.
+// 없는 면이다. 반투명 구획의 자리에는 투과 테이블이 있다(RayTransmission.rsh).
 bool RayOpacityBlocks(uint4 geometry, uint primitive, float2 barycentrics) {
     const uint level = geometry.w >> RayOpacityLevelShift;
     bool blocked = true;
-    if (level != 0u) {
+    if (level != 0u && (geometry.y & RayGeometryMasked) != 0u) {
         const uint bit = RayOpacityBitOf(barycentrics, level);
         const uint first = (geometry.w & RayOpacityPlaceMask) * RayOpacityWordStep + (primitive << (2u * level - 5u));
         const uint word = rayTriangles.Load((first + (bit >> 5u)) * RayTriangleBytes);

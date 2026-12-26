@@ -871,13 +871,19 @@ constexpr bool IsRayOpacityVertexInput(uint64 vertexInputType) noexcept {
            vertexInputType == TerrainVertexInputName.hash;
 }
 
-// 마스크의 불투명도 테이블(Docs/Design/RayScene 8.2.3절)의 거르기다.
+// 마스크의 불투명도 테이블(Docs/Design/RayScene 8.2.3절)과 반투명의 투과 테이블(10.13.4절)의
+// 거르기다.
 bool RayOpacityShouldCompile(Span<const uint8> traitsBytes,
                              shader::VertexInputTypeId vertexInputType, uint32 permutationId,
                              const shader::ShaderFormatFacts& format) noexcept {
-    return IsRayOpacityVertexInput(vertexInputType) &&
-           MaterialPassShouldCompile<&RayOpacityNeeded>(traitsBytes, vertexInputType, permutationId,
-                                                        format);
+    if (!IsRayOpacityVertexInput(vertexInputType)) {
+        return false;
+    }
+
+    return MaterialPassShouldCompile<&RayOpacityNeeded>(traitsBytes, vertexInputType, permutationId,
+                                                        format) ||
+           (format.rayHitMaterials && MaterialPassShouldCompile<&RayTransmissionNeeded>(
+                                          traitsBytes, vertexInputType, permutationId, format));
 }
 
 constexpr shader::ShaderTypeDesc MakeRayOpacity() noexcept {
@@ -4405,9 +4411,14 @@ bool RayOpacityNeeded(const material::MaterialShaderTraitsFixed& traits) noexcep
     return traits.domain == MaterialDomain::Surface && traits.usesOpacityMask;
 }
 
+bool RayTransmissionNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Surface && TranslucentPassNeeded(traits) &&
+           traits.blendMode != BlendMode::Additive;
+}
+
 bool RayHitSurfaceNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
-    return traits.domain == MaterialDomain::Surface && !TranslucentPassNeeded(traits) &&
-           !SingleLayerWaterPassNeeded(traits) && !SkyPassNeeded(traits);
+    return traits.domain == MaterialDomain::Surface && !SingleLayerWaterPassNeeded(traits) &&
+           !SkyPassNeeded(traits);
 }
 
 bool HitProxyMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {

@@ -4,6 +4,7 @@
 
 ## 20. 개정 이력
 
+- 개정 775(2026-12-27): 경로 추적이 반투명 면을 그린다(RayScene 10.13절 PT2a). 뒤의 빛과 하늘을 채널마다 다르게 통과시키고, 반투명 물체가 색 있는 그림자를 드리운다. 설정은 `render.path_tracing.max_transparent_layers`다. 얇은 유리의 투과 식을 `Shading/ThinTranslucentTransmittance.rsh`로 떼어 Raster와 함께 쓴다.
 - 개정 774(2026-12-27): 머티리얼 텍스처 자리의 종류 검사와 종류별 기본 텍스처(21.13.1절). 셰이더가 읽는 종류와 차원이 다른 텍스처는 묶지 않는다. 텍스처가 없는 cube·배열·볼륨 자리에 흰 2D 텍스처를 묶던 결함을 고친다.
 - 개정 773(2026-12-27): `RenderMode::PathTracing`이 그림을 그린다(RayScene 10장 PT1). 픽셀마다 광선을 쏘아 불투명 표면을 비추고 view마다 누적한다. 설정은 `render.path_tracing.*`다. 새 셰이더는 `PathTracing…Compute` 넷과 `PathTracingCompositePixel`이다. 12.3절의 건너뛰는 pass, 누적, 깊이를 구현에 맞게 고친다.
 - 개정 772(2026-12-27): `DynamicGiMethod::RayTraced`를 구현한다(RayScene 9.3절 RT9b). 픽셀의 광선과 재표본추출로 구한 확산 간접광을 Radia와 같은 텍스처로 낸다. 설정은 `render.ray_traced_gi.*`와 `PostSettings::rayTracedGiMaxBounces`다. 새 CS는 `RayTracedGi…Compute` 다섯이다.

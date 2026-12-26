@@ -29,13 +29,13 @@ Result<void> RecordPathTracing(const SceneGpuFrame& frame, ViewId view,
     history.view = view;
     history.color = color.Value();
     history.accumulation = accumulation;
-    auto depth = frame.graph.ExportTexture(traced.depth);
-    history.depth = depth ? depth.Value() : RenderHandle{};
-    auto recorded =
-        depth ? list.Record(history, frame.retired) : Result<void>::Failure(depth.Error());
+    auto background = frame.graph.ExportTexture(traced.background);
+    history.background = background ? background.Value() : RenderHandle{};
+    auto recorded = background ? list.Record(history, frame.retired)
+                               : Result<void>::Failure(background.Error());
     if (!recorded) {
         HandBackResource(history.color, frame.retired, PathTracingImageLabel);
-        HandBackResource(history.depth, frame.retired, PathTracingImageLabel);
+        HandBackResource(history.background, frame.retired, PathTracingImageLabel);
     }
 
     return recorded;
@@ -98,17 +98,18 @@ Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffer
     if (inputs.sample != 0) {
         // 표본이 있었다면 이력도 있다.
         auto color = frame.graph.ImportTexture(history->color, "PathTracingPreviousColor");
-        auto depth = frame.graph.ImportTexture(history->depth, "PathTracingPreviousDepth");
-        if (!color || !depth) {
-            return Result<void>::Failure(!color ? color.Error() : depth.Error());
+        auto background =
+            frame.graph.ImportTexture(history->background, "PathTracingPreviousBackground");
+        if (!color || !background) {
+            return Result<void>::Failure(!color ? color.Error() : background.Error());
         }
 
-        image = PathTracingTargets{color.Value(), depth.Value()};
+        image = PathTracingTargets{color.Value(), background.Value()};
     }
 
     if (inputs.sample < inputs.settings.samplesPerPixel) {
         inputs.historyColor = image.color;
-        inputs.historyDepth = image.depth;
+        inputs.historyBackground = image.background;
         auto traced = AddPathTracingPasses(frame, pathTracing_, inputs);
         if (!traced) {
             return Result<void>::Failure(traced.Error());

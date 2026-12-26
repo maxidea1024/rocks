@@ -191,7 +191,7 @@ Result<void> RendererRayScenes::Update(const RenderScene& scene, const GpuScene&
             RaySceneViewDesc traced;
             traced.view = view.id;
             traced.origin = view.cameraLocation;
-            traced.keepsAll = view.renderMode == RenderMode::PathTracing;
+            traced.pathTraced = view.renderMode == RenderMode::PathTracing;
             for (const RayTerrainViewLods& entry : terrainLods) {
                 if (entry.view == view.id) {
                     traced.terrainLods = entry.lods;

@@ -5,9 +5,9 @@
 //   자리: 묶음마다 목록의 시작을 정하고 간접 dispatch 인자를 쓴다. 수는 0으로 되돌린다.
 //   목록: 광선 번호를 자기 묶음의 자리에 적는다. 끝나면 수가 다시 찬다.
 //
-// rayHitListsOutput은 묶음마다 (수, 시작) 두 word, 그 뒤 한 칸(첫 word가 목록에서 쓴 자리의 수), 그 뒤 목록이다. 시작하기
+// rayHitListsOutput은 묶음마다 (수, 시작) 두 word, 그 뒤 한 칸(목록에서 쓴 자리의 수, 투과의 첫 byte), 그 뒤 목록이다. 시작하기
 // 전에 목록 앞까지를 0으로 채운다. 목록의 순서는 정해져 있지 않다. 결과는 광선 번호의 자리에 쓰므로 순서와 상관없다.
-// root 상수 RayHitGatherRoot(C++ RayHitGatherConstants): gatherControl = (광선 수, 묶음 수, 0, 0).
+// root 상수 RayHitGatherRoot(C++ RayHitGatherConstants): gatherControl = (광선 수, 묶음 수, 투과를 적을 첫 byte 또는 0, 0).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
 #include "/Engine/Shared/RaySceneLayout.h"
@@ -46,6 +46,10 @@ void RayHitPlaceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIn
     const uint binCount = RayHitGatherRoot.gatherControl.y;
     if (bin >= binCount) {
         return;
+    }
+
+    if (bin == 0u) {
+        rayHitListsOutput.Store(binCount * RayHitBinBytes + 4u, RayHitGatherRoot.gatherControl.z);
     }
 
     const uint count = rayHitListsOutput.Load(bin * RayHitBinBytes);

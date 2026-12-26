@@ -25,6 +25,6 @@ ROCKS_SHADER_TYPE_NAME(PathTracingCompositePixelType, "PathTracingCompositePixel
 inline constexpr char PathTracingLightsName[] = "pathTracingLights";
 inline constexpr char PathTracingLightsOutputName[] = "pathTracingLightsOutput";
 inline constexpr char PathTracingColorOutputName[] = "pathTracingColorOutput";
-inline constexpr char PathTracingDepthOutputName[] = "pathTracingDepthOutput";
+inline constexpr char PathTracingBackgroundOutputName[] = "pathTracingBackgroundOutput";
 
 } // namespace rocks::render

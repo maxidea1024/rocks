@@ -13,7 +13,7 @@ constexpr char PathTracingHistoryLabel[] = "Path tracing history";
 void HandBackPathTracingHistory(PathTracingHistory& history,
                                 Array<RenderHandle>& retired) noexcept {
     HandBackResource(history.color, retired, PathTracingHistoryLabel);
-    HandBackResource(history.depth, retired, PathTracingHistoryLabel);
+    HandBackResource(history.background, retired, PathTracingHistoryLabel);
 }
 
 } // namespace
@@ -31,7 +31,7 @@ Result<void> PathTracingHistoryList::BeginFrame(const RenderHandleTable& handles
     for (usize index = entries_.Size(); index > 0; --index) {
         PathTracingHistory& history = entries_[index - 1];
         if (!ContinuesView(views, history.view) || !IsReadyTexture(handles, history.color) ||
-            !IsReadyTexture(handles, history.depth)) {
+            !IsReadyTexture(handles, history.background)) {
             HandBackPathTracingHistory(history, retired);
             (void)entries_.TryRemoveAt(index - 1);
         }

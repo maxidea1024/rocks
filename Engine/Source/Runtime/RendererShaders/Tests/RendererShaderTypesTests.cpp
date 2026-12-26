@@ -1175,9 +1175,10 @@ TEST(RendererShaders_RayVertexDeformCompilesForMovingMeshes) {
     CHECK(inputs == 5);
 }
 
-// 마스크의 불투명도 CS는 불투명도 마스크를 쓰는 Surface 머티리얼만, 정적 메시와 지형 정점 입력으로,
-// 광선 추적을 쓰는 형식에서만 컴파일한다(Docs/Design/RayScene 8.2.3절).
-TEST(RendererShaders_RayOpacityCompilesForMaskedMaterials) {
+// 불투명도 CS는 불투명도 마스크를 쓰는 Surface 머티리얼과, 히트의 머티리얼을 쿠킹하면 Additive가
+// 아닌 반투명 머티리얼을 정적 메시와 지형 정점 입력으로, 광선 추적을 쓰는 형식에서만 컴파일한다
+// (Docs/Design/RayScene 8.2.3절과 10.13.4절).
+TEST(RendererShaders_RayOpacityCompilesForSeeThroughMaterials) {
     const shader::ShaderTypeDesc* type = FindType(render::RayOpacityComputeType.name);
     REQUIRE(type != nullptr);
     CHECK(type->stage == shader::ShaderStageCompute);
@@ -1197,21 +1198,31 @@ TEST(RendererShaders_RayOpacityCompilesForMaskedMaterials) {
               ((facts.features & shader::ShaderFeatureRayQuery) != 0));
     }
 
-    const shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
-    for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
-        const auto compiles = [&](const MaterialShaderTraits& traits) noexcept {
-            const Array<uint8> bytes = TraitsBytes(traits);
-            return (input.shouldCompile == nullptr || input.shouldCompile(*type, 0, facts)) &&
-                   type->materialShouldCompile(bytes.View(), input.id, 0, facts);
-        };
-        const bool supported = input.id == render::StaticMeshVertexInputName.hash ||
-                               input.id == render::TerrainVertexInputName.hash;
-        CHECK(compiles(masked) == supported);
-        CHECK(!compiles(solid) && !compiles(decal));
+    MaterialShaderTraits translucent(manager_test::TestAllocator());
+    translucent.shadingModels = Bit(ShadingModel::DefaultLit);
+    translucent.blendMode = BlendMode::Translucent;
+    MaterialShaderTraits additive(manager_test::TestAllocator());
+    additive.shadingModels = Bit(ShadingModel::DefaultLit);
+    additive.blendMode = BlendMode::Additive;
+    for (const bool hitMaterials : {false, true}) {
+        shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
+        facts.rayHitMaterials = hitMaterials;
+        for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
+            const auto compiles = [&](const MaterialShaderTraits& traits) noexcept {
+                const Array<uint8> bytes = TraitsBytes(traits);
+                return (input.shouldCompile == nullptr || input.shouldCompile(*type, 0, facts)) &&
+                       type->materialShouldCompile(bytes.View(), input.id, 0, facts);
+            };
+            const bool supported = input.id == render::StaticMeshVertexInputName.hash ||
+                                   input.id == render::TerrainVertexInputName.hash;
+            CHECK(compiles(masked) == supported);
+            CHECK(compiles(translucent) == (supported && hitMaterials));
+            CHECK(!compiles(solid) && !compiles(decal) && !compiles(additive));
+        }
     }
 }
 
-// 히트의 표면 CS는 프로젝트가 켠 쿠킹의 불투명·마스크 Surface 머티리얼만, 메시와 지형 정점
+// 히트의 표면 CS는 프로젝트가 켠 쿠킹의 Surface 머티리얼(물과 하늘은 빼고)을 메시와 지형 정점
 // 입력마다, 광선 추적을 쓰는 형식에서만 컴파일한다(Docs/Design/RayScene 8.3.4절).
 TEST(RendererShaders_RayHitSurfaceCompilesWhenTheProjectAsks) {
     const shader::ShaderTypeDesc* type = FindType(render::RayHitSurfaceComputeType.name);
@@ -1226,6 +1237,9 @@ TEST(RendererShaders_RayHitSurfaceCompilesWhenTheProjectAsks) {
     MaterialShaderTraits translucent(manager_test::TestAllocator());
     translucent.shadingModels = Bit(ShadingModel::DefaultLit);
     translucent.blendMode = BlendMode::TranslucentColoredTransmittance;
+    MaterialShaderTraits sky(manager_test::TestAllocator());
+    sky.shadingModels = Bit(ShadingModel::Unlit);
+    sky.isSky = true;
     MaterialShaderTraits fallback(manager_test::TestAllocator());
     fallback.shadingModels = Bit(ShadingModel::DefaultLit);
     fallback.engineDefaultMaterial = true;
@@ -1256,7 +1270,8 @@ TEST(RendererShaders_RayHitSurfaceCompilesWhenTheProjectAsks) {
             CHECK(compiles(solid) == (asked && mesh));
             CHECK(compiles(masked) == (asked && mesh));
             CHECK(compiles(fallback) == (asked && mesh));
-            CHECK(!compiles(translucent));
+            CHECK(compiles(translucent) == (asked && mesh));
+            CHECK(!compiles(sky));
         }
 
         CHECK(inputs == 5);

@@ -352,6 +352,7 @@ Result<void> RaySceneGpu::Prepare(const SceneGpuFrame& frame, RendererRayScenes&
         entry.binding.triangles = triangles.Value();
         entry.binding.origin = view.origin;
         entry.binding.contents = table->serial;
+        entry.binding.translucents = view.translucents;
         if (auto added = AddView(frame, cache, *instances, view, gpuSceneInstances, entry.binding);
             !added) {
             return added;

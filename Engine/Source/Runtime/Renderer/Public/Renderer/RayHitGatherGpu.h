@@ -34,6 +34,15 @@ struct RayHitGroups {
     uint64 offset = 0;
 };
 
+// 표면과 함께 구하는 것이다.
+enum class RaySurfaceContent : uint8 {
+    // 표면만이다(RayTracing/RaySurface.rsh).
+    Surface,
+    // 모든 표면의 뒤에 뒤의 빛을 통과시키는 몫을 적는다(RayTracing/RaySurfaceTransparency.rsh,
+    // 시작은 rayCount × RaySurfaceBytes). 불투명한 표면도 적는다.
+    Transparency
+};
+
 struct RayHitGatherInputs {
     // 광선 번호의 자리에 있는 히트 기록의 raw 읽기 view와, 구획 테이블(RaySceneBinding)이다.
     GraphBufferView hits;
@@ -43,6 +52,7 @@ struct RayHitGatherInputs {
     RayHitGroups groups;
     // 0이어도 된다. 그러면 모든 표면이 "없음"이다.
     uint32 binCount = 0;
+    RaySurfaceContent content = RaySurfaceContent::Surface;
 };
 
 // 모은 결과다. lists는 묶음마다의 (수, 시작)과 광선 번호의 목록이고, arguments는 묶음마다의 간접

@@ -10,8 +10,9 @@
 #include <RenderData/ViewDesc.h>
 #include <Renderer/RendererSystemSettings.h>
 
-// 장면 PA(경로 추적 렌더 모드 — Docs/Design/RayScene 10장)다. 장면 RG의 카메라와 물체로 내용 셋을
-// 그리고 CPU가 구한 답과 견준다. 광선을 추적하고 히트의 머티리얼을 평가하는 장치에서만 돈다.
+// 장면 PA(경로 추적 렌더 모드 — Docs/Design/RayScene 10장)다. 장면 RG의 카메라로 내용 여섯을 그리고
+// CPU가 구한 답과 견준다. 반투명 내용의 물체와 답은 MaterialScenePathTranslucency.h에 있다. 광선을
+// 추적하고 히트의 머티리얼을 평가하는 장치에서만 돈다.
 //
 // 내용마다 첫 표본, 목표 수까지 쌓은 그림, 다 쌓은 뒤의 그림, 다시 시작한 첫 표본을 읽는다. 난수가
 // 프레임 번호를 쓰지 않으므로 첫 표본 둘과 다 쌓은 그림 둘은 byte까지 같아야 한다.
@@ -27,6 +28,12 @@ enum class PathTracingSceneContent : rocks::uint8 {
     Lights,
     // 장면 RG의 방이다. 해와 하늘이 네 번 튕긴다.
     Room,
+    // 스스로 빛나는 반투명 판을 바닥과 하늘 앞에 겹친다.
+    Layers,
+    // Layers에서 지나갈 수 있는 판의 여유를 없앤다. 둘째 히트 너머는 검다.
+    FewLayers,
+    // 색 있는 판과 얇은 유리가 바닥에 그림자를 드리운다.
+    ColoredShadows,
     Count
 };
 
@@ -53,7 +60,7 @@ rocks::uint32 PathTracingSceneFrames() noexcept;
 PathTracingSceneStep PathTracingSceneStepOf(rocks::uint32 frame) noexcept;
 
 const char* PathTracingSceneName(PathTracingSceneContent content) noexcept;
-// 이 내용이 radia_test의 물체 object를 그리는가다.
+// 이 내용이 radia_test의 물체 object를 그리는가다. 반투명 내용은 자기 상자를 그린다.
 bool PathTracingSceneShows(PathTracingSceneContent content, rocks::uint32 object) noexcept;
 bool PathTracingSceneHasSky(PathTracingSceneContent content) noexcept;
 rocks::Vec3 PathTracingSceneSky() noexcept;
@@ -62,7 +69,8 @@ rocks::render::RenderLightDesc PathTracingSceneLight(PathTracingSceneContent con
                                                      rocks::uint32 light) noexcept;
 rocks::render::ViewDesc MakePathTracingSceneView(PathTracingSceneContent content,
                                                  const PathTracingSceneStep& step) noexcept;
-rocks::render::RendererSystemSettings PathTracingSceneSettings() noexcept;
+rocks::render::RendererSystemSettings
+PathTracingSceneSettings(PathTracingSceneContent content) noexcept;
 
 // 장면 색(RGBA16Float, 줄 사이 빈 곳 없음)이다. 순서는 PathTracingSceneImage다.
 struct PathTracingSceneReadback {

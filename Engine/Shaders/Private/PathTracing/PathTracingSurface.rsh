@@ -5,7 +5,7 @@
 // 떠나는 world 단위 벡터이고, 확률은 입체각의 것이다.
 //
 // 사용 예:
-//   const PathSurface surface = MakePathSurface(raySurface, place.normal, -direction, roughness);
+//   const PathSurface surface = MakePathSurface(raySurface, behind, place.normal, -direction, roughness);
 //   const PathScattering light = EvaluatePathSurface(surface, toLight);        // BRDF × cos와 이 방향을 고를 확률
 //   const PathDirection next = SamplePathSurface(surface, random, lobeRandom);
 #pragma once
@@ -14,6 +14,7 @@
 #include "/Engine/Private/Math/SampleWarping.rsh"
 #include "/Engine/Private/Math/VectorMath.rsh"
 #include "/Engine/Private/RayTracing/RaySurface.rsh"
+#include "/Engine/Private/RayTracing/RaySurfaceTransparency.rsh"
 #include "/Engine/Private/Shading/MicrofacetTerms.rsh"
 
 // 셰이딩 법선이 눈을 등지면 눈 쪽으로 이만큼 돌아온 것으로 본다.
@@ -34,6 +35,11 @@ struct PathSurface {
     float diffuseShare;
     float specularShare;
     float transmissionShare;
+    // BRDF에 곱하는 비율과, 뒤의 빛에 곱하는 색이다(10.13.2절). 불투명한 표면은 1과 0이다.
+    float coverage;
+    float3 transparency;
+    // 튕기지 않고 그대로 지나갈 확률이다.
+    float passing;
 };
 
 // BRDF × cos와, 이 방향을 고를 확률이다.
@@ -51,10 +57,11 @@ struct PathDirection {
 };
 
 bool PathSurfaceScatters(PathSurface surface) {
-    return surface.diffuseShare + surface.specularShare + surface.transmissionShare > 0.0;
+    return surface.coverage * (surface.diffuseShare + surface.specularShare + surface.transmissionShare) > 0.0;
 }
 
-PathSurface MakePathSurface(RaySurface stored, float3 geometryNormal, float3 toViewer, float roughness) {
+PathSurface MakePathSurface(RaySurface stored, RaySurfaceTransparency behind, float3 geometryNormal, float3 toViewer,
+                            float roughness) {
     const bool transmits =
         stored.shadingModel == ShadingModelSubsurface || stored.shadingModel == ShadingModelTwoSidedFoliage;
     PathSurface surface;
@@ -77,6 +84,11 @@ PathSurface MakePathSurface(RaySurface stored, float3 geometryNormal, float3 toV
     surface.diffuseShare = diffuse * inverse;
     surface.specularShare = specular * inverse;
     surface.transmissionShare = transmission * inverse;
+    surface.coverage = behind.coverage;
+    surface.transparency = behind.transparency;
+    const float passed = Luminance(behind.transparency);
+    const float either = passed + total * behind.coverage;
+    surface.passing = either > 0.0 ? passed / either : 0.0;
     return surface;
 }
 
@@ -113,6 +125,8 @@ PathScattering EvaluatePathSurface(PathSurface surface, float3 direction) {
         result.pdf = surface.transmissionShare * -NoL * InversePi;
     }
 
+    result.diffuse *= surface.coverage;
+    result.specular *= surface.coverage;
     return result;
 }
 

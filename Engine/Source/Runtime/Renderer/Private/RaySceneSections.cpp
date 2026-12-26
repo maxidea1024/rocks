@@ -39,7 +39,8 @@ uint32 RayGeometryValueOf(uint32 flags, uint32 hitBin) noexcept {
 
 namespace {
 
-// 경로 추적의 광선에 보이는가다(10.2절). 간접광에 넣지 않는 설정은 경로 추적만 지킨다.
+// 경로 추적의 광선에 보이는가다(10.2절). 반투명한 구획도 같다(10.13.1절). 간접광에 넣지 않는 설정은
+// 경로 추적만 지킨다.
 uint32 PathMaskOf(uint32 rowFlags) noexcept {
     const bool visible = (rowFlags & RenderInstanceVisible) != 0;
     uint32 mask = 0;
@@ -78,10 +79,7 @@ void AddRaySection(uint32 sectionFlags, uint32 rowFlags, bool first, uint32& fir
         traits.mask |= translucent ? RayMaskTranslucent : RayMaskOpaque | RayMaskOpaqueReflection;
     }
 
-    if (!translucent) {
-        traits.mask |= PathMaskOf(rowFlags);
-    }
-
+    traits.mask |= PathMaskOf(rowFlags);
     if ((rowFlags & RenderInstanceCastShadow) != 0 && (sectionFlags & RayGeometryCastShadow) != 0) {
         traits.mask |= translucent ? RayMaskTranslucentShadow : RayMaskOpaqueShadow;
     }
