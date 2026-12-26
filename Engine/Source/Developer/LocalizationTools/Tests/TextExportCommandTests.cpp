@@ -15,15 +15,16 @@ using namespace rocks::texttooltest;
 using namespace rocks::textchecktest;
 using namespace rocks::textexporttest;
 
-// 날짜 인자의 형식은 PO·CSV의 인자 설명에 "date"로 나온다.
-TEST(TextExport_DateArgumentsAreDescribed) {
+// 날짜·기간·금액 인자의 형식은 PO·CSV의 인자 설명에 "date"·"duration"·"currency"로 나온다.
+TEST(TextExport_ValueArgumentsAreDescribed) {
     CommandScratch scratch;
     const String root = RootArgument(scratch);
     scratch.MakeFolder("Engine/Content/Localization/ko");
     scratch.Write("Core/Source/Runtime/Alpha/Alpha.Build.cs", "// rules\n");
     scratch.Write(
         "Core/Source/Runtime/Alpha/Private/Alpha.cpp",
-        "auto a = Loc(\"Alpha.Saved\", \"Saved {When, date} {Ratio, number, percent}\");\n");
+        "auto a = Loc(\"Alpha.Saved\", \"Saved {When, date, ::MMMd} {Ratio, number, percent}\");\n"
+        "auto b = Loc(\"Alpha.Took\", \"{Took, duration} {Price, number, currency}\");\n");
     Sync(root);
 
     const String po = RootArgument(scratch, "--out=", "ko.po");
@@ -31,6 +32,7 @@ TEST(TextExport_DateArgumentsAreDescribed) {
     CapturedOutput captured;
     CHECK(RunExport(Span<const StringView>(poArgs), captured) == TextExportCommandSuccess);
     CHECK(scratch.Read("ko.po").View().Contains("#. arg Ratio: number\n#. arg When: date\n"));
+    CHECK(scratch.Read("ko.po").View().Contains("#. arg Price: currency\n#. arg Took: duration\n"));
 
     const String csv = RootArgument(scratch, "--out=", "ko.csv");
     const StringView csvArgs[] = {root.View(), "--culture=ko", csv.View(), ExportDate,

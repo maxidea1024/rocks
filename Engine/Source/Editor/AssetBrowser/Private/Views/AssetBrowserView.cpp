@@ -1463,6 +1463,7 @@ bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     passed = CheckPreview(context) && passed;
     if (context.scratchProject) {
         passed = CheckImport() && passed;
+        passed = CheckImportOptions(context) && passed;
         passed = CheckNewAsset() && passed;
         passed = CheckNewFolder(context) && passed;
         passed = CheckFolderTree(context) && passed;

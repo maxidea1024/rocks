@@ -1,5 +1,7 @@
 #include "AssetDatabaseInternal.h"
+#include "AssetImportInspect.h"
 #include "AssetImportLog.h"
+#include "AssetImportRoles.h"
 
 #include <AssetDatabase/AssetReimportObserver.h>
 #include <AssetDatabase/AssetService.h>
@@ -20,6 +22,8 @@
 #include <Core/Text/Path.h>
 #include <Core/Text/StringBuilder.h>
 #include <Object/PropertyPath.h>
+#include <Progress/ProgressCounter.h>
+#include <Progress/ProgressScope.h>
 #include <ReflectionText/TextAssignments.h>
 #include <ReflectionText/TextJson.h>
 #include <Serialization/Record.h>
@@ -29,6 +33,9 @@ namespace rocks {
 
 namespace {
 
+using asset_database_detail::FixedRoleOf;
+using asset_database_detail::ImportRoleOrder;
+using asset_database_detail::OrderImportRoles;
 using reflection_text::AssignmentTarget;
 using reflection_text::TextAssignment;
 using reflection_text::TextCodecOptions;
@@ -143,115 +150,74 @@ bool IsOutputKey(StringView key) noexcept {
     return true;
 }
 
-// 역할 목록(roleAt(i), i < count)을 임포터 역할 규칙(7.1절 18·19 A2f3b)으로 판정하고 원본 순서를
-// order에 둔다: 고정 역할(roles — 비면 DefaultImportSourceRole, 가변만 받는 임포터는 없음)은
-// 정확히 한 번씩 roles 순, 그 밖은 접두(rolePrefixes) 하나로 시작하고 접두 뒤가 비지 않으며 서로
-// 다른 역할을 byte 순으로. 가변만 받는 임포터는 원본이 하나 이상이다(0개면 bad = 0). 위반이면
-// bad에 그 번호(빠진 고정 역할이면 count + 그 고정 역할 번호)를 두고 거짓이다. 오류: 할당 실패.
-template <class RoleAt>
-Result<bool> OrderImportRoles(const AssetImporterInfo& info, usize count, RoleAt roleAt,
-                              Array<usize>& order, usize& bad) noexcept {
-    order.Clear();
-    const StringView defaultRole = DefaultImportSourceRole;
-    const Span<const StringView> fixed = info.variableSourcesOnly ? Span<const StringView>()
-                                         : info.roles.IsEmpty()
-                                             ? Span<const StringView>(&defaultRole, 1)
-                                             : info.roles;
-    if (count > MaxImportSources) {
-        bad = MaxImportSources;
-        return Result<bool>::Success(false);
-    }
-
-    if (info.variableSourcesOnly && count == 0) {
-        bad = 0;
-        return Result<bool>::Success(false);
-    }
-
-    if (auto reserved = order.TryReserve(count); !reserved) {
-        return Result<bool>::Failure(reserved.Error());
-    }
-
-    for (usize index = 0; index < fixed.Size(); ++index) {
-        usize found = IndexNone;
-        for (usize at = 0; at < count; ++at) {
-            if (roleAt(at) == fixed[index]) {
-                if (found != IndexNone) {
-                    bad = at;
-                    return Result<bool>::Success(false);
-                }
-
-                found = at;
-            }
-        }
-
-        if (found == IndexNone) {
-            bad = count + index;
-            return Result<bool>::Success(false);
-        }
-
-        (void)order.TryPushBack(found);
-    }
-
-    // 고정 역할 밖은 접두 역할이다 — 접두 판정 뒤 byte 순으로 넣는다(같은 역할 둘은 위반).
-    const usize fixedCount = order.Size();
-    for (usize at = 0; at < count; ++at) {
-        const StringView role = roleAt(at);
-        bool isFixed = false;
-        for (StringView one : fixed) {
-            isFixed = isFixed || role == one;
-        }
-
-        if (isFixed) {
-            continue;
-        }
-
-        bool prefixed = false;
-        for (StringView prefix : info.rolePrefixes) {
-            prefixed = prefixed || (role.ByteCount() > prefix.ByteCount() &&
-                                    role.StartsWith(prefix, StringComparison::CaseSensitive));
-        }
-
-        usize position = fixedCount;
-        while (position < order.Size() &&
-               StringView::CompareBytes(roleAt(order[position]), role) < 0) {
-            ++position;
-        }
-
-        if (!prefixed || (position < order.Size() && roleAt(order[position]) == role)) {
-            bad = at;
-            return Result<bool>::Success(false);
-        }
-
-        (void)order.TryInsert(at, position);
-    }
-
-    return Result<bool>::Success(true);
-}
-
-// 유일한 고정 역할이다(미리 보는 임포터는 등록이 하나임을 확인했다).
-StringView FixedRoleOf(const AssetImporterInfo& info) noexcept {
-    return info.roles.IsEmpty() ? DefaultImportSourceRole : info.roles[0];
-}
-
 // 읽은 원본 하나다.
-struct ReadSource {
-    explicit ReadSource(Allocator& allocator) noexcept
+struct LoadedSource {
+    explicit LoadedSource(Allocator& allocator) noexcept
         : role(allocator), path(allocator), location(allocator), bytes(allocator) {
     }
 
-    ReadSource(ReadSource&&) noexcept = default;
-    ReadSource& operator=(ReadSource&&) noexcept = default;
+    LoadedSource(LoadedSource&&) noexcept = default;
+    LoadedSource& operator=(LoadedSource&&) noexcept = default;
 
     String role;
     String path;
     AssetSourceLocation location;
     Array<uint8> bytes;
     ContentHash digest{};
+    // 원본의 byte 수다(하나씩 읽는 임포터에서는 bytes를 쥐지 않는다).
+    uint64 size = 0;
+    int32 number = NoImportSourceNumber;
+    // digest·size를 정했는지다(읽은 적이 있다).
+    bool wasRead = false;
+};
+
+// 임포터 실행 하나의 진행 보고다(7.1절 28 A2m 3항). 임포터가 안에서 여는 구간은 이 구간을 채운다.
+// 스택 객체다(ProgressScope 계약).
+class ImportProgressReport {
+public:
+    ImportProgressReport() noexcept : scope_(1.0) {
+        scope_.EnterStep(1.0);
+    }
+
+    Result<void> Report(uint64 done, uint64 total) noexcept {
+        if (done > total || done < done_ || (started_ && total != total_)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (!started_) {
+            started_ = true;
+            total_ = total;
+            if (auto made = scope_.MakeCounter(total)) {
+                counter_ = rocks::Move(made.Value());
+            } else {
+                Log::Warning(LogAssetImport,
+                             "The import progress could not be counted ({Error}); the import runs "
+                             "without it",
+                             ErrorCodeName(made.Error()));
+            }
+        }
+
+        if (done > done_) {
+            counter_.Add(done - done_);
+            done_ = done;
+        }
+
+        return scope_.CheckCancelled();
+    }
+
+private:
+    ProgressScope scope_;
+    // scope_보다 먼저 놓는다.
+    ProgressCounter counter_;
+    uint64 total_ = 0;
+    uint64 done_ = 0;
+    bool started_ = false;
 };
 
 // 만든 출력 하나다.
 struct MadeOutput {
-    explicit MadeOutput(Allocator& allocator) noexcept : key(allocator), path(allocator) {
+    explicit MadeOutput(Allocator& allocator) noexcept
+        : key(allocator), path(allocator), added(allocator) {
     }
 
     MadeOutput(MadeOutput&&) noexcept = default;
@@ -262,6 +228,10 @@ struct MadeOutput {
     AssetId id{};
     TypeId type{};
     ObjectHandle asset{};
+    // 이번에 더한 bulk raw의 합이다(패키지 파일 상한 — AddBulk).
+    uint64 addedBytes = 0;
+    // 이번에 더한 bulk다(열린 채 재임포트가 실패하면 되돌린다 — DropAddedBulks).
+    Array<BulkDataRef> added;
     // 이번에 만든 패키지인지(거짓이면 재임포트의 기존 출력 — 실패해도 지우지 않는다)와 임포터가
     // 이번에 청했는지다(청하지 않은 기존 출력은 고아 경고).
     bool created = true;
@@ -359,7 +329,8 @@ public:
         : allocator_(allocator), set_(set), types_(types), index_(index), aliases_(aliases),
           path_(path), info_(info), sources_(sources), options_(options), mainId_(mainId),
           warnings_(warnings), reimport_(reimport), previousTags_(previousTags),
-          access_(set.Access()), outputs_(allocator), tags_(allocator), edited_(allocator) {
+          access_(set.Access()), held_(allocator), outputs_(allocator), tags_(allocator),
+          edited_(allocator) {
     }
 
     // 기존 출력 하나를 등록한다(아직 청하지 않음 — 재임포트의 기록·고아 출력, 또는 묶음이 미리
@@ -531,13 +502,86 @@ public:
     }
 
     Result<BulkDataRef> AddBulk(ObjectHandle output, Array<uint8>&& raw) noexcept override {
-        for (const MadeOutput& made : outputs_) {
-            if (made.asset == output) {
-                return set_.Find(made.id)->store->AddUnsaved(rocks::Move(raw));
+        for (MadeOutput& made : outputs_) {
+            if (made.asset != output) {
+                continue;
             }
+
+            // 다 만들고 나서 저장이 실패하지 않도록 지금 거부한다.
+            const uint64 bytes = raw.Size();
+            if (bytes > bulkLimit_ - made.addedBytes) {
+                Log::Error(LogAssetImport,
+                           "The data of '{Path}' is larger than one package file can hold "
+                           "({Limit} bytes)",
+                           made.path.View(), bulkLimit_);
+                return Result<BulkDataRef>::Failure(ErrorCode::CapacityExceeded);
+            }
+
+            if (auto reserved = made.added.TryReserve(made.added.Size() + 1); !reserved) {
+                return Result<BulkDataRef>::Failure(reserved.Error());
+            }
+
+            auto added = set_.Find(made.id)->store->AddUnsaved(rocks::Move(raw));
+            if (added) {
+                made.addedBytes += bytes;
+                (void)made.added.TryPushBack(added.Value());
+            }
+
+            return added;
         }
 
         return Result<BulkDataRef>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 이번에 더한 bulk를 버린다. 닫지 않는 패키지(열린 채 재임포트)에 읽을 곳 없는 큰 자료가 남지
+    // 않게 한다.
+    void DropAddedBulks() noexcept {
+        for (MadeOutput& made : outputs_) {
+            for (const BulkDataRef& bulk : made.added) {
+                (void)set_.UnstageBulk(made.id, bulk);
+            }
+
+            made.added.Clear();
+        }
+    }
+
+    Result<Span<const uint8>> ReadSource(usize index) noexcept override {
+        using Out = Result<Span<const uint8>>;
+        if (!info_.readsSourcesOnDemand || index >= loaded_.Size()) {
+            return AssetImportContext::ReadSource(index);
+        }
+
+        // 앞의 원본을 먼저 놓는다(둘을 함께 쥐지 않는다).
+        LoadedSource& source = loaded_[index];
+        held_ = Array<uint8>(allocator_);
+        ContentHash digest{};
+        AssetDiagnostic diagnostic;
+        if (auto read = ReadImportSource(*files_, source.path.View(), held_, digest,
+                                         info_.maxSourceBytes, &diagnostic);
+            !read) {
+            failure_ = diagnostic;
+            failure_.asset = mainId_;
+            failure_.detail = index;
+            return Out::Failure(read.Error());
+        }
+
+        if (source.wasRead && digest != source.digest) {
+            Log::Error(LogAssetImport, "'{Source}' changed while it was imported",
+                       source.path.View());
+            held_ = Array<uint8>(allocator_);
+            (void)Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::Busy, index);
+            return Out::Failure(ErrorCode::Busy);
+        }
+
+        source.digest = digest;
+        source.size = held_.Size();
+        source.wasRead = true;
+        return Out::Success(held_.View());
+    }
+
+    Result<void> ReportProgress(uint64 done, uint64 total) noexcept override {
+        return progress_ != nullptr ? progress_->Report(done, total)
+                                    : AssetImportContext::ReportProgress(done, total);
     }
 
     bool IsExistingOutput(ObjectHandle output) const noexcept override {
@@ -791,6 +835,22 @@ public:
         return index < members_.Size() ? members_[index].id : AssetId{};
     }
 
+    // 하나씩 읽을 원본과 출력 하나의 bulk 합 상한이다(7.1절 28 A2m).
+    void SetSourceFiles(platform::FileSystem& files, Span<LoadedSource> loaded,
+                        uint64 bulkLimit) noexcept {
+        files_ = &files;
+        loaded_ = loaded;
+        bulkLimit_ = bulkLimit;
+    }
+
+    // 임포터 호출 동안의 진행 보고다(null이면 끝났다). 끝나면 쥔 원본도 놓는다.
+    void SetProgress(ImportProgressReport* progress) noexcept {
+        progress_ = progress;
+        if (progress == nullptr) {
+            held_ = Array<uint8>(allocator_);
+        }
+    }
+
     // 묶음 구성원 주 출력 표와 이 구성원 번호다(A2f3d — 단일 임포트는 자기 하나).
     void SetGroup(Span<const ImportGroupMember> members, usize index) noexcept {
         members_ = members;
@@ -856,7 +916,13 @@ private:
     Span<const AssetId> groupOwned_{};
     Span<const AssetImportOutputId> requested_{};
     OpenWriteGate* gate_ = nullptr;
+    platform::FileSystem* files_ = nullptr;
+    Span<LoadedSource> loaded_{};
+    uint64 bulkLimit_ = 0;
+    ImportProgressReport* progress_ = nullptr;
     ObjectAccessContext access_;
+    // ReadSource가 마지막으로 읽은 원본이다.
+    Array<uint8> held_;
     Array<MadeOutput> outputs_;
     Array<ImportTag> tags_;
     Array<EditedAsset> edited_;
@@ -929,11 +995,11 @@ struct AssetService::ImportRun {
     };
 
     ImportRun(Allocator& allocator, const ProjectLayout& layout) noexcept
-        : roots(allocator, layout), ordered(allocator), resolved(allocator), inspection(allocator),
-          recorded(allocator), existing(allocator), read(allocator), contextSources(allocator),
-          options(allocator), optionsRecord(allocator), pending(allocator), keptSources(allocator),
-          recordSources(allocator), recordOutputs(allocator), recordTags(allocator),
-          ownedRecord(allocator) {
+        : roots(allocator, layout), ordered(allocator), numbers(allocator), resolved(allocator),
+          inspection(allocator), recorded(allocator), existing(allocator), read(allocator),
+          contextSources(allocator), options(allocator), optionsRecord(allocator),
+          pending(allocator), keptSources(allocator), recordSources(allocator),
+          recordOutputs(allocator), recordTags(allocator), ownedRecord(allocator) {
     }
 
     ImportRun(const ImportRun&) = delete;
@@ -950,10 +1016,12 @@ struct AssetService::ImportRun {
     const AssetAliasTable* aliases = nullptr;
     // 원본(판정 순서 — 고정 역할 → 접두 역할)과 그 경로 문자열(재임포트가 기록에서 푼 것).
     Array<AssetImportSourceInput> ordered;
+    // ordered와 짝인 파일 번호다(미리 보지 않는 임포터면 비었다).
+    Array<int32> numbers;
     Array<String> resolved;
     // 미리 본 주 원본과 임포터의 답이다(InspectSources — ordered가 답의 역할 문자열을 가리킨다).
-    // StageImport가 읽은 byte를 가져간다.
-    Optional<ReadSource> inspected;
+    // StageImport가 읽은 byte를 가져간다(하나씩 읽는 임포터가 미리 봤으면 비었다).
+    Optional<LoadedSource> inspected;
     AssetImportInspection inspection;
     // 재임포트의 옛 소유 기록(옵션·태그를 임포터 실행이 끝날 때까지 가리킨다).
     ImportRecord recorded;
@@ -961,7 +1029,7 @@ struct AssetService::ImportRun {
     Span<const ImportTag> previousTags{};
     Array<Existing> existing;
     // StageImport가 채운다.
-    Array<ReadSource> read;
+    Array<LoadedSource> read;
     Array<AssetImportSource> contextSources;
     OptionsValue options;
     Array<uint8> optionsRecord;
@@ -1125,6 +1193,12 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
     auto abandon = [&](const Result<void>& failed) noexcept {
         // 열린 채 재임포트는 부르는 쪽이 값을 되돌린 뒤 닫는다(MeshEditor 10.10절 6).
         if (open != nullptr) {
+            for (const UniquePtr<ImportRun>& run : runs) {
+                if (run->context.Get() != nullptr) {
+                    run->context->DropAddedBulks();
+                }
+            }
+
             clearResults();
             return mark(failed.Error());
         }
@@ -1284,8 +1358,10 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
         }
     }
 
-    // 구성원 순서대로 임포터를 부른다(구성원마다 자기 문맥).
+    // 구성원 순서대로 임포터를 부른다(구성원마다 자기 문맥과 진행 구간 하나).
+    ProgressScope progress(static_cast<double>(runs.Size()));
     for (current = 0; current < runs.Size(); ++current) {
+        progress.EnterStep();
         if (auto staged = StageImport(*runs[current], table.View(), current, before.View(),
                                       groupOwned.View(), diagnostics, warnings, failure);
             !staged) {
@@ -2254,7 +2330,8 @@ Result<void> AssetService::PrepareImport(ImportRun& run, AssetDiagnostic* failur
     Array<usize> order(allocator);
     usize badRole = 0;
     auto roleCheck = OrderImportRoles(
-        info, sources.Size(), [&](usize at) noexcept { return sources[at].role; }, order, badRole);
+        allocator, info, sources.Size(), [&](usize at) noexcept { return sources[at].role; }, order,
+        badRole);
     if (!roleCheck) {
         return FailImport<void>(failure, AssetDiagnosticCode::None, roleCheck.Error());
     }
@@ -2291,34 +2368,6 @@ Result<void> AssetService::PrepareImport(ImportRun& run, AssetDiagnostic* failur
     return InspectSources(run, sources, member.importer.IsEmpty(), failure);
 }
 
-AssetImporter* AssetService::FindImporter(StringView sourceFile) noexcept {
-    auto extension = Path::Extension(sourceFile);
-    if (!initialized_ || importers_ == nullptr || !extension) {
-        return nullptr;
-    }
-
-    AssetImporter* found = importers_->FindByExtension(extension.Value());
-    if (found == nullptr || !found->Info().inspectsSource) {
-        return found;
-    }
-
-    Array<uint8> bytes(*allocator_);
-    ContentHash digest{};
-    if (auto read = ReadImportSource(*files_, sourceFile, bytes, digest); !read) {
-        return found;
-    }
-
-    AssetImportInspection inspection(*allocator_);
-    if (auto inspected =
-            found->Inspect({FixedRoleOf(found->Info()), sourceFile, bytes.View()}, inspection);
-        !inspected || inspection.importer.IsEmpty()) {
-        return found;
-    }
-
-    AssetImporter* chosen = importers_->FindByName(inspection.importer);
-    return chosen != nullptr ? chosen : found;
-}
-
 Result<void> AssetService::InspectSources(ImportRun& run, Span<const AssetImportSourceInput> given,
                                           bool chooseImporter, AssetDiagnostic* failure) noexcept {
     Allocator& allocator = *allocator_;
@@ -2332,26 +2381,40 @@ Result<void> AssetService::InspectSources(ImportRun& run, Span<const AssetImport
     auto fail = [&](AssetDiagnosticCode code, ErrorCode error, uint64 detail = 0) noexcept {
         return FailImport<void>(failure, code, error, run.mainId, detail);
     };
-    ReadSource source(allocator);
-    if (auto loaded = ReadImportSource(*files_, main.path, source.bytes, source.digest,
-                                       MaxImportSourceBytes, failure);
-        !loaded) {
+    // 하나씩 읽는 임포터는 파일이 있는지만 본다(7.1절 28 A2m 3항 — 큰 파일을 두 번 읽지 않는다).
+    LoadedSource source(allocator);
+    const AssetImporterInfo& inspector = run.importer->Info();
+    if (inspector.readsSourcesOnDemand) {
+        bool present = false;
+        if (auto checked = files_->FileExists(main.path.Data(), main.path.ByteCount(), present);
+            !checked) {
+            return fail(AssetDiagnosticCode::InvalidSource, FileErrorCode(checked));
+        }
+
+        if (!present) {
+            return fail(AssetDiagnosticCode::MissingSource, ErrorCode::NotFound);
+        }
+    } else if (auto loaded = ReadImportSource(*files_, main.path, source.bytes, source.digest,
+                                              inspector.maxSourceBytes, failure);
+               !loaded) {
         if (failure != nullptr) {
             failure->asset = run.mainId;
         }
 
         return loaded;
+    } else {
+        source.wasRead = true;
     }
 
-    if (auto inspected =
-            run.importer->Inspect({main.role, main.path, source.bytes.View()}, run.inspection);
-        !inspected) {
-        const ErrorCode error = inspected.Error();
-        return fail(error == ErrorCode::OutOfMemory   ? AssetDiagnosticCode::None
-                    : error == ErrorCode::Unsupported ? AssetDiagnosticCode::UnsupportedSourceFormat
-                                                      : AssetDiagnosticCode::InvalidSource,
-                    error);
+    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    auto inspected = asset_database_detail::InspectImportSource(*files_, *run.importer, main.path,
+                                                                source.bytes.View(), chooseImporter,
+                                                                run.inspection, code);
+    if (!inspected) {
+        return fail(code, inspected.Error());
     }
+
+    const int32 mainNumber = inspected.Value();
 
     if (chooseImporter && !run.inspection.importer.IsEmpty()) {
         AssetImporter* chosen = importers_->FindByName(run.inspection.importer);
@@ -2372,13 +2435,40 @@ Result<void> AssetService::InspectSources(ImportRun& run, Span<const AssetImport
         return fail(AssetDiagnosticCode::None, reserved.Error());
     }
 
-    auto pathOf = [](Span<const AssetImportSourceInput> list, StringView role) noexcept {
-        StringView path;
-        for (const AssetImportSourceInput& one : list) {
-            path = one.role == role ? one.path : path;
-        }
+    Array<int32> numbers(allocator);
+    if (auto reserved = numbers.TryReserve(run.ordered.Size() + found.Size()); !reserved) {
+        return fail(AssetDiagnosticCode::None, reserved.Error());
+    }
 
-        return path;
+    // 역할로 찾는 목록들이다(준 것, 판정까지 고른 것, 옛 기록).
+    const auto givenRole = [&](usize at) noexcept { return given[at].role; };
+    const auto knownRole = [&](usize at) noexcept { return run.ordered[at].role; };
+    const auto recordedRole = [&](usize at) noexcept {
+        return run.recorded.sources[at].role.View();
+    };
+    ImportRoleOrder givenOrder(allocator);
+    ImportRoleOrder knownOrder(allocator);
+    ImportRoleOrder recordedOrder(allocator);
+    Result<void> built = givenOrder.Build(given.Size(), givenRole);
+    if (built) {
+        built = knownOrder.Build(run.ordered.Size(), knownRole);
+    }
+
+    if (built) {
+        built = recordedOrder.Build(run.recorded.sources.Size(), recordedRole);
+    }
+
+    if (!built) {
+        return fail(AssetDiagnosticCode::None, built.Error());
+    }
+
+    const auto givenPath = [&](StringView role) noexcept {
+        const usize at = givenOrder.FindLast(role, givenRole);
+        return at == IndexNone ? StringView() : given[at].path;
+    };
+    const auto knownPath = [&](StringView role) noexcept {
+        const usize at = knownOrder.FindLast(role, knownRole);
+        return at == IndexNone ? StringView() : run.ordered[at].path;
     };
     // 확인할 수 없는 파일(꺼진 서버·권한 없음)은 없는 파일로 보되, 꼭 있어야 하는 원본의 실패가
     // 원인을 알리도록 lookupError에 남긴다. 이 플랫폼에서 쓸 수 없는 이름(`http://…` 등)은 그냥
@@ -2412,6 +2502,7 @@ Result<void> AssetService::InspectSources(ImportRun& run, Span<const AssetImport
         return run.pending.TryPushBack(warning);
     };
     (void)sources.TryPushBack(main);
+    (void)numbers.TryPushBack(mainNumber);
     auto folder = Path::Parent(main.path);
     if (!folder) {
         return fail(AssetDiagnosticCode::InvalidSource, folder.Error());
@@ -2420,7 +2511,7 @@ Result<void> AssetService::InspectSources(ImportRun& run, Span<const AssetImport
     for (usize index = 0; index < found.Size(); ++index) {
         const AssetImportFoundSource& one = found[index];
         const StringView role = one.role.View();
-        StringView chosen = pathOf(given, role);
+        StringView chosen = givenPath(role);
         lookupError = ErrorCode::None;
         if (chosen.IsEmpty()) {
             // 이 플랫폼의 경로로 읽을 수 없는 문서 경로는 없는 파일과 같다.
@@ -2446,7 +2537,7 @@ Result<void> AssetService::InspectSources(ImportRun& run, Span<const AssetImport
         }
 
         if (chosen.IsEmpty()) {
-            const StringView recorded = pathOf(run.ordered.View(), role);
+            const StringView recorded = knownPath(role);
             if (!recorded.IsEmpty()) {
                 auto present = exists(recorded);
                 if (!present) {
@@ -2475,6 +2566,7 @@ Result<void> AssetService::InspectSources(ImportRun& run, Span<const AssetImport
 
         if (!chosen.IsEmpty()) {
             (void)sources.TryPushBack(AssetImportSourceInput{role, chosen});
+            (void)numbers.TryPushBack(one.number);
             continue;
         }
 
@@ -2504,20 +2596,26 @@ Result<void> AssetService::InspectSources(ImportRun& run, Span<const AssetImport
             continue;
         }
 
-        for (const ImportSource& recorded : run.recorded.sources) {
-            if (recorded.role.View() == role) {
-                if (auto pushed = run.keptSources.TryPushBack(&recorded); !pushed) {
-                    return fail(AssetDiagnosticCode::None, pushed.Error());
-                }
+        const usize recorded = recordedOrder.FindLast(role, recordedRole);
+        if (recorded != IndexNone) {
+            if (auto pushed = run.keptSources.TryPushBack(&run.recorded.sources[recorded]);
+                !pushed) {
+                return fail(AssetDiagnosticCode::None, pushed.Error());
             }
         }
     }
 
     // 부르는 쪽이 준 역할을 문서가 가리키지 않으면 거부한다(읽지 않을 파일을 조용히 받지 않는다).
     // 기록에만 있는 역할은 버린다.
+    const auto chosenRole = [&](usize at) noexcept { return sources[at].role; };
+    ImportRoleOrder chosenOrder(allocator);
+    if (auto sorted = chosenOrder.Build(sources.Size(), chosenRole); !sorted) {
+        return fail(AssetDiagnosticCode::None, sorted.Error());
+    }
+
     for (usize index = 0; index < given.Size(); ++index) {
         const StringView role = given[index].role;
-        if (role != main.role && pathOf(sources.View(), role).IsEmpty()) {
+        if (role != main.role && chosenOrder.FindLast(role, chosenRole) == IndexNone) {
             Log::Error(LogAssetImport, "'{Source}' does not refer to a file for the role '{Role}'",
                        main.path, role);
             return fail(AssetDiagnosticCode::InvalidImportOption, ErrorCode::InvalidArgument,
@@ -2525,15 +2623,18 @@ Result<void> AssetService::InspectSources(ImportRun& run, Span<const AssetImport
         }
     }
 
-    if (sources.Size() + run.keptSources.Size() > MaxImportSources) {
+    const AssetImporterInfo& info = run.importer->Info();
+    if (sources.Size() + run.keptSources.Size() > info.maxSources) {
+        Log::Error(LogAssetImport,
+                   "'{Source}' needs {Count} source files; the importer {Importer} reads at most "
+                   "{Limit}",
+                   main.path, sources.Size() + run.keptSources.Size(), info.name, info.maxSources);
         return fail(AssetDiagnosticCode::InvalidSource, ErrorCode::CapacityExceeded);
     }
 
     Array<usize> order(allocator);
     usize badRole = 0;
-    auto checked = OrderImportRoles(
-        run.importer->Info(), sources.Size(), [&](usize at) noexcept { return sources[at].role; },
-        order, badRole);
+    auto checked = OrderImportRoles(allocator, info, sources.Size(), chosenRole, order, badRole);
     if (!checked) {
         return fail(AssetDiagnosticCode::None, checked.Error());
     }
@@ -2547,11 +2648,19 @@ Result<void> AssetService::InspectSources(ImportRun& run, Span<const AssetImport
         return fail(AssetDiagnosticCode::None, reserved.Error());
     }
 
-    for (usize index : order) {
-        (void)run.ordered.TryPushBack(sources[index]);
+    if (auto reserved = run.numbers.TryReserve(order.Size()); !reserved) {
+        return fail(AssetDiagnosticCode::None, reserved.Error());
     }
 
-    run.inspected.Emplace(rocks::Move(source));
+    for (usize index : order) {
+        (void)run.ordered.TryPushBack(sources[index]);
+        (void)run.numbers.TryPushBack(numbers[index]);
+    }
+
+    if (source.wasRead) {
+        run.inspected.Emplace(rocks::Move(source));
+    }
+
     return Result<void>::Success();
 }
 
@@ -2573,10 +2682,15 @@ Result<void> AssetService::StageImport(ImportRun& run, Span<const ImportGroupMem
         return FailImport<void>(failure, AssetDiagnosticCode::None, reserved.Error());
     }
 
+    // 미리 본 임포터가 읽은 주 원본은 하나씩 읽는 임포터에 쓰지 않는다(그 상한도 다르다).
+    if (info.readsSourcesOnDemand) {
+        run.inspected.Reset();
+    }
+
     uint64 remaining = MaxImportTotalSourceBytes;
     for (usize index = 0; index < run.ordered.Size(); ++index) {
         const AssetImportSourceInput& input = run.ordered[index];
-        ReadSource source(allocator);
+        LoadedSource source(allocator);
         Result<void> step = source.role.TryAssign(input.role);
         if (step) {
             step = source.path.TryAssign(input.path);
@@ -2599,9 +2713,17 @@ Result<void> AssetService::StageImport(ImportRun& run, Span<const ImportGroupMem
                                     ErrorCode::InvalidArgument, {}, index);
         }
 
-        const uint64 limit = remaining < MaxImportSourceBytes ? remaining : MaxImportSourceBytes;
-        if (index == 0 && run.inspected.HasValue()) {
-            // 미리 보기가 읽은 주 원본이다.
+        source.number = index < run.numbers.Size() ? run.numbers[index] : NoImportSourceNumber;
+        const uint64 limit = remaining < info.maxSourceBytes ? remaining : info.maxSourceBytes;
+        if (info.readsSourcesOnDemand) {
+            // 임포터가 ReadSource로 읽는다(digest·크기는 그때 정한다).
+        } else if (index == 0 && run.inspected.HasValue()) {
+            // 미리 보기가 읽은 주 원본이다. 미리 본 임포터와 맡은 임포터의 상한이 다를 수 있다.
+            if (run.inspected->bytes.Size() > limit) {
+                return FailImport<void>(failure, AssetDiagnosticCode::InvalidSource,
+                                        ErrorCode::CapacityExceeded, {}, index);
+            }
+
             source.bytes = rocks::Move(run.inspected->bytes);
             source.digest = run.inspected->digest;
         } else if (auto loaded = ReadImportSource(*files_, input.path, source.bytes, source.digest,
@@ -2615,7 +2737,11 @@ Result<void> AssetService::StageImport(ImportRun& run, Span<const ImportGroupMem
         }
 
         remaining -= source.bytes.Size();
-        if (source.location.absolute && warnings != nullptr) {
+        source.size = source.bytes.Size();
+        source.wasRead = !info.readsSourcesOnDemand;
+        // 번호로 찾은 파일은 주 원본과 같은 폴더라 주 원본의 경고 하나로 알린다.
+        const bool sequel = index != 0 && source.number != NoImportSourceNumber;
+        if (source.location.absolute && !sequel && warnings != nullptr) {
             EditorWarning warning;
             warning.kind = EditorWarningKind::ImportWarning;
             warning.diagnostic.code = AssetDiagnosticCode::AbsoluteSourcePath;
@@ -2629,9 +2755,9 @@ Result<void> AssetService::StageImport(ImportRun& run, Span<const ImportGroupMem
         (void)run.read.TryPushBack(rocks::Move(source));
     }
 
-    for (const ReadSource& source : run.read) {
-        (void)run.contextSources.TryPushBack(
-            AssetImportSource{source.role.View(), source.path.View(), source.bytes.View()});
+    for (const LoadedSource& source : run.read) {
+        (void)run.contextSources.TryPushBack(AssetImportSource{
+            source.role.View(), source.path.View(), source.bytes.View(), source.number});
     }
 
     // 옵션과 설정을 첫 이름으로 나눈다(등록이 이름 충돌을 막았다 — 타입 lease는 표가 쥔다).
@@ -2740,6 +2866,7 @@ Result<void> AssetService::StageImport(ImportRun& run, Span<const ImportGroupMem
 
     run.context = rocks::Move(createdContext.Value());
     ImportContext& context = *run.context;
+    context.SetSourceFiles(*files_, run.read.View(), importBulkBytes_);
     context.SetGroup(members, memberIndex);
     context.SetWriteGate(run.gate);
     context.SetOpenBefore(before);
@@ -2753,7 +2880,15 @@ Result<void> AssetService::StageImport(ImportRun& run, Span<const ImportGroupMem
         }
     }
 
-    if (auto imported = chosen->Import(context); !imported) {
+    Result<void> imported = Result<void>::Success();
+    {
+        ImportProgressReport progress;
+        context.SetProgress(&progress);
+        imported = chosen->Import(context);
+        context.SetProgress(nullptr);
+    }
+
+    if (!imported) {
         AssetDiagnostic diagnostic = context.LastFailure();
         if (diagnostic.error != imported.Error()) {
             diagnostic = AssetDiagnostic{};
@@ -2776,6 +2911,16 @@ Result<void> AssetService::StageImport(ImportRun& run, Span<const ImportGroupMem
         }
 
         return Result<void>::Failure(refusal.error);
+    }
+
+    // 읽지 않은 원본은 기록에 쓸 digest가 없다(임포터의 잘못이다).
+    for (usize index = 0; index < run.read.Size(); ++index) {
+        if (!run.read[index].wasRead) {
+            Log::Error(LogAssetImport, "The importer {Importer} did not read '{Source}'", info.name,
+                       run.read[index].path.View());
+            return FailImport<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
+                                    run.mainId, index);
+        }
     }
 
     const MadeOutput* main = nullptr;
@@ -2955,10 +3100,10 @@ Result<void> AssetService::StageImport(ImportRun& run, Span<const ImportGroupMem
         return FailImport<void>(failure, AssetDiagnosticCode::None, step.Error(), run.mainId);
     }
 
-    for (const ReadSource& source : run.read) {
+    for (const LoadedSource& source : run.read) {
         (void)run.recordSources.TryPushBack(
             ImportSourceInput{source.role.View(), source.location.root.View(),
-                              source.location.relative.View(), source.digest, source.bytes.Size()});
+                              source.location.relative.View(), source.digest, source.size});
     }
 
     for (const ImportSource* source : run.keptSources) {
@@ -3242,7 +3387,7 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
         const auto roleAt = [&](usize at) noexcept {
             return single ? onlyRole : overrides[at].role;
         };
-        auto checked = OrderImportRoles(info, overrides.Size(), roleAt, order, badRole);
+        auto checked = OrderImportRoles(allocator, info, overrides.Size(), roleAt, order, badRole);
         if (!checked) {
             return FailImport<void>(failure, AssetDiagnosticCode::None, checked.Error(), mainId);
         }
@@ -3262,7 +3407,7 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
         }
     } else {
         auto checked = OrderImportRoles(
-            info, recorded.sources.Size(),
+            allocator, info, recorded.sources.Size(),
             [&](usize at) noexcept { return recorded.sources[at].role.View(); }, order, badRole);
         if (!checked) {
             return FailImport<void>(failure, AssetDiagnosticCode::None, checked.Error(), mainId);
