@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <MaterialCompiler/MaterialLayerOverride.h>
+#include <MaterialCook/MaterialLayerChoices.h>
 #include <MaterialCook/MaterialLayerStackView.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
@@ -49,6 +50,17 @@ ReadMaterialLayerStack(ObjectRegistry& registry, const ObjectAccessContext& acce
                        ObjectHandle material, MaterialLayerStackView& out,
                        MaterialLayerStackView* parentStack = nullptr,
                        CookDependencyOpener* opener = nullptr) noexcept;
+
+// material(인스턴스면 그 루트)의 레이어 노드가 고르게 하는 함수를 읽는다. 레이어 노드가 없으면 비고
+// 제한도 없다. 오류: ResolveMaterialLayerStack의 사슬 오류, 노드 속성을 읽지 못함, 할당 실패.
+//
+// 사용 예:
+//   MaterialLayerChoices choices(allocator);
+//   if (auto read = ReadMaterialLayerChoices(registry, access, instance, choices); !read) { ... }
+ROCKS_MATERIALCOOK_API Result<void>
+ReadMaterialLayerChoices(ObjectRegistry& registry, const ObjectAccessContext& access,
+                         ObjectHandle material, MaterialLayerChoices& out,
+                         CookDependencyOpener* opener = nullptr) noexcept;
 
 // 인스턴스가 저장한 stack을 부모의 유효 스택과 합쳐 유효 스택으로 만든다(MaterialSystem 12.10절
 // MS7a 1항). instance는 로그에 쓴다. 오류: ResolveMaterialLayerStack의 CorruptData, 할당 실패.

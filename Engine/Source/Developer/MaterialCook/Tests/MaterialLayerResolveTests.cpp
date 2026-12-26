@@ -1,5 +1,6 @@
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
@@ -20,13 +21,15 @@
 #include <MaterialSchema/Nodes/MaterialAttributes/AttributeLayersProperties.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackProperties.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackProperties.h>
 #include <ObjectSerialization/StructRecord.h>
 #include <TestSupport/Test.h>
 
 // 인스턴스 유효 레이어 스택 시험이다(Docs/Design/MaterialSystem 12.10절 MS7a 1·2항 — UE
 // FMaterialLayersFunctions::ResolveParent): 연결·끊김·자기 레이어, 부모에 더해진 레이어
 // 끼우기(위치· 부모 visible)·지운 부모 레이어, 0번 혼합 정규화, Uninitialized·중복 연결·기반 자리
-// 거부, 유효 스택 대비 변형 판정, 레이어 노드 없는 루트.
+// 거부, 유효 스택 대비 변형 판정, 레이어 노드 없는 루트, Layer Stack 노드가 고르게 하는 함수.
 using namespace rocks;
 namespace material_layer_resolve_tests_file {
 
@@ -123,31 +126,64 @@ struct LayerScene {
                 }
             }
 
-            auto lease = env.types.AcquireValueType(
-                GeneratedType<material::AttributeLayersProperties>::Id(), TypeKind::Struct);
-            if (!lease) {
-                return false;
-            }
-
-            auto saved = SaveStructRecord(env.allocator, registry, registry.OwnerAccess(),
-                                          lease.Value(), &properties);
-            auto type = registry.Names()->TryIntern("Material.AttributeLayers");
-            if (!saved || !type) {
-                return false;
-            }
-
-            value.graph.graphs.Clear();
-            nodegraph::Graph main(registry.ObjectAllocator());
-            main.id = Guid{0x10, 1};
-            value.graph.mainGraph = main.id;
-            nodegraph::GraphNode node(registry.ObjectAllocator());
-            node.id = Guid{0x11, 1};
-            node.type = type.Value();
-            node.typeSchemaVersion = 1;
-            return node.properties.bytes.TryAppend(saved.Value().View()).IsOk() &&
-                   main.nodes.TryPushBack(Move(node)).IsOk() &&
-                   value.graph.graphs.TryPushBack(Move(main)).IsOk();
+            return SetNode(value, "Material.AttributeLayers", properties);
         });
+    }
+
+    // 루트 그래프에 LayerStack 노드 하나를 둔다. 목록에 함수의 번호를 주고, FunctionCount는 빈
+    // 칸이다.
+    bool AddStackNode(Span<const usize> layers, Span<const usize> blends) noexcept {
+        ObjectRegistry& registry = *env.source;
+        return asset_test::WithBorrow<Material>(registry, root, [&](Material& value) noexcept {
+            material::LayerStackProperties properties(registry.ObjectAllocator());
+            const auto fill = [&](Span<const usize> from,
+                                  Array<material::MaterialAssetReference>& to) noexcept {
+                for (const usize index : from) {
+                    material::MaterialAssetReference reference;
+                    if (index < FunctionCount) {
+                        reference.assetId = AssetId{FunctionId(index)};
+                    }
+
+                    if (!to.TryPushBack(reference)) {
+                        return false;
+                    }
+                }
+
+                return true;
+            };
+            return fill(layers, properties.availableLayers) &&
+                   fill(blends, properties.availableBlends) &&
+                   SetNode(value, "Material.LayerStack", properties);
+        });
+    }
+
+    // material의 그래프를 이 노드 하나로 바꾼다.
+    template <class Properties>
+    bool SetNode(Material& material, StringView typeName, const Properties& properties) noexcept {
+        ObjectRegistry& registry = *env.source;
+        auto lease = env.types.AcquireValueType(GeneratedType<Properties>::Id(), TypeKind::Struct);
+        if (!lease) {
+            return false;
+        }
+
+        auto saved = SaveStructRecord(env.allocator, registry, registry.OwnerAccess(),
+                                      lease.Value(), &properties);
+        auto type = registry.Names()->TryIntern(typeName);
+        if (!saved || !type) {
+            return false;
+        }
+
+        material.graph.graphs.Clear();
+        nodegraph::Graph main(registry.ObjectAllocator());
+        main.id = Guid{0x10, 1};
+        material.graph.mainGraph = main.id;
+        nodegraph::GraphNode node(registry.ObjectAllocator());
+        node.id = Guid{0x11, 1};
+        node.type = type.Value();
+        node.typeSchemaVersion = 1;
+        return node.properties.bytes.TryAppend(saved.Value().View()).IsOk() &&
+               main.nodes.TryPushBack(Move(node)).IsOk() &&
+               material.graph.graphs.TryPushBack(Move(main)).IsOk();
     }
 
     struct Entry {
@@ -224,6 +260,49 @@ struct LayerScene {
 using Entry = LayerScene::Entry;
 
 } // namespace
+
+// Layer Stack 노드는 목록에 든 함수만 고르게 한다. 빈 목록이면 고를 것이 없다. Attribute Layers
+// 노드에는 목록이 없다.
+TEST(MaterialCook_ReadLayerChoices) {
+    LayerScene scene;
+    REQUIRE(scene.ready);
+    SystemAllocator allocator;
+    ObjectRegistry& registry = *scene.env.source;
+    MaterialLayerChoices choices(allocator);
+    const auto read = [&](ObjectHandle material) noexcept {
+        return ReadMaterialLayerChoices(registry, registry.OwnerAccess(), material, choices).IsOk();
+    };
+    CHECK(read(scene.root) && !choices.isLimited);
+
+    const usize layers[] = {1, FunctionCount, 2};
+    const usize blends[] = {4};
+    REQUIRE(scene.AddStackNode(layers, blends));
+    REQUIRE(scene.SetInstance(0, scene.root, {}) && scene.SetInstance(1, scene.instances[0], {}));
+    for (const ObjectHandle material : {scene.root, scene.instances[1]}) {
+        REQUIRE(read(material));
+        CHECK(choices.isLimited);
+        // 빈 칸은 뺀다.
+        REQUIRE(choices.layers.Size() == 2 && choices.blends.Size() == 1);
+        CHECK(choices.layers[0] == scene.FunctionId(1));
+        CHECK(choices.layers[1] == scene.FunctionId(2));
+        CHECK(choices.blends[0] == scene.FunctionId(4));
+    }
+
+    REQUIRE(scene.AddStackNode({}, {}));
+    CHECK(read(scene.root) && choices.isLimited);
+    CHECK(choices.layers.IsEmpty() && choices.blends.IsEmpty());
+
+    REQUIRE(scene.AddLayerNode());
+    CHECK(read(scene.instances[1]) && !choices.isLimited);
+
+    // 앞의 값은 실패해도 남지 않는다.
+    choices.isLimited = true;
+    REQUIRE(choices.layers.TryPushBack(L1));
+    REQUIRE(scene.SetInstance(2, {}, {}));
+    CHECK(!read(scene.instances[2]));
+    CHECK(!read({}));
+    CHECK(!choices.isLimited && choices.layers.IsEmpty());
+}
 
 // 화면이 쓰는 스택은 이름과 거르기와 링크 상태까지 든다. 쿠킹이 쓰는 스택과 순서와 값이 같다.
 TEST(MaterialCook_ReadLayerStack) {

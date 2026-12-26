@@ -47,99 +47,198 @@ Result<Guid> ReadReference(nodegraph::NodePropertyReader& reader, StringView fie
     return reference.Value().ReadGuid("assetId", Guid{});
 }
 
-// 루트 주 그래프 레이어 노드의 defaultLayers다(노드가 없으면 false).
-Result<bool> ReadRootLayers(ObjectRegistry& registry, const Material& root,
-                            Array<MaterialLayerView>& out) noexcept {
+// 머티리얼의 레이어 노드다. 머티리얼마다 하나만 있을 수 있다.
+struct RootLayerNode {
+    // 없으면 null이다.
+    const nodegraph::GraphNode* node = nullptr;
+    // Layer Stack 노드다.
+    bool isStack = false;
+};
+
+Result<RootLayerNode> FindRootLayerNode(ObjectRegistry& registry, const Material& root) noexcept {
     NamePool& names = *registry.Names();
     auto attributeLayers = names.TryIntern("Material.AttributeLayers");
     auto layerStack = names.TryIntern("Material.LayerStack");
     if (!attributeLayers || !layerStack) {
-        return Result<bool>::Failure(!attributeLayers ? attributeLayers.Error()
-                                                      : layerStack.Error());
+        return Result<RootLayerNode>::Failure(!attributeLayers ? attributeLayers.Error()
+                                                               : layerStack.Error());
     }
 
     for (const nodegraph::Graph& graph : root.graph.graphs) {
         for (const nodegraph::GraphNode& node : graph.nodes) {
-            const bool stack = node.type == layerStack.Value();
-            if (!stack && !(node.type == attributeLayers.Value())) {
-                continue;
+            const bool isStack = node.type == layerStack.Value();
+            if (isStack || node.type == attributeLayers.Value()) {
+                return Result<RootLayerNode>::Success({.node = &node, .isStack = isStack});
             }
-
-            SystemAllocator scratch;
-            const TypeSchema& schema =
-                stack ? GeneratedType<material::LayerStackProperties>::Schema()
-                      : GeneratedType<material::AttributeLayersProperties>::Schema();
-            auto reader =
-                nodegraph::NodePropertyReader::Open(scratch, node.properties.bytes.View(), schema);
-            auto defaults =
-                reader ? reader.Value().OpenStruct(
-                             "defaultLayers", GeneratedType<material::LayerStackDefaults>::Schema())
-                       : Result<nodegraph::NodePropertyReader>::Failure(reader.Error());
-            auto list = defaults ? defaults.Value().OpenStructArray(
-                                       "layers", GeneratedType<material::LayerStackLayer>::Schema())
-                                 : Result<nodegraph::NodePropertyList>::Failure(defaults.Error());
-            Result<void> read =
-                list ? Result<void>::Success() : Result<void>::Failure(list.Error());
-            for (usize at = 0; read && at < list.Value().Count(); ++at) {
-                auto element = list.Value().Element(at);
-                if (!element) {
-                    read = Result<void>::Failure(element.Error());
-                    break;
-                }
-
-                auto layerId = element.Value().ReadGuid("layerId", Guid{});
-                auto layer = ReadReference(element.Value(), "layer");
-                auto blend = ReadReference(element.Value(), "blend");
-                auto visible = element.Value().ReadBool("visible", true);
-                auto name = element.Value().ReadText("displayName");
-                auto restrictsLayer = element.Value().ReadBool("restrictToLayerRelatives", false);
-                auto restrictsBlend = element.Value().ReadBool("restrictToBlendRelatives", false);
-                if (!layerId || !layer || !blend || !visible || !name || !restrictsLayer ||
-                    !restrictsBlend) {
-                    const ErrorCode error = !layerId          ? layerId.Error()
-                                            : !layer          ? layer.Error()
-                                            : !blend          ? blend.Error()
-                                            : !visible        ? visible.Error()
-                                            : !name           ? name.Error()
-                                            : !restrictsLayer ? restrictsLayer.Error()
-                                                              : restrictsBlend.Error();
-                    read = Result<void>::Failure(
-                        error == ErrorCode::OutOfMemory ? error : ErrorCode::InvalidArgument);
-                    break;
-                }
-
-                MaterialLayerView view(out.GetAllocator());
-                view.value = {layerId.Value(), layer.Value(), blend.Value(), visible.Value()};
-                view.restrictsLayer = restrictsLayer.Value();
-                view.restrictsBlend = restrictsBlend.Value();
-                read = view.displayName.TryAssign(name.Value());
-                if (read) {
-                    read = out.TryPushBack(Move(view));
-                }
-            }
-
-            if (!read) {
-                if (read.Error() == ErrorCode::OutOfMemory) {
-                    return Result<bool>::Failure(read.Error());
-                }
-
-                Log::Error(LogMaterialCook,
-                           "Material {Asset}: the layer node {Node} properties cannot be read",
-                           root.Id(), node.id);
-                return Result<bool>::Failure(ErrorCode::InvalidArgument);
-            }
-
-            // 0번 레이어의 혼합은 번역이 보지 않으므로 비운다(인스턴스 결과와 같은 정규형 — 같은
-            // 스택을 다르다고 판정하지 않게).
-            if (!out.IsEmpty()) {
-                out[0].value.blend = Guid{};
-            }
-
-            return Result<bool>::Success(true);
         }
     }
 
-    return Result<bool>::Success(false);
+    return Result<RootLayerNode>::Success({});
+}
+
+// 루트 주 그래프 레이어 노드의 defaultLayers다(노드가 없으면 false).
+Result<bool> ReadRootLayers(ObjectRegistry& registry, const Material& root,
+                            Array<MaterialLayerView>& out) noexcept {
+    const auto found = FindRootLayerNode(registry, root);
+    if (!found) {
+        return Result<bool>::Failure(found.Error());
+    }
+
+    if (found.Value().node == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    const nodegraph::GraphNode& node = *found.Value().node;
+    SystemAllocator scratch;
+    const TypeSchema& schema = found.Value().isStack
+                                   ? GeneratedType<material::LayerStackProperties>::Schema()
+                                   : GeneratedType<material::AttributeLayersProperties>::Schema();
+    auto reader =
+        nodegraph::NodePropertyReader::Open(scratch, node.properties.bytes.View(), schema);
+    auto defaults =
+        reader ? reader.Value().OpenStruct("defaultLayers",
+                                           GeneratedType<material::LayerStackDefaults>::Schema())
+               : Result<nodegraph::NodePropertyReader>::Failure(reader.Error());
+    auto list = defaults ? defaults.Value().OpenStructArray(
+                               "layers", GeneratedType<material::LayerStackLayer>::Schema())
+                         : Result<nodegraph::NodePropertyList>::Failure(defaults.Error());
+    Result<void> read = list ? Result<void>::Success() : Result<void>::Failure(list.Error());
+    for (usize at = 0; read && at < list.Value().Count(); ++at) {
+        auto element = list.Value().Element(at);
+        if (!element) {
+            read = Result<void>::Failure(element.Error());
+            break;
+        }
+
+        auto layerId = element.Value().ReadGuid("layerId", Guid{});
+        auto layer = ReadReference(element.Value(), "layer");
+        auto blend = ReadReference(element.Value(), "blend");
+        auto visible = element.Value().ReadBool("visible", true);
+        auto name = element.Value().ReadText("displayName");
+        auto restrictsLayer = element.Value().ReadBool("restrictToLayerRelatives", false);
+        auto restrictsBlend = element.Value().ReadBool("restrictToBlendRelatives", false);
+        if (!layerId || !layer || !blend || !visible || !name || !restrictsLayer ||
+            !restrictsBlend) {
+            const ErrorCode error = !layerId          ? layerId.Error()
+                                    : !layer          ? layer.Error()
+                                    : !blend          ? blend.Error()
+                                    : !visible        ? visible.Error()
+                                    : !name           ? name.Error()
+                                    : !restrictsLayer ? restrictsLayer.Error()
+                                                      : restrictsBlend.Error();
+            read = Result<void>::Failure(
+                error == ErrorCode::OutOfMemory ? error : ErrorCode::InvalidArgument);
+            break;
+        }
+
+        MaterialLayerView view(out.GetAllocator());
+        view.value = {layerId.Value(), layer.Value(), blend.Value(), visible.Value()};
+        view.restrictsLayer = restrictsLayer.Value();
+        view.restrictsBlend = restrictsBlend.Value();
+        read = view.displayName.TryAssign(name.Value());
+        if (read) {
+            read = out.TryPushBack(Move(view));
+        }
+    }
+
+    if (!read) {
+        if (read.Error() == ErrorCode::OutOfMemory) {
+            return Result<bool>::Failure(read.Error());
+        }
+
+        Log::Error(LogMaterialCook,
+                   "Material {Asset}: the layer node {Node} properties cannot be read", root.Id(),
+                   node.id);
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 0번 레이어의 혼합은 번역이 보지 않으므로 비운다(인스턴스 결과와 같은 정규형 — 같은
+    // 스택을 다르다고 판정하지 않게).
+    if (!out.IsEmpty()) {
+        out[0].value.blend = Guid{};
+    }
+
+    return Result<bool>::Success(true);
+}
+
+// MaterialAssetReference 배열 칸의 AssetId 값들이다. null은 뺀다.
+Result<void> ReadReferences(nodegraph::NodePropertyReader& reader, StringView field,
+                            Array<Guid>& out) noexcept {
+    auto list =
+        reader.OpenStructArray(field, GeneratedType<material::MaterialAssetReference>::Schema());
+    if (!list) {
+        return Result<void>::Failure(list.Error());
+    }
+
+    for (usize at = 0; at < list.Value().Count(); ++at) {
+        auto element = list.Value().Element(at);
+        auto id = element ? element.Value().ReadGuid("assetId", Guid{})
+                          : Result<Guid>::Failure(element.Error());
+        if (!id) {
+            return Result<void>::Failure(id.Error());
+        }
+
+        if (!(id.Value() == Guid{})) {
+            if (auto added = out.TryPushBack(id.Value()); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 머티리얼에서 루트까지의 사슬이다.
+struct RootChain {
+    // 잎 → 루트 인스턴스다.
+    ObjectHandle instances[MaxMaterialInstanceChain];
+    usize depth = 0;
+    ObjectHandle root{};
+};
+
+Result<RootChain> FollowRootChain(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                  ObjectHandle material, CookDependencyOpener* opener) noexcept {
+    using ChainResult = Result<RootChain>;
+    RootChain chain;
+    ObjectHandle current = material;
+    for (usize step = 0; step <= MaxMaterialInstanceChain; ++step) {
+        if (current.IsNull()) {
+            return ChainResult::Failure(ErrorCode::NotFound);
+        }
+
+        if (auto found = registry.Resolve<Material>(access, current)) {
+            chain.root = current;
+            break;
+        } else if (found.Error() != ErrorCode::TypeMismatch) {
+            return ChainResult::Failure(found.Error());
+        }
+
+        if (step == MaxMaterialInstanceChain) {
+            Log::Error(LogMaterialCook, "Material instance parent chain exceeds {Limit} steps",
+                       static_cast<uint64>(MaxMaterialInstanceChain));
+            return ChainResult::Failure(ErrorCode::CorruptData);
+        }
+
+        auto instance = registry.Resolve<MaterialInstance>(access, current);
+        if (!instance) {
+            return ChainResult::Failure(instance.Error());
+        }
+
+        auto value = instance.Value().Get();
+        if (!value) {
+            return ChainResult::Failure(value.Error());
+        }
+
+        chain.instances[chain.depth++] = current;
+        auto parent = FollowMaterialAsset(opener, value.Value()->parent.Handle());
+        if (!parent) {
+            return ChainResult::Failure(parent.Error());
+        }
+
+        current = parent.Value();
+    }
+
+    return ChainResult::Success(chain);
 }
 
 // 함수 참조의 AssetId 값이다(null 참조만 빈 자리 — 조회 실패는 오류다, 레이어를 조용히 빼지
@@ -438,50 +537,14 @@ Result<bool> ReadMaterialLayerStack(ObjectRegistry& registry, const ObjectAccess
     (void)opener;
     return Result<bool>::Success(false);
 #else
-    // 잎 → 루트 인스턴스다.
-    ObjectHandle chain[MaxMaterialInstanceChain];
-    usize depth = 0;
-    ObjectHandle current = material;
-    ObjectHandle root{};
-    for (usize step = 0; step <= MaxMaterialInstanceChain; ++step) {
-        if (current.IsNull()) {
-            return Result<bool>::Failure(ErrorCode::NotFound);
-        }
-
-        if (auto found = registry.Resolve<Material>(access, current)) {
-            root = current;
-            break;
-        } else if (found.Error() != ErrorCode::TypeMismatch) {
-            return Result<bool>::Failure(found.Error());
-        }
-
-        if (step == MaxMaterialInstanceChain) {
-            Log::Error(LogMaterialCook, "Material instance parent chain exceeds {Limit} steps",
-                       static_cast<uint64>(MaxMaterialInstanceChain));
-            return Result<bool>::Failure(ErrorCode::CorruptData);
-        }
-
-        auto instance = registry.Resolve<MaterialInstance>(access, current);
-        if (!instance) {
-            return Result<bool>::Failure(instance.Error());
-        }
-
-        auto value = instance.Value().Get();
-        if (!value) {
-            return Result<bool>::Failure(value.Error());
-        }
-
-        chain[depth++] = current;
-        auto parent = FollowMaterialAsset(opener, value.Value()->parent.Handle());
-        if (!parent) {
-            return Result<bool>::Failure(parent.Error());
-        }
-
-        current = parent.Value();
+    const auto followed = FollowRootChain(registry, access, material, opener);
+    if (!followed) {
+        return Result<bool>::Failure(followed.Error());
     }
 
+    const Span<const ObjectHandle> chain(followed.Value().instances, followed.Value().depth);
     {
-        auto lease = registry.Resolve<Material>(access, root);
+        auto lease = registry.Resolve<Material>(access, followed.Value().root);
         auto value = lease ? lease.Value().Get() : Result<Material*>::Failure(lease.Error());
         if (!value) {
             return Result<bool>::Failure(value.Error());
@@ -490,7 +553,7 @@ Result<bool> ReadMaterialLayerStack(ObjectRegistry& registry, const ObjectAccess
         auto layered = ReadRootLayers(registry, *value.Value(), out.layers);
         if (!layered || !layered.Value()) {
             // 레이어 노드가 없으면 인스턴스 override는 무시한다(UE bHasMaterialLayers 거짓).
-            for (usize at = 0; layered && at < depth; ++at) {
+            for (usize at = 0; layered && at < chain.Size(); ++at) {
                 auto lease = registry.Resolve<MaterialInstance>(access, chain[at]);
                 auto instance =
                     lease ? lease.Value().Get() : Result<MaterialInstance*>::Failure(lease.Error());
@@ -511,7 +574,7 @@ Result<bool> ReadMaterialLayerStack(ObjectRegistry& registry, const ObjectAccess
     }
 
     // 루트 → 잎으로 레이어 override를 적용한다.
-    for (usize at = depth; at-- > 0;) {
+    for (usize at = chain.Size(); at-- > 0;) {
         auto lease = registry.Resolve<MaterialInstance>(access, chain[at]);
         auto value =
             lease ? lease.Value().Get() : Result<MaterialInstance*>::Failure(lease.Error());
@@ -551,6 +614,53 @@ Result<bool> ReadMaterialLayerStack(ObjectRegistry& registry, const ObjectAccess
     }
 
     return Result<bool>::Success(true);
+#endif
+}
+
+Result<void> ReadMaterialLayerChoices(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                      ObjectHandle material, MaterialLayerChoices& out,
+                                      CookDependencyOpener* opener) noexcept {
+    out.isLimited = false;
+    out.layers.Clear();
+    out.blends.Clear();
+    if (material.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+#if !ROCKS_WITH_EDITOR_DATA
+    (void)registry;
+    (void)access;
+    (void)opener;
+    return Result<void>::Success();
+#else
+    const auto followed = FollowRootChain(registry, access, material, opener);
+    if (!followed) {
+        return Result<void>::Failure(followed.Error());
+    }
+
+    auto lease = registry.Resolve<Material>(access, followed.Value().root);
+    auto root = lease ? lease.Value().Get() : Result<Material*>::Failure(lease.Error());
+    if (!root) {
+        return Result<void>::Failure(root.Error());
+    }
+
+    const auto found = FindRootLayerNode(registry, *root.Value());
+    if (!found || found.Value().node == nullptr || !found.Value().isStack) {
+        return found ? Result<void>::Success() : Result<void>::Failure(found.Error());
+    }
+
+    SystemAllocator scratch;
+    auto reader = nodegraph::NodePropertyReader::Open(
+        scratch, found.Value().node->properties.bytes.View(),
+        GeneratedType<material::LayerStackProperties>::Schema());
+    if (!reader) {
+        return Result<void>::Failure(reader.Error());
+    }
+
+    out.isLimited = true;
+    const auto layers = ReadReferences(reader.Value(), "availableLayers", out.layers);
+    return layers ? ReadReferences(reader.Value(), "availableBlends", out.blends)
+                  : Result<void>::Failure(layers.Error());
 #endif
 }
 
