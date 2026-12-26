@@ -268,7 +268,7 @@ ui::VirtualJoystickOutput PlayerTouchControls::Update(GameViewportUi& viewport,
     }
 
     joystick.SetMouseActsAsTouch(mouseActsAsTouch);
-    joystick.SetShown(state.visible);
+    joystick.SetShown(state.visible && !viewport.IsPlayerUiHidden(state.player));
     // UI 프레임 사이에 여러 번 불려도 시간은 한 번만 흐른다.
     const ui::FrameTime& time = viewport.App().GetFrameTime();
     if (time.current != state.lastFrame) {

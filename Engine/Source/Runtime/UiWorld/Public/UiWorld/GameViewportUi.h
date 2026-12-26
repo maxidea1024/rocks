@@ -236,6 +236,9 @@ public:
     // 지나가고 키보드 focus와 화면 라우터는 그대로다. 디버그 글자는 남는다. 없는 플레이어는
     // NotFound다.
     Result<void> SetPlayerUiHidden(ObjectHandle player, bool isHidden) noexcept;
+    // SetPlayerUiHidden으로 숨긴 플레이어면 참이다. 없는 플레이어는 거짓이다. 화면 터치 조작이
+    // 함께 숨으려고 읽는다(PlayerTouchControls).
+    bool IsPlayerUiHidden(ObjectHandle player) const noexcept;
     // viewport에 키보드 focus를 준다(GameViewportHost::FocusViewport — 실패하면 Warning).
     void FocusViewport() noexcept;
     // 커서를 viewport 가운데로 옮긴다(GameViewportHost::SetCursorPosition — 실패하면 Warning).

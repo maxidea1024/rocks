@@ -9,6 +9,8 @@
 #include <Gameplay/GameInstanceClient.h>
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/LocalPlayer.h>
+#include <Gameplay/PlayerController.generated.h>
+#include <Gameplay/PlayerController.h>
 #include <Input/InputState.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -183,6 +185,25 @@ struct TouchBench {
                 });
             })
             .IsOk();
+    }
+
+    // 첫 플레이어의 PC가 게임 UI를 숨기거나 보인다(PC를 찾았으면 참).
+    bool HideGameUi(bool isHidden) noexcept {
+        bool found = false;
+        (void)client->WithInstance([&](GameInstance& instance) noexcept {
+            ObjectHandle controller;
+            (void)instance.WithLocalPlayer(player, [&](LocalPlayer& local) noexcept {
+                controller = local.PlayerControllerHandle();
+            });
+            World* world = instance.CurrentWorld();
+            if (world != nullptr && !controller.IsNull()) {
+                found = static_cast<bool>(
+                    world->With<PlayerController>(controller, [&](PlayerController& pc) noexcept {
+                        pc.SetGameUiHidden(isHidden);
+                    }));
+            }
+        });
+        return found;
     }
 
     // 첫 플레이어의 PlayerTouchControls다(플레이어가 있는 동안 유효하다).
@@ -471,6 +492,40 @@ TEST(UiWorld_TouchControlsHideAndMenus) {
     REQUIRE(bench.Frame());
     REQUIRE(bench.Frame({TouchDown(0, TouchSouth)}));
     CHECK(bench.South());
+}
+
+// PC가 게임 UI를 숨기면 터치 조작도 숨어 잡고 있던 것을 놓고, 손가락은 게임에 간다. 고른 보임은
+// 바뀌지 않아서 UI를 다시 보이면 돌아오고, 꺼 둔 조작은 꺼진 채로 있는다.
+TEST(UiWorld_TouchControlsHideWithTheGameUi) {
+    TouchBench bench;
+    REQUIRE(bench.Start(true) && bench.Settle());
+    REQUIRE(bench.Frame({TouchDown(0, TouchSouth)}));
+    CHECK(bench.South() && !bench.viewport.IsPlayerUiHidden(bench.player));
+
+    REQUIRE(bench.HideGameUi(true));
+    REQUIRE(bench.Frame());
+    CHECK(bench.viewport.IsPlayerUiHidden(bench.player) && bench.HasControls());
+    CHECK(!bench.viewport.TouchControls(bench.player)->IsShown() && !bench.South());
+    CHECK(bench.Controls().IsVisible());
+    REQUIRE(bench.Frame({TouchUp(0, TouchSouth)}));
+    REQUIRE(bench.Frame({TouchDown(0, TouchSouth)}));
+    CHECK(!bench.South() && bench.state.TouchCount() == 1);
+    REQUIRE(bench.Frame({TouchUp(0, TouchSouth)}));
+
+    REQUIRE(bench.HideGameUi(false));
+    REQUIRE(bench.Frame());
+    CHECK(bench.viewport.TouchControls(bench.player)->IsShown());
+    REQUIRE(bench.Frame({TouchDown(0, TouchSouth)}));
+    CHECK(bench.South());
+    REQUIRE(bench.Frame({TouchUp(0, TouchSouth)}));
+
+    bench.Controls().SetVisible(false);
+    REQUIRE(bench.HideGameUi(true));
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.HideGameUi(false));
+    REQUIRE(bench.Frame());
+    CHECK(!bench.viewport.TouchControls(bench.player)->IsShown());
+    CHECK(!bench.viewport.IsPlayerUiHidden(ObjectHandle{}));
 }
 
 // 게임 viewport가 마우스를 capture한 동안에도 손가락은 화면 UI를 먼저 거치고, 마우스는 게임에

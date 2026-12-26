@@ -1013,6 +1013,11 @@ Result<void> GameViewportUi::SetPlayerUiHidden(ObjectHandle player, bool isHidde
     return Result<void>::Success();
 }
 
+bool GameViewportUi::IsPlayerUiHidden(ObjectHandle player) const noexcept {
+    const PlayerEntry* const entry = FindPlayer(player);
+    return entry != nullptr && entry->isUiHidden;
+}
+
 void GameViewportUi::SyncFullScreenVisibility() noexcept {
     bool isHidden = false;
     for (const PlayerEntry& entry : entries_) {
