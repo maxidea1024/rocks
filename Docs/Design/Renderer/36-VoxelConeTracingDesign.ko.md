@@ -25,7 +25,7 @@
 - **추적: 결정적 cone 집합.** 확산은 법선 중심 1 + 60° 고리 5(C11 "typically five" — 모두 aperture 60°), 반사는 반사 방향 1(aperture = roughness에서 — CE lobe 지수 exp2(10 × smoothness + 1)를 cone 반각으로 바꾼 값), 단계는 cone 지름에 맞는 단계와 단계 안 trilinear, 전방 누적과 step 보정(C11), 최대 길이 `ConeMaxLength` 1200 cm, 시작 offset은 voxel 1개(자기 차폐 방지). 결과: 확산 radiance, 반사 radiance(모드 2), 가림(AO — 1 − α, 거리 감쇠 1/(1 + λr)), 하늘 가시도(남은 투과율). CE의 회전 kernel + half-res + demosaic·시간 필터는 비용 최적화 단계로 뒤에 둔다(결정적 집합이 CPU 참조 대조를 가능하게 한다).
 - **소비(두 경로 같은 함수 — 계획 14.3절).** 공용 함수 `SampleVoxelConeTracing(P, N, V, roughness)`(world-space 제품 — 12.2절 `SampleDynamicGiCache`)를 Deferred는 조명 뒤 간접광 합성 pass(F12 — 12.2절 screen-space 제품 자리)에서, Forward+·반투명은 base pass에서 부른다. 합성: 확산 = albedo × (확산 GI × `indirectLightingColorScale` + sky 확산 × 하늘 가시도 × `SkyColorMultiplier`), 모드 0은 GI 확산 없이 sky·reflection 확산에 AO만 곱한다, 반사(모드 2) = 반사 GI × EnvBRDF × `SpecularAmplifier`이고 모드 0–1은 반사 capture·sky 반사에 확산 가림을 곱한다(CE 모드 1 "확산 GI 세기로 ambient specular 변조"). 결정 GI가 VoxelConeTracing이면 SSAO·GTAO를 voxel AO로 대체한다(12.2절 AO 규칙, CE `SSAOAmount` 0.7로 섞음).
 - **방식 결정.** RS11a 결정을 계획 14.3절 낮춤 순서(RayTraced → Radia → VoxelConeTracing → None)로 바꾼다 — VoxelConeTracing이 생기면 Radia·RayTraced 요청이 그것으로 내려간다. 요구 능력: compute, 3D storage 텍스처(RGBA8 typed store).
-- **설정(CVar `render.voxel_gi.*`, 단위 cm).** integration_mode(0 — CE 권장), bounces(1), cone_max_length(1200), min_voxel_size(50), levels(4), pages_per_axis(8), brick_pool(128), brick_updates_per_frame(8), injection_multiplier(1), emissive_multiplier(4), sky_color_multiplier(1), specular_amplifier(1), diffuse_bias(0.05), ssao_amount(0.7), translucency_volume(1 — 36.4e절 VC7a), half_resolution(1 — 36.7.6절).
+- **설정(CVar `render.voxel_gi.*`, 단위 cm).** integration_mode(0 — CE 권장), bounces(1), cone_max_length(1200), min_voxel_size(50), levels(4), pages_per_axis(8), brick_pool(128), brick_updates_per_frame(8), injection_multiplier(1), emissive_multiplier(1 — 개정 805, CE 4), sky_color_multiplier(1), specular_amplifier(1), diffuse_bias(0.05), ssao_amount(0.7), translucency_volume(1 — 36.4e절 VC7a), half_resolution(1 — 36.7.6절).
 
 ### 36.3 나눔
 
@@ -403,6 +403,7 @@ C11 9절은 최세밀 단계를 무방향으로 두고, 위 단계는 6 주방�
 
 - 모드 0이면 재질 atlas를 만들지 않고 재질 voxel화·주입을 하지 않는다. 모드를 바꾸면 clipmap을 다시 만든다(지금 "재질 집합이 붙거나 떨어짐"과 같은 길이다).
 - skinned 메시 행은 voxel화하지 않는다. opacity CS는 skinning 전 위치를 읽어 bind pose를 voxel로 만들고, 재질 pass는 이미 거른다.
+- `affectDynamicIndirectLighting`이 꺼진 행도 voxel화하지 않는다. 숨은 행은 `affectIndirectLightingWhileHidden`이 켜졌을 때만 넣는다(`IsVoxelizedFlags` — Radia의 장면과 같은 규칙, 개정 806).
 - `bounces` 0은 1과 같은 결과이므로 주입 결과를 1처럼 이어 쓴다.
 
 #### 36.7.2 VC8b — 삼각형 묶음
@@ -514,3 +515,29 @@ VC8a–c 뒤에는 화면 추적이 가장 큰 비용이다(GTX 1060, 1280×720�
 - **시간 필터(개정 804).** 시간 필터는 이번 픽셀의 history 자리를 카메라 이동(`clipToPrevClip`)만으로 찾았다. 카메라와 함께 나는 기체는 화면에서 거의 멈춰 있는데 카메라 이동만큼 떨어진 자리의 빛을 섞어, 터널에서 기체가 얼룩졌다. 이제 장면 velocity가 적힌 픽셀은 그 값으로 이전 자리와 이전 device Z를 구한다. 적히지 않은 픽셀(`x ≥ VelocityNotWrittenMarker`)은 전처럼 카메라 이동을 쓴다.
   - `voxelSceneVelocity`를 `grid.w` 비트 5(`VoxelSceneVelocityFlag`)와 함께 묶는다. velocity가 없는 프레임과 이 값을 읽지 않는 두 pass(확대, 반투명 조명 볼륨)는 그 pass가 이미 선언한 GBufferA를 그 자리에 둔다. 선언하지 않은 자원을 묶으면 그래프가 pass를 실패시킨다.
 - **시험.** 단위: 멈춘 행·느린 행은 남음, 빠른 행은 네 프레임 뒤 빠짐, 한 번 옮긴 행과 옮긴 뒤 천천히 가는 행은 남음, 두 프레임마다 움직이는 행과 도는 행은 빠짐, 물려받은 행, 돌아오는 구간, Reset·Forget.
+
+### 36.9 빛의 양과 광원 둘레(2026-12-26, 개정 805)
+
+조명 확인용 방(`Docs/Design/LightingRoom.ko.md`)을 경로 추적 그림과 견주니 천장과 먼 벽 위쪽은 검고 빛나는 띠 옆은 하얗게 떴다. 직접광 주입을 0으로 꺼도 화면이 거의 그대로였다. 원인은 둘이다.
+
+- **광원이 자기 등기구에 막혔다.** local 광원의 가시성 광선은 광원 자리까지 걸었다. 광원은 대개 등기구 메시에 붙어 있고, 그 메시가 광원이 든 voxel을 채운다. 그래서 광선의 마지막 표본이 언제나 막혔다. 이제 local 광원의 광선은 `t + 1.5 × 지금 단계의 voxel 크기`가 광원 거리를 넘으면 끝난다(`VoxelVisibilityLightClearVoxels`). 1.5는 trilinear 표본이 광원이 든 voxel에 닿지 않는 거리다: 표본이 닿는 폭 1 voxel에 광원이 voxel 중심에서 벗어나는 반 voxel을 더했다. directional은 바뀌지 않는다.
+  - 대가: 광선은 1 voxel에서 시작하므로 광원이 2.5 voxel 안에 있으면 가림을 보지 않는다. 가장 넓은 단계(기본값에서 voxel 4 m)에서는 10 m라 옆방의 빛이 샐 수 있다. 그 단계의 voxel은 벽과 등기구를 가르지 못해 막아도 틀린다. `directional`을 켜면 겹치는 자리의 넓은 단계를 세밀한 단계에서 만들어 이 값을 쓰지 않는다.
+  - 대가: 광원에서 1.5 voxel 안에 있는 얇은 가림은 빛을 막지 못한다. 벽 바로 앞의 광원이 벽 뒤의 voxel에 닿을 수 있지만, 벽 뒤쪽 면은 법선이 광원을 등져 N·L이 0이다.
+- **1/π가 빠져 있었다.** voxel에 넣은 빛은 `albedo × E`, 화면 결과는 `π × 평균 radiance`였고 합성은 여기에 diffuse color를 그대로 곱했다. 발광은 π배, 직접광의 첫 반사는 π²배, 그 뒤 전파는 한 번마다 π배 더 밝았다. 반사율이 1/π보다 큰 방에서는 전파를 늘릴수록 빛이 불어난다. 이제 단위를 하나로 둔다.
+  - radiance atlas는 휘도다: `albedo × E ÷ π × injectionMultiplier + emissive × emissiveMultiplier`.
+  - cone 모으기의 결과(화면, 반투명 볼륨, 전파)는 irradiance ÷ π, 곧 cosine 가중 평균 radiance다. 받는 쪽은 diffuse color를 곱하기만 한다(sky 확산과 같은 약속이라 합성 셰이더와 머티리얼은 바뀌지 않는다).
+  - 전파는 `R₀ + albedo × 평균 radiance × injectionMultiplier`다.
+- **`emissive_multiplier` 기본은 1이다.** CE의 4는 단위가 다른 빛을 눈으로 맞춘 값이다. 단위가 맞으면 발광 재질은 화면에 보이는 휘도 그대로 둘레를 비춘다. 이 절은 36.4b절·36.4c절·36.4e절의 식을 바꾼다.
+- **시험.** 단위: 광원이 든 voxel이 막혀 있어도 아래 바닥의 가시성은 1이고, 그 사이(1.5 voxel보다 먼 곳)의 지붕은 여전히 막는다. 주입값은 `albedo × E ÷ π`다. 사방이 같은 휘도 L로 빛나는 닫힌 상자에서 확산 결과는 L이다(π배가 아니다). 화면: 조명 확인용 방의 네 시점을 기준 그림과 견준다.
+
+### 36.10 면 광원의 단위와 칸 안의 표본(2026-12-27, 개정 806)
+
+36.9절을 고친 뒤에도 조명 확인용 방에서 발광 재질을 끄면 GI를 끈 화면과 같았다. 직접광의 반사가 0이라는 뜻이다. 주입 셰이더에 항마다 색을 두어 보니 광원 목록, 감쇠, 가시성은 모두 맞고 광원 색만 약 8,000배 작았다.
+
+- **rect의 색은 휘도다.** 장면 연결은 UE처럼 rect의 색을 `0.5 × 너비 × 높이`로 나눠 싣는다(LTC 적분이 입체각을 곱한다). 주입은 점 근사라 그 색을 광도로 읽었다. 이제 `VoxelInjectLightFrom`이 면적 A(= 4 × `sourceRadius` × `sourceLength`)를 곱해 광도로 바꾼다.
+  - 감쇠는 `window² ÷ (d² + A ÷ π) × max(0, 축·L)`이다. 멀리서는 휘도 × 입체각이고, 면에 붙으면 반구 전체를 덮은 면의 조도 `π × 휘도`에서 멈춘다. 직접 조명의 LTC 결과와 같은 양이다. 다른 광원의 분모 덧셈은 지금처럼 1이다(`VoxelInjectLight::distanceBias`).
+- **칸마다 4 × 4 표본.** 재질 slice의 타일은 voxel마다 한 픽셀이었다. voxel보다 가는 발광 띠는 표본 자리에 걸리면 voxel 전체가 그 휘도로 빛나고, 빗나가면 사라졌다. 이제 voxel마다 축별로 4 × 4 픽셀이고(`VoxelSliceSampleSide`), 모으기가 그 합을 덮음으로 나눈다. 평균 휘도가 띠의 면적 비율을 따른다. 덮음이 voxel 한 면(16 픽셀)보다 작으면 emissive는 16으로 나눈다: opacity가 1이라, 허공에 뜬 가는 띠가 voxel 하나만 한 발광면이 되지 않게 한다. albedo와 slice 두께 방향은 그대로다.
+  - 근거: Lumberyard의 SVOGI(CE 계열, 36.1절과 같은 까닭으로 읽기만 한다)도 voxel마다 4³ 표본을 모은다.
+  - 비용: 갱신 페이지마다 slice 픽셀이 16배다. 삼각형 수와 그리기 수는 그대로다. 프레임당 갱신 수 상한은 텍스처 한 변 ÷ (64 × 3)이다(16384면 85).
+  - 메모리: 대상 셋이 갱신마다 4.5 MB다(기본 8개에 36 MB, 85개면 약 380 MB). 프레임 안에서만 사는 텍스처이고, 높이를 2의 거듭제곱 개로 올려 갱신 수가 달라져도 다시 쓴다.
+- **시험.** 단위: rect의 색과 분모, 위에서 비춘 면의 조도와 등을 돌린 면의 0, 다른 광원은 그대로. 자체 시험: 장면 VR의 동적 run이 rect를 쓰고 주입 결과를 CPU 참조와 견준다. 화면: 방에서 발광을 꺼도 직접광의 반사가 보이고, 네 시점을 기준 그림과 견준다.

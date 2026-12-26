@@ -389,10 +389,30 @@ TEST(VoxelConeTracing_InjectionReference) {
         source, material, lights, 0, IntVec3(0, 0, 0), 0, IntVec3(2, 12, 0));
     const Vec3d empty = render::InjectVoxelRadianceReference(
         source, material, lights, 0, IntVec3(0, 0, 0), 0, IntVec3(12, 12, 5));
-    const double expected = 128.0 / 255.0 * 2.0;
+    const double expected = 128.0 / 255.0 * 2.0 / math::Pi<double>;
     CHECK(math::Abs(open.x - expected) < 1.0e-3 && math::Abs(open.z - expected) < 1.0e-3);
     CHECK(covered.x == 0.0 && covered.y == 0.0 && covered.z == 0.0);
     CHECK(empty.x == 0.0 && empty.y == 0.0 && empty.z == 0.0);
+    // 위 3 m에서 아래를 비추는 20 × 20 cm 면 광원의 조도는 휘도 × 면적 ÷ (d² + 면적 ÷ π)다. 등을
+    // 돌리면 0이다(36.10절).
+    render::RenderLightDesc panel;
+    panel.kind = render::RenderLightKind::Rect;
+    panel.position = Vec3d(125.0, 125.0, 305.0);
+    panel.attenuationRadius = 1.0e6;
+    panel.sourceRadius = 10.0f;
+    panel.sourceLength = 10.0f;
+    const auto lit = [&]() noexcept {
+        const render::VoxelInjectLight light =
+            render::VoxelInjectLightFrom(panel, Vec3d(500.0, 500.0, 500.0));
+        return render::InjectVoxelRadianceReference(source, material,
+                                                    Span<const render::VoxelInjectLight>(&light, 1),
+                                                    0, IntVec3(0, 0, 0), 0, IntVec3(12, 12, 0))
+            .x;
+    };
+    const double panelIrradiance = 500.0 * 400.0 / (300.0 * 300.0 + 400.0 / math::Pi<double>);
+    CHECK(math::Abs(lit() - 128.0 / 255.0 * panelIrradiance / math::Pi<double>) < 1.0e-3);
+    panel.direction = Vec3d(0.0, 0.0, -1.0);
+    CHECK(lit() == 0.0);
     // 가시성 자체: 지붕 아래는 0, 열린 곳은 1이다.
     CHECK(render::VoxelLightVisibility(source, 0, Vec3d(25.0, 125.0, 5.0), Vec3d(0, 0, 1),
                                        1200.0) == 0.0);
@@ -444,6 +464,104 @@ TEST(VoxelConeTracing_VisibilityContinuesOutsideFineWindow) {
                                        200.0) == 1.0);
     CHECK(render::VoxelLightVisibility(source, 0, Vec3d(100.0, 100.0, 100.0), Vec3d(-1, 0, 0),
                                        1200.0) == 1.0);
+}
+
+// 등기구가 광원이 든 voxel을 채워도 광원의 빛은 나간다. 그보다 먼 가림은 그대로 막는다(36.9절).
+// voxel 10 cm, z 200–210이 등기구이고 광원은 그 안의 z 209다.
+TEST(VoxelConeTracing_FixtureDoesNotBlockItsLight) {
+    render::VoxelConeTracingSettings settings;
+    settings.levels = 2;
+    settings.pagesPerAxis = 2;
+    settings.minVoxelSize = 10.0f;
+    SystemAllocator allocator;
+    Array<uint8> atlas(allocator);
+    REQUIRE(atlas.TryResize(128u * 128u * 128u * 4u));
+    for (usize index = 0; index < atlas.Size(); ++index) {
+        atlas[index] = 0;
+    }
+
+    // 페이지 (0, 0, 1)이 brick 0이다(z 160–320). voxel z 4가 등기구 층이다.
+    for (uint32 y = 0; y < 16; ++y) {
+        for (uint32 x = 0; x < 16; ++x) {
+            SetAtlasVoxel(atlas, settings, 0, x, y, 4, 255);
+        }
+    }
+
+    uint32 table[16];
+    for (uint32& texel : table) {
+        texel = render::VoxelNoBrick;
+    }
+
+    table[4] = 0;
+    const IntVec3 origins[2] = {IntVec3(0, 0, 0), IntVec3(0, 0, 0)};
+    const render::VoxelOpacitySource source{settings, Span<const uint32>(table, 16), atlas.View(),
+                                            Span<const IntVec3>(origins, 2)};
+    const Vec3d floor(85.0, 85.0, 5.0);
+    CHECK(render::SampleVoxelOpacity(source, 0, Vec3d(85.0, 85.0, 205.0)) == 1.0);
+    CHECK(render::VoxelLightVisibility(source, 0, floor, Vec3d(0, 0, 1), 209.0 - floor.z) == 1.0);
+    // 광원이 그 층보다 위에 있으면 막힌다.
+    CHECK(render::VoxelLightVisibility(source, 0, floor, Vec3d(0, 0, 1), 260.0 - floor.z) == 0.0);
+}
+
+// 사방이 휘도 L로 빛나는 닫힌 상자 안의 확산 결과는 L이다. π배가 아니다(36.9절).
+TEST(VoxelConeTracing_ClosedBoxGathersItsRadiance) {
+    render::VoxelConeTracingSettings settings;
+    settings.levels = 1;
+    settings.pagesPerAxis = 2;
+    settings.minVoxelSize = 10.0f;
+    SystemAllocator allocator;
+    Array<uint8> atlas(allocator);
+    Array<uint8> radiance(allocator);
+    REQUIRE(atlas.TryResize(128u * 128u * 128u * 4u));
+    REQUIRE(radiance.TryResize(128u * 128u * 128u * 8u));
+    for (usize index = 0; index < atlas.Size(); ++index) {
+        atlas[index] = 0;
+    }
+
+    for (usize index = 0; index < radiance.Size(); ++index) {
+        radiance[index] = 0;
+    }
+
+    // 창 320 cm의 바깥 여덟 voxel이 벽이다. 안쪽은 80–240 cm다.
+    const uint16 luminance = Float16::FromFloat(3.0f).bits;
+    uint32 table[8];
+    for (uint32 page = 0; page < 8; ++page) {
+        table[page] = page;
+        const IntVec3 origin = render::VoxelBrickOrigin(settings, page);
+        const IntVec3 first(static_cast<int32>(page & 1u) * 16,
+                            static_cast<int32>((page >> 1) & 1u) * 16,
+                            static_cast<int32>(page >> 2) * 16);
+        for (uint32 z = 0; z < 16; ++z) {
+            for (uint32 y = 0; y < 16; ++y) {
+                for (uint32 x = 0; x < 16; ++x) {
+                    const auto inside = [](int32 value) noexcept {
+                        return value >= 8 && value < 24;
+                    };
+                    if (inside(first.x + static_cast<int32>(x)) &&
+                        inside(first.y + static_cast<int32>(y)) &&
+                        inside(first.z + static_cast<int32>(z))) {
+                        continue;
+                    }
+
+                    SetAtlasVoxel(atlas, settings, page, x, y, z, 255);
+                    const usize texel =
+                        (static_cast<usize>(origin.z + z) * 128u + (origin.y + y)) * 128u +
+                        (origin.x + x);
+                    for (usize channel = 0; channel < 3; ++channel) {
+                        memcpy(radiance.Data() + texel * 8 + channel * 2, &luminance, 2);
+                    }
+                }
+            }
+        }
+    }
+
+    const IntVec3 origins[1] = {IntVec3(0, 0, 0)};
+    const render::VoxelOpacitySource source{settings, Span<const uint32>(table, 8), atlas.View(),
+                                            Span<const IntVec3>(origins, 1)};
+    Vec3d gathered;
+    (void)render::TraceVoxelIrradiance(source, radiance.View(), Vec3d(160.0, 160.0, 85.0),
+                                       Vec3d(0, 0, 1), gathered);
+    CHECK(math::Abs(gathered.x - 3.0) < 0.1);
 }
 
 // 표면에서 cone을 시작하는 voxel 크기(36.7.4절): 창 가장자리 여유 안쪽이고 만들어진 가장 가는
@@ -640,6 +758,25 @@ TEST(VoxelConeTracing_LightReachesBoxes) {
     light.invRadius = 1.0 / 100.0;
     light.kind = render::VoxelInjectKindDirectional;
     CHECK(reaches(Vec3d(1.0e6, 0.0, 0.0)));
+}
+
+// rect의 색은 휘도라 주입 광원은 면적을 곱한 광도를 갖는다(36.10절). 멀리서는 휘도 × 입체각이고,
+// 면에 붙어도 조도가 π × 휘도를 넘지 않는다. 다른 광원의 색은 그대로다.
+TEST(VoxelConeTracing_RectLightCarriesItsArea) {
+    render::RenderLightDesc desc;
+    desc.kind = render::RenderLightKind::Rect;
+    desc.attenuationRadius = 2000.0;
+    desc.sourceRadius = 150.0f;
+    desc.sourceLength = 25.0f;
+    const Vec3d luminance(3.0, 3.0, 3.0);
+    const render::VoxelInjectLight rect = render::VoxelInjectLightFrom(desc, luminance);
+    const double area = 300.0 * 50.0;
+    CHECK(math::Abs(rect.color.x - 3.0 * area) < 1.0e-6 * area);
+    CHECK(math::Abs(rect.distanceBias - area / math::Pi<double>) < 1.0e-6 * area);
+    CHECK(math::Abs(rect.color.x / rect.distanceBias - 3.0 * math::Pi<double>) < 1.0e-6);
+    desc.kind = render::RenderLightKind::Point;
+    const render::VoxelInjectLight point = render::VoxelInjectLightFrom(desc, luminance);
+    CHECK(point.color == luminance && point.distanceBias == 1.0);
 }
 
 // 반 해상도 추적 격자(36.7.6절 VC8d): 올림한 반 크기, 네 프레임이 2×2 자리를 한 번씩 고른다.
@@ -896,8 +1033,8 @@ TEST(VoxelConeTracing_LoweringOrder) {
 }
 
 // VC7a(36.4e절): 반투명 볼륨 froxel 격자는 slice(z) = log2(z × 0.01 + 1) × 4(끝 거리 8000 cm →
-// 26)이고 역함수와 왕복한다. 격자는 ceil(크기 / 32)다. 셀 irradiance는 축 cone 여섯의 radiance 합 ×
-// π / 6이라 아래만 radiance 바닥이면 −Z cone 하나의 몫이다.
+// 26)이고 역함수와 왕복한다. 격자는 ceil(크기 / 32)다. 셀 결과는 축 cone 여섯의 radiance 평균이라
+// 아래만 radiance 바닥이면 −Z cone 하나의 1/6이다.
 TEST(VoxelConeTracing_TranslucencyVolume) {
     CHECK(render::VoxelTranslucencySliceOf(0.0) == 0.0);
     CHECK(math::Abs(render::VoxelTranslucencySliceDepth(4.0) - 100.0) < 1.0e-9);
@@ -980,8 +1117,7 @@ TEST(VoxelConeTracing_TranslucencyVolume) {
     const Vec3d highIrradiance =
         render::TraceVoxelTranslucencyIrradiance(source, radiance.View(), high);
     CHECK(highDown.x > 0.0);
-    CHECK(math::Abs(highIrradiance.x - highDown.x * math::Pi<double> / 6.0) <=
-          1.0e-12 + 1.0e-9 * highDown.x);
+    CHECK(math::Abs(highIrradiance.x - highDown.x / 6.0) <= 1.0e-12 + 1.0e-9 * highDown.x);
     // radiance가 없으면 0이다.
     const Vec3d dark =
         render::TraceVoxelTranslucencyIrradiance(source, Span<const uint8>(), position);

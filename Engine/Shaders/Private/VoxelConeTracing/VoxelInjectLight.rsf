@@ -1,6 +1,6 @@
 // VoxelConeTracing 직접광 주입 CS다(Docs/Design/Renderer 36.4b절 VC4b — CPU 짝 Renderer/VoxelConeTracing.cpp
 // InjectVoxelRadianceReference). brick voxel마다 opacity가 있으면 광원 표의 Lambert 확산(점 근사 감쇠 × max(0, N·L) — 법선 없는
-// voxel은 0.5) × voxel 광선 가시성을 더해 radiance = albedo × E × injectionMultiplier + emissive × emissiveMultiplier를 radiance
+// voxel은 0.5) × voxel 광선 가시성을 더해 radiance = albedo × E ÷ π × injectionMultiplier + emissive × emissiveMultiplier를 radiance
 // atlas(RGBA16Float, a = opacity)에 쓴다. 위치는 translated world(view 카메라 기준)다. 태양 그림자 맵이 있으면(36.6e절 BW5e —
 // 광원 표 뒤 머리의 단계 마스크) 태양 광원은 방향 법선·깊이 축이 있는 voxel에서 맵 가시성을 쓴다(맵 밖이면 voxel 광선).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
@@ -126,7 +126,7 @@ void VoxelInjectLightCompute(uint3 id : SV_DispatchThreadID) {
             const float invRadius = axis.w;
             if (color.w == 0.0) {
                 const float window = saturate(1.0 - Pow2(distSqr * invRadius * invRadius));
-                mask = window * window / (distSqr + 1.0);
+                mask = window * window / (distSqr + cone.z);
             } else {
                 mask = pow(1.0 - saturate(distSqr * invRadius * invRadius), color.w);
             }
@@ -135,8 +135,9 @@ void VoxelInjectLightCompute(uint3 id : SV_DispatchThreadID) {
                 mask *= Pow2(saturate((dot(toLight, axis.xyz) - cone.x) * cone.y));
             }
 
-            if (kind == VoxelInjectKindRect && dot(axis.xyz, toLight) < 0.0) {
-                mask = 0.0;
+            // 면의 광도는 축에서 벗어난 각의 cos에 비례하고 뒤로는 빛이 없다(색은 면적을 곱한 광도 — 36.10절).
+            if (kind == VoxelInjectKindRect) {
+                mask *= max(dot(axis.xyz, toLight), 0.0);
             }
         }
 
@@ -157,7 +158,8 @@ void VoxelInjectLightCompute(uint3 id : SV_DispatchThreadID) {
     }
 
     const float3 emissive = emissiveSample.rgb;
-    const float3 radiance = albedo * irradiance * VoxelInjectPass.trace.z + emissive * VoxelInjectPass.trace.w;
+    const float3 radiance =
+        albedo * irradiance * (VoxelInjectPass.trace.z / Pi) + emissive * VoxelInjectPass.trace.w;
     voxelRadianceAtlas[texel] = float4(radiance, opacity);
 }
 

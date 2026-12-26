@@ -59,6 +59,11 @@ inline constexpr graphics::PixelFormat VoxelSliceFormat = graphics::PixelFormat:
 inline constexpr graphics::PixelFormat VoxelRadianceFormat = graphics::PixelFormat::RGBA16Float;
 // slice 대상 한 변의 타일 수(slice 16개 — 열)와 갱신 하나의 타일 행 수(축 셋)다.
 inline constexpr uint32 VoxelSliceRowsPerUpdate = 3;
+// 재질 slice에서 voxel 하나가 갖는 한 변의 픽셀 수다(셰이더 VoxelGatherSampleSide — 36.10절). 한
+// 점만 보면 voxel보다 가는 발광 띠가 표본 자리에 따라 통째로 사라진다.
+inline constexpr uint32 VoxelSliceSampleSide = 4;
+// slice 타일 하나의 한 변(픽셀)이다.
+inline constexpr uint32 VoxelSliceTileSize = VoxelBrickSize * VoxelSliceSampleSide;
 
 // 열린 voxel화 CS 둘(clear·opacity)이다.
 struct VoxelizeShaders {

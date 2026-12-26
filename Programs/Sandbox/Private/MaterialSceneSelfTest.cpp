@@ -19863,6 +19863,9 @@ const Vec3d VoxelRelightSceneLamp(300.0, -150.0, 20.0);
 const Vec3d VoxelRelightSceneLampMoved(300.0, 150.0, 40.0);
 constexpr double VoxelRelightSceneLampRadius = 180.0;
 constexpr double VoxelRelightSceneLampLevel = 40000.0;
+// 동적 run의 광원은 같은 광도의 rect다(반 크기 cm — 36.10절, 주입의 면적과 cos을 CPU와 견준다).
+constexpr float VoxelRelightSceneLampHalfWidth = 20.0f;
+constexpr float VoxelRelightSceneLampHalfHeight = 10.0f;
 
 void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
                           render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
@@ -19960,6 +19963,13 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
     lamp.position = VoxelRelightSceneLamp;
     lamp.attenuationRadius = VoxelRelightSceneLampRadius;
     lamp.color = Vec3d(VoxelRelightSceneLampLevel, 0.0, 0.0);
+    if (movableBox) {
+        lamp.kind = render::RenderLightKind::Rect;
+        lamp.sourceRadius = VoxelRelightSceneLampHalfWidth;
+        lamp.sourceLength = VoxelRelightSceneLampHalfHeight;
+        lamp.color.x /= 4.0 * lamp.sourceRadius * lamp.sourceLength;
+    }
+
     const render::RenderLightAdd lights[] = {{render::RenderLightId{SlotHandle{0, 1}}, sun},
                                              {render::RenderLightId{SlotHandle{1, 1}}, lamp}};
     render::RenderLightTransform movedLamp;

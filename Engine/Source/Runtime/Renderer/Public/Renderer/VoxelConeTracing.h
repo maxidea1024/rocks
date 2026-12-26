@@ -45,7 +45,7 @@ struct VoxelConeTracingSettings {
     uint32 brickPoolResolution = 128;
     uint32 brickUpdatesPerFrame = 8;
     float injectionMultiplier = 1.0f;
-    float emissiveMultiplier = 4.0f;
+    float emissiveMultiplier = 1.0f;
     float skyColorMultiplier = 1.0f;
     float specularAmplifier = 1.0f;
     float diffuseBias = 0.05f;
@@ -344,8 +344,9 @@ ROCKS_RENDERER_API double TraceVoxelSpecular(const VoxelOpacitySource& source,
                                              const Vec3d& normal, const Vec3d& viewOrigin,
                                              double roughness, Vec3d& light) noexcept;
 
-// voxel 가시도와 확산 irradiance(π × 가중 평균 radiance — 36.4b절 VC4c)다. rotation은 고리 방위
-// 회전각(36.4e절 VC7b), minLevel은 표면 voxel을 찾기 시작하는 단계(bounce는 brick 단계)다.
+// voxel 가시도와 확산 irradiance ÷ π(cosine 가중 평균 radiance — 36.9절)다. 받는 쪽은 diffuse
+// color만 곱한다. rotation은 고리 방위 회전각(36.4e절 VC7b), minLevel은 표면 voxel을 찾기 시작하는
+// 단계(bounce는 brick 단계)다.
 ROCKS_RENDERER_API double TraceVoxelIrradiance(const VoxelOpacitySource& source,
                                                Span<const uint8> radiance, const Vec3d& position,
                                                const Vec3d& normal, Vec3d& irradiance,
@@ -373,8 +374,8 @@ ROCKS_RENDERER_API double VoxelTranslucencySliceDepth(double slice) noexcept;
 // render 크기(픽셀)의 격자 X·Y(ceil(크기 / 32))다. 크기가 0 이하면 0이다.
 ROCKS_RENDERER_API IntVec2 VoxelTranslucencyGridSize(const IntVec2& renderSize) noexcept;
 
-// 셀 중심 world 위치의 확산 irradiance다: 축 cone 여섯(+X, −X, +Y, −Y, +Z, −Z — 원점 이동 없음)의
-// radiance 합 × π / 6(셰이더 VoxelTraceTranslucencyIrradiance와 같은 규칙).
+// 셀 중심 world 위치의 확산 irradiance ÷ π다: 축 cone 여섯(+X, −X, +Y, −Y, +Z, −Z — 원점 이동
+// 없음)의 radiance 평균(셰이더 VoxelTraceTranslucencyIrradiance와 같은 규칙).
 ROCKS_RENDERER_API Vec3d TraceVoxelTranslucencyIrradiance(const VoxelOpacitySource& source,
                                                           Span<const uint8> radiance,
                                                           const Vec3d& position) noexcept;
@@ -392,8 +393,12 @@ struct VoxelInjectLight {
     // direction)이다.
     Vec3d position;
     Vec3d direction{0.0, 0.0, 1.0};
-    // 조명 색 × diffuseScale × indirectLightingScale이다.
+    // 조명 색 × diffuseScale × indirectLightingScale이다. rect는 여기에 면적을 곱한
+    // 광도다(36.10절).
     Vec3d color;
+    // 역제곱 감쇠의 분모에 더하는 값(cm²)이다. rect는 면적 ÷ π라서 면 가까이에서도 조도가 면의
+    // 휘도를 넘지 않는다.
+    double distanceBias = 1.0;
     double invRadius = 0.0;
     double falloffExponent = 0.0;
     double cosOuterCone = 0.0;
@@ -415,6 +420,9 @@ ROCKS_RENDERER_API bool VoxelLightReaches(const VoxelInjectLight& light, const V
 // BW5a), distance·가장 넓은 단계의 창 밖·0.99·64 걸음에서 끝). coarsen이면
 // VoxelVisibilityCoarsenSteps 걸음마다 한 단계 넓혀 걷는다(directional — 36.7.5절). 1 − 누적 α다.
 inline constexpr uint32 VoxelVisibilityCoarsenSteps = 16;
+// local 광원(coarsen 아님)의 광선은 광원보다 이만큼(지금 단계 voxel의 배수) 먼저 끝난다. 등기구가
+// 광원이 든 voxel을 채워도 자기 빛을 막지 않는다(36.9절).
+inline constexpr double VoxelVisibilityLightClearVoxels = 1.5;
 // coarsen 광선의 걸음 상한이다. 가장 넓은 단계까지 넓힌 뒤 그 단계 창을 끝까지 지나는 수다.
 ROCKS_RENDERER_API uint32
 VoxelDirectionalMaxSteps(const VoxelConeTracingSettings& settings) noexcept;

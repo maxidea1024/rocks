@@ -478,22 +478,15 @@ Result<GraphTexture> AddVoxelInjectLightPass(RenderGraph& graph, PipelineCache& 
         const VoxelInjectLight& light = inputs.lights[index];
         float* row = lightValues.Value().Data() + index * VoxelInjectLightFloat4s * 4;
         const Vec3d translated = light.position - inputs.camera;
-        const float values[16] = {static_cast<float>(translated.x),
-                                  static_cast<float>(translated.y),
-                                  static_cast<float>(translated.z),
-                                  static_cast<float>(light.kind),
-                                  static_cast<float>(light.direction.x),
-                                  static_cast<float>(light.direction.y),
-                                  static_cast<float>(light.direction.z),
-                                  static_cast<float>(light.invRadius),
-                                  static_cast<float>(light.color.x),
-                                  static_cast<float>(light.color.y),
-                                  static_cast<float>(light.color.z),
-                                  static_cast<float>(light.falloffExponent),
-                                  static_cast<float>(light.cosOuterCone),
-                                  static_cast<float>(light.invCosConeDifference),
-                                  0.0f,
-                                  0.0f};
+        const float values[16] = {
+            static_cast<float>(translated.x),       static_cast<float>(translated.y),
+            static_cast<float>(translated.z),       static_cast<float>(light.kind),
+            static_cast<float>(light.direction.x),  static_cast<float>(light.direction.y),
+            static_cast<float>(light.direction.z),  static_cast<float>(light.invRadius),
+            static_cast<float>(light.color.x),      static_cast<float>(light.color.y),
+            static_cast<float>(light.color.z),      static_cast<float>(light.falloffExponent),
+            static_cast<float>(light.cosOuterCone), static_cast<float>(light.invCosConeDifference),
+            static_cast<float>(light.distanceBias), 0.0f};
         for (usize value = 0; value < 16; ++value) {
             row[value] = values[value];
         }

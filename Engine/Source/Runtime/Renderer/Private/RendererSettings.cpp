@@ -1864,8 +1864,9 @@ constinit CVar<float> VoxelGiInjectionMultiplierVar =
         .Range(0.0f, 32.0f);
 
 constinit CVar<float> VoxelGiEmissiveMultiplierVar =
-    cvar::Var("render.voxel_gi.emissive_multiplier", 4.0f)
-        .Help("Emissive light injected into the voxels (e_svoTI_EmissiveMultiplier).")
+    cvar::Var("render.voxel_gi.emissive_multiplier", 1.0f)
+        .Help("Scale of the emissive light injected into the voxels; 1 lights the surroundings "
+              "with the luminance that the material shows.")
         .Range(0.0f, 32.0f);
 
 constinit CVar<float> VoxelGiSkyColorMultiplierVar =

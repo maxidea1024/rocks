@@ -44,10 +44,11 @@ bool IsVoxelizedItem(const DrawItemKey& item) noexcept {
     return item.pass == MeshPass::PositionDepth || item.pass == MeshPass::MaterialDepth;
 }
 
-// voxel화하는 행인가(살아 있고 보이는 정적 메시이며 depth pass 항목이 있다)다. skinned 메시는
-// opacity CS가 skinning 전 위치를 읽고 재질 pass가 거르므로 넣지 않는다(36.7.1절 VC8a).
+// voxel화하는 행인가(살아 있고 간접 조명에 기여하는 정적 메시이며 depth pass 항목이 있다)다.
+// skinned 메시는 opacity CS가 skinning 전 위치를 읽고 재질 pass가 거르므로 넣지 않는다(36.7.1절
+// VC8a).
 bool IsVoxelizedRow(const RenderScene& scene, uint32 row) noexcept {
-    if (!scene.IsRowAlive(row) || (scene.Flags(row) & RenderInstanceVisible) == 0 ||
+    if (!scene.IsRowAlive(row) || !IsVoxelizedFlags(scene.Flags(row)) ||
         scene.Kind(row) != RenderInstanceKind::StaticMesh) {
         return false;
     }
@@ -363,7 +364,8 @@ Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
         // 높이(갱신마다 타일 행 셋 × 16)가 장치 2D 한도 안이어야 한다.
         const uint32 materialUpdateLimit =
             voxelGatherOpen_ && project_ != nullptr && settings.integrationMode != 0
-                ? device.Caps().limits.textureSize2D / (VoxelBrickSize * VoxelSliceRowsPerUpdate)
+                ? device.Caps().limits.textureSize2D /
+                      (VoxelSliceTileSize * VoxelSliceRowsPerUpdate)
                 : 0u;
         if (auto added = AddVoxelViewPasses(handles, graph, cache, scene, view.view.cameraLocation,
                                             materialUpdateLimit, *state, imported, retired);

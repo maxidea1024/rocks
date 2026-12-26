@@ -149,20 +149,21 @@ constexpr Choice TsrQualities[] = {{"Low", "quality.anti_aliasing=0"},
                                    {"Ultra", "quality.anti_aliasing=3"},
                                    {"Cinematic", "quality.anti_aliasing=4"}};
 
-// 빛이다. SVOTI의 integration mode는 1이 확산, 2가 확산과 반사다(0은 가려짐만 그린다). 이 장면의
-// 조명판은 광원을 따로 두었으므로 발광은 1배로 넣는다. 터널은 지름이 12 m보다 커서 확산 빛도 50
-// m까지 찾는다.
-constexpr const char* DiffuseCompanions = "render.voxel_gi.cone_max_length=5000";
+// 빛이다. SVOTI의 integration mode는 1이 확산, 2가 확산과 반사다(0은 가려짐만 그린다). 터널은
+// 지름이 12 m보다 커서 확산 빛도 50 m까지 찾는다. 거친 단계는 촘촘한 단계에서 방향별로 줄여
+// 만들고(directional) 세 번 튄 빛까지 모은다: 조명 확인 방에서 기준 그림과 가장 가깝다.
+constexpr const char* DiffuseCompanions =
+    "render.voxel_gi.cone_max_length=5000 render.voxel_gi.bounces=3";
 constexpr Choice GlobalIllumination[] = {
     {"Off", "post.gi=0"},
     {"SVOTI Occlusion", "post.gi=1 render.voxel_gi.integration_mode=0"},
     {"SVOTI Diffuse",
      "post.gi=1 render.voxel_gi.integration_mode=1 render.voxel_gi.relight_budget=64 "
-     "render.voxel_gi.emissive_multiplier=1",
+     "render.voxel_gi.directional=1",
      DiffuseCompanions},
     {"SVOTI Diffuse + Specular",
      "post.gi=1 render.voxel_gi.integration_mode=2 render.voxel_gi.relight_budget=64 "
-     "render.voxel_gi.emissive_multiplier=1",
+     "render.voxel_gi.directional=1",
      DiffuseCompanions},
     {"Radia", "post.gi=2"}};
 constexpr Choice RadiaQualities[] = {{"Low", "quality.global_illumination=1"},

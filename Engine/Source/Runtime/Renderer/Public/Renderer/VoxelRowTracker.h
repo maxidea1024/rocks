@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderMeshDesc.h>
+#include <RenderData/SceneChangeList.h>
 #include <Renderer/VoxelClipmap.h>
 
 // voxel화하는 행의 움직임을 보고 다시 만들 페이지를 dirty로 둔다(Docs/Design/Renderer 36.7.3절
@@ -26,6 +27,13 @@ namespace rocks::render {
 inline constexpr double VoxelRowMoveThreshold = 0.25;
 // 머티리얼 값이 프레임마다 바뀌는 행을 다시 만드는 간격(프레임)이다.
 inline constexpr uint32 VoxelRowMaterialInterval = 16;
+
+// 행의 플래그(RenderInstanceFlagBits)가 voxel화를 허락하는가다. 간접 조명에 기여하지 않는다고 적은
+// 행은 빠지고, 숨은 행은 "숨어도 기여"를 적었을 때만 남는다. Radia의 장면과 같은 규칙이다.
+constexpr bool IsVoxelizedFlags(uint32 flags) noexcept {
+    return (flags & RenderInstanceNoDynamicIndirect) == 0 &&
+           (flags & (RenderInstanceVisible | RenderInstanceIndirectWhileHidden)) != 0;
+}
 
 // voxel화하는 행 하나의 지금 상태다.
 struct VoxelRowPose {

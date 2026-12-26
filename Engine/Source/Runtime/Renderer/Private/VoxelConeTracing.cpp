@@ -825,7 +825,7 @@ Vec3d TraceVoxelTranslucencyIrradiance(const VoxelOpacitySource& source, Span<co
         gathered = gathered + light;
     }
 
-    return gathered * (math::Pi<double> / static_cast<double>(VoxelConeCount));
+    return gathered * (1.0 / static_cast<double>(VoxelConeCount));
 }
 
 double TraceVoxelIrradiance(const VoxelOpacitySource& source, Span<const uint8> radiance,
@@ -849,7 +849,7 @@ double TraceVoxelIrradiance(const VoxelOpacitySource& source, Span<const uint8> 
         total += weights[cone];
     }
 
-    irradiance = gathered * (math::Pi<double> / total);
+    irradiance = gathered * (1.0 / total);
     return 1.0 - occluded / total;
 }
 
@@ -864,6 +864,14 @@ VoxelInjectLight VoxelInjectLightFrom(const RenderLightDesc& desc,
     light.direction = desc.direction;
     light.color =
         lightingColor * static_cast<double>(desc.diffuseScale * desc.indirectLightingScale);
+    if (light.kind == VoxelInjectKindRect) {
+        // rect의 색은 휘도다. sourceRadius·sourceLength는 너비와 높이의 반이다.
+        const double area =
+            4.0 * static_cast<double>(desc.sourceRadius) * static_cast<double>(desc.sourceLength);
+        light.color = light.color * area;
+        light.distanceBias = math::Max(area / math::Pi<double>, 1.0);
+    }
+
     light.invRadius = desc.attenuationRadius > 0.0 ? 1.0 / desc.attenuationRadius : 0.0;
     light.falloffExponent = desc.falloffExponent;
     light.cosOuterCone = desc.cosOuterCone;
@@ -900,7 +908,7 @@ double VoxelLightVisibility(const VoxelOpacitySource& source, uint32 level, cons
     double alpha = 0.0;
     const uint32 maxSteps = coarsen ? VoxelDirectionalMaxSteps(source.settings) : VoxelConeMaxSteps;
     for (uint32 step = 0; step < maxSteps; ++step) {
-        if (t > distance) {
+        if (t + (coarsen ? 0.0 : VoxelVisibilityLightClearVoxels * voxel) > distance) {
             break;
         }
 
@@ -1056,7 +1064,7 @@ Vec3d InjectVoxelRadianceReference(const VoxelOpacitySource& source,
             const double scaled = distSqr * light.invRadius * light.invRadius;
             if (light.falloffExponent == 0.0) {
                 const double window = math::Min(math::Max(1.0 - scaled * scaled, 0.0), 1.0);
-                mask = window * window / (distSqr + 1.0);
+                mask = window * window / (distSqr + light.distanceBias);
             } else {
                 mask = platform::PlatformMath::Pow(1.0 - math::Min(math::Max(scaled, 0.0), 1.0),
                                                    light.falloffExponent);
@@ -1071,8 +1079,9 @@ Vec3d InjectVoxelRadianceReference(const VoxelOpacitySource& source,
                 mask *= cone * cone;
             }
 
-            if (light.kind == VoxelInjectKindRect && Dot(light.direction, toLight) < 0.0) {
-                mask = 0.0;
+            // 면의 광도는 축에서 벗어난 각의 cos에 비례하고 뒤로는 빛이 없다.
+            if (light.kind == VoxelInjectKindRect) {
+                mask *= math::Max(Dot(light.direction, toLight), 0.0);
             }
         }
 
@@ -1099,8 +1108,8 @@ Vec3d InjectVoxelRadianceReference(const VoxelOpacitySource& source,
     const Vec3d emissive(Float16{halves[0]}.ToFloat(), Float16{halves[1]}.ToFloat(),
                          Float16{halves[2]}.ToFloat());
     return Vec3d(albedo.x * irradiance.x, albedo.y * irradiance.y, albedo.z * irradiance.z) *
-               static_cast<double>(settings.injectionMultiplier) +
-           emissive * static_cast<double>(settings.emissiveMultiplier);
+           (static_cast<double>(settings.injectionMultiplier) / math::Pi<double>)+emissive *
+           static_cast<double>(settings.emissiveMultiplier);
 }
 
 Vec3d BounceVoxelRadianceReference(const VoxelOpacitySource& source,

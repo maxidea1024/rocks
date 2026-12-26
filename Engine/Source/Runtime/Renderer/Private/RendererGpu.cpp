@@ -9324,14 +9324,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         const uint32 updateCount = static_cast<uint32>(voxelState.updates.Size());
+        // 갱신 수는 프레임마다 다르다. 대상 높이를 2의 거듭제곱 개로 올려 텍스처를 다시 쓴다.
+        const uint32 sliceWidth = VoxelSliceTileSize * VoxelBrickSize;
+        const uint32 sliceHeight = VoxelSliceTileSize * VoxelSliceRowsPerUpdate *
+                                   math::Min(RoundUpToPowerOfTwo(updateCount),
+                                             device.Caps().limits.textureSize2D /
+                                                 (VoxelSliceTileSize * VoxelSliceRowsPerUpdate));
         GraphTexture slices[VoxelMaterialAtlasCount];
         static constexpr const char* SliceNames[VoxelMaterialAtlasCount] = {
             "VoxelSliceBaseColor", "VoxelSliceNormal", "VoxelSliceEmissive"};
         GraphPassAccesses sliceAccesses(graph);
         for (uint32 index = 0; index < VoxelMaterialAtlasCount; ++index) {
             graphics::TextureDesc sliceDesc;
-            sliceDesc.width = VoxelBrickSize * VoxelBrickSize;
-            sliceDesc.height = VoxelBrickSize * VoxelSliceRowsPerUpdate * updateCount;
+            sliceDesc.width = sliceWidth;
+            sliceDesc.height = sliceHeight;
             sliceDesc.format = VoxelSliceFormat;
             sliceDesc.usage = graphics::TextureUsage::RenderTarget;
             auto slice = graph.CreateTexture(sliceDesc, SliceNames[index]);
@@ -9432,17 +9438,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                         auto block = VoxelMaterialConstantBlock(buffers, voxelBlockIndex++);
                         auto tileBindings = graph.Arena().TryNew<SharedConstantBindings>(*slots_);
-                        const int32 tileX = static_cast<int32>(slice * VoxelBrickSize);
+                        const int32 tileX = static_cast<int32>(slice * VoxelSliceTileSize);
                         const int32 tileY = static_cast<int32>(
-                            (update * VoxelSliceRowsPerUpdate + axis) * VoxelBrickSize);
+                            (update * VoxelSliceRowsPerUpdate + axis) * VoxelSliceTileSize);
                         auto tileViewport = graph.Arena().TryNew<graphics::Viewport>(
                             graphics::Viewport{static_cast<float>(tileX), static_cast<float>(tileY),
-                                               static_cast<float>(VoxelBrickSize),
-                                               static_cast<float>(VoxelBrickSize), 0.0f, 1.0f});
+                                               static_cast<float>(VoxelSliceTileSize),
+                                               static_cast<float>(VoxelSliceTileSize), 0.0f, 1.0f});
                         auto tileScissor =
                             graph.Arena().TryNew<graphics::ScissorRect>(graphics::ScissorRect{
                                 static_cast<uint32>(tileX), static_cast<uint32>(tileY),
-                                VoxelBrickSize, VoxelBrickSize});
+                                VoxelSliceTileSize, VoxelSliceTileSize});
                         if (!block || !tileBindings || !tileViewport || !tileScissor) {
                             return Result<void>::Failure(!block ? block.Error()
                                                                 : ErrorCode::OutOfMemory);
@@ -9500,8 +9506,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         SharedConstantBindings slicePassBindings(*slots_);
-        const uint32 sliceWidth = VoxelBrickSize * VoxelBrickSize;
-        const uint32 sliceHeight = VoxelBrickSize * VoxelSliceRowsPerUpdate * updateCount;
         const MeshPassRecord sliceRecord{
             Span<const DrawBatch>(combinedSlices.Value().Data(), sliceDraws.Size()),
             slicePassBindings,

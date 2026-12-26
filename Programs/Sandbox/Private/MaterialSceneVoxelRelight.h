@@ -9,9 +9,9 @@
 // 장면 VR(voxel 시간 분할 재조명 — Docs/Design/Renderer 36.6b절 BW5b·36.6c절 BW5c)이다. 바닥과
 // 상자 둘에 directional 빛을 주고 모드 1·bounce 1·재조명 예산 VoxelRelightSceneBudget으로 그린다.
 // 프레임 0에 모두 주입하고 프레임 1에 상자 하나를 옮긴 뒤, 대기 brick이 0이 될 때까지 프레임을 더
-// 그린다. 동적 run은 옮기는 상자가 Movable이다(동적 층). 상자와 함께 point 광원도 옮긴다(36.7.7절 —
-// 옛 자리와 새 자리에 닿는 brick이 대기 표로 간다). 전파 run은 bounce 2다: 대기 표가 빈 뒤 한 번 더
-// 돌아 처음부터 모두 주입한 것과 같은 값으로 모인다.
+// 그린다. 동적 run은 옮기는 상자가 Movable이고(동적 층) local 광원이 rect다(36.10절). 상자와 함께
+// local 광원도 옮긴다(36.7.7절 — 옛 자리와 새 자리에 닿는 brick이 대기 표로 간다). 전파 run은
+// bounce 2다: 대기 표가 빈 뒤 한 번 더 돌아 처음부터 모두 주입한 것과 같은 값으로 모인다.
 namespace sandbox {
 
 inline constexpr rocks::uint32 VoxelRelightSceneBudget = 4;

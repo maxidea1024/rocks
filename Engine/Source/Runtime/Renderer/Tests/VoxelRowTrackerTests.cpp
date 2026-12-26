@@ -200,4 +200,14 @@ TEST(VoxelRowTracker_MaterialChangesAreRateLimited) {
     CHECK(scene.updates.IsEmpty());
 }
 
+TEST(VoxelRowTracker_FlagsFollowTheIndirectLightingSettings) {
+    CHECK(render::IsVoxelizedFlags(render::RenderInstanceVisible));
+    CHECK(!render::IsVoxelizedFlags(0));
+    CHECK(render::IsVoxelizedFlags(render::RenderInstanceIndirectWhileHidden));
+    CHECK(!render::IsVoxelizedFlags(render::RenderInstanceVisible |
+                                    render::RenderInstanceNoDynamicIndirect));
+    CHECK(!render::IsVoxelizedFlags(render::RenderInstanceIndirectWhileHidden |
+                                    render::RenderInstanceNoDynamicIndirect));
+}
+
 } // namespace voxel_row_tracker_tests_file

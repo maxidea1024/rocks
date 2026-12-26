@@ -306,7 +306,8 @@ float VoxelSpecularHalfAngleTan(float roughness) {
     return tan(acos(pow(0.5, 1.0 / exponent)));
 }
 
-// 표면의 voxel 가시도 V(0 가림 – 1 열림)와 확산 irradiance(π × 가중 평균 radiance — VOXEL_TRACE_RADIANCE)다. normal은
+// 표면의 voxel 가시도 V(0 가림 – 1 열림)와 확산 irradiance ÷ π(cosine 가중 평균 radiance, 받는 쪽은 diffuse color만
+// 곱한다 — 36.9절, VOXEL_TRACE_RADIANCE)다. normal은
 // 단위 벡터다(Duff 2017 branchless ONB 접선 기저). rotation은 고리 방위 회전(cos θ, sin θ — 36.4e절 VC7b, (1, 0)이면
 // 그대로), startVoxel은 표면 voxel 크기(VoxelTraceSurfaceVoxel)다.
 float VoxelTraceAmbientOcclusionLight(float3 position, float3 normal, float2 rotation, float startVoxel,
@@ -332,12 +333,12 @@ float VoxelTraceAmbientOcclusionLight(float3 position, float3 normal, float2 rot
         total += VoxelTraceRingCos;
     }
 
-    irradiance = gathered * (Pi / total);
+    irradiance = gathered / total;
     return 1.0 - occluded / total;
 }
 
-// 반투명 볼륨 셀의 확산 irradiance다(36.4e절 VC7a — CPU TraceVoxelTranslucencyIrradiance): 축 cone 여섯(+X, −X, +Y,
-// −Y, +Z, −Z — 원점 이동 없음)의 radiance 합 × π / 6이다.
+// 반투명 볼륨 셀의 확산 irradiance ÷ π다(36.4e·36.9절 — CPU TraceVoxelTranslucencyIrradiance): 축 cone 여섯(+X, −X, +Y,
+// −Y, +Z, −Z — 원점 이동 없음)의 radiance 평균이다.
 float3 VoxelTraceTranslucencyIrradiance(float3 position) {
     float3 gathered = float3(0.0, 0.0, 0.0);
     [unroll] for (uint axis = 0u; axis < VoxelTraceConeCount; ++axis) {
@@ -350,7 +351,7 @@ float3 VoxelTraceTranslucencyIrradiance(float3 position) {
         gathered += light;
     }
 
-    return gathered * (Pi / float(VoxelTraceConeCount));
+    return gathered / float(VoxelTraceConeCount);
 }
 
 // voxel 광선 가시성이다(36.4b절 VC4b — CPU VoxelLightVisibility와 같은 규칙): position(voxel 중심)에서 방향 direction(광원
@@ -360,6 +361,9 @@ float3 VoxelTraceTranslucencyIrradiance(float3 position) {
 // 1 − 누적 α다.
 static const float VoxelVisibilityStartVoxels = 1.0;
 static const uint VoxelVisibilityCoarsenSteps = 16u;
+// local 광원의 광선이 광원보다 먼저 끝나는 거리(voxel 배수 — CPU VoxelVisibilityLightClearVoxels, 36.9절)다. 등기구가 광원이
+// 든 voxel을 채워도 자기 빛을 막지 않는다.
+static const float VoxelVisibilityLightClearVoxels = 1.5;
 
 float VoxelLightVisibility(uint level, float3 position, float3 direction, float distance, bool coarsen) {
     float voxel = VoxelTraceLoadLevel(level).voxelSize;
@@ -369,7 +373,7 @@ float VoxelLightVisibility(uint level, float3 position, float3 direction, float 
                                         VOXEL_TRACE_PAGES * VoxelTraceBrickSize
                                   : VoxelTraceMaxSteps;
     [loop] for (uint step = 0u; step < maxSteps; ++step) {
-        if (t > distance) {
+        if (t + (coarsen ? 0.0 : VoxelVisibilityLightClearVoxels * voxel) > distance) {
             break;
         }
 
