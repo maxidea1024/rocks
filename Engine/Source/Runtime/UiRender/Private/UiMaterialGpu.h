@@ -107,6 +107,8 @@ struct UiMaterialBinding {
         {NoUiMaterialSlot, NoUiMaterialSlot}, {NoUiMaterialSlot, NoUiMaterialSlot}};
     const UiMaterialTextureBinding* textures = nullptr;
     uint32 textureCount = 0;
+    // 머티리얼 시간을 0으로 준다(UiMaterialDesc::freezeTime).
+    bool freezeTime = false;
     // 판정은 Draw인데 장치 텍스처를 풀지 못해 건너뛴다(choice는 Wait — 기다림으로 세지 않는다).
     bool unresolved = false;
 };

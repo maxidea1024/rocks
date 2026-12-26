@@ -498,6 +498,143 @@ TEST(ShellUnsavedEdits_FirstPreviewWaitsForTheDrag) {
     CHECK(rig.host.previewCalls == 1);
 }
 
+// 미리보기를 보이는 메시를 바꾸면 같은 사본을 새 용도로 다시 읽힌다. 따라가기를 꺼 두었어도 같고,
+// 같은 메시면 아무 일도 없다. 넘기지 못한 메시는 다음에 사본을 쓸 때 넘긴다.
+TEST(ShellUnsavedEdits_ShownOnReusesTheCopy) {
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    edits.Start();
+    const AssetId hero = FixedId(HeroEditId);
+    const AssetId mesh = FixedId(OtherEditId);
+    CHECK(edits.SetUse(hero, {.shownOn = mesh}).Error() == ErrorCode::NotFound);
+    REQUIRE(edits.Hold(hero, FixedId(PreviewEditId), false));
+    CHECK(rig.host.ShownOn(PreviewEditId).IsNull());
+    edits.Tick();
+    REQUIRE(rig.host.refreshCalls == 1);
+    String path(rig.env.allocator);
+    REQUIRE(path.TryAssign(rig.host.PathOf(PreviewEditId)));
+
+    REQUIRE(edits.SetUse(hero, {.shownOn = mesh}));
+    CHECK(rig.host.ShownOn(PreviewEditId) == mesh);
+    CHECK(rig.host.PathOf(PreviewEditId) == path.View());
+    CHECK(rig.host.previewCalls == 2 && edits.HasPendingWork() && edits.IsUpdating());
+    edits.Tick();
+    REQUIRE(rig.host.refreshCalls == 2 && rig.host.refreshed.Size() == 1);
+    CHECK(rig.host.refreshed[0] == FixedId(PreviewEditId));
+    CHECK(rig.FileExists(path.View()));
+    CHECK(!edits.IsUpdating());
+    REQUIRE(edits.SetUse(hero, {.shownOn = mesh}));
+    CHECK(rig.host.previewCalls == 2 && !edits.HasPendingWork());
+
+    rig.host.previewError = ErrorCode::OutOfMemory;
+    CHECK(edits.SetUse(hero, {}).Error() == ErrorCode::OutOfMemory);
+    CHECK(rig.host.ShownOn(PreviewEditId) == mesh && !edits.HasPendingWork());
+    rig.host.previewError = ErrorCode::None;
+    edits.SetLive(hero, true);
+    REQUIRE(rig.Edit(HeroEditId, 5));
+    edits.Tick();
+    CHECK(rig.host.ShownOn(PreviewEditId).IsNull());
+    CHECK(!(rig.host.PathOf(PreviewEditId) == path.View()));
+}
+
+// 사본을 쓰기 전에 정한 메시는 첫 사본에 실린다.
+TEST(ShellUnsavedEdits_ShownOnWaitsForTheFirstCopy) {
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    edits.Start();
+    const AssetId hero = FixedId(HeroEditId);
+    rig.host.isEditing = true;
+    REQUIRE(edits.Hold(hero, FixedId(PreviewEditId), true));
+    REQUIRE(edits.SetUse(hero, {.shownOn = FixedId(OtherEditId)}));
+    CHECK(rig.host.previewCalls == 0);
+    rig.host.isEditing = false;
+    edits.Tick();
+    CHECK(rig.host.previewCalls == 1);
+    CHECK(rig.host.ShownOn(PreviewEditId) == FixedId(OtherEditId));
+}
+
+// 볼 노드는 낡은 사본에 없을 수 있다. 꺼 두었어도 고르면 한 번 새로 쓰고, 멈출 때와 사본이 지금
+// 상태일 때는 같은 파일을 다시 읽힌다. 고치는 도중이면 끝난 뒤에 쓰고, 그동안 갱신 중이다.
+TEST(ShellUnsavedEdits_ViewedNodeUpdatesTheCopyOnce) {
+    constexpr Guid FirstNode{0x4e, 1};
+    constexpr Guid SecondNode{0x4e, 2};
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    edits.Start();
+    const AssetId hero = FixedId(HeroEditId);
+    REQUIRE(edits.Hold(hero, FixedId(PreviewEditId), false));
+    edits.Tick();
+    String path(rig.env.allocator);
+    REQUIRE(path.TryAssign(rig.host.PathOf(PreviewEditId)));
+    REQUIRE(rig.Edit(HeroEditId, 5));
+    edits.Tick();
+    CHECK(rig.host.PathOf(PreviewEditId) == path.View());
+
+    rig.host.isEditing = true;
+    REQUIRE(edits.SetUse(hero, {.previewNode = FirstNode}));
+    CHECK(rig.host.UseOf(PreviewEditId) == AssetCopyUse{} && edits.IsUpdating());
+    rig.host.isEditing = false;
+    CHECK(edits.HasPendingWork());
+    edits.Tick();
+    CHECK(rig.host.UseOf(PreviewEditId).previewNode == FirstNode);
+    CHECK(!(rig.host.PathOf(PreviewEditId) == path.View()));
+    REQUIRE(path.TryAssign(rig.host.PathOf(PreviewEditId)));
+
+    REQUIRE(edits.SetUse(hero, {.previewNode = SecondNode}));
+    CHECK(rig.host.UseOf(PreviewEditId).previewNode == SecondNode);
+    edits.Tick();
+    CHECK(rig.host.PathOf(PreviewEditId) == path.View());
+
+    REQUIRE(rig.Edit(HeroEditId, 6));
+    edits.Tick();
+    REQUIRE(edits.SetUse(hero, {}));
+    CHECK(rig.host.UseOf(PreviewEditId) == AssetCopyUse{});
+    edits.Tick();
+    CHECK(rig.host.PathOf(PreviewEditId) == path.View() && !edits.HasPendingWork());
+
+    // 고치는 도중이 아니면 고른 자리에서 쓴다.
+    REQUIRE(edits.SetUse(hero, {.previewNode = FirstNode}));
+    CHECK(rig.host.UseOf(PreviewEditId).previewNode == FirstNode && edits.IsUpdating());
+    CHECK(!(rig.host.PathOf(PreviewEditId) == path.View()));
+}
+
+// 볼 노드를 넘기지 못하면 앞에 보던 노드 그대로다. 새 사본을 쓰지 못해도, 같은 사본을 다시 읽히지
+// 못해도 같다. 쓰지 못한 사본은 낡은 것으로 치므로 다음에 고를 때 다시 쓴다.
+TEST(ShellUnsavedEdits_RefusedNodeKeepsTheOldOne) {
+    constexpr Guid OldNode{0x4e, 1};
+    constexpr Guid NewNode{0x4e, 2};
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    edits.Start();
+    const AssetId hero = FixedId(HeroEditId);
+    REQUIRE(edits.Hold(hero, FixedId(PreviewEditId), false));
+    edits.Tick();
+    REQUIRE(edits.SetUse(hero, {.previewNode = OldNode}));
+    edits.Tick();
+    String path(rig.env.allocator);
+    REQUIRE(path.TryAssign(rig.host.PathOf(PreviewEditId)));
+
+    rig.host.previewError = ErrorCode::IoError;
+    CHECK(edits.SetUse(hero, {.previewNode = NewNode}).Error() == ErrorCode::IoError);
+    REQUIRE(rig.Edit(HeroEditId, 5));
+    CHECK(edits.SetUse(hero, {.previewNode = NewNode}).Error() == ErrorCode::IoError);
+    CHECK(rig.host.UseOf(PreviewEditId).previewNode == OldNode);
+    CHECK(rig.host.PathOf(PreviewEditId) == path.View() && !edits.IsUpdating());
+
+    rig.host.previewError = ErrorCode::None;
+    REQUIRE(edits.SetUse(hero, {.previewNode = NewNode}));
+    CHECK(rig.host.UseOf(PreviewEditId).previewNode == NewNode);
+    CHECK(!(rig.host.PathOf(PreviewEditId) == path.View()));
+}
+
 // 가리키는 에셋을 찾지 못한 패키지는 사본을 쓸 수 없다. 레벨이 그대로이므로 적용도 실패로 알린다.
 TEST(ShellUnsavedEdits_RefusesToApplyBrokenReferences) {
     EditsScene rig;

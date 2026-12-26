@@ -4,6 +4,7 @@
 #include "MaterialPreviewChoice.h"
 
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <EditorFramework/Settings/UserSettingsWriter.h>
 #include <EditorMaterial/MaterialEditorSettings.h>
 
@@ -49,6 +50,20 @@ public:
     // SetPreview와 같다.
     Result<void> SetLivePreview(bool isLive) noexcept;
 
+    // 다음에 여는 창이 편집 중인 머티리얼로 보일 메시 슬롯을 바꾸고 저장한다(같으면 무동작). 오류는
+    // SetPreview와 같다.
+    Result<void> SetPreviewSlots(uint64 slots) noexcept;
+
+    // 다음에 여는 창의 노드 그림이 움직일지, 편집마다 모두 다시 만들지를 바꾸고 저장한다(같으면
+    // 무동작). 오류는 SetPreview와 같다.
+    Result<void> SetRealtimeNodes(bool isRealtime) noexcept;
+    Result<void> SetAllNodePreviews(bool showsAll) noexcept;
+
+    // 다음에 여는 평면 미리보기의 배경 종류와 경계선을 바꾸고 저장한다(12.5c절 MED57, 같으면
+    // 무동작). 오류는 SetPreview와 같다.
+    Result<void> SetFlatBackground(MaterialPreviewBackground background) noexcept;
+    Result<void> SetFlatBorder(bool showsBorder) noexcept;
+
     // 오류가 있는 채 적용할 때 다시 묻지 않는다. 이번 실행 동안만 기억한다(12.4절).
     bool SkipsErrorQuestion() const noexcept {
         return skipsErrorQuestion_;
@@ -64,6 +79,10 @@ public:
     void Detach() noexcept;
 
 private:
+    // 참·거짓 설정 하나를 바꾼다.
+    Result<void> SetFlag(bool MaterialEditorSettings::* flag, StringView target,
+                         bool value) noexcept;
+
     MaterialEditorSettings own_{};
     UserSettingsWriter writer_{LogEditorMaterial, "material editor"};
     const MaterialEditorSettings* attached_ = nullptr;

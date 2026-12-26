@@ -1655,6 +1655,7 @@ Result<void> LowerSurfaceSingleLayerWater(LoweringContext& context) noexcept {
         return Result<void>::Success();
     }
 
+    record.waterAlbedo = albedo;
     auto scattering = context.Binary(IrOp::Multiply, albedo, extinction, NumberRule::FloatOnly);
     if (!scattering) {
         return Result<void>::Failure(scattering.Error());
