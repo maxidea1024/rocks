@@ -268,6 +268,41 @@ TEST(PrefabSoftValues_UsesMergeOrsFlags) {
     CHECK(empty[1].plain && !empty[1].lazy && empty[1].required);
 }
 
+// plain 쓰임 더하기: 순서 없는 값과 중복은 정렬된 쓰임 하나가 되고, 이미 있는 값은 plain만 켜지며,
+// null과 빈 목록은 쓰임을 바꾸지 않는다.
+TEST(PrefabSoftValues_PlainUsesSortAndMerge) {
+    SystemAllocator allocator;
+    Array<WorldBodySoftUse> uses(allocator);
+    WorldBodySoftUse lazy(allocator);
+    REQUIRE(lazy.value.TryAssign(SoftAsset(3), "/Game/C"));
+    lazy.lazy = true;
+    REQUIRE(uses.TryPushBack(Move(lazy)));
+
+    Array<SoftObjectRef<>> values(allocator);
+    auto add = [&](uint64 low, const char* path) noexcept {
+        SoftObjectRef<> value(allocator);
+        CHECK(value.TryAssign(SoftAsset(low), path));
+        CHECK(values.TryPushBack(Move(value)));
+    };
+    add(5, "/Game/E");
+    add(3, "/Game/C");
+    add(1, "/Game/A");
+    add(5, "/Game/E");
+    REQUIRE(values.TryPushBack(SoftObjectRef<>(allocator)));
+
+    REQUIRE(AddWorldBodyPlainSoftUses(values.View(), uses));
+    REQUIRE(uses.Size() == 3);
+    CHECK(Holds(uses[0].value, 1, "/Game/A"));
+    CHECK(uses[0].plain && !uses[0].lazy && !uses[0].editorOnly && !uses[0].required);
+    CHECK(Holds(uses[1].value, 3, "/Game/C"));
+    CHECK(uses[1].plain && uses[1].lazy);
+    CHECK(Holds(uses[2].value, 5, "/Game/E"));
+    CHECK(uses[2].plain && !uses[2].lazy);
+
+    REQUIRE(AddWorldBodyPlainSoftUses(Span<const SoftObjectRef<>>(), uses));
+    CHECK(uses.Size() == 3);
+}
+
 // 다시 쓰기(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G5): 값 payload(Soft wire, Record
 // 안), Soft 종류 key, Map 값, 추가 노드 record의 표 안 asset만 사본 id로 바뀌고 경로·표 밖
 // 값·null은 그대로다. 바뀐 Soft key는 차례 규칙에 맞게 다시 정렬되고 집합은 검증을 지난다. 빈 표는
