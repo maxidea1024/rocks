@@ -32,6 +32,35 @@ constexpr StringView EventModeNames[] = {"AllSamples", "HighestWeight", "None"};
 static_assert(sizeof(EventModeNames) / sizeof(EventModeNames[0]) == AnimationBlendEventModeCount,
               "event mode names must list every AnimationBlendEventMode value in order");
 
+// UE 분석 함수의 이름이다(PersonaBlendSpaceAnalysis.cpp의 FCoreBlendSpaceAnalysisFeature).
+// AnimationBlendAnalysisFunction의 순서다.
+constexpr StringView AnalysisFunctionNames[] = {
+    "None",        "Position",         "DeltaPosition",  "Velocity", "AngularVelocity",
+    "Orientation", "DeltaOrientation", "OrientationRate"};
+static_assert(sizeof(AnalysisFunctionNames) / sizeof(AnalysisFunctionNames[0]) ==
+                  AnimationBlendAnalysisFunctionCount,
+              "analysis function names must list every AnimationBlendAnalysisFunction value in "
+              "order");
+// UE EAnalysisLinearAxis, EAnalysisEulerAxis, EAnalysisSpace, EEulerCalculationMethod의 값 이름이다
+// (BlendSpaceAnalysis.h). Rocks 열거와 순서가 같다.
+constexpr StringView AnalysisAxisNames[] = {"PlusX",  "PlusY",  "PlusZ",
+                                            "MinusX", "MinusY", "MinusZ"};
+static_assert(sizeof(AnalysisAxisNames) / sizeof(AnalysisAxisNames[0]) ==
+                  AnimationBlendAnalysisAxisCount,
+              "analysis axis names must list every AnimationBlendAnalysisAxis value in order");
+constexpr StringView AnalysisAngleNames[] = {"Roll", "Pitch", "Yaw"};
+static_assert(sizeof(AnalysisAngleNames) / sizeof(AnalysisAngleNames[0]) ==
+                  AnimationBlendAnalysisAngleCount,
+              "analysis angle names must list every AnimationBlendAnalysisAngle value in order");
+constexpr StringView AnalysisSpaceNames[] = {"World", "Fixed", "Changing", "Moving"};
+static_assert(sizeof(AnalysisSpaceNames) / sizeof(AnalysisSpaceNames[0]) ==
+                  AnimationBlendAnalysisSpaceCount,
+              "analysis space names must list every AnimationBlendAnalysisSpace value in order");
+constexpr StringView AnalysisYawNames[] = {"AimDirection", "PointDirection"};
+static_assert(sizeof(AnalysisYawNames) / sizeof(AnalysisYawNames[0]) ==
+                  AnimationBlendAnalysisYawCount,
+              "analysis yaw names must list every AnimationBlendAnalysisYaw value in order");
+
 // UE EBlendSpacePerBoneBlendMode의 값 이름이다.
 constexpr StringView ManualPerBoneMode = "ManualPerBoneOverride";
 constexpr StringView ProfilePerBoneMode = "BlendProfile";
@@ -154,7 +183,8 @@ struct ExchangeAnimationBlendBuilder : exchange_detail::ExchangeMeshContext {
             Member(item, "rateScale").IsValid() &&
             OptFloat(Member(item, "rateScale"), sample.rateScale) && frameTime.IsValid() &&
             (frameTime.IsNull() || OptFloat(frameTime, time)) &&
-            ReadBool(Member(item, "mirror"), mirror) && ReadBool(Member(item, "valid"), valid);
+            ReadBool(Member(item, "mirror"), mirror) && ReadBool(Member(item, "valid"), valid) &&
+            OptBool(Member(item, "includeInAnalyzeAll"), sample.includeInAnalyzeAll);
         if (!read) {
             return Corrupt(index);
         }
@@ -366,6 +396,124 @@ struct ExchangeAnimationBlendBuilder : exchange_detail::ExchangeMeshContext {
                                    static_cast<uint64>(SettingRow::Skeleton));
     }
 
+    // 편집기의 미리 보기가 쓰는 에셋이다. 없어도 재생에는 지장이 없으므로 비우고 알린다.
+    Result<void> ReadPreviewAsset(JsonValue value, ExchangeBlendSpaceSettingRow row,
+                                  AssetId& id) noexcept {
+        bool present = false;
+        if (auto read = DumpReference(value, id, present, static_cast<uint64>(row)); !read) {
+            return read;
+        }
+
+        if (!present || !id.IsNull()) {
+            return Result<void>::Success();
+        }
+
+        StringView path;
+        (void)exchange_detail::ReadString(exchange_detail::Member(value, "objectPath"), path);
+        return Warn(AssetDiagnosticCode::MissingUnrealDependency, static_cast<uint64>(row), path);
+    }
+
+    // 축 하나의 분석 설정이다. 함수가 쓰지 않는 값은 추출이 쓰지 않으므로 기본값이다.
+    Result<void> ReadAnalysisItem(JsonValue item, BlendImportAnalysis& analysis) noexcept {
+        using namespace exchange_animation_blend;
+        if (item.IsNull()) {
+            return Result<void>::Success();
+        }
+
+        StringView function;
+        if (!ReadString(Member(item, "function"), function)) {
+            return CorruptRow(SettingRow::AnalysisProperties);
+        }
+
+        // UE의 플러그인은 분석 함수를 더할 수 있다. 엔진의 함수만 옮긴다.
+        const usize found = FindName(AnalysisFunctionNames, function);
+        if (found == AnimationBlendAnalysisFunctionCount) {
+            Log::Warning(LogUnrealExchangeBlend,
+                         "Unreal {Class} {Path} measures an axis with {Function}, which is not an "
+                         "engine function; the axis is not analyzed",
+                         ExchangeClassName(input.asset->exchangeClass), input.asset->objectPath,
+                         function);
+            return WarnRow(SettingRow::AnalysisProperties, function);
+        }
+
+        analysis.function = static_cast<AnimationBlendAnalysisFunction>(found);
+        const struct {
+            StringView key;
+            StringView& name;
+        } names[] = {{"bone", analysis.bone},
+                     {"socket", analysis.socket},
+                     {"spaceBone", analysis.spaceBone},
+                     {"spaceSocket", analysis.spaceSocket}};
+        for (const auto& name : names) {
+            if (!OptString(Member(item, name.key), name.name)) {
+                return CorruptRow(SettingRow::AnalysisProperties);
+            }
+
+            name.name = WithoutNone(name.name);
+        }
+
+        const bool read =
+            OptEnum(Member(item, "axis"), AnalysisAxisNames, analysis.axis) &&
+            OptEnum(Member(item, "angle"), AnalysisAngleNames, analysis.angle) &&
+            OptEnum(Member(item, "space"), AnalysisSpaceNames, analysis.space) &&
+            OptFloat(Member(item, "startFraction"), analysis.startFraction) &&
+            OptFloat(Member(item, "endFraction"), analysis.endFraction) &&
+            OptEnum(Member(item, "boneForward"), AnalysisAxisNames, analysis.boneForward) &&
+            OptEnum(Member(item, "boneRight"), AnalysisAxisNames, analysis.boneRight) &&
+            OptEnum(Member(item, "characterForward"), AnalysisAxisNames,
+                    analysis.characterForward) &&
+            OptEnum(Member(item, "characterUp"), AnalysisAxisNames, analysis.characterUp) &&
+            OptEnum(Member(item, "yawFrom"), AnalysisYawNames, analysis.yawFrom);
+        return read ? Result<void>::Success() : CorruptRow(SettingRow::AnalysisProperties);
+    }
+
+    // 편집기 전용 값이다(23.6절). 이 값이 생기기 전에 내보낸 묶음에는 data의 두 키가 없다.
+    Result<void> ReadEditorValues(usize axisCount) noexcept {
+        using namespace exchange_animation_blend;
+        AnimationBlendImportSpec& spec = out.spec_;
+        if (auto read = ReadPreviewAsset(Member(input.asset->settings, "PreviewSkeletalMesh"),
+                                         SettingRow::PreviewSkeletalMesh, spec.previewMesh);
+            !read) {
+            return read;
+        }
+
+        const JsonValue data = input.asset->data;
+        if (auto read = ReadPreviewAsset(Member(data, "previewBaseClip"),
+                                         SettingRow::PreviewBasePose, spec.previewBaseClip);
+            !read) {
+            return read;
+        }
+
+        const JsonValue items = Member(data, "analysis");
+        if (!items.IsValid()) {
+            return Result<void>::Success();
+        }
+
+        if (!items.IsArray() || items.Size() != axisCount) {
+            return CorruptRow(SettingRow::AnalysisProperties);
+        }
+
+        bool hasAnalysis = false;
+        for (usize index = 0; index < axisCount; ++index) {
+            BlendImportAnalysis analysis;
+            if (auto read = ReadAnalysisItem(items.At(index), analysis); !read) {
+                return read;
+            }
+
+            hasAnalysis = hasAnalysis || analysis.function != AnimationBlendAnalysisFunction::None;
+            if (auto pushed = out.analysis_.TryPushBack(analysis); !pushed) {
+                return pushed;
+            }
+        }
+
+        // 재는 축이 없으면 비워 둔다. 비어 있는 것이 기본값이다.
+        if (hasAnalysis) {
+            spec.analysis = out.analysis_.View();
+        }
+
+        return Result<void>::Success();
+    }
+
     Result<void> Run() noexcept {
         using namespace exchange_animation_blend;
         const usize axisCount = AxisCountOf(input.asset->exchangeClass);
@@ -395,6 +543,10 @@ struct ExchangeAnimationBlendBuilder : exchange_detail::ExchangeMeshContext {
             return done;
         }
 
+        if (auto done = ReadEditorValues(axisCount); !done) {
+            return done;
+        }
+
         // 배열이 다 자란 뒤 span을 잇는다.
         AnimationBlendImportSpec& spec = out.spec_;
         spec.axes = out.axes_.View();
@@ -413,7 +565,7 @@ bool IsExchangeBlendSpace(ExchangeClass type) noexcept {
 
 ExchangeAnimationBlend::ExchangeAnimationBlend(Allocator& allocator) noexcept
     : allocator_(&allocator), translated_(allocator), axes_(allocator), samples_(allocator),
-      boneSpeeds_(allocator), warnings_(allocator) {
+      boneSpeeds_(allocator), analysis_(allocator), warnings_(allocator) {
 }
 
 Result<void> ExchangeAnimationBlend::Build(const ExchangeAnimationBlendInput& input,

@@ -20,6 +20,7 @@ constexpr AssetId SkeletonAsset{Guid{0x534b454c00000000ull, 51}};
 constexpr AssetId SwingAsset{Guid{0x434c495000000000ull, 52}};
 constexpr AssetId RecoverAsset{Guid{0x434c495000000000ull, 53}};
 constexpr AssetId MissingAsset{Guid{0x4d49535300000000ull, 54}};
+constexpr AssetId PreviewMeshAsset{Guid{0x4d45534800000000ull, 55}};
 // 빈 출력 블렌드의 패키지다.
 constexpr uint64 OutputPackageId = 0x8112;
 
@@ -78,11 +79,32 @@ struct SpecData {
         spec.markerSync = false;
         spec.matchMarkerPhases = true;
         spec.eventMode = AnimationBlendEventMode::AllSamples;
+        samples[1].includeInAnalyzeAll = false;
+        analysis[0].function = AnimationBlendAnalysisFunction::Velocity;
+        analysis[0].axis = AnimationBlendAnalysisAxis::MinusX;
+        analysis[0].bone = "head";
+        analysis[0].space = AnimationBlendAnalysisSpace::Moving;
+        analysis[0].spaceBone = "spine";
+        analysis[0].startFraction = 0.25f;
+        analysis[0].endFraction = 0.5f;
+        analysis[1].function = AnimationBlendAnalysisFunction::DeltaOrientation;
+        analysis[1].angle = AnimationBlendAnalysisAngle::Yaw;
+        analysis[1].socket = "Muzzle";
+        analysis[1].spaceSocket = "Hips";
+        analysis[1].boneForward = AnimationBlendAnalysisAxis::PlusZ;
+        analysis[1].boneRight = AnimationBlendAnalysisAxis::MinusY;
+        analysis[1].characterForward = AnimationBlendAnalysisAxis::PlusX;
+        analysis[1].characterUp = AnimationBlendAnalysisAxis::MinusZ;
+        analysis[1].yawFrom = AnimationBlendAnalysisYaw::PointDirection;
+        spec.analysis = analysis;
+        spec.previewMesh = PreviewMeshAsset;
+        spec.previewBaseClip = MissingAsset;
     }
 
     BlendImportAxis axes[2];
     BlendImportSample samples[3];
     BlendImportBoneSpeed bones[2] = {{"head", 4.0f}, {"spine", 0.0f}};
+    BlendImportAnalysis analysis[2];
     AnimationBlendImportSpec spec;
 };
 
@@ -172,6 +194,13 @@ TEST(AnimationBlendImport_FillsFields) {
     CHECK(SameBlend(*made, *test.scene.Blend()));
 #if ROCKS_WITH_EDITOR_DATA
     CHECK(made->axes[0].snapToGrid && !made->axes[1].snapToGrid);
+    CHECK(made->samples[0].includeInAnalyzeAll && !made->samples[1].includeInAnalyzeAll);
+    // 약한 참조라 없는 에셋이어도 열지 않고 적는다. 분석 설정은 BlendScene의 것과 같다.
+    CHECK(made->previewMesh.asset == PreviewMeshAsset && made->previewMesh.objectPath.IsEmpty() &&
+          made->previewBaseClip.asset == MissingAsset);
+    REQUIRE(test.scene.FillEditorFields() && made->analysis.Size() == 2);
+    CHECK(SameAnalysis(made->analysis[0], test.scene.Blend()->analysis[0]) &&
+          SameAnalysis(made->analysis[1], test.scene.Blend()->analysis[1]));
 #endif
 }
 
@@ -195,6 +224,9 @@ TEST(AnimationBlendImport_DefaultsAndProfile) {
     REQUIRE(made->axes.Size() == 1);
     CHECK(SameAxis(made->axes[0], AnimationBlendAxis{}) && made->samples.IsEmpty() &&
           made->clips.IsEmpty() && SameSettings(*made, plain));
+#if ROCKS_WITH_EDITOR_DATA
+    CHECK(made->previewMesh.IsNull() && made->previewBaseClip.IsNull() && made->analysis.IsEmpty());
+#endif
 
     const BlendImportSample sample{SwingAsset};
     spec.samples = Span<const BlendImportSample>(&sample, 1);
@@ -268,6 +300,9 @@ TEST(AnimationBlendImport_Rejects) {
         const BlendImportAxis three[3];
         data.spec.axes = three;
         CHECK(rejects(data.spec, Setting, 0));
+        // 분석 설정이 축보다 많다.
+        data.spec.axes = Span<const BlendImportAxis>(data.axes, 1);
+        CHECK(rejects(data.spec, Setting, 0));
     }
 
     {
@@ -282,6 +317,10 @@ TEST(AnimationBlendImport_Rejects) {
 
     {
         SpecData data;
+#if ROCKS_WITH_EDITOR_DATA
+        data.analysis[1].spaceSocket = broken;
+        CHECK(rejects(data.spec, Setting, 1));
+#endif
         data.spec.boneProfile = broken;
         CHECK(rejects(data.spec, Setting, 0));
         data.bones[1].bone = broken;
@@ -327,6 +366,10 @@ TEST(AnimationBlendImport_Reimport) {
           made->axes[0].smoothingTime == 0.25f && made->axes[0].maxSpeed == 1200.0f &&
           made->axes[1].smoothingTime == 0.5f && made->axes[1].dampingRatio == 0.75f);
     CHECK(SameSettings(*made, *test.scene.Blend()));
+#if ROCKS_WITH_EDITOR_DATA
+    CHECK(made->previewMesh.asset == PreviewMeshAsset &&
+          made->previewBaseClip.asset == MissingAsset && made->analysis.Size() == 2);
+#endif
 
     spec.boneProfile = {};
     spec.replaceSettingsOnReimport = true;
@@ -338,6 +381,9 @@ TEST(AnimationBlendImport_Reimport) {
     CHECK(SameSettings(*made, plain) &&
           made->axes[0].smoothing == AnimationBlendSmoothing::Spring &&
           made->axes[0].smoothingTime == 0.0f && made->axes[1].dampingRatio == 1.0f);
+#if ROCKS_WITH_EDITOR_DATA
+    CHECK(made->previewMesh.IsNull() && made->previewBaseClip.IsNull() && made->analysis.IsEmpty());
+#endif
 }
 
 // 축 수가 바뀌는 재임포트: 완화는 명세 값이고, 없어진 축을 가리키는 rateAxis는 None이 된다. 첫 축을
@@ -373,6 +419,11 @@ TEST(AnimationBlendImport_ReimportAxisCount) {
                                      ? AnimationBlendRateAxis::First
                                      : AnimationBlendRateAxis::None));
         CHECK(made->useGrid && made->weightSpeed == 2.0f);
+#if ROCKS_WITH_EDITOR_DATA
+        // 없어진 축의 분석 설정은 지운다.
+        REQUIRE(made->analysis.Size() == 1);
+        CHECK(made->analysis[0].function == AnimationBlendAnalysisFunction::Velocity);
+#endif
     }
 }
 

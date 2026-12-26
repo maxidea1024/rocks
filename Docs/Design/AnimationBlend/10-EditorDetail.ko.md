@@ -114,9 +114,9 @@ public:
 | `AnimationBlend` | `analysis` | 축마다 분석 설정 하나(`AnimationBlendAnalysis`). 비어 있거나 축보다 적으면 나머지는 `None`이다 | `AnalysisProperties` |
 | `AnimationBlendSample` | `includeInAnalyzeAll` | "Analyze All"에 드는지. 기본은 참 | `bIncludeInAnalyseAll` |
 
-UE는 표본을 더하거나 지울 때마다 `PreviewBasePose`를 다시 정한다. 여기서는 사용자가 고른 것만 저장하고 비었을 때의 값은 그때 구한다. UE에서 가져올 때는 첫 가산 표본의 기준 클립과 다를 때만 옮긴다.
+UE는 표본을 더하거나 지울 때마다 `PreviewBasePose`를 다시 정한다. 여기서는 사용자가 고른 것만 저장하고 비었을 때의 값은 그때 구한다. UE에서 가져올 때는 첫 가산 표본의 기준 클립과 다를 때만 옮긴다. 다른지는 UE 플러그인이 내보낼 때 본다(교환 23.3절).
 
-임포트는 네 필드를 옮긴다. UE의 분석 설정이 엔진의 것이 아니면(플러그인이 더한 함수) `None`으로 두고 경고한다.
+임포트는 네 필드를 옮긴다(교환 23.5, 23.6절). UE의 분석 설정이 엔진의 것이 아니면(플러그인이 더한 함수) `None`으로 두고 경고한다.
 
 ### 10.3.5 문제
 

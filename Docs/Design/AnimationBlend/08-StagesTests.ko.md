@@ -13,7 +13,7 @@
 | AB7 | 교환 형식과 임포터, UE 플러그인 추출, golden 비교 | AB6 |
 | AB8 | Strata 편집기. AB8a–AB8f로 나눈다([10.1절](10-EditorDetail.ko.md)) | AB7, 그래프 편집기의 AG9b와 AG9c |
 
-AB1부터 AB7까지 구현했다. AB8a, AB8b, AB8c는 화면 없이 만들고 시험한다. 시험은 10.10절에 있다.
+AB1부터 AB7까지와 AB8a를 구현했다. AB8a, AB8b, AB8c는 화면 없이 만들고 시험한다. 시험은 10.10절에 있다.
 
 ## 8.2 시험
 

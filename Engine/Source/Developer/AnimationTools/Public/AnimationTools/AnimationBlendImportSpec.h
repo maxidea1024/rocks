@@ -3,6 +3,7 @@
 #include <Animation/Blend/AnimationBlendDiagonal.h>
 #include <Animation/Blend/AnimationBlendEventMode.h>
 #include <Animation/Blend/AnimationBlendRateAxis.h>
+#include <AnimationTools/BlendImportAnalysis.h>
 #include <AnimationTools/BlendImportAxis.h>
 #include <AnimationTools/BlendImportBoneSpeed.h>
 #include <AnimationTools/BlendImportSample.h>
@@ -44,7 +45,13 @@ struct AnimationBlendImportSpec {
     bool markerSync = true;
     bool matchMarkerPhases = false;
     AnimationBlendEventMode eventMode = AnimationBlendEventMode::HighestWeight;
-    // 재임포트에서도 재생 설정과 축의 완화 설정을 명세 값으로 바꾼다. 거짓이면 보존한다.
+    // 편집기 전용 값이다(편집기 데이터가 없는 빌드는 버린다). 두 에셋은 열지 않고 약하게 가리킨다.
+    // 비어 있어도 된다. analysis는 앞에서부터 축마다 하나이고 축보다 적어도 된다.
+    AssetId previewMesh{};
+    AssetId previewBaseClip{};
+    Span<const BlendImportAnalysis> analysis{};
+    // 재임포트에서도 재생 설정, 편집기 전용 값, 축의 완화 설정을 명세 값으로 바꾼다. 거짓이면
+    // 보존한다.
     bool replaceSettingsOnReimport = false;
 };
 

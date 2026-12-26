@@ -27,7 +27,12 @@ constexpr uint64 ClipPosition = 1;
 struct BlendValues {
     explicit BlendValues(Allocator& allocator) noexcept
         : clipIds(allocator), clips(allocator), axes(allocator), samples(allocator),
-          boneSpeeds(allocator) {
+          boneSpeeds(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+          ,
+          analysis(allocator)
+#endif
+    {
     }
 
     // 서로 다른 클립의 id와 그 객체다(처음 나온 순서 — 두 배열의 번호가 같다).
@@ -38,6 +43,9 @@ struct BlendValues {
     Array<AnimationBlendBoneSpeed> boneSpeeds;
     ObjectHandle skeleton{};
     Name boneProfile{};
+#if ROCKS_WITH_EDITOR_DATA
+    Array<AnimationBlendAnalysis> analysis;
+#endif
 };
 
 Result<void> BuildAxes(AssetImportContext& context, NamePool& names,
@@ -90,6 +98,9 @@ Result<void> BuildSamples(AssetImportContext& context, Span<const BlendImportSam
         sample.rateScale = source.rateScale;
         sample.useSingleFrame = source.singleFrameTime.HasValue();
         sample.singleFrameTime = source.singleFrameTime.ValueOr(0.0f);
+#if ROCKS_WITH_EDITOR_DATA
+        sample.includeInAnalyzeAll = source.includeInAnalyzeAll;
+#endif
         if (!out.samples.TryPushBack(sample)) {
             return OutOfMemory(context);
         }
@@ -97,6 +108,50 @@ Result<void> BuildSamples(AssetImportContext& context, Span<const BlendImportSam
 
     return Result<void>::Success();
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 축의 분석 설정을 만든다(보존하는 재임포트는 부르지 않는다).
+Result<void> BuildAnalysis(AssetImportContext& context, NamePool& names,
+                           Span<const BlendImportAnalysis> sources,
+                           Array<AnimationBlendAnalysis>& out) noexcept {
+    for (usize index = 0; index < sources.Size(); ++index) {
+        const BlendImportAnalysis& source = sources[index];
+        AnimationBlendAnalysis analysis;
+        const struct {
+            StringView text;
+            Name& name;
+        } texts[] = {{source.bone, analysis.bone},
+                     {source.socket, analysis.socket},
+                     {source.spaceBone, analysis.spaceBone},
+                     {source.spaceSocket, analysis.spaceSocket}};
+        for (const auto& item : texts) {
+            auto name = InternChecked(context, names, item.text, index);
+            if (!name) {
+                return Result<void>::Failure(name.Error());
+            }
+
+            item.name = name.Value();
+        }
+
+        analysis.function = source.function;
+        analysis.axis = source.axis;
+        analysis.angle = source.angle;
+        analysis.space = source.space;
+        analysis.startFraction = source.startFraction;
+        analysis.endFraction = source.endFraction;
+        analysis.boneForward = source.boneForward;
+        analysis.boneRight = source.boneRight;
+        analysis.characterForward = source.characterForward;
+        analysis.characterUp = source.characterUp;
+        analysis.yawFrom = source.yawFrom;
+        if (!out.TryPushBack(analysis)) {
+            return OutOfMemory(context);
+        }
+    }
+
+    return Result<void>::Success();
+}
+#endif
 
 // 본별 속도와 프로필 이름을 만든다(보존하는 재임포트는 부르지 않는다).
 Result<void> BuildSettings(AssetImportContext& context, NamePool& names,
@@ -182,8 +237,28 @@ Result<void> WriteBlend(ObjectRegistry& registry, const ObjectAccessContext& acc
             blend.rateAxis = AnimationBlendRateAxis::None;
         }
 
+#if ROCKS_WITH_EDITOR_DATA
+        if (blend.analysis.Size() > blend.axes.Size()) {
+            // 줄이는 것은 실패하지 않는다.
+            (void)blend.analysis.TryRemoveAt(blend.axes.Size(),
+                                             blend.analysis.Size() - blend.axes.Size());
+        }
+#endif
+
         return Result<void>::Success();
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    if (auto set = blend.previewMesh.TryAssign(spec.previewMesh, StringView()); !set) {
+        return set;
+    }
+
+    if (auto set = blend.previewBaseClip.TryAssign(spec.previewBaseClip, StringView()); !set) {
+        return set;
+    }
+
+    blend.analysis = Move(values.analysis);
+#endif
 
     blend.useGrid = spec.useGrid;
     blend.diagonal = spec.diagonal;
@@ -264,7 +339,8 @@ Result<void> ImportAnimationBlend(AssetImportContext& context, ObjectHandle outp
         return context.Fail(AssetDiagnosticCode::TypeMismatch, ErrorCode::TypeMismatch, 0);
     }
 
-    if (spec.skeleton.IsNull() || spec.axes.IsEmpty() || spec.axes.Size() > AnimationBlendMaxAxes) {
+    if (spec.skeleton.IsNull() || spec.axes.IsEmpty() || spec.axes.Size() > AnimationBlendMaxAxes ||
+        spec.analysis.Size() > spec.axes.Size()) {
         return Invalid(context, 0);
     }
 
@@ -293,6 +369,12 @@ Result<void> ImportAnimationBlend(AssetImportContext& context, ObjectHandle outp
         if (auto built = BuildSettings(context, *names, spec, values); !built) {
             return built;
         }
+
+#if ROCKS_WITH_EDITOR_DATA
+        if (auto built = BuildAnalysis(context, *names, spec.analysis, values.analysis); !built) {
+            return built;
+        }
+#endif
     }
 
     // 2. 출력.

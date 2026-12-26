@@ -15,7 +15,7 @@ namespace unreal_blend_space_import {
 
 // 임포터 id·버전이다(23.6절).
 constexpr Guid ImporterId{0x013caa30f104410dull, 0xaa8865329a7e3e3eull};
-constexpr uint32 ImporterVersion = 1;
+constexpr uint32 ImporterVersion = 2;
 constexpr ExchangeClass Classes[] = {ExchangeClass::BlendSpace, ExchangeClass::BlendSpace1D,
                                      ExchangeClass::AimOffsetBlendSpace,
                                      ExchangeClass::AimOffsetBlendSpace1D};

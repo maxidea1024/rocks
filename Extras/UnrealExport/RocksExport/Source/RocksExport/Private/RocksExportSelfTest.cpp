@@ -10,6 +10,7 @@
 #include "Animation/BlendSpace.h"
 #include "Animation/BlendSpace1D.h"
 #include "Animation/Skeleton.h"
+#include "BlendSpaceAnalysis.h"
 #include "Curves/CurveFloat.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
@@ -1211,6 +1212,29 @@ void RocksExportSelfTest::RunBlendSpaceExtraction(TArray<FString>& Errors)
 	FBlendSample& Extra = URocksExportGoldenLibrary::EditBlendSample(*Plane, 3);
 	Extra.SampleValue.Z = 1.0;
 	Extra.bMirror = true;
+	Extra.bIncludeInAnalyseAll = false;
+
+	// 미리 보기 바탕과 분석 설정: 엔진의 두 설정 클래스와, 플러그인이 더한 것처럼 바탕 클래스뿐인 설정.
+	Plane->PreviewBasePose = Clip;
+	ULinearAnalysisProperties* Linear = NewObject<ULinearAnalysisProperties>(Plane);
+	Linear->Function = TEXT("Velocity");
+	Linear->FunctionAxis = EAnalysisLinearAxis::MinusX;
+	Linear->Space = EAnalysisSpace::Moving;
+	Linear->BoneSocket = FBoneSocketTarget(TEXT("ball_l"));
+	Linear->BoneSocket.SocketReference.SocketName = TEXT("Old");
+	Linear->SpaceBoneSocket = FBoneSocketTarget(TEXT("Hips"), true);
+	Linear->StartTimeFraction = 0.25f;
+	Linear->EndTimeFraction = 0.5f;
+	Plane->AnalysisProperties[0] = Linear;
+	UAnalysisProperties* Foreign = NewObject<UAnalysisProperties>(Plane);
+	Foreign->Function = TEXT("LocomotionVelocity");
+	Plane->AnalysisProperties[1] = Foreign;
+	UEulerAnalysisProperties* Euler = NewObject<UEulerAnalysisProperties>(Line);
+	Euler->Function = TEXT("DeltaOrientation");
+	Euler->FunctionAxis = EAnalysisEulerAxis::Yaw;
+	Euler->BoneRightAxis = EAnalysisLinearAxis::MinusY;
+	Euler->EulerCalculationMethod = EEulerCalculationMethod::PointDirection;
+	Line->AnalysisProperties[0] = Euler;
 
 	FRocksAssetBody LineBody;
 	FRocksAssetBody PlaneBody;
@@ -1286,6 +1310,38 @@ void RocksExportSelfTest::RunBlendSpaceExtraction(TArray<FString>& Errors)
 
 	Expect(Errors, PlaneBody.Diagnostics.Num() == 1 && PlaneBody.Diagnostics[0].Code == TEXT("BlendSampleAxisDropped"), TEXT("blend space diagnostics"));
 	Expect(Errors, AimData->GetNumberField(TEXT("axisCount")) == 1.0 && AimData->GetArrayField(TEXT("samples")).IsEmpty(), TEXT("empty aim offset"));
+
+	const TArray<TSharedPtr<FJsonValue>>& PlaneAnalysis = PlaneData->GetArrayField(TEXT("analysis"));
+	const TArray<TSharedPtr<FJsonValue>>& LineAnalysis = LineData->GetArrayField(TEXT("analysis"));
+	const TArray<TSharedPtr<FJsonValue>>& AimAnalysis = AimData->GetArrayField(TEXT("analysis"));
+	const bool bAnalysis = PlaneAnalysis.Num() == 2 && LineAnalysis.Num() == 1 && AimAnalysis.Num() == 1 && AimAnalysis[0]->IsNull();
+	Expect(Errors, bAnalysis, TEXT("blend space analysis arrays"));
+	if (bAnalysis)
+	{
+		const TSharedPtr<FJsonObject> Speed = PlaneAnalysis[0]->AsObject();
+		Expect(Errors, Speed->GetStringField(TEXT("function")) == TEXT("Velocity") && Speed->GetStringField(TEXT("axis")) == TEXT("MinusX")
+			&& Speed->GetStringField(TEXT("space")) == TEXT("Moving") && Speed->GetStringField(TEXT("bone")) == TEXT("ball_l") && !Speed->HasField(TEXT("socket"))
+			&& Speed->GetStringField(TEXT("spaceSocket")) == TEXT("Hips") && !Speed->HasField(TEXT("spaceBone"))
+			&& Speed->GetNumberField(TEXT("startFraction")) == 0.25 && Speed->GetNumberField(TEXT("endFraction")) == 0.5, TEXT("linear blend space analysis"));
+		const TSharedPtr<FJsonObject> Plugin = PlaneAnalysis[1]->AsObject();
+		Expect(Errors, Plugin->GetStringField(TEXT("function")) == TEXT("LocomotionVelocity") && Plugin->Values.Num() == 1, TEXT("plugin blend space analysis"));
+		const TSharedPtr<FJsonObject> Turn = LineAnalysis[0]->AsObject();
+		Expect(Errors, Turn->GetStringField(TEXT("function")) == TEXT("DeltaOrientation") && Turn->GetStringField(TEXT("angle")) == TEXT("Yaw")
+			&& Turn->GetStringField(TEXT("space")) == TEXT("World") && Turn->GetStringField(TEXT("boneForward")) == TEXT("PlusX")
+			&& Turn->GetStringField(TEXT("boneRight")) == TEXT("MinusY") && Turn->GetStringField(TEXT("characterForward")) == TEXT("PlusY")
+			&& Turn->GetStringField(TEXT("characterUp")) == TEXT("PlusZ") && Turn->GetStringField(TEXT("yawFrom")) == TEXT("PointDirection"), TEXT("euler blend space analysis"));
+	}
+
+	if (bPlane)
+	{
+		Expect(Errors, Samples[0]->AsObject()->GetBoolField(TEXT("includeInAnalyzeAll")) && !Samples[3]->AsObject()->GetBoolField(TEXT("includeInAnalyzeAll")),
+			TEXT("blend space sample analysis flag"));
+	}
+
+	// 가산이 아닌 블렌드의 기본 바탕은 없음이므로 고른 클립이 나온다. 고르지 않았으면 null이다.
+	Expect(Errors, PlaneData->HasTypedField<EJson::Object>(TEXT("previewBaseClip"))
+		&& PlaneData->GetObjectField(TEXT("previewBaseClip"))->GetStringField(TEXT("objectPath")) == ClipPath
+		&& LineData->HasTypedField<EJson::Null>(TEXT("previewBaseClip")), TEXT("blend space preview base clip"));
 	const FString SkeletonPath = Clip->GetSkeleton()->GetPathName();
 	for (const FString& Path : {FString(ClipPath), SkeletonPath})
 	{

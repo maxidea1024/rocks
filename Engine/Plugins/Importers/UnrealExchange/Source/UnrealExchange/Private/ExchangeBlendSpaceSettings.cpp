@@ -100,18 +100,19 @@ constexpr ExchangeSettingRow BlendSpaceRows[] = {
     Row("bLoop"),
     Row("bAllowMarkerBasedSync"),
     Row("bShouldMatchSyncPhases"),
-    // 16–18: 코드가 덤프 원문에서 본다(프로필 이름은 경로에서 읽고, 반전 표는 반전하는 표본이 있을
-    // 때만 알린다).
+    // 16–21: 코드가 덤프 원문과 data에서 본다(프로필 이름은 경로에서 읽고, 반전 표는 반전하는
+    // 표본이 있을 때만 알리고, 미리 보기 에셋은 없어도 된다).
     Row("PerBoneBlendProfile", Kind::Ignore),
     Row("SampleData", Kind::Ignore),
     Row("MirrorDataTable", Kind::Ignore),
-    // 19–23: 설정이 아님(편집기가 쓰는 값).
-    Row("PreviewBasePose", Kind::Ignore),
-    Row("PreviewPoseAsset", Kind::Ignore),
     Row("PreviewSkeletalMesh", Kind::Ignore),
+    Row("PreviewBasePose", Kind::Ignore),
+    Row("AnalysisProperties", Kind::Ignore),
+    // 22–24: 설정이 아님(편집기가 쓰는 값).
+    Row("PreviewPoseAsset", Kind::Ignore),
     Row("AssetUserData", Kind::Ignore),
     Row("ThumbnailInfo", Kind::Ignore),
-    // 24–27: Rocks 필드가 없다(UE 기본값).
+    // 25–28: Rocks 필드가 없다(UE 기본값).
     UnsupportedRow("bUseLegacySamplePointAnimationLengthCalculations", "false"),
     UnsupportedRow("MetaData", "[]"),
     UnsupportedRow("ParentAsset", "null"),

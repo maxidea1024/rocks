@@ -4,6 +4,7 @@
 #include "Animation/AnimSequence.h"
 #include "Animation/BlendSpace.h"
 #include "Animation/BlendSpace1D.h"
+#include "BlendSpaceAnalysis.h"
 #include "RocksAssetBody.h"
 #include "RocksExportCommon.h"
 #include "RocksJsonWriter.h"
@@ -62,8 +63,85 @@ namespace RocksBlendSpaceExtractorPrivate
 		Writer.Bool(Sample.bMirror);
 		Writer.Key(TEXT("valid"));
 		Writer.Bool(Sample.bIsValid != 0);
+		Writer.Key(TEXT("includeInAnalyzeAll"));
+		Writer.Bool(Sample.bIncludeInAnalyseAll != 0);
 		Writer.EndObject();
 		return bDropped;
+	}
+
+	// UE가 표본을 고칠 때마다 정하는 바탕 클립(UBlendSpace::UpdatePreviewBasePose)이다.
+	static const UAnimSequence* DefaultPreviewBasePose(const UBlendSpace& BlendSpace)
+	{
+		if (BlendSpace.IsValidAdditive())
+		{
+			for (const FBlendSample& Sample : BlendSpace.GetBlendSamples())
+			{
+				if (Sample.Animation != nullptr && Sample.Animation->RefPoseSeq != nullptr)
+				{
+					return Sample.Animation->RefPoseSeq;
+				}
+			}
+		}
+
+		return nullptr;
+	}
+
+	template <typename EnumType>
+	static void WriteEnum(const TCHAR* Key, EnumType Value, FRocksJsonWriter& Writer)
+	{
+		Writer.Key(Key);
+		Writer.String(StaticEnum<EnumType>()->GetNameStringByValue(int64(Value)));
+	}
+
+	// 고른 것(본이나 소켓) 하나만 쓴다. 고르지 않은 쪽에는 옛 이름이 남아 있을 수 있다.
+	static void WriteTarget(const TCHAR* BoneKey, const TCHAR* SocketKey, const FBoneSocketTarget& Target, FRocksJsonWriter& Writer)
+	{
+		Writer.Key(Target.bUseSocket ? SocketKey : BoneKey);
+		Writer.String((Target.bUseSocket ? Target.SocketReference.SocketName : Target.BoneReference.BoneName).ToString());
+	}
+
+	// 두 설정 클래스에 함께 있는 값이다.
+	template <typename PropertiesType>
+	static void WriteAnalysisRange(const PropertiesType& Properties, FRocksJsonWriter& Writer)
+	{
+		WriteTarget(TEXT("bone"), TEXT("socket"), Properties.BoneSocket, Writer);
+		WriteEnum(TEXT("space"), Properties.Space, Writer);
+		WriteTarget(TEXT("spaceBone"), TEXT("spaceSocket"), Properties.SpaceBoneSocket, Writer);
+		Writer.Key(TEXT("startFraction"));
+		Writer.Float(Properties.StartTimeFraction);
+		Writer.Key(TEXT("endFraction"));
+		Writer.Float(Properties.EndTimeFraction);
+	}
+
+	// 축 하나의 분석 설정을 쓴다. 재지 않는 축이면 null이다. 플러그인의 설정 클래스는 함수 이름만 쓴다.
+	static void WriteAnalysis(const UAnalysisProperties* Properties, FRocksJsonWriter& Writer)
+	{
+		if (Properties == nullptr || Properties->Function.IsEmpty() || Properties->Function == TEXT("None"))
+		{
+			Writer.Null();
+			return;
+		}
+
+		Writer.BeginObject();
+		Writer.Key(TEXT("function"));
+		Writer.String(Properties->Function);
+		if (const ULinearAnalysisProperties* Linear = Cast<ULinearAnalysisProperties>(Properties))
+		{
+			WriteAnalysisRange(*Linear, Writer);
+			WriteEnum(TEXT("axis"), Linear->FunctionAxis, Writer);
+		}
+		else if (const UEulerAnalysisProperties* Euler = Cast<UEulerAnalysisProperties>(Properties))
+		{
+			WriteAnalysisRange(*Euler, Writer);
+			WriteEnum(TEXT("angle"), Euler->FunctionAxis, Writer);
+			WriteEnum(TEXT("boneForward"), Euler->BoneFacingAxis, Writer);
+			WriteEnum(TEXT("boneRight"), Euler->BoneRightAxis, Writer);
+			WriteEnum(TEXT("characterForward"), Euler->CharacterFacingAxis, Writer);
+			WriteEnum(TEXT("characterUp"), Euler->CharacterUpAxis, Writer);
+			WriteEnum(TEXT("yawFrom"), Euler->EulerCalculationMethod, Writer);
+		}
+
+		Writer.EndObject();
 	}
 }
 
@@ -108,6 +186,16 @@ void FRocksBlendSpaceExtractor::Extract(UBlendSpace& BlendSpace, FRocksAssetBody
 	for (const FBlendSample& Sample : BlendSpace.GetBlendSamples())
 	{
 		Dropped += WriteSample(Sample, AxisCount, Dumper, Data) ? 1 : 0;
+	}
+
+	Data.EndArray();
+	Data.Key(TEXT("previewBaseClip"));
+	Dumper.DumpObjectReference(BlendSpace.PreviewBasePose != DefaultPreviewBasePose(BlendSpace) ? BlendSpace.PreviewBasePose.Get() : nullptr, Data);
+	Data.Key(TEXT("analysis"));
+	Data.BeginArray();
+	for (int32 Axis = 0; Axis < AxisCount; ++Axis)
+	{
+		WriteAnalysis(BlendSpace.AnalysisProperties[Axis], Data);
 	}
 
 	Data.EndArray();

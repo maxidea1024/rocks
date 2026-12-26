@@ -19,6 +19,7 @@ namespace {
 constexpr AssetId SkeletonId{Guid{0x92, 1}};
 constexpr AssetId WalkId{Guid{0x92, 2}};
 constexpr AssetId RunId{Guid{0x92, 3}};
+constexpr AssetId MeshId{Guid{0x92, 4}};
 
 // UE 기본값과 다른 값으로 채운 2차원 Blend Space다. 경고가 없는 문서다.
 constexpr StringView Document = R"({
@@ -51,23 +52,33 @@ constexpr StringView Document = R"({
       "bWrapInput": false}],
   "AxisToScaleAnimation": "BSA_X", "bScaleAnimation": false,
   "MetaData": [], "ParentAsset": null, "AssetMappingTable": null, "PreviewPoseAsset": null,
-  "PreviewSkeletalMesh": null, "AssetUserData": [], "ThumbnailInfo": null},
+  "PreviewSkeletalMesh": {"objectPath": "/Game/A/Mesh.Mesh"}, "AssetUserData": [],
+  "ThumbnailInfo": null},
 "data": {
   "axisCount": 2,
   "samples": [
     {"clip": {"objectPath": "/Game/A/Walk.Walk"}, "position": [0, 0], "rateScale": 1,
       "singleFrameTime": null, "mirror": false, "valid": true},
     {"clip": {"objectPath": "/Game/A/Run.Run"}, "position": [600, -180], "rateScale": 1.5,
-      "singleFrameTime": 0.25, "mirror": false, "valid": true},
+      "singleFrameTime": 0.25, "mirror": false, "valid": true, "includeInAnalyzeAll": false},
     {"clip": {"objectPath": "/Game/A/Walk.Walk"}, "position": [600, 180], "rateScale": 1,
-      "singleFrameTime": null, "mirror": false, "valid": true}]}
+      "singleFrameTime": null, "mirror": false, "valid": true, "includeInAnalyzeAll": true}],
+  "previewBaseClip": {"objectPath": "/Game/A/Run.Run"},
+  "analysis": [
+    {"function": "Velocity", "bone": "foot", "space": "Moving", "spaceSocket": "Hips",
+      "startFraction": 0.25, "endFraction": 0.5, "axis": "MinusX"},
+    {"function": "DeltaOrientation", "socket": "Muzzle", "space": "Fixed", "spaceBone": "spine",
+      "startFraction": 0, "endFraction": 1, "angle": "Yaw", "boneForward": "PlusZ",
+      "boneRight": "MinusY", "characterForward": "PlusX", "characterUp": "MinusZ",
+      "yawFrom": "PointDirection"}]}
 })";
 
 // 1차원으로 바꾸는 편집이다.
 constexpr JsonEdit OneAxis[] = {{"data.axisCount", "1"},
                                 {"data.samples.0.position", "[0]"},
                                 {"data.samples.1.position", "[600]"},
-                                {"data.samples.2.position", "[300]"}};
+                                {"data.samples.2.position", "[300]"},
+                                {"data.analysis", R"([{"function": "Position"}])"}};
 
 // Document를 편집해 변환한 결과다. references는 옵션이 준 대상이다.
 struct Attempt {
@@ -79,7 +90,8 @@ struct Attempt {
         ready = env.registered && source.Parse(Document).Succeeded() &&
                 ToText(source.Root(), edits, allocator, text) &&
                 document.Parse(text.View()).Succeeded() && Add("/Game/A/Sk.Sk", SkeletonId) &&
-                Add("/Game/A/Walk.Walk", WalkId) && Add("/Game/A/Run.Run", RunId);
+                Add("/Game/A/Walk.Walk", WalkId) && Add("/Game/A/Run.Run", RunId) &&
+                Add("/Game/A/Mesh.Mesh", MeshId);
         if (!ready) {
             return;
         }
@@ -254,6 +266,97 @@ TEST(UnrealExchangeBlendSpace_Converts) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 편집기 전용 값: 미리 보기 에셋, 분석 설정, 분석에 드는지. 없는 키는 기본값이다.
+TEST(UnrealExchangeBlendSpace_EditorValues) {
+    SystemAllocator allocator;
+    {
+        MeshEnv env(allocator);
+        Attempt attempt(allocator, env, {});
+        REQUIRE(attempt.Built());
+        const AnimationBlendImportSpec& spec = attempt.blend.Spec();
+        CHECK(spec.previewMesh == MeshId && spec.previewBaseClip == RunId);
+        CHECK(spec.samples[0].includeInAnalyzeAll && !spec.samples[1].includeInAnalyzeAll &&
+              spec.samples[2].includeInAnalyzeAll);
+        REQUIRE(spec.analysis.Size() == 2);
+        const BlendImportAnalysis& speed = spec.analysis[0];
+        CHECK(speed.function == AnimationBlendAnalysisFunction::Velocity &&
+              speed.axis == AnimationBlendAnalysisAxis::MinusX && speed.bone == "foot" &&
+              speed.socket.IsEmpty() && speed.space == AnimationBlendAnalysisSpace::Moving &&
+              speed.spaceBone.IsEmpty() && speed.spaceSocket == "Hips" &&
+              speed.startFraction == 0.25f && speed.endFraction == 0.5f);
+        const BlendImportAnalysis& turn = spec.analysis[1];
+        CHECK(turn.function == AnimationBlendAnalysisFunction::DeltaOrientation &&
+              turn.angle == AnimationBlendAnalysisAngle::Yaw && turn.bone.IsEmpty() &&
+              turn.socket == "Muzzle" && turn.space == AnimationBlendAnalysisSpace::Fixed &&
+              turn.spaceBone == "spine");
+        CHECK(turn.boneForward == AnimationBlendAnalysisAxis::PlusZ &&
+              turn.boneRight == AnimationBlendAnalysisAxis::MinusY &&
+              turn.characterForward == AnimationBlendAnalysisAxis::PlusX &&
+              turn.characterUp == AnimationBlendAnalysisAxis::MinusZ &&
+              turn.yawFrom == AnimationBlendAnalysisYaw::PointDirection);
+
+        const struct {
+            StringView value;
+            AnimationBlendAnalysisFunction function;
+        } functions[] = {{R"("Position")", AnimationBlendAnalysisFunction::Position},
+                         {R"("DeltaPosition")", AnimationBlendAnalysisFunction::DeltaPosition},
+                         {R"("AngularVelocity")", AnimationBlendAnalysisFunction::AngularVelocity},
+                         {R"("Orientation")", AnimationBlendAnalysisFunction::Orientation},
+                         {R"("OrientationRate")", AnimationBlendAnalysisFunction::OrientationRate}};
+        for (const auto& item : functions) {
+            const JsonEdit edit{"data.analysis.0.function", item.value};
+            Attempt changed(allocator, env, Span<const JsonEdit>(&edit, 1));
+            CHECK(changed.Built() && changed.blend.Warnings().IsEmpty() &&
+                  changed.blend.Spec().analysis[0].function == item.function);
+        }
+
+        // 플러그인의 함수는 재지 않게 하고 알린다. 다른 축은 그대로다.
+        const JsonEdit foreign{"data.analysis.0", R"({"function": "LocomotionVelocity"})"};
+        Attempt plugin(allocator, env, Span<const JsonEdit>(&foreign, 1));
+        REQUIRE(plugin.Built() && plugin.OnlyWarns(RowOf("AnalysisProperties"), 1));
+        CHECK(plugin.blend.Warnings()[0].key == "LocomotionVelocity" &&
+              plugin.blend.Spec().analysis.Size() == 2 &&
+              plugin.blend.Spec().analysis[0].function == AnimationBlendAnalysisFunction::None &&
+              plugin.blend.Spec().analysis[1].function ==
+                  AnimationBlendAnalysisFunction::DeltaOrientation);
+
+        // 재는 축이 없거나 이 값이 생기기 전의 묶음이면 비어 있다.
+        const JsonEdit unmeasured{"data.analysis", "[null, null]"};
+        Attempt none(allocator, env, Span<const JsonEdit>(&unmeasured, 1));
+        CHECK(none.Built() && none.blend.Warnings().IsEmpty() &&
+              none.blend.Spec().analysis.IsEmpty());
+        const JsonEdit old[] = {{"data.analysis", ""},
+                                {"data.previewBaseClip", ""},
+                                {"settings.PreviewSkeletalMesh", ""},
+                                {"data.samples.1.includeInAnalyzeAll", ""}};
+        Attempt before(allocator, env, old);
+        CHECK(before.Built() && before.blend.Warnings().IsEmpty() &&
+              before.blend.Spec().analysis.IsEmpty() && before.blend.Spec().previewMesh.IsNull() &&
+              before.blend.Spec().previewBaseClip.IsNull() &&
+              before.blend.Spec().samples[1].includeInAnalyzeAll);
+
+        // 없는 미리 보기 에셋은 비우고 알린다.
+        const struct {
+            JsonEdit edit;
+            StringView row;
+        } missing[] = {{{"settings.PreviewSkeletalMesh", R"({"objectPath": "/Game/A/Gone.Gone"})"},
+                        "PreviewSkeletalMesh"},
+                       {{"data.previewBaseClip", R"({"objectPath": "/Game/A/Gone.Gone"})"},
+                        "PreviewBasePose"}};
+        for (const auto& item : missing) {
+            Attempt gone(allocator, env, Span<const JsonEdit>(&item.edit, 1));
+            REQUIRE(gone.Built() && gone.blend.Warnings().Size() == 1);
+            const ExchangeSettingWarning& warning = gone.blend.Warnings()[0];
+            CHECK(warning.code == AssetDiagnosticCode::MissingUnrealDependency &&
+                  warning.detail == RowOf(item.row) && warning.key == "/Game/A/Gone.Gone");
+            const AnimationBlendImportSpec& left = gone.blend.Spec();
+            CHECK(left.previewMesh.IsNull() != left.previewBaseClip.IsNull());
+        }
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // 네 클래스: 축 수는 클래스가 정한다. 재생 속도를 맞추는 축은 1차원과 2차원이 다른 프로퍼티를 쓴다.
 TEST(UnrealExchangeBlendSpace_Classes) {
     SystemAllocator allocator;
@@ -289,8 +392,8 @@ TEST(UnrealExchangeBlendSpace_Classes) {
         CHECK(!IsExchangeBlendSpace(ExchangeClass::AnimMontage) &&
               !IsExchangeBlendSpace(ExchangeClass::Unsupported));
 
-        const JsonEdit scaled[] = {
-            OneAxis[0], OneAxis[1], OneAxis[2], OneAxis[3], {"settings.bScaleAnimation", "true"}};
+        const JsonEdit scaled[] = {OneAxis[0], OneAxis[1], OneAxis[2],
+                                   OneAxis[3], OneAxis[4], {"settings.bScaleAnimation", "true"}};
         Attempt single(allocator, env, scaled, ExchangeClass::BlendSpace1D);
         REQUIRE(single.Built());
         CHECK(single.blend.Spec().rateAxis == AnimationBlendRateAxis::First &&
@@ -562,6 +665,21 @@ TEST(UnrealExchangeBlendSpace_Rejects) {
              Corrupt,
              RowOf("TargetWeightInterpolationSpeedPerSec")},
             {{"settings.bLoop", "1"}, Bundle, Corrupt, RowOf("bLoop")},
+            {{"settings.PreviewSkeletalMesh", R"("/Game/A/Mesh.Mesh")"},
+             Bundle,
+             Corrupt,
+             RowOf("PreviewSkeletalMesh")},
+            {{"data.previewBaseClip", "1"}, Bundle, Corrupt, RowOf("PreviewBasePose")},
+            {{"data.samples.1.includeInAnalyzeAll", "1"}, Bundle, Corrupt, 1},
+            {{"data.analysis", "[null]"}, Bundle, Corrupt, RowOf("AnalysisProperties")},
+            {{"data.analysis.0", "1"}, Bundle, Corrupt, RowOf("AnalysisProperties")},
+            {{"data.analysis.0.function", ""}, Bundle, Corrupt, RowOf("AnalysisProperties")},
+            {{"data.analysis.0.bone", "1"}, Bundle, Corrupt, RowOf("AnalysisProperties")},
+            {{"data.analysis.0.axis", R"("PlusW")"}, Bundle, Corrupt, RowOf("AnalysisProperties")},
+            {{"data.analysis.1.endFraction", R"("x")"},
+             Bundle,
+             Corrupt,
+             RowOf("AnalysisProperties")},
             {{"settings.bInterpolateUsingGrid", "1"},
              Bundle,
              Corrupt,
@@ -613,7 +731,7 @@ TEST(UnrealExchangeBlendSpace_ImportCommand) {
         CHECK(tool.Out("SK_Column_Skeleton") && tool.Out("weightSpeed=2") &&
               tool.Out("rateAxis=First"));
         const StringView importInfo[] = {MoveAsset, "--import", scene.project.View()};
-        CHECK(Ran(tool, tool.Info(importInfo), "import.importer=unreal_blend_space 1 current"));
+        CHECK(Ran(tool, tool.Info(importInfo), "import.importer=unreal_blend_space 2 current"));
 
         CHECK(tool.Info(info) == 0);
         String before(allocator);

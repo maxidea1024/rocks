@@ -16,6 +16,8 @@ struct BlendImportSample {
     float rateScale = 1.0f;
     // 한 장만 쓰는 표본의 클립 시간(초)이다. 비어 있으면 클립을 재생한다.
     Optional<float> singleFrameTime{};
+    // 편집기가 모든 표본을 분석할 때 이 표본도 옮기는지다. 편집기 데이터가 없는 빌드는 버린다.
+    bool includeInAnalyzeAll = true;
 };
 
 } // namespace rocks
