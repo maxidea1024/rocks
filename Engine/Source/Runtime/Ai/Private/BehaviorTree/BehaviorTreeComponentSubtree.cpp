@@ -1,4 +1,5 @@
 #include "../AiLog.h"
+#include "Debugger/BehaviorTreeStepWriter.h"
 
 #include <Ai/BehaviorTree/BehaviorTreeComponent.h>
 #include <Ai/BehaviorTree/BehaviorTreeTemplate.h>
@@ -76,6 +77,25 @@ void BehaviorTreeComponent::DynamicSubtree(const BtRuntimeRunBehaviorDynamic& no
     index = node.DefaultSubtreeTemplate();
 }
 
+void BehaviorTreeComponent::VisitChildTasks(TaskVisitor visitor, void* target,
+                                            const BtRuntimeComposite* startingNode) const noexcept {
+    int32 instanceIndex = 0;
+    auto visit = [&](const BtRuntimeTask& task) noexcept { visitor(target, task, instanceIndex); };
+    if (startingNode != nullptr) {
+        instanceIndex = FindInstanceContainingNode(*startingNode);
+        if (instanceIndex >= 0) {
+            ForEachSubtreeChildTask(*startingNode, visit);
+        }
+
+        return;
+    }
+
+    for (usize index = 0; index < instanceStack_.Size(); ++index) {
+        instanceIndex = static_cast<int32>(index);
+        ForEachSubtreeChildTask(*instanceStack_[index].rootNode, visit);
+    }
+}
+
 Result<bool>
 BehaviorTreeComponent::SetDynamicSubtree(tags::TagId injectTag,
                                          SharedPtr<const BehaviorTreeTemplateSet> subtree,
@@ -95,8 +115,7 @@ BehaviorTreeComponent::SetDynamicSubtree(tags::TagId injectTag,
     ErrorCode failure = ErrorCode::None;
 
     // 요청은 탐색 중 stack을 바꾸지 않는다(다음 Tick) — 순회 중 stack은 그대로다.
-    int32 instanceIndex = 0;
-    auto replace = [&](const BtRuntimeTask& task) noexcept {
+    auto replace = [&](const BtRuntimeTask& task, int32 instanceIndex) noexcept {
         const BtRuntimeRunBehaviorDynamic* dynamic = task.AsRunBehaviorDynamic();
         if (dynamic == nullptr || dynamic->InjectionTag() == Guid()) {
             return;
@@ -162,18 +181,7 @@ BehaviorTreeComponent::SetDynamicSubtree(tags::TagId injectTag,
         }
     };
 
-    if (startingNode != nullptr) {
-        instanceIndex = FindInstanceContainingNode(*startingNode);
-        if (instanceIndex >= 0) {
-            ForEachSubtreeChildTask(*startingNode, replace);
-        }
-    } else {
-        for (usize index = 0; index < instanceStack_.Size(); ++index) {
-            instanceIndex = static_cast<int32>(index);
-            ForEachSubtreeChildTask(*instanceStack_[index].rootNode, replace);
-        }
-    }
-
+    ForEachChildTask(replace, startingNode);
     if (failure != ErrorCode::None) {
         return Result<bool>::Failure(failure);
     }
@@ -210,6 +218,13 @@ void BehaviorTreeComponent::PauseLogic(StringView reason) noexcept {
                                                    [](BlackboardComponent& blackboard) noexcept {
                                                        blackboard.PauseObserverNotifications();
                                                    });
+    }
+
+    // 지금 듣기 시작한 쪽도 멈춘 자리를 받는다.
+    UpdateStepWriter();
+    if (stepWriter_ && !instanceStack_.IsEmpty()) {
+        BeginStep(true);
+        stepWriter_->Publish(*this);
     }
 }
 

@@ -31,9 +31,9 @@ class AssetPathFolderSource;
 class EditorAssetSession;
 
 // 경로 선택기다(Docs/Design/RocksStrata 38장 세부 5 — UE SDlgPickPath·SDlgPickAssetPath의 내용):
-// [폴더 트리(/Game만)] / 이름 방식이면 [Name 이름 상자] / [오류 줄]. 트리 행은 Asset Browser 폴더
-// 행이고 이름 편집·끌어 놓기는 없다. 고른 경로(폴더 또는 `<폴더>/<이름>`)와 OK 가능 여부를
-// onChanged로, 이름 상자 Enter·폴더 두 번 누르기를 onConfirmed로 알린다. 셸 경로 선택기
+// [폴더 트리(쓸 수 있는 콘텐츠만)] / 이름 방식이면 [Name 이름 상자] / [오류 줄]. 트리 행은 Asset
+// Browser 폴더 행이고 이름 편집·끌어 놓기는 없다. 고른 경로(폴더 또는 `<폴더>/<이름>`)와 OK 가능
+// 여부를 onChanged로, 이름 상자 Enter·폴더 두 번 누르기를 onConfirmed로 알린다. 셸 경로 선택기
 // 공장(ShellAssetBrowsing::OpenPathDialog)이 만들어 대화상자에 담는다.
 //
 // 색인 Revision이 바뀌면 배치 때 모델을 다시 만들고 고른 폴더를 경로로 다시 찾는다(사라졌으면

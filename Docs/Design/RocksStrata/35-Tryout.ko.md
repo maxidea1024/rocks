@@ -74,7 +74,7 @@ Rocks:
 4. **Stop.** `RequestStop`은 표시만 하고 다음 셸 프레임에 Engine `Shutdown`이다(World EndPlay 사유 Quit, ScriptWorld 종료 사유 `TryoutEnded`). Shutdown이 Busy(외부 Borrow)면 Warning 한 번 뒤 다음 프레임에 다시 한다(Engine 계약). 끝나면 세션을 부수고 툴바를 되돌린다.
 5. **Pause·한 프레임(ST10c).** Pause는 세션 Engine의 모든 World에 `SetDebugPaused(true)`이고(게임 스스로의 pause는 건드리지 않는다 — 에디터 Resume 뒤에도 남는다) `RunFrame`은 계속 돈다(UI·IO 완료·정리는 계속 — 22.6절). Single Frame Advance는 `RequestSingleStep` 뒤 다음 `RunFrame` 하나가 정확히 한 tick을 돈다.
 6. **Tryout 중 셸 동작.** 레벨 닫기·다른 레벨 열기·프로젝트 바꾸기는 세션을 끝낸다(묻지 않는다 — UE도 맵이 바뀌면 PIE를 끝낸다): 레벨이 바뀐 뒤 다음 셸 프레임 Tick이 끝낸다(편입한 본문은 편집 World를 가리키지 않아 그동안 안전하다 — 35.13절 4). 나가기는 셸 소멸이 그 자리에서 끝낸다. Outliner·Inspector는 편집 World만 본다(Tryout World 보기는 ST10d).
-7. **에셋 원천(ES4b — 39장 STD218).** 셸 에셋 원천(`ShellAssetSource`, ES4a)이 실행 중이고 Tryout 설정 문맥이 있으면 셸이 Tryout 시작 인자 `subsystems`에 `EngineAssets`를 넣고, Tryout Engine은 원천 모드로 에셋을 읽는다. 세션 Engine에 `EngineAssets`가 없거나 원천 모드가 아니면 시작 때 Warning 한 줄("Tryout session <n> has no editor asset source; asset references stay unloaded")을 남기고 돈다(프로젝트 없음·원천 시작 실패·boot 칸 없음). 에셋 참조 컴포넌트가 시작 준비 hook에서 막히는지는 에셋 참조 레벨 시험과 함께 정하고 이 절에 적는다(ST10b2 시험 레벨에는 에셋 참조가 없다).
+7. **에셋 원천(ES4b — 39장 STD218).** 셸 에셋 원천(`ShellAssetSource`, ES4a)이 실행 중이고 Tryout 설정 문맥이 있으면 셸이 Tryout 시작 인자 `subsystems`에 `EngineAssets`를 넣고, Tryout Engine은 원천 모드로 에셋을 읽는다. 게임 기능은 에셋으로 켜지므로 `GameFeatureSubsystem`도 함께 넣는다(ModularGameplay 6.7절). 세션 Engine에 `EngineAssets`가 없거나 원천 모드가 아니면 시작 때 Warning 한 줄("Tryout session <n> has no editor asset source; asset references stay unloaded")을 남기고 돈다(프로젝트 없음·원천 시작 실패·boot 칸 없음). 에셋 참조 컴포넌트가 시작 준비 hook에서 막히는지는 에셋 참조 레벨 시험과 함께 정하고 이 절에 적는다(ST10b2 시험 레벨에는 에셋 참조가 없다).
 
 ### 35.6 한계·UE와 다른 점
 
@@ -202,3 +202,4 @@ Rocks:
 | 14 | 2026-12-15 | ES4b 구현 맞춤(39장 STD218): 35.5절 7 에셋 원천(셸 원천 실행 중이면 `EngineAssets`, Warning 조건), 35.13절 7 Tryout 설정 문맥(boot 칸·둘째 `HostSettings`·묶음 순서·실패 알림), 35.15절 `settings`는 Tryout 문맥 우선. 개정 이력 12·13 행 순서 맞춤 |
 | 15 | 2026-12-15 | ES4b 리뷰 반영: 35.13절 7 묶음은 `cvar::ContextLaneBinding`(셸 Sync 없앰)·셸 문맥 없음+boot 칸 Error, 35.6절 Tryout 묶음 아래 셸 코드 한계 |
 | 16 | 2026-12-16 | 런타임 디버그 pause 분리(506e80f72) 반영: 35.1절 사실, 대응표 `World::SetDebugPaused`, 35.5절 5 Pause는 디버그 pause(게임 pause는 Resume 뒤에도 남음), 35.6절 pause 하나 주의 지움 |
+| 17 | 2026-12-24 | 35.5절 7: Tryout Engine에 `EngineAssets`와 함께 `GameFeatureSubsystem`(ModularGameplay 6.7절) |

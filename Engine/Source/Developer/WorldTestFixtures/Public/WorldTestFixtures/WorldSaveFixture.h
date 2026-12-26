@@ -69,6 +69,48 @@ protected:
     ROCKS_WORLDTESTFIXTURES_API Result<void> OnRegister() noexcept override;
 };
 
+// 저장할 값을 그때그때 정하는 Component다(SV-D39). 값의 주인은 live고, reading은 담는 동안만
+// 채운다.
+ROCKS_CLASS()
+class WorldSaveMeter final : public SceneComponent {
+    ROCKS_GENERATED_BODY()
+
+public:
+    using SceneComponent::SceneComponent;
+
+    // reading과 serial을 저장할지다.
+    ROCKS_PROPERTY() bool savesReading = false;
+    ROCKS_PROPERTY() bool savesSerial = false;
+    ROCKS_PROPERTY(Notify, SaveGame) int32 reading = 0;
+    ROCKS_PROPERTY(Notify, SaveGame) int32 serial = 0;
+    ROCKS_PROPERTY(Transient) int32 live = 0;
+    // OnRegister가 본 값이다.
+    ROCKS_PROPERTY(Transient) int32 readingAtRegister = -1;
+    ROCKS_PROPERTY(Transient) int32 serialAtRegister = -1;
+    // 켜면 OnSavingWorldState가 실패한다.
+    ROCKS_PROPERTY(Transient) bool failsToSave = false;
+    ROCKS_PROPERTY(Transient) int32 savingCalls = 0;
+    ROCKS_PROPERTY(Transient) int32 savedCalls = 0;
+
+protected:
+    ROCKS_WORLDTESTFIXTURES_API Result<void> OnRegister() noexcept override;
+    ROCKS_WORLDTESTFIXTURES_API bool SavesField(const Guid& field) const noexcept override;
+    ROCKS_WORLDTESTFIXTURES_API Result<void> OnSavingWorldState() noexcept override;
+    ROCKS_WORLDTESTFIXTURES_API void OnWorldStateSaved() noexcept override;
+};
+
+// 게임이 만드는, WorldSaveMeter를 루트로 선언한 Actor다.
+ROCKS_CLASS()
+class WorldSaveMeterBox final : public Actor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    using Actor::Actor;
+
+protected:
+    ROCKS_PROPERTY(Subobject, Root) ObjectRef<WorldSaveMeter> meter;
+};
+
 // 저장할 수 없는 강한 참조에 저장 표시를 단 Actor다.
 ROCKS_CLASS()
 class WorldSaveLinkActor final : public Actor {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/AssetManager.h>
+#include <Base/Types.h>
 #include <Object/ObjectHandle.h>
 #include <StaticLighting/Lightmap/LightmapInstanceEntry.h>
 #include <StaticLighting/Lightmap/LightingAtlasTextures.h>
@@ -20,6 +21,8 @@ struct LightmapInstanceFound {
     const LightmapInstanceEntry* entry = nullptr;
     const LightingAtlasTextures* atlas = nullptr;
     const AssetLease* lease = nullptr;
+    // 자료를 올린 판이다. 같은 Level을 다시 구우면 달라진다(0이면 찾지 못했다).
+    uint64 serial = 0;
 
     bool IsFound() const noexcept {
         return entry != nullptr;

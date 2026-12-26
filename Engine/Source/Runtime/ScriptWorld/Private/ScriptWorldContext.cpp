@@ -1,4 +1,5 @@
 #include <ScriptWorld/ScriptWorldContext.h>
+#include <ScriptWorld/ScriptWorldSubsystem.h>
 
 namespace rocks {
 
@@ -14,6 +15,12 @@ ScriptWorldContext::Service(ClassRef<WorldService> type) const noexcept {
     }
 
     return WeakObjectRef<WorldService>();
+}
+
+WeakObjectRef<ScriptWorldSystem>
+ScriptWorldContext::System(ClassRef<ScriptWorldSystem> type) const noexcept {
+    return host != nullptr ? WeakObjectRef<ScriptWorldSystem>(host->FindOrCreateSystem(type.Id()))
+                           : WeakObjectRef<ScriptWorldSystem>();
 }
 
 } // namespace rocks

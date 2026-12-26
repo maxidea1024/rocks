@@ -124,9 +124,10 @@ void StateTreeExecutionCore::RequestTransitionFromContext(
     Log::Debug(LogStateTree, "Request transition to '{Target}' at priority {Priority}",
                StateNameOf(request.targetState), StateTreeRequestPriorityName(request.priority));
     const uint32 sourceStateId = state_.activeStates.IdOf(context_.currentState_, CurrentTreeId());
-    static_cast<void>(RequestTransition(sourceStateId, request.targetState, request.priority,
-                                        request.fallback,
-                                        StateTreeTransitionChangeTypeRules::Default));
+    if (RequestTransition(sourceStateId, request.targetState, request.priority, request.fallback,
+                          StateTreeTransitionChangeTypeRules::Default)) {
+        ReportRequest(context_.currentState_, StateTreeIndex16{});
+    }
 }
 
 void StateTreeExecutionCore::QueueRequest(const StateTreeTransitionRequest& request) noexcept {
@@ -192,9 +193,11 @@ void StateTreeExecutionCore::ConsumePendingRequests() noexcept {
         }
 
         const TreeScope tree(*this, pending.tree);
-        static_cast<void>(RequestTransition(active[source].id, pending.request.targetState,
-                                            pending.request.priority, pending.request.fallback,
-                                            StateTreeTransitionChangeTypeRules::Default));
+        if (RequestTransition(active[source].id, pending.request.targetState,
+                              pending.request.priority, pending.request.fallback,
+                              StateTreeTransitionChangeTypeRules::Default)) {
+            ReportRequest(active[source].state, StateTreeIndex16{});
+        }
     }
 
     const uint32 added = state_.pendingRequestCount - count;

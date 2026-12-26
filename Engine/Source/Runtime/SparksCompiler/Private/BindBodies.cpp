@@ -171,9 +171,9 @@ uint32 NameBinder::ResolveSimpleName(const BodyContext& context, uint32 node, St
                 explanation.Append("Context names exist in the functions and handlers of a class "
                                    "whose base type provides them: World, Session, Input and "
                                    "Time for components, actors and widget controllers, and "
-                                   "World, Session and Time for world services. Struct "
-                                   "functions, top-level functions and initial values have "
-                                   "none.");
+                                   "World, Session and Time for world services and other "
+                                   "script objects that live in a World. Struct functions, "
+                                   "top-level functions and initial values have none.");
                 fix.Append("Move the code into a function of a class that has this context name, "
                            "or pass the value in.");
             }

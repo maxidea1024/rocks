@@ -1,6 +1,7 @@
 #include <Tags/TagIdSet.h>
 
 #include <Core/Algorithms.h>
+#include <Core/Move.h>
 #include <Platform/Fatal.h>
 
 namespace rocks::tags {
@@ -71,6 +72,23 @@ Result<bool> TagIdSet::TryAdd(TagId tag) noexcept {
     }
 
     return Out::Success(true);
+}
+
+Result<void> TagIdSet::TryCopyFrom(const TagIdSet& other) noexcept {
+    CheckSameDictionary(other);
+    Array<TagId> newExplicit(explicit_.GetAllocator());
+    if (auto copied = newExplicit.TryAppend(other.explicit_.View()); !copied) {
+        return copied;
+    }
+
+    Array<TagId> newClosure(closure_.GetAllocator());
+    if (auto copied = newClosure.TryAppend(other.closure_.View()); !copied) {
+        return copied;
+    }
+
+    explicit_ = Move(newExplicit);
+    closure_ = Move(newClosure);
+    return Result<void>::Success();
 }
 
 bool TagIdSet::Remove(TagId tag) noexcept {

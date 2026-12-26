@@ -34,7 +34,7 @@ Sparks에서는 `var MaxHealth: int32`(편집·저장), 읽기 전용 속성 `Cu
 | 예시의 이름 | 현재 상태 | 선행 |
 |---|---|---|
 | `ROCKS_CLASS`·`ROCKS_PROPERTY`·`ROCKS_GENERATED_BODY`, `SaveGame`·`ReadOnly`·`Name =` | 있음 | — |
-| `ScriptType`·`NotScriptType`, `ScriptExtensible`·`NotScriptExtensible`, `ScriptReadOnly`·`ScriptWritable`, `ScriptName` | 있음(EI1a — SparksBinding 2절 B1·6절) | — |
+| `ScriptType`·`NotScriptType`, `ScriptExtensible`·`NotScriptExtensible`, `ScriptWorldAccess`, `ScriptReadOnly`·`ScriptWritable`, `ScriptName` | 있음(EI1a — SparksBinding 2절 B1·6절) | — |
 | `Params`, `FieldKind::Event` | 있음(EventReflection EV2) | — |
 | `ScriptAssignable` | EI1c(SparksBinding 9절) | — |
 | `Edit`(편집 메타) | 없음 | UiToolkit CU1 |
@@ -82,6 +82,7 @@ Sparks에서는 `var MaxHealth: int32`(편집·저장), 읽기 전용 속성 `Cu
 | 타입 | `kind` | 예 | `object`(엔진 객체 — Actor·Component·Service·WidgetController 계열), `asset`(에셋 타입), `struct`(native 값 struct), `enum`, `interface`(CU9) |
 | 타입 | `base` | 아니오 | 기반 타입 이름. `object`·`asset`·`interface`·`struct`만 쓴다. `struct`의 기반은 `struct`이고 필드만 물려받는다(struct 사이 변환·대입은 없다 — EI1a, C++ 리플렉션 struct 상속 B9k) |
 | 타입 | `scriptExtensible` | 아니오 | bool(기본 false). Sparks class가 상속할 수 있는지. `object`·`asset`만 |
+| 타입 | `worldAccess` | 아니오 | bool(기본 false). 이 타입의 객체가 World 안에만 있는지. 이 타입과 파생에서 온 Sparks class는 문맥 이름 `World`·`Session`·`Time`을 쓴다(§3.9). `object`만 |
 | 타입 | `constructible` | 아니오 | bool(기본 true). 이름 지정 인자로 생성할 수 있는지. `struct`만 |
 | 타입 | `fields` | 아니오 | 필드 객체 배열. `object`·`asset`·`struct`만 |
 | 타입 | `functions` | 아니오 | 함수 객체 배열. `enum` 밖 |

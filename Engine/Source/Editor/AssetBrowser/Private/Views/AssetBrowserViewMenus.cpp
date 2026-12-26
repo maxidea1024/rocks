@@ -2,8 +2,8 @@
 
 #include "../Actions/AssetBrowserActions.h"
 #include "../AssetBrowserCommands.h"
-#include "../AssetBrowserGamePath.h"
 #include "../AssetBrowserLog.h"
+#include "../AssetBrowserWritablePath.h"
 #include "AssetBrowserMenus.h"
 #include "AssetBrowserTexts.h"
 
@@ -332,10 +332,11 @@ void AssetBrowserView::UpdateAddToolTip() noexcept {
         return;
     }
 
-    // 쓸 수 있는 곳은 `/Game` 아래다(UE GetAddNewToolTipText — 동작 중인지는 보지 않는다).
+    // 쓸 수 있는 콘텐츠 아래인지만 본다(UE GetAddNewToolTipText — 동작 중인지는 보지 않는다).
     const StringView path = FolderPathAt(0);
     const Text folder = path.IsEmpty() ? Text(AssetBrowserAllText) : Text::FromValue(path);
-    const bool writable = IsAssetBrowserGamePath(path) && session_.CanImport();
+    const bool writable =
+        IsAssetBrowserWritablePath(session_.Layout(), path) && session_.CanImport();
     const Text tip =
         Text::Format(writable ? AddToolTipText : AddCannotWriteText, {{"Folder", folder}});
     if (auto set = ui::SetTextToolTip(*add_, allocator_, shaper_, tip); !set) {

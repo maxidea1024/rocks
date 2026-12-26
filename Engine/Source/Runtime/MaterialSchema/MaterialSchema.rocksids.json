@@ -2372,7 +2372,7 @@
       "name": "rocks::material::MaterialTraitsDesc::usesDistortion",
       "id": "f1e1b108e3014f7e89d4bbad7261940f",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",

@@ -128,4 +128,19 @@ Result<const CookProcessor*> CookProcessorTable::Find(TypeId type) const noexcep
     return Result<Out>::Success(fallback_);
 }
 
+Result<void> CookProcessorTable::AppendAlwaysPrimaryTypes(const TargetProfile& profile,
+                                                          Array<TypeId>& out) const noexcept {
+    for (const Entry& entry : entries_) {
+        if (!entry.processor->AlwaysPrimary(profile)) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(entry.type); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace rocks

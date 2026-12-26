@@ -54,7 +54,7 @@ Rocks에는 UE `ANavigationData` Actor가 없다. navmesh는 agent 값(`NavAgent
 4. 아니면 기본 `NavAgentProperties{}`다(UE `GetDefaultNavDataInstance` — Rocks는 크기 모름 규칙으로 고른다. 지원 agent가 여럿이면 Navigation이 World마다 한 번 Warning을 낸다).
 5. 고른 값의 navmesh가 없으면(`NavigationSystem::HasNavMesh` 거짓 — Navigation ND55) 빈 값이다(UE `GetNavDataForProps` null — 개정 51). 쓰는 쪽은 nav 일을 건너뛴다(생성기 점은 그대로, Project·Pathfinding은 무동작).
 
-nav agent(UE `INavAgentInterface`)는 Ai Private `EqsNavAgentOf(World&, ObjectHandle) → Optional<NavAgentProperties>`가 푼다: Controller는 자기 Pawn으로 바꾸고(UE `AController::GetNavAgentPropertiesRef`), Pawn은 첫 이동 컴포넌트가 `NavMovementComponent`면 `NavAgentPropertiesForPaths()`다(UE `APawn` → `MovementComponent::GetNavAgentPropertiesRef`). 이동 컴포넌트가 없는 Pawn과 다른 Actor는 nav agent가 아니다(UE 기본 속성 — 크기 모름이라 3단계를 건너뛴다).
+nav agent(UE `INavAgentInterface`)는 Ai `FindActorNavAgent(World&, ObjectHandle) → Optional<NavAgentProperties>`가 푼다: Controller는 자기 Pawn으로 바꾸고(UE `AController::GetNavAgentPropertiesRef`), Pawn은 첫 이동 컴포넌트가 `NavMovementComponent`면 `NavAgentPropertiesForPaths()`다(UE `APawn` → `MovementComponent::GetNavAgentPropertiesRef`). 이동 컴포넌트가 없는 Pawn과 다른 Actor는 nav agent가 아니다(UE 기본 속성 — 크기 모름이라 3단계를 건너뛴다).
 
 **`EnvQueryContextData::navigationData`**(`Optional<NavAgentProperties>`)를 더한다. context 캐시(11.5절)는 자료를 복사할 때 이 칸도 복사한다. `PrepareContext(context, EnvQueryContextData&)`는 `navigationData`가 있으면 값이 0개라도 참이고 "missing values" Info를 내지 않는다(개정 49 — NavigationData context는 값 없이 이 칸만 채운다, UE는 Actor 값 하나).
 
@@ -148,7 +148,7 @@ UE는 brush 충돌(physics)로 재고 Rocks는 형상 거리다(EngineRuntime 28
 | AID74 | batch 투영·여러 높이 투영·경로 거리 검색은 `NavigationSystem` virtual로 더한다(Navigation ND52–ND54) | Ai는 Detour를 모른다(World 접점만 안다 — 6장 AID62와 같은 경계) |
 | AID75 | 경로 거리 검색 결과는 UE node pool과 같은 집합(닿은 node 포함)이고, 펼치지 않은 node의 거리는 거절된 가장 작은 거리다(Navigation ND54) | UE `HasPath` 판정을 지키면서 UE의 0 비용 결함을 따르지 않는다 |
 | AID76 | AI8b를 AI8b1(내비)·AI8b2(물리·Volume·PerceivedActors)로 나눈다 | 선행(NV·CR16·AI5)과 시험 장면이 다르다 |
-| AID77 | nav agent 풀기는 Ai Private 함수(`EqsNavAgentOf`)이고 World에 새 interface를 두지 않는다 | Pawn·Controller 두 경우뿐이고 `PathFollowingComponent::AgentProperties`와 같은 원천(NavMovementComponent)이다. 쓰는 곳이 늘면 World 접점으로 올린다 |
+| AID77 | nav agent 풀기는 Ai 공개 함수(`FindActorNavAgent` — `Ai/ActorNavAgent.h`)이고 World에 새 interface를 두지 않는다 | Pawn·Controller 두 경우뿐이고 `PathFollowingComponent::AgentProperties`와 같은 원천(NavMovementComponent)이다. 쓰는 곳이 늘면 World 접점으로 올린다 |
 | AID78 | 뜻이 분명한 UE 결함(12.9절 차이 2·5·9·10)은 따르지 않고 차이로 적는다(개정 49) | 결함을 옮기면 같은 결과가 아니라 같은 오작동이다. 애매한 동작은 UE를 따른다 |
 
 ### 12.9 UE와 다른 점
@@ -194,7 +194,7 @@ AI8b2(Ai `Tests/EqsPhysicsTests.cpp`, 물리 바닥·벽 장면):
 
 ### 12.11 AI8b1 구현 반영(개정 50)
 
-- **형식·노드 파일**: `Ai/Eqs/EnvQueryTraceTypes.h`(enum 넷), `EnvTraceData.h`·`EnvOverlapData.h`, `Contexts/EnvQueryContextNavigationData.h`·`EnvQueryNavigationDataRuntimeContext.h`, `Generators/EnvQueryGeneratorPathingGrid.h`(SimpleGrid 파생 — SimpleGrid는 final을 뗐다), `EnvQueryTestProject.h`·`EnvQueryTestPathfinding.h`(PathfindingBatch가 파생)·`EnvQueryTestPathfindingBatch.h`. 실행 몫은 Private `Eqs/EnvQueryTraceHelpers.h/.cpp`(`eqs_trace` — `EnvTraceRuntime`, `EqsNavAgentOf`, `FindEqsNavAgent`, `RunNavRaycasts`, `RunNavProjection`, `EnvTraceData::SetGeometryOnly`·`SetNavmeshOnly`), `EnvQueryGenerators.cpp`(투영 기반·PathingGrid·OnCircle trace), `EnvQueryNavTestNodes.cpp`(시험 셋).
+- **형식·노드 파일**: `Ai/Eqs/EnvQueryTraceTypes.h`(enum 넷), `EnvTraceData.h`·`EnvOverlapData.h`, `Contexts/EnvQueryContextNavigationData.h`·`EnvQueryNavigationDataRuntimeContext.h`, `Generators/EnvQueryGeneratorPathingGrid.h`(SimpleGrid 파생 — SimpleGrid는 final을 뗐다), `EnvQueryTestProject.h`·`EnvQueryTestPathfinding.h`(PathfindingBatch가 파생)·`EnvQueryTestPathfindingBatch.h`. 실행 몫은 Private `Eqs/EnvQueryTraceHelpers.h/.cpp`(`eqs_trace` — `EnvTraceRuntime`, `FindEqsNavAgent`, `RunNavRaycasts`, `RunNavProjection`, `EnvTraceData::SetGeometryOnly`·`SetNavmeshOnly`), `EnvQueryGenerators.cpp`(투영 기반·PathingGrid·OnCircle trace), `EnvQueryNavTestNodes.cpp`(시험 셋).
 - **투영 복사**: 투영 생성기 다섯(CurrentLocation·SimpleGrid·OnCircle·Donut·Cone)과 PathingGrid는 `MakeEqsProjectedGenerator`로 `navDataOverrideContext` 형식 검사와 `projectionData` 실행 사본을 만든다. 실행 기반 `ProjectAndFilterNavPoints`는 virtual이다(PathingGrid가 부모 투영 뒤 거른다).
 - **값 종류 hook**: `EnvQueryTest::ResolveValueKind(filterType, scoringEquation)`(public virtual, 기본 그대로)를 template 만들기가 거르기 설정 복사 뒤 부른다. Pathfinding은 PathExist면 Match·Constant, 아니면 Match일 때 Range다(UE `SetWorkOnFloatValues`).
 - **item 대응**: Project·PathfindingBatch는 유효 item(discarded 아님)의 번호 배열을 투영 항목과 같이 두고, iterator 번호로 앞으로만 가는 cursor를 써서 찾는다(12.6절 개정 49).

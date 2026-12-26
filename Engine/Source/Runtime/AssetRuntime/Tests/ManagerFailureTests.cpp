@@ -178,6 +178,52 @@ TEST(AssetManager_AcquireResidentLease) {
     CHECK(manager.AcquireResidentLease(FixedId(1)).Error() == ErrorCode::ShuttingDown);
 }
 
+// 상주 객체 찾기(11.7절 18): 로드를 시작하지 않고 상주도 붙잡지 않는다.
+TEST(AssetManager_FindLoadedObject) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ManagerRig rig(env);
+    rig.scene.Add(1);
+    REQUIRE(rig.Cook());
+    {
+        AssetManager idle(rig.config);
+        CHECK(idle.FindLoadedObject(FixedId(1), StringView()).Error() ==
+              ErrorCode::InvalidArgument);
+    }
+
+    REQUIRE(rig.Start());
+    AssetManager& manager = *rig.manager;
+    CHECK(manager.FindLoadedObject(FixedId(9), StringView()).Error() == ErrorCode::NotFound);
+    CHECK(manager.FindLoadedObject(FixedId(1), StringView()).Error() == ErrorCode::NotReady);
+    REQUIRE(rig.Settle());
+    CHECK(rig.UnitCount() == 0);
+
+    UniquePtr<ConstructionContext> pending;
+    {
+        LoadTicket ticket = rig.Request(1);
+        REQUIRE(rig.Settle());
+        auto found = manager.FindLoadedObject(FixedId(1), StringView());
+        REQUIRE(found);
+        CHECK(found.Value() == rig.AssetObject(1));
+        CHECK(manager.FindLoadedObject(FixedId(1), "Nobody").Error() == ErrorCode::NotFound);
+        CHECK(rig.UnitOf(1).info.leases == 0);
+        REQUIRE(HoldPending(rig, pending, rig.AssetObject(1)));
+    }
+
+    // Closing 단위에서도 찾지만 되살리지 않는다.
+    REQUIRE(rig.Pump());
+    REQUIRE(rig.UnitOf(1).info.state == ResidentUnitState::Closing);
+    CHECK(manager.FindLoadedObject(FixedId(1), StringView()).IsOk());
+    REQUIRE(rig.Pump());
+    CHECK(rig.UnitOf(1).info.state == ResidentUnitState::Closing);
+    pending.Reset();
+    REQUIRE(rig.Pump());
+    REQUIRE(rig.Pump());
+    CHECK(manager.FindLoadedObject(FixedId(1), StringView()).Error() == ErrorCode::NotReady);
+    REQUIRE(manager.Shutdown());
+    CHECK(manager.FindLoadedObject(FixedId(1), StringView()).Error() == ErrorCode::ShuttingDown);
+}
+
 // Discarding(11.7절 3): 순환 단위 1 ↔ 2에서 1의 Discard는 성공하고 2가 Busy면 단위는 Discarding이고
 // 로더에서 퇴출된다 — 같은 id 요청은 새 로드로 새 패키지를 만들고(옛 것과 함께 있다), 아직
 // Discard하지 않은 옛 2로 새 하드 간선이 생기면 늦은 간선 진단에 남는다(지우기는 세지 않는다). 옛

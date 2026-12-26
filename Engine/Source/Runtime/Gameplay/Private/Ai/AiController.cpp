@@ -8,6 +8,7 @@
 #include <Gameplay/Ai/AiBlackboardBase.h>
 #include <Gameplay/Ai/AiController.generated.h>
 #include <Gameplay/Ai/AiController.h>
+#include <Gameplay/Ai/FindAiController.h>
 #include <Gameplay/Ai/AiResources.h>
 #include <Gameplay/Ai/AiTaskPriority.h>
 #include <Gameplay/Ai/BrainComponent.generated.h>
@@ -1135,21 +1136,23 @@ void AiController::OnFrameworkEndPlay(EndPlayReason reason) noexcept {
 }
 
 ObjectHandle BrainComponent::AiOwner() const noexcept {
-    if (!HasWorld() || GetOwner().IsNull()) {
-        return ObjectHandle{};
+    return HasWorld() ? FindAiController(GetWorld(), GetOwner()) : ObjectHandle{};
+}
+
+ObjectHandle FindAiController(World& world, ObjectHandle actor) noexcept {
+    if (actor.IsNull()) {
+        return {};
     }
 
-    World& world = GetWorld();
-    const ObjectHandle owner = GetOwner();
-    if (world.Resolve<AiController>(owner)) {
-        return owner;
+    if (world.Resolve<AiController>(actor)) {
+        return actor;
     }
 
-    auto controller =
-        world.With<Pawn>(owner, [](Pawn& pawn) noexcept { return pawn.ControllerHandle(); });
+    const auto controller =
+        world.With<Pawn>(actor, [](Pawn& pawn) noexcept { return pawn.ControllerHandle(); });
     if (!controller || controller.Value().IsNull() ||
         !world.Resolve<AiController>(controller.Value())) {
-        return ObjectHandle{};
+        return {};
     }
 
     return controller.Value();

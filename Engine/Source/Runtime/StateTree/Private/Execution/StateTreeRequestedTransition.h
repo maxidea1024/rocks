@@ -15,6 +15,8 @@ struct StateTreeRequestedTransition {
     uint32 tree = 0;
     // 콜백에 넘길 전환이다(소스 id·대상·우선순위·그때 lastTickStatus).
     StateTreeTransitionResult transition;
+    // 요청한 에셋 전환이다(실행 사건만 쓴다 — 14.2절). 노드의 요청과 뿌리로 돌아가기는 무효다.
+    StateTreeIndex16 index;
     // 대상이 상태일 때의 선택이다.
     StateTreeSelectionResult selection;
 };

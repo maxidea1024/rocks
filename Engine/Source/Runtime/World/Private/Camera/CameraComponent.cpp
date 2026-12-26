@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>
 #include <World/Camera/CameraComponent.generated.h>
@@ -17,8 +18,7 @@ Result<void> CameraComponent::SetFieldOfView(double degrees) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    fieldOfView_ = degrees;
-    return Result<void>::Success();
+    return AssignFieldOfView(degrees);
 }
 
 Result<void> CameraComponent::SetOrthoWidth(double width) noexcept {
@@ -26,8 +26,7 @@ Result<void> CameraComponent::SetOrthoWidth(double width) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    orthoWidth_ = width;
-    return Result<void>::Success();
+    return AssignOrthoWidth(width);
 }
 
 Result<void> CameraComponent::SetAspectRatio(double ratio) noexcept {
@@ -35,8 +34,7 @@ Result<void> CameraComponent::SetAspectRatio(double ratio) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    aspectRatio_ = ratio;
-    return Result<void>::Success();
+    return AssignAspectRatio(ratio);
 }
 
 Result<void> CameraComponent::SetPostProcess(const PostProcessSettings& settings) noexcept {
@@ -44,8 +42,7 @@ Result<void> CameraComponent::SetPostProcess(const PostProcessSettings& settings
         return component_checks::Invalid();
     }
 
-    postProcessSettings_ = settings;
-    return Result<void>::Success();
+    return AssignPostProcessSettings(settings);
 }
 
 Result<void> CameraComponent::SetPostProcessAssets(const PostProcessAssets& assets) noexcept {
@@ -54,7 +51,7 @@ Result<void> CameraComponent::SetPostProcessAssets(const PostProcessAssets& asse
     }
 
     // 에셋 준비(WorldIntegration)는 프레임마다 지금 값을 보므로 따로 알리지 않는다.
-    return postProcessAssets_.TryCopyFrom(assets);
+    return AssignPostProcessAssets(assets);
 }
 
 Result<void> CameraComponent::SetPostProcessBlendWeight(float weight) noexcept {
@@ -62,8 +59,7 @@ Result<void> CameraComponent::SetPostProcessBlendWeight(float weight) noexcept {
         return component_checks::Invalid();
     }
 
-    postProcessBlendWeight_ = weight;
-    return Result<void>::Success();
+    return AssignPostProcessBlendWeight(weight);
 }
 
 bool CameraComponent::WantsSystemState(SystemStateKind kind) const noexcept {
@@ -116,5 +112,44 @@ void CameraComponent::GetCameraView(double, CameraViewInfo& out) noexcept {
         out.postProcessSource = Handle();
     }
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> CameraComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<CameraComponent>;
+    if (field == Type::NotifyId<&CameraComponent::fieldOfView_>()) {
+        return AssignFieldOfView(math::Clamp(fieldOfView_, MinFieldOfView, MaxFieldOfView));
+    }
+
+    if (field == Type::NotifyId<&CameraComponent::orthoWidth_>()) {
+        return AssignOrthoWidth(math::Max(orthoWidth_, MinOrthoWidth));
+    }
+
+    if (field == Type::NotifyId<&CameraComponent::aspectRatio_>()) {
+        return AssignAspectRatio(
+            math::Clamp(aspectRatio_, MinEditedAspectRatio, MaxEditedAspectRatio));
+    }
+
+    if (field == Type::NotifyId<&CameraComponent::postProcessSettings_>()) {
+        PostProcessSettings settings = postProcessSettings_;
+        ClampPostProcessSettings(settings);
+        return AssignPostProcessSettings(settings);
+    }
+
+    if (field == Type::NotifyId<&CameraComponent::postProcessAssets_>() &&
+        postProcessAssets_.ClampValues()) {
+        return NotifyChanged<&CameraComponent::postProcessAssets_>();
+    }
+
+    return SceneComponent::SettleEditedField(field);
+}
+
+Guid CameraComponent::FieldOfViewField() noexcept {
+    return GeneratedType<CameraComponent>::NotifyId<&CameraComponent::fieldOfView_>();
+}
+
+Guid CameraComponent::AspectRatioField() noexcept {
+    return GeneratedType<CameraComponent>::NotifyId<&CameraComponent::aspectRatio_>();
+}
+#endif
 
 } // namespace rocks

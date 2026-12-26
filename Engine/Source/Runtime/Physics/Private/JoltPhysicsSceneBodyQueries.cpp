@@ -4,6 +4,7 @@
 #include "JoltBodyBuild.h"
 #include "JoltConversions.h"
 #include "JoltPhysicsScene.h"
+#include "JoltStartContact.h"
 #include <Base/NumericLimits.h>
 #include <Base/TypeTraits.h>
 #include <Core/Math/MathUtility.h>
@@ -92,7 +93,8 @@ private:
     TargetRole role_;
 };
 
-// 가장 깊은 겹침 하나를 고른다(ComputePenetration — 7.1.13절). 같은 깊이면 먼저 온 것이다.
+// 가장 깊은 겹침 하나를 고른다(ComputePenetration — 7.1.13절). 같은 깊이면 먼저 온 것이다. 축이
+// 틀린 겹침은 깊이 0으로 보아, 밀어낼 수 있는 겹침이 하나라도 있으면 그것을 고른다.
 class DeepestCollideCollector final : public JPH::CollideShapeCollector {
 public:
     explicit DeepestCollideCollector(uint32 part) noexcept : part_(part) {
@@ -105,10 +107,12 @@ public:
             return;
         }
 
-        if (!found || result.mPenetrationDepth > depth) {
+        const bool canPush = StartContactOf(result) != StartContact::OverlappingWithoutPush;
+        const float pushDepth = canPush ? result.mPenetrationDepth : 0.0f;
+        if (!found || pushDepth > depth) {
             found = true;
-            depth = result.mPenetrationDepth;
-            axis = result.mPenetrationAxis;
+            depth = pushDepth;
+            axis = canPush ? result.mPenetrationAxis : JPH::Vec3::sZero();
         }
     }
 
@@ -250,20 +254,24 @@ public:
             fraction = result.mFraction;
         }
 
-        // 부호 있는 깊이가 음수면 시작 겹침이 아니라 time 0의 일반 hit다(ShapeHitCollector와 같다).
-        const JPH::Vec3 separation = result.mContactPointOn1 - result.mContactPointOn2;
-        const float axisLength = result.mPenetrationAxis.Length();
-        const bool separated =
-            axisLength > 0.0f && separation.Dot(result.mPenetrationAxis) / axisLength < 0.0f;
+        // 허용 오차 안의 분리는 시작 겹침이 아니라 time 0의 일반 hit다(ShapeHitCollector와 같다).
+        const StartContact contact = StartContactOf(result);
         TargetHit hit;
         hit.fraction = fraction > 0.0f ? fraction : 0.0f;
         hit.order = result.GetEarlyOutFraction();
         hit.element = tag.index;
         hit.subShape = result.mSubShapeID2;
-        hit.initial = fraction <= 0.0f && !separated;
+        hit.initial = fraction <= 0.0f && contact != StartContact::Separated;
         hit.contact = baseOffset_ + result.mContactPointOn2;
         hit.axis = result.mPenetrationAxis;
         hit.depth = result.mPenetrationDepth;
+        if (hit.initial && contact == StartContact::OverlappingWithoutPush) {
+            // 밀어낼 수 있는 다른 시작 겹침이 먼저다.
+            hit.order = 0.0f;
+            hit.axis = JPH::Vec3::sZero();
+            hit.depth = 0.0f;
+        }
+
         if (found && !TargetHitBefore(hit, best)) {
             return;
         }

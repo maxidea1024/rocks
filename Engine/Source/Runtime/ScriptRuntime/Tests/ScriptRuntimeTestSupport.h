@@ -30,6 +30,13 @@ public:
           compilation_(allocator, sources_) {
     }
 
+    // binding schema 글자 하나를 더한다. Build보다 먼저 부른다. path는 진단에 보이는 이름이고 서로
+    // 달라야 한다.
+    bool AddSchema(StringView path, StringView schema) noexcept {
+        auto bindings = sources_.TryAdd(path, schema, diagnostics_);
+        return bindings && compilation_.AddBindingSchema(bindings.Value());
+    }
+
     // manifest가 있으면 패키지의 안정 ID manifest(`Game/Game.rocksids.json` — 클래스 TypeId·필드
     // FieldId, 이름 키는 `Game/<파일 경로에서 .spark를 뺀 것>.<클래스>[.<필드>]`)로 둔다. package는
     // 패키지 manifest 글자다(`services` 등 — 예: `services: ["Main.Score"]`).

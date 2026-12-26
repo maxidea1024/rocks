@@ -1032,12 +1032,14 @@ TEST(PlumeCompiler_ScriptCallPropertyErrors) {
     ScriptLibrary scripts;
     scripts.Add(CallScriptId(1), callee);
     {
-        // 포트 함수는 데이터 포트 단계까지 UnsupportedFeature다.
+        // 내장 dataPort 포트 함수 호출은 UnsupportedFeature다(PUD112 — 구체 포트 타입 호출은
+        // PlumeScriptPortCallTests, 09.8.5절 검사 2).
         ScriptDoc doc(env);
         doc.scripts = &scripts;
         PlumeCallNodeProperties properties(env.allocator);
         properties.name = env.Intern("Port");
         properties.function = env.Intern("SampleCurve");
+        properties.portType = env.Intern("dataPort");
         env.Pins(properties.inputs, {{"Source", "parameterMap"}});
         env.Pins(properties.outputs, {{"Dest", "parameterMap"}});
         const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);

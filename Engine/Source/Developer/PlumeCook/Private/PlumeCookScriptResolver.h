@@ -12,6 +12,8 @@
 #include <PlumeCompiler/PlumeCompileVariable.h>
 #include <PlumeCompiler/PlumeScriptResolver.h>
 
+#include "PlumeCookResolvedVersion.h"
+
 // 쿠킹 해석기다(Docs/Design/Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md 8.22.12절
 // PU5h3b2, 06.12.16-AddVelocity.ko.md의 "쿠킹 resolver"). 시스템 컴파일이 부르는
 // 스크립트(모듈·함수· 동적 입력)를 쿠킹 의존 패키지에서 찾는다.
@@ -48,6 +50,12 @@ public:
         return opened_.Size();
     }
 
+    // 푼 스크립트 판 기록이다((script, 고른 판)마다 한 번, 처음 푼 차례). 해석기를 없애기 전에
+    // 옮겨 둔다(포트 객체 사본의 주인 찾기 — 9.9.6절).
+    Span<const PlumeCookResolvedVersion> ResolvedVersions() const noexcept {
+        return versions_.View();
+    }
+
 private:
     struct Opened {
         AssetId id;
@@ -78,6 +86,7 @@ private:
     AssetId owner_;
     Array<Opened> opened_;
     mutable Array<Resolved> resolved_;
+    mutable Array<PlumeCookResolvedVersion> versions_;
 };
 
 } // namespace rocks

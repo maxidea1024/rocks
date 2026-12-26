@@ -333,6 +333,14 @@ TEST(StructInheritancePath_BaseMembersAndInstancedBase) {
             const InheritOffset* offset = value.shape.Get<InheritOffset>();
             REQUIRE(offset);
             CHECK(offset->a == 31 && offset->d == 32);
+
+            // 파생을 담아도 base로 읽는다. base가 앞에 있지 않아도 그 부분의 주소다.
+            const InheritBase* base = value.shape.GetAs<InheritBase>();
+            CHECK(base == static_cast<const InheritBase*>(offset) && base->a == 31);
+            CHECK(value.shape.GetAs<InheritOffset>() == offset);
+            CHECK(value.shape.GetAs<InheritLeaf>() == nullptr);
+            CHECK(value.shape.GetAs<InheritOther>() == nullptr);
+            CHECK(InstancedStruct<InheritBase>().GetAs<InheritBase>() == nullptr);
         });
 
         PropertyPathFailure failure;

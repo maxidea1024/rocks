@@ -109,6 +109,10 @@ TEST(AssetManagerLocalized_RequestAndDependencies) {
     auto resident = rig.manager->AcquireResidentLease(FixedId(2));
     REQUIRE(resident);
     CHECK(resident.Value().Asset() == FixedId(3));
+    // 상주 객체 찾기도 판을 본다.
+    auto loaded = rig.manager->FindLoadedObject(FixedId(2), StringView());
+    REQUIRE(loaded);
+    CHECK(loaded.Value() == rig.AssetObject(3));
     // 판이 없는 에셋·매니페스트에 없는 에셋은 그대로다.
     auto icon = rig.manager->AcquireResidentLease(FixedId(5));
     REQUIRE(icon);

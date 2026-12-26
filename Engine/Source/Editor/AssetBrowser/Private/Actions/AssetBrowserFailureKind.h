@@ -14,6 +14,9 @@ enum class AssetBrowserFailureKind : uint8 {
     Occupied,
     // 에셋이 바뀌어 그 단계를 되돌릴 수 없어 기록에서 뺐다(droppedStep).
     Stale,
+    // 다른 마운트로 옮기면 금지된 참조가 생긴다(`/Game`→프로젝트 플러그인 등 —
+    // Docs/Design/AssetSystem 4.8절 7, AssetBrowserFailure::conflicts).
+    CrossMountReference,
     // 그 밖이다("{Action} '{Path}' failed: {Error}").
     General
 };

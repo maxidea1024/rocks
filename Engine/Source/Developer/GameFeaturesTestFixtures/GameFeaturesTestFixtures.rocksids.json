@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::game_feature_fixture::TestFeatureAction::clientAsset",
+      "id": "988ba2518ff046b4a306abfa01b24fb3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::game_feature_fixture::TestFeatureAction::createNothing",
+      "id": "f924211c348b4261ac18536ae7d56d56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::game_feature_fixture::TestFeatureAction::failSilently",
+      "id": "b93f98c44306445588e29d175b915cde",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::game_feature_fixture::TestFeatureAction::label",
+      "id": "93c44a45d28348efa26deaecf5f0da95",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::game_feature_fixture::TestFeatureAction::problem",
+      "id": "467ad95a951c4bef97dc07687050cd6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::game_feature_fixture::TestEditorFeatureAction",
+      "id": "d1e4b7c236c84357ab6d5ba091e4c870",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::game_feature_fixture::TestFeatureAction",
+      "id": "f3ee6ad660bb40c6b96174891ade169f",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}
