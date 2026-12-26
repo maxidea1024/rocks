@@ -104,11 +104,12 @@ C++은 이름공간 함수로 낸다. 컴포넌트를 받는 함수는 `World`�
 
 **DM5b 정적 메시**
 
-- `SectionFromStaticMesh(mesh, package, lod, section, out)`: 정적 메시 LOD의 한 구간을 꺼낸다. 그 구간이 쓰는 정점만 담는다. 위치, 법선·접선, UV 넷까지, 색을 옮긴다. 색 stream이 없으면 흰색이다. LOD나 구간이 없으면 `NotFound`, 정점 데이터가 메모리에 없으면(서버 쿠킹, 스트리밍하는 LOD) `Unsupported`, 데이터가 깨졌으면 `CorruptData`다.
-- 데이터는 로드한 패키지의 bulk byte를 읽는다(DMD15). 스트리밍하는 LOD를 고르면 Warning이 메시의 `numStreamedLods`를 0으로 두라고 알린다.
-- `CopyFromStaticMeshComponent(world, source, lod, target, collision)`: 모든 구간, 단순 충돌, 머티리얼을 복사한다. UE는 대상에 남은 뒤쪽 구간을 지우지 않는다. Rocks는 지운다(복사한 결과가 원본과 같아야 한다). 원본의 메시가 아직 로드되지 않았으면 `NotReady`다.
+- `StaticMeshLodVertices::Open(mesh, package, lod)`(Mesh 모듈): 로드한 패키지의 bulk byte에서 LOD 하나의 정점과 번호를 읽는 창이다(DMD15). 압축한 접선과 UV를 풀어 준다. LOD가 없으면 `NotFound`, 정점 데이터가 메모리에 없으면(서버 쿠킹, 스트리밍하는 LOD, 렌더 데이터가 없는 에디터 패키지) `Unsupported`, 데이터가 깨졌으면 `CorruptData`다. 절차 메시와 관계없이 쓸 수 있다.
+- `SectionFromStaticMesh(lodVertices, section, out)`: 한 구간을 꺼낸다. 그 구간이 쓰는 정점만 처음 나온 차례로 담는다. 위치, 법선·접선, UV 넷까지, 색을 옮긴다. 색 stream이 없으면 흰색이다. 구간이 없으면 `NotFound`다.
+- 스트리밍하는 LOD를 컴포넌트에서 복사하려 하면 Warning이 메시의 `numStreamedLods`를 0으로 두라고 알린다.
+- `CopyFromStaticMeshComponent(world, source, lod, target, collision)`: 모든 구간, 단순 충돌, 머티리얼을 복사한다. UE는 대상에 남은 뒤쪽 구간을 지우지 않는다. Rocks는 지운다(복사한 결과가 원본과 같아야 한다). 원본의 메시가 아직 로드되지 않았으면 `NotReady`, 메시가 없으면 `NotFound`다. 실패하면 대상의 구간과 충돌은 그대로다.
 - 머티리얼은 원본 컴포넌트의 override가 먼저이고, 없으면 메시 슬롯의 머티리얼이다(DMD16).
-- `collision`이 참이면 볼록 원소와 상자 원소를 볼록체로 옮긴다. 구·캡슐·원기둥은 옮기지 않고 Warning 하나에 개수를 적는다(UE는 볼록만 옮긴다). 구간의 충돌은 `collision`과 원본 구간의 `enableCollision`이 모두 참일 때 켠다.
+- `collision`이 참이면 볼록 원소와 상자 원소를 볼록체로 옮긴다. 구·캡슐·원기둥과 두께 없는 상자는 옮기지 않고 Warning 하나에 개수를 적는다(UE는 볼록만 옮긴다). 충돌을 끈 형상은 뺀다. 구간의 충돌은 `collision`과 원본 구간의 `enableCollision`이 모두 참일 때 켠다.
 
 **DM5c 스크립트** — `ProceduralMeshSystem`(`ScriptWorldSystem`). 3장의 상자·격자·접선, 구간 만들기와 갱신, 자르기, 정적 메시 복사를 내놓는다. 실패는 Warning과 `false`(값이 있으면 빈 `Optional`)다.
 
@@ -140,4 +141,5 @@ Strata의 Details에 "정적 메시로 저장" 단추를 둔다(UE `ProceduralMe
 - 저장: 저장하고 읽은 World에서 같은 자리에 충돌한다. 번호가 깨진 구간은 Error를 남기고 나머지 구간은 살아 있다.
 - navmesh: 만든 메시 위에 길이 생기고, 비우면 사라진다.
 - 자르기: 두 조각의 부피와 충돌, `cap` 셋, 머티리얼, 축척과 회전이 있는 컴포넌트, 빈 조각, 도중 할당 실패 뒤에 원본이 그대로인 것.
+- 정적 메시: 배치마다(UV 0–8 채널, half·float, byte·short 접선, 색 순서 둘, 16·32비트 번호) 쓴 값이 그대로 나온다. 구간은 쓰는 정점만 담는다. 컴포넌트 복사는 쿠킹한 패키지로 구간·볼록체·머티리얼·충돌과 오류마다 대상이 그대로인 것을 본다.
 - 비동기: 작업을 문으로 붙잡아 끝나는 차례를 정하고, 최신 결과가 남는 것·해제 뒤에 버리는 것·앞 형상으로 충돌하는 것을 본다.

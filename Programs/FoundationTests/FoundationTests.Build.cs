@@ -499,7 +499,7 @@ public abstract class TestsModule : ModuleRules
         ["PlatformBase"] = ["Core"],
         // The component tests trace against a real physics world, build a navmesh over the sections and save the component (Docs/Design/DynamicMesh
         // section 4.8).
-        ["ProceduralMesh"] = ["ConfigTestFixtures", "Navigation", "ObjectSerialization", "Physics"],
+        ["ProceduralMesh"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Navigation", "ObjectSerialization", "Physics"],
         ["ReflectionText"] = ["CoreTypeBindings", "ReflectionTestFixtures"],
         // The RenderBase tests also cover its integration with the engine (render settings through Config, GPU trace through TraceAnalysis, the
         // World render lane) and build resource maps from the generated shader parameter fixture structs (Docs/Design/ShaderSystem section 16.2 SSD64).
@@ -678,6 +678,7 @@ public abstract class TestsModule : ModuleRules
         ["SubtitleUi"] = ["AssetRuntime"],
         ["SmartObjects"] = ["AssetRuntime"],
         ["WorldIntegration"] = ["AssetRuntime"],
+        ["ProceduralMesh"] = ["AssetRuntime"],
         ["StaticLightingWorld"] = ["AssetRuntime"],
         ["StaticLightingCook"] = ["AssetRuntime"],
         ["GameFeatures"] = ["AssetRuntime"],
