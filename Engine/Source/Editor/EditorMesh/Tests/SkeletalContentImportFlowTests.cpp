@@ -8,6 +8,9 @@
 #include <EditorFramework/Shell/AssetWindowReimport.h>
 #include <MeshTools/Import/InterchangeMesh.h>
 #include <MeshTools/Import/MeshFileReaderRegistry.h>
+#include <MeshTools/Import/MeshLodImport.h>
+#include <MeshTools/Import/MorphShapeImport.h>
+#include <MeshTools/Import/MorphTargetImport.h>
 
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Skeleton.h>
@@ -320,6 +323,40 @@ ObjectHandle AddSkeleton(Scene& scene) noexcept {
     return linked ? skeleton : ObjectHandle{};
 }
 
+// 정점 0을 옮기는 morph name을 LOD 0의 원본에 쓰고 파일로 넣은 것으로 적는다. 기록하지 않는다.
+bool AddFileMorph(Scene& scene, StringView name) noexcept {
+    editor::MeshEditTarget target;
+    target.Set(MeshEditorKind::Skeletal, *scene.bodyDoc, scene.commands, scene.body);
+    MeshSource source(scene.allocator);
+    if (!target.Visit(false, editor::MeshVisitor::CreateLambda(
+                                 [&](const editor::MeshView& view) noexcept -> Result<bool> {
+                                     auto read = target.LoadSource(
+                                         view.skeletalMesh->sourceLods[0].source, source);
+                                     return read ? Result<bool>::Success(false)
+                                                 : Result<bool>::Failure(read.Error());
+                                 }))) {
+        return false;
+    }
+
+    MeshSource shape(scene.allocator);
+    if (!shape.CopyFrom(source)) {
+        return false;
+    }
+
+    shape.Positions()[0].z += 5.0f;
+    MeshSourceData staged(scene.Registry().ObjectAllocator());
+    MeshLodImportFile file(scene.Registry().ObjectAllocator());
+    return WriteMorphShape(shape, name, false, source) &&
+           StageMeshSource(scene.assets.session.Packages(),
+                           scene.bodyDoc->AsAssetDocument()->GetAssetId(), source,
+                           *scene.Registry().Names(), staged) &&
+           file.path.TryAssign("Art/Smile.trock") &&
+           ChangeBody(scene, [&](SkeletalMesh& mesh) noexcept {
+               return ImportMorphTarget(mesh, 0, scene.Intern(name), Move(staged), Move(file))
+                   .IsOk();
+           });
+}
+
 // 스켈레톤의 본 수다(본마다 리타기팅 방식이 없으면 0).
 usize SkeletonBones(Scene& scene, ObjectHandle skeleton) noexcept {
     usize count = 0;
@@ -379,6 +416,41 @@ TEST(SkeletalContentImportFlow_SkinThenGeometry) {
     REQUIRE(scene.commands.Redo(scene.Header(scene.bodyDoc)).IsSuccess() &&
             scene.commands.Redo(scene.Header(scene.bodyDoc)).IsSuccess());
     CHECK(flow.Last() == SkeletalMeshContent::Geometry && flow.BoneOfLod0() == 1u);
+}
+
+// 파일로 넣은 morph는 토폴로지가 같은 형상을 다시 읽으면 남고, 다르면 빠지고 Warning을 남긴다.
+TEST(SkeletalContentImportFlow_GeometryCarriesMorphs) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Flow flow(scene);
+    REQUIRE(flow.ready &&
+            flow.Read(SkeletalMeshContent::SkinWeights, SkinName, "grown") == ErrorCode::None &&
+            flow.Read(SkeletalMeshContent::Geometry, ShapeName, "plain") == ErrorCode::None);
+    REQUIRE(AddFileMorph(scene, "Smile"));
+    const auto carries = [&]() noexcept {
+        const Name attribute = scene.Intern("Morph-Smile");
+        const Name morph = scene.Intern("Smile");
+        return scene.ReadBody([&](const SkeletalMesh& mesh) noexcept {
+            const SkeletalMeshSourceLod& lod = mesh.sourceLods[0];
+            bool written = false;
+            for (const MeshAttributeRecord& record : lod.source.attributes) {
+                written = written || record.name == attribute;
+            }
+
+            return written && FindMorphFile(lod, morph) != nullptr;
+        });
+    };
+    REQUIRE(carries());
+    REQUIRE(flow.Read(SkeletalMeshContent::Geometry, ShapeName, "plain") == ErrorCode::None);
+    CHECK(flow.window.errors == 0u && flow.window.detail.View() == "" && carries());
+
+    REQUIRE(flow.Read(SkeletalMeshContent::Geometry, ShapeName, "plain far") == ErrorCode::None);
+    CHECK(flow.window.errors == 0u && flow.window.detail.View() == "2 warnings. See the log." &&
+          !carries() && scene.ReadBody([](const SkeletalMesh& mesh) noexcept {
+              return mesh.sourceLods[0].morphFiles.IsEmpty();
+          }));
+    REQUIRE(scene.commands.Undo(scene.Header(scene.bodyDoc)).IsSuccess());
+    CHECK(carries());
 }
 
 // 다시 읽을 파일: 기록이 있으면 묻지 않고 그 파일, 없으면 기본 원본의 파일이고(기록하지 않는다),

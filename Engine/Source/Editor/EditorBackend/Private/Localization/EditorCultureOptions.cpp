@@ -10,11 +10,16 @@ namespace {
 CultureOptionsSource editorSource{};
 // 할당 실패 로그의 목록 이름이다.
 constexpr StringView EditorListName = "editor language";
+constexpr StringView EditorFormatListName = "editor region format";
 
 } // namespace
 
 Array<String> EditorCultureOptions::EditorLanguages() noexcept {
     return ListCultureOptions(editorSource, EditorListName);
+}
+
+Array<String> EditorCultureOptions::EditorFormatCultures() noexcept {
+    return ListFormatCultureOptions(EditorFormatListName);
 }
 
 Result<void> EditorCultureOptions::SetSource(const CultureOptionsSource& source) noexcept {

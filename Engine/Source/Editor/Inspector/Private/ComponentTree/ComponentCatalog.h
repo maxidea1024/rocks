@@ -18,7 +18,7 @@ namespace rocks::editor {
 // Inspector가 더할 수 있는 컴포넌트 목록이다(Docs/Design/RocksStrata 47.6.1절 6 — UE
 // FComponentTypeRegistry). 차례는 Common, Basic Shapes, 타입 범주(이름순, 범주가 없으면 "Custom")
 // 이고 묶음 안은 이름순이다(Common은 정한 순서). Common의 타입은 자기 범주에도 나온다. 이름
-// 순서는 원문으로 정해 언어마다 바뀌지 않는다.
+// 순서는 보이는 글자(기본 문맥의 화면 언어)로 정한다. 언어가 바뀌면 다시 모은다.
 //
 // 사용 예:
 //   Array<ComponentCatalogEntry> entries(allocator);

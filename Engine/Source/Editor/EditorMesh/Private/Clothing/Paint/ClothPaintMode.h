@@ -28,6 +28,7 @@ public:
         if (active_ != active) {
             active_ = active;
             changed_.ExecuteIfBound();
+            activeChanged_.ExecuteIfBound();
         }
     }
 
@@ -43,10 +44,17 @@ public:
         changed_ = Move(changed);
     }
 
+    // 켜짐이 바뀔 때마다 부른다(하나만 — viewport 도구). SetOnChanged 뒤에 부르고, 부르는 동안 다시
+    // 걸 수 없다.
+    void SetOnActiveChanged(Delegate<void()>&& changed) noexcept {
+        activeChanged_ = Move(changed);
+    }
+
 private:
     bool active_ = false;
     ClothPaintTool tool_ = ClothPaintTool::Brush;
     Delegate<void()> changed_;
+    Delegate<void()> activeChanged_;
 };
 
 } // namespace rocks::editor

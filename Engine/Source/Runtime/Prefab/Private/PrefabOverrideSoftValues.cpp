@@ -108,13 +108,27 @@ Result<void> AppendUniqueSoftValue(Array<SoftObjectRef<>>& merged,
     return merged.TryPushBack(Move(copy));
 }
 
+bool AcceptsPath(const PrefabSoftValueFilter& filter, const Array<Guid>& path) noexcept {
+    return filter.acceptPath == nullptr || filter.acceptPath(filter.user, path.View());
+}
+
 } // namespace
 
 Result<void> CollectPrefabOverrideSoftValues(Allocator& allocator, const PrefabOverrideSet& set,
                                              Array<SoftObjectRef<>>& out) noexcept {
+    return CollectPrefabOverrideSoftValues(allocator, set, PrefabSoftValueFilter{}, out);
+}
+
+Result<void> CollectPrefabOverrideSoftValues(Allocator& allocator, const PrefabOverrideSet& set,
+                                             const PrefabSoftValueFilter& filter,
+                                             Array<SoftObjectRef<>>& out) noexcept {
     Array<SoftObjectRef<>> found(allocator);
     SoftValueWalk walk{found};
     for (const PrefabValueOverride& value : set.values) {
+        if (!AcceptsPath(filter, value.path)) {
+            continue;
+        }
+
         if (auto scanned = ScanSoftValues(allocator, value.wireType, value.payload.View(), walk);
             !scanned) {
             return scanned;
@@ -123,6 +137,10 @@ Result<void> CollectPrefabOverrideSoftValues(Allocator& allocator, const PrefabO
 
     const uint32 softWire = static_cast<uint32>(WireType::SoftObjectReference);
     for (const PrefabKeyOverride& key : set.keys) {
+        if (!AcceptsPath(filter, key.path)) {
+            continue;
+        }
+
         // Soft 종류 key의 PathKey 정규형 byte는 그 wire payload와 같다(Object/PathKey.h).
         if (key.keyKind == static_cast<uint32>(ValueKind::SoftObjectReference)) {
             if (auto scanned = ScanSoftValues(allocator, softWire, key.key.View(), walk);
@@ -140,13 +158,22 @@ Result<void> CollectPrefabOverrideSoftValues(Allocator& allocator, const PrefabO
     }
 
     const uint32 recordWire = static_cast<uint32>(WireType::Record);
-    for (const PrefabAddedNode& node : set.added) {
-        if (node.record.IsEmpty()) {
+    for (usize index = 0; index < set.added.Size(); ++index) {
+        Span<const uint8> record = set.added[index].record.View();
+        if (!record.IsEmpty() && filter.selectRecord != nullptr) {
+            auto selected = filter.selectRecord(filter.user, index);
+            if (!selected) {
+                return Result<void>::Failure(selected.Error());
+            }
+
+            record = selected.Value();
+        }
+
+        if (record.IsEmpty()) {
             continue;
         }
 
-        if (auto scanned = ScanSoftValues(allocator, recordWire, node.record.View(), walk);
-            !scanned) {
+        if (auto scanned = ScanSoftValues(allocator, recordWire, record, walk); !scanned) {
             return scanned;
         }
     }

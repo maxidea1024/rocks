@@ -8,6 +8,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Math/VolumeShape.h>
 #include <Core/Result.h>
+#include <EngineAudio/AudioListenerPlace.h>
 #include <EngineAudio/AudioPlayback.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
@@ -60,7 +61,8 @@ struct AudioPlaybackSnapshot {
     AudioEmitterId emitter;
     Vec3d position;
     Quatd rotation = Quatd::Identity();
-    // 그 scene의 듣는 자리까지의 거리와 최대 가청 거리다(cm — 감쇠가 없으면 maxDistance는 0).
+    // 그 scene이 거리를 재는 자리(AudioListenerPlace)까지의 거리와 최대 가청 거리다(cm — 감쇠가
+    // 없으면 maxDistance는 0).
     float distance = 0.0f;
     float maxDistance = 0.0f;
     // 거리로 감쇠하는지와 그 모양이다(거짓이면 area는 뜻이 없다).
@@ -95,8 +97,7 @@ struct AudioPlaybackSnapshot {
 // scene 하나의 듣는 자리다(리스너를 받은 scene만).
 struct AudioListenerSnapshot {
     AudioSceneId scene;
-    Vec3d position;
-    Quatd rotation = Quatd::Identity();
+    AudioListenerPlace place;
     // 듣는 자리가 든 리버브 영역이다(RegisterReverbZone의 id, 0은 없음).
     uint64 reverbZone = 0;
 };

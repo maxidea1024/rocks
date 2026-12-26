@@ -5,6 +5,7 @@
 #include <Core/Text/StringView.h>
 #include <EditorBackend/Transactions/ObjectCapture.h>
 #include <EditorFramework/Shell/AppliedEditsHold.h>
+#include <EditorFramework/Shell/AssetShownState.h>
 #include <Object/AssetId.h>
 
 namespace rocks::editor {
@@ -33,6 +34,11 @@ public:
     // 열리지 않은 에셋 NotFound, 이미 붙잡았으면 AlreadyExists, 할당 실패. 적용한 상태를 뜨지
     // 못하면 Error 로그를 남기고 성공한다 — 그때 Revert가 실패한다.
     Result<AppliedEditsHold> Hold(AssetId asset, AssetId preview, bool live) noexcept;
+
+    // viewport가 보이는 asset이 지금 문서와 같은가다. 붙잡지 않은 에셋도 묻는다(메시 편집기 등).
+    // 화면의 번호로 문서를 고치는 명령이 부른다:
+    //   if (args.appliedEdits->ShownState(mesh) == AssetShownState::Current) { ... }
+    AssetShownState ShownState(AssetId asset) const noexcept;
 
     // 저장된 에셋의 적용한 상태를 저장한 상태로 옮긴다. 셸이 프레임마다 ShellUnsavedEdits::Tick
     // 앞에서 부른다.

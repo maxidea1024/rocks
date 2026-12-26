@@ -305,6 +305,20 @@ WriteFailure(CommandletOutput& output, Allocator& allocator, StringView command,
              const reflection_text::TextDiagnostics& diagnostics, const AssetDiagnostic& failure,
              ErrorCode error) noexcept;
 
+// 에셋을 가리키는 인수(논리 경로나 AssetId)의 패키지 id를 id에 둔다. 경로는 세션의 색인에서
+// 찾는다. AssetId는 색인에 있는지 보지 않는다(여는 쪽이 NotFound를 낸다). 거짓이면 `<명령>:
+// <코드>: <argument>: <이유>` 줄을 쓰고 failure에 종료 코드 1을 두었다(할당·출력 쓰기 실패는 그
+// 오류).
+//
+// 예:
+//   AssetId level;
+//   if (!ResolveAssetArgument(output, allocator, "level-data-drop", session, args.level, level,
+//                             failure)) { return failure; }
+ROCKS_ASSETCOMMANDLETS_API bool ResolveAssetArgument(CommandletOutput& output, Allocator& allocator,
+                                                     StringView command, const EditSession& session,
+                                                     StringView argument, AssetId& id,
+                                                     Result<int32>& failure) noexcept;
+
 // 쓰기 명령이 끝날 때 색인 캐시를 쓴다(Docs/Design/AssetSystem 7.1절 16). 실패는 경고
 // CacheNotWritten 한 줄과 0이다(캐시는 정확성에 필요 없다 — 할당 실패만 실행 오류).
 ROCKS_ASSETCOMMANDLETS_API Result<int32> FlushCache(CommandletOutput& output, Allocator& allocator,

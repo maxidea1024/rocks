@@ -284,7 +284,7 @@ internal static partial class MetaTests
             string generated = Compact(probe.GeneratedText());
             Verify.Contains("PathStructMember<::probe::Leaf,&::probe::Leaf::anything,ValueKind::WeakObjectReference>", generated, "weak member path thunk");
             // 스키마의 GC 간선은 강한 참조 strong 하나뿐이고(weak 필드·배열은 FieldKind::Value), 생성 Trace는 strong만 방문한다.
-            Verify.Equal(1, Regex.Count(generated, "FieldKind::ObjectReference", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(10)),
+            Verify.Equal(1, Regex.Count(generated, "FieldKind::ObjectReference", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout),
                 "only the strong field is an ObjectReference field kind");
             Verify.Contains("visitor.Visit(value.*(&::probe::Value::strong))", generated, "generated Trace visits the strong field");
             Verify.That(!generated.Contains("visitor.Visit(value.*(&::probe::Value::target))", StringComparison.Ordinal), "generated Trace does not visit weak fields");

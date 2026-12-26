@@ -19,6 +19,8 @@ struct ComponentCatalogEntry {
     ComponentCatalogRank rank = ComponentCatalogRank::Category;
     // 묶음 제목이다.
     Text group{};
+    // 묶음의 문구 id다(CategoryTextId, 범주가 없으면 0). 글이 같은 다른 범주를 가른다.
+    Guid groupId{};
     // 표시 이름이다(타입 표시 이름, 도형이면 도형 이름).
     Text name{};
     // 타입 도움말이다(없으면 빈 Text).

@@ -154,10 +154,58 @@ Result<void> UiWindowSet::SetTextKeyViewer(const SharedPtr<TextShaper>& shaper) 
             continue;
         }
 
+        ConnectTextPicker(window, *viewer.Value());
         window.textKeyViewer_ = Move(viewer.Value());
     }
 
     return first;
+}
+
+void UiWindowSet::SetOnTextPicked(TextPickHandler&& handler) noexcept {
+    onTextPicked_ = Move(handler);
+    if (!onTextPicked_.IsBound()) {
+        pendingTextPick_.Reset();
+    }
+
+    for (usize index = 0; index < windows_.SlotCount(); ++index) {
+        const SlotHandle handle = windows_.HandleAt(index);
+        if (!handle.IsNull() && windows_[handle]->textKeyViewer_) {
+            ConnectTextPicker(*windows_[handle], *windows_[handle]->textKeyViewer_);
+        }
+    }
+}
+
+void UiWindowSet::ConnectTextPicker(UiWindow& window, TextKeyViewer& viewer) noexcept {
+    // 받을 쪽이 없으면 viewer도 비워 그 단축키가 지나가게 한다.
+    if (!onTextPicked_.IsBound()) {
+        viewer.SetOnTextPicked({});
+        return;
+    }
+
+    const UiWindow* source = &window;
+    viewer.SetOnTextPicked(TextKeyViewer::TextPickHandler::CreateLambda(
+        [this, source](const Text& text, const TextContextSnapshot& context,
+                       const Box2<float>& area) noexcept {
+            pendingTextPick_ = PendingTextPick{text.Clone(), context, source, area};
+        }));
+}
+
+void UiWindowSet::DeliverTextPick() noexcept {
+    if (!pendingTextPick_) {
+        return;
+    }
+
+    // handler가 다시 고를 수 있으므로 먼저 비운다.
+    const PendingTextPick pick = Move(*pendingTextPick_);
+    pendingTextPick_.Reset();
+    UiWindow* window = nullptr;
+    for (const auto& candidate : windows_) {
+        if (candidate.Get() == pick.window && !candidate->removePending_) {
+            window = candidate.Get();
+        }
+    }
+
+    onTextPicked_.ExecuteIfBound({pick.text, pick.context, window, pick.area});
 }
 
 void UiWindowSet::SetFontText(FontText* font) noexcept {
@@ -645,6 +693,7 @@ Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
             return Result<UiWindow*>::Failure(viewer.Error());
         }
 
+        ConnectTextPicker(host, *viewer.Value());
         host.textKeyViewer_ = Move(viewer.Value());
     }
 
@@ -1377,6 +1426,11 @@ uint32 UiWindowSet::IdleWaitMilliseconds() const noexcept {
         return 0;
     }
 
+    // 고른 문구는 다음 Step이 넘긴다.
+    if (pendingTextPick_) {
+        return 0;
+    }
+
     // 반영한 거리장 글리프를 아직 그리지 않은 창이 있으면 기다리지 않는다(Step 끝·모달 프레임·
     // Step 안 모달 루프에서 반영한 경우 — 49.2절 UO1b4). 그리기를 건너뛰는 창(Render의 최소화·
     // 크기 0·닫기 요청)은 보지 않는다(복원하면 그린다).
@@ -1420,6 +1474,12 @@ Result<bool> UiWindowSet::Step() noexcept {
     frameUpdating_ = true;
     frameUpdate_.ExecuteIfBound();
     frameUpdating_ = false;
+    // 고른 문구의 화면은 앞 Step의 batch로 찍으므로 창을 다시 그리기 전에 넘긴다.
+    DeliverTextPick();
+    for (usize index = 0; index < listeners_.Size(); ++index) {
+        listeners_[index]->OnStepBegin();
+    }
+
     bool painted = false;
     // 앞 Step이 오류로 끝났으면 쌓인 대상이 남아 있다(지금은 없을 수 있는 창의 batch를 가리킨다).
     frame_.Clear();

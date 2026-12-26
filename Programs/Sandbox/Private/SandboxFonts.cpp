@@ -34,6 +34,8 @@ struct SandboxFonts::State {
     ui::ToolFontSet files;
     ui::FontText text;
     SharedPtr<ui::TextShaper> shaper;
+    // BeginFrame이 마지막으로 알린 셰이핑 세대다.
+    uint64 shapingSeen = 0;
 };
 
 Result<bool> SandboxFonts::Load(ui::UiRenderer& renderer) noexcept {
@@ -75,6 +77,7 @@ Result<bool> SandboxFonts::Load(ui::UiRenderer& renderer) noexcept {
     }
 
     state.shaper = Move(shaper.Value());
+    state.shapingSeen = state.text.ShapingGeneration();
     state_ = Move(made.Value());
     return Result<bool>::Success(true);
 }
@@ -83,28 +86,32 @@ SharedPtr<ui::TextShaper> SandboxFonts::Shaper() const noexcept {
     return state_ ? state_->shaper : SharedPtr<ui::TextShaper>{};
 }
 
-Result<bool> SandboxFonts::BeginFrame(ui::Application& app) noexcept {
+Result<SandboxFonts::Changes> SandboxFonts::BeginFrame() noexcept {
     if (!state_) {
-        return Result<bool>::Success(false);
+        return Result<Changes>::Success(Changes{});
     }
 
     ui::FontText& text = state_->text;
     // 글자 설정(ui.font.*·ui.text.* — 콘솔에서 바꾼 값)과 글꼴 언어를 맞추고, 바뀌었으면 다시
     // 셰이핑하게 한다(UiWindowSet과 같은 규칙).
-    const uint64 generation = text.ShapingGeneration();
     text.SetRasterPolicy(ui::ReadUiFontRasterPolicy());
     text.SetHangulWrapping(ui::ReadUiHangulWrapping());
     if (TextContextProvider* provider = DefaultTextContextProvider(); provider != nullptr) {
         if (auto set = text.SetCulture(provider->Acquire().Culture()); !set) {
-            return Result<bool>::Failure(set.Error());
+            return Result<Changes>::Failure(set.Error());
         }
     }
 
-    if (text.ShapingGeneration() != generation) {
-        app.InvalidateTextShaping();
+    auto pumped = text.PumpDistanceFields();
+    if (!pumped) {
+        return Result<Changes>::Failure(pumped.Error());
     }
 
-    return text.PumpDistanceFields();
+    // 앞에서 실패한 프레임이 바꾼 것도 다음에 성공한 프레임이 알린다.
+    const uint64 generation = text.ShapingGeneration();
+    const Changes changes{.shaping = generation != state_->shapingSeen, .glyphs = pumped.Value()};
+    state_->shapingSeen = generation;
+    return Result<Changes>::Success(changes);
 }
 
 Result<void> SandboxFonts::Upload() noexcept {
@@ -124,8 +131,8 @@ SharedPtr<ui::TextShaper> SandboxFonts::Shaper() const noexcept {
     return {};
 }
 
-Result<bool> SandboxFonts::BeginFrame(ui::Application&) noexcept {
-    return Result<bool>::Success(false);
+Result<SandboxFonts::Changes> SandboxFonts::BeginFrame() noexcept {
+    return Result<Changes>::Success(Changes{});
 }
 
 Result<void> SandboxFonts::Upload() noexcept {

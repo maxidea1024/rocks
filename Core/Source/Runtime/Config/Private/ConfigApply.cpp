@@ -26,10 +26,25 @@ namespace {
 
 using namespace reflection_text;
 
+// 다시 쓰는 문서의 writer 옵션이다. 층 파일은 Json5라 실수 필드의 NaN·Infinity가 있을 수 있다.
+JsonWriterOptions RewriteOptions() noexcept {
+    JsonWriterOptions options;
+    options.mode = JsonNumberMode::Preserve;
+    options.json5NonFinite = true;
+    return options;
+}
+
+// 다시 쓴 문서를 읽는다(비유한 수는 Json5 문법이다).
+bool ParseRewritten(JsonDocument& document, StringView text) noexcept {
+    JsonReadOptions options;
+    options.syntax = JsonSyntax::Json5;
+    return document.Parse(text, options).Succeeded();
+}
+
 // 다시 쓴 JSON과 그 노드(전위 순서)마다의 원문 위치다.
 struct WriteSession {
     explicit WriteSession(Allocator& allocator) noexcept
-        : text(allocator), writer(text, JsonNumberMode::Preserve), origins(allocator) {
+        : text(allocator), writer(text, RewriteOptions()), origins(allocator) {
     }
 
     StringBuilder<256> text;
@@ -649,7 +664,7 @@ Result<JsonValue> SectionApplier::CanonicalList(Span<const ChainStep> chain,
     }
 
     JsonDocument document(allocator_);
-    if (!document.Parse(session.text.View()).Succeeded()) {
+    if (!ParseRewritten(document, session.text.View())) {
         return Result<JsonValue>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1001,7 +1016,7 @@ Result<bool> SectionApplier::ApplyDocument(JsonValue object, Array<String>& path
     }
 
     JsonDocument rewritten(allocator_);
-    if (!rewritten.Parse(session.text.View()).Succeeded()) {
+    if (!ParseRewritten(rewritten, session.text.View())) {
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 

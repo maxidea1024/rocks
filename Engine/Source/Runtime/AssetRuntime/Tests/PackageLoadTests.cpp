@@ -454,8 +454,8 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 하드 의존 예산 오류다(Docs/Design/SparksRelease.ko.md 4.2절).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::HardDependencyBudgetExceeded);
+    // 마지막 값은 재임포트가 뺀 morph target의 경고다(Docs/Design/MeshEditor 17.10절 MX9f3).
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::ImportedMorphDropped);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));
@@ -507,5 +507,7 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeUserPortParameterInvalid));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumePortDefaultUnused));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::HardDependencyBudgetExceeded));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::EmptyMesh));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::ImportedMorphDropped));
 }
 } // namespace package_load_tests_file

@@ -1,4 +1,5 @@
 #include "SkeletalMeshLodChoice.h"
+#include "StaticMeshLodInputs.h"
 
 #include <Core/Text/Name.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
@@ -105,12 +106,8 @@ MeshSectionChoice ChooseSectionInfo(Span<const MeshSectionInfoEntry> table, uint
 }
 
 const MeshSourceData* SectionSourceOf(const StaticMesh& mesh, uint32 lod) noexcept {
-    const StaticMeshSourceLod& source = mesh.sourceLods[lod];
-    if (IsStaticMeshLodGenerated(source) && source.hasBakedSource) {
-        return &source.bakedSource;
-    }
-
-    return source.hasSource ? &source.source : nullptr;
+    const mesh_cook::LodData data = mesh_cook::FindLodData(mesh, lod);
+    return data.IsCooked() ? &mesh_cook::LodDataSource(mesh, data) : nullptr;
 }
 
 const MeshSourceData* SectionSourceOf(const SkeletalMesh& mesh, uint32 lod) noexcept {

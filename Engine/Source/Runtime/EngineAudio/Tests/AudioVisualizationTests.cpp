@@ -286,6 +286,14 @@ TEST(EngineAudio_VisualizationVirtualAndListener) {
     CHECK(CountColor(lines, Color::Green()) == ArrowLines);
     CHECK(CountColor(lines, Color::Blue()) == ArrowLines);
     CHECK(Near(FarthestFrom(lines, listener, Color::Red()), 30.0));
+
+    // 거리를 재는 자리가 따로 있으면 노란 구가 더 있다(3.64.5절).
+    const Vec3d body(300.0, 0.0, 0.0);
+    scene.world->GetSubsystem<AudioWorldSubsystem>()->SetListenerAttenuationPosition(body);
+    REQUIRE(scene.Run({"audio.visualize.listeners 1"}));
+    lines = LastLines(allocator, *scene.world, LineBatcherType::Foreground);
+    CHECK(CountColor(lines, Color::Yellow()) == PlaybackSphereLines);
+    CHECK(Near(FarthestFrom(lines, body, Color::Yellow()), 5.0));
 }
 
 // 구와 십자가 있는 재생에만 같은 색의 글자가 위에 뜬다. 다른 World와 끈 뒤에는 없다.

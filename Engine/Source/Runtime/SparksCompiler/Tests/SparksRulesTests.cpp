@@ -602,6 +602,47 @@ TEST(SparksRules_Deterministic) {
     CHECK(first.View() == second.View());
 }
 
+// 버린 저장 요청의 수정 예는 부른 함수에 맞는다: `SaveAndForget`은 `Save`에만 권한다.
+TEST(SparksRules_DiscardedSaveRequestFixes) {
+    constexpr StringView Schema =
+        R"({ "format": 1, "package": "Rocks", "module": "Engine", "types": [
+{ "name": "SaveData", "id": "5a7e000000000000000000000000000a", "kind": "object", "scriptExtensible": true },
+{ "name": "Component", "id": "5a7e0000000000000000000000000002", "kind": "object" },
+{ "name": "ScriptableComponent", "id": "5a7e0000000000000000000000000003", "kind": "object", "base": "Component", "scriptExtensible": true }
+] })";
+    constexpr StringView Source = R"(class Hero : SaveData {
+}
+class C : ScriptableComponent {
+    on Start() {
+        let hero = Saves.New<Hero>();
+        Saves.Save(hero, "a");
+        _ = Saves.RestoreWorld(hero);
+        Saves.Delete("a");
+    }
+}
+)";
+    constexpr StringView Message = "The result of this save request is dropped.";
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Schema(Schema));
+        const uint32 game = fixture.Package("Game");
+        fixture.Module(game, "Game", "Main.spark", Source);
+        REQUIRE(fixture.Check());
+        CHECK(fixture.Says(0, C::DiscardedResource, 6, 9, Message,
+                           "Wait for it, as in 'await Saves.Save(...)', keep it in a 'let', or use "
+                           "'Saves.SaveAndForget'."));
+        CHECK(fixture.Says(1, C::DiscardedResource, 7, 13, Message,
+                           "Wait for it before you open the level, as in 'await "
+                           "Saves.RestoreWorld(...)', or keep it in a 'let'."));
+        CHECK(fixture.Says(2, C::DiscardedResource, 8, 9, Message,
+                           "Wait for it, as in 'let result = await ...;', or keep it in a 'let'."));
+        CHECK(fixture.diagnostics.Count() == 3);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // Check 안의 할당 하나하나를 실패시킨다. 실패는 OutOfMemory로만 돌아오고, 성공하면 진단이 깨끗한
 // 실행과 같다.
 TEST(SparksRules_AllocationFailureEverywhere) {

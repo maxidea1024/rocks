@@ -16,6 +16,7 @@
 #include <Meta/Annotations.h>
 #include <Object/ClassRef.h>
 #include <Object/ObjectHandle.h>
+#include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefs.h>
 #include <ScriptWorld/ScriptWorldSystem.h>
 #include <SmartObjects/SmartObjectBehaviorDefinition.h>
@@ -200,11 +201,16 @@ private:
                                            const SmartObjectClaimHandle& claim,
                                            SmartObjectMoveTarget moveTo) const noexcept;
 
+    // 시작한 쓰기를 끝날 때까지 붙잡는다. 스크립트가 부르는 함수는 const라 World로 자신을 고친다.
+    Result<void> Hold(ObjectHandle use) const noexcept;
+    // 끝난 쓰기를 알린다.
+    void FinishUses(World& world) noexcept;
+
     ROCKS_NATIVE() Allocator* allocator_;
-    // 끝나지 않은 쓰기와, 끝을 알린 뒤 다음 프레임까지 붙잡는 쓰기다. 함수가 모두 const라
-    // mutable이다.
-    ROCKS_NATIVE() mutable Array<RootRef<SmartObjectUse>> uses_;
-    ROCKS_NATIVE() mutable Array<RootRef<SmartObjectUse>> ended_;
+    // 끝나지 않은 쓰기다.
+    ROCKS_PROPERTY(Transient, ReadOnly, Name = "uses") ObjectRefArray<SmartObjectUse> uses_;
+    // 끝을 알린 뒤 다음 프레임까지 붙잡는 쓰기다.
+    ROCKS_PROPERTY(Transient, ReadOnly, Name = "ended") ObjectRefArray<SmartObjectUse> ended_;
     ROCKS_NATIVE() mutable bool warnedMissing_ = false;
 };
 

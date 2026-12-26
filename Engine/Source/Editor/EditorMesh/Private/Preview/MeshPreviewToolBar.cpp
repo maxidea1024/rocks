@@ -7,6 +7,7 @@
 #include "../MeshDetailsLayout.h"
 #include "../MeshEditorRegistration.h"
 #include "../MeshEditorWindow.h"
+#include "../Viewport/StaticMeshViewCommands.h"
 #include "MeshPreviewState.h"
 
 #include <Core/Delegate.h>
@@ -16,17 +17,20 @@
 #include <EditorFramework/Menus/MenuSectionDesc.h>
 #include <EditorFramework/Menus/MenuSectionFill.h>
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/EditorViewportToolbar.h>
 #include <Localization/Loc.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <UiCore/VectorImageKey.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 
-// 메시 편집기 미리보기 툴바의 LOD 묶음이다(Docs/Design/MeshEditor 13.4절 3).
+// 메시 편집기 미리보기 툴바의 묶음이다: LOD 콤보(Docs/Design/MeshEditor 13.4절 3), 정적 메시는 그
+// 뒤의 UV 콤보(16.6절 8)와 맨 앞의 gizmo 모드 단추(16.7절 2).
 namespace rocks::editor {
 
 namespace {
 
 constexpr StringView MeshPreviewLodSection = "LOD";
+constexpr StringView MeshPreviewTransformSection = "Transform";
 constexpr ui::VectorImageKey MeshPreviewLodIcon = ui::VectorImageKey::FromPath("Viewport/Lod");
 
 // UE ViewportToolbar.cpp CreatePreviewLODSelectionSubmenu와 LODMenuCommands의 글이다(겹친
@@ -102,6 +106,25 @@ Result<void> FillLodSection(ui::ToolBarBuilder& bar, const MenuFillContext& fill
             return FillLodMenu(menu, weak);
         }),
         Text(MeshPreviewLodToolTip));
+    if (window->ViewTool() != nullptr) {
+        AddStaticMeshUvCombo(bar, window);
+    }
+
+    return Result<void>::Success();
+}
+
+// gizmo가 있는 창에만 있다.
+Result<void> FillTransformSection(ui::ToolBarBuilder& bar, const MenuFillContext& fill,
+                                  const MeshEditorRegistration& windows) noexcept {
+    const auto* context = fill.Find<EditorPreviewViewportContext>();
+    EditorPreviewViewport* const viewport = context != nullptr ? context->viewport : nullptr;
+    const SharedPtr<MeshEditorWindow> window = windows.FindWindow(viewport);
+    if (!window || window->ViewTool() == nullptr || viewport->Commands() == nullptr) {
+        return Result<void>::Success();
+    }
+
+    bar.BeginSection(MeshPreviewTransformSection);
+    AppendEditorViewportGizmoModes(bar, *viewport->Commands());
     return Result<void>::Success();
 }
 
@@ -110,6 +133,19 @@ Result<void> FillLodSection(ui::ToolBarBuilder& bar, const MenuFillContext& fill
 Result<void> RegisterMeshPreviewToolBar(MenuRegistry& menus, const MenuOwnerToken& owner,
                                         const MeshEditorRegistration& windows) noexcept {
     const MeshEditorRegistration* finder = &windows;
+    if (auto added = menus.AddDynamicSection(
+            owner, EditorPreviewToolbarMenuName,
+            {.name = MeshPreviewTransformSection,
+             .insert = {.position = MenuInsertPosition::Before,
+                        .target = EditorPreviewToolbarViewSection}},
+            {.toolBar = ToolBarDynamicFill::CreateLambda(
+                 [finder](ui::ToolBarBuilder& bar, const MenuFillContext& fill) noexcept {
+                     return FillTransformSection(bar, fill, *finder);
+                 })});
+        !added) {
+        return added;
+    }
+
     return menus.AddDynamicSection(
         owner, EditorPreviewToolbarMenuName,
         {.name = MeshPreviewLodSection,

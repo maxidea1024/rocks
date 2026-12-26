@@ -69,6 +69,9 @@ internal static partial class MetaTests
                     ROCKS_PROPERTY() int32 removed;
                 #endif
                     int32 forgotten = 0, other{1};
+                    class Waker;
+                    struct ROCKS_SAMPLE_API Opaque;
+                    struct Opaque* held = nullptr;
                 };
 
                 ROCKS_ENUM(Flags)
@@ -104,8 +107,8 @@ internal static partial class MetaTests
             Verify.That(open.Static && open.HasBody && open.Parameters.Count == 2 && door.Functions[0].NameLine == 16 && door.Functions[0].Line == 15,
                 "function shape and lines");
             Verify.That(door.Accessors.Count == 1 && door.Accessors[0].Setter && door.Accessors[0].Field == "width", "accessor");
-            Verify.Equal("forgotten|other", string.Join("|", door.UnannotatedDataMembers.Select(member => member.Name)),
-                "unannotated non-static data members (constructors, using, static members and functions are not data)");
+            Verify.Equal("forgotten|other|held", string.Join("|", door.UnannotatedDataMembers.Select(member => member.Name)),
+                "unannotated non-static data members (constructors, using, static members, functions and nested declarations without a body are not data)");
             ParsedType mode = types[2];
             Verify.That(mode.Kind == ParsedTypeKind.Enum && mode.Keyword == "enum class" && string.Join(" ", mode.Underlying.Select(token => token.Text)) == "uint8",
                 "enum keyword and underlying");

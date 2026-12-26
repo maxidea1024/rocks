@@ -467,7 +467,8 @@ TEST(ToolElements_DockRestoreSkipsUnknownTabs) {
         CHECK(root.Find("second").Find("tabs").Size() == 2);
         CHECK(root.Find("second").Find("activeTab").GetString() == "C");
 
-        // 올라간 B·C 묶음의 parent는 가로 분할이다: 둘을 닫으면 분할이 접혀 A 묶음만 남는다.
+        // 올라간 B·C 묶음의 parent는 가로 분할이다: 둘을 닫으면 A 묶음만 보이고, 닫은 탭의 자리는
+        // 문서에 남는다(UiToolkit 33.19절 1).
         REQUIRE(manager.CloseTab("B"));
         REQUIRE(manager.CloseTab("C"));
         CHECK(manager.IsActive("A"));
@@ -478,7 +479,11 @@ TEST(ToolElements_DockRestoreSkipsUnknownTabs) {
             REQUIRE(
                 folded.Parse({reinterpret_cast<const char*>(collapsed.Data()), collapsed.Size()})
                     .Succeeded());
-            CHECK(folded.Root().Find("root").Find("type").GetString() == "stack");
+            const auto kept = folded.Root().Find("root");
+            REQUIRE(kept.Find("type").GetString() == "horizontal");
+            CHECK(kept.Find("first").Find("activeTab").GetString() == "A");
+            CHECK(kept.Find("second").Find("tabs").Size() == 0u &&
+                  kept.Find("second").Find("closed").Size() == 2u);
         }
 
         // 세로 분할의 양쪽이 다 비면 분할도 없어지고, 가로 분할의 남은 묶음이 root로 올라간다
@@ -502,8 +507,11 @@ TEST(ToolElements_DockRestoreSkipsUnknownTabs) {
             JsonDocument folded(allocator);
             REQUIRE(folded.Parse({reinterpret_cast<const char*>(single.Data()), single.Size()})
                         .Succeeded());
-            CHECK(folded.Root().Find("root").Find("type").GetString() == "stack");
-            CHECK(folded.Root().Find("root").Find("activeTab").GetString() == "C");
+            const auto kept = folded.Root().Find("root");
+            REQUIRE(kept.Find("type").GetString() == "horizontal");
+            CHECK(kept.Find("first").Find("tabs").Size() == 0u &&
+                  kept.Find("first").Find("closed").Size() == 2u);
+            CHECK(kept.Find("second").Find("activeTab").GetString() == "C");
         }
 
         // 손상된 ID가 로그 줄을 망치지 않는다: 64 byte에서 자르고 제어 문자는 '?'다.

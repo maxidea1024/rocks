@@ -105,6 +105,15 @@ TEST(MeshDetails_StaticCategoryAndRows) {
         CHECK(at == IndexNone || settings < at);
     }
 
+    // 단순 충돌은 Collision 범주의 필드 행이고 되돌리기가 없다(16.4절 13). 소켓은 탭에만 있다.
+    const auto primitives = details.view->FindField("StaticMesh/Collision/simpleCollision");
+    CHECK(primitives.IsValid());
+    ui::PropertyGridItem shapes;
+    REQUIRE(details.Source().Describe(primitives.Key(), shapes));
+    CHECK(shapes.displayName.text.SourcePattern() == "Primitives");
+    CHECK(!details.view->FindField("StaticMesh/Sockets/sockets").IsValid());
+    CHECK(details.RootIndex("Sockets") == IndexNone);
+
     CHECK(details.CategoryRows() == 5u);
     CHECK(details.RowKey("NoMaterials") == 0u);
     CHECK(details.HeaderShows(scene.allocator, "4 Material Slots"));
@@ -494,6 +503,20 @@ TEST(MeshDetails_UnreadableSourceKeepsRows) {
     REQUIRE(scene.commands.Undo(scene.Header(scene.boxDoc)).IsSuccess());
     CHECK(details.layout->CanDeleteSlot(1));
     CHECK(!details.layout->CanDeleteSlot(0));
+}
+
+// 막 더해 내용이 없는 LOD는 읽기 실패가 아니다: 쓰는 슬롯이 없을 뿐이라 Warning이 없고 지우기도
+// 켜져 있다.
+TEST(MeshDetails_NewLodWithoutContent) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Details details(scene, MeshEditorKind::Static, scene.boxDoc, scene.box);
+    REQUIRE(details.ready);
+    CHECK(details.layout->CanDeleteSlot(1));
+    WarningCapture logs;
+    REQUIRE(details.layout->AddSourceLod());
+    CHECK(logs.Take() == 0u);
+    CHECK(details.layout->CanDeleteSlot(1) && !details.layout->CanDeleteSlot(0));
 }
 
 // 이름이 맞지 않아 묶음 번호로 고른 섹션(1)과 이름으로 맞은 섹션(0)이 있는 메시에서 앞 슬롯을

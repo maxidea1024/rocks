@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
@@ -73,6 +74,8 @@ struct ScriptSessionReload {
     Span<const TypeId> revisedTypes{};
 };
 
+#if ROCKS_WITH_EDITOR_DATA
+
 // 편집 World 변경 묶음이다(Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.113절 rm-D2 —
 // ScriptSession::DrainEditChanges). pairs는 R3 재생성의 (옛 객체 from, 같은 정체의 새 객체
 // to)다(코어 ObjectReplacement — ReplaceReferences와 같은 형). ended는 짝 없이 끝난 객체다(의도한
@@ -92,6 +95,8 @@ struct ScriptEditChanges {
         return pairs.IsEmpty() && ended.IsEmpty() && revisedTypes.IsEmpty() && !incomplete;
     }
 };
+
+#endif
 
 // 내장 host 정의 엔진 함수 `World.SpawnActor(type: Class<Actor>, at: Transform): Result<Actor>`의
 // schema 함수 ID다(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.23절 b4-D2 — schema의 World 문맥
@@ -380,6 +385,7 @@ public:
         return lastReload_;
     }
 
+#if ROCKS_WITH_EDITOR_DATA
     // 지난 drain 뒤 이 session runtime에서 생긴 편집 변경을 한 묶음으로 돌려주고 비운다(32.113절
     // rm-D2): 아직 drain하지 않은 마지막 reload 적용의 재생성 쌍·끝난 객체·revision 바꾼 클래스와,
     // 그 뒤 NotifyFrameEnd 재시도가 revision을 바꾼 클래스(ScriptRuntime::RetriedTypes — 가져가며
@@ -392,6 +398,7 @@ public:
     //   const editor::ObjectRemapInput input{changes.pairs, changes.ended, changes.revisedTypes};
     //   if (changes.incomplete) { /* 기록부 RequestReset·선택 비우기 */ }
     ScriptEditChanges DrainEditChanges() noexcept;
+#endif
 
     // reload 적용 결과를 받을 관찰자다(EI6f 편집기 표시 — 적용·거부마다 한 번, ApplyPendingReload
     // 안에서). VM을 부르거나 session을 바꾸지 않아야 한다. null이면 알리지 않는다.
@@ -518,10 +525,12 @@ private:
     // 편집 World에서 drain하지 않은 reload 묶음을 다음 적용이 덮었는지다(32.118절 S1 — 다음 drain이
     // incomplete).
     bool editDropped_ = false;
+#if ROCKS_WITH_EDITOR_DATA
     // DrainEditChanges가 돌려준 묶음이다(rm-D2 — 다음 drain·reload 적용·EndWorld·Close까지).
     Array<ObjectReplacement> editPairs_;
     Array<ObjectHandle> editEnded_;
     Array<TypeId> editRevised_;
+#endif
     ReloadObserver reloadObserver_ = nullptr;
     void* reloadObserverContext_ = nullptr;
 };

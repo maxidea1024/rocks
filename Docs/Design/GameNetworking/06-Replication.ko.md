@@ -109,7 +109,7 @@ schema 내용:
 - 새 상태는 `NetSchema::InitializeState`가 채운다: 0, 항등 회전, +X 방향, 크기 1, 첫 열거자, 빈 문자열·컨테이너, 0이 범위에 없으면 가까운 끝. 한 번도 양자화하지 못한 필드를 실어도 받는 쪽이 위반으로 보지 않는다.
 - 상한을 넘은 `String`·`Text`·컨테이너는 자르지 않는다. 그 필드의 양자화가 `CapacityExceeded`로 실패하고 상태는 이전 값에 머문다(`net.quantize.rejected`, 개발 빌드 경고).
 - 범위를 벗어난 값을 권한 측이 쓰면 범위로 자르고 개발 빌드에서 경고한다(`net.quantize.clamped`). 수신 측은 범위 밖 bit 패턴을 위반으로 처리한다(2.8절).
-- **`Text`는 이력째 보낸다.** 푼 글자를 보내면 받는 쪽이 자기 언어로 다시 풀 수 없다. 내용은 리플렉션 codec이 쓰는 wire `Text`(18, `<Serialization/TextWire.h>`)와 같다: 잎 문구는 비어 있음·Invariant·Localized·코드 문구(키 + 원문), 조합 문구(Format·Integer)는 `WriteTextHistory`의 byte다(Localization 4.9절 "LZ7 구현 규칙").
+- **`Text`는 이력째 보낸다.** 푼 글자를 보내면 받는 쪽이 자기 언어로 다시 풀 수 없다. 내용은 리플렉션 codec이 쓰는 wire `Text`(18, `<Serialization/TextWire.h>`)와 같다: 잎 문구는 비어 있음·Invariant·Localized·코드 문구(키 + 원문), 조합 문구(Format·숫자·대소문자 이력)는 `WriteTextHistory`의 byte다(Localization 4.9절 "LZ7 구현 규칙").
   - 상한은 이력 전체의 byte 수다. 상한을 넘거나 쓰기가 Unsupported인 메타데이터 문구면 권한 측이 그 필드를 보내지 않고 개발 빌드에서 필드 이름과 함께 경고한다. 문구를 자르거나 푼 글자로 바꿔 보내지 않는다.
   - 수신 측은 상한을 먼저 보고 `CheckTextHistory`로 검사한 뒤 만든다. 문법 위반(CorruptData)과 한도 초과(CapacityExceeded)는 위반이다(2.8절).
   - 상대 빌드에 없는 코드 문구 키는 위반이 아니다. 함께 온 원문을 보인다. 이때 "빠진 키" 알림 기록을 쓰지 않는 읽기 `<Localization/ReceivedText.h>`를 쓴다(6.16절) — 상대가 지어낸 키로 기록 1,024개가 차면 진짜 빠진 키가 가려진다.

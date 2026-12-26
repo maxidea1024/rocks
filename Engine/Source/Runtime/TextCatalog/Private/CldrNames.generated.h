@@ -1,5 +1,5 @@
 // Generated file. Do not edit by hand: Rocks.ToolTests cldr-tables --root . --write
-// CLDR 49, generator version 1. SHA-256 of the sorted
+// CLDR 49, generator version 2. SHA-256 of the sorted
 // "cldr-localenames-full/main/<locale>/<file> <sha-256>" lines:
 //   fda86ddf47c7bf6393ada082362b2c0ad7c13577997331313a6a1dde9b31c30f
 #pragma once

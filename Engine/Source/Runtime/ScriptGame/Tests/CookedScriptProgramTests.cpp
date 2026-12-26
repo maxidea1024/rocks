@@ -260,7 +260,7 @@ TEST(ScriptGame_StartsFromTheCookedProgram) {
         Array<uint8> manifest(allocator);
         REQUIRE(WriteCookedManifest(allocator, disk.scene.manifest, manifest) &&
                 disk.WriteManifestBytes(manifest.View()));
-        test::config::ConfigFixture fixture(test::config::DevelopmentRules());
+        engine_assets_test::AssetConfigFixture fixture(test::config::DevelopmentRules());
         REQUIRE(RegisterScriptGameSettings(fixture.Context()) &&
                 engine_assets_test::PrepareSettings(fixture.Context(), disk.Root()));
         Engine engine(allocator);

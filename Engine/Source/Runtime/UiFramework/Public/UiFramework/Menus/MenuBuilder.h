@@ -40,9 +40,10 @@ public:
                     VectorImageKey icon = {}, const Text& labelOverride = {}) noexcept;
     void AddSeparator() noexcept;
     // 묶음을 시작한다. heading이 비어 있지 않으면(Text::IsEmpty) 묶음 제목을 둔다(앞 묶음과는
-    // 구분선으로 나눈다). 제목의 ASCII 글자는 대문자로 보인다(UE SHeadingBlock ToUpper — 레이블의
-    // TextTransformPolicy::ToUpper라 언어가 바뀌어도 유지된다). 제목과 구분선은 묶음의 첫 항목이
-    // 올 때 넣는다 — 항목 없이 끝난 묶음(예: 채울 것이 없는 동적 묶음)은 아무것도 남기지 않는다.
+    // 구분선으로 나눈다). 제목은 화면 언어의 규칙으로 대문자가 된다(UE SHeadingBlock ToUpper —
+    // 레이블의 TextTransformPolicy::ToUpper라 언어가 바뀌어도 유지된다). 제목과 구분선은 묶음의 첫
+    // 항목이 올 때 넣는다 — 항목 없이 끝난 묶음(예: 채울 것이 없는 동적 묶음)은 아무것도 남기지
+    // 않는다.
     void BeginSection(const Text& heading = Text()) noexcept;
     // 하위 메뉴 항목이다(UE FMenuBuilder::AddSubMenu). action은 행 모양만 정한다 — check·isChecked
     // (라디오·체크 표시)·canExecute(꺼짐)·icon·toolTip을 쓰고, execute는 쓰지 않는다(누르면 하위

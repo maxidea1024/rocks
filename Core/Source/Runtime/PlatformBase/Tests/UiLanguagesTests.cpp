@@ -1,6 +1,7 @@
 #include "../Private/Common/UiLanguageTags.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Platform/UiLanguages.h>
 #include <TestSupport/Test.h>
 #include <string.h>
@@ -46,6 +47,16 @@ TEST(UiLanguages_TrimsExtensions) {
     // 비면 뺀다.
     CHECK(TrimsTo("", ""));
     CHECK(TrimsTo(".UTF-8", ""));
+}
+
+TEST(UiLanguages_TrimsWindowsSortSuffix) {
+    for (const char* name : {"de-DE_phoneb", "de-DE"}) {
+        const usize length = platform::detail::TrimWindowsSortSuffix(name, strlen(name));
+        CHECK(length == strlen("de-DE"));
+    }
+
+    CHECK(platform::detail::TrimWindowsSortSuffix("", 0) == 0);
+    CHECK(platform::detail::TrimWindowsSortSuffix("_x", 2) == 0);
 }
 
 TEST(UiLanguages_SkipsLongAndExtraTags) {
@@ -122,6 +133,35 @@ TEST(UiLanguages_PlatformCall) {
     REQUIRE(RegisterPreferredUiLanguages(""));
     REQUIRE(GetPreferredUiLanguages(out));
     CHECK(out.count == 0);
+}
+
+// 지역 서식 언어도 같은 규칙이다. 항목은 많아야 하나다.
+TEST(UiLanguages_FormatLanguagePlatformCall) {
+    PreferredUiLanguages out;
+    const FileStatus read = GetPreferredFormatLanguage(out);
+    if (!IsAndroid) {
+        REQUIRE(read);
+        REQUIRE(out.count == 1);
+        CHECK(out.bytes[0] != 0);
+        CHECK(memchr(out.tags[0], '@', out.bytes[0]) == nullptr);
+        CHECK(RegisterPreferredFormatLanguage("de-DE").code == FileCode::Unsupported);
+        return;
+    }
+
+    if (!read) {
+        CHECK(read.code == FileCode::NotFound);
+        CHECK(out.count == 0);
+    }
+
+    CHECK(RegisterPreferredFormatLanguage(nullptr).code == FileCode::InvalidArgument);
+    // UI 언어 목록과 따로다.
+    REQUIRE(RegisterPreferredUiLanguages("ko-KR"));
+    REQUIRE(RegisterPreferredFormatLanguage("de-DE-u-nu-latn"));
+    REQUIRE(GetPreferredFormatLanguage(out));
+    REQUIRE(out.count == 1);
+    CHECK(TagIs(out, 0, "de-DE"));
+    REQUIRE(GetPreferredUiLanguages(out));
+    CHECK(TagIs(out, 0, "ko-KR"));
 }
 
 } // namespace ui_languages_tests_file

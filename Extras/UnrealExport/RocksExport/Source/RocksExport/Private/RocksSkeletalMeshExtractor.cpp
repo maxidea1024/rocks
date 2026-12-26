@@ -1,5 +1,6 @@
 #include "RocksSkeletalMeshExtractor.h"
 
+#include "Animation/AnimCurveMetadata.h"
 #include "Animation/MorphTarget.h"
 #include "ClothingAsset.h"
 #include "Engine/SkeletalMesh.h"
@@ -335,6 +336,8 @@ bool FRocksSkeletalMeshExtractor::Extract(USkeletalMesh& Mesh, FRocksBundleWrite
 	}
 
 	Data.EndArray();
+	Data.Key(TEXT("curves"));
+	FRocksSkeletonExtractor::WriteCurves(Mesh.GetAssetUserData<UAnimCurveMetaData>(), Data);
 	Data.EndObject();
 	OutBody.Data = Data.FinishFragment();
 
