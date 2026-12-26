@@ -18,10 +18,11 @@ namespace {
 constexpr usize MaxEntries = usize{2} * NetMaxLoadedLevels;
 // 레벨 메시지의 공통 앞부분이다: 종류, 월드, serial.
 constexpr usize LevelHeaderBytes = 6;
-// 조각의 앞부분이다: 종류, last, 이어진 번호의 수, 끝의 유무, 끝맺음.
+// 조각의 앞부분이다: 종류, last, 이어진 번호의 수, 끝의 유무, 모두 그대로인지, 끝맺음.
 constexpr usize PieceHeaderBits =
-    LevelHeaderBytes * NetBitsPerByte + 2 + NetLevelMemberCountBits + 1 + NetBitsPerByte;
-constexpr usize EndBits = 2; // 구성원마다 많아야 이만큼이다
+    LevelHeaderBytes * NetBitsPerByte + 2 + NetLevelMemberCountBits + 2 + NetBitsPerByte;
+constexpr usize MemberBits = 2; // 구성원마다 많아야 이만큼이다. 끝난 것에는 그대로인지가 없다
+constexpr usize MaxToldPlaces = 16;
 // 명단이 남았는데 이보다 작은 자리에는 넣지 않고 기다린다.
 constexpr usize MinPieceBytes = 1024;
 
@@ -85,7 +86,9 @@ void NetServerLevels::Compare(Peer& peer, const Entry& entry, const Level& level
         return;
     }
 
-    if (!IsSamePlace(entry, level)) {
+    // 같은 연결이 되풀이해 올려도 레벨마다 한 번만 알린다. 상대가 로그를 늘리지 못하게 수도 묶는다.
+    if (!IsSamePlace(entry, level) && !peer.toldPlaces.Contains(level.key) &&
+        peer.toldPlaces.Size() < MaxToldPlaces && peer.toldPlaces.TryPushBack(level.key)) {
         Log::Error(
             LogNetRepl,
             "Level {Name} was loaded by a connection at another place than here. Actors that "
@@ -112,7 +115,8 @@ NetFrameOutcome NetServerLevels::ReadReport(uint32 connection, Span<const uint8>
         return NetFrameOutcome::Rejected;
     }
 
-    if (epoch != (owner_->worldEpoch_ & NetWorldEpochMask)) {
+    // 내용이 다른 연결은 곧 닫힌다. 그사이 온 것은 견주지도 알리지도 않는다.
+    if (epoch != (owner_->worldEpoch_ & NetWorldEpochMask) || peer->mismatched) {
         return NetFrameOutcome::Accepted;
     }
 
@@ -135,6 +139,10 @@ NetFrameOutcome NetServerLevels::ReadReport(uint32 connection, Span<const uint8>
         if (const NetFrameOutcome outcome = ApplyItem(connection, *peer, item, stats);
             outcome != NetFrameOutcome::Accepted) {
             return outcome;
+        }
+
+        if (peer->mismatched) {
+            return NetFrameOutcome::Accepted;
         }
 
         ++peer->appliedItems;
@@ -428,13 +436,14 @@ bool NetServerLevels::SendPiece(uint32 connection, Peer& peer, Entry& entry, uin
     uint32 end = first;
     usize bits = PieceHeaderBits;
     bool anyEnded = false;
+    bool allUntouched = true;
     runs_.Clear();
     for (; end < count; ++end) {
         const uint32 index = level.members[end].index;
         const uint8 generation = owner_->slots_[index].generation;
         const bool follows = !runs_.IsEmpty() && runs_.Last().generation == generation &&
                              runs_.Last().first + runs_.Last().length == index;
-        const usize cost = EndBits + (follows ? 0 : NetLevelRunBits);
+        const usize cost = MemberBits + (follows ? 0 : NetLevelRunBits);
         if (bits + cost > bytes * NetBitsPerByte) {
             break;
         }
@@ -447,7 +456,9 @@ bool NetServerLevels::SendPiece(uint32 connection, Peer& peer, Entry& entry, uin
         }
 
         bits += cost;
-        anyEnded = anyEnded || level.members[end].end != NetMemberEnd::None;
+        const bool ended = level.members[end].end != NetMemberEnd::None;
+        anyEnded = anyEnded || ended;
+        allUntouched = allUntouched && (ended || owner_->slots_[index].untouched);
     }
 
     const bool last = end == count;
@@ -466,6 +477,14 @@ bool NetServerLevels::SendPiece(uint32 connection, Peer& peer, Entry& entry, uin
         writer.WriteBool(how != NetMemberEnd::None);
         if (how != NetMemberEnd::None) {
             writer.WriteBool(how == NetMemberEnd::Detached);
+        }
+    }
+
+    // 상대의 이 객체가 저장된 것과 다르면 상대가 스스로 바꾼 것이다(6.57절).
+    writer.WriteBool(allUntouched);
+    for (uint32 at = first; !allUntouched && at < end; ++at) {
+        if (level.members[at].end == NetMemberEnd::None) {
+            writer.WriteBool(owner_->slots_[level.members[at].index].untouched);
         }
     }
 

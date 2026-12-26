@@ -122,10 +122,6 @@ void NetWorldReceiver::Settle(NetStatBlock* stats, uint64 nowNs) noexcept {
         ReleaseMembers();
     }
 
-    if (untouched_) {
-        untouched_->Update(*replication_, nowNs);
-    }
-
     // 같은 frame의 ScriptInput부터 켜짐과 숨김이 맞아야 한다(6.22절).
     world_.FlushDeferredEditEffects();
 }
@@ -323,6 +319,10 @@ void NetWorldReceiver::Detach(NetObjectId, ObjectHandle root) noexcept {
 }
 
 void NetWorldReceiver::Release(ObjectHandle actor) noexcept {
+    if (untouched_) {
+        untouched_->Forget(actor); // 이제 이쪽이 바꿔도 된다
+    }
+
     // 놓으면 NetTransform도 없어진다. 자리를 받은 적이 없으면 속도도 없다.
     ReceivedState state;
     const Received* received = received_.Find(actor);

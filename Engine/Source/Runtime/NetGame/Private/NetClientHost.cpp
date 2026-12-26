@@ -483,7 +483,7 @@ void NetClientHost::WriteRosters() noexcept {
         Log::Error(LogNetGame,
                    "The content of this game differs from the server. {Skipped} saved objects were "
                    "skipped here because their type is unknown. Wrote the placed actors to "
-                   "{Path}. Compare it with the file of the server",
+                   "{Path}. If the log of the server names such a file too, compare the two",
                    CountSkippedObjects(*world_), path.View());
     } else {
         Log::Error(LogNetGame,

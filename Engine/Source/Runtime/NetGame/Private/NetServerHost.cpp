@@ -32,6 +32,9 @@
 namespace rocks::net {
 namespace {
 
+// 명단 파일은 레벨이 달라도 이만큼까지만 쓴다. 상대가 디스크를 채우지 못한다.
+constexpr usize MaxWrittenRosters = 16;
+
 // World의 고정 스텝에 맞는 tick rate다. 오류: 정수가 아니거나 범위 밖이면 InvalidArgument.
 Result<uint16> TickRateOf(const World& world) noexcept {
     const double rate = 1.0 / world.Clock().Policy().fixedStepSeconds;
@@ -151,7 +154,6 @@ Result<void> NetServerHost::TryOpenReplication(World& world) noexcept {
 void NetServerHost::EndWorld() noexcept {
     // 이어지는 Actor의 정리와 로그아웃은 복제하지 않는다. 접속자는 이 World를 떠난다.
     replication_.Reset();
-    writtenRosters_.Clear();
     for (Entry& entry : players_) {
         entry.link = 0;
     }
@@ -352,12 +354,14 @@ void NetServerHost::Replicate() noexcept {
 }
 
 void NetServerHost::WriteRoster(const Guid& key) noexcept {
+    // 그사이 내린 레벨이면 쓸 것이 없다. 다시 올린 뒤에 어긋나면 그때 쓴다.
+    const ObjectHandle level = replication_->FindReplicatedLevel(key);
     // 틀린 클라이언트가 거듭 들어와도 파일은 레벨마다 하나다. 적을 메모리가 없으면 쓰지 않는다.
-    if (writtenRosters_.Contains(key) || !writtenRosters_.TryPushBack(key)) {
+    if (level.IsNull() || writtenRosters_.Contains(key) ||
+        writtenRosters_.Size() >= MaxWrittenRosters || !writtenRosters_.TryPushBack(key)) {
         return;
     }
 
-    const ObjectHandle level = FindNetLevel(*world_, key);
     StringBuilder<> text(NetAllocator());
     String path(NetAllocator());
     auto written = DescribeNetRoster(*world_, level, {}, text);

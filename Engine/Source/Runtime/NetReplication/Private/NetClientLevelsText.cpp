@@ -6,10 +6,6 @@
 namespace rocks::net {
 
 Result<void> NetClientLevels::Describe(StringBuilderBase& out) const noexcept {
-    if (levels_.IsEmpty()) {
-        return out.TryAppend("no level with replicated actors is loaded\n");
-    }
-
     for (const UniquePtr<Level>& level : levels_) {
         AppendQuoted(out.Append("level "), level->name.View());
         out.AppendFormat(" {} (load {}): {} actors, ", level->key, level->serial,

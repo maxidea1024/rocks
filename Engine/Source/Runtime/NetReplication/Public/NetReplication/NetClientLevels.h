@@ -187,6 +187,7 @@ private:
     Array<UniquePtr<Level>> levels_; // serial 순서다
     Array<NetLevelRun> runs_;
     Array<NetMemberEnd> ends_;
+    Array<bool> asSaved_;
     Array<uint8> message_;
     uint32 lastSerial_ = 0;
     uint64 seenNs_ = 0;

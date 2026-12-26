@@ -132,16 +132,6 @@ Result<void> FindNetLevels(World& world, StringView text, Array<ObjectHandle>& l
     return found;
 }
 
-ObjectHandle FindNetLevel(World& world, const Guid& key) noexcept {
-    ObjectHandle found;
-    world.ForEachLevel([&](ObjectHandle level) noexcept {
-        if (world.GetLevelRosterState(level).kept && world.GetLevelNetKey(level) == key) {
-            found = level;
-        }
-    });
-    return found;
-}
-
 uint32 CountSkippedObjects(World& world) noexcept {
     uint32 count = 0;
     world.ForEachLevel([&](ObjectHandle level) noexcept {

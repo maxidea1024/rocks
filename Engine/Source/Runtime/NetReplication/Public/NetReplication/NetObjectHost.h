@@ -99,6 +99,9 @@ struct NetPlacedObject {
     uint32 level = 0; // NetClientLevels::TryAdd가 준 번호다
     uint32 member = NotInRoster;
     Guid entity{}; // member가 NotInRoster일 때만 있다
+    // 권한 쪽에서 저장된 그대로다. Bind에만 있다. 그런 객체가 이쪽에서 저장된 것과 다르면 이쪽의
+    // 게임 코드가 바꾼 것이고, 권한 쪽은 아무것도 보내지 않는다.
+    bool asSaved = false;
 };
 
 // 받는 쪽에서 복제 객체를 만들고 없앤다(Docs/Design/GameNetworking 6.17·6.19절). 게임에서는

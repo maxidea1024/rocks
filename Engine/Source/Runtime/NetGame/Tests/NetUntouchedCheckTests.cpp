@@ -17,8 +17,6 @@ using world_fixture::PlacedMount;
 
 namespace {
 
-constexpr uint64 OneSecondNs = 1'000'000'000;
-
 // 클라이언트의 LevelPlain이 깨어날 때 act를 한다.
 struct CheckedLink : LevelLink {
     explicit CheckedLink(PlacedHook::Act act, bool warns = true) noexcept
@@ -26,13 +24,6 @@ struct CheckedLink : LevelLink {
           hook(PlacedActor::Moment::Awake, saved.entities[LevelPlain], act) {
         hook.onServer = false;
         client.Open({.warnClientWrites = warns});
-    }
-
-    void RunFor(uint64 seconds) noexcept {
-        const uint64 until = client.nowNs + seconds * OneSecondNs;
-        while (client.nowNs < until) {
-            Settle(1);
-        }
     }
 
     GameLogCounter logs;
@@ -46,7 +37,7 @@ void ChangeScore(PlacedHook&, World& world, PlacedActor& actor) noexcept {
 
 } // namespace
 
-// 서버가 그대로라고 했다고 볼 만큼 기다린 뒤에 한 번 알린다.
+// 번호에 이을 때 한 번 알린다.
 TEST(NetUntouchedCheck_LocalChangesAreReported) {
     const PlacedHook::Act acts[] = {
         &ChangeScore,
@@ -79,9 +70,9 @@ TEST(NetUntouchedCheck_LocalChangesAreReported) {
     for (const PlacedHook::Act act : acts) {
         CheckedLink link(act);
         link.OpenBoth();
-        link.RunFor(4);
-        CHECK((link.hook.calls == 1 && link.IsJoined(LevelPlain) && IsQuiet(link.logs)));
-        link.RunFor(3);
+        CHECK((link.hook.calls == 1 && IsQuiet(link.logs)));
+        link.Settle(8);
+        CHECK(link.IsJoined(LevelPlain));
         const bool told = link.logs.warnings == 1 && link.logs.errors == 0 &&
                           link.logs.replicationWarnings == 0 && link.logs.replicationErrors == 0;
         if (!told) {
@@ -98,12 +89,12 @@ TEST(NetUntouchedCheck_LocalChangesAreReported) {
 TEST(NetUntouchedCheck_TheSameChangeIsReportedOnce) {
     CheckedLink link(&ChangeScore);
     link.OpenBoth();
-    link.RunFor(7);
+    link.Settle(8);
     REQUIRE(link.logs.warnings == 1);
     REQUIRE(link.Client().DestroyLevel(link.clientLevel));
     link.Settle(4);
     REQUIRE(!link.OpenClient().IsNull());
-    link.RunFor(7);
+    link.Settle(8);
     CHECK((link.hook.calls == 2 && link.IsJoined(LevelPlain)));
     CHECK((link.logs.warnings == 1 && link.logs.errors == 0));
 }
@@ -114,7 +105,7 @@ TEST(NetUntouchedCheck_OtherChangesAreNotReported) {
     {
         CheckedLink link([](PlacedHook&, World&, PlacedActor&) noexcept {});
         link.OpenBoth();
-        link.RunFor(7);
+        link.Settle(8);
         CHECK((link.hook.calls == 1 && IsQuiet(link.logs)));
     }
 
@@ -128,7 +119,7 @@ TEST(NetUntouchedCheck_OtherChangesAreNotReported) {
             MarkField(world, actor.Handle(), "score");
         });
         link.OpenBoth();
-        link.RunFor(7);
+        link.Settle(8);
         CHECK(IsQuiet(link.logs));
     }
 
@@ -138,27 +129,27 @@ TEST(NetUntouchedCheck_OtherChangesAreNotReported) {
             MoveComponent(world, actor.arm.Handle(), Vec3d(1.0, 0.0, 0.0));
         });
         link.OpenBoth();
-        link.RunFor(7);
+        link.Settle(8);
         CHECK(IsQuiet(link.logs));
     }
 
-    // 기다리는 동안 서버가 보냈다. 이쪽의 값은 서버의 것으로 바뀐다.
+    // 서버에서도 바뀌었다. 전체 상태가 오므로 이쪽의 값은 남지 않는다.
     {
         CheckedLink link(&ChangeScore);
-        link.OpenBoth();
-        link.RunFor(2);
+        REQUIRE(!link.OpenServer().IsNull());
         MoveActor(link.Server(), link.There(LevelPlain), Vec3d(9.0, 0.0, 0.0));
-        link.RunFor(7);
-        CHECK(IsQuiet(link.logs));
+        link.Settle();
+        REQUIRE(!link.OpenClient().IsNull());
+        link.Settle(8);
+        CHECK((link.IsJoined(LevelPlain) && IsQuiet(link.logs)));
     }
 
-    // 기다리는 동안 레벨을 내렸다.
+    // 번호를 받기 전에 레벨을 내렸다.
     {
         CheckedLink link(&ChangeScore);
         link.OpenBoth();
-        link.RunFor(2);
         REQUIRE(link.Client().DestroyLevel(link.clientLevel));
-        link.RunFor(7);
+        link.Settle(8);
         CHECK(IsQuiet(link.logs));
     }
 
@@ -166,7 +157,7 @@ TEST(NetUntouchedCheck_OtherChangesAreNotReported) {
     {
         CheckedLink link(&ChangeScore, false);
         link.OpenBoth();
-        link.RunFor(7);
+        link.Settle(8);
         CHECK((link.hook.calls == 1 && IsQuiet(link.logs)));
     }
 }
@@ -175,13 +166,28 @@ TEST(NetUntouchedCheck_OtherChangesAreNotReported) {
 TEST(NetUntouchedCheck_WaitsForTheNumbers) {
     CheckedLink link(&ChangeScore);
     REQUIRE(!link.OpenClient().IsNull());
-    link.RunFor(8);
+    link.Settle(8);
     CHECK((link.hook.calls == 1 && IsQuiet(link.logs)));
     REQUIRE(!link.OpenServer().IsNull());
-    link.RunFor(3);
-    CHECK((link.IsJoined(LevelPlain) && link.logs.warnings == 0));
-    link.RunFor(4);
-    CHECK((link.logs.warnings == 1 && link.logs.errors == 0));
+    link.Settle(8);
+    CHECK((link.IsJoined(LevelPlain) && link.logs.warnings == 1 && link.logs.errors == 0));
+}
+
+// 여럿이 함께 바뀌었으면 모두 알린다. 하나를 고치고 다시 돌려야 다음 것을 아는 일이 없다.
+TEST(NetUntouchedCheck_EveryChangeIsReported) {
+    CheckedLink link([](PlacedHook& self, World& world, PlacedActor& actor) noexcept {
+        ChangeScore(self, world, actor);
+        CHECK(world.With<PlacedMount>(actor.mount.Handle(),
+                                      [](PlacedMount& mount) noexcept { mount.charge = 5; }));
+        MarkField(world, actor.mount.Handle(), "charge");
+        MoveComponent(world, actor.mount.Handle(), Vec3d(1.0, 0.0, 0.0));
+        CHECK(world.With<SceneComponent>(actor.mount.Handle(), [](SceneComponent& mount) noexcept {
+            mount.SetVisibility(false);
+        }));
+    });
+    link.OpenBoth();
+    link.Settle(8);
+    CHECK((link.IsJoined(LevelPlain) && link.logs.warnings == 4 && link.logs.errors == 0));
 }
 
 // 담거나 견줄 메모리가 없으면 그 Actor를 보지 않을 뿐이고, 복제는 이어진다.
@@ -197,7 +203,7 @@ TEST(NetUntouchedCheck_AllocationFailuresOnlySkip) {
         failed = link.server.failing.Attempts() >= attempt;
         link.server.failing.DisableFailure();
         REQUIRE(!level.IsNull());
-        link.RunFor(7);
+        link.Settle(8);
         CHECK(link.logs.warnings <= 1);
         told += link.logs.warnings;
         CHECK((link.Follows(LevelPlain) && link.Follows(LevelScored)));

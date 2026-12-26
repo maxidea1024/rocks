@@ -99,7 +99,8 @@ private:
     Result<void> LoginPlayer(NetSessionPlayer& player) noexcept;
     // World의 바뀐 상태를 읽어 보낼 수 있게 한다.
     void Replicate() noexcept;
-    // 상대의 것과 다른 레벨의 명단을 파일로 남긴다(6.57절). World마다 레벨 하나에 한 번이다.
+    // 상대의 것과 다른 레벨의 명단을 파일로 남긴다(6.57절). 서버가 도는 동안 레벨 하나에 한 번,
+    // 모두 MaxWrittenRosters개까지다.
     void WriteRoster(const Guid& key) noexcept;
     // 복제에 그 사람의 PlayerController와 Pawn을 알린다.
     void SyncPlayer(const Entry& entry) noexcept;

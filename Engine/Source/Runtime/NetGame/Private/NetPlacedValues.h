@@ -59,9 +59,11 @@ public:
                              const NetComponentWriter& components,
                              NetObjectId object) const noexcept;
 
-    // 받는 쪽이 쓴다. 담은 뒤에 이쪽에서 달라진 첫 자리다. 메모리가 없어 견주지 못한 것과 이미
-    // 없어진 것은 달라진 것으로 치지 않는다.
-    NetPlacedChange FindLocalChange(World& world, NetReplicatedTypes& types) const noexcept;
+    // 받는 쪽이 쓴다. 담은 뒤에 이쪽에서 달라진 것마다 visit을 한 번 부른다. 메모리가 없어 견주지
+    // 못한 것과 이미 없어진 것은 달라진 것으로 치지 않는다.
+    void VisitLocalChanges(World& world, NetReplicatedTypes& types,
+                           void (*visit)(void* user, const NetPlacedChange& change) noexcept,
+                           void* user) const noexcept;
 
 private:
     struct KeptComponent {

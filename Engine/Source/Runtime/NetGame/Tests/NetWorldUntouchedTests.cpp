@@ -221,7 +221,8 @@ TEST(NetWorldUntouched_ChangesInOnAwakeAreSent) {
                  actor.mount.Handle(),
                  [](SceneComponent& mount) noexcept { mount.SetHiddenInGame(true); }));
          }},
-        {NetTouch::Component,
+        // 자기 필드로 가는 component의 켜짐은 필드로 간다.
+        {NetTouch::Value,
          [](PlacedHook&, World& world, PlacedActor& actor) noexcept {
              CHECK(world.With<Component>(actor.mount.Handle(), [](Component& mount) noexcept {
                  return mount.SetEnabled(false);
@@ -235,12 +236,22 @@ TEST(NetWorldUntouched_ChangesInOnAwakeAreSent) {
          [](PlacedHook&, World& world, PlacedActor& actor) noexcept {
              CHECK(world.DestroyComponent(actor.mount.Handle()));
          }},
+        // 자기 필드가 있는 것은 표지와 상관없이 간다. 표지만 달라져도 견줄 것이 달라진 것으로 본다.
         {NetTouch::Component,
          [](PlacedHook&, World& world, PlacedActor& actor) noexcept {
-             FlagComponent(world, actor.mount.Handle(), false);
+             FlagComponent(world, actor.mount.Handle());
          }},
         {NetTouch::Place,
          [](PlacedHook&, World& world, PlacedActor& actor) noexcept {
+             CHECK(world.With<SceneComponent>(actor.mount.Handle(),
+                                              [](SceneComponent& mount) noexcept {
+                                                  return mount.SetReplicateTransform(false);
+                                              }));
+         }},
+        // 끄기 앞에 옮긴 자리는 한 번 간다.
+        {NetTouch::Place,
+         [](PlacedHook&, World& world, PlacedActor& actor) noexcept {
+             MoveComponent(world, actor.mount.Handle(), Vec3d(1.0, 0.0, 0.0));
              CHECK(world.With<SceneComponent>(actor.mount.Handle(),
                                               [](SceneComponent& mount) noexcept {
                                                   return mount.SetReplicateTransform(false);
@@ -266,6 +277,24 @@ TEST(NetWorldUntouched_ChangesInOnAwakeAreSent) {
         CHECK((link.HasArrived(LevelPlain) || number == 8));
         ++number;
     }
+}
+
+// 표지로만 복제하던 component의 표지를 껐다. 그것이 빠진 상태가 가고, 받는 쪽은 그것을 놓는다.
+TEST(NetWorldUntouched_UnflaggedComponentsAreReleased) {
+    UntouchedLink link;
+    PlacedHook hook(PlacedActor::Moment::Awake, link.saved.entities[LevelFlagged],
+                    [](PlacedHook&, World& world, PlacedActor& actor) noexcept {
+                        FlagComponent(world, actor.arm.Handle(), false);
+                    });
+    link.OpenBoth();
+    const ObjectHandle arm = ArmOf(link.Client(), link.Here(LevelFlagged));
+    CHECK(link.Client().IsComponentReceived(arm));
+    link.Settle(4);
+    CHECK((hook.calls == 1 && link.TouchOf(LevelFlagged) == NetTouch::Structure));
+    CHECK(!link.Client().IsComponentReceived(arm));
+    auto held = link.Client().With<SceneComponent>(
+        arm, [](SceneComponent& scene) noexcept { return scene.IsMovedByServer(); });
+    CHECK((held && !held.Value()));
 }
 
 // 견주는 값에 없는 것이 바뀌었으면 보내지 않는다.

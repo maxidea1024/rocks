@@ -317,7 +317,8 @@ TEST(NetWorldLevel_TheSameLevelTwiceIsRefused) {
     CHECK(!link.server.Has(refused));
     StringBuilder<128> why(link.server.allocator);
     link.server.replication->WhyNotReplicated(refused, why);
-    CHECK(why.View() == StringView("its level is not replicated (see the log)"));
+    CHECK(why.View() == StringView("its level is not replicated: another copy of it is loaded, or "
+                                   "it cannot be registered (see the log)"));
     REQUIRE(link.Server().DestroyActor(refused));
     link.Settle();
     REQUIRE((link.Server().DestroyLevel(there) && link.Client().DestroyLevel(here)));

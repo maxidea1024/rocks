@@ -164,8 +164,8 @@ Result<void> World::RecordPlacedNetPart(Array<PlacedNetPart>& parts, PlacedNetAc
         return Result<void>::Success();
     }
 
-    if (part.replicated && !root) {
-        // SceneComponent가 아니면 배치가 없다.
+    if (!root) {
+        // 자기 필드만 있는 것도 배치를 보낸다. SceneComponent가 아니면 배치가 없다.
         (void)With<SceneComponent>(component, [&](SceneComponent& value) noexcept {
             part.replicateTransform = value.replicateTransform_;
         });

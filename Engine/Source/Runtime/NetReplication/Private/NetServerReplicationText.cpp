@@ -80,8 +80,13 @@ void NetServerReplication::NoteWhyUnknown(const Slot& slot, uint32 connection,
                                           NetTextNotes& notes) const noexcept {
     notes.AddIf(slot.state != SlotState::Live, "the object has ended");
     if (slot.level != 0 && slot.state == SlotState::Live) {
-        notes.Next().Append("its level is not open there: ");
-        notes.Append(levels_->LinkTextOf(connection, slot.level));
+        if (levels_->IsOpen(connection, slot.level)) {
+            // 껐다가 다시 켠 것은 앞 번호의 끝이 도착한 뒤에 새 번호를 보낸다.
+            notes.Next().Append("its number has not been sent there yet");
+        } else {
+            notes.Next().Append("its level is not open there: ");
+            notes.Append(levels_->LinkTextOf(connection, slot.level));
+        }
     }
 
     notes.AddIf(slot.filter == NetObjectFilter::OwnerOnly && slot.owner != connection,

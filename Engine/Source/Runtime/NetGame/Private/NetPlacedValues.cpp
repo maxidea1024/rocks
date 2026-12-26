@@ -178,27 +178,38 @@ NetPlacedJudgement NetPlacedValues::Judge(World& world, NetReplicatedTypes& type
     return NetPlacedJudgement{};
 }
 
-NetPlacedChange NetPlacedValues::FindLocalChange(World& world,
-                                                 NetReplicatedTypes& types) const noexcept {
+void NetPlacedValues::VisitLocalChanges(World& world, NetReplicatedTypes& types,
+                                        void (*visit)(void* user,
+                                                      const NetPlacedChange& change) noexcept,
+                                        void* user) const noexcept {
     for (const NetKeptValues& kept : fields_) {
-        NetKeptValues::Change change =
-            kept.FindChange(world.Objects(), world.Access(), types.Schemas());
-        // 다른 셀이 이쪽에 늦게 올라와 World가 채운 참조는 이쪽이 바꾼 값이 아니다.
-        while (
-            change.found && !change.outOfMemory && change.field != NetKeptValues::AnyField &&
-            world.IsFilledByEntityLink(
-                kept.Object(), kept.SourceField(world.Objects(), world.Access(), change.field))) {
-            change = kept.FindChange(world.Objects(), world.Access(), types.Schemas(), nullptr,
-                                     change.field + 1);
-        }
+        for (uint32 first = 0;;) {
+            const NetKeptValues::Change change =
+                kept.FindChange(world.Objects(), world.Access(), types.Schemas(), nullptr, first);
+            // 필드를 모르면 객체가 없어졌거나 타입을 다시 등록한 것이다.
+            if (!change.found || change.field == NetKeptValues::AnyField) {
+                break;
+            }
 
-        // 필드를 모르면 객체가 없어졌거나 타입을 다시 등록한 것이다.
-        if (change.found && !change.outOfMemory && change.field != NetKeptValues::AnyField) {
-            return NetPlacedChange{.touch = NetTouch::Value,
-                                   .object = kept.Object(),
-                                   .field = change.field,
-                                   .fieldName = kept.FieldName(change.field)};
+            // 다른 셀이 이쪽에 늦게 올라와 World가 채운 참조는 이쪽이 바꾼 값이 아니다.
+            if (!change.outOfMemory &&
+                !world.IsFilledByEntityLink(
+                    kept.Object(),
+                    kept.SourceField(world.Objects(), world.Access(), change.field))) {
+                visit(user, NetPlacedChange{.touch = NetTouch::Value,
+                                            .object = kept.Object(),
+                                            .field = change.field,
+                                            .fieldName = kept.FieldName(change.field)});
+            }
+
+            first = change.field + 1;
         }
+    }
+
+    const auto root =
+        world.With<Actor>(actor_, [](Actor& value) noexcept { return value.RootComponent(); });
+    if (root && root.Value() != root_ && follows_) {
+        visit(user, NetPlacedChange{.touch = NetTouch::Place, .object = actor_});
     }
 
     for (const KeptComponent& kept : components_) {
@@ -209,23 +220,35 @@ NetPlacedChange NetPlacedValues::FindLocalChange(World& world,
 
         const NetComponentValues& values = now.Value();
         const bool sent = kept.replicated || kept.ownFields;
-        if (sent && values.shown != kept.values.shown) {
-            return NetPlacedChange{.touch = NetTouch::Component, .object = kept.component};
+        NetComponentShown shown = values.shown;
+        if (kept.ownFields) {
+            shown.enabled = kept.values.shown.enabled; // 자기 필드로 이미 견주었다
+        }
+
+        if (sent && shown != kept.values.shown) {
+            visit(user, NetPlacedChange{.touch = NetTouch::Component, .object = kept.component});
         }
 
         // 자리를 복제하지 않는 것은 이쪽이 움직여도 된다.
         const bool placed = kept.component == root_ ? follows_ : sent && kept.values.follows;
-        const bool same = values.parent == kept.values.parent &&
+        if (!kept.values.scene || !placed) {
+            continue;
+        }
+
+        const auto sameSocket =
+            world.With<SceneComponent>(kept.component, [&](SceneComponent& scene) noexcept {
+                return scene.AttachSocketName() == kept.socket.View();
+            });
+        const bool same = (!sameSocket || sameSocket.Value()) &&
+                          values.parent == kept.values.parent &&
                           values.absolute == kept.values.absolute &&
                           values.attached.translation == kept.values.attached.translation &&
                           values.attached.rotation == kept.values.attached.rotation &&
                           values.attached.scale == kept.values.attached.scale;
-        if (kept.values.scene && placed && !same) {
-            return NetPlacedChange{.touch = NetTouch::Place, .object = kept.component};
+        if (!same) {
+            visit(user, NetPlacedChange{.touch = NetTouch::Place, .object = kept.component});
         }
     }
-
-    return NetPlacedChange{};
 }
 
 NetTouch NetPlacedValues::JudgeActor(World& world, ObjectHandle transform) const noexcept {

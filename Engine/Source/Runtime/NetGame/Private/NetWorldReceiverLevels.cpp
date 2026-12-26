@@ -146,6 +146,12 @@ Result<void> NetWorldReceiver::DescribeLevels(StringBuilderBase& out) const noex
         return written;
     }
 
+    if (rescanLevels_) {
+        out.Append("some levels could not be read yet, for lack of memory\n");
+    } else if (levels_.IsEmpty()) {
+        out.Append("no level with replicated actors is loaded\n");
+    }
+
     for (const ReceivedLevel& entry : levels_) {
         if (entry.serial == 0) {
             (void)world_.With<Level>(entry.level, [&](Level& level) noexcept {
@@ -359,7 +365,7 @@ Result<void> NetWorldReceiver::Bind(NetObjectId id, const NetPlacedObject& place
     }
 
     if (untouched_) {
-        untouched_->NoteBound(actor, id);
+        untouched_->OnBound(actor, placed.asSaved);
     }
 
     parts[0] = actor;

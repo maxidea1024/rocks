@@ -394,7 +394,7 @@ TEST(PlacedNetActors_ClientRegenerationStaysHeld) {
         CHECK(world->IsActorHeldByServer(actor));
         CHECK(world->GetPlacedIndex(arm) == ArmIndex);
         CHECK(world->IsComponentReceived(arm) && MovedByServer(*world, arm));
-        CHECK(world->IsComponentReceived(now.mount) && !MovedByServer(*world, now.mount));
+        CHECK(world->IsComponentReceived(now.mount) && MovedByServer(*world, now.mount));
         CHECK(!world->IsComponentReceived(now.base) && !MovedByServer(*world, now.base));
         const PlacedNetActor* place =
             world->FindPlacedNetActor(level, scene.entities[MemberFlagged]);

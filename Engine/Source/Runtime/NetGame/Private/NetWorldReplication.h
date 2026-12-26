@@ -80,6 +80,9 @@ public:
     Result<void> DescribeLevels(const NetObjectTextOptions& options,
                                 StringBuilderBase& out) const noexcept;
 
+    // 번호를 보내고 있는 레벨이다. 같은 레벨을 둘 올렸으면 이어진 쪽이다. 없으면 null이다.
+    ObjectHandle FindReplicatedLevel(const Guid& key) const noexcept;
+
     // 레벨의 번호와 큰 레코드다. 레벨이 먼저다.
     void SendMessages(uint32 connection, NetMessageSender& sender) noexcept;
     bool WriteState(uint32 connection, NetPacketWriter& packet) noexcept;

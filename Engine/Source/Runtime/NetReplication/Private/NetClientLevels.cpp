@@ -28,7 +28,7 @@ Result<void> Corrupt(NetBitReader& reader) noexcept {
 
 NetClientLevels::NetClientLevels(NetClientReplication& owner) noexcept
     : owner_(&owner), levels_(NetAllocator()), runs_(NetAllocator()), ends_(NetAllocator()),
-      message_(NetAllocator()) {
+      asSaved_(NetAllocator()), message_(NetAllocator()) {
 }
 
 NetClientLevels::~NetClientLevels() = default;
@@ -441,6 +441,15 @@ Result<void> NetClientLevels::ReadRoster(Level& level, NetBitReader& reader, boo
         }
     }
 
+    if (auto sized = asSaved_.TryResize(count); !sized) {
+        return sized;
+    }
+
+    const bool allSaved = reader.ReadBool();
+    for (usize at = 0; at < count; ++at) {
+        asSaved_[at] = ends_[at] == NetMemberEnd::None && (allSaved || reader.ReadBool());
+    }
+
     if (!FinishLevelMessage(reader) || count == 0 || last != (count == left)) {
         return Corrupt(reader);
     }
@@ -470,11 +479,12 @@ Result<void> NetClientLevels::ReadRoster(Level& level, NetBitReader& reader, boo
         const uint32 member = level.nextMember + at;
         const uint32 first = level.firstSchema[member];
         const uint32 end = level.firstSchema[member + 1];
-        bound = TryBind(
-            level,
-            Binding{.id = id,
-                    .placed = NetPlacedObject{.level = level.serial, .member = member},
-                    .schemas = Span<const uint32>(level.schemas.Data() + first, end - first)});
+        bound = TryBind(level, Binding{.id = id,
+                                       .placed = NetPlacedObject{.level = level.serial,
+                                                                 .member = member,
+                                                                 .asSaved = asSaved_[at]},
+                                       .schemas = Span<const uint32>(level.schemas.Data() + first,
+                                                                     end - first)});
         failedAt = bound ? failedAt : at;
         return static_cast<bool>(bound);
     });

@@ -53,7 +53,8 @@ TEST(PlacedNetActors_ListsReplicatedActorsInIdOrder) {
     CHECK(mount.component == PartsOf(*world, plain).mount);
     CHECK(mount.type == ObjectTypeIdOf<PlacedMount>());
     CHECK(mount.placedIndex == MountIndex);
-    CHECK(mount.ownFields && !mount.replicated && !mount.replicateTransform);
+    // 표지가 없어도 자기 필드가 있으면 배치까지 보낸다.
+    CHECK(mount.ownFields && !mount.replicated && mount.replicateTransform);
     const PlacedNetPart& arm = parts[second->firstPart];
     CHECK(arm.component == PartsOf(*world, flagged).arm);
     CHECK(arm.placedIndex == ArmIndex);
@@ -168,7 +169,7 @@ TEST(PlacedNetActors_ClientListsTheSameAndHoldsThem) {
             const PlacedParts parts = PartsOf(*client, actor);
             CHECK(MovedByServer(*client, parts.base) == ours[index].replicateTransform);
             CHECK(MovedByServer(*client, parts.arm) != ours[index].replicateTransform);
-            CHECK(!MovedByServer(*client, parts.mount));
+            CHECK(MovedByServer(*client, parts.mount));
         }
 
         // 셋이 등록과 깨기를 한 번씩 알렸다. 첫 hook부터 명단의 것은 서버가 정한다. 복제 필드가

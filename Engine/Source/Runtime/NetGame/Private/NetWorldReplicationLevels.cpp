@@ -198,6 +198,12 @@ Result<void> NetWorldReplication::DescribeLevels(const NetObjectTextOptions& opt
         return written;
     }
 
+    if (rescanLevels_) {
+        out.Append("some levels have not been read yet\n");
+    } else if (levels_.IsEmpty()) {
+        out.Append("no level with replicated actors is loaded\n");
+    }
+
     // 위에는 등록한 레벨만 있다.
     for (const PlacedLevel& entry : levels_) {
         if (!entry.refused && !entry.id.IsNull()) {
@@ -213,6 +219,16 @@ Result<void> NetWorldReplication::DescribeLevels(const NetObjectTextOptions& opt
     }
 
     return out.Status();
+}
+
+ObjectHandle NetWorldReplication::FindReplicatedLevel(const Guid& key) const noexcept {
+    for (const PlacedLevel& entry : levels_) {
+        if (!entry.refused && !entry.id.IsNull() && world_.GetLevelNetKey(entry.level) == key) {
+            return entry.level;
+        }
+    }
+
+    return ObjectHandle{};
 }
 
 void NetWorldReplication::SyncLevel(ObjectHandle level) noexcept {

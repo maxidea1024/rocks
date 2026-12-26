@@ -35,9 +35,6 @@ ROCKS_NETGAME_API Result<void> DescribeNetRosters(World& world, StringBuilderBas
 // 않는다. 오류: OutOfMemory.
 Result<void> FindNetLevels(World& world, StringView text, Array<ObjectHandle>& levels) noexcept;
 
-// key가 같은 레벨이다. 없으면 null이다.
-ObjectHandle FindNetLevel(World& world, const Guid& key) noexcept;
-
 // 표시 이름이다. 없거나 빌릴 수 없으면 비어 있다. 오류: OutOfMemory.
 Result<void> ReadActorLabel(World& world, ObjectHandle actor, String& label) noexcept;
 

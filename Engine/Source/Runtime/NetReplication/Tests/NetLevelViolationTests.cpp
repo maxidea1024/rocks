@@ -43,7 +43,8 @@ Made MakeRoster(uint32 serial, std::initializer_list<NetLevelRun> runs, bool las
         writer.WriteBool(false);
         writer.WriteBool(last);
         WriteLevelRuns(writer, Span<const NetLevelRun>(runs.begin(), runs.size()));
-        writer.WriteBool(false);
+        writer.WriteBool(false); // 끝난 것이 없다
+        writer.WriteBool(true);  // 모두 저장된 그대로다
     });
 }
 

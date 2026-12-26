@@ -44,77 +44,55 @@ Result<void> NetServerLevels::Describe(const NetObjectTextOptions& options,
     const auto isAsked = [&](uint32 connection) noexcept {
         return options.connection == 0 || options.connection == connection;
     };
-    bool any = false;
     for (usize at = 0; at < levels_.Size() && !out.HasFailed(); ++at) {
         const Level* level = levels_[at].Get();
         if (level == nullptr) {
             continue;
         }
 
-        any = true;
         AppendQuoted(out.Append("level "), level->name.View());
         if (level->removed) {
             out.AppendFormat(" {}: removed; {} connections have not confirmed it\n", level->key,
                              level->holders);
-            continue;
+        } else {
+            DescribeLevel(*level, out);
         }
 
-        uint32 untouched = 0;
-        uint32 ended = 0;
-        for (const Member& member : level->members) {
-            untouched += member.registered && owner_->slots_[member.index].untouched ? 1u : 0u;
-            ended += member.end != NetMemberEnd::None ? 1u : 0u;
-        }
-
-        out.AppendFormat(" {}: {} actors, {} as placed, {} ended, {} changed after loading",
-                         level->key, level->members.Size(), untouched, ended, level->lates.Size());
-        {
-            NetTextNotes notes(out);
-            notes.AddIf(level->persistent, "main level");
-            notes.AddIf(!level->published, "still being registered");
-            if (level->skippedObjects != 0) {
-                notes.Next().AppendFormat("{} saved objects of unknown types were skipped",
-                                          level->skippedObjects);
-            }
-        }
-
-        out.Append("\n");
-        // 대부분은 열려 있다. 열리지 않은 것만 하나씩 적는다.
+        // 대부분은 열려 있다. 연결을 고르지 않았으면 열리지 않은 것만 하나씩 적는다.
         uint32 open = 0;
         for (uint32 number = 1; number <= peers_.Size(); ++number) {
-            Peer* peer = isAsked(number) ? PeerOf(number) : nullptr;
+            const Peer* peer = isAsked(number) ? PeerOf(number) : nullptr;
             if (peer == nullptr) {
                 continue;
             }
 
-            const uint32* serial = peer->byKey.Find(level->key);
-            const Entry* latest = serial != nullptr ? FindEntry(*peer, *serial) : nullptr;
-            const Entry* earlier = OpenEntry(*peer, static_cast<uint32>(at + 1));
-            const bool isOpen = latest != nullptr && latest->link == NetLevelLink::Open;
-            open += isOpen ? 1u : 0u;
-            if (latest != nullptr && (!isOpen || options.connection != 0)) {
-                AppendEntry(out, shown(number), *latest);
-                out.Append("\n");
+            bool any = false;
+            for (const Entry& entry : peer->entries) {
+                // 내렸다 다시 올린 연결에는 닫는 중인 것이 함께 있다. 번호를 보낸 적이 없는 것은
+                // key로 가린다.
+                const bool same = entry.level != 0 ? entry.level == at + 1
+                                                   : !level->removed && entry.key == level->key;
+                if (!same || entry.finished) {
+                    continue;
+                }
+
+                any = true;
+                const bool isOpen = entry.link == NetLevelLink::Open;
+                open += isOpen ? 1u : 0u;
+                if (!isOpen || options.connection != 0) {
+                    AppendEntry(out, shown(number), entry);
+                    out.Append("\n");
+                }
             }
 
-            // 내렸다 다시 올린 연결에는 닫는 중인 것이 함께 있다.
-            if (earlier != nullptr && earlier != latest) {
-                AppendEntry(out, shown(number), *earlier);
-                out.Append("\n");
-            }
-
-            if (latest == nullptr && earlier == nullptr) {
+            if (!any && !level->removed) {
                 out.AppendFormat("  conn {}: not loaded there\n", shown(number));
             }
         }
 
-        if (options.connection == 0) {
+        if (options.connection == 0 && !level->removed) {
             out.AppendFormat("  open on {} connections\n", open);
         }
-    }
-
-    if (!any) {
-        out.Append("no level with replicated actors is loaded\n");
     }
 
     // 이쪽에 없는 레벨을 올린 연결이다.
@@ -125,7 +103,7 @@ Result<void> NetServerLevels::Describe(const NetObjectTextOptions& options,
         }
 
         for (const Entry& entry : peer->entries) {
-            if (!entry.finished && !entry.unloaded && !byKey_.Contains(entry.key)) {
+            if (!entry.finished && entry.level == 0 && !byKey_.Contains(entry.key)) {
                 AppendEntry(out, shown(number), entry);
                 out.AppendFormat(": level {} with {} actors is not loaded here\n", entry.key,
                                  entry.memberCount);
@@ -139,6 +117,29 @@ Result<void> NetServerLevels::Describe(const NetObjectTextOptions& options,
     }
 
     return out.Status();
+}
+
+void NetServerLevels::DescribeLevel(const Level& level, StringBuilderBase& out) const noexcept {
+    uint32 untouched = 0;
+    uint32 ended = 0;
+    for (const Member& member : level.members) {
+        untouched += member.registered && owner_->slots_[member.index].untouched ? 1u : 0u;
+        ended += member.end != NetMemberEnd::None ? 1u : 0u;
+    }
+
+    out.AppendFormat(" {}: {} actors, {} as placed, {} ended, {} changed after loading", level.key,
+                     level.members.Size(), untouched, ended, level.lates.Size());
+    {
+        NetTextNotes notes(out);
+        notes.AddIf(level.persistent, "main level");
+        notes.AddIf(!level.published, "still being registered");
+        if (level.skippedObjects != 0) {
+            notes.Next().AppendFormat("{} saved objects of unknown types were skipped",
+                                      level.skippedObjects);
+        }
+    }
+
+    out.Append("\n");
 }
 
 void NetServerLevels::DescribeMember(uint32 index, StringBuilderBase& out) const noexcept {
@@ -171,6 +172,10 @@ void NetServerLevels::DescribeMember(uint32 index, StringBuilderBase& out) const
     }
 
     out.Append("\n");
+}
+
+bool NetServerLevels::IsOpen(uint32 connection, uint32 level) const noexcept {
+    return LinkOf(connection, levels_[level - 1]->key) == NetLevelLink::Open;
 }
 
 StringView NetServerLevels::LinkTextOf(uint32 connection, uint32 level) const noexcept {

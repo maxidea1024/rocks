@@ -277,7 +277,8 @@ private:
 
     struct Peer {
         explicit Peer(Allocator& allocator) noexcept
-            : entries(allocator), serialOf(allocator), byKey(allocator), sent(allocator) {
+            : entries(allocator), serialOf(allocator), byKey(allocator), sent(allocator),
+              toldPlaces(allocator) {
         }
 
         Array<Entry> entries; // serial 순서다. 끝난 것이 섞여 있다
@@ -287,6 +288,8 @@ private:
         // 상대가 올려 둔 레벨의 serial이다.
         HashMap<Guid, uint32> byKey;
         Array<SentMessage> sent;
+        // 다른 자리에 올렸다고 알린 레벨이다.
+        Array<Guid> toldPlaces;
         NetLevelMismatch mismatch{};
         uint32 lastSerial = 0;
         // Retry로 멈춘 보고에서 이미 반영한 항목의 수다.
@@ -325,8 +328,10 @@ private:
     void SetLink(Entry& entry, NetLevelLink link) noexcept;
     // 글로 쓴다(NetServerLevelsText.cpp).
     void AppendEntry(StringBuilderBase& out, uint32 shown, const Entry& entry) const noexcept;
+    void DescribeLevel(const Level& level, StringBuilderBase& out) const noexcept;
     // 레벨에 놓인 것이면 그 레벨과 자리, 보내는 까닭을 적는다(net.object).
     void DescribeMember(uint32 index, StringBuilderBase& out) const noexcept;
+    bool IsOpen(uint32 connection, uint32 level) const noexcept;
     StringView LinkTextOf(uint32 connection, uint32 level) const noexcept;
     // 상대의 것과 견준다. 다르면 mismatch를 적는다.
     static void Compare(Peer& peer, const Entry& entry, const Level& level) noexcept;

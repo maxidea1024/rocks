@@ -556,7 +556,8 @@ TEST(NetWorldLevel_WaitsForObjectNumbers) {
     CHECK(!server.Has(plain) && logs.errors == 1);
     StringBuilder<128> why(server.allocator);
     server.replication->WhyNotReplicated(plain, why);
-    CHECK(why.View() == StringView("its level is still being registered"));
+    CHECK(why.View() ==
+          StringView("its level waits for free object numbers (net.repl.max_objects)"));
     REQUIRE(server.world->DestroyActor(first));
     server.Frame();
     server.Send();
