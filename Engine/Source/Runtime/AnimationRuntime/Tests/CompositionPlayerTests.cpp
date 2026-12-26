@@ -431,7 +431,7 @@ TEST(CompositionPlayer_HoldAtEnd) {
     CHECK(!fixture.player.Find(handle));
 }
 
-// 재생 설정이 에셋의 autoBlendOut을 덮는다. 끝에 머문 자세는 에셋이 끄고 있을 때와 같고, 이어받은
+// 재생 설정이 에셋의 autoBlendOut을 덮는다. 끝에 머문 상태는 에셋이 끄고 있을 때와 같고, 이어받은
 // 재생도 덮은 값을 쓴다.
 TEST(CompositionPlayer_AutoBlendOutOverride) {
     PlayerFixture fixture;
@@ -474,6 +474,15 @@ TEST(CompositionPlayer_AutoBlendOutOverride) {
     const AnimationCompositionHandle ended = fixture.Play(holds, blend);
     REQUIRE(!ended.IsNull() && fixture.Frame(9.0));
     CHECK(!fixture.player.Find(ended));
+
+    // 에셋이 끄고 있는 재생도 같은 자리와 가중으로 머문다.
+    const AnimationCompositionHandle plain = fixture.Play(holds);
+    REQUIRE(!plain.IsNull() && fixture.Frame(9.0));
+    const auto expected = fixture.player.Find(plain);
+    REQUIRE(expected);
+    CHECK(expected->reachedEnd && expected->position == status->position &&
+          expected->weight == status->weight && expected->phase == status->phase &&
+          expected->section == status->section);
 
     // 이어받을 때의 값은 resume에만 준다.
     resumed.autoBlendOut = false;

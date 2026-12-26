@@ -21,7 +21,8 @@ constexpr double UnknownLength = platform::PlatformMath::Infinity<double>();
 // 클립에서 읽은 값과 표본이 썼는지다.
 struct ClipFacts {
     double length = UnknownLength;
-    bool isDuplicate = false;
+    // 같은 클립이 처음 나온 번호다. 앞에 없으면 자기 번호다. isUsed는 처음 것에만 둔다.
+    uint32 first = 0;
     bool isUsed = false;
 };
 
@@ -105,10 +106,11 @@ bool CollectClips(ObjectRegistry& registry, const ObjectAccessContext& access,
         const usize first = clips[index].IsNull() ? index : blend.clips.IndexOf(clips[index]);
         if (first != index) {
             Invalid(issues, Issue::DuplicateClip, index, static_cast<uint32>(first));
-            facts[index].length = facts[first].length;
-            facts[index].isDuplicate = true;
+            facts[index] = facts[first];
             continue;
         }
+
+        facts[index].first = index;
 
         Borrow<AnimationClip> borrow;
         auto found = animation_detail::ResolveAsset(registry, access, clips[index], borrow);
@@ -189,8 +191,9 @@ void CheckSamples(const AnimationBlend& blend, Span<ClipFacts> clips, Issues& is
         const AnimationBlendSample& sample = blend.samples[index];
         double length = UnknownLength;
         if (sample.clip < clips.Size()) {
-            clips[sample.clip].isUsed = true;
-            length = clips[sample.clip].length;
+            const ClipFacts& clip = clips[sample.clip];
+            clips[clip.first].isUsed = true;
+            length = clip.length;
         } else {
             Invalid(issues, Issue::SampleClip, index);
         }
@@ -212,7 +215,7 @@ void CheckSamples(const AnimationBlend& blend, Span<ClipFacts> clips, Issues& is
     }
 
     for (uint32 index = 0; index < clips.Size(); ++index) {
-        if (!clips[index].isUsed && !clips[index].isDuplicate) {
+        if (clips[index].first == index && !clips[index].isUsed) {
             Invalid(issues, Issue::UnusedClip, index);
         }
     }

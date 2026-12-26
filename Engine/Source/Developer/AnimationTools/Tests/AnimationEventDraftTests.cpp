@@ -91,6 +91,16 @@ TEST(AnimationEventDraft_MovesTogether) {
     REQUIRE(scene.draft.MoveEvents(Indices(pair), 0.0, 5));
     CHECK(scene.draft.Events()[1].track == 1 && scene.draft.Events()[2].track == 2);
     CHECK(scene.draft.Events()[0].time == 0.25f && scene.draft.Events()[3].time == 1.0f);
+
+    // 0초보다 앞에 있는 것이 섞여 있어도, 시간을 옮기지 않으면 그대로다. 앞으로는 더 가지 않는다.
+    const ClipEvent broken[] = {MakeEvent(-1.0f, 0.0f, 0), MakeEvent(2.0f, 0.0f, 0)};
+    const uint32 both[] = {0, 1};
+    REQUIRE(scene.draft.Read(Span<const ClipEvent>(broken, 2), {}));
+    REQUIRE(scene.draft.MoveEvents(Indices(both), 0.0, 1));
+    CHECK(scene.draft.Events()[0].time == -1.0f && scene.draft.Events()[1].time == 2.0f &&
+          scene.draft.Events()[1].track == 1);
+    REQUIRE(scene.draft.MoveEvents(Indices(both), -0.5, 0));
+    CHECK(scene.draft.Events()[0].time == -1.0f && scene.draft.Events()[1].time == 2.0f);
 }
 
 TEST(AnimationEventDraft_RemovesEvents) {
@@ -139,6 +149,7 @@ TEST(AnimationEventDraft_EnsureTracks) {
 
     const ClipEvent events[] = {MakeEvent(0.0f, 0.0f, 10), MakeEvent(0.5f, 0.0f, 3)};
     REQUIRE(scene.draft.Read(Span<const ClipEvent>(events, 2), {}));
+    CHECK(scene.draft.InsertTrack(0, scene.N("X")).Error() == ErrorCode::NotReady);
     REQUIRE(scene.draft.EnsureTracks(scene.names));
     REQUIRE(scene.draft.Tracks().Size() == 11);
     CHECK(scene.draft.Tracks()[9] == scene.N("10") && scene.draft.Tracks()[10] == scene.N("11"));
@@ -194,6 +205,27 @@ TEST(AnimationEventDraft_AllocationFailures) {
     failing.DisableFailure();
     CHECK(draft.EnsureTracks(names));
     CHECK(draft.Tracks().Size() == 2);
+
+    // 자리가 남아 있으면 할당하지 않으므로 넣을 때마다 처음부터 실패시키고 실패할 때까지 넣는다.
+    const Name line = draft.Tracks()[0];
+    failing.FailFromAttempt(1);
+    usize count = draft.Events().Size();
+    while (draft.AddEvent(MakeEvent(0.0f, 0.0f, 0))) {
+        ++count;
+    }
+
+    CHECK(draft.Events().Size() == count);
+    count = draft.Tracks().Size();
+    while (draft.InsertTrack(0, line)) {
+        ++count;
+    }
+
+    CHECK(draft.Tracks().Size() == count);
+    // 넣지 못했으면 이벤트도 내려가지 않는다.
+    const int32 top = draft.Events()[0].track;
+    CHECK(draft.InsertTrack(0, line).Error() == ErrorCode::OutOfMemory);
+    CHECK(draft.Events()[0].track == top);
+    failing.DisableFailure();
 }
 
 #endif // ROCKS_WITH_EDITOR_DATA

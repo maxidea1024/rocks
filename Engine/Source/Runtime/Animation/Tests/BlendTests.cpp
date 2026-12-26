@@ -456,6 +456,27 @@ TEST(AnimationBlend_CollectSkipsDependentIssues) {
     AnimationBlend& value = *scene.Blend();
     Array<AnimationBlendDiagnostic> issues(env.allocator);
 
+    // 같은 클립의 뒤의 번호만 써도 앞의 것은 쓴 것이다.
+    REQUIRE(asset_test::WithBorrow<AnimationBlend>(
+        *env.source, scene.blend.object, [&](AnimationBlend& target) noexcept {
+            return env.source
+                ->AddReference(env.source->OwnerAccess(), scene.blend.object, target.clips,
+                               scene.recover.object)
+                .IsOk();
+        }));
+    value.samples[1].clip = 2;
+    REQUIRE(scene.CollectBlend(issues));
+    REQUIRE(issues.Size() == 1);
+    CHECK(issues[0].issue == Issue::DuplicateClip && issues[0].index == 2 &&
+          issues[0].related == 1);
+    REQUIRE(asset_test::WithBorrow<AnimationBlend>(
+        *env.source, scene.blend.object, [&](AnimationBlend& target) noexcept {
+            return env.source
+                ->RemoveReferenceAt(env.source->OwnerAccess(), scene.blend.object, target.clips, 2)
+                .IsOk();
+        }));
+    value.samples[1].clip = 1;
+
     // 범위가 틀린 축에서는 밖에 있다고 하지 않는다. 유한하지 않은 값과 같은 자리는 알린다. 다른
     // 축은 그대로 본다.
     value.axes[0].min = ClipInfinity();

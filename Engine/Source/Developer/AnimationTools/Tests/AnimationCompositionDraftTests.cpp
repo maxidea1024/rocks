@@ -124,6 +124,44 @@ TEST(AnimationCompositionDraft_MovesSegments) {
         ErrorCode::InvalidArgument);
 }
 
+// 옮기지 않으면 순서도 그대로다. 길이가 0인 세그먼트는 뒤의 것과 시작이 같다.
+TEST(AnimationCompositionDraft_MovesNothing) {
+    DraftScene scene;
+    REQUIRE(scene.ready);
+    scene.tracks[0].segments[0].clipEndTime = 0.0f;
+    AnimationCompositionDraft draft(scene.allocator);
+    const uint32 second[] = {1};
+    REQUIRE(scene.Read(draft) && draft.SegmentStart(0, 1) == 0.0 &&
+            draft.MoveSegments(0, Indices(second), 0.0) && draft.Finish());
+    CHECK(OrderIs(draft, Swing, Recover));
+}
+
+// 없는 번호는 새로 더한 클립을 가리키게 되지 않는다.
+TEST(AnimationCompositionDraft_KeepsMissingClip) {
+    DraftScene scene;
+    REQUIRE(scene.ready);
+    scene.tracks[0].segments[1].clip = static_cast<uint32>(scene.clips.Size());
+    AnimationCompositionDraft draft(scene.allocator);
+    REQUIRE(scene.Read(draft) && draft.InsertSegment(1, 9.0, MakeClip(Fresh, 1.0)) &&
+            draft.ReplaceSegmentClip(0, 0, MakeClip(Fresh, 1.0)) && draft.Finish());
+    CHECK(ClipAt(draft, 0, 0) == Fresh && ClipAt(draft, 1, 1) == Fresh);
+    CHECK(draft.SlotTracks()[0].segments[1].clip >= draft.Clips().Size());
+}
+
+// 로드하지 못했던 클립을 다시 넣으면 그 클립을 쓰던 세그먼트의 길이도 알게 된다.
+TEST(AnimationCompositionDraft_LearnsClipLength) {
+    DraftScene scene;
+    REQUIRE(scene.ready);
+    scene.clips[0].length = 0.0;
+    AnimationCompositionDraft draft(scene.allocator);
+    REQUIRE(scene.Read(draft));
+    CHECK(draft.TrimSegment(0, 0, Edge::Back, -0.25).Error() == ErrorCode::NotReady);
+    REQUIRE(draft.InsertSegment(1, 9.0, MakeClip(Swing, 1.0, 2.0f)));
+    CHECK(draft.SegmentLength(0, 0) == 0.5);
+    REQUIRE(draft.TrimSegment(0, 0, Edge::Back, -0.25) && draft.Finish());
+    CHECK(draft.SlotTracks()[0].segments[0].clipEndTime == 0.5f && draft.Clips().Size() == 3);
+}
+
 // 막대의 끝을 끌어 자르기: 정방향과 역방향, 배율, 반복, 두 끝의 상한과 한 프레임.
 TEST(AnimationCompositionDraft_TrimsSegment) {
     struct Case {
@@ -151,6 +189,37 @@ TEST(AnimationCompositionDraft_TrimsSegment) {
                 draft.Finish());
         const AnimationCompositionSegment& value = draft.SlotTracks()[1].segments[0];
         CHECK(value.clipStartTime == trim.start && value.clipEndTime == trim.end);
+    }
+
+    // 끝이 클립 밖인 구간: 앞을 끌어도 시작이 밖으로 나가지 않고, 뒤를 끌면 끝이 안으로 온다.
+    // 전체가 밖이면 자르지 않는다.
+    {
+        DraftScene scene;
+        REQUIRE(scene.ready);
+        scene.tracks[0].segments[0] = MakeSegment(0, 0.5f, 3.0f);
+        AnimationCompositionDraft draft(scene.allocator);
+        REQUIRE(scene.Read(draft) && draft.TrimSegment(0, 0, Edge::Front, 2.0) && draft.Finish());
+        CHECK(draft.SlotTracks()[0].segments[0].clipStartTime == 0.96875f &&
+              draft.SlotTracks()[0].segments[0].clipEndTime == 3.0f);
+        REQUIRE(draft.TrimSegment(0, 0, Edge::Back, 0.0) && draft.Finish());
+        CHECK(draft.SlotTracks()[0].segments[0].clipEndTime == 1.0f);
+        scene.tracks[0].segments[0] = MakeSegment(0, 1.5f, 3.0f);
+        REQUIRE(scene.Read(draft));
+        CHECK(draft.TrimSegment(0, 0, Edge::Back, -1.0).Error() == ErrorCode::NotReady);
+    }
+
+    // 한 프레임이 float 한 칸보다 짧은 구간이면 시작과 끝이 겹치게 자르지 않는다.
+    {
+        constexpr double LongClip = 4096.0;
+        constexpr uint32 ManyLoops = 1u << 20;
+        DraftScene scene;
+        REQUIRE(scene.ready);
+        scene.clips[0].length = LongClip;
+        scene.tracks[0].segments[0] = MakeSegment(0, 4000.0f, 4096.0f, 1.0f, ManyLoops);
+        AnimationCompositionDraft draft(scene.allocator);
+        REQUIRE(scene.Read(draft) && draft.TrimSegment(0, 0, Edge::Front, 1.0e9) && draft.Finish());
+        CHECK(draft.SlotTracks()[0].segments[0].clipStartTime == 4000.0f &&
+              draft.SlotTracks()[0].segments[0].clipEndTime == 4096.0f);
     }
 
     DraftScene scene;
@@ -312,6 +381,74 @@ TEST(AnimationCompositionDraft_Sections) {
           draft.Sections()[0].nextSection.IsNone());
 }
 
+// 첫 섹션을 지우면 마무리를 기다리지 않고 다음 것이 0초로 온다. 이어서 고치는 것도 그 배치를 본다.
+TEST(AnimationCompositionDraft_RemovesFirstSection) {
+    DraftScene scene;
+    REQUIRE(scene.ready && scene.AddSection("B", 0.5f) &&
+            scene.AddSection("C", 1.25f, AnimationLinkMethod::Relative));
+    AnimationCompositionDraft draft(scene.allocator);
+    const uint32 first[] = {0};
+    REQUIRE(scene.Read(draft) && draft.RemoveSections(Indices(first)));
+    CHECK(draft.Sections()[0].name == scene.N("B") && draft.Sections()[0].startTime == 0.0f);
+    CHECK(draft.AddSection(scene.N("X"), 0.0).Error() == ErrorCode::AlreadyExists);
+    AnimationCompositionSection value = draft.Sections()[0];
+    value.name = scene.N("Begin");
+    REQUIRE(draft.SetSection(0, value));
+    // Recover를 앞으로 옮기면 C가 0.25초로 온다. 첫 섹션은 바뀌지 않는다.
+    const uint32 second[] = {1};
+    REQUIRE(draft.MoveSegments(0, Indices(second), -9.0) && draft.Finish());
+    CHECK(draft.Sections()[0].name == scene.N("Begin") && draft.Sections()[0].startTime == 0.0f &&
+          draft.Sections()[1].name == scene.N("C") && draft.Sections()[1].startTime == 0.25f);
+}
+
+// 문제가 있는 섹션도 한 칸씩 고친다. 같은 이름이 둘이면 뒤의 것을 바꿔도 연결은 앞의 것에 남는다.
+TEST(AnimationCompositionDraft_RepairsSections) {
+    DraftScene scene;
+    REQUIRE(scene.ready && scene.AddSection("Loop", 0.5f) && scene.AddSection("Loop", 1.0f));
+    const float infinity = static_cast<float>(platform::PlatformMath::Infinity<double>());
+    const float nan = static_cast<float>(platform::PlatformMath::QuietNaN<double>());
+    scene.sections[0].startTime = 0.125f;
+    scene.sections[0].nextSection = scene.N("Loop");
+    scene.sections[1].nextSection = scene.N("Nowhere");
+    AnimationCompositionDraft draft(scene.allocator);
+    REQUIRE(scene.Read(draft));
+    AnimationCompositionSection value = draft.Sections()[2];
+    value.name = scene.N("Loop2");
+    REQUIRE(draft.SetSection(2, value));
+    CHECK(draft.Sections()[0].nextSection == scene.N("Loop"));
+
+    value = draft.Sections()[0];
+    value.linkMethod = AnimationLinkMethod::Proportional;
+    REQUIRE(draft.SetSection(0, value));
+    value.startTime = 0.25f;
+    CHECK(draft.SetSection(0, value).Error() == ErrorCode::InvalidArgument);
+    value.startTime = 0.0f;
+    CHECK(draft.SetSection(0, value));
+    value = draft.Sections()[1];
+    value.linkMethod = AnimationLinkMethod::Relative;
+    CHECK(draft.SetSection(1, value));
+    value.nextSection = scene.N("Elsewhere");
+    CHECK(draft.SetSection(1, value).Error() == ErrorCode::InvalidArgument);
+    value.nextSection = Name{};
+    value.startTime = nan;
+    CHECK(draft.SetSection(1, value).Error() == ErrorCode::InvalidArgument);
+
+    // 앞의 것을 바꾸면 연결이 따라간다.
+    value = draft.Sections()[1];
+    value.name = scene.N("Loop1");
+    REQUIRE(draft.SetSection(1, value));
+    CHECK(draft.Sections()[0].nextSection == scene.N("Loop1"));
+
+    // 유한하지 않은 시작도 다른 칸을 고치는 것을 막지 않는다.
+    scene.sections[1].startTime = nan;
+    REQUIRE(scene.Read(draft));
+    value = draft.Sections()[1];
+    value.name = scene.N("Fixed");
+    CHECK(draft.SetSection(1, value));
+    const uint32 all[] = {0, 1, 2};
+    CHECK(draft.MoveSections(Indices(all), infinity).Error() == ErrorCode::InvalidArgument);
+}
+
 // 할당이 어디서 실패해도 초안은 그대로다.
 TEST(AnimationCompositionDraft_AllocationFailures) {
     DraftScene scene;
@@ -340,12 +477,22 @@ TEST(AnimationCompositionDraft_AllocationFailures) {
             return draft.ReplaceSegmentClip(0, 0, MakeClip(Fresh, 2.0)).Error();
         case 8:
             return scene.Read(draft).Error();
+        case 9:
+            return draft.SetSegment(0, 0, MakeSegment(0, 0.0f, 0.5f)).Error();
+        case 10:
+            return draft.ResetSegmentLength(0, 0).Error();
+        case 11:
+            return draft.AddTrack(scene.N("Face")).Error();
+        case 12:
+            return draft.AddSection(scene.N("End"), 1.0).Error();
+        case 13:
+            return draft.LinkSectionsInOrder().Error();
         default:
             return draft.Finish().Error();
         }
     };
 
-    constexpr uint32 Steps = 10;
+    constexpr uint32 Steps = 15;
     constexpr uint64 MaxAttempts = 64;
     for (uint32 step = 0; step < Steps; ++step) {
         test::NFailAllocator failing(scene.allocator);
@@ -364,7 +511,8 @@ TEST(AnimationCompositionDraft_AllocationFailures) {
                       draft.Clips().Size() == 3 && draft.Sections().Size() == 2 &&
                       draft.Sections()[1].startTime == 0.5f &&
                       draft.Events().Events()[0].time == 1.25f &&
-                      draft.Sections()[1].linkSlot.IsNone());
+                      draft.Sections()[1].linkSlot.IsNone() &&
+                      draft.Sections()[0].nextSection.IsNone());
             }
         }
 

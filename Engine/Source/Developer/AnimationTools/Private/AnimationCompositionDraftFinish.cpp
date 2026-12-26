@@ -17,7 +17,21 @@ struct Placed {
     double time = 0.0;
     // 세그먼트를 지워 연결을 풀어야 하는지다.
     bool isRemoved = false;
+    // 길이를 모르는 세그먼트가 앞에 있어 자리를 믿을 수 없는지다. 시간은 그대로다.
+    bool isUnknown = false;
 };
+
+// segments[at]까지 같은 트랙의 길이를 모두 아는지다. 하나라도 모르면 at의 자리는 추정한 값이다.
+template <class SegmentType>
+bool IsPlaceKnown(Span<const SegmentType> segments, usize at) noexcept {
+    for (usize index = 0; index <= at; ++index) {
+        if (segments[index].track == segments[at].track && !segments[index].known) {
+            return false;
+        }
+    }
+
+    return true;
+}
 
 // segments에서 track의 time에 있는 세그먼트의 번호다. 경계에서는 isEnd면 앞의 것, 아니면 뒤의
 // 것이다. 없으면 segments의 크기다. 길이가 0인 세그먼트에는 연결하지 않는다.
@@ -50,6 +64,11 @@ Placed Place(Span<const SegmentType> before, Span<const SegmentType> after, uint
         return placed;
     }
 
+    if (!IsPlaceKnown(before, from)) {
+        placed.isUnknown = true;
+        return placed;
+    }
+
     const SegmentType& old = before[from];
     usize to = 0;
     while (to < after.Size() && after[to].id != old.id) {
@@ -58,6 +77,11 @@ Placed Place(Span<const SegmentType> before, Span<const SegmentType> after, uint
 
     if (to >= after.Size()) {
         placed.isRemoved = true;
+        return placed;
+    }
+
+    if (!IsPlaceKnown(after, to)) {
+        placed.isUnknown = true;
         return placed;
     }
 
@@ -156,6 +180,10 @@ void AnimationCompositionDraft::RelinkEvents(State& next) const noexcept {
             continue;
         }
 
+        if (start.isUnknown) {
+            continue;
+        }
+
         if (!(duration > 0.0)) {
             if (!SameLayout(start.time, time)) {
                 event.time = static_cast<float>(start.time);
@@ -167,8 +195,8 @@ void AnimationCompositionDraft::RelinkEvents(State& next) const noexcept {
         const Placed end = Place(state_.segments.View(), after, track, time + duration, true,
                                  event.linkMethod, frame_);
         double length = end.time - start.time;
-        if (end.isRemoved || !(length > 0.0)) {
-            // 끝의 세그먼트가 없어졌거나 순서가 뒤집혔다. 앞의 길이를 지킨다.
+        if (end.isRemoved || end.isUnknown || !(length > 0.0)) {
+            // 끝의 세그먼트가 없어졌거나 자리를 모르거나 순서가 뒤집혔다. 앞의 길이를 지킨다.
             length = duration;
         }
 

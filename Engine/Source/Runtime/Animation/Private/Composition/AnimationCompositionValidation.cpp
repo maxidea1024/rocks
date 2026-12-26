@@ -27,7 +27,8 @@ struct ClipFacts {
     AdditiveType additive = AdditiveType::None;
     // 값을 읽었는지다. 거짓이면 위의 값에 뜻이 없다.
     bool isKnown = false;
-    bool isDuplicate = false;
+    // 같은 클립이 처음 나온 번호다. 앞에 없으면 자기 번호다. isUsed는 처음 것에만 둔다.
+    uint32 first = 0;
     bool isUsed = false;
 };
 
@@ -50,25 +51,13 @@ void Missing(Issues& issues, ErrorCode error, Issue issue, uint32 index) noexcep
 template <class T>
 const T* FindAsset(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle handle,
                    Issue issue, uint32 index, Borrow<T>& borrow, Issues& issues) noexcept {
-    if (handle.IsNull()) {
-        Missing(issues, ErrorCode::InvalidArgument, issue, index);
+    auto found = animation_detail::ResolveAsset(registry, access, handle, borrow);
+    if (!found) {
+        Missing(issues, found.Error(), issue, index);
         return nullptr;
     }
 
-    auto borrowed = registry.Resolve<T>(access, handle);
-    if (!borrowed) {
-        Missing(issues, borrowed.Error(), issue, index);
-        return nullptr;
-    }
-
-    borrow = Move(borrowed.Value());
-    auto value = borrow.Get();
-    if (!value) {
-        Missing(issues, value.Error(), issue, index);
-        return nullptr;
-    }
-
-    return value.Value();
+    return found.Value();
 }
 
 // 클립과 그 기준 클립이 컴포지션과 같은 스켈레톤을 쓰는지 본다. index는 클립 번호다.
@@ -105,9 +94,10 @@ bool CollectClips(ObjectRegistry& registry, const ObjectAccessContext& access,
         if (first != index) {
             Invalid(issues, Issue::DuplicateClip, index, static_cast<uint32>(first));
             fact = facts[first];
-            fact.isDuplicate = true;
             continue;
         }
+
+        fact.first = index;
 
         Borrow<AnimationClip> borrow;
         const AnimationClip* const clip =
@@ -165,7 +155,7 @@ double CheckSegments(const AnimationCompositionSlotTrack& track, uint32 trackInd
         }
 
         ClipFacts& clip = clips[segment.clip];
-        clip.isUsed = true;
+        clips[clip.first].isUsed = true;
         if (!IsValidRange(segment, clip)) {
             Invalid(issues, Issue::SegmentRange, trackIndex, index);
         }
@@ -247,7 +237,7 @@ double CheckTracks(const AnimationComposition& composition, const Skeleton* skel
     }
 
     for (uint32 index = 0; index < clips.Size(); ++index) {
-        if (!clips[index].isUsed && !clips[index].isDuplicate) {
+        if (clips[index].first == index && !clips[index].isUsed) {
             Invalid(issues, Issue::UnusedClip, index);
         }
     }
@@ -416,7 +406,9 @@ void CheckSettings(const AnimationComposition& composition, Issues& issues) noex
         Invalid(issues, Issue::TimeStretchCurve);
     }
 
-    bool hasSyncTrack = composition.syncGroup.IsNone() || composition.syncSlot.IsNone();
+    // 트랙이 하나도 없는 것은 따로 알린다.
+    bool hasSyncTrack = composition.slotTracks.IsEmpty() || composition.syncGroup.IsNone() ||
+                        composition.syncSlot.IsNone();
     for (const AnimationCompositionSlotTrack& track : composition.slotTracks) {
         hasSyncTrack = hasSyncTrack || track.slot == composition.syncSlot;
     }

@@ -126,6 +126,40 @@ TEST(AnimationCompositionDraft_UnlinksRemoved) {
           draft.Events().Events()[0].linkMethod == Link::Relative);
 }
 
+// 길이를 모르는 세그먼트가 앞에 있으면 연결된 시간의 자리를 믿을 수 없으므로 시간도 방법도
+// 그대로다. 뒤에만 있으면 옮긴다.
+TEST(AnimationCompositionDraft_KeepsLinksWhenUnknown) {
+    const auto run = [](uint32 unknown, float time, float duration, auto&& edit) noexcept {
+        DraftScene scene;
+        AnimationCompositionDraft draft(scene.allocator);
+        CHECK(scene.ready && scene.AddEvent(time, duration, Link::Relative));
+        scene.clips[unknown].length = 0.0;
+        CHECK(scene.Read(draft) && edit(draft) && draft.Finish());
+        return draft.Events().Events()[0];
+    };
+
+    CHECK(run(0, 1.25f, 0.0f, InsertFront).time == 1.25f);
+    CHECK(run(0, 0.25f, 0.0f, SwapFirst).time == 0.25f);
+    // 모르는 세그먼트를 지워도 어느 것에 있었는지 알 수 없다.
+    const auto removeFirst = [](AnimationCompositionDraft& draft) noexcept {
+        return RemoveSegment(draft, 0) && draft.InsertSegment(0, 9.0, MakeClip(Fresh, 2.0)).IsOk();
+    };
+    const ClipEvent kept = run(0, 0.25f, 0.125f, removeFirst);
+    CHECK(kept.time == 0.25f && kept.duration == 0.125f && kept.linkMethod == Link::Relative);
+    // 모르는 것이 뒤에 있으면 앞의 것은 안다. 끝이 모르는 세그먼트에 있으면 길이를 지킨다.
+    CHECK(run(1, 0.25f, 0.0f, InsertFront).time == 0.5f);
+    const ClipEvent across = run(1, 0.5f, 0.75f, InsertFront);
+    CHECK(across.time == 0.75f && across.duration == 0.75f);
+    // 모르는 것이 앞으로 오면 옮긴 자리를 알 수 없다.
+    const auto moveSecond = [](AnimationCompositionDraft& draft) noexcept {
+        const uint32 second[] = {1};
+        return draft.MoveSegments(0, Indices(second), -9.0).IsOk();
+    };
+    CHECK(run(1, 0.25f, 0.0f, moveSecond).time == 0.25f);
+    // 다른 트랙의 것은 상관없다.
+    CHECK(run(2, 1.25f, 0.0f, InsertFront).time == 1.5f);
+}
+
 // 섹션도 따라가지만 첫 섹션은 늘 0초다.
 TEST(AnimationCompositionDraft_LinksSections) {
     DraftScene scene;
@@ -170,8 +204,15 @@ TEST(AnimationCompositionDraft_LinksFollowTracks) {
           removed.Events().Events()[2].linkMethod == Link::Absolute);
 
     scene.syncSlot = scene.N("Upper");
+    REQUIRE(scene.Read(removed) && removed.RemoveTrack(1));
+    CHECK(slot(removed, 1).IsNone() && removed.SyncSlot().IsNone() &&
+          removed.Events().Events()[0].linkMethod == Link::Relative &&
+          removed.Events().Events()[1].linkMethod == Link::Absolute);
+
+    REQUIRE(scene.AddSection("Late", 0.5f, Link::Relative, scene.N("Upper")));
     AnimationCompositionDraft renamed(scene.allocator);
     REQUIRE(scene.Read(renamed) && renamed.SetTrackSlot(1, scene.N("Arms")));
+    CHECK(renamed.Sections()[1].linkSlot == scene.N("Arms"));
     CHECK(slot(renamed, 0).IsNone() && slot(renamed, 1) == scene.N("Arms") &&
           renamed.SyncSlot() == scene.N("Arms"));
     // 다른 줄의 슬롯도 받는다. 뒤의 줄을 바꾸면 그 이름의 연결은 앞의 줄에 남는다.
@@ -241,15 +282,23 @@ TEST(AnimationCompositionDraft_RandomEdits) {
             scene.AddEvent(0.5f, 0.75f, Link::Proportional) &&
             scene.AddEvent(1.25f, 0.25f, Link::Relative, scene.N("Upper")));
     AnimationCompositionDraft draft(scene.allocator);
-    REQUIRE(scene.Read(draft));
+    REQUIRE(scene.Read(draft) && draft.Events().EnsureTracks(scene.names) && draft.Finish());
     RandomStream random(Seed);
+    const Name slots[] = {scene.N("S0"), scene.N("S1"), scene.N("S2"), scene.N("S3")};
+    const float rates[] = {0.5f, 1.0f, 2.0f, -1.0f};
+    constexpr uint32 MaxTracks = 4;
     for (uint32 round = 0; round < Rounds; ++round) {
         const uint32 track = random.NextUInt32Below(draft.TrackCount());
         const uint32 count = draft.SegmentCount(track);
         const uint32 segment = count == 0 ? 0 : random.NextUInt32Below(count);
         const uint32 picked[] = {segment};
         const double offset = random.NextDouble01() * 4.0 - 2.0;
-        switch (random.NextUInt32Below(7)) {
+        uint32 total = 0;
+        for (uint32 at = 0; at < draft.TrackCount(); ++at) {
+            total += draft.SegmentCount(at);
+        }
+
+        switch (random.NextUInt32Below(12)) {
         case 0:
             CHECK(draft.InsertSegment(track, offset,
                                       MakeClip(Swing + random.NextUInt32Below(2), 1.0)));
@@ -263,7 +312,7 @@ TEST(AnimationCompositionDraft_RandomEdits) {
                                     offset));
             break;
         case 3:
-            if (count > (track == 0 ? 1u : 0u)) {
+            if (count > 0 && total > 1) {
                 const AnimationCompositionSegmentIndex removed[] = {{track, segment}};
                 CHECK(
                     draft.RemoveSegments(Span<const AnimationCompositionSegmentIndex>(removed, 1)));
@@ -275,10 +324,46 @@ TEST(AnimationCompositionDraft_RandomEdits) {
             break;
         case 5:
             CHECK(draft.Events().MoveEvents(Indices(picked).Slice(0, segment < 3 ? 1 : 0), offset,
-                                            0));
+                                            random.NextBool() ? 1 : -1));
+            break;
+        case 6:
+            CHECK(count == 0 || draft.ReplaceSegmentClip(track, segment, MakeClip(Fresh, 0.75)));
+            break;
+        case 7:
+            if (count > 0) {
+                AnimationCompositionSegment value = draft.SlotTracks()[track].segments[segment];
+                value.playRate = rates[random.NextUInt32Below(4)];
+                value.loopCount = 1 + random.NextUInt32Below(2);
+                CHECK(draft.SetSegment(track, segment, value));
+            }
+
+            break;
+        case 8:
+            CHECK(draft.MoveTrackToFront(track));
+            break;
+        case 9: {
+            // 쓰고 있는 이름이면 거절한다.
+            const Name slot = slots[random.NextUInt32Below(4)];
+            if (draft.TrackCount() < MaxTracks) {
+                auto added = draft.DuplicateTrack(track, slot);
+                CHECK(added || added.Error() == ErrorCode::AlreadyExists);
+            }
+
+            break;
+        }
+        case 10:
+            if (draft.TrackCount() > 1 && total > count) {
+                CHECK(draft.RemoveTrack(track));
+            }
+
             break;
         default:
-            CHECK(draft.ReplaceSegmentClip(0, 0, MakeClip(Fresh, 0.75)));
+            if (draft.Events().Tracks().Size() < MaxTracks) {
+                CHECK(draft.Events().InsertTrack(0, scene.N("Line")));
+            } else {
+                CHECK(draft.Events().RemoveTrack(random.NextUInt32Below(MaxTracks)));
+            }
+
             break;
         }
 
@@ -296,6 +381,8 @@ TEST(AnimationCompositionDraft_RandomEdits) {
         last = 0.0f;
         for (const ClipEvent& event : draft.Events().Events()) {
             CHECK(event.time >= last && event.duration >= 0.0f);
+            CHECK(event.track >= 0 &&
+                  static_cast<usize>(event.track) < draft.Events().Tracks().Size());
             CHECK(static_cast<double>(event.time) + event.duration <= length + 1.0e-4);
             last = event.time;
         }

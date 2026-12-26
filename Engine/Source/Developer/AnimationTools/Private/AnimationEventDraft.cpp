@@ -166,7 +166,7 @@ Result<void> AnimationEventDraft::MoveEvents(Span<const uint32> events, double o
     int64 lines = trackOffset;
     lines = math::Min(lines, math::Max<int64>(limit - bottom, 0));
     lines = math::Max(lines, math::Min<int64>(-top, 0));
-    const double seconds = math::Max(offset, -first);
+    const double seconds = math::Max(offset, math::Min(-first, 0.0));
 
     // 같은 번호가 둘이어도 한 번만 옮긴다.
     for (uint32 index = 0; index < events_.Size(); ++index) {
@@ -200,6 +200,11 @@ Result<void> AnimationEventDraft::RemoveEvents(Span<const uint32> events) noexce
 Result<void> AnimationEventDraft::InsertTrack(uint32 at, Name name) noexcept {
     if (at > tracks_.Size() || !animation_event_draft::IsUsableName(name)) {
         return animation_event_draft::InvalidArgument();
+    }
+
+    // 트랙이 없으면 이벤트의 번호가 어느 줄인지 정해지지 않았다.
+    if (tracks_.IsEmpty() && !events_.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
     }
 
     if (tracks_.Size() >= MaxTracks) {

@@ -5,6 +5,7 @@
 #include "Animation/AimOffsetBlendSpace1D.h"
 #include "Animation/AnimData/IAnimationDataModel.h"
 #include "Animation/AnimMontage.h"
+#include "Animation/AnimNotifies/AnimNotifyState_DisableRootMotion.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/BlendSpace.h"
 #include "Animation/BlendSpace1D.h"
@@ -1096,6 +1097,21 @@ void RocksExportSelfTest::RunMontageExtraction(TArray<FString>& Errors)
 	Expect(Errors, StillBody.Diagnostics.Num() == 1 && StillBody.Diagnostics[0].Code == TEXT("SegmentClipRateZero"), TEXT("montage zero clip rate diagnostic"));
 	Expect(Errors, StillData.IsValid() && StillData->GetArrayField(TEXT("slotTracks"))[1]->AsObject()->GetArrayField(TEXT("segments"))[0]->AsObject()->GetNumberField(TEXT("playRate")) == 0.0,
 		TEXT("montage zero clip rate value"));
+
+	// 구간의 끝이 시작과 다른 슬롯에 연결됐으면 알리고 시작의 슬롯을 쓴다.
+	UAnimMontage* RangeMontage = NewObject<UAnimMontage>(GetTransientPackage());
+	URocksExportGoldenLibrary::FillMontage(*RangeMontage, *Clip, *Curve);
+	FAnimNotifyEvent& Range = RangeMontage->Notifies[0];
+	Range.NotifyStateClass = NewObject<UAnimNotifyState_DisableRootMotion>(RangeMontage);
+	Range.SetDuration(0.25f * Length);
+	Range.EndLink.Link(RangeMontage, Range.GetTime() + Range.GetDuration(), 0);
+	FRocksAssetBody RangeBody;
+	FRocksAnimMontageExtractor::Extract(*RangeMontage, RangeBody);
+	const TSharedPtr<FJsonObject> RangeData = ParseJson(RangeBody.Data);
+	Expect(Errors, RangeBody.Diagnostics.ContainsByPredicate([](const auto& Item) { return Item.Code == TEXT("EventEndLinkSlot"); }),
+		TEXT("montage event end slot diagnostic"));
+	Expect(Errors, RangeData.IsValid() && RangeData->GetArrayField(TEXT("events"))[0]->AsObject()->GetStringField(TEXT("linkSlot")) == TEXT("RxUpperBody"),
+		TEXT("montage event end slot value"));
 
 	const TArray<TSharedPtr<FJsonValue>>& Sections = Data->GetArrayField(TEXT("sections"));
 	Expect(Errors, Sections.Num() == 3 && Sections[1]->AsObject()->GetStringField(TEXT("name")) == TEXT("Loop")

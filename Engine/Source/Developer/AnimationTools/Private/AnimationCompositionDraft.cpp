@@ -10,6 +10,9 @@ namespace rocks {
 
 namespace animation_composition_draft {
 
+// 없는 클립을 가리키는 번호다.
+constexpr uint32 MissingClip = NumericLimits<uint32>::Max();
+
 bool Contains(Span<const uint32> indices, uint32 index) noexcept {
     for (const uint32 candidate : indices) {
         if (candidate == index) {
@@ -50,6 +53,11 @@ bool IsUsableRange(const AnimationCompositionSegment& value) noexcept {
 
 bool IsUsablePlayback(const AnimationCompositionSegment& value) noexcept {
     return IsUsableRate(value.playRate) && value.loopCount > 0;
+}
+
+// 두 시간이 같은지다. 유한하지 않은 값끼리는 같은 것으로 본다.
+bool IsSameTime(float a, float b) noexcept {
+    return a == b || (!math::IsFinite(a) && !math::IsFinite(b));
 }
 
 Result<void> InvalidArgument() noexcept {
@@ -109,6 +117,11 @@ Result<void> AnimationCompositionDraft::Read(const AnimationCompositionDraftInpu
         for (const AnimationCompositionSegment& value : input.slotTracks[track].segments) {
             Segment segment;
             segment.value = value;
+            // 없는 번호를 그대로 두면 나중에 더한 클립이 그 번호를 받는다.
+            if (value.clip >= input.clips.Size()) {
+                segment.value.clip = animation_composition_draft::MissingClip;
+            }
+
             segment.track = track;
             segment.id = next.nextId++;
             if (auto added = next.segments.TryPushBack(segment); !added) {
@@ -323,6 +336,11 @@ Result<void> AnimationCompositionDraft::MoveSegments(uint32 track, Span<const ui
         return animation_composition_draft::InvalidArgument();
     }
 
+    // 길이가 0인 세그먼트가 있으면 옮기지 않아도 시작이 같은 것의 순서가 바뀐다.
+    if (offset == 0.0) {
+        return Result<void>::Success();
+    }
+
     State next(state_.clips.GetAllocator());
     if (auto copied = next.CopyFrom(state_); !copied) {
         return copied;
@@ -359,7 +377,9 @@ Result<void> AnimationCompositionDraft::TrimSegment(uint32 track, uint32 segment
         return animation_composition_draft::InvalidArgument();
     }
 
-    if (!state_.segments[at].known) {
+    const Segment& current = state_.segments[at];
+    if (!current.known ||
+        static_cast<double>(current.value.clipStartTime) >= ClipOf(state_, current)->length) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
@@ -379,12 +399,21 @@ Result<void> AnimationCompositionDraft::TrimSegment(uint32 track, uint32 segment
     const bool isFront = edge == AnimationCompositionSegmentEdge::Front;
     // 앞 끝을 오른쪽으로 끌면 짧아지고 뒤 끝을 오른쪽으로 끌면 길어진다.
     const double range = end - start + (isFront ? -offset : offset) * scale;
+    // 끝이 이미 클립 밖이면 시작이 그쪽으로 따라 나가지 않게 한다. 자른 끝은 클립 안이다.
+    float newStart = value.clipStartTime;
+    float newEnd = value.clipEndTime;
     if (isFront == (rate > 0.0)) {
-        value.clipStartTime =
-            static_cast<float>(math::Max(math::Min(end - range, end - shortest), 0.0));
+        const double last = math::Min(end, clip.length) - shortest;
+        newStart = static_cast<float>(math::Max(math::Min(end - range, last), 0.0));
     } else {
-        value.clipEndTime =
-            static_cast<float>(math::Max(math::Min(start + range, clip.length), start + shortest));
+        newEnd =
+            static_cast<float>(math::Min(math::Max(start + range, start + shortest), clip.length));
+    }
+
+    // 구간이 float 한 칸보다 짧아지면 더 자르지 않는다.
+    if (newStart < newEnd) {
+        value.clipStartTime = newStart;
+        value.clipEndTime = newEnd;
     }
 
     Accept(Move(next));
@@ -770,22 +799,36 @@ Result<void> AnimationCompositionDraft::RemoveSections(Span<const uint32> sectio
         }
     }
 
+    // 남은 것 가운데 첫 섹션이 0초로 온다.
+    state_.sections[FirstSection(state_)].startTime = 0.0f;
     return Result<void>::Success();
 }
 
 Result<void>
 AnimationCompositionDraft::SetSection(uint32 section,
                                       const AnimationCompositionSection& value) noexcept {
-    if (section >= state_.sections.Size() ||
-        !animation_composition_draft::IsUsableName(value.name) ||
-        !math::IsFinite(value.startTime) || value.startTime < 0.0f ||
-        (section == FirstSection(state_) && value.startTime != 0.0f)) {
+    if (section >= state_.sections.Size()) {
         return animation_composition_draft::InvalidArgument();
     }
 
-    const Name old = state_.sections[section].name;
-    bool hasTarget =
-        value.nextSection.IsNone() || value.nextSection == value.name || value.nextSection == old;
+    // 바꾼 칸만 본다. 문제가 있는 에셋도 한 칸씩 고칠 수 있어야 한다.
+    const AnimationCompositionSection& current = state_.sections[section];
+    const Name old = current.name;
+    const bool isUsableName =
+        value.name == old || animation_composition_draft::IsUsableName(value.name);
+    const bool isUsableTime =
+        animation_composition_draft::IsSameTime(value.startTime, current.startTime) ||
+        (section == FirstSection(state_)
+             ? value.startTime == 0.0f
+             : math::IsFinite(value.startTime) && value.startTime >= 0.0f);
+    if (!isUsableName || !isUsableTime) {
+        return animation_composition_draft::InvalidArgument();
+    }
+
+    bool hasTarget = value.nextSection.IsNone() || value.nextSection == value.name ||
+                     value.nextSection == old || value.nextSection == current.nextSection;
+    // 같은 이름이 둘이면 이름은 앞의 섹션을 가리킨다. 뒤의 것을 바꿀 때는 연결이 따라가지 않는다.
+    bool ownsName = !old.IsNone();
     for (uint32 index = 0; index < state_.sections.Size(); ++index) {
         if (index == section) {
             continue;
@@ -796,6 +839,7 @@ AnimationCompositionDraft::SetSection(uint32 section,
         }
 
         hasTarget = hasTarget || state_.sections[index].name == value.nextSection;
+        ownsName = ownsName && (index > section || state_.sections[index].name != old);
     }
 
     if (!hasTarget) {
@@ -803,9 +847,9 @@ AnimationCompositionDraft::SetSection(uint32 section,
     }
 
     state_.sections[section] = value;
-    if (value.name != old) {
+    if (value.name != old && ownsName) {
         for (AnimationCompositionSection& candidate : state_.sections) {
-            if (!old.IsNone() && candidate.nextSection == old) {
+            if (candidate.nextSection == old) {
                 candidate.nextSection = value.name;
             }
         }

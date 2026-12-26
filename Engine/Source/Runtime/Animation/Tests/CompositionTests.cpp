@@ -756,6 +756,42 @@ TEST(AnimationComposition_CollectSkipsDependentIssues) {
     CHECK(issues[0].issue == Issue::MissingSkeleton && issues[1].issue == Issue::MissingClip);
 }
 
+// 모으기: 트랙이 없으면 동기 슬롯을 따로 말하지 않고, 같은 클립의 뒤의 번호만 써도 앞의 것은 쓴
+// 것이다.
+TEST(AnimationComposition_CollectCountsCausesOnce) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready() && RegisterAnimationTypes(env.modules).IsOk());
+    CompositionScene scene(env, *env.source);
+    REQUIRE(scene.ready);
+    AnimationComposition& value = *scene.Value();
+    Array<AnimationCompositionDiagnostic> issues(env.allocator);
+    REQUIRE(value.clips.Size() == 2);
+    REQUIRE(asset_test::WithBorrow<AnimationComposition>(
+        *env.source, scene.composition.object, [&](AnimationComposition& target) noexcept {
+            return env.source
+                ->AddReference(env.source->OwnerAccess(), scene.composition.object, target.clips,
+                               scene.recover.object)
+                .IsOk();
+        }));
+    for (AnimationCompositionSlotTrack& track : value.slotTracks) {
+        for (AnimationCompositionSegment& segment : track.segments) {
+            segment.clip = segment.clip == 1 ? 2 : segment.clip;
+        }
+    }
+
+    REQUIRE(scene.Collect(issues));
+    REQUIRE(issues.Size() == 1);
+    CHECK(issues[0].issue == Issue::DuplicateClip && issues[0].index == 2 &&
+          issues[0].related == 1);
+
+    value.syncGroup = scene.N("Feet");
+    value.syncSlot = scene.N("UpperBody");
+    value.slotTracks.Clear();
+    REQUIRE(scene.Collect(issues));
+    REQUIRE(issues.Size() == 2);
+    CHECK(issues[1].issue == Issue::NoSlotTracks);
+}
+
 // 모으기의 할당 실패: 그 오류이고 목록은 비어 있다.
 TEST(AnimationComposition_CollectAllocationFailures) {
     asset_test::AssetEnv env;

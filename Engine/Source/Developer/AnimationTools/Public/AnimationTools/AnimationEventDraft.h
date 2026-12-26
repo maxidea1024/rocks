@@ -17,10 +17,12 @@ class NamePool;
 //
 // 사용 예:
 //   AnimationEventDraft draft(allocator);
-//   if (auto read = draft.Read(clip.events.View(), clip.eventTracks.View()); !read) { return read;
-//   } if (auto tracks = draft.EnsureTracks(names); !tracks) { return tracks; } if (auto moved =
-//   draft.MoveEvents(selected, 0.25, 0); !moved) { return moved; } draft.FitToLength(length,
-//   frame); draft.Sort();
+//   auto read = draft.Read(clip.events.View(), clip.eventTracks.View());
+//   if (!read) { return read; }
+//   if (auto tracks = draft.EnsureTracks(names); !tracks) { return tracks; }
+//   if (auto moved = draft.MoveEvents(selected, 0.25, 0); !moved) { return moved; }
+//   draft.FitToLength(length, frame);
+//   draft.Sort();
 //   ... draft.Events(), draft.Tracks()를 에셋에 쓴다
 //
 // 번호는 Events()의 자리다. Sort가 바꾼다. 어느 함수든 실패하면 초안은 그대로다.
@@ -55,7 +57,8 @@ public:
     Result<void> RemoveEvents(Span<const uint32> events) noexcept;
 
     // at 자리에 트랙을 넣는다. 그 자리부터의 이벤트는 한 줄 내려간다. 오류: at이 트랙 수보다 크거나
-    // 쓸 수 없는 이름 InvalidArgument, MaxTracks를 넘음 CapacityExceeded, 할당 실패.
+    // 쓸 수 없는 이름 InvalidArgument, 트랙은 없고 이벤트가 있음 NotReady(EnsureTracks를 먼저
+    // 부른다), MaxTracks를 넘음 CapacityExceeded, 할당 실패.
     Result<void> InsertTrack(uint32 at, Name name) noexcept;
     // 트랙을 지운다. 그 이벤트는 바로 위 트랙(첫 트랙이면 아래 트랙)으로 간다(UE와 같다). 오류:
     // 없는 트랙이거나 마지막 하나 InvalidArgument.

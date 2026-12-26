@@ -51,7 +51,7 @@ public:
     Result<void> MoveSegments(uint32 track, Span<const uint32> segments, double offset) noexcept;
     // 막대의 한쪽 끝을 offset(타임라인 초)만큼 끌어 클립에서 쓰는 구간을 바꾼다. 클립의 처음과 끝을
     // 넘지 않고 막대가 한 프레임보다 짧아지지 않는다. 오류: 비유한 offset InvalidArgument, 클립의
-    // 길이를 모르거나 배율·반복·구간이 잘못된 세그먼트 NotReady.
+    // 길이를 모르거나 배율·반복·구간이 잘못됐거나 클립 밖에서 시작하는 세그먼트 NotReady.
     Result<void> TrimSegment(uint32 track, uint32 segment, AnimationCompositionSegmentEdge edge,
                              double offset) noexcept;
     // 클립을 처음부터 끝까지 쓰게 한다. 오류: 클립의 길이를 모름 NotReady.
@@ -88,11 +88,12 @@ public:
     // 섹션을 더하고 번호를 돌려준다. 오류: 쓸 수 없는 이름, 0보다 작거나 길이 이상인 시간
     // InvalidArgument, 있는 이름이나 다른 섹션의 시작과 같은 시간 AlreadyExists.
     Result<uint32> AddSection(Name name, double time) noexcept;
-    // 섹션을 지우고 그것을 가리키던 연결을 비운다. 오류: 하나도 남지 않음 InvalidArgument.
+    // 섹션을 지우고 그것을 가리키던 연결을 비운다. 첫 섹션을 지우면 다음 것이 0초로 온다. 오류:
+    // 하나도 남지 않음 InvalidArgument.
     Result<void> RemoveSections(Span<const uint32> sections) noexcept;
-    // 값을 모두 바꾼다. 이름을 바꾸면 가리키던 연결도 바꾼다. 오류: 쓸 수 없는 이름이나 시간, 없는
-    // 섹션을 가리키는 nextSection, 0초가 아닌 첫 섹션 InvalidArgument, 다른 섹션의 이름
-    // AlreadyExists.
+    // 값을 모두 바꾼다. 이름을 바꾸면 가리키던 연결도 바꾼다. 문제가 있는 에셋을 한 칸씩 고칠 수
+    // 있게, 그대로 둔 칸은 보지 않는다. 오류: 쓸 수 없는 이름이나 시간, 없는 섹션을 가리키는
+    // nextSection, 0초가 아닌 첫 섹션 InvalidArgument, 다른 섹션의 이름 AlreadyExists.
     Result<void> SetSection(uint32 section, const AnimationCompositionSection& value) noexcept;
     // sections를 모두 offset(초)만큼 옮긴다. 첫 섹션은 옮기지 않는다. 간격을 지킨 채 한 프레임과
     // 끝의 한 프레임 앞 사이에 멈춘다. 오류: 비유한 offset InvalidArgument.
