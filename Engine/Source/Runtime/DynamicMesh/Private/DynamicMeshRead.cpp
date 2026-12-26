@@ -137,12 +137,8 @@ Result<MeshBytesHeader> ReadHeader(ByteReader& bytes) noexcept {
     const uint16 reserved = bytes.ReadU16LE();
     header.groups = bytes.ReadU32LE();
     header.weights = bytes.ReadU32LE();
-    // 층마다 적어도 제 헤더만큼의 byte가 있다. 층을 만들기 전에 본다.
-    const uint64 layerBytes =
-        (uint64{header.groups} + header.weights) * detail::MeshLayerHeaderSize;
     if (bytes.Failed() || header.uvs > MeshAttributes::MaxUvLayers ||
-        (header.layers & ~uint32{detail::MeshBytesAllLayers}) != 0 || reserved != 0 ||
-        layerBytes > bytes.Remaining()) {
+        (header.layers & ~uint32{detail::MeshBytesAllLayers}) != 0 || reserved != 0) {
         return Read::Failure(ErrorCode::CorruptData);
     }
 
@@ -211,6 +207,29 @@ Result<void> ReadElements(ByteReader& bytes, const MeshIdSets& ids, DynamicMesh&
         PlaceItem(ReadAccess::Triangles(mesh), id, triangle);
     });
     return Result<void>::Success();
+}
+
+// 층의 값이 남은 byte에 들어가고 빈 자리도 정한 양 안인지다. 층을 만들기 전에 본다.
+bool HasRoomForLayers(const MeshBytesHeader& header, const MeshIdSets& ids,
+                      usize remaining) noexcept {
+    detail::MeshLayerCounts layers;
+    layers.overlays = header.uvs + (header.Has(detail::MeshBytesNormals) ? 1 : 0) +
+                      (header.Has(detail::MeshBytesTangents) ? 1 : 0) +
+                      (header.Has(detail::MeshBytesColors) ? 1 : 0);
+    layers.triangleLayers =
+        uint64{header.groups} + (header.Has(detail::MeshBytesMaterials) ? 1 : 0);
+    layers.vertexLayers = header.weights;
+    detail::MeshByteBudget budget(remaining);
+    budget.Spend(layers.overlays,
+                 detail::MeshIdTableSize + uint64{ids.triangles.count} * detail::MeshCornerBytes);
+    budget.Spend(layers.triangleLayers,
+                 detail::MeshLayerHeaderSize +
+                     uint64{ids.triangles.count} * detail::MeshLayerValueBytes);
+    budget.Spend(layers.vertexLayers, detail::MeshLayerHeaderSize +
+                                          uint64{ids.vertices.count} * detail::MeshLayerValueBytes);
+    return budget.IsEnough() &&
+           detail::AreEmptyLayerSlotsAllowed(layers, ids.triangles.limit - ids.triangles.count,
+                                             ids.vertices.limit - ids.vertices.count);
 }
 
 Result<void> EnableLayers(const MeshBytesHeader& header, MeshAttributes& attributes) noexcept {
@@ -359,6 +378,10 @@ Result<void> ReadDynamicMesh(Span<const uint8> source, DynamicMesh& mesh) noexce
     DynamicMesh read(mesh.GetAllocator());
     if (auto elements = ReadElements(bytes, ids, read); !elements) {
         return elements;
+    }
+
+    if (!HasRoomForLayers(header.Value(), ids, bytes.Remaining())) {
+        return Corrupt();
     }
 
     if (auto enabled = EnableLayers(header.Value(), read.Attributes()); !enabled) {

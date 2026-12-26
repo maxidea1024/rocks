@@ -33,6 +33,10 @@ inline constexpr usize MeshCornerBytes = 12;
 inline constexpr usize MeshLayerHeaderSize = 4;
 inline constexpr usize MeshLayerValueBytes = 4;
 
+// 층은 빈 번호에도 자리를 둔다. byte에는 없는 이 자리의 합이 이보다 크면 쓰지도 읽지도 않는다. 빈
+// 번호가 많고 층도 많다고 적힌 작은 byte가 메모리를 모두 잡지 못하게 한다.
+inline constexpr uint64 MeshMaxEmptyLayerBytes = uint64{256} << 20;
+
 // 헤더의 켠 층이다.
 enum MeshBytesLayerBits : uint8 {
     MeshBytesNormals = 1u << 0,
@@ -41,6 +45,51 @@ enum MeshBytesLayerBits : uint8 {
     MeshBytesMaterials = 1u << 3,
     MeshBytesAllLayers = (1u << 4) - 1,
 };
+
+// 정한 양에서 차례로 뺀다. 모자란 적이 있으면 IsEnough가 거짓이다. 큰 수를 곱해도 넘치지 않는다.
+class MeshByteBudget {
+public:
+    explicit constexpr MeshByteBudget(uint64 left) noexcept : left_(left) {
+    }
+
+    constexpr void Spend(uint64 count, uint64 size) noexcept {
+        if (count == 0 || size == 0) {
+            return;
+        }
+
+        if (count > left_ / size) {
+            enough_ = false;
+            return;
+        }
+
+        left_ -= count * size;
+    }
+
+    constexpr bool IsEnough() const noexcept {
+        return enough_;
+    }
+
+private:
+    uint64 left_;
+    bool enough_ = true;
+};
+
+// 켠 층의 수다. 삼각형 층은 머티리얼 번호와 묶음이다.
+struct MeshLayerCounts {
+    uint32 overlays = 0;
+    uint64 triangleLayers = 0;
+    uint64 vertexLayers = 0;
+};
+
+// 층의 빈 자리가 MeshMaxEmptyLayerBytes 안에 드는지다. 인자는 빈 번호의 수다.
+constexpr bool AreEmptyLayerSlotsAllowed(const MeshLayerCounts& layers, uint32 emptyTriangles,
+                                         uint32 emptyVertices) noexcept {
+    MeshByteBudget budget(MeshMaxEmptyLayerBytes);
+    budget.Spend(emptyTriangles, uint64{layers.overlays} * MeshCornerBytes);
+    budget.Spend(emptyTriangles, layers.triangleLayers * MeshLayerValueBytes);
+    budget.Spend(emptyVertices, layers.vertexLayers * MeshLayerValueBytes);
+    return budget.IsEnough();
+}
 
 constexpr usize MeshIdMaskBytes(uint32 limit) noexcept {
     return (usize{limit} + 7) / 8;

@@ -106,6 +106,18 @@ void PutTriple(MeshByteCursor& out, const MeshIndexTriple& triple) noexcept {
     }
 }
 
+detail::MeshLayerCounts CountLayers(const MeshAttributes& attributes) noexcept {
+    detail::MeshLayerCounts counts;
+    for (uint32 slot = 0; slot < WriteAccess::OverlaySlots; ++slot) {
+        counts.overlays += WriteAccess::OverlayAt(attributes, slot) != nullptr ? 1 : 0;
+    }
+
+    counts.triangleLayers =
+        uint64{attributes.GroupLayerCount()} + (attributes.MaterialIds() != nullptr ? 1 : 0);
+    counts.vertexLayers = attributes.WeightLayerCount();
+    return counts;
+}
+
 usize OverlayBytes(const MeshOverlayBase& overlay, usize triangles) noexcept {
     const usize element =
         detail::MeshElementLinkBytes + WriteAccess::ComponentCount(overlay) * sizeof(float);
@@ -147,11 +159,10 @@ usize MeshBytesSize(const DynamicMesh& mesh) noexcept {
         size += overlay != nullptr ? OverlayBytes(*overlay, triangles) : 0;
     }
 
-    const usize triangleLayers =
-        usize{attributes.GroupLayerCount()} + (attributes.MaterialIds() != nullptr ? 1 : 0);
-    size +=
-        triangleLayers * (detail::MeshLayerHeaderSize + triangles * detail::MeshLayerValueBytes);
-    size += attributes.WeightLayerCount() *
+    const detail::MeshLayerCounts layers = CountLayers(attributes);
+    size += layers.triangleLayers *
+            (detail::MeshLayerHeaderSize + triangles * detail::MeshLayerValueBytes);
+    size += layers.vertexLayers *
             (detail::MeshLayerHeaderSize + vertices * detail::MeshLayerValueBytes);
     return size;
 }
@@ -236,6 +247,14 @@ void PutLayers(MeshByteCursor& out, const DynamicMesh& mesh) noexcept {
 } // namespace
 
 Result<void> WriteDynamicMesh(const DynamicMesh& mesh, Array<uint8>& bytes) noexcept {
+    const auto& vertices = WriteAccess::Vertices(mesh);
+    const auto& triangles = WriteAccess::Triangles(mesh);
+    if (!detail::AreEmptyLayerSlotsAllowed(CountLayers(mesh.Attributes()),
+                                           UsedIdLimit(triangles) - mesh.TriangleCount(),
+                                           UsedIdLimit(vertices) - mesh.VertexCount())) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
     const usize size = MeshBytesSize(mesh);
     if (auto reserved = bytes.TryReserve(size); !reserved) {
         return reserved;
