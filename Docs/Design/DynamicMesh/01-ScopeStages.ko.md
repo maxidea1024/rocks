@@ -20,6 +20,8 @@
 | 모듈 | 내용 | 의존 |
 |---|---|---|
 | `ProceduralMesh`(`Engine/Source/Runtime/ProceduralMesh`) | 구간 구조체, 계산 함수, `ProceduralMeshComponent`, 라이브러리 | 공개: `World`, `ScriptWorld`(DM5c — `ProceduralMeshSystem`의 기반), `WorldIntegration`(로드한 정적 메시를 읽는 `Mesh`·`AssetRuntime`·`EngineAssets`·`PhysicsAssets`가 따라온다 — DM5b). 비공개: `Physics`(DM6 — `PrepareBodyShape`), `Task`(DM6b — 작업 스케줄러), `ModuleLoader`(DM6b — World 하위 시스템 목록에 올리기) |
+| `DynamicMesh`(`Engine/Source/Runtime/DynamicMesh`) | 편집할 수 있는 메시(DM8a–DM8c), 법선과 접선(DM8d) | 공개: `Core` |
+| `DynamicMeshFramework`(DM8d에서 만든다) | 메시 형식 변환, `DynamicMeshComponent`(DM9) | `DynamicMesh`, `MeshSource`, `ProceduralMesh`, `WorldIntegration` |
 | `Mesh`(있음) | 정적 메시 LOD의 정점 읽기 `StaticMeshLodVertices`(DM5b) | |
 | `Physics`(있음) | 실행 중 만든 볼록 원소(DM1) | |
 | `WorldIntegration`·`Renderer`(있음) | 장면 메시의 정점 갱신(DM4) | |
@@ -36,7 +38,14 @@ UE도 플러그인 하나로 나눴다. 쓰지 않는 게임은 이 모듈을 �
 | `FProcMeshSection` | `ProceduralMeshSection` |
 | `UKismetProceduralMeshLibrary` | C++은 이름공간 함수(3장, 4.5절), 스크립트는 `ProceduralMeshSystem` |
 | `EProcMeshSliceCapOption` | `ProceduralMeshCapOption` |
-| `FDynamicMesh3`, `UDynamicMesh`, `UDynamicMeshComponent` | DM8에서 정한다 |
+| `FDynamicMesh3` | `DynamicMesh`([5장](05-EditableMesh.ko.md)) |
+| `EMeshResult` | `MeshEditStatus` |
+| `TDynamicMeshOverlay` | `MeshOverlay` |
+| `FDynamicMeshAttributeSet` | 따로 없다. 층은 `DynamicMesh`가 바로 갖는다 |
+| `FCompactMaps` | `MeshCompactMap` |
+| `FMeshNormals`, `FMeshTangents` | 이름공간 함수(5.6절) |
+| `UDynamicMeshComponent` | `DynamicMeshComponent`(DM9) |
+| `UDynamicMesh` | DM9에서 정한다 |
 
 ## 1.4 단계
 
@@ -49,7 +58,7 @@ UE도 플러그인 하나로 나눴다. 쓰지 않는 게임은 이 모듈을 �
 | DM5 | 라이브러리: DM5a 컴포넌트 자르기, DM5b 정적 메시에서 구간 꺼내기·컴포넌트 복사, DM5c 스크립트 함수 | DM3 | 구현(빌드 전) |
 | DM6 | 비동기 충돌(`useAsyncCooking`): DM6a 물리 형상 미리 만들기, DM6b 컴포넌트와 World 하위 시스템 | DM3 | 구현(빌드 전) |
 | DM7 | 편집기 모듈 `EditorProceduralMesh`: DM7a 정적 메시로 값 옮기기, DM7b Details 단추와 경로 대화 상자(4.7절) | DM5 | 구현(빌드 전) |
-| DM8 | 편집할 수 있는 메시(UE `FDynamicMesh3`) | — | 설계 전 |
+| DM8 | 편집할 수 있는 메시(UE `FDynamicMesh3`): DM8a 저장과 기본 연산, DM8b 모서리 연산, DM8c 속성, DM8d 법선·접선·변환, DM8e 변경 기록(5.1절) | — | DM8a–DM8d 설계 |
 | DM9 | `DynamicMeshComponent` | DM4, DM8 | 설계 전 |
 
 DM5·DM6은 DM4를 기다리지 않는다. DM4가 막혀 있는 동안 DM3의 컴포넌트는 충돌과 데이터만 있고 화면에 나오지 않는다. 이때 컴포넌트를 등록하면 "아직 그리지 않는다"는 Warning을 프로세스에서 한 번 남기고, 컴포넌트 도입 목록에서도 CM20을 구현으로 적지 않는다.
@@ -83,3 +92,8 @@ DM5·DM6은 DM4를 기다리지 않는다. DM4가 막혀 있는 동안 DM3의 �
 | DMD23 | 라이트맵 UV를 옮긴 채널 바로 다음에 만든다 | UE는 늘 채널 1에 만들어, 컴포넌트가 UV1을 쓰면 덮어쓴다 |
 | DMD24 | 머티리얼이 같아도 충돌 여부가 다른 구간은 슬롯을 나눈다 | 정적 메시의 충돌은 섹션마다 정한다. UE는 머티리얼로만 합쳐 지나갈 수 있던 구간이 막힌다 |
 | DMD25 | 자른 두 조각의 충돌은 `useAsyncCooking`을 켰어도 바로 만들고, 새 조각에 이 값을 옮긴다 | 한쪽만 먼저 준비되면 새 조각이 자르기 전 형상과 겹쳐 튕겨 나간다. UE는 새 조각에 값을 옮기지 않아, 원본만 늦게 바뀌며 겹친다 |
+| DMD26 | 편집할 수 있는 메시의 모서리 고리는 모서리 안에 앞뒤 번호로 둔다 | UE는 정점마다 번호 블록을 잡는다. 고리는 더하고 뺄 때 할당이 없어, 편집이 도중에 실패할 자리가 줄고 한 정점의 모서리 수에 상한이 없다 |
+| DMD27 | 편집은 필요한 자리를 먼저 모두 잡고 고친다. 결과는 `MeshEditStatus`로 준다 | 실패하면 메시가 그대로다. 다시 나누기는 거절된 까닭에 따라 다음 일을 정하므로 `ErrorCode`로는 모자라다 |
+| DMD28 | 속성의 이음매를 망가뜨리는 돌리기와 접기는 거부한다 | UE는 부르는 쪽이 막아야 하고, 빠뜨리면 UV가 조용히 틀어진다 |
+| DMD29 | 정점마다 하나뿐인 법선·UV·색을 두지 않는다 | 코너 값 층으로 같은 일을 한다. 두 벌이면 어느 쪽이 맞는지 늘 정해야 한다 |
+| DMD30 | 접선은 부호를 든 `Vec4` 층 하나다 | 정적 메시와 렌더 정점이 이 꼴이다. UE처럼 종법선을 따로 두면 저장할 때 부호로 되돌려야 한다 |
