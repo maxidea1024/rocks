@@ -182,8 +182,8 @@ Result<void> InstanceBuildDependencies(const AssetTypeHookContext& context,
 
 #if ROCKS_WITH_EDITOR_DATA
     if (instance.overridesLayerStack) {
-        for (usize index = 0; index < instance.layerStack.layers.Size(); ++index) {
-            const MaterialLayerEntry& entry = instance.layerStack.layers[index];
+        for (usize index = 0; index < instance.layers.Size(); ++index) {
+            const MaterialLayerEntry& entry = instance.layers[index];
             if (auto layer = AddAssetOf(context, entry.layer.Handle(), sink); !layer) {
                 return layer;
             }

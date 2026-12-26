@@ -380,17 +380,17 @@ TEST(MaterialCook_UsedTexturesLayers) {
     REQUIRE(asset_test::WithBorrow<MaterialInstance>(
         registry, scene.child, [&](MaterialInstance& value) noexcept {
             value.overridesLayerStack = true;
-            auto at = registry.AddElement(access, scene.child, value.layerStack.layers);
+            auto at = registry.AddElement(access, scene.child, value.layers);
             if (!at) {
                 return false;
             }
 
-            MaterialLayerEntry& entry = value.layerStack.layers[at.Value()];
+            MaterialLayerEntry& entry = value.layers[at.Value()];
             entry.layerId = UsedLayerId;
             entry.linkState = MaterialLayerLinkState::UnlinkedFromParent;
             return registry
-                .SetElementReference(access, scene.child, value.layerStack.layers, at.Value(),
-                                     entry.layer, own)
+                .SetElementReference(access, scene.child, value.layers, at.Value(), entry.layer,
+                                     own)
                 .IsOk();
         }));
     CHECK(scene.Uses(scene.child, scene.other));

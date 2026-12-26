@@ -5,7 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Optional.h>
 #include <Material/MaterialBase.h>
-#include <Material/MaterialLayerStack.h>
+#include <Material/MaterialLayerEntry.h>
 #include <Material/MaterialLightBakeOverrides.h>
 #include <Material/MaterialPreviewSettings.h>
 #include <Material/MaterialStaticPermutation.h>
@@ -61,7 +61,7 @@ public:
           layerToonProfiles(allocator), staticPermutation(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
-          layerStack(allocator)
+          layers(allocator), deletedParentLayerIds(allocator)
 #endif
     {
     }
@@ -129,10 +129,12 @@ public:
     ROCKS_PROPERTY() MaterialStaticPermutation staticPermutation;
 
 #if ROCKS_WITH_EDITOR_DATA
-    // 레이어 스택을 덮는가와 그 값이다(static 변형 번역의 입력 — 4.6.1절). 함수 참조는 Build
-    // 의존이다.
+    // 레이어 스택을 덮는가와 그 값이다(static 변형 번역의 입력 — 4.6.1절). 레이어는 아래(0)부터 위
+    // 순서다. 함수 참조는 Build 의존이다. 강한 참조를 담은 배열은 최상위 필드여야 undo가 기록한다.
     ROCKS_PROPERTY(EditorOnly) bool overridesLayerStack = false;
-    ROCKS_PROPERTY(EditorOnly) MaterialLayerStack layerStack;
+    ROCKS_PROPERTY(EditorOnly) StructRefArray<MaterialLayerEntry> layers;
+    // 부모에서 왔다가 이 인스턴스에서 지운 레이어의 id다(UE DeletedParentLayerGuids).
+    ROCKS_PROPERTY(EditorOnly) Array<Guid> deletedParentLayerIds;
 
     // 미리보기 메시다(UE PreviewMesh). 비면 부모 사슬에서 처음 만난 것을 쓴다.
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Previewing", FlattenStruct)

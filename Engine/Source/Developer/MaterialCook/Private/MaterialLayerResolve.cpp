@@ -178,7 +178,7 @@ bool Contains(const Array<usize>& indices, usize value) noexcept {
 Result<void> ReadStoredLayers(ObjectRegistry& registry, const ObjectAccessContext& access,
                               const MaterialInstance& instance,
                               MaterialLayerStackView& out) noexcept {
-    const auto& stored = instance.layerStack.layers;
+    const auto& stored = instance.layers;
     for (usize index = 0; index < stored.Size(); ++index) {
         const MaterialLayerEntry& entry = stored[index];
         auto layer = FunctionAsset(registry, access, entry.layer.Handle());
@@ -207,7 +207,7 @@ Result<void> ReadStoredLayers(ObjectRegistry& registry, const ObjectAccessContex
         }
     }
 
-    return out.deletedParentLayerIds.TryAppend(instance.layerStack.deletedParentLayerIds.View());
+    return out.deletedParentLayerIds.TryAppend(instance.deletedParentLayerIds.View());
 }
 #endif
 

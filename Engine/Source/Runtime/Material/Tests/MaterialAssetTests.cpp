@@ -473,20 +473,19 @@ TEST(Material_InstanceOverridesRoundTrip) {
 #if ROCKS_WITH_EDITOR_DATA
         // 레이어 스택의 참조 아닌 칸(함수 참조 왕복은 다른 시험이 본다).
         instance.overridesLayerStack = true;
-        auto layerIndex =
-            source.AddElement(source.OwnerAccess(), handle, instance.layerStack.layers);
+        auto layerIndex = source.AddElement(source.OwnerAccess(), handle, instance.layers);
         if (!layerIndex) {
             return false;
         }
 
-        MaterialLayerEntry& entry = instance.layerStack.layers[layerIndex.Value()];
+        MaterialLayerEntry& entry = instance.layers[layerIndex.Value()];
         entry.layerId = Guid{0x61, 6};
         entry.visible = false;
         entry.restrictToLayerRelatives = true;
         entry.restrictToBlendRelatives = true;
         entry.linkState = MaterialLayerLinkState::UnlinkedFromParent;
         if (!entry.displayName.TryAssign("Moss") ||
-            !instance.layerStack.deletedParentLayerIds.TryPushBack(Guid{0x62, 6})) {
+            !instance.deletedParentLayerIds.TryPushBack(Guid{0x62, 6})) {
             return false;
         }
 #endif
@@ -535,15 +534,15 @@ TEST(Material_InstanceOverridesRoundTrip) {
     CHECK(copy->physicalMaterialMask.IsNull());
 #if ROCKS_WITH_EDITOR_DATA
     CHECK(copy->overridesLayerStack);
-    REQUIRE(copy->layerStack.layers.Size() == 1);
-    const MaterialLayerEntry& layer = copy->layerStack.layers[0];
+    REQUIRE(copy->layers.Size() == 1);
+    const MaterialLayerEntry& layer = copy->layers[0];
     CHECK(layer.layerId == (Guid{0x61, 6}));
     CHECK(!layer.visible && layer.restrictToLayerRelatives && layer.restrictToBlendRelatives);
     CHECK(layer.linkState == MaterialLayerLinkState::UnlinkedFromParent);
     CHECK(layer.displayName.View() == StringView("Moss"));
     CHECK(layer.layer.Handle().IsNull() && layer.blend.Handle().IsNull());
-    REQUIRE(copy->layerStack.deletedParentLayerIds.Size() == 1);
-    CHECK(copy->layerStack.deletedParentLayerIds[0] == (Guid{0x62, 6}));
+    REQUIRE(copy->deletedParentLayerIds.Size() == 1);
+    CHECK(copy->deletedParentLayerIds[0] == (Guid{0x62, 6}));
 #endif
     CHECK(ResaveSame(env, files[0], loaded.packages[0]));
 }
@@ -621,17 +620,17 @@ TEST(Material_FunctionReferencesAreEditorOnlyAndBuild) {
 
 #if ROCKS_WITH_EDITOR_DATA
         value.overridesLayerStack = true;
-        auto index = source.AddElement(access, instance, value.layerStack.layers);
+        auto index = source.AddElement(access, instance, value.layers);
         if (!index) {
             return false;
         }
 
-        MaterialLayerEntry& entry = value.layerStack.layers[index.Value()];
+        MaterialLayerEntry& entry = value.layers[index.Value()];
         entry.layerId = Guid{0x60, 6};
         entry.linkState = MaterialLayerLinkState::LinkedToParent;
         return source
-            .SetElementReference(access, instance, value.layerStack.layers, index.Value(),
-                                 entry.layer, function)
+            .SetElementReference(access, instance, value.layers, index.Value(), entry.layer,
+                                 function)
             .IsOk();
 #else
         return true;
@@ -1280,11 +1279,10 @@ TEST(Material_CookedPackagesDropEditorOnlyReferences) {
             }
 
             value.overridesLayerStack = true;
-            auto index = source.AddElement(access, instance, value.layerStack.layers);
+            auto index = source.AddElement(access, instance, value.layers);
             return index && source
-                                .SetElementReference(
-                                    access, instance, value.layerStack.layers, index.Value(),
-                                    value.layerStack.layers[index.Value()].layer, function)
+                                .SetElementReference(access, instance, value.layers, index.Value(),
+                                                     value.layers[index.Value()].layer, function)
                                 .IsOk();
         }));
     REQUIRE(asset_test::WithBorrow<MaterialFunctionInstance>(
@@ -1336,12 +1334,12 @@ TEST(Material_BuildHookResolvesOutermostPackage) {
             value.overridesLayerStack = true;
             const ObjectHandle targets[] = {remoteInner, localInner};
             for (const ObjectHandle target : targets) {
-                auto index = source.AddElement(access, instance, value.layerStack.layers);
-                if (!index || !source
-                                   .SetElementReference(
-                                       access, instance, value.layerStack.layers, index.Value(),
-                                       value.layerStack.layers[index.Value()].layer, target)
-                                   .IsOk()) {
+                auto index = source.AddElement(access, instance, value.layers);
+                if (!index ||
+                    !source
+                         .SetElementReference(access, instance, value.layers, index.Value(),
+                                              value.layers[index.Value()].layer, target)
+                         .IsOk()) {
                     return false;
                 }
             }

@@ -168,37 +168,35 @@ struct LayerScene {
         return asset_test::WithBorrow<MaterialInstance>(
             registry, self, [&](MaterialInstance& value) noexcept {
                 if (!registry.SetReference(access, self, value.parent, parent) ||
-                    !registry.ClearElements(access, self, value.layerStack.layers)) {
+                    !registry.ClearElements(access, self, value.layers)) {
                     return false;
                 }
 
                 value.overridesLayerStack = !entries.IsEmpty();
-                value.layerStack.deletedParentLayerIds.Clear();
-                if (!value.layerStack.deletedParentLayerIds.TryAppend(deleted)) {
+                value.deletedParentLayerIds.Clear();
+                if (!value.deletedParentLayerIds.TryAppend(deleted)) {
                     return false;
                 }
 
                 for (const Entry& entry : entries) {
-                    auto at = registry.AddElement(access, self, value.layerStack.layers);
+                    auto at = registry.AddElement(access, self, value.layers);
                     if (!at) {
                         return false;
                     }
 
-                    MaterialLayerEntry& layer = value.layerStack.layers[at.Value()];
+                    MaterialLayerEntry& layer = value.layers[at.Value()];
                     layer.layerId = entry.layerId;
                     layer.linkState = entry.link;
                     layer.visible = entry.visible;
                     if (entry.layer < FunctionCount &&
-                        !registry.SetElementReference(access, self, value.layerStack.layers,
-                                                      at.Value(), layer.layer,
-                                                      functions[entry.layer])) {
+                        !registry.SetElementReference(access, self, value.layers, at.Value(),
+                                                      layer.layer, functions[entry.layer])) {
                         return false;
                     }
 
                     if (entry.blend < FunctionCount &&
-                        !registry.SetElementReference(access, self, value.layerStack.layers,
-                                                      at.Value(), layer.blend,
-                                                      functions[entry.blend])) {
+                        !registry.SetElementReference(access, self, value.layers, at.Value(),
+                                                      layer.blend, functions[entry.blend])) {
                         return false;
                     }
                 }
@@ -254,9 +252,9 @@ TEST(MaterialCook_ReadLayerStack) {
     REQUIRE(scene.SetInstance(0, scene.root, entries, deleted));
     REQUIRE(asset_test::WithBorrow<MaterialInstance>(
         registry, scene.instances[0], [](MaterialInstance& value) noexcept {
-            value.layerStack.layers[1].restrictToBlendRelatives = true;
-            return value.layerStack.layers[1].displayName.TryAssign("Stored").IsOk() &&
-                   value.layerStack.layers[2].displayName.TryAssign("Dust").IsOk();
+            value.layers[1].restrictToBlendRelatives = true;
+            return value.layers[1].displayName.TryAssign("Stored").IsOk() &&
+                   value.layers[2].displayName.TryAssign("Dust").IsOk();
         }));
     read = ReadMaterialLayerStack(registry, access, scene.instances[0], stack, &parent);
     REQUIRE(read && read.Value() && stack.layers.Size() == 3 && parent.layers.Size() == 3);
@@ -348,6 +346,14 @@ TEST(MaterialInstanceParameterWrite_RemovesLayerScopes) {
     CHECK(removed && !removed.Value());
     CHECK(RemoveLayerParameterOverrides(registry, access, scene.root, gone).Error() ==
           ErrorCode::TypeMismatch);
+
+    removed = RemoveAllLayerParameterOverrides(registry, access, instance);
+    CHECK(removed && removed.Value());
+    for (usize at = 0; at < 4; ++at) {
+        for (const material::MaterialParameterType type : types) {
+            CHECK(isKept(at, type) == (at == 0));
+        }
+    }
 }
 
 TEST(MaterialCook_ResolveLayerStack) {

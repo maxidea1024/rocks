@@ -939,18 +939,18 @@ TEST(MaterialCook_InstanceLayerStackVariant) {
                 }
 
                 value.overridesLayerStack = true;
-                auto at = registry.AddElement(access, instance, value.layerStack.layers);
+                auto at = registry.AddElement(access, instance, value.layers);
                 if (!at) {
                     return false;
                 }
 
-                MaterialLayerEntry& entry = value.layerStack.layers[at.Value()];
+                MaterialLayerEntry& entry = value.layers[at.Value()];
                 entry.layerId = LayerId;
                 entry.linkState = link;
                 return function.IsNull() ||
                        registry
-                           .SetElementReference(access, instance, value.layerStack.layers,
-                                                at.Value(), entry.layer, function)
+                           .SetElementReference(access, instance, value.layers, at.Value(),
+                                                entry.layer, function)
                            .IsOk();
             });
     };
@@ -1045,8 +1045,8 @@ TEST(MaterialCook_InstanceLayerStackVariant) {
     REQUIRE(asset_test::WithBorrow<MaterialInstance>(
         registry, handles[2], [&](MaterialInstance& value) noexcept {
             return registry
-                .SetElementReference(access, handles[2], value.layerStack.layers, 0,
-                                     value.layerStack.layers[0].layer, textured)
+                .SetElementReference(access, handles[2], value.layers, 0, value.layers[0].layer,
+                                     textured)
                 .IsOk();
         }));
     // 루트와 인스턴스의 저장된 표가 모두 뒤처진 채 쿠킹한다. 결과는 아래 맞춘 표의 쿠킹과 같다.
