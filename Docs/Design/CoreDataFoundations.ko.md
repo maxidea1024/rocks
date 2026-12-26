@@ -9,7 +9,7 @@
 ### 1.1 버전과 원본 데이터
 
 - Unicode **18.0.0**(2026-09-01 배포, `https://www.unicode.org/Public/18.0.0/ucd/`).
-- 원본 파일: `UnicodeData.txt`(General_Category·정규 분해·결합 등급), `CompositionExclusions.txt`(교차 확인용), `DerivedNormalizationProps.txt`(Full_Composition_Exclusion·NFC_QC·NFD_QC), `CaseFolding.txt`(상태 C·S), `DerivedCoreProperties.txt`(Default_Ignorable_Code_Point), `NormalizationTest.txt`(시험), `Scripts.txt`(Script 속성 — UAX #24, LZ4d2a 2026-12-16)·`PropertyValueAliases.txt`(Script 값의 ISO 15924 짧은 이름 — `sc` 줄, 같은 날), Unicode 라이선스 원문(`https://www.unicode.org/license.txt` — UCD 디렉터리 밖에 있다).
+- 원본 파일: `UnicodeData.txt`(General_Category·정규 분해·결합 등급), `CompositionExclusions.txt`(교차 확인용), `DerivedNormalizationProps.txt`(Full_Composition_Exclusion·NFC_QC·NFD_QC), `CaseFolding.txt`(상태 C·S), `DerivedCoreProperties.txt`(Default_Ignorable_Code_Point), `NormalizationTest.txt`(시험), `SpecialCasing.txt`·`PropList.txt`(대소문자 바꾸기 — 1.6절), `Scripts.txt`(Script 속성 — UAX #24, LZ4d2a 2026-12-16)·`PropertyValueAliases.txt`(Script 값의 ISO 15924 짧은 이름 — `sc` 줄, 같은 날), Unicode 라이선스 원문(`https://www.unicode.org/license.txt` — UCD 디렉터리 밖에 있다).
 - 위치: `Core/Source/ThirdParty/UnicodeData/ucd-18.0.0/`(원본 파일 + `license.txt`) + `ThirdParty.json`. 출처는 `UCD.zip`(URL·SHA-256)이고 라이선스 원문은 별도 출처이므로 manifest `licenses` 항목의 선택 필드 `licenseSource { url, sha256 }`에 적는다(라이선스 파일은 원본 디렉터리에 두고 `files`에 등록한다 — 기존 "라이선스 파일은 등록된 원본 파일" 규칙 유지). 처음에는 최상위 선택 필드였고, 2026-11-12에 단일 `license` 객체를 `licenses` 배열로 바꾸며 항목별 필드로 옮겼다([Compression.ko.md](Compression.ko.md) 3.2절).
 - 버전 올리기: 원본 교체 + 생성기 재실행 + 시험 갱신 한 묶음. 정규화·case pair 안정성 정책 덕분에 이미 할당된 문자의 정규화·folding 결과는 바뀌지 않지만 **General_Category·Default_Ignorable·Script는 안정성 정책 대상이 아니다** — 이전 버전에서 유효한 경로 이름이 무효가 될 수 있고, Script가 바뀌면 번역문 문자 체계 경고(Localization 7.9절 규칙 14)와 `IsScriptCode` 결과(새 문자 체계)가 바뀐다. 그래서 버전을 올릴 때 생성기가 경로 허용 집합의 이전·이후 차이를 보고하고, `asset-index-verify`로 프로젝트 이름을 다시 검사하는 절차를 둔다. AssetIndex 캐시 키에 Unicode 버전이 들어가므로 버전을 올리면 캐시가 무효화된다(AS 7절).
 
@@ -77,6 +77,19 @@ bool IsScriptCode(StringView code) noexcept;
 - Script(LZ4d2a): `Scripts.txt`의 모든 구간(값의 짧은 이름은 `PropertyValueAliases.txt`에서)과 나머지 `Zzzz`, `IsScriptCode`의 참·거짓 사례.
 - case folding: `CaseFolding.txt`의 C·S 줄 전부. General_Category: `UnicodeData.txt`의 모든 줄(구간 표기 `First>`·`Last>` 포함)과 미할당 Cn. Default_Ignorable: `DerivedCoreProperties.txt` 전부.
 - 잘못된 UTF-8(overlong·surrogate·잘림), 출력 실패 시 out 복원, 상한, Hangul 경계, 생성기 결정성, 정책 검사 `unicode-tables`.
+
+### 1.6 대소문자 바꾸기(`Core/Text/CaseMapping.h`, 2026-12-26 — Localization LZ12)
+
+```cpp
+enum class CaseMappingLanguage : uint8 { Root, Turkic, Lithuanian, Greek, Armenian };
+Result<void> TryToUpper(StringView input, CaseMappingLanguage language, StringBuilderBase& out) noexcept;
+Result<void> TryToLower(StringView input, CaseMappingLanguage language, StringBuilderBase& out) noexcept;
+```
+
+- 화면에 보일 글자를 바꾸는 전체 대응이다(Unicode 3.13절 `toUppercase`·`toLowercase`, 길이가 바뀔 수 있다). 비교 키는 지금처럼 `TryMakeCaselessKey`다. 언어 규칙의 뜻은 Localization 5.10절이다.
+- 원본: 같은 `UCD.zip`에서 `SpecialCasing.txt`와 `PropList.txt`(Soft_Dotted)를 더한다. Cased·Case_Ignorable은 이미 있는 `DerivedCoreProperties.txt`에서 읽는다.
+- 표: 속성 레코드 bit 25–27이 Cased·Case_Ignorable·Soft_Dotted다. 단순 대문자·소문자 대응은 folding과 같은 구간 표 둘, 조건 없는 전체 대응은 (코드 포인트, 시작, 길이) 정렬 표 둘이다. 조건이 있는 줄(Final_Sigma와 lt·tr·az)은 코드로 쓰고, 생성기는 그 줄의 목록이 아는 16줄과 같은지 본다 — 새 조건이 생기면 생성 실패다.
+- 오류와 out 되돌림은 1.4절과 같다. ASCII뿐인 입력은 표를 보지 않는다.
 
 ## 2. 결정적 수학
 

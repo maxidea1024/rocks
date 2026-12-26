@@ -321,6 +321,68 @@ TEST(TextHistory_CurrencyArgumentsMatchGolden) {
     CHECK(Rejects(exactGolden, ErrorCode::CorruptData));
 }
 
+// 대소문자를 바꾼 문구(표지 14 대문자·15 소문자)의 내용은 원본 노드 하나다.
+TEST(TextHistory_CaseMappedTextsMatchGolden) {
+    SystemAllocator allocator;
+    const Text upper = Text::FromValue("ab").ToUpper();
+    const Text both = upper.ToLower();
+    const Text inside = Text::Format(Text::FromValue("{A}"), {{"A", upper}});
+    const uint8 upperGolden[] = {14, 1, 2, 0, 0, 0, 'a', 'b'};
+    const uint8 bothGolden[] = {15, 14, 1, 2, 0, 0, 0, 'a', 'b'};
+    const uint8 insideGolden[] = {4, 1,   3,  0, 0, 0, '{', 'A', '}', 1,
+                                  1, 'A', 14, 1, 2, 0, 0,   0,   'a', 'b'};
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteTextHistory(upper, bytes));
+    CHECK(SameBytes(bytes.View(), upperGolden));
+    bytes.Clear();
+    REQUIRE(WriteTextHistory(both, bytes));
+    CHECK(SameBytes(bytes.View(), bothGolden));
+    bytes.Clear();
+    REQUIRE(WriteTextHistory(inside, bytes));
+    CHECK(SameBytes(bytes.View(), insideGolden));
+
+    // 원본 자리에 올 수 있는 다섯 종류와 중첩이 왕복한다.
+    const Text line = Localized(LineId, 4, "a line");
+    const Text code = Loc("HistTest.Case", "a code text");
+    CheckRoundTrip(allocator, upper);
+    CheckRoundTrip(allocator, both);
+    CheckRoundTrip(allocator, inside);
+    CheckRoundTrip(allocator, line.ToLower());
+    CheckRoundTrip(allocator, code.ToUpper());
+    CheckRoundTrip(allocator, inside.ToUpper());
+    CheckRoundTrip(allocator, Text::Integer(5).ToUpper());
+
+    // 뿌리에서 잘린 byte, pattern 자리, 원본 자리의 숫자·시각 인자, 없는 원본.
+    for (usize size = 1; size < sizeof(bothGolden); ++size) {
+        CHECK(Rejects(Span<const uint8>(bothGolden, size), ErrorCode::CorruptData));
+    }
+
+    const uint8 casePattern[] = {4, 14, 1, 1, 0, 0, 0, 'a', 0};
+    CHECK(Rejects(casePattern, ErrorCode::CorruptData));
+    constexpr uint8 FirstArgumentTag = 6;
+    constexpr uint8 LastArgumentTag = 13;
+    for (uint8 tag = FirstArgumentTag; tag <= LastArgumentTag; ++tag) {
+        const uint8 argument[] = {14, tag, 0, 0, 0, 0, 0, 0, 0, 0};
+        CHECK(Rejects(argument, ErrorCode::CorruptData));
+    }
+
+    // 원문이 빈 Invariant는 바꾼 문구가 되지 않으므로 그런 byte도 없다.
+    const uint8 emptySource[] = {14, 1, 0, 0, 0, 0};
+    CHECK(Rejects(emptySource, ErrorCode::CorruptData));
+
+    // 메타데이터 문구는 이력에 싣지 않는다.
+    auto metadata = Text::Metadata(LineId, "Health");
+    REQUIRE(metadata);
+    bytes.Clear();
+    CHECK(WriteTextHistory(metadata.Value().ToUpper(), bytes).Error() == ErrorCode::Unsupported);
+    CHECK(bytes.IsEmpty());
+
+    // 깊이는 한 단계씩 센다.
+    CheckRoundTrip(allocator, Nested(MaxTextHistoryDepth - 1).ToUpper());
+    CHECK(WriteTextHistory(Nested(MaxTextHistoryDepth).ToUpper(), bytes).Error() ==
+          ErrorCode::CapacityExceeded);
+}
+
 TEST(TextHistory_RoundTripsEveryShape) {
     SystemAllocator allocator;
     CheckRoundTrip(allocator, Text::Integer(0));
@@ -446,8 +508,8 @@ TEST(TextHistory_RejectsMalformedBytes) {
     // 뿌리 자리의 잎·숫자 인자, 없는 표지, 남는 byte.
     const uint8 leafRoot[] = {1, 0, 0, 0, 0};
     const uint8 numberRoot[] = {6, 0, 0, 0, 0, 0, 0, 0, 0};
-    const uint8 unknownTag[] = {14, 0, 0, 0, 0, 0, 0, 0, 0};
-    const uint8 unknownArgument[] = {4, 1, 0, 0, 0, 0, 1, 1, 'T', 14, 0, 0, 0, 0, 0, 0, 0, 0};
+    const uint8 unknownTag[] = {16, 0, 0, 0, 0, 0, 0, 0, 0};
+    const uint8 unknownArgument[] = {4, 1, 0, 0, 0, 0, 1, 1, 'T', 16, 0, 0, 0, 0, 0, 0, 0, 0};
     const uint8 zeroTag[] = {0};
     const uint8 trailing[] = {5, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     CHECK(Rejects(leafRoot, ErrorCode::CorruptData));
@@ -610,7 +672,7 @@ TEST(TextHistory_AllocationFailuresLeaveNothing) {
     const Text pattern = Text::FromValue("{A} {B} {C}");
     const Text inner = Text::Format(Localized(LineId, 1, "{N}"), {{"N", 4}});
     const Text plain = Text::FromValue("a value that is longer than any inline string storage");
-    const Text text = Text::Format(pattern, {{"A", inner}, {"B", plain}, {"C", 2.5}});
+    const Text text = Text::Format(pattern, {{"A", inner}, {"B", plain.ToUpper()}, {"C", 2.5}});
     Array<uint8> bytes(allocator);
     REQUIRE(WriteTextHistory(text, bytes));
 

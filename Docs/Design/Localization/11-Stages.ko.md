@@ -17,6 +17,7 @@
 | LZ9 | 기간·통화·시간대 이름·날짜 skeleton(사용자 결정 2026-12-26 — 11.3절 후속을 순서대로): LZ9a `{N, duration}`와 `TimeSpan` 인자, LZ9b `TextCurrency`·`{N, number, currency}`·CLDR currencies vendoring·`CldrCurrencies.generated.h`(둘은 5.8절 "LZ9 구현 규칙", 이력 표지 11–13), LZ9c 시각의 시간대 표시(`time, long`·`full` — GMT 표기, timeZoneNames vendoring), LZ9d 날짜·시각 skeleton(둘은 5.9절) | 10장 기간·통화·시간대·skeleton 네 행 |
 | LZ10 | 서식 언어를 화면 언어와 따로 고르기(8.8절): LZ10a 문맥과 `CultureRules::WithFormatsOf`, LZ10b OS 지역 서식(`GetPreferredFormatLanguage` — Windows·Apple·Android), LZ10c `TextService::SetFormatCulture`·처음 고르기·설정 `internationalization.format_culture`·`--format-culture=`, LZ10d Strata 설정 `editorFormatCulture` | 10장 서식 언어 두 행 |
 | LZ11 | 에셋 그룹별 언어(6.5절 — 음성만 영어): LZ11a 타입별 언어를 받는 해석 표와 `AssetManager::SetAssetCulture`, LZ11b 설정 `AssetCultureGroupSettings`·`SetAssetGroupCulture`·명령줄 규칙 | 10장 에셋 그룹별 언어 행 |
+| LZ12 | 대소문자 바꾸기(5.10절 — UE `FText::ToUpper`·`ToLower`): LZ12a Core `CaseMapping`과 UCD 표(`SpecialCasing.txt`·`PropList.txt` vendoring), LZ12b `CultureRules::TryToUpper`·`Text::ToUpper`·이력 표지 14·15, LZ12c `TextLabel` 변환 정책 | 10장 대소문자 행 |
 
 LZ1b 측정(2026-12-04, Release, `Programs/TextBench`): intern한 리터럴 변환 약 10 ns·할당 0, 600개를 돌아가며 약 12 ns, 처음 보는 리터럴의 첫 변환 약 0.9 µs(리터럴마다 한 번), `Text::FromValue` 약 100 ns·할당 2, `Loc(...).Format({{"Count", n}})` 약 185 ns·할당 5, 그 해석까지 약 315 ns·할당 7, 보통 노드 `Clone` 약 35 ns. 컴파일 시간은 4.5절(`Loc` 1만 개 0.55초, 기준 0.14초).
 
@@ -210,7 +211,7 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 ### 11.3 후속(이 설계의 단계 밖)
 
 - 시간대 이름(`PST` — 5.9절의 크기 근거로 넣지 않음. 필요한 화면이 생기면)
-- 대소문자 바꾸기·정렬 비교(UE `FText::ToUpper`·`CompareTo`)
+- 정렬 비교(UE `FText::CompareTo`)
 - 오른쪽에서 왼쪽 언어의 UI 배치 반전(UiToolkit)
 - 언어 태그의 여러 subtag 별칭·regular grandfathered(`zh-hakka` → `hak`)와 문자 체계·변이형 별칭(8.2절 — LZ3b는 한 subtag 언어 별칭과 지역 별칭만)
 - 앱 표시 이름·스토어 문구(플랫폼 패키징)

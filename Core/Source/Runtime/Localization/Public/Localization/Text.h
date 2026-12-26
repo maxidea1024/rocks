@@ -274,6 +274,19 @@ public:
         return Format(pattern, Span<const TextArgument>(arguments, Count));
     }
 
+    // 이 문구를 대문자·소문자로 보이는 Text다(Docs/Design/Localization 5.10절 — UE FText::ToUpper·
+    // ToLower). 언어가 바뀌면 원본을 다시 풀고 그 언어의 규칙으로 바꾼다(tr의 i → İ). 원본 노드를
+    // 공유한다. 평문에만 쓴다: 푼 결과 전체를 바꾸므로 리치 텍스트 태그도 바뀐다. 레이블의 양식이면
+    // 문구를 바꾸지 말고 ui::TextTransformPolicy를 쓴다. Format의 인자로 쓸 수 있고 pattern으로
+    // 쓰면 Fatal이다. 빈 Text와 원문이 빈 Invariant는 그 사본이다. 실패하지 않는다(할당 실패는
+    // Fatal).
+    //
+    // 사용 예:
+    //   const Text quests = Loc("Hud.Quests", "Quests");
+    //   Text heading = quests.ToUpper();  // en "QUESTS"
+    Text ToUpper() const noexcept;
+    Text ToLower() const noexcept;
+
     // 같은 노드를 공유하는 사본이다(할당 없음). 비어 있는 Text의 사본은 비어 있다. 참조 수(64비트)
     // 넘침은 Fatal이다. 노드가 프로세스 수명 문구 allocator에 있으므로 사본이 원본보다 오래 살아도
     // 된다(지금 없어진 DeepClone 자리 — Docs/Design/Localization 4.7절).
@@ -295,8 +308,8 @@ public:
 
     // 해석하지 않은 바깥 노드의 원문 패턴이다(Docs/Design/Localization 9.2a절 — 해석이 실패한
     // 레이블이 `{Count}`가 보이는 원문을 셰이핑한다). Invariant·Localized·코드 문구는 그 원문,
-    // Format은 그 pattern의 원문, 숫자 이력과 빈 Text는 빈 값이다. 할당하지 않는다. 이 Text를
-    // 바꾸거나 해제하기 전까지 유효하다.
+    // Format은 그 pattern의 원문, 대소문자를 바꾼 문구는 그 원본의 것(바꾸지 않은 글자), 숫자
+    // 이력과 빈 Text는 빈 값이다. 할당하지 않는다. 이 Text를 바꾸거나 해제하기 전까지 유효하다.
     //
     // 사용 예:
     //   auto shown = ResolveText(text, context);
@@ -306,7 +319,7 @@ public:
     // 보일 글자가 없는 Text인지 본다(빈 제목·라벨을 두지 않는 UI가 쓴다 — Docs/Design/
     // Localization 9.2b절 LZ2b3). 빈 Text(기본 생성·Reset)와 원문이 빈 Invariant(FromValue("")
     // 포함)는 참이다. 번역 대상(Localized·코드 문구)은 번역이 있을 수 있어, Format·숫자 이력은 푼
-    // 결과를 모르므로 거짓이다. 할당하지 않는다.
+    // 결과를 모르므로 거짓이다. 대소문자를 바꾼 문구는 그 원본을 본다. 할당하지 않는다.
     //
     // 사용 예:
     //   if (!heading.IsEmpty()) { /* 묶음 제목을 둔다 */ }
@@ -333,6 +346,9 @@ private:
     // 코드 문구 보통 노드(코드 문구·패턴 표지, 키에서 파생한 id·revision)다. key·source는 검사를
     // 마친 값이다. 실패는 할당 오류다.
     static Result<Text> NewCodeText(StringView key, StringView source) noexcept;
+
+    // 이 문구를 원본으로 가진 대소문자 노드다.
+    Text MapCase(bool upperCase) const noexcept;
 
     detail::TextNode* node_ = nullptr;
     friend class detail::TextResolver;

@@ -298,3 +298,33 @@ Text start = StartText.Format({{"When", startsAt}});  // en "Thu, Dec 24 7:17:05
 - **API**: `TextTimeStyle::Long`·`Full`, `CultureRules::FormatTime(wall, utcOffset, style, out)`(시간대를 아는 벽시계), `TextDateTimeSkeleton`과 `CultureRules::FormatSkeleton(wall, skeleton, out)`.
 - **데이터**: `cldr-dates-full/main/<locale>/timeZoneNames.json`(428 locale)을 더한다. 쓰는 값은 `hourFormat`·`gmtFormat`뿐이다. 패턴과 이름은 언어끼리 많이 겹치므로 `CldrDates.generated.h`를 글자 표 하나와 번호로 바꾼다(profile마다 포인터를 두지 않는다).
 - **이력·인자 쓰임·josa·Sparks**는 날짜와 같다(5.7절). 이력은 값만 저장하므로 바뀌지 않는다.
+
+### 5.10 대소문자 바꾸기
+
+UE `FText::ToUpper`·`ToLower`와 `ETextTransformPolicy`의 자리다. UE처럼 언어마다 다른 규칙을 쓴다(UE는 언어를 바꿀 때 ICU 기본 locale을 화면 언어로 두고 `UnicodeString::toUpper`를 부른다 — `ICUInternationalization.cpp` 529행, `ICUText.cpp` 97행).
+
+**LZ12 구현 규칙**(2026-12-26):
+
+- **결과는 ICU와 같다.** Unicode 전체 대응(`SpecialCasing.txt` — ß→SS, ŉ→ʼN, 낱말 끝 Σ→ς)을 쓰므로 길이가 바뀔 수 있다. 언어 규칙은 넷이다. 나머지 언어는 모두 root다.
+
+  | 규칙 | 언어 | 다른 점 |
+  |---|---|---|
+  | `Turkic` | `tr`·`az` | i↔İ, ı↔I(`SpecialCasing.txt`의 tr·az 줄) |
+  | `Lithuanian` | `lt` | 소문자 i·j·į 위에 다른 부호가 오면 점을 남기고, 대문자로 바꿀 때 그 점을 뺀다(lt 줄) |
+  | `Greek` | `el` | 대문자에서 강세를 뺀다(`ά`→`Α`). 갈림표(ϊ)는 남기고, 앞 모음에서 강세를 뺐으면 뒤의 ι·υ에 갈림표를 더한다(`μάιος`→`ΜΑΪΟΣ`). 홀로 선 `ή`(또는)만 강세를 남긴다. 아래 이오타는 뒤의 `Ι`가 된다 |
+  | `Armenian` | `hy` | 이음 글자 `և`가 `ԵՎ`다(다른 언어는 `ԵՒ`) |
+
+  - 그리스어·아르메니아어 규칙은 UCD에 없는 CLDR·ICU 규칙이다. 그리스어 글자의 대문자와 부호는 ICU의 표를 옮기지 않고 정규 분해에서 계산한다(대상은 U+0370–03FF·1F00–1FFF·2126의 그리스 문자 체계 글자 — ICU 표와 같은지 전수 대조했다).
+  - 제목 표기(titlecase)는 UE `FText`에 없으므로 두지 않는다. 네덜란드어 `IJ`는 제목 표기에만 해당한다.
+- **Core**: `Core/Text/CaseMapping.h`의 `TryToUpper`·`TryToLower(input, CaseMappingLanguage, out)`. 언어 태그를 모르고 규칙만 받는다. 데이터와 오류는 `Unicode.h`와 같은 계약이다(CoreDataFoundations 1.6절).
+- **CultureRules**: `TryToUpper(text, out)`·`TryToLower(text, out)`. 규칙은 태그의 언어(별칭을 푼 것)로 고르고, 복수형처럼 **화면 언어**의 것이다 — `WithFormatsOf`가 바꾸지 않는다(8.8절). CLDR 숫자 데이터가 없는 언어도 고른다. pseudo 문맥은 원문 언어(root)다.
+- **Text**: `Text::ToUpper()`·`ToLower()`는 원본을 자식으로 가진 노드(`TextKind::CaseMap`)를 돌려준다. 언어가 바뀌면 원본을 다시 풀고 그 언어의 규칙으로 바꾼다.
+  - 빈 Text와 원문이 빈 Invariant는 그 사본이다. `ToUpper().ToLower()`를 하나로 줄이지 않는다(결과가 다를 수 있다).
+  - 원본이 푼 결과 전체에 적용한다. pseudo 문구도 그렇다. 리치 텍스트 태그와 단축키 이름도 바뀌므로 평문에만 쓴다(UE와 같다).
+  - 깊이는 한 단계, 작업량은 노드 1 + 원본 결과 byte + 쓴 byte다. 원본 결과와 바꾼 결과가 각각 출력 한도를 지킨다.
+  - `Format`의 인자로 쓸 수 있고 pattern으로는 쓸 수 없다(Fatal — 원문 문구가 아니다). `select`의 selector로 쓰면 바꾼 결과로 고른다. `josa`는 바꾼 결과의 끝 글자를 본다.
+  - `SourcePattern`·`IsEmpty`·`CollectTextKeyParts`는 원본을 본다. `IsIdentical`은 방향과 원본을 비교한다.
+- **저장**(4.9절): 조합 문구다. 이력 표지 14 대문자·15 소문자, 내용은 원본 노드 하나다. 뿌리와 인자 자리에 온다. 원본 자리에는 1–5와 14·15가 온다(숫자 인자 6–13은 Text가 아니다). 원문이 빈 1은 원본이 될 수 없다(CorruptData — 빈 문구는 바꾼 문구가 되지 않는다).
+- **TextLabel**: `TextTransformPolicy`가 ASCII 대신 풀 때 쓴 문맥의 규칙으로 바꾼다(9.2b절 LZ2b3의 남은 일). 메뉴 묶음 제목과 컴포넌트 고르기 제목이 이것을 쓴다.
+- **쓰지 않는 곳**: 화면에 보일 글자가 아닌 것(파일 이름·식별자 비교)은 지금처럼 `ToUpperAscii`·caseless 키를 쓴다. 언어에 따라 결과가 달라지면 안 된다.
+- **Sparks**: `Text` 메서드 노출은 Sparks 세션이 `Text.Find`와 함께 정한다(지금 스크립트의 `Text`에는 메서드가 없다).

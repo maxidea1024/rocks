@@ -25,7 +25,10 @@ enum class TextKind : uint8 {
     // Format에 넘긴 기간 인자다(5.8절). signedValue가 TimeSpan tick이다. source는 비어 있다.
     Duration,
     // Format에 넘긴 금액 인자다(5.8절). currency가 값이다. source는 비어 있다.
-    Currency
+    Currency,
+    // 대소문자를 바꾼 문구다(Text::ToUpper·ToLower — 5.10절). pattern이 원본이고 upperCase가
+    // 방향이다. source는 비어 있다.
+    CaseMap
 };
 
 // 숫자 인자의 값 종류다.
@@ -76,7 +79,10 @@ struct TextNode {
     String source;
     TextId id;
     uint64 sourceRevision = 0;
+    // Format의 pattern이나 CaseMap의 원본이다.
     TextNode* pattern = nullptr;
+    // CaseMap이 대문자로 바꾸는지다(거짓이면 소문자).
+    bool upperCase = false;
     Array<TextArgumentData> arguments;
     // 숫자 인자의 값이다(Number). 언어 규칙의 표기와 복수형이 쓴다.
     TextNumberKind numberKind = TextNumberKind::Signed;
@@ -237,6 +243,8 @@ Result<TextNode*> NewDateTimeTextNode(int64 ticks, bool wallClock) noexcept;
 // 기간 인자(Duration)와 금액 인자(Currency)다. ticks는 TimeSpan tick이라 모든 값이 맞다.
 Result<TextNode*> NewDurationTextNode(int64 ticks) noexcept;
 Result<TextNode*> NewCurrencyTextNode(const TextCurrency& amount) noexcept;
+// source의 대소문자를 바꾼 문구(CaseMap)다. source의 참조를 하나 더한다.
+Result<TextNode*> NewCaseMapTextNode(TextNode& source, bool upperCase) noexcept;
 
 Result<void> RetainText(TextNode*) noexcept;
 void ReleaseText(TextNode*) noexcept;

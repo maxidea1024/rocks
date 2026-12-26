@@ -25,14 +25,18 @@ enum class TextHistoryTag : uint8 {
     WallTime = 10,
     Duration = 11,
     CurrencyAmount = 12,
-    CurrencyUnits = 13
+    CurrencyUnits = 13,
+    UpperCase = 14,
+    LowerCase = 15
 };
 
 // 노드가 놓인 자리다(자리마다 올 수 있는 표지가 다르다).
 enum class TextHistoryRole : uint8 {
     Root,
     Pattern,
-    Argument
+    Argument,
+    // 대소문자를 바꾼 문구의 원본이다.
+    CaseSource
 };
 
 bool TagFitsRole(TextHistoryTag tag, TextHistoryRole role) noexcept {
@@ -43,6 +47,8 @@ bool TagFitsRole(TextHistoryTag tag, TextHistoryRole role) noexcept {
         return role != TextHistoryRole::Root;
     case TextHistoryTag::Format:
     case TextHistoryTag::Integer:
+    case TextHistoryTag::UpperCase:
+    case TextHistoryTag::LowerCase:
         return role != TextHistoryRole::Pattern;
     case TextHistoryTag::SignedNumber:
     case TextHistoryTag::UnsignedNumber:
@@ -112,6 +118,9 @@ public:
         case TextKind::Currency:
             Currency(node.currency);
             return Status();
+        case TextKind::CaseMap:
+            Tag(node.upperCase ? TextHistoryTag::UpperCase : TextHistoryTag::LowerCase);
+            return Write(*node.pattern, depth + 1);
         }
 
         return Result<void>::Failure(ErrorCode::Unsupported);
@@ -330,7 +339,7 @@ private:
 
         switch (tag) {
         case TextHistoryTag::Invariant:
-            return ReadInvariant(out);
+            return ReadInvariant(role, out);
         case TextHistoryTag::Localized:
             return ReadLocalized(out);
         case TextHistoryTag::CodeLiteral:
@@ -382,6 +391,9 @@ private:
         case TextHistoryTag::CurrencyAmount:
         case TextHistoryTag::CurrencyUnits:
             return ReadCurrency(tag, out);
+        case TextHistoryTag::UpperCase:
+        case TextHistoryTag::LowerCase:
+            return ReadCaseMap(tag == TextHistoryTag::UpperCase, depth, out);
         }
 
         return Corrupt();
@@ -408,16 +420,36 @@ private:
                               : Result<void>::Success();
     }
 
+    // 대소문자를 바꾼 문구다.
+    Result<void> ReadCaseMap(bool upperCase, uint32 depth, Text* out) noexcept {
+        Text source;
+        if (auto read = Read(TextHistoryRole::CaseSource, depth + 1, out ? &source : nullptr);
+            !read || out == nullptr) {
+            return read;
+        }
+
+        return Adopt(NewCaseMapTextNode(*source.node_, upperCase), *out);
+    }
+
     // 원문(길이 u32 + UTF-8)을 읽는다.
     Result<void> ReadSource(StringView& source) noexcept {
         source = TextHistoryView(reader_.Take(reader_.ReadU32LE()));
         return reader_.Failed() || !source.ValidateUtf8() ? Corrupt() : Result<void>::Success();
     }
 
-    Result<void> ReadInvariant(Text* out) noexcept {
+    // 빈 원문의 대소문자는 바꾸지 않으므로(Text::ToUpper가 사본을 준다) 그런 byte는 손상이다.
+    Result<void> ReadInvariant(TextHistoryRole role, Text* out) noexcept {
         StringView source;
-        if (auto read = ReadSource(source); !read || out == nullptr) {
+        if (auto read = ReadSource(source); !read) {
             return read;
+        }
+
+        if (role == TextHistoryRole::CaseSource && source.IsEmpty()) {
+            return Corrupt();
+        }
+
+        if (out == nullptr) {
+            return Result<void>::Success();
         }
 
         return Adopt(NewTextSourceNode(TextKind::Invariant, source), *out);
@@ -575,7 +607,8 @@ bool IsComposedText(const Text& text) noexcept {
     // 게시된 노드는 불변이므로 잠그지 않고 읽는다.
     const detail::TextNode* node = detail::TextHistoryCodec::Node(text);
     return node != nullptr &&
-           (node->kind == detail::TextKind::Format || node->kind == detail::TextKind::Integer);
+           (node->kind == detail::TextKind::Format || node->kind == detail::TextKind::Integer ||
+            node->kind == detail::TextKind::CaseMap);
 }
 
 Result<void> WriteTextHistory(const Text& text, Array<uint8>& out) noexcept {

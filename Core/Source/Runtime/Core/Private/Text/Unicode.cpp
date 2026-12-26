@@ -1,4 +1,4 @@
-#include "UnicodeTables.generated.h"
+#include "UnicodeInternal.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Text/Unicode.h>
@@ -7,8 +7,10 @@ namespace rocks {
 namespace {
 
 namespace tables = detail::unicode;
-
-constexpr usize MaxInputBytes = usize{64} << 20;
+using tables::CheckedCodePoints;
+using tables::CombiningClassOf;
+using tables::FindDecomposition;
+using tables::PropertyRecord;
 
 // Hangul 음절의 알고리즘 분해·합성(Unicode 본문 §3.12).
 constexpr char32_t SBase = 0xAC00;
@@ -25,14 +27,6 @@ constexpr uint32 QuickYes = 0;
 constexpr uint32 QuickNo = 1;
 constexpr uint32 QuickMaybe = 2;
 
-uint32 PropertyRecord(char32_t point) noexcept {
-    if (point > 0x10FFFF) {
-        return static_cast<uint32>(GeneralCategory::Cn) << 8;
-    }
-    const uint32 block = tables::PropertyStage1[point >> 8];
-    return tables::PropertyRecords[tables::PropertyBlocks[block * 256u + (point & 0xFFu)]];
-}
-
 // 레코드의 Script 색인은 생성 표의 ScriptShift·ScriptMask 자리다. code 표는 4 byte씩 이었고 끝에
 // 문자열 NUL 하나가 있다.
 static_assert(tables::ScriptCodeCount <= tables::ScriptMask + 1);
@@ -44,10 +38,6 @@ StringView UnicodeScriptAt(usize index) noexcept {
                       tables::ScriptCodeLength);
 }
 
-uint32 CombiningClassOf(char32_t point) noexcept {
-    return PropertyRecord(point) & 0xFFu;
-}
-
 uint32 QuickCheckOf(NormalizationForm form, char32_t point) noexcept {
     const uint32 record = PropertyRecord(point);
     return form == NormalizationForm::NFC ? (record >> 13) & 3u : (record >> 15) & 1u;
@@ -55,25 +45,6 @@ uint32 QuickCheckOf(NormalizationForm form, char32_t point) noexcept {
 
 bool IsHangulSyllable(char32_t point) noexcept {
     return point >= SBase && point < SBase + SCount;
-}
-
-const tables::DecompositionEntry* FindDecomposition(char32_t point) noexcept {
-    usize low = 0;
-    usize high = tables::DecompositionEntriesCount;
-    while (low < high) {
-        const usize middle = low + (high - low) / 2;
-        const uint32 code = tables::DecompositionEntries[middle].codePoint;
-        if (code == point) {
-            return &tables::DecompositionEntries[middle];
-        }
-        if (code < point) {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-
-    return nullptr;
 }
 
 // 정준 합성 결과다. 합성하지 않으면 0이다(0은 어떤 합성의 결과도 아니다).
@@ -269,13 +240,6 @@ private:
     StringBuilderBase& out_;
 };
 
-Result<CodePointRange> CheckedCodePoints(StringView input) noexcept {
-    if (input.ByteCount() > MaxInputBytes) {
-        return Result<CodePointRange>::Failure(ErrorCode::Overflow);
-    }
-    return input.TryCodePoints();
-}
-
 // 정규화 결과를 임시 builder에 만든 뒤 out에 한 번에 붙인다(실패하면 out은 그대로).
 Result<void> NormalizeInto(NormalizationForm form, StringView input,
                            StringBuilderBase& out) noexcept {
@@ -410,24 +374,7 @@ bool IsScriptCode(StringView code) noexcept {
 }
 
 char32_t SimpleCaseFold(char32_t codePoint) noexcept {
-    usize low = 0;
-    usize high = tables::FoldingRangesCount;
-    while (low < high) {
-        const usize middle = low + (high - low) / 2;
-        const tables::FoldingRange& range = tables::FoldingRanges[middle];
-        if (codePoint < range.first) {
-            high = middle;
-        } else if (codePoint > range.last) {
-            low = middle + 1;
-        } else {
-            if ((codePoint - range.first) % range.stride != 0) {
-                return codePoint;
-            }
-            return static_cast<char32_t>(static_cast<int64>(codePoint) + range.delta);
-        }
-    }
-
-    return codePoint;
+    return tables::MapCaseRange(tables::FoldingRanges, codePoint);
 }
 
 } // namespace rocks

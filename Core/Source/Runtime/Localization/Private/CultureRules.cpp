@@ -484,9 +484,26 @@ CultureTag CultureRulesShortTag(StringView key) noexcept {
     return form && form.Value() == tag ? shorter.Value() : tag;
 }
 
+// 대소문자 규칙이 따로 있는 언어다(5.10절 — ICU ucase_getCaseLocale과 같다).
+CaseMappingLanguage CultureRulesCaseLanguage(StringView language) noexcept {
+    if (language == "tr" || language == "az") {
+        return CaseMappingLanguage::Turkic;
+    }
+
+    if (language == "lt") {
+        return CaseMappingLanguage::Lithuanian;
+    }
+
+    if (language == "el") {
+        return CaseMappingLanguage::Greek;
+    }
+
+    return language == "hy" ? CaseMappingLanguage::Armenian : CaseMappingLanguage::Root;
+}
+
 } // namespace
 
-// 표기 profile과 culture의 기수·서수 묶음으로 된 규칙이다. 복수 규칙은 subtag 떼기로
+// 표기 profile과 culture의 기수·서수 묶음, 대소문자 규칙으로 된 규칙이다. 복수 규칙은 subtag 떼기로
 // 찾는다(parentLocales 없음 — ICU PluralRules와 같다).
 Result<CultureRules> CultureRules::WithPlurals(const CultureTag& culture,
                                                const Formats& formats) noexcept {
@@ -509,7 +526,8 @@ Result<CultureRules> CultureRules::WithPlurals(const CultureTag& culture,
                                                     languageForm.Value());
     const uint16 ordinal = CultureRulesPluralIndex(detail::cldr::OrdinalLocales, expanded.Value(),
                                                    languageForm.Value());
-    return Result<CultureRules>::Success(CultureRules(formats, cardinal, ordinal));
+    return Result<CultureRules>::Success(
+        CultureRules(formats, cardinal, ordinal, CultureRulesCaseLanguage(culture.Language())));
 }
 
 Result<CultureRules> CultureRules::Find(const CultureTag& culture) noexcept {
@@ -579,7 +597,8 @@ Result<CultureRules> CultureRules::FindForText(const CultureTag& culture,
 }
 
 CultureRules CultureRules::Root() noexcept {
-    return CultureRules(Formats{}, CultureRulesRootIndex, CultureRulesRootIndex);
+    return CultureRules(Formats{}, CultureRulesRootIndex, CultureRulesRootIndex,
+                        CaseMappingLanguage::Root);
 }
 
 Result<void> CultureRules::ListCultures(Array<CultureTag>& out) noexcept {
@@ -604,7 +623,25 @@ Result<void> CultureRules::ListCultures(Array<CultureTag>& out) noexcept {
 }
 
 CultureRules CultureRules::WithFormatsOf(const CultureRules& formats) const noexcept {
-    return CultureRules(formats.formats_, cardinal_, ordinal_);
+    return CultureRules(formats.formats_, cardinal_, ordinal_, casing_);
+}
+
+Result<void> CultureRules::TryToUpper(StringView text, String& out) const noexcept {
+    StringBuilder<256> shown(out.GetAllocator());
+    if (auto mapped = rocks::TryToUpper(text, casing_, shown); !mapped) {
+        return mapped;
+    }
+
+    return out.TryAppend(shown.View());
+}
+
+Result<void> CultureRules::TryToLower(StringView text, String& out) const noexcept {
+    StringBuilder<256> shown(out.GetAllocator());
+    if (auto mapped = rocks::TryToLower(text, casing_, shown); !mapped) {
+        return mapped;
+    }
+
+    return out.TryAppend(shown.View());
 }
 
 PluralCategory CultureRules::Cardinal(const TextNumber& value) const noexcept {
