@@ -102,6 +102,7 @@ Result<InstanceBatch> MakeParticleBatch(ParticleDrawTable& particles, const Rend
     batch.pass = key.pass;
     batch.cull = key.cull;
     batch.material = key.material;
+    batch.section = NoBatchSection;
     batch.offset = range.Value().start;
     batch.count = range.Value().count;
     batch.particleDraw = key.section;
@@ -382,7 +383,8 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                                      Array<InstanceBatch>& batches, bool movingOnly,
                                      Array<uint32>* candidates, uint32 candidateGroup,
                                      const InstanceScreenSizeLimit* sizeLimit, uint32 hiddenFlags,
-                                     ParticleDrawTable* particles) noexcept {
+                                     ParticleDrawTable* particles,
+                                     uint32 skippedSectionStates) noexcept {
     Array<BatchEntry> entries(scratch);
     uint32 nextCandidate = 0;
     for (const uint32 row : rows.rows) {
@@ -403,10 +405,15 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
             }
         }
 
+        // 입자 항목의 section은 그리기 번호다. 섹션 상태가 없다.
+        const uint32 skippedStates =
+            scene.Kind(row) == RenderInstanceKind::Particles ? 0u : skippedSectionStates;
         const Span<const DrawItemKey> items = scene.DrawItems(row);
         for (usize item = 0; item < items.Size(); ++item) {
             const DrawItemKey& key = items[item];
-            if (key.pass != pass) {
+            if (key.pass != pass ||
+                (skippedStates != 0 &&
+                 (scene.SectionStates(row)[key.section].flags & skippedStates) != 0)) {
                 continue;
             }
 

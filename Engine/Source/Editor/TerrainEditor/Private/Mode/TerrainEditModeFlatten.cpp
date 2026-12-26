@@ -1,6 +1,8 @@
 // 지형 편집 모드의 Flatten 목표 높이: 고르기와 미리보기 격자(Docs/Design/Terrain 8.9.3절).
 #include "TerrainEditMode.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Tools/TerrainFlattenPreview.h"

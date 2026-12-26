@@ -57,7 +57,7 @@ namespace rocks {
 namespace {
 
 constexpr StringView SplineMeshesActorDomain = "Rocks.Terrain.SplineMeshesActor.v1";
-constexpr usize SplineMeshNone = static_cast<usize>(-1);
+constexpr usize SplineMeshNone = IndexNone;
 
 // 메시를 담을 Actor 하나를 가리킨다: region 격자의 칸이거나, 늘 로드되는 하나다.
 struct SplineMeshPlace {

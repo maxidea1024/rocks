@@ -1,6 +1,8 @@
 // 내보낼 파일의 경로(Docs/Design/Terrain 8.9.8절).
 #include "TerrainExportPath.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "TerrainExportFiles.h"

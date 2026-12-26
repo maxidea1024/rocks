@@ -328,9 +328,11 @@ Result<bool> AcceptHit(const NuggetCacheGetResult& got, usize lodCount, usize bo
                        ClothCookValues& cloth, bool device, NamePool& names, Allocator& allocator,
                        CookedMesh& cooked) noexcept {
     const usize parts = PartFirstLod + (device ? lodCount : 0);
+    // inverse-bind는 LOD 0 빌드의 결과라 LOD가 없는 빈 메시는 0 byte다(6.7.2절).
+    const usize inverseBindBytes = lodCount == 0 ? 0 : boneCount * SkinnedInverseBindMatrixBytes;
     if (got.values.Size() != parts || got.values[0].id != NuggetSccValueId(0, PartHeader) ||
         got.values[1].id != NuggetSccValueId(0, PartInverseBind) ||
-        got.values[1].bytes.Size() != boneCount * SkinnedInverseBindMatrixBytes ||
+        got.values[1].bytes.Size() != inverseBindBytes ||
         got.values[PartClothValues].id != NuggetSccValueId(0, PartClothValues)) {
         return Result<bool>::Success(false);
     }
@@ -600,12 +602,13 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
             }
         }
 
-        if (inputs.IsEmpty()) {
+        // 빈 메시(원본 LOD 0개)는 LOD 없이 쿠킹한다(아래 EmptyMesh 경고 — 6.7.2절).
+        if (inputs.IsEmpty() && !mesh.sourceLods.IsEmpty()) {
             return CookFail(context, AssetDiagnosticCode::InvalidSource,
                             ErrorCode::InvalidArgument);
         }
 
-        // 마지막 LOD를 뺀 경고는 마지막 쿠킹 LOD에 둔다.
+        // 마지막 LOD를 뺀 경고는 마지막 쿠킹 LOD에 둔다(빈 메시는 경고도 없다).
         for (MeshCookWarning& warning : selection) {
             if (warning.lod >= inputs.Size()) {
                 warning.lod = static_cast<uint32>(inputs.Size() - 1);
@@ -852,6 +855,13 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
         return warned;
     }
 
+    // 빈 메시 경고 하나다(적중도 같다 — 6.7.2절).
+    if (cooked.lods.IsEmpty()) {
+        if (auto warned = CookWarn(context, AssetDiagnosticCode::EmptyMesh, 0); !warned) {
+            return CookFail(context, AssetDiagnosticCode::None, warned.Error());
+        }
+    }
+
     // 천 경고는 메시 경고 다음, 천 번호 순서다(ClothSimulation 8.9절 7).
     if (auto warned = skeletal_mesh_cloth_cook::ReportClothWarnings(context, cloth); !warned) {
         return warned;
@@ -906,7 +916,8 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
             (void)data.lods.TryPushBack(Move(lod));
         }
 
-        if (filled) {
+        // LOD가 없으면 inverse-bind도 없다(null ref — ValidateSkeletalMesh).
+        if (filled && !cooked.inverseBind.IsEmpty()) {
             auto added = bulk.Add(cooked.inverseBind.View());
             if (added) {
                 data.inverseBindMatrices = added.Value();

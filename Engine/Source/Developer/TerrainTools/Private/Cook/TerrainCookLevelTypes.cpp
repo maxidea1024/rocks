@@ -1,5 +1,7 @@
 #include "TerrainCookLevelTypes.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <AssetDatabase/AssetIndex.h>

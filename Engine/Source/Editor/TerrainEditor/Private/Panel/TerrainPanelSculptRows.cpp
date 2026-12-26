@@ -2,6 +2,8 @@
 // 보이는 설정, 붓 종류와 감쇠 모양 단추, 붓 크기 칸, 선택 영역을 비우는 단추.
 #include "TerrainPanelLayout.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Mode/TerrainEditMode.h"

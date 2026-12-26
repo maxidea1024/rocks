@@ -1,6 +1,8 @@
 // 만들지 못한 grass map의 까닭(Docs/Design/Terrain 6.8.2절 명령, 6.8.5절 메뉴).
 #include "TerrainGrassReport.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace rocks {

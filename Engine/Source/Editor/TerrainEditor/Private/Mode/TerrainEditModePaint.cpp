@@ -2,6 +2,8 @@
 // 목록 칠하기, 칠 제한이 막는 자리.
 #include "TerrainEditMode.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Layers/TerrainLayerList.h"

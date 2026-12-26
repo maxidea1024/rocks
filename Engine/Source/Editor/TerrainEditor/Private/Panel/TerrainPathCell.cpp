@@ -1,6 +1,8 @@
 // 파일의 경로를 치거나 고르는 칸(Docs/Design/Terrain 7.9.6절, 8.9.8절, 8.10.6절).
 #include "TerrainPathCell.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Error.h>

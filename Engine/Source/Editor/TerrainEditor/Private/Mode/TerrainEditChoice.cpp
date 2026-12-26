@@ -1,6 +1,8 @@
 // 편집할 수 있는 지형들(Docs/Design/Terrain 7.9.6절).
 #include "TerrainEditChoice.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Move.h>

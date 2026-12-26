@@ -45,7 +45,8 @@ struct SkinnedMeshLodInfo {
 
 // 같은 skinned 메시 객체를 읽은 컴포넌트들이 나누는 로드 사본이다(38.5절, ERD106 — 33.5절 공유
 // 값). 만든 뒤 바꾸지 않는다. 두 몫이다:
-//   pose 몫(늘 있다): bones·bounds·meshMinLod·머티리얼 슬롯·morphCurves.
+//   pose 몫(늘 있다): bones·bounds·meshMinLod·머티리얼 슬롯·morphCurves. 빈 메시(본도 렌더 LOD도
+//     없음)는 본이 0개다.
 //   렌더 몫(쿠킹 데이터가 있을 때): lods·inverseBindMatrices. 편집기 패키지는 비어 있다.
 //   천 몫(렌더 몫이 있을 때 — ClothSimulation 13.3.14절): cloth·LOD clothDataIndices.
 //
@@ -79,7 +80,8 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     // 메시 머티리얼 슬롯 수와 슬롯 머티리얼 에셋 id다(대표 에셋이 아니면 null).
     usize materialSlotCount = 0;
     Array<AssetId> renderSlotMaterials;
-    // morph 표시가 있는 커브 이름이다(스켈레톤 커브 정보 isMorphTarget — AnimationRuntime 9.3절).
+    // 스켈레톤이나 메시의 커브 정보에 morph 표시가 있는 커브 이름이다(겹치지 않는다 —
+    // AnimationRuntime 9.3절).
     Array<Name> morphCurves;
     // 쿠킹 LOD 순 렌더 몫이다.
     Array<SkinnedMeshLodInfo> lods;
@@ -99,7 +101,7 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     SharedPtr<const PhysicsAssetShared> physicsAsset;
     // 메시 per-poly 충돌 칸(UE USkeletalMesh::bEnablePerPolyCollision)과 그 원천이다(PhysicsModule
     // 9.9.1절). 칸이 참이고 LOD 0을 읽었으면 원천(삼각형 하나 이상)이 있고, 못 읽었으면 null이며
-    // 이유가 perPolyDeferral이다(칸이 거짓이면 None).
+    // 이유가 perPolyDeferral이다(칸이 거짓이거나 쿠킹한 빈 메시면 None).
     bool perPolyCollisionEnabled = false;
     SharedPtr<const SkeletalMeshPerPolySource> perPolyCollision;
     TriangleMeshDeferral perPolyDeferral = TriangleMeshDeferral::None;

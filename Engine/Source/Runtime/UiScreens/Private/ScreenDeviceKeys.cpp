@@ -9,11 +9,11 @@ bool IsKeyForScreenDevice(input::InputKey key, ScreenInputDevice device) noexcep
 
     switch (device) {
     case ScreenInputDevice::KeyboardMouse:
-        return !key.IsTouch() && !key.IsGamepad();
+        return !key.IsTouch() && !key.IsGesture() && !key.IsGamepad();
     case ScreenInputDevice::Gamepad:
         return key.IsGamepad();
     case ScreenInputDevice::Touch:
-        return key.IsTouch();
+        return key.IsTouch() || key.IsGesture();
     }
 
     return false;

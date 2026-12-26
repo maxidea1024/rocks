@@ -87,6 +87,12 @@ struct RefreshScene {
         events.Publish(Index().Revision());
     }
 
+    // 열린 id의 지금 파일을 refresh가 알렸는가다.
+    bool HasSent(const ShellAssetRefresh& refresh, uint64 id) noexcept {
+        const EditorPackageInfo* const package = scene.session.Packages().Find(FixedId(id));
+        return package != nullptr && refresh.HasSent(FixedId(id), package->fingerprint);
+    }
+
     AssetEnv env;
     SessionScene scene;
     ShellAssetEvents events;
@@ -176,10 +182,13 @@ TEST(ShellAssetRefresh_FailureTriesAgain) {
     RefreshScene rig;
     REQUIRE(rig.Prepare());
     ShellAssetRefresh refresh(rig.env.allocator, rig.Index(), rig.events, rig.recorder.Listener());
+    CHECK(!rig.HasSent(refresh, HeroRefreshId));
     refresh.Start();
+    CHECK(rig.HasSent(refresh, HeroRefreshId) && rig.HasSent(refresh, OtherRefreshId));
     rig.recorder.error = ErrorCode::OutOfMemory;
     REQUIRE(rig.Save(HeroRefreshId, 5));
     CHECK(rig.recorder.calls == 1);
+    CHECK(!rig.HasSent(refresh, HeroRefreshId) && rig.HasSent(refresh, OtherRefreshId));
 
     rig.recorder.error = ErrorCode::None;
     REQUIRE(rig.Save(OtherRefreshId, 6));
@@ -187,6 +196,7 @@ TEST(ShellAssetRefresh_FailureTriesAgain) {
     REQUIRE(rig.recorder.ids.Size() == 2);
     CHECK(rig.recorder.ids[0] == FixedId(HeroRefreshId));
     CHECK(rig.recorder.ids[1] == FixedId(OtherRefreshId));
+    CHECK(rig.HasSent(refresh, HeroRefreshId) && rig.HasSent(refresh, OtherRefreshId));
 }
 
 // 시작하지 않았거나 사라진 뒤에는 듣지 않는다.

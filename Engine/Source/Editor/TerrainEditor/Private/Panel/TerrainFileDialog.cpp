@@ -1,6 +1,8 @@
 // 높이나 칠 layer의 파일을 고르는 창(Docs/Design/Terrain 7.9.6절, 8.9.8절, 8.10.6절).
 #include "TerrainFileDialog.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainEditorLog.h"

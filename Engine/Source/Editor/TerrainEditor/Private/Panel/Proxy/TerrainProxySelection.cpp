@@ -1,6 +1,8 @@
 // Inspector가 보이는 지형 Actor들의 덮어쓰기와 값(Docs/Design/Terrain 9.8.5절).
 #include "TerrainProxySelection.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../TerrainEditorLog.h"

@@ -74,7 +74,8 @@ TEST(MeshSectionEditing_ChooseSectionInfo) {
     CHECK(!none.found && none.info.materialIndex == 0 && none.info.castShadow);
 }
 
-// SectionSourceOf: 생성 LOD에 baked가 있으면 baked, 아니면 원본, 원본이 없으면 null(쿠킹과 같다).
+// SectionSourceOf: 생성 LOD에 baked가 있으면 baked, 아니면 원본, 둘 다 없으면 줄이는 기준 LOD의
+// 소스다. 기준도 없는 LOD(쿠킹에서 빠진다)만 null이다(쿠킹과 같다).
 TEST(MeshSectionEditing_SectionSourceOf) {
     SystemAllocator allocator;
     StaticMesh mesh(allocator);
@@ -91,13 +92,17 @@ TEST(MeshSectionEditing_SectionSourceOf) {
     REQUIRE(add(true, true));
     CHECK(SectionSourceOf(mesh, 0) == &mesh.sourceLods[0].source);
     CHECK(SectionSourceOf(mesh, 1) == &mesh.sourceLods[1].bakedSource);
-    CHECK(SectionSourceOf(mesh, 2) == nullptr);
+    CHECK(SectionSourceOf(mesh, 2) == &mesh.sourceLods[0].source);
     // 원본이 있는 생성 아닌 LOD는 baked가 있어도 원본이다.
     CHECK(SectionSourceOf(mesh, 3) == &mesh.sourceLods[3].source);
     // 축소 설정이 켜진 LOD는 생성 LOD라 baked를 쓴다.
     mesh.sourceLods[3].reduction.percentTriangles = 0.5f;
     CHECK(IsStaticMeshLodGenerated(mesh.sourceLods[3]));
     CHECK(SectionSourceOf(mesh, 3) == &mesh.sourceLods[3].bakedSource);
+    // LOD 0에 소스가 없으면 줄일 기준이 없다.
+    mesh.sourceLods[0].hasSource = false;
+    CHECK(SectionSourceOf(mesh, 0) == nullptr);
+    CHECK(SectionSourceOf(mesh, 2) == nullptr);
 
     SkeletalMesh skeletal(allocator);
     SkeletalMeshSourceLod first(allocator);

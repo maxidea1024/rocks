@@ -1,6 +1,8 @@
 // 칠 layer마다의 weight 파일을 작업 스레드에서 읽기(Docs/Design/Terrain 8.10.6절 TN8e2).
 #include "TerrainWeightReader.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainEditorLog.h"

@@ -1,4 +1,5 @@
 // 지형 패치의 기반(Docs/Design/Terrain 15.4절 — UE LandscapePatchComponent.cpp).
+#include <Base/Compiler.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/MathUtility.h>

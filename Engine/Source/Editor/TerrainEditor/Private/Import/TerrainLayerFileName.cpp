@@ -1,6 +1,8 @@
 // 칠 layer의 이름으로 만드는 파일 이름(Docs/Design/Terrain 8.10.6절 TN8e4).
 #include "TerrainLayerFileName.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Base/Types.h>

@@ -1,6 +1,8 @@
 // 높이 파일이 지형에 닿는지(Docs/Design/Terrain 8.9.8절).
 #include "TerrainImportReach.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Tools/TerrainComponentCells.h"

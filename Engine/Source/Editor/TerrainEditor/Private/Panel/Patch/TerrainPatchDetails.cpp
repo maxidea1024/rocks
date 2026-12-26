@@ -1,6 +1,8 @@
 // 지형 패치의 Inspector 배치(Docs/Design/Terrain 15.11절).
 #include "TerrainPatchDetails.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "TerrainPatchActions.h"

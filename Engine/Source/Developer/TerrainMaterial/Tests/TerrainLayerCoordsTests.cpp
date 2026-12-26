@@ -1,5 +1,6 @@
 #include "TerrainMaterialTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <TerrainMaterial/Nodes/TerrainLayerCoordsProperties.generated.h>
 
 // Terrain.LayerCoords의 번역 시험이다(Docs/Design/Terrain 14.6.3절): 좌표를 고르는 규칙, 회전과

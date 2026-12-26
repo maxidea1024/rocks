@@ -118,11 +118,19 @@ uint32 GameDirector::RemapRegenerationHandles(ActorRegenerationRemap remap, void
 uint32 PlayerController::RemapRegenerationHandles(ActorRegenerationRemap remap,
                                                   void* user) noexcept {
     // 입력 스택은 차례만 쥔 목록이다(구독 없음 — 41.2절).
-    const uint32 changed = RemapRegenerationHandle(player_, remap, user) +
-                           RemapRegenerationHandle(cameraDirector_, remap, user) +
-                           RemapGameplayHandles(inputStack_, remap, user) +
-                           RemapGameplayHandles(actorComponents_, remap, user) +
-                           RemapGameplayHandles(controllerComponents_, remap, user);
+    uint32 changed = RemapRegenerationHandle(player_, remap, user) +
+                     RemapRegenerationHandle(cameraDirector_, remap, user) +
+                     RemapGameplayHandles(inputStack_, remap, user) +
+                     RemapGameplayHandles(actorComponents_, remap, user) +
+                     RemapGameplayHandles(controllerComponents_, remap, user);
+    // 재생성된 것도 계속 가리키는 중이다. 나감의 짝을 지킨다.
+    changed += RemapRegenerationHandle(mouseTarget_.component, remap, user) +
+               RemapRegenerationHandle(mouseTarget_.actor, remap, user);
+    for (PointerTarget& target : fingerTargets_) {
+        changed += RemapRegenerationHandle(target.component, remap, user) +
+                   RemapRegenerationHandle(target.actor, remap, user);
+    }
+
     return changed + Controller::RemapRegenerationHandles(remap, user);
 }
 

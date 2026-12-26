@@ -3,6 +3,8 @@
 // TerrainEditModeSplineCommands.cpp다.
 #include "TerrainEditMode.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainEditorLog.h"

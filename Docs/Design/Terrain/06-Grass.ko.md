@@ -194,7 +194,8 @@ TN11d2 앞의 단계는 렌더러를 기다리지 않는다. 시험은 손으로
 4. 에디터: 편집 → 새 map → 인스턴스, stroke 중 멈춤, 저장 전 완성과 취소, 다시 열면 GPU 요청 0개, undo, 요청과 그리기 사이의 편집(옛 값이 새 키로 저장되지 않음), 자동 저장, 그리는 사이에 내려간 region, 숨긴 Actor마다 한 번 묻기, 병합이 남은 지형은 남은 일이 아님, 머티리얼만 바뀐 레벨의 dirty, 메뉴의 켜짐과 툴팁, 끄는 까닭마다의 툴팁, 배경 작업의 시작과 끝, Tryout 동안의 멈춤, 취소한 뒤의 수, 편집 중에 온 다시 만들기, 명령의 인자·저장·할 일 없음·일부 실패·머티리얼 대기·읽기 전용.
 5. 쿠킹: 낡은 키와 없는 map의 Error, grass 출력이 없는 머티리얼, 서버 profile, 누른 map의 왕복과 손상된 byte, 증분 재쿠킹(함수 하나만 고친 때 포함), 쿠킹한 게임의 map이 에디터와 같음, 품은 레벨의 옮긴 지형, 종류 에셋과 메시가 대상에 듦(서버는 메시가 빠짐).
 6. 화면: 산맥 장면의 풀 layer에 풀을, 자갈 layer에 돌을 놓은 그림. 거리 fade, 그림자, 구멍 둘레를 직접 본다.
-   - `TestContent/Sources/Terrain/check_grass_level.sh`가 레벨을 저장하고(`M_TerrainMountainGrass`), `terrain-grass`로 grass map을 만들고, 쿠킹해 세 시점을 풀이 있는 채로와 `terrain.grass.enable=0`으로 찍는다. 저장, 명령, 쿠킹, 쿠킹한 게임까지 사용자가 밟는 길 그대로다.
-   - 지면 시점의 두 그림이 거의 같으면 실패다(풀이 나오지 않았다). 모양은 사람이 볼 그림을 남긴다.
+   - `TestContentTerrain/Sources/Terrain/check_grass_level.sh`가 레벨을 저장하고(`M_TerrainMountainGrass`), `terrain-grass`로 grass map을 만들고, 쿠킹해 세 시점을 풀이 있는 채로와 `terrain.grass.enable=false`로 찍는다. 저장, 명령, 쿠킹, 쿠킹한 게임까지 사용자가 밟는 길 그대로다.
+   - 지면 시점의 두 그림이 거의 같으면 풀이 나오지 않은 것이다. 스크립트 머리에 적은 `compare_views.py` 명령이 그때 실패한다. 모양은 사람이 볼 그림을 남긴다. 처음 본 그림에서 지면 시점의 평균 차이는 9.7이고 한도는 2다.
+   - 해의 그림자는 첫 cascade가 발밑 30 m쯤을 덮게 둔다(`ShowcaseSunShadow`). 그림자 거리 5 km를 기본 배분으로 나누면 텍셀이 10 cm를 넘는다. 그러면 돌의 그림자가 사라져 돌이 떠 보인다.
    - grass 출력이 있는 머티리얼을 쓰는 레벨은 grass map이 없으면 쿠킹되지 않는다. 그래서 다른 장면이 쓰는 `M_TerrainMountain`은 그대로 두고 따로 만든다.
    - 풀과 돌은 `make_terrain.py`가 만든 메시다. 사라지는 거리에서 `PerInstanceFadeAmount`만큼 뿌리 쪽으로 줄어드므로 불투명 머티리얼로 사라진다.

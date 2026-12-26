@@ -39,11 +39,14 @@ struct PassInfo {
     Span<const graphics::PixelFormat> colorFormats;
 };
 
+// 집기는 인스턴스와 섹션의 대상 둘에 쓴다(Docs/Design/Renderer 49.10절).
+const graphics::PixelFormat HitProxyFormats[] = {RendererHitProxyFormat, RendererHitProxyFormat};
+
 const PassInfo Infos[] = {
     {"shadow depth", &PolyteShadowDepthVertexType, &PolyteShadowDepthPixelType, {}},
     {"custom depth", &PolyteViewDepthVertexType, &PolyteViewDepthPixelType, {}},
     {"hit proxy", &PolyteViewDepthVertexType, &PolyteHitProxyPixelType,
-     Span<const graphics::PixelFormat>(&RendererHitProxyFormat, 1)},
+     Span<const graphics::PixelFormat>(HitProxyFormats, 2)},
     {"editor selection", &PolyteViewDepthVertexType, &PolyteEditorSelectionPixelType,
      Span<const graphics::PixelFormat>(&RendererEditorSelectionFormat, 1)},
     {"Radia card capture", nullptr, nullptr,

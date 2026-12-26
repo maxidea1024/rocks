@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ClothPaintServices.h"
+#include "../../MeshSettingsServices.h"
 
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
@@ -34,7 +34,7 @@ struct ClothPaintPanelSetup {
 
 // 설정 화면·Inspector 모듈에서 setup의 editing·editors·layouts를 채운다. 없으면 Warning을 남기고
 // 비워 둔다.
-void FindClothPaintSettings(const ClothPaintServices& services, config::ConfigContext* config,
+void FindClothPaintSettings(const MeshSettingsServices& services, config::ConfigContext* config,
                             ClothPaintPanelSetup& setup) noexcept;
 
 } // namespace rocks::editor

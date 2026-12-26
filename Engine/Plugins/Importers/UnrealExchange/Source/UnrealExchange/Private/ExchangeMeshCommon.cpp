@@ -7,6 +7,11 @@
 
 namespace rocks::exchange_detail {
 
+// 커브 메타데이터의 AssetUserData 클래스다(커브는 data.curves에 있다 — 6.3절 2·3번).
+constexpr StringView CurveMetaDataClass = "/Script/Engine.AnimCurveMetaData";
+// 커브 maxLod의 상한이다(uint8).
+constexpr uint64 MaxCurveLod = NumericLimits<uint8>::Max();
+
 usize FindAssetBlob(const ExchangeAsset& asset, JsonValue reference) noexcept {
     StringView hex;
     StringView layout;
@@ -338,6 +343,66 @@ Result<void> ExchangeMeshContext::ReadBoneSockets(JsonValue items, Array<Skeleto
         socket.boneName = WithoutNone(socket.boneName);
         if (auto pushed = out.TryPushBack(socket); !pushed) {
             return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ExchangeMeshContext::ReadCurves(JsonValue curves, ExchangeCurveInfos& out) noexcept {
+    if (!OptArray(curves)) {
+        return Corrupt(0);
+    }
+
+    Array<StringView> bones(allocator);
+    for (usize index = 0; index < curves.Size(); ++index) {
+        const JsonValue item = curves.At(index);
+        const JsonValue linked = Member(item, "linkedBones");
+        SkeletonImportCurve curve;
+        uint64 maxLod = 0;
+        if (!ReadString(Member(item, "name"), curve.name) ||
+            !ReadBool(Member(item, "isMaterial"), curve.isMaterial) ||
+            !ReadBool(Member(item, "isMorphTarget"), curve.isMorphTarget) ||
+            !ReadUInt(Member(item, "maxLod"), maxLod) || maxLod > MaxCurveLod ||
+            !linked.IsArray()) {
+            return Corrupt(index);
+        }
+
+        curve.maxLod = static_cast<uint8>(maxLod);
+        bones.Clear();
+        for (usize bone = 0; bone < linked.Size(); ++bone) {
+            StringView name;
+            if (!ReadString(linked.At(bone), name)) {
+                return Corrupt(index);
+            }
+
+            if (auto pushed = bones.TryPushBack(name); !pushed) {
+                return pushed;
+            }
+        }
+
+        if (auto added = out.Add(curve, bones.View()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ExchangeMeshContext::CheckAssetUserData(JsonValue settings, StringView key,
+                                                     bool hasCurves, uint64 detail) noexcept {
+    const JsonValue items = Member(settings, key);
+    if (!OptArray(items)) {
+        return Corrupt(detail);
+    }
+
+    for (usize index = 0; index < items.Size(); ++index) {
+        StringView type;
+        const JsonValue item = items.At(index);
+        const bool moved = item.IsNull() || (hasCurves && ReadString(Member(item, "class"), type) &&
+                                             type == CurveMetaDataClass);
+        if (!moved) {
+            return Warn(AssetDiagnosticCode::UnsupportedSetting, detail, key);
         }
     }
 

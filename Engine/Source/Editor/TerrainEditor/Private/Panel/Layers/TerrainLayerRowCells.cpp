@@ -2,6 +2,8 @@
 // layer info, Subtractive Blend, Layer Debug의 색.
 #include "TerrainLayerRow.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../Layers/TerrainLayerEntry.h"

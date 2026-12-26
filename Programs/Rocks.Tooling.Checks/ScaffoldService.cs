@@ -20,7 +20,7 @@ public static class ScaffoldService
 
     public static ScaffoldPlan PlanModule(string repositoryRoot, string name, string outputDirectory, string planPath)
     {
-        if (!Regex.IsMatch(name, "^[A-Za-z][A-Za-z0-9_]{0,63}$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
+        if (!Regex.IsMatch(name, "^[A-Za-z][A-Za-z0-9_]{0,63}$", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout))
         {
             throw new ArgumentException("Module name must be an identifier", nameof(name));
         }

@@ -1,6 +1,8 @@
 // 칠 layer 썸네일이 그릴 파생 머티리얼(Docs/Design/Terrain 8.10.5절 TND41).
 #include "TerrainLayerPreviews.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <AssetRuntime/DerivedAssetRecipes.h>

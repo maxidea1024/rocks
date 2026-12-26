@@ -1,6 +1,8 @@
 // 지형 편집 모드의 Mirror 도구: 적용과 선의 자리(Docs/Design/Terrain 8.9.7절).
 #include "TerrainEditMode.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainEditorLog.h"

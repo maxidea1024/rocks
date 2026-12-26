@@ -744,7 +744,8 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             return CookFail(context, AssetDiagnosticCode::None, selected.Error());
         }
 
-        if (inputs.IsEmpty()) {
+        // 빈 메시(원본 LOD 0개)는 LOD 없이 쿠킹한다(아래 EmptyMesh 경고 — 5.5.2절 5).
+        if (inputs.IsEmpty() && !mesh.sourceLods.IsEmpty()) {
             return CookFail(context, AssetDiagnosticCode::InvalidSource,
                             ErrorCode::InvalidArgument);
         }
@@ -1039,6 +1040,14 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         return warned;
     }
 
+    // 빈 메시 경고 하나다(적중도 같다 — 5.5.2절 5).
+    if (cooked.lods.IsEmpty()) {
+        if (auto warned = mesh_cook::CookWarn(context, AssetDiagnosticCode::EmptyMesh, 0);
+            !warned) {
+            return CookFail(context, AssetDiagnosticCode::None, warned.Error());
+        }
+    }
+
     // 물리 쿠킹 형상 경고다(적중도 같은 경고 — 7.1.30절 PH6e3b): convex마다 무효 transform
     // (InvalidSetting — 단위 transform으로 구웠다), 쿠킹하지 못한 convex(InvalidSource, setting =
     // convex 번호), 쿠킹하지 못한 충돌 삼각형(InvalidSource,
@@ -1070,10 +1079,11 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         }
     }
 
-    // 4a. 거리장과 카드(Docs/Design/Renderer 37.5a·37.5e절 — 쿠킹 LOD 0 byte에서 만든다).
+    // 4a. 거리장과 카드(Docs/Design/Renderer 37.5a·37.5e절 — 쿠킹 LOD 0 byte에서 만든다). 빈 메시는
+    // LOD 0이 없어 거리장·카드·Polyte를 만들지 않는다(빈 값 그대로 쓴다).
     MeshDistanceFieldResult distanceField(allocator);
     StaticMeshCards cards(allocator);
-    {
+    if (!cooked.lods.IsEmpty()) {
         mesh_cook::DistanceFieldCookInput field;
         field.mesh = asset.Value();
         field.profileName = profileName;
@@ -1097,7 +1107,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
 
     // 4b. Polyte(Docs/Design/Polyte 3.6절). 거리장·카드·충돌은 원래 LOD 0에서 만든다.
     mesh_cook::CookedPolyte polyte(allocator);
-    {
+    if (!cooked.lods.IsEmpty()) {
         mesh_cook::PolyteCookInput input;
         input.mesh = asset.Value();
         input.profileName = profileName;
@@ -1149,8 +1159,9 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         StaticMesh& mesh = *value.Value();
         // 라이트맵 설정 제약(render 경로 — 쿠킹 LOD, Docs/Design/Ignis 14.7.3절). 쿠킹 패키지
         // 값에만 쓰고 에디터 값은 Restore가 되돌린다. 장치 없는 프로파일(서버)은 UV stream을
-        // 버려 채널 수를 셀 수 없고 라이트맵을 그리지도 않으므로 값을 그대로 둔다.
-        if (device) {
+        // 버려 채널 수를 셀 수 없고 라이트맵을 그리지도 않으므로 값을 그대로 둔다. LOD가 없는 빈
+        // 메시도 같다.
+        if (device && !cooked.lods.IsEmpty()) {
             StaticMeshLodUvInfo uvInfo[StaticMeshMaxLods] = {};
             for (usize index = 0; index < cooked.lods.Size(); ++index) {
                 uvInfo[index].vertexCount = cooked.lods[index].lod.vertexCount;

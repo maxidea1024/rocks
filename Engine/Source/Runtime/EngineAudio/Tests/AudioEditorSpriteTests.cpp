@@ -44,6 +44,9 @@ public:
         }
     }
 
+    void NotifyVisualizersChanged() noexcept override {
+    }
+
     ObjectHandle sprite;
     uint32 spriteSlot = 0;
     uint32 added = 0;

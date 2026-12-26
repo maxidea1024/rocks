@@ -84,7 +84,7 @@ void ClearBits(Span<uint64> bits) noexcept {
 // chunk에서 slotCount보다 작은 자리의 bit다.
 uint64 ChunkSlotMask(uint32 chunk, uint32 slotCount) noexcept {
     const uint32 left = slotCount - chunk * InstanceChunkSlots;
-    return left >= InstanceChunkSlots ? ~uint64{0} : (uint64{1} << left) - 1;
+    return left >= InstanceChunkSlots ? NumericLimits<uint64>::Max() : (uint64{1} << left) - 1;
 }
 
 // all의 chunk 점유 bit다.

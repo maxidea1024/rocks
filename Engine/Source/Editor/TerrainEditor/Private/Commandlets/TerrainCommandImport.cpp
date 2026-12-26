@@ -1,6 +1,8 @@
 // terrain-import가 가져올 파일들(Docs/Design/Terrain 8.9.8절 명령줄, 8.10.6절 TN8e4).
 #include "TerrainCommandImport.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Mode/TerrainEditText.h"

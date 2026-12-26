@@ -49,14 +49,19 @@ struct WorldBodyReferenceRules {
     // 대상 대표 타입이 이 목록에 있으면 Hard 대신 Soft로 둔다(레벨 = LevelAsset — 레벨끼리 함께
     // 읽지 않는다. 프리팹은 비운다 — 프리팹이 쓰는 다른 프리팹은 spawn 대상이라 함께 읽힌다).
     Span<const TypeId> softRepresentatives;
+    // 대상 대표 타입이 이 목록에 있고 EditorOnly 쓰임만 있으면 EditorOnly 대신 None이다(프리팹 =
+    // LevelAsset — 편집기가 EditorOnly 의존을 함께 열므로, 레벨 메시 묶음의 원본 레벨이 딸려
+    // 열리지 않게 한다. 다른 쓰임이 있으면 위 규칙 그대로다).
+    Span<const TypeId> editorOnlyIgnored;
     // null이 아니면 이 에셋을 가리키는 값은 None이다(자기 대상은 import하지 않는다 — 프리팹).
     AssetId self{};
 };
 
 // uses(EncodeWorldBody의 softUses)를 분류한다: 대상이 rules.self면 None, 대상 대표 타입이
 // softRepresentatives에 있으면 EditorOnly가 아닌 쓰임이 있을 때만 Soft(아니면 None), 그 밖에는
-// plain 쓰임이 있으면 Hard, lazy 쓰임만 있으면 Soft, EditorOnly 쓰임만 있으면 EditorOnly다. 색인에
-// 없는 대상은 None·Missing이다(경고 — 다만 Required 쓰임이면 오류).
+// plain 쓰임이 있으면 Hard, lazy 쓰임만 있으면 Soft, EditorOnly 쓰임만 있으면 EditorOnly다(대표
+// 타입이 editorOnlyIgnored에 있으면 None). 색인에 없는 대상은 None·Missing이다(경고 — 다만 Required
+// 쓰임이면 오류).
 //
 // 사용 예(쿠커 — 색인만 본다):
 //   Array<WorldBodyReferenceRow> rows(allocator);

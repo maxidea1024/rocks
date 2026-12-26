@@ -482,6 +482,8 @@ struct RendererSceneOutput {
     // RendererEditorSelectionFormat, 출력 크기)다. 집기 요청이 있거나 선택한 물체가 보이는 편집
     // view만 있다.
     GraphTexture editorHitProxy{};
+    // 집기의 섹션 + 1이다(49.10절 — editorHitProxy와 함께 있고 형식과 크기가 같다).
+    GraphTexture editorHitProxySection{};
     GraphTexture editorSelection{};
     // 굴절 누적(28.5절 — 시험·진단이 export해 읽는다)이다. 굴절 머티리얼을 그린 view만 있다.
     GraphTexture distortion{};
@@ -1033,6 +1035,11 @@ public:
 
     uint32 LastFrameDebugCompositePasses() const noexcept {
         return lastFrameDebugComposites_;
+    }
+
+    // 마지막 AddScenePasses의 단순 요소 그룹 깊이 pass 수다(39.5f절 — 시험·진단).
+    uint32 LastFrameElementGroupDepthPasses() const noexcept {
+        return lastFrameElementGroupDepths_;
     }
 
     // 마지막 AddScenePasses가 사슬에 그린 후처리 머티리얼 수다(51.9.6절 PP6c — 사용자 장면
@@ -3289,6 +3296,8 @@ private:
         graphics::Viewport viewport;
         graphics::ScissorRect scissor;
         GraphTexture color;
+        // 집기만 쓰는 섹션 번호의 대상이다(Docs/Design/Renderer 49.10절).
+        GraphTexture section;
         GraphTexture depth;
         const MeshPassParameters* parameters = nullptr;
         GraphBufferView sections;
@@ -3650,6 +3659,8 @@ private:
     // 마지막 장면 기록의 PC9a·PC9b 합성 pass 수다(39.5b절 RS13b — 시험용).
     uint32 lastFrameEditorComposites_ = 0;
     uint32 lastFrameDebugComposites_ = 0;
+    // 마지막 장면 기록의 단순 요소 그룹 깊이 pass 수다(39.5f절 — 시험용).
+    uint32 lastFrameElementGroupDepths_ = 0;
     // 마지막 장면 기록의 선택 외곽선 pass 수다(49.5절 SP-RN2b — 시험용).
     uint32 lastFrameSelectionOutlines_ = 0;
     // 마지막 장면 기록에서 사슬에 그린 후처리 머티리얼 수다(51.9.6절 PP6c).

@@ -2,6 +2,8 @@
 // 도구가 쓸 layer를 찾거나 만들기.
 #include "TerrainEditMode.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../EditLayers/TerrainEditLayerEditing.h"

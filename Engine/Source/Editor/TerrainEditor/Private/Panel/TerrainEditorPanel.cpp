@@ -1,6 +1,8 @@
 // 지형 편집 모드의 패널(Docs/Design/Terrain 7.9.6절과 8.9.3절).
 #include "TerrainEditorPanel.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Import/TerrainFileLayer.h"

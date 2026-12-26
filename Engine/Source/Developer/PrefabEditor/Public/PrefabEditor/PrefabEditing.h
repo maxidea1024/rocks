@@ -98,8 +98,10 @@ struct PrefabSaveResult {
     bool selfReference = false;
 };
 
-// 프리팹 본문의 의존 분류 규칙이다(11.4절): Soft로 내리는 대표 타입이 없고(프리팹이 쓰는 다른
-// 프리팹은 spawn 대상이라 Hard다) 자기 자신(asset)은 None이다.
+// 프리팹 본문의 의존 분류 규칙이다(11.4절): 자기 자신(asset)은 None이다. EditorOnly 쓰임만 있는
+// 레벨 대상도 None이다(LevelMeshBatchActor::sourceLevel — prefab을 열 때 원본 레벨이 딸려 열리지
+// 않게, 35-Pf9cMeshBatch 16.43.2절 MB1). Soft로 내리는 대표 타입은 없다: 다른 프리팹은 spawn
+// 대상이고, 레벨 인스턴스의 레벨은 Hard라야 쿠킹 대상에 든다(WorldStreaming 3.10절 3).
 ROCKS_PREFABEDITOR_API WorldBodyReferenceRules PrefabReferenceRules(AssetId asset) noexcept;
 
 // input을 asset 프리팹 패키지에 원형으로 저장한다(asset이 열려 있지 않으면 연다 — 15.29.3절).

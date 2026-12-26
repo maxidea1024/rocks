@@ -76,6 +76,10 @@
       "source": "Base Revision",
       "context": "rocks::PrefabPlacement::baseRevision DisplayName"
     },
+    "4b2d347c-540e-cadc-fcaa-9d4e27682a15": {
+      "source": "Mesh Batch Source",
+      "context": "rocks::PrefabAsset::meshBatchSource DisplayName"
+    },
     "4fb50d99-8470-5842-ec2f-913a71857285": {
       "source": "Soft References",
       "context": "rocks::PrefabAsset::softReferences DisplayName"

@@ -1,6 +1,8 @@
 // 지형 패널의 경사로 도구 칸(Docs/Design/Terrain 8.9.5절): 안내, Reset과 Add Ramp 단추.
 #include "TerrainPanelLayout.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Mode/TerrainEditMode.h"

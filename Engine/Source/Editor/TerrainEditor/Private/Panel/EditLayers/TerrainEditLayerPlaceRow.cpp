@@ -1,6 +1,8 @@
 // 새 edit layer의 자리를 고르는 목록의 줄(Docs/Design/Terrain 8.11.4절).
 #include "TerrainEditLayerPlaceRow.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../TerrainEditorLog.h"

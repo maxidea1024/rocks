@@ -1,6 +1,8 @@
 // Target Layers의 목록(Docs/Design/Terrain 8.10.5절): 줄 맞추기, 이름 고치기의 시작, 메뉴의 자리.
 #include "TerrainLayerListView.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../Layers/TerrainLayerEntry.h"

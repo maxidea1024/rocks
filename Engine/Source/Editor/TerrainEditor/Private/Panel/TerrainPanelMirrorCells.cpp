@@ -1,6 +1,8 @@
 // 지형 패널의 Mirror 도구 줄(Docs/Design/Terrain 8.9.7절): 선의 자리와 방식, Recenter와 Apply 단추.
 #include "TerrainPanelLayout.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Mode/TerrainEditMode.h"

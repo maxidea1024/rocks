@@ -13,6 +13,7 @@
 #include "../TerrainLog.h"
 #include "TerrainPolyteSystemState.h"
 
+#include <Base/Compiler.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>

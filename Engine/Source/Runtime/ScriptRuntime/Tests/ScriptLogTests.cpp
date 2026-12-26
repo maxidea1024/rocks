@@ -705,4 +705,42 @@ TEST(ScriptLog_EngineFaultAndFailedTry) {
     }
 }
 
+// 객체 없는 실행의 fault와 `try` 실패는 번호 대신 `no object`로 남긴다(lg-D6 — slot 0과 구별).
+TEST(ScriptLog_EngineFaultWithoutObject) {
+    ManualSparksLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    {
+        Bench bench(allocator);
+        REQUIRE(bench.Start());
+        VmFault fault;
+        fault.kind = VmFaultKind::DivideByZero;
+        fault.module = bench.linked;
+        fault.function = FunctionNamed(*bench.module, "Half");
+        fault.location.line = TryLine;
+        fault.location.column = CallColumn;
+        VmFailedTrySite site;
+        site.module = bench.linked;
+        site.function = fault.function;
+        site.errorCode = static_cast<uint64>(VmScriptError::LoadFailed) + 1;
+        site.location = fault.location;
+        VmHost& host = bench.runtime.Host();
+        host.OnFault(fault, 0);
+        host.OnTryFailed(site);
+
+        logs.Pump();
+        const SparksLogCapture& capture = logs.capture;
+        REQUIRE(capture.count == 2);
+        CHECK(capture.records[0].level == LogLevel::Error);
+        CHECK(StringView(capture.records[0].rendered) ==
+              "Script fault DivideByZero (Main:15:9 in Half, no object). Later faults here are "
+              "counted, not logged");
+        CHECK(capture.records[1].level == LogLevel::Warning);
+        CHECK(StringView(capture.records[1].rendered) ==
+              "'try' failed with Error.LoadFailed and ended the execution (Main:15:9 in Half, no "
+              "object). Later failures here are counted, not logged");
+        REQUIRE(bench.Finish());
+    }
+}
+
 } // namespace script_log_tests_file

@@ -1,6 +1,8 @@
 // "Information" 줄의 값 칸(Docs/Design/Terrain 9.8.5절).
 #include "TerrainInformationLabel.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Memory/Allocator.h>

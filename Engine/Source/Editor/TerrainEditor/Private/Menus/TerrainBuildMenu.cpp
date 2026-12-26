@@ -1,6 +1,8 @@
 // Build 메뉴의 지형 묶음(Docs/Design/Terrain 6.8.5절).
 #include "TerrainBuildMenu.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Grass/TerrainGrassReport.h"

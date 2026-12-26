@@ -1,6 +1,8 @@
 // "Polyte" 범주의 상태 줄(Docs/Design/Terrain 16.7절).
 #include "TerrainPolyteStatusText.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Base/InitializerList.h>

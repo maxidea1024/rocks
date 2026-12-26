@@ -52,6 +52,7 @@ TEST(EditorFramework_SceneChangeMarkerLists) {
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::transforms));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::instanceGroupUpdates));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::flagUpdates));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::sectionStateUpdates));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::skinPoses));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::materialAssignments));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::meshRemoves));

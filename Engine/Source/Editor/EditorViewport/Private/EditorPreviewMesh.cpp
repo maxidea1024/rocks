@@ -136,15 +136,17 @@ Result<void> EditorPreviewMesh::Update(int32 forcedLodModel) noexcept {
             });
     }
 
-    // 컴포넌트가 Tick하지 않으므로 Tick이 하던 LOD 고르기와 skinning을 여기서 한다(기준 자세라
-    // LOD나 메시가 바뀔 때만 다시 구한다).
+    // World가 멈춘 동안에도 LOD와 메시를 따르게, Tick이 하던 LOD 고르기와 skinning을 여기서도
+    // 한다(기준 자세라 LOD나 메시가 바뀔 때만 다시 구한다).
+    const uint64 frame = world_->LastStep().frameIndex;
     return world_->With<SkeletalMeshComponent>(
-        component_, [this, forcedLodModel](SkeletalMeshComponent& value) noexcept {
+        component_, [forcedLodModel, frame](SkeletalMeshComponent& value) noexcept {
             if (auto forced = value.SetForcedLodModel(forcedLodModel); !forced) {
                 return forced;
             }
 
-            // 자동은 정적 메시처럼 LOD 0이다. 렌더가 고른 값이 없으면 컴포넌트는 앞 LOD에 머문다.
+            // 자동은 정적 메시처럼 LOD 0(Minimum LOD 아래면 그 LOD)이다. 렌더가 고른 값이
+            // 없으면 컴포넌트는 앞 LOD에 머문다.
             value.SetDesiredLodFromRender(0);
             (void)value.UpdateLodStatus();
             if (value.LoadedSkinnedMesh() == nullptr ||
@@ -152,7 +154,7 @@ Result<void> EditorPreviewMesh::Update(int32 forcedLodModel) noexcept {
                 return Result<void>::Success();
             }
 
-            return value.RefreshSkinning(++skinningFrame_);
+            return value.RefreshSkinning(frame);
         });
 }
 

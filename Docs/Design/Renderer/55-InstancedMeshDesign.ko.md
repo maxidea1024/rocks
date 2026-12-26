@@ -184,7 +184,7 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 
 **RSI3a — picking, 물체별 반투명 그림자, VCT.**
 
-- **picking.** hit proxy 값은 GPU 행이라 셰이더는 그대로다. "GPU 행 → id" 버퍼의 칸을 둘에서 넷으로 늘린다: (장면 행, generation, 자리, 자리 세대). 묶음이 아닌 행은 뒤의 둘이 0이다(자리 세대는 1부터다). 결과 항목도 넷이다(형식 4 — 49.4절). 사각형은 (인스턴스, 자리)의 집합이라 같은 인스턴스 id가 자리마다 온다. 받는 쪽은 결과의 `instanceSlots`로 자리를 알고, 세대가 다르면 버린다. 레벨 편집기는 `InstancedStaticMeshComponent::FindInstance`로 그 자리가 아직 같은 인스턴스인지 본다. 아니면 아무것도 고르지 않는다.
+- **picking.** hit proxy 값은 GPU 행이라 셰이더는 그대로다. "GPU 행 → id" 버퍼의 칸을 둘에서 넷으로 늘린다: (장면 행, generation, 자리, 자리 세대). 묶음이 아닌 행은 뒤의 둘이 0이다(자리 세대는 1부터다). 결과 항목도 이 넷을 담고 섹션 번호가 뒤에 붙는다(형식 5 — 49.4절). 사각형은 (인스턴스, 자리)의 집합이라 같은 인스턴스 id가 자리마다 온다. 받는 쪽은 결과의 `instanceSlots`로 자리를 알고, 세대가 다르면 버린다. 레벨 편집기는 `InstancedStaticMeshComponent::FindInstance`로 그 자리가 아직 같은 인스턴스인지 본다. 아니면 아무것도 고르지 않는다.
 - **물체별 반투명 그림자.** 묶음 하나가 합친 경계로 그림자 하나를 갖고, 모든 인스턴스를 그린다. 거리로 버리는 것은 정점 셰이더다. 카메라는 화면 view의 묶음(그림자 묶음 0) 전부이고 `ShadowInstanceDistanceViews`가 고른다. self-shadow를 찾는 식은 GPU 행 하나가 아니라 구간이다: 그림자 테이블 행 8이 `(atlas, 광원 행, GPU 행 수, 첫 GPU 행)`이고 셰이더는 구간 안인지 본다.
 - **VCT 복셀화.** 점유와 다시 만들기의 단위가 인스턴스다. 화면 pass의 chunk 상자에는 GPU 판정이 뒤따르지만 VCT에는 없다. 자리 순서가 공간과 무관한 묶음은 chunk 상자가 묶음 전체만 해서, 상자로 점유하면 빈 페이지가 brick을 차지하고 인스턴스 하나만 움직여도 창 전체를 다시 만든다(개정 743).
   - `VoxelPageCounts`(`Renderer/VoxelPageCounts.h`)가 층마다 창 안 페이지에 닿는 상자를 센다. 상자가 들어오거나 나갈 때 그 상자가 닿는 칸만 고치고 dirty나 stale을 표시한다. 바뀐 것이 없는 프레임의 비용은 인스턴스 수와 무관하다. 창이 움직인 단계만 모든 상자를 다시 세고, chunk 상자가 그 창에 닿지 않으면 건너뛴다. `VoxelClipmap`은 이 수(`windowCounts`)와 표시(`MarkPages`)를 받는다. 낱개 행도 같은 길이다.

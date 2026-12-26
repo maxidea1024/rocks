@@ -1,6 +1,8 @@
 // 높이와 weight 파일의 값을 지형에 넣기(Docs/Design/Terrain 8.9.8절, 8.10.6절).
 #include "TerrainFileTransfer.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainEditorLog.h"

@@ -22,7 +22,7 @@
   9. 이름: UE `SanitizeObjectName`과 같은 정리 → 메시 안 고유화다(앞뒤 공백 자르기는 이름 바꾸기만 — UE와 같음, None 거부 — 5.4절 8). 고유화는 결정적으로 한다: 이름이 겹치면 `_1`, `_2`, … 중 가장 작은 빈 접미를 붙인다. 비교는 `ValidateClothingSet`과 같은 Name 비교다. 이름 바꾸기(MXC3)도 같은 규칙이다.
   10. `lodMap`은 메시 LOD 수 길이로 모두 `ClothNoLod`다(묶지 않는다 — UE와 같이 Apply가 따로다). `usedBoneIndices`는 본 이름으로 다시 찾는다(공용 `ResolveClothUsedBones` — UE `RefreshBoneMapping`, 없는 본은 0). `referenceBoneIndex`는 0이고, 묶을 때 계산한다(MXC3 `BindCloth`).
   11. `removeFromMesh`면 그 섹션을 그리기에서 뺀다(UE `RemoveMeshSection` = 섹션 사용자 자료 `bDisabled`). 자리는 MXC15다.
-  12. 시뮬레이션 정점 예산(UE 에디터 ini `[ClothSettings] LODVertexBudget`)을 넘으면 Warning만 한다. Rocks도 에디터 설정의 같은 키다(5.4절 9).
+  12. 시뮬레이션 정점 예산(UE 에디터 ini `[ClothSettings] LODVertexBudget`)을 넘으면 Warning만 한다. Rocks는 에디터 설정 `ClothEditSettings`다(5.4절 10·15.4절 3).
 - **MXC3 나머지 연산과 Transaction 제목.** UE 글이 있으면 그대로 쓴다. "Rocks"라고 적은 것은 UE가 Transaction 없이 고치는 동작에 Rocks가 붙인 제목이다(3.2절 4).
 
   | 함수 | UE | Transaction 제목 |
@@ -76,11 +76,11 @@
     - Remove Clothing Data: 섹션에 바인딩이 있을 때 켜짐.
     - Create Clothing Data from Section: 섹션에 바인딩이 없을 때 켜짐. 설정 판(Asset Name·Remove From Mesh·Physics Asset 고르기 — 기본값은 UE `SCreateClothingSettingsPanel`·`FSkeletalMeshClothBuildParams` 생성자 값을 MX5 세부에서 코드로 옮긴다)과 Create 버튼.
     - Create Clothing LOD from Section: 섹션에 바인딩이 없고 천이 있을 때 켜짐. 대상 천·대상 LOD·Remap Parameters·Remove From Mesh 칸.
-  - LOD 묶음: "Generate section {k} up to LOD {n}"(MX9 — 축소 LOD 생성이 생길 때. 그 전에는 흐림).
+  - LOD 묶음: "Generate section {k} up to LOD {n}"(늘 켜짐 — Details의 Generate Up To와 같은 값).
 - **MXC6 Clothing 탭**(UE 1.5절 2). 탭 이름 "Clothing", 탭 id `ClothPainting`, 도움말 "Tab for Painting Cloth properties"다. 처음 열면 떠 있는 패널 창이다(MXD4). 위에서 아래로:
   1. 천 선택기 "Clothing Data":
      - 천 목록(이름 칸 안 편집 — `RenameCloth`). 행 문맥 메뉴 Actions: Delete, Delete LOD{n}(천 LOD가 둘 이상일 때만), Rebuild Asset Parameter Masks. 고르면 그 천이 탭의 대상이다.
-     - "Add Clothing"(다른 메시의 천 복사 — `CopyClothFrom`)은 MX7이다. "Export To {0}"는 Rocks에 다른 천 에셋 종류가 없어 보이지 않는다(UE도 등록된 내보내기 종류만 보인다).
+     - "Add Clothing"(다른 메시의 천 복사 — `CopyClothFrom`)은 15.4절이다. "Export To {0}"는 Rocks에 다른 천 에셋 종류가 없어 보이지 않는다(UE도 등록된 내보내기 종류만 보인다).
      - LOD 버튼 "LOD{n}"(천이 없으면 "Select an asset...").
      - Masks: 열 Name(칸 안 편집)·Target, 켜기 체크, "Add a Mask" 버튼, 비면 "No masks available". 행 문맥 메뉴: Set Target(묶음 머리 "Targets" — Rocks `ClothWeightTarget` 이름), Delete, Copy From Mask, Copy From Vertex Color(MX7 — 채널·배율 칸).
      - Mesh Proxy Deformer: Use Multiple Influences·Search Radius·Smooth Transition(`ClothingLod::useMultipleInfluences`·`skinningKernelRadius`·`smoothTransition`).
@@ -112,7 +112,7 @@
   - 와이어프레임 겹쳐 그리기, 앞 깊이 그룹(장면 깊이 무시), 뒷면 처리 고르기(Cull Backface·Flip Normal).
   - 미리보기 World에 `LineBatchSubsystem`을 둔다.
   - 미리보기 `SkeletalMeshComponent`의 섹션 숨기기(UE `ShowMaterialSection` 계열)도 같은 요청에 넣는다(MXC7).
-- **MXC12 시뮬레이션 미리보기.** 선택 모드이고 Realtime이면 미리보기 World가 물리·천을 돌려 미리보기 `SkeletalMeshComponent`의 천을 시뮬레이션한다(UE Persona와 같음 — 미리보기 World의 Physics World subsystem과 천 시뮬레이션). 천 설정·마스크를 고치면 그 천의 시뮬레이션 자료를 다시 만든다(UE `ClothConfigUpdated`·컴포넌트 다시 등록 — 천 시뮬레이션 15.3절 "실행 중 천 갱신"이 범위 밖으로 둔 일을 여기서 정한다). MX7이다.
+- **MXC12 시뮬레이션 미리보기.** 칠하기를 끈 동안 미리보기 World를 Tick해 미리보기 `SkeletalMeshComponent`의 천을 시뮬레이션한다(UE Persona와 같음). viewport가 화면에 있고 Realtime일 때만 돈다. UE는 viewport가 보이는지(0.25초 안에 그렸는지)만 보고 Realtime은 보지 않는다. Realtime을 끄면 멈추는 것은 Rocks의 선택이다. 천 설정·마스크를 고치면 그 천의 시뮬레이션 자료를 다시 만든다(UE `ClothConfigUpdated`·컴포넌트 다시 등록 — 천 시뮬레이션 15.3절 "실행 중 천 갱신"이 범위 밖으로 둔 일을 여기서 정한다). 강체 step은 하지 않는다(PMD16). 세부는 [15.5절](15-MX7ClothPreview.ko.md)이다.
 - **MXC13 CX9b 퍼뜨리기와의 관계.** 천 설정 칸 고치기는 `SkeletalMesh::AfterEdit`의 공유 설정 퍼뜨리기를 그대로 탄다(편집 명령 경로 — MXD10). Clothing 탭의 천 Details는 고른 천 하나를 보이지만 공유 설정 칸을 고치면 모든 천에 퍼진다(UE와 같음).
 - **MXC14 검증.** 연산 뒤 메시는 천 검증(`ValidateSkeletalMeshClothing`)을 통과해야 한다. 함수 시험이 연산마다 확인한다. UI는 검증 실패를 만들 수 없게 막는다(흐림·알림).
 - **MXC15 섹션 그리기 빼기(`disabled`).** UE 섹션 사용자 자료 `bDisabled`의 Rocks 자리다.

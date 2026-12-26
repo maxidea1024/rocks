@@ -3,6 +3,7 @@
 #include <Terrain/Polyte/TerrainPolyteSettings.h>
 #include <Terrain/TerrainSizing.h>
 
+#include <Base/Compiler.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/Memory.h>

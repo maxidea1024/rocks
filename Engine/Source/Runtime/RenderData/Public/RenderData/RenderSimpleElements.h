@@ -66,12 +66,22 @@ struct RenderSimplePoint {
 };
 
 // 삼각형 하나다(39.5d절 RS13d1 — 디버그 메시, UE DrawDebugMesh·DrawDebugSolidBox): world 꼭짓점
-// 셋(cm), 색(sRGB — unlit 불투명, 양면)이다.
+// 셋(cm), 꼭짓점 a·b·c의 색(sRGB — unlit 불투명, 양면, 사이는 보간 — 39.5f절)이다.
+//
+// 사용 예(한 색):
+//   auto triangle = render::RenderSimpleTriangle::Solid(a, b, c, render::RenderSimpleColor(255, 0,
+//                                                                                          0));
 struct RenderSimpleTriangle {
+    // 세 꼭짓점이 같은 색인 삼각형을 만든다.
+    static RenderSimpleTriangle Solid(const Vec3d& a, const Vec3d& b, const Vec3d& c, uint32 color,
+                                      uint32 hitProxy = 0) noexcept {
+        return RenderSimpleTriangle{a, b, c, {color, color, color}, hitProxy};
+    }
+
     Vec3d a;
     Vec3d b;
     Vec3d c;
-    uint32 color = 0;
+    uint32 colors[3] = {};
     // 편집 hit proxy id(49.8절 SP-RN2c — UE PDI SetHitProxy)다. 0은 없음(hit proxy pass에 그리지
     // 않는다), 아니면 packet 안에서 호스트가 정한 [1, EditorPickMaxElementProxies] id다.
     uint32 hitProxy = 0;
@@ -109,6 +119,15 @@ struct RenderSimpleElementSet {
     Span<const RenderSimplePoint> points;
     Span<const RenderSimpleSprite> sprites;
     Span<const RenderSimpleTriangle> triangles;
+    // 이 집합의 삼각형이 같은 view·수집·깊이 그룹의 요소를 가리는가다(39.5f절 — 메시처럼 겹친
+    // 삼각형을 그린 순서와 무관하게 앞의 것이 보이게 한다). Debug·Editor 수집의 Foreground에만
+    // 쓴다. 다른 자리에 켜면 집합이 잘못된 것이라 그리지 않는다.
+    bool occludesGroup = false;
+    // 편집 hit proxy 그림도 메시 위에 덮는가다(49.8절 2 — UE View.TopBatchedViewElements). 화면이
+    // 직접 그린 요소(편집기의 본·손잡이 — 화면에 보이는 대로 골라진다)가 켠다. 끄면 컴포넌트
+    // 시각화처럼 메시에 가린 자리는 골라지지 않는다(UE SimpleElementCollector). Foreground에만
+    // 쓴다. 다른 자리에 켜면 집합이 잘못된 것이라 그리지 않는다.
+    bool hitProxyOnTop = false;
 };
 
 } // namespace rocks::render

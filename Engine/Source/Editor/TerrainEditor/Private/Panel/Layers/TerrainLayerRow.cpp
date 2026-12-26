@@ -1,6 +1,8 @@
 // Target Layers의 줄 하나(Docs/Design/Terrain 8.10.5절): 고르기, 메뉴, 끌어서 옮기기.
 #include "TerrainLayerRow.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../Layers/TerrainLayerEntry.h"

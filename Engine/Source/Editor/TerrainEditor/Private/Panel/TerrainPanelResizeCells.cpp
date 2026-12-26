@@ -1,6 +1,8 @@
 // 지형 패널의 Resize 칸(Docs/Design/Terrain 8.9.8절): 지금 크기와 새 크기, 방식, 적용 단추.
 #include "TerrainPanelLayout.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Mode/TerrainEditMode.h"
@@ -111,7 +113,7 @@ Result<void> TerrainPanelLayout::AddResizeRows(editor::InspectorLayoutBuilder& l
     // null인 make는 resizeMode 필드의 보통 줄이다. 방식은 새 크기에만 있어 칸을 나누지 않는다.
     Row rows[] = {
         {.tag = "ResizeHeader",
-         .name = Text::FromValue(""),
+         .name = {},
          .toolTip = {},
          .make = &TerrainPanelLayout::MakeResizeHeader},
         {.tag = "ResizeSectionSize",

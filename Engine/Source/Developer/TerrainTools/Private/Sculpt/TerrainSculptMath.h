@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Math/MathUtility.h>
 #include <TerrainTools/Brush/TerrainBrushValues.h>

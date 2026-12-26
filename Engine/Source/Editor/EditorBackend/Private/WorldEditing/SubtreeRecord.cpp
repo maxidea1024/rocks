@@ -44,31 +44,6 @@ bool IsReclaimed(World& world, ObjectHandle node) noexcept {
     return state && state.Value() == ObjectLifecycle::Retired;
 }
 
-// 동기 회수다. 진행 중 증분 cycle을 먼저 닫는다(Marking은 취소, Sweeping·Reclaiming은 회수 없이
-// 끝냄 — Collect는 증분 cycle 안에서 Busy다). 실패는 Warning(what은 로그 문맥).
-void CollectNow(World& world, const char* what) noexcept {
-    ObjectRegistry& objects = world.Objects();
-    const GcPhase phase = objects.CollectionPhase();
-    Result<void> closed = Result<void>::Success();
-    if (phase == GcPhase::Marking) {
-        closed = objects.CancelCollection(world.Access());
-    } else if (phase != GcPhase::Idle) {
-        closed = objects.FinishCollectionDeferringReclaim(world.Access());
-    }
-
-    if (!closed) {
-        Log::Warning(LogEditorBackend,
-                     "{What} could not close the running incremental collection ({Error})", what,
-                     ErrorCodeName(closed.Error()));
-        return;
-    }
-
-    if (auto collected = objects.Collect(world.Access()); !collected) {
-        Log::Warning(LogEditorBackend, "{What} could not collect the deleted objects ({Error})",
-                     what, ErrorCodeName(collected.Error()));
-    }
-}
-
 // 되살리는 항목 하나의 native 편집 데이터 읽기 문맥이다(WorldRestoreLoaded user).
 struct SubtreeNativeRestore {
     World& world;
@@ -100,6 +75,29 @@ bool SubtreeHoldHas(const ObjectSlotHold& hold, ObjectHandle handle) noexcept {
 }
 
 } // namespace
+
+void CollectNow(World& world, const char* what) noexcept {
+    ObjectRegistry& objects = world.Objects();
+    const GcPhase phase = objects.CollectionPhase();
+    Result<void> closed = Result<void>::Success();
+    if (phase == GcPhase::Marking) {
+        closed = objects.CancelCollection(world.Access());
+    } else if (phase != GcPhase::Idle) {
+        closed = objects.FinishCollectionDeferringReclaim(world.Access());
+    }
+
+    if (!closed) {
+        Log::Warning(LogEditorBackend,
+                     "{What} could not close the running incremental collection ({Error})", what,
+                     ErrorCodeName(closed.Error()));
+        return;
+    }
+
+    if (auto collected = objects.Collect(world.Access()); !collected) {
+        Log::Warning(LogEditorBackend, "{What} could not collect the deleted objects ({Error})",
+                     what, ErrorCodeName(collected.Error()));
+    }
+}
 
 Result<bool> IsWorldLedgerType(World& world, TypeId type) noexcept {
     TypeRegistry& types = world.Objects().Types();

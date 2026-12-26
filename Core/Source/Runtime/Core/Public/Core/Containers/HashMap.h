@@ -11,6 +11,12 @@
 
 namespace rocks {
 
+// 아래 friend 선언이 첫 선언이 되지 않게 여기서 먼저 선언한다. Clang은 특수화의 내용을 첫 선언
+// 밑에만 내는데, 메타 컴파일러는 friend 선언 안을 읽지 않아 HashSet을 값으로 가진 ROCKS_NATIVE
+// 멤버를 확인하지 못한다(RMC2205).
+template <typename K, typename Hasher, typename KeyEqual>
+class HashSet;
+
 // 같은 컨테이너의 동시 접근은 caller가 동기화한다. const 순회도 내부 상태를 변경한다.
 // allocator는 모든 컨테이너보다 오래 살아야 한다.
 // 키/값 생성·복사·이동·소멸, 해시·동등 비교 및 allocator 콜백에서는 같은 Map에 대한

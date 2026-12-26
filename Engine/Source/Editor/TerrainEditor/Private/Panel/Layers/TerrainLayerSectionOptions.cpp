@@ -1,6 +1,8 @@
 // Target Layers 묶음의 차례, 쓰지 않는 layer, 거르기(Docs/Design/Terrain 8.10.5절).
 #include "TerrainLayerSection.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../Layers/TerrainLayerList.h"

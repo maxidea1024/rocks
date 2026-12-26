@@ -1,6 +1,8 @@
 // Target Layers의 줄이 보이는 글과 색(Docs/Design/Terrain 8.10.5절).
 #include "TerrainLayerText.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../Layers/TerrainLayerEntry.h"

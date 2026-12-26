@@ -1,6 +1,8 @@
 // 지형 크기 미리보기의 선(Docs/Design/Terrain 7.9.4절과 8.9.8절).
 #include "TerrainPreviewLines.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "TerrainPreviewColors.h"

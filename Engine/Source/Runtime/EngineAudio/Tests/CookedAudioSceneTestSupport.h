@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../AssetRuntime/Tests/ManagerTestSupport.h"
+#include "../../AssetRuntime/Tests/SavedEntriesPreparer.h"
 #include "AudioEngineTestSupport.h"
 #include "CookedClipTestSupport.h"
 
@@ -29,45 +30,26 @@ namespace rocks::engine_audio_test {
 inline constexpr uint32 CookedSceneStartFrames = 6;
 inline constexpr float CookedSceneLevelTolerance = 1.0e-2f;
 
-struct CookedAudioScene {
-    // output이 거짓이면 소리를 내지 않는 실행이다(서버).
-    explicit CookedAudioScene(asset_test::AssetEnv& sceneEnv, bool output = true) noexcept
-        : env(sceneEnv), rig(sceneEnv),
-          audio(DeterministicOptions(output), nullptr, &sceneEnv.allocator),
-          files(sceneEnv.allocator), packages(sceneEnv.allocator), chunk(sceneEnv.allocator) {
+// 쿠킹한 오디오 에셋만이다(엔진 없음). Save에 넘길 다른 판은 이것으로 만든다: 호스트 옵션은
+// 프로세스에 한 번만 등록되어 CookedAudioScene을 둘 띄울 수 없다.
+struct CookedAudioAssets {
+    explicit CookedAudioAssets(asset_test::AssetEnv& sceneEnv) noexcept
+        : env(sceneEnv), preparer(sceneEnv.allocator), rig(sceneEnv), files(sceneEnv.allocator),
+          packages(sceneEnv.allocator) {
     }
 
     bool PrepareTypes() noexcept {
-        return audio.initialized && env.Ready() && RegisterAudioAssetsTypes(env.modules).IsOk() &&
-               chunk.TryResize(static_cast<usize>(PumpFrames) * 2).IsOk();
+        return env.Ready() && RegisterAudioAssetsTypes(env.modules).IsOk();
     }
 
-    // 쓴 에셋을 쿠킹하고 World를 만든다.
-    bool StartWorld(const char* name, uint64 lastAsset) noexcept {
+    // 쓴 에셋을 쿠킹한다.
+    bool Cook(uint64 lastAsset) noexcept {
         for (uint64 id = 1; id <= lastAsset; ++id) {
             rig.scene.Add(id).cookedPackage = files[id - 1].View();
         }
 
         packages.Clear();
-        if (!rig.Cook() || !rig.Start()) {
-            return false;
-        }
-
-        subsystems[0] = ComponentAssetLoader::Type();
-        subsystems[1] = AudioWorldSubsystem::Type();
-        subsystems[2] = DebugTextSubsystem::Type();
-        WorldCreateDesc desc;
-        desc.name = name;
-        desc.kind = kind;
-        desc.beginPlay = kind != WorldKind::Editor;
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 3);
-        auto created = audio.engine.CreateWorld(desc);
-        world = created ? created.Value() : nullptr;
-        return world != nullptr && Loader().BindManager(*rig.manager).IsOk();
-    }
-
-    ComponentAssetLoader& Loader() noexcept {
-        return *world->GetSubsystem<ComponentAssetLoader>();
+        return rig.Cook();
     }
 
     // fill로 값을 채운 T 에셋 하나를 쿠킹 패키지로 쓴다. 파일은 id 순서로 쌓인다.
@@ -115,6 +97,80 @@ struct CookedAudioScene {
                                               setup(clip);
                                           },
                                           &bulk);
+    }
+
+    asset_test::AssetEnv& env;
+    // rig의 AssetManager가 빌린다.
+    asset_test::SavedEntriesPreparer preparer;
+    asset_test::ManagerRig rig;
+    Array<Array<uint8>> files;
+    // 쓰는 동안 살려 두는 원본 패키지다.
+    Array<RootRef<Package>> packages;
+};
+
+struct CookedAudioScene : CookedAudioAssets {
+    // output이 거짓이면 소리를 내지 않는 실행이다(서버).
+    explicit CookedAudioScene(asset_test::AssetEnv& sceneEnv, bool output = true) noexcept
+        : CookedAudioAssets(sceneEnv),
+          audio(DeterministicOptions(output), nullptr, &sceneEnv.allocator),
+          chunk(sceneEnv.allocator) {
+    }
+
+    bool PrepareTypes() noexcept {
+        return audio.initialized && CookedAudioAssets::PrepareTypes() &&
+               chunk.TryResize(static_cast<usize>(PumpFrames) * 2).IsOk();
+    }
+
+    // 에셋 id를 version의 내용으로 다시 저장한다(refreshable이어야 한다). 새 내용은 Settle 뒤에
+    // 온다. version은 Cook을 부른 다른 장면이고 이 장면보다 오래 산다(byte를 빌린다).
+    bool Save(CookedAudioAssets& version, uint64 id) noexcept {
+        const AssetId asset = asset_test::FixedId(id);
+        if (!refreshable || !rig.io.AddScene(version.rig.scene) ||
+            !preparer.Save(version.rig.scene.EntryOf(id)) ||
+            !rig.manager->RefreshAssets(Span<const AssetId>(&asset, 1)) || !rig.Pump()) {
+            return false;
+        }
+
+        // 게임과 에디터에서는 렌더 장면이 프레임마다 부른다.
+        Loader().RequestChangedAssets();
+        return true;
+    }
+
+    // 쓴 에셋을 쿠킹하고 World를 만든다.
+    bool StartWorld(const char* name, uint64 lastAsset) noexcept {
+        if (!Cook(lastAsset)) {
+            return false;
+        }
+
+        if (refreshable) {
+            for (const CookedManifestEntry& entry : rig.scene.manifest.entries) {
+                if (!preparer.Save(entry)) {
+                    return false;
+                }
+            }
+
+            rig.config.preparer = &preparer;
+        }
+
+        if (!rig.Start()) {
+            return false;
+        }
+
+        subsystems[0] = ComponentAssetLoader::Type();
+        subsystems[1] = AudioWorldSubsystem::Type();
+        subsystems[2] = DebugTextSubsystem::Type();
+        WorldCreateDesc desc;
+        desc.name = name;
+        desc.kind = kind;
+        desc.beginPlay = kind != WorldKind::Editor;
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 3);
+        auto created = audio.engine.CreateWorld(desc);
+        world = created ? created.Value() : nullptr;
+        return world != nullptr && Loader().BindManager(*rig.manager).IsOk();
+    }
+
+    ComponentAssetLoader& Loader() noexcept {
+        return *world->GetSubsystem<ComponentAssetLoader>();
     }
 
     // 다른 World에서 fill(World&, 레벨 handle)로 채운 레벨을 저장하고, 다시 읽어 이 World의 주
@@ -215,17 +271,14 @@ struct CookedAudioScene {
         return math::Abs(Level(frames) - level) < CookedSceneLevelTolerance;
     }
 
-    asset_test::AssetEnv& env;
-    asset_test::ManagerRig rig;
-    // World가 lease를 놓은 뒤 AssetManager가 없어지도록 rig 다음에 둔다.
+    // 밑 구조체의 AssetManager보다 먼저 없어진다: World가 lease를 놓은 뒤에 끝나야 한다.
     AudioEngine audio;
-    Array<Array<uint8>> files;
-    // 쓰는 동안 살려 두는 원본 패키지다.
-    Array<RootRef<Package>> packages;
     Array<float> chunk;
     WorldSubsystemType subsystems[3];
     // StartWorld 전에 바꾼다.
     WorldKind kind = WorldKind::Game;
+    // 참이면 Save로 에셋을 다시 저장할 수 있다(에디터의 AssetManager). StartWorld 전에 정한다.
+    bool refreshable = false;
     World* world = nullptr;
 };
 

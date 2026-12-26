@@ -7,6 +7,8 @@
 
 #include "TerrainPolyteSystemTestSupport.h"
 
+#include <Base/Compiler.h>
+
 namespace rocks::test::terrain_polyte_system_tests_file {
 
 using namespace rocks::test::terrain_polyte_system;

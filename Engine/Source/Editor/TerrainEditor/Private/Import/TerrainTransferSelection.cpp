@@ -1,6 +1,8 @@
 // Import/Export 도구에서 체크한 파일들(Docs/Design/Terrain 8.10.6절 TN8e2).
 #include "TerrainTransferSelection.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Layers/TerrainNewLayer.h"

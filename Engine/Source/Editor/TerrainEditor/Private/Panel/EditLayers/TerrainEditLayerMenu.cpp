@@ -2,6 +2,8 @@
 // spline layer의 Splines 도구(8.12.6절).
 #include "TerrainEditLayerMenu.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../EditLayers/TerrainEditLayerEditing.h"

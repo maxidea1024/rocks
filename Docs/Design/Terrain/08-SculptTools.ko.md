@@ -156,7 +156,7 @@ TN7f의 세부는 [8.9.7절](08-RegionTools.ko.md), TN7g의 세부는 [8.9.8절]
 - UE 격자의 크기와 모양은 메시 에셋에 있어 알 수 없다. Rocks는 16×16칸이고, 한 칸은 1 quad에서 시작해 격자가 붓을 덮을 때까지 두 배씩 커진다.
 - **칸의 범위.** Flatten Target의 끌기 범위는 높이맵 값 0과 65535의 World Z이고, 가운데 값의 World Z를 중립으로 한 지수 5다. Terrace Interval은 1에서 그 범위의 길이까지이고 지수 5다. 손으로 넣는 값은 Terrace Interval의 최소 1 말고는 자르지 않는다.
 - 두 칸은 필드 줄의 값 칸만 바꾼 것이다(Strata 29.8절 ST6d7). 체크 상자, 되돌리기, 복사는 그대로다.
-- `showsFlattenPreview`는 `TerrainSculptValues`의 필드다. 계산은 이 값을 보지 않는다. 같은 체크 상자를 따르지만 그 줄에는 상자를 보이지 않는다(`NoInlineToggle` — EditorMetadata 3.6절 개정 26). 편집 조건이 같은 struct의 `usesFlattenHeight`라 여기 둔다.
+- `showsFlattenPreview`는 `TerrainSculptValues`의 필드다. 계산은 이 값을 보지 않는다. 같은 체크 상자를 따르지만 그 줄에는 상자를 보이지 않는다(`NoInlineToggle` — EditorMetadata 3.6절 개정 27). 편집 조건이 같은 struct의 `usesFlattenHeight`라 여기 둔다.
 - 시험: 고르는 값이 높이 한 단계에 맞음, 지형 밖에서 마지막 값, 정하기의 undo 하나와 도구가 듣지 않음, Esc와 도구 바꾸기와 편집 불가의 취소, 커서, 단추와 전처리기(안쪽 누름, 바깥 누름, Esc), 격자의 자리와 높이와 칸 크기, 격자를 끄는 두 설정, 두 칸의 범위.
 
 **키와 끌기**(EM:1840–1950, 990–1030, `LandscapeEditorCommands.cpp:134–147`).

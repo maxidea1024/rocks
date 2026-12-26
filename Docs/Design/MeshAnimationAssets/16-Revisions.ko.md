@@ -53,4 +53,7 @@
 - 개정 43(2026-12-24): 스킨 메시 생성 LOD 판정(6.7.1절 4) — `baked`가 있는 inline 축소 LOD는 원본 정점·삼각형 수를 상한과 다시 견주지 않는다. UE는 쪼개진 렌더 정점으로 세므로 원본 수로는 "줄이지 않음"이 나와 `source`를 빌드하고, 천 바인딩의 섹션 번호(UnrealExchange 20.1절 3번)가 다른 묶음을 가리켰다. 축소를 끄면(비율 1) 전처럼 원본을 빌드한다. 임포트 명세에 메시 물리 에셋 칸 `physicsAsset`을 더했다(6.7.3절 5 — UnrealExchange 22.3절).
 - 개정 44(2026-12-24): 경고 진단 `AnimationCompositionNotPlayable`(11장). 규칙을 어긴 컴포지션의 임포트가 오류 코드로 경고를 내려다 실패하던 것을 고쳤다.
 - 개정 45(2026-12-24): 렌더 세션(Polyte PY1) — 5.7절: 정적 메시 LOD 축소(`ReduceStaticMeshLod`), 기준 LOD에서 만드는 LOD, 축소 오차로 정하는 자동 화면 크기, 정점 cache·fetch 순서. 너겟 머리 판 7, `StaticMeshBuildVersion` 2, 처리기 버전 9.
-- 개정 46(2026-12-26): Terrain TN15f2a — `useFullPrecisionUVs`인 LOD의 빌드는 `UvOutOfRange` 경고를 내지 않는다(3.3절, 11장). 경고는 half UV의 정밀도를 알리는 것이고, 지형 메시의 layer 좌표는 늘 1024를 넘는다.
+- 개정 50(2026-12-25): 빈 메시 쿠킹(물리 세션 — UI 세션 요청) — 5.5.2절 5·6.7.2절: 원본 LOD가 하나도 없는 정적·스킨 메시는 실패하지 않고 LOD 없이 쿠킹하며 새 경고 `EmptyMesh`(11절)를 낸다. 전에는 막 만든 메시를 에디터가 열 때마다 `InvalidSource` 오류가 셋씩 남았다. 런타임은 빈 메시를 오류로 보지 않는다(스켈레톤 없는 새 스킨 메시도 로드된다). LOD는 있는데 쓸 원본이 없으면 전처럼 실패다. 개정 44–49는 AnimationComposition 몫으로 비워 둔다.
+- 개정 51(2026-12-25): MeshEditor MX9g1(물리 세션) — 스킨 메시에 커브 정보 `curves`를 더한다(6.7.1절 3). UE는 커브 정보를 스켈레톤과 메시에 저마다 둔다.
+- 개정 52(2026-12-25): MeshEditor MX9g3(물리 세션) — 임포트 명세 `SkeletalMeshImportSpec::curves`(6.7.3절 5). 스켈레톤과 함께 쓰는 `InternCurveInfos`·`MergeCurveInfos`(`AnimationTools/CurveInfoImport.h`)를 더했다.
+- 개정 53(2026-12-26): Terrain TN15f2a — `useFullPrecisionUVs`인 LOD의 빌드는 `UvOutOfRange` 경고를 내지 않는다(3.3절, 11장). 경고는 half UV의 정밀도를 알리는 것이고, 지형 메시의 layer 좌표는 늘 1024를 넘는다.

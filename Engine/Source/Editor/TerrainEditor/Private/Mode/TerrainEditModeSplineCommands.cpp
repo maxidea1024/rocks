@@ -2,6 +2,8 @@
 // (Docs/Design/Terrain 8.12.5절, 8.12.6절).
 #include "TerrainEditMode.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../EditLayers/TerrainEditLayerEntry.h"

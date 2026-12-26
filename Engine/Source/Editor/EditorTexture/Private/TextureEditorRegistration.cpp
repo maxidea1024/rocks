@@ -311,7 +311,7 @@ Result<AssetEditorContent> TextureEditorRegistration::Make(const AssetEditorArgs
     return Result<AssetEditorContent>::Success({.element = SharedPtr<ui::Element>(docks),
                                                 .commands = {},
                                                 .elementCommands = window.Value()->Commands(),
-                                                .docks = docks.Get(),
+                                                .docks = docks,
                                                 .release = Move(release.Value()),
                                                 .lease = {}});
 }

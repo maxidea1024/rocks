@@ -1,6 +1,8 @@
 // edit layer를 고칠 수 없는 까닭(Docs/Design/Terrain 8.9.3절).
 #include "TerrainLayerBlock.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Tools/TerrainToolTarget.h"

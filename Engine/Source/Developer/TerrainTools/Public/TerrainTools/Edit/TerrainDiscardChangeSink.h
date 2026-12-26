@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <TerrainTools/Edit/TerrainChangeSink.h>
 
 namespace rocks {

@@ -1,6 +1,8 @@
 // 지형 명령의 출력(Docs/Design/Terrain 8.9.8절 명령줄).
 #include "TerrainCommandReport.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Localization/Text.h>

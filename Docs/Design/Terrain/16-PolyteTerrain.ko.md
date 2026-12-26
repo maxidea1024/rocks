@@ -193,9 +193,21 @@
 - **두 번 연다.** 쿠킹한 레벨 하나를 `--set=terrain.render_polyte=1`과 `0`으로 연다. 둘 다 Deferred다(`render.path=1` — Polyte는 Deferred view에서만 그린다. Polyte 1.3절). 콘텐츠, 카메라, 빛이 같으므로 화면의 차이는 두 경로의 차이다. heightmap 쪽은 LOD를 0으로 고정한다(`terrain.forced_lod=0`): Polyte 메시는 LOD 0에서 만든다.
 - **어느 길로 그렸는지 증명한다.** `RenderViewResult::terrainPolyteRows`는 보이는 지형 행 가운데 메시가 대신 그리는 수다. `--capture`는 찍은 바로 그 프레임의 heightmap 행 수, Polyte 행 수, 머티리얼을 기다린 수를 로그에 남긴다(`ScreenTerrainRows`). 늘 Forward+인 반사 capture의 면은 세지 않는다. 스크립트(`check_polyte_level.sh`)는 앞 실행에 heightmap 행이 없고 뒤 실행에 Polyte 행이 없으며 둘 다 기다린 것이 없는지 확인한 다음 화면을 견준다. 이 확인이 없으면 두 화면이 모두 heightmap이어도 통과한다.
 - **다 그린 때.** 모든 묶음이 `Checking`과 `Loading`이 아닌 다음에 지형이 보인 프레임이다. 지형이 모두 메시로 그려지면 heightmap 행이 없으므로 Polyte 행도 지형이 보인 것으로 센다.
-- **세 장면.** 모두 `check_polyte_level.sh`가 저장하고 쿠킹하고 견준다.
+- **세 장면.** 모두 `check_polyte_level.sh`가 저장하고 쿠킹하고 찍는다. 견주는 명령은 스크립트 머리에 있다.
   - `mountain`: 산맥 장면 그대로다. 텍스처, 법선, 그림자까지 본다.
   - `weights`: 같은 산맥에 칠 weight만 색으로 내는 Unlit 머티리얼(`M_TerrainWeights`)을 쓴다(`--save-level-terrain-material=<경로>`). 텍스처 mip과 빛의 차이가 없으므로 정점 입력과 weightmap UV의 어긋남이 그대로 드러나고, 한도를 좁게 둘 수 있다.
   - `holes`: 구멍 장면(`terrain-holes`)이다. 이 장면은 실행 중에 구멍을 칠하므로 저장할 때는 `SourceShowcase::Complete`가 마지막 모습을 만든다.
-- **견주는 값**은 `compare_views.py`의 평균 차이와 눈에 띄게 다른 화소의 비율이다. 한도는 첫 결과를 눈으로 본 뒤 장면마다 정해 스크립트와 이 절에 적는다. 구멍의 모서리는 픽셀 mask와 marching squares가 달라 한도가 따로다(16.1절 3).
-- **측정.** 같은 두 실행에서 삼각형 수, GPU 시간, 메모리를 적고, 쿠킹에서 메시 만들기의 시간과 크기를 적는다. 결과는 이 절에 표로 둔다.
+- **견주는 값**은 `compare_views.py`의 평균 차이와 눈에 띄게 다른 화소의 비율이다. 한도는 첫 결과의 두 배쯤으로 두었다(아래 테이블). 구멍의 모서리는 픽셀 mask와 marching squares가 달라 한도가 따로다(16.1절 3).
+- **측정.** 같은 두 실행에서 삼각형 수, GPU 시간, 메모리를 적고, 쿠킹에서 메시 만들기의 시간과 크기를 적는다. 결과는 이 절에 테이블로 둔다.
+
+두 경로의 차이(D3D12, 1920x1080, 2026-12-27). 값은 평균 차이(0-255)와 눈에 띄게 다른 화소의 비율이다.
+
+| 장면 | Overview | Middle | Ground | 한도 |
+| --- | --- | --- | --- | --- |
+| `mountain` | 0.68, 0.016% | 0.68, 0.000% | 1.23, 0.067% | 2.5, 0.3% |
+| `weights` | 0.50, 0.003% | 0.04, 0.000% | 0.49, 0.000% | 1, 0.05% |
+| `holes` | 0.83, 0.621% | - | - | 1.7, 1.2% |
+
+구멍 장면에서 다른 화소는 구멍의 비스듬한 모서리에만 몇 픽셀 너비로 있다. heightmap은 mask를 두 방향으로 보간해 모서리가 살짝 휘고, 메시는 곧게 자른다.
+
+산맥의 메시는 삼각형 2,032,128개, cluster 31,402개, 520쪽, 64.2 MiB이고 만드는 데 4-6초다(다른 빌드가 함께 도는 기계에서 잰 값이다). GPU 시간과 메모리는 아직 재지 않았다.

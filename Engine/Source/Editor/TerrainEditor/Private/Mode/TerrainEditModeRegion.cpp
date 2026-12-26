@@ -2,6 +2,8 @@
 // 8.9.7절).
 #include "TerrainEditMode.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Layers/TerrainLayerInfoAssets.h"

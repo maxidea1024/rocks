@@ -1,6 +1,8 @@
 // 지형의 component가 있는 칸(Docs/Design/Terrain 8.9.8절).
 #include "TerrainComponentCells.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainEditorLog.h"

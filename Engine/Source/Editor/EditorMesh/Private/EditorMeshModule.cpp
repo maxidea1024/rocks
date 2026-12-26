@@ -10,8 +10,13 @@
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <EditorMaterial/EditorMaterialModuleApi.h>
+#include <EditorMesh/ClothEditSettings.generated.h>
+#include <EditorMesh/ClothEditSettings.h>
 #include <EditorMesh/ClothPaintSettings.generated.h>
 #include <EditorMesh/ClothPaintSettings.h>
+#include <EditorMesh/SkeletonViewSettings.generated.h>
+#include <EditorMesh/SkeletonViewSettings.h>
 #include <EditorShellApi/EditorShell.h>
 #include <EditorViewport/EditorViewportModuleApi.h>
 #include <Inspector/InspectorModuleApi.h>
@@ -34,13 +39,21 @@ public:
     }
 
     // 메시 편집기 CVar(덧씌움 줄 — Docs/Design/MeshEditor 8.3절 5)와 천 칠하기 사용자 설정(14.6절
-    // 3)을 올린다.
+    // 3), 스켈레톤 보기 사용자 설정(17.2절), 천 편집 프로젝트 설정(15.4절 3)을 올린다.
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
         if (auto registered = RegisterMeshEditorCVars(context); !registered) {
             return registered;
         }
 
-        return context.RegisterSettings<ClothPaintSettings>();
+        if (auto registered = context.RegisterSettings<ClothPaintSettings>(); !registered) {
+            return registered;
+        }
+
+        if (auto registered = context.RegisterSettings<SkeletonViewSettings>(); !registered) {
+            return registered;
+        }
+
+        return context.RegisterSettings<ClothEditSettings>();
     }
 
     Result<void> Startup(ModuleStartContext& context) noexcept override {
@@ -67,24 +80,32 @@ public:
         }
 
         auto& loader = context.Loader();
-        const ClothPaintServices clothPaint{
+        auto* materials = loader.Find<EditorMaterialModuleApi>(EditorMaterialModuleApi::ModuleName);
+        if (materials == nullptr) {
+            Log::Warning(LogEditorMesh, "The mesh editors have no material editor module; "
+                                        "Find/Replace cannot change material parameters");
+        }
+
+        const MeshSettingsServices settingsServices{
             .settings = loader.Find<SettingsEditorModuleApi>(SettingsEditorModuleApi::ModuleName),
             .inspector = loader.Find<InspectorModuleApi>(InspectorModuleApi::ModuleName),
             .modules = &loader};
-        if (clothPaint.settings == nullptr || clothPaint.inspector == nullptr) {
+        if (settingsServices.settings == nullptr || settingsServices.inspector == nullptr) {
             Log::Warning(LogEditorMesh,
                          "The mesh editors have no settings screen module; the cloth paint "
-                         "settings stay off");
+                         "settings and skeleton view options stay off");
         }
 
-        return registration_.Register({.extensions = shell->Extensions(),
-                                       .kinds = shell->AssetKinds(),
-                                       .commands = shell->Commands(),
-                                       .menus = shell->Menus(),
-                                       .readers = readers,
-                                       .viewports = viewports,
-                                       .clothPaint = clothPaint},
-                                      context.Lease());
+        return registration_.Register(
+            {.extensions = shell->Extensions(),
+             .kinds = shell->AssetKinds(),
+             .commands = shell->Commands(),
+             .menus = shell->Menus(),
+             .readers = readers,
+             .viewports = viewports,
+             .materialParameters = materials != nullptr ? &materials->ParameterEditor() : nullptr,
+             .settingsServices = settingsServices},
+            context.Lease());
     }
 
     void Shutdown() noexcept override {

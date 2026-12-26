@@ -1,6 +1,8 @@
 // 레벨 viewport의 지형 보기 메뉴(Docs/Design/Terrain 7.9.7절).
 #include "TerrainViewMenu.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainEditorLog.h"

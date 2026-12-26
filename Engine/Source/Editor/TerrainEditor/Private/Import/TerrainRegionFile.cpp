@@ -1,6 +1,8 @@
 // Copy/Paste 상자의 높이와 weight 파일(Docs/Design/Terrain 8.9.8절 "상자의 파일", 8.10.6절 TN8e4).
 #include "TerrainRegionFile.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Mode/TerrainEditText.h"

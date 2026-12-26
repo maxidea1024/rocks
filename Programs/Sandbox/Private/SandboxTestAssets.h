@@ -6,7 +6,8 @@
 namespace sandbox {
 
 // Sandbox 맵이 쓰는 시험 콘텐츠 에셋이다(Programs/Sandbox/TestContent/Content). 쿠킹에 없으면(엔진
-// 전용 쿠킹) 메시 로드가 Warning을 남기고 그리지 않는다.
+// 전용 쿠킹) 메시 로드가 Warning을 남기고 그리지 않는다. 지형 프로젝트(TestContentTerrain)에도 같은
+// id의 사본이 있다(Docs/Design/Terrain 12.1.1절).
 
 // 한 변 100 cm 정육면체와 정사각형 평면이다(Meshes/SM_Cube·SM_Plane).
 inline constexpr rocks::AssetId SandboxCubeMesh{

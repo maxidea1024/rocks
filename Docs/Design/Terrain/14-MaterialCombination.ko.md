@@ -679,7 +679,7 @@ Polyte 조합에는 벡터 `TerrainWeightmapUvScaleBias`가 하나 더 있다. �
 | 단계 | 내용 | 자리 |
 | --- | --- | --- |
 | TN5g1 | 에디터 패키지에서 칠 layer와 충돌 값을 읽는 소스 | `TerrainTools` |
-| TN5g2 | 텍스처, layer info, 물리 재질, 산맥 머티리얼 에셋 | `Programs/Sandbox/TestContent` |
+| TN5g2 | 텍스처, layer info, 물리 재질, 산맥 머티리얼 에셋 | `Programs/Sandbox/TestContentTerrain`(12.1.1절) |
 | TN5g3 | 높이와 weight 만들기 | `Programs/Sandbox/EditorSource` |
 | TN5g4 | 장면 `--showcase terrain-mountain`과 그림 확인 | `Programs/Sandbox/EditorSource` |
 

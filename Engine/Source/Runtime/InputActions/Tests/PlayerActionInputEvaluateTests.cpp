@@ -120,6 +120,38 @@ struct Player {
     ActionEvalContext context{Step, 1.0, false, 0.0f, false, 0};
 };
 
+// 제스처 인식까지 도는 평가다(PlayerController와 같은 순서: 입력 상태 → 인식 → 평가).
+struct GesturePlayer {
+    explicit GesturePlayer(Allocator& allocator) noexcept : player(allocator) {
+        player.context.gestures = &recognizer;
+    }
+
+    template <usize Count>
+    bool Frame(const InputEvent (&events)[Count]) noexcept {
+        player.state.BeginFrame(Span<const InputEvent>(events, Count));
+        return Evaluate();
+    }
+
+    bool Frame() noexcept {
+        player.state.BeginFrame({});
+        return Evaluate();
+    }
+
+    bool Evaluate() noexcept {
+        // Flick의 시간 한계(0.25초) 안에 드는 고정 프레임이다.
+        constexpr float GestureFrameSeconds = 0.05f;
+        recognizer.Update(player.state, GestureFrameSeconds);
+        return player.input.Evaluate(player.state, player.context).IsOk();
+    }
+
+    double Value(uint64 action) const noexcept {
+        return player.input.ActionState(Id(action)).value.value.x;
+    }
+
+    TouchGestureRecognizer recognizer;
+    Player player;
+};
+
 } // namespace
 
 // 4.3절 2·4·6: 누름 → Started|Triggered, 유지 → Triggered, 놓음 → Completed, 그 뒤 이벤트 없음.
@@ -510,6 +542,179 @@ TEST(PlayerActionEvaluate_TouchKeys) {
         {InputEvent::TouchEnded(0, 0.0f, 50.0f), InputEvent::TouchEnded(1, 31.0f, 41.0f)}));
     CHECK(player.Is(Jump, Completed) && player.Is(Walk, Completed));
     CHECK(player.input.ActionState(Id(Walk)).value.value.x == 0.0);
+}
+
+// TouchInput 5.2절: 제스처 키 — 진행하는 동안 값이 가고, 끝나면 액션이 끝난다. Boolean 액션은 값이
+// 0인 Rotate 시작에서도 작동한다.
+TEST(PlayerActionEvaluate_GestureKeysFollowTheGesture) {
+    SystemAllocator allocator;
+    GesturePlayer gestures(allocator);
+    Player& player = gestures.player;
+    Builder builder(allocator, 111);
+    builder.Action(Walk, InputValueType::Axis1D);
+    builder.Bind(Walk, "Gesture_Pinch");
+    builder.Action(Jump);
+    builder.Bind(Jump, "Gesture_Rotate");
+    REQUIRE(builder.ok);
+    REQUIRE(player.input.AddContext(rocks::Move(builder.bundle), 0));
+    REQUIRE(gestures.Frame());
+    REQUIRE(gestures.Frame(
+        {InputEvent::TouchBegan(0, 0.0f, 0.0f), InputEvent::TouchBegan(1, 100.0f, 0.0f)}));
+    CHECK(player.Is(Walk, StartedTriggered) && player.Is(Jump, StartedTriggered));
+    CHECK(gestures.Value(Walk) == 1.0 && gestures.Value(Jump) == 1.0);
+    REQUIRE(gestures.Frame({InputEvent::TouchMoved(1, 200.0f, 0.0f)}));
+    CHECK(player.Is(Walk, Triggered) && player.Is(Jump, Triggered));
+    CHECK(gestures.Value(Walk) == 4.0);
+    REQUIRE(gestures.Frame({InputEvent::TouchEnded(1, 200.0f, 0.0f)}));
+    CHECK(player.Is(Walk, Completed) && player.Is(Jump, Completed));
+    CHECK(gestures.Value(Walk) == 0.0);
+    REQUIRE(gestures.Frame());
+    CHECK(player.Is(Walk, None) && player.Is(Jump, None));
+}
+
+// TouchInput 5.2절: Flick은 한 평가 작동하고 다음 평가에 끝난다. 정확히 오른쪽(0도)도 360으로 와서
+// 축 액션이 작동한다.
+TEST(PlayerActionEvaluate_GestureFlickTriggersOnce) {
+    SystemAllocator allocator;
+    GesturePlayer gestures(allocator);
+    Player& player = gestures.player;
+    Builder builder(allocator, 112);
+    builder.Action(Walk, InputValueType::Axis1D);
+    builder.Bind(Walk, "Gesture_Flick");
+    builder.Action(Jump);
+    builder.Bind(Jump, "Gesture_Flick");
+    REQUIRE(builder.ok);
+    REQUIRE(player.input.AddContext(rocks::Move(builder.bundle), 0));
+    REQUIRE(gestures.Frame());
+    REQUIRE(gestures.Frame({InputEvent::TouchBegan(0, 0.0f, 0.0f)}));
+    REQUIRE(gestures.Frame({InputEvent::TouchMoved(0, 150.0f, 0.0f)}));
+    CHECK(player.Is(Walk, None) && player.Is(Jump, None));
+    REQUIRE(gestures.Frame({InputEvent::TouchEnded(0, 150.0f, 0.0f)}));
+    CHECK(player.Is(Walk, StartedTriggered) && player.Is(Jump, StartedTriggered));
+    CHECK(gestures.Value(Walk) == 360.0 && gestures.Value(Jump) == 1.0);
+    REQUIRE(gestures.Frame());
+    CHECK(player.Is(Walk, Completed) && player.Is(Jump, Completed));
+    REQUIRE(gestures.Frame());
+    CHECK(player.Is(Walk, None) && player.Is(Jump, None));
+}
+
+// TouchInput 5.2절: 인식기가 없으면 제스처 키는 작동하지 않고, 진행 중에 없어지면 액션이 끝난다.
+TEST(PlayerActionEvaluate_GestureNeedsRecognizer) {
+    SystemAllocator allocator;
+    GesturePlayer gestures(allocator);
+    Player& player = gestures.player;
+    Builder builder(allocator, 113);
+    builder.Action(Walk, InputValueType::Axis1D);
+    builder.Bind(Walk, "Gesture_Pinch");
+    REQUIRE(builder.ok);
+    REQUIRE(player.input.AddContext(rocks::Move(builder.bundle), 0));
+    player.context.gestures = nullptr;
+    REQUIRE(gestures.Frame());
+    REQUIRE(gestures.Frame(
+        {InputEvent::TouchBegan(0, 0.0f, 0.0f), InputEvent::TouchBegan(1, 100.0f, 0.0f)}));
+    CHECK(player.Is(Walk, None));
+    player.context.gestures = &gestures.recognizer;
+    REQUIRE(gestures.Frame());
+    CHECK(player.Is(Walk, StartedTriggered));
+    player.context.gestures = nullptr;
+    REQUIRE(gestures.Frame());
+    CHECK(player.Is(Walk, Completed));
+}
+
+// TouchInput 5.2절·4.2절 6: 진행 중인 Pinch에 새 Boolean 바인딩이 붙으면 손가락을 뗄 때까지
+// 무시한다(축 바인딩은 바로 작동한다). 즉시 다시 만들기도 같다.
+TEST(PlayerActionEvaluate_NewContextIgnoresHeldGesture) {
+    SystemAllocator allocator;
+    GesturePlayer gestures(allocator);
+    Player& player = gestures.player;
+    REQUIRE(gestures.Frame(
+        {InputEvent::TouchBegan(0, 0.0f, 0.0f), InputEvent::TouchBegan(1, 100.0f, 0.0f)}));
+    Builder builder(allocator, 114);
+    builder.Action(Jump);
+    builder.Bind(Jump, "Gesture_Pinch");
+    builder.Action(Walk, InputValueType::Axis1D);
+    builder.Bind(Walk, "Gesture_Pinch");
+    REQUIRE(builder.ok);
+    REQUIRE(player.input.AddContext(rocks::Move(builder.bundle), 0));
+    REQUIRE(gestures.Frame());
+    CHECK(player.Is(Jump, None) && player.Is(Walk, StartedTriggered));
+    Builder second(allocator, 115);
+    second.Action(Fire);
+    second.Bind(Fire, "Gesture_Rotate");
+    REQUIRE(second.ok);
+    ContextOptions now;
+    now.forceImmediately = true;
+    REQUIRE(player.input.AddContext(rocks::Move(second.bundle), 1, now));
+    REQUIRE(gestures.Frame());
+    CHECK(player.Is(Jump, None) && player.Is(Fire, None) && player.Is(Walk, Triggered));
+    REQUIRE(gestures.Frame({InputEvent::TouchEnded(1, 100.0f, 0.0f)}));
+    CHECK(player.Is(Jump, None) && player.Is(Fire, None) && player.Is(Walk, Completed));
+    REQUIRE(gestures.Frame({InputEvent::TouchBegan(1, 100.0f, 0.0f)}));
+    CHECK(player.Is(Jump, StartedTriggered) && player.Is(Fire, StartedTriggered) &&
+          player.Is(Walk, StartedTriggered));
+}
+
+// TouchInput 5.2절: Flick은 눌려 있는 기간이 없어, 다시 만드는 평가에 온 것도 작동한다.
+TEST(PlayerActionEvaluate_NewContextTakesFlick) {
+    SystemAllocator allocator;
+    GesturePlayer gestures(allocator);
+    Player& player = gestures.player;
+    REQUIRE(gestures.Frame({InputEvent::TouchBegan(0, 0.0f, 0.0f)}));
+    REQUIRE(gestures.Frame({InputEvent::TouchMoved(0, 150.0f, 0.0f)}));
+    Builder builder(allocator, 116);
+    builder.Action(Jump);
+    builder.Bind(Jump, "Gesture_Flick");
+    REQUIRE(builder.ok);
+    REQUIRE(player.input.AddContext(rocks::Move(builder.bundle), 0));
+    REQUIRE(gestures.Frame({InputEvent::TouchEnded(0, 150.0f, 0.0f)}));
+    CHECK(player.Is(Jump, StartedTriggered));
+    REQUIRE(gestures.Frame());
+    CHECK(player.Is(Jump, Completed));
+}
+
+// 4.3절 4: 일시정지 중에는 triggerWhenPaused인 제스처 액션만 작동한다.
+TEST(PlayerActionEvaluate_GestureWhilePaused) {
+    SystemAllocator allocator;
+    GesturePlayer gestures(allocator);
+    Player& player = gestures.player;
+    Builder builder(allocator, 117);
+    builder.Action(Jump).settings.triggerWhenPaused = true;
+    builder.Bind(Jump, "Gesture_Pinch");
+    builder.Action(Fire);
+    builder.Bind(Fire, "Gesture_Pinch");
+    REQUIRE(builder.ok);
+    REQUIRE(player.input.AddContext(rocks::Move(builder.bundle), 0));
+    REQUIRE(gestures.Frame());
+    player.context.paused = true;
+    REQUIRE(gestures.Frame(
+        {InputEvent::TouchBegan(0, 0.0f, 0.0f), InputEvent::TouchBegan(1, 100.0f, 0.0f)}));
+    CHECK(player.Is(Jump, StartedTriggered) && player.Is(Fire, None));
+    player.context.paused = false;
+    REQUIRE(gestures.Frame());
+    CHECK(player.Is(Jump, Triggered) && player.Is(Fire, StartedTriggered));
+}
+
+// TouchInput 5.2절: 플레이어마다 인식기가 따로다. 한쪽의 제스처가 다른 쪽 액션을 움직이지 않는다.
+TEST(PlayerActionEvaluate_GesturesArePerPlayer) {
+    SystemAllocator allocator;
+    GesturePlayer players[] = {GesturePlayer(allocator), GesturePlayer(allocator)};
+    for (GesturePlayer& gestures : players) {
+        Builder builder(allocator, 118);
+        builder.Action(Walk, InputValueType::Axis1D);
+        builder.Bind(Walk, "Gesture_Pinch");
+        REQUIRE(builder.ok);
+        REQUIRE(gestures.player.input.AddContext(rocks::Move(builder.bundle), 0));
+        REQUIRE(gestures.Frame());
+    }
+
+    REQUIRE(players[0].Frame(
+        {InputEvent::TouchBegan(0, 0.0f, 0.0f), InputEvent::TouchBegan(1, 100.0f, 0.0f)}));
+    REQUIRE(players[1].Frame());
+    CHECK(players[0].player.Is(Walk, StartedTriggered) && players[1].player.Is(Walk, None));
+    REQUIRE(players[0].Frame({InputEvent::TouchMoved(1, 200.0f, 0.0f)}));
+    REQUIRE(players[1].Frame(
+        {InputEvent::TouchBegan(0, 0.0f, 0.0f), InputEvent::TouchBegan(1, 100.0f, 0.0f)}));
+    CHECK(players[0].Value(Walk) == 4.0 && players[1].Value(Walk) == 1.0);
 }
 
 // 4.3절 1: 예약된 다시 만들기가 실패하면 이전 목록으로 평가하고 OutOfMemory를 돌려준다.
