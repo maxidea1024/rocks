@@ -132,7 +132,7 @@ public:
     }
 
     void SetInitialLooping(bool looping) noexcept {
-        StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialLooping, looping);
+        StoreOnly(&SkeletalMeshComponent::AssignInitialLooping, looping);
     }
 
     bool InitialPlaying() const noexcept {
@@ -140,7 +140,7 @@ public:
     }
 
     void SetInitialPlaying(bool playing) noexcept {
-        StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialPlaying, playing);
+        StoreOnly(&SkeletalMeshComponent::AssignInitialPlaying, playing);
     }
 
     // 시작 위치(초)다. 오류: 비유한(길이로 자르기는 재생 시작 때 — UE ValidatePosition).
@@ -339,7 +339,7 @@ public:
     }
 
     void SetAllowClothActors(bool allow) noexcept {
-        StoreOnly(clothRecreateWaits_, &SkeletalMeshComponent::AssignAllowClothActors, allow);
+        StoreOnly(&SkeletalMeshComponent::AssignAllowClothActors, allow);
     }
 
     // 천 진행을 끈다(UE bDisableClothSimulation — 천 항목은 돌지만 진행하지 않는다).
@@ -1859,13 +1859,11 @@ private:
     // 단일 노드를 끝내고 저장 값으로 다시 시작한다. Ended 처리기가 모드를 바꿨으면 끝난 채로 둔다.
     void RestartSingleNode() noexcept;
 
-    // 저장 값만 쓴다. Apply가 세우는 표지는 쓰기 전으로 되돌린다.
+    // 저장 값만 쓴다. 효과를 쥐고 쓰므로 Apply가 다시 맞출 표지를 세우지 않는다.
     template <typename Param, typename Value>
-    void StoreOnly(bool& waits, Result<void> (SkeletalMeshComponent::*assign)(Param) noexcept,
+    void StoreOnly(Result<void> (SkeletalMeshComponent::*assign)(Param) noexcept,
                    const Value& value) noexcept {
-        const bool before = waits;
         ChangeFieldNow(EditEffect::Rebuild, assign, value);
-        waits = before;
     }
 
     // currentClip = animationToPlay로 잡고 클립을 요청한다.

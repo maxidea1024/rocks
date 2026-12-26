@@ -113,11 +113,9 @@ Result<void> StateTreeComponent::WriteStateTree(const StateTreeSoftReference& re
     const bool pending = treeEdited_;
     treeEdited_ = false;
     writingTree_ = true;
-    const bool held = HoldEditEffect(EditEffect::Rebuild);
+    HoldEditEffect(EditEffect::Rebuild);
     Result<void> assigned = AssignStateTree(reference);
-    if (!held) {
-        ReleaseEditEffect(EditEffect::Rebuild);
-    }
+    ReleaseEditEffect(EditEffect::Rebuild);
 
     writingTree_ = false;
     if (!assigned) {
@@ -210,11 +208,9 @@ Result<void> StateTreeComponent::ReplaceOverrides(
     }
 
     overridesEdited_ = false;
-    const bool held = HoldEditEffect(EditEffect::Rebuild);
+    HoldEditEffect(EditEffect::Rebuild);
     Result<void> assigned = AssignLinkedStateTreeOverrides(overrides);
-    if (!held) {
-        ReleaseEditEffect(EditEffect::Rebuild);
-    }
+    ReleaseEditEffect(EditEffect::Rebuild);
 
     if (!assigned) {
         if (!overridesEdited_) {

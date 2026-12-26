@@ -54,11 +54,9 @@ Result<void> SmartObjectComponent::SetDefinitionAsset(
     // Apply가 definitionEdited_를 켰으면 값은 바뀌었다. 다시 로드는 미루지 않고 여기서 한다.
     const bool pending = definitionEdited_;
     definitionEdited_ = false;
-    const bool held = HoldEditEffect(EditEffect::Rebuild);
+    HoldEditEffect(EditEffect::Rebuild);
     auto assigned = AssignDefinitionAsset(asset);
-    if (!held) {
-        ReleaseEditEffect(EditEffect::Rebuild);
-    }
+    ReleaseEditEffect(EditEffect::Rebuild);
 
     if (!assigned) {
         if (!definitionEdited_) {
@@ -80,11 +78,9 @@ Result<void> SmartObjectComponent::SetDefinitionParameters(
     }
 
     parametersAssigned_ = false;
-    const bool held = HoldEditEffect(EditEffect::Rebuild);
+    HoldEditEffect(EditEffect::Rebuild);
     auto assigned = AssignDefinitionParameters(parameters);
-    if (!held) {
-        ReleaseEditEffect(EditEffect::Rebuild);
-    }
+    ReleaseEditEffect(EditEffect::Rebuild);
 
     if (!assigned) {
         if (!parametersAssigned_) {

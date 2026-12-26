@@ -104,17 +104,14 @@ Result<void> Actor::SetEnabled(bool enabled) noexcept {
     // WorldEditing.ko.md 3.1절 2·3항).
     // setter가 대입 뒤 통지에서 실패해도(Busy) 값이 쓰였으면 전환을 하고 그 오류를 돌려준다. 쓰이지
     // 않았으면 편집이 미뤄 둔 전환을 지우지 않는다.
-    const bool held = HoldEditEffect(EditEffect::Enabled);
+    HoldEditEffect(EditEffect::Enabled);
     auto assigned = AssignEnabled(enabled);
     if (!assigned && enabled_ != enabled) {
-        if (!held) {
-            ReleaseEditEffect(EditEffect::Enabled);
-        }
-
+        ReleaseEditEffect(EditEffect::Enabled);
         return assigned;
     }
 
-    ReleaseEditEffect(EditEffect::Enabled);
+    TakeEditEffect(EditEffect::Enabled);
     if (world_ == nullptr) {
         return assigned;
     }
@@ -128,6 +125,11 @@ Result<void> Actor::SetEnabled(bool enabled) noexcept {
 }
 
 void Actor::DeferEditEffect(EditEffect effect) noexcept {
+    if ((heldEditEffects_ & EditEffectBit(effect)) != 0) {
+        ReleaseEditEffect(effect);
+        return;
+    }
+
     if (world_ == nullptr || (pendingEditEffects_ & EditEffectBit(effect)) != 0) {
         return;
     }
@@ -245,17 +247,14 @@ Result<void> Actor::SetActorHiddenInGame(bool hidden) noexcept {
         return Result<void>::Success();
     }
 
-    const bool held = HoldEditEffect(EditEffect::Visibility);
+    HoldEditEffect(EditEffect::Visibility);
     auto assigned = AssignHidden(hidden);
     if (hidden_ != hidden) {
-        if (!held) {
-            ReleaseEditEffect(EditEffect::Visibility);
-        }
-
+        ReleaseEditEffect(EditEffect::Visibility);
         return assigned;
     }
 
-    ReleaseEditEffect(EditEffect::Visibility);
+    TakeEditEffect(EditEffect::Visibility);
     if (world_ != nullptr) {
         world_->ApplyActorVisibility(Handle());
     }
@@ -282,17 +281,14 @@ Result<void> Actor::SetActorEnableCollision(bool enable) noexcept {
         return Result<void>::Success();
     }
 
-    const bool held = HoldEditEffect(EditEffect::ActorCollision);
+    HoldEditEffect(EditEffect::ActorCollision);
     auto assigned = AssignActorEnableCollision(enable);
     if (actorEnableCollision_ != enable) {
-        if (!held) {
-            ReleaseEditEffect(EditEffect::ActorCollision);
-        }
-
+        ReleaseEditEffect(EditEffect::ActorCollision);
         return assigned;
     }
 
-    ReleaseEditEffect(EditEffect::ActorCollision);
+    TakeEditEffect(EditEffect::ActorCollision);
     if (world_ != nullptr) {
         world_->ApplyActorCollision(Handle());
     }
