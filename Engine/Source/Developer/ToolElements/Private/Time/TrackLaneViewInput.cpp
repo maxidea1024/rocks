@@ -3,6 +3,8 @@
 #include "TimeNavigation.h"
 #include "TimePixels.h"
 #include "TrackItemDrag.h"
+#include "TrackLaneMetrics.h"
+#include "TrackSnap.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
@@ -13,6 +15,8 @@
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
+
+#include <Base/InitializerList.h>
 
 namespace rocks::ui {
 
@@ -25,6 +29,11 @@ constexpr float KeyHitMargin = 2;
 constexpr float GripFraction = 0.25f;
 // 프레임이 없을 때 한 칸 옮기기가 보이는 폭에서 차지하는 비율이다.
 constexpr double NudgeFraction = 0.01;
+constexpr uint8 DoubleClickCount = 2;
+
+constexpr bool IsBarEnd(TrackItemPart part) noexcept {
+    return part == TrackItemPart::Start || part == TrackItemPart::End;
+}
 
 constexpr TextLiteral MoveItemsText =
     Loc("ToolElements.TrackLanes.MoveItems", "Move Items", {.note = "Undo entry of a timeline."});
@@ -71,6 +80,35 @@ void TrackLaneView::SetOnSelectionChanged(ChangedHandler&& handler) noexcept {
 
 void TrackLaneView::SetOnRightClick(ClickHandler&& handler) noexcept {
     onRightClick_ = Move(handler);
+}
+
+void TrackLaneView::SetOnDoubleClick(ClickHandler&& handler) noexcept {
+    onDoubleClick_ = Move(handler);
+}
+
+void TrackLaneView::SetOnDragged(DragHandler&& handler) noexcept {
+    onDragged_ = Move(handler);
+}
+
+void TrackLaneView::SetInsertMark(usize lane, double time) noexcept {
+    if (!math::IsFinite(time) ||
+        (insertMark_ && insertMark_->lane == lane && insertMark_->time == time)) {
+        return;
+    }
+
+    insertMark_ = InsertMark{lane, time};
+    InvalidatePaint();
+}
+
+void TrackLaneView::ClearInsertMark() noexcept {
+    if (insertMark_) {
+        insertMark_.Reset();
+        InvalidatePaint();
+    }
+}
+
+const Optional<double>& TrackLaneView::SnapLine() const noexcept {
+    return snapLine_;
 }
 
 void TrackLaneView::SelectionChanged() noexcept {
@@ -155,6 +193,7 @@ Result<void> TrackLaneView::DeleteSelected() noexcept {
             (void)removed.TryPushBack(id);
         }
     });
+    source_->KeepRequired(removed);
     if (removed.IsEmpty()) {
         return Result<void>::Success();
     }
@@ -176,7 +215,7 @@ Result<void> TrackLaneView::NudgeSelected(int32 steps) noexcept {
         return Result<void>::Success();
     }
 
-    if (auto begun = drag_->Begin(*source_, selection_, TrackItemPart::Body);
+    if (auto begun = drag_->Begin(*source_, selection_, TrackItemId::None, TrackItemPart::Body);
         !begun || drag_->IsEmpty()) {
         return begun;
     }
@@ -185,7 +224,8 @@ Result<void> TrackLaneView::NudgeSelected(int32 steps) noexcept {
     const double step =
         format.rate ? format.ShortestStep() : scale_->Range().Size() * NudgeFraction;
     BeginEdit(NudgeItemsText);
-    auto moved = drag_->Move(*scale_, step * static_cast<double>(steps), EditChange::Interactive);
+    auto moved = drag_->Move(*scale_, {.seconds = step * static_cast<double>(steps)},
+                             EditChange::Interactive);
     if (!moved) {
         // 처음 오류를 돌려준다. 되돌리지 못한 것은 기록에 남는다.
         EndDrag(false);
@@ -212,6 +252,62 @@ TrackHit TrackLaneView::HitTest(Vec2 position) const noexcept {
     return local ? HitTestLocal(*local) : TrackHit{};
 }
 
+Optional<usize> TrackLaneView::FindLane(Vec2 position) const noexcept {
+    const Vec2 size = GetGeometry().size;
+    const Optional<Vec2> local = LocalPoint(*this, position);
+    if (!local || local->x < 0 || local->y < 0 || local->x >= size.x || local->y >= size.y) {
+        return {};
+    }
+
+    const usize lane = FirstLaneBelow(scroll_ + static_cast<double>(local->y));
+    return lane + 1 < laneTops_.Size() ? Optional<usize>(lane) : Optional<usize>();
+}
+
+Optional<double> TrackLaneView::FindTime(Vec2 position) const noexcept {
+    const Vec2 size = GetGeometry().size;
+    const Optional<Vec2> local = LocalPoint(*this, position);
+    if (!scale_ || !local || local->x < 0 || local->y < 0 || local->x >= size.x ||
+        local->y >= size.y) {
+        return {};
+    }
+
+    return TimePixels(*scale_, size.x).TimeAt(local->x);
+}
+
+usize TrackLaneView::NearestLane(float y) const noexcept {
+    const usize lane = FirstLaneBelow(scroll_ + static_cast<double>(y));
+    const usize count = laneTops_.IsEmpty() ? 0 : laneTops_.Size() - 1;
+    return lane < count ? lane : (count > 0 ? count - 1 : 0);
+}
+
+Optional<Box2<float>> TrackLaneView::NameBox(TrackItemId id) const noexcept {
+    for (const ShownLane& lane : lanes_) {
+        for (const ShownItem& shown : lane.items) {
+            if (shown.item.id == id && shown.label >= 0) {
+                return shown.item.kind == TrackItemKind::Key ? KeyNameBoxOf(lane, shown)
+                                                             : BoxOf(lane, shown);
+            }
+        }
+    }
+
+    return {};
+}
+
+TrackItemPart TrackLaneView::BarPartAt(const ShownLane& lane, const ShownItem& shown,
+                                       float x) const noexcept {
+    const Box2<float> box = BoxOf(lane, shown);
+    const float grip = math::Min(TrackBarGripWidth, (box.max.x - box.min.x) * GripFraction);
+    const TrackItemPart part = x >= box.max.x - grip   ? TrackItemPart::End
+                               : x <= box.min.x + grip ? TrackItemPart::Start
+                                                       : TrackItemPart::Body;
+    // 자를 수 없는 막대에는 손잡이가 없다.
+    const TrackItemId id = shown.item.id;
+    return part == TrackItemPart::Body || lane.style.readOnly || shown.item.readOnly ||
+                   source_ == nullptr || !source_->CanMove(id, id, part)
+               ? TrackItemPart::Body
+               : part;
+}
+
 TrackHit TrackLaneView::HitTestLocal(Vec2 local) const noexcept {
     const Vec2 size = GetGeometry().size;
     if (!scale_ || local.x < 0 || local.y < 0 || local.x >= size.x || local.y >= size.y) {
@@ -223,40 +319,63 @@ TrackHit TrackLaneView::HitTestLocal(Vec2 local) const noexcept {
             continue;
         }
 
-        // 가장 가까운 키, 다음은 위에 그린(뒤의) 막대다.
-        TrackHit bar;
+        // 표시, 가장 가까운 키, 키의 이름, 막대의 차례다. 겹치면 위에 그린(뒤의) 것이다.
+        TrackHit marker;
         TrackHit key;
+        TrackHit name;
+        TrackHit bar;
         float nearest = icons::CurveKeySize.x * 0.5f + KeyHitMargin;
+        // 단이 하나면 줄의 위아래 어디나 잡힌다.
+        const float reach = lane.style.tiers > 1 ? (lane.height - LaneSeparator) /
+                                                       static_cast<float>(lane.style.tiers) * 0.5f
+                                                 : lane.height;
         for (const ShownItem& shown : lane.items) {
-            const Box2<float> box = BoxOf(lane, shown.item);
-            if (shown.item.kind == TrackItemKind::Key) {
+            const TrackItemId id = shown.item.id;
+            const Box2<float> box = BoxOf(lane, shown);
+            if (math::Abs((box.min.y + box.max.y) * 0.5f - local.y) > reach) {
+                continue;
+            }
+
+            const bool isOnIcon = shown.showsIcon && IconBoxOf(lane, shown).Contains(local);
+            const TrackItemPart body = isOnIcon ? TrackItemPart::Icon : TrackItemPart::Body;
+            const bool isInside = local.x >= box.min.x && local.x <= box.max.x;
+            switch (shown.item.kind) {
+            case TrackItemKind::Key: {
                 const float distance = math::Abs((box.min.x + box.max.x) * 0.5f - local.x);
                 if (distance <= nearest) {
                     nearest = distance;
-                    key = {shown.item.id, TrackItemPart::Body};
+                    key = {id, TrackItemPart::Body};
                 }
 
-                continue;
-            }
+                const Box2<float> named = KeyNameBoxOf(lane, shown);
+                if (named.max.x > named.min.x && local.x >= named.min.x && local.x <= named.max.x) {
+                    name = {id, body};
+                }
 
-            if (local.x < box.min.x || local.x > box.max.x) {
-                continue;
+                break;
             }
+            case TrackItemKind::Marker:
+                if (isInside) {
+                    marker = {id, body};
+                }
 
-            bar = {shown.item.id, TrackItemPart::Body};
-            const float grip = math::Min(TrackBarGripWidth, (box.max.x - box.min.x) * GripFraction);
-            if (lane.readOnly || shown.item.readOnly) {
-                continue;
-            }
+                break;
+            case TrackItemKind::Bar:
+                if (isInside) {
+                    bar = {id, isOnIcon ? body : BarPartAt(lane, shown, local.x)};
+                }
 
-            if (local.x >= box.max.x - grip) {
-                bar.part = TrackItemPart::End;
-            } else if (local.x <= box.min.x + grip) {
-                bar.part = TrackItemPart::Start;
+                break;
             }
         }
 
-        return key.id != TrackItemId::None ? key : bar;
+        for (const TrackHit& hit : {marker, key, name}) {
+            if (hit.id != TrackItemId::None) {
+                return hit;
+            }
+        }
+
+        return bar;
     }
 
     return {};
@@ -267,7 +386,9 @@ void TrackLaneView::SetHovered(const TrackHit& hit) noexcept {
         return;
     }
 
-    const bool changed = hit.id != hovered_.id;
+    // 아이콘은 툴팁이 다르다.
+    const bool changed = hit.id != hovered_.id || (hit.part == TrackItemPart::Icon) !=
+                                                      (hovered_.part == TrackItemPart::Icon);
     hovered_ = hit;
     if (!changed) {
         return;
@@ -354,16 +475,32 @@ PointerReply TrackLaneView::OnPress(const PointerEvent& event, Vec2 local) noexc
 
     Sync();
     const TrackHit hit = HitTestLocal(local);
+    const double time = TimePixels(*scale_, GetGeometry().size.x).TimeAt(local.x);
     switch (event.button) {
     case input::MouseButton::Left: {
+        const SelectMode mode = SelectModeOf(ModifiersOf(*this, event.userId));
+        if (event.clickCount == DoubleClickCount && mode == SelectMode::Replace &&
+            onDoubleClick_.IsBound()) {
+            if (hit.id == TrackItemId::None) {
+                ClearSelection();
+            } else {
+                SelectOrWarn(hit.id, mode);
+            }
+
+            // 처리기가 창을 열 수 있으므로 누름을 쥐지 않는다.
+            (void)onDoubleClick_.ExecuteIfBound(event, time, hit);
+            return {.handled = true};
+        }
+
         if (hit.id == TrackItemId::None) {
             gesture_ = Gesture::PressEmpty;
             break;
         }
 
         gesture_ = Gesture::PressItem;
-        pressPart_ = hit.part;
-        const SelectMode mode = SelectModeOf(ModifiersOf(*this, event.userId));
+        pressItem_ = hit.id;
+        pressPart_ = hit.part == TrackItemPart::Icon ? TrackItemPart::Body : hit.part;
+        pressLane_ = NearestLane(local.y);
         // 이미 고른 항목을 그냥 누르면 선택을 그대로 두고 함께 끈다.
         if (mode != SelectMode::Replace || !selection_.Contains(hit.id)) {
             SelectOrWarn(hit.id, mode);
@@ -382,7 +519,7 @@ PointerReply TrackLaneView::OnPress(const PointerEvent& event, Vec2 local) noexc
     button_ = event.button;
     pressAt_ = local;
     dragAt_ = local;
-    pressTime_ = TimePixels(*scale_, GetGeometry().size.x).TimeAt(local.x);
+    pressTime_ = time;
     SetHovered({});
     return {.handled = true, .capture = true};
 }
@@ -416,7 +553,7 @@ PointerReply TrackLaneView::OnMove(const PointerEvent& event, Vec2 local) noexce
     }
 
     if (gesture_ == Gesture::Move) {
-        UpdateDrag();
+        UpdateDrag(event);
     } else if (gesture_ == Gesture::Marquee) {
         InvalidatePaint();
     }
@@ -429,7 +566,7 @@ bool TrackLaneView::BeginDrag(TrackItemPart part) noexcept {
         return false;
     }
 
-    if (auto begun = drag_->Begin(*source_, selection_, part); !begun) {
+    if (auto begun = drag_->Begin(*source_, selection_, pressItem_, part); !begun) {
         Log::Warning(LogTrackInput, "The selected timeline items could not be dragged: {Error}",
                      ErrorCodeName(begun.Error()));
         return false;
@@ -439,18 +576,67 @@ bool TrackLaneView::BeginDrag(TrackItemPart part) noexcept {
         return false;
     }
 
+    if (auto read = ReadSnapTimes(); !read) {
+        Log::Warning(LogTrackInput, "The snap times of the timeline could not be read: {Error}",
+                     ErrorCodeName(read.Error()));
+        drag_->Clear();
+        snapTimes_.Clear();
+        return false;
+    }
+
     BeginEdit(part == TrackItemPart::Body ? Text(MoveItemsText) : Text(TrimItemsText));
     return true;
 }
 
-void TrackLaneView::UpdateDrag() noexcept {
-    const double seconds = TimePixels(*scale_, GetGeometry().size.x).TimeAt(dragAt_.x) - pressTime_;
-    if (auto moved = drag_->Move(*scale_, seconds, EditChange::Interactive); !moved) {
-        Log::Warning(LogTrackInput, "The dragged timeline items could not be moved: {Error}",
-                     ErrorCodeName(moved.Error()));
+Result<void> TrackLaneView::ReadSnapTimes() noexcept {
+    snapTimes_.Clear();
+    if (auto read = source_->ReadSnapTimes(snapTimes_); !read) {
+        return read;
     }
 
+    // 함께 옮기는 항목의 처음 자리에 붙으면 제자리에서 떨어지지 않는다.
+    usize kept = 0;
+    for (usize i = 0; i < snapTimes_.Size(); ++i) {
+        if (!drag_->Contains(snapTimes_[i].id)) {
+            snapTimes_[kept++] = snapTimes_[i];
+        }
+    }
+
+    return snapTimes_.TryResize(kept);
+}
+
+void TrackLaneView::UpdateDrag(const PointerEvent& event) noexcept {
+    const TimePixels pixels(*scale_, GetGeometry().size.x);
+    TrackDragStep step{.seconds = pixels.TimeAt(dragAt_.x) - pressTime_};
+    snapLine_.Reset();
+    if (const TrackItemPlace* start = drag_->StartOf(pressItem_); start != nullptr) {
+        const Optional<TrackSnap> snap =
+            FindTrackSnap(snapTimes_.View(), *start, pressPart_, step.seconds,
+                          static_cast<double>(TrackSnapDistance) / pixels.PerSecond(), *scale_);
+        if (snap) {
+            step.seconds = snap->seconds;
+            step.isExact = true;
+            snapLine_ = snap->time;
+        }
+    }
+
+    step.lanes = static_cast<int64>(NearestLane(dragAt_.y)) - static_cast<int64>(pressLane_);
+    auto moved = drag_->Move(*scale_, step, EditChange::Interactive);
     Sync();
+    InvalidatePaint();
+    if (!moved) {
+        Log::Warning(LogTrackInput, "The dragged timeline items could not be moved: {Error}",
+                     ErrorCodeName(moved.Error()));
+        return;
+    }
+
+    // 소스가 자른 뒤의 시간을 알린다.
+    TrackItem item;
+    if (onDragged_.IsBound() && source_->FindItem(pressItem_, item)) {
+        (void)onDragged_.ExecuteIfBound(event,
+                                        pressPart_ == TrackItemPart::End ? item.end : item.start,
+                                        TrackHit{pressItem_, pressPart_});
+    }
 }
 
 Result<void> TrackLaneView::FinishDrag(bool apply) noexcept {
@@ -467,6 +653,8 @@ Result<void> TrackLaneView::FinishDrag(bool apply) noexcept {
     }
 
     drag_->Clear();
+    snapTimes_.Clear();
+    snapLine_.Reset();
     EndEdit(applied);
     Sync();
     return ended;
@@ -489,8 +677,8 @@ void TrackLaneView::FinishMarquee(SelectMode mode) noexcept {
     Result<void> changed = Result<void>::Success();
     for (const ShownLane& lane : lanes_) {
         for (const ShownItem& shown : lane.items) {
-            Box2<float> box = BoxOf(lane, shown.item);
-            // 막대는 닿기만 하면, 키는 가운데가 들어오면 고른다.
+            Box2<float> box = BoxOf(lane, shown);
+            // 막대와 표시는 닿기만 하면, 키는 가운데가 들어오면 고른다.
             if (shown.item.kind == TrackItemKind::Key) {
                 const Vec2 center = (box.min + box.max) * 0.5f;
                 box = {center, center};
@@ -529,9 +717,13 @@ PointerReply TrackLaneView::OnRelease(const PointerEvent& event, Vec2 local) noe
     dragAt_ = local;
     switch (ended) {
     case Gesture::Move:
-        UpdateDrag();
-        gesture_ = Gesture::None;
-        EndDrag(true);
+        UpdateDrag(event);
+        // 끌기를 듣는 쪽이 소스를 바꿔 이미 끝냈을 수 있다.
+        if (gesture_ == Gesture::Move) {
+            gesture_ = Gesture::None;
+            EndDrag(true);
+        }
+
         break;
     case Gesture::Marquee:
         gesture_ = Gesture::None;
@@ -600,8 +792,8 @@ input::MouseCursor TrackLaneView::QueryMouseCursor(Vec2 position) const noexcept
                                    ? pressPart_
                                : gesture_ == Gesture::None ? HitTest(position).part
                                                            : TrackItemPart::Body;
-    return part != TrackItemPart::Body ? input::MouseCursor::ResizeHorizontal
-                                       : Element::QueryMouseCursor(position);
+    return IsBarEnd(part) ? input::MouseCursor::ResizeHorizontal
+                          : Element::QueryMouseCursor(position);
 }
 
 bool TrackLaneView::SupportsKeyboardFocus() const noexcept {
