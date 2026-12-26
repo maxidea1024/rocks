@@ -141,7 +141,8 @@ struct RendererMaterialContext {
     void* user = nullptr;
     // 묶음 완결 판정이다(RS0b3은 Project 셰이더 집합의 MaterialBundlePasses). null이면
     // Incomplete다. vertexInput은 그 정점 입력의 pass를 본다(StaticMesh는 meshReady, Terrain은
-    // terrainReady). 둘 가운데 하나라도 완결이거나 polyteShaders가 참이면 머티리얼은 그릴 수 있다.
+    // terrainReady). 둘 가운데 하나라도 완결이거나, polyteShaders나 targetDrawShaders가 참이면
+    // 머티리얼은 그릴 수 있다.
     MaterialBundleState (*bundleState)(void* user, uint64 bundleId,
                                        shader::VertexInputTypeId vertexInput,
                                        const material::MaterialShaderTraitsFixed& traits) = nullptr;
@@ -153,6 +154,11 @@ struct RendererMaterialContext {
     // 있다고 본다.
     bool (*polyteShaders)(void* user, uint64 bundleId,
                           const material::MaterialShaderTraitsFixed& traits) = nullptr;
+    // 묶음에 render target에 그릴 셰이더가 있는가다(Project 집합의
+    // MaterialHasRenderTargetDrawPasses, Docs/Design/RenderTargetTexture 7.3절). null이면 없다고
+    // 본다.
+    bool (*targetDrawShaders)(void* user, uint64 bundleId,
+                              const material::MaterialShaderTraitsFixed& traits) = nullptr;
     // 텍스처 자원 상태다. null이면 Ready다.
     RenderResourceState (*textureState)(void* user, RenderTextureRef texture) = nullptr;
 };
@@ -214,6 +220,9 @@ struct RenderMaterial {
     // 묶음이 Terrain 정점 입력 pass를 모두 갖췄는가다(판정이 Draw·Wait일 때만 참일 수 있다). 표면이
     // 아닌 영역은 정점 입력이 없어 묶음이 완결이면 참이다.
     bool terrainReady = false;
+    // render target에 그릴 셰이더가 있는가다(판정이 Draw·Wait일 때만 참일 수 있다,
+    // Docs/Design/RenderTargetTexture 7.3절). UserInterface 머티리얼은 이것만 참이다.
+    bool quadReady = false;
     // artifact 텍스처 slot마다 지금 읽는 textures·sparseVolumeTextures 번호다
     // (MaterialTextureReference). 목록은 그대로 두고 파라미터가 가리키는 번호만 바꾼 갱신을
     // 알아본다.

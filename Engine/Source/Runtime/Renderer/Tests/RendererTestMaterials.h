@@ -258,7 +258,8 @@ struct TestMaterialContext {
                 return render::MaterialBundleState::Incomplete;
             }
 
-            if (bundleId != 0 && bundleId == self.polyteOnlyBundle) {
+            if (bundleId != 0 &&
+                (bundleId == self.polyteOnlyBundle || bundleId == self.targetDrawOnlyBundle)) {
                 return render::MaterialBundleState::Incomplete;
             }
 
@@ -272,7 +273,8 @@ struct TestMaterialContext {
         context.polyteShaders = [](void* user, uint64 bundleId,
                                    const material::MaterialShaderTraitsFixed&) noexcept {
             const TestMaterialContext& self = *static_cast<TestMaterialContext*>(user);
-            if (bundleId == 0 || bundleId == self.terrainOnlyBundle) {
+            if (bundleId == 0 || bundleId == self.terrainOnlyBundle ||
+                bundleId == self.targetDrawOnlyBundle) {
                 return false;
             }
 
@@ -280,6 +282,11 @@ struct TestMaterialContext {
                                     bundleId == self.completeBundle ||
                                     bundleId == self.polyteOnlyBundle;
             return self.polyteShaders && isComplete;
+        };
+        context.targetDrawShaders = [](void* user, uint64 bundleId,
+                                       const material::MaterialShaderTraitsFixed&) noexcept {
+            const TestMaterialContext& self = *static_cast<TestMaterialContext*>(user);
+            return bundleId != 0 && bundleId == self.targetDrawOnlyBundle;
         };
         context.textureState = [](void* user, render::RenderTextureRef) noexcept {
             return static_cast<TestMaterialContext*>(user)->texture;
@@ -299,6 +306,8 @@ struct TestMaterialContext {
     uint64 terrainOnlyBundle = 0;
     // Polyte 셰이더만 있는 묶음 id다(0이면 없음 — 지형의 Polyte 조합).
     uint64 polyteOnlyBundle = 0;
+    // render target에 그릴 셰이더만 있는 묶음 id다(0이면 없음).
+    uint64 targetDrawOnlyBundle = 0;
     // 묶음 불완전일 때 공급자 상태다(MaterialSystem 11.6절 MDS-3 세부 — 기본 Unknown).
     render::MaterialBundleProvision provision = render::MaterialBundleProvision::Unknown;
     render::RenderResourceState texture = render::RenderResourceState::Ready;

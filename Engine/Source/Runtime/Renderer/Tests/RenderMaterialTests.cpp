@@ -318,6 +318,62 @@ TEST(RenderMaterial_TerrainOnlyShaders) {
           StringView("NoMeshShaders"));
 }
 
+// render target에 그릴 셰이더만 가진 머티리얼은 그릴 수 있지만 메시 section은 엔진 기본 머티리얼로
+// 바꾼다(RenderTargetTexture 7.3절). UserInterface 머티리얼은 메시 셰이더를 묻지 않는다.
+TEST(RenderMaterial_TargetDrawOnlyShaders) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions fallbackOptions;
+    fallbackOptions.shaderSet = 0x5B;
+    renderer_test::TestMaterial fallback(bench.allocator, fallbackOptions);
+    REQUIRE(bench.AddMaterial(Material(0), fallback));
+    REQUIRE(bench.materials.SetEngineDefault(Material(0)));
+    renderer_test::TestMaterialOptions quadOptions;
+    quadOptions.shaderSet = 0x5C;
+    renderer_test::TestMaterial quad(bench.allocator, quadOptions);
+    REQUIRE(bench.AddMaterial(Material(1), quad));
+    renderer_test::TestMaterialOptions uiOptions;
+    uiOptions.shaderSet = 0x5D;
+    uiOptions.domain = MaterialDomain::UserInterface;
+    renderer_test::TestMaterial ui(bench.allocator, uiOptions);
+    REQUIRE(bench.AddMaterial(Material(2), ui));
+    renderer_test::TestMaterialOptions collectionOptions;
+    collectionOptions.shaderSet = 0x5C;
+    collectionOptions.usesCollection = true;
+    renderer_test::TestMaterial collection(bench.allocator, collectionOptions);
+    REQUIRE(bench.AddMaterial(Material(3), collection));
+    const render::RenderMaterial* const quadMaterial = bench.materials.Find(Material(1));
+    const render::RenderMaterial* const uiMaterial = bench.materials.Find(Material(2));
+    CHECK(quadMaterial->meshReady && !quadMaterial->quadReady);
+    // UI 셰이더가 없는 UserInterface 머티리얼은 불완전이다.
+    CHECK(uiMaterial->reason == RenderMaterialReason::Incomplete);
+    CHECK(!uiMaterial->meshReady && !uiMaterial->terrainReady && !uiMaterial->quadReady);
+
+    bench.context.targetDrawOnlyBundle = quadMaterial->bundleId;
+    REQUIRE(bench.context.targetDrawOnlyBundle != 0);
+    bench.materials.SetContext(&bench.context.context);
+    CHECK(quadMaterial->verdict == RenderMaterialVerdict::Draw && quadMaterial->quadReady);
+    CHECK(!quadMaterial->meshReady && !quadMaterial->terrainReady && !quadMaterial->polyteShaders);
+    // 컬렉션을 읽는 머티리얼은 셰이더가 있어도 그리지 않는다.
+    CHECK(bench.materials.Find(Material(3))->reason == RenderMaterialReason::Collections);
+    CHECK(!bench.materials.Find(Material(3))->quadReady);
+    const RenderMaterialId sections[] = {Material(1), Material(2)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)}};
+    REQUIRE(bench.Add(adds));
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::EngineDefault);
+    CHECK(bench.scene.SectionStates(0)[0].reason == RenderMaterialReason::NoMeshShaders);
+    CHECK(bench.scene.SectionStates(0)[1].choice == render::SectionMaterialChoice::EngineDefault);
+
+    bench.context.targetDrawOnlyBundle = uiMaterial->bundleId;
+    bench.materials.SetContext(&bench.context.context);
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(uiMaterial->verdict == RenderMaterialVerdict::Draw && uiMaterial->quadReady);
+    CHECK(!uiMaterial->meshReady && !uiMaterial->terrainReady);
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::Own);
+    CHECK(bench.scene.SectionStates(0)[1].choice == render::SectionMaterialChoice::EngineDefault);
+    CHECK(bench.scene.SectionStates(0)[1].reason == RenderMaterialReason::NotSurfaceDomain);
+}
+
 // Polyte 셰이더만 가진 머티리얼(지형의 Polyte 조합)은 RenderInstancePolyteOnly 행만 그린다. 보통
 // 행은 엔진 기본 머티리얼로 바꾼다. 플래그가 바뀌면 다시 고른다.
 TEST(RenderMaterial_PolyteOnlyShaders) {

@@ -56,7 +56,7 @@ RenderTargetScene& targets = world.GetSubsystem<RenderSceneSubsystem>()->RenderT
 ### 7.2 그리는 것
 
 - 받는 영역은 Surface와 UserInterface다. UE의 canvas는 영역을 가리지 않지만, 후처리와 decal 영역은 읽을 장면이 없어 뜻이 없다.
-- 사각형은 정점 넷이다. 로컬 위치는 대상의 픽셀 좌표 (px, py, 0)이고 월드 변환은 단위 행렬이라 월드 위치도 같다. UV는 왼쪽 위가 (0, 0), 오른쪽 아래가 (1, 1)이다. Surface는 모든 UV 채널이 같다. 정점 색은 흰색, 접선 공간은 X (1, 0, 0), Y (0, 1, 0), Z (0, 0, 1)이다(UE `FCanvasTileRendererItem`, 타일 메시).
+- 사각형은 대상을 꼭 덮는다. 로컬 위치는 대상의 픽셀 좌표 (px, py, 0)이고 월드 변환은 단위 행렬이라 월드 위치도 같다. UV는 왼쪽 위가 (0, 0), 오른쪽 아래가 (1, 1)이다. Surface는 모든 UV 채널이 같다. 정점 색은 흰색, 접선 공간은 X (1, 0, 0), Y (0, 1, 0), Z (0, 0, 1)이다(UE `FCanvasTileRendererItem`, 타일 메시).
 - UserInterface의 UV 채널은 UI와 같다: 0과 1은 UV, 2는 (1, 1), 3은 요소의 픽셀 크기(대상의 크기), 4는 로컬 UV, 5부터는 0이다. 글자 거리장처럼 그릴 것이 없는 UI 값은 UI의 빈 값이다.
 - view는 대상 크기만큼을 보는 직교 view다. 가로와 세로가 달라도 되므로 grass map의 정사각형 view와 따로 만든다. 카메라 벡터는 (0, 0, 1)로 접선 Z와 같고, 뒷면을 버리지 않으며 늘 앞면이다. Fresnel과 양면 머티리얼의 값이 여기서 정해진다.
 - 시간은 요청이 가진 값이다. 화면 위치 노드는 대상의 0..1이다. view를 따라가는 값(노출, 이전 프레임, 장면 색과 깊이)은 카드 view의 빈 값이다.
@@ -77,7 +77,7 @@ RenderTargetScene& targets = world.GetSubsystem<RenderSceneSubsystem>()->RenderT
 | Alpha Holdout | D·(1 − a) | Da·(1 − a) | 둘 다 Zero/InvSrcAlpha |
 
 - Additive의 `C·a`는 Surface만 pass 셰이더가 곱한다. UserInterface는 머티리얼 컴파일러가 이미 곱했다(`LowerSurface.cpp`).
-- Thin Translucent는 블렌드가 아니라 shading model이다. 엔진의 반투명 pass처럼 `C + D·T`(T는 색이 있는 투과)이고, 알파는 Translucent와 같다. 장치에 dual source 블렌드가 없으면 같은 pass처럼 회색 투과로 그린다.
+- Thin Translucent는 블렌드가 아니라 shading model이다. 엔진의 반투명 pass처럼 `C + D·T`(T는 색이 있는 투과)이고, 알파는 투과의 평균을 뺀 값 `t = 1 − mean(T)`로 `t + Da·(1 − t)`다. 상태는 색 One/Src1Color, 알파 One/InvSrcAlpha다. 장치에 dual source 블렌드가 없으면 같은 pass처럼 회색 투과로 그린다(색과 알파 모두 One/InvSrcAlpha). 빛이 없으므로 더하는 색은 Emissive뿐이다.
 - Colored Transmittance는 렌더러가 아직 받지 않는 블렌드다(MPQ-ColoredTransmittance). 머티리얼이 준비되지 않아 오류로 끝난다.
 
 UE는 알파를 뒤집어 담는다(불투명이 0). 장면 색의 관례가 canvas로 새어 나온 것이고, 그래서 UE에서는 결과를 UI나 PNG로 쓰려면 알파를 다시 뒤집는다. Rocks의 render target은 알파가 덮은 정도다. UE 프로젝트를 옮길 때 다른 점이므로 여기 적는다.
@@ -88,7 +88,7 @@ UE는 알파를 뒤집어 담는다(불투명이 0). 장면 색의 관례가 can
   - 행을 읽는 자리는 정점 단계와 픽셀 단계에 하나씩이다(`StaticMeshVertexInput.rsh`). 둘 다 바꾸고, 인스턴스 번호 버퍼를 읽는 `GetVertexInputInstanceIndex`와 UV 채널 수(`MeshDraw.texCoordCount`)도 지나친다.
   - 스플라인 메시처럼 `STATIC_MESH_INSTANCE_GROUP`은 0이고 `MATERIAL_SUPPLY_INSTANCE_GROUP`을 정의하지 않는다. 라이트맵(`STATIC_LIGHTING_POLICY`)과 속도(`VERTEX_INPUT_PREVIOUS_POSITION`)의 매크로도 정의하지 않는다.
 - **pass 타입 `RenderTargetQuadVertex`와 `RenderTargetQuadPixel`.** 셰이더 파일은 `BasePass/RenderTargetQuadPass.rsf`이고, 지형 grass map과 같이 `MeshPassCommon.rsh`를 쓴다. Surface 영역만 컴파일한다.
-- **UserInterface는 새 셰이더가 없다.** UI pass의 셰이더 `UiMaterialVertex`와 `UiMaterialPixel`(사각형 모양, 선형 출력)로 그린다. 이 영역의 머티리얼은 모두 그 셰이더를 이미 쿠킹한다. 그래서 용도를 켜지 않아도 되고, 화면의 UI와 값이 같다. 정점 넷은 UI의 정점 배치로 만든다: 위치는 픽셀 좌표, 색은 흰색, `material`은 로컬 UV와 대상의 크기다. 타입 이름, root constant, 정점 배치는 UiRender에서 RenderBase로 옮겨 두 렌더러가 함께 쓴다.
+- **UserInterface는 새 셰이더가 없다.** UI pass의 셰이더 `UiMaterialVertex`와 `UiMaterialPixel`(사각형 모양, 선형 출력)로 그린다. 이 영역의 머티리얼은 모두 그 셰이더를 이미 쿠킹한다. 그래서 용도를 켜지 않아도 되고, 화면의 UI와 값이 같다. 정점 넷은 UI의 정점 배치로 만든다: 위치는 픽셀 좌표, 색은 흰색, `material`은 로컬 UV와 대상의 크기다. 타입 이름과 순열, root constant는 RenderBase의 `UiMaterialShaders.h`에 두고 두 렌더러가 함께 쓴다. 타입의 desc와 필터는 UiRender가 그대로 등록한다.
 - **짝.** 이 정점 입력은 이 두 타입하고만, 두 타입은 이 정점 입력하고만 짝이 된다.
 - **용도.** Surface 머티리얼은 Usage에 `RenderTargetQuad`를 켠다. 켠 머티리얼만 이 조합을 쿠킹한다. UE의 타일은 StaticMesh 용도(기본값이 켬)의 셰이더를 쓰므로 거의 모든 머티리얼로 그릴 수 있지만, Rocks에서는 모든 머티리얼에 쓰지 않는 조합이 하나씩 는다. 실행 중에 부르는 코드만 아는 용도라 레벨에서 유도할 수도 없다. 켜지 않은 머티리얼로 그리면 설정의 이름을 적은 Error가 난다.
 - 메시에 쓰지 않는 머티리얼은 StaticMesh 용도를 끄면 메시 셰이더를 쿠킹하지 않는다. 그 용도는 기본값이 켬이라 이 용도를 켜는 것만으로는 빠지지 않는다.
@@ -101,8 +101,8 @@ UE는 알파를 뒤집어 담는다(불투명이 0). 장면 색의 관례가 can
 | `MaterialPassShouldCompile` | 두 타입에 전용 필터를 준다. 지금은 아는 정점 입력과 Surface만 받는다 |
 | 정점 입력의 공용 필터(메시 입력) | 두 타입을 뺀다. 새 입력은 자기 필터를 갖는다 |
 | `MaterialBundlePasses` | 새 입력의 갈래를 둔다. 두 타입만 있으면 완전하다 |
-| `RendererSupportsMaterial` | UserInterface를 거절한다. 이 pass는 영역을 따로 보는 판정을 쓴다. 다른 자리의 판정은 그대로다 |
-| `RenderMaterialTable`의 완전 판정 | `quadComplete`와 `quadReady`를 더한다. 이 입력만 가진 머티리얼이 "컴파일 중"이나 불완전으로 남지 않는다. UserInterface는 UI 셰이더 둘이 있으면 `quadReady`다 |
+| `RendererSupportsMaterial` | UserInterface를 거절한다. 이 pass는 `RenderTargetDrawSupported`로 따로 판정한다. 다른 자리의 판정은 그대로다 |
+| `RenderMaterialTable`의 완전 판정 | `quadComplete`와 `quadReady`를 더한다. 이 입력만 가진 머티리얼이 "컴파일 중"이나 불완전으로 남지 않는다. UserInterface는 UI 셰이더 둘이 있으면 `quadReady`다. 셰이더가 있는지는 `MaterialHasRenderTargetDrawPasses`가 본다. 준비된 UserInterface 머티리얼도 메시와 지형에는 그리지 않는다 |
 | `PrepareMaterial` | 메시도 지형도 아닌 머티리얼의 갈래를 더한다 |
 | 지형 조합의 `UseOnlyVertexInput` | `RenderTargetQuad`도 끈다. 그러지 않으면 이 용도를 켠 부모의 지형 조합마다 사각형 셰이더를 쿠킹한다 |
 

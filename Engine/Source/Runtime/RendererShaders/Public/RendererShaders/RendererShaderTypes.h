@@ -1059,6 +1059,11 @@ ROCKS_SHADER_TYPE_NAME(EditorSelectionMaterialPixelType, "EditorSelectionMateria
 // 머티리얼 타입, Terrain 정점 입력만, TerrainGrassMaterialNeeded일 때만).
 ROCKS_SHADER_TYPE_NAME(TerrainGrassVertexType, "TerrainGrassVertex");
 ROCKS_SHADER_TYPE_NAME(TerrainGrassPixelType, "TerrainGrassPixel");
+// 머티리얼을 render target에 그린다(Docs/Design/RenderTargetTexture 7장, 원문
+// /Engine/Private/BasePass/RenderTargetQuadPass.rsf — 머티리얼 타입, RenderTargetQuad 정점 입력만,
+// Surface 영역만).
+ROCKS_SHADER_TYPE_NAME(RenderTargetQuadVertexType, "RenderTargetQuadVertex");
+ROCKS_SHADER_TYPE_NAME(RenderTargetQuadPixelType, "RenderTargetQuadPixel");
 // 편집 picking 모음 CS(49.4절, 원문 /Engine/Private/Editor/EditorPick.rsf — 엔진 타입)다.
 // 퍼뮤테이션 EDITOR_PICK_STEP(EditorPickStep 값 — 0 점, 1–5 사각형 지우기·표시·세기·scan·쓰기, 6
 // 거부), 파라미터 EditorPickConstants(루트 상수)·EditorPickParameters, 1차원 64 스레드(감싼
@@ -1286,6 +1291,9 @@ ROCKS_SHADER_TYPE_NAME(PolyteVertexInputName, "Polyte");
 // 스플라인 메시 정점 입력 타입이다(56.5절 — 사용 대상 "SplineMesh", UE FSplineMeshVertexFactory).
 // 재질 voxel화와 Radia 카드 캡처가 없다.
 ROCKS_SHADER_TYPE_NAME(SplineMeshVertexInputName, "SplineMesh");
+// render target을 덮는 사각형의 정점 입력 타입이다(Docs/Design/RenderTargetTexture 7.3절 — 사용
+// 대상 "RenderTargetQuad"). RenderTargetQuad pass만 있다.
+ROCKS_SHADER_TYPE_NAME(RenderTargetQuadVertexInputName, "RenderTargetQuad");
 
 // shading model 하나의 집합 비트(1u << 번호 — 머티리얼 생성 정의 MATERIAL_SHADING_MODELS와 같은
 // 배치)다.
@@ -1494,7 +1502,8 @@ enum class MaterialBundleState : uint8 {
 // 않는 pass)은 판정에 들지 않는다. 엔진 기본 머티리얼(traits.engineDefaultMaterial)은 집합의
 // 경로에서 쓰이는 머티리얼 pass 타입 모두를 요구한다(21.4절 — 대체 대상이 어떤 pass든 그린다).
 // base pass 둘은 형식 사실 staticLighting이 참이고 StaticLightingPassNeeded면 HasLightmapPolicy인
-// 정점 입력의 라이트맵 정책 퍼뮤테이션도 있어야 한다(30.6.4절 RS7e1). 다른 타입은 퍼뮤테이션 0만 본다.
+// 정점 입력의 라이트맵 정책 퍼뮤테이션도 있어야 한다(30.6.4절 RS7e1). 다른 타입은 퍼뮤테이션 0만
+// 본다.
 //
 // 사용 예(렌더러가 머티리얼을 테이블에 넣을 때):
 //   if (render::MaterialBundlePasses(*project, bundle, StaticMeshVertexInputName.hash, traits) !=
@@ -1510,6 +1519,20 @@ ROCKS_RENDERERSHADERS_API MaterialBundleState MaterialBundlePasses(
 ROCKS_RENDERERSHADERS_API bool
 MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
                         const material::MaterialShaderTraitsFixed& traits) noexcept;
+
+// 이 머티리얼을 render target에 그릴 수 있는 종류인가다(Docs/Design/RenderTargetTexture 7.2절):
+// Surface는 RendererSupportsMaterial과 같고, UserInterface는 형식 등급과 블렌드를 본다. 다른 영역과
+// 엔진 기본 머티리얼은 아니다. 셰이더가 있는지는 보지 않는다.
+ROCKS_RENDERERSHADERS_API bool
+RenderTargetDrawSupported(const material::MaterialShaderTraitsFixed& traits,
+                          const shader::ShaderFormatFacts& format) noexcept;
+
+// 묶음이 머티리얼을 render target에 그릴 셰이더를 가졌는가다. Surface는 RenderTargetQuad 정점
+// 입력의 pass(머티리얼의 Usage에 그 이름을 넣은 때만 쿠킹된다), UserInterface는 UI 머티리얼 pass의
+// 사각형 모양(이 영역은 늘 쿠킹된다)을 본다. RenderTargetDrawSupported가 거짓이면 거짓이다.
+ROCKS_RENDERERSHADERS_API bool
+MaterialHasRenderTargetDrawPasses(const ShaderSet& set, uint64 bundleId,
+                                  const material::MaterialShaderTraitsFixed& traits) noexcept;
 
 // 등록할 셰이더 타입 desc 목록이다(정적 수명).
 ROCKS_RENDERERSHADERS_API Span<const shader::ShaderTypeDesc* const> RendererShaderTypes() noexcept;

@@ -43,3 +43,4 @@
 - 개정 25(2026-12-26): Renderer 45.2·55.7·56.5절 반영 — A05에 지형과 spline 메시의 정점 입력 파일을, 5장에 풀 무게(`TerrainGrassPass.rsf`)와 지형 voxel화(`VoxelizeTerrain.rsf`)를 적었다.
 - 개정 26(2026-12-27): `GenerateMips.rsf`에 필터 상수(면적 평균, Nearest)를 더하고, 무게가 0인 texel을 읽지 않게 했다. 그래프 pass 판은 RenderGraph의 `AddGenerateMipsPass`다([Render target 텍스처](../RenderTargetTexture/README.ko.md) 5.4절).
 - 개정 27(2026-12-27): 지형을 render target에 그리는 `Utility/TerrainTarget.rsf`를 더했다(14.4절 6항). 쓰는 쪽은 Terrain 17.9절이다.
+- 개정 28(2026-12-27): 머티리얼을 render target에 그리는 사각형의 정점 입력과 pass(`RenderTargetQuad*.rsh`, `RenderTargetQuadPass.rsf`)를 A05에 적었다. `ForwardFresnelSchlick`을 `Lighting/DirectLighting.rsh`에서 `Shading/MicrofacetTerms.rsh`로 옮겨, 얇은 투명의 표면 계산이 조명 헤더를 끌어오지 않는다.

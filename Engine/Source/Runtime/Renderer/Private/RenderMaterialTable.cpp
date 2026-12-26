@@ -328,6 +328,7 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
     material.bundleId = 0;
     material.meshReady = false;
     material.terrainReady = false;
+    material.quadReady = false;
     material.textureReferences.Clear();
     material.constants.Clear();
     material.verdict = RenderMaterialVerdict::Wait;
@@ -890,6 +891,7 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
     const RenderMaterialReason oldReason = material.reason;
     material.meshReady = false;
     material.terrainReady = false;
+    material.quadReady = false;
     const material::MaterialRenderState oldState = material.state;
     const bool oldPolyteShaders = material.polyteShaders;
     // 상수가 바뀌었는지 보려고 옛 값을 잠시 둔다(작은 블록 — float4 몇 개).
@@ -1067,7 +1069,9 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
                context_.bundleState(context_.user, material.bundleId, vertexInput,
                                     material.traits) == MaterialBundleState::Complete;
     };
-    const bool meshComplete = complete(StaticMeshVertexInputName.hash);
+    // UserInterface 머티리얼은 메시에 그리지 않는다. render target에 그릴 때만 이 테이블에 온다.
+    const bool userInterface = material.traits.domain == MaterialDomain::UserInterface;
+    const bool meshComplete = !userInterface && complete(StaticMeshVertexInputName.hash);
     const bool terrainComplete = material.traits.domain == MaterialDomain::Surface
                                      ? complete(TerrainVertexInputName.hash)
                                      : meshComplete;
@@ -1076,13 +1080,17 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
         (context_.polyteShaders != nullptr
              ? context_.polyteShaders(context_.user, material.bundleId, material.traits)
              : meshComplete);
+    const bool quadComplete =
+        context_.targetDrawShaders != nullptr &&
+        context_.targetDrawShaders(context_.user, material.bundleId, material.traits);
 
     if (artifact.collections.Size() != 0) {
         SetVerdict(row, RenderMaterialVerdict::Skip, RenderMaterialReason::Collections);
-    } else if (!RendererSupportsMaterial(material.traits, context_.format)) {
+    } else if (!RendererSupportsMaterial(material.traits, context_.format) &&
+               !RenderTargetDrawSupported(material.traits, context_.format)) {
         SetVerdict(row, RenderMaterialVerdict::Skip, RenderMaterialReason::Unsupported);
-    } else if (!meshComplete &&
-               ((!terrainComplete && !polyteComplete) || material.traits.engineDefaultMaterial)) {
+    } else if (!meshComplete && ((!terrainComplete && !polyteComplete && !quadComplete) ||
+                                 material.traits.engineDefaultMaterial)) {
         // 공급자 상태(MaterialSystem 11.6절 MDS7): 컴파일 중이면 조용히 기본 머티리얼, 빠졌으면
         // Error 한 번, 모르면 지금 규칙(Incomplete)이다.
         const MaterialBundleProvision provision =
@@ -1107,6 +1115,7 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
     } else {
         material.meshReady = meshComplete;
         material.terrainReady = terrainComplete;
+        material.quadReady = quadComplete;
         if (pending) {
             SetVerdict(row, RenderMaterialVerdict::Wait, RenderMaterialReason::PendingTexture);
         } else {

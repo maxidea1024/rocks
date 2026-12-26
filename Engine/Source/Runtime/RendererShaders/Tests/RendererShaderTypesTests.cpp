@@ -165,7 +165,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // Polyte 셰이딩 준비 타입 다섯(6.2.2절 PY7b)과 Overdraw·Fallback 타입 넷(6.5절 PY10b)이
     // 더해졌다.
     // 지형 voxel화 CS(머티리얼 — 45.2.12절 TNR1d3c)가 더해졌다.
-    REQUIRE(types.Size() == 450);
+    // render target에 머티리얼을 그리는 VS·PS(RenderTargetTexture 7.3절)가 더해졌다.
+    REQUIRE(types.Size() == 452);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -185,8 +186,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절
     // RS12c)·SkinnedMeshCloth(38.5e절 RS12e)·Terrain(45.2.8절 TNR1b2)·PlumeSprite(53.13절
     // FU13)·PlumeRibbon(53.13b절 FU13b)·PlumeMesh(53.13c절 FU13c)·Polyte(Polyte
-    // 6.2.3절)·SplineMesh(56.5절)다.
-    REQUIRE(inputs.Size() == 10);
+    // 6.2.3절)·SplineMesh(56.5절)·RenderTargetQuad(RenderTargetTexture 7.3절)다.
+    REQUIRE(inputs.Size() == 11);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 테이블이 없다).
     CHECK(inputs[0].id == shader::ShaderTypeNameHash(material::StaticMeshVertexInputName));
@@ -200,11 +201,11 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(inputs[4].id == shader::ShaderTypeNameHash(material::TerrainVertexInputName));
     CHECK(inputs[4].id == render::TerrainVertexInputName.hash);
     CHECK(inputs[4].sourcePath == StringView("/Engine/Private/VertexInput/TerrainVertexInput.rsh"));
-    CHECK(inputs[0].usedWithMaterials && inputs[1].usedWithMaterials &&
-          inputs[2].usedWithMaterials && inputs[3].usedWithMaterials &&
-          inputs[4].usedWithMaterials && inputs[5].usedWithMaterials &&
-          inputs[6].usedWithMaterials && inputs[7].usedWithMaterials &&
-          inputs[8].usedWithMaterials && inputs[9].usedWithMaterials);
+    CHECK(
+        inputs[0].usedWithMaterials && inputs[1].usedWithMaterials && inputs[2].usedWithMaterials &&
+        inputs[3].usedWithMaterials && inputs[4].usedWithMaterials && inputs[5].usedWithMaterials &&
+        inputs[6].usedWithMaterials && inputs[7].usedWithMaterials && inputs[8].usedWithMaterials &&
+        inputs[9].usedWithMaterials && inputs[10].usedWithMaterials);
     CHECK(inputs[5].id == shader::ShaderTypeNameHash(material::PlumeSpriteVertexInputName));
     CHECK(inputs[5].id == render::PlumeSpriteVertexInputName.hash);
     CHECK(inputs[5].sourcePath ==
@@ -224,6 +225,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(inputs[9].id == render::SplineMeshVertexInputName.hash);
     CHECK(inputs[9].sourcePath ==
           StringView("/Engine/Private/VertexInput/SplineMeshVertexInput.rsh"));
+    CHECK(inputs[10].id == shader::ShaderTypeNameHash(material::RenderTargetQuadVertexInputName));
+    CHECK(inputs[10].id == render::RenderTargetQuadVertexInputName.hash);
+    CHECK(inputs[10].sourcePath ==
+          StringView("/Engine/Private/VertexInput/RenderTargetQuadVertexInput.rsh"));
     // morph gather CS는 퍼뮤테이션 없는 엔진 compute 타입이다.
     const shader::ShaderTypeDesc* morphGather = FindType("MorphGatherCompute");
     REQUIRE(morphGather != nullptr);
@@ -1065,6 +1070,60 @@ TEST(RendererShaders_TerrainGrassNeedsTheOutput) {
     }
 }
 
+// render target에 그리는 셰이더는 Surface 머티리얼의 RenderTargetQuad 정점 입력에만 있고, 그
+// 입력에는 다른 pass가 없다. 블렌드는 가리지 않는다. 엔진 기본 머티리얼에는 없다.
+TEST(RendererShaders_RenderTargetQuadPairsOnlyWithItsInput) {
+    struct Case {
+        MaterialDomain domain;
+        BlendMode blendMode;
+        bool engineDefault;
+        usize count;
+    };
+    const Case cases[] = {
+        {MaterialDomain::Surface, BlendMode::Opaque, false, 2},
+        {MaterialDomain::Surface, BlendMode::Masked, false, 2},
+        {MaterialDomain::Surface, BlendMode::Translucent, false, 2},
+        {MaterialDomain::Surface, BlendMode::Additive, false, 2},
+        {MaterialDomain::Surface, BlendMode::Modulate, false, 2},
+        {MaterialDomain::Surface, BlendMode::AlphaComposite, false, 2},
+        {MaterialDomain::Surface, BlendMode::AlphaHoldout, false, 2},
+        {MaterialDomain::Surface, BlendMode::TranslucentColoredTransmittance, false, 0},
+        {MaterialDomain::Surface, BlendMode::Opaque, true, 0},
+        {MaterialDomain::UserInterface, BlendMode::Translucent, false, 0},
+        {MaterialDomain::PostProcess, BlendMode::Opaque, false, 0},
+        {MaterialDomain::DeferredDecal, BlendMode::Translucent, false, 0},
+        {MaterialDomain::Volume, BlendMode::Additive, false, 0}};
+    for (const Case& expected : cases) {
+        MaterialShaderTraits traits(manager_test::TestAllocator());
+        traits.domain = expected.domain;
+        traits.blendMode = expected.blendMode;
+        traits.shadingModels = Bit(ShadingModel::DefaultLit);
+        traits.engineDefaultMaterial = expected.engineDefault;
+        const Array<uint8> bytes = TraitsBytes(traits);
+        for (const StringView format :
+             {StringView("D3D12_SM6"), StringView("D3D11_SM5"), StringView("VULKAN_SM5"),
+              StringView("METAL_SM5"), StringView("GLES31_PC")}) {
+            Array<shader::ShaderLibraryCombination> plans(manager_test::TestAllocator());
+            REQUIRE(shader::EnumerateMaterialShaderCombinations(
+                render::RendererShaderTypes(), render::RendererVertexInputTypes(),
+                FormatFacts(format), bytes.View(), 7, false, plans));
+            usize paired = 0;
+            usize mixed = 0;
+            for (const shader::ShaderLibraryCombination& plan : plans) {
+                const bool quadType =
+                    plan.type->nameHash == render::RenderTargetQuadVertexType.hash ||
+                    plan.type->nameHash == render::RenderTargetQuadPixelType.hash;
+                const bool quadInput =
+                    plan.vertexInputType == render::RenderTargetQuadVertexInputName.hash;
+                paired += quadType && quadInput ? 1u : 0u;
+                mixed += quadType != quadInput ? 1u : 0u;
+            }
+
+            CHECK(paired == expected.count && mixed == 0);
+        }
+    }
+}
+
 // 엔진 기본 머티리얼은 머티리얼 pass마다, 그 타입을 거르지 않는 정점 입력마다 셰이더를 갖는다
 // (쿠킹의 완결 검사 DefaultMaterialComplete와 같은 조건이다).
 TEST(RendererShaders_EngineDefaultMaterialIsComplete) {
@@ -1243,8 +1302,8 @@ TEST(RendererShaders_PolytePassesFollowTheTraits) {
 
 // 거르기 테이블이다(21.4절): traits 조합 × 형식 등급마다 네 타입의 컴파일 여부가 스펙 식과 같다.
 // 라이트맵 정책 퍼뮤테이션(Docs/Design/Renderer 30.6.4절 RS7e1)은 정적 조명을 쿠킹하는 형식,
-// StaticMesh와 SplineMesh 정점 입력, 조명을 받는 불투명·Masked 표면에서만 컴파일한다. 정책 없음은 설정과
-// 상관없이 그대로다.
+// StaticMesh와 SplineMesh 정점 입력, 조명을 받는 불투명·Masked 표면에서만 컴파일한다. 정책 없음은
+// 설정과 상관없이 그대로다.
 TEST(RendererShaders_StaticLightingPolicyFilter) {
     constexpr uint32 None = static_cast<uint32>(render::StaticLightingPolicy::None);
     constexpr uint32 Lightmap = static_cast<uint32>(render::StaticLightingPolicy::Lightmap);

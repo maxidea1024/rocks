@@ -2033,6 +2033,11 @@ Result<void> RendererGpu::InstallMaterialContext(RenderHandleTable& handles,
         const RendererGpu* self = static_cast<const RendererGpu*>(user);
         return MaterialHasPolytePasses(*self->project_, bundleId, traits);
     };
+    context_.targetDrawShaders = [](void* user, uint64 bundleId,
+                                    const material::MaterialShaderTraitsFixed& traits) noexcept {
+        const RendererGpu* self = static_cast<const RendererGpu*>(user);
+        return MaterialHasRenderTargetDrawPasses(*self->project_, bundleId, traits);
+    };
     // 묶음 공급 상태(MaterialSystem 11.6절 MDS-3 세부): 지금 Project 집합에 있는 묶음은 지금
     // 규칙(Unknown), 없는 묶음만 공급자에 묻는다.
     context_.bundleProvision = [](void* user, uint64 bundleId) noexcept {

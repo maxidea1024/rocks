@@ -106,3 +106,9 @@ float DistributionInverseGgx(float alpha, float NoH) {
     const float sin2 = max(1.0 - cos2, MinimumSinSquared);
     return (1.0 + 4.0 * exp(-cos2 / (sin2 * a2)) / (sin2 * sin2)) / (Pi * (1.0 + 4.0 * a2));
 }
+
+// UE F_Schlick(F90 = saturate(50·F0.g) — BRDF.ush)다.
+float3 ForwardFresnelSchlick(float3 specularColor, float VoH) {
+    const float fc = Pow5(1.0 - VoH);
+    return saturate(50.0 * specularColor.g) * fc + (1.0 - fc) * specularColor;
+}

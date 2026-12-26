@@ -31,6 +31,8 @@
 #include <MaterialSchema/Nodes/Particles/DynamicParameterProperties.h>
 #include <MaterialSchema/Nodes/Particles/ParticlePositionProperties.generated.h>
 #include <MaterialSchema/Nodes/Particles/ParticlePositionProperties.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.generated.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureSampleProperties.generated.h>
@@ -1162,6 +1164,58 @@ bool BuildParticle(GraphFixture& fixture, StringView code, Guid& sink, bool& has
     return !outputs.Overflowed();
 }
 
+// render target에 그리는 머티리얼의 판이다(Docs/Design/RenderTargetTexture 7.2절).
+struct TargetQuadRecipeState {
+    bool vertex = false;
+    // 불투명도 핀을 잇는다.
+    bool opacity = false;
+    // ThinTranslucent 표면이다.
+    bool thinTranslucent = false;
+};
+
+// 물체 행을 읽는 노드다. 이 pass에서는 GPU Scene 대신 셰이더가 만드는 행을 읽는다.
+constexpr StringView ObjectRowNodes[] = {"Material.ObjectPosition", "Material.ObjectBounds",
+                                         "Material.ObjectRadius", "Material.PerInstanceRandom"};
+
+// 물체 행과 화면 값을 읽는 머티리얼이다. state는 TargetQuadRecipeState다.
+bool BuildTargetQuad(GraphFixture& fixture, StringView code, Guid& sink, bool& hasSink,
+                     const void* state) noexcept {
+    const TargetQuadRecipeState& recipe = *static_cast<const TargetQuadRecipeState*>(state);
+    TranslatorEnv& env = fixture.env;
+    SinkList outputs;
+    for (StringView type : ObjectRowNodes) {
+        const MaterialNodeDefinition* definition = env.catalog.Find(env.Intern(type));
+        if (definition == nullptr) {
+            return false;
+        }
+
+        const Guid node = fixture.Add(type);
+        for (const MaterialPinDefinition& pin : definition->pins) {
+            if (pin.direction == nodegraph::PinDirection::Output) {
+                (void)outputs.Add(fixture, node, pin.key, pin.type);
+            }
+        }
+    }
+
+    (void)outputs.Add(fixture, fixture.Add("Material.TextureCoordinate"), "Result",
+                      MaterialPinType::Float2);
+    if (recipe.thinTranslucent) {
+        SurfaceFromShadingModelProperties properties;
+        properties.shadingModelOverride = ShadingModelPreset::ThinTranslucent;
+        const Guid preset = fixture.Add("Material.SurfaceFromShadingModel", env.Save(properties));
+        fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+    }
+
+    if (recipe.opacity && !recipe.vertex) {
+        fixture.Connect(fixture.Add("Material.PerInstanceRandom"), "Result", OutputNodeId,
+                        "Opacity");
+    }
+
+    sink = outputs.Connect(fixture, code, recipe.vertex);
+    hasSink = true;
+    return !outputs.Overflowed();
+}
+
 bool IsHostUnsupported(const shader::ShaderCompileJobResult& result) noexcept {
     return result.status == shader::ShaderCompileStatus::UnsupportedCapability;
 }
@@ -1949,6 +2003,146 @@ TEST(MaterialParticleSupply_Compile) {
         // 한 형식 안에서 일부만 만들 수 없으면 원문 문제다.
         CHECK((unsupported == 0 || unsupported == end - begin));
         printf("  MaterialParticleSupply_Compile %.*s: %zu jobs%s\n",
+               static_cast<int>(id.ByteCount()), id.Data(), compiled,
+               unsupported != 0 ? " [SKIP] this host cannot build the format" : "");
+    }
+}
+
+// 머티리얼을 render target에 그리는 pass(BasePass/RenderTargetQuadPass.rsf)를 블렌드마다, 물체 행을
+// 읽는 머티리얼로 컴파일한다(Docs/Design/RenderTargetTexture 7.2·7.3절). 얇은 투명은 dual source
+// 블렌드가 있는 형식의 판과 없는 판이 다르다.
+TEST(MaterialRenderTargetQuad_Compile) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    TangentCurve empty(env.allocator);
+    const MaterialColorCurveSnapshot curve{&empty, &empty, &empty, &empty, ColorCurveAdjustments{}};
+    const CorpusSources sources(curve);
+    Corpus corpus(env, sources);
+
+    struct QuadCase {
+        const char* name;
+        BlendMode blendMode;
+        bool thinTranslucent;
+        bool dualSource;
+    };
+    constexpr QuadCase Cases[] = {{"Opaque", BlendMode::Opaque, false, false},
+                                  {"Masked", BlendMode::Masked, false, false},
+                                  {"Translucent", BlendMode::Translucent, false, false},
+                                  {"Additive", BlendMode::Additive, false, false},
+                                  {"Modulate", BlendMode::Modulate, false, false},
+                                  {"AlphaComposite", BlendMode::AlphaComposite, false, false},
+                                  {"AlphaHoldout", BlendMode::AlphaHoldout, false, false},
+                                  {"ThinTranslucent", BlendMode::Translucent, true, false},
+                                  {"ThinTranslucentDual", BlendMode::Translucent, true, true}};
+    constexpr usize StageCount = 2;
+    for (const QuadCase& item : Cases) {
+        MaterialTraitsDesc traits = Traits(item.blendMode);
+        if (item.thinTranslucent) {
+            traits.translucency.lightingMode = TranslucencyLightingMode::SurfacePerPixelLighting;
+        }
+
+        corpus.target.dualSourceBlending = item.dualSource;
+        const bool opacity =
+            item.blendMode != BlendMode::Opaque && item.blendMode != BlendMode::Masked;
+        for (usize stage = 0; stage < StageCount; ++stage) {
+            const TargetQuadRecipeState state{stage != 0, opacity, item.thinTranslucent};
+            const CorpusOutcome outcome =
+                corpus.Add(HandRecipe(&BuildTargetQuad, &state), StringView(item.name), traits,
+                           state.vertex, nullptr);
+            if (outcome != CorpusOutcome::Added) {
+                printf("    %s material failed: %.*s\n", item.name,
+                       static_cast<int>(corpus.firstDiagnostic.View().ByteCount()),
+                       corpus.firstDiagnostic.View().Data());
+            }
+
+            REQUIRE(outcome == CorpusOutcome::Added);
+        }
+    }
+
+    CompileBench bench;
+    const char* skip = nullptr;
+    REQUIRE(bench.Open("materialtargetquad", skip));
+    if (skip != nullptr) {
+        printf("[SKIP] MaterialRenderTargetQuad_Compile: %s\n", skip);
+        return;
+    }
+
+    const shader::ShaderVertexInputType* input =
+        FindRendererInput(render::RenderTargetQuadVertexInputName);
+    REQUIRE(input != nullptr);
+    Allocator& allocator = shader_source_test::TestAllocator();
+    Array<shader::ShaderCompileJob> jobs(allocator);
+    Array<const CorpusMaterial*> owners(allocator);
+    Array<usize> formatBegins(allocator);
+    for (const UniquePtr<shader::ShaderFormatSnapshot>& snapshot : bench.snapshots) {
+        REQUIRE(formatBegins.TryPushBack(jobs.Size()));
+        const shader::ShaderFormatFacts facts = shader::MakeShaderFormatFacts(snapshot->definition);
+        for (const shader::ShaderTypeName& name :
+             {render::RenderTargetQuadVertexType, render::RenderTargetQuadPixelType}) {
+            const shader::ShaderTypeDesc* type = FindRendererType(name);
+            REQUIRE(type != nullptr);
+            REQUIRE(shader::ShaderTypeAvailableInFormat(*type, facts));
+            for (usize index = 0; index < corpus.materials.Size(); ++index) {
+                // 쿠킹은 형식의 dual source 판만 만든다.
+                if (Cases[index / StageCount].dualSource && !facts.dualSourceBlending) {
+                    continue;
+                }
+
+                const CorpusMaterial& material = *corpus.materials[index];
+                shader::ShaderCompileJob job;
+                job.format = snapshot.Get();
+                job.entryPath = type->sourcePath;
+                job.entryPoint = type->entryPoint;
+                job.stage = type->stage;
+                job.options = shader::DefaultShaderCompileOptions(snapshot->definition);
+                job.options.warningsAsErrors = true;
+                job.parameterLayouts = type->parameterLayouts;
+                job.requiredFeatures = type->requiredFeatures;
+                job.vertexInputSource = input->sourcePath;
+                job.materialSource = material.supplied.View();
+                REQUIRE(jobs.TryPushBack(job));
+                REQUIRE(owners.TryPushBack(&material));
+            }
+        }
+    }
+
+    REQUIRE(formatBegins.TryPushBack(jobs.Size()));
+    Array<shader::ShaderCompileJobResult> results(allocator);
+    REQUIRE(bench.Compile(jobs.View(), results));
+    REQUIRE(results.Size() == jobs.Size());
+    for (usize format = 0; format < bench.snapshots.Size(); ++format) {
+        const StringView id = manager_test::ShaderFormatIds[format];
+        if (bench.snapshots[format]->definition.stages == 0) {
+            continue;
+        }
+
+        const usize begin = formatBegins[format];
+        const usize end = formatBegins[format + 1];
+        usize compiled = 0;
+        usize unsupported = 0;
+        for (usize index = begin; index < end; ++index) {
+            const shader::ShaderCompileJobResult& result = results[index];
+            if (IsHostUnsupported(result)) {
+                ++unsupported;
+                continue;
+            }
+
+            if (result.status != shader::ShaderCompileStatus::Success) {
+                const StringView name = owners[index]->name.View();
+                fprintf(stderr, "%.*s %.*s %.*s: %s\n%.*s\n", static_cast<int>(id.ByteCount()),
+                        id.Data(), static_cast<int>(jobs[index].entryPoint.ByteCount()),
+                        jobs[index].entryPoint.Data(), static_cast<int>(name.ByteCount()),
+                        name.Data(), shader::ShaderCompileStatusName(result.status),
+                        static_cast<int>(result.diagnostics.ByteCount()),
+                        result.diagnostics.Data());
+            }
+
+            CHECK(result.status == shader::ShaderCompileStatus::Success);
+            ++compiled;
+        }
+
+        CHECK((unsupported == 0 || unsupported == end - begin));
+        printf("  MaterialRenderTargetQuad_Compile %.*s: %zu jobs%s\n",
                static_cast<int>(id.ByteCount()), id.Data(), compiled,
                unsupported != 0 ? " [SKIP] this host cannot build the format" : "");
     }

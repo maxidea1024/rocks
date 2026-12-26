@@ -45,3 +45,4 @@
 - 개정 17(2026-12-27): 7장(머티리얼로 그리기)의 세부를 적었다. 요청을 줄에 넣어 순서대로 그리고, 런타임 머티리얼은 부른 때의 값으로 그린다. 용도는 머티리얼의 Usage로 켠다. 알파는 UE와 달리 덮은 정도다. 단계를 RT6a–RT6c로 나눴다.
 - 개정 18(2026-12-27): RT6 설계 리뷰 반영. `NotReady`가 섞이면 뒤 요청이 먼저 그려질 수 있던 순서 규칙을 고쳤다(보낸 것이 다 돌아온 뒤에 다시 보낸다). 보낸 요청의 취소와 잃은 통지를 정했다: 다시 그리지 않는다. UserInterface의 공급과 UV 채널을 따로 적었다. 이 머티리얼을 막는 자리 일곱을 적었다(7.3절). 다시 쓰는 사본이 앞 요청의 텍스처로 그리지 않게 한다. 블렌드 상태를 명시했고, Thin Translucent는 투과를 따르며 Colored Transmittance는 아직 받지 않는다. 시간은 부른 때의 값이다.
 - 개정 19(2026-12-27): UserInterface 머티리얼은 새 셰이더 대신 이미 쿠킹한 UI 셰이더로 그린다(7.3절). 용도를 켜지 않아도 되고 화면의 UI와 값이 같다.
+- 개정 20(2026-12-27): RT6a를 썼다. 정점 입력 `RenderTargetQuad`와 pass 타입 둘, 용도 이름, 판정(`RenderTargetDrawSupported`, `MaterialHasRenderTargetDrawPasses`, `quadReady`)이다. UI pass의 이름과 상수를 RenderBase로 옮겼다. Thin Translucent의 알파와 블렌드 상태를 정했다(7.2절).

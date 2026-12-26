@@ -4,6 +4,7 @@
 #include <MaterialRuntime/MaterialFormatTier.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <RenderBase/ShaderSet.h>
+#include <RenderBase/UiMaterialShaders.h>
 #include <RenderBase/UtilityShaderTypes.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
@@ -291,6 +292,8 @@ constexpr char PlumeMeshVertexInputSource[] =
 constexpr char PolyteVertexInputSource[] = "/Engine/Private/VertexInput/PolyteVertexInput.rsh";
 constexpr char SplineMeshVertexInputSource[] =
     "/Engine/Private/VertexInput/SplineMeshVertexInput.rsh";
+constexpr char RenderTargetQuadVertexInputSource[] =
+    "/Engine/Private/VertexInput/RenderTargetQuadVertexInput.rsh";
 constexpr char VolumetricFogSource[] = "/Engine/Private/Fog/VolumetricFog.rsf";
 constexpr char SimpleElementSource[] = "/Engine/Private/Utility/SimpleElement.rsf";
 constexpr char SimpleElementCompositeSource[] =
@@ -376,6 +379,17 @@ bool MaterialPassShouldCompile(Span<const uint8> traitsBytes,
     // 머티리얼 — 21.4절, 쿠킹 완결 검사가 요구한다 — 투명 pass 타입도).
     return traits.engineDefaultMaterial ||
            PassCondition(MaterialTraitsForVertexInput(traits, vertexInputType));
+}
+
+// render target에 그리는 pass의 거르기다(Docs/Design/RenderTargetTexture 7.3절). 블렌드와 상관없이
+// Surface 머티리얼이면 된다. 엔진 기본 머티리얼은 다른 머티리얼을 대신하지 않으므로 뺀다.
+bool RenderTargetQuadPassShouldCompile(Span<const uint8> traitsBytes,
+                                       shader::VertexInputTypeId vertexInputType, uint32,
+                                       const shader::ShaderFormatFacts& format) noexcept {
+    material::MaterialShaderTraitsFixed traits;
+    return vertexInputType == RenderTargetQuadVertexInputName.hash &&
+           ReadTraits(traitsBytes, traits) && traits.domain == MaterialDomain::Surface &&
+           RenderTargetDrawSupported(traits, format);
 }
 
 // 불투명·마스크 머티리얼만이다(base pass 타입 — 투명은 투명 pass 타입이 그린다, 28.3절).
@@ -786,6 +800,21 @@ constexpr shader::ShaderTypeDesc TerrainGrassVertexDesc =
     MakeTerrainGrassPass(TerrainGrassVertexType, shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc TerrainGrassPixelDesc =
     MakeTerrainGrassPass(TerrainGrassPixelType, shader::ShaderStagePixel);
+
+// 머티리얼을 render target에 그리는 pass다(Docs/Design/RenderTargetTexture 7.3절).
+constexpr shader::ShaderTypeDesc MakeRenderTargetQuadPass(shader::ShaderTypeName name,
+                                                          uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc =
+        MakeMaterialPass(name, "/Engine/Private/BasePass/RenderTargetQuadPass.rsf", name.name,
+                         stage, &RenderTargetQuadPassShouldCompile, 0);
+    desc.flags |= shader::ShaderTypeDomainSpecific;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc RenderTargetQuadVertexDesc =
+    MakeRenderTargetQuadPass(RenderTargetQuadVertexType, shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc RenderTargetQuadPixelDesc =
+    MakeRenderTargetQuadPass(RenderTargetQuadPixelType, shader::ShaderStagePixel);
 
 // 그림자 depth 타입(26.6절 RS3b): 메시 pass 파라미터 넷 + ShadowDepth다.
 constexpr shader::ShaderParameterLayout ShadowPassLayouts[] = {
@@ -3497,6 +3526,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &EditorSelectionMaterialPixelDesc,
     &TerrainGrassVertexDesc,
     &TerrainGrassPixelDesc,
+    &RenderTargetQuadVertexDesc,
+    &RenderTargetQuadPixelDesc,
     &HzbBuildComputeDesc,
     &LightGridCountComputeDesc,
     &LightGridScanGroupComputeDesc,
@@ -3938,6 +3969,17 @@ bool IsPolyteOnlyMaterialType(const shader::ShaderTypeDesc& type) noexcept {
            type.nameHash == PolyteRadiaCardPixelType.hash;
 }
 
+// render target에 그리는 pass의 타입인가다. RenderTargetQuad 정점 입력만 짝이 된다.
+bool IsRenderTargetQuadType(const shader::ShaderTypeDesc& type) noexcept {
+    return type.nameHash == RenderTargetQuadVertexType.hash ||
+           type.nameHash == RenderTargetQuadPixelType.hash;
+}
+
+bool RenderTargetQuadInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
+                                        const shader::ShaderFormatFacts&) noexcept {
+    return IsRenderTargetQuadType(type);
+}
+
 // 정점 입력마다 없는 머티리얼 pass다. 머티리얼과 상관없는 사실이라 여기서 거른다(쿠킹의 완결 검사
 // DefaultMaterialComplete가 이 거르기를 읽는다). 지형은 움직이지 않아 velocity가 없고(45.2.6절),
 // 입자와 스플라인 메시는 재질 voxel화에 넣지 않으며(53.13·56.7절), Radia 카드는 정적 메시에만
@@ -3946,7 +3988,7 @@ bool IsPolyteOnlyMaterialType(const shader::ShaderTypeDesc& type) noexcept {
 template <uint64 Input>
 bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
                                       const shader::ShaderFormatFacts& format) noexcept {
-    if (IsPolyteOnlyMaterialType(type)) {
+    if (IsPolyteOnlyMaterialType(type) || IsRenderTargetQuadType(type)) {
         return false;
     }
 
@@ -4030,7 +4072,10 @@ constexpr shader::ShaderVertexInputType VertexInputs[] = {
                                         &PolyteVertexInputShouldCompile),
     shader::MakeMaterialVertexInputType(
         SplineMeshVertexInputName, SplineMeshVertexInputSource, shader::ShaderTypeOwner::Engine,
-        &MaterialVertexInputShouldCompile<SplineMeshVertexInputName.hash>)};
+        &MaterialVertexInputShouldCompile<SplineMeshVertexInputName.hash>),
+    shader::MakeMaterialVertexInputType(
+        RenderTargetQuadVertexInputName, RenderTargetQuadVertexInputSource,
+        shader::ShaderTypeOwner::Engine, &RenderTargetQuadInputShouldCompile)};
 
 } // namespace
 
@@ -4339,6 +4384,13 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
         return MaterialBundleState::Incomplete;
     }
 
+    // render target에 그리는 사각형에는 자기 pass의 셰이더 둘만 있다.
+    if (vertexInputType == RenderTargetQuadVertexInputName.hash) {
+        const bool complete =
+            present(RenderTargetQuadVertexDesc, true) && present(RenderTargetQuadPixelDesc, true);
+        return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;
+    }
+
     const bool all = traits.engineDefaultMaterial;
     const bool translucent = TranslucentPassNeeded(traits);
     const bool water = SingleLayerWaterPassNeeded(traits);
@@ -4407,6 +4459,40 @@ bool MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
             (found(PolyteShadowMaterialVertexDesc) && found(PolyteShadowMaterialPixelDesc))) &&
            (!gbuffer || (found(GBufferVertexDesc) && found(GBufferPixelDesc))) &&
            (!layered || (found(LayeredGBufferVertexDesc) && found(LayeredGBufferPixelDesc)));
+}
+
+bool RenderTargetDrawSupported(const material::MaterialShaderTraitsFixed& traits,
+                               const shader::ShaderFormatFacts& format) noexcept {
+    if (traits.engineDefaultMaterial) {
+        return false;
+    }
+
+    if (traits.domain == MaterialDomain::UserInterface) {
+        return traits.blendMode != BlendMode::TranslucentColoredTransmittance &&
+               static_cast<uint8>(material::MaterialCapabilityTierOf(format)) >=
+                   static_cast<uint8>(traits.minimumTier);
+    }
+
+    return traits.domain == MaterialDomain::Surface && RendererSupportsMaterial(traits, format);
+}
+
+bool MaterialHasRenderTargetDrawPasses(const ShaderSet& set, uint64 bundleId,
+                                       const material::MaterialShaderTraitsFixed& traits) noexcept {
+    if (!RenderTargetDrawSupported(traits, set.Library().Facts())) {
+        return false;
+    }
+
+    if (traits.domain == MaterialDomain::UserInterface) {
+        const uint32 pixel = UiMaterialPixelPermutation(UiMaterialShape::Default, false);
+        return set.FindMaterialEntry(bundleId, UiMaterialVertexType.hash, shader::NoVertexInputType)
+                   .IsOk() &&
+               set.FindMaterialEntry(bundleId, UiMaterialPixelType.hash, shader::NoVertexInputType,
+                                     pixel)
+                   .IsOk();
+    }
+
+    return MaterialBundlePasses(set, bundleId, RenderTargetQuadVertexInputName.hash, traits) ==
+           MaterialBundleState::Complete;
 }
 
 Span<const shader::ShaderTypeDesc* const> RendererShaderTypes() noexcept {

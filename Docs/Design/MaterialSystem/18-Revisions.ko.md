@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 185 | 2026-12-27 | 8.4절: render target에 그리는 사용 대상 `RenderTargetQuad`(RenderTargetTexture 7.3절). 유도하지 않고 직접 선언한다 |
 | 183 | 2026-12-26 | 6.14절 11항 추가: `.vdb` 원본에서 화면 픽셀까지 보는 SVT 장면 자체 시험(MS12d) 설계. 181·182는 렌더 브랜치의 specular profile과 색 투과 몫 |
 | 180 | 2026-12-26 | 6.9절 "입자 공급 함수": 공급 헤더를 렌더러의 것 하나로 합치고 컴파일 시험을 렌더러의 실제 pass와 정점 입력 넷으로 옮김(Renderer FU13 후속). 16절 MRD20 반영. 원본 필드 `MaterialTraitsDesc::usesDistortion` 삭제(개정 172의 후속 — 파생 값 `MaterialShaderTraits::usesDistortion`은 그대로). 5.6.1절 "오류 모으기": 한 핀의 오류가 다른 핀의 오류를 가리지 않는다. 178·179는 Renderer와 Terrain 몫 |
 | 179 | 2026-12-26 | 8.4절: 스플라인 메시 사용 대상. 정점 입력 이름 `SplineMesh`, 레벨은 메시와 머티리얼 id 태그로, prefab은 타입 태그로 유도한다(렌더러 56.8절, CM6b4). `StaticMesh`를 더하는 규칙에 이 입력을 넣었다 |

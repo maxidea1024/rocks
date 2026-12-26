@@ -1,10 +1,12 @@
 #include "../../RenderBase/Tests/RecordingDevice.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
 #include <RenderBase/ShaderSet.h>
+#include <RenderBase/UiMaterialShaders.h>
 #include <RendererShaders/PolyteShaderTypes.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <ShaderCore/ShaderBindingLayout.h>
@@ -71,7 +73,9 @@ struct BundleSet {
                                type.hash == render::PolyteRadiaCardPixelType.hash ||
                                type.hash == render::ShadowDepthPixelType.hash ||
                                type.hash == render::VelocityMaterialPixelType.hash ||
-                               type.hash == render::DepthPassPixelType.hash;
+                               type.hash == render::DepthPassPixelType.hash ||
+                               type.hash == render::RenderTargetQuadPixelType.hash ||
+                               type.hash == render::UiMaterialPixelType.hash;
             const uint32 stage = pixel ? shader::ShaderStagePixel : shader::ShaderStageVertex;
             shader::ShaderBindingLayout layout(Allocator_());
             layout.stage = stage;
@@ -335,6 +339,57 @@ TEST(RendererShaders_MaterialBundlePolytePasses) {
     CHECK(render::MaterialHasPolytePasses(*velocity.set, Bundle, responsive));
     CHECK(!render::MaterialHasPolytePasses(*raster.set, Bundle, offset));
     CHECK(!render::MaterialHasPolytePasses(*full.set, Bundle, responsive));
+}
+
+// render target에 그리는 셰이더(RenderTargetTexture 7.3절)는 Surface면 그 정점 입력의 둘,
+// UserInterface면 UI pass의 둘이 있어야 한다. 메시 pass가 없어도 되고, 있어도 대신하지 않는다.
+TEST(RendererShaders_MaterialBundleRenderTargetDraw) {
+    const shader::ShaderTypeName quadPasses[] = {render::RenderTargetQuadVertexType,
+                                                 render::RenderTargetQuadPixelType};
+    const shader::ShaderTypeName uiPasses[] = {render::UiMaterialVertexType,
+                                               render::UiMaterialPixelType};
+    const shader::ShaderTypeName meshPasses[] = {render::ForwardOpaqueVertexType,
+                                                 render::ForwardOpaquePixelType};
+    const uint32 forward = shader::ShaderRenderPathForwardPlus;
+    const shader::VertexInputTypeId input = render::RenderTargetQuadVertexInputName.hash;
+    BundleSet quad(quadPasses, forward, 0, 0, input);
+    BundleSet quadVertex(Span<const shader::ShaderTypeName>(quadPasses, 1), forward, 0, 0, input);
+    BundleSet quadOnMesh(quadPasses);
+    BundleSet mesh(meshPasses);
+    BundleSet ui(uiPasses, forward, 0, 0, shader::NoVertexInputType);
+    BundleSet uiVertex(Span<const shader::ShaderTypeName>(uiPasses, 1), forward, 0, 0,
+                       shader::NoVertexInputType);
+    REQUIRE(quad.ready && quadVertex.ready && quadOnMesh.ready && mesh.ready && ui.ready &&
+            uiVertex.ready);
+    for (const BlendMode blend :
+         {BlendMode::Opaque, BlendMode::Masked, BlendMode::Translucent, BlendMode::AlphaHoldout}) {
+        material::MaterialShaderTraitsFixed traits = UnlitTraits();
+        traits.blendMode = blend;
+        CHECK(render::MaterialHasRenderTargetDrawPasses(*quad.set, Bundle, traits));
+        CHECK(!render::MaterialHasRenderTargetDrawPasses(*quad.set, Bundle + 1, traits));
+        CHECK(!render::MaterialHasRenderTargetDrawPasses(*quadVertex.set, Bundle, traits));
+        CHECK(!render::MaterialHasRenderTargetDrawPasses(*quadOnMesh.set, Bundle, traits));
+        CHECK(!render::MaterialHasRenderTargetDrawPasses(*mesh.set, Bundle, traits));
+        CHECK(!render::MaterialHasRenderTargetDrawPasses(*ui.set, Bundle, traits));
+        CHECK(Judge(quad, traits) == render::MaterialBundleState::Incomplete);
+        traits.domain = MaterialDomain::UserInterface;
+        CHECK(render::MaterialHasRenderTargetDrawPasses(*ui.set, Bundle, traits));
+        CHECK(!render::MaterialHasRenderTargetDrawPasses(*uiVertex.set, Bundle, traits));
+        CHECK(!render::MaterialHasRenderTargetDrawPasses(*quad.set, Bundle, traits));
+    }
+
+    // 엔진 기본 머티리얼과 다른 영역, 아직 받지 않는 블렌드는 셰이더가 있어도 그리지 않는다.
+    material::MaterialShaderTraitsFixed engineDefault = UnlitTraits();
+    engineDefault.engineDefaultMaterial = true;
+    CHECK(!render::MaterialHasRenderTargetDrawPasses(*quad.set, Bundle, engineDefault));
+    material::MaterialShaderTraitsFixed postProcess = UnlitTraits();
+    postProcess.domain = MaterialDomain::PostProcess;
+    CHECK(!render::MaterialHasRenderTargetDrawPasses(*quad.set, Bundle, postProcess));
+    material::MaterialShaderTraitsFixed colored = UnlitTraits();
+    colored.blendMode = BlendMode::TranslucentColoredTransmittance;
+    CHECK(!render::MaterialHasRenderTargetDrawPasses(*quad.set, Bundle, colored));
+    colored.domain = MaterialDomain::UserInterface;
+    CHECK(!render::MaterialHasRenderTargetDrawPasses(*ui.set, Bundle, colored));
 }
 
 // 후처리 영역은 전체 화면 PS 하나가 있어야 한다(51.9.6절 PP6c). 메시 pass 타입으로는 불완전이다.

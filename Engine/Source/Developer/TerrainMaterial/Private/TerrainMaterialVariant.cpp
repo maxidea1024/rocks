@@ -109,6 +109,10 @@ Result<void> UseOnlyVertexInput(NamePool& names, StringView used,
         }
     }
 
+    if (auto removed = remove(material::RenderTargetQuadVertexInputName); !removed) {
+        return removed;
+    }
+
     return remove(material::TerrainVertexInputName);
 }
 

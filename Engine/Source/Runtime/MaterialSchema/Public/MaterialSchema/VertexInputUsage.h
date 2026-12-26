@@ -62,6 +62,11 @@ inline constexpr StringView PlumeVertexInputNames[] = {
 // 않는다: 대상 profile이 Polyte를 켜면 쿠커가 StaticMesh를 쓰는 머티리얼에 더하고, 끄면 지형의
 // Polyte 조합(Docs/Design/Terrain 16.5절)처럼 이름을 직접 담은 머티리얼에서도 뺀다.
 inline constexpr StringView PolyteVertexInputName = "Polyte";
+// 머티리얼을 render target에 그리는 사각형의 정점 입력 타입
+// 이름이다(Docs/Design/RenderTargetTexture 7.3절). 그리는 코드만 아는 용도라 쿠커가 유도하지
+// 못한다. RenderTargetScene::DrawMaterial에 쓸 Surface 머티리얼에 직접 넣는다. UserInterface
+// 머티리얼은 넣지 않아도 된다.
+inline constexpr StringView RenderTargetQuadVertexInputName = "RenderTargetQuad";
 
 ROCKS_STRUCT()
 struct VertexInputUsage {
