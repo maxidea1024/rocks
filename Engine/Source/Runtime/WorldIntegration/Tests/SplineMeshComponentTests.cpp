@@ -1,6 +1,7 @@
 #include "SplineMeshTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Object/FieldNotifications.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>
@@ -368,6 +369,59 @@ TEST(SplineMesh_SameValuesKeepBody) {
     CHECK(!second.IsNull() && !(second == first));
     REQUIRE(set(ArchParams(), SplineMeshUpdate::Now));
     CHECK(body() == second);
+}
+
+// setter는 자기가 바꾼 필드만 한 번씩 알린다. 다시 만들기를 미뤄도 알린다. 필드를 직접 써도 같다.
+TEST(SplineMesh_ChangesAreNotified) {
+    SplineMeshWorld scene;
+    REQUIRE(scene.started);
+    const ObjectHandle handle = scene.Add();
+    REQUIRE(!handle.IsNull());
+
+    uint32 calls = 0;
+    Guid last{};
+    auto subscribed = scene.world->Objects().TrySubscribeAll(
+        scene.world->Access(), handle,
+        FieldChangeDelegate::CreateLambda([&](ObjectHandle object, Guid target) noexcept {
+            CHECK(object == handle);
+            ++calls;
+            last = target;
+        }));
+    REQUIRE(subscribed);
+
+    const auto edit = [&](auto function) noexcept {
+        calls = 0;
+        return static_cast<bool>(scene.world->With<SplineMeshComponent>(handle, function));
+    };
+    CHECK(edit([](SplineMeshComponent& mesh) noexcept {
+        return mesh.SetSpline(ArchParams(), SplineMeshUpdate::Later);
+    }));
+    CHECK(calls == 1u);
+    const Guid params = last;
+
+    CHECK(edit([](SplineMeshComponent& mesh) noexcept {
+        mesh.SetForwardAxis(SplineMeshAxis::Z, SplineMeshUpdate::Later);
+    }));
+    CHECK(calls == 1u && !(last == params));
+
+    // 최소와 최대는 필드 둘이다.
+    CHECK(edit([](SplineMeshComponent& mesh) noexcept {
+        return mesh.SetSplineBoundaries(-10.0f, 10.0f, SplineMeshUpdate::Later);
+    }));
+    CHECK(calls == 2u);
+
+    // 미룬 다시 만들기는 값을 바꾸지 않는다.
+    CHECK(edit([](SplineMeshComponent& mesh) noexcept { mesh.UpdateMesh(); }));
+    CHECK(calls == 0u);
+
+    // 받지 않은 값은 알리지 않는다.
+    CHECK(!edit([](SplineMeshComponent& mesh) noexcept {
+        return mesh.SetSplineBoundaries(static_cast<float>(Infinite), 0.0f);
+    }));
+    CHECK(calls == 0u);
+
+    REQUIRE(WriteDouble(scene, handle, "splineParams.endPos.x", 300.0));
+    CHECK(calls == 1u && last == params);
 }
 
 // 필드를 직접 쓰면 반영하고, 잘못된 값은 Warning 뒤 그 필드만 기본값으로 바꾼다.
