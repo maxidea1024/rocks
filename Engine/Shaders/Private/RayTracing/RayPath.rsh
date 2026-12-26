@@ -24,11 +24,11 @@ struct RayPath {
     // 시작에서 광선의 폭(cm)과, 1 cm마다 넓어지는 폭이다.
     float width;
     float spread;
-    // 경로 추적만 쓴다: 카메라에서 꺾이지 않고 왔다, 그렇게 배경에 닿아 끝났다(weight가 배경의 투과), 굴절이 아닌 튕김을 했다,
-    // 튕긴 횟수, 빗나갔을 때 하늘빛에 곱하는 무게(0–1)다.
+    // 경로 추적만 쓴다: 카메라에서 꺾이지 않고 왔다, 그렇게 배경에 닿아 끝났다(weight가 배경의 투과), 처음 산란한 lobe의
+    // 종류(RayPathScatter* — 굴절은 산란이 아니다), 튕긴 횟수, 빗나갔을 때 하늘빛에 곱하는 무게(0–1)다.
     bool straight;
     bool background;
-    bool scattered;
+    uint scatter;
     uint bounces;
     float skyWeight;
 };
@@ -54,7 +54,7 @@ void StoreRayPath(RWByteAddressBuffer output, uint slot, RayPath path) {
     const uint2 direction = QuantizeOctahedral(path.direction, 16u);
     const uint skyWeight = (uint)(saturate(path.skyWeight) * 65535.0 + 0.5);
     const uint state = (path.alive ? RayPathAlive : 0u) | (path.straight ? RayPathStraight : 0u) |
-                       (path.background ? RayPathBackground : 0u) | (path.scattered ? RayPathScattered : 0u) |
+                       (path.background ? RayPathBackground : 0u) | (path.scatter << RayPathScatterShift) |
                        (min(path.bounces, RayPathBounceMask) << RayPathBounceShift) |
                        (skyWeight << RayPathSkyWeightShift);
     const uint address = slot * RayPathBytes;
@@ -70,7 +70,7 @@ RayPath LoadRayPathWords(uint4 first, uint4 second) {
     path.alive = (second.w & RayPathAlive) != 0u;
     path.straight = (second.w & RayPathStraight) != 0u;
     path.background = (second.w & RayPathBackground) != 0u;
-    path.scattered = (second.w & RayPathScattered) != 0u;
+    path.scatter = (second.w >> RayPathScatterShift) & RayPathScatterMask;
     path.bounces = (second.w >> RayPathBounceShift) & RayPathBounceMask;
     path.skyWeight = (float)(second.w >> RayPathSkyWeightShift) / 65535.0;
     path.start = asfloat(first.xyz);

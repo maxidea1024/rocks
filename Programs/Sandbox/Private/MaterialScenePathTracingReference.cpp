@@ -60,7 +60,8 @@ Vec3d SurfaceResponse(const PathReferenceSurface& surface, const Vec3d& toLight)
         0.5 / (NoL * (NoV * (1.0 - alpha) + alpha) + NoV * (NoL * (1.0 - alpha) + alpha));
     const double grazing = PlatformMath::Pow(1.0 - Dot(surface.toViewer, halfway), 5.0);
     const Vec3d fresnel = Vec3d::Splat(grazing) + surface.specular * (1.0 - grazing);
-    return (surface.diffuse * (1.0 / math::Pi<double>)+fresnel * (distribution * visibility)) * NoL;
+    const double specular = distribution * visibility * surface.specularShare;
+    return (surface.diffuse * (1.0 / math::Pi<double>)+fresnel * specular) * NoL;
 }
 
 // 광원의 가운데까지의 거리와 방향이 정하는 감쇠다(역제곱은 넣지 않는다).
@@ -244,7 +245,7 @@ Vec3d PathReferenceLight(const PathReferenceSurface& surface,
 }
 
 Vec3d PathReferenceRoom(const PathReferenceSurface& surface, uint32 bounces, const Vec3d& sky,
-                        uint32 seed) noexcept {
+                        uint32 seed, const PathReferenceParts& parts) noexcept {
     const Vec3d emitted = Vec3d::Splat(radia_test::RadiaSceneEmissive);
     RadiaSurfaceHit first;
     first.found = true;
@@ -260,12 +261,19 @@ Vec3d PathReferenceRoom(const PathReferenceSurface& surface, uint32 bounces, con
         RadiaSurfaceHit hit = first;
         Vec3d weight = Vec3d::Splat(1.0);
         for (uint32 bounce = 0; bounce <= bounces; ++bounce) {
-            sum = sum + Multiplied(weight, emitted);
+            const bool counts = bounce != 0 || parts.direct;
+            if (bounce == 0 ? parts.direct : parts.bouncedEmission) {
+                sum = sum + Multiplied(weight, emitted);
+            }
+
             if (bounce == bounces) {
                 break;
             }
 
-            sum = sum + Multiplied(weight, RoomDirectLight(place, hit));
+            if (counts) {
+                sum = sum + Multiplied(weight, RoomDirectLight(place, hit));
+            }
+
             const SideAxes sides(place.normal);
             const double height = math::Sqrt(PathNumber(state));
             const Vec3d direction =
@@ -274,8 +282,11 @@ Vec3d PathReferenceRoom(const PathReferenceSurface& surface, uint32 bounces, con
             weight = Multiplied(weight, SurfaceResponse(place, direction) *
                                             (math::Pi<double> / math::Max(height, 1.0e-6)));
             hit = radia_test::TraceObjects(place.position + place.normal * 0.01, direction);
-            if (!hit.found) {
+            if (!hit.found && counts) {
                 sum = sum + Multiplied(weight, sky);
+            }
+
+            if (!hit.found || !parts.indirect) {
                 break;
             }
 

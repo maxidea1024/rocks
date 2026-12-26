@@ -1517,7 +1517,7 @@ Result<Span<const ViewDesc>> Renderer::LowerPathTracedViews(Span<const ViewDesc>
 
     for (const ViewDesc& view : views) {
         const bool traced = view.renderMode == RenderMode::PathTracing;
-        (void)loweredViews_.TryPushBack(traced ? PathTracingViewOf(view) : view);
+        (void)loweredViews_.TryPushBack(traced ? PathTracingViewOf(view, pathTracing_) : view);
     }
 
     return Out::Success(loweredViews_.View());

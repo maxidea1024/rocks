@@ -65,6 +65,12 @@ const PathTranslucencyBox DecalBoxes[] = {
      false},
     {Vec3d(-148.0, 275.0, 290.0), Vec3d(PlateHalf, 65.0, 50.0), PathTranslucencyMaterial::Mirror}};
 
+// 카메라에서 깊이 260, 520, 1000 cm에 하나씩이다. 가운데 것이 초점면에 있다.
+const PathTranslucencyBox LensBoxes[] = {
+    {Vec3d(-253.0, 35.0, 213.0), Vec3d::Splat(25.0), PathTranslucencyMaterial::UnlitConstant},
+    {Vec3d(9.0, 47.0, 46.0), Vec3d::Splat(40.0), PathTranslucencyMaterial::UnlitConstant},
+    {Vec3d(551.0, 143.0, -263.0), Vec3d::Splat(90.0), PathTranslucencyMaterial::UnlitConstant}};
+
 // TestContent의 머티리얼이 갖는 값이다.
 const Vec3d UnlitEmissive(0.25, 0.5, 0.75);
 const Vec3d TranslucentEmissive(0.9, 0.2, 0.1);
@@ -296,6 +302,8 @@ Span<const PathTranslucencyBox> PathTranslucencyBoxes(PathTracingSceneContent co
         boxes = InsideGlassBoxes;
     } else if (content == PathTracingSceneContent::Decals) {
         boxes = DecalBoxes;
+    } else if (content == PathTracingSceneContent::Lens) {
+        boxes = LensBoxes;
     }
 
     return boxes;
@@ -334,7 +342,7 @@ void CheckPathLayers(PathTracingSceneContent content, const PathTracingSceneRead
     const Span<const PathTranslucencyBox> boxes(all.Data() + 1, all.Size() - 1);
     const render::ViewDesc view = MakePathTracingSceneView(content, {});
     const RadiaCameraRays rays(view, PathTracingSceneSize);
-    const uint32 traces = view.post.pathTracingMaxBounces + 1 +
+    const uint32 traces = view.post.pathTracing.maxBounces + 1 +
                           PathTracingSceneSettings(content).pathTracing.maxTransparentLayers;
     const uint32 width = static_cast<uint32>(PathTracingSceneSize.x);
     const uint32 height = static_cast<uint32>(PathTracingSceneSize.y);

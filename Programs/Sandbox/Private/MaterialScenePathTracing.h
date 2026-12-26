@@ -13,7 +13,8 @@
 // 장면 PA(경로 추적 렌더 모드 — Docs/Design/RayScene 10장)다. 장면 RG의 카메라로 내용 열을 그리고
 // CPU가 구한 답과 견준다. 반투명 내용의 물체와 답은 MaterialScenePathTranslucency.h, 유리와 물의
 // 답은 MaterialScenePathMedium.h, 데칼과 그 답은 MaterialScenePathDecals.h, 해가 있는 하늘은
-// MaterialScenePathSky.h에 있다. 광선을 추적하고 히트의 머티리얼을 평가하는 장치에서만 돈다.
+// MaterialScenePathSky.h, 빛의 몫은 MaterialScenePathParts.h, 렌즈는 MaterialScenePathLens.h에
+// 있다. 광선을 추적하고 히트의 머티리얼을 평가하는 장치에서만 돈다.
 //
 // 내용마다 첫 표본, 목표 수까지 쌓은 그림, 다 쌓은 뒤의 그림, 다시 시작한 첫 표본을 읽는다. 난수가
 // 프레임 번호를 쓰지 않으므로 첫 표본 둘과 다 쌓은 그림 둘은 byte까지 같아야 한다.
@@ -45,6 +46,16 @@ enum class PathTracingSceneContent : rocks::uint8 {
     // 천정에 밝은 네모가 있는 하늘 아래의 바닥이다. 뒤의 것은 하늘을 광원처럼 고르지 않는다.
     SunnySky,
     SunnySkyUnsampled,
+    // 모든 광원과 하늘의 직접광에서 확산이나 반사만 본다.
+    DirectDiffuse,
+    DirectSpecular,
+    // 방에서 튕긴 빛을 빼거나 튕긴 빛만 본다.
+    DirectOnly,
+    BouncedOnly,
+    // 바닥이 거울인 방에서 반사로 튕긴 빛만 뺀다.
+    DiffuseBounces,
+    // 초점면과 그 앞뒤에 놓인 상자를 렌즈로 본다.
+    Lens,
     Count
 };
 
@@ -73,6 +84,8 @@ PathTracingSceneStep PathTracingSceneStepOf(rocks::uint32 frame) noexcept;
 const char* PathTracingSceneName(PathTracingSceneContent content) noexcept;
 // 이 내용이 radia_test의 물체 object를 그리는가다. 반투명 내용은 자기 상자를 그린다.
 bool PathTracingSceneShows(PathTracingSceneContent content, rocks::uint32 object) noexcept;
+// 바닥이 M_SsrMirror인 내용인가다.
+bool PathTracingSceneMirrorsFloor(PathTracingSceneContent content) noexcept;
 bool PathTracingSceneHasSky(PathTracingSceneContent content) noexcept;
 rocks::Vec3 PathTracingSceneSky() noexcept;
 // 하늘 cube의 +z면 가운데의 텍셀 2 × 2를 칠하는 내용인가와, 그 색이다.

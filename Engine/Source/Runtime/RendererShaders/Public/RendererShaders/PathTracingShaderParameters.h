@@ -56,17 +56,21 @@ struct alignas(16) PathTracingParameters {
         pathTracingBackgroundOutput;
 };
 
-// 그 상수다(64 byte): pathTracingControl = (view의 폭, 띠의 첫 줄, 표본 번호, 추적의 번호),
+// 그 상수다(96 byte): pathTracingControl = (view의 폭, 띠의 첫 줄, 표본 번호, 추적의 번호),
 // pathTracingState = (광원 수, 띠의 광선 수, PathTracing* flag, 최대 튕김 수), pathTracingScale =
 // (픽셀 필터의 폭(픽셀), 튕긴 빛의 상한(노출을 곱한 값, 0이면 자르지 않음), 광선의 길이(cm), 새
 // 표본의 비율), pathTracingSky = (하늘의 테이블의 단계 수(0이면 없음), 테이블을 만드는 CS의 할 일과
-// 쓰는 단계, 0)이다.
+// 쓰는 단계, 0), pathTracingLens = (렌즈의 가로와 세로 반지름, 초점 거리(cm, 0이면 렌즈 없음),
+// Petzval 사각형의 모서리 반경), pathTracingPetzval = (세기, 감쇠 지수, 제외 사각형의 반 크기 x와
+// y)이다.
 ROCKS_SHADER_PARAMETERS(Name = "PathTracingRoot", RootConstants)
 struct alignas(16) PathTracingConstants {
     shader::ShaderUint4 pathTracingControl;
     shader::ShaderUint4 pathTracingState;
     shader::ShaderFloat4 pathTracingScale;
     shader::ShaderUint4 pathTracingSky;
+    shader::ShaderFloat4 pathTracingLens;
+    shader::ShaderFloat4 pathTracingPetzval;
 };
 
 // 쌓은 그림을 장면 색과 깊이에 합치는 PS의 자원이다(엔진 타입 PathTracingCompositePixel).

@@ -51,7 +51,7 @@ PathTracing은 하드웨어 ray tracing(`RHI_RAYTRACING`)에서만 돈다.
 
 **RS11b(2026-12-13, 개정 296).**
 
-- **모드**: `ViewDesc::renderMode`(`RenderMode` — Raster·PathTracing, `LastRenderMode`), `PostSettings::pathTracingSamplesPerPixel`(2048)·`pathTracingMaxBounces`(32 — UE 기본). view 검사가 모르는 모드와 표본 수 0을 거부한다.
+- **모드**: `ViewDesc::renderMode`(`RenderMode` — Raster·PathTracing, `LastRenderMode`), `PostSettings::pathTracing.samplesPerPixel`(2048)·`maxBounces`(32 — UE 기본). view 검사가 모르는 모드와 표본 수 0을 거부한다.
 - **누적·리셋**: `Renderer/PathTracing.h` — `PathTracingSettingsOf`, `PathTracingFrame`(장면 무효화 값·카메라·회전·jitter 없는 투영·사각형·설정·cut·강제), `PathTracingAccumulation`, `PathTracingShouldReset`, `AdvancePathTracingAccumulation`(리셋이면 0, 목표 표본 수에서 멈춤). 카메라 판정은 TAA와 같은 `IsLargeCameraMovement`를 문턱 인자 판으로 넓혀 쓴다(PathTracing 0.18°·0.001 cm, TAA 75°·10000 cm 그대로).
 - **렌더러**: `Renderer::PathTracingInvalidation`(장면 변경 packet마다 +1 — 인스턴스·메시·머티리얼·profile·광원·반사 capture·decal·sky·안개·대기·엔진 기본 머티리얼, 로드 대기 수만은 아님), PathTracing view는 view 목록에서 빼고 `UnsupportedViewCount`를 올리며 Error를 한 번 남긴다.
 - **시험**: `PathTracingTests` 3(리셋 규칙 경계, 표본 진행·상한·리셋, 렌더러 카운터·제외·Error 한 번), `Temporal` 21 그대로. D3D12 self-test PASS(셰이더 변경 없음 — 장치 하나).

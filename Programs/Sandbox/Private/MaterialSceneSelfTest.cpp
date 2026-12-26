@@ -15441,7 +15441,10 @@ uint32 FillPathTracingObjects(PathTracingSceneContent content, render::RenderMes
     };
     for (uint32 index = 0; index < radia_test::RadiaSceneObjects; ++index) {
         if (PathTracingSceneShows(content, index)) {
-            add(radia_test::RadiaSceneTransform(index), PathTranslucencyMaterial::LitConstant,
+            const bool mirror =
+                index == radia_test::RadiaSceneFloor && PathTracingSceneMirrorsFloor(content);
+            add(radia_test::RadiaSceneTransform(index),
+                mirror ? PathTranslucencyMaterial::Mirror : PathTranslucencyMaterial::LitConstant,
                 true);
         }
     }
@@ -32653,7 +32656,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, cube, plane, removals);
 
-                // 장면 PA(경로 추적 렌더 모드 — RayScene 10장): 내용 여섯이다.
+                // 장면 PA(경로 추적 렌더 모드 — RayScene 10장): 내용마다 한 번이다.
                 for (uint32 pathContent = 0;
                      pathContent < static_cast<uint32>(PathTracingSceneContent::Count);
                      ++pathContent) {

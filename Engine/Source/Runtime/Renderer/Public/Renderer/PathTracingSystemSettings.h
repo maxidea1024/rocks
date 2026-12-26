@@ -15,8 +15,13 @@ struct PathTracingSystemSettings {
     int32 maxBounces = -1;
     // 픽셀 필터(Gaussian)의 폭(픽셀)이다. 0이면 픽셀의 가운데만 쏜다.
     float filterWidth = 3.0f;
-    // 튕긴 광선 하나가 가져오는 빛의 상한(노출을 곱한 값)이다. 0이면 자르지 않는다.
-    float maxPathIntensity = 24.0f;
+    // 튕긴 광선 하나가 가져오는 빛의 상한(노출을 곱한 값)이다. 0이면 자르지 않고, 음수면 view의
+    // 후처리 설정을 쓴다.
+    float maxPathIntensity = -1.0f;
+    // 0이면 모든 view에서 끄고, 0보다 크면 켠다. 음수면 view의 후처리 설정을 쓴다. 차례로 튕긴
+    // 광선이 만난 자체발광, 렌즈에서 쏘는 피사계 심도다(11.2·11.3절).
+    int32 emissiveMaterials = -1;
+    int32 referenceDepthOfField = -1;
     // 거친 면에서 튕긴 뒤에 만나는 표면을 그만큼 거칠게 본다. 흰 점이 줄고 caustics가 흐려진다.
     bool approximateCaustics = true;
     // 경로 하나가 튕기지 않고 지나갈 수 있는 반투명 면의 여유다(10.13.2절). 하나마다 pass가 늘고,

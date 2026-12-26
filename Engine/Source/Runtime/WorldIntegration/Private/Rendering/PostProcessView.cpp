@@ -430,10 +430,31 @@ PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
     counter.Copy(s.overrideScreenSpaceReflectionMaxRoughness, s.screenSpaceReflectionMaxRoughness,
                  post.screenSpaceReflectionMaxRoughness);
     counter.Copy(s.overridePathTracingMaxBounces, static_cast<uint32>(s.pathTracingMaxBounces),
-                 post.pathTracingMaxBounces);
+                 post.pathTracing.maxBounces);
     counter.Copy(s.overridePathTracingSamplesPerPixel,
                  static_cast<uint32>(s.pathTracingSamplesPerPixel),
-                 post.pathTracingSamplesPerPixel);
+                 post.pathTracing.samplesPerPixel);
+    counter.Copy(s.overridePathTracingMaxPathIntensity, s.pathTracingMaxPathIntensity,
+                 post.pathTracing.maxPathIntensity);
+    counter.Copy(s.overridePathTracingEnableEmissiveMaterials, s.pathTracingEnableEmissiveMaterials,
+                 post.pathTracing.emissiveMaterials);
+    counter.Copy(s.overridePathTracingEnableReferenceDepthOfField,
+                 s.pathTracingEnableReferenceDepthOfField, post.pathTracing.referenceDepthOfField);
+    counter.Copy(s.overridePathTracingEnableDenoiser, s.pathTracingEnableDenoiser,
+                 post.pathTracing.denoiser);
+    render::PostPathTracingParts& parts = post.pathTracing.parts;
+    counter.Copy(s.overridePathTracingIncludeEmissive, s.pathTracingIncludeEmissive,
+                 parts.emissive);
+    counter.Copy(s.overridePathTracingIncludeDiffuse, s.pathTracingIncludeDiffuse, parts.diffuse);
+    counter.Copy(s.overridePathTracingIncludeIndirectDiffuse, s.pathTracingIncludeIndirectDiffuse,
+                 parts.indirectDiffuse);
+    counter.Copy(s.overridePathTracingIncludeSpecular, s.pathTracingIncludeSpecular,
+                 parts.specular);
+    counter.Copy(s.overridePathTracingIncludeIndirectSpecular, s.pathTracingIncludeIndirectSpecular,
+                 parts.indirectSpecular);
+    counter.Copy(s.overridePathTracingIncludeVolume, s.pathTracingIncludeVolume, parts.volume);
+    counter.Copy(s.overridePathTracingIncludeIndirectVolume, s.pathTracingIncludeIndirectVolume,
+                 parts.indirectVolume);
 
     // 조리개·렌즈 모양과 모바일 DOF.
     counter.Copy(s.overrideDepthOfFieldEnabled, s.depthOfFieldEnabled, post.depthOfField.enabled);

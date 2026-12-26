@@ -107,13 +107,19 @@ ROCKS_RAY_SCENE_CONSTANT RayHitPlaceMoving = 1073741824u;
 ROCKS_RAY_SCENE_CONSTANT RayPathBytes = 32u;
 ROCKS_RAY_SCENE_CONSTANT RayPathAlive = 1u;
 // 경로 추적만 쓴다(10.13.2·10.14.2·11.1.2절): 카메라에서 꺾이지 않고 온 광선이다, 그렇게 배경에 닿아 끝났다(무게가 배경의 투과),
-// 굴절이 아닌 튕김을 했다, 튕긴 횟수의 자리, 빗나갔을 때 하늘빛에 곱하는 무게(0–1을 65535단계)의 자리.
+// 처음 산란한 lobe의 종류(RayPathScatter*, 굴절은 산란이 아니다)의 자리, 튕긴 횟수의 자리, 빗나갔을 때 하늘빛에 곱하는
+// 무게(0–1을 65535단계)의 자리.
 ROCKS_RAY_SCENE_CONSTANT RayPathStraight = 2u;
 ROCKS_RAY_SCENE_CONSTANT RayPathBackground = 4u;
-ROCKS_RAY_SCENE_CONSTANT RayPathScattered = 8u;
+ROCKS_RAY_SCENE_CONSTANT RayPathScatterShift = 3u;
+ROCKS_RAY_SCENE_CONSTANT RayPathScatterMask = 3u;
 ROCKS_RAY_SCENE_CONSTANT RayPathBounceShift = 5u;
 ROCKS_RAY_SCENE_CONSTANT RayPathBounceMask = 2047u;
 ROCKS_RAY_SCENE_CONSTANT RayPathSkyWeightShift = 16u;
+ROCKS_RAY_SCENE_CONSTANT RayPathScatterNone = 0u;
+ROCKS_RAY_SCENE_CONSTANT RayPathScatterDiffuse = 1u;
+ROCKS_RAY_SCENE_CONSTANT RayPathScatterSpecular = 2u;
+ROCKS_RAY_SCENE_CONSTANT RayPathScatterVolume = 3u;
 // 히트를 비추는 CS가 경로를 다루는 flag다: 첫 히트이다, 더 튕길 수 있다.
 ROCKS_RAY_SCENE_CONSTANT RayPathFirst = 1u;
 ROCKS_RAY_SCENE_CONSTANT RayPathContinues = 2u;
@@ -240,6 +246,17 @@ ROCKS_RAY_SCENE_CONSTANT PathTracingPrimary = 1u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingLast = 2u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingRoughens = 4u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingBlendsHistory = 8u;
+// 더할 빛의 몫이다(11.2절). 앞의 넷은 산란하기 전의 히트의 것이고, Indirect 셋은 처음 산란한 lobe가 그것인 경로이며,
+// 마지막은 튕긴 광선이 만난 자체발광이다. PathTracingScatteringParts는 산란하는 몫 여섯이다.
+ROCKS_RAY_SCENE_CONSTANT PathTracingPartEmissive = 16u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingPartDiffuse = 32u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingPartSpecular = 64u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingPartVolume = 128u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingPartIndirectDiffuse = 256u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingPartIndirectSpecular = 512u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingPartIndirectVolume = 1024u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingPartBouncedEmissive = 2048u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingScatteringParts = 2016u;
 // 하늘의 테이블을 만드는 CS가 할 일이다(11.1.1절): 잎을 잰다, 자식 넷을 더한다, 잎에서 평균을 뺀다.
 ROCKS_RAY_SCENE_CONSTANT PathTracingSkyMeasure = 0u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingSkyGather = 1u;
@@ -254,6 +271,13 @@ ROCKS_RAY_SCENE_CONSTANT PathTracingSkyGroupSize = 64u;
 ROCKS_SHADER_STATIC_ASSERT(RayInstanceRowMask == (1u << 24u) - 1u, "the instance id has 24 bits");
 ROCKS_SHADER_STATIC_ASSERT(RayHitPlaceLit == 1u << (2u * RayHitPlaceNormalBits),
                            "the flags of a hit place fill the bits above its normal");
+ROCKS_SHADER_STATIC_ASSERT((RayPathScatterMask << RayPathScatterShift) < (1u << RayPathBounceShift),
+                           "the scatter kind of a path ends below its bounces");
+ROCKS_SHADER_STATIC_ASSERT(PathTracingScatteringParts ==
+                               (PathTracingPartDiffuse | PathTracingPartSpecular | PathTracingPartVolume |
+                                PathTracingPartIndirectDiffuse | PathTracingPartIndirectSpecular |
+                                PathTracingPartIndirectVolume),
+                           "the scattering parts are the six lobe parts");
 ROCKS_SHADER_STATIC_ASSERT(((RayPathBounceMask << RayPathBounceShift) >> RayPathSkyWeightShift) == 0u,
                            "the bounces of a path end below its sky weight");
 ROCKS_SHADER_STATIC_ASSERT(RayOpacityPlaceMask == (1u << RayOpacityLevelShift) - 1u,

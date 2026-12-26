@@ -1,6 +1,6 @@
 # RayScene — 하드웨어 광선 추적 장면
 
-상태: 설계(개정 20, 2026-12-27). 구현은 6장의 단계 순서대로 한다.
+상태: 설계(개정 21, 2026-12-27). 구현은 6장의 단계 순서대로 한다.
 
 `RayScene`은 하드웨어 광선 추적(ray tracing)이 쓰는 장면 표현이다. 메시마다의 하위 가속 구조(BLAS)와 프레임마다의 상위 가속 구조(TLAS)를 소유하고, 이를 쓰는 기능(Radia의 추적, 반사, 그림자, `DynamicGiMethod::RayTraced`, `RenderMode::PathTracing`)에 같은 장면을 준다. 계획 14.4절과 Renderer 12.3절이 가리키는 "별도 스펙"이 이 문서다.
 
@@ -20,6 +20,7 @@
 
 ## 개정
 
+- 개정 21(2026-12-27): PT3b 구현. 후처리의 경로 추적 값이 `PostSettings::pathTracing` 하나로 모이고, 경로의 flag word의 bit 3–4가 처음 산란한 lobe의 종류가 된다. `render.path_tracing.max_path_intensity`의 기본이 −1(view의 값)로 바뀐다(11.2·11.3절).
 - 개정 20(2026-12-27): PT3을 11장에 정하고(RYD78–RYD82) PT3a를 구현한다. 경로의 flag word에서 튕긴 횟수의 자리가 bit 5–15로 옮기고, bit 16–31에 하늘빛의 무게가 들어간다.
 - 개정 19(2026-12-27): 경로 추적의 데칼(PT2c)을 10.15절에 정하고 구현한다(RYD75–RYD77). 구획 flag `RayGeometryNoDecals`가 늘고, 묶음 목록의 머리에 데칼 기록의 자리가 늘었다.
 - 개정 18(2026-12-27): 경로 추적의 굴절과 매질, 물(PT2b)을 10.14절에 정하고 구현한다(RYD71–RYD74). 물의 구획을 경로 추적 view의 광선에만 보이게 넣는다(`RayGeometryWater`). 투과 테이블의 둘째 word를 유리의 값으로 쓴다.

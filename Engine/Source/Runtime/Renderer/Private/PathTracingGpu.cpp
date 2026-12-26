@@ -360,10 +360,23 @@ Result<void> FillPathTracingHistory(RenderGraph& graph, const PathTracingInputs&
     return Result<void>::Success();
 }
 
+uint32 PathTracingPartsOf(const PathTracingSettings& settings) noexcept {
+    const PostPathTracingParts& parts = settings.parts;
+    return (parts.emissive ? PathTracingPartEmissive : 0u) |
+           (parts.diffuse ? PathTracingPartDiffuse : 0u) |
+           (parts.specular ? PathTracingPartSpecular : 0u) |
+           (parts.volume ? PathTracingPartVolume : 0u) |
+           (parts.indirectDiffuse ? PathTracingPartIndirectDiffuse : 0u) |
+           (parts.indirectSpecular ? PathTracingPartIndirectSpecular : 0u) |
+           (parts.indirectVolume ? PathTracingPartIndirectVolume : 0u) |
+           (settings.emissiveMaterials ? PathTracingPartBouncedEmissive : 0u);
+}
+
 uint32 PathTracingFlagsOf(const PathTracingInputs& inputs, uint32 trace, uint32 count) noexcept {
     return (trace == 0 ? PathTracingPrimary : 0u) | (trace + 1 == count ? PathTracingLast : 0u) |
            (inputs.settings.approximateCaustics ? PathTracingRoughens : 0u) |
-           (inputs.sample != 0 ? PathTracingBlendsHistory : 0u);
+           (inputs.sample != 0 ? PathTracingBlendsHistory : 0u) |
+           PathTracingPartsOf(inputs.settings);
 }
 
 // 띠 하나의 표본을 구해 이력에 섞는다(10.3절). shared는 표면이 빈 자원이다.
@@ -384,6 +397,12 @@ Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingSha
         shader::ShaderFloat4{settings.filterWidth, settings.maxPathIntensity, PathTracingRayLength,
                              1.0f / (static_cast<float>(inputs.sample) + 1.0f)};
     constants.pathTracingSky = shader::ShaderUint4{skyLevels, 0u, 0u, 0u};
+    const PathTracingLens& lens = settings.lens;
+    constants.pathTracingLens = shader::ShaderFloat4{lens.radius[0], lens.radius[1],
+                                                     lens.focusDistance, lens.petzvalBoxRadius};
+    constants.pathTracingPetzval =
+        shader::ShaderFloat4{lens.petzvalStrength, lens.petzvalFalloff, lens.petzvalBoxExtents[0],
+                             lens.petzvalBoxExtents[1]};
 
     const graphics::PipelineBindingNames names = PathTracingNames();
     const ComputeGroupCount groups = WrapGroupCount(GroupsFor(rays, RayHitGroupSize));

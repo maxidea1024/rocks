@@ -5,7 +5,9 @@
 #include <stdio.h>
 
 #include "MaterialScenePathDecals.h"
+#include "MaterialScenePathLens.h"
 #include "MaterialScenePathMedium.h"
+#include "MaterialScenePathParts.h"
 #include "MaterialScenePathSky.h"
 #include "MaterialScenePathTracingReference.h"
 #include "MaterialScenePathTranslucency.h"
@@ -64,10 +66,24 @@ usize PixelCount() noexcept {
     return static_cast<usize>(PathTracingSceneSize.x) * static_cast<usize>(PathTracingSceneSize.y);
 }
 
+bool IsRoom(PathTracingSceneContent content) noexcept {
+    return content == PathTracingSceneContent::Room ||
+           content == PathTracingSceneContent::DirectOnly ||
+           content == PathTracingSceneContent::BouncedOnly ||
+           content == PathTracingSceneContent::DiffuseBounces;
+}
+
+// 바닥 하나를 모든 광원이 비추는 내용이다.
+bool HasEveryLight(PathTracingSceneContent content) noexcept {
+    return content == PathTracingSceneContent::Lights ||
+           content == PathTracingSceneContent::DirectDiffuse ||
+           content == PathTracingSceneContent::DirectSpecular;
+}
+
 // 이 내용의 물체만 본 첫 히트다.
 RadiaSurfaceHit TraceContent(PathTracingSceneContent content, const Vec3d& start,
                              const Vec3d& direction) noexcept {
-    if (content == PathTracingSceneContent::Room) {
+    if (IsRoom(content)) {
         return radia_test::TraceObjects(start, direction);
     }
 
@@ -83,22 +99,28 @@ bool IsComparable(PathTracingSceneContent content, const RadiaSurfaceHit& hit, c
         return false;
     }
 
-    return content == PathTracingSceneContent::Room
-               ? IsClearHit(hit, start, direction) &&
-                     radia_test::ShadeOf(hit, PathSceneShadowMargin) !=
-                         radia_test::RadiaShade::Unknown
-               : IsClearSurface(hit);
+    return IsRoom(content) ? IsClearHit(hit, start, direction) &&
+                                 radia_test::ShadeOf(hit, PathSceneShadowMargin) !=
+                                     radia_test::RadiaShade::Unknown
+                           : IsClearSurface(hit);
 }
 
-Vec3d ExpectedColor(PathTracingSceneContent content, const PathReferenceSurface& surface,
+Vec3d ExpectedColor(PathTracingSceneContent content, PathReferenceSurface surface,
                     uint32 seed) noexcept {
     const Vec3d sky(PathTracingSceneSky());
-    if (content == PathTracingSceneContent::Room) {
-        return PathReferenceRoom(surface, PathSceneRoomBounces, sky, seed);
+    const render::PostPathTracingParts shown = PathPartsOf(content);
+    if (IsRoom(content)) {
+        PathReferenceParts parts;
+        parts.direct = shown.diffuse;
+        parts.indirect = shown.indirectDiffuse;
+        parts.bouncedEmission = PathPartsKeepBouncedEmission(content);
+        return PathReferenceRoom(surface, PathSceneRoomBounces, sky, seed, parts);
     }
 
-    Vec3d color = Vec3d::Splat(radia_test::RadiaSceneEmissive);
-    if (content == PathTracingSceneContent::Furnace) {
+    surface.diffuse = shown.diffuse ? surface.diffuse : Vec3d::Zero();
+    surface.specularShare = shown.specular ? 1.0 : 0.0;
+    Vec3d color = Vec3d::Splat(shown.emissive ? radia_test::RadiaSceneEmissive : 0.0);
+    if (PathTracingSceneHasSky(content)) {
         color = color + PathReferenceSky(surface, sky);
     }
 
@@ -112,7 +134,7 @@ Vec3d ExpectedColor(PathTracingSceneContent content, const PathReferenceSurface&
 // 픽셀을 묶는 번호다. 광원의 내용은 가장 가까운 local 광원, 나머지는 물체와 면의 축이다.
 uint32 GroupOf(PathTracingSceneContent content, const RadiaSurfaceHit& hit) noexcept {
     uint32 group = 0;
-    if (content == PathTracingSceneContent::Lights) {
+    if (HasEveryLight(content)) {
         double nearest = 1.0e30;
         for (uint32 light = PathSceneDirectional + 1; light < PathTracingSceneLights(content);
              ++light) {
@@ -266,8 +288,11 @@ void CheckCoverage(const PathTracingSceneReadback& run, PathTracingSceneCheckFn 
 
 uint32 BouncesOf(PathTracingSceneContent content) noexcept {
     uint32 bounces = 1;
-    if (content == PathTracingSceneContent::Room) {
+    if (IsRoom(content)) {
         bounces = PathSceneRoomBounces;
+    } else if (content == PathTracingSceneContent::Lens) {
+        // 자체발광만 본다.
+        bounces = 0;
     } else if (content == PathTracingSceneContent::Glass ||
                content == PathTracingSceneContent::Water) {
         bounces = PathSceneMediumBounces;
@@ -331,6 +356,18 @@ const char* PathTracingSceneName(PathTracingSceneContent content) noexcept {
         return "a sky with a bright spot";
     case PathTracingSceneContent::SunnySkyUnsampled:
         return "a sky with a bright spot that is not sampled";
+    case PathTracingSceneContent::DirectDiffuse:
+        return "only direct diffuse light";
+    case PathTracingSceneContent::DirectSpecular:
+        return "only direct specular light";
+    case PathTracingSceneContent::DirectOnly:
+        return "a room without bounced light";
+    case PathTracingSceneContent::BouncedOnly:
+        return "a room with only bounced light";
+    case PathTracingSceneContent::DiffuseBounces:
+        return "a mirror floor without specular bounces";
+    case PathTracingSceneContent::Lens:
+        return "a thin lens";
     case PathTracingSceneContent::Count:
         break;
     }
@@ -345,8 +382,13 @@ bool PathTracingSceneShows(PathTracingSceneContent content, uint32 object) noexc
     case PathTracingSceneContent::Lights:
     case PathTracingSceneContent::SunnySky:
     case PathTracingSceneContent::SunnySkyUnsampled:
+    case PathTracingSceneContent::DirectDiffuse:
+    case PathTracingSceneContent::DirectSpecular:
         return object == radia_test::RadiaSceneFloor;
     case PathTracingSceneContent::Room:
+    case PathTracingSceneContent::DirectOnly:
+    case PathTracingSceneContent::BouncedOnly:
+    case PathTracingSceneContent::DiffuseBounces:
         return object < RadiaSceneObjects;
     case PathTracingSceneContent::Layers:
     case PathTracingSceneContent::FewLayers:
@@ -355,6 +397,7 @@ bool PathTracingSceneShows(PathTracingSceneContent content, uint32 object) noexc
     case PathTracingSceneContent::Water:
     case PathTracingSceneContent::InsideGlass:
     case PathTracingSceneContent::Decals:
+    case PathTracingSceneContent::Lens:
     case PathTracingSceneContent::Count:
         break;
     }
@@ -362,10 +405,16 @@ bool PathTracingSceneShows(PathTracingSceneContent content, uint32 object) noexc
     return false;
 }
 
+bool PathTracingSceneMirrorsFloor(PathTracingSceneContent content) noexcept {
+    return content == PathTracingSceneContent::DiffuseBounces;
+}
+
 bool PathTracingSceneHasSky(PathTracingSceneContent content) noexcept {
-    return content == PathTracingSceneContent::Furnace ||
-           content == PathTracingSceneContent::Room || content == PathTracingSceneContent::Glass ||
-           content == PathTracingSceneContent::Water || PathTracingSceneHasSun(content);
+    return content == PathTracingSceneContent::Furnace || IsRoom(content) ||
+           content == PathTracingSceneContent::DirectDiffuse ||
+           content == PathTracingSceneContent::DirectSpecular ||
+           content == PathTracingSceneContent::Glass || content == PathTracingSceneContent::Water ||
+           PathTracingSceneHasSun(content);
 }
 
 Vec3 PathTracingSceneSky() noexcept {
@@ -384,8 +433,13 @@ Vec3 PathTracingSceneSun() noexcept {
 uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept {
     switch (content) {
     case PathTracingSceneContent::Lights:
+    case PathTracingSceneContent::DirectDiffuse:
+    case PathTracingSceneContent::DirectSpecular:
         return PathTracingSceneMaxLights;
     case PathTracingSceneContent::Room:
+    case PathTracingSceneContent::DirectOnly:
+    case PathTracingSceneContent::BouncedOnly:
+    case PathTracingSceneContent::DiffuseBounces:
     case PathTracingSceneContent::ColoredShadows:
     case PathTracingSceneContent::Decals:
         return 1;
@@ -397,6 +451,7 @@ uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept {
     case PathTracingSceneContent::InsideGlass:
     case PathTracingSceneContent::SunnySky:
     case PathTracingSceneContent::SunnySkyUnsampled:
+    case PathTracingSceneContent::Lens:
     case PathTracingSceneContent::Count:
         break;
     }
@@ -407,7 +462,7 @@ uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept {
 render::RenderLightDesc PathTracingSceneLight(PathTracingSceneContent content,
                                               uint32 light) noexcept {
     render::RenderLightDesc desc = radia_test::RadiaSceneSun();
-    if (content == PathTracingSceneContent::Room) {
+    if (IsRoom(content)) {
         return desc;
     }
 
@@ -455,10 +510,16 @@ render::ViewDesc MakePathTracingSceneView(PathTracingSceneContent content,
     render::ViewDesc view = radia_test::MakeRadiaSceneView(PathTracingSceneSize);
     view.renderMode = render::RenderMode::PathTracing;
     // 경로 추적은 렌더 경로를 가리지 않는다.
-    view.renderPath = content == PathTracingSceneContent::Room ? render::RenderPath::Deferred
-                                                               : render::RenderPath::ForwardPlus;
-    view.post.pathTracingSamplesPerPixel = PathSceneSamples;
-    view.post.pathTracingMaxBounces = BouncesOf(content);
+    view.renderPath =
+        IsRoom(content) ? render::RenderPath::Deferred : render::RenderPath::ForwardPlus;
+    view.post.pathTracing.samplesPerPixel = PathSceneSamples;
+    view.post.pathTracing.maxBounces = BouncesOf(content);
+    view.post.pathTracing.parts = PathPartsOf(content);
+    view.post.pathTracing.emissiveMaterials = PathPartsKeepBouncedEmission(content);
+    if (content == PathTracingSceneContent::Lens) {
+        SetPathLens(view);
+    }
+
     view.cut = step.cut;
     return view;
 }
@@ -517,6 +578,12 @@ void CheckPathTracingScene(PathTracingSceneContent content, const PathTracingSce
     case PathTracingSceneContent::SunnySky:
     case PathTracingSceneContent::SunnySkyUnsampled:
         CheckPathSunnySky(content, run, check);
+        break;
+    case PathTracingSceneContent::DiffuseBounces:
+        CheckPathMirrorWithoutBounces(run, check);
+        break;
+    case PathTracingSceneContent::Lens:
+        CheckPathLens(run, check);
         break;
     default:
         CheckAgainstReference(content, run, check);

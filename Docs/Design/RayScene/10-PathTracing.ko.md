@@ -2,7 +2,7 @@
 
 `RenderMode::PathTracing`은 view 하나를 경로 추적으로 그린다. 픽셀마다 광선을 하나씩 쏘아 여러 프레임에 걸쳐 평균을 낸다. 어림한 조명을 쓰지 않으므로 다른 렌더링 방식이 맞는지 견주는 기준 그림이 된다. 근거는 UE 5.8의 `PathTracing.cpp`, `PathTracingCore.ush`, `PathTracingKernels`, `RayTracingInstanceMask.cpp`다.
 
-view의 요청과 누적의 리셋 규칙은 Renderer 35.2절에 있다. 이 장은 그림을 그리는 쪽을 정한다. PT1, PT2a–PT2c, PT3a를 구현했고, 장치 시험은 아직 돌리지 않았다.
+view의 요청과 누적의 리셋 규칙은 Renderer 35.2절에 있다. 이 장은 그림을 그리는 쪽을 정한다. PT1, PT2a–PT2c, PT3a, PT3b를 구현했고, 장치 시험은 아직 돌리지 않았다.
 
 ## 10.1 언제 그리는가
 
@@ -139,20 +139,21 @@ view마다 이력을 둔다: RGBA32F(radiance의 평균과 덮인 비율)와 RGB
 | `samples_per_pixel` | −1 | 0보다 크면 모든 view의 목표 표본 수(`SamplesPerPixel`) |
 | `max_bounces` | −1 | 0 이상이면 모든 view의 튕김 수(`MaxBounces`) |
 | `filter_width` | 3 | 픽셀 필터의 폭(픽셀)(`FilterWidth`). 0이면 픽셀의 가운데만 쏜다 |
-| `max_path_intensity` | 24 | 튕긴 빛의 상한(노출을 곱한 값). 0이면 자르지 않는다(후처리 `PathTracingMaxPathIntensity`의 기본) |
+| `max_path_intensity` | −1 | 0 이상이면 모든 view에서 튕긴 빛의 상한(노출을 곱한 값)(`MaxPathIntensity`). 0이면 자르지 않는다 |
+| `emissive_materials` | −1 | 0이면 모든 view에서 튕긴 광선이 만난 자체발광을 빼고, 1이면 더한다(`EnableEmissive`) |
+| `reference_depth_of_field` | −1 | 0이면 모든 view에서 렌즈에서 쏘는 피사계 심도(11.3절)를 끄고, 1이면 켠다(`EnableReferenceDOF`) |
 | `approximate_caustics` | true | 경로의 거칠기로 뒤의 표면을 거칠게 한다(`ApproximateCaustics`) |
 | `decal_roughness_cutoff` | 0.15 | 경로의 거칠기가 이 값 이상이면 데칼을 보지 않는다(0–1, 1이면 언제나 봄, `DecalRoughnessCutoff`) |
 | `sky_light_sampling` | true | 하늘의 밝은 쪽으로 그림자 광선을 쏜다(11.1절). 끄면 잡음이 늘고 답은 같다 |
 | `max_transparent_layers` | 8 | 튕기지 않고 지나갈 수 있는 반투명 면의 여유(0–64, 10.13.2절) |
 
-광선이 표면에서 뜨는 거리는 히트의 조명과 같은 식이다(8.4.3절). 설정이 바뀌면 누적을 다시 시작한다. view의 값은 후처리의 `pathTracingSamplesPerPixel`과 `pathTracingMaxBounces`다.
+광선이 표면에서 뜨는 거리는 히트의 조명과 같은 식이다(8.4.3절). 설정이 바뀌면 누적을 다시 시작한다. −1인 설정은 view의 후처리 값(`PostSettings::pathTracing`)을 쓴다. 후처리의 항목은 11.2절에 있다.
 
 ## 10.10 UE와 다른 점
 
 | 이름 | 내용 | 이유 |
 | --- | --- | --- |
 | 대기, 안개, 구름 | 경로 안에서 적분하지 않고 Raster의 pass로 합친다. UE도 기본은 그렇고, 참조 방식(`ReferenceAtmosphere` 등)을 따로 켤 수 있다 | 참조 방식은 PT5다 |
-| 피사계 심도 | Raster 방식이다. UE는 `ReferenceDOF`를 켜면 렌즈에서 광선을 쏜다 | PT3 |
 | 표본 순서 | UE는 화면의 Hilbert 곡선으로 이웃 픽셀의 오차를 흩뜨린다. Rocks는 픽셀마다 씨를 섞는다 | 같은 값으로 수렴한다. 중간 그림의 잡음 모양만 다르다 |
 | 광원 고르기 | UE는 CDF 배열(또는 light grid)을 쓴다. Rocks는 배열 없이 훑는다 | 고르는 확률이 같고, 광원 수에 상한이 없다 |
 | pass 나누기 | UE는 한 셰이더 안에서 되풀이하고, 살아남은 광선만 모아 다시 부른다. Rocks는 모든 자리를 부르고 끝난 경로를 건너뛴다 | 머티리얼이 셰이더마다 나뉘어 있다. 모으기는 RT8에서 한다 |
@@ -213,7 +214,7 @@ UE `TraceTransparentRay`, `TraceTransparentVisibilityRay`, `PathTracingMaterialH
 3. 지나간 광선은 튕긴 것이 아니다. 튕긴 횟수, 경로의 거칠기, "카메라에서 곧게 왔다"는 상태가 그대로다. Russian roulette도 하지 않는다. 시작은 표면의 뒤로 10.5절의 거리만큼 띄운다. 그보다 가까이 겹친 면은 하나로 보인다.
 4. 추적과 비추기를 되풀이하는 수는 `최대 튕김 수 + 1 + max_transparent_layers`다. 뒤의 몫은 그 view의 광선 장면에 반투명 구획이 있을 때만 더한다. 다 쓰면 그 경로는 끝난다. 튕긴 횟수가 최대인 히트는 자체발광만 더하고 지나가기만 한다.
 
-경로의 상태(튕긴 횟수, 곧게 왔는지)는 pass가 아니라 경로마다 다르므로 `RayPath`의 flag word에 담는다: bit 1 = 카메라에서 곧게 온 광선, bit 2 = 배경에 닿음, bit 5–15 = 튕긴 횟수, bit 16–31 = 빗나갔을 때 하늘빛에 곱하는 무게(11.1.2절).
+경로의 상태(튕긴 횟수, 곧게 왔는지)는 pass가 아니라 경로마다 다르므로 `RayPath`의 flag word에 담는다: bit 1 = 카메라에서 곧게 온 광선, bit 2 = 배경에 닿음, bit 3–4 = 처음 산란한 lobe의 종류(11.2절), bit 5–15 = 튕긴 횟수, bit 16–31 = 빗나갔을 때 하늘빛에 곱하는 무게(11.1.2절).
 
 ### 10.13.3 배경의 투과와 깊이
 

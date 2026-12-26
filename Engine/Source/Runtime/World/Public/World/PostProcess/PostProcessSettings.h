@@ -838,6 +838,81 @@ struct PostProcessSettings {
     ROCKS_PROPERTY(Edit, Category = "Path Tracing", EnableIf = "overridePathTracingSamplesPerPixel",
                    Min = 1, SliderMax = 65536, DisplayName = "Samples Per Pixel")
     int32 pathTracingSamplesPerPixel = 2048;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overridePathTracingMaxPathIntensity = false;
+    ROCKS_PROPERTY(Edit, Category = "Path Tracing",
+                   EnableIf = "overridePathTracingMaxPathIntensity", Min = 1, Max = 65504,
+                   DisplayName = "Max Path Intensity",
+                   Help = "Clamp for the brightness that one bounced ray adds. Lower values remove "
+                          "bright dots but lose energy.")
+    float pathTracingMaxPathIntensity = 24.0f;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overridePathTracingEnableEmissiveMaterials = false;
+    ROCKS_PROPERTY(Edit, Category = "Path Tracing",
+                   EnableIf = "overridePathTracingEnableEmissiveMaterials",
+                   DisplayName = "Emissive Materials",
+                   Help = "Bounced light includes the emission of the surfaces it hits.")
+    bool pathTracingEnableEmissiveMaterials = true;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overridePathTracingEnableReferenceDepthOfField = false;
+    ROCKS_PROPERTY(
+        Edit, Category = "Path Tracing",
+        EnableIf = "overridePathTracingEnableReferenceDepthOfField",
+        DisplayName = "Reference Depth Of Field",
+        Help = "Trace camera rays through a lens instead of blurring the image afterwards.")
+    bool pathTracingEnableReferenceDepthOfField = false;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overridePathTracingEnableDenoiser = false;
+    ROCKS_PROPERTY(
+        Edit, Category = "Path Tracing", EnableIf = "overridePathTracingEnableDenoiser",
+        DisplayName = "Denoiser",
+        Help = "Remove the remaining noise after the last sample. Needs a denoiser plugin.")
+    bool pathTracingEnableDenoiser = true;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overridePathTracingIncludeEmissive = false;
+    ROCKS_PROPERTY(Edit, Category = "Path Tracing|Lighting Components",
+                   EnableIf = "overridePathTracingIncludeEmissive", DisplayName = "Emissive",
+                   Help = "Emission of directly visible surfaces.")
+    bool pathTracingIncludeEmissive = true;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overridePathTracingIncludeDiffuse = false;
+    ROCKS_PROPERTY(Edit, Category = "Path Tracing|Lighting Components",
+                   EnableIf = "overridePathTracingIncludeDiffuse", DisplayName = "Diffuse",
+                   Help = "Direct diffuse light on visible surfaces.")
+    bool pathTracingIncludeDiffuse = true;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overridePathTracingIncludeIndirectDiffuse = false;
+    ROCKS_PROPERTY(Edit, Category = "Path Tracing|Lighting Components",
+                   EnableIf = "overridePathTracingIncludeIndirectDiffuse",
+                   DisplayName = "Indirect Diffuse",
+                   Help = "Light that bounces diffusely off visible surfaces.")
+    bool pathTracingIncludeIndirectDiffuse = true;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overridePathTracingIncludeSpecular = false;
+    ROCKS_PROPERTY(Edit, Category = "Path Tracing|Lighting Components",
+                   EnableIf = "overridePathTracingIncludeSpecular", DisplayName = "Specular",
+                   Help = "Direct specular light on visible surfaces.")
+    bool pathTracingIncludeSpecular = true;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overridePathTracingIncludeIndirectSpecular = false;
+    ROCKS_PROPERTY(Edit, Category = "Path Tracing|Lighting Components",
+                   EnableIf = "overridePathTracingIncludeIndirectSpecular",
+                   DisplayName = "Indirect Specular",
+                   Help = "Reflections of other surfaces on visible surfaces.")
+    bool pathTracingIncludeIndirectSpecular = true;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overridePathTracingIncludeVolume = false;
+    ROCKS_PROPERTY(Edit, Category = "Path Tracing|Lighting Components",
+                   EnableIf = "overridePathTracingIncludeVolume", DisplayName = "Volume",
+                   Help = "Direct light scattered inside visible water and glass.")
+    bool pathTracingIncludeVolume = true;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overridePathTracingIncludeIndirectVolume = false;
+    ROCKS_PROPERTY(Edit, Category = "Path Tracing|Lighting Components",
+                   EnableIf = "overridePathTracingIncludeIndirectVolume",
+                   DisplayName = "Indirect Volume",
+                   Help = "Light that scatters more than once inside visible water and glass.")
+    bool pathTracingIncludeIndirectVolume = true;
     // DOF(초점 거리 0 = 끔 — UE "의도적으로 무효").
     ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
     bool overrideDepthOfFieldFocalDistance = false;

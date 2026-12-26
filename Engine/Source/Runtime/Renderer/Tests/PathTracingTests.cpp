@@ -11,6 +11,8 @@
 #include <Renderer/PathTracing.h>
 #include <Renderer/PathTracingGpu.h>
 #include <Renderer/PathTracingHistory.h>
+#include <Renderer/PostDepthOfField.h>
+#include <Renderer/RenderView.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererRayScenes.h>
 #include <Renderer/RendererSettings.h>
@@ -125,6 +127,18 @@ TEST(PathTracing_ResetRules) {
     frame = BaseFrame();
     frame.settings.skyLightSampling = false;
     CHECK(ResetsAfter(frame));
+    frame = BaseFrame();
+    frame.settings.maxPathIntensity = 8.0f;
+    CHECK(ResetsAfter(frame));
+    frame = BaseFrame();
+    frame.settings.emissiveMaterials = false;
+    CHECK(ResetsAfter(frame));
+    frame = BaseFrame();
+    frame.settings.parts.indirectVolume = false;
+    CHECK(ResetsAfter(frame));
+    frame = BaseFrame();
+    frame.settings.lens.focusDistance = 100.0f;
+    CHECK(ResetsAfter(frame));
     // 늦게 준비된 메시나 머티리얼이 들어왔다.
     frame = BaseFrame();
     frame.contents = 5;
@@ -138,22 +152,30 @@ TEST(PathTracing_ResetRules) {
 
     // 후처리 설정이 누적 설정이 된다.
     render::PostSettings post;
-    post.pathTracingSamplesPerPixel = 5;
-    post.pathTracingMaxBounces = 3;
+    post.pathTracing.samplesPerPixel = 5;
+    post.pathTracing.maxBounces = 3;
+    post.pathTracing.maxPathIntensity = 8.0f;
+    post.pathTracing.emissiveMaterials = false;
+    post.pathTracing.parts.specular = false;
     const render::PathTracingSettings settings = render::PathTracingSettingsOf(post);
     CHECK(settings.samplesPerPixel == 5 && settings.maxBounces == 3);
+    CHECK(settings.maxPathIntensity == 8.0f && !settings.emissiveMaterials);
+    CHECK(settings.parts == post.pathTracing.parts);
 }
 
-// 시스템 설정이 있으면 view의 값보다 먼저다. 표본 수는 0도 view의 것이고, 튕김 수는 0이 값이다.
+// 시스템 설정이 있으면 view의 값보다 먼저다. 표본 수는 0도 view의 것이고, 튕김 수와 상한은 0이
+// 값이다.
 TEST(PathTracing_SystemSettingsOverrideTheView) {
     render::PostSettings post;
-    post.pathTracingSamplesPerPixel = 5;
-    post.pathTracingMaxBounces = 3;
+    post.pathTracing.samplesPerPixel = 5;
+    post.pathTracing.maxBounces = 3;
+    post.pathTracing.maxPathIntensity = 8.0f;
     render::PathTracingSystemSettings system;
     system.samplesPerPixel = 0;
     system.maxBounces = 0;
     system.filterWidth = 1.0f;
     system.maxPathIntensity = 0.0f;
+    system.emissiveMaterials = 0;
     system.approximateCaustics = false;
     system.maxTransparentLayers = 0;
     system.decalRoughnessCutoff = 0.75f;
@@ -161,12 +183,91 @@ TEST(PathTracing_SystemSettingsOverrideTheView) {
     render::PathTracingSettings settings = render::PathTracingSettingsOf(post, system);
     CHECK(settings.samplesPerPixel == 5 && settings.maxBounces == 0);
     CHECK(settings.filterWidth == 1.0f && settings.maxPathIntensity == 0.0f);
+    CHECK(!settings.emissiveMaterials);
     CHECK(!settings.approximateCaustics && settings.maxTransparentLayers == 0);
     CHECK(settings.decalRoughnessCutoff == 0.75f && !settings.skyLightSampling);
     system.samplesPerPixel = 64;
     system.maxBounces = -1;
+    system.maxPathIntensity = -1.0f;
+    system.emissiveMaterials = 1;
+    post.pathTracing.emissiveMaterials = false;
     settings = render::PathTracingSettingsOf(post, system);
     CHECK(settings.samplesPerPixel == 64 && settings.maxBounces == 3);
+    CHECK(settings.maxPathIntensity == 8.0f && settings.emissiveMaterials);
+}
+
+namespace {
+
+// 초점 2 m, f/2, 화각 90도의 경로 추적 view다. 센서의 폭이 20 cm라 초점 길이가 10 cm다.
+render::ViewDesc LensView() noexcept {
+    render::ViewDesc desc;
+    desc.id = render::ViewId{SlotHandle{0, 1}};
+    desc.renderMode = render::RenderMode::PathTracing;
+    desc.renderSize = desc.bufferSize = desc.outputSize = IntVec2(64, 64);
+    desc.post.pathTracing.referenceDepthOfField = true;
+    desc.post.cameraFstop = 2.0f;
+    desc.post.depthOfField.focalDistance = 200.0f;
+    desc.post.depthOfField.sensorWidth = 200.0f;
+    return desc;
+}
+
+render::RenderView ViewFrom(const render::ViewDesc& desc) noexcept {
+    return render::MakeRenderView(desc).Value();
+}
+
+} // namespace
+
+// 렌즈의 세로 반지름은 초점 길이 ÷ f-stop ÷ 2이고, 가로는 그것을 squeeze로 나눈 것이다(11.3절).
+TEST(PathTracing_LensFollowsTheCamera) {
+    render::PathTracingLens lens = render::PathTracingLensOf(ViewFrom(LensView()));
+    CHECK(math::Abs(lens.radius[0] - 2.5f) < 1.0e-4f && math::Abs(lens.radius[1] - 2.5f) < 1.0e-4f);
+    CHECK(lens.focusDistance == 200.0f && lens.petzvalStrength == 0.0f);
+    render::ViewDesc wide = LensView();
+    wide.post.depthOfField.squeezeFactor = 2.0f;
+    wide.post.depthOfField.petzvalBokeh = 3.0f;
+    wide.post.depthOfField.petzvalBokehFalloff = 2.0f;
+    wide.post.depthOfField.petzvalExclusionBoxExtents[0] = 0.25f;
+    wide.post.depthOfField.petzvalExclusionBoxExtents[1] = 0.5f;
+    wide.post.depthOfField.petzvalExclusionBoxRadius = 1.0f;
+    lens = render::PathTracingLensOf(ViewFrom(wide));
+    CHECK(math::Abs(lens.radius[1] - 5.0f) < 1.0e-4f && math::Abs(lens.radius[0] - 2.5f) < 1.0e-4f);
+    CHECK(lens.petzvalStrength == 3.0f && lens.petzvalFalloff == 2.0f);
+    CHECK(lens.petzvalBoxExtents[0] == 0.25f && lens.petzvalBoxExtents[1] == 0.5f &&
+          lens.petzvalBoxRadius == 0.25f);
+}
+
+// 렌즈에서 쏘는 view는 후처리의 피사계 심도를 그리지 않는다. 렌즈로 그릴 수 없는 view는 전처럼
+// 후처리가 그린다.
+TEST(PathTracing_LensReplacesThePostDepthOfField) {
+    const render::RenderView traced = ViewFrom(LensView());
+    CHECK(render::ReferenceDepthOfFieldEnabled(traced) && !render::DepthOfFieldEnabled(traced));
+    CHECK(render::MakeCircleDepthOfField(traced).radius == 0.0f);
+
+    void (*const kept[])(render::ViewDesc&) = {
+        [](render::ViewDesc& d) noexcept { d.renderMode = render::RenderMode::Raster; },
+        [](render::ViewDesc& d) noexcept { d.post.pathTracing.referenceDepthOfField = false; },
+        [](render::ViewDesc& d) noexcept {
+            d.post.depthOfField.focalDistance = 0.0f;
+            d.post.depthOfField.depthBlurRadius = 4.0f;
+        }};
+    for (const auto mutate : kept) {
+        render::ViewDesc desc = LensView();
+        mutate(desc);
+        const render::RenderView view = ViewFrom(desc);
+        CHECK(!render::ReferenceDepthOfFieldEnabled(view) && render::DepthOfFieldEnabled(view));
+        CHECK(render::PathTracingLensOf(view) == render::PathTracingLens{});
+    }
+
+    void (*const off[])(render::ViewDesc&) = {
+        [](render::ViewDesc& d) noexcept { d.depthOfField = false; },
+        [](render::ViewDesc& d) noexcept { d.visualizeDepthOfField = true; },
+        [](render::ViewDesc& d) noexcept { d.post.depthOfField.enabled = false; }};
+    for (const auto mutate : off) {
+        render::ViewDesc desc = LensView();
+        mutate(desc);
+        const render::RenderView view = ViewFrom(desc);
+        CHECK(!render::ReferenceDepthOfFieldEnabled(view) && !render::DepthOfFieldEnabled(view));
+    }
 }
 
 TEST(PathTracing_SystemSettingsFromCVars) {
@@ -178,6 +279,8 @@ TEST(PathTracing_SystemSettingsFromCVars) {
                                           {"render.path_tracing.max_bounces", "6"},
                                           {"render.path_tracing.filter_width", "1.5"},
                                           {"render.path_tracing.max_path_intensity", "10"},
+                                          {"render.path_tracing.emissive_materials", "0"},
+                                          {"render.path_tracing.reference_depth_of_field", "1"},
                                           {"render.path_tracing.approximate_caustics", "false"},
                                           {"render.path_tracing.max_transparent_layers", "3"},
                                           {"render.path_tracing.decal_roughness_cutoff", "0.5"},
@@ -190,7 +293,9 @@ TEST(PathTracing_SystemSettingsFromCVars) {
     const char* const refused[][2] = {{"render.path_tracing.samples_per_pixel", "-2"},
                                       {"render.path_tracing.max_bounces", "-2"},
                                       {"render.path_tracing.filter_width", "-1"},
-                                      {"render.path_tracing.max_path_intensity", "-1"},
+                                      {"render.path_tracing.max_path_intensity", "-2"},
+                                      {"render.path_tracing.emissive_materials", "2"},
+                                      {"render.path_tracing.reference_depth_of_field", "-2"},
                                       {"render.path_tracing.max_transparent_layers", "-1"},
                                       {"render.path_tracing.max_transparent_layers", "65"},
                                       {"render.path_tracing.decal_roughness_cutoff", "-0.1"},
@@ -208,6 +313,7 @@ TEST(PathTracing_SystemSettingsFromCVars) {
     CHECK(settings.filterWidth == 1.5f && settings.maxPathIntensity == 10.0f);
     CHECK(!settings.approximateCaustics && settings.maxTransparentLayers == 3);
     CHECK(settings.decalRoughnessCutoff == 0.5f && !settings.skyLightSampling);
+    CHECK(settings.emissiveMaterials == 0 && settings.referenceDepthOfField == 1);
 }
 
 // 반투명한 구획이 있는 장면만 지나갈 여유를 더한다(10.13.2절).
@@ -262,6 +368,15 @@ TEST(PathTracing_ViewDropsScreenSpaceLighting) {
     CHECK(!lowered.motionBlur && !lowered.subsurfaceEnable);
     CHECK(lowered.radiaVisualization == render::RadiaVisualization::None);
     CHECK(lowered.raySceneVisualization == render::RaySceneVisualization::Masks);
+    CHECK(!lowered.post.pathTracing.referenceDepthOfField);
+    // 시스템 설정이 있으면 view의 렌즈보다 먼저다.
+    render::PathTracingSystemSettings system;
+    system.referenceDepthOfField = 1;
+    CHECK(render::PathTracingViewOf(view, system).post.pathTracing.referenceDepthOfField);
+    view.post.pathTracing.referenceDepthOfField = true;
+    CHECK(render::PathTracingViewOf(view).post.pathTracing.referenceDepthOfField);
+    system.referenceDepthOfField = 0;
+    CHECK(!render::PathTracingViewOf(view, system).post.pathTracing.referenceDepthOfField);
 }
 
 // 광선마다의 기록이 버퍼에 담기는 만큼씩 줄을 나눈다.

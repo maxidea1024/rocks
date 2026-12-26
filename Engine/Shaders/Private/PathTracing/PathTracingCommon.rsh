@@ -3,7 +3,8 @@
 // include하기 전에 PathTracingConstants를 선언해야 한다. root 상수 PathTracingRoot: pathTracingControl = (view의 폭, 띠의 첫
 // 줄, 표본 번호, 추적의 번호), pathTracingState = (광원 수, 띠의 광선 수, PathTracing* flag, 최대 튕김 수), pathTracingScale = (픽셀 필터의
 // 폭(픽셀), 튕긴 빛의 상한(0이면 자르지 않음), 광선의 길이(cm), 새 표본의 비율), pathTracingSky.x = 하늘의 테이블의 단계 수(0이면
-// 없음)이다.
+// 없음), pathTracingLens = (렌즈의 가로와 세로 반지름, 초점 거리(cm, 0이면 렌즈 없음), Petzval 사각형의 모서리 반경),
+// pathTracingPetzval = (세기, 감쇠 지수, 제외 사각형의 반 크기 x와 y)이다.
 #pragma once
 
 #include "/Engine/Private/Math/IntegerHash.rsh"
@@ -20,8 +21,9 @@ static const uint PathRandomDirection = 2u;
 static const uint PathRandomLobe = 3u;
 static const uint PathRandomMedium = 4u;
 static const uint PathRandomCount = 5u;
-// 카메라 광선의 자리다. 추적의 번호와 겹치지 않는다.
+// 카메라 광선의 픽셀 안의 자리와 렌즈의 점이다. 추적의 번호와 겹치지 않는다.
 static const uint PathRandomCamera = 0x9E3779B9u;
+static const uint PathRandomLens = 0x7F4A7C15u;
 
 bool PathTracingHas(uint flag) {
     return (PathTracingRoot.pathTracingState.z & flag) != 0u;

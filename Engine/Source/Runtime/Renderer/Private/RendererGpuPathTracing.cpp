@@ -110,6 +110,7 @@ Result<PathTracingFrame> RendererGpu::PathTracingFrameOf(const SceneGpuFrame& fr
     state.viewRectMin = view.view.viewRectMin;
     state.renderSize = view.view.renderSize;
     state.settings = PathTracingSettingsOf(view.view.post, renderer_->PathTracing());
+    state.settings.lens = PathTracingLensOf(view.view);
     const uint64 surfaceContents = HashCombine(readiness.Value(), context.decals->Contents());
     state.contents =
         HashCombine(HashCombine(rays.contents, surfaceContents), buffers.skyCaptureSerial);

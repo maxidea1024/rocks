@@ -1,20 +1,35 @@
 #include <Renderer/PathTracing.h>
 
+#include <Renderer/PostDepthOfField.h>
+#include <Renderer/RenderView.h>
 #include <Renderer/TemporalAA.h>
 
 // PathTracing 누적·리셋 규칙이다(Docs/Design/Renderer 35.2절 RS11b).
 namespace rocks::render {
+
+namespace {
+
+// 시스템 값이 음수면 view의 것이다.
+bool SwitchOf(int32 system, bool view) noexcept {
+    return system < 0 ? view : system != 0;
+}
+
+} // namespace
 
 PathTracingSettings PathTracingSettingsOf(const PostSettings& post,
                                           const PathTracingSystemSettings& system) noexcept {
     PathTracingSettings settings;
     settings.samplesPerPixel = system.samplesPerPixel > 0
                                    ? static_cast<uint32>(system.samplesPerPixel)
-                                   : post.pathTracingSamplesPerPixel;
+                                   : post.pathTracing.samplesPerPixel;
     settings.maxBounces = system.maxBounces >= 0 ? static_cast<uint32>(system.maxBounces)
-                                                 : post.pathTracingMaxBounces;
+                                                 : post.pathTracing.maxBounces;
+    settings.maxPathIntensity = system.maxPathIntensity >= 0.0f ? system.maxPathIntensity
+                                                                : post.pathTracing.maxPathIntensity;
+    settings.emissiveMaterials =
+        SwitchOf(system.emissiveMaterials, post.pathTracing.emissiveMaterials);
+    settings.parts = post.pathTracing.parts;
     settings.filterWidth = system.filterWidth;
-    settings.maxPathIntensity = system.maxPathIntensity;
     settings.approximateCaustics = system.approximateCaustics;
     settings.maxTransparentLayers =
         system.maxTransparentLayers > 0 ? static_cast<uint32>(system.maxTransparentLayers) : 0u;
@@ -23,13 +38,34 @@ PathTracingSettings PathTracingSettingsOf(const PostSettings& post,
     return settings;
 }
 
-ViewDesc PathTracingViewOf(const ViewDesc& view) noexcept {
+PathTracingLens PathTracingLensOf(const RenderView& view) noexcept {
+    PathTracingLens lens;
+    if (!ReferenceDepthOfFieldEnabled(view)) {
+        return lens;
+    }
+
+    const DepthOfFieldCocModel model = MakeDepthOfFieldCocModel(view);
+    const DepthOfFieldPetzvalModel petzval = MakeDepthOfFieldPetzvalModel(view.post.depthOfField);
+    lens.radius[1] = 0.5f * model.focalLength / model.fstop;
+    lens.radius[0] = lens.radius[1] / model.squeeze;
+    lens.focusDistance = model.focusDistance;
+    lens.petzvalStrength = petzval.strength;
+    lens.petzvalFalloff = petzval.falloff;
+    lens.petzvalBoxExtents[0] = petzval.boxExtents[0];
+    lens.petzvalBoxExtents[1] = petzval.boxExtents[1];
+    lens.petzvalBoxRadius = petzval.boxRadius;
+    return lens;
+}
+
+ViewDesc PathTracingViewOf(const ViewDesc& view, const PathTracingSystemSettings& system) noexcept {
     ViewDesc lowered = view;
     lowered.viewMode = RenderViewMode::Lit;
     lowered.post.dynamicGlobalIlluminationMethod = DynamicGiMethod::None;
     lowered.post.reflectionMethod = ReflectionMethod::None;
     lowered.post.ambientOcclusionIntensity = 0.0f;
     lowered.post.antiAliasing = AntiAliasingMethod::None;
+    lowered.post.pathTracing.referenceDepthOfField =
+        SwitchOf(system.referenceDepthOfField, view.post.pathTracing.referenceDepthOfField);
     lowered.motionBlur = false;
     lowered.subsurfaceEnable = false;
     // 그리지 않는 것을 보여 주는 화면이다.

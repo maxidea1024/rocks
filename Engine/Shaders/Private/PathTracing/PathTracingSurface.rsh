@@ -20,6 +20,7 @@
 #include "/Engine/Private/RayTracing/RaySurfaceTransparency.rsh"
 #include "/Engine/Private/Shading/MicrofacetTerms.rsh"
 #include "/Engine/Private/Shading/ThinSlab.rsh"
+#include "/Engine/Shared/RaySceneLayout.h"
 
 // 셰이딩 법선이 눈을 등지면 눈 쪽으로 이만큼 돌아온 것으로 본다.
 static const float PathMinimumViewCosine = 1.0e-3;
@@ -83,6 +84,8 @@ struct PathDirection {
     bool valid;
     // 유리를 지나갔다. 튕김이지만 카메라 광선의 성질을 지킨다.
     bool refracted;
+    // 고른 lobe의 종류다(RayPathScatter*). refracted면 뜻이 없다.
+    uint scatter;
     float3 direction;
     // 고른 lobe의 거칠기다.
     float roughness;
@@ -276,6 +279,7 @@ float3 SamplePathReflection(PathSurface surface, float alpha, float2 random) {
 
 PathDirection SamplePathGlassSurface(PathSurface surface, float2 random, float lobeRandom) {
     PathDirection result;
+    result.scatter = RayPathScatterSpecular;
     result.roughness = surface.roughness;
     if (surface.model == PathModelThinGlass) {
         result.refracted = lobeRandom >= surface.specularShare;
@@ -304,6 +308,7 @@ PathDirection SamplePathMedium(PathSurface surface, float2 random) {
     PathDirection result;
     result.valid = true;
     result.refracted = false;
+    result.scatter = RayPathScatterVolume;
     result.roughness = 1.0;
     result.direction = normalize(tangent * local.x + bitangent * local.y - surface.toViewer * local.z);
     return result;
@@ -327,6 +332,7 @@ PathDirection SamplePathSurface(PathSurface surface, float2 random, float lobeRa
     float side = 1.0;
     PathDirection result;
     result.refracted = false;
+    result.scatter = specular ? RayPathScatterSpecular : RayPathScatterDiffuse;
     result.roughness = 1.0;
     if (specular) {
         result.direction = SamplePathReflection(surface, surface.alpha, random);

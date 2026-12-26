@@ -35,9 +35,23 @@ constinit CVar<float> FilterWidthVar =
 
 constinit CVar<float> MaxPathIntensityVar =
     cvar::Var("render.path_tracing.max_path_intensity", Defaults.maxPathIntensity)
-        .Help("Clamp for the exposed brightness that one bounced ray adds. Lower values remove "
-              "bright dots but lose energy. 0 does not clamp (UE r.PathTracing.MaxPathIntensity).")
-        .Range(0.0f, 65000.0f);
+        .Help("Clamp for the exposed brightness that one bounced ray adds in every view. Lower "
+              "values remove bright dots but lose energy. 0 does not clamp. -1 uses the setting of "
+              "the view (UE r.PathTracing.MaxPathIntensity).")
+        .Range(-1.0f, 65504.0f);
+
+constinit CVar<int32> EmissiveMaterialsVar =
+    cvar::Var("render.path_tracing.emissive_materials", Defaults.emissiveMaterials)
+        .Help("Add the emission of surfaces that bounced rays hit. 0 is off and 1 is on in every "
+              "view. -1 uses the setting of the view (UE r.PathTracing.EnableEmissive).")
+        .Range(-1, 1);
+
+constinit CVar<int32> ReferenceDepthOfFieldVar =
+    cvar::Var("render.path_tracing.reference_depth_of_field", Defaults.referenceDepthOfField)
+        .Help("Trace camera rays through a lens instead of blurring the image afterwards. 0 is off "
+              "and 1 is on in every view that has depth of field. -1 uses the setting of the view "
+              "(UE r.PathTracing.EnableReferenceDOF).")
+        .Range(-1, 1);
 
 constinit CVar<bool> ApproximateCausticsVar =
     cvar::Var("render.path_tracing.approximate_caustics", Defaults.approximateCaustics)
@@ -68,6 +82,7 @@ Result<void> RegisterPathTracingCVars(config::ConfigContext& context) noexcept {
     namespace cvars = path_tracing_cvars_detail;
     return context.Register(cvars::EnabledVar, cvars::SamplesPerPixelVar, cvars::MaxBouncesVar,
                             cvars::FilterWidthVar, cvars::MaxPathIntensityVar,
+                            cvars::EmissiveMaterialsVar, cvars::ReferenceDepthOfFieldVar,
                             cvars::ApproximateCausticsVar, cvars::MaxTransparentLayersVar,
                             cvars::DecalRoughnessCutoffVar, cvars::SkyLightSamplingVar);
 }
@@ -80,6 +95,8 @@ PathTracingSystemSettings PathTracingSystemSettingsFromCVars() noexcept {
     settings.maxBounces = cvars::MaxBouncesVar.Get();
     settings.filterWidth = cvars::FilterWidthVar.Get();
     settings.maxPathIntensity = cvars::MaxPathIntensityVar.Get();
+    settings.emissiveMaterials = cvars::EmissiveMaterialsVar.Get();
+    settings.referenceDepthOfField = cvars::ReferenceDepthOfFieldVar.Get();
     settings.approximateCaustics = cvars::ApproximateCausticsVar.Get();
     settings.maxTransparentLayers = cvars::MaxTransparentLayersVar.Get();
     settings.decalRoughnessCutoff = cvars::DecalRoughnessCutoffVar.Get();

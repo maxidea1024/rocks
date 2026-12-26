@@ -24,6 +24,15 @@ struct PathReferenceSurface {
     rocks::Vec3d diffuse = radia_test::LitConstantDiffuse();
     rocks::Vec3d specular = radia_test::LitConstantSpecular();
     double roughness = radia_test::RadiaSceneRoughness;
+    // 반사에 곱한다. 0이면 확산만 본다.
+    double specularShare = 1.0;
+};
+
+// 방의 답에 담을 몫이다: 바로 보이는 표면의 것, 튕긴 뒤의 것, 튕긴 뒤에 만난 자체발광.
+struct PathReferenceParts {
+    bool direct = true;
+    bool indirect = true;
+    bool bouncedEmission = true;
 };
 
 // 고르게 밝은(sky) 반구가 비추는 밝기다.
@@ -40,8 +49,10 @@ rocks::Vec3d PathReferenceLight(const PathReferenceSurface& surface,
                                 const rocks::render::RenderLightDesc& light) noexcept;
 
 // 장면 RG의 방에서 surface가 눈으로 보내는 밝기다. 자체발광과 해, 하늘과 튕긴 빛을 모두 담는다.
-// 셰이더처럼 bounces번째 히트는 자체발광만 더한다. seed가 같으면 값이 같다.
+// 셰이더처럼 bounces번째 히트는 자체발광만 더한다. 처음 튕긴 광선이 바로 닿은 하늘은 직접광이다.
+// seed가 같으면 값이 같다.
 rocks::Vec3d PathReferenceRoom(const PathReferenceSurface& surface, rocks::uint32 bounces,
-                               const rocks::Vec3d& sky, rocks::uint32 seed) noexcept;
+                               const rocks::Vec3d& sky, rocks::uint32 seed,
+                               const PathReferenceParts& parts = {}) noexcept;
 
 } // namespace sandbox

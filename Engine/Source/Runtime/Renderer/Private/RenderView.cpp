@@ -361,8 +361,13 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "terrain forced LOD is below -1";
     }
 
-    if (desc.post.pathTracingSamplesPerPixel == 0) {
+    if (desc.post.pathTracing.samplesPerPixel == 0) {
         return "path tracing samples per pixel is zero";
+    }
+
+    if (!math::IsFinite(desc.post.pathTracing.maxPathIntensity) ||
+        desc.post.pathTracing.maxPathIntensity < 0.0f) {
+        return "path tracing max path intensity is not finite or is negative";
     }
 
     if (!math::IsFinite(desc.lodDistanceFactor) || desc.lodDistanceFactor < 0.0) {

@@ -146,6 +146,9 @@ TEST(PostProcessSettings_NewFieldRanges) {
           !valid(&PostProcessSettings::depthOfFieldBladeCount, 17));
     CHECK(!valid(&PostProcessSettings::pathTracingSamplesPerPixel, 0) &&
           valid(&PostProcessSettings::pathTracingSamplesPerPixel, 1 << 20));
+    CHECK(!valid(&PostProcessSettings::pathTracingMaxPathIntensity, 0.5f) &&
+          valid(&PostProcessSettings::pathTracingMaxPathIntensity, 65504.0f) &&
+          !valid(&PostProcessSettings::pathTracingMaxPathIntensity, 65505.0f));
     CHECK(!valid(&PostProcessSettings::radiaReflectionMaxBounces, 0) &&
           valid(&PostProcessSettings::radiaReflectionMaxBounces, 8) &&
           !valid(&PostProcessSettings::radiaReflectionMaxBounces, 9));

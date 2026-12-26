@@ -4966,8 +4966,85 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingEnableDenoiser",
+      "id": "ea9abfe4df074094ba1c4c77b705708a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingEnableEmissiveMaterials",
+      "id": "e45566c2fdb24e73b1098822eaf9ed10",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingEnableReferenceDepthOfField",
+      "id": "6db8d6c4ef5a45a2af160d1223adcc4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingIncludeDiffuse",
+      "id": "8b94f6f5df394d8cbbe35cf00ac7a6bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingIncludeEmissive",
+      "id": "68a887a06f4c4eae8062522a65f8b482",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingIncludeIndirectDiffuse",
+      "id": "523d099a80144576b5a1ca2a5f7f68e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingIncludeIndirectSpecular",
+      "id": "3ca2b181609b4ea385a6899c6dad6b98",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingIncludeIndirectVolume",
+      "id": "8371738e566d46cbb9e3da5a56de4c56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingIncludeSpecular",
+      "id": "a5ce1c4fde8c4fbca61cd34be49858fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingIncludeVolume",
+      "id": "2e0290fa33364dbab2658b23e7131e0c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overridePathTracingMaxBounces",
       "id": "d652586fa5024e6b90aa9676deaae962",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingMaxPathIntensity",
+      "id": "2da502e8b0c44a0bae9027aeb0b373f3",
       "aliases": [],
       "retired": false
     },
@@ -5260,8 +5337,85 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingEnableDenoiser",
+      "id": "234d185811aa40489628a8bc8754eafa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingEnableEmissiveMaterials",
+      "id": "2e7a36bdb1234462a4ef4648b7acfa25",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingEnableReferenceDepthOfField",
+      "id": "99f1d6ff26684d47a1d88eebcd4374c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingIncludeDiffuse",
+      "id": "53110e014c904b17bd35dcee9db87d7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingIncludeEmissive",
+      "id": "ee50817a8d37491fad84601e4c6aa5d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingIncludeIndirectDiffuse",
+      "id": "e92c6472c2a84dac8a2135820ea18d29",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingIncludeIndirectSpecular",
+      "id": "c670736ff5a641b183a470b4f5991cbc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingIncludeIndirectVolume",
+      "id": "f7333f084610479d99869a88d7cea2f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingIncludeSpecular",
+      "id": "b67905b5087647ad82471ae5763f6809",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingIncludeVolume",
+      "id": "ad2ce909b71c43aea92992516eddbefb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::pathTracingMaxBounces",
       "id": "f4e4fc6f976f462798a50ecec49f1fd1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingMaxPathIntensity",
+      "id": "12aeca298b2c4ff1924464c88d43694d",
       "aliases": [],
       "retired": false
     },

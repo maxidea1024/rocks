@@ -33,7 +33,7 @@ RaySceneHit TracePath(RayPath path, PathMedium medium) {
     const bool passesBackFaces = path.straight && !any(medium.extinction > 0.0);
     const RayDesc ray = MakeRay(path.start, 0.0, path.direction, PathTracingRoot.pathTracingScale.z);
     return TraceRayScene(ray, passesBackFaces ? RAY_FLAG_CULL_BACK_FACING_TRIANGLES : RAY_FLAG_NONE,
-                         path.scattered ? RayMaskPathIndirect : RayMaskCamera);
+                         path.scatter != RayPathScatterNone ? RayMaskPathIndirect : RayMaskCamera);
 }
 
 [numthreads(64, 1, 1)]

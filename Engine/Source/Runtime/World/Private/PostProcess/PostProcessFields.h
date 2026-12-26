@@ -253,6 +253,25 @@ void VisitPostProcessFields(Visitor& visitor) noexcept {
                     100);
     visitor.Integer(&Settings::overridePathTracingSamplesPerPixel,
                     &Settings::pathTracingSamplesPerPixel, 1, NumericLimits<int32>::Max());
+    visitor.Lerp(&Settings::overridePathTracingMaxPathIntensity,
+                 &Settings::pathTracingMaxPathIntensity, PostProcessRange{1.0f, 65504.0f});
+    visitor.Set(&Settings::overridePathTracingEnableEmissiveMaterials,
+                &Settings::pathTracingEnableEmissiveMaterials);
+    visitor.Set(&Settings::overridePathTracingEnableReferenceDepthOfField,
+                &Settings::pathTracingEnableReferenceDepthOfField);
+    visitor.Set(&Settings::overridePathTracingEnableDenoiser, &Settings::pathTracingEnableDenoiser);
+    visitor.Set(&Settings::overridePathTracingIncludeEmissive,
+                &Settings::pathTracingIncludeEmissive);
+    visitor.Set(&Settings::overridePathTracingIncludeDiffuse, &Settings::pathTracingIncludeDiffuse);
+    visitor.Set(&Settings::overridePathTracingIncludeIndirectDiffuse,
+                &Settings::pathTracingIncludeIndirectDiffuse);
+    visitor.Set(&Settings::overridePathTracingIncludeSpecular,
+                &Settings::pathTracingIncludeSpecular);
+    visitor.Set(&Settings::overridePathTracingIncludeIndirectSpecular,
+                &Settings::pathTracingIncludeIndirectSpecular);
+    visitor.Set(&Settings::overridePathTracingIncludeVolume, &Settings::pathTracingIncludeVolume);
+    visitor.Set(&Settings::overridePathTracingIncludeIndirectVolume,
+                &Settings::pathTracingIncludeIndirectVolume);
     visitor.FocalDistance(&Settings::overrideDepthOfFieldFocalDistance,
                           &Settings::depthOfFieldFocalDistance, PostProcessRange{0.0f});
     visitor.Lerp(&Settings::overrideDepthOfFieldFstop, &Settings::depthOfFieldFstop,
