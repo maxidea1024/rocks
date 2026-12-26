@@ -133,7 +133,9 @@ TEST(CultureCurrencies_DurationFollowsTheCulture) {
     CHECK(CultureCurrenciesTestDurationShows("fi", CultureCurrenciesTestSeconds(-90),
                                              "\xE2\x88\x92"
                                              "1.30"));
-    CHECK(CultureCurrenciesTestDurationShows("ar", CultureCurrenciesTestSeconds(3723), "1:02:03"));
+    // ar-AE는 라틴 숫자, ar-EG(ar의 대표 지역)는 아랍 숫자다.
+    CHECK(
+        CultureCurrenciesTestDurationShows("ar-AE", CultureCurrenciesTestSeconds(3723), "1:02:03"));
     CHECK(CultureCurrenciesTestDurationShows("ar-EG", CultureCurrenciesTestSeconds(3723),
                                              "\xD9\xA1:\xD9\xA0\xD9\xA2:\xD9\xA0\xD9\xA3"));
     CHECK(CultureCurrenciesTestDurationShows("ar-EG", CultureCurrenciesTestSeconds(-90),
@@ -195,10 +197,10 @@ TEST(CultureCurrencies_AmountFollowsTheCulturePattern) {
     CHECK(CultureCurrenciesTestAmountShows("hi", -1234.56, "INR",
                                            "-\xE2\x82\xB9"
                                            "1,234.56"));
-    CHECK(CultureCurrenciesTestAmountShows("ar", 1234.56, "USD",
+    CHECK(CultureCurrenciesTestAmountShows("ar-AE", 1234.56, "USD",
                                            "\xE2\x80\x8F"
                                            "1,234.56\xC2\xA0US$"));
-    CHECK(CultureCurrenciesTestAmountShows("ar", -1234.56, "USD",
+    CHECK(CultureCurrenciesTestAmountShows("ar-AE", -1234.56, "USD",
                                            "\xE2\x80\x8F\xE2\x80\x8E-1,234.56\xC2\xA0US$"));
     CHECK(CultureCurrenciesTestAmountShows("he", 1234.56, "ILS",
                                            "\xE2\x80\x8F"
