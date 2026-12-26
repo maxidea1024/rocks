@@ -1,5 +1,6 @@
 #include "WorldInternal.h"
 
+#include <Base/InitializerList.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
@@ -77,6 +78,8 @@ Result<void> World::RecordPlacedNetActors(detail::ActorBatch& batch) noexcept {
     batch.inRoster = true;
     batch.firstRosterActor = roster.actors.Size();
     batch.firstRosterPart = roster.parts.Size();
+    batch.firstDormantActor = roster.dormant.Size();
+    batch.firstDormantPart = roster.dormantParts.Size();
     ++roster.batches;
     roster.state.skippedObjects += batch.skippedObjects;
     for (const detail::BatchActor& actor : batch.actors) {
@@ -88,28 +91,43 @@ Result<void> World::RecordPlacedNetActors(detail::ActorBatch& batch) noexcept {
             return Result<void>::Failure(read ? type.Error() : read.Error());
         }
 
-        if (!settings.enabled) {
+        const bool listed = settings.enabled;
+        // 끈 채 놓인 것은 대부분 복제할 것이 없다. 건너뛴 것이 있으면 배치 번호가 상대와 어긋날 수
+        // 있으므로 켤 때 견줄 수 있게 남긴다.
+        bool keeps = listed || actor.hasNull;
+        for (usize index = 0; !keeps && index < actor.componentCount; ++index) {
+            const ObjectHandle component = batch.components[actor.firstComponent + index].handle;
+            keeps = FindComponentRecord(component)->netClass;
+        }
+
+        if (!keeps) {
             continue;
         }
 
+        Array<PlacedNetActor>& entries = listed ? roster.actors : roster.dormant;
+        Array<PlacedNetPart>& parts = listed ? roster.parts : roster.dormantParts;
         PlacedNetActor placed;
         placed.actor = actor.handle;
         placed.entity = actor.entityId;
         placed.type = type.Value().Id();
-        placed.firstPart = static_cast<uint32>(roster.parts.Size());
+        placed.firstPart = static_cast<uint32>(parts.Size());
         placed.componentCount = static_cast<uint32>(actor.componentCount);
         placed.replicateTransform = settings.replicateTransform;
         for (usize index = 0; index < actor.componentCount; ++index) {
             const ObjectHandle component = batch.components[actor.firstComponent + index].handle;
             if (auto added =
-                    RecordPlacedNetPart(roster, placed, component, component == actor.root);
+                    RecordPlacedNetPart(parts, placed, component, component == actor.root, listed);
                 !added) {
                 return added;
             }
         }
 
-        if (auto pushed = roster.actors.TryPushBack(placed); !pushed) {
+        if (auto pushed = entries.TryPushBack(placed); !pushed) {
             return pushed;
+        }
+
+        if (!listed) {
+            continue;
         }
 
         ActorRecord& record = *FindActorRecord(actor.handle);
@@ -122,8 +140,8 @@ Result<void> World::RecordPlacedNetActors(detail::ActorBatch& batch) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> World::RecordPlacedNetPart(LevelNetRoster& roster, PlacedNetActor& owner,
-                                        ObjectHandle component, bool root) noexcept {
+Result<void> World::RecordPlacedNetPart(Array<PlacedNetPart>& parts, PlacedNetActor& owner,
+                                        ObjectHandle component, bool root, bool listed) noexcept {
     auto type = objects_.AcquireType(Access(), component);
     if (!type) {
         return Result<void>::Failure(type.Error());
@@ -153,12 +171,12 @@ Result<void> World::RecordPlacedNetPart(LevelNetRoster& roster, PlacedNetActor& 
         });
     }
 
-    if (auto pushed = roster.parts.TryPushBack(part); !pushed) {
+    if (auto pushed = parts.TryPushBack(part); !pushed) {
         return pushed;
     }
 
     ++owner.partCount;
-    record.netReceived = !hasAuthority_;
+    record.netReceived = record.netReceived || (listed && !hasAuthority_);
     return Result<void>::Success();
 }
 
@@ -174,6 +192,10 @@ void World::ForgetPlacedNetActors(detail::ActorBatch& batch) noexcept {
                                     roster.actors.Size() - batch.firstRosterActor);
     (void)roster.parts.TryRemoveAt(batch.firstRosterPart,
                                    roster.parts.Size() - batch.firstRosterPart);
+    (void)roster.dormant.TryRemoveAt(batch.firstDormantActor,
+                                     roster.dormant.Size() - batch.firstDormantActor);
+    (void)roster.dormantParts.TryRemoveAt(batch.firstDormantPart,
+                                          roster.dormantParts.Size() - batch.firstDormantPart);
     --roster.batches;
     roster.state.skippedObjects -= batch.skippedObjects;
     batch.inRoster = false;
@@ -248,11 +270,12 @@ void World::SortPlacedNetActors(LevelRecord& level) noexcept {
         return;
     }
 
-    algo::Sort(level.roster->actors.View(), [](const PlacedNetActor& left,
-                                               const PlacedNetActor& right) noexcept {
+    const auto before = [](const PlacedNetActor& left, const PlacedNetActor& right) noexcept {
         return left.entity.high != right.entity.high ? left.entity.high < right.entity.high
                                                      : left.entity.low < right.entity.low;
-    });
+    };
+    algo::Sort(level.roster->actors.View(), before);
+    algo::Sort(level.roster->dormant.View(), before);
     const Array<PlacedNetActor>& actors = level.roster->actors;
     for (usize index = 0; index < actors.Size(); ++index) {
         if (ActorRecord* record = FindActorRecord(actors[index].actor); record != nullptr) {
@@ -304,8 +327,12 @@ PlacedNetActor* World::FindPlacedEntry(ObjectHandle level, const Guid& entity) n
         return nullptr;
     }
 
-    Array<PlacedNetActor>& actors = record->roster->actors;
-    if (!record->adoptionFinished) {
+    return FindNetEntry(record->roster->actors, entity, record->adoptionFinished);
+}
+
+PlacedNetActor* World::FindNetEntry(Array<PlacedNetActor>& actors, const Guid& entity,
+                                    bool sorted) noexcept {
+    if (!sorted) {
         // 아직 늘어놓지 않았다.
         for (PlacedNetActor& actor : actors) {
             if (actor.entity == entity) {
@@ -363,6 +390,42 @@ const PlacedNetActor* World::FindPlacedNetActor(ObjectHandle level,
 bool World::IsPlacedNetActor(ObjectHandle actor) const noexcept {
     const ActorRecord* record = FindActorRecord(actor);
     return record != nullptr && record->netPlaced;
+}
+
+bool World::IsActorPlacedInNetLevel(ObjectHandle actor) const noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    const LevelRecord* level =
+        record != nullptr && record->fromLevel ? FindLevelRecord(record->level) : nullptr;
+    return level != nullptr && level->roster;
+}
+
+const PlacedNetActor* World::FindSavedNetActor(ObjectHandle actor) const noexcept {
+    if (!IsActorPlacedInNetLevel(actor)) {
+        return nullptr;
+    }
+
+    // 찾기만 한다. 고칠 수 있는 것을 돌려주지 않는다.
+    auto& self = *const_cast<World*>(this);
+    const ActorRecord& record = *FindActorRecord(actor);
+    if (const PlacedNetActor* placed = self.FindPlacedEntry(record.level, record.entityId)) {
+        return placed;
+    }
+
+    LevelRecord& level = *self.FindLevelRecord(record.level);
+    return FindNetEntry(level.roster->dormant, record.entityId, level.adoptionFinished);
+}
+
+Span<const PlacedNetPart> World::SavedNetParts(ObjectHandle actor) const noexcept {
+    const PlacedNetActor* saved = FindSavedNetActor(actor);
+    if (saved == nullptr) {
+        return {};
+    }
+
+    const LevelNetRoster& roster = *FindLevelRecord(FindActorRecord(actor)->level)->roster;
+    const auto* listed = roster.actors.Data();
+    const bool isListed = saved >= listed && saved < listed + roster.actors.Size();
+    const Array<PlacedNetPart>& parts = isListed ? roster.parts : roster.dormantParts;
+    return parts.View().Slice(saved->firstPart, saved->partCount);
 }
 
 uint16 World::GetPlacedIndex(ObjectHandle component) const noexcept {
@@ -505,11 +568,13 @@ void World::RemapPlacedComponents(ActorRegenerationRemap remap, void* user) noex
             continue;
         }
 
-        for (PlacedNetPart& part : level.roster->parts) {
-            const ObjectHandle old = part.component;
-            (void)RemapRegenerationHandle(part.component, remap, user);
-            if (part.component == old && IsEndedForRegeneration(old)) {
-                part.component = ObjectHandle{};
+        for (Array<PlacedNetPart>* parts : {&level.roster->parts, &level.roster->dormantParts}) {
+            for (PlacedNetPart& part : *parts) {
+                const ObjectHandle old = part.component;
+                (void)RemapRegenerationHandle(part.component, remap, user);
+                if (part.component == old && IsEndedForRegeneration(old)) {
+                    part.component = ObjectHandle{};
+                }
             }
         }
     }

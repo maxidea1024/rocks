@@ -136,6 +136,8 @@ struct ActorBatch {
     bool inRoster = false;
     usize firstRosterActor = 0;
     usize firstRosterPart = 0;
+    usize firstDormantActor = 0;
+    usize firstDormantPart = 0;
     // RecordActorBatch가 만든 Actor 레코드 자리다(되돌리기).
     Array<SlotHandle> createdSlots;
 };

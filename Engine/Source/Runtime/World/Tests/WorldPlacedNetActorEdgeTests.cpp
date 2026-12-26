@@ -241,6 +241,84 @@ TEST(PlacedNetActors_CountsSkippedObjects) {
     REQUIRE(world->Shutdown());
 }
 
+// 복제를 끈 채 놓인 Actor도 복제하는 component의 저장된 구성을 답한다. 명단에는 없고 클라이언트가
+// 붙들지도 않는다.
+TEST(PlacedNetActors_KeepsTheCompositionOfDormantActors) {
+    using Access = detail::LevelGraphTestAccess;
+    RosterScene scene;
+    REQUIRE(scene.ready);
+    for (const bool authority : {true, false}) {
+        UniquePtr<World> world = scene.MakeWorld(authority);
+        REQUIRE(world);
+        world->SetKeepsPlacedNetActors(authority);
+        const ObjectHandle level = scene.Open(*world);
+        REQUIRE(!level.IsNull());
+        const ObjectHandle local = scene.Find(*world, MemberLocal);
+        const PlacedParts parts = PartsOf(*world, local);
+        CHECK(world->PlacedNetActors(level).Size() == 2);
+        CHECK(world->PlacedNetParts(level).Size() == 3); // mount 둘과 표지를 켠 arm
+        CHECK(!world->IsPlacedNetActor(local) && world->IsActorPlacedInNetLevel(local));
+        CHECK(!world->IsComponentReceived(parts.mount));
+        const PlacedNetActor* saved = world->FindSavedNetActor(local);
+        REQUIRE(saved != nullptr);
+        CHECK(saved->entity == scene.entities[MemberLocal]);
+        CHECK(saved->componentCount == DeclaredComponents);
+        const PlacedNetActor* plain = world->FindSavedNetActor(scene.Find(*world, MemberPlain));
+        REQUIRE(plain != nullptr);
+        CHECK(plain == world->FindPlacedNetActor(level, scene.entities[MemberPlain]));
+        CHECK(plain->componentTypes == saved->componentTypes);
+        CHECK(world->SavedNetParts(scene.Find(*world, MemberFlagged)).Size() == 2);
+        REQUIRE(world->SavedNetParts(local).Size() == 1);
+        CHECK(world->SavedNetParts(local)[0].component == parts.mount);
+        CHECK(world->SavedNetParts(local)[0].placedIndex == MountIndex);
+        CHECK(world->SavedNetParts(local)[0].ownFields);
+
+        // 다시 만들면 새 것을 가리키고, 없애도 구성은 남는다.
+        const ObjectHandle fresh = Regenerate(scene, *world, local);
+        REQUIRE(!fresh.IsNull());
+        const ObjectHandle mount = PartsOf(*world, fresh).mount;
+        REQUIRE(world->SavedNetParts(fresh).Size() == 1);
+        CHECK(mount != parts.mount && world->SavedNetParts(fresh)[0].component == mount);
+        REQUIRE(world->DestroyComponent(mount));
+        REQUIRE(world->Settle());
+        CHECK(world->SavedNetParts(fresh).Size() == 1);
+        CHECK(world->FindPlacedComponent(fresh, MountIndex).IsNull());
+
+        // 실행 중에 만든 것은 구성이 없다.
+        SpawnParams params;
+        params.level = level;
+        auto spawned = world->SpawnActor<PlacedActor>(params);
+        REQUIRE(spawned);
+        CHECK(!world->IsActorPlacedInNetLevel(spawned.Value()));
+        CHECK(world->FindSavedNetActor(spawned.Value()) == nullptr);
+        CHECK(world->SavedNetParts(spawned.Value()).IsEmpty());
+        REQUIRE(world->Shutdown());
+    }
+
+    // 명단을 적지 않으면 없다. 건너뛴 component가 있으면 복제하는 것이 없어도 적는다.
+    for (const bool skips : {false, true}) {
+        UniquePtr<World> world = scene.MakeWorld(true);
+        REQUIRE(world);
+        world->SetKeepsPlacedNetActors(skips);
+        auto root = scene.Load(*world);
+        REQUIRE(root);
+        const ObjectHandle level = root.Value().Handle();
+        auto bare = world->With<Level>(
+            level, [](Level& value) noexcept { return value.Actors()[MemberLocal]; });
+        REQUIRE(bare);
+        if (skips) {
+            REQUIRE(Access::AppendComponent(*world, bare.Value(), ObjectHandle{}));
+        }
+
+        REQUIRE(world->AdoptLevel(Move(root.Value()), RosterScene::MapOptions()));
+        REQUIRE(world->NotifyLevelAdoptionFinished(level));
+        const ObjectHandle local = scene.Find(*world, MemberLocal);
+        CHECK(world->IsActorPlacedInNetLevel(local) == skips);
+        CHECK((world->FindSavedNetActor(local) != nullptr) == skips);
+        REQUIRE(world->Shutdown());
+    }
+}
+
 // Placed를 받은 쪽이 그 Level을 없애면 남은 Actor의 Placed는 오지 않고 hook도 돌지 않는다.
 TEST(PlacedNetActors_StopsAnnouncingARemovedLevel) {
     struct Remover {

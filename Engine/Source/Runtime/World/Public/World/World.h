@@ -857,6 +857,16 @@ public:
     const PlacedNetActor* FindPlacedNetActor(ObjectHandle level, const Guid& entity) const noexcept;
     // actor가 명단에 있는지다.
     bool IsPlacedNetActor(ObjectHandle actor) const noexcept;
+    // actor가 명단이 있는 Level에 놓인 것인지다. 복제를 끈 채 놓였어도 참이다. 실행 중에 만든 것은
+    // 거짓이다.
+    bool IsActorPlacedInNetLevel(ObjectHandle actor) const noexcept;
+    // 명단이 있는 Level에 놓인 actor의 저장된 구성이다. 복제를 끈 채 놓인 것도 답한다. 그런 것은
+    // 자기 복제 필드가 있는 component도 건너뛴 component도 없으면 적어 두지 않으므로 null이다. 그런
+    // 것의 PlacedNetActor::actor는 올릴 때의 것이다. 게임이 그 뒤에 더하고 뺀 것은 나타나지 않는다.
+    // 유효한 때는 PlacedNetActors와 같다.
+    const PlacedNetActor* FindSavedNetActor(ObjectHandle actor) const noexcept;
+    // 그 구성의 복제하는 부분이다. 배치 번호 순이다. 없으면 비어 있다.
+    Span<const PlacedNetPart> SavedNetParts(ObjectHandle actor) const noexcept;
     // 명단에는 없지만 저장 기록에 따라 없앤, 전에 복제하던 Actor의 Entity ID다.
     Span<const Guid> RemovedNetActors(ObjectHandle level) const noexcept;
     // 명단이 온전한지다. 온전하지 않으면 상대의 명단과 견줄 수 없다.
@@ -3398,11 +3408,16 @@ private:
     // 레벨에 놓인 Actor의 명단이다(PlacedNetActors).
     struct LevelNetRoster {
         explicit LevelNetRoster(Allocator& allocator) noexcept
-            : actors(allocator), parts(allocator), removed(allocator) {
+            : actors(allocator), parts(allocator), dormant(allocator), dormantParts(allocator),
+              removed(allocator) {
         }
 
         Array<PlacedNetActor> actors;
         Array<PlacedNetPart> parts;
+        // 복제를 끈 채 놓인 것 가운데 구성을 적어 둘 것이다(FindSavedNetActor). 늘어놓는 때는
+        // actors와 같다. Actor의 handle은 고치지 않으므로 ID로만 찾는다.
+        Array<PlacedNetActor> dormant;
+        Array<PlacedNetPart> dormantParts;
         // 명단에 없지만 저장 기록이 없앤 복제 Actor다(RemovedNetActors).
         Array<Guid> removed;
         // 명단에 넣은 묶음의 수다. 복제하는 것이 없는 묶음도 센다.
@@ -3834,8 +3849,9 @@ private:
     bool KeepsNetRoster(const detail::ActorBatch& batch) const noexcept;
     // RecordActorBatch의 마지막 단계다. 실패하면 ForgetPlacedNetActors가 되돌린다.
     Result<void> RecordPlacedNetActors(detail::ActorBatch& batch) noexcept;
-    Result<void> RecordPlacedNetPart(LevelNetRoster& roster, PlacedNetActor& owner,
-                                     ObjectHandle component, bool root) noexcept;
+    // listed가 거짓이면 복제를 끈 채 놓인 Actor의 것이다.
+    Result<void> RecordPlacedNetPart(Array<PlacedNetPart>& parts, PlacedNetActor& owner,
+                                     ObjectHandle component, bool root, bool listed) noexcept;
     void ForgetPlacedNetActors(detail::ActorBatch& batch) noexcept;
     // 그 묶음의 명단에 든 Actor를 알리는 Actor로 바꾸고 Placed를 보낸다.
     void AnnouncePlacedNetActors(const detail::ActorBatch& batch) noexcept;
@@ -3843,6 +3859,9 @@ private:
     void HoldPlacedNetActors(const detail::ActorBatch& batch) noexcept;
     void SortPlacedNetActors(LevelRecord& level) noexcept;
     PlacedNetActor* FindPlacedEntry(ObjectHandle level, const Guid& entity) noexcept;
+    // 늘어놓은 뒤(sorted)면 반으로 나누어 찾는다. 없으면 null이다.
+    static PlacedNetActor* FindNetEntry(Array<PlacedNetActor>& actors, const Guid& entity,
+                                        bool sorted) noexcept;
     // 그 Actor가 지금 쥔 자리다. 없으면 null이다. 찾지 않으므로 편입 중에도 싸다.
     PlacedNetActor* PlacedEntryOf(const ActorRecord& record) noexcept;
     // 재생성한 Actor에 entity의 자리를 준다.
