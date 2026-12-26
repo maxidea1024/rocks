@@ -35,6 +35,10 @@ shader::ShaderFloat4 PositionFloat4(const Vec3d& high, float w) noexcept {
     return {static_cast<float>(high.x), static_cast<float>(high.y), static_cast<float>(high.z), w};
 }
 
+shader::ShaderFloat4 LightmapRowFloat4(const Vec4& value) noexcept {
+    return {value.x, value.y, value.z, value.w};
+}
+
 // 상위 기준 상대 local → world 행렬의 열 셋이다(dot(float4(p, 1), 열 j) = world j − 상위 j).
 void MatrixColumns(const Mat4d& localToWorld, const Vec3d& high,
                    shader::ShaderFloat4* out) noexcept {
@@ -99,7 +103,7 @@ void PackExternalGpuSceneEntry(const GpuSceneExternalEntry& entry,
 uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
                    const RenderMeshTable& meshes) noexcept {
     if (scene.Kind(sceneRow) != RenderInstanceKind::StaticMesh ||
-        (scene.Flags(sceneRow) & RenderInstanceNoPolyte) != 0 ||
+        (scene.Flags(sceneRow) & RenderInstanceNoPolyte) != 0 || scene.HasLightmap(sceneRow) ||
         scene.PolyteMaterialsOf(sceneRow) == PolyteMaterials::Unsupported) {
         return NoPolyteMesh;
     }
@@ -159,12 +163,32 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
         static_cast<float>(polyteRow + 1u), static_cast<float>(sectionStart)};
 }
 
+void PackGpuSceneLightmapRow(const RenderStaticLightingDesc& lighting, bool highQuality,
+                             shader::ShaderFloat4* out) noexcept {
+    for (uint32 float4 = 0; float4 < GpuSceneInstanceFloat4Count; ++float4) {
+        out[float4] = {};
+    }
+
+    const uint32 header =
+        lighting.shadowChannelMask | (highQuality ? GpuSceneLightmapHighQualityBit : 0u);
+    out[GpuSceneLightmapHeaderFloat4] = {static_cast<float>(header), 0.0f, 0.0f,
+                                         static_cast<float>(GpuSceneInstanceFlagFree)};
+    out[GpuSceneLightmapCoordinateFloat4] = LightmapRowFloat4(lighting.coordinateScaleBias);
+    for (uint32 index = 0; index < RenderLightmapCoefficientCount; ++index) {
+        out[GpuSceneLightmapScaleFloat4 + index] = LightmapRowFloat4(lighting.scaleVectors[index]);
+        out[GpuSceneLightmapAddFloat4 + index] = LightmapRowFloat4(lighting.addVectors[index]);
+    }
+
+    out[GpuSceneLightmapPenumbraFloat4] = LightmapRowFloat4(lighting.invUniformPenumbraSize);
+    out[GpuSceneLightmapMeshFloat4].x = static_cast<float>(lighting.texCoordIndex);
+}
+
 GpuScene::GpuScene(Allocator& allocator, const GpuSceneDesc& desc) noexcept
     : capacity_(desc.capacity), frameSlots_(desc.frameSlots), gpuRowOf_(allocator),
-      sceneRowOf_(allocator), free_(allocator), released_(allocator), quarantine_(allocator),
-      waiting_(allocator), pending_(allocator), uploadRows_(allocator), ranges_(allocator),
-      data_(allocator), externals_(allocator), freeExternals_(allocator), externalDirty_(allocator),
-      externalReleases_(allocator) {
+      lightmapRowOf_(allocator), sceneRowOf_(allocator), free_(allocator), released_(allocator),
+      quarantine_(allocator), waiting_(allocator), pending_(allocator), uploadRows_(allocator),
+      ranges_(allocator), data_(allocator), externals_(allocator), freeExternals_(allocator),
+      externalDirty_(allocator), externalReleases_(allocator) {
     if (desc.capacity == 0 || desc.frameSlots < MinFrameSlots || desc.frameSlots > MaxFrameSlots) {
         platform::Fatal(
             "GpuSceneDesc needs a capacity and frameSlots in MinFrameSlots..MaxFrameSlots");
@@ -235,9 +259,52 @@ void GpuScene::Quarantine(uint32 gpuRow, uint64 frame) noexcept {
         gpuRowOf_[sceneRow] = NoGpuSceneRow;
     }
 
+    if (const uint32 owner = LightmapSceneRow(sceneRow);
+        owner != NoGpuSceneRow && lightmapRowOf_[owner] == gpuRow) {
+        lightmapRowOf_[owner] = NoGpuSceneRow;
+    }
+
     sceneRowOf_[gpuRow] = NoGpuSceneRow;
     (void)quarantine_.TryPushBack(QuarantinedRow{gpuRow, frame});
     PushReservedGpuRow(uploadRows_, gpuRow);
+}
+
+void GpuScene::QuarantineSceneRow(uint32 sceneRow, uint64 frame) noexcept {
+    if (gpuRowOf_[sceneRow] != NoGpuSceneRow) {
+        Quarantine(gpuRowOf_[sceneRow], frame);
+    }
+
+    if (lightmapRowOf_[sceneRow] != NoGpuSceneRow) {
+        Quarantine(lightmapRowOf_[sceneRow], frame);
+    }
+}
+
+bool GpuScene::HasFreeRows(uint32 count) const noexcept {
+    return free_.Size() + (capacity_ - nextUnused_) >= count;
+}
+
+uint32 GpuScene::AssignRow(uint32 value) noexcept {
+    const uint32 gpuRow = TakeFreeRow();
+    if (gpuRow == NoGpuSceneRow) {
+        platform::Fatal("GpuScene::AssignRow called without a free row");
+    }
+
+    sceneRowOf_[gpuRow] = value;
+    if (gpuRow + 1 > highWater_) {
+        highWater_ = gpuRow + 1;
+    }
+
+    PushReservedGpuRow(uploadRows_, gpuRow);
+    return gpuRow;
+}
+
+uint32 GpuScene::LightmapSceneRow(uint32 value) noexcept {
+    // 빈 행(모든 bit)과 바깥 행은 위 bit가 켜져 있다.
+    if ((value & ExternalGpuSceneRowBit) != 0 || (value & LightmapGpuSceneRowBit) == 0) {
+        return NoGpuSceneRow;
+    }
+
+    return value & ~LightmapGpuSceneRowBit;
 }
 
 uint32 GpuScene::ExternalIndexOf(uint32 gpuRow) const noexcept {
@@ -351,13 +418,17 @@ Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& m
 
     // 놓은 바깥 행은 이번에 격리하고, 바꾼 바깥 행은 이번에 올린다(재동기화는 모든 GPU 행을 본다).
     const usize externalReleases = externalReleases_.Size();
-    const usize releaseBound = resync_ ? nextUnused_ : removed.Size() + externalReleases;
+    // 라이트맵을 가진 장면 행은 GPU 행이 둘이다.
+    constexpr usize RowsPerInstance = 2;
+    const usize releaseBound =
+        resync_ ? nextUnused_ : removed.Size() * RowsPerInstance + externalReleases;
     const usize candidates = resync_ ? rows : waiting_.Size() + dirty.Size();
+    const usize assignBound = candidates * RowsPerInstance;
     const usize uploadBound =
-        releaseBound + candidates + (resync_ ? nextUnused_ : dirty.Size() + externalDirty_.Size());
+        releaseBound + assignBound + (resync_ ? nextUnused_ : dirty.Size() + externalDirty_.Size());
     const usize uniqueBound = uploadBound < capacity_ ? uploadBound : capacity_;
     const usize unusedRows = capacity_ - nextUnused_;
-    const usize newRows = candidates < unusedRows ? candidates : unusedRows;
+    const usize newRows = assignBound < unusedRows ? assignBound : unusedRows;
 
     // 용량을 먼저 모두 확보한다(실패하면 매핑을 바꾸지 않고 다음 Update가 재동기화한다).
     CompactQuarantine();
@@ -368,6 +439,7 @@ Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& m
         }
     };
     ensure(gpuRowOf_, rows);
+    ensure(lightmapRowOf_, rows);
     ensure(sceneRowOf_, nextUnused_ + newRows);
     ensure(free_, free_.Size() + quarantine_.Size());
     ensure(released_, quarantine_.Size());
@@ -384,8 +456,10 @@ Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& m
 
     const usize oldRows = gpuRowOf_.Size();
     (void)gpuRowOf_.TryResize(rows);
+    (void)lightmapRowOf_.TryResize(rows);
     for (usize row = oldRows; row < rows; ++row) {
         gpuRowOf_[row] = NoGpuSceneRow;
+        lightmapRowOf_[row] = NoGpuSceneRow;
     }
 
     ReleaseQuarantine(frame);
@@ -416,7 +490,22 @@ Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& m
                 continue;
             }
 
-            if (!scene.IsRowAlive(sceneRow) || gpuRowOf_[sceneRow] != gpuRow) {
+            if (const uint32 owner = LightmapSceneRow(sceneRow); owner != NoGpuSceneRow) {
+                if (scene.IsRowAlive(owner) && scene.HasLightmap(owner) &&
+                    lightmapRowOf_[owner] == gpuRow) {
+                    PushReservedGpuRow(uploadRows_, gpuRow);
+                } else {
+                    Quarantine(gpuRow, frame);
+                }
+
+                continue;
+            }
+
+            // 잃은 프레임에 라이트맵이 생긴 행은 두 행을 함께 다시 받는다(아래 배정 후보).
+            const bool missingLightmap = scene.IsRowAlive(sceneRow) &&
+                                         scene.HasLightmap(sceneRow) &&
+                                         lightmapRowOf_[sceneRow] == NoGpuSceneRow;
+            if (!scene.IsRowAlive(sceneRow) || gpuRowOf_[sceneRow] != gpuRow || missingLightmap) {
                 Quarantine(gpuRow, frame);
             } else {
                 PushReservedGpuRow(uploadRows_, gpuRow);
@@ -431,9 +520,7 @@ Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& m
     } else {
         // 제거 행의 GPU 행을 먼저 격리한다(같은 프레임 제거 → 재추가는 다른 행을 받는다).
         for (const uint32 row : removed) {
-            if (gpuRowOf_[row] != NoGpuSceneRow) {
-                Quarantine(gpuRowOf_[row], frame);
-            }
+            QuarantineSceneRow(row, frame);
         }
 
         // 배정 후보: 대기 행과 이번 변경 행 가운데 GPU 행이 없는 살아 있는 행(장면 행 순, 중복
@@ -476,20 +563,17 @@ Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& m
     externalDirty_.Clear();
     waiting_.Clear();
     for (const uint32 row : pending_) {
-        const uint32 gpuRow = TakeFreeRow();
-        if (gpuRow == NoGpuSceneRow) {
+        const bool lightmap = scene.HasLightmap(row);
+        if (!HasFreeRows(lightmap ? RowsPerInstance : 1)) {
             // 용량을 넘었다: 장면에 남되 그리지 않고 다음 프레임에 다시 본다.
             PushReservedGpuRow(waiting_, row);
             continue;
         }
 
-        gpuRowOf_[row] = gpuRow;
-        sceneRowOf_[gpuRow] = row;
-        if (gpuRow + 1 > highWater_) {
-            highWater_ = gpuRow + 1;
+        gpuRowOf_[row] = AssignRow(row);
+        if (lightmap) {
+            lightmapRowOf_[row] = AssignRow(LightmapGpuSceneRowBit | row);
         }
-
-        PushReservedGpuRow(uploadRows_, gpuRow);
     }
 
     if (!waiting_.IsEmpty()) {
@@ -533,8 +617,15 @@ void GpuScene::BuildUpload(const RenderScene& scene, const RenderMeshTable& mesh
             entry[GpuSceneCurrentPositionFloat4].w = static_cast<float>(GpuSceneInstanceFlagFree);
         } else if (const uint32 external = ExternalIndexOf(gpuRow); external != NoGpuSceneRow) {
             PackExternalGpuSceneEntry(externals_[external].entry, entry);
+        } else if (const uint32 owner = LightmapSceneRow(sceneRow); owner != NoGpuSceneRow) {
+            PackGpuSceneLightmapRow(scene.StaticLighting(owner), scene.IsLightmapHighQuality(owner),
+                                    entry);
         } else {
             PackGpuSceneEntry(scene, sceneRow, meshes, entry, sections);
+            if (lightmapRowOf_[sceneRow] != NoGpuSceneRow) {
+                entry[GpuSceneBoundsExtentFloat4].w =
+                    static_cast<float>(lightmapRowOf_[sceneRow] + 1);
+            }
         }
 
         if (!ranges_.IsEmpty() && ranges_.Last().firstRow + ranges_.Last().rowCount == gpuRow) {

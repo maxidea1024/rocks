@@ -528,6 +528,20 @@ TEST(ShaderLibraryCookStage_ProducesReusesAndRekeys) {
 
     settings.renderPaths.Clear();
 
+    // 3c. 정적 조명 끄기(Renderer 30.6.4절 RS7e1)도 cookKey를 바꾸고 머리 offset 12에 실린다.
+    profile.shaderSettings.allowStaticLighting = false;
+    RecordingSink noStaticLighting(test.staging);
+    REQUIRE(stage.Run(test.Request(profile, settings, candidates.View()), noStaticLighting));
+    REQUIRE(noStaticLighting.produced.Size() == 2);
+    for (usize index = 0; index < 2; ++index) {
+        CHECK(!(noStaticLighting.produced[index].cookKey == first.produced[index].cookKey));
+        REQUIRE(noStaticLighting.produced[index].bytes.Size() > 12);
+        CHECK(noStaticLighting.produced[index].bytes[12] == 0);
+        CHECK(first.produced[index].bytes[12] == 1);
+    }
+
+    profile.shaderSettings.allowStaticLighting = true;
+
     // 4. 형식 정의가 바뀌면(파일 SHA-256) 그 형식만 cookKey가 바뀐다.
     REQUIRE(test.CopyFormat("D3D12_SM6", StringView("\n")));
     RecordingSink edited(test.staging);

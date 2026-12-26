@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/AssetManager.h>
+#include <Base/Types.h>
 #include <Object/ObjectHandle.h>
 #include <StaticLighting/Lights/LightBakeLightEntry.h>
 
@@ -13,6 +14,8 @@ struct LightBakeLightFound {
     ObjectHandle level;
     const LightBakeLightEntry* entry = nullptr;
     const AssetLease* lease = nullptr;
+    // 자료를 올린 판이다. 같은 Level을 다시 구우면 달라진다(0이면 찾지 못했다).
+    uint64 serial = 0;
 
     bool IsFound() const noexcept {
         return entry != nullptr;

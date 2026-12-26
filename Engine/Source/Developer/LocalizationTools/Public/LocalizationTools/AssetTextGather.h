@@ -54,7 +54,7 @@ struct AssetTextGatherInput {
 // 코드 문구(CodeLiteral) 자리 하나다. key는 코드 문구 키, field는 자리 글자(`texts`의 field와 같은
 // 꼴)다. LZ5c3e text-check가 없는 키를 이 자리로 알린다.
 struct AssetCodeTextUse {
-    AssetCodeTextUse() noexcept;
+    ROCKS_LOCALIZATIONTOOLS_API AssetCodeTextUse() noexcept;
 
     String key;
     String field;
@@ -64,7 +64,7 @@ struct AssetCodeTextUse {
 // note·maxChars·context는 비어 있다), codeTexts는 코드 문구 자리다. 순서는 객체 순(DepthFirst)과
 // 객체 안 순회 순서(필드 schema 순·원소 순·Map 저장 순)다.
 struct AssetTextGatherResult {
-    AssetTextGatherResult() noexcept;
+    ROCKS_LOCALIZATIONTOOLS_API AssetTextGatherResult() noexcept;
 
     Array<TextSyncText> texts;
     Array<AssetCodeTextUse> codeTexts;

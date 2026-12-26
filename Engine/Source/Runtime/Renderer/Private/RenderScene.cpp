@@ -4,6 +4,8 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Renderer/BasePassDrawState.h>
+#include <Renderer/MaterialVertexLayout.h>
+#include <Renderer/RenderLightmapAtlasTable.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RendererLog.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -136,18 +138,19 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
     : allocator_(&allocator), id_(id), generation_(allocator), alive_(allocator), mesh_(allocator),
       localBounds_(allocator), localToWorld_(allocator), previousLocalToWorld_(allocator),
       actorWorldPosition_(allocator), flags_(allocator), wireframeColor_(allocator),
-      customDepth_(allocator), drawDistance_(allocator), distanceFieldSelfShadowBias_(allocator),
-      evaluateWorldOffset_(allocator), worldOffsetWritesVelocity_(allocator),
-      worldOffsetDisableDistance_(allocator), sortPriority_(allocator),
-      sortDistanceOffset_(allocator), meshBounds_(allocator), worldBounds_(allocator),
-      dirtyPending_(allocator), sectionsChanged_(allocator), negativeDeterminant_(allocator),
-      dirtyFrame_(allocator), shapeFrame_(allocator), materialRevision_(allocator),
-      transformFrame_(allocator), teleportFrame_(allocator), rows_(allocator), kind_(allocator),
-      skins_(allocator), cloths_(allocator), clothScratchEntries_(allocator),
-      clothScratchValues_(allocator), dirtyRows_(allocator), removedRows_(allocator),
-      changedSectionRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
-      particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
-      localFogVolumes_(allocator), heterogeneousVolumes_(allocator), terrains_(allocator) {
+      customDepth_(allocator), staticLighting_(allocator), drawDistance_(allocator),
+      distanceFieldSelfShadowBias_(allocator), evaluateWorldOffset_(allocator),
+      worldOffsetWritesVelocity_(allocator), worldOffsetDisableDistance_(allocator),
+      sortPriority_(allocator), sortDistanceOffset_(allocator), meshBounds_(allocator),
+      worldBounds_(allocator), dirtyPending_(allocator), sectionsChanged_(allocator),
+      negativeDeterminant_(allocator), dirtyFrame_(allocator), shapeFrame_(allocator),
+      materialRevision_(allocator), transformFrame_(allocator), teleportFrame_(allocator),
+      rows_(allocator), kind_(allocator), skins_(allocator), cloths_(allocator),
+      clothScratchEntries_(allocator), clothScratchValues_(allocator), dirtyRows_(allocator),
+      removedRows_(allocator), changedSectionRows_(allocator), movedThisFrame_(allocator),
+      movedLastFrame_(allocator), particleDrawRows_(allocator), lights_(allocator),
+      captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
+      heterogeneousVolumes_(allocator), terrains_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -201,6 +204,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(flags_, rows);
     ensure(wireframeColor_, rows);
     ensure(customDepth_, rows);
+    ensure(staticLighting_, rows);
     ensure(drawDistance_, rows);
     ensure(distanceFieldSelfShadowBias_, rows);
     ensure(evaluateWorldOffset_, rows);
@@ -241,6 +245,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(flags_, rows);
     ResizeReserved(wireframeColor_, rows);
     ResizeReserved(customDepth_, rows);
+    ResizeReserved(staticLighting_, rows);
     ResizeReserved(drawDistance_, rows);
     ResizeReserved(distanceFieldSelfShadowBias_, rows);
     ResizeReserved(evaluateWorldOffset_, rows);
@@ -409,6 +414,11 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             continue;
         }
 
+        if (const char* reason = AddStaticLightingViolation(desc, meshes); reason != nullptr) {
+            Violation("add", add.id, reason);
+            continue;
+        }
+
         if (!desc.localToWorld.IsFinite() || !desc.actorWorldPosition.IsFinite() ||
             !IsFiniteDistance(desc.maxDrawDistance) || !IsFiniteDistance(desc.minDrawDistance) ||
             !IsFiniteDistance(desc.worldPositionOffsetDisableDistance) ||
@@ -431,6 +441,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         flags_[row] = desc.flags;
         wireframeColor_[row] = desc.wireframeColor;
         customDepth_[row] = desc.customDepth;
+        staticLighting_[row] = desc.staticLighting;
         drawDistance_[row] = DrawDistanceRange{desc.minDrawDistance, desc.maxDrawDistance};
         distanceFieldSelfShadowBias_[row] = desc.distanceFieldSelfShadowBias;
         evaluateWorldOffset_[row] = desc.evaluateWorldPositionOffset;
@@ -466,6 +477,10 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
 
         if (!particles) {
             meshes.AddUser(desc.mesh);
+        }
+
+        if (HasLightmap(row)) {
+            lightmapAtlases_->AddUser(desc.staticLighting.atlas);
         }
 
         ++liveCount_;
@@ -1063,6 +1078,49 @@ double RenderScene::WorldOffsetDisableDistanceSquared(uint32 row) const noexcept
     return math::Max(math::Square(distance * viewDistanceScale_), MinDisableDistanceSquared);
 }
 
+bool RenderScene::IsLightmapHighQuality(uint32 row) const noexcept {
+    if (!HasLightmap(row)) {
+        return false;
+    }
+
+    // 쓰는 인스턴스가 있는 atlas는 지울 수 없어 늘 있다(RenderLightmapAtlasTable).
+    const RenderLightmapAtlasDesc* atlas = lightmapAtlases_->Find(staticLighting_[row].atlas);
+    return atlas != nullptr && atlas->highQuality;
+}
+
+const char* RenderScene::AddStaticLightingViolation(const RenderInstanceDesc& desc,
+                                                    const RenderMeshTable& meshes) const noexcept {
+    const RenderStaticLightingDesc& lighting = desc.staticLighting;
+    if (lighting.atlas.IsNull()) {
+        return nullptr;
+    }
+
+    if (desc.kind != RenderInstanceKind::StaticMesh) {
+        return "only a static mesh instance can have a lightmap";
+    }
+
+    if (lightmapAtlases_ == nullptr || lightmapAtlases_->Find(lighting.atlas) == nullptr) {
+        return "lightmap atlas id is not live";
+    }
+
+    if (lighting.texCoordIndex >= meshes.Find(desc.mesh)->texCoordCount) {
+        return "the mesh does not have the lightmap texture coordinate channel";
+    }
+
+    if ((lighting.shadowChannelMask & ~RenderStaticShadowChannelMask) != 0) {
+        return "the static shadow channel mask has bits outside the four channels";
+    }
+
+    bool finite =
+        lighting.coordinateScaleBias.IsFinite() && lighting.invUniformPenumbraSize.IsFinite();
+    for (uint32 index = 0; index < RenderLightmapCoefficientCount; ++index) {
+        finite = finite && lighting.scaleVectors[index].IsFinite() &&
+                 lighting.addVectors[index].IsFinite();
+    }
+
+    return finite ? nullptr : "a lightmap value is not finite";
+}
+
 Result<void> RenderScene::SetParticleDraws(Span<const ParticleRowDraws> draws,
                                            uint64 frame) noexcept {
     // 용량을 먼저 확보한다(실패하면 직전 프레임 항목이 남지 않게 모두 비운다).
@@ -1364,7 +1422,14 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
                                            mesh, cull, id, section}
                              : DrawItemKey{MeshPass::Velocity, mesh, cull,
                                            pixelAnimation ? id : RenderMaterialId{}, section});
-        (void)sections.items.TryPushBack(DrawItemKey{MeshPass::BasePass, mesh, cull, id, section});
+        DrawItemKey baseItem{MeshPass::BasePass, mesh, cull, id, section};
+        if (HasLightmap(row) && StaticLightingPassNeeded(material->traits)) {
+            baseItem.lightmapAtlas = staticLighting_[row].atlas;
+            baseItem.lightmapTexCoordPair =
+                staticLighting_[row].texCoordIndex / TexCoordsPerVertexStream;
+        }
+
+        (void)sections.items.TryPushBack(baseItem);
         // 그림자 depth(26.5절): 키는 늘 만들고 caster 판정이 그림자 플래그로 거른다.
         (void)sections.items.TryPushBack(
             ShadowDepthMaterialNeeded(material->traits)
@@ -1419,6 +1484,11 @@ void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
     MarkSectionsChanged(row);
     if (kind_[row] != RenderInstanceKind::Particles) {
         meshes.RemoveUser(mesh_[row]);
+    }
+
+    if (HasLightmap(row)) {
+        lightmapAtlases_->RemoveUser(staticLighting_[row].atlas);
+        staticLighting_[row] = RenderStaticLightingDesc{};
     }
 
     RowSections& sections = rows_[row];

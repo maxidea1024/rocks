@@ -65,6 +65,10 @@ struct EngineHostOptions {
     // 기본 맵 대신 채울 쇼케이스다(`--showcase <name>` — Docs/Design/MaterialSystem 20장, 지형
     // 장면은 Docs/Design/Terrain 14.7.4절과 14.7.5절).
     SandboxShowcase showcase = SandboxShowcase::None;
+    // 기본 맵 대신 여는 쿠킹한 레벨 패키지의 경로다(`--map /Game/Maps/<이름>` — Docs/Design/
+    // EngineRuntime 21.5절). null이면 기본 맵이다. 쇼케이스·하늘·미리보기 메시·소스 모드와 같이
+    // 쓰지 않는다(Main이 확인한다). 문자열은 명령줄 인자 수명이다.
+    const char* mapPath = nullptr;
     // 쇼케이스 자동 투어로 시작한다(`--showcase-tour` — Docs/Design/MaterialSystem 20.12절).
     bool showcaseTour = false;
     // 이 전시물(머티리얼 이름 — 예 MI_WaterClear) 앞에서 시작한다(`--showcase-focus <name>` —

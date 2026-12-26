@@ -18,6 +18,9 @@ constexpr double CellsPerDiagonal = 64.0;
 constexpr double MismatchTexels = 2.0;
 // 불일치 정점이 이 비율(%)을 넘으면 참이다.
 constexpr uint64 MismatchPercent = 1;
+// 가장 가까운 면과의 거리 차이가 경계 대각선의 이 비율 안이면 똑같이 가까운 면이다(float 위치의
+// 반올림보다 넉넉하다).
+constexpr double TieRatio = 1.0e-5;
 
 struct Point {
     double x = 0.0;
@@ -150,16 +153,11 @@ public:
         return Result<void>::Success();
     }
 
-    // p에 가장 가까운 lod0 표면 점의 (삼각형, 무게중심)이다.
-    struct Hit {
-        uint32 triangle = 0;
-        Closest closest;
-    };
-
-    Hit Nearest(const Point& p) const noexcept {
+    // p에 가장 가까운 lod0 표면까지의 거리다.
+    double NearestDistance(const Point& p) const noexcept {
         int32 base[3];
         CellOf(p, base);
-        Hit best;
+        double best = 0.0;
         bool found = false;
         const int32 maxRing = math::Max(dims_[0], math::Max(dims_[1], dims_[2]));
         for (int32 ring = 0; ring <= maxRing; ++ring) {
@@ -175,12 +173,9 @@ public:
 
                         const usize cell = Index(x, y, z);
                         for (uint32 at = cellStart_[cell]; at < cellStart_[cell + 1]; ++at) {
-                            const uint32 triangle = triangles_[at];
-                            const Closest closest = Test(triangle, p);
-                            if (!found || closest.distanceSquared < best.closest.distanceSquared ||
-                                (closest.distanceSquared == best.closest.distanceSquared &&
-                                 triangle < best.triangle)) {
-                                best = {triangle, closest};
+                            const double distance = Test(triangles_[at], p).distanceSquared;
+                            if (!found || distance < best) {
+                                best = distance;
                                 found = true;
                             }
                         }
@@ -191,13 +186,37 @@ public:
             // 다음 고리의 셀은 p에서 적어도 ring × 셀 한 변만큼 떨어져 있다.
             if (found) {
                 const double reach = static_cast<double>(ring) * cell_;
-                if (best.closest.distanceSquared <= reach * reach) {
+                if (best <= reach * reach) {
                     break;
                 }
             }
         }
 
-        return best;
+        return math::Sqrt(best);
+    }
+
+    // p에 가장 가까운 lod0 면마다 visit(삼각형, 가장 가까운 점)을 부른다. UV 이음매나 모서리 위의
+    // 정점은 여러 면에 똑같이 가깝다. 같은 삼각형을 여러 번 부를 수 있다.
+    template <class Visit>
+    void VisitNearest(const Point& p, Visit&& visit) const noexcept {
+        const double reach = NearestDistance(p) + cell_ * CellsPerDiagonal * TieRatio;
+        int32 low[3];
+        int32 high[3];
+        CellOf({p.x - reach, p.y - reach, p.z - reach}, low);
+        CellOf({p.x + reach, p.y + reach, p.z + reach}, high);
+        for (int32 x = low[0]; x <= high[0]; ++x) {
+            for (int32 y = low[1]; y <= high[1]; ++y) {
+                for (int32 z = low[2]; z <= high[2]; ++z) {
+                    const usize cell = Index(x, y, z);
+                    for (uint32 at = cellStart_[cell]; at < cellStart_[cell + 1]; ++at) {
+                        const Closest closest = Test(triangles_[at], p);
+                        if (closest.distanceSquared <= reach * reach) {
+                            visit(triangles_[at], closest);
+                        }
+                    }
+                }
+            }
+        }
     }
 
 private:
@@ -289,18 +308,22 @@ Result<bool> CompareSharedLodLightmapUvs(const StaticMeshBuildResult& lod0,
     const double limit = compare::MismatchTexels / static_cast<double>(resolution);
     uint64 mismatched = 0;
     for (uint32 vertex = 0; vertex < lodK.VertexCount(); ++vertex) {
-        const auto hit = grid.Nearest(compare::ToPoint(lodK.positions[vertex]));
-        const uint32* corner = lod0.indices.Data() + usize{hit.triangle} * 3;
-        const double v = hit.closest.v;
-        const double w = hit.closest.w;
-        const double u = 1.0 - v - w;
-        const double x = u * uv0[corner[0]].x + v * uv0[corner[1]].x + w * uv0[corner[2]].x;
-        const double y = u * uv0[corner[0]].y + v * uv0[corner[1]].y + w * uv0[corner[2]].y;
-        const double dx = x - uvK[vertex].x;
-        const double dy = y - uvK[vertex].y;
-        if (dx * dx + dy * dy > limit * limit) {
-            ++mismatched;
-        }
+        // 이음매 위의 정점은 자기 면의 UV를 갖는다. 똑같이 가까운 면 가운데 하나라도 맞으면 맞다.
+        bool isMatched = false;
+        grid.VisitNearest(
+            compare::ToPoint(lodK.positions[vertex]),
+            [&](uint32 triangle, const compare::Closest& closest) noexcept {
+                const uint32* corner = lod0.indices.Data() + usize{triangle} * 3;
+                const double v = closest.v;
+                const double w = closest.w;
+                const double u = 1.0 - v - w;
+                const double x = u * uv0[corner[0]].x + v * uv0[corner[1]].x + w * uv0[corner[2]].x;
+                const double y = u * uv0[corner[0]].y + v * uv0[corner[1]].y + w * uv0[corner[2]].y;
+                const double dx = x - uvK[vertex].x;
+                const double dy = y - uvK[vertex].y;
+                isMatched = isMatched || dx * dx + dy * dy <= limit * limit;
+            });
+        mismatched += isMatched ? 0 : 1;
     }
 
     return Result<bool>::Success(mismatched * 100 > compare::MismatchPercent * lodK.VertexCount());

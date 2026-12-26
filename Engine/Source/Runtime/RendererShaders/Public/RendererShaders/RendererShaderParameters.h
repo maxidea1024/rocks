@@ -333,7 +333,8 @@ ROCKS_SHADER_PARAMETERS(Name = "SkyLight")
 struct alignas(16) SkyLightConstants {
     // (색 × 세기 × capture 보정, 셰이딩 있음 1·0)이다.
     shader::ShaderFloat4 skyLightColor;
-    // (cube 최대 mip log₂N — UE SkyLightParameters.x, 0, 0, 0)이다.
+    // (cube 최대 mip log₂N — UE SkyLightParameters.x, 확산을 더하는 방식
+    // render::RenderSkyLightDiffuse 값 — 30.6.9절 RS7e1, 0, 0)이다.
     shader::ShaderFloat4 skyLightParameters;
 };
 

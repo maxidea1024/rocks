@@ -65,7 +65,8 @@ RendererGpu::ChooseMaterialPassShaders(const graphics::DeviceFeatures& features,
     case MeshPass::BasePass:
     case MeshPass::Sky:
         if (!selection.gbuffer) {
-            choice.shaders = &passes.base;
+            choice.lightmap = selection.lightmap && passes.baseLightmap.ready;
+            choice.shaders = choice.lightmap ? &passes.baseLightmap : &passes.base;
             break;
         }
 
@@ -83,7 +84,8 @@ RendererGpu::ChooseMaterialPassShaders(const graphics::DeviceFeatures& features,
             break;
         }
 
-        choice.shaders = &passes.gbuffer;
+        choice.lightmap = selection.lightmap && passes.gbufferLightmap.ready;
+        choice.shaders = choice.lightmap ? &passes.gbufferLightmap : &passes.gbuffer;
         break;
     case MeshPass::ShadowMaterial:
         choice.shaders = passes.hasShadow ? &passes.shadow : nullptr;

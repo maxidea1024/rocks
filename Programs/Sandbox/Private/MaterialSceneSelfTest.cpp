@@ -62,6 +62,7 @@
 #include "MaterialSceneLocalFogVolume.h"
 #include "MaterialSceneHeterogeneousVolume.h"
 #include "MaterialSceneLightShaft.h"
+#include "MaterialSceneLightmap.h"
 #include "MaterialSceneVolumeMaterial.h"
 #include "MaterialSceneVolumetricCloud.h"
 #include "MaterialSceneSupplyDBuffer.h"
@@ -14781,6 +14782,226 @@ void RunSpecifiedCaptureScene(graphics::Device& device, Allocator& allocator,
     }
 
     for (const render::RenderHandle handle : cubes) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    Array<render::RenderHandle> closed(allocator);
+    gpu.Close(device, closed);
+    for (const render::RenderHandle handle : closed) {
+        RetireHandle(device, handles, handle, removals);
+    }
+}
+
+// 라이트맵 계수 texel로 텍스처를 만들어 예약한 handle에 묶는다.
+bool BindLightmapSceneAtlas(graphics::Device& device, Allocator& allocator,
+                            render::RenderHandleTable& handles,
+                            render::RenderHandle handle) noexcept {
+    Array<Color> texels(allocator);
+    if (!FillLightmapSceneTexels(texels)) {
+        return false;
+    }
+
+    graphics::TextureDesc desc;
+    desc.width = LightmapSceneAtlasSize;
+    desc.height = LightmapSceneAtlasSize;
+    desc.format = graphics::PixelFormat::RGBA8Unorm;
+    // Color의 메모리 배치는 GPU 포맷 계약이 아니라 채널마다 쓴다.
+    Array<uint8> bytes(allocator);
+    if (!bytes.TryReserve(texels.Size() * 4)) {
+        return false;
+    }
+
+    for (const Color& texel : texels) {
+        const uint8 channels[] = {texel.r, texel.g, texel.b, texel.a};
+        for (const uint8 channel : channels) {
+            (void)bytes.TryPushBack(channel);
+        }
+    }
+
+    auto created = device.CreateTexture(desc, bytes.View());
+    if (!created) {
+        return false;
+    }
+
+    if (!handles.BindTexture(handle, created.Value())) {
+        device.Retire(created.Value());
+        return false;
+    }
+
+    return true;
+}
+
+// 장면 LM(구운 라이트맵 — 30.6.5절 RS7e1, MaterialSceneLightmap.h)을 그리고 대조한다.
+constexpr render::RenderSceneId LightmapSceneId{67, 1, 0};
+
+void RunLightmapScene(graphics::Device& device, Allocator& allocator,
+                      render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                      render::ShaderSet& projectShaders,
+                      const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                      const MaterialMesh& cube, render::RenderPath path, bool validVoxelSettings,
+                      Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    // 둘째 프레임의 voxel 확산 GI 설정이다. 페이지 수는 짝수여야 하므로 홀수면 GI를 그리지 못한다.
+    constexpr uint32 InvalidPagesPerAxis = 7;
+    gpuDesc.voxelConeTracing.integrationMode = 1;
+    if (!validVoxelSettings) {
+        gpuDesc.voxelConeTracing.pagesPerAxis = InvalidPagesPerAxis;
+    }
+
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    bool complete = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                    gpu.InstallMaterialContext(handles).IsOk();
+    Check(complete, "the scene LM renderer opens with its material context");
+    const render::IndirectLightingCaps indirectCaps = gpu.IndirectLightingCapsFor(device);
+    renderer.SetIndirectLightingCaps(indirectCaps);
+    const bool lightmapIgnoresDynamicGi =
+        path == render::RenderPath::ForwardPlus &&
+        projectShaders.Library().Facts().backend == shader::ShaderBackend::OpenGL;
+    const bool replaced =
+        validVoxelSettings && indirectCaps.voxelConeTracingDevice && !lightmapIgnoresDynamicGi;
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId wallMaterial = MaterialIdOf(TestMaterial::LitConstant);
+    render::RenderHandle textures[LightmapSceneSideCount];
+    render::RenderLightmapAtlasAdd atlases[LightmapSceneSideCount];
+    render::RenderInstanceAdd baked[LightmapSceneSideCount];
+    render::RenderInstanceAdd unbaked[LightmapSceneSideCount];
+    render::RenderInstanceId bakedIds[LightmapSceneSideCount];
+    for (uint32 side = 0; side < LightmapSceneSideCount; ++side) {
+        auto reserved = handles.Reserve(render::RenderResourceKind::Texture);
+        textures[side] = reserved ? reserved.Value() : render::RenderHandle{};
+        complete = complete && !textures[side].IsNull() &&
+                   BindLightmapSceneAtlas(device, allocator, handles, textures[side]);
+        atlases[side].id = render::RenderLightmapAtlasId{SlotHandle{side, 1}};
+        atlases[side].desc.coefficients = render::RenderTextureRef{textures[side].slot};
+        atlases[side].desc.highQuality = side == 0;
+
+        render::RenderInstanceAdd& instance = unbaked[side];
+        instance.id = render::RenderInstanceId{SlotHandle{side, 2}};
+        instance.desc.mesh = meshAdds[0].id;
+        instance.desc.localToWorld = SpecifiedCaptureWall(side);
+        instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
+        instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&wallMaterial, 1);
+        baked[side] = instance;
+        bakedIds[side] = render::RenderInstanceId{SlotHandle{side, 1}};
+        baked[side].id = bakedIds[side];
+        baked[side].desc.staticLighting = LightmapSceneLighting(side);
+        baked[side].desc.staticLighting.atlas = atlases[side].id;
+    }
+
+    Check(complete, "scene LM creates its lightmap atlases");
+    Array<Array<uint8>> images(allocator);
+    const render::ViewDesc plainView = MakeSpecifiedCaptureView(path);
+    render::ViewDesc voxelView = plainView;
+    voxelView.post.dynamicGlobalIlluminationMethod = render::DynamicGiMethod::VoxelConeTracing;
+    const render::RenderLightId sunId{SlotHandle{0, 1}};
+    const render::RenderLightAdd sunAdd{sunId, LightmapSceneSun(LightmapSceneFrame::Baked)};
+    const render::RenderLightUpdate sunUpdate{sunId, LightmapSceneSun(LightmapSceneFrame::Unbaked)};
+    for (uint32 step = 0; complete && step < LightmapSceneFrameCount; ++step) {
+        const uint64 frame = FirstFrame + 1 + step;
+        render::RendererFramePacket packet;
+        packet.scene = LightmapSceneId;
+        const auto sceneFrame = static_cast<LightmapSceneFrame>(step);
+        const render::ViewDesc& view =
+            sceneFrame == LightmapSceneFrame::BakedWithVoxelGi ? voxelView : plainView;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (sceneFrame == LightmapSceneFrame::Baked) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.lightmapAtlasAdds = atlases;
+            packet.changes.adds = baked;
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&sunAdd, 1);
+        } else if (sceneFrame == LightmapSceneFrame::Unbaked) {
+            packet.changes.removes = bakedIds;
+            packet.changes.adds = unbaked;
+            packet.changes.lightUpdates = Span<const render::RenderLightUpdate>(&sunUpdate, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, LightmapSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, LightmapSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1;
+            Check(ok, "scene LM applies, uploads and adds the scene passes");
+            if (ok) {
+                auto handle = graph.ExportTexture(outputs[0].sceneColor);
+                ok = handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene LM scene color exports");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene LM graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene LM frame");
+        if (ok) {
+            const usize bytes = static_cast<usize>(SpecifiedCaptureSceneSize.x) *
+                                static_cast<usize>(SpecifiedCaptureSceneSize.y) * 8;
+            Array<uint8> pixels(allocator);
+            ok = ReadExported(device, handles, exported, bytes, pixels) &&
+                 images.TryPushBack(Move(pixels)).IsOk();
+            Check(ok, "scene LM scene color reads back");
+        }
+
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        complete = ok;
+    }
+
+    if (complete) {
+        printf("    scene LM %s%s\n",
+               path == render::RenderPath::Deferred ? "Deferred" : "Forward+",
+               validVoxelSettings ? "" : " with invalid voxel settings");
+        CheckLightmapScene(images,
+                           replaced ? LightmapSceneVoxelGi::ReplacesLightmap
+                                    : LightmapSceneVoxelGi::KeepsLightmap,
+                           &Check);
+    }
+
+    for (const render::RenderHandle handle : textures) {
         RetireHandle(device, handles, handle, removals);
     }
 
@@ -30526,6 +30747,18 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                              *resources.ProjectShaders(),
                                              cooked.Host().SharedConstantSlots(), content, cube,
                                              capturePath, removals);
+                }
+
+                // 장면 LM(구운 라이트맵 — 30.6.5절 RS7e1): 같은 두 렌더 경로에서 voxel 설정이 맞을
+                // 때와 잘못됐을 때다.
+                const bool voxelSettingsValid[] = {true, false};
+                for (const render::RenderPath lightmapPath : skyPaths) {
+                    for (const bool validVoxelSettings : voxelSettingsValid) {
+                        RunLightmapScene(device, allocator, handles, *resources.Shaders(),
+                                         *resources.ProjectShaders(),
+                                         cooked.Host().SharedConstantSlots(), content, cube,
+                                         lightmapPath, validVoxelSettings, removals);
+                    }
                 }
 
                 // 장면 VR(원점이 아닌 view 사각형 — 53.12절 FU12): 두 렌더 경로를 같이 그린다.

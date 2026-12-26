@@ -9,12 +9,13 @@ namespace rocks::material_cook_test {
 // table에 있는 asset의 묶음을 RendererShaders 타입으로 Project 라이브러리에 컴파일한다. 실패한
 // job은 report에 있다. scene은 UseFormat(snapshot의 형식)으로 쿠킹한 것이고 workRoot는 이 호출만
 // 쓰는 폴더다. 오류: 컴파일 전 준비가 실패하면 InvalidArgument(report.failures는 빈다), 실패한
-// job이 있으면 CompileShaderLibrary의 오류다.
+// job이 있으면 CompileShaderLibrary의 오류다. traits를 주면 그 묶음의 머티리얼 특성 byte로 채운다.
 inline Result<void> CompileMaterialBundles(ProcessorScene& scene, MaterialShaderBundleTable& table,
                                            AssetId asset, TypeId type,
                                            const shader::ShaderFormatSnapshot& snapshot,
                                            StringView worker, StringView workRoot,
-                                           shader::ShaderLibraryCookReport& report) noexcept {
+                                           shader::ShaderLibraryCookReport& report,
+                                           Array<uint8>* traits = nullptr) noexcept {
     const auto failed = []() noexcept { return Result<void>::Failure(ErrorCode::InvalidArgument); };
     CookedManifestEntry entry(scene.env.allocator);
     entry.asset = asset;
@@ -43,6 +44,15 @@ inline Result<void> CompileMaterialBundles(ProcessorScene& scene, MaterialShader
     source.Unbind();
     if (!collected || sink.bundles.Size() != 1) {
         return failed();
+    }
+
+    if (traits != nullptr) {
+        traits->Clear();
+        for (const uint8 byte : sink.bundles[0].traits) {
+            if (!traits->TryPushBack(byte)) {
+                return failed();
+            }
+        }
     }
 
     char engine[manager_test::ManagerPathBytes];

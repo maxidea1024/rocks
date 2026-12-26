@@ -12,6 +12,7 @@
 #include <RenderData/RendererFramePacket.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <WorldIntegration/Materials/RuntimeMaterialRenderCache.h>
+#include <WorldIntegration/Rendering/RenderLightmapAtlasKey.h>
 #include <WorldIntegration/Rendering/RenderSceneResources.h>
 #include <WorldIntegration/Rendering/RenderSceneShaderReadiness.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
@@ -79,8 +80,9 @@ using RenderSceneViewSource = uint32 (*)(void* user, World& world,
 //   MDS-3c)이면 기본 머티리얼의 셰이더 묶음이 렌더 lane 게시에 들어올 때까지도 packet을 만들지
 //   않는다. 공급자가 그 묶음을 Failed·Unknown으로 답하거나 게시 형식 artifact가 없으면 Fatal이다.
 // - 다시 저장한 에셋의 새 판(Docs/Design/RocksStrata 49.4절)은 BuildFrame 시작에서 한꺼번에 바꾼다.
-//   머티리얼은 id를 지키고 materialReplaces로 내용을 바꾸고, SVT는 새 id로 추가한 뒤 옛 id를
-//   지운다. 옛 판의 자원은 그것을 쓰지 않는 packet이 lane에서 끝난 뒤 놓는다.
+//   머티리얼과 라이트맵 atlas는 id를 지키고 materialReplaces·lightmapAtlasReplaces로 내용을 바꾸고,
+//   SVT는 새 id로 추가한 뒤 옛 id를 지운다. 옛 판의 자원은 그것을 쓰지 않는 packet이 lane에서 끝난
+//   뒤 놓는다.
 //
 // 사용 예(호스트 — 게임 lane, 프레임 끝):
 //   connection.Update();                         // 자원 캐시 Update 뒤
@@ -203,6 +205,49 @@ public:
     // 실을 수 있다).
     bool FindSendableSparseVolumeTexture(AssetId svt,
                                          render::RenderSparseVolumeTextureId& out) const noexcept;
+
+    // --- 라이트맵 atlas(구운 조명이 쓴다 — 사용자 수, Renderer 30.6.3절 RS7e1) ---
+    // atlas 사용자를 하나 더하고 렌더러 id를 준다(첫 사용자면 텍스처를 모두 요청하고 id를 잡는다).
+    // 텍스처가 모두 Ready가 되면 다음 BuildFrame이 추가를 첫 packet에 싣는다. 사용자가 0이 되면
+    // 제거를 마지막 packet에 싣고, 받아들여진 뒤 lane 마커가 도달하면 텍스처를 놓는다(메시와 같다).
+    // 오류: 계수 텍스처 없음 InvalidArgument, 자원 요청 오류, id 한도 CapacityExceeded, 할당 실패.
+    //
+    // 사용 예:
+    //   auto id = connection.UseLightmapAtlas(key);
+    //   if (id && connection.LightmapAtlasState(key) == RenderLightmapAtlasState::Ready) {
+    //       desc.staticLighting.atlas = id.Value();
+    //   }
+    //   connection.UnuseLightmapAtlas(key);
+    Result<render::RenderLightmapAtlasId>
+    UseLightmapAtlas(const RenderLightmapAtlasKey& atlas) noexcept;
+    void UnuseLightmapAtlas(const RenderLightmapAtlasKey& atlas) noexcept;
+    RenderLightmapAtlasState LightmapAtlasState(const RenderLightmapAtlasKey& atlas) const noexcept;
+
+    // 구운 조명을 읽는가다(render::ProjectShaderSettings::allowStaticLighting과 같은 값). 거짓이면
+    // 월드는 굽지 않은 것처럼 모든 광원을 동적으로 그린다. 월드를 붙이기 전에 정한다. 기본은
+    // 참이다.
+    //
+    // 사용 예(호스트):
+    //   connection.SetStaticLighting(startup.project.allowStaticLighting);
+    void SetStaticLighting(bool enabled) noexcept {
+        staticLighting_ = enabled;
+    }
+
+    bool UsesStaticLighting() const noexcept {
+        return staticLighting_;
+    }
+
+    // 고품질 라이트맵을 읽어도 되는가다. 참이어도 고품질 계수를 굽거나 쿠킹하지 않은 자료는
+    // 저품질로 읽는다(TargetProfile highQualityLightmaps가 거짓이면 쿠킹이 고품질 텍스처를 뺀다).
+    // 월드를 붙이기 전에 정한다. 기본은 참이다.
+    void SetHighQualityLightmaps(bool highQuality) noexcept {
+        highQualityLightmaps_ = highQuality;
+    }
+
+    bool UsesHighQualityLightmaps() const noexcept {
+        return highQualityLightmaps_;
+    }
+
     // --- 삽입 텍스처(지형 heightmap·weightmap — Renderer 45.2.1절 TNR1, 에셋이 아니다) ---
     // 렌더 lane에 텍스처를 만든다(pixels는 TextureDesc 초기 픽셀 배치 — 복사한다). 돌려준 handle은
     // 생성 전에도 쓸 수 있다(렌더러가 Pending 동안 대체 텍스처로 그린다). 오류: 픽셀 byte 수가
@@ -254,6 +299,10 @@ public:
         return static_cast<uint32>(sparseVolumeTextures_.Count());
     }
 
+    uint32 LiveLightmapAtlases() const noexcept {
+        return static_cast<uint32>(lightmapAtlases_.Count());
+    }
+
     uint32 LiveSubsurfaceProfiles() const noexcept {
         return static_cast<uint32>(subsurfaceProfiles_.Count());
     }
@@ -300,12 +349,15 @@ private:
         bool profileFailureReported = false;
         // 머티리얼 SVT 목록 기록 실패를 알렸다(위와 같은 규칙).
         bool sparseVolumeFailureReported = false;
-        // 머티리얼 내용이 바뀌어 렌더러에 다시 보내야 한다(added일 때만 — 받아들여지면 지운다).
+        // 머티리얼이나 라이트맵 atlas의 내용이 바뀌어 렌더러에 다시 보내야 한다(added일 때만 —
+        // 받아들여지면 지운다).
         bool replaceNeeded = false;
         // 이번 BuildFrame에 교체를 실었다.
         bool replaceInFlight = false;
         // 이번 BuildFrame에 런타임 머티리얼 값 교체를 실었다.
         bool updateInFlight = false;
+        // 라이트맵 atlas의 새 판을 그릴 수 없다고 알렸다(그릴 수 있게 되면 지운다).
+        bool replaceFailureReported = false;
         // 기록한 profile·SVT 목록이 지난 판의 것이다(새 목록을 잡으면 지운다).
         bool profilesStale = false;
         bool sparseVolumesStale = false;
@@ -358,6 +410,8 @@ private:
         ToonProfile,
         // 메시와 같다(렌더러 제거 → 마커 → 자원 Release).
         SparseVolumeTexture,
+        // 메시와 같다. 텍스처 셋을 함께 놓는다.
+        LightmapAtlas,
         // 새 판이 새 id를 받은 SVT의 옛 id다. 렌더러 제거와 id index 재사용만이다(자원은
         // Superseded가 놓는다).
         SparseVolumeTextureId,
@@ -368,10 +422,11 @@ private:
 
     // 사용자가 0이 된 뒤 렌더러 제거·자원 Release를 기다리는 항목이다.
     struct Retiring {
-        // 메시는 mesh, 머티리얼은 material, 나머지는 asset이다.
+        // 메시는 mesh, 머티리얼은 material, 라이트맵 atlas는 atlas, 나머지는 asset이다.
         AssetId asset{};
         SceneMaterialRef material{};
         RenderMeshKey mesh{};
+        RenderLightmapAtlasKey atlas{};
         SlotHandle slot;
         RetiringKind kind = RetiringKind::Mesh;
         // Superseded가 놓을 옛 판 수다.
@@ -407,11 +462,16 @@ private:
     void Unuse(HashMap<Key, Shared, KeyHash>& table, const Key& key) noexcept;
     Result<void> AcquireShared(const RenderMeshKey& mesh, const AssetLease* held) noexcept;
     Result<void> AcquireShared(const SceneMaterialRef& material, const AssetLease* held) noexcept;
+    Result<void> AcquireShared(const RenderLightmapAtlasKey& atlas, const AssetLease*) noexcept;
     void ReleaseShared(const RenderMeshKey& mesh) noexcept;
     void ReleaseShared(const SceneMaterialRef& material) noexcept;
+    void ReleaseShared(const RenderLightmapAtlasKey& atlas) noexcept;
     // 마지막 사용자를 놓을 때의 키별 일이다(머티리얼은 profile·SVT 사용자를 놓는다).
     void OnLastUnuse(const RenderMeshKey& mesh, Retiring& entry) noexcept;
     void OnLastUnuse(const SceneMaterialRef& material, Retiring& entry) noexcept;
+    void OnLastUnuse(const RenderLightmapAtlasKey& atlas, Retiring& entry) noexcept;
+    render::RenderLightmapAtlasDesc
+    MakeLightmapAtlasDesc(const RenderLightmapAtlasKey& atlas) const noexcept;
     // 로그에 적을 에셋이다(런타임 머티리얼이면 부모).
     AssetId LoggedAssetOf(const SceneMaterialRef& material) const noexcept;
     void ReleaseResource(const Retiring& entry) noexcept;
@@ -488,6 +548,8 @@ private:
     void RenewSparseVolumeTextureId(AssetId svt) noexcept;
     // 교체를 기다리는 머티리얼이 있는가다(렌더러가 아직 옛 판을 쓴다).
     bool HasPendingReplaces() const noexcept;
+    // 텍스처가 새 판이 되어 교체를 기다리는 라이트맵 atlas가 있는가다.
+    bool HasPendingAtlasReplaces() const noexcept;
     // 이번 BuildFrame의 추가·교체·값 교체 마커를 지운다(추가를 실은 월드 packet이 없는 프레임 —
     // Commit(true)가 보내지 않은 추가를 added로 만들지 않게).
     void ClearInFlight() noexcept;
@@ -504,6 +566,7 @@ private:
     SubsurfaceProfileTable subsurfaceProfiles_;
     ToonProfileTable toonProfiles_;
     HashMap<AssetId, Shared, AssetIdHash> sparseVolumeTextures_;
+    HashMap<RenderLightmapAtlasKey, Shared, RenderLightmapAtlasKeyHash> lightmapAtlases_;
     // 머티리얼 → 사용자를 잡은 profile 목록이다.
     HashMap<SceneMaterialRef, MaterialProfiles> materialProfiles_;
     // 머티리얼 → 사용자를 잡은 SVT 목록이다(SVT 테이블 순, null이면 없는 칸).
@@ -513,6 +576,7 @@ private:
     SlotPool subsurfaceProfileSlots_;
     SlotPool toonProfileSlots_;
     SlotPool sparseVolumeTextureSlots_;
+    SlotPool lightmapAtlasSlots_;
     Array<Retiring> releases_;
     Array<render::RenderSceneId> removedScenes_;
     // PublishRefreshed가 다시 쓰는 목록이다.
@@ -527,6 +591,8 @@ private:
     bool shaderFatalReported_ = false;
     const render::EngineShaderHost* shaderHost_ = nullptr;
     bool buildOpen_ = false;
+    bool highQualityLightmaps_ = true;
+    bool staticLighting_ = true;
     uint32 notReadyFrames_ = 0;
     bool notReadyReported_ = false;
 };

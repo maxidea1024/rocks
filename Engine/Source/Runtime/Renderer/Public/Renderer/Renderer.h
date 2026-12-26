@@ -12,6 +12,7 @@
 #include <Renderer/ReflectionCapture.h>
 #include <Renderer/ReflectionCaptureTable.h>
 #include <Renderer/RenderMaterialTable.h>
+#include <Renderer/RenderLightmapAtlasTable.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/DebugPrint.h>
 #include <Renderer/DrawDistance.h>
@@ -710,6 +711,11 @@ public:
         return toonProfiles_;
     }
 
+    // 라이트맵 atlas 테이블이다(30.6.3절 RS7e1 — 렌더러 전역, base pass가 atlas 텍스처를 묶는다).
+    const RenderLightmapAtlasTable& LightmapAtlases() const noexcept {
+        return lightmapAtlases_;
+    }
+
     // atlas를 만드는 쪽(RendererGpu — 바뀐 행을 반영한 뒤 비운다)이 쓰는 테이블이다.
     RenderSubsurfaceProfileTable& SubsurfaceProfiles() noexcept {
         return subsurfaceProfiles_;
@@ -1119,6 +1125,10 @@ private:
     // 스트리밍이 갖거나 여기서 놓았다 — 남은 추가의 소스는 ApplyFrame이 놓는다). 오류: 할당 실패.
     Result<void> AddMeshes(const SceneChangeList& changes, usize& consumed) noexcept;
     void RemoveMeshes(const SceneChangeList& changes) noexcept;
+    // 라이트맵 atlas 추가(인스턴스 추가 앞)와 제거(인스턴스 제거 뒤)다(30.6.3절). 계약 위반은 그
+    // change만 무시한다(Error 로그). 오류: 할당 실패.
+    Result<void> AddAndReplaceLightmapAtlases(const SceneChangeList& changes) noexcept;
+    void RemoveLightmapAtlases(const SceneChangeList& changes) noexcept;
     Result<void> AddAndUpdateMaterials(const SceneChangeList& changes) noexcept;
     void RemoveMaterials(const SceneChangeList& changes) noexcept;
     // subsurface·toon profile 추가·갱신(머티리얼 추가 앞)과 제거(머티리얼 제거 뒤)다(32.6.5절).
@@ -1220,6 +1230,7 @@ private:
     WorkerScheduler* scheduler_;
     uint32 frameSlots_;
     RenderMeshTable meshes_;
+    RenderLightmapAtlasTable lightmapAtlases_;
     // 머티리얼 테이블이 행을 읽고 사용자 수를 잡으므로 머티리얼 테이블보다 먼저 만들고 나중에
     // 지운다.
     RenderSubsurfaceProfileTable subsurfaceProfiles_;

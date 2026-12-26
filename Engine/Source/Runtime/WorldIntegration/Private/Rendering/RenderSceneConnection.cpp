@@ -68,11 +68,11 @@ RenderSceneConnection::RenderSceneConnection(Allocator& allocator, RenderSceneRe
     : allocator_(allocator), resources_(resources), lane_(lane), worlds_(allocator),
       meshes_(allocator), runtimeMaterials_(allocator, resources), materials_(allocator),
       textures_(allocator), subsurfaceProfiles_(allocator), toonProfiles_(allocator),
-      sparseVolumeTextures_(allocator), materialProfiles_(allocator),
+      sparseVolumeTextures_(allocator), lightmapAtlases_(allocator), materialProfiles_(allocator),
       materialSparseVolumes_(allocator), meshSlots_(allocator), materialSlots_(allocator),
       subsurfaceProfileSlots_(allocator), toonProfileSlots_(allocator),
-      sparseVolumeTextureSlots_(allocator), releases_(allocator), removedScenes_(allocator),
-      swap_(allocator) {
+      sparseVolumeTextureSlots_(allocator), lightmapAtlasSlots_(allocator), releases_(allocator),
+      removedScenes_(allocator), swap_(allocator) {
 }
 
 RenderSceneConnection::~RenderSceneConnection() noexcept {
@@ -102,6 +102,8 @@ RenderSceneConnection::~RenderSceneConnection() noexcept {
     sparseVolumeTextures_.ForEach([this](const AssetId& asset, Shared&) noexcept {
         resources_.ReleaseSparseVolumeTexture(asset);
     });
+    lightmapAtlases_.ForEach(
+        [this](const RenderLightmapAtlasKey& atlas, Shared&) noexcept { ReleaseShared(atlas); });
 }
 
 Result<void> RenderSceneConnection::Start() noexcept {
@@ -205,6 +207,8 @@ RenderSceneConnection::SlotPool& RenderSceneConnection::PoolOf(RetiringKind kind
     case RetiringKind::SparseVolumeTexture:
     case RetiringKind::SparseVolumeTextureId:
         return sparseVolumeTextureSlots_;
+    case RetiringKind::LightmapAtlas:
+        return lightmapAtlasSlots_;
     case RetiringKind::Texture:
     case RetiringKind::Superseded:
         // 연결 id가 없다 — 여기 오면 다른 테이블의 index를 더럽힌다.
@@ -229,6 +233,39 @@ Result<void> RenderSceneConnection::AcquireShared(const SceneMaterialRef& materi
                                 : resources_.AcquireMaterial(material.asset);
 }
 
+Result<void> RenderSceneConnection::AcquireShared(const RenderLightmapAtlasKey& atlas,
+                                                  const AssetLease*) noexcept {
+    const AssetId textures[LightmapAtlasTextureCount] = {atlas.coefficients, atlas.skyOcclusion,
+                                                         atlas.staticShadow};
+    for (usize index = 0; index < LightmapAtlasTextureCount; ++index) {
+        if (textures[index].IsNull()) {
+            continue;
+        }
+
+        if (auto acquired = resources_.AcquireTexture(textures[index]); !acquired) {
+            for (usize taken = 0; taken < index; ++taken) {
+                if (!textures[taken].IsNull()) {
+                    resources_.ReleaseTexture(textures[taken]);
+                }
+            }
+
+            return acquired;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void RenderSceneConnection::ReleaseShared(const RenderLightmapAtlasKey& atlas) noexcept {
+    const AssetId textures[LightmapAtlasTextureCount] = {atlas.coefficients, atlas.skyOcclusion,
+                                                         atlas.staticShadow};
+    for (const AssetId& texture : textures) {
+        if (!texture.IsNull()) {
+            resources_.ReleaseTexture(texture);
+        }
+    }
+}
+
 void RenderSceneConnection::ReleaseShared(const RenderMeshKey& mesh) noexcept {
     resources_.ReleaseMesh(mesh);
 }
@@ -248,6 +285,12 @@ AssetId RenderSceneConnection::LoggedAssetOf(const SceneMaterialRef& material) c
 void RenderSceneConnection::OnLastUnuse(const RenderMeshKey& mesh, Retiring& entry) noexcept {
     entry.mesh = mesh;
     entry.kind = RetiringKind::Mesh;
+}
+
+void RenderSceneConnection::OnLastUnuse(const RenderLightmapAtlasKey& atlas,
+                                        Retiring& entry) noexcept {
+    entry.kind = RetiringKind::LightmapAtlas;
+    entry.atlas = atlas;
 }
 
 void RenderSceneConnection::OnLastUnuse(const SceneMaterialRef& material,
@@ -492,6 +535,9 @@ void RenderSceneConnection::ReleaseResource(const Retiring& entry) noexcept {
     case RetiringKind::SparseVolumeTexture:
         resources_.ReleaseSparseVolumeTexture(entry.asset);
         break;
+    case RetiringKind::LightmapAtlas:
+        ReleaseShared(entry.atlas);
+        break;
     case RetiringKind::Superseded:
         resources_.ReleaseRetired(entry.superseded);
         break;
@@ -569,6 +615,69 @@ void RenderSceneConnection::UnuseSparseVolumeTexture(AssetId svt) noexcept {
 bool RenderSceneConnection::FindSparseVolumeTexture(
     AssetId svt, SparseVolumeTextureRenderInfo& out) const noexcept {
     return resources_.FindSparseVolumeTexture(svt, out);
+}
+
+Result<render::RenderLightmapAtlasId>
+RenderSceneConnection::UseLightmapAtlas(const RenderLightmapAtlasKey& atlas) noexcept {
+    using Used = Result<render::RenderLightmapAtlasId>;
+    if (atlas.IsNull()) {
+        return Used::Failure(ErrorCode::InvalidArgument);
+    }
+
+    SlotHandle slot;
+    if (auto used = Use(lightmapAtlases_, lightmapAtlasSlots_, atlas, slot); !used) {
+        return Used::Failure(used.Error());
+    }
+
+    return Used::Success(render::RenderLightmapAtlasId{slot});
+}
+
+void RenderSceneConnection::UnuseLightmapAtlas(const RenderLightmapAtlasKey& atlas) noexcept {
+    Unuse(lightmapAtlases_, atlas);
+}
+
+RenderLightmapAtlasState
+RenderSceneConnection::LightmapAtlasState(const RenderLightmapAtlasKey& atlas) const noexcept {
+    if (lightmapAtlases_.Find(atlas) == nullptr) {
+        return RenderLightmapAtlasState::Unknown;
+    }
+
+    RenderLightmapAtlasState state = RenderLightmapAtlasState::Ready;
+    const AssetId textures[LightmapAtlasTextureCount] = {atlas.coefficients, atlas.skyOcclusion,
+                                                         atlas.staticShadow};
+    for (const AssetId& texture : textures) {
+        if (texture.IsNull()) {
+            continue;
+        }
+
+        TextureRenderInfo info;
+        if (!resources_.FindTexture(texture, info) || info.state == TextureRenderState::Failed ||
+            info.state == TextureRenderState::CpuPlaceholder) {
+            return RenderLightmapAtlasState::Failed;
+        }
+
+        if (info.state != TextureRenderState::Ready) {
+            state = RenderLightmapAtlasState::Loading;
+        }
+    }
+
+    return state;
+}
+
+render::RenderLightmapAtlasDesc
+RenderSceneConnection::MakeLightmapAtlasDesc(const RenderLightmapAtlasKey& atlas) const noexcept {
+    const auto reference = [this](AssetId texture) noexcept {
+        TextureRenderInfo info;
+        return !texture.IsNull() && resources_.FindTexture(texture, info)
+                   ? render::RenderTextureRef{info.handle.slot}
+                   : render::RenderTextureRef{};
+    };
+    render::RenderLightmapAtlasDesc desc;
+    desc.coefficients = reference(atlas.coefficients);
+    desc.skyOcclusion = reference(atlas.skyOcclusion);
+    desc.staticShadow = reference(atlas.staticShadow);
+    desc.highQuality = atlas.highQuality;
+    return desc;
 }
 
 bool RenderSceneConnection::UsesSparseVolumeTexture(AssetId svt) const noexcept {
@@ -983,6 +1092,10 @@ void RenderSceneConnection::ClearInFlight() noexcept {
     toonProfiles_.ForEach(clearProfile);
     sparseVolumeTextures_.ForEach(
         [](const AssetId&, Shared& shared) noexcept { shared.addInFlight = false; });
+    lightmapAtlases_.ForEach([](const RenderLightmapAtlasKey&, Shared& shared) noexcept {
+        shared.addInFlight = false;
+        shared.replaceInFlight = false;
+    });
 }
 
 void RenderSceneConnection::MarkRetiring() noexcept {
@@ -1159,6 +1272,19 @@ void RenderSceneConnection::PublishRefreshed() noexcept {
         RenewSparseVolumeTextureId(asset);
     }
 
+    if (!swap_.textures.IsEmpty()) {
+        lightmapAtlases_.ForEach(
+            [this](const RenderLightmapAtlasKey& atlas, Shared& shared) noexcept {
+                for (const AssetId texture : swap_.textures) {
+                    if (texture == atlas.coefficients || texture == atlas.skyOcclusion ||
+                        texture == atlas.staticShadow) {
+                        // 아직 추가되지 않은 atlas는 추가가 새 텍스처를 싣는다.
+                        shared.replaceNeeded = shared.added;
+                    }
+                }
+            });
+    }
+
     if (swap_.textures.IsEmpty() && swap_.materials.IsEmpty() &&
         swap_.refilledMaterials.IsEmpty()) {
         return;
@@ -1245,6 +1371,15 @@ bool RenderSceneConnection::HasPendingReplaces() const noexcept {
     materials_.ForEach([&pending](const SceneMaterialRef&, const Shared& shared) noexcept {
         pending = pending || (shared.replaceNeeded && !shared.replaceInFlight);
     });
+    return pending;
+}
+
+bool RenderSceneConnection::HasPendingAtlasReplaces() const noexcept {
+    bool pending = false;
+    lightmapAtlases_.ForEach(
+        [&pending](const RenderLightmapAtlasKey&, const Shared& shared) noexcept {
+            pending = pending || (shared.replaceNeeded && !shared.replaceInFlight);
+        });
     return pending;
 }
 
@@ -1345,6 +1480,28 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         shared.sparseVolumeFailureReported = false;
         shared.sparseVolumesStale = false;
     });
+    usize atlasAdds = 0;
+    usize atlasReplaces = 0;
+    lightmapAtlases_.ForEach([&](const RenderLightmapAtlasKey& atlas, Shared& shared) noexcept {
+        const bool needed = !shared.added || shared.replaceNeeded;
+        const RenderLightmapAtlasState state =
+            needed ? LightmapAtlasState(atlas) : RenderLightmapAtlasState::Unknown;
+        const bool ready = state == RenderLightmapAtlasState::Ready;
+        shared.addInFlight = ready && !shared.added;
+        shared.replaceInFlight = ready && shared.added;
+        // 새 판을 그릴 수 없으면 옛 텍스처로 계속 그린다. 고쳐 저장할 때까지 옛 판을 쥔다.
+        const bool failed = shared.replaceNeeded && state == RenderLightmapAtlasState::Failed;
+        if (failed && !shared.replaceFailureReported) {
+            Log::Warning(LogRenderSceneConnection,
+                         "Lightmap texture {Asset} was saved again but a texture of its atlas "
+                         "cannot be drawn; the previous version stays until it is fixed",
+                         atlas.coefficients);
+        }
+
+        shared.replaceFailureReported = failed;
+        atlasAdds += shared.addInFlight ? 1u : 0u;
+        atlasReplaces += shared.replaceInFlight ? 1u : 0u;
+    });
     usize svtAdds = 0;
     sparseVolumeTextures_.ForEach([&](const AssetId& asset, Shared& shared) noexcept {
         SparseVolumeTextureRenderInfo info;
@@ -1409,6 +1566,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     usize profileRemoves = 0;
     usize toonRemoves = 0;
     usize svtRemoves = 0;
+    usize atlasRemoves = 0;
     // 교체를 기다리는 머티리얼이 렌더러에 있으면 그 옛 판이 profile·SVT를 아직 쓴다 — 제거를 미룬다
     // (먼저 보내면 렌더러가 Busy로 거부한다).
     const bool replacesPending = HasPendingReplaces();
@@ -1428,16 +1586,17 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
                                                entry.kind == RetiringKind::SparseVolumeTextureId)
                           ? 1u
                           : 0u;
+        atlasRemoves += entry.removeInFlight && entry.kind == RetiringKind::LightmapAtlas ? 1u : 0u;
     }
 
     // 월드가 없어도 전역 제거가 있으면 관리용 장면(index 0 — 월드 장면은 1부터) packet 하나에
     // 싣는다 (Retiring 자원이 월드가 생길 때까지 남지 않게). profile 제거만 있어도 그렇다(마지막
     // 사용자 머티리얼이 보낸 적 없이 놓이면 profile 제거가 혼자 남는다). 새 판으로 바꾼 머티리얼과
     // toon profile도 그렇다 — 이때는 교체가 가리키는 추가까지 함께 싣는다.
-    const bool replacing = (materialReplaces + toonUpdates) != 0;
+    const bool replacing = (materialReplaces + toonUpdates + atlasReplaces) != 0;
     const bool housekeeping =
         worlds_.IsEmpty() && (replacing || (meshRemoves + materialRemoves + profileRemoves +
-                                            toonRemoves + svtRemoves) != 0);
+                                            toonRemoves + svtRemoves + atlasRemoves) != 0);
     if (worlds_.IsEmpty() && !housekeeping) {
         // 추가를 실은 packet이 없다 — 추가 마커를 지운다(Commit(true)가 added로 만들지 않게).
         ClearInFlight();
@@ -1465,10 +1624,14 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     auto toonRemoveArray = arena.TryNewArray<render::RenderToonProfileId>(toonRemoves);
     auto svtAddArray = arena.TryNewArray<render::RenderSparseVolumeTextureAdd>(svtAdds);
     auto svtRemoveArray = arena.TryNewArray<render::RenderSparseVolumeTextureId>(svtRemoves);
+    auto atlasAddArray = arena.TryNewArray<render::RenderLightmapAtlasAdd>(atlasAdds);
+    auto atlasReplaceArray = arena.TryNewArray<render::RenderLightmapAtlasAdd>(atlasReplaces);
+    auto atlasRemoveArray = arena.TryNewArray<render::RenderLightmapAtlasId>(atlasRemoves);
     if (!packets || !meshAddArray || !materialAddArray || !meshRemoveArray ||
         !materialRemoveArray || !profileAddArray || !profileSettingsArray || !profileRemoveArray ||
         !toonAddArray || !toonUpdateArray || !toonRampArray || !toonRemoveArray || !svtAddArray ||
-        !svtRemoveArray || !materialReplaceArray || !profileUpdateArray) {
+        !svtRemoveArray || !materialReplaceArray || !profileUpdateArray || !atlasAddArray ||
+        !atlasReplaceArray || !atlasRemoveArray) {
         ClearInFlight();
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -1520,6 +1683,17 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         materialUpdates = updates.Value();
     }
 
+    usize atlas = 0;
+    usize atlasReplace = 0;
+    lightmapAtlases_.ForEach([&](const RenderLightmapAtlasKey& key, Shared& shared) noexcept {
+        if (shared.addInFlight || shared.replaceInFlight) {
+            render::RenderLightmapAtlasAdd& add = shared.addInFlight
+                                                      ? atlasAddArray.Value()[atlas++]
+                                                      : atlasReplaceArray.Value()[atlasReplace++];
+            add = render::RenderLightmapAtlasAdd{render::RenderLightmapAtlasId{shared.slot},
+                                                 MakeLightmapAtlasDesc(key)};
+        }
+    });
     usize svt = 0;
     sparseVolumeTextures_.ForEach([&](const AssetId& asset, Shared& shared) noexcept {
         SparseVolumeTextureRenderInfo info;
@@ -1579,6 +1753,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     usize profileRemove = 0;
     usize toonRemove = 0;
     usize svtRemove = 0;
+    usize atlasRemove = 0;
     for (const Retiring& entry : releases_) {
         if (!entry.removeInFlight) {
             continue;
@@ -1602,6 +1777,9 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         case RetiringKind::SparseVolumeTextureId:
             svtRemoveArray.Value()[svtRemove++] = render::RenderSparseVolumeTextureId{entry.slot};
             break;
+        case RetiringKind::LightmapAtlas:
+            atlasRemoveArray.Value()[atlasRemove++] = render::RenderLightmapAtlasId{entry.slot};
+            break;
         case RetiringKind::Texture:
         case RetiringKind::Superseded:
             break;
@@ -1614,6 +1792,8 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
                                                                  toonRemoves);
     const Span<const render::RenderSparseVolumeTextureId> svtRemoveSpan(
         svtRemoveArray.Value().Data(), svtRemoves);
+    const Span<const render::RenderLightmapAtlasId> atlasRemoveSpan(atlasRemoveArray.Value().Data(),
+                                                                    atlasRemoves);
 
     const auto carryAdds = [&](render::SceneChangeList& changes) noexcept {
         changes.subsurfaceProfileAdds = Span<const render::RenderSubsurfaceProfileAdd>(
@@ -1630,6 +1810,10 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             materialReplaceArray.Value().Data(), materialReplaces);
         changes.materialUpdates = materialUpdates;
         changes.meshAdds = Span<const render::RenderMeshAdd>(meshAddArray.Value().Data(), meshAdds);
+        changes.lightmapAtlasAdds =
+            Span<const render::RenderLightmapAtlasAdd>(atlasAddArray.Value().Data(), atlasAdds);
+        changes.lightmapAtlasReplaces = Span<const render::RenderLightmapAtlasAdd>(
+            atlasReplaceArray.Value().Data(), atlasReplaces);
         changes.sparseVolumeTextureAdds =
             Span<const render::RenderSparseVolumeTextureAdd>(svtAddArray.Value().Data(), svtAdds);
     };
@@ -1653,6 +1837,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         packet.changes.subsurfaceProfileRemoves = profileRemoveSpan;
         packet.changes.toonProfileRemoves = toonRemoveSpan;
         packet.changes.sparseVolumeTextureRemoves = svtRemoveSpan;
+        packet.changes.lightmapAtlasRemoves = atlasRemoveSpan;
         out.packets = Span<const render::RendererFramePacket>(packets.Value().Data(), 1);
         buildOpen_ = true;
         return Result<void>::Success();
@@ -1680,6 +1865,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             packet.changes.subsurfaceProfileRemoves = profileRemoveSpan;
             packet.changes.toonProfileRemoves = toonRemoveSpan;
             packet.changes.sparseVolumeTextureRemoves = svtRemoveSpan;
+            packet.changes.lightmapAtlasRemoves = atlasRemoveSpan;
         }
 
         // 각 월드의 첫 packet에 엔진 기본 머티리얼을 싣는다(렌더러 전역 — 같은 id 반복은 무동작).
@@ -1891,6 +2077,12 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
     };
     subsurfaceProfiles_.ForEach(commitProfile);
     toonProfiles_.ForEach(commitProfile);
+    lightmapAtlases_.ForEach([accepted](const RenderLightmapAtlasKey&, Shared& shared) noexcept {
+        shared.added = shared.added || (accepted && shared.addInFlight);
+        shared.addInFlight = false;
+        shared.replaceNeeded = shared.replaceNeeded && !(accepted && shared.replaceInFlight);
+        shared.replaceInFlight = false;
+    });
     sparseVolumeTextures_.ForEach([this, accepted](const AssetId& asset, Shared& shared) noexcept {
         if (!accepted && shared.addInFlight) {
             resources_.NoteSparseVolumeTextureAddUnsent(asset);
@@ -1912,9 +2104,11 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
     // 텍스처도 이 packet 뒤 마커를 단다(그 handle을 실은 desc는 이 packet까지 바뀌었다). 빈
     // BuildFrame(기본 머티리얼 Ready 전) 뒤의 Commit(true)도 여기 오지만, 그때는 아직 장면 packet을
     // 보낸 적이 없어 렌더러가 쥔 텍스처 handle이 없다(Ready는 되돌아가지 않는다 — Failed는 Fatal).
-    // 옛 판 묶음은 렌더러가 옛 판을 더 쓰지 않을 때 놓는다: 교체를 기다리는 머티리얼도, 새
-    // 값을 아직 보내지 못한 런타임 머티리얼도, 자원을 기다려 옛 값을 쓰는 광원도 없어야 한다.
-    bool oldVersionsUsed = HasPendingReplaces() || runtimeMaterials_.HasPendingRefresh();
+    // 옛 판 묶음은 렌더러가 옛 판을 더 쓰지 않을 때 놓는다: 교체를 기다리는 머티리얼·라이트맵
+    // atlas도, 새 값을 아직 보내지 못한 런타임 머티리얼도, 자원을 기다려 옛 값을 쓰는 광원도 없어야
+    // 한다.
+    bool oldVersionsUsed =
+        HasPendingReplaces() || HasPendingAtlasReplaces() || runtimeMaterials_.HasPendingRefresh();
     for (const RenderSceneSubsystem* world : worlds_) {
         oldVersionsUsed = oldVersionsUsed || world->PendingLightResources() != 0;
     }

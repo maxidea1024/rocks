@@ -11,6 +11,9 @@ static const float GBufferShadingModelScale = 255.0;
 // shading model 칸 위 bit다(Docs/Design/LayeredSurface 8.7절). 켜진 화소의 GBuffer는 closure 여럿의 근사이고, 조명은
 // closure마다 평가하는 pass가 한다. 모델만 읽는 pass는 이 bit를 보지 않는다.
 static const uint GBufferLayeredPixelBit = 0x10u;
+// 라이트맵으로 그린 화소다(Docs/Design/Renderer 30.6.7절 RS7e1). 표지가 없는 화소는 구운 조명이 없다. UE는 같은
+// 자리의 bit를 반대 뜻(SKIP_PRECSHADOW_MASK)으로 쓴다.
+static const uint GBufferStaticLightingBit = 0x20u;
 
 // UE EncodeShadingModelIdAndSelectiveOutputMask(선택 출력 mask 0)다.
 float EncodeGBufferShadingModel(uint shadingModel) {
@@ -29,4 +32,13 @@ bool IsGBufferLayeredPixel(float packed) {
 // 부호화한 shading model 칸에 GBufferLayeredPixelBit를 켠다.
 float MarkGBufferLayeredPixel(float packed) {
     return packed + (float)GBufferLayeredPixelBit / GBufferShadingModelScale;
+}
+
+bool IsGBufferStaticLightingPixel(float packed) {
+    return (((uint)round(packed * GBufferShadingModelScale)) & GBufferStaticLightingBit) != 0u;
+}
+
+// 부호화한 shading model 칸에 GBufferStaticLightingBit를 켠다.
+float MarkGBufferStaticLightingPixel(float packed) {
+    return packed + (float)GBufferStaticLightingBit / GBufferShadingModelScale;
 }
