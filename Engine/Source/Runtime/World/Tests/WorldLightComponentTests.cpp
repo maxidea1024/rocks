@@ -1075,7 +1075,7 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
         bool abstract;
     };
 
-    // 필드 수는 상속분을 포함한다(SceneComponent 15 — 물리 볼륨 35.14절·transformUpdated 사건
+    // 필드 수는 상속분을 포함한다(SceneComponent 17 — 물리 볼륨 35.14절·transformUpdated 사건
     // CM16a2a 포함, Actor 13 — Actor 표지 셋 WorldSettings 3.4.1절·영속 Entity ID·태그
     // ER 31.4절·hit·overlap 이벤트 PH4e 포함). 광원 클래스가 더하는 수는 LightComponentBase
     // 11·LightComponent 24(IES 셋 — Renderer 32.14.6절, contact shadow 세기 둘 — RS10e1, 광선 축
@@ -1093,21 +1093,21 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         {ObjectTypeIdOf<LightComponentBase>(), ObjectTypeIdOf<SceneComponent>(),
-         26 + ComponentEditorFields, true},
+         28 + ComponentEditorFields, true},
         {ObjectTypeIdOf<LightComponent>(), ObjectTypeIdOf<LightComponentBase>(),
-         54 + LightBakeFields + ComponentEditorFields, true},
+         56 + LightBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<LocalLightComponent>(), ObjectTypeIdOf<LightComponent>(),
-         57 + LightBakeFields + ComponentEditorFields, true},
+         59 + LightBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<PointLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(),
-         62 + LightBakeFields + ComponentEditorFields, false},
-        {ObjectTypeIdOf<SpotLightComponent>(), ObjectTypeIdOf<PointLightComponent>(),
          64 + LightBakeFields + ComponentEditorFields, false},
+        {ObjectTypeIdOf<SpotLightComponent>(), ObjectTypeIdOf<PointLightComponent>(),
+         66 + LightBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<RectLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(),
-         65 + LightBakeFields + ComponentEditorFields, false},
+         67 + LightBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(),
-         86 + LightBakeFields + ComponentEditorFields, false},
+         88 + LightBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<SkyLightComponent>(), ObjectTypeIdOf<LightComponentBase>(),
-         40 + ComponentEditorFields, false},
+         42 + ComponentEditorFields, false},
         {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields, true},
         {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 17 + ActorEditorFields, false},
         {ObjectTypeIdOf<SkyLight>(), ObjectTypeIdOf<Light>(), 17 + ActorEditorFields, false},

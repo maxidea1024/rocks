@@ -96,6 +96,9 @@ void AppendEncoding(StringBuilderBase& out, const NetValueNode& node) noexcept {
     case NetEncodingKind::Short:
         out.Append(", 16 bits per axis");
         break;
+    case NetEncodingKind::Scale:
+        out.Append(", scale");
+        break;
     }
 
     if (node.maxCount != 0) {

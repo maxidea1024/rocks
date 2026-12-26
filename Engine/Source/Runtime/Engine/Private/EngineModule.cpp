@@ -4,15 +4,19 @@
 #include <Core/Module/ModuleEntry.h>
 #include <Core/Move.h>
 #include <Engine/EngineLog.h>
+#include <Engine/EngineSubsystemCatalog.h>
 #include <Engine/PendingWorkRegistry.h>
 #include <Engine/SplashSettings.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleStartContext.h>
 
+ROCKS_DEFINE_HOST_SERVICE(rocks::EngineSubsystemCatalog)
+
 // Engine 모듈의 진입점이다(Docs/Design/ModuleLoader 3.2절). HostSettings가 설정 파일을 읽기 전에
 // 모든 모듈의 RegisterSettings를 부를 때 `ui.splash.*`를 등록하고(Docs/Design/SplashScreen 10절),
 // 엔진 묶음 수명 동안 대기 작업 등록소를 로더 호스트 서비스로 올린다(Docs/Design/ProgressReporting
-// 8장 — 같은 로더의 Engine·호스트가 모두 이 등록소 하나를 쓴다).
+// 8장 — 같은 로더의 Engine·호스트가 모두 이 등록소 하나를 쓴다). 엔진 Subsystem catalog도 같은
+// 방식으로 올린다(Docs/Design/EngineRuntime 40장 ERD135).
 namespace rocks {
 
 namespace {
@@ -41,8 +45,21 @@ public:
             return registered;
         }
 
+        auto catalog = UniquePtr<EngineSubsystemCatalog>::TryMake(allocator_, allocator_);
+        Result<void> offered = catalog ? context.Services().Register(*catalog.Value())
+                                       : Result<void>::Failure(catalog.Error());
+        if (!offered) {
+            Log::Error(LogEngine,
+                       "The engine subsystem catalog could not be offered as a host service: "
+                       "{Error}",
+                       ErrorCodeName(offered.Error()));
+            (void)context.Services().Unregister(*registry.Value());
+            return offered;
+        }
+
         services_ = &context.Services();
         pendingWork_ = Move(registry.Value());
+        catalog_ = Move(catalog.Value());
         return Result<void>::Success();
     }
 
@@ -53,6 +70,8 @@ public:
             return;
         }
 
+        (void)services_->Unregister(*catalog_);
+        catalog_.Reset();
         (void)services_->Unregister(*pendingWork_);
         pendingWork_->Shutdown();
         pendingWork_.Reset();
@@ -65,6 +84,7 @@ private:
     // 등록소를 올린 서비스 표다(로더 수명).
     HostServices* services_ = nullptr;
     UniquePtr<PendingWorkRegistry> pendingWork_;
+    UniquePtr<EngineSubsystemCatalog> catalog_;
 };
 
 } // namespace

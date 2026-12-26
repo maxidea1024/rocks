@@ -89,8 +89,9 @@ bool VmLibrary::LoadDone(VmLibraryContext& context, uint64 request) noexcept {
 
 uint64 VmLibrary::NewWait(VmLibraryContext& context, uint8 kind, uint8 clock, double seconds,
                           Span<const uint64> children) noexcept {
+    // 초기값은 대기를 남기지 못한다(VmExecution::FillsInitialValues).
     VmSession* session = context.execution->session_;
-    if (session == nullptr) {
+    if (session == nullptr || context.execution->FillsInitialValues()) {
         return 0;
     }
 

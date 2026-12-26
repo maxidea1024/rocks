@@ -149,6 +149,17 @@ private:
             if (!added) {
                 return added;
             }
+
+            for (const AssetId asset : targets[at].added) {
+                const usize target = TargetIndex(asset);
+                if (target == algo::NotFound) {
+                    continue;
+                }
+
+                if (auto pushed = edges.TryPushBack(static_cast<uint32>(target)); !pushed) {
+                    return pushed;
+                }
+            }
         }
 
         first[count] = static_cast<uint32>(edges.Size());
@@ -266,6 +277,12 @@ private:
             context.softReferenceCheck = &softCheck.Value();
         }
 
+        Array<PackageDependencyEntry> resident(allocator_);
+        if (auto listed = ListScriptClassAssets(entry, resident); !listed) {
+            return listed;
+        }
+
+        context.residentDependencies = resident.View();
         auto cooked = processor.Value()->Cook(context);
         if (!cooked && cooked.Error() == ErrorCode::OutOfMemory) {
             return cooked;
@@ -388,6 +405,46 @@ private:
 
         ++result_.cooked;
         return Release();
+    }
+
+    // entry가 고른 Sparks 클래스가 함수에서 쓰는 에셋을 Hard 의존으로 out에 담는다(AssetId 순·중복
+    // 없음 — CookContext::residentDependencies). 색인에서 찾을 수 없는 것은 대상 계산이 이미
+    // 거부했다. 그래도 있으면 오류 MissingDependency다.
+    Result<void> ListScriptClassAssets(const AssetIndexEntry& entry,
+                                       Array<PackageDependencyEntry>& out) noexcept {
+        Array<AssetId> assets(allocator_);
+        if (auto listed = request_.processors->AppendScriptClassAssets(entry, assets); !listed) {
+            return listed;
+        }
+
+        algo::Sort(assets.View(),
+                   [](AssetId left, AssetId right) noexcept { return AssetIdLess(left, right); });
+        for (usize at = 0; at < assets.Size(); ++at) {
+            const AssetId asset = assets[at];
+            if (asset.IsNull() || asset == entry.id || (at != 0 && assets[at - 1] == asset)) {
+                continue;
+            }
+
+            if (request_.index == nullptr) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            auto found = request_.index->FindById(asset);
+            if (!found) {
+                Diagnose(AssetDiagnosticCode::MissingDependency, entry.id, asset, found.Error());
+                continue;
+            }
+
+            PackageDependencyEntry dependency;
+            dependency.asset = asset;
+            dependency.kind = PackageDependencyKind::Hard;
+            dependency.expectedType = found.Value()->type;
+            if (auto pushed = out.TryPushBack(dependency); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
     }
 
     static bool HasHardDependency(Span<const PackageDependencyEntry> dependencies,

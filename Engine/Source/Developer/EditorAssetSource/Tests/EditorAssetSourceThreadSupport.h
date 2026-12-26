@@ -34,6 +34,11 @@ public:
         }
     }
 
+    // 클래스 기본값 표의 행 수다(일이 없을 때 읽는다).
+    static usize ClassDefaultRows(const EditorAssetSource& source) noexcept {
+        return source.impl_->classDefaults.rows.Size();
+    }
+
     // Game이 끝나지 않은 일을 기다리기 시작하기를 기다린다(helper 스레드에서 부른다 — 표지
     // gameWaiting, 시간 없음). 그 뒤 처리기 gate를 풀면 Game은 기다리는 분기를 지난다(22.4.2 9
     // AS5f4). 표지를 봤으면 참이다. Game이 기다리지 않고 돌아왔으면 StopGameWaiting이 stop을 세워

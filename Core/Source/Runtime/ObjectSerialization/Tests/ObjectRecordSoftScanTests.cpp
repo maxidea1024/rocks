@@ -150,7 +150,78 @@ Result<Array<uint8>> AllPositions(Allocator& allocator) noexcept {
     return record.Build();
 }
 
+// 찾은 Guid 값의 집계다.
+struct GuidTally {
+    usize count = 0;
+    uint64 lowSum = 0;
+    ErrorCode fail = ErrorCode::None;
+};
+
+Result<void> CountGuid(const Guid& value, void* user) noexcept {
+    GuidTally& tally = *static_cast<GuidTally*>(user);
+    if (tally.fail != ErrorCode::None) {
+        return Result<void>::Failure(tally.fail);
+    }
+
+    ++tally.count;
+    tally.lowSum += value.low;
+    return Result<void>::Success();
+}
+
 } // namespace
+
+// Guid 값 걷기(Docs/Design/SparksRelease.ko.md 4.1.1절): 필드·Set 원소·Map 키와 값의 Guid를 찾는다.
+// 0과 Soft 값 안의 asset은 넘기지 않는다. 크기가 틀린 값은 CorruptData다.
+TEST(ObjectRecord_ScanWireGuids) {
+    SystemAllocator allocator;
+    {
+        ArchiveWriter direct(allocator);
+        ArchiveWriter null(allocator);
+        ArchiveWriter set(allocator);
+        ArchiveWriter map(allocator);
+        ArchiveWriter soft(allocator);
+        const uint32 wire = Tag(WireType::Guid);
+        REQUIRE(direct.WriteGuid(Guid{1, 1}) && null.WriteGuid(Guid{}) && set.WriteU32(wire) &&
+                set.WriteU32(1) && set.WriteGuid(Guid{1, 2}) && map.WriteU32(wire) &&
+                map.WriteU32(wire) && map.WriteU32(1) && map.WriteGuid(Guid{1, 4}) &&
+                map.WriteGuid(Guid{1, 8}) && AppendSoft(soft, 0));
+        RecordBuilder record(allocator, ScanSchema, 1);
+        REQUIRE(record.AddField(FieldOf(1), WireType::Guid, direct.View()) &&
+                record.AddField(FieldOf(2), WireType::Guid, null.View()) &&
+                record.AddField(FieldOf(3), WireType::Set, set.View()) &&
+                record.AddField(FieldOf(4), WireType::Map, map.View()) &&
+                record.AddField(FieldOf(5), WireType::SoftObjectReference, soft.View()));
+        auto built = record.Build();
+        REQUIRE(built);
+        GuidTally tally;
+        auto scanned = ScanWireGuids(allocator, Tag(WireType::Record), built.Value().View(),
+                                     &CountGuid, &tally);
+        REQUIRE(scanned);
+        constexpr uint64 EachOnce = 1 + 2 + 4 + 8;
+        CHECK(scanned.Value().values == 4 && scanned.Value().opaque == 0);
+        CHECK(tally.count == 4 && tally.lowSum == EachOnce);
+
+        // Soft 값 걷기는 Guid 필드를 보지 않는다.
+        SoftTally softTally;
+        auto softScan = ScanWireSoftReferences(allocator, Tag(WireType::Record),
+                                               built.Value().View(), &CountSoft, &softTally);
+        REQUIRE(softScan);
+        CHECK(softScan.Value().values == 1);
+
+        CHECK(ScanWireGuids(allocator, wire, direct.View(), nullptr, nullptr).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(ScanWireGuids(allocator, wire, Span<const uint8>(direct.View().Data(), 15),
+                            &CountGuid, &tally)
+                  .Error() == ErrorCode::CorruptData);
+        GuidTally failing;
+        failing.fail = ErrorCode::Overflow;
+        CHECK(ScanWireGuids(allocator, Tag(WireType::Record), built.Value().View(), &CountGuid,
+                            &failing)
+                  .Error() == ErrorCode::Overflow);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
 
 // 모든 자리의 Soft 값을 찾는다(Set 원소·Map 키 포함). null은 넘기지 않고 Bytes는 opaque다. 숫자
 // 걷기는 같은 Record에서 Map 값 U32 하나만 찾는다(Set·키는 보지 않는다).

@@ -1,5 +1,6 @@
 #include <Core/Move.h>
 #include <Platform/Fatal.h>
+#include <SparksVm/VmDebugger.h>
 #include <SparksVm/VmSession.h>
 
 // 모듈 목록 변경의 VM 쪽이다(Docs/Design/SparksReload.ko.md 6절 LC7d — ScriptRuntime 29장 32.26절
@@ -160,6 +161,10 @@ Result<void> VmSession::ReserveModuleRemoval(usize count) noexcept {
 }
 
 void VmSession::RemoveModules(Span<const VmLinkedModule* const> removing) noexcept {
+    if (execution_.debugger_ != nullptr) {
+        execution_.debugger_->ModulesChanged();
+    }
+
     for (const VmLinkedModule* removed : removing) {
         usize position = modules_.Size();
         for (usize at = 0; at < modules_.Size(); ++at) {
@@ -180,6 +185,10 @@ void VmSession::RemoveModules(Span<const VmLinkedModule* const> removing) noexce
 }
 
 void VmSession::DropModule(const VmLinkedModule& linked) noexcept {
+    if (execution_.debugger_ != nullptr) {
+        execution_.debugger_->ModulesChanged();
+    }
+
     for (usize at = 0; at < modules_.Size(); ++at) {
         if (modules_[at] != &linked) {
             continue;

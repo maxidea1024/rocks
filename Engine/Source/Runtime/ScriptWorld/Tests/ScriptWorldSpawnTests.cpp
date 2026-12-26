@@ -41,7 +41,7 @@ constexpr StringView SchemaText =
 { "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
 { "name": "Component", "id": @{Component}, "kind": "object" },
 { "name": "ScriptableComponent", "id": @{ScriptableComponent}, "kind": "object", "base": "Component", "scriptExtensible": true },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "functions": [
+{ "name": "World", "id": @{World}, "kind": "object", "functions": [
   { "name": "Spawn", "id": "00000000000000000000000000000b01", "returns": "Actor?", "effects": [ "spawn" ] } ] }
 ] })";
 

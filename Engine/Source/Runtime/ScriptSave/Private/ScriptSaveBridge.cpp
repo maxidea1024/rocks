@@ -21,11 +21,6 @@ namespace rocks {
 
 namespace {
 
-// 요청 번호는 세대 << 24 | 칸이다. 놓은 번호를 다시 쓰면 세대가 달라 거부된다.
-constexpr uint32 ScriptSaveSlotBits = 24;
-constexpr uint32 ScriptSaveSlotLimit = uint32(1) << ScriptSaveSlotBits;
-constexpr uint32 ScriptSaveGenerationMask = (uint32(1) << 24) - 1;
-
 // `Saves` 함수의 번호다. 순서는 SaveFunctions와 같다.
 enum class SaveFunction : uint32 {
     New,
@@ -62,10 +57,6 @@ constexpr SaveFunctionInfo SaveFunctions[] = {{"Saves.New", ">x", true},
 static_assert(sizeof(SaveFunctions) / sizeof(SaveFunctions[0]) ==
               static_cast<usize>(SaveFunction::Count));
 
-constexpr uint64 EncodeRequest(uint32 generation, uint32 slot) noexcept {
-    return (uint64(generation) << ScriptSaveSlotBits) | slot;
-}
-
 // 참조 이름의 타입 인자 앞부분이다(`Saves.Load<HeroSave>` → `Saves.Load`).
 StringView NameHead(StringView name) noexcept {
     for (usize at = 0; at < name.ByteCount(); ++at) {
@@ -83,13 +74,14 @@ uint64 ScriptSaveBridge::ValueHash::operator()(uint64 value) const noexcept {
     return Hash<uint64>{}(value);
 }
 
-ScriptSaveBridge::RequestSlot::RequestSlot() noexcept : slot(detail::ScriptSaveAllocator()) {
+ScriptSaveBridge::RequestWork::RequestWork() noexcept : slot(detail::ScriptSaveAllocator()) {
 }
 
 ScriptSaveBridge::ScriptSaveBridge(SaveGameSubsystem* saves,
                                    WorldSaveEngineSubsystem* worldSaves) noexcept
-    : saves_(saves), worldSaves_(worldSaves), requests_(detail::ScriptSaveAllocator()),
-      freeRequests_(detail::ScriptSaveAllocator()), objects_(detail::ScriptSaveAllocator()),
+    : saves_(saves), worldSaves_(worldSaves),
+      requests_(ScriptHostValueKind::SaveRequest, detail::ScriptSaveAllocator()),
+      work_(detail::ScriptSaveAllocator()), objects_(detail::ScriptSaveAllocator()),
       objectIndex_(detail::ScriptSaveAllocator()), types_(detail::ScriptSaveAllocator()) {
 }
 
@@ -115,12 +107,9 @@ Result<void> ScriptSaveBridge::Install(void* context, ScriptSession& session,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    ScriptHostValueOps ops;
-    ops.release = &ScriptSaveBridge::ReleaseRequest;
-    ops.watchLoad = &ScriptSaveBridge::WatchRequest;
-    ops.progress = &ScriptSaveBridge::RequestProgress;
-    if (auto registered = runtime.RegisterHostValueKind(
-            ScriptHostValueKind::SaveRequest, &ScriptSaveBridge::IsLiveRequest, &bridge, ops);
+    // 저장과 지우기는 관심을 놓아도 끝까지 한다(SV-D13).
+    if (auto registered =
+            bridge.requests_.Install(runtime, &ScriptSaveBridge::OnRequestReleased, &bridge);
         !registered) {
         reason.AppendFormat("the save request host value kind could not be registered ({})",
                             ErrorCodeName(registered.Error()));
@@ -129,7 +118,7 @@ Result<void> ScriptSaveBridge::Install(void* context, ScriptSession& session,
 
     for (const SaveFunctionInfo& info : SaveFunctions) {
         const ScriptLanguageFunction function{info.name, &bridge, &ScriptSaveBridge::Bind,
-                                              &ScriptSaveBridge::Call};
+                                              &ScriptSaveBridge::Call, ScriptAccess::Storage};
         if (auto registered = runtime.RegisterLanguageFunction(function); !registered) {
             reason.AppendFormat("the host function '{}' could not be registered ({})", info.name,
                                 ErrorCodeName(registered.Error()));
@@ -377,11 +366,11 @@ sparks::VmFaultKind ScriptSaveBridge::CallRequest(Operation operation, TypeId ty
     }
 
     const uint32 index = acquired.Value();
-    RequestSlot& request = requests_[index];
+    RequestWork& request = work_[index];
     request.operation = operation;
     request.type = type;
     if (auto named = request.slot.TryAssign(slot); !named) {
-        FreeRequest(index);
+        requests_.Release(index);
         call.Fail(named.Error());
         return sparks::VmFaultKind::None;
     }
@@ -395,13 +384,12 @@ sparks::VmFaultKind ScriptSaveBridge::CallRequest(Operation operation, TypeId ty
     } else if (saves_ != nullptr && named && !SaveSlotKey::TryMake(SaveSlot{slot})) {
         FailName(index);
     } else if (auto ticket = Submit(index, data)) {
-        requests_[index].ticket = Move(ticket.Value());
+        work_[index].ticket = Move(ticket.Value());
     } else {
         Fail(index, ticket.Error());
     }
 
-    call.Refs()[0] = MakeScriptHostValue(ScriptHostValueKind::SaveRequest,
-                                         EncodeRequest(requests_[index].generation, index));
+    call.Refs()[0] = requests_.ValueOf(index);
     return sparks::VmFaultKind::None;
 }
 
@@ -415,7 +403,7 @@ Result<SaveTicket> ScriptSaveBridge::Submit(uint32 index, ObjectHandle data) noe
     // 콜백은 칸 번호와 세대를 쥔다. ticket을 놓으면 콜백이 오지 않으므로 bridge보다 오래 살지
     // 않는다.
     Allocator& allocator = detail::ScriptSaveAllocator();
-    const RequestSlot& request = requests_[index];
+    const RequestWork& request = work_[index];
     const SaveSlot slot{request.slot.View()};
     ObjectRegistry& registry = runtime_->Host().Registry();
     switch (request.operation) {
@@ -444,7 +432,7 @@ Result<SaveTicket> ScriptSaveBridge::Submit(uint32 index, ObjectHandle data) noe
         auto callback = SaveWrittenCallback::TryCreate(
             allocator, [this, index](Result<SaveWriteOutcome>&& written) noexcept {
                 if (written) {
-                    SucceedEmpty(index);
+                    requests_.FinishEmpty(index);
                 } else {
                     Fail(index, written.Error());
                 }
@@ -461,13 +449,13 @@ Result<SaveTicket> ScriptSaveBridge::Submit(uint32 index, ObjectHandle data) noe
             SaveFoundCallback::TryCreate(allocator, [this, index](Result<bool>&& found) noexcept {
                 if (!found) {
                     Fail(index, found.Error());
-                } else if (requests_[index].operation == Operation::Delete) {
-                    SucceedEmpty(index);
+                } else if (work_[index].operation == Operation::Delete) {
+                    requests_.FinishEmpty(index);
                 } else {
                     sparks::VmLoadOutcome outcome;
                     outcome.kind = sparks::VmLoadValue::Scalar;
                     outcome.value = found.Value() ? 1 : 0;
-                    Succeed(index, outcome);
+                    requests_.Finish(index, outcome);
                 }
             });
         if (!callback) {
@@ -514,17 +502,17 @@ Result<void> ScriptSaveBridge::SubmitRestore(uint32 index, ObjectHandle data) no
     }
 
     // 맡기고 나면 World를 옮기므로 handle이 먼저 놓일 수 있다. 세대까지 맞을 때만 끝낸다.
-    const uint64 request = EncodeRequest(requests_[index].generation, index);
+    const uint64 request = requests_.KeyOf(index);
     auto callback = WorldRestoreCallback::TryCreate(
         allocator, [link = restoreLink_, request](Result<void> restored) noexcept {
             ScriptSaveBridge* const bridge = link->bridge;
-            if (bridge == nullptr || bridge->FindRequest(request) == nullptr) {
+            uint32 at = 0;
+            if (bridge == nullptr || !bridge->requests_.Find(request, at)) {
                 return;
             }
 
-            const uint32 at = static_cast<uint32>(request & (ScriptSaveSlotLimit - 1));
             if (restored) {
-                bridge->SucceedEmpty(at);
+                bridge->requests_.FinishEmpty(at);
             } else {
                 bridge->Fail(at, restored.Error());
             }
@@ -664,9 +652,9 @@ void ScriptSaveBridge::FinishLoad(uint32 index, Result<LoadedSave>&& loaded) noe
         // 백업으로 되살린 것은 subsystem이 Warning으로 알렸다.
         value = KeepObject(Move(loaded.Value().data));
     } else if (loaded.Error() == ErrorCode::NotFound &&
-               requests_[index].operation == Operation::LoadOrNew) {
+               work_[index].operation == Operation::LoadOrNew) {
         // 저장이 없을 때만 새로 만든다. 읽지 못한 저장은 오류다(SV-D18 — 새 저장으로 덮지 않게).
-        value = CreateObject(requests_[index].type);
+        value = CreateObject(work_[index].type);
     } else {
         value = Result<uint64>::Failure(loaded.Error());
     }
@@ -678,7 +666,7 @@ void ScriptSaveBridge::FinishLoad(uint32 index, Result<LoadedSave>&& loaded) noe
 
     sparks::VmLoadOutcome outcome;
     outcome.value = value.Value();
-    Succeed(index, outcome);
+    requests_.Finish(index, outcome);
 }
 
 void ScriptSaveBridge::FinishList(uint32 index, Result<Array<SaveSlotInfo>>&& listed) noexcept {
@@ -720,24 +708,11 @@ void ScriptSaveBridge::FinishList(uint32 index, Result<Array<SaveSlotInfo>>&& li
 
     sparks::VmLoadOutcome outcome;
     outcome.buffer = list.Value();
-    Succeed(index, outcome);
-}
-
-void ScriptSaveBridge::SucceedEmpty(uint32 index) noexcept {
-    sparks::VmLoadOutcome outcome;
-    outcome.kind = sparks::VmLoadValue::None;
-    Succeed(index, outcome);
-}
-
-void ScriptSaveBridge::Succeed(uint32 index, const sparks::VmLoadOutcome& outcome) noexcept {
-    RequestSlot& request = requests_[index];
-    request.outcome = outcome;
-    request.done = true;
-    NotifyDone(index);
+    requests_.Finish(index, outcome);
 }
 
 void ScriptSaveBridge::Fail(uint32 index, ErrorCode error) noexcept {
-    RequestSlot& request = requests_[index];
+    const RequestWork& request = work_[index];
     const bool restores = request.operation == Operation::RestoreWorld;
     // World 상태의 실패는 저장이 깨졌을 때만 읽기 실패다. 나머지는 맡기지 못한 것이다.
     const bool reads = request.operation == Operation::Load ||
@@ -775,36 +750,14 @@ void ScriptSaveBridge::Fail(uint32 index, ErrorCode error) noexcept {
                      request.slot.View(), ErrorCodeName(error));
     }
 
-    FinishFailed(index, code);
+    requests_.FinishFailed(index, code);
 }
 
 void ScriptSaveBridge::FailName(uint32 index) noexcept {
     Log::Warning(LogScriptSave,
                  "'{Slot}' is not a save slot name. Use 1 to 64 letters, digits, '_' or '-'",
-                 requests_[index].slot.View());
-    FinishFailed(index, sparks::VmScriptError::InvalidArgument);
-}
-
-void ScriptSaveBridge::FinishFailed(uint32 index, sparks::VmScriptError code) noexcept {
-    RequestSlot& request = requests_[index];
-    request.outcome = sparks::VmLoadOutcome{};
-    request.outcome.error = sparks::VmErrorResultCode(code);
-    request.done = true;
-    NotifyDone(index);
-}
-
-void ScriptSaveBridge::NotifyDone(uint32 index) noexcept {
-    // 요청을 만든 호출 안에서 바로 끝났으면 기다리는 실행이 아직 없다.
-    if (runtime_ == nullptr || runtime_->Session().Running()) {
-        return;
-    }
-
-    const RequestSlot& request = requests_[index];
-    // 재개한 실행이 handle을 놓고 칸을 다시 쓸 수 있어 결과를 복사해 넘긴다.
-    const sparks::VmLoadOutcome outcome = request.outcome;
-    runtime_->Session().CompleteLoad(MakeScriptHostValue(ScriptHostValueKind::SaveRequest,
-                                                         EncodeRequest(request.generation, index)),
-                                     outcome);
+                 work_[index].slot.View());
+    requests_.FinishFailed(index, sparks::VmScriptError::InvalidArgument);
 }
 
 void ScriptSaveBridge::ReportMissing() noexcept {
@@ -827,47 +780,6 @@ void ScriptSaveBridge::ReportMissingWorldSave() noexcept {
                "Sparks 'Saves.CaptureWorld' and 'Saves.RestoreWorld' fail because this process has "
                "no world save subsystem; add the WorldSave module and "
                "WorldSaveEngineSubsystem::Type() to the engine subsystems");
-}
-
-bool ScriptSaveBridge::IsLiveRequest(void* context, uint64 index) noexcept {
-    return static_cast<ScriptSaveBridge*>(context)->FindRequest(index) != nullptr;
-}
-
-void ScriptSaveBridge::ReleaseRequest(void* context, uint64 index) noexcept {
-    ScriptSaveBridge& bridge = *static_cast<ScriptSaveBridge*>(context);
-    if (bridge.FindRequest(index) != nullptr) {
-        bridge.FreeRequest(static_cast<uint32>(index & (ScriptSaveSlotLimit - 1)));
-    }
-}
-
-sparks::VmHost::LoadState ScriptSaveBridge::WatchRequest(void* context, uint64 index, bool take,
-                                                         sparks::VmLoadOutcome& out) noexcept {
-    RequestSlot* const request = static_cast<ScriptSaveBridge*>(context)->FindRequest(index);
-    if (request == nullptr) {
-        return sparks::VmHost::LoadState::NotRequest;
-    }
-
-    if (!request->done) {
-        return sparks::VmHost::LoadState::Pending;
-    }
-
-    if (take && request->taken) {
-        return sparks::VmHost::LoadState::Taken;
-    }
-
-    request->taken = request->taken || take;
-    out = request->outcome;
-    return sparks::VmHost::LoadState::Ready;
-}
-
-bool ScriptSaveBridge::RequestProgress(void* context, uint64 index, double& out) noexcept {
-    const RequestSlot* const request = static_cast<ScriptSaveBridge*>(context)->FindRequest(index);
-    if (request == nullptr) {
-        return false;
-    }
-
-    out = request->done ? 1.0 : 0.0;
-    return true;
 }
 
 Result<void> ScriptSaveBridge::Collect() noexcept {
@@ -893,11 +805,11 @@ Result<void> ScriptSaveBridge::Collect() noexcept {
     }
 
     // 아직 꺼내지 않은 요청 결과도 스크립트가 받을 값이다.
-    for (const RequestSlot& request : requests_) {
-        if (request.used && request.done && request.outcome.error == 0 &&
-            request.outcome.kind == sparks::VmLoadValue::Object &&
-            request.outcome.buffer == nullptr) {
-            MarkObject(request.outcome.value);
+    for (uint32 index = 0; index < requests_.SlotCount(); ++index) {
+        const sparks::VmLoadOutcome* const outcome = requests_.OutcomeOf(index);
+        if (outcome != nullptr && outcome->error == 0 &&
+            outcome->kind == sparks::VmLoadValue::Object && outcome->buffer == nullptr) {
+            MarkObject(outcome->value);
         }
     }
 
@@ -958,63 +870,26 @@ void ScriptSaveBridge::OnClosed(void* context, ScriptRuntime&) noexcept {
     bridge.runtime_ = nullptr;
 }
 
-ScriptSaveBridge::RequestSlot* ScriptSaveBridge::FindRequest(uint64 index) noexcept {
-    const uint64 slot = index & (ScriptSaveSlotLimit - 1);
-    if (slot >= requests_.Size()) {
-        return nullptr;
-    }
-
-    RequestSlot& found = requests_[static_cast<usize>(slot)];
-    return found.used && EncodeRequest(found.generation, static_cast<uint32>(slot)) == index
-               ? &found
-               : nullptr;
-}
-
 Result<uint32> ScriptSaveBridge::AcquireRequest() noexcept {
-    uint32 index = 0;
-    if (!freeRequests_.IsEmpty()) {
-        index = freeRequests_[freeRequests_.Size() - 1];
-        static_cast<void>(freeRequests_.TryPopBack());
-    } else {
-        if (requests_.Size() >= ScriptSaveSlotLimit) {
-            return Result<uint32>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        // 놓기가 실패하지 않게 비운 칸 목록의 자리도 함께 잡는다.
-        if (auto reserved = freeRequests_.TryEnsureCapacity(requests_.Size() + 1); !reserved) {
-            return Result<uint32>::Failure(reserved.Error());
-        }
-
-        if (auto added = requests_.TryEmplaceBack(); !added) {
+    auto acquired = requests_.Acquire();
+    if (acquired && acquired.Value() >= work_.Size()) {
+        if (auto added = work_.TryEmplaceBack(); !added) {
+            requests_.Release(acquired.Value());
             return Result<uint32>::Failure(added.Error());
         }
-
-        index = static_cast<uint32>(requests_.Size() - 1);
     }
 
-    requests_[index].used = true;
-    ++requestCount_;
-    return Result<uint32>::Success(index);
+    return acquired;
 }
 
-void ScriptSaveBridge::FreeRequest(uint32 index) noexcept {
-    RequestSlot& request = requests_[index];
-    // 저장과 지우기는 관심을 놓아도 끝까지 한다(SV-D13).
-    request.ticket.Reset();
-    if (request.outcome.buffer != nullptr && runtime_ != nullptr) {
-        runtime_->Session().Execution().Release(request.outcome.buffer);
+void ScriptSaveBridge::OnRequestReleased(void* owner, uint32 index) noexcept {
+    ScriptSaveBridge& bridge = *static_cast<ScriptSaveBridge*>(owner);
+    if (index < bridge.work_.Size()) {
+        RequestWork& work = bridge.work_[index];
+        work.ticket.Reset();
+        work.slot.Clear();
+        work.type = TypeId{};
     }
-
-    request.outcome = sparks::VmLoadOutcome{};
-    request.slot.Clear();
-    request.type = TypeId{};
-    request.used = false;
-    request.done = false;
-    request.taken = false;
-    const uint32 next = (request.generation + 1) & ScriptSaveGenerationMask;
-    request.generation = next == 0 ? 1 : next;
-    static_cast<void>(freeRequests_.TryPushBack(index)); // 자리는 칸을 만들 때 잡았다
-    --requestCount_;
 }
 
 void ScriptSaveBridge::ReleaseObjects() noexcept {
@@ -1023,12 +898,7 @@ void ScriptSaveBridge::ReleaseObjects() noexcept {
 }
 
 void ScriptSaveBridge::ReleaseAll() noexcept {
-    for (uint32 index = 0; index < requests_.Size(); ++index) {
-        if (requests_[index].used) {
-            FreeRequest(index);
-        }
-    }
-
+    requests_.Close();
     ReleaseObjects();
 }
 

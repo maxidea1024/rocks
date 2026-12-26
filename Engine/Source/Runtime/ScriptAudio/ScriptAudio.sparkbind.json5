@@ -1,0 +1,42 @@
+{
+    // C++ 함수 없이 ScriptAudioBridge가 정의하는 Sparks 선언이다
+    // (Docs/Design/ScriptRuntime/53-EI12.ko.md 53.3절).
+    format: 1,
+    package: "Rocks",
+    module: "ScriptAudio",
+    hostDefined: true,
+    types: [
+        // 재생 중인 loop다. 값을 버리면 멈춘다.
+        {
+            name: "LoopHandle", id: "00000000534155440000004c4f4f5001", kind: "object", held: true,
+            functions: [
+                { name: "IsPlaying", id: "00000000534155440000004953504c01", returns: "bool", pure: true },
+                { name: "Stop", id: "000000005341554400000053544f5001" },
+                { name: "Pause", id: "00000000534155440000005041555301" },
+                { name: "Resume", id: "00000000534155440000005245535501" },
+                { name: "IsPaused", id: "00000000534155440000004953504101", returns: "bool", pure: true },
+            ],
+        },
+        {
+            extends: "AudioSystem",
+            functions: [
+                {
+                    name: "Play2D", id: "0000000053415544000000504c324401", oneShot: true,
+                    parameters: [ { name: "sound", type: "SoundSource" } ],
+                },
+                {
+                    name: "PlayAt", id: "0000000053415544000000504c415401", oneShot: true,
+                    parameters: [
+                        { name: "sound", type: "SoundSource" },
+                        { name: "location", type: "vec3" },
+                    ],
+                },
+                {
+                    name: "StartLoop", id: "0000000053415544000000534c4f5001", effects: ["acquire"],
+                    parameters: [ { name: "sound", type: "SoundSource" } ],
+                    returns: "LoopHandle?",
+                },
+            ],
+        },
+    ],
+}

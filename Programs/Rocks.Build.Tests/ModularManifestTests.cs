@@ -113,6 +113,15 @@ internal static class ModularManifestTests
 
         ROCKS_CORE_API TargetType CurrentTargetType() noexcept;
 
+        enum class ExternalScriptAccess : unsigned char { None, Signed, Unsigned };
+
+        struct ScriptPolicy {
+            bool eval;
+            ExternalScriptAccess externalModules;
+        };
+
+        ROCKS_CORE_API ScriptPolicy CurrentScriptPolicy() noexcept;
+
         } // namespace build
 
         } // namespace rocks
