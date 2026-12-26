@@ -11,7 +11,17 @@ namespace {
 // rocksids 표기의 TypeId 텍스트 길이다(하이픈 없는 32자 소문자 16진).
 constexpr usize CompactTypeIdTextBytes = 32;
 
-// TypeId 텍스트(36자 소문자 하이픈 — Guid 표기, 또는 32자 소문자 16진)인지 보고 읽는다.
+Result<TypeId> FailClassText(ClassReferenceTextFailure* failure, ClassReferenceTextFailure why,
+                             ErrorCode error) noexcept {
+    if (failure != nullptr) {
+        *failure = why;
+    }
+
+    return Result<TypeId>::Failure(error);
+}
+
+} // namespace
+
 bool ParseClassTypeIdText(StringView text, TypeId& out) noexcept {
     const usize size = text.ByteCount();
     if (size != detail::GuidTextBytes && size != CompactTypeIdTextBytes) {
@@ -34,17 +44,6 @@ bool ParseClassTypeIdText(StringView text, TypeId& out) noexcept {
     out = parsed.Value();
     return true;
 }
-
-Result<TypeId> FailClassText(ClassReferenceTextFailure* failure, ClassReferenceTextFailure why,
-                             ErrorCode error) noexcept {
-    if (failure != nullptr) {
-        *failure = why;
-    }
-
-    return Result<TypeId>::Failure(error);
-}
-
-} // namespace
 
 Result<TypeId> ParseClassReferenceText(TypeRegistry& types, StringView text, TypeId base,
                                        ClassReferenceTextFailure* failure) noexcept {
