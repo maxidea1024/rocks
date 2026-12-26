@@ -1,0 +1,116 @@
+# 지형 — 17. render target(TN15r1–r3)
+
+[지형 설계](README.ko.md)의 일부. 앞 장: [16. Polyte 지형](16-PolyteTerrain.ko.md). render target 에셋과 GPU 자원은 [Render target 텍스처](../RenderTargetTexture.ko.md)이고, 이 장은 그것을 쓰는 지형 쪽이다. TN15r1의 세부만 있다. TN15r2와 r3은 구현 전에 여기에 더한다.
+
+## 17.1 범위
+
+| 단계 | 내용 |
+| --- | --- |
+| TN15r1 | 에디터에서 지형의 높이와 weight를 render target으로 내보내고, render target의 값을 고른 edit layer로 가져온다 |
+| TN15r2 | 실행 중에 heightmap과 weightmap을 render target에 그린다(UE `RenderHeightmap`, `RenderWeightmap(s)`) |
+| TN15r3 | 텍스처 패치(15.10절)의 render target 소스 |
+
+## 17.2 확인한 UE 5.8 사실
+
+`Landscape/Private/LandscapeEdit.cpp` 8126–8540이다. 셋 다 Blueprint 함수이고 화면은 없다.
+
+- **높이 가져오기** `LandscapeImportHeightmapFromRenderTarget(대상, RG 채널에서, edit layer 번호 = 0)`: RGBA16f, RGBA32f, RGBA8만 받는다. 범위는 지형과 대상이 겹치는 만큼이고 지형의 최소 좌표부터 쓴다. RG면 `ToFColor(false)`로 8 bit씩 읽어 합치고, 아니면 `(uint16)R`이라 소수를 버린다. RGBA8은 늘 RG다. `SetData(MinX, MinY, 폭 - 1, 높이 - 1, …)`은 끝 좌표 자리에 크기를 준다. 그래서 최소 좌표가 0이 아닌 지형에서는 값이 어긋난다.
+- **높이 내보내기** `LandscapeExportHeightmapToRenderTarget(대상, RG 채널에, proxy 포함)`: 대상을 검정으로 지우고 component마다 heightmap을 머티리얼로 그린다. 최소 좌표가 대상의 (0, 0)이다. 넘치는 곳은 잘린다. 형식은 보지 않는다. 병합된 값이다.
+- **weight 가져오기** `LandscapeImportWeightmapFromRenderTarget(대상, layer 이름, edit layer 번호 = 0)`: 형식은 보지 않는다. R을 8 bit로 양자화한다. 대상이 지형보다 작으면 거절한다. layer info가 있어야 한다.
+- **weight 내보내기**는 없앤 함수다. 부르면 실패한다.
+- 네 함수의 RG 인자 기본값은 거짓이다.
+
+## 17.3 결정
+
+| 번호 | 결정 | 까닭 |
+| --- | --- | --- |
+| TND48 | 값은 CPU의 정점 값에서 만들고 CPU에서 읽는다(그리지 않는다) | 에디터의 병합은 CPU에서 되고, 정점 값 그대로라 왕복하면 같다. GPU 그리기는 TN15r2의 몫이다 |
+| TND49 | 높이는 R과 G에 나눠 담는 것이 기본이고, R만 쓰기는 고른다. UE와 반대다 | UE의 기본은 RGBA16f에서 2048보다 큰 높이를 잃는다. 높이 0이 32768이라 거의 모든 값이 그렇다 |
+| TND50 | 쓰는 길은 콘솔 명령 넷이다(17.6절) | UE에 화면이 없으므로 패널을 만들지 않는다. Sparks의 에디터 도구가 생기면 같은 클래스를 내놓는다 |
+
+## 17.4 값의 모양
+
+**높이**의 형식이다. 다른 형식은 까닭을 알리고 거절한다.
+
+| 형식 | R과 G에 나눔(기본) | R만(`--red-only`) |
+| --- | --- | --- |
+| RGBA8 | R = 위 8 bit, G = 아래 8 bit | 거절(8 bit로는 높이를 담지 못한다) |
+| RGBA16Float | R = 위 / 255, G = 아래 / 255 | R = 높이(0–65535). 2048보다 크면 가까운 값으로 바뀌므로 Warning을 남긴다. 65504보다 큰 값은 담을 수 있는 가장 큰 값인 65504가 된다 |
+| RGBA32Float | 위와 같다 | R = 높이 |
+| R32Float | 늘 R만이다 | R = 높이 |
+
+- B는 0, 알파는 1이다. 지형 밖은 검정(0, 0, 0, 1)이다(UE의 지우기). 채널이 하나인 형식의 지형 밖은 0이다.
+- 읽을 때 나눈 값은 255를 곱해 반올림하고, R만의 값은 반올림한다. UE는 소수를 버린다. 셰이더로 계산한 값은 정수보다 조금 작을 수 있어 1이 낮아진다.
+- 범위를 벗어난 값은 가장 가까운 값으로 바꾸고 그 수를 Warning으로 알린다. 수가 아닌 값(NaN, 무한대)이 하나라도 있으면 아무것도 쓰지 않고 첫 자리를 알린다.
+- R16Float은 받지 않는다. R만 담을 수 있어 정수 높이를 2048 위에서 잃는다. RGBA8Srgb도 받지 않는다. 값이 곡선을 거쳐 달라진다.
+
+**weight**는 R에 0–1로 담는다. 내보내는 형식은 R8, R16Float, R32Float, RGBA8, RGBA16Float, RGBA32Float이다. 나머지 채널과 지형 밖은 높이와 같다. 가져올 때는 정수가 아닌 모든 형식을 받는다(UE와 같다). `RenderTargetToLinear`로 푼 R을 0–1로 자르고 255를 곱해 반올림한다. 범위를 벗어난 값과 수가 아닌 값의 규칙은 높이와 같다.
+
+**대상**은 2D 하나여야 한다. cube, volume, 배열은 거절한다. mip은 0만 쓰고 읽는다. `autoGenerateMips`의 나머지 mip은 `FinishRenderTargetWrite`가 만든다(RT4).
+
+## 17.5 자리와 크기
+
+- 지형의 최소 좌표에 있는 정점이 대상의 texel (0, 0)이고 정점 하나가 texel 하나다. 방향은 높이 파일과 같다. UE의 끝 좌표 문제는 따르지 않는다.
+- **내보내기**: 겹치는 만큼 쓴다. 지형이 더 크면 잘린 것을 크기와 함께 Warning으로 알린다. 빈 칸(component가 없는 정점)의 값은 파일 내보내기와 같다(8.9.8절 "빈 칸의 값").
+- **높이 가져오기**: 겹치는 만큼 쓴다. 나머지 정점은 그대로다. component가 없는 정점은 건너뛴다.
+- **weight 가져오기**: 대상이 지형보다 한 변이라도 작으면 거절한다(UE와 같다). 크면 지형만큼 읽는다.
+- 내보내는 값은 `--layer`를 주면 그 edit layer의 값이고, 주지 않으면 병합된 값이다(UE). 남은 병합은 먼저 끝낸다. 끝내지 못하면 옛 값을 쓰지 않고 실패한다.
+
+## 17.6 콘솔 명령
+
+Strata의 Output Log 콘솔에 적는다. 결과와 까닭은 로그에 남는다(Output Log에 바로 보인다).
+
+```text
+terrain.render_target.export_heights <대상 경로> [--terrain=<이름>] [--layer=<이름>] [--red-only]
+terrain.render_target.import_heights <대상 경로> [--terrain=<이름>] [--layer=<이름>] [--red-only]
+terrain.render_target.export_weights <대상 경로> --paint=<칠 layer> [--terrain=<이름>] [--layer=<이름>]
+terrain.render_target.import_weights <대상 경로> --paint=<칠 layer> [--terrain=<이름>] [--layer=<이름>]
+```
+
+- 대상 경로는 `/Game/Textures/RT_Height`처럼 논리 경로다. 이름에 공백이 있으면 큰따옴표로 감싼다(`--terrain="Big Terrain"`).
+- 지형, edit layer, 칠 layer를 고르는 규칙과 알림은 `terrain-import`와 `terrain-export` 명령줄과 같은 코드다(8.9.8절). 지형이 하나면 생략한다. 가져오기에서 `--layer`를 생략하면 맨 아래 layer다(UE의 0번). `--paint=Visibility`는 구멍이다.
+- 인자가 틀리면 콘솔이 까닭과 사용법을 바로 쓴다. 그 밖의 검사는 명령을 받은 다음 프레임에 한다. 콘솔 명령은 설정 갱신 안에서 돌므로 거기서 World를 고치지 않는다.
+- 한 번에 하나만 돈다. 도는 중에 다시 부르면 거절한다.
+- 편집할 수 있을 때만 가져온다. 레벨이 읽기 전용이거나 Tryout 중이면 거절한다. 내보내기는 Tryout 중에만 거절한다.
+- 장면 렌더러가 없으면(장치를 열지 못했거나 아직 띄우지 않음) 거절하고 그렇게 알린다. GPU 텍스처가 거기에 있다. 기다리는 중에 사라져도 같다.
+- 명령은 셸이 붙어 있는 동안만 받는다. Tryout 중의 콘솔은 게임의 설정에 말하므로 지형 편집기가 없다고 답한다.
+
+## 17.7 진행
+
+`TerrainTargetTransfer`가 요청 하나를 프레임마다 진행한다. 셸의 `ShellFrameExtension`이 부른다. 끝날 때까지 `needsFrames`가 참이다.
+
+1. **시작.** 대상 에셋을 찾고 지형과 layer를 고른다. 대상을 캐시에서 잡는다(`Acquire`).
+2. **대상을 기다림.** `FindRenderTargetShape`가 `NotReady`면 다음 프레임에 다시 본다. render target이 아닌 텍스처, 읽지 못한 에셋은 그 까닭으로 끝난다. 형식, 차원, 크기를 여기서 검사한다.
+3. **내보내기**는 이 프레임에 끝난다: 값을 읽고, 대상 형식으로 바꾸고, `ClearRenderTarget` → `UploadRenderTarget` → `FinishRenderTargetWrite`를 부른다.
+4. **가져오기**는 `ReadRenderTarget`으로 요청하고 결과를 기다린다. 결과가 오면 값을 풀고, 레벨에 열린 Transaction이 있으면(붓을 누르고 있다) 닫힐 때까지 더 기다린다. 그 뒤 `ApplyTerrainImport`로 넣는다. undo 하나이고 이름은 파일 가져오기와 같다. 같은 값뿐이면 undo도 없다.
+
+- 기다리는 동안 레벨이 바뀌거나 Tryout이 시작되거나 지형이나 layer가 사라질 수 있다. World 포인터를 쥐지 않는다. 결과를 넣을 때 레벨 세션의 세대(`EditorLevelSession::Generation`)가 시작할 때와 같은지 보고, 지형과 layer를 GUID로 다시 찾는다. 하나라도 다르면 넣지 않고 알린다.
+- **대상을 놓는 때.** 가져오기는 끝나면 놓는다. 내보낸 대상은 셸이 떨어질 때까지(프로젝트 바꾸기, 종료) 놓지 않는다. 마지막 사용자가 놓으면 GPU 텍스처와 함께 내보낸 내용이 사라지기 때문이다. UE도 render target 객체가 사는 동안 내용이 남는다. 같은 대상은 한 번만 잡는다.
+- 셸이 떨어질 때 도는 요청은 취소하고(`CancelRenderTargetRead`) 알린다.
+
+**코드.** `TerrainEditor/Private/RenderTargets/`에 둔다.
+
+| 이름 | 하는 일 |
+| --- | --- |
+| `TerrainTargetPixels` | 높이와 weight를 형식의 byte로 바꾸고 되돌리는 순수 함수, 받는 형식의 판정 |
+| `TerrainTargetStore` | 대상의 GPU 텍스처를 쓰는 접점(가상). `TerrainShellTargetStore`가 셸의 `TextureRenderCache`로 구현한다. 시험은 메모리 구현을 쓴다 |
+| `TerrainTargetTransfer` | 요청 하나의 진행(위 1–4) |
+| `TerrainTargetArguments` | 콘솔의 줄을 인자로 나누고 요청으로 읽는다 |
+| `TerrainTargetCommands` | 콘솔 명령 넷의 정의, 등록, 묶기 |
+| `TerrainTargetShell` | 셸의 프레임과 설정에 위의 것을 붙인다 |
+
+지형을 고르는 `TerrainCommandTarget`은 `TerrainCommandReport`로 글을 쓴다. `TerrainCommandReport`는 셸의 문맥 대신 출력 함수(`CommandletOutput`)를 가져 콘솔에서도 쓴다(`TerrainTargetLogOutput`). 콘솔에서는 출력이 Info, 까닭이 Warning이다.
+
+## 17.8 시험
+
+| 항목 | 단언 |
+| --- | --- |
+| 높이의 왕복 | 형식 넷과 담는 방법마다 65536개 값이 모두 그대로다. RGBA16Float의 R만은 2048까지 그대로이고 그 위는 가장 가까운 half 값이다 |
+| weight의 왕복 | 형식 여섯마다 256개 값이 모두 그대로다 |
+| 읽기의 규칙 | 반올림, 범위 밖의 수, NaN과 무한대의 첫 자리, 거절하는 형식마다 하나, byte 수가 다름 |
+| 내보내기 | 최소 좌표가 0이 아닌 지형, 대상이 더 큼(나머지가 검정)과 작음(잘림), 한 layer와 병합한 값, 끝내지 못한 병합, 지우기 → 올리기 → 끝내기의 순서 |
+| 가져오기 | 내보낸 대상을 다른 edit layer에 넣어 값이 같음, undo와 redo, 같은 값이면 undo가 없음, 작은 대상의 높이와 거절되는 weight, 구멍 layer, 최소 좌표가 0이 아닌 지형 |
+| 기다림 | 읽는 중인 에셋, 열린 Transaction, 그동안 닫힌 레벨·지워진 지형·지워진 layer·시작된 Tryout, 장치가 읽지 못함, 취소, 셸이 떨어짐 |
+| 잡고 놓기 | 가져오기는 끝나면 사용자 수가 처음과 같다. 두 번 내보낸 대상은 한 번만 잡고 셸이 떨어질 때 놓는다. 모든 실패의 길에서 새지 않는다 |
+| 명령 | 인자의 오류마다 하나, 따옴표, 도는 중의 두 번째 명령, 장면 연결이 없음, 읽기 전용 레벨 |
+| 화면 | 산맥 레벨에서 render target으로 내보내고, 그 render target을 텍스처 편집기로 열어 모양을 본다. 빈 edit layer에 가져와 지형이 같은지 본다 |

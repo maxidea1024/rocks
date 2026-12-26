@@ -494,3 +494,6 @@
 - 개정 276(2026-12-26): 3.10.4절에 열린 결함을 적었다 — `terrain-display`의 component 경계에 배경색 픽셀 하나가 보인다. 아는 것과 할 일만 적었고 고치지 않았다.
 - 개정 277(2026-12-26): 개정 276의 배경색 픽셀은 결함이 아니라 강제한 LOD 사이의 T자 이음매였다(3.10.4절). 정점의 격자 반올림까지 넣은 계산이 사진과 같은 픽셀 하나를 낸다. `TerrainDisplayJudge`가 표시 없는 화면에서 지형 안쪽 픽셀을 모두 보고 틈을 실패로 센다(7.8.6절).
 - 개정 278(2026-12-26): TN15의 render target 몫을 설계했다. 에셋과 GPU 자원은 새 문서 [Render target 텍스처](../RenderTargetTexture.ko.md)이고, 지형 쪽은 그 문서 9장의 TN15r1–r3이다. 구현은 아직 없다.
+- 개정 280(2026-12-26): TN15r1의 설계와 구현([17장](17-RenderTargets.ko.md), 미빌드). 콘솔 명령 `terrain.render_target.export_heights`, `import_heights`, `export_weights`, `import_weights`를 더했다.
+  - 명령줄의 출력(`TerrainCommandReport`)이 셸 문맥 대신 출력 함수를 갖는다. 콘솔 명령의 결과는 로그에 남는다.
+  - 남은 병합을 끝내는 코드(`FinishTerrainMerge`)를 파일 내보내기와 함께 쓴다.

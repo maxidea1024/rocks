@@ -26,7 +26,7 @@
 | TN13 | 내비게이션 heightfield 원소, 지형 아래 채우기, 지형 속성 둘(4.5절) | TN3, TNR7 | navmesh 시험(1.1절 5) |
 | TN14 | HLOD `TerrainMeshProxyComponent` | TN12b, CR36, CM19 | HLOD 시험 |
 | TN15 | runtime virtual texture, Sparks 스크립트 brush·사용자 도구(절차 edit layer, EditLayersStack Brushes 메뉴), LandscapePatch 대응(15장 — TN15a–TN15d로 나눈다. 아래 선행 없이 한다), render target 그리기·가져오기·내보내기, 절차 edit layer GPU 그리기(GPU 병합 전체는 TN1 측정이 예산을 넘으면 그때 — 5.3절) | Polyte, 렌더 RVT·render target, Sparks | 항목별 |
-| TN15r1–r3 | render target으로 지형 높이와 weight를 내보내고 가져오기(r1), 실행 중 그리기(r2), 패치의 render target 소스(r3) — [Render target 텍스처](../RenderTargetTexture.ko.md) 9장 | 그 문서의 RT1–RT3(r1), RT5a(r2·r3) | 그 문서 10장의 시험 |
+| TN15r1–r3 | render target으로 지형 높이와 weight를 내보내고 가져오기(r1), 실행 중 그리기(r2), 패치의 render target 소스(r3) — [17장](17-RenderTargets.ko.md), [Render target 텍스처](../RenderTargetTexture.ko.md) 9장 | 그 문서의 RT1–RT3(r1), RT5a(r2·r3) | 그 문서 10장의 시험 |
 | TN15f | Polyte 지형([16장](16-PolyteTerrain.ko.md)): 묶음과 해시, 파생 메시, 조합의 Polyte 판, 렌더러의 전환, 에디터와 쿠킹, 측정 | PY10, TN12b | 16.10절의 시험 |
 | TN15e | 머티리얼로 만드는 충돌([4.7절](04-MaterialCollision.ko.md)): GPU 물리 머티리얼 출력, 머티리얼 위치 오프셋 충돌 굽기 | TN11d, TNR10 | 4.7.7절의 시험 |
 
