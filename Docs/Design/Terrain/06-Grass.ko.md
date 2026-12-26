@@ -29,7 +29,7 @@
 
 **이름으로 잇는다.** 머티리얼 `Terrain.GrassOutput` 원소에 필드 `grassType`(`material::MaterialAssetReference`)을 더한다. 지형의 공유 속성 `grassTypeOverrides`(이름 → `TerrainGrassType`, region마다 바꿀 수 있음 — UE `GrassTypesOverrides`)가 같은 이름의 에셋을 바꾼다. grass map과 캐시의 키는 에셋이 아니라 이름이다. 그 지형의 어느 머티리얼에도 없는 이름을 적었으면 지형마다 Warning 한 번이다(UE `ValidateGrassTypeOverrides` — `Landscape.cpp:712–745`). 머티리얼의 이름을 아는 TN11d가 더한다.
 
-원소의 에셋이 비어 있고 바꾸는 값도 없으면 그 이름은 인스턴스를 만들지 않는다. 머티리얼 쿠킹은 `CheckGrassOutput`이 원소마다 "Grass type not set." Warning을 낸다. grass map이 이 출력을 읽으므로 "읽는 곳이 없음" Warning은 내지 않는다(TN11d2가 지웠다). 노드의 참조는 새 역할 `MaterialAssetReferenceRole::Opaque`다: Build 의존이고, 머티리얼 모듈은 이 에셋의 클래스를 모르므로 읽는 쪽이 확인한다. UnrealExchange는 노드의 `GrassType` 참조를 물리 재질과 같은 규칙으로 옮긴다(TN11a). `ULandscapeGrassType` 에셋을 옮기는 것은 UE 쪽 추출이 함께 있어야 하므로 TN11f다.
+원소의 에셋이 비어 있고 바꾸는 값도 없으면 그 이름은 인스턴스를 만들지 않는다. 머티리얼 쿠킹은 `CheckGrassOutput`이 원소마다 "Grass type not set." Warning을 낸다. grass map이 이 출력을 읽으므로 "읽는 곳이 없음" Warning은 내지 않는다(TN11d2가 지웠다). 노드의 참조는 새 역할 `MaterialAssetReferenceRole::Opaque`다: Build 의존이고, 머티리얼 모듈은 이 에셋의 클래스를 모르므로 노드 선언이 `TerrainGrassType`을 준다(에디터의 참조 칸이 이 클래스만 받는다). 쿠킹에서는 읽는 쪽이 확인한다. UnrealExchange는 노드의 `GrassType` 참조를 물리 재질과 같은 규칙으로 옮긴다(TN11a). `ULandscapeGrassType` 에셋을 옮기는 것은 UE 쪽 추출이 함께 있어야 하므로 TN11f다.
 
 #### 6.8.2 grass map
 

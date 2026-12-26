@@ -110,8 +110,8 @@ Result<InspectorValueCell> MakeReferenceCell(const InspectorValueArgs& args) noe
 
 } // namespace
 
-TypeId MaterialReferenceRoleType(MaterialAssetReferenceRole role) noexcept {
-    switch (role) {
+TypeId MaterialReferenceAssetType(const MaterialAssetReferenceField& reference) noexcept {
+    switch (reference.role) {
     case MaterialAssetReferenceRole::Texture:
         return GeneratedType<Texture>::Id();
     case MaterialAssetReferenceRole::Function:
@@ -135,7 +135,7 @@ TypeId MaterialReferenceRoleType(MaterialAssetReferenceRole role) noexcept {
     case MaterialAssetReferenceRole::PhysicalMaterial:
         return GeneratedType<PhysicalMaterial>::Id();
     case MaterialAssetReferenceRole::Opaque:
-        break;
+        return reference.assetType();
     }
 
     return TypeId{};
@@ -160,7 +160,7 @@ Optional<TypeId> MaterialReferenceType(const Guid& field) noexcept {
 
                 for (const MaterialAssetReferenceField& reference : definition.assetReferences) {
                     if (IsDeclaredField(definition.propertiesSchema(), reference, field)) {
-                        return Optional<TypeId>(MaterialReferenceRoleType(reference.role));
+                        return Optional<TypeId>(MaterialReferenceAssetType(reference));
                     }
                 }
             }
