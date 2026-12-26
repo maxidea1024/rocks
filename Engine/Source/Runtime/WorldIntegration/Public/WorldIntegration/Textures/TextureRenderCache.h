@@ -84,7 +84,9 @@ public:
     TextureRenderCache& operator=(const TextureRenderCache&) = delete;
 
     // 실행 중 render target의 저장소를 붙이고 뗀다. 떼면 그 번호로 더 쓰지 못하고, 읽던 쪽은 놓을
-    // 때까지 마지막 내용을 본다. 오류: Shutdown 뒤 ShuttingDown, 할당 실패.
+    // 때까지 마지막 내용을 본다. 다시 붙이면 그때까지 남은 텍스처도 clear 색에서 다시 시작한다.
+    // 이미 붙은 저장소를 붙이는 것은 무동작이다. 오류(붙이지 않는다): Shutdown 뒤 ShuttingDown,
+    // 할당·게시 실패.
     Result<void> AttachStore(RuntimeRenderTargetStore& store) noexcept;
     void DetachStore(const RuntimeRenderTargetStore& store) noexcept;
 
@@ -148,12 +150,11 @@ public:
     // 마지막 모양만 이어서 만든다. 에셋 객체의 필드는 바꾸지 않는다. 바꾼 모양은 에셋의 크기·형식·
     // mip 설정이 바뀌거나 마지막 Release가 올 때까지 남는다.
     // 실행 중 render target이면 저장소의 값을 바꾼다(RuntimeRenderTargetStore::Reshape를 부른 것과
-    // 같고, 장치가 못 하는 것을 바로 안다).
-    // 오류: 모르는 id NotFound, 아직 읽는 중 NotReady, 읽지 못한 에셋은 그 오류, render target이
-    // 아님 TypeMismatch, 쓸 수 없는 값(CheckRenderTargetDesc) InvalidArgument — 여기까지는 아무것도
-    // 바뀌지 않는다. 장치가 못 하면 UnsupportedCapability이고 지금 텍스처가 남는다(원하는 모양은
-    // 남아 FindRenderTargetShape가 주고, 모양이 다시 바뀔 때까지 만들지 않는다).
-    // 사용 예:
+    // 같고, 장치가 못 하는 것을 바로 안다). 아직 쓰거나 읽은 적이 없으면 GPU 텍스처는 만들지
+    // 않는다. 오류: 모르는 id NotFound, 아직 읽는 중 NotReady, 읽지 못한 에셋은 그 오류, render
+    // target이 아님 TypeMismatch, 쓸 수 없는 값(CheckRenderTargetDesc) InvalidArgument — 여기까지는
+    // 아무것도 바뀌지 않는다. 장치가 못 하면 UnsupportedCapability이고 지금 텍스처가 남는다(원하는
+    // 모양은 남아 FindRenderTargetShape가 주고, 모양이 다시 바뀔 때까지 만들지 않는다). 사용 예:
     //   RenderTargetShape shape;
     //   shape.sizeX = 512;
     //   shape.sizeY = 512;
@@ -162,7 +163,8 @@ public:
     Result<void> ReshapeRenderTarget(const RenderTargetRef& texture,
                                      const RenderTargetShape& shape) noexcept;
     // 원하는 모양이다(방금 바꿨으면 새 값이다 — GPU 텍스처가 만들어졌는지는 상관없다). 오류는
-    // ReshapeRenderTarget의 앞 넷과 같다.
+    // ReshapeRenderTarget의 앞 넷과 같다. 실행 중 render target은 둘 다 Shutdown 뒤
+    // ShuttingDown이다.
     Result<RenderTargetShape> FindRenderTargetShape(const RenderTargetRef& texture) const noexcept;
     // 이번 프레임에 쓸 GPU 텍스처다. 새 판을 만드는 중이면 새 판이다 — 만들기 작업이 lane에서
     // 앞서므로 모양을 바꾼 틱에 쓴 것도 새 텍스처에 남는다. 다음 Update 전까지만 쓰고 프레임마다
@@ -336,7 +338,8 @@ private:
     static bool IsRefreshing(const Entry& entry) noexcept;
 
     // --- 실행 중 render target(TextureRenderCacheRuntime.cpp) ---
-    RuntimeRenderTargetStore* StoreOf(RuntimeRenderTargetId id) const noexcept;
+    // 번호가 store인 붙은 저장소다(없으면 null).
+    RuntimeRenderTargetStore* StoreOf(uint32 store) const noexcept;
     // id의 값이다(지웠거나 저장소가 떨어졌으면 null).
     const RuntimeRenderTargetStore::Record* RecordOf(RuntimeRenderTargetId id) const noexcept;
     // id의 항목을 찾거나 만들고 저장소의 새 값을 반영한다. 오류: 모르는 번호 NotFound, Shutdown 뒤
@@ -344,6 +347,9 @@ private:
     Result<Entry*> OpenRuntime(RuntimeRenderTargetId id) noexcept;
     // 저장소의 값이 바뀌었으면 원하는 값에 반영하고 맞춘다.
     void SyncRuntime(RuntimeRenderTargetId id, Entry& entry) noexcept;
+    // 앞서 붙였을 때의 항목이 남아 있으면 내용을 clear 색으로 되돌린다(AttachStore).
+    Result<void> RestartStore(uint32 store) noexcept;
+    Result<void> RestartVersion(Version& version) noexcept;
     // 저장소에서 지워졌고 아무도 읽지 않는 항목 하나를 놓는다. 없으면 거짓이다.
     bool DropOneReleased() noexcept;
     // 쓰는 함수들의 항목이다. 실행 중 render target이면 열고 반영한다. 오류:

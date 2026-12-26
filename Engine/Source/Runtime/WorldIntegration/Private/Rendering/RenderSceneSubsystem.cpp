@@ -233,6 +233,10 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
 
     if (TextureRenderCache* textures = connection->RenderTargetCache()) {
         if (auto attached = renderTargets_.Attach(*textures); !attached) {
+            Log::Error(LogRenderScene,
+                       "The render connection was not attached: its render targets could not be "
+                       "used ({Error})",
+                       ErrorCodeName(attached.Error()));
             return attached;
         }
     }

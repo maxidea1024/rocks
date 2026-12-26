@@ -62,6 +62,17 @@ void RenderTargetScene::Detach() noexcept {
     textures_ = nullptr;
 }
 
+Result<void> RenderTargetScene::CheckUsable(const RenderTargetRef& target) const noexcept {
+    if (textures_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 캐시는 다른 World의 저장소도 안다. 여기서는 이 World의 것만 받는다.
+    return !target.IsRuntime() || store_.Find(target.runtime) != nullptr
+               ? Result<void>::Success()
+               : Result<void>::Failure(ErrorCode::NotFound);
+}
+
 Result<RuntimeRenderTargetId>
 RenderTargetScene::Create(const RenderTargetTextureDesc& desc) noexcept {
     return store_.Create(desc);
@@ -137,12 +148,12 @@ Result<void> RenderTargetScene::Release(const RenderTargetRef& target) noexcept 
 
 Result<void> RenderTargetScene::Reshape(const RenderTargetRef& target,
                                         const RenderTargetShape& shape) noexcept {
-    if (textures_ != nullptr) {
-        return textures_->ReshapeRenderTarget(target, shape);
+    if (textures_ == nullptr && target.IsRuntime()) {
+        return store_.Reshape(target.runtime, shape);
     }
 
-    return target.IsRuntime() ? store_.Reshape(target.runtime, shape)
-                              : Result<void>::Failure(ErrorCode::Unsupported);
+    auto usable = CheckUsable(target);
+    return usable ? textures_->ReshapeRenderTarget(target, shape) : usable;
 }
 
 Result<RenderTargetShape>
@@ -160,34 +171,35 @@ RenderTargetScene::FindShape(const RenderTargetRef& target) const noexcept {
 
 Result<RenderTargetWriteTarget>
 RenderTargetScene::WriteTarget(const RenderTargetRef& target) noexcept {
-    return textures_ != nullptr ? textures_->WriteTarget(target)
-                                : Result<RenderTargetWriteTarget>::Failure(ErrorCode::Unsupported);
+    auto usable = CheckUsable(target);
+    return usable ? textures_->WriteTarget(target)
+                  : Result<RenderTargetWriteTarget>::Failure(usable.Error());
 }
 
 Result<void> RenderTargetScene::Upload(const RenderTargetRef& target, uint32 mipLevel,
                                        const graphics::TextureRegion2D& region,
                                        uint64 sourceRowPitch, Span<const uint8> pixels) noexcept {
-    return textures_ != nullptr
-               ? textures_->UploadRenderTarget(target, mipLevel, region, sourceRowPitch, pixels)
-               : Result<void>::Failure(ErrorCode::Unsupported);
+    auto usable = CheckUsable(target);
+    return usable ? textures_->UploadRenderTarget(target, mipLevel, region, sourceRowPitch, pixels)
+                  : usable;
 }
 
 Result<void> RenderTargetScene::Clear(const RenderTargetRef& target,
                                       const LinearColor& color) noexcept {
-    return textures_ != nullptr ? textures_->ClearRenderTarget(target, color)
-                                : Result<void>::Failure(ErrorCode::Unsupported);
+    auto usable = CheckUsable(target);
+    return usable ? textures_->ClearRenderTarget(target, color) : usable;
 }
 
 Result<void> RenderTargetScene::FinishWrite(const RenderTargetRef& target,
                                             RenderTargetMips mips) noexcept {
-    return textures_ != nullptr ? textures_->FinishRenderTargetWrite(target, mips)
-                                : Result<void>::Failure(ErrorCode::Unsupported);
+    auto usable = CheckUsable(target);
+    return usable ? textures_->FinishRenderTargetWrite(target, mips) : usable;
 }
 
 Result<uint64> RenderTargetScene::Read(const RenderTargetRef& target, uint32 layer,
                                        uint32 mipLevel) noexcept {
-    if (textures_ == nullptr) {
-        return Result<uint64>::Failure(ErrorCode::Unsupported);
+    if (auto usable = CheckUsable(target); !usable) {
+        return Result<uint64>::Failure(usable.Error());
     }
 
     if (auto reserved = reads_.TryEnsureCapacity(reads_.Size() + 1); !reserved) {

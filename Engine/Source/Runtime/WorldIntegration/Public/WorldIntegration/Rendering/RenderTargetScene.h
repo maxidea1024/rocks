@@ -64,7 +64,7 @@ public:
 
     // 아래는 TextureRenderCache의 WriteTarget, UploadRenderTarget, ClearRenderTarget,
     // FinishRenderTargetWrite, ReadRenderTarget, TakeRenderTargetRead, CancelRenderTargetRead다.
-    // 연결이 없으면 Unsupported다.
+    // 연결이 없으면 Unsupported이고, 다른 World가 만든 번호는 NotFound다.
     Result<RenderTargetWriteTarget> WriteTarget(const RenderTargetRef& target) noexcept;
     Result<void> Upload(const RenderTargetRef& target, uint32 mipLevel,
                         const graphics::TextureRegion2D& region, uint64 sourceRowPitch,
@@ -89,7 +89,7 @@ public:
 
     // --- RenderSceneSubsystem이 부른다 ---
     // 장면 연결의 캐시를 잇고 뗀다. 이으면 쓰는 중인 에셋을 다시 요청한다(실패는 Error를 남기고 그
-    // 에셋의 함수가 NotFound를 준다). 오류: 할당 실패(잇지 않는다).
+    // 에셋의 함수가 NotFound를 준다). 오류(잇지 않는다): TextureRenderCache::AttachStore와 같다.
     Result<void> Attach(TextureRenderCache& textures) noexcept;
     void Detach() noexcept;
 
@@ -103,6 +103,8 @@ private:
     };
 
     AssetUse* FindUse(AssetId asset) noexcept;
+    // 연결이 있고(없으면 Unsupported) target이 이 World의 것인지다(다른 World의 번호면 NotFound).
+    Result<void> CheckUsable(const RenderTargetRef& target) const noexcept;
     // number를 지운다. 없으면 거짓이다.
     bool DropRead(uint64 number) noexcept;
 

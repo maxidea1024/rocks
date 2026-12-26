@@ -336,13 +336,23 @@ void TextureRenderCache::LogRenderTargetFailure(const RenderTargetRef& texture,
 Result<void> TextureRenderCache::ReshapeRenderTarget(const RenderTargetRef& texture,
                                                      const RenderTargetShape& shape) noexcept {
     if (texture.IsRuntime()) {
-        RuntimeRenderTargetStore* store = StoreOf(texture.runtime);
+        if (shutDown_) {
+            return Result<void>::Failure(ErrorCode::ShuttingDown);
+        }
+
+        RuntimeRenderTargetStore* store = StoreOf(texture.runtime.store);
         if (store == nullptr) {
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
         if (auto reshaped = store->Reshape(texture.runtime, shape); !reshaped) {
             return reshaped;
+        }
+
+        if (entries_.Find(texture) == nullptr) {
+            // 처음 쓰거나 읽을 때 만든다. 장치가 못 하는 모양인지만 본다.
+            auto desc = MakeRenderTargetDeviceDesc(store->Find(texture.runtime)->desc, device_);
+            return desc ? Result<void>::Success() : Result<void>::Failure(desc.Error());
         }
 
         auto opened = OpenRuntime(texture.runtime);
@@ -381,6 +391,10 @@ TextureRenderCache::OpenTarget(const RenderTargetRef& texture) noexcept {
 Result<RenderTargetShape>
 TextureRenderCache::FindRenderTargetShape(const RenderTargetRef& texture) const noexcept {
     if (texture.IsRuntime()) {
+        if (shutDown_) {
+            return Result<RenderTargetShape>::Failure(ErrorCode::ShuttingDown);
+        }
+
         const RuntimeRenderTargetStore::Record* record = RecordOf(texture.runtime);
         return record != nullptr
                    ? Result<RenderTargetShape>::Success(RenderTargetShapeOf(record->desc))

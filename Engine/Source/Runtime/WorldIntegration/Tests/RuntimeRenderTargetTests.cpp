@@ -245,9 +245,59 @@ TEST(WorldIntegration_RuntimeRenderTargetCacheForeignStore) {
     REQUIRE(cache.AttachStore(other));
     REQUIRE(cache.WriteTarget(foreign.Value()));
     CHECK(cache.Count() == 2);
+    // 두 번 붙여도 한 번 떼면 떨어진다.
+    REQUIRE(cache.AttachStore(other));
+    cache.DetachStore(other);
+    CHECK(cache.WriteTarget(foreign.Value()).Error() == ErrorCode::NotFound);
     cache.Shutdown();
     CHECK(cache.AttachStore(other).Error() == ErrorCode::ShuttingDown);
     CHECK(!cache.WriteTarget(mine.Value()));
+    CHECK(cache.ReshapeRenderTarget(mine.Value(), ShapeOf(4, 4)).Error() ==
+          ErrorCode::ShuttingDown);
+    CHECK(cache.FindRenderTargetShape(mine.Value()).Error() == ErrorCode::ShuttingDown);
+    CHECK(bench.store.Find(mine.Value())->desc.sizeX == 8);
+}
+
+// 떼었다가 곧바로 다시 붙이면 남은 텍스처도 clear 색에서 다시 시작한다. 읽는 쪽이 있어도 같다.
+TEST(WorldIntegration_RuntimeRenderTargetCacheReattach) {
+    StoreRig bench;
+    REQUIRE(bench.ready);
+    TextureRenderCache& cache = *bench.rig.cache;
+    auto made = bench.store.Create(DescOf(8, 4));
+    REQUIRE(made);
+    const RuntimeRenderTargetId id = made.Value();
+    REQUIRE(cache.Acquire(id));
+    REQUIRE(bench.rig.RunFrame());
+    REQUIRE(cache.FinishRenderTargetWrite(id));
+    auto before = cache.WriteTarget(id);
+    REQUIRE(before);
+    CHECK(before.Value().isWritten);
+    const uint32 clears = bench.rig.CountOps(RecordingDevice::Op::ClearRenderTexture);
+
+    cache.DetachStore(bench.store);
+    REQUIRE(cache.AttachStore(bench.store));
+    auto after = cache.WriteTarget(id);
+    REQUIRE(after);
+    CHECK(!after.Value().isWritten && after.Value().version != before.Value().version);
+    CHECK(bench.InfoOf(id).contentRevision == cache.ContentEpoch() && cache.ContentEpoch() == 2);
+    REQUIRE(bench.rig.RunFrame());
+    CHECK(bench.rig.CountOps(RecordingDevice::Op::ClearRenderTexture) == clears + 1);
+    CHECK(cache.Count() == 1);
+}
+
+// 쓰거나 읽기 전에 모양을 바꾸면 GPU 텍스처를 만들지 않는다. 장치가 못 하는 모양은 바로 안다.
+TEST(WorldIntegration_RuntimeRenderTargetCacheReshapeUnused) {
+    StoreRig bench;
+    REQUIRE(bench.ready);
+    TextureRenderCache& cache = *bench.rig.cache;
+    auto made = bench.store.Create(DescOf(8, 4));
+    REQUIRE(made);
+    REQUIRE(cache.ReshapeRenderTarget(made.Value(), ShapeOf(16, 4)));
+    CHECK(cache.Count() == 0 && bench.store.Find(made.Value())->desc.sizeX == 16);
+    bench.rig.device.MutableCaps().limits.textureSize2D = 64;
+    CHECK(cache.ReshapeRenderTarget(made.Value(), ShapeOf(100, 4)).Error() ==
+          ErrorCode::UnsupportedCapability);
+    CHECK(cache.Count() == 0);
 }
 
 // 저장소에서 모양을 바꾸면 새 텍스처를 옆에 만들고, 읽는 쪽은 PublishNext까지 옛 텍스처를 본다.
@@ -499,6 +549,30 @@ TEST(WorldIntegration_RenderTargetSceneAttach) {
     CHECK(scene.Release(asset).Error() == ErrorCode::NotFound);
 }
 
+// 캐시 하나를 나누어 쓰는 두 World다. 창구는 다른 World가 만든 번호를 받지 않는다.
+TEST(WorldIntegration_RenderTargetSceneTwoWorlds) {
+    TextureRenderCacheRig rig;
+    REQUIRE(rig.ready && rig.Start());
+    RenderTargetScene first(rig.allocator);
+    RenderTargetScene second(rig.allocator);
+    REQUIRE(first.Attach(*rig.cache) && second.Attach(*rig.cache));
+    auto made = second.Create(DescOf(8, 4));
+    REQUIRE(made);
+    const RuntimeRenderTargetId id = made.Value();
+    const uint8 pixel[4] = {};
+    CHECK(first.Reshape(id, ShapeOf(4, 4)).Error() == ErrorCode::NotFound);
+    CHECK(first.FindShape(id).Error() == ErrorCode::NotFound);
+    CHECK(first.WriteTarget(id).Error() == ErrorCode::NotFound);
+    CHECK(first.Upload(id, 0, {0, 0, 1, 1}, 4, pixel).Error() == ErrorCode::NotFound);
+    CHECK(first.Clear(id, LinearColor()).Error() == ErrorCode::NotFound);
+    CHECK(first.FinishWrite(id).Error() == ErrorCode::NotFound);
+    CHECK(first.Read(id).Error() == ErrorCode::NotFound);
+    CHECK(first.AddUser(id).Error() == ErrorCode::NotFound);
+    CHECK(rig.cache->Count() == 0);
+    REQUIRE(second.WriteTarget(id));
+    CHECK(second.FindShape(id).Value() == ShapeOf(8, 4));
+}
+
 // World의 연결을 붙이고 떼면 창구도 따라 붙고 떨어진다.
 TEST(WorldIntegration_RenderTargetSceneFollowsConnection) {
     TextureRenderCacheRig textures;
@@ -634,7 +708,8 @@ TEST(WorldIntegration_RuntimeRenderTargetMaterialFollowsShape) {
                desc.textureExtents[texture].x == resources.Find(id)->textureWidth;
     };
     REQUIRE(info().desc != nullptr);
-    CHECK(isShown() && resources.Find(id)->users == 1);
+    // 칸의 원하는 값, 보이는 값과 사본이 저마다 잡는다.
+    CHECK(isShown() && resources.Find(id)->users > 0);
     REQUIRE(info().renderTargets.Size() == 1);
     CHECK(info().renderTargets[0] == id);
     cache.MarkSent(material.Value());
@@ -662,7 +737,8 @@ TEST(WorldIntegration_RuntimeRenderTargetMaterialFollowsShape) {
     show(16, graphics::PixelFormat::R32Sint);
     publish();
     CHECK(info().desc->parameters[WeightsParameter].texture == 0);
-    CHECK(info().renderTargets.IsEmpty() && resources.Find(id)->users == 0);
+    // 다시 쓸 수 있게 되면 알아채도록 칸이 계속 잡는다.
+    CHECK(info().renderTargets.IsEmpty() && resources.Find(id)->users > 0);
     CHECK(cache.CheckLatest(material.Value()).Error() == ErrorCode::DependencyFailed);
     cache.MarkSent(material.Value());
 
@@ -676,7 +752,7 @@ TEST(WorldIntegration_RuntimeRenderTargetMaterialFollowsShape) {
     REQUIRE(store.Release(material.Value()));
     CHECK(targets.Count() == 0);
     cache.Update();
-    CHECK(resources.Find(id)->users == 1);
+    CHECK(resources.Find(id)->users > 0);
     cache.Release(material.Value());
     CHECK(resources.Find(id)->users == 0);
 }
@@ -699,6 +775,7 @@ TEST(WorldIntegration_RuntimeRenderTargetMaterialScene) {
     FakeResources::Entry& entry = rig.resources.Ensure(id);
     entry.textureState = TextureRenderState::Ready;
     entry.dimension = graphics::TextureDimension::Texture2D;
+    entry.isRenderTarget = true;
     const Name weights = parent.Named("Weights").name;
     const Name missing = parent.Named("NoSuchParameter").name;
     CHECK(materials->SetRenderTarget(material.Value(), weights, RuntimeRenderTargetId{}).Error() ==

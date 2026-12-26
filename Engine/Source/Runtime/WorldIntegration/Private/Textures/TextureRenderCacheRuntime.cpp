@@ -11,8 +11,54 @@ Result<void> TextureRenderCache::AttachStore(RuntimeRenderTargetStore& store) no
         return Result<void>::Failure(ErrorCode::ShuttingDown);
     }
 
-    auto pushed = stores_.TryPushBack(&store);
-    return pushed ? Result<void>::Success() : Result<void>::Failure(pushed.Error());
+    if (StoreOf(store.StoreId()) != nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (auto reserved = stores_.TryEnsureCapacity(stores_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    if (auto restarted = RestartStore(store.StoreId()); !restarted) {
+        return restarted;
+    }
+
+    // 용량을 확보했으므로 실패하지 않는다.
+    (void)stores_.TryPushBack(&store);
+    return Result<void>::Success();
+}
+
+Result<void> TextureRenderCache::RestartStore(uint32 store) noexcept {
+    Result<void> result = Result<void>::Success();
+    entries_.ForEach([&](const RenderTargetRef& texture, Entry& entry) noexcept {
+        if (texture.IsRuntime() && texture.runtime.store == store && result) {
+            result = RestartVersion(entry.current);
+            if (result && entry.next) {
+                result = RestartVersion(*entry.next);
+            }
+
+            entry.contentRevision = ++contentEpoch_;
+        }
+    });
+    return result;
+}
+
+Result<void> TextureRenderCache::RestartVersion(Version& version) noexcept {
+    if (version.info.state == TextureRenderState::Failed) {
+        return Result<void>::Success();
+    }
+
+    const LinearColor& color = version.target.clearColor;
+    render::RenderTargetClear clear;
+    clear.handle = version.info.handle;
+    clear.color = graphics::ClearColor{color.r, color.g, color.b, color.a};
+    if (auto posted = lane_.PostResource(Move(clear), &render::ClearRenderTargetOnLane); !posted) {
+        return posted;
+    }
+
+    version.serial = nextSerial_++;
+    version.written = false;
+    return Result<void>::Success();
 }
 
 void TextureRenderCache::DetachStore(const RuntimeRenderTargetStore& store) noexcept {
@@ -25,10 +71,10 @@ void TextureRenderCache::DetachStore(const RuntimeRenderTargetStore& store) noex
     }
 }
 
-RuntimeRenderTargetStore* TextureRenderCache::StoreOf(RuntimeRenderTargetId id) const noexcept {
-    for (RuntimeRenderTargetStore* store : stores_) {
-        if (store->StoreId() == id.store) {
-            return store;
+RuntimeRenderTargetStore* TextureRenderCache::StoreOf(uint32 store) const noexcept {
+    for (RuntimeRenderTargetStore* attached : stores_) {
+        if (attached->StoreId() == store) {
+            return attached;
         }
     }
 
@@ -37,7 +83,7 @@ RuntimeRenderTargetStore* TextureRenderCache::StoreOf(RuntimeRenderTargetId id) 
 
 const RuntimeRenderTargetStore::Record*
 TextureRenderCache::RecordOf(RuntimeRenderTargetId id) const noexcept {
-    const RuntimeRenderTargetStore* store = StoreOf(id);
+    const RuntimeRenderTargetStore* store = StoreOf(id.store);
     return store != nullptr ? store->Find(id) : nullptr;
 }
 
