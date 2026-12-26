@@ -46,6 +46,8 @@ constexpr uint32 VoxelDirectionalFlag = 2;
 // voxel AO grid.w의 반 해상도 비트와 대표 픽셀 자리(x·y)의 첫 비트(36.7.6절 VC8d)다.
 constexpr uint32 VoxelHalfTraceFlag = 4;
 constexpr uint32 VoxelHalfTraceJitterShift = 3;
+// 장면 velocity를 묶었다는 표지다(셰이더 VoxelSceneVelocityFlag — 비트 3·4는 위 자리다).
+constexpr uint32 VoxelSceneVelocityFlag = 32;
 // voxel AO 단계 표 뒤 시간 필터 행(clipToPrevClip float4 넷 + history 사각형 float4 — 36.4e절
 // VC7b)의 float 수다.
 constexpr usize VoxelTemporalTableFloats = 20;
@@ -906,6 +908,8 @@ Result<void> AddVoxelUpsamplePass(RenderGraph& graph, PipelineCache& cache, Shad
     parameters->voxelHistorySpecular.texture = traced.specular;
     parameters->voxelHistoryDepth.texture = traced.depth;
     parameters->voxelDepthTarget = {};
+    // 확대 pass는 속도를 읽지 않는다. 이 pass가 선언한 GBufferA를 자리에 둔다.
+    parameters->voxelSceneVelocity.texture = parameters->voxelGBufferA.texture;
 
     VoxelAmbientOcclusionRecord record = source;
     record.slotMap = opened.upsampleSlotMap;
@@ -1175,6 +1179,10 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     parameters->voxelHistorySpecular.texture = historySpecular;
     parameters->voxelHistoryDepth.texture = historyDepth;
     parameters->voxelDepthTarget.view = depthWrite.Value();
+    const bool sceneVelocity = temporal && !inputs.velocity.IsNull();
+    // 속도 버퍼가 없으면 이 pass가 이미 선언한 GBufferA를 자리에 둔다.
+    parameters->voxelSceneVelocity.texture =
+        sceneVelocity ? inputs.velocity : parameters->voxelGBufferA.texture;
 
     VoxelAmbientOcclusionRecord record(*inputs.bindings);
     record.slotMap = opened.slotMap;
@@ -1184,7 +1192,8 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     record.constants.grid = {inputs.settings.levels, inputs.settings.pagesPerAxis,
                              inputs.settings.brickPoolResolution,
                              (gbuffer ? VoxelNormalFromGBuffer : VoxelNormalFromDepth) |
-                                 (directional ? VoxelDirectionalFlag : 0u)};
+                                 (directional ? VoxelDirectionalFlag : 0u) |
+                                 (sceneVelocity ? VoxelSceneVelocityFlag : 0u)};
     if (halfTrace) {
         const uint32 jitter = static_cast<uint32>(inputs.traceJitter.x & 1) |
                               (static_cast<uint32>(inputs.traceJitter.y & 1) << 1);
@@ -1223,6 +1232,10 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
         .TextureView(depthWrite.Value(), graphics::ResourceAccess::UavCompute);
     if (historySpecular != historyLighting) {
         accesses.Texture(historySpecular, graphics::ResourceAccess::SrvCompute);
+    }
+
+    if (sceneVelocity) {
+        accesses.Texture(inputs.velocity, graphics::ResourceAccess::SrvCompute);
     }
 
     if (directional) {
@@ -1323,6 +1336,8 @@ AddVoxelAmbientOcclusionPass(RenderGraph& graph, PipelineCache& cache, ShaderSet
         volumeParameters->voxelIrradianceTarget.view = volumeWrite.Value();
         volumeParameters->voxelSpecularTarget.view = unusedSpecularWrite.Value();
         volumeParameters->voxelDepthTarget.view = unusedDepthWrite.Value();
+        // 조명 볼륨은 history를 쓰지 않아 속도도 읽지 않는다. 선언한 GBufferA를 자리에 둔다.
+        volumeParameters->voxelSceneVelocity.texture = parameters->voxelGBufferA.texture;
         VoxelAmbientOcclusionRecord volumeRecord = record;
         volumeRecord.parameters = volumeParameters;
         volumeRecord.constants.viewRect = {0u, 0u, volumeDesc.width, volumeDesc.height};

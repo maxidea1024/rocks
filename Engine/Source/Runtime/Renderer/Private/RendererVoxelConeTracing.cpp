@@ -788,9 +788,9 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
 Result<void> RendererGpu::AddVoxelAmbientOcclusion(
     RenderGraph& graph, PipelineCache& cache, SceneBuffers& buffers, const RenderViewResult& view,
     bool deferred, bool prepass, const SharedConstantBindings& bindings, GraphTexture depth,
-    GraphTexture gbufferA, GraphTexture gbufferB, GraphTexture white, GraphTexture& screen,
-    GraphTexture& irradiance, GraphTexture& specular, GraphTexture& translucencyVolume,
-    Array<RenderHandle>& retired) noexcept {
+    GraphTexture gbufferA, GraphTexture gbufferB, GraphTexture velocity, GraphTexture white,
+    GraphTexture& screen, GraphTexture& irradiance, GraphTexture& specular,
+    GraphTexture& translucencyVolume, Array<RenderHandle>& retired) noexcept {
     if (!RequestsVoxelConeTracing(view, renderer_->GetIndirectLightingCaps())) {
         return Result<void>::Success();
     }
@@ -880,6 +880,7 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
         inputs.historySpecular = historySpecular.Value();
         inputs.historyDepth = historyDepth.Value();
         inputs.clipToPrevClip = view.clipToPrevClip;
+        inputs.velocity = velocity;
         inputs.historyRectMin = state->historyRectMin;
         inputs.historyRectSize = state->historyRectSize;
     }

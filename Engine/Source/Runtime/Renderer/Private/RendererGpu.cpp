@@ -12795,8 +12795,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (!captureFaceView) {
                 if (auto added = AddVoxelAmbientOcclusion(
                         graph, cache, buffers, view, false, prepass, bindings, depth.Value(),
-                        GraphTexture{}, GraphTexture{}, aoWhite, forwardIndirectOcclusion,
-                        viewIrradiance, viewSpecular, viewTranslucencyVolume, retired);
+                        GraphTexture{}, GraphTexture{}, output.velocity, aoWhite,
+                        forwardIndirectOcclusion, viewIrradiance, viewSpecular,
+                        viewTranslucencyVolume, retired);
                     !added) {
                     return added;
                 }
@@ -13022,8 +13023,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (!captureFaceView) {
                 if (auto added = AddVoxelAmbientOcclusion(
                         graph, cache, buffers, view, true, prepass, bindings, depth.Value(),
-                        output.gbufferA, output.gbufferB, aoWhite, screenAo, viewIrradiance,
-                        viewSpecular, viewTranslucencyVolume, retired);
+                        output.gbufferA, output.gbufferB, output.velocity, aoWhite, screenAo,
+                        viewIrradiance, viewSpecular, viewTranslucencyVolume, retired);
                     !added) {
                     return added;
                 }

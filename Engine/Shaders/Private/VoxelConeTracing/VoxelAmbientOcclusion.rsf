@@ -3,7 +3,7 @@
 // 화면 AO = V × lerp(1, 입력 AO, ssaoAmount)를 쓴다(CE SSAOAmount). 하늘(깊이 0 — reversed-Z)은 V = 1이다.
 // 볼륨 모드(options.z = 격자 X — 36.4e절 VC7a)는 반투명 GI 볼륨 셀마다 축 cone 여섯의 irradiance를 irradiance 대상에 쓴다.
 // 시간 필터(options.w — 36.4e절 VC7b)는 고리 방위를 shading.yz만큼 돌리고, clipToPrevClip(단계 표 뒤 float4 넷)으로 옮긴
-// history 픽셀(nearest)의 device Z가 5% 안이면 irradiance·V·반사를 lerp(history, 이번, shading.w)로 섞는다. irradiance
+// history 픽셀(nearest — 스스로 움직인 표면은 장면 velocity로 찾는다, 36.8절)의 device Z가 5% 안이면 irradiance·V·반사를 lerp(history, 이번, shading.w)로 섞는다. irradiance
 // 대상 a는 섞은 V, 깊이 대상은 이번 device Z다(다음 프레임 history).
 // 반 해상도(grid.w 비트 2 — 36.7.6절 VC8d)면 texel마다 2×2 픽셀 가운데 하나(비트 3·4 — 프레임마다 옮긴다)만 추적해 반 크기
 // 대상에 쓰고, VoxelAmbientOcclusionUpsampleCompute가 깊이·법선을 보아 화면 크기로 키우며 화면 AO를 쓴다.
@@ -24,6 +24,7 @@
 #define VOXEL_TRACE_DIRECTIONAL_ON ((VoxelAmbientOcclusionPass.grid.w & 2u) != 0u)
 #include "/Engine/Private/VoxelConeTracing/VoxelConeTrace.rsh"
 #include "/Engine/Private/VoxelConeTracing/VoxelTranslucencyVolume.rsh"
+#include "/Engine/Shared/VelocityLayout.h"
 
 // 법선 출처 표지(VoxelAmbientOcclusionPass.grid.w 비트 0)다.
 static const uint VoxelNormalFromDepth = 1u;
@@ -33,6 +34,8 @@ static const uint VoxelTemporalMatrixRows = 4u;
 // 반 해상도 추적 표지와 대표 픽셀 자리(x·y) 비트다(CPU VoxelHalfTraceFlag·VoxelHalfTraceJitterShift).
 static const uint VoxelHalfTraceFlag = 4u;
 static const uint VoxelHalfTraceJitterShift = 3u;
+// 장면 velocity를 묶었다는 표지다(CPU VoxelSceneVelocityFlag).
+static const uint VoxelSceneVelocityFlag = 32u;
 
 bool VoxelHalfTrace() {
     return (VoxelAmbientOcclusionPass.grid.w & VoxelHalfTraceFlag) != 0u;
@@ -73,7 +76,8 @@ float VoxelTemporalDepthError(int2 texel, float deviceZ) {
 }
 
 // 시간 필터 history 픽셀이다(36.4e절 VC7b): 픽셀 중심 (ndc, device Z)를 clipToPrevClip으로 옮겨 history 사각형(단계 표
-// 다섯째 행 — 최소 x·y, 크기 x·y — 반 해상도면 0과 크기의 반)의 픽셀을 floor로 잡는다. 사각형 밖, w ≤ 0, 저장 device Z ≤ 0, device Z 차가 5% 밖이면
+// 다섯째 행 — 최소 x·y, 크기 x·y — 반 해상도면 0과 크기의 반)의 픽셀을 floor로 잡는다. 스스로 움직인 표면은 장면 velocity가
+// 그 이동을 담으므로 그것을 쓴다(없으면 물체와 함께 가는 카메라에서 다른 자리의 빛을 섞는다 — 36.8절). 사각형 밖, w ≤ 0, 저장 device Z ≤ 0, device Z 차가 5% 밖이면
 // 거짓이다.
 bool VoxelTemporalHistoryTexel(int2 pixel, float deviceZ, out int2 texel) {
     texel = int2(0, 0);
@@ -87,7 +91,15 @@ bool VoxelTemporalHistoryTexel(int2 pixel, float deviceZ, out int2 texel) {
         return false;
     }
 
-    const float3 prev = prevClip.xyz / prevClip.w;
+    float3 prev = prevClip.xyz / prevClip.w;
+    if ((VoxelAmbientOcclusionPass.grid.w & VoxelSceneVelocityFlag) != 0u) {
+        const float4 velocity = voxelSceneVelocity.Load(int3(pixel, 0));
+        if (velocity.x < VelocityNotWrittenMarker) {
+            // xy는 (이전 − 현재) UV, z는 device Z의 비 − 1이다.
+            prev = float3(ndc + velocity.xy * float2(2.0, -2.0), deviceZ * (1.0 + velocity.z));
+        }
+    }
+
     const float2 prevPixel = rect.xy + (prev.xy * float2(0.5, -0.5) + 0.5) * rect.zw;
     const float2 texelFloor = floor(prevPixel);
     if (!(texelFloor.x >= rect.x && texelFloor.y >= rect.y && texelFloor.x < rect.x + rect.z &&

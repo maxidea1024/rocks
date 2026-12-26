@@ -1824,15 +1824,14 @@ private:
     // V × lerp(1, screen, ssaoAmount)). capture face view, 그 view의 voxel 상태가 없음(장치 능력·
     // 셰이더 없음 — 그쪽이 알린다)은 그대로 둔다. Forward+ prepass 끔은 Info 한 번, voxel AO
     // 셰이더 없음은 Error 한 번이다.
-    Result<void> AddVoxelAmbientOcclusion(RenderGraph& graph, PipelineCache& cache,
-                                          SceneBuffers& buffers, const RenderViewResult& view,
-                                          bool deferred, bool prepass,
-                                          const SharedConstantBindings& bindings,
-                                          GraphTexture depth, GraphTexture gbufferA,
-                                          GraphTexture gbufferB, GraphTexture white,
-                                          GraphTexture& screen, GraphTexture& irradiance,
-                                          GraphTexture& specular, GraphTexture& translucencyVolume,
-                                          Array<RenderHandle>& retired) noexcept;
+    Result<void>
+    AddVoxelAmbientOcclusion(RenderGraph& graph, PipelineCache& cache, SceneBuffers& buffers,
+                             const RenderViewResult& view, bool deferred, bool prepass,
+                             const SharedConstantBindings& bindings, GraphTexture depth,
+                             GraphTexture gbufferA, GraphTexture gbufferB, GraphTexture velocity,
+                             GraphTexture white, GraphTexture& screen, GraphTexture& irradiance,
+                             GraphTexture& specular, GraphTexture& translucencyVolume,
+                             Array<RenderHandle>& retired) noexcept;
     // view 상태의 페이지 테이블 모든 brick에 직접광을 주입한다(36.4b절 VC4b — 매 프레임, radiance
     // atlas export·직전 것 retire). brick이 없으면 아무것도 하지 않는다. shadowAtlas는 이번 프레임
     // 장면 그림자 atlas(또는 1×1 대체)다 — voxel 전용 태양 그림자(36.6e절 BW5e)가 읽는다.

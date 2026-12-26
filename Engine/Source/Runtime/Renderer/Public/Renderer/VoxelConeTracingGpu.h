@@ -296,6 +296,8 @@ struct VoxelAmbientOcclusionInputs {
     GraphTexture historyDepth;
     IntVec2 historyRectMin;
     IntVec2 historyRectSize;
+    // 장면 velocity다(36.8절). null이면 카메라 이동만으로 history 자리를 찾는다.
+    GraphTexture velocity;
     // 반 해상도 추적(36.7.6절 VC8d)과 texel이 대표로 추적하는 픽셀의 2×2 안 자리다. 켜면 history도
     // 반 크기다(historyRect*는 화면 크기 그대로 넘긴다).
     bool halfResolution = false;
