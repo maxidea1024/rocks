@@ -71,6 +71,25 @@ Result<bool> StreamingCellsCapture::Update(GameInstanceClient& client, bool isLo
     return advanced;
 }
 
+void StreamingCellsCapture::ReportUnfinished() const noexcept {
+    using namespace StreamingCellsCapture_cpp;
+    const bool isUnloading = step_ == Step::Start || step_ == Step::Unloading;
+    if (waitingCells_ != 0) {
+        Log::Error(LogStreamingCells,
+                   "{Waiting} of {Count} streaming cells were not {State} in time (first cell "
+                   "{Cell})",
+                   waitingCells_, cells_.Size(),
+                   isUnloading ? StringView("unloaded") : StringView("reloaded"),
+                   firstWaitingCell_);
+        return;
+    }
+
+    Log::Error(LogStreamingCells,
+               "The streaming cells changed, but {Reason} was still pending at the last frame",
+               isUnloading ? StringView("the removal of their old levels")
+                           : StringView("the scene they load"));
+}
+
 Result<bool> StreamingCellsCapture::Advance(GameInstance& game, bool isLoading) noexcept {
     using namespace StreamingCellsCapture_cpp;
     World* world = game.CurrentWorld();
@@ -144,7 +163,8 @@ Result<void> StreamingCellsCapture::Begin(GameInstance& game, World& world,
     using namespace StreamingCellsCapture_cpp;
     const auto count = static_cast<uint32>(streaming.Cells().Size());
     for (uint32 index = 0; index < count; ++index) {
-        if (streaming.CellState(index) != StreamingCellState::Activated) {
+        if (!streaming.Cells()[index].spatial ||
+            streaming.CellState(index) != StreamingCellState::Activated) {
             continue;
         }
 
@@ -154,7 +174,8 @@ Result<void> StreamingCellsCapture::Begin(GameInstance& game, World& world,
     }
 
     if (cells_.IsEmpty()) {
-        Log::Error(LogStreamingCells, "None of the {Count} streaming cells is loaded", count);
+        Log::Error(LogStreamingCells,
+                   "None of the {Count} streaming cells is a loaded spatial cell", count);
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
@@ -164,9 +185,9 @@ Result<void> StreamingCellsCapture::Begin(GameInstance& game, World& world,
 }
 
 Result<bool> StreamingCellsCapture::AreCells(const WorldStreamingSubsystem& streaming,
-                                             StreamingCellState state) const noexcept {
+                                             StreamingCellState state) noexcept {
     using namespace StreamingCellsCapture_cpp;
-    bool isAll = true;
+    waitingCells_ = 0;
     for (const Cell& cell : cells_) {
         const StreamingCellState current = streaming.CellState(cell.index);
         if (current == StreamingCellState::Failed) {
@@ -176,10 +197,13 @@ Result<bool> StreamingCellsCapture::AreCells(const WorldStreamingSubsystem& stre
             return Result<bool>::Failure(error);
         }
 
-        isAll = isAll && current == state;
+        if (current != state) {
+            firstWaitingCell_ = waitingCells_ == 0 ? cell.index : firstWaitingCell_;
+            ++waitingCells_;
+        }
     }
 
-    return Result<bool>::Success(isAll);
+    return Result<bool>::Success(waitingCells_ == 0);
 }
 
 bool StreamingCellsCapture::HasOldLevels(const World& world) const noexcept {

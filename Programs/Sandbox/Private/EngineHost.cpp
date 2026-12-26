@@ -417,6 +417,11 @@ public:
         return sceneReadyExitRequested_;
     }
 
+    // 스트리밍 셀을 움직이지 못했는가다(원인은 Error로 남아 있다).
+    bool StreamingCellsFailed() const noexcept {
+        return streamingCellsFailed_;
+    }
+
     uint64 SceneReadyFrame() const noexcept {
         return sceneReadyFrame_;
     }
@@ -852,6 +857,8 @@ private:
 
         if (reached.Value()) {
             options_.captureAtFrame = pumped_ - 1 + options_.captureAfterSceneReady;
+        } else if (pumped_ == options_.sceneReadyDeadline) {
+            streamingCells_.ReportUnfinished();
         }
     }
 
@@ -1954,7 +1961,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
     // 장면 준비 캡처의 결과다(준비되지 않은 원인은 hook이 Error로 남긴다).
     if (sceneReadyCapture && !bridge.SceneReadyExitRequested()) {
-        if (bridge.SceneReadyFrame() != 0) {
+        if (bridge.SceneReadyFrame() != 0 && !bridge.StreamingCellsFailed()) {
             Log::Error(LogSandboxHost,
                        "The scene content was ready at frame {Ready} but the run ended before the "
                        "capture frame",
@@ -2004,6 +2011,8 @@ struct ChildRun {
     bool unsupported = false;
     bool exited = false;
     uint32 code = 0;
+    // stderr가 버퍼보다 길어 뒤가 잘렸다. 뒤에 나오는 줄은 stderrText에 없을 수 있다.
+    bool isTruncated = false;
     StringView stderrText;
 };
 
@@ -2053,6 +2062,7 @@ ChildRun RunChild(Span<const platform::ProcessArgument> arguments, char* errorTe
     child.exited =
         result.status && !result.timedOut && result.exit.kind == platform::ProcessExitKind::Exited;
     child.code = result.exit.code;
+    child.isTruncated = result.errorTruncated;
     child.stderrText = StringView(errorText, result.errorBytes);
     return child;
 }
@@ -3428,9 +3438,9 @@ uint32 CheckStreamedCornellBox() noexcept {
         }
 
         if (!passed) {
-            printf("  [FAIL] engine host: streamed Cornell box %s capture (exit %u)\n%.*s\n",
-                   shot.name, child.code, static_cast<int>(child.stderrText.ByteCount()),
-                   child.stderrText.Data());
+            printf("  [FAIL] engine host: streamed Cornell box %s capture (exit %u%s)\n%.*s\n",
+                   shot.name, child.code, child.isTruncated ? ", log truncated" : "",
+                   static_cast<int>(child.stderrText.ByteCount()), child.stderrText.Data());
             return 1;
         }
 

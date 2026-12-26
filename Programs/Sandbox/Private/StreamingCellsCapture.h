@@ -19,7 +19,7 @@ namespace sandbox {
 //
 // 사용 예(장면이 준비된 뒤 프레임마다):
 //   StreamingCellsCapture cells(allocator, StreamingCellsView::Reloaded);
-//   auto ready = cells.Update(client, screen.IsSceneLoading());
+//   auto ready = cells.Update(client, screen.IsSceneLoading(world));
 //   if (!ready) { engine.RequestExit(); }
 //   else if (ready.Value()) { captureFrame = frame + settleFrames; }
 //
@@ -37,6 +37,9 @@ public:
     // 실패함(그 오류), World 접근 오류, 할당 실패.
     rocks::Result<bool> Update(rocks::GameInstanceClient& client, bool isLoading) noexcept;
 
+    // 상한 프레임까지 끝나지 않았을 때 무엇을 기다리고 있었는지 Error로 남긴다.
+    void ReportUnfinished() const noexcept;
+
 private:
     enum class Step : rocks::uint8 {
         Start,
@@ -46,7 +49,7 @@ private:
         Done
     };
 
-    // 처음에 올라와 있던 셀이다.
+    // 처음에 올라와 있던 공간 셀이다. 층 셀은 소스를 꺼도 내려가지 않아 뺀다.
     struct Cell {
         rocks::uint32 index = 0;
         rocks::ObjectHandle level;
@@ -57,13 +60,16 @@ private:
                               const rocks::WorldStreamingSubsystem& streaming) noexcept;
     // 적어 둔 셀이 모두 state인지다. 실패한 셀이 있으면 그 오류다.
     rocks::Result<bool> AreCells(const rocks::WorldStreamingSubsystem& streaming,
-                                 rocks::StreamingCellState state) const noexcept;
+                                 rocks::StreamingCellState state) noexcept;
     // 처음에 올라와 있던 Level이 World에 남아 있는지다.
     bool HasOldLevels(const rocks::World& world) const noexcept;
 
     StreamingCellsView view_;
     Step step_ = Step::Start;
     rocks::Array<Cell> cells_;
+    // 마지막으로 본 때 아직 바라는 상태가 아니던 셀의 수와 그 첫 셀이다.
+    rocks::uint32 waitingCells_ = 0;
+    rocks::uint32 firstWaitingCell_ = 0;
     // 셀을 내린 채 그린 프레임 수다.
     rocks::uint32 emptyFrames_ = 0;
     // 셀이 모두 올라오고 장면이 기다리는 것도 없는 프레임이 이어진 수다.
