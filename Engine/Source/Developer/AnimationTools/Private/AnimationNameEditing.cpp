@@ -2,6 +2,7 @@
 #include <AnimationTools/CurveInfoImport.h>
 
 #include <AnimationTools/NameReplacePlan.h>
+#include <Base/Compiler.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Move.h>
 #include <Core/Text/NameText.h>

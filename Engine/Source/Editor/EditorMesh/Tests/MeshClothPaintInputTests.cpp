@@ -95,6 +95,14 @@ struct InputBench {
 
         app.SetRoot(root.Value());
         tool = window->window->PaintTool();
+        // Clothing 탭은 선언한 자리가 없어 제품에서는 새 창에 열린다. 창 제어가 없는 여기서는
+        // viewport 묶음에 열려 viewport를 덮으므로 세부 묶음을 자리로 준다.
+        if (!window->window->Docks()->SetClosedPlace(editor::SkeletalMeshEditorClothingTab,
+                                                     editor::SkeletalMeshEditorAssetDetailsTab,
+                                                     ui::DockSide::Center)) {
+            return;
+        }
+
         window->window->SetClothPaintActive(true);
         if (tool == nullptr || window->window->Clothing()->State() == nullptr) {
             return;
