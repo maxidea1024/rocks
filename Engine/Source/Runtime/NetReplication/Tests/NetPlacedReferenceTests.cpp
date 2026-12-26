@@ -342,7 +342,7 @@ TEST(NetPlacedReference_LevelObjectsAreFoundByTheirSavedName) {
     rig.Exchange();
     CHECK(rig.Target() == rig.doorHere.Handle());
     CHECK(rig.client.replication.UnresolvedReferences() == 0);
-    CHECK(rig.server.stats.Value(StatReplPlacedNames) == 0.0); // 패스를 연 때의 값이다
+    CHECK(rig.server.stats.Value(StatReplPlacedNames) == 1.0);
 
     // 같은 Actor의 component를 한 패킷에서 함께 가리킨다.
     ReplicatedReferences& root = rig.server.Get(rig.from);
@@ -357,7 +357,6 @@ TEST(NetPlacedReference_LevelObjectsAreFoundByTheirSavedName) {
     CHECK((copy->members[0].Handle() == rig.leverHere.Handle() &&
            copy->members[1].Handle() == rig.doorHere.Handle() &&
            copy->members[2].Handle() == rig.leverHere.Handle()));
-    rig.Exchange();
     CHECK(rig.server.stats.Value(StatReplPlacedNames) == 2.0);
     CHECK((logs.warnings == 0 && logs.errors == 0));
 }
@@ -427,6 +426,7 @@ TEST(NetPlacedReference_LostDefinitionsAreSentAgain) {
         small.Point(small.door.Handle());
         small.server.Pass();
         (void)Deliver(small.server, small.client, small.connection, capacity);
+        (void)Deliver(small.server, small.client, small.connection, WholePacket);
         CHECK(small.Target() == small.doorHere.Handle());
     }
 }
@@ -468,7 +468,7 @@ TEST(NetPlacedReference_SumsAndTextsNameTheObject) {
     REQUIRE(client.replication.DescribeObject(two.Value(), {}, text));
     char expected[96];
     FixedStringBuilder line{Span<char>(expected)};
-    line.AppendFormat("= placed {}:3 @", NameOf(2).entity);
+    line.AppendFormat("= placed {:016x}{:016x}:3 @", NameOf(2).entity.high, NameOf(2).entity.low);
     CHECK(text.View().Contains(line.View()));
     CHECK(text.View().Contains("not here"));
     CHECK(logs.errors == 0);

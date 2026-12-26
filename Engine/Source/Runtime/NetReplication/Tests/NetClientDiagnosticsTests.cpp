@@ -218,6 +218,78 @@ TEST(NetClientWrites_ContainersAndReferencesAreReported) {
     CHECK(!net.Counted());
 }
 
+// 레벨에 저장된 참조를 World가 채우는 것은 게임의 쓰기가 아니다.
+TEST(NetClientWrites_SavedReferencesAreNotReported) {
+    Guarded net;
+    auto root = net.server.Make<ReplicatedWriter>();
+    const NetObjectId id = net.Add({.root = root.Handle()});
+    net.Send();
+    ReplicatedWriter* copy = net.client.Get<ReplicatedWriter>(id);
+    REQUIRE(copy != nullptr);
+    net.client.host.fillsReferences = true;
+    REQUIRE(copy->SetSpeed(9));
+    CHECK((!net.Counted() && net.logs.warnings == 0));
+    net.client.host.fillsReferences = false;
+    REQUIRE(copy->SetSpeed(10));
+    CHECK((net.Counted() && net.logs.warnings == 1));
+}
+
+// 연결을 채울지는 그 자리를 서버에서 받은 적이 있는지로 정한다(6.58절).
+TEST(NetClientReceived_PathsFindTheirFields) {
+    Guarded net;
+    auto model = net.server.Make<ReplicatedModel>();
+    auto place = net.server.Make<ReplicatedPlace>();
+    auto references = net.server.Make<ReplicatedReferences>();
+    const NetObjectId modelId = net.Add({.root = model.Handle()});
+    const NetObjectId placeId = net.Add({.root = place.Handle()});
+    const NetObjectId referencesId = net.Add({.root = references.Handle()});
+    net.Send();
+    const NetClientReplication& replication = net.client.replication;
+    const auto has = [&](NetObjectId id, StringView text) noexcept {
+        const ObjectHandle object = replication.Find(id);
+        auto type = net.client.registry.AcquireType(net.client.host.access, object);
+        CHECK(type);
+        PropertyPathBuffer path;
+        CHECK(ParsePropertyPath(type.Value(), text, path));
+        return replication.HasReceived(id, object, path.View().steps);
+    };
+
+    // 원소와 struct의 멤버는 그것을 담은 필드의 것이다. 나눈 필드는 멤버마다 필드가 있다.
+    for (const StringView path : {"health", "slots[1]", "lastHit", "lastHit.damage",
+                                  "splitHit.damage", "splitHit.point", "partner"}) {
+        CHECK(has(modelId, path));
+    }
+
+    for (const StringView path : {"target", "spot", "spot.parents", "spot.count"}) {
+        CHECK(has(placeId, path));
+    }
+
+    CHECK((has(referencesId, "members") && has(referencesId, "named")));
+
+    // 복제하지 않는 필드와 멤버, 이 연결이 받지 않는 필드(ammo는 소유자의 것이다)다.
+    CHECK((!has(modelId, "local") && !has(modelId, "ammo")));
+#if ROCKS_WITH_EDITOR_DATA
+    CHECK((!has(modelId, "lastHit.note") && !has(modelId, "splitHit.note")));
+#endif
+
+    // 원소의 단계는 자리나 키를 함께 갖는다. 아직 없는 원소의 자리도 같은 필드다.
+    const ObjectHandle copy = replication.Find(referencesId);
+    auto type = net.client.registry.AcquireType(net.client.host.access, copy);
+    REQUIRE(type);
+    PropertyPathBuffer named;
+    REQUIRE(ParsePropertyPath(type.Value(), "named", named));
+    PathStep step = named.View().steps[0];
+    step.selector = PathSelector::Key;
+    CHECK(replication.HasReceived(referencesId, copy, Span<const PathStep>(&step, 1)));
+
+    // 없는 멤버, 잘못 들어간 경로, 빈 경로, 다른 객체다.
+    const PathStep beyond[] = {named.View().steps[0], PathStep{.fieldId = Guid{1, 2}}};
+    CHECK(!replication.HasReceived(referencesId, copy, Span<const PathStep>(beyond)));
+    CHECK(!replication.HasReceived(referencesId, copy, {}));
+    CHECK(!replication.HasReceived(referencesId, replication.Find(modelId), named.View().steps));
+    CHECK(!replication.HasReceived(NetObjectId{}, copy, named.View().steps));
+}
+
 // 예측하는 필드는 조종하는 쪽이 쓴다.
 TEST(NetClientWrites_PredictedFieldsBelongToTheClient) {
     Guarded net;

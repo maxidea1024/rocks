@@ -1473,6 +1473,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::PlacedSwitch::count",
+      "id": "a7d22fa5174a4616bedcfc4ef946bd5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PlacedSwitch::door",
+      "id": "64febe5345f44cb4bcb7b7ef3b389f62",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PlacedSwitch::doors",
+      "id": "a7e9b539774f48a9aa0a434fb71d109a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PlacedSwitch::memo",
+      "id": "2c6e51cfefa745efaff46acb917579eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PlacedSwitch::wire",
+      "id": "29fe9bd9305b4993a752105abe6f7d63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PlacedWire::note",
+      "id": "d297c0d9635a4373bb7ab822e011d0ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PlacedWire::target",
+      "id": "3d15bc1f7187478981e2b972531caa47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::PrefabCacheActor::cached",
       "id": "0c413c845fd745e9973441ca0336a75a",
       "aliases": [],
@@ -3395,6 +3444,20 @@
       "kind": "type",
       "name": "rocks::world_fixture::PlacedRoot",
       "id": "98e87d01825946a195b6543b2b5c15c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacedSwitch",
+      "id": "97d1c3edfc6c43aaa135b693513b0049",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacedWire",
+      "id": "b7f3a0bf9ee246f9a5650361d90d2dc2",
       "aliases": [],
       "retired": false
     },
