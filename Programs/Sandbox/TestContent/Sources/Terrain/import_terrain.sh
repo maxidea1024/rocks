@@ -30,3 +30,20 @@ run asset-new TerrainLayerInfo /Game/Terrain/LI_Snow layerName=Snow physicalMate
 run asset-import /Game/Terrain/M_TerrainMountain "$src/M_TerrainMountain.rmaterial" --asset-id=02a50e13-ea8b-5ea0-a91e-6726f9502cce
 run asset-import /Game/Terrain/M_TerrainGap "$src/M_TerrainGap.rmaterial" --asset-id=b00ff9f3-9c20-5f6a-9a80-ede6b801230b
 run asset-import /Game/Terrain/M_TerrainWeights "$src/M_TerrainWeights.rmaterial" --asset-id=da057af8-0ce7-568c-abce-3fd282523864
+run asset-import /Game/Terrain/M_TerrainGrassBlade "$src/M_TerrainGrassBlade.rmaterial" --asset-id=a44e871b-316e-5792-ba26-9364dbe9a92a
+run asset-import /Game/Terrain/M_TerrainStone "$src/M_TerrainStone.rmaterial" --asset-id=62a35609-8769-50f4-ba9b-fce25b23bb10
+run asset-import /Game/Terrain/SM_TerrainGrassShort "$src/SM_TerrainGrassShort.glb" --asset-id=b8de6d2c-7070-5cbf-b41d-cab66ca688db
+run asset-set /Game/Terrain/SM_TerrainGrassShort 'materialSlots[0].material=/Game/Terrain/M_TerrainGrassBlade'
+run asset-delete /Game/Terrain/SM_TerrainGrassShort_Material_0
+run asset-import /Game/Terrain/SM_TerrainGrassTall "$src/SM_TerrainGrassTall.glb" --asset-id=492bbe11-1e7d-5a28-a9ea-eb7a26fc5db5
+run asset-set /Game/Terrain/SM_TerrainGrassTall 'materialSlots[0].material=/Game/Terrain/M_TerrainGrassBlade'
+run asset-delete /Game/Terrain/SM_TerrainGrassTall_Material_0
+run asset-new TerrainGrassType /Game/Terrain/GT_Meadow 'varieties[0]={}' 'varieties[0].grassMesh=/Game/Terrain/SM_TerrainGrassShort' 'varieties[0].grassDensity.defaultValue=1000.0' 'varieties[0].startCullDistance.defaultValue=4500.0' 'varieties[0].endCullDistance.defaultValue=6000.0' 'varieties[0].scaleX.min=0.7' 'varieties[0].scaleX.max=1.3' 'varieties[1]={}' 'varieties[1].grassMesh=/Game/Terrain/SM_TerrainGrassTall' 'varieties[1].grassDensity.defaultValue=500.0' 'varieties[1].startCullDistance.defaultValue=4500.0' 'varieties[1].endCullDistance.defaultValue=6000.0' 'varieties[1].scaleX.min=0.6' 'varieties[1].scaleX.max=1.25' --asset-id=e14475c0-0205-5dcf-a745-bd360b8bc202
+run asset-import /Game/Terrain/SM_TerrainStoneA "$src/SM_TerrainStoneA.glb" --asset-id=2019ed07-e263-5c11-a9f2-dfac027a0b2f
+run asset-set /Game/Terrain/SM_TerrainStoneA 'materialSlots[0].material=/Game/Terrain/M_TerrainStone'
+run asset-delete /Game/Terrain/SM_TerrainStoneA_Material_0
+run asset-import /Game/Terrain/SM_TerrainStoneB "$src/SM_TerrainStoneB.glb" --asset-id=4a0ef1c1-46cb-5605-bd31-98ebb336ba92
+run asset-set /Game/Terrain/SM_TerrainStoneB 'materialSlots[0].material=/Game/Terrain/M_TerrainStone'
+run asset-delete /Game/Terrain/SM_TerrainStoneB_Material_0
+run asset-new TerrainGrassType /Game/Terrain/GT_Stones 'varieties[0]={}' 'varieties[0].grassMesh=/Game/Terrain/SM_TerrainStoneA' 'varieties[0].grassDensity.defaultValue=45.0' 'varieties[0].startCullDistance.defaultValue=9000.0' 'varieties[0].endCullDistance.defaultValue=12000.0' 'varieties[0].scaleX.min=0.15' 'varieties[0].scaleX.max=1.1' 'varieties[1]={}' 'varieties[1].grassMesh=/Game/Terrain/SM_TerrainStoneB' 'varieties[1].grassDensity.defaultValue=30.0' 'varieties[1].startCullDistance.defaultValue=9000.0' 'varieties[1].endCullDistance.defaultValue=12000.0' 'varieties[1].scaleX.min=0.15' 'varieties[1].scaleX.max=1.6' --asset-id=1aff77e5-5ec8-5607-8c6a-689676a94cfb
+run asset-import /Game/Terrain/M_TerrainMountainGrass "$src/M_TerrainMountainGrass.rmaterial" --asset-id=1ee2b434-dcf6-5398-9780-9235facf0fdb
