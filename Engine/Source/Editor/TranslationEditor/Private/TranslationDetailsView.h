@@ -101,6 +101,8 @@ public:
     // 오른쪽 정보의 줄 수와 글이다. 이름과 값이 번갈아 나온다(시험).
     usize FactCount() const noexcept;
     StringView FactText(usize index) const noexcept;
+    // 그 줄이 차지하는 높이다(시험).
+    float FactHeight(usize index) const noexcept;
     // 문구가 보이던 화면의 그림이다(없으면 null, 시험).
     const ui::Element* Screen() const noexcept {
         return screen_.Get();

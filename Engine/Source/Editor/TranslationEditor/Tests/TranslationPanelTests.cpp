@@ -233,6 +233,26 @@ TEST(TranslationPanel_ShowsTheTexts) {
     CHECK(close->CellText(TranslationColumn::Translation) == "닫기" && !close->ShowsDraft());
 }
 
+// 칸보다 긴 원문과 파일의 자리는 잘리지 않고 줄을 바꾼다.
+TEST(TranslationPanel_WrapsLongTexts) {
+    PanelScene scene;
+    WriteTexts(
+        scene.files.scratch, "en", "Gamma",
+        "    \"Gamma.Long\": { source: \"The quick brown fox jumps over the lazy dog, and the "
+        "quick brown fox jumps over the lazy dog again, and then the fox sleeps.\" },\n");
+    REQUIRE(scene.Make());
+    REQUIRE(scene.Select("Alpha.Close"));
+    editor::TranslationDetailsView& details = *scene.panel->Details();
+    const float oneLine = details.SourceBox()->Editor().Label().GetDesiredSize().y;
+    REQUIRE(oneLine > 0);
+    REQUIRE(scene.Select("Gamma.Long"));
+    REQUIRE(scene.Frame());
+    CHECK(details.SourceBox()->Editor().Label().GetDesiredSize().y > oneLine);
+    const usize last = details.FactCount() - 1;
+    REQUIRE(details.FactText(last).EndsWith("en/Gamma.json5:6"));
+    CHECK(details.FactHeight(last) > details.FactHeight(0));
+}
+
 // 행을 고르면 원문과 번역, 정보가 보인다. 낡은 번역은 번역했을 때의 원문도 보인다.
 TEST(TranslationPanel_ShowsTheDetails) {
     PanelScene scene;
