@@ -34,6 +34,7 @@ GBufferTargets LayeredRadiaClosure(uint2 pixel, uint wanted, float3 gbufferNorma
     data.shadingModel = ShadingModelUnlit;
     data.perObjectData = 0.0;
     data.customData = float4(0.0, 0.0, 0.0, 0.0);
+    data.staticLighting = false;
     // closure의 길이가 저마다 달라 앞에서부터 읽는다.
     [loop]
     for (uint index = 0u; index < min(layered.header.closureCount, wanted + 1u); ++index) {
