@@ -92,6 +92,27 @@ bool IsIdentityDelta(const EditorViewportGizmoDelta& delta) noexcept {
            delta.scale == Vec3d(1.0, 1.0, 1.0);
 }
 
+// 게임 World에서 움직일 수 없는 것을 뺀다. 편집 World에서는 모두 끌 수 있다.
+void KeepMovableRoots(World& world, Array<ObjectHandle>& roots) noexcept {
+    if (world.Kind() != WorldKind::Game && world.Kind() != WorldKind::Tryout) {
+        return;
+    }
+
+    usize kept = 0;
+    for (usize index = 0; index < roots.Size(); ++index) {
+        const auto movable =
+            world.With<SceneComponent>(roots[index], [](SceneComponent& scene) noexcept {
+                return scene.Mobility() == ComponentMobility::Movable;
+            });
+        if (movable && movable.Value()) {
+            roots[kept++] = roots[index];
+        }
+    }
+
+    // 줄이기는 실패하지 않는다.
+    (void)roots.TryResize(kept);
+}
+
 } // namespace
 
 LevelViewportGizmo::LevelViewportGizmo(Allocator& allocator, EditorWorldSource& source,
@@ -392,6 +413,7 @@ Span<const ObjectHandle> LevelViewportGizmo::Roots() noexcept {
     Result<void> read = selected_.Read(*world, listened_->Selection().Elements());
     if (read) {
         read = selected_.ManipulationRoots(*world, roots_);
+        KeepMovableRoots(*world, roots_);
     }
 
     if (!read) {

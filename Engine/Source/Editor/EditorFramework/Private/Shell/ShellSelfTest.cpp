@@ -3590,10 +3590,6 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
     if (World* world = levels.Session().GetWorld(); world != nullptr) {
         CheckEditorWorldSubsystems(*world, settings, names, expect);
         CheckLightingValidity(windows, *world, expect);
-        // 레벨이 열린 동안 게임 화면을 본다(아래 장면 검사는 끝에 레벨을 닫는다).
-        expect(scenes.SceneConnection() != nullptr &&
-                   RunTryoutViewSelfTest(allocator, windows, primary, tryout, scenes),
-               "the Tryout game view checks pass");
         // 레벨 viewport 패널 검사를 레벨이 열린 채 다시 부른다(42.9절 6 — picking).
         const auto capture = [&allocator, &windows, &primary](StringView fileName) noexcept {
             ShellImage image(allocator);
@@ -3609,6 +3605,12 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
         const auto checkViewport = [&extensions, &checkContext]() noexcept {
             return extensions.RunSelfCheck(ShellViewportPanelId, checkContext);
         };
+        // 레벨이 열린 동안 게임 화면을 본다(아래 장면 검사는 끝에 레벨을 닫는다). 패널 검사는
+        // 조종을 놓은 동안에도 한 번 부른다.
+        expect(scenes.SceneConnection() != nullptr &&
+                   RunTryoutViewSelfTest(allocator, windows, primary, tryout, scenes,
+                                         ViewportPanelCheck::CreateLambda(checkViewport)),
+               "the Tryout game view checks pass");
         // 이 검사는 viewport 패널을 닫았다 연다. 배치는 그대로여야 한다(UiToolkit 33.19절 1).
         Array<uint8> layoutBefore(allocator);
         Array<uint8> layoutAfter(allocator);

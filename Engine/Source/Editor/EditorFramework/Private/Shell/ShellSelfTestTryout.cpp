@@ -901,7 +901,7 @@ bool TryoutPlayerHasPawn(World& world) noexcept {
 // 폰이 생긴다.
 void CheckTryoutSimulate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                          ShellTryout& tryout, ShellSceneRendering& scenes,
-                         const auto& expect) noexcept {
+                         const Delegate<bool()>& checkEjected, const auto& expect) noexcept {
     const SharedPtr<const ui::CommandList> commands = tryout.CommandList();
     expect(commands->IsVisible(PlayWorldSimulateCommand) &&
                commands->IsEnabled(PlayWorldSimulateCommand),
@@ -927,6 +927,7 @@ void CheckTryoutSimulate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
                    CaptureShellWindow(windows, primary, image) &&
                    WriteShellCapture(allocator, image, TryoutSimulateFileName),
                "the window with the simulated level is captured");
+        expect(checkEjected.Execute(), "the ejected level viewport edits the running game");
         expect(PressTryoutKey(app, PlayWorldPossessEjectChord.key, false) &&
                    StepTryoutFrames(windows) && !tryout.IsEjected() && TryoutPlayerHasPawn(*world),
                "possessing for the first time gives the player a pawn");
@@ -1151,7 +1152,8 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
 }
 
 bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
-                           ShellTryout& tryout, ShellSceneRendering& scenes) noexcept {
+                           ShellTryout& tryout, ShellSceneRendering& scenes,
+                           const Delegate<bool()>& checkEjected) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView what) noexcept {
         if (!condition) {
@@ -1213,7 +1215,7 @@ bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::U
            "Stop removes the game view and its render target");
     expect(!tryout.PanelWorld().ShowsTryout(),
            "the editor panels return to the edited level after Stop");
-    CheckTryoutSimulate(allocator, windows, primary, tryout, scenes, expect);
+    CheckTryoutSimulate(allocator, windows, primary, tryout, scenes, checkEjected, expect);
     CheckTryoutNewWindow(allocator, windows, primary, tryout, scenes, expect);
     tryout.SetFixedFrameDelta(0.0);
     return passed;

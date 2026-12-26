@@ -1,6 +1,6 @@
 # Rocks Strata — 54. Tryout World 보기와 조종 놓기(ST10d 상세 설계)
 
-개정 8(2026-12-27 — ST10d2b 리뷰 반영). 개정 7(2026-12-27 — ST10d2b 구현). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
+개정 9(2026-12-27 — ST10d3 구현). 개정 8(2026-12-27 — ST10d2b 리뷰 반영). 개정 7(2026-12-27 — ST10d2b 구현). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
 
 ## 54. Tryout World 보기
 
@@ -41,6 +41,7 @@ Rocks에서 확인한 사실:
 | STD374 | 조종 놓기는 화면과 입력만 바꾼다. 플레이어와 폰은 그대로다 | UE와 같다. 다시 잡으면 보던 게임이 이어진다 |
 | STD375 | 놓은 화면은 레벨 viewport의 편집 화면이다. 카메라(보기 종류, 시야각, 확대 포함)만 Tryout용으로 따로 두고 끝나면 편집 카메라로 돌아간다. 보기 모드·Show·격자·노출은 화면의 것이라 놓은 동안 바꾼 대로 남는다 | 보기 모드·Show·기즈모·격자를 다시 만들지 않는다. UE도 이 값들은 되돌리지 않는다. Tryout이 편집 카메라를 옮기지 않는 규칙(53장 STD379)을 지킨다 |
 | STD376 | 바뀐 것 가져오기는 값을 Entity Guid로 짝지은 편집 Actor에 undo 하나로 쓴다. 읽기 전용이거나 편집 화면에 나오지 않는 필드는 옮기지 않는다 | UE와 같다. 핸들은 두 Registry 사이에서 뜻이 없다 |
+| STD382 | 스크립트가 중단점에 멈춰 있는 동안 고르기를 열지 않는다. 눌리는 것은 Resume과 Stop뿐이다 | 그때 UI는 게임 프레임 가운데에서 그린다. 명령과 편집을 받지 않는 것이 멈춘 창의 규칙이다(SparksDebugger 7절 DB-D18). 멈춘 객체의 값은 붙은 디버거가 보인다. 셸 안에 디버거 화면을 만들 때 다시 본다 |
 
 ### 54.3 구조
 
@@ -92,6 +93,7 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 6. 다시 잡거나 끝내면 카메라와 Realtime이 놓기 전 값으로 돌아온다. 놓은 채 끝나도 같다. 끌던 기즈모는 지금 값으로 끝나고, 누르고 있던 키와 단추는 놓인 것으로 친다. 놓은 동안 켜진 Realtime은 저장하지 않고, 그동안 Realtime 단추는 꺼진다.
 7. 놓은 동안에도 레벨 섬네일은 편집 카메라로 찍는다.
 8. 놓은 동안에는 `Play`(Alt+P)와 `Selected Viewport`도 다시 잡는다(UE와 같다). `New Editor Window`는 세션을 끝낸다.
+9. 놓은 화면에서는 편집 화면과 같이 Actor를 고르고 기즈모로 옮긴다. 기록은 게임 World의 것이다. 끌 수 있는 것은 Mobility가 Movable인 것뿐이다(UE `CanMoveElement`). 다른 것은 골라도 기즈모가 없다. 게임이 고른 Actor에 컴포넌트를 더하거나 부모를 바꾸면 외곽선과 기즈모가 다음 프레임에 따라간다.
 
 ### 54.6 Simulate
 
@@ -118,7 +120,7 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 | ST10d1b | `TryoutWorldSource`, `EditorWorldView`, Outliner와 Inspector의 전환 | EditorTests: 시작·끝·맵 이동에서 문서 수명, 죽은 Actor가 선택에서 빠짐, 구조 명령이 꺼짐, 편집 선택이 남음. self-test: 도는 동안 Outliner를 갈무리 |
 | ST10d2a | 조종 놓기와 잡기 | EditorTests: 화면과 입력이 바뀜, 카메라 자리, 끝난 뒤의 편집 카메라, 켜짐 조건. self-test: 놓은 화면을 갈무리 |
 | ST10d2b | Simulate | EngineTests: 폰 없는 시작, PlayerStart가 있을 때와 없을 때의 폰. EditorTests: 놓은 화면으로 시작, 한 번만 들임, 보던 자리. self-test: 시작과 잡기, 도는 도중의 Alt+S |
-| ST10d3 | 놓은 화면의 고르기와 기즈모, 중단점에 멈춘 동안의 고르기 | EditorTests: 고른 Tryout Actor를 옮김, undo, 게임 프레임 안에서 고름. self-test: 실제 클릭 |
+| ST10d3 | 놓은 화면의 고르기와 기즈모 | EditorTests: 클릭 결과로 고름, 옮김과 undo, Movable이 아닌 것, 게임이 부모를 바꿈. self-test: 도는 큐브를 실제 포인터로 고르고 끎 |
 | ST10d4 | 바뀐 것 가져오기 | EditorTests: 값·변환·참조, 짝 없음, 읽기 전용, undo 하나, 알림 글 |
 | ST10d5 | 여러 세션(35.9절) | PI03·PI04. NetMode는 네트워킹 세션의 게임 서버 단계 뒤 |
 
@@ -132,7 +134,8 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 - UE는 Ctrl을 누른 채 Play하면 구경만 하는 플레이어로 시작한다. 넣지 않는다. Simulate와 하는 일이 겹친다.
 - 다시 잡아도 Tryout World의 undo 기록은 남는다. UE는 비운다. 기록이 World와 함께 사라지므로(STD372) 비울 까닭이 없다.
 - 놓은 동안 듣는 자리는 플레이어 카메라 그대로다. UE는 편집 카메라로 옮긴다. AudioSystem의 듣는 자리(AU12)가 끝나면 맞춘다.
-- 스크립트가 중단점에 멈춰 있는 동안에는 Outliner에서 다른 Actor를 고를 수 없다(명령이 Busy로 거부된다). 게임 프레임 가운데라 선택 기록을 열 수 없다. ST10d3에서 고르기를 다룰 때 함께 연다. 첫 `BeginPlay`에서 멈추면 패널은 아직 편집 World를 보인다.
+- 스크립트가 중단점에 멈춰 있는 동안에는 Actor를 고를 수 없다(STD382). UE는 이때도 Outliner와 Details를 누를 수 있다. 첫 `BeginPlay`에서 멈추면 패널은 아직 편집 World를 보인다.
+- 기즈모를 끄는 동안 게임도 그 Actor를 움직이면, 마우스가 움직일 때마다 끌기 시작 자리를 기준으로 다시 놓는다. UE는 지금 자리에 움직인 만큼을 더한다. 떨어지거나 움직이는 것을 손에 쥔 듯이 다룰 수 있게 이쪽을 골랐다.
 - Keep Simulation Changes의 애니메이션 저장은 스켈레탈 메시 녹화가 생긴 뒤에 한다.
 
 ### 54.10 개정 이력
@@ -147,3 +150,4 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 | 6 | 2026-12-27 | ST10d2a 리뷰 반영: 놓은 화면에서 끌던 기즈모와 누른 키를 잡기 전에 끝냄, 게임 World가 없는 동안 편집 World를 보이지 않음(`TryoutOnly`), 디버그 글자를 문 안에서 만듦 |
 | 7 | 2026-12-27 | ST10d2b 구현: Simulate(Alt+S), 툴바와 메뉴 자리, 처음 잡을 때 폰을 줌(EngineRuntime 19.9절). 자동 조종 폰은 뒤로 미룸 |
 | 8 | 2026-12-27 | ST10d2b 리뷰 반영: 놓은 동안의 `Play`는 다시 잡음(54.5절 8), 플레이어를 들이는 동안 게임이 연 맵은 다음 프레임으로 미룸(`GameInstance::JoinSpectator`), 구경은 맵을 여는 동안 들어온 플레이어만 |
+| 9 | 2026-12-27 | ST10d3 구현: 놓은 화면의 고르기와 기즈모(54.5절 9), Movable이 아닌 것은 끌 수 없음, 멈춘 동안의 고르기는 열지 않음(STD382) |

@@ -74,6 +74,11 @@ public:
     // 보던 World를 곧 놓는다. 선택 구독을 놓고 진행 중 끌기를 잊는다(기록은 World를 놓는 쪽이
     // 취소한다 — EditorWorldSourceListener::OnWorldReleasing).
     void Release() noexcept;
+    // 도는 게임이 부모나 컴포넌트를 바꿨다. 끌 수 있는 것을 다음에 다시 읽는다(문서 revision은
+    // 그대로다 — EditorWorldSourceListener::OnWorldAdvanced).
+    void OnStructureChanged() noexcept {
+        rootsRead_ = false;
+    }
 
     EditorViewportGizmoMode Mode() const noexcept {
         return mode_;
@@ -123,6 +128,7 @@ private:
     // 지금 선택의 gizmo 틀이다(끌 수 있는 것이 없으면 없다).
     Optional<EditorViewportGizmoFrame> Frame() noexcept;
     // 지금 선택의 끌 수 있는 컴포넌트다(고른 순서 — 선택이나 문서가 바뀌었을 때만 다시 읽는다).
+    // 게임 World에서는 Movable인 것만이다(UE CanMoveElement의 ETypedElementWorldType::Game).
     Span<const ObjectHandle> Roots() noexcept;
     // 끌기 대상의 시작 상태를 모은다(없으면 거짓 — 할당 실패는 Warning 뒤 거짓).
     bool CollectTargets() noexcept;

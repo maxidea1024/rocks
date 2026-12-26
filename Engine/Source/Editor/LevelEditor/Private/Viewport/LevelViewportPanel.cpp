@@ -1058,6 +1058,15 @@ void LevelViewportPanel::OnFrameRequested(EditorWorldSource&,
     FrameObjects(objects);
 }
 
+void LevelViewportPanel::OnWorldAdvanced(EditorWorldSource&, bool structureChanged) noexcept {
+    // 게임이 바꾼 것은 문서 revision을 올리지 않는다. 고른 Actor에 컴포넌트가 생겼거나 부모가
+    // 바뀌었을 수 있다.
+    if (structureChanged) {
+        gizmo_->OnStructureChanged();
+        outline_.Sync();
+    }
+}
+
 bool LevelViewportPanel::CanDeleteSelection() const noexcept {
     return worldSource_->IsOpen() &&
            (args_.tryout == nullptr || !args_.tryout->IsTryoutInProgress()) &&
