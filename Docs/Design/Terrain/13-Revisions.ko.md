@@ -452,3 +452,8 @@
   - `ValidateTerrainPolyteSources`(해시와 메시가 같은 검사를 쓴다, 한 묶음에 들지 않는 칸은 거부), `TerrainPolyteSource::HoleWeights`, `TerrainPolyteGroups::OriginQuads`.
   - UV를 float로 두는 LOD의 빌드는 `UvOutOfRange` 경고를 내지 않는다(메시 스펙 개정 46).
   - 시험은 문법만 확인했다(빌드는 다음 묶음).
+- 개정 268(2026-12-26): TN15f2b·TN15f2c — Polyte 메시의 생성기와 쿠킹(16.2·16.3·16.8절, 미빌드).
+  - 에셋 시스템에 참조만 하는 열기와 프로필마다의 선언을 더했다(AssetSystem 24장 개정 7).
+  - 생성기 `TerrainPolyteGenerator`(TerrainTools)는 저장된 레벨의 편집 데이터 행만 읽는다(`TerrainPolyteRows`). 읽지 못하는 까닭마다 오류와 Error 로그를 정했다.
+  - `RegisterTerrainLevelTags`가 `TerrainProxy`의 묶음도 태그로 낸다. 제품 쿠킹 처리기에 생성기와 거르개를 등록했다.
+  - 시험: `TerrainPolyteGeneratorTests`(만들기, 다른 내용, 끝나지 않은 데이터), `TerrainLevelPolyteCookTests`(게임에 올리기, 바뀐 묶음만, 낡은 묶음, 서버와 Polyte를 끈 대상, 셀, 복제, 구워 넣은 레벨).

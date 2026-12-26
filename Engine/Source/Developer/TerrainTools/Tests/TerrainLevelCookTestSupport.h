@@ -299,6 +299,7 @@ struct LevelCookProject {
     // name profile로 쿠킹한다. server면 그래픽 backend가 없다.
     Result<void> Cook(StringView name, bool server) noexcept {
         TargetProfile profile(env.allocator);
+        profile.polyte = polyte;
         if (auto assigned = profile.id.TryAssign(name); !assigned) {
             return assigned;
         }
@@ -340,7 +341,7 @@ struct LevelCookProject {
         }
 
         if (generator != nullptr) {
-            if (auto added = processors.AddDerivedGenerator(*generator); !added) {
+            if (auto added = processors.AddDerivedGenerator(*generator, generatorFilter); !added) {
                 return added;
             }
         }
@@ -424,6 +425,9 @@ struct LevelCookProject {
     Array<uint16> heights;
     // 있으면 쿠킹이 이것으로 파생 에셋을 만든다(이 객체보다 오래 산다).
     const DerivedAssetGenerator* generator = nullptr;
+    CookProcessorTable::DerivedCookFilter generatorFilter = nullptr;
+    // 쿠킹하는 profile이 Polyte를 켰는지다.
+    bool polyte = false;
     // 있으면 쿠킹이 이것의 처리기도 쓴다(이 객체보다 오래 산다).
     LevelCookExtension* extension = nullptr;
     bool ready = false;

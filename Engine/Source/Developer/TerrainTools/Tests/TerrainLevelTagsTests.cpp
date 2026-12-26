@@ -1,6 +1,7 @@
-// 지형 조합 머티리얼의 레벨 태그 시험이다(Docs/Design/Terrain 14.7.1절): component마다 쓰는 조합이
-// 레벨 패키지의 파생 에셋 태그와 원본의 Hard 의존이 되고, 쓰지 않는 머티리얼과 빈 칸은 내지 않으며,
-// 같은 조합은 하나다. 다시 열어 저장하거나 배치를 되돌려도 같은 태그다.
+// 지형 조합 머티리얼과 Polyte 메시의 레벨 태그 시험이다(Docs/Design/Terrain 14.7.1·16.2절):
+// component마다 쓰는 조합이 레벨 패키지의 파생 에셋 태그와 원본의 Hard 의존이 되고, 쓰지 않는
+// 머티리얼과 빈 칸은 내지 않으며, 같은 조합은 하나다. 다시 열어 저장하거나 배치를 되돌려도 같은
+// 태그다.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -22,6 +23,8 @@
 #include <Object/ObjectRegistry.h>
 #include <Terrain/Actors/TerrainRegion.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Polyte/TerrainPolyteGroup.h>
+#include <Terrain/Polyte/TerrainPolyteRecipe.h>
 #include <Terrain/Render/TerrainMaterialCombinationText.h>
 #include <Terrain/Render/TerrainPerLodMaterial.generated.h>
 #include <Terrain/TerrainEngineAssetIds.h>
@@ -358,6 +361,65 @@ TEST(TerrainLevelTags_ReadsWithoutAWorld) {
         REQUIRE(CollectLevelNodeTags(env.allocator, hooks, registry, access, nodes, sink));
         REQUIRE(sink.Tags().Size() == 1);
         CHECK(sink.Tags()[0].asset.asset == FixedId(BaseId));
+    }
+
+    CHECK(registry.Shutdown(access));
+}
+
+// Polyte를 켠 proxy는 저장된 묶음마다 메시 하나를 낸다. 끄면 목록이 남아 있어도 내지 않는다.
+// 레벨을 적지 않은 묶음은 저장을 막는다.
+TEST(TerrainLevelTags_PolyteGroups) {
+    AssetEnv env;
+    REQUIRE(env.Ready() && RegisterWorldTypes(env.modules) && RegisterTerrainTypes(env.modules));
+    AssetTypeHookTable hooks(env.allocator, env.types);
+    Array<AssetTypeHookRegistration> tokens(env.allocator);
+    REQUIRE(RegisterTerrainLevelTags(hooks, tokens));
+    RegistryOptions options;
+    options.names = &env.names;
+    ObjectRegistry registry(env.allocator, env.types, ContextId{LevelTagsContextHigh, 2}, options);
+    const ObjectAccessContext access = registry.OwnerAccess();
+    ObjectAccessScope scope(access);
+    {
+        auto region = registry.NewObject<TerrainRegion>(access, GeneratedType<TerrainRegion>::Id(),
+                                                        ObjectHandle{}, "Region");
+        REQUIRE(region);
+        TerrainRegion* proxy = Pointer<TerrainRegion>(registry, region.Value().Handle());
+        REQUIRE(proxy != nullptr);
+        proxy->terrainGuid = OpsTerrainGuid();
+        for (int32 index = 0; index < 2; ++index) {
+            TerrainPolyteGroup group(proxy->polyteGroups.GetAllocator());
+            group.firstCell = IntVec2(index * 8, -8);
+            REQUIRE(group.level.TryAssign(FixedId(LevelTagsMainId), StringView()));
+            REQUIRE(proxy->polyteGroups.TryPushBack(Move(group)));
+        }
+
+        const ObjectHandle nodes[] = {region.Value().Handle()};
+        const auto collect = [&](LevelNodeTagSink& sink) noexcept {
+            return CollectLevelNodeTags(env.allocator, hooks, registry, access, nodes, sink);
+        };
+        LevelNodeTagSink off(env.allocator);
+        REQUIRE(collect(off));
+        CHECK(off.Tags().IsEmpty());
+
+        proxy->enablePolyte = true;
+        LevelNodeTagSink on(env.allocator);
+        REQUIRE(collect(on));
+        REQUIRE(on.Tags().Size() == 2);
+        for (const TerrainPolyteGroup& group : proxy->polyteGroups) {
+            String value(env.allocator);
+            REQUIRE(TerrainPolyteRecipe::Of(OpsTerrainGuid(), group).Encode(env.allocator, value));
+            usize found = 0;
+            for (const LevelNodeTag& tag : on.Tags()) {
+                CHECK(tag.asset.asset == FixedId(LevelTagsMainId));
+                found += tag.value.View() == value.View() ? 1 : 0;
+            }
+
+            CHECK(found == 1);
+        }
+
+        REQUIRE(proxy->polyteGroups[1].level.TryAssign(AssetId{}, StringView()));
+        LevelNodeTagSink unnamed(env.allocator);
+        CHECK(collect(unnamed).Error() == ErrorCode::InvalidArgument);
     }
 
     CHECK(registry.Shutdown(access));

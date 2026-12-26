@@ -27,6 +27,7 @@
 #include <TerrainTools/Cook/TerrainCollisionDataCooker.h>
 #include <TerrainTools/Cook/TerrainComponentDataCooker.h>
 #include <TerrainTools/Cook/TerrainGrassTypeCook.h>
+#include <TerrainTools/Polyte/TerrainPolyteGenerator.h>
 #include <TextureTools/TextureCook.h>
 #include <UiAssetTools/RichTextStyleSheetCook.h>
 #include <UiAssetTools/WidgetAssetCook.h>
@@ -104,6 +105,9 @@ struct ProductCookProcessors {
     TerrainMaterialCombination terrainCombination;
     // 칠 layer 썸네일의 머티리얼을 만드는 파생 에셋 생성기다(Docs/Design/Terrain 14.5.2절).
     TerrainLayerPreview terrainLayerPreview;
+    // 지형의 Polyte 메시를 만드는 파생 에셋 생성기다(Docs/Design/Terrain 16.2절). Polyte를 켠
+    // 대상에서만 쿠킹한다.
+    TerrainPolyteGenerator terrainPolyte;
     // 레벨 처리기가 지형 component와 지형 충돌 행을 쿠킹할 때 부른다(Docs/Design/Terrain 9.7.5절).
     // 충돌 형상은 정적 메시와 같은 프로젝트 물리 설정으로 만든다.
     TerrainComponentDataCooker terrainComponents;

@@ -203,7 +203,12 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
-    return table.AddDerivedGenerator(processors.terrainLayerPreview);
+    if (auto registered = table.AddDerivedGenerator(processors.terrainLayerPreview); !registered) {
+        return registered;
+    }
+
+    return table.AddDerivedGenerator(processors.terrainPolyte,
+                                     &TerrainPolyteGenerator::IsCookedFor);
 }
 
 } // namespace rocks

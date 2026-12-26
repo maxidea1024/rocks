@@ -1,10 +1,12 @@
-// 지형 조합 머티리얼의 레벨 태그 hook이다(Docs/Design/Terrain 14.7.1절).
+// 지형 조합 머티리얼과 Polyte 메시의 레벨 태그 hook이다(Docs/Design/Terrain 14.7.1·16.2절).
 #include <Core/Memory/Allocator.h>
 #include <Core/Move.h>
+#include <Core/Text/String.h>
 #include <LevelAssetsEditor/LevelNodeTags.h>
 #include <Object/ObjectRegistry.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Polyte/TerrainPolyteRecipe.h>
 #include <Terrain/Render/TerrainCombinations.h>
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainTools/World/TerrainLevelTags.h>
@@ -70,19 +72,53 @@ Result<void> LevelTagsOfComponent(ObjectRegistry& registry, const ObjectAccessCo
     return Result<void>::Success();
 }
 
+// 묶음은 저장 전 처리가 채운다. 속성을 끄면 목록이 남아 있어도 쓰지 않는다.
+Result<void> LevelTagsOfProxy(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              ObjectHandle node, LevelNodeTagSink& sink) noexcept {
+    auto borrow = registry.Resolve<TerrainProxy>(access, node);
+    auto proxy = borrow ? borrow.Value().Get() : Result<TerrainProxy*>::Failure(borrow.Error());
+    if (!proxy) {
+        return Result<void>::Failure(proxy.Error());
+    }
+
+    if (!proxy.Value()->enablePolyte) {
+        return Result<void>::Success();
+    }
+
+    String value(TerrainAllocator());
+    for (const TerrainPolyteGroup& group : proxy.Value()->polyteGroups) {
+        const auto recipe = TerrainPolyteRecipe::Of(proxy.Value()->terrainGuid, group);
+        if (auto written = recipe.Encode(TerrainAllocator(), value); !written) {
+            return written;
+        }
+
+        if (auto added =
+                sink.AddDerivedAsset({TerrainPolyteGeneratorName, group.level.asset, value.View()});
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 constexpr LevelNodeTagsHook LevelTagsComponentHook{&LevelTagsOfComponent};
+constexpr LevelNodeTagsHook LevelTagsProxyHook{&LevelTagsOfProxy};
 
 } // namespace
 
 Result<void> RegisterTerrainLevelTags(AssetTypeHookTable& table,
                                       Array<AssetTypeHookRegistration>& tokens) noexcept {
-    auto registered =
-        RegisterLevelNodeTags(table, GeneratedType<TerrainComponent>::Id(), LevelTagsComponentHook);
-    if (!registered) {
-        return Result<void>::Failure(registered.Error());
+    const auto add = [&](TypeId type, const LevelNodeTagsHook& hook) noexcept {
+        auto registered = RegisterLevelNodeTags(table, type, hook);
+        return registered ? tokens.TryPushBack(Move(registered.Value()))
+                          : Result<void>::Failure(registered.Error());
+    };
+    if (auto added = add(GeneratedType<TerrainComponent>::Id(), LevelTagsComponentHook); !added) {
+        return added;
     }
 
-    return tokens.TryPushBack(Move(registered.Value()));
+    return add(GeneratedType<TerrainProxy>::Id(), LevelTagsProxyHook);
 }
 
 } // namespace rocks
