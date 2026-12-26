@@ -43,6 +43,8 @@ struct LevelOptions {
     uint64 hash = 0x1234;
     // 거짓이면 시험이 Publish한다.
     bool publish = true;
+    // 저장된 그대로라고 할 구성원의 bit다.
+    uint32 untouched = 0;
 };
 
 class LevelRig {

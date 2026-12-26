@@ -63,6 +63,11 @@ constinit CVar<int32> MaxTokensVar =
         .Range(0, 65'535)
         .Clamp()
         .ConsoleReadOnly();
+constinit CVar<bool> SkipUntouchedVar =
+    cvar::Var("net.repl.skip_untouched", Defaults.skipUntouched)
+        .Help("Do not send actors placed in a level while they are as they were saved. Turn it off "
+              "to find out whether a client loaded other values than the server. Applies to "
+              "worlds opened afterwards.");
 constinit CVar<int32> MaxNewNamesVar =
     cvar::Var("net.repl.max_new_names", static_cast<int32>(Defaults.maxNewNames))
         .Help("Names a client takes from a server that this process did not know. A server that "
@@ -162,6 +167,7 @@ NetReplicationSettings NetReplicationSetting() noexcept {
     settings.maxObjects = static_cast<uint32>(MaxObjectsVar.Get());
     settings.maxGroups = static_cast<uint32>(MaxGroupsVar.Get());
     settings.maxTokens = static_cast<uint32>(MaxTokensVar.Get());
+    settings.skipUntouched = SkipUntouchedVar.Get();
     settings.maxNewNames = static_cast<uint32>(MaxNewNamesVar.Get());
     return settings;
 }

@@ -27,6 +27,7 @@ extern ROCKS_NETREPLICATION_API constinit NetStat StatReplTokensFull;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplResyncRequests;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplLevelBlocks;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplLevelBlockPending;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplUntouchedObjects;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplLevelReports;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplLevelLateBinds;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplLevelReloads;

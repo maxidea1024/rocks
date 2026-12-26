@@ -132,6 +132,7 @@ Result<void> NetServerHost::TryOpenReplication(World& world) noexcept {
     desc.maxObjects = settings.maxObjects;
     desc.maxGroups = settings.maxGroups;
     desc.maxTokens = settings.maxTokens;
+    desc.skipUntouched = settings.skipUntouched;
     // 접속하는 쪽에 알린 것이다. 그사이 바뀐 설정을 읽으면 레코드를 읽지 못한다.
     desc.recordGuards = recordGuards_;
     desc.checksumInterval = checksumInterval_;

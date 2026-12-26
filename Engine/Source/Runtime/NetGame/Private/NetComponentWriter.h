@@ -86,14 +86,6 @@ public:
     }
 
 private:
-    // component 하나에서 부모 쪽으로 가는 한 걸음이다.
-    struct Link {
-        ObjectHandle parent{};
-        // 부모의 socket 기준이다.
-        Transform attached;
-        uint8 absolute = 0;
-    };
-
     struct Target {
         ObjectHandle actor{};
         NetObjectId object{};
@@ -105,10 +97,12 @@ private:
     // 앞이라 다시 할 때가 없다. 할 수 있는 것은 모두 쓴다.
     Result<void> Write(const Target& target, bool teleported, bool settled,
                        bool last = false) noexcept;
-    // next의 모드와 자리를 채우고 component가 바뀐 것을 어디까지 적을지 정한다.
-    Result<void> ReadPlace(const Target& target, bool follows, bool settled,
+    // next의 모드와 자리를 채우고 component가 바뀐 것을 어디까지 적을지 정한다. own은 component의
+    // 지금 값이다.
+    Result<void> ReadPlace(const Target& target, const NetComponentValues& own, bool settled,
                            NetPlacement& next) noexcept;
-    Result<Link> ReadLink(ObjectHandle component) const noexcept;
+    // 자리를 복제하지 않도록 저장된 component인지다.
+    bool IsKeptInPlace(const Target& target) const noexcept;
     // link가 붙은 socket의 자리다. space가 Component면 parent 기준이다.
     Transform SocketOf(ObjectHandle link, ObjectHandle parent, TransformSpace space) const noexcept;
     // link가 붙은 socket의 이름을 정한다. 보낼 수 없으면 거짓이고 한 번 알린다. 오류: OutOfMemory.

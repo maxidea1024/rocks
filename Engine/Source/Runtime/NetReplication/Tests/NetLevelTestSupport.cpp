@@ -85,6 +85,9 @@ ServerLevel* LevelRig::TryOpen(uint64 key, const LevelOptions& options) noexcept
         }
 
         CHECK(registered);
+        if ((options.untouched >> member & 1u) != 0) {
+            server.replication.SetFirstTouch(registered.Value(), NetTouch::None);
+        }
     }
 
     if (options.publish) {

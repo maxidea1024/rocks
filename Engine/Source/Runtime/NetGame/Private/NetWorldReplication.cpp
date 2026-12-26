@@ -25,7 +25,8 @@ NetWorldReplication::NetWorldReplication(World& world, NetStatBlock* stats) noex
       owners_(world, replication_, &placements_), players_(NetAllocator()),
       baseParts_(NetAllocator()), components_(NetAllocator()), refused_(NetAllocator()),
       toldPrefabs_(NetAllocator()), toldTypes_(NetAllocator()), toldParts_(NetAllocator()),
-      levels_(NetAllocator()), gone_(NetAllocator()) {
+      levels_(NetAllocator()), gone_(NetAllocator()), kept_(NetAllocator()),
+      fresh_(NetAllocator()) {
 }
 
 NetWorldReplication::~NetWorldReplication() noexcept {
@@ -78,6 +79,7 @@ Result<void> NetWorldReplication::TryOpen(const NetServerReplicationDesc& option
     }
 
     listening_ = true;
+    skipsUntouched_ = options.skipUntouched;
     world_.SetKeepsPlacedNetActors(true);
     return Result<void>::Success();
 }
@@ -167,6 +169,7 @@ void NetWorldReplication::Prepare() noexcept {
 void NetWorldReplication::Capture(uint32 serverTick) noexcept {
     placements_.Update();
     componentStates_.Update();
+    JudgePlaced();
     auto captured = replication_.BeginPass(serverTick, Context());
     // 이어지는 실패는 처음 한 번만 남긴다.
     if (!captured && !captureFailed_) {
@@ -243,7 +246,9 @@ void NetWorldReplication::OnActor(void* context, World&, const ActorNotice& noti
         self.SyncActor(notice.actor);
         break;
     case ActorNoticeKind::Started:
+        break;
     case ActorNoticeKind::Placed:
+        self.KeepPlaced(notice.actor);
         break;
     case ActorNoticeKind::Ending:
         self.OnEnding(notice.actor);

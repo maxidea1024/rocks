@@ -35,6 +35,9 @@ struct NetStatePart {
     NetReferenceCodec* references = nullptr;
 };
 
+// 레벨에 놓인 그대로라 값이 가지 않은 객체의, 부분 대신 적는 줄이다.
+inline constexpr StringView StateAsPlaced = "  as placed\n";
+
 void AppendStateObject(StringBuilderBase& out, NetObjectId id, StringView schema, bool owned,
                        bool controlling) noexcept;
 void AppendStatePart(StringBuilderBase& out, const NetStatePart& part) noexcept;

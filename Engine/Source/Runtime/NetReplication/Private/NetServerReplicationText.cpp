@@ -77,8 +77,8 @@ bool NetServerReplication::HasConfirmed(const Connection& connection, uint32 ind
     const Slot& slot = slots_[index];
     return record != nullptr && slot.state == SlotState::Live &&
            record->state == NetRecordState::Present && !record->paused && !record->held &&
-           record->inFlight == 0 && !record->messageInFlight && !record->blocked &&
-           record->acked >= slot.revision && record->acked >= slot.structure && !slot.touched;
+           record->inFlight == 0 && !record->messageInFlight && !record->blocked && !slot.touched &&
+           (slot.untouched || (record->acked >= slot.revision && record->acked >= slot.structure));
 }
 
 void NetServerReplication::NoteWhyUnknown(const Slot& slot, uint32 connection,
@@ -321,6 +321,11 @@ Result<void> NetServerReplication::DescribeState(uint32 connection, uint32 shown
         AppendStateObject(out, NetObjectId(index, slot.generation),
                           table_->At(slot.parts[0].schema)->Schema().Name(),
                           slot.owner == connection, controlling);
+        if (slot.untouched) {
+            out.Append(StateAsPlaced);
+            continue;
+        }
+
         for (usize number = 0; number < slot.parts.Size(); ++number) {
             const NetObjectPart& part = slot.parts[number];
             const NetStateRef ref = StateOf(part);

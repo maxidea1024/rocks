@@ -31,7 +31,8 @@ NetWorldReceiver::NetWorldReceiver(World& world) noexcept
       components_(NetAllocator()), toRelease_(NetAllocator()), rerooted_(NetAllocator()),
       levels_(NetAllocator()), memberTypes_(NetAllocator()), memberStarts_(NetAllocator()),
       members_(NetAllocator()), toldLocal_(NetAllocator()), toldDestroyed_(NetAllocator()),
-      toldLostTarget_(NetAllocator()), toldSocket_(NetAllocator()), toldUnplaced_(NetAllocator()) {
+      toldLostTarget_(NetAllocator()), toldSocket_(NetAllocator()), toldUnplaced_(NetAllocator()),
+      toldLoosened_(NetAllocator()) {
 }
 
 NetWorldReceiver::~NetWorldReceiver() noexcept {

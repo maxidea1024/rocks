@@ -217,6 +217,8 @@ bool NetWorldReplication::RegisterMember(PlacedLevel& entry, uint32 member) noex
     if (end == NetMemberEnd::None) {
         auto started = StartPlaced(entry, placed.actor, member, false);
         if (started) {
+            // 적지 못하면 견주지 않고 보낸다.
+            (void)fresh_.TryPushBack(placed.actor);
             return true;
         }
 
@@ -342,6 +344,55 @@ void NetWorldReplication::ReportFull(PlacedLevel& entry) noexcept {
                    "they are replicated when enough are free (net.repl.max_objects)",
                    level.Name());
     });
+}
+
+void NetWorldReplication::KeepPlaced(ObjectHandle actor) noexcept {
+    const auto enabled = world_.With<Actor>(
+        actor, [](Actor& value) noexcept { return value.Replication().enabled; });
+    if (!skipsUntouched_ || !enabled || !enabled.Value()) {
+        return; // 뒤에 켠 것은 명단에 없으므로 언제나 보낸다
+    }
+
+    auto values = UniquePtr<NetPlacedValues>::TryMake(NetAllocator());
+    const bool kept = values &&
+                      values.Value()->TryKeep(world_, types_, actor, world_.SavedNetParts(actor)) &&
+                      kept_.InsertOrAssign(actor, Move(values.Value()));
+    lostKept_ = lostKept_ || !kept;
+}
+
+void NetWorldReplication::JudgePlaced() noexcept {
+    for (const ObjectHandle actor : fresh_) {
+        const NetObjectId object = replication_.Find(actor);
+        if (object.IsNull()) {
+            continue; // 그사이 끝났다
+        }
+
+        const PlacedNetActor* saved = world_.FindSavedNetActor(actor);
+        const UniquePtr<NetPlacedValues>* values = kept_.Find(actor);
+        // 담지 못했거나, 놓인 뒤에 다시 만든 Actor다.
+        NetPlacedJudgement now{.touch = lostKept_ ? NetTouch::Memory : NetTouch::Structure};
+        if (saved != nullptr && saved->restored) {
+            // 저장이 되살린 것이다. 견주지 않는 것도 되살렸을 수 있다.
+            now.touch = NetTouch::Saved;
+        } else if (values != nullptr) {
+            now = (*values)->Judge(world_, types_, replication_, componentStates_, object);
+        }
+
+        replication_.SetFirstTouch(object, now.touch, now.part, now.field);
+    }
+
+    fresh_.Clear();
+    if (kept_.IsEmpty()) {
+        return;
+    }
+
+    (void)kept_.EraseIf(
+        [this](const ObjectHandle& actor, const UniquePtr<NetPlacedValues>&) noexcept {
+            const auto level = world_.GetActorLevel(actor);
+            const PlacedLevel* entry = level ? FindLevel(level.Value()) : nullptr;
+            return !level || (entry != nullptr && (entry->published || entry->refused));
+        });
+    lostKept_ = lostKept_ && !kept_.IsEmpty(); // 다음 레벨의 까닭에 섞이지 않는다
 }
 
 void NetWorldReplication::NoteGone(ObjectHandle actor, bool regenerated) noexcept {

@@ -197,6 +197,20 @@ Result<void> NetClientReplication::DescribeObject(NetObjectId id,
     return out.Status();
 }
 
+bool NetClientReplication::IsAsPlaced(const Slot& slot) const noexcept {
+    for (const Part& part : slot.parts) {
+        if (part.ref.IsValid()) {
+            for (const uint32 revision : store_.FieldRevisions(part.ref)) {
+                if (revision != 0) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    return slot.level != 0;
+}
+
 Result<void> NetClientReplication::DescribeState(StringBuilderBase& out) const noexcept {
     out.AppendFormat("client\nrevision {}, server tick {}, {} objects\nending:", lastRevision_,
                      lastServerTick_, liveCount_);
@@ -219,6 +233,11 @@ Result<void> NetClientReplication::DescribeState(StringBuilderBase& out) const n
         AppendStateObject(out, NetObjectId(index, slot->generation),
                           store_.Type(slot->parts[0].ref)->Schema().Name(), slot->owned,
                           slot->controlling);
+        if (IsAsPlaced(*slot)) {
+            out.Append(StateAsPlaced);
+            continue;
+        }
+
         for (usize number = 0; number < slot->parts.Size(); ++number) {
             const Part& part = slot->parts[number];
             if (!part.ref.IsValid()) {

@@ -59,11 +59,14 @@ Result<void> NetServerReplication::BeginPass(uint32 serverTick,
     const auto captured = capture_.Capture(++revision_, WithReferences(context));
     serverTick_ = serverTick;
     for (const NetStateRef ref : capture_.Changed()) {
-        slots_[indexOf_[store_.Object(ref).slot]].revision = revision_;
+        const uint32 index = indexOf_[store_.Object(ref).slot];
+        NoteChanged(index, ref);
+        slots_[index].revision = revision_;
     }
 
     // 처음 상태를 담지 못하고 파괴된 부분이다. 두면 루트가 회수될 때까지 나가지 못한다.
     DropLostObjects(revision_);
+    ConfirmUntouched();
     for (const UniquePtr<Connection>& connection : connections_) {
         for (const NetStateRef ref : capture_.Changed()) {
             if (connection) {
@@ -76,6 +79,7 @@ Result<void> NetServerReplication::BeginPass(uint32 serverTick,
     SwitchInitialOnly();
     if (context.stats != nullptr) {
         context.stats->Set(StatReplSlotsAwaitingReuse, static_cast<double>(awaitingCount_));
+        context.stats->Set(StatReplUntouchedObjects, static_cast<double>(untouchedCount_));
         context.stats->Set(StatReplTokens, static_cast<double>(references_->TokenCount()));
         levels_->ReportStats(*context.stats);
     }

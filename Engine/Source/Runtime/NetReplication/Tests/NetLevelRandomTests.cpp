@@ -41,6 +41,7 @@ struct Seen {
     uint32 reloads = 0;
     uint32 shortages = 0;
     uint32 ended = 0;
+    uint32 untouched = 0;
     double stale = 0.0;
 };
 
@@ -104,6 +105,7 @@ public:
         seen.reloads += reloads_;
         seen.shortages += shortages_;
         seen.ended += ended_;
+        seen.untouched += rig_.server.replication.UntouchedCount();
         return good;
     }
 
@@ -185,7 +187,9 @@ private:
         if (level == nullptr) {
             // 앞에 뺀 레벨의 번호를 아직 쥐고 있으면 모자랄 수 있다.
             if (rig_.server.replication.AwaitingReuse() < 20) {
-                (void)rig_.TryOpen(key + 1, Members);
+                LevelOptions options = Members;
+                options.untouched = random_.NextUInt32Below(1u << Members.members);
+                (void)rig_.TryOpen(key + 1, options);
                 for (bool& gone : gone_[key]) {
                     gone = false;
                 }
@@ -527,7 +531,7 @@ TEST(NetLevel_ConvergesAfterRandomLoadsAndLoss) {
     CHECK(logs.errors == 0);
     CHECK((seen.bound > 2'000 && seen.detached > 200 && seen.destroyed > 50));
     CHECK((seen.lates > 300 && seen.reloads > 30 && seen.shortages > 100));
-    CHECK(seen.ended > 50);
+    CHECK((seen.ended > 50 && seen.untouched > 50));
     CHECK((seen.dynamics > 300 && seen.inherited > 30 && seen.stale > 100.0));
 }
 

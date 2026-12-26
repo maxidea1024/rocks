@@ -304,6 +304,8 @@ private:
     StringView TypeNameOf(ObjectHandle object, TypeId& id) const noexcept;
     // object는 붙는 Actor나 component다.
     void ReportLostTarget(ObjectHandle object, ObjectHandle parent) noexcept;
+    // loose는 고리를 풀려고 뗀 component다.
+    void ReportLoosened(ObjectHandle loose, ObjectHandle moved) noexcept;
     void CheckSocket(ObjectHandle object, ObjectHandle component, StringView socket) noexcept;
     void ReportUnplaced(ObjectHandle object, ErrorCode error) noexcept;
 
@@ -342,6 +344,7 @@ private:
     Array<TypeId> toldLostTarget_;
     Array<TypeId> toldSocket_;
     Array<TypeId> toldUnplaced_;
+    Array<TypeId> toldLoosened_;
     // 놓지 못한 Actor가 있다.
     bool releasing_ = false;
     // 알릴 것에 넣지 못한 레벨이 있다.

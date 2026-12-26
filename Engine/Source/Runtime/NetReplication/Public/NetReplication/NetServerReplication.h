@@ -9,6 +9,7 @@
 #include <NetReplication/NetStateCapture.h>
 #include <NetReplication/NetStateText.h>
 #include <NetReplication/NetStateStore.h>
+#include <NetReplication/NetTouch.h>
 #include <NetTransport/NetPacketWriter.h>
 #include <NetTransport/NetReliableChannel.h>
 
@@ -84,6 +85,8 @@ struct NetServerReplicationDesc {
     uint32 lastRevision = 0;
     // 이 월드의 번호다. 하위 4 bit만 싣는다. 받는 쪽의 것과 다르면 받는 쪽이 frame을 건너뛴다.
     uint8 worldEpoch = 0;
+    // 레벨에 놓인 객체가 저장된 그대로면 보내지 않는다(SetFirstTouch). 끄면 모두 보낸다.
+    bool skipUntouched = true;
     // 복제하지 않는 객체를 가리켜도 알리지 않을 필드다(ReportMissingTargets). TryInitialize가
     // 복사한다.
     Span<const Guid> allowedMissing{};
@@ -277,6 +280,24 @@ public:
     // 복제 필드가 아니면 NotFound, OutOfMemory.
     ROCKS_NETREPLICATION_API Result<void> SetInitialOnlyFields(ObjectHandle object,
                                                                Span<const Guid> fields) noexcept;
+
+    // 레벨에 놓인 객체(Levels())가 저장된 그대로인지다. 등록한 뒤 첫 BeginPass 바로 앞에 한 번
+    // 부른다. None이면 받는 쪽이 로드한 것과 같으므로 바뀔 때까지 아무 연결에도 보내지 않는다.
+    // 그때부터는 모든 연결에 전체를 보낸다. 부르지 않으면 보낸다. 까닭은 진단에 보인다. touch가
+    // Value면 part와 field는 다른 필드가 있는 부분(Parts의 자리)과 그 schema 번호다.
+    //
+    // 소유 연결, 그룹, 꺼진 필드, 없어진 기본 부분이 있거나 AddLate로 등록한 객체면 None을 주어도
+    // 보낸다. 옛 번호이거나 이미 상태를 담은 객체면 아무것도 하지 않는다.
+    ROCKS_NETREPLICATION_API void SetFirstTouch(NetObjectId id, NetTouch touch, uint32 part = 0,
+                                                uint32 field = 0) noexcept;
+
+    // 이 객체를 보내는 까닭이다. None이면 보내지 않고 있다. 옛 번호면 NotJudged다.
+    ROCKS_NETREPLICATION_API NetTouch TouchOf(NetObjectId id) const noexcept;
+
+    // 저장된 그대로라 보내지 않는 객체의 수다.
+    uint32 UntouchedCount() const noexcept {
+        return untouchedCount_;
+    }
 
     // child를 받는 연결이 언제나 parent도 받는지다. 지금의 연결이 아니라 필터·소유·그룹 설정으로
     // 답하므로 연결 수와 무관하다. 어느 한쪽이라도 등록되지 않았으면 거짓이다. 부모가 어떤 연결은
@@ -481,6 +502,10 @@ private:
         uint32 entry = 0;
         uint16 baseParts = 0;
         uint16 lastSerial = 0;
+        // touch가 Value일 때 바뀐 필드다.
+        uint16 touchPart = 0;
+        uint16 touchField = 0;
+        NetTouch touch = NetTouch::NotJudged;
         uint8 generation = 0;
         SlotState state = SlotState::Free;
         NetObjectFilter filter = NetObjectFilter::Always;
@@ -490,6 +515,10 @@ private:
         bool keptWhenDying = false;
         bool touched = false;   // touched_에 있다
         bool switching = false; // switching_에 있다
+        // 다음 패스가 처음 상태를 다 담으면 untouched가 된다.
+        bool maybeUntouched = false;
+        // 저장된 그대로다. revision이 0이고 어떤 레코드도 가지 않는다.
+        bool untouched = false;
     };
 
     // 연결 하나의 객체 하나다. 객체가 없어져도 남아 회차를 이어 센다.
@@ -660,6 +689,13 @@ private:
     void DropFieldGroups(uint32 index, uint32 schema) noexcept;
     // 다음 패스에 보내야 할 것이 생겼다. 실패하지 않는다.
     void Touch(uint32 index) noexcept;
+    // 저장된 그대로가 아니게 됐다. untouched이던 것이면 다음 패스에 전체를 보낸다.
+    void NoteTouch(uint32 index, NetTouch why) noexcept;
+    // 값이 바뀐 객체다. part는 이 패스에 바뀐 상태다.
+    void NoteChanged(uint32 index, NetStateRef part) noexcept;
+    void EndUntouched(Slot& slot, NetTouch why) noexcept;
+    // 처음 상태를 다 담은 후보를 보내지 않게 한다.
+    void ConfirmUntouched() noexcept;
     // 켜기로 한 필드를 연다.
     void OpenFields(Slot& slot, uint32 revision) noexcept;
     // 상태를 잃은 객체를 정리한다. 구성의 변화는 revision에 실린다.
@@ -756,6 +792,8 @@ private:
     Array<uint32> touched_;
     // InitialOnlyFields::wanted를 기다리는 자리다. slots_만큼 자리를 잡아 둔다.
     Array<uint32> switching_;
+    // maybeUntouched인 자리다. 그사이 풀린 것도 있을 수 있다.
+    Array<uint32> untouchedCandidates_;
     // 메시지 하나를 만드는 자리다. 처음 쓸 때 잡는다.
     Array<uint8> message_;
     Array<uint8> sumScratch_;
@@ -779,6 +817,7 @@ private:
     uint32 serverTick_ = 0;
     uint32 liveCount_ = 0;
     uint32 awaitingCount_ = 0;
+    uint32 untouchedCount_ = 0;
     // 빈 자리의 queue다. 오래 비어 있던 것이 앞이다.
     uint32 firstFree_ = 0;
     uint32 lastFree_ = 0;
@@ -788,6 +827,7 @@ private:
     uint32 lastStopped_ = 0;
     uint8 worldEpoch_ = 0;
     bool recordGuards_ = false;
+    bool skipUntouched_ = true;
     bool sending_ = false;
 };
 

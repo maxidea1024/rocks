@@ -731,6 +731,8 @@ private:
     // 글이다(NetClientReplicationText.cpp).
     void DescribeWait(const Slot& slot, uint64 nowNs, StringBuilderBase& out) const noexcept;
     void DescribePart(const Slot& slot, usize number, StringBuilderBase& out) const noexcept;
+    // 레벨에 놓인 뒤 아직 아무 값도 오지 않았다.
+    bool IsAsPlaced(const Slot& slot) const noexcept;
 
     // 오래 기다린 객체를 놓는다(NetClientReplicationPlace.cpp).
 

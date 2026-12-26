@@ -737,6 +737,20 @@ bool HasConverged(ServerSide& server, ClientSide& client, uint32 connection,
             return false;
         }
 
+        if (server.replication.TouchOf(id) == NetTouch::None) {
+            // 저장된 그대로다. 아무것도 오지 않아야 한다.
+            for (usize part = 0; part < parts.Size(); ++part) {
+                const NetStateRef theirs = client.replication.StateOf(id, part);
+                for (const uint32 revision : client.replication.Store().FieldRevisions(theirs)) {
+                    if (revision != 0) {
+                        return false;
+                    }
+                }
+            }
+
+            continue;
+        }
+
         usize live = 0;
         for (usize part = 0; part < parts.Size(); ++part) {
             const NetStateRef theirs = client.replication.StateOf(id, part);

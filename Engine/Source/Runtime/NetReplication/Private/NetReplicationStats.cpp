@@ -200,6 +200,11 @@ constinit NetStat StatReplLevelBlockPending{
     NetStatUnit::Count,
     "Levels a connection loaded and does not have the object numbers of"};
 
+constinit NetStat StatReplUntouchedObjects{
+    "net.repl.untouched_objects", NetStatKind::Gauge,
+    NetStatScope::Host,           NetStatAlways,
+    NetStatUnit::Count,           "Placed objects that are as they were saved and are not sent"};
+
 constinit NetStat StatReplLevelReports{
     "net.repl.level_reports", NetStatKind::Counter,
     NetStatScope::Host,       NetStatAlways,
@@ -263,6 +268,7 @@ Result<void> TryRegisterNetReplicationStats() noexcept {
                               &StatReplPreviousLost,
                               &StatReplLevelBlocks,
                               &StatReplLevelBlockPending,
+                              &StatReplUntouchedObjects,
                               &StatReplLevelReports,
                               &StatReplLevelLateBinds,
                               &StatReplLevelReloads,

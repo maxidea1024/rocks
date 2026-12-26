@@ -98,6 +98,9 @@ struct NetReplicationSettings {
     uint32 maxObjects = 131'072;
     uint32 maxGroups = 4096;
     uint32 maxTokens = 65'535;
+    // 레벨에 놓인 Actor가 저장된 그대로면 보내지 않는다. 서버 World를 열 때 읽는다. 껐을 때 증상이
+    // 없어지면 서버와 클라이언트가 로드한 값이 서로 다른 것이다.
+    bool skipUntouched = true;
     // 클라이언트 World를 열 때 읽는다(NetClientReplicationDesc::maxNewNames).
     uint32 maxNewNames = 16'384;
 };

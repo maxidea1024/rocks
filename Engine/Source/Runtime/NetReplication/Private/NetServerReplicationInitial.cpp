@@ -54,6 +54,10 @@ Result<void> NetServerReplication::SetInitialOnlyFields(ObjectHandle object,
     }
 
     entry->wanted = wanted;
+    if (!(entry->fields == wanted)) {
+        NoteTouch(id.Index(), NetTouch::Group);
+    }
+
     if (!slot->switching && !(entry->fields == wanted)) {
         // TakeSlot이 자리 수만큼 잡아 두었다.
         slot->switching = true;

@@ -11,22 +11,10 @@
 #include <NetReplication/NetTypeNames.h>
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
-#include <World/Primitives/PrimitiveComponent.generated.h>
-#include <World/Primitives/PrimitiveComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
 namespace rocks::net {
-namespace {
-
-// 배치를 정하는 데 쓰는, 루트의 값이다.
-struct RootState {
-    ObjectHandle parent{};
-    Result<Name> socket = Result<Name>::Success(Name{});
-    uint8 absolute = 0;
-};
-
-} // namespace
 
 NetPlacementWriter::NetPlacementWriter(World& world, NetServerReplication& replication,
                                        const NetPlacementSource& source) noexcept
@@ -271,11 +259,7 @@ Result<void> NetPlacementWriter::ReadRoot(ObjectHandle actor, NetObjectId object
         return world_.TrackActorTransform(actor, ActorTransformTracking::Own);
     }
 
-    auto read = world_.With<SceneComponent>(root, [this](SceneComponent& scene) noexcept {
-        return RootState{.parent = scene.Parent(),
-                         .socket = source_.NameOf(scene.AttachSocketName()),
-                         .absolute = NetPlacementSource::AbsoluteFlags(scene)};
-    });
+    auto read = NetPlacementSource::ReadValues(world_, root);
     if (!read) {
         // 없어지는 루트다. 바뀌면 World가 다시 적는다.
         return IsGoneError(read.Error())
@@ -296,7 +280,11 @@ Result<void> NetPlacementWriter::ReadRoot(ObjectHandle actor, NetObjectId object
         }
     }
 
-    if (const Result<Name>& socket = read.Value().socket; attachment.found && !socket) {
+    Result<Name> socket = Result<Name>::Success(Name{});
+    (void)world_.With<SceneComponent>(root, [&](SceneComponent& scene) noexcept {
+        socket = source_.NameOf(scene.AttachSocketName());
+    });
+    if (attachment.found && !socket) {
         if (socket.Error() == ErrorCode::OutOfMemory) {
             return Result<void>::Failure(socket.Error());
         }
@@ -344,10 +332,8 @@ Result<void> NetPlacementWriter::ReadRoot(ObjectHandle actor, NetObjectId object
     NetPlacementSource::SetTransform(next, placed.Value());
     next.absolute = read.Value().absolute;
     if (attachment.found) {
-        NetPlacementSource::Attach(next, attachment, parent, read.Value().socket.Value());
-        auto welded = world_.With<PrimitiveComponent>(
-            root, [](PrimitiveComponent& body) noexcept { return body.IsWelded(); });
-        next.welded = welded && welded.Value();
+        NetPlacementSource::Attach(next, attachment, parent, socket.Value());
+        next.welded = read.Value().welded;
     }
 
     return Result<void>::Success();

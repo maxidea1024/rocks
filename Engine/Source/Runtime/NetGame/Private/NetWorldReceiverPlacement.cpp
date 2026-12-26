@@ -418,6 +418,7 @@ bool NetWorldReceiver::MoveTo(NetObjectId id, const NetPlacement& placement,
         }
 
         // 떼는 통지를 받은 코드가 붙을 곳을 바꿨을 수 있다.
+        ReportLoosened(loose, component);
         DetachInPlace(world_, loose);
         to = FindDestination(id, request.part, placement);
         if (IsUnder(world_, to.component, component)) {
@@ -589,6 +590,25 @@ void NetWorldReceiver::ReportLostTarget(ObjectHandle object, ObjectHandle parent
                    "client, so it follows the root of that actor instead. Do not destroy the "
                    "component here, and check whether it failed to start",
                    name, parentName);
+    }
+}
+
+void NetWorldReceiver::ReportLoosened(ObjectHandle loose, ObjectHandle moved) noexcept {
+    const ObjectHandle actor = world_.GetOwningActor(loose);
+    if (Find(actor).IsNull()) {
+        return; // 이쪽의 것이다. 서버가 옮기면 따라간다
+    }
+
+    TypeId type;
+    TypeId movedType;
+    const StringView name = TypeNameOf(actor, type);
+    const StringView movedName = TypeNameOf(moved, movedType);
+    if (RememberFirst(toldLoosened_, type)) {
+        Log::Warning(LogNetGame,
+                     "This client attached a {Type}, which the server replicates, below a {Moved} "
+                     "that the server now attaches to it. It was detached where it is. "
+                     "Attach replicated actors on the server only",
+                     name, movedName);
     }
 }
 

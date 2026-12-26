@@ -2,6 +2,7 @@
 
 #include "NetComponentWriter.h"
 #include "NetOwnerTree.h"
+#include "NetPlacedValues.h"
 #include "NetPlacedParts.h"
 #include "NetPlacementSource.h"
 #include "NetPlacementWriter.h"
@@ -161,6 +162,12 @@ private:
     // 알렸거나 알릴 까닭이 없어졌다. 거짓이면 다음에 다시 본다.
     bool TrySendGone(const GoneActor& gone) noexcept;
 
+    // 놓인 actor의 저장된 값을 담아 둔다. 담지 못하면 그 Actor는 언제나 보낸다.
+    void KeepPlaced(ObjectHandle actor) noexcept;
+    // 새로 등록한 구성원이 저장된 그대로인지 가린다. 배치와 상태를 쓴 뒤, BeginPass 바로 앞에
+    // 부른다.
+    void JudgePlaced() noexcept;
+
     // --- Actor ---
 
     NetValueContext Context() const noexcept;
@@ -226,6 +233,10 @@ private:
     Array<GoneActor> gone_;
     // gone_을 늘릴 메모리가 없을 때 쓴다.
     InlineArray<GoneActor, 32> spareGone_;
+    // 놓인 Actor의 저장된 값이다. 그 레벨을 보내기 시작할 때까지 있다.
+    HashMap<ObjectHandle, UniquePtr<NetPlacedValues>> kept_;
+    // 다음 패스가 처음 상태를 담는 구성원이다.
+    Array<ObjectHandle> fresh_;
     // 메모리가 없어 못 한 등록이 있다. 다음 Prepare가 모두 훑는다.
     bool sweep_ = true;
     // Sweep이 배치도 다시 시작해야 한다.
@@ -237,6 +248,9 @@ private:
     bool verifyFailed_ = false;
     bool toldPlaced_ = false;
     bool toldCustom_ = false;
+    bool skipsUntouched_ = false;
+    // 저장된 값을 담지 못한 적이 있다.
+    bool lostKept_ = false;
 };
 
 } // namespace rocks::net
