@@ -105,6 +105,19 @@ Result<IrValueId> ShadingModelConstant(LoweringContext& context, StringView fiel
     return PresetConstant(context, preset);
 }
 
+// 읽은 입력 값을 칸에 둔다. 위쪽 오류로 값이 없으면 complete만 거짓으로 한다. 부르는 쪽은 나머지
+// 입력을 마저 읽어 오류를 모두 진단하고, complete가 거짓이면 표면을 만들지 않는다(UE는 핀마다
+// 컴파일하므로 한 핀의 오류가 다른 핀의 오류를 가리지 않는다 — 5.6.1절).
+Result<void> StoreInput(const Result<IrValueId>& value, IrValueId& out, bool& complete) noexcept {
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    out = value.Value();
+    complete = complete && out != NoIrValue;
+    return Result<void>::Success();
+}
+
 // 입력 key가 연결되면 Float width로 맞춘 값, 아니면 fallback 상수다(UE CompileWithDefaultFloatN).
 Result<IrValueId> FloatOr(LoweringContext& context, StringView key, uint8 width,
                           float fallback) noexcept {
@@ -613,6 +626,7 @@ Result<bool> BuildClassicRecord(ClassicSource& source, StringView overrideField,
     LoweringContext& context = *source.context;
     record = SurfaceRecord();
     record.kind = SurfaceKind::Classic;
+    bool complete = true;
     bool present = false;
     auto modelInput = ClassicRead(source, "ShadingModel", present);
     if (!modelInput) {
@@ -622,11 +636,10 @@ Result<bool> BuildClassicRecord(ClassicSource& source, StringView overrideField,
     bool foliage = false;
     // 기능 표지에 쓰는 shading model 집합과 입력으로 정하는가다(6.11절 LS-G3).
     uint32 modelSet = 0;
-    if (present) {
-        if (modelInput.Value() == NoIrValue) {
-            return Result<bool>::Success(false);
-        }
-
+    if (present && modelInput.Value() == NoIrValue) {
+        // shading model을 정하지 못했다. 나머지 핀은 처음 집합으로 읽어 진단만 한다.
+        complete = false;
+    } else if (present) {
         record.Field(SurfaceField::ShadingModel) = modelInput.Value();
         // 픽셀마다 고르는 shading model은 slab 최악 경우이고(UE MES:632–773), 닿는 후보의 전용
         // BSDF(Hair·Eye·SingleLayerWater)는 연산 아래에서 막는다(6.11절 MS2d2).
@@ -660,16 +673,18 @@ Result<bool> BuildClassicRecord(ClassicSource& source, StringView overrideField,
             model = PresetConstant(context, static_cast<int64>(source.fallback));
         }
 
-        if (!model || model.Value() == NoIrValue) {
-            return model ? Result<bool>::Success(false) : Result<bool>::Failure(model.Error());
+        if (auto stored = StoreInput(model, record.Field(SurfaceField::ShadingModel), complete);
+            !stored) {
+            return Result<bool>::Failure(stored.Error());
         }
 
-        record.Field(SurfaceField::ShadingModel) = model.Value();
-        const IrValue& constant = context.Builder().Value(model.Value());
-        foliage =
-            constant.immediate[0] == static_cast<uint64>(rocks::ShadingModel::TwoSidedFoliage);
-        record.flow = ClassicFlow(static_cast<rocks::ShadingModel>(constant.immediate[0]));
-        modelSet = 1u << static_cast<uint32>(constant.immediate[0]);
+        if (model.Value() != NoIrValue) {
+            const IrValue& constant = context.Builder().Value(model.Value());
+            foliage =
+                constant.immediate[0] == static_cast<uint64>(rocks::ShadingModel::TwoSidedFoliage);
+            record.flow = ClassicFlow(static_cast<rocks::ShadingModel>(constant.immediate[0]));
+            modelSet = 1u << static_cast<uint32>(constant.immediate[0]);
+        }
     }
 
     if (record.flow == 0) {
@@ -679,7 +694,7 @@ Result<bool> BuildClassicRecord(ClassicSource& source, StringView overrideField,
     }
 
     // 결과 노드 핀의 활성은 정해진 shading model 집합으로 본다(UE GetShadingModels — 5.6.1절).
-    if (source.outputTraits != nullptr) {
+    if (source.outputTraits != nullptr && modelSet != 0) {
         MaterialTraitsDesc fromGraph = *source.outputTraits;
         fromGraph.shadingModel = ShadingModelPreset::FromMaterialExpression;
         MaterialShadingModelSet reached;
@@ -708,12 +723,11 @@ Result<bool> BuildClassicRecord(ClassicSource& source, StringView overrideField,
         {SurfaceField::Opacity, "Opacity", 1, 1.0f},
     };
     for (const Input& input : inputs) {
-        auto value = ClassicFloat(source, input.key, input.width, input.fallback);
-        if (!value || value.Value() == NoIrValue) {
-            return value ? Result<bool>::Success(false) : Result<bool>::Failure(value.Error());
+        if (auto stored = StoreInput(ClassicFloat(source, input.key, input.width, input.fallback),
+                                     record.Field(input.field), complete);
+            !stored) {
+            return Result<bool>::Failure(stored.Error());
         }
-
-        record.Field(input.field) = value.Value();
     }
 
     // 속성 집합의 Tangent는 Anisotropy 칸이 있을 때만 읽는다(UE :3993–4003).
@@ -728,32 +742,25 @@ Result<bool> BuildClassicRecord(ClassicSource& source, StringView overrideField,
         anisotropic = hasAnisotropy;
     }
 
-    auto normal = ClassicBasis(source, "Normal", SurfaceBasisVector::Normal, true);
-    auto tangent = ClassicBasis(source, "Tangent", SurfaceBasisVector::Tangent, anisotropic);
+    auto normal = StoreInput(ClassicBasis(source, "Normal", SurfaceBasisVector::Normal, true),
+                             record.Field(SurfaceField::Normal), complete);
+    auto tangent =
+        StoreInput(ClassicBasis(source, "Tangent", SurfaceBasisVector::Tangent, anisotropic),
+                   record.Field(SurfaceField::Tangent), complete);
     if (!normal || !tangent) {
         return Result<bool>::Failure(!normal ? normal.Error() : tangent.Error());
     }
 
-    if (normal.Value() == NoIrValue || tangent.Value() == NoIrValue) {
-        return Result<bool>::Success(false);
-    }
-
-    record.Field(SurfaceField::Normal) = normal.Value();
-    record.Field(SurfaceField::Tangent) = tangent.Value();
     // 얇은 투과·clear coat 아래 노멀이다(UE CompileCommon 기본 0.5·1 — 연산 아래 slab 변환과 MS2d3
     // 출력이 쓴다).
-    auto transmittance = ClassicFloat(source, "TransmittanceColor", 3, 0.5f);
-    auto thinCoverage = ClassicFloat(source, "ThinTranslucentSurfaceCoverage", 1, 1.0f);
+    auto transmittance = StoreInput(ClassicFloat(source, "TransmittanceColor", 3, 0.5f),
+                                    record.thinTransmittance, complete);
+    auto thinCoverage = StoreInput(ClassicFloat(source, "ThinTranslucentSurfaceCoverage", 1, 1.0f),
+                                   record.thinCoverage, complete);
     if (!transmittance || !thinCoverage) {
         return Result<bool>::Failure(!transmittance ? transmittance.Error() : thinCoverage.Error());
     }
 
-    if (transmittance.Value() == NoIrValue || thinCoverage.Value() == NoIrValue) {
-        return Result<bool>::Success(false);
-    }
-
-    record.thinTransmittance = transmittance.Value();
-    record.thinCoverage = thinCoverage.Value();
     // clear coat 아래 노멀·custom tangent는 있을 때만 입력 원값이다(MS2d3 출력 — UE 고전 경로).
     const StringView basisKeys[] = {"ClearCoatNormal", "CustomTangent"};
     IrValueId* basisOut[] = {&record.secondNormal, &record.customTangent};
@@ -769,15 +776,15 @@ Result<bool> BuildClassicRecord(ClassicSource& source, StringView overrideField,
         }
 
         if (input.Value() == NoIrValue) {
-            return Result<bool>::Success(false);
+            complete = false;
+            continue;
         }
 
-        auto vector = context.CoerceToWidth(input.Value(), 3, basisKeys[index]);
-        if (!vector || vector.Value() == NoIrValue) {
-            return vector ? Result<bool>::Success(false) : Result<bool>::Failure(vector.Error());
+        if (auto stored = StoreInput(context.CoerceToWidth(input.Value(), 3, basisKeys[index]),
+                                     *basisOut[index], complete);
+            !stored) {
+            return Result<bool>::Failure(stored.Error());
         }
-
-        *basisOut[index] = vector.Value();
     }
 
     // 물 계수(UE CompileCommon 기본 0·0·0·1)다. 속성 집합 변환도 노드 핀에서 받는다.
@@ -803,11 +810,13 @@ Result<bool> BuildClassicRecord(ClassicSource& source, StringView overrideField,
                 context.FloatConstant(Span<const float>(values, waters[index].width), StringView());
         }
 
-        if (!value || value.Value() == NoIrValue) {
-            return value ? Result<bool>::Success(false) : Result<bool>::Failure(value.Error());
+        if (auto stored = StoreInput(value, record.water[index], complete); !stored) {
+            return Result<bool>::Failure(stored.Error());
         }
+    }
 
-        record.water[index] = value.Value();
+    if (!complete) {
+        return Result<bool>::Success(false);
     }
 
     bool anisotropyConnected = false;
@@ -949,12 +958,13 @@ Result<void> LowerUnlitSurface(LoweringContext& context, SurfaceUsage usage, Str
     }
 
     record.Field(SurfaceField::ShadingModel) = model.Value();
-    auto color = FloatOr(context, colorKey, 3, 0.0f);
-    if (!color || color.Value() == NoIrValue) {
-        return color ? Result<void>::Success() : Result<void>::Failure(color.Error());
+    bool complete = true;
+    if (auto color = StoreInput(FloatOr(context, colorKey, 3, 0.0f),
+                                record.Field(SurfaceField::Emissive), complete);
+        !color) {
+        return color;
     }
 
-    record.Field(SurfaceField::Emissive) = color.Value();
     // UE SubstrateUnlitBSDF의 연결 속성(MES:2102 — 다른 영역 표면은 decal이 될 수 없다).
     if (usage == SurfaceUsage::Surface) {
         const ConnectedPin pins[] = {{colorKey, SurfacePropertyBit(SurfaceProperty::Emissive)}};
@@ -964,13 +974,13 @@ Result<void> LowerUnlitSurface(LoweringContext& context, SurfaceUsage usage, Str
     }
 
     if (!opacityKey.IsEmpty()) {
-        auto opacity = FloatOr(context, opacityKey, 1, 1.0f);
-        if (!opacity || opacity.Value() == NoIrValue) {
-            return opacity ? Result<void>::Success() : Result<void>::Failure(opacity.Error());
+        if (auto opacity = StoreInput(FloatOr(context, opacityKey, 1, 1.0f),
+                                      record.Field(SurfaceField::Opacity), complete);
+            !opacity) {
+            return opacity;
         }
 
-        record.Field(SurfaceField::Opacity) = opacity.Value();
-        if (usage == SurfaceUsage::UserInterface) {
+        if (complete && usage == SurfaceUsage::UserInterface) {
             if (auto applied = ApplyUserInterfaceAdditive(context, record); !applied) {
                 return applied;
             }
@@ -978,15 +988,14 @@ Result<void> LowerUnlitSurface(LoweringContext& context, SurfaceUsage usage, Str
     }
 
     if (!normalKey.IsEmpty()) {
-        auto normal = BasisOr(context, normalKey, SurfaceBasisVector::Normal);
-        if (!normal || normal.Value() == NoIrValue) {
-            return normal ? Result<void>::Success() : Result<void>::Failure(normal.Error());
+        if (auto normal = StoreInput(BasisOr(context, normalKey, SurfaceBasisVector::Normal),
+                                     record.Field(SurfaceField::Normal), complete);
+            !normal) {
+            return normal;
         }
-
-        record.Field(SurfaceField::Normal) = normal.Value();
     }
 
-    return EmitSurface(context, record);
+    return complete ? EmitSurface(context, record) : Result<void>::Success();
 }
 
 // UE SubstrateUnlitBSDF(MES:2039–2116). 색 투과(TransmittanceColor)는 dual-source 블렌드가 필요해
@@ -1043,17 +1052,14 @@ Result<void> LowerSurfaceVolumetricFogCloud(LoweringContext& context) noexcept {
     const uint32 number = static_cast<uint32>(emissiveOnly ? rocks::ShadingModel::Unlit
                                                            : rocks::ShadingModel::DefaultLit);
     auto model = context.Builder().UIntConstant(Span<const uint32>(&number, 1));
-    auto emissive = FloatOr(context, "EmissiveColor", 3, 0.0f);
+    bool complete = true;
+    auto emissive = StoreInput(FloatOr(context, "EmissiveColor", 3, 0.0f),
+                               record.Field(SurfaceField::Emissive), complete);
     if (!model || !emissive) {
         return Result<void>::Failure(!model ? model.Error() : emissive.Error());
     }
 
-    if (emissive.Value() == NoIrValue) {
-        return Result<void>::Success();
-    }
-
     record.Field(SurfaceField::ShadingModel) = model.Value();
-    record.Field(SurfaceField::Emissive) = emissive.Value();
     if (!emissiveOnly) {
         struct Input {
             SurfaceField field;
@@ -1068,12 +1074,11 @@ Result<void> LowerSurfaceVolumetricFogCloud(LoweringContext& context) noexcept {
             {SurfaceField::AmbientOcclusion, "AmbientOcclusion", 1, 1.0f},
         };
         for (const Input& input : inputs) {
-            auto value = FloatOr(context, input.key, input.width, input.fallback);
-            if (!value || value.Value() == NoIrValue) {
-                return value ? Result<void>::Success() : Result<void>::Failure(value.Error());
+            if (auto stored = StoreInput(FloatOr(context, input.key, input.width, input.fallback),
+                                         record.Field(input.field), complete);
+                !stored) {
+                return stored;
             }
-
-            record.Field(input.field) = value.Value();
         }
 
         auto occlusion = context.IsConnected("AmbientOcclusion");
@@ -1084,7 +1089,7 @@ Result<void> LowerSurfaceVolumetricFogCloud(LoweringContext& context) noexcept {
         record.writesOcclusion = occlusion.Value();
     }
 
-    return EmitSurface(context, record);
+    return complete ? EmitSurface(context, record) : Result<void>::Success();
 }
 
 // UE SubstrateConvertToDecal(MES:1914–2035): 자식은 slab(고전 preset 포함)만이고 coverage가
@@ -1140,7 +1145,7 @@ Result<void> LowerSurfaceToDecal(LoweringContext& context) noexcept {
     return EmitSurface(context, record);
 }
 
-// 입력 묶음 하나를 FloatOr로 읽는다. 위쪽 오류면 false다.
+// 입력 묶음 하나를 FloatOr로 모두 읽는다. 위쪽 오류가 있으면 complete가 거짓이다.
 struct SurfaceInput {
     StringView key;
     uint8 width;
@@ -1148,78 +1153,50 @@ struct SurfaceInput {
     IrValueId* out;
 };
 
-Result<bool> ReadSurfaceInputs(LoweringContext& context, Span<const SurfaceInput> inputs) noexcept {
+Result<void> ReadSurfaceInputs(LoweringContext& context, Span<const SurfaceInput> inputs,
+                               bool& complete) noexcept {
     for (const SurfaceInput& input : inputs) {
-        auto value = FloatOr(context, input.key, input.width, input.fallback);
-        if (!value) {
-            return Result<bool>::Failure(value.Error());
+        if (auto stored = StoreInput(FloatOr(context, input.key, input.width, input.fallback),
+                                     *input.out, complete);
+            !stored) {
+            return stored;
         }
-
-        if (value.Value() == NoIrValue) {
-            return Result<bool>::Success(false);
-        }
-
-        *input.out = value.Value();
     }
 
-    return Result<bool>::Success(true);
+    return Result<void>::Success();
 }
 
-// 기저 입력 둘(노멀·tangent)을 읽는다.
-Result<bool> ReadBasis(LoweringContext& context, StringView normalKey,
+// 기저 입력 둘(노멀·tangent)을 읽는다. 위쪽 오류가 있으면 complete가 거짓이다.
+Result<void> ReadBasis(LoweringContext& context, StringView normalKey,
                        SurfaceBasisVector normalDefault, IrValueId& normal, StringView tangentKey,
-                       IrValueId& tangent) noexcept {
-    auto n = BasisOr(context, normalKey, normalDefault);
-    if (!n) {
-        return Result<bool>::Failure(n.Error());
+                       IrValueId& tangent, bool& complete) noexcept {
+    auto stored = StoreInput(BasisOr(context, normalKey, normalDefault), normal, complete);
+    if (!stored || tangentKey.IsEmpty()) {
+        return stored;
     }
 
-    if (n.Value() == NoIrValue) {
-        return Result<bool>::Success(false);
-    }
-
-    normal = n.Value();
-    if (tangentKey.IsEmpty()) {
-        return Result<bool>::Success(true);
-    }
-
-    auto t = BasisOr(context, tangentKey, SurfaceBasisVector::Tangent);
-    if (!t) {
-        return Result<bool>::Failure(t.Error());
-    }
-
-    if (t.Value() == NoIrValue) {
-        return Result<bool>::Success(false);
-    }
-
-    tangent = t.Value();
-    return Result<bool>::Success(true);
+    return StoreInput(BasisOr(context, tangentKey, SurfaceBasisVector::Tangent), tangent, complete);
 }
 
-// 연결된 때만 기저 값(secondNormal)이다.
-Result<bool> ReadSecondNormal(LoweringContext& context, StringView key, IrValueId& out) noexcept {
+// 연결된 때만 기저 값(secondNormal)이다. 위쪽 오류면 complete가 거짓이다.
+Result<void> ReadSecondNormal(LoweringContext& context, StringView key, IrValueId& out,
+                              bool& complete) noexcept {
     auto connected = context.IsConnected(key);
     if (!connected) {
-        return Result<bool>::Failure(connected.Error());
+        return Result<void>::Failure(connected.Error());
     }
 
     if (!connected.Value()) {
-        return Result<bool>::Success(true);
+        return Result<void>::Success();
     }
 
     // custom 출력은 입력 원값이다(머티리얼 노멀 공간 — 6.11절 MS2d3).
     auto normal = context.Input(key);
     if (!normal || normal.Value() == NoIrValue) {
-        return normal ? Result<bool>::Success(false) : Result<bool>::Failure(normal.Error());
+        return StoreInput(normal, out, complete);
     }
 
-    auto vector = context.CoerceToWidth(normal.Value(), 3, key);
-    if (!vector) {
-        return Result<bool>::Failure(vector.Error());
-    }
-
-    out = vector.Value();
-    return Result<bool>::Success(vector.Value() != NoIrValue);
+    return StoreInput(context.CoerceToWidth(normal.Value(), 3, key), out, complete);
 }
 
 // shading model 상수 칸이다.
@@ -1253,6 +1230,7 @@ Result<void> LowerSurfaceSlab(LoweringContext& context) noexcept {
     record.flow = SurfaceFlowBit(SurfaceFlow::Slab);
     SurfaceSlab& slab = record.slab;
     slab[SlabValue::SubsurfaceProfileId] = profile.Value();
+    bool complete = true;
     const SurfaceInput inputs[] = {
         {"DiffuseAlbedo", 3, SurfaceDefaultDiffuseAlbedo, &slab[SlabValue::DiffuseAlbedo]},
         {"F0", 3, SurfaceDefaultF0, &slab[SlabValue::F0]},
@@ -1267,9 +1245,8 @@ Result<void> LowerSurfaceSlab(LoweringContext& context) noexcept {
         {"FuzzAmount", 1, 0.0f, &slab[SlabValue::FuzzAmount]},
         {"FuzzColor", 3, 0.0f, &slab[SlabValue::FuzzColor]},
     };
-    auto read = ReadSurfaceInputs(context, inputs);
-    if (!read || !read.Value()) {
-        return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
+    if (auto read = ReadSurfaceInputs(context, inputs, complete); !read) {
+        return read;
     }
 
     // SSS는 profile이 꽂혔거나 MFP가 연결된 때다(UE HasSSS — MES:1252–1255). MFP는 연결되지
@@ -1288,11 +1265,10 @@ Result<void> LowerSurfaceSlab(LoweringContext& context) noexcept {
         mfp = context.FloatConstant(Span<const float>(zeros, 3), StringView());
     }
 
-    if (!mfp || mfp.Value() == NoIrValue) {
-        return mfp ? Result<void>::Success() : Result<void>::Failure(mfp.Error());
+    if (auto stored = StoreInput(mfp, slab[SlabValue::MeanFreePath], complete); !stored) {
+        return stored;
     }
 
-    slab[SlabValue::MeanFreePath] = mfp.Value();
     record.subsurfaceType = sss ? static_cast<uint32>(type) : 0u;
     // FuzzRoughness는 연결이 없으면 Roughness다(MES:893).
     auto fuzzConnected = context.IsConnected("FuzzRoughness");
@@ -1302,18 +1278,18 @@ Result<void> LowerSurfaceSlab(LoweringContext& context) noexcept {
 
     slab[SlabValue::FuzzRoughness] = slab[SlabValue::Roughness];
     if (fuzzConnected.Value()) {
-        auto fuzz = FloatOr(context, "FuzzRoughness", 1, SurfaceDefaultRoughness);
-        if (!fuzz || fuzz.Value() == NoIrValue) {
-            return fuzz ? Result<void>::Success() : Result<void>::Failure(fuzz.Error());
+        if (auto fuzz = StoreInput(FloatOr(context, "FuzzRoughness", 1, SurfaceDefaultRoughness),
+                                   slab[SlabValue::FuzzRoughness], complete);
+            !fuzz) {
+            return fuzz;
         }
-
-        slab[SlabValue::FuzzRoughness] = fuzz.Value();
     }
 
-    auto basis = ReadBasis(context, "Normal", SurfaceBasisVector::Normal, slab[SlabValue::Normal],
-                           "Tangent", slab[SlabValue::Tangent]);
-    if (!basis || !basis.Value()) {
-        return basis ? Result<void>::Success() : Result<void>::Failure(basis.Error());
+    if (auto basis =
+            ReadBasis(context, "Normal", SurfaceBasisVector::Normal, slab[SlabValue::Normal],
+                      "Tangent", slab[SlabValue::Tangent], complete);
+        !basis) {
+        return basis;
     }
 
     // glint는 Rocks 렌더러에 없으므로 UE 미지원 경로처럼 F0·F90에 굽는다(S:1758–1768).
@@ -1322,13 +1298,20 @@ Result<void> LowerSurfaceSlab(LoweringContext& context) noexcept {
         return Result<void>::Failure(glintConnected.Error());
     }
 
+    IrValueId glint = NoIrValue;
     if (glintConnected.Value()) {
-        auto glint = FloatOr(context, "GlintValue", 1, 1.0f);
-        if (!glint || glint.Value() == NoIrValue) {
-            return glint ? Result<void>::Success() : Result<void>::Failure(glint.Error());
+        if (auto stored = StoreInput(FloatOr(context, "GlintValue", 1, 1.0f), glint, complete);
+            !stored) {
+            return stored;
         }
+    }
 
-        auto coverage = context.Unary(IrOp::Saturate, glint.Value(), NumberRule::FloatOnly);
+    if (!complete) {
+        return Result<void>::Success();
+    }
+
+    if (glintConnected.Value()) {
+        auto coverage = context.Unary(IrOp::Saturate, glint, NumberRule::FloatOnly);
         if (!coverage) {
             return Result<void>::Failure(coverage.Error());
         }
@@ -1400,6 +1383,7 @@ Result<void> LowerSurfaceSimpleClearCoat(LoweringContext& context) noexcept {
     // UE는 이 노드를 늘 simple clear coat로 센다(MES:1508 — 6.11절 LS-G3).
     record.features = SurfaceFeatureBit(SurfaceFeature::SecondRoughnessOrSimpleClearCoat);
     SurfaceSlab& slab = record.slab;
+    bool complete = true;
     const SurfaceInput inputs[] = {
         {"DiffuseAlbedo", 3, SurfaceDefaultDiffuseAlbedo, &slab[SlabValue::DiffuseAlbedo]},
         {"F0", 3, SurfaceDefaultF0, &slab[SlabValue::F0]},
@@ -1409,21 +1393,24 @@ Result<void> LowerSurfaceSimpleClearCoat(LoweringContext& context) noexcept {
          &slab[SlabValue::HazeRoughness]},
         {"EmissiveColor", 3, 0.0f, &slab[SlabValue::Emissive]},
     };
-    auto read = ReadSurfaceInputs(context, inputs);
-    if (!read || !read.Value()) {
-        return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
+    if (auto read = ReadSurfaceInputs(context, inputs, complete); !read) {
+        return read;
     }
 
     IrValueId unused = NoIrValue;
-    auto basis = ReadBasis(context, "Normal", SurfaceBasisVector::Normal, slab[SlabValue::Normal],
-                           StringView(), unused);
-    if (!basis || !basis.Value()) {
-        return basis ? Result<void>::Success() : Result<void>::Failure(basis.Error());
+    if (auto basis = ReadBasis(context, "Normal", SurfaceBasisVector::Normal,
+                               slab[SlabValue::Normal], StringView(), unused, complete);
+        !basis) {
+        return basis;
     }
 
-    auto second = ReadSecondNormal(context, "BottomNormal", record.secondNormal);
-    if (!second || !second.Value()) {
-        return second ? Result<void>::Success() : Result<void>::Failure(second.Error());
+    if (auto second = ReadSecondNormal(context, "BottomNormal", record.secondNormal, complete);
+        !second) {
+        return second;
+    }
+
+    if (!complete) {
+        return Result<void>::Success();
     }
 
     const float ones[] = {1.0f, 1.0f, 1.0f};
@@ -1471,6 +1458,7 @@ Result<void> LowerSurfaceHair(LoweringContext& context) noexcept {
     record.kind = SurfaceKind::Hair;
     record.flow = SurfaceFlowBit(SurfaceFlow::Hair);
     record.features = SurfaceFeatureBit(SurfaceFeature::Hair);
+    bool complete = true;
     const SurfaceInput inputs[] = {
         {"BaseColor", 3, 0.0f, &record.Field(SurfaceField::BaseColor)},
         {"Scatter", 1, 0.0f, &record.Field(SurfaceField::Metallic)},
@@ -1479,16 +1467,19 @@ Result<void> LowerSurfaceHair(LoweringContext& context) noexcept {
         {"Backlit", 1, 0.0f, &record.Field(SurfaceField::CustomData0)},
         {"EmissiveColor", 3, 0.0f, &record.Field(SurfaceField::Emissive)},
     };
-    auto read = ReadSurfaceInputs(context, inputs);
-    if (!read || !read.Value()) {
-        return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
+    if (auto read = ReadSurfaceInputs(context, inputs, complete); !read) {
+        return read;
     }
 
     IrValueId unused = NoIrValue;
-    auto basis = ReadBasis(context, "Tangent", SurfaceBasisVector::Tangent,
-                           record.Field(SurfaceField::Normal), StringView(), unused);
-    if (!basis || !basis.Value()) {
-        return basis ? Result<void>::Success() : Result<void>::Failure(basis.Error());
+    if (auto basis = ReadBasis(context, "Tangent", SurfaceBasisVector::Tangent,
+                               record.Field(SurfaceField::Normal), StringView(), unused, complete);
+        !basis) {
+        return basis;
+    }
+
+    if (!complete) {
+        return Result<void>::Success();
     }
 
     auto model = ModelConstant(context, rocks::ShadingModel::Hair);
@@ -1523,6 +1514,7 @@ Result<void> LowerSurfaceEye(LoweringContext& context) noexcept {
     record.kind = SurfaceKind::Eye;
     record.flow = SurfaceFlowBit(SurfaceFlow::Eye);
     record.Field(SurfaceField::SubsurfaceProfile) = profile.Value();
+    bool complete = true;
     const SurfaceInput inputs[] = {
         {"DiffuseColor", 3, 0.0f, &record.Field(SurfaceField::BaseColor)},
         {"Roughness", 1, SurfaceDefaultRoughness, &record.Field(SurfaceField::Roughness)},
@@ -1530,28 +1522,30 @@ Result<void> LowerSurfaceEye(LoweringContext& context) noexcept {
         {"IrisDistance", 1, 0.0f, &record.Field(SurfaceField::CustomData1)},
         {"EmissiveColor", 3, 0.0f, &record.Field(SurfaceField::Emissive)},
     };
-    auto read = ReadSurfaceInputs(context, inputs);
-    if (!read || !read.Value()) {
-        return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
+    if (auto read = ReadSurfaceInputs(context, inputs, complete); !read) {
+        return read;
     }
 
     IrValueId unused = NoIrValue;
-    auto cornea = ReadBasis(context, "CorneaNormal", SurfaceBasisVector::Tangent,
-                            record.Field(SurfaceField::Normal), StringView(), unused);
-    if (!cornea || !cornea.Value()) {
-        return cornea ? Result<void>::Success() : Result<void>::Failure(cornea.Error());
+    if (auto cornea = ReadBasis(context, "CorneaNormal", SurfaceBasisVector::Tangent,
+                                record.Field(SurfaceField::Normal), StringView(), unused, complete);
+        !cornea) {
+        return cornea;
     }
 
     // IrisPlaneNormal은 TangentOutput 출력이다(UE 고전 Eye GBuffer가 GetTangentOutput0을 읽는다 —
     // ShadingModelsMaterial.ush:160–166, 연결된 때만 입력 원값).
-    auto plane = ReadSecondNormal(context, "IrisPlaneNormal", record.customTangent);
-    if (!plane || !plane.Value()) {
-        return plane ? Result<void>::Success() : Result<void>::Failure(plane.Error());
+    if (auto plane = ReadSecondNormal(context, "IrisPlaneNormal", record.customTangent, complete);
+        !plane) {
+        return plane;
     }
 
-    auto iris = ReadSecondNormal(context, "IrisNormal", record.secondNormal);
-    if (!iris || !iris.Value()) {
-        return iris ? Result<void>::Success() : Result<void>::Failure(iris.Error());
+    if (auto iris = ReadSecondNormal(context, "IrisNormal", record.secondNormal, complete); !iris) {
+        return iris;
+    }
+
+    if (!complete) {
+        return Result<void>::Success();
     }
 
     // UE Eye BSDF 기능(MES:2327–2336 — 6.11절 LS-G3).
@@ -1597,6 +1591,7 @@ Result<void> LowerSurfaceSingleLayerWater(LoweringContext& context) noexcept {
     record.kind = SurfaceKind::SingleLayerWater;
     record.flow = SurfaceFlowBit(SurfaceFlow::SingleLayerWater);
     IrValueId metallic = NoIrValue;
+    bool complete = true;
     const SurfaceInput inputs[] = {
         {"BaseColor", 3, 0.0f, &record.Field(SurfaceField::BaseColor)},
         {"Metallic", 1, 0.0f, &metallic},
@@ -1605,16 +1600,15 @@ Result<void> LowerSurfaceSingleLayerWater(LoweringContext& context) noexcept {
         {"EmissiveColor", 3, 0.0f, &record.Field(SurfaceField::Emissive)},
         {"TopMaterialOpacity", 1, 0.0f, &record.Field(SurfaceField::Opacity)},
     };
-    auto read = ReadSurfaceInputs(context, inputs);
-    if (!read || !read.Value()) {
-        return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
+    if (auto read = ReadSurfaceInputs(context, inputs, complete); !read) {
+        return read;
     }
 
     IrValueId unused = NoIrValue;
-    auto basis = ReadBasis(context, "Normal", SurfaceBasisVector::Normal,
-                           record.Field(SurfaceField::Normal), StringView(), unused);
-    if (!basis || !basis.Value()) {
-        return basis ? Result<void>::Success() : Result<void>::Failure(basis.Error());
+    if (auto basis = ReadBasis(context, "Normal", SurfaceBasisVector::Normal,
+                               record.Field(SurfaceField::Normal), StringView(), unused, complete);
+        !basis) {
+        return basis;
     }
 
     auto zero = context.FloatScalar(0.0f);
@@ -1635,9 +1629,12 @@ Result<void> LowerSurfaceSingleLayerWater(LoweringContext& context) noexcept {
         {"WaterPhaseG", 1, 0.0f, &record.water[2]},
         {"ColorScaleBehindWater", 3, 1.0f, &record.water[3]},
     };
-    auto water = ReadSurfaceInputs(context, waters);
-    if (!water || !water.Value()) {
-        return water ? Result<void>::Success() : Result<void>::Failure(water.Error());
+    if (auto water = ReadSurfaceInputs(context, waters, complete); !water) {
+        return water;
+    }
+
+    if (!complete) {
+        return Result<void>::Success();
     }
 
     auto scattering = context.Binary(IrOp::Multiply, albedo, extinction, NumberRule::FloatOnly);
@@ -1675,51 +1672,55 @@ constexpr float SurfaceToonDefaultBaseColor = 0.18f;
 
 // PatternUVs 입력의 소수 부분을 customData0·1 칸에 둔다. 셰이딩은 frac(uv × 크기)를 읽고 크기는
 // 정수가 아닐 수 있다. 그래서 정수 배 크기에서만 이어지는데 UE도 12 bit 소수로 저장해 같다.
-Result<bool> ReadToonPattern(LoweringContext& context, SurfaceRecord& record) noexcept {
+// 위쪽 오류면 complete가 거짓이다.
+Result<void> ReadToonPattern(LoweringContext& context, SurfaceRecord& record,
+                             bool& complete) noexcept {
     auto connected = context.IsConnected("PatternUVs");
     if (!connected) {
-        return Result<bool>::Failure(connected.Error());
+        return Result<void>::Failure(connected.Error());
     }
 
     IrValueId pattern = NoIrValue;
     if (connected.Value()) {
         auto value = FloatOr(context, "PatternUVs", 2, 0.0f);
         if (!value) {
-            return Result<bool>::Failure(value.Error());
+            return Result<void>::Failure(value.Error());
         }
 
         pattern = value.Value();
     } else {
         auto coordinate = TexCoord(context, 0);
         if (!coordinate) {
-            return Result<bool>::Failure(coordinate.Error());
+            return Result<void>::Failure(coordinate.Error());
         }
 
         if (coordinate.Value() == NoIrValue) {
-            return Result<bool>::Success(false);
+            complete = false;
+            return Result<void>::Success();
         }
 
         auto scale = context.FloatScalar(SurfaceToonDefaultPatternScale);
         if (!scale) {
-            return Result<bool>::Failure(scale.Error());
+            return Result<void>::Failure(scale.Error());
         }
 
         auto scaled = context.Binary(IrOp::Multiply, coordinate.Value(), scale.Value(),
                                      NumberRule::Arithmetic);
         if (!scaled) {
-            return Result<bool>::Failure(scaled.Error());
+            return Result<void>::Failure(scaled.Error());
         }
 
         pattern = scaled.Value();
     }
 
     if (pattern == NoIrValue) {
-        return Result<bool>::Success(false);
+        complete = false;
+        return Result<void>::Success();
     }
 
     auto wrapped = context.Unary(IrOp::Frac, pattern, NumberRule::FloatOnly);
     if (!wrapped) {
-        return Result<bool>::Failure(wrapped.Error());
+        return Result<void>::Failure(wrapped.Error());
     }
 
     const uint8 first[] = {0};
@@ -1727,12 +1728,12 @@ Result<bool> ReadToonPattern(LoweringContext& context, SurfaceRecord& record) no
     auto u = context.Swizzle(wrapped.Value(), first);
     auto v = context.Swizzle(wrapped.Value(), second);
     if (!u || !v) {
-        return Result<bool>::Failure(!u ? u.Error() : v.Error());
+        return Result<void>::Failure(!u ? u.Error() : v.Error());
     }
 
     record.Field(SurfaceField::CustomData0) = u.Value();
     record.Field(SurfaceField::CustomData1) = v.Value();
-    return Result<bool>::Success(true);
+    return Result<void>::Success();
 }
 
 // UE SubstrateToonBSDF(MES:2474–2606)다. 고전 칸에 패턴 UV와 toon profile을 더한다(ToonShading
@@ -1754,6 +1755,7 @@ Result<void> LowerSurfaceToon(LoweringContext& context) noexcept {
     record.flow = SurfaceFlowBit(SurfaceFlow::Toon);
     record.features = SurfaceFeatureBit(SurfaceFeature::Toon);
     record.Field(SurfaceField::SubsurfaceProfile) = profile.Value();
+    bool complete = true;
     const SurfaceInput inputs[] = {
         {"BaseColor", 3, SurfaceToonDefaultBaseColor, &record.Field(SurfaceField::BaseColor)},
         {"Metallic", 1, 0.0f, &record.Field(SurfaceField::Metallic)},
@@ -1762,21 +1764,23 @@ Result<void> LowerSurfaceToon(LoweringContext& context) noexcept {
         {"Anisotropy", 1, 0.0f, &record.Field(SurfaceField::Anisotropy)},
         {"EmissiveColor", 3, 0.0f, &record.Field(SurfaceField::Emissive)},
     };
-    auto values = ReadSurfaceInputs(context, inputs);
-    if (!values || !values.Value()) {
-        return values ? Result<void>::Success() : Result<void>::Failure(values.Error());
+    if (auto values = ReadSurfaceInputs(context, inputs, complete); !values) {
+        return values;
     }
 
-    auto basis =
-        ReadBasis(context, "Normal", SurfaceBasisVector::Normal, record.Field(SurfaceField::Normal),
-                  "Tangent", record.Field(SurfaceField::Tangent));
-    if (!basis || !basis.Value()) {
-        return basis ? Result<void>::Success() : Result<void>::Failure(basis.Error());
+    if (auto basis = ReadBasis(context, "Normal", SurfaceBasisVector::Normal,
+                               record.Field(SurfaceField::Normal), "Tangent",
+                               record.Field(SurfaceField::Tangent), complete);
+        !basis) {
+        return basis;
     }
 
-    auto pattern = ReadToonPattern(context, record);
-    if (!pattern || !pattern.Value()) {
-        return pattern ? Result<void>::Success() : Result<void>::Failure(pattern.Error());
+    if (auto pattern = ReadToonPattern(context, record, complete); !pattern) {
+        return pattern;
+    }
+
+    if (!complete) {
+        return Result<void>::Success();
     }
 
     auto anisotropic = context.IsConnected("Anisotropy");
@@ -1876,30 +1880,31 @@ Result<bool> BuildDomainUnlitRecord(ClassicSource& source, SurfaceUsage usage, b
         return Result<bool>::Failure(model.Error());
     }
 
-    auto color = ClassicFloat(source, "EmissiveColor", 3, 0.0f);
-    if (!color || color.Value() == NoIrValue) {
-        return color ? Result<bool>::Success(false) : Result<bool>::Failure(color.Error());
-    }
-
+    bool complete = true;
     record.Field(SurfaceField::ShadingModel) = model.Value();
-    record.Field(SurfaceField::Emissive) = color.Value();
+    if (auto color = StoreInput(ClassicFloat(source, "EmissiveColor", 3, 0.0f),
+                                record.Field(SurfaceField::Emissive), complete);
+        !color) {
+        return Result<bool>::Failure(color.Error());
+    }
+
     if (!withOpacity) {
-        return Result<bool>::Success(true);
+        return Result<bool>::Success(complete);
     }
 
-    auto opacity = ClassicFloat(source, "Opacity", 1, 1.0f);
-    if (!opacity || opacity.Value() == NoIrValue) {
-        return opacity ? Result<bool>::Success(false) : Result<bool>::Failure(opacity.Error());
+    if (auto opacity = StoreInput(ClassicFloat(source, "Opacity", 1, 1.0f),
+                                  record.Field(SurfaceField::Opacity), complete);
+        !opacity) {
+        return Result<bool>::Failure(opacity.Error());
     }
 
-    record.Field(SurfaceField::Opacity) = opacity.Value();
-    if (usage == SurfaceUsage::UserInterface) {
+    if (complete && usage == SurfaceUsage::UserInterface) {
         if (auto applied = ApplyUserInterfaceAdditive(context, record); !applied) {
             return Result<bool>::Failure(applied.Error());
         }
     }
 
-    return Result<bool>::Success(true);
+    return Result<bool>::Success(complete);
 }
 
 // Volume 영역의 숨은 변환이다(UE SubstrateVolumetricFogCloudBSDF::CompileCommon —
@@ -1921,15 +1926,16 @@ Result<bool> BuildVolumeRecord(ClassicSource& source, SurfaceRecord& record) noe
         return Result<bool>::Failure(model.Error());
     }
 
-    auto emissive = ClassicFloat(source, "EmissiveColor", 3, 0.0f);
-    if (!emissive || emissive.Value() == NoIrValue) {
-        return emissive ? Result<bool>::Success(false) : Result<bool>::Failure(emissive.Error());
+    bool complete = true;
+    record.Field(SurfaceField::ShadingModel) = model.Value();
+    if (auto emissive = StoreInput(ClassicFloat(source, "EmissiveColor", 3, 0.0f),
+                                   record.Field(SurfaceField::Emissive), complete);
+        !emissive) {
+        return Result<bool>::Failure(emissive.Error());
     }
 
-    record.Field(SurfaceField::ShadingModel) = model.Value();
-    record.Field(SurfaceField::Emissive) = emissive.Value();
     if (emissiveOnly) {
-        return Result<bool>::Success(true);
+        return Result<bool>::Success(complete);
     }
 
     struct Input {
@@ -1945,12 +1951,11 @@ Result<bool> BuildVolumeRecord(ClassicSource& source, SurfaceRecord& record) noe
         {SurfaceField::AmbientOcclusion, "AmbientOcclusion", 1, 1.0f},
     };
     for (const Input& input : inputs) {
-        auto value = ClassicFloat(source, input.key, input.width, input.fallback);
-        if (!value || value.Value() == NoIrValue) {
-            return value ? Result<bool>::Success(false) : Result<bool>::Failure(value.Error());
+        if (auto stored = StoreInput(ClassicFloat(source, input.key, input.width, input.fallback),
+                                     record.Field(input.field), complete);
+            !stored) {
+            return Result<bool>::Failure(stored.Error());
         }
-
-        record.Field(input.field) = value.Value();
     }
 
     // AO를 쓰는가는 활성 핀의 연결이다(영역 표면 노드의 AmbientOcclusion 연결과 같다).
@@ -1961,7 +1966,7 @@ Result<bool> BuildVolumeRecord(ClassicSource& source, SurfaceRecord& record) noe
     }
 
     record.writesOcclusion = occlusion;
-    return Result<bool>::Success(true);
+    return Result<bool>::Success(complete);
 }
 
 // 영역별 숨은 변환 기록이다(UE CompileFrontMaterial — HLSLMaterialTranslator.cpp:1541–1600):
