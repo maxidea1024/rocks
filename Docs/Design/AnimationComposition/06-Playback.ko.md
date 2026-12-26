@@ -23,6 +23,7 @@ struct AnimationCompositionResume {
     float blendFrom = 0.0f;                       // 그 블렌드를 시작한 가중
     double blendElapsed = 0.0;                    // 그 블렌드를 시작하고 지난 시간(초)
     Span<const AnimationCompositionLink> linkOverrides;
+    Optional<bool> autoBlendOut;                  // 재생할 때 덮어쓴 값. 없으면 에셋 값
 };
 
 struct AnimationCompositionPlayOptions {
@@ -31,7 +32,8 @@ struct AnimationCompositionPlayOptions {
     Optional<float> startPosition;                // 초. 없으면 섹션의 시작
     bool stopOthersInGroup = true;
     Optional<AnimationCompositionBlendOverride> blendIn;   // 없으면 에셋 값
-    Optional<AnimationCompositionResume> resume;           // 있으면 blendIn은 비워야 한다
+    Optional<bool> autoBlendOut;                           // 없으면 에셋 값
+    Optional<AnimationCompositionResume> resume;           // 있으면 앞의 둘은 비워야 한다
 };
 
 // 재생기의 상태(6.8절 AnimationCompositionPlayStatus)에 로드 대기를 더한 값이다.
