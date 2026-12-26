@@ -1705,8 +1705,8 @@ TEST(MaterialShaders_CompileCorpus) {
     }
 }
 
-// 입자 공급 시험이 컴파일하는 렌더러 pass다. 장면 깊이를 읽는 pass, 읽지 않는 pass, 그림자 깊이
-// pass다.
+// 입자 공급 시험이 컴파일하는 렌더러 pass다. 장면 공급이 있는 pass(반투명, Forward+ 불투명), 없는
+// pass(깊이), 그림자 깊이 pass다.
 struct ParticlePass {
     shader::ShaderTypeName vertex;
     shader::ShaderTypeName pixel;
@@ -1716,6 +1716,7 @@ struct ParticlePass {
 constexpr ParticlePass ParticlePasses[] = {
     {render::TranslucentVertexType, render::TranslucentPixelType, BlendMode::Translucent},
     {render::ForwardOpaqueVertexType, render::ForwardOpaquePixelType, BlendMode::Masked},
+    {render::DepthPassVertexType, render::DepthPassPixelType, BlendMode::Masked},
     {render::ShadowDepthVertexType, render::ShadowDepthPixelType, BlendMode::Masked}};
 
 // 시험하는 정점 입력이다. 입자가 아닌 StaticMesh는 물체의 구로 본 불투명도를 쓴다(6.9절).
@@ -1767,7 +1768,7 @@ const shader::ShaderVertexInputType* FindRendererInput(shader::ShaderTypeName na
 }
 
 // 입자 공급 함수(BasePass/MaterialPassParticleSupply.rsh)를 렌더러의 실제 메시 pass로
-// 컴파일한다(6.9절 "입자 공급 함수"). 입자 값을 모두 읽는 머티리얼을 pass 셋 × 정점 입력 넷으로
+// 컴파일한다(6.9절 "입자 공급 함수"). 입자 값을 모두 읽는 머티리얼을 pass 넷 × 정점 입력 넷으로
 // 만들고, 입자 정점 입력은 입자의 구, StaticMesh는 물체의 구를 부르는지도 본다.
 TEST(MaterialParticleSupply_Compile) {
     TranslatorEnv env;

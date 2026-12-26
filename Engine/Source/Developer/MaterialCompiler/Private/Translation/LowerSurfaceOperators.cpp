@@ -127,26 +127,40 @@ Result<void> LowerSurfaceOperator(LoweringContext& context,
     const StringView keys[] = {shape.first, shape.second};
     uint16 flow = 0;
     uint16 dedicated = 0;
+    // 피연산자 하나가 실패해도 나머지를 읽어 오류를 모두 진단한다(5.6.1절 "오류 모으기").
+    bool complete = true;
+    IrValueId pending = NoIrValue;
     for (usize index = 0; index < 2; ++index) {
         if (keys[index].IsEmpty()) {
             continue;
         }
 
         auto child = context.Input(keys[index]);
-        if (!child || child.Value() == NoIrValue) {
-            // 필수 입력 오류나 위쪽 오류가 이미 진단했다.
-            return child ? Result<void>::Success() : Result<void>::Failure(child.Error());
+        if (!child) {
+            return Result<void>::Failure(child.Error());
         }
 
-        // 선행 없는 표면(늦은 진단 자리 값)은 그대로 지나간다(결과에 닿으면 그 노드가 진단된다).
+        if (child.Value() == NoIrValue) {
+            // 필수 입력 오류나 위쪽 오류가 이미 진단했다.
+            complete = false;
+            continue;
+        }
+
         if (context.Builder().Value(child.Value()).op == IrOp::Pending) {
-            return context.Output("Result", child.Value());
+            pending = pending == NoIrValue ? child.Value() : pending;
+            continue;
         }
 
         const SurfaceRecord* inner = context.SurfaceOf(child.Value());
         if (inner == nullptr) {
-            return context.Error(MaterialDiagnosticCode::TypeMismatch, keys[index],
-                                 "Surface input requires a surface value");
+            if (auto reported = context.Error(MaterialDiagnosticCode::TypeMismatch, keys[index],
+                                              "Surface input requires a surface value");
+                !reported) {
+                return reported;
+            }
+
+            complete = false;
+            continue;
         }
 
         flow |= inner->flow;
@@ -159,6 +173,21 @@ Result<void> LowerSurfaceOperator(LoweringContext& context,
         record.children[index] = child.Value();
     }
 
+    auto operand = OperatorOperand(context, shape.operandKey, shape.operandDefault);
+    if (!operand) {
+        return Result<void>::Failure(operand.Error());
+    }
+
+    if (!complete || operand.Value() == NoIrValue) {
+        return Result<void>::Success();
+    }
+
+    // 선행 없는 표면(늦은 진단 자리 값)은 그대로 지나간다(결과에 닿으면 그 노드가 진단된다).
+    if (pending != NoIrValue) {
+        return context.Output("Result", pending);
+    }
+
+    record.operand = operand.Value();
     // Decal은 뿌리여야 하고(MES:1931–1950), SingleLayerWater는 섞지 못한다(MES:2368–2375).
     if ((flow & SurfaceFlowBit(SurfaceFlow::Decal)) != 0) {
         return OperatorReport(context,
@@ -177,12 +206,6 @@ Result<void> LowerSurfaceOperator(LoweringContext& context,
         return OperatorNotAllowed(context, shape.name, refused);
     }
 
-    auto operand = OperatorOperand(context, shape.operandKey, shape.operandDefault);
-    if (!operand || operand.Value() == NoIrValue) {
-        return operand ? Result<void>::Success() : Result<void>::Failure(operand.Error());
-    }
-
-    record.operand = operand.Value();
     if (shape.op == SurfaceOperator::Select) {
         // Threshold는 0..1이다(UE ClampMin·ClampMax).
         float threshold = OperatorDefaultThreshold;

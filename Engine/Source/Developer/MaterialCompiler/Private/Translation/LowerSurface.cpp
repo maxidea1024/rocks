@@ -396,6 +396,17 @@ struct ClassicSource {
     MaterialShadingModelSet outputModels;
 };
 
+// Unlit을 뺀 모든 shading model이다. Unlit이 섞이면 조명 핀이 비활성이 된다(UE IsLit).
+constexpr MaterialShadingModelSet LitShadingModels() noexcept {
+    MaterialShadingModelSet models;
+    for (uint8 model = static_cast<uint8>(ShadingModelPreset::DefaultLit);
+         model <= static_cast<uint8>(ShadingModelPreset::ThinTranslucent); ++model) {
+        models.Add(static_cast<ShadingModelPreset>(model));
+    }
+
+    return models;
+}
+
 // 고전 입력 키 → 결과 노드 핀 키다(UE 결과 노드 속성 이름 — 5.6.1절). 결과 노드에 없는 입력(얇은
 // 투과·clear coat 아래 노멀·custom tangent)은 빈 키다.
 StringView ClassicOutputKey(StringView key) noexcept {
@@ -637,7 +648,7 @@ Result<bool> BuildClassicRecord(ClassicSource& source, StringView overrideField,
     // 기능 표지에 쓰는 shading model 집합과 입력으로 정하는가다(6.11절 LS-G3).
     uint32 modelSet = 0;
     if (present && modelInput.Value() == NoIrValue) {
-        // shading model을 정하지 못했다. 나머지 핀은 처음 집합으로 읽어 진단만 한다.
+        // shading model을 정하지 못했다. 나머지 핀은 진단하려고만 읽는다.
         complete = false;
     } else if (present) {
         record.Field(SurfaceField::ShadingModel) = modelInput.Value();
@@ -700,6 +711,10 @@ Result<bool> BuildClassicRecord(ClassicSource& source, StringView overrideField,
         MaterialShadingModelSet reached;
         reached.bits = static_cast<uint16>(modelSet);
         source.outputModels = MaterialShadingModelsForDomain(fromGraph, reached);
+    } else if (source.outputTraits != nullptr) {
+        // 모델을 모르면 어떤 모델이든 쓸 수 있는 핀을 모두 읽는다. 한 모델로 짐작하면 그 모델이
+        // 쓰지 않는 핀의 오류를 놓치고 비활성 경고를 잘못 낸다.
+        source.outputModels = LitShadingModels();
     }
 
     struct Input {
@@ -1105,17 +1120,23 @@ Result<void> LowerSurfaceToDecal(LoweringContext& context) noexcept {
                              "Missing DecalMaterial input");
     }
 
-    auto child = context.Input("DecalMaterial");
-    if (!child || child.Value() == NoIrValue) {
-        return child ? Result<void>::Success() : Result<void>::Failure(child.Error());
+    SurfaceRecord record;
+    bool complete = true;
+    auto child = StoreInput(context.Input("DecalMaterial"), record.children[0], complete);
+    auto coverage = StoreInput(FloatOr(context, "Coverage", 1, 1.0f), record.operand, complete);
+    if (!child || !coverage) {
+        return Result<void>::Failure(!child ? child.Error() : coverage.Error());
     }
 
-    const IrValue& childValue = context.Builder().Value(child.Value());
-    if (childValue.op == IrOp::Pending) {
-        return context.Output("Result", child.Value());
+    if (!complete) {
+        return Result<void>::Success();
     }
 
-    const SurfaceRecord* inner = context.SurfaceOf(child.Value());
+    if (context.Builder().Value(record.children[0]).op == IrOp::Pending) {
+        return context.Output("Result", record.children[0]);
+    }
+
+    const SurfaceRecord* inner = context.SurfaceOf(record.children[0]);
     if (inner != nullptr && (inner->flow & SurfaceFlowBit(SurfaceFlow::Decal)) != 0) {
         return context.Error(MaterialDiagnosticCode::UnsupportedCapability, "DecalMaterial",
                              "Surface To Decal node must be the root of a parameter blending "
@@ -1129,17 +1150,9 @@ Result<void> LowerSurfaceToDecal(LoweringContext& context) noexcept {
                              "sub tree.");
     }
 
-    auto coverage = FloatOr(context, "Coverage", 1, 1.0f);
-    if (!coverage || coverage.Value() == NoIrValue) {
-        return coverage ? Result<void>::Success() : Result<void>::Failure(coverage.Error());
-    }
-
-    SurfaceRecord record;
     record.kind = SurfaceKind::Decal;
     record.usage = SurfaceUsage::Decal;
     record.flow = UsageFlow(SurfaceUsage::Decal);
-    record.children[0] = child.Value();
-    record.operand = coverage.Value();
     // UE ConvertToDecal은 늘 parameter blending이다(MES:2013 — 한도 셈, 6.11절 LS1a).
     record.parameterBlending = true;
     return EmitSurface(context, record);

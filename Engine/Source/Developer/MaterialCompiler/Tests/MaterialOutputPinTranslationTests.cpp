@@ -608,6 +608,50 @@ TEST(MaterialOutputPins_ShadingModelErrorKeepsPinErrors) {
     CHECK(HasErrorAt(out, MaterialDiagnosticCode::TypeMismatch, OutputNodeId));
 }
 
+// 모델을 모르면 한 모델에서만 쓰는 핀도 읽는다. DefaultLit으로 짐작하면 그 핀의 오류를 놓치고
+// 쓰지 않는 핀이라는 경고를 잘못 낸다.
+TEST(MaterialOutputPins_UnknownShadingModelReadsModelPins) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    MaterialTraitsDesc traits = Traits();
+    traits.shadingModel = ShadingModelPreset::FromMaterialExpression;
+    const auto inactive = [](const MaterialTranslation& out) noexcept {
+        usize count = 0;
+        for (const nodegraph::GraphDiagnostic& item : out.diagnostics.items) {
+            count += item.code == ToDiagnosticCode(MaterialDiagnosticCode::InactiveOutput) ? 1 : 0;
+        }
+
+        return count;
+    };
+    const StringView pins[] = {"SubsurfaceColor", "CustomData0", "CustomData1"};
+    GraphFixture broken(env);
+    const Guid add = AddMismatchedAdd(broken);
+    broken.Connect(add, "Result", OutputNodeId, "ShadingModel");
+    const Guid boolean = AddBoolean(broken);
+    for (StringView pin : pins) {
+        broken.Connect(boolean, "Result", OutputNodeId, pin);
+    }
+
+    REQUIRE(broken.ready);
+    MaterialTranslation out(env.allocator);
+    REQUIRE(Translate(broken, traits, out));
+    CHECK(!out.succeeded);
+    CHECK(CountErrors(out) == 1 + sizeof(pins) / sizeof(pins[0]));
+    CHECK(HasErrorAt(out, MaterialDiagnosticCode::TypeMismatch, add));
+    CHECK(inactive(out) == 0);
+
+    // 모델을 알면 그 모델이 쓰지 않는 핀은 읽지 않고 경고한다.
+    GraphFixture known(env);
+    known.Connect(AddShadingModel(known, ShadingModelPreset::DefaultLit), "Result", OutputNodeId,
+                  "ShadingModel");
+    known.Connect(AddBoolean(known), "Result", OutputNodeId, "SubsurfaceColor");
+    REQUIRE(known.ready);
+    MaterialTranslation resolved(env.allocator);
+    REQUIRE(Translate(known, traits, resolved));
+    CHECK(resolved.succeeded);
+    CHECK(inactive(resolved) == 1);
+}
+
 // 표면 노드도 입력을 끝까지 읽는다. 묶음·기저·따로 읽는 입력이 모두 진단된다.
 TEST(MaterialOutputPins_SurfaceNodeInputErrorsAreAllReported) {
     TranslatorEnv env;
@@ -644,6 +688,107 @@ TEST(MaterialOutputPins_SurfaceNodeInputErrorsAreAllReported) {
     CHECK(rejects("Material.SurfaceToon", toon));
     const StringView unlit[] = {"EmissiveColor", "Normal"};
     CHECK(rejects("Material.SurfaceUnlit", unlit));
+}
+
+// 영역 전용 표면 노드와 표면 연산도 입력을 끝까지 읽는다.
+TEST(MaterialOutputPins_DomainNodeAndOperatorErrorsAreAllReported) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const auto rejects = [&env](StringView type, const MaterialTraitsDesc& traits,
+                                Span<const StringView> pins) noexcept {
+        GraphFixture fixture(env);
+        const Guid boolean = AddBoolean(fixture);
+        const Guid node = fixture.Add(type);
+        for (StringView pin : pins) {
+            fixture.Connect(boolean, "Result", node, pin);
+        }
+
+        fixture.Connect(node, "Result", OutputNodeId, "Surface");
+        MaterialTranslation out(env.allocator);
+        return fixture.ready && Translate(fixture, traits, out).IsOk() && !out.succeeded &&
+               MismatchesAt(env, out, node, pins);
+    };
+
+    MaterialTraitsDesc overlay = Traits();
+    overlay.domain = MaterialDomain::UserInterface;
+    overlay.blendMode = BlendMode::Additive;
+    const StringView colorOpacity[] = {"Color", "Opacity"};
+    CHECK(rejects("Material.SurfaceUserInterface", overlay, colorOpacity));
+    MaterialTraitsDesc post = Traits();
+    post.domain = MaterialDomain::PostProcess;
+    CHECK(rejects("Material.SurfacePostProcess", post, colorOpacity));
+    MaterialTraitsDesc volume = Traits();
+    volume.domain = MaterialDomain::Volume;
+    volume.blendMode = BlendMode::Additive;
+    const StringView fog[] = {"Albedo", "Extinction", "EmissiveColor", "AmbientOcclusion"};
+    CHECK(rejects("Material.SurfaceVolumetricFogCloud", volume, fog));
+
+    // 자식 표면의 오류는 자식 노드에, 매개변수의 오류는 연산 노드에 난다.
+    struct Operator {
+        StringView type;
+        StringView children[2];
+        StringView operand;
+        MaterialDomain domain;
+        BlendMode blendMode;
+    };
+    const Operator operators[] = {{"Material.SurfaceHorizontalMix",
+                                   {"Background", "Foreground"},
+                                   "Mix",
+                                   MaterialDomain::Surface,
+                                   BlendMode::Opaque},
+                                  {"Material.SurfaceVerticalLayer",
+                                   {"Top", "Base"},
+                                   "Thickness",
+                                   MaterialDomain::Surface,
+                                   BlendMode::Opaque},
+                                  {"Material.SurfaceWeight",
+                                   {"A", StringView()},
+                                   "Weight",
+                                   MaterialDomain::Surface,
+                                   BlendMode::Opaque},
+                                  {"Material.SurfaceSelect",
+                                   {"A", "B"},
+                                   "SelectValue",
+                                   MaterialDomain::Surface,
+                                   BlendMode::Opaque},
+                                  {"Material.SurfaceToDecal",
+                                   {"DecalMaterial", StringView()},
+                                   "Coverage",
+                                   MaterialDomain::DeferredDecal,
+                                   BlendMode::Translucent}};
+    for (const Operator& item : operators) {
+        GraphFixture fixture(env);
+        const Guid boolean = AddBoolean(fixture);
+        const Guid node = fixture.Add(item.type);
+        Guid slabs[2] = {};
+        usize expected = 1;
+        for (usize index = 0; index < 2; ++index) {
+            if (item.children[index].IsEmpty()) {
+                continue;
+            }
+
+            slabs[index] = fixture.Add("Material.SurfaceSlab");
+            fixture.Connect(boolean, "Result", slabs[index], "EmissiveColor");
+            fixture.Connect(slabs[index], "Result", node, item.children[index]);
+            ++expected;
+        }
+
+        fixture.Connect(boolean, "Result", node, item.operand);
+        fixture.Connect(node, "Result", OutputNodeId, "Surface");
+        REQUIRE(fixture.ready);
+        MaterialTraitsDesc traits = Traits();
+        traits.domain = item.domain;
+        traits.blendMode = item.blendMode;
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, traits, out));
+        CHECK(!out.succeeded);
+        CHECK(CountErrors(out) == expected);
+        CHECK(HasErrorAt(out, MaterialDiagnosticCode::TypeMismatch, node));
+        for (usize index = 0; index < 2; ++index) {
+            CHECK((item.children[index].IsEmpty() ||
+                   HasErrorAt(out, MaterialDiagnosticCode::TypeMismatch, slabs[index])));
+        }
+    }
 }
 
 } // namespace material_output_pin_translation_tests_file
