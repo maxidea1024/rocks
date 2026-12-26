@@ -1,4 +1,4 @@
-// 정점과 삼각형을 더하고 지우는 시험이다(Docs/Design/DynamicMesh 5.3·5.7절).
+// 정점과 삼각형을 더하고 지우는 시험이다(Docs/Design/DynamicMesh 5.3·5.8절).
 #include "DynamicMeshFailures.h"
 #include "DynamicMeshTestSupport.h"
 

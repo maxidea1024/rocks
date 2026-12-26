@@ -2,6 +2,7 @@
 #include "MeshConversionTestSupport.h"
 
 #include <Platform/PlatformMath.h>
+#include <DynamicMesh/MeshNormals.h>
 #include <DynamicMeshFramework/MeshSourceConversion.h>
 #include <TestSupport/NFailAllocator.h>
 
@@ -155,10 +156,163 @@ TEST(ReadMeshSource_FixesNonFiniteValues) {
     REQUIRE(ReadMeshSource(source, {}, mesh, report));
     const MeshAttributes& attributes = mesh.Attributes();
     CHECK(IsSound(mesh) && report.fixedValues == 4 && attributes.Tangents() == nullptr);
-    CHECK(attributes.UvLayer(0)->GetValue(attributes.UvLayer(0)->ElementAt(0, 0)) == Vec2());
+    CHECK(attributes.UvLayer(0)->GetValue(attributes.UvLayer(0)->ElementAt(0, 0)) == Vec2(3, 0));
     CHECK(attributes.Normals()->GetValue(attributes.Normals()->ElementAt(0, 1)) == Vec3());
     CHECK(attributes.Colors()->GetValue(attributes.Colors()->ElementAt(0, 2)) == Vec4(1, 1, 1, 1));
     CHECK(attributes.WeightLayer(0)->Get(2) == 0.0f && attributes.GroupLayerCount() == 0);
+}
+
+// 접선과 부호는 따로 고친다. 접선이 멀쩡하면 부호만 바뀐다.
+TEST(ReadMeshSource_FixesTangents) {
+    SystemAllocator allocator;
+    MeshSource source(allocator);
+    BuildSource(source, {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, {{{0, 1, 2}}});
+    const float bad = platform::PlatformMath::QuietNaN<float>();
+    const uint32 tangent = AddCornerValues(source, MeshAttributeName::Tangent, MeshValueType::Vec3);
+    const uint32 sign =
+        AddCornerValues(source, MeshAttributeName::BinormalSign, MeshValueType::Float);
+    source.SetVec3(tangent, 0, 0, Vec3(1, 0, 0));
+    source.SetFloat(sign, 0, 0, bad);
+    source.SetVec3(tangent, 0, 1, Vec3(0, bad, 0));
+    source.SetFloat(sign, 0, 1, -0.5f);
+    source.SetVec3(tangent, 0, 2, Vec3(0, 1, 0));
+    DynamicMesh mesh(allocator);
+    MeshReadReport report;
+    REQUIRE(ReadMeshSource(source, {}, mesh, report));
+    REQUIRE(report.fixedValues == 2 && mesh.Attributes().Tangents() != nullptr);
+    const MeshTangentOverlay& layer = *mesh.Attributes().Tangents();
+    CHECK(layer.GetValue(layer.ElementAt(0, 0)) == Vec4(1, 0, 0, 1));
+    CHECK(layer.GetValue(layer.ElementAt(0, 1)) == Vec4(0, 0, 0, -1));
+    CHECK(layer.GetValue(layer.ElementAt(0, 2)) == Vec4(0, 1, 0, 1));
+}
+
+// 딱딱한 모서리는 법선이 같거나 0이거나 아예 없어도 이음매로 남고, 다시 세고 다시 써도 그대로다.
+TEST(ReadMeshSource_KeepsHardEdges) {
+    enum Normals : uint32 {
+        Missing,
+        Zero,
+        Same
+    };
+    for (const uint32 normals : {Missing, Zero, Same}) {
+        SystemAllocator allocator;
+        // 가운데 접힌 자리(정점 1과 4)를 딱딱하게 둔 판이다. 정점 7은 접힌 자리의 앞을 덮는다.
+        MeshSource source(allocator);
+        BuildSource(source,
+                    {{0, 0, 0}, {1, 0, 0}, {1, 0, 1}, {0, 1, 0}, {1, 1, 0}, {1, 1, 1}, {0, -1, 0}},
+                    {{{0, 3, 1}}, {{1, 3, 4}}, {{1, 4, 2}}, {{2, 4, 5}}, {{6, 0, 1}}, {{6, 1, 2}}});
+        if (normals != Missing) {
+            const uint32 normal =
+                AddCornerValues(source, MeshAttributeName::Normal, MeshValueType::Vec3);
+            for (uint32 corner = 0; corner < source.Count(MeshElement::Corner); ++corner) {
+                source.SetVec3(normal, 0, corner, normals == Same ? Vec3(0, 0, 1) : Vec3());
+            }
+        }
+
+        const auto hard = source.AddAttribute(MeshElement::Edge, MeshAttributeName::IsHard,
+                                              MeshValueType::Bool, 1);
+        REQUIRE(hard);
+        const auto isHard = [](const MeshEdgeVertices& ends) noexcept {
+            // 경계 모서리(0-3)는 표시해도 나눌 것이 없다.
+            return (ends.first == 1 && ends.second == 4) || (ends.first == 0 && ends.second == 3);
+        };
+        for (uint32 edge = 0; edge < source.Count(MeshElement::Edge); ++edge) {
+            source.BoolValues(hard.Value(), 0)[edge] = isHard(source.Edges()[edge]) ? 1 : 0;
+        }
+
+        DynamicMesh mesh(allocator);
+        MeshReadReport report;
+        REQUIRE(ReadMeshSource(source, {}, mesh, report));
+        REQUIRE(IsSound(mesh) && mesh.Attributes().Normals() != nullptr);
+        const MeshNormalOverlay& layer = *mesh.Attributes().Normals();
+        // 정점 1 둘레는 앞으로 돌아 이어지므로 하나다. 정점 4는 둘로 갈린다.
+        CHECK(layer.ElementCount() == 8);
+        for (const uint32 edge : mesh.Edges()) {
+            CHECK(layer.IsSeamEdge(edge) == (mesh.EdgeVertices(edge) == MeshIndexPair{{1, 4}}));
+        }
+
+        REQUIRE(RecomputeNormals(mesh));
+        CHECK(layer.GetValue(layer.ElementAt(1, 4)).Equals(Vec3(0, 0, 1), 1.0e-6f));
+        CHECK(layer.GetValue(layer.ElementAt(3, 4)).Equals(Vec3(-1, 0, 0), 1.0e-6f));
+        MeshSource written(allocator);
+        REQUIRE(WriteMeshSource(mesh, {}, written));
+        DynamicMesh back(allocator);
+        REQUIRE(ReadMeshSource(written, {}, back, report));
+        CHECK(back.Attributes().Normals()->ElementCount() == 8);
+    }
+}
+
+// 딱딱한 모서리에 닿지 않는 정점에서는 부채꼴이 갈라져 있어도 값이 같으면 나눠 쓴다.
+TEST(ReadMeshSource_HardEdgesSplitOnlyWhereTheyTouch) {
+    SystemAllocator allocator;
+    MeshSource source(allocator);
+    // 정점 0에서만 만나는 두 장과, 딱딱한 모서리 5-6을 나눠 쓰는 두 장이다.
+    BuildSource(source,
+                {{0, 0, 0},
+                 {1, 0, 0},
+                 {0, 1, 0},
+                 {-1, 0, 0},
+                 {0, -1, 0},
+                 {5, 0, 0},
+                 {5, 1, 0},
+                 {4, 0, 0},
+                 {6, 0, 0}},
+                {{{0, 2, 1}}, {{0, 4, 3}}, {{5, 7, 6}}, {{5, 6, 8}}});
+    (void)AddCornerValues(source, MeshAttributeName::Normal, MeshValueType::Vec3);
+    const auto hard =
+        source.AddAttribute(MeshElement::Edge, MeshAttributeName::IsHard, MeshValueType::Bool, 1);
+    REQUIRE(hard);
+    for (uint32 edge = 0; edge < source.Count(MeshElement::Edge); ++edge) {
+        const MeshEdgeVertices ends = source.Edges()[edge];
+        source.BoolValues(hard.Value(), 0)[edge] = ends.first == 5 && ends.second == 6 ? 1 : 0;
+    }
+
+    DynamicMesh mesh(allocator);
+    MeshReadReport report;
+    REQUIRE(ReadMeshSource(source, {}, mesh, report));
+    const MeshNormalOverlay& layer = *mesh.Attributes().Normals();
+    CHECK(layer.ElementAt(0, 0) == layer.ElementAt(1, 0));
+    CHECK(layer.ElementAt(2, 5) != layer.ElementAt(3, 5));
+    CHECK(layer.ElementAt(2, 6) != layer.ElementAt(3, 6));
+}
+
+// 앞뒤 두 장은 정점에 닿지 않는 모서리로도 이어진다. 그 모서리로는 조각이 이어지지 않는다.
+TEST(ReadMeshSource_HardEdgesSplitTwoSidedTriangles) {
+    SystemAllocator allocator;
+    MeshSource source(allocator);
+    BuildSource(source, {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, {{{0, 1, 2}}, {{1, 0, 2}}});
+    const auto hard =
+        source.AddAttribute(MeshElement::Edge, MeshAttributeName::IsHard, MeshValueType::Bool, 1);
+    REQUIRE(hard);
+    for (uint32 edge = 0; edge < source.Count(MeshElement::Edge); ++edge) {
+        source.BoolValues(hard.Value(), 0)[edge] = source.Edges()[edge].first == 0 ? 1 : 0;
+    }
+
+    DynamicMesh mesh(allocator);
+    MeshReadReport report;
+    REQUIRE(ReadMeshSource(source, {}, mesh, report));
+    const MeshNormalOverlay& layer = *mesh.Attributes().Normals();
+    CHECK(layer.ElementAt(0, 0) != layer.ElementAt(1, 0));
+    CHECK(layer.ElementAt(0, 1) == layer.ElementAt(1, 1));
+}
+
+// 다각형 층은 늘 마지막이라 쓰기 전에 없앨 수 있다. 없애지 않으면 원본에 남는다.
+TEST(ReadMeshSource_PolygonLayerIsTheLastOne) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    BuildGrid(mesh, 1, 1);
+    REQUIRE(mesh.Attributes().SetGroupLayerCount(1));
+    MeshSource source(allocator);
+    REQUIRE(WriteMeshSource(mesh, {}, source));
+    MeshReadReport report;
+    for (uint32 round = 0; round < 3; ++round) {
+        REQUIRE(ReadMeshSource(source, {.polygonLayer = true}, mesh, report));
+        REQUIRE(report.polygonLayer == 1 && mesh.Attributes().GroupLayerCount() == 2);
+        REQUIRE(mesh.Attributes().SetGroupLayerCount(report.polygonLayer));
+        REQUIRE(WriteMeshSource(mesh, {}, source));
+    }
+
+    REQUIRE(ReadMeshSource(source, {}, mesh, report));
+    CHECK(mesh.Attributes().GroupLayerCount() == 1);
 }
 
 TEST(ReadMeshSource_RefusesBrokenSources) {
@@ -189,6 +343,10 @@ TEST(ReadMeshSource_OutOfMemoryChangesNothing) {
                 {{{0, 1, 2}}, {{1, 0, 3}}, {{0, 1, 4}}}, 2);
     (void)AddCornerValues(source, MeshAttributeName::TexCoord, MeshValueType::Vec2, 2);
     (void)AddCornerValues(source, MeshAttributeName::Normal, MeshValueType::Vec3);
+    const auto hard =
+        source.AddAttribute(MeshElement::Edge, MeshAttributeName::IsHard, MeshValueType::Bool, 1);
+    REQUIRE(hard);
+    source.BoolValues(hard.Value(), 0)[0] = 1;
     REQUIRE(source.AddAttribute(MeshElement::Vertex, DynamicMeshAttributeName::WeightLayers,
                                 MeshValueType::Float, 1));
     bool finished = false;

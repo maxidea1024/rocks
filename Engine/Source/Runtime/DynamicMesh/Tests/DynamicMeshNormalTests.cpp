@@ -293,7 +293,8 @@ TEST(DynamicMeshNormals_IgnoreSlivers) {
         const uint32 sliver = AddFace(mesh, 0, 1, 2);
         (void)AddFace(mesh, 0, 2, 3);
         (void)AddFace(mesh, 2, 1, 3);
-        rounded += mesh.TriangleNormal(sliver) != Vec3d() ? 1 : 0;
+        rounded += mesh.TriangleArea(sliver) != 0.0 ? 1 : 0;
+        CHECK(mesh.TriangleNormal(sliver) == Vec3d());
         const Vec3 up(mesh.TriangleNormal(1));
         REQUIRE(ComputeVertexNormals(mesh, {.byArea = false, .byAngle = true}));
         const MeshNormalOverlay& normals = NormalsOf(mesh);

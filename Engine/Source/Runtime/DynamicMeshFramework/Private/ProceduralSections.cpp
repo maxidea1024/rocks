@@ -80,13 +80,21 @@ private:
             return difference;
         }
 
-        // 법선이 없으면 면의 법선을 쓰므로 삼각형마다 따로다.
-        if (detail::ElementOf(attributes_.Normals(), left) == InvalidMeshId &&
-            left.triangle != right.triangle) {
+        // 법선이 없으면 면의 법선을 쓰므로 삼각형마다 따로다. 여기까지 왔으면 두 코너의 법선은
+        // 같다.
+        if (left.triangle != right.triangle && NormalAt(left) == Vec3()) {
             return left.triangle < right.triangle ? -1 : 1;
         }
 
         return 0;
+    }
+
+    // 길이가 0인 법선은 "계산할 값"이므로 없는 것과 같다. 없으면 0이다.
+    Vec3 NormalAt(const detail::TriangleCorner& at) const noexcept {
+        const uint32 element = detail::ElementOf(attributes_.Normals(), at);
+        return element == InvalidMeshId
+                   ? Vec3()
+                   : attributes_.Normals()->GetValue(element).NormalizedOr(Vec3());
     }
 
     ProceduralMeshVertex MakeVertex(const detail::TriangleCorner& at) const noexcept {
@@ -94,10 +102,8 @@ private:
         vertex.position = Vec3(mesh_.Position(mesh_.TriangleVertices(at.triangle)[at.corner]));
 
         const Vec3 face = Vec3(mesh_.TriangleNormal(at.triangle)).NormalizedOr(vertex.normal);
-        const uint32 normal = detail::ElementOf(attributes_.Normals(), at);
-        vertex.normal = normal == InvalidMeshId
-                            ? face
-                            : attributes_.Normals()->GetValue(normal).NormalizedOr(face);
+        const Vec3 normal = NormalAt(at);
+        vertex.normal = normal == Vec3() ? face : normal;
 
         Vec3 perpendicular;
         Vec3 unused;

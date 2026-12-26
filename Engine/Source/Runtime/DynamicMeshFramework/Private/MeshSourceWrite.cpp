@@ -1,6 +1,4 @@
 // DynamicMesh를 MeshSource로 옮기기다(Docs/Design/DynamicMesh 5.6.2절).
-#include "OverlaySet.h"
-
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <DynamicMesh/DynamicMesh.h>
@@ -16,7 +14,7 @@ public:
     MeshSourceWriter(const DynamicMesh& mesh, const MeshWriteOptions& options,
                      MeshSource& source) noexcept
         : mesh_(mesh), attributes_(mesh.Attributes()), options_(options), source_(source),
-          vertices_(source.GetAllocator()), corners_(source.GetAllocator()) {
+          vertices_(source.GetAllocator()) {
     }
 
     Result<void> Write() noexcept {
@@ -129,29 +127,20 @@ private:
     }
 
     Result<void> WriteTriangles() noexcept {
-        const detail::OverlaySet overlays(attributes_, MeshAttributes::MaxUvLayers);
-        auto grouped =
-            corners_.Build(mesh_, [&overlays](const detail::TriangleCorner& left,
-                                              const detail::TriangleCorner& right) noexcept {
-                return overlays.Compare(left, right);
-            });
-        if (!grouped) {
-            return grouped;
-        }
-
-        // 코너의 번호는 묶음의 번호와 같다.
-        for (uint32 group = 0; group < corners_.Count(); ++group) {
-            const detail::TriangleCorner head = corners_.Head(group);
-            const uint32 vertex = mesh_.TriangleVertices(head.triangle)[head.corner];
-            if (auto added = source_.AddCorner(vertices_[vertex]); !added) {
-                return Result<void>::Failure(added.Error());
-            }
-        }
-
+        // 코너는 삼각형마다 셋을 새로 만든다. 값이 같아도 나눠 쓰지 않는다: 정적 메시 빌드가 접선과
+        // 라이트맵 UV를 코너마다 쓰므로, 나눠 쓰면 마지막 삼각형의 값이 다른 삼각형에도 남는다.
         for (const uint32 triangle : mesh_.Triangles()) {
-            const usize first = usize{triangle} * 3;
-            const uint32 ids[3] = {corners_.Groups()[first], corners_.Groups()[first + 1],
-                                   corners_.Groups()[first + 2]};
+            const MeshIndexTriple corners = mesh_.TriangleVertices(triangle);
+            uint32 ids[3] = {};
+            for (uint32 corner = 0; corner < 3; ++corner) {
+                auto added = source_.AddCorner(vertices_[corners[corner]]);
+                if (!added) {
+                    return Result<void>::Failure(added.Error());
+                }
+
+                ids[corner] = added.Value();
+            }
+
             auto polygon = source_.AddPolygon(ids, MaterialOf(triangle));
             if (!polygon) {
                 return Result<void>::Failure(polygon.Error());
@@ -173,11 +162,17 @@ private:
     // 값이 있는 코너마다 write(코너, 값)을 부른다. 없는 코너는 원본의 기본값으로 남는다.
     template <typename Value, typename WriteValue>
     void ForEachCorner(const MeshOverlay<Value>& layer, const WriteValue& write) const noexcept {
-        for (uint32 corner = 0; corner < corners_.Count(); ++corner) {
-            const uint32 element = detail::ElementOf(&layer, corners_.Head(corner));
-            if (element != InvalidMeshId) {
-                write(corner, layer.GetValue(element));
+        // 코너는 삼각형을 도는 차례대로 셋씩 더했다.
+        uint32 first = 0;
+        for (const uint32 triangle : mesh_.Triangles()) {
+            if (layer.IsTriangleSet(triangle)) {
+                const MeshIndexTriple elements = layer.TriangleElements(triangle);
+                for (uint32 corner = 0; corner < 3; ++corner) {
+                    write(first + corner, layer.GetValue(elements[corner]));
+                }
             }
+
+            first += 3;
         }
     }
 
@@ -338,7 +333,6 @@ private:
     MeshSource& source_;
     // 정점 번호로 찾는 원본의 정점 번호다.
     Array<uint32> vertices_;
-    detail::CornerGroups corners_;
 };
 
 } // namespace

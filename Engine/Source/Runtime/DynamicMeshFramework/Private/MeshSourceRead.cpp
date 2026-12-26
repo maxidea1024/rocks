@@ -1,6 +1,7 @@
 // MeshSource를 DynamicMesh로 옮기기다(Docs/Design/DynamicMesh 5.6.2절).
 #include "CornerGroups.h"
 
+#include <Core/Assert.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <DynamicMesh/DynamicMesh.h>
@@ -11,6 +12,41 @@
 namespace rocks {
 
 namespace {
+
+// 유한하지 않은 값을 고친다(SanitizeMeshSource와 같은 규칙). 고쳤으면 참이다.
+bool FixUv(Vec2& value) noexcept {
+    const Vec2 kept(math::IsFinite(value.x) ? value.x : 0.0f,
+                    math::IsFinite(value.y) ? value.y : 0.0f);
+    const bool fixed = !value.IsFinite();
+    value = kept;
+    return fixed;
+}
+
+bool FixNormal(Vec3& value) noexcept {
+    if (value.IsFinite()) {
+        return false;
+    }
+
+    value = Vec3();
+    return true;
+}
+
+// 앞의 셋이 접선이고 w가 종법선의 부호다. 둘은 따로 고친다.
+bool FixTangent(Vec4& value) noexcept {
+    const Vec3 direction(value.x, value.y, value.z);
+    const bool fixed = !value.IsFinite();
+    value = Vec4(direction.IsFinite() ? direction : Vec3(), value.w < 0.0f ? -1.0f : 1.0f);
+    return fixed;
+}
+
+bool FixColor(Vec4& value) noexcept {
+    if (value.IsFinite()) {
+        return false;
+    }
+
+    value = Vec4(1, 1, 1, 1);
+    return true;
+}
 
 int32 CompareFloat(float left, float right) noexcept {
     return left < right ? -1 : (right < left ? 1 : 0);
@@ -35,7 +71,7 @@ class MeshSourceReader {
 public:
     MeshSourceReader(const MeshSource& source, DynamicMesh& mesh) noexcept
         : source_(source), mesh_(mesh), originals_(mesh.GetAllocator()),
-          groups_(mesh.GetAllocator()) {
+          groups_(mesh.GetAllocator()), sectors_(mesh.GetAllocator()), ring_(mesh.GetAllocator()) {
     }
 
     Result<void> Read(const MeshReadOptions& options) noexcept {
@@ -103,8 +139,8 @@ private:
         return Result<void>::Success();
     }
 
-    // 이미 두 삼각형이 붙은 모서리의 두 정점을 복제해 삼각형을 붙인다(UE와 같다). 그 모서리에서만
-    // 떨어지고 나머지 모서리는 이어진다.
+    // 이미 두 삼각형이 붙은 모서리의 두 정점을 복제해 삼각형을 붙인다(UE와 같다). 세 모서리가 모두
+    // 복제한 정점에 닿으므로 이 삼각형은 이웃에서 통째로 떨어진다.
     Result<void> InsertSplit(uint32 triangle, MeshIndexTriple ids) noexcept {
         bool copied[3] = {};
         for (uint32 corner = 0; corner < 3; ++corner) {
@@ -189,7 +225,7 @@ private:
         }
 
         for (uint32 channel = 0; channel < channels; ++channel) {
-            auto read = ReadCorners(*mesh_.Attributes().UvLayer(channel), Vec2(),
+            auto read = ReadCorners(*mesh_.Attributes().UvLayer(channel), FixUv,
                                     [&](uint32 corner) noexcept {
                                         return source_.GetVec2(attribute, channel, corner);
                                     });
@@ -203,7 +239,12 @@ private:
 
     Result<void> ReadNormals() noexcept {
         const uint32 attribute = FindCorner(MeshAttributeName::Normal);
-        if (attribute == MeshNoAttribute) {
+        auto hard = ReadSectors();
+        if (!hard) {
+            return Result<void>::Failure(hard.Error());
+        }
+
+        if (attribute == MeshNoAttribute && !hard.Value()) {
             return Result<void>::Success();
         }
 
@@ -211,9 +252,100 @@ private:
             return enabled;
         }
 
-        return ReadCorners(*mesh_.Attributes().Normals(), Vec3(), [&](uint32 corner) noexcept {
-            return source_.GetVec3(attribute, 0, corner);
-        });
+        const auto read = [&](uint32 corner) noexcept {
+            return attribute == MeshNoAttribute ? Vec3() : source_.GetVec3(attribute, 0, corner);
+        };
+        return ReadCorners(*mesh_.Attributes().Normals(), FixNormal, read,
+                           hard.Value() ? sectors_.Data() : nullptr);
+    }
+
+    // 딱딱한 모서리(IsHard)가 나누는 조각을 코너마다 sectors_에 적는다. 정점 둘레에서 딱딱하지 않은
+    // 모서리로 이어진 삼각형이 한 조각이다. 딱딱한 모서리에 닿지 않는 코너는 0이다. 딱딱한 모서리가
+    // 하나라도 있으면 참이다.
+    Result<bool> ReadSectors() noexcept {
+        const uint32 attribute =
+            source_.FindAttribute(MeshElement::Edge, MeshAttributeName::IsHard);
+        if (attribute == MeshNoAttribute) {
+            return Result<bool>::Success(false);
+        }
+
+        Array<bool> hard(mesh_.GetAllocator());
+        if (auto resized = hard.TryResize(mesh_.EdgeIdLimit()); !resized) {
+            return Result<bool>::Failure(resized.Error());
+        }
+
+        // 복제한 정점의 모서리는 경계라 나눌 이웃이 없다.
+        const Span<const uint8> values = source_.BoolValues(attribute, 0);
+        bool any = false;
+        for (uint32 edge = 0; edge < values.Size(); ++edge) {
+            const MeshEdgeVertices ends = source_.Edges()[edge];
+            const uint32 found =
+                values[edge] != 0 ? mesh_.FindEdge(ends.first, ends.second) : InvalidMeshId;
+            if (found != InvalidMeshId && !mesh_.IsBoundaryEdge(found)) {
+                hard[found] = true;
+                any = true;
+            }
+        }
+
+        if (!any) {
+            return Result<bool>::Success(false);
+        }
+
+        if (auto resized = sectors_.TryResize(usize{mesh_.TriangleIdLimit()} * 3); !resized) {
+            return Result<bool>::Failure(resized.Error());
+        }
+
+        for (const uint32 vertex : mesh_.Vertices()) {
+            bool touched = false;
+            for (const uint32 edge : mesh_.VertexEdges(vertex)) {
+                touched = touched || hard[edge];
+            }
+
+            if (auto split = touched ? SplitSectors(vertex, hard) : Result<void>::Success();
+                !split) {
+                return Result<bool>::Failure(split.Error());
+            }
+        }
+
+        return Result<bool>::Success(true);
+    }
+
+    uint32& SectorOf(uint32 triangle, uint32 vertex) noexcept {
+        return sectors_[usize{triangle} * 3 + mesh_.TriangleVertices(triangle).IndexOf(vertex)];
+    }
+
+    Result<void> SplitSectors(uint32 vertex, const Array<bool>& hard) noexcept {
+        uint32 sector = 0;
+        for (const uint32 start : mesh_.VertexTriangles(vertex)) {
+            if (SectorOf(start, vertex) != 0) {
+                continue;
+            }
+
+            SectorOf(start, vertex) = ++sector;
+            ring_.Clear();
+            if (auto added = ring_.TryPushBack(start); !added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            while (!ring_.IsEmpty()) {
+                const uint32 triangle = ring_.Last();
+                (void)ring_.TryPopBack();
+                for (const uint32 edge : mesh_.TriangleEdges(triangle).ids) {
+                    const uint32 next = mesh_.OtherTriangle(edge, triangle);
+                    if (next == InvalidMeshId || hard[edge] ||
+                        !mesh_.EdgeVertices(edge).Contains(vertex) || SectorOf(next, vertex) != 0) {
+                        continue;
+                    }
+
+                    SectorOf(next, vertex) = sector;
+                    if (auto added = ring_.TryPushBack(next); !added) {
+                        return Result<void>::Failure(added.Error());
+                    }
+                }
+            }
+        }
+
+        return Result<void>::Success();
     }
 
     Result<void> ReadTangents() noexcept {
@@ -227,10 +359,8 @@ private:
             return enabled;
         }
 
-        const Vec4 fallback(0, 0, 0, 1);
-        return ReadCorners(*mesh_.Attributes().Tangents(), fallback, [&](uint32 corner) noexcept {
-            const float sign = source_.GetFloat(signs, 0, corner) < 0.0f ? -1.0f : 1.0f;
-            return Vec4(source_.GetVec3(tangents, 0, corner), sign);
+        return ReadCorners(*mesh_.Attributes().Tangents(), FixTangent, [&](uint32 corner) noexcept {
+            return Vec4(source_.GetVec3(tangents, 0, corner), source_.GetFloat(signs, 0, corner));
         });
     }
 
@@ -244,31 +374,37 @@ private:
             return enabled;
         }
 
-        const Vec4 white(1, 1, 1, 1);
-        return ReadCorners(*mesh_.Attributes().Colors(), white, [&](uint32 corner) noexcept {
+        return ReadCorners(*mesh_.Attributes().Colors(), FixColor, [&](uint32 corner) noexcept {
             return source_.GetVec4(attribute, 0, corner);
         });
     }
 
-    // 층 하나를 채운다. read(원본 코너)의 값이 같은 코너끼리 원소 하나를 쓴다. 유한하지 않은 값은
-    // fallback이다.
+    // 층 하나를 채운다. read(원본 코너)의 값이 같은 코너끼리 원소 하나를 쓴다. fix(값)는 값을
+    // 고치고 고쳤으면 참을 준다. sectors를 주면 그 값도 같아야 원소를 나눠 쓴다.
     template <typename Value, typename ReadValue>
-    Result<void> ReadCorners(MeshOverlay<Value>& layer, const Value& fallback,
-                             const ReadValue& read) noexcept {
+    Result<void> ReadCorners(MeshOverlay<Value>& layer, bool (*fix)(Value&) noexcept,
+                             const ReadValue& read, const uint32* sectors = nullptr) noexcept {
         Array<Value> values(mesh_.GetAllocator());
         if (auto resized = values.TryResize(source_.Count(MeshElement::Corner)); !resized) {
             return resized;
         }
 
         for (uint32 corner = 0; corner < values.Size(); ++corner) {
-            const Value value = read(corner);
-            values[corner] = value.IsFinite() ? value : fallback;
-            report_.fixedValues += value.IsFinite() ? 0 : 1;
+            values[corner] = read(corner);
+            report_.fixedValues += fix(values[corner]) ? 1 : 0;
         }
 
         auto grouped = groups_.Build(mesh_, [&](const detail::TriangleCorner& left,
                                                 const detail::TriangleCorner& right) noexcept {
-            return CompareValue(values[SourceCorner(left)], values[SourceCorner(right)]);
+            const int32 difference =
+                CompareValue(values[SourceCorner(left)], values[SourceCorner(right)]);
+            if (difference != 0 || sectors == nullptr) {
+                return difference;
+            }
+
+            const uint32 first = sectors[left.Index()];
+            const uint32 second = sectors[right.Index()];
+            return first < second ? -1 : (second < first ? 1 : 0);
         });
         if (!grouped) {
             return grouped;
@@ -376,9 +512,30 @@ private:
     // 복제한 정점마다 원본의 정점이다.
     Array<uint32> originals_;
     detail::CornerGroups groups_;
+    // 코너마다 딱딱한 모서리가 나누는 조각이다(ReadSectors).
+    Array<uint32> sectors_;
+    // 정점 하나의 삼각형이다. 정점마다 다시 쓴다.
+    Array<uint32> ring_;
 };
 
 } // namespace
+
+Result<void> ReadMaterialSlotNames(const MeshSource& source, Array<StringView>& names) noexcept {
+    const uint32 attribute =
+        source.FindAttribute(MeshElement::PolygonGroup, MeshAttributeName::MaterialSlotName);
+    const uint32 count = attribute == MeshNoAttribute ? 0 : source.Count(MeshElement::PolygonGroup);
+    if (auto reserved = names.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    names.Clear();
+    for (uint32 group = 0; group < count; ++group) {
+        const bool added = names.TryPushBack(source.NameValue(attribute, 0, group)).IsOk();
+        ROCKS_ASSERT(added);
+    }
+
+    return Result<void>::Success();
+}
 
 Result<void> ReadMeshSource(const MeshSource& source, const MeshReadOptions& options,
                             DynamicMesh& mesh, MeshReadReport& report,

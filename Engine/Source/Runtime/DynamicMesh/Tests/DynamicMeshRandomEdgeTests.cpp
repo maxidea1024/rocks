@@ -1,4 +1,4 @@
-// 모서리 연산을 섞어 하며 정답 구현과 맞대는 시험이다(Docs/Design/DynamicMesh 5.7절). 정답은 접기와
+// 모서리 연산을 섞어 하며 정답 구현과 맞대는 시험이다(Docs/Design/DynamicMesh 5.8절). 정답은 접기와
 // 합치기를 정점 이름 바꾸기로 하고, 그 결과가 메시 규칙을 지키는지로 받아들일지 정한다.
 #include "DynamicMeshModel.h"
 #include "DynamicMeshTestSupport.h"

@@ -1,3 +1,5 @@
+#include "MeshFaceMath.h"
+
 #include <Core/Math/MathUtility.h>
 #include <DynamicMesh/DynamicMesh.h>
 
@@ -188,9 +190,9 @@ void DynamicMesh::TrianglePositions(uint32 triangle, Vec3d (&positions)[3]) cons
 }
 
 Vec3d DynamicMesh::TriangleNormal(uint32 triangle) const noexcept {
-    const MeshIndexTriple corners = TriangleVertices(triangle);
-    const Vec3d& a = Position(corners[0]);
-    return Cross(Position(corners[2]) - a, Position(corners[1]) - a).NormalizedOr(Vec3d());
+    Vec3d positions[3];
+    TrianglePositions(triangle, positions);
+    return detail::FaceShape(positions).normal;
 }
 
 double DynamicMesh::TriangleArea(uint32 triangle) const noexcept {

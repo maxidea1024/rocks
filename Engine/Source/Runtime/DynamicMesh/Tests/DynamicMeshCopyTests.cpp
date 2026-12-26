@@ -1,4 +1,4 @@
-// 메시를 통째로 옮기고 번호를 당기는 시험이다(Docs/Design/DynamicMesh 5.3·5.7절).
+// 메시를 통째로 옮기고 번호를 당기는 시험이다(Docs/Design/DynamicMesh 5.3·5.8절).
 #include "DynamicMeshTestSupport.h"
 
 #include <Core/Move.h>

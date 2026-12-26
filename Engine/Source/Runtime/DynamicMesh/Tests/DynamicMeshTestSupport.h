@@ -7,7 +7,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <DynamicMesh/DynamicMesh.h>
 
-// DynamicMesh 시험이 함께 쓰는 메시와 비교 함수다(Docs/Design/DynamicMesh 5.7절).
+// DynamicMesh 시험이 함께 쓰는 메시와 비교 함수다(Docs/Design/DynamicMesh 5.8절).
 namespace rocks::dynamic_mesh_test {
 
 // CheckMesh가 맞다고 하는지다. 아니면 어긋난 규칙을 시험 실패로 남긴다.

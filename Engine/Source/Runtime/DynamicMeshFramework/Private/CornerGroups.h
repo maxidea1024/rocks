@@ -14,6 +14,10 @@ struct TriangleCorner {
     static TriangleCorner FromIndex(usize index) noexcept {
         return {static_cast<uint32>(index / 3), static_cast<uint32>(index % 3)};
     }
+
+    usize Index() const noexcept {
+        return usize{triangle} * 3 + corner;
+    }
 };
 
 // 정점마다 값이 같은 코너끼리 묶는다. 묶음의 번호는 정점 번호의 차례이고, 같은 메시에서는 언제나

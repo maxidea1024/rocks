@@ -1,4 +1,4 @@
-// 기본 연산을 섞어 하며 정답 구현과 맞대는 시험이다(Docs/Design/DynamicMesh 5.7절).
+// 기본 연산을 섞어 하며 정답 구현과 맞대는 시험이다(Docs/Design/DynamicMesh 5.8절).
 #include "DynamicMeshModel.h"
 #include "DynamicMeshTestSupport.h"
 

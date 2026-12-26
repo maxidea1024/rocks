@@ -110,14 +110,14 @@ TEST(WriteMeshSource_RoundTripsEveryLayer) {
     }
 }
 
-TEST(WriteMeshSource_SharesCornersAndMarksHardEdges) {
+TEST(WriteMeshSource_MarksHardEdges) {
     SystemAllocator allocator;
     DynamicMesh mesh(allocator);
     BuildGrid(mesh, 2, 1);
     MeshSource source(allocator);
     REQUIRE(WriteMeshSource(mesh, {}, source));
-    // 층이 없으면 정점마다 코너 하나이고 속성이 없다.
-    CHECK(IsValid(source) && source.Count(MeshElement::Corner) == 6);
+    // 코너는 삼각형마다 셋이다. 층이 없으면 속성도 없다.
+    CHECK(IsValid(source) && source.Count(MeshElement::Corner) == 12);
     CHECK(source.AttributeCount() == 0 && source.Count(MeshElement::PolygonGroup) == 1);
 
     REQUIRE(mesh.Attributes().SetGroupLayerCount(1));
@@ -127,7 +127,7 @@ TEST(WriteMeshSource_SharesCornersAndMarksHardEdges) {
     }
 
     REQUIRE(ComputeNormalsByGroup(mesh, 0) && WriteMeshSource(mesh, {}, source));
-    CHECK(IsValid(source) && source.Count(MeshElement::Corner) == 8);
+    CHECK(IsValid(source) && source.Count(MeshElement::Corner) == 12);
     const uint32 hard = source.FindAttribute(MeshElement::Edge, MeshAttributeName::IsHard);
     REQUIRE(hard != MeshNoAttribute);
     for (uint32 edge = 0; edge < source.Count(MeshElement::Edge); ++edge) {
@@ -136,7 +136,7 @@ TEST(WriteMeshSource_SharesCornersAndMarksHardEdges) {
     }
 }
 
-// 거울 UV가 만나는 자리는 접선에만 이음매가 있다. 그 코너도 나뉘어야 한다.
+// 거울 UV가 만나는 자리는 접선에만 이음매가 있다.
 TEST(WriteMeshSource_KeepsTangentSeams) {
     SystemAllocator allocator;
     DynamicMesh mesh(allocator);
@@ -153,7 +153,7 @@ TEST(WriteMeshSource_KeepsTangentSeams) {
     REQUIRE(ComputeTangents(mesh) && mesh.Attributes().Tangents()->ElementCount() == 8);
     MeshSource source(allocator);
     REQUIRE(WriteMeshSource(mesh, {}, source));
-    CHECK(IsValid(source) && source.Count(MeshElement::Corner) == 8);
+    CHECK(IsValid(source));
     const uint32 sign = source.FindAttribute(MeshElement::Corner, MeshAttributeName::BinormalSign);
     REQUIRE(sign != MeshNoAttribute);
     for (uint32 triangle = 0; triangle < 4; ++triangle) {
@@ -200,6 +200,15 @@ TEST(WriteMeshSource_NamesMaterialSlots) {
     CHECK(source.NameValue(slot, 0, 1) == "Moss" && source.NameValue(slot, 0, 2).IsEmpty());
     REQUIRE(WriteMeshSource(mesh, {names}, source));
     CHECK(IsValid(source) && source.Count(MeshElement::PolygonGroup) == 5);
+
+    // 고칠 원본의 이름을 그 원본에 다시 쓴다.
+    Array<StringView> slots(allocator);
+    REQUIRE(ReadMaterialSlotNames(source, slots) && slots.Size() == 5);
+    REQUIRE(WriteMeshSource(mesh, {slots.View()}, source));
+    REQUIRE(ReadMaterialSlotNames(source, slots) && slots.Size() == 5);
+    CHECK(slots[0] == "Rock" && slots[4] == "Mud");
+    REQUIRE(WriteMeshSource(mesh, {}, source));
+    CHECK(ReadMaterialSlotNames(source, slots) && slots.IsEmpty());
 }
 
 TEST(WriteMeshSource_RefusesWhatDoesNotFit) {

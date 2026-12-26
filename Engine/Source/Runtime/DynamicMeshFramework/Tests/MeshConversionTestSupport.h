@@ -9,7 +9,7 @@
 #include <MeshSource/MeshSourceValidation.h>
 #include <TestSupport/Test.h>
 
-// 메시 변환 시험이 함께 쓰는 메시다(Docs/Design/DynamicMesh 5.7절).
+// 메시 변환 시험이 함께 쓰는 메시다(Docs/Design/DynamicMesh 5.8절).
 namespace rocks::mesh_conversion_test {
 
 inline bool IsSound(const DynamicMesh& mesh) noexcept {

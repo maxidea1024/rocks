@@ -99,6 +99,21 @@ TEST(BuildProceduralSections_UsesFaceNormalsWithoutNormals) {
                                                                      1.0e-6f));
 }
 
+// 길이가 0인 법선은 없는 법선과 같다. 정점 하나로 붙어 있어도 삼각형마다 자기 면의 법선을 쓴다.
+TEST(BuildProceduralSections_ZeroNormalsAreMissing) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    BuildGrid(mesh, 1, 1);
+    REQUIRE(mesh.SetPosition(3, Vec3d(1, 1, 1)) == MeshEditStatus::Ok);
+    REQUIRE(mesh.Attributes().EnableNormals() && mesh.Attributes().Normals()->CreatePerVertex());
+    Array<ProceduralMeshSection> sections(allocator);
+    REQUIRE(BuildProceduralSections(mesh, sections) && sections[0].vertices.Size() == 6);
+    for (usize index = 0; index < 6; ++index) {
+        const Vec3 face(mesh.TriangleNormal(static_cast<uint32>(index / 3)));
+        CHECK(sections[0].vertices[sections[0].indices[index]].normal.Equals(face, 1.0e-6f));
+    }
+}
+
 TEST(BuildProceduralSections_KeepsTangentSeams) {
     SystemAllocator allocator;
     DynamicMesh mesh(allocator);
