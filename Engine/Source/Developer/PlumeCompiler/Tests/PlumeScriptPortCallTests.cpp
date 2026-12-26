@@ -47,10 +47,31 @@ struct PortCallStage {
         doc.Connect(call, out, set, "Particles.X");
     }
 
+    // call의 멤버 핀을 port에 잇고 vec3 출력 out을 사슬 끝 MapSet의 Particles.V에 잇는다(set 뒤에
+    // MapSet을 하나 더 두고 출력 노드를 그쪽으로 옮긴다 — Particles.V도 속성이 된다).
+    void UseVector(Guid call, StringView out) noexcept {
+        const Guid vectors = doc.MapSet({{"Particles.V", "vec3"}});
+        doc.Connect(port, "Output", call, "Fixture");
+        doc.Connect(get, "Particles.Y", set, "Particles.X");
+        doc.Connect(set, "Dest", vectors, "Source");
+        doc.Connect(call, out, vectors, "Particles.V");
+        for (nodegraph::GraphEdge& edge : doc.Main().edges) {
+            if (edge.toNode == output) {
+                edge.fromNode = vectors;
+            }
+        }
+
+        vector = true;
+    }
+
     PlumeCompiledScript Compile(PlumeScriptRole role = PlumeScriptRole::ParticleUpdate) noexcept {
         const PlumeScriptAttribute attributes[] = {{env.Intern("Particles.X"), PlumeTypes::Float},
-                                                   {env.Intern("Particles.Y"), PlumeTypes::Float}};
-        return doc.Compile(output, role, attributes);
+                                                   {env.Intern("Particles.Y"), PlumeTypes::Float},
+                                                   {env.Intern("Particles.V"), PlumeTypes::Vec3}};
+        constexpr usize scalarAttributes = 2;
+        return doc.Compile(output, role,
+                           Span<const PlumeScriptAttribute>(
+                               attributes, vector ? scalarAttributes + 1 : scalarAttributes));
     }
 
     PortScriptEnv& env;
@@ -60,6 +81,8 @@ struct PortCallStage {
     Guid get;
     Guid set;
     Guid output;
+    // UseVector가 Particles.V를 속성에 더했는가다.
+    bool vector = false;
 };
 
 // 결과를 결합 함수와 함께 실행한 Particles.X다(Particles.Y = PortCallY(row)).
@@ -408,11 +431,7 @@ TEST(PlumeCompiler_PortCallErrors) {
     CHECK(expect(
         [](PortScriptEnv& context, PortCallStage& stage) noexcept {
             const Guid call = PortCall(stage.doc, context.ports.port, "Tagged", {{"Nope", "x"}});
-            stage.doc.Connect(stage.port, "Output", call, "Fixture");
-            const Guid set = stage.doc.MapSet({{"Particles.V", "vec3"}});
-            stage.doc.Connect(stage.map, "Output", set, "Source");
-            stage.doc.Connect(call, "result", set, "Particles.V");
-            stage.doc.Connect(set, "Dest", stage.set, "Source");
+            stage.UseVector(call, "result");
             return call;
         },
         Code::PortSpecifierInvalid, "Nope"));
@@ -420,11 +439,7 @@ TEST(PlumeCompiler_PortCallErrors) {
         [](PortScriptEnv& context, PortCallStage& stage) noexcept {
             const Guid call = PortCall(stage.doc, context.ports.port, "Tagged",
                                        {{"Mode", "Linear"}, {"Mode", "Cubic"}});
-            stage.doc.Connect(stage.port, "Output", call, "Fixture");
-            const Guid set = stage.doc.MapSet({{"Particles.V", "vec3"}});
-            stage.doc.Connect(stage.map, "Output", set, "Source");
-            stage.doc.Connect(call, "result", set, "Particles.V");
-            stage.doc.Connect(set, "Dest", stage.set, "Source");
+            stage.UseVector(call, "result");
             return call;
         },
         Code::PortSpecifierInvalid, "Mode"));
@@ -488,6 +503,11 @@ TEST(PlumeCompiler_PortCallErrors) {
         bytes.Clear();
         Need(bytes.TryPushBack(PortCallCorruptByte).IsOk(), "corrupt byte failed");
         const PlumeCompiledScript compiled = stage.Compile();
+        if (compiled.messages.Size() != 1 ||
+            CountMessages(compiled, Code::InvalidNodeProperties) != 1) {
+            PrintCompileMessages(compiled.messages);
+        }
+
         CHECK(CountMessages(compiled, Code::InvalidNodeProperties) == 1);
         CHECK(compiled.messages.Size() == 1 && !compiled.succeeded);
     }

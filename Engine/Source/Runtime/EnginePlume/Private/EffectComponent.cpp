@@ -144,9 +144,10 @@ PlumeBounds ToBounds(const Optional<Box<double>>& stored) noexcept {
 
 EffectComponent::EffectComponent(Allocator& allocator) noexcept
     : SceneComponent(allocator), parameterOverrides_(allocator),
-      parameterOverrideObjects_(allocator), systemFinished(allocator), system_(allocator),
-      emitterBounds_(allocator), objectSlots_(allocator), userPortTable_(allocator),
-      retiredUserPorts_(allocator) {
+      parameterOverrideObjects_(allocator), userPortOverrideNames_(allocator),
+      userPortOverrideObjects_(allocator), systemFinished(allocator), system_(allocator),
+      emitterBounds_(allocator), objectSlots_(allocator), userPortOverrideRuntimes_(allocator),
+      userPortTable_(allocator), retiredUserPorts_(allocator) {
     // solo 보조 tick이다(8.23절 — 걸기는 solo 활성 때).
     DeclareTickFunction(EffectSoloTickFunction);
 }
@@ -178,6 +179,8 @@ void EffectComponent::ChangeSystem(bool wasActive, bool resetOverrides) noexcept
     DestroyInstance();
     ReleaseSystem();
     data_ = SharedPtr<const PlumeSystemRuntimeData>();
+    // 실행 설정이 없으니 User 포트 override 실행 객체를 뗀다(새 실행 설정이 다시 만든다).
+    RebuildUserPortRuntimes();
     awaitingReady_ = false;
     awaitingReset_ = false;
     loadFailed_ = false;
@@ -187,10 +190,12 @@ void EffectComponent::ChangeSystem(bool wasActive, bool resetOverrides) noexcept
     }
 
     if (resetOverrides) {
-        // 객체 lease를 놓고(저장소 되돌림은 인스턴스가 이미 없다) override 둘을 함께 비운다.
+        // 객체 lease를 놓고(저장소 되돌림은 인스턴스가 이미 없다) override 둘과 User 포트
+        // override를 함께 비운다(9.10.7절).
         ReleaseObjectLoads();
         parameterOverrides_.Clear();
         parameterOverrideObjects_.Clear();
+        ClearUserPortOverrides();
     }
 
     if (IsRegistered()) {
@@ -212,8 +217,10 @@ EffectComponent::ApplyLoadedSystem(AssetId requested,
 
     data_ = Move(data);
     loadFailed_ = false;
-    // 선언을 알게 됐으니 객체 slot의 기대 타입·거절을 다시 맞춘다(10.17.4절 — 활성 전).
+    // 선언을 알게 됐으니 객체 slot의 기대 타입·거절을 다시 맞추고 User 포트 override 실행 객체를
+    // 새 실행 설정으로 다시 만든다(10.17.4절·9.10.7절 — 활성 전).
     SyncObjectLoads(IsRegistered());
+    RebuildUserPortRuntimes();
     if (awaitingReady_) {
         const bool reset = awaitingReset_;
         awaitingReady_ = false;
@@ -309,7 +316,7 @@ void EffectComponent::Activate(bool reset) noexcept {
         Array<PlumeSimUserParameter> userValues(parameterOverrides_.GetAllocator());
         ResolveOverrides(userValues);
         settings.userValues = userValues.View();
-        // User 포트는 준비된 DataPort override, 없으면 실행 설정 기본값이다(9.10.7절 — 실행 객체는
+        // User 포트는 override 실행 객체, 없으면 실행 설정 기본값이다(9.10.7절 — 실행 객체는
         // 인스턴스를 지운 뒤에 놓는다). 테이블을 만들지 못했으면(Warning을 냈다) 기본값이다.
         ApplyUserPorts();
         settings.userPorts = userPortTable_.Size() == data_->userPorts.Size()
@@ -592,6 +599,8 @@ void EffectComponent::OnUnregister() noexcept {
     ReleaseSystem();
     ReleaseObjectLoads();
     data_ = SharedPtr<const PlumeSystemRuntimeData>();
+    // override 객체는 남기고(레벨에 저장된다) 실행 객체만 뗀다.
+    RebuildUserPortRuntimes();
     awaitingReady_ = false;
     awaitingReset_ = false;
     DestroyEffectActor();
@@ -1216,13 +1225,8 @@ void EffectComponent::ResolveOverrides(Array<PlumeSimUserParameter>& resolved) c
             error = ErrorCode::NotFound;
         } else if (PlumeTypeRegistry::Layout(declared->type)->typeClass ==
                    PlumeTypeClass::DataPort) {
-            // DataPort override는 저장소 값이 아니라 User 포트 테이블이다(9.10.7절 — 자리 준비가
-            // 실행 객체를 만든다). 선언과 맞지 않는 항목만 알린다.
-            const bool hasAsset = order < parameterOverrideObjects_.Size() &&
-                                  !parameterOverrideObjects_[order].asset.IsNull();
-            if (!ObjectOverrideFits(type.Value(), *declared, hasAsset)) {
-                error = ErrorCode::TypeMismatch;
-            }
+            // DataPort 선언은 값·객체 override가 아니다(User 포트는 UserPortOverride — 9.10.7절).
+            error = ErrorCode::TypeMismatch;
         } else if (PlumeTypeRegistry::Layout(type.Value())->typeClass == PlumeTypeClass::Object) {
             // 객체 override는 준비된 것만 넣는다(대기·실패·건너뜀은 기본 객체 — 10.17.4절).
             const bool hasAsset = order < parameterOverrideObjects_.Size() &&

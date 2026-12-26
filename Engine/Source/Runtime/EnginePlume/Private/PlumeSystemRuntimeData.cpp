@@ -10,6 +10,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <EnginePlume/PlumeRegistryMeshBoundsLookup.h>
+#include <EnginePlume/PlumeUserPortObject.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/StructRefArray.h>
 #include <Plume/PlumeCompiledFormat.h>
@@ -404,40 +405,6 @@ Result<void> RuntimeMeshReaders(const PlumeCompiledSystemData& compiled, StringV
     return Result<void>::Success();
 }
 
-// User 근원 이름(대소문자 무시)의 DataPort User 매개변수 기본 객체다(PlumeParameterArchive
-// 차례 — Object·DataPort 매개변수의 k번째 userParameterObjects 원소). 매개변수가 없으면 null이다.
-Result<ObjectHandle> UserPortObject(const PlumeSystem& system, NamePool& names,
-                                    StringView name) noexcept {
-    usize nextObject = 0;
-    for (const PlumeStoredParameter& stored : system.userParameters) {
-        // RuntimeUsers가 이름·타입을 이미 읽었다.
-        auto typeText = names.Acquire(stored.type);
-        if (!typeText) {
-            return Result<ObjectHandle>::Failure(typeText.Error());
-        }
-
-        const PlumeTypeId type = PlumeTypeRegistry::Find(typeText.Value().View()).Value();
-        const PlumeTypeClass typeClass = PlumeTypeRegistry::Layout(type)->typeClass;
-        if (typeClass != PlumeTypeClass::Object && typeClass != PlumeTypeClass::DataPort) {
-            continue;
-        }
-
-        auto nameText = names.Acquire(stored.name);
-        if (!nameText) {
-            return Result<ObjectHandle>::Failure(nameText.Error());
-        }
-
-        if (typeClass == PlumeTypeClass::DataPort &&
-            EqualsIgnoringAsciiCase(nameText.Value().View(), name)) {
-            return Result<ObjectHandle>::Success(system.userParameterObjects.View()[nextObject]);
-        }
-
-        ++nextObject;
-    }
-
-    return Result<ObjectHandle>::Success(ObjectHandle{});
-}
-
 // 포트 근원 하나의 실행 객체를 만든다(9.10.7절). 객체 없음·class 다름은 CorruptData다.
 Result<UniquePtr<PlumePortRuntime>> RuntimePort(const PlumeSystemRuntimeInput& input,
                                                 const PlumeCompiledPortSourceData& source,
@@ -514,7 +481,7 @@ Result<void> RuntimePorts(const PlumeSystem& system, const PlumeCompiledSystemDa
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
-        auto object = UserPortObject(system, *input.names, source.name.View());
+        auto object = PlumeUserPortObject(system, *input.names, source.name.View());
         if (!object) {
             return Result<void>::Failure(object.Error());
         }

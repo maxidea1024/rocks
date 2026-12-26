@@ -7,7 +7,7 @@
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
-#include <Base/NumericLimits.h>
+#include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/ComponentAssetSlots.h>
@@ -15,16 +15,17 @@
 #include <EnginePlume/EffectComponent.h>
 #include <EnginePlume/EnginePlumeModule.h>
 #include <EnginePlume/PlumeWorldSubsystem.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/PathTarget.h>
+#include <Object/PropertyPath.h>
+#include <Object/RuntimeTypeOps.h>
 #include <Object/SoftObjectRef.h>
 #include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
-#include <PlumeTestFixtures/PlumeFixtureOtherPort.generated.h>
-#include <PlumeTestFixtures/PlumeFixtureOtherPort.h>
 #include <PlumeTestFixtures/PlumeFixturePort.generated.h>
 #include <PlumeTestFixtures/PlumeFixturePort.h>
 #include <PlumeTestFixtures/PlumeFixturePorts.h>
 #include <PlumeTestFixtures/PlumeFixtureTickPort.generated.h>
 #include <PlumeTestFixtures/PlumeFixtureTickPort.h>
-#include <PlumeVm/PlumeVmExternal.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -36,9 +37,9 @@
 // 실행 자료를 넣어 활성한다. 실패 통지(IO 실패·손상된 compiled)와 동기 실패(매니페스트에 없는 id)는
 // 활성이 대기에 머물지 않는다. 객체 User 매개변수 override(PU7d3b — 10-Renderers/
 // 10.17-Pu7dMeshPrep.ko.md 10.17.4절)는 등록이 열고, 선언 타입으로 좁혀 다시 열며, 시스템을 바꾸면
-// 놓는다. DataPort User override(PU8d2 — 09-DataPorts/09.10-Pu8dPortRuntime.ko.md 9.10.7절)는 포트
-// 에셋으로 User 포트 실행 객체를 바꾸고, 포트 tick 그룹 요구(9.10.8절)는 효과 phase를 정한다.
-// 순서는 모두 시험이 정한다(Settle·Tick).
+// 놓는다. DataPort User override(PU8d2 — 09-DataPorts/09.10-Pu8dPortRuntime.ko.md 9.10.7절 개정
+// 150)는 시스템 기본 User 포트 객체를 컴포넌트 하위 객체로 복사해 User 포트 실행 객체를 바꾸고,
+// 포트 tick 그룹 요구(9.10.8절)는 효과 phase를 정한다. 순서는 모두 시험이 정한다(Settle·Tick).
 namespace rocks::plume_system_cook_load_test {
 
 using namespace rocks::asset_test;
@@ -78,23 +79,32 @@ constexpr uint32 LoadThingOrder = 0;
 constexpr uint32 LoadMeshOrder = 1;
 constexpr uint32 LoadThingSlot = ComponentPlumeUserObjectSlotFirst + LoadThingOrder;
 constexpr uint32 LoadMeshSlot = ComponentPlumeUserObjectSlotFirst + LoadMeshOrder;
-// 포트 User 선언(User.Px)을 가진 시스템, 시험 포트 에셋, 다른 class 포트 에셋 패키지의 아래 값이다
-// (9.10.7절 시험).
+// 포트 User 선언(User.Px)을 가진 시스템 패키지의 아래 값이다(9.10.7절 시험).
 constexpr uint64 LoadPortLow = 6;
-constexpr uint64 LoadPortObjectLow = 7;
-constexpr uint64 LoadOtherPortLow = 8;
-// 포트 시스템의 기본 User 객체·포트 에셋·새 판(직접 넣는 실행 객체)의 scale이다(서로 다르다).
+// 포트 시스템의 기본 User 객체 scale과 override 사본에 쓰는 scale이다(서로 다르다).
 constexpr float LoadPortDefaultScale = 3.0f;
-constexpr float LoadPortOverrideScale = 5.0f;
-constexpr float LoadPortRefreshScale = 7.0f;
-// 포트 override 차례(유일한 객체 override)다.
-constexpr uint32 LoadPortOrder = 0;
+constexpr float LoadPortEditedScale = 7.0f;
 constexpr StringView LoadPortUserObjectName = "UserPort";
+// User 포트 이름(User. 앞부분 없이)·대소문자가 다른 같은 이름·시스템에 없는 이름이다.
+constexpr StringView LoadPortShortName = "Px";
+constexpr StringView LoadPortOtherCaseName = "user.px";
+constexpr StringView LoadPortMissingName = "Missing";
+// 첫 override 사본의 객체 이름(UserPort_<번호> — 가장 작은 빈 번호)과 시험 Warning이다.
+constexpr StringView LoadPortFirstCopyName = "UserPort_0";
+constexpr StringView LoadPortMismatchWarning =
+    "Effect user port override {Name} does not match the system ({Error}); the default user port "
+    "is used";
+constexpr StringView LoadPortCountWarning =
+    "Effect has {Names} user port override names for {Objects} objects";
+constexpr StringView LoadPortNotOverriddenWarning =
+    "Effect user port {Name} could not be overridden ({Error})";
+// 리플렉션으로 지우는 override 이름 원소 경로다(객체 표와 길이가 어긋난다).
+constexpr const char* LoadPortFirstNamePath = "userPortOverrideNames[0]";
 
-// 포트 tick 그룹 시험(9.10.8절)의 패키지 id·tick 그룹 값이다. 기본 User 포트는 LateUpdate부터,
-// 포트 에셋은 PostPhysics부터 요구한다. 범위 밖 요구는 PreRender로 clamp된다.
+// 포트 tick 그룹 시험(9.10.8절)의 패키지 id·tick 그룹 값이다. 기본 User 포트는 LateUpdate부터
+// 요구하고, override 사본은 PostPhysics부터 요구하도록 고친다. 범위 밖 요구는 PreRender로
+// clamp된다.
 constexpr uint64 LoadTickPortLow = 9;
-constexpr uint64 LoadTickPortObjectLow = 10;
 constexpr uint64 LoadTickFramelessLow = 11;
 constexpr uint32 LoadTickOutOfRangeFirst = 7;
 constexpr int32 LoadTickNoLast = -1;
@@ -176,91 +186,6 @@ Array<uint8> LoadCookedUserPortSystem(Allocator& allocator, uint64 low, bool tic
     return bytes;
 }
 
-// 대표 에셋이 Port 객체(fill이 속성을 정한다)인 패키지(id low)를 기본 처리기로 쿠킹한 byte다.
-template <class Port, class Fill>
-Array<uint8> LoadCookedPortAsset(Allocator& allocator, uint64 low, Fill&& fill) noexcept {
-    PortCookScene scene;
-    Need(scene.ready, "port cook scene did not start");
-    RootRef<Package> root;
-    const ObjectHandle port = scene.NewRepresentative(SystemCookId(low), TypeIdOf<Port>(), root);
-    fill(scene.At<Port>(port));
-    const PackageWriteOptions cooked = CookedOptions();
-    scene.profileSettings = cooked.profileSettings;
-    scene.cookerVersion = cooked.cookerVersion;
-    SystemCookOut out(scene.env.allocator);
-    CookContext context = scene.Context(out, nullptr, root.Handle(), SystemCookId(low));
-    DefaultCookProcessor fallback;
-    Need(static_cast<bool>(fallback.Cook(context)), "port asset cook failed");
-    Array<uint8> bytes(allocator);
-    Need(bytes.TryAppend(out.sink.Bytes()).IsOk(), "copy failed");
-    return bytes;
-}
-
-// Scale 결합의 행 함수다(userData = scale).
-ErrorCode LoadScaleRows(const PlumeVmExternalContext& context) noexcept {
-    const float scale = *static_cast<const float*>(context.UserData());
-    for (int32 row = 0; row < context.RowCount(); ++row) {
-        context.SetOutputFloat(0, row, context.InputFloat(0, row) * scale);
-    }
-
-    return ErrorCode::None;
-}
-
-// 새 판 통지로 직접 넣는 User 포트 실행 객체다(Scale만 결합).
-class LoadScaleRuntime final : public PlumePortRuntime {
-public:
-    explicit LoadScaleRuntime(float scale) noexcept : scale_(scale) {
-    }
-
-    Result<PlumeVmBoundExternal> Bind(const PlumePortBindInfo& info,
-                                      void* data) const noexcept override {
-        (void)data;
-        if (info.function != "Scale") {
-            return Result<PlumeVmBoundExternal>::Failure(ErrorCode::NotFound);
-        }
-
-        return Result<PlumeVmBoundExternal>::Success(
-            PlumeVmBoundExternal{&LoadScaleRows, const_cast<float*>(&scale_)});
-    }
-
-private:
-    float scale_;
-};
-
-// InitCount 결합의 행 함수다(늘 0 — tick 그룹 시험은 값을 보지 않는다).
-ErrorCode LoadZeroRows(const PlumeVmExternalContext& context) noexcept {
-    for (int32 row = 0; row < context.RowCount(); ++row) {
-        context.SetOutputFloat(0, row, 0.0f);
-    }
-
-    return ErrorCode::None;
-}
-
-// 새 판 통지로 직접 넣는 Tick 포트 실행 객체다(InitCount만 결합하고 tick 그룹을 낸다).
-class LoadTickRuntime final : public PlumePortRuntime {
-public:
-    explicit LoadTickRuntime(PlumePortTickGroups groups) noexcept : groups_(groups) {
-    }
-
-    Result<PlumeVmBoundExternal> Bind(const PlumePortBindInfo& info,
-                                      void* data) const noexcept override {
-        (void)data;
-        if (info.function != "InitCount") {
-            return Result<PlumeVmBoundExternal>::Failure(ErrorCode::NotFound);
-        }
-
-        return Result<PlumeVmBoundExternal>::Success(PlumeVmBoundExternal{&LoadZeroRows, nullptr});
-    }
-
-    PlumePortTickGroups TickGroups(const void* data) const noexcept override {
-        (void)data;
-        return groups_;
-    }
-
-private:
-    PlumePortTickGroups groups_;
-};
-
 // 쿠킹 시스템 매니페스트·로더·AssetManager·World다. 파괴 순서: World(loader가 항목을 놓는다) →
 // AssetManager Shutdown → AssetManager.
 struct CookLoadRig {
@@ -315,9 +240,8 @@ struct CookLoadRig {
                files.TryPushBack(Move(file)).IsOk();
     }
 
-    // 정상 시스템과 손상 시스템을 쓰고 AssetManager를 시작한다. ports면 포트 시스템과 포트 에셋
-    // 둘도 쓰고(9.10.7절 시험), tickPorts면 Tick 포트 시스템 둘과 Tick 포트 에셋을 쓴다(9.10.8절
-    // 시험).
+    // 정상 시스템과 손상 시스템을 쓰고 AssetManager를 시작한다. ports면 포트 시스템도 쓰고
+    // (9.10.7절 시험), tickPorts면 Tick 포트 시스템 둘을 쓴다(9.10.8절 시험).
     bool StartAssets(bool ports = false, bool tickPorts = false) noexcept {
         if (!ready ||
             !AddFile(SystemCookSystemLow,
@@ -336,15 +260,9 @@ struct CookLoadRig {
                 port.tickLast = LoadTickNoLast;
             };
         };
-        if (ports && (!AddFile(LoadPortLow, LoadCookedUserPortSystem<PlumeFixturePort>(
-                                                allocator, LoadPortLow, false, true,
-                                                scale(LoadPortDefaultScale))) ||
-                      !AddFile(LoadPortObjectLow,
-                               LoadCookedPortAsset<PlumeFixturePort>(
-                                   allocator, LoadPortObjectLow, scale(LoadPortOverrideScale))) ||
-                      !AddFile(LoadOtherPortLow, LoadCookedPortAsset<PlumeFixtureOtherPort>(
-                                                     allocator, LoadOtherPortLow,
-                                                     [](PlumeFixtureOtherPort&) noexcept {})))) {
+        if (ports && !AddFile(LoadPortLow, LoadCookedUserPortSystem<PlumeFixturePort>(
+                                               allocator, LoadPortLow, false, true,
+                                               scale(LoadPortDefaultScale)))) {
             return false;
         }
 
@@ -352,9 +270,6 @@ struct CookLoadRig {
             (!AddFile(LoadTickPortLow, LoadCookedUserPortSystem<PlumeFixtureTickPort>(
                                            allocator, LoadTickPortLow, true, true,
                                            tickFirst(PlumeLateUpdatePhase))) ||
-             !AddFile(LoadTickPortObjectLow,
-                      LoadCookedPortAsset<PlumeFixtureTickPort>(
-                          allocator, LoadTickPortObjectLow, tickFirst(PlumePostPhysicsPhase))) ||
              !AddFile(LoadTickFramelessLow, LoadCookedUserPortSystem<PlumeFixtureTickPort>(
                                                 allocator, LoadTickFramelessLow, true, false,
                                                 tickFirst(PlumeLateUpdatePhase))))) {
@@ -475,6 +390,34 @@ struct CookLoadRig {
                                          })
                  .IsOk(),
              "effect component was not reached");
+    }
+
+    // 효과 컴포넌트의 리플렉션 배열 원소를 지운다(Details·undo와 같은 길 — Apply가 다시 맞춘다).
+    Result<void> RemovePath(ObjectHandle component, const char* text) noexcept {
+        auto lease = types.Acquire(ObjectTypeIdOf<EffectComponent>());
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        PropertyPathBuffer path;
+        if (auto parsed = ParsePropertyPath(lease.Value(), text, path); !parsed) {
+            return parsed;
+        }
+
+        return PathRemoveElement(world->Objects(), world->Access(), component, path.View());
+    }
+
+    // World Registry 포트 객체(override 사본)를 Port&로 고친다.
+    template <class Port, class Function>
+    void EditPort(ObjectHandle port, Function&& function) noexcept {
+        Need(world
+                 ->With<Port>(port,
+                              [&](Port& value) noexcept {
+                                  function(value);
+                                  return Result<void>::Success();
+                              })
+                 .IsOk(),
+             "port object was not reached");
     }
 
     bool IsActive(ObjectHandle component) noexcept {
@@ -674,22 +617,19 @@ TEST(PlumeSystemCookLoad_EffectObjectLoads) {
     CHECK(!rig.Loader().IsPending(component, LoadMeshSlot));
 }
 
-// DataPort User override(9.10.7절): 포트 에셋을 SetObject하면 그 객체로 만든 실행 객체가 User
-// 포트가 되고, 새 판 통지는 실행 객체를 바꾸며, class가 다른 포트 에셋은 로드 실패 Warning과 기본
-// User 포트, 빈 참조는 기본값이다. 끈 컴포넌트는 override가 바뀌어도 활성하지 않고, 다시 만든
-// 인스턴스는 override로 시작한다.
+// DataPort User override(9.10.7절 개정 150 — UE OverrideParameters의 DI 사본): UserPortOverride는
+// 시스템 기본 User 포트 객체를 컴포넌트 하위 객체(UserPort_0)로 복사해 돌려주고 그 실행 객체가 User
+// 포트가 된다. 값을 고친 뒤 RefreshUserPort가 실행 객체를 바꾸고, ClearUserPortOverride가 기본
+// User 포트로 돌린다. SetObject·GetObject는 DataPort 선언을 거절한다. 같은 이름의 다른 포트 class
+// 시스템으로 바꾸면 Warning과 기본 User 포트이고(그동안 UserPortOverride는 TypeMismatch) 원래
+// 시스템으로 돌아오면 override를 다시 쓴다.
+// resetOverrides는 override를 지운다. 끈 컴포넌트는 바꾸기만 하고, 다시 만든 인스턴스는 override로
+// 시작한다. 리플렉션으로 두 표의 길이가 어긋나면 Warning 한 번이다.
 TEST(EnginePlume_PortUserOverride) {
     CookLoadRig rig;
-    REQUIRE(rig.StartAssets(true) && rig.StartWorld());
+    REQUIRE(rig.StartAssets(true, true) && rig.StartWorld());
     PlumeCompilerTestLogs logs;
     LogInstallScope installed(logs.logs);
-    const AssetId portAsset = SystemCookId(LoadPortObjectLow);
-    const AssetId otherAsset = SystemCookId(LoadOtherPortLow);
-    auto setPort = [&](EffectComponent& effect, AssetId asset) noexcept {
-        SoftObjectRef<Object> reference(rig.allocator);
-        REQUIRE(reference.TryAssign(asset, StringView()));
-        CHECK(effect.SetObject(SystemCookUserPortName, reference));
-    };
     auto settle = [&]() noexcept {
         REQUIRE(rig.Settle());
         REQUIRE(rig.Tick());
@@ -705,77 +645,177 @@ TEST(EnginePlume_PortUserOverride) {
         });
         return scale;
     };
+    // User 포트 테이블이 시스템 기본 실행 객체인가다.
+    auto usesDefault = [&](ObjectHandle component) noexcept {
+        bool same = false;
+        rig.On(component, [&](EffectComponent& effect) noexcept {
+            const PlumeSystemRuntimeData* data = effect.SystemData().Get();
+            same = data != nullptr && data->userPorts.Size() == 1 &&
+                   effect.UserPorts().Size() == 1 && effect.UserPorts()[0] == data->userPorts[0];
+        });
+        return same;
+    };
+    auto overridePort = [&](ObjectHandle component) noexcept {
+        ObjectHandle port;
+        rig.On(component, [&](EffectComponent& effect) noexcept {
+            auto made = effect.UserPortOverride(LoadPortShortName);
+            REQUIRE(made);
+            port = made.Value();
+        });
+        return port;
+    };
+    auto setSystem = [&](ObjectHandle component, uint64 low, bool resetOverrides) noexcept {
+        rig.On(component, [&](EffectComponent& effect) noexcept {
+            SoftObjectRef<PlumeSystem> reference(rig.allocator);
+            REQUIRE(reference.TryAssign(SystemCookId(low), StringView()));
+            CHECK(effect.SetSystem(reference, resetOverrides));
+        });
+    };
 
-    const ObjectHandle component =
-        rig.SpawnWith(SystemCookId(LoadPortLow), StringView(),
-                      [&](EffectComponent& effect) noexcept { setPort(effect, portAsset); });
-    settle();
-    CHECK(rig.IsActive(component));
+    // 준비 전에는 선언을 모른다(InvalidArgument).
+    const ObjectHandle component = rig.Spawn(SystemCookId(LoadPortLow));
     rig.On(component, [&](EffectComponent& effect) noexcept {
-        CHECK(effect.ObjectLoadState(LoadPortOrder) == EffectObjectLoad::Ready);
+        CHECK(effect.UserPortOverride(LoadPortShortName).Error() == ErrorCode::InvalidArgument);
+        CHECK(effect.RefreshUserPort(LoadPortShortName).Error() == ErrorCode::InvalidArgument);
     });
-    CHECK(userScale(component) == LoadPortOverrideScale);
+    settle();
+    REQUIRE(rig.IsActive(component));
+    CHECK(usesDefault(component));
+    CHECK(userScale(component) == LoadPortDefaultScale);
 
-    // 새 판 통지: 같은 자리의 실행 객체를 바꾼다(도는 인스턴스는 다시 초기화하고 계속 돈다).
+    // 오류: 없는 이름 NotFound, 없는 override의 Refresh·Clear NotFound, SetObject·GetObject는
+    // DataPort 선언을 거절한다(TypeMismatch — User 포트는 UserPortOverride).
     rig.On(component, [&](EffectComponent& effect) noexcept {
-        auto made = UniquePtr<LoadScaleRuntime>::TryMake(rig.allocator, LoadPortRefreshScale);
-        REQUIRE(made);
-        const PlumePortRuntime* refreshed = made.Value().Get();
-        CHECK(effect.ApplyLoadedObject(LoadPortOrder, portAsset, ObjectHandle{}, ErrorCode::None,
-                                       true, Move(made.Value())));
-        REQUIRE(effect.UserPorts().Size() == 1);
-        CHECK(effect.UserPorts()[0] == refreshed);
+        CHECK(effect.UserPortOverride(LoadPortMissingName).Error() == ErrorCode::NotFound);
+        CHECK(effect.RefreshUserPort(LoadPortShortName).Error() == ErrorCode::NotFound);
+        CHECK(effect.ClearUserPortOverride(LoadPortShortName).Error() == ErrorCode::NotFound);
+        CHECK(effect.SetObject(SystemCookUserPortName, SoftObjectRef<Object>(rig.allocator))
+                  .Error() == ErrorCode::TypeMismatch);
+        CHECK(effect.GetObject(SystemCookUserPortName).Error() == ErrorCode::TypeMismatch);
+    });
+
+    // 사본은 기본 값을 갖는 하위 객체 UserPort_0이고 그 실행 객체가 User 포트다. 두 번째 부름(User.
+    // 앞부분·대소문자 무시)은 같은 객체다.
+    const ObjectHandle first = overridePort(component);
+    REQUIRE(!first.IsNull());
+    rig.On(component, [&](EffectComponent& effect) noexcept {
+        auto child = rig.world->Objects().FindChild(rig.world->Access(), effect.Handle(),
+                                                    LoadPortFirstCopyName);
+        REQUIRE(child);
+        CHECK(child.Value() == first);
+        auto again = effect.UserPortOverride(LoadPortOtherCaseName);
+        REQUIRE(again);
+        CHECK(again.Value() == first);
+    });
+    CHECK(!usesDefault(component));
+    CHECK(userScale(component) == LoadPortDefaultScale);
+    rig.EditPort<PlumeFixturePort>(
+        first, [](PlumeFixturePort& port) noexcept { CHECK(port.scale == LoadPortDefaultScale); });
+
+    // 값을 고쳐도 실행 객체는 사본이라 그대로이고, RefreshUserPort가 바꾼다(도는 인스턴스는 다시
+    // 초기화하고 계속 돈다).
+    rig.EditPort<PlumeFixturePort>(
+        first, [](PlumeFixturePort& port) noexcept { port.scale = LoadPortEditedScale; });
+    CHECK(userScale(component) == LoadPortDefaultScale);
+    rig.On(component, [&](EffectComponent& effect) noexcept {
+        CHECK(effect.RefreshUserPort(LoadPortShortName));
     });
     REQUIRE(rig.Tick());
     CHECK(rig.IsActive(component));
-    CHECK(userScale(component) == LoadPortRefreshScale);
+    CHECK(userScale(component) == LoadPortEditedScale);
 
-    // class가 다른 포트 에셋: 기대 타입 로드 실패(Warning 한 번)와 기본 User 포트다.
-    const uint32 failedBefore = logs.Count(LogLevel::Warning, LoadObjectFailedWarning);
-    rig.On(component, [&](EffectComponent& effect) noexcept { setPort(effect, otherAsset); });
-    settle();
+    // Clear: 기본 User 포트로 돌아가고 사본은 Discard다. 다시 override하면 새 사본(기본 값)이다.
     rig.On(component, [&](EffectComponent& effect) noexcept {
-        CHECK(effect.ObjectLoadState(LoadPortOrder) == EffectObjectLoad::Failed);
+        CHECK(effect.ClearUserPortOverride(LoadPortShortName));
     });
-    CHECK(logs.Count(LogLevel::Warning, LoadObjectFailedWarning) == failedBefore + 1);
+    CHECK(usesDefault(component));
+    CHECK(!rig.world->With<PlumeFixturePort>(first, [](PlumeFixturePort&) noexcept {}));
+    const ObjectHandle second = overridePort(component);
+    CHECK(second != first);
     CHECK(userScale(component) == LoadPortDefaultScale);
+    rig.EditPort<PlumeFixturePort>(
+        second, [](PlumeFixturePort& port) noexcept { port.scale = LoadPortEditedScale; });
+    rig.On(component, [&](EffectComponent& effect) noexcept {
+        CHECK(effect.RefreshUserPort(LoadPortShortName));
+    });
+    CHECK(userScale(component) == LoadPortEditedScale);
+
+    // 같은 이름(User.Px)이 Tick 포트 class인 시스템: override가 맞지 않아 Warning 한 번과 기본 User
+    // 포트다(override 객체는 남는다). 원래 시스템으로 돌아오면 override를 다시 쓴다.
+    const uint32 mismatchBefore = logs.Count(LogLevel::Warning, LoadPortMismatchWarning);
+    setSystem(component, LoadTickPortLow, false);
+    settle();
     CHECK(rig.IsActive(component));
-
-    // 다시 포트 에셋 → override, 빈 참조 → 기본값.
-    rig.On(component, [&](EffectComponent& effect) noexcept { setPort(effect, portAsset); });
-    settle();
-    CHECK(userScale(component) == LoadPortOverrideScale);
+    CHECK(logs.Count(LogLevel::Warning, LoadPortMismatchWarning) == mismatchBefore + 1);
+    CHECK(usesDefault(component));
+    CHECK(rig.world->With<PlumeFixturePort>(second, [](PlumeFixturePort&) noexcept {}));
     rig.On(component, [&](EffectComponent& effect) noexcept {
-        CHECK(effect.SetObject(SystemCookUserPortName, SoftObjectRef<Object>(rig.allocator)));
-        CHECK(effect.ObjectLoadState(LoadPortOrder) == EffectObjectLoad::Ready);
+        CHECK(effect.UserPortOverride(LoadPortShortName).Error() == ErrorCode::TypeMismatch);
     });
+    setSystem(component, LoadPortLow, false);
+    settle();
+    CHECK(rig.IsActive(component));
+    CHECK(userScale(component) == LoadPortEditedScale);
+
+    // resetOverrides는 override를 지운다(사본 Discard — 돌아와도 기본 값이다).
+    setSystem(component, LoadTickPortLow, true);
+    settle();
+    CHECK(!rig.world->With<PlumeFixturePort>(second, [](PlumeFixturePort&) noexcept {}));
+    setSystem(component, LoadPortLow, false);
+    settle();
+    CHECK(usesDefault(component));
     CHECK(userScale(component) == LoadPortDefaultScale);
 
-    // 끈 컴포넌트는 바꾸기만 하고 활성하지 않는다.
+    // 끈 컴포넌트는 바꾸기만 하고 활성하지 않는다. 다시 만든 인스턴스는 override로 시작한다.
     rig.On(component, [&](EffectComponent& effect) noexcept { effect.DeactivateImmediate(); });
     CHECK(!rig.IsActive(component));
-    rig.On(component, [&](EffectComponent& effect) noexcept { setPort(effect, portAsset); });
-    settle();
+    const ObjectHandle third = overridePort(component);
+    rig.EditPort<PlumeFixturePort>(
+        third, [](PlumeFixturePort& port) noexcept { port.scale = LoadPortEditedScale; });
+    rig.On(component, [&](EffectComponent& effect) noexcept {
+        CHECK(effect.RefreshUserPort(LoadPortShortName));
+    });
+    REQUIRE(rig.Tick());
     CHECK(!rig.IsActive(component));
-    CHECK(userScale(component) == LoadPortOverrideScale);
-
-    // 다시 만든 인스턴스는 override로 시작한다(옛 인스턴스를 지운 뒤 같은 실행 객체를 준다).
+    CHECK(userScale(component) == LoadPortEditedScale);
     rig.On(component, [&](EffectComponent& effect) noexcept { effect.ReinitializeSystem(); });
     REQUIRE(rig.Tick());
     CHECK(rig.IsActive(component));
-    CHECK(userScale(component) == LoadPortOverrideScale);
+    CHECK(userScale(component) == LoadPortEditedScale);
+
+    // Object 선언(User.Thing)은 User 포트가 아니다(TypeMismatch).
+    const ObjectHandle objects = rig.Spawn(SystemCookId(LoadObjectLow));
+    settle();
+    rig.On(objects, [&](EffectComponent& effect) noexcept {
+        CHECK(effect.UserPortOverride(SystemCookObjectThingName).Error() ==
+              ErrorCode::TypeMismatch);
+    });
+
+    // 리플렉션으로 이름 원소를 지우면 객체 표와 길이가 어긋난다: Warning 한 번(다시 맞추기는 다시
+    // 경고하지 않는다)과 기본 User 포트이고, 그동안 UserPortOverride는 CorruptData다.
+    const uint32 countBefore = logs.Count(LogLevel::Warning, LoadPortCountWarning);
+    REQUIRE(rig.RemovePath(component, LoadPortFirstNamePath));
+    CHECK(logs.Count(LogLevel::Warning, LoadPortCountWarning) == countBefore + 1);
+    CHECK(usesDefault(component));
+    const uint32 notOverriddenBefore = logs.Count(LogLevel::Warning, LoadPortNotOverriddenWarning);
+    rig.On(component, [&](EffectComponent& effect) noexcept {
+        CHECK(effect.UserPortOverride(LoadPortShortName).Error() == ErrorCode::CorruptData);
+        effect.ReinitializeSystem();
+    });
+    CHECK(logs.Count(LogLevel::Warning, LoadPortNotOverriddenWarning) == notOverriddenBefore + 1);
+    CHECK(logs.Count(LogLevel::Warning, LoadPortCountWarning) == countBefore + 1);
 }
 
 // 포트 tick 그룹(9.10.8절): UsePrerequisites phase는 포트 first까지 오르고(활성 때 인스턴스를 만든
 // 뒤 다시 정한다), 포트가 바뀌면 프레임 경계에서 따라가며, 범위 밖 요구는 PreRender로 clamp한다.
 // first > last면 활성 때 경고를 한 번 낸다(프레임마다 다시 보는 계산은 경고하지 않는다). 다른 tick
-// 방식과 이번 프레임 데이터가 필요 없는 시스템은 포트 요구를 보지 않는다.
+// 방식과 이번 프레임 데이터가 필요 없는 시스템은 포트 요구를 보지 않는다. 포트는 override 사본의
+// tickFirst·tickLast를 고치고 RefreshUserPort로 바꾼다.
 TEST(EnginePlume_PortTickGroups) {
     CookLoadRig rig;
     REQUIRE(rig.StartAssets(false, true) && rig.StartWorld());
     PlumeCompilerTestLogs logs;
     LogInstallScope installed(logs.logs);
-    const AssetId tickAsset = SystemCookId(LoadTickPortObjectLow);
     auto settle = [&]() noexcept {
         REQUIRE(rig.Settle());
         REQUIRE(rig.Tick());
@@ -792,12 +832,14 @@ TEST(EnginePlume_PortTickGroups) {
         });
         return phase;
     };
-    auto refresh = [&](ObjectHandle component, PlumePortTickGroups groups) noexcept {
+    ObjectHandle port;
+    auto refresh = [&](ObjectHandle component, int32 first, int32 last) noexcept {
+        rig.EditPort<PlumeFixtureTickPort>(port, [&](PlumeFixtureTickPort& value) noexcept {
+            value.tickFirst = first;
+            value.tickLast = last;
+        });
         rig.On(component, [&](EffectComponent& effect) noexcept {
-            auto made = UniquePtr<LoadTickRuntime>::TryMake(rig.allocator, groups);
-            REQUIRE(made);
-            CHECK(effect.ApplyLoadedObject(LoadPortOrder, tickAsset, ObjectHandle{},
-                                           ErrorCode::None, true, Move(made.Value())));
+            CHECK(effect.RefreshUserPort(LoadPortShortName));
         });
     };
     auto conflicts = [&]() noexcept {
@@ -810,19 +852,24 @@ TEST(EnginePlume_PortTickGroups) {
     REQUIRE(rig.IsActive(component));
     CHECK(phaseOf(component) == PlumeLateUpdatePhase);
 
-    // 포트 에셋 override(PostPhysics부터)는 프레임 경계에서 phase를 내린다.
+    // override 사본(처음엔 기본과 같은 LateUpdate)을 PostPhysics부터로 고치면 프레임 경계에서
+    // phase를 내린다.
     rig.On(component, [&](EffectComponent& effect) noexcept {
-        SoftObjectRef<Object> reference(rig.allocator);
-        REQUIRE(reference.TryAssign(tickAsset, StringView()));
-        CHECK(effect.SetObject(SystemCookUserPortName, reference));
+        auto made = effect.UserPortOverride(SystemCookUserPortName);
+        REQUIRE(made);
+        port = made.Value();
     });
+    REQUIRE(!port.IsNull());
+    REQUIRE(rig.Tick());
+    CHECK(phaseOf(component) == PlumeLateUpdatePhase);
+    refresh(component, static_cast<int32>(PlumePostPhysicsPhase), LoadTickNoLast);
     settle();
     CHECK(rig.IsActive(component));
     CHECK(phaseOf(component) == PlumePostPhysicsPhase);
 
     // first > last: 프레임 계산은 경고하지 않고, 다시 만든 인스턴스의 활성이 한 번 경고한다.
-    refresh(component,
-            PlumePortTickGroups{.first = PlumePreRenderPhase, .last = PlumePostPhysicsPhase});
+    refresh(component, static_cast<int32>(PlumePreRenderPhase),
+            static_cast<int32>(PlumePostPhysicsPhase));
     REQUIRE(rig.Tick());
     CHECK(phaseOf(component) == PlumePreRenderPhase);
     CHECK(conflicts() == 0);
@@ -833,8 +880,7 @@ TEST(EnginePlume_PortTickGroups) {
     CHECK(conflicts() == 1);
 
     // 범위 밖 first는 PreRender로 clamp한다(last 제한 없음 — 경고 없음).
-    refresh(component, PlumePortTickGroups{.first = LoadTickOutOfRangeFirst,
-                                           .last = NumericLimits<uint32>::Max()});
+    refresh(component, static_cast<int32>(LoadTickOutOfRangeFirst), LoadTickNoLast);
     rig.On(component, [&](EffectComponent& effect) noexcept { effect.ReinitializeSystem(); });
     REQUIRE(rig.Tick());
     CHECK(rig.IsActive(component));

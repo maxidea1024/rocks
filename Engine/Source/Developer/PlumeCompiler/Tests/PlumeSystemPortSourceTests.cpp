@@ -339,6 +339,10 @@ TEST(PlumeCompiler_PortSourcesScriptOwner) {
     scene.CallHidden(true);
     scene.CallHidden(false);
     const PlumeCompiledSystem compiled = scene.Compile();
+    if (!compiled.succeeded) {
+        PrintCompileMessages(compiled.messages);
+    }
+
     REQUIRE(compiled.succeeded);
     REQUIRE(compiled.portSources.Size() == 2);
     for (const usize script : {SourceSystemSpawn, SourceSystemUpdate}) {
@@ -540,6 +544,10 @@ TEST(PlumeCompiler_PortInstanceReadScript) {
         }
 
         const PlumeCompiledScript compiled = doc.Compile(output, PlumeScriptRole::SystemUpdate);
+        if (!compiled.succeeded) {
+            PrintCompileMessages(compiled.messages);
+        }
+
         CHECK(compiled.succeeded);
         REQUIRE(compiled.ports.Size() == 1);
         CHECK(compiled.ports[0].kind == PlumeCompiledPortKind::Parameter);

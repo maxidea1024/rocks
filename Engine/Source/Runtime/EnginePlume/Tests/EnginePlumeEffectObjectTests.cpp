@@ -18,10 +18,11 @@
 // 10.17-Pu7dMeshPrep.ko.md 10.17.4·10.17.8절 d3b): Set·Get 규칙(이름·등급·타입·renderTarget·하위
 // 객체 경로·World 밖), 준비 통지(인스턴스 저장소 값·늦은 통지·실패 Warning과 기본 객체·빈 참조),
 // override 저장(같은 이름 바꾸기·차례·값 ↔ 객체·resetOverrides), 33번째 객체 override Warning,
-// 다시 활성할 때 넣기, DataPort override가 활성을 막지 않음, 등록이 여는 것, 같은 자리는 다시 열지
-// 않음, 이름을 바꾼 리플렉션 쓰기가 옛 handle을 되돌림, 참조 수 어긋남(Warning 한 번·채우기), 하위
-// 객체 경로를 본다. 로더가 없는 World라 준비 통지는 ApplyLoadedObject로 넣는다(로더 통지가 부르는
-// 함수와 같다). 실제 로더 경로는 PlumeSystemCookLoad_EffectObjectLoads다.
+// 다시 활성할 때 넣기, 리플렉션으로 남은 DataPort override는 Warning 뒤 무시(활성은 그대로), 등록이
+// 여는 것, 같은 자리는 다시 열지 않음, 이름을 바꾼 리플렉션 쓰기가 옛 handle을 되돌림, 참조 수
+// 어긋남(Warning 한 번·채우기), 하위 객체 경로를 본다. 로더가 없는 World라 준비 통지는
+// ApplyLoadedObject로 넣는다(로더 통지가 부르는 함수와 같다). 실제 로더 경로는
+// PlumeSystemCookLoad_EffectObjectLoads다.
 namespace engine_plume_effect_object_tests_file {
 
 using namespace rocks;
@@ -114,10 +115,10 @@ ObjectHandle LoadedComponent(EffectFixture& fixture,
 }
 
 // Set 규칙: `User.` 생략, 선언 타입이 다른 SetMaterial(Object·DataPort 선언)·int 선언·없는 이름·
-// renderTarget에 참조·하위 객체 경로는 거절하고 Warning이다(override 그대로). SetObject는 Object·
-// DataPort 등급 아무 선언이나 받고(DataPort는 Docs/Design/Plume/09-DataPorts/
-// 09.10-Pu8dPortRuntime.ko.md 9.10.7절) renderTarget은 빈 참조만 받는다. Get은 등급이 다르면
-// TypeMismatch, 없으면 NotFound다.
+// renderTarget에 참조·하위 객체 경로는 거절하고 Warning이다(override 그대로). SetObject는 Object
+// 등급 아무 선언이나 받고 DataPort 선언은 거절하며(User 포트는 UserPortOverride —
+// Docs/Design/Plume/ 09-DataPorts/09.10-Pu8dPortRuntime.ko.md 9.10.7절 개정 150) renderTarget은 빈
+// 참조만 받는다. Get은 등급이 다르면 TypeMismatch, 없으면 NotFound다.
 TEST(EnginePlume_EffectObjectSetRules) {
     BatchLogs logs;
     LogInstallScope installed(logs.logs);
@@ -135,6 +136,7 @@ TEST(EnginePlume_EffectObjectSetRules) {
         CHECK(effect.SetMaterial("Port", SoftRefTo<MaterialBase>(allocator, ObjectAssetLowA))
                   .Error() == ErrorCode::TypeMismatch);
         CHECK(effect.SetObject("State", any).Error() == ErrorCode::TypeMismatch);
+        CHECK(effect.SetObject("Port", any).Error() == ErrorCode::TypeMismatch);
         CHECK(effect.SetObject("Missing", any).Error() == ErrorCode::NotFound);
         CHECK(effect.SetObject("Target", any).Error() == ErrorCode::TypeMismatch);
         CHECK(
@@ -150,7 +152,7 @@ TEST(EnginePlume_EffectObjectSetRules) {
         CHECK(effect.GetObject("Port").Error() == ErrorCode::TypeMismatch);
         CHECK(effect.GetObject("Missing").Error() == ErrorCode::NotFound);
     }));
-    CHECK(logs.Count(NotSetWarning) == 6);
+    CHECK(logs.Count(NotSetWarning) == 7);
 }
 
 // World 밖 컴포넌트의 객체 Set은 WrongContext다.
@@ -299,8 +301,8 @@ TEST(EnginePlume_EffectObjectSlotLimit) {
     CHECK(logs.Count(LimitWarning) == 1);
 }
 
-// 리플렉션으로 남은 DataPort override는 스크립트가 그 User 포트를 쓰지 않으면 아무것도 바꾸지 않고
-// (Warning 없음 — 9.10.7절) 다시 활성한 인스턴스는 만들어진다.
+// 리플렉션으로 남은 DataPort 값·객체 override는 넣지 않고(User 포트는 UserPortOverride — 9.10.7절
+// 개정 150) 인스턴스를 만들 때 TypeMismatch Warning 한 번이며 다시 활성한 인스턴스는 만들어진다.
 TEST(EnginePlume_EffectObjectPortOverrideUnused) {
     BatchLogs logs;
     LogInstallScope installed(logs.logs);
@@ -314,7 +316,7 @@ TEST(EnginePlume_EffectObjectPortOverrideUnused) {
         effect.ReinitializeSystem();
     }));
     CHECK(fixture.InstanceOf(component) != nullptr);
-    CHECK(logs.Count(NotAppliedWarning) == 0);
+    CHECK(logs.Count(NotAppliedWarning) == 1);
 }
 
 // 등록 전 Set은 참조만 남기고(빈 참조는 준비) 등록(OnRegister — World가 등록 표지를 세우기 전)이

@@ -4,6 +4,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
 #include <Plume/PlumePortLimits.h>
+#include <PlumeVm/PlumeVmOpcode.h>
 #include <PlumeVm/PlumeVmProgram.h>
 #include <TestSupport/Test.h>
 
@@ -20,6 +21,9 @@ using Code = PlumeCompileMessageCode;
 
 // 상한 시험 MapSet 하나의 값 핀 수다(사슬 깊이 = 원소 수 / 이 수).
 constexpr usize PortLimitPins = 32;
+// 처리기 출력의 stageId다(처리기 출력은 빈 stageId면 쓸 수 없다 — 08.21.2절).
+constexpr uint64 PortEventStageHigh = 0x9E;
+constexpr uint64 PortEventStageLow = 1;
 
 // 상한 시험 index번째 값 핀 이름이다(Transient.V<index> — 글 수명은 env).
 StringView PortLimitPin(PortScriptEnv& env, usize index) noexcept {
@@ -351,7 +355,8 @@ TEST(PlumeCompiler_PortEvents) {
         const Guid port = PortInput(doc, "Port");
         const Guid call = PortCall(doc, env.ports.port, function);
         const Guid set = doc.MapSet({{"Particles.X", "float"}});
-        const Guid output = doc.Output(PlumeScriptRole::ParticleEvent);
+        const Guid output =
+            doc.Output(PlumeScriptRole::ParticleEvent, Guid{PortEventStageHigh, PortEventStageLow});
         doc.Connect(port, "Output", call, "Fixture");
         if (function == "Emit") {
             doc.Connect(map, "Output", call, "Source");
@@ -387,7 +392,8 @@ TEST(PlumeCompiler_PortEvents) {
 TEST(PlumeCompiler_PortTrim) {
     PortScriptEnv env;
     // 다듬기가 버린 속성(discardedAttributes — 06.12.11 PU4e2b): 순수 Scale 결과만 버린 속성
-    // Particles.Unused에 쓰면 쓰기가 사라지고 최적화가 그 호출을 지운다. 순수가 아닌 Emit은 남는다.
+    // Particles.Unused에 쓰면 그 쓰기(Output)가 사라진다. 외부 호출은 결과가 죽어도 VM 프로그램에
+    // 남는다(06.12.2절 1 — UE VectorVM 최적화도 외부 함수 호출을 지우지 않는다). Emit도 남는다.
     // 포트·선언 테이블은 다듬기 전후가 같다(선언 번호가 결합 계약이라 지운 호출의 선언도 남는다).
     const auto compile = [&env](bool discard) noexcept {
         ScriptDoc doc(env);
@@ -411,12 +417,19 @@ TEST(PlumeCompiler_PortTrim) {
         return doc.Compile(output, PlumeScriptRole::ParticleUpdate, attributes);
     };
 
+    // VM 프로그램의 function 호출 명령 수다.
     const auto calls = [](const PlumeCompiledScript& compiled, StringView function,
                           PortScriptEnv& context) noexcept {
+        PlumeVmProgram program;
+        PlumeVmLoadRejection rejection{};
+        Need(static_cast<bool>(
+                 PlumeVmProgram::Load(compiled.vm.bytecode.View(), program, rejection)),
+             "port trim program did not load");
+        const Span<const uint16> code = program.Code();
         usize count = 0;
-        for (const PlumeIrInstruction& instruction : compiled.ir.Instructions()) {
-            if (instruction.kind == PlumeIrKind::ExternalCall &&
-                context.Text(compiled.externals[instruction.immediate].function) == function) {
+        for (const uint32 offset : program.InstructionOffsets()) {
+            if (static_cast<PlumeVmOp>(code[offset]) == PlumeVmOp::ExternalFuncCall &&
+                context.Text(compiled.externals[code[offset + 1]].function) == function) {
                 ++count;
             }
         }
@@ -428,7 +441,18 @@ TEST(PlumeCompiler_PortTrim) {
     const PlumeCompiledScript trimmed = compile(true);
     REQUIRE(plain.succeeded && trimmed.succeeded);
     CHECK(calls(plain, "Scale", env) == 1 && calls(plain, "Emit", env) == 1);
-    CHECK(calls(trimmed, "Scale", env) == 0 && calls(trimmed, "Emit", env) == 1);
+    CHECK(calls(trimmed, "Scale", env) == 1 && calls(trimmed, "Emit", env) == 1);
+    // 입자 데이터셋 쓰기는 다듬기 전에만 있다(버린 속성 쓰기는 커밋하지 않는다).
+    const auto particleOutputs = [](const PlumeCompiledScript& compiled) noexcept {
+        usize count = 0;
+        for (const PlumeIrInstruction& instruction : compiled.ir.Instructions()) {
+            count += instruction.kind == PlumeIrKind::Output && instruction.dataSet == 0 ? 1 : 0;
+        }
+
+        return count;
+    };
+    CHECK(particleOutputs(plain) == 1);
+    CHECK(particleOutputs(trimmed) == 0);
     CHECK(PortTablesSame(plain, trimmed));
 }
 

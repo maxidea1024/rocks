@@ -239,3 +239,4 @@
 - [24.127 PU8d2 구현 리뷰](24-Revisions/24.127-Pu8d2ImplementationReview.ko.md)
 - [24.128 PU8e 설계 리뷰](24-Revisions/24.128-Pu8eDesignReview.ko.md)
 - [24.129 PU8e1 구현 리뷰](24-Revisions/24.129-Pu8e1ImplementationReview.ko.md)
+- [24.130 PU8d2 User 포트 override 재설계 리뷰](24-Revisions/24.130-Pu8d2UserPortOverrideReview.ko.md)

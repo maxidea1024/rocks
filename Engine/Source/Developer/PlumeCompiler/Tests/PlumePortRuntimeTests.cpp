@@ -641,6 +641,7 @@ TEST(PlumePortRuntime_ReinitFailureEmptiesBatch) {
     // 스크립트를 돌지 않고 tick 수도 그대로 — 9.10.6절). 다음 프레임도 빈 묶음으로 넘어간다.
     PortScriptEnv env;
     PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
     RuntimeLog systemLog;
     RuntimeLog particleLog;
     RuntimeLog scaleLog;
@@ -664,12 +665,12 @@ TEST(PlumePortRuntime_ReinitFailureEmptiesBatch) {
         run.Tick();
         REQUIRE(!instance->IsComplete());
         const uint32 ticked = batch.Value()->TickCount();
-        const uint32 before = logs.CountWith(LogLevel::Error, InitTemplate, "");
+        const uint32 before = logs.Count(LogLevel::Error, InitTemplate);
         run.Tick();
         CHECK(instance->IsComplete());
         CHECK(completions == 1);
         CHECK(batch.Value()->TickCount() == ticked);
-        CHECK(logs.CountWith(LogLevel::Error, InitTemplate, "") == before + 1);
+        CHECK(logs.Count(LogLevel::Error, InitTemplate) == before + 1);
         // 첫 근원의 재초기화에서 멈춘다(둘째 근원은 그 프레임 앞 tick을 받지 않는다).
         CHECK(particleLog.initFailures == 1);
         CHECK(particleLog.inits == 2);
@@ -685,10 +686,12 @@ TEST(PlumePortRuntime_ReinitFailureEmptiesBatch) {
 }
 
 TEST(PlumePortRuntime_InitFailure) {
-    // 초기화 실패: 인스턴스는 활성 뒤 완료로 끝나고(Error 로그 하나, 바깥 완료 알림 한 번 — UE
-    // Complete(true)) 실패한 근원은 해제하지 않는다. 먼저 초기화한 근원은 곧바로 해제한다.
+    // 초기화 실패: 인스턴스는 활성 뒤 완료로 끝나고(활성마다 Error 로그 하나, 처리기가 있으면 바깥
+    // 완료 알림 한 번 — UE Complete(true)) 실패한 근원은 해제하지 않는다. 먼저 초기화한 근원은
+    // 곧바로 해제한다.
     PortScriptEnv env;
     PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
     RuntimeLog systemLog;
     RuntimeLog particleLog;
     RuntimeLog scaleLog;
@@ -703,8 +706,15 @@ TEST(PlumePortRuntime_InitFailure) {
         RuntimeRun run(env, scene);
         auto batch = run.Add(run.Pick(&system, &particle, &scale));
         REQUIRE(static_cast<bool>(batch));
-        const uint32 before = logs.CountWith(LogLevel::Error, InitTemplate, "");
+        // 처음 활성(AddInstance 안)에서 초기화가 실패한다: 인스턴스는 만들어지고 이미 끝났다.
+        const uint32 before = logs.Count(LogLevel::Error, InitTemplate);
         PlumeSystemInstance* instance = RuntimeRun::Instance(*batch.Value());
+        CHECK(instance->IsComplete());
+        CHECK(logs.Count(LogLevel::Error, InitTemplate) == before + 1);
+        CHECK(particleLog.initFailures == 1);
+        CHECK(particleLog.inits == 0);
+        CHECK(Paired(systemLog));
+        // 처리기를 둔 뒤 다시 활성하면 다시 실패하고 바깥 완료 알림이 한 번 간다(재설정은 성공).
         int32 completions = 0;
         bool completedExternally = false;
         instance->SetCompletionHandler(
@@ -712,14 +722,15 @@ TEST(PlumePortRuntime_InitFailure) {
                 ++completions;
                 completedExternally = external;
             }));
-        run.Tick();
+        CHECK(static_cast<bool>(instance->Activate(PlumeResetMode::ReInit)));
         CHECK(instance->IsComplete());
         CHECK(completions == 1);
         CHECK(completedExternally);
-        CHECK(logs.CountWith(LogLevel::Error, InitTemplate, "") == before + 1);
-        CHECK(particleLog.initFailures == 1);
+        CHECK(logs.Count(LogLevel::Error, InitTemplate) == before + 2);
+        CHECK(particleLog.initFailures == 2);
         CHECK(particleLog.inits == 0);
         CHECK(Paired(systemLog));
+        run.Tick();
         // 실패한 인스턴스에는 tick도 결합도 없다.
         CHECK(particleLog.binds == 0);
         CHECK(particleLog.preTicks == 0);
@@ -733,6 +744,7 @@ TEST(PlumePortRuntime_BindFailure) {
     // 인스턴스별 결합 실패: 인스턴스가 끝나고 초기화한 모든 근원을 해제한다(Error 로그 하나).
     PortScriptEnv env;
     PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
     {
         RuntimeLog systemLog;
         RuntimeLog particleLog;
@@ -748,11 +760,11 @@ TEST(PlumePortRuntime_BindFailure) {
             RuntimeRun run(env, scene);
             auto batch = run.Add(run.Pick(&system, &particle, &scale));
             REQUIRE(static_cast<bool>(batch));
-            const uint32 before = logs.CountWith(LogLevel::Error, BindTemplate, "");
+            const uint32 before = logs.Count(LogLevel::Error, BindTemplate);
             PlumeSystemInstance* instance = RuntimeRun::Instance(*batch.Value());
             run.Tick();
             CHECK(instance->IsComplete());
-            CHECK(logs.CountWith(LogLevel::Error, BindTemplate, "") == before + 1);
+            CHECK(logs.Count(LogLevel::Error, BindTemplate) == before + 1);
             CHECK(systemLog.inits == 1);
             CHECK(Paired(systemLog));
             CHECK(Paired(particleLog));
@@ -773,10 +785,10 @@ TEST(PlumePortRuntime_BindFailure) {
         RuntimeScene scene(env);
         BindingScene(scene);
         RuntimeRun run(env, scene);
-        const uint32 before = logs.CountWith(LogLevel::Error, SharedBindTemplate, "");
+        const uint32 before = logs.Count(LogLevel::Error, SharedBindTemplate);
         auto batch = run.Add(run.Pick(&system, &particle, &scale));
         CHECK((!batch && batch.Error() == ErrorCode::NotFound));
-        CHECK(logs.CountWith(LogLevel::Error, SharedBindTemplate, "") == before + 1);
+        CHECK(logs.Count(LogLevel::Error, SharedBindTemplate) == before + 1);
         CHECK(systemLog.inits == 0);
     }
 }

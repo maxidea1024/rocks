@@ -195,29 +195,26 @@ const PlumeCompiledPortData* PortCookOrigin(const PlumeCompiledSystemData& data,
     return &script->ports[static_cast<usize>(source.element)];
 }
 
-// node의 기대 사본 값과 주인이다(모르는 노드면 Unread).
-float PortCookExpected(const PortCookScene& scene, Guid node, PlumePortOwnerKind& owner) noexcept {
-    if (node == scene.systemPortNode) {
-        owner = PlumePortOwnerKind::System;
-        return PortCookSystemScale;
+// 원소의 기대 사본 값이다(주인 종류와 노드로 찾는다 — 그래프마다 노드 id를 따로 매기므로 시스템과
+// 이미터 그래프의 노드 id가 같을 수 있다). 모르는 원소면 Unread다.
+float PortCookExpected(const PortCookScene& scene, const PlumeCompiledPortData& origin) noexcept {
+    switch (origin.owner) {
+    case PlumePortOwnerKind::System:
+        return origin.node == scene.systemPortNode ? PortCookSystemScale : PortCookUnreadScale;
+    case PlumePortOwnerKind::Emitter:
+        if (origin.node == scene.emitterPortNode) {
+            return PortCookEmitterScale;
+        }
+
+        return origin.node == scene.emitterBareNode ? PortCookFreshScale : PortCookUnreadScale;
+    case PlumePortOwnerKind::Script:
+        return origin.node == scene.modulePortNode ? PortCookModuleScale : PortCookUnreadScale;
+    case PlumePortOwnerKind::None:
+    case PlumePortOwnerKind::Request:
+    case PlumePortOwnerKind::StageEmitter:
+        break;
     }
 
-    if (node == scene.emitterPortNode) {
-        owner = PlumePortOwnerKind::Emitter;
-        return PortCookEmitterScale;
-    }
-
-    if (node == scene.emitterBareNode) {
-        owner = PlumePortOwnerKind::Emitter;
-        return PortCookFreshScale;
-    }
-
-    if (node == scene.modulePortNode) {
-        owner = PlumePortOwnerKind::Script;
-        return PortCookModuleScale;
-    }
-
-    owner = PlumePortOwnerKind::None;
     return PortCookUnreadScale;
 }
 
@@ -265,10 +262,8 @@ void PortCookCheckObjects(const PortCookScene& scene, ObjectRegistry& registry, 
         ++objectSources;
         const PlumeCompiledPortData* origin = PortCookOrigin(data, source);
         REQUIRE(origin != nullptr);
-        PlumePortOwnerKind owner = PlumePortOwnerKind::None;
-        const float expected = PortCookExpected(scene, origin->node, owner);
-        CHECK(owner != PlumePortOwnerKind::None);
-        CHECK(origin->owner == owner);
+        const float expected = PortCookExpected(scene, *origin);
+        CHECK(expected != PortCookUnreadScale);
         CHECK(PortCookScale(registry, objects[index]) == expected);
         auto parent = registry.GetOuter(registry.OwnerAccess(), objects[index]);
         CHECK(parent && parent.Value() == outer);
@@ -783,9 +778,7 @@ TEST(EnginePlume_PortRuntimeData) {
         CHECK(runtime.portTable[index] == runtime.portRuntimes[index].Get());
         const PlumeCompiledPortData* origin = PortCookOrigin(runtime.compiled, source);
         REQUIRE(origin != nullptr);
-        PlumePortOwnerKind owner = PlumePortOwnerKind::None;
-        CHECK(PortCookRuntimeScale(*runtime.portTable[index]) ==
-              PortCookExpected(scene, origin->node, owner));
+        CHECK(PortCookRuntimeScale(*runtime.portTable[index]) == PortCookExpected(scene, *origin));
     }
 
     auto batch = PlumeSystemBatch::Create(runtime.settings);

@@ -418,14 +418,16 @@ TEST(PlumeCompiler_PortMapReads) {
     }
 
     // 같은 근원은 mapRead 글이 byte로 같을 때다: User.Fx와 User.FX는 원소 둘이고 뒤 이름은
-    // 대소문자 무시 이름 겹침이라 User.FX#2다(9.8.3절).
+    // 대소문자 무시 이름 겹침이라 User.FX#2다(9.8.3절). 원소는 MapGet을 낮출 때 생기고 그 차례는
+    // 호출의 입력 받기(RequireInputs) 핀 차례다 — 멤버 핀(Fixture)이 서명 입력(value)보다 먼저다
+    // (9.7.4절 핀 차례). 먼저 낮아지는 쪽에 User.Fx를 잇는다.
     {
         PortValueStage stage(env);
         const Guid first = stage.Get("User.Fx");
         const Guid second = stage.Get("User.FX");
         const Guid inner = PortCall(stage.doc, env.ports.port, "Scale");
-        stage.doc.Connect(first, "User.Fx", inner, "Fixture");
-        stage.doc.Connect(second, "User.FX", stage.scale, "Fixture");
+        stage.doc.Connect(first, "User.Fx", stage.scale, "Fixture");
+        stage.doc.Connect(second, "User.FX", inner, "Fixture");
         stage.doc.Connect(inner, "result", stage.scale, "value");
         const PlumeCompiledScript compiled = stage.Compile();
         CHECK(compiled.succeeded);
@@ -531,6 +533,8 @@ TEST(PlumeCompiler_PortMapReads) {
 
     // Begin Defaults 하나를 두 자리가 함께 쓰면 단계 틀에서 맵 머리가 다를 때(사이에 Local.Q
     // 쓰기) BeginDefaultsShared 하나, 같으면 허용한다(안쪽 Local.Z 읽기는 Fallback 기본값).
+    // 메시지는 나중에 낮춘 자리다: scale의 입력 받기 핀 차례(9.7.4절 — 멤버 핀 → 서명 입력)로
+    // 멤버 핀 쪽 Local.W가 value 쪽(inner의 Local.X)보다 먼저 낮아진다.
     for (const bool between : {false, true}) {
         PortValueStage stage(env);
         const Guid begin =
@@ -556,7 +560,7 @@ TEST(PlumeCompiler_PortMapReads) {
         stage.doc.Connect(inner, "result", stage.scale, "value");
         const PlumeCompiledScript compiled = stage.Compile();
         if (between) {
-            CHECK(OnlyMessage(compiled, Code::BeginDefaultsShared, "Local.W"));
+            CHECK(OnlyMessage(compiled, Code::BeginDefaultsShared, "Local.X"));
         } else {
             CHECK(compiled.succeeded && compiled.messages.IsEmpty());
             REQUIRE(compiled.ports.Size() == 1);

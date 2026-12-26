@@ -73,17 +73,18 @@ struct DependencyCase {
     bool versionDependsOnB = false;
 };
 
-// 한 경우의 결과다.
-struct DependencyResult {
-    explicit DependencyResult(Allocator& allocator) noexcept : order(allocator) {
-    }
+// 쿠킹 결과 이미터 차례의 최대 원소 수다(시험 시스템의 이미터 둘).
+constexpr usize DependencyMaxOrder = 2;
 
+// 한 경우의 결과다. 장면 allocator보다 오래 살므로 힙 컨테이너를 두지 않는다.
+struct DependencyResult {
     bool cooked = false;
     uint64 stored = 0;
     uint32 cycleWarnings = 0;
     // 쿠킹 뒤 에디터 이미터 A 판 의존 수다(쿠킹은 고치지 않는다).
     usize editorDependencies = 0;
-    Array<int32> order;
+    int32 order[DependencyMaxOrder]{};
+    usize orderCount = 0;
 };
 
 // owner의 node 기본값(시험 포트, dependsOn)을 만들어 표에 더한다.
@@ -114,7 +115,7 @@ void AddDefault(PortCookScene& scene, ObjectHandle owner, Guid node,
 DependencyResult CookCase(const DependencyCase& settings) noexcept {
     PortCookScene scene;
     Need(scene.ready, "port cook scene did not start");
-    DependencyResult result(scene.env.allocator);
+    DependencyResult result;
     SystemCookShape shape;
     shape.callScript = false;
     shape.emitterPort = true;
@@ -174,12 +175,17 @@ DependencyResult CookCase(const DependencyCase& settings) noexcept {
     PlumeCompiledSystemData data;
     Need(static_cast<bool>(ReadPlumeCompiledSystemData(compiled.View(), data)),
          "compiled data was not read");
-    Need(result.order.TryAppend(data.emitterOrder.View()).IsOk(), "copy failed");
+    Need(data.emitterOrder.Size() <= DependencyMaxOrder, "emitter order is too long");
+    for (const int32 slot : data.emitterOrder) {
+        result.order[result.orderCount++] = slot;
+    }
+
     return result;
 }
 
 bool OrderIs(const DependencyResult& result, int32 first, int32 second) noexcept {
-    return result.order.Size() == 2 && result.order[0] == first && result.order[1] == second;
+    return result.orderCount == DependencyMaxOrder && result.order[0] == first &&
+           result.order[1] == second;
 }
 
 } // namespace
@@ -241,7 +247,7 @@ TEST(PlumeSystemCook_PortEmitterDependencyIssues) {
                                                            .versionDependsOnB = false});
     REQUIRE(cycle.cooked);
     CHECK(cycle.stored == TwoCompiles);
-    CHECK(cycle.order.Size() == 2);
+    CHECK(cycle.orderCount == DependencyMaxOrder);
     CHECK(cycle.cycleWarnings == 1);
 }
 
