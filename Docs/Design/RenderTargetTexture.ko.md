@@ -2,7 +2,7 @@
 
 GPU가 그린 결과를 담고, 머티리얼과 도구가 보통 텍스처처럼 읽는 에셋이다(UE `UTextureRenderTarget`과 그 파생). 지형의 가져오기·내보내기, Plume의 RenderTarget 포트, 뒤에 올 scene capture가 함께 쓴다.
 
-상태: 개정 2(2026-12-26, 리뷰 반영 — 구현 없음). 담당은 Terrain 세션이다. 구현은 Terrain 둘째 묶음이 본선에 들어간 뒤에 한다.
+상태: 개정 3(2026-12-26, RT1 시작). 담당은 Terrain 세션이다. 구현은 브랜치 `terrain-rt`에서 하고, Terrain 둘째 묶음이 본선에 들어간 뒤에 합친다.
 
 ## 1. 범위
 
@@ -87,13 +87,15 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 
 ### 4.2 픽셀 형식
 
-| `RenderTargetTextureFormat` | `PixelFormat` | GLES의 storage |
-| --- | --- | --- |
-| RGBA8, RGBA16Float, R32Float, RGBA32Float, R32Sint, R32Uint | 이름이 같은 형식(RGBA8은 Unorm) | 된다 |
-| R8, RG8, RGB10A2, R16Float, RG16Float, RG32Float | 이름이 같은 형식(앞 셋은 Unorm) | 안 된다 |
-| RGBA8Srgb | `RGBA8UnormSrgb` | 어느 백엔드에서도 안 된다 |
+| `RenderTargetTextureFormat` | `PixelFormat` | GLES의 storage | 원자 연산 |
+| --- | --- | --- | --- |
+| R32Sint, R32Uint | 이름이 같은 형식 | 된다 | 네 백엔드 모두 된다 |
+| RGBA8, RGBA16Float, R32Float, RGBA32Float | 이름이 같은 형식(RGBA8은 Unorm) | 된다 | 쓰지 않는다 |
+| R8, RG8, RGB10A2, R16Float, RG16Float, RG32Float | 이름이 같은 형식(앞 셋은 Unorm) | 안 된다 | 쓰지 않는다 |
+| RGBA8Srgb | `RGBA8UnormSrgb` | 어느 백엔드에서도 안 된다 | 쓰지 않는다 |
 
 - 필요한 능력은 `RequiredPixelFormatCaps`가 desc에서 정한다: `RenderTarget`과 `Sampled`에, 설정에 따라 `StorageWrite`, `Mipmaps`, volume의 `Texture3D`, cube의 `TextureCube`가 더해진다. 크기는 `CheckTextureLimits`가 장치 한계와 견준다. 둘 가운데 하나라도 안 되면 RTD6이다.
+- 정수 형식에 `supportsStorage`를 켜면 `StorageAtomic`도 본다(이미 있는 능력 비트다). UE Niagara의 정수 포트가 AtomicAdd, AtomicMin, AtomicMax, AtomicCompareAndExchange를 쓴다.
 - sRGB 형식은 storage로 쓸 수 없다. 두 설정을 함께 고르면 저장할 때 오류다.
 - 32 bit float의 bilinear 필터를 못 하는 GLES 장치(`GL_OES_texture_float_linear` 없음)는 장치 계층이 이미 가장 가까운 점으로 바꾼다. 캐시가 에셋마다 한 번 Warning을 남긴다.
 - 블렌드하며 그리는 pass(7장)는 `Blendable`도 본다. GLES의 32 bit float는 `GL_EXT_float_blend`가 있어야 한다.
@@ -101,7 +103,7 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 
 ### 4.3 쿠킹과 만들기
 
-- 쿠킹 결과는 필드와, 대상 프로필로 푼 샘플러(필터, 비등방 수, 주소)다. 필터의 `Default`는 텍스처 묶음의 설정이고 그 설정은 쿠킹에만 있기 때문이다. 원본과 플랫폼 데이터는 없다.
+- 쿠킹 결과는 필드와, 대상 프로필로 푼 샘플러(필터, 비등방 수, 주소)다. 필터의 `Default`는 텍스처 묶음의 설정이고 그 설정은 쿠킹에만 있기 때문이다. 샘플러는 `platformData.sampler`에 담고, `platformData`의 나머지는 비운다(픽셀 형식 0, mip 0). 원본은 없다.
 - 텍스처 빌드 단계(압축, mip, 원본 검사)는 이 타입을 건너뛰고 샘플러만 푼다. 원본이 없다는 오류를 내지 않는다.
 - 값 검사 `CheckRenderTargetSettings`를 저장, 쿠킹, 실행 중 만들기가 함께 쓴다. 크기 범위, sRGB와 storage의 조합, 정수 형식과 자동 mip의 조합(만들 수 없다)을 본다.
 - 만드는 길은 셋이다: 명령 `asset-new RenderTargetTexture2D /Game/…`, Strata의 새 에셋 메뉴(Texture 묶음 "Render Target"), 다른 에셋 편집기의 새로 만들기. 메뉴에서 만든 크기는 2D, 배열(층 하나), cube가 한 변 256, volume이 64다(UE `EditorFactories.cpp`의 render target factory 넷과 같다).
@@ -119,7 +121,7 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 | `MaterialCook`: `MaterialTextureSamplerType` | `srgb`로 Color와 LinearColor를 가른다 | 그대로다. `srgb`가 형식과 맞으므로 옳은 값이 나온다 | RT2(시험만) |
 | `EditorMaterial`: `MaterialNodeAssets` | 받는 클래스가 정해져 있다 | render target도 텍스처 노드가 된다 | RT2 |
 | `EditorTexture`: `TextureEditorWindow`, `TextureDetailsLayout` | 원본과 압축 결과를 보인다 | 8장 | RT2 |
-| `UiWorld`: `UiAssetBrushes` | `Texture2D`만 받고, Ready가 된 뒤에는 새 판을 보지 않는다 | `RenderTargetTexture2D`도 받는다. handle이 바뀌면 다시 등록한다 | RT5 |
+| `UiWorld`: `UiAssetBrushes` | `Texture2D`만 받고, Ready가 된 뒤에는 새 판을 보지 않는다 | `RenderTargetTexture2D`도 받는다. handle이 바뀌면 다시 등록한다 | RT5b |
 | `Ignis`: `ExtractMaterialTextures`, `BakeTextureSource`, `PlumeCook`: `PlumeCutoutCook` | 원본을 읽는다 | 내용이 실행 중에 정해지므로 구울 수 없다. 그 에셋을 가리키는 오류를 낸다 | RT2 |
 
 `UiAssetBrushes`는 지금 게임 쪽만 쓰고 게임의 텍스처는 판이 바뀌지 않아 문제가 없었다. 실행 중 크기 바꾸기가 이 전제를 깬다. `TextureRenderCache` 헤더의 같은 설명도 RT2에서 고친다.
@@ -141,21 +143,23 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 
 ### 5.2 크기와 형식 바꾸기
 
-실행 중에는 `TextureRenderCache::ResizeRenderTarget(AssetId, 크기)`와 `RuntimeRenderTargetStore::Resize`다. 에셋 객체의 필드는 바꾸지 않는다. UE는 객체의 값을 바꾸므로 저장하면 남는다. Rocks에서 저장되는 값은 편집만 바꾼다.
+실행 중에는 `TextureRenderCache::ReshapeRenderTarget(AssetId, RenderTargetShape)`와 `RuntimeRenderTargetStore::Reshape`다. `RenderTargetShape`는 크기(층, 깊이 포함), 형식, mip 자동 생성 여부다. 차원과 storage 여부는 바꾸지 못한다. 에셋과 실행 중 render target이 같은 규칙을 따른다. 이 문서의 "크기 바꾸기"는 셋 모두를 말한다. 에셋 객체의 필드는 바꾸지 않는다. UE는 객체의 값을 바꾸므로 저장하면 남는다. Rocks에서 저장되는 값은 편집만 바꾼다.
 
 저장하지 않은 편집은 편집본(RocksStrata 50장)으로 온다. 이 캐시에는 다시 저장한 것과 같은 새 판이다. 편집 통지를 따로 받지 않는다.
 
 캐시 항목에는 지금 판과 다음 판의 자리가 하나씩 있다. 저장과 크기 바꾸기가 그 자리를 두고 다투지 않도록 규칙을 정한다.
 
-1. 항목은 실행 중에 정한 크기를 따로 갖는다. 원하는 desc는 늘 "가장 새 에셋 필드 + 실행 중 크기"다.
+1. 항목은 실행 중에 정한 모양을 따로 갖는다. 원하는 desc는 늘 "가장 새 에셋 필드 + 실행 중 모양"이다.
 2. 저장이나 크기 바꾸기가 오면 원하는 desc를 다시 계산한다. 가장 새 판과 차원, 크기, 형식, mip 수, 용도가 같으면 GPU 텍스처와 내용을 그대로 두고 샘플러와 clear 색만 고친다. 편집, Undo, 저장은 관계없는 필드만 바꿔도 새 에셋 판을 만들기 때문에 이 규칙이 없으면 내용을 잃는다.
 3. 다음 판을 만드는 중이면 원하는 desc만 적어 둔다. 그 판이 나온 뒤에 마지막 desc로 하나를 더 만든다. 틱마다 크기를 바꿔도 읽는 쪽이 새 판을 보게 된다.
 4. 모든 판이 에셋의 lease를 갖는다. 크기만 바꾼 판도 같다. lease가 없으면 에셋이 상주에서 빠져 뒤의 저장을 알아채지 못한다.
-5. 실행 중 크기는 에셋의 크기 필드가 바뀌거나 마지막 `Release`가 오면 없어진다.
+5. 실행 중 모양은 에셋의 크기, 형식, mip 필드가 바뀌거나 마지막 `Release`가 오면 없어진다.
 6. 새 판을 만들지 못하면 지금 판이 남고 Error 하나를 남긴다. 원하는 desc가 바뀔 때까지 다시 하지 않는다.
 7. 새 판의 내용은 clear 색이다.
 
 크기 바꾸기는 머티리얼의 새 판을 막지 않는다. `MaterialRenderCache`는 텍스처의 다음 판이 끝나기를 기다렸다가 머티리얼을 바꾸는데, render target의 다음 판은 기다리는 대상에서 뺀다. 지금 판의 handle로 그려도 옳고, 바뀌면 텍스처만 갈아 끼운다.
+
+**지금 모양 묻기.** 게임 lane의 `FindRenderTargetShape(id)`는 원하는 desc의 크기, 형식, mip 수를 준다. 바꾸기를 부른 직후에도 새 값이고, GPU 텍스처가 만들어졌는지는 상관없다. 에셋을 아직 읽는 중이면 `NotReady`다. Plume의 CPU 스크립트가 쓴다.
 
 **쓰는 쪽의 handle.** `WriteTarget(id)`는 `RenderTargetWriteTarget{handle, 차원, 크기, 형식, mip 수, 판 번호}`를 준다. 다음 판이 있으면 다음 판의 것이다. 만들기 작업이 lane 줄에서 앞서므로 크기를 바꾼 틱에 쓴 것도 새 텍스처에 남는다. 읽는 쪽은 `PublishNext`가 바꿀 때까지 옛 텍스처를 본다.
 
@@ -164,7 +168,7 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 - 한 번이라도 `WriteTarget`으로 나간 판을 버릴 때는 곧바로 Retire하지 않는다. 바뀐 옛 판과 같은 줄에 넣어 그 handle을 실은 packet이 끝난 뒤에 놓는다.
 - 마지막 `Release` 뒤에는 내용이 남지 않는다. UE는 객체가 살아 있으면 내용도 남는다. 내용을 지켜야 하는 쪽이 계속 `Acquire`한다.
 
-**판을 바꾸는 자리.** `PublishNext`는 장면 연결의 `BuildFrame`만 부른다. 장면 연결 없이 캐시만 쓰는 프로그램(UI만 그리는 호스트)은 프레임 시작에 직접 불러야 한다. RT5에서 UI 쪽 호출을 더한다.
+**판을 바꾸는 자리.** `PublishNext`는 장면 연결의 `BuildFrame`만 부른다. 장면 연결 없이 캐시만 쓰는 프로그램(UI만 그리는 호스트)은 프레임 시작에 직접 불러야 한다. RT5b에서 UI 쪽 호출을 더한다.
 
 ### 5.3 쓰기
 
@@ -195,13 +199,14 @@ mip은 그래프 pass `AddGenerateMipsPass`가 만든다. 지금은 이런 pass�
 
 - 2D, 2D 배열, volume은 compute나 raster, cube는 raster다. cube 배열은 도우미가 지원하지 않고, 그런 에셋 타입도 없다.
 - `mipsFilter`의 Default와 Bilinear, Trilinear는 도우미의 정확한 면적 평균이다. 크기가 짝수면 UE의 bilinear 샘플 하나와 같은 값이다. 홀수면 UE는 일부 texel을 빠뜨리고 Rocks는 모두 평균하므로 다르다. Rocks의 값을 기준으로 삼는다.
-- `mipsFilter`가 Nearest면 UE처럼 대상 texel 중심에서 가장 가까운 texel 하나를 고른다. Plume의 mip 생성 종류도 이것으로 받는다.
+- `mipsFilter`가 Nearest면 UE처럼 대상 texel 중심에서 가장 가까운 texel 하나를 고른다.
+- pass의 필터 인자는 `MipGenerationFilter`(지금은 Average, Nearest)다. Plume이 쓰는 UE `ENiagaraMipMapGenerationType`에는 Gaussian 커널 넷(3, 5, 7, 9 texel)이 더 있다. Plume이 PU10에서 값과 커널을 더한다.
 
 ### 5.5 읽어 오기
 
 - `ReadRenderTarget(id, 층, mip) → 번호`가 요청을 쌓고(5.3절의 순서), 결과는 통지 뒤에 `TakeRenderTargetRead(번호)`로 받는다. 결과는 크기, 형식, 행 순서의 byte다.
 - 읽는 판은 요청할 때 `WriteTarget`이 주는 판이다. 크기와 형식도 그때 적어 둔다.
-- 층은 배열의 층, cube의 면, volume의 깊이 한 장이다. 지금 3D 텍스처의 readback은 백엔드마다 다르다. D3D12는 깊이 전체를, 나머지 셋은 한 장을 준다. RT3에서 네 백엔드 모두 한 장으로 맞춘다.
+- 층은 배열의 층, cube의 면, volume의 깊이 한 장이다. 지금 3D 텍스처의 readback은 백엔드마다 다르다. D3D12는 깊이 전체를, 나머지 셋은 한 장을 준다. RT3에서 네 백엔드 모두 한 장으로 맞춘다. 전체를 읽으려면 층마다 요청한다. 기록(sim cache)처럼 한 번에 읽는 요청은 쓰는 곳이 생길 때 더한다.
 - 지금 `Device::RequestReadback`은 mip 0, 층 0만 읽는다. D3D12 구현에는 mip과 층 인자가 이미 있다. RT3에서 인터페이스와 나머지 백엔드로 넓힌다.
 - `Device::TryReadback`의 주석은 결과를 `width*height*4` byte라고 적는다. 네 백엔드의 코드는 형식의 texel 크기를 쓴다. RT3에서 float 형식의 시험을 더하고 주석을 고친다.
 - `RenderLane`은 끝난 결과를 받아 갈 때까지 갖고 있고 취소가 없다. 요청을 `CancelRenderTargetRead(번호)`로 놓을 수 있게 한다. 끝나기 전에 놓으면 끝나는 대로 버린다. 요청한 저장소나 연결이 없어지면 남은 요청을 모두 놓는다. 종료할 때 끝나지 않은 요청은 `ShuttingDown`이다.
@@ -209,7 +214,7 @@ mip은 그래프 pass `AddGenerateMipsPass`가 만든다. 지금은 이런 pass�
 
 ## 6. 실행 중 render target
 
-- `RuntimeRenderTargetStore`는 World에 매이지 않은 클래스다. `Create(desc) → RuntimeRenderTargetId`, `AddUser`, `Release`, `Resize`, `Find`가 있다. 마지막 사용자가 놓으면 지운다(UE `ReleaseRenderTarget2D`는 자원만 놓고 객체는 GC가 지운다).
+- `RuntimeRenderTargetStore`는 World에 매이지 않은 클래스다. `Create(desc) → RuntimeRenderTargetId`, `AddUser`, `Release`, `Reshape`, `Find`가 있다. 마지막 사용자가 놓으면 지운다(UE `ReleaseRenderTarget2D`는 자원만 놓고 객체는 GC가 지운다).
 - World마다 `RenderSceneSubsystem`이 하나를 갖고 연결에 붙인다. `RuntimeMaterialStore`와 같다. World 없이 도는 도구는 스스로 하나를 만들어 붙인다. 붙이고 떼는 함수는 `RuntimeMaterialRenderCache`의 `AttachStore`, `DetachStore`와 같은 모양이다.
 - `RuntimeRenderTargetId`는 slot과 저장소 번호다(`RuntimeMaterialId`와 같다). 다른 저장소의 번호는 `NotFound`다.
 - `desc`의 샘플러는 부른 쪽이 정한 값이다. 기본값은 bilinear, 비등방 없음, Clamp다. 쿠킹한 텍스처 묶음 설정을 실행 중에 찾지 않으므로 필터의 `Default`는 받지 않는다.
@@ -254,11 +259,12 @@ UE `DrawMaterialToRenderTarget`에 대응한다. 머티리얼을 대상 전체�
 | RT2 | 캐시의 만들기, `ClearRenderTexture`, 판 규칙(5.2절), `WriteTarget`, 머티리얼 쿠킹과 샘플링, 텍스처 편집기, 굽는 쪽의 오류 | 네 백엔드: 형식마다 모든 mip과 층의 clear 값, 형식마다 storage와 mip 지원, 크기 한계. 판: 저장과 크기 바꾸기가 겹침(두 순서), 틱마다 크기 바꾸기, 같은 desc의 편집이 내용을 지킴, 크기 바꾸기 실패, 놓았다가 다시 잡기, 옛 packet의 handle, `Update` 전에 받은 handle, 크기를 바꾸는 동안 새 머티리얼, 만드는 중의 종료. 샘플러 종류(선형, sRGB), 정수 형식의 쿠킹 오류, 화면 확인 |
 | RT3 | 쓰기, 올리기, 끝내기(내용 번호), 읽어 오기 | 네 백엔드: 사각형, mip, 층, 면, 깊이마다 올린 값이 그대로 돌아옴, volume 한 장의 크기. 한 틱에 그래프 쓰기·끝내기·읽기, 크기를 바꾼 틱의 쓰기, 내용 번호가 두 가지 머티리얼에 닿음, 취소, 읽는 중의 종료와 장치 손실 |
 | RT4 | `AddGenerateMipsPass`, 필터, packet의 mip 요청 | 짝수 크기는 UE 식의 값, 홀수 크기는 면적 평균, Nearest, 같은 프레임의 뒤 pass가 새 mip을 읽음, "이미 만들었다"면 그대로 |
-| RT5 | 실행 중 저장소, 런타임 머티리얼 연결, UI, 정적 텍스처와 파일 | 사용자 수, 다른 저장소의 번호, World 없는 저장소, 크기 바꾸기 앞뒤의 머티리얼과 UI 브러시, 전용 서버의 `Unsupported`, 원본 형식마다 왕복 |
+| RT5a | 실행 중 저장소, 런타임 머티리얼 연결 | 사용자 수, 다른 저장소의 번호, World 없는 저장소, 크기와 형식을 바꾸기 앞뒤의 머티리얼, 전용 서버의 `Unsupported` |
+| RT5b | UI, 정적 텍스처와 파일 | 크기 바꾸기 앞뒤의 UI 브러시, 원본 형식마다 왕복 |
 | RT6 | 머티리얼로 그리기 | 상수·UV·텍스처 머티리얼의 픽셀 값, 있는 내용 위에 블렌드마다, 자기를 읽는 머티리얼, 받지 않는 영역 |
 | TN15r1–r3 | 9장: 에디터 가져오기·내보내기, 실행 중 그리기, 패치 소스 | 내보내고 가져오면 높이가 같음(R·G에 나눈 형식과 R32Float, RGBA32Float), R만 쓴 RGBA16f의 경고, 최소 좌표가 0이 아닌 지형, 회전한 영역 |
 
-순서는 RT1 → RT2 → RT3 → TN15r1 → RT4 → RT5 → TN15r2 → TN15r3 → RT6이다. Plume(PU10)은 RT1–RT4를, scene capture(CM9)는 RT1–RT2를 기다린다. RT4 전에는 `autoGenerateMips`가 켜진 에셋을 만들 때 Error를 내고 RT4에서 푼다.
+순서는 RT1 → RT2 → RT3 → TN15r1 → RT4 → RT5a → TN15r2 → TN15r3 → RT5b → RT6이다. Plume(PU10)은 RT1–RT5a를(UE처럼 포트의 기본 대상이 실행 중에 만든 render target이다), scene capture(CM9)는 RT1–RT2를 기다린다. RT4 전에는 `autoGenerateMips`가 켜진 에셋을 만들 때 Error를 내고 RT4에서 푼다.
 
 ## 11. 리뷰에서 정한 것
 
@@ -270,3 +276,4 @@ UE `DrawMaterialToRenderTarget`에 대응한다. 머티리얼을 대상 전체�
 
 - 개정 1(2026-12-26): 첫 판. Plume(정수 형식, storage 표시, mip, 크기 바꾸기, 읽어 오기)과 Components(2D와 cube, clear 색, 실행 중 만들기, 여러 view의 쓰기)의 요구, Rendering의 조언(용도 조합, import한 자원)을 반영했다.
 - 개정 2(2026-12-26): 리뷰 반영. 판 규칙과 `WriteTarget`의 수명, 쓰기·mip·읽기의 순서, 내용 번호, 올리기를 장치 함수로 넓힘, 쿠킹 결과의 샘플러, 타입을 보는 코드의 목록(4.4절), World에 매이지 않은 저장소. UE 사실 정정: `TargetGamma`, 파일 내보내기, 배열·cube·volume의 기본값, mip 주소. 결정 RTD9, RTD10을 더했다.
+- 개정 3(2026-12-26): Plume의 답을 반영했다. 실행 중에 형식도 바꾼다(`Reshape`), 게임 lane에서 모양을 묻는 함수, 정수 형식의 원자 능력, mip 필터 인자를 넓힐 자리, RT5를 a와 b로 나눔. 쿠킹한 샘플러의 자리(`platformData.sampler`)를 정했다.
