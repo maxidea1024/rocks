@@ -51,6 +51,7 @@ Result<void> MenuRow::Construct(Args&& args) noexcept {
     check_ = args.check;
     isChecked_ = Move(args.isChecked);
     execute_ = Move(args.execute);
+    keepsMenuOpen_ = args.keepsMenuOpen;
     icon_ = args.icon;
     overlayIcon_ = args.overlayIcon;
     overlayColor_ = args.overlayColor;
@@ -434,6 +435,16 @@ void MenuRow::OnActivated() noexcept {
     // 메뉴를 닫은 뒤 실행한다).
     const SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
     const SharedPtr<MenuContext> context = context_;
+    if (keepsMenuOpen_) {
+        execute_.ExecuteIfBound();
+        // 다른 항목의 체크도 바뀌었을 수 있다. 실행이 메뉴를 닫았으면 패널에서 떨어졌다.
+        if (panel_ && Parent()) {
+            panel_->RepaintRows();
+        }
+
+        return;
+    }
+
     context->CloseAll();
     execute_.ExecuteIfBound();
 }

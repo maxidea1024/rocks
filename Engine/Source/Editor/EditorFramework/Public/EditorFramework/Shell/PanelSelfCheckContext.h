@@ -20,6 +20,9 @@ using PanelSelfCheckDrawFrames = Delegate<bool()>;
 // 창 그림이 지난번 부른 때와 얼마나 달라졌는지다: 색이 뚜렷이 다른 픽셀의 몫(0–1)을 주고 지금
 // 그림을 기억한다. 처음 부르면 0이다. 그림을 찍지 못하면 음수다.
 using PanelSelfCheckImageChange = Delegate<float()>;
+// 간직한 창 그림과 견주는 함수다. keeps가 참이면 지금 그림을 간직하고 0을 준다. 거짓이면 간직한
+// 그림과 색이 뚜렷이 다른 픽셀의 몫(0–1)이다. 그림을 찍지 못하면 음수다.
+using PanelSelfCheckKeptImage = Delegate<float(bool keeps)>;
 
 // 셸 self-test가 확장 패널 검사(PanelSelfCheck)에 넘기는 문맥이다(Docs/Design/RocksStrata
 // 23-AssetImport.ko.md 23.5절 세부 6).
@@ -54,6 +57,8 @@ struct PanelSelfCheckContext {
     // 창 그림이 바뀐 몫이다(Docs/Design/TextureEditor.ko.md 7.4절 — 값을 바꾸면 GPU 그림이 정말
     // 바뀌는지 본다). 비어 있으면 그 검사를 하지 않는다.
     PanelSelfCheckImageChange imageChange{};
+    // 바꿨다가 되돌린 값이 처음 그림으로 돌아오는지 본다. 비어 있으면 그 검사를 하지 않는다.
+    PanelSelfCheckKeptImage keptImage{};
     // 참이면 셸 검사가 self-test 프로젝트에 시험 에셋(사운드 clip·그래프, 메시)을 만든 뒤 다시 부른
     // 검사다. 처음 검사 때는 에셋이 없어 보지 못한 것만 본다(에셋 브라우저의 미리듣기 —
     // Docs/Design/AudioSystem 3.60.5절).

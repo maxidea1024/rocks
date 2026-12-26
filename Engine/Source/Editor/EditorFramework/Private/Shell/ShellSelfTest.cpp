@@ -3699,11 +3699,32 @@ void CheckPreviewWindow(Allocator& allocator, ui::UiWindowSet& windows, ShellAss
         last = Move(next);
         return pixels > 0 ? static_cast<float>(changed) / static_cast<float>(pixels) : -1.0f;
     };
+    ShellImage kept(allocator);
+    const auto keptImage = [&allocator, &windows, &kept, window](bool keeps) noexcept {
+        ShellImage now(allocator);
+        if (!DrawShellFrames(windows) || !CaptureShellWindow(windows, *window, now)) {
+            return -1.0f;
+        }
+
+        if (keeps) {
+            kept = Move(now);
+            return 0.0f;
+        }
+
+        const uint32 pixels = now.width * now.height;
+        if (pixels == 0 || kept.rgba.Size() != now.rgba.Size()) {
+            return -1.0f;
+        }
+
+        const uint32 changed = CountChangedPixels(kept.View(), now.View(), ShellPixelTolerance);
+        return static_cast<float>(changed) / static_cast<float>(pixels);
+    };
     const PanelSelfCheckContext context{
         .capture = PanelSelfCheckCapture::CreateLambda(capture),
         .drawFrames = PanelSelfCheckDrawFrames::CreateLambda(
             [&windows]() noexcept { return DrawShellFrames(windows); }),
-        .imageChange = PanelSelfCheckImageChange::CreateLambda(imageChange)};
+        .imageChange = PanelSelfCheckImageChange::CreateLambda(imageChange),
+        .keptImage = PanelSelfCheckKeptImage::CreateLambda(keptImage)};
     expect(extensions.RunAssetEditorSelfCheck(type, *content, context),
            "the preview window shows its asset");
     expect(assetEditors->Close(id).IsOk() && DrawShellFrames(windows) &&

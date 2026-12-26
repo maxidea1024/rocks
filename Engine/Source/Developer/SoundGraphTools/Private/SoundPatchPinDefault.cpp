@@ -76,7 +76,7 @@ Result<Array<uint8>> SavePatchCallProperties(Guid patch, Span<const SoundPatchIn
                                              Allocator& allocator) noexcept {
     Allocator& objects = registry.ObjectAllocator();
     SoundPatchProperties properties(objects);
-    properties.patch = patch;
+    properties.patch = AssetId{patch};
     for (usize index = 0; index < pins.Size(); ++index) {
         const SoundPatchInterfacePin& pin = pins[index];
         SoundPatchPin copy(objects);

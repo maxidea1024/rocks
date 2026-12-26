@@ -105,7 +105,11 @@ enum RenderInstanceFlagBits : uint32 {
     RenderInstanceNoPolyte = 1u << 19,
     // render.polyte.allow_masked가 꺼져도 Masked 머티리얼을 Polyte로 그린다(UE
     // bForceNaniteForMasked).
-    RenderInstancePolyteForceMasked = 1u << 20
+    RenderInstancePolyteForceMasked = 1u << 20,
+    // 편집 picking이 고르지 않는다(UE bSelectable 거짓 — Renderer 49.5절). hit proxy에서만 빠지고
+    // 다른 pass와 선택 외곽선은 그대로다. 비트 21–25는 선택 외곽선 묶음
+    // 번호(RenderInstanceEditorOutlineMask)다.
+    RenderInstanceEditorUnpickable = 1u << 26
 };
 
 // 선택 외곽선 묶음 번호(Renderer 45.2.13절 TNR1e — UE GetStencilValue의 고유 id)가 플래그에서
@@ -120,6 +124,10 @@ inline constexpr uint32 RenderInstanceEditorOutlineCount = 28;
 // 편집 선택이 쓰는 비트 전체다(TerrainRenderDesc::editorFlags가 받는 비트이기도 하다).
 inline constexpr uint32 RenderInstanceEditorSelectionMask =
     RenderInstanceEditorSelected | RenderInstanceEditorSubdued | RenderInstanceEditorOutlineMask;
+static_assert((RenderInstanceEditorOutlineMask &
+               (RenderInstanceEditorSelected | RenderInstanceEditorSubdued |
+                RenderInstancePolyteForceMasked | RenderInstanceEditorUnpickable)) == 0,
+              "The selection outline number must not share bits with the instance flags");
 
 struct RenderInstanceDesc {
     RenderInstanceKind kind = RenderInstanceKind::StaticMesh;

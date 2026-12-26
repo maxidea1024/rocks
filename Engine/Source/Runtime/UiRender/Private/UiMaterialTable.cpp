@@ -155,6 +155,7 @@ Result<UiMaterialSource> UiMaterialSource::TryCopy(const UiMaterialDesc& desc,
     source.referencedTextureCount = desc.referencedTextureCount;
     source.parameterCollectionCount = desc.parameterCollectionCount;
     source.referencedSparseVolumeTextureCount = desc.referencedSparseVolumeTextureCount;
+    source.freezeTime = desc.freezeTime;
     return Result<UiMaterialSource>::Success(Move(source));
 }
 

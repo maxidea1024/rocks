@@ -79,6 +79,25 @@ constexpr ColumnLook Columns[] = {{AudioInspectorColumn::Mute, 0.0f},
                                   {AudioInspectorColumn::Component, 1.2f, false}};
 static_assert(sizeof(Columns) / sizeof(Columns[0]) == AudioInspectorColumnCount);
 
+// 헤더의 열 번호가 AudioInspectorColumn 값이다. IsShownAtFirst와 정렬이 기댄다.
+constexpr bool IsInColumnOrder() noexcept {
+    for (usize at = 0; at < AudioInspectorColumnCount; ++at) {
+        if (static_cast<usize>(Columns[at].column) != at) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static_assert(IsInColumnOrder());
+
+constexpr StringView PlaybacksTableName = "Playbacks";
+
+bool IsShownAtFirst(usize column) noexcept {
+    return Columns[column].visible;
+}
+
 constexpr PlaybackActivity FilterActivities[] = {
     PlaybackActivity::Waiting, PlaybackActivity::Playing, PlaybackActivity::Voiceless,
     PlaybackActivity::Virtual, PlaybackActivity::Stopping};
@@ -270,6 +289,8 @@ Result<void> AudioInspectorPlaybacksView::BuildTable(ui::VerticalStack& stack) n
     hint_ = hint.Value();
     hint_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
     hint_->SetVisibility(ui::Visibility::Collapsed);
+    const AudioInspectorColumnStore store{
+        .preferences = preferences_, .table = PlaybacksTableName, .shownAtFirst = &IsShownAtFirst};
     Result<void> built = header_->Initialize(ui::NormalFontSize);
     for (const ColumnLook& look : Columns) {
         if (!built) {
@@ -290,7 +311,8 @@ Result<void> AudioInspectorPlaybacksView::BuildTable(ui::VerticalStack& stack) n
                          : session_.Model().SortDescending() ? ui::ColumnSortMode::Descending
                                                              : ui::ColumnSortMode::Ascending,
              .hideable = look.column != AudioInspectorColumn::Name,
-             .visible = look.visible});
+             .visible = store.Shows(static_cast<usize>(look.column),
+                                    AudioInspectorColumnId(look.column))});
         built = added ? Result<void>::Success() : Result<void>::Failure(added.Error());
     }
 
@@ -307,7 +329,10 @@ Result<void> AudioInspectorPlaybacksView::BuildTable(ui::VerticalStack& stack) n
     list_ = list.Value();
     list_->SetSelectionMode(ui::ListSelectionMode::Multi);
     list_->SetHeaderRow(header_);
-    LinkAudioInspectorColumns(*header_, *list_);
+    if (auto linked = LinkAudioInspectorColumns(allocator_, *header_, *list_, store); !linked) {
+        return linked;
+    }
+
     AudioInspectorPlaybacksView* self = this;
     header_->SetOnSort(ui::HeaderRow::SortRequest::CreateLambda(
         [self](usize column, ui::ColumnSortMode mode) noexcept { self->ApplySort(column, mode); }));

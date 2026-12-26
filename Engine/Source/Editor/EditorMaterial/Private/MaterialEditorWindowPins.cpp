@@ -28,6 +28,22 @@ constexpr StringView MaterialPinsSelfCheckCapture = "MaterialOutputPins.ppm";
 
 } // namespace
 
+CommandResult MaterialEditorWindow::WriteMaterialField(StringView field,
+                                                       const FieldValue& value) noexcept {
+    ObjectRegistry& objects = document_->History().Registry();
+    PropertyPathBuffer path;
+    if (auto parsed = ParsePropertyPath(objects, objects.OwnerAccess(), material_, field, path);
+        !parsed) {
+        return {.status = CommandStatus::Failed, .error = parsed.Error()};
+    }
+
+    CommandHeader header;
+    header.document = document_->Id();
+    header.expectedRevision = AnyRevision;
+    const ObjectHandle targets[] = {material_};
+    return edits_->SetProperty(header, targets, path.View(), value);
+}
+
 bool MaterialEditorWindow::ResultPinsFollowRules(Guid result) const noexcept {
     const GraphNodeElement* element = canvas_->FindNodeElement(result);
     if (element == nullptr) {
@@ -117,25 +133,14 @@ bool MaterialEditorWindow::SelfCheckOutputPins(const PanelSelfCheckContext& cont
 
     // Use Material Attributes를 켜면 Attributes 핀 하나로 바뀌고 undo 하나로 돌아온다.
     if (!shows(MaterialOutputPin::Attributes) && shows(MaterialOutputPin::BaseColor)) {
-        ObjectRegistry& objects = document_->History().Registry();
-        PropertyPathBuffer path;
         FieldValue value(allocator_);
         value.kind = ValueKind::Bool;
         value.boolean = true;
-        CommandHeader header;
-        header.document = document_->Id();
-        header.expectedRevision = AnyRevision;
-        const ObjectHandle targets[] = {material_};
-        const bool parsed = ParsePropertyPath(objects, objects.OwnerAccess(), material_,
-                                              MaterialPinsSelfCheckAttributes, path)
-                                .IsOk();
-        const CommandResult written =
-            parsed ? edits_->SetProperty(header, targets, path.View(), value) : CommandResult{};
+        const CommandResult written = WriteMaterialField(MaterialPinsSelfCheckAttributes, value);
         // 후처리 머티리얼처럼 이 설정이 꺼져 있으면 켠 모양은 보지 않는다.
         const bool disabled = written.issue == CommandIssue::Disabled;
-        expect(parsed && (written.IsSuccess() || disabled),
-               "Use Material Attributes can be turned on");
-        if (parsed && written.IsSuccess()) {
+        expect(written.IsSuccess() || disabled, "Use Material Attributes can be turned on");
+        if (written.IsSuccess()) {
             expect(context.drawFrames.Execute() && shows(MaterialOutputPin::Attributes) &&
                        !shows(MaterialOutputPin::BaseColor) && ResultPinsFollowRules(result),
                    "Use Material Attributes leaves the Attributes pin instead of Base Color");
