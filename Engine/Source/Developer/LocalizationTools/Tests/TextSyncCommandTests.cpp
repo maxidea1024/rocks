@@ -133,6 +133,25 @@ TEST(TextSyncCommand_FindsModulesAndWritesFiles) {
     CHECK(scratch.Read("Engine/Content/Localization/en/Alpha.json5").View() == before.View());
 }
 
+// 빌드 규칙의 묶음 문구(6.6절)는 그 모듈의 문구다. 읽지 않는 모듈의 규칙은 보지 않는다.
+TEST(TextSyncCommand_GathersBuildRules) {
+    CommandScratch scratch;
+    scratch.MakeFolder("Engine/Config");
+    scratch.Write("Programs/Tool/Tool.Build.cs",
+                  "DisplayName: Loc(\"Tool.AppName\", \"The Tool\", note: \"Name.\")\n");
+    scratch.Write("Programs/ToolTests/ToolTests.Build.cs", "x = Loc(\"ToolTests.X\", \"x\");\n");
+    const String root = RootArgument(scratch);
+    const StringView args[] = {root.View(), Today};
+    CapturedOutput output;
+    CHECK(RunCommand(Span<const StringView>(args), output) == TextSyncCommandSuccess);
+    CHECK(output.err.View().IsEmpty());
+    CHECK(output.out.View() == "wrote Engine/Content/Localization/en/Tool.json5\n"
+                               "text-sync: 1 modules, 1 texts, 1 written, 0 removed\n");
+    const String written = scratch.Read("Engine/Content/Localization/en/Tool.json5");
+    CHECK(written.View().Contains("\"source\": \"The Tool\""));
+    CHECK(written.View().Contains("\"note\": \"Name.\""));
+}
+
 // 쓰임 판정(7.6절 "LZ5b2b 구현 규칙"): 엔진은 폴더, 플러그인·프로젝트는 기술자의 모듈 종류다.
 TEST(TextSyncCommand_MarksToolModules) {
     CommandScratch scratch;

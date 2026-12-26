@@ -120,7 +120,7 @@ internal static partial class MetaTests
                 Verify.That(result.ExitCode != 0, "invalid reflection input accepted");
                 Verify.Contains(expectedCode, result.StdErr, "stable diagnostic code");
                 Verify.Contains("hint:", result.StdErr.ToLowerInvariant(), "actionable diagnostic hint");
-                Verify.That(Regex.IsMatch(result.StdErr, @":\d+:.*RMC", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)), "file/line diagnostic missing:\n" + result.StdErr);
+                Verify.That(Regex.IsMatch(result.StdErr, @":\d+:.*RMC", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout), "file/line diagnostic missing:\n" + result.StdErr);
                 if (reason is not null)
                 {
                     Verify.That(result.StdErr.Contains(reason, StringComparison.OrdinalIgnoreCase), "diagnostic reason missing: " + reason + "\n" + result.StdErr);

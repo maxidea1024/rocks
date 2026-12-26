@@ -124,7 +124,7 @@ internal static partial class MetaTests
             foreach (string accepted in new[]
             {
                 "Replicated", "Replicated, NetPrecision = 0.01", "Replicated, NetQuantize = \"Full\"",
-                "Replicated, NetQuantize = \"Direction\"", "Replicated, NetQuantize = \"Direction\", NetBits = 4"
+                "Replicated, NetQuantize = \"Direction\"", "Replicated, NetQuantize = \"Direction\", NetBits = 4", "Replicated, NetQuantize = \"Scale\""
             })
             {
                 await probe.GenerateAsync(BindsPreamble + BindsVec3 + Vec3Class + "ROCKS_PROPERTY(" + accepted + ")" + Vec3Field);
@@ -133,7 +133,8 @@ internal static partial class MetaTests
             foreach (string rejected in new[]
             {
                 "Replicated, NetRange = \"0..1\", NetPrecision = 0.1", "Replicated, NetBits = 8", "Replicated, NetQuantize = \"Full\", NetBits = 8",
-                "Replicated, NetQuantize = \"Direction\", NetPrecision = 0.1", "Replicated, NetMaxCount = 3"
+                "Replicated, NetQuantize = \"Direction\", NetPrecision = 0.1", "Replicated, NetMaxCount = 3",
+                "Replicated, NetQuantize = \"Scale\", NetPrecision = 0.1", "Replicated, NetQuantize = \"Scale\", NetBits = 8"
             })
             {
                 await probe.RejectAsync(BindsPreamble + BindsVec3 + Vec3Class + "ROCKS_PROPERTY(" + rejected + ")" + Vec3Field, "RMC3502", "Net");

@@ -845,8 +845,7 @@ AudioSceneId AudioEngineSubsystem::RegisterScene() noexcept {
         sceneEpochs_[index] = epoch;
         GameScene& scene = scenes_[index];
         scene.epoch = epoch;
-        scene.listenerPosition = Vec3d();
-        scene.listenerRotation = Quatd::Identity();
+        scene.listener = AudioListenerPlace{};
         scene.listenerSet = false;
         scene.worldPaused = false;
         scene.codePaused = false;
@@ -907,10 +906,29 @@ void AudioEngineSubsystem::SetSceneListener(AudioSceneId scene, const Vec3d& pos
     }
 
     GameScene& target = scenes_[scene.index];
-    target.listenerPosition = position;
-    target.listenerRotation = normalized.Value();
+    target.listener.position = position;
+    target.listener.rotation = normalized.Value();
     target.listenerDirty = true;
     target.listenerSet = true;
+}
+
+void AudioEngineSubsystem::SetSceneListenerAttenuation(AudioSceneId scene,
+                                                       const Optional<Vec3d>& position) noexcept {
+    if (!IsLiveScene(scene) || (position && !position->IsFinite())) {
+        return;
+    }
+
+    GameScene& target = scenes_[scene.index];
+    if (!position && !target.listener.attenuationPosition) {
+        return;
+    }
+
+    target.listener.attenuationPosition = position;
+    target.listenerDirty = true;
+}
+
+AudioListenerPlace AudioEngineSubsystem::SceneListener(AudioSceneId scene) const noexcept {
+    return IsLiveScene(scene) ? scenes_[scene.index].listener : AudioListenerPlace{};
 }
 
 Result<AudioEmitterId> AudioEngineSubsystem::RegisterEmitter(AudioSceneId scene,
@@ -1035,7 +1053,7 @@ void AudioEngineSubsystem::FirstOcclusionCheck(const SoundSourceRef& sound, Audi
     }
 
     command.occlusionChecked = true;
-    command.occluded = target.occlusionQuery->IsOccluded(source, target.listenerPosition, owner);
+    command.occluded = target.occlusionQuery->IsOccluded(source, target.listener.position, owner);
 }
 
 void AudioEngineSubsystem::AnswerOcclusion(const OcclusionRequest& request) noexcept {
@@ -1972,8 +1990,7 @@ void AudioEngineSubsystem::SnapshotScenes() noexcept {
         SceneUpdate update;
         update.index = index;
         update.epoch = scene.epoch;
-        update.position = scene.listenerPosition;
-        update.rotation = scene.listenerRotation;
+        update.listener = scene.listener;
         update.listenerSet = scene.listenerSet;
         update.paused = paused;
         // 묶음을 보내지 못한 프레임이 이어져도 scene마다 하나만 둔다.

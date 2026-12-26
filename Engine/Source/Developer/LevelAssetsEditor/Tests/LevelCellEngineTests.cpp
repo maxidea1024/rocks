@@ -16,7 +16,6 @@
 namespace rocks::level_cell_engine_tests_file {
 
 using namespace level_cell_load_test;
-using rocks::test::config::ConfigFixture;
 using rocks::test::config::DevelopmentRules;
 
 namespace {
@@ -125,7 +124,7 @@ TEST(LevelCellEngine_BlocksWithRealAssets) {
     BeginPlayProbe::begins = 0;
     BeginPlayProbe::firstCell = static_cast<uint32>(cooked.CellAt(FirstCellX));
     const uint32 second = static_cast<uint32>(cooked.CellAt(SecondCellX));
-    ConfigFixture settings(DevelopmentRules());
+    engine_assets_test::AssetConfigFixture settings(DevelopmentRules());
     REQUIRE(engine_assets_test::PrepareSettings(settings.Context(), disk.Root()));
     SystemAllocator allocator;
     CellMap map;

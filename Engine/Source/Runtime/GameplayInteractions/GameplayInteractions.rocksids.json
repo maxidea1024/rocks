@@ -640,6 +640,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SmartObjectSystem::ended_",
+      "id": "421039777c664707828ff9bc63a4f68f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectSystem::uses_",
+      "id": "1cf847411ffd4e968d174ce12836a594",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SmartObjectUse::finished",
       "id": "0d77227fa04843b79d73e65b31c20c91",
       "aliases": [],

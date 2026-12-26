@@ -1,13 +1,13 @@
 #pragma once
 
 #include "BakeLightingArguments.h"
-#include "BakeLightingWorld.h"
 
 #include <AssetCommandlets/AssetCommandletSupport.h>
 #include <AssetCommandlets/CommandNuggetCache.h>
 #include <Core/Text/String.h>
 #include <Ignis/LightBakeSession.h>
 #include <IgnisCommandlets/BakeLightingCommandlet.h>
+#include <PrefabEditor/EditorLevelWorld.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 #include <TargetProfiles/TargetProfile.h>
 
@@ -57,7 +57,7 @@ private:
     Array<shader::ShaderFormatFacts> formats_;
     CommandNuggetCache nuggets_;
     CookWorkScheduler scheduler_;
-    BakeLightingWorld world_;
+    EditorLevelWorld world_;
     Array<ObjectHandle> buildLevels_;
 };
 

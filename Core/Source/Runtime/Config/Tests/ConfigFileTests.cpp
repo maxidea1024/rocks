@@ -271,6 +271,34 @@ TEST(Config_DumpIsDeterministicGolden) {
     CHECK(usage.Value() == 2 && !captured.error.IsEmpty());
 }
 
+// JSON5의 NaN·Infinity는 실수 필드(배열 연산의 원소 포함)의 값이고, 정수·문자열 필드에서는 그
+// 자리의 진단이다(ConfigSystem 4.1절).
+TEST(Config_Json5NonFiniteNumbers) {
+    ConfigFixture fixture;
+    ConfigContext& context = fixture.Context();
+    REQUIRE(context.AddLayerText(ConfigLayer::Engine, "Render.json5", "Render", "engine",
+                                 "{RenderGraph: {lodBias: -Infinity, scales: [1, NaN]}}"));
+    REQUIRE(context.AddLayerText(ConfigLayer::Project, "Render.json5", "Render", "project",
+                                 "{RenderGraph: {scales: {$append: [Infinity]}}}"));
+    REQUIRE(context.Sync());
+    constexpr float Infinity = platform::PlatformMath::Infinity<float>();
+    CHECK(fixture.Graph().lodBias == -Infinity);
+    REQUIRE(fixture.Graph().scales.Size() == 3);
+    CHECK(fixture.Graph().scales[0] == 1.0f);
+    CHECK(platform::PlatformMath::IsNaN(fixture.Graph().scales[1]));
+    CHECK(fixture.Graph().scales[2] == Infinity);
+    context.Diagnostics().Clear(); // 층이 겹쳤다는 Note(WeakWrite)
+
+    CHECK(context
+              .AddLayerText(ConfigLayer::Project, "Game.json5", "Game", "project",
+                            "{Gameplay: {sensitivity: Infinity, lives: NaN,\n  title: NaN}}")
+              .Error() == ErrorCode::InvalidArgument);
+    const ConfigDiagnostics& diagnostics = context.Diagnostics();
+    REQUIRE(diagnostics.Count() == 2);
+    CHECK(diagnostics.Get(0).path == "lives" && diagnostics.Get(0).position.line == 1);
+    CHECK(diagnostics.Get(1).path == "title" && diagnostics.Get(1).position.line == 2);
+}
+
 // 명령줄 `--set=<target>=<value>`는 나온 순서대로 세션 층 대입이 된다(값은 첫 `=` 뒤 전부). `=`가
 // 없는 인자는 거부하되 나머지는 끝까지 넣는다.
 TEST(Config_CommandLineAssignments) {

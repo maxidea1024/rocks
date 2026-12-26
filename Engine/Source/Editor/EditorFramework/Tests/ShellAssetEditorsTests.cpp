@@ -10,6 +10,7 @@
 #include "../Private/Shell/ShellProgress.h"
 #include "../Private/Shell/ShellReadOnlyBadge.h"
 #include "../Private/Shell/ShellSaveContent.h"
+#include "../Private/Shell/ShellUnsavedWork.h"
 #include "ShellNotificationTestSupport.h"
 #include "ShellTestShaper.h"
 
@@ -128,7 +129,9 @@ using editor::ShellLevels;
 using editor::ShellProgress;
 using editor::ShellResources;
 using editor::ShellSaveContent;
+using editor::ShellUnsavedWork;
 using editor::StatusBarProgressSummary;
+using editor::UnsavedWorkButton;
 
 namespace {
 
@@ -2715,6 +2718,31 @@ struct HostExitBench {
         if (content) {
             content->DetachWindow();
         }
+
+        if (work) {
+            work->DetachWindow();
+        }
+    }
+
+    // 끝내기 사슬에 확장의 저장하지 않은 일을 단다(extensions는 이 객체보다 오래 산다).
+    bool AttachWork(ShellExtensions& extensions) noexcept {
+        auto made = UniquePtr<ShellUnsavedWork>::TryMake(bench.env.allocator, bench.env.allocator,
+                                                         extensions, bench.shaper);
+        if (!made) {
+            return false;
+        }
+
+        work = Move(made.Value());
+        work->AttachWindow(bench.windows.Primary()->App().GetRoot());
+        exits->SetUnsavedWork(work.Get());
+        return true;
+    }
+
+    // 열린 저장하지 않은 일 물음의 단추를 누른다(물음이 없으면 거짓).
+    bool Press(UnsavedWorkButton button) noexcept {
+        ui::CustomDialog* dialog = work->Dialog();
+        return dialog != nullptr && dialog->PressButton(static_cast<usize>(button)) &&
+               bench.windows.Step();
     }
 
     bool Start() noexcept {
@@ -2791,7 +2819,32 @@ struct HostExitBench {
     UniquePtr<ShellAssets> assets;
     UniquePtr<ShellLevels> levels;
     UniquePtr<ShellSaveContent> content;
+    UniquePtr<ShellUnsavedWork> work;
     UniquePtr<ShellExitPrompts> exits;
+};
+
+// 시험이 바꾸는 저장하지 않은 일이다.
+struct HostUnsavedWork {
+    editor::UnsavedWorkExtension Extension(StringView owner) noexcept {
+        HostUnsavedWork* self = this;
+        return {.owner = owner,
+                .question = Delegate<Text()>::CreateLambda([self]() noexcept {
+                    return self->unsaved ? Text::FromValue("Save the probe?") : Text();
+                }),
+                .save = Delegate<Result<void>()>::CreateLambda([self]() noexcept {
+                    ++self->saves;
+                    if (self->failSave) {
+                        return Result<void>::Failure(ErrorCode::PermissionDenied);
+                    }
+
+                    self->unsaved = false;
+                    return Result<void>::Success();
+                })};
+    }
+
+    bool unsaved = false;
+    bool failSave = false;
+    uint32 saves = 0;
 };
 
 } // namespace
@@ -2818,6 +2871,76 @@ TEST(ShellExitPrompts_AsksAboutUnappliedOnly) {
     CHECK(scene.exits->IsExitConfirmed() && scene.Primary().closeRequested);
     CHECK(scene.exits->RequestExit());
     CHECK(scene.log.asks == 2);
+}
+
+// 확장의 저장하지 않은 일(Docs/Design/Localization 7.10절): 에셋 창 물음 다음에 등록 순서로 묻고,
+// 물을 말이 빈 것은 건너뛴다. Cancel과 저장 실패는 끝내지 않는다. Don't Save는 아무 함수도 부르지
+// 않으며 다음 물음으로 간다. 토큰을 놓은 확장은 묻지 않는다.
+TEST(ShellExitPrompts_AsksAboutUnsavedWork) {
+    HostExitBench scene;
+    REQUIRE(scene.Start());
+    ShellExtensions extensions(scene.bench.env.allocator);
+    REQUIRE(scene.AttachWork(extensions));
+    HostUnsavedWork first;
+    HostUnsavedWork second;
+    HostUnsavedWork third;
+    auto firstToken = extensions.RegisterUnsavedWork(first.Extension("First"));
+    auto secondToken = extensions.RegisterUnsavedWork(second.Extension("Second"));
+    auto thirdToken = extensions.RegisterUnsavedWork(third.Extension("Third"));
+    REQUIRE(firstToken && secondToken && thirdToken);
+    CHECK(scene.exits->RequestExit());
+
+    // 에셋 창이 먼저다.
+    first.unsaved = true;
+    third.unsaved = true;
+    scene.log.unapplied = true;
+    CHECK(!scene.exits->RequestExit());
+    CHECK(scene.log.asks == 1 && scene.work->Dialog() == nullptr);
+    scene.log.unapplied = false;
+    REQUIRE(HostAnswer(scene.log, true));
+    REQUIRE(scene.work->Dialog() != nullptr);
+
+    // 묻는 동안의 요청은 새 물음을 열지 않는다.
+    CHECK(!scene.exits->RequestExit());
+    REQUIRE(scene.Press(UnsavedWorkButton::Cancel));
+    CHECK(scene.work->Dialog() == nullptr && !scene.exits->IsExitConfirmed());
+    CHECK(first.saves == 0 && first.unsaved && third.unsaved);
+
+    first.failSave = true;
+    CHECK(!scene.exits->RequestExit());
+    REQUIRE(scene.Press(UnsavedWorkButton::Save));
+    CHECK(first.saves == 1 && third.saves == 0);
+    CHECK(scene.work->Dialog() == nullptr && !scene.exits->IsExitConfirmed());
+
+    // 첫째는 저장하지 않고, 물을 것이 없는 둘째를 건너 셋째를 묻는다.
+    CHECK(!scene.exits->RequestExit());
+    REQUIRE(scene.Press(UnsavedWorkButton::DontSave));
+    CHECK(first.saves == 1 && first.unsaved);
+    REQUIRE(scene.work->Dialog() != nullptr);
+    CHECK(!scene.exits->IsExitConfirmed());
+    REQUIRE(scene.Press(UnsavedWorkButton::Save));
+    CHECK(third.saves == 1 && second.saves == 0);
+    CHECK(scene.exits->IsExitConfirmed() && scene.Primary().closeRequested);
+}
+
+TEST(ShellExitPrompts_UnsavedWorkRegistration) {
+    HostExitBench scene;
+    REQUIRE(scene.Start());
+    ShellExtensions extensions(scene.bench.env.allocator);
+    REQUIRE(scene.AttachWork(extensions));
+    HostUnsavedWork work;
+    work.unsaved = true;
+    auto unnamed = extensions.RegisterUnsavedWork(work.Extension({}));
+    CHECK(!unnamed && unnamed.Error() == ErrorCode::InvalidArgument);
+    auto idle = extensions.RegisterUnsavedWork({.owner = "Idle"});
+    CHECK(!idle && idle.Error() == ErrorCode::InvalidArgument);
+
+    auto token = extensions.RegisterUnsavedWork(work.Extension("Probe"));
+    REQUIRE(token);
+    CHECK(scene.work->HasWork());
+    token.Value().Reset();
+    CHECK(!scene.work->HasWork());
+    CHECK(scene.exits->RequestExit());
 }
 
 // 에셋 창에서 적용해 dirty가 된 패키지는 뒤따르는 Save Content 행에 나온다(에셋 창을 먼저 묻는

@@ -60,10 +60,12 @@
 #include "Shell/ShellTags.h"
 #include "Shell/ShellToolBar.h"
 #include "Shell/ShellTranslationNotices.h"
+#include "Shell/ShellTextPicker.h"
 #include "Shell/ShellTryout.h"
 #include "Shell/ShellUnbuiltLighting.h"
 #include "Shell/ShellUnsavedEdits.h"
 #include "Shell/ShellUnsavedEditsView.h"
+#include "Shell/ShellUnsavedWork.h"
 #include "Thumbnails/ShellThumbnails.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -514,6 +516,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ShellExitPrompts exits(levels, assetEditing.IsStarted() ? &saveContent : nullptr);
     exits.SetLeaveBlocker(Delegate<bool()>::CreateLambda(
         [shellLightBake]() noexcept { return shellLightBake->WarnIfBuilding(); }));
+    // 확장의 저장하지 않은 일(번역 등 — Docs/Design/Localization 7.10절)은 에셋 창 다음에 묻는다.
+    ShellUnsavedWork unsavedWork(allocator, extensions, shaper.Value());
+    exits.SetUnsavedWork(&unsavedWork);
     // 폴더 Save All 서비스다(36장 36.3절 13 — 패널 등록부보다 먼저 만들어 나중에 부순다).
     ShellFolderSaving folderSaving(allocator, assetEditing.IsStarted() ? &saveContent : nullptr,
                                    levels.Session(),
@@ -635,7 +640,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .scenes = &scenes,
                                        .startupProject = &startup,
                                        .levelKeys = &levelKeys,
-                                       .thumbnails = &thumbnails.Service()});
+                                       .thumbnails = &thumbnails.Service(),
+                                       .renderer = &renderer});
     // 에셋 편집기 host다(33장 STD150·MaterialEditor 5.7절 — 여는 함수가 없는 종류의 대체 여는 쪽,
     // 등록 편집기 또는 기본 공장). 에셋 편집 세션 뒤에 만들어 먼저 부순다. 창 집합에는 주 창을 만든
     // 뒤 붙고 집합보다 먼저 뗀다.
@@ -957,6 +963,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                        ErrorCodeName(attached.Error()));
             return ExitCode(ShellExit::WindowFailed);
         }
+
+        // 문구 위의 Ctrl+Alt+Shift+K는 그 화면과 함께 번역 패널로 간다(Localization 7.10절).
+        ConnectTextPicker(allocator, windows, extensions);
     }
 
     // 셸 창은 에디터 UI 서비스를 직접 가리킨다(Localization 8.4절 LZ3f3 — Tryout 프레임 동안 기본
@@ -1340,6 +1349,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     levels.AttachWindow(windows, *primary.Value(), content.Value().root);
     saveContent.AttachWindow(content.Value().root);
+    unsavedWork.AttachWindow(content.Value().root);
     sparksRetire.AttachWindow(content.Value().root);
     ROCKS_ON_SCOPE_EXIT {
         sparksRetire.DetachWindow();
@@ -1351,6 +1361,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     exits.AttachWindow(*primary.Value());
     ROCKS_ON_SCOPE_EXIT {
         exits.DetachWindow();
+        unsavedWork.DetachWindow();
         saveContent.DetachWindow();
     };
     projectSwitch.AttachWindow(*primary.Value());

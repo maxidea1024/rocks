@@ -1121,6 +1121,24 @@ TEST(UiFramework_TransformPolicyAppliesToEveryResolution) {
     CHECK(plain.Value()->GetText() == StringView("Plain"));
 }
 
+// 변환은 레이블을 푼 문맥의 언어 규칙을 쓴다(Localization 5.10절).
+TEST(UiFramework_TransformPolicyUsesTheContextLanguage) {
+    SystemAllocator allocator;
+    auto turkish = TextContextSnapshot::Create(CultureTag::Parse("tr").Value(), {});
+    REQUIRE(turkish);
+    auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
+    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    REQUIRE(shaper && label);
+    REQUIRE(label.Value()->SetTransformPolicy(TextTransformPolicy::ToUpper));
+    const Text title = Text::FromValue("diz stra\u00DFe");
+    REQUIRE(label.Value()->BindText(title, shaper.Value(), FontStyle{}));
+    CHECK(label.Value()->GetText() == StringView("DIZ STRASSE"));
+    REQUIRE(label.Value()->RefreshText(turkish.Value()));
+    CHECK(label.Value()->GetText() == StringView("D\u0130Z STRASSE"));
+    REQUIRE(label.Value()->RefreshText(TextContextSnapshot::Source()));
+    CHECK(label.Value()->GetText() == StringView("DIZ STRASSE"));
+}
+
 TEST(UiFramework_MenuTextsFollowTheHostLanguage) {
     SystemAllocator allocator;
     SwitchingTextContextProvider provider(allocator);

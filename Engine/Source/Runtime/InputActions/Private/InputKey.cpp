@@ -151,6 +151,13 @@ constexpr const char* TouchNames[] = {
 static_assert(sizeof(TouchNames) / sizeof(TouchNames[0]) == MaxTouches,
               "touch name table must match input::MaxTouches");
 
+constexpr const char* GestureNames[] = {"Gesture_Pinch", "Gesture_Rotate", "Gesture_Flick"};
+static_assert(sizeof(GestureNames) / sizeof(GestureNames[0]) == TouchGestureCount,
+              "gesture name table must match input::TouchGesture");
+
+// 정확히 오른쪽인 Flick의 키 값이다(0도와 같은 방향이면서 0이 아니다).
+constexpr double FlickRightDegrees = 360.0;
+
 static_assert(
     static_cast<uint8>(GamepadAxisKey::LeftX) == static_cast<uint8>(GamepadAxis::LeftX) &&
         static_cast<uint8>(GamepadAxisKey::LeftY) == static_cast<uint8>(GamepadAxis::LeftY) &&
@@ -203,13 +210,16 @@ bool InputKey::IsValid() const noexcept {
         return code < GamepadAxisKeyCount;
     case InputKeyKind::Touch:
         return code < MaxTouches;
+    case InputKeyKind::Gesture:
+        return code < TouchGestureCount;
     }
 
     return false;
 }
 
 bool InputKey::IsAxis() const noexcept {
-    return kind == InputKeyKind::MouseAxis || kind == InputKeyKind::GamepadAxis;
+    return kind == InputKeyKind::MouseAxis || kind == InputKeyKind::GamepadAxis ||
+           kind == InputKeyKind::Gesture;
 }
 
 InputValueType InputKey::RawType() const noexcept {
@@ -222,6 +232,8 @@ InputValueType InputKey::RawType() const noexcept {
                                                                       : InputValueType::Axis1D;
     case InputKeyKind::Touch:
         return InputValueType::Axis2D;
+    case InputKeyKind::Gesture:
+        return InputValueType::Axis1D;
     default:
         return InputValueType::Boolean;
     }
@@ -242,17 +254,24 @@ KeySample ReadKey(const InputState& state, uint32 gamepad, InputKey key) noexcep
             const bool pressed = state.WasPressed(Key::Enter) || state.WasPressed(Key::NumpadEnter);
             const bool released =
                 !down && (state.WasReleased(Key::Enter) || state.WasReleased(Key::NumpadEnter));
-            return KeyDigitalSample(down, pressed, released);
+            KeySample sample = KeyDigitalSample(down, pressed, released);
+            sample.cancelled = released && (state.WasCancelled(Key::Enter) ||
+                                            state.WasCancelled(Key::NumpadEnter));
+            return sample;
         }
 
-        return KeyDigitalSample(state.IsDown(value), state.WasPressed(value),
-                                state.WasReleased(value));
+        KeySample sample = KeyDigitalSample(state.IsDown(value), state.WasPressed(value),
+                                            state.WasReleased(value));
+        sample.cancelled = state.WasCancelled(value);
+        return sample;
     }
 
     case InputKeyKind::MouseButton: {
         const auto value = static_cast<MouseButton>(key.code);
-        return KeyDigitalSample(state.IsDown(value), state.WasPressed(value),
-                                state.WasReleased(value));
+        KeySample sample = KeyDigitalSample(state.IsDown(value), state.WasPressed(value),
+                                            state.WasReleased(value));
+        sample.cancelled = state.WasCancelled(value);
+        return sample;
     }
 
     case InputKeyKind::MouseAxis: {
@@ -309,14 +328,38 @@ KeySample ReadKey(const InputState& state, uint32 gamepad, InputKey key) noexcep
         sample.down = down;
         sample.pressed = began;
         sample.released = ended;
+        sample.cancelled = state.WasTouchCancelled(finger);
         return sample;
     }
 
+    case InputKeyKind::Gesture:
     case InputKeyKind::None:
         break;
     }
 
     return KeySample{};
+}
+
+KeySample ReadGestureKey(const TouchGestureRecognizer& recognizer, TouchGesture gesture) noexcept {
+    if (!InputKey::FromGesture(gesture).IsValid()) {
+        return KeySample{};
+    }
+
+    const TouchGestureValue& state = recognizer.Gesture(gesture);
+    double value = 0.0;
+    if (state.active || state.started) {
+        value = state.value;
+        if (gesture == TouchGesture::Flick && value == 0.0) {
+            value = FlickRightDegrees;
+        }
+    }
+
+    KeySample sample;
+    sample.raw = InputValue(InputValueType::Axis1D, Vec3d(value, 0.0, 0.0));
+    sample.down = state.active;
+    sample.pressed = state.started;
+    sample.released = state.ended;
+    return sample;
 }
 
 uint32 InputKeySlot(InputKey key) noexcept {
@@ -326,6 +369,9 @@ uint32 InputKeySlot(InputKey key) noexcept {
 
     uint32 base = 0;
     switch (key.kind) {
+    case InputKeyKind::Gesture:
+        base += MaxTouches;
+        [[fallthrough]];
     case InputKeyKind::Touch:
         base += GamepadAxisKeyCount;
         [[fallthrough]];
@@ -368,6 +414,8 @@ StringView InputKeyName(InputKey key) noexcept {
         return StringView(GamepadAxisNames[key.code]);
     case InputKeyKind::Touch:
         return StringView(TouchNames[key.code]);
+    case InputKeyKind::Gesture:
+        return StringView(GestureNames[key.code]);
     case InputKeyKind::None:
         break;
     }
@@ -390,6 +438,7 @@ Result<InputKey> ParseInputKey(StringView name) noexcept {
         {InputKeyKind::GamepadButton, GamepadButtonNames, GamepadButtonCount, 0},
         {InputKeyKind::GamepadAxis, GamepadAxisNames, GamepadAxisKeyCount, 0},
         {InputKeyKind::Touch, TouchNames, MaxTouches, 0},
+        {InputKeyKind::Gesture, GestureNames, TouchGestureCount, 0},
     };
     for (const Table& table : tables) {
         for (uint32 index = table.first; index < table.count; ++index) {

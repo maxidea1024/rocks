@@ -188,10 +188,23 @@ Result<void> NetSchemaBuilder::Build(const NetSchemaSource& source) noexcept {
         }
     }
 
+    for (const NetValueNode& node : schema_.nodes_) {
+        if (auto appended = schema_.fieldNames_.TryAppend(node.name); !appended) {
+            return appended;
+        }
+    }
+
     usize offset = 0;
+    const auto takeName = [&](StringView& name) noexcept {
+        name = schema_.fieldNames_.View().SliceBytes(offset, name.ByteCount());
+        offset += name.ByteCount();
+    };
     for (NetSchemaField& field : schema_.fields_) {
-        field.name = schema_.fieldNames_.View().SliceBytes(offset, field.name.ByteCount());
-        offset += field.name.ByteCount();
+        takeName(field.name);
+    }
+
+    for (NetValueNode& node : schema_.nodes_) {
+        takeName(node.name);
     }
 
     return schema_.counters_.TryResize(schema_.fields_.Size() * NetSchema::CounterCount);
@@ -533,19 +546,20 @@ Result<void> NetSchemaBuilder::BuildReal(NetValueNode& node, const FieldNetMeta&
     const bool scalar = node.form == NetValueForm::Real;
     const bool full = meta.quantize == NetQuantizeMode::Full;
     const bool direction = meta.quantize == NetQuantizeMode::Direction;
+    const bool scale = meta.quantize == NetQuantizeMode::Scale;
     if (meta.hasRange && (!scalar || meta.precision == 0.0)) {
         return Fail(ErrorCode::InvalidArgument,
                     "NetRange needs a single number, and NetPrecision when it is a real number");
     }
 
-    if (meta.precision != 0.0 && ((!scalar && !vector) || full || direction ||
+    if (meta.precision != 0.0 && ((!scalar && !vector) || full || direction || scale ||
                                   !math::IsFinite(meta.precision) || meta.precision < 0.0)) {
         return Fail(ErrorCode::InvalidArgument,
                     "NetPrecision needs a real number or a vector, and a positive value");
     }
 
-    if (direction && !vector) {
-        return Fail(ErrorCode::InvalidArgument, "NetQuantize = Direction needs a vector");
+    if ((direction || scale) && !vector) {
+        return Fail(ErrorCode::InvalidArgument, "NetQuantize = Direction and Scale need a vector");
     }
 
     const bool usesBits = direction || (node.form == NetValueForm::Rotation && !full);
@@ -575,6 +589,8 @@ Result<void> NetSchemaBuilder::BuildReal(NetValueNode& node, const FieldNetMeta&
     } else if (direction) {
         observed.kind = NetEncodingKind::Direction;
         observed.bits = meta.componentBits != 0 ? meta.componentBits : NetDefaultDirectionBits;
+    } else if (scale) {
+        observed.kind = NetEncodingKind::Scale;
     } else if (node.form == NetValueForm::Rotation && !full) {
         observed.kind = NetEncodingKind::Smallest;
         observed.bits = meta.componentBits != 0 ? meta.componentBits : NetDefaultRotationBits;
@@ -606,6 +622,8 @@ Result<void> NetSchemaBuilder::BuildReal(NetValueNode& node, const FieldNetMeta&
         case NetEncodingKind::Short:
             node.stored = NetEncoding{};
             break;
+        case NetEncodingKind::Scale:
+            break; // float면 예측에도 충분하다
         }
     }
 
@@ -625,7 +643,8 @@ Result<void> NetSchemaBuilder::BuildStruct(uint32 index, const NetValueShape& sh
     const bool isTransform = shape.math == NetMathType::Transform;
     if (isTransform) {
         if (shape.children.Size() != TransformMemberCount || meta.hasRange ||
-            meta.quantize == NetQuantizeMode::Direction) {
+            meta.quantize == NetQuantizeMode::Direction ||
+            meta.quantize == NetQuantizeMode::Scale) {
             return Fail(ErrorCode::InvalidArgument,
                         "a transform takes NetPrecision, NetBits and NetQuantize = Full");
         }
@@ -669,6 +688,7 @@ Result<void> NetSchemaBuilder::BuildStruct(uint32 index, const NetValueShape& sh
         }
 
         NetValueNode& built = schema_.nodes_[node];
+        built.name = member.name;
         built.stateOffset = AlignUp(static_cast<uint32>(size), built.stateAlignment);
         size = uint64{built.stateOffset} + built.stateSize;
         maxBits += built.maxBits;

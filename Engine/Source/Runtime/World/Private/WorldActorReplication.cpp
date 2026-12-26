@@ -34,6 +34,11 @@ Result<World::ActorRecord*> World::FindReplicationRecord(ObjectHandle actor) noe
     return Result<ActorRecord*>::Success(record);
 }
 
+Result<void> World::CheckActorReplicationChange(ObjectHandle actor) noexcept {
+    auto found = FindReplicationRecord(actor);
+    return found ? Result<void>::Success() : Result<void>::Failure(found.Error());
+}
+
 Result<void> World::SetActorReplicated(ObjectHandle actor, bool replicated) noexcept {
     auto found = FindReplicationRecord(actor);
     if (!found) {

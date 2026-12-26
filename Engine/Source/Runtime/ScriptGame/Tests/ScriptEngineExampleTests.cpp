@@ -211,7 +211,7 @@ struct ExampleGame {
         engineConfig.subsystems = subsystems;
         engineConfig.fixedFrameDeltaSeconds = Frame;
         engineConfig.tagDirectories = Span<const StringView>(&tagFolder, 1);
-        auto made = UniquePtr<rocks::test::config::ConfigFixture>::TryMake(
+        auto made = UniquePtr<engine_assets_test::AssetConfigFixture>::TryMake(
             allocator, rocks::test::config::DevelopmentRules());
         if (made) {
             settings = Move(made.Value());
@@ -288,7 +288,7 @@ struct ExampleGame {
                                                ScriptGameSubsystem::Type()};
     StringView tagFolder;
     StringView actionFolder;
-    UniquePtr<rocks::test::config::ConfigFixture> settings;
+    UniquePtr<engine_assets_test::AssetConfigFixture> settings;
     GameInstanceConfig game;
     EngineConfig engineConfig;
     UniquePtr<GameInstanceClient> client;

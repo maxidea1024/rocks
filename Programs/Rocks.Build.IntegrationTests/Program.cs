@@ -29,6 +29,13 @@ if (args.Length == 1 && args[0] == "--package-microphone")
     return 0;
 }
 
+// 묶음 문구(앱 이름·권한 창 이유의 번역)만 본다(빠른 확인 — 전체 실행에도 들어 있다).
+if (args.Length == 1 && args[0] == "--package-text")
+{
+    await PackageTextTests.RunAsync();
+    return 0;
+}
+
 // Android Java 묶기만 본다(빠른 확인 — 전체 실행에도 들어 있다).
 if (args.Length == 1 && args[0] == "--android-java")
 {
@@ -194,6 +201,7 @@ try
     MetadataOutputTransactionTests.Run();
     MetadataLayoutTests.Run();
     PackageMicrophoneTests.Run();
+    await PackageTextTests.RunAsync();
     await AndroidJavaPackageTests.RunAsync(root);
     SdkInventoryTests.Run();
     await SparksCompileRunnerTests.RunAsync(null);

@@ -1,5 +1,6 @@
 #include <TextCatalog/TextService.h>
 #include "CatalogReadRevision.h"
+#include "FormatCulture.h"
 #include "TextCatalogLog.h"
 #include "TranslationMissLog.h"
 #include <Base/Compiler.h>
@@ -218,7 +219,7 @@ Result<UniquePtr<TextService>> TextService::Create(const TextServiceDesc& desc) 
     }
 
     TextService& service = *created.Value();
-    service.culture_ = source.Value();
+    service.cultures_.culture = source.Value();
     if (auto assigned = service.cookedFolder_.TryAssign(desc.cookedFolder); !assigned) {
         return Result<UniquePtr<TextService>>::Failure(assigned.Error());
     }
@@ -263,7 +264,7 @@ TextService::TextService(ConstructionKey, const TextServiceDesc& desc) noexcept
       current_(TextContextSnapshot::Source()), missLogs_(TextAllocator()),
       rootNumberCultures_(TextAllocator()), languages_(TextAllocator()),
       rejections_(TextAllocator()), rejected_(TextAllocator()), watchers_(TextAllocator()),
-      settingName_(TextAllocator()), settingValue_(TextAllocator()) {
+      cultureSetting_(TextAllocator()), formatSetting_(TextAllocator()) {
 }
 
 // 서비스보다 오래 사는 문맥이 있어도 카운터는 더 바꾸지 않는다. sync hook은 먼저 뺀다.
@@ -345,14 +346,39 @@ Result<void> TextService::FillCodeTextRegistry() noexcept {
 }
 
 Result<void> TextService::SetCulture(StringView culture) noexcept {
-    auto requested = CultureTag::Parse(culture);
+    TextCultureSelection selection;
+    selection.culture = culture;
+    // 고른 서식 언어는 지키고 OS에서 온 것은 버린다(8.8절 — 이제 언어를 분명히 골랐다).
+    if (!cultures_.formatIsDefault) {
+        selection.formatCulture = cultures_.format.View();
+    }
+
+    return SetCultures(selection);
+}
+
+Result<void> TextService::SetCultures(const TextCultureSelection& selection) noexcept {
+    // 뷰는 지금 고른 언어(cultures_)를 가리킬 수 있어 먼저 태그로 옮긴다.
+    auto requested = CultureTag::Parse(selection.culture);
     if (!requested) {
         return Result<void>::Failure(requested.Error());
     }
 
+    ActiveCultures cultures;
+    cultures.culture = requested.Value();
+    cultures.cultureIsDefault = selection.cultureIsDefault;
+    if (!selection.formatCulture.IsEmpty()) {
+        auto format = textcatalog::ParseFormatCulture(selection.formatCulture);
+        if (!format) {
+            return Result<void>::Failure(format.Error());
+        }
+
+        cultures.format = format.Value();
+        cultures.formatIsDefault = selection.formatIsDefault;
+    }
+
     // pseudo 언어는 폴더를 찾지 않는다(8.5절 — 출시 빌드는 문맥이 Unsupported로 거부한다).
     if (IsPseudoCulture(requested.Value())) {
-        return SetPseudoCulture(requested.Value());
+        return SetPseudoCulture(cultures);
     }
 
     // 표에 없는 언어는 폴더가 없어도 Unsupported다(NotFound보다 먼저). 원문 언어인지는 확장형의
@@ -473,8 +499,9 @@ Result<void> TextService::SetCulture(StringView culture) noexcept {
     }
 
     // 문맥 언어는 고른 폴더가 아니라 요청한 태그다(폴더 없는 언어도 글꼴·서식은 그 언어 — 9.3절).
-    auto context = TextContextSnapshot::Create(
-        requested.Value(), Span<const CatalogSnapshot>(chain, order.count), missLog);
+    auto context =
+        TextContextSnapshot::Create(cultures.culture, cultures.format,
+                                    Span<const CatalogSnapshot>(chain, order.count), missLog);
     if (!context) {
         return Result<void>::Failure(context.Error());
     }
@@ -486,49 +513,57 @@ Result<void> TextService::SetCulture(StringView culture) noexcept {
         }
     }
 
-    // CLDR 숫자 데이터가 없는 culture는 숫자가 root 표기다(5.6절 "LZ4b 구현 규칙"). 이 서비스가
-    // 그 태그를 처음 게시할 때 한 번 알린다(다시 게시·다시 읽기에는 남기지 않는다). 번역 누락
-    // 진단과 따로 두어 원문 언어의 다른 문자 체계(en-Dsrt)도 알린다.
-    if (context.Value().UsesRootNumbers() && !NotedRootNumbers(requested.Value())) {
-        if (auto pushed = rootNumberCultures_.TryPushBack(requested.Value()); !pushed) {
-            return pushed;
-        }
-
-        Log::Warning(textcatalog::LogTextCatalog,
-                     "Culture {Culture} has no CLDR number data; numbers use the CLDR root format",
-                     requested.Value().View());
+    if (auto noted = NoteRootNumbers(context.Value(), cultures); !noted) {
+        return noted;
     }
 
-    Publish(Move(context.Value()), requested.Value(), Move(languages), Move(rejections),
-            Move(missLog));
+    Publish(Move(context.Value()), cultures, Move(languages), Move(rejections), Move(missLog));
     return Result<void>::Success();
 }
 
-Result<void> TextService::SetPseudoCulture(const CultureTag& culture) noexcept {
-    auto context = TextContextSnapshot::Create(culture, Span<const CatalogSnapshot>());
+Result<void> TextService::SetPseudoCulture(const ActiveCultures& cultures) noexcept {
+    auto context = TextContextSnapshot::Create(cultures.culture, cultures.format,
+                                               Span<const CatalogSnapshot>(), nullptr);
     if (!context) {
         return Result<void>::Failure(context.Error());
     }
 
-    Publish(Move(context.Value()), culture, Array<String>(TextAllocator()),
+    if (auto noted = NoteRootNumbers(context.Value(), cultures); !noted) {
+        return noted;
+    }
+
+    Publish(Move(context.Value()), cultures, Array<String>(TextAllocator()),
             Array<TextCatalogDiagnostic>(TextAllocator()), nullptr);
     return Result<void>::Success();
 }
 
-bool TextService::NotedRootNumbers(const CultureTag& culture) const noexcept {
+// CLDR 숫자 데이터가 없는 서식 언어는 숫자가 root 표기다(5.6절 "LZ4b 구현 규칙"). 이 서비스가 그
+// 태그를 처음 게시할 때 한 번 알린다(다시 게시·다시 읽기에는 남기지 않는다). 번역 누락 진단과 따로
+// 두어 원문 언어의 다른 문자 체계(en-Dsrt)도 알린다.
+Result<void> TextService::NoteRootNumbers(const TextContextSnapshot& context,
+                                          const ActiveCultures& cultures) noexcept {
+    if (!context.UsesRootNumbers()) {
+        return Result<void>::Success();
+    }
+
+    const CultureTag& format = cultures.format.IsEmpty() ? cultures.culture : cultures.format;
     for (const CultureTag& noted : rootNumberCultures_) {
-        if (noted.View() == culture.View()) {
-            return true;
+        if (noted.View() == format.View()) {
+            return Result<void>::Success();
         }
     }
 
-    return false;
+    if (auto pushed = rootNumberCultures_.TryPushBack(format); !pushed) {
+        return pushed;
+    }
+
+    Log::Warning(textcatalog::LogTextCatalog,
+                 "Culture {Culture} has no CLDR number data; numbers use the CLDR root format",
+                 format.View());
+    return Result<void>::Success();
 }
 
-void TextService::Publish(TextContextSnapshot context, const CultureTag& culture,
-                          Array<String> languages, Array<TextCatalogDiagnostic> rejections,
-                          SharedPtr<textcatalog::TranslationMissLog> missLog) noexcept {
-    const uint64 revision = context.Revision();
+void TextService::ReplaceContext(TextContextSnapshot context) noexcept {
     // 이전 문맥은 gate 밖에서 놓는다(마지막 참조면 문구 allocator로 반환한다).
     TextContextSnapshot previous;
     {
@@ -536,6 +571,13 @@ void TextService::Publish(TextContextSnapshot context, const CultureTag& culture
         previous = Move(current_);
         current_ = Move(context);
     }
+}
+
+void TextService::Publish(TextContextSnapshot context, const ActiveCultures& cultures,
+                          Array<String> languages, Array<TextCatalogDiagnostic> rejections,
+                          SharedPtr<textcatalog::TranslationMissLog> missLog) noexcept {
+    const uint64 revision = context.Revision();
+    ReplaceContext(Move(context));
 
     // 이전 언어를 먼저 끄고 새 언어로 카운터를 맞춘다(이전 언어 문맥으로 아직 푸는 다른 스레드가
     // 카운터를 바꾸지 않게 — 8.7절).
@@ -550,13 +592,98 @@ void TextService::Publish(TextContextSnapshot context, const CultureTag& culture
     }
 
     activeMissLog_ = Move(missLog);
-    culture_ = culture;
+    cultures_ = cultures;
     languages_ = Move(languages);
     rejections_ = Move(rejections);
     changed_.Broadcast(revision);
     for (const TextCatalogDiagnostic& rejection : rejections_) {
         rejected_.Broadcast(rejection);
     }
+}
+
+Result<void> TextService::SetFormatCulture(StringView formatCulture) noexcept {
+    return ApplyFormatCulture(formatCulture, false);
+}
+
+Result<void> TextService::ApplyFormatCulture(StringView formatCulture, bool isDefault) noexcept {
+    ActiveCultures cultures = cultures_;
+    cultures.format = CultureTag();
+    cultures.formatIsDefault = false;
+    if (!formatCulture.IsEmpty()) {
+        auto format = textcatalog::ParseFormatCulture(formatCulture);
+        if (!format) {
+            return Result<void>::Failure(format.Error());
+        }
+
+        cultures.format = format.Value();
+        cultures.formatIsDefault = isDefault;
+    }
+
+    // 고르지 않으면 화면 언어의 표기다(pseudo는 원문 언어 — TextContextSnapshot::Create와 같다).
+    StringView shown = cultures.format.View();
+    if (shown.IsEmpty()) {
+        shown = IsPseudoCulture(cultures.culture) ? SourceTextCulture : cultures.culture.View();
+    }
+
+    if (shown == current_.FormatCulture()) {
+        // 표기는 그대로다. 고른 것인지와 출처만 바뀔 수 있다.
+        cultures_ = cultures;
+        return Result<void>::Success();
+    }
+
+    // 번역은 그대로이므로 지금 사슬과 번역 누락 진단을 그대로 쓴다. current_는 게임 스레드만
+    // 바꾸므로 여기서는 gate 없이 읽는다.
+    auto context = TextContextSnapshot::Create(cultures.culture, cultures.format, current_.Chain(),
+                                               activeMissLog_);
+    if (!context) {
+        return Result<void>::Failure(context.Error());
+    }
+
+    if (auto noted = NoteRootNumbers(context.Value(), cultures); !noted) {
+        return noted;
+    }
+
+    const uint64 revision = context.Value().Revision();
+    ReplaceContext(Move(context.Value()));
+    cultures_ = cultures;
+    changed_.Broadcast(revision);
+    return Result<void>::Success();
+}
+
+Result<bool> TextService::HasTranslation(StringView culture) const noexcept {
+    auto requested = CultureTag::Parse(culture);
+    if (!requested) {
+        return Result<bool>::Failure(requested.Error());
+    }
+
+    if (IsPseudoCulture(requested.Value())) {
+        return Result<bool>::Success(!IsReleaseBuild);
+    }
+
+    auto expanded = ExpandCultureTag(requested.Value());
+    if (!expanded) {
+        return Result<bool>::Failure(expanded.Error());
+    }
+
+    if (expanded.Value().Language() == SourceCultureFolder) {
+        return Result<bool>::Success(true);
+    }
+
+    Array<CultureTag> folders(TextAllocator());
+    if (auto found = FindCultureFolders(folders); !found) {
+        return Result<bool>::Failure(found.Error());
+    }
+
+    if (folders.IsEmpty()) {
+        return Result<bool>::Success(false);
+    }
+
+    auto selected = SelectCultureFolders(requested.Value(), folders.View());
+    if (!selected) {
+        return Result<bool>::Failure(selected.Error());
+    }
+
+    return Result<bool>::Success(selected.Value().count != 0);
 }
 
 SharedPtr<textcatalog::TranslationMissLog>
@@ -571,7 +698,12 @@ TextService::FindMissLog(const CultureTag& culture) const noexcept {
 }
 
 StringView TextService::Culture() const noexcept {
-    return culture_.View();
+    return cultures_.culture.View();
+}
+
+// current_는 게임 스레드만 바꾸므로 게임 스레드의 읽기는 gate가 필요 없다.
+StringView TextService::FormatCulture() const noexcept {
+    return current_.FormatCulture();
 }
 
 TextContextSnapshot TextService::Acquire() const noexcept {
@@ -686,9 +818,15 @@ Result<bool> TextService::ReloadChangedFiles() noexcept {
     }
 
     reloadPending_ = false;
-    // SetCulture가 끝에 culture_를 바꾸므로 사본으로 부른다.
-    const CultureTag culture = culture_;
-    if (auto reloaded = SetCulture(culture.View()); !reloaded) {
+    // 고른 언어와 그 출처를 그대로 지킨다. SetCultures가 끝에 cultures_를 바꾸므로 사본으로 부른다.
+    const ActiveCultures kept = cultures_;
+    const CultureTag& culture = kept.culture;
+    TextCultureSelection selection;
+    selection.culture = culture.View();
+    selection.cultureIsDefault = kept.cultureIsDefault;
+    selection.formatCulture = kept.format.View();
+    selection.formatIsDefault = kept.formatIsDefault;
+    if (auto reloaded = SetCultures(selection); !reloaded) {
         Log::Error(textcatalog::LogTextCatalog,
                    "The culture '{Culture}' could not be reloaded ({Error}); the previous text "
                    "stays",
@@ -725,23 +863,37 @@ void TextService::OnConfigSync(void* context, config::ConfigContext&) noexcept {
     (void)static_cast<TextService*>(context)->ReloadChangedFiles();
 }
 
-Result<void> TextService::FollowCultureSetting(config::ConfigContext& config,
-                                               StringView settingName,
-                                               bool useOsLanguages) noexcept {
-    if (settingConfig_ != nullptr) {
-        return Result<void>::Failure(ErrorCode::AlreadyExists);
-    }
-
-    auto current = ReadCultureSetting(config, settingName);
+Result<void> TextService::RememberSetting(const config::ConfigContext& config, StringView name,
+                                          FollowedSetting& setting) noexcept {
+    auto current = ReadCultureSetting(config, name);
     if (!current) {
         return Result<void>::Failure(current.Error());
     }
 
-    if (auto named = settingName_.TryAssign(settingName); !named) {
+    if (auto named = setting.name.TryAssign(name); !named) {
         return named;
     }
 
-    if (auto remembered = settingValue_.TryAssign(current.Value()); !remembered) {
+    if (auto remembered = setting.value.TryAssign(current.Value()); !remembered) {
+        return remembered;
+    }
+
+    setting.remembered = true;
+    return Result<void>::Success();
+}
+
+Result<void> TextService::FollowCultureSettings(config::ConfigContext& config,
+                                                const TextCultureSettings& names) noexcept {
+    if (settingConfig_ != nullptr) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (auto remembered = RememberSetting(config, names.culture, cultureSetting_); !remembered) {
+        return remembered;
+    }
+
+    if (auto remembered = RememberSetting(config, names.formatCulture, formatSetting_);
+        !remembered) {
         return remembered;
     }
 
@@ -754,9 +906,39 @@ Result<void> TextService::FollowCultureSetting(config::ConfigContext& config,
 
     settingConfig_ = &config;
     settingHandle_ = added.Value();
-    settingUsesOs_ = useOsLanguages;
-    settingRemembered_ = true;
+    settingUsesOs_ = names.useOsLanguages;
+    settingOsFormats_ = names.osFormats;
     return Result<void>::Success();
+}
+
+bool TextService::RefreshSetting(FollowedSetting& setting, StringView& value) const noexcept {
+    // 구독한 문맥의 값이다(뷰는 그 문맥의 다음 Sync까지 — 고르기가 끝날 때까지 산다). 등록된
+    // 이름이라 읽기 실패는 등록부가 바뀐 경우뿐이다.
+    auto read = ReadCultureSetting(*settingConfig_, setting.name.View());
+    if (!read) {
+        Log::Error(textcatalog::LogTextCatalog,
+                   "The culture setting '{Setting}' could not be read ({Error})",
+                   setting.name.View(), ErrorCodeName(read.Error()));
+        return false;
+    }
+
+    // 설정 struct 필드는 변경 목록에 struct 단위로 들어온다 — 값이 그대로면 다시 고르지 않는다.
+    // 기억한 값이 없으면(지난 기억 실패) 비교하지 않고 고른다.
+    value = read.Value();
+    if (setting.remembered && value == setting.value.View()) {
+        return false;
+    }
+
+    // 기억하지 못하면 다음 값 변경 Sync는 비교 없이 다시 고른다(이전 값으로 돌아가도 놓치지 않게).
+    auto remembered = setting.value.TryAssign(value);
+    setting.remembered = static_cast<bool>(remembered);
+    if (!remembered) {
+        Log::Error(textcatalog::LogTextCatalog,
+                   "The culture setting value could not be remembered ({Error})",
+                   ErrorCodeName(remembered.Error()));
+    }
+
+    return true;
 }
 
 void TextService::OnSettingsSynced(const config::SyncChanges& changes) noexcept {
@@ -765,50 +947,92 @@ void TextService::OnSettingsSynced(const config::SyncChanges& changes) noexcept 
         return;
     }
 
-    // 구독한 문맥의 값이다(뷰는 그 문맥의 다음 Sync까지 — 고르기가 끝날 때까지 산다). 등록된
-    // 이름이라 읽기 실패는 등록부가 바뀐 경우뿐이다.
-    auto read = ReadCultureSetting(*settingConfig_, settingName_.View());
-    if (!read) {
-        Log::Error(textcatalog::LogTextCatalog,
-                   "The culture setting '{Setting}' could not be read ({Error})",
-                   settingName_.View(), ErrorCodeName(read.Error()));
-        return;
-    }
-
-    // 설정 struct 필드는 변경 목록에 struct 단위로 들어온다 — 값이 그대로면 다시 고르지 않는다.
-    // 기억한 값이 없으면(지난 기억 실패) 비교하지 않고 고른다.
-    const StringView setting = read.Value();
-    if (settingRemembered_ && setting == settingValue_.View()) {
-        return;
-    }
-
-    // 기억하지 못하면 다음 값 변경 Sync는 비교 없이 다시 고른다(이전 값으로 돌아가도 놓치지 않게).
-    if (auto remembered = settingValue_.TryAssign(setting); !remembered) {
-        settingRemembered_ = false;
-        Log::Error(textcatalog::LogTextCatalog,
-                   "The culture setting value could not be remembered ({Error})",
-                   ErrorCodeName(remembered.Error()));
-    } else {
-        settingRemembered_ = true;
-    }
-
-    if (setting.IsEmpty()) {
+    StringView culture;
+    StringView format;
+    const bool cultureChanged = RefreshSetting(cultureSetting_, culture);
+    const bool formatChanged = RefreshSetting(formatSetting_, format);
+    if (cultureChanged && culture.IsEmpty()) {
         Log::Info(textcatalog::LogTextCatalog, "The culture setting was cleared");
-    } else {
+    } else if (cultureChanged) {
         Log::Info(textcatalog::LogTextCatalog, "The culture setting changed to '{Culture}'",
-                  setting);
+                  culture);
     }
 
+    if (formatChanged && format.IsEmpty()) {
+        Log::Info(textcatalog::LogTextCatalog, "The format culture setting was cleared");
+    } else if (formatChanged) {
+        Log::Info(textcatalog::LogTextCatalog, "The format culture setting changed to '{Culture}'",
+                  format);
+    }
+
+    if (!cultureChanged) {
+        if (formatChanged && !ApplyFormatSetting(format)) {
+            formatSetting_.remembered = false;
+        }
+
+        return;
+    }
+
+    // 화면 언어만 바뀌었으면 이미 고른 서식 언어(명령줄·설정·직접 고름)를 지킨다.
+    const CultureTag chosen = cultures_.formatIsDefault ? CultureTag() : cultures_.format;
     OsUiLanguages os;
+    OsUiLanguages osFormat;
     StartupCultureRequest request;
-    request.setting = setting;
+    request.setting = culture;
+    request.formatSetting = formatChanged || chosen.IsEmpty() ? format : chosen.View();
+    request.osFormats = settingOsFormats_;
     if (settingUsesOs_) {
         ReadOsUiLanguages(os);
+        ReadOsFormatLanguage(osFormat);
         request.osLanguages = os.View();
+        request.osFormatLanguage = osFormat.First();
     }
 
-    // 실패 원인은 고르기가 Error로 남겼고 지금 언어가 그대로다(다음 설정 변경 때 다시 고른다).
-    (void)ApplyStartupCulture(*this, request);
+    // 실패 원인은 고르기가 Error로 남겼고 지금 언어가 그대로다(화면 언어는 그 설정이 다시 바뀔 때
+    // 고른다). 함께 바뀐 서식 언어 설정은 적용하지 못했으므로 다음 Sync가 비교 없이 다시 보게 한다.
+    if (auto chosenCulture = ApplyStartupCulture(*this, request); !chosenCulture && formatChanged) {
+        formatSetting_.remembered = false;
+    }
+}
+
+bool TextService::ApplyFormatSetting(StringView value) noexcept {
+    if (!value.IsEmpty()) {
+        auto changed = ApplyFormatCulture(value, false);
+        if (changed) {
+            return true;
+        }
+
+        Log::Warning(textcatalog::LogTextCatalog,
+                     "The format culture '{Culture}' from the setting cannot be used ({Error}); "
+                     "trying the next choice",
+                     value, ErrorCodeName(changed.Error()));
+    }
+
+    OsUiLanguages osFormat;
+    StringView next;
+    if (settingUsesOs_ &&
+        (cultures_.cultureIsDefault || settingOsFormats_ == OsFormatCultureUse::Any)) {
+        ReadOsFormatLanguage(osFormat);
+        auto chosen =
+            textcatalog::ChooseOsFormatCulture(*this, osFormat.First(), settingOsFormats_);
+        if (!chosen) {
+            Log::Error(textcatalog::LogTextCatalog,
+                       "The translations of the OS format culture could not be looked up ({Error})",
+                       ErrorCodeName(chosen.Error()));
+            return false;
+        }
+
+        next = chosen.Value();
+    }
+
+    if (auto changed = ApplyFormatCulture(next, true); !changed) {
+        Log::Error(textcatalog::LogTextCatalog,
+                   "The format culture could not be changed to '{Culture}' ({Error})", next,
+                   ErrorCodeName(changed.Error()));
+        return false;
+    }
+
+    return true;
 }
 
 bool TextService::IsWatchedPath(StringView path) const noexcept {

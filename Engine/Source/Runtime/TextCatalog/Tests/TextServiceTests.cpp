@@ -476,6 +476,146 @@ TEST(TextService_WarnsOnceForCultureWithoutCldrNumbers) {
     CHECK(logs.Count(LogLevel::Warning, NoCldrNumbersTemplate) == 3);
 }
 
+// 서식 언어만 바꾸기(8.8절 LZ10c): 사슬과 번역은 그대로이고 표기만 바뀐다. 같은 값이면 게시하지
+// 않고, 실패하면 문맥이 그대로다. 빈 값은 화면 언어를 따른다.
+TEST(TextService_SetsTheFormatCulture) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteKorean(folder));
+    const String engine = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {engine.View()};
+    UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
+    CHECK(service->FormatCulture() == "en");
+    REQUIRE(service->SetCulture("ko"));
+    CHECK(service->FormatCulture() == "ko");
+    RevisionJournal journal;
+    REQUIRE(service->OnTextRevisionChanged().TryAddLambda(
+        [&journal](uint64 revision) noexcept { journal.Record(revision); }));
+
+    REQUIRE(service->SetFormatCulture("DE"));
+    const TextContextSnapshot german = service->Acquire();
+    CHECK(service->Culture() == "ko");
+    CHECK(service->FormatCulture() == "de");
+    CHECK(german.Culture() == "ko");
+    CHECK(german.FormatCulture() == "de");
+    REQUIRE(german.Chain().Size() == 1);
+    CHECK(german.Chain()[0].Culture() == "ko");
+    CHECK(ShowWith(german, "Edit.Copy", "Copy").View() == "복사");
+    REQUIRE(journal.count == 1);
+    CHECK(journal.revisions[0] == german.Revision());
+
+    // 같은 값은 게시하지 않는다.
+    REQUIRE(service->SetFormatCulture("de"));
+    CHECK(journal.count == 1);
+
+    CHECK(service->SetFormatCulture("de-").Error() == ErrorCode::InvalidArgument);
+    CHECK(service->SetFormatCulture("en-XA").Error() == ErrorCode::InvalidArgument);
+    CHECK(service->SetFormatCulture("xx").Error() == ErrorCode::Unsupported);
+    CHECK(journal.count == 1);
+    CHECK(service->Acquire().Revision() == german.Revision());
+
+    REQUIRE(service->SetFormatCulture(""));
+    CHECK(journal.count == 2);
+    CHECK(service->FormatCulture() == "ko");
+
+    // 따르는 중에 같은 언어를 고르면 표기가 그대로라 게시하지 않고, 다음 SetCulture가 지킨다.
+    REQUIRE(service->SetFormatCulture("ko"));
+    CHECK(journal.count == 2);
+    REQUIRE(service->SetCulture("en"));
+    CHECK(service->FormatCulture() == "ko");
+    CHECK(journal.count == 3);
+}
+
+// SetCulture는 고른 서식 언어를 지키고 OS에서 온 것은 버린다. SetCultures는 한 번만 게시하고,
+// 어느 쪽이든 실패하면 둘 다 그대로다.
+TEST(TextService_CulturesChangeTogether) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteKorean(folder));
+    const String engine = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {engine.View()};
+    UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
+    RevisionJournal journal;
+    REQUIRE(service->OnTextRevisionChanged().TryAddLambda(
+        [&journal](uint64 revision) noexcept { journal.Record(revision); }));
+
+    TextCultureSelection selection;
+    selection.culture = "ko";
+    selection.formatCulture = "de";
+    REQUIRE(service->SetCultures(selection));
+    CHECK(journal.count == 1);
+    REQUIRE(service->SetCulture("en"));
+    CHECK(service->FormatCulture() == "de");
+
+    selection.formatIsDefault = true;
+    REQUIRE(service->SetCultures(selection));
+    CHECK(service->FormatCulture() == "de");
+    // 같은 값을 분명히 고르면 게시 없이 출처만 바뀌어 다음 SetCulture가 지킨다.
+    REQUIRE(service->SetFormatCulture("de"));
+    CHECK(journal.count == 3);
+    REQUIRE(service->SetCulture("en"));
+    CHECK(service->FormatCulture() == "de");
+    REQUIRE(service->SetCultures(selection));
+    REQUIRE(service->SetCulture("en"));
+    CHECK(service->FormatCulture() == "en");
+    CHECK(journal.count == 6);
+
+    // 실패하면 둘 다 그대로다.
+    selection.culture = "fr";
+    CHECK(service->SetCultures(selection).Error() == ErrorCode::NotFound);
+    selection.culture = "ko";
+    selection.formatCulture = "xx";
+    CHECK(service->SetCultures(selection).Error() == ErrorCode::Unsupported);
+    CHECK(service->Culture() == "en");
+    CHECK(service->FormatCulture() == "en");
+    CHECK(journal.count == 6);
+
+    // pseudo 화면 언어의 표기는 원문 언어이고 따로 고를 수 있다.
+    if (!IsReleaseBuild) {
+        REQUIRE(service->SetCulture("en-XA"));
+        CHECK(service->FormatCulture() == "en");
+        REQUIRE(service->SetFormatCulture("de"));
+        CHECK(service->Culture() == "en-XA");
+        CHECK(service->Acquire().IsPseudo());
+        CHECK(service->FormatCulture() == "de");
+    }
+}
+
+// 숫자 데이터가 없는 서식 언어는 화면 언어처럼 한 번 경고하고, 번역이 있는지는 폴더만 본다.
+TEST(TextService_FormatCultureRootNumbersAndTranslations) {
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteKorean(folder));
+    const String engine = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {engine.View()};
+    UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
+    REQUIRE(service->SetFormatCulture("mt"));
+    CHECK(service->Acquire().UsesRootNumbers());
+    REQUIRE(service->SetFormatCulture("de"));
+    CHECK(!service->Acquire().UsesRootNumbers());
+    REQUIRE(service->SetFormatCulture("mt"));
+    CHECK(logs.Count(LogLevel::Warning, NoCldrNumbersTemplate) == 1);
+
+    struct TranslationCase {
+        StringView culture;
+        bool translated;
+    };
+
+    const TranslationCase cases[] = {
+        {"ko", true},     {"ko-KR", true},           {"en", true}, {"en-GB", true}, {"de", false},
+        {"ja-JP", false}, {"en-XA", !IsReleaseBuild}};
+    for (const TranslationCase& row : cases) {
+        auto found = service->HasTranslation(row.culture);
+        REQUIRE(found);
+        CHECK(found.Value() == row.translated);
+    }
+
+    CHECK(service->HasTranslation("ko-").Error() == ErrorCode::InvalidArgument);
+    CHECK(service->HasTranslation("xx").Error() == ErrorCode::Unsupported);
+}
+
 // 읽기 진단은 그 무게로 로그에 남는다(파일:행:열: 메시지).
 TEST(TextService_LogsReadDiagnostics) {
     ServiceLogs logs;

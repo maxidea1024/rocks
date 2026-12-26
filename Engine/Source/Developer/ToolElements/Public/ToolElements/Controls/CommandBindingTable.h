@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Localization/CultureTag.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
@@ -131,7 +132,10 @@ private:
     // 실패는 Error 로그와 원문 패턴 — 할당 실패만 오류).
     Result<void> ResolveCommands(bool& changed) noexcept;
     // commands_를 범주 → 묶음 또는 이름 → 이름 순서로 둔다(같으면 등록 순서 — 안정).
-    void SortCommands() noexcept;
+    // 오류: 할당 실패(순서는 그대로).
+    Result<void> SortCommands() noexcept;
+    // commands_를 정렬한 언어다.
+    CultureTag sortedCulture_;
     // 범주·묶음 쌍이다(같음은 둘 다 Text 같음).
     struct BundleKey {
         Text category;

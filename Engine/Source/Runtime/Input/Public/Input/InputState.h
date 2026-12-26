@@ -96,8 +96,13 @@ public:
     bool WasPressed(MouseButton button) const noexcept;
     bool WasReleased(MouseButton button) const noexcept;
 
-    // 마지막으로 알려진 커서 위치(창 client 픽셀)다. 아직 이동 이벤트가 없으면 HasMousePosition이
-    // 거짓이고 위치는 0이다.
+    // 이번 프레임의 놓임이 사람이 뗀 것이 아니라 FocusLost, 마우스 capture 상실, 이벤트 유실
+    // 때문이다(WasReleased도 참이다).
+    bool WasCancelled(Key key) const noexcept;
+    bool WasCancelled(MouseButton button) const noexcept;
+
+    // 마지막으로 알려진 커서 위치(창 client 픽셀)다. 아직 이동 이벤트가 없거나 커서가 창을
+    // 나갔으면(MouseLeave) HasMousePosition이 거짓이고, 위치는 마지막 값(처음이면 0)이다.
     bool HasMousePosition() const noexcept {
         return hasMousePosition_;
     }
@@ -132,7 +137,8 @@ public:
         return Span<const uint32>(text_, textCount_);
     }
 
-    // 게임패드 index(0..MaxGamepads-1)의 상태다. 범위 밖 index는 연결되지 않은 것으로 본다.
+    // 게임패드 index(0..MaxGamepads-1)의 상태다. 범위 밖 index는 연결되지 않은 것으로 본다. 화면의
+    // 터치 조작이 그 번호로 값을 내는 동안에는 실제 패드가 없어도 연결된 것이다.
     bool IsGamepadConnected(uint32 index) const noexcept;
     bool IsDown(uint32 gamepad, GamepadButton button) const noexcept;
     bool WasPressed(uint32 gamepad, GamepadButton button) const noexcept;
@@ -191,6 +197,10 @@ private:
         float axes[GamepadAxisCount] = {};
         // dead zone을 적용하기 전 값이다(GamepadAxisRawValue).
         float rawAxes[GamepadAxisCount] = {};
+        // 위 값을 만드는 두 소스다: 실제 패드와 화면의 터치 조작(VirtualGamepadState).
+        GamepadSnapshot device;
+        GamepadSnapshot overlay;
+        uint32 overlayAxes = 0;
     };
 
     struct Touch {
@@ -209,16 +219,19 @@ private:
     };
 
     void ClearMotion() noexcept;
-    void ApplyGamepad(uint32 index, const GamepadSnapshot& snapshot) noexcept;
+    // 패드의 두 소스를 겹쳐 버튼·축·edge를 갱신한다.
+    void ComposeGamepad(Gamepad& gamepad) noexcept;
     void ApplyTouch(const InputEvent& event) noexcept;
     void ReleaseAll() noexcept;
 
     Bits keysDown_;
     Bits keysPressed_;
     Bits keysReleased_;
+    Bits keysCancelled_;
     uint32 mouseDown_ = 0;
     uint32 mousePressed_ = 0;
     uint32 mouseReleased_ = 0;
+    uint32 mouseCancelled_ = 0;
     bool hasMousePosition_ = false;
     bool mouseDeltaValid_ = false;
     float mouseX_ = 0.0f;

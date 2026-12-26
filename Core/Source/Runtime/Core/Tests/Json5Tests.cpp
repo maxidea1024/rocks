@@ -528,6 +528,17 @@ TEST(Json5_NumberTokensAndWriter) {
     text.Clear();
     JsonWriter preserve(text, JsonNumberMode::Preserve);
     CHECK(preserve.Value(root.At(9)).Error() == ErrorCode::InvalidArgument);
+    // json5NonFinite면 토큰을 그대로 쓰고 Json5로 다시 읽으면 같다.
+    text.Clear();
+    JsonWriterOptions keepNonFinite;
+    keepNonFinite.mode = JsonNumberMode::Preserve;
+    keepNonFinite.compact = true;
+    keepNonFinite.json5NonFinite = true;
+    JsonWriter keeping(text, keepNonFinite);
+    REQUIRE(keeping.BeginArray());
+    REQUIRE(keeping.Value(root.At(7)) && keeping.Value(root.At(8)) && keeping.Value(root.At(9)));
+    REQUIRE(keeping.EndArray() && keeping.Finish());
+    CHECK(text.View() == "[Infinity,-Infinity,NaN]\n");
     // 유한한 값만 모은 문서의 Preserve 출력은 정규화한 토큰이다.
     REQUIRE(ParseJson5(document, "{n: [+.5, 0xff, 7.,],}").Succeeded());
     REQUIRE(Writes(document.Root(), JsonNumberMode::Preserve, text));

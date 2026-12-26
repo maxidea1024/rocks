@@ -29,13 +29,67 @@
       },
       {
         "name": "Module.Spawn Count Scale By Distance",
-        "type": "dataPort",
+        "type": "CurvePort",
         "defaultMode": "Custom"
       },
       {
         "name": "Module.bUseMaxDistance",
         "type": "bool",
         "defaultMode": "Custom"
+      }
+    ],
+    "portDefaults": [
+      {
+        "node": "6b7472ef-2112-58d5-bd0d-203c74928f2b",
+        "class": "CurvePort",
+        "properties": {
+          "useLut": true,
+          "optimizeLut": true,
+          "overrideOptimizeThreshold": false,
+          "optimizeThreshold": 0.009999999776482582,
+          "exposeCurve": false,
+          "exposedName": "Float Curve",
+          "curve": {
+            "keys": [
+              {
+                "time": 0.0,
+                "value": 1.0,
+                "interp": "Linear",
+                "tangentMode": "Auto",
+                "tangentWeight": "None",
+                "arriveTangent": 0.0,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 0.0,
+                "leaveTangentWeight": 0.0
+              },
+              {
+                "time": 0.75,
+                "value": 1.0,
+                "interp": "Linear",
+                "tangentMode": "Auto",
+                "tangentWeight": "None",
+                "arriveTangent": 0.0,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 0.0,
+                "leaveTangentWeight": 0.0
+              },
+              {
+                "time": 1.0,
+                "value": 0.0,
+                "interp": "Linear",
+                "tangentMode": "Auto",
+                "tangentWeight": "None",
+                "arriveTangent": 0.0,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 0.0,
+                "leaveTangentWeight": 0.0
+              }
+            ],
+            "defaultValue": null,
+            "preExtrapolation": "Constant",
+            "postExtrapolation": "Constant"
+          }
+        }
       }
     ]
   },
@@ -2390,7 +2444,7 @@
                   },
                   {
                     "name": "Module.Spawn Count Scale By Distance",
-                    "type": "dataPort",
+                    "type": "CurvePort",
                     "isStatic": false
                   },
                   {
@@ -2628,12 +2682,12 @@
                 "script": "00000000-0000-0000-0000-000000000000",
                 "scriptVersion": "00000000-0000-0000-0000-000000000000",
                 "function": "SampleCurve",
-                "portType": "Curve",
+                "portType": "CurvePort",
                 "debugState": "NoDebug",
                 "inputs": [
                   {
                     "name": "Curve",
-                    "type": "dataPort",
+                    "type": "CurvePort",
                     "isStatic": false
                   },
                   {
@@ -4556,7 +4610,7 @@
                 "canAutoBind": false,
                 "hidden": true,
                 "name": "ScaleSpawnCountCurve",
-                "type": "dataPort",
+                "type": "CurvePort",
                 "defaultValue": "",
                 "callSortPriority": 2,
                 "isStatic": false,

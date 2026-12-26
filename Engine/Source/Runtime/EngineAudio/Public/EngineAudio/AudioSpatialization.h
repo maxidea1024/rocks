@@ -2,6 +2,7 @@
 
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Optional.h>
 #include <Audio/Panner.h>
 #include <AudioAssets/SoundSourceRef.h>
 
@@ -44,10 +45,12 @@ ROCKS_ENGINEAUDIO_API float NonSpatializedAmount(float distance, float radiusSta
 // attenuateWithLowPass일 때 max(거리 − shapeExtents.x, 0)로 정한다. spatialize면 mono는 방위각
 // 하나, stereo는 좌우 방위각(거리 D > 1e-4면 방위각 ∓ deg(atan(0.5 × stereoSpread ÷ D)), 아니면 L
 // 270°·R 90° — UE ComputeStereoChannelMap, 7절)이다. 3채널 이상 원본은 Direct에 감쇠만 한다.
+// attenuationPosition이 있으면 거리 감쇠와 공기 흡수만 그 자리에서 잰다(3.64.5절).
 ROCKS_ENGINEAUDIO_API SpatialParams ComputeSpatialParams(
     const SoundAttenuation& attenuation, uint32 channelCount, const Vec3d& listenerPosition,
     const Quatd& listenerRotation, const Vec3d& sourcePosition,
-    const Quatd& sourceRotation = Quatd::Identity(), float focusDistanceScale = 1.0f) noexcept;
+    const Quatd& sourceRotation = Quatd::Identity(), float focusDistanceScale = 1.0f,
+    const Optional<Vec3d>& attenuationPosition = {}) noexcept;
 
 // 가청 판정의 world 최대 거리(cm)다(UE au.MaxWorldDistance = UE_OLD_WORLD_MAX — 3.41.3절). 최대
 // 가청 거리가 이 값 이상이면 늘 들린다.

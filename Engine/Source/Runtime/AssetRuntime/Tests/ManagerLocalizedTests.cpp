@@ -131,6 +131,31 @@ TEST(AssetManagerLocalized_RequestAndDependencies) {
     CHECK(source.Value() == FixedId(2) && variant.Value() == FixedId(3));
 }
 
+// 타입별 언어(LZ11): 화면 ja여도 그 타입은 ko 판이고 Hard 의존도 같은 규칙이다. 다시 한 인자로
+// 부르면 타입별 언어가 없어진다.
+TEST(AssetManagerLocalized_TypeCultures) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ManagerRig rig(env);
+    REQUIRE(CookLocalizedScene(rig));
+    REQUIRE(rig.Start());
+    const AssetTypeCulture korean[] = {{rig.scene.EntryOf(2).type, Culture("ko")}};
+    REQUIRE(rig.manager->SetAssetCulture(Culture("ja"), Span<const AssetTypeCulture>(korean)));
+    CHECK(ResolvedAs(rig, 2, 3) && ResolvedAs(rig, 7, 8));
+    ReadyRecord holder(env.allocator);
+    CHECK(LoadResident(rig, 1, holder) == FixedId(1));
+    const uint64 targets[] = {3, 5};
+    CHECK(PointsTo(rig, 1, targets));
+
+    // 실패하면 앞 표 그대로다.
+    const AssetTypeCulture unknown[] = {{rig.scene.EntryOf(2).type, Culture("qaa")}};
+    CHECK(rig.manager->SetAssetCulture(Culture("ja"), Span<const AssetTypeCulture>(unknown))
+              .Error() == ErrorCode::Unsupported);
+    CHECK(ResolvedAs(rig, 2, 3));
+    REQUIRE(rig.manager->SetAssetCulture(Culture("ja")));
+    CHECK(ResolvedAs(rig, 2, 4) && ResolvedAs(rig, 7, 7));
+}
+
 // 언어 바꾸기(LZ5d3b): 상주한 ko 판은 그대로이고 ja에서 AcquireResidentLease(2)는 판 4가 상주가
 // 아니라 NotReady, 새 요청은 4다. 원문 언어 en은 판이 없어 원본 2다. RunWhenReady도 바꾼 id로
 // 판정한다(Fail 정책 — 4가 상주면 성공, en에서 2가 상주가 아니면 NotReady).

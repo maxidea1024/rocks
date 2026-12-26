@@ -96,7 +96,8 @@ struct LevelScene {
         config.worldEnded = worldEnded;
         config.tags = tags;
         config.worldServices = worldServices;
-        auto made = UniquePtr<EditorLevelSession>::TryMake(allocator, allocator, config);
+        Allocator& working = sessionAllocator != nullptr ? *sessionAllocator : allocator;
+        auto made = UniquePtr<EditorLevelSession>::TryMake(allocator, working, config);
         if (!made) {
             return false;
         }
@@ -190,6 +191,8 @@ struct LevelScene {
     // null이 아니면 Start가 World 타입 뒤·세션 열기 전에 부르는 추가 타입 등록이다(다른 모듈 시험의
     // 타입 — 예: 지형 에디터 시험의 Terrain 타입, Docs/Design/Terrain 5.7절 TN2d4c3).
     bool (*extraTypes)(ModuleRegistration& modules) noexcept = nullptr;
+    // null이 아니면 편집 세션이 쓰는 할당기다(할당 실패 시험).
+    Allocator* sessionAllocator = nullptr;
 };
 
 } // namespace rocks::editor_level_session_test
