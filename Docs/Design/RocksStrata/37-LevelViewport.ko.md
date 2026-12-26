@@ -150,7 +150,7 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
 | SP-AS5 | 에디터 에셋 소스 `EditorAssetSource`(35장 STD177 — AssetSystem 22장 개정 4: 셸은 소스 하나를 공유하고 `AssetManager`는 Engine마다 따로다. 셸 viewport의 `AssetManager`는 `CreateEngineAssetManager`로 만든다). 소스는 프로세스 안 cook-on-the-fly라 텍스처 mip·메시 버퍼가 온다 | 런타임 세션(AS5a–AS5f) | ST9b4 |
 | SP-AS6 | 개발 머티리얼 셰이더 공급(SP-AS5 소스가 주지 않음 — 그 전에는 렌더러가 머티리얼마다 엔진 기본 머티리얼로 그린다, Renderer RS0b) | 머티리얼 세션 | ST9b4 머티리얼 |
 | SP-RN6 | 편집 보기 모드(Unlit·Wireframe·Detail Lighting·Lighting Only·Reflections — UE `EViewModeIndex`)를 `ViewDesc`에 — 끝(`ViewDesc::viewMode`·`RenderViewMode`) | 렌더 세션 | ST9b3 View Modes |
-| SP-RN7 | Tryout Engine의 `RenderSceneEngineSubsystem`에 셸 공유 연결을 붙이는 hook(기본 맵 열기 전 — `Engine::Initialize` 안 `OnEngineReady` 전) | 런타임 세션 | ST10e |
+| SP-RN7 | 끝(`EngineLoopHooks::OnSubsystemsReady` — [53장](53-TryoutViewport.ko.md) STD353). Tryout Engine의 `RenderSceneEngineSubsystem`에 셸 공유 연결을 붙이는 hook(기본 맵 열기 전 — `Engine::Initialize` 안 `OnEngineReady` 전) | 런타임 세션 | ST10e |
 
 ### 37.9 개정 이력
 

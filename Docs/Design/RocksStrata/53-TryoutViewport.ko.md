@@ -1,6 +1,6 @@
 # Rocks Strata — 53. Tryout 게임 화면(ST10e 상세 설계)
 
-개정 1(2026-12-26 — 설계). [35장](35-Tryout.ko.md)의 Tryout은 지금까지 화면 없이 돌았다. 이 장은 Tryout 동안 레벨 viewport에 게임 화면을 보이고 게임 입력을 주는 방법을 정한다.
+개정 2(2026-12-26 — ST10e1 구현 반영, 53.4절). 개정 1(2026-12-26 — 설계). [35장](35-Tryout.ko.md)의 Tryout은 지금까지 화면 없이 돌았다. 이 장은 Tryout 동안 레벨 viewport에 게임 화면을 보이고 게임 입력을 주는 방법을 정한다.
 
 ## 53. Tryout 게임 화면
 
@@ -57,10 +57,11 @@ TryoutViewports ── TryoutViewportSlot(레벨 viewport 패널)
 
 ### 53.4 게임 view
 
-- 렌더러 설정은 `FillEditorViewSettings`, 카메라는 `FindPlayerCamera`다. 화각은 수평이고 가까운 평면은 10cm다.
-- `editorView`는 거짓, `realtimeUpdate`와 `motionBlur`는 참이다. 카메라 fade와 거리 배율을 싣는다. `cameraCut`이면 view도 cut이다.
+- 렌더러 설정은 `FillEditorViewSettings`, 카메라는 `FindPlayerCamera`다. 화각은 수평이다. 가까운 평면은 카메라의 `perspectiveNearClipPlane`이고, 정하지 않았으면 10cm다.
+- `editorView`는 거짓, `realtimeUpdate`와 `motionBlur`는 참이다. 카메라 fade와 거리 배율을 싣는다. `cameraCut`이면 view도 cut이다. 버려진 장면 프레임이 cut을 잃지 않도록, 그릴 때까지 cut을 남긴다. 일시 정지한 World는 카메라를 갱신하지 않으므로 `CameraDirector::OutputView()`가 지난 프레임의 cut을 되풀이하지 않는다(EngineRuntime 37.6절).
 - 카메라 후처리 층은 공급자가 등록부에 준다(`SceneViewProvider::CameraPostProcessLayers`). 등록부가 World 볼륨 뒤에 섞는다.
 - 카메라가 없는 동안(플레이어가 아직 없음)에는 view를 내지 않고 검은 화면을 둔다.
+- 첫 장면 프레임이 타깃을 그리기 전에는 검은 화면이다. 맵을 옮기면 다시 검은 화면에서 시작한다.
 - 일시 정지 중에도 그린다. 게임 시간은 멈춰 있고 화면은 같다.
 - 렌더러 CVar는 셸 문맥의 값이다. 장면 프레임 하나에 편집 World와 Tryout World가 함께 실리기 때문이다. Tryout에서 바꾼 `render.*` 값은 화면에 닿지 않는다(한계).
 
@@ -87,6 +88,7 @@ TryoutViewports ── TryoutViewportSlot(레벨 viewport 패널)
 ### 53.7 한계
 
 - viewport 여러 개에 나눠 보이기(분할 화면, 여러 세션)는 ST10d다.
+- 카메라의 직교 투영, 중심이 어긋난 투영, 화면비 고정(위아래 검은 띠)은 화면에 반영하지 않는다. Sandbox도 같다. 두 화면이 같은 함수를 쓰므로 함께 넣는다.
 - Tryout 화면에서 편집 카메라로 빠져나오기(UE Eject, F8)는 후속이다.
 
 ### 53.8 개정 이력
@@ -94,3 +96,4 @@ TryoutViewports ── TryoutViewportSlot(레벨 viewport 패널)
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 1 | 2026-12-26 | 설계(STD351–STD357, 단계 ST10e1–ST10e4) |
+| 2 | 2026-12-26 | ST10e1 구현 반영: 가까운 평면, cut을 남기는 규칙, 검은 화면의 조건, 투영 한계 |
