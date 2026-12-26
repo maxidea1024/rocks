@@ -363,6 +363,7 @@ struct Bench {
         }
 
         const ObjectHandle handle = made.Value().Handle();
+        last = handle;
         const RuntimeExternalInstanceOps& ops = lease.Value().Ops().externalInstance;
         ExternalLifecycleCall call;
         call.hook = ExternalLifecycleHook::Awake;
@@ -407,6 +408,8 @@ struct Bench {
     ScriptRuntime runtime;
     StringBuilder<ReasonBytes> reason;
     const VmLinkedModule* linked = nullptr;
+    // 마지막 Run이 만든 Speaker다.
+    ObjectHandle last;
 };
 
 } // namespace
@@ -666,30 +669,38 @@ TEST(ScriptLog_EngineFaultAndFailedTry) {
         Bench bench(allocator);
         REQUIRE(bench.Start());
         const uint64 zero = 0;
+        // 기록에는 처음 실패한 객체의 slot이 남는다.
+        ObjectHandle divided;
+        ObjectHandle stopped;
         for (uint32 round = 0; round < Repeats; ++round) {
             auto failed = bench.Run("Speaker.Divide", Span<const uint64>(&zero, 1));
             REQUIRE(failed);
             CHECK(failed.Value().outcome == VmOutcome::Faulted);
+            divided = round == 0 ? bench.last : divided;
             auto ended = bench.Run("Speaker.Stop", Span<const uint64>(&zero, 1));
             REQUIRE(ended);
             CHECK(ended.Value().outcome == VmOutcome::Ended);
+            stopped = round == 0 ? bench.last : stopped;
         }
+
+        REQUIRE(divided.slot != stopped.slot);
 
         logs.Pump();
         const SparksLogCapture& capture = logs.capture;
         REQUIRE(capture.count == 2);
         CHECK(capture.records[0].level == LogLevel::Error);
-        const StringView fault(capture.records[0].rendered);
-        CHECK(
-            fault.StartsWith("Script fault DivideByZero (Main:12:13 in Speaker.Divide, object #"));
-        CHECK(fault.EndsWith("). Later faults here are counted, not logged"));
-        CHECK(!fault.Contains("object #0)"));
+        StringBuilder<ExpectedBytes> expected(allocator);
+        expected.AppendFormat("Script fault DivideByZero (Main:12:13 in Speaker.Divide, object "
+                              "#{}). Later faults here are counted, not logged",
+                              divided.slot);
+        CHECK(StringView(capture.records[0].rendered) == expected.View());
         CHECK(capture.records[1].level == LogLevel::Warning);
-        const StringView ended(capture.records[1].rendered);
-        CHECK(ended.StartsWith("'try' failed with Error.LoadFailed and ended the execution "
-                               "(Main:15:13 in Speaker.Stop, object #"));
-        CHECK(ended.EndsWith("). Later failures here are counted, not logged"));
-        CHECK(!ended.Contains("object #0)"));
+        expected.Clear();
+        expected.AppendFormat("'try' failed with Error.LoadFailed and ended the execution "
+                              "(Main:15:13 in Speaker.Stop, object #{}). Later failures here are "
+                              "counted, not logged",
+                              stopped.slot);
+        CHECK(StringView(capture.records[1].rendered) == expected.View());
         REQUIRE(bench.Finish());
     }
 }
