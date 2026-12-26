@@ -8,6 +8,10 @@
 
 namespace rocks {
 
+namespace detail {
+struct DynamicMeshAccess;
+}
+
 struct MeshAppendOffsets;
 
 // DynamicMesh의 속성 층을 모두 갖는다(UE FDynamicMeshAttributeSet — Docs/Design/DynamicMesh 5.5절).
@@ -113,6 +117,7 @@ public:
 private:
     friend class DynamicMesh;
     friend class MeshChange;
+    friend struct detail::DynamicMeshAccess;
 
     // 켜 둔 층이다.
     struct LayerSet {

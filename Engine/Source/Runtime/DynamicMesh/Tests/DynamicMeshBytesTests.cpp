@@ -1,0 +1,353 @@
+// 메시를 byte로 쓰고 읽는 시험이다(Docs/Design/DynamicMesh 6.2절).
+#include "DynamicMeshRandomEdits.h"
+#include "DynamicMeshTestSupport.h"
+
+#include <Base/Endian.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
+#include <DynamicMesh/DynamicMeshBytes.h>
+#include <DynamicMesh/MeshChange.h>
+#include <Platform/Memory.h>
+#include <Platform/PlatformMath.h>
+#include <TestSupport/NFailAllocator.h>
+#include <TestSupport/Test.h>
+
+using namespace rocks;
+
+namespace dynamic_mesh_bytes_tests_file {
+
+using namespace rocks::dynamic_mesh_test;
+
+constexpr usize HeaderBytes = 20;
+
+ErrorCode ReadError(Span<const uint8> bytes, DynamicMesh& mesh) noexcept {
+    const auto read = ReadDynamicMesh(bytes, mesh);
+    return read ? ErrorCode::None : read.Error();
+}
+
+bool IsSameBytes(const Array<uint8>& left, const Array<uint8>& right) noexcept {
+    return left.Size() == right.Size() &&
+           platform::MemoryEquals(left.Data(), right.Data(), left.Size());
+}
+
+// 쓰고 읽은 메시가 원본과 같고, 다시 쓴 byte도 같은지다.
+bool Survives(const DynamicMesh& mesh) noexcept {
+    Array<uint8> bytes(mesh.GetAllocator());
+    DynamicMesh copy(mesh.GetAllocator());
+    const auto written = WriteDynamicMesh(mesh, bytes);
+    CHECK(written);
+    const ErrorCode error = ReadError(bytes.View(), copy);
+    CHECK(error == ErrorCode::None);
+    Array<uint8> again(mesh.GetAllocator());
+    const auto rewritten = WriteDynamicMesh(copy, again);
+    CHECK(rewritten);
+    return IsSound(copy) && IsExactlySame(mesh, copy) && IsSameBytes(bytes, again);
+}
+
+// 삼각형 하나의 배치를 못 박는다. 이 시험이 바뀌면 저장한 메시를 읽지 못한다. 버전을 올린다.
+TEST(DynamicMeshBytes_LayoutIsFixed) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    (void)AddPoint(mesh, 1.5, 0, 0);
+    (void)AddPoint(mesh, 0, 10, 0);
+    (void)AddPoint(mesh, 0, 0, -10);
+    (void)AddFace(mesh, 0, 1, 2);
+    MeshAttributes& attributes = mesh.Attributes();
+    REQUIRE(attributes.SetUvLayerCount(1) && attributes.UvLayer(0)->CreatePerVertex());
+    REQUIRE(attributes.UvLayer(0)->SetValue(1, Vec2(0.25f, -2.0f)) == MeshEditStatus::Ok);
+    REQUIRE(attributes.EnableMaterialIds() && attributes.SetWeightLayerCount(1));
+    REQUIRE(attributes.MaterialIds()->Set(0, 7) == MeshEditStatus::Ok);
+    REQUIRE(attributes.WeightLayer(0)->Set(2, 0.5f) == MeshEditStatus::Ok);
+
+    Array<uint8> bytes(allocator);
+    REQUIRE(bytes.TryPushBack(uint8{9}) && WriteDynamicMesh(mesh, bytes));
+    constexpr usize PositionsAt = HeaderBytes + 3 * 8;
+    constexpr usize LinksAt = PositionsAt + 3 * 24;
+    constexpr usize EdgesAt = LinksAt + 3 * 12;
+    constexpr usize TrianglesAt = EdgesAt + 3 * 32;
+    constexpr usize ElementsAt = TrianglesAt + 24;
+    constexpr usize UvValuesAt = ElementsAt + 8 + 3 * 8;
+    constexpr usize CornersAt = UvValuesAt + 3 * 8;
+    constexpr usize MaterialsAt = CornersAt + 12;
+    constexpr usize WeightsAt = MaterialsAt + 4 + 4;
+    REQUIRE(bytes.Size() == WeightsAt + 4 + 3 * 4);
+    const auto word = [&](usize offset) noexcept {
+        return LoadLittleEndian<uint32>(bytes.Data() + offset);
+    };
+    CHECK(bytes[0] == 'R' && bytes[1] == 'D' && bytes[2] == 'M' && bytes[3] == 'H');
+    CHECK(word(4) == 1 && bytes[8] == 1 && bytes[9] == 8 && word(12) == 0 && word(16) == 1);
+    CHECK(word(20) == 3 && word(24) == 3 && word(28) == 3 && word(36) == 1 && word(40) == 1);
+    CHECK(LoadLittleEndian<uint64>(bytes.Data() + PositionsAt) == 0x3FF8'0000'0000'0000ull);
+    CHECK(word(LinksAt + 4) == 2 && word(LinksAt + 8) == 1);
+    CHECK(word(EdgesAt) == 0 && word(EdgesAt + 4) == 1 && word(EdgesAt + 8) == 0);
+    CHECK(word(EdgesAt + 12) == InvalidMeshId);
+    for (uint32 corner = 0; corner < 3; ++corner) {
+        CHECK(word(TrianglesAt + corner * 4) == corner);
+        CHECK(word(TrianglesAt + 12 + corner * 4) == mesh.TriangleEdges(0)[corner]);
+        CHECK(word(CornersAt + corner * 4) == corner);
+    }
+
+    CHECK(word(ElementsAt) == 3 && word(ElementsAt + 8 + 8) == 1 && word(ElementsAt + 8 + 12) == 1);
+    CHECK(word(UvValuesAt + 8) == 0x3E80'0000u && word(UvValuesAt + 12) == 0xC000'0000u);
+    CHECK(word(MaterialsAt) == 1 && word(MaterialsAt + 4) == 7);
+    CHECK(word(WeightsAt) == 3 && word(WeightsAt + 12) == 0x3F00'0000u);
+    CHECK(Survives(mesh));
+}
+
+TEST(DynamicMeshBytes_EmptyMeshesKeepTheirLayers) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    CHECK(Survives(mesh));
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteDynamicMesh(mesh, bytes));
+    CHECK(bytes.Size() == HeaderBytes + 3 * 8);
+
+    // 요소가 없어도 켠 층, 쓰지 않는 원소는 남는다.
+    MeshAttributes& attributes = mesh.Attributes();
+    REQUIRE(attributes.EnableNormals() && attributes.EnableTangents() && attributes.EnableColors());
+    REQUIRE(attributes.SetGroupLayerCount(3) && attributes.SetWeightLayerCount(2));
+    REQUIRE(attributes.SetUvLayerCount(MeshAttributes::MaxUvLayers));
+    REQUIRE(attributes.Normals()->AddElement(Vec3(0, 0, 1)));
+    CHECK(Survives(mesh));
+    REQUIRE(WriteDynamicMesh(mesh, bytes));
+
+    // 읽으면 앞의 메시를 통째로 바꾼다. 앞 메시의 층도 남지 않는다.
+    DynamicMesh target(allocator);
+    BuildGrid(target, 2, 2);
+    REQUIRE(target.Attributes().EnableMaterialIds());
+    const uint64 topology = target.TopologyVersion();
+    const uint64 shape = target.ShapeVersion();
+    const uint64 values = target.AttributeVersion();
+    REQUIRE(ReadDynamicMesh(bytes.View(), target));
+    CHECK(target.VertexCount() == 0 && target.Attributes().MaterialIds() == nullptr);
+    CHECK(target.Attributes().Normals()->ElementCount() == 1);
+    CHECK(target.Attributes().GroupLayerCount() == 3 &&
+          target.Attributes().WeightLayerCount() == 2);
+    CHECK(target.TopologyVersion() > topology && target.ShapeVersion() > shape);
+    CHECK(target.AttributeVersion() != values);
+}
+
+TEST(DynamicMeshBytes_RandomMeshesSurvive) {
+    for (uint64 seed = 1; seed <= 8; ++seed) {
+        SystemAllocator allocator;
+        RandomStream random(seed);
+        DynamicMesh mesh(allocator);
+        BuildGrid(mesh, 5, 4);
+        FillLayers(mesh);
+        for (uint32 round = 0; round < 60; ++round) {
+            for (uint32 edit = 0; edit < 5; ++edit) {
+                EditRandomly(mesh, random);
+            }
+
+            REQUIRE(Survives(mesh));
+        }
+    }
+}
+
+// 번호가 그대로이므로 앞서 만든 변경 기록을 읽은 메시에 적용하고, 되돌린다.
+TEST(DynamicMeshBytes_OlderChangesStillApply) {
+    SystemAllocator allocator;
+    RandomStream random(77);
+    DynamicMesh before(allocator);
+    BuildGrid(before, 4, 4);
+    FillLayers(before);
+    REQUIRE(before.RemoveTriangle(3) == MeshEditStatus::Ok);
+    REQUIRE(before.RemoveTriangle(20) == MeshEditStatus::Ok);
+    DynamicMesh after(allocator);
+    REQUIRE(after.CopyFrom(before));
+    for (uint32 edit = 0; edit < 40; ++edit) {
+        EditRandomly(after, random);
+    }
+
+    MeshChange change(allocator);
+    REQUIRE(change.Capture(before, after) && !change.IsEmpty());
+    Array<uint8> bytes(allocator);
+    DynamicMesh mesh(allocator);
+    REQUIRE(WriteDynamicMesh(before, bytes) && ReadDynamicMesh(bytes.View(), mesh));
+    REQUIRE(change.Apply(mesh));
+    CHECK(IsSound(mesh) && IsExactlySame(mesh, after));
+    REQUIRE(WriteDynamicMesh(mesh, bytes) && ReadDynamicMesh(bytes.View(), mesh));
+    REQUIRE(change.Revert(mesh));
+    CHECK(IsSound(mesh) && IsExactlySame(mesh, before));
+
+    // 읽은 메시는 계속 고칠 수 있다.
+    for (uint32 edit = 0; edit < 200; ++edit) {
+        EditRandomly(mesh, random);
+    }
+
+    CHECK(IsSound(mesh));
+}
+
+// 끝에 남은 빈 번호와 잡아 둔 용량은 byte에 나타나지 않는다.
+TEST(DynamicMeshBytes_SameMeshesGiveSameBytes) {
+    SystemAllocator allocator;
+    DynamicMesh plain(allocator);
+    BuildGrid(plain, 2, 2);
+    DynamicMesh trimmed(allocator);
+    BuildGrid(trimmed, 2, 2);
+    const uint32 extra = AddPoint(trimmed, 9, 9, 9);
+    const uint32 face = AddFace(trimmed, 0, extra, 8);
+    if (face != InvalidMeshId) {
+        REQUIRE(trimmed.RemoveTriangle(face) == MeshEditStatus::Ok);
+    }
+
+    REQUIRE(!trimmed.IsVertex(extra) || trimmed.RemoveVertex(extra) == MeshEditStatus::Ok);
+    REQUIRE(IsSameMesh(plain, trimmed) && trimmed.VertexIdLimit() > plain.VertexIdLimit());
+    Array<uint8> left(allocator);
+    Array<uint8> right(allocator);
+    REQUIRE(WriteDynamicMesh(plain, left) && WriteDynamicMesh(trimmed, right));
+    CHECK(IsSameBytes(left, right));
+}
+
+// 어디서 잘라도, 뒤에 하나가 남아도 거부하고 대상은 그대로다.
+TEST(DynamicMeshBytes_CutBytesAreRefused) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    BuildTetrahedron(mesh);
+    FillLayers(mesh);
+    REQUIRE(mesh.RemoveTriangle(1) == MeshEditStatus::Ok);
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteDynamicMesh(mesh, bytes));
+    DynamicMesh target(allocator);
+    BuildGrid(target, 1, 1);
+    DynamicMesh kept(allocator);
+    REQUIRE(kept.CopyFrom(target));
+    const uint64 version = target.ShapeVersion();
+    for (usize size = 0; size < bytes.Size(); ++size) {
+        CHECK(ReadError(bytes.View().Left(size), target) == ErrorCode::CorruptData);
+    }
+
+    REQUIRE(bytes.TryPushBack(uint8{0}));
+    CHECK(ReadError(bytes.View(), target) == ErrorCode::CorruptData);
+    CHECK(IsExactlySame(target, kept) && target.ShapeVersion() == version);
+}
+
+// 비트 하나가 바뀐 byte는 거부하거나, 값만 다른 온전한 메시가 된다.
+TEST(DynamicMeshBytes_FlippedBitsNeverBreakTheMesh) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    BuildTetrahedron(mesh);
+    FillLayers(mesh);
+    REQUIRE(mesh.RemoveTriangle(1) == MeshEditStatus::Ok);
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteDynamicMesh(mesh, bytes));
+    uint32 refused = 0;
+    uint32 accepted = 0;
+    for (usize bit = 0; bit < bytes.Size() * 8; ++bit) {
+        const auto flip = static_cast<uint8>(1u << (bit % 8));
+        bytes[bit / 8] = static_cast<uint8>(bytes[bit / 8] ^ flip);
+        DynamicMesh read(allocator);
+        const ErrorCode error = ReadError(bytes.View(), read);
+        bytes[bit / 8] = static_cast<uint8>(bytes[bit / 8] ^ flip);
+        // 층이나 번호의 수가 커져도 자리를 잡기 전에 걸러야 한다. 걸러지지 않으면 OutOfMemory다.
+        const bool isVersion = bit / 8 >= 4 && bit / 8 < 8;
+        if (error == ErrorCode::None) {
+            ++accepted;
+            CHECK(IsSound(read) && read.VertexCount() == mesh.VertexCount());
+            CHECK(read.TriangleCount() == mesh.TriangleCount());
+        } else {
+            ++refused;
+            CHECK(error == (isVersion ? ErrorCode::Unsupported : ErrorCode::CorruptData));
+        }
+    }
+
+    CHECK(refused > 1000 && accepted > 1000);
+}
+
+// 정수 하나를 아무 값으로 바꿔도 멈추거나 넘치지 않는다.
+TEST(DynamicMeshBytes_RandomWordsNeverBreakTheMesh) {
+    SystemAllocator allocator;
+    RandomStream random(5);
+    DynamicMesh mesh(allocator);
+    BuildGrid(mesh, 3, 3);
+    FillLayers(mesh);
+    REQUIRE(mesh.RemoveTriangle(7) == MeshEditStatus::Ok);
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteDynamicMesh(mesh, bytes));
+    Array<uint8> broken(allocator);
+    for (uint32 attempt = 0; attempt < 20000; ++attempt) {
+        broken.Clear();
+        REQUIRE(broken.TryAppend(bytes.View()));
+        const uint32 words = random.NextUInt32Below(3) + 1;
+        for (uint32 word = 0; word < words; ++word) {
+            const uint32 count = static_cast<uint32>(bytes.Size() / 4);
+            const usize at = usize{random.NextUInt32Below(count)} * 4;
+            // 작은 번호가 있는 번호일 가능성이 크다.
+            const uint32 value = random.NextBool() ? random.NextUInt32Below(24) : InvalidMeshId;
+            StoreLittleEndian<uint32>(broken.Data() + at, value);
+        }
+
+        DynamicMesh read(allocator);
+        const ErrorCode error = ReadError(broken.View(), read);
+        CHECK(error == ErrorCode::None || error == ErrorCode::CorruptData ||
+              error == ErrorCode::Unsupported);
+        CHECK(error != ErrorCode::None || IsSound(read));
+    }
+}
+
+// 메시가 받지 않는 값은 읽을 때도 받지 않는다.
+TEST(DynamicMeshBytes_NonFiniteValuesAreRefused) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    BuildTetrahedron(mesh);
+    REQUIRE(mesh.Attributes().EnableNormals() && mesh.Attributes().Normals()->CreatePerVertex());
+    REQUIRE(mesh.Attributes().SetWeightLayerCount(1));
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteDynamicMesh(mesh, bytes));
+    const usize position = HeaderBytes + 3 * 8;
+    const usize weight = bytes.Size() - 4;
+    const usize normal = weight - 3 * 4 - 4 - 4 * 12 - 4;
+    const auto refuses = [&](usize offset, uint32 value) noexcept {
+        const uint32 kept = LoadLittleEndian<uint32>(bytes.Data() + offset);
+        StoreLittleEndian<uint32>(bytes.Data() + offset, value);
+        DynamicMesh read(allocator);
+        const ErrorCode error = ReadError(bytes.View(), read);
+        StoreLittleEndian<uint32>(bytes.Data() + offset, kept);
+        return error == ErrorCode::CorruptData;
+    };
+    constexpr uint32 QuietNaN = 0x7FC0'0000u;
+    constexpr uint32 Infinity = 0xFF80'0000u;
+    CHECK(refuses(position + 4, 0x7FF8'0000u) && refuses(position + 4, 0xFFF0'0000u));
+    CHECK(refuses(normal, QuietNaN) && refuses(normal, Infinity) && !refuses(normal, 0));
+    CHECK(refuses(weight, QuietNaN) && refuses(weight, Infinity) && !refuses(weight, 0x3F80'0000u));
+}
+
+// 할당이 몇 번째에서 실패해도 받는 쪽은 그대로다.
+TEST(DynamicMeshBytes_OutOfMemoryChangesNothing) {
+    SystemAllocator system;
+    DynamicMesh mesh(system);
+    BuildGrid(mesh, 3, 3);
+    FillLayers(mesh);
+    REQUIRE(mesh.RemoveTriangle(4) == MeshEditStatus::Ok);
+    Array<uint8> source(system);
+    REQUIRE(WriteDynamicMesh(mesh, source));
+
+    test::NFailAllocator writeAllocator(system);
+    Array<uint8> bytes(writeAllocator);
+    REQUIRE(bytes.TryPushBack(uint8{42}));
+    writeAllocator.FailOnAttempt(1);
+    CHECK(WriteDynamicMesh(mesh, bytes).Error() == ErrorCode::OutOfMemory);
+    writeAllocator.DisableFailure();
+    CHECK(bytes.Size() == 1 && bytes[0] == 42);
+
+    bool finished = false;
+    uint32 failures = 0;
+    for (uint32 attempt = 1; attempt <= 200 && !finished; ++attempt) {
+        test::NFailAllocator allocator(system);
+        DynamicMesh target(allocator);
+        BuildTetrahedron(target);
+        DynamicMesh kept(system);
+        REQUIRE(kept.CopyFrom(target));
+        allocator.FailOnAttempt(attempt);
+        const ErrorCode error = ReadError(source.View(), target);
+        allocator.DisableFailure();
+        finished = error == ErrorCode::None;
+        failures += finished ? 0 : 1;
+        CHECK(finished || error == ErrorCode::OutOfMemory);
+        CHECK(IsExactlySame(target, finished ? mesh : kept));
+    }
+
+    CHECK(finished && failures > 40);
+}
+
+} // namespace dynamic_mesh_bytes_tests_file
