@@ -1,13 +1,16 @@
 // 적용한 패치 행의 시험이다(Docs/Design/Terrain 15.7절 — 에디터 데이터 빌드): 병합이 적는 값,
-// 지금의 패치와 다를 때만 다시 병합하기, 로드되지 않은 레벨, layer 지우기.
+// 지금의 패치와 다를 때만 다시 병합하기, 로드되지 않은 레벨, 두 번 놓은 레벨, layer 지우기.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <Base/InitializerList.h>
 #include <Core/Math/Transform.h>
+#include <ObjectSerialization/ObjectGraph.h>
 #include <Terrain/Edit/TerrainAppliedPatch.h>
 #include <TerrainTools/Patch/TerrainPatchSet.h>
 #include <TestSupport/Test.h>
+#include <World/Level.generated.h>
+#include <World/WorldCreationPermit.h>
 
 #include "TerrainPatchTestSupport.h"
 
@@ -17,6 +20,8 @@ namespace {
 
 constexpr TerrainMergeKind RowBoth = TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap;
 constexpr AssetId RowUnloadedLevel{Guid{71, 1}};
+constexpr AssetId RowPlacedLevel{Guid{71, 2}};
+constexpr Guid RowInstances[] = {Guid{73, 1}, Guid{73, 2}};
 
 // 두 칸에서 다시 병합할 종류다.
 struct RowDifference {
@@ -49,6 +54,61 @@ RowDifference CompareRows(PatchScene& patches) noexcept {
     result.owner = compare(IntVec2(0, 0), patches.scene.component, patches.scene.owner);
     result.region = compare(IntVec2(1, 0), patches.scene.regionComponent, patches.scene.region);
     return result;
+}
+
+// 원 패치 하나가 든 레벨을 저장한 byte다. 지형은 다른 레벨에 있다.
+Result<Array<uint8>> SavePatchLevel(PatchScene& patches) noexcept {
+    using Saved = Result<Array<uint8>>;
+    World& world = patches.GetWorld();
+    auto level = world.CreateLevel("PatchLevel");
+    if (!level) {
+        return Saved::Failure(level.Error());
+    }
+
+    if (patches.Add(PatchPlan{}, level.Value()).IsNull()) {
+        return Saved::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto bytes =
+        SaveObjectGraph(TerrainAllocator(), world.Objects(), world.Access(), level.Value());
+    if (!bytes) {
+        return bytes;
+    }
+
+    if (auto destroyed = world.DestroyLevel(level.Value()); !destroyed) {
+        return Saved::Failure(destroyed.Error());
+    }
+
+    auto settled = world.Settle();
+    return settled ? Move(bytes) : Saved::Failure(settled.Error());
+}
+
+// 저장한 레벨을 인스턴스 instance로 올린다. 실패하면 null handle과 시험 실패다.
+ObjectHandle PlacePatchLevel(PatchScene& patches, Span<const uint8> bytes, const Guid& instance,
+                             const Transform& place) noexcept {
+    World& world = patches.GetWorld();
+    auto permit = world.BeginExternalCreation();
+    CHECK(permit);
+    if (!permit) {
+        return {};
+    }
+
+    ObjectGraphLoadOptions load;
+    load.worldOnlyCreationKey = permit.Value().CreationKey();
+    auto root = LoadObjectGraph(TerrainAllocator(), world.Objects(), world.Objects().Types(),
+                                world.Access(), bytes, load);
+    CHECK(root);
+    if (!root) {
+        return {};
+    }
+
+    LevelAdoptOptions options;
+    options.levelAsset = RowPlacedLevel;
+    options.levelInstanceGuid = instance;
+    options.levelTransform = place;
+    auto adopted = world.AdoptLevel(Move(root.Value()), Move(options));
+    CHECK(adopted);
+    return adopted ? adopted.Value().level : ObjectHandle{};
 }
 
 } // namespace
@@ -189,6 +249,72 @@ TEST(TerrainTools_PatchRowsOfUnloadedLevels) {
     patches.Process(RowBoth);
     CHECK(PatchRowsOf(patches, patches.scene.component).IsEmpty());
     CHECK(CompareRows(patches).owner == TerrainMergeKind::None);
+}
+
+// 같은 레벨을 두 번 놓고 하나만 내리면, 내린 쪽의 패치만 로드되지 않은 것이다. 레벨 에셋만 보면
+// 남은 쪽 때문에 지운 패치로 보여 땅이 바뀐다. 다시 올리면 빠졌던 땅이 돌아온다.
+TEST(TerrainTools_PatchRowsOfTwoLevelInstances) {
+    PatchScene patches;
+    REQUIRE(patches.ready);
+    World& world = patches.GetWorld();
+    auto bytes = SavePatchLevel(patches);
+    REQUIRE(bytes);
+    // 둘째는 region의 component에 닿게 옮긴다. 레벨의 Transform은 world 좌표다.
+    Transform moved = Transform::Identity();
+    moved.translation = patches.frame.TransformVector(Vec3d(OpsQuads, 0.0, 0.0));
+    const ObjectHandle first =
+        PlacePatchLevel(patches, bytes.Value().View(), RowInstances[0], Transform::Identity());
+    const ObjectHandle second =
+        PlacePatchLevel(patches, bytes.Value().View(), RowInstances[1], moved);
+    REQUIRE(!first.IsNull() && !second.IsNull());
+    CHECK(patches.Collected() == 2);
+
+    Array<uint16> both(TerrainAllocator());
+    Array<uint8> holes(TerrainAllocator());
+    patches.Merge(both, holes);
+    const Array<TerrainAppliedPatch> ownerRows = PatchRowsOf(patches, patches.scene.component);
+    const Array<TerrainAppliedPatch> regionRows =
+        PatchRowsOf(patches, patches.scene.regionComponent);
+    REQUIRE(ownerRows.Size() == 1 && regionRows.Size() == 1);
+    CHECK(ownerRows[0].level == RowPlacedLevel && regionRows[0].level == RowPlacedLevel);
+    CHECK(ownerRows[0].levelInstance == RowInstances[0]);
+    CHECK(regionRows[0].levelInstance == RowInstances[1]);
+    CHECK(ownerRows[0].key != regionRows[0].key);
+
+    REQUIRE(world.DestroyLevel(second) && world.Settle());
+    CHECK(patches.Collected() == 1);
+    RowDifference difference = CompareRows(patches);
+    CHECK(difference.owner == TerrainMergeKind::None);
+    CHECK(difference.region == TerrainMergeKind::None);
+
+    // 다른 까닭으로 병합하면 빠진 땅이 되고, 그 사실이 남는다.
+    Array<AssetId> missing(TerrainAllocator());
+    TerrainWorldMergeOptions options;
+    options.missingPatchLevels = &missing;
+    patches.Process(RowBoth, options);
+    REQUIRE(missing.Size() == 1);
+    CHECK(missing[0] == RowPlacedLevel);
+    CHECK(!PatchRowsOf(patches, patches.scene.component)[0].missing);
+    const Array<TerrainAppliedPatch> left = PatchRowsOf(patches, patches.scene.regionComponent);
+    REQUIRE(left.Size() == 1);
+    CHECK(left[0].missing && left[0].IsSamePatch(regionRows[0]));
+    Array<uint16> without(TerrainAllocator());
+    patches.Read(without, holes);
+    CHECK(!(without == both));
+
+    REQUIRE(!PlacePatchLevel(patches, bytes.Value().View(), RowInstances[1], moved).IsNull());
+    difference = CompareRows(patches);
+    CHECK(difference.owner == TerrainMergeKind::None);
+    CHECK(difference.region == TerrainMergeKind::Heightmap);
+    patches.Process(difference.region);
+    CHECK(CompareRows(patches).region == TerrainMergeKind::None);
+    const Array<TerrainAppliedPatch> back = PatchRowsOf(patches, patches.scene.regionComponent);
+    REQUIRE(back.Size() == 1);
+    CHECK(!back[0].missing && back[0].IsSamePatch(regionRows[0]));
+    CHECK(back[0].heightState == regionRows[0].heightState);
+    Array<uint16> again(TerrainAllocator());
+    patches.Read(again, holes);
+    CHECK(again == both);
 }
 
 // 병합이 적은 행에 빠졌다는 마커만 더하면, 땅이 맞아도 한 번 병합해 마커를 지운다. 안 지우면

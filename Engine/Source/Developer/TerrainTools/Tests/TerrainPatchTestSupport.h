@@ -107,11 +107,13 @@ struct PatchPlacer {
         return scene.GetWorld();
     }
 
-    // 원 패치를 놓고 이 지형의 패치 layer에 붙인다. 실패하면 null handle과 시험 실패다.
-    ObjectHandle Add(const PatchPlan& plan) noexcept {
+    // 원 패치를 놓고 이 지형의 패치 layer에 붙인다. level이 null이면 persistent Level에 놓는다.
+    // 실패하면 null handle과 시험 실패다.
+    ObjectHandle Add(const PatchPlan& plan, ObjectHandle level = {}) noexcept {
         World& world = GetWorld();
         SpawnParams params;
         params.transient = plan.transient;
+        params.level = level;
         auto actor = world.SpawnActor<Actor>(params);
         CHECK(actor);
         if (!actor) {
