@@ -338,7 +338,10 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
     usize slot = 0;
     for (const uint32 row : lights.directional) {
         // 대기 광원은 지면 transmittance를 곱한 색이다(28.5절).
-        RenderLightDesc desc = table.Desc(row);
+        const RenderLightDesc& source = table.Desc(row);
+        RenderLightDesc desc =
+            ApplyLightShadowRule(source, ResolveLightShadowRule(source, settings.unbuiltShadows,
+                                                                StaticShadowMasksReadable));
         desc.color = table.LightingColor(row);
         PackForwardLightData(desc, view.cameraLocation,
                              &out.forwardLightData[slot++ * ForwardLightFloat4Count],
@@ -349,7 +352,10 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
     double furthest = LightGridFurthestLightMinimum;
     for (usize index = 0; index < kept; ++index) {
         // 거리 fade(53.4절)를 곱한 색이다.
-        RenderLightDesc desc = table.Desc(lights.local[index]);
+        const RenderLightDesc& source = table.Desc(lights.local[index]);
+        RenderLightDesc desc =
+            ApplyLightShadowRule(source, ResolveLightShadowRule(source, settings.unbuiltShadows,
+                                                                StaticShadowMasksReadable));
         desc.color = desc.color * static_cast<double>(lights.localFade[index]);
         PackForwardLightData(desc, view.cameraLocation,
                              &out.forwardLightData[slot++ * ForwardLightFloat4Count],

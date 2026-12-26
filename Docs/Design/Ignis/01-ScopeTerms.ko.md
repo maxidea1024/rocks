@@ -98,7 +98,7 @@ UE 5.8.4 원본(로컬 클론 `c:\github\UnrealEngine`, commit `f45729c0b6f0`) �
 ### 1.7 다른 문서와의 관계
 
 - 요구의 근거: [전체 구현 계획](../EngineImplementationPlan.ko.md) 14.3절(GI 두 축)·14.10절(라이트맵 베이킹·프로브, LT01–LT06).
-- 런타임 소비: [렌더러](../Renderer/12-GlobalIllumination.ko.md) 12.1절, [RS7 설계](../Renderer/30-RS7Design.ko.md) RS7e, [엔진 셰이더](../EngineShaders/04-Areas/04.14-StaticLighting.ko.md) A14(SL9).
+- 런타임 소비: [렌더러](../Renderer/12-GlobalIllumination.ko.md) 12.1절, [RS7 설계](../Renderer/30-RS7Design/30.06-BakedLighting.ko.md) RS7e, [엔진 셰이더](../EngineShaders/04-Areas/04.14-StaticLighting.ko.md) A14(SL9).
 - 머티리얼 입력: [머티리얼 시스템](../MaterialSystem/README.ko.md) 6장 IR(CPU bake가 IR을 소비 — 결정 MD2), 19.12절 `lightBakeSettings`·`LightBakePassSwitch`.
 - 메시 설정: [메시·애니메이션 에셋](../MeshAnimationAssets/README.ko.md)의 `generateLightmapUVs`·`minLightmapResolution`·`srcLightmapIndex`·`dstLightmapIndex`(보존 설정 → 5장에서 빌드), 컴포넌트 `overrideLightMapRes`·`overriddenLightMapRes`([엔진 런타임](../EngineRuntime/30-MeshComponents.ko.md) 30장).
 - 저장: [레벨 패키지](../LevelPackage/README.ko.md)(레벨과 결과 에셋의 관계는 이 문서 9.6절, 레벨 패키지 쪽 개정은 14.3절), [에셋 시스템](../AssetSystem/README.ko.md)(쿠킹·bulk).

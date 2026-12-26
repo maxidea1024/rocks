@@ -1,0 +1,149 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/Allocator.h>
+#include <Object/ObjectHandle.h>
+#include <RenderData/RenderIds.h>
+#include <WorldIntegration/Rendering/RenderLightmapAtlasKey.h>
+#include <WorldIntegration/Rendering/RenderSceneInstanceLighting.h>
+#include <WorldIntegration/Rendering/RenderSceneLightLighting.h>
+
+namespace rocks {
+
+class LevelLightingRegistry;
+class RenderSceneConnection;
+class World;
+struct LightingAtlasTextures;
+
+// RenderSceneStaticLighting::Prepare가 알리는 바뀜이다.
+struct RenderSceneLightingChange {
+    // 인스턴스나 광원이 받을 답이 달라졌을 수 있다(다시 묻는다).
+    bool answers = false;
+    // 구운 결과를 쓰기 시작했거나 놓았다(반사 capture를 다시 찍는다). 스트리밍 셀의 몫은 들고 날
+    // 때마다 다시 찍을 수 없어 세지 않는다.
+    bool usedLevels = false;
+    // 스트리밍 셀의 몫을 쓰기 시작했다(그 셀의 인스턴스만 다시 묻는다 — IsReadyCell).
+    bool cells = false;
+    // HasUsedLevels나 UsesLowQualityLightmaps의 답이 달라졌다(sky light 값을 다시 보낸다).
+    bool sky = false;
+};
+
+// 렌더 장면 하나가 쓰는 구운 조명이다(Docs/Design/Renderer 30.6.11절 RS7e1). World의
+// LevelLightingRegistry가 올린 자료마다 라이트맵 atlas를 장면 연결의 사용자로 잡고, 그 자료의
+// atlas가 모두 준비된 뒤에 한꺼번에 쓰게 한다. 그 전까지 그 Level의 인스턴스와 광원은 굽지 않은
+// 것으로 답한다. 유효한 Static 광원만 먼저 빠지면 불러오는 동안 장면이 검기 때문이다.
+//
+// 스트리밍 셀의 몫은 주 Level의 자료까지 준비되어야 쓴다. 광원 항목은 주 Level에만 있어, 셀만 먼저
+// 쓰면 Static 광원이 라이트맵과 동적 조명으로 두 번 비춘다. 파괴 대기인 Level의 atlas는 그 Level이
+// 사라질 때까지 쥔다. 인스턴스가 그때까지 atlas를 가리키기 때문이다.
+//
+// RenderSceneSubsystem이 하나씩 갖는다. 등록부가 없는 World는 늘 굽지 않은 것으로 답한다.
+//
+// 사용 예(서브시스템 Prepare — BuildFrame 창 밖, 프레임마다):
+//   const RenderSceneLightingChange change = lighting.Prepare(world, connection);
+//   if (change.answers) {
+//       // 인스턴스마다 FindInstance를 다시 묻고, IsSame이 아니면 다시 만든다.
+//   }
+//
+// 스레드: 게임 lane 전용이다.
+class ROCKS_WORLDINTEGRATION_API RenderSceneStaticLighting {
+public:
+    explicit RenderSceneStaticLighting(Allocator& allocator) noexcept;
+
+    RenderSceneStaticLighting(const RenderSceneStaticLighting&) = delete;
+    RenderSceneStaticLighting& operator=(const RenderSceneStaticLighting&) = delete;
+
+    // 등록부의 지금 자료에 맞게 atlas를 잡고 놓고, 기다리던 자료의 준비를 본다. atlas 텍스처 하나가
+    // 실패하면 Warning을 한 번 내고 그 자료는 굽지 않은 것으로 남는다.
+    RenderSceneLightingChange Prepare(World& world, RenderSceneConnection& connection) noexcept;
+
+    // 모두 놓는다(연결을 떼기 전).
+    void Clear(RenderSceneConnection& connection) noexcept;
+
+    // 마지막 Prepare가 몫을 쓰기 시작한 스트리밍 셀인가다.
+    bool IsReadyCell(ObjectHandle level) const noexcept;
+
+    // component의 라이트맵이다. 유효한 결과가 없거나 준비 전이면 atlas가 null이다. lod는 읽을
+    // 라이트맵의 LOD 번호(MeshRenderInfo::lightmapLod)이고, texCoordIndex는 메시의 라이트맵 UV
+    // 채널이다.
+    RenderSceneInstanceLighting FindInstance(World& world, ObjectHandle component, uint32 lod,
+                                             uint32 texCoordIndex) const noexcept;
+
+    // 광원 component의 구운 결과다. 유효한 항목이 없거나 준비 전이면 isValid가 거짓이다.
+    RenderSceneLightLighting FindLight(World& world, ObjectHandle component) const noexcept;
+
+    // 쓰는 구운 결과가 있는가다. sky light는 결과에 자기 항목이 없어 이것으로 판정한다(UE도 sky
+    // light의 유효성을 따로 보지 않는다).
+    bool HasUsedLevels() const noexcept;
+
+    // 쓰는 구운 결과 가운데 저품질 라이트맵으로 읽는 것이 있는가다. 저품질 라이트맵은 Stationary
+    // sky light도 담는다.
+    bool UsesLowQualityLightmaps() const noexcept;
+
+    // 준비를 기다리는 atlas 수다.
+    uint32 PendingAtlases() const noexcept;
+
+    // 기다리는 것 전부다: 등록부가 아직 올리지 못한 자료와 준비 중인 atlas(반사·sky light capture가
+    // 기다리게 한다 — SceneChangeList::pendingLoads). 마지막 Prepare가 본 값이다.
+    uint32 PendingLoads() const noexcept;
+
+private:
+    enum class DataState : uint8 {
+        Waiting,
+        Ready,
+        // 텍스처가 실패했거나 읽을 수 있는 품질이 구워지지 않았다.
+        Failed
+    };
+
+    struct Atlas {
+        RenderLightmapAtlasKey key;
+        render::RenderLightmapAtlasId id;
+    };
+
+    // 등록부가 올린 자료 하나다.
+    struct Data {
+        explicit Data(Allocator& allocator) noexcept : atlases(allocator) {
+        }
+
+        ObjectHandle level;
+        uint64 serial = 0;
+        DataState state = DataState::Waiting;
+        // 스트리밍 셀의 몫이다.
+        bool isCell = false;
+        // 자료의 atlas가 모두 같은 품질이다.
+        bool highQuality = true;
+        // LevelLightingData::atlases 순이다. 놓은 뒤에는 비어 있다.
+        Array<Atlas> atlases;
+        // 이번 훑기에서 등록부에 있었다.
+        bool isSeen = false;
+    };
+
+    // 등록부에서 사라진 자료를 놓고 새 자료를 잡는다. 쓰던 자료(셀의 몫 제외)를 놓았으면 참이다.
+    bool Synchronize(const World& world, const LevelLightingRegistry* registry,
+                     RenderSceneConnection& connection) noexcept;
+    void Acquire(ObjectHandle level, uint64 serial, Span<const LightingAtlasTextures> atlases,
+                 bool isCell, RenderSceneConnection& connection) noexcept;
+    // 기다리는 자료의 상태를 다시 보고, 쓰기 시작한 자료를 change에 적는다.
+    void Poll(const RenderSceneConnection& connection, RenderSceneLightingChange& change) noexcept;
+    static void Release(Data& data, RenderSceneConnection& connection) noexcept;
+    // 지금 쓰는 자료인가다. 준비되었고, 셀의 몫이면 주 Level의 자료도 준비되었다.
+    bool IsUsed(const Data& data) const noexcept;
+    const Data* FindUsed(uint64 serial) const noexcept;
+
+    Allocator& allocator_;
+    Array<Data> data_;
+    // 마지막 Prepare가 쓰기 시작한 셀이다.
+    Array<ObjectHandle> readyCells_;
+    uint64 revision_ = 0;
+    uint64 cellRevision_ = 0;
+    // 파괴 대기 Level의 자료를 쥐고 있다(사라졌는지 프레임마다 본다).
+    bool hasLeaving_ = false;
+    // 주 Level의 자료가 올라왔지만 쓸 수 없다(준비 전이거나 실패).
+    bool isMainUnready_ = false;
+    // 등록부가 기다리는 자료 수다(LevelLightingRegistryStats::pending).
+    uint32 pendingData_ = 0;
+};
+
+} // namespace rocks

@@ -9,6 +9,7 @@
 #include "MaterialShowcaseTrack.h"
 #include "SandboxFonts.h"
 #include "SandboxGame.h"
+#include "SandboxLevelMap.h"
 #include "SandboxShaders.h"
 #include "SandboxGameHud.h"
 #include "SandboxInventory.h"
@@ -1360,6 +1361,13 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 #endif
     // 플레이어 화면 layer(51.5절 — GameViewportUiSubsystem과 함께 넣는다).
     game.config.localPlayerSubsystems = Span<const LocalPlayerSubsystemType>(playerSubsystems);
+    // `--map`이면 기본 맵 대신 쿠킹한 레벨을 연다.
+    SandboxLevelMap levelMap(allocator, options.mapPath != nullptr ? StringView(options.mapPath)
+                                                                   : StringView());
+    if (options.mapPath != nullptr) {
+        levelMap.Apply(game.config);
+    }
+
     GameInstanceClient client(allocator, game.config);
     HostLoopBridge::Options hookOptions;
     hookOptions.requestTerminationAtFrame = options.requestTerminationAtFrame;
@@ -1575,6 +1583,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                     if (connection && connection.Value()->Start()) {
                         sceneCaches = Move(caches.Value());
                         sceneConnection = Move(connection.Value());
+                        sceneConnection->SetStaticLighting(startup.project.allowStaticLighting);
                         // 소스 실행이면 기본 머티리얼 셰이더 묶음 게시를 기다린다(MDS-3c).
                         sceneConnection->AttachShaderHost(
                             modules.Services().Find<render::EngineShaderHost>());
@@ -2100,6 +2109,46 @@ bool CheckTerminationRequestBridge() noexcept {
     }
 
     return passed;
+}
+
+// 레벨 맵: `--map`이 쿠킹한 레벨을 주 Level로 열고 그 레벨의 PlayerStart에서 플레이어를 시작한다.
+// TestContent 쿠킹이 없으면 NOT RUN(2)이다. 통과 0, 실패 1이다.
+int CheckLevelMap(Allocator& allocator) noexcept {
+    String root(allocator);
+    if (!FindTestContentCook(root)) {
+        return 2;
+    }
+
+    String assignment(allocator);
+    if (!assignment.TryAppend("--set=asset.cooked_root=") || !assignment.TryAppend(root.View())) {
+        return 1;
+    }
+
+    constexpr StringView LevelPath = "/Game/Maps/CornellBox";
+    const platform::ProcessArgument arguments[] = {
+        {"--engine", 8},
+        {"--frames", 8},
+        {"3", 1},
+        {"--map", 5},
+        {LevelPath.Data(), LevelPath.ByteCount()},
+        {assignment.CStr(), assignment.View().ByteCount()}};
+    static char errorText[SelfTestOutputBytes];
+    const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));
+    const char* const expected[] = {"[Info][Sandbox.Map] Opened level /Game/Maps/CornellBox",
+                                    "[Info][Gameplay] Opened world /Game/Maps/CornellBox",
+                                    "[Info][Sandbox.Game] Pawn possessed by the local player"};
+    bool passed = child.exited && child.code == 0;
+    for (const char* line : expected) {
+        passed =
+            passed && child.stderrText.Contains(StringView(line), StringComparison::CaseSensitive);
+    }
+
+    if (!passed) {
+        printf("    exit %u, stderr:\n%.*s\n", child.code,
+               static_cast<int>(child.stderrText.ByteCount()), child.stderrText.Data());
+    }
+
+    return passed ? 0 : 1;
 }
 
 // 입력 경로: 자식을 4 프레임 돌리며 2번째 PumpEvents에서 큐에 KeyDown(W)를 넣게 한다. 큐 →
@@ -4635,6 +4684,15 @@ uint32 RunEngineHostSelfTest() noexcept {
     const bool terminated = CheckTerminationRequestBridge();
     printf("  [%s] engine host: a termination request ends the engine run normally\n",
            terminated ? "PASS" : "FAIL");
+    const int levelMap = CheckLevelMap(allocator);
+    if (levelMap == 2) {
+        printf("  [NOT RUN] engine host: --map (no TestContent cook — asset-cook "
+               "--profile=Windows --project=Programs/Sandbox/TestContent)\n");
+    } else {
+        printf("  [%s] engine host: --map opens a cooked level as the main level\n",
+               levelMap == 0 ? "PASS" : "FAIL");
+    }
+
     const int windowLifecycle = CheckWindowLifecycle(allocator);
     if (windowLifecycle == 2) {
         printf(
@@ -4663,7 +4721,8 @@ uint32 RunEngineHostSelfTest() noexcept {
            (tunnel == 1 ? 1u : 0u) + (hdri == 1 ? 1u : 0u) + (passed ? 0u : 1u) +
            (configured ? 0u : 1u) + (traced ? 0u : 1u) + (traits ? 0u : 1u) +
            (terminated ? 0u : 1u) + (input ? 0u : 1u) + (shaderStep == 1 ? 1u : 0u) +
-           (worldScreen == 1 ? 1u : 0u) + (windowLifecycle == 1 ? 1u : 0u);
+           (worldScreen == 1 ? 1u : 0u) + (windowLifecycle == 1 ? 1u : 0u) +
+           (levelMap == 1 ? 1u : 0u);
 }
 
 } // namespace sandbox

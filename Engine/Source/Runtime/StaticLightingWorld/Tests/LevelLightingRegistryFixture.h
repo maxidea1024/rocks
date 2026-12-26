@@ -98,6 +98,11 @@ struct LitSpec {
     bool instanceVolume = false;
     // 참이면 인스턴스 항목이 없는 atlas를 가리킨다(Validate 실패).
     bool corrupt = false;
+    // 고품질 계수가 없는 atlas를 만든다(고품질을 굽지 않았거나 쿠킹이 뺀 자료).
+    bool lowQualityOnly = false;
+    // 광원 항목의 값이다. 기본은 Static 광원이다.
+    bool hasStaticLighting = true;
+    int32 shadowMapChannel = 0;
 };
 
 // 등록부 Warning을 센다("could not be loaded"·"already provided"·"could not be used").
@@ -295,6 +300,7 @@ struct RegistryScene {
     }
 
     // authored Level에 Movable 점광원을 가진 Actor 하나를 더한다(실패하면 null).
+    template <class T = PointLightComponent>
     ObjectHandle AuthorLight(const AuthoredLevel& authored) noexcept {
         SpawnParams params;
         params.level = authored.level;
@@ -303,8 +309,21 @@ struct RegistryScene {
             return {};
         }
 
-        auto light = author->AddComponent<PointLightComponent>(actor.Value());
+        auto light = author->AddComponent<T>(actor.Value());
         return light ? light.Value() : ObjectHandle{};
+    }
+
+    // author 컴포넌트의 mobility를 바꾼다(편입 전).
+    bool MakeMobility(ObjectHandle component, ComponentMobility mobility) noexcept {
+        return author
+            ->With<SceneComponent>(
+                component,
+                [mobility](SceneComponent& value) noexcept { value.SetMobility(mobility); })
+            .IsOk();
+    }
+
+    bool MakeStatic(ObjectHandle component) noexcept {
+        return MakeMobility(component, ComponentMobility::Static);
     }
 
     // author 컴포넌트의 단독 편입 뒤 키다(단독 편입은 Entity ID가 그대로다).
@@ -378,10 +397,11 @@ struct RegistryScene {
 
                 const usize index = at.Value();
                 LightmapAtlas& atlas = value.atlases[index];
-                if (!registry
-                         .SetElementReference(access, handle, value.atlases, index,
-                                              atlas.hqCoefficients, textures[0])
-                         .IsOk() ||
+                if ((!spec.lowQualityOnly &&
+                     !registry
+                          .SetElementReference(access, handle, value.atlases, index,
+                                               atlas.hqCoefficients, textures[0])
+                          .IsOk()) ||
                     !registry
                          .SetElementReference(access, handle, value.atlases, index,
                                               atlas.lqCoefficients, textures[1])
@@ -415,8 +435,8 @@ struct RegistryScene {
 
                 LightBakeLightEntry light;
                 light.key = spec.lightKey;
-                light.shadowMapChannel = 0;
-                light.hasStaticLighting = true;
+                light.hasStaticLighting = spec.hasStaticLighting;
+                light.shadowMapChannel = spec.shadowMapChannel;
                 light.depthMap.sizeX = LitDepthSize;
                 light.depthMap.sizeY = LitDepthSize;
                 light.depthMap.depthSamples = depthRef;
@@ -485,14 +505,21 @@ struct RegistryScene {
 
     // 등록부를 가진 대상 World를 만든다. bind면 AssetManager에 묶는다.
     // isOuter면 묶는 대신 World 바깥 조회 창에 AssetManager를 둔다(에디터 편집 World와 같다).
-    bool MakeWorld(bool bind, bool isOuter = false) noexcept {
+    // extraSubsystem이 있으면 등록부 뒤에 함께 넣는다.
+    bool MakeWorld(bool bind, bool isOuter = false,
+                   const WorldSubsystemType* extraSubsystem = nullptr) noexcept {
         subsystems[0] = LevelLightingRegistry::Type();
+        if (extraSubsystem != nullptr) {
+            subsystems[1] = *extraSubsystem;
+        }
+
         WorldDesc desc;
         desc.name = "LightingTarget";
         desc.kind = worldKind;
         desc.context = {0x4c5447ull, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 1);
+        desc.subsystems =
+            Span<const WorldSubsystemType>(subsystems, extraSubsystem != nullptr ? 2 : 1);
         if (isOuter) {
             desc.outerSubsystems.context = rig.manager.Get();
             desc.outerSubsystems.find = [](const void* context,
@@ -649,7 +676,7 @@ struct RegistryScene {
     Array<uint8> depth;
     RootRef<Package> texturePackages[LitTextureCount];
     ObjectHandle textures[LitTextureCount];
-    WorldSubsystemType subsystems[1];
+    WorldSubsystemType subsystems[2];
     // author와 대상 World의 종류다. 게임 World는 만든 뒤 Static 컴포넌트를 고치지 못하므로 편집하는
     // 시험은 Editor로 둔다(MakeAuthor 앞).
     WorldKind worldKind = WorldKind::Game;

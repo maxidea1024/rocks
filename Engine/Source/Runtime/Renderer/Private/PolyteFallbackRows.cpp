@@ -33,7 +33,8 @@ constexpr ReasonStyle Styles[] = {
     {PolyteFallbackReason::Material, Color(230, 60, 230, 255),
      "A material is not supported or not ready"},
     {PolyteFallbackReason::Masked, Color(255, 140, 20, 255), "Masked materials are off"},
-    {PolyteFallbackReason::Shaders, Color(245, 245, 245, 255), "A material has no Polyte shaders"}};
+    {PolyteFallbackReason::Shaders, Color(245, 245, 245, 255), "A material has no Polyte shaders"},
+    {PolyteFallbackReason::Lightmap, Color(140, 90, 40, 255), "The instance has a lightmap"}};
 
 static_assert(sizeof(Styles) / sizeof(Styles[0]) == PolyteFallbackReasonCount);
 
