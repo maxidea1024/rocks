@@ -69,6 +69,8 @@ public:
     static constexpr rocks::usize MaxExhausts = 8;
 
     rocks::ObjectHandle root;
+    // 캐노피와 창(강습기는 HUD도)이다. 유리가 없는 기체는 비어 있다.
+    rocks::ObjectHandle glass;
     SkyCarrierAirframe airframe = SkyCarrierAirframe::Fixed;
     rocks::ObjectHandle joints[MaxJoints];
     rocks::ObjectHandle sleeves[MaxRams];

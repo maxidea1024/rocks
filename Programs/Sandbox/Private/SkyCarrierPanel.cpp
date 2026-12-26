@@ -18,7 +18,6 @@ namespace {
 constexpr rocks::StringView VectorNames[] = {"Forward", "Up", "Velocity", "Ship"};
 constexpr rocks::StringView ScalarNames[] = {"Speed", "Altitude", "Distance", "Throttle", "Load",
                                              "Gear",  "Flap",     "Ramp",     "Wing"};
-constexpr rocks::int32 Slots[] = {SkyCarrierLifterHudSlot, SkyCarrierLifterScreenSlot};
 
 constexpr double KilometersPerHour = 0.036;
 constexpr double Meters = 0.01;
@@ -34,8 +33,8 @@ rocks::LinearColor ColorOf(const rocks::Vec3d& value) noexcept {
 
 } // namespace
 
-rocks::Result<void> SkyCarrierPanel::Create(rocks::World& world,
-                                            rocks::ObjectHandle mesh) noexcept {
+rocks::Result<void> SkyCarrierPanel::Create(rocks::World& world, rocks::ObjectHandle glass,
+                                            rocks::ObjectHandle body) noexcept {
     static_assert(sizeof(VectorNames) / sizeof(VectorNames[0]) == VectorCount);
     static_assert(sizeof(ScalarNames) / sizeof(ScalarNames[0]) == ScalarCount);
     rocks::NamePool* names = world.Objects().Names();
@@ -64,29 +63,32 @@ rocks::Result<void> SkyCarrierPanel::Create(rocks::World& world,
         }
     }
 
-    rocks::Result<void> created =
-        world.With<rocks::MeshComponent>(mesh, [](rocks::MeshComponent& component) noexcept {
-            rocks::Result<void> result = rocks::Result<void>::Success();
-            for (const rocks::int32 slot : Slots) {
-                if (result) {
-                    result = component.CreateDynamicMaterialInstance(slot);
-                }
-            }
+    const Screen screens[] = {{glass, SkyCarrierLifterHudSlot}, {body, SkyCarrierLifterScreenSlot}};
+    for (rocks::usize index = 0; index < 2; ++index) {
+        const Screen& screen = screens[index];
+        if (screen.mesh.IsNull()) {
+            continue;
+        }
 
-            return result;
-        });
-    if (created) {
-        mesh_ = mesh;
+        rocks::Result<void> created = world.With<rocks::MeshComponent>(
+            screen.mesh, [&screen](rocks::MeshComponent& component) noexcept {
+                return component.CreateDynamicMaterialInstance(screen.slot);
+            });
+        if (!created) {
+            return created;
+        }
+
+        screens_[index] = screen;
     }
 
-    return created;
+    return rocks::Result<void>::Success();
 }
 
 rocks::Result<void> SkyCarrierPanel::Update(rocks::World& world, const SkyCarrierPose& now,
                                             const SkyCarrierPose (&around)[3],
                                             const rocks::Vec3d& ship,
                                             const SkyCarrierControls& controls) noexcept {
-    if (mesh_.IsNull()) {
+    if (screens_[0].mesh.IsNull() && screens_[1].mesh.IsNull()) {
         return rocks::Result<void>::Success();
     }
 
@@ -118,10 +120,15 @@ rocks::Result<void> SkyCarrierPanel::Update(rocks::World& world, const SkyCarrie
         rocks::math::Clamp(controls[SkyCarrierChannel::FlapL], 0.0f, 1.0f),
         controls[SkyCarrierChannel::Ramp],
         controls[SkyCarrierChannel::Fold]};
-    return world.With<rocks::MeshComponent>(
-        mesh_, [this, &vectors, &scalars](rocks::MeshComponent& component) noexcept {
-            rocks::Result<void> result = rocks::Result<void>::Success();
-            for (const rocks::int32 slot : Slots) {
+    for (const Screen& screen : screens_) {
+        if (screen.mesh.IsNull()) {
+            continue;
+        }
+
+        rocks::Result<void> sent = world.With<rocks::MeshComponent>(
+            screen.mesh, [this, slot = screen.slot, &vectors,
+                          &scalars](rocks::MeshComponent& component) noexcept {
+                rocks::Result<void> result = rocks::Result<void>::Success();
                 for (rocks::usize index = 0; index < VectorCount && result; ++index) {
                     result = component.SetMaterialVector(slot, vectors_[index], vectors[index]);
                 }
@@ -129,10 +136,15 @@ rocks::Result<void> SkyCarrierPanel::Update(rocks::World& world, const SkyCarrie
                 for (rocks::usize index = 0; index < ScalarCount && result; ++index) {
                     result = component.SetMaterialScalar(slot, scalars_[index], scalars[index]);
                 }
-            }
 
-            return result;
-        });
+                return result;
+            });
+        if (!sent) {
+            return sent;
+        }
+    }
+
+    return rocks::Result<void>::Success();
 }
 
 } // namespace sandbox

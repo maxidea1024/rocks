@@ -7,6 +7,8 @@ import pathlib
 import bmesh
 import bpy
 
+import split_glass
+
 OUT = pathlib.Path(__file__).resolve().parent / "Export"
 # Aircraft in flight have their landing gear up: every loose part that reaches below this height (metres) is gear.
 GEAR_BELOW = {"SM_CarrierFighter_Flight": 1.01, "SM_ReconDrone_Flight": .60}
@@ -86,6 +88,8 @@ def write(name, objects, gear_below=None):
     bpy.data.objects.remove(ob)
     bpy.data.meshes.remove(mesh)
     print(name, round(path.stat().st_size / 1e6, 1), "MB")
+    if name in split_glass.GLAZED:
+        split_glass.split(name)
 
 
 def steps():

@@ -708,9 +708,10 @@ inline constexpr SkyCarrierJoint SkyCarrierFighterJoints[] = {
 };
 
 inline constexpr SkyCarrierOffset SkyCarrierLifterEye = {486.0f, -46.0f, 323.0f};
-// Material slots of SM_AssaultLifter_Body: the head-up display glass and the instrument screens.
-inline constexpr int SkyCarrierLifterHudSlot = 18;
-inline constexpr int SkyCarrierLifterScreenSlot = 15;
+// Material slots of the head-up display (SM_AssaultLifter_Glass) and of the instrument screens
+// (SM_AssaultLifter_Body).
+inline constexpr int SkyCarrierLifterHudSlot = 1;
+inline constexpr int SkyCarrierLifterScreenSlot = 14;
 
 // Shaft of the pusher propeller (turns about X) in reconnaissance drone space.
 inline constexpr SkyCarrierOffset SkyCarrierReconPropeller = {-422.0f, 0.0f, 134.0f};

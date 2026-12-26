@@ -28,6 +28,7 @@ REPO = HERE.parents[3]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(REPO / "Programs/Sandbox/TestContent/Sources/Showcase"))
 import cockpit_displays  # noqa: E402
+import split_glass  # noqa: E402
 import tunnel_path  # noqa: E402
 from make_showcase import (Graph, ABS_SINE_MEAN, CARBON_WEAVE_DETAIL, asset_id, band_limit, param_id,  # noqa: E402  (the shared material
                            pattern_fade, write_glb)                                                            # graph writer)
@@ -60,9 +61,8 @@ WEAR_TILE = 2.4                                         # metres (make_textures.
 SHAPE, EROSION, WEATHER = 128, 64, 512
 # The demo has no baked lighting, so the meshes carry no lightmap UV channel.
 MESH_SETTINGS = ("sourceLods[0].build.generateLightmapUVs=false",)
-# Polyte draws a mesh only when every surface of it is opaque: the aircraft have glass. The fallback mesh keeps every
-# triangle, so the picture is the same with Polyte off.
-POLYTE_MESHES = ("SM_SkyCarrier", "SM_CarrierTurret", "SM_Tunnel_")
+# Polyte draws a mesh only when every surface of it is opaque: every exported mesh but the panes (split_glass.py). The
+# fallback mesh keeps every triangle, so the picture is the same with Polyte off.
 POLYTE_SETTINGS = ("virtualGeometry.enabled=true", "virtualGeometry.fallbackTarget=PercentTriangles",
                    "virtualGeometry.fallbackPercentTriangles=1")
 
@@ -715,7 +715,7 @@ def imports(only):
         glb = HERE / "Export" / f"{name}.glb"
         made = run(["asset-import", path, glb.relative_to(REPO).as_posix(), f"--asset-id={asset_id(name)}"])
         run(["asset-set", path, *[f"materialSlots[{i}].material={ROOT}/Materials/{instance_of[s]}" for i, s in enumerate(slots(glb))], *MESH_SETTINGS,
-             *(POLYTE_SETTINGS if name.startswith(POLYTE_MESHES) else ())])
+             *(() if set(slots(glb)) & set(split_glass.GLASS) else POLYTE_SETTINGS)])
         for line in made.splitlines():                              # the importer's own flat materials are not used
             if ": output Material_" in line:
                 run(["asset-delete", line.split()[3]])

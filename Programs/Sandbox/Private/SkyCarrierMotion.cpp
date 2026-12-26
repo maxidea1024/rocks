@@ -164,7 +164,7 @@ rocks::Result<void> SkyCarrierMotion::AddSortie(const SkyCarrierRig& rig) noexce
     }
 
     // 0번은 조종석을 보여 주고 1번은 링 코스 끝에서 도약한다.
-    return index == 0   ? panel_.Create(GetWorld(), rig.root)
+    return index == 0   ? panel_.Create(GetWorld(), rig.glass, rig.root)
            : index == 1 ? boost_.SetJet(GetWorld(), rig)
                         : rocks::Result<void>::Success();
 }

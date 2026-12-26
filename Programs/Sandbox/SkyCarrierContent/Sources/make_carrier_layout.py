@@ -21,6 +21,7 @@ import stage_emblem as emblem
 import stage_fighter as fighter
 import stage_lifter as lifter
 import stage_lifter_rig as lifter_rig
+import split_glass
 import turret_limits
 
 # The flame starts this far inside the ring of petals: at the lip it would hang behind the engine.
@@ -107,6 +108,7 @@ def main():
         ("SM_CarrierFighter", fighter.PARKED), ("SM_AssaultLifter", lifter.PARKED),
         ("SM_ReconDrone", [(x, y, a) for x, y, z, a in drones.RECON_AT if z == 0]),
         ("SM_StrikeDrone", [(x, y, a) for x, y, z, a in drones.STRIKE_AT if z == 0])) for x, y, a in spots]
+    aircraft += [(mesh + split_glass.SUFFIX, *at) for mesh, *at in aircraft if mesh in split_glass.GLAZED]
     limits = turret_limits.limits(ship.TURRETS, aircraft)
     turrets = [f"{row}, {number(low)}, {number(high)}, {{{', '.join(number(v) for v in lowest)}}}" for row, (low, high, lowest) in zip(turrets, limits)]
     emblems = [emblem_row(*place) for place in emblem.PLACES]
@@ -219,8 +221,8 @@ inline constexpr SkyCarrierOffset SkyCarrierTurretTrunnion = {{{point(*ship.TRUN
 {table("SkyCarrierRam", "SkyCarrierLifterRams", lifter_rams)}
 {table("SkyCarrierJoint", "SkyCarrierFighterJoints", fighter_joints)}
 inline constexpr SkyCarrierOffset SkyCarrierLifterEye = {{{point(*lifter.EYE)}}};
-// Material slots of SM_AssaultLifter_Body: the head-up display glass and the instrument screens.
-inline constexpr int SkyCarrierLifterHudSlot = {slot_of("SM_AssaultLifter_Body", "HudGlass")};
+// Material slots of the head-up display (SM_AssaultLifter_Glass) and of the instrument screens (SM_AssaultLifter_Body).
+inline constexpr int SkyCarrierLifterHudSlot = {slot_of("SM_AssaultLifter_Glass", "HudGlass")};
 inline constexpr int SkyCarrierLifterScreenSlot = {slot_of("SM_AssaultLifter_Body", "CockpitDisplay")};
 
 // Shaft of the pusher propeller (turns about X) in reconnaissance drone space.

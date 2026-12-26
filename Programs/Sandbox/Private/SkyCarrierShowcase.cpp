@@ -129,6 +129,10 @@ constexpr const char* ReconFlightPath = "/Game/SkyCarrier/Meshes/SM_ReconDrone_F
 constexpr const char* LifterPath = "/Game/SkyCarrier/Meshes/SM_AssaultLifter";
 // 움직이는 부품을 뗀 강습기 동체다.
 constexpr const char* LifterBodyPath = "/Game/SkyCarrier/Meshes/SM_AssaultLifter_Body";
+// 기체의 유리다. Polyte가 불투명한 동체를 그리도록 따로 떼어 둔 메시이고, 주기한 기체와 나는
+// 기체가 함께 쓴다.
+constexpr const char* FighterGlassPath = "/Game/SkyCarrier/Meshes/SM_CarrierFighter_Glass";
+constexpr const char* LifterGlassPath = "/Game/SkyCarrier/Meshes/SM_AssaultLifter_Glass";
 constexpr rocks::StringView MeshFolder = "/Game/SkyCarrier/Meshes/";
 // 갑판에서 뒷문을 여닫는 강습기다(SkyCarrierParkedLifters의 번호 — 뒷문이 카메라를 보게 세웠다).
 constexpr rocks::usize RampLifter = 3;
@@ -332,6 +336,8 @@ struct Fleet {
     rocks::AssetId rotor;
     rocks::AssetId lifter;
     rocks::AssetId lifterBody;
+    rocks::AssetId fighterGlass;
+    rocks::AssetId lifterGlass;
     rocks::AssetId upperFan;
     rocks::AssetId lowerFan;
     rocks::AssetId upperFanSpin;
@@ -492,6 +498,15 @@ rocks::Result<SkyCarrierRig> SpawnAircraft(rocks::World& world, const Fleet& fle
         return Made::Success(rig);
     }
 
+    const rocks::AssetId panes = kind == AircraftKind::Fighter  ? fleet.fighterGlass
+                                 : kind == AircraftKind::Lifter ? fleet.lifterGlass
+                                                                : rocks::AssetId{};
+    auto glass = SpawnPart(world, panes, Placed(rocks::Vec3d(0.0, 0.0, 0.0)), rig.root);
+    if (!glass) {
+        return Made::Failure(glass.Error());
+    }
+
+    rig.glass = glass.Value();
     rocks::Result<void> fitted = rocks::Result<void>::Success();
     if (kind == AircraftKind::Fighter && flying) {
         rig.airframe = SkyCarrierAirframe::Fighter;
@@ -811,6 +826,8 @@ rocks::Result<rocks::ObjectHandle> SpawnShipAndAircraft(rocks::World& world,
                 FindAsset(manager, RotorPath),
                 FindAsset(manager, LifterPath),
                 FindAsset(manager, LifterBodyPath),
+                FindAsset(manager, FighterGlassPath),
+                FindAsset(manager, LifterGlassPath),
                 FindAsset(manager, UpperFanPath),
                 FindAsset(manager, LowerFanPath),
                 upper,

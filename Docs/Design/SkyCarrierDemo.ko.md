@@ -35,6 +35,7 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 | `SM_CarrierFighter` | 유인 전투기, 착륙 장치를 내린 한 덩어리 | 갑판 주기 |
 | `SM_AssaultLifter` | 날개 속 리프트 팬으로 뜨는 2인승 강습기(길이 15 m, 폭 19 m). 바깥 날개를 아래로 꺾고 착륙 장치를 내린 한 덩어리(폭 15 m). 팬은 `SM_LiftFan_*`를 줄여 쓴다 | 갑판의 서 있는 기체 |
 | `SM_AssaultLifter_Body`, `SM_AssaultLifter_<부품>` | 같은 강습기를 관절로 나눈 것. 부품은 "움직이는 기체" 절 | 출격하는 기체, 램프를 여닫는 갑판의 한 대 |
+| `SM_CarrierFighter_Glass`, `SM_AssaultLifter_Glass` | 전투기의 캐노피, 강습기의 창과 HUD. 서 있는 기체와 나는 기체가 함께 쓴다 | 전투기와 강습기마다 하나 |
 | `SM_ShockWave_Boost`, `SM_VaporCone_Boost` | 도약의 파동 고리(배경만 굴절시킨다)와 수증기 원뿔 | 링 코스의 끝 |
 | `SM_CarrierFighter_Flight`, `SM_CarrierFighter_<부품>` | 비행 중인 전투기를 조종면마다 나눈 것 | 편대 비행, 링 코스 |
 | `SM_ReconDrone`, `SM_ReconDrone_Flight`, `SM_ReconDrone_Propeller` | 고정익 정찰 드론 | 갑판, 선회 비행 |
@@ -315,7 +316,7 @@ Radia는 메시 거리장을 쿠킹한 프로젝트에서만 돈다. 그래서 �
 
 품질 묶음은 Radia를 켜지 않는다. Radia는 Lighting 탭에서 직접 고른다. 위와 같은 조건에서 Radia를 켜면 전용 VRAM을 약 2.0 GB, 공유 메모리를 약 430 MB 쓰고, 관계없는 패스까지 느려진다(TSR 합계 18.4 → 239 ms). 다른 작업이 없을 때 다시 재도 같았다. 일부 리소스가 시스템 메모리로 밀려난 것으로 추정한다. 그래서 이 값으로 Radia 자체의 비용을 판단하지 않는다.
 
-Polyte는 재질이 모두 불투명한 메시에만 켠다: 선체, 포탑, 터널. 반투명 유리가 있는 기체는 인스턴스 전체가 보통 메시로 그려지므로 켜지 않는다. 대체 메시를 줄이지 않고 원본 그대로 둔다(`fallbackPercentTriangles=1`). 그래서 Polyte를 꺼도 그림이 같고, 두 길의 속도를 바로 비교할 수 있다.
+Polyte는 재질이 모두 불투명한 메시만 그린다. 반투명 슬롯이 하나라도 있으면 인스턴스 전체가 보통 메시로 그려지므로, 기체의 유리(캐노피, 창, HUD)는 `SM_CarrierFighter_Glass`와 `SM_AssaultLifter_Glass`로 떼어 같은 원점에 붙인다(`split_glass.py`가 내보낸 GLB에서 유리 재질의 primitive를 옮긴다. 정점은 바뀌지 않는다). 그래서 유리 메시를 뺀 모든 내보낸 메시(선체, 포탑, 터널, 팬, 기체와 그 부품)에 켠다. 대체 메시를 줄이지 않고 원본 그대로 둔다(`fallbackPercentTriangles=1`). 그래서 Polyte를 꺼도 그림이 같고, 두 길의 속도를 바로 비교할 수 있다.
 
 업스케일러를 쓸 수 있는지는 렌더러가 등록하며 정한 `TemporalUpscalerAvailability`를 게임 lane이 받아 판단한다. DLSS는 `render.dlss.project_id`가 있어야 켜진다. NVIDIA가 준 id가 없는 프로젝트는 GUID를 쓰므로 데모가 자기 GUID를 넣는다(Main.cpp `SkyCarrierSettings`). Radia와 Polyte도 같은 때에 장치 능력을 옮겨 둔다. 배포 묶음에는 `nvngx_dlss.dll`과 `libxess.dll`이 실행 파일 옆에 있어야 한다.
 
