@@ -466,13 +466,13 @@ private:
     // (Docs/Design/Renderer 51.4.1절). 참인 프레임은 노출과 시간 이력을 새로 시작한다.
     // SceneViewOf가 프레임마다 한 번 부른다.
     bool SceneContentStarting(World& world) noexcept;
-    // 프로젝트 기본값·카메라 위치의 볼륨·카메라 층을 섞어 view 후처리에 싣는다(SceneViewOf가
-    // 부른다).
     // 카메라 경로와 view의 프레임 번호다(StartSceneClockWhenReady).
     uint64 SceneFrame() const noexcept {
         return sceneClockWhenReady_ ? contentFrames_ : submitted_;
     }
 
+    // 프로젝트 기본값·카메라 위치의 볼륨·카메라 층을 섞어 view 후처리에 싣는다(SceneViewOf가
+    // 부른다).
     void ApplyPostProcess(World& world, render::ViewDesc& out) noexcept;
 
     Allocator& allocator_;

@@ -682,7 +682,7 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         // UI의 시점은 게임 장면을 그리는 시점(--camera-path를 더한 카메라)과 같다.
         CameraView gameCamera = camera;
         if (scenes_ != nullptr) {
-            (void)ApplyCameraPath(cameraPath_, submitted_, gameCamera);
+            (void)ApplyCameraPath(cameraPath_, SceneFrame(), gameCamera);
         }
 
         auto gameView = MakeScreenView(gameCamera, width_, height_);
@@ -722,7 +722,7 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         sceneCaches_->Update();
         scenes_->Update();
         sceneCamera_ = camera;
-        sceneCut_ = ApplyCameraPath(cameraPath_, SceneFrame(), sceneCamera_);
+        pathCut_ = ApplyCameraPath(cameraPath_, SceneFrame(), sceneCamera_);
         // Subsurface profile atlas 표본 채널은 설정 render.subsurface.profile.sampling_channel이다
         // (Docs/Design/Renderer 32.6.9절, 전달은 32.6.10절). 다른 렌더 설정처럼 장면이 있을 때 게임
         // lane에서 읽는다 (장면 없는 화면 시험은 CVar snapshot이 없다).
