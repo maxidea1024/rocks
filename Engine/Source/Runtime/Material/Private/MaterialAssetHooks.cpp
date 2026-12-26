@@ -21,6 +21,7 @@
 #include <Material/MaterialFunctionLibraryTags.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceTags.h>
+#include <Material/MaterialScalarParameterNames.h>
 #include <Material/MaterialStaticVariantRule.h>
 #include <Material/MaterialUnknownNodes.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
@@ -196,6 +197,48 @@ Result<void> GraphBuildDependencies(const AssetTypeHookContext& context,
     }
 
     return AddGraphReferences(context, pointer.Value()->graph, IsSameV<Asset, Material>, sink);
+}
+
+// 그래프의 스칼라 파라미터 이름을 색인에 남긴다(Docs/Design/MeshEditor 17.12절 MX9h1 3).
+Result<void> MaterialTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
+    if (auto base = context.CallBaseTags(sink); !base) {
+        return base;
+    }
+
+    NamePool* names = context.registry.Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto borrow = context.registry.Resolve<Material>(context.access, context.object);
+    if (!borrow) {
+        return Result<void>::Failure(borrow.Error());
+    }
+
+    auto pointer = borrow.Value().Get();
+    if (!pointer) {
+        return Result<void>::Failure(pointer.Error());
+    }
+
+    SystemAllocator scratch;
+    Array<Name> found(scratch);
+    if (auto collected = CollectMaterialScalarParameterNames(*names, pointer.Value()->graph, found);
+        !collected) {
+        return collected;
+    }
+
+    for (const Name name : found) {
+        const auto text = names->Acquire(name);
+        if (!text) {
+            return Result<void>::Failure(text.Error());
+        }
+
+        if (auto added = sink.Add(MaterialScalarParameterTagKey, text.Value().View()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 #endif
 
@@ -533,7 +576,7 @@ Result<void> RegisterMaterialAssetHooks(AssetTypeHookTable& table,
          &FunctionInstanceTags},
         {GeneratedType<MaterialAggregate>::Id(), &AggregateBuildDependencies, nullptr},
 #if ROCKS_WITH_EDITOR_DATA
-        {GeneratedType<Material>::Id(), &GraphBuildDependencies<Material>, nullptr},
+        {GeneratedType<Material>::Id(), &GraphBuildDependencies<Material>, &MaterialTags},
         {GeneratedType<MaterialFunction>::Id(), &GraphBuildDependencies<MaterialFunction>,
          &FunctionTags},
 #endif

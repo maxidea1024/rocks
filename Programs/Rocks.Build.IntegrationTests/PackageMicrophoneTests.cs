@@ -4,7 +4,7 @@ namespace Rocks.Build.IntegrationTests;
 
 // 마이크 묶음 규칙 opt-in 시험이다(Docs/Design/AudioSystem 3.57.45.7·3.57.45.8절). AndroidPackage.Microphone이 manifest에 RECORD_AUDIO
 // 권한과 required="false" 마이크 기능을 넣고, 끄면 넣지 않는다. IosPackage.MicrophoneUsageDescription이 Info.plist
-// NSMicrophoneUsageDescription을 넣고(XML 이스케이프), 비거나 null이면 넣지 않는다.
+// NSMicrophoneUsageDescription을 넣고(XML 이스케이프), null이면 넣지 않는다. 번역은 PackageTextTests가 본다.
 internal static class PackageMicrophoneTests
 {
     private const string RecordAudio = "<uses-permission android:name=\"android.permission.RECORD_AUDIO\" />";
@@ -40,11 +40,9 @@ internal static class PackageMicrophoneTests
         var version = new EngineVersion(1, 2, 3);
         string plain = IosPackager.InfoPlist(new IosPackage("com.rocks.fixture"), "Game", simulator: true, version);
         Require(!plain.Contains(UsageKey, StringComparison.Ordinal), "Info.plist has NSMicrophoneUsageDescription without a description");
-        string blank = IosPackager.InfoPlist(new IosPackage("com.rocks.fixture", MicrophoneUsageDescription: "  "), "Game", true, version);
-        Require(!blank.Contains(UsageKey, StringComparison.Ordinal), "Info.plist has NSMicrophoneUsageDescription for a blank description");
 
         string described = IosPackager.InfoPlist(
-            new IosPackage("com.rocks.fixture", MicrophoneUsageDescription: "Voice chat & <loopback>"), "Game", true, version);
+            new IosPackage("com.rocks.fixture", MicrophoneUsageDescription: new PackageText("Game.Microphone", "Voice chat & <loopback>")), "Game", true, version);
         Require(described.Contains(UsageKey + "\n<string>Voice chat &amp; &lt;loopback&gt;</string>", StringComparison.Ordinal),
             "Info.plist lacks the escaped NSMicrophoneUsageDescription value");
     }

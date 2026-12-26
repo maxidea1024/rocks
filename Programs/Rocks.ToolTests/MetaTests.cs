@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Rocks.Tooling.Common;
 
 namespace Rocks.ToolTests;
 
@@ -20,13 +21,13 @@ internal static partial class MetaTests
         (field ?? "ROCKS_PROPERTY() rocks::int32 count = 0;") + "\n" + extra + "\n};\n}\n";
 
     // 공백을 모두 지운 텍스트다(clang-format 줄바꿈과 무관하게 생성 코드 조각을 찾는다).
-    private static string Compact(string text) => Regex.Replace(text, @"\s+", "", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(10));
+    private static string Compact(string text) => Regex.Replace(text, @"\s+", "", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     // 생성 소스에서 타입 하나의 구간이다: 그 타입의 위치 주석("// <헤더>:<줄> <타입>")부터 다음 타입의 위치 주석 앞까지다(필드 주석은
     // "<타입>::<필드>"라 구간을 끊지 않는다 — Docs/Design/ReflectionGeneratedSources.ko.md 5.4절).
     private static string SourceSection(string source, string type)
     {
-        Regex marker = new(@"^// \S+:\d+ (?<symbol>[A-Za-z_][\w:]*)\r?$", RegexOptions.Multiline | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(10));
+        Regex marker = new(@"^// \S+:\d+ (?<symbol>[A-Za-z_][\w:]*)\r?$", RegexOptions.Multiline | RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
         int start = -1;
         foreach (Match match in marker.Matches(source))
         {

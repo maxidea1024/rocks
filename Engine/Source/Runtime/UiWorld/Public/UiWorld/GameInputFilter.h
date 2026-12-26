@@ -12,6 +12,7 @@ namespace rocks {
 class GameInstanceClient;
 class GameViewportUi;
 class PlayerScreenUi;
+class PlayerTouchControls;
 class World;
 
 // 프레임 입력 사건 중 게임에 줄 것만 남긴다(UE: viewport·라우터가 Handled로 본 입력은
@@ -27,8 +28,17 @@ class World;
 // 장치 → 플레이어: 키보드·마우스·터치·창 사건은 첫 LocalPlayer, 패드 i는 ControllerId가 i인
 // LocalPlayer다. 맞는 플레이어·PlayerScreenUi·layer가 없으면 그대로 게임에 준다.
 //
+// 화면 터치 조작: 끝에 플레이어마다 PlayerTouchControls의 값을 받아 그 ControllerId의 가상 패드
+// 상태(VirtualGamepad)와 키 사건으로 toGame에 더한다(Docs/Design/TouchInput.ko.md 5.3절). 메뉴가
+// 게임 입력을 막는 플레이어의 값은 보내지 않는다. 지난 프레임에 보낸 값을 기억해, 플레이어가
+// 지워져도 놓음을 보낸다.
+//
 // 사용 예(Sandbox — 창 펌프·패드 폴링·시험 주입 뒤, InputState::BeginFrame 전):
 //   toGame.Clear();
+//   if (queueDropped) {
+//       filter.NoteEventsLost();
+//   }
+//
 //   if (filter.Filter(client, viewport, queue.Events(), toGame)) {
 //       input.BeginFrame(toGame.View());
 //   }
@@ -42,11 +52,14 @@ public:
 
     GameInputFilter() noexcept = default;
 
-    // events를 거르고 게임에 줄 사건을 toGame 끝에 붙인다(toGame은 비우지 않는다). 패드 상태
+    // events를 거르고 게임에 줄 사건을 toGame 끝에 붙인다(toGame은 비우지 않는다). 실패하면 이
+    // 프레임의 사건을 잃은 것이다. 호스트는 toGame을 쓰지 않고 InputState에 유실로 알리며, 다음
+    // Filter가 터치 조작을 모두 놓는다. 패드 상태
     // 사건은 UI가 주인인 단추를 가리고, UI로 간 패드 사건은 게임이 주인인 눌린 단추만 남긴 같은
     // 패드 상태(축 0)로 바꿔 준다. 오류: 라우팅 전에 toGame에 events 수만큼 자리를 잡지 못하면
-    // 그 오류(아무것도 라우팅하지 않는다), GameInstance를 빌리지 못하면 그 오류(그 뒤 사건은
-    // 라우팅하지 않는다). 한 사건의 UI 라우팅 오류는 Warning을 남기고 그 사건을 게임에 준다.
+    // 그 오류(아무것도 라우팅하지 않는다), 터치 조작 값의 자리를 잡지 못하면 그 오류,
+    // GameInstance를 빌리지 못하면 그 오류(그 뒤 사건은 라우팅하지 않는다). 한 사건의 UI 라우팅
+    // 오류는 Warning을 남기고 그 사건을 게임에 준다.
     Result<void> Filter(GameInstanceClient& client, GameViewportUi& viewport,
                         Span<const input::InputEvent> events,
                         Array<input::InputEvent>& toGame) noexcept;
@@ -54,17 +67,23 @@ public:
     // Filter의 두 단계다. 이벤트가 온 자리에서 바로 답해야 하는 호스트(에디터 패널)는 이벤트마다
     // Route를 부르고, 게임 프레임마다 한 번 InputState::BeginFrame 전에 SyncPlayers를 부른다.
     // SyncPlayers를 더 자주 부르면 다음 프레임으로 미룬 일(FlushPressedKeys)이 앞당겨진다. 인자와
-    // 오류는 Filter와 같다. SyncPlayers는 GameInstance를 빌리지 못하면 그 오류다.
+    // 오류는 Filter와 같다. SyncPlayers는 화면 터치 조작의 값을 toGame 끝에 더한다. 어느 쪽이든
+    // 실패하면 호스트는 그 프레임의 toGame을 쓰지 않고 InputState에 유실로 알린다.
     //
     // 사용 예(Strata Tryout):
     //   filter.Route(client, viewport, Span<const input::InputEvent>(&event, 1), toGame); // 이벤트
-    //   filter.SyncPlayers(client);                                                       // 프레임
+    //   filter.SyncPlayers(client, viewport, toGame);                                     // 프레임
     Result<void> Route(GameInstanceClient& client, GameViewportUi& viewport,
                        Span<const input::InputEvent> events,
                        Array<input::InputEvent>& toGame) noexcept;
-    Result<void> SyncPlayers(GameInstanceClient& client) noexcept;
+    Result<void> SyncPlayers(GameInstanceClient& client, GameViewportUi& viewport,
+                             Array<input::InputEvent>& toGame) noexcept;
 
-    // 누름 주인 기록을 모두 비운다(호스트가 입력 원천을 갈아 끼울 때).
+    // 이번 프레임에 넘길 사건 가운데 일부를 큐가 버렸다. 그 안에 손을 뗀 사건이 있었을 수 있으므로
+    // 다음 Filter(또는 SyncPlayers)가 터치 조작이 잡고 있던 것을 모두 놓는다. InputState에도 유실로
+    // 알려야 한다.
+    void NoteEventsLost() noexcept;
+    // 누름 주인 기록을 모두 비우고 터치 조작을 놓는다(호스트가 입력 소스를 갈아 끼울 때).
     void Reset() noexcept;
 
 private:
@@ -77,8 +96,11 @@ private:
     struct Player {
         ObjectHandle handle;
         PlayerScreenUi* screens = nullptr;
+        PlayerTouchControls* touchControls = nullptr;
         ObjectHandle controller;
         int32 controllerId = 0;
+        // 이 플레이어 입력이 마우스를 터치로 쓰는 중인지다.
+        bool mouseActsAsTouch = false;
     };
 
     // GameInstance 빌림 한 번으로 모은 플레이어(앞에서 MaxPlayers개)와 지금 World다.
@@ -87,6 +109,37 @@ private:
         uint32 count = 0;
         World* world = nullptr;
     };
+
+    // 키 집합의 낱말 크기다.
+    static constexpr uint32 KeyWordBits = 64;
+    static constexpr uint32 KeyWords = (input::KeyCount + KeyWordBits - 1) / KeyWordBits;
+
+    // 터치 조작이 한 프레임에 보내는 값(모든 플레이어를 합친 것)이다.
+    struct VirtualInput {
+        input::GamepadSnapshot pads[input::MaxGamepads]{};
+        // 실제 패드 값을 대신할 축 묶음이다.
+        uint32 axes[input::MaxGamepads]{};
+        uint64 keys[KeyWords]{};
+    };
+
+    // Route의 본체다. 실패 뒤 정리는 Route가 한다.
+    Result<void> RouteEvents(GameInstanceClient& client, GameViewportUi& viewport,
+                             Span<const input::InputEvent> events,
+                             Array<input::InputEvent>& toGame) noexcept;
+    // 플레이어마다 PlayerScreenUi::Sync를 부른다.
+    Result<void> SyncScreens(GameInstanceClient& client) noexcept;
+    // 실패한 프레임을 버린다. 다음 Route가 터치 조작을 놓는다.
+    void DropFrame() noexcept;
+    // 플레이어마다 터치 조작 값을 받아 바뀐 것을 toGame에 더한다. 오류: GameInstance를 빌리지
+    // 못함, 할당 실패(아무것도 더하지 않는다).
+    Result<void> SendTouchControls(GameInstanceClient& client, GameViewportUi& viewport,
+                                   Array<input::InputEvent>& toGame) noexcept;
+    // 누름 주인 기록을 비운다.
+    void ClearOwners() noexcept;
+    // 사건을 잃어 믿을 수 없는 주인 기록을 비운다(손가락·마우스 단추·게임이 가진 키).
+    void ForgetLostOwners() noexcept;
+    static void ReleaseTouchControls(GameViewportUi& viewport, const Players& players) noexcept;
+    bool IsVirtualKeyDown(usize key) const noexcept;
 
     // 플레이어와 World를 모은다. 넘는 플레이어는 Warning 한 번이다.
     Result<void> Gather(GameInstanceClient& client, Players& players) noexcept;
@@ -105,7 +158,14 @@ private:
     uint32 padButtons_[input::MaxGamepads]{};
     uint32 padUi_[input::MaxGamepads]{};
     uint32 padGame_[input::MaxGamepads]{};
+    // 게임에 마지막으로 보낸 터치 조작 값이다.
+    VirtualInput sent_;
+    // 이번 프레임의 끝 사건을 잃었다. 라우팅이 끝나면 터치 조작을 놓는다.
+    bool eventsLost_ = false;
+    // 앞 프레임을 통째로 잃었다. 다음 Route가 라우팅 앞에서 터치 조작을 놓는다.
+    bool releaseHeld_ = false;
     bool warnedPlayers_ = false;
+    bool warnedController_ = false;
 };
 
 } // namespace rocks

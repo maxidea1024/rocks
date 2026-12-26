@@ -1,5 +1,5 @@
 // Generated file. Do not edit by hand: Rocks.ToolTests cldr-tables --root . --write
-// CLDR 49, generator version 1. Source SHA-256:
+// CLDR 49, generator version 2. Source SHA-256:
 //   cldr-core/supplemental/aliases.json
 //     ee30563c98bb6217adebbdc97b0ca7a0ff834973011a6890cddfd83c6250e729
 //   cldr-core/supplemental/likelySubtags.json
@@ -28,6 +28,29 @@ inline constexpr usize MaxParentDepth = 2;
 struct TagPair {
     uint32 key;
     uint32 value;
+};
+
+struct TextPair {
+    const char* from;
+    const char* to;
+};
+
+inline constexpr usize LanguageRuleVariants = 2;
+
+struct LanguageRule {
+    const char* language;
+    const char* region;
+    const char* variants[LanguageRuleVariants];
+    const char* toLanguage;
+    const char* toScript;
+    const char* toRegion;
+    const char* toVariant;
+};
+
+struct TerritoryChoice {
+    uint32 key;
+    uint16 first;
+    uint16 count;
 };
 
 // clang-format off
@@ -2327,6 +2350,99 @@ inline constexpr TagPair TerritoryAliases[] = {
     {0x005A5200u, 0x0000002Cu},
 };
 inline constexpr usize TerritoryAliasesCount = 317;
+
+// Aliases below are lowercase text. Leading subtags outside the CultureTag grammar -> replacement text,
+// longest first.
+inline constexpr TextPair PrefixAliases[] = {
+    {"en-gb-oed", "en-gb-oxendict"}, {"sgn-be-fr", "sfb"}, {"sgn-be-nl", "vgt"},
+    {"sgn-ch-de", "sgg"}, {"zh-cmn-hans", "zh-hans"}, {"zh-cmn-hant", "zh-hant"},
+    {"zh-min-nan", "nan"}, {"i-ami", "ami"}, {"i-bnn", "bnn"},
+    {"i-hak", "hak"}, {"i-klingon", "tlh"}, {"i-lux", "lb"},
+    {"i-navajo", "nv"}, {"i-pwn", "pwn"}, {"i-tao", "tao"},
+    {"i-tay", "tay"}, {"i-tsu", "tsu"}, {"no-bok", "nb"},
+    {"no-nyn", "nn"}, {"zh-cmn", "zh"}, {"zh-gan", "gan"},
+    {"zh-wuu", "wuu"}, {"zh-yue", "yue"},
+};
+inline constexpr usize PrefixAliasesCount = 23;
+
+// Multi-subtag language aliases, most fields first: language ("" = any), region, variants -> language
+// ("" = keep), script, region, variant.
+inline constexpr LanguageRule LanguageRules[] = {
+    {"aa", "", {"saaho", ""}, "ssy", "", "", ""},
+    {"art", "", {"lojban", ""}, "jbo", "", "", ""},
+    {"cel", "", {"gaulish", ""}, "xtg", "", "", ""},
+    {"hy", "", {"arevmda", ""}, "hyw", "", "", ""},
+    {"no", "", {"bokmal", ""}, "nb", "", "", ""},
+    {"no", "", {"nynorsk", ""}, "nn", "", "", ""},
+    {"sgn", "br", {"", ""}, "bzs", "", "", ""},
+    {"sgn", "co", {"", ""}, "csn", "", "", ""},
+    {"sgn", "de", {"", ""}, "gsg", "", "", ""},
+    {"sgn", "dk", {"", ""}, "dsl", "", "", ""},
+    {"sgn", "es", {"", ""}, "ssp", "", "", ""},
+    {"sgn", "fr", {"", ""}, "fsl", "", "", ""},
+    {"sgn", "gb", {"", ""}, "bfi", "", "", ""},
+    {"sgn", "gr", {"", ""}, "gss", "", "", ""},
+    {"sgn", "ie", {"", ""}, "isg", "", "", ""},
+    {"sgn", "it", {"", ""}, "ise", "", "", ""},
+    {"sgn", "jp", {"", ""}, "jsl", "", "", ""},
+    {"sgn", "mx", {"", ""}, "mfs", "", "", ""},
+    {"sgn", "ni", {"", ""}, "ncs", "", "", ""},
+    {"sgn", "nl", {"", ""}, "dse", "", "", ""},
+    {"sgn", "no", {"", ""}, "nsi", "", "", ""},
+    {"sgn", "pt", {"", ""}, "psr", "", "", ""},
+    {"sgn", "se", {"", ""}, "swl", "", "", ""},
+    {"sgn", "us", {"", ""}, "ase", "", "", ""},
+    {"sgn", "za", {"", ""}, "sfs", "", "", ""},
+    {"zh", "", {"guoyu", ""}, "zh", "", "", ""},
+    {"zh", "", {"hakka", ""}, "hak", "", "", ""},
+    {"zh", "", {"xiang", ""}, "hsn", "", "", ""},
+    {"", "", {"hepburn", "heploc"}, "", "", "", "alalc97"},
+    {"", "", {"aaland", ""}, "", "", "ax", ""},
+    {"", "", {"arevela", ""}, "", "", "", ""},
+    {"", "", {"arevmda", ""}, "", "", "", ""},
+    {"", "", {"bokmal", ""}, "", "", "", ""},
+    {"", "", {"hakka", ""}, "", "", "", ""},
+    {"", "", {"lojban", ""}, "", "", "", ""},
+    {"", "", {"nynorsk", ""}, "", "", "", ""},
+    {"", "", {"saaho", ""}, "", "", "", ""},
+    {"", "", {"xiang", ""}, "", "", "", ""},
+};
+inline constexpr usize LanguageRulesCount = 38;
+
+inline constexpr TextPair ScriptAliases[] = {
+    {"qaai", "zinh"},
+};
+inline constexpr usize ScriptAliasesCount = 1;
+
+inline constexpr TextPair VariantAliases[] = {
+    {"heploc", "alalc97"}, {"polytoni", "polyton"},
+};
+inline constexpr usize VariantAliasesCount = 2;
+
+// Territories with several replacements: region code -> range of TerritoryChoiceRegions, sorted by key.
+inline constexpr TerritoryChoice TerritoryChoices[] = {
+    {0x00303632u, 0, 2}, {0x00313732u, 2, 12}, {0x00323030u, 14, 2}, {0x00353330u, 16, 3},
+    {0x00353332u, 19, 3}, {0x00353336u, 22, 2}, {0x00353832u, 24, 4}, {0x00383130u, 28, 15},
+    {0x00383330u, 43, 2}, {0x00383930u, 45, 6}, {0x00383931u, 51, 2}, {0x00414E00u, 53, 3},
+    {0x00435300u, 56, 2}, {0x00465100u, 58, 2}, {0x004E5400u, 60, 2}, {0x00504300u, 62, 4},
+    {0x00535500u, 66, 15}, {0x00595500u, 81, 2},
+};
+inline constexpr usize TerritoryChoicesCount = 18;
+
+inline constexpr uint32 TerritoryChoiceRegions[] = {
+    0x00303334u, 0x00313433u, 0x00525500u, 0x00414D00u, 0x00415A00u, 0x00425900u, 0x00474500u, 0x004B4700u,
+    0x004B5A00u, 0x004D4400u, 0x00544A00u, 0x00544D00u, 0x00554100u, 0x00555A00u, 0x00435A00u, 0x00534B00u,
+    0x00435700u, 0x00535800u, 0x00425100u, 0x00435700u, 0x00535800u, 0x00425100u, 0x00534100u, 0x00495100u,
+    0x00464D00u, 0x004D4800u, 0x004D5000u, 0x00505700u, 0x00525500u, 0x00414D00u, 0x00415A00u, 0x00425900u,
+    0x00454500u, 0x00474500u, 0x004B5A00u, 0x004B4700u, 0x004C5600u, 0x004C5400u, 0x004D4400u, 0x00544A00u,
+    0x00544D00u, 0x00554100u, 0x00555A00u, 0x004A4500u, 0x00474700u, 0x00525300u, 0x004D4500u, 0x00534900u,
+    0x00485200u, 0x004D4B00u, 0x00424100u, 0x00525300u, 0x004D4500u, 0x00435700u, 0x00535800u, 0x00425100u,
+    0x00525300u, 0x004D4500u, 0x00415100u, 0x00544600u, 0x00534100u, 0x00495100u, 0x00464D00u, 0x004D4800u,
+    0x004D5000u, 0x00505700u, 0x00525500u, 0x00414D00u, 0x00415A00u, 0x00425900u, 0x00454500u, 0x00474500u,
+    0x004B5A00u, 0x004B4700u, 0x004C5600u, 0x004C5400u, 0x004D4400u, 0x00544A00u, 0x00544D00u, 0x00554100u,
+    0x00555A00u, 0x00525300u, 0x004D4500u,
+};
+inline constexpr usize TerritoryChoiceRegionsCount = 83;
 
 // clang-format on
 

@@ -388,25 +388,51 @@ Result<void> RenderLane::WaitUntil(Ready&& ready) noexcept {
     }
 }
 
+Result<void> RenderLane::WaitReady() noexcept {
+    // 시작 전에는 게임 lane 스레드가 아직 정해지지 않았으므로 실행 여부를 스레드보다 먼저 본다.
+    {
+        platform::LockGuard lock(gate_);
+        if (!running_) {
+            return Result<void>::Failure(ErrorCode::ShuttingDown);
+        }
+    }
+
+    if (!IsGameThread()) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    auto waited =
+        WaitUntil([this]() noexcept { return startupDone_ || failure_ != ErrorCode::None; });
+    if (!waited) {
+        return waited;
+    }
+
+    platform::LockGuard lock(gate_);
+    const ErrorCode error = startupError_ != ErrorCode::None ? startupError_ : failure_;
+    return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
+}
+
 Result<FrameTicket> RenderLane::BeginFrame() noexcept {
+    // 시작 전에는 게임 lane 스레드가 아직 정해지지 않았으므로 실행 여부를 스레드보다 먼저 본다.
+    {
+        platform::LockGuard lock(gate_);
+        if (!running_ || framesBlocked_) {
+            return Result<FrameTicket>::Failure(ErrorCode::ShuttingDown);
+        }
+    }
+
     if (!IsGameThread()) {
         return Result<FrameTicket>::Failure(ErrorCode::WrongThread);
     }
 
     {
         platform::LockGuard lock(gate_);
-        if (!running_ || framesBlocked_) {
-            return Result<FrameTicket>::Failure(ErrorCode::ShuttingDown);
-        }
-
         if (ticketOut_) {
             return Result<FrameTicket>::Failure(ErrorCode::Busy);
         }
     }
 
-    auto started =
-        WaitUntil([this]() noexcept { return startupDone_ || failure_ != ErrorCode::None; });
-    if (!started) {
+    if (auto started = WaitReady(); !started) {
         return Result<FrameTicket>::Failure(started.Error());
     }
 

@@ -30,6 +30,7 @@
 #include "MaterialDiagnosis.h"
 #include "MaterialEditorCommands.h"
 #include "MaterialFindWords.h"
+#include "MaterialGraphBinding.h"
 #include "MaterialNodeAssets.h"
 #include "MaterialPalette.h"
 #include "MaterialPaletteFeed.h"
@@ -93,9 +94,6 @@ namespace rocks::editor {
 
 namespace {
 
-// 그래프 결합 필드 이름이다(Material과 MaterialFunction의 graph·layout — 5.8절).
-constexpr StringView MaterialGraphField = "graph";
-constexpr StringView MaterialLayoutField = "layout";
 // 기본 배치다(5.8절 — 왼쪽 기둥 0.25, 그 안 위·아래 1:1, UE v17 두 stack에 계수가 없다 — 1.1절).
 // UE는 0.2지만 우리 기본 창 폭에서는 Details 이름이 두세 글자만 남아 SoundGraph와 같은 폭으로 둔다.
 constexpr float MaterialEditorLeftColumnShare = 0.25f;
@@ -319,12 +317,9 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
         return read;
     }
 
-    const GraphBinding binding =
-        IsFunctionWindow() ? MakeGraphBinding<MaterialFunction, &MaterialFunction::graph,
-                                              &MaterialFunction::layout>(
-                                 *args.registry, MaterialGraphField, MaterialLayoutField)
-                           : MakeGraphBinding<Material, &Material::graph, &Material::layout>(
-                                 *args.registry, MaterialGraphField, MaterialLayoutField);
+    const GraphBinding binding = IsFunctionWindow()
+                                     ? MakeMaterialFunctionGraphBinding(*args.registry)
+                                     : MakeMaterialGraphBinding(*args.registry);
     if (!binding.IsValid()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }

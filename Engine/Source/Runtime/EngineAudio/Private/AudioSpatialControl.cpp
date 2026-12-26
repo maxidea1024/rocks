@@ -113,18 +113,21 @@ audio::AudioSpatialParams AudioDeviceContext::SpatialParamsFor(Record& record) n
     const ControlScene& scene = scenes_[record.scene];
     const SoundPlayable& playable = *record.sound.Get();
     audio::AudioSpatialParams params;
-    params.listenerPosition = ToSpatialFloat(scene.listenerPosition);
-    params.listenerRotation = Quat(scene.listenerRotation);
-    const Vec3d toSource = record.position - scene.listenerPosition;
-    const Vec3d relative = scene.listenerRotation.UnrotateVector(toSource);
+    params.listenerPosition = ToSpatialFloat(scene.listener.position);
+    params.listenerRotation = Quat(scene.listener.rotation);
+    const Vec3d toSource = record.position - scene.listener.position;
+    const Vec3d relative = scene.listener.rotation.UnrotateVector(toSource);
     params.emitterPosition = ToSpatialFloat(relative);
     params.emitterWorldPosition = ToSpatialFloat(record.position);
     params.emitterWorldRotation = Quat(record.rotation);
     params.lastEmitterWorldRotation = Quat(record.lastEmitterRotation);
     record.lastEmitterRotation = record.rotation;
     params.distance = static_cast<float>(relative.Length());
-    // UE는 감쇠 거리도 가장 가까운 청자까지의 거리다(재정의가 없으면 같다).
-    params.attenuationDistance = params.distance;
+    // 거리를 잴 자리를 따로 정했으면 그 자리에서 잰다(UE ListenerToSoundDistance — 3.64.5절).
+    params.attenuationDistance =
+        scene.listener.attenuationPosition
+            ? static_cast<float>((record.position - *scene.listener.attenuationPosition).Length())
+            : params.distance;
     params.nonSpatializedAmount = record.spatial.nonSpatializedAmount;
     // stereo 채널 위치(UE UpdateStereoEmitterPositions): 원천에서 Cross(청자→원천, 위) 방향으로
     // spread 절반만큼 L, 반대로 R을 둔 뒤 청자 기준으로 옮긴다.
@@ -138,10 +141,10 @@ audio::AudioSpatialParams AudioDeviceContext::SpatialParamsFor(Record& record) n
             offset = Cross(toSource / length, Vec3d(0.0, 0.0, 1.0)) * half;
         }
 
-        params.leftChannelPosition = ToSpatialFloat(scene.listenerRotation.UnrotateVector(
-            record.position + offset - scene.listenerPosition));
-        params.rightChannelPosition = ToSpatialFloat(scene.listenerRotation.UnrotateVector(
-            record.position - offset - scene.listenerPosition));
+        params.leftChannelPosition = ToSpatialFloat(scene.listener.rotation.UnrotateVector(
+            record.position + offset - scene.listener.position));
+        params.rightChannelPosition = ToSpatialFloat(scene.listener.rotation.UnrotateVector(
+            record.position - offset - scene.listener.position));
     }
 
     return params;
@@ -150,7 +153,7 @@ audio::AudioSpatialParams AudioDeviceContext::SpatialParamsFor(Record& record) n
 Quat AudioDeviceContext::SoundfieldRotationFor(const Record& record) const noexcept {
     // 청자 × 원천(UE OutputPositions.Rotation × InputData.Rotation). 2D 재생은 원천이 항등이다(UE
     // SOB 304–312).
-    const Quatd& listener = scenes_[record.scene].listenerRotation;
+    const Quatd& listener = scenes_[record.scene].listener.rotation;
     const Quatd source = record.spatialized ? record.rotation : Quatd::Identity();
     return Quat(listener * source);
 }

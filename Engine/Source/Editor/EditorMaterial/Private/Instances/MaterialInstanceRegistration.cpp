@@ -514,7 +514,7 @@ MaterialInstanceRegistration::Make(const AssetEditorArgs& args) noexcept {
 
     AssetEditorContent content{.element = SharedPtr<ui::Element>(window->Docks()),
                                .commands = window->Commands(),
-                               .docks = window->Docks().Get(),
+                               .docks = window->Docks(),
                                .release = Move(release.Value())};
     if (window->IsFunctionInstance()) {
         content.layoutVariant = FunctionInstanceLayoutVariant;

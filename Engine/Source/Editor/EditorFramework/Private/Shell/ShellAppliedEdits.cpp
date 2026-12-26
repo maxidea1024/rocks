@@ -241,6 +241,10 @@ Result<void> ShellAppliedEdits::SetShownWhileEditing(AssetId asset, bool isShown
     return edits_.SetShownWhileEditing(asset, isShown);
 }
 
+AssetShownState ShellAppliedEdits::ShownState(AssetId asset) const noexcept {
+    return edits_.ShownState(asset);
+}
+
 void ShellAppliedEdits::Tick() noexcept {
     for (Entry& entry : entries_) {
         const EditorPackageInfo* package = editing_.Set().Find(entry.asset);

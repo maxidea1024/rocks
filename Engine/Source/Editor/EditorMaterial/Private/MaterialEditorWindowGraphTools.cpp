@@ -163,7 +163,7 @@ bool MaterialEditorWindow::RevealNode(Guid node) noexcept {
         graph = place.graph->id;
     }
 
-    if (auto shown = docks_->ActivateTab(MaterialEditorGraphTab); !shown) {
+    if (auto shown = docks_->InvokeTab(MaterialEditorGraphTab); !shown) {
         Log::Warning(LogEditorMaterial, "The Graph tab could not come forward ({Error})",
                      ErrorCodeName(shown.Error()));
     }

@@ -767,7 +767,8 @@ Result<UiFramePacket> LaneUiRenderer::RecordWindows(FrameArena& arena,
         }
 
         target.window = source.window;
-        if (source.window.IsNull()) {
+        target.surfacesOnly = source.IsSurfacesOnly();
+        if (source.window.IsNull() && !source.IsSurfacesOnly()) {
             const TextureEntry* entry = textures_.Find(source.renderTarget);
             if (!entry) {
                 return ResultType::Failure(ErrorCode::NotFound);
@@ -787,7 +788,8 @@ Result<UiFramePacket> LaneUiRenderer::RecordWindows(FrameArena& arena,
         target.height = source.height;
         target.clear = source.clear;
         target.materialTime = buffer.MaterialTime();
-        auto batch = CopyBatch(arena, *source.batch);
+        auto batch = source.IsSurfacesOnly() ? Result<UiFrameBatch>::Success(UiFrameBatch{})
+                                             : CopyBatch(arena, *source.batch);
         auto passes = arena.TryNewArray<UiFramePass>(source.passCount);
         if (!batch || !passes) {
             return ResultType::Failure(!batch ? batch.Error() : passes.Error());

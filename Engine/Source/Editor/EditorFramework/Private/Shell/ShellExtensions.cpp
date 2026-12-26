@@ -11,27 +11,30 @@ ShellExtensions::ShellExtensions(Allocator& allocator) noexcept
     : allocator_(allocator), entries_(allocator), pages_(allocator), galleryListeners_(allocator),
       drawerHosts_(allocator), editors_(allocator), windowCommands_(allocator),
       detaching_(allocator), preSaveHooks_(allocator), preSaves_(allocator), thumbnails_(allocator),
-      frames_(allocator), tryouts_(allocator) {
+      frames_(allocator), unsaved_(allocator), tryouts_(allocator) {
 }
 
 ShellExtensions::~ShellExtensions() noexcept {
     // 토큰은 이 객체보다 먼저 놓여야 한다(기능 모듈이 셸 모듈보다 먼저 내려간다).
     const uint32 factories = (detailsHandle_ != 0 ? 1u : 0u) + (pickerHandle_ != 0 ? 1u : 0u) +
                              (pathPickerHandle_ != 0 ? 1u : 0u) +
-                             (referenceViewerHandle_ != 0 ? 1u : 0u);
+                             (referenceViewerHandle_ != 0 ? 1u : 0u) +
+                             (textPickerHandle_ != 0 ? 1u : 0u);
     if (!entries_.IsEmpty() || !pages_.IsEmpty() || factories != 0 || !preSaves_.IsEmpty() ||
         !editors_.IsEmpty() || !windowCommands_.IsEmpty() || !thumbnails_.IsEmpty() ||
-        stageHandle_ != 0 || !frames_.IsEmpty() || !tryouts_.IsEmpty()) {
+        stageHandle_ != 0 || !frames_.IsEmpty() || !unsaved_.IsEmpty() || !tryouts_.IsEmpty()) {
         Log::Error(
             LogEditorFramework,
             "The shell extension registry is destroyed with {Count} panel extension(s), "
-            "{Pages} gallery page(s), {Factories} asset details, picker, path picker or "
-            "reference viewer factories, {Editors} asset editor(s), {Commands} window command "
+            "{Pages} gallery page(s), {Factories} asset details, picker, path picker, "
+            "reference viewer or text picker registrations, {Editors} asset editor(s), {Commands} "
+            "window command "
             "list(s), {PreSaves} pre-save hook(s), {Thumbnails} asset thumbnail(s), {Frames} "
-            "frame extension(s) and {Tryouts} Tryout extension(s) still registered",
+            "frame extension(s), {Unsaved} unsaved work question(s) and {Tryouts} Tryout "
+            "extension(s) still registered",
             entries_.Size(), pages_.Size(), factories, editors_.Size(), windowCommands_.Size(),
             preSaves_.Size(), thumbnails_.Size() + (stageHandle_ != 0 ? 1 : 0), frames_.Size(),
-            tryouts_.Size());
+            unsaved_.Size(), tryouts_.Size());
     }
 
     // 남은 hook 등록을 표보다 먼저 놓는다(테이블 소멸자는 남은 등록을 Fatal로 막는다). 원소마다
@@ -861,6 +864,65 @@ bool ShellExtensions::FrameExtensionsNeedFrames() const noexcept {
     return false;
 }
 
+Result<ShellExtensionToken>
+ShellExtensions::RegisterUnsavedWork(UnsavedWorkExtension&& extension) noexcept {
+    if (extension.owner.IsEmpty() || !extension.question.IsBound() || !extension.save.IsBound()) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint64 handle = nextHandle_++;
+    if (auto pushed = unsaved_.TryPushBack({.handle = handle, .extension = Move(extension)});
+        !pushed) {
+        return Result<ShellExtensionToken>::Failure(pushed.Error());
+    }
+
+    return Result<ShellExtensionToken>::Success(ShellExtensionToken(*this, handle));
+}
+
+uint64 ShellExtensions::NextUnsavedWork(uint64 after) const noexcept {
+    for (const UnsavedEntry& entry : unsaved_) {
+        if (entry.handle > after && !entry.extension.question.Execute().IsEmpty()) {
+            return entry.handle;
+        }
+    }
+
+    return 0;
+}
+
+const UnsavedWorkExtension* ShellExtensions::FindUnsavedWork(uint64 handle) const noexcept {
+    for (const UnsavedEntry& entry : unsaved_) {
+        if (entry.handle == handle) {
+            return &entry.extension;
+        }
+    }
+
+    return nullptr;
+}
+
+Result<ShellExtensionToken>
+ShellExtensions::RegisterTextPicker(TextPickerExtension&& extension) noexcept {
+    if (extension.owner.IsEmpty() || !extension.pick.IsBound()) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (textPickerHandle_ != 0) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    textPicker_ = Move(extension);
+    textPickerHandle_ = nextHandle_++;
+    return Result<ShellExtensionToken>::Success(ShellExtensionToken(*this, textPickerHandle_));
+}
+
+void ShellExtensions::PickText(const TextPick& pick) const noexcept {
+    if (!textPicker_.pick.IsBound()) {
+        Log::Info(LogEditorFramework, "No panel is registered to translate the picked text");
+        return;
+    }
+
+    textPicker_.pick.Execute(pick);
+}
+
 void ShellExtensions::Release(uint64 handle) noexcept {
     if (handle != 0 && (ReleaseEditor(handle) || ReleaseWindowCommands(handle) ||
                         ReleaseThumbnail(handle) || ReleaseTryout(handle))) {
@@ -878,6 +940,13 @@ void ShellExtensions::Release(uint64 handle) noexcept {
         }
     }
 
+    for (usize at = 0; handle != 0 && at < unsaved_.Size(); ++at) {
+        if (unsaved_[at].handle == handle) {
+            (void)unsaved_.TryRemoveAt(at);
+            return;
+        }
+    }
+
     for (usize at = 0; handle != 0 && at < preSaves_.Size(); ++at) {
         if (preSaves_[at].handle == handle) {
             // 테이블 등록(토큰)을 먼저 놓고 lease를 놓는다(원소 소멸도 선언 역순이라 같은 순서다).
@@ -890,6 +959,12 @@ void ShellExtensions::Release(uint64 handle) noexcept {
     if (handle != 0 && handle == referenceViewerHandle_) {
         referenceViewer_ = {};
         referenceViewerHandle_ = 0;
+        return;
+    }
+
+    if (handle != 0 && handle == textPickerHandle_) {
+        textPicker_ = {};
+        textPickerHandle_ = 0;
         return;
     }
 

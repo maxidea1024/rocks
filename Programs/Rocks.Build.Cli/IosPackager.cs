@@ -58,6 +58,7 @@ internal static class IosPackager
         File.WriteAllText(Path.Combine(bundle, "Info.plist"), InfoPlist(package, module.Name, toolchain.Simulator, version),
             new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(bundle, "PkgInfo"), "APPL????", Encoding.ASCII);
+        PackageTextFiles.WriteIos(bundle, Path.Combine(root, "Engine", "Content", "Localization"), LocalizedTexts(package));
         if (package.ResourcesDirectory is string resources && Directory.Exists(resources))
         {
             CopyTree(resources, bundle);
@@ -111,6 +112,23 @@ internal static class IosPackager
         return bundle;
     }
 
+    // 언어마다 바뀌는 Info.plist 키와 문구다(Docs/Design/Localization 6.6절).
+    internal static IReadOnlyList<(string Name, PackageText Text)> LocalizedTexts(IosPackage package)
+    {
+        var texts = new List<(string Name, PackageText Text)>();
+        if (package.DisplayName is { } displayName)
+        {
+            texts.Add(("CFBundleDisplayName", displayName));
+        }
+
+        if (package.MicrophoneUsageDescription is { } microphone)
+        {
+            texts.Add(("NSMicrophoneUsageDescription", microphone));
+        }
+
+        return texts;
+    }
+
     /// <summary>번들의 <c>Info.plist</c>다(9절 값 표). 시험에서도 부른다.</summary>
     public static string InfoPlist(IosPackage package, string executable, bool simulator, EngineVersion version)
     {
@@ -124,7 +142,7 @@ internal static class IosPackager
         String(plist, "CFBundleIdentifier", package.BundleIdentifier);
         String(plist, "CFBundleInfoDictionaryVersion", "6.0");
         String(plist, "CFBundleName", executable);
-        String(plist, "CFBundleDisplayName", executable);
+        String(plist, "CFBundleDisplayName", package.DisplayName is { } displayName ? PackageTextFiles.SourceValue(displayName) : executable);
         String(plist, "CFBundlePackageType", "APPL");
         String(plist, "CFBundleShortVersionString", shortVersion);
         String(plist, "CFBundleVersion", shortVersion);
@@ -133,10 +151,10 @@ internal static class IosPackager
         Value(plist, simulator ? "iPhoneSimulator" : "iPhoneOS");
         plist.Append("</array>\n");
         String(plist, "MinimumOSVersion", NativeToolchains.IosDeploymentTarget);
-        // 마이크 권한 창 문구다(Docs/Design/AudioSystem 3.57.45.7절). 비면 넣지 않는다.
-        if (!string.IsNullOrWhiteSpace(package.MicrophoneUsageDescription))
+        // 마이크 권한 창 문구다(Docs/Design/AudioSystem 3.57.45.7절). 없으면 넣지 않는다.
+        if (package.MicrophoneUsageDescription is { } microphone)
         {
-            String(plist, "NSMicrophoneUsageDescription", package.MicrophoneUsageDescription);
+            String(plist, "NSMicrophoneUsageDescription", PackageTextFiles.SourceValue(microphone));
         }
 
         Key(plist, "UIDeviceFamily");

@@ -48,7 +48,7 @@ public static class NativeEnvironment
     public static void CheckMsvcToolsetVersion(string toolset)
     {
         if (!System.Text.RegularExpressions.Regex.IsMatch(toolset, @"^[0-9]{2}\.[0-9]{1,2}(\.[0-9]{1,5})?$",
-            System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant, RegexLimits.MatchTimeout))
         {
             throw new InvalidOperationException($"{MsvcToolsetVariable} must be an MSVC toolset version such as 14.44 or 14.44.35207: '{toolset}'.");
         }

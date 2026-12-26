@@ -33,14 +33,14 @@ class ROCKS_LOCALIZATION_API CultureTag {
 public:
     CultureTag() noexcept = default;
 
-    // 태그를 읽어 정규화한다: `_`는 `-`, 대소문자 맞춤, 변이형 정렬, CLDR 별칭 적용(한 subtag 언어
-    // 별칭 iw → he, sh → sr-Latn — 대체의 문자 체계·지역은 입력에 없을 때만, 대체가 하나인 지역
-    // 별칭 840 → US). 받는 문법은 language(2–3·5–8 글자)·script(4 글자)·region(2 글자·3
-    // 숫자)·variant(5–8 영숫자 또는 숫자로 시작하는 4자)다. 여러 subtag 별칭과 regular
-    // grandfathered(zh-hakka·art-lojban)는 언어+변이형으로 읽혀 그대로 남는다(8.2절). 오류: 빈
-    // 값·문법 밖(extlang·확장 -u-·사용 범위 -x-·irregular grandfathered i-klingon·순서 어긋남·같은
-    // 변이형 두 번·ASCII 영숫자 밖) InvalidArgument, 입력이나 정규화 결과가 MaxCultureTagBytes보다
-    // 김 CapacityExceeded.
+    // 태그를 읽어 정규화한다: `_`는 `-`, 대소문자 맞춤, 변이형 정렬, CLDR 별칭 적용. 받는 문법은
+    // language(2–3·5–8 글자)·script(4 글자)·region(2 글자·3 숫자)·variant(5–8 영숫자 또는 숫자로
+    // 시작하는 4자)이고, 별칭 표에 있는 그 밖의 옛 꼴(zh-yue·zh-min-nan·i-klingon)도 받는다.
+    // 별칭(UTS #35 부록 C): iw → he, sh → sr-Latn(대체의 문자 체계·지역은 입력에 없을 때만),
+    // zh-hakka → hak, zh-cmn-Hans-CN → zh-Hans-CN, 840 → US, YU → 언어에 맞는 지역(sr → RS),
+    // Qaai → Zinh, polytoni → polyton. 오류: 빈 값·문법 밖(확장 -u-·사용 범위 -x-·사용 범위로만
+    // 옮겨지는 zh-min·i-default·순서 어긋남·같은 변이형 두 번·ASCII 영숫자 밖) InvalidArgument,
+    // 입력이나 정규화 결과가 MaxCultureTagBytes보다 김 CapacityExceeded.
     static Result<CultureTag> Parse(StringView text) noexcept;
 
     bool IsEmpty() const noexcept {
@@ -78,6 +78,12 @@ private:
 // 참이다: 정규화 표기가 pseudo 또는 en-XA(표준 pseudo 태그)다. pseudo는 CLDR 표에 없으므로 확장형·
 // 사슬·폴더 고르기 전에 이것으로 가른다. 예: Parse("en_xa") → 참, Parse("en-US") → 거짓.
 ROCKS_LOCALIZATION_API bool IsPseudoCulture(const CultureTag& tag) noexcept;
+
+// 오른쪽에서 왼쪽으로 쓰는 언어면 참이다(UE FCulture::IsRightToLeft): 태그의 문자 체계(없으면 CLDR
+// likely subtags의 문자 체계)가 오른쪽부터 쓰는 것이다. 빈 태그·pseudo 언어·표에 없고 문자 체계도
+// 적지 않은 언어는 거짓이다. 화면을 좌우로 뒤집을지 정할 때 쓴다(UI는 Application이 알아서 알린다 —
+// Docs/Design/Localization 9.4a절). 예: ar·he·fa·ur → 참, az → 거짓, az-Arab·az-IR → 참.
+ROCKS_LOCALIZATION_API bool IsRightToLeftCulture(const CultureTag& tag) noexcept;
 
 // 확장형이다: CLDR likely subtags로 language-Script-Region을 다 채운다(CLDR 49판 UTS #35 Add
 // Likely Subtags — Zzzz·ZZ는 없는 것으로 보고, und가 아닌 언어에 문자 체계·지역이 다 있으면 그대로,

@@ -34,8 +34,9 @@
 - `GamepadButton`
 - `GamepadAxis`(스틱 축·트리거·2D 스틱 `LeftStick`·`RightStick`)
 - `Touch`(손가락 번호 — UE `EKeys::Touch1`…)
+- `Gesture`(`input::TouchGesture` — UE `EKeys::Gesture_Pinch`·`Gesture_Rotate`·`Gesture_Flick`)
 
-`ReadKey(const input::InputState&, uint32 gamepad, InputKey) → KeySample { InputValue raw; bool down; bool pressed; bool released; }`.
+`ReadKey(const input::InputState&, uint32 gamepad, InputKey) → KeySample { InputValue raw; bool down; bool pressed; bool released; }`. 제스처는 `InputState`에 없으므로 `ReadGestureKey(const TouchGestureRecognizer&, TouchGesture)`로 읽는다(`ReadKey`는 제스처 키에 빈 표본을 준다).
 
 | 종류 | 원시값 |
 |---|---|
@@ -43,6 +44,7 @@
 | 패드 축 | **dead zone 전 원시 정규화 값**(`InputState::GamepadAxisRawValue` — IA1에서 더한다) |
 | 마우스 축 | 이번 Tick의 delta |
 | 터치 | 화면 좌표(x, y), 놓으면 0이다. Boolean 액션은 down만 본다(UE `EnhancedPlayerInput.cpp:551-566`) |
+| 제스처 | 진행 중이거나 이번에 시작했으면 제스처 값, 아니면 0이다([터치 입력](../TouchInput.ko.md) 5.2절) |
 
 - 패드 축은 UE처럼 원시 값이다. UE는 게임패드에 암묵 dead zone을 걸지 않는다. 플랫폼 dead zone은 이벤트를 보낼지만 정한다(`XInputInterface.cpp:110-115·316-327`, `EnhancedInputSubsystemInterface.cpp:630-635`). dead zone은 DeadZone 모디파이어로 건다.
 - InputState의 dead zone 적용 값(`GamepadAxisValue`)을 쓰면 이중 적용이 된다(IAD8).

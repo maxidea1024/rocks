@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <EditorFramework/Style/BasicShapes.h>
 #include <EditorFramework/Style/ClassIcons.h>
+#include <Localization/TextSort.h>
 #include <Meta/EditorMetadata.h>
 #include <Object/EditorDisplayText.h>
 #include <Object/TypeRegistry.h>
@@ -58,16 +59,14 @@ bool IsPlaceableActorType(const TypeLease& lease, bool allowHidden) noexcept {
     return allowHidden || !HasFlag(schema.editor->flags, TypeEditFlags::HiddenInPicker);
 }
 
-// 항목 순서다(표시 이름 원문 byte 순, 같으면 TypeId 순 — 결정적, 언어마다 순서가 바뀌지 않는다).
-bool PlacementItemBefore(const PlacementItem& left, const PlacementItem& right) noexcept {
-    const int order = StringView::CompareBytes(left.displayName.SourcePattern(),
-                                               right.displayName.SourcePattern());
-    if (order != 0) {
-        return order < 0;
+// 항목 순서다: 보이는 이름(화면 언어 순 — UE도 CompareTo다) → TypeId.
+Result<void> AppendPlacementItemKey(const PlacementItem& item, ShownTextKey& key) noexcept {
+    auto added = key.Append(item.displayName);
+    if (added) {
+        added = key.AppendNumber(item.type.high);
     }
 
-    return left.type.high != right.type.high ? left.type.high < right.type.high
-                                             : left.type.low < right.type.low;
+    return added ? key.AppendNumber(item.type.low) : Move(added);
 }
 
 } // namespace
@@ -279,8 +278,7 @@ Result<void> PlacementCatalog::AppendDerived(TypeId base, Array<PlacementItem>& 
         }
     }
 
-    out.Sort(&PlacementItemBefore);
-    return Result<void>::Success();
+    return SortByShownText(out.View(), CurrentTextContext(), &AppendPlacementItemKey);
 }
 
 Result<void> PlacementCatalog::Append(const TypeLease& lease, Array<PlacementItem>& out) noexcept {

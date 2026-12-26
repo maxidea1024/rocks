@@ -692,10 +692,10 @@ internal static class CompilerDriver
 
     // NativeMemberProbe도 탐침 실행의 첫 error 줄을 이 두 형식으로 찾는다.
     internal static readonly Regex ClangLocation = new(@"^(?<file>.+?):(?<line>\d+):(?<column>\d+): (?<severity>fatal error|error|warning|note):",
-        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     internal static readonly Regex ClangClLocation = new(@"^(?<file>.+?)\((?<line>\d+),(?<column>\d+)\): (?<severity>fatal error|error|warning|note):",
-        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     // import descriptor를 읽어 정규 이름 → 타입 모델과, public 타입이 있는 모듈 목록을 만든다. 같은 이름이
     // 두 descriptor에 있으면 RMC2004, 클래스·struct의 타입 도구 이름이 두 import 모듈 사이에서 대소문자 무시로 겹치면
@@ -787,7 +787,7 @@ internal static class CompilerDriver
         ProcessResult result = await run(aliases.ToString());
         if (result.ExitCode != 0)
         {
-            Match named = Regex.Match(result.StdErr, @"rocksWithin_(\d+)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+            Match named = Regex.Match(result.StdErr, @"rocksWithin_(\d+)", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
             ClassModel failed = classes[named.Success && int.TryParse(named.Groups[1].Value, out int at) && at < classes.Length ? at : 0];
             throw new MetadataException($"{failed.Name}: Within = \"{failed.WithinSpelling}\" does not name a type visible from the reflected headers:\n" + result.StdErr,
                 "RMC2208", "Spell the Within class fully qualified from the global scope and include its header before this class.").At(failed.Site);
@@ -838,7 +838,7 @@ internal static class CompilerDriver
         ProcessResult result = await run(aliases.ToString());
         if (result.ExitCode != 0)
         {
-            Match named = Regex.Match(result.StdErr, @"rocksSubobjectClass_(\d+)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+            Match named = Regex.Match(result.StdErr, @"rocksSubobjectClass_(\d+)", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
             (ClassModel model, SubobjectClassSpec entry) = entries[named.Success && int.TryParse(named.Groups[1].Value, out int at) && at < entries.Length ? at : 0];
             throw new MetadataException($"{model.Name}: SubobjectClass {entry.Field} = \"{entry.Spelling}\" does not name a type visible from the reflected headers:\n" +
                 result.StdErr, "RMC3002", "Spell the replacement class fully qualified from the global scope and include its header before this class.").At(model.Site);
@@ -920,8 +920,8 @@ internal static class CompilerDriver
         if (result.ExitCode != 0 || result.StdErr.Contains("warning:", StringComparison.OrdinalIgnoreCase))
         {
             // 진단의 <stdin> 줄로 실패한 미러를 찾는다(없으면 진단에 나온 첫 별칭, 그것도 없으면 첫 미러).
-            Match line = Regex.Match(result.StdErr, @"<stdin>[:(](\d+)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
-            Match named = Regex.Match(result.StdErr, @"rocksBinds_(\d+)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+            Match line = Regex.Match(result.StdErr, @"<stdin>[:(](\d+)", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
+            Match named = Regex.Match(result.StdErr, @"rocksBinds_(\d+)", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
             int failed = line.Success && int.TryParse(line.Groups[1].Value, out int number) && number > aliasBaseLines ? (number - aliasBaseLines - 1) / 2
                 : named.Success && int.TryParse(named.Groups[1].Value, out int alias) ? alias : 0;
             ClassModel mirror = mirrors[failed >= 0 && failed < mirrors.Length ? failed : 0];
@@ -1010,7 +1010,7 @@ internal static class CompilerDriver
     }
 
     private static readonly Regex IncludeDirective = new(@"^[ \t]*#[ \t]*include[ \t]*[<""](?<spelling>[^<>""\r\n]+)[>""]",
-        RegexOptions.CultureInvariant | RegexOptions.Multiline, TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.Multiline, RegexLimits.MatchTimeout);
 
     // 헤더가 이 모듈의 생성 헤더 철자(ownGenerated)를 직접 include하면 참이다. 읽을 수 없는 헤더도 참이다(탐침에 넣지 않는다).
     private static bool IncludesOwnGeneratedHeader(string path, HashSet<string> ownGenerated)
@@ -1396,7 +1396,7 @@ internal static class CompilerDriver
         // 표시하고, 짧은 이름만 나온 경우에는 원인이라고 단정하지 않고 후보로 구분한다.
         bool Token(string value) => Regex.IsMatch(diagnostic,
             @"(?<![\p{L}\p{Nd}_:])(?:::)?" + Regex.Escape(value) + @"(?![\p{L}\p{Nd}_])",
-            RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+            RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
         StringBuilder notes = new();
         foreach (ClassModel type in schema.Ordered)
         {

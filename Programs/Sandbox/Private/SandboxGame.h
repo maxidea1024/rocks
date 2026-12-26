@@ -6,6 +6,7 @@
 #include <Core/Containers/Array.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
 #include <World/World.h>
 
 namespace sandbox {
@@ -22,12 +23,12 @@ struct SandboxGame {
     // 게임 World Subsystem 수(PhysicsWorldSubsystem·AudioWorldSubsystem·ComponentAssetLoader·
     // BodyMaterialResolverSubsystem — 물리 재질 override 해석·RenderSceneSubsystem·
     // NavigationWorldSubsystem·LineBatchSubsystem·DebugTextSubsystem·
-    // SubtitleWorldSubsystem·SubtitleDisplaySubsystem·WorldWidgetSubsystem)다. SandboxSource는 지형
-    // 색인 (TerrainWorldSubsystem)을 더한다.
+    // SubtitleWorldSubsystem·SubtitleDisplaySubsystem·WorldWidgetSubsystem·
+    // PlayerListenerSubsystem)다. SandboxSource는 지형 색인(TerrainWorldSubsystem)을 더한다.
 #if SANDBOX_EDITOR_SOURCE
-    static constexpr rocks::usize WorldSubsystemCount = 12;
+    static constexpr rocks::usize WorldSubsystemCount = 13;
 #else
-    static constexpr rocks::usize WorldSubsystemCount = 11;
+    static constexpr rocks::usize WorldSubsystemCount = 12;
 #endif
 
     explicit SandboxGame(rocks::AssetId mesh = {}, const rocks::Transform& placement = {},
@@ -55,6 +56,9 @@ struct SandboxGame {
     bool showcaseRecolor = false;
     // 기본 맵의 정육면체에 디버그 글자를 띄운다(`--debug-text` — EngineRuntime 45.10절).
     bool debugText = false;
+    // null이 아니면 기본 맵에 월드 패널 견본을 놓고 그 컴포넌트를 여기에 적는다(`--world-panel` —
+    // SandboxWorldPanel.h). 호스트가 소유하고 게임보다 오래 산다.
+    rocks::ObjectHandle* worldPanel = nullptr;
     // 쇼케이스가 스폰한 머티리얼 목록을 받을 곳이다(선택 — MaterialSystem 11.6절 MDS-4 공급 판정).
     // 호스트가 소유하고 게임보다 오래 산다.
     rocks::Array<rocks::AssetId>* showcaseMaterials = nullptr;

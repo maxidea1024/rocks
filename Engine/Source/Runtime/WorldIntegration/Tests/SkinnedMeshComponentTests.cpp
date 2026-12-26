@@ -167,7 +167,7 @@ TEST(SkinnedMesh_ReflectionAndSaveRoundTrip) {
     // Component의 편집 전용 이름(componentLabel — Docs/Design/RocksStrata 47장 CT3)이다.
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     constexpr usize SkinnedFields =
-        81 + PrimitiveBakeFields + ComponentEditorFields + 32 + SkinnedEditorFields;
+        85 + PrimitiveBakeFields + ComponentEditorFields + 32 + SkinnedEditorFields;
     constexpr usize SkeletalFields = SkinnedFields + 47;
     const Expected expected[] = {
         {rocks::ObjectTypeIdOf<rocks::SkinnedMeshComponent>(),
@@ -353,6 +353,34 @@ TEST(SkinnedMesh_SharedLoadCopy) {
     CHECK(shared.morphCurves[0] == assets.Intern("Smile"));
     CHECK(!shared.HasRenderData() && shared.inverseBindMatrices.IsEmpty());
     CHECK(shared.generation != 0 && second->generation > shared.generation);
+}
+
+// 38.5절: 메시의 커브 정보도 morph 표시를 더하고, 두 에셋이 같은 이름을 써도 하나다.
+TEST(SkinnedMesh_MeshCurvesJoinMorphCurves) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    {
+        auto borrowed = assets.Write();
+        rocks::SkeletalMesh* mesh = borrowed ? Get(borrowed.Value()) : nullptr;
+        REQUIRE(mesh != nullptr);
+        const auto add = [&](rocks::StringView name, bool morph) noexcept {
+            rocks::SkeletonCurveInfo curve(fixture.allocator);
+            curve.name = assets.Intern(name);
+            curve.isMorphTarget = morph;
+            curve.isMaterial = !morph;
+            return mesh->curves.TryPushBack(rocks::Move(curve)).IsOk();
+        };
+        REQUIRE(add("smile", true) && add("Frown", true) && add("Glow", false));
+    }
+
+    auto read = assets.Read(fixture.allocator);
+    REQUIRE(read);
+    const rocks::SkinnedMeshShared& shared = *read;
+    REQUIRE(shared.morphCurves.Size() == 2);
+    CHECK(shared.morphCurves[0] == assets.Intern("Smile"));
+    CHECK(shared.morphCurves[1] == assets.Intern("Frown"));
 }
 
 // 38.5절: 쿠킹 LOD가 있는데 bulk를 읽을 패키지가 없으면 렌더 몫만 비우고(Warning) pose 몫은

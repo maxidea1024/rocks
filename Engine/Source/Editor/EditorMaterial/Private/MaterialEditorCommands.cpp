@@ -55,8 +55,8 @@ ui::CommandAction MaterialTabToggle(const WeakPtr<ui::DockManager>& docks,
                     return;
                 }
 
-                const bool open = area->IsOpen(tab);
-                const Result<void> toggled = open ? area->CloseTab(tab) : area->OpenTab(tab);
+                const bool open = area->IsOpenInGroup(tab);
+                const Result<void> toggled = open ? area->CloseInGroup(tab) : area->InvokeTab(tab);
                 if (!toggled) {
                     Log::Error(LogEditorMaterial, "The tab {Tab} could not be {Action} ({Error})",
                                tab, open ? "closed" : "opened", ErrorCodeName(toggled.Error()));
@@ -66,7 +66,7 @@ ui::CommandAction MaterialTabToggle(const WeakPtr<ui::DockManager>& docks,
                 [docks]() noexcept { return static_cast<bool>(docks.Lock()); }),
             .isChecked = Delegate<bool()>::CreateLambda([docks, tab]() noexcept {
                 const SharedPtr<ui::DockManager> area = docks.Lock();
-                return area && area->IsOpen(tab);
+                return area && area->IsOpenInGroup(tab);
             })};
 }
 
@@ -409,7 +409,7 @@ OpenMaterialFindResults(const WeakPtr<ui::DockManager>& docks,
         return {};
     }
 
-    if (auto opened = area->OpenTab(MaterialEditorFindResultsTab); !opened) {
+    if (auto opened = area->InvokeTab(MaterialEditorFindResultsTab); !opened) {
         Log::Error(LogEditorMaterial, "The Find Results tab could not be opened ({Error})",
                    ErrorCodeName(opened.Error()));
         return {};

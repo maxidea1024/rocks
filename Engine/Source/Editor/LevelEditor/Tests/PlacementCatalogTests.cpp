@@ -15,6 +15,7 @@
 #include <Gameplay/Pawn.generated.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Localization/CultureTag.h>
+#include <Localization/TextCollator.h>
 #include <Localization/TextContext.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
 #include <Navigation/NavModifierVolume.generated.h>
@@ -292,7 +293,7 @@ TEST(PlacementCatalog_VolumesAndAllFilterTypes) {
     CHECK(FindPlacementItem(items, ObjectTypeIdOf<Volume>()) == nullptr);
     CHECK(FindPlacementItem(items, ObjectTypeIdOf<PointLight>()) == nullptr);
 
-    // All은 고를 수 있는 Actor 파생 전부다(표시 이름 byte 순).
+    // All은 고를 수 있는 Actor 파생 전부다(표시 이름 순).
     REQUIRE(catalog.Collect(PlacementCategory::All, {}, items));
     CHECK(FindPlacementItem(items, ObjectTypeIdOf<Actor>()) != nullptr);
     CHECK(FindPlacementItem(items, ObjectTypeIdOf<PlacementFixturePlainActor>()) != nullptr);
@@ -316,8 +317,9 @@ TEST(PlacementCatalog_VolumesAndAllFilterTypes) {
     bool ordered = true;
     for (usize index = 1; index < items.Size(); ++index) {
         ordered =
-            ordered && StringView::CompareBytes(items[index - 1].displayName.SourcePattern(),
-                                                items[index].displayName.SourcePattern()) <= 0;
+            ordered && TextCollator::Root().Compare(items[index - 1].displayName.SourcePattern(),
+                                                    items[index].displayName.SourcePattern(),
+                                                    TextCompareLevel::Identical) <= 0;
     }
 
     CHECK(ordered);

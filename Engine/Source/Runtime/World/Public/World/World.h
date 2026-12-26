@@ -22,6 +22,7 @@
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.h>
 #include <World/Component.h>
+#include <World/ComponentCreateOptions.h>
 #include <Core/Optional.h>
 #include <World/EntityLinkTable.h>
 #include <World/EntityRef.h>
@@ -2848,6 +2849,17 @@ public:
 
     Result<ObjectHandle> AddComponent(ObjectHandle actor, TypeId type) noexcept;
 
+    // 이름과 공개 전 채우기를 정해 추가한다(Docs/Design/Prefab 16.43.9절 MR7). 나머지는 위와 같다.
+    // 이름은 공개 뒤 바꿀 수 없으므로 도구가 정한 이름은 여기서 준다. 오류: 위의 오류, 쓰이는 이름
+    // AlreadyExists, 이름으로 쓸 수 없는 글 InvalidArgument, options.prepare의 오류.
+    //
+    // 사용 예:
+    //   ComponentCreateOptions options;
+    //   options.name = "Generated_0";
+    //   auto light = world.AddComponent(actor, ObjectTypeIdOf<PointLightComponent>(), options);
+    Result<ObjectHandle> AddComponent(ObjectHandle actor, TypeId type,
+                                      const ComponentCreateOptions& options) noexcept;
+
     // actor에 T를 추가하되 진행(등록·OnAwake·OnEnable)을 FinishAddingComponent로 미룬다
     // (Docs/Design/EngineRuntime 17.10절 — UE NewObject → 값 설정 → RegisterComponent). 생성·이름·
     // 출처·타입 규칙·장부 넣기와 오류는 AddComponent와 같고, 돌려준 Component는
@@ -3509,10 +3521,10 @@ private:
     static constexpr usize AppendComponentPosition = NumericLimits<usize>::Max();
     // AddComponent 본체다: position은 소유 목록 안 자리(끝을 넘으면 끝), advance가 거짓이면 hook
     // 단계를 미룬다(AddComponentForRegeneration — Constructed로 남는다). regeneration이 있으면 그
-    // 기록의 이름·출처로 만든다(c6a-D5).
-    Result<ObjectHandle>
-    AddComponentAt(ObjectHandle actor, TypeId type, usize position, bool advance,
-                   const ComponentRegenerationRecord* regeneration = nullptr) noexcept;
+    // 기록의 이름·출처로 만들고(c6a-D5) options는 보지 않는다.
+    Result<ObjectHandle> AddComponentAt(ObjectHandle actor, TypeId type, usize position,
+                                        bool advance, const ComponentCreateOptions& options,
+                                        const ComponentRegenerationRecord* regeneration) noexcept;
     // 재생성 연산의 허용 자리다(Tick·hook 밖, 또는 스크립트 프레임 끝 단계).
     bool RegenerationPlaceAllowed() const noexcept;
     // 재생성 되쓰기의 앵커 두기다(부착 뒤 — 실패는 Warning, 32.75절 c6a-D3).

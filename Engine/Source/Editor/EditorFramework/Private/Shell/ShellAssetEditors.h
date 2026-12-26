@@ -36,6 +36,7 @@ namespace rocks::ui {
 class BindingManager;
 class CommandList;
 class CommandSet;
+class DockWindowController;
 class DrawerBar;
 class Element;
 class MenuBuilder;
@@ -180,6 +181,9 @@ public:
         const ui::CommandSet* mainFrame = nullptr;
         // 상태 표시줄 콘솔이다(null이면 창에 콘솔 입력이 없다 — RocksStrata 44.4.3 2).
         ShellConsole* console = nullptr;
+        // 편집기 탭을 창 밖에 띄우는 독 창 제어다(null이면 탭이 창 안에만 있다 —
+        // MeshEditor 12.3절).
+        ui::DockWindowController* docks = nullptr;
     };
 
     // 창 집합·owner 주 창·대화상자 기준(주 창 내용)·창 틀 재료를 달고 대체 여는 쪽을 건다. 상태
@@ -270,7 +274,7 @@ private:
     struct Entry final : AssetEditorWindow {
         Entry(Allocator& allocator, ShellAssetEditors& editors) noexcept
             : owner(editors), editorName(allocator), mainMenu(allocator), toolBar(allocator),
-              title(allocator) {
+              tabs(allocator), title(allocator) {
         }
 
         Entry(const Entry&) = delete;
@@ -311,6 +315,8 @@ private:
         AssetEditorContent content{};
         SharedPtr<ui::CommandList> generic;
         SharedPtr<ui::CommandList> assetEditor;
+        // Window 메뉴의 탭 순서다(처음 본 순서 — 띄운 탭은 등록이 다른 영역으로 옮겨 간다).
+        Array<String> tabs;
         AssetEditorMenuContext menuContext{};
         // 창 메뉴 막대다(창이 빠지는 알림에서 창보다 먼저 부순다 — UiToolkit 33.21절 4).
         UniquePtr<ShellMenuBar> menuBar;
@@ -384,8 +390,10 @@ private:
     void DropOrphanEditorMenus() noexcept;
     // Window 메뉴 탭 묶음을 채운다(창 docks의 listed 탭 — ME1b3 세부 8, ShellAssetEditorMenus.cpp).
     Result<void> FillTabs(ui::MenuBuilder& menu, const MenuFillContext& context) noexcept;
-    // asset 창 독 영역의 tab을 연다(Window 탭 항목 — 창이 닫히는 중이거나 내용을 놓았으면 아무것도
-    // 하지 않는다, 실패는 Warning).
+    // 창 독 영역에 등록된 탭 가운데 처음 본 것을 entry.tabs 끝에 더한다.
+    Result<void> RememberTabs(Entry& entry) noexcept;
+    // asset 편집기의 tab을 보인다(띄운 창에 있으면 그 창을 앞으로 — Window 탭 항목 — 창이 닫히는
+    // 중이거나 내용을 놓았으면 아무것도 하지 않는다, 실패는 Warning).
     void OpenEditorTab(AssetId asset, StringView tab) noexcept;
     // entry 편집기의 배치 파일이다(배치 파일이 꺼졌거나 docks가 없으면 null — 처음이면 만든다).
     LayoutFile* LayoutOf(Entry& entry) noexcept;
@@ -422,6 +430,15 @@ private:
     // 진행 소비자에서 창 진행 영역을 떼고 확장 서랍 자리를 뗀다(창 빠짐·Detach·되돌림 — entry를
     // 부수기 전).
     void DetachWindowServices(Entry& entry) noexcept;
+    // entry 창(과 창 집합에 더한 떠 있는 창)에 창 명령 목록을 단다.
+    Result<void> AddWindowCommands(const Entry& entry, ui::UiWindow& window) noexcept;
+    // 창의 독 영역을 독 창 제어에 붙인다(제어나 독 영역이 없으면 아무 일도 없다).
+    Result<void> AttachDocks(Entry& entry) noexcept;
+    // entry 창에서 떠난 창들이다(없으면 0개 — index가 범위 밖이면 null).
+    ui::UiWindow* FloatingWindow(const Entry& entry, usize index) const noexcept;
+    // 떠 있는 창의 명령을 떼고 탭을 entry 창에 돌려놓는다(빈 창은 다음 Step에 빠진다).
+    void CloseFloatingWindows(Entry& entry) noexcept;
+    static void RemoveCommands(const Entry& entry, ui::UiWindow& window) noexcept;
     // 창에 단 명령 목록을 뗀다(Detach — 창 명령이 이 객체를 부르지 않게).
     void RemoveWindowCommands(Entry& entry) noexcept;
     Entry* FindEntry(AssetId id) const noexcept;

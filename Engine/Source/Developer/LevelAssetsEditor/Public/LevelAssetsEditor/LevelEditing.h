@@ -129,6 +129,34 @@ ROCKS_LEVELASSETSEDITOR_API Result<LevelOpenResult>
 OpenLevel(Allocator& allocator, EditorPackageSet& set, World& world, AssetId asset,
           AssetDiagnostic* failure = nullptr, bool main = true) noexcept;
 
+// OpenLevelInstance 입력이다.
+struct LevelInstanceOpen {
+    // 레벨 Transform이다(LevelAdoptOptions::levelTransform — 그 Actor들이 이만큼 옮겨진다).
+    Transform transform{};
+    // 레벨 인스턴스 Guid다. 같은 레벨을 여러 번 열어도 Entity ID가 겹치지 않게 한다. 레벨
+    // 인스턴스 Actor의 안쪽이면 LevelInstanceSubsystem::DeriveLevelInstanceGuid(그 Actor의 Entity
+    // ID)를 준다.
+    Guid instance;
+};
+
+// asset 레벨을 편집하지 않고 읽기만 하려고 world에 편입한다(Docs/Design/Prefab/35-Pf9cMeshBatch
+// .ko.md 16.43.2절 MB5 — 레벨 안의 레벨 인스턴스를 도구가 펼칠 때). OpenLevel과 다른 점: 주
+// Level이 되지 않고, WorldSettings를 수리하지 않으며, 패키지를 읽기 전용이나 dirty로 바꾸지 않는다.
+// 내용이 온전하지 않으면 Warning을 남기고 결과의 readOnly·failedPlacements·orphanedReferences로
+// 알린다(부르는 쪽이 계속할지 정한다).
+//
+// 사용 예(같은 집 레벨을 두 자리에):
+//   auto first = OpenLevelInstance(allocator, set, world, house, {left, leftGuid}, &failure);
+//   auto second = OpenLevelInstance(allocator, set, world, house, {right, rightGuid}, &failure);
+//
+// 오류(진단은 failure): 빈 instance InvalidArgument(Error 로그), 받을 수 없는 transform
+// InvalidArgument(IsAcceptableLevelTransform), WorldSettings가 둘 이상인 레벨
+// InvalidArgument(OpenLevel은 고쳐서 열지만 여기서는 고치지 않는다), 그 밖은 OpenLevel과 같다(수리
+// 오류 빼고).
+ROCKS_LEVELASSETSEDITOR_API Result<LevelOpenResult>
+OpenLevelInstance(Allocator& allocator, EditorPackageSet& set, World& world, AssetId asset,
+                  const LevelInstanceOpen& instance, AssetDiagnostic* failure) noexcept;
+
 // Tryout 복제 전에 편집 World의 Level마다 배치 기록을 펼친 인스턴스에서 다시 만든다(Docs/Design/
 // Prefab/11-Pf5Placement.ko.md 14.9절 PF5g2 — 저장 길의 World::SyncLevelPlacements와 같다). 미룬
 // 일이 남았으면 먼저 Settle하고, 그 뒤 ForEachLevel 순으로 Level마다 sync한다(배치 hook 없는 World·

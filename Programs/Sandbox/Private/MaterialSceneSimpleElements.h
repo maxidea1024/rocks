@@ -35,6 +35,9 @@ rocks::Span<const rocks::render::RenderSimplePoint> SimpleSceneWorldPoints() noe
 rocks::Span<const rocks::render::RenderSimpleLine> SimpleSceneForegroundLines() noexcept;
 // World 삼각형 하나(39.5d절 RS13d1 — 꼭짓점 하나는 상자 앞, 둘은 상자 안이라 일부가 가려진다)다.
 rocks::Span<const rocks::render::RenderSimpleTriangle> SimpleSceneWorldTriangles() noexcept;
+// Foreground 삼각형 둘(39.5f절 — 상자 위 빈 자리에 앞뒤로 겹치고 뒤엣것을 나중에 넣는다)이다. 그룹
+// 가림을 켠 집합이면 앞 색이, 끈 집합이면 나중 색이 남는다.
+rocks::Span<const rocks::render::RenderSimpleTriangle> SimpleSceneGroupTriangles() noexcept;
 
 // run 종류다(39.5b절 RS13b): 집합의 수집(Normal·Debug·Editor)과 view가 에디터 view인가다.
 // EditorOnGameView는 Editor 수집을 에디터가 아닌 view로 그린다(PC9a가 없어야 한다).
@@ -60,6 +63,8 @@ struct SimpleSceneReadback {
     rocks::Array<rocks::uint8> deferredDisplay;
     rocks::uint32 editorPasses = 0;
     rocks::uint32 debugPasses = 0;
+    // 단순 요소 그룹 깊이 pass 수다(39.5f절).
+    rocks::uint32 groupDepthPasses = 0;
     rocks::render::RenderView forwardView;
     rocks::render::RenderView deferredView;
 };

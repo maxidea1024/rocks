@@ -1,6 +1,7 @@
 #include "ClothDeformerSettings.h"
 
 #include "../EditorMeshLog.h"
+#include "ClothFieldRow.h"
 #include "ClothingState.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -38,53 +39,7 @@ constexpr TextLiteral SmoothTransitionToolTipText =
         "Whether to enable smooth transitions between kinematic and dynamic simulation triangles "
         "deforming the render section.");
 
-// 이름 칸과 값 칸의 비율과 여백이다(UE SSplitter 0.3·0.7, 왼쪽 여백 16·12).
-constexpr float DeformerNameShare = 0.3f;
-constexpr float DeformerValueShare = 0.7f;
-constexpr float DeformerNameInset = 16.0f;
-constexpr float DeformerValueInset = 12.0f;
-constexpr float DeformerRowGap = 2.0f;
 constexpr double SearchRadiusSliderMax = 1000.0;
-
-// 한 줄이다: [이름] [값]. 이름과 값에 같은 도움말을 단다.
-Result<void> AddDeformerRow(ui::StackPanel& rows, Allocator& allocator,
-                            const SharedPtr<ui::TextShaper>& shaper, const Text& name,
-                            const Text& toolTip, const SharedPtr<ui::Element>& value) noexcept {
-    auto line =
-        SharedPtr<ui::StackPanel>::TryMake(allocator, allocator, ui::StackDirection::Horizontal);
-    auto label = ui::MakePlainLabel(allocator, shaper, name, ui::NormalFontSize);
-    if (!line || !label) {
-        return Result<void>::Failure(!line ? line.Error() : label.Error());
-    }
-
-    label.Value()->SetClipping(ui::ElementClipping::OnDemand);
-    auto made = ui::SetTextToolTip(*label.Value(), allocator, shaper, toolTip);
-    if (made) {
-        made = ui::SetTextToolTip(*value, allocator, shaper, toolTip);
-    }
-
-    if (made) {
-        made = line.Value()->TryAddSlot(label.Value(), {.rule = ui::StackSizeRule::Fill,
-                                                        .weight = DeformerNameShare,
-                                                        .before = DeformerNameInset,
-                                                        .alignment = ui::StackAlignment::Center});
-    }
-
-    if (made) {
-        made = line.Value()->TryAddSlot(value, {.rule = ui::StackSizeRule::Fill,
-                                                .weight = DeformerValueShare,
-                                                .before = DeformerValueInset,
-                                                .after = DeformerNameInset,
-                                                .alignment = ui::StackAlignment::Center,
-                                                .mainAlignment = ui::StackAlignment::Start});
-    }
-
-    if (!made) {
-        return made;
-    }
-
-    return rows.TryAddSlot(line.Value(), {.before = DeformerRowGap, .after = DeformerRowGap});
-}
 
 } // namespace
 
@@ -137,21 +92,21 @@ Result<void> ClothDeformerSettings::Initialize(const SharedPtr<ui::TextShaper>& 
     }
 
     if (made) {
-        made = AddDeformerRow(*this, allocator_, shaper, Text(MultipleInfluencesText),
-                              Text(MultipleInfluencesToolTipText),
-                              SharedPtr<ui::Element>(multiple.Value()));
+        made = AddClothFieldRow(*this, allocator_, shaper, Text(MultipleInfluencesText),
+                                Text(MultipleInfluencesToolTipText),
+                                SharedPtr<ui::Element>(multiple.Value()));
     }
 
     if (made) {
         made =
-            AddDeformerRow(*this, allocator_, shaper, Text(SearchRadiusText),
-                           Text(SearchRadiusToolTipText), SharedPtr<ui::Element>(radius.Value()));
+            AddClothFieldRow(*this, allocator_, shaper, Text(SearchRadiusText),
+                             Text(SearchRadiusToolTipText), SharedPtr<ui::Element>(radius.Value()));
     }
 
     if (made) {
-        made = AddDeformerRow(*this, allocator_, shaper, Text(SmoothTransitionText),
-                              Text(SmoothTransitionToolTipText),
-                              SharedPtr<ui::Element>(smooth.Value()));
+        made = AddClothFieldRow(*this, allocator_, shaper, Text(SmoothTransitionText),
+                                Text(SmoothTransitionToolTipText),
+                                SharedPtr<ui::Element>(smooth.Value()));
     }
 
     if (!made) {

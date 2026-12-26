@@ -117,9 +117,6 @@
     "MaterialEditor.CreateFailed": {
       "source": "Failed to create asset"
     },
-    "MaterialEditor.Details.EditRejected": {
-      "source": "The node could not be changed"
-    },
     "MaterialEditor.FlatPreview.Background": {
       "source": "Background"
     },

@@ -9,6 +9,7 @@ namespace rocks::ui {
 
 class CommandList;
 class TextShaper;
+class UiRenderer;
 
 } // namespace rocks::ui
 
@@ -122,6 +123,9 @@ struct PanelContext {
     TryoutViewports* tryoutViewports = nullptr;
     // 에셋 썸네일 서비스다(52장 — 셸 밖이면 null이고, 그때 타일은 종류 그림을 보인다).
     AssetThumbnailService* thumbnails = nullptr;
+    // 셸 UI 렌더러다(패널이 자기 그림의 텍스처를 만든다 — 만든 텍스처는 패널이 사라지기 전에
+    // 놓는다, 셸 수명). 패널보다 오래 산다. 없을 수 있다(셸 밖 시험 패널).
+    ui::UiRenderer* renderer = nullptr;
     // 이 내용이 든 자리와 그 자리의 패널 id다(Docs/Design/RocksStrata 20.10절 STD162 — 독 탭이면
     // 패널 등록부, 서랍이면 셸 서랍). 셸 수명 동안 산다(id 문자열도). 없을 수 있다(셸 밖 시험
     // 패널).

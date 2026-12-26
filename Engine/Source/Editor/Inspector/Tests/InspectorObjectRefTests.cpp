@@ -5,6 +5,7 @@
 #include <Base/Compiler.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <Inspector/InspectorValueEditors.h>
+#include <Localization/TextCollator.h>
 #include <ToolElements/Controls/SearchableComboBox.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/ComboBox.h>
@@ -117,8 +118,9 @@ StringView NameOf(const Array<InspectorObjectChoice>& choices, ObjectHandle obje
 
 bool Sorted(const Array<InspectorObjectChoice>& choices) noexcept {
     for (usize index = 1; index < choices.Size(); ++index) {
-        if (StringView::CompareBytes(choices[index - 1].displayName.View(),
-                                     choices[index].displayName.View()) > 0) {
+        if (TextCollator::Root().Compare(choices[index - 1].displayName.View(),
+                                         choices[index].displayName.View(),
+                                         TextCompareLevel::Identical) > 0) {
             return false;
         }
     }

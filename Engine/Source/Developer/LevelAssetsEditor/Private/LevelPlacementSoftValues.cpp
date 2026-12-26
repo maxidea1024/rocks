@@ -41,11 +41,11 @@ RegisterLevelPlacementSoftValues(AssetTypeHookTable& table, TypeId elementType,
     return table.Register(elementType, hooks);
 }
 
-Result<void> CollectLevelPlacementSoftValues(Allocator& allocator, const AssetTypeHookTable* table,
+Result<void> CollectLevelPlacementSoftValues(Allocator& allocator, TypeRegistry& types,
+                                             const AssetTypeHookTable* table,
                                              Span<const InstancedStruct<>> placements,
-                                             Array<SoftObjectRef<>>& out) noexcept {
+                                             Array<WorldBodySoftUse>& uses) noexcept {
     Array<MissingSoftHook> missing(allocator);
-    Array<SoftObjectRef<>> local(allocator);
     for (const InstancedStruct<>& element : placements) {
         if (element.IsEmpty()) {
             continue;
@@ -64,25 +64,11 @@ Result<void> CollectLevelPlacementSoftValues(Allocator& allocator, const AssetTy
             continue;
         }
 
-        local.Clear();
-        if (auto collected = hook->collect(allocator, element, local); !collected) {
+        if (auto collected = hook->collect(allocator, types, element, uses); !collected) {
             Log::Error(LogLevelPlacementSoft,
                        "Level placement soft value hook for type {Type} failed: {Error}", type,
                        ErrorCodeName(collected.Error()));
             return collected;
-        }
-
-        if (auto reserved = out.TryReserve(out.Size() + local.Size()); !reserved) {
-            return reserved;
-        }
-
-        for (SoftObjectRef<>& value : local) {
-            SoftObjectRef<> copy(out.GetAllocator());
-            if (auto assigned = copy.TryAssign(value); !assigned) {
-                return assigned;
-            }
-
-            (void)out.TryPushBack(Move(copy));
         }
     }
 

@@ -9,13 +9,13 @@
 // Localized(Guid textId + U64 sourceRevision + String fallback 원문), 3 = CodeLiteral(String 키 +
 // String 저장 당시 원문 — 코드 문구 참조, Docs/Design/Localization 4.9절. textId·revision은 키에서
 // 파생하므로 저장하지 않는다. 키는 비어 있지 않고 TextWireMaxKeyBytes 이하다), 4 =
-// Composed(U64 길이 + 이력 byte — Format·숫자 조합 문구, Localization TextHistory.h의 형식이고 이
-// 계층은 안을 보지 않는다. 비어 있지 않다). 그 밖의 형태 byte는 CorruptData다(읽기 — AssetSystem
-// 19장). Localized의 textId·sourceRevision은 0이 아니다(Localization Text::Localized와 같은 규칙 —
-// 읽은 0은 CorruptData, 쓰기 인자 0은 InvalidArgument). 필드 값 자리에서는 payload 전체가 값
-// 하나이고, ValueArray 원소·Map 값 자리에서는 같은 byte를 길이 prefix 없이 이어 붙인다. 원문 byte
-// 상한(Localization TextCreateLimits)은 codec이 보고, 이 계층은 Archive 값 한도(maxValueBytes)만
-// 건다.
+// Composed(U64 길이 + 이력 byte — Format·숫자·대소문자 조합 문구, Localization TextHistory.h의
+// 형식이고 이 계층은 안을 보지 않는다. 비어 있지 않다). 그 밖의 형태 byte는 CorruptData다(읽기 —
+// AssetSystem 19장). Localized의 textId·sourceRevision은 0이 아니다(Localization Text::Localized와
+// 같은 규칙 — 읽은 0은 CorruptData, 쓰기 인자 0은 InvalidArgument). 필드 값 자리에서는 payload
+// 전체가 값 하나이고, ValueArray 원소·Map 값 자리에서는 같은 byte를 길이 prefix 없이 이어 붙인다.
+// 원문 byte 상한(Localization TextCreateLimits)은 codec이 보고, 이 계층은 Archive 값
+// 한도(maxValueBytes)만 건다.
 //
 // 사용 예:
 //   TextWireValue value;

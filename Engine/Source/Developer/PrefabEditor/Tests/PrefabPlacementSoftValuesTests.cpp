@@ -134,11 +134,11 @@ bool DerivedFramePair(const EntityRemap& pair, const PrefabAsset& inner,
 
 // 편집 레벨의 배치 원소 Soft 값을 table로 모은다.
 Result<void> CollectPlaced(SaveScene& save, const AssetTypeHookTable* table,
-                           Array<SoftObjectRef<>>& out) noexcept {
+                           Array<WorldBodySoftUse>& out) noexcept {
     return save.side.world->With<Level>(
         save.side.level, [&](Level& owner) noexcept -> Result<void> {
-            return CollectLevelPlacementSoftValues(save.scene.env.allocator, table,
-                                                   owner.Placements(), out);
+            return CollectLevelPlacementSoftValues(save.scene.env.allocator, save.scene.env.types,
+                                                   table, owner.Placements(), out);
         });
 }
 
@@ -487,19 +487,19 @@ TEST(PrefabSoftValues_PlacementHookTableCollectsOrWarns) {
     REQUIRE(save.side.Save());
     Allocator& allocator = save.scene.env.allocator;
 
-    Array<SoftObjectRef<>> values(allocator);
-    REQUIRE(CollectPlaced(save, &save.scene.hooks, values));
-    REQUIRE(values.Size() == 2);
-    for (const SoftObjectRef<>& value : values) {
-        CHECK(value.asset == FixedId(BaseId));
-        CHECK(value.objectPath.ByteCount() == 0);
-    }
+    // 두 배치의 같은 값은 쓰임 하나다.
+    Array<WorldBodySoftUse> uses(allocator);
+    REQUIRE(CollectPlaced(save, &save.scene.hooks, uses));
+    REQUIRE(uses.Size() == 1);
+    CHECK(uses[0].value.asset == FixedId(BaseId));
+    CHECK(uses[0].value.objectPath.ByteCount() == 0);
+    CHECK(uses[0].plain && !uses[0].editorOnly);
 
     {
         LogCount warnings(NoSoftHookNeedle);
         REQUIRE(warnings.started);
         AssetTypeHookTable empty(allocator, save.scene.env.types);
-        Array<SoftObjectRef<>> none(allocator);
+        Array<WorldBodySoftUse> none(allocator);
         REQUIRE(CollectPlaced(save, &empty, none));
         CHECK(none.IsEmpty());
         CHECK(warnings.Count() == 1);

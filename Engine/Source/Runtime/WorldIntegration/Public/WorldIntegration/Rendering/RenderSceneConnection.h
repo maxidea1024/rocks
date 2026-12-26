@@ -6,6 +6,7 @@
 #include <Core/Hash/TypeHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/FrameArena.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <RenderBase/RenderLane.h>
@@ -24,6 +25,8 @@ class EngineShaderHost;
 }
 
 class RenderSceneSubsystem;
+class SceneMesh;
+struct SceneMeshRecord;
 class World;
 
 // 렌더 장면 연결이 한 프레임에 만든 값이다(프레임 arena 안).
@@ -109,7 +112,7 @@ public:
     // 놓아, 다음 packet이 렌더러의 기본 머티리얼 해제와 남은 전역 제거를 모두 싣게 한다. 렌더러는
     // 쿠킹 머티리얼 데이터를 빌려 쓰므로, 그 packet이 lane에서 끝나 PendingReleases()가 0이 된 뒤
     // 연결을 부숴야 한다. 월드가 남아 있으면 Error를 남기고 무동작이다. 부른 뒤에는 월드를 붙이지
-    // 않는다. lane을 먼저 멈추는 호스트는 부르지 않아도 된다.
+    // 않는다. lane을 먼저 멈추는 호스트는 이것 대신 Shutdown을 부른다.
     //
     // 사용 예(게임 lane — 프레임을 보내는 쪽은 BuildFrame·Commit을 평소처럼 부른다):
     //   connection.Stop();
@@ -117,6 +120,21 @@ public:
     //   lane.WaitMarker(lane.PostMarker().Value());
     //   connection.Update();            // PendingReleases() == 0
     void Stop() noexcept;
+
+    // 렌더 lane을 연결보다 먼저 닫는 호스트(게임)가 lane의 자원 closure 확인
+    // (RenderLane::CloseResources) 전에 부른다. 쥐고 있는 자원을 모두 놓는다. 장면
+    // 메시(SceneMesh)의 버퍼는 이 연결이 lane에 직접 만들었으므로, 부르지 않으면 lane이 살아 있는
+    // handle을 보고 닫지 못한다(Busy). 월드가 모두 떨어지고 낸 프레임이 끝난 뒤여야 한다. 월드가
+    // 남아 있으면 Error를 남기고 무동작이다. 부른 뒤에는 월드를 붙이지 못하고(ShuttingDown)
+    // 프레임을 만들지 않는다. 다시 불러도 된다. 소멸자는 부르지 않은 연결에서 같은 일을 한다.
+    //
+    // 사용 예(엔진 종료 hook — 월드 파괴 뒤):
+    //   Result<void> CompleteInFlightWork(Engine&) noexcept override {
+    //       auto idle = lane.WaitFramesIdle();
+    //       connection.Shutdown();
+    //       return idle;
+    //   }
+    void Shutdown() noexcept;
 
     // 엔진 셰이더 호스트(호스트 서비스 EngineShaderHost)를 붙인다 — 소스 실행의 기본 묶음 게시를
     // 읽는다. null이면 뗀다(지금 규칙만 본다). host는 이 객체보다 오래 살거나 떼어진 뒤 파괴된다.
@@ -186,6 +204,20 @@ public:
     // 런타임 머티리얼의 렌더 쪽 사본이다(값 종류 확인·삽입 텍스처 사용 여부를 묻는다).
     const RuntimeMaterialRenderCache& RuntimeMaterials() const noexcept {
         return runtimeMaterials_;
+    }
+
+    // --- 실행 중 만든 메시(SceneMesh — Docs/Design/UiToolkit 53.11.7절 UH6e2) ---
+    // mesh 사용자를 하나 더하고 렌더 메시 id를 준다. 첫 사용자면 버퍼를 올린다. 다음 BuildFrame이
+    // 추가를 싣는다(기다리는 자원이 없다). 다음 BuildFrame까지 사용자가 0이면 제거를 싣고,
+    // 받아들여진 뒤 lane 마커가 도달하면 버퍼를 놓는다. 그 전에 다시 잡으면 id와 버퍼가 그대로다.
+    // 오류: null InvalidArgument, id 한도 CapacityExceeded, lane·할당 실패.
+    Result<render::RenderMeshId> UseSceneMesh(const SharedPtr<SceneMesh>& mesh) noexcept;
+    void UnuseSceneMesh(const SceneMesh& mesh) noexcept;
+    // 메시 추가가 렌더러에 갔거나 이번 BuildFrame에 실렸는가다.
+    bool IsSceneMeshSendable(const SceneMesh& mesh) const noexcept;
+
+    uint32 LiveSceneMeshes() const noexcept {
+        return static_cast<uint32>(sceneMeshes_.Count());
     }
 
     // --- 텍스처(지정 cube가 쓴다 — 사용자 수, Renderer 30.3절 RS7b5a) ---
@@ -290,6 +322,11 @@ public:
         return static_cast<uint32>(worlds_.Size());
     }
 
+    // 붙은 월드다(index < WorldCount()). 월드가 붙거나 떨어지면 순서가 바뀐다.
+    RenderSceneSubsystem& WorldAt(uint32 index) const noexcept {
+        return *worlds_[index];
+    }
+
     uint32 LiveMeshes() const noexcept {
         return static_cast<uint32>(meshes_.Count());
     }
@@ -341,6 +378,12 @@ private:
     struct AssetIdHash {
         uint64 operator()(const AssetId& id) const noexcept {
             return Hash<Guid>{}(id.value);
+        }
+    };
+
+    struct AddressHash {
+        uint64 operator()(const void* address) const noexcept {
+            return MixHash(reinterpret_cast<uint64>(address));
         }
     };
 
@@ -407,6 +450,31 @@ private:
         ProfileUse toon;
     };
 
+    // 머티리얼 하나에 실은 렌더러 id 목록이다.
+    struct MaterialIds {
+        explicit MaterialIds(Allocator& allocator) noexcept
+            : subsurfaceProfiles(allocator), toonProfiles(allocator),
+              sparseVolumeTextures(allocator) {
+        }
+
+        Array<render::RenderSubsurfaceProfileId> subsurfaceProfiles;
+        render::RenderSubsurfaceProfileId subsurfaceProfileOverride;
+        Array<render::RenderToonProfileId> toonProfiles;
+        render::RenderToonProfileId toonProfileOverride;
+        Array<render::RenderSparseVolumeTextureId> sparseVolumeTextures;
+    };
+
+    // 새 판의 목록을 잡은 뒤에도 옛 판의 값을 보내려고(교체를 기다리는 동안) 적어 둔 id다.
+    struct MaterialIdRecord {
+        explicit MaterialIdRecord(Allocator& allocator) noexcept
+            : sent(allocator), next(allocator) {
+        }
+
+        // 렌더러가 받은 것과, 받아들여지면 sent가 될 이번 추가·교체의 것이다.
+        MaterialIds sent;
+        MaterialIds next;
+    };
+
     enum class RetiringKind : uint8 {
         Mesh,
         Material,
@@ -419,6 +487,8 @@ private:
         SparseVolumeTexture,
         // 메시와 같다. 텍스처 셋을 함께 놓는다.
         LightmapAtlas,
+        // 렌더러에는 메시 하나다(id 풀도 같다). 마커 뒤 버퍼를 놓는다.
+        SceneMesh,
         // 새 판이 새 id를 받은 SVT의 옛 id다. 렌더러 제거와 id index 재사용만이다(자원은
         // Superseded가 놓는다).
         SparseVolumeTextureId,
@@ -448,6 +518,8 @@ private:
         // 제거가 받아들여진 뒤의 lane 마커다(markerSet이 거짓이면 아직).
         render::LaneMarker marker;
         bool markerSet = false;
+        // SceneMesh의 버퍼와 기술이다.
+        SharedPtr<SceneMeshRecord> sceneMesh;
     };
 
     // index 할당기다(index는 제거가 받아들여진 뒤 다시 쓴다 — generation을 올린다).
@@ -535,10 +607,33 @@ private:
     // 머티리얼 추가 desc 복사본에 기록한 SVT의 연결 id를 채운다(arena — 실을 수 없는 칸은 null).
     Result<void> FillSparseVolumeIds(FrameArena& arena, const SceneMaterialRef& material,
                                      render::RenderMaterialDesc& desc) const noexcept;
+    // 추가·교체에 실은 id를 적어 둔다(런타임 머티리얼만 — 받아들여지면 FillSentIds가 쓴다). 오류:
+    // 할당 실패.
+    Result<void> KeepMaterialIds(const SceneMaterialRef& material,
+                                 const render::RenderMaterialDesc& desc) noexcept;
+    // 렌더러가 마지막으로 받은 추가·교체의 id를 채운다. 오류: arena 할당 실패.
+    Result<void> FillSentIds(FrameArena& arena, const SceneMaterialRef& material,
+                             render::RenderMaterialDesc& desc) const noexcept;
     // 렌더러가 가진 런타임 머티리얼 가운데 값이 바뀐 것의 값 교체를 arena에 만든다(updateInFlight를
     // 세운다). 오류: arena 할당 실패.
     Result<Span<const render::RenderMaterialUpdate>>
     BuildMaterialUpdates(FrameArena& arena) noexcept;
+    // --- 실행 중 만든 메시(RenderSceneMeshes.cpp) ---
+    // 버퍼를 만들어 올린다. 오류: lane 오류, 할당 실패.
+    Result<render::RenderHandle> UploadSceneMesh(const SceneMesh& mesh) noexcept;
+    // 버퍼를 회수한다. 실패는 Warning이다.
+    void RetireSceneMeshBuffer(render::RenderHandle buffer) noexcept;
+    // 사용자가 없는 기록을 지우고 제거를 줄 세운다(월드의 Prepare 뒤, 추가를 세기 전).
+    void RetireUnusedSceneMeshes() noexcept;
+    // 이번 packet에 실을 추가를 정하고 그 수를 준다.
+    usize PrepareSceneMeshes() noexcept;
+    void FillSceneMeshes(Span<render::RenderMeshAdd> adds) const noexcept;
+    void CommitSceneMeshes(bool accepted) noexcept;
+    // 남은 메시의 버퍼를 모두 회수한다(ReleaseAll).
+    void ReleaseSceneMeshes() noexcept;
+    // 쥐고 있는 자원을 모두 놓는다(Shutdown·소멸자, 한 번만).
+    void ReleaseAll() noexcept;
+
     // 이번 BuildFrame에 실은 메시·SVT 추가의 소스 참조를 더한다(BuildFrame 성공 직전 — 제출 전).
     void NoteStreamedAddsSent() noexcept;
     // --- 새 판(Docs/Design/RocksStrata 49.4절) ---
@@ -568,6 +663,8 @@ private:
     HashMap<RenderMeshKey, Shared, RenderMeshKeyHash> meshes_;
     RuntimeMaterialRenderCache runtimeMaterials_;
     HashMap<SceneMaterialRef, Shared> materials_;
+    // 실행 중 만든 메시다(기록이 메시를 쥐므로 주소가 다시 쓰이지 않는다).
+    HashMap<const SceneMesh*, SharedPtr<SceneMeshRecord>, AddressHash> sceneMeshes_;
     // 텍스처 사용자 수다(Shared::users만 쓴다).
     HashMap<AssetId, Shared, AssetIdHash> textures_;
     SubsurfaceProfileTable subsurfaceProfiles_;
@@ -578,6 +675,8 @@ private:
     HashMap<SceneMaterialRef, MaterialProfiles> materialProfiles_;
     // 머티리얼 → 사용자를 잡은 SVT 목록이다(SVT 테이블 순, null이면 없는 칸).
     HashMap<SceneMaterialRef, Array<AssetId>> materialSparseVolumes_;
+    // 런타임 머티리얼마다 렌더러가 받은 profile·SVT id다(하나라도 있을 때만).
+    HashMap<SceneMaterialRef, MaterialIdRecord> sentMaterialIds_;
     SlotPool meshSlots_;
     SlotPool materialSlots_;
     SlotPool subsurfaceProfileSlots_;
@@ -596,6 +695,8 @@ private:
     bool started_ = false;
     // Stop을 불렀다(기본 머티리얼 사용자를 이미 놓았다).
     bool stopping_ = false;
+    // 자원을 모두 놓았다(Shutdown).
+    bool released_ = false;
     bool defaultFatalReported_ = false;
     bool shaderFatalReported_ = false;
     const render::EngineShaderHost* shaderHost_ = nullptr;

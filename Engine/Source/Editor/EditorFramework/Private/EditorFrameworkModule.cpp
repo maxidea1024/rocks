@@ -61,10 +61,12 @@
 #include "Shell/ShellTags.h"
 #include "Shell/ShellToolBar.h"
 #include "Shell/ShellTranslationNotices.h"
+#include "Shell/ShellTextPicker.h"
 #include "Shell/ShellTryout.h"
 #include "Shell/ShellUnbuiltLighting.h"
 #include "Shell/ShellUnsavedEdits.h"
 #include "Shell/ShellUnsavedEditsView.h"
+#include "Shell/ShellUnsavedWork.h"
 #include "Thumbnails/ShellThumbnails.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -535,6 +537,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ShellExitPrompts exits(levels, assetEditing.IsStarted() ? &saveContent : nullptr);
     exits.SetLeaveBlocker(Delegate<bool()>::CreateLambda(
         [shellLightBake]() noexcept { return shellLightBake->WarnIfBuilding(); }));
+    // 확장의 저장하지 않은 일(번역 등 — Docs/Design/Localization 7.10절)은 에셋 창 다음에 묻는다.
+    ShellUnsavedWork unsavedWork(allocator, extensions, shaper.Value());
+    exits.SetUnsavedWork(&unsavedWork);
     // 폴더 Save All 서비스다(36장 36.3절 13 — 패널 등록부보다 먼저 만들어 나중에 부순다).
     ShellFolderSaving folderSaving(allocator, assetEditing.IsStarted() ? &saveContent : nullptr,
                                    levels.Session(),
@@ -657,7 +662,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .startupProject = &startup,
                                        .levelKeys = &levelKeys,
                                        .tryoutViewports = &tryoutViewports,
-                                       .thumbnails = &thumbnails.Service()});
+                                       .thumbnails = &thumbnails.Service(),
+                                       .renderer = &renderer});
     // 에셋 편집기 host다(33장 STD150·MaterialEditor 5.7절 — 여는 함수가 없는 종류의 대체 여는 쪽,
     // 등록 편집기 또는 기본 공장). 에셋 편집 세션 뒤에 만들어 먼저 부순다. 창 집합에는 주 창을 만든
     // 뒤 붙고 집합보다 먼저 뗀다.
@@ -993,6 +999,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                        ErrorCodeName(attached.Error()));
             return ExitCode(ShellExit::WindowFailed);
         }
+
+        // 문구 위의 Ctrl+Alt+Shift+K는 그 화면과 함께 번역 패널로 간다(Localization 7.10절).
+        ConnectTextPicker(allocator, windows, extensions);
     }
 
     // 셸 창은 에디터 UI 서비스를 직접 가리킨다(Localization 8.4절 LZ3f3 — Tryout 프레임 동안 기본
@@ -1383,6 +1392,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     levels.AttachWindow(windows, *primary.Value(), content.Value().root);
     saveContent.AttachWindow(content.Value().root);
+    unsavedWork.AttachWindow(content.Value().root);
     sparksRetire.AttachWindow(content.Value().root);
     ROCKS_ON_SCOPE_EXIT {
         sparksRetire.DetachWindow();
@@ -1394,6 +1404,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     exits.AttachWindow(*primary.Value());
     ROCKS_ON_SCOPE_EXIT {
         exits.DetachWindow();
+        unsavedWork.DetachWindow();
         saveContent.DetachWindow();
     };
     projectSwitch.AttachWindow(*primary.Value());
@@ -1427,6 +1438,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // 독 탭을 창 밖으로 띄우고 창 사이로 옮긴다(UI 툴킷 33.6·33.24절). 집합보다 먼저, 에셋 편집기
+    // 창을 뗀 뒤에 부서진다.
+    ui::DockWindowController docks(allocator, windows);
+    if (auto attached = docks.Attach(*primary.Value(), content.Value().area); !attached) {
+        Log::Error(LogEditorFramework, "The dock window controller could not attach ({Error})",
+                   ErrorCodeName(attached.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
     // 에셋 편집 세션이 시작되지 않았으면 일반 에셋 창은 없다(대체 여는 쪽 없음 — 원인은 앞 Error).
     if (assetEditing.IsStarted()) {
         if (auto attached =
@@ -1435,7 +1455,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                      .progress = &progress,
                                      .panels = &panels,
                                      .mainFrame = &shellCommands.MainFrame(),
-                                     .console = &console});
+                                     .console = &console,
+                                     .docks = &docks});
             !attached) {
             Log::Error(LogEditorFramework,
                        "The asset windows could not be attached ({Error}); assets without an "
@@ -1540,6 +1561,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         unsavedEdits.Start();
     }
 
+    unsavedEditsView.SetAssetRefresh(&assetRefresh);
+    ROCKS_ON_SCOPE_EXIT {
+        unsavedEditsView.SetAssetRefresh(nullptr);
+    };
+
     // 편집 World의 Sparks 프로그램은 Tryout과 같은 목록이다(32.128절 b-D1). viewport AssetManager가
     // 선 뒤이고 첫 레벨이 열리기 전이다(시작 레벨·자동 저장 복구는 프레임 루프). 알림 서비스가 붙은
     // 뒤라 프로그램 읽기 실패도 알림으로 보인다(51장 ea-D5). 레벨·prefab 사본의 임시
@@ -1575,14 +1601,6 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 설정 화면의 에디터 UI 언어·미리보기 게임 언어 후보(8.4절 LZ5e2·LZ5e5a3)다. 패널보다 먼저
     // 만들어 나중에 부서진다.
     const ShellCultureOptionSources cultureOptions(args.textService, args.previewTextService);
-
-    // 독 탭을 창 밖으로 띄우고 창 사이로 옮긴다(UI 툴킷 33.6절). 집합보다 먼저 부서진다.
-    ui::DockWindowController docks(allocator, windows);
-    if (auto attached = docks.Attach(*primary.Value(), content.Value().area); !attached) {
-        Log::Error(LogEditorFramework, "The dock window controller could not attach ({Error})",
-                   ErrorCodeName(attached.Error()));
-        return ExitCode(ShellExit::WindowFailed);
-    }
 
     // 패널 창 자리다(20.12절 STD167 — 배치에 자리가 없는 패널은 새 창). 기본 배치·저장 배치를 만든
     // 뒤에 단다(기본 배치를 여는 동안은 독 영역 첫 묶음이 대체 자리다). 확장 끊기(Detach — 떠 있는
@@ -1768,7 +1786,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         autosave->Shutdown();
     }
 
-    // Run 끝에 떠 있는 창의 탭이 주 창으로 돌아왔다 — 주 독 영역이 모든 패널을 가진다(20.1절). 저장
+    // Run 끝에 떠 있는 창의 탭이 주 창으로 돌아왔다 — 주 독 영역이 모든 패널을 가진다(20.1절). 떠
+    // 있던 창의 자리와 배치는 독 창 제어가 기록해 두었고 함께 저장된다(20.12절 8). 저장
     // 실패 원인은 LayoutFile이 남긴다. 읽지 못한 파일로 막힌 저장은 건너뛴다(덮어쓰지 않는 것이
     // 의도다 — 원인은 복원 때 Error로 남았다).
     extensions.CloseTransientPanels();

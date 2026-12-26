@@ -110,7 +110,7 @@ struct Player {
     }
 
     bool Apply() noexcept {
-        return input.ApplyPendingChanges(state, 0).IsOk();
+        return input.ApplyPendingChanges(state, 0, nullptr).IsOk();
     }
 
     ActionEvent Events(uint64 action) const noexcept {
@@ -461,7 +461,7 @@ TEST(PlayerActionInputUi_BindingRevision) {
     bool rebuilt = false;
     for (uint64 attempt = 1; attempt < MaxRebuildAttempts && !rebuilt; ++attempt) {
         failing.FailOnAttempt(attempt);
-        auto applied = fresh.input.ApplyPendingChanges(fresh.state, 0);
+        auto applied = fresh.input.ApplyPendingChanges(fresh.state, 0, nullptr);
         failing.DisableFailure();
         if (applied) {
             rebuilt = true;
