@@ -76,3 +76,4 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 - [50. 저장하지 않은 변경을 화면에 보이기(AP3b 상세 설계)](50-UnsavedEdits.ko.md)
 - [51. 편집 모드 틀(TNR11 상세 설계)](51-EditorModes.ko.md)
 - [52. 에셋 썸네일(ST8b 상세 설계)](52-AssetThumbnails.ko.md)
+- [53. Tryout 게임 화면(ST10e 상세 설계)](53-TryoutViewport.ko.md)

@@ -64,6 +64,7 @@ enum class InitStage : uint8 {
     Subsystems,
     PermanentRegion,
     WorldClasses,
+    HostSetup,
     ClientStart,
     PostEngineInit,
     ClientReady,
@@ -73,7 +74,7 @@ enum class InitStage : uint8 {
 constexpr const char* InitStageNames[] = {
     "TypeRegistry", "ModuleRegistration", "RegisterTypes",   "ObjectRegistry",
     "GcScheduler",  "Subsystems",         "PermanentRegion", "WorldClasses",
-    "ClientStart",  "PostEngineInit",     "ClientReady",
+    "HostSetup",    "ClientStart",        "PostEngineInit",  "ClientReady",
 };
 
 static_assert(sizeof(InitStageNames) / sizeof(InitStageNames[0]) ==
@@ -576,6 +577,20 @@ Result<void> Engine::Initialize(const EngineConfig& config) noexcept {
         }
 
         worldSettingsType_ = resolved.Value();
+    }
+
+    if (config_.hooks != nullptr) {
+        // 호스트가 만든 재료를 Subsystem에 붙인다(16.9절 ERD251 — client가 World를 열기 전).
+        InitStageContext stage(InitStage::HostSetup);
+        Result<void> prepared = Result<void>::Success();
+        {
+            ObjectAccessScope scope(objects_->OwnerAccess());
+            prepared = config_.hooks->OnSubsystemsReady(*this);
+        }
+
+        if (!prepared) {
+            return fail(InitStage::HostSetup, prepared.Error());
+        }
     }
 
     {

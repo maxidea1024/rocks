@@ -117,3 +117,18 @@
 구현 기록(Plume PU5h1a, 2026-12-23):
 - 파일: `World/Private/WorldSubsystemTicks.cpp`(등록·해제·켜짐·실행), `WorldTicks.cpp`(`ExecuteTick` kind 갈래), `World.cpp`(Shutdown·초기화 되돌림 해제), `WorldTickDependencies.cpp`(`DumpTickGraph` 이름 "Subsystem 이름"), `WorldTypes.h`(`SubsystemTickFunctionCount`·`TickKindSubsystem`), `TickScheduler.h`(`TickTarget.slot`).
 - 시험(`World/Tests/WorldSubsystemTickFunctionTests.cpp`): `World_SubsystemTickFunctionPhasesAndPriority`, `…PauseAndEnabled`, `…UnregisterDuringRunAndShutdown`, `…Errors`, `…BeginPlayRegistrationAndDisableDuringRun`, `…RejectedDuringInitializeRollback`.
+
+### 16.9 호스트 준비 시점(RocksStrata ST10e, 2026-12-26)
+
+Engine Subsystem 가운데에는 호스트가 만든 재료를 붙여야 일하는 것이 있다(렌더 장면 연결 `RenderSceneEngineSubsystem::Attach`). 기본 맵은 client 시작(`GameInstanceClient::OnEngineStart`)에서 열리므로, World가 이 재료를 찾기 전에 붙일 자리가 필요하다.
+
+- `EngineLoopHooks::OnSubsystemsReady(Engine&)`를 Engine Subsystem 초기화와 World 클래스 확인이 끝난 뒤, client 시작 전에 한 번 부른다. 기본 구현은 아무 일도 하지 않고 성공한다.
+- 이때 World는 없다. 엔진 게임 스레드이고 객체 소유 권한 안이다.
+- 실패하면 초기화가 새 단계 `HostSetup`의 그 오류로 끝난다. client는 시작하지 않고, 이미 초기화한 Subsystem은 평소처럼 정리한다.
+- 붙인 것은 붙인 쪽이 거둔다. `Shutdown`에 짝이 되는 호출은 두지 않는다. 연결을 맺은 호스트가 `Shutdown`을 부르는 쪽이라 순서를 스스로 정한다.
+
+| 결정 | 내용 | 이유 |
+| --- | --- | --- |
+| ERD251 | 호스트 준비는 `EngineLoopHooks`의 함수 하나로 둔다 | 호스트는 이미 이 객체를 넘긴다. client를 감싸는 방법은 `GameInstanceClient`가 상속을 막아 쓸 수 없고, Subsystem 형식마다 설정 값을 두면 Engine이 렌더를 알아야 한다 |
+
+시험: `Engine_HostSetupRunsBetweenSubsystemsAndClientStart`(차례, 실패하면 client를 시작하지 않고 정리).
