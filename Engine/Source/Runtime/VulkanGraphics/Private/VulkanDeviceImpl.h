@@ -136,6 +136,12 @@ struct BufferViewRecord {
     PixelShaderType shaderType = PixelShaderType::None;
     // 구조화 view의 원소 byte다(셰이더 선언 stride와 대조한다).
     uint32 stride = 0;
+    // 가속 구조 view만 쓴다: 객체, 단계, device address, 마지막 빌드의 모양(BottomLevelSignature,
+    // 빌드 전 0).
+    VkAccelerationStructureKHR structure = VK_NULL_HANDLE;
+    AccelerationStructureLevel level = AccelerationStructureLevel::Bottom;
+    VkDeviceAddress address = 0;
+    uint64 buildSignature = 0;
 };
 
 struct TextureRecord {
@@ -392,6 +398,7 @@ struct Retired {
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout setLayouts[2] = {};
     VkBufferView bufferView = VK_NULL_HANDLE;
+    VkAccelerationStructureKHR structure = VK_NULL_HANDLE;
     MemoryAllocation memory;
     // 상수 버퍼 page 구간이다(Retire·UpdateConstantBuffer의 옛 자리, 9.11절 2항).
     int64 constantPage = -1;
@@ -518,6 +525,13 @@ public:
     Result<BufferViewHandle> CreateBufferView(BufferHandle buffer,
                                               const BufferViewDesc& desc) noexcept override;
     Result<void> ReadBuffer(BufferHandle buffer, uint64 offset, Span<uint8> out) noexcept override;
+    Result<AccelerationStructureSizes>
+    QueryBottomLevelSizes(Span<const RayTriangleGeometry> geometry,
+                          AccelerationStructureBuildFlags flags) noexcept override;
+    Result<AccelerationStructureSizes>
+    QueryTopLevelSizes(uint32 instanceCount,
+                       AccelerationStructureBuildFlags flags) noexcept override;
+    Result<uint64> GetAccelerationStructureAddress(BufferViewHandle view) noexcept override;
     Result<SwapChainHandle> CreateSwapChain(const SwapChainDesc& desc) noexcept override;
     Result<void> ResizeSwapChain(SwapChainHandle swapChain, uint32 width,
                                  uint32 height) noexcept override;
@@ -669,6 +683,8 @@ private:
                             uint64 sourceOffset, uint64 size) noexcept override;
     Result<void> CopyTexture(TextureHandle destination, TextureHandle source) noexcept override;
     Result<void> ClearWritableBufferView(BufferViewHandle view, uint32 value) noexcept override;
+    Result<void> BuildBottomLevels(Span<const BottomLevelBuild> builds) noexcept override;
+    Result<void> BuildTopLevel(const TopLevelBuild& build) noexcept override;
 
     // 패스 대상이다(BeginPass attachment 또는 swapchain 중간 이미지). 색 0(image·viewFormat·format·
     // texture)은 CopyPassTarget이 쓴다.
@@ -809,13 +825,37 @@ private:
     // desc 텍스처의 이미지 생성 정보다(CreateTexture와 placement 질의가 같은 값을 쓴다).
     VkImageCreateInfo ImageInfoFor(const TextureDesc& desc) const noexcept;
     // 버퍼 용도의 Vulkan buffer usage다(CreateBuffer와 placement 질의가 같은 값을 쓴다).
-    static VkBufferUsageFlags BufferUsageFor(BufferUsage usage) noexcept;
+    VkBufferUsageFlags BufferUsageFor(BufferUsage usage) const noexcept;
+    // 그 용도의 버퍼 메모리 정렬이다(드라이버 요구 required보다 작지 않다).
+    uint64 BufferAlignment(BufferUsage usage, uint64 required) const noexcept;
     // 텍스처·버퍼 생성 본체다. placement가 있으면 그 heap 구간에 두고(초기 데이터 없음) 없으면
     // 할당기 메모리에 둔다.
     Result<TextureHandle> CreateTextureIn(const TextureDesc& desc, Span<const uint8> pixels,
                                           const Placement* placement) noexcept;
     Result<BufferHandle> CreateBufferIn(const BufferDesc& desc, Span<const uint8> initial,
                                         const Placement* placement) noexcept;
+
+    // --- VulkanAccelerationStructures.cpp ---
+    // 검사를 마친 BLAS 빌드 하나다.
+    struct PreparedBottomLevel {
+        BufferViewRecord* destination = nullptr;
+        VkDeviceAddress scratch = 0;
+        uint64 scratchBytes = 0;
+        // rayGeometry_·rayRanges_에서 이 빌드의 첫 구획이다.
+        usize firstGeometry = 0;
+    };
+    VkDeviceAddress BufferAddress(VkBuffer buffer) const noexcept;
+    // 구획 하나를 rayGeometry_·rayRanges_·rayPrimitives_ 뒤에 붙인다.
+    Result<void> PushRayGeometry(const RayTriangleGeometry& geometry, VkDeviceAddress vertices,
+                                 VkDeviceAddress indices) noexcept;
+    AccelerationStructureSizes QuerySizes(const VkAccelerationStructureBuildGeometryInfoKHR& info,
+                                          const uint32* primitiveCounts) const noexcept;
+    Result<BufferViewRecord*> FindBuildDestination(BufferViewHandle view,
+                                                   AccelerationStructureLevel level) noexcept;
+    Result<PreparedBottomLevel> PrepareBottomLevel(const BottomLevelBuild& build) noexcept;
+    // 빌드 명령 앞뒤의 넓은 메모리 barrier다(render pass 밖에서 부른다).
+    void BeforeBuild() noexcept;
+    void AfterBuild() noexcept;
 
     // --- VulkanSubmission.cpp ---
     Result<void> CreateCommandPool() noexcept;
@@ -844,7 +884,8 @@ private:
     Result<void> CreateImageWithMemory(const VkImageCreateInfo& info, VkImage& image,
                                        MemoryAllocation& memory) noexcept;
     Result<void> CreateBufferWithMemory(uint64 size, VkBufferUsageFlags usage, MemoryUsage memory,
-                                        VkBuffer& buffer, MemoryAllocation& allocation) noexcept;
+                                        VkBuffer& buffer, MemoryAllocation& allocation,
+                                        uint64 minimumAlignment = 1) noexcept;
     MemoryAllocation AllocateMemoryLocked(const MemoryRequest& request, MemoryUsage usage,
                                           ResourceShape shape, VkResult& result,
                                           ErrorCode& error) noexcept;
@@ -1228,6 +1269,14 @@ private:
     TimestampRing timestamps_;
     // 장치 셰이더(CreateShader — 코드와 layout의 CPU 사본)다.
     DeviceShaderTable shaders_;
+    // 빌드 명령 하나를 기록하는 동안 쓰는 저장소다(호출마다 비운다).
+    Array<VkAccelerationStructureGeometryKHR> rayGeometry_;
+    Array<VkAccelerationStructureBuildRangeInfoKHR> rayRanges_;
+    Array<uint32> rayPrimitives_;
+    Array<PreparedBottomLevel> preparedBuilds_;
+    Array<VkAccelerationStructureBuildGeometryInfoKHR> rayBuildInfos_;
+    Array<const VkAccelerationStructureBuildRangeInfoKHR*> rayRangeTable_;
+    Array<BuildMemoryRange> buildRanges_;
     uint64 timestampFrequency_ = 0;
     uint64 timestampMask_ = 0;
     // 이번 기록이 초기화해 둔 query 구간과, 앞 제출이 초기화하고 쓰지 않은 구간이다.

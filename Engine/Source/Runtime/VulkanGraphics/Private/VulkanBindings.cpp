@@ -203,11 +203,38 @@ Result<BufferViewHandle> VulkanDevice::CreateBufferView(BufferHandle handle,
         }
     }
 
+    if (desc.kind == BufferViewKind::AccelerationStructure) {
+        VkAccelerationStructureCreateInfoKHR info = {};
+        info.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
+        info.buffer = buffer->buffer;
+        info.offset = range.offset;
+        info.size = range.Bytes();
+        info.type = desc.level == AccelerationStructureLevel::Top
+                        ? VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR
+                        : VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+        const VkResult result =
+            functions_.vkCreateAccelerationStructureKHR(device_, &info, nullptr, &record.structure);
+        if (result != VK_SUCCESS) {
+            return FailWith<BufferViewHandle>("vkCreateAccelerationStructureKHR", result);
+        }
+
+        VkAccelerationStructureDeviceAddressInfoKHR query = {};
+        query.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR;
+        query.accelerationStructure = record.structure;
+        record.level = desc.level;
+        record.address = functions_.vkGetAccelerationStructureDeviceAddressKHR(device_, &query);
+    }
+
     const VkBufferView view = record.view;
+    const VkAccelerationStructureKHR structure = record.structure;
     auto added = bufferViews_.TryAdd(Move(record));
     if (!added) {
         if (view != VK_NULL_HANDLE) {
             functions_.vkDestroyBufferView(device_, view, nullptr);
+        }
+
+        if (structure != VK_NULL_HANDLE) {
+            functions_.vkDestroyAccelerationStructureKHR(device_, structure, nullptr);
         }
 
         return Result<BufferViewHandle>::Failure(added.Error());
@@ -257,6 +284,7 @@ void VulkanDevice::Retire(BufferViewHandle handle) noexcept {
 
     Retired entry;
     entry.bufferView = record->view;
+    entry.structure = record->structure;
     RetireEntry(Move(entry));
     ReleaseViewSource(*record);
     auto removed = bufferViews_.TryRemove(handle.slot);
@@ -282,7 +310,8 @@ Result<void> VulkanDevice::ReadBuffer(BufferHandle handle, uint64 offset,
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    if (out.Size() == 0 || offset > record->size || out.Size() > record->size - offset) {
+    if (out.Size() == 0 || !AllowsBufferTransfer(record->desc.usage) || offset > record->size ||
+        out.Size() > record->size - offset) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -344,7 +373,11 @@ void VulkanDevice::SetBufferView(uint32 slot, BufferViewHandle handle) noexcept 
 
     // 그래픽 단계에는 UAV가 없으므로 ReadWrite view와 stale handle은 slot을 비운다.
     const BufferViewRecord* view = bufferViews_.Find(handle.slot);
-    const bool readable = view != nullptr && view->access == ViewAccess::Read;
+    // 셰이더는 TLAS만 추적한다.
+    const bool traceable =
+        view != nullptr && (view->kind != BufferViewKind::AccelerationStructure ||
+                            view->level == AccelerationStructureLevel::Top);
+    const bool readable = traceable && view->access == ViewAccess::Read;
     boundViews_[slot] = readable ? handle : BufferViewHandle{};
     descriptorsDirty_ = true;
 }

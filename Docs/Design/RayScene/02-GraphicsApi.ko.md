@@ -6,7 +6,7 @@
 
 - `BufferUsage::AccelerationStructure`(비트 8): 가속 구조 저장소다. 다른 용도와 묶지 않는다. 크기는 `AccelerationStructureAlignment`(256 byte)의 배수다. 초기 데이터를 받지 않고(빈 Span), transient heap에 두지 않는다.
 - `BufferViewKind::AccelerationStructure`: 저장소의 한 구간이 가속 구조 하나다. `offset`과 `elementCount`(byte)는 256의 배수이고 `access`는 `Read`다. 새 필드 `BufferViewDesc::level`이 하위·상위를 정한다. 다른 종류의 view는 `level`을 읽지 않는다.
-- scratch는 `ShaderWrite | Raw` 버퍼다. offset은 256의 배수다.
+- scratch는 `ShaderWrite`와 `Raw`(또는 `Structured`)를 함께 켠 버퍼다. typed 전용 버퍼는 Vulkan에서 storage buffer가 아니라서 거절한다. offset은 256의 배수다.
 - 정점·index·인스턴스 버퍼에는 새 용도가 필요 없다. `ShaderRead`가 있는 버퍼면 빌드의 입력이 된다.
 
 `rayQuery`가 거짓인 장치는 이 용도와 view를 `Unsupported`로 거절한다.
@@ -31,7 +31,7 @@ struct RayTriangleGeometry {
     uint32 vertexCount = 0;
     BufferHandle indices;       // null이면 정점 셋씩 삼각형
     uint64 indexOffset = 0;
-    IndexFormat indexFormat = IndexFormat::Uint32;
+    IndexFormat indexFormat = IndexFormat::UInt32;
     uint32 triangleCount = 0;
     bool opaque = true;         // 거짓이면 ray query가 후보로 넘긴다
 };
@@ -77,7 +77,7 @@ struct TopLevelBuild {
 - 빌드 명령은 graphics와 compute 기록 모두에서 된다. attachment가 있는 패스 안에서도 된다(Vulkan은 render pass를 닫고 다시 연다).
 - 한 `BuildBottomLevels` 안의 빌드는 순서가 없다. 그래서 `destination`과 scratch 구간이 서로 겹치면 `InvalidArgument`다.
 - 실패: 기록 중이 아니거나 규칙 위반이면 `InvalidArgument`, stale handle은 `StaleHandle`, 기능이 없으면 `Unsupported`다. 실패하면 아무것도 기록하지 않는다.
-- 규칙 검사(`ValidateRayTriangleGeometry`, `ValidateBottomLevelBuilds`, `ValidateTopLevelBuild`)는 장치와 무관한 함수로 Graphics에 두고 두 백엔드가 함께 쓴다.
+- 규칙 검사(`ValidateRayTriangleGeometry`, `ValidateBottomLevelBuild`, `ValidateTopLevelBuild`)는 장치와 무관한 함수로 Graphics에 두고 두 백엔드가 함께 쓴다.
 - 갱신은 만들 때와 같은 구획 수, 삼각형 수, 정점 수, flag를 써야 한다. `AllowUpdate`로 빌드하지 않은 것은 갱신할 수 없다. 장치는 view마다 마지막 빌드의 개수와 flag를 기억하고 어긋나면 `InvalidArgument`로 거절한다.
 - 기본 구현은 `Unsupported`다(D3D11, OpenGL ES, Metal, Null).
 
@@ -96,7 +96,7 @@ struct TopLevelBuild {
 ## 2.5 D3D12
 
 - `ID3D12Device5`와 `ID3D12GraphicsCommandList4`를 쓴다. 장치 생성 때 Tier 1.1이면 얻고, 못 얻으면 `rayQuery`를 끈다.
-- 저장소 버퍼는 `ALLOW_UNORDERED_ACCESS`와 처음 상태 `RAYTRACING_ACCELERATION_STRUCTURE`로 만들고 끝까지 그 상태다. 상태 전이를 내지 않는다. 쓰기 뒤의 읽기·쓰기는 그 버퍼의 UAV barrier다.
+- 저장소 버퍼는 `ALLOW_UNORDERED_ACCESS`와 처음 상태 `RAYTRACING_ACCELERATION_STRUCTURE`로 만들고 끝까지 그 상태다. 상태 전이를 내지 않는다. 쓰기 뒤의 읽기·쓰기는 UAV barrier다. TLAS가 여러 저장소의 BLAS를 읽으므로 자원을 가리지 않는 barrier 하나를 낸다. 빌드를 기록하지 않았으면 내지 않는다.
 - view는 `D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE`이고 자원 인자는 null, 주소는 `Location`이다.
 - 빌드 입력 버퍼는 `NON_PIXEL_SHADER_RESOURCE`, scratch는 `UNORDERED_ACCESS`를 요구한다.
 

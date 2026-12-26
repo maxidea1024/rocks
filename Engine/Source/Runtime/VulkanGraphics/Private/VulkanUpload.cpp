@@ -415,7 +415,8 @@ Result<void> VulkanDevice::UpdateBuffer(BufferHandle handle, uint64 offset,
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    if (data.Size() == 0 || offset > record->size || data.Size() > record->size - offset) {
+    if (data.Size() == 0 || !AllowsBufferTransfer(record->desc.usage) || offset > record->size ||
+        data.Size() > record->size - offset) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -583,7 +584,8 @@ Result<void> VulkanDevice::UploadBufferFromStaging(BufferHandle handle, uint64 d
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    if (size == 0 || destinationOffset > record->size || size > record->size - destinationOffset ||
+    if (size == 0 || !AllowsBufferTransfer(record->desc.usage) ||
+        destinationOffset > record->size || size > record->size - destinationOffset ||
         sourceOffset > memory.Value().size || size > memory.Value().size - sourceOffset) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }

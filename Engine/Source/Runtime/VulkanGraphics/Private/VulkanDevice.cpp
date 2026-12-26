@@ -158,7 +158,10 @@ VulkanDevice::VulkanDevice(Allocator& allocator) noexcept
       constantPages_(allocator), constantRing_(allocator), touchedTextures_(allocator),
       splits_(allocator), pendingSplits_(allocator), splitImageBarriers_(allocator),
       splitMemoryBarriers_(allocator), acquireSemaphores_(allocator), orphanSemaphores_(allocator),
-      ring_(allocator), stagingBlocks_(allocator), timestamps_(allocator), shaders_(allocator) {
+      ring_(allocator), stagingBlocks_(allocator), timestamps_(allocator), shaders_(allocator),
+      rayGeometry_(allocator), rayRanges_(allocator), rayPrimitives_(allocator),
+      preparedBuilds_(allocator), rayBuildInfos_(allocator), rayRangeTable_(allocator),
+      buildRanges_(allocator) {
     stagingSource_.owner = this;
     timestampSource_.owner = this;
 }
@@ -241,6 +244,10 @@ VulkanDevice::~VulkanDevice() {
         for (BufferViewRecord& record : bufferViews_) {
             if (record.view != VK_NULL_HANDLE) {
                 functions_.vkDestroyBufferView(device_, record.view, nullptr);
+            }
+
+            if (record.structure != VK_NULL_HANDLE) {
+                functions_.vkDestroyAccelerationStructureKHR(device_, record.structure, nullptr);
             }
         }
 
@@ -669,15 +676,38 @@ Result<void> VulkanDevice::CreateLogicalDevice(const DeviceDesc& desc) noexcept 
                                             : nullptr;
     // 분리 전이 event 경로는 VK_KHR_synchronization2다(UE VulkanExtensions.cpp:603–633, 1.3 core).
     // 기준 판이 1.1이라 확장으로 켠다.
+    // 가속 구조와 ray query(Docs/Design/RayScene 2.6절)는 선행 확장까지 모두 있을 때만 묻고 켠다.
+    // 1.1 장치에서 켜므로 1.2 core가 된 것도 확장으로 켠다.
+    constexpr const char* RayQueryExtensions[] = {
+        VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,   VK_KHR_RAY_QUERY_EXTENSION_NAME,
+        VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME, VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME,
+        VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME,      VK_KHR_SPIRV_1_4_EXTENSION_NAME,
+        VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME};
+    bool rayExtensions = true;
+    for (const char* name : RayQueryExtensions) {
+        rayExtensions = rayExtensions && HasExtension(extensions, extensionCount, name);
+    }
+
+    VkPhysicalDeviceBufferDeviceAddressFeatures addressSupported = {};
+    addressSupported.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES;
+    addressSupported.pNext = &ycbcrSupported;
+    VkPhysicalDeviceRayQueryFeaturesKHR raySupported = {};
+    raySupported.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+    raySupported.pNext = &addressSupported;
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR structureSupported = {};
+    structureSupported.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+    structureSupported.pNext = &raySupported;
+    void* const supportedChain = rayExtensions ? static_cast<void*>(&structureSupported)
+                                               : static_cast<void*>(&ycbcrSupported);
     const bool sync2Extension =
         HasExtension(extensions, extensionCount, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
     VkPhysicalDeviceSynchronization2FeaturesKHR sync2Supported = {};
     sync2Supported.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR;
-    sync2Supported.pNext = &ycbcrSupported;
+    sync2Supported.pNext = supportedChain;
     VkPhysicalDeviceFeatures2 supported2 = {};
     supported2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-    supported2.pNext =
-        sync2Extension ? static_cast<void*>(&sync2Supported) : static_cast<void*>(&ycbcrSupported);
+    supported2.pNext = sync2Extension ? static_cast<void*>(&sync2Supported) : supportedChain;
     functions_.vkGetPhysicalDeviceFeatures2(physical_, &supported2);
     const VkPhysicalDeviceFeatures& supported = supported2.features;
     ycbcr_ = ycbcrSupported.samplerYcbcrConversion == VK_TRUE;
@@ -690,14 +720,18 @@ Result<void> VulkanDevice::CreateLogicalDevice(const DeviceDesc& desc) noexcept 
     atomic64_ = atomicQuery && supported.shaderInt64 == VK_TRUE &&
                 atomicSupported.shaderBufferInt64Atomics == VK_TRUE &&
                 imageAtomicSupported.shaderImageInt64Atomics == VK_TRUE;
-    // ray tracing 확장 공개 여부다(DeviceFeatures 계약: 켜는 일은 RT 단계가 한다).
-    const bool accelerationStructure =
-        HasExtension(extensions, extensionCount, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+    // ray tracing pipeline은 확장이 있는지만 알린다(엔진은 ray query만 쓴다).
     rayTracingPipeline_ =
-        accelerationStructure &&
+        HasExtension(extensions, extensionCount, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) &&
         HasExtension(extensions, extensionCount, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
-    rayQuery_ = accelerationStructure &&
-                HasExtension(extensions, extensionCount, VK_KHR_RAY_QUERY_EXTENSION_NAME);
+    rayQuery_ = rayExtensions && structureSupported.accelerationStructure == VK_TRUE &&
+                raySupported.rayQuery == VK_TRUE && addressSupported.bufferDeviceAddress == VK_TRUE;
+    if (rayQuery_) {
+        for (const char* name : RayQueryExtensions) {
+            enabled[enabledCount++] = name;
+        }
+    }
+
     if (atomic64_) {
         enabled[enabledCount++] = VK_KHR_SHADER_ATOMIC_INT64_EXTENSION_NAME;
         enabled[enabledCount++] = VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME;
@@ -752,6 +786,20 @@ Result<void> VulkanDevice::CreateLogicalDevice(const DeviceDesc& desc) noexcept 
     ycbcrEnabled.pNext = astcHdr_    ? static_cast<void*>(&astcHdrEnabled)
                          : atomic64_ ? static_cast<void*>(&atomicEnabled)
                                      : nullptr;
+    VkPhysicalDeviceBufferDeviceAddressFeatures addressEnabled = {};
+    addressEnabled.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES;
+    addressEnabled.bufferDeviceAddress = VK_TRUE;
+    addressEnabled.pNext = &ycbcrEnabled;
+    VkPhysicalDeviceRayQueryFeaturesKHR rayEnabled = {};
+    rayEnabled.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+    rayEnabled.rayQuery = VK_TRUE;
+    rayEnabled.pNext = &addressEnabled;
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR structureEnabled = {};
+    structureEnabled.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+    structureEnabled.accelerationStructure = VK_TRUE;
+    structureEnabled.pNext = &rayEnabled;
+    void* const enabledChain =
+        rayQuery_ ? static_cast<void*>(&structureEnabled) : static_cast<void*>(&ycbcrEnabled);
     // 외부 SDK 요청(NGX·XeSS)은 엔진 확장 뒤에 붙인다. 기능 구조는 아래 사슬 고치기가 더한다
     // (NGX는 확장 이름만, XeSS는 기능도 요구한다 — UP4a).
     if (desc.vulkanExtensions != nullptr) {
@@ -805,14 +853,13 @@ Result<void> VulkanDevice::CreateLogicalDevice(const DeviceDesc& desc) noexcept 
     VkPhysicalDeviceSynchronization2FeaturesKHR sync2Enabled = {};
     sync2Enabled.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR;
     sync2Enabled.synchronization2 = VK_TRUE;
-    sync2Enabled.pNext = &ycbcrEnabled;
+    sync2Enabled.pNext = enabledChain;
     // core 기능은 pEnabledFeatures 대신 사슬 머리 VkPhysicalDeviceFeatures2에 둔다(1.1 core —
     // 외부 SDK가 사슬을 고칠 수 있게, Renderer 50.8절 UP4a. XeSS는 pEnabledFeatures를 금한다).
     VkPhysicalDeviceFeatures2 enabled2 = {};
     enabled2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     enabled2.features = features;
-    enabled2.pNext =
-        sync2Feature ? static_cast<void*>(&sync2Enabled) : static_cast<void*>(&ycbcrEnabled);
+    enabled2.pNext = sync2Feature ? static_cast<void*>(&sync2Enabled) : enabledChain;
     void* chain = &enabled2;
     if (desc.vulkanExtensions != nullptr) {
         // 자기 확장을 모두 켠 provider만 사슬을 고친다(RenderBase 개정 92).
@@ -878,6 +925,12 @@ Result<void> VulkanDevice::CreateLogicalDevice(const DeviceDesc& desc) noexcept 
              functions_.vkCmdWaitEvents2KHR != nullptr &&
              functions_.vkCmdResetEvent2KHR != nullptr &&
              functions_.vkCmdPipelineBarrier2KHR != nullptr;
+    rayQuery_ = rayQuery_ && functions_.vkGetBufferDeviceAddressKHR != nullptr &&
+                functions_.vkGetAccelerationStructureBuildSizesKHR != nullptr &&
+                functions_.vkCreateAccelerationStructureKHR != nullptr &&
+                functions_.vkDestroyAccelerationStructureKHR != nullptr &&
+                functions_.vkGetAccelerationStructureDeviceAddressKHR != nullptr &&
+                functions_.vkCmdBuildAccelerationStructuresKHR != nullptr;
     if (calibratedKhr || calibratedExt) {
         getCalibratedTimestamps_ = calibratedKhr
                                        ? functions_.vkGetCalibratedTimestampsKHR
@@ -888,7 +941,8 @@ Result<void> VulkanDevice::CreateLogicalDevice(const DeviceDesc& desc) noexcept 
     VkPhysicalDeviceMemoryProperties memory = {};
     functions_.vkGetPhysicalDeviceMemoryProperties(physical_, &memory);
     platform::LockGuard memoryLock(memoryGate_);
-    memory_.Initialize(functions_, device_, memory, properties_.limits.nonCoherentAtomSize);
+    memory_.Initialize(functions_, device_, memory, properties_.limits.nonCoherentAtomSize,
+                       rayQuery_);
     return Result<void>::Success();
 }
 

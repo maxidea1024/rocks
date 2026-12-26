@@ -124,6 +124,15 @@ StageAccess StageAccessFor(ResourceAccess access) noexcept {
     // resolve는 render pass 밖 vkCmdResolveImage(transfer 단계)다.
     add(ResourceAccess::ResolveDestination, VK_PIPELINE_STAGE_TRANSFER_BIT,
         VK_ACCESS_TRANSFER_WRITE_BIT);
+    // 두 단계는 가속 구조 버퍼에만 오고, 그 버퍼는 확장을 켠 장치에만 있다.
+    add(ResourceAccess::AccelerationStructureRead,
+        VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | GraphicsShaderStages |
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+    add(ResourceAccess::AccelerationStructureWrite,
+        VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+        VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR |
+            VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
     if (result.stage == 0) {
         result.stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
     }
@@ -136,7 +145,8 @@ StageAccess StageAccessFor(ResourceAccess access) noexcept {
 VkAccessFlags WriteAccess(VkAccessFlags access) noexcept {
     return access & (VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
                      VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT |
-                     VK_ACCESS_HOST_WRITE_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+                     VK_ACCESS_HOST_WRITE_BIT | VK_ACCESS_MEMORY_WRITE_BIT |
+                     VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
 }
 
 // 앞 상태의 단계가 다음 상태의 단계를 모두 덮는지다. 덮지 않으면 같은 layout의 읽기 → 읽기라도
@@ -455,7 +465,7 @@ void VulkanDevice::SettleTracking(bool executed) noexcept {
 // 아무것도 하지 않는다.
 void VulkanDevice::LowerBufferTransition(const ResourceTransition& transition) noexcept {
     const BufferRecord* record = buffers_.Find(transition.buffer.slot);
-    if (record == nullptr) {
+    if (record == nullptr || !IsBufferAccessAllowed(record->desc.usage, transition.after)) {
         ++ignoredDraws_;
         return;
     }
@@ -676,7 +686,7 @@ VulkanDevice::BeginTransitions(Span<const ResourceTransition> transitions) noexc
 
         if (!transition.buffer.IsNull()) {
             const BufferRecord* buffer = buffers_.Find(transition.buffer.slot);
-            if (buffer == nullptr) {
+            if (buffer == nullptr || !IsBufferAccessAllowed(buffer->desc.usage, transition.after)) {
                 ++ignoredDraws_;
                 continue;
             }

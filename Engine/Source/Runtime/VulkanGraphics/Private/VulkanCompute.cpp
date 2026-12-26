@@ -327,10 +327,13 @@ Result<void> VulkanDevice::CopyBuffer(BufferHandle destination, uint64 destinati
     }
 
     if (size == 0 || destination == source || destinationOffset % 4 != 0 || sourceOffset % 4 != 0 ||
-        size % 4 != 0 || destinationOffset > to->size || to->size - destinationOffset < size ||
-        sourceOffset > from->size || from->size - sourceOffset < size) {
+        size % 4 != 0 || !AllowsBufferTransfer(to->desc.usage) ||
+        !AllowsBufferTransfer(from->desc.usage) || destinationOffset > to->size ||
+        to->size - destinationOffset < size || sourceOffset > from->size ||
+        from->size - sourceOffset < size) {
         return FailCode("CopyBuffer", ErrorCode::InvalidArgument,
-                        "buffer copy range is empty, out of range, unaligned or within one buffer");
+                        "buffer copy range is empty, out of range, unaligned, within one buffer "
+                        "or touches acceleration structure storage");
     }
 
     SuspendRenderPass();

@@ -371,6 +371,10 @@ void VulkanDevice::DestroyRetired(Retired& entry) noexcept {
         functions_.vkDestroyBufferView(device_, entry.bufferView, nullptr);
     }
 
+    if (entry.structure != VK_NULL_HANDLE) {
+        functions_.vkDestroyAccelerationStructureKHR(device_, entry.structure, nullptr);
+    }
+
     if (entry.view != VK_NULL_HANDLE) {
         functions_.vkDestroyImageView(device_, entry.view, nullptr);
     }
