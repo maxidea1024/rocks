@@ -397,6 +397,16 @@ void AudioWorldSubsystem::SetListener(const Vec3d& position, const Quatd& rotati
     }
 }
 
+void AudioWorldSubsystem::SetListenerAttenuationPosition(const Optional<Vec3d>& position) noexcept {
+    if (engine_ != nullptr) {
+        engine_->SetSceneListenerAttenuation(scene_, position);
+    }
+}
+
+AudioListenerPlace AudioWorldSubsystem::Listener() const noexcept {
+    return engine_ != nullptr ? engine_->SceneListener(scene_) : AudioListenerPlace{};
+}
+
 Result<AudioEmitterId> AudioWorldSubsystem::RegisterEmitter(const Vec3d& position,
                                                             const Quatd& rotation) noexcept {
     if (engine_ == nullptr) {

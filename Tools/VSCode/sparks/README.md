@@ -16,6 +16,8 @@ Sparks(`.spark`) 언어 등록·문법 강조와 언어 서버 `sparks-lsp`(진�
 | `sparks.server.schemas` | `[]` | 엔진 binding schema 폴더(`*.sparkbind.json`·`*.sparkbind.json5`) — 상대 경로는 첫 작업 공간 폴더 기준 |
 | `sparks.trace.server` | `off` | 프로토콜 기록(`Sparks` 출력 창) |
 
+schema 폴더의 파일(엔진을 다시 빌드하면 바뀐다)이나 작업 공간의 `.spark`가 편집기 밖에서 바뀌면 진단이 곧바로 따라온다.
+
 ## 디버깅
 
 실행 중인 Rocks Strata의 Tryout이나 게임에 붙어 멈추고, 한 문장씩 진행하고, 값을 본다. 설계는 [Docs/Design/SparksDebugger.ko.md](../../../Docs/Design/SparksDebugger.ko.md).

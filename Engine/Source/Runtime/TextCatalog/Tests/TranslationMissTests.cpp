@@ -105,6 +105,30 @@ private:
     Allocator& backing_;
 };
 
+// 서식 언어만 바꾼 문맥도 같은 진단을 쓴다(8.8절): 누계가 이어지고 같은 문구는 다시 알리지 않는다.
+TEST(TranslationMiss_FormatCultureKeepsTheLog) {
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteMissCatalogs(folder));
+    const String engine = CatalogRootPath(folder, "Engine");
+    UniquePtr<TextService> service = MakeMissService(engine);
+    const Text open = Loc("Miss.Open", "Open");
+    const Text close = Loc("Miss.Close", "Close");
+    REQUIRE(service->SetCulture("ko"));
+    ResolveOrDie(close, service->Acquire());
+    CHECK(CountersAre(1, 0));
+
+    REQUIRE(service->SetFormatCulture("de"));
+    CHECK(CountersAre(1, 0));
+    const TextContextSnapshot german = service->Acquire();
+    ResolveOrDie(close, german);
+    ResolveOrDie(open, german);
+    CHECK(CountersAre(1, 1));
+    CHECK(logs.Count(LogLevel::Warning, CodeMissTemplate) == 2);
+}
+
 // (언어, TextId)마다 Warning 하나, 언어를 오가도 다시 남기지 않음, 카운터는 지금 언어의 누계다.
 TEST(TranslationMiss_WarnsOncePerCultureAndText) {
     ServiceLogs logs;

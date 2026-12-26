@@ -4,6 +4,7 @@
 #include <EngineAudio/ReverbZone.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/TypeKey.h>
+#include <EngineAudio/AudioListenerPlace.h>
 #include <EngineAudio/AudioOcclusionQuery.h>
 #include <EngineAudio/AudioPlayback.h>
 #include <EngineAudio/SoundAttachOptions.h>
@@ -140,9 +141,15 @@ public:
                                          Span<const ControlModulatorRef> modulators) noexcept;
     PlaybackStatus Status(PlaybackHandle handle) const noexcept;
 
-    // 주 리스너다(플레이어 카메라 — 게임·호스트가 프레임마다 넣는다). 넣지 않으면 원점·항등
-    // 회전이다.
+    // 주 리스너다. 로컬 플레이어가 있는 World에서는 PlayerListenerSubsystem(GameplayAudio)이
+    // 프레임마다 플레이어의 시점을 넣으므로 게임이 부르지 않는다(3.64절). 그 밖에는 게임이나
+    // 호스트가 넣는다. 넣지 않으면 원점·항등 회전이다.
     void SetListener(const Vec3d& position, const Quatd& rotation) noexcept;
+    // 거리를 잴 자리를 리스너와 따로 정한다(AudioEngineSubsystem::SetSceneListenerAttenuation과
+    // 같다 — 3.64.5절). 비우면 리스너 위치에서 잰다.
+    void SetListenerAttenuationPosition(const Optional<Vec3d>& position) noexcept;
+    // 지금 넣어 둔 리스너다. 엔진 오디오가 없으면 기본값이다.
+    AudioListenerPlace Listener() const noexcept;
 
     // emitter 등록·이동·해제다(AudioComponent가 부른다). 오류는 AudioEngineSubsystem과 같고, 엔진
     // 오디오가 없거나 scene이 끝났으면 InvalidArgument다.

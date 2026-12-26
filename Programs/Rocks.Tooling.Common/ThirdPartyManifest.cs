@@ -248,7 +248,7 @@ public sealed partial record ThirdPartyManifest(
         "^\\s*#\\s*(?:/\\*.*?\\*/\\s*)*pragma\\b(?!\\s+once\\s*(?://.*|/\\*.*)?$)" +
         "|\\b_Pragma\\b|\\b__pragma\\b" +
         "|^\\s*#\\s*(?:/\\*.*?\\*/\\s*)*define\\s+_(?:CRT|SCL)_\\w*NO_\\w*(?:WARNINGS|DEPRECATE)\\w*\\b",
-        RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.Compiled, RegexLimits.MatchTimeout);
 
     /// <summary>
     /// 원본 텍스트에서 <see cref="PragmaDirective"/>에 해당하는 논리 줄을 찾는다. UTF-8 BOM은 무시하고, 줄 이음은 다음
@@ -286,8 +286,8 @@ public sealed partial record ThirdPartyManifest(
     }
 
     private const int MaximumBytes = 1 << 20;
-    private static readonly Regex Sha256Text = new("^[0-9a-f]{64}$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
-    private static readonly Regex DefineName = new("^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex Sha256Text = new("^[0-9a-f]{64}$", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
+    private static readonly Regex DefineName = new("^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     // 번역 단위로 받는 확장자다(.c는 C17, .m은 Apple 대상만 짓는 Objective-C(C17), 나머지는 C++23).
     private static readonly string[] TranslationUnitExtensions = [".c", ".m", ".cpp", ".cc"];
@@ -306,7 +306,7 @@ public sealed partial record ThirdPartyManifest(
     // licenses 항목의 필수·선택 필드다.
     private static readonly string[] LicenseFields = ["spdx", "upstreamExpression", "file", "binaryNoticeRequired"];
     private static readonly string[] OptionalLicenseFields = ["licenseSource"];
-    private static readonly Regex ModuleName = new("^[A-Za-z][A-Za-z0-9_]*$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex ModuleName = new("^[A-Za-z][A-Za-z0-9_]*$", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     /// <summary>
     /// 라이브러리 폴더의 manifest를 읽는다. 플랫폼별 정의는 <see cref="DefinesFor"/>로 합친다.
@@ -1068,7 +1068,7 @@ public sealed partial record ThirdPartyManifest(
     // 경로 조각은 플랫폼 간 의미가 같은 문자만 허용한다. ':'(Windows 대체 데이터 스트림), 끝의 '.'·공백(Windows가
     // 잘라냄), '.'·'..', 빈 조각, 역슬래시, 절대 경로를 거부한다.
     private static readonly Regex PathSegment = new("^[A-Za-z0-9_+-][A-Za-z0-9._+-]*(?<![.])$",
-        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     private static string RelativePath(string value, string name)
     {

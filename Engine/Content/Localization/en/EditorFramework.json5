@@ -122,6 +122,9 @@
     "AssetKind.ToonProfile": {
       "source": "Toon Profile"
     },
+    "AssetKind.TouchControlsAsset": {
+      "source": "Touch Controls"
+    },
     "AssetKind.VectorCurveAsset": {
       "source": "Vector Curve"
     },
@@ -1237,6 +1240,12 @@
     },
     "Shell.Tryout.WaitingForSparks": {
       "source": "Waiting for the Sparks compile before Play..."
+    },
+    "Shell.UnsavedWork.DontSave": {
+      "source": "Don''t Save"
+    },
+    "Shell.UnsavedWork.Title": {
+      "source": "Save Changes"
     },
     "Shell.WorldSettingsClass.ResolveFailed": {
       "source": "Project WorldSettings class '{Name}' could not be resolved. Levels use WorldSettings until it is fixed in Project Settings."

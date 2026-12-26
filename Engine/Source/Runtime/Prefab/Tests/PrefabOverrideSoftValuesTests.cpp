@@ -11,7 +11,7 @@
 // override 집합 payload 안 Soft 값 모으기 시험이다(Docs/Design/Prefab/
 // 28-Pf7gOverrideMigration.ko.md 16.36.4절 PF7g2): 값 항목 payload·Record 안, Soft 종류 key, Map
 // 값, 추가 노드 record의 Soft 값을 정렬·중복 제거해 out에 합치는지, null은 넘기는지, 손상은
-// CorruptData이고 out이 그대로인지, 의존 쓰임 합치기(AddWorldBodyPlainSoftUses·
+// CorruptData이고 out이 그대로인지, 고르기 콜백이 자리를 거르는지, 의존 쓰임 합치기(
 // MergeWorldBodySoftUses)가 정렬·표지를 지키는지 본다.
 using namespace rocks;
 namespace prefab_override_soft_values_tests_file {
@@ -155,45 +155,73 @@ TEST(PrefabSoftValues_CorruptPayloadKeepsOut) {
     CHECK(out.Size() == 1);
 }
 
-// 쓰임 합치기: 정렬된 쓰임에 값을 plain으로 더한다. 같은 값은 plain만 켜고 다른 표지는 그대로,
-// 새 값은 정렬 자리에 plain 하나, null·중복 값은 하나로 접힌다.
-TEST(PrefabSoftValues_PlainUsesMergeSorted) {
+// 고르기: acceptPath가 거절한 값·key 항목은 걷지 않고, selectRecord가 준 record를 추가 노드 record
+// 대신 걷는다(빈 Span이면 건너뛴다). 콜백의 오류는 그대로 나오고 out은 그대로다.
+TEST(PrefabSoftValues_FilterSelectsSpots) {
+    struct Selection {
+        Guid rejected{};
+        Span<const uint8> record{};
+        ErrorCode error = ErrorCode::None;
+        usize asked = 0;
+    };
+
     SystemAllocator allocator;
-    Array<WorldBodySoftUse> uses(allocator);
-    WorldBodySoftUse lazy(allocator);
-    REQUIRE(lazy.value.TryAssign(SoftAsset(2), "/Game/B"));
-    lazy.lazy = true;
-    WorldBodySoftUse editorOnly(allocator);
-    REQUIRE(editorOnly.value.TryAssign(SoftAsset(4), "/Game/D"));
-    editorOnly.editorOnly = true;
-    editorOnly.required = true;
-    REQUIRE(uses.TryPushBack(Move(lazy)));
-    REQUIRE(uses.TryPushBack(Move(editorOnly)));
+    PrefabOverrideSet set(allocator);
+    AddValue(set, WireType::SoftObjectReference, SoftBytes(allocator, SoftAsset(1), "/Game/A"));
+    AddValue(set, WireType::SoftObjectReference, SoftBytes(allocator, SoftAsset(2), "/Game/B"));
+    PrefabKeyOverride key(allocator);
+    key.address = 1;
+    key.keyKind = static_cast<uint32>(ValueKind::SoftObjectReference);
+    key.key = SoftBytes(allocator, SoftAsset(3), "/Game/C");
+    REQUIRE(key.path.TryPushBack(FieldOf(1)));
+    REQUIRE(set.keys.TryPushBack(Move(key)));
+    PrefabAddedNode added(allocator);
+    added.type = FieldOf(20);
+    added.schemaVersion = 1;
+    added.record = SoftRecordBytes(allocator, SoftAsset(5));
+    REQUIRE(set.added.TryPushBack(Move(added)));
+    PrefabAddedNode empty(allocator);
+    empty.type = FieldOf(20);
+    REQUIRE(set.added.TryPushBack(Move(empty)));
 
-    Array<SoftObjectRef<>> values(allocator);
-    const uint64 lows[] = {4, 1, 2, 0, 1};
-    const char* paths[] = {"/Game/D", "/Game/A", "/Game/B", "", "/Game/A"};
-    for (usize index = 0; index < 5; ++index) {
-        SoftObjectRef<> value(allocator);
-        if (lows[index] != 0) {
-            REQUIRE(value.TryAssign(SoftAsset(lows[index]), paths[index]));
-        }
+    Selection selection;
+    PrefabSoftValueFilter filter;
+    filter.user = &selection;
+    filter.acceptPath = [](void* user, Span<const Guid> path) noexcept {
+        return path[0] != static_cast<Selection*>(user)->rejected;
+    };
+    filter.selectRecord = [](void* user, usize) noexcept {
+        auto& chosen = *static_cast<Selection*>(user);
+        ++chosen.asked;
+        return chosen.error == ErrorCode::None ? Result<Span<const uint8>>::Success(chosen.record)
+                                               : Result<Span<const uint8>>::Failure(chosen.error);
+    };
 
-        REQUIRE(values.TryPushBack(Move(value)));
-    }
+    // 첫 값과 key는 같은 필드라 함께 빠지고, 추가 노드는 건너뛴다.
+    selection.rejected = FieldOf(1);
+    Array<SoftObjectRef<>> out(allocator);
+    REQUIRE(CollectPrefabOverrideSoftValues(allocator, set, filter, out));
+    REQUIRE(out.Size() == 1);
+    CHECK(Holds(out[0], 2, "/Game/B"));
+    // record가 빈 노드는 묻지 않는다.
+    CHECK(selection.asked == 1);
 
-    REQUIRE(AddWorldBodyPlainSoftUses(values.View(), uses));
-    REQUIRE(uses.Size() == 3);
-    CHECK(Holds(uses[0].value, 1, "/Game/A"));
-    CHECK(uses[0].plain && !uses[0].lazy && !uses[0].editorOnly && !uses[0].required);
-    CHECK(Holds(uses[1].value, 2, "/Game/B"));
-    CHECK(uses[1].plain && uses[1].lazy && !uses[1].editorOnly);
-    CHECK(Holds(uses[2].value, 4, "/Game/D"));
-    CHECK(uses[2].plain && uses[2].editorOnly && uses[2].required && !uses[2].lazy);
+    const Array<uint8> replaced = SoftRecordBytes(allocator, SoftAsset(6));
+    selection.record = replaced.View();
+    out.Clear();
+    REQUIRE(CollectPrefabOverrideSoftValues(allocator, set, filter, out));
+    REQUIRE(out.Size() == 2);
+    CHECK(Holds(out[1], 6, "/Game/Inner"));
 
-    // 빈 값 목록은 쓰임을 바꾸지 않는다.
-    REQUIRE(AddWorldBodyPlainSoftUses(Span<const SoftObjectRef<>>(), uses));
-    CHECK(uses.Size() == 3);
+    selection.error = ErrorCode::OutOfMemory;
+    auto failed = CollectPrefabOverrideSoftValues(allocator, set, filter, out);
+    CHECK(!failed && failed.Error() == ErrorCode::OutOfMemory);
+    CHECK(out.Size() == 2);
+
+    // 빈 filter는 고르지 않는 모으기와 같다.
+    out.Clear();
+    REQUIRE(CollectPrefabOverrideSoftValues(allocator, set, PrefabSoftValueFilter{}, out));
+    CHECK(out.Size() == 4);
 }
 
 // 쓰임끼리 합치기(부분 그래프 쓰임 모으기 — Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절
@@ -238,6 +266,41 @@ TEST(PrefabSoftValues_UsesMergeOrsFlags) {
     REQUIRE(empty.Size() == 3);
     CHECK(Holds(empty[1].value, 2, "/Game/B"));
     CHECK(empty[1].plain && !empty[1].lazy && empty[1].required);
+}
+
+// plain 쓰임 더하기: 순서 없는 값과 중복은 정렬된 쓰임 하나가 되고, 이미 있는 값은 plain만 켜지며,
+// null과 빈 목록은 쓰임을 바꾸지 않는다.
+TEST(PrefabSoftValues_PlainUsesSortAndMerge) {
+    SystemAllocator allocator;
+    Array<WorldBodySoftUse> uses(allocator);
+    WorldBodySoftUse lazy(allocator);
+    REQUIRE(lazy.value.TryAssign(SoftAsset(3), "/Game/C"));
+    lazy.lazy = true;
+    REQUIRE(uses.TryPushBack(Move(lazy)));
+
+    Array<SoftObjectRef<>> values(allocator);
+    auto add = [&](uint64 low, const char* path) noexcept {
+        SoftObjectRef<> value(allocator);
+        CHECK(value.TryAssign(SoftAsset(low), path));
+        CHECK(values.TryPushBack(Move(value)));
+    };
+    add(5, "/Game/E");
+    add(3, "/Game/C");
+    add(1, "/Game/A");
+    add(5, "/Game/E");
+    REQUIRE(values.TryPushBack(SoftObjectRef<>(allocator)));
+
+    REQUIRE(AddWorldBodyPlainSoftUses(values.View(), uses));
+    REQUIRE(uses.Size() == 3);
+    CHECK(Holds(uses[0].value, 1, "/Game/A"));
+    CHECK(uses[0].plain && !uses[0].lazy && !uses[0].editorOnly && !uses[0].required);
+    CHECK(Holds(uses[1].value, 3, "/Game/C"));
+    CHECK(uses[1].plain && uses[1].lazy);
+    CHECK(Holds(uses[2].value, 5, "/Game/E"));
+    CHECK(uses[2].plain && !uses[2].lazy);
+
+    REQUIRE(AddWorldBodyPlainSoftUses(Span<const SoftObjectRef<>>(), uses));
+    CHECK(uses.Size() == 3);
 }
 
 // 다시 쓰기(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G5): 값 payload(Soft wire, Record

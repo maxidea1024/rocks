@@ -656,6 +656,22 @@ public static partial class CldrTables
         return new Condition(anyOf.ToArray(), string.Join(' ', tokens));
     }
 
+    /// <summary>정렬 표 생성기(<see cref="CollationTables"/>)가 쓰는 비교형 키 계산과 정렬만의 부모 언어(parentLocales의 collations)다.</summary>
+    internal static (Func<string, string?> MatchKey, IReadOnlyDictionary<string, string> Parents) LoadCollationTags(string root)
+    {
+        using var sources = new Sources(root);
+        Data data = LoadTagData(sources);
+        var parents = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        JsonElement collations = Supplemental(sources.Load(ParentInput), ParentInput, sources.CldrVersion).GetProperty("parentLocales")
+            .GetProperty("collations");
+        foreach (JsonProperty entry in collations.EnumerateObject())
+        {
+            parents.Add(entry.Name, Text(entry.Value));
+        }
+
+        return (id => MatchKey(data, id), parents);
+    }
+
     // CLDR id의 비교형 키다(런타임 CultureTag::Parse의 별칭 → CultureMatchForm과 같은 계산). likely subtags에 없으면 null이다.
     private static string? MatchKey(Data data, string id)
     {

@@ -185,8 +185,8 @@ public:
     template <class Visitor>
     void ForEachEditorSelection(Visitor&& visitor) const noexcept {
         editorSelections_.ForEach(
-            [&](const ObjectHandle& component, const EditorSelectionMark& mark) noexcept {
-                visitor(component, mark);
+            [&](const ObjectHandle& component, const EditorSelection& selection) noexcept {
+                visitor(component, selection.mark);
             });
     }
     // 선택 표시가 바뀔 때마다 오르는 번호다. 선택에 맞춰 다시 셈하는 시스템이 앞의 값과 견준다.
@@ -330,7 +330,19 @@ public:
                                      RenderVisualizerKind kind) noexcept override;
     // 목록에서 뺀다(모르는 handle은 무동작).
     void RemoveVisualizer(SlotHandle visualizer) noexcept override;
+    void NotifyVisualizersChanged() noexcept override {
+        visualizersChanged_ = true;
+    }
+
     uint32 LiveVisualizers() const noexcept;
+    // 지난번에 부른 뒤로 항목이 들고 나거나 그림이 달라졌는지다. 부르면 지운다. 시각화 항목은
+    // packet의 바뀜에 들지 않으므로, 필요할 때만 그리는 화면(에디터 셸)이 프레임마다 묻는다.
+    bool TakeVisualizersChanged() noexcept {
+        const bool changed = visualizersChanged_;
+        visualizersChanged_ = false;
+        return changed;
+    }
+
     // 마지막 BuildChanges가 받아들여졌는지다(참이면 실은 변경을 지운다).
     void Commit(bool accepted) noexcept;
 
@@ -856,6 +868,7 @@ private:
 
     Array<Visualizer> visualizers_;
     Array<uint32> freeVisualizers_;
+    bool visualizersChanged_ = false;
     Array<render::RenderSimpleLine> visualizerLines_;
     Array<render::RenderSimpleTriangle> visualizerTriangles_;
     Array<render::RenderSimpleSprite> visualizerSprites_;

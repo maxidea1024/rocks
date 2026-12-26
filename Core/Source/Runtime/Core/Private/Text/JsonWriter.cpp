@@ -29,7 +29,7 @@ JsonWriter::JsonWriter(StringBuilderBase& out, JsonNumberMode mode, uint32 maxDe
 JsonWriter::JsonWriter(StringBuilderBase& out, const JsonWriterOptions& options) noexcept
     : out_(&out), mode_(options.mode), maxDepth_(options.maxDepth), compact_(options.compact),
       fixedFrames_(options.fixedFrames), detectDuplicateKeys_(options.detectDuplicateKeys),
-      frames_(out.GetAllocator()),
+      json5NonFinite_(options.json5NonFinite), frames_(out.GetAllocator()),
       keys_(out.GetAllocator(), WrittenKeyHash{&out, {}}, WrittenKeyEqual{&out}) {
     if (fixedFrames_ && maxDepth_ > FixedFrameCapacity) {
         maxDepth_ = FixedFrameCapacity;
@@ -452,7 +452,7 @@ Result<void> JsonWriter::WriteNumber(JsonValue value) noexcept {
     if (mode_ == JsonNumberMode::Preserve) {
         // Json5로 읽은 ±Infinity·NaN의 원문("Infinity"·"NaN")은 JSON 숫자가 아니다. Double처럼
         // 거부한다(유한한 수의 원문은 파서가 RFC 8259 꼴로 바꿔 두었다).
-        if (value.Type() == JsonType::Double) {
+        if (value.Type() == JsonType::Double && !json5NonFinite_) {
             const uint64 bits = platform::BitCast<uint64>(value.TryGetDouble().Value());
             if ((bits & 0x7FF0000000000000ull) == 0x7FF0000000000000ull) {
                 return Fail(ErrorCode::InvalidArgument);

@@ -240,13 +240,20 @@ Result<void> RebuildCopyModifiers(Array<InputModifier>& out, Span<const InputMod
 } // namespace
 
 bool PlayerActionInput::KeyDownForRebuild(const InputState* state, uint32 gamepad,
+                                          const TouchGestureRecognizer* gestures,
                                           InputKey key) const noexcept {
-    if (state != nullptr) {
-        return ReadKey(*state, gamepad, key).down;
+    // 즉시 다시 만들기: 마지막 평가에서 눌려 있던 키다(4.1절).
+    if (state == nullptr) {
+        return LastDown(key);
     }
 
-    // 즉시 다시 만들기: 마지막 평가에서 눌려 있던 키다(4.1절).
-    return LastDown(key);
+    // 진행 중인 Pinch·Rotate도 눌려 있는 키다. Flick은 눌려 있는 기간이 없다(TouchInput 5.2절).
+    if (key.IsGesture()) {
+        return gestures != nullptr &&
+               ReadGestureKey(*gestures, static_cast<TouchGesture>(key.code)).down;
+    }
+
+    return ReadKey(*state, gamepad, key).down;
 }
 
 Result<void> PlayerActionInput::SortedContexts(Array<uint32>& order) const noexcept {
@@ -275,7 +282,8 @@ Result<void> PlayerActionInput::SortedContexts(Array<uint32>& order) const noexc
     return Result<void>::Success();
 }
 
-Result<void> PlayerActionInput::Rebuild(const InputState* state, uint32 gamepad) noexcept {
+Result<void> PlayerActionInput::Rebuild(const InputState* state, uint32 gamepad,
+                                        const TouchGestureRecognizer* gestures) noexcept {
     Allocator& allocator = *allocator_;
     Array<uint32> order(allocator);
     if (auto sorted = SortedContexts(order); !sorted) {
@@ -736,7 +744,7 @@ Result<void> PlayerActionInput::Rebuild(const InputState* state, uint32 gamepad)
         // 새 Boolean 바인딩의 키가 지금 눌려 있으면 놓을 때까지 무시한다.
         if (!matched && pendingIgnorePressed_ &&
             actions[binding.action].settings.valueType == InputValueType::Boolean &&
-            KeyDownForRebuild(state, gamepad, binding.key)) {
+            KeyDownForRebuild(state, gamepad, gestures, binding.key)) {
             binding.ignored = true;
         }
     }

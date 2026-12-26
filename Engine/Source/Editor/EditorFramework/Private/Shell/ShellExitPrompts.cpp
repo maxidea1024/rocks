@@ -3,6 +3,7 @@
 #include "ShellAssetEditors.h"
 #include "ShellLevels.h"
 #include "ShellSaveContent.h"
+#include "ShellUnsavedWork.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
 
@@ -30,7 +31,8 @@ bool ShellExitPrompts::RequestExit() noexcept {
     const EditorLevelSession& session = levels_.Session();
     const bool levelDirty = session.IsOpen() && session.IsDirty();
     const bool contentDirty = content_ != nullptr && content_->HasDirty();
-    if (!unapplied && !levelDirty && !contentDirty) {
+    const bool unsavedWork = unsavedWork_ != nullptr && unsavedWork_->HasWork();
+    if (!unapplied && !unsavedWork && !levelDirty && !contentDirty) {
         return true;
     }
 
@@ -49,16 +51,12 @@ bool ShellExitPrompts::RequestExit() noexcept {
 
 bool ShellExitPrompts::IsPrompting() const noexcept {
     return levels_.IsPrompting() || (content_ != nullptr && content_->IsPrompting()) ||
-           (assetEditors_ != nullptr && assetEditors_->IsPrompting());
+           (assetEditors_ != nullptr && assetEditors_->IsPrompting()) ||
+           (unsavedWork_ != nullptr && unsavedWork_->IsPrompting());
 }
 
 void ShellExitPrompts::ConfirmDiscard(Continuation&& next) noexcept {
     if (IsLeaveBlocked()) {
-        return;
-    }
-
-    if (assetEditors_ == nullptr) {
-        ConfirmSave(Move(next));
         return;
     }
 
@@ -70,8 +68,24 @@ void ShellExitPrompts::ConfirmDiscard(Continuation&& next) noexcept {
     }
 
     pendingDiscard_ = Move(next);
+    if (assetEditors_ == nullptr) {
+        ConfirmUnsavedWork();
+        return;
+    }
+
     ShellExitPrompts* self = this;
-    assetEditors_->ConfirmClose(Continuation::CreateLambda(
+    assetEditors_->ConfirmClose(
+        Continuation::CreateLambda([self]() noexcept { self->ConfirmUnsavedWork(); }));
+}
+
+void ShellExitPrompts::ConfirmUnsavedWork() noexcept {
+    if (unsavedWork_ == nullptr) {
+        ConfirmSave(Move(pendingDiscard_));
+        return;
+    }
+
+    ShellExitPrompts* self = this;
+    unsavedWork_->Confirm(Continuation::CreateLambda(
         [self]() noexcept { self->ConfirmSave(Move(self->pendingDiscard_)); }));
 }
 

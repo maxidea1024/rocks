@@ -16,6 +16,9 @@ struct KeySample {
     // 이번 프레임에 눌렸다·놓였다(디지털·터치만 — 축은 거짓).
     bool pressed = false;
     bool released = false;
+    // 놓임이 사람이 뗀 것이 아니라 FocusLost·capture 상실·이벤트 유실·OS의 터치 취소
+    // 때문이다(키보드·마우스 단추·터치만).
+    bool cancelled = false;
 };
 
 } // namespace rocks::input

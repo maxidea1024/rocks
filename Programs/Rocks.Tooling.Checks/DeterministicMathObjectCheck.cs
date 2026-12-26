@@ -44,15 +44,15 @@ public static class DeterministicMathObjectCheck
     // 융합 곱셈-덧셈: x86 FMA3/FMA4(vfmadd132sd·vfnmsub231ps·vfmaddsubps…), AArch64 스칼라(fmadd·fmsub·fnmadd·fnmsub)·
     // 벡터(fmla·fmls, Apple 문법 fmla.2d)·SVE(fmad·fmsb·fnmad·fnmsb·fnmla·fnmls).
     private static readonly Regex FusedMnemonic = new(
-        "^(?:v?fn?m(?:add|sub)[a-z0-9]*|fn?ml[as](?:\\.[a-z0-9]+)?|fn?mad|fn?msb)$", Options, TimeSpan.FromSeconds(1));
+        "^(?:v?fn?m(?:add|sub)[a-z0-9]*|fn?ml[as](?:\\.[a-z0-9]+)?|fn?mad|fn?msb)$", Options, RegexLimits.MatchTimeout);
 
     // AArch64 근사·보조 명령(구현마다 결과가 다를 수 있다).
     private static readonly Regex ArmApproximation = new("^f(?:recpe|rsqrte|recps|rsqrts|recpx)(?:\\.[a-z0-9]+)?$", Options,
-        TimeSpan.FromSeconds(1));
+        RegexLimits.MatchTimeout);
 
     // x86 근사 명령(SSE rcp·rsqrt, AVX-512 rcp14·rsqrt14·rcp28·rsqrt28)과 x87 명령(f로 시작하는 mnemonic, %st 피연산자).
     private static readonly Regex X86Forbidden = new(
-        "^(?:v?r(?:cp|sqrt)(?:ss|ps|sd|pd|14[a-z]*|28[a-z]*)|f[a-z0-9]+)$|%st", Options, TimeSpan.FromSeconds(1));
+        "^(?:v?r(?:cp|sqrt)(?:ss|ps|sd|pd|14[a-z]*|28[a-z]*)|f[a-z0-9]+)$|%st", Options, RegexLimits.MatchTimeout);
 
     /// <summary>검사 결과다. <see cref="Verified"/>는 확인한 오브젝트 수(bitcode는 기계어로 만든 뒤),
     /// <see cref="Bitcode"/>는 그중 LLVM bitcode였던 수, <see cref="Failures"/>는 위반 설명이다.</summary>

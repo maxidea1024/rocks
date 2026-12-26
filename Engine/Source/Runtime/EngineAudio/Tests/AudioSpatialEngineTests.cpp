@@ -35,6 +35,9 @@ struct EngineSpatializerState {
     uint32 inits = 0;
     uint32 releases = 0;
     uint32 processes = 0;
+    // 마지막 Process가 받은 거리 둘이다.
+    float distance = 0.0f;
+    float attenuationDistance = 0.0f;
 };
 
 EngineSpatializerState SpatializerState;
@@ -78,6 +81,8 @@ public:
             output.channels[side][frame] = input.channels[0][frame];
         }
 
+        SpatializerState.distance = params.distance;
+        SpatializerState.attenuationDistance = params.attenuationDistance;
         ++SpatializerState.processes;
     }
 
@@ -239,6 +244,29 @@ TEST(EngineAudio_SpatializerSelectedByCVar) {
         REQUIRE(fixture.RunUntilIdle());
         CHECK(SpatializerState.releases == 1);
     }
+}
+
+// 거리를 잴 자리를 따로 정하면 plugin은 두 거리를 나눠 받는다(3.64.5절).
+TEST(EngineAudio_SpatializerGetsTheAttenuationDistance) {
+    RegistryScope registry;
+    REQUIRE(registry.Registered());
+    PluginSettings settings(PluginName);
+    REQUIRE(settings.ready);
+    AudioEngine fixture(DeterministicOptions(true), &settings.fixture.Context());
+    REQUIRE(fixture.initialized);
+    const AudioSceneId scene = fixture.audio->RegisterScene();
+    fixture.audio->SetSceneListener(scene, Vec3d(), Quatd::Identity());
+    fixture.audio->SetSceneListenerAttenuation(scene, Vec3d(300.0, 0.0, 0.0));
+    auto handle = fixture.audio->PlayAtInScene(scene, MonoSound(fixture, PluginAttenuation()),
+                                               Vec3d(300.0, 400.0, 0.0));
+    REQUIRE(handle);
+    CHECK(SteadyPeak(fixture).right > 0.0f);
+    CHECK(SpatializerState.distance == 500.0f && SpatializerState.attenuationDistance == 400.0f);
+    fixture.audio->SetSceneListenerAttenuation(scene, {});
+    CHECK(SteadyPeak(fixture).right > 0.0f);
+    CHECK(SpatializerState.distance == 500.0f && SpatializerState.attenuationDistance == 500.0f);
+    REQUIRE(fixture.audio->Stop(handle.Value()));
+    REQUIRE(fixture.RunUntilIdle());
 }
 
 // 재생 중 바꾼 감쇠의 공간화 방법은 다음 voice부터 쓴다: 그대로 두면 패닝이고, 가상이 됐다가

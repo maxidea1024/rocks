@@ -209,6 +209,21 @@ Result<TextNode*> NewCurrencyTextNode(const TextCurrency& amount) noexcept {
     return created;
 }
 
+Result<TextNode*> NewCaseMapTextNode(TextNode& source, bool upperCase) noexcept {
+    auto created = NewTextNode(TextKind::CaseMap);
+    if (!created) {
+        return created;
+    }
+
+    if (!RetainText(&source)) {
+        platform::Fatal("Text reference count overflow");
+    }
+
+    created.Value()->pattern = &source;
+    created.Value()->upperCase = upperCase;
+    return created;
+}
+
 } // namespace rocks::detail
 
 namespace rocks {
@@ -570,6 +585,23 @@ Text Text::Format(const Text& pattern, Span<const TextArgument> arguments) noexc
     return owned;
 }
 
+Text Text::ToUpper() const noexcept {
+    return MapCase(true);
+}
+
+Text Text::ToLower() const noexcept {
+    return MapCase(false);
+}
+
+Text Text::MapCase(bool upperCase) const noexcept {
+    if (IsEmpty()) {
+        return Clone();
+    }
+
+    auto created = detail::NewCaseMapTextNode(*node_, upperCase);
+    return created ? Text(created.Value()) : Text();
+}
+
 Result<void> Text::TryGetPersistentForm(TextPersistentView& out) const noexcept {
     if (!node_) {
         out = TextPersistentView{};
@@ -599,30 +631,46 @@ Result<void> Text::TryGetPersistentForm(TextPersistentView& out) const noexcept 
     case detail::TextKind::DateTime:
     case detail::TextKind::Duration:
     case detail::TextKind::Currency:
+    case detail::TextKind::CaseMap:
         break;
     }
 
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 
+namespace {
+
+// 대소문자를 바꾼 문구를 벗긴 원본 노드다(빈 Text면 null). 게시된 노드는 불변이므로 잠그지 않고
+// 읽는다.
+const detail::TextNode* UncasedTextNode(const detail::TextNode* node) noexcept {
+    while (node != nullptr && node->kind == detail::TextKind::CaseMap) {
+        node = node->pattern;
+    }
+
+    return node;
+}
+
+} // namespace
+
 StringView Text::SourcePattern() const noexcept {
-    if (!node_) {
+    const detail::TextNode* node = UncasedTextNode(node_);
+    if (!node) {
         return StringView();
     }
 
-    // 게시된 노드는 불변이므로 잠그지 않고 읽는다. Format의 pattern은 원문 문구(Invariant·
-    // Localized)만 받으므로 한 단계만 내려간다.
-    switch (node_->kind) {
+    // Format의 pattern은 원문 문구(Invariant·Localized)만 받으므로 한 단계만 내려간다.
+    switch (node->kind) {
     case detail::TextKind::Invariant:
     case detail::TextKind::Localized:
-        return node_->source.View();
+        return node->source.View();
     case detail::TextKind::Format:
-        return node_->pattern != nullptr ? node_->pattern->source.View() : StringView();
+        return node->pattern != nullptr ? node->pattern->source.View() : StringView();
     case detail::TextKind::Integer:
     case detail::TextKind::Number:
     case detail::TextKind::DateTime:
     case detail::TextKind::Duration:
     case detail::TextKind::Currency:
+    case detail::TextKind::CaseMap:
         break;
     }
 
@@ -630,9 +678,9 @@ StringView Text::SourcePattern() const noexcept {
 }
 
 bool Text::IsEmpty() const noexcept {
-    // 게시된 노드는 불변이므로 잠그지 않고 읽는다.
-    return node_ == nullptr ||
-           (node_->kind == detail::TextKind::Invariant && node_->source.View().IsEmpty());
+    const detail::TextNode* node = UncasedTextNode(node_);
+    return node == nullptr ||
+           (node->kind == detail::TextKind::Invariant && node->source.View().IsEmpty());
 }
 
 namespace {
@@ -705,6 +753,10 @@ bool SameNode(const detail::TextNode& left, const detail::TextNode& right, uint3
 
     if (left.kind == detail::TextKind::DateTime &&
         (left.signedValue != right.signedValue || left.wallClock != right.wallClock)) {
+        return false;
+    }
+
+    if (left.upperCase != right.upperCase) {
         return false;
     }
 

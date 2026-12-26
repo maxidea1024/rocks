@@ -77,7 +77,7 @@ internal static partial class ModuleMetaTests
                 ("const setter", "\"ReturnsResult\",(\\s*)\"ScriptSetter\"", "\"Const\", \"ReturnsResult\", \"ScriptSetter\"")
             })
             {
-                Regex pattern = new(from, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+                Regex pattern = new(from, RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
                 Verify.That(pattern.IsMatch(original), "descriptor fixture changed: " + what);
                 string mutated = layout.Generated("Mutated", what.Replace(' ', '_') + ".rocksmeta.json");
                 Directory.CreateDirectory(Path.GetDirectoryName(mutated)!);

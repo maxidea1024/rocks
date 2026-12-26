@@ -16,7 +16,6 @@ namespace engine_assets_lifecycle_tests_file {
 
 using namespace rocks::asset_test;
 using namespace rocks::engine_assets_test;
-using rocks::test::config::ConfigFixture;
 using rocks::test::config::DevelopmentRules;
 
 namespace {
@@ -96,7 +95,7 @@ TEST(EngineAssets_ShutdownCombinations) {
             snprintf(tag, sizeof(tag), "shutdown-%u%u", reading, reenter);
             DiskScene disk(tag);
             REQUIRE(disk.Write());
-            ConfigFixture fixture(DevelopmentRules());
+            AssetConfigFixture fixture(DevelopmentRules());
             REQUIRE(PrepareSettings(fixture.Context(), disk.Root()));
             SystemAllocator allocator;
             InFlightClient client;
@@ -170,7 +169,7 @@ public:
 TEST(EngineAssets_ShutdownDuringFailedInitialization) {
     DiskScene disk("init-reenter");
     REQUIRE(disk.Write());
-    ConfigFixture fixture(DevelopmentRules());
+    AssetConfigFixture fixture(DevelopmentRules());
     REQUIRE(PrepareSettings(fixture.Context(), disk.Root()));
     SystemAllocator allocator;
     FailingStartClient client;
@@ -240,7 +239,7 @@ struct ReleasedScene {
     }
 
     DiskScene disk;
-    ConfigFixture fixture{DevelopmentRules()};
+    AssetConfigFixture fixture{DevelopmentRules()};
     SystemAllocator allocator;
     const EngineSubsystemType subsystems[1] = {EngineAssetsSubsystemType()};
     Engine engine{allocator};
@@ -341,7 +340,7 @@ TEST(EngineAssets_AdmissionVariables) {
             snprintf(tag, sizeof(tag), "admission-%u%u", countLimited, bytesLimited);
             DiskScene disk(tag);
             REQUIRE(disk.Write());
-            ConfigFixture fixture(DevelopmentRules());
+            AssetConfigFixture fixture(DevelopmentRules());
             config::ConfigContext& settings = fixture.Context();
             REQUIRE(RegisterEngineAssetsSettings(settings));
             REQUIRE(settings.AddAssignment(config::ConfigLayer::Session, "test",
@@ -401,7 +400,7 @@ TEST(EngineAssets_LoaderWorkersVariable) {
         snprintf(tag, sizeof(tag), "workers-%u", index);
         DiskScene disk(tag);
         REQUIRE(disk.Write());
-        ConfigFixture fixture(DevelopmentRules());
+        AssetConfigFixture fixture(DevelopmentRules());
         config::ConfigContext& settings = fixture.Context();
         REQUIRE(RegisterEngineAssetsSettings(settings));
         REQUIRE(settings.AddAssignment(config::ConfigLayer::Session, "test", "asset.cooked_root",
@@ -449,7 +448,7 @@ TEST(EngineAssets_BudgetMapping) {
         {"2.5", "3", "4", "5", "1.0000019", "7", 2500000, 3, 4, 5, 1000001, 7},
     };
     for (const Case& expected : cases) {
-        ConfigFixture fixture(DevelopmentRules());
+        AssetConfigFixture fixture(DevelopmentRules());
         config::ConfigContext& settings = fixture.Context();
         REQUIRE(RegisterEngineAssetsSettings(settings));
         const char* const assignments[] = {"asset.pump.time_ms",        expected.pumpMs,
@@ -481,7 +480,7 @@ TEST(EngineAssets_BudgetMapping) {
 TEST(EngineAssets_EnginesHaveDistinctContexts) {
     DiskScene disk("two-engines");
     REQUIRE(disk.Write());
-    ConfigFixture fixture(DevelopmentRules());
+    AssetConfigFixture fixture(DevelopmentRules());
     REQUIRE(PrepareSettings(fixture.Context(), disk.Root()));
     SystemAllocator allocator;
     const EngineSubsystemType subsystems[] = {EngineAssetsSubsystemType()};
