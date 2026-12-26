@@ -12,6 +12,6 @@ namespace rocks {
 //
 // 사용 예:
 //   if (auto registered = RegisterCurvesTypes(registration); !registered) { return registered; }
-Result<void> RegisterCurvesTypes(ModuleRegistration& registration) noexcept;
+ROCKS_CURVES_API Result<void> RegisterCurvesTypes(ModuleRegistration& registration) noexcept;
 
 } // namespace rocks

@@ -8,7 +8,7 @@ namespace rocks::state_tree_fixture {
 
 // 복사 op가 없는 instance data(TestStrongInstanceData)를 가진 시험 task다(3.8절 Error 시험).
 ROCKS_CLASS()
-class TestStrongTask final : public StateTreeTask {
+class ROCKS_STATETREETESTFIXTURES_API TestStrongTask final : public StateTreeTask {
     ROCKS_GENERATED_BODY()
 
 public:
