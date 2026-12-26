@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Rocks.Tooling.Common;
 
 namespace Rocks.MetaCompiler;
 
@@ -134,7 +135,7 @@ internal sealed partial class ClangAstParser
         "std::nullptr_t", "decltype(nullptr)", "_Float16", "__bf16"
     };
 
-    private static readonly Regex Identifier = new(@"[A-Za-z_]\w*", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex Identifier = new(@"[A-Za-z_]\w*", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     private void IndexClosure(JsonElement root)
     {

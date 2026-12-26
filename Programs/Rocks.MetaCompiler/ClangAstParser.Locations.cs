@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Rocks.Tooling.Common;
 
 namespace Rocks.MetaCompiler;
 
@@ -34,10 +35,10 @@ internal sealed partial class ClangAstParser
         // Clang offset은 byte 위치다. 선언 시작과 이름 시작은 토큰 경계라 UTF-8 문자를 쪼개지 않는다.
         string head = System.Text.Encoding.UTF8.GetString(bytes, first, location.Offset - first);
         string code = System.Text.RegularExpressions.Regex.Replace(head, @"//[^\n]*|/\*[\s\S]*?\*/|""(?:\\.|[^""\\])*""|'(?:\\.|[^'\\])*'", " ",
-            System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
         bool exported = false;
         foreach (System.Text.RegularExpressions.Match token in System.Text.RegularExpressions.Regex.Matches(code, @"\bROCKS_[A-Z0-9]+_API\b",
-            System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant, RegexLimits.MatchTimeout))
         {
             string own = "ROCKS_" + moduleName.ToUpperInvariant() + "_API";
             if (moduleName.Length != 0 && token.Value != own)
