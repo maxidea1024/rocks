@@ -47,7 +47,7 @@ struct PinSpec {
 Array<uint8> CallRecord(SoundToolsEnv& env, Guid patch, Span<const PinSpec> inputs,
                         Span<const PinSpec> outputs) noexcept {
     SoundPatchProperties properties(env.objects.ObjectAllocator());
-    properties.patch = patch;
+    properties.patch = AssetId{patch};
     bool ok = true;
     const auto append = [&](Span<const PinSpec> specs, Array<SoundPatchPin>& out) noexcept {
         for (const PinSpec& spec : specs) {
@@ -232,7 +232,7 @@ void BuildPlayerPatch(SoundDocument& patch) noexcept {
     const Guid done = patch.Add("Sound.ValueOutput.Trigger", OutputRecord(env, "Done"));
     const Guid twiceOut = patch.Add("Sound.ValueOutput.Float", OutputRecord(env, "Twice"));
     SoundPinValue clip(env.objects.ObjectAllocator());
-    clip.clipAsset = ClipAssetId;
+    clip.clipAsset = AssetId{ClipAssetId};
     patch.SetValue(player, "Clip", clip);
     patch.SetValue(twice, "B", FloatValue(env, TwiceFactor));
     patch.Connect(go, "Value", player, "Play");
@@ -328,7 +328,7 @@ TEST(SoundGraphPatch_MatchesHandInlinedDocument) {
     const Guid outer = inlined.Add("Sound.Gain");
     const Guid inOutput = inlined.Add("Sound.Output.Mono");
     SoundPinValue clipValue(env.objects.ObjectAllocator());
-    clipValue.clipAsset = ClipAssetId;
+    clipValue.clipAsset = AssetId{ClipAssetId};
     inlined.SetValue(player, "Clip", clipValue);
     inlined.SetValue(twice, "B", FloatValue(env, TwiceFactor));
     inlined.Connect(inOnPlay, "On Play", player, "Play");
@@ -629,7 +629,7 @@ TEST(SoundGraphPatch_NestedPatch) {
     SoundDocument clipPass(env);
     const Guid player = clipPass.Add("Sound.ClipPlayer.Mono");
     SoundPinValue clip(env.objects.ObjectAllocator());
-    clip.clipAsset = ClipAssetId;
+    clip.clipAsset = AssetId{ClipAssetId};
     clipPass.SetValue(player, "Clip", clip);
     AddPatch(clipped, PatchId(5), "Pass", clipPass);
     AddPatch(clipped, PatchId(6), "Outer", outerPatch);

@@ -324,6 +324,9 @@
     "GraphView.DeleteNodes": {
       "source": "Delete Nodes"
     },
+    "GraphView.Details.EditRejected": {
+      "source": "The node could not be changed"
+    },
     "GraphView.Drop.AlreadyPlaced": {
       "source": "Only one {Name} node is allowed"
     },

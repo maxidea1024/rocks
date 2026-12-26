@@ -5,6 +5,21 @@
   "domain": "LevelEditor",
   "use": "tools",
   "texts": {
+    "LevelEditor.AssetDrop.Folder": {
+      "source": "Folders cannot be placed in a level."
+    },
+    "LevelEditor.AssetDrop.Kind": {
+      "source": "{Kind} assets cannot be placed in a level."
+    },
+    "LevelEditor.AssetDrop.NoLevel": {
+      "source": "Open a level to place assets."
+    },
+    "LevelEditor.AssetDrop.Tryout": {
+      "source": "Stop the tryout to place assets."
+    },
+    "LevelEditor.AssetDrop.Unknown": {
+      "source": "This asset cannot be placed in a level."
+    },
     "LevelEditor.Commands.Category": {
       "source": "Level Editor"
     },

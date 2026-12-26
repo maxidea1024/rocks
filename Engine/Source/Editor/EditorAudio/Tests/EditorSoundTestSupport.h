@@ -299,7 +299,7 @@ struct SoundScene {
         soundgraph::SoundPatchProperties call(ObjectAllocator());
         soundgraph::SoundPinValue value(ObjectAllocator());
         value.floatValue = gain;
-        call.patch = FixedId(inner).value;
+        call.patch = FixedId(inner);
         if (!input.name.TryAssign("In") || !output.name.TryAssign("Out")) {
             return false;
         }
@@ -329,8 +329,8 @@ struct SoundScene {
         soundgraph::SoundPatchPin in(ObjectAllocator());
         soundgraph::SoundPatchPin out(ObjectAllocator());
         soundgraph::SoundPinValue clip(ObjectAllocator());
-        clip.clipAsset = FixedId(clipId).value;
-        call.patch = FixedId(PatchId).value;
+        clip.clipAsset = FixedId(clipId);
+        call.patch = FixedId(PatchId);
         in.type = static_cast<int32>(soundgraph::SoundPinType::Audio);
         out.type = static_cast<int32>(soundgraph::SoundPinType::Audio);
         if (!in.name.TryAssign("In") || !out.name.TryAssign("Out") ||
@@ -387,7 +387,7 @@ struct SoundScene {
         }
 
         soundgraph::SoundPinValue value(ObjectAllocator());
-        value.waveTableBankAsset = FixedId(BankId).value;
+        value.waveTableBankAsset = FixedId(BankId);
         const bool made = Make<SoundGraph>(
             GraphPath, GraphId,
             [&](ObjectRegistry& objects, ObjectHandle handle, SoundGraph& graph) noexcept {

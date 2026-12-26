@@ -1,5 +1,6 @@
 #include "ComponentAudioAssets.h"
 
+#include <Base/Compiler.h>
 #include <Platform/Atomics.h>
 #include <World/Component.h>
 
@@ -12,12 +13,20 @@ bool CanHearSound(World& world) noexcept {
     return engine != nullptr && engine->RunTraits().audioOutput;
 }
 
-void RequestAudioAsset(World& world, ObjectHandle owner, uint32 slot, const AssetId& asset,
-                       StringView path, TypeId type, ComponentAssetReadyFn ready) noexcept {
-    if (asset.IsNull() || !CanHearSound(world)) {
-        return;
-    }
+bool ShowsSoundArea(const World& world) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    return world.Kind() == WorldKind::Editor;
+#else
+    (void)world;
+    return false;
+#endif
+}
 
+namespace {
+
+// 빈 참조가 아닌 에셋을 요청한다.
+void RequestFromLoader(World& world, ObjectHandle owner, uint32 slot, const AssetId& asset,
+                       StringView path, TypeId type, ComponentAssetReadyFn ready) noexcept {
     auto* loader = world.GetSubsystem<ComponentAssetLoader>();
     if (loader == nullptr || loader->Manager() == nullptr) {
         // 호스트 구성 문제라 프로세스에서 처음 한 번만 남긴다(EngineRuntime 33.4절).
@@ -42,6 +51,22 @@ void RequestAudioAsset(World& world, ObjectHandle owner, uint32 slot, const Asse
     if (auto requested = loader->Request(owner, slot, asset, type, ready); !requested) {
         Log::Warning(LogEngineAudio, "Audio asset {Asset} could not be requested ({Error})", asset,
                      ErrorCodeName(requested.Error()));
+    }
+}
+
+} // namespace
+
+void RequestAudioAsset(World& world, ObjectHandle owner, uint32 slot, const AssetId& asset,
+                       StringView path, TypeId type, ComponentAssetReadyFn ready) noexcept {
+    if (!asset.IsNull() && CanHearSound(world)) {
+        RequestFromLoader(world, owner, slot, asset, path, type, ready);
+    }
+}
+
+void RequestShownAudioAsset(World& world, ObjectHandle owner, uint32 slot, const AssetId& asset,
+                            StringView path, TypeId type, ComponentAssetReadyFn ready) noexcept {
+    if (!asset.IsNull() && (CanHearSound(world) || ShowsSoundArea(world))) {
+        RequestFromLoader(world, owner, slot, asset, path, type, ready);
     }
 }
 

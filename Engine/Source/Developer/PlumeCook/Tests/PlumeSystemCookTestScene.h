@@ -24,6 +24,7 @@
 #include <Plume/PlumeEmitter.h>
 #include <Plume/PlumeEmitterVersion.generated.h>
 #include <Plume/PlumeEmitterVersion.h>
+#include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeModule.h>
 #include <Plume/PlumePortBindInfo.h>
 #include <Plume/PlumePortRuntime.h>
@@ -120,6 +121,9 @@ struct SystemCookShape {
     // 이미터 의존 쿠킹 시험 — 9.10.8절). 이미터 생성·갱신·입자 생성은 통과이고, 입자 갱신은 포트
     // Input EmitterFx(secondPortNode)를 Scale해 Particles.PortA에 쓴다(PortCookScene에서만).
     bool secondEmitter = false;
+    // 0보다 크면 slot A 이미터 갱신이 Emitter.Info 생성 정보(프레임마다 이 수)를 쓴다(PU8d2b 쿠킹
+    // 실행 시험 — 09.10-Pu8dPortRuntime.ko.md 9.10.9절). 0이면 생성하지 않는다.
+    int32 spawnCount = 0;
 };
 
 inline constexpr StringView SystemCookObjectThingName = "User.Thing";
@@ -148,6 +152,19 @@ inline void SystemCookScaleInto(ScriptDoc& doc, Guid& front, StringView& frontPi
     doc.Connect(front, frontPin, set, "Source");
     front = set;
     frontPin = "Dest";
+}
+
+// 생성 정보 값 byte다(Count int, InterpStartDt float, IntervalDt float, SpawnGroup int — 시각은 0).
+inline Array<uint8> SystemCookSpawnInfoBytes(int32 count) noexcept {
+    constexpr float NoTime = 0.0f;
+    constexpr int32 FirstGroup = 0;
+    Array<uint8> bytes = IntBytes({count});
+    const Array<uint8> floats = FloatBytes({NoTime, NoTime});
+    const Array<uint8> groups = IntBytes({FirstGroup});
+    Need(static_cast<bool>(bytes.TryAppend(floats.View())) &&
+             static_cast<bool>(bytes.TryAppend(groups.View())),
+         "spawn info bytes failed");
+    return bytes;
 }
 
 // 처리기 출력이다.
@@ -369,7 +386,20 @@ struct SystemCookScene {
         } else {
             emitterDoc.Pass(emitterDoc.emitterSpawn);
         }
-        emitterDoc.Pass(emitterDoc.emitterUpdate);
+
+        if (shape.spawnCount > 0) {
+            Guid front;
+            StringView frontPin;
+            emitterDoc.Front(emitterDoc.emitterUpdate, front, frontPin);
+            const Guid info = emitterDoc.doc.MapSet({{"Emitter.Info", PlumeSpawnInfoTypeName}});
+            emitterDoc.doc.SetValue(info, "Emitter.Info",
+                                    SystemCookSpawnInfoBytes(shape.spawnCount));
+            emitterDoc.doc.Connect(front, frontPin, info, "Source");
+            emitterDoc.doc.Connect(info, "Dest", emitterDoc.emitterUpdate, "Source");
+        } else {
+            emitterDoc.Pass(emitterDoc.emitterUpdate);
+        }
+
         if (shape.callScript) {
             const Guid call = SystemCookCall(emitterDoc.doc, SystemCookId(SystemCookScriptLow),
                                              shape.callVersion);

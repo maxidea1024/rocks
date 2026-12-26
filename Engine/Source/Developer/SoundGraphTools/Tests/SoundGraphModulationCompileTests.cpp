@@ -19,15 +19,15 @@ constexpr Guid UnknownModulator{ModulationIdHigh, 9};
 
 Array<uint8> Modulator(SoundToolsEnv& env, Guid asset) noexcept {
     SoundModulatorProperties properties;
-    properties.modulatorAsset = asset;
+    properties.modulatorAsset = AssetId{asset};
     return env.Save(properties);
 }
 
 Array<uint8> Mix(SoundToolsEnv& env, Guid first, Guid second, Guid parameter) noexcept {
     SoundMixModulatorsProperties properties;
-    properties.firstAsset = first;
-    properties.secondAsset = second;
-    properties.parameterAsset = parameter;
+    properties.firstAsset = AssetId{first};
+    properties.secondAsset = AssetId{second};
+    properties.parameterAsset = AssetId{parameter};
     return env.Save(properties);
 }
 
