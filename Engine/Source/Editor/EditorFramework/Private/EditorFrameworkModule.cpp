@@ -1885,17 +1885,9 @@ int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
     // Thread lane의 Start는 OnLaneStart를 기다리지 않는다. lane 작업은 차례대로 돌므로 마커 하나를
     // 기다리면 시작 작업이 끝나 있다 — 처리기(UI·장면 렌더러)가 열리지 않았으면 지금 끝낸다(37.10절
     // 1 — 장면 없이 UI만으로 열지 않는다, 원인은 처리기가 Error로 남겼다).
-    // 셰이더 캐시가 빈 첫 실행은 엔진 셰이더를 모두 컴파일하느라 lane 대기 진단 상한을 넘길 수
-    // 있다. 상한을 넘긴 대기는 실패로 보지 않고 시작 작업이 끝날 때까지 다시 기다린다(37.10절 1).
-    uint64 hangReports = lane.Stats().hangReports;
-    Result<void> flushed = renderer.Flush();
-    while (!flushed && lane.Stats().hangReports != hangReports) {
-        hangReports = lane.Stats().hangReports;
-        Log::Warning(LogEditorFramework,
-                     "The render lane is still starting (engine shaders may be compiling for the "
-                     "first time); waiting for it to finish");
-        flushed = renderer.Flush();
-    }
+    // 셰이더 캐시가 빈 첫 실행은 엔진 셰이더를 모두 컴파일하느라 오래 걸린다. lane은 시작 작업이
+    // 끝나기 전의 대기를 실패로 보지 않는다(Docs/Design/RenderBase 5.2절).
+    const Result<void> flushed = renderer.Flush();
 
     EnterStartupStage(args, ShellStartupStage::FirstFrame);
     if (!flushed || !lane.IsReady()) {
@@ -1908,6 +1900,15 @@ int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
     // 셸 장면 렌더 서비스다(37장 STD201): 패널·레벨·Tryout(RunWindows 안)보다 먼저 만들어 나중에,
     // lane Shutdown 전에 부순다.
     ShellSceneRendering scenes(allocator, lane, device, processor.Scenes(), renderer);
+    if (args.settings != nullptr) {
+        if (auto followed = scenes.Views().FollowSettings(*args.settings); !followed) {
+            Log::Warning(LogEditorFramework,
+                         "Viewports that are not real time will not redraw when a setting changes "
+                         "({Error})",
+                         ErrorCodeName(followed.Error()));
+        }
+    }
+
     // 텍스처 편집기의 그리기 서비스다(TextureEditor 7.2절).
     ShellTexturePreview textures(allocator, scenes, processor.TexturePreview());
     // ICU 데이터(fonts)는 글꼴 backend(font 안)보다 오래 살아야 하므로 먼저 만든다. 구성은 도구

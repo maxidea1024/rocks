@@ -106,6 +106,17 @@ uint64 UiRenderer::OutputRevision() const noexcept {
     return outputRevision_;
 }
 
+Result<uint64> UiRenderer::RequestMaterialValues(UiMaterialId, uint32, uint32) noexcept {
+    return Result<uint64>::Failure(ErrorCode::Unsupported);
+}
+
+Result<void> UiRenderer::TakeMaterialValues(uint64, Array<LinearColor>&) noexcept {
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+void UiRenderer::CancelMaterialValues(uint64) noexcept {
+}
+
 Result<void> UiRenderer::ApplyColorVision(const ColorVisionSettings&) noexcept {
     return Result<void>::Failure(ErrorCode::Unsupported);
 }

@@ -14,6 +14,7 @@
 #include <EditorViewport/EditorViewportInteraction.h>
 #include <EditorViewport/PreviewSceneSettings.h>
 #include <EditorViewport/EditorViewportView.h>
+#include <EditorViewport/PreviewSceneTab.h>
 #include <Inspector/InspectorView.h>
 
 #include "Clothing/ClothMotionSelfCheck.h"
@@ -32,7 +33,6 @@
 #include "Preview/MeshSectionBounds.h"
 #include "Preview/MeshSectionMenu.h"
 #include "Preview/MeshSectionSelfCheck.h"
-#include "Preview/PreviewSceneTab.h"
 #include "Sockets/MeshSocketEditing.h"
 #include "Curves/CurveInfoSelfCheck.h"
 #include "Curves/CurveInfoState.h"
@@ -142,8 +142,6 @@ constexpr TextLiteral StaticMeshEditorConvexDecompositionText =
     Loc("StaticMeshEditor.Tab.ConvexDecomposition", "Convex Decomposition");
 constexpr TextLiteral StaticMeshEditorSocketManagerText =
     Loc("StaticMeshEditor.Tab.SocketManager", "Socket Manager");
-constexpr TextLiteral MeshEditorPreviewSceneText =
-    Loc("MeshEditor.Tab.PreviewScene", "Preview Scene Settings");
 
 // 종류별 탭 id·글·배치다.
 struct MeshEditorTabs {
@@ -438,7 +436,8 @@ Result<void> MeshEditorWindow::BuildViewport(const MeshEditorWindowArgs& args) n
         return Result<void>::Failure(preview.Error());
     }
 
-    if (auto built = preview.Value()->Build(*args.editor, args.kind, previewState_); !built) {
+    if (auto built = preview.Value()->Build(*args.editor, args.kind, previewState_, args.viewports);
+        !built) {
         return built;
     }
 
@@ -626,6 +625,10 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
 
     if (morphs_) {
         morphs_->SetDocks(docks_);
+    }
+
+    if (previewScene_ && preview_ && preview_->Viewport()) {
+        ConnectPreviewSceneTab(*preview_->Viewport(), docks_, tabs.previewScene);
     }
 
     return Result<void>::Success();
@@ -995,42 +998,22 @@ Result<void> MeshEditorWindow::RegisterPreviewScene(const MeshEditorWindowArgs& 
         return Result<void>::Failure(made.Error());
     }
 
-    if (auto started = made.Value()->Start({.viewports = args.viewports,
-                                            .settings = editor.preview.settings,
-                                            .commands = editor.preview.commands,
-                                            .preview = preview_.Get(),
-                                            .shaper = editor.details.shaper});
+    const MeshPreview* preview = preview_.Get();
+    if (auto started = made.Value()->Start(
+            {.viewports = args.viewports,
+             .settings = editor.preview.settings,
+             .commands = editor.preview.commands,
+             .shaper = editor.details.shaper,
+             .scene = Delegate<EditorPreviewScene*()>::CreateLambda([preview]() noexcept {
+                 return preview != nullptr ? preview->Scene() : nullptr;
+             })});
         !started) {
         return started;
     }
 
-    auto spawner = ui::DockTabSpawner::TryCreateLambda(
-        allocator_,
-        [tab = made.Value(), shaper = editor.details.shaper](
-            Allocator& allocator) noexcept -> Result<ui::DockTabViews> {
-            auto header = ui::MakeDockTabLabel(allocator, shaper, Text(MeshEditorPreviewSceneText));
-            auto content = tab->Content();
-            if (!header || !content) {
-                return Result<ui::DockTabViews>::Failure(!header ? header.Error()
-                                                                 : content.Error());
-            }
-
-            return Result<ui::DockTabViews>::Success(
-                {.header = SharedPtr<ui::Element>(header.Value()), .content = content.Value()});
-        });
-    if (!spawner) {
-        return Result<void>::Failure(spawner.Error());
-    }
-
     previewScene_ = Move(made.Value());
-    const auto tab = MeshEditorTabsOf(args.kind).previewScene;
-    if (auto added = area.RegisterSpawner(tab, Text(MeshEditorPreviewSceneText), {},
-                                          ui::DockRole::Panel, true, true, Move(spawner.Value()));
-        !added) {
-        return added;
-    }
-
-    return area.SetTabIcon(tab, panel_icons::PreviewScene);
+    return RegisterPreviewSceneTab(allocator_, area, MeshEditorTabsOf(args.kind).previewScene,
+                                   previewScene_);
 }
 
 Result<void> MeshEditorWindow::RegisterCollision(const MeshEditorWindowArgs& args,

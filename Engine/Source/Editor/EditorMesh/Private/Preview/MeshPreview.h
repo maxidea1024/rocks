@@ -4,6 +4,7 @@
 #include "MeshPreviewState.h"
 
 #include <EditorFramework/Rendering/PreviewWorldHost.h>
+#include <EditorViewport/EditorPreviewMesh.h>
 
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
@@ -15,7 +16,6 @@
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <Object/Object.h>
-#include <World/SceneComponent.h>
 
 namespace rocks {
 class ObjectRegistry;
@@ -31,6 +31,7 @@ namespace rocks::editor {
 
 class EditorPreviewScene;
 class EditorPreviewViewport;
+class EditorViewportModuleApi;
 class ShellSceneRendering;
 struct AssetEditorArgs;
 struct EditorPreviewPick;
@@ -72,8 +73,9 @@ public:
     // viewport와 장면을 짓는다. 장면을 만들 수 없으면(셸 렌더 없음·만들기 실패) viewport만 두고
     // 성공이다 — 까닭은 로그와 안내 글이다(메시 세부는 그대로 편집할 수 있다). 오류: 문서가 에셋
     // 문서가 아님 InvalidArgument, viewport 만들기의 오류, state 듣기의 오류.
-    Result<void> Build(const AssetEditorArgs& editor, MeshEditorKind kind,
-                       MeshPreviewState& state) noexcept;
+    // viewports는 viewport에서 바꾼 조명을 저장할 모듈이다(없으면 이 창에만 남는다).
+    Result<void> Build(const AssetEditorArgs& editor, MeshEditorKind kind, MeshPreviewState& state,
+                       EditorViewportModuleApi* viewports = nullptr) noexcept;
 
     // 장면을 부순다(여러 번 불러도 된다).
     void Release() noexcept;
@@ -136,7 +138,7 @@ public:
 
     // 미리보기 World의 메시 컴포넌트다(장면이 없으면 빈 handle — self-test).
     ObjectHandle Component() const noexcept {
-        return component_;
+        return mesh_.Component();
     }
 
     // 메시 컴포넌트가 지금 그리는 LOD다(장면이 없으면 빈 값 — 시험·self-test).
@@ -166,20 +168,10 @@ public:
     bool SelfCheck(const PanelSelfCheckContext& context) const noexcept;
 
 private:
-    // 미리보기 메시 컴포넌트의 로드 상태와 경계다.
-    struct Target {
-        bool pending = true;
-        bool loaded = false;
-        ComponentBounds bounds{};
-    };
-
     // --- PreviewWorldFrameClient --- (창 상태의 LOD를 컴포넌트에 주고 스킨 자세와 천을 맞춘다)
     void UpdateFrame(double seconds) noexcept override;
 
     Result<void> BuildScene(const AssetEditorArgs& editor, AssetId mesh) noexcept;
-    Result<void> SpawnStatic(World& world, AssetId mesh) noexcept;
-    Result<void> SpawnSkeletal(World& world, AssetId mesh) noexcept;
-    Result<void> UpdateStatic(World& world, int32 forcedLodModel) noexcept;
     Result<void> UpdateSkeletal(World& world, int32 forcedLodModel) noexcept;
     // component가 그리는 메시와 LOD가 앞에 알린 것과 다르면 알린다.
     void NotifySkinnedLod(const SkeletalMeshComponent& component) noexcept;
@@ -196,7 +188,6 @@ private:
     bool Focus() noexcept;
     // 강조한 섹션이 있으면 카메라를 맞추고 참이다.
     bool FocusSection() noexcept;
-    Result<Target> ReadTarget() const noexcept;
     // 로드된 메시의 경계다(기다리는 중이면 빈 값). 실패했으면 안내 글을 보인다.
     Optional<Box<double>> TargetBounds() noexcept;
     // 스킨 메시의 기준 자세 경계다(천을 뺀 값 — 바닥과 하늘을 맞춘다). 로드 전이면 빈 값이다.
@@ -212,7 +203,7 @@ private:
     SharedPtr<EditorPreviewViewport> viewport_{};
     UniquePtr<EditorPreviewScene> scene_;
     ShellSceneRendering* scenes_ = nullptr;
-    ObjectHandle component_{};
+    EditorPreviewMesh mesh_;
     HiddenSections hidden_{};
     ClothStopped clothStopped_{};
     SectionBounds sectionBounds_{};

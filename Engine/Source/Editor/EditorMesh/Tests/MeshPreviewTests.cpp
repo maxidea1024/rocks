@@ -23,13 +23,10 @@
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewportView.h>
 
-#include <Config/ConfigContext.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
-#include <Core/Text/NamePool.h>
 #include <Localization/Loc.h>
 #include <Object/ModuleRegistration.h>
-#include <Object/ObjectRegistry.h>
 #include <ToolElements/ToolBars/ToolBar.h>
 #include <ToolElements/ToolBars/ToolBarBlock.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>

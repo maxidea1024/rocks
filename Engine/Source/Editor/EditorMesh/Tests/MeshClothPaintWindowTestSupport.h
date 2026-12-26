@@ -153,6 +153,10 @@ public:
         return rig_.sessions->Edit(config, type);
     }
 
+    Result<void> ShowSection(config::ConfigContext&, TypeId) noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
 private:
     PaintRig& rig_;
 };
