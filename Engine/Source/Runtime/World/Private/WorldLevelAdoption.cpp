@@ -661,8 +661,10 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
             entry.component = component.handle;
             entry.actor = actor.handle;
             entry.netClass = HasOwnNetFields(component.handle, false);
-            entry.placedIndex =
-                index < NumericLimits<uint16>::Max() ? static_cast<uint16>(index + 1) : uint16{0};
+            // prefab의 것은 RecordPrefabActors가 원형의 번호를 준다.
+            entry.placedIndex = batch.prefab == nullptr && index < NumericLimits<uint16>::Max()
+                                    ? static_cast<uint16>(index + 1)
+                                    : uint16{0};
             auto inserted = componentRecords_.Insert(component.handle.slot, entry);
             if (!inserted || inserted.Value() != InsertOutcome::Inserted) {
                 return rollback(inserted ? ErrorCode::InvalidArgument : inserted.Error());
@@ -686,6 +688,10 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
         if (auto allowed = CheckActorComponentRules(actor.handle); !allowed) {
             return rollback(allowed.Error());
         }
+    }
+
+    if (auto noted = RecordPrefabActors(batch); !noted) {
+        return rollback(noted.Error());
     }
 
     if (auto listed = RecordPlacedNetActors(batch); !listed) {

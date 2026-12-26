@@ -281,13 +281,13 @@ content   := … | 배치 참조면 entity(128) placedIndex(varuint) layout(32)
 
 ### 서버: 출처와 부분
 
-- **출처의 기록.** World가 적는다. `SpawnPrefab`은 추적하지 않는 spawn의 Actor마다 장부 칸 하나만 남기므로 어느 자리의 Actor인지 알 수 없다. 서버의 World에서만(`World::SetKeepsPrefabOrigins` — 명단의 `SetKeepsPlacedNetActors`와 같은 때에 켠다) prefab으로 만든 Actor마다 `{자리 번호, 딸린 것이 될 수 있는지, 지운 component의 배치 번호 목록, 인스턴스 기록}`을 갖고, 인스턴스 기록은 `{prefab, 원형의 구조 해시, Guid, 레벨 인스턴스 Guid, 살아 있는 Actor}`다. 해시는 만들 때의 것이다. 편집기에서 놀이 중에 prefab을 다시 구워도 옛 Actor가 새 해시를 말하지 않는다. Actor 레코드와 함께 없어지고 재생성이 옮긴다. 적을 메모리가 없으면 `SpawnPrefab`이 다른 할당 실패와 같이 실패한다. 적지 못한 채 두면 그 Actor는 끝까지 복제되지 않는다. 지운 번호는 편입할 때 적는다. 빈 번호로 미루어 알 수 없다. `OnAwake`가 없앤 것과 가려지지 않고, 충돌처럼 복제하지 않는 component는 부분의 목록에 없다.
+- **출처의 기록.** World가 적는다. `SpawnPrefab`은 추적하지 않는 spawn의 Actor마다 장부 칸 하나만 남기므로 어느 자리의 Actor인지 알 수 없다. 서버의 World에서만(`World::SetKeepsPrefabOrigins` — 명단의 `SetKeepsPlacedNetActors`와 같은 때에 켠다) prefab으로 만든 Actor마다 `{자리 번호, 딸린 것이 될 수 있는지, 지운 component의 배치 번호 목록, 인스턴스 기록}`을 갖고, 인스턴스 기록은 `{prefab, 원형의 구조 해시, Guid, 레벨 인스턴스 Guid, override가 지운 루트의 번호, 살아 있는 Actor}`다. 해시는 만들 때의 것이다. 편집기에서 놀이 중에 prefab을 다시 구워도 옛 Actor가 새 해시를 말하지 않는다. Actor 레코드와 함께 없어지고 재생성이 옮긴다. 적을 메모리가 없으면 `SpawnPrefab`이 다른 할당 실패와 같이 실패한다. 적지 못한 채 두면 그 Actor는 끝까지 복제되지 않는다. 지운 번호는 편입할 때 적는다. 빈 번호로 미루어 알 수 없다. `OnAwake`가 없앤 것과 가려지지 않고, 충돌처럼 복제하지 않는 component는 부분의 목록에 없다.
 - 레벨의 배치를 펼친 것은 명단이 맡으므로 적지 않는다. 레벨 key가 없어 명단도 없는 Level이면(6.50절) 적는다. 그 Actor는 실행 중에 생긴 것으로 복제하기 때문이다.
 - **배치 번호.** 기본 부분은 클래스의 표가 아니라 원형을 따른다. 그 Actor의 component를 원형의 노드 순서로 센 것이 배치 번호다(1부터 — 6.50절의 것과 같은 자리 `ComponentRecord::placedIndex`).
   - override나 `omitted`가 지운 노드도 번호를 차지한다. 살아 있는 것만 세면 뒤의 번호가 모두 밀린다.
   - 원형에 노드가 없는 component는 둘이다. 원형을 저장한 뒤 클래스에 더한 선언 component와 생성자가 만든 것은 노드의 수 다음부터 `Actor::Components()`의 차례로 이어 센다. **override가 더한 component는 0이다.** 실행 중에 더한 것으로 보낸다.
-- **부분의 목록.** `SpawnPrefab`이 편입에 `{배치 번호, 타입, component나 null}`의 목록을 넘긴다(`ActorAdoptOptions::prefabParts`). 지운 것은 null로 넣고 타입은 원형의 노드 표에서 읽는다. World는 배치 번호를 받은 대로 적고, 복제에 드는 항목을 저장된 부분(`SavedNetParts`)과 같은 자리에 둔다. 서버와 클라이언트가 같은 `SpawnPrefab`을 지나므로 목록이 같다. 기본 부분은 놓인 Actor와 같은 함수(`ReadNetPlacedParts`)로 만든다: 1번은 `NetTransform`, 그 뒤는 자기 복제 필드가 있는 것을 번호 순으로. `OnAwake`가 없앤 것도 목록에 있으므로 빈 자리가 되고 수가 어긋나지 않는다.
-- **배치 번호를 쓰는 Actor**는 레벨에 놓인 것과 prefab으로 만든 것이다. 물음 하나(`World::UsesPlacedIndices(actor)`)로 두고 6.50절의 자리 번호(`FindDeclared`·`DeclaredAt`), 부분 맞추기(`SyncParts`), 기본 부분 읽기가 모두 이것을 쓴다. 재생성도 이 표시를 옮긴다. 하나라도 클래스의 표를 보면, prefab이 더한 component에 `replicated`만 켠 것이 "실행 중에 더한 것"으로 가서 클라이언트에 둘이 된다. 편입에 `prefabParts`를 준 Actor면 참이므로 출처를 적지 않는 클라이언트에서도 같다.
+- **부분의 목록.** `SpawnPrefab`이 편입에 인스턴스 하나의 `{배치 번호, component나 null}` 목록을 넘긴다(`ActorAdoptOptions::prefabParts`, `PrefabAdoption`). 만들지 않은 것은 null로 넣는다. World는 배치 번호를 받은 대로 적고, null인 번호는 출처의 지운 목록에만 적는다. 있는 것 가운데 복제에 드는 항목은 저장된 부분(`SavedNetParts`)으로 답한다. 지운 것은 부분에 없지만 그 번호를 함께 보내므로 두 쪽의 목록이 같다. 부분은 출처를 적는 World와 서버에서 받은 Actor만 갖는다. 목록에 없는 component는 0번이다. 번호가 65,535를 넘으면 목록에서 빼고 수에만 센다. 등록이 그 수를 보고 거절한다. 기본 부분은 놓인 Actor와 같은 함수(`ReadNetPlacedParts`)로 만든다: 1번은 `NetTransform`, 그 뒤는 자기 복제 필드가 있는 것을 번호 순으로. `OnAwake`가 없앤 것도 목록에 있으므로 빈 자리가 되고 수가 어긋나지 않는다.
+- **배치 번호를 쓰는 Actor**는 레벨에 놓인 것과 prefab으로 만든 것이다. 물음 하나(`World::UsesPlacedIndices(actor)`)로 두고 6.50절의 자리 번호(`FindDeclared`·`DeclaredAt`), 부분 맞추기(`SyncParts`), 기본 부분 읽기가 모두 이것을 쓴다. 재생성도 이 표시를 옮긴다. 하나라도 클래스의 표를 보면, prefab이 더한 component에 `replicated`만 켠 것이 "실행 중에 더한 것"으로 가서 클라이언트에 둘이 된다. 편입에 `prefabParts`를 준 Actor면 참이다. `SpawnPrefab`은 출처를 적는 World와 부분 spawn에서만 준다. 출처를 적지 않는 클라이언트가 서버에서 받은 것은 부분 spawn이므로 참이다. 그 밖의 World에서는 prefab을 만들 때마다 번호를 매기는 비용을 들이지 않는다. 출처를 적기 전에 만든 prefab Actor는 장부 칸(`World::GetActorLedgerEntry`)으로 가려 등록을 거절한다.
 - **레벨의 배치를 펼칠 때**는, 명단이 있는 Level이면 `prefabParts`를 넘기지 않는다. 그 길은 override가 더한 component까지 모두 번호를 받고 두 쪽이 같다(6.50절). 넘기면 더한 것이 0번이 되어 클라이언트에 둘이 생긴다. 명단이 없는 Level이면 넘긴다.
 - prefab의 목록은 `SavedNetParts`와 같은 자리에 있지만 **자리까지 저장된 것은 아니다.** `replicateTransform`을 끈 component의 자리를 싣지 않는 규칙(6.55절, `IsKeptInPlace`)은 레벨에 놓인 Actor(`IsActorPlacedInNetLevel`)에만 쓴다. override가 옮긴 component가 원형의 자리에 남지 않는다.
 - **override를 준 spawn**(`SpawnPrefabParams::overrides`). 값의 집합은 보내지 않고, **지운 component의 배치 번호는 보낸다**. 보내지 않으면 충돌을 지운 차량이 클라이언트에서만 부딪힌다. 복제 필드와 자리는 값으로, 더한 component는 실행 중에 더한 것으로 간다. 복제하지 않는 필드에 준 값과 더한 component의 복제하지 않는 값은 클라이언트에 없다. 언리얼에서 `FinishSpawning` 앞에 쓴 복제하지 않는 값과 같다. prefab마다 한 번 경고하고 variant prefab을 쓰라고 적는다.
@@ -319,13 +319,13 @@ content   := … | 배치 참조면 entity(128) placedIndex(varuint) layout(32)
 Create    := generation(8) owned controlling hasOrigin(1) [origin] baseParts schema* …
 origin    := token(Prefab) root(varuint) companion(1) hasInstance(1) [instance] hasRemoved(1) [removed]
 content   := … | prefab 출처면 asset(128) layout(32)
-instance  := guid(128) hasLevel(1) [guid(128)]
-removed   := count(varuint) index(varuint)*   // 배치 번호, 커지는 차례
+instance  := guid(128) hasLevel(1) [guid(128)] hasRemovedRoots(1) [removed]
+removed   := count(varuint) index(varuint)*   // 배치 번호나 루트 번호, 커지는 차례
 ```
 
 - 토큰의 종류에 `Prefab`을 더한다. 내용은 에셋 ID와 **구조의 해시**다. 구조는 원형의 노드마다의 타입, 소유 노드, 루트 Actor의 차례다. 값은 넣지 않는다. 값까지 같은지는 접속할 때의 콘텐츠 해시가 본다(NW6f). 두 쪽이 원형에서 같은 함수(`PrefabArchetype::NetLayout`)로 구한다. 원형이 이미 가진 노드 표만 읽으므로 객체를 펼치지 않는다. 해시는 정의에만 있으므로 발사체 하나의 출처는 번호를 안 뒤에 5 byte 안팎이다(계산값).
-- 인스턴스는 루트 Actor가 둘 이상인 원형일 때만 싣는다. Entity ID와 인스턴스 안의 참조가 쓴다. 레벨 인스턴스인 Level에 만들면 World가 Entity ID를 그 Guid로 한 번 더 유도하므로 그것도 싣는다.
-- **읽는 때의 위반**: null인 토큰, 다른 종류로 정의한 번호, 1,024 이상의 루트 번호, 0이거나 1,023을 넘거나 앞보다 크지 않은 배치 번호, 남은 bit보다 많은 수, 빈 Guid, `companion`인데 기본 부분이 둘이 아니거나 타입 둘이 Actor와 `NetTransform`이 아님, 같은 번호와 generation의 생성 레코드가 다른 출처를 말함. 에셋이 있어야 알 수 있는 것은 위반이 아니라 `TypeMismatch`다(아래).
+- 인스턴스는 루트 Actor가 둘 이상인 원형일 때만 싣는다. Entity ID와 인스턴스 안의 참조가 쓴다. 레벨 인스턴스인 Level에 만들면 World가 Entity ID를 그 Guid로 한 번 더 유도하므로 그것도 싣는다. **override가 지운 루트의 번호**도 싣는다. 서버에서 그 루트를 가리키는 `SoftEntityId`는 비어 있다. 보내지 않으면 이쪽은 아직 오지 않은 Actor로 알고 유도한 ID를 적어, 복제하지 않는 필드의 값이 끝까지 다르다. 만든 뒤에 없앤 루트는 넣지 않는다. 그때는 서버의 값도 남아 있다.
+- **읽는 때의 위반**: null인 토큰, 다른 종류로 정의한 번호, 1,024 이상의 루트 번호(지운 것 포함), 앞보다 크지 않은 지운 루트, 만들 루트가 지운 것에 듦, 0이거나 1,023을 넘거나 앞보다 크지 않은 배치 번호, 남은 bit보다 많은 수, 빈 Guid, `companion`인데 기본 부분이 둘이 아니거나 타입 둘이 Actor와 `NetTransform`이 아님, 같은 번호와 generation의 생성 레코드가 다른 출처를 말함. 에셋이 있어야 알 수 있는 것은 위반이 아니라 `TypeMismatch`다(아래).
 - 합과 `verify_dirty`는 출처를 보지 않는다. 바뀌지 않는 값이다. 출처는 상태 글(6.41절)에 한 줄로 적는다.
 
 ### 받는 쪽: 에셋 기다리기
@@ -337,17 +337,18 @@ removed   := count(varuint) index(varuint)*   // 배치 번호, 커지는 차례
 - 로드가 실패하면 에셋마다 한 번 오류를 남기고 그 에셋의 객체를 만들지 않는다. 레코드는 읽어서 버린다. 이 World에서는 다시 걸지 않는다. 다시 걸면 초당 수십 번 쏘는 발사체가 그만큼 디스크를 읽는다. `net.repl.asset_failed`로 센다.
 - **상대를 믿지 않는다.** 로드를 걸기 전에 카탈로그에서 그 에셋이 있고 `PrefabAsset`인지 본다. 아니면 로드 실패다. World 하나가 기억하는 에셋(걸린 것, 읽은 것, 실패한 것)은 4,096개까지다. 넘으면 한 번 알리고 새 에셋의 객체를 만들지 않는다. 그 뒤로는 로그도 기록도 늘지 않는다.
 - 읽은 원형의 lease는 World가 닫힐 때까지 받는 쪽이 쥔다. 놓으면 마지막 발사체가 사라질 때 에셋이 내려가고, 다음 발사체가 다시 로드를 기다린다.
-- **`TypeMismatch`**: 원형의 구조 해시가 토큰의 것과 다름, 루트 번호나 `removed`의 번호가 원형에 없음, `removed`가 루트 component를 가리킴, 루트가 여럿인데 인스턴스가 없거나 그 반대, 부분의 수나 타입이 레코드와 다름(딸린 것은 견주지 않는다 — 레코드의 부분이 언제나 둘이고, 이쪽은 `NetTransform`만 더한다). 콘텐츠가 다르다는 뜻이므로 연결을 `ContentMismatch`로 닫는다(6.24절과 같다). 에디터 데이터가 있는 구성과 쿠킹한 구성은 노드가 다르므로 서로 접속하지 못한다.
+- **`TypeMismatch`**: 원형의 구조 해시가 토큰의 것과 다름, 루트 번호(지운 것 포함)나 `removed`의 번호가 원형에 없음, 루트가 여럿인데 인스턴스가 없거나 그 반대, 부분의 수나 타입이 레코드와 다름(딸린 것은 견주지 않는다 — 레코드의 부분이 언제나 둘이고, 이쪽은 `NetTransform`만 더한다). 콘텐츠가 다르다는 뜻이므로 연결을 `ContentMismatch`로 닫는다(6.24절과 같다). 에디터 데이터가 있는 구성과 쿠킹한 구성은 노드가 다르므로 서로 접속하지 못한다.
 - 서버의 World에 `PrefabSubsystem`이 있는데 클라이언트에 없으면 원형을 만들 수 없다. 로드 실패와 같이 다룬다.
 
 ### 받는 쪽: 만들기
 
-생성 레코드마다 루트 Actor 하나를 편입한다. `SpawnPrefab`에 넷을 더한다.
+생성 레코드마다 루트 Actor 하나를 편입한다. `SpawnPrefabParams::partial`(`PrefabPartialSpawn`)이 아래의 넷과 `received`(6.24절의 받은 Actor)를 갖는다. `tracked`, `fromLevel`, `overrides`, `entityFrame`, `transform`, `attachParent`와 함께 주면 `InvalidArgument`다.
 
-- **`roots`**: 만들 루트 Actor의 번호. 비면 전부다. 고르지 않은 루트와 그 아래의 노드는 만들지 않지만 override가 **지운 것과는 다르다**. 지운 노드를 가리키는 `SoftEntityId`는 비운다(`omitted`만 있을 때도 같다). 고르지 않은 노드를 가리키는 것에는 인스턴스에서 유도한 Entity ID를 쓴다. 그 Actor가 뒤에 와도 찾는다. 고른 루트가 없는 부분 그래프는 열지 않는다. 열면 루트 N개를 나눠 만드는 일이 N × 전체 노드가 된다.
-- **`omitted`**: 만들지 않을 component의 배치 번호. 서버가 보낸 `removed`다. override가 지운 노드와 같은 길이다.
-- **`deferred`**: 편입만 하고 hook을 돌리지 않는다. 그 뒤는 `World::FinishSpawning`이다. `SpawnActorDeferred`와 같은 상태다. 다만 스크립트 Actor에는 서버의 prefab spawn처럼 "이미 읽은 것"으로 간다. 저장 상태 접점에는 알리지 않는다. 클라이언트에는 저장 관리자가 없다. 자리는 원형의 값 그대로 두고(`ActorAdoptTransform::None`) 앵커 frame을 넘기지 않는다. 넘기면 변환이 있는 중첩 prefab의 편입이 언제나 거절된다. 처음 자리는 6.31절대로 첫 값이 정한다.
-- **`ownEntityId`**: 인스턴스 Guid를 참조의 유도에만 쓰고 이 Actor에는 새 ID를 준다.
+- **`roots`**: 만들 루트 Actor의 번호(커지는 차례). 비면 전부다. 고르지 않은 루트와 그 아래의 노드는 만들지 않지만 override가 **지운 것과는 다르다**. 고르지 않은 루트를 가리키는 `SoftEntityId`에는 인스턴스에서 유도한 Entity ID를 쓴다. 그 Actor가 뒤에 와도 찾는다. `SoftEntityId`는 Actor만 가리키므로 루트마다 하나만 대응시킨다. 고른 루트가 없는 부분 그래프는 열지 않는다. 열면 루트 N개를 나눠 만드는 일이 N × 전체 노드가 된다.
+- **`omitted`**: 만들지 않을 component의 배치 번호. 서버가 보낸 `removed`다. override가 지운 노드와 같은 길이다. 루트를 하나만 만들 때 준다. 루트 component도 뺄 수 있다. 서버의 override가 지울 수 있으므로 두 쪽이 같은 모양이 된다. 클래스가 선언한 component는 뺄 수 없고(override도 지우지 못한다) `InvalidArgument`다.
+- **`removedRoots`**: 인스턴스에서 지운 루트의 번호. 그것을 가리키는 `SoftEntityId`를 비운다. `roots`에 있으면 `InvalidArgument`다.
+- **언제나 미룬다.** 편입만 하고 hook을 돌리지 않는다. 그 뒤는 `World::FinishSpawning`이다. `SpawnActorDeferred`와 같은 상태다. 다만 스크립트 Actor에는 서버의 prefab spawn처럼 "이미 읽은 것"으로 간다. 저장 상태 접점에는 알리지 않는다. 저장은 prefab 전체로만 되살리므로, 알리면 일부만 만든 것이 전체로 돌아온다. 바로 시작하는 길은 두지 않는다. 다른 루트에 붙어 저장된 Actor를 혼자 만들면 세계에서의 자리를 정할 수 없다. 자리는 원형의 값 그대로 두고(`ActorAdoptTransform::None`) 앵커 frame을 넘기지 않는다. 넘기면 변환이 있는 중첩 prefab의 편입이 언제나 거절된다. 처음 자리는 6.31절대로 첫 값이 정한다.
+- **`ownEntityId`**: 인스턴스 Guid를 참조의 유도에만 쓰고 이 Actor에는 새 ID를 준다. 함께 만든 Actor와 자기를 가리키는 `SoftEntityId`는 새 ID를 따른다. 레벨 인스턴스인 Level에서는 `InvalidArgument`다. 저장된 값이 그 Level 안의 ID라 새 ID를 적을 수 없다. 받은 Actor는 persistent Level에 만들므로 걸리지 않는다.
 
 **Entity ID.** 인스턴스가 있으면 서버와 같은 값으로 만든다. 복제한 `SoftEntityId`가 이쪽에서도 같은 Actor를 찾는다. 만들기 전에 그 ID의 Actor가 있는지 World에 묻는다(`FindActorByEntityId`). 따로 적어 두는 표는 없다. World는 파괴를 요청한 때에 ID를 비우므로 같은 수신 단계에서 없애고 다시 만들 수 있다.
 
@@ -387,15 +388,15 @@ removed   := count(varuint) index(varuint)*   // 배치 번호, 커지는 차례
 
 | 단계 | 내용 |
 | --- | --- |
-| NW6e5a | World의 출처 기록(지운 번호 포함), 부분의 목록과 배치 번호, `UsesPlacedIndices`와 재생성, `createOnClients`. Prefab의 `roots`·`omitted`·`deferred`·`ownEntityId`, `NetLayout` |
+| NW6e5a | World의 출처 기록(지운 번호 포함), 부분의 목록과 배치 번호, `UsesPlacedIndices`와 재생성, `createOnClients`. Prefab의 `roots`·`omitted`·`removedRoots`·`ownEntityId`(언제나 미룬 상태), `NetLayout` |
 | NW6e5b | `NetReplication`: 출처의 wire와 `Prefab` 토큰, `NotReady`, `ResendInitialFields` |
 | NW6e5c | `NetGame`: 등록과 딸린 Actor(등록을 지키는 곳, 두 번 도는 `Update`, 번호를 견주는 배치), 에셋 기다리기, 만들기, 진단 |
 | NW6e5d | 인스턴스 안의 참조: 끊긴 자리의 목록, `AddEntityLinks`, 주체로 찾기와 지우기, `Required`의 까닭 |
 
 **시험.**
 
-- Prefab·World: 루트 하나씩 나눠 만든 것과 한 번에 만든 것의 값이 같음(중첩 prefab, 부분 그래프가 나뉜 큰 원형 포함). 변환이 있는 중첩 prefab의 루트를 `deferred`로 만듦. 고르지 않은 노드와 지운 노드의 `SoftEntityId`(배열, struct 안, `omitted`만 있을 때). 미룬 Actor가 `FinishSpawning` 전에 hook·Tick·등록이 없음, 미룬 채 없앰. 모든 할당 실패에서 남는 것이 없음(출처 기록 포함). 배치 번호: override가 가운데를 지움, 더함, 둘을 함께 함, 클래스에 선언 component가 늘어남, 생성자가 만든 것. 기록이 재생성을 따라감. 만들고 없애기를 되풀이해도 기록이 늘지 않음. 레벨 인스턴스 Level에 만든 것의 Entity ID.
-- wire: 왕복, 위반마다 하나, 정의의 손실과 중복, 표가 찬 `Literal`, 인스턴스와 `removed`가 있고 없는 것.
+- Prefab·World: 루트 하나씩 나눠 만든 것과 한 번에 만든 것의 값이 같음(중첩 prefab, 부분 그래프가 나뉜 큰 원형 포함). 변환이 있는 중첩 prefab의 루트를 만듦. 다른 루트에 붙어 저장된 루트를 혼자·함께 만듦. 고르지 않은 루트와 지운 루트의 `SoftEntityId`(배열과 struct 안은 `RemapEntities`의 시험이 본다), `ownEntityId`일 때 함께 만든 것을 가리킴. 루트 component와 자식이 붙은 component를 뺀 것이 override로 지운 것과 같음. 큰 원형에서 여는 그래프의 수. 저장 접점에 알리지 않음. 출처를 적지 않는 World의 보통 spawn은 번호를 매기지 않음. 미룬 Actor가 `FinishSpawning` 전에 hook·Tick·등록이 없음, 미룬 채 없앰. 모든 할당 실패에서 남는 것이 없음(출처 기록 포함). 배치 번호: override가 가운데를 지움, 더함, 둘을 함께 함, 클래스에 선언 component가 늘어남, 생성자가 만든 것. 기록이 재생성을 따라감. 만들고 없애기를 되풀이해도 기록이 늘지 않음. 레벨 인스턴스 Level에 만든 것의 Entity ID.
+- wire: 왕복, 위반마다 하나, 정의의 손실과 중복, 표가 찬 `Literal`, 인스턴스와 `removed`와 지운 루트가 있고 없는 것.
 - 두 World, 받은 것: 루트 하나·여럿, 도착 순서의 모든 순열, 일부만 범위에 듦(`OwnerOnly`), 나갔다 돌아옴, 한 수신에 나감과 들어옴이 겹침, 서버가 하나만 없앰, 구조가 다른 원형, 추적과 비균일 중첩과 회전을 함께 준 것, `replicateTransform`을 끈 것, 늦게 들어온 연결, 등록하지 않는 것마다 오류 하나, 시작 전에 이쪽 게임이 없앰.
 - 부분: prefab이 더한 component가 `replicated`만 켠 것일 때 하나뿐임, 거기에 붙은 Actor, `OnAwake`가 등록 전에 기본 부분을 없앰, 루트가 아닌 component의 Actor 사이 부착, 복제하지 않는 충돌 component를 override로 지우고 `OnAwake`가 다른 것을 없앰, 레벨에 놓인 prefab의 override가 복제 component를 더함(하나뿐임), `replicateTransform`을 끈 component를 override가 옮김.
 - 신원: 떼어 냄 → 다시 켬 → 나갔다 돌아옴, 같은 Guid의 되살리기에서 생성이 먼저 옴, 서로 다른 두 prefab에 같은 `instanceGuid`, 같은 `instanceGuid`를 두 레벨 인스턴스에 줌, 레벨 인스턴스 Level의 `SoftEntityId` 경고.

@@ -372,6 +372,11 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 | `World::FindPlacedNetActor(level, entity)`·`IsPlacedNetActor(actor)` | 명단에서 ID로 찾기, 명단의 Actor인지 |
 | `World::FindSavedNetActor(actor)`·`SavedNetParts(actor)`·`IsActorPlacedInNetLevel(actor)` | 레벨에서 온 Actor의 저장된 구성(명단에 없어도 답한다). 명단이 있는 Level에 놓인 Actor인지. 꺼진 채 놓인 Actor는 자기 복제 필드가 있는 component나 모르는 타입이라 건너뛴 component가 있을 때만 적는다. 그 밖에는 null이다. 켜지 않은 Actor가 대부분이므로 모두 적지 않는다. 명단(`PlacedNetActors`)에는 나타나지 않고 해시에도 들지 않으며, 클라이언트도 받는 것으로 표시하지 않는다 |
 | `World::GetPlacedIndex(component)`·`FindPlacedComponent(actor, index)` | 배치 번호. 실행 중에 더했으면 0 |
+| `World::SetKeepsPrefabOrigins(keeps)`·`FindPrefabOrigin(actor)` | prefab으로 만든 Actor의 출처(`PrefabActorOrigin`: 인스턴스 기록, 루트의 번호, component의 수, 지운 번호, 딸린 것이 될 수 있는지)를 적게 하고 묻는다. 서버의 복제가 World에 붙을 때 켠다. 인스턴스 기록에는 override가 지운 루트의 번호도 있다. 이미 만든 것에는 생기지 않으므로 `GetActorLedgerEntry`로 가려낸다. 재생성이 옮긴다(게임 네트워킹 6.59절) |
+| `ActorAdoptOptions::prefabParts` | prefab 인스턴스 하나의 출처와 배치 번호(`PrefabAdoption`). 명단이 있는 Level의 `fromLevel` 편입에 주면 `InvalidArgument`다. 그 번호는 명단이 정한다. 모양이 맞지 않아도 `InvalidArgument`이고 아무것도 남지 않는다 |
+| `ActorAdoptOptions::deferred` | hook을 돌리지 않고 `SpawnActorDeferred`가 만든 상태로 둔다. Actor마다 `FinishSpawning`을 부르거나 없앤다. `fromLevel`, `spawnedPrefab`과 함께 줄 수 없다 |
+| `World::UsesPlacedIndices(actor)` | 배치 번호로 component를 가리키는 Actor인지. 명단이 있는 Level에 놓였거나 `prefabParts`로 편입했다. 출처를 적지 않는 World에서는 서버에서 받은 것만 그렇게 편입한다 |
+| `ActorReplication::createOnClients` | 복제하지 않는 Actor를, 함께 만든 복제하는 Actor가 있을 때 클라이언트에도 만들지. 기본은 켜짐이고 편입할 때 한 번 읽는다 |
 | `World::PlacedRevision()` | 명단이 있는 Level에 놓인 Actor와 그 저장된 component가 생기거나 없어질 때마다 커지는 번호. 실행 중에 prefab으로 만든 것은 배치 번호가 있어도 세지 않는다. 저장된 ID로 찾아 둔 handle을 다시 찾을지 정하는 데 쓴다(게임 네트워킹 6.58절) |
 | `World::GetPlacedLayout(component)` | 저장된 component의 첫 번째부터 이것까지의 타입으로 만든 값. 배치 번호가 같은 두 쪽의 component가 정말 같은 것인지 견준다. 재생성이 옮긴다 |
 | `World::SetEntityLinkFilter(filter, owner)` | 셀 사이 연결을 채우기 바로 앞에 묻는 곳 하나. 거짓이면 채우지 않고 연결을 버린다 |

@@ -370,6 +370,7 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
     if (ActorRecord* forgotten = FindActorRecord(actor)) {
         placedRevision_ += forgotten->fromLevel ? 1 : 0;
         ForgetEntityId(*forgotten);
+        LeavePrefabInstance(*forgotten);
         KeepReplicationForRegeneration(*forgotten);
         DropPlacedNetActor(*forgotten);
         // 열린 재생성 자리를 채운 새 Actor가 지워지면(버림·생성 끝 실패) 그 Actor는 목록에서 다시

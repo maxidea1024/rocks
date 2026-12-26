@@ -394,6 +394,41 @@ private:
     bool bound_ = false;
 };
 
+// 원형의 일부만 만드는 spawn이다(SpawnPrefabParams::partial). 서버가 prefab으로 만든 Actor 하나를
+// 클라이언트가 같은 prefab에서 만들 때 쓴다(Docs/Design/GameNetworking 6.59절).
+//
+// 만든 것은 World::SpawnActorDeferred가 만든 상태다. hook이 돌지 않았고 루트의 상대 배치는 원형의
+// 값 그대로다. 다른 루트에 붙어 저장된 것도 붙이지 않는다. 그래서 transform과 attachParent를 줄 수
+// 없다. 저장 상태 접점에도 알리지 않는다. 저장은 prefab 전체로만 되살린다.
+//
+// 사용 예(원형의 루트 Actor 2번만, hook을 돌리기 전 상태로):
+//   const uint32 root = 2;
+//   PrefabPartialSpawn partial;
+//   partial.roots = Span<const uint32>(&root, 1);
+//   partial.removedRoots = gone;
+//   params.partial = &partial;
+//   auto spawned = SpawnPrefab(prefabs, lease, params);
+//   ... 값을 채운다 ...
+//   auto finished = world.FinishSpawning(spawned.Value().actors[0]);
+struct PrefabPartialSpawn {
+    // 만들 루트 Actor의 번호다(PrefabArchetype::Roots()의 차례). 커지는 순서다. 비면 전부다. 고르지
+    // 않은 루트는 지운 것이 아니다. 그것을 가리키는 SoftEntityId는 그 Actor가 뒤에 생기면 찾는 값이
+    // 되고, 객체 참조는 null이 된다.
+    Span<const uint32> roots;
+    // 만들지 않을 component의 배치 번호다(PrefabArchetype::RootComponents). 커지는 순서다. 루트를
+    // 하나만 만들 때 줄 수 있다. 클래스가 선언한 component는 뺄 수 없다.
+    Span<const uint16> omitted;
+    // 인스턴스에서 지운 루트 Actor의 번호다(PrefabInstanceOrigin::removedRoots). 커지는 순서이고
+    // roots에 있을 수 없다. 그것을 가리키는 SoftEntityId는 비운다.
+    Span<const uint32> removedRoots;
+    // 만든 Actor에 instanceGuid에서 유도하지 않은 새 Entity ID를 준다. 함께 만든 Actor를 가리키는
+    // SoftEntityId는 새 ID를 따르고, 나머지는 instanceGuid에서 유도한다. 레벨 인스턴스인 Level에는
+    // 쓸 수 없다. 저장된 값이 그 Level 안의 ID라 새 ID를 적을 수 없다.
+    bool ownEntityId = false;
+    // 서버에서 복제로 받은 Actor다(ActorAdoptOptions::received).
+    bool received = false;
+};
+
 // 인스턴스 하나의 spawn 인자다.
 struct SpawnPrefabParams {
     // 들어갈 Level이다(이 World의 살아 있는 Level).
@@ -431,6 +466,9 @@ struct SpawnPrefabParams {
     // 포인터를 쓰는 인스턴스는 검증·대응을 한 번만 한다. spawn이 끝날 때까지 살아 있어야 한다.
     // PF4d2까지 원형 노드의 값·key 항목과 노드 삭제를 적용한다(added가 있으면 Unsupported).
     const PrefabOverrideSet* overrides = nullptr;
+    // 원형의 일부만 만든다(null이면 전부). tracked, fromLevel, overrides, entityFrame과 함께 줄 수
+    // 없다(InvalidArgument). spawn이 끝날 때까지 살아 있어야 한다.
+    const PrefabPartialSpawn* partial = nullptr;
     // override 진단을 받는다(들어올 때 비우지 않고 끝에 붙인다 — 실패해도 그때까지 붙인 진단이
     // 남는다). null이면 종류·코드마다 Warning 로그 한 줄이다.
     Array<PrefabOverrideIssue>* issues = nullptr;

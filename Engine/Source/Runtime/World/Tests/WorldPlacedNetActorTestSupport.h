@@ -469,4 +469,27 @@ struct RosterRemap {
     usize count = 0;
 };
 
+// component 하나만 다시 만든다. 실패하면 null이다.
+inline ObjectHandle RegenerateComponent(RosterScene& scene, World& world,
+                                        ObjectHandle old) noexcept {
+    ComponentRegenerationRecord record(scene.allocator);
+    if (!world.CaptureComponentRegeneration(old, record) ||
+        !world.EndComponentsForRegeneration(Span<const ObjectHandle>(&old, 1))) {
+        return {};
+    }
+
+    auto fresh = world.AddComponentForRegeneration(record.actor, record.type, record);
+    if (!fresh) {
+        return {};
+    }
+
+    RosterRemap remap;
+    remap.Add(old, fresh.Value());
+    return world.RestoreComponentRegeneration(fresh.Value(), record, &RosterRemap::Map, &remap) &&
+                   world.RemapRegeneratedHandles(&RosterRemap::Map, &remap) &&
+                   world.FinishComponentRegeneration(fresh.Value())
+               ? fresh.Value()
+               : ObjectHandle{};
+}
+
 } // namespace rocks::world_placed_net_actor_test

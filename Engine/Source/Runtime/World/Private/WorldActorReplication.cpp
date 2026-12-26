@@ -92,6 +92,12 @@ Result<void> World::SetActorReplicated(ObjectHandle actor, bool replicated) noex
 }
 
 void World::OnActorReplicationAssigned(ObjectHandle actor, bool enabled) noexcept {
+    // 한 번이라도 켰으면 그 뒤로는 스스로 복제하거나 떼어 낸 것이다.
+    if (ActorRecord* record = FindActorRecord(actor);
+        enabled && record != nullptr && record->prefab) {
+        record->prefab->origin.companion = false;
+    }
+
     // 레벨의 Actor는 클라이언트에도 있다. 시작하기 앞에 없어져도 끝을 알리도록 켜는 순간부터
     // 알린다. 명단의 Actor는 Placed가 표시를 세운다.
     if (ActorRecord* record = FindActorRecord(actor); enabled && record != nullptr &&

@@ -29,6 +29,7 @@
 #include <World/ActorNoise.h>
 #include <World/ActorPlacement.h>
 #include <World/PlacedNetActors.h>
+#include <World/PrefabOrigins.h>
 #include <World/ActorRegeneration.h>
 #include <World/ComponentAnchorFrame.h>
 #include <World/ActorObserver.h>
@@ -393,6 +394,15 @@ struct ActorAdoptOptions {
     // 서버에서 복제로 받은 Actor들이다(World::MarkActorReceived와 같은 표시). OnAwake도 맞는
     // HasAuthority를 보게 hook보다 먼저 세운다.
     bool received = false;
+    // 선택 — prefab으로 만든 인스턴스 하나의 출처와 배치 번호다. 주면 배치 번호를 components의
+    // 차례가 아니라 여기서 받는다(World::UsesPlacedIndices). 명단이 있는 Level에 fromLevel로
+    // 편입하면 InvalidArgument다. 그런 것의 번호는 명단이 정한다. 모양이 맞지 않아도
+    // InvalidArgument다.
+    const PrefabAdoption* prefabParts = nullptr;
+    // hook을 돌리지 않고 World::SpawnActorDeferred가 만든 상태로 둔다. 부르는 쪽이 Actor마다
+    // World::FinishSpawning을 부르거나 없앤다. fromLevel이나 spawnedPrefab과 함께 주면
+    // InvalidArgument다.
+    bool deferred = false;
 };
 
 // World::AdoptActors 결과다.
@@ -866,7 +876,9 @@ public:
     // 것의 PlacedNetActor::actor는 올릴 때의 것이다. 게임이 그 뒤에 더하고 뺀 것은 나타나지 않는다.
     // 유효한 때는 PlacedNetActors와 같다.
     const PlacedNetActor* FindSavedNetActor(ObjectHandle actor) const noexcept;
-    // 그 구성의 복제하는 부분이다. 배치 번호 순이다. 없으면 비어 있다.
+    // 그 구성의 복제하는 부분이다. 배치 번호 순이다. 없으면 비어 있다. prefab으로 만든 것도 원형에
+    // 있던 부분을 답한다(출처를 적는 World와, 서버에서 받은 Actor만). 그때의 span은 actor가 있는
+    // 동안 유효하다. 게임이 없앤 것도 남아 있다.
     Span<const PlacedNetPart> SavedNetParts(ObjectHandle actor) const noexcept;
     // 명단에는 없지만 저장 기록에 따라 없앤, 전에 복제하던 Actor의 Entity ID다.
     Span<const Guid> RemovedNetActors(ObjectHandle level) const noexcept;
@@ -876,9 +888,28 @@ public:
     // 명단이 온전한지다. 온전하지 않으면 상대의 명단과 견줄 수 없다.
     LevelRosterState GetLevelRosterState(ObjectHandle level) const noexcept;
 
+    // 이 뒤에 prefab으로 만드는 Actor마다 출처를 적게 한다(FindPrefabOrigin). 서버의 복제가 World에
+    // 붙을 때 켠다. 적을 메모리가 없으면 그 편입이 실패한다.
+    void SetKeepsPrefabOrigins(bool keeps) noexcept;
+    bool KeepsPrefabOrigins() const noexcept {
+        return keepsPrefabOrigins_;
+    }
+    // prefab으로 만든 actor의 출처다. 적지 않았으면 null이다. actor가 있는 동안 유효하고,
+    // 재생성하면 새 Actor가 이어받는다. prefab으로 만들었는데 적지 않은 것은 GetActorLedgerEntry로
+    // 가린다.
+    //   if (const PrefabActorOrigin* origin = world.FindPrefabOrigin(actor)) {
+    //       Write(origin->instance->prefab, origin->root);
+    //   }
+    const PrefabActorOrigin* FindPrefabOrigin(ObjectHandle actor) const noexcept;
+    // actor의 component를 배치 번호로 가리키는지다. 명단이 있는 Level에 놓인 것과, prefab으로
+    // 만들면서 번호를 받은 것(ActorAdoptOptions::prefabParts)이 참이다. 거짓이면 클래스가 선언한
+    // subobject의 자리로 가리킨다.
+    bool UsesPlacedIndices(ObjectHandle actor) const noexcept;
+
     // component가 소유 Actor의 저장된 component 가운데 몇 번째인지다. 1부터 세고, 실행 중에
     // 더했거나 65,535번째를 넘거나 이 World에 없으면 0이다. 레벨이나 prefab에서 온 Actor만 번호를
-    // 갖는다. 앞의 component를 빼도 바뀌지 않는다.
+    // 갖는다. 앞의 component를 빼도 바뀌지 않는다. prefab으로 만든 것은 원형에서의 차례이고,
+    // override가 지운 것도 번호를 차지하며 override가 더한 것은 0이다.
     uint16 GetPlacedIndex(ObjectHandle component) const noexcept;
     // 그 번호의 component다. 없으면 null이다.
     ObjectHandle FindPlacedComponent(ObjectHandle actor, uint16 placedIndex) const noexcept;
@@ -3377,6 +3408,10 @@ private:
         bool rerooted = false;
         // 부분인 동안 살려 두는 객체다(NewNetObject). 처음 쓸 때 만든다.
         UniquePtr<Array<RootRef<Object>>> netHeld;
+        // 배치 번호를 prefab의 원형에서 받았다(ActorAdoptOptions::prefabParts).
+        bool prefabIndices = false;
+        // 출처와 원형의 부분이다. 적지 않았으면 null이다.
+        UniquePtr<detail::PrefabActorRecord> prefab;
         // 외부 장부 칸이다(BindActorLedger — 0이면 없음).
         uint32 ledgerEntry = 0;
         // 외부 장부 둘째 칸이다(ActorAdoptGroup::ledgerInstance — 0이면 없음).
@@ -3939,6 +3974,17 @@ private:
     usize CountPlacedForRegeneration(Span<const ObjectHandle> actors,
                                      Span<const ObjectHandle> components) const noexcept;
     void KeepPlacedForRegeneration(ObjectHandle component) noexcept;
+    // --- prefab으로 만든 Actor의 출처(WorldPrefabOrigins.cpp) ---
+    // 편입 인자를 본다. 묶음을 모은 뒤, World를 바꾸기 전에 부른다.
+    Result<void> CheckPrefabAdoption(const detail::ActorBatch& batch,
+                                     const ActorAdoptOptions& options) const noexcept;
+    // 배치 번호를 매기고 출처를 적는다. 실패하면 부르는 쪽이 묶음의 레코드를 지운다.
+    Result<void> RecordPrefabActors(const detail::ActorBatch& batch) noexcept;
+    // 레코드를 지우기 앞에, 함께 만든 Actor의 목록에서 뺀다.
+    static void LeavePrefabInstance(ActorRecord& record) noexcept;
+    // 재생성한 Actor가 옛 것의 출처를 이어받는다.
+    static void TakePrefabOrigin(ActorRecord& record,
+                                 UniquePtr<detail::PrefabActorRecord> prefab) noexcept;
     // 끝낸 component의 배치 번호와 명단의 자리를 대신하는 것으로 옮긴다.
     void RemapPlacedComponents(ActorRegenerationRemap remap, void* user) noexcept;
     // level의 배치 기록 원소 수다.
@@ -4382,6 +4428,9 @@ private:
         // 옛 Actor가 편집기가 잠시 보이는 Actor였다.
         bool editorPreview = false;
 #endif
+        bool prefabIndices = false;
+        // 옛 Actor의 출처다. 받고 돌려주는 때는 netSubobjects와 같다.
+        UniquePtr<detail::PrefabActorRecord> prefab;
         // 옛 Actor와 함께 복제하던 객체다. 옛 Actor를 정리하는 끝에 받는다. 자리를 채운 Actor가
         // 갖고, 채우기를 되돌리면 돌아온다.
         UniquePtr<Array<ObjectHandle>> netSubobjects;
@@ -4541,6 +4590,8 @@ private:
     bool askingReloaders_ = false;
     // SetKeepsPlacedNetActors
     bool keepsPlacedNetActors_ = false;
+    // SetKeepsPrefabOrigins
+    bool keepsPrefabOrigins_ = false;
     uint64 placedRevision_ = 1;
     bool notifyingLevels_ = false;
     Array<StreamingProviderEntry> streamingProviders_;

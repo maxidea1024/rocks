@@ -809,6 +809,7 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
         slot.spawnedList = entry->spawnedList;
         slot.fromLevel = entry->fromLevel;
         slot.netPlaced = entry->netPlaced;
+        slot.prefabIndices = entry->prefabIndices;
         slot.placementAnnounced = entry->placementAnnounced;
         slot.netReceived = entry->netReceived;
 #if ROCKS_WITH_EDITOR_DATA
@@ -879,6 +880,7 @@ void World::KeepReplicationForRegeneration(ActorRecord& record) noexcept {
             slot.netRefused = record.netRefused;
             slot.goneOnClients = record.goneOnClients;
             slot.netSubobjects = Move(record.netSubobjects);
+            slot.prefab = Move(record.prefab);
         }
     }
 }
@@ -1165,6 +1167,8 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     }
 
     fresh->netSubobjects = Move(filled.netSubobjects);
+    fresh->prefabIndices = filled.prefabIndices;
+    TakePrefabOrigin(*fresh, Move(filled.prefab));
     filled.ledgerEntry = 0;
     filled.ledgerInstance = 0;
     filled.filled = true;

@@ -451,7 +451,9 @@ const PlacedNetActor* World::FindSavedNetActor(ObjectHandle actor) const noexcep
 Span<const PlacedNetPart> World::SavedNetParts(ObjectHandle actor) const noexcept {
     const PlacedNetActor* saved = FindSavedNetActor(actor);
     if (saved == nullptr) {
-        return {};
+        const ActorRecord* record = FindActorRecord(actor);
+        return record != nullptr && record->prefab ? record->prefab->parts.View()
+                                                   : Span<const PlacedNetPart>();
     }
 
     const LevelNetRoster& roster = *FindLevelRecord(FindActorRecord(actor)->level)->roster;
@@ -604,18 +606,26 @@ void World::RemapPlacedComponents(ActorRegenerationRemap remap, void* user) noex
         }
     }
 
-    for (LevelRecord& level : levels_) {
-        if (!level.roster || regenerationPlaced_.IsEmpty()) {
-            continue;
+    const auto move = [&](Array<PlacedNetPart>& parts) noexcept {
+        for (PlacedNetPart& part : parts) {
+            const ObjectHandle old = part.component;
+            (void)RemapRegenerationHandle(part.component, remap, user);
+            if (part.component == old && IsEndedForRegeneration(old)) {
+                part.component = ObjectHandle{};
+            }
         }
+    };
+    for (LevelRecord& level : levels_) {
+        if (level.roster && !regenerationPlaced_.IsEmpty()) {
+            move(level.roster->parts);
+            move(level.roster->dormantParts);
+        }
+    }
 
-        for (Array<PlacedNetPart>* parts : {&level.roster->parts, &level.roster->dormantParts}) {
-            for (PlacedNetPart& part : *parts) {
-                const ObjectHandle old = part.component;
-                (void)RemapRegenerationHandle(part.component, remap, user);
-                if (part.component == old && IsEndedForRegeneration(old)) {
-                    part.component = ObjectHandle{};
-                }
+    if (!regenerationPlaced_.IsEmpty()) {
+        for (ActorRecord& record : actors_) {
+            if (record.prefab) {
+                move(record.prefab->parts);
             }
         }
     }

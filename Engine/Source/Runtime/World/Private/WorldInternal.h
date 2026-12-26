@@ -17,6 +17,7 @@
 namespace rocks {
 struct ActorAdoptGroup;
 struct ComponentAnchorFrame;
+struct PrefabAdoption;
 } // namespace rocks
 
 namespace rocks::detail {
@@ -109,6 +110,8 @@ struct ActorBatch {
     bool received = false;
     // Entity ID가 이번 spawn에 새로 낸 난수에서 왔다(ActorAdoptOptions::freshIds).
     bool freshIds = false;
+    // prefab으로 만든 인스턴스면 그 출처와 배치 번호다(ActorAdoptOptions::prefabParts).
+    const PrefabAdoption* prefab = nullptr;
     Span<const Guid> entityIds;
     Span<const ActorAdoptGroup> groups;
     // Actor마다 앵커 frame이다(ActorAdoptOptions::rootFrames — 비면 모두 항등).

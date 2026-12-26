@@ -35,7 +35,8 @@ public:
     // importTypes·skipNodes·afterApply는 그래프마다 여기서 정한다(호출자 값은 쓰지 않는다). skip은
     // 원형 전체 삭제 표지다(비면 없음 — 아니면 원형 노드 수 byte, 그래프 구간으로 자른다).
     // archetype과 skip은 Stage가 사는 동안 살아야 한다. 노드 0개 원형은 그래프가 없어 아무것도 열지
-    // 않는다.
+    // 않는다. 객체 노드를 모두 표지한 그래프도 열지 않는다. 루트 하나만 만들 때 원형 전체를 읽지
+    // 않기 위해서다.
     //
     // 사용 예:
     //   PrefabGraphStage stage(allocator);
@@ -82,10 +83,8 @@ public:
         return archetype_ != nullptr ? archetype_->NodeCount() : 0;
     }
 
-    // 연 그래프 Stage 수다(Begin 뒤 — 노드 0개 원형은 0).
-    usize GraphCount() const noexcept {
-        return stages_.Size();
-    }
+    // 연 그래프 Stage 수다(Begin 뒤 — 노드 0개 원형은 0). 열지 않은 그래프는 세지 않는다.
+    usize GraphCount() const noexcept;
 
 private:
     Allocator& allocator_;
@@ -93,6 +92,7 @@ private:
     const PrefabArchetype* archetype_ = nullptr;
     // Begin을 불렀는지다(실패해도 참 — 다시 Begin하지 못한다).
     bool begun_ = false;
+    // 그래프마다 하나다. 열지 않은 그래프의 자리는 null이다.
     Array<UniquePtr<WorldBodyStage>> stages_;
     // 그래프마다 삭제 노드를 가리키는 import 표지다(그래프 외부 수 byte — 삭제가 없으면 빈다).
     Array<Array<uint8>> removedImports_;

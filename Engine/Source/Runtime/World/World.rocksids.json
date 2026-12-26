@@ -150,6 +150,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ActorReplication::createOnClients",
+      "id": "61e0ea7e21324c3ca0d4ee4805f6a233",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ActorReplication::cullDistance",
       "id": "96c9213249994c208eeb360579339ae2",
       "aliases": [],
