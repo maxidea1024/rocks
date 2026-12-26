@@ -287,6 +287,52 @@ TEST(AssetKindRegistry_CreateCallsTheCreatorOfTheKind) {
     CHECK(!unknown && unknown.Error() == ErrorCode::NotFound && log.calls == 2);
 }
 
+TEST(AssetKindRegistry_KeepsMoreCreationsOfOneType) {
+    SystemAllocator allocator;
+    AssetKindRegistry registry(allocator);
+    uint32 calls = 0;
+    const auto make = [&calls](TypeId type, StringView name, StringView file) noexcept {
+        return editor::AssetCreationDesc{.type = type,
+                                         .displayName = Text::FromValue(name),
+                                         .defaultName = file,
+                                         .create = editor::AssetCreator::CreateLambda(
+                                             [&calls](const editor::AssetCreateArgs&) noexcept {
+                                                 ++calls;
+                                                 return Result<AssetId>::Success(SecondAsset);
+                                             })};
+    };
+    // 빠진 것이 있으면 거절한다.
+    editor::AssetCreationDesc unbound = make(LevelType, "Layer", "NewLayer");
+    unbound.create = {};
+    auto noCreate = registry.RegisterCreation(Move(unbound));
+    auto noType = registry.RegisterCreation(make(TypeId{}, "Layer", "NewLayer"));
+    auto noFile = registry.RegisterCreation(make(LevelType, "Layer", ""));
+    CHECK(!noCreate && noCreate.Error() == ErrorCode::InvalidArgument);
+    CHECK(!noType && noType.Error() == ErrorCode::InvalidArgument);
+    CHECK(!noFile && noFile.Error() == ErrorCode::InvalidArgument);
+    CHECK(registry.Creations().Size() == 0 && registry.Revision() == 0);
+
+    // 같은 타입에 둘을 더하고, 하나를 놓아도 다른 것의 id는 그대로다.
+    auto layer = registry.RegisterCreation(make(LevelType, "Layer", "NewLayer"));
+    auto blend = registry.RegisterCreation(make(LevelType, "Blend", "NewBlend"));
+    REQUIRE(layer && blend);
+    REQUIRE(registry.Creations().Size() == 2);
+    const uint64 first = registry.Creations()[0].id;
+    const uint64 second = registry.Creations()[1].id;
+    CHECK(first != 0 && second != 0 && first != second);
+    CHECK(registry.Revision() == 2);
+    // 종류 자신의 만들기와는 따로다.
+    CHECK(!registry.CanCreate(LevelType) && registry.Count() == 0);
+
+    layer.Value().Reset();
+    CHECK(registry.FindCreation(first) == nullptr && registry.Revision() == 3);
+    const AssetKindRegistry::Creation* kept = registry.FindCreation(second);
+    REQUIRE(kept != nullptr);
+    CHECK(kept->desc.defaultName == "NewBlend");
+    auto made = kept->desc.create.Execute({.path = "/Game/B", .type = LevelType});
+    CHECK(made && made.Value() == SecondAsset && calls == 1);
+}
+
 TEST(AssetKindRegistry_FindWalksTheBaseTypes) {
     SystemAllocator allocator;
     TextureTypes textures(allocator);

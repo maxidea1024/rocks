@@ -258,7 +258,8 @@ void MaterialEditorWindow::ShowDiagnosis(const Result<MaterialDiagnosisChange>& 
     // 앞서 실패했으면 같은 결과라도 다시 보인다.
     const bool restored = !stats_->IsShowing();
     if (change.shaderCount || restored) {
-        preview_->SetShaderCount(diagnosis_->ShaderCount());
+        // 함수의 셰이더 수는 부르는 머티리얼이 정한다.
+        preview_->SetShaderCount(IsFunctionWindow() ? 0 : diagnosis_->ShaderCount());
     }
 
     if (!change.IsAny() && !restored) {

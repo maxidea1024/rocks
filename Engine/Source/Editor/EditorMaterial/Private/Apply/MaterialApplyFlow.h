@@ -7,6 +7,7 @@
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <EditorFramework/Shell/AppliedEditsHold.h>
@@ -75,6 +76,9 @@ public:
         // 그래프를 지금 진단하고 오류를 준다. 실패하면 물음 없이 적용한다(까닭은 부르는 쪽이
         // 남긴다).
         ReadErrors readErrors{};
+        // 적용하거나 저장할 수 없는 그래프면 그 까닭이다(함수가 자기를 다시 부른다). 오류보다 먼저
+        // 본다. 실패하면 적용하지 않는다.
+        Delegate<Result<Optional<Text>>()> readRefusal{};
         // 물음에 쓰는 머티리얼 이름이다.
         Delegate<Result<void>(String&)> readName{};
     };
@@ -181,6 +185,7 @@ private:
     SharedPtr<ui::TextShaper> shaper_;
     WeakPtr<ui::Element> anchor_;
     ReadErrors readErrors_;
+    Delegate<Result<Optional<Text>>()> readRefusal_;
     Delegate<Result<void>(String&)> readName_;
     QuestionHook hook_;
     MaterialApplyQuestion question_;

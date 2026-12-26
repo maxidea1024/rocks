@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
@@ -22,6 +23,7 @@ class AssetKindRegistry;
 class EditorNotifications;
 class MenuOwnerToken;
 class MenuRegistry;
+class MenuFillContext;
 class ShellExtensions;
 struct MaterialHierarchyItem;
 
@@ -53,6 +55,8 @@ public:
         StringView menu;
         // 부모 사슬도 보인다(인스턴스 창).
         bool showsParents = false;
+        // MenuEntryDesc::isShown이다(함수 창에는 콤보가 없다).
+        Delegate<bool(const MenuFillContext&)> isShown{};
     };
 
     MaterialHierarchyMenu(Allocator& allocator, const Shell& shell) noexcept
@@ -63,8 +67,7 @@ public:
     MaterialHierarchyMenu& operator=(const MaterialHierarchyMenu&) = delete;
 
     // 메뉴와 콤보를 등록한다. 오류: 등록부의 오류.
-    Result<void> Register(MenuRegistry& menus, const MenuOwnerToken& owner,
-                          const Place& place) noexcept;
+    Result<void> Register(MenuRegistry& menus, const MenuOwnerToken& owner, Place place) noexcept;
 
     // asset의 메뉴를 채운다. 오류: 에셋 세션이 없으면 NotReady, 할당 실패.
     Result<void> Fill(ui::MenuBuilder& menu, AssetId asset, bool showsParents) noexcept;

@@ -107,6 +107,7 @@ Result<void> MaterialApplyFlow::Start(Args&& args) noexcept {
     shaper_ = Move(args.shaper);
     anchor_ = Move(args.anchor);
     readErrors_ = Move(args.readErrors);
+    readRefusal_ = Move(args.readRefusal);
     readName_ = Move(args.readName);
     isLive_ = preferences_->Values().livePreview;
     started_ = true;
@@ -318,6 +319,17 @@ void MaterialApplyFlow::AnswerClose(ui::AppReturnType answer) noexcept {
 }
 
 Result<void> MaterialApplyFlow::CheckErrors() noexcept {
+    if (readRefusal_.IsBound()) {
+        auto refusal = readRefusal_.Execute();
+        if (!refusal) {
+            return Result<void>::Failure(refusal.Error());
+        }
+
+        if (refusal.Value()) {
+            return Ask(MaterialApplyQuestionKind::Refused, Move(*refusal.Value()));
+        }
+    }
+
     MaterialApplyErrors errors(allocator_);
     const bool read = readErrors_.IsBound() && readErrors_.Execute(errors).IsOk();
     if (!read || errors.count == 0) {

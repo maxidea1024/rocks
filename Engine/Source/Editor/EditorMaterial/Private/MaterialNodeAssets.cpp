@@ -5,6 +5,7 @@
 #include "MaterialNodeAssets.h"
 
 #include "EditorMaterialLog.h"
+#include "Functions/MaterialCallGuard.h"
 #include "MaterialFunctionRelink.h"
 #include "MaterialReferenceCell.h"
 #include "Parameters/MaterialParameterList.h"
@@ -597,9 +598,16 @@ Result<void> MaterialNodeAssets::FillNew(const nodegraph::GraphNodePrepareArgs& 
         return Result<void>::Failure(fits.Error());
     }
 
-    Result<void> filled = fits.Value()
-                              ? FillAsset(*definition, *reference, item, typeName, properties)
-                              : Result<void>::Failure(ErrorCode::NotFound);
+    Result<void> filled =
+        fits.Value() ? Result<void>::Success() : Result<void>::Failure(ErrorCode::NotFound);
+    if (filled && callGuard_ != nullptr) {
+        filled = callGuard_->Check(item);
+    }
+
+    if (filled) {
+        filled = FillAsset(*definition, *reference, item, typeName, properties);
+    }
+
     if (!filled && !args.checking) {
         Log::Error(
             LogEditorMaterial,
@@ -641,6 +649,17 @@ Result<void> MaterialNodeAssets::FillSelected(Name type, Array<uint8>& propertie
         auto fits = Fits(*definition, *reference, candidate, typeName);
         if (!fits) {
             return Result<void>::Failure(fits.Error());
+        }
+
+        if (fits.Value() && callGuard_ != nullptr &&
+            reference->role == MaterialAssetReferenceRole::Function) {
+            // 고른 것이 여럿일 수 있으므로 거절하지 않고 건너뛴다.
+            const auto back = callGuard_->CallsBack(candidate);
+            if (!back) {
+                return Result<void>::Failure(back.Error());
+            }
+
+            fits = Result<bool>::Success(!back.Value());
         }
 
         if (fits.Value()) {
@@ -1048,6 +1067,12 @@ Result<void> MaterialNodeAssets::Adjust(GraphNodePropertyChange& change) noexcep
                 return adjusted;
             }
         } else if (reference->role == MaterialAssetReferenceRole::Function) {
+            if (callGuard_ != nullptr) {
+                if (auto allowed = callGuard_->Check(after.Value()); !allowed) {
+                    return allowed;
+                }
+            }
+
             if (auto adjusted = AdjustFunction(*definition, after.Value(), edit.properties);
                 !adjusted) {
                 return adjusted;

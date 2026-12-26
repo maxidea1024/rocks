@@ -21,8 +21,10 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
 #include <EditorBackend/AssetEditing/AssetPreSaveHook.h>
 #include <MaterialCompiler/MaterialTranslationTarget.h>
+#include <MaterialSchema/MaterialTraitEnums.h>
 #include <Object/AssetId.h>
 #include <UiFramework/Application/Commands.h>
 
@@ -125,6 +127,18 @@ private:
     // Error 로그와 셸 알림이다. 오류: 셸 에셋 세션이 걸리지 않음 NotReady, 편집기 catalog·
     // CreateAsset의 오류.
     Result<AssetId> Create(const AssetCreateArgs& args) noexcept;
+    // MaterialFunction 종류와 그 만드는 방법 셋(함수·레이어·혼합 — 15.6절 11)을 올린다.
+    // 편집기는 머티리얼의 것을 함께 쓴다. 실패하면 올린 것을 놓는다.
+    Result<void> RegisterFunctions(const Shell& shell, const ModuleLease& lease) noexcept;
+    void ReleaseFunctions() noexcept;
+    // usage의 새 함수를 만든다. 오류는 Create와 같다.
+    Result<AssetId> CreateFunction(const AssetCreateArgs& args,
+                                   material::MaterialFunctionUsage usage) noexcept;
+    // 셸 에셋 세션으로 새 에셋을 만들고 init으로 채운다(편집기 catalog를 먼저 만든다).
+    Result<AssetId> CreateWith(const AssetCreateArgs& args,
+                               const AssetCreateInitializer& init) noexcept;
+    // 문맥의 창이 함수를 고치는지다. 함수 창에는 Hierarchy와 Platform Stats가 없다(15.6절 2).
+    bool IsFunctionWindow(const MenuFillContext& context) const noexcept;
     // 만들기 실패 알림을 띄운다(알림 서비스가 없으면 아무것도 하지 않는다 — 로그는 부르는 쪽).
     void NotifyCreateFailed(ErrorCode error) noexcept;
     // self-test 내용 검사다(content가 이 등록이 만든 창 내용이면 그 창 검사 — 아니면 Error와 거짓).
@@ -199,6 +213,9 @@ private:
     // Hierarchy 콤보다. 메뉴의 채우기가 가리키므로 menuOwner_보다 오래 산다.
     UniquePtr<MaterialHierarchyMenu> hierarchy_;
     AssetKindToken kind_;
+    AssetKindToken functionKind_;
+    AssetKindToken layerCreation_;
+    AssetKindToken layerBlendCreation_;
     ShellExtensionToken editor_;
     ShellExtensionToken preSave_;
     ShellExtensionToken thumbnail_;

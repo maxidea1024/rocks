@@ -14,6 +14,8 @@
 #include "Apply/MaterialApplyFlow.h"
 #include "Code/MaterialCodeTab.h"
 #include "EditorMaterialLog.h"
+#include "Functions/MaterialCallGuard.h"
+#include "Functions/MaterialFunctionDeleteQuestion.h"
 #include "Functions/MaterialFunctionStandIn.h"
 #include "GraphTools/MaterialGraphTools.h"
 #include "GraphTools/MaterialNodeActions.h"
@@ -216,7 +218,8 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
         built = BuildCode(args);
     }
 
-    if (built) {
+    // 함수에는 플랫폼마다 만드는 셰이더가 없다(15.6절 "창" 2항).
+    if (built && !IsFunctionWindow()) {
         built = BuildPlatformStats(args);
     }
 
@@ -266,9 +269,10 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
     }
 
     // 결과 노드가 없는 그래프도 연다(MED12 — Home은 원점으로 간다). 한 번 Warning이다.
+    // 출력이 없는 함수는 Stats가 알린다.
     usize nodes = 0;
     usize results = 0;
-    if (CountNodes(nodes, results) && results == 0) {
+    if (!IsFunctionWindow() && CountNodes(nodes, results) && results == 0) {
         auto entry = editor.details.assets->Service().Index().FindById(asset_);
         if (entry) {
             Log::Warning(LogEditorMaterial, "The material {Asset} has no result node",
@@ -437,7 +441,12 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
                 return filled ? Result<void>::Success() : Result<void>::Failure(filled.Error());
             }
 
-            return nodeAssets_->FillNew(prepare, properties);
+            Result<void> assigned = nodeAssets_->FillNew(prepare, properties);
+            if (!assigned && !prepare.checking) {
+                (void)NotifyRefusedCall();
+            }
+
+            return assigned;
         }));
 
     pins_ = Move(pins.Value());
@@ -448,7 +457,7 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
     canvas.Value()->SetPinPresenter(SharedPtr<GraphPinPresenter>(pins_));
     model_ = Move(model.Value());
     canvas_ = Move(canvas.Value());
-    return Result<void>::Success();
+    return BuildCallGuard(args);
 }
 
 MaterialPalette* MaterialEditorWindow::Palette() const noexcept {
@@ -468,7 +477,8 @@ Result<void> MaterialEditorWindow::BuildPalette(const MaterialEditorWindowArgs& 
                                 .events = args.editor->assetEvents,
                                 .nodeCommands = args.nodeCommands,
                                 .bindings = args.bindings,
-                                .favorites = args.favorites},
+                                .favorites = args.favorites,
+                                .editedFunction = IsFunctionWindow() ? asset_ : AssetId{}},
                                *canvas_, args.editor->details.shaper);
 }
 
@@ -574,7 +584,7 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
         ready = RegisterCode(shaper, area);
     }
 
-    if (ready) {
+    if (ready && platformStats_) {
         ready = platformStats_->Register(docks_, MaterialEditorPlatformStatsTab);
     }
 
@@ -654,7 +664,7 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
                                     ui::DockSide::Bottom, MaterialEditorBottomShare);
     }
 
-    if (ready) {
+    if (ready && platformStats_) {
         ready = area.SetClosedPlace(MaterialEditorPlatformStatsTab, MaterialEditorGraphTab,
                                     ui::DockSide::Bottom, MaterialEditorBottomShare);
     }
@@ -1296,6 +1306,7 @@ void MaterialEditorWindow::Release() noexcept {
     if (canvas_) {
         canvas_->SetPinPresenter({});
         canvas_->SetNodePrepare({});
+        canvas_->SetOnPreparePaste({});
         canvas_->SetClipboard({});
         (void)canvas_->SetModel({});
     }
@@ -1325,6 +1336,8 @@ void MaterialEditorWindow::Release() noexcept {
     parameterGroups_ = nullptr;
     callPins_ = nullptr;
     nodeAssets_ = nullptr;
+    callGuard_ = nullptr;
+    hostWindow_ = nullptr;
     // 노드 메뉴가 닫힌 뒤(모델을 뗀 뒤) 글을 놓는다.
     paletteFeed_ = nullptr;
 }

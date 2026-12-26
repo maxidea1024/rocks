@@ -7,6 +7,7 @@
 #include <EditorMaterial/MaterialEditorIds.h>
 
 #include "EditorMaterialLog.h"
+#include "Functions/MaterialFunctionPinRename.h"
 #include "GraphTools/MaterialReroutes.h"
 #include "MaterialNodeAssets.h"
 #include "Parameters/MaterialParameterGroups.h"
@@ -59,8 +60,9 @@ constexpr TextLiteral MaterialNodeEditRejectedText =
 } // namespace
 
 void MaterialEditorWindow::NotifyNodeEditRejected(AssetEditorWindow* window,
-                                                  const CommandResult& result) const noexcept {
-    if (window == nullptr) {
+                                                  const CommandResult& result) noexcept {
+    // 자기를 다시 부르게 될 함수는 그 까닭만 알린다.
+    if (NotifyRefusedCall() || window == nullptr) {
         return;
     }
 
@@ -116,6 +118,10 @@ Result<void> MaterialEditorWindow::BuildNodeDetails(const MaterialEditorWindowAr
 
 Result<void> MaterialEditorWindow::AdjustNodeEdit(GraphNodePropertyChange& change) noexcept {
     if (auto named = KeepRerouteNamesUnique(allocator_, change); !named) {
+        return named;
+    }
+
+    if (auto named = KeepFunctionPinNamesUnique(allocator_, *nodeCatalog_, change); !named) {
         return named;
     }
 

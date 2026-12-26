@@ -6,6 +6,7 @@
 
 #include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
+#include "Functions/MaterialFunctionCreate.h"
 #include "GraphTools/MaterialNodeActions.h"
 #include "Instances/MaterialHierarchyMenu.h"
 #include "MaterialEditorCreate.h"
@@ -26,6 +27,7 @@
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetCreateArgs.h>
+#include <EditorFramework/Shell/AssetEditorMenuContext.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/AssetPreSaveExtension.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
@@ -48,6 +50,8 @@
 #include <Localization/Loc.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialFunction.generated.h>
+#include <Material/MaterialFunction.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <MaterialCook/MaterialCookCatalog.h>
@@ -79,6 +83,19 @@ namespace {
 constexpr TextLiteral MaterialKindText = Loc("AssetKind.Material", "Material");
 constexpr ui::VectorImageKey MaterialKindIcon =
     ui::VectorImageKey::FromPath("AssetBrowser/Material");
+// MaterialFunction 종류와 레이어·혼합의 만드는 방법이다. 메뉴의 머리글과 처음 이름은 UE와 같다
+// (UAssetDefinition_MaterialFunction, UMaterialFunctionMaterialLayerFactory).
+constexpr TextLiteral MaterialFunctionKindText =
+    Loc("AssetKind.MaterialFunction", "Material Function");
+constexpr TextLiteral MaterialLayerKindText = Loc("AssetKind.MaterialLayer", "Material Layer");
+constexpr TextLiteral MaterialLayerBlendKindText =
+    Loc("AssetKind.MaterialLayerBlend", "Material Layer Blend");
+constexpr TextLiteral MaterialAdvancedMenuText = Loc("AssetKind.MaterialMenu.Advanced", "Advanced");
+constexpr TextLiteral MaterialLayersMenuText = Loc("AssetKind.MaterialMenu.Layers", "Layers");
+constexpr StringView NewMaterialLayerName = "NewMaterialLayer";
+constexpr StringView NewMaterialLayerBlendName = "NewMaterialLayerBlend";
+// 함수 창의 배치다. 머티리얼 창과 탭이 다르다.
+constexpr StringView MaterialFunctionLayoutVariant = "Function";
 // 새 머티리얼 만들기 실패 알림 글이다(5.8절 ME1d 세부 2 — UE ContentBrowserAssetDataSource
 // Error_FailedToCreateAsset).
 constexpr TextLiteral MaterialCreateFailedText =
@@ -562,17 +579,20 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
     }
 
     MaterialEditorRegistration* self = this;
+    // 함수도 같은 창에서 고친다(UE CreateMaterialEditor — Docs/Design/MaterialEditor 15.6절).
+    const TypeId editedTypes[] = {material, ObjectTypeIdOf<MaterialFunction>()};
     auto editor = shell.extensions.RegisterAssetEditor(
-        material, {.name = MaterialEditorName,
-                   .displayName = Text(MaterialEditorDisplayText),
-                   .make = AssetEditorFactory::CreateLambda(
-                       [self](const AssetEditorArgs& args) noexcept { return self->Make(args); }),
-                   .layoutVersion = MaterialEditorLayoutVersion,
-                   .selfCheck = AssetEditorSelfCheck::CreateLambda(
-                       [self](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
-                           return self->SelfCheck(content, context);
-                       }),
-                   .lease = lease});
+        Span<const TypeId>(editedTypes),
+        {.name = MaterialEditorName,
+         .displayName = Text(MaterialEditorDisplayText),
+         .make = AssetEditorFactory::CreateLambda(
+             [self](const AssetEditorArgs& args) noexcept { return self->Make(args); }),
+         .layoutVersion = MaterialEditorLayoutVersion,
+         .selfCheck = AssetEditorSelfCheck::CreateLambda(
+             [self](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
+                 return self->SelfCheck(content, context);
+             }),
+         .lease = lease});
     if (!editor) {
         Log::Error(LogEditorMaterial, "The material editor could not be registered ({Error})",
                    ErrorCodeName(editor.Error()));
@@ -658,6 +678,12 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
         return instances;
     }
 
+    if (auto functions = RegisterFunctions(shell, lease); !functions) {
+        instances_.Release();
+        unwind();
+        return functions;
+    }
+
     kind_ = Move(kind.Value());
     frame_ = Move(frame.Value());
     thumbnail_ = Move(thumbnail.Value());
@@ -670,6 +696,77 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
     openSettings_ = shell.openSettings;
     shaders_ = shell.shaders;
     return Result<void>::Success();
+}
+
+Result<void> MaterialEditorRegistration::RegisterFunctions(const Shell& shell,
+                                                           const ModuleLease& lease) noexcept {
+    using material::MaterialFunctionUsage;
+    MaterialEditorRegistration* self = this;
+    const TypeId function = ObjectTypeIdOf<MaterialFunction>();
+    const auto creator = [self](MaterialFunctionUsage usage) noexcept {
+        return AssetCreator::CreateLambda([self, usage](const AssetCreateArgs& args) noexcept {
+            return self->CreateFunction(args, usage);
+        });
+    };
+    const auto keep = [](auto&& registered, auto& token) noexcept {
+        if (registered) {
+            token = Move(registered.Value());
+            return Result<void>::Success();
+        }
+
+        return Result<void>::Failure(registered.Error());
+    };
+    Result<void> done =
+        keep(shell.kinds.Register({.type = function,
+                                   .displayName = Text(MaterialFunctionKindText),
+                                   .icon = MaterialKindIcon,
+                                   .tint = ui::ThemeSlot::AccentGreen,
+                                   .categories = AssetCategoryBit(AssetCategory::Material),
+                                   .open = {},
+                                   .create = creator(MaterialFunctionUsage::General),
+                                   .createSection = Text(MaterialAdvancedMenuText),
+                                   .lease = lease}),
+             functionKind_);
+    if (done) {
+        done = keep(
+            shell.kinds.RegisterCreation({.type = function,
+                                          .displayName = Text(MaterialLayerKindText),
+                                          .defaultName = NewMaterialLayerName,
+                                          .icon = MaterialKindIcon,
+                                          .categories = AssetCategoryBit(AssetCategory::Material),
+                                          .create = creator(MaterialFunctionUsage::Layer),
+                                          .createSection = Text(MaterialLayersMenuText),
+                                          .lease = lease}),
+            layerCreation_);
+    }
+
+    if (done) {
+        done = keep(
+            shell.kinds.RegisterCreation({.type = function,
+                                          .displayName = Text(MaterialLayerBlendKindText),
+                                          .defaultName = NewMaterialLayerBlendName,
+                                          .icon = MaterialKindIcon,
+                                          .categories = AssetCategoryBit(AssetCategory::Material),
+                                          .create = creator(MaterialFunctionUsage::LayerBlend),
+                                          .createSection = Text(MaterialLayersMenuText),
+                                          .lease = lease}),
+            layerBlendCreation_);
+    }
+
+    if (!done) {
+        Log::Error(LogEditorMaterial,
+                   "The Material Function asset kind could not be registered ({Error})",
+                   ErrorCodeName(done.Error()));
+        ReleaseFunctions();
+    }
+
+    return done;
+}
+
+void MaterialEditorRegistration::ReleaseFunctions() noexcept {
+    layerBlendCreation_.Reset();
+    layerCreation_.Reset();
+    functionKind_.Reset();
 }
 
 void MaterialEditorRegistration::Tick() noexcept {
@@ -749,6 +846,7 @@ void MaterialEditorRegistration::Release() noexcept {
     thumbnail_.Reset();
     // 편집기 등록을 먼저 놓는다(host가 그 창 내용을 놓는다 — 내용은 catalog 등록부를 가리킨다).
     editor_.Reset();
+    ReleaseFunctions();
     instances_.Release();
     preSave_.Reset();
     kind_.Reset();
@@ -915,6 +1013,10 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
     // 부모 CommonActions 뒤 MaterialTools·Graph다.
     MenuRegistry& menus = shell.menus;
     const MenuOwnerToken& token = owner.Value();
+    const auto shownForMaterials = [this]() noexcept {
+        return Delegate<bool(const MenuFillContext&)>::CreateLambda(
+            [this](const MenuFillContext& context) noexcept { return !IsFunctionWindow(context); });
+    };
     Result<void> added =
         menus.AddSection(token, MaterialEditorToolBarName, {.name = MaterialEditorToolsSection});
     if (added) {
@@ -960,7 +1062,8 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
             added = hierarchy_->Register(menus, token,
                                          {.toolBar = MaterialEditorToolBarName,
                                           .section = MaterialEditorToolsSection,
-                                          .menu = MaterialEditorHierarchyMenuName});
+                                          .menu = MaterialEditorHierarchyMenuName,
+                                          .isShown = shownForMaterials()});
         } else {
             added = Result<void>::Failure(hierarchy.Error());
         }
@@ -1024,11 +1127,12 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
     }
 
     if (added) {
+        MenuEntryDesc platformStats = MaterialEditorCommandEntry(
+            MaterialEditorPlatformStatsEntry, MaterialEditorPlatformStatsCommand,
+            panel_icons::PlatformStats, ui::MenuCheckKind::Check);
+        platformStats.isShown = shownForMaterials();
         added = menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorStatsSection,
-                               MaterialEditorCommandEntry(MaterialEditorPlatformStatsEntry,
-                                                          MaterialEditorPlatformStatsCommand,
-                                                          panel_icons::PlatformStats,
-                                                          ui::MenuCheckKind::Check));
+                               Move(platformStats));
     }
 
     if (added) {
@@ -1269,6 +1373,9 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
                                .commands = window.Value()->Commands(),
                                .elementCommands = window.Value()->ElementCommands(),
                                .docks = docks.Get(),
+                               .layoutVariant = IsFunctionSubject(window.Value()->SubjectKind())
+                                                    ? MaterialFunctionLayoutVariant
+                                                    : StringView(),
                                .release = Move(release.Value())};
     // 적용하지 않은 변경은 닫기 전에, 오류는 저장하기 전에 묻는다(12.4절).
     const WeakPtr<MaterialApplyFlow> weak(window.Value()->Applying());
@@ -1292,40 +1399,69 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
 }
 
 Result<AssetId> MaterialEditorRegistration::Create(const AssetCreateArgs& args) noexcept {
+    MaterialEditorRegistration* self = this;
+    return CreateWith(args, AssetCreateInitializer::CreateLambda(
+                                [self](const AssetCreateInitArgs& initArgs) noexcept {
+                                    return FillNewMaterial(self->catalog_->Registry(), initArgs);
+                                }));
+}
+
+Result<AssetId>
+MaterialEditorRegistration::CreateFunction(const AssetCreateArgs& args,
+                                           material::MaterialFunctionUsage usage) noexcept {
+    MaterialEditorRegistration* self = this;
+    return CreateWith(args, AssetCreateInitializer::CreateLambda(
+                                [self, usage](const AssetCreateInitArgs& initArgs) noexcept {
+                                    return FillNewMaterialFunction(*self->catalog_, usage,
+                                                                   initArgs);
+                                }));
+}
+
+Result<AssetId>
+MaterialEditorRegistration::CreateWith(const AssetCreateArgs& args,
+                                       const AssetCreateInitializer& init) noexcept {
     EditorAssetSession* session = extensions_ != nullptr ? extensions_->AssetSession() : nullptr;
     if (session == nullptr || !session->IsOpen()) {
         Log::Error(LogEditorMaterial,
-                   "The material '{Path}' could not be created: the editor asset session is not "
-                   "attached or not open",
+                   "The material asset '{Path}' could not be created: the editor asset session is "
+                   "not attached or not open",
                    args.path);
         return Result<AssetId>::Failure(ErrorCode::NotReady);
     }
 
     if (auto ready = EnsureCatalog(session->Packages().Registry().Names()); !ready) {
         Log::Error(LogEditorMaterial,
-                   "The material '{Path}' could not be created: the material node catalog is not "
-                   "ready ({Error})",
+                   "The material asset '{Path}' could not be created: the material node catalog is "
+                   "not ready ({Error})",
                    args.path, ErrorCodeName(ready.Error()));
         NotifyCreateFailed(ready.Error());
         return Result<AssetId>::Failure(ready.Error());
     }
 
-    const nodegraph::NodeTypeRegistry* registry = &catalog_->Registry();
-    const auto init = AssetCreateInitializer::CreateLambda(
-        [registry](const AssetCreateInitArgs& initArgs) noexcept {
-            return FillNewMaterial(*registry, initArgs);
-        });
     AssetOperationReport report(allocator_);
     if (auto created = session->CreateAsset(args.path, args.type, init, report); !created) {
         Log::Error(LogEditorMaterial,
-                   "The material '{Path}' could not be created ({Error}, {Diagnostic})", args.path,
-                   ErrorCodeName(created.Error()), AssetDiagnosticName(report.diagnostic.code));
+                   "The material asset '{Path}' could not be created ({Error}, {Diagnostic})",
+                   args.path, ErrorCodeName(created.Error()),
+                   AssetDiagnosticName(report.diagnostic.code));
         NotifyCreateFailed(created.Error());
         return Result<AssetId>::Failure(created.Error());
     }
 
     // 편집기는 열지 않는다(UE OnFinalizeCreateAsset — Asset Browser가 새 항목을 고른다).
     return Result<AssetId>::Success(report.id);
+}
+
+bool MaterialEditorRegistration::IsFunctionWindow(const MenuFillContext& context) const noexcept {
+    const auto* editor = context.Find<AssetEditorMenuContext>();
+    for (const WeakPtr<MaterialEditorWindow>& weak : windows_) {
+        const SharedPtr<MaterialEditorWindow> window = weak.Lock();
+        if (editor != nullptr && window && window->Docks().Get() == editor->docks) {
+            return IsFunctionSubject(window->SubjectKind());
+        }
+    }
+
+    return false;
 }
 
 void MaterialEditorRegistration::NotifyCreateFailed(ErrorCode error) noexcept {

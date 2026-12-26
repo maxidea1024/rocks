@@ -12,6 +12,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
+#include <Localization/Text.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
@@ -67,12 +68,14 @@ struct GraphNodePropertyChange;
 class GraphSessionModel;
 class GraphVisualRegistry;
 class MaterialApplyFlow;
+class MaterialCallGuard;
 class MaterialAssetTitles;
 class MaterialCallPins;
 class MaterialCodeTab;
 class MaterialDiagnosis;
 class MaterialEditorPreferences;
 class MaterialFindWords;
+class MaterialFunctionDeleteQuestion;
 class MaterialFunctionStandIn;
 class MaterialGraphTools;
 class MaterialNodeActions;
@@ -415,14 +418,20 @@ private:
     Result<void> RegisterPreviewScene(const MaterialEditorWindowArgs& args,
                                       ui::DockManager& area) noexcept;
     Result<void> BuildCommands(const MaterialEditorWindowArgs& args) noexcept;
+    // 함수 창이면 자기를 다시 부르는 호출을 막는다(MaterialEditorWindowCallGuard.cpp —
+    // nodeAssets_와 캔버스를 만든 뒤).
+    Result<void> BuildCallGuard(const MaterialEditorWindowArgs& args) noexcept;
+    // 호출을 거절했으면 한 번 알린다. 알렸으면 참이다.
+    bool NotifyRefusedCall() noexcept;
+    // 그래프가 자기를 다시 부르면 적용하지 않을 까닭이다. 오류: 그래프를 읽지 못함, 할당 실패.
+    Result<Optional<Text>> ReadCallRefusal() noexcept;
     // 고른 노드를 Details에 잇는다(MaterialEditorWindowDetails.cpp — 결과 노드 종류를 정한 뒤).
     Result<void> BuildNodeDetails(const MaterialEditorWindowArgs& args) noexcept;
     // 노드 속성을 문서에 쓰기 전에 이름이 같은 파라미터 노드와 에셋이 정하는 속성을
     // 맞춘다(Details와 Parameters 탭의 처리기 — MED71). 오류: 맞추기의 오류(그 편집은 쓰지 않는다).
     Result<void> AdjustNodeEdit(GraphNodePropertyChange& change) noexcept;
     // 거절된 노드 편집을 window(에셋 창 — 없으면 null)에 알린다.
-    void NotifyNodeEditRejected(AssetEditorWindow* window,
-                                const CommandResult& result) const noexcept;
+    void NotifyNodeEditRejected(AssetEditorWindow* window, const CommandResult& result) noexcept;
     // Parameters 탭의 내용을 짓는다(MaterialEditorWindowParameters.cpp). 세부 공장이 대상을 바꾸지
     // 못하면 Warning을 남기고 탭 없이 연다.
     Result<void> BuildParameters(const MaterialEditorWindowArgs& args) noexcept;
@@ -622,6 +631,8 @@ private:
     // 새 노드와 Details 편집에 에셋이 정하는 속성을 채운다(9.2절 MEN7 — Release가 캔버스와 대리
     // 편집에서 뗀 뒤 부순다).
     UniquePtr<MaterialNodeAssets> nodeAssets_;
+    // 고치는 함수를 다시 부르게 될 함수를 가린다(함수 창만 — nodeAssets_와 함께 놓는다).
+    UniquePtr<MaterialCallGuard> callGuard_;
     // 함수 호출 노드의 핀을 함수에 맞춘다(15.1절 MED110 — nodeAssets_를 쓴다).
     UniquePtr<MaterialCallPins> callPins_;
     // 이 창의 서비스다(알림 — 창 내용보다 오래 산다. 시험이면 null일 수 있다).
@@ -658,6 +669,8 @@ private:
     SharedPtr<MaterialGraphTools> tools_;
     // 고른 노드와 핀에 하는 명령이다(nodeAssets_를 쓴다 — tools_와 함께 멈춘다).
     SharedPtr<MaterialNodeActions> actions_;
+    // 함수의 입출력을 지울 때 묻는다(함수 창만).
+    UniquePtr<MaterialFunctionDeleteQuestion> deleteQuestion_;
     SharedPtr<MaterialNodeOpener> opener_;
     // 노드 제목에 눈 단추를 두었는지다.
     bool offersNodeViewing_ = false;

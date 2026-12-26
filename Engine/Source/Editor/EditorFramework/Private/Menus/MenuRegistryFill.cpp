@@ -199,6 +199,10 @@ Result<void> MenuRegistry::Fill(StringView menu, ui::MenuBuilder& builder,
         }
 
         for (const SharedPtr<detail::MenuEntryRecord>& entry : section.entries) {
+            if (!entry->IsShown(context)) {
+                continue;
+            }
+
             switch (entry->kind) {
             case MenuEntryKind::Action:
                 builder.AddEntry(entry->label, ForwardAction(entry), entry->shortcut);
@@ -270,6 +274,10 @@ Result<void> MenuRegistry::FillToolBar(StringView menu, ui::ToolBarBuilder& buil
         }
 
         for (const SharedPtr<detail::MenuEntryRecord>& entry : section.entries) {
+            if (!entry->IsShown(context)) {
+                continue;
+            }
+
             if (entry->kind == MenuEntryKind::Separator) {
                 builder.AddSeparator();
                 continue;

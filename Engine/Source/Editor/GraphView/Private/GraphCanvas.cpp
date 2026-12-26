@@ -21,6 +21,7 @@
 #include <UiCore/PaintList.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/PlainLabel.h>
 
 namespace rocks::editor {
 
@@ -570,6 +571,33 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
 
     overlayLayer_->SetMarquee(marquee);
     return overlayLayer_->Arrange(geometry.MakeChild(geometry.size, {}, {}, {}));
+}
+
+void GraphCanvas::SetCornerText(const Text& text) noexcept {
+    if (overlayLayer_.Get() == nullptr) {
+        return;
+    }
+
+    SharedPtr<ui::TextLabel> label;
+    if (!text.IsEmpty()) {
+        auto made = ui::MakeStyledLabel(allocator_, shaper_, text, GraphCornerTextFont);
+        if (!made) {
+            Log::Warning(LogGraphView, "A graph canvas could not create its corner text ({Error})",
+                         ErrorCodeName(made.Error()));
+        } else {
+            label = Move(made.Value());
+            label->SetColor(GraphCornerTextColor);
+        }
+    }
+
+    if (auto placed = overlayLayer_->SetCorner(label); !placed) {
+        Log::Warning(LogGraphView, "A graph canvas could not attach its corner text ({Error})",
+                     ErrorCodeName(placed.Error()));
+    }
+}
+
+const ui::TextLabel* GraphCanvas::CornerLabel() const noexcept {
+    return overlayLayer_.Get() != nullptr ? overlayLayer_->Corner().Get() : nullptr;
 }
 
 Result<void> GraphCanvas::OnPaint(ui::PaintList& list, int32 layer) const noexcept {

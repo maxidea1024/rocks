@@ -58,6 +58,9 @@ Result<void> MaterialEditorWindow::BuildApply(const MaterialEditorWindowArgs& ar
          .anchor = WeakPtr<ui::Element>(SharedPtr<ui::Element>(canvas_)),
          .readErrors = MaterialApplyFlow::ReadErrors::CreateLambda(
              [this](MaterialApplyErrors& out) noexcept { return ReadApplyErrors(out); }),
+         .readRefusal = callGuard_ ? Delegate<Result<Optional<Text>>()>::CreateLambda(
+                                         [this]() noexcept { return ReadCallRefusal(); })
+                                   : Delegate<Result<Optional<Text>>()>(),
          .readName = Delegate<Result<void>(String&)>::CreateLambda(
              [this](String& out) noexcept { return ReadAssetName(out); })});
 }

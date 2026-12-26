@@ -38,6 +38,7 @@ Result<void> MakeMaterialNodeDraft(const MaterialGraphEditContext& context, Stri
     out.node.typeSchemaVersion = descriptor.schemaVersion;
     out.layout.node = id.Value();
     out.layout.position = position;
+    out.layout.collapsed = !descriptor.bodyExpanded;
     if (descriptor.propertiesStruct == Guid{}) {
         return Result<void>::Success();
     }

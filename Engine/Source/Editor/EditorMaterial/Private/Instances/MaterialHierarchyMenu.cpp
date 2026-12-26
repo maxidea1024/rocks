@@ -58,7 +58,7 @@ void AddHierarchyNote(ui::MenuBuilder& menu, const TextLiteral& text) noexcept {
 } // namespace
 
 Result<void> MaterialHierarchyMenu::Register(MenuRegistry& menus, const MenuOwnerToken& owner,
-                                             const Place& place) noexcept {
+                                             Place place) noexcept {
     Result<void> added = menus.RegisterMenu(owner, place.menu);
     if (added) {
         added = menus.AddEntry(
@@ -67,7 +67,8 @@ Result<void> MaterialHierarchyMenu::Register(MenuRegistry& menus, const MenuOwne
              .name = HierarchyEntryName,
              .label = Text(HierarchyText),
              .action = {.icon = MaterialEditorHierarchyIcon, .toolTip = Text(HierarchyToolTip)},
-             .subMenu = place.menu});
+             .subMenu = place.menu,
+             .isShown = Move(place.isShown)});
     }
 
     if (!added) {

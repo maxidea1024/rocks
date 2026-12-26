@@ -155,11 +155,16 @@ using AssetEditorCloseReply = Delegate<void(bool)>;
 //   content.hasUnapplied = Delegate<bool()>::CreateLambda([self] { return self->IsApplyNeeded();
 //   }); content.confirmClose = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
 //       [self](AssetEditorCloseReply&& reply) { return self->AskBeforeClose(Move(reply)); });
+//
+// layoutVariant는 배치를 따로 저장할 묶음 이름이다(영문자·숫자, 리터럴 — 비면 편집기의 배치다). 한
+// 편집기가 탭이 다른 창을 만들 때 쓴다: 머티리얼 편집기의 함수 창에는 Platform Stats가 없어, 배치를
+// 함께 쓰면 함수 창을 닫을 때마다 머티리얼 창의 그 탭 자리가 사라진다.
 struct AssetEditorContent {
     SharedPtr<ui::Element> element{};
     SharedPtr<ui::CommandList> commands{};
     SharedPtr<ui::CommandList> elementCommands{};
     ui::DockManager* docks = nullptr;
+    StringView layoutVariant{};
     Delegate<void()> release{};
     Delegate<bool()> hasUnapplied{};
     Delegate<Result<void>(AssetEditorCloseReply&&)> confirmClose{};

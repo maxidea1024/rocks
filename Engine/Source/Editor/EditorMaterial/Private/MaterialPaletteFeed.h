@@ -77,6 +77,8 @@ public:
         ui::BindingManager* bindings = nullptr;
         // 즐겨 찾는 노드다(없으면 "Favorites" 분류가 없다).
         const MaterialNodeFavorites* favorites = nullptr;
+        // 창이 고치는 함수다(머티리얼 창이면 null). 자기를 다시 부르게 될 함수를 뺀다.
+        AssetId editedFunction{};
     };
 
     explicit MaterialPaletteFeed(Allocator& allocator) noexcept;

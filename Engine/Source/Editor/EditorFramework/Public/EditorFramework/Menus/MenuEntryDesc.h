@@ -1,7 +1,9 @@
 #pragma once
 
+#include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Menus/MenuInsert.h>
 
+#include <Core/Delegate.h>
 #include <Core/Guid.h>
 #include <Localization/Text.h>
 #include <UiCore/KeyChord.h>
@@ -63,6 +65,14 @@ struct MenuEntryDesc {
     //                                               .subMenu = reimportMenu,
     //                                               .settingsCombo = true});
     bool settingsCombo = false;
+    // 이 문맥의 메뉴나 툴바에 항목을 넣을지다(UE FToolMenuEntry::Visibility). 채울 때마다 부르고,
+    // 묶지 않으면 늘 넣는다. 한 편집기의 툴바를 여러 종류의 에셋이 함께 쓸 때 준다. 메뉴 막대의
+    // 항목에는 뜻이 없다.
+    //
+    // 사용 예(함수 창에는 없는 단추):
+    //   .isShown = Delegate<bool(const MenuFillContext&)>::CreateLambda(
+    //       [this](const MenuFillContext& context) noexcept { return !IsFunction(context); })
+    Delegate<bool(const MenuFillContext&)> isShown{};
     MenuInsert insert{};
 };
 

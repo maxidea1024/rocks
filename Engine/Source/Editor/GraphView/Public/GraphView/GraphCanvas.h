@@ -168,6 +168,11 @@ public:
                                                   Array<nodegraph::GraphActionEntry>&)>;
     // 붙이기 직전의 조각이다. 노드 속성을 고칠 수 있다(그래프는 아직 바뀌지 않았다).
     using PreparePasteHandler = Delegate<void(nodegraph::GraphFragment&)>;
+    // 노드를 지우기 직전에 부른다(SetOnConfirmDelete). doomed는 지울 노드이고, 지금 보이는 그래프의
+    // 것이다. 참이면 처리기가 묻는 중이라 캔버스는 지우지 않는다. 지우라는 답을 받으면 proceed를
+    // 부른다. 거짓이면 캔버스가 바로 지운다.
+    using ConfirmDeleteHandler =
+        Delegate<bool(Span<const Guid> doomed, Delegate<void()>&& proceed)>;
 
     // shaper는 노드 레이블 셰이핑에 쓴다(null이면 노드 글자를 만들지 못해 Warning 로그다).
     GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept;
@@ -772,6 +777,26 @@ public:
     //   canvas->SetOnPreparePaste(GraphCanvas::PreparePasteHandler::CreateLambda(
     //       [this](nodegraph::GraphFragment& fragment) noexcept { RenameOutputs(fragment); }));
     void SetOnPreparePaste(PreparePasteHandler&& handler) noexcept;
+    // 사용자가 노드를 지울 때(Delete, Cut, Delete and Reconnect, 노드를 눌러 지우기) 먼저 부를
+    // 처리기다. 지우면 다른 에셋의 연결까지 잃는 노드를 물을 때 쓴다. 지울 노드가 없거나 고칠 수
+    // 없는 그래프면 부르지 않는다. Cut은 클립보드에 쓴 뒤에 부르므로, 지우지 않아도 복사는
+    // 된다(UE). proceed는 캔버스가 사는 동안에만 부른다. 캔버스가 처리기를 쥔다.
+    //
+    // 사용 예:
+    //   canvas->SetOnConfirmDelete(GraphCanvas::ConfirmDeleteHandler::CreateLambda(
+    //       [this](Span<const Guid> doomed, Delegate<void()>&& proceed) noexcept {
+    //           return HasOutput(doomed) && Ask(Move(proceed));
+    //       }));
+    void SetOnConfirmDelete(ConfirmDeleteHandler&& handler) noexcept;
+    // 그래프 오른쪽 아래에 크고 흐리게 쓰는 글이다(UE FGraphAppearanceInfo::CornerText — 무엇의
+    // 그래프인지 알린다). 노드 위에 그리고 누름은 받지 않는다. 빈 글이면 없앤다. 글자를 만들지
+    // 못하면 Warning이고 글이 없는 채다.
+    //
+    // 사용 예:
+    //   canvas->SetCornerText(Text(FunctionCornerText));
+    void SetCornerText(const Text& text) noexcept;
+    // 지금 글의 레이블이다(없으면 null — 시험·진단).
+    const ui::TextLabel* CornerLabel() const noexcept;
     bool CanCutSelection() const noexcept;
     bool CanPasteClipboard() const noexcept;
     bool CanDuplicateSelection() const noexcept;
@@ -1060,6 +1085,17 @@ private:
 
     // 누른 노드 하나를 지운다(재경유의 Alt 누름 — GD-V125). 읽기 전용이면 아무것도 하지 않는다.
     void DeletePressedNode(Guid node) noexcept;
+    // 사용자가 지우는 길이다(물은 뒤 같은 길을 다시 간다).
+    enum class DeleteKind : uint8 {
+        Selection,
+        Cut,
+        Reconnect,
+        Pressed
+    };
+    // 처리기에 물었으면 참이다(그러면 지우지 않는다). pressed는 DeleteKind::Pressed의 노드다.
+    bool AsksBeforeDelete(DeleteKind kind, Span<const Guid> doomed, Guid pressed = {}) noexcept;
+    // 지우라는 답을 받은 뒤다. 다시 묻지 않고 지운다.
+    void RunConfirmedDelete(DeleteKind kind, Guid pressed) noexcept;
 
     // 핀 하나의 노드 Element와 그 방향 핀 줄 번호다(node가 nullptr이면 없음).
     struct PinSlot {
@@ -1804,6 +1840,9 @@ private:
     GraphNodeTypeMenu hostMenu_;
     GraphAssetFieldFactory assetFieldFactory_;
     PreparePasteHandler onPreparePaste_;
+    ConfirmDeleteHandler onConfirmDelete_;
+    // 지우라는 답을 받고 지우는 중이다.
+    bool deleteConfirmed_ = false;
     // 노드 생성 메뉴(NG5e1)다: 문맥 메뉴 자리 anchor(원점에 크기 0), 연 그래프 점, 끈 핀, 열기
     // 직전에 모아 factory가 복사해 가는 항목.
     SharedPtr<ui::MenuAnchor> actionAnchor_;

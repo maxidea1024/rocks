@@ -6,6 +6,7 @@
 
 #include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
+#include "Functions/MaterialFunctionOutputs.h"
 #include "GraphTools/MaterialGraphTools.h"
 #include "GraphTools/MaterialNodeActions.h"
 #include "NodePreviews/MaterialNodePreviews.h"
@@ -15,9 +16,13 @@
 
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphEditorActions.h>
 #include <GraphView/GraphFindResults.h>
+#include <GraphView/GraphViewModel.h>
+#include <NodeGraph/GraphDocument.h>
+#include <NodeGraph/NodeTypeRegistry.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiFramework/Application/Commands.h>
 
@@ -413,6 +418,49 @@ OpenMaterialFindResults(const WeakPtr<ui::DockManager>& docks,
     return results;
 }
 
+namespace {
+
+// Home이 갈 함수 출력 노드와 그 그래프다.
+struct FunctionHome {
+    Guid graph{};
+    Guid node{};
+};
+
+// 보고 있는 노드가 출력이면 그것, 아니면 첫 출력이다(UE bLastPreviewed).
+Optional<FunctionHome> FindFunctionHome(GraphCanvas& canvas,
+                                        const MaterialNodeViewing& viewing) noexcept {
+    if (!canvas.Model()) {
+        return {};
+    }
+
+    auto read = canvas.Model()->Read();
+    if (!read) {
+        return {};
+    }
+
+    Optional<FunctionHome> home;
+    const NamePool& names = read.Value().Registry().Names();
+    for (const nodegraph::Graph& graph : read.Value().Document().graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            if (!IsMaterialFunctionOutput(names, node.type)) {
+                continue;
+            }
+
+            if (node.id == viewing.ViewedNode()) {
+                return FunctionHome{graph.id, node.id};
+            }
+
+            if (node.id == viewing.DefaultNode()) {
+                home = FunctionHome{graph.id, node.id};
+            }
+        }
+    }
+
+    return home;
+}
+
+} // namespace
+
 Result<SharedPtr<ui::CommandList>> MakeMaterialEditorCommandList(
     Allocator& allocator, SharedPtr<ui::CommandSet> set, const ui::BindingManager& bindings,
     const MaterialEditorCommandTargets& targets, Name outputType) noexcept {
@@ -426,16 +474,24 @@ Result<SharedPtr<ui::CommandList>> MakeMaterialEditorCommandList(
     }
 
     const WeakPtr<GraphCanvas>& canvas = targets.canvas;
+    const WeakPtr<MaterialNodeViewing>& viewing = targets.viewing;
     // Home의 canExecute가 셋 공유 소유를 쥔다(목록이 부서질 때 함께 놓는다 — 목록은 셋을 참조로
     // 쥔다).
     ui::CommandList& list = *made.Value();
+    auto goHome =
+        Delegate<void()>::TryCreateLambda(allocator, [canvas, viewing, outputType]() noexcept {
+            if (const SharedPtr<GraphCanvas> locked = LockOpenGraphCanvas(canvas)) {
+                const SharedPtr<MaterialNodeViewing> viewed = viewing.Lock();
+                (void)GoMaterialEditorHome(*locked, outputType, viewed.Get());
+            }
+        });
+    if (!goHome) {
+        return Result<SharedPtr<ui::CommandList>>::Failure(goHome.Error());
+    }
+
     Result<void> mapped =
         list.Map(MaterialEditorHomeCommand,
-                 {.execute = Delegate<void()>::CreateLambda([canvas, outputType]() noexcept {
-                      if (SharedPtr<GraphCanvas> locked = LockOpenGraphCanvas(canvas)) {
-                          (void)GoMaterialEditorHome(*locked, outputType);
-                      }
-                  }),
+                 {.execute = Move(goHome.Value()),
                   .canExecute = Delegate<bool()>::CreateLambda([canvas, set]() noexcept {
                       return static_cast<bool>(LockOpenGraphCanvas(canvas));
                   })});
@@ -511,7 +567,15 @@ Result<SharedPtr<ui::CommandList>> MakeMaterialEditorCommandList(
     return Result<SharedPtr<ui::CommandList>>::Success(Move(made.Value()));
 }
 
-bool GoMaterialEditorHome(GraphCanvas& canvas, Name outputType) noexcept {
+bool GoMaterialEditorHome(GraphCanvas& canvas, Name outputType,
+                          const MaterialNodeViewing* viewing) noexcept {
+    if (viewing != nullptr && !(viewing->DefaultNode() == Guid{})) {
+        if (const Optional<FunctionHome> home = FindFunctionHome(canvas, *viewing)) {
+            const Guid nodes[] = {home->node};
+            return canvas.ShowNodes(home->graph, nodes);
+        }
+    }
+
     const Name homeTypes[] = {outputType};
     return GoToGraphHome(canvas, homeTypes);
 }

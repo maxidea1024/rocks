@@ -26,6 +26,8 @@ constexpr StringView AssetEditorToolBarSuffix = ".ToolBar";
 constexpr StringView AssetEditorMenuSeparator = ".";
 // 편집기 배치 파일 이름 앞부분이다(`AssetEditor-<name>` — MaterialEditor 5.7절 ME1b3 세부 9).
 constexpr StringView AssetEditorLayoutPrefix = "AssetEditor-";
+// 배치를 따로 저장하는 창(AssetEditorContent::layoutVariant)의 이름 앞에 온다.
+constexpr StringView AssetEditorLayoutVariantMark = "-";
 static_assert(AssetEditorLayoutPrefix.ByteCount() + AssetEditorNameMaxBytes <= MaxLayoutNameBytes,
               "the asset editor layout name must fit the layout file name limit");
 constexpr StringView AssetEditorSaveEntry = "Save";
@@ -407,8 +409,11 @@ LayoutFile* ShellAssetEditors::LayoutOf(Entry& entry) noexcept {
         return nullptr;
     }
 
-    if (menus->layout) {
-        return menus->layout.Get();
+    const StringView variant = entry.content.layoutVariant;
+    for (UniquePtr<EditorLayout>& layout : menus->layouts) {
+        if (layout->variant.View() == variant) {
+            return layout->file.Get();
+        }
     }
 
     // 판은 등록에서 읽는다 — 등록이 이미 빠졌으면 판을 모르므로 파일을 만들지 않는다(판 0으로 쓰지
@@ -421,29 +426,38 @@ LayoutFile* ShellAssetEditors::LayoutOf(Entry& entry) noexcept {
     }
 
     const uint32 version = extensions_.AssetEditorLayoutVersion(entry.editorType);
-    Result<void> named = menus->layoutName.TryAssign(AssetEditorLayoutPrefix);
-    if (named) {
-        named = menus->layoutName.TryAppend(entry.editorName.View());
+    auto layout = UniquePtr<EditorLayout>::TryMake(allocator_, allocator_);
+    Result<void> ready =
+        layout ? layout.Value()->variant.TryAssign(variant) : Result<void>::Failure(layout.Error());
+    const StringView parts[] = {AssetEditorLayoutPrefix, entry.editorName.View(),
+                                variant.IsEmpty() ? StringView() : AssetEditorLayoutVariantMark,
+                                variant};
+    for (usize at = 0; ready && at < 4; ++at) {
+        ready = layout.Value()->fileName.TryAppend(parts[at]);
     }
 
-    if (!named) {
-        Log::Warning(LogEditorFramework,
-                     "The asset editor '{Editor}' layout file could not be named ({Error})",
-                     entry.editorName.View(), ErrorCodeName(named.Error()));
-        return nullptr;
+    if (ready) {
+        auto file = UniquePtr<LayoutFile>::TryMake(allocator_, allocator_, layoutDirectory_.View(),
+                                                   layout.Value()->fileName.View(), version);
+        if (file) {
+            layout.Value()->file = Move(file.Value());
+        } else {
+            ready = Result<void>::Failure(file.Error());
+        }
     }
 
-    auto made = UniquePtr<LayoutFile>::TryMake(allocator_, allocator_, layoutDirectory_.View(),
-                                               menus->layoutName.View(), version);
-    if (!made) {
+    if (ready) {
+        ready = menus->layouts.TryPushBack(Move(layout.Value()));
+    }
+
+    if (!ready) {
         Log::Warning(LogEditorFramework,
                      "The asset editor '{Editor}' layout file could not be made ({Error})",
-                     entry.editorName.View(), ErrorCodeName(made.Error()));
+                     entry.editorName.View(), ErrorCodeName(ready.Error()));
         return nullptr;
     }
 
-    menus->layout = Move(made.Value());
-    return menus->layout.Get();
+    return menus->layouts[menus->layouts.Size() - 1]->file.Get();
 }
 
 void ShellAssetEditors::RestoreLayout(Entry& entry) noexcept {

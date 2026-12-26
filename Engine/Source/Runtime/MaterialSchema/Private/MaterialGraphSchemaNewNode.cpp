@@ -1,9 +1,12 @@
+#include "MaterialNodeNames.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <CoreTypeBindings/CoreValueTypes.h>
+#include <MaterialSchema/MaterialFunctionPinName.h>
 #include <MaterialSchema/MaterialGraphSchema.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/MaterialParameterName.h>
@@ -35,11 +38,6 @@ constexpr StringView FunctionIdField = "id";
 // 재경유 선언의 이름과 색 필드다(UE Name·NodeColor).
 constexpr StringView RerouteNameField = "name";
 constexpr StringView RerouteColorField = "nodeColor";
-
-// 새 노드에서 id를 새로 받는 함수 입출력 종류다(UE ConditionallyGenerateId(true) — LayerOutput은
-// FunctionOutput 파생).
-constexpr StringView FunctionIdTypes[] = {"Material.FunctionInput", "Material.FunctionOutput",
-                                          "Material.LayerOutput"};
 
 // UE가 "가장 흔한 쓰임"으로 새 노드에서 켜는 bool 칸이다(기본값은 기존 콘텐츠 때문에 바꾸지 않는다
 // — MaterialEditingLibrary.cpp ComponentMask R·G, StaticComponentMaskParameter DefaultR).
@@ -97,14 +95,10 @@ constexpr MaterialParameterCollisionPair ParameterCollisionPairs[] = {
     {"Material.VectorParameter", "Material.ChannelMaskParameter"},
 };
 
-bool IsFunctionIdType(StringView type) noexcept {
-    for (StringView candidate : FunctionIdTypes) {
-        if (candidate == type) {
-            return true;
-        }
-    }
-
-    return false;
+// 새 노드에서 id와 겹치지 않는 이름을 받는 함수 입출력 종류인지다(UE
+// ConditionallyGenerateId(true)·ValidateName).
+bool IsFunctionPinType(StringView type) noexcept {
+    return !MaterialFunctionPinNameField(type).IsEmpty();
 }
 
 // 새 노드 종류 created와 문서 노드 종류 existing의 파라미터 이름이 겹칠 수 있는지다(UE 기본
@@ -361,9 +355,12 @@ Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphR
     const bool uniqueName = parameter && ids != nullptr;
     const bool isNewReroute =
         ids != nullptr && definition->type == MaterialRerouteDeclarationNodeTypeName;
+    const StringView functionName =
+        ids != nullptr ? MaterialFunctionPinNameField(definition->type) : StringView();
     for (const MaterialPropertyTextDefault& entry : definition->textDefaults) {
         if ((uniqueName && entry.field == ParameterNameField) ||
-            (isNewReroute && entry.field == RerouteNameField)) {
+            (isNewReroute && entry.field == RerouteNameField) ||
+            (!functionName.IsEmpty() && entry.field == functionName)) {
             continue;
         }
 
@@ -400,7 +397,18 @@ Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphR
         }
     }
 
-    if (ids != nullptr && IsFunctionIdType(definition->type)) {
+    if (!functionName.IsEmpty()) {
+        StringBuilder<> name(allocator);
+        if (auto made = MakeMaterialFunctionPinName(view, catalog_, definition->type, {}, Guid{},
+                                                    {}, allocator, name);
+            !made) {
+            return made;
+        }
+
+        if (auto written = writer.WriteText(functionName, name.View()); !written) {
+            return written;
+        }
+
         auto id = ids->Next();
         if (!id) {
             return Result<void>::Failure(id.Error());
@@ -456,7 +464,8 @@ Span<const StringView>
 MaterialGraphSchema::NodeIdentityFields(const nodegraph::NodeTypeDescriptor& type) const noexcept {
     // WriteNewNodeProperties가 ids로 정하는 필드다.
     static constexpr StringView ParameterFields[] = {ParameterNameField, ParameterIdField};
-    static constexpr StringView FunctionFields[] = {FunctionIdField};
+    static constexpr StringView InputFields[] = {"inputName", FunctionIdField};
+    static constexpr StringView OutputFields[] = {"outputName", FunctionIdField};
     static constexpr StringView RerouteFields[] = {RerouteNameField, RerouteColorField};
     const MaterialNodeDefinition* definition = catalog_.Find(type.type);
     if (definition == nullptr || definition->propertiesSchema == nullptr) {
@@ -471,8 +480,13 @@ MaterialGraphSchema::NodeIdentityFields(const nodegraph::NodeTypeDescriptor& typ
         return RerouteFields;
     }
 
-    return IsFunctionIdType(definition->type) ? Span<const StringView>(FunctionFields)
-                                              : Span<const StringView>();
+    if (!IsFunctionPinType(definition->type)) {
+        return {};
+    }
+
+    return definition->type == MaterialFunctionInputNodeTypeName
+               ? Span<const StringView>(InputFields)
+               : Span<const StringView>(OutputFields);
 }
 
 } // namespace rocks::material

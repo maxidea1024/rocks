@@ -30,7 +30,8 @@ bool HasMaterialGraphResult(const nodegraph::GraphReadView& view) noexcept;
 // UMaterialGraph::GetUnusedExpressions). 결과 노드, custom 출력 노드, Function Output 노드에서 입력
 // 쪽으로 닿는 노드가 쓰이는 노드다. 이름 있는 재경유의 사용 노드는 그 선언으로 이어지고, 접은
 // 노드는 안팎이 이어진다. 종류를 모르는 노드는 결과인지 알 수 없으므로 남긴다. 함께 지워지는 접은
-// 노드의 안은 세지 않는다. 오류: 할당 실패, 속성 Record 오류.
+// 노드의 안은 세지 않는다. 함수의 입력 노드는 쓰이지 않아도 남긴다(15.6절 "창" 6항). 오류: 할당
+// 실패, 속성 Record 오류.
 //
 // 사용 예:
 //   nodegraph::GraphCommandList list(allocator);

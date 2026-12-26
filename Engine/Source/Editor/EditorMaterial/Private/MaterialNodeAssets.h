@@ -37,6 +37,7 @@ namespace rocks::editor {
 
 class AppliedAssetReader;
 
+class MaterialCallGuard;
 class ShellAssetBrowsing;
 
 // 에셋이 정하는 노드 속성을 채운다(Docs/Design/MaterialEditor 9.2절 MEN7·MEN7a — UE
@@ -78,8 +79,15 @@ public:
     MaterialNodeAssets(const MaterialNodeAssets&) = delete;
     MaterialNodeAssets& operator=(const MaterialNodeAssets&) = delete;
 
+    // 자기를 다시 부르게 될 함수를 받지 않게 한다(함수 창 — 15.2절 MED111). guard는 이 객체보다
+    // 오래 살거나 먼저 null로 뗀다.
+    void SetCallGuard(MaterialCallGuard* guard) noexcept {
+        callGuard_ = guard;
+    }
+
     // 새 노드의 properties를 채운다. args.hostItem이 0이면 고른 에셋이고(FillSelected), 아니면
     // 노드 메뉴나 Palette의 함수 항목이라 그 함수를 넣는다. args.checking이면 로그를 남기지 않는다.
+    // 고치는 함수를 다시 부르게 될 함수면 DependencyFailed다.
     // 오류: 할당 실패, 함수가 색인에 없거나 함수가 아님 NotFound, 함수를 읽지 못함 — 이때는 노드를
     // 만들지 않는다(UE와 같다).
     Result<void> FillNew(const nodegraph::GraphNodePrepareArgs& args,
@@ -227,6 +235,7 @@ private:
 
     Allocator& allocator_;
     Sources sources_;
+    MaterialCallGuard* callGuard_ = nullptr;
 };
 
 } // namespace rocks::editor

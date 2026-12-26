@@ -1,3 +1,5 @@
+#include "MaterialNodeNames.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
@@ -23,80 +25,13 @@ namespace {
 
 constexpr StringView PastedIdField = "id";
 
-// 이름이 문서에서 겹치지 않아야 하는 노드 묶음이다.
-struct PastedNameGroup {
-    StringView field;
-    StringView types[2];
-    // 붙일 때 새 id를 받는다(함수 핀의 식별자 — UE ConditionallyGenerateId(true)).
-    bool hasId = false;
-};
-
-constexpr PastedNameGroup PastedNameGroups[] = {
-    {"name", {MaterialRerouteDeclarationNodeTypeName, {}}, false},
-    {"inputName", {MaterialFunctionInputNodeTypeName, {}}, true},
-    {"outputName", {MaterialFunctionOutputNodeTypeName, MaterialLayerOutputNodeTypeName}, true},
-};
-
-bool IsInGroup(const PastedNameGroup& group, StringView type) noexcept {
-    return type == group.types[0] || (!group.types[1].IsEmpty() && type == group.types[1]);
-}
-
-// 적지 않은 이름 대신 쓰는 이름이다.
-StringView DefaultName(const MaterialNodeDefinition& definition, StringView field) noexcept {
-    for (const MaterialPropertyTextDefault& entry : definition.textDefaults) {
-        if (entry.field == field) {
-            return entry.text;
-        }
-    }
-
-    return {};
-}
-
-// 문서에서 group의 노드가 쓰는 이름을 모은다. 읽지 못하는 노드는 건너뛴다.
-Result<void> CollectGroupNames(const nodegraph::GraphReadView& view,
-                               const MaterialNodeCatalog& catalog, const PastedNameGroup& group,
-                               Allocator& allocator, Array<String>& names) noexcept {
-    for (const nodegraph::Graph& graph : view.Document().graphs) {
-        for (const nodegraph::GraphNode& node : graph.nodes) {
-            const MaterialNodeDefinition* definition = catalog.Find(node.type);
-            if (definition == nullptr || !IsInGroup(group, definition->type)) {
-                continue;
-            }
-
-            auto reader = nodegraph::NodePropertyReader::Open(
-                allocator, node.properties.bytes.View(), definition->propertiesSchema());
-            auto name = reader ? reader.Value().ReadText(group.field)
-                               : Result<StringView>::Failure(reader.Error());
-            if (!name) {
-                if (name.Error() == ErrorCode::OutOfMemory) {
-                    return Result<void>::Failure(name.Error());
-                }
-
-                continue;
-            }
-
-            String copied(allocator);
-            Result<void> kept = copied.TryAssign(name.Value());
-            if (kept) {
-                kept = names.TryPushBack(Move(copied));
-            }
-
-            if (!kept) {
-                return kept;
-            }
-        }
-    }
-
-    return Result<void>::Success();
-}
-
 // 속성을 읽지 못한 노드는 그대로 붙인다(까닭은 번역이 진단한다). 할당 실패만 붙여넣기를 멈춘다.
 Result<void> KeepUnreadable(ErrorCode error) noexcept {
     return error == ErrorCode::OutOfMemory ? Result<void>::Failure(error) : Result<void>::Success();
 }
 
 Result<void> RenamePastedNode(const MaterialNodeDefinition& definition,
-                              const PastedNameGroup& group, nodegraph::GraphIdSource& source,
+                              const MaterialNodeNameGroup& group, nodegraph::GraphIdSource& source,
                               Allocator& allocator, Array<String>& names,
                               Array<uint8>& properties) noexcept {
     const TypeSchema& schema = definition.propertiesSchema();
@@ -110,8 +45,9 @@ Result<void> RenamePastedNode(const MaterialNodeDefinition& definition,
         return KeepUnreadable(stored.Error());
     }
 
-    const StringView base =
-        stored.Value().IsEmpty() ? DefaultName(definition, group.field) : stored.Value();
+    const StringView base = stored.Value().IsEmpty()
+                                ? DefaultMaterialNodeName(definition, group.field)
+                                : stored.Value();
     StringBuilder<> name(allocator);
     if (auto made = nodegraph::MakeUniqueNodeName(names.View(), base, name); !made) {
         return made;
@@ -213,17 +149,18 @@ MaterialGraphSchema::AdjustPastedNodes(const nodegraph::GraphReadView& view,
         }
     }
 
-    for (const PastedNameGroup& group : PastedNameGroups) {
+    for (const MaterialNodeNameGroup& group : MaterialNodeNameGroups()) {
         Array<String> names(allocator);
         bool isCollected = false;
         for (nodegraph::GraphNode& node : nodes) {
             const MaterialNodeDefinition* definition = catalog_.Find(node.type);
-            if (definition == nullptr || !IsInGroup(group, definition->type)) {
+            if (definition == nullptr || !group.Contains(definition->type)) {
                 continue;
             }
 
             if (!isCollected) {
-                if (auto collected = CollectGroupNames(view, catalog_, group, allocator, names);
+                if (auto collected =
+                        CollectMaterialNodeNames(view, catalog_, group, Guid{}, allocator, names);
                     !collected) {
                     return collected;
                 }

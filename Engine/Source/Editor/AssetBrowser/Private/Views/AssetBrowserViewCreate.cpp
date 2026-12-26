@@ -69,6 +69,26 @@ void AssetBrowserView::BeginCreateAsset(TypeId type, uint32 user) noexcept {
     (void)AddCreateItem(type, base.View(), {}, user);
 }
 
+void AssetBrowserView::BeginCreateWith(uint64 creation, uint32 user) noexcept {
+    RebuildIfStale();
+    const AssetKindRegistry::Creation* found =
+        kinds_ != nullptr ? kinds_->FindCreation(creation) : nullptr;
+    if (found == nullptr || !CanCreateAssets()) {
+        return;
+    }
+
+    // 이름을 짓는 사이에 방법이 놓일 수 있어 만들 때 다시 찾는다.
+    AssetKindRegistry* kinds = kinds_;
+    auto create =
+        AssetCreator::CreateLambda([kinds, creation](const AssetCreateArgs& args) noexcept {
+            const AssetKindRegistry::Creation* current = kinds->FindCreation(creation);
+            return current != nullptr ? current->desc.create.Execute(args)
+                                      : Result<AssetId>::Failure(ErrorCode::NotFound);
+        });
+    // 실패한 까닭은 AddCreateItem이 남긴다.
+    (void)AddCreateItem(found->desc.type, found->desc.defaultName, Move(create), user);
+}
+
 Result<void> AssetBrowserView::BeginCreate(AssetInlineCreateArgs&& args) noexcept {
     RebuildIfStale();
     const uint32 folder = model_.FindFolderByPath(args.folder);
@@ -254,26 +274,37 @@ void AssetBrowserView::FillNewAssetEntries(ui::MenuBuilder& menu, bool basic,
     // 다른 폴더 대상이면(폴더 메뉴 Add/Import) 그 폴더로 간 뒤 만든다(UE도 그 경로로 맞춘 뒤
     // 임시 항목을 넣는다).
     const bool enabled = kinds_ != nullptr && createKey_ == 0 && CanCreateFolderAt(folderKey);
-    const auto entry = [self, user, enabled, folderKey](ui::MenuBuilder& target,
-                                                        const AssetKindDesc& kind) noexcept {
-        const TypeId type = kind.type;
-        target.AddEntry(
-            kind.displayName,
-            {.execute = Delegate<void()>::CreateLambda([self, type, user, folderKey]() noexcept {
-                 if (self->EnterMenuFolder(folderKey)) {
-                     self->BeginCreateAsset(type, user);
-                 }
-             }),
-             .canExecute = Delegate<bool()>::CreateLambda([enabled]() noexcept { return enabled; }),
-             .icon = kind.icon});
+    const auto entry = [self, user, enabled, folderKey](
+                           ui::MenuBuilder& target, const AssetBrowserCreateItem& item) noexcept {
+        Delegate<void()> execute;
+        if (item.creation != 0) {
+            const uint64 creation = item.creation;
+            execute = Delegate<void()>::CreateLambda([self, creation, user, folderKey]() noexcept {
+                if (self->EnterMenuFolder(folderKey)) {
+                    self->BeginCreateWith(creation, user);
+                }
+            });
+        } else {
+            const TypeId type = item.type;
+            execute = Delegate<void()>::CreateLambda([self, type, user, folderKey]() noexcept {
+                if (self->EnterMenuFolder(folderKey)) {
+                    self->BeginCreateAsset(type, user);
+                }
+            });
+        }
+
+        target.AddEntry(*item.name, {.execute = Move(execute),
+                                     .canExecute = Delegate<bool()>::CreateLambda(
+                                         [enabled]() noexcept { return enabled; }),
+                                     .icon = item.icon});
     };
     const uint32 basicBit = AssetCategoryBit(AssetCategory::Basic);
     if (basic) {
         // Basic 범주 종류다(UE "Create Basic Asset").
-        for (usize at = 0; at < kinds_->Count(); ++at) {
-            const AssetKindDesc& kind = kinds_->At(at);
-            if (kind.create.IsBound() && (kind.categories & basicBit) != 0) {
-                entry(menu, kind);
+        AssetBrowserCreateItem item;
+        for (usize slot = 0; slot < CreateItemSlots(*kinds_); ++slot) {
+            if (ReadCreateItem(*kinds_, slot, item) && item.IsIn(basicBit)) {
+                entry(menu, item);
             }
         }
 
@@ -288,12 +319,7 @@ void AssetBrowserView::FillNewAssetEntries(ui::MenuBuilder& menu, bool basic,
             continue;
         }
 
-        bool any = false;
-        for (usize index = 0; !any && index < kinds_->Count(); ++index) {
-            any = IsCreatableIn(kinds_->At(index), bit);
-        }
-
-        if (!any) {
+        if (!HasCreatableKinds(*kinds_, bit)) {
             continue;
         }
 

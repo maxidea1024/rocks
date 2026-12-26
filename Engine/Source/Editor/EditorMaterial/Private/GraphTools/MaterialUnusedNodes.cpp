@@ -1,5 +1,6 @@
 #include "MaterialUnusedNodes.h"
 
+#include "../Functions/MaterialFunctionOutputs.h"
 #include "MaterialUsedNodes.h"
 
 #include <Core/Text/NamePool.h>
@@ -63,6 +64,15 @@ Result<usize> BuildMaterialCleanUp(const nodegraph::GraphReadView& view,
     }
 
     const Array<nodegraph::Graph>& graphs = view.Document().graphs;
+    // 함수의 입력은 부르는 쪽의 핀이다. 쓰이지 않아도 남긴다.
+    for (usize graph = 0; graph < graphs.Size(); ++graph) {
+        for (usize node = 0; node < graphs[graph].nodes.Size(); ++node) {
+            if (IsMaterialFunctionInput(view.Registry().Names(), graphs[graph].nodes[node].type)) {
+                used.Keep({graph, node});
+            }
+        }
+    }
+
     usize removed = 0;
     Array<Guid> doomed(allocator);
     for (usize graph = 0; graph < graphs.Size(); ++graph) {

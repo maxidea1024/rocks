@@ -68,10 +68,12 @@ Result<SharedPtr<ui::CommandList>> MakeMaterialEditorCommandList(
     const MaterialEditorCommandTargets& targets, Name outputType) noexcept;
 
 // Home 몸체다(ME1c2 세부 5 — UE RecenterEditor): 캔버스 그래프에서 outputType 노드를 찾아 그 하나를
-// 고르고 보기 가운데에 둔다(배율 그대로 — JumpToNode). 없으면 보기 가운데를 원점으로 옮긴다(UE
+// 고르고 보기 가운데에 둔다(배율 그대로 — JumpToNode). 함수 창(viewing에 처음 노드가 있다)이면
+// 보고 있는 출력 노드나 첫 출력 노드로 간다. 없으면 보기 가운데를 원점으로 옮긴다(UE
 // SetViewLocation(Zero, CurrZoomLevel)). 옮겼으면 true다. 모델이 없거나 읽지 못하면 Warning과
 // false, 캔버스 그래프가 문서에 없으면 Error와 false, 결과 노드가 없는데 캔버스가 배치 전이면
 // Warning과 false다.
-bool GoMaterialEditorHome(GraphCanvas& canvas, Name outputType) noexcept;
+bool GoMaterialEditorHome(GraphCanvas& canvas, Name outputType,
+                          const MaterialNodeViewing* viewing = nullptr) noexcept;
 
 } // namespace rocks::editor

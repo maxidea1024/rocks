@@ -205,6 +205,9 @@ public:
     // 않는다.
     bool CanCreateAssets() const noexcept;
     void BeginCreateAsset(TypeId type, uint32 user) noexcept;
+    // 따로 등록한 만드는 방법(AssetKindRegistry::Creation::id — 33.12절 11)으로 만든다. 처음
+    // 이름은 그 방법의 것이다. 그 밖은 위와 같다. 방법이 놓였으면 아무것도 하지 않는다.
+    void BeginCreateWith(uint64 creation, uint32 user) noexcept;
     // 새 폴더(36장 STD183 — UE NewFolderItemRequested): key(폴더 viewKey — 0이면 지금 폴더) 안에
     // 임시 폴더 항목("NewFolder", 차 있으면 NewFolder1…)을 넣고 고른 뒤 이름 편집을 연다. 디스크는
     // 건드리지 않는다. inTree면 폴더 트리 행에서, 아니면 자산 보기 카드에서 편집한다(부모가 지금

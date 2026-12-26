@@ -5,6 +5,7 @@
 #include "MaterialEditorWindow.h"
 
 #include "EditorMaterialLog.h"
+#include "Functions/MaterialFunctionDeleteQuestion.h"
 #include "GraphTools/MaterialGraphTools.h"
 #include "GraphTools/MaterialNodeActions.h"
 #include "GraphTools/MaterialNodeOpener.h"
@@ -19,6 +20,7 @@
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 #include <GraphView/GraphCanvas.h>
+#include <Localization/Loc.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiFramework/Application/Commands.h>
 
@@ -35,6 +37,29 @@ constexpr StringView GraphToolsUnrelatedCapture = "MaterialHideUnrelated.ppm";
 constexpr StringView GraphToolsPinsCapture = "MaterialHideUnconnectedPins.ppm";
 constexpr StringView GraphToolsCleanMenuCapture = "MaterialCleanGraphMenu.ppm";
 constexpr StringView GraphToolsOptionsCapture = "MaterialHideUnrelatedOptions.ppm";
+
+// 그래프의 모서리 글이다(UE FMaterialEditor::GetGraphAppearance).
+constexpr TextLiteral MaterialCornerText = Loc("MaterialEditor.Corner.Material", "MATERIAL");
+constexpr TextLiteral FunctionCornerText =
+    Loc("MaterialEditor.Corner.Function", "MATERIAL FUNCTION");
+constexpr TextLiteral LayerCornerText = Loc("MaterialEditor.Corner.Layer", "MATERIAL LAYER");
+constexpr TextLiteral LayerBlendCornerText =
+    Loc("MaterialEditor.Corner.LayerBlend", "MATERIAL LAYER BLEND");
+
+constexpr const TextLiteral& CornerTextOf(MaterialSubjectKind kind) noexcept {
+    switch (kind) {
+    case MaterialSubjectKind::Function:
+        return FunctionCornerText;
+    case MaterialSubjectKind::Layer:
+        return LayerCornerText;
+    case MaterialSubjectKind::LayerBlend:
+        return LayerBlendCornerText;
+    case MaterialSubjectKind::Material:
+        break;
+    }
+
+    return MaterialCornerText;
+}
 
 } // namespace
 
@@ -77,6 +102,25 @@ Result<void> MaterialEditorWindow::BuildGraphTools(const MaterialEditorWindowArg
         return started;
     }
 
+    if (IsFunctionWindow()) {
+        auto question = UniquePtr<MaterialFunctionDeleteQuestion>::TryMake(allocator_, allocator_);
+        if (!question) {
+            return Result<void>::Failure(question.Error());
+        }
+
+        deleteQuestion_ = Move(question.Value());
+        if (auto started = deleteQuestion_->Start(
+                {.canvas = canvas_,
+                 .catalog = args.nodes,
+                 .asksOutputs = subjectKind_ == MaterialSubjectKind::Function,
+                 .shaper = args.editor->details.shaper});
+            !started) {
+            return started;
+        }
+    }
+
+    canvas_->SetCornerText(Text(CornerTextOf(subjectKind_)));
+
     auto opener = SharedPtr<MaterialNodeOpener>::TryMake(allocator_, allocator_);
     if (!opener) {
         return Result<void>::Failure(opener.Error());
@@ -98,6 +142,10 @@ Result<void> MaterialEditorWindow::BuildGraphTools(const MaterialEditorWindowArg
 }
 
 void MaterialEditorWindow::ReleaseGraphTools() noexcept {
+    if (deleteQuestion_) {
+        deleteQuestion_->Stop();
+    }
+
     if (opener_) {
         opener_->Stop();
     }

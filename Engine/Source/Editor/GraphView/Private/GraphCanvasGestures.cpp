@@ -429,6 +429,10 @@ GraphEditResult GraphCanvas::DeleteSelection() noexcept {
         return {};
     }
 
+    if (AsksBeforeDelete(DeleteKind::Selection, doomed.View())) {
+        return {};
+    }
+
     nodegraph::GraphCommandList list(allocator_);
     if (!doomed.IsEmpty()) {
         if (auto added = list.RemoveNodes(graph_, doomed.View()); !added) {
@@ -451,6 +455,10 @@ void GraphCanvas::DeletePressedNode(Guid node) noexcept {
     }
 
     const Guid doomed[] = {node};
+    if (AsksBeforeDelete(DeleteKind::Pressed, doomed, node)) {
+        return;
+    }
+
     nodegraph::GraphCommandList list(allocator_);
     GraphEditResult deleted;
     if (auto added = list.RemoveNodes(graph_, Span<const Guid>(doomed)); !added) {

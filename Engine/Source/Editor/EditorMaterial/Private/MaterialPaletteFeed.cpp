@@ -61,8 +61,8 @@ Result<void> MaterialPaletteFeed::Start(const Sources& sources, GraphCanvas& can
     }
 
     auto palette = SharedPtr<MaterialPalette>::TryMake(allocator_, allocator_, shaper);
-    auto functions =
-        UniquePtr<MaterialFunctionLibrary>::TryMake(allocator_, allocator_, sources.index);
+    auto functions = UniquePtr<MaterialFunctionLibrary>::TryMake(
+        allocator_, allocator_, sources.index, sources.editedFunction);
     auto reroutes = UniquePtr<MaterialRerouteEntries>::TryMake(allocator_, allocator_);
     if (!palette || !functions || !reroutes) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);

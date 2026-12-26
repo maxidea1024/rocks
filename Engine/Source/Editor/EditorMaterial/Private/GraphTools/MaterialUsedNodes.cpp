@@ -254,6 +254,13 @@ Result<void> MaterialUsedNodes::Reach(const MaterialNodeIndex& place, Name pin) 
 }
 
 // graph를 가진 접은 노드를 바깥까지 남긴다.
+void MaterialUsedNodes::Keep(const MaterialNodeIndex& place) noexcept {
+    if (UseOf(place) == MaterialNodeUse::Unused) {
+        uses_[starts_[place.graph] + place.node] = MaterialNodeUse::Kept;
+        KeepOwners(place.graph);
+    }
+}
+
 void MaterialUsedNodes::KeepOwners(usize graph) noexcept {
     while (IsInner(graph)) {
         const Optional<MaterialNodeIndex> owner = OwnerOf(graph);

@@ -76,6 +76,11 @@ public:
     Result<void> AppendCalls(const nodegraph::GraphReadView& view,
                              Array<AssetId>& out) const noexcept;
 
+    // node가 부르는 함수를 out 뒤에 붙인다(레이어 노드면 여럿이다). 오류: 할당 실패, 속성 Record
+    // 오류.
+    Result<void> AppendNodeCalls(const nodegraph::GraphNode& node,
+                                 Array<AssetId>& out) const noexcept;
+
     // function의 그래프를 reader에 준다(부르는 동안만 유효하다). 함수를 열 수 없으면 Warning을 한
     // 번 남기고 거짓이다. 오류: 할당 실패, reader의 오류.
     Result<bool> Read(AssetId function, const Reader& reader) noexcept;
@@ -87,8 +92,6 @@ public:
     void NoteFailed() noexcept;
 
 private:
-    Result<void> AppendNodeCalls(const nodegraph::GraphNode& node,
-                                 Array<AssetId>& out) const noexcept;
     Result<void> ReadGraph(AssetId function, const Reader& reader, bool& opened) noexcept;
     Result<void> Track(AssetId asset) noexcept;
     EditorPackageStamp Stamp(AssetId asset) const noexcept;

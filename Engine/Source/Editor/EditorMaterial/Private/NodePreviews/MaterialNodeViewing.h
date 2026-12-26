@@ -93,6 +93,11 @@ public:
         return !(viewed_ == Guid{}) && viewed_ == default_;
     }
 
+    // 고른 노드가 없을 때 보이는 노드다(없으면 0 — 머티리얼 창은 늘 0이다).
+    Guid DefaultNode() const noexcept {
+        return default_;
+    }
+
     // 지금 보이는 노드다(처음 노드도 센다. 없으면 0).
     Guid ViewedNode() const noexcept {
         return viewed_;

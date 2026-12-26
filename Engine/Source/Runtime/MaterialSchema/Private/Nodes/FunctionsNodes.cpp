@@ -75,6 +75,9 @@ constexpr MaterialNodeDefinition FunctionsDefinitions[] = {
         .TextDefaults(LayerOutputTextDefaults)
         .Pins(LayerOutputPins)
         .Menu("Layer Output", "Functions", "MaterialLayerOutput", "Layer Output.")
+        // 레이어를 만들 때 하나 넣는다. 더하거나 지울 수 없다(UE CanUserDeleteExpression).
+        .Capabilities(nodegraph::NodeCapabilities::None)
+        .Flags(MaterialNodeFlags::HiddenFromPalette)
         .GraphKinds(ToMask(MaterialGraphKind::Function)),
     MaterialNode("Material.MaterialSample")
         .AssetReferences(MaterialReference)
