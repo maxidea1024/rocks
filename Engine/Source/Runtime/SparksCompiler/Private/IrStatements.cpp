@@ -13,6 +13,11 @@ void IrBuilder::LowerStatement(uint32 node) noexcept {
         return;
     }
 
+    // 블록은 문장이 아니다(안의 첫 문장에서 멈춘다).
+    if (tree_->Node(node).kind != SyntaxKind::Block) {
+        statement_ = tree_->Node(node).span.begin;
+    }
+
     if (checker_.IsStripped(module_, node)) {
         LowerStripped(node);
         return;
@@ -30,6 +35,12 @@ void IrBuilder::LowerStatement(uint32 node) noexcept {
         return;
     case SyntaxKind::DiscardAssignment:
     case SyntaxKind::ExpressionStatement: {
+        if (checker_.IsSnippetResult(module_, node) &&
+            c_.ExpressionType(module_, tree_->Child(node, 0)) != NoType) {
+            LowerSnippetResult(node);
+            return;
+        }
+
         const uint32 value = tree_->Child(node, 0);
         static_cast<void>(Lower(value, c_.ExpressionType(module_, value)));
         return;
@@ -78,11 +89,19 @@ void IrBuilder::LowerBlock(uint32 node) noexcept {
     }
 
     if (!Terminated()) {
+        // 본문의 끝에 도달하는 경로다. 디버거가 닫는 `}`에서 한 번 멈춘다 — 유지 자원을 해제하기
+        // 전에 본문의 지역이 모두 보인다(지역은 Build가 반환 뒤에 닫는다).
+        if (node == body_ && tree_->Node(node).span.end > tree_->Node(node).span.begin) {
+            statement_ = tree_->Node(node).span.end - 1;
+        }
+
         ReleaseHeld(heldMark, node);
     }
 
-    // 축소는 실패하지 않는다.
-    static_cast<void>(locals_.TryResize(localMark));
+    if (node != body_) {
+        EndLocals(localMark);
+    }
+
     static_cast<void>(held_.TryResize(heldMark));
 }
 
@@ -400,7 +419,7 @@ void IrBuilder::LowerIf(uint32 node) noexcept {
     }
 
     LowerStatement(thenNode);
-    static_cast<void>(locals_.TryResize(localMark));
+    EndLocals(localMark);
     if (!Terminated()) {
         ReleaseHeld(heldMark, thenNode);
         Add(IrOp::Jump, done, NoIrRegister, NoIrRegister, 0, node);
@@ -423,8 +442,12 @@ void IrBuilder::LowerWhile(uint32 node) noexcept {
     const uint32 head = NewBlock();
     const uint32 body = NewBlock();
     const uint32 exit = NewBlock();
+    // 문장의 시작은 들어가는 JMP가 아니라 조건이다. 반복마다 `while` 줄에서 멈춘다.
+    const uint32 statement = statement_;
+    statement_ = NoIrStatement;
     Add(IrOp::Jump, head, NoIrRegister, NoIrRegister, 0, node);
     StartBlock(head);
+    statement_ = statement;
     LowerCondition(tree_->Child(node, 0), body, exit);
     StartBlock(body);
     if (auto pushed = loops_.TryPushBack(Loop{exit, head, held_.Size()}); !pushed) {
@@ -532,6 +555,8 @@ void IrBuilder::LowerFor(uint32 node) noexcept {
         }
     }
 
+    StartLocal(a);
+    StartLocal(b);
     if (auto pushed = loops_.TryPushBack(Loop{exit, step, held_.Size()}); !pushed) {
         Fail(pushed.Error());
         return;
@@ -549,7 +574,7 @@ void IrBuilder::LowerFor(uint32 node) noexcept {
     Add(IrOp::Binary, index, index, one, 0, node, static_cast<uint8>(IrArith::Add));
     Add(IrOp::Jump, head, NoIrRegister, NoIrRegister, 0, node);
     StartBlock(exit);
-    static_cast<void>(locals_.TryResize(localMark));
+    EndLocals(localMark);
 }
 
 void IrBuilder::LowerSwitch(uint32 node) noexcept {
@@ -704,6 +729,22 @@ void IrBuilder::LowerReturn(uint32 valueNode, uint32 node) noexcept {
 
     ReleaseHeld(0, node);
     Add(IrOp::Return, NoIrRegister, value, NoIrRegister, 0, node);
+}
+
+void IrBuilder::LowerSnippetResult(uint32 node) noexcept {
+    const uint32 valueNode = tree_->Child(node, 0);
+    const uint32 type = c_.ExpressionType(module_, valueNode);
+    // 결과를 이름 있는 자리에 둔다. 지역 변수 표가 그 타입을 알린다(BuildProbe와 같다).
+    const uint32 value = Coerce(Lower(valueNode, type), type, valueNode);
+    const uint32 result = NewValue(type, "$result");
+    MoveValue(result, value, node);
+    BindLocal(NoSymbol, result);
+    // 값을 구하는 동안은 결과가 없는 함수다. 식 안의 `try`가 실패를 결과로 돌려주지 않고 실행을
+    // 끝낸다.
+    returnType_ = type;
+    function_.returnType = type;
+    ReleaseHeld(0, node);
+    Add(IrOp::Return, NoIrRegister, result, NoIrRegister, 0, node);
 }
 
 void IrBuilder::LowerEmit(uint32 node) noexcept {

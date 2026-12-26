@@ -6,6 +6,7 @@
 #include <Object/InstancedStruct.h>
 #include <Object/ObjectRefArray.h>
 #include <World/Actor.h>
+#include <World/LevelEntityLink.h>
 #include <World/LevelExpandedReference.h>
 #include <World/LevelFolder.h>
 #include <World/LevelScript.h>
@@ -42,13 +43,13 @@ inline constexpr uint32 MaxLevelFolders = 65536;
 //
 // 리플렉션(Docs/Design/ReflectionFoundations.ko.md 9.1절): WorldOnly 리플렉션 클래스다. 영속
 // 필드는 actors(소속 Actor 목록)·name·placements(배치 기록)·expandedReferences(펼친 노드 참조
-// 행)·levelScript(레벨 스크립트)이고 ReadOnly다(Spawn·정리·배치 동기화·참조 되살리기·레벨
-// 스크립트 교체는 World API로만 한다). 실행 중 생성 목록
-// spawnedActors는 Transient다. World 포인터·영구 여부·파괴 대기는 ROCKS_NATIVE다. 객체 그래프(graph
-// v2 편의 API)로 Level을 저장할 수 있지만 구조 시험용이다 — 부착 계층(parent·children)은 저장되지
-// 않고, 로드한 객체는 World 장부 밖이다(편입은 레벨 패키지 단계, EngineRuntime 문서 4.6절).
-// 그래프에 native 파생(ROCKS_NATIVE_TYPE) Actor가 하나라도 있으면 저장은 Unsupported다. 저장 안전
-// 지점은 Tick 밖·파괴 대기 정리 뒤다.
+// 행)·entityLinks(셀 사이 참조 행)·levelScript(레벨 스크립트)이고 ReadOnly다(Spawn·정리·배치
+// 동기화·참조 되살리기·레벨 스크립트 교체는 World API로만 한다). 실행 중 생성 목록 spawnedActors는
+// Transient다. World 포인터·영구 여부·파괴 대기는 ROCKS_NATIVE다. 객체 그래프(graph v2 편의 API)로
+// Level을 저장할 수 있지만 구조 시험용이다 — 부착 계층(parent·children)은 저장되지 않고, 로드한
+// 객체는 World 장부 밖이다(편입은 레벨 패키지 단계, EngineRuntime 문서 4.6절). 그래프에 native
+// 파생(ROCKS_NATIVE_TYPE) Actor가 하나라도 있으면 저장은 Unsupported다. 저장 안전 지점은 Tick
+// 밖·파괴 대기 정리 뒤다.
 //
 // 객체 포인터는 World가 준 Borrow 범위에서만 쓴다. 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS(WorldOnly)
@@ -58,7 +59,7 @@ class Level final : public Object {
 public:
     explicit Level(Allocator& allocator) noexcept
         : actors_(allocator), spawnedActors_(allocator), name_(allocator), placements_(allocator),
-          expandedReferences_(allocator)
+          expandedReferences_(allocator), entityLinks_(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           folders_(allocator)
@@ -95,6 +96,12 @@ public:
     // World::ApplyLevelExpandedReferences까지와 저장 인코딩 동안에만 있다). Borrow 범위에서만 쓴다.
     Span<const LevelExpandedReference> ExpandedReferences() const noexcept {
         return expandedReferences_.View();
+    }
+
+    // 다른 스트리밍 셀의 객체를 가리키는 참조 행이다(World/LevelEntityLink.h — 셀 나누기부터
+    // World::AdoptEntityLinks까지만 있다. 편집 Level에는 없다). Borrow 범위에서만 쓴다.
+    Span<const LevelEntityLink> EntityLinks() const noexcept {
+        return entityLinks_.View();
     }
 
     // 이 Level의 레벨 스크립트 Actor다(Docs/Design/LevelScript 4.1절 — actors 안의 그 Actor, 없으면
@@ -190,6 +197,9 @@ private:
     // 펼친 노드 참조 행이다(ExpandedReferences). MaxElements는 MaxLevelExpandedReferences와 같다.
     ROCKS_PROPERTY(ReadOnly, Name = "expandedReferences", MaxElements = 65536)
     Array<LevelExpandedReference> expandedReferences_;
+    // 셀 사이 참조 행이다(EntityLinks). MaxElements는 MaxLevelEntityLinks와 같다.
+    ROCKS_PROPERTY(ReadOnly, Name = "entityLinks", MaxElements = 65536)
+    Array<LevelEntityLink> entityLinks_;
     // 레벨 스크립트다(LevelScriptActor — 강한 간선, LD4). actors_ 안의 Actor만 가리킨다(저장 검증
     // LD5).
     ROCKS_PROPERTY(ReadOnly, Name = "levelScript")

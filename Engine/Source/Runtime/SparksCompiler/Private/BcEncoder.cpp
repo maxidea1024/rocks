@@ -135,15 +135,17 @@ Opcode Offset(Opcode base, uint32 offset) noexcept {
 
 } // namespace
 
-BytecodeEncoder::BytecodeEncoder(TypeChecker& checker, uint32 module, BytecodeModule& out) noexcept
-    : checker_(checker), c_(checker.compilation_), module_(module), out_(out),
-      scalarIndex_(checker.allocator_), stringIndex_(checker.allocator_),
+BytecodeEncoder::BytecodeEncoder(TypeChecker& checker, uint32 module, BytecodeModule& out,
+                                 bool probe) noexcept
+    : checker_(checker), c_(checker.compilation_), module_(module), own_(probe ? NoModule : module),
+      out_(out), scalarIndex_(checker.allocator_), stringIndex_(checker.allocator_),
       stringNext_(checker.allocator_), refIndex_(checker.allocator_),
       functionIndex_(checker.allocator_), typeIndex_(checker.allocator_),
       fieldIndex_(checker.allocator_), memberRanges_(checker.allocator_),
       order_(checker.allocator_), layoutOf_(checker.allocator_), firstPos_(checker.allocator_),
       start_(checker.allocator_), end_(checker.allocator_), physFirst_(checker.allocator_),
-      stringOf_(checker.allocator_), blockAddress_(checker.allocator_), fixups_(checker.allocator_),
+      stringOf_(checker.allocator_), blockAddress_(checker.allocator_),
+      addresses_(checker.allocator_), fixups_(checker.allocator_),
       switchFixups_(checker.allocator_) {
 }
 
@@ -286,7 +288,7 @@ bool BytecodeEncoder::Qualify(StringBuilderBase& name, uint32 symbol) noexcept {
         return false;
     }
 
-    if (entry.module >= c_.modules_.Size() || entry.module == module_) {
+    if (entry.module >= c_.modules_.Size() || entry.module == own_) {
         return false;
     }
 
@@ -294,12 +296,22 @@ bool BytecodeEncoder::Qualify(StringBuilderBase& name, uint32 symbol) noexcept {
     return true;
 }
 
+bool BytecodeEncoder::IsExtensionEvent(const Symbol& entry) const noexcept {
+    return entry.kind == SymbolKind::Event && entry.module < c_.trees_.Size() &&
+           entry.node != NoNode &&
+           c_.trees_[entry.module].Node(entry.node).kind == SyntaxKind::ExtensionEvent;
+}
+
 uint32 BytecodeEncoder::SymbolRef(BytecodeRefKind kind, uint32 symbol, uint32 types,
                                   uint32 arguments) noexcept {
     // 표시 이름은 `[모듈:]Owner.Name[<타입 인자>]`이다(LC4d가 안정 ID를 더한다).
     StringBuilder<128> name(checker_.allocator_);
     const Symbol& entry = c_.symbols_[symbol];
-    if (!Qualify(name, symbol) && entry.owner != NoSymbol) {
+    if (kind == BytecodeRefKind::Event && IsExtensionEvent(entry)) {
+        // 확장 이벤트는 대상이 엔진 타입이라 이름만으로는 엔진 이벤트와 구별되지 않는다. 선언한
+        // 모듈 안에서도 경로를 적어, 다른 모듈의 참조와 같은 정규 key가 된다.
+        name.Append(c_.Text(c_.modules_[entry.module].importPath)).Append(":");
+    } else if (!Qualify(name, symbol) && entry.owner != NoSymbol) {
         Qualify(name, entry.owner);
     }
 
@@ -657,7 +669,7 @@ uint32 BytecodeEncoder::TypeTable(uint32 symbol) noexcept {
         entry.kind == SymbolKind::Struct ? BytecodeTypeKind::Struct : BytecodeTypeKind::Enum;
     // 형식 12(ScriptRuntime 12절 EI2f8e1): manifest TypeId와 이 모듈 선언 표지(Clock은 언어 소유).
     type.id = !clock && symbol < c_.symbolIds_.Size() ? c_.symbolIds_[symbol] : BytecodeStableId{};
-    type.flags = !clock && entry.module == module_ ? BytecodeTypeDeclared : uint8(0);
+    type.flags = !clock && entry.module == own_ ? BytecodeTypeDeclared : uint8(0);
     type.firstField = static_cast<uint32>(out_.typeFields.Size());
     const uint32 index = static_cast<uint32>(out_.types.Size());
     if (!out_.types.TryPushBack(type) || !typeIndex_.Insert(uint64(symbol), index)) {
@@ -807,8 +819,8 @@ uint32 BytecodeEncoder::CallRef(uint32 callee, uint8 sub, uint32 types, Opcode& 
         }
 
         op = Opcode::Call;
-        return SymbolRef(entry.module == module_ ? BytecodeRefKind::Function
-                                                 : BytecodeRefKind::ImportedFunction,
+        return SymbolRef(entry.module == own_ ? BytecodeRefKind::Function
+                                              : BytecodeRefKind::ImportedFunction,
                          callee, types);
     }
 
@@ -833,8 +845,8 @@ uint32 BytecodeEncoder::CallRef(uint32 callee, uint8 sub, uint32 types, Opcode& 
         [[fallthrough]];
     default:
         op = Opcode::Call;
-        return SymbolRef(entry.module == module_ ? BytecodeRefKind::Function
-                                                 : BytecodeRefKind::ImportedFunction,
+        return SymbolRef(entry.module == own_ ? BytecodeRefKind::Function
+                                              : BytecodeRefKind::ImportedFunction,
                          callee, types);
     }
 }
@@ -1042,7 +1054,7 @@ void ForEachSuccessor(const IrFunction& f, const IrInstruction& last, Visit&& vi
 
 } // namespace
 
-bool BytecodeEncoder::Allocate() noexcept {
+bool BytecodeEncoder::Allocate(bool keepLocals) noexcept {
     const IrFunction& f = *f_;
     const uint32 registers = static_cast<uint32>(f.registers.Size());
     const uint32 blocks = static_cast<uint32>(f.blocks.Size());
@@ -1202,6 +1214,26 @@ bool BytecodeEncoder::Allocate() noexcept {
         }
     }
 
+    if (keepLocals) {
+        // 보이는 범위의 모든 자리로 늘린다. 값이 놓이지 않은 이름(start_ 없음)은 자리도 없다.
+        for (const IrLocal& local : f.locals) {
+            if (start_[local.first] == NoPosition) {
+                continue;
+            }
+
+            for (const uint32 block : order_) {
+                const IrBlock& entry = f.blocks[block];
+                const uint32 from = local.begin > entry.first ? local.begin : entry.first;
+                const uint32 to =
+                    local.end < entry.first + entry.count ? local.end : entry.first + entry.count;
+                if (from < to) {
+                    extend(local.first, 2 * (firstPos_[block] + from - entry.first));
+                    extend(local.first, 2 * (firstPos_[block] + to - 1 - entry.first) + 1);
+                }
+            }
+        }
+    }
+
     // 매개변수·this는 고정 번호이며 함수 전체에서 살아 있다.
     for (uint32& count : registers_) {
         count = 0;
@@ -1325,7 +1357,7 @@ bool BytecodeEncoder::Allocate() noexcept {
     }
 
     if (!fits) {
-        TooLarge();
+        AllocationTooLarge();
         return false;
     }
 
@@ -1347,6 +1379,18 @@ void BytecodeEncoder::TooLarge() noexcept {
                     "Split the function into smaller functions.");
 }
 
+void BytecodeEncoder::AllocationTooLarge() noexcept {
+    if (!keptLocals_) {
+        TooLarge();
+        return;
+    }
+
+    if (!tooLarge_) {
+        tooLarge_ = true;
+        allocateAgain_ = true;
+    }
+}
+
 // ---- 인코딩 ----
 
 void BytecodeEncoder::Word(uint32 word, SourceSpan span) noexcept {
@@ -1364,7 +1408,117 @@ void BytecodeEncoder::Word(uint32 word, SourceSpan span) noexcept {
     if (auto pushed = out_.locations.TryPushBack(BytecodeLocation{at.line, at.column}); !pushed) {
         static_cast<void>(out_.words.TryResize(out_.words.Size() - 1));
         Fail(pushed.Error());
+        return;
     }
+
+    if (statement_ != NoIrStatement) {
+        const SourceLocation start = file.Locate(statement_);
+        statement_ = NoIrStatement;
+        if (auto pushed = out_.statements.TryPushBack(BytecodeStatement{
+                static_cast<uint32>(out_.words.Size() - 1), start.line, start.column});
+            !pushed) {
+            Fail(pushed.Error());
+        }
+    }
+}
+
+void BytecodeEncoder::AddTypes(uint32 type) noexcept {
+    if (type == NoType || type >= c_.types_.Size()) {
+        return;
+    }
+
+    const TypeEntry entry = c_.types_[type];
+    static_cast<void>(TypeTable(entry.symbol));
+    for (uint32 index = 0; index < entry.argumentCount; ++index) {
+        AddTypes(c_.typeArguments_[entry.firstArgument + index]);
+    }
+}
+
+uint32 BytecodeEncoder::LocalTypeName(uint32 type) noexcept {
+    StringBuilder<128> text(checker_.allocator_);
+    AppendFieldType(text, type);
+    if (text.HasFailed()) {
+        Fail(text.Status().Error());
+        return NoBytecodeIndex;
+    }
+
+    return AddString(text.View());
+}
+
+void BytecodeEncoder::RecordLocals(uint32 index) noexcept {
+    const IrFunction& f = *f_;
+    const usize firstLocal = out_.locals.Size();
+    for (const IrLocal& local : f.locals) {
+        bool parameter = local.first == f.self;
+        for (const uint32 first : f.parameters) {
+            parameter = parameter || first == local.first;
+        }
+
+        if (!parameter && start_[local.first] == NoPosition) {
+            continue; // 값이 놓이지 않았다
+        }
+
+        // 값이 있는 배치 위치: 보이는 범위와 레지스터 생존의 겹침이다. 생존 끝(마지막 읽기)의
+        // 명령은 시작할 때까지 값이 있다. 매개변수는 함수 전체에서 자리를 지킨다.
+        const uint32 aliveFrom = parameter ? 0 : (start_[local.first] + 1) / 2;
+        const uint32 aliveTo = parameter ? NumericLimits<uint32>::Max() : end_[local.first] / 2 + 1;
+        BytecodeLocal entry;
+        entry.function = index;
+        entry.first = static_cast<uint16>(physFirst_[local.first]);
+        entry.slots = static_cast<uint8>(f.registers[local.first].slots);
+        entry.bank = static_cast<BytecodeBank>(BankOf(local.first));
+        entry.flags = parameter ? BytecodeLocalParameter : uint8(0);
+        const usize firstRun = out_.locals.Size();
+        for (const uint32 block : order_) {
+            const IrBlock& at = f.blocks[block];
+            uint32 from = local.begin > at.first ? local.begin : at.first;
+            uint32 to = local.end < at.first + at.count ? local.end : at.first + at.count;
+            if (from >= to) {
+                continue;
+            }
+
+            from = firstPos_[block] + from - at.first;
+            to = firstPos_[block] + to - at.first;
+            from = from > aliveFrom ? from : aliveFrom;
+            to = to < aliveTo ? to : aliveTo;
+            if (from >= to || addresses_[from] >= addresses_[to]) {
+                continue;
+            }
+
+            // 배치가 이어지면 앞 구간을 늘린다.
+            if (out_.locals.Size() > firstRun &&
+                out_.locals[out_.locals.Size() - 1].endAddress == addresses_[from]) {
+                out_.locals[out_.locals.Size() - 1].endAddress = addresses_[to];
+                continue;
+            }
+
+            if (entry.name == NoBytecodeIndex) {
+                entry.name = AddString(f.registers[local.first].name);
+                // 디버거 식의 매개변수는 멈춘 frame의 지역과 견주므로 원문 모듈의 표기로 적는다.
+                const uint32 own = own_;
+                own_ = parameter ? module_ : own;
+                entry.type = LocalTypeName(f.registers[local.first].type);
+                own_ = own;
+            }
+
+            entry.firstAddress = addresses_[from];
+            entry.endAddress = addresses_[to];
+            if (auto pushed = out_.locals.TryPushBack(entry); !pushed) {
+                Fail(pushed.Error());
+                return;
+            }
+        }
+    }
+
+    algo::Sort(
+        Span<BytecodeLocal>(out_.locals.Data() + firstLocal, out_.locals.Size() - firstLocal),
+        [](const BytecodeLocal& left, const BytecodeLocal& right) noexcept {
+            if (left.firstAddress != right.firstAddress) {
+                return left.firstAddress < right.firstAddress;
+            }
+
+            return left.bank != right.bank ? left.bank < right.bank : left.first < right.first;
+        });
 }
 
 void BytecodeEncoder::Branch(Opcode op, uint32 a, uint32 block, SourceSpan span) noexcept {
@@ -1378,8 +1532,10 @@ void BytecodeEncoder::Branch(Opcode op, uint32 a, uint32 block, SourceSpan span)
 }
 
 void BytecodeEncoder::JumpTo(uint32 block, uint32 layoutIndex, SourceSpan span) noexcept {
-    // 다음에 놓이는 블록으로 가는 JMP는 내지 않는다.
-    if (layoutIndex + 1 < order_.Size() && order_[layoutIndex + 1] == block) {
+    // 다음에 놓이는 블록으로 가는 JMP는 내지 않는다. 디버거용이면 문장의 유일한 단어(`break;`·
+    // `continue;`)는 남긴다 — 그 문장에 중단점을 걸 수 있다.
+    const bool onlyWord = keptLocals_ && statement_ != NoIrStatement;
+    if (!onlyWord && layoutIndex + 1 < order_.Size() && order_[layoutIndex + 1] == block) {
         return;
     }
 
@@ -1409,7 +1565,7 @@ void BytecodeEncoder::ToWindow(Span<const uint32> values, SourceSpan span) noexc
         const uint32 slots = f_->registers[TupleFirst(value)].slots;
         const uint32 base = registers_[bank] + cursor_[bank];
         if (base + slots > MaxBankRegisters) {
-            TooLarge();
+            AllocationTooLarge();
             return;
         }
 
@@ -1430,7 +1586,7 @@ void BytecodeEncoder::FromWindow(uint32 value, uint32 offset, SourceSpan span) n
     const uint32 bank = BankOf(value);
     const uint32 slots = f_->registers[TupleFirst(value)].slots;
     if (registers_[bank] + offset + slots > MaxBankRegisters) {
-        TooLarge();
+        AllocationTooLarge();
         return;
     }
 
@@ -1516,14 +1672,61 @@ bool BytecodeEncoder::Encode(const IrFunction& function, uint32 index, StringVie
 
     BytecodeFunction entry;
     entry.name = AddString(name);
+    const SyntaxNode& declaration = c_.trees_[module_].Node(function.node);
+    if (declaration.kind != SyntaxKind::Struct) {
+        const SourceFile& file = c_.sources_->Get(c_.modules_[module_].source);
+        entry.firstLine = file.Locate(declaration.span.begin).line;
+        entry.lastLine = file.Locate(declaration.span.end - 1).line;
+    }
+
     if (auto pushed = out_.functions.TryPushBack(entry); !pushed) {
         return Fail(pushed.Error());
     }
 
-    if (!Allocate() || checker_.binder_.error_ != ErrorCode::None) {
+    if (!c_.keepLocals_) {
+        return EncodeBody(index, false);
+    }
+
+    // 지역을 범위 끝까지 살리면 레지스터나 명령이 상한을 넘을 수 있다. 그러면 낸 것을 되돌리고
+    // 늘리지 않은 할당으로 다시 한다 — 컴파일되는 함수가 옵션에 따라 달라지지 않는다.
+    // 상수·문자열·참조 표에 남은 항목은 다시 할 때 같은 것을 쓴다.
+    const usize words = out_.words.Size();
+    const usize switches = out_.switches.Size();
+    const usize cases = out_.cases.Size();
+    const usize awaits = out_.awaits.Size();
+    const usize ranges = out_.liveRanges.Size();
+    const usize statements = out_.statements.Size();
+    allocateAgain_ = false;
+    const bool encoded = EncodeBody(index, true);
+    if (encoded || !allocateAgain_ || checker_.binder_.error_ != ErrorCode::None) {
+        return encoded;
+    }
+
+    // 축소는 실패하지 않는다.
+    static_cast<void>(out_.words.TryResize(words));
+    static_cast<void>(out_.locations.TryResize(words));
+    static_cast<void>(out_.switches.TryResize(switches));
+    static_cast<void>(out_.cases.TryResize(cases));
+    static_cast<void>(out_.awaits.TryResize(awaits));
+    static_cast<void>(out_.liveRanges.TryResize(ranges));
+    static_cast<void>(out_.statements.TryResize(statements));
+    tooLarge_ = false;
+    for (uint32& window : window_) {
+        window = 0;
+    }
+
+    return EncodeBody(index, false);
+}
+
+bool BytecodeEncoder::EncodeBody(uint32 index, bool keepLocals) noexcept {
+    const IrFunction& function = *f_;
+    keptLocals_ = keepLocals;
+    if (!Allocate(keepLocals) || checker_.binder_.error_ != ErrorCode::None) {
         return false;
     }
 
+    statement_ = NoIrStatement;
+    addresses_.Clear();
     firstWord_ = static_cast<uint32>(out_.words.Size());
     const uint32 firstSwitch = static_cast<uint32>(out_.switches.Size());
     const uint32 firstAwait = static_cast<uint32>(out_.awaits.Size());
@@ -1538,9 +1741,22 @@ bool BytecodeEncoder::Encode(const IrFunction& function, uint32 index, StringVie
         const uint32 block = order_[at];
         blockAddress_[block] = static_cast<uint32>(out_.words.Size()) - firstWord_;
         const IrBlock& entryBlock = function.blocks[block];
+        // 문장의 시작은 블록을 넘지 않는다. 다음 블록은 다른 경로로도 온다 — 그 단어에 두면
+        // 실행하지 않은 문장에서 멈춘다.
+        statement_ = NoIrStatement;
         for (uint32 instruction = entryBlock.first;
              instruction < entryBlock.first + entryBlock.count; ++instruction) {
-            Instruction(function.instructions[instruction], static_cast<uint32>(at));
+            if (auto pushed =
+                    addresses_.TryPushBack(static_cast<uint32>(out_.words.Size()) - firstWord_);
+                !pushed) {
+                return Fail(pushed.Error());
+            }
+
+            // 단어를 내지 않은 명령(합쳐진 이동)의 문장 시작은 같은 블록의 다음 단어가 받는다. 다음
+            // 명령이 다른 문장이면 그 문장이 이긴다.
+            const IrInstruction& current = function.instructions[instruction];
+            statement_ = current.statement != NoIrStatement ? current.statement : statement_;
+            Instruction(current, static_cast<uint32>(at));
         }
     }
 
@@ -1550,8 +1766,12 @@ bool BytecodeEncoder::Encode(const IrFunction& function, uint32 index, StringVie
 
     const uint32 wordCount = static_cast<uint32>(out_.words.Size()) - firstWord_;
     if (wordCount > MaxFunctionWords) {
-        TooLarge();
+        AllocationTooLarge();
         return false;
+    }
+
+    if (auto pushed = addresses_.TryPushBack(wordCount); !pushed) {
+        return Fail(pushed.Error());
     }
 
     // 분기 거리(다음 단어 기준)와 switch 표의 주소를 채운다.
@@ -1573,12 +1793,13 @@ bool BytecodeEncoder::Encode(const IrFunction& function, uint32 index, StringVie
 
     BytecodeFunction& result = out_.functions[index];
     // 반환 모양: 함수 반환 타입의 bank와 slot 수(handler·void는 slot 0).
+    // IR 함수에 적힌 반환 타입이 먼저다: struct 기본값 함수(형식 13), 디버거 식, 실행 중에 보낸
+    // 문장의 결과(SparksRelease 8.2절)는 선언의 시그니처와 다르다.
     const uint32 signature =
         function.symbol == NoSymbol ? NoSignature : c_.symbols_[function.symbol].signature;
-    // 심볼 없는 struct 기본값 함수는 IR 함수의 반환 타입이다(형식 13).
-    const uint32 returns = signature == NoSignature
-                               ? (function.returnType != 0 ? function.returnType : NoType)
-                               : c_.signatures_[signature].returnType;
+    const uint32 returns = function.returnType != NoType ? function.returnType
+                           : signature == NoSignature    ? NoType
+                                                         : c_.signatures_[signature].returnType;
     const IrLayout layout = IrBuilder::Layout(checker_, returns);
     result.returnBank = static_cast<uint8>(BankIndex(layout.bank));
     result.returnSlots = static_cast<uint8>(layout.slots);
@@ -1596,12 +1817,13 @@ bool BytecodeEncoder::Encode(const IrFunction& function, uint32 index, StringVie
         const uint32 used = registers_[bank] + window_[bank];
         result.frame[bank] = static_cast<uint16>(used < returned ? returned : used);
         if (result.frame[bank] > MaxBankRegisters) {
-            TooLarge();
+            AllocationTooLarge();
             return false;
         }
     }
 
-    return true;
+    RecordLocals(index);
+    return checker_.binder_.error_ == ErrorCode::None;
 }
 
 void BytecodeEncoder::Instruction(const IrInstruction& i, uint32 layoutIndex) noexcept {
@@ -2227,7 +2449,7 @@ void BytecodeEncoder::EncodeNew(const IrInstruction& i) noexcept {
             const uint32 resultBank = BankOf(i.a);
             const uint32 resultSlots = f.registers[TupleFirst(i.a)].slots;
             if (registers_[resultBank] + resultSlots > MaxBankRegisters) {
-                TooLarge();
+                AllocationTooLarge();
                 return;
             }
 

@@ -276,7 +276,9 @@ public sealed record SourceGroup(string Directory, string Target, IReadOnlyList<
 /// <param name="Microphone">true면 manifest에 마이크 권한(<c>RECORD_AUDIO</c>)과 선택 기능 <c>android.hardware.microphone</c>
 /// (<c>required="false"</c> — 마이크 없는 기기가 스토어에서 걸러지지 않게)을 넣는다. 마이크 입력을 쓰는 프로그램만 켠다
 /// (Docs/Design/AudioSystem 3.57.45.7절). 꺼져 있으면 런타임 권한 요청이 창 없이 거부된다.</param>
-public sealed record AndroidPackage(string PackageName, string? AssetsDirectory = null, bool Microphone = false)
+/// <param name="DisplayName">아이콘 아래와 설정에 보이는 앱 이름이다(번역과 함께 문자열 자원으로 넣는다 — Docs/Design/Localization 6.6절).
+/// null이면 모듈 이름이다.</param>
+public sealed record AndroidPackage(string PackageName, string? AssetsDirectory = null, bool Microphone = false, PackageText? DisplayName = null)
 {
     /// <summary>APK 실행 파일 모듈이 받는 define이다.</summary>
     public const string ApkDefine = "ROCKS_ANDROID_APK=1";
@@ -300,11 +302,13 @@ public sealed record AndroidPackage(string PackageName, string? AssetsDirectory 
 /// <param name="RepositoryDirectories">저장소 루트 기준 상대 폴더(예: <c>Engine/Source/ThirdParty/IcuData</c>)다. 번들은 저장소 루트를 흉내 내므로
 /// (번들의 <c>Engine/</c>가 엔진 폴더) 같은 상대 경로로 복사한다. 실행 중 엔진 폴더 기준으로 읽는 개발 자료(글꼴·ICU 자료·예제 자료)를 넣는다.
 /// 상대 경로이고 <c>..</c> 조각이 없어야 한다.</param>
-/// <param name="MicrophoneUsageDescription">Info.plist <c>NSMicrophoneUsageDescription</c> 값(마이크 권한 창에 보이는 이유 문구)이다. 비거나
+/// <param name="MicrophoneUsageDescription">Info.plist <c>NSMicrophoneUsageDescription</c> 값(마이크 권한 창에 보이는 이유 문구)이다.
 /// null이면 키를 넣지 않는다. 마이크 입력을 쓰는 프로그램만 넣는다 — 키 없이 마이크 권한을 요청하면 시스템이 앱을 끝내므로 Rocks는 요청하지
 /// 않고 거부로 다룬다(Docs/Design/AudioSystem 3.57.45.7절).</param>
+/// <param name="DisplayName">홈 화면에 보이는 앱 이름(<c>CFBundleDisplayName</c>)이다. 이 이름과 마이크 문구의 번역은 언어마다
+/// <c>InfoPlist.strings</c>로 넣는다(Docs/Design/Localization 6.6절). null이면 모듈 이름이다.</param>
 public sealed record IosPackage(string BundleIdentifier, string? ResourcesDirectory = null, bool EngineContent = false,
-    IReadOnlyList<string>? RepositoryDirectories = null, string? MicrophoneUsageDescription = null)
+    IReadOnlyList<string>? RepositoryDirectories = null, PackageText? MicrophoneUsageDescription = null, PackageText? DisplayName = null)
 {
     /// <summary>번들 디렉터리 이름이다(<c>bin/&lt;모듈&gt;.app</c>).</summary>
     public static string BundleDirectoryName(string module) => module + ".app";
@@ -458,7 +462,8 @@ public sealed record NativeModuleInput
 
     // 이 실행 파일에 링크할 켠 플러그인 모듈이다(Docs/Design/BuildTargets 3.9절 BD36, UE AddModuleToBinary). 빌드가 타깃의 주 실행
     // 파일(TargetRules.Modules[0])에 채우고 규칙은 채우지 않는다(RuleLoader가 거부). 의존이 아니므로 include·정의를 받지 않고, 링크 폐포 뒤에
-    // 그 모듈과 링크 폐포를 링크하며 모듈 표에 보통 행(기술자 단계로 시작)으로 싣는다. 실행 파일만 가질 수 있다.
+    // 그 모듈과 링크 폐포를 링크하며 모듈 표에 보통 행(기술자 단계로 시작)으로 싣는다. 실행 파일만 가질 수 있다. Sparks 정책이 넣은 엔진
+    // 모듈도 같은 칸으로 링크한다(ScriptPolicies.LinkFeatures — Docs/Design/SparksRelease.ko.md 6절).
     public IReadOnlyList<string> PluginModules { get; init; } = [];
 
     // 소스 묶음이다(SourceGroup — Docs/Design/BuildTargets 3.5절 BS1b). 비면 모든 소스가 이 모듈의 보임을 쓴다. 묶음 대상 모듈의 두 의존 목록은
@@ -473,6 +478,12 @@ public sealed record NativeModuleInput
     // 모듈에 채우고 규칙은 채우지 않는다(RuleLoader가 거부). Modular에서 그 공유 라이브러리와 플러그인 manifest의 폴더를 정한다
     // (LinkTypes.SharedLibraryDirectory). 엔진·프로젝트 모듈은 null이다.
     public ModulePlugin? Plugin { get; init; }
+
+    // 생성 셰이더 파라미터의 가상 경로(/Engine/Generated/<이름>/<구조체>.rsh)에 쓰는 이름이다. null이면 모듈 이름이다(Docs/Design/ShaderSystem
+    // 13절 "생성물"). 소스와 셰이더 폴더를 나눠 쓰는 모듈(Sandbox와 SandboxSource)만 채운다: 셰이더의 include는 하나뿐이라 두 모듈의 생성
+    // 경로가 같아야 한다. 이런 두 모듈을 실행 파일 하나에 함께 링크하면 경로가 겹치므로 링크하지 않는다.
+    // 예: Name = "SandboxSource", ShaderParameterModule = "Sandbox"
+    public string? ShaderParameterModule { get; init; }
 
     // 설치 SDK 모듈 전용: 미리 생성된 descriptor와 identity 명세다. 다시 생성하지 않고 import만 한다.
     // 이 모듈은 리플렉션 헤더를 찾지 않는다(미리 생성된 descriptor를 쓴다).
@@ -741,6 +752,10 @@ public sealed record NativeBuildRequest
     // 로그 컴파일 하한의 타깃 재정의다(TargetRules.LogCompiledMinimum). null이면 구성 기본값이다. 모든 compile action이 같은 값을
     // 받는다(LogCompiledMinimums).
     public LogLevel? LogCompiledMinimum { get; init; }
+
+    // Sparks 정책(TargetRules.ScriptEval·ExternalModules — Docs/Design/SparksRelease.ko.md 6절)이다. 빌드 정보 TU가
+    // build::CurrentScriptPolicy()를 이것과 구성으로 만들고, 입력 검사가 정책이 뺀 모듈에 닿는지 본다.
+    public ScriptPolicies ScriptPolicies { get; init; } = ScriptPolicies.Default;
 
     // 타깃 종류와 Program 속성(Docs/Design/BuildTargets 3.2절 BS2a)이다. 모든 compile action이 그 타깃 매크로 넷을 같은 값으로 받고, 빌드
     // 정보 TU가 build::CurrentTargetType()을 이것으로 만든다. 기본은 Program 기본(Game과 같은 매크로 조합)이다.

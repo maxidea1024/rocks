@@ -196,8 +196,7 @@ bool World::EnableComponent(ObjectHandle component, bool enabled, bool spawning)
             if (outcome == ExternalLifecycleOutcome::Faulted) {
                 // 생성 중 Enable fault: 그 Component를 제거한다(C++ OnAwake 실패 규칙 — 통로
                 // Enable이 끝나지 않았으므로 Disable은 없다).
-                auto destroyed = MarkComponentDestroy(component);
-                (void)destroyed;
+                FailComponent(component);
                 return false;
             }
 

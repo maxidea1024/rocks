@@ -15,7 +15,6 @@ namespace engine_assets_signing_tests_file {
 
 using namespace rocks::asset_test;
 using namespace rocks::engine_assets_test;
-using rocks::test::config::ConfigFixture;
 using rocks::test::config::DevelopmentRules;
 
 namespace {
@@ -115,7 +114,7 @@ TEST(EngineAssets_SigningPolicyCombinations) {
                     EngineAssetsSubsystem::SetContentTrust(nullptr);
                 }
 
-                ConfigFixture fixture(DevelopmentRules());
+                AssetConfigFixture fixture(DevelopmentRules());
                 REQUIRE(PrepareSettings(fixture.Context(), disk.Root()));
                 logs.Pump();
                 CapturedLogs.Reset();
@@ -220,7 +219,7 @@ TEST(EngineAssets_SignedContentRejections) {
             EngineAssetsSubsystem::SetContentTrust(&empty);
         }
 
-        ConfigFixture fixture(DevelopmentRules());
+        AssetConfigFixture fixture(DevelopmentRules());
         REQUIRE(PrepareSettings(fixture.Context(), disk.Root()));
         logs.Pump();
         CapturedLogs.Reset();
@@ -254,7 +253,7 @@ TEST(EngineAssets_EnvelopeDirectoryIsAbsent) {
     REQUIRE(path.TryAppend(ContentEnvelopeFileName));
     REQUIRE(platform::MakeDirectoryTree(platform::PhysicalFileSystem(), path.View().Data(),
                                         path.View().ByteCount()));
-    ConfigFixture fixture(DevelopmentRules());
+    AssetConfigFixture fixture(DevelopmentRules());
     REQUIRE(PrepareSettings(fixture.Context(), disk.Root()));
     logs.Pump();
     CapturedLogs.Reset();

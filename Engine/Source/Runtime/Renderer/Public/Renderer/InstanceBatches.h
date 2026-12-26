@@ -11,6 +11,8 @@
 #include <RenderData/RenderCustomDepth.h>
 #include <RenderData/RenderIds.h>
 #include <Renderer/DrawItemKey.h>
+#include <Renderer/TerrainBatchSource.h>
+#include <Renderer/TerrainDrawItem.h>
 
 // InstanceIndices 묶음이다(Docs/Design/Renderer 22.7절, 23.4절 개정 32). view·pass마다 가시 행의 그
 // pass 그리기 항목을 키(메시, 컬 방향, 머티리얼, section)로 묶고 묶음마다 GPU 행 번호
@@ -75,6 +77,15 @@ struct InstanceBatch {
     // skinned 인스턴스의 장면 행이다(38.5a절 RS12a — skinned는 인스턴스마다 묶음 하나, 정적은
     // NoSkinRow). 렌더러가 그 행의 skin 레코드를 그리기 상수로 묶는다.
     uint32 skinRow = NoSkinRow;
+    // 지형 묶음의 지형 테이블 행이다(45.2.12절 TNR1d2 — 지형이 아니면 NoTerrainRow). 있으면
+    // mesh·section·skinRow·alphaHoldout·receivesDecals·castContactShadow는 읽지 않는다(지형 값은
+    // TerrainRenderDesc다). 그리는 LOD와 LOD 블록 번호가 함께 있다. offset은 목록 자리(값은 GPU
+    // Scene 행)이고 Volume 묶음만 읽는다 — 지형 셰이더는 instance 목록 대신 LOD 블록을 읽는다.
+    uint32 terrainRow = NoTerrainRow;
+    uint32 terrainLod = 0;
+    uint32 terrainLodBlock = 0;
+    // 삼각형 모서리만 그리는 지형 편집 덧그리기다(TerrainDrawItem::wireframe).
+    bool terrainWireframe = false;
     // 입자 그리기 번호(ParticleDrawTable — 53.13절 FU13)다. 있으면 메시가 null이고, count는 입자
     // 수, offset은 particleData 안 색인 목록의 첫 dword(없으면 ParticleIdentityIndices)다.
     // InstanceIndices에 항목이 없어 GPU 간추리기와 간접 그리기에 들어가지 않는다.
@@ -86,6 +97,10 @@ struct InstanceBatch {
     // pass는 기본값이다.
     uint8 customStencilValue = 0;
     RenderStencilMask customStencilMask = RenderStencilMask::Default;
+    // base pass 묶음의 라이트맵 atlas와 UV 쌍 번호(30.6.3절 RS7e1 — 묶음 키에 들어간다)다. 다른
+    // pass와 라이트맵이 없는 묶음은 null·0이다.
+    RenderLightmapAtlasId lightmapAtlas = {};
+    uint32 lightmapTexCoordPair = 0;
 };
 
 // 화면에서 너무 작은 인스턴스를 묶음에서 빼는 한도다(51.6.7절 PP3c — velocity pass, UE
@@ -115,19 +130,20 @@ AppendInstanceBatches(const RenderScene& scene, const GpuScene& gpuScene,
                       uint32 hiddenFlags = 0, ParticleDrawTable* particles = nullptr) noexcept;
 
 // 투명 묶음을 붙인다(28.3절 RS5b): visibleRows의 pass(Translucent·Distortion — 28.4절) 항목마다
-// 묶음 하나(인스턴스 1)를 정렬 우선순위 오름차순, 카메라(world cm) → world bounds 중심 거리 + 거리
-// 덧셈 값 내림차순(UE SortByDistance·TranslucencySortPriority), 같으면 행·section·항목 오름차순으로
-// indices·batches 끝에 붙인다. candidates가 있으면 후보 그룹 0(간추리기 없음)을
-// 나란히 붙인다. 성공 값은 상한(maxIndices) 때문에 건너뛴 묶음 수다. hiddenFlags는
-// AppendInstanceBatches와 같고 particles도 같다. castersOnly면 그림자를 드리우는 입자 묶음만
-// 붙인다(물체별 반투명 그림자). 오류: 할당 실패.
+// 묶음 하나(인스턴스 1)를 정렬해 indices·batches 끝에 붙인다. 지형 항목(terrain — 같은 pass만)을 한
+// 목록에 섞는다(45.2.12절 TNR1d2). 순서는 정렬 우선순위(TranslucencySortPriority) 오름차순 →
+// 카메라(world cm)에서 world bounds 중심까지의 거리 + 거리 덧셈 값(지형은 0) 내림차순(UE
+// SortByDistance) → 메시 먼저 → 행·section·항목 오름차순이다. candidates가 있으면 후보 그룹
+// 0(간추리기 없음)을 나란히 붙인다. 성공 값은 상한(maxIndices) 때문에 건너뛴 묶음 수다.
+// hiddenFlags는 AppendInstanceBatches와 같고 particles도 같다. castersOnly면 그림자를 드리우는 입자
+// 묶음만 붙인다(물체별 반투명 그림자). 오류: 할당 실패.
 ROCKS_RENDERER_API Result<uint32>
 AppendTranslucentBatches(const RenderScene& scene, const GpuScene& gpuScene,
                          Span<const uint32> visibleRows, MeshPass pass, const Vec3d& cameraLocation,
                          usize maxIndices, Allocator& scratch, Array<uint32>& indices,
                          Array<InstanceBatch>& batches, Array<uint32>* candidates = nullptr,
                          uint32 hiddenFlags = 0, ParticleDrawTable* particles = nullptr,
-                         bool castersOnly = false) noexcept;
+                         bool castersOnly = false, const TerrainBatchSource& terrain = {}) noexcept;
 
 // velocity를 그릴 만큼 움직였는가다(현재·이전 local→world 행렬 성분 차의 최댓값 > 1e-4 — UE
 // VelocityRendering.cpp:899–915, Renderer 22.9절). 이번 프레임에 pose가 바뀐 skinned 행도

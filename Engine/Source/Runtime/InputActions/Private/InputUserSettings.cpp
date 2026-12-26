@@ -452,7 +452,8 @@ Result<void> InputUserSettings::KeysForBinding(StringView mappingName, InputKey 
         const InputKey key = mapping.currentKey;
         // 기본 키와 같은 종류만(UE bMatchBasicKeyTypes — 기본 키가 무효면 거르지 않는다).
         const bool sameKind = !defaultKey.IsValid() || (key.IsGamepad() == defaultKey.IsGamepad() &&
-                                                        key.IsTouch() == defaultKey.IsTouch());
+                                                        key.IsTouch() == defaultKey.IsTouch() &&
+                                                        key.IsGesture() == defaultKey.IsGesture());
         if (key.IsValid() && sameKind) {
             if (auto pushed = out.TryPushBack(key); !pushed) {
                 return pushed;

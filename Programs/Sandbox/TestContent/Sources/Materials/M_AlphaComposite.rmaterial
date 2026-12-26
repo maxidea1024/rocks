@@ -5,7 +5,7 @@
   "properties": {
     "traits.translucency.pass": "BeforeDepthOfField",
     "traits.blendMode": "AlphaComposite",
-    "usage.vertexInputs": "StaticMesh"
+    "usage.vertexInputs": "StaticMesh,Terrain"
   },
   "graph": {
     "format": "rocks.graph-document",

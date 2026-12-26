@@ -18,6 +18,9 @@ struct InspectorAssetReferenceArgs {
     StringView classMember{};
     // 고를 수 있는 대표 형식이다(파생 포함). 0이면 모든 형식이다.
     TypeId allowedType{};
+    // allowedType 안에서 더 좁힐 형식 거름이다(allowedTypes·excludedTypes). 서로 다른 형식 몇
+    // 개만 받을 때 쓴다. 정적 저장이어야 한다. null이면 거르지 않는다.
+    const FieldEditorMeta* filters = nullptr;
     // 참이면 행이 편집 가능해도 고르기를 끈다(찾아가기는 둔다).
     bool readOnly = false;
 };

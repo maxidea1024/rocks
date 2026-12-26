@@ -7,8 +7,11 @@
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <Engine/Engine.h>
+#include <Gameplay/GameDirector.generated.h>
+#include <Gameplay/GameDirector.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
+#include <Gameplay/GameplayWorldSubsystem.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/PropertyPath.h>
 #include <Platform/File.h>
@@ -48,7 +51,8 @@ constexpr double Frame = 1.0 / 60.0;
 
 constexpr StringView SchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
-{ "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true }
+{ "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
+{ "name": "GameDirector", "id": @{GameDirector}, "kind": "object", "base": "Actor", "scriptExtensible": true }
 ] })";
 
 // Tick마다 Trace에 Step을 더한다(revision 둘 — reload가 본문을 바꾼다).
@@ -93,6 +97,35 @@ constexpr StringView ExtraProgram = R"(open class Hopper : Actor {
     }
 }
 )";
+
+// 설정이 고르는 Director다: Arena는 다른 모듈의 Sparks 기반을 거쳐 GameDirector를 잇는다.
+constexpr StringView RulesProgram = R"(open class Rules : GameDirector {
+}
+
+class Walker : Actor {
+}
+)";
+
+constexpr StringView ArenaProgram = R"(import Main;
+
+class Arena : Rules {
+    var Trace: int = 0;
+
+    on Tick() {
+        Trace = Trace + 1;
+    }
+}
+)";
+
+constexpr StringView DirectorManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Rules", "id": "00000000000000000000000000000d01", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Walker", "id": "00000000000000000000000000000b01", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Extra.Arena", "id": "00000000000000000000000000000d02", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Extra.Arena.Trace", "id": "00000000000000000000000000000d21", "aliases": [], "retired": false }
+] })json";
+
+constexpr TypeId ArenaType{0, 0xd02};
+constexpr Guid ArenaTraceId{0, 0xd21};
 
 // Walker가 다른 모듈 Hopper를 상속하게 바뀐 revision이다: 표 앞 Main이 표 뒤 Extra의 타입을 쓰게
 // 되어 reload가 순서 바뀜으로 거부한다.
@@ -161,8 +194,9 @@ struct ProgramFolder : test::script_game::ProgramFolderFiles {
     explicit ProgramFolder(const char* tag) noexcept
         : ProgramFolderFiles("script-game", tag), types(allocator), modules(types, allocator),
           schema(allocator) {
-        registered = RegisterWorldTypes(modules).IsOk() &&
-                     ExpandSchema(types, Span<const NamedTypeId>(), SchemaText, schema);
+        const NamedTypeId named[] = {{"GameDirector", ObjectTypeIdOf<GameDirector>()}};
+        registered =
+            RegisterWorldTypes(modules).IsOk() && ExpandSchema(types, named, SchemaText, schema);
     }
 
     ~ProgramFolder() noexcept {
@@ -188,18 +222,32 @@ struct ProgramFolder : test::script_game::ProgramFolderFiles {
     }
 
     // main(Main)과 extra(Extra)를 함께 컴파일해 목록 순 Main → Extra로 쓴다.
-    bool WritePair(StringView main, StringView extra) noexcept {
+    bool WritePair(StringView main, StringView extra, StringView manifest = PairManifest) noexcept {
         if (!made || !registered) {
             return FailWith("folder", schema.View());
         }
 
         Compiled compiled(allocator);
         if (!compiled.BuildPair(schema.View(), "Main.spark", main, "Extra.spark", extra,
-                                PairManifest)) {
+                                manifest)) {
             return FailWith("compile", compiled.FirstDiagnostic());
         }
 
         const sparks::BytecodeModule* modules[] = {compiled.Module(0), compiled.Module(1)};
+        return WriteProgram(modules, {});
+    }
+
+    // main(Main)과 extra(Extra)를 함께 컴파일하고 index번 모듈만 쓴다(둘이 다른 프로그램에 든
+    // 장면).
+    bool WritePairPart(StringView main, StringView extra, usize index) noexcept {
+        Compiled compiled(allocator);
+        if (!made || !registered ||
+            !compiled.BuildPair(schema.View(), "Main.spark", main, "Extra.spark", extra,
+                                PairManifest)) {
+            return FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        const sparks::BytecodeModule* modules[] = {compiled.Module(index)};
         return WriteProgram(modules, {});
     }
 
@@ -305,6 +353,24 @@ struct GameHarness {
         }
 
         return true;
+    }
+
+    // 현재 World의 GameDirector다(World가 없으면 빈 handle).
+    ObjectHandle Director() noexcept {
+        World* world = Current();
+        auto* gameplay = world != nullptr ? world->GetSubsystem<GameplayWorldSubsystem>() : nullptr;
+        return gameplay != nullptr ? gameplay->Director() : ObjectHandle();
+    }
+
+    // 현재 World에 있는 object의 타입이다(World마다 자기 Registry가 있다).
+    TypeId TypeOf(ObjectHandle object) noexcept {
+        World* world = Current();
+        if (world == nullptr) {
+            return TypeId{};
+        }
+
+        auto lease = world->Objects().AcquireType(world->Access(), object);
+        return lease ? lease.Value().Id() : TypeId{};
     }
 
     // object의 int 필드 id를 out에 읽는다.
@@ -461,6 +527,75 @@ TEST(ScriptGame_ProgramRunsAcrossTravel) {
     CHECK(logs.Warnings() == 0);
 }
 
+// 설정의 기본 Director는 Sparks 클래스일 수 있다(54.8절 11c-D4). 이름은 엔진 시작 때 확인하고
+// 클래스는 첫 World에서 등록된다. 도구 이름과 TypeId 텍스트가 같고, 다음 맵에서도 같은 클래스다.
+TEST(ScriptGame_ProjectDirectorCanBeAScriptClass) {
+    ProgramFolder folder("director");
+    REQUIRE(folder.WritePair(RulesProgram, ArenaProgram, DirectorManifest));
+    for (const StringView text :
+         {StringView("Extra.Arena"), StringView("00000000000000000000000000000d02")}) {
+        Logs logs;
+        GameHarness harness(folder.listPath.View());
+        REQUIRE(harness.configured);
+        harness.game.defaultDirectorClass = text;
+        harness.game.defaultMap.populate = nullptr;
+        harness.nextMap.populate = nullptr;
+        REQUIRE(harness.Start());
+        CHECK(harness.TypeOf(harness.Director()) == ArenaType);
+        REQUIRE(harness.Frames(2));
+        int64 trace = 0;
+        REQUIRE(harness.ReadInt(harness.Director(), ArenaTraceId, trace));
+        CHECK(trace == 2);
+
+        REQUIRE(harness.Open(harness.nextMap));
+        CHECK(harness.TypeOf(harness.Director()) == ArenaType);
+        CHECK(logs.Warnings() == 0 && logs.Errors() == 0);
+    }
+}
+
+// 설정이 잘못 고른 클래스는 엔진 시작에서 거부한다: 프로그램에 없는 이름과 TypeId, Director가 아닌
+// Sparks 클래스, World보다 먼저 만드는 GameInstance 자리의 Sparks 클래스다.
+TEST(ScriptGame_ProjectDirectorMistakesFailTheStart) {
+    ProgramFolder folder("director-mistakes");
+    REQUIRE(folder.WritePair(RulesProgram, ArenaProgram, DirectorManifest));
+    struct Case {
+        StringView director;
+        StringView instance;
+        ErrorCode error;
+        StringView message;
+    };
+    const Case cases[] = {
+        {"Extra.Nobody",
+         {},
+         ErrorCode::NotFound,
+         "The defaultDirector class 'Extra.Nobody' could not be resolved: no such class is "
+         "registered"},
+        {"00000000000000000000000000000d0f",
+         {},
+         ErrorCode::NotFound,
+         "no such class is registered"},
+        {"Main.Walker",
+         {},
+         ErrorCode::InvalidArgument,
+         "The defaultDirector class 'Main.Walker' could not be resolved: not derived from the "
+         "expected base class"},
+        {{},
+         "Extra.Arena",
+         ErrorCode::NotFound,
+         "The gameInstance class 'Extra.Arena' could not be resolved"},
+    };
+    for (const Case& item : cases) {
+        Logs logs;
+        GameHarness harness(folder.listPath.View());
+        REQUIRE(harness.configured);
+        harness.game.defaultDirectorClass = item.director;
+        harness.game.gameInstanceClass = item.instance;
+        auto started = harness.Start();
+        CHECK(!started && started.Error() == item.error);
+        CHECK(logs.Contains(item.message));
+    }
+}
+
 // ReloadProgram은 목록을 다시 읽어 reload를 요청하고(적용은 프레임 끝) 옛 세대는 보유가 끝난
 // 프레임에 놓인다. 섞인 읽기(목록 hash와 다른 모듈 파일)는 요청하지 않고 앞 프로그램을 유지한다.
 TEST(ScriptGame_ReloadProgramAppliesAndReleasesGenerations) {
@@ -589,6 +724,129 @@ TEST(ScriptGame_RejectedReloadKeepsTheProgram) {
     REQUIRE(harness.ReadTrace(before));
     REQUIRE(harness.Frames(1));
     CHECK(harness.TraceIs(before + 1));
+}
+
+// 외부 프로그램을 도는 게임에 넣고 뺀다(SparksRelease 7.4절): 게임 쪽 reload는 외부 모듈을 그대로
+// 두고, instance가 남은 모듈 빼기는 거부되어 앞 상태가 남고, instance를 없애면 빠진다.
+TEST(ScriptGame_ExternalProgramJoinsAndLeaves) {
+    Logs logs;
+    ProgramFolder folder("external-game");
+    ProgramFolder outside("external-mod");
+    REQUIRE(folder.WritePairPart(FirstProgram, ExtraProgram, 0));
+    REQUIRE(outside.WritePairPart(FirstProgram, ExtraProgram, 1));
+    GameHarness harness(folder.listPath.View());
+    REQUIRE(harness.configured);
+    REQUIRE(harness.Start());
+    ScriptGameSubsystem& script = harness.Script();
+    ScriptProgramHost& host = script.ProgramHost();
+    StringBuilder<256> reason(harness.allocator);
+    auto loaded =
+        ScriptProgram::Load(platform::PhysicalFileSystem(), outside.listPath.View(), reason);
+    REQUIRE(loaded);
+    const sparks::BytecodeModule* const extra = &loaded.Value()->Module(0);
+    {
+        const ScriptProgram* const externals[] = {loaded.Value().Get()};
+        REQUIRE(host.RequestExternal(externals, reason));
+        CHECK(host.RequestedProgram()->ModuleCount() == 2);
+        CHECK(script.CurrentProgram()->ModuleCount() == 1);
+        // 부른 뒤에는 외부 프로그램을 놓아도 된다.
+        loaded.Value().Reset();
+    }
+
+    REQUIRE(harness.Frames(2));
+    REQUIRE(script.CurrentProgram()->ModuleCount() == 2);
+    CHECK(&script.CurrentProgram()->Module(1) == extra);
+    CHECK(script.ProgramGenerationCount() == 1);
+    World* world = harness.Current();
+    REQUIRE(world != nullptr);
+    auto hopper = world->SpawnActor(HopperType);
+    REQUIRE(hopper);
+    REQUIRE(harness.Frames(2));
+    int64 counted = 0;
+    REQUIRE(harness.ReadInt(hopper.Value(), HopperCountId, counted));
+    CHECK(counted > 0);
+
+    // 게임 쪽만 다시 읽어도 외부 모듈은 같은 객체로 남는다.
+    REQUIRE(folder.WritePairPart(SecondProgram, ExtraProgram, 0));
+    REQUIRE(script.ReloadProgram());
+    REQUIRE(harness.Frames(2));
+    REQUIRE(script.CurrentProgram()->ModuleCount() == 2);
+    CHECK(&script.CurrentProgram()->Module(1) == extra);
+    int64 trace = 0;
+    REQUIRE(harness.ReadTrace(trace));
+    REQUIRE(harness.Frames(1));
+    CHECK(harness.TraceIs(trace + 10));
+
+    // instance가 남아 있으면 빼기가 거부되고 외부 모듈이 남는다.
+    const ScriptProgram* const kept = script.CurrentProgram();
+    REQUIRE(host.RequestExternal(Span<const ScriptProgram* const>(), reason));
+    REQUIRE(harness.Frames(2));
+    CHECK(script.Session().LastReload().error != ErrorCode::None);
+    CHECK(script.CurrentProgram() == kept);
+    CHECK(host.RequestedProgram() == kept);
+    // 거부된 뒤의 게임 쪽 reload도 외부 모듈을 잃지 않는다.
+    REQUIRE(folder.WritePairPart(ThirdProgram, ExtraProgram, 0));
+    REQUIRE(script.ReloadProgram());
+    REQUIRE(harness.Frames(2));
+    CHECK(script.CurrentProgram()->ModuleCount() == 2);
+
+    REQUIRE(harness.Current()->DestroyActor(hopper.Value()));
+    REQUIRE(harness.Frames(2));
+    REQUIRE(host.RequestExternal(Span<const ScriptProgram* const>(), reason));
+    REQUIRE(harness.Frames(2));
+    CHECK(script.Session().LastReload().error == ErrorCode::None);
+    CHECK(script.CurrentProgram()->ModuleCount() == 1);
+    CHECK(script.Session().ModuleCount() == 1);
+    CHECK(script.ProgramGenerationCount() == 1);
+}
+
+// 스크립트가 없는 게임도 외부 프로그램을 받고, 마지막 모듈까지 뺄 수 있다. 게임 쪽 reload를 막는
+// 문은 새 게임 프로그램을 보고 거부한다.
+TEST(ScriptGame_ExternalProgramWithoutGameModules) {
+    Logs logs;
+    ProgramFolder folder("external-empty");
+    ProgramFolder outside("external-only");
+    REQUIRE(folder.WriteList("{\"format\": 1, \"modules\": []}\n"));
+    REQUIRE(outside.WritePairPart(FirstProgram, ExtraProgram, 0));
+    GameHarness harness(folder.listPath.View());
+    REQUIRE(harness.configured);
+    harness.game.defaultMap.populate = nullptr;
+    REQUIRE(harness.Start());
+    ScriptGameSubsystem& script = harness.Script();
+    ScriptProgramHost& host = script.ProgramHost();
+    StringBuilder<256> reason(harness.allocator);
+    auto loaded =
+        ScriptProgram::Load(platform::PhysicalFileSystem(), outside.listPath.View(), reason);
+    REQUIRE(loaded);
+    const ScriptProgram* const externals[] = {loaded.Value().Get()};
+    REQUIRE(host.RequestExternal(externals, reason));
+    REQUIRE(harness.Frames(2));
+    CHECK(script.Session().ModuleCount() == 1);
+    // 같은 경로의 모듈을 두 번 넣지 못하고 앞 상태가 남는다.
+    const ScriptProgram* const twice[] = {loaded.Value().Get(), loaded.Value().Get()};
+    CHECK(host.RequestExternal(twice, reason).Error() == ErrorCode::AlreadyExists);
+    CHECK(!script.Session().ReloadPending());
+
+    struct Gate {
+        static Result<void> Refuse(void* context, const ScriptProgram& next,
+                                   StringBuilderBase& reason) noexcept {
+            *static_cast<usize*>(context) = next.ModuleCount();
+            reason.Append("test gate");
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+    };
+    usize asked = 0;
+    host.SetGameReloadGate(&Gate::Refuse, &asked);
+    REQUIRE(folder.WritePairPart(FirstProgram, ExtraProgram, 1));
+    CHECK(script.ReloadProgram().Error() == ErrorCode::Unsupported);
+    CHECK(asked == 1);
+    CHECK(!script.Session().ReloadPending());
+    host.SetGameReloadGate(nullptr, nullptr);
+
+    REQUIRE(host.RequestExternal(Span<const ScriptProgram* const>(), reason));
+    REQUIRE(harness.Frames(2));
+    CHECK(script.Session().LastReload().error == ErrorCode::None);
+    CHECK(script.Session().ModuleCount() == 0);
 }
 
 // host는 뺀 프로그램도 연다(쿠킹 — 실행하지 않는다). 뺀 코드가 다른 목록으로 reload하지 않는다.

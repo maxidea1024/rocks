@@ -69,6 +69,8 @@ void TypeChecker::Run() noexcept {
     errorEnum_ = binder_.FindName(SpaceKey(NameSpaceKind::Engine, 0), "Error");
     flow_ = c.lastStage_ >= CompilationStage::Flow;
     rules_ = c.lastStage_ >= CompilationStage::Rules;
+    binder_.checkingTypes_ = true;
+    FindSnippetResult();
     if (auto resized = inference_.TryResize(c.symbols_.Size()); !resized) {
         binder_.error_ = resized.Error();
         return;
@@ -1003,6 +1005,11 @@ void TypeChecker::CheckSimpleStatement(const CheckContext& context, uint32 node)
     case SyntaxKind::DiscardAssignment:
     case SyntaxKind::ExpressionStatement: {
         const uint32 valueNode = tree.Child(node, 0);
+        if (IsProbe(context.module, node)) {
+            CheckProbe(context, valueNode);
+            break;
+        }
+
         const ExpressionValue value = Check(context, valueNode, NoType);
         if (value.kind == K::Wait || value.kind == K::Event) {
             Report(context, DiagnosticCode::Unawaited, valueNode, "This must be awaited.",
@@ -1016,6 +1023,10 @@ void TypeChecker::CheckSimpleStatement(const CheckContext& context, uint32 node)
         } else if (value.kind == K::TypeName || value.kind == K::Namespace ||
                    value.kind == K::Function || value.kind == K::Literal) {
             RequireValue(context, value, valueNode);
+        } else if (IsSnippetResult(context.module, node) &&
+                   ((value.kind == K::Typed && !IsHeldType(value.type)) ||
+                    value.kind == K::UntypedInt || value.kind == K::UntypedFloat)) {
+            static_cast<void>(Materialize(context, value, valueNode));
         } else if (flow_ &&
                    (value.kind == K::Typed || value.kind == K::UntypedInt ||
                     value.kind == K::UntypedFloat || value.kind == K::Null) &&

@@ -1,6 +1,9 @@
 #include "EngineAssetsInternal.h"
 
 #include <Config/CVar.h>
+#include <Config/ConfigContext.h>
+#include <EngineAssets/AssetCultureGroupSettings.generated.h>
+#include <EngineAssets/AssetCultureGroupSettings.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <Platform/Simulator.h>
 
@@ -148,6 +151,13 @@ Result<void> RegisterEngineAssetsSettings(config::ConfigContext& context) noexce
     if (auto region = context.RegisterConsoleRegion("asset");
         !region && region.Error() != ErrorCode::AlreadyExists) {
         return region;
+    }
+
+    // 두 번째 등록도 멱등이다. 다른 타입이 같은 섹션을 먼저 가졌으면 실패다.
+    if (context.FindSettings(GeneratedType<AssetCultureGroupSettings>::Id()) == nullptr) {
+        if (auto registered = context.RegisterSettings<AssetCultureGroupSettings>(); !registered) {
+            return registered;
+        }
     }
 
     return context.Register(

@@ -29,7 +29,6 @@ namespace engine_assets_tests_file {
 
 using namespace rocks::asset_test;
 using namespace rocks::engine_assets_test;
-using rocks::test::config::ConfigFixture;
 using rocks::test::config::DevelopmentRules;
 
 namespace {
@@ -128,7 +127,7 @@ public:
 TEST(EngineAssets_BlockingSectionAllowsLoadBlocking) {
     DiskScene disk("blocking");
     REQUIRE(disk.Write());
-    ConfigFixture fixture(DevelopmentRules());
+    AssetConfigFixture fixture(DevelopmentRules());
     REQUIRE(PrepareSettings(fixture.Context(), disk.Root()));
     SystemAllocator allocator;
     BlockingClient client;
@@ -151,7 +150,7 @@ TEST(EngineAssets_BlockingSectionAllowsLoadBlocking) {
 TEST(EngineAssets_LoadsThroughEngineFrames) {
     DiskScene disk("frames");
     REQUIRE(disk.Write());
-    ConfigFixture fixture(DevelopmentRules());
+    AssetConfigFixture fixture(DevelopmentRules());
     REQUIRE(PrepareSettings(fixture.Context(), disk.Root()));
     SystemAllocator allocator;
     FrameClient client;
@@ -204,7 +203,7 @@ TEST(EngineAssets_GarbageCollectionCombinations) {
                              busyFrame);
                     DiskScene disk(tag);
                     REQUIRE(disk.Write());
-                    ConfigFixture fixture(DevelopmentRules());
+                    AssetConfigFixture fixture(DevelopmentRules());
                     config::ConfigContext& settings = fixture.Context();
                     REQUIRE(PrepareSettings(settings, disk.Root()));
                     REQUIRE(settings.AddAssignment(config::ConfigLayer::Console, "test",
@@ -360,7 +359,7 @@ TEST(EngineAssets_InitializationCombinations) {
                 REQUIRE(disk.WriteManifestBytes(garbage));
             }
 
-            ConfigFixture fixture(DevelopmentRules());
+            AssetConfigFixture fixture(DevelopmentRules());
             REQUIRE(
                 PrepareSettings(fixture.Context(), disk.Root(), mismatch != 0 ? "Mac" : "Windows"));
             logs.Pump();
@@ -427,7 +426,7 @@ TEST(EngineAssets_InitializationFailures) {
     {
         DiskScene disk("no-manifest");
         REQUIRE(disk.Write(false));
-        ConfigFixture fixture(DevelopmentRules());
+        AssetConfigFixture fixture(DevelopmentRules());
         REQUIRE(PrepareSettings(fixture.Context(), disk.Root()));
         Engine engine(allocator);
         CHECK(
@@ -440,7 +439,7 @@ TEST(EngineAssets_InitializationFailures) {
         REQUIRE(disk.Write());
         const uint8 garbage[] = {'R', 'M', 'A', 'N', 0, 1, 2, 3};
         REQUIRE(disk.WriteManifestBytes(garbage));
-        ConfigFixture fixture(DevelopmentRules());
+        AssetConfigFixture fixture(DevelopmentRules());
         REQUIRE(PrepareSettings(fixture.Context(), disk.Root()));
         Engine engine(allocator);
         const auto initialized =
@@ -451,7 +450,7 @@ TEST(EngineAssets_InitializationFailures) {
     {
         DiskScene disk("profile");
         REQUIRE(disk.Write());
-        ConfigFixture fixture(DevelopmentRules());
+        AssetConfigFixture fixture(DevelopmentRules());
         REQUIRE(PrepareSettings(fixture.Context(), disk.Root(), "Mac"));
         Engine engine(allocator);
         CHECK(
@@ -512,7 +511,7 @@ public:
 TEST(EngineAssets_ShutdownDeliversShuttingDown) {
     DiskScene disk("shutdown");
     REQUIRE(disk.Write());
-    ConfigFixture fixture(DevelopmentRules());
+    AssetConfigFixture fixture(DevelopmentRules());
     REQUIRE(PrepareSettings(fixture.Context(), disk.Root()));
     SystemAllocator allocator;
     PendingClient client;
@@ -542,7 +541,7 @@ int EngineAssetsFatalProbe(int argc, const char* const* argv) noexcept {
 
     const StringView root(argv[RootArgument], strlen(argv[RootArgument]));
     EngineAssetsSubsystem::SetContentTrust(&TestContentTrust());
-    ConfigFixture fixture(DevelopmentRules());
+    AssetConfigFixture fixture(DevelopmentRules());
     if (!PrepareSettings(fixture.Context(), root)) {
         return 3;
     }
@@ -702,7 +701,7 @@ public:
 TEST(EngineAssets_WorldReleasedTicketIsCancelled) {
     DiskScene disk("world");
     REQUIRE(disk.Write());
-    ConfigFixture fixture(DevelopmentRules());
+    AssetConfigFixture fixture(DevelopmentRules());
     REQUIRE(PrepareSettings(fixture.Context(), disk.Root()));
     SystemAllocator allocator;
     WorldClient client;
@@ -736,7 +735,7 @@ TEST(EngineAssets_PumpFailureAndBootValues) {
     LogInstallScope installed(logs.logs);
     DiskScene disk("pump");
     REQUIRE(disk.Write());
-    ConfigFixture fixture(DevelopmentRules());
+    AssetConfigFixture fixture(DevelopmentRules());
     config::ConfigContext& settings = fixture.Context();
     REQUIRE(PrepareSettings(settings, disk.Root()));
     CHECK(settings.AddAssignment(config::ConfigLayer::Console, "test", "asset.cooked_root", "X")
@@ -775,7 +774,7 @@ TEST(EngineAssets_InitializationAllocationFailures) {
     const EngineSubsystemType subsystems[] = {EngineAssetsSubsystemType()};
     uint32 failures = 0;
     for (uint64 attempt = 1;; ++attempt) {
-        ConfigFixture fixture(DevelopmentRules());
+        AssetConfigFixture fixture(DevelopmentRules());
         REQUIRE(PrepareSettings(fixture.Context(), disk.Root()));
         bool failed = false;
         logs.Pump();
@@ -839,7 +838,7 @@ TEST(EngineAssets_FrameAllocationFailures) {
     uint32 baselineLive = 0;
     // attempt 0은 실패를 넣지 않는 기준 실행이다.
     for (uint64 attempt = 0;; ++attempt) {
-        ConfigFixture fixture(DevelopmentRules());
+        AssetConfigFixture fixture(DevelopmentRules());
         REQUIRE(PrepareSettings(fixture.Context(), disk.Root()));
         bool failed = false;
         {
@@ -910,11 +909,11 @@ TEST(EngineAssets_FrameAllocationFailures) {
 // 설정 등록(11.8절 3): 등록 함수는 영역 `asset`을 더한 뒤 변수를 등록하고, 두 번째 호출도 성공한다
 // (영역 AlreadyExists를 그대로 쓰고 같은 핸들 등록은 멱등). 소유 스레드 밖 호출은 WrongThread다.
 TEST(EngineAssets_RegisterSettings) {
-    ConfigFixture fixture(DevelopmentRules());
+    AssetConfigFixture fixture(DevelopmentRules());
     config::ConfigContext& context = fixture.Context();
     REQUIRE(RegisterEngineAssetsSettings(context));
     CHECK(RegisterEngineAssetsSettings(context));
-    ConfigFixture other(DevelopmentRules());
+    AssetConfigFixture other(DevelopmentRules());
     ErrorCode offThread = ErrorCode::None;
     struct Call {
         config::ConfigContext* context;
@@ -940,7 +939,7 @@ TEST(EngineAssets_ManifestLocationFailures) {
     SystemAllocator allocator;
     const EngineSubsystemType subsystems[] = {EngineAssetsSubsystemType()};
     {
-        ConfigFixture fixture(DevelopmentRules());
+        AssetConfigFixture fixture(DevelopmentRules());
         REQUIRE(PrepareSettings(fixture.Context(), ""));
         Engine engine(allocator);
         CHECK(
@@ -957,7 +956,7 @@ TEST(EngineAssets_ManifestLocationFailures) {
         REQUIRE(path.TryAppend(CookedManifestFileName));
         REQUIRE(platform::MakeDirectoryTree(platform::PhysicalFileSystem(), path.View().Data(),
                                             path.View().ByteCount()));
-        ConfigFixture fixture(DevelopmentRules());
+        AssetConfigFixture fixture(DevelopmentRules());
         REQUIRE(PrepareSettings(fixture.Context(), disk.Root()));
         Engine engine(allocator);
         const auto initialized =
@@ -970,7 +969,7 @@ TEST(EngineAssets_ManifestLocationFailures) {
         DiskScene disk("manifest-empty");
         REQUIRE(disk.Write(false));
         REQUIRE(disk.WriteManifestBytes({}));
-        ConfigFixture fixture(DevelopmentRules());
+        AssetConfigFixture fixture(DevelopmentRules());
         REQUIRE(PrepareSettings(fixture.Context(), disk.Root()));
         Engine engine(allocator);
         const auto initialized =
@@ -985,7 +984,7 @@ TEST(EngineAssets_ManifestLocationFailures) {
 TEST(EngineAssets_PumpBudgetVariables) {
     DiskScene disk("budget");
     REQUIRE(disk.Write());
-    ConfigFixture fixture(DevelopmentRules());
+    AssetConfigFixture fixture(DevelopmentRules());
     config::ConfigContext& settings = fixture.Context();
     REQUIRE(PrepareSettings(settings, disk.Root()));
     REQUIRE(settings.AddAssignment(config::ConfigLayer::Console, "test", "asset.pump.max_discards",
@@ -1029,8 +1028,10 @@ TEST(EngineAssets_ModuleEntryRegistersSettings) {
         }
     }
 
-    REQUIRE(found != nullptr && found->registerSettings != nullptr);
-    ConfigFixture fixture(DevelopmentRules());
+    // 호스트는 registerSettings와 registerTypes가 모두 있는 모듈의 설정 타입만 올린다.
+    REQUIRE(found != nullptr && found->registerSettings != nullptr &&
+            found->registerTypes != nullptr);
+    AssetConfigFixture fixture(DevelopmentRules());
     config::ConfigContext& context = fixture.Context();
     REQUIRE(found->registerSettings(context));
     CHECK(context.RegisterConsoleRegion("asset").Error() == ErrorCode::AlreadyExists);
@@ -1044,7 +1045,7 @@ TEST(EngineAssets_ModuleEntryRegistersSettings) {
 TEST(EngineAssets_HeldDiscardedObjectsRetry) {
     DiskScene disk("retry");
     REQUIRE(disk.Write());
-    ConfigFixture fixture(DevelopmentRules());
+    AssetConfigFixture fixture(DevelopmentRules());
     config::ConfigContext& settings = fixture.Context();
     REQUIRE(PrepareSettings(settings, disk.Root()));
     // 고정 delta 1/60 s의 6 프레임이다.

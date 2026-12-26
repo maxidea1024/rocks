@@ -27,20 +27,20 @@ Result<void> UsageDerivationAddName(Array<String>& out, StringView value) noexce
     return out.TryPushBack(Move(name));
 }
 
-// 참조자의 TerrainMaterial 태그 값이 지금 따라가는 머티리얼·instance를 가리키는가다(12.8절 TNR4a).
-// 읽지 못하는 값(빈 값 포함)과 null id는 태그를 내는 지형 코드의 결함이라 건너뛰지 않는다 — 영어
-// Log Error와 InvalidArgument.
-Result<bool> UsageDerivationTerrainTagMatches(const AssetIndexEntry& referencer,
-                                              const PackageTag& tag, AssetId current) noexcept {
-    auto parsed = AssetId::TryParse(tag.value.View());
-    if (!parsed || parsed.Value().IsNull()) {
-        Log::Error(LogMaterialCook,
-                   "Package {Referencer} has a {Key} tag whose value '{Value}' is not an asset id",
-                   referencer.id, material::TerrainMaterialTagKey, tag.value.View());
-        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+// entry의 VertexInputType 태그 값을 out에 더한다.
+Result<void> UsageDerivationAddInputTags(const AssetIndexEntry& entry,
+                                         Array<String>& out) noexcept {
+    for (const PackageTag& tag : entry.tags) {
+        if (!(tag.key.View() == material::VertexInputTypeTagKey) || tag.value.IsEmpty()) {
+            continue;
+        }
+
+        if (auto added = UsageDerivationAddName(out, tag.value.View()); !added) {
+            return added;
+        }
     }
 
-    return Result<bool>::Success(parsed.Value() == current);
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -53,8 +53,22 @@ Result<void> DeriveMaterialVertexInputs(const AssetIndex& index, AssetId materia
     const uint32 hard = DependencyKindBit(PackageDependencyKind::Hard);
     Array<AssetId> pending(allocator);
     Array<AssetId> visited(allocator);
-    if (auto pushed = pending.TryPushBack(material); !pushed) {
+    // 미리보기 사본은 아무도 가리키지 않는다. 원본을 쓰는 것들이 이 머티리얼의 용도다.
+    auto entry = index.FindById(material);
+    const AssetId start =
+        entry && !entry.Value()->copyOf.IsNull() ? entry.Value()->copyOf : material;
+    if (auto pushed = pending.TryPushBack(start); !pushed) {
         return pushed;
+    }
+
+    // 사본을 보이는 메시도 이 머티리얼을 쓴다(색인에 없거나 id가 겹친 메시는 화면에도 보이지
+    // 않으므로 더할 것이 없다).
+    if (entry && !entry.Value()->copyUse.shownOn.IsNull()) {
+        if (auto shown = index.FindById(entry.Value()->copyUse.shownOn)) {
+            if (auto added = UsageDerivationAddInputTags(*shown.Value(), out); !added) {
+                return added;
+            }
+        }
     }
 
     while (!pending.IsEmpty()) {
@@ -103,35 +117,8 @@ Result<void> DeriveMaterialVertexInputs(const AssetIndex& index, AssetId materia
                 continue;
             }
 
-            for (const PackageTag& tag : referencer->tags) {
-                // 지형 태그는 값이 가리키는 머티리얼 하나에만 붙는다(12.8절 TNR4a).
-                if (tag.key.View() == material::TerrainMaterialTagKey) {
-                    auto matched = UsageDerivationTerrainTagMatches(*referencer, tag, current);
-                    if (!matched) {
-                        // 실패면 정렬 전 중간 목록을 남기지 않는다.
-                        out.Clear();
-                        return Result<void>::Failure(matched.Error());
-                    }
-
-                    if (!matched.Value()) {
-                        continue;
-                    }
-
-                    if (auto added = UsageDerivationAddName(out, material::TerrainVertexInputName);
-                        !added) {
-                        return added;
-                    }
-
-                    continue;
-                }
-
-                if (!(tag.key.View() == material::VertexInputTypeTagKey) || tag.value.IsEmpty()) {
-                    continue;
-                }
-
-                if (auto added = UsageDerivationAddName(out, tag.value.View()); !added) {
-                    return added;
-                }
+            if (auto added = UsageDerivationAddInputTags(*referencer, out); !added) {
+                return added;
             }
         }
     }

@@ -5,11 +5,8 @@
 #include "TerrainEditorAssetOpen.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
-#include <Core/Error.h>
-#include <Object/ObjectAccessContext.h>
-#include <Object/ObjectRegistry.h>
-#include <Terrain/Layers/TerrainLayerInfo.generated.h>
 #include <TerrainEditor/TerrainEditorPaintLayers.h>
+#include <TerrainTools/World/TerrainLayerReading.h>
 
 namespace rocks {
 
@@ -21,18 +18,8 @@ Result<void> TerrainEditorPaintLayers::Find(const AssetId& layerInfo,
     }
 
     EditorPackageSet& set = *opened.Value().set;
-    auto info =
-        set.Registry().Resolve<TerrainLayerInfo>(set.Access(), opened.Value().representative);
-    if (!info) {
-        return Result<void>::Failure(TerrainEditorAssetClassError(info.Error()));
-    }
-
-    auto pointer = info.Value().Get();
-    if (!pointer) {
-        return Result<void>::Failure(pointer.Error());
-    }
-
-    return pointer.Value()->MakePaintLayerBlend(out);
+    return TerrainLayerReading::ReadBlend(set.Registry(), set.Access(),
+                                          opened.Value().representative, out);
 }
 
 } // namespace rocks

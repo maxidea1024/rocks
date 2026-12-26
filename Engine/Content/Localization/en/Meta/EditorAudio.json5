@@ -112,6 +112,10 @@
       "source": "Shows the waveform in the Analyzers tab.",
       "context": "rocks::editor::SoundGraphEditorUserSettings::showOscilloscope Help"
     },
+    "adda5915-9338-d864-e8d2-a0ad8a323e04": {
+      "source": "Hidden Columns",
+      "context": "rocks::editor::AudioInspectorUserSettings::hiddenColumns DisplayName"
+    },
     "b0998428-5719-7381-c794-a60e11d95020": {
       "source": "Shows the level of each channel in the Analyzers tab.",
       "context": "rocks::editor::SoundGraphEditorUserSettings::showMeter Help"
@@ -123,6 +127,10 @@
     "c3151c44-9e8f-3e31-ed16-c482effcd613": {
       "source": "The length of the waveform that the oscilloscope shows.",
       "context": "rocks::editor::SoundGraphEditorUserSettings::scopeWindowMs Help"
+    },
+    "dc5b5b7f-fc05-c9e3-2cb4-7813168a29eb": {
+      "source": "Shown Columns",
+      "context": "rocks::editor::AudioInspectorUserSettings::shownColumns DisplayName"
     },
     "dc8b001e-ad95-d67c-eced-9e9c965c4daa": {
       "source": "Keep Ended Sounds in Milliseconds",

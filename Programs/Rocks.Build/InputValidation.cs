@@ -159,6 +159,11 @@ internal static class InputValidation
                     "starting with a digit) — it names ROCKS_<MODULE>_API.");
             }
 
+            if (module.ShaderParameterModule is { } shaderModule && !ModuleTables.IsIdentifier(shaderModule))
+            {
+                throw new ArgumentException($"Module {module.Name}: ShaderParameterModule must be a C identifier: '{shaderModule}'.");
+            }
+
             // RTTI는 엔진 모듈에서 금지다. 서드파티 C++ 라이브러리만 ThirdParty.json rtti로 켤 수 있다(Docs/Design/Compression.ko.md
             // 3.3절 C++ 서드파티).
             if (module.RuntimeTypeInformation && !module.ThirdParty)
@@ -318,6 +323,7 @@ internal static class InputValidation
         }
 
         ModuleTypeRules.ValidateReach(request.Target, request.Configuration, request.Modules, request.Targets);
+        request.ScriptPolicies.ValidateReach(request.Target, request.Configuration, request.Modules, request.Targets);
     }
 
     // 링크 방식(Docs/Design/BuildTargets 3.8절 BD17). Modular는 Android(UE도 모바일에서 거부)와 Asan·Coverage·Release 구성에서 쓰지
@@ -592,6 +598,19 @@ internal static class InputValidation
             throw new ArgumentException($"Module {module.Name}: invalid Android package name '{package.PackageName}' " +
                 "(two or more dot-separated segments of ASCII letters, digits and underscores, each starting with a letter).");
         }
+
+        ValidatePackageText(module, package.DisplayName);
+    }
+
+    // 묶음 문구(Docs/Design/Localization 6.6절)는 OS가 그대로 보여 주므로 서식 인자와 제어 문자가 없어야 한다. 키 문법은 text-sync가 본다.
+    private static void ValidatePackageText(NativeModuleInput module, PackageText? text)
+    {
+        if (text is not null && (string.IsNullOrWhiteSpace(text.Key) || string.IsNullOrWhiteSpace(text.Source) ||
+            text.Source.Any(letter => letter is '{' or '}' || char.IsControl(letter))))
+        {
+            throw new ArgumentException($"Module {module.Name}: package text '{text.Key}' needs a key and a source text without '{{', '}}' or " +
+                $"control characters: '{text.Source}'");
+        }
     }
 
     // iOS 앱 번들 실행 파일(Docs/Design/IosPlatform.ko.md 9절)은 iOS 대상의 Monolithic 실행 파일만 받고, 번들 ID는 점으로 나눈 조각 둘
@@ -623,6 +642,8 @@ internal static class InputValidation
                 "(two or more dot-separated segments of ASCII letters, digits and hyphens).");
         }
 
+        ValidatePackageText(module, package.DisplayName);
+        ValidatePackageText(module, package.MicrophoneUsageDescription);
         if (package.ResourcesDirectory is string resources && !Path.IsPathFullyQualified(resources))
         {
             throw new ArgumentException($"Module {module.Name}: IosPackage resources directory must be an absolute path: {resources}");
@@ -1108,7 +1129,7 @@ internal static class InputValidation
     // clang-cl: /O1, /O2, /Od, /Og, /Os, /Ot, /Ox, /Ob0~3.
     private static readonly System.Text.RegularExpressions.Regex OptimizationLevel = new(
         "^(?:-O(?:[0-9]|s|z|g|fast)?|--optimize(?:=.*)?|/O(?:[12dgstx]|b[0-3]))$",
-        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     private static bool IsTool(string path, string name) =>
         Path.GetFileNameWithoutExtension(path).Equals(name, StringComparison.OrdinalIgnoreCase);

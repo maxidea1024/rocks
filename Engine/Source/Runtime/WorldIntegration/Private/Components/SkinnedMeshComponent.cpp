@@ -888,11 +888,6 @@ void SkinnedMeshComponent::DestroySystemState(SystemStateKind kind) noexcept {
     DestroyRenderPrimitive();
 }
 
-void SkinnedMeshComponent::OnTransformUpdated() noexcept {
-    MeshComponent::OnTransformUpdated();
-    MarkRenderPrimitiveTransformDirty();
-}
-
 Result<void> SkinnedMeshComponent::RefreshSkinning(uint64 frame) noexcept {
     const int32 count = NumLods();
     if (count == 0 || !loaded_->HasRenderData()) {
@@ -1252,17 +1247,10 @@ usize SkinnedMeshComponent::SlotOverlayLimit() const noexcept {
     return loaded_ ? loaded_->materialSlotCount : static_cast<usize>(MaxMaterialSlots);
 }
 
-AssetId SkinnedMeshComponent::RenderMaterialAsset(uint32 slot) const noexcept {
-    if (const SoftObjectRef<MaterialBase>* material = OverrideMaterial(static_cast<int32>(slot));
-        material != nullptr && !material->asset.IsNull()) {
-        return material->asset;
-    }
-
-    if (loaded_ && slot < loaded_->renderSlotMaterials.Size()) {
-        return loaded_->renderSlotMaterials[slot];
-    }
-
-    return AssetId{};
+AssetId SkinnedMeshComponent::MeshSlotMaterial(uint32 slot) const noexcept {
+    return loaded_ && slot < loaded_->renderSlotMaterials.Size()
+               ? loaded_->renderSlotMaterials[slot]
+               : AssetId{};
 }
 
 bool SkinnedMeshComponent::TryLocalBounds(ComponentBounds& local) const noexcept {

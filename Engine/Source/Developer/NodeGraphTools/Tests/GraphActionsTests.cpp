@@ -352,8 +352,11 @@ struct MenuEnv {
         outputType.capabilities = DefaultNodeCapabilities | NodeCapabilities::SinglePerDocument;
         NodeTypeDescriptor dynamicType = describe(dynamic, {}, "Dynamic Input", "Misc", "");
         dynamicType.dynamicPins = &MenuDynamicPins;
+        NodeTypeDescriptor constantDescriptor =
+            describe(constant, constantPins, "Constant", "Math|Constants", "scalar number");
+        constantDescriptor.bodyExpanded = true;
         const NodeTypeDescriptor all[] = {
-            describe(constant, constantPins, "Constant", "Math|Constants", "scalar number"),
+            constantDescriptor,
             describe(add, arithmeticPins, "Add", "Math|Arithmetic", "plus sum"),
             describe(multiply, arithmeticPins, "Multiply", "Math|Arithmetic", "times product"),
             describe(length, lengthPins, "Vector Length", "Math|Vector", "magnitude"),
@@ -799,6 +802,8 @@ TEST(GraphActions_BuildPlacement) {
     CHECK(added.nodeData.properties.bytes.IsEmpty());
     CHECK(added.layout.node == added.nodeData.id);
     CHECK(added.layout.position == Vec2(96.0f, 32.0f));
+    // 본문의 첫 상태는 종류가 정한다(NodeTypeDescriptor::bodyExpanded — Constant만 켰다).
+    CHECK(!added.layout.collapsed);
 
     // 입력 핀(Add — x 300)에서 끌었고 가로 거리가 60 미만이면 x 240으로 민다(259 → 거리 41,
     // 359 → 거리 59). 거리 60이면 밀지 않는다(360 → 맞춤 368).
@@ -821,6 +826,7 @@ TEST(GraphActions_BuildPlacement) {
     REQUIRE(BuildGraphActionCommands(doc.Query({30.0f, 0.0f}, fromOutput), entry, ids,
                                      menu.env.allocator, list));
     CHECK(list.View()[0].layout.position.x == 32.0f);
+    CHECK(list.View()[0].layout.collapsed);
 
     // 주석 항목은 화면이 만든다(상자 크기를 화면이 안다 — 11.4.12절 GD-V92).
     GraphActionEntry comment;

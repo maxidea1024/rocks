@@ -82,5 +82,5 @@ float4 PolyteHitProxyMaterialPixel(PolyteViewDepthMaterialVaryings varyings,
 float4 PolyteEditorSelectionMaterialPixel(PolyteViewDepthMaterialVaryings varyings,
                                           bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     PolyteViewDepthMaterialDiscard(varyings, isFrontFace);
-    return EditorSelectionCodeColor(varyings.surface.x, GpuSceneInstanceFlags(varyings.surface.x));
+    return EditorSelectionCodeColor(GpuSceneInstanceFlags(varyings.surface.x));
 }

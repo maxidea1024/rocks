@@ -488,6 +488,10 @@
       "source": "Scalar Base Overrides",
       "context": "rocks::ParameterCollection::scalarBaseOverrides DisplayName"
     },
+    "a5a33459-0137-8a67-a03f-1ceffb9f0bd4": {
+      "source": "Static Layer Weights",
+      "context": "rocks::MaterialInstance::staticLayerWeights DisplayName"
+    },
     "a844cc6d-b5aa-6c19-ae3d-99230ae1a129": {
       "source": "Key",
       "context": "rocks::SparseVolumeTextureParameterOverride::key DisplayName"

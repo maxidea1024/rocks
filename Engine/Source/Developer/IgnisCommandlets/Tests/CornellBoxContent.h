@@ -2,12 +2,12 @@
 
 #include "../../Ignis/Tests/IgnisTestMaterials.h"
 #include "../../Ignis/Tests/IgnisTestScenes.h"
-#include "../Private/BakeLightingWorld.h"
 
 #include <AssetCommandlets/AssetCommandletSupport.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <PrefabEditor/EditorLevelWorld.h>
 #include <World/Lights/Light.generated.h>
 #include <World/Lights/RectLightComponent.generated.h>
 #include <World/Primitives/BoxComponent.generated.h>
@@ -19,6 +19,19 @@ namespace rocks::bake_lighting_test {
 
 using namespace rocks::commandlet_host;
 using namespace rocks::ignis_test;
+
+inline constexpr ContextId CornellWorldContext{0x434f524e574f524cull, 1};
+
+// 세션의 패키지를 읽는 빈 편집 World를 연다. session은 world보다 오래 산다.
+inline Result<void> OpenSessionWorld(EditSession& session, EditorLevelWorld& world) noexcept {
+    EditorLevelWorldDesc desc;
+    desc.packages = &session.service->Packages();
+    desc.types = &session.types.Types();
+    desc.names = &session.types.Names();
+    desc.name = "CornellBoxContent";
+    desc.context = CornellWorldContext;
+    return world.Open(desc);
+}
 
 // 에셋의 고정 id다. 저장소의 Sandbox TestContent가 쓰므로 바꾸지 않는다.
 inline constexpr uint64 CornellContentHigh = 0x434f524e454c4c00ull;
@@ -42,6 +55,7 @@ struct CornellContentOptions {
     int32 blockResolution = CornellBlockResolution;
     // 0이면 설정의 기본값이다.
     int32 giSamples = 0;
+    bool compressLightmaps = true;
 };
 
 // Cornell box 레벨 둘과 그 에셋을 열린 프로젝트에 저장한다(Docs/Design/Ignis 14.16.6절). 광원은
@@ -128,13 +142,13 @@ private:
             return Result<void>::Failure(made.Error());
         }
 
-        BakeLightingWorld world(allocator_);
-        if (auto opened = world.Open(session_, nullptr, {}); !opened) {
+        EditorLevelWorld world(allocator_);
+        if (auto opened = OpenSessionWorld(session_, world); !opened) {
             return opened;
         }
 
         AssetDiagnostic diagnostic;
-        auto level = world.OpenLevel(id, true, diagnostic);
+        auto level = world.OpenLevel(id, true, &diagnostic);
         if (!level) {
             return Result<void>::Failure(level.Error());
         }
@@ -187,12 +201,9 @@ private:
             return Result<void>::Failure(spawned.Error());
         }
 
-        if (options_.giSamples == 0) {
-            return Result<void>::Success();
-        }
-
         return world.WithWorldSettings<WorldSettings>([this](WorldSettings& settings) noexcept {
             settings.lightBakeSettings.giSamples = options_.giSamples;
+            settings.lightBakeSettings.compressLightmaps = options_.compressLightmaps;
         });
     }
 

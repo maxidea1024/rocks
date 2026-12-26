@@ -60,6 +60,7 @@ GBufferTargets LayeredGBufferFromPixel(uint2 pixel, LayeredTopLayer topLayer, ui
     const LayeredPixel layered = ReadLayeredHeader(reader);
     SurfaceAttributes surface = DefaultSurfaceAttributes();
     GBufferData data;
+    data.staticLighting = false;
     data.normal = topLayer.normal;
     data.perObjectData = EncodeGBufferPerObjectData((layered.header.flags & LayeredFlagContactShadow) != 0u,
                                                     (layered.header.flags & LayeredFlagSelfShadowOnly) != 0u);

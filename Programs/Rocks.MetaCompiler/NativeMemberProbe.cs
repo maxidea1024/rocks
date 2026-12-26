@@ -145,7 +145,7 @@ internal static class NativeMemberProbe
     // 판정 형식 철자다: (const) RocksProbeCode<판정, 대상의 정규 철자>(판정 0이면 대상은 void). 탐침 변수의 desugar 철자와
     // 정규 형식 탐침의 템플릿 인자가 같은 모양이다.
     private static readonly Regex VerdictType = new(@"^(?:const )?rocks_meta_probe::RocksProbeCode<(?<code>[0-3]), (?<target>.+)>$",
-        RegexOptions.CultureInvariant | RegexOptions.Singleline, TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.Singleline, RegexLimits.MatchTimeout);
 
     // Owner는 소유 타입의 C++ 정규 이름(앞의 :: 없음), Index는 탐침 변수 번호(실행이 달라도 같은 멤버는 같은 번호)다.
     private sealed record Member(int Index, string Owner, NativeMemberModel Native)

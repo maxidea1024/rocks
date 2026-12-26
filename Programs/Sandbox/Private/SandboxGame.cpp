@@ -4,6 +4,10 @@
 #include "SandboxPadSettings.h"
 #include "SandboxSounds.h"
 #include "SandboxSpawn.h"
+#include "SandboxTestAssets.h"
+#include "SandboxWorldPanel.h"
+#include "SourceShowcase.h"
+#include "SourceShowcases.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -20,6 +24,7 @@
 #include <Gameplay/Pawn.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
+#include <GameplayAudio/PlayerListenerSubsystem.h>
 #include <Navigation/NavigationWorldSubsystem.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <SubtitleUi/SubtitleDisplaySubsystem.h>
@@ -238,7 +243,7 @@ protected:
     }
 
 private:
-    // 리스너를 Pawn 시점(위치·control 회전)으로 두고, 키 1–3을 처리하며, 도는 loop를 옮긴다.
+    // 키 1–3을 처리하고 도는 loop를 옮긴다.
     void UpdateAudio(const input::InputState& state, double deltaSeconds) noexcept {
         AudioWorldSubsystem* audio = GetWorld().GetSubsystem<AudioWorldSubsystem>();
         if (audio == nullptr || RootComponent().IsNull()) {
@@ -249,8 +254,6 @@ private:
         (void)GetWorld().With<SceneComponent>(
             RootComponent(),
             [&location](SceneComponent& root) noexcept { location = root.WorldLocation(); });
-        const Rotator<double> view = GetControlRotation();
-        audio->SetListener(location, view.ToQuaternion());
         if (!sounds_.click.IsValid()) {
             auto made = MakeSandboxSounds(allocator_);
             if (!made) {
@@ -285,8 +288,8 @@ private:
         Vec3d offset;
         if (fixedRight_) {
             // 시선의 수평 오른쪽(+Y가 오른쪽인 UE 좌표 — pitch는 뺀다).
-            offset = Rotator<double>(0.0, view.yaw, 0.0).RotateVector(Vec3d(0.0, 1.0, 0.0)) *
-                     AudioOrbitRadius;
+            const Rotator<double> heading(0.0, GetControlRotation().yaw, 0.0);
+            offset = heading.RotateVector(Vec3d(0.0, 1.0, 0.0)) * AudioOrbitRadius;
         } else {
             const double angle = math::TwoPi<double> * orbitSeconds_ / AudioOrbitPeriodSeconds;
             offset = Vec3d(math::Cos(angle), math::Sin(angle), 0.0) * AudioOrbitRadius;
@@ -412,15 +415,6 @@ public:
     }
 };
 
-// 기본 맵: 원점의 PlayerStart 하나.
-// 시험 콘텐츠 정적 메시다(Programs/Sandbox/TestContent/Content/Meshes — rocks-43 교환 임포트).
-// 쿠킹에 없으면(엔진 전용 쿠킹) 메시 로드가 Warning을 남기고 그리지 않는다.
-constexpr AssetId SandboxCubeMesh{Guid{0x47af4bbbfb354535ull, 0x956f52a01b8ca40aull}};
-constexpr AssetId SandboxPlaneMesh{Guid{0x74d9c9a9762f436aull, 0xaa3460b541a78ff7ull}};
-// DefaultLit 상수 머티리얼이다(Programs/Sandbox/TestContent/Content/Materials/M_LitConstant —
-// Renderer 24.5절 RS1d·RS1e).
-constexpr AssetId SandboxLitMaterial{Guid{0x11402a51dd1d41ebull, 0x9a5307fe364c439dull}};
-
 // `--debug-text`의 글자다(Docs/Design/EngineRuntime 45.10절). 앞 글자는 정육면체에서 카메라 쪽 왼쪽
 // 위 꼭짓점에 붙고, 뒤 글자는 카메라 뒤라 보이지 않아야 한다.
 void DrawSandboxDebugText(World& world, const Vec3d& cubeCenter) noexcept {
@@ -442,9 +436,13 @@ void DrawSandboxDebugText(World& world, const Vec3d& cubeCenter) noexcept {
 // 채운다(Docs/Design/MaterialSystem 20장).
 Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept {
     const auto& game = *static_cast<const SandboxGame*>(context);
+    if (game.sourceShowcase != nullptr) {
+        return game.sourceShowcase->Populate(world);
+    }
+
     if (game.showcase == SandboxShowcase::Materials) {
         return PopulateMaterialShowcase(world, game.showcaseTour, game.sky, game.showcaseFocus,
-                                        game.showcaseMaterials);
+                                        game.showcaseRecolor, game.showcaseMaterials);
     }
 
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
@@ -468,6 +466,15 @@ Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept 
     cube.translation = Vec3d(MeshDistance, 0.0, 0.0);
     if (game.debugText) {
         DrawSandboxDebugText(world, cube.translation);
+    }
+
+    if (game.worldPanel != nullptr) {
+        auto panel = SpawnSandboxWorldPanel(world);
+        if (!panel) {
+            return Result<void>::Failure(panel.Error());
+        }
+
+        *game.worldPanel = panel.Value();
     }
 
     Transform floor = Transform::Identity();
@@ -543,6 +550,12 @@ SandboxGame::SandboxGame(AssetId mesh, const Transform& placement, SandboxShowca
     worldSubsystems[9] = rocks::SubtitleDisplaySubsystem::Type();
     // 플레이어 시점을 받는다(Docs/Design/UiToolkit 53.11.4절). 디버그 글자도 이 시점으로 보인다.
     worldSubsystems[10] = rocks::ui::WorldWidgetSubsystem::Type();
+    // 플레이어의 시점을 듣는 자리로 넣는다(Docs/Design/AudioSystem 3.64절).
+    worldSubsystems[11] = rocks::PlayerListenerSubsystem::Type();
+#if SANDBOX_EDITOR_SOURCE
+    // 지형 색인(Docs/Design/Terrain 2.7절)이다.
+    worldSubsystems[12] = SourceShowcaseWorldSubsystem();
+#endif
     config.worldSubsystems = rocks::Span<const rocks::WorldSubsystemType>(worldSubsystems);
     config.defaultDirectorType = ObjectTypeIdOf<SandboxDirector>();
     config.defaultMap.name = "Main";

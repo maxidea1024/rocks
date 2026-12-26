@@ -220,6 +220,19 @@ void ToolBarBuilder::AddComboButton(const Text& label, VectorImageKey icon, Menu
     AddComboBlock(label, icon, Move(fill), toolTip, Move(canExecute), false);
 }
 
+void ToolBarBuilder::AddIconComboButton(const Text& menuLabel, VectorImageKey icon, MenuFill fill,
+                                        const Text& toolTip, Delegate<bool()> canExecute) noexcept {
+    if (status_ && menuLabel.IsEmpty()) {
+        Log::Warning(LogToolBarBuilder,
+                     "Toolbar icon combo '{ToolTip}' skipped: it has no name for the overflow menu",
+                     toolTip.SourcePattern());
+        DropNextBlockLook();
+        return;
+    }
+
+    AddComboBlock({}, icon, Move(fill), toolTip, Move(canExecute), false, menuLabel);
+}
+
 void ToolBarBuilder::AddSettingsComboButton(const Text& label, MenuFill fill, const Text& toolTip,
                                             Delegate<bool()> canExecute) noexcept {
     if (status_ && (label.IsEmpty() || kind_ != ToolBarKind::Slim)) {
@@ -235,8 +248,8 @@ void ToolBarBuilder::AddSettingsComboButton(const Text& label, MenuFill fill, co
 }
 
 void ToolBarBuilder::AddComboBlock(const Text& label, VectorImageKey icon, MenuFill fill,
-                                   const Text& toolTip, Delegate<bool()> canExecute,
-                                   bool settings) noexcept {
+                                   const Text& toolTip, Delegate<bool()> canExecute, bool settings,
+                                   const Text& menuLabel) noexcept {
     if (!status_) {
         return;
     }
@@ -254,6 +267,7 @@ void ToolBarBuilder::AddComboBlock(const Text& label, VectorImageKey icon, MenuF
 
     block->fill = shared.Value();
     block->settings = settings;
+    block->menuLabel = menuLabel.Clone();
     block->canExecute = Move(canExecute);
     Push(Move(block));
 }

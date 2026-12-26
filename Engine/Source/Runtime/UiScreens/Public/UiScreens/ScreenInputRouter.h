@@ -81,6 +81,9 @@ public:
     // 한다.
     void SetInputHost(ScreenInputHost* host,
                       const Optional<ScreenInputConfig>& applied = {}) noexcept;
+    // 활성 화면이 게임 입력을 막는지다(Menu 모드나 modal). RouteUnhandled의 차단과 같은 판정이고
+    // 아무것도 바꾸지 않는다. 사건을 거치지 않는 입력(화면 터치 조작)이 본다.
+    bool BlocksGameInput() const noexcept;
     // 활성 화면의 설정이 마지막 적용과 다르면 호스트에 적용한다(UE ApplyUIInputConfig —
     // CommonUIActionRouterBase.cpp 1866행). Route가 맨 앞에서 부르고, 화면을 바꾼 프레임에는
     // 호스트가 입력 전에 한 번 부른다. 적용했으면 true다.

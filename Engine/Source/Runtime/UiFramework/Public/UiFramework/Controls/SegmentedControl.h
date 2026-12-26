@@ -12,6 +12,7 @@ namespace rocks::ui {
 
 class Frame;
 class StackPanel;
+class TextLabel;
 class TextShaper;
 class UniformGrid;
 
@@ -64,6 +65,12 @@ public:
     // 프로그램 변경이다(알리지 않는다). 선택지에 없는 값은 InvalidArgument, 빈 집합은 allowEmpty가
     // 아니면 InvalidArgument다.
     Result<void> SetValues(Span<const uint64> values) noexcept;
+    // index 칸의 글자를 바꾼다(고름은 그대로 — 예: 칸 이름 뒤의 수). 오류: 범위 밖 번호, 빈 글자,
+    // 글자 없이 만든 칸은 InvalidArgument, 셰이핑·할당 오류.
+    //
+    // 사용 예:
+    //   (void)tabs->SetSegmentText(0, Text::Format(AllTabText, {{"Count", count}}));
+    Result<void> SetSegmentText(usize index, const Text& text) noexcept;
     void SetOnValueChanged(ValueHandler&& handler) noexcept;
     void SetOnValuesChanged(ValuesHandler&& handler) noexcept;
     void SetOnValueChecked(CheckedHandler&& handler) noexcept;
@@ -94,6 +101,8 @@ private:
         // 툴팁을 열 때 묶고 접근성 이름으로도 쓴다(창의 언어로 푼다).
         Text toolTip;
         SharedPtr<CheckBox> button;
+        // 글자가 있는 칸의 글자다(자식이 쥔다).
+        TextLabel* text = nullptr;
         StackPanel* row = nullptr;
         Element* label = nullptr;
         bool visible = true;

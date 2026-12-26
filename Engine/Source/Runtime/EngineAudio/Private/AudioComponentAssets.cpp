@@ -4,6 +4,7 @@
 #include <AudioAssets/ConcurrencyGroup.generated.h>
 #include <AudioAssets/SoundCategory.generated.h>
 #include <AudioAssets/SoundSource.generated.h>
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -12,6 +13,7 @@
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
 #include <EngineAudio/SoundGraphParameter.generated.h>
+#include <World/Primitives/RenderVisualizerScene.h>
 #include <World/World.h>
 
 // AudioComponent의 에셋 참조다(Docs/Design/AudioSystem 3.63.3절 AU11a 사운드, 3.63.5절 AU11b 감쇠·
@@ -25,6 +27,7 @@ using engine_audio_detail::IsAudioAssetLoading;
 using engine_audio_detail::ReadSharedValue;
 using engine_audio_detail::ReleaseAudioAsset;
 using engine_audio_detail::RequestAudioAsset;
+using engine_audio_detail::RequestShownAudioAsset;
 
 bool AudioComponent::IsAssetLoadPending() const noexcept {
     if (!IsRegistered()) {
@@ -74,6 +77,7 @@ void AudioComponent::OnUnregister() noexcept {
         soundFromAsset_ = false;
     }
 
+    shownAttenuation_ = SoundAttenuationRef{};
     ReleaseAudioAsset(*this, ComponentSoundAttenuationAssetSlot);
     if (attenuationFromAsset_) {
         attenuation_ = SoundAttenuationRef{};
@@ -222,6 +226,7 @@ bool AudioComponent::DropSound() noexcept {
     ReleaseAudioAsset(*this, ComponentSoundAssetSlot);
     sound_ = SoundSourceRef{};
     soundFromAsset_ = false;
+    shownAttenuation_ = SoundAttenuationRef{};
     return playing;
 }
 
@@ -291,12 +296,12 @@ void AudioComponent::DropConcurrencyAssets() noexcept {
 }
 
 void AudioComponent::RequestSound() noexcept {
-    RequestAudioAsset(*this, ComponentSoundAssetSlot, soundAsset_, &OnSoundReady);
+    RequestShownAudioAsset(*this, ComponentSoundAssetSlot, soundAsset_, &OnSoundReady);
 }
 
 void AudioComponent::RequestAttenuation() noexcept {
-    RequestAudioAsset(*this, ComponentSoundAttenuationAssetSlot, attenuationAsset_,
-                      &OnAttenuationReady);
+    RequestShownAudioAsset(*this, ComponentSoundAttenuationAssetSlot, attenuationAsset_,
+                           &OnAttenuationReady);
 }
 
 void AudioComponent::RequestCategory() noexcept {
@@ -349,7 +354,30 @@ void AudioComponent::DeliverAsset(const ComponentAssetReady& ready, Result<Value
         });
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+namespace {
+
+// 감쇠 값이 와서 선이 달라졌다. Realtime을 끈 viewport도 다시 그리게 한다.
+void RedrawSelectionLines(World& world) noexcept {
+    if (RenderVisualizerScene* scene = world.GetRenderVisualizerScene()) {
+        scene->NotifyVisualizersChanged();
+    }
+}
+
+} // namespace
+#endif
+
 void AudioComponent::OnSoundReady(const ComponentAssetReady& ready) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    // 소리를 내지 않는 편집 World는 감쇠만 읽는다(3.63.13절).
+    if (!engine_audio_detail::CanHearSound(*ready.world)) {
+        DeliverAsset(ready, engine_audio_detail::ReadShownAttenuation(ready),
+                     &AudioComponent::ApplyShownAttenuation);
+        RedrawSelectionLines(*ready.world);
+        return;
+    }
+#endif
+
     DeliverAsset(
         ready,
         ReadSharedValue<SoundSourceRef>(ready,
@@ -361,6 +389,15 @@ void AudioComponent::OnSoundReady(const ComponentAssetReady& ready) noexcept {
 }
 
 void AudioComponent::OnAttenuationReady(const ComponentAssetReady& ready) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    if (!engine_audio_detail::CanHearSound(*ready.world)) {
+        DeliverAsset(ready, engine_audio_detail::ReadShownAttenuation(ready),
+                     &AudioComponent::ApplyLoadedAttenuation);
+        RedrawSelectionLines(*ready.world);
+        return;
+    }
+#endif
+
     DeliverAsset(
         ready,
         ReadSharedValue<SoundAttenuationRef>(ready,

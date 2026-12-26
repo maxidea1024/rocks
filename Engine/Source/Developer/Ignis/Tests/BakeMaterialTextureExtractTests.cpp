@@ -13,6 +13,7 @@
 #include <Material/TextureParameterOverride.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialReferenceSync.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleParameter2DProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleParameter2DProperties.h>
 
@@ -188,9 +189,15 @@ bool MakeTextureMaterial(Fixture& fixture, uint32 samples) noexcept {
         return false;
     }
 
+    auto nodes = material::MaterialNodeLibrary::Get().Current();
+    if (!nodes) {
+        return false;
+    }
+
     uint64 opens = 0;
     EditorDependencyOpener opener(fixture.set, opens);
-    const MaterialCookGatherContext gather{&fixture.set.Registry(), fixture.set.Access(), &opener};
+    const MaterialCookGatherContext gather{&fixture.set.Registry(), fixture.set.Access(), &opener,
+                                           nodes.Value().Get()};
     bool changed = false;
     return SyncMaterialReferences(gather, RepresentativeOf(fixture, RootId), changed).IsOk();
 }

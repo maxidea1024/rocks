@@ -6,7 +6,9 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Optional.h>
 #include <Core/ScopeExit.h>
+#include <Engine/ClassAssetHolder.h>
 #include <Engine/EngineBlockingSection.h>
+#include <Engine/PendingClassSource.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>
@@ -250,6 +252,38 @@ Result<void> GameInstance::SetLocalPlayerInput(ObjectHandle player,
     return Result<void>::Success();
 }
 
+Result<void> GameInstance::SetLocalPlayerView(ObjectHandle player,
+                                              const PlayerSceneView& view) noexcept {
+    const bool valid = view.IsValid();
+    auto cleared = ClearLocalPlayerView(player);
+    if (!cleared) {
+        return cleared;
+    }
+
+    if (!valid) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return WithLocalPlayer(player, [&view](LocalPlayer& local) noexcept {
+        local.sceneView_ = view;
+        local.hasSceneView_ = true;
+    });
+}
+
+Result<void> GameInstance::ClearLocalPlayerView(ObjectHandle player) noexcept {
+    bool found = false;
+    for (ObjectHandle existing : localPlayers_.View()) {
+        found = found || existing == player;
+    }
+
+    if (!found) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return WithLocalPlayer(player,
+                           [](LocalPlayer& local) noexcept { local.hasSceneView_ = false; });
+}
+
 Result<void> GameInstance::SetNetMode(NetMode mode) noexcept {
     const auto switchable = [](NetMode value) noexcept {
         return value == NetMode::Standalone || value == NetMode::Client;
@@ -363,6 +397,8 @@ void GameInstance::ForgetPlayerControllers() noexcept {
     for (ObjectHandle player : localPlayers_.View()) {
         auto cleared = WithPlayer(player, forget);
         (void)cleared;
+        // 화면의 시점은 떠나는 World의 것이다. 새 World를 그리면 다시 받는다.
+        (void)ClearLocalPlayerView(player);
     }
 
     for (ObjectHandle player : remotePlayers_) {
@@ -1259,6 +1295,18 @@ Result<void> GameInstance::SpawnDirector(World& world, const MapDesc& map,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 스크립트 Director가 함수에서 쓰는 에셋은 어느 패키지의 의존도 아니다. 만들기 전에 올린다
+    // (Docs/Design/ScriptRuntime/54-EI11.ko.md 54.8절).
+    if (auto* holder = static_cast<ClassAssetHolder*>(
+            engine_->FindOuterObject(SubsystemKeyOf<ClassAssetHolder>()))) {
+        stage = "DirectorAssets";
+        if (auto held = holder->HoldDirectorAssets(type); !held) {
+            return held;
+        }
+
+        stage = "Director";
+    }
+
     auto spawned = world.SpawnActorDeferred(type);
     if (!spawned) {
         return Result<void>::Failure(spawned.Error());
@@ -1286,9 +1334,11 @@ namespace {
 
 // 설정 클래스 하나(TypeId 칸 type·이름 칸 name — 40장 ERD133)를 정한다. 이름이 비면 type 그대로,
 // 둘 다 차 있으면 InvalidArgument, 이름은 base 아래 클래스로 해석한다(`none`은 빈 값 — 기본
-// 클래스). 실패는 Error 로그 한 줄(칸·값·이유)과 그 오류다(ERD134 — 기본 클래스로 대신하지 않는다).
+// 클래스). 등록되지 않은 이름은 pending(World를 열 때 등록될 스크립트 클래스 — ScriptRuntime 54.8절
+// 11c-D4, 없으면 null)에 묻는다. 실패는 Error 로그 한 줄(칸·값·이유)과 그 오류다(ERD134 — 기본
+// 클래스로 대신하지 않는다).
 Result<TypeId> ResolveConfigClass(TypeRegistry& types, TypeId type, StringView name, TypeId base,
-                                  const char* field) noexcept {
+                                  const char* field, const PendingClassSource* pending) noexcept {
     if (name.IsEmpty()) {
         return Result<TypeId>::Success(type);
     }
@@ -1303,6 +1353,10 @@ Result<TypeId> ResolveConfigClass(TypeRegistry& types, TypeId type, StringView n
 
     ClassReferenceTextFailure why = ClassReferenceTextFailure::None;
     auto parsed = ParseClassReferenceText(types, name, base, &why);
+    if (!parsed && why == ClassReferenceTextFailure::UnknownClass && pending != nullptr) {
+        parsed = pending->FindPendingClass(name, base, why);
+    }
+
     if (!parsed) {
         Log::Error(LogGameplay,
                    "The {Field} class '{Name}' could not be resolved: {Reason} ({Error})", field,
@@ -1313,23 +1367,27 @@ Result<TypeId> ResolveConfigClass(TypeRegistry& types, TypeId type, StringView n
 }
 
 // 세 설정 클래스를 정해 services에 둔다(GameInstance 생성 전 — 실패하면 아무것도 만들지 않았다).
-Result<void> ResolveConfigClasses(TypeRegistry& types, const GameInstanceConfig& config,
+// GameInstance와 LocalPlayer는 World보다 먼저 만들므로 등록된 클래스여야 한다.
+Result<void> ResolveConfigClasses(Engine& engine, const GameInstanceConfig& config,
                                   detail::GameInstanceServices& services) noexcept {
+    TypeRegistry& types = engine.Types();
     auto instance = ResolveConfigClass(types, config.gameInstanceType, config.gameInstanceClass,
-                                       ObjectTypeIdOf<GameInstance>(), "gameInstance");
+                                       ObjectTypeIdOf<GameInstance>(), "gameInstance", nullptr);
     if (!instance) {
         return Result<void>::Failure(instance.Error());
     }
 
     auto player = ResolveConfigClass(types, config.localPlayerType, config.localPlayerClass,
-                                     ObjectTypeIdOf<LocalPlayer>(), "localPlayer");
+                                     ObjectTypeIdOf<LocalPlayer>(), "localPlayer", nullptr);
     if (!player) {
         return Result<void>::Failure(player.Error());
     }
 
     auto director =
         ResolveConfigClass(types, config.defaultDirectorType, config.defaultDirectorClass,
-                           ObjectTypeIdOf<GameDirector>(), "defaultDirector");
+                           ObjectTypeIdOf<GameDirector>(), "defaultDirector",
+                           static_cast<const PendingClassSource*>(
+                               engine.FindOuterObject(SubsystemKeyOf<PendingClassSource>())));
     if (!director) {
         return Result<void>::Failure(director.Error());
     }
@@ -1518,7 +1576,7 @@ Result<void> GameInstanceClient::OnEngineStart(Engine& engine) noexcept {
     engine_ = &engine;
     services_.engine = &engine;
     // 설정의 클래스(TypeId 칸 또는 이름 칸 — 40장 ERD133)를 엔진 TypeRegistry로 정한다.
-    if (auto resolved = ResolveConfigClasses(engine.Types(), config_, services_); !resolved) {
+    if (auto resolved = ResolveConfigClasses(engine, config_, services_); !resolved) {
         engine_ = nullptr;
         return resolved;
     }
@@ -1846,20 +1904,27 @@ void GameInstanceClient::OnEngineTick(Engine& engine) noexcept {
         // 실패는 OpenWorld가 기록했다. 현재 World는 없음이다.
         (void)opened;
         World* world = game.CurrentWorld();
-        if (!settings || world == nullptr) {
+        if (world == nullptr) {
             return;
         }
 
         for (uint32 index = 0; index < game.LocalPlayerCount(); ++index) {
             ObjectHandle controller;
+            PlayerSceneView view;
+            bool hasView = false;
             (void)game.WithLocalPlayer(game.LocalPlayerAt(index),
                                        [&](LocalPlayer& player) noexcept {
                                            controller = player.PlayerControllerHandle();
+                                           hasView = player.SceneView() != nullptr;
+                                           view = hasView ? *player.SceneView() : PlayerSceneView{};
                                        });
             if (!controller.IsNull() && world->HasActor(controller)) {
                 (void)world->With<PlayerController>(controller, [&](PlayerController& pc) noexcept {
-                    pc.ApplyGestureRecognizerSetting(gestures);
-                    pc.ApplyHapticSettings(hapticScale, haptics);
+                    pc.SetSceneView(hasView ? &view : nullptr);
+                    if (settings) {
+                        pc.ApplyGestureRecognizerSetting(gestures);
+                        pc.ApplyHapticSettings(hapticScale, haptics);
+                    }
                 });
             }
         }

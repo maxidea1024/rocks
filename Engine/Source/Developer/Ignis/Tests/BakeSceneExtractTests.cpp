@@ -10,6 +10,7 @@
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Math/Float16.h>
@@ -903,6 +904,34 @@ TEST(BakeSceneExtract_LodInstances) {
     CHECK(result.scene.meshes.Size() == 1);
     CHECK(result.scene.instances.Size() == CornellInstances);
     CHECK(InstanceCount(result, fixture.PartKey(CornellPart::Floor)) == 1);
+    CHECK(CountCode(result, IgnisDiagnosticCode::LodLightmapUvMismatch) == 0);
+}
+
+// 14.8.4절 5항: 크게 줄인 LOD의 라이트맵 UV가 LOD 0과 2 texel 넘게 어긋나면 메시·LOD마다 한 번
+// 알린다. 굽기는 그대로 LOD 0만 한다.
+TEST(BakeSceneExtract_ReducedLodUvMismatch) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    BakeTestMeshSpec spec;
+    spec.uvs = BakeTestUvs::Sphere;
+    spec.reducedLods = 1;
+    spec.reducedPercent = 0.05f;
+    spec.lightMapResolution = StaticMeshComponent::MaxOverriddenLightMapRes;
+    auto made = MakeBakeTestMesh(fixture.set, Seed, spec);
+    REQUIRE(static_cast<bool>(made));
+    fixture.mesh = made.Value();
+    REQUIRE(fixture.BuildIn(fixture.scene, CornellBoxOptions{}));
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    CHECK(result.scene.meshes.Size() == 1);
+    CHECK(result.scene.instances.Size() == CornellInstances);
+    REQUIRE(CountCode(result, IgnisDiagnosticCode::LodLightmapUvMismatch) == 1);
+    for (const auto& diagnostic : result.diagnostics) {
+        if (diagnostic.code == IgnisDiagnosticCode::LodLightmapUvMismatch) {
+            CHECK(diagnostic.severity == IgnisDiagnosticSeverity::Warning);
+            CHECK(diagnostic.detail == 1);
+        }
+    }
 }
 
 // 14.8.7절 부분 굽기: buildLevels = 주 Level이면 다른 Level 메시는 OccluderOnly·할당 없음이고 그
@@ -1117,6 +1146,38 @@ TEST(BakeSceneExtract_StandaloneInstancesHaveNoOwner) {
         }
     }
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 끌어 놓기의 미리보기 Actor는 굽지 않는다(RocksStrata 42.10절 6). 같은 Actor를 미리보기가 아니게
+// 놓으면 하나 는다.
+TEST(BakeSceneExtract_SkipsEditorPreview) {
+    for (const bool preview : {true, false}) {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        REQUIRE(fixture.Build());
+        SpawnParams params = SpawnParams::At(
+            Transform(Quatd::Identity(), Vec3d(0.0, 0.0, 0.0), Vec3d(50.0, 50.0, 50.0)),
+            fixture.scene.level);
+        params.editorPreview = preview;
+        auto actor = fixture.GetWorld().SpawnActor<StaticMeshActor>(params);
+        REQUIRE(actor);
+        auto component = fixture.GetWorld().With<StaticMeshActor>(
+            actor.Value(),
+            [](StaticMeshActor& value) noexcept { return value.StaticMeshComponentHandle(); });
+        REQUIRE(component);
+        SoftObjectRef<StaticMesh> mesh(fixture.env.allocator);
+        REQUIRE(mesh.TryAssign(fixture.mesh, ""));
+        REQUIRE(fixture.Edit<StaticMeshComponent>(component.Value(),
+                                                  [&](StaticMeshComponent& value) noexcept {
+                                                      value.SetMobility(ComponentMobility::Static);
+                                                      return value.SetStaticMesh(mesh);
+                                                  }));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result));
+        CHECK(result.scene.instances.Size() == CornellInstances + (preview ? 0u : 1u));
+    }
+}
+#endif
 
 // 14.8.7절 변환·UV: 거울 변환(축척 −1) 인스턴스는 NegativeDeterminant이고, useFullPrecisionUVs가
 // 거짓(기본)이면 담긴 라이트맵 UV가 half로 나타낼 수 있는 값이다.

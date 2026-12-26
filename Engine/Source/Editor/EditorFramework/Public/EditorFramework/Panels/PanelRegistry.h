@@ -57,8 +57,9 @@ struct PanelDesc {
 
 // 패널 내용 함수에 넘기는 셸 재료 중 셸 수명 동안 같은 것이다(PanelContext의 shaper·assets·
 // assetEvents·types·kinds·levels·menus·commands·mainFrameCommands·tryout·notifications·
-// assetBrowsing·saving·settings·modules·sourceCode·messageLogs·scenes — 22.4절 2, 24.5절 세부 9,
-// 25–27장, 31장 세부 11, 38장 세부 6, 36장 36.3절 16, 37장 STD191). 모두 등록부보다 오래 산다.
+// assetBrowsing·saving·settings·modules·sourceCode·messageLogs·scenes·renderer — 22.4절 2, 24.5절
+// 세부 9, 25–27장, 31장 세부 11, 38장 세부 6, 36장 36.3절 16, 37장 STD191). 모두 등록부보다 오래
+// 산다.
 struct PanelServices {
     SharedPtr<ui::TextShaper> shaper;
     EditorAssetSession* assets = nullptr;
@@ -82,6 +83,7 @@ struct PanelServices {
     StartupProject* startupProject = nullptr;
     LevelViewportKeys* levelKeys = nullptr;
     AssetThumbnailService* thumbnails = nullptr;
+    ui::UiRenderer* renderer = nullptr;
 };
 
 // 셸의 패널 등록부다(Docs/Design/RocksStrata 16.3절 5 — ST5c MenuRegistry 전의 최소판, UE
@@ -145,6 +147,11 @@ public:
     Result<void> SetClosedPlace(StringView id, StringView relativeTo, ui::DockSide side,
                                 float share = 0.5f) noexcept;
 
+    // 패널 탭의 이름을 바꾼다(51장 51.7절 — 내용이 바뀌는 패널). 열린 탭은 바로 바뀌고, 다시 열어도
+    // 남는다. Window 메뉴와 떠 있는 창 제목은 등록한 이름 그대로다. 빈 title이면 등록한 이름으로
+    // 돌아간다. 오류: 모르는 id NotFound, 레이블 묶기의 오류(이름은 바뀌지 않는다).
+    Result<void> SetTitle(StringView id, Text&& title) noexcept;
+
     // PanelHost다: 탭 패널을 열고 앞으로 낸다(Open과 같다 — Docs/Design/RocksStrata 20.10절
     // STD162).
     Result<void> Reveal(StringView panel) noexcept override;
@@ -200,12 +207,20 @@ private:
 
         String id;
         Text displayName;
+        // 탭에 대신 보일 이름이다(SetTitle — 비면 displayName).
+        Text title;
         Text toolTip;
         String owner;
         PanelContentFactory makeContent;
         Vec2 windowSize = PanelDefaultWindowSize;
         // 마지막으로 만든 내용의 약한 참조다.
         WeakPtr<ui::Element> content;
+        // 마지막으로 만든 탭 머리 레이블이다.
+        WeakPtr<ui::TextLabel> header;
+
+        const Text& TabName() const noexcept {
+            return title.IsEmpty() ? displayName : title;
+        }
     };
 
     Entry* Find(StringView id) noexcept;

@@ -24,6 +24,18 @@
 #define DIRECT_LIGHTING_ATMOSPHERE_TRANSMITTANCE 1
 // 머티리얼의 하늘 값을 LUT에서 준다(53.6절).
 #define MESH_PASS_SKY_VALUES 1
+#include "/Engine/Shared/StaticLightingPolicy.h"
+// 정적 조명 정책(퍼뮤테이션 — 30.6.4절 RS7e1)이다.
+#ifndef STATIC_LIGHTING_POLICY
+#define STATIC_LIGHTING_POLICY STATIC_LIGHTING_POLICY_NONE
+#endif
+// GLES의 라이트맵 정책은 동적 확산 GI를 읽지 않고 구운 간접광을 유지한다(30.6.5절). 텍스처 16장 가운데 머티리얼
+// 몫을 한 장 지킨다.
+#if defined(ROCKS_BACKEND_GLES) && STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
+#define STATIC_LIGHTING_IGNORES_DYNAMIC_GI 1
+#else
+#define STATIC_LIGHTING_IGNORES_DYNAMIC_GI 0
+#endif
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/BasePass/BasePassDecals.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
@@ -34,14 +46,18 @@
 // Radia view의 불투명 표면은 sky 확산을 화면 간접광으로 받는다(37.5m절 6).
 #define SKY_LIGHTING_DIFFUSE_FROM_SCREEN 1
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
+#if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
+#include "/Engine/Private/StaticLighting/LightmapSample.rsh"
+#endif
 // Forward+ screen-space 반사 설정(34.2절 RS10d — 생성 머티리얼 원문이 설정을 읽은 머티리얼만 정의, 기본 0)이다.
 #ifndef FORWARD_SCREEN_SPACE_REFLECTIONS
 #define FORWARD_SCREEN_SPACE_REFLECTIONS 0
 #endif
 // D3D11 형식의 지형 정점 입력은 forward SSR을 컴파일하지 않는다(34.2절 RS10d, 개정 514): typed buffer도 SRV로 세는
 // D3D11에서 Forward+ 조명 11·DBuffer 3·heightmap 1에 SSR 2장을 더하면 17장으로 결정 RN13의 16장을 넘는다. 지형은
-// 대개 SSR 거칠기 컷(r ≤ 0.5 × MaxRoughness) 밖이다.
-#if FORWARD_SCREEN_SPACE_REFLECTIONS && defined(ROCKS_BACKEND_D3D11) && defined(VERTEX_INPUT_TERRAIN)
+// 대개 SSR 거칠기 컷(r ≤ 0.5 × MaxRoughness) 밖이다. 라이트맵 정책도 계수 atlas 한 장 때문에 같다(30.6.12절).
+#if FORWARD_SCREEN_SPACE_REFLECTIONS && defined(ROCKS_BACKEND_D3D11) &&                                                \
+    (defined(VERTEX_INPUT_TERRAIN) || STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP)
 #undef FORWARD_SCREEN_SPACE_REFLECTIONS
 #define FORWARD_SCREEN_SPACE_REFLECTIONS 0
 #endif
@@ -98,13 +114,26 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
                                            saturate(surface.roughness), inputs.svPosition, surface.shadingModel);
     }
 #endif
-    const float3 sky = ForwardSkyLight(inputs, surface, ForwardIndirectOcclusion(inputs.svPosition), ssr);
+    const float indirectOcclusion = ForwardIndirectOcclusion(inputs.svPosition);
+    const float3 sky = ForwardSkyLight(inputs, surface, indirectOcclusion, ssr);
     // 화면 간접 확산광(VoxelConeTracing 36.4b절 VC4c, Radia 37.5m절 6)이다.
     const ShadingParameters giShading = ForwardShadingParameters(inputs, surface);
+#if STATIC_LIGHTING_IGNORES_DYNAMIC_GI
+    const float3 indirectDiffuse = float3(0.0, 0.0, 0.0);
+#else
     const float3 indirectDiffuse =
         ScreenIndirectDiffuse(giShading, inputs.pixelNormal, inputs.cameraVector, saturate(surface.roughness),
                               saturate(surface.ambientOcclusion), inputs.svPosition);
-    sceneColor = float4((surface.emissive + direct + sky + indirectDiffuse) * preExposure, 0.0);
+#endif
+    float3 lighting = direct + sky + indirectDiffuse;
+#if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
+    // 라이트맵 확산(30.6.5절 RS7e1)이다. 화면 AO도 곱한다(UE forward IndirectOcclusion).
+    lighting += StaticLightingDiffuse(giShading, surface.baseColor, inputs.pixelNormal, inputs.cameraVector,
+                                      saturate(surface.ambientOcclusion), VertexInputGetInstanceIndex(varyings),
+                                      VertexInputGetLightmapUv(varyings)) *
+                indirectOcclusion;
+#endif
+    sceneColor = float4((surface.emissive + lighting) * preExposure, 0.0);
     // Unlit 보기 모드(42.5a절 RN6a)는 조명 대신 확산 + 0.45·F0다.
     if (ViewModeUnlit()) {
         sceneColor = float4((surface.emissive + ViewModeUnlitColor(giShading)) * preExposure, 0.0);

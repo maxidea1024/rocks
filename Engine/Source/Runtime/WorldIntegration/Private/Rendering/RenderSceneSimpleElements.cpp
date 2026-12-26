@@ -76,7 +76,7 @@ struct VisualizerSelectionColors {
 // 하위 선택이면 하위 선택색이다.
 Color VisualizerShapeColor(Color base, EditorSelectionMark mark,
                            const VisualizerSelectionColors& colors) noexcept {
-    if (mark == EditorSelectionMark::Selected) {
+    if (mark == EditorSelectionMark::Selected || mark == EditorSelectionMark::SelectedComponent) {
         return colors.selected.ToSRGB();
     }
 
@@ -396,6 +396,7 @@ Result<SlotHandle> RenderSceneSubsystem::AddVisualizer(ObjectHandle component,
     visualizer.kind = kind;
     visualizer.live = true;
     ++visualizer.generation;
+    visualizersChanged_ = true;
     return Result<SlotHandle>::Success(SlotHandle{index, visualizer.generation});
 }
 
@@ -412,6 +413,7 @@ void RenderSceneSubsystem::RemoveVisualizer(SlotHandle visualizer) noexcept {
     UpdateVisualizerTexture(entry, AssetId{});
     entry.live = false;
     entry.component = ObjectHandle{};
+    visualizersChanged_ = true;
     // 빈 칸 목록 할당이 실패하면 그 칸은 다시 쓰지 않는다(새 칸을 늘린다 — 동작은 같다).
     (void)freeVisualizers_.TryPushBack(visualizer.index);
 }
@@ -621,7 +623,16 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
                               visualizerTriangles_.Size() != firstTriangle ||
                               visualizerSprites_.Size() != firstSprite;
         uint32 id = slot + 1;
-        if (id > render::EditorPickMaxElementProxies) {
+#if ROCKS_WITH_EDITOR_DATA
+        // 끌어 놓기의 미리보기는 고르지 않는다(RocksStrata 42.10절 6).
+        const bool pickable =
+            !world_->IsEditorPreviewActor(world_->GetOwningActor(visualizer.component));
+#else
+        constexpr bool pickable = true;
+#endif
+        if (!pickable) {
+            id = 0;
+        } else if (id > render::EditorPickMaxElementProxies) {
             id = 0;
             if (appended && !visualizerIdLimitReported_) {
                 visualizerIdLimitReported_ = true;

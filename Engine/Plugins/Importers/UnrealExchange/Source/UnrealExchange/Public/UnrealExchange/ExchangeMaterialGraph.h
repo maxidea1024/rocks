@@ -7,6 +7,7 @@
 #include <MaterialSchema/MaterialParameterMetadata.h>
 #include <MaterialSchema/MaterialParameterType.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
+#include <MaterialSchema/MaterialNodeSnapshot.h>
 #include <MaterialSchema/MaterialTraitsDesc.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/NodeTypeRegistry.h>
@@ -19,7 +20,7 @@
 
 // 머티리얼 그래프 순수 변환이다(Docs/Design/UnrealExchange 8.7절 14번 "UX4b1b 착수 세부" —
 // UX4b1b1). Material 교환 에셋의 data.nodes·data.outputs로 NodeGraph 문서(domain Material, 주
-// 그래프 하나)와 layout을 만든다: 카탈로그 UE 클래스 표로 노드를 찾고(등록·Implemented만 번역),
+// 그래프 하나)와 layout을 만든다: 카탈로그 UE 클래스 테이블로 노드를 찾고(등록·Implemented만 번역),
 // 결정적 id, UE 속성 덤프 → 노드 속성 Record, 핀 맞추기(key → 표시 이름 → 별칭 → None 입력만
 // 순서), 연결·ComponentMask·미연결 상수, 머티리얼 출력(SurfaceFromShadingModel·domain 변환·상수
 // 노드), 같은 이름 파라미터의 parameterId·기본값 맞춤, 잠정 구조 도달 판정, 정규화·검증이다.
@@ -64,6 +65,8 @@ struct ExchangeMaterialGraphInput {
     // 노드 등록부(쿠킹과 같은 실제 등록부 — Material domain schema와 카탈로그가 등록된 것)다.
     const nodegraph::NodeTypeRegistry* nodeTypes = nullptr;
     const material::MaterialNodeCatalog* catalog = nullptr;
+    // catalog를 만든 노드 스냅숏이다(번역 — 지형 14.6.1절). null이면 엔진 노드만 번역한다.
+    const material::MaterialNodeSnapshot* nodes = nullptr;
     // 속성 ImportJson·Record 저장·Name pool의 문맥이다(nodeTypes와 같은 Name pool).
     ObjectRegistry* registry = nullptr;
     ObjectAccessContext access{};
@@ -112,9 +115,9 @@ inline constexpr uint64 ExchangeMaterialGraphOutputDetail = NumericLimits<uint32
 // UntranslatedMaterialNode / Unsupported(detail = 닿은 수), 같은 이름·다른 종류 파라미터
 // ParameterKindConflict / Unsupported(detail = 노드 번호), FrontMaterial 연결 UnsupportedSetting /
 // Unsupported(detail = ExchangeMaterialGraphOutputDetail), DefaultLit이 아닌 속성 집합
-// UnsupportedSetting / Unsupported(detail = 설정 표의 ShadingModel 행), 그래프 검증 위반(변환 결함)
-// InvalidSource / InvalidArgument(detail = 첫 GI 번호), 등록부·Record·이름 pool·할당 오류는 그
-// 오류(코드 None). 실패하면 출력은 정해지지 않는다.
+// UnsupportedSetting / Unsupported(detail = 설정 테이블의 ShadingModel 행), 그래프 검증 위반(변환
+// 결함) InvalidSource / InvalidArgument(detail = 첫 GI 번호), 등록부·Record·이름 pool·할당 오류는
+// 그 오류(코드 None). 실패하면 출력은 정해지지 않는다.
 ROCKS_UNREALEXCHANGE_API Result<void> TranslateExchangeMaterialGraph(
     const ExchangeMaterialGraphInput& input, nodegraph::GraphDocument& document,
     nodegraph::GraphDocumentLayout& layout, Array<ExchangeSettingWarning>& warnings,

@@ -9,7 +9,8 @@
 // ComputePlumeSystemCompileKey와 같다(실패하면 out은 비어 있다).
 namespace rocks::plume_compiler_detail {
 
-Result<void> WritePlumeSystemCompileKeyBytes(const PlumeSystemCompileRequest& request,
-                                             Array<uint8>& out) noexcept;
+ROCKS_PLUMECOMPILER_API Result<void>
+WritePlumeSystemCompileKeyBytes(const PlumeSystemCompileRequest& request,
+                                Array<uint8>& out) noexcept;
 
 } // namespace rocks::plume_compiler_detail

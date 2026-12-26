@@ -22,6 +22,10 @@ World& Component::GetWorld() const noexcept {
     return *world_;
 }
 
+WeakObjectRef<Actor> Component::OwnerActor() const noexcept {
+    return WeakObjectRef<Actor>(owner_);
+}
+
 bool Component::HasAuthority() const noexcept {
     return world_ == nullptr || world_->HasActorAuthority(owner_);
 }
@@ -144,6 +148,43 @@ void Component::WarnFieldNotify(ErrorCode error) const noexcept {
 
 void Component::OnEnabledAssigned() noexcept {
     DeferEditEffect(EditEffect::Enabled);
+    NoteStateChanged();
+}
+
+void Component::NoteStateChanged() noexcept {
+    if (transformTracking_ != ComponentTransformTracking::None && world_ != nullptr) {
+        world_->MarkComponentMoved(Handle());
+    }
+}
+
+// 복제 설정(Docs/Design/GameNetworking 6.35절).
+
+Result<void> Component::SetReplicated(bool replicated) noexcept {
+    if (auto allowed = CheckReplicationChange(); !allowed) {
+        return allowed;
+    }
+
+    return AssignReplicated(replicated);
+}
+
+Result<void> Component::CheckReplicationChange() noexcept {
+    if (world_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (state_ == ComponentState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    return world_->CheckActorReplicationChange(owner_);
+}
+
+void Component::OnReplicationAssigned() noexcept {
+    const bool added = state_ == ComponentState::Initialized || state_ == ComponentState::Playing;
+    if (world_ != nullptr && added) {
+        world_->NoticeAnnouncedActor(ActorNoticeKind::ComponentReplicationChanged, owner_,
+                                     Handle());
+    }
 }
 
 void Component::OnTickSettingsAssigned() noexcept {

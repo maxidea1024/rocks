@@ -29,7 +29,12 @@ inline constexpr uint32 MaterialLastTexCoordLocation = 6;
 inline constexpr uint32 MaterialColorLocation = 7;
 inline constexpr uint32 MaterialBoneIndicesExtraLocation = 10;
 inline constexpr uint32 MaterialBoneWeightsExtraLocation = 11;
-inline constexpr uint32 MaterialLocationCount = 12;
+// 라이트맵 UV가 든 UV 쌍이다(30.6.4절 RS7e1). 메시 stream의 location이 아니라 그 채널이 든 UV 쌍
+// (3–6 가운데 하나)의 stream을 한 번 더 읽는다. 라이트맵으로 그리는 base pass VS만 읽는다.
+inline constexpr uint32 MaterialLightmapTexCoordLocation = 12;
+inline constexpr uint32 MaterialLocationCount = 13;
+// UV stream 하나에 든 UV 채널 수다.
+inline constexpr uint32 TexCoordsPerVertexStream = 2;
 
 // 공용 기본 stream의 정점 배치다: 색 UByte4Unorm 흰색(offset 0), UV Float4 0(offset 4). 영향
 // 둘째 벌의 번호 UByte4·가중치 UByte4Unorm은 UV의 0 byte(offset 4·8)를 읽는다.
@@ -67,8 +72,11 @@ enum class MaterialLayoutResult : uint8 {
 // 결과의 영어 설명이다(로그).
 ROCKS_RENDERER_API const char* MaterialLayoutResultName(MaterialLayoutResult result) noexcept;
 
-// mesh와 VS attributeMask로 배치를 만든다. Ready가 아니면 out은 쓰다 만 값이다.
-ROCKS_RENDERER_API MaterialLayoutResult BuildMaterialVertexLayout(
-    const RenderMesh& mesh, uint32 attributeMask, MaterialVertexLayout& out) noexcept;
+// mesh와 VS attributeMask로 배치를 만든다. lightmapTexCoordPair는 라이트맵 UV 채널이 든 UV 쌍
+// 번호(채널 ÷ 2)이고 VS가 MaterialLightmapTexCoordLocation을 읽을 때만 쓴다. Ready가 아니면 out은
+// 쓰다 만 값이다.
+ROCKS_RENDERER_API MaterialLayoutResult
+BuildMaterialVertexLayout(const RenderMesh& mesh, uint32 attributeMask, MaterialVertexLayout& out,
+                          uint32 lightmapTexCoordPair = 0) noexcept;
 
 } // namespace rocks::render

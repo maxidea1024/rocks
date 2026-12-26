@@ -103,7 +103,8 @@ ErrorCode BodyError(ErrorCode error) noexcept {
 class EncodeHooks final : public FieldCodecHooks {
 public:
     EncodeHooks(Allocator& allocator, WorldBodyRewrite rewrite, FieldCodecHooks* user) noexcept
-        : allocator_(allocator), rewrite_(rewrite), user_(user), uses_(allocator) {
+        : allocator_(allocator), rewrite_(rewrite), user_(user), uses_(allocator),
+          classes_(allocator) {
     }
 
     Result<void> Report(const FieldDiagnostic& diagnostic) noexcept override {
@@ -150,6 +151,17 @@ public:
         return user_ != nullptr ? user_->CollectSoftReference(info) : Result<void>::Success();
     }
 
+    Result<void> NoteClassReference(TypeId type, uint32 effectiveFlags) noexcept override {
+        if (!HasFlag(effectiveFlags, FieldFlags::EditorOnly)) {
+            if (auto pushed = classes_.TryPushBack(type); !pushed) {
+                return pushed;
+            }
+        }
+
+        return user_ != nullptr ? user_->NoteClassReference(type, effectiveFlags)
+                                : Result<void>::Success();
+    }
+
     Span<const TypeId> ObservedStructs() noexcept override {
         return user_ != nullptr ? user_->ObservedStructs() : Span<const TypeId>();
     }
@@ -176,11 +188,16 @@ public:
         return uses_;
     }
 
+    Array<TypeId>& Classes() noexcept {
+        return classes_;
+    }
+
 private:
     Allocator& allocator_;
     WorldBodyRewrite rewrite_;
     FieldCodecHooks* user_;
     Array<WorldBodySoftUse> uses_;
+    Array<TypeId> classes_;
 };
 
 bool SoftUseLess(const WorldBodySoftUse& left, const WorldBodySoftUse& right) noexcept {
@@ -274,16 +291,26 @@ Result<void> EncodeWorldBody(Allocator& allocator, ObjectRegistry& objects, Type
         }
     }
 
+    // 고른 클래스는 TypeId 순·중복 없음이다.
+    Array<TypeId>& classes = hooks.Classes();
+    algo::Sort(classes.View(), [](const TypeId& left, const TypeId& right) noexcept {
+        return GuidLess(left, right);
+    });
+    for (const TypeId& type : classes) {
+        if (!out.classUses.IsEmpty() && out.classUses[out.classUses.Size() - 1] == type) {
+            continue;
+        }
+
+        if (auto pushed = out.classUses.TryPushBack(type); !pushed) {
+            return pushed;
+        }
+    }
+
     return Result<void>::Success();
 }
 
 Result<void> AddWorldBodyPlainSoftUses(Span<const SoftObjectRef<>> values,
                                        Array<WorldBodySoftUse>& uses) noexcept {
-    if (values.IsEmpty()) {
-        return Result<void>::Success();
-    }
-
-    // 새 배열에 합친다 — 실패하면 uses는 그대로다.
     Allocator& allocator = uses.GetAllocator();
     Array<WorldBodySoftUse> added(allocator);
     for (const SoftObjectRef<>& value : values) {
@@ -300,10 +327,6 @@ Result<void> AddWorldBodyPlainSoftUses(Span<const SoftObjectRef<>> values,
         if (auto pushed = added.TryPushBack(Move(use)); !pushed) {
             return pushed;
         }
-    }
-
-    if (added.IsEmpty()) {
-        return Result<void>::Success();
     }
 
     algo::Sort(added.View(), &SoftUseLess);

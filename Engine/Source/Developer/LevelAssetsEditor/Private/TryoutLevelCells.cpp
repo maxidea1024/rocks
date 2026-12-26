@@ -5,7 +5,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/StreamingCellRecord.generated.h>
 #include <LevelAssetsEditor/LevelEditing.h>
-#include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <LevelAssetsEditor/LevelStreamingOwners.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
@@ -158,8 +157,7 @@ Result<void> SplitNativeNodes(const TryoutLevelBody& body,
 // body를 셀로 나눈다. parts가 null이면 셀 번호(state)만 정하고 본문은 만들지 않는다. 실패하면
 // code에 진단을 둔다.
 Result<void> RecodeSplit(Allocator& allocator, ObjectRegistry& registry,
-                         const TryoutLevelBody& body, const LevelScriptRegistryBinder* binder,
-                         Array<level_detail::LevelRecodePart>* parts,
+                         const TryoutLevelBody& body, Array<level_detail::LevelRecodePart>* parts,
                          level_detail::LevelStreamingSplitState& state, SplitBody& out,
                          AssetDiagnosticCode& code) noexcept {
     TryoutSplitHost host(body.streaming);
@@ -183,7 +181,7 @@ Result<void> RecodeSplit(Allocator& allocator, ObjectRegistry& registry,
         allocator, registry, body.level, body.bytes.View(),
         WorldBodyTables{body.types.View(), body.subobjects.View()},
         level_detail::TryoutLevelRegistryContext, level_detail::TryoutLevelCopyUse, out.main,
-        out.report, nullptr, nullptr, nullptr, &cells, binder);
+        out.report, nullptr, nullptr, nullptr, &cells);
     // host는 이 함수에서만 산다.
     state.host = nullptr;
     code = out.report.code != AssetDiagnosticCode::None ? out.report.code : host.Code();
@@ -191,8 +189,7 @@ Result<void> RecodeSplit(Allocator& allocator, ObjectRegistry& registry,
 }
 
 Result<void> SplitTryoutBody(Allocator& allocator, World& tryout, const TryoutLevelBody& body,
-                             const LevelScriptRegistryBinder* binder, SplitBody& out,
-                             AssetDiagnosticCode* diagnostic) noexcept {
+                             SplitBody& out, AssetDiagnosticCode* diagnostic) noexcept {
     if (diagnostic != nullptr) {
         *diagnostic = AssetDiagnosticCode::None;
     }
@@ -208,7 +205,7 @@ Result<void> SplitTryoutBody(Allocator& allocator, World& tryout, const TryoutLe
     level_detail::LevelStreamingSplitState state(allocator);
     Array<level_detail::LevelRecodePart> parts(allocator);
     AssetDiagnosticCode code = AssetDiagnosticCode::None;
-    auto split = RecodeSplit(allocator, tryout.Objects(), body, binder, &parts, state, out, code);
+    auto split = RecodeSplit(allocator, tryout.Objects(), body, &parts, state, out, code);
     if (split) {
         split = TakeCells(allocator, state, parts, out.cells);
     }
@@ -295,7 +292,6 @@ Result<void> SplitForOwners(Allocator& allocator, World& edit, ObjectHandle leve
         return synced;
     }
 
-    const LevelScriptRegistryBinder* binder = FindLevelScriptRegistryBinder(&hooks);
     TryoutLevelBody body(allocator);
     if (auto encoded = level_detail::EncodeTryoutLevelBody(allocator, edit, level, body);
         !encoded) {
@@ -315,8 +311,7 @@ Result<void> SplitForOwners(Allocator& allocator, World& edit, ObjectHandle leve
     level_detail::LevelStreamingSplitState state(allocator);
     SplitBody unused(allocator);
     AssetDiagnosticCode code = AssetDiagnosticCode::None;
-    if (auto split =
-            RecodeSplit(allocator, edit.Objects(), body, binder, nullptr, state, unused, code);
+    if (auto split = RecodeSplit(allocator, edit.Objects(), body, nullptr, state, unused, code);
         !split) {
         Log::Error(LogTryoutLevelCells,
                    "Level {Level} could not be split into streaming cells: {Error} (diagnostic "
@@ -449,15 +444,15 @@ Result<void> EncodeLevelStreamingForTryout(Allocator& allocator, World& edit, Ob
     return Result<void>::Success();
 }
 
-Result<PreparedLevel>
-PrepareTryoutStreamingLevel(Allocator& allocator, World& tryout, const TryoutLevelBody& body,
-                            const LevelScriptRegistryBinder* binder, TryoutLevelCells& cells,
-                            TryoutLevelAdoption& report, AssetDiagnosticCode* diagnostic) noexcept {
+Result<PreparedLevel> PrepareTryoutStreamingLevel(Allocator& allocator, World& tryout,
+                                                  const TryoutLevelBody& body,
+                                                  TryoutLevelCells& cells,
+                                                  TryoutLevelAdoption& report,
+                                                  AssetDiagnosticCode* diagnostic) noexcept {
     report = TryoutLevelAdoption{};
     cells = TryoutLevelCells(allocator);
     tryout_level_cells::SplitBody split(allocator);
-    if (auto done =
-            tryout_level_cells::SplitTryoutBody(allocator, tryout, body, binder, split, diagnostic);
+    if (auto done = tryout_level_cells::SplitTryoutBody(allocator, tryout, body, split, diagnostic);
         !done) {
         return Result<PreparedLevel>::Failure(done.Error());
     }
@@ -488,11 +483,9 @@ PrepareTryoutStreamingLevel(Allocator& allocator, World& tryout, const TryoutLev
 }
 
 Result<void> RefreshTryoutCells(Allocator& allocator, World& tryout, const TryoutLevelBody& body,
-                                const LevelScriptRegistryBinder* binder,
                                 TryoutLevelCells& cells) noexcept {
     tryout_level_cells::SplitBody split(allocator);
-    if (auto done =
-            tryout_level_cells::SplitTryoutBody(allocator, tryout, body, binder, split, nullptr);
+    if (auto done = tryout_level_cells::SplitTryoutBody(allocator, tryout, body, split, nullptr);
         !done) {
         return done;
     }

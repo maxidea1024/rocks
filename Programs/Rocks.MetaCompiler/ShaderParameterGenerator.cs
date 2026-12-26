@@ -115,7 +115,7 @@ internal static class ShaderParameterGenerator
     // 표지 뒤 구조체 이름(어휘)이다. 헤더마다 어느 구조체가 그 헤더에 있는지 정한다(AST 위치는 파일이 바뀔 때만 실려 있다).
     private static readonly Regex DeclaredStruct = new(
         @"^[ \t]*ROCKS_SHADER_PARAMETERS[ \t]*\((?:[^()]|\([^()]*\))*\)\s*(?:struct|class)\s+(?:alignas\s*\(\s*\d+\s*\)\s*)?(?<name>[A-Za-z_][A-Za-z0-9_]*)",
-        RegexOptions.CultureInvariant | RegexOptions.Multiline, TimeSpan.FromSeconds(10));
+        RegexOptions.CultureInvariant | RegexOptions.Multiline, RegexLimits.MatchTimeout);
 
     // 멤버의 기본 타입이다(GLES 에뮬레이션 배열 h·i·u — 7.2절 4항).
     private enum Base { Float, Int, Uint, Uint64, Struct }
@@ -150,6 +150,8 @@ internal static class ShaderParameterGenerator
         public string OutputRoot = "";
         public string? Compiler;
         public string VirtualRoot = "/Engine";
+        // 가상 경로의 모듈 칸이다(비면 Module).
+        public string VirtualModule = "";
         public string? DefinitionsHeader;
         public readonly List<string> IncludeDirectories = [];
         public readonly List<string> ClangArguments = [];
@@ -380,6 +382,9 @@ internal static class ShaderParameterGenerator
                 case "--virtual-root":
                     options.VirtualRoot = value;
                     break;
+                case "--virtual-module":
+                    options.VirtualModule = value;
+                    break;
                 case "--definitions-header":
                     options.DefinitionsHeader = Path.GetFullPath(value);
                     break;
@@ -394,7 +399,7 @@ internal static class ShaderParameterGenerator
                     break;
                 default:
                     throw new MetadataException("unknown shader-parameters option: " + argument, "RMC1000",
-                        "Use --module, --input/--include, --private, --output-root, --compiler, --virtual-root, --definitions-header, --include-dir, " +
+                        "Use --module, --input/--include, --private, --output-root, --compiler, --virtual-root, --virtual-module, --definitions-header, --include-dir, " +
                         "--dependency-record, --phase-report and --clang-arg=.");
             }
         }
@@ -408,6 +413,16 @@ internal static class ShaderParameterGenerator
         if (!Identifier.IsMatch(options.Module))
         {
             throw new MetadataException("module name must be an identifier: " + options.Module, "RMC1000", "Pass the module name from its rules.");
+        }
+
+        if (options.VirtualModule.Length == 0)
+        {
+            options.VirtualModule = options.Module;
+        }
+        else if (!Identifier.IsMatch(options.VirtualModule))
+        {
+            throw new MetadataException("virtual module name must be an identifier: " + options.VirtualModule, "RMC1000",
+                "Pass ShaderParameterModule from the module rules.");
         }
 
         if (options.VirtualRoot is not ("/Engine" or "/Project") && !Regex.IsMatch(options.VirtualRoot, "^/Plugin/[A-Za-z0-9_]+$", RegexOptions.CultureInvariant))
@@ -1185,7 +1200,7 @@ internal static class ShaderParameterGenerator
     }
 
     private static string VirtualPath(Options options, StructDecl declaration) =>
-        $"{options.VirtualRoot}/Generated/{options.Module}/{declaration.Simple}.rsh";
+        $"{options.VirtualRoot}/Generated/{options.VirtualModule}/{declaration.Simple}.rsh";
 
     private static string HlslType(Member member) => member.Struct is not null ? member.Struct.Simple : member.Scalar!.Hlsl;
 

@@ -133,7 +133,7 @@ struct FieldValue {
     // Text 값이다(리플렉션 B9l — Docs/Design/ReflectionExtensions.ko.md 13절). 노드는 프로세스
     // 수명의 문구 allocator에 있어(Docs/Design/Localization 4.8절) 읽기·쓰기 모두 Clone으로
     // 공유하고, Registry 수명과 무관하다. 비어 있음(IsValid 거짓)도 값이다. 저장은 잎
-    // 문구와 조합 문구(Format·Integer 이력)를 받고 메타데이터 문구는 encode Unsupported다.
+    // 문구와 조합 문구(Format·숫자·대소문자 이력)를 받고 메타데이터 문구는 encode Unsupported다.
     Text text;
     // Enum 값의 enum 스키마 ID다(B3b).
     TypeId type{};
@@ -1199,6 +1199,8 @@ struct RuntimeExternalInstanceOps {
 // 오류이고, 함수 자신의 실패(ReturnsResult)는 성공으로 돌아와 errorOffset의 ErrorCode에 남는다.
 // parameters는 schema 매개변수 순서다. 스크립트 재정의의 기반 구현 호출은 함수가 아니라 대상 타입의
 // 대리 연산(RuntimeScriptProxyOps::baseCalls)이 맡는다(40-EI10-Plan.ko.md e10-D4).
+// invokeUnpublished는 같은 호출을 공개 전 객체의 주소로 바로 한다(FunctionCall::InvokeUnpublished —
+// 선언 subobject의 생성 인자). ScriptSetter 함수에만 있고 그 밖은 null이다.
 struct RuntimeFunctionOps {
     Guid functionId{};
     Result<void> (*construct)(void* frame, Allocator& allocator) noexcept = nullptr;
@@ -1210,6 +1212,7 @@ struct RuntimeFunctionOps {
     // frame 안 함수 실패 코드(ErrorCode)의 위치다(ReturnsResult 함수만 — 그 밖은 0이고 읽지
     // 않는다).
     uint32 errorOffset = 0;
+    Result<void> (*invokeUnpublished)(Object& self, void* frame) noexcept = nullptr;
 };
 
 // 리플렉션 interface 등록의 실행 정보다(TypeRegistry::RegisterInterface — Docs/Design/

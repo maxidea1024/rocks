@@ -341,6 +341,7 @@ TEST(TargetProfile_ShaderSettings) {
         CHECK(!profile.shaderSettings.clearCoatBottomNormal);
         CHECK(profile.shaderSettings.layeredBytesPerPixel == 80);
         CHECK(profile.shaderSettings.layeredClosuresPerPixel == 4);
+        CHECK(profile.shaderSettings.allowStaticLighting);
         CHECK(CookedManifestShaderSettingsOf(profile) == 0);
     }
 
@@ -367,6 +368,18 @@ TEST(TargetProfile_ShaderSettings) {
         CHECK(!profile.shaderSettings.clearCoatBottomNormal);
         CHECK(CookedManifestShaderSettingsOf(profile) ==
               CookedManifestShaderSettingForwardScreenSpaceReflections);
+    }
+
+    // 정적 조명 끄기(Renderer 30.6.4절 RS7e1)는 bit 3이다(기본이 켬이라 끌 때 켜진다).
+    REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5",
+                        "{\"shaderSettings\": {\"allowStaticLighting\": false}}"));
+    {
+        TargetProfile profile(scene.allocator);
+        TargetProfileFailure failure;
+        REQUIRE(scene.Read("Windows", profile, failure));
+        CHECK(!profile.shaderSettings.allowStaticLighting);
+        CHECK(CookedManifestShaderSettingsOf(profile) ==
+              CookedManifestShaderSettingNoStaticLighting);
     }
 
     // 다층 표면 예산(LayeredSurface 8.4절)은 범위 끝까지 받고 밖은 거부한다.

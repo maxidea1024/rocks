@@ -183,6 +183,10 @@ struct ShaderSettings {
     // 화소당 closure 수 예산이다(UE r.Substrate.ProjectClosuresPerPixel).
     // 1–LayeredMaxClosuresPerPixel이다. 값이 플랫폼 프로필마다 있으므로 플랫폼 상한도 이 칸이다.
     ROCKS_PROPERTY() uint32 layeredClosuresPerPixel = 4;
+    // 정적 조명을 쓰는지다(UE r.AllowStaticLighting, Renderer 30.6.4절 RS7e1). 끄면 라이트맵을 읽는
+    // base pass 셰이더를 쿠킹하지 않고, 굽기를 거부하고, 구운 조명이 있어도 읽지 않는다(모든 광원을
+    // 동적으로 그린다).
+    ROCKS_PROPERTY() bool allowStaticLighting = true;
 };
 
 // 다층 표면 예산의 범위다(번역기 한도와 같다 — UE SUBSTRATE_MAX_CLOSURE_COUNT).
@@ -254,6 +258,11 @@ struct TargetProfile {
     // MS3e, MAS13 — 넘으면 MaterialShaderJobsOverLimit 경고·오류, 0이면 끔).
     ROCKS_PROPERTY() uint32 materialShaderJobWarning = 0;
     ROCKS_PROPERTY() uint32 materialShaderJobError = 0;
+    // PrimaryAsset과 prefab 하나가 Hard 의존으로 함께 상주시키는 쿠킹 패키지 크기 합의 상한(KB)이다
+    // (Docs/Design/SparksRelease.ko.md 4.2절 — 넘으면 오류 HardDependencyBudgetExceeded이고
+    // 게시하지 않는다, 0이면 끔). 예: 65536이면 64 MB다. 늘 필요하지는 않은 에셋은 소프트 참조로
+    // 바꾼다.
+    ROCKS_PROPERTY() uint32 hardDependencyBudgetKb = 0;
     // 프로젝트 셰이더 설정이다(JSON은 칸별 병합 — 프로젝트 파일이 칸 하나만 덮는다).
     ROCKS_PROPERTY() ShaderSettings shaderSettings;
     // HQ 라이트맵(directional 계수 두 장·하늘 가림)을 쿠킹하는지다(UE 대상 플랫폼 기능
@@ -439,7 +448,10 @@ inline uint32 CookedManifestShaderSettingsOf(const TargetProfile& profile) noexc
                 ? CookedManifestShaderSettingForwardScreenSpaceReflections
                 : 0u) |
            (profile.meshDistanceFields.generate ? CookedManifestShaderSettingMeshDistanceFields
-                                                : 0u);
+                                                : 0u) |
+           (profile.shaderSettings.allowStaticLighting
+                ? 0u
+                : CookedManifestShaderSettingNoStaticLighting);
 }
 
 // 셰이더를 쿠킹하는 backend 수다(graphicsBackends + previewGraphicsBackends — 머티리얼 번역·셰이더

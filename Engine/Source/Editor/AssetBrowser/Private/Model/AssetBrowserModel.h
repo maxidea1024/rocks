@@ -175,8 +175,13 @@ private:
     Result<void> SyncKinds(TypeRegistry* types, const AssetKindRegistry* kinds) noexcept;
     // seed 해시에서 시작해 0·All 키·이미 쓴 키를 비킨 목록 부품 키다.
     uint64 UniqueViewKey(uint64 seed) const noexcept;
-    // a가 b 앞인지다(폴더 먼저, 열·방향, 같은 값은 경로 비교 키 오름).
-    bool Precedes(uint64 left, uint64 right, const AssetBrowserQuery& query) const noexcept;
+    // a가 b 앞인지다(폴더 먼저, 열·방향, 같은 값은 경로 비교 키 오름). typeRanks는 형식 열로 정렬할
+    // 때만 읽는다(RankTypes).
+    bool Precedes(uint64 left, uint64 right, const AssetBrowserQuery& query,
+                  Span<const uint32> typeRanks) const noexcept;
+    // 형식 칸마다 보이는 이름의 화면 언어 순위를 out에 둔다(Localization 5.11절). 줄마다 이름을
+    // 비교하지 않고 순위만 견준다. 오류: 할당 실패.
+    Result<void> RankTypes(Array<uint32>& out) const noexcept;
     void SortChildren() noexcept;
     void Clear() noexcept;
 

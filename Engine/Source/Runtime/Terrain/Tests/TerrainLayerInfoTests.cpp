@@ -4,7 +4,6 @@
 // 표시 색(고정 기대 byte)과 새 layer info 기본(기본 원본 없음·사본).
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Base/Compiler.h>
-#include <Core/FileRead.h>
 #include <Core/Text/String.h>
 #include <Platform/Memory.h>
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
@@ -130,32 +129,6 @@ bool FillAllFields(LayerInfoRig& rig, ObjectHandle material, ObjectHandle textur
             value.blendGroup = group;
             return true;
         });
-}
-
-// 저장소 Engine 폴더 아래 relative 파일을 읽는다(시험 소스 위치 기준 — Engine/Source/Runtime/
-// Terrain/Tests에서 네 단계 위, 1 MiB 안).
-bool ReadEngineContentFile(StringView relative, Allocator& allocator, Array<uint8>& out) noexcept {
-    // 파일 이름과 디렉터리 넷(Tests·Terrain·Runtime·Source)을 걷어 낸다. __FILE__가 뿌리 기준
-    // 상대 경로면(-fmacro-prefix-map) 앞부분이 "Engine/"이 된다(작업 디렉터리 = 저장소 뿌리).
-    constexpr uint32 LevelsBelowEngine = 5;
-    constexpr uint64 MaxEngineFileBytes = 1024u * 1024u;
-    const StringView source(__FILE__);
-    usize cut = source.ByteCount();
-    for (uint32 level = 0; level < LevelsBelowEngine && cut > 0; ++level) {
-        --cut;
-        while (cut > 0 && source.Data()[cut - 1] != '/' && source.Data()[cut - 1] != '\\') {
-            --cut;
-        }
-    }
-
-    String path(allocator);
-    bool existed = false;
-    return path.TryAssign(StringView(source.Data(), cut)).IsOk() &&
-           path.TryAppend(relative).IsOk() &&
-           ReadWholeFile(platform::PhysicalFileSystem(), path.View(), MaxEngineFileBytes, out,
-                         existed)
-               .IsOk() &&
-           existed;
 }
 
 // target에 읽은 layer info 패키지다(roots가 살려 둔다).
@@ -379,6 +352,8 @@ TEST(Terrain_LayerInfoMakePaintLayerBlend) {
     REQUIRE(rig.Ready());
     const Name group = rig.Intern("Rocks");
     rig.info->blendGroup = group;
+    const Name layerName = rig.Intern("Gravel");
+    rig.info->layerName = layerName;
     ObjectRegistry& source = *rig.env.source;
     // 대표 에셋이 아닌 layer info(대표 에셋 아래 하위 객체 — Id가 null)다.
     const ObjectHandle extra = asset_test::Make<TerrainLayerInfo>(
@@ -397,6 +372,7 @@ TEST(Terrain_LayerInfoMakePaintLayerBlend) {
         REQUIRE(info.MakePaintLayerBlend(blend));
         CHECK(blend.layerInfo == asset_test::FixedId(LayerInfoPackageId));
         CHECK(blend.blendMethod == method);
+        CHECK(blend.layerName == layerName);
         CHECK(blend.blendGroup ==
               (method == TerrainLayerBlendMethod::PremultipliedAlphaBlending ? group : Name()));
         CHECK(!blend.hole);
@@ -478,7 +454,7 @@ TEST(Terrain_HoleLayerEngineAsset) {
     asset_test::AssetEnv env;
     REQUIRE(env.Ready() && RegisterTerrainTypes(env.modules));
     Array<uint8> bytes(env.allocator);
-    REQUIRE(ReadEngineContentFile("Content/Terrain/HoleLayer.rasset", env.allocator, bytes));
+    REQUIRE(asset_test::ReadEngineFile("Content/Terrain/HoleLayer.rasset", env.allocator, bytes));
     Array<uint8> files[1] = {Move(bytes)};
     RootRef<Object> roots[1];
     ObjectHandle handles[1];
@@ -509,7 +485,7 @@ TEST(Terrain_HoleLayerEngineAsset) {
     CHECK(blend.hole && blend.layerInfo == EngineTerrainHoleLayerId);
 
     Array<uint8> content(env.allocator);
-    REQUIRE(ReadEngineContentFile("Config/EngineContent.json5", env.allocator, content));
+    REQUIRE(asset_test::ReadEngineFile("Config/EngineContent.json5", env.allocator, content));
     const StringView text(reinterpret_cast<const char*>(content.Data()), content.Size());
     CHECK(!text.Contains("/Engine/Terrain/HoleLayer"));
     CHECK(!text.Contains("81dfd10d-56ef-4e83-8afb-c6449c6562de"));

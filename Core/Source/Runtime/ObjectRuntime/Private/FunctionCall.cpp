@@ -180,6 +180,14 @@ Result<void> FunctionCall::SetArgumentDescribed(usize index, const void* source,
                        *allocator_);
 }
 
+void FunctionCall::ClearFunctionError() noexcept {
+    // 지난 호출의 실패 코드가 남지 않게 지운다(thunk는 함수가 돌아왔을 때만 쓴다).
+    if (ReturnsResult(function_.Schema())) {
+        *reinterpret_cast<ErrorCode*>(static_cast<uint8*>(frame_) + function_.Ops().errorOffset) =
+            ErrorCode::None;
+    }
+}
+
 Result<void> FunctionCall::Invoke(ObjectRegistry& registry, const ObjectAccessContext& access,
                                   ObjectHandle self) noexcept {
     const FunctionSchema& schema = function_.Schema();
@@ -187,12 +195,7 @@ Result<void> FunctionCall::Invoke(ObjectRegistry& registry, const ObjectAccessCo
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 지난 호출의 실패 코드가 남지 않게 지운다(thunk는 함수가 돌아왔을 때만 쓴다).
-    if (ReturnsResult(schema)) {
-        *reinterpret_cast<ErrorCode*>(static_cast<uint8*>(frame_) + function_.Ops().errorOffset) =
-            ErrorCode::None;
-    }
-
+    ClearFunctionError();
     return function_.Ops().invoke(registry, access, self, frame_);
 }
 
@@ -229,12 +232,25 @@ Result<void> FunctionCall::InvokeBase(ObjectRegistry& registry, const ObjectAcce
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    if (ReturnsResult(schema)) {
-        *reinterpret_cast<ErrorCode*>(static_cast<uint8*>(frame_) + function_.Ops().errorOffset) =
-            ErrorCode::None;
+    ClearFunctionError();
+    return found->invoke(registry, access, self, frame_);
+}
+
+Result<void> FunctionCall::InvokeUnpublished(Object& self, const TypeLease& type) noexcept {
+    if (frame_ == nullptr || IsStaticFunction(function_.Schema())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return found->invoke(registry, access, self, frame_);
+    if (!type.IsA(function_.Owner().Id())) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (function_.Ops().invokeUnpublished == nullptr) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    ClearFunctionError();
+    return function_.Ops().invokeUnpublished(self, frame_);
 }
 
 Result<void> FunctionCall::ReadResult(FieldValue& value) const noexcept {

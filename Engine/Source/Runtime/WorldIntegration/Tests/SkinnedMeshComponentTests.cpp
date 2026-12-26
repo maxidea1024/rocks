@@ -153,7 +153,7 @@ TEST(SkinnedMesh_ReflectionAndSaveRoundTrip) {
         bool abstract;
     };
 
-    // 필드 수는 상속분을 포함한다(MeshComponent 78 — 간접광 플래그 둘·SceneComponent
+    // 필드 수는 상속분을 포함한다(MeshComponent 80 — 복제 표지 둘·간접광 플래그 둘·SceneComponent
     // transformUpdated 사건 CM16a2a·NV2a canEverAffectNavigation·PhysicsModule 9.9.10절
     // alwaysCreatePhysicsState·5.4.1절 접촉 쌍 시작·끝 포함). SkinnedMeshComponent가
     // 32(physicsAssetOverride 포함 — PhysicsModule 9.5절, 에디터 데이터 빌드는 displayBones 하나
@@ -167,7 +167,7 @@ TEST(SkinnedMesh_ReflectionAndSaveRoundTrip) {
     // Component의 편집 전용 이름(componentLabel — Docs/Design/RocksStrata 47장 CT3)이다.
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     constexpr usize SkinnedFields =
-        78 + PrimitiveBakeFields + ComponentEditorFields + 32 + SkinnedEditorFields;
+        84 + PrimitiveBakeFields + ComponentEditorFields + 32 + SkinnedEditorFields;
     constexpr usize SkeletalFields = SkinnedFields + 47;
     const Expected expected[] = {
         {rocks::ObjectTypeIdOf<rocks::SkinnedMeshComponent>(),
@@ -449,8 +449,8 @@ TEST(SkinnedMesh_ApplyLoadedMesh) {
         CHECK(c.SetSlotOverlayMaterial(1, red));
         // 렌더 머티리얼: override → 메시 슬롯(여기서는 null) → null.
         CHECK(c.SetMaterial(1, red));
-        CHECK(c.RenderMaterialAsset(1) == RedAsset && c.RenderMaterialAsset(0).IsNull() &&
-              c.RenderMaterialAsset(5).IsNull());
+        CHECK(c.RenderMaterial(1) == RedAsset && c.RenderMaterial(0).IsNull() &&
+              c.RenderMaterial(5).IsNull());
         // 메시를 바꾸면 사본을 지운다.
         SoftObjectRef<SkinnedAsset> other(allocator);
         REQUIRE(other.TryAssign(OtherAsset, {}));

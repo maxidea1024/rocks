@@ -8,6 +8,10 @@
       "source": "Spatial",
       "context": "rocks::StreamingCellRecord::spatial DisplayName"
     },
+    "01380a9d-3c2f-b771-7c40-9c731c92fef9": {
+      "source": "Key",
+      "context": "rocks::LevelNodeTag::key DisplayName"
+    },
     "02ada9dd-dc21-26cf-88de-5e8df72a4f9c": {
       "source": "Raw Bytes",
       "context": "rocks::LevelComponentData::rawBytes DisplayName"
@@ -124,6 +128,10 @@
       "source": "Navigation Data",
       "context": "rocks::StreamingCellRecord::navigationData DisplayName"
     },
+    "41cac09e-c88a-a09a-ed57-ce3825190f8e": {
+      "source": "Level Mesh Batch Actor",
+      "context": "rocks::LevelMeshBatchActor DisplayName"
+    },
     "45bebdc5-9f3b-ce9e-2c67-740f2bd7c29e": {
       "source": "Component Data",
       "context": "rocks::LevelAsset::componentData DisplayName"
@@ -131,6 +139,10 @@
     "46af3d01-fc35-fcd6-11b7-f58ec8af0a06": {
       "source": "Navigation Codec",
       "context": "rocks::StreamingCellRecord::navigationCodec DisplayName"
+    },
+    "476d1b66-dcc4-ba18-0beb-626067a599a5": {
+      "source": "Batch Key",
+      "context": "rocks::LevelMeshBatchActor::batchKey DisplayName"
     },
     "4b545e24-401c-2066-ec62-d73952a94ab4": {
       "source": "Entity Levels",
@@ -196,6 +208,10 @@
       "source": "Debug Color",
       "context": "rocks::WorldLayerAsset::debugColor DisplayName"
     },
+    "60d2ea0c-64bc-b0b3-de56-b818db4ec4f1": {
+      "source": "Mesh Batch",
+      "context": "Category Mesh Batch"
+    },
     "615a4cac-e04f-127a-9749-4f11f4fe57b6": {
       "source": "Navigation Codec",
       "context": "rocks::LevelAsset::navigationCodec DisplayName"
@@ -236,6 +252,10 @@
       "source": "How a streaming level loads this instance. Embedded splits its actors into the cells of the outer level. Standalone loads it as a separate level.",
       "context": "rocks::LevelInstanceActor::runtimeBehavior Help"
     },
+    "6bb5a233-bd5c-ac91-a29a-cc44963385e1": {
+      "source": "Level whose static meshes were batched into this actor.",
+      "context": "rocks::LevelMeshBatchActor::sourceLevel Help"
+    },
     "6cc5bbef-7119-ce49-4f3c-a8830d5f7774": {
       "source": "Client Only Visible",
       "context": "rocks::StreamingCellRecord::clientOnlyVisible DisplayName"
@@ -255,6 +275,10 @@
     "73e7e780-ad43-f576-1668-60fe28e2a0a3": {
       "source": "Soft References",
       "context": "rocks::StreamingCellRecord::softReferences DisplayName"
+    },
+    "78113ca7-389c-32c5-fc56-5ea9197e602f": {
+      "source": "Value",
+      "context": "rocks::LevelNodeTag::value DisplayName"
     },
     "785049c4-450c-74a1-fbe5-6f35fa9e3a99": {
       "source": "Standalone Levels",
@@ -416,6 +440,10 @@
       "source": "Standalone",
       "context": "rocks::LevelInstanceRuntimeBehavior::Standalone DisplayName"
     },
+    "beb2f59e-a49b-1127-8816-68408d7f150c": {
+      "source": "Asset",
+      "context": "rocks::LevelNodeTag::asset DisplayName"
+    },
     "bf6af05c-9d84-ffeb-043e-f4b5b79a9503": {
       "source": "Body Raw Bytes",
       "context": "rocks::LevelAsset::bodyRawBytes DisplayName"
@@ -424,9 +452,17 @@
       "source": "Hierarchy Level",
       "context": "rocks::StreamingCellRecord::hierarchyLevel DisplayName"
     },
+    "c241a96f-2d0c-58f5-6233-b1a0e3990f49": {
+      "source": "Node Tags",
+      "context": "rocks::LevelAsset::nodeTags DisplayName"
+    },
     "c77a9c7a-ab17-5847-3abd-f9ca31377391": {
       "source": "Layer Type",
       "context": "rocks::WorldLayerAsset::layerType DisplayName"
+    },
+    "cc46d705-5f2f-8802-41c3-b00009418a3d": {
+      "source": "Scene Root",
+      "context": "rocks::LevelMeshBatchActor::sceneRoot DisplayName"
     },
     "d10f0e4a-1d61-df77-8aac-a767a76bd3a1": {
       "source": "Body Subobjects",
@@ -451,6 +487,10 @@
     "d9090d99-0dd0-aa00-2ca9-a9e07e42230a": {
       "source": "X",
       "context": "rocks::StreamingCellRecord::x DisplayName"
+    },
+    "daca76fc-ff24-3511-9bf3-a65b2fdce621": {
+      "source": "Identifies the batched content. Written by the batching tool.",
+      "context": "rocks::LevelMeshBatchActor::batchKey Help"
     },
     "dd04a16d-d38b-cf23-a31c-298b6626628c": {
       "source": "Priority",
@@ -480,6 +520,10 @@
       "source": "Body Subobjects",
       "context": "rocks::LevelAsset::bodySubobjects DisplayName"
     },
+    "e6d2f635-e012-1af7-8336-fd90a4f90485": {
+      "source": "Level Node Tag",
+      "context": "rocks::LevelNodeTag DisplayName"
+    },
     "e9010094-ece3-4329-6f69-8a587278a2c5": {
       "source": "Z",
       "context": "rocks::StreamingCellRecord::z DisplayName"
@@ -491,6 +535,10 @@
     "ed389428-7553-c883-b7ec-44676b9be942": {
       "source": "Level Instance Actor",
       "context": "rocks::LevelInstanceActor DisplayName"
+    },
+    "ee16b896-5cba-5084-0a76-c627a5747d04": {
+      "source": "Source Level",
+      "context": "rocks::LevelMeshBatchActor::sourceLevel DisplayName"
     },
     "f31d34b2-752a-e88b-d6dd-70acb3c90d12": {
       "source": "Lighting Data",
