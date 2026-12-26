@@ -68,6 +68,10 @@
       "source": "Linear",
       "context": "rocks::TextureLodMinMagFilter::Linear DisplayName"
     },
+    "2b6a49d5-3367-bb0e-fb9a-e4b9775cb6cb": {
+      "source": "Allow Static Lighting",
+      "context": "rocks::ShaderSettings::allowStaticLighting DisplayName"
+    },
     "2ca1d434-919c-6cdc-fbe7-0215f5f89f41": {
       "source": "Material Shader Job Warning",
       "context": "rocks::TargetProfile::materialShaderJobWarning DisplayName"
