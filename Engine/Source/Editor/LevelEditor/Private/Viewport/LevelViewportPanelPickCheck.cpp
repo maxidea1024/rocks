@@ -449,6 +449,16 @@ bool LevelViewportPanel::CheckAssetDrop(const PanelSelfCheckContext& context) no
         }
 
         expect(!lines.Lines().IsEmpty(), "the dropped sound shows the range of its attenuation");
+        expect(!outline_.Marked().IsEmpty(), "the dropped sound is marked as selected");
+        // 선이 생긴 뒤의 장면이 그려져야 캡처에 선이 있다. 앞서 채운 프레임이 하나 있을 수 있어
+        // 둘을 기다린다.
+        const uint64 drawnTarget = viewport_->DrawnSceneFrames() + 2;
+        while (drawing && viewport_->DrawnSceneFrames() < drawnTarget) {
+            viewport_->RequestRedraw();
+            drawing = !deadline.Passed() && context.drawFrames.Execute();
+        }
+
+        expect(drawing, "the range of the dropped sound is drawn");
         if (context.capture.IsBound()) {
             expect(context.capture.Execute(DropCheckSoundCaptureFileName),
                    "the dropped sound is captured");

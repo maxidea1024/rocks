@@ -1,6 +1,7 @@
 #include "../../../Developer/ToolElements/Tests/ToolElementsTestShaper.h"
 #include "../../../Runtime/RenderBase/Tests/RecordingDevice.h"
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
+#include "../../EditorFramework/Tests/TexturePreviewTestBench.h"
 #include "../Private/Outliner/OutlinerActions.h"
 #include "../Private/Outliner/OutlinerLevelTarget.h"
 #include "../Private/Selection/LevelEditorCommands.h"
@@ -12,6 +13,7 @@
 #include "../Private/Viewport/LevelViewportTracker.h"
 
 #include <Base/Compiler.h>
+#include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Math/MathUtility.h>
 #include <EditorBackend/Commands/EditCommands.h>
@@ -39,6 +41,7 @@
 #include <RenderBase/RenderLane.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
+#include <Renderer/RendererSettings.h>
 #include <Renderer/SceneLaneRenderer.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
@@ -55,6 +58,7 @@
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
+#include <WorldIntegration/WorldIntegrationSettings.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 
 // 레벨 viewport 패널 시험이다(Docs/Design/RocksStrata 37.12절 10 — 셸 서비스 없이 시험용 view
@@ -403,8 +407,10 @@ TEST(LevelViewportPanel_CommandsHintsAndViews) {
         // 닫으면 view를 놓고, 다시 열면 새 World에 다시 건다. 닫은 레벨의 그림은 남기지 않고 새
         // World의 첫 장면 프레임까지 배경만 그린다(STD299).
         CHECK(!panel.Viewport().HasSceneImage());
+        const uint64 drawnFrames = panel.Viewport().DrawnSceneFrames();
         panel.Viewport().NotifySceneFrame();
         CHECK(panel.Viewport().HasSceneImage());
+        CHECK(panel.Viewport().DrawnSceneFrames() == drawnFrames + 1);
         REQUIRE(scene.levels->Close(true));
         CHECK(!panel.HasSceneView());
         CHECK(!panel.Viewport().HasSceneImage());
@@ -1289,6 +1295,11 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
 // 끌기 사건이 viewport 칸 안에서만 받아지고, 놓으면 이 패널이 지금 viewport가 되어 초점을 받으며,
 // picking 결과가 온 뒤 Actor가 생긴다. 레벨을 닫으면 기다리던 놓기는 버린다(42.10절).
 TEST(LevelViewportPanel_TakesDroppedAssets) {
+    // view를 채울 때 렌더러와 후처리 기본값 CVar를 읽는다.
+    rocks::test::config::ConfigFixture settings(rocks::test::config::DevelopmentRules());
+    REQUIRE(render::RegisterRendererSettings(settings.Context()) &&
+            RegisterWorldIntegrationSettings(settings.Context()));
+    REQUIRE(settings.Context().Sync() && settings.Context().CompleteStartup());
     AssetEnv env;
     REQUIRE(env.Ready());
     ViewportPanelScene scene(env);
@@ -1305,7 +1316,11 @@ TEST(LevelViewportPanel_TakesDroppedAssets) {
          .placement = {.actor = ObjectTypeIdOf<StaticMeshActor>(), .rootField = "staticMesh"}});
     REQUIRE(kind);
     ViewportPanelTryout tryout;
-    const LevelViewportPanelArgs args{.views = &scene.views,
+    // 렌더 타깃이 있어야 view를 채운다. 장면 프레임은 보내지 않는다.
+    texture_preview_test::TexturePreviewTestBench rendering;
+    REQUIRE(rendering.Start());
+    const LevelViewportPanelArgs args{.scenes = rendering.scenes.Get(),
+                                      .views = &scene.views,
                                       .commands = &scene.commands,
                                       .tryout = &tryout,
                                       .tracker = &scene.tracker,

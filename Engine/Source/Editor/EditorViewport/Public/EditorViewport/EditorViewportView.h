@@ -211,6 +211,12 @@ public:
         return frameIndex_;
     }
 
+    // 타깃에 그린 장면 프레임 수다(시험·진단 — NotifySceneFrame이 센다). FrameIndex와 달리 거부된
+    // 프레임은 세지 않는다.
+    uint64 DrawnSceneFrames() const noexcept {
+        return drawnSceneFrames_;
+    }
+
     // 프레임 타이머를 쥐고 있는가다(시험 — Realtime이거나 조작이 Tick을 원할 때).
     bool HasFrameTimer() const noexcept {
         return static_cast<bool>(timer_);
@@ -290,6 +296,7 @@ private:
     // 끌기를 시작한 사용자다(프레임 Tick의 수정키).
     uint32 user_ = 0;
     uint32 frameIndex_ = 0;
+    uint64 drawnSceneFrames_ = 0;
     // 다시 그리기 판정이다(37.13절 4).
     EditorViewportRedraw redraw_{};
     // 마지막으로 남긴 타깃 실패다(같은 오류가 이어지면 다시 남기지 않는다).
