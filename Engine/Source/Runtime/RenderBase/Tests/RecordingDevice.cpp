@@ -15,12 +15,12 @@ RecordingDevice::RecordingDevice(Allocator& allocator) noexcept
       textureUses_(allocator), bufferUses_(allocator), heaps_(allocator),
       placedTextures_(allocator), placedBuffers_(allocator), buffers_(allocator),
       bufferStrides_(allocator), allocator_(allocator), textures_(allocator),
-      transitions_(allocator), bufferUpdates_(allocator), splits_(allocator),
-      pendingSplits_(allocator), pipelines_(allocator), pipelineFormats_(allocator),
-      boundPipelineFormats_(allocator), copyTargetFormats_(allocator), drawDepthStates_(allocator),
-      passDepthTargets_(allocator), swapChains_(allocator), shaders_(allocator),
-      bufferViews_(allocator), constantBuffers_(allocator), retired_(allocator),
-      readbacks_(allocator),
+      transitions_(allocator), structureBuilds_(allocator), bufferUpdates_(allocator),
+      splits_(allocator), pendingSplits_(allocator), pipelines_(allocator),
+      pipelineFormats_(allocator), boundPipelineFormats_(allocator), copyTargetFormats_(allocator),
+      drawDepthStates_(allocator), passDepthTargets_(allocator), swapChains_(allocator),
+      shaders_(allocator), bufferViews_(allocator), constantBuffers_(allocator),
+      retired_(allocator), readbacks_(allocator),
       staging_(allocator, stagingSource_, graphics::DefaultStagingBudgetBytes),
       timestamps_(allocator), timestampPool_(allocator) {
     stagingSource_.allocator = &allocator;
@@ -687,7 +687,9 @@ Result<BufferHandle> RecordingDevice::CreateBuffer(const BufferDesc& desc,
         return Result<BufferHandle>::Failure(owner.Error());
     }
 
-    if (desc.size == 0 || initial.Size() != desc.size) {
+    // 가속 구조 저장소만 초기 내용이 없다.
+    const uint64 initialBytes = graphics::AllowsBufferTransfer(desc.usage) ? desc.size : 0;
+    if (desc.size == 0 || initial.Size() != initialBytes) {
         return Result<BufferHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1496,6 +1498,43 @@ Result<void> RecordingDevice::CopyBuffer(BufferHandle destination, uint64 destin
     (void)sourceOffset;
     (void)size;
     return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+Result<void> RecordingDevice::BuildBottomLevels(Span<const BottomLevelBuild> builds) noexcept {
+    for (const BottomLevelBuild& build : builds) {
+        StructureBuild call;
+        call.update = build.update;
+        call.destination = build.destination;
+        call.scratch = build.scratch;
+        call.scratchOffset = build.scratchOffset;
+        call.geometryCount = static_cast<uint32>(build.geometry.Size());
+        for (const RayTriangleGeometry& geometry : build.geometry) {
+            call.triangleCount += geometry.triangleCount;
+        }
+
+        if (auto pushed = structureBuilds_.TryPushBack(call); !pushed) {
+            return pushed;
+        }
+
+        Record(Op::BuildAccelerationStructure, structureBuilds_.Size() - 1);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RecordingDevice::BuildTopLevel(const TopLevelBuild& build) noexcept {
+    StructureBuild call;
+    call.topLevel = true;
+    call.destination = build.destination;
+    call.scratch = build.scratch;
+    call.scratchOffset = build.scratchOffset;
+    call.instanceCount = build.instanceCount;
+    if (auto pushed = structureBuilds_.TryPushBack(call); !pushed) {
+        return pushed;
+    }
+
+    Record(Op::BuildAccelerationStructure, structureBuilds_.Size() - 1);
+    return Result<void>::Success();
 }
 
 Result<void> RecordingDevice::CopyTexture(TextureHandle destination,
