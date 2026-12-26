@@ -22,6 +22,8 @@ class TextShaper;
 
 namespace rocks::editor {
 
+class GraphInnerPinHost;
+class GraphInnerPinsElement;
 class GraphNodeBoundsSink;
 class GraphPinValueEditor;
 class GraphPinValueSink;
@@ -164,6 +166,12 @@ public:
     // 핀 값 편집기의 반영 곳(캔버스 — null이면 편집기를 끈다)과 글 칸 clipboard다. 다음
     // SetContent부터 쓴다. sink는 이 Element보다 오래 살아야 한다.
     void SetPinValueHost(GraphPinValueSink* sink, ui::Platform platform) noexcept;
+    // 안쪽 핀의 편집을 받을 곳이다(캔버스 — null이면 고칠 수 없다). 다음 SetContent부터 쓴다.
+    void SetInnerPinHost(GraphInnerPinHost* host) noexcept;
+    // 안쪽 핀 그림의 상자다(노드 로컬 — 없으면 비었다).
+    Optional<Box2<float>> InnerPinBox(const GraphInnerPinRef& pin) const noexcept;
+    // 안쪽 핀의 보이는 값 칸이다(없으면 null — 시험·진단).
+    ui::Element* InnerPinValueEditor(const GraphInnerPinRef& pin) const noexcept;
     // 값 편집기를 보이거나 숨긴다(크기는 그대로다 — 11.4.16절 GD-V135). 숨은 편집기는 초점을 받지
     // 않는다. 초점 있는 칸은 숨기기 전에 FlushPinValueEdits로 확정한다. 내용을 다시 채워도 남는다.
     void SetEditorsShown(bool shown) noexcept;
@@ -216,6 +224,8 @@ private:
     // 편집기를 내용에 맞춘다(같은 핀·kind는 다시 쓰고, 나머지는 끊고 뗀다).
     Result<void> ReconcileEditors() noexcept;
     void RemoveEditor(GraphPinValueEditor& editor) noexcept;
+    // 안쪽 핀을 내용에 맞춘다(없으면 뗀다).
+    Result<void> ReconcileInnerPins() noexcept;
     void ApplyDetail() noexcept;
     Result<void> MakeAddPinLabels() noexcept;
     LinearColor AddPinTextColor(GraphNodeButton button) const noexcept;
@@ -299,6 +309,9 @@ private:
     // 입력 핀 줄마다의 값 편집기다(없으면 빈 칸 — 입력 핀 수만큼).
     Array<SharedPtr<GraphPinValueEditor>> editors_;
     bool editorsShown_ = true;
+    // 안쪽 핀이다(없는 노드면 비었다).
+    SharedPtr<GraphInnerPinsElement> innerPins_;
+    GraphInnerPinHost* innerPinHost_ = nullptr;
     // 도메인 본문이다(펼치지 않았거나 만들지 못했으면 비었다).
     SharedPtr<ui::Element> body_;
     GraphPinValueSink* pinValueSink_ = nullptr;

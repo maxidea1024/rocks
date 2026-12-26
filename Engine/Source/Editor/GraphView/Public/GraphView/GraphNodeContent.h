@@ -5,6 +5,7 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Memory/Allocator.h>
 #include <GraphView/GraphNodeControls.h>
+#include <GraphView/GraphNodeInnerPins.h>
 #include <GraphView/GraphNodePinValue.h>
 #include <Localization/Text.h>
 #include <NodeGraph/GraphDiagnostic.h>
@@ -33,6 +34,9 @@ struct GraphNodePinContent {
     Text toolTip;
     // 값 편집기다(입력 Data 핀이고 연결이 없을 때만 — 11.4.7절 GD-V52, kind None이면 없음).
     GraphNodePinValue value;
+    // 안쪽 핀의 수와 값이다(11.4.19절 — 없으면 0).
+    uint32 innerCount = 0;
+    float innerValues[MaxGraphInnerPins] = {0.0f, 0.0f, 0.0f, 0.0f};
 };
 
 // 연결이 있는데 숨긴 핀이다(GraphPinPresentation::hidden). 이름은 상대 핀의 연결 메뉴가 쓴다.
@@ -54,7 +58,8 @@ enum class GraphNodeIssue : uint8 {
 // 잡기보다 오래 쥘 수 있다.
 struct GraphNodeContent {
     explicit GraphNodeContent(Allocator& allocator) noexcept
-        : inputs(allocator), outputs(allocator), hiddenInputs(allocator), hiddenOutputs(allocator) {
+        : inputs(allocator), outputs(allocator), hiddenInputs(allocator), hiddenOutputs(allocator),
+          innerLinks(allocator) {
     }
 
     Guid node;
@@ -71,6 +76,9 @@ struct GraphNodeContent {
     // 연결이 있는데 숨긴 핀이다. 이 핀의 연결선은 그리지 않는다.
     Array<GraphHiddenPin> hiddenInputs;
     Array<GraphHiddenPin> hiddenOutputs;
+    // 안쪽 핀 사이의 연결이다. 고칠 수 있는지는 innerEditable이다(읽기 전용이면 거짓).
+    Array<GraphInnerLink> innerLinks;
+    bool innerEditable = false;
     // 비활성 노드처럼 흐리게 그린다.
     bool disabled = false;
     // 맨 아래에 "Disabled" 띠를 둔다. 노드를 끈 것이 아니라 편집기가 흐리게 했으면 없다.

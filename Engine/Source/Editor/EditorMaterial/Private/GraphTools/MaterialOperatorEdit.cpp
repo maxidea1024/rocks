@@ -5,6 +5,7 @@
 #include "MaterialOperatorEdit.h"
 
 #include "MaterialNodeDraft.h"
+#include "MaterialRecordItems.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Move.h>
@@ -61,43 +62,6 @@ Result<usize> CountItems(NodePropertyReader& reader, StringView field,
                  : Result<usize>::Failure(items.Error());
 }
 
-// source의 field 배열에서 앞의 count개를 out에 복사한다(모자라면 있는 만큼).
-Result<void> CopyItems(Allocator& allocator, NodePropertyReader& source, StringView field,
-                       const TypeSchema& element, usize count, Array<Array<uint8>>& out) noexcept {
-    auto items = source.OpenStructArray(field, element);
-    if (!items) {
-        return Result<void>::Failure(items.Error());
-    }
-
-    for (usize index = 0; index < items.Value().Count() && index < count; ++index) {
-        auto item = items.Value().Element(index);
-        if (!item) {
-            return Result<void>::Failure(item.Error());
-        }
-
-        NodePropertyWriter copy(allocator, element);
-        if (auto copied = copy.CopyFieldsExcept(item.Value(), {}); !copied) {
-            return copied;
-        }
-
-        auto record = copy.Finish();
-        if (!record) {
-            return Result<void>::Failure(record.Error());
-        }
-
-        if (auto added = out.TryPushBack(Move(record.Value())); !added) {
-            return added;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
-Result<void> AddItem(NodePropertyWriter& item, Array<Array<uint8>>& out) noexcept {
-    auto record = item.Finish();
-    return record ? out.TryPushBack(Move(record.Value())) : Result<void>::Failure(record.Error());
-}
-
 // 연산을 바꾼 뒤의 입력 수다(UE UMaterialExpressionOperator::PostEditChangeProperty). 모르는 연산은
 // 건드리지 않는다.
 usize InputCountAfter(OperatorKind before, OperatorKind after, usize count) noexcept {
@@ -114,15 +78,15 @@ Result<Array<uint8>> MakeOperatorProperties(Allocator& allocator, const TypeSche
                                             usize count) noexcept {
     using Made = Result<Array<uint8>>;
     Array<Array<uint8>> inputs(allocator);
-    if (auto copied =
-            CopyItems(allocator, source, OperatorInputsField, OperatorInputSchema(), count, inputs);
+    if (auto copied = CopyRecordItems(allocator, source, OperatorInputsField, OperatorInputSchema(),
+                                      count, inputs);
         !copied) {
         return Made::Failure(copied.Error());
     }
 
     while (inputs.Size() < count) {
         NodePropertyWriter fresh(allocator, OperatorInputSchema());
-        if (auto added = AddItem(fresh, inputs); !added) {
+        if (auto added = AddRecordItem(fresh, inputs); !added) {
             return Made::Failure(added.Error());
         }
     }
@@ -161,15 +125,15 @@ Result<Array<uint8>> MakeConvertProperties(Allocator& allocator, const TypeSchem
     using Made = Result<Array<uint8>>;
     const ConvertSide side = SideOf(direction);
     Array<Array<uint8>> pins(allocator);
-    Result<void> written =
-        CopyItems(allocator, source, side.field, side.element, nodegraph::MaxPinsPerNode, pins);
+    Result<void> written = CopyRecordItems(allocator, source, side.field, side.element,
+                                           nodegraph::MaxPinsPerNode, pins);
     NodePropertyWriter added(allocator, side.element);
     if (written) {
         written = added.WriteEnum(ConvertTypeField, type);
     }
 
     if (written) {
-        written = AddItem(added, pins);
+        written = AddRecordItem(added, pins);
     }
 
     NodePropertyWriter writer(allocator, schema);

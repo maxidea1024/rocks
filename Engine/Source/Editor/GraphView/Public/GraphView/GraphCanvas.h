@@ -18,6 +18,7 @@
 #include <GraphView/GraphHit.h>
 #include <GraphView/GraphNodeStyle.h>
 #include <GraphView/GraphNodeTypeMenu.h>
+#include <GraphView/GraphInnerPinHost.h>
 #include <GraphView/GraphPinValueSink.h>
 #include <GraphView/GraphNodeBodySource.h>
 #include <GraphView/GraphNodeButton.h>
@@ -139,7 +140,8 @@ class GraphWireLayer;
 //       [](const GraphViewTransform& view) noexcept { UpdateZoomLabel(view); }));
 class ROCKS_GRAPHVIEW_API GraphCanvas final : public ui::Element,
                                               private GraphViewModelListener,
-                                              private GraphPinValueSink {
+                                              private GraphPinValueSink,
+                                              private GraphInnerPinHost {
     ROCKS_UI_ELEMENT(GraphCanvas, Element)
 
 public:
@@ -409,6 +411,12 @@ public:
     // 사용 예:
     //   canvas->SetNodeControls(controls);
     void SetNodeControls(const SharedPtr<GraphNodeControls>& controls) noexcept;
+    // 핀 안의 성분을 노드 안에서 잇는 편집기 처리기다(11.4.19절 — null이면 안쪽 핀도 없다). 노드를
+    // 전부 다시 만든다. 처리기가 쓰는 재료보다 캔버스가 오래 살면 먼저 뗀다.
+    //
+    // 사용 예:
+    //   canvas->SetNodeInnerPins(innerPins);
+    void SetNodeInnerPins(const SharedPtr<GraphNodeInnerPins>& innerPins) noexcept;
     // 눈 단추를 누를 때의 처리기다(11.4.17절 GD-V144 — UE OnTogglePreviewClicked). 처리기가 있으면
     // 본문을 가질 수 있는 노드의 제목에 단추가 생긴다. 무엇을 보일지와 다시 누르면 멈출지는
     // 처리기가 정하고, 결과는 SetPreviewedNode로 알린다. 문서를 바꾸지 않으므로 읽기 전용
@@ -1334,6 +1342,14 @@ private:
     void EndPinValueInteraction(bool commit) noexcept override;
     bool ReturnPinValueFocus(uint32 user) noexcept override;
     Result<GraphAssetField> MakeAssetField(GraphAssetFieldArgs&& args) noexcept override;
+    // 안쪽 핀 편집이다(GraphCanvasInnerPins.cpp — GraphInnerPinHost).
+    void ConnectInnerPins(Guid node, const GraphInnerLink& link) noexcept override;
+    void BreakInnerPin(Guid node, const GraphInnerPinRef& pin) noexcept override;
+    bool SetInnerPinValue(Guid node, const GraphInnerPinRef& pin, float value) noexcept override;
+    void OpenInnerPinMenu(Guid node, const GraphInnerPinRef& pin, Vec2 windowPoint,
+                          uint32 user) noexcept override;
+    // contextInnerPin_의 메뉴다.
+    Result<SharedPtr<ui::Element>> MakeInnerPinMenu(ui::MenuBuilder& menu) noexcept;
     // 지금 그래프 node의 입력 pin 값 명령을 list에 만든다(거부면 accepted 거짓과 사유 — 원인 로그).
     GraphPinValueCommit BuildPinValueList(const SharedPtr<GraphViewModel>& model, Guid node,
                                           Name pin, const nodegraph::GraphPinValue& value,
@@ -1358,10 +1374,16 @@ private:
     // 주석 만들기와 여기에 붙이기 항목을 더한다(핀에서 연 메뉴와 호스트 메뉴는 빼고 — GD-V92·
     // GD-V111). 붙이기는 클립보드에 그래프 조각이 있을 때만이다.
     Result<void> AppendCanvasActions() noexcept;
+    // 노드의 메뉴 대신 그 부품의 메뉴를 열 때 그 부품이다. 둘 다 비었으면 노드의 메뉴다.
+    struct ContextMenuPart {
+        Optional<GraphNodeButton> button{};
+        Optional<GraphInnerPinRef> innerPin{};
+    };
+
     // 문맥 메뉴를 연다(상태를 두고 anchor를 연다 — 선택 규칙은 부른 쪽).
     Result<void> OpenContextMenuAt(GraphContextMenuKind kind, Guid node, const GraphPinRef& pin,
                                    Vec2 graphPoint, uint32 user,
-                                   const Optional<GraphNodeButton>& button = {}) noexcept;
+                                   const ContextMenuPart& part) noexcept;
     // 보이지 않는 메뉴 자리 anchor를 자식으로 만든다(실패는 Error 로그와 null — what은 그 이름).
     SharedPtr<ui::MenuAnchor> AddMenuAnchor(ui::MenuAnchor::MenuFactory&& factory,
                                             StringView what) noexcept;
@@ -1706,6 +1728,7 @@ private:
     SharedPtr<GraphPinPresenter> pinPresenter_;
     SharedPtr<GraphNodeBodySource> bodySource_;
     SharedPtr<GraphNodeControls> controls_;
+    SharedPtr<GraphNodeInnerPins> innerPins_;
     PreviewNodeHandler onPreviewNode_;
     Guid previewedNode_{};
     // 흐리게 그리는 노드와 주석이다.
@@ -1871,6 +1894,8 @@ private:
     GraphContextMenuKind contextKind_ = GraphContextMenuKind::Empty;
     // 노드의 단추가 연 메뉴면 그 단추다.
     Optional<GraphNodeButton> contextButton_;
+    // 안쪽 핀이 연 메뉴면 그 핀이다.
+    Optional<GraphInnerPinRef> contextInnerPin_;
     Guid contextNode_;
     Guid contextComment_;
     GraphPinRef contextPin_;

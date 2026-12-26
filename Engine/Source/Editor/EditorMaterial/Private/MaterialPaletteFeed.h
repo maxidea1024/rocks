@@ -114,8 +114,8 @@ private:
     Result<void> AppendFavorites(Array<nodegraph::GraphActionEntry>& entries) const noexcept;
     // 노드를 만드는 키를 캔버스와 Palette 글자에 잇는다.
     Result<void> ConnectKeys(const Sources& sources, GraphCanvas& canvas) noexcept;
-    // 노드 메뉴에 즐겨 찾는 노드, 이름 있는 재경유의 사용, 라이브러리 함수를 더한다(핀에서 연
-    // 메뉴면 그 핀과 이을 수 있는 재경유와 함수만).
+    // 노드 메뉴에 즐겨 찾는 노드, 핀을 채운 Convert, 이름 있는 재경유의 사용, 라이브러리 함수를
+    // 더한다(핀에서 연 메뉴면 그 핀과 이을 수 있는 것만).
     Result<void> AppendMenuEntries(const nodegraph::GraphMenuQuery& query,
                                    Array<nodegraph::GraphActionEntry>& entries) noexcept;
     // 문서의 재경유 선언마다 사용 노드를 만드는 항목을 더한다. 출력 핀에서 연 메뉴에는 없다(사용
@@ -130,6 +130,9 @@ private:
     Allocator& allocator_;
     // 노드 종류와 주석 항목이다(글은 등록부의 것).
     Array<nodegraph::GraphActionEntry> expressions_;
+    // 핀을 채운 Convert 노드의 항목이다. expressions_에도 있다.
+    Array<nodegraph::GraphActionEntry> converts_;
+    const material::MaterialNodeCatalog* nodes_ = nullptr;
     const nodegraph::NodeTypeRegistry* registry_ = nullptr;
     const MaterialNodeFavorites* favorites_ = nullptr;
     uint64 favoritesRevision_ = 0;

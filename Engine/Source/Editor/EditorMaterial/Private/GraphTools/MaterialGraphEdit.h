@@ -9,12 +9,13 @@
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphViewModel.h>
 #include <Localization/Text.h>
+#include <NodeGraph/GraphCommand.h>
 
-namespace rocks::nodegraph {
+namespace rocks {
 
-class GraphCommandList;
+class TextLiteral;
 
-} // namespace rocks::nodegraph
+} // namespace rocks
 
 namespace rocks::editor {
 
@@ -59,6 +60,37 @@ Result<void> ReadMaterialGraph(const WeakPtr<GraphCanvas>& canvas,
                                          .ids = *ids,
                                          .allocator = allocator,
                                          .graph = shown->Graph()});
+}
+
+// EditMaterialGraph의 뒤쪽이다: built가 실패면 Error 로그를 남기고, 명령이 있으면 실행한다.
+bool FinishMaterialGraphEdit(GraphViewModel& model, const Result<void>& built,
+                             const nodegraph::GraphCommandList& list, const TextLiteral& title,
+                             StringView what) noexcept;
+
+// canvas가 보이는 그래프를 build(context, list)가 만든 명령으로 고친다(undo 하나, 이름은 title).
+// 명령이 없으면 아무것도 하지 않고 참이다. 고칠 수 없는 그래프면 거짓이고, 실패는 "could not
+// {what}" Error 로그와 거짓이다.
+//
+// 사용 예:
+//   (void)EditMaterialGraph(canvas, catalog, allocator, AddPinTitle, "add a pin to a node",
+//                           [&](const MaterialGraphEditContext& context,
+//                               nodegraph::GraphCommandList& list) noexcept {
+//                               return BuildAddMaterialPin(context, node, side, type, list);
+//                           });
+template <typename Build>
+bool EditMaterialGraph(const WeakPtr<GraphCanvas>& canvas,
+                       const material::MaterialNodeCatalog& catalog, Allocator& allocator,
+                       const TextLiteral& title, StringView what, Build&& build) noexcept {
+    const SharedPtr<GraphViewModel> model = EditableMaterialGraph(canvas);
+    if (!model) {
+        return false;
+    }
+
+    nodegraph::GraphCommandList list(allocator);
+    const Result<void> built = ReadMaterialGraph(
+        canvas, catalog, allocator,
+        [&](const MaterialGraphEditContext& context) noexcept { return build(context, list); });
+    return FinishMaterialGraphEdit(*model, built, list, title, what);
 }
 
 } // namespace rocks::editor

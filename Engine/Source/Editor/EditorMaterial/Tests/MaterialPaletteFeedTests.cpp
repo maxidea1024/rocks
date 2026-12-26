@@ -351,6 +351,44 @@ TEST(MaterialPaletteFeed_MenuFiltersByPin) {
     CHECK(bench.MenuLists("MF_Blend") && !bench.MenuLists("MF_Sample"));
 }
 
+// 핀을 채운 Convert는 Palette와 메뉴에 저마다 한 번 나온다. 끈 핀과 이을 수 있는 것만 남는다.
+TEST(MaterialPaletteFeed_ListsConvertPresets) {
+    constexpr StringView Names[] = {"Make Vector2", "Make Vector3", "Make Vector4",
+                                    "Break Float2", "Break Float3", "Break Float4"};
+    FeedBench bench;
+    REQUIRE(bench.ok);
+    REQUIRE(bench.favorites.Set("Material.Convert", true));
+    REQUIRE(bench.Start());
+    const GraphPalette& actions = *bench.feed.Palette()->Actions();
+    StringView category;
+    usize favorites = 0;
+    for (usize index = 0; index < actions.EntryCount(); ++index) {
+        const nodegraph::GraphActionEntry& entry = actions.EntryAt(index);
+        favorites += entry.category == "Favorites" ? 1 : 0;
+        if (entry.displayName == "Convert" && !(entry.category == "Favorites")) {
+            category = entry.category;
+        }
+    }
+
+    CHECK(favorites == 1u);
+    for (const StringView name : Names) {
+        usize listed = 0;
+        for (usize index = 0; index < actions.EntryCount(); ++index) {
+            const nodegraph::GraphActionEntry& entry = actions.EntryAt(index);
+            listed += entry.displayName == name && entry.category == category ? 1 : 0;
+        }
+
+        CHECK(listed == 1u);
+    }
+
+    const GraphPinRef pins[] = {
+        {FeedConstant, bench.library.Intern("Result"), PinDirection::Output}};
+    REQUIRE(bench.canvas->OpenActionMenu(FeedMenuPoint, {}));
+    CHECK(bench.MenuLists("Make Vector2") && bench.MenuLists("Break Float4"));
+    REQUIRE(bench.canvas->OpenActionMenu(FeedMenuPoint, pins));
+    CHECK(bench.MenuLists("Make Vector3"));
+}
+
 // 문서의 재경유 선언은 노드 메뉴 맨 위의 "Named Reroutes"에 나온다. 사용 노드에는 입력이 없으므로
 // 출력 핀에서 연 메뉴에는 없다.
 TEST(MaterialPaletteFeed_ListsNamedReroutes) {

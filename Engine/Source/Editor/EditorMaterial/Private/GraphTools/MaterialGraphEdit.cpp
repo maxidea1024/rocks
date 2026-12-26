@@ -9,6 +9,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphViewModel.h>
+#include <Localization/Loc.h>
 #include <NodeGraph/GraphCommand.h>
 
 namespace rocks::editor {
@@ -35,6 +36,18 @@ bool RunMaterialGraphEdit(GraphViewModel& model, const nodegraph::GraphCommandLi
     }
 
     return done.IsSuccess();
+}
+
+bool FinishMaterialGraphEdit(GraphViewModel& model, const Result<void>& built,
+                             const nodegraph::GraphCommandList& list, const TextLiteral& title,
+                             StringView what) noexcept {
+    if (!built) {
+        Log::Error(LogEditorMaterial, "The material graph could not {What} ({Error})", what,
+                   ErrorCodeName(built.Error()));
+        return false;
+    }
+
+    return list.Size() == 0 || RunMaterialGraphEdit(model, list, Text(title), what);
 }
 
 } // namespace rocks::editor

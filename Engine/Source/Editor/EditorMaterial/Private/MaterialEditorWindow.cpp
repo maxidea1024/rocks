@@ -18,6 +18,8 @@
 #include "Functions/MaterialFunctionDeleteQuestion.h"
 #include "Functions/MaterialFunctionStandIn.h"
 #include "GraphTools/MaterialAssetDropTarget.h"
+#include "GraphTools/MaterialConvertEntries.h"
+#include "GraphTools/MaterialInnerPins.h"
 #include "GraphTools/MaterialNodeControls.h"
 #include "GraphTools/MaterialGraphTools.h"
 #include "GraphTools/MaterialNodeActions.h"
@@ -433,7 +435,7 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
     }
 
     nodeAssets_ = Move(nodeAssets.Value());
-    // 새 노드에 항목의 재경유 선언이나 함수, Asset Browser에서 고른 에셋을 넣는다.
+    // 새 노드에 항목의 재경유 선언이나 Convert의 핀, 함수, Asset Browser에서 고른 에셋을 넣는다.
     canvas.Value()->SetNodePrepare(nodegraph::GraphNodePrepare::CreateLambda(
         [this](const nodegraph::GraphNodePrepareArgs& prepare, Array<uint8>& properties) noexcept {
             Result<bool> filled = Result<bool>::Success(false);
@@ -442,6 +444,10 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
                 filled = read ? FillNewRerouteUsage(read.Value().View(), allocator_, *nodeCatalog_,
                                                     prepare, properties)
                               : Result<bool>::Failure(read.Error());
+            }
+
+            if (filled && !filled.Value()) {
+                filled = FillNewConvert(allocator_, *nodeCatalog_, prepare, properties);
             }
 
             if (!filled || filled.Value()) {
@@ -469,6 +475,13 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
     }
 
     canvas.Value()->SetNodeControls(SharedPtr<GraphNodeControls>(controls.Value()));
+    auto innerPins = SharedPtr<MaterialInnerPins>::TryMake(allocator_, allocator_, *nodeCatalog_,
+                                                           WeakPtr<GraphCanvas>(canvas.Value()));
+    if (!innerPins) {
+        return Result<void>::Failure(innerPins.Error());
+    }
+
+    canvas.Value()->SetNodeInnerPins(SharedPtr<GraphNodeInnerPins>(innerPins.Value()));
     model_ = Move(model.Value());
     canvas_ = Move(canvas.Value());
     const Result<void> guarded = BuildCallGuard(args);
@@ -1385,6 +1398,7 @@ void MaterialEditorWindow::Release() noexcept {
     if (canvas_) {
         canvas_->SetPinPresenter({});
         canvas_->SetNodeControls({});
+        canvas_->SetNodeInnerPins({});
         canvas_->SetNodePrepare({});
         canvas_->SetOnPreparePaste({});
         canvas_->SetClipboard({});

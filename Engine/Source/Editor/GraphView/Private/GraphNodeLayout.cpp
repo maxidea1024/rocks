@@ -15,7 +15,7 @@ bool ValidSize(Vec2 size) noexcept {
 
 bool ValidRows(Span<const GraphPinRowInput> rows) noexcept {
     for (const GraphPinRowInput& row : rows) {
-        if (!ValidSize(row.labelSize) || !ValidSize(row.editorSize)) {
+        if (!ValidSize(row.labelSize) || !ValidSize(row.editorSize) || !ValidSize(row.innerSize)) {
             return false;
         }
     }
@@ -63,7 +63,9 @@ Vec2 RowContent(const GraphNodeStyle& style, const GraphPinRowInput& row) noexce
 
 float SlotWidth(const GraphNodeStyle& style, const GraphMargin& padding,
                 const GraphPinRowInput& row) noexcept {
-    return padding.left + style.pinWidgetInset * 2.0f + RowContent(style, row).x + padding.right;
+    // 안쪽 핀은 열의 경계에 붙으므로 그쪽 여백이 핀 위젯과의 간격이 된다.
+    return padding.left + style.pinWidgetInset * 2.0f + RowContent(style, row).x + padding.right +
+           row.innerSize.x;
 }
 
 // 줄 내용이 바라는 높이다(최소 높이 전).
@@ -75,7 +77,9 @@ float NaturalSlotHeight(const GraphNodeStyle& style, const GraphMargin& padding,
 // 줄 높이다(MEG4 — 최소 높이 pinRowMinHeight).
 float SlotHeight(const GraphNodeStyle& style, const GraphMargin& padding,
                  const GraphPinRowInput& row) noexcept {
-    return math::Max(style.pinRowMinHeight, NaturalSlotHeight(style, padding, row));
+    return math::Max(style.pinRowMinHeight,
+                     math::Max(NaturalSlotHeight(style, padding, row),
+                               padding.top + row.innerSize.y + padding.bottom));
 }
 
 Box2<float> BoxAt(Vec2 origin, Vec2 size) noexcept {
@@ -189,6 +193,16 @@ Result<void> PlaceColumn(const GraphNodeStyle& style, Span<const GraphPinRowInpu
     }
 
     return Result<void>::Success();
+}
+
+// 안쪽 핀을 열의 경계 split에 붙이고 줄 세로 가운데에 놓는다.
+void PlaceInnerPins(Span<const GraphPinRowInput> rows, bool input, float split,
+                    Array<GraphPinRowLayout>& out) noexcept {
+    for (usize index = 0; index < rows.Size(); ++index) {
+        const Vec2 size = rows[index].innerSize;
+        const float left = input ? split - size.x : split;
+        out[index].inner = BoxAt({left, out[index].slot.Center().y - size.y * 0.5f}, size);
+    }
 }
 
 // 재경유 점의 핀 줄을 가운데에 모은다(GD-V121).
@@ -399,6 +413,9 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
     } else {
         out.columnSplit = width - outputWidth;
     }
+
+    PlaceInnerPins(input.inputs, true, out.columnSplit, out.inputs);
+    PlaceInnerPins(input.outputs, false, out.columnSplit, out.outputs);
 
     if (body) {
         out.hasBody = true;

@@ -12,23 +12,60 @@
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphNodeElement.h>
+#include <GraphView/GraphNodeInnerPins.h>
 #include <GraphView/GraphViewModel.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Menus/MenuPanel.h>
 
-// 머티리얼 편집기 창의 노드 단추 self-check다(Docs/Design/MaterialEditor 15.9절).
+// 머티리얼 편집기 창의 노드 단추와 안쪽 핀 self-check다(Docs/Design/MaterialEditor 15.9절).
 namespace rocks::editor {
 
 namespace {
 
 constexpr StringView PinCheckOperator = "Operator";
 constexpr StringView PinCheckConvert = "Convert";
+constexpr StringView PinCheckBreak = "Break Float3";
 // 있던 노드와 겹치지 않게 떨어뜨린다.
 constexpr Vec2 PinCheckOperatorPlace{-420, 260};
 constexpr Vec2 PinCheckConvertPlace{-160, 260};
+constexpr Vec2 PinCheckBreakPlace{-420, 420};
 constexpr StringView PinCheckCapture = "MaterialOperatorPins.ppm";
 constexpr StringView PinCheckMenuCapture = "MaterialOperatorMenu.ppm";
 constexpr StringView PinCheckTypesCapture = "MaterialConvertTypes.ppm";
+constexpr StringView PinCheckInnerCapture = "MaterialConvertPins.ppm";
+
+// 벡터를 나눈 노드에서 첫 성분을 둘째 출력에 옮겨 잇는다. 문서를 고쳤으면 참이다.
+template <typename Drag, typename Expect>
+bool SelfCheckInnerPins(GraphCanvas& canvas, Guid node, const Drag& drag,
+                        const Expect& expect) noexcept {
+    const bool isReady = !(node == Guid{}) && canvas.JumpToNode(node);
+    const GraphNodeElement* element = isReady ? canvas.FindNodeElement(node) : nullptr;
+    if (!expect(element != nullptr && element->Content().innerLinks.Size() == 3 &&
+                    element->Content().outputs.Size() == 3,
+                "the new node connects its parts")) {
+        return false;
+    }
+
+    const GraphInnerPinRef from{element->Content().inputs[0].key, nodegraph::PinDirection::Input,
+                                0};
+    const GraphInnerPinRef to{element->Content().outputs[1].key, nodegraph::PinDirection::Output,
+                              0};
+    const Optional<Box2<float>> start = element->InnerPinBox(from);
+    const Optional<Box2<float>> end = element->InnerPinBox(to);
+    const bool isDragged = start && end && drag(node, start->Center(), end->Center());
+    element = canvas.FindNodeElement(node);
+    const GraphInnerLink link{from.pin, from.component, to.pin, to.component};
+    usize matches = 0;
+    if (element != nullptr) {
+        for (const GraphInnerLink& each : element->Content().innerLinks) {
+            matches += each == link ? 1 : 0;
+        }
+    }
+
+    const bool isMoved = isDragged && matches == 1 && element->Content().innerLinks.Size() == 3;
+    expect(isMoved, "a part can be connected to another output");
+    return isMoved;
+}
 
 } // namespace
 
@@ -50,21 +87,26 @@ bool MaterialEditorWindow::SelfCheckNodeControls(const PanelSelfCheckContext& co
         Update();
         return context.drawFrames.Execute();
     };
-    // node 로컬 점을 실제 포인터로 누른다.
-    const auto click = [&](Guid node, Vec2 local) noexcept {
+    // node 로컬 점 from을 실제 포인터로 누르고 to에서 놓는다.
+    const auto drag = [&](Guid node, Vec2 from, Vec2 to) noexcept {
         ui::Application* const app = ui::Application::Find(*canvas_);
         const GraphNodeElement* element = canvas_->FindNodeElement(node);
         if (app == nullptr || element == nullptr) {
             return false;
         }
 
-        const Vec2 panel = canvas_->View().GraphToPanel(element->GraphPosition() + local);
-        ui::PointerEvent event{ui::PointerEventType::Move,
-                               canvas_->GetGeometry().render.Apply(panel)};
-        event.button = input::MouseButton::Left;
-        for (const ui::PointerEventType type :
-             {ui::PointerEventType::Move, ui::PointerEventType::Down, ui::PointerEventType::Up}) {
-            event.type = type;
+        const Vec2 origin = element->GraphPosition();
+        const struct {
+            ui::PointerEventType type;
+            Vec2 at;
+        } steps[] = {{ui::PointerEventType::Move, from},
+                     {ui::PointerEventType::Down, from},
+                     {ui::PointerEventType::Move, to},
+                     {ui::PointerEventType::Up, to}};
+        for (const auto& step : steps) {
+            const Vec2 panel = canvas_->View().GraphToPanel(origin + step.at);
+            ui::PointerEvent event{step.type, canvas_->GetGeometry().render.Apply(panel)};
+            event.button = input::MouseButton::Left;
             if (!app->RoutePointer(event)) {
                 return false;
             }
@@ -72,6 +114,7 @@ bool MaterialEditorWindow::SelfCheckNodeControls(const PanelSelfCheckContext& co
 
         return draw();
     };
+    const auto click = [&](Guid node, Vec2 local) noexcept { return drag(node, local, local); };
     const auto add = [&](StringView name, Vec2 place) noexcept {
         const bool added = AddNodeFromMenu({}, name, place) && draw();
         return added && canvas_->Selection().Count() == 1 ? *canvas_->Selection().begin() : Guid{};
@@ -82,6 +125,8 @@ bool MaterialEditorWindow::SelfCheckNodeControls(const PanelSelfCheckContext& co
     edits += sum == Guid{} ? 0 : 1;
     const Guid convert = add(PinCheckConvert, PinCheckConvertPlace);
     edits += convert == Guid{} ? 0 : 1;
+    const Guid split = add(PinCheckBreak, PinCheckBreakPlace);
+    edits += split == Guid{} ? 0 : 1;
     if (expect(!(sum == Guid{}) && !(convert == Guid{}) && canvas_->JumpToNode(sum) && draw(),
                "the nodes can be added")) {
         const auto shown = [this](Guid node) noexcept { return canvas_->FindNodeElement(node); };
@@ -109,6 +154,8 @@ bool MaterialEditorWindow::SelfCheckNodeControls(const PanelSelfCheckContext& co
                    canvas_->ContextMenuOpen() && context.capture.Execute(PinCheckTypesCapture),
                "the convert node offers the pin types");
         canvas_->CloseContextMenu();
+        edits += SelfCheckInnerPins(*canvas_, split, drag, expect) ? 1 : 0;
+        expect(context.capture.Execute(PinCheckInnerCapture), "the inner pins can be captured");
     }
 
     bool undone = true;

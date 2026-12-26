@@ -16,6 +16,8 @@ struct GraphPinRowInput {
     // 기본값 편집기 크기다(NG5e — 없으면 0).
     Vec2 editorSize{};
     nodegraph::PinKind kind = nodegraph::PinKind::Data;
+    // 노드 가운데 쪽에 두는 안쪽 핀들의 크기다(11.4.19절 — 없으면 0).
+    Vec2 innerSize{};
 };
 
 // 노드 하나의 배치 입력이다.
@@ -57,6 +59,8 @@ struct GraphPinRowLayout {
     Box2<float> editor;
     // 연결선 끝점이다(핀 그림 바깥 가장자리 세로 중앙 — 내린 줄이면 첫 줄 가운데).
     Vec2 endpoint{};
+    // 안쪽 핀들의 상자다(없으면 크기 0). 두 열의 경계에 붙는다.
+    Box2<float> inner;
     // 편집기를 이름 아래 줄로 내렸는지다(11.4.7절 GD-V53).
     bool wrapped = false;
 };
@@ -119,6 +123,9 @@ struct GraphNodeLayout {
 // 본문(bodySize)은 핀 줄이 적은 열의 핀 아래에 붙고, 두 열의 줄 수가 같으면 핀 영역 아래에 온다
 // (ChooseGraphNodeBodySide). 본문이 있는 열은 본문 폭보다 좁지 않다. 제목 화살표는 제목 줄의
 // 오른쪽 끝, 세로 가운데다. 눈 단추는 그 왼쪽에, 메뉴 단추는 다시 그 왼쪽에 붙는다.
+//
+// 안쪽 핀(innerSize)은 핀 위젯과 같은 줄에서 노드 가운데 쪽에 있고, 줄마다 같은 자리에서 끝난다.
+// 줄은 안쪽 핀보다 낮지 않다. 안쪽 핀은 핀 적중 상자(widget)에 들지 않는다.
 //
 // 핀을 더하는 단추는 그 열의 마지막 핀 줄 아래, 본문 위에 한 줄을 차지한다. 그림은 핀 그림과 세로로
 // 맞는다.

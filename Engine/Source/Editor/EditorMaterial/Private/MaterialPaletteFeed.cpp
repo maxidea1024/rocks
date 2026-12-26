@@ -5,6 +5,8 @@
 #include "MaterialPaletteFeed.h"
 
 #include "EditorMaterialLog.h"
+#include "GraphTools/MaterialConvertEntries.h"
+#include "GraphTools/MaterialOperatorEdit.h"
 #include "MaterialFunctionLibrary.h"
 #include "MaterialNodeFavorites.h"
 #include "MaterialNodeKeys.h"
@@ -37,7 +39,7 @@ constexpr StringView MaterialReroutesCategory = "Named Reroutes";
 } // namespace
 
 MaterialPaletteFeed::MaterialPaletteFeed(Allocator& allocator) noexcept
-    : allocator_(allocator), expressions_(allocator) {
+    : allocator_(allocator), expressions_(allocator), converts_(allocator) {
 }
 
 MaterialPaletteFeed::~MaterialPaletteFeed() noexcept {
@@ -93,6 +95,7 @@ Result<void> MaterialPaletteFeed::Start(const Sources& sources, GraphCanvas& can
     reroutes_ = Move(reroutes.Value());
     palette_ = Move(palette.Value());
     registry_ = &sources.registry;
+    nodes_ = &sources.nodes;
     favorites_ = sources.favorites;
     auto started = CollectExpressions(sources, domain);
     if (started) {
@@ -157,6 +160,7 @@ void MaterialPaletteFeed::Stop() noexcept {
     }
 
     expressions_.Clear();
+    converts_.Clear();
     favorites_ = nullptr;
     keys_.Reset();
 }
@@ -225,6 +229,16 @@ Result<void> MaterialPaletteFeed::CollectExpressions(const Sources& sources, Nam
         if (auto added = expressions_.TryPushBack(entry); !added) {
             return added;
         }
+
+        if (definition != nullptr && definition->type == MaterialConvertNodeType) {
+            if (auto added = AppendMaterialConvertEntries(entry, converts_); !added) {
+                return added;
+            }
+        }
+    }
+
+    if (auto added = expressions_.TryAppend(converts_.View()); !added) {
+        return added;
     }
 
     return expressions_.TryPushBack(MakeCommentAction(false));
@@ -278,6 +292,12 @@ Result<void>
 MaterialPaletteFeed::AppendMenuEntries(const nodegraph::GraphMenuQuery& query,
                                        Array<nodegraph::GraphActionEntry>& entries) noexcept {
     if (auto added = AppendFavorites(entries); !added) {
+        return added;
+    }
+
+    if (auto added =
+            AppendConnectableConvertEntries(allocator_, *nodes_, query, converts_.View(), entries);
+        !added) {
         return added;
     }
 

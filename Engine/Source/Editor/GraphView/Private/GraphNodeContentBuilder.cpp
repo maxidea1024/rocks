@@ -1,3 +1,6 @@
+#include "GraphViewLog.h"
+
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/NamePool.h>
 #include <GraphView/GraphNodeContentBuilder.h>
@@ -286,6 +289,40 @@ Result<void> AppendLoose(const GraphNodeContentInput& input, const nodegraph::Pi
     return Result<void>::Success();
 }
 
+// 처리기가 답한 안쪽 핀을 보이는 핀에 붙인다.
+void FillInnerPins(const GraphNodeContentInput& input, Allocator& allocator,
+                   GraphNodeContent& out) noexcept {
+    if (input.innerPins == nullptr || !input.innerPins->HasInnerPins(input.node)) {
+        return;
+    }
+
+    GraphInnerPinSet found(allocator);
+    if (auto read = input.innerPins->ReadInnerPins(input.view, input.graph, input.node, found);
+        !read) {
+        Log::Warning(LogGraphView, "Graph node {Node} inner pins could not be read ({Error})",
+                     input.node.id, ErrorCodeName(read.Error()));
+        return;
+    }
+
+    for (const GraphInnerPinRow& row : found.rows) {
+        Array<GraphNodePinContent>& pins =
+            row.direction == nodegraph::PinDirection::Input ? out.inputs : out.outputs;
+        for (GraphNodePinContent& pin : pins) {
+            if (!(pin.key == row.pin) || pin.orphan) {
+                continue;
+            }
+
+            pin.innerCount = math::Min(row.count, MaxGraphInnerPins);
+            for (uint32 component = 0; component < pin.innerCount; ++component) {
+                pin.innerValues[component] = row.values[component];
+            }
+        }
+    }
+
+    out.innerLinks = Move(found.links);
+    out.innerEditable = !input.readOnly;
+}
+
 } // namespace
 
 Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentInput& input,
@@ -315,6 +352,8 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
     out.bodyLive = false;
     out.bodySize = Vec2{};
     out.controls = {};
+    out.innerLinks.Clear();
+    out.innerEditable = false;
     out.bubbleVisible = false;
     out.bubble = Text();
     out.typeText = Text();
@@ -475,6 +514,10 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
 
         if (input.controls != nullptr && !out.reroute && !input.readOnly) {
             out.controls = input.controls->ControlsOf(input.view, node);
+        }
+
+        if (!out.reroute) {
+            FillInnerPins(input, allocator, out);
         }
     }
 

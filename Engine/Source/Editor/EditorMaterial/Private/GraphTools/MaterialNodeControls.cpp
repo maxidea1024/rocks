@@ -4,12 +4,10 @@
 
 #include "MaterialNodeControls.h"
 
-#include "../EditorMaterialLog.h"
 #include "MaterialGraphEdit.h"
 #include "MaterialNodeDraft.h"
 #include "MaterialOperatorEdit.h"
 
-#include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <GraphView/GraphCanvas.h>
 #include <Localization/Loc.h>
@@ -67,42 +65,21 @@ MaterialNodeControls::ControlsOf(const nodegraph::GraphReadView&,
             .title = isOperator ? GraphNodeControl::Menu : GraphNodeControl::None};
 }
 
-template <typename Build>
-void MaterialNodeControls::Edit(const TextLiteral& title, StringView what,
-                                Build&& build) const noexcept {
-    const SharedPtr<GraphViewModel> model = EditableMaterialGraph(canvas_);
-    if (!model) {
-        return;
-    }
-
-    nodegraph::GraphCommandList list(allocator_);
-    const Result<void> built = ReadMaterialGraph(
-        canvas_, catalog_, allocator_,
-        [&](const MaterialGraphEditContext& context) noexcept { return build(context, list); });
-    if (!built) {
-        Log::Error(LogEditorMaterial, "The material graph could not {What} ({Error})", what,
-                   ErrorCodeName(built.Error()));
-        return;
-    }
-
-    if (list.Size() > 0) {
-        (void)RunMaterialGraphEdit(*model, list, Text(title), what);
-    }
-}
-
 void MaterialNodeControls::AddPin(Guid node, PinDirection direction,
                                   ConvertValueType type) const noexcept {
-    Edit(AddPinTitle, "add a pin to a node",
-         [&](const MaterialGraphEditContext& context, nodegraph::GraphCommandList& list) noexcept {
-             return BuildAddMaterialPin(context, node, direction, type, list);
-         });
+    (void)EditMaterialGraph(
+        canvas_, catalog_, allocator_, AddPinTitle, "add a pin to a node",
+        [&](const MaterialGraphEditContext& context, nodegraph::GraphCommandList& list) noexcept {
+            return BuildAddMaterialPin(context, node, direction, type, list);
+        });
 }
 
 void MaterialNodeControls::SetKind(Guid node, OperatorKind kind) const noexcept {
-    Edit(ChangeOperatorTitle, "change the operation of a node",
-         [&](const MaterialGraphEditContext& context, nodegraph::GraphCommandList& list) noexcept {
-             return BuildMaterialOperatorKind(context, node, kind, list);
-         });
+    (void)EditMaterialGraph(
+        canvas_, catalog_, allocator_, ChangeOperatorTitle, "change the operation of a node",
+        [&](const MaterialGraphEditContext& context, nodegraph::GraphCommandList& list) noexcept {
+            return BuildMaterialOperatorKind(context, node, kind, list);
+        });
 }
 
 void MaterialNodeControls::Press(Guid node, GraphNodeButton) noexcept {

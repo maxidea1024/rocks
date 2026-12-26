@@ -6,7 +6,6 @@
 namespace rocks {
 
 class Allocator;
-class TextLiteral;
 
 } // namespace rocks
 
@@ -58,9 +57,6 @@ private:
     Result<void> FillKinds(Guid node, ui::MenuBuilder& menu) noexcept;
     Result<void> FillTypes(Guid node, nodegraph::PinDirection direction,
                            ui::MenuBuilder& menu) noexcept;
-    // build(context, commands)가 만든 명령을 title로 실행한다. 명령이 없으면 아무것도 하지 않는다.
-    template <typename Build>
-    void Edit(const TextLiteral& title, StringView what, Build&& build) const noexcept;
 
     Allocator& allocator_;
     const material::MaterialNodeCatalog& catalog_;

@@ -1,3 +1,4 @@
+#include "GraphInnerPinsElement.h"
 #include "GraphNodeBoundsSink.h"
 #include "GraphPinValueEditor.h"
 #include "GraphViewIcons.h"
@@ -67,6 +68,10 @@ GraphNodeElement::~GraphNodeElement() noexcept {
             editor->Detach();
         }
     }
+
+    if (innerPins_) {
+        innerPins_->Detach();
+    }
 }
 
 void GraphNodeElement::SetPinValueHost(GraphPinValueSink* sink, ui::Platform platform) noexcept {
@@ -84,6 +89,62 @@ void GraphNodeElement::FlushPinValueEdits() noexcept {
             editor->FlushEdit();
         }
     }
+
+    if (const SharedPtr<GraphInnerPinsElement> inner = innerPins_) {
+        inner->FlushEdits();
+    }
+}
+
+void GraphNodeElement::SetInnerPinHost(GraphInnerPinHost* host) noexcept {
+    innerPinHost_ = host;
+}
+
+Optional<Box2<float>> GraphNodeElement::InnerPinBox(const GraphInnerPinRef& pin) const noexcept {
+    return innerPins_ ? innerPins_->IconBox(pin) : Optional<Box2<float>>();
+}
+
+ui::Element* GraphNodeElement::InnerPinValueEditor(const GraphInnerPinRef& pin) const noexcept {
+    return innerPins_ ? innerPins_->ValueEditor(pin) : nullptr;
+}
+
+Result<void> GraphNodeElement::ReconcileInnerPins() noexcept {
+    bool hasInner = false;
+    for (const GraphNodePinContent& pin : content_.inputs) {
+        hasInner = hasInner || pin.innerCount > 0;
+    }
+
+    for (const GraphNodePinContent& pin : content_.outputs) {
+        hasInner = hasInner || pin.innerCount > 0;
+    }
+
+    if (!hasInner) {
+        if (innerPins_) {
+            innerPins_->Detach();
+            (void)RemoveChild(*innerPins_);
+            innerPins_ = {};
+        }
+
+        return Result<void>::Success();
+    }
+
+    if (!innerPins_) {
+        auto made = SharedPtr<GraphInnerPinsElement>::TryMake(
+            allocator_, allocator_, GraphInnerPinsArgs{content_, layout_, shaper_});
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        if (auto added = TryAddChild(made.Value()); !added) {
+            return added;
+        }
+
+        innerPins_ = made.Value();
+        innerPins_->SetDetail(detail_);
+        innerPins_->SetEditorsShown(editorsShown_);
+    }
+
+    return innerPins_->Refresh(style_, content_.innerEditable ? innerPinHost_ : nullptr,
+                               pinValueSink_, platform_);
 }
 
 void GraphNodeElement::DetachPinValueEditors() noexcept {
@@ -93,7 +154,12 @@ void GraphNodeElement::DetachPinValueEditors() noexcept {
         }
     }
 
+    if (innerPins_) {
+        innerPins_->Detach();
+    }
+
     pinValueSink_ = nullptr;
+    innerPinHost_ = nullptr;
 }
 
 void GraphNodeElement::RemoveEditor(GraphPinValueEditor& editor) noexcept {
@@ -227,6 +293,10 @@ Result<void> GraphNodeElement::SetContent(GraphNodeContent&& content,
     InvalidateLayout();
     // 편집기를 먼저 맞춘다(레이블 실패로 일찍 돌아가도 편집기 칸이 새 핀 줄과 맞게).
     auto editors = ReconcileEditors();
+    if (auto inner = ReconcileInnerPins(); editors && !inner) {
+        editors = Move(inner);
+    }
+
     ApplyEditorsShown();
     if (!editors) {
         ApplyDetail();
@@ -374,6 +444,10 @@ void GraphNodeElement::ApplyEditorsShown() noexcept {
         if (editor) {
             editor->SetVisibility(editorsShown_ ? ui::Visibility::Visible : ui::Visibility::Hidden);
         }
+    }
+
+    if (innerPins_) {
+        innerPins_->SetEditorsShown(editorsShown_);
     }
 }
 
@@ -602,6 +676,10 @@ void GraphNodeElement::SetBoundsSink(GraphNodeBoundsSink* sink, uint32 key) noex
 }
 
 void GraphNodeElement::ApplyDetail() noexcept {
+    if (innerPins_) {
+        innerPins_->SetDetail(detail_);
+    }
+
     // Hidden은 측정에 남는다 — 배치는 LOD와 무관하다(GD-V6).
     const ui::Visibility shown = ui::Visibility::HitTestInvisible;
     const ui::Visibility hidden = ui::Visibility::Hidden;
@@ -710,6 +788,8 @@ Vec2 GraphNodeElement::MeasureLayout() const noexcept {
             row.editorSize = editors_[index]->GetDesiredSize();
         }
 
+        row.innerSize =
+            innerPins_ ? innerPins_->RowSize(nodegraph::PinDirection::Input, index) : Vec2{};
         (void)inputs.TryPushBack(row);
     }
 
@@ -720,6 +800,8 @@ Vec2 GraphNodeElement::MeasureLayout() const noexcept {
             row.labelSize = LabelSize(pinLabels_[inputCount + index]);
         }
 
+        row.innerSize =
+            innerPins_ ? innerPins_->RowSize(nodegraph::PinDirection::Output, index) : Vec2{};
         (void)outputs.TryPushBack(row);
     }
 
@@ -801,6 +883,14 @@ Result<void> GraphNodeElement::Arrange(const ui::Geometry& geometry) noexcept {
                 !placed) {
                 return placed;
             }
+        }
+    }
+
+    if (innerPins_) {
+        // 노드 상자 전체에 놓는다. 칸은 배치의 inner 상자를 따른다.
+        if (auto placed = innerPins_->Arrange(BoxGeometry(geometry, Box2<float>({}, layout_.size)));
+            !placed) {
+            return placed;
         }
     }
 

@@ -328,8 +328,10 @@ Result<void> ReadElementColor(nodegraph::NodePropertyReader& element, StringView
     }
 
     static constexpr StringView Channels[MaxIrComponents] = {"r", "g", "b", "a"};
+    // 적지 않은 칸은 LinearColor의 기본값이다.
+    static constexpr float Defaults[MaxIrComponents] = {0.0f, 0.0f, 0.0f, 1.0f};
     for (usize index = 0; index < MaxIrComponents; ++index) {
-        auto channel = color.Value().ReadFloat(Channels[index], 0.0f);
+        auto channel = color.Value().ReadFloat(Channels[index], Defaults[index]);
         if (!channel) {
             return Result<void>::Failure(channel.Error());
         }

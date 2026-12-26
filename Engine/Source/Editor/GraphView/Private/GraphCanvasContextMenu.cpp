@@ -249,7 +249,7 @@ Result<void> GraphCanvas::OpenNodeContextMenu(Guid node, Vec2 graphPoint, uint32
     }
 
     SelectForContextMenu(node);
-    return OpenContextMenuAt(GraphContextMenuKind::Node, node, target, graphPoint, user);
+    return OpenContextMenuAt(GraphContextMenuKind::Node, node, target, graphPoint, user, {});
 }
 
 Result<void> GraphCanvas::OpenPinContextMenu(const GraphPinRef& pin, Vec2 graphPoint,
@@ -259,7 +259,7 @@ Result<void> GraphCanvas::OpenPinContextMenu(const GraphPinRef& pin, Vec2 graphP
     }
 
     SelectForContextMenu(pin.node);
-    return OpenContextMenuAt(GraphContextMenuKind::Pin, pin.node, pin, graphPoint, user);
+    return OpenContextMenuAt(GraphContextMenuKind::Pin, pin.node, pin, graphPoint, user, {});
 }
 
 Result<void> GraphCanvas::OpenCommentContextMenu(Guid comment, Vec2 graphPoint,
@@ -280,13 +280,13 @@ Result<void> GraphCanvas::OpenCommentContextMenu(Guid comment, Vec2 graphPoint,
 
     SelectCommentForContextMenu(comment);
     contextComment_ = comment;
-    return OpenContextMenuAt(GraphContextMenuKind::Comment, Guid{}, GraphPinRef{}, graphPoint,
-                             user);
+    return OpenContextMenuAt(GraphContextMenuKind::Comment, Guid{}, GraphPinRef{}, graphPoint, user,
+                             {});
 }
 
 Result<void> GraphCanvas::OpenContextMenuAt(GraphContextMenuKind kind, Guid node,
                                             const GraphPinRef& pin, Vec2 graphPoint, uint32 user,
-                                            const Optional<GraphNodeButton>& button) noexcept {
+                                            const ContextMenuPart& part) noexcept {
     if (contextAnchor_.Get() == nullptr || model_.Get() == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -294,7 +294,8 @@ Result<void> GraphCanvas::OpenContextMenuAt(GraphContextMenuKind kind, Guid node
     CloseActionMenu();
     CloseContextMenu();
     contextKind_ = kind;
-    contextButton_ = button;
+    contextButton_ = part.button;
+    contextInnerPin_ = part.innerPin;
     contextNode_ = node;
     contextPin_ = pin;
     contextPoint_ = graphPoint;
@@ -361,6 +362,10 @@ Result<SharedPtr<ui::Element>> GraphCanvas::MakeContextMenu() noexcept {
     ui::MenuBuilder menu(context.Value(), contextAnchor_.Get());
     if (contextButton_) {
         return MakeControlMenu(menu);
+    }
+
+    if (contextInnerPin_) {
+        return MakeInnerPinMenu(menu);
     }
 
     Result<void> built = contextKind_ == GraphContextMenuKind::Pin ? BuildPinContextMenu(menu)

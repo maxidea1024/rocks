@@ -135,3 +135,4 @@
 - 개정 73(2026-12-26): 끈 핀에 맞춘 새 노드 `FitNewNodeToPin`과 도는 항목의 까닭 `GraphActionBlock::CircularDependency`(11.4.7절 GD-V151), 도메인이 다른 조각의 붙여넣기(11.4.8절 GD-V64). MaterialEditor 15.6절에서 나옴.
 - 개정 74(2026-12-26): 노드 몸통에 놓기 `GraphDropHandler::takesNodes`와 `GraphDropSpot::node`(11.4.3절). MaterialEditor 15.9절에서 나옴.
 - 개정 75(2026-12-26): 도메인이 노드에 두는 단추 `SetNodeControls`(11.4.18절 GD-V152). MaterialEditor 15.9절에서 나옴.
+- 개정 76(2026-12-26): 노드 안에서 성분을 잇는 안쪽 핀 `SetNodeInnerPins`(11.4.19절 GD-V153). MaterialEditor 15.9절에서 나옴.

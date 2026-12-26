@@ -52,7 +52,7 @@ void GraphCanvas::PressControl(Guid node, GraphNodeButton button, uint32 user) n
         const Vec2 below = element->GraphPosition() + Vec2{box.min.x, box.max.y};
         // 열지 못한 까닭은 OpenContextMenuAt이 남긴다.
         (void)OpenContextMenuAt(GraphContextMenuKind::Node, node, GraphPinRef{node, Name(), {}},
-                                below, user, Optional<GraphNodeButton>(button));
+                                below, user, {.button = button});
         break;
     }
     }
