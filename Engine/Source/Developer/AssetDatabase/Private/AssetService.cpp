@@ -26,10 +26,8 @@ namespace rocks {
 
 namespace {
 
-#if ROCKS_WITH_EDITOR_DATA
-// 편집기 데이터 경로(asset-set 키 검사)만 쓴다.
+// 서비스 열기(남은 bulk 정리)와 asset-set 키 검사가 쓴다.
 inline constexpr LogCategory LogAssetEdit{"Asset.Edit"};
-#endif
 
 using asset_database_detail::AfterComponents;
 using asset_database_detail::IsSameOrUnder;
