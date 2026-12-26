@@ -133,7 +133,10 @@ Result<void> TranslationEditing::Start(StringView engineDirectory, StringView pr
 
     const Span<const CultureTag> cultures = workspace_.Cultures();
     if (cultures.IsEmpty()) {
-        return Result<void>::Success();
+        // 앞에서 읽은 행은 없는 언어의 것이다. 초안은 폴더가 돌아올 때를 위해 남긴다.
+        workspace_.Close();
+        pinned_ = false;
+        return AfterRead();
     }
 
     const usize preferred = FindShownCulture(preferredCulture);
@@ -879,7 +882,7 @@ Result<TranslationSaveSummary> TranslationEditing::SaveAllDrafts() noexcept {
         }
     }
 
-    if (!(workspace_.Culture() == original)) {
+    if (!original.IsEmpty() && !(workspace_.Culture() == original)) {
         if (auto opened = OpenCulture(original); !opened) {
             Log::Warning(LogTranslationEditor,
                          "The translations were saved, but {Culture} could not be opened again "

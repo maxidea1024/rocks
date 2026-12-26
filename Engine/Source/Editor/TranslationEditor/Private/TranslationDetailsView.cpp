@@ -562,7 +562,8 @@ Result<void> TranslationDetailsView::ShowFacts(usize row) noexcept {
 
     if (added) {
         StringBuilder<256> place(allocator_);
-        place.Append(inspection.files[source.file].View()).Append(":");
+        place.Append(editing_.Workspace().ShortPath(inspection.files[source.file].View()))
+            .Append(":");
         added = place.TryAppendFormat("{}", source.line);
         if (added) {
             added = AddFact(Loc("TranslationEditor.Fact.File", "Source file"),

@@ -247,7 +247,7 @@ TEST(TranslationPanel_ShowsTheDetails) {
     CHECK(details.FactText(1) == "Alpha.Open");
     CHECK(details.FactText(3) == "The source text changed");
     CHECK(details.FactText(5) == "Open");
-    CHECK(details.FactText(7).EndsWith("en/Alpha.json5:8"));
+    CHECK(details.FactText(7) == "Engine/Content/Localization/en/Alpha.json5:8");
     CHECK(!details.Button(TranslationDetailsCommand::Revert)->IsEnabled());
     CHECK(details.Button(TranslationDetailsCommand::Clear)->IsEnabled());
 

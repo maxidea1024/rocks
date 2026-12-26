@@ -463,6 +463,41 @@ TEST(TranslationWorkspace_KeepsAnUnwritableFile) {
     CHECK(scratch.Read(AlphaFile).View() == before.View());
 }
 
+// 보일 경로는 엔진·프로젝트 디렉터리의 부모를 뗀다. 이름의 앞부분만 같은 폴더와 다른 곳은 그대로다.
+TEST(TranslationWorkspace_ShortensShownPaths) {
+    TranslationWorkspace workspace;
+    CHECK(workspace.ShortPath("C:/work/rocks/a.json5") == "C:/work/rocks/a.json5");
+    REQUIRE(workspace.SetDirectories("C:/work/rocks/Engine", "D:/games/Demo"));
+    CHECK(workspace.ShortPath("C:/work/rocks/Engine/Content/a.json5") == "Engine/Content/a.json5");
+    CHECK(workspace.ShortPath("D:/games/Demo/Content/a.json5") == "Demo/Content/a.json5");
+    CHECK(workspace.ShortPath("C:/work/rocks-next/a.json5") == "C:/work/rocks-next/a.json5");
+    CHECK(workspace.ShortPath("E:/a.json5") == "E:/a.json5");
+    CHECK(workspace.ShortPath("C:/work/rocks/") == "C:/work/rocks/");
+    CHECK(workspace.ShortPath("").IsEmpty());
+}
+
+// 닫으면 행·영역·검사 결과가 비고 언어 목록은 남는다. 다시 열 수 있고, 두 번 닫아도 된다.
+TEST(TranslationWorkspace_Closes) {
+    CommandScratch scratch;
+    MakeCleanRepository(scratch);
+    Sync(RootArgument(scratch));
+    WriteKorean(scratch, "Alpha", "    \"Alpha.Bye\": { state: \"new\" },\n");
+    TranslationWorkspace workspace;
+    UseScratch(workspace, scratch);
+    REQUIRE(workspace.Open(Korean()));
+    const usize rows = workspace.Rows().Size();
+    REQUIRE(workspace.Check(workspace.Find("Alpha.Bye"), "", TranslationReview::Translated));
+    workspace.Close();
+    workspace.Close();
+    CHECK(workspace.Culture().IsEmpty() && workspace.Rows().IsEmpty());
+    CHECK(workspace.Areas().IsEmpty() && workspace.Findings().IsEmpty());
+    CHECK(workspace.Count(TextSourceState::New) == 0 && workspace.Cultures().Size() == 1);
+    auto reloaded = workspace.Reload();
+    CHECK(!reloaded && reloaded.Error() == ErrorCode::NotReady);
+    REQUIRE(workspace.Open(Korean()));
+    CHECK(workspace.Rows().Size() == rows);
+}
+
 // 읽기에 실패하면 앞 내용을 그대로 두고 까닭을 알린다: 원문 언어·빈 태그, 원문 파일끼리 다른 원문,
 // 너무 깊은 플러그인 폴더. 쓴 뒤 다시 읽기의 실패도 오류이고, 파일은 새 것이다.
 TEST(TranslationWorkspace_KeepsContentsWhenReadingFails) {
