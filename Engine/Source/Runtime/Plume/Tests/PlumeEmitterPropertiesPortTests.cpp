@@ -373,7 +373,7 @@ TEST(PlumeEmitterPropertiesPort_Description) {
     CHECK(desc->memberPinName == "Emitter");
     CHECK(desc->instanceDataSize == sizeof(PlumeEmitterPropertiesInstance));
     CHECK(desc->targets == PlumePortTargets::Cpu);
-    CHECK(desc->runtime == PlumePortRuntimeFlags::None);
+    CHECK(desc->runtime == PlumePortRuntimeFlags::RefreshInPlace); // 9.13.5절
     REQUIRE(desc->functions.Size() == FunctionCount);
     const PlumePortFunction* set = PlumePortRegistry::FindFunction(type.Value(), "SetFixedBounds");
     REQUIRE(set != nullptr);

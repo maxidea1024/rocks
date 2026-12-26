@@ -153,6 +153,34 @@ CURVE_PORT_CLASSES = {item[0] for item in CURVE_PORTS.values()}
 # 데이터만 쓰는 DI class → Rocks 포트 class(09.12.6 PU8f1). 칸 변환은 convert_data_port다.
 DATA_PORTS = {"NiagaraDataInterfaceCurlNoise": "CurlNoisePort",
               "NiagaraDataInterfaceEmitterProperties": "EmitterPropertiesPort"}
+# 배열 DI class → (Rocks 포트 class, UE 값 칸, 원소 꼴)(09.13.8 PU8f2). 꼴은 convert_array_element가 읽는다.
+ARRAY_PORTS = {
+    "NiagaraDataInterfaceArrayFloat": ("FloatArrayPort", "FloatData", "float"),
+    "NiagaraDataInterfaceArrayFloat2": ("Vector2ArrayPort", "FloatData", "vec2"),
+    "NiagaraDataInterfaceArrayFloat3": ("VectorArrayPort", "FloatData", "vec3"),
+    "NiagaraDataInterfaceArrayPosition": ("PositionArrayPort", "PositionData", "position"),
+    "NiagaraDataInterfaceArrayFloat4": ("Vector4ArrayPort", "FloatData", "vec4"),
+    "NiagaraDataInterfaceArrayColor": ("ColorArrayPort", "ColorData", "color"),
+    "NiagaraDataInterfaceArrayQuat": ("QuatArrayPort", "QuatData", "quat"),
+    "NiagaraDataInterfaceArrayMatrix": ("MatrixArrayPort", "MatrixData", "matrix"),
+    "NiagaraDataInterfaceArrayInt32": ("Int32ArrayPort", "IntData", "int32"),
+    "NiagaraDataInterfaceArrayUInt8": ("UInt8ArrayPort", "IntData", "uint8"),
+    "NiagaraDataInterfaceArrayBool": ("BoolArrayPort", "BoolData", "bool"),
+    "NiagaraDataInterfaceArrayNiagaraID": ("IdArrayPort", "IntData", "id"),
+}
+DATA_PORTS |= {ue: item[0] for ue, item in ARRAY_PORTS.items()}
+# 배열 DI가 읽지 않는 칸: UE PostLoad가 편집 칸에서 다시 만드는 Internal* 유도 칸이다.
+ARRAY_IGNORED_FIELDS = ("InternalFloatData", "InternalQuatData", "InternalMatrixData", "InternalIntData")
+# UE ENiagaraGpuSyncMode 글 → Rocks PlumeGpuSyncMode 열거자(같은 이름).
+UE_GPU_SYNC_MODES = {f"ENiagaraGpuSyncMode::{mode}": mode
+                     for mode in ("None", "SyncCpuToGpu", "SyncGpuToCpu", "SyncBoth")}
+# 벡터 원소 꼴 → 리플렉션 JSON 성분 이름(CoreTypeBindings Vec2·Vec3·Vec4·Quat·LinearColor 미러).
+ARRAY_COMPONENTS = {"vec2": ("x", "y"), "vec3": ("x", "y", "z"), "position": ("x", "y", "z"),
+                    "vec4": ("x", "y", "z", "w"), "quat": ("x", "y", "z", "w"), "color": ("r", "g", "b", "a")}
+INT32_MIN = -(1 << 31)
+INT32_LIMIT = 1 << 31
+UINT8_LIMIT = 256
+MATRIX_VALUES = 16
 PORT_CLASSES = CURVE_PORT_CLASSES | set(DATA_PORTS.values())
 # UE ENiagaraDataInterfaceEmitterBindingMode 글 → Rocks PlumeEmitterBindingMode 열거자.
 UE_EMITTER_BINDING_MODES = {"ENiagaraDataInterfaceEmitterBindingMode::Self": "Self",
@@ -327,9 +355,81 @@ def convert_curve_port(di_class, props, where, warnings):
     return port, properties, lut
 
 
+def int32_value(value, where):
+    if not isinstance(value, int) or isinstance(value, bool) or not INT32_MIN <= value < INT32_LIMIT:
+        raise ConvertError(f"{where}: {value!r} is not an int32")
+    return value
+
+
+def convert_array_element(kind, value, where):
+    """배열 DI 원소 하나 → 리플렉션 JSON 값(09.13.8). float 성분은 curve_float 규칙(float32 반올림, NaN 거절)이다."""
+    if kind == "float":
+        return curve_float(value, where)
+    if kind == "int32":
+        return int32_value(value, where)
+    if kind == "uint8":
+        value = int32_value(value, where)
+        if not 0 <= value < UINT8_LIMIT:
+            # UE는 아래 8 bit로 자르지만(InternalIntData) 값을 바꿔 옮기지 않는다.
+            raise ConvertError(f"{where}: {value!r} is not a uint8")
+        return value
+    if kind == "bool":
+        if not isinstance(value, bool):
+            raise ConvertError(f"{where}: {value!r} is not a bool")
+        return value
+    if kind == "id":
+        if not isinstance(value, dict) or value.get("_struct") != "NiagaraID":
+            raise ConvertError(f"{where}: not a NiagaraID")
+        unknown = set(value) - {"_struct", "Index", "AcquireTag"}
+        if unknown:
+            raise ConvertError(f"{where}: unknown NiagaraID fields {sorted(unknown)}")
+        # FNiagaraID 생략 태그는 UE 기본값(INDEX_NONE)이다.
+        return {"index": int32_value(value.get("Index", -1), f"{where}.Index"),
+                "acquireTag": int32_value(value.get("AcquireTag", -1), f"{where}.AcquireTag")}
+    if kind == "matrix":
+        if not isinstance(value, list) or len(value) != MATRIX_VALUES:
+            raise ConvertError(f"{where}: not a 16 value matrix")
+        return {"m": [curve_float(item, f"{where}[{index}]") for index, item in enumerate(value)]}
+    names = ARRAY_COMPONENTS[kind]
+    if kind == "position":
+        # FNiagaraPosition은 FVector3f 파생 USTRUCT라 tagged X·Y·Z다(NATIVE_STRUCTS에 없다).
+        if not isinstance(value, dict) or value.get("_struct") != "NiagaraPosition":
+            raise ConvertError(f"{where}: not a NiagaraPosition")
+        unknown = set(value) - {"_struct", "X", "Y", "Z"}
+        if unknown:
+            raise ConvertError(f"{where}: unknown NiagaraPosition fields {sorted(unknown)}")
+        value = [value.get(axis, 0.0) for axis in ("X", "Y", "Z")]
+    if not isinstance(value, list) or len(value) != len(names):
+        raise ConvertError(f"{where}: not a {len(names)} component {kind}")
+    return {name: curve_float(item, f"{where}.{name}") for name, item in zip(names, value)}
+
+
+def convert_array_port(di_class, props, where):
+    """배열 DI 하위 객체 → (포트 class, 리플렉션 JSON 속성)(09.13.8 PU8f2). 생략된 태그는 UE 기본값(MaxElements 0,
+    GpuSyncMode SyncCpuToGpu, 빈 배열)이고 Internal* 칸은 읽지 않으며 모르는 칸은 ConvertError다."""
+    port, field, kind = ARRAY_PORTS[di_class]
+    unknown = set(props) - {"MaxElements", "GpuSyncMode", field} - set(ARRAY_IGNORED_FIELDS)
+    if unknown:
+        raise ConvertError(f"{where}: unknown {di_class} fields {sorted(unknown)}")
+    max_elements = int32_value(props.get("MaxElements", 0), f"{where}.MaxElements")
+    if max_elements < 0:
+        raise ConvertError(f"{where}.MaxElements: {max_elements} is negative")
+    mode = props.get("GpuSyncMode", "ENiagaraGpuSyncMode::SyncCpuToGpu")
+    if mode not in UE_GPU_SYNC_MODES:
+        raise ConvertError(f"{where}.GpuSyncMode: {mode!r} has no Rocks value")
+    values = props.get(field, [])
+    if not isinstance(values, list):
+        raise ConvertError(f"{where}.{field}: not an array")
+    return port, {"maxElements": max_elements, "gpuSyncMode": UE_GPU_SYNC_MODES[mode],
+                  "values": [convert_array_element(kind, value, f"{where}.{field}[{index}]")
+                             for index, value in enumerate(values)]}
+
+
 def convert_data_port(di_class, props, where):
-    """데이터만 쓰는 DI 하위 객체 → (포트 class, 리플렉션 JSON 속성)(09.12.6 PU8f1).
+    """데이터만 쓰는 DI 하위 객체 → (포트 class, 리플렉션 JSON 속성)(09.12.6 PU8f1, 배열은 09.13.8 PU8f2).
     생략된 태그는 UE 기본값(Seed 0, BindingMode Other, EmitterName 빈 이름)이고 모르는 칸은 ConvertError다."""
+    if di_class in ARRAY_PORTS:
+        return convert_array_port(di_class, props, where)
     port = DATA_PORTS[di_class]
     if di_class == "NiagaraDataInterfaceCurlNoise":
         unknown = set(props) - {"Seed"}
@@ -1382,12 +1482,18 @@ def convert(spec):
                     raw = pin_default(pin, pin_type(pin))
                     if raw is not None:
                         defaults[pin["name"]] = raw
-            add(name, "Plume.Call", "PlumeCallNodeProperties", {
+            call = {
                 "name": call_names[name], "script": ZERO_GUID, "scriptVersion": ZERO_GUID,
                 "function": props["Signature"]["Name"], "portType": rocks_type(port_class),
                 "debugState": "NoDebug", "inputs": [pin_record(pin["name"], pin_type(pin)) for pin in ins],
-                "outputs": [pin_record(pin["name"], pin_type(pin)) for pin in real_pins(export, "out")]}, export,
-                defaults or None)
+                "outputs": [pin_record(pin["name"], pin_type(pin)) for pin in real_pins(export, "out")]}
+            # UE Signature.FunctionVersion(없으면 0)이다. 0은 쓰지 않는다(지금까지의 원본 그대로 — PUD294).
+            version = props["Signature"].get("FunctionVersion", 0)
+            if not isinstance(version, int) or isinstance(version, bool) or not 0 <= version < UINT32_LIMIT:
+                raise ConvertError(f"{name}: function version {version!r} is not a uint32")
+            if version:
+                call["functionVersion"] = version
+            add(name, "Plume.Call", "PlumeCallNodeProperties", call, export, defaults or None)
             wire_inputs(name, export)
         elif cls == "NiagaraNodeFunctionCall" and plans[name].get("inline"):
             inline_call(name, export)

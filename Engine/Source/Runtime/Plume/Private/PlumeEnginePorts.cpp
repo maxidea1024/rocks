@@ -1,3 +1,6 @@
+#include "PlumeArrayPortNames.h"
+#include "PlumeArrayPortRuntime.h"
+#include "PlumeArrayPortSignatures.h"
 #include "PlumeCurlNoisePortNames.h"
 #include "PlumeCurvePortNames.h"
 #include "PlumeEmitterPropertiesInstance.h"
@@ -6,7 +9,22 @@
 
 #include <Base/TypeTraits.h>
 #include <Core/Text/StringView.h>
+#include <Plume/FloatArrayPort.generated.h>
+#include <Plume/Vector2ArrayPort.generated.h>
+#include <Plume/VectorArrayPort.generated.h>
+#include <Plume/PositionArrayPort.generated.h>
+#include <Plume/Vector4ArrayPort.generated.h>
+#include <Plume/ColorArrayPort.generated.h>
+#include <Plume/QuatArrayPort.generated.h>
+#include <Plume/MatrixArrayPort.generated.h>
+#include <Plume/Int32ArrayPort.generated.h>
+#include <Plume/UInt8ArrayPort.generated.h>
+#include <Plume/BoolArrayPort.generated.h>
+#include <Plume/IdArrayPort.generated.h>
 #include <Plume/ColorCurvePort.generated.h>
+#include <Plume/PlumeArrayPortTraits.h>
+#include <Plume/PlumePortCallUpgrade.h>
+#include <Plume/PlumePortRuntimeFlags.h>
 #include <Plume/CurlNoisePort.generated.h>
 #include <Plume/CurvePort.generated.h>
 #include <Plume/EmitterPropertiesPort.generated.h>
@@ -201,19 +219,83 @@ constexpr PlumePortFunction EmitterPropertiesFunctions[] = {
                                PlumePortFunctionFlags::RequiresSerial},
 };
 
+// 엔진 포트는 모두 값만 바꾼 override를 그 근원만 다시 만들어 반영한다(PUD290 — 9.13.5절).
+constexpr PlumePortRuntimeFlags RefreshInPlace = PlumePortRuntimeFlags::RefreshInPlace;
+
+namespace array_names = plume_array_port;
+namespace array_signatures = detail::plume_array_signatures;
+
+// 판 0 배열 함수의 옛 이름과 새 이름이다(UE UpgradeFunctionCall NodeRenames).
+struct ArrayRename {
+    StringView from;
+    StringView to;
+};
+
+constexpr ArrayRename ArrayRenames[] = {
+    {"GetNum", array_names::Length},
+    {"GetValue", array_names::Get},
+    {"Reset", array_names::Clear},
+    {"SetNum", array_names::Resize},
+    {"SetValue", array_names::SetArrayElem},
+    {"PushValue", array_names::Add},
+    {"PopValue", array_names::RemoveLastElem},
+};
+
+// 판 0에 있던 새 이름이다(원자 셋은 판 1에 생겨 뺀다 — 갱신 함수는 class를 모른다, 9.13.4절).
+constexpr StringView ArrayCurrentNames[] = {
+    array_names::Length,        array_names::IsValidIndex,
+    array_names::LastIndex,     array_names::Get,
+    array_names::Clear,         array_names::Resize,
+    array_names::ResizeAndFill, array_names::SetArrayElem,
+    array_names::Add,           array_names::RemoveLastElem,
+};
+
+// 배열 포트 열둘의 판 올림이다(9.13.4절 — UE UpgradeFunctionCall). 판 0 노드의 옛 이름은 새
+// 이름으로, 새 이름(대소문자 무시)은 정규 철자로 올린다. SkipSet은 새 서명으로 핀을 다시 만들 때
+// 생긴다.
+Result<bool> UpgradeArrayCall(StringView function, uint32 from,
+                              PlumePortCallUpgrade& edit) noexcept {
+    if (from >= array_names::FunctionVersion) {
+        return Result<bool>::Success(false);
+    }
+
+    for (const ArrayRename& rename : ArrayRenames) {
+        if (EqualsIgnoringAsciiCase(rename.from, function)) {
+            edit.renamedTo = rename.to;
+            return Result<bool>::Success(true);
+        }
+    }
+
+    for (const StringView name : ArrayCurrentNames) {
+        if (EqualsIgnoringAsciiCase(name, function)) {
+            edit.renamedTo = name == function ? StringView() : name;
+            return Result<bool>::Success(true);
+        }
+    }
+
+    return Result<bool>::Success(false);
+}
+
+template <typename Element>
+constexpr uint32 ArrayInstanceSize() noexcept {
+    static_assert(alignof(detail::PlumeArrayPortInstance<Element>) <= 16,
+                  "port instance data is 16 byte aligned");
+    return static_cast<uint32>(sizeof(detail::PlumeArrayPortInstance<Element>));
+}
+
 // 엔진 포트 class를 컴파일 시간에 검사하고 서술을 만든다(lease 검사 대신 — PUD271).
 template <class Port>
 constexpr PlumePortClassDesc
 EngineDesc(StringView memberPinName, Span<const PlumePortFunction> functions,
-           uint32 instanceDataSize = 0,
-           PlumePortRuntimeFlags runtime = PlumePortRuntimeFlags::None) noexcept {
+           uint32 instanceDataSize = 0, PlumePortRuntimeFlags runtime = RefreshInPlace,
+           PlumePortUpgradeFunction upgrade = nullptr) noexcept {
     static_assert(IsBaseOfV<PlumeDataPort, Port>, "an engine port derives from PlumeDataPort");
     static_assert(!IsAbstractV<Port>, "an engine port class is concrete");
     return PlumePortClassDesc{.objectType = TypeIdOf<Port>(),
                               .memberPinName = memberPinName,
                               .functions = functions,
                               .targets = PlumePortTargets::Cpu,
-                              .upgrade = nullptr,
+                              .upgrade = upgrade,
                               .instanceDataSize = instanceDataSize,
                               .runtime = runtime};
 }
@@ -222,6 +304,13 @@ template <class Port>
 constexpr PlumePortClassDesc CurveDesc(const CurvePortNames& names,
                                        Span<const PlumePortFunction> functions) noexcept {
     return EngineDesc<Port>(names.memberPin, functions);
+}
+
+template <class Port>
+constexpr PlumePortClassDesc ArrayDesc(Span<const PlumePortFunction> functions) noexcept {
+    using Element = typename PlumeArrayPortTraits<Port>::Element;
+    return EngineDesc<Port>(array_names::MemberPin, functions, ArrayInstanceSize<Element>(),
+                            RefreshInPlace, &UpgradeArrayCall);
 }
 
 // 서술과 등록 이름(포트 class 이름 = Plume 타입 이름 — 예약, 9.11.7절)이다.
@@ -248,6 +337,40 @@ constexpr EnginePort EnginePortTable[] = {
     {EngineDesc<EmitterPropertiesPort>(emitter_properties::MemberPin, EmitterPropertiesFunctions,
                                        static_cast<uint32>(sizeof(PlumeEmitterPropertiesInstance))),
      emitter_properties::Type},
+    {ArrayDesc<FloatArrayPort>(
+         array_signatures::ArraySignatures<array_signatures::FloatValue>::Functions()),
+     array_names::FloatType},
+    {ArrayDesc<Vector2ArrayPort>(
+         array_signatures::ArraySignatures<array_signatures::Vector2Value>::Functions()),
+     array_names::Vector2Type},
+    {ArrayDesc<VectorArrayPort>(
+         array_signatures::ArraySignatures<array_signatures::VectorValue>::Functions()),
+     array_names::VectorType},
+    {ArrayDesc<PositionArrayPort>(
+         array_signatures::ArraySignatures<array_signatures::PositionValue>::Functions()),
+     array_names::PositionType},
+    {ArrayDesc<Vector4ArrayPort>(
+         array_signatures::ArraySignatures<array_signatures::Vector4Value>::Functions()),
+     array_names::Vector4Type},
+    {ArrayDesc<ColorArrayPort>(
+         array_signatures::ArraySignatures<array_signatures::ColorValue>::Functions()),
+     array_names::ColorType},
+    {ArrayDesc<QuatArrayPort>(
+         array_signatures::ArraySignatures<array_signatures::QuatValue>::Functions()),
+     array_names::QuatType},
+    {ArrayDesc<MatrixArrayPort>(
+         array_signatures::ArraySignatures<array_signatures::MatrixValue>::Functions()),
+     array_names::MatrixType},
+    {ArrayDesc<Int32ArrayPort>(array_signatures::Int32Functions), array_names::Int32Type},
+    {ArrayDesc<UInt8ArrayPort>(
+         array_signatures::ArraySignatures<array_signatures::IntValue>::Functions()),
+     array_names::UInt8Type},
+    {ArrayDesc<BoolArrayPort>(
+         array_signatures::ArraySignatures<array_signatures::BoolValue>::Functions()),
+     array_names::BoolType},
+    {ArrayDesc<IdArrayPort>(
+         array_signatures::ArraySignatures<array_signatures::IdValue>::Functions()),
+     array_names::IdType},
 };
 
 constexpr usize EnginePortCount = sizeof(EnginePortTable) / sizeof(EnginePortTable[0]);

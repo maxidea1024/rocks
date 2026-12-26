@@ -11,6 +11,7 @@
 #include <PlumeTestFixtures/PlumeFixtureOtherPort.generated.h>
 #include <PlumeTestFixtures/PlumeFixturePort.generated.h>
 #include <PlumeTestFixtures/PlumeFixturePorts.h>
+#include <PlumeTestFixtures/PlumeFixtureRefreshPort.generated.h>
 #include <PlumeTestFixtures/PlumeFixtureTickPort.generated.h>
 #include <PlumeTestFixtures/PlumeTestFixtures.module.generated.h>
 
@@ -225,9 +226,26 @@ constexpr PlumePortPinRename ScaleRenames[] = {
     {"in", "value"},
 };
 
+// 잘못된 이름 바꿈 시험 자리다(9.13.9절): 판 0의 옛 이름 Retired는 없는 함수로, Stale은 판을
+// 올리지 않는 함수 Tagged(판 0)로 바꾼다. 둘 다 판 올림이 InvalidArgument로 실패해야 한다.
+constexpr StringView RetiredFunction = "Retired";
+constexpr StringView RetiredTarget = "Vanished";
+constexpr StringView StaleFunction = "Stale";
+constexpr StringView StaleTarget = "Tagged";
+
 // Scale 판 0 → 1: 입력 in을 value로 바꾼다. 다른 함수·판은 올리지 못한다(Echo 판 0 → 1은 갱신
-// 없음 — NoUpgrade 시험).
+// 없음 — NoUpgrade 시험). Retired·Stale은 잘못된 이름 바꿈이다.
 Result<bool> FixtureUpgrade(StringView function, uint32 from, PlumePortCallUpgrade& edit) noexcept {
+    if (from == 0 && function == RetiredFunction) {
+        edit.renamedTo = RetiredTarget;
+        return Result<bool>::Success(true);
+    }
+
+    if (from == 0 && function == StaleFunction) {
+        edit.renamedTo = StaleTarget;
+        return Result<bool>::Success(true);
+    }
+
     if (function != "Scale" || from != 0) {
         return Result<bool>::Success(false);
     }
@@ -371,6 +389,19 @@ const PlumePortClassDesc& PlumeFixtureTickPortDesc() noexcept {
     return desc;
 }
 
+const PlumePortClassDesc& PlumeFixtureRefreshPortDesc() noexcept {
+    static const PlumePortClassDesc desc{
+        .objectType = TypeIdOf<PlumeFixtureRefreshPort>(),
+        .memberPinName = "Refresh",
+        .functions = plume_fixture_ports::TickFunctions,
+        .targets = PlumePortTargets::Cpu,
+        .upgrade = nullptr,
+        .instanceDataSize = PlumeFixtureTickDataSize,
+        .runtime = PlumePortRuntimeFlags::PreTick | PlumePortRuntimeFlags::PostTick |
+                   PlumePortRuntimeFlags::TickGroups | PlumePortRuntimeFlags::RefreshInPlace};
+    return desc;
+}
+
 Result<void> RegisterPlumeTestFixturesTypes(ModuleRegistration& registration) noexcept {
     return generated::PlumeTestFixtures::RegisterModuleTypes(registration);
 }
@@ -390,7 +421,8 @@ PlumeFixturePortTypes RegisterFixturePorts() noexcept {
     auto port = PlumePortRegistry::Register(types, PlumeFixturePortDesc());
     auto other = PlumePortRegistry::Register(types, PlumeFixtureOtherPortDesc());
     auto tick = PlumePortRegistry::Register(types, PlumeFixtureTickPortDesc());
-    if (!port || !other || !tick) {
+    auto refresh = PlumePortRegistry::Register(types, PlumeFixtureRefreshPortDesc());
+    if (!port || !other || !tick || !refresh) {
         platform::Fatal("Plume fixture ports were not registered");
     }
 
@@ -398,8 +430,10 @@ PlumeFixturePortTypes RegisterFixturePorts() noexcept {
         platform::Fatal("Plume fixture port types were not unregistered");
     }
 
-    return PlumeFixturePortTypes{
-        .port = port.Value(), .other = other.Value(), .tick = tick.Value()};
+    return PlumeFixturePortTypes{.port = port.Value(),
+                                 .other = other.Value(),
+                                 .tick = tick.Value(),
+                                 .refresh = refresh.Value()};
 }
 
 } // namespace

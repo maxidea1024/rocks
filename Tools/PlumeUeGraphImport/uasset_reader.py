@@ -154,6 +154,9 @@ NATIVE_STRUCTS = {
     "Color": lambda r: list(r.take(4)),
     "Rotator": lambda r: [r.f64(), r.f64(), r.f64()],
     "Quat": lambda r: [r.f64(), r.f64(), r.f64(), r.f64()],
+    # TMatrix<double>::Serialize (Core/Public/Math/Matrix.h): 16 doubles M[0][0], M[0][1], ..., M[3][3] in
+    # serialized byte order (row major — not the text export FPlane order).
+    "Matrix": lambda r: [r.f64() for _ in range(16)],
     "IntPoint": lambda r: [r.i32(), r.i32()],
     "IntVector": lambda r: [r.i32(), r.i32(), r.i32()],
     "DateTime": lambda r: r.i64(),
