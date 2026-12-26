@@ -115,11 +115,11 @@ constinit CVar<bool> FieldStatsVar =
 } // namespace
 
 Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
-    auto registered =
-        context.Register(ServerPortVar, AllowUnverifiedPlayersVar, TrustAnyKeyVar, ServerNameVar,
-                         PlayerNameVar, ConnectVar, OverlayVar, MaxObjectsVar, MaxGroupsVar,
-                         MaxTokensVar, MaxNewNamesVar, RecordGuardsVar, ChecksumVar, VerifyDirtyVar,
-                         WarnClientWriteVar, LogApplyVar, FieldStatsVar);
+    auto registered = context.Register(ServerPortVar, AllowUnverifiedPlayersVar, TrustAnyKeyVar,
+                                       ServerNameVar, PlayerNameVar, ConnectVar, OverlayVar,
+                                       MaxObjectsVar, MaxGroupsVar, MaxTokensVar, SkipUntouchedVar,
+                                       MaxNewNamesVar, RecordGuardsVar, ChecksumVar, VerifyDirtyVar,
+                                       WarnClientWriteVar, LogApplyVar, FieldStatsVar);
     if (!registered) {
         return registered;
     }
