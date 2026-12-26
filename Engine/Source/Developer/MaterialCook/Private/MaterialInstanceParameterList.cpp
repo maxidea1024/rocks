@@ -58,10 +58,11 @@ bool IsAssetParameter(material::MaterialParameterType type) noexcept {
 }
 
 template <typename List>
-auto FindOverride(const List& overrides, const MaterialInstanceParameter& parameter) noexcept {
+auto FindOverride(const List& overrides, const MaterialInstanceParameter& parameter,
+                  detail::OverrideMatch match) noexcept {
     decltype(&overrides[0]) found = nullptr;
     for (usize index = 0; index < overrides.Size() && found == nullptr; ++index) {
-        found = detail::IsOverrideOf(overrides[index].key, parameter) ? &overrides[index] : nullptr;
+        found = match(overrides[index].key, parameter) ? &overrides[index] : nullptr;
     }
 
     return found;
@@ -69,16 +70,15 @@ auto FindOverride(const List& overrides, const MaterialInstanceParameter& parame
 
 // 텍스처 override다. None으로 덮은 것은 실행이 건너뛰므로 그 뒤에 값이 있는 것이 먼저다.
 template <typename List>
-auto FindTextureOverride(const List& overrides,
-                         const MaterialInstanceParameter& parameter) noexcept {
+auto FindTextureOverride(const List& overrides, const MaterialInstanceParameter& parameter,
+                         detail::OverrideMatch match) noexcept {
     for (usize index = 0; index < overrides.Size(); ++index) {
-        if (!overrides[index].value.Handle().IsNull() &&
-            detail::IsOverrideOf(overrides[index].key, parameter)) {
+        if (!overrides[index].value.Handle().IsNull() && match(overrides[index].key, parameter)) {
             return &overrides[index];
         }
     }
 
-    return FindOverride(overrides, parameter);
+    return FindOverride(overrides, parameter, match);
 }
 
 // FindMaterialParameterOverride다. 두 인스턴스 타입이 같은 이름의 배열을 갖는다.
@@ -87,6 +87,7 @@ Result<bool> FindInstanceOverride(ObjectRegistry& registry, const ObjectAccessCo
                                   const Instance& instance,
                                   const MaterialInstanceParameter& parameter,
                                   MaterialParameterValue& out) noexcept {
+    constexpr detail::OverrideMatch Match = detail::OverrideMatchOf<Instance>();
     out = MaterialParameterValue{};
     const auto number = [&](const auto* item) noexcept {
         out.numbers[0] = item != nullptr ? static_cast<double>(item->value) : 0.0;
@@ -111,19 +112,19 @@ Result<bool> FindInstanceOverride(ObjectRegistry& registry, const ObjectAccessCo
     };
     switch (parameter.type) {
     case material::MaterialParameterType::Scalar:
-        return number(FindOverride(instance.scalarOverrides, parameter));
+        return number(FindOverride(instance.scalarOverrides, parameter, Match));
     case material::MaterialParameterType::DynamicBool:
         if constexpr (requires { instance.dynamicBoolOverrides; }) {
-            return number(FindOverride(instance.dynamicBoolOverrides, parameter));
+            return number(FindOverride(instance.dynamicBoolOverrides, parameter, Match));
         }
 
         break;
     case material::MaterialParameterType::StaticSwitch:
-        return number(FindOverride(instance.staticSwitchOverrides, parameter));
+        return number(FindOverride(instance.staticSwitchOverrides, parameter, Match));
     case material::MaterialParameterType::StaticEnum:
-        return number(FindOverride(instance.staticEnumOverrides, parameter));
+        return number(FindOverride(instance.staticEnumOverrides, parameter, Match));
     case material::MaterialParameterType::Vector:
-        if (const auto* item = FindOverride(instance.vectorOverrides, parameter)) {
+        if (const auto* item = FindOverride(instance.vectorOverrides, parameter, Match)) {
             const float values[] = {item->value.r, item->value.g, item->value.b, item->value.a};
             for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
                 out.numbers[index] = static_cast<double>(values[index]);
@@ -134,7 +135,7 @@ Result<bool> FindInstanceOverride(ObjectRegistry& registry, const ObjectAccessCo
 
         break;
     case material::MaterialParameterType::DoubleVector:
-        if (const auto* item = FindOverride(instance.doubleVectorOverrides, parameter)) {
+        if (const auto* item = FindOverride(instance.doubleVectorOverrides, parameter, Match)) {
             const double values[] = {item->x, item->y, item->z, item->w};
             for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
                 out.numbers[index] = values[index];
@@ -145,7 +146,8 @@ Result<bool> FindInstanceOverride(ObjectRegistry& registry, const ObjectAccessCo
 
         break;
     case material::MaterialParameterType::StaticComponentMask:
-        if (const auto* item = FindOverride(instance.staticComponentMaskOverrides, parameter)) {
+        if (const auto* item =
+                FindOverride(instance.staticComponentMaskOverrides, parameter, Match)) {
             const bool values[] = {item->r, item->g, item->b, item->a};
             for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
                 out.numbers[index] = values[index] ? 1.0 : 0.0;
@@ -156,17 +158,17 @@ Result<bool> FindInstanceOverride(ObjectRegistry& registry, const ObjectAccessCo
 
         break;
     case material::MaterialParameterType::Texture:
-        return object(FindTextureOverride(instance.textureOverrides, parameter));
+        return object(FindTextureOverride(instance.textureOverrides, parameter, Match));
     case material::MaterialParameterType::SparseVolumeTexture:
-        return object(FindTextureOverride(instance.sparseVolumeTextureOverrides, parameter));
+        return object(FindTextureOverride(instance.sparseVolumeTextureOverrides, parameter, Match));
     case material::MaterialParameterType::TextureCollection:
-        return reference(FindOverride(instance.textureCollectionOverrides, parameter));
+        return reference(FindOverride(instance.textureCollectionOverrides, parameter, Match));
     case material::MaterialParameterType::RuntimeVirtualTexture:
-        return reference(FindOverride(instance.virtualTextureOverrides, parameter));
+        return reference(FindOverride(instance.virtualTextureOverrides, parameter, Match));
     case material::MaterialParameterType::ParameterCollection:
-        return reference(FindOverride(instance.collectionOverrides, parameter));
+        return reference(FindOverride(instance.collectionOverrides, parameter, Match));
     case material::MaterialParameterType::Font:
-        if (const auto* item = FindOverride(instance.fontOverrides, parameter)) {
+        if (const auto* item = FindOverride(instance.fontOverrides, parameter, Match)) {
             out.asset = item->font.assetId.value;
             out.fontPage = item->page;
             return Result<bool>::Success(true);

@@ -48,8 +48,10 @@ Result<void> RemoveOverrideAt(ObjectRegistry& registry, const ObjectAccessContex
 class ParameterOverrideWriter {
 public:
     ParameterOverrideWriter(ObjectRegistry& registry, const ObjectAccessContext& access,
-                            ObjectHandle owner, const MaterialInstanceParameter& parameter) noexcept
-        : registry_(registry), access_(access), owner_(owner), parameter_(parameter) {
+                            ObjectHandle owner, const MaterialInstanceParameter& parameter,
+                            detail::OverrideMatch match) noexcept
+        : registry_(registry), access_(access), owner_(owner), parameter_(parameter),
+          match_(match) {
     }
 
     // keep째 뒤에서 parameter의 override를 지운다(keep개는 남긴다).
@@ -58,7 +60,7 @@ public:
         bool changed = false;
         usize seen = 0;
         for (usize index = 0; index < overrides.Size();) {
-            if (!detail::IsOverrideOf(overrides[index].key, parameter_) || seen++ < keep) {
+            if (!match_(overrides[index].key, parameter_) || seen++ < keep) {
                 ++index;
                 continue;
             }
@@ -84,8 +86,7 @@ public:
         }
 
         usize index = 0;
-        while (index < overrides.Size() &&
-               !detail::IsOverrideOf(overrides[index].key, parameter_)) {
+        while (index < overrides.Size() && !match_(overrides[index].key, parameter_)) {
             ++index;
         }
 
@@ -136,6 +137,7 @@ private:
     const ObjectAccessContext& access_;
     ObjectHandle owner_;
     const MaterialInstanceParameter& parameter_;
+    detail::OverrideMatch match_;
 };
 
 // field에 value를 쓰고 바뀌었는지를 돌려준다.
@@ -202,9 +204,10 @@ auto WithAnyInstance(ObjectRegistry& registry, const ObjectAccessContext& access
 
 // key가 known의 type 파라미터 하나를 가리키는가다.
 bool IsKnownOverride(const material::ParameterKey& key, material::MaterialParameterType type,
-                     Span<const MaterialInstanceParameter> known) noexcept {
+                     Span<const MaterialInstanceParameter> known,
+                     detail::OverrideMatch match) noexcept {
     for (const MaterialInstanceParameter& parameter : known) {
-        if (parameter.type == type && detail::IsOverrideOf(key, parameter)) {
+        if (parameter.type == type && match(key, parameter)) {
             return true;
         }
     }
@@ -319,7 +322,8 @@ Result<bool> SetMaterialParameterOverride(ObjectRegistry& registry,
             return Result<bool>::Failure(ErrorCode::InvalidArgument);
         }
 
-        const ParameterOverrideWriter writer(registry, access, instance, parameter);
+        const ParameterOverrideWriter writer(registry, access, instance, parameter,
+                                             detail::OverrideMatchOf<decltype(target)>());
         if (isTexture || isVolume) {
             // 원소를 넣기 전에 형을 본다. 넣은 뒤 실패하면 빈 override가 남는다.
             if (!asset.IsNull()) {
@@ -354,7 +358,8 @@ Result<bool> ClearMaterialParameterOverride(ObjectRegistry& registry,
                                             ObjectHandle instance,
                                             const MaterialInstanceParameter& parameter) noexcept {
     return WithAnyInstance<true>(registry, access, instance, [&](auto& target) noexcept {
-        const ParameterOverrideWriter writer(registry, access, instance, parameter);
+        const ParameterOverrideWriter writer(registry, access, instance, parameter,
+                                             detail::OverrideMatchOf<decltype(target)>());
         return detail::VisitMaterialOverrides(
             target, parameter.type,
             [&](auto& overrides) noexcept { return writer.Erase(overrides, 0); });
@@ -370,12 +375,13 @@ Result<usize> CountUnknownParameterOverrides(ObjectRegistry& registry,
                                              ObjectHandle instance,
                                              Span<const MaterialInstanceParameter> known) noexcept {
     return WithAnyInstance<false>(registry, access, instance, [&](const auto& source) noexcept {
+        constexpr detail::OverrideMatch Match = detail::OverrideMatchOf<decltype(source)>();
         usize count = 0;
         for (const material::MaterialParameterType type : OverrideTypes) {
             // 배열이 없는 종류는 셀 것이 없다.
             (void)detail::VisitMaterialOverrides(source, type, [&](const auto& overrides) noexcept {
                 for (usize index = 0; index < overrides.Size(); ++index) {
-                    count += IsKnownOverride(overrides[index].key, type, known) ? 0 : 1;
+                    count += IsKnownOverride(overrides[index].key, type, known, Match) ? 0 : 1;
                 }
 
                 return Result<bool>::Success(false);
@@ -391,12 +397,13 @@ Result<bool> RemoveUnknownParameterOverrides(ObjectRegistry& registry,
                                              ObjectHandle instance,
                                              Span<const MaterialInstanceParameter> known) noexcept {
     return WithAnyInstance<true>(registry, access, instance, [&](auto& target) noexcept {
+        constexpr detail::OverrideMatch Match = detail::OverrideMatchOf<decltype(target)>();
         bool changed = false;
         for (const material::MaterialParameterType type : OverrideTypes) {
             auto removed = detail::VisitMaterialOverrides(
                 target, type, [&](auto& overrides) noexcept -> Result<bool> {
                     for (usize index = overrides.Size(); index-- > 0;) {
-                        if (IsKnownOverride(overrides[index].key, type, known)) {
+                        if (IsKnownOverride(overrides[index].key, type, known, Match)) {
                             continue;
                         }
 

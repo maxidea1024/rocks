@@ -251,6 +251,19 @@ TEST(MaterialInstanceParameterWrite_FunctionInstance) {
     CHECK(ClearMaterialParameterOverride(registry, access, rig.leaf, dynamicBool).Error() ==
           ErrorCode::Unsupported);
 
+    // 소유 에셋은 보지 않는다(번역과 같다). 있던 원소에 쓴다.
+    const MaterialInstanceParameter renamed =
+        rig.Parameter(MaterialParameterType::Scalar, InnerId, asset_test::FixedId(MaterialIdValue));
+    set = rig.SetNumber(rig.leaf, renamed, 0.625);
+    CHECK(set && set.Value());
+    CHECK(asset_test::WithBorrow<MaterialFunctionInstance>(
+        registry, rig.leaf, [&](MaterialFunctionInstance& value) noexcept {
+            MaterialParameterValue own;
+            auto found = FindMaterialParameterOverride(registry, access, value, inner, own);
+            return found && found.Value() && own.numbers[0] == 0.625 &&
+                   value.scalarOverrides.Size() == 1;
+        }));
+
     // inner만 아는 목록이면 나머지 둘은 갈 곳이 없다.
     const Span<const MaterialInstanceParameter> known(&inner, 1);
     auto count = CountUnknownParameterOverrides(registry, access, rig.leaf, known);
