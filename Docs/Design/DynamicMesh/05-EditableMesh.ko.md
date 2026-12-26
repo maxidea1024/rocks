@@ -11,7 +11,7 @@
 | 모듈 | 내용 | 의존 |
 |---|---|---|
 | `DynamicMesh`(`Engine/Source/Runtime/DynamicMesh`) | 메시, 편집 연산, 속성, 법선과 접선 | 공개: `Core`. World도 리플렉션도 쓰지 않는다 |
-| `DynamicMeshFramework`(DM8d2에서 만든다) | `MeshSource`·`ProceduralMeshSection`과의 변환, DM9의 컴포넌트 | `DynamicMesh`, `MeshSource`, `ProceduralMesh`, `WorldIntegration` |
+| `DynamicMeshFramework`(`Engine/Source/Runtime/DynamicMeshFramework`) | `MeshSource`·`ProceduralMeshSection`과의 변환, DM9의 컴포넌트 | `DynamicMesh`, `MeshSource`, `ProceduralMesh`, `WorldIntegration` |
 
 UE도 `GeometryCore`와 `GeometryFramework`로 나눈다. 작업 스레드나 명령행 도구가 World 없이 메시를 고칠 수 있다.
 
@@ -21,7 +21,7 @@ UE도 `GeometryCore`와 `GeometryFramework`로 나눈다. 작업 스레드나 �
 | DM8b(구현, 빌드 전) | 모서리 연산: 나누기, 돌리기, 접기, 삼각형 찌르기, 모서리·정점 합치기, 정점 나누기 |
 | DM8c(구현, 빌드 전) | 속성: 코너 값(UV, 법선, 접선, 색)과 이음매, 삼각형 값(머티리얼, 묶음), 정점 가중치 |
 | DM8d1(구현, 빌드 전) | 법선과 접선 계산 |
-| DM8d2 | 두 메시 형식과의 변환 |
+| DM8d2(구현, 빌드 전) | 두 메시 형식과의 변환 |
 | DM8e | 변경 기록(되돌리기). 세부는 DM8d2 뒤에 이 장에 더한다 |
 
 ## 5.2 저장
@@ -218,9 +218,33 @@ UV처럼 한 정점에서 삼각형마다 다를 수 있는 값이다. 값은 �
 
 ### 5.6.2 변환(DM8d2)
 
-- `ReadMeshSource(source, options, DynamicMesh&, DynamicMeshReadReport&)`: 셋째 삼각형이 붙는 모서리에서는 정점을 복제해 붙인다. 복제한 정점, 버린 삼각형(같은 정점을 두 번 쓴다)의 수를 보고에 적는다. 다각형 번호는 옵션으로 묶음 층에 담는다.
-- `WriteMeshSource(mesh, options, MeshSource&)`: 정적 메시 에셋으로 저장하는 길이다. 이음매는 코너로 나뉜다.
-- `BuildProceduralSections(mesh, Array<ProceduralMeshSection>&)`: 머티리얼 번호마다 구간 하나다. 렌더(DM9)와 디버그가 쓴다.
+세 함수 모두 World가 필요 없고 어느 스레드에서나 부른다. 실패하면 받는 쪽이 그대로다.
+
+**`ReadMeshSource(source, options, DynamicMesh&, MeshReadReport&)`** — 정적 메시 원본을 편집할 메시로 읽는다(UE `FMeshDescriptionToDynamicMesh`).
+
+- 정점과 삼각형의 번호는 원본과 같다. 그래서 번호를 잇는 표가 따로 필요 없다.
+- 같은 정점을 두 번 쓰는 삼각형은 빼고, 그 번호는 비워 둔다.
+- 이미 두 삼각형이 붙은 모서리에 셋째가 붙으면 그 모서리의 두 정점을 복제해 붙인다. 복제한 정점은 원본의 정점 뒤에 온다.
+- 한 정점에서 값이 같은 코너끼리 원소 하나를 쓴다. 원본에 없는 속성의 층은 켜지 않는다.
+- 유한하지 않은 값은 `SanitizeMeshSource`와 같은 값으로 고친다. 뺀 삼각형, 복제한 정점, 고친 값의 수를 보고에 적는다.
+- `polygonLayer`를 켜면 다각형 번호를 묶음 층에 담는다. `attributes`를 끄면 모양만 읽는다.
+
+**`WriteMeshSource(mesh, options, MeshSource&)`** — 정적 메시 에셋으로 저장하는 길이다(UE `FDynamicMeshToMeshDescription`).
+
+- 삼각형마다 다각형 하나이고, 머티리얼 번호가 다각형 묶음이다. 슬롯 이름은 옵션으로 준다.
+- 모든 층의 원소가 같은 코너끼리 코너 하나를 쓴다.
+- 법선의 이음매를 딱딱한 모서리(`IsHard`)로 적는다. 값이 없는 법선은 0이 되고, 정적 메시 빌드가 그 코너만 다시 센다.
+
+**`BuildProceduralSections(mesh, Array<ProceduralMeshSection>&)`** — 머티리얼 번호마다 구간 하나다. 렌더(DM9)와 디버그가 쓴다. 법선이 없는 삼각형은 면의 법선을 써서 각지게 보인다(UE도 같다).
+
+엔진 이름이 없는 층은 원본의 사용자 속성 둘에 담는다. 채널 하나가 층 하나이고 255층까지다.
+
+| 층 | 속성 |
+|---|---|
+| 묶음(`GroupLayer`) | 삼각형 `GroupLayers`(`UInt32`) |
+| 가중치(`WeightLayer`) | 정점 `WeightLayers`(`Float`) |
+
+옮기지 않는 것: 다각형(쓸 때 삼각형이 된다), 부분 이름, 스킨 가중치, 모프 타깃. 읽을 때 원본의 `IsHard`도 버린다. 법선이 있으면 이음매가 같은 것을 말하고, 없으면 `ComputeNormalsByAngle`로 다시 정한다.
 
 ## 5.7 시험
 
@@ -245,4 +269,5 @@ UV처럼 한 정점에서 삼각형마다 다를 수 있는 값이다. 값은 �
 - UV가 눌린 삼각형은 같은 UV와 법선의 원소를 쓰는 이웃의 접선을 쓴다. UE는 아무 이웃 모서리의 접선을 베낀다(5.6.1절).
 - 메시를 붙일 때 한쪽에만 있는 속성 층을 켠다.
 - 두 정점을 합칠 때 함께 붙는 모서리도 방향과 포개짐을 본다. UE는 경계인지만 보고 붙인다(5.4절).
+- 에셋 원본으로 쓸 때 원소가 같은 코너를 나눠 쓴다. UE는 삼각형마다 코너 셋을 새로 만든다(5.6.2절).
 - 한 정점에 붙는 모서리 수의 상한(UE는 65,535에서 `Failed_HitValenceLimit`)이 없다.
