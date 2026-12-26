@@ -1231,6 +1231,11 @@ void NetServerReplication::Resend(uint32 connection, NetObjectId id) noexcept {
 Result<uint32> NetServerReplication::VerifyDirty(uint32 portion,
                                                  const NetValueContext& context) noexcept {
     RequireNotSending();
+    if (!references_->IsPlacedCurrent()) {
+        // 표시를 빠뜨린 것이 아니라 아직 못 했거나, 패스 뒤에 레벨이 바뀌었다. 다음 패스에 본다.
+        return Result<uint32>::Success(0);
+    }
+
     const uint32 placed = references_->VerifyPlaced();
     if (context.stats != nullptr) {
         context.stats->Add(StatReplMissedDirty, placed);

@@ -9,8 +9,8 @@
 
 namespace rocks::net {
 
-NetClientWriteGuard::NetClientWriteGuard(const NetClientReplication& owner,
-                                         const NetObjectHost& host, ObjectRegistry& registry,
+NetClientWriteGuard::NetClientWriteGuard(const NetClientReplication& owner, NetObjectHost& host,
+                                         ObjectRegistry& registry,
                                          const ObjectAccessContext& access) noexcept
     : owner_(owner), host_(host), registry_(registry), access_(access) {
 }
@@ -70,10 +70,6 @@ void NetClientWriteGuard::Unwatch(ObjectHandle object) noexcept {
 }
 
 void NetClientWriteGuard::OnNetFieldDirty(ObjectHandle object, uint32 field) noexcept {
-    if (paused_ != 0 || host_.IsFillingSavedReferences()) {
-        return;
-    }
-
     // 쓰기의 한가운데다. 객체의 값은 읽지 않는다. 게임이 이미 없앤 객체면 타입을 얻지 못하고, 그
     // 값은 누구도 보지 않는다.
     const auto type = registry_.AcquireType(access_, object);
@@ -82,6 +78,11 @@ void NetClientWriteGuard::OnNetFieldDirty(ObjectHandle object, uint32 field) noe
     }
 
     const FieldSchema& written = type.Value().Schema().fields[type.Value().NetFieldAt(field)];
+    // 받은 값을 쓰는 중이어도 물어야 남지 않는다.
+    if (host_.TakeSavedReference(object, written.id) || paused_ != 0) {
+        return;
+    }
+
     if (written.net != nullptr && written.net->predicted) {
         return; // 조종하는 쪽이 쓰는 필드다
     }

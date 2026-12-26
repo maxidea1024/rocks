@@ -31,7 +31,7 @@ class NetObjectHost;
 class NetClientWriteGuard final : public NetDirtySink {
 public:
     // owner는 객체의 번호를 물을 때만 쓴다.
-    NetClientWriteGuard(const NetClientReplication& owner, const NetObjectHost& host,
+    NetClientWriteGuard(const NetClientReplication& owner, NetObjectHost& host,
                         ObjectRegistry& registry, const ObjectAccessContext& access) noexcept;
     ~NetClientWriteGuard();
 
@@ -77,7 +77,7 @@ private:
     void OnNetTypeReplaced(ObjectHandle object) noexcept override;
 
     const NetClientReplication& owner_;
-    const NetObjectHost& host_;
+    NetObjectHost& host_;
     ObjectRegistry& registry_;
     ObjectAccessContext access_;
     NetFieldReports reported_;

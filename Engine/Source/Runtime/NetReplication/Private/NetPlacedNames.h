@@ -28,8 +28,11 @@ public:
         NetPlacedName name{};
         // 마지막에 본 객체다. 없었으면 null이다.
         ObjectHandle object{};
-        bool seen = false;     // object를 적은 적이 있다
-        bool reported = false; // 이 항목의 문제를 로그에 남겼다
+        bool seen = false; // object를 적은 적이 있다
+        // 마지막에 본 것은 구성이 달라 가리키지 못했다. 그때 object는 null이다.
+        bool layoutDiffers = false;
+        bool toldLayout = false; // 구성이 다르다고 알렸다
+        bool toldSilent = false; // 말없이 달라졌다고 알렸다
     };
 
     struct Change {
@@ -62,9 +65,9 @@ public:
         return entries_[number - 1];
     }
 
-    // 항목이 지금 이 객체다. 앞에 본 것과 다르면 Changes에 적는다. 오류: OutOfMemory(적힌 객체는
-    // 그대로다).
-    Result<void> See(uint32 number, ObjectHandle object) noexcept;
+    // 항목이 지금 이 객체다. 앞에 본 것과 다르면 Changes에 적는다. 구성이 달라 못 가리키게 된 것도
+    // 다른 것이다. 필드를 다시 써야 거절을 세고 알린다. 오류: OutOfMemory(적힌 객체는 그대로다).
+    Result<void> See(uint32 number, ObjectHandle object, bool layoutDiffers = false) noexcept;
 
     Span<const Change> Changes() const noexcept {
         return changes_.View();

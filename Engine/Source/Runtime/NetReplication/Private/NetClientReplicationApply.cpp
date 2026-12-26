@@ -852,7 +852,8 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
         ReleaseUnapplied(context);
     }
 
-    uses_.Clear(); // 나머지는 모두 없앤다. 참조를 다시 쓸 필요가 없다
+    // 나머지는 모두 없앤다. 참조를 다시 쓸 필요가 없다. 놓을 때 IsWaitingFor를 물으므로 uses_는 맨
+    // 뒤에 비운다.
     for (const uint32 index : queue_) {
         FindSlot(index)->queued = false; // 하나씩 빼면 수의 제곱만큼 찾는다
     }
@@ -884,6 +885,7 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
         }
     }
 
+    uses_.Clear();
     levels_.Clear();
     mismatches_.Clear();
     mismatchesFull_ = false;

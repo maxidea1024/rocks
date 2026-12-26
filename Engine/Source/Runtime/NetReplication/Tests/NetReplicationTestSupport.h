@@ -135,8 +135,10 @@ public:
     NetPlacementAnswer PartPlacementOf(NetObjectId id, ObjectHandle root,
                                        ObjectHandle object) const noexcept override;
     bool HoldParts(NetObjectId id, ObjectHandle root, const NetFieldMask& parts) noexcept override;
-    bool IsFillingSavedReferences() const noexcept override {
-        return fillsReferences;
+    bool TakeSavedReference(ObjectHandle object, const Guid& field) noexcept override {
+        const bool taken = object == savedObject && field == savedField;
+        savedObject = taken ? ObjectHandle{} : savedObject;
+        return taken;
     }
 
     // 레벨에 놓인 객체를 만든다. 루트를 돌려준다.
@@ -171,8 +173,9 @@ public:
     // Spawn의 답이다. None이 아니면 이 오류로 실패한다.
     ErrorCode spawnError = ErrorCode::None;
     ErrorCode subobjectError = ErrorCode::None;
-    // IsFillingSavedReferences의 답이다.
-    bool fillsReferences = false;
+    // TakeSavedReference가 한 번 참이라고 할 자리다.
+    ObjectHandle savedObject;
+    Guid savedField{};
     // Bind의 답이다.
     ErrorCode bindError = ErrorCode::None;
     // 이 타입의 SpawnSubobject는 NotFound로 실패한다.

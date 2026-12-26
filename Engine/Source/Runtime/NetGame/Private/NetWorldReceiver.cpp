@@ -104,26 +104,37 @@ Result<void> NetWorldReceiver::TryOpen(const NetClientReplicationDesc& options) 
     return Result<void>::Success();
 }
 
-bool NetWorldReceiver::AllowsEntityLink(void* owner, World& world, ObjectHandle referrer,
+NetObjectId NetWorldReceiver::FindOwnerOf(ObjectHandle object) const noexcept {
+    // Actor와 component가 아니면 그것을 소유한 쪽에 번호가 있다.
+    ObjectHandle inside = object;
+    while (!inside.IsNull() && world_.GetOwningActor(inside).IsNull()) {
+        const auto outer = world_.Objects().GetOuter(world_.Access(), inside);
+        inside = outer ? outer.Value() : ObjectHandle{};
+    }
+
+    return Find(world_.GetOwningActor(inside));
+}
+
+bool NetWorldReceiver::AllowsEntityLink(void* owner, World&, ObjectHandle referrer,
                                         Span<const PathStep> path) noexcept {
     const auto& self = *static_cast<const NetWorldReceiver*>(owner);
     if (!self.replication_) {
         return true;
     }
 
-    // Actor와 component가 아니면 그것을 소유한 쪽에 번호가 있다.
-    ObjectHandle inside = referrer;
-    while (!inside.IsNull() && world.GetOwningActor(inside).IsNull()) {
-        const auto outer = world.Objects().GetOuter(world.Access(), inside);
-        inside = outer ? outer.Value() : ObjectHandle{};
-    }
-
-    const NetObjectId id = self.Find(world.GetOwningActor(inside));
+    const NetObjectId id = self.FindOwnerOf(referrer);
     return id.IsNull() || !self.replication_->HasReceived(id, referrer, path);
 }
 
-bool NetWorldReceiver::IsFillingSavedReferences() const noexcept {
-    return world_.IsNotifyingEntityLinks();
+bool NetWorldReceiver::KeepsEntityLink(void* owner, World& world, ObjectHandle referrer,
+                                       Span<const PathStep> path, const Guid& target) noexcept {
+    const auto& self = *static_cast<const NetWorldReceiver*>(owner);
+    return AllowsEntityLink(owner, world, referrer, path) ||
+           self.replication_->IsWaitingFor(self.FindOwnerOf(referrer), referrer, path, target);
+}
+
+bool NetWorldReceiver::TakeSavedReference(ObjectHandle object, const Guid& field) noexcept {
+    return world_.TakeEntityLinkNotice(object, field);
 }
 
 Result<void> NetWorldReceiver::ReadState(NetBitReader& reader, NetStatBlock* stats) noexcept {
@@ -351,6 +362,7 @@ void NetWorldReceiver::Detach(NetObjectId, ObjectHandle root) noexcept {
 }
 
 void NetWorldReceiver::Release(ObjectHandle actor) noexcept {
+    world_.DropActorEntityLinks(actor, &KeepsEntityLink, this);
     if (untouched_) {
         untouched_->Forget(actor); // 이제 이쪽이 바꿔도 된다
     }

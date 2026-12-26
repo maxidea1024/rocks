@@ -77,6 +77,32 @@ TEST(PlacedNetActors_TheRevisionCountsEveryChange) {
     }
 }
 
+// 실행 중에 prefab으로 만든 것도 배치 번호를 갖지만 저장된 이름으로 가리킬 수 없다. 발사체가 생기고
+// 없어질 때마다 이름표를 다시 묻게 하지 않는다.
+TEST(PlacedNetActors_SpawnedPrefabsDoNotCount) {
+    for (const bool authority : {true, false}) {
+        RosterScene scene;
+        REQUIRE(scene.ready);
+        UniquePtr<World> owned = MakeKeeping(scene, authority);
+        REQUIRE(owned);
+        World& world = *owned;
+        REQUIRE(!scene.Open(world).IsNull());
+        REQUIRE((world.Tick(RosterStep) && world.Tick(RosterStep)));
+        RevisionWatch watch{world};
+        CHECK((watch.Changed() && !watch.Changed()));
+        RosterExpander spawner{.allocator = scene.allocator, .fromLevel = false};
+        REQUIRE(spawner.Adopt(world, world.PersistentLevel(), 0));
+        const ObjectHandle spawned = world.FindActorByEntityId(Guid{0x4558504eull, 1});
+        REQUIRE(!spawned.IsNull());
+        const PlacedParts parts = PartsOf(world, spawned);
+        CHECK((world.GetPlacedIndex(parts.arm) != 0 && world.GetPlacedLayout(parts.arm) == 0));
+        REQUIRE((world.DestroyComponent(parts.mount) && world.Tick(RosterStep)));
+        REQUIRE((world.DestroyActor(spawned) && world.Tick(RosterStep) && world.Tick(RosterStep)));
+        CHECK(!watch.Changed());
+        CHECK(world.Shutdown());
+    }
+}
+
 // 명단을 적지 않는 World에는 구성 값도 없다.
 TEST(PlacedNetActors_LayoutsAreTheSameOnBothSides) {
     RosterScene scene;

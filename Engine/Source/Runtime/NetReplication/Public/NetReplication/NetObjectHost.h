@@ -233,9 +233,10 @@ public:
     virtual bool HoldParts(NetObjectId id, ObjectHandle root,
                            const NetFieldMask& parts) noexcept = 0;
 
-    // 지금 필드를 바꾸는 것이 게임이 아니라 host가 레벨에 저장된 참조를 채우는 일인지다. 이쪽
-    // 코드의 쓰기를 알릴 때(NetClientReplicationDesc::warnClientWrites) 가린다.
-    virtual bool IsFillingSavedReferences() const noexcept = 0;
+    // object의 field(FieldSchema::id)가 바뀐 것이 게임이 아니라 host가 레벨에 저장된 참조를 채운
+    // 것인지다. 한 번 답하면 잊는다. 그 통지를 받은 게임이 같은 필드를 다시 쓴 것은 게임의 쓰기다.
+    // 이쪽 코드의 쓰기를 알릴 때(NetClientReplicationDesc::warnClientWrites) 가린다.
+    virtual bool TakeSavedReference(ObjectHandle object, const Guid& field) noexcept = 0;
 
     // part는 root의 부분이거나 root다. 부분은 자기가 시작했는지로 답한다.
     virtual NetObjectPhase PhaseOf(ObjectHandle root, ObjectHandle part) const noexcept = 0;

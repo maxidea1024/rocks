@@ -303,7 +303,10 @@ TEST(WorldEntityLinks_ShortagesAreFinishedByTheNextTick) {
         }
 
         CHECK((scene.IsFilled("single") && scene.IsFilled("list") && scene.IsFilled("link")));
-        CHECK(!world.IsNotifyingEntityLinks());
+        for (const StringView field : {StringView("single"), StringView("list")}) {
+            CHECK(
+                !world.TakeEntityLinkNotice(scene.probe, FieldIdOf<ExpandedReferenceProbe>(field)));
+        }
 
         // 다시 할 것이 남지 않았다. 게임이 쓴 것을 되돌리지 않는다.
         scene.Edit(
@@ -313,6 +316,58 @@ TEST(WorldEntityLinks_ShortagesAreFinishedByTheNextTick) {
     }
 
     CHECK(failures > 3);
+}
+
+// 저장하느라 잡은 객체는 읽을 수만 있다. 놓은 뒤에 이어서 한다.
+TEST(WorldEntityLinks_BusyReferrersAreFinishedLater) {
+    LinkScene scene;
+    World& world = *scene.world;
+    scene.AddRow(FieldIdOf<ExpandedReferenceProbe>("single"));
+    {
+        auto pin = world.Objects().PinForEncode(world.Access(), scene.probe);
+        REQUIRE(pin);
+        const auto linked = world.AdoptEntityLinks(scene.near);
+        CHECK((!linked && linked.Error() == ErrorCode::Busy && !scene.IsFilled("single")));
+    }
+
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(scene.IsFilled("single"));
+}
+
+struct LinkKeeper {
+    static bool Keep(void* owner, World&, ObjectHandle referrer, Span<const PathStep> path,
+                     const Guid& target) noexcept {
+        auto& self = *static_cast<LinkKeeper*>(owner);
+        ++self.calls;
+        self.referrer = referrer;
+        self.target = target;
+        return path[0].fieldId == self.kept;
+    }
+
+    Guid kept{};
+    uint32 calls = 0;
+    ObjectHandle referrer;
+    Guid target{};
+};
+
+TEST(WorldEntityLinks_ActorLinksCanBeDropped) {
+    LinkScene scene;
+    World& world = *scene.world;
+    const Guid door = world.GetEntityId(scene.door);
+    scene.AddRow(FieldIdOf<ExpandedReferenceProbe>("single"));
+    scene.AddRow(FieldIdOf<ExpandedReferenceProbe>("link"), -1, 0,
+                 FieldIdOf<ExpandedReferenceLink>("target"));
+    REQUIRE(world.AdoptEntityLinks(scene.near));
+    LinkKeeper keeper{.kept = FieldIdOf<ExpandedReferenceProbe>("link")};
+    world.DropActorEntityLinks(scene.other, &LinkKeeper::Keep, &keeper);
+    CHECK((keeper.calls == 0 && scene.IsFilled("single")));
+    world.DropActorEntityLinks(world.GetOwningActor(scene.probe), &LinkKeeper::Keep, &keeper);
+    CHECK((keeper.calls == 2 && keeper.referrer == scene.probe && keeper.target == door));
+    CHECK((!scene.IsFilled("single") && scene.IsFilled("link")));
+    // 대상이 내려가 있어도 묻는다.
+    REQUIRE((world.DestroyLevel(scene.far) && world.Settle()));
+    world.DropActorEntityLinks(world.GetOwningActor(scene.probe), &LinkKeeper::Keep, &keeper);
+    CHECK((keeper.calls == 3 && scene.IsFilled("link")));
 }
 
 // 이어서 하기 전에 레벨을 내렸다.

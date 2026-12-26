@@ -47,6 +47,11 @@ public:
     // 부른다. 바뀐 것이 없으면 바로 끝난다.
     void RefreshPlaced(NetStateCapture& capture) noexcept;
 
+    // 이름표가 지금 판의 답이다. 거짓이면 메모리가 없어 표시하지 못한 필드가 남았다.
+    bool IsPlacedCurrent() const noexcept {
+        return directory_ == nullptr || directory_->Revision() == placedRevision_;
+    }
+
     // 바뀌었다는 말 없이 답이 달라진 항목의 수다(net.debug.verify_dirty). 항목마다 한 번 알린다.
     uint32 VerifyPlaced() noexcept;
 

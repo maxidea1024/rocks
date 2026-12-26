@@ -23,6 +23,10 @@ Result<NetPlacedName> NetPlacedObjects::Describe(ObjectHandle object) noexcept {
         return Described::Failure(layout.Error());
     }
 
+    if (layout.Value() == 0) {
+        return Described::Success(NetPlacedName{});
+    }
+
     return Described::Success(NetPlacedName{
         .entity = world_.GetEntityId(actor), .index = index, .layout = layout.Value()});
 }
@@ -44,6 +48,10 @@ Result<NetPlacedLookup> NetPlacedObjects::Find(const NetPlacedName& name) noexce
     const auto layout = LayoutOf(actor, object);
     if (!layout) {
         return Found::Failure(layout.Error());
+    }
+
+    if (layout.Value() == 0) {
+        return Found::Success(NetPlacedLookup{});
     }
 
     const bool same = layout.Value() == name.layout;
@@ -78,7 +86,8 @@ Result<uint32> NetPlacedObjects::LayoutOf(ObjectHandle actor, ObjectHandle objec
 
     // Hash<Guid>에는 seed가 없어 다른 컴퓨터에서도 값이 같다.
     const uint64 hash = Hash<TypeId>{}(type.Value().Id());
-    return Result<uint32>::Success(static_cast<uint32>(hash ^ hash >> 32));
+    const auto folded = static_cast<uint32>(hash ^ hash >> 32);
+    return Result<uint32>::Success(folded != 0 ? folded : 1);
 }
 
 } // namespace rocks::net

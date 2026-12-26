@@ -109,6 +109,11 @@ struct NetReferenceTarget {
         return reference.object.value | uint64{reference.part} << 32;
     }
 
+    // KeyOf(NetObjectReference)에 준 part다.
+    static uint32 PartOf(uint64 key) noexcept {
+        return static_cast<uint32>(key >> 32);
+    }
+
     uint64 key = 0;
     // 아직 가리킬 수 없거나(권한 쪽) 객체가 없어(받는 쪽) null이 되었다.
     bool missing = false;

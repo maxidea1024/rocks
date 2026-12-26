@@ -2868,10 +2868,15 @@ public:
     // 사용 예:
     //   if (auto set = world.SetEntityLinkFilter(&KeepsLink, this); !set) { return set; }
     Result<void> SetEntityLinkFilter(EntityLinkFilter filter, void* owner) noexcept;
-    // 연결이 채운 자리의 변경 통지를 내는 중인지다. 게임이 쓴 것과 가르는 데 쓴다.
-    bool IsNotifyingEntityLinks() const noexcept {
-        return notifyingEntityLinks_;
-    }
+    // 지금 알리는 변경이 연결이 채운 object의 최상위 필드 field(FieldSchema::id)인지다. 게임이 쓴
+    // 것과 가르는 데 쓴다. 참을 돌려주면 잊는다. 그 통지를 받은 코드가 같은 필드를 다시 써도 그것은
+    // 연결이 채운 것이 아니다.
+    bool TakeEntityLinkNotice(ObjectHandle object, const Guid& field) noexcept;
+
+    // actor와 그 component, 그것들이 소유한 객체의 연결마다 keeps에 묻고, 거짓이면 버린다. 대상이
+    // 아직 없는 연결도 묻는다. 클라이언트의 복제가 actor를 놓기 바로 앞에 부른다. 놓은 뒤에는 어느
+    // 자리를 서버가 비웠는지 알 수 없어, 뒤에 올라온 레벨이 그 자리를 옛 대상으로 채운다.
+    void DropActorEntityLinks(ObjectHandle actor, EntityLinkKeeper keeps, void* owner) noexcept;
 
     // object의 최상위 필드 field(FieldSchema::id)에 연결이 쓴 대상이 지금 그대로 들어 있는지다.
     // 배열 필드면 그런 원소가 하나라도 있는지다. 게임이 다른 값을 썼으면 거짓이다. 읽지 못하면(할당
@@ -4449,7 +4454,8 @@ private:
     detail::EntityLinkTable entityLinks_{allocator_};
     EntityLinkFilter entityLinkFilter_ = nullptr;
     void* entityLinkFilterOwner_ = nullptr;
-    bool notifyingEntityLinks_ = false;
+    // 지금 알리는 자리다. 물어 간 뒤에는 null이다(TakeEntityLinkNotice).
+    ChangedEntityLink entityLinkNotice_{};
     // LevelRecord::entityLinksUnfinished인 Level이 있을 수 있다.
     bool entityLinksUnfinished_ = false;
     // 미룬 편집 효과가 있는 객체다(FlushDeferredEditEffects — WorldEditing 3.1절 3항).

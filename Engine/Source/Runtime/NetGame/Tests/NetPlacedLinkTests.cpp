@@ -643,6 +643,85 @@ TEST(NetPlacedLink_SavedLinksAreFilledUntilTheServerSpeaks) {
     CHECK(IsQuiet(link.logs));
 }
 
+// 대상 셀이 먼저 올라와 있던 서버다. 등록할 때 담은 값은 null이고 그 뒤에 연결이 채웠으므로, 손댄
+// 것으로 쳐서 전체를 보낸다. 어느 차례로 올려도 끝은 같다.
+TEST(NetPlacedLink_TargetsLoadedFirstAreSent) {
+    for (const bool nearFirst : {true, false}) {
+        SwitchLink link;
+        REQUIRE(!link.OpenFar(Side::Server).IsNull());
+        REQUIRE(!link.OpenNear(Side::Server, AllLinks).IsNull());
+        for (const bool near : {nearFirst, !nearFirst}) {
+            REQUIRE(!(near ? link.OpenNear(Side::Client, AllLinks) : link.OpenFar(Side::Client))
+                         .IsNull());
+            link.Sync();
+        }
+
+        CHECK((link.Agrees() && link.Target() == link.Door(Side::Client)));
+        CHECK((link.Get(Side::Client).wire.target.Handle() == link.Door(Side::Client)));
+        CHECK((HasLocalLinks(link) && IsQuiet(link.logs)));
+    }
+}
+
+// 연결이 채운 것을 듣는 게임이 그 안에서 쓴 것은 게임의 쓰기다.
+TEST(NetPlacedLink_GameWritesInsideTheNoticeAreReported) {
+    enum class Write : uint8 {
+        None,
+        OtherField,
+        SameField,
+    };
+    for (const Write write : {Write::None, Write::OtherField, Write::SameField}) {
+        SwitchLink link;
+        REQUIRE(!link.OpenNear(Side::Server).IsNull());
+        REQUIRE(!link.OpenNear(Side::Client, AllLinks).IsNull());
+        link.Sync();
+        World& world = link.Client();
+        const ObjectHandle here = link.Switch(Side::Client);
+        Guid door{};
+        for (const FieldSchema& field : TypeOf<PlacedSwitch>().fields) {
+            if (StringView(field.name.Data(), field.name.Size()) == StringView("door")) {
+                door = field.id;
+            }
+        }
+
+        uint32 heard = 0;
+        auto subscribed = world.Objects().TrySubscribe(
+            world.Access(), here, NotifyTarget{door},
+            FieldChangeDelegate::CreateLambda([&](ObjectHandle, Guid) noexcept {
+                ++heard;
+                if (heard == 1 && write != Write::None) {
+                    MarkField(world, here, write == Write::SameField ? "door" : "count");
+                }
+            }));
+        REQUIRE(subscribed);
+        REQUIRE(!link.OpenFar(Side::Client).IsNull());
+        CHECK((heard == 1 && link.Target() == link.Door(Side::Client)));
+        CHECK(link.logs.replicationWarnings == (write == Write::None ? 0u : 1u));
+        CHECK(world.Objects().Unsubscribe(world.Access(), subscribed.Value()));
+        CHECK((link.logs.errors == 0 && link.logs.replicationErrors == 0));
+    }
+}
+
+// 서버가 놓은 뒤에 대상의 셀이 올라온다. 서버가 비운 자리는 비어 있고, 서버도 그 문을 가리키던
+// 자리는 채워진다.
+TEST(NetPlacedLink_ReleasedObjectsKeepWhatTheServerSaid) {
+    SwitchLink link;
+    REQUIRE(!link.OpenNear(Side::Server, AllLinks).IsNull());
+    REQUIRE(!link.OpenFar(Side::Server).IsNull());
+    REQUIRE(!link.OpenNear(Side::Client, AllLinks).IsNull());
+    link.Point(ObjectHandle{});
+    link.Sync();
+    const ObjectHandle there = link.Switch(Side::Server);
+    REQUIRE(link.server.SetReplicated(there, false));
+    link.Sync();
+    CHECK(!link.Client().IsActorHeldByServer(link.Switch(Side::Client)));
+    REQUIRE(!link.OpenFar(Side::Client).IsNull());
+    link.Sync();
+    const PlacedSwitch& here = link.Get(Side::Client);
+    const ObjectHandle door = link.Door(Side::Client);
+    CHECK((here.door.Handle().IsNull() && here.doors[1].Handle() == door));
+    CHECK((here.wire.target.Handle() == door && HasLocalLinks(link) && IsQuiet(link.logs)));
+}
+
 // 채우는 도중 메모리가 없어도, 채운 것은 알리고 나머지는 다음 프레임에 이어서 한다.
 TEST(NetPlacedLink_LinksCutShortAreFinishedLater) {
     for (const Side side : Sides) {

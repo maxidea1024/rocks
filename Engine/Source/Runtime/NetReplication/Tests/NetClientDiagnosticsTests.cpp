@@ -226,12 +226,27 @@ TEST(NetClientWrites_SavedReferencesAreNotReported) {
     net.Send();
     ReplicatedWriter* copy = net.client.Get<ReplicatedWriter>(id);
     REQUIRE(copy != nullptr);
-    net.client.host.fillsReferences = true;
-    REQUIRE(copy->SetSpeed(9));
-    CHECK((!net.Counted() && net.logs.warnings == 0));
-    net.client.host.fillsReferences = false;
-    REQUIRE(copy->SetSpeed(10));
+    for (const FieldSchema& field : TypeOf<ReplicatedWriter>().fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == StringView("speed")) {
+            net.client.host.savedField = field.id;
+        }
+    }
+
+    net.client.host.savedObject = copy->Handle();
+    REQUIRE(copy->SetGold(9)); // 채우는 사이에 게임이 다른 필드를 썼다
     CHECK((net.Counted() && net.logs.warnings == 1));
+    REQUIRE(copy->SetSpeed(9));
+    CHECK((!net.Counted() && net.logs.warnings == 1));
+    REQUIRE(copy->SetSpeed(10)); // 그 통지를 받은 게임이 다시 썼다
+    CHECK((net.Counted() && net.logs.warnings == 2));
+
+    // 받은 값을 쓰는 동안에 온 것도 물어 간다. 남으면 게임의 다음 쓰기를 가린다.
+    net.client.host.savedObject = copy->Handle();
+    REQUIRE(net.server.Get(root).SetSpeed(20));
+    net.Send();
+    CHECK((!net.Counted() && copy->speed == 20 && net.client.host.savedObject.IsNull()));
+    REQUIRE(copy->SetSpeed(21));
+    CHECK(net.Counted());
 }
 
 // 연결을 채울지는 그 자리를 서버에서 받은 적이 있는지로 정한다(6.58절).

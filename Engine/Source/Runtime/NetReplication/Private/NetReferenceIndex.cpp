@@ -164,6 +164,7 @@ void NetReferenceIndex::Clear() noexcept {
     firstFree_ = None;
     count_ = 0;
     missing_ = 0;
+    missingPlaced_ = 0;
 }
 
 } // namespace rocks::net

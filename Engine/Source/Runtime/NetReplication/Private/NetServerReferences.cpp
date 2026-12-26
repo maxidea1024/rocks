@@ -133,8 +133,9 @@ Result<NetObjectReference> NetServerReferences::FindObject(ObjectHandle object,
     }
 
     auto placed = allowPlaced ? FindPlaced(object) : Found::Success(NetObjectReference{});
-    if (placed && placed.Value().IsNull()) {
-        WarnUnreplicated(object); // 곧 등록할 객체나 이미 없어진 객체면 알리지 않는다
+    if (placed && placed.Value().IsNull() && !(allowPlaced && IsPlacedNameRefused(object))) {
+        // 곧 등록할 객체나 이미 없어진 객체면 알리지 않는다. 이름표가 찬 것은 FindPlaced가 알렸다.
+        WarnUnreplicated(object);
     }
 
     return placed;
@@ -250,7 +251,7 @@ void NetServerReferences::RefreshPlaced(NetStateCapture& capture) noexcept {
 }
 
 uint32 NetServerReferences::VerifyPlaced() noexcept {
-    if (directory_ == nullptr || directory_->Revision() != placedRevision_) {
+    if (directory_ == nullptr || !IsPlacedCurrent()) {
         return 0; // 다음 패스에 다시 본다
     }
 
@@ -264,8 +265,8 @@ uint32 NetServerReferences::VerifyPlaced() noexcept {
         }
 
         ++missed;
-        if (!entry.reported) {
-            entry.reported = true;
+        if (!entry.toldSilent) {
+            entry.toldSilent = true;
             Log::Error(LogNetRepl,
                        "Level object {Entity}:{Index} ended, but the world did not say that its "
                        "placed objects changed. Fields that refer to it are not sent again",

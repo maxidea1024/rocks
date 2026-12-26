@@ -92,13 +92,49 @@ Result<void> World::AdoptEntityLinks(ObjectHandle level) noexcept {
     // 통지는 표를 다 고친 뒤에 낸다(구독자가 World를 바꿀 수 있다). 다 채우지 못했어도 채운 것은
     // 알린다.
     for (const ChangedEntityLink& link : changed) {
-        const bool outer = notifyingEntityLinks_;
-        notifyingEntityLinks_ = true;
+        // 표시가 구독자보다 먼저다. 구독자 안에서 다시 채워 이것을 덮어도 앞의 것은 이미 물어 갔다.
+        entityLinkNotice_ = link;
         (void)objects_.NotifyIfTarget(Access(), link.referrer, link.field);
-        notifyingEntityLinks_ = outer;
+        entityLinkNotice_ = ChangedEntityLink{};
     }
 
     return outcome;
+}
+
+bool World::TakeEntityLinkNotice(ObjectHandle object, const Guid& field) noexcept {
+    if (object.IsNull() || entityLinkNotice_.referrer != object ||
+        entityLinkNotice_.field != field) {
+        return false;
+    }
+
+    entityLinkNotice_ = ChangedEntityLink{};
+    return true;
+}
+
+void World::DropActorEntityLinks(ObjectHandle actor, EntityLinkKeeper keeps, void* owner) noexcept {
+    if (entityLinks_.Links().IsEmpty()) {
+        return;
+    }
+
+    ObjectAccessScope scope(Access());
+    bool dropped = false;
+    for (detail::EntityLink& link : entityLinks_.Links()) {
+        ObjectHandle inside = link.referrer;
+        while (!inside.IsNull() && GetOwningActor(inside).IsNull()) {
+            const auto outer = objects_.GetOuter(Access(), inside);
+            inside = outer ? outer.Value() : ObjectHandle{};
+        }
+
+        if (!inside.IsNull() && GetOwningActor(inside) == actor &&
+            !keeps(owner, *this, link.referrer, link.path.View(), link.entity)) {
+            link.referrer = ObjectHandle{};
+            dropped = true;
+        }
+    }
+
+    if (dropped) {
+        entityLinks_.Compact();
+    }
 }
 
 void World::ResumeEntityLinks() noexcept {
@@ -228,9 +264,13 @@ Result<bool> World::FillEntityLink(detail::EntityLink& link) noexcept {
     }
 
     const PropertyPath path{link.path.View()};
-    if (auto restored = PathRestoreWeakReference(objects_, Access(), link.referrer, path, target);
-        !restored) {
-        if (restored.Error() == ErrorCode::OutOfMemory) {
+    // 쓰기도 복제 표시를 세운다. 그것도 연결의 것이다. 이 안에서는 게임 코드가 돌지 않는다.
+    entityLinkNotice_ = ChangedEntityLink{link.referrer, link.path[0].fieldId};
+    auto restored = PathRestoreWeakReference(objects_, Access(), link.referrer, path, target);
+    entityLinkNotice_ = ChangedEntityLink{};
+    if (!restored) {
+        // Busy는 저장하느라 잡고 있는 객체다. 읽을 수는 있어 KeepsEntityLink는 지나온다.
+        if (restored.Error() == ErrorCode::OutOfMemory || restored.Error() == ErrorCode::Busy) {
             return Result<bool>::Failure(restored.Error());
         }
 

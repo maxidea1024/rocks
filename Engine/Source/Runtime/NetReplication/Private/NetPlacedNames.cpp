@@ -35,9 +35,9 @@ uint32 NetPlacedNames::Find(const NetPlacedName& name) const noexcept {
     return known != nullptr ? *known : 0;
 }
 
-Result<void> NetPlacedNames::See(uint32 number, ObjectHandle object) noexcept {
+Result<void> NetPlacedNames::See(uint32 number, ObjectHandle object, bool layoutDiffers) noexcept {
     Entry& entry = At(number);
-    if (entry.seen && entry.object != object) {
+    if (entry.seen && (entry.object != object || entry.layoutDiffers != layoutDiffers)) {
         if (auto noted = changes_.TryPushBack(Change{.number = number, .previous = entry.object});
             !noted) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -45,6 +45,7 @@ Result<void> NetPlacedNames::See(uint32 number, ObjectHandle object) noexcept {
     }
 
     entry.object = object;
+    entry.layoutDiffers = layoutDiffers;
     entry.seen = true;
     return Result<void>::Success();
 }

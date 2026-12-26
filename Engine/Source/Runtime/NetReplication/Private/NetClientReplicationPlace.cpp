@@ -54,7 +54,7 @@ bool NetClientReplication::IsPlacementPartLost(NetObjectId id, usize part,
     bool lost = false;
     uses_.VisitTargets(ref, [&](uint32 at, const NetReferenceTarget& target) noexcept {
         const NetObjectId object = ObjectOf(target);
-        const auto number = static_cast<uint32>(target.key >> 32);
+        const uint32 number = NetReferenceTarget::PartOf(target.key);
         const Slot* owner = SlotAt(object.Index());
         if (at < range.first || at >= range.first + range.count || number == 0 ||
             owner == nullptr || owner->generation != object.Generation() || owner->discarded ||

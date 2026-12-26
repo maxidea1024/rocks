@@ -431,7 +431,7 @@ struct RosterExpander {
         group.actorCount = 1;
         ActorAdoptOptions options;
         options.level = level;
-        options.fromLevel = true;
+        options.fromLevel = fromLevel;
         options.entityIds = Span<const Guid>(&local, 1);
         options.groups = Span<const ActorAdoptGroup>(&group, 1);
         return world.AdoptActors(Span<RootRef<Object>>(&held, 1), options).IsOk();
@@ -440,6 +440,8 @@ struct RosterExpander {
     Allocator& allocator;
     // 이보다 앞의 배치는 만들지 않는다.
     uint32 skipBelow = 0;
+    // 거짓이면 실행 중에 prefab으로 만든 것처럼 넣는다.
+    bool fromLevel = true;
     // World에 넣은 뒤 hook이 실패한 것으로 알리는 수다.
     uint32 reportedFailures = 0;
     ErrorCode error = ErrorCode::None;

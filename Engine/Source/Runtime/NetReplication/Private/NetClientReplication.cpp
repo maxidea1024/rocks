@@ -195,6 +195,32 @@ bool NetClientReplication::HasReceived(NetObjectId id, ObjectHandle object,
     return false;
 }
 
+bool NetClientReplication::IsWaitingFor(NetObjectId id, ObjectHandle object,
+                                        Span<const PathStep> path,
+                                        const Guid& entity) const noexcept {
+    if (!references_ || !HasReceived(id, object, path)) {
+        return false;
+    }
+
+    bool waits = false;
+    for (const Part& part : FindSlot(id.Index())->parts) {
+        if (!part.ref.IsValid() || store_.Object(part.ref) != object) {
+            continue;
+        }
+
+        const usize wanted = store_.Type(part.ref)->FindField(path);
+        uses_.VisitTargets(part.ref, [&](uint32 field, const NetReferenceTarget& target) noexcept {
+            if (field == wanted && target.missing && target.placed) {
+                const NetPlacedNames& names = references_->PlacedNames();
+                waits =
+                    waits || names.At(NetReferenceTarget::PartOf(target.key)).name.entity == entity;
+            }
+        });
+    }
+
+    return waits;
+}
+
 NetRole NetClientReplication::RoleOf(NetObjectId id) const noexcept {
     const Slot* slot = FindSlot(id.Index());
     return slot != nullptr && slot->generation == id.Generation() ? RoleFor(slot->controlling)

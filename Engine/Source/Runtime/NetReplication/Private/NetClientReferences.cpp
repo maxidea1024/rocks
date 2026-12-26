@@ -85,7 +85,7 @@ Result<ObjectHandle> NetClientReferences::FindPlaced(uint32 number) noexcept {
     }
 
     // 앞에 본 것과 다르면 다른 필드도 다시 써야 한다. 다음 적용 단계에 한다.
-    if (auto seen = placed_.See(number, found.Value().object); !seen) {
+    if (auto seen = placed_.See(number, found.Value().object, found.Value().layoutDiffers); !seen) {
         return Found::Failure(seen.Error());
     }
 
@@ -93,8 +93,8 @@ Result<ObjectHandle> NetClientReferences::FindPlaced(uint32 number) noexcept {
         return Found::Success(found.Value().object);
     }
 
-    if (!entry.reported) {
-        entry.reported = true;
+    if (!entry.toldLayout) {
+        entry.toldLayout = true;
         Log::Error(LogNetRepl,
                    "Level object {Entity}:{Index} is not the same here as on the server: the saved "
                    "components before it differ. Fields that refer to it stay null",
@@ -124,19 +124,20 @@ uint32 NetClientReferences::LookAgain(bool verify) noexcept {
         }
 
         const ObjectHandle before = entry.object;
+        const bool differed = entry.layoutDiffers;
         const auto found = directory_->Find(entry.name);
-        if (!found || !placed_.See(number, found.Value().object)) {
+        if (!found || !placed_.See(number, found.Value().object, found.Value().layoutDiffers)) {
             all = false;
             continue;
         }
 
-        if (told || entry.object == before) {
+        if (told || (entry.object == before && entry.layoutDiffers == differed)) {
             continue;
         }
 
         ++missed;
-        if (!entry.reported) {
-            entry.reported = true;
+        if (!entry.toldSilent) {
+            entry.toldSilent = true;
             Log::Error(LogNetRepl,
                        "Level object {Entity}:{Index} appeared or ended, but the world did not say "
                        "that its placed objects changed",

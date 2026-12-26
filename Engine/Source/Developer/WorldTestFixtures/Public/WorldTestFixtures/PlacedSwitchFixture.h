@@ -29,7 +29,7 @@ public:
     explicit PlacedSwitch(Allocator& allocator) noexcept : Actor(allocator), doors(allocator) {
     }
 
-    ROCKS_PROPERTY(Replicated, OnReplicated = "OnDoor") WeakObjectRef<Object> door;
+    ROCKS_PROPERTY(Replicated, Notify, OnReplicated = "OnDoor") WeakObjectRef<Object> door;
     ROCKS_PROPERTY(Replicated, NetMaxCount = 8) Array<WeakObjectRef<Object>> doors;
     ROCKS_PROPERTY(Replicated) PlacedWire wire;
     ROCKS_PROPERTY(Replicated) int32 count = 0;

@@ -211,6 +211,13 @@ public:
     ROCKS_NETREPLICATION_API bool HasReceived(NetObjectId id, ObjectHandle object,
                                               Span<const PathStep> path) const noexcept;
 
+    // HasReceived와 같은 자리의 필드가, 레벨에 저장된 Entity entity(또는 그 component)를 가리키는
+    // 값을 받고 그 대상이 아직 이쪽에 없어 null인지다. 필드 단위로 답한다: 다른 원소가 기다려도
+    // 참이다.
+    ROCKS_NETREPLICATION_API bool IsWaitingFor(NetObjectId id, ObjectHandle object,
+                                               Span<const PathStep> path,
+                                               const Guid& entity) const noexcept;
+
     // 받은 참조 가운데 대상이 아직 이쪽에 없어 null로 둔 것의 수다.
     usize UnresolvedReferences() const noexcept {
         return uses_.MissingCount();

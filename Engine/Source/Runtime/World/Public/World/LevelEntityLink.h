@@ -47,4 +47,9 @@ class World;
 using EntityLinkFilter = bool (*)(void* owner, World& world, ObjectHandle referrer,
                                   Span<const PathStep> path) noexcept;
 
+// referrer의 path 자리를 Entity target의 것으로 채울 연결을 남길지 묻는다
+// (World::DropActorEntityLinks). 안에서 World를 바꾸지 않는다.
+using EntityLinkKeeper = bool (*)(void* owner, World& world, ObjectHandle referrer,
+                                  Span<const PathStep> path, const Guid& target) noexcept;
+
 } // namespace rocks
