@@ -46,6 +46,12 @@ constexpr float Percent(float share) noexcept {
     return share * Whole;
 }
 
+// 백분율로 쓰면 0%인지다.
+constexpr bool IsShownAsZero(float share) noexcept {
+    constexpr float RoundsToZero = 0.5f;
+    return Percent(share) <= RoundsToZero;
+}
+
 // program이 읽는 kind의 에셋 가운데 index번째다. 재생 자료의 배열과 순서가 같다.
 AssetId FindReference(const AnimationGraphProgram& program, AnimationReferenceKind kind,
                       uint32 index) noexcept {
@@ -113,6 +119,27 @@ private:
 
 // --- 공용 ---
 
+void SkeletalMeshAnimationText::EndLine(LineKind kind) noexcept {
+    const usize end = out_.ByteCount();
+    out_.Append("\n");
+    // 하나를 잃으면 더 붙이지 않는다. 남은 줄은 앞에서부터의 것이다.
+    if (lines_ != nullptr && !losesLines_ &&
+        !lines_->TryPushBack(SkeletalMeshAnimationLine{lineBegin_, end - lineBegin_, kind})) {
+        losesLines_ = true;
+    }
+
+    lineBegin_ = out_.ByteCount();
+}
+
+Result<void> SkeletalMeshAnimationText::Status() const noexcept {
+    return losesLines_ ? Result<void>::Failure(ErrorCode::OutOfMemory) : out_.Status();
+}
+
+void SkeletalMeshAnimationText::AppendTitle(StringView title) noexcept {
+    out_.Append(title);
+    EndLine(LineKind::Title);
+}
+
 void SkeletalMeshAnimationText::AppendAsset(AssetId asset) noexcept {
     if (assets_ != nullptr) {
         if (const auto path = assets_->PathOf(asset); path && !path.Value().IsEmpty()) {
@@ -172,10 +199,11 @@ SkeletalMeshAnimationText::AppendGraph(const GraphHeading& heading,
 
     out_.AppendFormat("{}: ", heading.title);
     AppendAsset(heading.asset);
-    out_.AppendFormat(" ({})\n",
-                      isPlaying && heading.isSkipped ? StringView("skipped at this LOD") : status);
+    const bool isSkipped = isPlaying && heading.isSkipped;
+    out_.AppendFormat(" ({})", isSkipped ? StringView("skipped at this LOD") : status);
+    EndLine(trace_.updateFailed && !isSkipped ? LineKind::Failed : LineKind::Title);
     if (heading.isSkipped || playback == nullptr) {
-        return out_.Status();
+        return Status();
     }
 
     if (parts.states) {
@@ -191,7 +219,7 @@ SkeletalMeshAnimationText::AppendGraph(const GraphHeading& heading,
         AppendPlaybacks();
     }
 
-    return parts.nodes ? AppendNodes() : out_.Status();
+    return parts.nodes ? AppendNodes() : Status();
 }
 
 Result<void>
@@ -208,7 +236,7 @@ SkeletalMeshAnimationText::AppendParameters(const SkeletalMeshGraphPlayback& pla
     }
 
     if (playback.IsPlaying() || !playback.Data()) {
-        return out_.Status();
+        return Status();
     }
 
     // 아직 재생하지 않으면 로드한 그래프가 선언한 것만 안다.
@@ -236,8 +264,12 @@ Result<void> SkeletalMeshAnimationText::AppendDeclared(
             return Result<void>::Failure(name.Error());
         }
 
-        out_.Append(isFirst ? "Parameters:\n  " : "  ");
-        isFirst = false;
+        if (isFirst) {
+            AppendTitle("Parameters:");
+            isFirst = false;
+        }
+
+        out_.Append("  ");
         AppendName(&names, name.Value());
         out_.Append(":");
         if (const auto value = playback.FindParameter(name.Value(), parameter.type, initial)) {
@@ -250,10 +282,10 @@ Result<void> SkeletalMeshAnimationText::AppendDeclared(
             out_.Append(running && running.Value().isGivenByCaller ? " (given)" : "");
         }
 
-        out_.Append("\n");
+        EndLine();
     }
 
-    return out_.Status();
+    return Status();
 }
 
 void SkeletalMeshAnimationText::AppendLayers(const SkeletalMeshGraphPlayback& playback) noexcept {
@@ -268,8 +300,12 @@ void SkeletalMeshAnimationText::AppendLayers(const SkeletalMeshGraphPlayback& pl
             continue;
         }
 
-        out_.Append(isFirst ? "Layers:\n  " : "  ");
-        isFirst = false;
+        if (isFirst) {
+            AppendTitle("Layers:");
+            isFirst = false;
+        }
+
+        out_.Append("  ");
         AppendName(&caller.Names(), graph.path);
         out_.Append(": ");
         AppendAsset(graph.binding->Data().asset);
@@ -290,13 +326,16 @@ void SkeletalMeshAnimationText::AppendLayers(const SkeletalMeshGraphPlayback& pl
             }
         }
 
-        out_.Append("\n");
+        EndLine();
     }
 }
 
 void SkeletalMeshAnimationText::AppendMachines() noexcept {
     using skeletal_mesh_animation_text::Percent;
-    out_.Append(trace_.machines.IsEmpty() ? "" : "State machines:\n");
+    if (!trace_.machines.IsEmpty()) {
+        AppendTitle("State machines:");
+    }
+
     // 상태는 상태 기계의 순서로 모여 있다.
     usize state = 0;
     for (uint32 index = 0; index < trace_.machines.Size(); ++index) {
@@ -320,13 +359,16 @@ void SkeletalMeshAnimationText::AppendMachines() noexcept {
         }
 
         marks.Close();
-        out_.Append("\n");
+        EndLine();
     }
 }
 
 void SkeletalMeshAnimationText::AppendPlaybacks() noexcept {
     using skeletal_mesh_animation_text::Percent;
-    out_.Append(trace_.playbacks.IsEmpty() ? "" : "Playbacks:\n");
+    if (!trace_.playbacks.IsEmpty()) {
+        AppendTitle("Playbacks:");
+    }
+
     for (const AnimationTracedPlayback& playback : trace_.playbacks) {
         const AnimationGraphProgram& program = ProgramOf(trace_.nodes[playback.node].graph);
         const bool isBlend = playback.kind == AnimationReferenceKind::Blend;
@@ -354,7 +396,9 @@ void SkeletalMeshAnimationText::AppendPlaybacks() noexcept {
         }
 
         marks.Close();
-        out_.Append("\n");
+        const LineKind active = playback.leadsSync ? LineKind::Leading : LineKind::Item;
+        EndLine(skeletal_mesh_animation_text::IsShownAsZero(playback.weight) ? LineKind::Idle
+                                                                             : active);
     }
 }
 
@@ -363,7 +407,7 @@ void SkeletalMeshAnimationText::AppendPlaybacks() noexcept {
 Result<void> SkeletalMeshAnimationText::AppendNodes() noexcept {
     using namespace skeletal_mesh_animation_text;
     if (trace_.nodes.IsEmpty()) {
-        return out_.Status();
+        return Status();
     }
 
     Array<bool> shown(allocator_);
@@ -381,9 +425,9 @@ Result<void> SkeletalMeshAnimationText::AppendNodes() noexcept {
         return added;
     }
 
-    out_.Append("Nodes:\n");
+    AppendTitle("Nodes:");
     // Try 함수는 앞의 실패를 보지 않는다. 잃은 글 뒤에 이어 쓰지 않게 한다.
-    while (!pending.IsEmpty() && out_.Status()) {
+    while (!pending.IsEmpty() && Status()) {
         const PendingNode next = pending.Last();
         (void)pending.TryPopBack();
         const AnimationTracedNode* const traced = trace_.FindNode(next.graph, next.node);
@@ -399,20 +443,22 @@ Result<void> SkeletalMeshAnimationText::AppendNodes() noexcept {
 
         AppendNodeLabel(*traced);
         out_.AppendFormat(" {:.0f}%", Percent(traced->weight));
+        const LineKind kind = IsShownAsZero(traced->weight) ? LineKind::Idle : LineKind::Item;
         bool& isShown = shown[static_cast<usize>(traced - trace_.nodes.Data())];
         if (isShown) {
-            out_.Append(" (above)\n");
+            out_.Append(" (above)");
+            EndLine(kind);
             continue;
         }
 
         isShown = true;
-        out_.Append("\n");
+        EndLine(kind);
         if (auto pushed = PushInputs(*traced, next.depth + 1, pending); !pushed) {
             return pushed;
         }
     }
 
-    return out_.Status();
+    return Status();
 }
 
 Result<void> SkeletalMeshAnimationText::PushInputs(const AnimationTracedNode& traced, uint32 depth,
@@ -474,7 +520,10 @@ Result<void> SkeletalMeshAnimationText::AppendCompositions(
         return collected;
     }
 
-    out_.Append(handles.IsEmpty() ? "" : "Compositions:\n");
+    if (!handles.IsEmpty()) {
+        AppendTitle("Compositions:");
+    }
+
     for (const AnimationCompositionHandle handle : handles) {
         const auto status = compositions.Find(handle);
         if (!status) {
@@ -484,7 +533,8 @@ Result<void> SkeletalMeshAnimationText::AppendCompositions(
         out_.Append("  ");
         AppendAsset(status->asset);
         if (status->loading) {
-            out_.Append(" (loading)\n");
+            out_.Append(" (loading)");
+            EndLine();
             continue;
         }
 
@@ -508,18 +558,23 @@ Result<void> SkeletalMeshAnimationText::AppendCompositions(
         }
 
         marks.Close();
-        out_.Append("\n");
+        EndLine(skeletal_mesh_animation_text::IsShownAsZero(status->weight) ? LineKind::Idle
+                                                                            : LineKind::Item);
     }
 
-    return out_.Status();
+    return Status();
 }
 
 void SkeletalMeshAnimationText::AppendCurves(const CurveSet& curves) noexcept {
-    out_.Append(curves.Size() == 0 ? "" : "Curves:\n");
+    if (curves.Size() != 0) {
+        AppendTitle("Curves:");
+    }
+
     for (const CurveValue& curve : curves.Values()) {
         out_.Append("  ");
         AppendName(names_, curve.name);
-        out_.AppendFormat(": {:.2f}\n", curve.value);
+        out_.AppendFormat(": {:.2f}", curve.value);
+        EndLine();
     }
 }
 
@@ -531,21 +586,48 @@ void SkeletalMeshComponent::DescribeSingleAnimation(SkeletalMeshAnimationText& t
     const AssetId asset = singleNodeActive_ ? currentClip_.asset : animationToPlay_.asset;
     out.Append("Single animation: ");
     if (asset.IsNull()) {
-        out.Append("none\n");
+        out.Append("none");
+        text.EndLine(SkeletalMeshAnimationLine::Kind::Title);
         return;
     }
 
     text.AppendAsset(asset);
     const Optional<float> length = AnimationLength();
     if (IsClipLoadPending()) {
-        out.Append(" (loading)\n");
+        out.Append(" (loading)");
     } else if (!singleNodeActive_ || !hasClipBinding_ || !length) {
-        out.Append(" (not playing)\n");
+        out.Append(" (not playing)");
     } else if (LoadedAnimationBlend() != nullptr) {
-        out.AppendFormat(" at {:.2f}\n", clipTime_);
+        out.AppendFormat(" at {:.2f}", clipTime_);
     } else {
-        out.AppendFormat(" {:.2f}/{:.2f}s\n", clipTime_, *length);
+        out.AppendFormat(" {:.2f}/{:.2f}s", clipTime_, *length);
     }
+
+    text.EndLine(SkeletalMeshAnimationLine::Kind::Title);
+}
+
+Result<void> SkeletalMeshComponent::DescribeLeader(SkeletalMeshAnimationText& text,
+                                                   ObjectHandle leader,
+                                                   StringBuilderBase& out) const noexcept {
+    out.Append("Follows: ");
+    // 처리기 안에서 부르면 leader가 이미 사라졌을 수 있다.
+    World* const world = HasWorld() ? &GetWorld() : nullptr;
+    String path(clipLocal_.GetAllocator());
+    if (world != nullptr) {
+        const auto found = world->Objects().GetObjectPath(world->Access(), leader, path);
+        if (!found && found.Error() == ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(found.Error());
+        }
+    }
+
+    if (path.IsEmpty()) {
+        out.AppendFormat("component #{}", leader.slot);
+    } else {
+        out.Append(path.View());
+    }
+
+    text.EndLine(SkeletalMeshAnimationLine::Kind::Title);
+    return text.Status();
 }
 
 Result<void> SkeletalMeshComponent::DescribePostProcess(
@@ -565,41 +647,27 @@ Result<void> SkeletalMeshComponent::DescribePostProcess(
                             initialParameters_.View(), parts);
 }
 
-Result<void> SkeletalMeshComponent::DescribeAnimation(
-    StringBuilderBase& out, const SkeletalMeshAnimationDescription& parts) const noexcept {
-    if (const ObjectHandle leader = LeaderPoseComponent(); !leader.IsNull()) {
-        out.Append("Follows: ");
-        // 처리기 안에서 부르면 leader가 이미 사라졌을 수 있다.
-        World* const world = HasWorld() ? &GetWorld() : nullptr;
-        String path(clipLocal_.GetAllocator());
-        if (world != nullptr) {
-            const auto found = world->Objects().GetObjectPath(world->Access(), leader, path);
-            if (!found && found.Error() == ErrorCode::OutOfMemory) {
-                return Result<void>::Failure(found.Error());
-            }
-        }
-
-        if (path.IsEmpty()) {
-            out.AppendFormat("component #{}", leader.slot);
-        } else {
-            out.Append(path.View());
-        }
-
-        out.Append("\n");
-        return out.Status();
-    }
-
+Result<void>
+SkeletalMeshComponent::DescribeAnimation(StringBuilderBase& out,
+                                         const SkeletalMeshAnimationDescription& parts,
+                                         Array<SkeletalMeshAnimationLine>* lines) const noexcept {
     const auto* const loader =
         HasWorld() ? GetWorld().GetSubsystem<ComponentAssetLoader>() : nullptr;
     SkeletalMeshAnimationText text(out, AnimationNames(),
                                    loader != nullptr ? loader->Manager() : nullptr,
-                                   clipLocal_.GetAllocator());
+                                   clipLocal_.GetAllocator(), lines);
+    if (const ObjectHandle leader = LeaderPoseComponent(); !leader.IsNull()) {
+        return DescribeLeader(text, leader, out);
+    }
+
     if (animationMode_ == rocks::AnimationMode::AnimationSingleNode) {
         DescribeSingleAnimation(text, out);
     } else if (animationMode_ == rocks::AnimationMode::AnimationCustomMode) {
-        out.Append("Custom\n");
+        out.Append("Custom");
+        text.EndLine(SkeletalMeshAnimationLine::Kind::Title);
     } else if (animationGraph_.IsNull()) {
-        out.Append("Animation graph: none\n");
+        out.Append("Animation graph: none");
+        text.EndLine(SkeletalMeshAnimationLine::Kind::Title);
     } else {
         SkeletalMeshAnimationText::GraphHeading heading;
         heading.title = "Animation graph";
@@ -628,7 +696,7 @@ Result<void> SkeletalMeshComponent::DescribeAnimation(
         text.AppendCurves(clipCurves_);
     }
 
-    return out.Status();
+    return text.Status();
 }
 
 } // namespace rocks

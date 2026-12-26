@@ -48,6 +48,7 @@
 #include <WorldIntegration/Components/ClipInSlotOptions.h>
 #include <WorldIntegration/Components/SkeletalMeshAnimationAdvance.h>
 #include <WorldIntegration/Components/SkeletalMeshAnimationDescription.h>
+#include <WorldIntegration/Components/SkeletalMeshAnimationLine.h>
 #include <WorldIntegration/Components/SkeletalMeshClipEvent.h>
 #include <WorldIntegration/Components/SkeletalMeshClipEventChannel.h>
 #include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.h>
@@ -1055,9 +1056,11 @@ public:
     //   StringBuilder<4096> text(allocator);
     //   if (auto described = mesh.DescribeAnimation(text); !described) { return described; }
     //   Log::Info(LogGame, "{Animation}", text.View());
+    //
+    // lines를 주면 쓴 줄마다 out 안의 자리와 종류를 끝에 붙인다. 오류가 나면 그때까지의 줄이다.
     Result<void>
-    DescribeAnimation(StringBuilderBase& out,
-                      const SkeletalMeshAnimationDescription& parts = {}) const noexcept;
+    DescribeAnimation(StringBuilderBase& out, const SkeletalMeshAnimationDescription& parts = {},
+                      Array<SkeletalMeshAnimationLine>* lines = nullptr) const noexcept;
 
     // --- 후처리 그래프(Docs/Design/AnimationGraph 19.9절 — UE Post Process Animation Blueprint)
     // --- 재생이 끝난 pose를 받아 고치는 그래프다. 재생 방식과 상관없이, 컴포지션과 관성 블렌드
@@ -2323,6 +2326,9 @@ private:
     // 단일 재생의 제목이다(SkeletalMeshAnimationText.cpp).
     void DescribeSingleAnimation(SkeletalMeshAnimationText& text,
                                  StringBuilderBase& out) const noexcept;
+    // 따르는 컴포넌트의 경로다. 오류: 할당 실패.
+    Result<void> DescribeLeader(SkeletalMeshAnimationText& text, ObjectHandle leader,
+                                StringBuilderBase& out) const noexcept;
     // 후처리를 쓰면 제목과 켠 부분을 쓴다. 오류: DescribeAnimation과 같다.
     Result<void> DescribePostProcess(SkeletalMeshAnimationText& text,
                                      const SkeletalMeshAnimationDescription& parts) const noexcept;

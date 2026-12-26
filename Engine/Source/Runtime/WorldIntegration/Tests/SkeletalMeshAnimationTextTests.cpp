@@ -566,6 +566,59 @@ TEST(SkeletalMeshAnimationText_FollowsALeader) {
     CHECK(rig.Reads(expected.View()));
 }
 
+// --- 줄의 종류 ---
+
+using Line = SkeletalMeshAnimationLine;
+
+// 줄마다 종류 한 글자를 이어 쓴다: 제목 T, 내용 I, 이끄는 것 L, 0% Z, 실패 F.
+struct LineSummary {
+    template <typename Rig>
+    LineSummary(Rig& rig, const Parts& parts) noexcept
+        : text(rig.fixture.allocator), lines(rig.fixture.allocator),
+          summary(rig.fixture.allocator) {
+        // 앞에 다른 글이 있어도 자리는 text 안의 것이다.
+        text.Append("before\n> ");
+        const usize start = text.ByteCount();
+        CHECK(rig.With([&](SkeletalMeshComponent& c) noexcept {
+            return c.DescribeAnimation(text, parts, &lines).IsOk();
+        }));
+        usize next = start;
+        for (const Line& line : lines) {
+            // 줄은 빈틈없이 이어지고 줄 바꿈은 들지 않는다.
+            CHECK(line.begin == next && text.View().Data()[line.begin + line.size] == '\n');
+            next = line.begin + line.size + 1;
+            constexpr char Letters[] = {'T', 'I', 'L', 'Z', 'F'};
+            summary.Append(StringView(&Letters[static_cast<usize>(line.kind)], 1));
+        }
+
+        CHECK(next == text.ByteCount());
+    }
+
+    StringBuilder<TextBytes> text;
+    Array<Line> lines;
+    StringBuilder<64> summary;
+};
+
+TEST(SkeletalMeshAnimationText_LineKinds) {
+    {
+        TextRig<NodeRig> rig;
+        REQUIRE(rig.ready && rig.UseGraph(rig.NewSyncGraph(false)) && rig.Tick(0.125));
+        const LineSummary lines(rig, OnlyPlaybacks);
+        CHECK(lines.summary.View() == StringView("TTLI"));
+    }
+    {
+        TextRig<PostRig> rig;
+        REQUIRE(rig.ready && rig.UseGraph() && rig.Tick(Quarter));
+        // Speed가 0에 가까우면 둘째 클립의 가중이 0%로 보인다.
+        REQUIRE(rig.Set("Speed", 0.001f) && rig.Tick(Quarter));
+        CHECK(LineSummary(rig, OnlyPlaybacks).summary.View() == StringView("TTIZ"));
+        CHECK(LineSummary(rig, OnlyNodes).summary.View() == StringView("TTIIIIZ"));
+        CHECK(LineSummary(rig, OnlyStates).summary.View() == StringView("TTIIIIII"));
+        REQUIRE(rig.SetGraph(AssetId{}));
+        CHECK(LineSummary(rig, Parts{}).summary.View() == StringView("T"));
+    }
+}
+
 // 앞에 있던 글 뒤에 붙인다. 길이가 정해진 builder에서 넘치면 잘렸다고만 알린다.
 TEST(SkeletalMeshAnimationText_BoundedBuilder) {
     TextRig<PostRig> rig;
@@ -624,6 +677,33 @@ TEST(SkeletalMeshAnimationText_AllocationFailures) {
     }
 }
 
+// 줄의 목록을 잃어도 오류다. 남은 줄은 앞에서부터의 것이다.
+TEST(SkeletalMeshAnimationText_LineAllocationFailures) {
+    TextRig<PostRig> rig;
+    REQUIRE(rig.ready && rig.UseGraph() && rig.Tick(Quarter));
+    const LineSummary whole(rig, Parts{});
+    NFailAllocator failing(rig.fixture.allocator);
+    uint64 failures = 0;
+    bool finished = false;
+    for (uint64 attempt = 1; attempt <= MaxTextAttempts && !finished; ++attempt) {
+        StringBuilder<TextBytes> out(rig.fixture.allocator);
+        Array<Line> lines(failing);
+        failing.FailOnAttempt(attempt);
+        ErrorCode error = ErrorCode::None;
+        REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+            error = ErrorOf(c.DescribeAnimation(out, Parts{}, &lines));
+            return true;
+        }));
+        finished = failing.Attempts() < attempt;
+        failing.DisableFailure();
+        CHECK(error == (finished ? ErrorCode::None : ErrorCode::OutOfMemory));
+        CHECK(finished ? lines.Size() == whole.lines.Size() : lines.Size() < whole.lines.Size());
+        failures += finished ? 0 : 1;
+    }
+
+    CHECK(finished && failures > 0);
+}
+
 // 마지막 갱신이 실패했으면 그래프의 앞 모습을 쓰지 않는다. 다음에 성공하면 다시 나온다.
 TEST(SkeletalMeshAnimationText_FailedUpdate) {
     uint64 failures = 0;
@@ -641,6 +721,7 @@ TEST(SkeletalMeshAnimationText_FailedUpdate) {
         const String text = rig.Describe(OnlyPlaybacks);
         if (text.View() == StringView("Animation graph: Main (update failed)\n")) {
             ++failures;
+            CHECK(LineSummary(rig, OnlyPlaybacks).summary.View() == StringView("F"));
         } else {
             CHECK(text.View().StartsWith("Animation graph: Main (playing)\nPlaybacks:\n",
                                          StringComparison::CaseSensitive));

@@ -9,6 +9,7 @@
 #include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
 #include <WorldIntegration/Components/SkeletalMeshAnimationDescription.h>
+#include <WorldIntegration/Components/SkeletalMeshAnimationLine.h>
 
 namespace rocks {
 
@@ -26,9 +27,11 @@ struct AnimationGraphParameterValue;
 //   SkeletalMeshAnimationText text(out, names, manager, allocator);
 //   if (auto wrote = text.AppendGraph(heading, playback, initial, parts); !wrote) { return wrote; }
 //   if (auto wrote = text.AppendCompositions(compositions); !wrote) { return wrote; }
-//   return out.Status();
+//   return text.Status();
 class SkeletalMeshAnimationText {
 public:
+    using LineKind = SkeletalMeshAnimationLine::Kind;
+
     // 그래프 하나의 제목이다.
     struct GraphHeading {
         StringView title;
@@ -40,11 +43,19 @@ public:
         bool isSkipped = false;
     };
 
-    // names와 assets는 nullptr일 수 있다. out과 함께 이 객체보다 오래 산다.
+    // names, assets, lines는 nullptr일 수 있다. out과 함께 이 객체보다 오래 산다. lines에는 끝낸
+    // 줄마다 out 안의 자리와 종류를 붙인다.
     SkeletalMeshAnimationText(StringBuilderBase& out, NamePool* names, const AssetManager* assets,
-                              Allocator& allocator) noexcept
-        : out_(out), names_(names), assets_(assets), allocator_(allocator), trace_(allocator) {
+                              Allocator& allocator,
+                              Array<SkeletalMeshAnimationLine>* lines) noexcept
+        : out_(out), names_(names), assets_(assets), allocator_(allocator), trace_(allocator),
+          lines_(lines), lineBegin_(out.ByteCount()) {
     }
+
+    // 지금 줄을 끝낸다.
+    void EndLine(LineKind kind = LineKind::Item) noexcept;
+    // 글이나 줄의 목록을 잃은 첫 실패다.
+    Result<void> Status() const noexcept;
 
     // 에셋의 경로다. 모르면 id다.
     void AppendAsset(AssetId asset) noexcept;
@@ -58,6 +69,8 @@ public:
     void AppendCurves(const CurveSet& curves) noexcept;
 
 private:
+    // 부분의 제목 줄이다.
+    void AppendTitle(StringView title) noexcept;
     // pool의 글자다. 빈 이름이면 "None"이다.
     void AppendName(NamePool* names, Name name) noexcept;
     Result<void> AppendParameters(const SkeletalMeshGraphPlayback& playback,
@@ -93,6 +106,9 @@ private:
     const AssetManager* assets_;
     Allocator& allocator_;
     AnimationGraphTrace trace_;
+    Array<SkeletalMeshAnimationLine>* lines_;
+    usize lineBegin_;
+    bool losesLines_ = false;
 };
 
 } // namespace rocks
