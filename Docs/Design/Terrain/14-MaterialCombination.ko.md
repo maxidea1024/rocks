@@ -423,7 +423,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | PhysicalMaterialOutput | `PhysicalMaterial` / `PHYSICAL_MATERIAL` | 1 | "Input missing" 오류 | 16 |
 
 - `outputChecks`가 최대 수(넘으면 `BudgetExceeded` 오류)와 물리 재질이 빈 원소("Physical material not set.")를 검사한다.
-- 두 출력을 읽는 pass는 TN11(grass)과 TN15(물리 재질)가 만든다. 그때까지 노드가 있으면 쿠킹 Warning이다: 출력이 계산되지만 아직 읽는 곳이 없다고 알린다. 소비자를 만드는 단계가 이 Warning을 지운다.
+- 두 출력은 grass map을 그리는 pass가 읽는다(6.8.2절과 [4.7절](04-MaterialCollision.ko.md)).
 
 **구현에서 정한 것(TN5c1, 개정 123).**
 
@@ -467,7 +467,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - **구멍.** `terrainHoleMaterial`·`overrideHoleMaterial`을 더한다. 특수 엔진 머티리얼이라 Masked로 덮지 못하면 UE처럼 사용자에게 알린다.
 - **값 API.** `SetTerrainMaterialScalarParameterValue`·`…Vector…`·`…Texture…`가 그 proxy의 모든 component instance에 넣는다. 나중에 만들어지는 component에도 같은 값을 넣는다.
 - **태그.** 지형은 `TerrainMaterial` 태그 대신 쓰는 조합의 레시피를 낸다(TND-M6).
-- 물리 머티리얼 출력의 소비는 TN15e, grass 출력의 소비는 TN11이다. 두 노드의 정의·속성·핀은 여기서 등록하고, 소비자가 없는 동안 쿠킹 Warning을 낸다.
+- 물리 머티리얼 출력의 소비는 TN15e, grass 출력의 소비는 TN11이다. 두 노드의 정의·속성·핀은 여기서 등록한다.
 
 ### 14.7.1 TN5e1 세부(2026-12-23, 개정 129, 리뷰 반영 130)
 

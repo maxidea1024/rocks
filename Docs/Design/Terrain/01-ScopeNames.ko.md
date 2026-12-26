@@ -35,13 +35,12 @@ UE `Landscape` 런타임 모듈과 `LandscapeEditor` 에디터 모듈의 기능�
 | `ULandscapeMeshCollisionComponent` | 들이지 않는다 | UE 5.7 폐기(컴포넌트 카탈로그 8장 테이블) |
 | 런타임 edge fixup(`ULandscapeHeightmapTextureEdgeFixup`·`FLandscapeGroup`·`landscape.PatchStreamingMipEdges`) | 들이지 않는다 | 쿠킹 때 맞춘다(TND15 — 9.3절) |
 | 정적 조명 lightmap(`LandscapeLight.cpp`, `StaticLightingResolution`, `bCastStaticShadow`) | 들이지 않는다 | Rocks 정적 조명 굽기 계획이 생길 때 그 문서가 정한다(렌더러 RS7 `StaticLighting::Baked` 표본) |
-| Nanite 지형(`ULandscapeNaniteComponent`) | 후속 TN15 | Polyte 선행(카탈로그 8장) |
+| Nanite 지형(`ULandscapeNaniteComponent`) | TN15f([16장](16-PolyteTerrain.ko.md)) | Polyte 메시(PY1–PY10) 위에 선다 |
 | runtime virtual texture 그리기 | 후속 TN15 | 렌더러에 RVT가 없다 |
 | ray tracing 지형 형상 | 후속 | 렌더러 RS11 `RayScene` 뒤 |
 | Blueprint brush(`ALandscapeBlueprintBrushBase`)·Blueprint 사용자 도구(`LE/Private/LandscapeEdModeBPCustomTools.cpp`) | 후속 TN15에서 Sparks 스크립트 brush·사용자 도구로 | Rocks에는 Blueprint가 없다. 같은 자리(절차 edit layer)는 5장이 먼저 마련한다 |
 | LandscapePatch 플러그인(`Engine/Plugins/Editor/LandscapePatch` — 메시에 붙는 patch edit layer) | TN15a–TN15d(15장) | 절차 edit layer 위에 선다 |
 | GPU 물리 머티리얼 출력(`LandscapePhysicalMaterial.cpp`), `bBakeMaterialPositionOffsetIntoCollision` | TN15e([4.7절](04-MaterialCollision.ko.md)) | 우세 layer 방식(4.3절)이 먼저 |
-| 머티리얼 위치 오프셋을 충돌에 굽기(`bBakeMaterialPositionOffsetIntoCollision` — `L/Classes/LandscapeProxy.h:868`) | 후속 TN15 | GPU 머티리얼 읽기(TNR10)와 같은 경로를 쓴다 |
 | render target으로 그리기·가져오기·내보내기(`ALandscape::RenderHeightmap`·`RenderWeightmap(s)` — `L/Classes/Landscape.h:355–381`, `LandscapeProxy.h:1259·1575–1586`) | 후속 TN15 | Rocks에 render target 에셋이 생길 때. 같은 데이터는 파일 가져오기·내보내기(8.8절)로 다룬다 |
 | distance field·간접 조명 영향·holdout 마커(`bAffectDistanceFieldLighting`·`bAffectDynamicIndirectLighting`·`bHoldout` — `LandscapeProxy.h:751–782·818`), component `bUseAsOccluder` | 렌더러 기능이 생길 때 | 렌더러에 그 기능이 생기면 공유 속성과 `TerrainRenderDesc` 마커를 함께 더한다(VSM 묶음과 같은 규칙 — 2.5절) |
 | foliage 칠 도구 | 범위 밖 | UE도 Foliage 모듈(별개 편집 모드)이다. 식생 문서가 정한다 |
