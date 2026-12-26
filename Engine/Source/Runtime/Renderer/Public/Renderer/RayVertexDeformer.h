@@ -6,6 +6,7 @@
 #include <Core/Result.h>
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/GraphTypes.h>
+#include <Renderer/RayGeometryCache.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 #include <Shared/RaySceneLayout.h>
 
@@ -28,11 +29,14 @@ EncodeRayDeformStreams(const RenderMesh& mesh,
 
 // 움직이는 표면 하나의 정점을 이번 그래프에 쓰는 일이다(Docs/Design/RayScene 4.7절).
 struct RayVertexDeformJob {
-    // 장면 행과 GPU Scene 행이다.
+    // 장면 행(지형이면 지형 테이블의 행)과 GPU Scene 행이다.
     uint32 row = 0;
     uint32 gpuRow = 0;
     RenderMeshId meshId;
+    // 삼각형과 정점 수를 주는 메시다. 지형이면 PlanDeform이 그 크기의 격자로 채운다.
     const RenderMesh* mesh = nullptr;
+    // 지형이면 그 값이다(4.8절).
+    RayTerrainGeometry terrain;
     // 결과다. 정점은 local 위치 float3이고, 삼각형이 있는 구획마다 차례로 메시의 정점 0이 놓인
     // byte가 sectionOffsets에 있다(자리는 부르는 쪽이 준다).
     GraphBuffer vertices;

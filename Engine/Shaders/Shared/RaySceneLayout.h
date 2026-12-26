@@ -46,6 +46,8 @@ ROCKS_RAY_SCENE_CONSTANT RayInstanceBytes = 64u;
 // (첫 byte, stride | 형식 << 16)이다. 형식 0은 stream이 없는 location이다.
 ROCKS_RAY_SCENE_CONSTANT RayDeformRecordUint4Count = 7u;
 ROCKS_RAY_SCENE_CONSTANT RayDeformStreamsUint4 = 1u;
+// 지형은 첫 stream 칸이 (subsection 한 변의 정점 수, 한 변의 subsection 수, LOD bias, 0)이다(4.8절).
+ROCKS_RAY_SCENE_CONSTANT RayDeformTerrainUint4 = 1u;
 ROCKS_RAY_SCENE_CONSTANT RayDeformLocationCount = 12u;
 ROCKS_RAY_SCENE_CONSTANT RayDeformStrideMask = 65535u;
 // 쓴 정점 하나의 byte다(local 위치 float3).

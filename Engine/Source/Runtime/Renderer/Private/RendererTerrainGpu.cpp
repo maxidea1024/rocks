@@ -61,18 +61,19 @@ const char* TerrainResourceStateName(RenderResourceState state) noexcept {
 
 } // namespace
 
-bool BindTerrainHeightmap(GraphPassContext& pass, const DrawBatch& draw) noexcept {
+bool BindTerrainHeightmap(GraphPassContext& pass, const TerrainBindingSlots& slots,
+                          GraphTexture heightmap, bool compute) noexcept {
     graphics::CommandContext& commands = pass.Commands();
-    const graphics::TextureHandle texture = pass.Texture(draw.terrainHeightmap);
+    const graphics::TextureHandle texture = pass.Texture(heightmap);
     for (uint32 stage = 0; stage < TerrainBindingStageCount; ++stage) {
-        if (draw.terrainSlots->textures[stage] != NoTerrainBindingSlot) {
-            commands.SetTexture(MaterialStages[stage], draw.terrainSlots->textures[stage], texture);
+        const graphics::ShaderStage bindStage = MaterialBindStage(compute, stage);
+        if (slots.textures[stage] != NoTerrainBindingSlot) {
+            commands.SetTexture(bindStage, slots.textures[stage], texture);
         }
 
-        if (draw.terrainSlots->samplers[stage] != NoTerrainBindingSlot) {
+        if (slots.samplers[stage] != NoTerrainBindingSlot) {
             const graphics::SamplerDesc sampler = TerrainHeightmapSamplerDesc(stage);
-            if (!commands.SetSampler(MaterialStages[stage], draw.terrainSlots->samplers[stage],
-                                     &sampler)) {
+            if (!commands.SetSampler(bindStage, slots.samplers[stage], &sampler)) {
                 return false;
             }
         }
@@ -81,15 +82,16 @@ bool BindTerrainHeightmap(GraphPassContext& pass, const DrawBatch& draw) noexcep
     return true;
 }
 
-void UnbindTerrainHeightmap(graphics::CommandContext& commands,
-                            const TerrainBindingSlots& slots) noexcept {
+void UnbindTerrainHeightmap(graphics::CommandContext& commands, const TerrainBindingSlots& slots,
+                            bool compute) noexcept {
     for (uint32 stage = 0; stage < TerrainBindingStageCount; ++stage) {
         if (slots.textures[stage] != NoTerrainBindingSlot) {
-            commands.ClearTexture(MaterialStages[stage], slots.textures[stage]);
+            commands.ClearTexture(MaterialBindStage(compute, stage), slots.textures[stage]);
         }
 
         if (slots.samplers[stage] != NoTerrainBindingSlot) {
-            (void)commands.SetSampler(MaterialStages[stage], slots.samplers[stage], nullptr);
+            (void)commands.SetSampler(MaterialBindStage(compute, stage), slots.samplers[stage],
+                                      nullptr);
         }
     }
 }

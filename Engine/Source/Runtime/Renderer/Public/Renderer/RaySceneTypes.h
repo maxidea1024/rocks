@@ -1,0 +1,47 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Vector3.h>
+#include <RenderData/RenderIds.h>
+
+namespace rocks::render {
+
+// 장면의 인스턴스 하나를 광선 추적에 넣는 방식이다(Docs/Design/RayScene 1.4절).
+struct RayInstanceTraits {
+    // RayMask*의 조합이다. 0이면 장면에 넣지 않는다.
+    uint32 mask = 0;
+    // 양면 머티리얼이 있어 면 가리기를 끈다.
+    bool twoSided = false;
+    // 셰이더가 후보마다 구획을 본다.
+    bool forceNonOpaque = false;
+};
+
+// 주 view 하나의 지형 LOD다. lods는 RenderViewResult::terrainLods이고 block은 TerrainFrame의 LOD
+// 블록 번호다.
+struct RayTerrainViewLods {
+    ViewId view;
+    uint32 block = 0;
+    Span<const float> lods;
+};
+
+// 광선 추적 장면을 만드는 view 하나다.
+struct RaySceneViewDesc {
+    ViewId view;
+    Vec3d origin;
+    // 이 view의 지형 LOD 블록(RenderViewResult::terrainLods)과 그 번호(TerrainFrame의 블록)다.
+    // 비었으면 이 view에 지형이 없다.
+    Span<const float> terrainLods;
+    uint32 terrainLodBlock = 0;
+};
+
+// view의 TLAS에 넣을 인스턴스 하나다. BLAS가 아직 없을 수 있다(GPU 쪽이 거른다).
+struct RayInstanceCandidate {
+    // RayGeometryCache의 칸이다.
+    uint32 geometry = 0;
+    // RayInstance의 idAndMask와 hitGroupOffsetAndFlags다.
+    uint32 idAndMask = 0;
+    uint32 hitGroupOffsetAndFlags = 0;
+};
+
+} // namespace rocks::render

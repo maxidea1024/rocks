@@ -1,0 +1,370 @@
+#include "TerrainDrawBench.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Containers/Array.h>
+#include <Graphics/AccelerationStructure.h>
+#include <Renderer/RayGeometryCache.h>
+#include <Renderer/RaySceneInstances.h>
+#include <Renderer/RaySceneSettings.h>
+#include <Renderer/TerrainRayGrid.h>
+#include <Shared/RaySceneLayout.h>
+#include <TestSupport/Test.h>
+
+// 광선 추적 장면의 지형 시험이다(Docs/Design/RayScene 4.8절): LOD마다의 격자, view마다
+// component마다의 BLAS 칸과 기록, 모양이 바뀔 때만의 갱신, 마스크와 설정, 격자의 index.
+using namespace rocks;
+using namespace rocks::render;
+
+namespace ray_scene_terrain_tests_file {
+
+using namespace terrain_draw_bench;
+
+constexpr ViewId FirstView{SlotHandle{0, 1}};
+constexpr ViewId SecondView{SlotHandle{1, 1}};
+constexpr uint32 ShadowMask = RayMaskOpaqueShadow;
+constexpr uint32 SeenMask = RayMaskOpaque | RayMaskOpaqueReflection;
+
+// 지형 둘을 나란히 놓은 장면이다. LOD는 view마다 칸마다 시험이 정한다.
+//
+// 사용 예:
+//   Bench bench;
+//   REQUIRE(bench.ready && bench.AddPair());
+//   bench.lods[0][1] = 2.0f;
+//   REQUIRE(bench.Apply());
+struct Bench {
+    Bench() noexcept : geometries(draw.allocator), instances(draw.allocator), ready(draw.ready) {
+    }
+
+    ~Bench() {
+        draw.scene.Clear(draw.meshes, draw.materials.table);
+    }
+
+    bool Apply(const SceneChangeList& changes = {}) noexcept {
+        ++draw.frame;
+        RenderTerrainTable& table = draw.scene.Terrains();
+        if (!table.Reserve(changes)) {
+            return false;
+        }
+
+        table.Apply(changes, draw.materials.table, draw.gpu);
+        if (!draw.gpu.Update(draw.scene, draw.meshes, draw.frame)) {
+            return false;
+        }
+
+        draw.gpu.MarkUploaded();
+        geometries.BeginRequests(draw.frame);
+        RaySceneViewDesc views[2];
+        for (uint32 view = 0; view < 2; ++view) {
+            views[view].view = view == 0 ? FirstView : SecondView;
+            views[view].terrainLods = Span<const float>(lods[view], table.LodCellCount());
+            views[view].terrainLodBlock = view + 3;
+        }
+
+        return table.LodCellCount() <= 2 &&
+               instances
+                   .Update(draw.scene, draw.gpu, draw.meshes, draw.materials.table, geometries,
+                           Span<const RaySceneViewDesc>(views, viewCount), settings, draw.frame)
+                   .IsOk();
+    }
+
+    bool AddPair() noexcept {
+        RenderTerrainAdd adds[2] = {{Terrain(0), TerrainAt(0.0)}, {Terrain(1), TerrainAt(200.0)}};
+        for (RenderTerrainAdd& add : adds) {
+            add.desc.materials = Span<const RenderMaterialId>(&material, 1);
+        }
+
+        SceneChangeList changes;
+        changes.terrainAdds = adds;
+        return Apply(changes);
+    }
+
+    bool Change(uint32 index, const TerrainRenderDesc& desc) noexcept {
+        const RenderTerrainUpdate update{Terrain(index), desc};
+        SceneChangeList changes;
+        changes.terrainUpdates = Span<const RenderTerrainUpdate>(&update, 1);
+        return Apply(changes);
+    }
+
+    void BuildAll() noexcept {
+        while (!geometries.Pending().IsEmpty()) {
+            geometries.MarkBuilt(geometries.Pending()[0]);
+        }
+
+        while (!geometries.Updates().IsEmpty()) {
+            geometries.MarkUpdated(geometries.Updates()[0]);
+        }
+    }
+
+    uint32 SlotOf(usize candidate) const noexcept {
+        return instances.Candidates()[candidate].geometry;
+    }
+
+    uint32 MaskOf(usize candidate) const noexcept {
+        return instances.Candidates()[candidate].idAndMask >> 24;
+    }
+
+    uint32 RecordOf(usize candidate) const noexcept {
+        return instances.Candidates()[candidate].hitGroupOffsetAndFlags &
+               graphics::MaxRayInstanceValue;
+    }
+
+    DrawBench draw;
+    RenderMaterialId material = renderer_test::DrawMaterialId;
+    RayGeometryCache geometries;
+    RaySceneInstances instances;
+    RaySceneSettings settings;
+    float lods[2][2] = {};
+    uint32 viewCount = 1;
+    bool ready = false;
+};
+
+// component마다 그 LOD의 격자 크기인 칸 하나와 기록 하나다. LOD는 bias를 더하고 마지막 LOD에서
+// 멈춘다.
+TEST(RaySceneTerrain_UsesTheLodGridOfTheView) {
+    Bench bench;
+    REQUIRE(bench.ready && bench.AddPair());
+    REQUIRE(bench.instances.Candidates().Size() == 2);
+    CHECK(bench.SlotOf(0) != bench.SlotOf(1));
+    for (uint32 row = 0; row < 2; ++row) {
+        const RayGeometry& geometry = bench.geometries.Slot(bench.SlotOf(row));
+        CHECK(geometry.deformed && geometry.terrain.IsTerrain());
+        CHECK(geometry.terrain.sideVertices == SubsectionQuads + 1);
+        CHECK(geometry.terrain.subsections == Subsections && geometry.terrain.lodBlock == 3);
+        CHECK(geometry.terrain.material == renderer_test::DrawMaterialId);
+        CHECK(geometry.row == row && geometry.sectionCount == 1);
+        CHECK(geometry.gpuRow == bench.draw.scene.Terrains().GpuRow(row));
+        CHECK(geometry.triangleCount == Subsections * Subsections * 2 * 63 * 63);
+        const shader::ShaderUint4 record = bench.instances.Records()[bench.RecordOf(row)];
+        CHECK(record.x == geometry.firstTriangle && record.y == RayGeometryCastShadow);
+        CHECK((bench.instances.Candidates()[row].idAndMask & graphics::MaxRayInstanceValue) ==
+              geometry.gpuRow);
+    }
+
+    bench.lods[0][0] = 1.75f;
+    bench.lods[0][1] = 40.0f;
+    REQUIRE(bench.Apply());
+    CHECK(bench.geometries.Slot(bench.SlotOf(0)).terrain.sideVertices == 32);
+    CHECK(bench.geometries.Slot(bench.SlotOf(1)).terrain.sideVertices == 2);
+    bench.settings.terrainLodBias = 2;
+    REQUIRE(bench.Apply());
+    CHECK(bench.geometries.Slot(bench.SlotOf(0)).terrain.sideVertices == 8);
+    CHECK(bench.geometries.Slot(bench.SlotOf(0)).terrain.lodBias == 2);
+    CHECK(bench.geometries.Slot(bench.SlotOf(1)).terrain.sideVertices == 2);
+}
+
+// 바뀐 것이 없으면 갱신하지 않고도 장면에 있다. 자기 LOD나 더 거친 이웃의 LOD가 바뀌면 고친다.
+TEST(RaySceneTerrain_UpdatesOnlyWhenTheShapeChanges) {
+    Bench bench;
+    REQUIRE(bench.ready && bench.AddPair());
+    RayGeometryCache& cache = bench.geometries;
+    bench.BuildAll();
+    const uint32 first = bench.SlotOf(0);
+    const uint32 second = bench.SlotOf(1);
+    REQUIRE(bench.Apply());
+    CHECK(cache.Updates().IsEmpty() && cache.Pending().IsEmpty());
+    CHECK(cache.IsCurrent(first) && cache.IsCurrent(second));
+
+    // 둘째가 거칠어지면 첫째의 경계도 바뀐다.
+    bench.lods[0][1] = 0.5f;
+    REQUIRE(bench.Apply());
+    CHECK(cache.Updates().Size() == 2 && !cache.IsCurrent(first));
+    bench.BuildAll();
+    CHECK(cache.IsCurrent(first) && cache.IsCurrent(second));
+
+    // 첫째가 둘째보다 고운 채로 바뀌면 둘째는 그대로다.
+    bench.lods[0][0] = 0.25f;
+    REQUIRE(bench.Apply());
+    REQUIRE(cache.Updates().Size() == 1);
+    CHECK(cache.Updates()[0] == first && cache.IsCurrent(second));
+    bench.BuildAll();
+
+    // 정수 LOD가 바뀌면 격자의 크기가 달라져 옛 칸을 바로 놓는다.
+    bench.lods[0][0] = 1.0f;
+    REQUIRE(bench.Apply());
+    CHECK(bench.geometries.Slot(bench.SlotOf(0)).terrain.sideVertices == 32);
+    CHECK(cache.Pending().Size() == 1 && cache.Pending()[0] == bench.SlotOf(0));
+    CHECK(bench.SlotOf(1) == second);
+}
+
+// 높이나 배치가 바뀌면 고친다. 고치지 못한 칸은 다음 프레임에 다시 시도한다.
+TEST(RaySceneTerrain_UpdatesWhenTheTerrainChanges) {
+    Bench bench;
+    REQUIRE(bench.ready && bench.AddPair());
+    RayGeometryCache& cache = bench.geometries;
+    bench.BuildAll();
+    TerrainRenderDesc desc = TerrainAt(0.0);
+    desc.materials = Span<const RenderMaterialId>(&bench.material, 1);
+    desc.heightmapRevision = 7;
+    REQUIRE(bench.Change(0, desc));
+    REQUIRE(cache.Updates().Size() == 1 && cache.Updates()[0] == bench.SlotOf(0));
+    REQUIRE(bench.Apply());
+    CHECK(cache.Updates().Size() == 1);
+    bench.BuildAll();
+    REQUIRE(bench.Apply());
+    CHECK(cache.Updates().IsEmpty());
+
+    // 잃어버린 BLAS는 모양이 그대로여도 다시 빌드한다.
+    cache.MarkLost(bench.SlotOf(0));
+    CHECK(!cache.IsCurrent(bench.SlotOf(0)) && cache.Pending().Size() == 1);
+    REQUIRE(bench.Apply());
+    CHECK(cache.Pending().Size() == 1 && cache.Pending()[0] == bench.SlotOf(0));
+}
+
+// WPO가 있는 지형은 정한 LOD까지만 프레임마다 고친다.
+TEST(RaySceneTerrain_MovingMaterialUpdatesNearLods) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.material = WpoMaterialId;
+    bench.lods[0][1] = 1.0f;
+    REQUIRE(bench.AddPair());
+    RayGeometryCache& cache = bench.geometries;
+    bench.BuildAll();
+    REQUIRE(bench.Apply());
+    REQUIRE(cache.Updates().Size() == 1 && cache.Updates()[0] == bench.SlotOf(0));
+    bench.BuildAll();
+    bench.settings.terrainWpoLastLod = 1;
+    REQUIRE(bench.Apply());
+    CHECK(cache.Updates().Size() == 2);
+    bench.BuildAll();
+
+    // 매 프레임 고치던 칸은 모양을 모르므로 한 번 더 고친 뒤에 멈춘다.
+    bench.settings.terrainWpoLastLod = -1;
+    REQUIRE(bench.Apply());
+    CHECK(cache.Updates().Size() == 2);
+    bench.BuildAll();
+    REQUIRE(bench.Apply());
+    CHECK(cache.Updates().IsEmpty());
+}
+
+// view마다 칸과 기록이 다르다. view가 없어지면 기록을 바로 놓고 칸은 요청이 끊긴 뒤 놓인다.
+TEST(RaySceneTerrain_ViewsOwnTheirGeometry) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.viewCount = 2;
+    bench.lods[1][0] = 2.0f;
+    REQUIRE(bench.AddPair());
+    REQUIRE(bench.instances.Candidates().Size() == 4 && bench.instances.Views().Size() == 2);
+    for (usize index = 0; index < 4; ++index) {
+        for (usize other = 0; other < index; ++other) {
+            CHECK(bench.SlotOf(index) != bench.SlotOf(other));
+            CHECK(bench.RecordOf(index) != bench.RecordOf(other));
+        }
+    }
+
+    CHECK(bench.geometries.Slot(bench.SlotOf(2)).terrain.lodBlock == 4);
+    CHECK(bench.geometries.Slot(bench.SlotOf(2)).terrain.sideVertices == 16);
+    bench.BuildAll();
+    const uint32 old = bench.SlotOf(2);
+    const usize records = bench.instances.Records().Size();
+    bench.viewCount = 1;
+    REQUIRE(bench.Apply());
+    CHECK(bench.instances.Candidates().Size() == 2);
+    for (uint64 frame = 0; frame < RayGeometryKeepFrames; ++frame) {
+        REQUIRE(bench.Apply());
+    }
+
+    CHECK(bench.geometries.Slot(old).state == RayGeometryState::Free);
+    bench.viewCount = 2;
+    REQUIRE(bench.Apply());
+    CHECK(bench.instances.Candidates().Size() == 4);
+    CHECK(bench.instances.Records().Size() == records);
+}
+
+// 숨긴 component와 그림자 설정이 마스크를 정하고, 끈 설정과 LOD가 없는 view에는 지형이 없다.
+TEST(RaySceneTerrain_MasksFollowTheTerrainFlags) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    TerrainRenderDesc desc = TerrainAt(0.0);
+    desc.castShadow = true;
+    const RenderTerrainAdd add{Terrain(0), desc};
+    SceneChangeList changes;
+    changes.terrainAdds = Span<const RenderTerrainAdd>(&add, 1);
+    REQUIRE(bench.Apply(changes));
+    REQUIRE(bench.instances.Candidates().Size() == 1);
+    CHECK(bench.MaskOf(0) == (SeenMask | ShadowMask));
+    desc.visibleInMainPass = false;
+    REQUIRE(bench.Change(0, desc));
+    REQUIRE(bench.instances.Candidates().Size() == 1);
+    CHECK(bench.MaskOf(0) == ShadowMask);
+    desc.castShadow = false;
+    REQUIRE(bench.Change(0, desc));
+    CHECK(bench.instances.Candidates().IsEmpty());
+    desc.visibleInMainPass = true;
+    REQUIRE(bench.Change(0, desc));
+    REQUIRE(bench.instances.Candidates().Size() == 1);
+    CHECK(bench.MaskOf(0) == SeenMask);
+
+    // 거리 상한을 넘은 component는 뺀 수에 든다.
+    desc.bounds.origin = Vec3d(1.0e6, 0.0, 0.0);
+    REQUIRE(bench.Change(0, desc));
+    CHECK(bench.instances.Candidates().IsEmpty() && bench.instances.Views()[0].culled == 1);
+    bench.settings.cullingRadius = 1.0e7;
+    bench.settings.cullingAngleDegrees = 0.0;
+    REQUIRE(bench.Apply());
+    CHECK(bench.instances.Candidates().Size() == 1);
+
+    bench.settings.terrain = false;
+    REQUIRE(bench.Apply());
+    CHECK(bench.instances.Candidates().IsEmpty());
+    bench.settings.terrain = true;
+    const RenderTerrainId id = Terrain(0);
+    SceneChangeList removal;
+    removal.terrainRemoves = Span<const RenderTerrainId>(&id, 1);
+    REQUIRE(bench.Apply(removal));
+    CHECK(bench.instances.Candidates().IsEmpty());
+}
+
+uint32 IndexAt(const Array<uint8>& bytes, usize index, uint32 indexBytes) noexcept {
+    uint32 value = 0;
+    for (uint32 byte = 0; byte < indexBytes; ++byte) {
+        value |= static_cast<uint32>(bytes[index * indexBytes + byte]) << (byte * 8);
+    }
+
+    return value;
+}
+
+// 격자의 삼각형은 위(+Z)를 앞면으로 하고 사각형을 빠짐없이 한 번 덮는다. subsection은 정점을
+// 나누지 않는다.
+TEST(TerrainRayGrid_CoversEverySubsection) {
+    SystemAllocator allocator;
+    Array<uint8> bytes(allocator);
+    for (const uint32 side : {2u, 4u, 128u}) {
+        constexpr uint32 Sides = 2;
+        REQUIRE(BuildTerrainRayGrid(side, Sides, bytes));
+        const uint32 vertices = TerrainRayGridVertices(side, Sides);
+        const uint32 triangles = TerrainRayGridTriangles(side, Sides);
+        // 정점 65536개부터 32 bit다.
+        const uint32 indexBytes = side == 128 ? 4u : 2u;
+        REQUIRE(bytes.Size() == usize{triangles} * 3 * indexBytes);
+        int64 doubleArea = 0;
+        bool inside = true;
+        bool upward = true;
+        for (uint32 triangle = 0; triangle < triangles; ++triangle) {
+            int64 x[3];
+            int64 y[3];
+            uint32 subsection[3];
+            for (uint32 corner = 0; corner < 3; ++corner) {
+                const uint32 index = IndexAt(bytes, usize{triangle} * 3 + corner, indexBytes);
+                inside = inside && index < vertices;
+                subsection[corner] = index / (side * side);
+                x[corner] = index % side;
+                y[corner] = index / side % side;
+            }
+
+            inside = inside && subsection[0] == subsection[1] && subsection[1] == subsection[2];
+            // cross(p2 - p0, p1 - p0)의 z다.
+            const int64 area = (x[2] - x[0]) * (y[1] - y[0]) - (y[2] - y[0]) * (x[1] - x[0]);
+            upward = upward && area == 1;
+            doubleArea += area;
+        }
+
+        CHECK(inside && upward);
+        CHECK(doubleArea == int64{triangles});
+        CHECK(triangles == Sides * Sides * 2 * (side - 1) * (side - 1));
+    }
+
+    CHECK(!BuildTerrainRayGrid(1, 1, bytes) && bytes.IsEmpty());
+    CHECK(!BuildTerrainRayGrid(8, 0, bytes));
+}
+
+} // namespace ray_scene_terrain_tests_file

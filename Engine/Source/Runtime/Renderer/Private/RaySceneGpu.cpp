@@ -89,6 +89,15 @@ Result<GraphBufferView> CreateRawView(RenderGraph& graph, GraphBuffer buffer,
     return graph.CreateBufferView(buffer, view);
 }
 
+// 로그에 쓰는 표면의 종류와 번호다.
+const char* SurfaceKindOf(const RayGeometry& geometry) noexcept {
+    return geometry.terrain.IsTerrain() ? "terrain row" : "mesh";
+}
+
+uint32 SurfaceNumberOf(const RayGeometry& geometry) noexcept {
+    return geometry.terrain.IsTerrain() ? geometry.row : geometry.mesh.slot.index;
+}
+
 constexpr uint64 RoundUp(uint64 value, uint64 step) noexcept {
     return (value + step - 1) / step * step;
 }
@@ -366,9 +375,9 @@ void RaySceneGpu::BeginFrame(const SceneGpuFrame& frame, RayGeometryCache& cache
 
             if (slot < cache.SlotCount() && cache.Slot(slot).serial == geometry.serial) {
                 Log::Error(LogRenderer,
-                           "The device refused to build the ray tracing geometry of mesh {Mesh}; "
-                           "rays do not see that mesh",
-                           cache.Slot(slot).mesh.slot.index);
+                           "The device refused to build the ray tracing geometry of {Kind} "
+                           "{Index}; rays do not see it",
+                           SurfaceKindOf(cache.Slot(slot)), SurfaceNumberOf(cache.Slot(slot)));
                 cache.MarkUnusable(slot);
             }
 
@@ -550,8 +559,9 @@ Result<void> RaySceneGpu::PlanDeforms(const SceneGpuFrame& frame, const RayGeome
         job.row = geometry.row;
         job.gpuRow = geometry.gpuRow;
         job.meshId = geometry.mesh;
+        job.terrain = geometry.terrain;
         job.mesh = meshes.Find(geometry.mesh);
-        if (job.mesh == nullptr) {
+        if (job.mesh == nullptr && !job.terrain.IsTerrain()) {
             return Result<bool>::Success(false);
         }
 
@@ -623,7 +633,7 @@ Result<void> RaySceneGpu::PrepareUpdates(const SceneGpuFrame& frame, RayGeometry
         const Geometry& geometry = geometries_[slot];
         Build build;
         build.slot = slot;
-        auto readiness = FillSections(frame, cache.Slot(slot), *job.mesh, imported, build);
+        auto readiness = FillSections(frame, cache.Slot(slot), *job.mesh, &job, imported, build);
         if (!readiness) {
             return Result<void>::Failure(readiness.Error());
         }
@@ -633,7 +643,6 @@ Result<void> RaySceneGpu::PrepareUpdates(const SceneGpuFrame& frame, RayGeometry
             continue;
         }
 
-        UseDeformedVertices(job, build);
         build.update = true;
         build.destination = geometry.view;
         build.scratchBytes = geometry.updateScratchBytes;
@@ -669,7 +678,8 @@ Result<void> RaySceneGpu::BuildGeometries(const SceneGpuFrame& frame, RayGeometr
         const uint32 slot = pending[index];
         const RayGeometry& geometry = cache.Slot(slot);
         const RenderMesh* mesh = meshes.Find(geometry.mesh);
-        if (geometry.state != RayGeometryState::Pending || mesh == nullptr) {
+        if (geometry.state != RayGeometryState::Pending ||
+            (mesh == nullptr && !geometry.terrain.IsTerrain())) {
             continue;
         }
 
@@ -696,6 +706,8 @@ Result<void> RaySceneGpu::BuildGeometries(const SceneGpuFrame& frame, RayGeometr
                 ++stats_.waitingGeometries;
                 continue;
             }
+
+            mesh = deform->mesh;
         }
 
         Build build;
@@ -718,9 +730,9 @@ Result<void> RaySceneGpu::BuildGeometries(const SceneGpuFrame& frame, RayGeometr
 
         if (readiness.Value() == BuildReadiness::Unusable) {
             Log::Warning(LogRenderer,
-                         "Mesh {Mesh} has vertex or index data that ray tracing cannot read; rays "
-                         "do not see it",
-                         geometry.mesh.slot.index);
+                         "The {Kind} {Index} has vertex or index data that ray tracing cannot "
+                         "read; rays do not see it",
+                         SurfaceKindOf(geometry), SurfaceNumberOf(geometry));
             cache.MarkUnusable(slot);
             continue;
         }
@@ -763,23 +775,27 @@ Result<void> RaySceneGpu::BuildGeometries(const SceneGpuFrame& frame, RayGeometr
     return AddBuildPass(frame, builds.View().Slice(first, builds.Size() - first));
 }
 
-// 메시의 버퍼를 확인하고 삼각형이 있는 구획마다 BLAS 기술을 채운다. 정점은 메시의 것이다.
-Result<RaySceneGpu::BuildReadiness> RaySceneGpu::FillSections(const SceneGpuFrame& frame,
-                                                              const RayGeometry& geometry,
-                                                              const RenderMesh& mesh,
-                                                              Array<ImportedBuffer>& imported,
-                                                              Build& out) noexcept {
+// 메시의 버퍼를 확인하고 삼각형이 있는 구획마다 BLAS 기술을 채운다. 움직이는 표면의 정점은 이번
+// 그래프가 쓰는 것이고, 그 장치 버퍼는 실행할 때 넣는다.
+Result<RaySceneGpu::BuildReadiness>
+RaySceneGpu::FillSections(const SceneGpuFrame& frame, const RayGeometry& geometry,
+                          const RenderMesh& mesh, const RayVertexDeformJob* deform,
+                          Array<ImportedBuffer>& imported, Build& out) noexcept {
     using Out = Result<BuildReadiness>;
     const RenderVertexStreamDesc* positions = PositionStreamOf(mesh);
     const uint64 indexBytes = graphics::IndexFormatSize(mesh.indices.format);
-    if (positions == nullptr || positions->format != graphics::VertexFormat::Float3 ||
-        mesh.vertexCount == 0 || positions->offset > NumericLimits<uint32>::Max() ||
+    const bool readable = positions != nullptr &&
+                          positions->format == graphics::VertexFormat::Float3 &&
+                          positions->offset <= NumericLimits<uint32>::Max();
+    if ((deform == nullptr && !readable) || mesh.vertexCount == 0 ||
         mesh.indices.offset > NumericLimits<uint32>::Max()) {
         return Out::Success(BuildReadiness::Unusable);
     }
 
-    const RenderHandle vertexHandle{positions->buffer.slot};
+    // 움직이는 표면은 실행할 때까지 index 버퍼로 자리를 채운다(크기를 물을 때 빈 handle은 오류다).
     const RenderHandle indexHandle{mesh.indices.buffer.slot};
+    const RenderHandle vertexHandle =
+        deform == nullptr ? RenderHandle{positions->buffer.slot} : indexHandle;
     for (const RenderHandle handle : {vertexHandle, indexHandle}) {
         auto state = frame.handles.State(handle);
         if (!state || state.Value() == RenderResourceState::Failed ||
@@ -810,18 +826,22 @@ Result<RaySceneGpu::BuildReadiness> RaySceneGpu::FillSections(const SceneGpuFram
             continue;
         }
 
-        graphics::RayTriangleGeometry& triangles = sections.Value()[written++];
+        graphics::RayTriangleGeometry& triangles = sections.Value()[written];
         triangles.vertices = vertices.Value();
-        triangles.vertexOffset = positions->offset;
-        triangles.vertexStride = positions->stride;
+        triangles.vertexOffset =
+            deform == nullptr ? positions->offset : deform->sectionOffsets[written];
+        triangles.vertexStride = deform == nullptr ? positions->stride : RayDeformPositionBytes;
         triangles.vertexCount = mesh.vertexCount;
         triangles.indices = indices.Value();
         triangles.indexOffset = mesh.indices.offset + section.firstIndex * indexBytes;
         triangles.indexFormat = mesh.indices.format;
         triangles.triangleCount = section.indexCount / 3;
+        ++written;
     }
 
-    auto vertexBuffer = ImportBufferOnce(frame.graph, imported, vertexHandle, RayMeshVerticesLabel);
+    auto vertexBuffer = deform == nullptr ? ImportBufferOnce(frame.graph, imported, vertexHandle,
+                                                             RayMeshVerticesLabel)
+                                          : Result<GraphBuffer>::Success(deform->vertices);
     auto indexBuffer = ImportBufferOnce(frame.graph, imported, indexHandle, RayMeshIndicesLabel);
     if (!vertexBuffer || !indexBuffer) {
         return Out::Failure(!vertexBuffer ? vertexBuffer.Error() : indexBuffer.Error());
@@ -831,19 +851,9 @@ Result<RaySceneGpu::BuildReadiness> RaySceneGpu::FillSections(const SceneGpuFram
     out.sections = Span<graphics::RayTriangleGeometry>(sections.Value().Data(), written);
     out.vertices = vertexBuffer.Value();
     out.indices = indexBuffer.Value();
+    out.deformed = deform != nullptr;
+    out.flags = deform != nullptr ? DeformedBuildFlags : SharedBuildFlags;
     return Out::Success(BuildReadiness::Ready);
-}
-
-// 구획의 정점을 이번 그래프가 쓰는 것으로 바꾼다. 장치 버퍼는 실행할 때 넣는다.
-void RaySceneGpu::UseDeformedVertices(const RayVertexDeformJob& job, Build& build) noexcept {
-    for (usize index = 0; index < build.sections.Size(); ++index) {
-        build.sections[index].vertexOffset = job.sectionOffsets[index];
-        build.sections[index].vertexStride = RayDeformPositionBytes;
-    }
-
-    build.vertices = job.vertices;
-    build.deformed = true;
-    build.flags = DeformedBuildFlags;
 }
 
 // 저장소와 view를 준비한다. Ready면 geometries_의 칸도 채웠다.
@@ -852,16 +862,15 @@ RaySceneGpu::PrepareBuild(const SceneGpuFrame& frame, const RayGeometry& geometr
                           const RenderMesh& mesh, const RayVertexDeformJob* deform,
                           Array<ImportedBuffer>& imported, Build& out) noexcept {
     using Out = Result<BuildReadiness>;
-    auto filled = FillSections(frame, geometry, mesh, imported, out);
+    auto filled = FillSections(frame, geometry, mesh, deform, imported, out);
     if (!filled || filled.Value() != BuildReadiness::Ready) {
         return filled;
     }
 
-    // 크기는 정점 수와 형식만 보므로 메시의 정점으로 묻는다.
+    // 크기는 정점 수와 형식만 본다.
     const Span<const graphics::RayTriangleGeometry> sections(out.sections.Data(),
                                                              out.sections.Size());
-    auto sizes = frame.device.QueryBottomLevelSizes(sections, deform != nullptr ? DeformedBuildFlags
-                                                                                : SharedBuildFlags);
+    auto sizes = frame.device.QueryBottomLevelSizes(sections, out.flags);
     if (!sizes) {
         return Out::Success(BuildReadiness::Unusable);
     }
@@ -900,9 +909,6 @@ RaySceneGpu::PrepareBuild(const SceneGpuFrame& frame, const RayGeometry& geometr
     out.destination = view.Value();
     out.scratchBytes = sizes.Value().buildScratchBytes;
     out.block = range.Value().block;
-    if (deform != nullptr) {
-        UseDeformedVertices(*deform, out);
-    }
 
     return Out::Success(BuildReadiness::Ready);
 }

@@ -5,6 +5,7 @@
 #include <Graphics/AccelerationStructure.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/TerrainRayGrid.h>
 
 namespace rocks::render {
 
@@ -72,7 +73,7 @@ Result<uint32> RayGeometryCache::Request(RenderMeshId id, const RenderMesh& mesh
             }
         }
 
-        auto acquired = Acquire(id, mesh);
+        auto acquired = AcquireMesh(id, mesh);
         if (!acquired || acquired.Value() == NoRayGeometry) {
             return acquired;
         }
@@ -89,9 +90,7 @@ Result<uint32> RayGeometryCache::Request(RenderMeshId id, const RenderMesh& mesh
 Result<uint32> RayGeometryCache::RequestDeformed(RayDeformedGeometryRef& ref, RenderMeshId id,
                                                  const RenderMesh& mesh, uint32 row, uint32 gpuRow,
                                                  uint64 frame) noexcept {
-    const bool held = ref.slot < slots_.Size() && ref.serial != 0 &&
-                      slots_[ref.slot].serial == ref.serial && slots_[ref.slot].deformed;
-    if (held && slots_[ref.slot].mesh != id) {
+    if (Holds(ref) && slots_[ref.slot].mesh != id) {
         Release(ref.slot);
     }
 
@@ -99,9 +98,9 @@ Result<uint32> RayGeometryCache::RequestDeformed(RayDeformedGeometryRef& ref, Re
         return Result<uint32>::Failure(reserved.Error());
     }
 
-    if (!held || slots_[ref.slot].serial != ref.serial) {
+    if (!Holds(ref)) {
         ref = RayDeformedGeometryRef{};
-        auto acquired = Acquire(id, mesh);
+        auto acquired = AcquireMesh(id, mesh);
         if (!acquired || acquired.Value() == NoRayGeometry) {
             return acquired;
         }
@@ -110,16 +109,56 @@ Result<uint32> RayGeometryCache::RequestDeformed(RayDeformedGeometryRef& ref, Re
         slots_[ref.slot].deformed = true;
     }
 
-    RayGeometry& geometry = slots_[ref.slot];
-    geometry.requestedFrame = frame;
-    geometry.row = row;
-    geometry.gpuRow = gpuRow;
-    List(ref.slot);
+    RequestDeformedSlot(ref.slot, row, gpuRow, frame);
     return Result<uint32>::Success(ref.slot);
 }
 
-// 새 칸을 잡는다. 삼각형 테이블이 가득 찼으면 NoRayGeometry다.
-Result<uint32> RayGeometryCache::Acquire(RenderMeshId id, const RenderMesh& mesh) noexcept {
+Result<uint32> RayGeometryCache::RequestTerrain(RayDeformedGeometryRef& ref,
+                                                const RayTerrainGeometry& terrain, uint32 row,
+                                                uint32 gpuRow, uint64 shape,
+                                                uint64 frame) noexcept {
+    if (Holds(ref) && (slots_[ref.slot].terrain.sideVertices != terrain.sideVertices ||
+                       slots_[ref.slot].terrain.subsections != terrain.subsections)) {
+        Release(ref.slot);
+    }
+
+    if (auto reserved = ReserveLists(); !reserved) {
+        return Result<uint32>::Failure(reserved.Error());
+    }
+
+    if (!Holds(ref)) {
+        ref = RayDeformedGeometryRef{};
+        auto acquired =
+            Acquire(TerrainRayGridTriangles(terrain.sideVertices, terrain.subsections), 1);
+        if (!acquired || acquired.Value() == NoRayGeometry) {
+            return acquired;
+        }
+
+        ref = RayDeformedGeometryRef{acquired.Value(), slots_[acquired.Value()].serial};
+        slots_[ref.slot].deformed = true;
+    }
+
+    slots_[ref.slot].terrain = terrain;
+    slots_[ref.slot].shape = shape;
+    RequestDeformedSlot(ref.slot, row, gpuRow, frame);
+    return Result<uint32>::Success(ref.slot);
+}
+
+bool RayGeometryCache::Holds(const RayDeformedGeometryRef& ref) const noexcept {
+    return ref.slot < slots_.Size() && ref.serial != 0 && slots_[ref.slot].serial == ref.serial &&
+           slots_[ref.slot].deformed;
+}
+
+void RayGeometryCache::RequestDeformedSlot(uint32 slot, uint32 row, uint32 gpuRow,
+                                           uint64 frame) noexcept {
+    RayGeometry& geometry = slots_[slot];
+    geometry.requestedFrame = frame;
+    geometry.row = row;
+    geometry.gpuRow = gpuRow;
+    List(slot);
+}
+
+Result<uint32> RayGeometryCache::AcquireMesh(RenderMeshId id, const RenderMesh& mesh) noexcept {
     uint64 triangleCount = 0;
     uint32 sectionCount = 0;
     for (const RenderMeshSection& section : mesh.sections) {
@@ -127,6 +166,16 @@ Result<uint32> RayGeometryCache::Acquire(RenderMeshId id, const RenderMesh& mesh
         sectionCount += section.indexCount != 0 ? 1u : 0u;
     }
 
+    auto acquired = Acquire(triangleCount, sectionCount);
+    if (acquired && acquired.Value() != NoRayGeometry) {
+        slots_[acquired.Value()].mesh = id;
+    }
+
+    return acquired;
+}
+
+// 새 칸을 잡는다. 삼각형 테이블이 가득 찼으면 NoRayGeometry다.
+Result<uint32> RayGeometryCache::Acquire(uint64 triangleCount, uint32 sectionCount) noexcept {
     // 놓을 때 할당하지 않도록 칸을 늘리면서 빈 칸 목록의 자리도 잡는다.
     if (freeSlots_.IsEmpty()) {
         const uint32 added = SlotCount();
@@ -147,7 +196,6 @@ Result<uint32> RayGeometryCache::Acquire(RenderMeshId id, const RenderMesh& mesh
     }
 
     RayGeometry geometry;
-    geometry.mesh = id;
     geometry.sectionCount = sectionCount;
     if (triangleCount == 0 || triangleCount > graphics::MaxRayTriangleCount) {
         geometry.state = RayGeometryState::Unusable;
@@ -201,8 +249,7 @@ void RayGeometryCache::List(uint32 slot) noexcept {
 
     if (geometry.state == RayGeometryState::Pending) {
         (void)pending_.TryPushBack(slot);
-    } else if (geometry.state == RayGeometryState::Built && geometry.deformed &&
-               geometry.updatedFrame != frame_) {
+    } else if (geometry.state == RayGeometryState::Built && !IsCurrent(slot)) {
         (void)updates_.TryPushBack(slot);
     } else {
         return;
@@ -222,6 +269,7 @@ void RayGeometryCache::MarkBuilt(uint32 slot) noexcept {
     ROCKS_ASSERT(slots_[slot].state == RayGeometryState::Pending);
     slots_[slot].state = RayGeometryState::Built;
     slots_[slot].updatedFrame = frame_;
+    slots_[slot].builtShape = slots_[slot].shape;
     ++builtCount_;
     builtTriangles_ += slots_[slot].triangleCount;
 }
@@ -229,14 +277,16 @@ void RayGeometryCache::MarkBuilt(uint32 slot) noexcept {
 void RayGeometryCache::MarkUpdated(uint32 slot) noexcept {
     ROCKS_ASSERT(slots_[slot].state == RayGeometryState::Built && slots_[slot].deformed);
     slots_[slot].updatedFrame = frame_;
+    slots_[slot].builtShape = slots_[slot].shape;
     ++updatedCount_;
     updatedTriangles_ += slots_[slot].triangleCount;
 }
 
 bool RayGeometryCache::IsCurrent(uint32 slot) const noexcept {
     const RayGeometry& geometry = slots_[slot];
+    const bool sameShape = geometry.shape != 0 && geometry.builtShape == geometry.shape;
     return geometry.state == RayGeometryState::Built &&
-           (!geometry.deformed || geometry.updatedFrame == frame_);
+           (!geometry.deformed || geometry.updatedFrame == frame_ || sameShape);
 }
 
 void RayGeometryCache::MarkUnusable(uint32 slot) noexcept {
@@ -251,6 +301,7 @@ void RayGeometryCache::MarkLost(uint32 slot) noexcept {
 
     geometry.state = RayGeometryState::Pending;
     geometry.updatedFrame = NoRayUpdateFrame;
+    geometry.builtShape = 0;
     if (listedRequest_[slot] == request_) {
         // 이번 적용이 갱신하려던 칸은 바로 다시 빌드한다. 이미 빌드한 칸은 다음 프레임이다.
         if (RemoveListedSlot(updates_, slot)) {

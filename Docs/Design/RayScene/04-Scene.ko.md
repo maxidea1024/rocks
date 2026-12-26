@@ -7,7 +7,7 @@
 - 프레임마다 빌드하는 삼각형 수에 상한이 있다(`render.ray_scene.build_triangles_per_frame`, 기본 2,000,000). 상한을 넘은 것은 다음 프레임으로 미루고, 그동안 그 인스턴스는 장면에 없다. 메시 하나가 상한보다 커도 그 프레임의 첫 빌드면 빌드한다.
 - 저장소는 16 MB 덩어리에서 256 byte 단위로 나눠 준다(UE와 같은 크기). 덩어리보다 큰 구조는 자기 버퍼를 갖는다. 빈 덩어리는 놓는다.
 - 위치 stream이 Float3이 아니거나 삼각형이 없는 메시, 정점·index 버퍼를 장치가 빌드 입력으로 받지 않는 메시는 장면에 넣지 않고 까닭을 메시마다 한 번 알린다. 버퍼가 아직 올라오지 않은 메시는 기다린다.
-- 움직이는 표면(skinned, WPO)은 인스턴스마다 BLAS를 갖고 프레임마다 갱신한다(4.7절). 지형은 RT5b에서 넣는다. 입자는 장면에 없다.
+- 움직이는 표면(skinned, WPO)은 인스턴스마다 BLAS를 갖고 프레임마다 갱신한다(4.7절). 지형은 view마다 자기 BLAS를 갖고 모양이 바뀔 때 갱신한다(4.8절). 입자는 장면에 없다.
 
 ## 4.2 삼각형 테이블과 지오메트리 테이블
 
@@ -28,7 +28,7 @@ TLAS의 저장소·scratch·인스턴스 버퍼는 그래프 풀의 버퍼다. �
 
 ## 4.4 프레임 안의 자리
 
-GPU Scene 갱신 → morph와 천 → 움직이는 정점 → 삼각형 테이블 → BLAS 빌드와 갱신 → 인스턴스 채우기 → TLAS 빌드 → 이것을 읽는 첫 pass(Radia의 직접광 그림자) 순서다. 모두 렌더 그래프의 compute pass다. TLAS를 읽는 pass가 없으면 그래프가 인스턴스 채우기와 TLAS 빌드를 잘라낸다. BLAS와 삼각형 테이블은 프레임을 넘어 살므로 자르지 않는다. 거리장·Radia와 같이 장면이 필요한 view가 300프레임 동안 없으면 모두 놓는다.
+GPU Scene 갱신 → morph와 천 → 움직이는 정점과 지형 → 삼각형 테이블 → BLAS 빌드와 갱신 → 인스턴스 채우기 → TLAS 빌드 → 이것을 읽는 첫 pass(Radia의 직접광 그림자) 순서다. 모두 렌더 그래프의 compute pass다. TLAS를 읽는 pass가 없으면 그래프가 인스턴스 채우기와 TLAS 빌드를 잘라낸다. BLAS와 삼각형 테이블은 프레임을 넘어 살므로 자르지 않는다. 거리장·Radia와 같이 장면이 필요한 view가 300프레임 동안 없으면 모두 놓는다.
 
 ## 4.5 CVar
 
@@ -42,6 +42,9 @@ GPU Scene 갱신 → morph와 천 → 움직이는 정점 → 삼각형 테이�
 | `render.ray_scene.skinned_meshes` | true | 거짓이면 skinned 메시를 넣지 않는다 |
 | `render.ray_scene.wpo` | 1 | 켜진 WPO가 있는 정적 메시: 0 넣지 않음, 1 변위를 평가, 2 변위 없는 모양 |
 | `render.ray_scene.wpo_radius` | 12000 | 카메라에서 이 거리(cm)에 경계 구의 반지름을 더한 것보다 멀면 변위 없는 모양을 쓴다. 0이면 거리로 가르지 않는다 |
+| `render.ray_scene.terrain` | true | 거짓이면 지형을 넣지 않는다 |
+| `render.ray_scene.terrain_lod_bias` | 0 | 화면의 LOD에 더하는 값. 클수록 거칠고 싸다. 마지막 LOD에서 멈춘다 |
+| `render.ray_scene.terrain_wpo_lod` | 0 | 이 LOD까지는 WPO가 있는 지형의 정점을 프레임마다 다시 쓴다. −1이면 모양이 바뀔 때만 쓴다 |
 
 통계는 `RaySceneStats`(BLAS 수, 저장소 byte, 이번 프레임의 빌드 수와 삼각형 수, 갱신 수와 삼각형 수, 인스턴스 수, 가려낸 수, 미룬 수)로 낸다.
 
@@ -84,3 +87,20 @@ RT5a의 대상은 skinned 메시(morph와 천을 포함)와 켜진 WPO가 있는
 - WPO가 유한하지 않으면 그 정점은 변위 없는 위치다(UE `MakeFinite`).
 - 맞은 표면의 움직임(5.2절)은 인스턴스 변환만 본다. 뼈대와 WPO의 움직임은 들어 있지 않다(UE와 같다).
 - 셰이더 타입은 불투명·반투명과 상관없이 WPO를 쓰는 Surface 머티리얼과 엔진 기본 머티리얼에만 있다. 묶음 필수 pass가 아니다. WPO 머티리얼에 없으면(옛 쿠킹) 엔진 기본 머티리얼로 평가하고 머티리얼마다 한 번 알린다.
+
+## 4.8 지형
+
+대상은 렌더 지형 테이블(`RenderTerrainTable`)의 component다. view마다 다음을 한다.
+
+1. **고르기.** 살아 있고 GPU Scene 행과 LOD 칸이 있는 행을 돈다. view 절두체 밖도 든다. 4.3절과 같은 규칙으로 가려낸다(거리, 크기, 최대 그리기 거리). 지형 프레임 자료가 장치 상한을 넘은 프레임에는 지형이 없다(래스터도 그리지 않는다).
+2. **LOD.** 그 view의 LOD 블록에서 읽은 값에 `terrain_lod_bias`를 더하고 마지막 LOD에서 자른 정수다. 정점 셰이더도 자기와 이웃의 LOD에 같은 값을 더하므로 이음매의 섞기가 맞는다.
+3. **머티리얼.** 그 LOD의 머티리얼을 래스터와 같은 함수(`ChooseMaterial`)로 고른다. 기다리거나 그리지 않는 것은 장면에 없다. 구획 flag와 마스크의 규칙은 메시와 같다(1.4절). 주 화면에 보이지 않는 component는 그림자 bit만 갖는다.
+4. **요청.** `RayGeometryCache::RequestTerrain`이 (view, 행)의 칸을 준다. LOD가 바뀌면 삼각형 수가 달라지므로 옛 칸을 바로 놓고 새 칸을 잡는다. 지형을 메시보다 먼저 요청한다. 빌드 상한이 모자랄 때 땅이 먼저 생긴다.
+5. **모양의 해시.** 지형 값의 번호(`Revision`), 높이의 번호(`heightmapRevision`), 자기 LOD, 네 이웃과의 경계 LOD(둘 가운데 큰 값), 머티리얼(WPO를 쓸 때)로 만든다. 같으면 갱신 목록에 들지 않고 있던 BLAS를 그대로 쓴다. WPO가 있고 LOD가 `terrain_wpo_lod` 이하이면 해시가 없는 것으로 보고 프레임마다 쓴다.
+6. **정점.** `RayVertexDeform.rsf`를 지형 정점 입력으로 컴파일한 것이 쓴다. 정점 셰이더와 같은 함수로 높이를 읽고 LOD를 섞는다. 머티리얼이 WPO를 쓰면 그 머티리얼, 아니면 엔진 기본 머티리얼로 평가한다.
+   - 레코드의 첫 `uint4`는 메시와 같다. 그 다음은 (한 변의 정점 수, subsection 수, LOD bias, 0)이고 나머지는 쓰지 않는다.
+   - `MeshDraw.instanceListOffset`은 그 view의 LOD 블록의 시작, `vertexInputRecord`는 지형 레코드의 시작이다. 래스터와 같다.
+   - heightmap은 dispatch마다 묶는다. 샘플러는 정점 단계와 같은 point·clamp다. 아직 올라오지 않은 heightmap이면 그 component는 기다리고, 실패한 heightmap이면 래스터처럼 검정 텍스처로 쓴다.
+7. **index.** `TerrainRayGridCache`가 (한 변의 정점 수, subsection 수)마다 만든다. 정점 차례는 subsection y → x → y → x이고 삼각형은 래스터와 같은 방향이다.
+
+지형에 맞은 광선이 받는 빛은 surface cache에 지형 카드가 있어야 한다(Renderer RD2d). 그 전에는 지형이 빛을 가리기만 한다.

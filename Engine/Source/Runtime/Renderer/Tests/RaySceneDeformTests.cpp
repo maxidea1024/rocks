@@ -48,8 +48,8 @@ TEST(RaySceneInstances_SurfaceFollowsTheSettings) {
     REQUIRE(bench.Add(WavingAddOf(2, TranslationOf(580.0))));
     REQUIRE(bench.Add(still));
     REQUIRE(bench.Add(WavingAddOf(4, TranslationOf(590.0))));
-    const RaySceneViewDesc view{MainView, bench.origin};
-    const RaySceneViewDesc views[] = {{MainView, Vec3d(-5000.0, 0.0, 0.0)}, view};
+    const RaySceneViewDesc view = ViewAt(bench.origin);
+    const RaySceneViewDesc views[] = {ViewAt(Vec3d(-5000.0, 0.0, 0.0)), view};
     const auto kindOf = [&](uint32 row) noexcept {
         return RaySurfaceOf(bench.scene, row, Span<const RaySceneViewDesc>(&view, 1),
                             bench.settings);
@@ -289,9 +289,10 @@ TEST(RaySceneSettings_DeformingSurfacesFromCVars) {
     test::config::ConfigFixture fixture(test::config::DevelopmentRules());
     config::ConfigContext& context = fixture.Context();
     REQUIRE(RegisterRendererSettings(context));
-    const char* const assignments[][2] = {{"render.ray_scene.skinned_meshes", "false"},
-                                          {"render.ray_scene.wpo", "2"},
-                                          {"render.ray_scene.wpo_radius", "250"}};
+    const char* const assignments[][2] = {
+        {"render.ray_scene.skinned_meshes", "false"}, {"render.ray_scene.wpo", "2"},
+        {"render.ray_scene.wpo_radius", "250"},       {"render.ray_scene.terrain", "false"},
+        {"render.ray_scene.terrain_lod_bias", "3"},   {"render.ray_scene.terrain_wpo_lod", "-1"}};
     for (const auto& assignment : assignments) {
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                       assignment[1]));
@@ -302,6 +303,7 @@ TEST(RaySceneSettings_DeformingSurfacesFromCVars) {
     const RaySceneSettings settings = RendererSystemSettingsFromCVars().rayScene;
     CHECK(!settings.skinnedMeshes && settings.worldOffset == RayWorldOffsetMode::Undeformed);
     CHECK(settings.worldOffsetRadius == 250.0);
+    CHECK(!settings.terrain && settings.terrainLodBias == 3 && settings.terrainWpoLastLod == -1);
 }
 
 } // namespace ray_scene_deform_tests_file

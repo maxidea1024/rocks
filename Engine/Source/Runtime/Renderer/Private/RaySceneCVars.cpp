@@ -3,6 +3,7 @@
 #include <Config/CVar.h>
 #include <Renderer/RaySceneSettings.h>
 #include <Renderer/RendererSettings.h>
+#include <Renderer/TerrainSharedGeometry.h>
 
 // 광선 추적 장면의 설정이다(Docs/Design/RayScene 4.5절 — UE r.RayTracing.*). 범위 밖 대입은
 // 거부한다.
@@ -61,6 +62,24 @@ constinit CVar<float> WorldOffsetRadiusVar =
               "r.RayTracing.Geometry.StaticMeshes.WPO.CullingRadius).")
         .Range(0.0f, 100000000.0f);
 
+constinit CVar<bool> TerrainVar =
+    cvar::Var("render.ray_scene.terrain", Defaults.terrain)
+        .Help("Put terrain into the ray scene. Each view has its own acceleration structure for "
+              "each terrain component (UE r.RayTracing.Geometry.Landscape).");
+
+constinit CVar<int32> TerrainLodBiasVar =
+    cvar::Var("render.ray_scene.terrain_lod_bias", static_cast<int32>(Defaults.terrainLodBias))
+        .Help("Added to the terrain LOD of the view when the ray scene traces terrain. Larger "
+              "values are coarser and cheaper (UE r.RayTracing.Geometry.Landscape.LODBias).")
+        .Range(0, static_cast<int32>(TerrainMaxLodCount) - 1);
+
+constinit CVar<int32> TerrainWpoLodVar =
+    cvar::Var("render.ray_scene.terrain_wpo_lod", Defaults.terrainWpoLastLod)
+        .Help("Terrain whose material moves vertices is updated every frame up to this LOD. "
+              "Coarser terrain is updated only when its shape changes. -1 never updates every "
+              "frame (UE r.RayTracing.Geometry.Landscape.LODsUpdateEveryFrame).")
+        .Range(-1, static_cast<int32>(TerrainMaxLodCount) - 1);
+
 } // namespace ray_scene_cvars_detail
 
 Result<void> RegisterRaySceneCVars(config::ConfigContext& context) noexcept {
@@ -68,7 +87,8 @@ Result<void> RegisterRaySceneCVars(config::ConfigContext& context) noexcept {
     return context.Register(cvars::EnabledVar, cvars::CullingRadiusVar, cvars::CullingAngleVar,
                             cvars::BuildTrianglesPerFrameVar, cvars::FastBuildVar,
                             cvars::SkinnedMeshesVar, cvars::WorldOffsetVar,
-                            cvars::WorldOffsetRadiusVar);
+                            cvars::WorldOffsetRadiusVar, cvars::TerrainVar,
+                            cvars::TerrainLodBiasVar, cvars::TerrainWpoLodVar);
 }
 
 RaySceneSettings RaySceneSettingsFromCVars() noexcept {
@@ -82,6 +102,9 @@ RaySceneSettings RaySceneSettingsFromCVars() noexcept {
     settings.skinnedMeshes = cvars::SkinnedMeshesVar.Get();
     settings.worldOffset = static_cast<RayWorldOffsetMode>(cvars::WorldOffsetVar.Get());
     settings.worldOffsetRadius = static_cast<double>(cvars::WorldOffsetRadiusVar.Get());
+    settings.terrain = cvars::TerrainVar.Get();
+    settings.terrainLodBias = static_cast<uint32>(cvars::TerrainLodBiasVar.Get());
+    settings.terrainWpoLastLod = cvars::TerrainWpoLodVar.Get();
     return settings;
 }
 

@@ -42,6 +42,14 @@ enum : uint32 {
     WavingMaterial = 6
 };
 
+// 지형이 없는 MainView다.
+inline RaySceneViewDesc ViewAt(const Vec3d& origin) noexcept {
+    RaySceneViewDesc view;
+    view.view = MainView;
+    view.origin = origin;
+    return view;
+}
+
 inline TestMaterialOptions OptionsOf(uint32 material) noexcept {
     TestMaterialOptions options;
     switch (material) {
@@ -133,7 +141,7 @@ struct Bench {
 
         gpu.MarkUploaded();
         geometries.BeginRequests(frame);
-        const RaySceneViewDesc view{MainView, origin};
+        const RaySceneViewDesc view = ViewAt(origin);
         return instances
             .Update(scene, gpu, meshes, materials, geometries,
                     Span<const RaySceneViewDesc>(&view, traced ? 1u : 0u), settings, frame)

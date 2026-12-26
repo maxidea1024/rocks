@@ -1,6 +1,5 @@
 #include <Renderer/RaySceneInstances.h>
 
-#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Graphics/AccelerationStructure.h>
 #include <RenderData/SceneChangeList.h>
@@ -10,17 +9,16 @@
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
-#include <Renderer/RendererLog.h>
-#include <RendererShaders/RendererShaderTypes.h>
-#include <Shared/RaySceneLayout.h>
+
+#include "RaySceneSections.h"
 
 namespace rocks::render {
 
 namespace {
 
 // 구획의 flag다. 그리지 않는 구획은 RayGeometryHidden이다.
-uint32 RayGeometryFlagsOf(const RenderScene& scene, const RenderMaterialTable& materials,
-                          uint32 row, uint32 section) noexcept {
+uint32 SectionFlagsOf(const RenderScene& scene, const RenderMaterialTable& materials, uint32 row,
+                      uint32 section) noexcept {
     const SectionMaterialChoice choice = scene.SectionStates(row)[section].choice;
     const RenderMaterial* material = nullptr;
     if (choice == SectionMaterialChoice::Own) {
@@ -29,63 +27,7 @@ uint32 RayGeometryFlagsOf(const RenderScene& scene, const RenderMaterialTable& m
         material = materials.FindEngineDefault();
     }
 
-    if (material == nullptr || material->traits.domain != MaterialDomain::Surface ||
-        SkyPassNeeded(material->traits) || SingleLayerWaterPassNeeded(material->traits)) {
-        return RayGeometryHidden;
-    }
-
-    uint32 flags = 0;
-    if (material->traits.blendMode == BlendMode::Masked) {
-        flags |= RayGeometryMasked;
-    } else if (TranslucentPassNeeded(material->traits)) {
-        flags |= RayGeometryTranslucent;
-    }
-
-    if (material->state.twoSided) {
-        flags |= RayGeometryTwoSided;
-    }
-
-    if (material->state.castsShadow && material->traits.blendMode != BlendMode::Additive) {
-        flags |= RayGeometryCastShadow;
-    }
-
-    return flags;
-}
-
-// 구획 하나를 인스턴스의 마스크와 flag에 더한다.
-void AddRaySection(uint32 sectionFlags, uint32 rowFlags, bool first, uint32& firstFlags,
-                   RayInstanceTraits& traits) noexcept {
-    constexpr uint32 NonOpaque = RayGeometryMasked | RayGeometryTranslucent | RayGeometryHidden;
-    if (first) {
-        firstFlags = sectionFlags;
-    }
-
-    // 구획마다 그림자 설정이 다르면 광선이 구획을 봐야 한다.
-    traits.forceNonOpaque = traits.forceNonOpaque || (sectionFlags & NonOpaque) != 0 ||
-                            ((sectionFlags ^ firstFlags) & RayGeometryCastShadow) != 0;
-    if ((sectionFlags & RayGeometryHidden) != 0) {
-        return;
-    }
-
-    const bool translucent = (sectionFlags & RayGeometryTranslucent) != 0;
-    const bool seen = (rowFlags & (RenderInstanceVisible | RenderInstanceIndirectWhileHidden)) != 0;
-    if (seen) {
-        traits.mask |= translucent ? RayMaskTranslucent : RayMaskOpaque | RayMaskOpaqueReflection;
-    }
-
-    if ((rowFlags & RenderInstanceCastShadow) != 0 && (sectionFlags & RayGeometryCastShadow) != 0) {
-        traits.mask |= translucent ? RayMaskTranslucentShadow : RayMaskOpaqueShadow;
-    }
-
-    traits.twoSided = traits.twoSided || (sectionFlags & RayGeometryTwoSided) != 0;
-}
-
-graphics::RayInstanceFlags RayInstanceFlagsOf(const RayInstanceTraits& traits) noexcept {
-    using Flags = graphics::RayInstanceFlags;
-    // 앞면은 늘 반시계다. 거울상 변환이어도 두 API가 물체 공간에서 정하므로 뒤집지 않는다(RYD18).
-    return Flags::FrontCounterClockwise |
-           (traits.twoSided ? Flags::DisableTriangleCull : Flags::None) |
-           (traits.forceNonOpaque ? Flags::ForceNonOpaque : Flags::None);
+    return RayGeometryFlagsOf(material);
 }
 
 } // namespace
@@ -122,7 +64,7 @@ RaySurfaceKind RaySurfaceOf(const RenderScene& scene, uint32 row,
 
 RaySceneInstances::RaySceneInstances(Allocator& allocator) noexcept
     : rows_(allocator), views_(allocator), candidates_(allocator), records_(allocator),
-      ranges_(allocator, graphics::MaxRayInstanceValue), dirty_(allocator) {
+      terrain_(allocator) {
 }
 
 Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene& gpuScene,
@@ -147,6 +89,9 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
         }
     }
 
+    terrain_.BeginUpdate(scene.Terrains(), views, records_);
+    const RaySceneTerrain::Input terrain{scene.Terrains(), materials, geometries,
+                                         records_,         settings,  frame};
     for (const RaySceneViewDesc& view : views) {
         RaySceneViewInstances out;
         out.view = view.view;
@@ -154,6 +99,12 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
         out.candidates.first = static_cast<uint32>(candidates_.Size());
         const RayCullingView culling =
             MakeRayCullingView(settings, view.origin, scene.ViewDistanceScale());
+        // 빌드 상한이 모자랄 때 땅이 먼저 생기게 지형을 앞에 둔다.
+        if (auto added = terrain_.AddView(terrain, view, culling, candidates_, out.culled);
+            !added) {
+            return added;
+        }
+
         for (uint32 row = 0; row < rowCount; ++row) {
             constexpr uint32 AnyUse = RenderInstanceVisible | RenderInstanceCastShadow |
                                       RenderInstanceIndirectWhileHidden;
@@ -219,7 +170,7 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
         }
     }
 
-    return dirty_.BuildRanges(static_cast<uint32>(records_.Size()));
+    return records_.BuildRanges();
 }
 
 Result<uint32> RaySceneInstances::RequestGeometry(const RenderScene& scene, RenderMeshId meshId,
@@ -257,37 +208,9 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
         return Result<void>::Success();
     }
 
-    if (entry.records.count != geometry.sectionCount) {
-        FreeRecords(entry);
-        auto first = ranges_.Allocate(geometry.sectionCount);
-        if (!first) {
-            if (first.Error() != ErrorCode::CapacityExceeded) {
-                return Result<void>::Failure(first.Error());
-            }
-
-            if (!fullReported_) {
-                fullReported_ = true;
-                Log::Error(LogRenderer,
-                           "The ray scene holds at most {Limit} instance sections; instances "
-                           "beyond that are not traced (reported once)",
-                           graphics::MaxRayInstanceValue);
-            }
-
-            return Result<void>::Success();
-        }
-
-        entry.records = ElementRange{first.Value(), geometry.sectionCount};
-        if (records_.Size() < ranges_.Size()) {
-            if (auto sized = records_.TryResize(ranges_.Size()); !sized) {
-                FreeRecords(entry);
-                return sized;
-            }
-        }
-    }
-
-    if (auto reserved = dirty_.Reserve(geometry.sectionCount); !reserved) {
-        FreeRecords(entry);
-        return reserved;
+    auto held = records_.Resize(entry.records, geometry.sectionCount);
+    if (!held || !held.Value()) {
+        return held ? Result<void>::Success() : Result<void>::Failure(held.Error());
     }
 
     const RenderMesh& mesh = *meshes.Find(geometry.mesh);
@@ -301,10 +224,9 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
             continue;
         }
 
-        const uint32 sectionFlags = RayGeometryFlagsOf(scene, materials, row, section);
+        const uint32 sectionFlags = SectionFlagsOf(scene, materials, row, section);
         AddRaySection(sectionFlags, flags, record == entry.records.first, firstFlags, traits);
-        records_[record] = shader::ShaderUint4{triangle, sectionFlags, section, 0};
-        (void)dirty_.Mark(record);
+        records_.Set(record, shader::ShaderUint4{triangle, sectionFlags, section, 0});
         triangle += triangles;
         ++record;
     }
@@ -318,10 +240,7 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
 }
 
 void RaySceneInstances::FreeRecords(Row& row) noexcept {
-    if (row.records.count != 0) {
-        ranges_.Free(row.records.first, row.records.count);
-    }
-
+    records_.Free(row.records);
     const RayDeformedGeometryRef deformed = row.deformed;
     const uint32 deformedGeneration = row.deformedGeneration;
     row = Row{};

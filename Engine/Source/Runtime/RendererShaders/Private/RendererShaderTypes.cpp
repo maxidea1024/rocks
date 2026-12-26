@@ -839,12 +839,17 @@ bool RadiaCardCaptureShouldCompile(Span<const uint8> traitsBytes,
                                                         format);
 }
 
+constexpr bool IsRayDeformVertexInput(uint64 vertexInputType) noexcept {
+    return IsMeshVertexInput(vertexInputType) || vertexInputType == TerrainVertexInputName.hash;
+}
+
 // 광선 추적 장면의 움직이는 정점(Docs/Design/RayScene 4.7절)의 거르기다. WPO가 없는 머티리얼의
-// 섹션은 엔진 기본 머티리얼의 셰이더로 skin만 계산한다. 메시 정점 입력 넷만이다.
+// 섹션은 엔진 기본 머티리얼의 셰이더로 skin이나 지형 높이만 계산한다. 메시 정점 입력 넷과
+// 지형이다.
 bool RayVertexDeformShouldCompile(Span<const uint8> traitsBytes,
                                   shader::VertexInputTypeId vertexInputType, uint32 permutationId,
                                   const shader::ShaderFormatFacts& format) noexcept {
-    return IsMeshVertexInput(vertexInputType) &&
+    return IsRayDeformVertexInput(vertexInputType) &&
            MaterialPassShouldCompile<&RayVertexDeformNeeded>(traitsBytes, vertexInputType,
                                                              permutationId, format);
 }
@@ -4069,7 +4074,7 @@ bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32
     }
 
     if (type.nameHash == RayVertexDeformComputeType.hash) {
-        return IsMeshVertexInput(Input);
+        return IsRayDeformVertexInput(Input);
     }
 
     if (type.nameHash == RadiaFrontLayerVertexType.hash ||

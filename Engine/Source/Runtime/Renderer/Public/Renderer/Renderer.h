@@ -1211,6 +1211,8 @@ private:
                                   bool split, ShadowViewBatches& range) noexcept;
     // 지형 프레임 자료를 만든다(45.2.9절 — 모든 view·그림자 목록 뒤).
     Result<void> BuildTerrain(const RenderScene& scene) noexcept;
+    Result<void> UpdateRayScenes(const RendererFramePacket& packet, const RenderScene& scene,
+                                 const GpuScene& gpuScene, uint64 frame) noexcept;
     Result<RenderViewResult*> NextViewResult() noexcept;
     // view 하나의 결과(광원·grid·안개·대기·가시성·묶음)를 만든다 — packet view와 capture view가
     // 같이 쓴다. capture view는 반사 capture를 셰이딩하지 않는다(30.3절). SkyMeshes는 실시간 sky
@@ -1389,6 +1391,8 @@ private:
     // 반투명 그림자 표가 광원 데이터 상한을 넘은 view 수(바뀔 때 Warning 한 번)다.
     uint32 lastTranslucentShadowOverLimit_ = 0;
     TerrainFrame terrain_;
+    // 광선 추적 장면에 넘기는 view마다의 지형 LOD다(적용 동안만 쓴다).
+    Array<RayTerrainViewLods> rayTerrainLods_;
     // 지형 자료가 typed buffer 상한을 넘은 Error를 냈다(넘는 동안 한 번).
     bool terrainOverLimitLogged_ = false;
     // voxel 단계 LOD 블록이다(TerrainVoxelLods).

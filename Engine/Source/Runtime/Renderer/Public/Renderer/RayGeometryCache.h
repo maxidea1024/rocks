@@ -39,6 +39,23 @@ struct RayDeformedGeometryRef {
     uint64 serial = 0;
 };
 
+// 지형 BLAS의 모양과 정점을 쓰는 데 필요한 값이다(4.8절).
+struct RayTerrainGeometry {
+    // subsection 한 변의 정점 수(그 LOD의 격자)다. 0이면 지형이 아니다.
+    uint32 sideVertices = 0;
+    // 한 변의 subsection 수다.
+    uint32 subsections = 0;
+    // 정점 셰이더가 LOD에 더하는 값과, view의 LOD 블록 번호다.
+    uint32 lodBias = 0;
+    uint32 lodBlock = 0;
+    // 정점을 평가하는 머티리얼이다.
+    RenderMaterialId material;
+
+    constexpr bool IsTerrain() const noexcept {
+        return sideVertices != 0;
+    }
+};
+
 // BLAS 하나의 상태다. 메시마다 하나이거나, 움직이는 표면이면 인스턴스마다 하나다(4.7절).
 struct RayGeometry {
     RenderMeshId mesh;
@@ -51,18 +68,24 @@ struct RayGeometry {
     // 삼각형이 있는 구획 수다(BLAS의 geometry 수).
     uint32 sectionCount = 0;
     RayGeometryState state = RayGeometryState::Free;
-    // 인스턴스 하나의 것이다. 프레임마다 정점을 다시 쓰고 갱신한다.
+    // 인스턴스 하나의 것이다. 정점을 다시 쓰고 갱신한다.
     bool deformed = false;
-    // 그 인스턴스의 장면 행과 GPU Scene 행이다. 이번 적용이 요청한 칸에서만 뜻이 있다.
+    // 그 인스턴스의 장면 행(지형이면 지형 테이블의 행)과 GPU Scene 행이다. 이번 적용이 요청한
+    // 칸에서만 뜻이 있다.
     uint32 row = 0;
     uint32 gpuRow = 0;
     // 정점을 마지막으로 쓴 프레임이다.
     uint64 updatedFrame = NoRayUpdateFrame;
+    // 지형이면 그 값이다.
+    RayTerrainGeometry terrain;
+    // 요청한 모양의 해시와 BLAS가 담은 모양의 해시다. 0이면 프레임마다 다르다.
+    uint64 shape = 0;
+    uint64 builtShape = 0;
 };
 
-// 렌더 메시마다, 그리고 움직이는 인스턴스마다의 BLAS를 언제 빌드하고 갱신하고 놓을지
-// 정한다(Docs/Design/RayScene 4.1절과 4.7절, RYD15, RYD17, RYD24–RYD27).
-// 저장소와 명령은 GPU 쪽(RaySceneGpu)이 맡는다. 장면들이 하나를 함께 쓴다.
+// 렌더 메시마다, 그리고 움직이는 인스턴스와 지형 component마다의 BLAS를 언제 빌드하고 갱신하고
+// 놓을지 정한다(Docs/Design/RayScene 4.1절과 4.7절, 4.8절). 저장소와 명령은 GPU 쪽(RaySceneGpu)이
+// 맡는다. 장면들이 하나를 함께 쓴다.
 //
 // 사용 예(장면 적용 하나):
 //   cache.BeginRequests(frame);
@@ -102,12 +125,18 @@ public:
                                    const RenderMesh& mesh, uint32 row, uint32 gpuRow,
                                    uint64 frame) noexcept;
 
+    // 지형 component의 칸을 준다(4.8절). 격자의 크기가 바뀌면(LOD) 옛 칸을 바로 놓는다. shape는
+    // 모양의 해시이고, 빌드된 칸의 것과 같으면 갱신하지 않는다. 0이면 프레임마다 갱신한다.
+    // 나머지는 RequestDeformed와 같다.
+    Result<uint32> RequestTerrain(RayDeformedGeometryRef& ref, const RayTerrainGeometry& terrain,
+                                  uint32 row, uint32 gpuRow, uint64 shape, uint64 frame) noexcept;
+
     // 이번 BeginRequests 뒤에 요청받은 Pending 칸들이다(요청 순).
     Span<const uint32> Pending() const noexcept {
         return pending_.View();
     }
 
-    // 이번 BeginRequests 뒤에 요청받은 빌드된 칸 가운데 이번 프레임에 정점을 쓰지 않은 것이다.
+    // 이번 BeginRequests 뒤에 요청받은 빌드된 칸 가운데 정점을 다시 써야 하는 것이다.
     Span<const uint32> Updates() const noexcept {
         return updates_.View();
     }
@@ -123,7 +152,7 @@ public:
     void MarkUpdated(uint32 slot) noexcept;
 
     // 이 칸의 BLAS를 이번 프레임의 장면에 넣을 수 있는가다. 움직이는 표면은 이번 프레임에 정점을
-    // 쓴 것만 된다(RYD27).
+    // 썼거나 모양의 해시가 그대로인 것만 된다(RYD27, RYD31).
     bool IsCurrent(uint32 slot) const noexcept;
 
     // 빌드한 칸의 내용을 믿을 수 없다. 다시 빌드한다.
@@ -174,7 +203,10 @@ public:
     }
 
 private:
-    Result<uint32> Acquire(RenderMeshId id, const RenderMesh& mesh) noexcept;
+    Result<uint32> AcquireMesh(RenderMeshId id, const RenderMesh& mesh) noexcept;
+    Result<uint32> Acquire(uint64 triangleCount, uint32 sectionCount) noexcept;
+    bool Holds(const RayDeformedGeometryRef& ref) const noexcept;
+    void RequestDeformedSlot(uint32 slot, uint32 row, uint32 gpuRow, uint64 frame) noexcept;
     Result<void> ReserveLists() noexcept;
     void List(uint32 slot) noexcept;
     void Release(uint32 slot) noexcept;

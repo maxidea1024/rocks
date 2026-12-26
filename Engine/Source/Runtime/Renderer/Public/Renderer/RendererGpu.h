@@ -78,6 +78,7 @@
 #include <Renderer/TerrainDrawRecord.h>
 #include <Renderer/TerrainRecordFailure.h>
 #include <Renderer/TerrainGeometryCache.h>
+#include <Renderer/TerrainRayGridCache.h>
 #include <Renderer/SkyLightGpu.h>
 #include <Renderer/SkyLightTimeSlice.h>
 #include <Renderer/SparseVolumeTextureGpu.h>
@@ -4027,6 +4028,8 @@ private:
     bool particleIndicesFailureReported_ = false;
     // 지형 공유 기하 GPU 캐시다(45.2.10절 TNR1b3b1 — 장치 수명, Close가 놓는다).
     TerrainGeometryCache terrainGeometry_;
+    // 광선 추적 장면의 지형 격자다(Docs/Design/RayScene 4.8절 — 장치 수명, Close가 놓는다).
+    TerrainRayGridCache terrainRayGrids_;
     // 마지막 장면 기록의 지형 그리기(진단)다(45.2.10절 TNR1b3b2).
     Array<TerrainDrawRecord> lastFrameTerrainDraws_;
     // 장면 거리장의 GPU 자원이다(37.5b절 3.4).

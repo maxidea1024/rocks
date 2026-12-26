@@ -7,10 +7,14 @@
 //
 // 정점 셰이더의 입력 조립 대신 메시 버퍼를 raw로 읽는다: rayDeformRecords(Shared/RaySceneLayout.h의 레코드)가
 // location마다 (첫 byte, stride, 형식)을 준다. 레코드 번호는 MeshDraw.drawFlags다(그 bit의 뜻은 픽셀 셰이더에만
-// 있다). MeshDraw.texCoordCount와 vertexInputRecord는 그리기와 같다.
+// 있다). MeshDraw.texCoordCount와 vertexInputRecord는 그리기와 같다. 지형(4.8절)은 정점 버퍼가 없고 정점 번호에서
+// 격자 좌표를 구한다. MeshDraw.instanceListOffset은 view의 LOD 블록이다.
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 0
 #define VERTEX_INPUT_DIRECT_INSTANCE 1
+// 지형이 화면의 LOD에 더하는 값이다. main이 레코드에서 채운다.
+static float RayDeformTerrainLodBias = 0.0;
+#define TERRAIN_SECTION_LOD_BIAS RayDeformTerrainLodBias
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
 #include "/Engine/Shared/RaySceneLayout.h"
@@ -22,6 +26,18 @@ uint4 LoadDeformRecord(uint number) {
     return rayDeformRecords[MeshDraw.drawFlags * RayDeformRecordUint4Count + number];
 }
 
+#if VERTEX_INPUT_TERRAIN
+// 격자의 정점은 subY → subX → y → x 순서다(BuildTerrainRayGrid).
+VertexInputAttributes LoadDeformAttributes(uint vertex) {
+    const uint4 grid = LoadDeformRecord(RayDeformTerrainUint4);
+    const uint side = grid.x;
+    const uint subsection = vertex / (side * side);
+    const uint inside = vertex - subsection * side * side;
+    VertexInputAttributes input = (VertexInputAttributes)0;
+    input.position = uint4(inside % side, inside / side, subsection % grid.y, subsection / grid.y);
+    return input;
+}
+#else
 // location의 (첫 byte, stride | 형식 << 16)이다.
 uint2 LoadDeformStream(uint location) {
     const uint4 pair = LoadDeformRecord(RayDeformStreamsUint4 + location / 2u);
@@ -123,6 +139,7 @@ VertexInputAttributes LoadDeformAttributes(uint vertex) {
 #endif
     return input;
 }
+#endif
 
 [numthreads(64, 1, 1)]
 void RayVertexDeformCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
@@ -133,9 +150,16 @@ void RayVertexDeformCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Gro
         return;
     }
 
+#if VERTEX_INPUT_TERRAIN
+    RayDeformTerrainLodBias = float(LoadDeformRecord(RayDeformTerrainUint4).z);
+#endif
     const VertexInputAttributes input = LoadDeformAttributes(range.y + number);
     const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, range.x);
+#if VERTEX_INPUT_TERRAIN
+    float3 position = intermediates.vertex.localPosition;
+#else
     float3 position = intermediates.localPosition;
+#endif
 #if MATERIAL_USES_WPO
     MaterialVertexResult result;
     const float3 translated = MeshPassMaterialTranslatedPosition(input, intermediates, result);

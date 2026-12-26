@@ -431,7 +431,8 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
         }
 
         // 지형 그리기는 머티리얼 다음에 heightmap 텍스처·샘플러를 묶는다(45.2.10절 TNR1b3b2).
-        if (draw.terrainSlots != nullptr && !BindTerrainHeightmap(pass, draw)) {
+        if (draw.terrainSlots != nullptr &&
+            !BindTerrainHeightmap(pass, *draw.terrainSlots, draw.terrainHeightmap, false)) {
             if (platform::AtomicFetchAdd(&record.failures->bindFailures, 1u) == 0) {
                 Log::Error(LogRenderer,
                            "Renderer {Pass} could not bind a terrain heightmap sampler; the "
@@ -440,7 +441,7 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
             }
 
             // 일부만 묶였을 수 있으므로 푼다(다음 그리기가 지형 샘플러를 이어받지 않게).
-            UnbindTerrainHeightmap(commands, *draw.terrainSlots);
+            UnbindTerrainHeightmap(commands, *draw.terrainSlots, false);
             continue;
         }
 
@@ -489,7 +490,7 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
 
         // 지형 샘플러 값이 다음 머티리얼 그리기의 같은 자리 자기 샘플러를 덮지 않게 푼다.
         if (draw.terrainSlots != nullptr) {
-            UnbindTerrainHeightmap(commands, *draw.terrainSlots);
+            UnbindTerrainHeightmap(commands, *draw.terrainSlots, false);
         }
     }
 }
@@ -587,7 +588,7 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       ltcTable_(allocator), subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator),
-      lastFrameTerrainDraws_(allocator), distanceFields_(allocator),
+      terrainRayGrids_(allocator), lastFrameTerrainDraws_(allocator), distanceFields_(allocator),
       globalDistanceFields_(allocator), polyte_(allocator), layeredRadiaSurface_(allocator),
       layeredVisualize_(allocator), polyteViews_(allocator), polyteShadowLists_(allocator),
       polyteViewLists_(allocator), polyteCardLists_(allocator), rayScenes_(allocator),
@@ -3191,6 +3192,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     }
 
     terrainGeometry_.Release(retired);
+    terrainRayGrids_.Release(retired);
 
     if (contextInstalled_) {
         renderer_->SetMaterialContext(nullptr);
@@ -4941,7 +4943,7 @@ Result<void> RendererGpu::OpenMaterialComputePass(ShaderSet& set, uint32 entry,
     // 지도 밖이고 names의 자리다.
     auto resourceMap =
         ShaderResourceMap::Build(*allocator_, shader::ShaderParameterLayoutOf<MeshPassParameters>(),
-                                 stages, names, &reason, &IsMaterialResource);
+                                 stages, names, &reason, &IsMeshPassExternalResource);
     if (!resourceMap) {
         Log::Error(LogRenderer, "Renderer material compute resource map failed: {Reason}",
                    reason != nullptr ? reason : "no reason");
@@ -4979,6 +4981,8 @@ Result<void> RendererGpu::OpenMaterialComputePass(ShaderSet& set, uint32 entry,
         }
     }
 
+    const shader::ShaderBindingLayout noPixelStage(*allocator_);
+    out.terrainSlots = FindTerrainBindingSlots(layout, noPixelStage);
     out.compute = true;
     out.computeSet = &set;
     out.computeEntry = entry;

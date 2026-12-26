@@ -51,6 +51,7 @@
 #include "MaterialSceneTerrainDisplay.h"
 #include "MaterialSceneTerrainOcclusion.h"
 #include "MaterialSceneTerrainPick.h"
+#include "MaterialSceneTerrainRay.h"
 #include "MaterialSceneTerrainVoxel.h"
 #include "MaterialSceneTerrainWorld.h"
 #include "MaterialSceneSkyTimeSlice.h"
@@ -20750,6 +20751,165 @@ void RunTerrainScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
+// 장면 RT(광선 추적 장면의 지형 — Docs/Design/RayScene 4.8절, MaterialSceneTerrainRay.h)이다.
+constexpr render::RenderSceneId TerrainRaySceneId{79, 1, 0};
+
+void RunTerrainRayScene(graphics::Device& device, Allocator& allocator,
+                        render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                        render::ShaderSet& projectShaders,
+                        const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                        Array<render::RenderHandle>& removals,
+                        TerrainRaySceneReadback& out) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    renderer.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene RT renderer opens with its material context");
+    const render::RaySceneCaps caps = gpu.RaySceneCapsFor(device);
+    renderer.SetRaySceneCaps(caps);
+    out.traces = caps.supported;
+    out.size = SceneSize;
+    out.camera = Vec3d(CameraX, 0.0, 0.0);
+    render::RenderHandle heightmaps[TerrainSceneComponents] = {};
+    bool bound[TerrainSceneComponents] = {};
+    bool ready = opened && caps.supported;
+    for (uint32 index = 0; ready && index < TerrainSceneComponents; ++index) {
+        auto handle = handles.Reserve(render::RenderResourceKind::Texture);
+        ready = handle.IsOk();
+        heightmaps[index] = handle ? handle.Value() : render::RenderHandle{};
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMaterialId noMaterial{};
+    const uint8 lodToMaterial[TerrainSceneLastLod + 1] = {};
+    render::RenderTerrainAdd terrainAdds[TerrainSceneComponents];
+    for (uint32 index = 0; index < TerrainSceneComponents; ++index) {
+        terrainAdds[index].id = render::RenderTerrainId{SlotHandle{index, 1}};
+        terrainAdds[index].desc = TerrainSceneDesc(
+            index % TerrainSceneComponentGrid, index / TerrainSceneComponentGrid, heightmaps[index],
+            Span<const render::RenderMaterialId>(&noMaterial, 1),
+            Span<const uint8>(lodToMaterial, TerrainSceneLastLod + 1));
+    }
+
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = out.camera;
+    view.renderSize = IntVec2(SceneSize, SceneSize);
+    view.bufferSize = view.renderSize;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.raySceneVisualization = render::RaySceneVisualization::Normals;
+    Array<uint8> pixels(allocator);
+    for (uint32 step = 0; ready && step < TerrainRaySceneFrames; ++step) {
+        const uint64 frame = FirstFrame + step;
+        render::RendererSystemSettings settings;
+        settings.rayScene.terrainLodBias = step == TerrainRaySceneBiased ? 1u : 0u;
+        renderer.SetSystemSettings(settings);
+        gpu.SetSystemSettings(settings);
+        view.forcedLod = step >= TerrainRaySceneFiner ? 0 : 1;
+        render::RendererFramePacket packet;
+        packet.scene = TerrainRaySceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.terrainAdds =
+                Span<const render::RenderTerrainAdd>(terrainAdds, TerrainSceneComponents);
+        }
+
+        for (uint32 index = 0;
+             ready && step == TerrainRaySceneBuilt && index < TerrainSceneComponents; ++index) {
+            ready = FillTerrainSceneHeightmap(index % TerrainSceneComponentGrid,
+                                              index / TerrainSceneComponentGrid, pixels);
+            auto texture =
+                ready ? device.CreateTexture(TerrainSceneHeightmapDesc(), pixels.View())
+                      : Result<graphics::TextureHandle>::Failure(ErrorCode::InvalidArgument);
+            ready = texture.IsOk() && handles.BindTexture(heightmaps[index], texture.Value());
+            if (texture && !ready) {
+                device.Retire(texture.Value());
+            }
+
+            bound[index] = ready;
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        ready = ready && out.frames.TryPushBack(TerrainRaySceneReadback::Frame(allocator)).IsOk();
+        if (ready) {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ready = renderer.ApplyFrame(packet, frame).IsOk() &&
+                    gpu.UploadScene(device, handles, TerrainRaySceneId).IsOk() &&
+                    gpu.AddScenePasses(device, handles, graph, cache, TerrainRaySceneId, outputs,
+                                       frameRetired)
+                        .IsOk() &&
+                    outputs.Size() == 1;
+            auto handle = ready ? graph.ExportTexture(outputs[0].sceneColor)
+                                : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+            exported = handle ? handle.Value() : render::RenderHandle{};
+            const render::RaySceneStats& stats = gpu.RayScenes().Stats();
+            out.frames[step].instances = stats.instances;
+            out.frames[step].built = stats.builtGeometries;
+            out.frames[step].updated = stats.updatedGeometries;
+            ready = handle.IsOk() && graph.Execute().IsOk();
+            if (!ready) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene RT frame");
+        ready =
+            ready && ReadExported(device, handles, exported,
+                                  static_cast<usize>(SceneSize) * SceneSize * 4 * sizeof(uint16),
+                                  out.frames[step].color);
+        Check(ready, "scene RT draws and reads back its frame");
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        out.present = ready && step + 1 == TerrainRaySceneFrames;
+    }
+
+    Array<render::RenderHandle> closed(allocator);
+    gpu.Close(device, closed);
+    for (const render::RenderHandle handle : closed) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    for (uint32 index = 0; index < TerrainSceneComponents; ++index) {
+        if (bound[index]) {
+            RetireHandle(device, handles, heightmaps[index], removals);
+        } else if (!heightmaps[index].IsNull()) {
+            AbandonHandle(handles, heightmaps[index]);
+        }
+    }
+}
+
 // 장면 TO(지형 HZB 가림과 holdout — 45.2.12절 TNR1d1, MaterialSceneTerrainOcclusion.h)이다. 벽은
 // 엔진 기본 머티리얼 cube이고 지형도 엔진 기본 머티리얼이다. heightmap은 첫 프레임 앞에 잇는다.
 constexpr render::RenderSceneId TerrainOcclusionSceneId{48, 1, 0};
@@ -31524,6 +31684,15 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 CheckTerrainScene(cachedTerrain, uncachedTerrain, &Check);
+            }
+
+            // 장면 RT(광선 추적 장면의 지형 — RayScene 4.8절): 광선이 본 법선이 CPU 추적과 같다.
+            if (testContent) {
+                TerrainRaySceneReadback rayRun(allocator);
+                RunTerrainRayScene(device, allocator, handles, *resources.Shaders(),
+                                   *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                                   content, removals, rayRun);
+                CheckTerrainRayScene(rayRun, &Check);
             }
 
             // 장면 TO(지형 HZB 가림과 holdout — 45.2.12절 TNR1d1): 벽과 산 뒤 지형은 그리지 않고,

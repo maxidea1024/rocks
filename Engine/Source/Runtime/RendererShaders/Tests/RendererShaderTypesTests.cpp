@@ -1111,8 +1111,8 @@ TEST(RendererShaders_EngineDefaultMaterialIsComplete) {
     }
 }
 
-// 움직이는 표면의 정점 CS는 WPO를 쓰는 Surface 머티리얼과 엔진 기본 머티리얼만, 메시 정점 입력마다,
-// 광선 추적을 쓰는 형식에서만 컴파일한다(Docs/Design/RayScene 4.7절).
+// 움직이는 표면의 정점 CS는 WPO를 쓰는 Surface 머티리얼과 엔진 기본 머티리얼만, 메시와 지형 정점
+// 입력마다, 광선 추적을 쓰는 형식에서만 컴파일한다(Docs/Design/RayScene 4.7절).
 TEST(RendererShaders_RayVertexDeformCompilesForMovingMeshes) {
     const shader::ShaderTypeDesc* type = FindType(render::RayVertexDeformComputeType.name);
     REQUIRE(type != nullptr);
@@ -1139,7 +1139,8 @@ TEST(RendererShaders_RayVertexDeformCompilesForMovingMeshes) {
         const bool mesh = input.id == render::StaticMeshVertexInputName.hash ||
                           input.id == render::SkinnedMeshVertexInputName.hash ||
                           input.id == render::SkinnedMeshMorphVertexInputName.hash ||
-                          input.id == render::SkinnedMeshClothVertexInputName.hash;
+                          input.id == render::SkinnedMeshClothVertexInputName.hash ||
+                          input.id == render::TerrainVertexInputName.hash;
         const auto compiles = [&](const MaterialShaderTraits& traits) noexcept {
             const Array<uint8> bytes = TraitsBytes(traits);
             return input.shouldCompile(*type, 0, facts) &&
@@ -1150,7 +1151,7 @@ TEST(RendererShaders_RayVertexDeformCompilesForMovingMeshes) {
         CHECK(!compiles(still) && !compiles(decal));
     }
 
-    CHECK(inputs == 4);
+    CHECK(inputs == 5);
 }
 
 // Polyte 정점 입력은 base pass 넷, 머티리얼 래스터 둘, 머티리얼 velocity 둘, 머티리얼 그림자 둘,
@@ -1709,7 +1710,8 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
     constexpr usize CardCaptureTypes = 2;
     // 엔진 기본 머티리얼의 velocity VS·PS는 지형 정점 입력에 없다(53.5절 FU5).
     constexpr usize DefaultVelocityTypes = 2;
-    // 엔진 기본 머티리얼은 움직이는 표면의 정점 CS(RayScene 4.7절)도 메시 정점 입력마다 갖는다.
+    // 엔진 기본 머티리얼은 움직이는 표면의 정점 CS(RayScene 4.7절)도 메시와 지형 정점 입력마다
+    // 갖는다.
     constexpr usize DefaultRayDeformTypes = 1;
     constexpr uint64 Bundle = 7;
     for (const auto& expected : cases) {
@@ -1749,7 +1751,7 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
         CHECK(countOf(defaults.View(), render::SkinnedMeshVertexInputName.hash) ==
               expected.defaultCount + DefaultVelocityTypes + DefaultRayDeformTypes);
         CHECK(countOf(defaults.View(), render::TerrainVertexInputName.hash) ==
-              expected.defaultCount);
+              expected.defaultCount + DefaultRayDeformTypes);
         CHECK(countOf(defaults.View(), render::PolyteVertexInputName.hash) ==
               expected.polyteCount + (expected.polyteCount != 0 ? DefaultVelocityTypes : 0));
         for (const shader::ShaderLibraryCombination& plan : defaults) {

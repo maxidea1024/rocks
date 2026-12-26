@@ -272,7 +272,7 @@ TEST(RendererRayScenes_ActiveOnlyWhileRequested) {
         ++bench.frame;
         return scenes
             .Update(bench.scene, bench.gpu, bench.meshes, bench.materials,
-                    Span<const ViewDesc>(&view, 1), bench.frame)
+                    Span<const ViewDesc>(&view, 1), {}, bench.frame)
             .IsOk();
     };
     REQUIRE(update());

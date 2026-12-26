@@ -66,14 +66,14 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       occlusion_(desc.occlusion), supportPrimitiveAlphaHoldout_(desc.supportPrimitiveAlphaHoldout),
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), lightAtlases_(desc.lightAtlases),
       shadows_(allocator), translucentShadows_(allocator), terrain_(allocator),
-      terrainVoxelLods_(allocator), particles_(allocator), capturePlan_(allocator),
-      reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
-      rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
-      lightProfileSliceOfRow_(allocator), lightFunctionSlots_(allocator),
-      lightFunctionSlotOfRow_(allocator), lightFunctionCandidates_(allocator),
-      lightFunctionReported_(allocator), postMaterialReported_(allocator),
-      maxReflectionCaptures_(desc.maxReflectionCaptures), reflectionCaptureResolution_(0),
-      reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame),
+      rayTerrainLods_(allocator), terrainVoxelLods_(allocator), particles_(allocator),
+      capturePlan_(allocator), reflectionCaptures_(allocator), rectLightAtlasSources_(allocator),
+      rectLightAtlas_(allocator), rectLightAtlasSlotOfRow_(allocator),
+      lightProfileAtlas_(allocator), lightProfileSliceOfRow_(allocator),
+      lightFunctionSlots_(allocator), lightFunctionSlotOfRow_(allocator),
+      lightFunctionCandidates_(allocator), lightFunctionReported_(allocator),
+      postMaterialReported_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
+      reflectionCaptureResolution_(0), reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame),
       reflectionCaptureUpdate_(desc.reflectionCaptureUpdate) {
     materials_.SetSubsurfaceProfiles(&subsurfaceProfiles_);
     materials_.SetToonProfiles(&toonProfiles_);
@@ -397,12 +397,6 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return updated;
     }
 
-    // 광선 추적 장면(Docs/Design/RayScene 4장)이다. GPU Scene 행과 머티리얼 판정 뒤다.
-    if (auto updated = rayScenes_.Update(scene, gpuScene, meshes_, materials_, packet.views, frame);
-        !updated) {
-        return updated;
-    }
-
     sceneConstants_ = ComputeSceneConstants(scene.Lights(), gpuScene.InstanceCount());
     // sky light 프레임 값과 장면 capture sky 계획(30.3절 RS7b5c2 — sky face view가 BuildViews에서
     // 반사 capture view 앞에 덧붙는다)이다.
@@ -508,6 +502,19 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return terrain;
     }
 
+    if (auto updated = UpdateRayScenes(packet, scene, gpuScene, frame); !updated) {
+        viewCount_ = 0;
+        instanceIndices_.Clear();
+        instanceCandidates_.Clear();
+        shadows_.views.Clear();
+        shadows_.groups.Clear();
+        shadows_.batches.Clear();
+        shadows_.ranges.Clear();
+        shadows_.terrainDraws.Clear();
+        terrain_.Clear();
+        return updated;
+    }
+
     if (auto finished = particles_.EndFrame(); !finished) {
         viewCount_ = 0;
         instanceIndices_.Clear();
@@ -523,6 +530,23 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
 
     particlesFinished = true;
     return Result<void>::Success();
+}
+
+// 광선 추적 장면(Docs/Design/RayScene 4장)이다. GPU Scene 행, 머티리얼 판정과 지형 LOD 블록 뒤다.
+Result<void> Renderer::UpdateRayScenes(const RendererFramePacket& packet, const RenderScene& scene,
+                                       const GpuScene& gpuScene, uint64 frame) noexcept {
+    rayTerrainLods_.Clear();
+    for (usize index = 0; index < viewCount_ && !terrain_.data.IsEmpty(); ++index) {
+        const RenderViewResult& result = views_[index];
+        const RayTerrainViewLods lods{result.view.id, static_cast<uint32>(index),
+                                      result.terrainLods.View()};
+        if (auto pushed = rayTerrainLods_.TryPushBack(lods); !pushed) {
+            return pushed;
+        }
+    }
+
+    return rayScenes_.Update(scene, gpuScene, meshes_, materials_, packet.views,
+                             rayTerrainLods_.View(), frame);
 }
 
 Result<void> Renderer::RemoveScene(RenderSceneId id) noexcept {

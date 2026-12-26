@@ -28,7 +28,7 @@ inline constexpr uint64 RaySceneKeepFrames = 300;
 // 장면마다의 인스턴스를 갖고, 쓰는 view가 있을 때만 켠다. Renderer가 하나를 갖는다.
 //
 // 사용 예(Renderer::ApplyFrame):
-//   rayScenes.Update(scene, gpuScene, meshes, materials, packet.views, frame);
+//   rayScenes.Update(scene, gpuScene, meshes, materials, packet.views, terrainLods, frame);
 //   rayScenes.RemoveMesh(id);                       // 메시 제거
 //
 // 스레드: 렌더 lane 전용이다.
@@ -63,10 +63,12 @@ public:
     // view의 광선을 하드웨어로 추적하는가다. 거짓이면 그 view는 거리장을 추적한다.
     bool ViewTracesRays(const ViewDesc& view) const noexcept;
 
-    // 장면 적용 하나를 반영한다(GpuScene::Update 뒤). 오류: 할당 실패(다음 적용이 다시 맞춘다).
+    // 장면 적용 하나를 반영한다(GpuScene::Update와 지형 프레임 자료 뒤). terrainLods에 없는 view는
+    // 지형을 넣지 않는다. 오류: 할당 실패(다음 적용이 다시 맞춘다).
     Result<void> Update(const RenderScene& scene, const GpuScene& gpuScene,
                         const RenderMeshTable& meshes, const RenderMaterialTable& materials,
-                        Span<const ViewDesc> views, uint64 frame) noexcept;
+                        Span<const ViewDesc> views, Span<const RayTerrainViewLods> terrainLods,
+                        uint64 frame) noexcept;
 
     void RemoveMesh(RenderMeshId id) noexcept {
         geometries_.RemoveMesh(id);

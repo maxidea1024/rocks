@@ -114,13 +114,14 @@ inline graphics::RasterState RasterFor(graphics::CullMode cull) noexcept {
 }
 
 // 지형 그리기의 heightmap 텍스처·샘플러를 단계마다 묶는다(45.2.10절 TNR1b3b2 — 정점 point·clamp,
-// 픽셀 bilinear·clamp, UE LandscapeRender.cpp:2350–2352). draw.terrainSlots가 있어야 한다.
-// 샘플러 묶기가 실패하면 거짓이다(그 그리기는 건너뛴다).
-bool BindTerrainHeightmap(GraphPassContext& pass, const DrawBatch& draw) noexcept;
+// 픽셀 bilinear·clamp, UE LandscapeRender.cpp:2350–2352). compute면 자리 0이 compute 단계이고
+// 정점과 같은 샘플러를 쓴다. 샘플러 묶기가 실패하면 거짓이다(그 그리기는 건너뛴다).
+bool BindTerrainHeightmap(GraphPassContext& pass, const TerrainBindingSlots& slots,
+                          GraphTexture heightmap, bool compute) noexcept;
 
 // 지형 그리기 뒤 heightmap 텍스처·샘플러 자리를 기록 시작 상태로 푼다(다음 머티리얼 그리기의 같은
 // 자리 자기 샘플러가 지형 point·clamp를 쓰지 않게 — 45.2.10절).
-void UnbindTerrainHeightmap(graphics::CommandContext& commands,
-                            const TerrainBindingSlots& slots) noexcept;
+void UnbindTerrainHeightmap(graphics::CommandContext& commands, const TerrainBindingSlots& slots,
+                            bool compute) noexcept;
 
 } // namespace rocks::render

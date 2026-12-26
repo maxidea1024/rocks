@@ -38,7 +38,9 @@ bool RendererRayScenes::ViewTracesRays(const ViewDesc& view) const noexcept {
 Result<void> RendererRayScenes::Update(const RenderScene& scene, const GpuScene& gpuScene,
                                        const RenderMeshTable& meshes,
                                        const RenderMaterialTable& materials,
-                                       Span<const ViewDesc> views, uint64 frame) noexcept {
+                                       Span<const ViewDesc> views,
+                                       Span<const RayTerrainViewLods> terrainLods,
+                                       uint64 frame) noexcept {
     views_.Clear();
     for (const ViewDesc& view : views) {
         if (view.raySceneVisualization != RaySceneVisualization::None && !caps_.supported &&
@@ -50,8 +52,18 @@ Result<void> RendererRayScenes::Update(const RenderScene& scene, const GpuScene&
         }
 
         if (ViewTracesRays(view)) {
-            if (auto pushed = views_.TryPushBack(RaySceneViewDesc{view.id, view.cameraLocation});
-                !pushed) {
+            RaySceneViewDesc traced;
+            traced.view = view.id;
+            traced.origin = view.cameraLocation;
+            for (const RayTerrainViewLods& entry : terrainLods) {
+                if (entry.view == view.id) {
+                    traced.terrainLods = entry.lods;
+                    traced.terrainLodBlock = entry.block;
+                    break;
+                }
+            }
+
+            if (auto pushed = views_.TryPushBack(traced); !pushed) {
                 return pushed;
             }
         }

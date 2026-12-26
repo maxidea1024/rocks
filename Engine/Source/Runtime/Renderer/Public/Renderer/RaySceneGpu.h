@@ -179,9 +179,8 @@ private:
                                         const RenderMesh& mesh, const RayVertexDeformJob* deform,
                                         Array<ImportedBuffer>& imported, Build& out) noexcept;
     Result<BuildReadiness> FillSections(const SceneGpuFrame& frame, const RayGeometry& geometry,
-                                        const RenderMesh& mesh, Array<ImportedBuffer>& imported,
-                                        Build& out) noexcept;
-    static void UseDeformedVertices(const RayVertexDeformJob& job, Build& build) noexcept;
+                                        const RenderMesh& mesh, const RayVertexDeformJob* deform,
+                                        Array<ImportedBuffer>& imported, Build& out) noexcept;
     Result<void> GrowTriangles(const SceneGpuFrame& frame, uint32 count) noexcept;
     Result<void> AddTrianglePass(const SceneGpuFrame& frame, const RayGeometryCache& cache,
                                  Span<const Build> builds) noexcept;
