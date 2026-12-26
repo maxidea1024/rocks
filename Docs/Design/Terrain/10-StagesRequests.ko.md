@@ -100,10 +100,10 @@ TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b1은 끝
 | 편집 동반 필드(TNR17) | — | 끝, 지형은 쓰지 않음(개정 36 — UE 5.8은 명시 토글이라 동반 필드가 없다) — Strata EF1(09d7d4f55, engine-runtime 병합 918730652): 형의 `CollectEditCompanions(EditCompanions& out) const`(`Object/EditChange.h`)가 `out.Add(fieldId)`로 알리고 Transaction이 같은 첫 기록 규칙으로 기록한다(Strata 40.9절, ChangeNotification CN-D31). origin으로만 거르고 kind로는 거르지 않는다 |
 | 구조 스냅샷·복제 부가 byte(TNR15) | TN2f | 지형 쪽에 필요한 것 끝 — Strata NP1(6b718f544): 형의 hook 짝 `WriteNativeEditData`·`ReadNativeEditData`(`<Object/NativeEditData.h>`, 에디터 데이터 빌드, 판 번호는 형 byte 안, 읽기 실패는 빈 상태와 `CorruptData`), 삭제 undo 스냅샷이 싣고 되읽음. NP2(95f9bf947): 용도 `NativeEditDataPurpose`(Undo·Tryout·Duplicate), Tryout World 복제가 본문에 실리는 노드의 byte를 싣고 편입 전에 읽음. 복제·복사·붙이기(NP3)는 Strata 복제 명령 단계가 같은 hook을 부른다(아직 그 명령이 없다) |
 | 텍스처 스트리밍 시스템 | 지형 mip 스트리밍(TNR3) | 설계만, 착수 전([텍스처 스트리밍](../TextureStreaming.ko.md) `:15`) — 그 전까지 mip 전체 상주 |
-| runtime virtual texture | TN15 | 없음. 렌더러 설계가 없다 |
+| runtime virtual texture | TN15 | 없음. 렌더 세션에 계획이 없어 지형 세션이 설계부터 맡는다 |
 | render target | TN15r1–r3, 스크립트 brush | RT1–RT6 구현([Render target 텍스처](../RenderTargetTexture/README.ko.md), 미빌드) |
 | ScriptRuntime EI13a(편집 World에서 C++이 부르는 재정의 함수) | TN15 스크립트 brush | 설계 초안(ScriptRuntime 55장), Sparks 세션이 구현한다. UE `GAllowActorScriptExecutionInEditor`처럼 부르는 쪽이 구간을 연다. brush의 그리기 함수는 동기 `ScriptOverridable`이고, 스크립트가 실패하면 도는 C++ 구현이 앞 결과를 그대로 넘긴다 |
-| render target에 그리는 함수의 스크립트 공개(`ScriptCallable`) | TN15 스크립트 brush | 없음. 지형 세션이 Render target 텍스처 문서에서 정한다 |
+| render target에 그리는 함수의 스크립트 공개(`ScriptCallable`) | TN15 스크립트 brush | 설계만([RT7](../RenderTargetTexture/07-Sparks.ko.md)), 지형 세션이 구현한다 |
 
 ### 10.3 요청
 
