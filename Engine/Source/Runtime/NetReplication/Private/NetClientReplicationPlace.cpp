@@ -152,7 +152,7 @@ void NetClientReplication::FindMissing(uint32 index, const Slot& slot, usize par
     const NetObjectId self(index, slot.generation);
     uses_.VisitTargets(slot.parts[part].ref,
                        [&](uint32, const NetReferenceTarget& target) noexcept {
-                           if (target.missing && ObjectOf(target) != self) {
+                           if (target.missing && !target.placed && ObjectOf(target) != self) {
                                answer.blocker = ObjectOf(target);
                            }
                        });

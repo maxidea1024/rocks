@@ -52,14 +52,16 @@ NetClientReplication::NetClientReplication(ObjectRegistry& registry,
                                            const ObjectAccessContext& access, NetObjectHost& host,
                                            const NetSchemaTable& table,
                                            const NetClientReplicationDesc& desc) noexcept
-    : registry_(&registry), access_(access), host_(&host), table_(&table), targets_(NetAllocator()),
-      pages_(NetAllocator()), queue_(NetAllocator()), removals_(NetAllocator()),
-      reportedOverwrites_(NetAllocator()), reportedSuppressions_(NetAllocator()),
-      reportedCopies_(NetAllocator()), mismatches_(NetAllocator()), sumScratch_(NetAllocator()),
-      waitStack_(NetAllocator()), waitVisited_(NetAllocator()), candidates_(NetAllocator()),
-      placementType_(desc.placementType), partPlacementType_(desc.partPlacementType),
-      maxObjects_(desc.maxObjects), maxNewNames_(desc.maxNewNames), worldEpoch_(desc.worldEpoch),
-      recordGuards_(desc.recordGuards), checksum_(desc.checksum), levels_(*this) {
+    : registry_(&registry), access_(access), host_(&host), table_(&table), placed_(desc.placed),
+      targets_(NetAllocator()), pages_(NetAllocator()), queue_(NetAllocator()),
+      removals_(NetAllocator()), reportedOverwrites_(NetAllocator()),
+      reportedSuppressions_(NetAllocator()), reportedCopies_(NetAllocator()),
+      mismatches_(NetAllocator()), sumScratch_(NetAllocator()), waitStack_(NetAllocator()),
+      waitVisited_(NetAllocator()), candidates_(NetAllocator()), placementType_(desc.placementType),
+      partPlacementType_(desc.partPlacementType), maxObjects_(desc.maxObjects),
+      maxNewNames_(desc.maxNewNames), worldEpoch_(desc.worldEpoch),
+      recordGuards_(desc.recordGuards), checksum_(desc.checksum), verifyPlaced_(desc.verifyPlaced),
+      levels_(*this) {
     if (desc.warnClientWrites) {
         AttachWriteGuard();
     }
@@ -247,8 +249,8 @@ Result<bool> NetClientReplication::OpenState(NetBitReader& reader, uint32 oldest
 
 Result<void> NetClientReplication::TryPrepare() noexcept {
     if (!references_) {
-        auto made = UniquePtr<NetClientReferences>::TryMake(NetAllocator(), *this, *registry_,
-                                                            access_, maxObjects_, maxNewNames_);
+        auto made = UniquePtr<NetClientReferences>::TryMake(
+            NetAllocator(), *this, *registry_, access_, placed_, maxObjects_, maxNewNames_);
         if (!made) {
             return Result<void>::Failure(made.Error());
         }
@@ -257,7 +259,8 @@ Result<void> NetClientReplication::TryPrepare() noexcept {
     }
 
     if (!sumReferences_) {
-        auto made = UniquePtr<NetSumReferences>::TryMake(NetAllocator(), registry_->Names());
+        auto made = UniquePtr<NetSumReferences>::TryMake(NetAllocator(), registry_->Names(),
+                                                         references_->PlacedNames());
         if (!made) {
             return Result<void>::Failure(made.Error());
         }

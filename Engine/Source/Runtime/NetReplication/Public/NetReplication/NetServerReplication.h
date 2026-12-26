@@ -5,6 +5,7 @@
 #include <NetReplication/NetGroupSet.h>
 #include <NetReplication/NetMessageSender.h>
 #include <NetReplication/NetObjectReference.h>
+#include <NetReplication/NetPlacedDirectory.h>
 #include <NetReplication/NetSchemaTable.h>
 #include <NetReplication/NetStateCapture.h>
 #include <NetReplication/NetStateText.h>
@@ -90,6 +91,8 @@ struct NetServerReplicationDesc {
     // 복제하지 않는 객체를 가리켜도 알리지 않을 필드다(ReportMissingTargets). TryInitialize가
     // 복사한다.
     Span<const Guid> allowedMissing{};
+    // 있으면 복제하지 않는 레벨의 객체를 저장된 이름으로 가리킨다. 복제보다 오래 살아야 한다.
+    NetPlacedDirectory* placed = nullptr;
 };
 
 // 연결 하나가 객체 하나를 어디까지 아는지다(6.6절).
@@ -204,6 +207,9 @@ public:
 
     // 이 루트나 subobject를 가리키는 필드에 실을 값이다. 등록하지 않은 객체면 null이다.
     ROCKS_NETREPLICATION_API NetObjectReference FindReference(ObjectHandle object) const noexcept;
+
+    // 번호가 없어도 레벨에 저장된 이름으로 가리킬 수 있는 객체인지다. 오류: OutOfMemory.
+    ROCKS_NETREPLICATION_API Result<bool> IsPlaced(ObjectHandle object) const noexcept;
 
     ROCKS_NETREPLICATION_API bool IsRegistered(NetObjectId id) const noexcept;
     // FindReference가 준 번호가 아직 그 객체를 가리키는지다.

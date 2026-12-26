@@ -7,6 +7,7 @@
 #include <NetReplication/NetComparedValue.h>
 #include <NetReplication/NetObjectHost.h>
 #include <NetReplication/NetObjectReference.h>
+#include <NetReplication/NetPlacedDirectory.h>
 #include <NetReplication/NetReferenceIndex.h>
 #include <NetReplication/NetRole.h>
 #include <NetReplication/NetSchemaTable.h>
@@ -51,6 +52,12 @@ struct NetClientReplicationDesc {
     // net.repl.client_writes에 센다(개발 도구 — net.debug.warn_client_write). 이 복제가 Registry의
     // NetDirtySink가 된다. 이미 다른 것이 걸려 있으면 알리고 경고 없이 돈다.
     bool warnClientWrites = false;
+    // 있으면 레벨에 저장된 이름으로 온 참조를 이것으로 찾는다. 없으면 모두 null이다. 복제보다 오래
+    // 살아야 한다.
+    NetPlacedDirectory* placed = nullptr;
+    // 이름으로 찾은 객체를 적용할 때마다 모두 다시 물어, 판 번호 없이 바뀐 것을 오류로 남긴다(개발
+    // 도구 — net.debug.verify_dirty).
+    bool verifyPlaced = false;
 };
 
 // 받는 쪽의 복제다(Docs/Design/GameNetworking 6.19·7.11절). State frame을 읽어 상태를 저장소에
@@ -201,6 +208,12 @@ public:
     // 받은 참조 가운데 대상이 아직 이쪽에 없어 null로 둔 것의 수다.
     usize UnresolvedReferences() const noexcept {
         return uses_.MissingCount();
+    }
+
+    // 그 가운데 복제하지 않는 레벨의 객체를 저장된 이름으로 가리킨 것의 수다. 그 레벨이 아직 없거나
+    // 이쪽이 먼저 없앴다.
+    usize UnresolvedPlacedReferences() const noexcept {
+        return uses_.MissingPlacedCount();
     }
 
     uint32 ObjectCount() const noexcept {
@@ -579,6 +592,8 @@ private:
 
     // 읽은 것을 객체에 옮기고 알린다. reach가 All이 아니면 그 객체만 한다.
     void ApplyGroup(Reach reach, const NetValueContext& context) noexcept;
+    // 저장된 이름으로 찾은 객체가 달라졌으면 그것을 가리키는 필드를 다시 쓰게 한다.
+    void RefreshPlaced(const NetValueContext& context) noexcept;
     void TellRemovals() noexcept;
     void SpawnQueued(Reach reach, const NetValueContext& context) noexcept;
     void SpawnObject(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
@@ -790,6 +805,7 @@ private:
     ObjectAccessContext access_;
     NetObjectHost* host_;
     const NetSchemaTable* table_;
+    NetPlacedDirectory* placed_;
     NetStateStore store_;
     NetReferenceIndex uses_;
     // 지금 쓰는 필드의 대상이다.
@@ -841,6 +857,7 @@ private:
     uint8 worldEpoch_ = 0;
     bool recordGuards_ = false;
     bool checksum_ = false;
+    bool verifyPlaced_ = false;
     bool logApply_ = false;
     // 불일치 목록이 찼다고 이미 알렸다.
     bool mismatchesFull_ = false;

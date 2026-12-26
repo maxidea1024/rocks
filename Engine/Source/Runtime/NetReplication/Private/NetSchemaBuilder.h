@@ -41,6 +41,7 @@ private:
 
     NetSchema& schema_;
     NetSchemaFailure& failure_;
+    bool numberedObjects_ = false;
 };
 
 } // namespace rocks::net

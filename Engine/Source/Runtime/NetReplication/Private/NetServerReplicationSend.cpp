@@ -55,6 +55,7 @@ Result<void> NetServerReplication::BeginPass(uint32 serverTick,
 
     // 가리키던 필드가 이번 패스에 null이 되도록 담기 전에 한다.
     DropLostObjects(revision_ + 1);
+    references_->RefreshPlaced(capture_);
     // 중간에 실패해도 그 앞의 객체는 이 순번으로 담겼다. 순번을 쓴 것으로 치고 담긴 것을 보낸다.
     const auto captured = capture_.Capture(++revision_, WithReferences(context));
     serverTick_ = serverTick;
@@ -81,6 +82,8 @@ Result<void> NetServerReplication::BeginPass(uint32 serverTick,
         context.stats->Set(StatReplSlotsAwaitingReuse, static_cast<double>(awaitingCount_));
         context.stats->Set(StatReplUntouchedObjects, static_cast<double>(untouchedCount_));
         context.stats->Set(StatReplTokens, static_cast<double>(references_->TokenCount()));
+        context.stats->Set(StatReplPlacedNames,
+                           static_cast<double>(references_->PlacedNames().Count()));
         levels_->ReportStats(*context.stats);
     }
 

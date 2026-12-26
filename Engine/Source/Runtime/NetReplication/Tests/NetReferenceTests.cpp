@@ -1026,7 +1026,8 @@ TEST(NetReference_RejectionsAreReportedALimitedNumberOfTimes) {
 TEST(NetReference_EachKindOfRejectionIsReported) {
     ReplicationTypes types;
     ClientSide client(types);
-    NetClientReferences references(client.replication, client.registry, client.host.access, 8, 8);
+    NetClientReferences references(client.replication, client.registry, client.host.access, nullptr,
+                                   8, 8);
     LogCounter logs(types.allocator);
     constexpr NetApplyRejection Rejections[] = {
         NetApplyRejection::Class, NetApplyRejection::Reference, NetApplyRejection::Field};

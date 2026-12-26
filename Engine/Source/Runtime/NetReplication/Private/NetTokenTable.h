@@ -6,8 +6,10 @@
 #include <Core/Text/Name.h>
 #include <NetBase/NetBitReader.h>
 #include <NetBase/NetBitWriter.h>
+#include <NetReplication/NetPlacedDirectory.h>
 
-// 이름·에셋·클래스를 번호로 바꾸는 표와 그 wire 형식이다(Docs/Design/GameNetworking 6.9·6.17절).
+// 이름·에셋·클래스·배치 객체를 번호로 바꾸는 표와 그 wire 형식이다(Docs/Design/GameNetworking
+// 6.9·6.17·6.58절).
 namespace rocks {
 class NamePool;
 } // namespace rocks
@@ -19,13 +21,18 @@ enum class NetTokenKind : uint8 {
     Name,
     Asset,
     Class,
+    Placed, // 레벨에 저장된 객체
 };
 
 // 번호 하나가 뜻하는 값이다. 이름은 표기까지 같아야 같은 토큰이다.
 struct NetToken {
     NetTokenKind kind = NetTokenKind::None;
     rocks::Name name{};
+    // Placed면 저장된 Actor의 ID다.
     Guid id{};
+    // Placed의 나머지다(NetPlacedName). 다른 종류면 0이다.
+    uint32 placedIndex = 0;
+    uint32 layout = 0;
 
     static NetToken Of(rocks::Name name) noexcept {
         return name.IsNone() ? NetToken{} : NetToken{.kind = NetTokenKind::Name, .name = name};
@@ -35,15 +42,30 @@ struct NetToken {
         return id == Guid{} ? NetToken{} : NetToken{.kind = kind, .id = id};
     }
 
+    static NetToken Of(const NetPlacedName& placed) noexcept {
+        return placed.IsNull() ? NetToken{}
+                               : NetToken{.kind = NetTokenKind::Placed,
+                                          .id = placed.entity,
+                                          .placedIndex = placed.index,
+                                          .layout = placed.layout};
+    }
+
+    NetPlacedName Placed() const noexcept {
+        return NetPlacedName{.entity = id, .index = placedIndex, .layout = layout};
+    }
+
     friend bool operator==(const NetToken& left, const NetToken& right) noexcept {
         return left.kind == right.kind && left.id == right.id && left.name == right.name &&
-               left.name.displayId == right.name.displayId;
+               left.name.displayId == right.name.displayId &&
+               left.placedIndex == right.placedIndex && left.layout == right.layout;
     }
 };
 
 struct NetTokenHash {
     uint64 operator()(const NetToken& token) const noexcept {
-        return MixHash(token.name.displayId ^ MixHash(token.id.high ^ MixHash(token.id.low))) ^
+        const uint64 placed = uint64{token.layout} << 32 | token.placedIndex;
+        return MixHash(token.name.displayId ^
+                       MixHash(token.id.high ^ MixHash(token.id.low ^ MixHash(placed)))) ^
                static_cast<uint64>(token.kind);
     }
 };

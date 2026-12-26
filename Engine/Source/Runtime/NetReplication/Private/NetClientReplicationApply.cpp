@@ -50,6 +50,7 @@ StringView RoleText(bool controlling, bool owned) noexcept {
 } // namespace
 
 void NetClientReplication::ApplyGroup(Reach reach, const NetValueContext& context) noexcept {
+    RefreshPlaced(context);
     TellRemovals();
     // 새 객체를 모두 만든 뒤에 값을 쓴다. 한 frame의 객체가 서로를 가리켜도 대상이 있다.
     SpawnQueued(reach, context);
@@ -73,6 +74,20 @@ void NetClientReplication::ApplyGroup(Reach reach, const NetValueContext& contex
         if (writeGuard_) {
             context.stats->Add(StatReplClientWrites, writeGuard_->TakeCount());
         }
+    }
+}
+
+// 앞의 적용 뒤에 레벨이 올라오거나 내려갔을 수 있다.
+void NetClientReplication::RefreshPlaced(const NetValueContext& context) noexcept {
+    if (!references_) {
+        return;
+    }
+
+    const uint32 missed = references_->RefreshPlaced(
+        verifyPlaced_,
+        [this](const NetObjectReference& reference) noexcept { RewriteUsers(reference); });
+    if (missed != 0 && context.stats != nullptr) {
+        context.stats->Add(StatReplMissedDirty, missed);
     }
 }
 

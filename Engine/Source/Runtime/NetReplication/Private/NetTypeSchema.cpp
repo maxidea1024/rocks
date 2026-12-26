@@ -1,6 +1,7 @@
 #include "NetReplicationLog.h"
 #include "NetShapeTree.h"
 
+#include <Core/Assert.h>
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetTypeNames.h>
 #include <NetReplication/NetTypeSchema.h>
@@ -9,7 +10,8 @@
 namespace rocks::net {
 
 Result<SharedPtr<const NetTypeSchema>> NetTypeSchema::TryMake(const TypeLease& type,
-                                                              NetSchemaFailure* failure) noexcept {
+                                                              NetSchemaFailure* failure,
+                                                              bool numberedObjects) noexcept {
     using Made = Result<SharedPtr<const NetTypeSchema>>;
     NetSchemaFailure ignored;
     NetSchemaFailure& reported = failure != nullptr ? *failure : ignored;
@@ -25,9 +27,11 @@ Result<SharedPtr<const NetTypeSchema>> NetTypeSchema::TryMake(const TypeLease& t
         return Made::Failure(built.Error());
     }
 
-    auto schema = NetSchema::TryMake(
-        NetSchemaSource{.type = type.Id(), .name = NetTypeName(type), .fields = tree.Fields()},
-        &reported);
+    auto schema = NetSchema::TryMake(NetSchemaSource{.type = type.Id(),
+                                                     .name = NetTypeName(type),
+                                                     .fields = tree.Fields(),
+                                                     .numberedObjects = numberedObjects},
+                                     &reported);
     if (!schema) {
         return Made::Failure(schema.Error());
     }
@@ -86,7 +90,17 @@ const RuntimeReplicatedHandler* NetTypeSchema::OnReplicated(uint32 number) const
     return type_.FieldOps(type_.NetFieldAt(number))->onReplicated;
 }
 
-NetSchemaCache::NetSchemaCache() noexcept : entries_(NetAllocator()) {
+NetSchemaCache::NetSchemaCache() noexcept : entries_(NetAllocator()), numbered_(NetAllocator()) {
+}
+
+Result<void> NetSchemaCache::NumberObjectsOf(TypeId type) noexcept {
+    ROCKS_ASSERT(!entries_.Contains(type));
+    if (numbered_.Contains(type)) {
+        return Result<void>::Success();
+    }
+
+    return numbered_.Add(type) ? Result<void>::Success()
+                               : Result<void>::Failure(ErrorCode::OutOfMemory);
 }
 
 Result<SharedPtr<const NetTypeSchema>> NetSchemaCache::Find(const TypeLease& type) noexcept {
@@ -102,7 +116,7 @@ Result<SharedPtr<const NetTypeSchema>> NetSchemaCache::Find(const TypeLease& typ
     }
 
     NetSchemaFailure failure;
-    auto made = NetTypeSchema::TryMake(type, &failure);
+    auto made = NetTypeSchema::TryMake(type, &failure, numbered_.Contains(type.Id()));
     if (!made && made.Error() == ErrorCode::OutOfMemory) {
         return made;
     }

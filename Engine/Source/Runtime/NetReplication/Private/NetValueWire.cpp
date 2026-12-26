@@ -234,8 +234,15 @@ Result<void> NetValueOps::Read(const NetValueNode& node, NetBitReader& reader, u
         return Keep(References().ReadName(reader),
                     [&](rocks::Name name) noexcept { scalar_cell::StoreName(name, cell); });
     case NetValueForm::Object:
-        Store(cell, References().ReadObject(reader));
-        break;
+        return Keep(References().ReadObject(reader),
+                    [&](const NetObjectReference& reference) noexcept {
+                        if (node.numberedObjects && reference.IsPlaced()) {
+                            reader.MarkFailed();
+                            return;
+                        }
+
+                        Store(cell, reference);
+                    });
     case NetValueForm::Asset:
         return Keep(References().ReadAsset(reader),
                     [&](AssetId asset) noexcept { Store(cell, asset); });

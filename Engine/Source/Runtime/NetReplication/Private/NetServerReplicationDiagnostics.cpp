@@ -43,6 +43,15 @@ void NetServerReplication::NoteMissingTarget(NetStateRef user, uint32 field,
     }
 
     const NetObjectId id = Find(store_.Object(user));
+    if (references_->IsPlacedNameRefused(missing)) {
+        Log::Warning(LogNetRepl,
+                     "{Field} of a {Type} (#{Index}.{Generation}) refers to a {Target} in a level, "
+                     "but too many level objects are referred to. Clients get null",
+                     schemaField.name, NetTypeName(userType.Value()), id.Index(),
+                     uint32{id.Generation()}, NetTypeName(targetType.Value()));
+        return;
+    }
+
     Log::Warning(LogNetRepl,
                  "{Field} of a {Type} (#{Index}.{Generation}) refers to a {Target} that is not "
                  "replicated, for more than {Seconds} seconds. Clients get null. The console "

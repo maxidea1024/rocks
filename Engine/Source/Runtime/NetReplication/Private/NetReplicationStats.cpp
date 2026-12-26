@@ -168,6 +168,16 @@ constinit NetStat StatReplTokensFull{
     NetStatScope::Host,     NetStatAlways,
     NetStatUnit::Count,     "Names, assets and classes sent without a number, table full"};
 
+constinit NetStat StatReplPlacedNames{
+    "net.repl.placed_names", NetStatKind::Gauge,
+    NetStatScope::Host,      NetStatAlways,
+    NetStatUnit::Count,      "Level objects that are not replicated and that fields refer to"};
+
+constinit NetStat StatReplPlacedNamesFull{
+    "net.repl.placed_names_full", NetStatKind::Counter,
+    NetStatScope::Host,           NetStatAlways,
+    NetStatUnit::Count,           "References to level objects sent as null, table full"};
+
 constinit NetStat StatReplResyncRequests{
     "net.repl.resync_requests", NetStatKind::Counter,
     NetStatScope::Host,         NetStatAlways,
@@ -253,6 +263,8 @@ Result<void> TryRegisterNetReplicationStats() noexcept {
                               &StatReplTokens,
                               &StatReplTokenBytes,
                               &StatReplTokensFull,
+                              &StatReplPlacedNames,
+                              &StatReplPlacedNamesFull,
                               &StatReplResyncRequests,
                               &StatReplUnresolvedRefs,
                               &StatReplWaitingParent,

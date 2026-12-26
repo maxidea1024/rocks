@@ -23,6 +23,10 @@ public:
     ErrorCode classError = ErrorCode::None;
     // high가 이것인 클래스는 이쪽에 없다.
     uint64 unknownClasses = 0;
+    // FindObject의 답이다.
+    ErrorCode findError = ErrorCode::None;
+    // FindObject에 마지막으로 온 것이다.
+    bool lastAllowedPlaced = false;
     // ObjectOf의 답이다.
     ErrorCode objectError = ErrorCode::None;
     // TextOf를 부른 횟수다.
@@ -30,11 +34,17 @@ public:
     // Read…가 이 오류로 실패한다.
     ErrorCode readError = ErrorCode::None;
 
-    NetObjectReference FindObject(ObjectHandle object) noexcept override {
+    Result<NetObjectReference> FindObject(ObjectHandle object, bool allowPlaced) noexcept override {
         registry_ = object.registry;
-        return missingObjects ? NetObjectReference{}
-                              : NetObjectReference{.object = NetObjectId(object.slot + 1, 0),
-                                                   .part = object.generation};
+        lastAllowedPlaced = allowPlaced;
+        if (findError != ErrorCode::None) {
+            return Result<NetObjectReference>::Failure(findError);
+        }
+
+        return Result<NetObjectReference>::Success(
+            missingObjects ? NetObjectReference{}
+                           : NetObjectReference{.object = NetObjectId(object.slot + 1, 0),
+                                                .part = object.generation});
     }
 
     Result<ObjectHandle> ObjectOf(const NetObjectReference& reference, TypeId) noexcept override {
@@ -58,11 +68,15 @@ public:
         writer.WriteBits(reference.part, 32);
     }
 
-    NetObjectReference ReadObject(NetBitReader& reader) noexcept override {
+    Result<NetObjectReference> ReadObject(NetBitReader& reader) noexcept override {
         NetObjectReference reference;
         reference.object.value = static_cast<uint32>(reader.ReadBits(32));
         reference.part = static_cast<uint32>(reader.ReadBits(32));
-        return reference;
+        return Answer(reference);
+    }
+
+    NetPlacedName PlacedNameOf(const NetObjectReference& reference) noexcept override {
+        return NetPlacedName{.entity = Guid{7, 9}, .index = reference.part - 1};
     }
 
     Result<void> CheckName(Name) noexcept override {

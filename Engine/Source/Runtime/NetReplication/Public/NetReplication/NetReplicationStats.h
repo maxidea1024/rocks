@@ -24,6 +24,8 @@ extern ROCKS_NETREPLICATION_API constinit NetStat StatReplSlotsAwaitingReuse;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplTokens;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplTokenBytes;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplTokensFull;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplPlacedNames;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplPlacedNamesFull;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplResyncRequests;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplLevelBlocks;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplLevelBlockPending;

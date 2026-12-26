@@ -66,13 +66,15 @@ ROCKS_NETREPLICATION_API void WriteFieldMask(NetBitWriter& writer, const NetFiel
                                              uint32 count) noexcept;
 ROCKS_NETREPLICATION_API NetFieldMask ReadFieldMask(NetBitReader& reader, uint32 count) noexcept;
 
+// 배치 참조는 쓰지 않는다. 그것은 자리 번호 0 뒤에 토큰으로 온다(6.58절).
 ROCKS_NETREPLICATION_API void WriteObjectReference(NetBitWriter& writer,
                                                    const NetObjectReference& reference,
                                                    uint32 indexBits) noexcept;
-// 틀린 값이거나 번호가 maxObjects 이상이면 reader가 실패한다.
+// 틀린 값이거나 번호가 maxObjects 이상이면 reader가 실패한다. 배치 참조의 표지를 읽었으면 placed에
+// 참을 적고 null을 돌려준다. 토큰은 부르는 쪽이 이어 읽는다. placed를 주지 않으면 틀린 값이다.
 ROCKS_NETREPLICATION_API NetObjectReference ReadObjectReference(NetBitReader& reader,
-                                                                uint32 indexBits,
-                                                                uint32 maxObjects) noexcept;
+                                                                uint32 indexBits, uint32 maxObjects,
+                                                                bool* placed = nullptr) noexcept;
 
 // fields에 든 필드를 이 상대에게 보낼 bit로 써서 합을 낸다(net.debug.checksum). 같은 상태면
 // 양쪽이 같다. scratch는 처음 부를 때 잡고 다시 쓴다. 오류: OutOfMemory.

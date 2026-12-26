@@ -63,13 +63,15 @@ Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc&
     }
 
     const uint32 indexBits = NetBitsForRange(desc.maxObjects - 1);
-    auto references = UniquePtr<NetServerReferences>::TryMake(
-        NetAllocator(), *this, *registry_, access_, *table_, indexBits, desc.maxTokens);
+    auto references =
+        UniquePtr<NetServerReferences>::TryMake(NetAllocator(), *this, *registry_, access_, *table_,
+                                                desc.placed, indexBits, desc.maxTokens);
     if (!references) {
         return Result<void>::Failure(references.Error());
     }
 
-    auto sums = UniquePtr<NetSumReferences>::TryMake(NetAllocator(), registry_->Names());
+    auto sums = UniquePtr<NetSumReferences>::TryMake(NetAllocator(), registry_->Names(),
+                                                     references.Value()->PlacedNames());
     if (!sums) {
         return Result<void>::Failure(sums.Error());
     }
@@ -801,6 +803,10 @@ NetObjectReference NetServerReplication::FindReference(ObjectHandle object) cons
         .object = id, .part = serial != 0 ? NetObjectReference::AddedPart + serial : number};
 }
 
+Result<bool> NetServerReplication::IsPlaced(ObjectHandle object) const noexcept {
+    return references_->IsPlaced(object);
+}
+
 bool NetServerReplication::HasPart(const NetObjectReference& reference) const noexcept {
     const Span<const NetObjectPart> parts = Parts(reference.object);
     for (usize number = 0; number < parts.Size(); ++number) {
@@ -1224,7 +1230,13 @@ void NetServerReplication::Resend(uint32 connection, NetObjectId id) noexcept {
 Result<uint32> NetServerReplication::VerifyDirty(uint32 portion,
                                                  const NetValueContext& context) noexcept {
     RequireNotSending();
-    return capture_.VerifyDirty(portion, WithReferences(context));
+    const uint32 placed = references_->VerifyPlaced();
+    if (context.stats != nullptr) {
+        context.stats->Add(StatReplMissedDirty, placed);
+    }
+
+    auto missed = capture_.VerifyDirty(portion, WithReferences(context));
+    return missed ? Result<uint32>::Success(missed.Value() + placed) : missed;
 }
 
 void NetServerReplication::Touch(uint32 index) noexcept {
