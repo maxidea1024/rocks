@@ -17,6 +17,7 @@
 #include "Functions/MaterialCallGuard.h"
 #include "Functions/MaterialFunctionDeleteQuestion.h"
 #include "Functions/MaterialFunctionStandIn.h"
+#include "GraphTools/MaterialAssetDropTarget.h"
 #include "GraphTools/MaterialGraphTools.h"
 #include "GraphTools/MaterialNodeActions.h"
 #include "GraphTools/MaterialNodeOpener.h"
@@ -462,7 +463,8 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
     canvas.Value()->SetPinPresenter(SharedPtr<GraphPinPresenter>(pins_));
     model_ = Move(model.Value());
     canvas_ = Move(canvas.Value());
-    return BuildCallGuard(args);
+    const Result<void> guarded = BuildCallGuard(args);
+    return guarded ? BuildDrop(args) : Result<void>::Failure(guarded.Error());
 }
 
 MaterialPalette* MaterialEditorWindow::Palette() const noexcept {
@@ -1277,6 +1279,11 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
         passed = false;
     }
 
+    // 끌어 놓기(15.9절): 텍스처가 노드가 되고, 노드에 놓으면 그 텍스처가 된다.
+    if (!SelfCheckAssetDrop(context)) {
+        passed = false;
+    }
+
     // 조건별 보기(14.3절): 고른 품질에서 쓰이지 않는 노드가 흐려진다.
     if (!SelfCheckPreviewState(context)) {
         passed = false;
@@ -1325,6 +1332,7 @@ void MaterialEditorWindow::Release() noexcept {
         paletteFeed_->Stop();
     }
 
+    ReleaseDrop();
     ReleaseParameters();
     ReleasePrimitiveData();
     ReleaseLayers();
@@ -1389,6 +1397,7 @@ void MaterialEditorWindow::Release() noexcept {
     nodes_ = nullptr;
     parameterGroups_ = nullptr;
     callPins_ = nullptr;
+    drop_ = nullptr;
     nodeAssets_ = nullptr;
     callGuard_ = nullptr;
     hostWindow_ = nullptr;

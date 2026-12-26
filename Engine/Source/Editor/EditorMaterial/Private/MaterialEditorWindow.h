@@ -69,6 +69,7 @@ struct GraphNodePropertyChange;
 class GraphSessionModel;
 class GraphVisualRegistry;
 class MaterialApplyFlow;
+class MaterialAssetDropTarget;
 class MaterialCallGuard;
 class MaterialAssetTitles;
 class MaterialCallPins;
@@ -428,6 +429,9 @@ private:
     // 붙일 조각을 고치게 하고, 함수 창이면 자기를 다시 부르는 호출을 막는다
     // (MaterialEditorWindowCallGuard.cpp — nodeAssets_와 캔버스를 만든 뒤).
     Result<void> BuildCallGuard(const MaterialEditorWindowArgs& args) noexcept;
+    // Asset Browser의 에셋을 캔버스에 놓게 한다(MaterialEditorWindowDrop.cpp — BuildCallGuard 뒤).
+    Result<void> BuildDrop(const MaterialEditorWindowArgs& args) noexcept;
+    void ReleaseDrop() noexcept;
     // 다른 종류의 그래프에서 복사한 조각을 이 그래프의 것으로 바꾸고, 붙일 수 없는 노드를 뺀다.
     void PreparePaste(nodegraph::GraphFragment& fragment) noexcept;
     // 호출을 거절했으면 한 번 알린다. 알렸으면 참이다.
@@ -528,6 +532,9 @@ private:
     // Multiply를 그래프의 빈 곳에 끌어 놓으면 노드가 하나 늘고 undo 하나로 사라진다. 읽기 전용
     // 문서면 놓을 수 없음을 본다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckPalette(const PanelSelfCheckContext& context) noexcept;
+    // 에셋을 빈 곳과 노드에 놓고 되돌린다(MaterialEditorWindowDrop.cpp — 읽기 전용이면 하지
+    // 않는다).
+    bool SelfCheckAssetDrop(const PanelSelfCheckContext& context) noexcept;
     // 찾기 self-check다(MaterialEditor 10.4절): Search 명령이 탭을 열어 검색 칸에 초점을 주고, 찾은
     // 핀에서 그 노드로 가며, 맞는 것이 없으면 그렇게 알린다. 끝나면 탭을 닫는다. 프레임을 그릴 수
     // 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
@@ -665,6 +672,10 @@ private:
     UniquePtr<MaterialNodeAssets> nodeAssets_;
     // 고치는 함수를 다시 부르게 될 함수를 가린다(함수 창만 — nodeAssets_와 함께 놓는다).
     UniquePtr<MaterialCallGuard> callGuard_;
+    // 캔버스에 놓은 에셋을 받는다(nodeAssets_와 callGuard_를 쓴다 — 둘보다 먼저 멈춘다).
+    UniquePtr<MaterialAssetDropTarget> drop_;
+    // self-check가 끌기 표시를 만드는 글자 배치기다.
+    SharedPtr<ui::TextShaper> dropShaper_;
     // 함수 호출 노드의 핀을 함수에 맞춘다(15.1절 MED110 — nodeAssets_를 쓴다).
     UniquePtr<MaterialCallPins> callPins_;
     // 이 창의 서비스다(알림 — 창 내용보다 오래 산다. 시험이면 null일 수 있다).

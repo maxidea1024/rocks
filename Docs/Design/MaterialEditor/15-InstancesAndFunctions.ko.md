@@ -6,7 +6,7 @@
 
 머티리얼 인스턴스, 머티리얼 함수(레이어·레이어 혼합 포함), 함수 인스턴스를 편집하는 창을 더한다. Hierarchy 콤보와 Layer Parameters 탭도 여기서 넣는다. 데이터와 쿠킹은 [MaterialSystem](../MaterialSystem/README.ko.md) MS6(인스턴스)·MS7(레이어)이 끝냈다. 이 장은 화면과 편집이다.
 
-상태: 개정 24(2026-12-26 — ME9f 리뷰 반영). 개정 23(2026-12-26 — ME9f4 구현: 머티리얼 창의 Layer Parameters 탭). 개정 22(2026-12-26 — ME9f3 구현: 인스턴스 창의 Layer Parameters 탭). 개정 21(2026-12-26 — ME9f2 구현: 인스턴스에 레이어 스택 쓰기). 개정 20(2026-12-26 — ME9e 리뷰 반영, ME9f 세부 확정과 ME9f1 구현). 개정 19(2026-12-26 — ME9e2·ME9e3 구현: 함수 인스턴스의 창). 개정 18(2026-12-26 — ME9e 설계를 임시 머티리얼과 임시 인스턴스로 바꿈, ME9e1 구현). 개정 17(2026-12-26 — ME9d2 리뷰 반영). 개정 12(2026-12-26 — ME9d1 "부르는 쪽의 쿠킹" 확정: 표를 늘 다시 만들고 함수가 의존을 적음). 개정 11(2026-12-26 — ME9c 리뷰 반영: 행을 이름으로 합침, 색인이 바뀌면 목록만 다시 읽음, 적용하지 않은 부모의 편집은 띠가 기다림, 쓸 수 없는 텍스처의 경고, 셰이더 수). 개정 10(2026-12-26 — ME9c3 구현 반영: 셰이더 오류의 띠, 텍스처 줄의 경고, 저장된 판의 알림).
+상태: 개정 25(2026-12-26 — ME9g 가운데 에셋 끌어 놓기 구현). 개정 24(2026-12-26 — ME9f 리뷰 반영). 개정 23(2026-12-26 — ME9f4 구현: 머티리얼 창의 Layer Parameters 탭). 개정 22(2026-12-26 — ME9f3 구현: 인스턴스 창의 Layer Parameters 탭). 개정 21(2026-12-26 — ME9f2 구현: 인스턴스에 레이어 스택 쓰기). 개정 20(2026-12-26 — ME9e 리뷰 반영, ME9f 세부 확정과 ME9f1 구현). 개정 19(2026-12-26 — ME9e2·ME9e3 구현: 함수 인스턴스의 창). 개정 18(2026-12-26 — ME9e 설계를 임시 머티리얼과 임시 인스턴스로 바꿈, ME9e1 구현). 개정 17(2026-12-26 — ME9d2 리뷰 반영). 개정 12(2026-12-26 — ME9d1 "부르는 쪽의 쿠킹" 확정: 표를 늘 다시 만들고 함수가 의존을 적음). 개정 11(2026-12-26 — ME9c 리뷰 반영: 행을 이름으로 합침, 색인이 바뀌면 목록만 다시 읽음, 적용하지 않은 부모의 편집은 띠가 기다림, 쓸 수 없는 텍스처의 경고, 셰이더 수). 개정 10(2026-12-26 — ME9c3 구현 반영: 셰이더 오류의 띠, 텍스처 줄의 경고, 저장된 판의 알림).
 
 ### 15.1 확인한 UE 5.8 사실
 
@@ -401,7 +401,10 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 
 ### 15.9 ME9g 세부
 
-- **에셋 끌어 놓기.** Asset Browser의 텍스처, 함수, 파라미터 컬렉션을 그래프에 놓으면 그것을 넣은 노드가 생긴다. 여럿이면 하나씩 비켜 놓고 undo 하나다. UE `UMaterialGraphSchema::DroppedAssetsOnGraph`다. 넣을 수 없는 에셋과 도는 호출(MED111)이면 금지 커서와 까닭을 보인다. `GraphCanvas::SetDropHandler`를 쓴다.
+- **에셋 끌어 놓기.** Asset Browser의 텍스처, 함수, 파라미터 컬렉션을 그래프에 놓으면 그것을 넣은 노드가 생긴다. 여럿이면 하나씩 비켜 놓고 undo 하나다. UE `UMaterialGraphSchema::DroppedAssetsOnGraph`다. 구현했다(`MaterialAssetDropTarget`).
+  - 노드는 Texture Sample, Sparse Volume Texture Sample, Material Function Call, Collection Parameter다. 샘플러와 함수의 핀도 에셋에 맞춘다. 새 노드들이 골라지고 그래프가 키 입력을 받는다.
+  - 텍스처를 텍스처 노드에 놓으면 그 노드의 텍스처를 바꾼다. 여럿이면 첫 에셋만 본다(UE `DroppedAssetsOnNode`). UE는 Texture Sample과 그 파생 노드만 받지만, 우리는 텍스처를 담는 노드를 모두 받는다. 노드가 받지 않는 모양의 텍스처는 거절한다. 핀 위도 그 노드다.
+  - 하나라도 넣을 수 있으면 받고 나머지는 건너뛴다. 하나도 없으면 금지 커서와 까닭을 보인다: 종류가 다름, 도는 호출(MED111), 노드가 받지 않음. 놓을 때 읽지 못한 에셋이 있으면 한 번 알린다.
 - **묶음의 순위(MED115).** 목록은 `Material::parameterGroups`에 있는 묶음을 그 순서로, 없는 묶음을 이름 순으로 뒤에 둔다. Parameters 탭의 묶음 머리를 끌어 옮긴다. 함수의 묶음도 이름이 같으면 함께 움직인다.
 - **숫자 기본값(MED116).** 창이 `MaterialRenderCache`의 값 바꾸기를 쓴다. 그 API가 렌더러에 없으면 이 단계에서 렌더 세션과 정한다.
 - **파생 인스턴스의 오류(MED117).** `MaterialApplyFlow::readErrors`에 인스턴스의 번역 오류를 더한다. 줄은 "인스턴스 이름 — 노드 이름: 까닭"이다.
@@ -421,7 +424,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | ME9d2 | 출력 노드 보기, 모든 출력의 진단, 이름 겹침, 물음, 도는 호출(두 창), 적용 뒤 핀, 새 함수 셋. self-test는 함수와 레이어를 하나씩 만들어 Home, 출력에 이은 값의 미리보기, 물음의 No와 Yes를 본다 | `MaterialFunctionEditor`, `MaterialLayerEditor`, `MaterialFunctionDeleteQuestion` |
 | ME9e | 사슬 읽기(끊긴 것과 도는 것), 함수 인스턴스의 override 쓰기, 합친 값(None 텍스처, 겹친 키), 사본 둘의 붙들기와 놓기, 끄는 동안의 미리보기, 적용과 되돌리기, 부모 줄. self-test는 파라미터가 있는 함수를 만들어 부모로 고르고 창과 적용을 본다 | `MaterialFunctionInstanceEditor`, `MaterialFunctionInstanceInactive`, `MaterialFunctionInstanceGroupMenu`, `MaterialFunctionInstanceHierarchy`, `MaterialFunctionInstanceWarnings` |
 | ME9f | 스택 복사, 순서, 끊기와 잇기(지운 레이어 포함), 거르기, 배경, 에셋을 바꾼 뒤의 override, Save Child | `MaterialLayerParameters`, `MaterialLayerMenu`, `MaterialLayerDefaults` |
-| ME9g | 항목마다 | `MaterialParameterGroupOrder`, `MaterialOperatorPins` |
+| ME9g | 항목마다 | `MaterialAssetDrop`, `MaterialParameterGroupOrder`, `MaterialOperatorPins` |
 
 ### 15.11 알려진 차이
 

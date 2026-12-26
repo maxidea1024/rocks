@@ -86,12 +86,24 @@ public:
     }
 
     // 새 노드의 properties를 채운다. args.hostItem이 0이면 고른 에셋이고(FillSelected), 아니면
-    // 노드 메뉴나 Palette의 함수 항목이라 그 함수를 넣는다. args.checking이면 로그를 남기지 않는다.
-    // 고치는 함수를 다시 부르게 될 함수면 DependencyFailed다.
-    // 오류: 할당 실패, 함수가 색인에 없거나 함수가 아님 NotFound, 함수를 읽지 못함 — 이때는 노드를
-    // 만들지 않는다(UE와 같다).
+    // 노드 메뉴나 Palette의 함수 항목이나 그래프에 놓은 에셋이라 그것을 넣는다. args.checking이면
+    // 로그를 남기지 않는다. 고치는 함수를 다시 부르게 될 함수면 DependencyFailed다.
+    // 오류: 할당 실패, 에셋이 색인에 없거나 노드에 맞지 않음 NotFound, 에셋을 읽지 못함 — 이때는
+    // 노드를 만들지 않는다(UE와 같다).
     Result<void> FillNew(const nodegraph::GraphNodePrepareArgs& args,
                          Array<uint8>& properties) noexcept;
+
+    // asset을 그래프에 놓으면 생기는 노드의 종류다(UE DroppedAssetsOnGraph). 놓을 수 없는 에셋이면
+    // 비었다. 오류: 할당 실패.
+    Result<StringView> DroppedNodeType(AssetId asset) noexcept;
+
+    // type 노드가 텍스처를 담고 asset이 그 자리에 맞는지다. 오류: 할당 실패.
+    Result<bool> TakesTexture(Name type, AssetId asset) noexcept;
+
+    // properties가 담은 에셋을 asset으로 바꾸고 그 에셋이 정하는 속성도 맞춘다. 실패하면
+    // properties는 그대로다. 오류: FillNew의 오류(노드가 에셋을 담지 않으면 InvalidArgument).
+    Result<void> SetAsset(Name type, AssetId asset, Array<uint8>& properties,
+                          bool checking = false) noexcept;
 
     // 종류가 type인 새 노드의 properties에 고른 에셋 가운데 맞는 첫 것을 넣는다. 맞는 것이 없거나
     // 고른 에셋을 읽지 못하거나 쓸 수 없으면 그대로 두고 성공이다(까닭은 Warning — checking이면

@@ -1529,7 +1529,8 @@ private:
     bool CaptureNodes(Guid graph, const OrderedSet<Guid>& nodes, Span<const Guid> comments,
                       nodegraph::GraphFragment& fragment) noexcept;
     // 놓을 자리다. 받을 수 없으면(노드 몸통·읽기 전용·모델 없음) 없다.
-    Optional<GraphDropSpot> DropSpotAt(const ui::DragEvent& event) const noexcept;
+    Optional<GraphDropSpot> DropSpotAt(const ui::DragEvent& event,
+                                       bool takesNodes = false) const noexcept;
     // 팔레트에서 끈 노드 항목의 판정과 놓기다.
     ui::DragOverReply OnActionDragOver(GraphActionDragOperation& drag,
                                        const ui::DragEvent& event) noexcept;

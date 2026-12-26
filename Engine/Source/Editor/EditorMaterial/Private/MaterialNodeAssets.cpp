@@ -28,6 +28,7 @@
 #include <MaterialCook/ReadMaterialTextureFacts.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialAssetReference.h>
+#include <MaterialSchema/MaterialGraphTypes.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallInput.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallInput.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallOutput.generated.h>
@@ -94,6 +95,19 @@ bool NodeTakesTexture(StringView type, IrTextureKind kind) noexcept {
 
     return true;
 }
+
+// 에셋을 그래프에 놓으면 생기는 노드다.
+struct DroppedAssetNode {
+    MaterialAssetReferenceRole role;
+    StringView type;
+};
+
+constexpr DroppedAssetNode DroppedAssetNodes[] = {
+    {MaterialAssetReferenceRole::Function, material::MaterialFunctionCallNodeTypeName},
+    {MaterialAssetReferenceRole::Texture, "Material.TextureSample"},
+    {MaterialAssetReferenceRole::SparseVolumeTexture, "Material.SparseVolumeTextureSample"},
+    {MaterialAssetReferenceRole::Collection, "Material.ParameterCollectionValue"},
+};
 
 // 참조 field에 asset을 쓴다.
 Result<void> WriteReference(Allocator& allocator, StringView field, AssetId asset,
@@ -596,37 +610,68 @@ Result<void> MaterialNodeAssets::FillNew(const nodegraph::GraphNodePrepareArgs& 
         return FillSelected(args.type.type, properties, args.checking);
     }
 
-    const MaterialNodeDefinition* definition = sources_.catalog.Find(args.type.type);
+    Result<void> filled = SetAsset(args.type.type, item, properties, args.checking);
+    if (!filled && !args.checking) {
+        Log::Error(LogEditorMaterial,
+                   "The asset {Asset} could not be used ({Error}); no node was created", item.value,
+                   ErrorCodeName(filled.Error()));
+    }
+
+    return filled;
+}
+
+Result<StringView> MaterialNodeAssets::DroppedNodeType(AssetId asset) noexcept {
+    using Out = Result<StringView>;
+    const auto type =
+        asset.IsNull() ? Result<Optional<TypeLease>>::Success({}) : AcquireAssetType(asset);
+    if (!type || !type.Value()) {
+        return type ? Out::Success({}) : Out::Failure(type.Error());
+    }
+
+    for (const DroppedAssetNode& entry : DroppedAssetNodes) {
+        if (type.Value()->IsA(MaterialReferenceRoleType(entry.role))) {
+            return Out::Success(entry.type);
+        }
+    }
+
+    return Out::Success({});
+}
+
+Result<bool> MaterialNodeAssets::TakesTexture(Name type, AssetId asset) noexcept {
+    const MaterialNodeDefinition* definition = sources_.catalog.Find(type);
+    const MaterialAssetReferenceField* reference = TextureReference(definition);
+    StringView typeName;
+    return reference == nullptr || asset.IsNull() ? Result<bool>::Success(false)
+                                                  : Fits(*definition, *reference, asset, typeName);
+}
+
+Result<void> MaterialNodeAssets::SetAsset(Name type, AssetId asset, Array<uint8>& properties,
+                                          bool checking) noexcept {
+    const MaterialNodeDefinition* definition = sources_.catalog.Find(type);
     const MaterialAssetReferenceField* reference = FilledReference(definition);
-    if (reference == nullptr || reference->role != MaterialAssetReferenceRole::Function) {
+    if (reference == nullptr) {
+        reference = TextureReference(definition);
+    }
+
+    if (reference == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     StringView typeName;
-    auto fits = Fits(*definition, *reference, item, typeName);
-    if (!fits) {
-        return Result<void>::Failure(fits.Error());
+    const auto fits = Fits(*definition, *reference, asset, typeName);
+    if (!fits || !fits.Value()) {
+        return Result<void>::Failure(!fits ? fits.Error() : ErrorCode::NotFound);
     }
 
-    Result<void> filled =
-        fits.Value() ? Result<void>::Success() : Result<void>::Failure(ErrorCode::NotFound);
-    if (filled && callGuard_ != nullptr) {
-        filled = args.checking ? RefuseCycle(callGuard_->CallsBack(item)) : callGuard_->Check(item);
+    if (callGuard_ != nullptr && reference->role == MaterialAssetReferenceRole::Function) {
+        if (auto allowed =
+                checking ? RefuseCycle(callGuard_->CallsBack(asset)) : callGuard_->Check(asset);
+            !allowed) {
+            return allowed;
+        }
     }
 
-    if (filled) {
-        filled = FillAsset(*definition, *reference, item, typeName, properties);
-    }
-
-    if (!filled && !args.checking) {
-        Log::Error(
-            LogEditorMaterial,
-            "The material function {Asset} could not be used ({Error}); no function call was "
-            "created",
-            item.value, ErrorCodeName(filled.Error()));
-    }
-
-    return filled;
+    return FillAsset(*definition, *reference, asset, typeName, properties);
 }
 
 Result<void> MaterialNodeAssets::FillSelected(Name type, Array<uint8>& properties,
