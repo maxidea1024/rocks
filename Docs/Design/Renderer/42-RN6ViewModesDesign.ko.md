@@ -189,3 +189,30 @@ Rocks Strata 요청 SP-RN6(ST9b3 뒤 View Modes 메뉴)이다. 에디터 viewpor
     - 상자 1은 341 픽셀 (127, 0, 127)이고 경계 (138, 92)–(194, 143)이 WPO 위치와 같다(이동 10 픽셀).
     - 다른 색 픽셀은 0이고, Forward+와 Deferred가 byte 같다.
   - 형식 넷 PASS다. D3D11·GLES(데스크톱 context — glPolygonMode)는 D3D12와 같은 수다. Vulkan(lavapipe)은 상자 0이 649 픽셀이고 나머지는 같다.
+
+### 42.6 후속 계획: Quad Overdraw와 Shader Complexity(개정 803)
+
+2026-12-26 사용자 요청이다. 지금 오버드로우를 볼 수 있는 것은 Polyte뿐이고([Polyte 6.5.1절](../Polyte/06-Shading.ko.md)), 보통 메시, 데칼, 반투명은 볼 수 없다. 겹친 반투명은 바로 비용이 되므로 Plume 입자를 데모 장면에 넣기 전에 있어야 한다. 이 절은 계획이다. 세부는 구현 전에 42.5절에 단계별로 덧붙인다.
+
+**UE 근거(5.8).**
+
+- 모드는 셋이다: `VMI_ShaderComplexity`, `VMI_QuadOverdraw`, `VMI_ShaderComplexityWithQuadOverdraw`(ShowFlags.cpp:415–417).
+- 그리기: 장면 색에 더하기 blend(One, One)로 쌓는다. 불투명은 깊이를 쓰며 가까운 것만, masked는 prepass가 있으면 Equal, 반투명은 깊이를 쓰지 않고 가까운 것만 그린다(DebugViewModeInterface.cpp:53–79).
+- 값: Shader Complexity는 PS·VS 명령 수를 `MaxPixelShaderAdditiveComplexityCount`(2000)로 나눈 값이다(DebugViewModeRendering.cpp:893–901, BaseEngine.ini:313). Quad Overdraw는 그리기마다 1/16이다(PostProcessVisualizeComplexity.h:14).
+- quad: 2×2 quad에서 같은 삼각형이 덮은 픽셀 수를 PS UAV로 세고, 값에 4 / 덮은 수를 곱한다(QuadOverdraw.ush, DebugViewModePixelShader.usf:430–452). 그래서 작은 삼각형이 비싸게 보인다.
+- 색: `ShaderComplexityColors`(BaseEngine.ini:233–241)와 `QuadComplexityColors`를 후처리 자리에서 칠한다.
+
+**결정(권장안).**
+
+- **VM6 모드.** `RenderViewMode`에 `QuadOverdraw`, `ShaderComplexity`, `ShaderComplexityWithQuads`를 더한다. 편집기 전용이 아니다. 게임 view도 `ViewDesc::viewMode`로 고른다(SkyCarrier 데모의 DEBUG 탭이 쓴다).
+- **VM7 PS 저장.** quad를 세는 모드는 장치 기능 `pixelStores`가 있어야 한다. 없으면 Wireframe처럼 Error를 한 번 내고 Lit으로 그린다. Shader Complexity는 어디서나 된다.
+- **VM8 명령 수.** 엔진에는 아직 셰이더의 명령 수가 없다. 쿠킹이 형식마다 재서 셰이더 항목에 넣고, 렌더러가 그리기마다 넘긴다. 형식마다 세는 단위가 달라 형식끼리는 비교하지 않는다. 출시 쿠킹에는 넣지 않는다.
+- **VM9 Polyte.** Polyte 픽셀은 이미 있는 Overdraw 수를 같은 눈금으로 더한다. 빼고 그리면 그 자리가 싸 보이므로, 넣지 못하는 view에서는 화면에 그렇다고 적는다.
+- **VM10 범위.** 불투명, masked, 데칼, 반투명, 굴절, 물, Plume 입자를 센다. 전체 화면 pass와 볼륨(안개, 구름)은 UE처럼 세지 않는다.
+
+| 단계 | 내용 | 시험 |
+|---|---|---|
+| RN6d | VM6·VM7·VM9·VM10의 Quad Overdraw | Sandbox: 겹친 반투명 판 n장의 픽셀 = n/16, 불투명 뒤의 판은 0, quad 일부만 덮은 가장자리 = 4 / 덮은 수, Polyte 켬·끔, 기능이 없으면 Error 한 번 |
+| RN6e | VM8과 Shader Complexity, quad를 곱한 모드 | 단위: 쿠킹한 항목의 명령 수가 0이 아니고 읽어도 같다. Sandbox: 판의 색 = CPU로 계산한 색, 출시 쿠킹에는 값이 없다 |
+
+RN6d가 먼저다. RN6e는 셰이더 항목 형식이 바뀌어 재쿠킹이 따르므로 다른 형식 변경과 묶는다. 순서는 Plume 입자(PU6)를 데모에 넣기 전이고, 끝나면 Strata의 View Modes 메뉴와 데모 DEBUG 탭의 View Mode에 항목을 더한다.
