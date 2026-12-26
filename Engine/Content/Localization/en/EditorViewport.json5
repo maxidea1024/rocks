@@ -179,6 +179,9 @@
     "EditorViewport.Commands.WireframeModeToolTip": {
       "source": "Renders the scene in wireframe"
     },
+    "EditorViewport.Mode.Selection": {
+      "source": "Selection"
+    },
     "EditorViewport.PreviewSettings.Add": {
       "source": "Add Profile"
     },
