@@ -1,6 +1,6 @@
 #pragma once
 
-#include "DynamicMeshDrawOptions.h"
+#include <DynamicMeshFramework/DynamicMeshDrawOptions.h>
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>

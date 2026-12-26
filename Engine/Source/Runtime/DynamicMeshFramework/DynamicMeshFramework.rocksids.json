@@ -2,9 +2,79 @@
   "schema": 1,
   "entries": [
     {
+      "kind": "field",
+      "name": "rocks::DynamicMeshBlock::bytes",
+      "id": "8d5ad8c613b945d38c96efe92902db23",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DynamicMeshComponent::blocks_",
+      "id": "6879f7469f754f698cde42d54e0270f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DynamicMeshComponent::colorOverride_",
+      "id": "b1ede3f76a2c45138c333349460463bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DynamicMeshComponent::constantColor_",
+      "id": "db9612b3e7a544f2bc01b27b51579564",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DynamicMeshComponent::flatShading_",
+      "id": "f6bbe771635b4de19a72fdec57423794",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DynamicMeshComponent::tangents_",
+      "id": "995fbe299dfd4a6eac34d7db488705ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DynamicMeshComponent::twoSided_",
+      "id": "bc71fffe7106431d9c94e8c80b6edd70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DynamicMeshComponent::vertexColorSpace_",
+      "id": "073b612669174af691723371488a4a91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::DynamicMeshBlock",
+      "id": "ba992daefb8f4bcd8a998769a2758f8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::DynamicMeshColorMode",
       "id": "31022653d9d7459ebdfaf660d326c999",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::DynamicMeshComponent",
+      "id": "2350ef14c33342ac9c861ad274012b8d",
       "aliases": [],
       "retired": false
     },

@@ -63,11 +63,12 @@ DynamicMeshDrawing::Apply(const DynamicMesh& mesh, const DynamicMeshDrawOptions&
         return Applied::Failure(built.Error());
     }
 
-    if (mesh_ && next.IsSame(layout_)) {
-        if (auto updated = UpdateVertices(mesh, options); !updated) {
-            return Applied::Failure(updated.Error());
-        }
+    const auto updated = ApplyVertices(next, mesh, options);
+    if (!updated) {
+        return Applied::Failure(updated.Error());
+    }
 
+    if (updated.Value()) {
         return Applied::Success(DynamicMeshDrawChange::VerticesUpdated);
     }
 
@@ -79,6 +80,34 @@ DynamicMeshDrawing::Apply(const DynamicMesh& mesh, const DynamicMeshDrawOptions&
 
     layout_ = Move(next);
     return Applied::Success(DynamicMeshDrawChange::MeshReplaced);
+}
+
+Result<bool> DynamicMeshDrawing::ApplyVertices(const DynamicMeshDrawLayout& next,
+                                               const DynamicMesh& mesh,
+                                               const DynamicMeshDrawOptions& options) noexcept {
+    if (!mesh_ || !next.IsSame(layout_)) {
+        return Result<bool>::Success(false);
+    }
+
+    const auto updated = UpdateVertices(mesh, options);
+    return updated ? Result<bool>::Success(true) : Result<bool>::Failure(updated.Error());
+}
+
+Result<bool> DynamicMeshDrawing::TryUpdate(const DynamicMesh& mesh,
+                                           const DynamicMeshDrawOptions& options) noexcept {
+    DynamicMeshDrawLayout next(mesh.GetAllocator());
+    auto updated = Result<bool>::Success(false);
+    if (auto built = next.Build(mesh, options); !built) {
+        updated = Result<bool>::Failure(built.Error());
+    } else {
+        updated = ApplyVertices(next, mesh, options);
+    }
+
+    if (!updated) {
+        Release();
+    }
+
+    return updated;
 }
 
 Result<void> DynamicMeshDrawing::Create(const DynamicMeshDrawLayout& layout,

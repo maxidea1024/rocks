@@ -34,6 +34,11 @@ public:
     Result<DynamicMeshDrawChange> Refresh(const DynamicMesh& mesh,
                                           const DynamicMeshDrawOptions& options) noexcept;
 
+    // 배치가 그대로면 정점 값만 바꾸고 참이다. 메시를 새로 만들어야 하면 아무것도 하지 않고
+    // 거짓이다. 그러면 앞 모양이 남으므로, 다음에 장면을 맞출 때 Refresh를 부른다. 한 프레임에 여러
+    // 번 고쳐도 한 번만 만든다. 오류: Refresh와 같다(장면 메시를 놓는다).
+    Result<bool> TryUpdate(const DynamicMesh& mesh, const DynamicMeshDrawOptions& options) noexcept;
+
     // 그릴 삼각형이 없으면 null이다.
     const SharedPtr<SceneMesh>& Mesh() const noexcept {
         return mesh_;
@@ -50,6 +55,9 @@ public:
 private:
     Result<DynamicMeshDrawChange> Apply(const DynamicMesh& mesh,
                                         const DynamicMeshDrawOptions& options) noexcept;
+    // next가 지금 배치와 같으면 정점 값을 바꾸고 참이다.
+    Result<bool> ApplyVertices(const DynamicMeshDrawLayout& next, const DynamicMesh& mesh,
+                               const DynamicMeshDrawOptions& options) noexcept;
     Result<void> Create(const DynamicMeshDrawLayout& layout, const DynamicMesh& mesh,
                         const DynamicMeshDrawOptions& options) noexcept;
     Result<void> UpdateVertices(const DynamicMesh& mesh,

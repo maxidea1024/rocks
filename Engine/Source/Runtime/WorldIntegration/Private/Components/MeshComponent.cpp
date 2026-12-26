@@ -131,6 +131,39 @@ Result<void> MeshComponent::SetMaterial(int32 index,
     return NotifyChanged<&MeshComponent::overrideMaterials_>();
 }
 
+Result<void> MeshComponent::TruncateOverrideMaterials(usize count) noexcept {
+    const usize size = overrideMaterials_.Size();
+    if (size <= count) {
+        return Result<void>::Success();
+    }
+
+    if (auto ready = CheckNotifyAccess(); !ready) {
+        return ready;
+    }
+
+    if (auto removed = overrideMaterials_.TryRemoveAt(count, size - count); !removed) {
+        return removed;
+    }
+
+    for (usize slot = count; slot < size; ++slot) {
+        (void)ReleaseRuntimeMaterialSlot(slot);
+    }
+
+    if (IsRegistered()) {
+        const usize states = overrideSlotStates_.Size();
+        for (usize slot = count; slot < states; ++slot) {
+            RestartMaterialSlot(slot);
+        }
+
+        if (count < states) {
+            OnMaterialSlotChanged();
+        }
+    }
+
+    MarkRenderStateDirtyIfPresent();
+    return NotifyChanged<&MeshComponent::overrideMaterials_>();
+}
+
 RuntimeMaterialId MeshComponent::RuntimeMaterial(int32 index) const noexcept {
     return index >= 0 && static_cast<usize>(index) < runtimeMaterials_.Size()
                ? runtimeMaterials_[static_cast<usize>(index)]

@@ -625,7 +625,7 @@ private:
     bool PrepareRuntimeMesh(MeshComponent& component, const SharedPtr<SceneMesh>& mesh,
                             Primitive& primitive) noexcept;
     // component의 section 머티리얼을 잡고 모두 준비됐는지 본다. slots는 section마다의 머티리얼
-    // 슬롯이고 비어 있으면 section 번호가 슬롯이다.
+    // 슬롯이다. 비어 있으면 실행 중 만든 메시이고 MeshComponent::SectionMaterial을 쓴다.
     bool PrepareSectionMaterials(MeshComponent& component, usize sections, Span<const uint32> slots,
                                  Primitive& primitive) noexcept;
     // 대신하려던 옛 인스턴스를 뺀다(그릴 메시가 없다).

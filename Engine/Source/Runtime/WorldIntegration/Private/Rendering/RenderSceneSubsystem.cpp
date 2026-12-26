@@ -992,7 +992,6 @@ bool RenderSceneSubsystem::PrepareRuntimeMesh(MeshComponent& component,
         primitive.meshId = used.Value();
     }
 
-    // section 번호가 머티리얼 슬롯이다.
     return PrepareSectionMaterials(component, primitive.sceneMesh->SectionCount(), {}, primitive);
 }
 
@@ -1007,8 +1006,10 @@ bool RenderSceneSubsystem::PrepareSectionMaterials(MeshComponent& component, usi
         }
 
         for (usize section = 0; section < sections; ++section) {
-            const SceneMaterialRef material = component.RenderMaterial(
-                slots.IsEmpty() ? static_cast<uint32>(section) : slots[section]);
+            // slots가 없으면 실행 중 만든 메시다. 슬롯은 컴포넌트가 안다.
+            const SceneMaterialRef material =
+                slots.IsEmpty() ? component.SectionMaterial(static_cast<uint32>(section))
+                                : component.RenderMaterial(slots[section]);
             auto used = connection_->UseMaterial(material);
             if (!used) {
                 Log::Warning(LogRenderScene,

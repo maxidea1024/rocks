@@ -91,11 +91,20 @@ public:
     ROCKS_FUNCTION(ScriptCallable)
     Result<void> SetMaterial(int32 index, const SoftObjectRef<MaterialBase>& material) noexcept;
 
+    // 번호가 count 이상인 override 슬롯을 없앤다(UE UDynamicMeshComponent::SetNumMaterials). 그
+    // 슬롯의 런타임 머티리얼은 놓고 메시 슬롯 머티리얼로 돌아간다. 슬롯이 count보다 많지 않으면
+    // 아무것도 하지 않는다. 오류: 필드 통지를 낼 수 없는 문맥이면 그 오류다(값 유지).
+    //
+    // 사용 예(override를 모두 없앤다 — UE EmptyOverrideMaterials):
+    //   (void)mesh.TruncateOverrideMaterials(0);
+    Result<void> TruncateOverrideMaterials(usize count) noexcept;
+
     // --- 실행 중 만든 메시(Docs/Design/UiToolkit 53.11.7절 UH6e2) ---
 
     // 이 컴포넌트가 그리는 실행 중 메시다(없으면 null). 파생이 재정의하고, 메시가 바뀌면 render
     // state를 다시 만들게 표시한다(MarkRenderStateDirtyIfPresent). 앞 메시와 새 메시는 한
-    // packet에서 바뀐다. 머티리얼 슬롯은 section 번호다. 메시 에셋을 그리는 컴포넌트는 null이다.
+    // packet에서 바뀐다. section의 머티리얼은 SectionMaterial이다. 메시 에셋을 그리는 컴포넌트는
+    // null이다.
     // SkinnedMeshComponent 파생은 쓸 수 없다(늘 메시 에셋을 그린다).
     //
     // 파생은 Render 상태도 만든다: WantsSystemState(Render)가 참이고, CreateSystemState(Render)가
@@ -103,6 +112,13 @@ public:
     // 부른다. 변환은 이 클래스가 보낸다.
     virtual SharedPtr<SceneMesh> RuntimeMesh() const noexcept {
         return nullptr;
+    }
+
+    // RuntimeMesh의 section을 그리는 머티리얼이다. 기반은 section 번호를 슬롯 번호로 본다.
+    // section마다 슬롯을 따로 정하는 파생(DynamicMeshComponent)이 재정의하고, 답이 달라지면 render
+    // state를 다시 만들게 표시한다.
+    virtual SceneMaterialRef SectionMaterial(uint32 section) const noexcept {
+        return RenderMaterial(section);
     }
 
     // 메시 슬롯 수다(UE GetNumMaterials — 기반은 실행 중 메시의 section 수, 없으면 0.
