@@ -16,10 +16,11 @@
 // Shared/RaySceneLayout.h이고 채우는 쪽은 Renderer/PathTracingGpu다.
 namespace rocks::render {
 
-// 표본 하나를 구하는 CS 셋과 이력에 섞는 CS, 카메라의 매질을 구하는 CS 둘의 자원이다(엔진 타입
+// 표본 하나를 구하는 CS 셋과 이력에 섞는 CS, 카메라의 매질을 구하는 CS 둘(엔진 타입
 // PathTracingCameraRaysCompute, PathTracingTraceCompute, PathTracingShadeCompute,
-// PathTracingAccumulateCompute, PathTracingStartMedium*Compute). CS마다 제가 쓰는 칸만 묶는다. 광원
-// 자원의 이름은 화면의 직접광과 같고, 광원 데이터는 이 view의 카메라에 상대적이다.
+// PathTracingAccumulateCompute, PathTracingStartMedium*Compute)과 하늘의 테이블을 만드는
+// CS(PathTracingSkyTableCompute)의 자원이다. CS마다 제가 쓰는 칸만 묶는다. 광원 자원의 이름은
+// 화면의 직접광과 같고, 광원 데이터는 이 view의 카메라에 상대적이다.
 ROCKS_SHADER_PARAMETERS(Name = "PathTracing")
 struct alignas(16) PathTracingParameters {
     ForwardLightResources forwardLight;
@@ -36,11 +37,14 @@ struct alignas(16) PathTracingParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> pathTracingLights;
     // 카메라의 매질이다(PathTracingStartMediumBytes).
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> pathTracingStartMedium;
+    // 하늘에서 방향을 고르는 테이블이다(PathTracing/PathTracingSkyTable.rsh).
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> pathTracingSkyTable;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitsOutput;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitPlacesOutput;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayPathsOutput;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> pathTracingLightsOutput;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> pathTracingStartMediumOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> pathTracingSkyTableOutput;
     // 지난 표본까지의 평균 둘(색, 배경의 투과와 깊이)과, 새 표본을 섞은 것이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> pathTracingHistoryColor;
     GraphTextureParameter<shader::ShaderTexture2D<>> pathTracingHistoryBackground;
@@ -52,15 +56,17 @@ struct alignas(16) PathTracingParameters {
         pathTracingBackgroundOutput;
 };
 
-// 그 상수다(48 byte): pathTracingControl = (view의 폭, 띠의 첫 줄, 표본 번호, 추적의 번호),
+// 그 상수다(64 byte): pathTracingControl = (view의 폭, 띠의 첫 줄, 표본 번호, 추적의 번호),
 // pathTracingState = (광원 수, 띠의 광선 수, PathTracing* flag, 최대 튕김 수), pathTracingScale =
 // (픽셀 필터의 폭(픽셀), 튕긴 빛의 상한(노출을 곱한 값, 0이면 자르지 않음), 광선의 길이(cm), 새
-// 표본의 비율)이다.
+// 표본의 비율), pathTracingSky = (하늘의 테이블의 단계 수(0이면 없음), 테이블을 만드는 CS의 할 일과
+// 쓰는 단계, 0)이다.
 ROCKS_SHADER_PARAMETERS(Name = "PathTracingRoot", RootConstants)
 struct alignas(16) PathTracingConstants {
     shader::ShaderUint4 pathTracingControl;
     shader::ShaderUint4 pathTracingState;
     shader::ShaderFloat4 pathTracingScale;
+    shader::ShaderUint4 pathTracingSky;
 };
 
 // 쌓은 그림을 장면 색과 깊이에 합치는 PS의 자원이다(엔진 타입 PathTracingCompositePixel).

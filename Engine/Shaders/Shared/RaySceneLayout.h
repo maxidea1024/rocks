@@ -106,13 +106,14 @@ ROCKS_RAY_SCENE_CONSTANT RayHitPlaceMoving = 1073741824u;
 // 튕긴 광선의 경로(RayTracing/RayPath.rsh, 8.4.7절): 시작, 방향, 무게와 거칠기, 광선의 폭, 아래 flag다.
 ROCKS_RAY_SCENE_CONSTANT RayPathBytes = 32u;
 ROCKS_RAY_SCENE_CONSTANT RayPathAlive = 1u;
-// 경로 추적만 쓴다(10.13.2·10.14.2절): 카메라에서 꺾이지 않고 온 광선이다, 그렇게 배경에 닿아 끝났다(무게가 배경의 투과), 굴절이
-// 아닌 튕김을 했다, 튕긴 횟수의 자리.
+// 경로 추적만 쓴다(10.13.2·10.14.2·11.1.2절): 카메라에서 꺾이지 않고 온 광선이다, 그렇게 배경에 닿아 끝났다(무게가 배경의 투과),
+// 굴절이 아닌 튕김을 했다, 튕긴 횟수의 자리, 빗나갔을 때 하늘빛에 곱하는 무게(0–1을 65535단계)의 자리.
 ROCKS_RAY_SCENE_CONSTANT RayPathStraight = 2u;
 ROCKS_RAY_SCENE_CONSTANT RayPathBackground = 4u;
 ROCKS_RAY_SCENE_CONSTANT RayPathScattered = 8u;
-ROCKS_RAY_SCENE_CONSTANT RayPathBounceShift = 8u;
-ROCKS_RAY_SCENE_CONSTANT RayPathBounceMask = 4095u;
+ROCKS_RAY_SCENE_CONSTANT RayPathBounceShift = 5u;
+ROCKS_RAY_SCENE_CONSTANT RayPathBounceMask = 2047u;
+ROCKS_RAY_SCENE_CONSTANT RayPathSkyWeightShift = 16u;
 // 히트를 비추는 CS가 경로를 다루는 flag다: 첫 히트이다, 더 튕길 수 있다.
 ROCKS_RAY_SCENE_CONSTANT RayPathFirst = 1u;
 ROCKS_RAY_SCENE_CONSTANT RayPathContinues = 2u;
@@ -239,15 +240,22 @@ ROCKS_RAY_SCENE_CONSTANT PathTracingPrimary = 1u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingLast = 2u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingRoughens = 4u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingBlendsHistory = 8u;
+// 하늘의 테이블을 만드는 CS가 할 일이다(11.1.1절): 잎을 잰다, 자식 넷을 더한다, 잎에서 평균을 뺀다.
+ROCKS_RAY_SCENE_CONSTANT PathTracingSkyMeasure = 0u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingSkyGather = 1u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingSkyTrim = 2u;
 
 // ---- 한 그룹의 스레드 수 ----
 ROCKS_RAY_SCENE_CONSTANT RayTriangleGroupSize = 64u;
 ROCKS_RAY_SCENE_CONSTANT RayInstanceGroupSize = 64u;
 ROCKS_RAY_SCENE_CONSTANT RayDeformGroupSize = 64u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingSkyGroupSize = 64u;
 
 ROCKS_SHADER_STATIC_ASSERT(RayInstanceRowMask == (1u << 24u) - 1u, "the instance id has 24 bits");
 ROCKS_SHADER_STATIC_ASSERT(RayHitPlaceLit == 1u << (2u * RayHitPlaceNormalBits),
                            "the flags of a hit place fill the bits above its normal");
+ROCKS_SHADER_STATIC_ASSERT(((RayPathBounceMask << RayPathBounceShift) >> RayPathSkyWeightShift) == 0u,
+                           "the bounces of a path end below its sky weight");
 ROCKS_SHADER_STATIC_ASSERT(RayOpacityPlaceMask == (1u << RayOpacityLevelShift) - 1u,
                            "the opacity table place fills the bits below the level");
 ROCKS_SHADER_STATIC_ASSERT(RayOpacityRecordUint4Count == RayOpacityStreamsUint4 + RayDeformLocationCount / 2u,

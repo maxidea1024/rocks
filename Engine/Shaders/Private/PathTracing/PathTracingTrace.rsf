@@ -1,6 +1,6 @@
 // 살아 있는 경로의 광선을 쏘아 맞은 자리를 적는다(엔진 셰이더 타입 PathTracingTraceCompute — Docs/Design/RayScene 10.3절).
 // 첫 추적은 빛의 자리를 비운다. 카메라에서 곧게 온 광선은 처음 맞은 불투명한 면의 깊이를 적는다(반투명한 면은 지나간다).
-// 튕긴 광선이 빗나가면 하늘빛을 더한다. 산란하는 매질 안에서는 표면보다 먼저 산란할 수 있다(10.14.4절).
+// 튕긴 광선이 빗나가면 하늘빛에 경로가 정해 둔 무게를 곱해 더한다(11.1.2절). 산란하는 매질 안에서는 표면보다 먼저 산란할 수 있다(10.14.4절).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
@@ -74,7 +74,8 @@ void PathTracingTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Gr
                 }
             } else if (!record.found && !record.medium) {
                 const float3 light = asfloat(pathTracingLightsOutput.Load3(slot * PathTracingLightBytes));
-                const float3 weight = path.weight * PathMediumTravel(medium, choice, hit.distanceAlong, false);
+                const float3 weight =
+                    path.weight * PathMediumTravel(medium, choice, hit.distanceAlong, false) * path.skyWeight;
                 const float3 sky = LimitPathLight(weight * RadiaSkyRadiance(path.direction, 0.0));
                 pathTracingLightsOutput.Store3(slot * PathTracingLightBytes, asuint(light + sky));
             }

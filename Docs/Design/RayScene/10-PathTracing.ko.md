@@ -2,7 +2,7 @@
 
 `RenderMode::PathTracing`은 view 하나를 경로 추적으로 그린다. 픽셀마다 광선을 하나씩 쏘아 여러 프레임에 걸쳐 평균을 낸다. 어림한 조명을 쓰지 않으므로 다른 렌더링 방식이 맞는지 견주는 기준 그림이 된다. 근거는 UE 5.8의 `PathTracing.cpp`, `PathTracingCore.ush`, `PathTracingKernels`, `RayTracingInstanceMask.cpp`다.
 
-view의 요청과 누적의 리셋 규칙은 Renderer 35.2절에 있다. 이 장은 그림을 그리는 쪽을 정한다. PT1과 PT2a–PT2c를 구현했고, 장치 시험은 아직 돌리지 않았다.
+view의 요청과 누적의 리셋 규칙은 Renderer 35.2절에 있다. 이 장은 그림을 그리는 쪽을 정한다. PT1, PT2a–PT2c, PT3a를 구현했고, 장치 시험은 아직 돌리지 않았다.
 
 ## 10.1 언제 그리는가
 
@@ -104,7 +104,7 @@ view의 요청과 누적의 리셋 규칙은 Renderer 35.2절에 있다. 이 장
 
 거리 감쇠의 창, 역제곱이 아닌 감쇠, 스폿의 원뿔, IES, light function, 대기의 투과, 구름 그림자, 사각 광원의 텍스처는 Raster와 같은 함수를 쓴다.
 
-하늘빛은 sky light의 cube를 그대로 읽는다. 빗나간 광선만 하늘을 보므로 잡음이 많다. 하늘을 광원처럼 고르는 것은 PT3이다.
+하늘빛은 sky light의 cube를 그대로 읽는다. 하늘도 광원처럼 고른다(11.1절).
 
 ## 10.7 누적
 
@@ -142,6 +142,7 @@ view마다 이력을 둔다: RGBA32F(radiance의 평균과 덮인 비율)와 RGB
 | `max_path_intensity` | 24 | 튕긴 빛의 상한(노출을 곱한 값). 0이면 자르지 않는다(후처리 `PathTracingMaxPathIntensity`의 기본) |
 | `approximate_caustics` | true | 경로의 거칠기로 뒤의 표면을 거칠게 한다(`ApproximateCaustics`) |
 | `decal_roughness_cutoff` | 0.15 | 경로의 거칠기가 이 값 이상이면 데칼을 보지 않는다(0–1, 1이면 언제나 봄, `DecalRoughnessCutoff`) |
+| `sky_light_sampling` | true | 하늘의 밝은 쪽으로 그림자 광선을 쏜다(11.1절). 끄면 잡음이 늘고 답은 같다 |
 | `max_transparent_layers` | 8 | 튕기지 않고 지나갈 수 있는 반투명 면의 여유(0–64, 10.13.2절) |
 
 광선이 표면에서 뜨는 거리는 히트의 조명과 같은 식이다(8.4.3절). 설정이 바뀌면 누적을 다시 시작한다. view의 값은 후처리의 `pathTracingSamplesPerPixel`과 `pathTracingMaxBounces`다.
@@ -165,7 +166,7 @@ view마다 이력을 둔다: RGBA32F(radiance의 평균과 덮인 비율)와 RGB
 | PT2a | 반투명: 확률로 지나치기, 배경의 색 있는 투과, 색 있는 그림자(10.13절) |
 | PT2b | 굴절: 속이 찬 유리와 얇은 유리, 매질의 흡수, 물 |
 | PT2c | 데칼(10.15절) |
-| PT3 | 하늘을 광원처럼 고르기, 참조 피사계 심도, 적응 표본, 잡음 제거 공급자의 interface, 후처리의 나머지 항목 |
+| PT3 | 하늘을 광원처럼 고르기, 참조 피사계 심도, 적응 표본, 잡음 제거 공급자의 interface, 후처리의 나머지 항목(11장) |
 | PT4 | 셰이딩 모델: clear coat, cloth, hair, subsurface profile의 random walk, 층이 있는 표면 |
 | PT5 | 볼륨: 참조 대기, 안개, 구름, 이질 볼륨 |
 
@@ -212,7 +213,7 @@ UE `TraceTransparentRay`, `TraceTransparentVisibilityRay`, `PathTracingMaterialH
 3. 지나간 광선은 튕긴 것이 아니다. 튕긴 횟수, 경로의 거칠기, "카메라에서 곧게 왔다"는 상태가 그대로다. Russian roulette도 하지 않는다. 시작은 표면의 뒤로 10.5절의 거리만큼 띄운다. 그보다 가까이 겹친 면은 하나로 보인다.
 4. 추적과 비추기를 되풀이하는 수는 `최대 튕김 수 + 1 + max_transparent_layers`다. 뒤의 몫은 그 view의 광선 장면에 반투명 구획이 있을 때만 더한다. 다 쓰면 그 경로는 끝난다. 튕긴 횟수가 최대인 히트는 자체발광만 더하고 지나가기만 한다.
 
-경로의 상태(튕긴 횟수, 곧게 왔는지)는 pass가 아니라 경로마다 다르므로 `RayPath`의 flag word에 담는다: bit 1 = 카메라에서 곧게 온 광선, bit 2 = 배경에 닿음, bit 8–15 = 튕긴 횟수.
+경로의 상태(튕긴 횟수, 곧게 왔는지)는 pass가 아니라 경로마다 다르므로 `RayPath`의 flag word에 담는다: bit 1 = 카메라에서 곧게 온 광선, bit 2 = 배경에 닿음, bit 5–15 = 튕긴 횟수, bit 16–31 = 빗나갔을 때 하늘빛에 곱하는 무게(11.1.2절).
 
 ### 10.13.3 배경의 투과와 깊이
 

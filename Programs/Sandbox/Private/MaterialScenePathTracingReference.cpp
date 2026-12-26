@@ -3,6 +3,8 @@
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 
+#include "MaterialSceneSpecifiedCapture.h"
+
 using namespace rocks;
 
 namespace sandbox {
@@ -200,6 +202,30 @@ Vec3d PathReferenceSky(const PathReferenceSurface& surface, const Vec3d& sky) no
 
     // 고르게 나눈 반구의 입체각은 2π다.
     return Multiplied(sum * (2.0 * math::Pi<double> / (cells * cells)), sky);
+}
+
+Vec3d PathReferenceZenithSun(const PathReferenceSurface& surface, const Vec3d& added) noexcept {
+    // +z면의 좌표는 −1에서 1이다. 가운데 두 텍셀의 중심까지는 고르고, 다음 텍셀의 중심까지 준다.
+    constexpr double Texel = 2.0 / SpecifiedCaptureCubeSize;
+    constexpr double Reach = 1.5 * Texel;
+    constexpr uint32 Cells = 48;
+    const auto share = [](double offset) noexcept {
+        return math::Clamp((Reach - math::Abs(offset)) / Texel, 0.0, 1.0);
+    };
+    Vec3d sum = Vec3d::Zero();
+    for (uint32 row = 0; row < Cells; ++row) {
+        const double y = ((row + 0.5) / Cells * 2.0 - 1.0) * Reach;
+        for (uint32 column = 0; column < Cells; ++column) {
+            const double x = ((column + 0.5) / Cells * 2.0 - 1.0) * Reach;
+            const Vec3d toSky(x, y, 1.0);
+            const double lengthSquared = toSky.LengthSquared();
+            const double length = math::Sqrt(lengthSquared);
+            sum = sum + SurfaceResponse(surface, toSky * (1.0 / length)) *
+                            (share(x) * share(y) / (lengthSquared * length));
+        }
+    }
+
+    return Multiplied(sum, added) * (4.0 * Reach * Reach / (Cells * Cells));
 }
 
 Vec3d PathReferenceLight(const PathReferenceSurface& surface,

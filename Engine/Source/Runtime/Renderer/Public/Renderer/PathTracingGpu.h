@@ -31,6 +31,8 @@ struct SceneGpuFrame;
 
 // 광선의 길이(cm)다. 멀리 있는 것도 자르지 않는다.
 inline constexpr float PathTracingRayLength = 1.0e9f;
+// 하늘의 테이블이 갖는 가장 많은 단계다(한 변 1024칸 — 11.1.1절).
+inline constexpr uint32 PathTracingMaxSkyLevels = 10;
 
 // 열린 셰이더들이다. 엔진 집합에 없거나 장치가 받지 않으면 IsOpen이 거짓이다.
 struct PathTracingShaders {
@@ -41,6 +43,7 @@ struct PathTracingShaders {
     // 카메라의 매질을 구한다(10.14.4절).
     RadiaProbeShaderPass startMediumTrace;
     RadiaProbeShaderPass startMediumGather;
+    RadiaProbeShaderPass skyTable;
     FullscreenPixelShader composite;
     uint32 vertexEntry = NoShaderSetEntry;
 
@@ -48,7 +51,7 @@ struct PathTracingShaders {
         return cameraRays.shader.map != nullptr && trace.shader.map != nullptr &&
                shade.shader.map != nullptr && accumulate.shader.map != nullptr &&
                startMediumTrace.shader.map != nullptr && startMediumGather.shader.map != nullptr &&
-               composite.IsOpen();
+               skyTable.shader.map != nullptr && composite.IsOpen();
     }
 };
 
@@ -60,6 +63,8 @@ struct PathTracingInputs {
     // 광원의 자료(RadiaLightUse::PathTracing)와 표면을 구하는 것이다. 간접광의 칸은 읽지 않는다.
     const RadiaHitLighting* lighting = nullptr;
     GraphTexture skyCube;
+    // 하늘 cube의 면의 크기(텍셀)다. 하늘빛이 없으면 0이다.
+    uint32 skyCubeSize = 0;
     IntVec2 renderSize;
     PathTracingSettings settings;
     // 이번에 구하는 표본의 번호다. 0이 아니면 이력이 있어야 한다.
@@ -68,6 +73,9 @@ struct PathTracingInputs {
     GraphTexture historyBackground;
     // 첫 표본이 구한 카메라의 매질이다. 그때 null이었으면 null이다.
     GraphBuffer historyMedium;
+    // 첫 표본이 만든 하늘의 테이블과 그 단계 수다. 그때 없었으면 null이고 0이다.
+    GraphBuffer historySkyTable;
+    uint32 historySkyLevels = 0;
 };
 
 // 이번 표본까지의 그림이다. 배치는 PathTracingHistory와 같다.
@@ -76,6 +84,9 @@ struct PathTracingTargets {
     GraphTexture background;
     // 카메라의 매질이다. 유리도 물도 없는 장면이면 null이다.
     GraphBuffer medium;
+    // 하늘의 테이블과 그 단계 수다. 하늘을 광원처럼 고르지 않으면 null이고 0이다.
+    GraphBuffer skyTable;
+    uint32 skyLevels = 0;
 };
 
 struct PathTracingCompositeInputs {
@@ -100,6 +111,12 @@ ROCKS_RENDERER_API Result<void> OpenPathTracing(Allocator& allocator, ShaderSet&
 // 있는가다(그때만 지나갈 여유를 더한다 — 10.13.2절).
 ROCKS_RENDERER_API uint32 PathTracingTraceCount(const PathTracingSettings& settings,
                                                 bool translucents) noexcept;
+
+// 면의 크기가 cubeSize인 하늘의 테이블의 단계 수다(11.1.1절): 한 변이 면의 두 배가 되게 하고
+// PathTracingMaxSkyLevels에서 멈춘다. 0이면 0이다.
+ROCKS_RENDERER_API uint32 PathTracingSkyLevels(uint32 cubeSize) noexcept;
+// 그 테이블의 마디 수다(뿌리부터 잎까지).
+ROCKS_RENDERER_API uint32 PathTracingSkyNodes(uint32 levels) noexcept;
 
 // 한 번에 추적하는 줄의 수다. 광선마다의 기록이 bufferBytes를 넘지 않는 가장 큰 띠이고, 한 줄도
 // 담지 못하면 0이다.

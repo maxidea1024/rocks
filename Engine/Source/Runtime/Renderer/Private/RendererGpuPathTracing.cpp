@@ -16,10 +16,39 @@ namespace {
 
 constexpr char PathTracingImageLabel[] = "Path tracing image";
 
-// 이번 그림을 다음 프레임에 넘긴다. keptMedium은 첫 표본 뒤에 이어 쓰는 카메라의 매질이다.
+// 첫 표본 뒤에 이어 쓰는 버퍼들의 handle이다. 첫 표본이면 모두 null이다.
+struct KeptPathTracingBuffers {
+    RenderHandle medium;
+    RenderHandle skyTable;
+};
+
+// 이력의 버퍼를 읽는다. 없으면 null이다.
+Result<GraphBuffer> ImportKeptBuffer(RenderGraph& graph, RenderHandle handle,
+                                     const char* name) noexcept {
+    return handle.IsNull() ? Result<GraphBuffer>::Success(GraphBuffer{})
+                           : graph.ImportBuffer(handle, name);
+}
+
+// 전부터 쓰던 kept가 있으면 그대로 두고, 없으면 이번에 만든 made를 넘긴다. 넘긴 handle은
+// exported에도 적는다.
+Result<RenderHandle> KeepBuffer(RenderGraph& graph, RenderHandle kept, GraphBuffer made,
+                                RenderHandle& exported) noexcept {
+    if (!kept.IsNull() || made.IsNull()) {
+        return Result<RenderHandle>::Success(kept);
+    }
+
+    auto handle = graph.ExportBuffer(made, graphics::ResourceAccess::SrvCompute);
+    if (handle) {
+        exported = handle.Value();
+    }
+
+    return handle;
+}
+
+// 이번 그림을 다음 프레임에 넘긴다.
 Result<void> RecordPathTracing(const SceneGpuFrame& frame, ViewId view,
                                const PathTracingAccumulation& accumulation,
-                               const PathTracingTargets& traced, RenderHandle keptMedium,
+                               const PathTracingTargets& traced, const KeptPathTracingBuffers& kept,
                                PathTracingHistoryList& list) noexcept {
     auto color = frame.graph.ExportTexture(traced.color);
     if (!color) {
@@ -30,16 +59,21 @@ Result<void> RecordPathTracing(const SceneGpuFrame& frame, ViewId view,
     history.view = view;
     history.color = color.Value();
     history.accumulation = accumulation;
-    history.medium = keptMedium;
+    history.skyLevels = traced.skyLevels;
+    KeptPathTracingBuffers exported;
     auto background = frame.graph.ExportTexture(traced.background);
     history.background = background ? background.Value() : RenderHandle{};
-    RenderHandle madeMedium;
     ErrorCode error = background ? ErrorCode::None : background.Error();
-    if (background && keptMedium.IsNull() && !traced.medium.IsNull()) {
-        auto medium = frame.graph.ExportBuffer(traced.medium, graphics::ResourceAccess::SrvCompute);
-        madeMedium = medium ? medium.Value() : RenderHandle{};
-        history.medium = madeMedium;
+    if (error == ErrorCode::None) {
+        auto medium = KeepBuffer(frame.graph, kept.medium, traced.medium, exported.medium);
+        history.medium = medium ? medium.Value() : RenderHandle{};
         error = medium ? ErrorCode::None : medium.Error();
+    }
+
+    if (error == ErrorCode::None) {
+        auto table = KeepBuffer(frame.graph, kept.skyTable, traced.skyTable, exported.skyTable);
+        history.skyTable = table ? table.Value() : RenderHandle{};
+        error = table ? ErrorCode::None : table.Error();
     }
 
     auto recorded = error == ErrorCode::None ? list.Record(history, frame.retired)
@@ -47,7 +81,8 @@ Result<void> RecordPathTracing(const SceneGpuFrame& frame, ViewId view,
     if (!recorded) {
         HandBackResource(history.color, frame.retired, PathTracingImageLabel);
         HandBackResource(history.background, frame.retired, PathTracingImageLabel);
-        HandBackResource(madeMedium, frame.retired, PathTracingImageLabel);
+        HandBackResource(exported.medium, frame.retired, PathTracingImageLabel);
+        HandBackResource(exported.skyTable, frame.retired, PathTracingImageLabel);
     }
 
     return recorded;
@@ -110,9 +145,10 @@ Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffer
     inputs.scene = *rays;
     inputs.settings = state.Value().settings;
     inputs.renderSize = view.view.renderSize;
+    inputs.skyCubeSize = renderer_->SkyLight().present ? buffers.skyCubeSize : 0u;
     inputs.sample = AdvancePathTracingAccumulation(accumulation, state.Value());
     PathTracingTargets image;
-    RenderHandle keptMedium;
+    KeptPathTracingBuffers kept;
     if (inputs.sample != 0) {
         // 표본이 있었다면 이력도 있다.
         auto color = frame.graph.ImportTexture(history->color, "PathTracingPreviousColor");
@@ -122,29 +158,33 @@ Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffer
             return Result<void>::Failure(!color ? color.Error() : background.Error());
         }
 
-        image = PathTracingTargets{color.Value(), background.Value(), {}};
-        keptMedium = history->medium;
-        if (!keptMedium.IsNull()) {
-            auto medium = frame.graph.ImportBuffer(keptMedium, "PathTracingPreviousMedium");
-            if (!medium) {
-                return Result<void>::Failure(medium.Error());
-            }
-
-            image.medium = medium.Value();
+        kept = KeptPathTracingBuffers{history->medium, history->skyTable};
+        auto medium = ImportKeptBuffer(frame.graph, kept.medium, "PathTracingPreviousMedium");
+        auto skyTable = ImportKeptBuffer(frame.graph, kept.skyTable, "PathTracingPreviousSkyTable");
+        if (!medium || !skyTable) {
+            return Result<void>::Failure(!medium ? medium.Error() : skyTable.Error());
         }
+
+        image.color = color.Value();
+        image.background = background.Value();
+        image.medium = medium.Value();
+        image.skyTable = skyTable.Value();
+        image.skyLevels = history->skyLevels;
     }
 
     if (inputs.sample < inputs.settings.samplesPerPixel) {
         inputs.historyColor = image.color;
         inputs.historyBackground = image.background;
         inputs.historyMedium = image.medium;
+        inputs.historySkyTable = image.skyTable;
+        inputs.historySkyLevels = image.skyLevels;
         auto traced = AddPathTracingPasses(frame, pathTracing_, inputs);
         if (!traced) {
             return Result<void>::Failure(traced.Error());
         }
 
         image = traced.Value();
-        if (auto recorded = RecordPathTracing(frame, view.view.id, accumulation, image, keptMedium,
+        if (auto recorded = RecordPathTracing(frame, view.view.id, accumulation, image, kept,
                                               buffers.pathTracingHistory);
             !recorded) {
             return recorded;

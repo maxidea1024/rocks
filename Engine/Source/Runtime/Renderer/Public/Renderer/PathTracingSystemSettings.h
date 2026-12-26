@@ -25,6 +25,9 @@ struct PathTracingSystemSettings {
     // 경로의 거칠기가 이것 이상이면 데칼을 보지 않는다(10.15.1절). 0이면 데칼이 없고 1이면 언제나
     // 보인다.
     float decalRoughnessCutoff = 0.15f;
+    // 하늘의 밝은 쪽으로 그림자 광선을 쏜다(11.1절). 거짓이면 빗나간 광선만 하늘을 보므로 잡음이
+    // 늘고 답은 같다.
+    bool skyLightSampling = true;
 
     bool operator==(const PathTracingSystemSettings&) const noexcept = default;
 };

@@ -1,5 +1,6 @@
 #include <Renderer/PathTracingGpu.h>
 
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -42,6 +43,7 @@ TraceScopeName PathTracingShadePassName("Renderer.PathTracingShade");
 TraceScopeName PathTracingAccumulatePassName("Renderer.PathTracingAccumulate");
 TraceScopeName PathTracingStartTracePassName("Renderer.PathTracingStartMediumTrace");
 TraceScopeName PathTracingStartGatherPassName("Renderer.PathTracingStartMediumGather");
+TraceScopeName PathTracingSkyTablePassName("Renderer.PathTracingSkyTable");
 TraceScopeName PathTracingCompositePassName("Renderer.PathTracingComposite");
 
 // 광선마다 가장 큰 칸이 표면이다. 띠의 줄 수를 그것으로 정한다.
@@ -67,6 +69,7 @@ graphics::PipelineBindingNames PathTracingNames() noexcept {
     names.bufferViews[7] = RayPathsName;
     names.bufferViews[8] = PathTracingLightsName;
     names.bufferViews[9] = PathTracingStartMediumName;
+    names.bufferViews[10] = PathTracingSkyTableName;
     names.writableBuffers[0] = RayHitsOutputName;
     names.writableBuffers[1] = RayHitPlacesOutputName;
     names.writableBuffers[2] = RayPathsOutputName;
@@ -74,6 +77,7 @@ graphics::PipelineBindingNames PathTracingNames() noexcept {
     names.writableTextures[4] = PathTracingColorOutputName;
     names.writableTextures[5] = PathTracingBackgroundOutputName;
     names.writableBuffers[6] = PathTracingStartMediumOutputName;
+    names.writableBuffers[7] = PathTracingSkyTableOutputName;
     return names;
 }
 
@@ -118,6 +122,14 @@ bool HasPathTracingInputs(const PathTracingInputs& inputs) noexcept {
            (inputs.sample == 0 || history);
 }
 
+// source가 있으면 그것을, 없으면 0만 담은 작은 버퍼를 읽는 view다.
+Result<GraphBufferView> ReadOrZeros(RenderGraph& graph, radia_lighting::GraphViews& views,
+                                    GraphBuffer source, const char* name) noexcept {
+    constexpr uint8 Zeros[PathTracingStartMediumBytes] = {};
+    return source.IsNull() ? engine_compute::UploadRawBuffer(graph, Zeros, name)
+                           : Result<GraphBufferView>::Success(views.Read(source));
+}
+
 // 표면만 빼고 모두 채운 자원이다. CS마다 제가 쓰는 것만 고르므로 읽는 칸과 쓰는 칸이 같은 버퍼여도
 // 된다.
 Result<PathTracingParameters*>
@@ -160,19 +172,15 @@ MakePathTracingParameters(RenderGraph& graph, const PathTracingInputs& inputs,
     parameters->pathTracingLightsOutput.view = views.Write(streams.lights);
     parameters->pathTracingColorOutput.view = views.Write(targets.color);
     parameters->pathTracingBackgroundOutput.view = views.Write(targets.background);
-    if (targets.medium.IsNull()) {
-        // 매질이 없는 자리에서 시작한다.
-        constexpr uint8 NoMedium[PathTracingStartMediumBytes] = {};
-        auto none = engine_compute::UploadRawBuffer(graph, NoMedium, "PathTracingNoStartMedium");
-        if (!none) {
-            return Out::Failure(none.Error());
-        }
-
-        parameters->pathTracingStartMedium.view = none.Value();
-    } else {
-        parameters->pathTracingStartMedium.view = views.Read(targets.medium);
+    // 0만 담은 매질은 매질이 없는 자리다.
+    auto medium = ReadOrZeros(graph, views, targets.medium, "PathTracingNoStartMedium");
+    auto skyTable = ReadOrZeros(graph, views, targets.skyTable, "PathTracingNoSkyTable");
+    if (!medium || !skyTable) {
+        return Out::Failure(!medium ? medium.Error() : skyTable.Error());
     }
 
+    parameters->pathTracingStartMedium.view = medium.Value();
+    parameters->pathTracingSkyTable.view = skyTable.Value();
     auto made = views.Status();
     return made ? Out::Success(parameters) : Out::Failure(made.Error());
 }
@@ -260,6 +268,78 @@ Result<GraphBuffer> AddPathTracingStartMedium(const SceneGpuFrame& frame,
     return recorded ? Out::Success(medium.Value()) : Out::Failure(recorded.Error());
 }
 
+// 하늘의 밝기에 비례해 방향을 고르는 테이블을 만든다(11.1.1절). 잎을 재고, 더해 올라가고, 평균을
+// 뺀 뒤 다시 더한다.
+Result<GraphBuffer> AddPathTracingSkyTable(const SceneGpuFrame& frame,
+                                           const PathTracingShaders& shaders,
+                                           const PathTracingInputs& inputs,
+                                           uint32 levels) noexcept {
+    using Out = Result<GraphBuffer>;
+    RenderGraph& graph = frame.graph;
+    auto table =
+        radia_lighting::CreateRawBuffer(graph, PathTracingSkyNodes(levels), "PathTracingSkyTable");
+    auto* const parameters = graph.AllocateParameters<PathTracingParameters>();
+    if (!table || parameters == nullptr) {
+        return Out::Failure(!table ? table.Error() : ErrorCode::OutOfMemory);
+    }
+
+    parameters->radiaSkyCube.texture = inputs.skyCube;
+    parameters->radiaSkyCube.sampler = SamplerOverride::Of(SkyLightCubeSampler());
+    radia_lighting::GraphViews views(graph);
+    parameters->pathTracingSkyTableOutput.view = views.Write(table.Value());
+    if (auto made = views.Status(); !made) {
+        return Out::Failure(made.Error());
+    }
+
+    const graphics::PipelineBindingNames names = PathTracingNames();
+    PathTracingConstants constants{};
+    PathTracingRecorder recorder(frame, parameters, constants, *inputs.bindings);
+    const auto add = [&](uint32 task, uint32 level) noexcept {
+        constants.pathTracingSky = shader::ShaderUint4{levels, task, level, 0u};
+        recorder.Add(shaders.skyTable, names, PathTracingSkyTablePassName,
+                     WrapGroupCount(GroupsFor(1u << (2u * level), PathTracingSkyGroupSize)));
+    };
+    for (const uint32 leaves : {PathTracingSkyMeasure, PathTracingSkyTrim}) {
+        add(leaves, levels);
+        for (uint32 level = levels; level > 0; --level) {
+            add(PathTracingSkyGather, level - 1);
+        }
+    }
+
+    auto recorded = recorder.Status();
+    return recorded ? Out::Success(table.Value()) : Out::Failure(recorded.Error());
+}
+
+// 첫 표본이 만들어 뒤의 표본이 이어 쓰는 것이다: 카메라의 매질과 하늘의 테이블.
+Result<void> AddPathTracingFirstSample(const SceneGpuFrame& frame,
+                                       const PathTracingShaders& shaders,
+                                       const PathTracingInputs& inputs,
+                                       PathTracingTargets& targets) noexcept {
+    if ((inputs.scene.translucents || inputs.scene.waters) &&
+        inputs.settings.maxTransparentLayers != 0) {
+        auto medium = AddPathTracingStartMedium(frame, shaders, inputs);
+        if (!medium) {
+            return Result<void>::Failure(medium.Error());
+        }
+
+        targets.medium = medium.Value();
+    }
+
+    const uint32 levels =
+        inputs.settings.skyLightSampling ? PathTracingSkyLevels(inputs.skyCubeSize) : 0u;
+    if (levels != 0) {
+        auto table = AddPathTracingSkyTable(frame, shaders, inputs, levels);
+        if (!table) {
+            return Result<void>::Failure(table.Error());
+        }
+
+        targets.skyTable = table.Value();
+        targets.skyLevels = levels;
+    }
+
+    return Result<void>::Success();
+}
+
 // 첫 표본은 이력을 읽지 않는다. 그 자리에 묶을 텍스처 하나를 둔다.
 Result<void> FillPathTracingHistory(RenderGraph& graph, const PathTracingInputs& inputs,
                                     PathTracingParameters& out) noexcept {
@@ -289,8 +369,8 @@ uint32 PathTracingFlagsOf(const PathTracingInputs& inputs, uint32 trace, uint32 
 // 띠 하나의 표본을 구해 이력에 섞는다(10.3절). shared는 표면이 빈 자원이다.
 Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingShaders& shaders,
                                 const PathTracingInputs& inputs,
-                                const PathTracingParameters& shared, uint32 firstRow,
-                                uint32 rows) noexcept {
+                                const PathTracingParameters& shared, uint32 skyLevels,
+                                uint32 firstRow, uint32 rows) noexcept {
     const uint32 width = static_cast<uint32>(inputs.renderSize.x);
     const uint32 rays = width * rows;
     const PathTracingSettings& settings = inputs.settings;
@@ -303,6 +383,7 @@ Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingSha
     constants.pathTracingScale =
         shader::ShaderFloat4{settings.filterWidth, settings.maxPathIntensity, PathTracingRayLength,
                              1.0f / (static_cast<float>(inputs.sample) + 1.0f)};
+    constants.pathTracingSky = shader::ShaderUint4{skyLevels, 0u, 0u, 0u};
 
     const graphics::PipelineBindingNames names = PathTracingNames();
     const ComputeGroupCount groups = WrapGroupCount(GroupsFor(rays, RayHitGroupSize));
@@ -407,13 +488,13 @@ Result<void> OpenPathTracing(Allocator& allocator, ShaderSet& shaders,
     };
 
     PathTracingShaders opened;
-    const Request requests[] = {
-        {PathTracingCameraRaysComputeType, opened.cameraRays},
-        {PathTracingTraceComputeType, opened.trace},
-        {PathTracingShadeComputeType, opened.shade},
-        {PathTracingAccumulateComputeType, opened.accumulate},
-        {PathTracingStartMediumTraceComputeType, opened.startMediumTrace},
-        {PathTracingStartMediumGatherComputeType, opened.startMediumGather}};
+    const Request requests[] = {{PathTracingCameraRaysComputeType, opened.cameraRays},
+                                {PathTracingTraceComputeType, opened.trace},
+                                {PathTracingShadeComputeType, opened.shade},
+                                {PathTracingAccumulateComputeType, opened.accumulate},
+                                {PathTracingStartMediumTraceComputeType, opened.startMediumTrace},
+                                {PathTracingStartMediumGatherComputeType, opened.startMediumGather},
+                                {PathTracingSkyTableComputeType, opened.skyTable}};
     for (const Request& request : requests) {
         auto made = radia_trace::OpenRayPass<PathTracingParameters>(
             allocator, shaders, slots, request.type, 0, PathTracingNames(), request.target);
@@ -450,6 +531,23 @@ uint32 PathTracingTraceCount(const PathTracingSettings& settings, bool transluce
     return settings.maxBounces + 1 + (translucents ? settings.maxTransparentLayers : 0u);
 }
 
+uint32 PathTracingSkyLevels(uint32 cubeSize) noexcept {
+    if (cubeSize == 0) {
+        return 0;
+    }
+
+    uint32 levels = 1;
+    while (levels < PathTracingMaxSkyLevels && (1u << (levels - 1)) < cubeSize) {
+        ++levels;
+    }
+
+    return levels;
+}
+
+uint32 PathTracingSkyNodes(uint32 levels) noexcept {
+    return ((1u << (2u * (levels + 1))) - 1u) / 3u;
+}
+
 uint32 PathTracingBandRows(IntVec2 renderSize, uint64 bufferBytes) noexcept {
     if (renderSize.x <= 0 || renderSize.y <= 0) {
         return 0;
@@ -480,18 +578,17 @@ Result<PathTracingTargets> AddPathTracingPasses(const SceneGpuFrame& frame,
         return Out::Failure(!color ? color.Error() : background.Error());
     }
 
-    PathTracingTargets targets{color.Value(), background.Value(), inputs.historyMedium};
+    PathTracingTargets targets;
+    targets.color = color.Value();
+    targets.background = background.Value();
     if (inputs.sample == 0) {
-        targets.medium = GraphBuffer{};
-        if ((inputs.scene.translucents || inputs.scene.waters) &&
-            inputs.settings.maxTransparentLayers != 0) {
-            auto medium = AddPathTracingStartMedium(frame, shaders, inputs);
-            if (!medium) {
-                return Out::Failure(medium.Error());
-            }
-
-            targets.medium = medium.Value();
+        if (auto made = AddPathTracingFirstSample(frame, shaders, inputs, targets); !made) {
+            return Out::Failure(made.Error());
         }
+    } else {
+        targets.medium = inputs.historyMedium;
+        targets.skyTable = inputs.historySkyTable;
+        targets.skyLevels = inputs.historySkyLevels;
     }
 
     const uint32 rows = static_cast<uint32>(inputs.renderSize.y);
@@ -511,8 +608,8 @@ Result<PathTracingTargets> AddPathTracingPasses(const SceneGpuFrame& frame,
     }
 
     for (uint32 first = 0; first < rows; first += bandRows) {
-        auto added = AddPathTracingBand(frame, shaders, inputs, *shared.Value(), first,
-                                        math::Min(bandRows, rows - first));
+        auto added = AddPathTracingBand(frame, shaders, inputs, *shared.Value(), targets.skyLevels,
+                                        first, math::Min(bandRows, rows - first));
         if (!added) {
             return Out::Failure(added.Error());
         }

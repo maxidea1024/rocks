@@ -28,6 +28,10 @@ struct PathTracingHistory {
     // 카메라의 매질이다(PathTracingStartMediumBytes — 10.14.4절). 유리도 물도 없는 장면이면
     // null이다.
     RenderHandle medium;
+    // 첫 표본이 만든 하늘의 테이블과 그 단계 수다(RayScene 11.1.1절). 하늘을 광원처럼 고르지 않으면
+    // null이고 0이다.
+    RenderHandle skyTable;
+    uint32 skyLevels = 0;
     PathTracingAccumulation accumulation;
 };
 
@@ -48,7 +52,8 @@ public:
     PathTracingHistory* Find(ViewId view) noexcept;
 
     // view의 그림을 바꾼다. 전의 handle은 retired에 넣는다(이번 그래프가 다 읽은 뒤 놓는다).
-    // medium은 전과 같은 handle이어도 된다. 오류: 할당 실패(새 handle은 부른 쪽의 것으로 남는다).
+    // medium과 skyTable은 전과 같은 handle이어도 된다. 오류: 할당 실패(새 handle은 부른 쪽의 것으로
+    // 남는다).
     Result<void> Record(const PathTracingHistory& history, Array<RenderHandle>& retired) noexcept;
 
     // 장면을 뺄 때 담은 handle을 모두 retired로 넘긴다.

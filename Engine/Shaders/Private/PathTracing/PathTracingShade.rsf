@@ -4,8 +4,8 @@
 //   빛 += 경로의 무게 × (자체발광 + 광원 하나에서 고른 직접광 + 다음 방향에 놓인 광원들)
 //
 // 뒤의 둘은 같은 직접광을 두 가지로 고른 것이라 power heuristic으로 나눈다. 광원은 장면에 면으로 있지 않아서 튕긴 광선이
-// 스스로 맞힐 수 없다. 반투명한 표면에서는 빛을 더한 뒤 확률로 그대로 지나간다(10.13.2절). 유리와 물은 빛을 꺾고, 그 안의
-// 매질은 빛을 줄이고 흩뿌린다(10.14절).
+// 스스로 맞힐 수 없다. 하늘은 튕긴 광선이 스스로 닿으므로 그 몫의 무게만 정해 경로에 적는다(11.1절). 반투명한 표면에서는
+// 빛을 더한 뒤 확률로 그대로 지나간다(10.13.2절). 유리와 물은 빛을 꺾고, 그 안의 매질은 빛을 줄이고 흩뿌린다(10.14절).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
@@ -31,7 +31,9 @@
 
 #include "/Engine/Private/PathTracing/PathTracingCommon.rsh"
 #include "/Engine/Private/PathTracing/PathTracingLights.rsh"
+#include "/Engine/Private/PathTracing/PathTracingSkyTable.rsh"
 #include "/Engine/Private/PathTracing/PathTracingSurface.rsh"
+#include "/Engine/Private/Radia/RadiaSkyRadiance.rsh"
 #include "/Engine/Private/RayTracing/RayHitPlace.rsh"
 #include "/Engine/Private/RayTracing/RayPath.rsh"
 #include "/Engine/Private/RayTracing/RaySceneCommon.rsh"
@@ -42,11 +44,12 @@
 static const float PathRayBias = 0.05;
 static const float PathRayRelativeBias = 1.0e-4;
 
-// 고른 광원이다. total이 0이면 빛을 줄 광원이 없다.
+// 고른 광원이다. total이 0이면 빛을 줄 광원이 없다. lightIndex가 광원 수와 같으면 하늘이고, sky는 하늘의 어림이다.
 struct PathLightChoice {
     uint lightIndex;
     float estimate;
     float total;
+    float sky;
 };
 
 // direction으로 떠나는 광선의 시작이다.
@@ -55,13 +58,25 @@ float3 PathRayStart(RayHitPlace place, float3 direction) {
     return place.position + place.normal * (dot(place.normal, direction) < 0.0 ? -bias : bias);
 }
 
+// 하늘을 고를 어림이다. 매질 안에서 나가는 광선은 하늘에 바로 닿지 않으므로 하늘을 고르지 않는다.
+float EstimatePathSky(PathMedium medium) {
+    const uint levels = PathTracingRoot.pathTracingSky.x;
+    return levels != 0u && !any(medium.extinction > 0.0) ? PathSkyPower(pathTracingSkyTable, levels) : 0.0;
+}
+
 // 어림에 비례하는 확률로 광원 하나를 고른다. 훑으면서 고르므로 배열이 필요 없다. 난수 하나를 남은 구간으로 늘려 다시 쓴다.
-PathLightChoice ChoosePathLight(PathSurface surface, float3 position, float random) {
+PathLightChoice ChoosePathLight(PathSurface surface, float3 position, float sky, float random) {
     PathLightChoice choice = (PathLightChoice)0;
+    choice.sky = sky;
+    const uint lightCount = PathTracingRoot.pathTracingState.x;
     [loop]
-    for (uint index = 0u; index < PathTracingRoot.pathTracingState.x; ++index) {
-        const float estimate =
-            EstimatePathLight(LoadForwardLight(index), position, surface.geometryNormal, surface.transmits);
+    for (uint index = 0u; index <= lightCount; ++index) {
+        float estimate = sky;
+        if (index < lightCount) {
+            estimate =
+                EstimatePathLight(LoadForwardLight(index), position, surface.geometryNormal, surface.transmits);
+        }
+
         if (estimate > 0.0) {
             choice.total += estimate;
             const float share = estimate / choice.total;
@@ -127,6 +142,37 @@ float3 PathLightSampled(uint slot, PathSurface surface, RayHitPlace place, PathL
     return result;
 }
 
+// 하늘의 밝기에 비례해 고른 방향에서 오는 빛이다. 굴절하는 유리는 그림자 광선을 막는다. 유리 너머의 하늘은 경로가 유리를
+// 지나 스스로 닿는다.
+float3 PathSkySampled(uint slot, PathSurface surface, RayHitPlace place, PathLightChoice choice) {
+    const PathSkyDirection picked = SamplePathSky(pathTracingSkyTable, PathTracingRoot.pathTracingSky.x,
+                                                  PathTracingRandom(slot, PathRandomLight));
+    const float pdf = picked.pdf * choice.estimate / choice.total;
+    const PathScattering scattering = EvaluatePathSurface(surface, picked.direction);
+    const float3 response = scattering.diffuse + scattering.specular;
+    float3 result = float3(0.0, 0.0, 0.0);
+    if (pdf > 0.0 && any(response > 0.0)) {
+        const float3 value = response * RadiaSkyRadiance(picked.direction, 0.0) *
+                             (PathPowerHeuristic(pdf, scattering.pdf) / pdf);
+        const RayDesc ray = MakeRay(PathRayStart(place, picked.direction), 0.0, picked.direction,
+                                    PathTracingRoot.pathTracingScale.z);
+        result = value * TraceRayTransmission(ray, 0.0);
+    }
+
+    return result;
+}
+
+// 이 방향으로 튕긴 광선이 하늘에 닿을 때의 무게다. 나머지는 PathSkySampled가 더한다.
+float PathSkyWeightAlong(PathLightChoice choice, float3 direction, PathScattering scattering) {
+    float weight = 1.0;
+    if (choice.sky > 0.0) {
+        const float picked = PathSkyPdf(pathTracingSkyTable, PathTracingRoot.pathTracingSky.x, direction);
+        weight = PathPowerHeuristic(scattering.pdf, picked * choice.sky / choice.total);
+    }
+
+    return weight;
+}
+
 // 다음 광선의 방향에 놓인 광원들의 빛이다.
 float3 PathLightsAlong(PathSurface surface, RayHitPlace place, PathLightChoice choice, float3 direction,
                        PathScattering scattering, bool indirect) {
@@ -154,9 +200,9 @@ float3 PathLightsAlong(PathSurface surface, RayHitPlace place, PathLightChoice c
     return result;
 }
 
-// 다음 광선이다. 무게가 줄어든 만큼의 확률로 끝낸다(Russian roulette).
+// 다음 광선이다. 무게가 줄어든 만큼의 확률로 끝낸다(Russian roulette). skyWeight는 PathSkyWeightAlong이다.
 RayPath ContinuePath(RayPath path, RayHitRecord record, RayHitPlace place, PathDirection next, float3 throughput,
-                     float random) {
+                     float skyWeight, float random) {
     const float3 weight = path.weight * throughput;
     const float before = max(path.weight.x, max(path.weight.y, path.weight.z));
     const float after = max(weight.x, max(weight.y, weight.z));
@@ -172,12 +218,13 @@ RayPath ContinuePath(RayPath path, RayHitRecord record, RayHitPlace place, PathD
         result.spread = path.spread;
         result.bounces = path.bounces + 1u;
         result.scattered = path.scattered || !next.refracted;
+        result.skyWeight = skyWeight;
     }
 
     return result;
 }
 
-// 표면을 그대로 지나가는 광선이다. 튕긴 것이 아니므로 무게와 자리만 바뀐다.
+// 표면을 그대로 지나가는 광선이다. 튕긴 것이 아니므로 무게와 자리만 바뀐다. 방향이 같으므로 하늘의 무게도 그대로다.
 RayPath PassThroughPath(RayPath path, RayHitRecord record, RayHitPlace place, float3 throughput) {
     RayPath result = path;
     result.start = PathRayStart(place, path.direction);
@@ -255,8 +302,15 @@ void ShadePathHit(uint slot, RayHitRecord record) {
         [branch]
         if (scatters && !PathTracingHas(PathTracingLast)) {
             const float2 choices = PathTracingRandom(slot, PathRandomChoice);
-            const PathLightChoice choice = ChoosePathLight(surface, place.position, choices.x);
-            light += PathLightSampled(slot, surface, place, choice, indirect);
+            const PathLightChoice choice =
+                ChoosePathLight(surface, place.position, EstimatePathSky(medium), choices.x);
+            [branch]
+            if (choice.total > 0.0 && choice.lightIndex == PathTracingRoot.pathTracingState.x) {
+                light += PathSkySampled(slot, surface, place, choice);
+            } else {
+                light += PathLightSampled(slot, surface, place, choice, indirect);
+            }
+
             const PathDirection direction =
                 SamplePathSurface(surface, PathTracingRandom(slot, PathRandomDirection), lobes.x);
             if (direction.valid) {
@@ -267,7 +321,7 @@ void ShadePathHit(uint slot, RayHitRecord record) {
                         next = ContinuePath(
                             path, record, place, direction,
                             (scattering.diffuse + scattering.specular) / (scattering.pdf * (1.0 - passing)),
-                            choices.y);
+                            PathSkyWeightAlong(choice, direction.direction, scattering), choices.y);
                         if (direction.refracted && surface.model == PathModelSolidGlass) {
                             medium = CrossPathMedium(medium, hit.behind, record.frontFace, true);
                         }

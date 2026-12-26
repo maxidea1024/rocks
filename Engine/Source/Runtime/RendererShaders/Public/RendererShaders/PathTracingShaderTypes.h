@@ -24,6 +24,8 @@ ROCKS_SHADER_TYPE_NAME(PathTracingStartMediumTraceComputeType,
                        "PathTracingStartMediumTraceCompute");
 ROCKS_SHADER_TYPE_NAME(PathTracingStartMediumGatherComputeType,
                        "PathTracingStartMediumGatherCompute");
+// 하늘에서 방향을 고르는 테이블의 마디를 구하는 CS다(64 스레드 — 11.1.1절).
+ROCKS_SHADER_TYPE_NAME(PathTracingSkyTableComputeType, "PathTracingSkyTableCompute");
 // 쌓은 그림을 장면 색과 깊이에 합치는 PS다(FullscreenTriangleVertex와 짝).
 ROCKS_SHADER_TYPE_NAME(PathTracingCompositePixelType, "PathTracingCompositePixel");
 
@@ -32,6 +34,8 @@ inline constexpr char PathTracingLightsName[] = "pathTracingLights";
 inline constexpr char PathTracingLightsOutputName[] = "pathTracingLightsOutput";
 inline constexpr char PathTracingStartMediumName[] = "pathTracingStartMedium";
 inline constexpr char PathTracingStartMediumOutputName[] = "pathTracingStartMediumOutput";
+inline constexpr char PathTracingSkyTableName[] = "pathTracingSkyTable";
+inline constexpr char PathTracingSkyTableOutputName[] = "pathTracingSkyTableOutput";
 inline constexpr char PathTracingColorOutputName[] = "pathTracingColorOutput";
 inline constexpr char PathTracingBackgroundOutputName[] = "pathTracingBackgroundOutput";
 

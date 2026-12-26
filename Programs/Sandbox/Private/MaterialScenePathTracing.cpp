@@ -6,6 +6,7 @@
 
 #include "MaterialScenePathDecals.h"
 #include "MaterialScenePathMedium.h"
+#include "MaterialScenePathSky.h"
 #include "MaterialScenePathTracingReference.h"
 #include "MaterialScenePathTranslucency.h"
 #include "MaterialSceneRadiaCommon.h"
@@ -326,6 +327,10 @@ const char* PathTracingSceneName(PathTracingSceneContent content) noexcept {
         return "a camera inside glass";
     case PathTracingSceneContent::Decals:
         return "decals";
+    case PathTracingSceneContent::SunnySky:
+        return "a sky with a bright spot";
+    case PathTracingSceneContent::SunnySkyUnsampled:
+        return "a sky with a bright spot that is not sampled";
     case PathTracingSceneContent::Count:
         break;
     }
@@ -338,6 +343,8 @@ bool PathTracingSceneShows(PathTracingSceneContent content, uint32 object) noexc
     case PathTracingSceneContent::Furnace:
         return object == PathSceneBox;
     case PathTracingSceneContent::Lights:
+    case PathTracingSceneContent::SunnySky:
+    case PathTracingSceneContent::SunnySkyUnsampled:
         return object == radia_test::RadiaSceneFloor;
     case PathTracingSceneContent::Room:
         return object < RadiaSceneObjects;
@@ -358,11 +365,20 @@ bool PathTracingSceneShows(PathTracingSceneContent content, uint32 object) noexc
 bool PathTracingSceneHasSky(PathTracingSceneContent content) noexcept {
     return content == PathTracingSceneContent::Furnace ||
            content == PathTracingSceneContent::Room || content == PathTracingSceneContent::Glass ||
-           content == PathTracingSceneContent::Water;
+           content == PathTracingSceneContent::Water || PathTracingSceneHasSun(content);
 }
 
 Vec3 PathTracingSceneSky() noexcept {
     return Vec3(0.5f, 0.75f, 1.0f);
+}
+
+bool PathTracingSceneHasSun(PathTracingSceneContent content) noexcept {
+    return content == PathTracingSceneContent::SunnySky ||
+           content == PathTracingSceneContent::SunnySkyUnsampled;
+}
+
+Vec3 PathTracingSceneSun() noexcept {
+    return Vec3(120.0f, 100.0f, 80.0f);
 }
 
 uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept {
@@ -379,6 +395,8 @@ uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept {
     case PathTracingSceneContent::Glass:
     case PathTracingSceneContent::Water:
     case PathTracingSceneContent::InsideGlass:
+    case PathTracingSceneContent::SunnySky:
+    case PathTracingSceneContent::SunnySkyUnsampled:
     case PathTracingSceneContent::Count:
         break;
     }
@@ -459,6 +477,8 @@ render::RendererSystemSettings PathTracingSceneSettings(PathTracingSceneContent 
         settings.pathTracing.maxTransparentLayers = 0;
     }
 
+    settings.pathTracing.skyLightSampling = content != PathTracingSceneContent::SunnySkyUnsampled;
+
     return settings;
 }
 
@@ -493,6 +513,10 @@ void CheckPathTracingScene(PathTracingSceneContent content, const PathTracingSce
         break;
     case PathTracingSceneContent::Decals:
         CheckPathDecals(run, check);
+        break;
+    case PathTracingSceneContent::SunnySky:
+    case PathTracingSceneContent::SunnySkyUnsampled:
+        CheckPathSunnySky(content, run, check);
         break;
     default:
         CheckAgainstReference(content, run, check);

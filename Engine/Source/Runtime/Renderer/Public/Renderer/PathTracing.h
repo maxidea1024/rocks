@@ -35,6 +35,7 @@ struct PathTracingSettings {
     uint32 maxTransparentLayers =
         static_cast<uint32>(PathTracingSystemSettings{}.maxTransparentLayers);
     float decalRoughnessCutoff = PathTracingSystemSettings{}.decalRoughnessCutoff;
+    bool skyLightSampling = PathTracingSystemSettings{}.skyLightSampling;
 
     bool operator==(const PathTracingSettings&) const noexcept = default;
 };

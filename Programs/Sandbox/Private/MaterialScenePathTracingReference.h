@@ -30,6 +30,11 @@ struct PathReferenceSurface {
 rocks::Vec3d PathReferenceSky(const PathReferenceSurface& surface,
                               const rocks::Vec3d& sky) noexcept;
 
+// 천정에 놓인 밝은 네모가 더하는 밝기다. added는 네모의 밝기에서 둘레의 하늘을 뺀 것이다. 네모는
+// PathTracingSceneSun이 놓인 텍셀 2 × 2를 bilinear로 읽은 모양이다.
+rocks::Vec3d PathReferenceZenithSun(const PathReferenceSurface& surface,
+                                    const rocks::Vec3d& added) noexcept;
+
 // 가려지지 않은 광원 하나가 비추는 밝기다. 크기가 있는 광원만 받는다.
 rocks::Vec3d PathReferenceLight(const PathReferenceSurface& surface,
                                 const rocks::render::RenderLightDesc& light) noexcept;

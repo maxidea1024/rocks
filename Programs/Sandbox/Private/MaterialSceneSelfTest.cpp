@@ -14460,10 +14460,11 @@ void RunViewRectScene(graphics::Device& device, Allocator& allocator,
 // MaterialSceneSpecifiedCapture.h)를 그리고 대조한다.
 constexpr render::RenderSceneId SpecifiedCaptureSceneId{66, 1, 0};
 
-// 한 가지 색의 cube를 만들어 예약한 handle에 묶는다.
+// 한 가지 색의 cube를 만들어 예약한 handle에 묶는다. sun이 있으면 +z면 가운데의 텍셀 2 × 2를 그
+// 색으로 칠한다.
 bool BindSpecifiedCaptureCube(graphics::Device& device, Allocator& allocator,
                               render::RenderHandleTable& handles, render::RenderHandle handle,
-                              const Vec3& color) noexcept {
+                              const Vec3& color, const Vec3* sun = nullptr) noexcept {
     graphics::TextureDesc desc;
     desc.dimension = graphics::TextureDimension::TextureCube;
     desc.width = SpecifiedCaptureCubeSize;
@@ -14482,6 +14483,22 @@ bool BindSpecifiedCaptureCube(graphics::Device& device, Allocator& allocator,
 
     for (usize index = 0; index < Count; ++index) {
         pixels[index] = texel[index % 4];
+    }
+
+    if (sun != nullptr) {
+        constexpr usize TopFace = 4;
+        constexpr usize Middle = SpecifiedCaptureCubeSize / 2;
+        for (usize corner = 0; corner < 4; ++corner) {
+            const usize row = Middle - corner / 2;
+            const usize column = Middle - corner % 2;
+            const usize first =
+                ((TopFace * SpecifiedCaptureCubeSize + row) * SpecifiedCaptureCubeSize + column) *
+                4;
+            for (usize channel = 0; channel < 3; ++channel) {
+                pixels[first + channel] =
+                    platform::PlatformMath::FloatToHalf((*sun)[static_cast<uint32>(channel)]);
+            }
+        }
     }
 
     auto created =
@@ -15512,9 +15529,11 @@ void RunPathTracingScene(PathTracingSceneContent sceneContent, graphics::Device&
     }
 
     auto skyCube = handles.Reserve(render::RenderResourceKind::Texture);
+    const Vec3 sun = PathTracingSceneSun();
     const bool hasCube =
-        skyCube && BindSpecifiedCaptureCube(device, allocator, handles, skyCube.Value(),
-                                            PathTracingSceneSky());
+        skyCube &&
+        BindSpecifiedCaptureCube(device, allocator, handles, skyCube.Value(), PathTracingSceneSky(),
+                                 PathTracingSceneHasSun(sceneContent) ? &sun : nullptr);
     Check(hasCube, "scene PA makes its sky cube");
     render::RenderSkyLightDesc skyLight;
     skyLight.present = true;

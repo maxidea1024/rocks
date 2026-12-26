@@ -12,8 +12,8 @@
 
 // 장면 PA(경로 추적 렌더 모드 — Docs/Design/RayScene 10장)다. 장면 RG의 카메라로 내용 열을 그리고
 // CPU가 구한 답과 견준다. 반투명 내용의 물체와 답은 MaterialScenePathTranslucency.h, 유리와 물의
-// 답은 MaterialScenePathMedium.h, 데칼과 그 답은 MaterialScenePathDecals.h에 있다. 광선을 추적하고
-// 히트의 머티리얼을 평가하는 장치에서만 돈다.
+// 답은 MaterialScenePathMedium.h, 데칼과 그 답은 MaterialScenePathDecals.h, 해가 있는 하늘은
+// MaterialScenePathSky.h에 있다. 광선을 추적하고 히트의 머티리얼을 평가하는 장치에서만 돈다.
 //
 // 내용마다 첫 표본, 목표 수까지 쌓은 그림, 다 쌓은 뒤의 그림, 다시 시작한 첫 표본을 읽는다. 난수가
 // 프레임 번호를 쓰지 않으므로 첫 표본 둘과 다 쌓은 그림 둘은 byte까지 같아야 한다.
@@ -42,6 +42,9 @@ enum class PathTracingSceneContent : rocks::uint8 {
     InsideGlass,
     // 바닥에 데칼을 놓는다. 카메라 뒤의 데칼은 거울에 비친다.
     Decals,
+    // 천정에 밝은 네모가 있는 하늘 아래의 바닥이다. 뒤의 것은 하늘을 광원처럼 고르지 않는다.
+    SunnySky,
+    SunnySkyUnsampled,
     Count
 };
 
@@ -72,6 +75,9 @@ const char* PathTracingSceneName(PathTracingSceneContent content) noexcept;
 bool PathTracingSceneShows(PathTracingSceneContent content, rocks::uint32 object) noexcept;
 bool PathTracingSceneHasSky(PathTracingSceneContent content) noexcept;
 rocks::Vec3 PathTracingSceneSky() noexcept;
+// 하늘 cube의 +z면 가운데의 텍셀 2 × 2를 칠하는 내용인가와, 그 색이다.
+bool PathTracingSceneHasSun(PathTracingSceneContent content) noexcept;
+rocks::Vec3 PathTracingSceneSun() noexcept;
 rocks::uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept;
 rocks::render::RenderLightDesc PathTracingSceneLight(PathTracingSceneContent content,
                                                      rocks::uint32 light) noexcept;

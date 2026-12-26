@@ -3813,6 +3813,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &path_tracing::AccumulateComputeDesc,
     &path_tracing::StartMediumTraceComputeDesc,
     &path_tracing::StartMediumGatherComputeDesc,
+    &path_tracing::SkyTableComputeDesc,
     &path_tracing::CompositePixelDesc,
     // Radia 장면 표의 대조와 카드 배치 시각화(37.5f절 RD3b2)다.
     &radia::SceneSampleComputeDesc,

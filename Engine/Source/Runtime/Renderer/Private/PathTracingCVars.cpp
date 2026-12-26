@@ -57,6 +57,11 @@ constinit CVar<float> DecalRoughnessCutoffVar =
               "decals and 1 always evaluates them (UE r.PathTracing.DecalRoughnessCutoff).")
         .Range(0.0f, 1.0f);
 
+constinit CVar<bool> SkyLightSamplingVar =
+    cvar::Var("render.path_tracing.sky_light_sampling", Defaults.skyLightSampling)
+        .Help("Send shadow rays toward the bright parts of the sky. The result is the same without "
+              "it, but small bright areas such as a sun in the sky cube become noisy.");
+
 } // namespace path_tracing_cvars_detail
 
 Result<void> RegisterPathTracingCVars(config::ConfigContext& context) noexcept {
@@ -64,7 +69,7 @@ Result<void> RegisterPathTracingCVars(config::ConfigContext& context) noexcept {
     return context.Register(cvars::EnabledVar, cvars::SamplesPerPixelVar, cvars::MaxBouncesVar,
                             cvars::FilterWidthVar, cvars::MaxPathIntensityVar,
                             cvars::ApproximateCausticsVar, cvars::MaxTransparentLayersVar,
-                            cvars::DecalRoughnessCutoffVar);
+                            cvars::DecalRoughnessCutoffVar, cvars::SkyLightSamplingVar);
 }
 
 PathTracingSystemSettings PathTracingSystemSettingsFromCVars() noexcept {
@@ -78,6 +83,7 @@ PathTracingSystemSettings PathTracingSystemSettingsFromCVars() noexcept {
     settings.approximateCaustics = cvars::ApproximateCausticsVar.Get();
     settings.maxTransparentLayers = cvars::MaxTransparentLayersVar.Get();
     settings.decalRoughnessCutoff = cvars::DecalRoughnessCutoffVar.Get();
+    settings.skyLightSampling = cvars::SkyLightSamplingVar.Get();
     return settings;
 }
 

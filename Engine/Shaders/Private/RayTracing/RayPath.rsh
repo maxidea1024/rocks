@@ -25,11 +25,12 @@ struct RayPath {
     float width;
     float spread;
     // 경로 추적만 쓴다: 카메라에서 꺾이지 않고 왔다, 그렇게 배경에 닿아 끝났다(weight가 배경의 투과), 굴절이 아닌 튕김을 했다,
-    // 튕긴 횟수다.
+    // 튕긴 횟수, 빗나갔을 때 하늘빛에 곱하는 무게(0–1)다.
     bool straight;
     bool background;
     bool scattered;
     uint bounces;
+    float skyWeight;
 };
 
 // 아직 튕기지 않은 광선이다.
@@ -37,6 +38,7 @@ RayPath FirstRayPath() {
     RayPath path = (RayPath)0;
     path.direction = float3(0.0, 0.0, 1.0);
     path.weight = float3(1.0, 1.0, 1.0);
+    path.skyWeight = 1.0;
     return path;
 }
 
@@ -50,9 +52,11 @@ void StoreRayPath(RWByteAddressBuffer output, uint slot, RayPath path) {
     // half의 최댓값이다.
     const float width = min(path.width, 65504.0);
     const uint2 direction = QuantizeOctahedral(path.direction, 16u);
+    const uint skyWeight = (uint)(saturate(path.skyWeight) * 65535.0 + 0.5);
     const uint state = (path.alive ? RayPathAlive : 0u) | (path.straight ? RayPathStraight : 0u) |
                        (path.background ? RayPathBackground : 0u) | (path.scattered ? RayPathScattered : 0u) |
-                       (min(path.bounces, RayPathBounceMask) << RayPathBounceShift);
+                       (min(path.bounces, RayPathBounceMask) << RayPathBounceShift) |
+                       (skyWeight << RayPathSkyWeightShift);
     const uint address = slot * RayPathBytes;
     output.Store4(address, uint4(asuint(path.start), direction.x | (direction.y << 16u)));
     output.Store4(address + 16u, uint4(PackHalf2(path.weight.xy), PackHalf2(float2(path.weight.z, path.roughness)),
@@ -68,6 +72,7 @@ RayPath LoadRayPathWords(uint4 first, uint4 second) {
     path.background = (second.w & RayPathBackground) != 0u;
     path.scattered = (second.w & RayPathScattered) != 0u;
     path.bounces = (second.w >> RayPathBounceShift) & RayPathBounceMask;
+    path.skyWeight = (float)(second.w >> RayPathSkyWeightShift) / 65535.0;
     path.start = asfloat(first.xyz);
     path.direction = DequantizeOctahedral(uint2(first.w & 0xFFFFu, first.w >> 16u), 16u);
     path.weight = float3(UnpackHalf2(second.x), last.x);

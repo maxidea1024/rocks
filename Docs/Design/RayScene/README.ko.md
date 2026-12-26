@@ -1,12 +1,12 @@
 # RayScene — 하드웨어 광선 추적 장면
 
-상태: 설계(개정 19, 2026-12-27). 구현은 6장의 단계 순서대로 한다.
+상태: 설계(개정 20, 2026-12-27). 구현은 6장의 단계 순서대로 한다.
 
 `RayScene`은 하드웨어 광선 추적(ray tracing)이 쓰는 장면 표현이다. 메시마다의 하위 가속 구조(BLAS)와 프레임마다의 상위 가속 구조(TLAS)를 소유하고, 이를 쓰는 기능(Radia의 추적, 반사, 그림자, `DynamicGiMethod::RayTraced`, `RenderMode::PathTracing`)에 같은 장면을 준다. 계획 14.4절과 Renderer 12.3절이 가리키는 "별도 스펙"이 이 문서다.
 
 | 장 | 내용 |
 | --- | --- |
-| [1. 근거와 결정](01-BasisDecisions.ko.md) | UE 5.8 방식, 결정 RYD1–RYD77, UE와 다른 점 |
+| [1. 근거와 결정](01-BasisDecisions.ko.md) | UE 5.8 방식, 결정 RYD1–RYD82, UE와 다른 점 |
 | [2. Graphics API](02-GraphicsApi.ko.md) | 가속 구조 버퍼, 크기 질의, 빌드 명령, 접근 상태, D3D12·Vulkan 낮추기 |
 | [3. 셰이더 바인딩](03-ShaderBinding.ko.md) | `RaytracingAccelerationStructure` 자원, 서술자, 리플렉션, 렌더 그래프 |
 | [4. 장면](04-Scene.ko.md) | BLAS 수명, 삼각형 테이블, 인스턴스 선별·마스크, TLAS, 프레임 순서, 움직이는 표면, 지형 |
@@ -16,9 +16,11 @@
 | [8. 히트에서 머티리얼](08-HitMaterials.ko.md) | RT7: 마스크의 불투명도 테이블, 히트의 표면, 히트에서 조명 |
 | [9. 광선 추적 GI와 반사](09-GiReflections.ko.md) | RT9: `ReflectionMethod::RayTraced`, `DynamicGiMethod::RayTraced` |
 | [10. 경로 추적 렌더 모드](10-PathTracing.ko.md) | PT1–PT5: `RenderMode::PathTracing`의 광선, 광원, 누적, 합성 |
+| [11. 경로 추적의 표본과 렌즈](11-PathTracingSampling.ko.md) | PT3: 하늘을 광원처럼 고르기, 빛의 몫, 참조 피사계 심도, 적응 표본, 잡음 제거 공급자 |
 
 ## 개정
 
+- 개정 20(2026-12-27): PT3을 11장에 정하고(RYD78–RYD82) PT3a를 구현한다. 경로의 flag word에서 튕긴 횟수의 자리가 bit 5–15로 옮기고, bit 16–31에 하늘빛의 무게가 들어간다.
 - 개정 19(2026-12-27): 경로 추적의 데칼(PT2c)을 10.15절에 정하고 구현한다(RYD75–RYD77). 구획 flag `RayGeometryNoDecals`가 늘고, 묶음 목록의 머리에 데칼 기록의 자리가 늘었다.
 - 개정 18(2026-12-27): 경로 추적의 굴절과 매질, 물(PT2b)을 10.14절에 정하고 구현한다(RYD71–RYD74). 물의 구획을 경로 추적 view의 광선에만 보이게 넣는다(`RayGeometryWater`). 투과 테이블의 둘째 word를 유리의 값으로 쓴다.
 - 개정 17(2026-12-27): 경로 추적의 반투명(PT2a)을 10.13절에 정하고 구현한다(RYD67–RYD70). PT2를 PT2a–PT2c로 나눈다. 반투명 구획도 `RayMaskCamera`와 `RayMaskPathIndirect`를 켠다. 경로 추적은 dual-source 블렌드를 요구한다.
