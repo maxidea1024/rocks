@@ -278,7 +278,7 @@ NATIVE 멤버의 직접 형식과 템플릿 인자에서 값으로 만나는 레
   - ConditionalScan(RMC2501·2502·2706)을 파서에 합친다.
 - **선언 구조:** 다음을 다룬다.
   - namespace(inline 포함), `extern "C++"`
-  - 클래스·struct: base 목록, 접근 지정자, 중첩
+  - 클래스·struct: base 목록, 접근 지정자, 중첩(본문 없는 중첩 선언 `class Impl;`은 이름만 알리므로 데이터 멤버로 세지 않는다)
   - enum
   - 데이터 멤버: bitfield·배열, 기본 초기값은 건너뛴다
   - 멤버 함수: 선언과 인라인 본문(건너뜀), `= 0`·`= delete`·`noexcept`·`const`·ref 한정자·끝 반환형
