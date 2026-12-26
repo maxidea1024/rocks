@@ -33,7 +33,7 @@ using RenderTargetDrawDone = Function<void(Result<void>)>;
 //       }
 //   }
 //   queue.Commit(accepted);
-//   queue.Deliver(number, ErrorCode::None);             // 렌더러의 결과 통지
+//   queue.Deliver(tag.number, tag.error, tag.isWritten); // 렌더러의 결과 통지
 //   while (queue.TakeFinished(entry)) { entry.done(...); }
 //
 // 스레드: 게임 lane 전용이다.
@@ -109,17 +109,20 @@ public:
     static void Fail(Entry& entry, ErrorCode error) noexcept;
     // 실은 packet이 받아들여졌는지다. 아니면 다음 packet에 다시 싣는다.
     void Commit(bool accepted) noexcept;
-    // 렌더러의 결과 하나를 받는다. 이 World의 보낸 요청이 아니면 거짓이다.
-    bool Deliver(uint64 number, ErrorCode error) noexcept;
+    // 렌더러의 결과 하나를 받는다(RenderTargetDrawTag의 값). isWritten은 오류여도 대상이 바뀌었을
+    // 수 있는가다. 이 World의 보낸 요청이 아니면 거짓이다.
+    bool Deliver(uint64 number, ErrorCode error, bool isWritten) noexcept;
     // 보낸 요청의 통지를 잃었다. 그렸을 수 있는 채 Destroyed로 끝낸다.
     void LoseSent() noexcept;
-    // 끝나지 않은 요청을 모두 끝낸다(연결을 뗀다).
+    // 끝나지 않은 요청을 모두 끝낸다(연결을 떼거나 장치를 잃었다). 보낸 요청은 그렸을 수 있다.
     void FailAll(ErrorCode error) noexcept;
     // 끝난 요청 하나를 번호 순서로 꺼낸다. 없으면 거짓이다.
     bool TakeFinished(Entry& out) noexcept;
 
     // 끝나지 않은 요청 가운데 가장 작은 번호다(없으면 0).
     uint64 OldestLive() const noexcept;
+    // OldestLive의 요청이다. 끝나지 않은 요청이 없으면 null이다.
+    const Entry* OldestLiveEntry() const noexcept;
     // 끝나지 않은 요청 수다.
     uint32 LiveCount() const noexcept;
 

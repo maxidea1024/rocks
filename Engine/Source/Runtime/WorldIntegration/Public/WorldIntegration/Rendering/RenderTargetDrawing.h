@@ -39,6 +39,8 @@ class World;
 class ROCKS_WORLDINTEGRATION_API RenderTargetDrawing {
 public:
     static constexpr uint32 MaterialIdleFrames = 120;
+    // 가장 오래된 요청이 이 프레임 수를 기다리면 Warning을 한 번 남긴다.
+    static constexpr uint32 WaitWarningFrames = 600;
 
     RenderTargetDrawing(Allocator& allocator, RenderTargetScene& targets) noexcept;
     ~RenderTargetDrawing() noexcept;
@@ -71,10 +73,12 @@ public:
     // packet.changes를 만든 뒤에 부른다. 오류: arena 할당 실패.
     Result<void> Build(FrameArena& arena, render::RendererFramePacket& packet) noexcept;
     void Commit(bool accepted) noexcept;
-    // 렌더러의 결과 하나를 받는다. 이 World의 요청이 아니면 거짓이다.
-    bool Deliver(uint64 number, ErrorCode error) noexcept;
+    // 렌더러의 결과 하나를 받는다(RenderTargetDrawTag의 값). 이 World의 요청이 아니면 거짓이다.
+    bool Deliver(uint64 number, ErrorCode error, bool isWritten) noexcept;
     // lane이 통지를 잃었다.
     void LoseSent() noexcept;
+    // 장치를 잃었다. 결과가 더 오지 않으므로 기다리던 것까지 모두 Destroyed로 끝낸다.
+    void LoseDevice() noexcept;
     // 끝난 요청의 쓰기를 마치고 done을 부른다. 프레임마다 한 번, packet을 만들지 않는 동안 부른다.
     // done이 이 World의 연결을 떼도 된다.
     void RunFinished() noexcept;
@@ -119,6 +123,10 @@ private:
     // 끝난 요청 하나를 마무리한다.
     void Finish(RenderTargetDrawQueue::Entry& entry, bool callsDone) noexcept;
     void ReportFailure(const RenderTargetDrawQueue::Entry& entry, ErrorCode error) noexcept;
+    // 가장 오래된 요청이 기다린 프레임을 센다.
+    void CountWait() noexcept;
+    // 로그에 적을 머티리얼 에셋이다. 런타임 머티리얼이면 부모다.
+    AssetId LoggedMaterial(const RenderTargetDrawQueue::Entry& entry) const noexcept;
     void FillTime(RenderTargetDrawQueue::Entry& entry) const noexcept;
     // packet을 만드는 동안 부르면 치명 오류다.
     void RequireClosedFrame() const noexcept;
@@ -130,6 +138,9 @@ private:
     RenderTargetDrawQueue queue_;
     Array<HeldMaterial> held_;
     Array<Failure> reported_;
+    // 앞 프레임에 가장 오래된 요청의 번호와, 그 요청이 가장 앞에서 기다린 프레임 수다.
+    uint64 waitedNumber_ = 0;
+    uint32 waitedFrames_ = 0;
     // Detach 중이다. 새 요청을 받지 않는다.
     bool isClosing_ = false;
 };

@@ -23,7 +23,8 @@ namespace rocks {
 
 namespace render {
 class EngineShaderHost;
-}
+struct RenderTargetDrawTag;
+} // namespace render
 
 class RenderSceneSubsystem;
 class SceneMesh;
@@ -167,6 +168,9 @@ public:
     // 사용 예(다 갖춘 그림을 기다리는 도구):
     //   const bool settled = !loading && !connection.IsWaitingForMaterialShaders();
     bool IsWaitingForMaterialShaders() const noexcept;
+    // 끝나지 않은 render target 그리기가 있는 World가 있는가다. 프레임이 돌아야 끝나므로, 화면이
+    // 그대로면 쉬는 호스트는 그동안 프레임을 낸다(Docs/Design/RenderTargetTexture 7.1절).
+    bool HasRenderTargetDraws() const noexcept;
 
     // --- 월드(RenderSceneSubsystem이 부른다) ---
     Result<render::RenderSceneId> AddWorld(RenderSceneSubsystem& world) noexcept;
@@ -682,8 +686,8 @@ private:
     // 시작 — 월드 Prepare 전).
     void PublishRefreshed() noexcept;
     // render target 그리기 하나의 결과를 그 World에 넘기고 lane의 자리를 비운다.
-    void DeliverTargetDraw(const render::RenderNotice& notice, uint64 number,
-                           ErrorCode error) noexcept;
+    void DeliverTargetDraw(const render::RenderNotice& notice,
+                           const render::RenderTargetDrawTag& draw) noexcept;
     // info의 텍스처가 모두 저장한 내용 그대로 보이는가다(CheckMaterialIsLatest의 텍스처 몫). info는
     // Ready다. 오류: 읽거나 올리는 중이면 NotReady, 실패한 텍스처나 읽지 못하는 칸이 있으면
     // DependencyFailed.

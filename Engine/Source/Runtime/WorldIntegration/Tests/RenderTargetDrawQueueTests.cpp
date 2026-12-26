@@ -63,12 +63,12 @@ TEST(WorldIntegration_RenderTargetDrawQueueKeepsOrder) {
     REQUIRE((third > second && rig.Send() == 1));
     CHECK(rig.queue.OldestLive() == first && rig.queue.LiveCount() == 3);
 
-    CHECK(rig.queue.Deliver(first, ErrorCode::NotReady));
+    CHECK(rig.queue.Deliver(first, ErrorCode::NotReady, false));
     const uint64 fourth = rig.Add();
     CHECK(!rig.queue.CanSend() && rig.Send() == 0);
-    CHECK(rig.queue.Deliver(second, ErrorCode::NotReady));
+    CHECK(rig.queue.Deliver(second, ErrorCode::NotReady, false));
     CHECK(!rig.queue.CanSend());
-    CHECK(rig.queue.Deliver(third, ErrorCode::NotReady));
+    CHECK(rig.queue.Deliver(third, ErrorCode::NotReady, false));
     REQUIRE(rig.queue.CanSend());
     CHECK(rig.queue.OldestLive() == first);
     uint64 previous = 0;
@@ -79,8 +79,8 @@ TEST(WorldIntegration_RenderTargetDrawQueueKeepsOrder) {
 
     CHECK(rig.Send() == 4);
     for (const uint64 number : {first, second, third, fourth}) {
-        CHECK(rig.queue.Deliver(number, ErrorCode::None));
-        CHECK(!rig.queue.Deliver(number, ErrorCode::None));
+        CHECK(rig.queue.Deliver(number, ErrorCode::None, true));
+        CHECK(!rig.queue.Deliver(number, ErrorCode::None, true));
     }
 
     for (const uint64 number : {first, second, third, fourth}) {
@@ -98,14 +98,19 @@ TEST(WorldIntegration_RenderTargetDrawQueueCommit) {
     const uint64 second = rig.Add();
     CHECK(rig.Send(false) == 2);
     // 보내지 않은 요청의 결과는 이 줄의 것이 아니다.
-    CHECK(!rig.queue.Deliver(first, ErrorCode::None));
+    CHECK(!rig.queue.Deliver(first, ErrorCode::None, true));
     CHECK(rig.Send() == 2);
     CHECK(rig.Send() == 0);
-    CHECK(rig.queue.Deliver(first, ErrorCode::DependencyFailed));
+    CHECK(rig.queue.Deliver(first, ErrorCode::DependencyFailed, false));
     REQUIRE(rig.Take(first));
     CHECK(rig.taken.error == ErrorCode::DependencyFailed && !rig.taken.mayBeWritten);
     CHECK(rig.queue.OldestLive() == second);
     CHECK(rig.Send() == 0);
+    // 그린 뒤에 실패했다. 오류여도 대상은 바뀌었다.
+    CHECK(rig.queue.Deliver(second, ErrorCode::OutOfMemory, true));
+    REQUIRE(rig.Take(second));
+    CHECK(rig.taken.error == ErrorCode::OutOfMemory && rig.taken.mayBeWritten);
+    CHECK(rig.queue.OldestLiveEntry() == nullptr);
 }
 
 TEST(WorldIntegration_RenderTargetDrawQueueCancel) {
@@ -123,12 +128,12 @@ TEST(WorldIntegration_RenderTargetDrawQueueCancel) {
     REQUIRE(rig.Send() == 2);
     CHECK(rig.queue.Cancel(drawn) && rig.queue.Cancel(returned));
     CHECK(!rig.queue.TakeFinished(rig.taken) && rig.queue.OldestLive() == drawn);
-    CHECK(rig.queue.Deliver(drawn, ErrorCode::None));
+    CHECK(rig.queue.Deliver(drawn, ErrorCode::None, true));
     REQUIRE(rig.Take(drawn));
     CHECK(rig.taken.isCancelled && rig.taken.mayBeWritten);
     // 돌아온 요청은 다시 보내지 않고 끝나며, 가장 작은 번호가 그 뒤로 옮겨 간다.
     const uint64 later = rig.Add();
-    CHECK(rig.queue.Deliver(returned, ErrorCode::NotReady));
+    CHECK(rig.queue.Deliver(returned, ErrorCode::NotReady, false));
     REQUIRE(rig.Take(returned));
     CHECK(rig.taken.isCancelled && !rig.taken.mayBeWritten);
     CHECK(rig.queue.OldestLive() == later && rig.Send() == 1);
@@ -140,15 +145,15 @@ TEST(WorldIntegration_RenderTargetDrawQueueLosesNotices) {
     const uint64 returned = rig.Add();
     const uint64 lost = rig.Add();
     REQUIRE(rig.Send() == 2);
-    CHECK(rig.queue.Deliver(returned, ErrorCode::NotReady));
+    CHECK(rig.queue.Deliver(returned, ErrorCode::NotReady, false));
     CHECK(!rig.queue.CanSend());
     rig.queue.LoseSent();
     REQUIRE(rig.Take(lost));
     CHECK(rig.taken.error == ErrorCode::Destroyed && rig.taken.mayBeWritten);
     // 늦게 온 결과는 받지 않는다.
-    CHECK(!rig.queue.Deliver(lost, ErrorCode::None));
+    CHECK(!rig.queue.Deliver(lost, ErrorCode::None, true));
     CHECK(rig.Send() == 1);
-    CHECK(rig.queue.Deliver(returned, ErrorCode::None) && rig.Take(returned));
+    CHECK(rig.queue.Deliver(returned, ErrorCode::None, true) && rig.Take(returned));
 }
 
 TEST(WorldIntegration_RenderTargetDrawQueueCapacity) {
@@ -168,11 +173,15 @@ TEST(WorldIntegration_RenderTargetDrawQueueCapacity) {
     CHECK(rig.queue.LiveCount() == 0 && rig.Add() != 0);
     uint32 finished = 0;
     while (rig.queue.TakeFinished(rig.taken)) {
-        CHECK(rig.taken.error == ErrorCode::Cancelled && !rig.taken.mayBeWritten);
+        // 보낸 요청은 그렸을 수 있다.
+        CHECK(rig.taken.error == ErrorCode::Cancelled && rig.taken.mayBeWritten);
         ++finished;
     }
 
     CHECK(finished == Queue::Capacity && rig.queue.LiveCount() == 1);
+    rig.queue.FailAll(ErrorCode::Cancelled);
+    REQUIRE(rig.queue.TakeFinished(rig.taken));
+    CHECK(rig.taken.error == ErrorCode::Cancelled && !rig.taken.mayBeWritten);
 }
 
 } // namespace rocks::test

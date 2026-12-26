@@ -66,7 +66,7 @@ void RenderTargetDrawQueue::Commit(bool accepted) noexcept {
     }
 }
 
-bool RenderTargetDrawQueue::Deliver(uint64 number, ErrorCode error) noexcept {
+bool RenderTargetDrawQueue::Deliver(uint64 number, ErrorCode error, bool isWritten) noexcept {
     for (Entry& entry : entries_) {
         if (entry.number != number || entry.state != State::Sent) {
             continue;
@@ -78,6 +78,7 @@ bool RenderTargetDrawQueue::Deliver(uint64 number, ErrorCode error) noexcept {
             entry.mayBeWritten = true;
         } else if (error != ErrorCode::NotReady) {
             Fail(entry, error);
+            entry.mayBeWritten = isWritten;
         } else {
             // 취소했어도 뒤 번호가 이미 렌더러에서 막혀 있다. 모두 돌아온 뒤 다시 보낸다.
             isHolding_ = true;
@@ -110,7 +111,9 @@ void RenderTargetDrawQueue::LoseSent() noexcept {
 void RenderTargetDrawQueue::FailAll(ErrorCode error) noexcept {
     for (Entry& entry : entries_) {
         if (entry.state != State::Finished) {
+            const bool wasSent = entry.state == State::Sent;
             Fail(entry, error);
+            entry.mayBeWritten = wasSent;
         }
     }
 
@@ -129,15 +132,20 @@ bool RenderTargetDrawQueue::TakeFinished(Entry& out) noexcept {
     return false;
 }
 
-uint64 RenderTargetDrawQueue::OldestLive() const noexcept {
+const RenderTargetDrawQueue::Entry* RenderTargetDrawQueue::OldestLiveEntry() const noexcept {
     // 번호 순서로 놓여 있다.
     for (const Entry& entry : entries_) {
         if (entry.state != State::Finished) {
-            return entry.number;
+            return &entry;
         }
     }
 
-    return 0;
+    return nullptr;
+}
+
+uint64 RenderTargetDrawQueue::OldestLive() const noexcept {
+    const Entry* oldest = OldestLiveEntry();
+    return oldest != nullptr ? oldest->number : 0;
 }
 
 uint32 RenderTargetDrawQueue::LiveCount() const noexcept {

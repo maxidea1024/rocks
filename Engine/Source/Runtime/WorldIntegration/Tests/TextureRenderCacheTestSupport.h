@@ -123,8 +123,8 @@ inline void FillRenderTarget(RenderTargetTexture2D& value, const RenderTargetNod
 
 // render target을 만들고 지우는 데 필요한 형식 능력이다(업로드에 쓰는 것을 뺀 나머지).
 inline constexpr graphics::PixelFormatCaps RenderTargetFormatCaps =
-    graphics::PixelFormatCaps::RenderTarget | graphics::PixelFormatCaps::StorageWrite |
-    graphics::PixelFormatCaps::StorageAtomic;
+    graphics::PixelFormatCaps::RenderTarget | graphics::PixelFormatCaps::Blendable |
+    graphics::PixelFormatCaps::StorageWrite | graphics::PixelFormatCaps::StorageAtomic;
 
 // 장치 능력: 넉넉한 한도와 모든 형식 능력(업로드 검사가 통과하게).
 inline void EnableTextureUploads(render::testing::RecordingDevice& device) noexcept {

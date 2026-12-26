@@ -269,7 +269,7 @@ void RenderSceneConnection::DeliverResults(Span<const render::RenderNotice> noti
 
         if (render::RenderTargetDrawTag draw;
             render::DecodeRenderTargetDrawTag(notice.value, draw)) {
-            DeliverTargetDraw(notice, draw.number, draw.error);
+            DeliverTargetDraw(notice, draw);
             continue;
         }
 
@@ -306,14 +306,31 @@ void RenderSceneConnection::DeliverResults(Span<const render::RenderNotice> noti
         }
     }
 
+    // 장치를 잃으면 lane이 packet을 버리고 결과를 보내지 않는다.
+    if (lane_.IsDeviceLost()) {
+        for (RenderSceneSubsystem* world : worlds_) {
+            world->RenderTargets().Drawing().LoseDevice();
+        }
+    }
+
     // 끝난 그리기의 done은 World를 연결에서 떼거나 새로 더할 수 있다.
     for (usize index = 0; index < worlds_.Size(); ++index) {
         worlds_[index]->RenderTargets().Drawing().RunFinished();
     }
 }
 
-void RenderSceneConnection::DeliverTargetDraw(const render::RenderNotice& notice, uint64 number,
-                                              ErrorCode error) noexcept {
+bool RenderSceneConnection::HasRenderTargetDraws() const noexcept {
+    for (const RenderSceneSubsystem* world : worlds_) {
+        if (world->RenderTargets().Drawing().IsBusy()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void RenderSceneConnection::DeliverTargetDraw(const render::RenderNotice& notice,
+                                              const render::RenderTargetDrawTag& draw) noexcept {
     // 결과는 tag에 다 있다. lane의 빈 자리만 비운다. 통지가 결과를 보관하지 못한 오류여도 tag는
     // 그대로다.
     if (notice.error == ErrorCode::None) {
@@ -321,7 +338,7 @@ void RenderSceneConnection::DeliverTargetDraw(const render::RenderNotice& notice
     }
 
     for (RenderSceneSubsystem* world : worlds_) {
-        if (world->RenderTargets().Drawing().Deliver(number, error)) {
+        if (world->RenderTargets().Drawing().Deliver(draw.number, draw.error, draw.isWritten)) {
             return;
         }
     }

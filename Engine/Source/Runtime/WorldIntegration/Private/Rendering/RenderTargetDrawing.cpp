@@ -66,7 +66,7 @@ StringView FailureHint(ErrorCode error) noexcept {
     case ErrorCode::StaleHandle:
         return "the render target was reshaped before the draw finished";
     case ErrorCode::Destroyed:
-        return "the render lane lost the result, so the draw may or may not be there";
+        return "the device or the draw's result was lost, so the draw may or may not be there";
     case ErrorCode::DependencyFailed:
         return "the material, one of its textures or its shaders failed to load";
     default:
@@ -169,18 +169,20 @@ Result<uint64> RenderTargetDrawing::Draw(const RenderTargetRef& target,
         return Drawn::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 읽는 중인 대상은 받아 두고 기다린다.
-    auto opened = OpenTarget(target, false);
-    if (!opened && opened.Error() != ErrorCode::NotReady) {
-        return Drawn::Failure(opened.Error());
-    }
-
     if (queue_.LiveCount() >= RenderTargetDrawQueue::Capacity) {
         return Drawn::Failure(ErrorCode::CapacityExceeded);
     }
 
+    // 아무도 쓰지 않던 에셋은 사용자를 더해야 읽기 시작한다.
     if (auto used = targets_.AddUser(target); !used) {
         return Drawn::Failure(used.Error());
+    }
+
+    // 읽는 중인 대상은 받아 두고 기다린다.
+    auto opened = OpenTarget(target, false);
+    if (!opened && opened.Error() != ErrorCode::NotReady) {
+        (void)targets_.Release(target);
+        return Drawn::Failure(opened.Error());
     }
 
     auto held = HoldMaterial(material);
@@ -463,15 +465,48 @@ void RenderTargetDrawing::Commit(bool accepted) noexcept {
     queue_.Commit(accepted);
 }
 
-bool RenderTargetDrawing::Deliver(uint64 number, ErrorCode error) noexcept {
-    return queue_.Deliver(number, error);
+bool RenderTargetDrawing::Deliver(uint64 number, ErrorCode error, bool isWritten) noexcept {
+    return queue_.Deliver(number, error, isWritten);
 }
 
 void RenderTargetDrawing::LoseSent() noexcept {
     queue_.LoseSent();
 }
 
+void RenderTargetDrawing::LoseDevice() noexcept {
+    queue_.FailAll(ErrorCode::Destroyed);
+}
+
+void RenderTargetDrawing::CountWait() noexcept {
+    const RenderTargetDrawQueue::Entry* oldest = queue_.OldestLiveEntry();
+    const uint64 number = oldest != nullptr ? oldest->number : 0;
+    if (number != waitedNumber_) {
+        waitedNumber_ = number;
+        waitedFrames_ = 0;
+    }
+
+    if (oldest == nullptr || waitedFrames_ > WaitWarningFrames ||
+        ++waitedFrames_ != WaitWarningFrames + 1) {
+        return;
+    }
+
+    if (oldest->isClear) {
+        Log::Warning(LogRenderTargetDrawing,
+                     "Clearing render target {Target} has waited {Frames} frames; later draws of "
+                     "this world wait too",
+                     oldest->target, WaitWarningFrames);
+        return;
+    }
+
+    Log::Warning(LogRenderTargetDrawing,
+                 "Drawing material {Material} to render target {Target} has waited {Frames} "
+                 "frames; the target, the material, its textures or its shaders are not ready, and "
+                 "later draws of this world wait too",
+                 LoggedMaterial(*oldest), oldest->target, WaitWarningFrames);
+}
+
 void RenderTargetDrawing::RunFinished() noexcept {
+    CountWait();
     RenderTargetDrawQueue::Entry entry;
     while (queue_.TakeFinished(entry)) {
         Finish(entry, true);
@@ -535,15 +570,24 @@ void RenderTargetDrawing::ReportFailure(const RenderTargetDrawQueue::Entry& entr
         return;
     }
 
-    AssetId material = entry.source.asset;
-    if (entry.source.IsRuntime() && materials_ != nullptr) {
-        const RuntimeMaterialStore::Record* record = materials_->Find(entry.source.runtime);
-        material = record != nullptr ? record->parent : material;
-    }
-
     Log::Error(LogRenderTargetDrawing,
                "Drawing material {Material} to render target {Target} failed: {Error}; {Hint}",
-               material, entry.target, ErrorCodeName(error), FailureHint(error));
+               LoggedMaterial(entry), entry.target, ErrorCodeName(error), FailureHint(error));
+}
+
+AssetId
+RenderTargetDrawing::LoggedMaterial(const RenderTargetDrawQueue::Entry& entry) const noexcept {
+    if (!entry.source.IsRuntime() || materials_ == nullptr) {
+        return entry.source.asset;
+    }
+
+    // 원본을 놓았으면 그릴 사본에서 부모를 찾는다.
+    const RuntimeMaterialStore::Record* record = materials_->Find(entry.source.runtime);
+    if (record == nullptr) {
+        record = materials_->Find(entry.material.runtime);
+    }
+
+    return record != nullptr ? record->parent : AssetId{};
 }
 
 } // namespace rocks

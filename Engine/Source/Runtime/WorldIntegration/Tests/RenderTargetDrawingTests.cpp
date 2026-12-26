@@ -99,10 +99,10 @@ struct DrawRig {
     }
 
     // 렌더 lane처럼 결과를 게시하고 호스트처럼 통지를 넘긴다.
-    bool Answer(uint64 number, ErrorCode error = ErrorCode::None) noexcept {
+    bool Answer(uint64 number, ErrorCode error = ErrorCode::None, bool isWritten = false) noexcept {
         return rig.lane
-                   .PostReadbackResult(render::RenderBlob{},
-                                       render::EncodeRenderTargetDrawTag({number, error}))
+                   .PostReadbackResult(render::RenderBlob{}, render::EncodeRenderTargetDrawTag(
+                                                                 {number, error, isWritten}))
                    .IsOk() &&
                PassNotices();
     }
@@ -265,6 +265,83 @@ TEST(WorldIntegration_RenderTargetDrawLosesItsNotice) {
     CHECK(rig.ContentRevision() == before + 1 && rig.Send() == 0 && logs.Errors() == 1);
 }
 
+// 그린 뒤에 실패하면(mip) 오류를 알리되 내용 번호는 오른다. 그리지 못했으면 그대로다.
+TEST(WorldIntegration_RenderTargetDrawFailsAfterWriting) {
+    DrawRig rig;
+    REQUIRE(rig.Begin());
+    DoneLog done;
+    const uint64 written = rig.Draw(MaterialAsset, &done);
+    const uint64 refused = rig.Draw(MaterialAsset, &done);
+    REQUIRE(rig.Send() == 2);
+    const uint64 before = rig.ContentRevision();
+    REQUIRE(rig.Answer(written, ErrorCode::OutOfMemory, true));
+    CHECK(done.calls == 1 && done.error == ErrorCode::OutOfMemory);
+    CHECK(rig.ContentRevision() == before + 1);
+    REQUIRE(rig.Answer(refused, ErrorCode::UnsupportedCapability));
+    CHECK(done.calls == 2 && done.error == ErrorCode::UnsupportedCapability);
+    CHECK(rig.ContentRevision() == before + 1 && rig.Users() == 1);
+}
+
+// 장치를 잃으면 결과가 오지 않는다. 보낸 요청과 기다리던 요청이 모두 Destroyed로 끝난다.
+TEST(WorldIntegration_RenderTargetDrawLosesTheDevice) {
+    DrawRig rig;
+    REQUIRE(rig.Begin());
+    DoneLog done;
+    REQUIRE((rig.Draw(MaterialAsset, &done) != 0 && rig.Send() == 1));
+    REQUIRE(rig.Draw(MaterialAsset, &done) != 0);
+    CHECK(rig.rig.connection->HasRenderTargetDraws());
+    rig.rig.device.InjectLost();
+    REQUIRE(rig.PassNotices());
+    CHECK(done.calls == 2 && done.error == ErrorCode::Destroyed);
+    CHECK(rig.Users() == 1 && !rig.rig.connection->HasRenderTargetDraws());
+    // 그 뒤에 부른 것도 끝난다.
+    REQUIRE((rig.Draw(MaterialAsset, &done) != 0 && rig.PassNotices()));
+    CHECK(done.calls == 3 && done.error == ErrorCode::Destroyed);
+
+    // 잃은 장치의 lane은 오류를 알리며 닫힌다. 장면 rig의 소멸자는 오류 없이 닫히기를 바란다.
+    rig.rig.world.Reset();
+    rig.rig.connection.Reset();
+    CHECK(rig.rig.lane.Shutdown().Error() == ErrorCode::Destroyed);
+    rig.rig.laneStarted = false;
+}
+
+// 끝없이 기다리는 요청은 Warning을 한 번 남긴다. 준비되면 그린다.
+TEST(WorldIntegration_RenderTargetDrawWarnsAboutLongWaits) {
+    LogErrorCapture logs("WorldIntegration.RenderTargets");
+    REQUIRE(logs.started);
+    DrawRig rig;
+    REQUIRE(rig.Begin());
+    FakeResources::Entry& material = rig.rig.resources.Ensure(MaterialAsset);
+    material.state = MaterialRenderState::Loading;
+    REQUIRE(rig.Draw(MaterialAsset) != 0);
+    for (uint32 frame = 0; frame < RenderTargetDrawing::WaitWarningFrames; ++frame) {
+        REQUIRE(rig.PassNotices());
+    }
+
+    CHECK(logs.Warnings() == 0);
+    for (uint32 frame = 0; frame < RenderTargetDrawing::WaitWarningFrames; ++frame) {
+        REQUIRE(rig.PassNotices());
+    }
+
+    CHECK(logs.Warnings() == 1 && logs.Errors() == 0);
+    material.state = MaterialRenderState::Ready;
+    REQUIRE((rig.Send() == 1 && rig.Answer(rig.sent[0].number)));
+    CHECK(!rig.Targets().Drawing().IsBusy() && logs.Warnings() == 1);
+}
+
+// 블렌드하며 그리지 못하는 형식은 부른 자리에서 안다. 지우기는 된다.
+TEST(WorldIntegration_RenderTargetDrawNeedsBlending) {
+    DrawRig rig;
+    rig.textures.device.SetPixelFormatCaps(
+        graphics::PixelFormatCaps::Sampled | graphics::PixelFormatCaps::Filterable |
+        graphics::PixelFormatCaps::Mipmaps | graphics::PixelFormatCaps::RenderTarget);
+    REQUIRE(rig.Begin());
+    CHECK(rig.Targets().DrawMaterial(rig.target, MaterialAsset).Error() ==
+          ErrorCode::UnsupportedCapability);
+    CHECK(rig.Users() == 1 && !rig.Targets().Drawing().IsBusy());
+    CHECK(rig.Targets().Clear(rig.target, LinearColor()));
+}
+
 // 보낸 뒤 모양을 바꾸면 그린 텍스처가 없어진다. 보내기 전이어도 같다.
 TEST(WorldIntegration_RenderTargetDrawReshaped) {
     LogErrorCapture logs("WorldIntegration.RenderTargets");
@@ -343,12 +420,14 @@ TEST(WorldIntegration_RenderTargetDrawRejectsBadArguments) {
     CHECK(detached.DrawMaterial(made.Value(), MaterialAsset).Error() == ErrorCode::Unsupported);
 }
 
-// 아직 읽는 중인 에셋은 받아 두고 기다린다. 뒤에 부른 다른 대상의 그리기도 순서를 지켜 기다린다.
+// 아무도 쓰지 않던 에셋은 그리기가 읽기 시작하고, 읽는 동안 기다린다. 뒤에 부른 다른 대상의
+// 그리기도 순서를 지켜 기다린다.
 TEST(WorldIntegration_RenderTargetDrawWaitsForItsAsset) {
     DrawRig rig;
     REQUIRE(rig.Begin());
     DoneLog done;
     const AssetId asset = FixedId(TargetA);
+    CHECK(rig.textures.cache->UsersOf(asset) == 0);
     auto waiting = rig.Targets().DrawMaterial(asset, MaterialAsset, done.Watch(rig.rig.allocator));
     REQUIRE(waiting);
     const uint64 next = rig.Draw(MaterialAsset, &done);
@@ -357,9 +436,14 @@ TEST(WorldIntegration_RenderTargetDrawWaitsForItsAsset) {
     REQUIRE(rig.Send() == 2);
     CHECK(rig.sent[0].number == waiting.Value() && rig.sent[1].number == next);
     CHECK(!(rig.sent[0].target.texture == rig.sent[1].target.texture));
+    // 끝난 뒤에도 내용을 보려면 사용자가 있어야 한다.
+    REQUIRE(rig.Targets().AddUser(asset));
+    const uint64 before = rig.textures.InfoOf(TargetA).contentRevision;
     REQUIRE((rig.Answer(waiting.Value()) && rig.Answer(next)));
     CHECK(done.calls == 2 && done.error == ErrorCode::None);
-    CHECK(rig.textures.InfoOf(TargetA).contentRevision != 0);
+    CHECK(rig.textures.InfoOf(TargetA).contentRevision == before + 1);
+    CHECK(rig.textures.cache->UsersOf(asset) == 1);
+    CHECK(rig.Targets().Release(asset));
     CHECK(rig.textures.cache->UsersOf(asset) == 0);
 }
 
@@ -427,6 +511,77 @@ TEST(WorldIntegration_RenderTargetDrawCapturesValues) {
     CHECK(rig.materialAdds == adds);
 }
 
+// 한 틱에 텍스처를 바꿔 가며 그리면 요청마다 부른 때의 텍스처로 그린다. 다시 쓰는 사본은 새
+// 텍스처를 읽는 동안 앞 요청의 텍스처를 갖고 있으므로 기다린다. 읽지 못하면 옛 텍스처로 그리지 않고
+// 끝낸다.
+TEST(WorldIntegration_RenderTargetDrawCapturesTextures) {
+    DrawRig rig;
+    REQUIRE(rig.Begin());
+    RenderMaterialScene* materials = rig.rig.world->GetRenderMaterialScene();
+    auto made = materials->CreateRuntimeMaterial(ParentAsset);
+    REQUIRE(made);
+    const RuntimeMaterialId id = made.Value();
+    const Name weights = rig.parent.Named("Weights").name;
+    const AssetId textures[] = {FirstTexture, SecondTexture};
+    for (const AssetId texture : textures) {
+        FakeResources::Entry& entry = rig.rig.resources.Ensure(texture);
+        entry.textureState = TextureRenderState::Ready;
+        entry.dimension = graphics::TextureDimension::Texture2D;
+        REQUIRE(materials->SetTexture(id, weights, texture));
+        REQUIRE(rig.Draw(id) != 0);
+    }
+
+    RenderSceneFrame frame;
+    REQUIRE((rig.rig.Frame(frame) && frame.packets.Size() == 1));
+    const Span<const render::RenderTargetDrawRequest> requests =
+        frame.packets[0].targetDraws.requests;
+    REQUIRE(requests.Size() == 2);
+    for (usize index = 0; index < 2; ++index) {
+        const render::RenderMaterialAdd* add = FindAdd(frame, requests[index].material);
+        REQUIRE(add != nullptr);
+        const uint32 slot = add->desc.parameters[WeightsParameter].texture;
+        REQUIRE(slot < add->desc.textures.Size());
+        CHECK(add->desc.textures[slot].slot == rig.rig.resources.TextureSlot(textures[index]));
+    }
+
+    const uint64 numbers[] = {requests[0].number, requests[1].number};
+    rig.rig.connection->Commit(true);
+    REQUIRE((rig.Answer(numbers[0]) && rig.Answer(numbers[1])));
+
+    DoneLog done;
+    FakeResources::Entry& reloaded = rig.rig.resources.Ensure(SecondTexture);
+    reloaded.textureState = TextureRenderState::Loading;
+    REQUIRE(rig.Draw(id, &done) != 0);
+    CHECK(rig.Send() == 0 && rig.Targets().Drawing().IsBusy());
+    reloaded.textureState = TextureRenderState::Ready;
+    REQUIRE((rig.Send() == 1 && rig.Answer(rig.sent[0].number)));
+    CHECK(done.calls == 1 && done.error == ErrorCode::None);
+
+    reloaded.textureState = TextureRenderState::Failed;
+    REQUIRE(rig.Draw(id, &done) != 0);
+    CHECK(rig.Send() == 0);
+    REQUIRE(rig.PassNotices());
+    CHECK(done.calls == 2 && done.error == ErrorCode::DependencyFailed);
+}
+
+// 머티리얼에 없는 값의 Warning은 그릴 때마다 되풀이하지 않는다.
+TEST(WorldIntegration_RenderTargetDrawReportsMissingValuesOnce) {
+    LogErrorCapture logs("WorldIntegration.Materials");
+    REQUIRE(logs.started);
+    DrawRig rig;
+    REQUIRE(rig.Begin());
+    RenderMaterialScene* materials = rig.rig.world->GetRenderMaterialScene();
+    auto made = materials->CreateRuntimeMaterial(ParentAsset);
+    REQUIRE(made);
+    REQUIRE(materials->SetScalar(made.Value(), rig.parent.Named("Missing").name, 1.0f));
+    for (uint32 draw = 0; draw < 3; ++draw) {
+        REQUIRE((rig.Draw(made.Value()) != 0 && rig.Send() == 1));
+        REQUIRE(rig.Answer(rig.sent[0].number));
+    }
+
+    CHECK(logs.Warnings() == 1);
+}
+
 // 매 프레임 그리는 머티리얼은 렌더러에 남고, 오래 쓰지 않으면 내린다.
 TEST(WorldIntegration_RenderTargetDrawReleasesIdleMaterials) {
     DrawRig rig;
@@ -478,6 +633,39 @@ TEST(WorldIntegration_RenderTargetDrawRefusesToReadItself) {
     CHECK(rig.Users() == 1);
     REQUIRE(rig.Draw(made.Value(), &done) != 0);
     CHECK(rig.Send() == 1);
+}
+
+// 에셋 대상도, 모양을 막 바꿔 handle이 달라진 대상도 자기를 읽는 것으로 본다.
+TEST(WorldIntegration_RenderTargetDrawRefusesToReadItselfByIdentity) {
+    DrawRig rig;
+    REQUIRE(rig.Begin());
+    RenderMaterialScene* materials = rig.rig.world->GetRenderMaterialScene();
+    auto made = materials->CreateRuntimeMaterial(ParentAsset);
+    REQUIRE(made);
+    const Name weights = rig.parent.Named("Weights").name;
+    const AssetId asset = FixedId(TargetA);
+    for (const RenderTargetRef read : {RenderTargetRef(rig.target), RenderTargetRef(asset)}) {
+        FakeResources::Entry& entry = rig.rig.resources.Ensure(read);
+        entry.textureState = TextureRenderState::Ready;
+        entry.dimension = graphics::TextureDimension::Texture2D;
+        entry.isRenderTarget = true;
+    }
+
+    DoneLog done;
+    REQUIRE(materials->SetTexture(made.Value(), weights, asset));
+    REQUIRE(rig.Targets().DrawMaterial(asset, made.Value(), done.Watch(rig.rig.allocator)));
+    REQUIRE((rig.Send() == 0 && rig.textures.RunFrame() && rig.Send() == 0));
+    REQUIRE(rig.PassNotices());
+    CHECK(done.calls == 1 && done.error == ErrorCode::InvalidArgument);
+
+    REQUIRE(materials->SetRenderTarget(made.Value(), weights, rig.target));
+    RenderTargetShape shape = RenderTargetShapeOf(DrawRig::Desc());
+    shape.sizeX = TargetWidth * 2;
+    REQUIRE(rig.Targets().Reshape(rig.target, shape));
+    REQUIRE(rig.Draw(made.Value(), &done) != 0);
+    CHECK(rig.Send() == 0);
+    REQUIRE(rig.PassNotices());
+    CHECK(done.calls == 2 && done.error == ErrorCode::InvalidArgument);
 }
 
 // done 안에서 다음 그림을 부를 수 있다.

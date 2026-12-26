@@ -107,6 +107,7 @@
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
 #include <Renderer/RenderTargetDrawOrder.h>
+#include <Renderer/RenderTargetDrawResult.h>
 #include <ShaderCore/ShaderType.h>
 
 // 렌더러의 렌더 lane GPU 쪽이다(Docs/Design/Renderer 22.9.2절 RS0a2d, 23.5절 RS0b3). Renderer(CPU
@@ -913,8 +914,7 @@ public:
 
     // 이번 프레임의 render target 그리기 결과를 게시한다(Docs/Design/RenderTargetTexture 7.4절).
     // PostEditorPickReadbacks와 같은 때에 부른다. packets의 모든 요청이 빈 blob의 통지를 꼭 하나
-    // 받는다(tag EncodeRenderTargetDrawTag). 장면을 기록하지 못했거나 그래프를 실행하지 못했으면
-    // NotReady다.
+    // 받는다(tag EncodeRenderTargetDrawTag, 내용은 RenderTargetDrawTagOf).
     void PostTargetDrawResults(RenderLane& lane, bool executed,
                                Span<const RendererFramePacket> packets) noexcept;
 
@@ -2872,11 +2872,6 @@ private:
         Array<ImportedTexture>* importedTextures = nullptr;
     };
 
-    struct TargetDrawResult {
-        uint64 number = 0;
-        ErrorCode error = ErrorCode::None;
-    };
-
     // 이번 장면의 요청을 번호 순서로 그린다. parameters는 장면 자원을 채운 메시 pass 파라미터이고
     // bufferReads는 그 가운데 pass가 읽는다고 선언할 view다. 그리지 못한 요청은 오류를 남긴다.
     // NotReady인 요청 뒤의 것은 모두 NotReady다(순서 — 7.4절). 오류: 할당 실패.
@@ -2908,6 +2903,9 @@ private:
                                     MaterialGpu& entry) noexcept;
     // 이미 적은 결과의 오류를 바꾼다(그래프가 실행되는 동안 실패했거나 mip을 만들지 못했다).
     void SetTargetDrawError(uint64 number, ErrorCode error) noexcept;
+    // 이 요청의 명령을 적었다(pass 람다가 부른다).
+    void NoteTargetDrawRecorded(uint64 number) noexcept;
+    RenderTargetDrawResult* FindTargetDrawResult(uint64 number) noexcept;
 
     // request 묶음의 지형 그리기를 만든다(그래프 arena — 직접 그리기, instance 1). 그리지 못한
     // 항목은 건너뛰고 outcome에 적는다(원인 로그는 한 번). 오류: 할당·그래프 기록 실패.
@@ -3988,7 +3986,7 @@ private:
     uint64 terrainGrassResultsFrame_ = 0;
     // 이번 프레임 AddScenePasses가 남긴 render target 그리기 결과와 그 프레임 번호다.
     // PostTargetDrawResults가 게시하고 비운다.
-    Array<TargetDrawResult> targetDrawResults_;
+    Array<RenderTargetDrawResult> targetDrawResults_;
     uint64 targetDrawResultsFrame_ = 0;
     RenderTargetDrawOrder targetDrawOrder_;
     // PostEditorPickReadbacks가 게시한 요청 번호다(재사용 — 거부 결과 고르기).

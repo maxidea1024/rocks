@@ -18,6 +18,7 @@
 #include <Renderer/RadiaCardView.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderTargetDrawBlend.h>
+#include <Renderer/RenderTargetMipRun.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/TranslucencyComposition.h>
@@ -367,9 +368,12 @@ Result<void> RendererGpu::AddTargetClearPasses(TargetDrawFrame& frame,
             color.slice = slice;
             GraphPassAccesses accesses(*frame.graph);
             accesses.ColorTarget(color);
-            if (auto added = frame.graph->AddPass(TargetClearPassName, GraphPassKind::Raster,
-                                                  GraphPassFlags::None, accesses,
-                                                  [](GraphPassContext&) noexcept {});
+            // 지우기는 pass의 load가 하므로 적을 명령이 없다.
+            if (auto added = frame.graph->AddPass(
+                    TargetClearPassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
+                    [this, number = request.number](GraphPassContext&) noexcept {
+                        NoteTargetDrawRecorded(number);
+                    });
                 !added) {
                 return Result<void>::Failure(added.Error());
             }
@@ -561,6 +565,8 @@ Result<void> RendererGpu::AddTargetMaterialPass(TargetDrawFrame& frame,
         out.ui.screen = Vec4(2.0f / width, -2.0f / height, -1.0f, 1.0f);
         out.ui.target = Vec4(width, height, 1.0f / width, 1.0f / height);
         out.ui.time = Vec4(request.time, request.realTime, request.deltaTime, 0.0f);
+        // 16 bit float 대상에 무한대를 쓰지 않는다.
+        out.ui.params.x = IsHalfFloatFormat(target.format) ? UiMaterialMaxHalfColor : 0.0f;
     } else {
         auto bindings = BindTargetDrawView(frame, request, index);
         if (!bindings) {
@@ -587,7 +593,9 @@ Result<void> RendererGpu::AddTargetMaterialPass(TargetDrawFrame& frame,
     auto added =
         graph.AddPass(TargetDrawPassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
                       [this, kept, number = request.number](GraphPassContext& pass) noexcept {
-                          if (!ExecuteTargetDraw(pass, *kept)) {
+                          if (ExecuteTargetDraw(pass, *kept)) {
+                              NoteTargetDrawRecorded(number);
+                          } else {
                               SetTargetDrawError(number, ErrorCode::DependencyFailed);
                           }
                       });
@@ -619,29 +627,23 @@ Result<void> RendererGpu::AddTargetDrawPasses(TargetDrawFrame& frame,
 
     uint64 blocked = targetDrawOrder_.Blocked(renderer_->LastScene(), packet);
     const Span<const RenderTargetDrawRequest> requests = packet.requests;
-    // 지금 묶음(같은 대상에 이어지는 요청)에서 마지막으로 그린 요청이다.
-    const RenderTargetDrawRequest* needsMips = nullptr;
-    const auto finishRun = [&]() noexcept {
-        if (needsMips == nullptr) {
+    RenderTargetMipRun mipRun;
+    const auto addMips = [&](const RenderTargetDrawRequest* ended) noexcept {
+        if (ended == nullptr) {
             return;
         }
 
-        if (auto mips = AddTargetDrawMips(frame, *needsMips); !mips) {
+        if (auto mips = AddTargetDrawMips(frame, *ended); !mips) {
             Log::Error(LogRenderer,
                        "The mips of a render target could not be generated after draw {Number}: "
                        "{Error}",
-                       needsMips->number, ErrorCodeName(mips.Error()));
-            SetTargetDrawError(needsMips->number, mips.Error());
+                       ended->number, ErrorCodeName(mips.Error()));
+            SetTargetDrawError(ended->number, mips.Error());
         }
-
-        needsMips = nullptr;
     };
     for (usize index = 0; index < requests.Size(); ++index) {
         const RenderTargetDrawRequest& request = requests[index];
-        if (needsMips != nullptr && needsMips->target.texture != request.target.texture) {
-            finishRun();
-        }
-
+        addMips(mipRun.EndBefore(request));
         Result<void> added = Result<void>::Failure(ErrorCode::NotReady);
         if (request.number <= blocked) {
             added = request.kind == RenderTargetDrawKind::Clear
@@ -650,27 +652,40 @@ Result<void> RendererGpu::AddTargetDrawPasses(TargetDrawFrame& frame,
         }
 
         const ErrorCode error = added ? ErrorCode::None : added.Error();
-        (void)targetDrawResults_.TryPushBack(TargetDrawResult{request.number, error});
+        (void)targetDrawResults_.TryPushBack(RenderTargetDrawResult{request.number, error, false});
         if (error == ErrorCode::NotReady) {
             // 뒤 요청은 이 요청이 그려진 뒤에 그린다.
             blocked = blocked < request.number ? blocked : request.number;
-        } else if (error == ErrorCode::None && request.generatesMips) {
-            needsMips = &request;
+        } else if (error == ErrorCode::None) {
+            mipRun.NoteDrawn(request);
         }
     }
 
-    finishRun();
+    addMips(mipRun.End());
     return Result<void>::Success();
 }
 
 // --- 결과 ---
 
-void RendererGpu::SetTargetDrawError(uint64 number, ErrorCode error) noexcept {
-    for (TargetDrawResult& result : targetDrawResults_) {
+RenderTargetDrawResult* RendererGpu::FindTargetDrawResult(uint64 number) noexcept {
+    for (RenderTargetDrawResult& result : targetDrawResults_) {
         if (result.number == number) {
-            result.error = error;
-            return;
+            return &result;
         }
+    }
+
+    return nullptr;
+}
+
+void RendererGpu::SetTargetDrawError(uint64 number, ErrorCode error) noexcept {
+    if (RenderTargetDrawResult* result = FindTargetDrawResult(number); result != nullptr) {
+        result->error = error;
+    }
+}
+
+void RendererGpu::NoteTargetDrawRecorded(uint64 number) noexcept {
+    if (RenderTargetDrawResult* result = FindTargetDrawResult(number); result != nullptr) {
+        result->isRecorded = true;
     }
 }
 
@@ -679,23 +694,13 @@ void RendererGpu::PostTargetDrawResults(RenderLane& lane, bool executed,
     for (const RendererFramePacket& packet : packets) {
         uint64 firstNotReady = RenderTargetDrawOrder::NotBlocked;
         for (const RenderTargetDrawRequest& request : packet.targetDraws.requests) {
-            // 장면을 기록하지 못했거나 그래프를 실행하지 못했으면 아무것도 그리지 않았다.
-            ErrorCode error = ErrorCode::NotReady;
-            for (const TargetDrawResult& result : targetDrawResults_) {
-                if (result.number == request.number) {
-                    error = result.error == ErrorCode::None && !executed ? ErrorCode::NotReady
-                                                                         : result.error;
-                    break;
-                }
-            }
-
-            if (error == ErrorCode::NotReady && request.number < firstNotReady) {
+            const RenderTargetDrawTag tag = RenderTargetDrawTagOf(
+                request.number, FindTargetDrawResult(request.number), executed);
+            if (tag.error == ErrorCode::NotReady && request.number < firstNotReady) {
                 firstNotReady = request.number;
             }
 
-            auto posted = lane.PostReadbackResult(
-                RenderBlob{},
-                EncodeRenderTargetDrawTag(RenderTargetDrawTag{request.number, error}));
+            auto posted = lane.PostReadbackResult(RenderBlob{}, EncodeRenderTargetDrawTag(tag));
             if (!posted) {
                 // 통지는 이 오류로 간다. 받는 쪽은 그렸는지 알 수 없는 요청으로 끝낸다.
                 Log::Error(LogRenderer,

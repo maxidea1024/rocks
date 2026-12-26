@@ -55,13 +55,18 @@ struct UiMaterialConstants {
     Vec4 target;
     // (time, realTime, deltaTime, 0)이다.
     Vec4 time;
-    // RoundedBox 모양: (0, 외곽선 두께, 상자 로컬 크기 x, y)다.
+    // x는 색의 상한이다(0 = 자르지 않음). 나머지는 RoundedBox 모양의 외곽선 두께와 상자 로컬 크기
+    // x, y다.
     Vec4 params;
     // RoundedBox 모양의 모서리 반경이다.
     Vec4 radii;
     // RoundedBox 모양의 외곽선 색(linear)이다.
     LinearColor outline;
 };
+
+// 16 bit float 대상에 그릴 때 params.x에 주는 상한이다. 대상이 담는 가장 큰 유한 값이다(UE
+// GetEmissiveMaxValueForPixelFormat).
+inline constexpr float UiMaterialMaxHalfColor = 65504.0f;
 
 // UiMaterialConstants의 byte 수다(파이프라인 drawConstantBytes — 셰이더 선언과 같아야 한다).
 inline constexpr uint32 UiMaterialConstantBytes = 96;

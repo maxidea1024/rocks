@@ -5214,8 +5214,12 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
 
     // render target에 그리는 pass(Docs/Design/RenderTargetTexture 7.3절)다.
     if (found->quadReady) {
+        // 이 pass를 열지 못해도 메시는 그린다. 그리기 요청은 hasTargetDraw를 보고 실패한다.
         if (const char* reason = PrepareTargetDrawPass(*found, textureCount, *entry)) {
-            return fail(reason);
+            Log::Error(LogRenderer,
+                       "Render material {Index}:{Generation} cannot be drawn to render targets "
+                       "({Reason})",
+                       id.slot.index, id.slot.generation, reason);
         }
     }
 

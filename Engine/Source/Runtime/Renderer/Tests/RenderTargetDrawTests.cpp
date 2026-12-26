@@ -6,10 +6,12 @@
 #include <RenderData/RenderTerrainGrassMap.h>
 #include <Renderer/RenderTargetDrawBlend.h>
 #include <Renderer/RenderTargetDrawOrder.h>
+#include <Renderer/RenderTargetDrawResult.h>
+#include <Renderer/RenderTargetMipRun.h>
 #include <TestSupport/Test.h>
 
 // render target 그리기의 GPU 없는 부분이다(Docs/Design/RenderTargetTexture 7.2절과 7.4절): 통지의
-// tag, 막힌 번호, 블렌드 표.
+// tag, 결과, 막힌 번호, mip 묶음, 블렌드 표.
 namespace rocks::test {
 
 namespace render_target_draw_tests_file {
@@ -92,13 +94,18 @@ TEST(Renderer_RenderTargetDrawTagRoundTrip) {
          {uint64{1}, uint64{0x12'3456'789a}, render::RenderTargetDrawNumberLimit - 1}) {
         for (const ErrorCode error : {ErrorCode::None, ErrorCode::NotReady,
                                       ErrorCode::UnsupportedCapability, ErrorCode::StaleHandle}) {
-            const uint64 value = render::EncodeRenderTargetDrawTag({number, error});
-            render::RenderTargetDrawTag tag;
-            REQUIRE(render::DecodeRenderTargetDrawTag(value, tag));
-            CHECK(tag.number == number && tag.error == error);
-            render::TerrainGrassMapTag grass;
-            CHECK(!render::DecodeTerrainGrassMapTag(value, grass));
-            CHECK(value != render::EditorPickReadbackTag);
+            for (const bool isWritten : {false, true}) {
+                const uint64 value = render::EncodeRenderTargetDrawTag({number, error, isWritten});
+                render::RenderTargetDrawTag tag;
+                REQUIRE(render::DecodeRenderTargetDrawTag(value, tag));
+                CHECK(tag.number == number && tag.error == error);
+                // 그렸으면 늘 참이고, 다시 보낼 요청이면 늘 거짓이다.
+                CHECK(tag.isWritten ==
+                      (error == ErrorCode::None || (isWritten && error != ErrorCode::NotReady)));
+                render::TerrainGrassMapTag grass;
+                CHECK(!render::DecodeTerrainGrassMapTag(value, grass));
+                CHECK(value != render::EditorPickReadbackTag);
+            }
         }
     }
 
@@ -108,6 +115,76 @@ TEST(Renderer_RenderTargetDrawTagRoundTrip) {
     CHECK(!render::DecodeRenderTargetDrawTag(
         render::EncodeTerrainGrassMapTag({5, ErrorCode::NotReady}), tag));
     CHECK(tag.number == 7 && tag.error == ErrorCode::NotFound);
+}
+
+// 명령을 적은 요청은 그래프가 실패했어도 NotReady로 돌려주지 않는다. 다시 그리면 Additive가 두 번
+// 더해진다. 적지 않은 요청은 다시 보낸다.
+TEST(Renderer_RenderTargetDrawResultNeverRepeatsAWrite) {
+    struct Case {
+        ErrorCode error;
+        bool isRecorded;
+        bool executed;
+        ErrorCode expected;
+    };
+    const Case cases[] = {
+        {ErrorCode::None, true, true, ErrorCode::None},
+        // 뒤 pass가 실패해 그래프가 멈췄다.
+        {ErrorCode::None, true, false, ErrorCode::Destroyed},
+        {ErrorCode::None, false, false, ErrorCode::NotReady},
+        {ErrorCode::None, false, true, ErrorCode::NotReady},
+        {ErrorCode::NotReady, false, true, ErrorCode::NotReady},
+        {ErrorCode::UnsupportedCapability, false, true, ErrorCode::UnsupportedCapability},
+        // 그린 뒤 mip을 만들지 못했다.
+        {ErrorCode::OutOfMemory, true, true, ErrorCode::OutOfMemory},
+        {ErrorCode::NotReady, true, true, ErrorCode::DependencyFailed}};
+    constexpr uint64 Number = 9;
+    for (const Case& entry : cases) {
+        const render::RenderTargetDrawResult result{Number, entry.error, entry.isRecorded};
+        const render::RenderTargetDrawTag tag =
+            render::RenderTargetDrawTagOf(Number, &result, entry.executed);
+        CHECK(tag.number == Number && tag.error == entry.expected);
+        CHECK(tag.isWritten == entry.isRecorded);
+    }
+
+    // 장면을 기록하지 못했으면 요청의 기록이 없다.
+    for (const bool executed : {false, true}) {
+        const render::RenderTargetDrawTag tag =
+            render::RenderTargetDrawTagOf(Number, nullptr, executed);
+        CHECK(tag.number == Number && tag.error == ErrorCode::NotReady && !tag.isWritten);
+    }
+}
+
+// 같은 대상에 이어지는 요청은 mip을 한 번 만든다. 다른 대상에 그리기 전과 끝에서 만든다.
+TEST(Renderer_RenderTargetMipRunCount) {
+    constexpr SlotHandle A{1, 1};
+    constexpr SlotHandle B{2, 1};
+    struct Draw {
+        SlotHandle target;
+        bool generatesMips;
+        bool isDrawn;
+        // 이 요청 앞에서 mip을 만드는 요청의 index다(없으면 음수).
+        int32 endedBefore;
+    };
+    const Draw draws[] = {{A, true, true, -1}, {A, true, true, -1}, {A, true, false, -1},
+                          {B, false, true, 1}, {A, true, true, -1}, {B, true, false, 4},
+                          {B, true, true, -1}};
+    constexpr usize Count = sizeof(draws) / sizeof(draws[0]);
+    render::RenderTargetDrawRequest requests[Count];
+    render::RenderTargetMipRun run;
+    for (usize index = 0; index < Count; ++index) {
+        const Draw& draw = draws[index];
+        requests[index].target.texture = render::RenderTextureRef{draw.target};
+        requests[index].generatesMips = draw.generatesMips;
+        const render::RenderTargetDrawRequest* const expected =
+            draw.endedBefore < 0 ? nullptr : &requests[draw.endedBefore];
+        CHECK(run.EndBefore(requests[index]) == expected);
+        if (draw.isDrawn) {
+            run.NoteDrawn(requests[index]);
+        }
+    }
+
+    CHECK(run.End() == &requests[Count - 1]);
+    CHECK(run.End() == nullptr);
 }
 
 // 3이 NotReady로 돌아가면 이미 떠 있던 4, 5는 3이 다시 올 때까지 그리지 않는다.

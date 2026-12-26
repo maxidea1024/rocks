@@ -22,7 +22,8 @@
 //   if (notice.kind == RenderNoticeKind::ReadbackReady &&
 //       DecodeRenderTargetDrawTag(notice.value, tag)) {
 //       (void)lane.TakeReadback(notice.frame);   // 자리를 비운다
-//       // tag.error가 None이면 tag.number를 그렸다.
+//       // tag.error가 None이면 tag.number를 그렸다. 오류여도 tag.isWritten이면 대상이 바뀌었을 수
+//       // 있다.
 //   }
 namespace rocks::render {
 
@@ -82,9 +83,12 @@ struct RenderTargetDrawList {
 // 통지 tag의 내용이다.
 struct RenderTargetDrawTag {
     uint64 number = 0;
-    // None이면 그렸다. NotReady는 그리지 않았으니 다시 보내야 한다. 나머지는 그리지 못한 까닭이고
-    // 다시 보내지 않는다.
+    // None이면 그렸다. NotReady는 그리지 않았으니 다시 보내야 한다. 나머지는 끝까지 하지 못한
+    // 까닭이고 다시 보내지 않는다.
     ErrorCode error = ErrorCode::None;
+    // 대상에 그렸거나 그렸을 수 있다. None이면 늘 참으로 싣고 NotReady면 늘 거짓으로 싣는다. 그
+    // 밖의 오류에서 참이면 그린 뒤에 실패한 것이다(mip을 만들지 못함, 그래프가 도중에 멈춤).
+    bool isWritten = false;
 };
 
 ROCKS_RENDERDATA_API uint64 EncodeRenderTargetDrawTag(const RenderTargetDrawTag& tag) noexcept;
