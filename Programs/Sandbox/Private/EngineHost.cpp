@@ -2472,6 +2472,7 @@ Result<UniquePtr<TextService>> StartSandboxTextService(Allocator& allocator, Log
     desc.engineDir = engineDirectory;
     desc.arguments = options.arguments;
     desc.cultureSettingName = CultureSettingName;
+    desc.formatCultureSettingName = FormatCultureSettingName;
     desc.useOsLanguages = options.window && options.frames == 0 && options.capturePath == nullptr &&
                           !options.ignoreInput;
     desc.config = &config;

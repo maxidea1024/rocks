@@ -370,6 +370,8 @@ enum class JsonNumberMode : uint8 {
 //   둔다. 할당하지 않는 대신 깊이가 그 수로 제한된다(maxDepth와 둘 중 작은 값).
 // - detectDuplicateKeys: 같은 객체의 중복 키를 거부한다(색인 HashMap을 할당한다). 끄면 확인하지
 //   않으므로 호출자가 키가 겹치지 않음을 보장한다(로그 속성 이름은 템플릿 검증이 막는다).
+// - json5NonFinite: Preserve에서 Json5로 읽은 ±Infinity·NaN의 토큰을 거부하지 않고 그대로 쓴다.
+//   결과는 Json5로만 다시 읽힌다(문서를 메모리에서 다시 쓰는 곳 전용 — 파일에 쓰지 않는다).
 // fixedFrames·detectDuplicateKeys 끔이고 출력 builder가 할당하지 않으면(FixedStringBuilder)
 // String·Key·숫자·컨테이너 쓰기는 할당하지 않는다. Value(문서 값 복사)는 여전히 할당할 수 있다.
 //
@@ -385,6 +387,7 @@ struct JsonWriterOptions {
     bool compact = false;
     bool fixedFrames = false;
     bool detectDuplicateKeys = true;
+    bool json5NonFinite = false;
 };
 
 // StringBuilder에 JSON을 쓴다. byte 단위 고정 규칙(기본 옵션): 들여쓰기 2칸, 줄바꿈 LF, Finish가
@@ -395,11 +398,11 @@ struct JsonWriterOptions {
 // 비례한다(깊이 D인 사슬은 약 2·D² byte) — 아주 깊은 문서는 maxDepth를 올려도 출력이 커진다.
 //
 // 오류: 구조 오류(키 없이 값, 같은 객체의 중복 키 — 자기 reader가 거부한다, 닫지 않은 컨테이너,
-// Finish 뒤 호출 등)·NaN·Inf(Json5로 읽은 문서 값 포함, Preserve도)·잘못된 UTF-8·무효 JsonValue는
-// InvalidArgument, maxDepth 초과는 CapacityExceeded, builder·색인 할당 실패는 OutOfMemory. 한 번
-// 실패하면 이후 호출은 모두 그 첫 오류로 실패하고(Finish 포함 — 중간 결과를 보지 않고 Finish만 봐도
-// 첫 오류를 얻는다) builder에는 실패 전까지 쓴 내용이 남는다(그 결과는 버린다).
-// 복사하지 않는다.
+// Finish 뒤 호출 등)·NaN·Inf(Json5로 읽은 문서 값 포함, Preserve도 — json5NonFinite 제외)·잘못된
+// UTF-8·무효 JsonValue는 InvalidArgument, maxDepth 초과는 CapacityExceeded, builder·색인 할당
+// 실패는 OutOfMemory. 한 번 실패하면 이후 호출은 모두 그 첫 오류로 실패하고(Finish 포함 — 중간
+// 결과를 보지 않고 Finish만 봐도 첫 오류를 얻는다) builder에는 실패 전까지 쓴 내용이 남는다(그
+// 결과는 버린다). 복사하지 않는다.
 class ROCKS_CORE_API JsonWriter final {
 public:
     // maxDepth는 JsonReadOptions::maxDepth와 같은 기본값이다(쓴 결과를 기본 옵션으로 다시 읽을 수
@@ -490,6 +493,7 @@ private:
     bool compact_ = false;
     bool fixedFrames_ = false;
     bool detectDuplicateKeys_ = true;
+    bool json5NonFinite_ = false;
     uint32 fixedCount_ = 0;
     Frame fixed_[FixedFrameCapacity]{};
     Array<Frame> frames_;

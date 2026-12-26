@@ -2,7 +2,7 @@
 
 | UE 5.8 | Rocks | 비고 |
 |---|---|---|
-| `FText` | `Text` | 이력 DAG, 형태 Empty·Invariant·Localized·Format·Integer(지금과 같음) |
+| `FText` | `Text` | 이력 DAG, 형태 Empty·Invariant·Localized·CodeLiteral과 조합 이력(Format·숫자·날짜 등 표기·대소문자 — 4.9절) |
 | `LOCTEXT`·`NSLOCTEXT`(I18N 281–286행) | `Loc("키", "원문")` | 매크로 없음, namespace 없음, 컴파일 때 검사 |
 | `NOTELOCTEXT`(I18N 289–302행) | `Loc("키", "원문", {.note = "...", .maxChars = N})` | 실행 파일에 넣지 않음 |
 | `INVTEXT`(I18N 308행) | `Invariant("...")` | |
@@ -23,6 +23,9 @@
 | `FSlateApplicationBase::InvalidateAllWidgets`(SAB 38–45행) | 창 단위 Layout 무효화 | |
 | `-CULTURE=`·`[Internationalization] Culture`(TLMC 225–300행) | `--culture=`·`internationalization.culture` | |
 | `SetCurrentLocale`·`-LOCALE=`·`[Internationalization] Locale` | `TextService::SetFormatCulture`·`--format-culture=`·`internationalization.format_culture` | OS 지역은 번역이 있을 때만(에디터는 언제나) — 8.8절 |
+| `[Internationalization.AssetGroupClasses]`·`AssetGroupCultures`·`SetCurrentAssetGroupCulture` | `AssetCultureGroupSettings`·`EngineAssetsSubsystem::SetAssetGroupCulture` | 두 그룹에 든 타입은 경고가 아니라 시작 실패 — 6.5절 LZ11 |
+| `FText::ToUpper`·`ToLower`, `ETextTransformPolicy` | `Text::ToUpper`·`ToLower`, `ui::TextTransformPolicy` | 결과는 ICU와 같다(5.10절) |
+| `FText::CompareTo`·`CompareToCaseIgnored`·`FSortPredicate`, `ETextComparisonLevel` | `TextCollator`(`Compare`·`TryMakeSortKey`), `TextCompareLevel`, 목록은 `SortByShownText` | 푼 글자를 비교한다. `Text` 메서드로 두지 않는다(5.11절) |
 | `EnableGameLocalizationPreview`·편집 잠금(TLM 292–298행) | 게임용 TextService·`previewCulture`·원문 편집 잠금 | |
 | LEET·KEYS 언어(TLMC 1040–1050행) | `pseudo` 언어·키 보기 단축키 | |
 | `ELocalizationLoadFlags`(LTS 46–74행) | 게임 catalog와 에디터 catalog | |
@@ -35,4 +38,7 @@
 | `CulturesToStage`·`-CookCultures=`(CK 412–422행) | `CookSettings.cultures`(LZ5d2b)·`--cultures` | |
 | 편집기 저장 때 키 재발급, PIE 복제 제외(`TextHistory.cpp` 868–893행) | 복제·다른 에셋 붙여 넣기 때 재발급, Tryout 제외 | |
 | `UObjectDisplayNames`·`UObjectToolTips` 경로 키 | 메타데이터 안정 ID 키 | |
-| `FTextHistory_NamedFormat`·`FTextHistory_AsNumber`의 `Serialize`(저장·`FText` 복제) | `WriteTextHistory`·`ReadTextHistory`, wire Text 형태 4 `Composed`(4.9절 LZ7) | JSON 표기는 없음 |
+| `FTextHistory_NamedFormat`·`FTextHistory_AsNumber`의 `Serialize`(저장·`FText` 복제) | `WriteTextHistory`·`ReadTextHistory`, wire Text 형태 4 `Composed`(4.9절 LZ7) | |
+| `FTextStringHelper`·`FTextHistory::WriteToBuffer`·`ReadFromBuffer`(`LOCGEN_…` 글자) | `WriteTextJson`·`ReadTextJson`(4.9절 LZ17) | 글자 대신 JSON 값이다. 명령행 표기는 없음 |
+| `FCulture::IsRightToLeft`·`FLayoutLocalization::GetLocalizedLayoutDirection` | `IsRightToLeftCulture`, `Application`이 `SetLocalizedLayoutDirection`을 부름(9.4a절) | 창마다 언어가 달라도 된다 |
+| `ApplicationDisplayName`(Android)·`BundleDisplayName`(iOS) | `AndroidPackage.DisplayName`·`IosPackage.DisplayName`(6.6절) | 번역도 같은 번역 파일에서 넣는다 |

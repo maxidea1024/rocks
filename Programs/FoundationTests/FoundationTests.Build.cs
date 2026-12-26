@@ -18,7 +18,7 @@ public abstract class TestsModule : ModuleRules
     protected enum TestLayer { Core, Foundation, Engine, Editor }
 
     // Tests of Editor group modules (Engine/Source/Editor), run by EditorTests only.
-    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorTexture", "EditorAudio", "EditorThumbnails", "EditorViewport"];
+    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorTexture", "EditorAudio", "EditorThumbnails", "EditorViewport", "TranslationEditor"];
 
     // Modules EditorTests compiles against beside the tested Editor modules. The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md
     // section 16.39 PA1f3c3) registers the product type hooks like the editor shell and saves a prefab and a level that places it. The shell asset
@@ -54,17 +54,17 @@ public abstract class TestsModule : ModuleRules
     // Libraries included by the EngineTests shader tool external library tests (Programs/FoundationTests/Engine), the MeshTools MikkTSpace reference
     // comparison test, the font library tests (Docs/Design/Font section 8.5, FT1), the Jolt physics link test (Docs/Design/PhysicsJoltAdapter.ko.md
     // section 10.5, JL1), the DetourCrowd tests (Docs/Design/Navigation section 7.7, NV7a1, NV7a2), the Embree link test (Docs/Design/Ignis section
-    // 14.10.2, IG5a) and the ImageCodec JPEG tests that write fixtures through libjpeg. Headers enter only through this executable's Private includes
-    // (adapter approach) and must produce zero warnings under the engine warning rules (Docs/Design/ShaderSystem section 8). libtiff and OpenEXRCore
+    // 14.10.2, IG5a), the case mapping comparison against ICU (Docs/Design/Localization section 5.10, LZ12) and the ImageCodec JPEG tests that write
+    // fixtures through libjpeg. Headers enter only through this executable's Private includes (adapter approach) and must produce zero warnings under the engine warning rules (Docs/Design/ShaderSystem section 8). libtiff and OpenEXRCore
     // have process-wide state, so only ImageCodec depends on them (BD29) and the TIFF and EXR tests write fixtures through the ImageCodec encode API
     // (Docs/Design/AssetSystem section 12.10.1).
-    private static readonly string[] EngineThirdPartyHeaders = ["VulkanHeaders", "SpirvReflect", "SpirvCross", "SpirvTools", "MikkTSpace", "FreeType", "LibPng", "Msdfgen", "Jolt", "LibJpegTurbo", "Recast", "Embree"];
+    private static readonly string[] EngineThirdPartyHeaders = ["VulkanHeaders", "SpirvReflect", "SpirvCross", "SpirvTools", "MikkTSpace", "FreeType", "LibPng", "Msdfgen", "Jolt", "LibJpegTurbo", "Recast", "Embree", "Icu"];
 
     // Third-party libraries with process-wide state (ThirdParty.json globalState) among EngineThirdPartyHeaders, and the test sources that use them
-    // directly. Physics owns Jolt, Navigation owns Recast and IgnisCpu owns Embree; only the Monolithic engine runner may consume them beside their
+    // directly. Physics owns Jolt, Navigation owns Recast, IgnisCpu owns Embree and TextLayoutBackend owns Icu; only the Monolithic engine runner may consume them beside their
     // owners (GlobalStateTestConsumer — Docs/Design/BuildTargets section 3.8 BD29 test executable exception, revision 38). The Modular runner leaves
     // the libraries off and skips these sources (the Monolithic runner runs them).
-    private static readonly string[] GlobalStateThirdPartyHeaders = ["Jolt", "Recast", "Embree"];
+    private static readonly string[] GlobalStateThirdPartyHeaders = ["Jolt", "Recast", "Embree", "Icu"];
 
     private static readonly string[] GlobalStateDirectSources =
     [
@@ -107,7 +107,8 @@ public abstract class TestsModule : ModuleRules
         "Engine/Source/Runtime/Navigation/Tests/NavEqsQueryTests.cpp",
         "Engine/Source/Runtime/Navigation/Tests/NavDebugDrawInputsTests.cpp",
         "Engine/Source/Runtime/Navigation/Tests/NavDebugDrawTests.cpp",
-        "Engine/Source/Runtime/Navigation/Tests/NavDebugLabelsTests.cpp"
+        "Engine/Source/Runtime/Navigation/Tests/NavDebugLabelsTests.cpp",
+        "Engine/Source/Runtime/TextLayoutBackend/Tests/CaseMappingIcuTests.cpp"
     ];
 
     // Unity build (Docs/Design/UnityBuildPch.ko.md section 9.3). Test sources keep their file-local helpers and TEST bodies in a namespace
@@ -329,6 +330,9 @@ public abstract class TestsModule : ModuleRules
              "Curves", "Projects"],
         // The settings screen tests register the world fixture settings structs in their own config context (Docs/Design/RocksStrata section 31.5).
         ["SettingsEditor"] = ["WorldTestFixtures"],
+        // The translation panel tests write text files in a temporary repository with the LocalizationTools test support
+        // (Docs/Design/Localization section 7.10, LZ18b).
+        ["TranslationEditor"] = ["LocalizationTools"],
         // The sample command tests run the command in process with the asset command test scene (AssetCommandlets/Tests). TextureTools: the
         // texture importers the command imports the sample icon PNGs with (Docs/Design/UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md UG3c4b).
         ["UiSampleContent"] = ["AssetCommandlets", "AssetTestFixtures", "CoreTypeBindings", "Curves", "TextureTools"],
