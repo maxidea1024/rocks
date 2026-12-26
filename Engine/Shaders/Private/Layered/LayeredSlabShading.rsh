@@ -8,6 +8,7 @@
 #include "/Engine/Private/Layered/LayeredFuzz.rsh"
 #include "/Engine/Private/Layered/LayeredOperators.rsh"
 #include "/Engine/Private/Layered/LayeredVolumeAlbedo.rsh"
+#include "/Engine/Private/Shading/SubsurfacePerPixel.rsh"
 
 // F0가 2 %보다 작으면 F90을 줄인다(UE F0RGBToMicroOcclusion).
 static const float LayeredF90OcclusionScale = 50.0;
@@ -107,6 +108,30 @@ void LayeredSlabBxDF(ShadingParameters shading, float3 N, float3 V, ForwardAreaL
             specular += LayeredGgxLobe(shading, roughness, N, V, area) * (second ? hazeWeight : 1.0 - hazeWeight);
         }
     }
+}
+
+// MFP로 산란하는 slab의 투과 값이다(11.1절 — UE GetSubstrateSubsurfaceTransmissionProfileParams).
+SubsurfaceTransmissionParams LayeredScatterTransmissionParams(LayeredSlab slab) {
+    const float reflectance = sqrt(saturate(slab.f0.g));
+    SubsurfaceTransmissionParams params;
+    params.extinctionScale = SubsurfacePerPixelExtinction(slab.meanFreePath);
+    params.normalScale = SubsurfacePerPixelNormalScale;
+    params.scatteringDistribution = slab.phaseAnisotropy;
+    params.oneOverIor = (1.0 - reflectance) / (1.0 + reflectance);
+    return params;
+}
+
+// 물체 뒤에서 들어온 빛이다(광원 색과 그림자를 곱하기 전). encodedOpticalDepth는 그림자 지도에서 구한 광학 깊이의
+// 부호다.
+float3 LayeredScatterTransmission(ShadingParameters shading, SubsurfaceTransmissionParams params, float3 N, float3 V,
+                                  ForwardAreaLight area, float encodedOpticalDepth) {
+    const LayeredSlab slab = shading.slab;
+    const float opticalDepth = (1.0 - encodedOpticalDepth) * SubsurfaceMaxTransmissionProfileDistance;
+    const float3 transmittance =
+        SubsurfacePerPixelTransmittance(slab.meanFreePath, slab.diffuseAlbedo, opticalDepth);
+    const float3 refractedV = refract(V, -N, params.oneOverIor);
+    const float phase = HenyeyGreensteinPhase(params.scatteringDistribution, dot(area.diffuseL, refractedV));
+    return shading.diffuseColor * transmittance * (area.falloff * phase);
 }
 
 // 광원 쪽으로 위층을 지나는 빛의 비율이다. 시선 쪽 비율은 closure 무게(slab.weight)에 들어 있다. 법선 방향 투과 T를

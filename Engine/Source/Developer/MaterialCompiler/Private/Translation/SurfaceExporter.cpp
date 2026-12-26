@@ -1212,7 +1212,18 @@ Result<uint32> SurfaceExporter::ClosureShadingModels(const SurfaceClosureTree& t
     // 여러 겹이 남으면 해독 pass의 근사가 DefaultLit이다.
     uint32 models = 1u << ExportModel(ShadingModel::DefaultLit);
     for (uint32 index = 0; index < tree.closureCount; ++index) {
-        const IrValueId model = SlabModel(SlabConditions(tree.closures[index].slab));
+        const SurfaceClosure& closure = tree.closures[index];
+        IrValueId model = SlabModel(SlabConditions(closure.slab));
+        // MFP로 산란하는 바닥 closure는 화면 공간 산란 pass를 거친다(LayeredSurface 11.1절).
+        // 반투명은 그 pass가 없다.
+        if (closure.bottom && !ExportTranslucent(context_.Traits().blendMode)) {
+            const IrValueId diffusion =
+                math_.Equal(closure.slab[SlabValue::Subsurface],
+                            math_.UInt(ExportSubsurface(SlabSubsurface::Diffusion)));
+            model = math_.Select(diffusion,
+                                 math_.UInt(ExportModel(ShadingModel::SubsurfaceProfile)), model);
+        }
+
         if (auto status = math_.Status(); !status) {
             return Result<uint32>::Failure(status.Error());
         }

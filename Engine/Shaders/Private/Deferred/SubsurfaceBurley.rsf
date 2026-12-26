@@ -190,10 +190,10 @@ float4 BurleyNormalizedScattering(int2 pos, float2 bufferUv) {
     const float3 centerNormal = BurleyWorldNormal(centerTexel);
     const float4 centerData = gbufferD.Load(int3(centerTexel, 0));
     const uint profile = BurleyProfileNumber(centerData.r);
-    const float opacity = BurleyIsProfileTexel(centerTexel) ? centerData.a : 0.0;
     // GBuffer 판 UE GetBurleyParameters(번호의 atlas 행 — 행 보호)다.
-    const SubsurfaceBurleyParameters burley = SubsurfaceBurleyParametersOf(SubsurfaceBurleyRow(profile), opacity);
-    const float3 bleedColor = SubsurfaceProfileTexel(SubsurfaceBoundaryColorBleedColumn, SubsurfaceBurleyRow(profile)).rgb;
+    const SubsurfaceBurleyParameters burley =
+        SubsurfaceBurleyTexelParameters(centerData, BurleyIsProfileTexel(centerTexel));
+    const float3 bleedColor = SubsurfaceBoundaryColorBleed(profile);
     const float dmfpSampling = burley.diffuseMeanFreePath.a;
     const float scaling = SubsurfaceSearchLightScalingFactor(burley.surfaceAlbedo.a);
     const float3 scaling3 = SubsurfaceSearchLightScalingFactor3(burley.surfaceAlbedo.rgb);

@@ -40,7 +40,7 @@ LayeredClosureInput MakeLayeredClosureInput(DeferredPixel decoded, LayeredPixel 
     closure.lit.shading.objectShadowReceiver = decoded.lit.shading.objectShadowReceiver;
     closure.diffuseWeight = slab.weight;
     closure.specularWeight = slab.weight;
-    closure.scatters = decoded.scattering && LayeredScatterKind(slab.state) == LayeredScatterProfile;
+    closure.scatters = decoded.scattering && LayeredScattersOnScreen(slab);
     if (closure.scatters) {
         // 재합성이 GBuffer base color를 곱하므로(LayeredApproximateSurface) 여기서는 그 색을 뺀 확산광을 낸다.
         closure.lit.shading.diffuseColor =

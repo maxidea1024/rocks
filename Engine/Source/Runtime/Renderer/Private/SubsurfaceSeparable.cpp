@@ -1,6 +1,7 @@
 #include <Renderer/SubsurfaceSeparable.h>
 
 #include <Core/Math/MathUtility.h>
+#include <Renderer/SubsurfacePerPixel.h>
 #include <Shared/SubsurfaceProfileLayout.h>
 #include <Shared/SubsurfaceSeparableLayout.h>
 #include <Shared/SubsurfaceTileLayout.h>
@@ -37,11 +38,18 @@ const SubsurfaceSceneTexel& SceneAt(const SubsurfaceSceneView& scene, IntVec2 te
     return scene.texels[SeparableTexelIndex(texel, scene.extent)];
 }
 
-// 두 장면 texel의 분리형 입력(profile 여부·D r·D a)이 같은가다.
+uint32 ProfileNumber(double encoded) noexcept {
+    return static_cast<uint32>(encoded * 255.0 + 0.5);
+}
+
+// 두 장면 texel의 분리형 입력(profile 여부·D r·D a, 화소별 산란이면 D g·b도)이 같은가다.
 bool SameSeparableInputs(const SubsurfaceSceneTexel& left,
                          const SubsurfaceSceneTexel& right) noexcept {
     return left.profile == right.profile && left.profileEncoded == right.profileEncoded &&
-           left.opacity == right.opacity;
+           left.opacity == right.opacity &&
+           (!SubsurfaceIsPerPixel(ProfileNumber(left.profileEncoded)) ||
+            (left.scatterCode.x == right.scatterCode.x &&
+             left.scatterCode.y == right.scatterCode.y));
 }
 
 // point 읽기 UV가 장면 texel 경계에 붙어 이웃 texel을 읽을 수도 있고 그 값이 다른가다(시험 모호 —
@@ -83,8 +91,16 @@ Vec4d SeparableAtlasTexel(const SubsurfaceAtlasView& atlas, uint32 column, uint3
     return atlas.texels[static_cast<usize>(safeRow) * atlas.width + column];
 }
 
-uint32 ProfileNumber(double encoded) noexcept {
-    return static_cast<uint32>(encoded * 255.0 + 0.5);
+// 중심 texel의 분리형 커널 표본이다(화소별 산란이면 거리에서 적분한다).
+Vec4d SeparableKernelOf(const SubsurfaceAtlasView& atlas, const SubsurfaceSceneTexel& center,
+                        SubsurfaceKernelRange range, uint32 index) noexcept {
+    const uint32 profile = ProfileNumber(center.profileEncoded);
+    if (SubsurfaceIsPerPixel(profile)) {
+        return SubsurfacePerPixelKernel(DecodeSubsurfaceScatterDistance(center.scatterCode), index,
+                                        range.count);
+    }
+
+    return SeparableAtlasTexel(atlas, range.column + index, profile);
 }
 
 // setup 한 점(UE SetupSubsurfaceForOnePixel)이다.
@@ -277,21 +293,25 @@ Vec4d SubsurfaceSeparablePixel(const SubsurfaceImage& input, const SubsurfaceSce
     }
 
     const SubsurfaceSceneTexel& center = SceneAt(scene, SceneTexel(bufferUv, scene.extent));
-    const double strength = center.profile ? center.opacity : 0.0;
+    const uint32 profile = ProfileNumber(center.profileEncoded);
+    const bool perPixel = SubsurfaceIsPerPixel(profile);
+    const double radiusScale = perPixel ? 1.0 : center.opacity;
+    const double strength = center.profile ? radiusScale : 0.0;
     const Vec2d direction = SubsurfaceSeparableDirection(viewport, vertical);
     const double stepScale = settings.sssScaleX / outDepth * strength;
     const Vec2d finalStep(direction.x * stepScale, direction.y * stepScale);
-    const uint32 profile = ProfileNumber(center.profileEncoded);
     const SubsurfaceKernelRange kernel = settings.kernel;
-    const Vec4d central = SeparableAtlasTexel(atlas, kernel.column, profile);
+    const Vec4d central = SeparableKernelOf(atlas, center, kernel, 0);
     const double initial = SubsurfaceInitialColorInvDiv;
     double invDiv[3] = {initial + central.x, initial + central.y, initial + central.z};
     double accum[3] = {colorM.x * central.x, colorM.y * central.y, colorM.z * central.z};
-    const Vec4d bleed = SeparableAtlasTexel(atlas, SubsurfaceBoundaryColorBleedColumn, profile);
+    const Vec4d bleed =
+        perPixel ? Vec4d(1.0, 1.0, 1.0, 0.0)
+                 : SeparableAtlasTexel(atlas, SubsurfaceBoundaryColorBleedColumn, profile);
     const double followSurface =
         SubsurfaceFollowSurfaceNumerator / SubsurfaceFollowSurfaceDenominator * settings.sssScaleZ;
     for (uint32 index = 1; index < kernel.count; ++index) {
-        const Vec4d weight = SeparableAtlasTexel(atlas, kernel.column + index, profile);
+        const Vec4d weight = SeparableKernelOf(atlas, center, kernel, index);
         const double distance = weight.w * SubsurfaceKernelSize;
         double localColor[3] = {};
         double localMask = 0.0;
@@ -349,15 +369,23 @@ Vec4d SubsurfaceSeparablePixel(const SubsurfaceImage& input, const SubsurfaceSce
     return Vec4d(out[0], out[1], out[2], vertical ? 1.0 : outDepth);
 }
 
-SubsurfaceRecombineProfile SubsurfaceRecombineProfileOf(const SubsurfaceAtlasView& atlas,
-                                                        double profileEncoded) noexcept {
-    const uint32 row = ProfileNumber(profileEncoded);
+SubsurfaceRecombineProfile
+SubsurfaceRecombineProfileOf(const SubsurfaceAtlasView& atlas,
+                             const SubsurfaceSceneTexel& texel) noexcept {
+    const uint32 row = ProfileNumber(texel.profileEncoded);
+    if (SubsurfaceIsPerPixel(row)) {
+        const Vec3d distance = DecodeSubsurfaceScatterDistance(texel.scatterCode);
+        return SubsurfaceRecombineProfile{Vec3d(1.0, 1.0, 1.0),
+                                          SubsurfacePerPixelRadiusScale(distance), 1.0};
+    }
+
     const Vec4d tint = SeparableAtlasTexel(atlas, SubsurfaceTintScaleColumn, row);
     const Vec4d last =
         SeparableAtlasTexel(atlas, SubsurfaceKernel2Column + SubsurfaceKernel2Size - 1u, row);
     SubsurfaceRecombineProfile profile;
     profile.tint = Vec3d(tint.x, tint.y, tint.z);
     profile.radiusScale = last.w * SubsurfaceKernelTableMaxA;
+    profile.opacity = texel.opacity;
     return profile;
 }
 

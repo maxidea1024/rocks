@@ -302,6 +302,36 @@ constexpr TableGroup DecalGroups[] = {
     {"roughness and normal", DecalRecords},
 };
 
+// 11.1절의 식을 따로 계산한 값이다(LayeredScatterProbes.rsf). 화소의 값은 8 bit와 색 부호의 오차를
+// 갖는다.
+constexpr float ExpectedScatters[][TableRecordWords] = {
+    {15.87302f, 3.06711f, 36.79176f, 25.13904f},
+    {0.0f, 0.375f, 1.0f, 0.55424f},
+    {0.06271f, 0.02151f, 0.12029f, 0.0f},
+    {0.00335f, 0.06595f, 0.00002f, 1.22749f},
+    {0.0f, 0.00727f, 0.0f, 3.27331f},
+    {0.74699f, 0.38582f, 0.02973f, 9.81994f},
+    {0.99608f, 0.62428f, 0.63340f, 0.46238f},
+    {0.99608f, 0.62428f, 0.63340f, 0.46238f},
+    {0.8f, 0.4f, 0.2f, 5.0f},
+    {0.6f, 0.3f, 0.15f, 5.0f},
+    {1.0f, 0.0f, 0.5f, 0.6f},
+    {1.0f, 0.0f, 0.5f, 0.6f},
+};
+
+constexpr uint32 ScatterRecords =
+    static_cast<uint32>(sizeof(ExpectedScatters) / sizeof(ExpectedScatters[0]));
+
+constexpr float ScatterPixelTolerance = 0.015f;
+
+constexpr TableGroup ScatterGroups[] = {
+    {"distance", 1, 2.0e-3f},
+    {"code", 2, 1.0e-3f},
+    {"kernel", 5, 1.0e-3f},
+    {"transmittance", 6, 2.0e-3f},
+    {"pixels", ScatterRecords, ScatterPixelTolerance},
+};
+
 void CheckTable(ProbeContext& context, const ProbeTable& table,
                 const Array<uint32>& words) noexcept {
     uint32 record = 0;
@@ -392,7 +422,9 @@ void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
         {"LayeredSurface.Export", &shaders::LayeredExportProbe, ExpectedExports, ExportRecords,
          Span<const TableGroup>(ExportGroups), ConversionTolerance},
         {"LayeredSurface.Decal", &shaders::LayeredDecalProbe, ExpectedDecals, DecalRecords,
-         Span<const TableGroup>(DecalGroups), ConversionTolerance}};
+         Span<const TableGroup>(DecalGroups), ConversionTolerance},
+        {"LayeredSurface.Scatter", &shaders::LayeredScatterProbe, ExpectedScatters, ScatterRecords,
+         Span<const TableGroup>(ScatterGroups), ConversionTolerance}};
     for (const ProbeTable& table : tables) {
         RunTable(context, device, table);
     }

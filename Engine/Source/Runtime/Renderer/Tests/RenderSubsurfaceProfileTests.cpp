@@ -115,7 +115,7 @@ TEST(RenderSubsurfaceProfile_RowsReuseAndLimit) {
     CHECK(table.Remove(Profile(0)).Error() == ErrorCode::StaleHandle);
     CHECK(table.LiveCount() == 2);
 
-    // 행 3..255를 채우면 다음 추가는 CapacityExceeded다(행 번호는 8 bit).
+    // 행 3..253을 채우면 다음 추가는 CapacityExceeded다(254·255는 예약 번호다).
     uint32 index = 10;
     while (table.RowCount() < render::MaxSubsurfaceProfiles ||
            table.LiveCount() + 1 < render::MaxSubsurfaceProfiles) {

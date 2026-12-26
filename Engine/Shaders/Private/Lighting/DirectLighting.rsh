@@ -851,6 +851,15 @@ ForwardProfileTransmission ForwardSubsurfaceProfileTransmission(ShadingParameter
         transmission.normalScale = transmission.params.normalScale * SubsurfaceTransmissionNormalScaleFactor;
         transmission.shrunkPosition = SubsurfaceShrunkPosition(P, N, transmission.normalScale);
     }
+
+#if LAYERED_SLAB_SHADING
+    if (LayeredScatterKind(shading.slab.state) == LayeredScatterDiffusion) {
+        transmission.enabled = true;
+        transmission.params = LayeredScatterTransmissionParams(shading.slab);
+        transmission.normalScale = transmission.params.normalScale * SubsurfaceTransmissionNormalScaleFactor;
+        transmission.shrunkPosition = SubsurfaceShrunkPosition(P, N, transmission.normalScale);
+    }
+#endif
 #endif
     return transmission;
 }
@@ -1529,9 +1538,11 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
         area = MakeForwardAreaLight(toLight, light, bxdfNormal, V, shading.roughness, inverseSquared);
     }
 
+    // 투과를 켠 광원이고 표면이 투과를 갖는가다. 이 표면은 빛을 등진 면과 그림자 안에서도 결과가 있다.
+    const bool transmissionActive = profileTransmission.enabled && light.transmission;
     // DefaultLit은 투과 항이 없고 NoL ≤ 0이면 ForwardDefaultLitBxDF가 확산·반사 모두 0이다(rect LTC 포함). 그림자와
     // contact shadow 표본을 읽기 전에 끝낸다(43.5a절 BW1).
-    if (shading.shadingModel == ShadingModelDefaultLit && area.NoL <= 0.0) {
+    if (shading.shadingModel == ShadingModelDefaultLit && area.NoL <= 0.0 && !transmissionActive) {
         return result;
     }
 
@@ -1539,7 +1550,6 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
     bxdfShading.roughness = rect ? max(shading.roughness, RectLightMinRoughness) : shading.roughness;
     // x = 표면 그림자(UE SurfaceShadow), y = SSS 그림자(UE TransmissionShadow·TransmittanceOrOpticalThickness). 수신자
     // bias의 NoL은 위 법선이다(UE 그림자 투영은 GBufferData.WorldNormal).
-    const bool transmissionActive = profileTransmission.enabled && light.transmission;
     float2 shadow = float2(ambientOcclusion, 1.0);
     float translucentTransmission = 1.0;
     if (light.castsShadows) {
@@ -1560,7 +1570,7 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
     }
 
     // 그림자 x가 0이면 contact shadow를 곱해도 0이고 DefaultLit 결과는 그림자 x에 비례한다.
-    if (shading.shadingModel == ShadingModelDefaultLit && shadow.x == 0.0) {
+    if (shading.shadingModel == ShadingModelDefaultLit && shadow.x == 0.0 && !transmissionActive) {
         return result;
     }
 
@@ -1613,6 +1623,13 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
     }
 
 #if LAYERED_SLAB_SHADING
+#if DIRECT_LIGHTING_TRANSMISSION
+    if (transmissionActive && LayeredScatterKind(shading.slab.state) == LayeredScatterDiffusion) {
+        terms.transmission =
+            LayeredScatterTransmission(bxdfShading, profileTransmission.params, N, V, area, shadow.y);
+    }
+
+#endif
     ApplyLayeredSlabCover(bxdfShading, N, V, area, terms.diffuse, terms.specular, terms.transmission);
 #endif
 

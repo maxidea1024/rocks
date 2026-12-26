@@ -179,6 +179,41 @@ TEST(MaterialLayeredSurface_ClosuresAndOperators) {
            (1u << static_cast<uint32>(rocks::ShadingModel::DefaultLit))) != 0);
 }
 
+// MFP로 산란하는 slab은 맨 아래이고 표면이 불투명할 때만 화면 공간 산란을 켠다.
+TEST(MaterialLayeredSurface_DiffusionScattersOnScreen) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const struct {
+        BlendMode blend;
+        bool meanFreePath;
+        bool below;
+        bool scatters;
+    } cases[] = {
+        {BlendMode::Opaque, true, false, true},       {BlendMode::Masked, true, false, true},
+        {BlendMode::Translucent, true, false, false}, {BlendMode::Opaque, false, false, false},
+        {BlendMode::Opaque, true, true, false},
+    };
+    for (const auto& item : cases) {
+        GraphFixture fixture(env);
+        Guid slab = AddSlab(fixture, 0.5f);
+        if (item.meanFreePath) {
+            fixture.Connect(AddConstant(fixture, 1.0f), "Result", slab, "SSSMFP");
+        }
+
+        // 다른 slab 위에 얹은 slab의 MFP는 얇은 부피다.
+        if (item.below) {
+            slab = Layer(fixture, slab, AddSlab(fixture, 0.25f));
+        }
+
+        ConnectSurface(fixture, slab);
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(item.blend), out, LayeredTarget()));
+        REQUIRE(out.succeeded);
+        const uint32 profile = 1u << static_cast<uint32>(rocks::ShadingModel::SubsurfaceProfile);
+        CHECK(((out.surfaceLayout.layeredShadingModels & profile) != 0) == item.scatters);
+    }
+}
+
 // closure 예산 2면 가장 깊은 세로 층이 하나로 접히고, 1이면 전체가 하나로 접힌다.
 TEST(MaterialLayeredSurface_BudgetFoldsDeepest) {
     TranslatorEnv env;
