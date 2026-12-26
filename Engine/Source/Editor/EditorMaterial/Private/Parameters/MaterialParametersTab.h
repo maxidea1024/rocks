@@ -53,7 +53,8 @@ struct MaterialParametersTabArgs {
 
 // 머티리얼의 파라미터를 묶음마다 모아 고치는 탭이다(Docs/Design/MaterialEditor 13.5절 MED72 — UE
 // SMaterialParametersOverviewPanel). 보이는 것은 Inspector이고, 행마다 그 파라미터를 대표하는
-// 노드의 값을 고친다. 이름이 같은 나머지 노드는 adjust가 맞춘다.
+// 노드의 값을 고친다. 이름이 같은 나머지 노드는 adjust가 맞춘다. 머티리얼이면 이름 붙은 묶음의
+// 머리를 끌어 묶음의 차례를 바꾼다(MED115 — Material::parameterGroups).
 //
 // 수명: SharedPtr로 만든다(행이 약하게 잡는다). Element는 창이 쥐어 이 객체보다 오래 살 수 있다.
 // 소유 스레드 전용이다.
@@ -103,6 +104,11 @@ public:
         return nodes_.Get();
     }
 
+    // 묶음 moved를 target의 바로 위나 바로 아래로 옮긴다(undo 하나). 이미 그 자리이거나 없는
+    // 묶음이면 아무 일도 없다. 줄은 다음 Update가 다시 놓는다. 오류: 읽기 전용 PermissionDenied,
+    // 머티리얼이 아님 TypeMismatch, 편집의 오류.
+    Result<void> MoveGroup(StringView moved, StringView target, bool isAbove) noexcept;
+
 private:
     // 바뀐 목록을 보인다. 오류: 대리 값을 끄는 중이거나 문서를 다른 쪽이 잡음 Busy, 읽기·대상
     // 바꾸기의 오류.
@@ -112,6 +118,12 @@ private:
     Result<void> BuildLayout(InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddRow(InspectorLayoutBuilder& layout, StringView category, usize index,
                         StringView path) noexcept;
+    // 묶음의 차례를 바꿀 수 있으면 index 줄이 든 묶음의 머리에 끌기 손잡이를 단다.
+    Result<void> AddGroupHandle(InspectorLayoutBuilder& layout, StringView category,
+                                usize index) noexcept;
+    Result<SharedPtr<ui::Element>> MakeGroupHandle(Allocator& allocator, usize index) noexcept;
+    // 지금 보이는 묶음이다(이름 없는 묶음은 뺀다). 글은 rows_의 것이다.
+    Result<void> ShownGroups(Array<StringView>& out) const noexcept;
     // field는 노드 속성의 필드다. isPage면 글꼴의 페이지 줄이다.
     Result<void> AddFieldRow(InspectorLayoutBuilder& layout, StringView category, usize index,
                              StringView path, StringView field, bool isPage) noexcept;
@@ -139,6 +151,8 @@ private:
     UniquePtr<GraphNodeEditing> nodes_;
     AssetDetailsContent content_{};
     Array<MaterialParameterRow> rows_;
+    // 대상이 머티리얼이라 묶음의 차례를 적을 곳이 있는지다(함수에는 없다).
+    bool ordersGroups_ = false;
     // 마지막으로 줄을 읽은 문서 revision이다(0은 아직 읽지 않았다).
     uint64 listedRevision_ = 0;
 };

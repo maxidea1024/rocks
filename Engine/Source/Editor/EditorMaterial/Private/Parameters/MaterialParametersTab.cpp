@@ -5,6 +5,8 @@
 #include "MaterialParametersTab.h"
 
 #include "../EditorMaterialLog.h"
+#include "MaterialParameterGroupHandle.h"
+#include "MaterialParameterGroupMove.h"
 #include "MaterialParameterList.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -19,11 +21,14 @@
 #include <GraphView/GraphSessionModel.h>
 #include <Inspector/InspectorLayoutBuilder.h>
 #include <Localization/Loc.h>
+#include <Material/Material.generated.h>
+#include <Material/Material.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
 #include <MaterialSchema/Nodes/Parameters/StaticComponentMaskParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Parameters/StaticComponentMaskParameterProperties.h>
 #include <NodeGraph/GraphReadView.h>
 #include <Object/NativeClass.h>
+#include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Controls/CheckBox.h>
@@ -55,6 +60,9 @@ constexpr TextLiteral ParametersPageText =
 // undo 이름이다.
 constexpr StringView ParametersMaskTitle = "Edit Static Component Mask";
 constexpr StringView ParametersResetTitle = "Reset to Default";
+constexpr StringView ParametersMoveGroupTitle = "Reorder Parameter Groups";
+
+constexpr StringView ParametersGroupOrderField = "parameterGroups";
 
 constexpr StringView ParametersNodeProperties = "properties";
 constexpr StringView ParametersNodeDescription = "description";
@@ -168,6 +176,7 @@ void MaterialParametersTab::Stop() noexcept {
 
     nodes_ = nullptr;
     rows_.Clear();
+    ordersGroups_ = false;
     args_.model.Reset();
     args_.canvas = {};
     args_.readPath = {};
@@ -213,8 +222,23 @@ Result<void> MaterialParametersTab::Refresh() noexcept {
             return Result<void>::Failure(read.Error());
         }
 
-        if (auto listed = ListMaterialParameters(allocator_, read.Value().View(),
-                                                 read.Value().Layout(), *args_.catalog, rows);
+        // 함수에는 묶음의 차례가 없다.
+        ObjectRegistry& objects = args_.details.document->History().Registry();
+        auto material = objects.Resolve<Material>(objects.OwnerAccess(), args_.details.object);
+        Span<const String> groupOrder{};
+        ordersGroups_ = material.IsOk();
+        if (material) {
+            auto value = material.Value().Get();
+            if (!value) {
+                return Result<void>::Failure(value.Error());
+            }
+
+            groupOrder = value.Value()->parameterGroups.View();
+        }
+
+        if (auto listed =
+                ListMaterialParameters(allocator_, read.Value().View(), read.Value().Layout(),
+                                       *args_.catalog, groupOrder, rows);
             !listed) {
             return listed;
         }
@@ -299,6 +323,10 @@ Result<void> MaterialParametersTab::BuildLayout(InspectorLayoutBuilder& layout) 
                                         row.group.IsEmpty() ? Text(ParametersGlobalText)
                                                             : Text::FromValue(row.group.View()));
             }
+
+            if (built) {
+                built = AddGroupHandle(layout, category.View(), index);
+            }
         }
 
         if (built) {
@@ -315,6 +343,132 @@ Result<void> MaterialParametersTab::BuildLayout(InspectorLayoutBuilder& layout) 
     }
 
     return built;
+}
+
+Result<void> MaterialParametersTab::ShownGroups(Array<StringView>& out) const noexcept {
+    for (const MaterialParameterRow& row : rows_) {
+        const bool isShown =
+            !out.IsEmpty() && SameMaterialParameterGroup(out[out.Size() - 1], row.group.View());
+        if (row.group.IsEmpty() || isShown) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(row.group.View()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> MaterialParametersTab::AddGroupHandle(InspectorLayoutBuilder& layout,
+                                                   StringView category, usize index) noexcept {
+    // 이름 없는 묶음은 늘 맨 앞이다. 하나뿐인 묶음은 옮길 곳이 없다.
+    Array<StringView> groups(allocator_);
+    if (auto listed = ShownGroups(groups); !listed) {
+        return listed;
+    }
+
+    if (!ordersGroups_ || rows_[index].group.IsEmpty() || groups.Size() < 2) {
+        return Result<void>::Success();
+    }
+
+    return layout.SetCategoryHeader(
+        category, InspectorRowFactory::CreateLambda(
+                      [weak = WeakFromThis(), index](Allocator& allocator) noexcept {
+                          const SharedPtr<MaterialParametersTab> tab = weak.Lock();
+                          return tab ? tab->MakeGroupHandle(allocator, index)
+                                     : Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+                      }));
+}
+
+Result<SharedPtr<ui::Element>> MaterialParametersTab::MakeGroupHandle(Allocator& allocator,
+                                                                      usize index) noexcept {
+    using ElementResult = Result<SharedPtr<ui::Element>>;
+    if (index >= rows_.Size()) {
+        return ElementResult::Failure(ErrorCode::NotReady);
+    }
+
+    String target(allocator);
+    if (auto named = target.TryAssign(rows_[index].group.View()); !named) {
+        return ElementResult::Failure(named.Error());
+    }
+
+    MaterialParameterGroupHandleArgs args;
+    args.tab = this;
+    args.group = rows_[index].group.View();
+    args.shaper = args_.details.shaper;
+    args.isReadOnly = Delegate<bool()>::CreateLambda([weak = WeakFromThis()]() noexcept {
+        const SharedPtr<MaterialParametersTab> tab = weak.Lock();
+        return !tab || tab->IsReadOnly();
+    });
+    auto drop = Delegate<void(StringView, bool)>::TryCreateLambda(
+        allocator,
+        [weak = WeakFromThis(), target = Move(target)](StringView moved, bool isAbove) noexcept {
+            const SharedPtr<MaterialParametersTab> tab = weak.Lock();
+            const Result<void> done =
+                tab ? tab->MoveGroup(moved, target.View(), isAbove) : Result<void>::Success();
+            if (!done) {
+                Log::Warning(LogEditorMaterial, "The parameter group could not be moved ({Error})",
+                             ErrorCodeName(done.Error()));
+            }
+        });
+    if (!drop) {
+        return ElementResult::Failure(drop.Error());
+    }
+
+    args.drop = Move(drop.Value());
+    auto handle = MaterialParameterGroupHandle::Make(allocator, Move(args));
+    return handle ? ElementResult::Success(SharedPtr<ui::Element>(handle.Value()))
+                  : ElementResult::Failure(handle.Error());
+}
+
+Result<void> MaterialParametersTab::MoveGroup(StringView moved, StringView target,
+                                              bool isAbove) noexcept {
+    if (!nodes_ || IsReadOnly()) {
+        return Result<void>::Failure(ErrorCode::PermissionDenied);
+    }
+
+    if (!ordersGroups_) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    Array<StringView> shown(allocator_);
+    if (auto listed = ShownGroups(shown); !listed) {
+        return listed;
+    }
+
+    EditDocument& document = *args_.details.document;
+    ObjectRegistry& objects = document.History().Registry();
+    const ObjectHandle material = args_.details.object;
+    PropertyPathBuffer path;
+    if (auto parsed = ParsePropertyPath(objects, objects.OwnerAccess(), material,
+                                        ParametersGroupOrderField, path);
+        !parsed) {
+        return parsed;
+    }
+
+    const auto apply = Delegate<Result<bool>(ObjectHandle, uint32)>::CreateLambda(
+        [&](ObjectHandle object, uint32) noexcept -> Result<bool> {
+            auto lease = objects.ResolveForWrite<Material>(objects.OwnerAccess(), object);
+            auto value = lease ? lease.Value().Get() : Result<Material*>::Failure(lease.Error());
+            return value ? MoveMaterialParameterGroup(shown.View(), moved, target, isAbove,
+                                                      value.Value()->parameterGroups)
+                         : Result<bool>::Failure(value.Error());
+        });
+    CommandHeader header;
+    header.document = document.Id();
+    header.expectedRevision = AnyRevision;
+    const Guid fields[] = {path.View().steps[0].fieldId};
+    const CommandResult result = args_.details.commands->EditFields(
+        header, Span<const ObjectHandle>(&material, 1), fields, apply, ParametersMoveGroupTitle);
+    if (result.IsSuccess()) {
+        return Result<void>::Success();
+    }
+
+    // 까닭 코드가 없는 거절(읽기 전용 등)도 실패다.
+    return Result<void>::Failure(result.error == ErrorCode::None ? ErrorCode::PermissionDenied
+                                                                 : result.error);
 }
 
 Result<void> MaterialParametersTab::AddRow(InspectorLayoutBuilder& layout, StringView category,

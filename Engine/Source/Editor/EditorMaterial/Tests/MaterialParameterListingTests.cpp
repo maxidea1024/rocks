@@ -69,12 +69,13 @@ struct ListingBench : GraphToolsBench {
         return nodes.catalog.Catalog().Find(nodes.Intern(type))->propertiesSchema();
     }
 
-    // 지금 문서의 줄이다.
-    Array<MaterialParameterRow> Rows() noexcept {
+    // 지금 문서의 줄이다. groupOrder는 머티리얼이 적은 묶음의 차례다.
+    Array<MaterialParameterRow> Rows(Span<const String> groupOrder = {}) noexcept {
         Array<MaterialParameterRow> rows(nodes.env.allocator);
         auto read = model->Read();
         CHECK(read && ListMaterialParameters(nodes.env.allocator, read.Value().View(),
-                                             read.Value().Layout(), nodes.catalog.Catalog(), rows));
+                                             read.Value().Layout(), nodes.catalog.Catalog(),
+                                             groupOrder, rows));
         return rows;
     }
 
@@ -125,6 +126,31 @@ TEST(MaterialParameterListing_OrderAndGroups) {
     CHECK(editor::SameMaterialParameterGroup(rows[3].group.View(), rows[4].group.View()));
     CHECK(editor::SameMaterialParameterRows(rows.View(), bench.Rows().View()));
     CHECK(!editor::SameMaterialParameterRows(rows.View(), rows.View().Left(4)));
+}
+
+// 머티리얼이 적은 묶음이 적은 차례로 앞이다. 이름 없는 묶음은 그래도 맨 앞이고, 적지 않은 묶음은
+// 이름 순으로 맨 뒤다.
+TEST(MaterialParameterListing_GroupOrder) {
+    ListingBench bench;
+    REQUIRE(bench.AddParameter(0, Tint, VectorType, {.name = "Tint", .group = "Surface"}));
+    REQUIRE(bench.AddParameter(0, Alpha, ScalarType, {.name = "Alpha", .group = "Detail"}));
+    REQUIRE(bench.AddParameter(0, Early, ScalarType, {.name = "Early", .group = "Aged"}));
+    REQUIRE(bench.AddParameter(0, RoughA, ScalarType, {.name = "Roughness"}));
+    REQUIRE(bench.Open());
+    Array<String> order(bench.nodes.env.allocator);
+    for (const StringView name : {StringView("surface"), StringView("Detail")}) {
+        String copy(bench.nodes.env.allocator);
+        REQUIRE(copy.TryAssign(name) && order.TryPushBack(Move(copy)));
+    }
+
+    const Array<MaterialParameterRow> rows = bench.Rows(order.View());
+    const Guid expected[] = {RoughA, Tint, Alpha, Early};
+    REQUIRE(rows.Size() == 4u);
+    for (usize index = 0; index < rows.Size(); ++index) {
+        CHECK(rows[index].place.node == expected[index]);
+    }
+
+    CHECK(!editor::SameMaterialParameterRows(rows.View(), bench.Rows().View()));
 }
 
 // 종류가 다르면 이름이 같아도 따로 한 줄이다. 이름이 빈 노드는 노드마다 한 줄이다.

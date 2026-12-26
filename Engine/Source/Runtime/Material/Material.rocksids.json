@@ -38,6 +38,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Material::parameterGroups",
+      "id": "995d9202ed0f4da494de5f47f48245da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Material::parameters",
       "id": "b2976b52e06945c990e758e58139cc8b",
       "aliases": [],

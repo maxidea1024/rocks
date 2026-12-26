@@ -80,6 +80,23 @@ struct ListScene {
             });
     }
 
+    // 루트 머티리얼의 묶음 차례를 names로 바꾼다.
+    bool SetGroupOrder(Span<const StringView> names) noexcept {
+        ObjectRegistry& registry = *scene.env.source;
+        return asset_test::WithBorrow<Material>(
+            registry, scene.material, [&](Material& value) noexcept {
+                value.parameterGroups.Clear();
+                for (const StringView name : names) {
+                    String copy(registry.ObjectAllocator());
+                    if (!copy.TryAssign(name) || !value.parameterGroups.TryPushBack(Move(copy))) {
+                        return false;
+                    }
+                }
+
+                return true;
+            });
+    }
+
     // 루트 그래프에 이어지지 않은 텍스처 파라미터 Albedo(기본값 Brick)를 더한다.
     bool AddAlbedo() noexcept {
         ObjectRegistry& registry = *scene.env.source;
@@ -172,6 +189,39 @@ TEST(MaterialInstanceParameterList_Order) {
     CHECK(found[6].node == ParameterNodeId);
     CHECK(!found[6].properties.IsEmpty());
     CHECK(found[6].defaultValue.numbers[0] == static_cast<double>(RootGloss));
+}
+
+// 머티리얼이 적은 묶음이 적은 차례로 앞이고, 적지 않은 묶음은 이름 순으로 그 뒤다. 이름 없는 묶음은
+// 그래도 맨 뒤다. "A|B"가 없으면 A를 따른다. 대소문자를 가리지 않는다.
+TEST(MaterialInstanceParameterList_GroupOrder) {
+    ListScene list;
+    REQUIRE(list.ready);
+    REQUIRE(list.AddScalar(1, "Dust", "Aged", 0));
+    REQUIRE(list.AddScalar(2, "Depth", "Color", 0));
+    REQUIRE(list.AddScalar(3, "Edge", "Wear|Edges", 0));
+    REQUIRE(list.AddScalar(4, "Rust", "Wear", 0));
+    REQUIRE(list.AddScalar(5, "Blur", "Bloom", 0));
+    REQUIRE(list.MakeInstance(0, list.scene.material,
+                              [](ObjectRegistry&, MaterialInstance&) noexcept { return true; }));
+    const auto matches = [&list](Span<const StringView> expected) noexcept {
+        Array<MaterialInstanceParameter> found(list.scene.env.allocator);
+        bool same = list.List(list.instances[0], found) && found.Size() == expected.Size();
+        for (usize index = 0; same && index < expected.Size(); ++index) {
+            same = found[index].name.View() == expected[index];
+        }
+
+        return same;
+    };
+    const StringView byName[] = {"Dust", "Blur", "Depth", "Rust", "Edge", "Gloss"};
+    CHECK(matches(byName));
+    const StringView order[] = {"wear", "Color", "Gone"};
+    REQUIRE(list.SetGroupOrder(order));
+    const StringView ordered[] = {"Rust", "Edge", "Depth", "Dust", "Blur", "Gloss"};
+    CHECK(matches(ordered));
+    const StringView innerOrder[] = {"Wear|Edges", "Color", "Wear"};
+    REQUIRE(list.SetGroupOrder(innerOrder));
+    const StringView inner[] = {"Edge", "Depth", "Rust", "Dust", "Blur", "Gloss"};
+    CHECK(matches(inner));
 }
 
 // 값은 가까운 인스턴스의 override, 없으면 노드의 기본값이다. 소유 에셋이 다른 키는 다른

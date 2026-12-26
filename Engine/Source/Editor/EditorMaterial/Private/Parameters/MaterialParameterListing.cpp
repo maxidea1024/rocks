@@ -8,6 +8,7 @@
 
 #include <Core/Algorithms.h>
 #include <Core/Move.h>
+#include <MaterialCook/MaterialParameterGroupOrder.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
 #include <MaterialSchema/MaterialParameterMetadata.h>
 #include <NodeGraph/GraphDocument.h>
@@ -23,9 +24,19 @@ namespace {
 constexpr StringView MaterialUnnamedGroup = "Global";
 
 // 앞에 설 줄인지다.
-bool ParameterRowBefore(const MaterialParameterRow& left,
+bool ParameterRowBefore(Span<const String> groupOrder, const MaterialParameterRow& left,
                         const MaterialParameterRow& right) noexcept {
-    // 빈 글이 가장 앞이라 이름 없는 묶음이 먼저 선다.
+    // 이름 없는 묶음은 차례와 관계없이 먼저 선다.
+    if (left.group.IsEmpty() != right.group.IsEmpty()) {
+        return left.group.IsEmpty();
+    }
+
+    const usize leftRank = MaterialParameterGroupRank(groupOrder, left.group.View());
+    const usize rightRank = MaterialParameterGroupRank(groupOrder, right.group.View());
+    if (leftRank != rightRank) {
+        return leftRank < rightRank;
+    }
+
     if (const int group = nodegraph::CompareNameText(left.group.View(), right.group.View());
         group != 0) {
         return group < 0;
@@ -70,6 +81,7 @@ Result<void> AppendParameterRow(Allocator& allocator, const MaterialParameterEnt
 Result<void> ListMaterialParameters(Allocator& allocator, const nodegraph::GraphReadView& view,
                                     const nodegraph::GraphDocumentLayout& layout,
                                     const material::MaterialNodeCatalog& catalog,
+                                    Span<const String> groupOrder,
                                     Array<MaterialParameterRow>& out) noexcept {
     out.Clear();
     Array<MaterialParameterEntry> entries(allocator);
@@ -99,7 +111,10 @@ Result<void> ListMaterialParameters(Allocator& allocator, const nodegraph::Graph
         }
     }
 
-    algo::Sort(out.View(), &ParameterRowBefore);
+    algo::Sort(out.View(), [groupOrder](const MaterialParameterRow& left,
+                                        const MaterialParameterRow& right) noexcept {
+        return ParameterRowBefore(groupOrder, left, right);
+    });
     return Result<void>::Success();
 }
 

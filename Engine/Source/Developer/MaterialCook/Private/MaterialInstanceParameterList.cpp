@@ -19,6 +19,7 @@
 #include <MaterialCook/MaterialInstanceGraphFacts.h>
 #include <MaterialCook/MaterialInstanceParameterList.h>
 #include <MaterialCook/MaterialParameterDefaultGroup.h>
+#include <MaterialCook/MaterialParameterGroupOrder.h>
 #include <MaterialCook/MaterialTranslationPrepared.h>
 #include <MaterialSchema/Nodes/Texture/UserSceneTextureProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/UserSceneTextureProperties.h>
@@ -282,8 +283,8 @@ Result<void> ReadMaterialParameterValue(ObjectRegistry& registry, const ObjectAc
 
 namespace {
 
-// 앞에 설 파라미터인지다.
-bool InstanceParameterBefore(const MaterialInstanceParameter& left,
+// 앞에 설 파라미터인지다. groupOrder는 머티리얼이 정한 묶음의 차례다.
+bool InstanceParameterBefore(Span<const String> groupOrder, const MaterialInstanceParameter& left,
                              const MaterialInstanceParameter& right) noexcept {
     if (left.group.IsEmpty() != right.group.IsEmpty()) {
         return right.group.IsEmpty();
@@ -291,6 +292,12 @@ bool InstanceParameterBefore(const MaterialInstanceParameter& left,
 
     if (left.group.IsEmpty() && DefaultGroupOf(left.type) != DefaultGroupOf(right.type)) {
         return DefaultGroupOf(left.type) < DefaultGroupOf(right.type);
+    }
+
+    const usize leftRank = MaterialParameterGroupRank(groupOrder, left.group.View());
+    const usize rightRank = MaterialParameterGroupRank(groupOrder, right.group.View());
+    if (leftRank != rightRank) {
+        return leftRank < rightRank;
     }
 
     if (const int group = nodegraph::CompareNameText(left.group.View(), right.group.View());
@@ -576,7 +583,11 @@ Result<void> CollectInstanceParameters(const MaterialCookGatherContext& context,
         }
     }
 
-    algo::Sort(out.View(), &InstanceParameterBefore);
+    const Span<const String> groupOrder = prepared.Root()->parameterGroups.View();
+    algo::Sort(out.View(), [groupOrder](const MaterialInstanceParameter& left,
+                                        const MaterialInstanceParameter& right) noexcept {
+        return InstanceParameterBefore(groupOrder, left, right);
+    });
     return Result<void>::Success();
 }
 

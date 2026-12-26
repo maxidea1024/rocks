@@ -6,6 +6,7 @@
 #include <ToolElements/Controls/ResetToDefaultButton.h>
 #include <ToolElements/Private/PropertyGrid/PropertyGridPropertyRow.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
+#include <UiCore/DragEvent.h>
 #include <UiCore/ManualClock.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiCore/StyleSet.h>
@@ -100,6 +101,30 @@ Result<void> WriteGridClipboard(StringView text) noexcept {
 StringView GridClipboard() noexcept {
     return StringView(gridClipboard, gridClipboardLength);
 }
+
+// 끌기를 세는 범주 머리 내용이다.
+class GridDropFrame final : public Frame {
+public:
+    using Frame::Frame;
+
+    DragOverReply OnDragOver(const DragEvent&) noexcept override {
+        ++overs;
+        return DragOverReply::Accept;
+    }
+
+    void OnDragLeave(const DragEvent&) noexcept override {
+        ++leaves;
+    }
+
+    bool OnDrop(const DragEvent&) noexcept override {
+        ++drops;
+        return true;
+    }
+
+    uint32 overs = 0;
+    uint32 leaves = 0;
+    uint32 drops = 0;
+};
 
 // 코드 포인트마다 폭 7인 클러스터 하나다(굵기·크기는 무시 — 격자 이름 칸은 run 하나다).
 class GridTestShaper final : public TextShaper {
@@ -388,7 +413,7 @@ public:
             return Result<SharedPtr<Element>>::Success(SharedPtr<Element>{});
         }
 
-        auto frame = SharedPtr<Frame>::TryMake(allocator, allocator);
+        auto frame = SharedPtr<GridDropFrame>::TryMake(allocator, allocator);
         if (!frame) {
             return Result<SharedPtr<Element>>::Failure(frame.Error());
         }
@@ -518,7 +543,7 @@ public:
     Element* nameExtension = nullptr;
     // 머리 내용을 줄 범주(0이면 없음)와 만든 내용이다.
     uint64 headerCategory = 0;
-    Element* categoryHeader = nullptr;
+    GridDropFrame* categoryHeader = nullptr;
     Element* wholeRow = nullptr;
     bool notesEnabled = false;
     // 여러 대상의 편집 조건 값이 갈린 섞임이다(35.12절).
@@ -1058,6 +1083,26 @@ TEST(ToolElements_PropertyGridCategoryHeaderContent) {
     bench.ClickElement(*bench.source.categoryHeader);
     bench.Frame(0);
     CHECK(!bench.grid->IsExpanded(RenderingKey));
+    bench.app.Shutdown();
+}
+
+// 끌기는 줄 어디에 놓아도 머리 내용이 받는다. 머리 내용이 없는 줄은 받지 않는다.
+TEST(ToolElements_PropertyGridCategoryHeaderTakesDrops) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.source.headerCategory = RenderingKey;
+    REQUIRE(bench.Make());
+    Element* row = bench.grid->RowElement(RenderingKey);
+    Element* plainRow = bench.grid->RowElement(TransformKey);
+    REQUIRE(row && plainRow && bench.source.categoryHeader);
+    const GridDropFrame& header = *bench.source.categoryHeader;
+    const DragEvent event{};
+    CHECK(row->OnDragOver(event) == DragOverReply::Accept && header.overs == 1);
+    CHECK(row->OnDrop(event) && header.drops == 1);
+    row->OnDragLeave(event);
+    CHECK(header.leaves == 1);
+    CHECK(plainRow->OnDragOver(event) == DragOverReply::Unhandled && !plainRow->OnDrop(event));
+    CHECK(header.overs == 1 && header.drops == 1);
     bench.app.Shutdown();
 }
 

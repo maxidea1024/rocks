@@ -49,6 +49,9 @@ constexpr StringView TabChecksTextureField = "texture";
 constexpr StringView TabChecksNameField = "parameterName";
 constexpr StringView TabChecksGroupField = "group";
 constexpr StringView TabChecksParametersCapture = "MaterialParameters.ppm";
+constexpr StringView TabChecksGroupOrderCapture = "MaterialParameterGroupOrder.ppm";
+constexpr StringView TabChecksMovedGroup = "Check Surface";
+constexpr StringView TabChecksPassedGroup = "Check Options";
 constexpr StringView TabChecksOverviewCapture = "MaterialOverview.ppm";
 constexpr StringView TabChecksGroupsCapture = "MaterialParameterGroups.ppm";
 
@@ -198,6 +201,31 @@ bool MaterialEditorWindow::SelfCheckParameterTabs(const PanelSelfCheckContext& c
                "the nodes of a repeated parameter have their own title color");
         expect(context.capture.Execute(TabChecksParametersCapture),
                "the Parameters tab can be captured");
+
+        // 묶음은 이름 순이고, 끌면 그 차례가 남는다. undo 하나로 돌아온다.
+        const auto groupRow = [this](StringView group) noexcept {
+            const Span<const MaterialParameterRow> rows = parameters_->Rows();
+            usize index = 0;
+            while (index < rows.Size() &&
+                   !SameMaterialParameterGroup(rows[index].group.View(), group)) {
+                ++index;
+            }
+
+            return index;
+        };
+        const bool isByName = groupRow(TabChecksPassedGroup) < groupRow(TabChecksMovedGroup);
+        const bool isMoved =
+            parameters_->MoveGroup(TabChecksMovedGroup, TabChecksPassedGroup, true).IsOk() &&
+            draw();
+        if (expect(isByName && isMoved &&
+                       groupRow(TabChecksMovedGroup) < groupRow(TabChecksPassedGroup),
+                   "a parameter group moves above another group")) {
+            expect(context.capture.Execute(TabChecksGroupOrderCapture),
+                   "the reordered groups can be captured");
+            expect(canvas_->UndoEdit() && draw() &&
+                       groupRow(TabChecksPassedGroup) < groupRow(TabChecksMovedGroup),
+                   "one undo restores the order of the groups");
+        }
 
         // Overview는 텍스처를 세고, 누른 텍스처의 노드를 선택과 따로 Details에 보인다.
         expect(docks_->ActivateTab(MaterialEditorOverviewTab).IsOk() && draw(),
