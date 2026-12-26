@@ -490,6 +490,9 @@ TEST(AssetIndexCopy_ForeignPlanIsFatal) {
     char executable[4096];
     usize executableBytes = 0;
     REQUIRE(platform::GetExecutablePath(executable, sizeof(executable), executableBytes));
+    // 단언으로 끝난 자식은 자기 시험 폴더를 지우지 못하므로 부모의 임시 폴더 안에서 돌린다.
+    const TempProject home("index-copy-home");
+    REQUIRE(home.made);
     const platform::ProcessArgument arguments[] = {{"--process-probe", 15},
                                                    {"asset-index-copy-plan", 21}};
     platform::ProcessStartInfo info;
@@ -497,6 +500,8 @@ TEST(AssetIndexCopy_ForeignPlanIsFatal) {
     info.executableBytes = executableBytes;
     info.arguments = arguments;
     info.argumentCount = 2;
+    info.workingDirectory = home.root;
+    info.workingDirectoryBytes = home.rootBytes;
     info.output = platform::ProcessStreamMode::Null;
     info.error = platform::ProcessStreamMode::Pipe;
     static char error[4096];
