@@ -116,6 +116,17 @@ public static partial class CldrTables
             }
         }
 
+        // C++는 맞는 규칙이 없을 때까지 되풀이한다. 규칙마다 칸이 줄고(변이형을 넣으면 하나 이상 뺀다), 넣은 칸이 다른 규칙을 부르지 않아야
+        // 끝나고 변이형 자리도 넘지 않는다.
+        LanguageRule? endless = data.LanguageRules.FirstOrDefault(rule =>
+            (rule.TargetVariant.Length != 0 && (rule.Variants.Length == 0 || data.LanguageRules.Any(other => other.Variants.Contains(rule.TargetVariant)))) ||
+            (rule.Target.Region.Length != 0 && data.LanguageRules.Any(other => other.Region == rule.Target.Region)));
+        if (endless is not null)
+        {
+            throw new FormatException($"{LibraryName}: the language alias {endless.Language}-{endless.Region}-{string.Join('-', endless.Variants)} " +
+                "can trigger a rule again");
+        }
+
         string? territory = data.TerritoryAliases.Values.Concat(data.TerritoryChoices.Values.SelectMany(list => list))
             .FirstOrDefault(region => data.TerritoryAliases.ContainsKey(region) || data.TerritoryChoices.ContainsKey(region));
         // 변이형 별칭은 규칙을 다 본 뒤에 바꾼다.

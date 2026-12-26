@@ -234,6 +234,8 @@ internal static partial class SelfTests
             const string aliasFile = "cldr-core/supplemental/aliases.json";
             Mutated(aliasFile, "\"_replacement\": \"hak\"", "\"_replacement\": \"iw\"", "the alias result iw is an alias itself");
             Mutated(aliasFile, "\"_replacement\": \"hak\"", "\"_replacement\": \"und\"", "mixes und and a language");
+            Mutated(aliasFile, "\"_replacement\": \"und-alalc97\"", "\"_replacement\": \"und-heploc\"", "can trigger a rule again");
+            Mutated(aliasFile, "\"_replacement\": \"und-AX\"", "\"_replacement\": \"und-US\"", "can trigger a rule again");
             Mutated(aliasFile, "\"_replacement\": \"RS ME\"", "\"_replacement\": \"RS YU\"", "the alias result YU is an alias itself");
             Mutated(aliasFile, "\"_replacement\": \"Zinh\"", "\"_replacement\": \"Qaai\"", "the alias result qaai is an alias itself");
             Mutated(aliasFile, "\"_replacement\": \"Zinh\"", "\"_replacement\": \"Zin\"", "is not a pair of scripts");

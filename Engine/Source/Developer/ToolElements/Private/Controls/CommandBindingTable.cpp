@@ -390,6 +390,21 @@ void CommandBindingTable::ApplyStyles(const UiHostServices& host) noexcept {
     }
 }
 
+namespace {
+
+// 표의 글자를 푸는 문맥이다(붙지 않았거나 문맥이 없으면 원문).
+TextContextSnapshot BindingTableContext(const UiHostServices* host) noexcept {
+    return host != nullptr && host->TextContext().IsValid() ? host->TextContext()
+                                                            : TextContextSnapshot::Source();
+}
+
+CultureTag BindingTableCulture(const TextContextSnapshot& context) noexcept {
+    const auto culture = CultureTag::Parse(context.Culture());
+    return culture ? culture.Value() : CultureTag();
+}
+
+} // namespace
+
 void CommandBindingTable::ApplyTextContext(const UiHostServices& host) noexcept {
     Element::ApplyTextContext(host);
     if (!list_) {
@@ -408,7 +423,8 @@ void CommandBindingTable::ApplyTextContext(const UiHostServices& host) noexcept 
                      ErrorCodeName(resolved.Error()));
     }
 
-    if (!changed) {
+    // 순서는 글자뿐 아니라 언어에도 달려 있다(번역이 없는 이름도 언어마다 순서가 다르다).
+    if (!changed && BindingTableCulture(BindingTableContext(&host)) == sortedCulture_) {
         return;
     }
 
@@ -468,11 +484,14 @@ Result<void> CommandBindingTable::ResolveCommands(bool& changed) noexcept {
 
 Result<void> CommandBindingTable::SortCommands() noexcept {
     // 글자를 푼 언어와 같은 언어로 정렬한다(ResolveDisplayText — 트리 밖이면 원문).
-    const UiHostServices* host = GetUiHostServices();
-    const TextContextSnapshot context = host != nullptr && host->TextContext().IsValid()
-                                            ? host->TextContext()
-                                            : TextContextSnapshot::Source();
-    return SortByShownText(commands_.View(), context, &AppendCommandKey<CommandRef>);
+    const TextContextSnapshot context = BindingTableContext(FindUiHostServices());
+    if (auto sorted = SortByShownText(commands_.View(), context, &AppendCommandKey<CommandRef>);
+        !sorted) {
+        return sorted;
+    }
+
+    sortedCulture_ = BindingTableCulture(context);
+    return Result<void>::Success();
 }
 
 bool CommandBindingTable::IsCollapsed(const Text& category) const noexcept {

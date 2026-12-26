@@ -7,7 +7,8 @@
 namespace rocks::platform::detail {
 
 // raw(bytes)에서 확장을 뗀 길이다: `.`·`@` 앞까지, 그다음 첫 한 글자 subtag(`-u-`·`-t-`·`-x-`)의
-// 앞 구분자까지. 첫 subtag(언어)는 한 글자여도 자르지 않는다(`x-…`·`i-…`는 Parse가 거부한다).
+// 앞 구분자까지. 첫 subtag(언어)는 한 글자여도 자르지 않는다(`i-klingon`은 Parse가 별칭으로 읽고
+// `x-…`는 거부한다).
 inline usize TrimUiLanguageTag(const char* raw, usize bytes) noexcept {
     usize length = 0;
     while (length < bytes && raw[length] != '.' && raw[length] != '@') {

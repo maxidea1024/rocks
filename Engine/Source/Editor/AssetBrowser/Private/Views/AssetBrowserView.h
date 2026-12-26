@@ -6,6 +6,7 @@
 #include "AssetBrowserFileDialogPurpose.h"
 #include "AssetBrowserRowHost.h"
 
+#include <Localization/CultureTag.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
@@ -784,6 +785,8 @@ private:
     usize footerDrop_ = 0;
     uint64 subscription_ = 0;
     bool initialized_ = false;
+    // 목록을 정렬한 언어다(형식 이름 순서는 글자가 그대로여도 언어마다 다르다).
+    CultureTag sortedCulture_;
 };
 
 } // namespace rocks::editor

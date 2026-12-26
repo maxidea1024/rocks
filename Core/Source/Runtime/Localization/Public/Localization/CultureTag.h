@@ -80,8 +80,8 @@ private:
 ROCKS_LOCALIZATION_API bool IsPseudoCulture(const CultureTag& tag) noexcept;
 
 // 오른쪽에서 왼쪽으로 쓰는 언어면 참이다(UE FCulture::IsRightToLeft): 태그의 문자 체계(없으면 CLDR
-// likely subtags의 문자 체계)가 오른쪽부터 쓰는 것이다. 빈 태그·pseudo 언어·표에 없는 언어는
-// 거짓이다. 화면을 좌우로 뒤집을지 정할 때 쓴다(UI는 Application이 알아서 알린다 —
+// likely subtags의 문자 체계)가 오른쪽부터 쓰는 것이다. 빈 태그·pseudo 언어·표에 없고 문자 체계도
+// 적지 않은 언어는 거짓이다. 화면을 좌우로 뒤집을지 정할 때 쓴다(UI는 Application이 알아서 알린다 —
 // Docs/Design/Localization 9.4a절). 예: ar·he·fa·ur → 참, az → 거짓, az-Arab·az-IR → 참.
 ROCKS_LOCALIZATION_API bool IsRightToLeftCulture(const CultureTag& tag) noexcept;
 

@@ -197,10 +197,9 @@ TEST(CultureTag_ParseAppliesMultiSubtagAliases) {
         CHECK(Tag(tag.View()) == tag);
     }
 
-    // 대체가 길어져 한도를 넘으면 CapacityExceeded다.
-    const StringView growing =
-        "en-GB-oed-0123456-aaaaaaaa-bbbbbbbb-cccccccc-dddddddd-eeeeeeee-12345";
-    REQUIRE(growing.ByteCount() > MaxCultureTagBytes - 5);
+    // 입력은 한도 안이지만 대체(oed → oxendict)가 길어져 넘으면 CapacityExceeded다.
+    const StringView growing = "en-GB-oed-0123456-aaaaaaaa-bbbbbbbb-cccccccc-dddddddd-eeeeeeee";
+    REQUIRE(growing.ByteCount() <= MaxCultureTagBytes);
     CHECK(ParseError(growing) == ErrorCode::CapacityExceeded);
 }
 

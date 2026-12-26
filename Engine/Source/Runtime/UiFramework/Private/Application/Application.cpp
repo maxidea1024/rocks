@@ -441,6 +441,13 @@ void Application::SyncTextContext() noexcept {
             host_->SetTextContext(TextContextSnapshot());
         }
 
+        // 문맥이 없으면 기본 방향으로 돌아간다. 한 번도 알리지 않은 Application은 건드리지 않는다.
+        if (directionRevision_ != 0) {
+            directionRevision_ = 0;
+            SetLayoutDirection(FlowDirection::LeftToRight);
+            SetLocalizedLayoutDirection(layoutDirection_);
+        }
+
         return;
     }
 
@@ -456,23 +463,24 @@ void Application::SyncTextContext() noexcept {
 }
 
 void Application::SyncLayoutDirection(const TextContextSnapshot& context) noexcept {
-    if (context.Revision() != directionRevision_) {
-        directionRevision_ = context.Revision();
-        const auto culture = CultureTag::Parse(context.Culture());
-        const FlowDirection direction = culture && IsRightToLeftCulture(culture.Value())
-                                            ? FlowDirection::RightToLeft
-                                            : FlowDirection::LeftToRight;
-        // 크기가 그대로인 요소도 자식을 다시 놓아야 한다.
-        if (layoutDirection_ != direction && root_) {
-            InvalidateSubtreeLayout(*root_);
-        }
-
-        layoutDirection_ = direction;
+    if (context.Revision() == directionRevision_) {
+        return;
     }
 
-    // 값은 프로세스에 하나다. 공급자가 다른 창이 바꿨을 수 있으므로 배치마다 이 창의 방향으로 둔다
-    // (같으면 아무 일도 없다).
-    SetLocalizedLayoutDirection(layoutDirection_);
+    directionRevision_ = context.Revision();
+    const auto culture = CultureTag::Parse(context.Culture());
+    SetLayoutDirection(culture && IsRightToLeftCulture(culture.Value())
+                           ? FlowDirection::RightToLeft
+                           : FlowDirection::LeftToRight);
+}
+
+void Application::SetLayoutDirection(FlowDirection direction) noexcept {
+    // 크기가 그대로인 요소도 자식을 다시 놓아야 한다.
+    if (layoutDirection_ != direction && root_) {
+        InvalidateSubtreeLayout(*root_);
+    }
+
+    layoutDirection_ = direction;
 }
 
 void Application::InvalidateTextShaping() noexcept {
@@ -1116,6 +1124,12 @@ Result<void> Application::PrepareLayout(const Geometry& geometry, float layoutSc
     if (!root) {
         ReleaseInactiveTargets();
         return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 배치 방향은 프로세스에 하나다. 다른 창이나 앞의 콜백이 바꿨을 수 있으므로 측정·배치 바로
+    // 앞에서 이 창의 방향으로 둔다(같으면 아무 일도 없다).
+    if (directionRevision_ != 0) {
+        SetLocalizedLayoutDirection(layoutDirection_);
     }
 
     // 묶음(보이기 포함)을 먼저 평가한 뒤 숨거나 접힌 요소의 초점·capture·hover를 푼다(같은

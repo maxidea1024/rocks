@@ -1007,7 +1007,15 @@ void AssetBrowserView::ApplyTextContext(const ui::UiHostServices& host) noexcept
         if (folders_) {
             folders_->Refresh();
         }
+    }
 
+    const auto culture = CultureTag::Parse(host.TextContext().Culture());
+    const bool cultureChanged = culture && culture.Value() != sortedCulture_;
+    if (cultureChanged) {
+        sortedCulture_ = culture.Value();
+    }
+
+    if (changed || cultureChanged) {
         RefreshAssets(true);
     }
 }

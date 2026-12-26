@@ -272,6 +272,18 @@ TEST(UiFramework_FlowDirectionFollowsTheTextContext) {
     REQUIRE(app.UpdatePaintCache(geometry, 1));
     CHECK(first->GetGeometry().layout.tx == 0);
     CHECK(second->GetGeometry().layout.tx == 10);
+
+    // 공급자를 떼면 기본 방향으로 돌아간다. 문맥이 없던 Application은 값을 건드리지 않는다.
+    provider.Set(MakeTestTextContext("he", {}));
+    REQUIRE(app.UpdatePaintCache(geometry, 1));
+    CHECK(first->GetGeometry().layout.tx == 90);
+    app.SetTextContextProvider(nullptr);
+    CHECK(GetLocalizedLayoutDirection() == FlowDirection::LeftToRight);
+    REQUIRE(app.UpdatePaintCache(geometry, 1));
+    CHECK(first->GetGeometry().layout.tx == 0);
+    SetLocalizedLayoutDirection(FlowDirection::RightToLeft);
+    REQUIRE(app.UpdatePaintCache(geometry, 1));
+    CHECK(GetLocalizedLayoutDirection() == FlowDirection::RightToLeft);
 }
 
 TEST(UiFramework_FlowDirectionReparentRearrangesSameGeometry) {
