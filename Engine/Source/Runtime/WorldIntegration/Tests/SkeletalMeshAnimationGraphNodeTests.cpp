@@ -1,4 +1,5 @@
 #include "AnimationGraphComponentRig.h"
+#include "AnimationGraphLogTestSupport.h"
 
 #include <AnimationGraph/Nodes/AnimationApplyAdditiveProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationApplyAdditiveProperties.h>
@@ -96,6 +97,42 @@ struct NodeRig : GraphRig {
         });
     }
 
+    // 마커의 순서가 같은 두 클립을 한 그룹에서 섞는 그래프다. isMismatched면 둘째의 순서가 다르다.
+    MutableGraph NewSyncGraph(bool isMismatched) noexcept {
+        const float arms[] = {CalmArm, FastestArm};
+        MutableGraph graph = NewNodeGraph(arms, [&](TableBuilder& t) noexcept {
+            (void)t.Pose(AnimationTwoWayBlendNodeKey, {2, 3}, {t.Constant(0.25f)});
+            for (uint32 clip = 0; clip < 2; ++clip) {
+                (void)t.Pose(AnimationClipNodeKey, {}, {t.Constant(1.0f), t.Constant(0.0f)});
+                t.Properties<AnimationClipNodeProperties>([&](NodePropertyWriter& writer) noexcept {
+                    return writer.WriteGuid("clip", ReferenceId(clip)) &&
+                           writer.WriteEnum("syncMethod", AnimationSyncMethod::Group) &&
+                           writer.WriteText("syncGroup", "Feet");
+                });
+            }
+        });
+        if (graph) {
+            AddMarkers(graph->clips[0], {"A", "B", "C"});
+            const StringView second = isMismatched ? "C" : "B";
+            const StringView third = isMismatched ? "B" : "C";
+            AddMarkers(graph->clips[1], {"A", second, third});
+        }
+
+        return graph;
+    }
+
+    void AddMarkers(const SharedAnimationClip& clip,
+                    std::initializer_list<StringView> names) noexcept {
+        float seconds = 0.25f;
+        for (const StringView name : names) {
+            ClipSyncMarker marker;
+            marker.name = N(name);
+            marker.time = seconds;
+            CHECK(EditClip(clip).syncMarkers.TryPushBack(marker));
+            seconds += 0.25f;
+        }
+    }
+
     bool UseLods() noexcept {
         auto mesh = assets.ReadWithLods(fixture.allocator, LodCount, 0, SkeletonAsset);
         return mesh && With([&](SkeletalMeshComponent& c) noexcept {
@@ -164,6 +201,21 @@ TEST(SkeletalMeshGraphNode_RandomSeed) {
 
     CHECK(SameClips(orders[0], orders[1]));
     CHECK(!SameClips(orders[0], orders[2]));
+}
+
+// 마커의 순서가 달라 비율로 맞추는 재생은 그룹마다 한 번만 알린다.
+TEST(SkeletalMeshGraphNode_SyncMarkerWarning) {
+    for (const bool isMismatched : {false, true}) {
+        GraphLogCapture capture;
+        NodeRig rig;
+        REQUIRE(capture.ready && rig.ready && rig.UseGraph(rig.NewSyncGraph(isMismatched)));
+        CHECK(capture.Pumped().syncMismatch == 0);
+        for (uint32 frame = 0; frame < 4; ++frame) {
+            REQUIRE(rig.Tick(0.125));
+        }
+
+        CHECK(capture.Pumped().syncMismatch == (isMismatched ? 1u : 0u));
+    }
 }
 
 // 시드가 0이면 두 컴포넌트가 서로 다른 순서로 재생한다.

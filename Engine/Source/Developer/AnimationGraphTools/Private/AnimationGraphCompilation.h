@@ -307,6 +307,14 @@ private:
     // 그래프의 결과 노드 result에 들어온 자세를 상태 기계의 숨은 입력으로 더한다.
     Result<void> AppendMachineInput(uint32 result) noexcept;
 
+    // --- 동기 그룹 확인 (AnimationGraphCompileSync.cpp) ---
+    // 동기 그룹의 이름, 역할, 마커 이름을 본다. 고칠 것이 있으면 진단하고 isValid를 끈다.
+    Result<void> CheckSync(uint32 index, bool& isValid) noexcept;
+    Result<void> CheckSyncPlayback(uint32 index, bool& isValid) noexcept;
+    Result<void> CheckSyncValue(uint32 index, bool& isValid) noexcept;
+    // 재생이 들어가지 않는 그룹을 읽는 전이와 값 노드를 경고한다.
+    Result<void> CheckSyncGroups() noexcept;
+
     // --- 상태 기계 확인 (AnimationGraphCompileMachineChecks.cpp) ---
     // 노드를 확인해 상수를 안 뒤에 낼 수 있는 경고다.
     Result<void> CheckMachines() noexcept;
@@ -332,8 +340,6 @@ private:
     // 이름을 읽을 수 없거나 비었으면 진단하고 named를 거짓으로 한다.
     Result<void> CheckSlot(uint32 index, bool& named) noexcept;
     Result<void> CheckRequestName(uint32 index, bool& named) noexcept;
-    // 동기 그룹의 이름과 역할을 본다. 고칠 것이 있으면 isValid를 끈다.
-    Result<void> CheckSync(uint32 index, bool& isValid) noexcept;
     Result<void> CheckSettings(uint32 index) noexcept;
     Result<void> CheckPoseUses() noexcept;
     Result<void> CheckPoseSpaces() noexcept;
@@ -478,6 +484,8 @@ private:
     HashMap<Name, uint32> parameters_;
     HashMap<Name, uint32> savedPoses_;
     HashMap<SlotKey, uint32, SlotKeyHash> slots_;
+    // 재생이 들어가는 동기 그룹과 그 노드 하나다.
+    HashMap<Name, uint32> syncGroups_;
     Array<AnimationReference> references_;
     // 주 그래프의 Output이다.
     uint32 output_ = None;

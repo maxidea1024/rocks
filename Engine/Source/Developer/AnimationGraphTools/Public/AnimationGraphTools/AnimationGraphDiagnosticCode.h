@@ -85,7 +85,9 @@ enum class AnimationGraphDiagnosticCode : uint32 {
     // 별칭이 비었거나, 없는 상태를 가리킨다.
     AliasIncomplete,
     // 입구가 분기점인데 조건 없이 닿는 상태가 없다.
-    EntryMayBlock
+    EntryMayBlock,
+    // 전이나 값 노드가 읽는 동기 그룹에 들어가는 재생이 없다.
+    UnknownSyncGroup
 };
 
 } // namespace rocks

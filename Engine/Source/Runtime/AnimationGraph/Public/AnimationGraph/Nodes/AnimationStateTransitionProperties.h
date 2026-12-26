@@ -29,6 +29,10 @@ struct AnimationStateTransitionProperties {
     // 상태 기계가 밀려나는 가지에 있으면 전이하지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Transition", DisplayName = "Only When Active")
     bool onlyWhenActive = false;
+    // 이 동기 그룹에 앞 갱신의 지점이 있어야 전이한다. 마커로 맞추는 그룹이면 두 마커의 사이에
+    // 있어야 한다. 조건보다 먼저 본다. 비우면 보지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Transition", DisplayName = "Required Sync Group")
+    Name requiredSyncGroup;
 
     // 재생이 끝날 때 저절로 전이한다. 켜면 조건 그래프를 보지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Automatic", DisplayName = "Automatic Rule")

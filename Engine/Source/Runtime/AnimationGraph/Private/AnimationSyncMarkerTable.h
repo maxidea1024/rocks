@@ -10,6 +10,8 @@
 namespace rocks {
 
 struct AnimationClipData;
+struct AnimationSyncGroup;
+struct ClipTravel;
 
 // 동기 그룹 하나가 이번 진행에서 쓰는 마커의 시간 목록이다(Docs/Design/AnimationGraph 18.4절).
 // 클립마다 공통 이름의 마커만 남긴다. 그룹마다 비우고 다시 쓴다.
@@ -47,6 +49,17 @@ public:
     bool HasCommon() const noexcept {
         return !common_.IsEmpty();
     }
+
+    // 공통 이름의 수다.
+    usize CommonCount() const noexcept {
+        return common_.Size();
+    }
+
+    // clip이 travel을 지난 뒤의 지점과 지난 마커를 group에 적는다. 겹친 마커를 빼지 않은 클립의
+    // 마커로 본다. 계약(ROCKS_ASSERT): clip의 길이가 0보다 크다. group.passed에 CommonCount개의
+    // 자리가 있다.
+    void Locate(const AnimationClipData& clip, const ClipTravel& travel, bool loop,
+                AnimationSyncGroup& group) const noexcept;
 
     // clip의 목록을 더한다. 오류: 할당 실패. 계약(ROCKS_ASSERT): 공통 이름이 있다. 처음 더하는
     // 클립에는 공통 이름의 마커가 있다.

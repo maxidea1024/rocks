@@ -19,6 +19,7 @@ struct MachineTransitionFields {
     bool disabled = false;
     bool automatic = false;
     bool onlyWhenActive = false;
+    bool requiresSyncGroup = false;
     int64 priority = 0;
     float minTimeBeforeReentry = 0.0f;
     int64 mode = 0;
@@ -55,6 +56,12 @@ ReadMachineTransition(nodegraph::NodePropertyReader& reader) noexcept {
         }
     }
 
+    const auto syncGroup = reader.ReadText("requiredSyncGroup");
+    if (!syncGroup) {
+        return Read::Failure(syncGroup.Error());
+    }
+
+    out.requiresSyncGroup = !NameTextEquals(syncGroup.Value(), StringView());
     return Read::Success(out);
 }
 
@@ -229,8 +236,8 @@ Result<void> AnimationGraphCompilation::OpenTransition(Machine& machine, uint32 
     transition.node = index;
     transition.priority = fields.Value().priority;
     transition.automatic = fields.Value().automatic;
-    transition.guarded =
-        fields.Value().onlyWhenActive || !(fields.Value().minTimeBeforeReentry < 0.0f);
+    transition.guarded = fields.Value().onlyWhenActive || fields.Value().requiresSyncGroup ||
+                         !(fields.Value().minTimeBeforeReentry < 0.0f);
     transition.custom = fields.Value().mode == static_cast<int64>(AnimationTransitionMode::Custom);
     nodes_[index].machineItem = machine.transitions.count++;
     if (auto pushed = machineTransitions_.TryPushBack(transition); !pushed) {

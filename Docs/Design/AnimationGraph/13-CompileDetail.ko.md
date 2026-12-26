@@ -325,13 +325,14 @@ byte는 little-endian이고 `RAGP`와 형식 번호로 시작한다. 이름은 �
 | `DuplicateSlot`(경고) | 같은 그래프에 같은 슬롯을 쓰는 노드가 또 있음. 다른 상태의 것은 세지 않는다 |
 | `StateToItself`, `TransitionToTransition` | 핀을 이을 때만 쓴다: 상태를 자기 자신에게, 전이나 입구를 전이에 이음 |
 | `MissingSubgraph` | 상태 기계, 상태, 전이, 분기점에 하위 그래프가 없음 |
-| `EmptyName`, `DuplicateName` | 상태 기계, 상태, 분기점, 전이 요청의 이름 |
+| `EmptyName`, `DuplicateName` | 상태 기계, 상태, 분기점, 전이 요청의 이름. 동기 그룹과 마커의 이름은 빈 것만 본다 |
 | `MissingState`, `EntryNotConnected` | 상태가 없음, 입구가 상태나 분기점 하나에 이어지지 않음 |
 | `TransitionNotConnected`, `AliasNotSingle` | 전이의 끝이 없거나 둘, 상태 하나를 가리키지 않는 별칭으로 감 |
 | `AutomaticFromJunction` | 분기점에서 나가는 자동 전이 |
 | `SavedPoseOutOfReach` | 다른 상태에 저장한 pose를 읽음 |
 | `UnknownStateMachine`, `UnknownState` | 상태 값 노드가 가리키는 것이 없음 |
 | `UnreachableState`, `BlockedTransition`, `ConditionNotConnected`, `AutomaticWithoutPlayer`, `AliasIncomplete`, `EntryMayBlock`(모두 경고) | 16.5절의 경고 여섯 |
+| `UnknownSyncGroup`(경고) | 전이의 `requiredSyncGroup`이나 값 노드의 그룹에 들어가는 재생이 이 그래프에 없음 |
 
 상태 기계의 코드는 16.5절에서 설명한다.
 

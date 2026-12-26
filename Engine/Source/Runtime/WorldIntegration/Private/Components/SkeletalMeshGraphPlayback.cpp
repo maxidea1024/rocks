@@ -7,11 +7,13 @@
 #include <AnimationGraph/AnimationGraphWarning.h>
 #include <AnimationGraph/AnimationProgramLimits.h>
 #include <AnimationGraph/AnimationStateWarning.h>
+#include <AnimationGraph/AnimationSyncWarning.h>
 #include <AnimationRuntime/CurveSet.h>
 #include <AnimationRuntime/RequiredBones.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
 
 namespace rocks {
@@ -92,6 +94,20 @@ const AnimationGraphParameterValue* Find(Span<const AnimationGraphParameterValue
     }
 
     return nullptr;
+}
+
+// 번호 둘과 글자가 넉넉히 들어간다.
+constexpr usize SyncClipTextBytes = 64;
+
+StringView DescribeSyncClip(const AnimationSyncClip& clip, Span<char> storage) noexcept {
+    FixedStringBuilder text{storage};
+    if (clip.blend == NoAnimationSyncBlend) {
+        text.AppendFormat("clip {}", clip.clip);
+    } else {
+        text.AppendFormat("clip {} of blend {}", clip.clip, clip.blend);
+    }
+
+    return text.View();
 }
 
 // 이름과 타입이 맞는 선언의 번호다. 오류: 없는 이름 NotFound, 다른 타입 TypeMismatch.
@@ -390,7 +406,7 @@ Result<void> SkeletalMeshGraphPlayback::Update(const AnimationGraphStep& step) n
     return updated;
 }
 
-void SkeletalMeshGraphPlayback::ReportStateWarnings(const SkinnedMeshShared& mesh) const noexcept {
+void SkeletalMeshGraphPlayback::ReportUpdateWarnings(const SkinnedMeshShared& mesh) const noexcept {
     for (const AnimationStateWarning& warning : Instance().StateWarnings()) {
         const NameLease machine = MeshNameText(mesh, warning.machine);
         switch (warning.kind) {
@@ -414,6 +430,18 @@ void SkeletalMeshGraphPlayback::ReportStateWarnings(const SkinnedMeshShared& mes
                          asset_, machine.View());
             break;
         }
+    }
+
+    for (const AnimationSyncWarning& warning : Instance().SyncWarnings()) {
+        char leader[skeletal_mesh_graph_playback::SyncClipTextBytes];
+        char follower[skeletal_mesh_graph_playback::SyncClipTextBytes];
+        Log::Warning(skeletal_mesh_graph_playback::LogSkeletalMeshGraphPlayback,
+                     "Animation graph {Asset} sync group {Group}: the sync markers of {Follower} "
+                     "are not in the same order as those of {Leader}; it follows by the fraction "
+                     "of its length",
+                     asset_, MeshNameText(mesh, warning.group).View(),
+                     skeletal_mesh_graph_playback::DescribeSyncClip(warning.follower, follower),
+                     skeletal_mesh_graph_playback::DescribeSyncClip(warning.leader, leader));
     }
 }
 

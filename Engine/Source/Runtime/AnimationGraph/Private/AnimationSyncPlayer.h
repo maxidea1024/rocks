@@ -2,6 +2,7 @@
 
 #include <AnimationGraph/AnimationPlaybackRecord.h>
 #include <AnimationGraph/AnimationSyncRecord.h>
+#include <AnimationGraph/AnimationSyncWarning.h>
 #include <AnimationRuntime/Blend/AnimationBlendMarkers.h>
 #include <AnimationRuntime/Blend/AnimationBlendPositionMove.h>
 #include <AnimationRuntime/ClipTravel.h>
@@ -41,6 +42,9 @@ public:
 
     // 마커를 대표하는 클립이다. 마커가 없으면 nullptr이다.
     const AnimationClipData* MarkerClip() const noexcept;
+
+    // 그 클립의 번호다. MarkerClip이 있을 때만 부른다.
+    AnimationSyncClip MarkerClipIndex() const noexcept;
 
     // 출발할 자리다. Seconds는 대표 클립의 시간이고 MarkerClip이 있을 때만 부른다.
     double Seconds() const noexcept;

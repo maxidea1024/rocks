@@ -30,6 +30,8 @@ Span<const AnimationNodeType> SlotNodes() noexcept;
 
 // 아래의 재생에 동기 그룹을 정해 준다.
 Span<const AnimationNodeType> SyncNodes() noexcept;
+// 동기 그룹의 지점을 읽는 값 노드다.
+Span<const AnimationNodeType> SyncValueNodes() noexcept;
 
 // 바로 바뀐 자세의 차이를 줄이는 관성 노드다.
 Span<const AnimationNodeType> InertializeNodes() noexcept;

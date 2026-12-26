@@ -5,6 +5,7 @@
 #include "AnimationSyncPlayer.h"
 #include "AnimationSyncUpdate.h"
 
+#include <AnimationGraph/AnimationSyncPoint.h>
 #include <AnimationGraph/AnimationSyncRole.h>
 #include <Core/Containers/Array.h>
 #include <Core/Optional.h>
@@ -25,8 +26,8 @@ namespace rocks {
 class AnimationSyncGroups {
 public:
     explicit AnimationSyncGroups(Allocator& allocator) noexcept
-        : groups_(allocator), players_(allocator), members_(allocator), order_(allocator),
-          markers_(allocator) {
+        : allocator_(allocator), groups_(allocator), players_(allocator), members_(allocator),
+          order_(allocator), markers_(allocator) {
     }
 
     // 한 갱신의 재생이 count개까지면 그룹을 쓰지 않는 한 진행이 할당하지 않게 한다. 오류: 할당
@@ -38,6 +39,10 @@ public:
     // 모든 재생을 한 번씩 진행한다. 오류: 할당 실패. 그때는 하나도 진행하지 않았거나, 모두
     // 진행했지만 일부가 그룹에 맞지 않는다.
     Result<void> Advance(const AnimationSyncUpdate& update) noexcept;
+
+    // 이름이 name인 그룹의 지점이다. succeeded(AnimationSyncUpdate) 뒤의 갱신에서 재생이 하나도
+    // 없었으면 비어 있다. passed는 다음 Advance나 Reset까지 유효하다.
+    Optional<AnimationSyncPoint> Find(Name name, uint64 succeeded) const noexcept;
 
     // 기억을 지운다. 할당한 자리는 남긴다.
     void Reset() noexcept;
@@ -66,6 +71,9 @@ private:
     // 목록도 만든다.
     Result<void> BuildTracks(const AnimationSyncGroup& group, bool usesMemory,
                              AnimationSyncMarkerTable::Track& memory, bool& usesMarkers) noexcept;
+    // 순서가 맞지 않아 길이 비율로 따르는 재생이 있으면 그룹마다 한 번 알린다.
+    Result<void> WarnMismatch(const AnimationSyncUpdate& update,
+                              AnimationSyncGroup& group) noexcept;
     void Lead(const AnimationSyncGroup& group, bool usesMemory,
               const AnimationSyncMarkerTable::Track& memory, bool usesMarkers) noexcept;
     // 새로 이끄는 재생이 이어 갈 지점이다. 마커로 구할 수 없으면 비어 있다.
@@ -86,6 +94,7 @@ private:
     // 출발할 자리의 마커 좌표다. 반복하지 않는 재생이 끝을 넘은 만큼을 더한다.
     double StartCoordinate(const Member& member) const noexcept;
 
+    Allocator& allocator_;
     // 이름마다 하나다. 한 번 만든 자리는 남긴다.
     Array<AnimationSyncGroup> groups_;
     // 아래는 진행하는 동안만 쓴다.

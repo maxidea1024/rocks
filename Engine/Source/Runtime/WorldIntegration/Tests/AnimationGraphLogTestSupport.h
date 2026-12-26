@@ -24,6 +24,7 @@ public:
         tooManyTransitions += message.Contains("transitions at once", Exact) ? 1 : 0;
         tooManyRequests += message.Contains("than its Max Transition Requests", Exact) ? 1 : 0;
         droppedRequests += message.Contains("transition requests wait for a graph", Exact) ? 1 : 0;
+        syncMismatch += message.Contains("are not in the same order as those of", Exact) ? 1 : 0;
         entryBlocked += message.Contains("cannot leave the junction it starts at", Exact) ? 1 : 0;
         return Result<void>::Success();
     }
@@ -36,6 +37,7 @@ public:
     uint32 notEvaluated = 0;
     uint32 notLoaded = 0;
     uint32 entryBlocked = 0;
+    uint32 syncMismatch = 0;
     uint32 tooManyTransitions = 0;
     uint32 tooManyRequests = 0;
     uint32 droppedRequests = 0;

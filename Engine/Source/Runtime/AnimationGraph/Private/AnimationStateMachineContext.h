@@ -35,6 +35,9 @@ public:
     bool IsTrue(const AnimationCondition& condition,
                 AnimationTransitionRequests& requests) noexcept;
 
+    // 앞 갱신에서 그 그룹이 쓸 수 있는 지점에 있었는지다(18.8절).
+    bool IsSyncGroupUsable(Name group) const noexcept;
+
     // 앞 갱신이 끝났을 때의 남은 시간이다. enteredUpdate는 상태에 들어간 갱신의 번호다.
     AnimationRemainingTime RemainingTime(const AnimationMachineState& state,
                                          uint64 enteredUpdate) const noexcept;

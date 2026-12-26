@@ -13,6 +13,8 @@
 #include <AnimationGraph/AnimationRemainingTime.h>
 #include <AnimationGraph/AnimationStateChange.h>
 #include <AnimationGraph/AnimationStateWarning.h>
+#include <AnimationGraph/AnimationSyncPoint.h>
+#include <AnimationGraph/AnimationSyncWarning.h>
 #include <AnimationGraph/AnimationValueEvaluator.h>
 #include <AnimationRuntime/Blend/AnimationBlendEventHit.h>
 #include <AnimationRuntime/ClipEventFilterContext.h>
@@ -171,6 +173,15 @@ public:
         return stateWarnings_.View();
     }
 
+    // 마지막 갱신이 끝났을 때 동기 그룹이 있는 지점이다(18.8절). 그 갱신에 그룹에 든 재생이
+    // 없었으면 비어 있다. passed는 다음 갱신이나 Reset까지 유효하다.
+    Optional<AnimationSyncPoint> SyncGroup(Name group) const noexcept;
+
+    // 동기 그룹이 알리는 것이다. 유효 기간은 StateChanges와 같다.
+    Span<const AnimationSyncWarning> SyncWarnings() const noexcept {
+        return syncWarnings_.View();
+    }
+
     // 앞의 호출 뒤로 0으로 나누기 같은 잘못된 계산이 있었는지 알리고 표시를 지운다.
     bool TakeInvalidValue() noexcept {
         return values_.TakeInvalid();
@@ -285,6 +296,7 @@ private:
     Array<QueuedClipEvent> events_;
     Array<AnimationStateChange> stateChanges_;
     Array<AnimationStateWarning> stateWarnings_;
+    Array<AnimationSyncWarning> syncWarnings_;
     // 상태 기계가 조건을 계산하는 동안만 그 상태 기계의 요청을 가리킨다.
     AnimationTransitionRequests* askedRequests_ = nullptr;
     Array<ClipEventHit> clipHits_;

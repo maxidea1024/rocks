@@ -2,7 +2,9 @@
 
 #include <AnimationGraph/AnimationPlaybackRecord.h>
 #include <AnimationGraph/AnimationPoseRecord.h>
+#include <AnimationGraph/AnimationSyncWarning.h>
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 
 namespace rocks {
@@ -20,6 +22,8 @@ struct AnimationSyncUpdate {
     uint64 update = 0;
     uint64 succeeded = 0;
     double deltaSeconds = 0.0;
+    // 알림을 여기에 더한다. 비어 있지 않아야 한다.
+    Array<AnimationSyncWarning>* warnings = nullptr;
 };
 
 } // namespace rocks

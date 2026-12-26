@@ -141,21 +141,28 @@ player.EndAdvanceWith(data, positionMove);        // 재생 위치가 이 구간
 
 ## 18.8 상태 기계와 값 노드
 
-**`requiredSyncGroup`.** 전이의 속성이다. 조건보다 먼저 보고, 그 그룹에 쓸 수 있는 기억이 없으면 전이하지 않는다. 비우면 보지 않는다. 자동 전이도 같다. 조건과 마찬가지로 앞 갱신의 결과를 본다.
+**지점.** 갱신이 끝나면 이끄는 재생의 자리를 `AnimationSyncPoint`로 남긴다. 앞뒤 마커의 이름과 거기까지의 시간, 이번에 지난 이름, 마커로 맞췄는지다.
 
-**값 노드.** 속성은 모두 이름이다. 그룹이 없거나 마커로 맞추지 않았으면 거짓과 0이다. 빈 이름은 컴파일 오류다. 어디에나 둘 수 있다.
+- 이끄는 클립의 마커 가운데 공통 이름만 본다. 맞추는 계산과 달리 한자리에 겹친 마커도 모두 본다.
+- 반복하면 클립의 끝은 처음과 같은 지점이다. 반복하지 않으면 첫 마커 앞에는 앞의 마커가, 마지막 마커 뒤에는 뒤의 마커가 없다.
+- 마커에 딱 닿으면 그 마커가 앞의 마커이고, 그 갱신에 지난 것이다. 떠난 자리의 마커는 다시 세지 않는다. 그래서 갱신을 어떻게 나눠도 한 번씩 센다.
+- 그룹의 지점으로 옮긴 만큼은 지난 것이 아니다. 지난 이름은 겹치지 않게 하나씩 남긴다.
+
+**`requiredSyncGroup`.** 전이의 속성이다. 비우면 보지 않는다. 앞 갱신에 그 그룹이 있었고, 마커로 맞췄다면 앞뒤 마커가 모두 있었을 때만 전이한다. 비율로 맞췄으면 늘 통과한다(UE와 같다). `minTimeBeforeReentry`와 `onlyWhenActive` 다음, 조건과 자동 전이의 규칙보다 먼저 본다. 이 속성이 있으면 늘 참인 전이도 막힐 수 있으므로 `BlockedTransition`과 `EntryMayBlock`을 정할 때 막히지 않는 전이로 치지 않는다.
+
+**값 노드.** 분류는 `Sync`다. `ordered` 말고는 속성이 모두 이름이다. 그룹이 없거나 마커로 맞추지 않았으면 거짓과 0이다. 빈 이름은 컴파일 오류다. 어디에나 둘 수 있다.
 
 | 종류 | 속성 | 출력 | UE |
 |---|---|---|---|
-| `SyncBetweenMarkers` | `group`, `previous`, `next`, `ordered`(참) | `Result` Bool. `ordered`가 거짓이면 둘의 순서를 바꿔도 참 | `IsSyncGroupBetweenMarkers` |
-| `SyncMarkerPassed` | `group`, `marker` | `Result` Bool. 앞 갱신에서 이끄는 재생이 지났는지 | `HasMarkerBeenHitThisFrame` |
-| `SyncMarkerTime` | `group`, `marker` | `Seconds` Float, `Found` Bool | `GetTimeToClosestMarker` |
+| `SyncBetweenMarkers` | `syncGroup`, `previous`, `next`, `ordered`(참) | `Result` Bool. `ordered`가 거짓이면 둘의 순서를 바꿔도 참 | `IsSyncGroupBetweenMarkers` |
+| `SyncMarkerPassed` | `syncGroup`, `marker` | `Result` Bool. 앞 갱신에서 이끄는 재생이 지났는지 | `HasMarkerBeenHitThisFrame` |
+| `SyncMarkerTime` | `syncGroup`, `marker` | `Seconds` Float, `Found` Bool | `GetTimeToClosestMarker` |
 
-- `SyncMarkerTime`은 바로 앞과 바로 뒤의 마커만 본다. 둘 다 그 이름이면 가까운 쪽이다. 지난 마커는 음수다. 시간은 이끄는 재생의 클립 시간이고 배율을 넣지 않는다.
+- `SyncMarkerTime`은 바로 앞과 바로 뒤의 마커만 본다. 둘 다 그 이름이면 가까운 쪽이고, 같으면 앞의 것이다. 지난 마커는 0이거나 음수다. 시간은 이끄는 재생의 클립 시간이고 배율을 넣지 않는다.
 - 이름은 공통 이름만 있다. 그룹에 없는 이름은 찾지 못한다.
 - 게임 코드는 `AnimationGraphInstance::SyncGroup(name)`으로 같은 것을 읽는다. 컴포넌트에 내놓는 것은 AG8이다.
 
-**경고.** 순서가 맞지 않는 재생이 있으면 `AnimationSyncWarning`(그룹, 이끄는 클립과 따르는 클립의 번호)을 남긴다. 그룹마다 한 번이다. 컴포넌트가 클립의 이름과 함께 로그로 낸다.
+**경고.** 순서가 맞지 않는 재생이 있으면 `AnimationSyncWarning`(그룹, 이끄는 클립과 따르는 클립의 번호)을 남긴다. 그룹마다 한 번이고, 되돌려도 다시 알리지 않는다. 목록은 상태가 바뀐 기록(`StateChanges`)과 같이 다음 갱신까지 쓸 수 있다. 컴포넌트가 로그로 낸다. 클립은 "블렌드 1의 클립 3"처럼 참조 배열의 번호로 적는다.
 
 ## 18.9 컴포지션
 

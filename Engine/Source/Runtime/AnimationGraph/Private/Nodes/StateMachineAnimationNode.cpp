@@ -266,6 +266,11 @@ bool StateMachineNode::IsReady(AnimationUpdateContext& update, Context& context,
         return false;
     }
 
+    if (!transition.requiredSyncGroup.IsNone() &&
+        !context.IsSyncGroupUsable(transition.requiredSyncGroup)) {
+        return false;
+    }
+
     if (!transition.automatic) {
         return context.IsTrue(transition.condition, requests_);
     }

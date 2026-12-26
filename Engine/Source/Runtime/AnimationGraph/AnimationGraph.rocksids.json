@@ -920,6 +920,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationStateTransitionProperties::requiredSyncGroup",
+      "id": "45b008b22a734738b4bc849bb4c53cca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationStateTransitionProperties::startedEvent",
       "id": "23cf560b97a7420d84f3979b211ba284",
       "aliases": [],
@@ -936,6 +943,48 @@
       "kind": "field",
       "name": "rocks::AnimationStateValueProperties::state",
       "id": "83eb8192e02f4c0fb7918daee3332670",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationSyncBetweenProperties::next",
+      "id": "dcef05324fb74fb9a4475e067b4d677a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationSyncBetweenProperties::ordered",
+      "id": "3bb7b40920df43aa8d7f55e2e16e776c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationSyncBetweenProperties::previous",
+      "id": "62fe9216a28149cc89ae43d56c3fe70f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationSyncBetweenProperties::syncGroup",
+      "id": "27b4159ff4f2450d954d97d8c5f9f778",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationSyncMarkerProperties::marker",
+      "id": "5194ec90e4774b12a028156652be9056",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationSyncMarkerProperties::syncGroup",
+      "id": "1e7f955dc91c430786fb686090859cd0",
       "aliases": [],
       "retired": false
     },
@@ -1412,6 +1461,20 @@
       "kind": "type",
       "name": "rocks::AnimationStateValueProperties",
       "id": "779003e812d546a088b124c212e29bf3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationSyncBetweenProperties",
+      "id": "9fb9bfb0047f43b29d182446ba901d7a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationSyncMarkerProperties",
+      "id": "7bf540f0989c4856815442594317312b",
       "aliases": [],
       "retired": false
     },

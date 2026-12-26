@@ -44,6 +44,9 @@ inline constexpr StringView AnimationStateRemainingSecondsNodeKey =
 inline constexpr StringView AnimationStateRemainingFractionNodeKey =
     "Animation.StateRemainingFraction";
 inline constexpr StringView AnimationTransitionRequestedNodeKey = "Animation.TransitionRequested";
+inline constexpr StringView AnimationSyncBetweenMarkersNodeKey = "Animation.SyncBetweenMarkers";
+inline constexpr StringView AnimationSyncMarkerPassedNodeKey = "Animation.SyncMarkerPassed";
+inline constexpr StringView AnimationSyncMarkerTimeNodeKey = "Animation.SyncMarkerTime";
 inline constexpr StringView AnimationTransitionSourceNodeKey = "Animation.TransitionSource";
 inline constexpr StringView AnimationTransitionTargetNodeKey = "Animation.TransitionTarget";
 inline constexpr StringView AnimationTransitionSecondsNodeKey = "Animation.TransitionSeconds";

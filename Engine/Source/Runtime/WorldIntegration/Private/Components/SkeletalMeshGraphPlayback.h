@@ -118,8 +118,8 @@ public:
 
     // 파라미터와 적어 둔 전이 요청을 넣고 갱신한다. 오류: AnimationGraphInstance::Update와 같다.
     Result<void> Update(const AnimationGraphStep& step) noexcept;
-    // 방금 갱신에서 상태 기계가 알린 것을 Warning 로그로 낸다.
-    void ReportStateWarnings(const SkinnedMeshShared& mesh) const noexcept;
+    // 방금 갱신에서 상태 기계와 동기 그룹이 알린 것을 Warning 로그로 낸다.
+    void ReportUpdateWarnings(const SkinnedMeshShared& mesh) const noexcept;
 
     // --- 이벤트 ---
 

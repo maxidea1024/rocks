@@ -178,6 +178,8 @@ TEST(AnimationGraphSyncMemory_AFailedUpdateIsMadeUpLater) {
         // 실패한 갱신의 재생이 어디까지 갔든 다음 갱신이 이어진다.
         REQUIRE(instance.Update(step) && instance.Update(step));
         CHECK(scene.InPhase(0, 1) && scene.InPhase(2, 3));
+        const Optional<AnimationSyncPoint> point = instance.SyncGroup(scene.N("Hands"));
+        CHECK(point && point->IsUsable());
         CHECK(
             Near(scene.Travel(0).endSeconds - scene.Travel(0).startSeconds, 0.125, SyncTolerance));
     }

@@ -1,9 +1,11 @@
 #pragma once
 
 #include <AnimationGraph/AnimationRemainingTime.h>
+#include <AnimationGraph/AnimationSyncPoint.h>
 #include <AnimationGraph/AnimationValueFrame.h>
 #include <Base/Types.h>
 #include <Core/Assert.h>
+#include <Core/Optional.h>
 #include <Core/Text/Name.h>
 #include <Curves/TangentCurve.h>
 
@@ -65,6 +67,10 @@ public:
     float TransitionDuration() const noexcept;
     float TransitionFraction() const noexcept;
     float TransitionAlpha() const noexcept;
+
+    // 앞 갱신이 끝났을 때 동기 그룹이 있는 지점이다(18.8절). 그 갱신에 그룹에 든 재생이 없었으면
+    // 비어 있다. 계산 함수가 끝날 때까지만 쓴다.
+    Optional<AnimationSyncPoint> SyncGroup(Name group) const noexcept;
 
     // 그래프의 커브 표다. index는 AnimationSettingsReader::ReadReference가 준 번호다.
     const TangentCurve& Curve(uint32 index) const noexcept {

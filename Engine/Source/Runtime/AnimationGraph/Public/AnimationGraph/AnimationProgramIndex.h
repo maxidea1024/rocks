@@ -14,4 +14,7 @@ inline constexpr uint32 NoAnimationTransition = 0xffffffffu;
 // pose 입력의 번호가 없다.
 inline constexpr uint32 NoAnimationInput = 0xffffffffu;
 
+// 블렌드의 표본이 아니라 그래프가 바로 재생하는 클립이다(AnimationSyncClip::blend).
+inline constexpr uint32 NoAnimationSyncBlend = 0xffffffffu;
+
 } // namespace rocks

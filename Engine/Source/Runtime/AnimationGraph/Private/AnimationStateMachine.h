@@ -48,6 +48,8 @@ struct AnimationMachineTransition {
     // 초다. 음수면 뜻이 없다.
     float automaticTriggerSeconds = -1.0f;
     float minSecondsBeforeReentry = -1.0f;
+    // 비어 있으면 보지 않는다.
+    Name requiredSyncGroup;
     // 섞는 시간(초)이다.
     float seconds = 0.0f;
     animation_nodes::EasingSettings easing;

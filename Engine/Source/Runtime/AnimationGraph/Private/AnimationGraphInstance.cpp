@@ -30,10 +30,10 @@ usize CountPlaybacks(Span<const AnimationPoseNode> poses) noexcept {
 AnimationGraphInstance::AnimationGraphInstance(Allocator& allocator) noexcept
     : allocator_(allocator), states_(allocator), values_(allocator), records_(allocator),
       playbacks_(allocator), events_(allocator), stateChanges_(allocator),
-      stateWarnings_(allocator), clipHits_(allocator), blendHits_(allocator),
-      slotShares_(allocator), nextSlotShares_(allocator), inertialRequests_(allocator),
-      buffers_(allocator), poseCurves_(allocator), component_(allocator), baseLocal_(allocator),
-      workPose_(allocator), baseCurves_(allocator) {
+      stateWarnings_(allocator), syncWarnings_(allocator), clipHits_(allocator),
+      blendHits_(allocator), slotShares_(allocator), nextSlotShares_(allocator),
+      inertialRequests_(allocator), buffers_(allocator), poseCurves_(allocator),
+      component_(allocator), baseLocal_(allocator), workPose_(allocator), baseCurves_(allocator) {
 }
 
 AnimationGraphInstance::~AnimationGraphInstance() noexcept {
@@ -111,6 +111,7 @@ void AnimationGraphInstance::Reset() noexcept {
     events_.Clear();
     stateChanges_.Clear();
     stateWarnings_.Clear();
+    syncWarnings_.Clear();
     rootMotion_.Reset();
     slotShares_.Clear();
     inertialRequests_.Clear();
@@ -134,6 +135,7 @@ Result<void> AnimationGraphInstance::Update(const AnimationGraphStep& step) noex
     if (status_ != Status::UpdateFailed) {
         stateChanges_.Clear();
         stateWarnings_.Clear();
+        syncWarnings_.Clear();
     }
 
     status_ = Status::UpdateFailed;
@@ -180,6 +182,11 @@ Optional<Transform3f> AnimationGraphInstance::RootMotion() const noexcept {
     RootMotionAccumulator motion = rootMotion_;
     motion.MakeUpToFullWeight();
     return Optional<Transform3f>(motion.Transform());
+}
+
+Optional<AnimationSyncPoint> AnimationGraphInstance::SyncGroup(Name group) const noexcept {
+    ROCKS_ASSERT(binding_);
+    return syncGroups_->Find(group, succeeded_);
 }
 
 Result<void> AnimationGraphInstance::UpdateGraph() noexcept {

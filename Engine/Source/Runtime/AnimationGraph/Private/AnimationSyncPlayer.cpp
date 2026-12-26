@@ -115,6 +115,19 @@ const AnimationClipData* AnimationSyncPlayer::MarkerClip() const noexcept {
                : blendData_->clips[blendData_->samples[leading_].clip].data.Get();
 }
 
+AnimationSyncClip AnimationSyncPlayer::MarkerClipIndex() const noexcept {
+    ROCKS_ASSERT(MarkerClip() != nullptr);
+    AnimationSyncClip index;
+    if (clip_ != nullptr) {
+        index.clip = clip_->Clip();
+        return index;
+    }
+
+    index.blend = blend_->Blend();
+    index.clip = blendData_->samples[leading_].clip;
+    return index;
+}
+
 double AnimationSyncPlayer::Seconds() const noexcept {
     if (clip_ != nullptr) {
         return clip_->start_;

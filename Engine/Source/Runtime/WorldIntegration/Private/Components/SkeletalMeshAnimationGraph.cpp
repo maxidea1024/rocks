@@ -446,7 +446,7 @@ Result<void> SkeletalMeshComponent::UpdateAnimationGraph(double deltaSeconds,
         return updated;
     }
 
-    graphPlayback_->ReportStateWarnings(*LoadedSkinnedMesh());
+    graphPlayback_->ReportUpdateWarnings(*LoadedSkinnedMesh());
 
     // Slot 노드가 읽었거나, 그래프에 보이지 않아 섞을 것이 없는 요청이다.
     if (animationCompositions_) {

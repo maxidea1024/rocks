@@ -297,6 +297,7 @@ Result<void> RegisterBuiltInAnimationNodes(AnimationNodeRegistry& registry) noex
         animation_nodes::LogicNodes(),      animation_nodes::ConversionNodes(),
         animation_nodes::VectorNodes(),     animation_nodes::StateMachineNodes(),
         animation_nodes::StateValueNodes(), animation_nodes::TransitionNodes(),
+        animation_nodes::SyncValueNodes(),
     };
 
     if (registry.Find(groups[0][0].key) != nullptr) {

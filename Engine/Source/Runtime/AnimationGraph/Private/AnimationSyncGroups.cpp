@@ -4,6 +4,7 @@
 #include <AnimationRuntime/SyncMarkerCoordinate.h>
 #include <AnimationRuntime/SyncMarkerPlace.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
 
 namespace rocks {
 namespace animation_sync_groups {
@@ -36,8 +37,8 @@ float ScoreOf(AnimationSyncRole role, float weight) noexcept {
 }
 
 // 마지막으로 성공한 갱신이나 그 뒤의 실패한 갱신에 있었는지다.
-bool WasRecent(uint64 past, const AnimationSyncUpdate& update) noexcept {
-    return past != 0 && past >= update.succeeded;
+bool WasRecent(uint64 past, uint64 succeeded) noexcept {
+    return past != 0 && past >= succeeded;
 }
 
 } // namespace animation_sync_groups
@@ -46,6 +47,18 @@ void AnimationSyncGroups::Reset() noexcept {
     for (AnimationSyncGroup& group : groups_) {
         group.update = 0;
     }
+}
+
+Optional<AnimationSyncPoint> AnimationSyncGroups::Find(Name name, uint64 succeeded) const noexcept {
+    for (const AnimationSyncGroup& group : groups_) {
+        if (group.name == name && animation_sync_groups::WasRecent(group.update, succeeded)) {
+            AnimationSyncPoint point = group.point;
+            point.passed = group.passed.View();
+            return Optional<AnimationSyncPoint>(point);
+        }
+    }
+
+    return Optional<AnimationSyncPoint>();
 }
 
 Result<void> AnimationSyncGroups::Advance(const AnimationSyncUpdate& update) noexcept {
@@ -135,7 +148,7 @@ Result<void> AnimationSyncGroups::Join(const AnimationSyncUpdate& update, uint32
     member.group = group.Value();
     member.role = role;
     member.score = ScoreOf(role, weight);
-    member.continues = WasRecent(sync.update, update) && sync.group == name;
+    member.continues = WasRecent(sync.update, update.succeeded) && sync.group == name;
     return members_.TryPushBack(member);
 }
 
@@ -146,9 +159,9 @@ Result<uint32> AnimationSyncGroups::FindOrAddGroup(Name name) noexcept {
         }
     }
 
-    AnimationSyncGroup added;
+    AnimationSyncGroup added(allocator_);
     added.name = name;
-    if (auto pushed = groups_.TryPushBack(added); !pushed) {
+    if (auto pushed = groups_.TryPushBack(Move(added)); !pushed) {
         return Result<uint32>::Failure(pushed.Error());
     }
 
@@ -204,11 +217,22 @@ Result<void> AnimationSyncGroups::AdvanceGroup(const AnimationSyncUpdate& update
     AnimationSyncPlayer& lead = players_[leader.player];
     const bool usesMemory = !leader.continues && !lead.IsSample() &&
                             !lead.Record().settings.startAtOwnPosition &&
-                            WasRecent(memory.update, update);
+                            WasRecent(memory.update, update.succeeded);
     AnimationSyncMarkerTable::Track memoryTrack;
     bool usesMarkers = false;
     if (auto built = BuildTracks(memory, usesMemory, memoryTrack, usesMarkers); !built) {
         return built;
+    }
+
+    if (usesMarkers) {
+        // 아래의 Locate가 실패하지 않게 한다.
+        if (auto reserved = memory.passed.TryReserve(markers_.CommonCount()); !reserved) {
+            return reserved;
+        }
+
+        if (auto warned = WarnMismatch(update, memory); !warned) {
+            return warned;
+        }
     }
 
     Lead(memory, usesMemory, memoryTrack, usesMarkers);
@@ -248,6 +272,13 @@ Result<void> AnimationSyncGroups::AdvanceGroup(const AnimationSyncUpdate& update
     memory.seconds = memory.clip != nullptr ? lead.Travel().endSeconds : 0.0;
     memory.loop = lead.Loops();
     memory.ratio = move.to;
+    if (usesMarkers) {
+        markers_.Locate(*memory.clip, lead.Travel(), memory.loop, memory);
+    } else {
+        memory.point = AnimationSyncPoint();
+        memory.passed.Clear();
+    }
+
     return Result<void>::Success();
 }
 
@@ -297,6 +328,28 @@ Result<void> AnimationSyncGroups::BuildTracks(const AnimationSyncGroup& group, b
     }
 
     usesMarkers = true;
+    return Result<void>::Success();
+}
+
+Result<void> AnimationSyncGroups::WarnMismatch(const AnimationSyncUpdate& update,
+                                               AnimationSyncGroup& group) noexcept {
+    for (usize at = 1; at < order_.Size() && !group.warned; ++at) {
+        const AnimationSyncPlayer& follower = players_[At(at).player];
+        if (follower.MarkerClip() == nullptr || At(at).track.matches) {
+            continue;
+        }
+
+        AnimationSyncWarning warning;
+        warning.group = group.name;
+        warning.leader = players_[At(0).player].MarkerClipIndex();
+        warning.follower = follower.MarkerClipIndex();
+        if (auto pushed = update.warnings->TryPushBack(warning); !pushed) {
+            return pushed;
+        }
+
+        group.warned = true;
+    }
+
     return Result<void>::Success();
 }
 

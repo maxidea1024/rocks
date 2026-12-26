@@ -51,6 +51,7 @@ struct TransitionOptions {
     float minReentry = -1.0f;
     bool allowSelf = false;
     bool onlyWhenActive = false;
+    StringView requiredSyncGroup;
     // 알림의 이름이다.
     StringView started;
     StringView ended;
@@ -147,6 +148,7 @@ struct MachineBuilder {
                        writer.WriteFloat("minTimeBeforeReentry", options.minReentry) &&
                        writer.WriteBool("allowSelf", options.allowSelf) &&
                        writer.WriteBool("onlyWhenActive", options.onlyWhenActive) &&
+                       writer.WriteText("requiredSyncGroup", options.requiredSyncGroup) &&
                        writer.WriteText("startedEvent", options.started) &&
                        writer.WriteText("endedEvent", options.ended) &&
                        writer.WriteText("interruptedEvent", options.interrupted);

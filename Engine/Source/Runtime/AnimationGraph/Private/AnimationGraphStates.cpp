@@ -185,6 +185,11 @@ bool AnimationStateMachineContext::IsTrue(const AnimationCondition& condition,
     return instance_.values_.Value(condition.value).AsBool();
 }
 
+bool AnimationStateMachineContext::IsSyncGroupUsable(Name group) const noexcept {
+    const Optional<AnimationSyncPoint> point = instance_.SyncGroup(group);
+    return point && point->IsUsable();
+}
+
 AnimationRemainingTime
 AnimationStateMachineContext::RemainingTime(const AnimationMachineState& state,
                                             uint64 enteredUpdate) const noexcept {
@@ -281,6 +286,11 @@ float AnimationValueContext::TransitionFraction() const noexcept {
 float AnimationValueContext::TransitionAlpha() const noexcept {
     const AnimationActiveTransition* const active = ActiveTransition();
     return active != nullptr ? active->alpha : 1.0f;
+}
+
+Optional<AnimationSyncPoint> AnimationValueContext::SyncGroup(Name group) const noexcept {
+    return frame_.instance != nullptr ? frame_.instance->SyncGroup(group)
+                                      : Optional<AnimationSyncPoint>();
 }
 
 bool AnimationValueContext::IsTransitionRequested(Name name) const noexcept {

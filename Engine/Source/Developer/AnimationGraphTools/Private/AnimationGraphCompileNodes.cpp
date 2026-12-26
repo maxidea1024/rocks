@@ -7,8 +7,6 @@
 #include <AnimationGraph/AnimationProgramLimits.h>
 #include <AnimationGraph/AnimationReferenceSink.h>
 #include <AnimationGraph/AnimationSettingsReader.h>
-#include <AnimationGraph/AnimationSyncMethod.h>
-#include <AnimationGraph/AnimationSyncRole.h>
 #include <Core/Guid.h>
 #include <Core/Memory/FrameArena.h>
 #include <NodeGraph/NodePropertyReader.h>
@@ -27,15 +25,6 @@ StringView PoseSpaceMessage(AnimationPoseRule rule) noexcept {
     default:
         return "The input must be a normal pose, not an additive one";
     }
-}
-
-bool IsSampleKey(StringView key) noexcept {
-    return key == AnimationClipSampleNodeKey || key == AnimationBlendSampleNodeKey;
-}
-
-bool HasSyncProperties(StringView key) noexcept {
-    return key == AnimationSyncNodeKey || key == AnimationClipNodeKey ||
-           key == AnimationBlendNodeKey || IsSampleKey(key);
 }
 
 bool IsStateValueKey(StringView key) noexcept {
@@ -90,7 +79,7 @@ Result<void> AnimationGraphCompilation::CheckNodes() noexcept {
             }
         }
 
-        if (resolved && HasSyncProperties(type.key)) {
+        if (resolved) {
             if (auto checked = CheckSync(index, resolved); !checked) {
                 return checked;
             }
@@ -388,39 +377,6 @@ Result<void> AnimationGraphCompilation::CheckRequestName(uint32 index, bool& nam
     named = !text.Value().IsEmpty();
     return named ? Result<void>::Success()
                  : Report(Code::EmptyName, index, Name(), "The transition request has no name");
-}
-
-Result<void> AnimationGraphCompilation::CheckSync(uint32 index, bool& isValid) noexcept {
-    const AnimationNodeType& type = *nodes_[index].type;
-    auto reader = OpenAnimationNodeProperties(type, PropertiesOf(index), allocator_);
-    if (!reader) {
-        return ReportUnless(reader.Error(), Code::InvalidProperties, index, Name(),
-                            "The sync properties cannot be read");
-    }
-
-    // 읽지 못하거나 범위 밖인 값은 CheckSettings가 알린다.
-    bool usesName = type.key == AnimationSyncNodeKey;
-    if (!usesName) {
-        const auto method = reader.Value().ReadInteger("syncMethod", 0);
-        usesName = method && method.Value() == static_cast<int64>(AnimationSyncMethod::Group);
-    }
-
-    const auto group = reader.Value().ReadText("syncGroup");
-    if (usesName && group && NameTextEquals(group.Value(), StringView())) {
-        isValid = false;
-        return Report(Code::EmptyName, index, Name(), "The sync group has no name");
-    }
-
-    const auto role = reader.Value().ReadInteger("syncRole", 0);
-    if (IsSampleKey(type.key) && role && role.Value() >= 0 &&
-        role.Value() < AnimationSyncRoleCount &&
-        !CanSampleTakeSyncRole(static_cast<AnimationSyncRole>(role.Value()))) {
-        isValid = false;
-        return Report(Code::InvalidProperties, index, Name(),
-                      "A sample cannot follow a sync group. Use a role that leads");
-    }
-
-    return Result<void>::Success();
 }
 
 Result<void> AnimationGraphCompilation::CheckSlot(uint32 index, bool& named) noexcept {

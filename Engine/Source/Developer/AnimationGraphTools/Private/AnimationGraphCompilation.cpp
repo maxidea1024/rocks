@@ -72,11 +72,12 @@ AnimationGraphCompilation::AnimationGraphCompilation(
       names_(input.registry.Names()), scopes_(allocator), flats_(allocator), owners_(allocator),
       nodes_(allocator), byId_(allocator), incoming_(allocator), pins_(allocator),
       inputs_(allocator), rerouteEnds_(allocator), values_(allocator), parameters_(allocator),
-      savedPoses_(allocator), slots_(allocator), references_(allocator), machines_(allocator),
-      machineStates_(allocator), machineTransitions_(allocator), machineAliases_(allocator),
-      aliasStates_(allocator), machineOutgoing_(allocator), machineNames_(allocator),
-      stateNames_(allocator), links_(allocator), reached_(allocator), poseOrder_(allocator),
-      stack_(allocator), tables_(allocator), nodeTypes_(allocator), constants_(allocator) {
+      savedPoses_(allocator), slots_(allocator), syncGroups_(allocator), references_(allocator),
+      machines_(allocator), machineStates_(allocator), machineTransitions_(allocator),
+      machineAliases_(allocator), aliasStates_(allocator), machineOutgoing_(allocator),
+      machineNames_(allocator), stateNames_(allocator), links_(allocator), reached_(allocator),
+      poseOrder_(allocator), stack_(allocator), tables_(allocator), nodeTypes_(allocator),
+      constants_(allocator) {
 }
 
 Result<void> AnimationGraphCompilation::Run(Array<uint8>& out) noexcept {
@@ -91,9 +92,10 @@ Result<void> AnimationGraphCompilation::Run(Array<uint8>& out) noexcept {
         &AnimationGraphCompilation::FindRoots,         &AnimationGraphCompilation::Gather,
         &AnimationGraphCompilation::LinkMachineInputs, &AnimationGraphCompilation::CheckCycles,
         &AnimationGraphCompilation::CheckNodes,        &AnimationGraphCompilation::CheckPoseUses,
-        &AnimationGraphCompilation::CheckMachines,     &AnimationGraphCompilation::OrderPoses,
-        &AnimationGraphCompilation::CheckPoseSpaces,   &AnimationGraphCompilation::BuildCommands,
-        &AnimationGraphCompilation::BuildPoses,        &AnimationGraphCompilation::BuildMachines,
+        &AnimationGraphCompilation::CheckMachines,     &AnimationGraphCompilation::CheckSyncGroups,
+        &AnimationGraphCompilation::OrderPoses,        &AnimationGraphCompilation::CheckPoseSpaces,
+        &AnimationGraphCompilation::BuildCommands,     &AnimationGraphCompilation::BuildPoses,
+        &AnimationGraphCompilation::BuildMachines,
     };
     for (const Step step : Steps) {
         if (auto done = (this->*step)(); !done) {
