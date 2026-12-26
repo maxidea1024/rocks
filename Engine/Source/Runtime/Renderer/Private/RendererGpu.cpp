@@ -2411,6 +2411,7 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     scene.latestGtaoHistory.Clear();
     scene.previousGtaoHistory.Clear();
     scene.radiaGather.Release(retired);
+    scene.rayShadowHistory.Release(retired);
     for (const ScreenSpaceReflectionHistoryEntry& entry : scene.latestSsrHistory) {
         if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
             Log::Error(LogRenderer,
@@ -6776,6 +6777,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
     buffers.latestGtaoHistory.Clear();
     if (auto begun = buffers.radiaGather.BeginFrame(handles, frameViews, retired); !begun) {
+        return begun;
+    }
+
+    if (auto begun = buffers.rayShadowHistory.BeginFrame(handles, frameViews, retired); !begun) {
         return begun;
     }
 
@@ -13637,7 +13642,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 rayShadow.gbufferD = lighting.gbufferD;
                 rayShadow.subsurfaceProfileAtlas = lighting.subsurfaceProfileAtlas;
                 rayShadow.lightData = lighting.lightData;
-                auto rayShadowMask = AddRayShadows(sceneFrame, scene, view, rayShadow);
+                rayShadow.velocity = output.velocity;
+                auto rayShadowMask = AddRayShadows(sceneFrame, buffers, scene, view, rayShadow);
                 if (!rayShadowMask) {
                     return Result<void>::Failure(rayShadowMask.Error());
                 }

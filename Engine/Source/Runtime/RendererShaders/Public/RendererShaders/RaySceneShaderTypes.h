@@ -24,6 +24,13 @@ ROCKS_SHADER_TYPE_NAME(RaySceneTraceSampleComputeType, "RaySceneTraceSampleCompu
 ROCKS_SHADER_TYPE_NAME(RaySceneVisualizeComputeType, "RaySceneVisualizeCompute");
 // 광원 하나의 그림자를 화면 마스크에 쓰는 CS다(8×8 묶음 — 7장).
 ROCKS_SHADER_TYPE_NAME(RayShadowTraceComputeType, "RayShadowTraceCompute");
+// 그 잡음을 없애는 CS들이다(8×8 묶음 — 7.5절): 표면 모으기, 신호로 바꾸기, 이웃과 섞기, 지난
+// 프레임과 섞기, 마스크 쓰기.
+ROCKS_SHADER_TYPE_NAME(RayShadowSurfaceComputeType, "RayShadowSurfaceCompute");
+ROCKS_SHADER_TYPE_NAME(RayShadowPrepareComputeType, "RayShadowPrepareCompute");
+ROCKS_SHADER_TYPE_NAME(RayShadowFilterComputeType, "RayShadowFilterCompute");
+ROCKS_SHADER_TYPE_NAME(RayShadowTemporalComputeType, "RayShadowTemporalCompute");
+ROCKS_SHADER_TYPE_NAME(RayShadowResolveComputeType, "RayShadowResolveCompute");
 
 // 자원의 이름이다(PipelineBindingNames에 적는다). 앞의 셋은 장면을 읽는 모든 셰이더가 함께 쓴다
 // (RayTracing/RaySceneCommon.rsh).
@@ -44,5 +51,8 @@ inline constexpr char RaySceneTraceResultsName[] = "raySceneTraceResults";
 inline constexpr char RaySceneVisualizeOutputName[] = "raySceneVisualizeOutput";
 inline constexpr char RayShadowLightDataName[] = "rayShadowLightData";
 inline constexpr char RayShadowMaskOutputName[] = "rayShadowMaskOutput";
+inline constexpr char RayShadowDistanceOutputName[] = "rayShadowDistanceOutput";
+inline constexpr char RayShadowSurfaceOutputName[] = "rayShadowSurfaceOutput";
+inline constexpr char RayShadowSignalOutputName[] = "rayShadowSignalOutput";
 
 } // namespace rocks::render

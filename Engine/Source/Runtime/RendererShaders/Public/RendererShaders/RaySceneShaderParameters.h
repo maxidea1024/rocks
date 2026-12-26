@@ -100,6 +100,8 @@ struct alignas(16) RayShadowTraceParameters {
     GraphTextureUavParameter<
         shader::ShaderRWTexture2DArray<shader::ShaderFloat2, shader::ShaderImageRg16f>>
         rayShadowMaskOutput;
+    GraphTextureUavParameter<shader::ShaderRWTexture2DArray<float, shader::ShaderImageR16f>>
+        rayShadowDistanceOutput;
 };
 
 // 그 dispatch별 상수다(48 byte — 광원마다 하나): rayShadowControl = (광원 번호, 픽셀마다의 광선 수,
@@ -110,6 +112,78 @@ struct alignas(16) RayShadowTraceConstants {
     shader::ShaderUint4 rayShadowControl;
     shader::ShaderFloat4 rayShadowBias;
     shader::ShaderFloat4 rayShadowFade;
+};
+
+// 그림자의 잡음을 없애는 CS들이다(7.5절). 표면 텍스처를 만드는 CS의 자원이다(엔진 타입
+// RayShadowSurfaceCompute).
+ROCKS_SHADER_PARAMETERS(Name = "RayShadowSurface")
+struct alignas(16) RayShadowSurfaceParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> rayShadowLightData;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat2, shader::ShaderImageRg32f>>
+        rayShadowSurfaceOutput;
+};
+
+// 마스크와 거리를 신호로 바꾸는 CS의 자원이다(엔진 타입 RayShadowPrepareCompute).
+ROCKS_SHADER_PARAMETERS(Name = "RayShadowPrepare")
+struct alignas(16) RayShadowPrepareParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> rayShadowLightData;
+    GraphTextureParameter<shader::ShaderTexture2D<shader::ShaderFloat2>> rayShadowSurface;
+    GraphTextureParameter<shader::ShaderTexture2DArray<shader::ShaderFloat2>> rayShadowMask;
+    GraphTextureParameter<shader::ShaderTexture2DArray<float>> rayShadowDistance;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2DArray<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        rayShadowSignalOutput;
+};
+
+// 신호를 이웃과 섞는 CS의 자원이다(엔진 타입 RayShadowFilterCompute).
+ROCKS_SHADER_PARAMETERS(Name = "RayShadowFilter")
+struct alignas(16) RayShadowFilterParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> rayShadowLightData;
+    GraphTextureParameter<shader::ShaderTexture2D<shader::ShaderFloat2>> rayShadowSurface;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> rayShadowSignal;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2DArray<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        rayShadowSignalOutput;
+};
+
+// 신호를 지난 프레임과 섞는 CS의 자원이다(엔진 타입 RayShadowTemporalCompute). 이력이 없으면
+// rayShadowPrevious*는 1 × 1 텍스처이고 읽지 않는다. velocity가 없으면 sceneVelocity는 아무
+// 텍스처다.
+ROCKS_SHADER_PARAMETERS(Name = "RayShadowTemporal")
+struct alignas(16) RayShadowTemporalParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> rayShadowLightData;
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneVelocity;
+    GraphTextureParameter<shader::ShaderTexture2D<shader::ShaderFloat2>> rayShadowSurface;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> rayShadowSignal;
+    GraphTextureParameter<shader::ShaderTexture2D<shader::ShaderFloat2>> rayShadowPreviousSurface;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> rayShadowPreviousSignal;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2DArray<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        rayShadowSignalOutput;
+};
+
+// 조명이 읽는 마스크를 쓰는 CS의 자원이다(엔진 타입 RayShadowResolveCompute).
+ROCKS_SHADER_PARAMETERS(Name = "RayShadowResolve")
+struct alignas(16) RayShadowResolveParameters {
+    GraphTextureParameter<shader::ShaderTexture2DArray<shader::ShaderFloat2>> rayShadowMask;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> rayShadowSignal;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2DArray<shader::ShaderFloat2, shader::ShaderImageRg16f>>
+        rayShadowMaskOutput;
+};
+
+// 위의 네 CS(표면 제외)가 함께 쓰는 dispatch별 상수다(32 byte — 광원마다 하나):
+// rayShadowDenoiseControl = (광원 번호, 읽는 층, 쓰는 층, 단계의 flag), rayShadowDenoiseKernel =
+// (무늬의 간격(픽셀), 표본 수의 상한, sourceRadius의 배율, 0)이다. RayShadowPrepare의 읽는 층은
+// 마스크의 층, RayShadowResolve의 쓰는 층은 마스크의 층이다.
+ROCKS_SHADER_PARAMETERS(Name = "RayShadowDenoiseRoot", RootConstants)
+struct alignas(16) RayShadowDenoiseConstants {
+    shader::ShaderUint4 rayShadowDenoiseControl;
+    shader::ShaderFloat4 rayShadowDenoiseKernel;
 };
 
 } // namespace rocks::render

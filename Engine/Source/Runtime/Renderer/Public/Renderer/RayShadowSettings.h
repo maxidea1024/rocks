@@ -7,6 +7,27 @@ namespace rocks::render {
 // 한 view에서 광선으로 그림자를 구하는 광원 수의 상한이다(render.ray_shadows.max_lights의 끝 값).
 inline constexpr uint32 RayShadowMaxLights = 16;
 
+// 그림자의 잡음 제거다(7.5.7절 — CVar render.ray_shadows.denoiser.*, UE r.Shadow.Denoiser.*).
+struct RayShadowDenoiserSettings {
+    // 크기가 있는 광원의 잡음을 없앤다. 거짓이면 추적한 마스크를 그대로 쓴다.
+    bool enabled = true;
+    // 재구성에서 모으는 표본 수의 상한(1–56)이다.
+    uint32 reconstructionSamples = 8;
+    // 미리 흐리기를 되풀이하는 수(0–3)다. 되풀이마다 간격이 두 배다.
+    uint32 prefilterPasses = 1;
+    // 지난 프레임의 신호와 섞는다.
+    bool temporal = true;
+    // 섞은 뒤 한 번 더 모으는 표본 수의 상한(1–56)이다. 1이면 모으지 않는다.
+    uint32 historySamples = 1;
+    // 투과하는 빛의 잡음도 없앤다. 거짓이면 추적한 값을 쓴다.
+    bool transmission = true;
+
+    bool operator==(const RayShadowDenoiserSettings&) const noexcept = default;
+};
+
+inline constexpr uint32 RayShadowMaxFilterSamples = 56;
+inline constexpr uint32 RayShadowMaxPrefilterPasses = 3;
+
 // 광선 추적 그림자의 설정이다(Docs/Design/RayScene 7장 — CVar render.ray_shadows.*, UE
 // r.RayTracing.Shadows.*). 길이는 모두 cm다.
 struct RayShadowSettings {
@@ -35,6 +56,7 @@ struct RayShadowSettings {
     // 카메라에서 이 거리들 사이에서 Subsurface·Hair의 그림자를 투과로 바꿔 간다.
     float subsurfaceFadeStart = 4000.0f;
     float subsurfaceFadeEnd = 5000.0f;
+    RayShadowDenoiserSettings denoiser;
 
     bool operator==(const RayShadowSettings&) const noexcept = default;
 };

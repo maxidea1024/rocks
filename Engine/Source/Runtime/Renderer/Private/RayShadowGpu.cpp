@@ -9,22 +9,13 @@
 
 #include "EngineComputeDispatch.h"
 #include "PostPassHelpers.h"
+#include "RayShadowPasses.h"
 
 namespace rocks::render {
 
 namespace {
 
 TraceScopeName RayShadowPassName("Renderer.RayShadow");
-
-graphics::PipelineBindingNames RayShadowNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = RaySceneName;
-    names.bufferViews[1] = RayGeometriesName;
-    names.bufferViews[2] = RayTrianglesName;
-    names.bufferViews[3] = RayShadowLightDataName;
-    names.writableTextures[0] = RayShadowMaskOutputName;
-    return names;
-}
 
 bool HasRayShadowInputs(const RayShadowInputs& inputs) noexcept {
     return !inputs.scene.scene.IsNull() && !inputs.scene.geometries.IsNull() &&
@@ -35,7 +26,75 @@ bool HasRayShadowInputs(const RayShadowInputs& inputs) noexcept {
            !inputs.lights.IsEmpty() && inputs.lights.Size() <= RayShadowMaxLights;
 }
 
+// CS 하나를 연다.
+Result<void>
+OpenRayShadowStage(Allocator& allocator, ShaderSet& shaders, const SharedConstantSlotTable& slots,
+                   const shader::ShaderTypeName& type, const shader::ShaderParameterLayout& layout,
+                   const graphics::PipelineBindingNames& names, RayShadowStage& out) noexcept {
+    auto pass = post_pass::OpenPass(allocator, shaders, type, 0, layout, names);
+    if (!pass) {
+        return Result<void>::Failure(pass.Error());
+    }
+
+    if (!shaders.EntryFeaturesSupported(pass.Value().entry)) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    const char* reason = nullptr;
+    const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(pass.Value().entry)};
+    auto slotMap = SharedConstantSlotMap::Build(slots, stages, &reason);
+    if (!slotMap) {
+        Log::Error(LogRenderer, "Renderer {Type} shared constant map failed: {Reason}", type.name,
+                   reason != nullptr ? reason : "no reason");
+        return Result<void>::Failure(slotMap.Error());
+    }
+
+    out.pass = Move(pass.Value());
+    out.slots = slotMap.Value();
+    return Result<void>::Success();
+}
+
 } // namespace
+
+graphics::PipelineBindingNames RayShadowStageNames(const char* output,
+                                                   const char* secondOutput) noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[0] = RaySceneName;
+    names.bufferViews[1] = RayGeometriesName;
+    names.bufferViews[2] = RayTrianglesName;
+    names.bufferViews[3] = RayShadowLightDataName;
+    names.writableTextures[0] = output;
+    names.writableTextures[1] = secondOutput;
+    return names;
+}
+
+Result<post_pass::PassTarget> CreateRayShadowLayers(RenderGraph& graph, IntVec2 size, uint32 layers,
+                                                    graphics::PixelFormat format,
+                                                    const char* name) noexcept {
+    using Out = Result<post_pass::PassTarget>;
+    graphics::TextureDesc desc;
+    desc.dimension = graphics::TextureDimension::Texture2DArray;
+    desc.width = static_cast<uint32>(size.x);
+    desc.height = static_cast<uint32>(size.y);
+    desc.arraySize = layers;
+    desc.format = format;
+    desc.usage = graphics::TextureUsage::Storage;
+    auto texture = graph.CreateTexture(desc, name);
+    if (!texture) {
+        return Out::Failure(texture.Error());
+    }
+
+    auto write =
+        post_pass::CreateMipView(graph, texture.Value(), 0, graphics::ViewAccess::ReadWrite);
+    if (!write) {
+        return Out::Failure(write.Error());
+    }
+
+    post_pass::PassTarget target;
+    target.texture = texture.Value();
+    target.write = write.Value();
+    return Out::Success(target);
+}
 
 RayShadowTraceConstants MakeRayShadowTraceConstants(const RayShadowLight& light, uint32 layer,
                                                     const RayShadowSettings& settings) noexcept {
@@ -54,55 +113,58 @@ RayShadowTraceConstants MakeRayShadowTraceConstants(const RayShadowLight& light,
 
 Result<void> OpenRayShadow(Allocator& allocator, ShaderSet& shaders,
                            const SharedConstantSlotTable& slots, RayShadowShaders& out) noexcept {
-    auto trace = post_pass::OpenPass(allocator, shaders, RayShadowTraceComputeType, 0,
-                                     shader::ShaderParameterLayoutOf<RayShadowTraceParameters>(),
-                                     RayShadowNames());
-    if (!trace) {
-        return Result<void>::Failure(trace.Error());
+    struct Request {
+        const shader::ShaderTypeName& type;
+        shader::ShaderParameterLayout layout;
+        graphics::PipelineBindingNames names;
+        RayShadowStage RayShadowShaders::* stage;
+    };
+    const Request requests[] = {
+        {RayShadowTraceComputeType, shader::ShaderParameterLayoutOf<RayShadowTraceParameters>(),
+         RayShadowStageNames(RayShadowMaskOutputName, RayShadowDistanceOutputName),
+         &RayShadowShaders::trace},
+        {RayShadowSurfaceComputeType, shader::ShaderParameterLayoutOf<RayShadowSurfaceParameters>(),
+         RayShadowStageNames(RayShadowSurfaceOutputName), &RayShadowShaders::surface},
+        {RayShadowPrepareComputeType, shader::ShaderParameterLayoutOf<RayShadowPrepareParameters>(),
+         RayShadowStageNames(RayShadowSignalOutputName), &RayShadowShaders::prepare},
+        {RayShadowFilterComputeType, shader::ShaderParameterLayoutOf<RayShadowFilterParameters>(),
+         RayShadowStageNames(RayShadowSignalOutputName), &RayShadowShaders::filter},
+        {RayShadowTemporalComputeType,
+         shader::ShaderParameterLayoutOf<RayShadowTemporalParameters>(),
+         RayShadowStageNames(RayShadowSignalOutputName), &RayShadowShaders::temporal},
+        {RayShadowResolveComputeType, shader::ShaderParameterLayoutOf<RayShadowResolveParameters>(),
+         RayShadowStageNames(RayShadowMaskOutputName), &RayShadowShaders::resolve}};
+    RayShadowShaders opened;
+    for (const Request& request : requests) {
+        if (auto stage = OpenRayShadowStage(allocator, shaders, slots, request.type, request.layout,
+                                            request.names, opened.*request.stage);
+            !stage) {
+            return stage;
+        }
     }
 
-    if (!shaders.EntryFeaturesSupported(trace.Value().entry)) {
-        return Result<void>::Failure(ErrorCode::Unsupported);
-    }
-
-    const char* reason = nullptr;
-    const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(trace.Value().entry)};
-    auto slotMap = SharedConstantSlotMap::Build(slots, stages, &reason);
-    if (!slotMap) {
-        Log::Error(LogRenderer, "Renderer ray shadow shared constant map failed: {Reason}",
-                   reason != nullptr ? reason : "no reason");
-        return Result<void>::Failure(slotMap.Error());
-    }
-
-    out.trace = Move(trace.Value());
-    out.traceSlots = slotMap.Value();
+    out = Move(opened);
     return Result<void>::Success();
 }
 
-Result<GraphTexture> AddRayShadowPasses(RenderGraph& graph, PipelineCache& cache,
-                                        ShaderSet& shaders, const RayShadowShaders& opened,
-                                        const RayShadowInputs& inputs) noexcept {
-    using Out = Result<GraphTexture>;
+Result<RayShadowTargets> AddRayShadowPasses(RenderGraph& graph, PipelineCache& cache,
+                                            ShaderSet& shaders, const RayShadowShaders& opened,
+                                            const RayShadowInputs& inputs) noexcept {
+    using Out = Result<RayShadowTargets>;
     if (!opened.IsOpen() || !HasRayShadowInputs(inputs)) {
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
-    graphics::TextureDesc desc;
-    desc.dimension = graphics::TextureDimension::Texture2DArray;
-    desc.width = static_cast<uint32>(inputs.renderSize.x);
-    desc.height = static_cast<uint32>(inputs.renderSize.y);
-    desc.arraySize = static_cast<uint32>(inputs.lights.Size());
-    desc.format = RayShadowMaskFormat;
-    desc.usage = graphics::TextureUsage::Storage;
-    auto mask = graph.CreateTexture(desc, "RayShadowMask");
-    if (!mask) {
-        return mask;
-    }
-
-    auto write = post_pass::CreateMipView(graph, mask.Value(), 0, graphics::ViewAccess::ReadWrite);
+    const uint32 layers = static_cast<uint32>(inputs.lights.Size());
+    auto mask = CreateRayShadowLayers(graph, inputs.renderSize, layers, RayShadowMaskFormat,
+                                      "RayShadowMask");
+    auto distance = CreateRayShadowLayers(graph, inputs.renderSize, layers, RayShadowDistanceFormat,
+                                          "RayShadowDistance");
     auto* parameters = graph.AllocateParameters<RayShadowTraceParameters>();
-    if (!write || parameters == nullptr) {
-        return Out::Failure(!write ? write.Error() : ErrorCode::OutOfMemory);
+    if (!mask || !distance || parameters == nullptr) {
+        return Out::Failure(!mask       ? mask.Error()
+                            : !distance ? distance.Error()
+                                        : ErrorCode::OutOfMemory);
     }
 
     parameters->rayScene.view = inputs.scene.scene;
@@ -114,20 +176,23 @@ Result<GraphTexture> AddRayShadowPasses(RenderGraph& graph, PipelineCache& cache
     parameters->gbufferB.texture = inputs.gbufferB;
     parameters->gbufferD.texture = inputs.gbufferD;
     parameters->subsurfaceProfileAtlas.texture = inputs.subsurfaceProfileAtlas;
-    parameters->rayShadowMaskOutput.view = write.Value();
-    for (usize layer = 0; layer < inputs.lights.Size(); ++layer) {
-        const RayShadowTraceConstants constants = MakeRayShadowTraceConstants(
-            inputs.lights[layer], static_cast<uint32>(layer), inputs.settings);
+    parameters->rayShadowMaskOutput.view = mask.Value().write;
+    parameters->rayShadowDistanceOutput.view = distance.Value().write;
+    for (uint32 layer = 0; layer < layers; ++layer) {
+        const RayShadowTraceConstants constants =
+            MakeRayShadowTraceConstants(inputs.lights[layer], layer, inputs.settings);
         if (auto traced = engine_compute::AddSharedDispatch(
-                graph, cache, shaders, opened.trace.entry, *opened.trace.map, RayShadowNames(),
-                parameters, constants, *inputs.bindings, opened.traceSlots,
+                graph, cache, shaders, opened.trace.pass.entry, *opened.trace.pass.map,
+                RayShadowStageNames(RayShadowMaskOutputName, RayShadowDistanceOutputName),
+                parameters, constants, *inputs.bindings, opened.trace.slots,
                 post_pass::GroupsOf(inputs.renderSize), RayShadowPassName);
             !traced) {
             return Out::Failure(traced.Error());
         }
     }
 
-    return mask;
+    return AddRayShadowDenoisePasses(graph, cache, shaders, opened, inputs, mask.Value().texture,
+                                     distance.Value().texture);
 }
 
 Result<GraphTexture> CreateRayShadowMaskEmpty(RenderGraph& graph) noexcept {

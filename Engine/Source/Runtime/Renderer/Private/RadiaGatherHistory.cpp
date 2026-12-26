@@ -3,6 +3,7 @@
 #include <Renderer/Renderer.h>
 
 #include "OwnedBuffer.h"
+#include "ViewHistory.h"
 
 namespace rocks::render {
 
@@ -13,11 +14,6 @@ constexpr usize RadiaClosureHistoryTextures = 3;
 constexpr usize RadiaGatherHistoryTextures =
     RadiaViewHistoryTextures + RadiaClosureHistoryTextures * RadiaClosureHistoryCount;
 constexpr char RadiaGatherHistoryLabel[] = "Radia gather history";
-
-bool IsReadyTexture(const RenderHandleTable& handles, RenderHandle texture) noexcept {
-    const auto state = handles.State(texture);
-    return state && state.Value() == RenderResourceState::Ready;
-}
 
 // 만들지 않은 것은 null이다.
 bool IsReadyOrNull(const RenderHandleTable& handles, RenderHandle texture) noexcept {
@@ -52,16 +48,6 @@ bool IsReadyHistory(const RenderHandleTable& handles, const RadiaGatherHistory& 
     }
 
     return true;
-}
-
-bool ContinuesView(Span<const RenderViewResult> views, ViewId view) noexcept {
-    for (const RenderViewResult& result : views) {
-        if (result.view.id == view) {
-            return !result.historyReset;
-        }
-    }
-
-    return false;
 }
 
 void HandBackHistory(RadiaGatherHistory& history, Array<RenderHandle>& retired) noexcept {

@@ -18,6 +18,11 @@ inline constexpr char InstanceFillSource[] = "/Engine/Private/RayTracing/RayInst
 inline constexpr char TraceSampleSource[] = "/Engine/Private/RayTracing/RaySceneTraceSample.rsf";
 inline constexpr char VisualizeSource[] = "/Engine/Private/RayTracing/RaySceneVisualize.rsf";
 inline constexpr char ShadowTraceSource[] = "/Engine/Private/RayTracing/RayShadowTrace.rsf";
+inline constexpr char ShadowSurfaceSource[] = "/Engine/Private/RayTracing/RayShadowSurface.rsf";
+inline constexpr char ShadowPrepareSource[] = "/Engine/Private/RayTracing/RayShadowPrepare.rsf";
+inline constexpr char ShadowFilterSource[] = "/Engine/Private/RayTracing/RayShadowFilter.rsf";
+inline constexpr char ShadowTemporalSource[] = "/Engine/Private/RayTracing/RayShadowTemporal.rsf";
+inline constexpr char ShadowResolveSource[] = "/Engine/Private/RayTracing/RayShadowResolve.rsf";
 
 inline constexpr shader::ShaderParameterLayout TriangleBuildLayouts[] = {
     shader::ShaderParameterLayoutOf<RayTriangleBuildParameters>(),
@@ -36,6 +41,25 @@ inline constexpr shader::ShaderParameterLayout ShadowTraceLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<RayShadowTraceParameters>(),
     shader::ShaderParameterLayoutOf<RayShadowTraceConstants>()};
+inline constexpr shader::ShaderParameterLayout ShadowSurfaceLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<RayShadowSurfaceParameters>()};
+inline constexpr shader::ShaderParameterLayout ShadowPrepareLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<RayShadowPrepareParameters>(),
+    shader::ShaderParameterLayoutOf<RayShadowDenoiseConstants>()};
+inline constexpr shader::ShaderParameterLayout ShadowFilterLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<RayShadowFilterParameters>(),
+    shader::ShaderParameterLayoutOf<RayShadowDenoiseConstants>()};
+inline constexpr shader::ShaderParameterLayout ShadowTemporalLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<RayShadowTemporalParameters>(),
+    shader::ShaderParameterLayoutOf<RayShadowDenoiseConstants>()};
+inline constexpr shader::ShaderParameterLayout ShadowResolveLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<RayShadowResolveParameters>(),
+    shader::ShaderParameterLayoutOf<RayShadowDenoiseConstants>()};
 
 constexpr shader::ShaderTypeDesc
 MakeType(shader::ShaderTypeName name, StringView source,
@@ -43,7 +67,8 @@ MakeType(shader::ShaderTypeName name, StringView source,
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
         name, source, name.name, shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
     desc.parameterLayouts = layouts;
-    // 만드는 CS는 광선을 쏘지 않지만 장면을 읽을 수 있는 형식에만 있으면 된다.
+    // 장면을 만드는 CS와 그림자의 잡음을 없애는 CS는 광선을 쏘지 않지만, 장면을 읽을 수 있는
+    // 형식에만 있으면 된다.
     desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureRayQuery;
     return desc;
 }
@@ -58,5 +83,15 @@ inline constexpr shader::ShaderTypeDesc VisualizeComputeDesc =
     MakeType(RaySceneVisualizeComputeType, VisualizeSource, VisualizeLayouts);
 inline constexpr shader::ShaderTypeDesc ShadowTraceComputeDesc =
     MakeType(RayShadowTraceComputeType, ShadowTraceSource, ShadowTraceLayouts);
+inline constexpr shader::ShaderTypeDesc ShadowSurfaceComputeDesc =
+    MakeType(RayShadowSurfaceComputeType, ShadowSurfaceSource, ShadowSurfaceLayouts);
+inline constexpr shader::ShaderTypeDesc ShadowPrepareComputeDesc =
+    MakeType(RayShadowPrepareComputeType, ShadowPrepareSource, ShadowPrepareLayouts);
+inline constexpr shader::ShaderTypeDesc ShadowFilterComputeDesc =
+    MakeType(RayShadowFilterComputeType, ShadowFilterSource, ShadowFilterLayouts);
+inline constexpr shader::ShaderTypeDesc ShadowTemporalComputeDesc =
+    MakeType(RayShadowTemporalComputeType, ShadowTemporalSource, ShadowTemporalLayouts);
+inline constexpr shader::ShaderTypeDesc ShadowResolveComputeDesc =
+    MakeType(RayShadowResolveComputeType, ShadowResolveSource, ShadowResolveLayouts);
 
 } // namespace rocks::render::ray_scene

@@ -67,6 +67,9 @@ constexpr uint32 MinimumSoftPixels = 200;
 constexpr uint32 MinimumPenumbraPixels = 10;
 // 그림자 맵의 화면과의 차이(빛의 평균에 대한 비율)다.
 constexpr double MappedMeanLimit = 0.1;
+// 잡음을 없앤 마지막 프레임의 평균 오차는 광선 하나의 화면의 이 비율과 이 값보다 작다.
+constexpr double DenoisedShareLimit = 0.5;
+constexpr double DenoisedMeanLimit = 0.03;
 
 bool IsSoft(uint32 light) noexcept {
     return light >= 3;
@@ -207,6 +210,77 @@ double SoftVisibility(const TraceScene& scene, const render::RenderLightDesc& li
     return seen / total;
 }
 
+// 견줄 픽셀 하나다.
+struct ShadowSample {
+    int32 pixel = 0;
+    // 자체발광과, 그림자가 없을 때 광원이 더하는 빛(빨강)이다.
+    double unlit = 0.0;
+    double full = 0.0;
+    // CPU가 구한 보이는 비율이다.
+    double expected = 0.0;
+};
+
+// 빛이 넉넉하고 CPU의 답이 뚜렷한 픽셀을 모은다. 할당에 실패하면 거짓이다.
+bool GatherShadowSamples(const TraceScene& scene, uint32 light, const RayShadowSceneImages& images,
+                         Array<ShadowSample>& samples) noexcept {
+    const render::ViewDesc view = MakeRayShadowSceneView();
+    const radia_test::RadiaCameraRays rays(view, RayShadowSceneSize);
+    const render::RenderLightDesc desc = RayShadowSceneLight(light, RayShadowScenePhase::Traced);
+    const Array<uint8>& unlit = images.Of(RayShadowSceneImage::Unlit);
+    const Array<uint8>& unshadowed = images.Of(RayShadowSceneImage::Unshadowed);
+    const bool soft = IsSoft(light);
+    const int32 stride = soft ? SoftStride : 1;
+    for (int32 y = 0; y < RayShadowSceneSize.y; y += stride) {
+        for (int32 x = 0; x < RayShadowSceneSize.x; x += stride) {
+            ShadowSample sample;
+            sample.pixel = y * RayShadowSceneSize.x + x;
+            const usize pixel = static_cast<usize>(sample.pixel);
+            sample.unlit = radia_test::PixelColor(unlit, pixel).x;
+            sample.full = radia_test::PixelColor(unshadowed, pixel).x - sample.unlit;
+            if (!(sample.full > MinimumLight)) {
+                continue;
+            }
+
+            const Vec3d direction = rays.DirectionOf(x, y);
+            const RayTestHit hit = scene.Trace(view.cameraLocation, direction, DirectionalReach,
+                                               render::RayMaskOpaque);
+            if (!hit.found || hit.ambiguous) {
+                continue;
+            }
+
+            const Vec3d position = view.cameraLocation + direction * hit.distance;
+            if (soft) {
+                sample.expected = SoftVisibility(scene, desc, hit, position);
+            } else {
+                bool visible = false;
+                if (!HardVisibility(scene, desc, hit, position, visible)) {
+                    continue;
+                }
+
+                sample.expected = visible ? 1.0 : 0.0;
+            }
+
+            if (!samples.TryPushBack(sample)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// 화면 하나가 CPU의 답에서 벗어난 만큼의 평균이다. 값이 유한하지 않으면 NaN이다.
+double MeanShadowError(const Array<uint8>& image, const Array<ShadowSample>& samples) noexcept {
+    double sum = 0.0;
+    for (const ShadowSample& sample : samples) {
+        const double lit =
+            radia_test::PixelColor(image, static_cast<usize>(sample.pixel)).x - sample.unlit;
+        sum += math::Abs(lit / sample.full - sample.expected);
+    }
+
+    return sum / math::Max(static_cast<double>(samples.Size()), 1.0);
+}
+
 bool SameBytes(const Array<uint8>& a, const Array<uint8>& b) noexcept {
     return a.Size() == b.Size() && platform::MemoryEquals(a.Data(), b.Data(), a.Size());
 }
@@ -220,13 +294,50 @@ Mat4d RayShadowSceneTransform(uint32 object) noexcept {
            MakeRotation(turn.ToQuaternion()) * Mat4d::Translation(ObjectCenters[object]);
 }
 
+bool BuildRayShadowSceneSteps(bool traces, Array<RayShadowSceneStep>& steps) noexcept {
+    using Phase = RayShadowScenePhase;
+    using Image = RayShadowSceneImage;
+    const auto add = [&](Phase phase, Image image, uint32 light, bool comparesTraced = false,
+                         bool comparesDenoised = false) noexcept {
+        return steps
+            .TryPushBack(RayShadowSceneStep{phase, image, light, comparesTraced, comparesDenoised})
+            .IsOk();
+    };
+    bool ok = add(Phase::Unlit, Image::Unlit, 0);
+    for (uint32 light = 0; ok && light < RayShadowSceneLights; ++light) {
+        ok = add(Phase::Unshadowed, Image::Unshadowed, light) &&
+             add(Phase::Traced, Image::Traced, light) &&
+             add(Phase::Mapped, Image::Mapped, light, true);
+        if (!traces) {
+            continue;
+        }
+
+        if (!IsSoft(light)) {
+            ok = ok && add(Phase::Denoised, Image::DenoisedLast, light, false, true);
+            continue;
+        }
+
+        ok = ok && add(Phase::Raw, Image::Raw, light);
+        for (uint32 index = 0; ok && index < RayShadowSceneDenoisedFrames; ++index) {
+            ok = add(Phase::Denoised, index == 0 ? Image::DenoisedFirst : Image::DenoisedLast,
+                     light);
+        }
+
+        ok = ok && add(Phase::Restarted, Image::Restarted, light, false, true);
+    }
+
+    return ok;
+}
+
 render::RenderLightDesc RayShadowSceneLight(uint32 light, RayShadowScenePhase phase) noexcept {
+    const bool mapped =
+        phase == RayShadowScenePhase::Mapped || phase == RayShadowScenePhase::Unshadowed;
     render::RenderLightDesc desc;
     desc.kind = KindOf(light);
     desc.castShadows = phase != RayShadowScenePhase::Unshadowed;
-    desc.rayShadow = phase == RayShadowScenePhase::Traced ? render::RenderRayShadowMode::Enabled
-                                                          : render::RenderRayShadowMode::Disabled;
-    desc.rayShadowSamples = IsSoft(light) ? SoftSamples : 1;
+    desc.rayShadow =
+        mapped ? render::RenderRayShadowMode::Disabled : render::RenderRayShadowMode::Enabled;
+    desc.rayShadowSamples = IsSoft(light) && phase == RayShadowScenePhase::Traced ? SoftSamples : 1;
     if (desc.kind == render::RenderLightKind::Directional) {
         desc.direction = ToSun;
         desc.color = Vec3d(3.0, 2.5, 2.0);
@@ -266,8 +377,10 @@ render::ViewDesc MakeRayShadowSceneView() noexcept {
 void CheckRayShadowScene(uint32 light, const RayShadowSceneImages& images, bool traces,
                          RayShadowSceneCheckFn check) noexcept {
     const char* const name = NameOf(light);
+    const Array<uint8>& tracedImage = images.Of(RayShadowSceneImage::Traced);
+    const Array<uint8>& mappedImage = images.Of(RayShadowSceneImage::Mapped);
     if (!traces) {
-        const bool same = SameBytes(images.traced, images.mapped);
+        const bool same = SameBytes(tracedImage, mappedImage);
         if (!same) {
             printf("    scene RS %s light: the fallback differs from shadow maps\n", name);
         }
@@ -278,17 +391,14 @@ void CheckRayShadowScene(uint32 light, const RayShadowSceneImages& images, bool 
 
     SystemAllocator allocator;
     const TraceScene scene(allocator);
-    check(scene.ready, "scene RS the reference meshes are built");
-    if (!scene.ready) {
+    Array<ShadowSample> samples(allocator);
+    const bool ready = scene.ready && GatherShadowSamples(scene, light, images, samples);
+    check(ready, "scene RS the reference is built");
+    if (!ready) {
         return;
     }
 
-    const render::ViewDesc view = MakeRayShadowSceneView();
-    const radia_test::RadiaCameraRays rays(view, RayShadowSceneSize);
-    const render::RenderLightDesc desc = RayShadowSceneLight(light, RayShadowScenePhase::Traced);
     const bool soft = IsSoft(light);
-    const int32 stride = soft ? SoftStride : 1;
-    uint32 compared = 0;
     uint32 shadowed = 0;
     uint32 penumbra = 0;
     uint32 wrong = 0;
@@ -296,59 +406,41 @@ void CheckRayShadowScene(uint32 light, const RayShadowSceneImages& images, bool 
     double worst = 0.0;
     double errorSum = 0.0;
     double biasSum = 0.0;
-    double lightSum = 0.0;
-    double mappedSum = 0.0;
-    for (int32 index = 0; index < RayShadowSceneSize.x * RayShadowSceneSize.y; ++index) {
-        const usize pixel = static_cast<usize>(index);
-        const Vec3d unlit = radia_test::PixelColor(images.unlit, pixel);
-        const double full = (radia_test::PixelColor(images.unshadowed, pixel) - unlit).x;
-        const double traced = (radia_test::PixelColor(images.traced, pixel) - unlit).x;
-        const double mapped = (radia_test::PixelColor(images.mapped, pixel) - unlit).x;
-        lightSum += full;
-        mappedSum += math::Abs(traced - mapped);
-        const int32 x = index % RayShadowSceneSize.x;
-        const int32 y = index / RayShadowSceneSize.x;
-        if (x % stride != 0 || y % stride != 0 || !(full > MinimumLight)) {
-            continue;
-        }
-
-        const Vec3d direction = rays.DirectionOf(x, y);
-        const RayTestHit hit =
-            scene.Trace(view.cameraLocation, direction, DirectionalReach, render::RayMaskOpaque);
-        if (!hit.found || hit.ambiguous) {
-            continue;
-        }
-
-        const Vec3d position = view.cameraLocation + direction * hit.distance;
-        double expected = 0.0;
-        if (soft) {
-            expected = SoftVisibility(scene, desc, hit, position);
-            penumbra += expected > 0.1 && expected < 0.9 ? 1u : 0u;
-        } else {
-            bool visible = false;
-            if (!HardVisibility(scene, desc, hit, position, visible)) {
-                continue;
-            }
-
-            expected = visible ? 1.0 : 0.0;
-        }
-
-        ++compared;
+    for (const ShadowSample& sample : samples) {
+        const double traced =
+            radia_test::PixelColor(tracedImage, static_cast<usize>(sample.pixel)).x - sample.unlit;
+        const double expected = sample.expected;
         shadowed += expected < 0.5 ? 1u : 0u;
+        penumbra += expected > 0.1 && expected < 0.9 ? 1u : 0u;
         // half의 반올림은 전체 값에 비례한다.
-        const double error = traced / full - expected;
+        const double error = traced / sample.full - expected;
         const double tolerance =
-            soft ? SoftPixelTolerance : HardTolerance + HardTolerance * unlit.x / full;
+            soft ? SoftPixelTolerance : HardTolerance + HardTolerance * sample.unlit / sample.full;
         errorSum += math::Abs(error);
         biasSum += error;
         worst = math::Max(worst, math::Abs(error));
         // NaN도 틀린 값이다.
         if (!(math::Abs(error) <= tolerance)) {
-            firstWrong = firstWrong < 0 ? index : firstWrong;
+            firstWrong = firstWrong < 0 ? sample.pixel : firstWrong;
             ++wrong;
         }
     }
 
+    const Array<uint8>& unlitImage = images.Of(RayShadowSceneImage::Unlit);
+    const Array<uint8>& fullImage = images.Of(RayShadowSceneImage::Unshadowed);
+    double lightSum = 0.0;
+    double mappedSum = 0.0;
+    for (int32 index = 0; index < RayShadowSceneSize.x * RayShadowSceneSize.y; ++index) {
+        const usize pixel = static_cast<usize>(index);
+        lightSum +=
+            (radia_test::PixelColor(fullImage, pixel) - radia_test::PixelColor(unlitImage, pixel))
+                .x;
+        mappedSum += math::Abs((radia_test::PixelColor(tracedImage, pixel) -
+                                radia_test::PixelColor(mappedImage, pixel))
+                                   .x);
+    }
+
+    const uint32 compared = static_cast<uint32>(samples.Size());
     const double count = math::Max(static_cast<double>(compared), 1.0);
     const double mappedMean = mappedSum / math::Max(lightSum, 1.0e-6);
     printf("    scene RS %s light: %u pixels compared, %u in shadow, %u in penumbra; error mean "
@@ -369,7 +461,38 @@ void CheckRayShadowScene(uint32 light, const RayShadowSceneImages& images, bool 
     }
 
     check(mappedMean <= MappedMeanLimit, "scene RS traced shadows are close to shadow maps");
-    check(!SameBytes(images.traced, images.mapped), "scene RS traced shadows are not shadow maps");
+    check(!SameBytes(tracedImage, mappedImage), "scene RS traced shadows are not shadow maps");
+}
+
+void CheckRayShadowDenoise(uint32 light, const RayShadowSceneImages& images,
+                           RayShadowSceneCheckFn check) noexcept {
+    const Array<uint8>& last = images.Of(RayShadowSceneImage::DenoisedLast);
+    if (!IsSoft(light)) {
+        check(SameBytes(last, images.Of(RayShadowSceneImage::Traced)),
+              "scene RS the denoiser leaves lights without a size alone");
+        return;
+    }
+
+    SystemAllocator allocator;
+    const TraceScene scene(allocator);
+    Array<ShadowSample> samples(allocator);
+    const bool ready = scene.ready && GatherShadowSamples(scene, light, images, samples);
+    check(ready, "scene RS the reference is built");
+    if (!ready) {
+        return;
+    }
+
+    const double raw = MeanShadowError(images.Of(RayShadowSceneImage::Raw), samples);
+    const double first = MeanShadowError(images.Of(RayShadowSceneImage::DenoisedFirst), samples);
+    const double settled = MeanShadowError(last, samples);
+    const double restarted = MeanShadowError(images.Of(RayShadowSceneImage::Restarted), samples);
+    printf("    scene RS %s light with one ray: mean error %.4f raw, %.4f denoised, %.4f after %u "
+           "frames, %.4f after the light is replaced\n",
+           NameOf(light), raw, first, settled, RayShadowSceneDenoisedFrames, restarted);
+    check(settled <= DenoisedMeanLimit && settled <= raw * DenoisedShareLimit,
+          "scene RS the denoiser removes the noise of one ray");
+    check(settled < first, "scene RS the denoiser gathers its previous frames");
+    check(restarted > settled, "scene RS a new light starts without a history");
 }
 
 } // namespace sandbox

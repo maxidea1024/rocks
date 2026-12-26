@@ -15014,15 +15014,27 @@ void RunRayShadowScene(graphics::Device& device, Allocator& allocator,
 
     const render::ViewDesc view = MakeRayShadowSceneView();
     RayShadowSceneImages images(allocator);
-    bool ok = opened;
-    for (uint32 index = 0; ok && index < RayShadowSceneFrames; ++index) {
+    Array<RayShadowSceneStep> steps(allocator);
+    // 장면에 있는 광원이다. 첫 프레임에는 없다.
+    render::RenderLightId id;
+    bool ok = opened && BuildRayShadowSceneSteps(rayCaps.supported, steps);
+    for (uint32 index = 0; ok && index < steps.Size(); ++index) {
         const uint64 frame = FirstFrame + 1 + index;
-        const bool lit = index > 0;
-        const uint32 light = lit ? (index - 1) / RayShadowScenePhases : 0;
-        const RayShadowScenePhase phase =
-            static_cast<RayShadowScenePhase>(lit ? (index - 1) % RayShadowScenePhases : 0);
-        const render::RenderLightId id{SlotHandle{light, 1}};
-        const render::RenderLightId previous{SlotHandle{light - 1, 1}};
+        const RayShadowSceneStep& step = steps[index];
+        const RayShadowScenePhase phase = step.phase;
+        const uint32 light = step.light;
+        const bool lit = phase != RayShadowScenePhase::Unlit;
+        const bool replaces =
+            phase == RayShadowScenePhase::Unshadowed || phase == RayShadowScenePhase::Restarted;
+        const render::RenderLightId previous = id;
+        if (replaces) {
+            id = render::RenderLightId{
+                SlotHandle{light, phase == RayShadowScenePhase::Restarted ? 2u : 1u}};
+        }
+
+        render::RendererSystemSettings settings;
+        settings.rayShadows.denoiser.enabled = step.Denoises();
+        renderer.SetSystemSettings(settings);
         const render::RenderLightAdd lightAdd{id, RayShadowSceneLight(light, phase)};
         const render::RenderLightUpdate lightUpdate{id, lightAdd.desc};
         render::RendererFramePacket packet;
@@ -15035,9 +15047,9 @@ void RunRayShadowScene(graphics::Device& device, Allocator& allocator,
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
             packet.changes.adds = objects;
-        } else if (phase == RayShadowScenePhase::Unshadowed) {
+        } else if (replaces) {
             packet.changes.lightAdds = Span<const render::RenderLightAdd>(&lightAdd, 1);
-            if (light > 0) {
+            if (!previous.slot.IsNull()) {
                 packet.changes.lightRemoves = Span<const render::RenderLightId>(&previous, 1);
             }
         } else {
@@ -15065,7 +15077,7 @@ void RunRayShadowScene(graphics::Device& device, Allocator& allocator,
                              : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
             exported = handle ? handle.Value() : render::RenderHandle{};
             Check(!ok || (gpu.RayScenes().FindBinding(RayShadowSceneId, view.id) != nullptr) ==
-                             (rayCaps.supported && lit && phase == RayShadowScenePhase::Traced),
+                             (rayCaps.supported && step.Traces()),
                   "scene RS makes the ray scene only when it traces shadows");
             ok = handle.IsOk() && graph.Execute().IsOk();
             if (!ok) {
@@ -15078,15 +15090,19 @@ void RunRayShadowScene(graphics::Device& device, Allocator& allocator,
         ok = ok && ReadExported(device, handles, exported,
                                 static_cast<usize>(RayShadowSceneSize.x) * RayShadowSceneSize.y *
                                     4 * sizeof(uint16),
-                                lit ? images.Of(phase) : images.unlit);
+                                images.Of(step.image));
         Check(ok, "scene RS draws and reads back its frame");
         RetireHandle(device, handles, exported, removals);
         for (const render::RenderHandle handle : frameRetired) {
             RetireHandle(device, handles, handle, removals);
         }
 
-        if (ok && lit && phase == RayShadowScenePhase::Mapped) {
+        if (ok && step.comparesTraced) {
             CheckRayShadowScene(light, images, rayCaps.supported, &Check);
+        }
+
+        if (ok && step.comparesDenoised) {
+            CheckRayShadowDenoise(light, images, &Check);
         }
     }
 

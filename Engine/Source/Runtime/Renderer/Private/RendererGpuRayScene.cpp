@@ -8,6 +8,8 @@
 #include <Renderer/RendererRayScenes.h>
 #include <Renderer/SceneGpuFrame.h>
 
+#include "OwnedBuffer.h"
+
 // 하드웨어 광선 추적 장면을 렌더러의 view에 잇는 자리다(Docs/Design/RayScene 4장).
 namespace rocks::render {
 
@@ -20,6 +22,46 @@ void ReportRaySceneOpen(const Result<void>& opened, const char* what) noexcept {
         Log::Error(LogRenderer, "The {What} shaders could not be opened: {Error}", what,
                    ErrorCodeName(opened.Error()));
     }
+}
+
+constexpr char RayShadowHistoryName[] = "Ray shadow history";
+
+// 누적한 신호와 표면을 export해 다음 프레임에 넘긴다. 누적하지 않았으면 아무것도 하지 않는다.
+// 실패하면 이미 export한 것을 놓는다.
+Result<void> RecordRayShadowHistory(const SceneGpuFrame& frame, ViewId view,
+                                    Span<const RayShadowLight> lights,
+                                    const RayShadowTargets& targets,
+                                    RayShadowHistoryList& list) noexcept {
+    if (targets.signal.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    RayShadowHistory history;
+    history.view = view;
+    for (const RayShadowLight& light : lights) {
+        if (light.denoise) {
+            history.lights[history.lightCount++] = RayShadowHistoryLight{light.id, light.kind};
+        }
+    }
+
+    auto surface = frame.graph.ExportTexture(targets.surface);
+    if (!surface) {
+        return Result<void>::Failure(surface.Error());
+    }
+
+    history.surface = surface.Value();
+    auto signal = frame.graph.ExportTexture(targets.signal);
+    if (signal) {
+        history.signal = signal.Value();
+    }
+
+    auto status = signal ? list.Record(history) : Result<void>::Failure(signal.Error());
+    if (!status) {
+        HandBackResource(history.surface, frame.retired, RayShadowHistoryName);
+        HandBackResource(history.signal, frame.retired, RayShadowHistoryName);
+    }
+
+    return status;
 }
 
 } // namespace
@@ -65,9 +107,10 @@ Result<void> RendererGpu::AddRaySceneVisualization(const SceneGpuFrame& frame, R
                                       distanceFieldVisualize_, inputs);
 }
 
-Result<GraphTexture> RendererGpu::AddRayShadows(const SceneGpuFrame& frame, RenderSceneId scene,
-                                                const RenderViewResult& view,
+Result<GraphTexture> RendererGpu::AddRayShadows(const SceneGpuFrame& frame, SceneBuffers& buffers,
+                                                RenderSceneId scene, const RenderViewResult& view,
                                                 RayShadowInputs& inputs) noexcept {
+    using Out = Result<GraphTexture>;
     const RaySceneBinding* binding =
         view.rayShadows.IsEmpty() ? nullptr : rayScenes_.FindBinding(scene, view.view.id);
     if (binding == nullptr || !rayShadow_.IsOpen()) {
@@ -78,7 +121,34 @@ Result<GraphTexture> RendererGpu::AddRayShadows(const SceneGpuFrame& frame, Rend
     inputs.lights = view.rayShadows.View();
     inputs.settings = renderer_->RayShadows();
     inputs.renderSize = view.view.renderSize;
-    return AddRayShadowPasses(frame.graph, frame.cache, frame.shaders, rayShadow_, inputs);
+    const RayShadowDenoiserSettings& denoiser = inputs.settings.denoiser;
+    const RayShadowHistory* const history = denoiser.enabled && denoiser.temporal
+                                                ? buffers.rayShadowHistory.Previous(view.view.id)
+                                                : nullptr;
+    if (history != nullptr) {
+        auto surface = frame.graph.ImportTexture(history->surface, "RayShadowPreviousSurface");
+        auto signal = frame.graph.ImportTexture(history->signal, "RayShadowPreviousSignal");
+        if (!surface || !signal) {
+            return Out::Failure(!surface ? surface.Error() : signal.Error());
+        }
+
+        inputs.history = history;
+        inputs.historySurface = surface.Value();
+        inputs.historySignal = signal.Value();
+    }
+
+    auto targets = AddRayShadowPasses(frame.graph, frame.cache, frame.shaders, rayShadow_, inputs);
+    if (!targets) {
+        return Out::Failure(targets.Error());
+    }
+
+    if (auto recorded = RecordRayShadowHistory(frame, view.view.id, inputs.lights, targets.Value(),
+                                               buffers.rayShadowHistory);
+        !recorded) {
+        return Out::Failure(recorded.Error());
+    }
+
+    return Out::Success(targets.Value().mask);
 }
 
 } // namespace rocks::render

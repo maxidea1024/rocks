@@ -6,10 +6,12 @@
 
 #if defined(ROCKS_SHADER_MODEL_MAJOR)
 #define ROCKS_RAY_SCENE_CONSTANT static const uint
+#define ROCKS_RAY_SCENE_FLOAT static const float
 #else
 #include <Base/Types.h>
 namespace rocks::render {
 #define ROCKS_RAY_SCENE_CONSTANT inline constexpr rocks::uint32
+#define ROCKS_RAY_SCENE_FLOAT inline constexpr float
 #endif
 
 // ---- 인스턴스 마스크: 광선이 볼 것을 고른다 ----
@@ -81,6 +83,28 @@ ROCKS_RAY_SCENE_CONSTANT RayShadowTwoSided = 2u;
 // 처음 맞은 면에서 멈춘다.
 ROCKS_RAY_SCENE_CONSTANT RayShadowAcceptFirstHit = 4u;
 
+// ---- 그림자의 잡음 제거(7.5절) ----
+// 맞은 거리(cm)의 특별한 값이다. half에 정확히 담긴다. 맞은 거리는 RayShadowMaxDistance에서 자른다.
+ROCKS_RAY_SCENE_FLOAT RayShadowMissDistance = 65504.0f;
+ROCKS_RAY_SCENE_FLOAT RayShadowMaxDistance = 65472.0f;
+ROCKS_RAY_SCENE_FLOAT RayShadowNoDistance = -1.0f;
+// 값이 없는 픽셀의 흐림 반경이다.
+ROCKS_RAY_SCENE_FLOAT RayShadowNoBlurRadius = -1.0f;
+// 이력이 세는 표본 수의 상한이다.
+ROCKS_RAY_SCENE_FLOAT RayShadowTargetSamples = 1024.0f;
+// 표면 텍스처의 법선 한 축의 단계 수다.
+ROCKS_RAY_SCENE_CONSTANT RayShadowNormalLevels = 2048u;
+// RayShadowFilter.rsf의 flag다: 원 위의 표본(미리 흐리기), 이력 흐리기.
+ROCKS_RAY_SCENE_CONSTANT RayShadowFilterCircle = 1u;
+ROCKS_RAY_SCENE_CONSTANT RayShadowFilterHistory = 2u;
+// RayShadowTemporal.rsf의 flag다: 이력이 있음, velocity가 있음. 지난 이력의 층은 그 위의 bit다.
+ROCKS_RAY_SCENE_CONSTANT RayShadowTemporalHistory = 1u;
+ROCKS_RAY_SCENE_CONSTANT RayShadowTemporalVelocity = 2u;
+ROCKS_RAY_SCENE_CONSTANT RayShadowPreviousLayerShift = 8u;
+// RayShadowResolve.rsf의 flag다: 신호를 옮김, 투과도 신호에서.
+ROCKS_RAY_SCENE_CONSTANT RayShadowResolveSignal = 1u;
+ROCKS_RAY_SCENE_CONSTANT RayShadowResolveTransmission = 2u;
+
 // ---- 한 그룹의 스레드 수 ----
 ROCKS_RAY_SCENE_CONSTANT RayTriangleGroupSize = 64u;
 ROCKS_RAY_SCENE_CONSTANT RayInstanceGroupSize = 64u;
@@ -91,6 +115,7 @@ ROCKS_SHADER_STATIC_ASSERT(RayDeformRecordUint4Count == RayDeformStreamsUint4 + 
                            "a deform record holds two locations per uint4");
 
 #undef ROCKS_RAY_SCENE_CONSTANT
+#undef ROCKS_RAY_SCENE_FLOAT
 #if !defined(ROCKS_SHADER_MODEL_MAJOR)
 } // namespace rocks::render
 #endif

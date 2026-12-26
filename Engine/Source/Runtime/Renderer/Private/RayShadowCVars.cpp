@@ -88,6 +88,42 @@ constinit CVar<float> SubsurfaceFadeEndVar =
               "the start keeps the shadows (UE r.RayTracing.Shadows.LODTransitionEnd).")
         .Range(0.0f, 100000000.0f);
 
+constinit CVar<bool> DenoiserEnabledVar =
+    cvar::Var("render.ray_shadows.denoiser.enabled", Defaults.denoiser.enabled)
+        .Help("Remove the noise of traced shadows of lights that have a size (UE "
+              "r.Shadow.Denoiser).");
+
+constinit CVar<int32> DenoiserReconstructionSamplesVar =
+    cvar::Var("render.ray_shadows.denoiser.reconstruction_samples",
+              static_cast<int32>(Defaults.denoiser.reconstructionSamples))
+        .Help("Most neighbors that the first spatial pass gathers for a pixel (UE "
+              "r.Shadow.Denoiser.ReconstructionSamples).")
+        .Range(1, static_cast<int32>(RayShadowMaxFilterSamples));
+
+constinit CVar<int32> DenoiserPrefilterPassesVar =
+    cvar::Var("render.ray_shadows.denoiser.prefilter_passes",
+              static_cast<int32>(Defaults.denoiser.prefilterPasses))
+        .Help("Wide spatial passes before the frames are blended. Each one doubles the distance "
+              "between its samples (UE r.Shadow.Denoiser.PreConvolution).")
+        .Range(0, static_cast<int32>(RayShadowMaxPrefilterPasses));
+
+constinit CVar<bool> DenoiserTemporalVar =
+    cvar::Var("render.ray_shadows.denoiser.temporal", Defaults.denoiser.temporal)
+        .Help("Blend the shadows of a view with those of its previous frames (UE "
+              "r.Shadow.Denoiser.TemporalAccumulation).");
+
+constinit CVar<int32> DenoiserHistorySamplesVar =
+    cvar::Var("render.ray_shadows.denoiser.history_samples",
+              static_cast<int32>(Defaults.denoiser.historySamples))
+        .Help("Most neighbors gathered once more after the frames are blended. 1 skips that pass "
+              "(UE r.Shadow.Denoiser.HistoryConvolutionSamples).")
+        .Range(1, static_cast<int32>(RayShadowMaxFilterSamples));
+
+constinit CVar<bool> DenoiserTransmissionVar =
+    cvar::Var("render.ray_shadows.denoiser.transmission", Defaults.denoiser.transmission)
+        .Help("Remove the noise of the light that passes through subsurface materials too (UE "
+              "r.Shadow.Denoiser.Transmission).");
+
 } // namespace ray_shadow_cvars_detail
 
 Result<void> RegisterRayShadowCVars(config::ConfigContext& context) noexcept {
@@ -96,7 +132,10 @@ Result<void> RegisterRayShadowCVars(config::ConfigContext& context) noexcept {
         cvars::EnabledVar, cvars::DirectionalVar, cvars::PointVar, cvars::SpotVar, cvars::RectVar,
         cvars::MaxLightsVar, cvars::SamplesVar, cvars::NormalBiasVar,
         cvars::SelfIntersectionDistanceVar, cvars::TwoSidedVar, cvars::AcceptFirstHitVar,
-        cvars::SubsurfaceDistanceVar, cvars::SubsurfaceFadeStartVar, cvars::SubsurfaceFadeEndVar);
+        cvars::SubsurfaceDistanceVar, cvars::SubsurfaceFadeStartVar, cvars::SubsurfaceFadeEndVar,
+        cvars::DenoiserEnabledVar, cvars::DenoiserReconstructionSamplesVar,
+        cvars::DenoiserPrefilterPassesVar, cvars::DenoiserTemporalVar,
+        cvars::DenoiserHistorySamplesVar, cvars::DenoiserTransmissionVar);
 }
 
 RayShadowSettings RayShadowSettingsFromCVars() noexcept {
@@ -116,6 +155,14 @@ RayShadowSettings RayShadowSettingsFromCVars() noexcept {
     settings.subsurfaceDistance = cvars::SubsurfaceDistanceVar.Get();
     settings.subsurfaceFadeStart = cvars::SubsurfaceFadeStartVar.Get();
     settings.subsurfaceFadeEnd = cvars::SubsurfaceFadeEndVar.Get();
+    RayShadowDenoiserSettings& denoiser = settings.denoiser;
+    denoiser.enabled = cvars::DenoiserEnabledVar.Get();
+    denoiser.reconstructionSamples =
+        static_cast<uint32>(cvars::DenoiserReconstructionSamplesVar.Get());
+    denoiser.prefilterPasses = static_cast<uint32>(cvars::DenoiserPrefilterPassesVar.Get());
+    denoiser.temporal = cvars::DenoiserTemporalVar.Get();
+    denoiser.historySamples = static_cast<uint32>(cvars::DenoiserHistorySamplesVar.Get());
+    denoiser.transmission = cvars::DenoiserTransmissionVar.Get();
     return settings;
 }
 

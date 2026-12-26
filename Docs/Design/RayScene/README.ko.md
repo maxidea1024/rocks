@@ -1,12 +1,12 @@
 # RayScene — 하드웨어 광선 추적 장면
 
-상태: 설계(개정 7, 2026-12-26). 구현은 6장의 단계 순서대로 한다.
+상태: 설계(개정 8, 2026-12-26). 구현은 6장의 단계 순서대로 한다.
 
 `RayScene`은 하드웨어 광선 추적(ray tracing)이 쓰는 장면 표현이다. 메시마다의 하위 가속 구조(BLAS)와 프레임마다의 상위 가속 구조(TLAS)를 소유하고, 이를 쓰는 기능(Radia의 추적, 반사, 그림자, 뒤의 `DynamicGiMethod::RayTraced`와 `RenderMode::PathTracing`)에 같은 장면을 준다. 계획 14.4절과 Renderer 12.3절이 가리키는 "별도 스펙"이 이 문서다.
 
 | 장 | 내용 |
 | --- | --- |
-| [1. 근거와 결정](01-BasisDecisions.ko.md) | UE 5.8 방식, 결정 RYD1–RYD39, UE와 다른 점 |
+| [1. 근거와 결정](01-BasisDecisions.ko.md) | UE 5.8 방식, 결정 RYD1–RYD43, UE와 다른 점 |
 | [2. Graphics API](02-GraphicsApi.ko.md) | 가속 구조 버퍼, 크기 질의, 빌드 명령, 접근 상태, D3D12·Vulkan 낮추기 |
 | [3. 셰이더 바인딩](03-ShaderBinding.ko.md) | `RaytracingAccelerationStructure` 자원, 서술자, 리플렉션, 렌더 그래프 |
 | [4. 장면](04-Scene.ko.md) | BLAS 수명, 삼각형 테이블, 인스턴스 선별·마스크, TLAS, 프레임 순서, 움직이는 표면, 지형 |
@@ -16,6 +16,7 @@
 
 ## 개정
 
+- 개정 8(2026-12-26): RT6b 세부. 광선 추적 그림자의 잡음 제거를 7.5절에 적는다(RYD40–RYD43). 추적 pass는 가장 가까운 맞은 거리도 쓴다.
 - 개정 7(2026-12-26): RT6 세부. 광선 추적 그림자는 7장이다(RYD33–RYD39). RT6을 RT6a(추적과 조명)와 RT6b(잡음 없애기)로 나눈다. `DynamicGiMethod::RayTraced`와 광선 추적 반사는 맞은 자리의 머티리얼이 필요하므로 RT7 뒤의 RT9로 옮긴다.
 - 개정 6(2026-12-26): RT5b 세부. 지형 component는 view마다 자기 BLAS를 갖고, 그 view의 LOD 격자로 만든다(RYD29, RYD30, 4.8절). 모양이 바뀔 때만 정점을 다시 쓴다(RYD31). view의 지형 LOD를 읽으므로 장면의 갱신을 지형 프레임 자료 뒤로 옮긴다(RYD32).
 - 개정 5(2026-12-26): RT5 세부. 움직이는 표면은 인스턴스마다 BLAS를 갖고, 머티리얼 compute 셰이더가 쓴 정점으로 프레임마다 갱신한다(RYD24–RYD27, 4.7절). RT5를 RT5a(skinned, morph, 천, WPO)와 RT5b(지형)로 나눈다. 고친 것: 마스크 머티리얼의 구멍을 평가하는 것은 RT7의 any-hit 셰이더다(RYD28). UE도 inline 추적에서는 마스크를 평가하지 않는다.

@@ -281,6 +281,49 @@ TEST(RendererRayScenes_ShadowViewsGetAScene) {
     CHECK(!scenes.IsActive());
 }
 
+// 크기가 있는 광원만 잡음을 없앤다. 방향광은 그림자의 배율까지 곱한 크기를 본다. 고른 광원은
+// 이력을 찾을 id를 갖는다.
+TEST(RayShadowLights_SizedLightsAreDenoised) {
+    struct Case {
+        RenderLightKind kind;
+        float radius;
+        float length;
+        float factor;
+        bool expected;
+    };
+    const Case cases[] = {{RenderLightKind::Directional, 0.0f, 0.0f, 1.0f, false},
+                          {RenderLightKind::Directional, 0.01f, 0.0f, 1.0f, true},
+                          {RenderLightKind::Directional, 0.01f, 0.0f, 0.0f, false},
+                          {RenderLightKind::Point, 0.0f, 0.0f, 1.0f, false},
+                          {RenderLightKind::Point, 5.0f, 0.0f, 0.0f, true},
+                          {RenderLightKind::Point, 0.0f, 5.0f, 1.0f, true},
+                          {RenderLightKind::Spot, 0.0f, 0.0f, 1.0f, false},
+                          {RenderLightKind::Spot, 5.0f, 0.0f, 1.0f, true},
+                          {RenderLightKind::Rect, 5.0f, 5.0f, 1.0f, true}};
+    for (const Case& test : cases) {
+        RenderLightDesc light = ShadowLight(test.kind, Vec3d(1000.0, 0.0, 0.0), 500.0);
+        light.sourceRadius = test.radius;
+        light.sourceLength = test.length;
+        light.shadowSourceAngleFactor = test.factor;
+        CHECK(RayShadowLightHasSize(light) == test.expected);
+    }
+
+    SystemAllocator allocator;
+    LightBench bench(allocator);
+    RenderLightDesc lights[] = {
+        ShadowLight(RenderLightKind::Point, Vec3d(1000.0, 0.0, 0.0), 500.0),
+        ShadowLight(RenderLightKind::Point, Vec3d(1600.0, 0.0, 0.0), 400.0)};
+    lights[1].sourceRadius = 4.0f;
+    REQUIRE(bench.Add(lights));
+    RayShadowSettings settings;
+    settings.enabled = true;
+    REQUIRE(bench.Select(settings));
+    REQUIRE(bench.chosen.Size() == 2);
+    CHECK(!bench.chosen[0].denoise && bench.chosen[1].denoise);
+    CHECK(bench.chosen[0].id == (RenderLightId{SlotHandle{0, 1}}) &&
+          bench.chosen[1].id == (RenderLightId{SlotHandle{1, 1}}));
+}
+
 // 추적 pass의 상수다.
 TEST(RayShadowGpu_TraceConstants) {
     RayShadowLight light;
@@ -328,20 +371,27 @@ TEST(RayShadowSettings_FromCVars) {
     test::config::ConfigFixture fixture(test::config::DevelopmentRules());
     config::ConfigContext& context = fixture.Context();
     REQUIRE(RegisterRendererSettings(context));
-    const char* const assignments[][2] = {{"render.ray_shadows.enabled", "true"},
-                                          {"render.ray_shadows.directional", "false"},
-                                          {"render.ray_shadows.point", "false"},
-                                          {"render.ray_shadows.spot", "false"},
-                                          {"render.ray_shadows.rect", "false"},
-                                          {"render.ray_shadows.max_lights", "5"},
-                                          {"render.ray_shadows.samples", "4"},
-                                          {"render.ray_shadows.normal_bias", "0.5"},
-                                          {"render.ray_shadows.self_intersection_distance", "3"},
-                                          {"render.ray_shadows.two_sided", "false"},
-                                          {"render.ray_shadows.accept_first_hit", "false"},
-                                          {"render.ray_shadows.subsurface_distance", "600"},
-                                          {"render.ray_shadows.subsurface_fade_start", "70"},
-                                          {"render.ray_shadows.subsurface_fade_end", "80"}};
+    const char* const assignments[][2] = {
+        {"render.ray_shadows.enabled", "true"},
+        {"render.ray_shadows.directional", "false"},
+        {"render.ray_shadows.point", "false"},
+        {"render.ray_shadows.spot", "false"},
+        {"render.ray_shadows.rect", "false"},
+        {"render.ray_shadows.max_lights", "5"},
+        {"render.ray_shadows.samples", "4"},
+        {"render.ray_shadows.normal_bias", "0.5"},
+        {"render.ray_shadows.self_intersection_distance", "3"},
+        {"render.ray_shadows.two_sided", "false"},
+        {"render.ray_shadows.accept_first_hit", "false"},
+        {"render.ray_shadows.subsurface_distance", "600"},
+        {"render.ray_shadows.subsurface_fade_start", "70"},
+        {"render.ray_shadows.subsurface_fade_end", "80"},
+        {"render.ray_shadows.denoiser.enabled", "false"},
+        {"render.ray_shadows.denoiser.reconstruction_samples", "16"},
+        {"render.ray_shadows.denoiser.prefilter_passes", "2"},
+        {"render.ray_shadows.denoiser.temporal", "false"},
+        {"render.ray_shadows.denoiser.history_samples", "3"},
+        {"render.ray_shadows.denoiser.transmission", "false"}};
     for (const auto& assignment : assignments) {
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                       assignment[1]));
@@ -360,6 +410,11 @@ TEST(RayShadowSettings_FromCVars) {
     expected.subsurfaceDistance = 600.0f;
     expected.subsurfaceFadeStart = 70.0f;
     expected.subsurfaceFadeEnd = 80.0f;
+    expected.denoiser.enabled = expected.denoiser.temporal = false;
+    expected.denoiser.transmission = false;
+    expected.denoiser.reconstructionSamples = 16;
+    expected.denoiser.prefilterPasses = 2;
+    expected.denoiser.historySamples = 3;
     CHECK(RendererSystemSettingsFromCVars().rayShadows == expected);
 }
 

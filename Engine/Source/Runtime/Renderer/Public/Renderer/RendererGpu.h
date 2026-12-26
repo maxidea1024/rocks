@@ -71,6 +71,7 @@
 #include <Renderer/RaySceneSettings.h>
 #include <Renderer/RaySceneVisualizeGpu.h>
 #include <Renderer/RayShadowGpu.h>
+#include <Renderer/RayShadowHistory.h>
 #include <Renderer/SceneColorCopyGpu.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyAtmosphereGpu.h>
@@ -1603,19 +1604,20 @@ private:
               exposureReadbacks(allocator), latestTemporal(allocator), previousTemporal(allocator),
               latestSsrInput(allocator), previousSsrInput(allocator),
               temporalUpscalerViews(allocator), latestGtaoHistory(allocator),
-              previousGtaoHistory(allocator), radiaGather(allocator), latestSsrHistory(allocator),
-              previousSsrHistory(allocator), latestDepthOfFieldHistory(allocator),
-              previousDepthOfFieldHistory(allocator), latestReprojectionColor(allocator),
-              previousReprojectionColor(allocator), bloomKernels(allocator),
-              latestSubsurfaceHistory(allocator), previousSubsurfaceHistory(allocator),
-              latestVolumetricFog(allocator), previousVolumetricFog(allocator),
-              latestLightShaft(allocator), previousLightShaft(allocator),
-              latestRoughRefraction(allocator), previousRoughRefraction(allocator),
-              latestVolumetricCloud(allocator), previousVolumetricCloud(allocator),
-              toonProfileAtlasLayout(allocator), specularProfileAtlasLayout(allocator),
-              rectLightAtlasLayout(allocator), lightProfileAtlasLayout(allocator),
-              voxelViews(allocator), terrainHeightmapReports(allocator),
-              terrainRecordFailures(allocator), radiaFeedbackBytes(allocator) {
+              previousGtaoHistory(allocator), radiaGather(allocator), rayShadowHistory(allocator),
+              latestSsrHistory(allocator), previousSsrHistory(allocator),
+              latestDepthOfFieldHistory(allocator), previousDepthOfFieldHistory(allocator),
+              latestReprojectionColor(allocator), previousReprojectionColor(allocator),
+              bloomKernels(allocator), latestSubsurfaceHistory(allocator),
+              previousSubsurfaceHistory(allocator), latestVolumetricFog(allocator),
+              previousVolumetricFog(allocator), latestLightShaft(allocator),
+              previousLightShaft(allocator), latestRoughRefraction(allocator),
+              previousRoughRefraction(allocator), latestVolumetricCloud(allocator),
+              previousVolumetricCloud(allocator), toonProfileAtlasLayout(allocator),
+              specularProfileAtlasLayout(allocator), rectLightAtlasLayout(allocator),
+              lightProfileAtlasLayout(allocator), voxelViews(allocator),
+              terrainHeightmapReports(allocator), terrainRecordFailures(allocator),
+              radiaFeedbackBytes(allocator) {
         }
 
         RenderSceneId scene;
@@ -1726,6 +1728,8 @@ private:
         Array<GtaoHistoryEntry> previousGtaoHistory;
         // Radia view마다 지난 프레임의 화면 probe와 확산 간접광이다(37.5m절 6).
         RadiaGatherHistoryList radiaGather;
+        // view마다 지난 프레임의 잡음을 없앤 광선 추적 그림자다(Docs/Design/RayScene 7.5.6절).
+        RayShadowHistoryList rayShadowHistory;
         // 마지막 AddScenePasses가 export한 SSR 시간 필터 출력과 이어 쓸 직전 출력이다(34.2절
         // RS10c).
         Array<ScreenSpaceReflectionHistoryEntry> latestSsrHistory;
@@ -3409,11 +3413,11 @@ private:
     Result<void> AddRaySceneVisualization(const SceneGpuFrame& frame, RenderSceneId scene,
                                           const RenderView& view,
                                           RaySceneVisualizeInputs& inputs) noexcept;
-    // 광선 추적 그림자의 마스크다(7장). inputs에는 공유 상수와 GBuffer, 광원 데이터를 채워 넘긴다.
-    // 광선을 쓰는 광원이 없거나 장면이나 셰이더가 준비되지 않았으면 빈 마스크를 돌려준다. 그때
-    // 조명은 그림자 맵을 읽는다.
-    Result<GraphTexture> AddRayShadows(const SceneGpuFrame& frame, RenderSceneId scene,
-                                       const RenderViewResult& view,
+    // 광선 추적 그림자의 마스크다(7장). inputs에는 공유 상수와 GBuffer, velocity, 광원 데이터를
+    // 채워 넘긴다. 광선을 쓰는 광원이 없거나 장면이나 셰이더가 준비되지 않았으면 빈 마스크를
+    // 돌려준다. 그때 조명은 그림자 맵을 읽는다. 누적한 신호는 buffers의 이력에 담는다.
+    Result<GraphTexture> AddRayShadows(const SceneGpuFrame& frame, SceneBuffers& buffers,
+                                       RenderSceneId scene, const RenderViewResult& view,
                                        RayShadowInputs& inputs) noexcept;
     // GI 방식이 Radia인 view의 확산 간접광(37.5m절)을 구해 irradiance에 둔다. inputs에는 공유
     // 상수와 view의 텍스처(sky cube, 파란 잡음, 깊이, HZB, GBuffer, velocity)를 채워 넘긴다.

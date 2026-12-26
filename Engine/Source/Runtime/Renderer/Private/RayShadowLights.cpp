@@ -52,6 +52,20 @@ bool LightTracesRayShadow(const RenderLightDesc& light, bool castShadows,
            SampleCount(light, settings) > 0;
 }
 
+bool RayShadowLightHasSize(const RenderLightDesc& light) noexcept {
+    switch (light.kind) {
+    case RenderLightKind::Directional:
+        return light.sourceRadius * light.shadowSourceAngleFactor > 0.0f;
+    case RenderLightKind::Point:
+    case RenderLightKind::Spot:
+        return light.sourceRadius > 0.0f || light.sourceLength > 0.0f;
+    case RenderLightKind::Rect:
+        return true;
+    }
+
+    return false;
+}
+
 bool ViewReadsRayShadows(const RenderView& view) noexcept {
     return view.renderPath == RenderPath::Deferred && view.lighting && view.directLighting &&
            !view.wireframe;
@@ -80,11 +94,13 @@ Result<void> SelectRayShadowLights(const RenderView& view, const ViewLights& lig
         }
 
         Candidate candidate;
+        candidate.light.id = table.IdOf(row);
         candidate.light.lightIndex = index;
         candidate.light.kind = light.kind;
         candidate.light.samples = SampleCount(light, settings);
         candidate.light.transmission = (flags & ForwardLightFlagTransmission) != 0;
         candidate.light.sourceScale = directional ? light.shadowSourceAngleFactor : 1.0f;
+        candidate.light.denoise = RayShadowLightHasSize(light);
         // 지역 광원은 1을 넘지 않으므로 방향광이 늘 먼저다.
         const double distance = (light.position - view.cameraLocation).Length();
         candidate.importance =

@@ -1,7 +1,7 @@
 // 광원 하나의 그림자를 광선으로 구해 화면 마스크의 한 층에 쓰는 CS다(엔진 셰이더 타입 RayShadowTraceCompute —
 // Docs/Design/RayScene 7장, UE RayTracingOcclusionRGS.usf). x는 표면이 받는 빛의 비율, y는 투과하는 빛의 비율이고, 투과를
-// 켠 광원의 SubsurfaceProfile 픽셀에서는 y가 부호화한 광학 깊이다. root 상수 RayShadowTraceRoot(C++
-// RayShadowTraceConstants).
+// 켠 광원의 SubsurfaceProfile 픽셀에서는 y가 부호화한 광학 깊이다. 잡음을 없애는 단계가 쓸 가장 가까운 맞은 거리도 함께
+// 쓴다(7.5.1절). root 상수 RayShadowTraceRoot(C++ RayShadowTraceConstants).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/RayShadowTraceParameters.rsh"
@@ -10,7 +10,7 @@
 #include "/Engine/Private/Deferred/GBufferShadingModel.rsh"
 #include "/Engine/Private/Math/LowDiscrepancy.rsh"
 #include "/Engine/Private/RayTracing/RaySceneCommon.rsh"
-#include "/Engine/Private/RayTracing/RayShadowSampling.rsh"
+#include "/Engine/Private/RayTracing/RayShadowLightData.rsh"
 #include "/Engine/Private/Shading/SubsurfaceProfileShading.rsh"
 #include "/Engine/Private/Shading/SurfaceAttributes.rsh"
 
@@ -38,28 +38,9 @@ struct RayShadowReceiver {
 struct RayShadowOcclusion {
     float visibility;
     float transmission;
+    // 가장 가까운 맞은 거리(cm)다. RayShadowMissDistance면 맞지 않았고 RayShadowNoDistance면 쏘지 않았다.
+    float distanceAlong;
 };
-
-RayShadowLight LoadRayShadowLight() {
-    const uint base = RayShadowTraceRoot.rayShadowControl.x * ForwardLightFloat4Count;
-    const float4 d0 = rayShadowLightData[base];
-    const float4 d2 = rayShadowLightData[base + 2u];
-    const float4 d3 = rayShadowLightData[base + 3u];
-    const float4 d4 = rayShadowLightData[base + 4u];
-    const float4 d7 = rayShadowLightData[base + 7u];
-    RayShadowLight light;
-    light.position = d0.xyz;
-    light.invRadius = d0.w;
-    light.direction = d2.xyz;
-    light.kind = ForwardLightInteger(d2.w) % ForwardLightChannelScale;
-    light.cosOuterCone = d3.x;
-    light.sourceRadius = d3.z * RayShadowTraceRoot.rayShadowBias.w;
-    light.tangent = d4.xyz;
-    light.sourceLength = d4.w;
-    light.rectBarnCosAngle = d7.x;
-    light.rectBarnLength = d7.y;
-    return light;
-}
 
 // D가 없는 view는 1 × 1 텍스처다. 좌표를 크기 안으로 자른다.
 float4 LoadRayShadowCustomData(uint shadingModel, int2 pixel) {
@@ -120,25 +101,29 @@ float3 RayShadowStart(RayShadowReceiver receiver, float3 direction) {
     return start;
 }
 
-// 둘로 나눈 그림자 광선이다: 가까운 자리에서는 뒷면을 지나친다.
-bool RayShadowBlocked(float3 start, float3 direction, float reach) {
+// 둘로 나눈 그림자 광선이다: 가까운 자리에서는 뒷면을 지나친다. 맞은 거리이고, 막는 것이 없으면
+// RayShadowMissDistance다.
+float RayShadowBlockerDistance(float3 start, float3 direction, float reach) {
     const uint control = RayShadowTraceRoot.rayShadowControl.w;
     const float nearReach = RayShadowTraceRoot.rayShadowBias.y;
     const uint firstHit =
         (control & RayShadowAcceptFirstHit) != 0u ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE;
     const uint sides = (control & RayShadowTwoSided) != 0u ? RAY_FLAG_NONE : RAY_FLAG_CULL_BACK_FACING_TRIANGLES;
-    bool blocked = false;
+    float blocker = RayShadowMissDistance;
     if (nearReach > 0.0) {
         const RayDesc closeRay = MakeRay(start, 0.0, direction, min(nearReach, reach));
-        blocked = TraceRayScene(closeRay, firstHit | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, RayMaskOpaqueShadow).found;
+        const RaySceneHit hit =
+            TraceRayScene(closeRay, firstHit | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, RayMaskOpaqueShadow);
+        blocker = hit.found ? min(hit.distanceAlong, RayShadowMaxDistance) : blocker;
     }
 
-    if (!blocked && reach > nearReach) {
+    if (blocker >= RayShadowMissDistance && reach > nearReach) {
         const RayDesc farRay = MakeRay(start, nearReach, direction, reach);
-        blocked = TraceRayScene(farRay, firstHit | sides, RayMaskOpaqueShadow).found;
+        const RaySceneHit hit = TraceRayScene(farRay, firstHit | sides, RayMaskOpaqueShadow);
+        blocker = hit.found ? min(hit.distanceAlong, RayShadowMaxDistance) : blocker;
     }
 
-    return blocked;
+    return blocker;
 }
 
 // 광원 쪽 끝에서 거꾸로 쏘아 맞은 자리까지를 두께로 본 투과율이다(UE — Subsurface·Hair).
@@ -196,12 +181,16 @@ float RayShadowProfileDistance(RayShadowReceiver receiver, RayShadowLight light,
     return distance;
 }
 
-float RayShadowEncodedOpticalDepth(RayShadowReceiver receiver, RayShadowLight light, float random) {
+// insideDistance는 표면 안을 지나온 거리이고, 닿지 못했으면 RayShadowNoDistance다.
+float RayShadowEncodedOpticalDepth(RayShadowReceiver receiver, RayShadowLight light, float random,
+                                   out float insideDistance) {
     const SubsurfaceTransmissionParams params =
         SubsurfaceProfileTransmissionParams(SubsurfaceProfileRow(receiver.customData.x));
     const float extinction = max(params.extinctionScale, 1.0e-4);
     const float maxDistance = SubsurfaceMaxTransmissionProfileDistance / extinction;
-    const float distance = RayShadowProfileDistance(receiver, light, params, maxDistance, random) +
+    const float inside = RayShadowProfileDistance(receiver, light, params, maxDistance, random);
+    insideDistance = inside < maxDistance ? min(inside, RayShadowMaxDistance) : RayShadowNoDistance;
+    const float distance = inside +
                            params.normalScale * SubsurfaceTransmissionNormalScaleFactor;
     return saturate(1.0 - distance * extinction / SubsurfaceMaxTransmissionProfileDistance);
 }
@@ -213,6 +202,7 @@ RayShadowOcclusion TraceRayShadowSamples(RayShadowReceiver receiver, RayShadowLi
         receiver.shadingModel == ShadingModelSubsurface || receiver.shadingModel == ShadingModelHair;
     float visible = 0.0;
     float transmitted = 0.0;
+    float closest = RayShadowNoDistance;
     [loop] for (uint index = 0u; index < count; ++index) {
         const float2 random = SobolOwen2D(first + index, seed);
         const float axisRandom = SobolOwen2D(first + index, HashMix32(seed)).x;
@@ -222,7 +212,9 @@ RayShadowOcclusion TraceRayShadowSamples(RayShadowReceiver receiver, RayShadowLi
         }
 
         const float3 start = RayShadowStart(receiver, target.direction);
-        if (!RayShadowBlocked(start, target.direction, target.reach)) {
+        const float blocker = RayShadowBlockerDistance(start, target.direction, target.reach);
+        closest = closest < 0.0 ? blocker : min(closest, blocker);
+        if (blocker >= RayShadowMissDistance) {
             visible += 1.0;
             transmitted += 1.0;
         } else if (measuresThickness) {
@@ -234,6 +226,7 @@ RayShadowOcclusion TraceRayShadowSamples(RayShadowReceiver receiver, RayShadowLi
     RayShadowOcclusion occlusion;
     occlusion.visibility = visible / float(count);
     occlusion.transmission = transmitted / float(count);
+    occlusion.distanceAlong = closest;
     if (measuresThickness) {
         const float2 fade = RayShadowTraceRoot.rayShadowFade.xy;
         const float range = fade.y - fade.x;
@@ -257,19 +250,30 @@ void RayShadowTraceCompute(uint3 threadId : SV_DispatchThreadID) {
     const float packedModel = gbufferB.Load(int3(pixel, 0)).w;
     // 하늘과 Unlit은 조명이 읽지 않는다.
     float2 mask = float2(1.0, 1.0);
+    float distanceAlong = RayShadowNoDistance;
     if (depth > 0.0 && DecodeGBufferShadingModel(packedModel) != ShadingModelUnlit) {
-        const RayShadowLight light = LoadRayShadowLight();
+        const RayShadowLight light =
+            LoadRayShadowLight(RayShadowTraceRoot.rayShadowControl.x, RayShadowTraceRoot.rayShadowBias.w);
         const RayShadowReceiver receiver = LoadRayShadowReceiver(threadId.xy, pixel, depth, packedModel, light);
         // 층마다 다른 수열을 쓴다. 광원끼리 같은 무늬가 겹치지 않는다.
         const uint seed = HashCombine(HashCombine(threadId.x, threadId.y), RayShadowTraceRoot.rayShadowControl.z);
         const RayShadowOcclusion occlusion = TraceRayShadowSamples(receiver, light, seed);
         mask = float2(occlusion.visibility, occlusion.transmission);
+        distanceAlong = occlusion.distanceAlong;
         const bool transmits = (RayShadowTraceRoot.rayShadowControl.w & RayShadowTransmission) != 0u;
         if (transmits && receiver.shadingModel == ShadingModelSubsurfaceProfile) {
             const uint profileSeed = HashCombine(seed, 1u);
-            mask.y = RayShadowEncodedOpticalDepth(receiver, light, SobolOwen2D(stateFrameIndex, profileSeed).x);
+            float insideDistance;
+            mask.y = RayShadowEncodedOpticalDepth(receiver, light, SobolOwen2D(stateFrameIndex, profileSeed).x,
+                                                  insideDistance);
+            // 투과가 번지는 거리가 그림자의 것보다 크면 그쪽을 쓴다(UE).
+            const float closest = distanceAlong < RayShadowMissDistance ? max(distanceAlong, insideDistance)
+                                                                        : insideDistance;
+            distanceAlong = insideDistance >= 0.0 ? closest : distanceAlong;
         }
     }
 
-    rayShadowMaskOutput[uint3(threadId.xy, RayShadowTraceRoot.rayShadowControl.z)] = mask;
+    const uint3 target = uint3(threadId.xy, RayShadowTraceRoot.rayShadowControl.z);
+    rayShadowMaskOutput[target] = mask;
+    rayShadowDistanceOutput[target] = distanceAlong;
 }
