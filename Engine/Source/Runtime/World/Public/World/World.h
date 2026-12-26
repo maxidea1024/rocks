@@ -515,6 +515,7 @@ struct WorldDesc {
 namespace detail {
 
 struct ActorBatch;
+struct BatchActor;
 
 template <class R>
 struct WithResult {
@@ -885,6 +886,18 @@ public:
     // 레벨에서 온 actor를 클라이언트에서 없앴는지다(Actor::StopReplication(false)). 참이면 다시
     // 복제할 수 없다.
     bool IsActorGoneOnClients(ObjectHandle actor) const noexcept;
+    // 명단이 있는 Level에 놓인 Actor와 그 저장된 component가 생기거나 없어질 때마다 커진다: 편입,
+    // 파괴 요청, 레벨을 내림, 클라이언트에서 없앰, 재생성. 저장된 ID로 찾아 둔 handle이 아직 맞는지
+    // 볼 때 쓴다. 같으면 다시 찾지 않아도 된다. 1부터다.
+    uint64 PlacedRevision() const noexcept {
+        return placedRevision_;
+    }
+
+    // component가 놓인 Actor의 저장된 component 가운데 첫 번째부터 이것까지의 타입으로 만든 값이다.
+    // 배치 번호가 같은 두 컴퓨터의 component가 정말 같은 것인지 견준다(한쪽이 모르는 타입을
+    // 건너뛰면 번호가 밀린다). 명단이 있는 Level에 놓인 것이 아니면 0이다.
+    uint32 GetPlacedLayout(ObjectHandle component) const noexcept;
+
     // actor를 재생성하려고 없애는 중인지다. Ending을 받은 쪽이 파괴와 가른다. 같은 Entity ID의 새
     // Actor가 곧 시작한다.
     bool IsActorBeingRegenerated(ObjectHandle actor) const noexcept;
@@ -2839,12 +2852,26 @@ public:
     // 배열의 원소 수를 바꾸면 연결을 버린다. 자리에 더 쓸 수 없으면(스키마가 바뀐 경로 등) Warning
     // 뒤 버린다.
     //
-    // 이미 지웠거나 파괴 대기인 Level이면 아무것도 하지 않는다. 오류: 할당 실패(그때까지 채운
-    // 자리는 쓴 채다).
+    // 이미 지웠거나 파괴 대기인 Level이면 아무것도 하지 않는다. 오류: 할당 실패, 게임이 빌려 간
+    // 객체(Busy). 그때까지 채운 자리는 쓰고 알렸으며, 나머지는 다음 Tick이 이어서 한다. 그때는 이
+    // Level 객체의 자리도 알린다.
     //
     // 사용 예:
     //   if (auto linked = world.AdoptEntityLinks(level); !linked) { /* 원인 로그 */ }
     Result<void> AdoptEntityLinks(ObjectHandle level) noexcept;
+
+    // 연결을 채우기 바로 앞에 물을 곳을 둔다. 거짓을 받은 연결은 채우지 않고 버린다. 클라이언트의
+    // 복제가 서버에서 받은 필드를 지키는 데 쓴다(게임 네트워킹 6.58절). 하나만 둔다. filter가
+    // null이면 owner가 둔 것을 뺀다. owner는 뺄 때까지 살아 있어야 한다. 오류: 다른 것이 있으면
+    // AlreadyExists, 뺄 것이 없으면 NotFound.
+    //
+    // 사용 예:
+    //   if (auto set = world.SetEntityLinkFilter(&KeepsLink, this); !set) { return set; }
+    Result<void> SetEntityLinkFilter(EntityLinkFilter filter, void* owner) noexcept;
+    // 연결이 채운 자리의 변경 통지를 내는 중인지다. 게임이 쓴 것과 가르는 데 쓴다.
+    bool IsNotifyingEntityLinks() const noexcept {
+        return notifyingEntityLinks_;
+    }
 
     // object의 최상위 필드 field(FieldSchema::id)에 연결이 쓴 대상이 지금 그대로 들어 있는지다.
     // 배열 필드면 그런 원소가 하나라도 있는지다. 게임이 다른 값을 썼으면 거짓이다. 읽지 못하면(할당
@@ -3411,6 +3438,8 @@ private:
         bool startHeld = false;
         // 저장된 component 가운데 몇 번째인지다(GetPlacedIndex). 0이면 없다.
         uint16 placedIndex = 0;
+        // GetPlacedLayout이다.
+        uint32 placedLayout = 0;
         // 서버에서 받는다(SetComponentReceived).
         bool netReceived = false;
         // 적는 범위와, 적혀서 꺼내기를 기다리는지다(TakeMovedComponents).
@@ -3466,6 +3495,8 @@ private:
         bool announced = false;
         // 레벨 listener에 AdoptionFinished를 알렸다(한 번만 알린다).
         bool adoptionFinished = false;
+        // 셀 사이 참조를 다 잇지 못했다. 다음 Tick이 이어서 한다(ResumeEntityLinks).
+        bool entityLinksUnfinished = false;
         // 놓인 Actor의 명단이다. 적지 않는 Level이면 null이다.
         UniquePtr<LevelNetRoster> roster;
         // Level이 World에 있는 동안 살려 둘 것이다(편입 옵션 — 레코드를 지운 뒤 소멸, 6.8절).
@@ -3560,14 +3591,21 @@ private:
     // row를 연결로 바꿔 표에 넣는다. 담을 수 없는 행은 로그 뒤 버린다.
     Result<void> AddEntityLink(ObjectHandle level, const Guid& instance,
                                const LevelEntityLink& row) noexcept;
-    // link의 대상이 상주하면 자리에 쓴다. 새 값을 썼으면 참이다. 게임이 바꾼 자리면 연결을
-    // 버린다(referrer를 비운다).
+    // Level에서 행을 가져와 연결로 바꾼다. 다 넣지 못하면 남은 행을 Level에 돌려놓는다.
+    Result<void> TakeEntityLinkRows(ObjectHandle level, const Guid& instance) noexcept;
+    // 앞 Tick까지 다 잇지 못한 Level을 이어서 한다.
+    void ResumeEntityLinks() noexcept;
+    // link를 채우고, 새 값을 썼으면 changed에 더한다. changed가 null이면 알리지 않을 자리다.
+    Result<void> FillEntityLinkInto(detail::EntityLink& link,
+                                    Array<ChangedEntityLink>* changed) noexcept;
+    // link의 대상이 상주하면 자리에 쓴다. 새 값을 썼으면 참이다. 게임이 바꾼 자리거나 거르개가
+    // 막으면 연결을 버린다(referrer를 비운다).
     Result<bool> FillEntityLink(detail::EntityLink& link) noexcept;
     // 자리의 값이 World가 마지막으로 쓴 것 그대로인지다.
     Result<bool> KeepsEntityLink(const detail::EntityLink& link) noexcept;
-    // level의 Actor를 기다리는 연결(번호가 end보다 작은 것)을 채우고 바뀐 자리를 changed에 더한다.
-    Result<void> FillEntityLinksTo(ObjectHandle level, usize end,
-                                   Array<ChangedEntityLink>& changed) noexcept;
+    // level의 Actor를 기다리는 다른 Level의 연결을 채우고 바뀐 자리를 changed에 더한다. 하나가
+    // 실패해도 나머지를 채우고 첫 오류를 돌려준다.
+    Result<void> FillEntityLinksTo(ObjectHandle level, Array<ChangedEntityLink>& changed) noexcept;
     // level이 내려간다: 그 Level의 연결을 버린다.
     void ReleaseEntityLinks(ObjectHandle level) noexcept;
     // Entity ID가 entity인 Actor의 파괴를 요청하기 직전이다: 게임이 그 Actor 대신 다른 값(null
@@ -3863,6 +3901,9 @@ private:
     bool KeepsNetRoster(const detail::ActorBatch& batch) const noexcept;
     // RecordActorBatch의 마지막 단계다. 실패하면 ForgetPlacedNetActors가 되돌린다.
     Result<void> RecordPlacedNetActors(detail::ActorBatch& batch) noexcept;
+    // actor의 component마다 GetPlacedLayout을 적는다.
+    Result<void> NotePlacedLayouts(const detail::ActorBatch& batch,
+                                   const detail::BatchActor& actor) noexcept;
     // listed가 거짓이면 복제를 끈 채 놓인 Actor의 것이다.
     Result<void> RecordPlacedNetPart(Array<PlacedNetPart>& parts, PlacedNetActor& owner,
                                      ObjectHandle component, bool root, bool listed) noexcept;
@@ -4406,6 +4447,11 @@ private:
     HashMap<Guid, ObjectHandle> entityIndex_;
     // 셀 사이 참조 연결이다(AdoptEntityLinks).
     detail::EntityLinkTable entityLinks_{allocator_};
+    EntityLinkFilter entityLinkFilter_ = nullptr;
+    void* entityLinkFilterOwner_ = nullptr;
+    bool notifyingEntityLinks_ = false;
+    // LevelRecord::entityLinksUnfinished인 Level이 있을 수 있다.
+    bool entityLinksUnfinished_ = false;
     // 미룬 편집 효과가 있는 객체다(FlushDeferredEditEffects — WorldEditing 3.1절 3항).
     Array<ObjectHandle> pendingEditEffects_{allocator_};
     // 위 목록에 넣지 못한 객체가 있다.
@@ -4440,6 +4486,7 @@ private:
     struct RegeneratedPlacement {
         ObjectHandle component;
         uint16 placedIndex = 0;
+        uint32 placedLayout = 0;
         // 끝낼 때 서버에서 받던 것과, 서버가 옮기던 것이다.
         bool received = false;
         bool movedByServer = false;
@@ -4488,6 +4535,7 @@ private:
     bool askingReloaders_ = false;
     // SetKeepsPlacedNetActors
     bool keepsPlacedNetActors_ = false;
+    uint64 placedRevision_ = 1;
     bool notifyingLevels_ = false;
     Array<StreamingProviderEntry> streamingProviders_;
     bool collectingStreamingSources_ = false;

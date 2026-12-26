@@ -30,16 +30,96 @@ bool SameCounts(Span<const uint32> left, Span<const uint32> right) noexcept {
 
 } // namespace world_entity_links
 
+Result<void> World::SetEntityLinkFilter(EntityLinkFilter filter, void* owner) noexcept {
+    if (filter == nullptr) {
+        if (entityLinkFilter_ == nullptr || entityLinkFilterOwner_ != owner) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        entityLinkFilter_ = nullptr;
+        entityLinkFilterOwner_ = nullptr;
+        return Result<void>::Success();
+    }
+
+    if (entityLinkFilter_ != nullptr) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    entityLinkFilter_ = filter;
+    entityLinkFilterOwner_ = owner;
+    return Result<void>::Success();
+}
+
 Result<void> World::AdoptEntityLinks(ObjectHandle level) noexcept {
     // 배치의 hook이 그 레벨을 지웠을 수 있다.
-    const LevelRecord* record = FindLevelRecord(level);
+    LevelRecord* record = FindLevelRecord(level);
     if (record == nullptr || record->pendingDestroy) {
         return Result<void>::Success();
     }
 
     ObjectAccessScope scope(Access());
     LogContextScope context("World", Name());
-    const Guid instance = record->instanceGuid;
+    const bool resumed = record->entityLinksUnfinished;
+    record->entityLinksUnfinished = false;
+    const usize first = entityLinks_.Links().Size();
+    Result<void> outcome = TakeEntityLinkRows(level, record->instanceGuid);
+    const auto note = [&outcome](Result<void>&& done) noexcept {
+        if (outcome && !done) {
+            outcome = Move(done);
+        }
+    };
+    // 새 연결은 가리키는 쪽이 이 Level이라 아직 시작 전이다: 통지 없이 채운다(로드 fixup). 이어서
+    // 할 때는 이미 시작했으므로 알린다.
+    Array<ChangedEntityLink> changed(allocator_);
+    for (usize index = resumed ? 0 : first; index < entityLinks_.Links().Size(); ++index) {
+        if (entityLinks_.Links()[index].level == level) {
+            note(FillEntityLinkInto(entityLinks_.Links()[index], resumed ? &changed : nullptr));
+        }
+    }
+
+    if (first != 0) {
+        note(FillEntityLinksTo(level, changed));
+    }
+
+    record = FindLevelRecord(level);
+    if (!outcome && record != nullptr &&
+        (outcome.Error() == ErrorCode::OutOfMemory || outcome.Error() == ErrorCode::Busy)) {
+        record->entityLinksUnfinished = true;
+        entityLinksUnfinished_ = true;
+    }
+
+    entityLinks_.Compact();
+    // 통지는 표를 다 고친 뒤에 낸다(구독자가 World를 바꿀 수 있다). 다 채우지 못했어도 채운 것은
+    // 알린다.
+    for (const ChangedEntityLink& link : changed) {
+        const bool outer = notifyingEntityLinks_;
+        notifyingEntityLinks_ = true;
+        (void)objects_.NotifyIfTarget(Access(), link.referrer, link.field);
+        notifyingEntityLinks_ = outer;
+    }
+
+    return outcome;
+}
+
+void World::ResumeEntityLinks() noexcept {
+    if (!entityLinksUnfinished_) {
+        return;
+    }
+
+    // 통지를 받은 쪽이 Level을 내릴 수 있어 번호로 돈다. 빠진 것은 다음 Tick에 다시 본다.
+    entityLinksUnfinished_ = false;
+    for (usize index = 0; index < levels_.Size(); ++index) {
+        if (levels_[index].entityLinksUnfinished) {
+            (void)AdoptEntityLinks(levels_[index].handle);
+        }
+    }
+
+    for (const LevelRecord& level : levels_) {
+        entityLinksUnfinished_ = entityLinksUnfinished_ || level.entityLinksUnfinished;
+    }
+}
+
+Result<void> World::TakeEntityLinkRows(ObjectHandle level, const Guid& instance) noexcept {
     Array<LevelEntityLink> rows(allocator_);
     auto taken =
         With<Level>(level, [&](Level& owner) noexcept { rows = Move(owner.entityLinks_); });
@@ -47,31 +127,16 @@ Result<void> World::AdoptEntityLinks(ObjectHandle level) noexcept {
         return taken;
     }
 
-    const usize first = entityLinks_.Links().Size();
-    for (const LevelEntityLink& row : rows) {
-        if (auto added = AddEntityLink(level, instance, row); !added) {
+    for (usize index = 0; index < rows.Size(); ++index) {
+        if (auto added = AddEntityLink(level, instance, rows[index]); !added) {
+            if (index != 0) {
+                (void)rows.TryRemoveAt(0, index); // 줄이기만 한다
+            }
+
+            (void)With<Level>(level,
+                              [&](Level& owner) noexcept { owner.entityLinks_ = Move(rows); });
             return added;
         }
-    }
-
-    // 새 연결은 가리키는 쪽이 이 Level이라 아직 시작 전이다: 통지 없이 채운다(로드 fixup).
-    for (usize index = first; index < entityLinks_.Links().Size(); ++index) {
-        if (auto filled = FillEntityLink(entityLinks_.Links()[index]); !filled) {
-            return Result<void>::Failure(filled.Error());
-        }
-    }
-
-    Array<ChangedEntityLink> changed(allocator_);
-    if (first != 0) {
-        if (auto filled = FillEntityLinksTo(level, first, changed); !filled) {
-            return filled;
-        }
-    }
-
-    entityLinks_.Compact();
-    // 통지는 표를 다 고친 뒤에 낸다(구독자가 World를 바꿀 수 있다).
-    for (const ChangedEntityLink& link : changed) {
-        (void)objects_.NotifyIfTarget(Access(), link.referrer, link.field);
     }
 
     return Result<void>::Success();
@@ -112,6 +177,28 @@ Result<void> World::AddEntityLink(ObjectHandle level, const Guid& instance,
     return entityLinks_.Add(Move(link));
 }
 
+Result<void> World::FillEntityLinkInto(detail::EntityLink& link,
+                                       Array<ChangedEntityLink>* changed) noexcept {
+    // 자리를 먼저 잡는다. 채우고 알리지 못하면 복제가 그 변화를 모른다.
+    if (changed != nullptr) {
+        if (auto reserved = changed->TryEnsureCapacity(changed->Size() + 1); !reserved) {
+            return reserved;
+        }
+    }
+
+    const ChangedEntityLink row{link.referrer, link.path[0].fieldId};
+    const auto filled = FillEntityLink(link);
+    if (!filled) {
+        return Result<void>::Failure(filled.Error());
+    }
+
+    if (filled.Value() && changed != nullptr) {
+        (void)changed->TryPushBack(row);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<bool> World::FillEntityLink(detail::EntityLink& link) noexcept {
     const ObjectHandle actor = FindActorByEntityId(link.entity);
     if (link.referrer.IsNull() || actor.IsNull()) {
@@ -123,7 +210,10 @@ Result<bool> World::FillEntityLink(detail::EntityLink& link) noexcept {
         return Result<bool>::Success(false);
     }
 
-    auto kept = KeepsEntityLink(link);
+    const bool wanted =
+        entityLinkFilter_ == nullptr ||
+        entityLinkFilter_(entityLinkFilterOwner_, *this, link.referrer, link.path.View());
+    auto kept = wanted ? KeepsEntityLink(link) : Result<bool>::Success(false);
     if (!kept) {
         return kept;
     }
@@ -200,7 +290,7 @@ bool World::IsFilledByEntityLink(ObjectHandle object, const Guid& field) noexcep
     return false;
 }
 
-Result<void> World::FillEntityLinksTo(ObjectHandle level, usize end,
+Result<void> World::FillEntityLinksTo(ObjectHandle level,
                                       Array<ChangedEntityLink>& changed) noexcept {
     Array<ObjectHandle> actors(allocator_);
     auto listed = With<Level>(level, [&](Level& owner) noexcept -> Result<void> {
@@ -214,6 +304,7 @@ Result<void> World::FillEntityLinksTo(ObjectHandle level, usize end,
         return listed;
     }
 
+    Result<void> outcome = Result<void>::Success();
     for (const ObjectHandle actor : actors) {
         const ActorRecord* record = FindActorRecord(actor);
         if (record == nullptr) {
@@ -223,27 +314,19 @@ Result<void> World::FillEntityLinksTo(ObjectHandle level, usize end,
         for (uint32 at = entityLinks_.First(record->entityId);
              at != detail::EntityLinkTable::None;) {
             detail::EntityLink& link = entityLinks_.Links()[at];
-            const bool earlier = at < end;
             at = link.next;
-            if (!earlier) {
-                continue; // 이번에 넣은 연결은 이미 채웠다
+            // 이 Level의 연결은 앞에서 채웠다.
+            if (link.level == level) {
+                continue;
             }
 
-            const ChangedEntityLink row{link.referrer, link.path[0].fieldId};
-            auto filled = FillEntityLink(link);
-            if (!filled) {
-                return Result<void>::Failure(filled.Error());
-            }
-
-            if (filled.Value()) {
-                if (auto pushed = changed.TryPushBack(row); !pushed) {
-                    return pushed;
-                }
+            if (auto filled = FillEntityLinkInto(link, &changed); !filled && outcome) {
+                outcome = Move(filled);
             }
         }
     }
 
-    return Result<void>::Success();
+    return outcome;
 }
 
 void World::ReleaseEntityLinks(ObjectHandle level) noexcept {

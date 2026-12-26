@@ -19,6 +19,12 @@ namespace world_placed_net_actors {
 
 constexpr StringView LevelNetKeyDomain = "Rocks.World.LevelNetKey.v1";
 
+// 0은 값이 없다는 뜻이다.
+uint32 FoldLayout(uint64 types) noexcept {
+    const auto folded = static_cast<uint32>(types ^ types >> 32);
+    return folded != 0 ? folded : 1;
+}
+
 } // namespace world_placed_net_actors
 
 void World::SetKeepsPlacedNetActors(bool keeps) noexcept {
@@ -75,6 +81,7 @@ Result<void> World::RecordPlacedNetActors(detail::ActorBatch& batch) noexcept {
     }
 
     LevelNetRoster& roster = *level.roster;
+    ++placedRevision_;
     batch.inRoster = true;
     batch.firstRosterActor = roster.actors.Size();
     batch.firstRosterPart = roster.parts.Size();
@@ -89,6 +96,10 @@ Result<void> World::RecordPlacedNetActors(detail::ActorBatch& batch) noexcept {
         auto type = objects_.AcquireType(Access(), actor.handle);
         if (!read || !type) {
             return Result<void>::Failure(read ? type.Error() : read.Error());
+        }
+
+        if (auto noted = NotePlacedLayouts(batch, actor); !noted) {
+            return noted;
         }
 
         const bool listed = settings.enabled;
@@ -140,6 +151,23 @@ Result<void> World::RecordPlacedNetActors(detail::ActorBatch& batch) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> World::NotePlacedLayouts(const detail::ActorBatch& batch,
+                                      const detail::BatchActor& actor) noexcept {
+    uint64 types = 0;
+    for (usize index = 0; index < actor.componentCount; ++index) {
+        const ObjectHandle component = batch.components[actor.firstComponent + index].handle;
+        auto type = objects_.AcquireType(Access(), component);
+        if (!type) {
+            return Result<void>::Failure(type.Error());
+        }
+
+        types = HashCombine(types, Hash<TypeId>{}(type.Value().Id()));
+        FindComponentRecord(component)->placedLayout = world_placed_net_actors::FoldLayout(types);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> World::RecordPlacedNetPart(Array<PlacedNetPart>& parts, PlacedNetActor& owner,
                                         ObjectHandle component, bool root, bool listed) noexcept {
     auto type = objects_.AcquireType(Access(), component);
@@ -186,6 +214,7 @@ void World::ForgetPlacedNetActors(detail::ActorBatch& batch) noexcept {
         return;
     }
 
+    ++placedRevision_;
     // 줄이기만 하므로 실패하지 않는다.
     LevelNetRoster& roster = *level->roster;
     (void)roster.actors.TryRemoveAt(batch.firstRosterActor,
@@ -437,6 +466,11 @@ uint16 World::GetPlacedIndex(ObjectHandle component) const noexcept {
     return record != nullptr ? record->placedIndex : uint16{0};
 }
 
+uint32 World::GetPlacedLayout(ObjectHandle component) const noexcept {
+    const ComponentRecord* record = FindComponentRecord(component);
+    return record != nullptr ? record->placedLayout : 0;
+}
+
 ObjectHandle World::FindPlacedComponent(ObjectHandle actor, uint16 placedIndex) const noexcept {
     const ActorRecord* record = FindActorRecord(actor);
     if (record == nullptr || placedIndex == 0) {
@@ -541,6 +575,7 @@ void World::KeepPlacedForRegeneration(ObjectHandle component) noexcept {
         RegeneratedPlacement kept;
         kept.component = component;
         kept.placedIndex = placedIndex;
+        kept.placedLayout = GetPlacedLayout(component);
         kept.received = IsComponentReceived(component);
         // SceneComponent가 아니면 배치가 없다.
         (void)With<SceneComponent>(component, [&](SceneComponent& value) noexcept {
@@ -551,6 +586,7 @@ void World::KeepPlacedForRegeneration(ObjectHandle component) noexcept {
 }
 
 void World::RemapPlacedComponents(ActorRegenerationRemap remap, void* user) noexcept {
+    ++placedRevision_;
     for (const RegeneratedPlacement& entry : regenerationPlaced_) {
         ObjectHandle moved = entry.component;
         (void)RemapRegenerationHandle(moved, remap, user);
@@ -560,6 +596,7 @@ void World::RemapPlacedComponents(ActorRegenerationRemap remap, void* user) noex
         }
 
         record->placedIndex = entry.placedIndex;
+        record->placedLayout = entry.placedLayout;
         record->netReceived = record->netReceived || entry.received;
         if (entry.movedByServer) {
             // 받는 Actor가 아니게 됐거나 SceneComponent가 아니면 받을 배치가 없다.

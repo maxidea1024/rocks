@@ -129,6 +129,7 @@ Result<void> World::StopActorReplication(ObjectHandle actor, bool keepOnClients)
     // 레벨에서 온 것은 클라이언트도 레벨을 올려 만든다. 없앤 것을 되살릴 길이 없다.
     record.goneOnClients =
         !keepOnClients && record.fromLevel && GetLevelNetKey(record.level) != Guid{};
+    placedRevision_ += record.goneOnClients ? 1 : 0;
     if (IsActorAnnounced(actor)) {
         ActorNotice notice;
         notice.kind = ActorNoticeKind::ReplicationStopped;

@@ -270,6 +270,7 @@ void World::ForgetComponent(ObjectHandle component) noexcept {
         return;
     }
 
+    placedRevision_ += entry->placedIndex != 0 ? 1 : 0;
     UnregisterTicks(entry->ticks);
     UnregisterTickFunctions(component);
     componentRecords_.Erase(component.slot);

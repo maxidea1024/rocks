@@ -368,6 +368,7 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
 
     // 파괴 요청을 거치지 않은 정리(World API 밖 파괴·종료)도 Entity 색인에서 뺀다.
     if (ActorRecord* forgotten = FindActorRecord(actor)) {
+        placedRevision_ += forgotten->fromLevel ? 1 : 0;
         ForgetEntityId(*forgotten);
         KeepReplicationForRegeneration(*forgotten);
         DropPlacedNetActor(*forgotten);
