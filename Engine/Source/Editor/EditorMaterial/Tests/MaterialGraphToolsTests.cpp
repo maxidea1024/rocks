@@ -216,7 +216,7 @@ TEST(MaterialNodeAssets_CollectsSamplerFixes) {
             bench.Add(0, empty, SampleType) && bench.AddMismatched(absent, AbsentAssetId) &&
             bench.Wire(0, object, "Result", wired, "TextureObject"));
     REQUIRE(bench.Open());
-    Array<MaterialNodeAssets::SamplerFix> fixes(bench.nodes.env.allocator);
+    Array<MaterialNodeAssets::PropertyFix> fixes(bench.nodes.env.allocator);
     auto read = bench.model->Read();
     REQUIRE(read && bench.nodes.assets->CollectSamplerFixes(read.Value().View(), fixes));
     REQUIRE(fixes.Size() == 1);

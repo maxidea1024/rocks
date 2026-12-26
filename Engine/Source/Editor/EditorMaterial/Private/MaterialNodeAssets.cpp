@@ -7,12 +7,15 @@
 #include "EditorMaterialLog.h"
 #include "MaterialFunctionRelink.h"
 #include "MaterialReferenceCell.h"
+#include "Parameters/MaterialParameterList.h"
 
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
+#include <Material/MaterialFunctionBase.generated.h>
+#include <Material/MaterialFunctionBase.h>
 #include <Material/MaterialFunctionInstance.generated.h>
 #include <Material/MaterialFunctionInstance.h>
 #include <MaterialCompiler/MaterialFunctionCallPins.h>
@@ -21,6 +24,10 @@
 #include <MaterialCook/ReadMaterialTextureFacts.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialAssetReference.h>
+#include <MaterialSchema/Nodes/Functions/FunctionCallInput.generated.h>
+#include <MaterialSchema/Nodes/Functions/FunctionCallInput.h>
+#include <MaterialSchema/Nodes/Functions/FunctionCallOutput.generated.h>
+#include <MaterialSchema/Nodes/Functions/FunctionCallOutput.h>
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.h>
 #include <NodeGraph/GraphDocument.h>
@@ -49,6 +56,12 @@ constexpr StringView NodeSamplerTypeField = "samplerType";
 constexpr StringView NodeTextureInput = "TextureObject";
 constexpr StringView NodeFunctionInputsField = "inputs";
 constexpr StringView NodeFunctionOutputsField = "outputs";
+// 입출력 사본의 필드다.
+constexpr StringView NodePinIdField = "id";
+constexpr StringView NodePinInputNameField = "inputName";
+constexpr StringView NodePinOutputNameField = "outputName";
+constexpr StringView NodePinTypeField = "inputType";
+constexpr StringView NodePinPreviewField = "usePreviewValueAsDefault";
 // 함수 인스턴스 사슬의 한도다. 이만큼 이어지면 거절한다(순환 보호 — 쿠킹의 모으기와 같다).
 constexpr uint32 MaxFunctionParents = 64;
 
@@ -140,6 +153,91 @@ Result<void> CheckCallPins(Allocator& allocator, NamePool& names,
 
     nodegraph::PinList pins(allocator);
     return definition.dynamicPins(nodegraph::DynamicPinsInput{document, graph, node, names}, pins);
+}
+
+// 두 호출의 field 목록이 같은 핀을 같은 차례로 담는지다. 기본값을 적지 않은 Record도 있으므로
+// 바이트가 아니라 값을 견준다.
+Result<bool> HaveSamePinList(NodePropertyReader& left, NodePropertyReader& right, StringView field,
+                             const TypeSchema& element, StringView nameField,
+                             bool isInput) noexcept {
+    auto leftList = left.OpenStructArray(field, element);
+    auto rightList = right.OpenStructArray(field, element);
+    if (!leftList || !rightList) {
+        return Result<bool>::Failure(!leftList ? leftList.Error() : rightList.Error());
+    }
+
+    if (leftList.Value().Count() != rightList.Value().Count()) {
+        return Result<bool>::Success(false);
+    }
+
+    const material::FunctionCallInput defaults;
+    for (usize index = 0; index < leftList.Value().Count(); ++index) {
+        auto leftPin = leftList.Value().Element(index);
+        auto rightPin = rightList.Value().Element(index);
+        if (!leftPin || !rightPin) {
+            return Result<bool>::Failure(!leftPin ? leftPin.Error() : rightPin.Error());
+        }
+
+        auto leftId = leftPin.Value().ReadGuid(NodePinIdField, Guid{});
+        auto rightId = rightPin.Value().ReadGuid(NodePinIdField, Guid{});
+        auto leftName = leftPin.Value().ReadText(nameField);
+        auto rightName = rightPin.Value().ReadText(nameField);
+        if (!leftId || !rightId || !leftName || !rightName) {
+            return Result<bool>::Failure(!leftId     ? leftId.Error()
+                                         : !rightId  ? rightId.Error()
+                                         : !leftName ? leftName.Error()
+                                                     : rightName.Error());
+        }
+
+        if (!(leftId.Value() == rightId.Value()) || leftName.Value() != rightName.Value()) {
+            return Result<bool>::Success(false);
+        }
+
+        if (!isInput) {
+            continue;
+        }
+
+        const int64 type = static_cast<int64>(defaults.inputType);
+        auto leftType = leftPin.Value().ReadInteger(NodePinTypeField, type);
+        auto rightType = rightPin.Value().ReadInteger(NodePinTypeField, type);
+        auto leftPreview =
+            leftPin.Value().ReadBool(NodePinPreviewField, defaults.usePreviewValueAsDefault);
+        auto rightPreview =
+            rightPin.Value().ReadBool(NodePinPreviewField, defaults.usePreviewValueAsDefault);
+        if (!leftType || !rightType || !leftPreview || !rightPreview) {
+            return Result<bool>::Failure(!leftType      ? leftType.Error()
+                                         : !rightType   ? rightType.Error()
+                                         : !leftPreview ? leftPreview.Error()
+                                                        : rightPreview.Error());
+        }
+
+        if (leftType.Value() != rightType.Value() || leftPreview.Value() != rightPreview.Value()) {
+            return Result<bool>::Success(false);
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
+// 두 호출 속성의 입출력 사본이 같은지다.
+Result<bool> HaveSameCallPins(Allocator& allocator, const MaterialNodeDefinition& definition,
+                              Span<const uint8> left, Span<const uint8> right) noexcept {
+    auto leftReader = NodePropertyReader::Open(allocator, left, definition.propertiesSchema());
+    auto rightReader = NodePropertyReader::Open(allocator, right, definition.propertiesSchema());
+    if (!leftReader || !rightReader) {
+        return Result<bool>::Failure(!leftReader ? leftReader.Error() : rightReader.Error());
+    }
+
+    const auto inputs = HaveSamePinList(
+        leftReader.Value(), rightReader.Value(), NodeFunctionInputsField,
+        GeneratedType<material::FunctionCallInput>::Schema(), NodePinInputNameField, true);
+    if (!inputs || !inputs.Value()) {
+        return inputs ? Result<bool>::Success(false) : Result<bool>::Failure(inputs.Error());
+    }
+
+    return HaveSamePinList(leftReader.Value(), rightReader.Value(), NodeFunctionOutputsField,
+                           GeneratedType<material::FunctionCallOutput>::Schema(),
+                           NodePinOutputNameField, false);
 }
 
 } // namespace
@@ -275,7 +373,7 @@ Result<bool> MaterialNodeAssets::WriteSamplerType(AssetId texture,
 }
 
 Result<void> MaterialNodeAssets::CollectSamplerFixes(const nodegraph::GraphReadView& view,
-                                                     Array<SamplerFix>& out) noexcept {
+                                                     Array<PropertyFix>& out) noexcept {
     out.Clear();
     const auto textureInput = view.Registry().Names().TryFind(NodeTextureInput);
     for (const nodegraph::Graph& graph : view.Document().graphs) {
@@ -329,7 +427,7 @@ Result<void> MaterialNodeAssets::CollectSamplerFixes(const nodegraph::GraphReadV
                 continue;
             }
 
-            SamplerFix fix(allocator_);
+            PropertyFix fix(allocator_);
             fix.graph = graph.id;
             fix.node = node.id;
             NodePropertyWriter writer(allocator_, definition->propertiesSchema());
@@ -362,34 +460,79 @@ Result<ObjectHandle> MaterialNodeAssets::OpenFunction(AssetId function) noexcept
         return object;
     }
 
-    ObjectRegistry& registry = sources_.packages.Registry();
-    const ObjectAccessContext access = sources_.packages.Access();
     ObjectHandle source = object.Value();
     for (uint32 depth = 0; depth < MaxFunctionParents; ++depth) {
-        auto type = registry.AcquireType(access, source);
-        if (!type) {
-            return Result<ObjectHandle>::Failure(type.Error());
+        auto parent = ReadFunctionParent(source);
+        if (!parent) {
+            return Result<ObjectHandle>::Failure(parent.Error());
         }
 
-        if (!type.Value().IsA(TypeIdOf<MaterialFunctionInstance>())) {
+        if (parent.Value().IsNull()) {
             return Result<ObjectHandle>::Success(source);
         }
 
-        auto instance = registry.Resolve<MaterialFunctionInstance>(access, source);
-        auto pointer = instance ? instance.Value().Get()
-                                : Result<MaterialFunctionInstance*>::Failure(instance.Error());
-        if (!pointer) {
-            return Result<ObjectHandle>::Failure(pointer.Error());
-        }
-
-        source = pointer.Value()->parent.Handle();
-        if (source.IsNull()) {
-            // 부모가 없거나 사라졌다. 그래프를 알 수 없다.
-            return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
-        }
+        source = parent.Value();
     }
 
     return Result<ObjectHandle>::Failure(ErrorCode::CapacityExceeded);
+}
+
+Result<ObjectHandle> MaterialNodeAssets::ReadFunctionParent(ObjectHandle function) noexcept {
+    ObjectRegistry& registry = sources_.packages.Registry();
+    const ObjectAccessContext access = sources_.packages.Access();
+    auto type = registry.AcquireType(access, function);
+    if (!type) {
+        return Result<ObjectHandle>::Failure(type.Error());
+    }
+
+    if (!type.Value().IsA(TypeIdOf<MaterialFunctionInstance>())) {
+        return Result<ObjectHandle>::Success(ObjectHandle());
+    }
+
+    auto instance = registry.Resolve<MaterialFunctionInstance>(access, function);
+    auto pointer = instance ? instance.Value().Get()
+                            : Result<MaterialFunctionInstance*>::Failure(instance.Error());
+    if (!pointer) {
+        return Result<ObjectHandle>::Failure(pointer.Error());
+    }
+
+    // 부모가 없거나 사라졌으면 그래프를 알 수 없다.
+    const ObjectHandle parent = pointer.Value()->parent.Handle();
+    return parent.IsNull() ? Result<ObjectHandle>::Failure(ErrorCode::NotFound)
+                           : Result<ObjectHandle>::Success(parent);
+}
+
+Result<void> MaterialNodeAssets::ReadFunctionChain(AssetId function, Array<AssetId>& out) noexcept {
+    out.Clear();
+    if (auto added = out.TryPushBack(function); !added) {
+        return added;
+    }
+
+    auto source = OpenAsset(function);
+    for (uint32 depth = 0; source && depth < MaxFunctionParents; ++depth) {
+        source = ReadFunctionParent(source.Value());
+        if (!source || source.Value().IsNull()) {
+            break;
+        }
+
+        auto parent = sources_.packages.Registry().Resolve<MaterialFunctionBase>(
+            sources_.packages.Access(), source.Value());
+        auto pointer =
+            parent ? parent.Value().Get() : Result<MaterialFunctionBase*>::Failure(parent.Error());
+        if (!pointer) {
+            source = Result<ObjectHandle>::Failure(pointer.Error());
+            break;
+        }
+
+        if (auto added = out.TryPushBack(pointer.Value()->Id()); !added) {
+            return added;
+        }
+    }
+
+    // 열지 못한 까닭은 핀을 읽을 때 알린다.
+    return !source && source.Error() == ErrorCode::OutOfMemory
+               ? Result<void>::Failure(source.Error())
+               : Result<void>::Success();
 }
 
 Result<void> MaterialNodeAssets::WriteFunctionPins(AssetId function,
@@ -681,9 +824,9 @@ Result<bool> MaterialNodeAssets::UseSelectedTexture(Name type, Array<uint8>& pro
     return Result<bool>::Success(false);
 }
 
-Result<void> MaterialNodeAssets::AdjustFunction(const MaterialNodeDefinition& definition,
-                                                AssetId function,
-                                                Array<uint8>& properties) noexcept {
+Result<void> MaterialNodeAssets::RewriteFunctionPins(const MaterialNodeDefinition& definition,
+                                                     AssetId function,
+                                                     Array<uint8>& properties) noexcept {
     NodePropertyWriter writer(allocator_, definition.propertiesSchema());
     Result<void> made = WriteFunctionPins(function, writer);
     if (made) {
@@ -691,23 +834,140 @@ Result<void> MaterialNodeAssets::AdjustFunction(const MaterialNodeDefinition& de
         made = CopyOtherFields(allocator_, definition, properties.View(), replaced, writer);
     }
 
+    Array<uint8> rewritten(allocator_);
     if (made) {
-        made = FinishProperties(writer, properties);
+        made = FinishProperties(writer, rewritten);
     }
 
     if (made) {
         made = CheckCallPins(allocator_, *sources_.packages.Registry().Names(), definition,
-                             properties.View());
+                             rewritten.View());
     }
 
+    if (made) {
+        properties = Move(rewritten);
+    }
+
+    return made;
+}
+
+Result<void> MaterialNodeAssets::AdjustFunction(const MaterialNodeDefinition& definition,
+                                                AssetId function,
+                                                Array<uint8>& properties) noexcept {
+    const Result<void> made = RewriteFunctionPins(definition, function, properties);
     if (!made) {
         Log::Error(LogEditorMaterial,
                    "The inputs and outputs of the material function {Asset} could not be used "
                    "({Error}); the function call is unchanged",
                    function.value, ErrorCodeName(made.Error()));
+        return Result<void>::Failure(made.Error());
     }
 
-    return made;
+    return Result<void>::Success();
+}
+
+Result<void> MaterialNodeAssets::CollectCalls(const nodegraph::GraphReadView& view,
+                                              Array<AssetId>& out) noexcept {
+    out.Clear();
+    for (const nodegraph::Graph& graph : view.Document().graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            auto function = ReadCalledFunction(node);
+            if (!function) {
+                if (function.Error() == ErrorCode::OutOfMemory) {
+                    return Result<void>::Failure(function.Error());
+                }
+
+                continue;
+            }
+
+            if (function.Value().IsNull() || out.Contains(function.Value())) {
+                continue;
+            }
+
+            if (auto added = out.TryPushBack(function.Value()); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<AssetId> MaterialNodeAssets::ReadCalledFunction(const nodegraph::GraphNode& node) noexcept {
+    const MaterialNodeDefinition* definition = sources_.catalog.Find(node.type);
+    const MaterialAssetReferenceField* reference = FilledReference(definition);
+    if (reference == nullptr || reference->role != MaterialAssetReferenceRole::Function ||
+        !HasMaterialNodeField(definition->propertiesSchema(), NodeFunctionInputsField)) {
+        return Result<AssetId>::Success(AssetId{});
+    }
+
+    return ReadNodeReference(*definition, reference->field, node.properties.bytes.View());
+}
+
+Result<void> MaterialNodeAssets::CollectCallPinFixes(const nodegraph::GraphReadView& view,
+                                                     const Array<AssetId>& functions,
+                                                     Array<PropertyFix>& out) noexcept {
+    out.Clear();
+    Array<AssetId> failed(allocator_);
+    for (const nodegraph::Graph& graph : view.Document().graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            auto function = ReadCalledFunction(node);
+            if (!function) {
+                if (function.Error() == ErrorCode::OutOfMemory) {
+                    return Result<void>::Failure(function.Error());
+                }
+
+                continue;
+            }
+
+            const AssetId called = function.Value();
+            if (called.IsNull() || !functions.Contains(called) || failed.Contains(called)) {
+                continue;
+            }
+
+            const MaterialNodeDefinition& definition = *sources_.catalog.Find(node.type);
+            const Span<const uint8> properties = node.properties.bytes.View();
+            PropertyFix fix(allocator_);
+            fix.graph = graph.id;
+            fix.node = node.id;
+            if (auto copied = fix.properties.TryAppend(properties); !copied) {
+                return copied;
+            }
+
+            Result<bool> same = Result<bool>::Success(false);
+            if (auto written = RewriteFunctionPins(definition, called, fix.properties); !written) {
+                same = Result<bool>::Failure(written.Error());
+            } else {
+                same = HaveSameCallPins(allocator_, definition, properties, fix.properties.View());
+            }
+
+            if (!same) {
+                if (same.Error() == ErrorCode::OutOfMemory) {
+                    return Result<void>::Failure(same.Error());
+                }
+
+                Log::Warning(LogEditorMaterial,
+                             "The inputs and outputs of the material function {Asset} could not be "
+                             "read ({Error}); its calls are unchanged",
+                             called.value, ErrorCodeName(same.Error()));
+                if (auto kept = failed.TryPushBack(called); !kept) {
+                    return kept;
+                }
+
+                continue;
+            }
+
+            if (same.Value()) {
+                continue;
+            }
+
+            if (auto added = out.TryPushBack(Move(fix)); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> MaterialNodeAssets::Adjust(GraphNodePropertyChange& change) noexcept {

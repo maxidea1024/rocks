@@ -28,6 +28,7 @@ namespace rocks::nodegraph {
 class GraphReadView;
 class NodePropertyReader;
 class NodePropertyWriter;
+struct GraphNode;
 struct GraphNodePrepareArgs;
 
 } // namespace rocks::nodegraph
@@ -86,9 +87,9 @@ public:
     // 둔다(Warning). 함수를 읽지 못하면 실패다 — 핀을 모르는 호출 노드를 남기지 않는다.
     Result<void> Adjust(GraphNodePropertyChange& change) noexcept;
 
-    // 샘플러 종류를 고칠 노드 하나다. properties는 고친 뒤의 속성 전체다.
-    struct SamplerFix {
-        explicit SamplerFix(Allocator& allocator) noexcept : properties(allocator) {
+    // 속성을 고칠 노드 하나다. properties는 고친 뒤의 속성 전체다.
+    struct PropertyFix {
+        explicit PropertyFix(Allocator& allocator) noexcept : properties(allocator) {
         }
 
         Guid graph{};
@@ -101,7 +102,22 @@ public:
     // 않으므로 보지 않는다. 텍스처를 읽지 못한 노드는 Warning을 남기고 건너뛴다. 오류: 할당 실패,
     // 속성 Record 오류.
     Result<void> CollectSamplerFixes(const nodegraph::GraphReadView& view,
-                                     Array<SamplerFix>& out) noexcept;
+                                     Array<PropertyFix>& out) noexcept;
+
+    // view의 문서가 함수 호출 노드로 부르는 함수를 out에 담는다(먼저 비운다). 같은 함수는 한 번이고
+    // 빈 호출은 뺀다. 속성을 읽지 못하는 노드는 건너뛴다(진단이 알린다). 오류: 할당 실패.
+    Result<void> CollectCalls(const nodegraph::GraphReadView& view, Array<AssetId>& out) noexcept;
+
+    // functions를 부르는 노드 가운데 입출력 사본이 함수의 지금 입출력과 다른 노드를 out에
+    // 담는다(먼저 비운다, Docs/Design/MaterialEditor 15.1절 MED110). 읽지 못한 함수는 Warning을 한
+    // 번 남기고 건너뛴다. 오류: 할당 실패.
+    Result<void> CollectCallPinFixes(const nodegraph::GraphReadView& view,
+                                     const Array<AssetId>& functions,
+                                     Array<PropertyFix>& out) noexcept;
+
+    // function과, 함수 인스턴스면 그래프를 가진 함수까지의 부모를 out에 담는다(먼저 비운다). 열지
+    // 못한 데서 멈춘다. 첫 원소는 늘 function이다. 오류: 할당 실패.
+    Result<void> ReadFunctionChain(AssetId function, Array<AssetId>& out) noexcept;
 
     // 색인이 아는 texture의 모양이다. 비었거나 색인에 없거나 텍스처가 아니면 비어 있다. 오류: 할당
     // 실패.
@@ -153,10 +169,14 @@ private:
     Result<void> FillAsset(const material::MaterialNodeDefinition& definition,
                            const material::MaterialAssetReferenceField& reference, AssetId asset,
                            StringView typeName, Array<uint8>& properties) noexcept;
+    // node가 함수 호출이면 부르는 함수다(아니면 빈 id).
+    Result<AssetId> ReadCalledFunction(const nodegraph::GraphNode& node) noexcept;
     Result<AssetId> ReadNodeReference(const material::MaterialNodeDefinition& definition,
                                       StringView field, Span<const uint8> properties) noexcept;
     // asset 패키지를 열고 대표 객체를 돌려준다.
     Result<ObjectHandle> OpenAsset(AssetId asset) noexcept;
+    // 함수 객체의 부모다. 그래프를 가진 함수면 비어 있다. 부모가 없거나 사라졌으면 NotFound다.
+    Result<ObjectHandle> ReadFunctionParent(ObjectHandle function) noexcept;
     // 텍스처에 맞는 샘플러 종류다. 텍스처가 아니면 비어 있다.
     Result<Optional<material::SamplerType>> ReadSamplerType(AssetId texture) noexcept;
     // 텍스처에 맞는 samplerType을 쓴다. 텍스처가 아니면 쓰지 않고 거짓이다.
@@ -165,6 +185,10 @@ private:
     // NotFound다.
     Result<void> WriteFunctionPins(AssetId function,
                                    nodegraph::NodePropertyWriter& writer) noexcept;
+    // properties의 핀 목록만 function의 것으로 바꾼다. 실패하면 properties는 그대로다. 오류: 함수를
+    // 읽지 못함, 노드가 가질 수 없는 핀, 할당 실패.
+    Result<void> RewriteFunctionPins(const material::MaterialNodeDefinition& definition,
+                                     AssetId function, Array<uint8>& properties) noexcept;
     // properties의 texture에 맞춰 samplerType을 바꾼다. 읽지 못하면 Warning이고 그대로다.
     Result<void> AdjustTexture(const material::MaterialNodeDefinition& definition, AssetId texture,
                                Array<uint8>& properties) noexcept;

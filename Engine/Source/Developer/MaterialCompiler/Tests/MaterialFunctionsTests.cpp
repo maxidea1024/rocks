@@ -240,6 +240,25 @@ TEST(MaterialFunctions_CallErrors) {
     }
 
     {
+        // 에디터가 사본을 맞춘 뒤에는 이름이 남지 않지만 연결은 그대로라서 똑같이 경고한다.
+        FunctionFixture function(env, FunctionAssetF, "F");
+        BuildPassThrough(function);
+        MemorySources sources(env.allocator);
+        REQUIRE(sources.AddFunction(function.snapshot));
+        GraphFixture main(env);
+        const Guid call = AddCall(main, FunctionAssetF, inputs, outputs);
+        main.Connect(AddConstant(main, 0.5f), "Result", call, PinKey(env, FunctionInputIdIn));
+        main.Connect(AddConstant(main, 0.25f), "Result", call,
+                     PinKey(env, Guid{0x5354414c45ull, 9}));
+        EmitEmissive(main, call, PinKey(env, FunctionOutputIdOut));
+        MaterialTranslation out(env.allocator);
+        REQUIRE(TranslateWithSources(main, &sources, out));
+        CHECK(out.succeeded && EmissiveConstant(out) == 0.5f);
+        REQUIRE(out.diagnostics.items.Size() == 1);
+        CHECK(HasMessageAt(out, call, "Function (F) no longer has a connected input."));
+    }
+
+    {
         // 쓰지 않는 호출에 남은 연결은 알리지 않는다.
         FunctionFixture function(env, FunctionAssetF, "F");
         BuildPassThrough(function);

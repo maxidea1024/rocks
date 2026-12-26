@@ -66,6 +66,7 @@ class GraphSessionModel;
 class GraphVisualRegistry;
 class MaterialApplyFlow;
 class MaterialAssetTitles;
+class MaterialCallPins;
 class MaterialCodeTab;
 class MaterialDiagnosis;
 class MaterialEditorPreferences;
@@ -366,6 +367,10 @@ private:
     void UpdateNodeViewing() noexcept;
     // 끄거나 상자를 치는 중이 아니라 그래프를 읽어도 되는지다.
     bool CanReadGraph() const noexcept;
+    // 부르는 함수가 바뀐 호출 노드의 핀을 맞추고 알린다(MaterialEditorWindowCallPins.cpp).
+    Result<void> BuildCallPins(const MaterialEditorWindowArgs& args) noexcept;
+    void UpdateCallPins() noexcept;
+    bool CallPinsNeedFrames() const noexcept;
     // 지금 진단해도 되는지다(끄는 중이거나 놓은 창이면 거짓).
     bool CanDiagnose() const noexcept;
     // Update가 그래프를 다시 진단할지다. Live Update가 꺼져 있으면 처음 한 번과 볼
@@ -601,6 +606,10 @@ private:
     // 새 노드와 Details 편집에 에셋이 정하는 속성을 채운다(9.2절 MEN7 — Release가 캔버스와 대리
     // 편집에서 뗀 뒤 부순다).
     UniquePtr<MaterialNodeAssets> nodeAssets_;
+    // 함수 호출 노드의 핀을 함수에 맞춘다(15.1절 MED110 — nodeAssets_를 쓴다).
+    UniquePtr<MaterialCallPins> callPins_;
+    // 이 창의 서비스다(알림 — 창 내용보다 오래 산다. 시험이면 null일 수 있다).
+    AssetEditorWindow* hostWindow_ = nullptr;
     // Palette와 노드 메뉴의 항목을 댄다(9.2절 — Release가 캔버스를 놓기 전에 멈춘다).
     UniquePtr<MaterialPaletteFeed> paletteFeed_;
     // 찾기 화면이 쓰는 머티리얼 검색 글이다(nodeAssets_를 쓴다 — Release가 화면에서 뗀 뒤 부순다).

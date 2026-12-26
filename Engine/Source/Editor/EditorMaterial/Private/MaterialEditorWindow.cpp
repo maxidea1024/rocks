@@ -17,6 +17,7 @@
 #include "GraphTools/MaterialNodeActions.h"
 #include "GraphTools/MaterialNodeOpener.h"
 #include "GraphTools/MaterialReroutes.h"
+#include "MaterialCallPins.h"
 #include "MaterialDiagnosis.h"
 #include "MaterialEditorCommands.h"
 #include "MaterialFindWords.h"
@@ -191,6 +192,10 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
 
     details_ = Move(details.Value());
     Result<void> built = BuildGraph(args);
+    if (built) {
+        built = BuildCallPins(args);
+    }
+
     if (built) {
         built = BuildPalette(args);
     }
@@ -1276,6 +1281,7 @@ void MaterialEditorWindow::Release() noexcept {
     details_.retarget = {};
     nodes_ = nullptr;
     parameterGroups_ = nullptr;
+    callPins_ = nullptr;
     nodeAssets_ = nullptr;
     // 노드 메뉴가 닫힌 뒤(모델을 뗀 뒤) 글을 놓는다.
     paletteFeed_ = nullptr;

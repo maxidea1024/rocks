@@ -136,6 +136,8 @@ void MaterialEditorWindow::Update() noexcept {
     }
 
     canvas_->SyncReadOnly();
+    // 아래의 모든 것이 맞춘 핀을 읽는다.
+    UpdateCallPins();
     pins_->FollowAssetNames();
     tools_->Update();
     paletteFeed_->Update();
@@ -232,7 +234,7 @@ bool MaterialEditorWindow::NeedsFrames() const noexcept {
             overview_->NeedsFrames(CanReadGraph(), IsShowingOverview())) ||
            (reroutes_ && !released_ &&
             reroutes_->NeedsFrames(CanReadGraph(), IsShowingReroutes())) ||
-           (!released_ && (CodeNeedsFrames() || PlatformStatsNeedFrames()));
+           (!released_ && (CodeNeedsFrames() || PlatformStatsNeedFrames() || CallPinsNeedFrames()));
 }
 
 void MaterialEditorWindow::ShowDiagnosis(const Result<MaterialDiagnosisChange>& changed) noexcept {

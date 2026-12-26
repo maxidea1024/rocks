@@ -483,37 +483,45 @@ Result<void> Translator::ExpandCall(usize index, bool sample) noexcept {
     }
 
     const CallInfo* call = calls_.Find(callId);
-    if (use_ != GraphUse::Translate || call == nullptr || call->status != CallStatus::Expanded) {
+    if (sample || use_ != GraphUse::Translate || call == nullptr ||
+        call->status != CallStatus::Expanded) {
         return Result<void>::Success();
     }
 
-    // 함수의 지금 입출력이 기준이다. 없어진 입력은 이어졌을 때만 알린다. 없어진 출력은 누가 읽을 때
+    // 함수의 지금 입출력이 기준이다. 없어진 입력에 남은 연결만 알린다. 없어진 출력은 누가 읽을 때
     // 진단한다(LowerCallOutput).
-    for (const CallInput& input : inputs) {
-        bool exists = false;
-        for (const FunctionSignaturePin& pin : signature.inputs) {
-            exists = exists || pin.id == input.id;
-        }
-
-        if (exists) {
-            continue;
-        }
-
-        auto key = MaterialGuidPinKey(input_.names, MaterialFunctionCallPinPrefix, input.id);
+    Array<Name> keys(scratch);
+    for (const FunctionSignaturePin& pin : signature.inputs) {
+        auto key = MaterialGuidPinKey(input_.names, MaterialFunctionCallPinPrefix, pin.id);
         if (!key) {
             return Result<void>::Failure(key.Error());
         }
 
-        bool isConnected = false;
-        for (const nodegraph::GraphEdge& edge : expanded_.edges) {
-            isConnected = isConnected || (edge.toNode == callId && edge.toPin == key.Value());
+        if (auto added = keys.TryPushBack(key.Value()); !added) {
+            return added;
         }
+    }
 
-        if (!isConnected) {
+    for (const nodegraph::GraphEdge& edge : expanded_.edges) {
+        if (!(edge.toNode == callId) || keys.Contains(edge.toPin)) {
             continue;
         }
 
-        if (auto added = staleInputs_.TryPushBack(StaleCallInput{callId, input.name}); !added) {
+        // 이름은 호출의 사본에만 남아 있다. 에디터가 사본을 다시 썼으면 이름이 없다.
+        StaleCallInput stale;
+        stale.call = callId;
+        for (const CallInput& input : inputs) {
+            auto key = MaterialGuidPinKey(input_.names, MaterialFunctionCallPinPrefix, input.id);
+            if (!key) {
+                return Result<void>::Failure(key.Error());
+            }
+
+            if (key.Value() == edge.toPin) {
+                stale.name = input.name;
+            }
+        }
+
+        if (auto added = staleInputs_.TryPushBack(stale); !added) {
             return added;
         }
     }
@@ -1189,9 +1197,13 @@ Result<void> Translator::ReportStaleInputs(const nodegraph::GraphNode& node,
         SystemAllocator scratch;
         String message(scratch);
         auto lease = input_.names.Acquire(stale.name);
+        const StringView inputName = lease ? lease.Value().View() : StringView();
+        const bool isNamed = !stale.name.IsNone() && !inputName.IsEmpty();
         const StringView parts[] = {
             "Function (", snapshot < snapshots_.Size() ? snapshots_[snapshot]->name : "",
-            ") no longer has the input '", lease ? lease.Value().View() : StringView(), "'."};
+            isNamed ? StringView(") no longer has the input '")
+                    : StringView(") no longer has a connected input."),
+            isNamed ? inputName : StringView(), isNamed ? StringView("'.") : StringView()};
         for (const StringView part : parts) {
             if (auto appended = message.TryAppend(part); !appended) {
                 return appended;

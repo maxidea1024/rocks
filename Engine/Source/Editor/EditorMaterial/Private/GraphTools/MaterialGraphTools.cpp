@@ -151,12 +151,12 @@ Result<usize> MaterialGraphTools::BuildSamplerFixes(GraphViewModel& model,
         return Result<usize>::Failure(read.Error());
     }
 
-    Array<MaterialNodeAssets::SamplerFix> fixes(allocator_);
+    Array<MaterialNodeAssets::PropertyFix> fixes(allocator_);
     if (auto found = assets_->CollectSamplerFixes(read.Value().View(), fixes); !found) {
         return Result<usize>::Failure(found.Error());
     }
 
-    for (const MaterialNodeAssets::SamplerFix& fix : fixes) {
+    for (const MaterialNodeAssets::PropertyFix& fix : fixes) {
         if (auto added = out.SetNodeProperties(fix.graph, fix.node, fix.properties.View());
             !added) {
             return Result<usize>::Failure(added.Error());
