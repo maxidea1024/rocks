@@ -508,6 +508,7 @@ Result<void> AudioEngineSubsystem::StartControl() noexcept {
             !batch.modulationNames.TryReserve(engine_audio_detail::MaxControlModulators) ||
             !batch.modulationMixEnded.TryReserve(engine_audio_detail::MaxControlMixes +
                                                  engine_audio_detail::MaxGlobalBusValues) ||
+            !batch.modulationMixCaptures.TryReserve(engine_audio_detail::MaxMixCaptures) ||
             !batch.busMeters.TryReserve(audio::MaxMixerBuses) ||
             !batch.signalBusMeters.TryReserve(audio::MaxSignalBuses) ||
             !batch.graphWatches.TryReserve(MaxGraphOutputWatches) ||
@@ -631,6 +632,7 @@ void AudioEngineSubsystem::OnFrameBegin(Engine& engine) noexcept {
     delivering_.Clear();
     // 박자 시계 결과·메트로놈(3.52절)은 재생 결과 다음이다.
     DeliverBeatEvents();
+    FinishControlMixProfileSaves(false);
 }
 
 void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
@@ -2758,6 +2760,7 @@ void AudioEngineSubsystem::Drain() noexcept {
         control_->laneStarted = false;
         ControlBatch* batch = nullptr;
         while (returned_.TryPop(batch)) {
+            CollectMixCaptures(*batch);
             batch->Recycle();
         }
 
@@ -2765,6 +2768,7 @@ void AudioEngineSubsystem::Drain() noexcept {
             // 아직 보내지 못한 scene 해제를 마지막 묶음에 싣는다.
             SnapshotScenes();
             context_->Process(*current_);
+            CollectMixCaptures(*current_);
             current_->Recycle();
             context_->StopAll(audio::DefaultStopFadeFrames);
             const audio::AudioOutputDeviceInfo& info = device_->Info();
@@ -2837,6 +2841,8 @@ void AudioEngineSubsystem::Drain() noexcept {
     ignored_.Clear();
     manualSignalBuses_.Clear();
     delivering_.Clear();
+    // 끄기 직전에 청한 프로필 저장도 끝낸다. 제어 쪽은 위에서 모두 답했다.
+    FinishControlMixProfileSaves(true);
 }
 
 Result<void> AudioEngineSubsystem::CreateChunkCache(Engine& engine, uint32 maxStreams) noexcept {

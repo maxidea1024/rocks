@@ -835,6 +835,46 @@ public:
     //   (void)audio.ActivateControlMix(mix);
     //   while (!audio.AreControlMixesSettled()) { (void)engine.RunFrame(); }
     bool AreControlMixesSettled() const noexcept;
+    // 믹스의 지금 단계(목표·attack·release)를 사용자 프로필로 저장한다(3.65.3절 — UE
+    // SaveMixToProfile). 플레이어의 음량 설정을 남길 때 쓴다. 켜진 믹스는 SetControlMixStages·
+    // SetControlMixByFilter로 바꾼 값을 저장한다. 앞서 같은 프레임에 부른 변경도 든다. 꺼졌거나
+    // 꺼지는 중이면 mix의 값을 저장한다. 지금 값은 제어 쪽에 있어 저장은 몇 프레임 뒤에 끝나고,
+    // 청한 순서대로 끝난다. 끝나면 OnFrameBegin에서 callback을 부른다. 엔진이 먼저 꺼지면 끄는
+    // 동안 저장을 마치고 부르므로 callback은 엔진보다 먼저 사라지는 것(World·Actor)을 직접 쥐지
+    // 않는다. 실패는 로그에도 남는다.
+    //
+    // 사용 예(설정 화면의 확인 단추):
+    //   (void)audio.SetControlMixByFilter(mix->key, filter, volume, 0.1f);
+    //   (void)audio.SaveControlMixProfile(mix, 0);
+    //
+    // 오류: null이거나 에셋이 아닌 믹스·MaxControlMixProfileIndex를 넘는 번호 InvalidArgument,
+    // 저장할 사용자 폴더가 없음 Unsupported, 기다리는 저장이 16개이거나 명령 상한
+    // CapacityExceeded, 그 밖은 위 공통 오류다. callback의 오류는 StoreControlMixProfile과 같다.
+    Result<void> SaveControlMixProfile(const ControlMixRef& mix, uint32 index,
+                                       ControlMixProfileCallback callback = {}) noexcept;
+    // 저장한 프로필의 단계로 mix의 새 스냅숏을 만든다(UE LoadMixFromProfile). 키는 mix와 같다.
+    // activate면 새 값으로 켠다. 아니면 이미 켜져 있을 때만 도는 값을 바꾼다. 버스는 mix의 단계와
+    // 이미 로드된 에셋에서 찾고, 찾지 못한 단계는 Warning을 남기고 뺀다. 막 부른
+    // SaveControlMixProfile이 끝나기 전이면 앞의 값이다.
+    //
+    // 사용 예(게임을 시작할 때):
+    //   auto loaded = audio.LoadControlMixProfile(mix, 0, true);
+    //   if (!loaded && loaded.Error() == ErrorCode::NotFound) {
+    //       (void)audio.ActivateControlMix(mix);   // 저장한 적이 없다
+    //   }
+    //
+    // 오류: 프로필이 없음 NotFound, 저장된 값이 잘못됨(음수 시간·같은 버스 둘·단계 수)
+    // InvalidArgument·CapacityExceeded, 설정 문맥이 없음 Unsupported, 그 밖은 믹스를 켜거나 바꾸는
+    // 오류다.
+    Result<ControlMixRef> LoadControlMixProfile(const ControlMixRef& mix, uint32 index,
+                                                bool activate) noexcept;
+    // 프로필을 지우고 사용자 파일을 저장한다. 오류는 EraseControlMixProfile과 같고, 설정 문맥이
+    // 없으면 Unsupported다.
+    Result<void> DeleteControlMixProfile(AssetId mix, uint32 index) noexcept;
+    // 콘솔에 적은 믹스(에셋 경로나 id)의 스냅숏이다. 로드된 에셋이면 에셋 값이고, 아니면 켤 때
+    // 받은 스냅숏이다. 오류: 경로를 찾지 못함(ResolveSoundAsset과 같다), 로드되지도 켜지지도 않음
+    // NotReady, 컨트롤 믹스가 아님 TypeMismatch.
+    Result<ControlMixRef> FindControlMix(StringView text) const noexcept;
     // 지난 묶음의 값이다(버스(bypass 포함)·생성기·bypass 아닌 patch — 참조되지 않으면 비어 있다).
     Optional<float> ControlValue(uint64 modulatorKey) const noexcept;
     // 대상 없이 참조를 하나 더한다(UE ActivateBus·ActivateGenerator·UAudioModulationDestination —
@@ -1258,6 +1298,10 @@ private:
     Result<void>
     PushModulationCommand(const engine_audio_detail::ModulationCommand& command) noexcept;
     void CollectModulation(ControlBatch& batch) noexcept;
+    // 제어 쪽이 읽은 믹스 값을 기다리는 저장에 넣는다.
+    void CollectMixCaptures(const ControlBatch& batch) noexcept;
+    // 답을 받은 프로필 저장을 청한 순서대로 끝낸다. stopping이면 답이 없는 것도 Cancelled로 끝낸다.
+    void FinishControlMixProfileSaves(bool stopping) noexcept;
     Result<void> PushModulationRouting(PlaybackHandle handle, audio::ControlDestination destination,
                                        Span<const ControlModulatorRef> modulators,
                                        ModulationRouting routing, uint8 edit) noexcept;
