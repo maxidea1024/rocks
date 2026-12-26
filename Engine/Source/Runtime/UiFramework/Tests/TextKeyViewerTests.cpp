@@ -625,6 +625,73 @@ TEST(TextKeyViewer_ShowsTheKeyUnderThePointer) {
     CHECK(!app.IsToolTipOpen(0));
 }
 
+// Ctrl+Alt+Shift+K(7.10절 "LZ18c 구현 규칙"): 받을 쪽이 없으면 지나간다. 있으면 레이블의 Text와 창
+// 문맥을 넘기고, 값 문구는 툴팁으로 알리고, 레이블이 없으면 부르지 않는다. 받을 쪽이 그 레이블을
+// 없애도 된다.
+TEST(TextKeyViewer_PicksTheTextUnderThePointer) {
+    KeyViewerBench bench;
+    REQUIRE(bench.Build());
+    Application& app = bench.app;
+    auto viewer = TextKeyViewer::Attach(app, bench.allocator, bench.shaper);
+    REQUIRE(viewer);
+    const Optional<Vec2> labelPoint = KeyViewerCenter(*bench.buttonLabel);
+    REQUIRE(labelPoint);
+    CHECK(bench.PressAt(*labelPoint, {.shift = true}));
+
+    struct Picked {
+        uint32 count = 0;
+        Text text;
+        TextContextSnapshot context;
+        AnchorCanvas* clearFrom = nullptr;
+        Element* clear = nullptr;
+    } picked;
+    viewer.Value()->SetOnTextPicked(TextKeyViewer::TextPickHandler::CreateLambda(
+        [&picked](const Text& text, const TextContextSnapshot& context) noexcept {
+            ++picked.count;
+            if (picked.clearFrom != nullptr) {
+                (void)picked.clearFrom->RemoveChild(*picked.clear);
+            }
+
+            picked.text = text.Clone();
+            picked.context = context;
+        }));
+    CHECK(!bench.PressAt(*labelPoint, {.shift = true}));
+    CHECK(picked.count == 1 && !app.IsToolTipOpen(0));
+    CHECK(picked.context.Culture() == "de");
+    CHECK(KeyViewerLines(bench.allocator, picked.text, picked.context).View() == KeyViewerSaveLine);
+
+    // 툴팁은 번역 대상 문구에만 단축키를 알린다.
+    CHECK(!bench.PressAt(*labelPoint));
+    CHECK(bench.shaper->last.View().StartsWith(KeyViewerSaveLine));
+    CHECK(bench.shaper->last.View().EndsWith("\nCtrl+Alt+Shift+K to translate"));
+    CHECK(!bench.PressAt(KeyViewerValuePoint));
+    CHECK(bench.shaper->last.View() == KeyViewerValueLine);
+
+    // 값 문구와 빈 자리는 넘기지 않는다.
+    REQUIRE(app.RoutePointer({PointerEventType::Move, KeyViewerEmptyPoint}));
+    CHECK(!bench.PressAt(KeyViewerValuePoint, {.shift = true}));
+    CHECK(app.IsToolTipOpen(0) && picked.count == 1);
+    CHECK(!bench.PressAt(KeyViewerEmptyPoint, {.shift = true}));
+    CHECK(!app.IsToolTipOpen(0) && picked.count == 1);
+    CHECK(bench.PressAt(*labelPoint, {.shift = true, .super = true}));
+    CHECK(bench.PressAt(*labelPoint, {.shift = true, .repeat = true}));
+    CHECK(picked.count == 1);
+
+    // 받을 쪽이 화면을 바꿔도 넘긴 문구는 산다.
+    picked.clearFrom = bench.root.Get();
+    picked.clear = bench.upper.Get();
+    bench.upper.Reset();
+    CHECK(!bench.PressAt(KeyViewerOverlapPoint, {.shift = true}));
+    CHECK(picked.count == 2);
+    CHECK(KeyViewerLines(bench.allocator, picked.text, picked.context).View() ==
+          KeyViewerUpperLine);
+    REQUIRE(bench.Step());
+
+    // 떼면 다시 지나간다.
+    viewer.Value()->SetOnTextPicked({});
+    CHECK(bench.PressAt(*labelPoint, {.shift = true}));
+}
+
 // 루트가 팝업 호스트가 아니면(AnchorCanvas) 툴팁이 루트를 임시 호스트로 감싼다. 그래도 빈 자리는
 // 내용 루트(GetContentRoot)로 판정해 아무것도 고르지 않는다(창에 묶인 레이블이 하나뿐이어도).
 TEST(TextKeyViewer_WrappedRootKeepsTheEmptyArea) {

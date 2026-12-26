@@ -8,6 +8,7 @@
 #include <Core/Text/String.h>
 #include <Localization/CultureTag.h>
 #include <Localization/Text.h>
+#include <Localization/TextContext.h>
 #include <LocalizationTools/TranslationWorkspace.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Platform.h>
@@ -65,6 +66,9 @@ public:
     void Execute(TranslationDetailsCommand command) noexcept;
     // 연 언어의 저장하지 않은 글을 모두 저장한다.
     void SaveAll() noexcept;
+    // 화면에서 고른 문구의 항목을 보이고 번역 상자에 초점을 둔다. context는 그 문구를 보인
+    // 문맥이고, 그 언어의 폴더가 있으면 언어를 바꾼다. 찾지 못하면 까닭을 상태 글로 보인다.
+    void Reveal(const Text& text, const TextContextSnapshot& context) noexcept;
     // 한꺼번에 저장한 결과를 보인다. 쓰지 못한 것이 있으면 그 첫 행의 까닭을 세부에 보인다.
     void ShowSaveSummary(const TranslationSaveSummary& summary) noexcept;
 
@@ -135,8 +139,13 @@ private:
     void UpdateCounts() noexcept;
     void UpdateNotice() noexcept;
     void SetStatus(const Text& text) noexcept;
+    // 찾은 수와 부분 수로 고른 문구의 상태 글을 만든다.
+    Text RevealStatus(usize found, usize parts) const noexcept;
+    void FocusTranslation() noexcept;
     void WarnFailure(StringView action, ErrorCode error) const noexcept;
     bool CheckEditing(const PanelSelfCheckContext& context) noexcept;
+    // Reload 단추 위에서 Ctrl+Alt+Shift+K를 눌러 그 문구의 항목이 골라지는지 본다.
+    bool PickReloadText() noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;

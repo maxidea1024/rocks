@@ -13,6 +13,8 @@
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/ShellMenuNames.h>
 #include <Platform/File.h>
+#include <ToolElements/Controls/ActionButton.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 
@@ -29,6 +31,9 @@ constexpr StringView TranslationsSavedCaptureFileName = "TranslationsSaved.ppm";
 constexpr StringView SelfTestCulture = "ko";
 constexpr StringView SelfTestFile = "SelfTestGame.json5";
 constexpr StringView SelfTestOpenKey = "SelfTestGame.Open";
+// 도구 줄 Reload 단추의 문구다(엔진의 en/TranslationEditor.json5에 있다).
+constexpr StringView SelfTestReloadKey = "TranslationEditor.Command.Reload";
+constexpr float SelfTestHalf = 0.5f;
 constexpr StringView SelfTestOpenTranslation = "\uC5F4\uAE30";
 constexpr StringView SelfTestLocalizationFolder = "/Content/Localization";
 constexpr StringView SelfTestSource =
@@ -142,6 +147,32 @@ bool TranslationPanel::SelfCheck(const PanelSelfCheckContext& context,
     return edited && log.passed;
 }
 
+bool TranslationPanel::PickReloadText() noexcept {
+    ui::Application* app = ui::Application::Find(*this);
+    const auto bounds = reload_->GetGeometry().WindowBounds();
+    if (app == nullptr || !bounds) {
+        return false;
+    }
+
+    const Vec2 center = (bounds.Value().min + bounds.Value().max) * SelfTestHalf;
+    if (!app->RoutePointer({ui::PointerEventType::Move, center})) {
+        return false;
+    }
+
+    constexpr input::Key Held[] = {input::Key::LeftControl, input::Key::LeftAlt,
+                                   input::Key::LeftShift, input::Key::K};
+    for (const input::Key key : Held) {
+        (void)app->RouteKey(0, input::InputEvent::KeyDown(key));
+    }
+
+    for (const input::Key key : Held) {
+        (void)app->RouteKey(0, input::InputEvent::KeyUp(key));
+    }
+
+    const usize row = editing_.Workspace().Find(SelfTestReloadKey);
+    return row != IndexNone && editing_.SelectedRow() == row;
+}
+
 bool TranslationPanel::CheckEditing(const PanelSelfCheckContext& context) noexcept {
     TranslationCheckLog log;
     {
@@ -185,6 +216,14 @@ bool TranslationPanel::CheckEditing(const PanelSelfCheckContext& context) noexce
             }
 
             (void)editing_.SetSearch({});
+        }
+
+        // 키 보기는 개발 빌드에만 있다.
+        if constexpr (!IsReleaseBuild) {
+            if (context.drawFrames.IsBound()) {
+                log.Expect(context.drawFrames.Execute() && PickReloadText(),
+                           "Ctrl+Alt+Shift+K over the Reload button shows its translation entry");
+            }
         }
     }
 

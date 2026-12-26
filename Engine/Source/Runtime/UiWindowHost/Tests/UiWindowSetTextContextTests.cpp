@@ -314,8 +314,9 @@ TextLabel* FindLabel(Element& element) noexcept {
     return nullptr;
 }
 
-// 창 Application에서 label 가운데에 마우스를 두고 Ctrl+Alt+K를 누른다. K가 소비됐으면 참이다.
-bool PressKeyViewerOver(Application& app, const TextLabel& label) noexcept {
+// 창 Application에서 label 가운데에 마우스를 두고 Ctrl+Alt+K(shift면 Shift도)를 누른다. K가
+// 소비됐으면 참이다.
+bool PressKeyViewerOver(Application& app, const TextLabel& label, bool shift) noexcept {
     auto bounds = label.GetGeometry().WindowBounds();
     if (!bounds) {
         return false;
@@ -328,8 +329,16 @@ bool PressKeyViewerOver(Application& app, const TextLabel& label) noexcept {
 
     (void)app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl));
     (void)app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftAlt));
+    if (shift) {
+        (void)app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift));
+    }
+
     auto pressed = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::K));
     (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::K));
+    if (shift) {
+        (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift));
+    }
+
     (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftAlt));
     (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl));
     return pressed && pressed.Value();
@@ -876,12 +885,12 @@ TEST(UiWindowHost_TextKeyViewerReachesEveryWindow) {
     REQUIRE(windows.Step());
     Application& firstApp = firstWindow.Value()->App();
     // 걸기 전에는 단축키가 지나간다.
-    CHECK(!PressKeyViewerOver(firstApp, *first.Value()));
+    CHECK(!PressKeyViewerOver(firstApp, *first.Value(), false));
     CHECK(!firstApp.IsToolTipOpen(0));
 
     // 이미 있는 창에 건다.
     REQUIRE(windows.SetTextKeyViewer(shaper.Value()));
-    CHECK(PressKeyViewerOver(firstApp, *first.Value()));
+    CHECK(PressKeyViewerOver(firstApp, *first.Value(), false));
     CHECK(firstApp.IsToolTipOpen(0));
 
     // 나중에 더한 창도 받는다.
@@ -890,15 +899,64 @@ TEST(UiWindowHost_TextKeyViewerReachesEveryWindow) {
     REQUIRE(secondWindow);
     REQUIRE(windows.Step());
     Application& secondApp = secondWindow.Value()->App();
-    CHECK(PressKeyViewerOver(secondApp, *second.Value()));
+    CHECK(PressKeyViewerOver(secondApp, *second.Value(), false));
     CHECK(secondApp.IsToolTipOpen(0));
 
     // 다시 걸어도 창마다 viewer는 하나다(앞 것을 버린다 — 떼면 단축키가 바로 지나간다).
     REQUIRE(windows.SetTextKeyViewer(shaper.Value()));
-    CHECK(PressKeyViewerOver(firstApp, *first.Value()));
+    CHECK(PressKeyViewerOver(firstApp, *first.Value(), false));
     REQUIRE(windows.SetTextKeyViewer({}));
-    CHECK(!PressKeyViewerOver(firstApp, *first.Value()));
-    CHECK(!PressKeyViewerOver(secondApp, *second.Value()));
+    CHECK(!PressKeyViewerOver(firstApp, *first.Value(), false));
+    CHECK(!PressKeyViewerOver(secondApp, *second.Value(), false));
+}
+
+// 고른 문구(7.10절 "LZ18c 구현 규칙" — UiWindowSet::SetOnTextPicked): 키 보기보다 먼저 걸어도 이미
+// 있는 창과 나중 창의 Ctrl+Alt+Shift+K가 받을 쪽에 온다. 빈 delegate면 모든 창에서 뗀다.
+TEST(UiWindowHost_PicksTextInEveryWindow) {
+    SystemAllocator allocator;
+    SwitchingProvider provider(allocator);
+    NullUiRenderer renderer(allocator);
+    VectorImageAtlas icons(allocator, renderer);
+    UiWindowSet windows(allocator, renderer, {}, icons, {});
+    windows.SetTextContextProvider(&provider);
+    auto shaper = SharedPtr<FixedShaper>::TryMake(allocator, allocator);
+    auto first = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    auto second = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    auto firstNative = UniquePtr<FakeTextWindow>::TryMake(allocator, allocator);
+    auto secondNative = UniquePtr<FakeTextWindow>::TryMake(allocator, allocator);
+    REQUIRE(shaper && first && second && firstNative && secondNative);
+    REQUIRE(first.Value()->BindText(Greeting(), shaper.Value(), FontStyle{}));
+    REQUIRE(second.Value()->BindText(Greeting(), shaper.Value(), FontStyle{}));
+    auto firstWindow = windows.Add(UniquePtr<platform::Window>(Move(firstNative.Value())),
+                                   first.Value(), Invariant("First"));
+    REQUIRE(firstWindow);
+    REQUIRE(windows.Step());
+    Application& firstApp = firstWindow.Value()->App();
+    uint32 picked = 0;
+    const auto count = [&picked]() noexcept {
+        return TextKeyViewer::TextPickHandler::CreateLambda(
+            [&picked](const Text&, const TextContextSnapshot&) noexcept { ++picked; });
+    };
+    windows.SetOnTextPicked(count());
+    CHECK(!PressKeyViewerOver(firstApp, *first.Value(), true));
+
+    REQUIRE(windows.SetTextKeyViewer(shaper.Value()));
+    CHECK(PressKeyViewerOver(firstApp, *first.Value(), true));
+    CHECK(picked == 1);
+    auto secondWindow = windows.Add(UniquePtr<platform::Window>(Move(secondNative.Value())),
+                                    second.Value(), Invariant("Second"));
+    REQUIRE(secondWindow);
+    REQUIRE(windows.Step());
+    Application& secondApp = secondWindow.Value()->App();
+    CHECK(PressKeyViewerOver(secondApp, *second.Value(), true));
+    CHECK(picked == 2);
+
+    windows.SetOnTextPicked({});
+    CHECK(!PressKeyViewerOver(firstApp, *first.Value(), true));
+    CHECK(!PressKeyViewerOver(secondApp, *second.Value(), true));
+    windows.SetOnTextPicked(count());
+    CHECK(PressKeyViewerOver(firstApp, *first.Value(), true));
+    CHECK(picked == 3);
 }
 
 // 거리장 글리프는 셰이핑 때 자리표시로 그려지고 생성 작업이 남는다. 그 Step 끝의 Pump가 생성

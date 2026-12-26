@@ -40,9 +40,9 @@ public:
     TranslationEditing& operator=(const TranslationEditing&) = delete;
 
     // 디렉터리를 정하고 언어 하나를 연다. 이미 연 언어가 아직 있으면 그 언어를 다시 읽고, 아니면
-    // preferredCulture가 목록에 있을 때 그것, 없으면 목록의 첫 언어를 연다. 언어가 하나도 없으면
-    // 열지 않고 성공이다(Workspace().Cultures()가 빈다). 오류는 TranslationWorkspace의
-    // SetDirectories·RefreshCultures·Open과 같다.
+    // preferredCulture로 볼 때 먼저 찾는 언어(ko-KR이면 ko), 없으면 목록의 첫 언어를 연다. 언어가
+    // 하나도 없으면 열지 않고 성공이다(Workspace().Cultures()가 빈다). 오류는
+    // TranslationWorkspace의 SetDirectories·RefreshCultures·Open과 같다.
     Result<void> Start(StringView engineDirectory, StringView projectDirectory,
                        StringView preferredCulture) noexcept;
 
@@ -100,6 +100,11 @@ public:
 
     // 행을 고른다(IndexNone이면 푼다). 오류: 할당 실패.
     Result<void> Select(usize row) noexcept;
+    // keys(원문 키나 TextId 표준형)의 행을 보이고 첫 행을 고른다(화면에서 고른 문구). culture로 볼
+    // 때 먼저 찾는 언어가 목록에 있으면 그 언어를 먼저 연다. 하나도 찾지 못하면 한 번 다시 읽는다.
+    // 하나면 지금 목록에 없을 때만 거르기를 풀고, 둘 이상이면 찾기 식을 그 키들로 바꾼다. 찾은
+    // 수를 돌려준다. 0이면 거르기와 고름이 그대로다. 오류: OpenCulture·Reload의 오류, 할당 실패.
+    Result<usize> Reveal(Span<const StringView> keys, StringView culture) noexcept;
     // 고른 행이다(없으면 IndexNone).
     usize SelectedRow() const noexcept;
     // 목록에서 고른 행 다음 행이다(없으면 IndexNone).
@@ -156,6 +161,10 @@ private:
     // 필터 식이 묻는 행이다.
     class RowTarget;
 
+    // culture로 볼 때 먼저 찾는 언어의 번호다(목록에 없으면 IndexNone).
+    usize FindShownCulture(StringView culture) const noexcept;
+    // keys의 행이다(차례대로, 겹친 것은 한 번).
+    Result<void> FindRows(Span<const StringView> keys, Array<usize>& rows) const noexcept;
     void RequireRow(usize row) const noexcept;
     StringView KeyOf(usize row) const noexcept;
     // 연 언어의 key 초안이다(없으면 IndexNone).

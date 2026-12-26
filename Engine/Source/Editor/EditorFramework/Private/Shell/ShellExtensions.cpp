@@ -15,19 +15,22 @@ ShellExtensions::~ShellExtensions() noexcept {
     // 토큰은 이 객체보다 먼저 놓여야 한다(기능 모듈이 셸 모듈보다 먼저 내려간다).
     const uint32 factories = (detailsHandle_ != 0 ? 1u : 0u) + (pickerHandle_ != 0 ? 1u : 0u) +
                              (pathPickerHandle_ != 0 ? 1u : 0u) +
-                             (referenceViewerHandle_ != 0 ? 1u : 0u);
+                             (referenceViewerHandle_ != 0 ? 1u : 0u) +
+                             (textPickerHandle_ != 0 ? 1u : 0u);
     if (!entries_.IsEmpty() || !pages_.IsEmpty() || factories != 0 || !preSaves_.IsEmpty() ||
         !editors_.IsEmpty() || !thumbnails_.IsEmpty() || stageHandle_ != 0 || !frames_.IsEmpty() ||
-        !tryouts_.IsEmpty()) {
-        Log::Error(LogEditorFramework,
-                   "The shell extension registry is destroyed with {Count} panel extension(s), "
-                   "{Pages} gallery page(s), {Factories} asset details, picker, path picker or "
-                   "reference viewer factories, {Editors} asset editor(s), {PreSaves} pre-save "
-                   "hook(s), {Thumbnails} asset thumbnail(s), {Frames} frame extension(s) and "
-                   "{Tryouts} Tryout extension(s) still registered",
-                   entries_.Size(), pages_.Size(), factories, editors_.Size(), preSaves_.Size(),
-                   thumbnails_.Size() + (stageHandle_ != 0 ? 1 : 0), frames_.Size(),
-                   tryouts_.Size());
+        !unsaved_.IsEmpty() || !tryouts_.IsEmpty()) {
+        Log::Error(
+            LogEditorFramework,
+            "The shell extension registry is destroyed with {Count} panel extension(s), "
+            "{Pages} gallery page(s), {Factories} asset details, picker, path picker, "
+            "reference viewer or text picker registrations, {Editors} asset editor(s), "
+            "{PreSaves} pre-save hook(s), {Thumbnails} asset thumbnail(s), {Frames} frame "
+            "extension(s), "
+            "{Unsaved} unsaved work question(s) and {Tryouts} Tryout extension(s) still registered",
+            entries_.Size(), pages_.Size(), factories, editors_.Size(), preSaves_.Size(),
+            thumbnails_.Size() + (stageHandle_ != 0 ? 1 : 0), frames_.Size(), unsaved_.Size(),
+            tryouts_.Size());
     }
 
     // 남은 hook 등록을 표보다 먼저 놓는다(테이블 소멸자는 남은 등록을 Fatal로 막는다). 원소마다
@@ -792,6 +795,31 @@ const UnsavedWorkExtension* ShellExtensions::FindUnsavedWork(uint64 handle) cons
     return nullptr;
 }
 
+Result<ShellExtensionToken>
+ShellExtensions::RegisterTextPicker(TextPickerExtension&& extension) noexcept {
+    if (extension.owner.IsEmpty() || !extension.pick.IsBound()) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (textPickerHandle_ != 0) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    textPicker_ = Move(extension);
+    textPickerHandle_ = nextHandle_++;
+    return Result<ShellExtensionToken>::Success(ShellExtensionToken(*this, textPickerHandle_));
+}
+
+void ShellExtensions::PickText(const Text& text,
+                               const TextContextSnapshot& context) const noexcept {
+    if (!textPicker_.pick.IsBound()) {
+        Log::Info(LogEditorFramework, "No panel is registered to translate the picked text");
+        return;
+    }
+
+    textPicker_.pick.Execute(text, context);
+}
+
 void ShellExtensions::Release(uint64 handle) noexcept {
     if (handle != 0 &&
         (ReleaseEditor(handle) || ReleaseThumbnail(handle) || ReleaseTryout(handle))) {
@@ -828,6 +856,12 @@ void ShellExtensions::Release(uint64 handle) noexcept {
     if (handle != 0 && handle == referenceViewerHandle_) {
         referenceViewer_ = {};
         referenceViewerHandle_ = 0;
+        return;
+    }
+
+    if (handle != 0 && handle == textPickerHandle_) {
+        textPicker_ = {};
+        textPickerHandle_ = 0;
         return;
     }
 

@@ -7,9 +7,12 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Guid.h>
 #include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
 #include <Localization/TextContext.h>
+#include <Localization/TextKeyView.h>
 #include <TextCatalog/CultureNames.h>
 #include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/Dialogs/MessageDialog.h>
@@ -17,6 +20,8 @@
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/StyleBrush.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Controls/SegmentOption.h>
@@ -45,6 +50,9 @@ constexpr float NoticePadding = 24.0f;
 constexpr float ListShare = 0.55f;
 constexpr float DetailsShare = 0.45f;
 constexpr float MinPartHeight = 80.0f;
+
+// TextId 표준형 36자가 할당 없이 들어가는 크기다.
+constexpr usize TextIdNameBytes = 40;
 
 constexpr usize BodyPage = 0;
 constexpr usize NoticePage = 1;
@@ -665,6 +673,103 @@ void TranslationPanel::ShowSaveSummary(const TranslationSaveSummary& summary) no
          {"Left", static_cast<int64>(summary.left)}}));
     details_->Refresh(problem);
     list_->RevealSelected();
+}
+
+void TranslationPanel::Reveal(const Text& text, const TextContextSnapshot& context) noexcept {
+    if (failed_ || editing_.Workspace().Cultures().IsEmpty()) {
+        // 폴더를 더했거나 파일을 고친 뒤일 수 있다. 그래도 안 되면 안내 글이 까닭을 보인다.
+        Reload();
+        if (failed_ || editing_.Workspace().Cultures().IsEmpty()) {
+            return;
+        }
+    }
+
+    Array<Text> parts(allocator_);
+    Array<String> names(allocator_);
+    Array<StringView> keys(allocator_);
+    const auto collected = CollectTextKeyParts(text, parts, TextKeyViewMaxParts);
+    Result<void> read =
+        collected ? Result<void>::Success() : Result<void>::Failure(collected.Error());
+    for (const Text& part : parts) {
+        TextKeyPartIdentity identity;
+        if (read) {
+            read = ReadTextKeyPart(part, identity);
+        }
+
+        // 키가 없는 문구(에셋·메타데이터)는 TextId 표준형이 이름이다.
+        String name(allocator_);
+        if (read && identity.key.IsEmpty()) {
+            StringBuilder<TextIdNameBytes> id(allocator_);
+            id.AppendFormat("{}", identity.id);
+            read = id.Status() ? name.TryAssign(id.View()) : Result<void>(id.Status());
+        } else if (read) {
+            read = name.TryAssign(identity.key);
+        }
+
+        if (read) {
+            read = names.TryPushBack(Move(name));
+        }
+    }
+
+    for (const String& name : names) {
+        if (read) {
+            read = keys.TryPushBack(name.View());
+        }
+    }
+
+    const Result<usize> found = read ? editing_.Reveal(keys.View(), context.Culture())
+                                     : Result<usize>::Failure(read.Error());
+    if (!found) {
+        WarnFailure("shown", found.Error());
+    }
+
+    // 거르기를 바꿨을 수 있으므로 상자와 탭을 맞춘다(둘 다 알리지 않는다).
+    const uint64 tab[] = {static_cast<uint64>(editing_.Tab())};
+    if (auto shown = tabs_->SetValues(tab); !shown) {
+        WarnFailure("shown", shown.Error());
+    }
+
+    if (search_->GetText() != editing_.Search()) {
+        if (auto shown = search_->SetText(editing_.Search()); !shown) {
+            WarnFailure("shown", shown.Error());
+        }
+
+        (void)search_->Box()->SetError(Text());
+    }
+
+    Refresh();
+    SetStatus(found ? RevealStatus(found.Value(), parts.Size()) : ReadProblem());
+    if (found && found.Value() != 0) {
+        list_->RevealSelected();
+        FocusTranslation();
+    }
+}
+
+Text TranslationPanel::RevealStatus(usize found, usize parts) const noexcept {
+    if (found == 0) {
+        return Text(Loc("TranslationEditor.Status.NotFound",
+                        "The picked text is not in the text files. Run the text-sync command to "
+                        "add new texts."));
+    }
+
+    return parts > 1 ? Text::Format(Loc("TranslationEditor.Status.Parts",
+                                        "The picked text is made of {Count, plural, one {# text} "
+                                        "other {# texts}}. Clear the search to see every text."),
+                                    {{"Count", static_cast<int64>(found)}})
+                     : Text();
+}
+
+void TranslationPanel::FocusTranslation() noexcept {
+    ui::EditableText& editor = details_->TranslationBox()->Editor();
+    ui::Application* app = ui::Application::Find(*this);
+    if (app == nullptr || !editing_.IsWritable(editing_.SelectedRow())) {
+        return;
+    }
+
+    if (auto focused = app->SetFocus(0, editor); !focused) {
+        Log::Warning(LogTranslationEditor, "The translation box could not be focused ({Error})",
+                     ErrorCodeName(focused.Error()));
+    }
 }
 
 Text TranslationPanel::ReadProblem() const noexcept {

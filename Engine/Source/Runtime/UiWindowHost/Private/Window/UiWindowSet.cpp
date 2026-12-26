@@ -154,10 +154,32 @@ Result<void> UiWindowSet::SetTextKeyViewer(const SharedPtr<TextShaper>& shaper) 
             continue;
         }
 
+        ConnectTextPicker(*viewer.Value());
         window.textKeyViewer_ = Move(viewer.Value());
     }
 
     return first;
+}
+
+void UiWindowSet::SetOnTextPicked(TextKeyViewer::TextPickHandler&& handler) noexcept {
+    onTextPicked_ = Move(handler);
+    for (usize index = 0; index < windows_.SlotCount(); ++index) {
+        const SlotHandle handle = windows_.HandleAt(index);
+        if (!handle.IsNull() && windows_[handle]->textKeyViewer_) {
+            ConnectTextPicker(*windows_[handle]->textKeyViewer_);
+        }
+    }
+}
+
+void UiWindowSet::ConnectTextPicker(TextKeyViewer& viewer) noexcept {
+    // 받을 쪽이 없으면 viewer도 비워 그 단축키가 지나가게 한다.
+    viewer.SetOnTextPicked(
+        onTextPicked_.IsBound()
+            ? TextKeyViewer::TextPickHandler::CreateLambda(
+                  [this](const Text& text, const TextContextSnapshot& context) noexcept {
+                      onTextPicked_.Execute(text, context);
+                  })
+            : TextKeyViewer::TextPickHandler());
 }
 
 void UiWindowSet::SetFontText(FontText* font) noexcept {
@@ -645,6 +667,7 @@ Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
             return Result<UiWindow*>::Failure(viewer.Error());
         }
 
+        ConnectTextPicker(*viewer.Value());
         host.textKeyViewer_ = Move(viewer.Value());
     }
 

@@ -58,6 +58,7 @@ public:
 
     void Shutdown() noexcept override {
         menus_.Reset();
+        picker_.Reset();
         unsaved_.Reset();
         panel_.Reset();
     }
@@ -95,6 +96,16 @@ private:
         }
 
         unsaved_ = Move(unsaved.Value());
+        auto picker = shell_->Extensions().RegisterTextPicker(
+            {.owner = TranslationEditorModuleName,
+             .pick = Delegate<void(const Text&, const TextContextSnapshot&)>::CreateRaw(
+                 this, &TranslationEditorModule::RevealText),
+             .lease = context.Lease()});
+        if (!picker) {
+            return Result<void>::Failure(picker.Error());
+        }
+
+        picker_ = Move(picker.Value());
         return RegisterMenu(context);
     }
 
@@ -129,6 +140,14 @@ private:
             Log::Warning(LogTranslationEditor,
                          "The Translations panel could not be opened ({Error})",
                          ErrorCodeName(opened.Error()));
+        }
+    }
+
+    // 화면에서 고른 문구의 항목을 패널에 보인다(Ctrl+Alt+Shift+K — 7.10절 "LZ18c 구현 규칙").
+    void RevealText(const Text& text, const TextContextSnapshot& context) noexcept {
+        OpenPanel();
+        if (const SharedPtr<TranslationPanel> shown = shown_.Lock(); shown) {
+            shown->Reveal(text, context);
         }
     }
 
@@ -211,6 +230,7 @@ private:
     EditorShell* shell_ = nullptr;
     ShellExtensionToken panel_;
     ShellExtensionToken unsaved_;
+    ShellExtensionToken picker_;
     MenuOwnerToken menus_;
     // 열린 패널이다.
     WeakPtr<TranslationPanel> shown_;

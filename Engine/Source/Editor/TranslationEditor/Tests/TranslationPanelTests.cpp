@@ -7,6 +7,8 @@
 #include "../Private/TranslationPanel.h"
 
 #include <Base/InitializerList.h>
+#include <Localization/CultureTag.h>
+#include <Localization/Loc.h>
 #include <Localization/TextContext.h>
 #include <ToolElements/Controls/ActionButton.h>
 #include <UiCore/ManualClock.h>
@@ -416,6 +418,66 @@ TEST(TranslationPanel_CopiesTheKey) {
               ->OnKeyEvent(ui::KeyEvent{.input = down, .chord = {.control = true}})
               .IsHandled());
     CHECK(scene.clipboard.View() == "Alpha.Save");
+}
+
+// 화면에서 고른 문구의 항목을 보이면 상자·탭·콤보가 따라가고 바로 칠 수 있다.
+TEST(TranslationPanel_RevealsAPickedText) {
+    PanelScene scene;
+    REQUIRE(scene.Make());
+    ui::EditableText& search = scene.panel->Search()->Box()->Editor();
+    REQUIRE(scene.TypeInto(search, "close AND ("));
+    REQUIRE(scene.Frame(1.0));
+    REQUIRE(
+        scene.Click(*scene.panel->Tabs()->Segment(static_cast<usize>(TranslationTab::Completed))));
+
+    const auto korean = CultureTag::Parse("ko");
+    REQUIRE(korean);
+    const auto shown = TextContextSnapshot::Create(korean.Value(), {});
+    REQUIRE(shown);
+    scene.panel->Reveal(Loc("Beta.Apple", "apple"), shown.Value());
+    REQUIRE(scene.Frame());
+    CHECK(scene.files.editing.SelectedRow() == scene.files.Row("Beta.Apple"));
+    CHECK(scene.panel->Tabs()->HasValue(static_cast<uint64>(TranslationTab::All)));
+    CHECK(scene.panel->Search()->GetText().IsEmpty());
+    CHECK(!scene.panel->Search()->Box()->HasError());
+    CHECK(scene.panel->StatusText().IsEmpty());
+    CHECK(scene.app.RouteKey(0, input::InputEvent::Text('a')));
+    CHECK(scene.Translation().GetText() == "a");
+
+    // 서식 문구는 패턴과 인자의 항목을 함께 보인다.
+    const Text greeting = Text::Format(Loc("Alpha.Hello", "Hello {Name}"),
+                                       {{"Name", Text(Loc("Beta.Zebra", "Zebra"))}});
+    scene.panel->Reveal(greeting, shown.Value());
+    REQUIRE(scene.Frame());
+    CHECK(scene.files.ShownKeys().View() == "Alpha.Hello,Beta.Zebra");
+    CHECK(scene.files.editing.SelectedRow() == scene.files.Row("Alpha.Hello"));
+    CHECK(scene.panel->Search()->GetText() == "Key=+Alpha.Hello OR Key=+Beta.Zebra");
+    CHECK(scene.panel->StatusText().StartsWith("The picked text is made of 2 texts."));
+
+    scene.panel->Reveal(Loc("TranslationPanelTest.Unknown", "Unknown"), shown.Value());
+    REQUIRE(scene.Frame());
+    CHECK(scene.panel->StatusText().StartsWith("The picked text is not in the text files."));
+    CHECK(scene.files.editing.SelectedRow() == scene.files.Row("Alpha.Hello"));
+}
+
+// 언어가 없으면 안내를 남기고, 그사이 언어 폴더가 생겼으면 읽어서 보인다.
+TEST(TranslationPanel_RevealsAfterALanguageIsAdded) {
+    PanelScene scene;
+    scene.files.scratch.MakeFolder("Other/Content/Localization/en");
+    REQUIRE(scene.Make("ko", "Other"));
+    const Text missing = Loc("Other.Title", "Title");
+    scene.panel->Reveal(missing, TextContextSnapshot::Source());
+    REQUIRE(scene.Frame());
+    CHECK(scene.panel->NoticeText().StartsWith("There is no language"));
+
+    scene.files.scratch.Write("Other/Content/Localization/en/Other.json5",
+                              "{\n  format: 1,\n  culture: \"en\",\n  domain: \"Other\",\n"
+                              "  texts: {\n    \"Other.Title\": { source: \"Title\" },\n  },\n}\n");
+    scene.files.scratch.MakeFolder("Other/Content/Localization/fr");
+    scene.panel->Reveal(missing, TextContextSnapshot::Source());
+    REQUIRE(scene.Frame());
+    CHECK(scene.panel->NoticeText().IsEmpty());
+    CHECK(scene.files.editing.SelectedRow() == scene.files.Row("Other.Title"));
 }
 
 } // namespace translation_panel_tests_file

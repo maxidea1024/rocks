@@ -5,6 +5,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
 #include <Localization/TextContext.h>
 #include <Localization/TextSort.h>
 #include <Platform/Fatal.h>
@@ -21,6 +22,11 @@ constexpr StringView TranslationFilterTranslation = "Translation";
 constexpr StringView TranslationFilterNote = "Note";
 constexpr StringView TranslationFilterArea = "Area";
 constexpr StringView TranslationFilterState = "State";
+
+// 화면에서 고른 문구의 키만 보이는 찾기 식의 조각이다(`Key=+A OR Key=+B`).
+constexpr StringView TranslationRevealSeparator = " OR ";
+constexpr StringView TranslationRevealExact = "=+";
+constexpr usize TranslationRevealSearchBytes = 512;
 
 constexpr usize TranslationPercentWhole = 100;
 
@@ -126,18 +132,26 @@ Result<void> TranslationEditing::Start(StringView engineDirectory, StringView pr
         return Result<void>::Success();
     }
 
-    CultureTag chosen = cultures[0];
-    bool foundOpen = false;
+    const usize preferred = FindShownCulture(preferredCulture);
+    CultureTag chosen = cultures[preferred == IndexNone ? 0 : preferred];
     for (const CultureTag& culture : cultures) {
         if (culture == workspace_.Culture()) {
-            chosen = culture;
-            foundOpen = true;
-        } else if (!foundOpen && culture.View() == preferredCulture) {
             chosen = culture;
         }
     }
 
     return OpenCulture(chosen);
+}
+
+usize TranslationEditing::FindShownCulture(StringView culture) const noexcept {
+    const auto tag = CultureTag::Parse(culture);
+    if (!tag) {
+        return IndexNone;
+    }
+
+    // 언어 표에 없는 태그면 맞는 폴더가 없는 것과 같다.
+    const auto order = SelectCultureFolders(tag.Value(), workspace_.Cultures());
+    return order && order.Value().count != 0 ? order.Value().folders[0] : IndexNone;
 }
 
 Result<void> TranslationEditing::OpenCulture(const CultureTag& culture) noexcept {
@@ -250,6 +264,91 @@ Result<void> TranslationEditing::Select(usize row) noexcept {
     const bool drop = pinned_ && previous != IndexNone && !Matches(previous);
     pinned_ = false;
     return drop ? UpdateShown() : Result<void>::Success();
+}
+
+Result<void> TranslationEditing::FindRows(Span<const StringView> keys,
+                                          Array<usize>& rows) const noexcept {
+    rows.Clear();
+    for (const StringView key : keys) {
+        const usize row = workspace_.Find(key);
+        bool known = row == IndexNone;
+        for (const usize found : rows) {
+            known = known || found == row;
+        }
+
+        if (!known) {
+            if (auto pushed = rows.TryPushBack(row); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<usize> TranslationEditing::Reveal(Span<const StringView> keys, StringView culture) noexcept {
+    if (workspace_.Cultures().IsEmpty()) {
+        return Result<usize>::Success(0);
+    }
+
+    const usize shownCulture = FindShownCulture(culture);
+    if (shownCulture != IndexNone &&
+        !(workspace_.Cultures()[shownCulture] == workspace_.Culture())) {
+        // 여는 동안 목록이 바뀌므로 태그를 복사한다.
+        const CultureTag wanted = workspace_.Cultures()[shownCulture];
+        if (auto opened = OpenCulture(wanted); !opened) {
+            return Result<usize>::Failure(opened.Error());
+        }
+    }
+
+    Array<usize> rows(allocator_);
+    Result<void> done = FindRows(keys, rows);
+    if (done && rows.IsEmpty()) {
+        // 읽은 뒤 text-sync가 문구를 더했을 수 있다.
+        done = Reload();
+        if (done) {
+            done = FindRows(keys, rows);
+        }
+    }
+
+    if (!done) {
+        return Result<usize>::Failure(done.Error());
+    }
+
+    if (rows.IsEmpty()) {
+        return Result<usize>::Success(0);
+    }
+
+    StringBuilder<TranslationRevealSearchBytes> search(allocator_);
+    if (rows.Size() > 1) {
+        for (const usize row : rows) {
+            search.Append(search.View().IsEmpty() ? StringView() : TranslationRevealSeparator)
+                .Append(TranslationFilterKey)
+                .Append(TranslationRevealExact)
+                .Append(KeyOf(row));
+        }
+
+        if (!search.Status()) {
+            return Result<usize>::Failure(search.Status().Error());
+        }
+    }
+
+    bool listed = false;
+    for (const usize row : shown_) {
+        listed = listed || row == rows[0];
+    }
+
+    if (rows.Size() > 1 || !listed) {
+        tab_ = TranslationTab::All;
+        area_.Clear();
+        done = SetSearch(search.View());
+    }
+
+    if (done) {
+        done = Select(rows[0]);
+    }
+
+    return done ? Result<usize>::Success(rows.Size()) : Result<usize>::Failure(done.Error());
 }
 
 usize TranslationEditing::SelectedRow() const noexcept {

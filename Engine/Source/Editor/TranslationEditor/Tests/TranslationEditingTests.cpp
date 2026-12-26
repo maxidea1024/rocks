@@ -1,5 +1,7 @@
 #include "TranslationEditorTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 // 번역 패널의 화면 없는 편집 상태다(Docs/Design/Localization 7.10절 "LZ18b 구현 규칙", 10장 "번역
 // 패널(LZ18b)"): 처음 언어, 탭 수와 거르기, 정렬, 초안, 저장 결과마다의 초안과 목록, 한꺼번에 저장.
 using namespace rocks;
@@ -283,6 +285,73 @@ TEST(TranslationEditing_SavesEveryLanguage) {
     CHECK(saved.Value().left == 1);
     CHECK(scene.editing.Workspace().Culture() == french.Value());
     CHECK(scene.editing.SelectedRow() == scene.Row("Alpha.Hello"));
+}
+
+// 화면에서 고른 문구: 보이는 행은 거르기를 남기고, 가려진 행은 거르기를 풀고 고른다. 여러 부분이면
+// 찾기 식이 그 키들만 보인다. 없는 키는 아무것도 바꾸지 않는다.
+TEST(TranslationEditing_RevealsPickedTexts) {
+    EditingScene scene;
+    REQUIRE(scene.Start());
+    editor::TranslationEditing& editing = scene.editing;
+    REQUIRE(editing.SetArea("Beta"));
+    REQUIRE(editing.SetSearch("apple"));
+    const StringView shown[] = {"Beta.Apple"};
+    auto found = editing.Reveal(shown, "ko");
+    REQUIRE(found);
+    CHECK(found.Value() == 1 && editing.SelectedRow() == scene.Row("Beta.Apple"));
+    CHECK(editing.Area() == "Beta" && editing.Search() == "apple");
+
+    const StringView unknown[] = {"Beta.Nothing"};
+    found = editing.Reveal(unknown, "ko");
+    REQUIRE(found);
+    CHECK(found.Value() == 0 && editing.SelectedRow() == scene.Row("Beta.Apple"));
+    CHECK(editing.Area() == "Beta" && editing.Search() == "apple");
+
+    const StringView hidden[] = {"Alpha.Open"};
+    found = editing.Reveal(hidden, "ko");
+    REQUIRE(found);
+    CHECK(found.Value() == 1 && editing.SelectedRow() == scene.Row("Alpha.Open"));
+    CHECK(editing.Tab() == TranslationTab::All && editing.Area().IsEmpty());
+    CHECK(editing.Search().IsEmpty() && editing.Shown().Size() == 6);
+
+    // 읽은 뒤에 생긴 문구는 다시 읽어 찾는다. 앞글자가 같은 다른 키(Gamma.NewFile)와 겹친 부분은
+    // 빠지고, 모르는 부분은 세지 않는다.
+    WriteTexts(scene.scratch, "en", "Gamma",
+               "    \"Gamma.New\": { source: \"New {Name}\" },\n"
+               "    \"Gamma.NewFile\": { source: \"New File\" },\n");
+    REQUIRE(editing.SetTab(TranslationTab::Completed));
+    const StringView parts[] = {"Gamma.New"};
+    found = editing.Reveal(parts, "ko");
+    REQUIRE(found);
+    CHECK(found.Value() == 1 && editing.SelectedRow() == scene.Row("Gamma.New"));
+    const StringView many[] = {"Gamma.New", "Beta.Apple", "Gamma.New", "Beta.Nothing"};
+    found = editing.Reveal(many, "ko");
+    REQUIRE(found);
+    CHECK(found.Value() == 2 && editing.SelectedRow() == scene.Row("Gamma.New"));
+    CHECK(scene.ShownKeys().View() == "Beta.Apple,Gamma.New");
+    CHECK(editing.Search() == "Key=+Gamma.New OR Key=+Beta.Apple");
+}
+
+// 그 문구를 보인 언어의 폴더가 있으면 언어를 바꾼다. 지역이 붙은 언어는 사슬에서 찾는다. 폴더가
+// 없는 언어와 읽을 수 없는 태그는 지금 언어를 남긴다.
+TEST(TranslationEditing_RevealsInTheShownLanguage) {
+    EditingScene scene;
+    REQUIRE(scene.Start("ko-KR"));
+    editor::TranslationEditing& editing = scene.editing;
+    CHECK(editing.Workspace().Culture().View() == "ko");
+    REQUIRE(editing.SetDraft(scene.Row("Beta.Apple"), "사과"));
+
+    const StringView keys[] = {"Beta.Apple"};
+    REQUIRE(editing.Reveal(keys, "fr-CA"));
+    CHECK(editing.Workspace().Culture().View() == "fr");
+    for (const StringView kept : {"en", "", "not a tag"}) {
+        REQUIRE(editing.Reveal(keys, kept));
+        CHECK(editing.Workspace().Culture().View() == "fr");
+    }
+
+    REQUIRE(editing.Reveal(keys, "ko"));
+    CHECK(editing.Workspace().Culture().View() == "ko");
+    CHECK(editing.EditedText(editing.SelectedRow()) == "사과");
 }
 
 } // namespace translation_editing_tests_file

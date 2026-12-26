@@ -923,6 +923,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                        ErrorCodeName(attached.Error()));
             return ExitCode(ShellExit::WindowFailed);
         }
+
+        // 문구 위의 Ctrl+Alt+Shift+K는 번역 패널로 간다(Localization 7.10절 "LZ18c 구현 규칙").
+        const ShellExtensions* pickers = &extensions;
+        windows.SetOnTextPicked(ui::TextKeyViewer::TextPickHandler::CreateLambda(
+            [pickers](const Text& text, const TextContextSnapshot& context) noexcept {
+                pickers->PickText(text, context);
+            }));
     }
 
     // 셸 창은 에디터 UI 서비스를 직접 가리킨다(Localization 8.4절 LZ3f3 — Tryout 프레임 동안 기본

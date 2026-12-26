@@ -1446,4 +1446,38 @@ TEST(ShellExtensions_TryoutExtensions) {
     extensions.AttachTryout(nullptr);
 }
 
+// 화면에서 고른 문구(Docs/Design/Localization 7.10절 "LZ18c 구현 규칙"): 하나만 등록하고, 토큰을
+// 놓으면 부르지 않고 다시 등록할 수 있다.
+TEST(ShellExtensions_TextPicker) {
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    uint32 picked = 0;
+    const auto makeExtension = [&picked]() noexcept {
+        return editor::TextPickerExtension{
+            .owner = "Probe",
+            .pick = Delegate<void(const Text&, const TextContextSnapshot&)>::CreateLambda(
+                [&picked](const Text&, const TextContextSnapshot&) noexcept { ++picked; })};
+    };
+    const Text text = Loc("ShellExtensionsTest.Picked", "Picked");
+    extensions.PickText(text, TextContextSnapshot::Source());
+    auto unbound = extensions.RegisterTextPicker({.owner = "Probe"});
+    CHECK(!unbound && unbound.Error() == ErrorCode::InvalidArgument);
+    auto unnamed = makeExtension();
+    unnamed.owner = {};
+    auto refused = extensions.RegisterTextPicker(Move(unnamed));
+    CHECK(!refused && refused.Error() == ErrorCode::InvalidArgument);
+
+    auto token = extensions.RegisterTextPicker(makeExtension());
+    REQUIRE(token);
+    auto second = extensions.RegisterTextPicker(makeExtension());
+    CHECK(!second && second.Error() == ErrorCode::AlreadyExists);
+    extensions.PickText(text, TextContextSnapshot::Source());
+    CHECK(picked == 1);
+
+    token.Value().Reset();
+    extensions.PickText(text, TextContextSnapshot::Source());
+    CHECK(picked == 1);
+    CHECK(extensions.RegisterTextPicker(makeExtension()));
+}
+
 } // namespace shell_extensions_tests_file
