@@ -47,8 +47,8 @@
 
 | 단계 | 내용 | 선행 |
 |---|---|---|
-| MW1 | 계산(3장). World를 모르는 순수 함수와 상태, 상태와 알림의 전이 | — |
-| MW2 | 구간 이벤트의 설정(2.1절): 설정 형식 둘과 검증, 구간 모으기 | AnimationComposition 세션이 `ClipEvent::settings`를 더함 |
+| MW1(구현) | 계산(3장). World를 모르는 순수 함수와 상태, 상태와 알림의 전이. 설정은 리플렉션이 없는 struct다 | — |
+| MW2 | 구간 이벤트의 설정(2.1절): MW1의 설정 struct 둘을 `ClipEventSettings`에서 상속한 리플렉션 형식으로 바꾸고, 검증과 구간 모으기를 더한다 | AnimationComposition 세션이 `ClipEvent::settings`를 더함 |
 | MW3 | 접점(4.1절, 4.2절): `IRootMotionModifier`, 캐릭터 이동과 메시가 스스로 옮기는 경로, 재생의 읽기 API | AnimationComposition 세션이 읽기 API를 더함 |
 | MW4 | `MotionWarpingComponent`: 목표, 구간 찾기, 시작·진행·끝 알림, Sparks | MW1–MW3 |
 | MW5 | 디버그 표시와 CVar(4.5절) | MW4 |
