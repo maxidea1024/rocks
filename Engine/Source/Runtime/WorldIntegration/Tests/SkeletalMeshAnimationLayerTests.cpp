@@ -463,9 +463,12 @@ TEST(SkeletalMeshLayer_SlotsAreCheckedAfterTheChange) {
     LayerRig rig;
     const MutableGraph withSlot = rig.NewNamed({}, RifleAsset);
     const MutableGraph without = rig.NewArm(SwordArm, SwordAsset);
+    const MutableComposition attack = rig.Pose("DefaultGroup", "DefaultSlot", 0.0f, PlayedArm);
+    REQUIRE(attack);
+    // 시작하자마자 온전히 보인다.
+    attack->blendIn.time = 0.0f;
     REQUIRE(capture.ready && rig.ready && withSlot && without && rig.UseUpper() &&
-            rig.Tick(ShortFrame) &&
-            rig.Apply(Attack, rig.Pose("DefaultGroup", "DefaultSlot", 0.0f, PlayedArm)));
+            rig.Tick(ShortFrame) && rig.Apply(Attack, attack));
     REQUIRE(rig.UseLayer(Upper, withSlot) && !rig.Play(Attack).IsNull() && rig.Tick(ShortFrame));
     CHECK(rig.IsArm(PlayedArm) && capture.Pumped().noSlotNode == 0);
     REQUIRE(rig.UseLayer(Upper, without));

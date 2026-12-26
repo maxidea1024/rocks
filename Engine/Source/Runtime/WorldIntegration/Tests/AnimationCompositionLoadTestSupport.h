@@ -620,7 +620,8 @@ struct LoadRig {
         return world->GetSubsystem<ComponentAssetLoader>();
     }
 
-    // 로더 단위가 없어질 때까지 IO와 worker를 내보내며 Pump를 되풀이한다.
+    // 로더 단위와 통지를 기다리는 요청이 없어질 때까지 IO와 worker를 내보내며 Pump를 되풀이한다.
+    // 통지를 받은 컴포넌트가 또 요청한 것도 기다린다(메시 뒤의 후처리 그래프).
     bool Settle() noexcept {
         constexpr uint32 SettleRounds = 1000;
         for (uint32 round = 0; round < SettleRounds; ++round) {
@@ -632,7 +633,7 @@ struct LoadRig {
             }
 
             if (snapshot.loader.units.IsEmpty() && io.held.IsEmpty() && worker.pending.IsEmpty() &&
-                io.active == 0) {
+                io.active == 0 && Loader()->Stats().pending == 0) {
                 return true;
             }
         }

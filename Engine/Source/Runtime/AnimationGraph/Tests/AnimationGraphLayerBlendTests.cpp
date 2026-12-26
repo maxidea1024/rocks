@@ -195,8 +195,9 @@ struct ClipOwner {
     bool& released;
 };
 
-// 클립 하나를 재생하는 graph의 복사본이다. 그 클립은 복사본만 쥔다.
-SharedPtr<const AnimationGraphBinding> BindOwned(LayerScene& scene, uint32 graph,
+// clip을 재생하는 graph의 복사본이다. 그 클립은 복사본만 쥔다. 장면의 그래프는 모두 같은 클립
+// 목록을 가지므로 나머지 클립은 원본과 함께 쓴다.
+SharedPtr<const AnimationGraphBinding> BindOwned(LayerScene& scene, uint32 graph, uint32 clip,
                                                  bool& released) noexcept {
     const AnimationGraphData& source = *scene.calledData[graph];
     auto copy = SharedPtr<AnimationGraphData>::TryMake(scene.Memory(), scene.Memory());
@@ -209,9 +210,14 @@ SharedPtr<const AnimationGraphBinding> BindOwned(LayerScene& scene, uint32 graph
     AnimationGraphData& data = *copy.Value();
     data.program = source.program;
     data.skeleton = source.skeleton;
-    CHECK(data.clips.TryAppend(source.clips.View()) && data.clips.Size() == 1);
-    data.clips[0].data =
-        SharedPtr<const AnimationClipData>(owner.Value(), source.clips[0].data.Get());
+    const bool copied = data.clips.TryAppend(source.clips.View()) && clip < data.clips.Size();
+    CHECK(copied);
+    if (!copied) {
+        return {};
+    }
+
+    data.clips[clip].data =
+        SharedPtr<const AnimationClipData>(owner.Value(), source.clips[clip].data.Get());
     auto made =
         scene.BindData(SharedPtr<const AnimationGraphData>(Move(copy.Value())), scene.Memory());
     CHECK(made);
@@ -234,7 +240,7 @@ TEST(AnimationGraphLayer_SyncGroupsKeepTheOldClip) {
     REQUIRE(made && made.Value()->Initialize(scene.binding));
     scene.graph = Move(made.Value());
     bool released = false;
-    REQUIRE(scene.Put(Upper, BindOwned(scene, run, released)).IsAccepted());
+    REQUIRE(scene.Put(Upper, BindOwned(scene, run, 1, released)).IsAccepted());
     // R에서 0.125초를 더 간 지점이다.
     CHECK(Near(scene.Slide(0.375), 3.0f, PlayTolerance));
     REQUIRE(scene.ResetLayer(Upper));
@@ -260,7 +266,7 @@ TEST(AnimationGraphLayer_OldSyncGroupsReleaseTheirClip) {
     REQUIRE(scene.clips.AddMarker(0, "L", 0.0f) && scene.clips.AddMarker(0, "R", 0.5f));
     REQUIRE(scene.StartLayer(idle));
     bool released = false;
-    REQUIRE(scene.Put(Upper, BindOwned(scene, walk, released)).IsAccepted());
+    REQUIRE(scene.Put(Upper, BindOwned(scene, walk, 0, released)).IsAccepted());
     REQUIRE(scene.Update(0.125) && scene.ResetLayer(Upper) && scene.Update(0.125));
     CHECK(!released);
     scene.graph->ReleaseRetiredLayers();

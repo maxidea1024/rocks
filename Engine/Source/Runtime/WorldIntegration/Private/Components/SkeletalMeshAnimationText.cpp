@@ -691,8 +691,7 @@ SkeletalMeshComponent::DescribeAnimation(StringBuilderBase& out,
         heading.title = "Animation graph";
         heading.asset = animationGraph_.asset;
         // 자료를 놓은 동안에도 고른 레이어는 기억하므로, 쥐고 있을 때만 본다.
-        heading.isLoading =
-            IsAnimationGraphLoadPending() || (holdsGraph_ && HasPendingAnimationLayers());
+        heading.isLoading = IsAnimationGraphLoadPending() || HasPendingAnimationLayers();
         if (auto wrote =
                 text.AppendGraph(heading, graphPlayback_.Get(), initialParameters_.View(), parts);
             !wrote) {

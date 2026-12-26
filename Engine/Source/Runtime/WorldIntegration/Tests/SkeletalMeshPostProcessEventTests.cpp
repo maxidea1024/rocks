@@ -145,8 +145,8 @@ TEST(SkeletalMeshPostEvent_MainPlaybackChanges) {
             rig.Tick(ShortFrame) && rig.SetGraph(AssetId{}) &&
             rig.SetPlayMode(AnimationMode::AnimationSingleNode));
     CHECK(rig.Holds(1, 0) && rig.IsPostPlaying());
-    // 0.6875초에서 0.8125초가 된다.
-    REQUIRE(rig.Tick(0.125));
+    // 0.6875초에서 0.8125초가 되고, 그다음 갱신에서 끝난다.
+    REQUIRE(rig.Tick(0.125) && rig.Tick(ShortFrame));
     CHECK(rig.Holds(1, 1));
 }
 
@@ -170,7 +170,9 @@ TEST(SkeletalMeshPostEvent_StoppedByTheMainPlayback) {
             REQUIRE(rig.SetPost(AssetId{}) && rig.Tick(0.0625) && rig.UsePost(Eventful()) &&
                     rig.Tick(0.5625));
             CHECK(rig.Holds(1, 0));
-            REQUIRE(rig.Tick(0.15625));
+            // 0.75초를 지난 다음 갱신에서 swing이 끝난다. 후처리는 0.734375초다.
+            REQUIRE(rig.Tick(0.15625) && rig.CountOf(Phase::Ended, "swing") == 0 &&
+                    rig.Tick(0.015625));
             CHECK(rig.CountOf(Phase::Ended, "swing") == 1 && rig.Holds(1, 1));
         } else {
             REQUIRE(rig.Tick(PastNudge));

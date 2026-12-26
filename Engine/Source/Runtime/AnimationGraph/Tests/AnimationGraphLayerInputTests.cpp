@@ -87,6 +87,7 @@ TEST(AnimationGraphLayer_InputsContinueThroughAFirstState) {
 
 // 상태 A의 자세는 레이어이고, 스위치를 켜면 A가 자기 자신으로 다시 들어가며 레이어를 되돌린다.
 TEST(AnimationGraphLayer_ResetCallersDoNotBlend) {
+    constexpr float LayerSeconds = 0.25f;
     for (const bool resets : {false, true}) {
         LayerScene scene;
         REQUIRE(scene.AddSlide(0.0f, 8.0f));
@@ -104,7 +105,7 @@ TEST(AnimationGraphLayer_ResetCallersDoNotBlend) {
         scene.AddOutput();
         const uint32 inputs[] = {2};
         (void)scene.machine.Add(a, inputs, once);
-        (void)scene.Layer(pass, Upper, {{"Base", 3}}, {}, {0.25f, {}});
+        (void)scene.Layer(pass, Upper, {{"Base", 3}}, {}, {LayerSeconds, {}});
         (void)scene.PlayClip(0);
         REQUIRE(scene.Start());
         CHECK(Near(scene.Step(0.25), 2.0f, PlayTolerance));
@@ -113,9 +114,11 @@ TEST(AnimationGraphLayer_ResetCallersDoNotBlend) {
             scene.On(again);
         }
 
-        // 되돌리면 입력도 처음부터 재생하고, 앞의 자세와 잇지 않는다.
+        // 되돌리면 입력도 처음부터 재생하고, 레이어는 앞의 자세와 잇지 않는다. 그때 남는 부탁은
+        // 보이는 상태로 다시 들어간 상태 기계의 것이다. 둘 다 부탁하면 짧은 레이어의 시간이 남는다.
         CHECK(Near(scene.Step(0.25), resets ? 2.0f : 4.0f, PlayTolerance));
-        CHECK(scene.graph->InertialRequests().Size() == (resets ? 0u : 1u));
+        REQUIRE(scene.graph->InertialRequests().Size() == 1);
+        CHECK(scene.graph->InertialRequests()[0].seconds == (resets ? self.seconds : LayerSeconds));
     }
 }
 

@@ -135,11 +135,19 @@ AssetId SkeletalMeshComponent::AnimationLayer(Name layer) const noexcept {
 
 bool SkeletalMeshComponent::IsAnimationLayerLoadPending(Name layer) const noexcept {
     const SkeletalMeshGraphPlayback* const playback = FindPlayback(layer);
-    return playback != nullptr && playback->IsLayerPending(layer);
+    if (playback == nullptr) {
+        return false;
+    }
+
+    // 고른 것만 기억하고 자리를 놓았으면 기다리는 로드가 없다.
+    const bool holdsLoads = playback->Role() == SkeletalMeshGraphRole::PostProcess
+                                ? !postProcess_->held.IsNull()
+                                : holdsGraph_;
+    return holdsLoads && playback->IsLayerPending(layer);
 }
 
 bool SkeletalMeshComponent::HasPendingAnimationLayers() const noexcept {
-    return graphPlayback_ && graphPlayback_->HasPendingLayers();
+    return holdsGraph_ && graphPlayback_ && graphPlayback_->HasPendingLayers();
 }
 
 // --- 넣기 ---

@@ -138,6 +138,7 @@ Result<void> AnimationGraphInstance::Update(const AnimationGraphStep& step) noex
         // 앞 갱신의 것이나 모으다 만 것을 읽지 않게 한다.
         events_.Clear();
         rootMotion_.Reset();
+        syncGroups_->ForgetPassed(update_);
         // 일부 노드만 알렸을 수 있다. 앞의 것도 아직 끝나지 않았다고 본다.
         hasCompositionInertia_ = hasCompositionInertia_ || nextCompositionInertia_;
     }

@@ -80,7 +80,6 @@ Result<void> AnimationSyncGroups::Advance(const AnimationSyncUpdate& update) noe
     members_.Clear();
     order_.Clear();
     if (auto reserved = Reserve(update.playbacks.Size()); !reserved) {
-        ForgetPassed(update.update);
         return reserved;
     }
 
@@ -91,10 +90,6 @@ Result<void> AnimationSyncGroups::Advance(const AnimationSyncUpdate& update) noe
     }
 
     auto advanced = JoinAndAdvance(update);
-    if (!advanced) {
-        ForgetPassed(update.update);
-    }
-
     // 시작한 진행은 실패해도 끝낸다.
     for (AnimationSyncPlayer& player : players_) {
         if (!player.HasEnded()) {

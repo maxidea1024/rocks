@@ -119,9 +119,10 @@ TEST(SkeletalMeshLayerLoad_WhilePlaying) {
     CHECK(rig.Has("Upper", PoseGraph, false) && rig.IsPlaying() && rig.IsReady());
 
     // 메시를 바꿔도 기다리지 않는다. 로드하는 레이어가 있어도 같다.
-    REQUIRE(rig.Choose("Lower", PoseGraph) &&
+    const SharedPtr<const SkinnedMeshShared> mesh = rig.NewHeroMeshCopy();
+    REQUIRE(mesh && rig.Choose("Lower", PoseGraph) &&
             rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
-                return c.ApplyLoadedSkinnedMesh(FixedId(HeroMesh), rig.NewHeroMeshCopy()).IsOk();
+                return c.ApplyLoadedSkinnedMesh(FixedId(HeroMesh), mesh).IsOk();
             }));
     CHECK(rig.Has("Lower", PoseGraph, true) && rig.IsPlaying());
     REQUIRE(rig.Settle());
@@ -176,6 +177,8 @@ TEST(SkeletalMeshLayerLoad_ModesLoadAgain) {
     const uint32 held = rig.Loader()->Stats().held;
     REQUIRE(rig.SetMode(AnimationMode::AnimationSingleNode));
     CHECK(rig.Has("Upper", PoseGraph, false) && rig.Loader()->Stats().held == held - 2);
+    // 기억만 하는 레이어는 시작을 막지 않는다.
+    CHECK(rig.IsReady());
     REQUIRE(rig.SetMode(AnimationMode::AnimationGraph));
     CHECK(rig.Has("Upper", PoseGraph, true) && !rig.IsPlaying());
     REQUIRE(rig.Settle());

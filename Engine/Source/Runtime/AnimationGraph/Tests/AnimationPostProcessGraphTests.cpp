@@ -56,8 +56,7 @@ TEST(AnimationPostProcessGraph_InputPose) {
     CHECK(Near(mixed.EvaluateGiven(0.125), (GivenX + 1.0f) * 0.5f, PlayTolerance));
 }
 
-// 불린 그래프의 입력은 부르는 노드가 준 것이다. 잇지 않은 입력에 바깥에서 준 자세가 들어가지
-// 않는다.
+// 불린 그래프의 입력은 부르는 노드가 준 것이다. 바깥에서 준 자세가 바로 들어가지 않는다.
 TEST(AnimationPostProcessGraph_CalledGraphsDoNotSeeTheInput) {
     InputScene linked;
     const uint32 passed = linked.TakePassGraph();
@@ -67,12 +66,13 @@ TEST(AnimationPostProcessGraph_CalledGraphsDoNotSeeTheInput) {
     REQUIRE(linked.Start());
     CHECK(linked.EvaluateGiven(0.125) == GivenX && linked.BuffersAreFree());
 
-    InputScene loose;
-    const uint32 alone = loose.TakePassGraph();
-    (void)loose.t.Pose(AnimationOutputNodeKey, {1});
-    (void)loose.CallGraph(alone, "Pass");
-    REQUIRE(loose.Start());
-    CHECK(loose.EvaluateGiven(0.125) == 0.0f);
+    InputScene other;
+    const uint32 alone = other.TakePassGraph();
+    (void)other.t.Pose(AnimationOutputNodeKey, {1});
+    (void)other.CallGraph(alone, "Pass", {{"Base", 2}});
+    (void)other.t.Pose(AnimationReferencePoseNodeKey, {});
+    REQUIRE(other.Start());
+    CHECK(other.EvaluateGiven(0.125) == 0.0f);
 }
 
 // 인스턴스에 경로를 주면 받고 내는 이름이 모두 그것으로 시작한다.
@@ -108,11 +108,12 @@ TEST(AnimationPostProcessGraph_RootPath) {
     REQUIRE(post.StateChanges().Size() == 1);
     CHECK(post.StateChanges()[0].machine == machine);
 
-    // 자료만 보고 찾을 때도 같다.
+    // 자료만 보고 찾을 때도 같다. 경로의 이름은 모두 pool에 있어야 한다.
+    const Name alpha = scene.N("Alpha");
     auto target = ResolveAnimationPath(*scene.data, scene.N("PostProcess/Lower/Alpha"),
                                        AnimationPostProcessPathName);
     REQUIRE(target);
-    CHECK(target.Value().name == scene.N("Alpha") && target.Value().caller != nullptr &&
+    CHECK(target.Value().name == alpha && target.Value().caller != nullptr &&
           target.Value().graph == scene.data->graphs[0].Get());
     for (const StringView outside : {StringView("Lower/Alpha"), StringView("PostProcess"),
                                      StringView("PostProcess/"), StringView("PostProcessor/A")}) {

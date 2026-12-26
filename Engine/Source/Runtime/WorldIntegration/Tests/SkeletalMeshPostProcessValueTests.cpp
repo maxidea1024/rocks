@@ -1,4 +1,5 @@
 #include "AnimationPostProcessRig.h"
+#include "MeshScriptTestSupport.h"
 
 #include <Base/InitializerList.h>
 
@@ -9,11 +10,17 @@ namespace skeletal_mesh_post_process_value_tests_file {
 
 using namespace graph_component_fixture;
 using mesh_fixture::VillainAsset;
+using mesh_script_fixture::UseWorldWithNames;
 
 constexpr StringView PostRequest = "PostProcess/Go";
-constexpr float Doubled = 2.0f;
+constexpr float Halved = 0.5f;
 
 struct PostValueRig : PostRig {
+    // 이름 pool이 World보다 먼저 사라지지 않게 한다.
+    ~PostValueRig() noexcept {
+        fixture.world.Reset();
+    }
+
     // 후처리의 상태 기계가 Go를 기다린다.
     bool UseStates() noexcept {
         StateGraphSpec main;
@@ -37,13 +44,13 @@ TEST(SkeletalMeshPostValue_Parameters) {
     GraphLogCapture capture;
     PostValueRig rig;
     REQUIRE(capture.ready && rig.ready && rig.UseGraph());
-    CHECK(rig.SetError(PostStrength, Doubled) == ErrorCode::NotReady);
+    CHECK(rig.SetError(PostStrength, Halved) == ErrorCode::NotReady);
     // 로드하기 전에 준 값은 로드한 뒤에 쓴다. 그래프에 없는 것은 그때 알리고 버린다.
-    REQUIRE(rig.SetPost(PostAsset) && rig.Set(PostStrength, Doubled) &&
+    REQUIRE(rig.SetPost(PostAsset) && rig.Set(PostStrength, Halved) &&
             rig.Set("PostProcess/Unknown", 1.0f));
-    CHECK(rig.HasFloat(PostStrength, Doubled) && !rig.HasFloat("Strength", Doubled));
+    CHECK(rig.HasFloat(PostStrength, Halved) && !rig.HasFloat("Strength", Halved));
     REQUIRE(rig.ApplyPost(rig.NewPost()) && rig.Tick(ShortFrame));
-    CHECK(rig.IsArm(CalmArm + PostArm * Doubled) && rig.HasFloat(PostStrength, Doubled));
+    CHECK(rig.IsArm(CalmArm + PostArm * Halved) && rig.HasFloat(PostStrength, Halved));
     CHECK(capture.Pumped().unused == 1);
 
     CHECK(rig.SetError("PostProcess/Unknown", 1.0f) == ErrorCode::NotFound);
@@ -85,15 +92,15 @@ TEST(SkeletalMeshPostValue_InitialParameters) {
 // 주 그래프를 바꾸거나 새 판이 와도 남고, 다른 후처리 그래프로 바꾸면 버린다.
 TEST(SkeletalMeshPostValue_Lifetime) {
     PostValueRig rig;
-    REQUIRE(rig.ready && rig.UseGraph() && rig.UsePost() && rig.Set(PostStrength, Doubled));
+    REQUIRE(rig.ready && rig.UseGraph() && rig.UsePost() && rig.Set(PostStrength, Halved));
     REQUIRE(rig.UseGraph(rig.NewGraph(), OtherGraphAsset) && rig.Tick(ShortFrame));
-    CHECK(rig.IsArm(CalmArm + PostArm * Doubled));
+    CHECK(rig.IsArm(CalmArm + PostArm * Halved));
     const MutableGraph edited = rig.NewPost();
     REQUIRE(rig.ApplyPost(edited));
-    CHECK(rig.LoadedPost() == edited.Get() && rig.IsArm(CalmArm + PostArm * Doubled));
+    CHECK(rig.LoadedPost() == edited.Get() && rig.IsArm(CalmArm + PostArm * Halved));
 
     REQUIRE(rig.SetPost(OtherPostAsset));
-    CHECK(!rig.IsPostPlaying() && !rig.HasFloat(PostStrength, Doubled));
+    CHECK(!rig.IsPostPlaying() && !rig.HasFloat(PostStrength, Halved));
     REQUIRE(rig.UsePost(edited) && rig.Tick(ShortFrame));
     CHECK(rig.HasFloat(PostStrength, 1.0f) && rig.IsArm(CalmArm + PostArm));
 }
@@ -110,23 +117,23 @@ TEST(SkeletalMeshPostValue_MeshGraph) {
     REQUIRE(rig.UsePost(rig.NewPost(stronger, OtherPostAsset)) && rig.Tick(ShortFrame));
     CHECK(rig.IsArm(CalmArm + OtherPostArm));
     CHECK(rig.ApplyPostError(ofMesh) == ErrorCode::InvalidArgument);
-    REQUIRE(rig.SetPost(AssetId{}) && rig.ApplyPost(ofMesh) && rig.Set(PostStrength, Doubled));
+    REQUIRE(rig.SetPost(AssetId{}) && rig.ApplyPost(ofMesh) && rig.Set(PostStrength, Halved));
 
     // 같은 메시의 새 판이면 남는다.
     REQUIRE(rig.UseMeshPost(PostAsset) && rig.Tick(ShortFrame));
-    CHECK(rig.IsArm(CalmArm + PostArm * Doubled));
+    CHECK(rig.IsArm(CalmArm + PostArm * Halved));
     REQUIRE(rig.UseMeshPost(PostAsset, -1, 1, VillainAsset) && rig.ApplyPost(ofMesh) &&
             rig.Tick(ShortFrame));
     CHECK(rig.HasFloat(PostStrength, 1.0f) && rig.IsArm(CalmArm + PostArm));
 
     // 컴포넌트의 그래프에 준 값은 메시를 바꿔도 남는다.
-    REQUIRE(rig.SetPost(PostAsset) && rig.Set(PostStrength, Doubled) && rig.UseMeshPost({}) &&
+    REQUIRE(rig.SetPost(PostAsset) && rig.Set(PostStrength, Halved) && rig.UseMeshPost({}) &&
             rig.ApplyPost(ofMesh) && rig.Tick(ShortFrame));
-    CHECK(rig.IsArm(CalmArm + PostArm * Doubled));
+    CHECK(rig.IsArm(CalmArm + PostArm * Halved));
     // 메시에도 컴포넌트에도 없으면 멈춘다.
     REQUIRE(rig.SetPost(AssetId{}) && rig.Tick(ShortFrame));
     CHECK(!rig.IsPostPlaying() && rig.IsArm(CalmArm));
-    CHECK(rig.SetError(PostStrength, Doubled) == ErrorCode::NotReady);
+    CHECK(rig.SetError(PostStrength, Halved) == ErrorCode::NotReady);
 }
 
 // 앞을 붙이지 않은 요청은 주 그래프에만, 붙인 요청은 후처리에만 간다.
@@ -194,17 +201,18 @@ TEST(SkeletalMeshPostValue_GivenWhileChangingTheMesh) {
     uint32 given = 0;
     auto give = [&](SkeletalMeshComponent& c, const SkeletalMeshClipEvent& event) noexcept {
         if (event.name == hold && event.phase == Phase::Ended && given++ == 0) {
-            CHECK(c.RequestAnimationTransition(go) && c.SetAnimationParameter(strength, Doubled));
+            CHECK(c.RequestAnimationTransition(go) && c.SetAnimationParameter(strength, Halved));
         }
     };
-    REQUIRE(rig.ready && post && rig.OnEvent(give) && rig.UseGraph() &&
+    // 메시가 없는 동안에는 World의 이름 pool로 PostProcess 경로를 알아본다.
+    REQUIRE(rig.ready && post && UseWorldWithNames(rig) && rig.OnEvent(give) && rig.UseGraph() &&
             rig.UseMeshPost(PostAsset) && rig.ApplyPost(post) && rig.Tick(0.625));
     CHECK(rig.IsPostIn("Rest") && rig.CountOf(Phase::Began, "hold") == 1 && given == 0);
 
     REQUIRE(rig.UseMeshPost(PostAsset, -1, 1, VillainAsset));
-    CHECK(given == 1 && rig.HasFloat(PostStrength, Doubled));
+    CHECK(given == 1 && rig.HasFloat(PostStrength, Halved));
     REQUIRE(rig.ApplyPost(post) && rig.Tick(ShortFrame));
-    CHECK(rig.IsPostIn("Turn") && rig.IsArm(CalmArm + OtherPostArm * Doubled));
+    CHECK(rig.IsPostIn("Turn") && rig.IsArm(CalmArm + OtherPostArm * Halved));
 
     // 끄면 기다리던 요청도 버린다.
     REQUIRE(rig.SetPost(OtherPostAsset) && rig.Request(PostRequest) && rig.EnablePost(false) &&

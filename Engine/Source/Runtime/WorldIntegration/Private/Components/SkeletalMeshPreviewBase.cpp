@@ -115,7 +115,12 @@ SkeletalMeshComponent::SetPreviewBaseClip(const SoftObjectRef<AnimationClip>& cl
         return Result<void>::Success();
     }
 
-    RequestPreviewBaseLoad();
+    // 등록하기 전이면 등록할 때 요청한다.
+    previewBase_->isSettled = false;
+    if (HasWorld() && IsRegistered()) {
+        RequestPreviewBaseLoad();
+    }
+
     return Result<void>::Success();
 }
 
@@ -171,10 +176,6 @@ void SkeletalMeshComponent::RequestPreviewBaseLoad() noexcept {
     }
 
     previewBase_->isSettled = false;
-    if (!HasWorld() || !IsRegistered()) {
-        return;
-    }
-
     const AssetId asset = previewBase_->clip.asset;
     if (previewBase_->clip.objectPath.ByteCount() != 0) {
         Log::Warning(skeletal_mesh_preview_base::LogSkeletalMeshPreviewBase,

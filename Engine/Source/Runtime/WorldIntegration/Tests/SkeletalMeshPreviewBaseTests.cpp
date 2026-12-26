@@ -242,7 +242,10 @@ TEST(SkeletalMeshPreviewBase_NoRootMotion) {
 
 // 메시를 바꾸면 다시 연결하고, 스켈레톤이 다른 동안에는 쓰지 않는다.
 TEST(SkeletalMeshPreviewBase_MeshAndLod) {
-    constexpr uint32 LodCount = 2;
+    // 시험용 메시의 가장 낮은 LOD는 1이다.
+    constexpr uint32 LodCount = 3;
+    constexpr int32 Detailed = 1;
+    constexpr int32 Coarse = 2;
     constexpr bool RootOnlyLastLod = true;
     BaseRig rig;
     REQUIRE(rig.ready && rig.PlayBlend(rig.NewAdditive(), 0.0f) && rig.UseBase(rig.NewBase()) &&
@@ -261,7 +264,7 @@ TEST(SkeletalMeshPreviewBase_MeshAndLod) {
     REQUIRE(apply(SkeletonAsset));
     CHECK(rig.IsState(State::Ready) && rig.IsPose(0.0f, ArmOver(0.25f, 0.0f)));
 
-    // LOD 1은 arm을 계산하지 않는다. 돌아오면 바탕의 지금 자세다.
+    // 마지막 LOD는 arm을 계산하지 않는다. 돌아오면 바탕의 지금 자세다.
     const auto force = [&](int32 lod) noexcept {
         return rig.With([&](SkeletalMeshComponent& c) noexcept {
             return c.SetForcedLodModel(lod + 1).IsOk();
@@ -269,7 +272,7 @@ TEST(SkeletalMeshPreviewBase_MeshAndLod) {
                rig.Tick(0.125) &&
                rig.With([&](SkeletalMeshComponent& c) noexcept { return c.PredictedLod() == lod; });
     };
-    REQUIRE(force(1) && force(0));
+    REQUIRE(force(Coarse) && force(Detailed));
     CHECK(rig.IsPose(0.0f, ArmOver(0.5f, 0.0f)));
 }
 

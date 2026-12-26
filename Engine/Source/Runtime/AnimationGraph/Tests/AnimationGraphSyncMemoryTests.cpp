@@ -145,6 +145,7 @@ struct SyncFailureScene : SyncScene {
         Join(1, Long(), 0.25f);
         Join(2, 0, 0.75f).sync.group = N("Hands");
         Join(3, 1, 0.25f).sync.group = N("Hands");
+        unmarked = Unmarked(1);
         AddProbe();
         auto made = Bind(Memory());
         started = made.IsOk();
@@ -155,6 +156,8 @@ struct SyncFailureScene : SyncScene {
     }
 
     NFailAllocator failing;
+    // 마커가 없는 클립이다. 처음에는 아무도 재생하지 않는다.
+    uint32 unmarked = 0;
     bool started = false;
 };
 
@@ -202,8 +205,11 @@ TEST(AnimationGraphSyncMemory_AFailedUpdateForgetsThePassedMarkers) {
     const Name feet = scene.N("Feet");
     auto point = instance.SyncGroup(feet);
     CHECK(point && point->HasPassed(scene.N("L")));
-    // 새 그룹의 자리를 만들지 못할 때까지 그룹을 늘린다.
+    // 실패할 때까지 그룹을 늘린다. 노드를 갱신하다가 실패해도, 그룹을 만들다가 실패해도 같다.
+    // 마커가 없는 클립이라 새 그룹이 마커를 기억하느라 할당하지는 않는다. 그 할당은 Feet를 이미
+    // 진행한 뒤에 일어난다.
     scene.board.plays[2].isActive = true;
+    scene.board.plays[2].clip = scene.unmarked;
     bool failed = false;
     for (const StringView name : {"A", "B", "C", "D", "E", "F", "G", "H", "I", "J"}) {
         scene.board.plays[2].sync.group = scene.N(name);

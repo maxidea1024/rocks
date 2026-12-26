@@ -146,9 +146,9 @@ TEST(SkeletalMeshPostProcess_LeaderPose) {
     const MutableGraph post = rig.NewPost();
     rig.component = rig.fixture.AddMesh();
     REQUIRE(!rig.component.IsNull() && rig.SetMesh(HeroAsset) && rig.ApplyMesh(HeroAsset));
-    REQUIRE(rig.UseGraph() && rig.UsePost(post) && rig.Set(PostStrength, 2.0f) &&
+    REQUIRE(rig.UseGraph() && rig.UsePost(post) && rig.Set(PostStrength, 0.5f) &&
             rig.Tick(ShortFrame));
-    CHECK(rig.IsArm(CalmArm + PostArm * 2.0f));
+    CHECK(rig.IsArm(CalmArm + PostArm * 0.5f));
     const auto follow = [&](ObjectHandle target) noexcept {
         return rig.With([&](SkeletalMeshComponent& c) noexcept {
             return c.SetLeaderPoseComponent(target).IsOk();
@@ -157,10 +157,10 @@ TEST(SkeletalMeshPostProcess_LeaderPose) {
     REQUIRE(follow(leader) && rig.Tick(ShortFrame));
     CHECK(!rig.IsPostPlaying() && rig.LoadedPost() == nullptr && rig.IsArm(FastestArm));
     CHECK(rig.ApplyPostError(post) == ErrorCode::InvalidArgument);
-    CHECK(rig.HasFloat(PostStrength, 2.0f));
+    CHECK(rig.HasFloat(PostStrength, 0.5f));
     CHECK(rig.RequestError("PostProcess/Go") == ErrorCode::NotReady);
     REQUIRE(follow({}) && rig.ApplyPost(post) && rig.Tick(ShortFrame));
-    CHECK(rig.IsArm(CalmArm + PostArm * 2.0f));
+    CHECK(rig.IsArm(CalmArm + PostArm * 0.5f));
 }
 
 // 주 그래프와 같은 그래프는 두 번 적용하지 않는다. 주 그래프를 재생하지 않으면 돈다.

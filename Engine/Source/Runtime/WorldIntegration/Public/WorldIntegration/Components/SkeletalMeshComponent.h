@@ -2589,7 +2589,7 @@ private:
     // 목록이 바뀐 뒤 자세를 다시 계산한다. 시간을 진행하는 중이면 그 뒤의 평가에 맡긴다.
     void RefreshPreviewPose() noexcept;
 
-    // 바탕의 클립을 요청한다. 요청하지 못하면 실패로 친다. 등록하지 않았으면 무동작이다.
+    // 바탕의 클립을 요청한다. 요청하지 못하면 실패로 친다. 등록하는 중이거나 등록한 뒤에 부른다.
     void RequestPreviewBaseLoad() noexcept;
     void ReleasePreviewBaseLoad() noexcept;
     // 바탕을 로드하지 못했다. 참조 pose로 돌아간다.

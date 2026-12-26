@@ -168,7 +168,7 @@ TEST(SkeletalMeshGraphCall_Slot) {
     REQUIRE(capture.ready && rig.ready && rig.UseGraph(rig.NewCaller(rig.NewGraph())) &&
             rig.Apply(Attack, rig.Pose("DefaultGroup", "DefaultSlot", 0.0f, PlayedArm)));
     REQUIRE(rig.Tick(HalfBlend) && rig.IsArm(CalmArm));
-    REQUIRE(!rig.Play(Attack).IsNull() && rig.Tick(HalfBlend));
+    REQUIRE(!rig.Play(Attack).IsNull() && rig.Tick(HalfBlend) && rig.Tick(HalfBlend));
     CHECK(rig.IsArm(PlayedArm));
     CHECK(capture.Pumped().noSlotNode == 0 && capture.Pumped().noSlotLayer == 0);
 }

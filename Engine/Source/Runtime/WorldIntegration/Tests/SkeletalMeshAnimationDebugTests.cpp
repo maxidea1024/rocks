@@ -120,13 +120,15 @@ TEST(SkeletalMeshAnimationTrace_BothGraphs) {
 
 // LOD 때문에 쉬는 후처리의 마지막 자취는 지금의 것이 아니다.
 TEST(SkeletalMeshAnimationTrace_RestingPostProcess) {
-    constexpr uint32 LodCount = 2;
+    constexpr uint32 LodCount = 3;
+    constexpr int32 Detailed = 1;
+    constexpr int32 Coarse = 2;
     DebugRig rig;
     AnimationGraphTrace trace(rig.fixture.allocator);
     REQUIRE(rig.ready && rig.UseMeshPost({}, -1, LodCount) && rig.UseGraph() && rig.UsePost() &&
-            rig.SetPostMaxLod(0) && rig.TickAtLod(0, ShortFrame));
+            rig.SetPostMaxLod(Detailed) && rig.TickAtLod(Detailed, ShortFrame));
     CHECK(rig.Traces(Role::PostProcess, trace) && rig.IsTraced(Role::PostProcess, 1.0f));
-    REQUIRE(rig.TickAtLod(1, ShortFrame) && rig.IsPostPlaying());
+    REQUIRE(rig.TickAtLod(Coarse, ShortFrame) && rig.IsPostPlaying());
     CHECK(rig.TraceError(Role::PostProcess, trace) == ErrorCode::NotReady &&
           rig.IsUntraced(Role::PostProcess));
     CHECK(rig.Traces(Role::Main, trace));
@@ -174,13 +176,15 @@ TEST(SkeletalMeshAnimationDebug_StateErrors) {
 
 // LOD 때문에 쉬는 후처리는 바꿀 수 없다. 받아 두면 LOD가 돌아올 때 갑자기 바뀐다.
 TEST(SkeletalMeshAnimationDebug_RestingPostProcess) {
-    constexpr uint32 LodCount = 2;
+    constexpr uint32 LodCount = 3;
+    constexpr int32 Detailed = 1;
+    constexpr int32 Coarse = 2;
     DebugRig rig;
     REQUIRE(rig.ready && rig.UseMeshPost({}, -1, LodCount) && rig.UseGraph() && rig.UsePost() &&
-            rig.SetPostMaxLod(0) && rig.TickAtLod(0, ShortFrame));
+            rig.SetPostMaxLod(Detailed) && rig.TickAtLod(Detailed, ShortFrame));
     CHECK(rig.SetPosition("PostProcess", AddedNode, 0.375));
     CHECK(rig.StateError(PostMachine, "Turn") == ErrorCode::NotFound);
-    REQUIRE(rig.TickAtLod(1, ShortFrame) && rig.IsPostPlaying());
+    REQUIRE(rig.TickAtLod(Coarse, ShortFrame) && rig.IsPostPlaying());
     CHECK(rig.PositionError("PostProcess", AddedNode, 0.375) == ErrorCode::NotReady);
     CHECK(rig.StateError(PostMachine, "Turn") == ErrorCode::NotReady);
 }

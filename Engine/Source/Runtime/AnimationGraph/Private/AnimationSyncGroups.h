@@ -43,12 +43,15 @@ public:
     Result<void> Advance(const AnimationSyncUpdate& update) noexcept;
 
     // 이름이 name인 그룹의 지점이다. succeeded(AnimationSyncUpdate) 뒤의 갱신에서 재생이 하나도
-    // 없었으면 비어 있다. passed는 다음 Advance나 Reset까지 유효하다.
+    // 없었으면 비어 있다. passed는 다음 Advance, ForgetPassed, Reset까지 유효하다.
     Optional<AnimationSyncPoint> Find(Name name, uint64 succeeded) const noexcept;
 
     // 이어 갈 수 없게 된 그룹이 쥔 클립을 놓는다. 다시 쓰이지 않는 이름이 물러난 레이어의 클립을
     // 계속 쥐지 않게 한다.
     void ReleaseOldClips(uint64 succeeded) noexcept;
+
+    // 실패한 갱신 update에서 맞추지 못한 그룹이 지난 이름을 비운다. 앞 갱신이 이미 센 것이다.
+    void ForgetPassed(uint64 update) noexcept;
 
     // 기억을 지운다. 할당한 자리는 남긴다.
     void Reset() noexcept;
@@ -74,8 +77,6 @@ private:
     };
 
     Result<void> JoinAndAdvance(const AnimationSyncUpdate& update) noexcept;
-    // 갱신 update에 맞추지 못한 그룹의 지난 마커를 비운다. 앞 갱신이 이미 센 것이다.
-    void ForgetPassed(uint64 update) noexcept;
     Result<void> Join(const AnimationSyncUpdate& update, uint32 player) noexcept;
     Result<uint32> FindOrAddGroup(Name name) noexcept;
     Result<void> AdvanceGroup(const AnimationSyncUpdate& update, uint32 group) noexcept;

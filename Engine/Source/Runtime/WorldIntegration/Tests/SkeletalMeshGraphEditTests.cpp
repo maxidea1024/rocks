@@ -1,4 +1,5 @@
 #include "AnimationPostProcessRig.h"
+#include "MeshScriptTestSupport.h"
 
 #include <Base/Compiler.h>
 #include <World/Tests/ComponentEditTestSupport.h>
@@ -14,6 +15,7 @@ using namespace graph_component_fixture;
 using component_edit_test_support::ComponentEditTarget;
 using component_edit_test_support::EditRecorder;
 using component_edit_test_support::Settles;
+using mesh_script_fixture::UseWorldWithNames;
 
 // 이벤트 step(0.25초)을 지난 시각이다.
 constexpr double PastStep = 0.375;
@@ -25,6 +27,22 @@ struct GraphEditRig : PostRig {
         target.allocator = &fixture.allocator;
         target.component = component;
         target.type = GeneratedType<SkeletalMeshComponent>::Id();
+    }
+
+    // 이름 pool이 World보다 먼저 사라지지 않게 한다.
+    ~GraphEditRig() noexcept {
+        fixture.world.Reset();
+    }
+
+    // Name 필드를 편집할 수 있는 World로 바꾼다.
+    bool UseNames() noexcept {
+        if (!UseWorldWithNames(*this)) {
+            return false;
+        }
+
+        target.world = fixture.world.Get();
+        target.component = component;
+        return true;
     }
 
     void Flush() noexcept {
@@ -160,7 +178,7 @@ TEST(SkeletalMeshGraphEdit_LastOfTheSameNameWins) {
     values[0].name = rig.N("Speed");
     values[1].name = rig.N("Other");
     values[1].value.x = 1.0f;
-    REQUIRE(rig.ready && rig.With([&](SkeletalMeshComponent& c) noexcept {
+    REQUIRE(rig.ready && rig.UseNames() && rig.With([&](SkeletalMeshComponent& c) noexcept {
         return c.SetInitialAnimationParameters(values).IsOk();
     }));
     FieldValue name(rig.fixture.allocator);

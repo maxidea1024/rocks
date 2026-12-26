@@ -133,7 +133,8 @@ const AnimationGraphShared* SkeletalMeshComponent::LoadedPostProcessGraph() cons
 }
 
 bool SkeletalMeshComponent::IsPostProcessLoadPending() const noexcept {
-    if (!postProcess_ || !HasWorld() || !IsRegistered()) {
+    // 끄거나 다른 것으로 바꿔 자리를 놓았으면 고른 레이어를 기억해도 기다리는 로드가 없다.
+    if (!postProcess_ || postProcess_->held.IsNull() || !HasWorld() || !IsRegistered()) {
         return false;
     }
 

@@ -192,6 +192,15 @@ TEST(SkeletalMeshPostLoad_WaitsForTheLayer) {
                !c.IsAnimationLayerLoadPending(upper);
     }));
     CHECK(rig.world->Tick(FrameSeconds));
+
+    // 끄면 고른 것을 기억만 한다. 시작을 막지 않는다.
+    REQUIRE(rig.Enable(false));
+    CHECK(rig.IsIdle() && rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
+        return c.AnimationLayer(upper) == FixedId(PoseGraph) &&
+               !c.IsAnimationLayerLoadPending(upper);
+    }));
+    REQUIRE(rig.Enable(true) && rig.Settle());
+    CHECK(rig.Plays(LayeredPost));
 }
 
 // 할당에 실패해도 주 재생은 계속되고, 다음에 다시 넣으면 돈다.
