@@ -1,5 +1,6 @@
 #include "NetWorldSessionTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <NetReplication/NetReplicationStats.h>
 #include <Platform/Clock.h>

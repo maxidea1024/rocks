@@ -588,7 +588,7 @@ private:
 
     // 진단이다(NetClientReplicationDiagnostics.cpp).
 
-    static constexpr usize WholeObject = ~usize{0};
+    static constexpr usize WholeObject = MaxSize;
     void AttachWriteGuard() noexcept;
     // 끝낸 부분이면 이쪽 코드의 쓰기를 보기 시작한다.
     void WatchPart(const Part& part) noexcept;

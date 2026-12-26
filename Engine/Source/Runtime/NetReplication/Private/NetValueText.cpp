@@ -19,7 +19,7 @@ constexpr usize ShortHashCharacters = 8;
 constexpr usize LongHashCharacters = 16;
 constexpr usize UnitBytes = 64;
 
-StringView AsText(Span<const uint8> bytes) noexcept {
+StringView BytesAsText(Span<const uint8> bytes) noexcept {
     return StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
 }
 
@@ -262,7 +262,7 @@ void ValueText::Write(const NetValueNode& node, const uint8* cell) noexcept {
         if (node.form == NetValueForm::Text) {
             WriteText(block);
         } else {
-            WriteQuoted(block != nullptr ? AsText(block->Bytes()) : StringView(), U'"');
+            WriteQuoted(block != nullptr ? BytesAsText(block->Bytes()) : StringView(), U'"');
         }
 
         return;
@@ -285,7 +285,7 @@ void ValueText::Write(const NetValueNode& node, const uint8* cell) noexcept {
         WriteId(soft.asset.value);
         if (soft.path != nullptr) {
             Put(" ");
-            WriteQuoted(AsText(soft.path->Bytes()), U'"');
+            WriteQuoted(BytesAsText(soft.path->Bytes()), U'"');
         }
 
         return;
