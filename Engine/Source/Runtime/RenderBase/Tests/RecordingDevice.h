@@ -451,13 +451,28 @@ public:
                                          uint64 size) noexcept override;
     void ReleaseStaging(graphics::StagingHandle staging) noexcept override;
     graphics::StagingStats StagingStatistics() const noexcept override;
-    Result<graphics::ReadbackRequest>
-    RequestReadback(graphics::TextureHandle target) noexcept override;
+    Result<graphics::ReadbackRequest> RequestReadback(graphics::TextureHandle target,
+                                                      uint32 mipLevel,
+                                                      uint32 layer) noexcept override;
     Result<bool> TryReadback(graphics::ReadbackHandle readback, Span<uint8> out) noexcept override;
     void ReleaseReadback(graphics::ReadbackHandle readback) noexcept override;
     usize CollectTimestamps(Span<graphics::TimestampSample> out) noexcept override;
     Result<graphics::ClockCalibration>
     CalibrateClocks(graphics::QueueKind queue = graphics::QueueKind::Graphics) noexcept override;
+
+    // 마지막 RequestReadback의 mip과 layer다(시험이 lane 전달을 확인한다).
+    uint32 LastReadbackMip() const noexcept {
+        return lastReadbackMip_;
+    }
+
+    uint32 LastReadbackLayer() const noexcept {
+        return lastReadbackLayer_;
+    }
+
+    // 살아 있는(놓지 않은) readback 수다.
+    usize LiveReadbacks() const noexcept {
+        return readbacks_.Size();
+    }
 
     // 마지막 UpdateTextureRegion의 사각형과 원본 행 간격이다(시험이 lane 전달을 확인한다).
     graphics::TextureRegion2D LastTextureRegion() const noexcept {
@@ -945,6 +960,8 @@ private:
     graphics::SamplerDesc lastSampler_{};
     graphics::TextureDesc lastTextureDesc_{};
     graphics::TextureRegion2D lastRegion_{};
+    uint32 lastReadbackMip_ = 0;
+    uint32 lastReadbackLayer_ = 0;
     uint64 lastRegionPitch_ = 0;
     graphics::TimestampRing timestamps_;
     Array<uint64> timestampPool_;

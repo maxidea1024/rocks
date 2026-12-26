@@ -204,10 +204,8 @@ struct UploadOp {
     enum class Kind : uint8 {
         // UpdateSubresource(destination, subresource, box, source, rowPitch, depthPitch)
         Update,
-        // CopyResource(destination, copySource) — readback
-        Copy,
         // CopySubresourceRegion(destination, subresource, copySource, sourceSubresource, box) —
-        // 깊이· 비디오 staging 업로드와 mip·plane readback, 버퍼 구간 readback(hasBox면 원본 구간)
+        // 깊이·비디오 staging 업로드와 readback(hasBox면 원본 구간 — 3D의 깊이 면, 버퍼 구간)
         CopyRegion
     };
 
@@ -342,7 +340,8 @@ public:
                                          uint64 size) noexcept override;
     void ReleaseStaging(StagingHandle staging) noexcept override;
     StagingStats StagingStatistics() const noexcept override;
-    Result<ReadbackRequest> RequestReadback(TextureHandle target) noexcept override;
+    Result<ReadbackRequest> RequestReadback(TextureHandle target, uint32 mipLevel,
+                                            uint32 layer) noexcept override;
     Result<bool> TryReadback(ReadbackHandle readback, Span<uint8> out) noexcept override;
     void ReleaseReadback(ReadbackHandle readback) noexcept override;
     usize CollectTimestamps(Span<TimestampSample> out) noexcept override;
@@ -655,7 +654,8 @@ private:
                                  const uint8* pixels) noexcept;
     Result<uint64> FlushUploadsLocked() noexcept;
     Result<void> WaitIdleLocked() noexcept;
-    Result<ReadbackRequest> RequestReadbackLocked(TextureHandle target) noexcept;
+    Result<ReadbackRequest> RequestReadbackLocked(TextureHandle target, uint32 mipLevel,
+                                                  uint32 layer) noexcept;
     Result<bool> TryReadbackLocked(ReadbackHandle handle, Span<uint8> out) noexcept;
     void ReleaseReadbackLocked(ReadbackHandle handle) noexcept;
 

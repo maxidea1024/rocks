@@ -828,17 +828,21 @@ public:
                                       Span<const uint8> data) noexcept = 0;
 
     // 텍스처 mip 하나를 바꾼다(모든 slice·깊이 면, pixels는 TextureMipBytes 크기의 초기 픽셀과 같은
-    // 배치). 실패: 모르는 handle StaleHandle, mip 범위 밖·크기 불일치 InvalidArgument.
+    // 배치). RenderTarget 텍스처도 받는다. 실패: 모르는 handle StaleHandle, view·깊이 타깃·MSAA·
+    // placed 텍스처, mip 범위 밖·크기 불일치 InvalidArgument.
     virtual Result<void> UpdateTexture(TextureHandle texture, uint32 mipLevel,
                                        Span<const uint8> pixels) noexcept = 0;
 
-    // 2D 텍스처 mip 하나의 사각형만 바꾼다(RenderBase 6.2절 개정 85 — UE RHIUpdateTexture2D, 지형
-    // 편집 붓). pixels는 사각형 왼쪽 위 블록 행부터 sourceRowPitch byte 간격의 블록 행이다(호출
-    // 뒤 버려도 된다 — 장치가 업로드 공간으로 복사한다). 실행 순서는 UpdateTexture와 같다.
-    // 실패: 모르는 handle StaleHandle, view·렌더 타깃·깊이 타깃이거나 CheckTextureRegion 규칙
-    // 위반 InvalidArgument, ring·staging을 잡지 못하면 그 오류다.
-    // 사용 예:
+    // 텍스처 mip 하나의 이미지 한 장(region.layer — 배열의 층, cube의 면, 3D의 깊이 면)에서
+    // 사각형만 바꾼다(RenderBase 6.2절 개정 85 — UE RHIUpdateTexture2D, 지형 편집 붓과
+    // RenderTargetTexture 5.3절). pixels는 사각형 왼쪽 위 블록 행부터 sourceRowPitch byte 간격의
+    // 블록 행이다(호출 뒤 버려도 된다 — 장치가 업로드 공간으로 복사한다). RenderTarget 텍스처도
+    // 받는다. 실행 순서는 UpdateTexture와 같다. 실패: 모르는 handle StaleHandle, view·깊이
+    // 타깃·placed 텍스처이거나 CheckTextureRegion 규칙 위반 InvalidArgument, ring·staging을 잡지
+    // 못하면 그 오류다. 사용 예:
     //   device.UpdateTextureRegion(heightmap, 0, TextureRegion2D{16, 8, 32, 32}, 32 * 4, pixels);
+    //   // 배열의 층 2:
+    //   device.UpdateTextureRegion(layers, 0, TextureRegion2D{0, 0, 8, 8, 2}, 8 * 4, pixels);
     virtual Result<void> UpdateTextureRegion(TextureHandle texture, uint32 mipLevel,
                                              const TextureRegion2D& region, uint64 sourceRowPitch,
                                              Span<const uint8> pixels) noexcept = 0;
@@ -900,14 +904,19 @@ public:
     // staging pool 진단이다(스레드 안전).
     virtual StagingStats StagingStatistics() const noexcept = 0;
 
-    // RenderTarget 텍스처의 비동기 readback을 요청한다(소유 스레드). 지금까지의 제출 뒤에 복사를
-    // 제출하고 완료 지점을 돌려준다. 기다리지 않는다. 실패: stale StaleHandle, RenderTarget이
-    // 아니면 InvalidArgument, 기록 중이면 Busy.
-    virtual Result<ReadbackRequest> RequestReadback(TextureHandle target) noexcept = 0;
+    // RenderTarget 텍스처 mip 하나의 이미지 한 장(layer — 배열의 층, cube의 면, 3D의 깊이 면)을
+    // 비동기로 읽는 요청이다(소유 스레드). 지금까지의 제출 뒤에 복사를 제출하고 완료 지점을
+    // 돌려준다. 기다리지 않는다. 실패: stale StaleHandle, RenderTarget이 아니거나 view·MSAA, mip·
+    // layer 범위 밖이면 InvalidArgument, 기록 중이면 Busy.
+    // 사용 예:
+    //   auto request = device.RequestReadback(cube, 1, 3);   // mip 1, 면 3
+    virtual Result<ReadbackRequest> RequestReadback(TextureHandle target, uint32 mipLevel = 0,
+                                                    uint32 layer = 0) noexcept = 0;
 
-    // readback 결과를 out(width*height*4 byte, 첫 행이 위)에 복사한다(소유 스레드). 완료 지점이
-    // 아직 끝나지 않았으면 false이며 기다리지 않는다. 실패: stale StaleHandle, 크기 불일치
-    // InvalidArgument, 장치 손실 Destroyed.
+    // readback 결과를 out(ReadbackRequest::bytes — 그 mip의 이미지 한 장, 빈틈 없는 행, 첫 행이
+    // 위)에 복사한다(소유 스레드). texel 크기는 텍스처 형식의 것이다. 완료 지점이 아직 끝나지
+    // 않았으면 false이며 기다리지 않는다. 실패: stale StaleHandle, 크기 불일치 InvalidArgument,
+    // 장치 손실 Destroyed.
     virtual Result<bool> TryReadback(ReadbackHandle readback, Span<uint8> out) noexcept = 0;
 
     // readback을 놓는다(소유 스레드). 버퍼는 fence 뒤에 회수된다.

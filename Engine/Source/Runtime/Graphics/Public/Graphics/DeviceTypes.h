@@ -530,6 +530,16 @@ ROCKS_GRAPHICS_API bool IsValidSampleCount(uint32 sampleCount) noexcept;
 // 무효 차원은 0이다.
 ROCKS_GRAPHICS_API uint32 TextureSliceCount(const TextureDesc& desc) noexcept;
 
+// slice 수에서 TextureDesc::arraySize를 되찾는다(TextureSliceCount의 역). backend 기록은 slice 수만
+// 갖고 있어 설정을 다시 만들 때 쓴다.
+constexpr uint32 TextureArraySizeFromSlices(TextureDimension dimension, uint32 slices) noexcept {
+    if (dimension == TextureDimension::TextureCube) {
+        return 1;
+    }
+
+    return dimension == TextureDimension::TextureCubeArray ? slices / CubeFaceCount : slices;
+}
+
 // desc 크기의 전체 mip 수다(3D는 깊이도 본다).
 ROCKS_GRAPHICS_API uint32 TextureFullMipCount(const TextureDesc& desc) noexcept;
 
@@ -548,14 +558,16 @@ ROCKS_GRAPHICS_API uint64 TextureMipPlaneBytes(const TextureDesc& desc, uint32 l
 // 0이다.
 ROCKS_GRAPHICS_API uint64 TextureDataBytes(const TextureDesc& desc) noexcept;
 
-// 텍스처 mip 하나 안의 사각형이다(texel — Device::UpdateTextureRegion, UE FUpdateTextureRegion2D의
-// 대상 쪽 DestX·DestY·Width·Height). 원본 시작점은 두지 않는다 — 원본은 사각형 왼쪽 위에서
-// 시작한다.
+// 텍스처 mip 하나의 이미지 한 장 안의 사각형이다(texel — Device::UpdateTextureRegion, UE
+// FUpdateTextureRegion2D의 대상 쪽 DestX·DestY·Width·Height). 원본 시작점은 두지 않는다 — 원본은
+// 사각형 왼쪽 위에서 시작한다.
 struct TextureRegion2D {
     uint32 x = 0;
     uint32 y = 0;
     uint32 width = 0;
     uint32 height = 0;
+    // 이미지 번호다: 배열의 층, cube의 면(cube 배열은 cube × 6 + 면), 3D의 깊이 면. 2D는 0이다.
+    uint32 layer = 0;
 
     bool operator==(const TextureRegion2D&) const noexcept = default;
 };
@@ -576,8 +588,9 @@ struct TextureRegionLayout {
 // 사각형 업로드 규칙이다(RenderBase 6.2절 개정 85 — 모든 backend가 같은 검사를 쓴다). desc는 대상
 // 텍스처, sourceRowPitch는 원본 블록 행 사이 byte, pixelBytes는 원본 크기다.
 // 실패는 모두 InvalidArgument다:
-// - 2D 텍스처 하나가 아님(차원 Texture2D, arraySize 1, depth 1, sampleCount 1, 색·블록 압축 형식)
-// - mip 범위 밖, 빈 사각형, mip 크기를 넘는 사각형
+// - MSAA(sampleCount > 1)이거나 색·블록 압축 형식이 아님(깊이, 비디오)
+// - mip 범위 밖, 그 mip의 이미지 수(TextureMipImageCount)를 넘는 layer
+// - 빈 사각형, mip 크기를 넘는 사각형
 // - 블록 압축 형식인데 x·y가 블록 크기의 배수가 아니거나, width·height가 블록 크기의 배수도 아니고
 //   mip 끝에 닿지도 않음(D3D12·Vulkan 복사 규칙)
 // - sourceRowPitch < 행 byte, pixelBytes < sourceRowPitch × (행 수 − 1) + 행 byte

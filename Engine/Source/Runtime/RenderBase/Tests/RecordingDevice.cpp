@@ -234,7 +234,8 @@ StagingStats RecordingDevice::StagingStatistics() const noexcept {
     return staging_.Stats();
 }
 
-Result<ReadbackRequest> RecordingDevice::RequestReadback(TextureHandle target) noexcept {
+Result<ReadbackRequest> RecordingDevice::RequestReadback(TextureHandle target, uint32 mipLevel,
+                                                         uint32 layer) noexcept {
     auto owner = ownership_.Check();
     if (!owner) {
         return Result<ReadbackRequest>::Failure(owner.Error());
@@ -247,6 +248,8 @@ Result<ReadbackRequest> RecordingDevice::RequestReadback(TextureHandle target) n
 
     // 앞서 기록한 staging 업로드도 이 제출의 fence 뒤에 돌아간다.
     Record(Op::RequestReadback);
+    lastReadbackMip_ = mipLevel;
+    lastReadbackLayer_ = layer;
     const uint64 value = SubmitInternal();
     staging_.AssignPending(value);
     Readback readback;

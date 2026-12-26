@@ -403,7 +403,8 @@ public:
                                          uint64 size) noexcept override;
     void ReleaseStaging(StagingHandle staging) noexcept override;
     StagingStats StagingStatistics() const noexcept override;
-    Result<ReadbackRequest> RequestReadback(TextureHandle target) noexcept override;
+    Result<ReadbackRequest> RequestReadback(TextureHandle target, uint32 mipLevel,
+                                            uint32 layer) noexcept override;
     Result<bool> TryReadback(ReadbackHandle handle, Span<uint8> out) noexcept override;
     void ReleaseReadback(ReadbackHandle handle) noexcept override;
     usize CollectTimestamps(Span<TimestampSample> out) noexcept override;

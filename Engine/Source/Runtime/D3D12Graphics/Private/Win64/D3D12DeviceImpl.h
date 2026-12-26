@@ -758,7 +758,8 @@ public:
 
     StagingStats StagingStatistics() const noexcept override;
 
-    Result<ReadbackRequest> RequestReadback(TextureHandle target) noexcept override;
+    Result<ReadbackRequest> RequestReadback(TextureHandle target, uint32 mipLevel,
+                                            uint32 layer) noexcept override;
 
     Result<bool> TryReadback(ReadbackHandle handle, Span<uint8> out) noexcept override;
 
@@ -1203,7 +1204,8 @@ private:
     void CopyTextureFrom(TextureRecord& record, uint32 mipLevel, uint32 slice, uint32 subresource,
                          ID3D12Resource* source,
                          const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& footprint, bool restore,
-                         uint32 destinationX = 0, uint32 destinationY = 0) noexcept;
+                         uint32 destinationX = 0, uint32 destinationY = 0,
+                         uint32 destinationZ = 0) noexcept;
 
     // 빈틈 없는 행의 픽셀(mip firstMip부터 count개, mip 안은 slice·깊이 면 순서, 이미지 안은 plane
     // 순서 — TextureDesc 초기 픽셀 배치)을 장치 행 정렬로 ring에
@@ -1216,12 +1218,19 @@ private:
 
     void AssignPendingUploads(uint64 value) noexcept;
 
-    // 텍스처 mip 하나·slice 하나의 plane 하나를 readback 버퍼로 복사하는 기록을 쌓고 바로
-    // 제출한다(잠금 안). 3D면 그 mip의 모든 깊이 면이다. requireRenderTarget이면 RenderTarget
-    // 텍스처만 받는다(ReadPixels·RequestReadback 계약).
-    Result<ReadbackRequest> RequestReadbackLocked(TextureHandle target, uint32 mipLevel = 0,
-                                                  uint32 plane = 0, bool requireRenderTarget = true,
-                                                  uint32 slice = 0) noexcept;
+    // readback이 고르는 원본이다.
+    enum class ReadbackSource : uint8 {
+        // RenderTarget 텍스처의 이미지 한 장(ReadPixels·RequestReadback). 3D의 layer는 깊이 면이다.
+        TargetImage,
+        // 어떤 텍스처든 mip 하나의 배열 slice 하나(ReadTexture). 3D면 그 mip의 모든 깊이 면이다.
+        MipSlice
+    };
+
+    // 텍스처 mip 하나·layer 하나의 plane 하나를 readback 버퍼로 복사하는 기록을 쌓고 바로
+    // 제출한다(잠금 안).
+    Result<ReadbackRequest> RequestReadbackLocked(TextureHandle target, uint32 mipLevel,
+                                                  uint32 layer, ReadbackSource from,
+                                                  uint32 plane = 0) noexcept;
 
     Result<bool> TryReadbackLocked(ReadbackHandle handle, Span<uint8> out) noexcept;
 

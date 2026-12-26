@@ -580,7 +580,8 @@ public:
                                          uint64 size) noexcept override;
     void ReleaseStaging(StagingHandle staging) noexcept override;
     StagingStats StagingStatistics() const noexcept override;
-    Result<ReadbackRequest> RequestReadback(TextureHandle target) noexcept override;
+    Result<ReadbackRequest> RequestReadback(TextureHandle target, uint32 mipLevel,
+                                            uint32 layer) noexcept override;
     Result<bool> TryReadback(ReadbackHandle readback, Span<uint8> out) noexcept override;
     void ReleaseReadback(ReadbackHandle readback) noexcept override;
     usize CollectTimestamps(Span<TimestampSample> out) noexcept override;
@@ -1044,7 +1045,8 @@ private:
     void RecordTextureCopy(const TextureRecord& record, uint32 mipLevel, VkBuffer source,
                            const uint64* offsets, bool initial) noexcept;
     Result<uint64> FlushUploadsLocked() noexcept;
-    Result<ReadbackRequest> RequestReadbackLocked(TextureHandle target) noexcept;
+    Result<ReadbackRequest> RequestReadbackLocked(TextureHandle target, uint32 mipLevel,
+                                                  uint32 layer) noexcept;
     Result<bool> TryReadbackLocked(ReadbackHandle handle, Span<uint8> out) noexcept;
     void ReleaseReadbackLocked(ReadbackHandle handle) noexcept;
 

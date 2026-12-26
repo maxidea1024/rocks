@@ -357,11 +357,10 @@ Result<TextureRegionLayout> CheckTextureRegion(const TextureDesc& desc, uint32 m
     // 색·블록 압축 형식만이다(깊이 형식은 깊이 타깃이고 비디오는 다중 plane이다).
     const bool colorLike =
         info.kind == PixelFormatKind::Color || info.kind == PixelFormatKind::Compressed;
-    const bool single = desc.dimension == TextureDimension::Texture2D && desc.arraySize == 1 &&
-                        desc.depth == 1 && desc.sampleCount == 1 && colorLike &&
-                        info.planeCount == 1 && info.blockBytes != 0 && info.blockWidth != 0 &&
-                        info.blockHeight != 0;
-    if (!single || mipLevel >= desc.mipLevels || region.width == 0 || region.height == 0) {
+    const bool supported = desc.sampleCount == 1 && colorLike && info.planeCount == 1 &&
+                           info.blockBytes != 0 && info.blockWidth != 0 && info.blockHeight != 0;
+    if (!supported || mipLevel >= desc.mipLevels || region.width == 0 || region.height == 0 ||
+        region.layer >= TextureMipImageCount(desc, mipLevel)) {
         return Result<TextureRegionLayout>::Failure(ErrorCode::InvalidArgument);
     }
 

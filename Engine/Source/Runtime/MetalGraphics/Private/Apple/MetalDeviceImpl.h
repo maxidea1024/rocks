@@ -227,8 +227,8 @@ struct UploadOp {
     uint32 slice = 0;
     uint32 level = 0;
     MTLSize extent = {1, 1, 1};
-    // BufferToTexture의 대상 원점이다(mip 전체 업로드는 0 — 사각형 갱신 UpdateTextureRegion만
-    // 쓴다).
+    // BufferToTexture의 대상 원점이거나 TextureToBuffer의 원본 원점이다(mip 전체는 0 — 사각형
+    // 갱신과 3D의 깊이 면 하나를 읽는 readback만 쓴다).
     MTLOrigin origin = {0, 0, 0};
     MTLBlitOption options = MTLBlitOptionNone;
 };
@@ -337,7 +337,8 @@ public:
                                          uint64 size) noexcept override;
     void ReleaseStaging(StagingHandle staging) noexcept override;
     StagingStats StagingStatistics() const noexcept override;
-    Result<ReadbackRequest> RequestReadback(TextureHandle target) noexcept override;
+    Result<ReadbackRequest> RequestReadback(TextureHandle target, uint32 mipLevel,
+                                            uint32 layer) noexcept override;
     Result<bool> TryReadback(ReadbackHandle readback, Span<uint8> out) noexcept override;
     void ReleaseReadback(ReadbackHandle readback) noexcept override;
     usize CollectTimestamps(Span<TimestampSample> out) noexcept override;
@@ -586,7 +587,8 @@ private:
     id<MTLRenderPipelineState> CopyPipelineFor(MTLPixelFormat format) noexcept;
     id<MTLLibrary> UtilityLibrary() noexcept;
     id<MTLComputePipelineState> FillPipeline() noexcept;
-    Result<ReadbackRequest> RequestReadbackLocked(TextureHandle target) noexcept;
+    Result<ReadbackRequest> RequestReadbackLocked(TextureHandle target, uint32 mipLevel,
+                                                  uint32 layer) noexcept;
     Result<bool> TryReadbackLocked(ReadbackHandle handle, Span<uint8> out) noexcept;
     void ReleaseReadbackLocked(ReadbackHandle handle) noexcept;
 

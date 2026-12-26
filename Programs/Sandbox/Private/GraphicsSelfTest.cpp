@@ -51,6 +51,7 @@
 #include "ShaderReloadSelfTest.h"
 #include "TimingSelfTest.h"
 #include "RenderTextureClearSelfTest.h"
+#include "RenderTextureTransferSelfTest.h"
 #include "UploadSelfTest.h"
 #include "UtilityPassSelfTest.h"
 #include "FormatSelfTest.h"
@@ -941,6 +942,8 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
     failures += RunUploadChecks(name, device, renderer, result.triangle.GetAllocator());
     // render target 전체 지우기(RenderTargetTexture RT2): 형식마다 모든 mip과 층.
     failures += RunRenderTextureClearChecks(name, device, result.triangle.GetAllocator());
+    // render target에 올리기와 (mip, 층) 하나의 비동기 읽기(RenderTargetTexture RT3).
+    failures += RunRenderTextureTransferChecks(name, device, result.triangle.GetAllocator());
     // 픽셀 형식(PF2·PF3·PF6): 능력 ⇔ 생성, 업로드·readback 왕복, sRGB·깊이·스텐실·비디오 view.
     failures += RunFormatChecks(name, device, result.triangle.GetAllocator());
     // 텍스처 차원·view swizzle·샘플러 확장(AssetSystem A0-G).
