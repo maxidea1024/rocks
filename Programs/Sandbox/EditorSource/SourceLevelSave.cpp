@@ -80,10 +80,11 @@ Result<TypeId> ResolveSaveWorldSettings(TypeRegistry& types, config::ConfigConte
     return type;
 }
 
-// path의 레벨을 찾고, 없으면 새로 만든다.
-Result<AssetId> FindOrCreateLevel(Allocator& allocator, EditorAssetSourceProject& project,
-                                  const LogicalPath& path, AssetDiagnostic& failure) noexcept {
+// path의 레벨 id다. 레벨이 없으면 새 id이고 isNew가 참이다(패키지는 만들지 않는다).
+Result<AssetId> FindLevelId(EditorAssetSourceProject& project, const LogicalPath& path,
+                            bool& isNew) noexcept {
     auto found = project.Index().FindByPath(path);
+    isNew = false;
     if (found) {
         return found.Value()->type == GeneratedType<LevelAsset>::Id()
                    ? Result<AssetId>::Success(found.Value()->id)
@@ -94,14 +95,8 @@ Result<AssetId> FindOrCreateLevel(Allocator& allocator, EditorAssetSourceProject
         return Result<AssetId>::Failure(found.Error());
     }
 
-    auto id = AssetId::TryNew();
-    if (!id) {
-        return Result<AssetId>::Failure(id.Error());
-    }
-
-    auto made =
-        NewLevelAsset(allocator, project.Packages(), project.Types(), path, id.Value(), &failure);
-    return made ? Result<AssetId>::Success(id.Value()) : Result<AssetId>::Failure(made.Error());
+    isNew = true;
+    return AssetId::TryNew();
 }
 
 // World의 모든 지형 Actor가 path의 머티리얼을 쓰게 한다. 머티리얼이 아닌 에셋은 TypeMismatch다.
@@ -182,14 +177,10 @@ bool SaveFilledWorld(Allocator& allocator, EditorAssetSourceProject& project,
         return FailLevelSave(levelPath, "the world did not settle", settled.Error());
     }
 
-    AssetDiagnostic failure;
-    auto level = FindOrCreateLevel(allocator, project, path, failure);
+    bool isNew = false;
+    auto level = FindLevelId(project, path, isNew);
     if (!level) {
-        return FailLevelSave(levelPath,
-                             failure.code == AssetDiagnosticCode::None
-                                 ? StringView("no level can be stored at this path")
-                                 : StringView(AssetDiagnosticName(failure.code)),
-                             level.Error());
+        return FailLevelSave(levelPath, "no level can be stored at this path", level.Error());
     }
 
     if (!request.terrainMaterial.IsEmpty()) {
@@ -201,11 +192,24 @@ bool SaveFilledWorld(Allocator& allocator, EditorAssetSourceProject& project,
         }
     }
 
-    // 묶음의 머티리얼 슬롯은 지형 머티리얼을 따르므로 머티리얼을 바꾼 다음이다.
     if (request.usesPolyte) {
         if (auto written = WritePolyteGroups(world, level.Value()); !written) {
             return FailLevelSave(levelPath, "the Polyte groups of its terrain could not be built",
                                  written.Error());
+        }
+    }
+
+    // 장면이 다 갖춰진 다음에 만든다. 앞에서 실패하면 빈 레벨이 남지 않는다.
+    AssetDiagnostic failure;
+    if (isNew) {
+        if (auto made = NewLevelAsset(allocator, project.Packages(), project.Types(), path,
+                                      level.Value(), &failure);
+            !made) {
+            return FailLevelSave(levelPath,
+                                 failure.code == AssetDiagnosticCode::None
+                                     ? StringView("the level could not be created")
+                                     : StringView(AssetDiagnosticName(failure.code)),
+                                 made.Error());
         }
     }
 

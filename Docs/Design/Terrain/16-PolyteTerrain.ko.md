@@ -190,8 +190,8 @@
 두 경로로 그린 화면을 제품이 쓰는 길 그대로 견준다. 9.7.7절의 저장, 쿠킹, 게임 target을 쓴다.
 
 - **저장.** `--save-level=<경로> --save-level-polyte`는 저장할 레벨의 모든 지형 Actor에 `enablePolyte`를 켜고 저장 전 처리와 같은 `BuildTerrainPolyteGroups`로 묶음을 적는다. 만들지 못하면 저장하지 않고 종료 코드 1이다.
-- **두 번 연다.** 쿠킹한 레벨 하나를 `--set=terrain.render_polyte=1`과 `0`으로 연다. 콘텐츠, 카메라, 빛이 같으므로 화면의 차이는 두 경로의 차이다. heightmap 쪽은 LOD를 0으로 고정한다(`terrain.forced_lod=0`): Polyte 메시는 LOD 0에서 만든다.
-- **어느 길로 그렸는지 증명한다.** `RenderViewResult::terrainPolyteRows`는 보이는 지형 행 가운데 메시가 대신 그리는 수다. `--capture-after-terrain-ready`는 찍은 프레임의 heightmap 행 수와 Polyte 행 수를 로그에 남긴다. 스크립트(`check_polyte_level.sh`)는 앞 실행에 heightmap 행이 없고 뒤 실행에 Polyte 행이 없는지 확인한 다음 화면을 견준다. 이 확인이 없으면 두 화면이 모두 heightmap이어도 통과한다.
+- **두 번 연다.** 쿠킹한 레벨 하나를 `--set=terrain.render_polyte=1`과 `0`으로 연다. 둘 다 Deferred다(`render.path=1` — Polyte는 Deferred view에서만 그린다. Polyte 1.3절). 콘텐츠, 카메라, 빛이 같으므로 화면의 차이는 두 경로의 차이다. heightmap 쪽은 LOD를 0으로 고정한다(`terrain.forced_lod=0`): Polyte 메시는 LOD 0에서 만든다.
+- **어느 길로 그렸는지 증명한다.** `RenderViewResult::terrainPolyteRows`는 보이는 지형 행 가운데 메시가 대신 그리는 수다. `--capture`는 찍은 바로 그 프레임의 heightmap 행 수, Polyte 행 수, 머티리얼을 기다린 수를 로그에 남긴다(`ScreenTerrainRows`). 늘 Forward+인 반사 capture의 면은 세지 않는다. 스크립트(`check_polyte_level.sh`)는 앞 실행에 heightmap 행이 없고 뒤 실행에 Polyte 행이 없으며 둘 다 기다린 것이 없는지 확인한 다음 화면을 견준다. 이 확인이 없으면 두 화면이 모두 heightmap이어도 통과한다.
 - **다 그린 때.** 모든 묶음이 `Checking`과 `Loading`이 아닌 다음에 지형이 보인 프레임이다. 지형이 모두 메시로 그려지면 heightmap 행이 없으므로 Polyte 행도 지형이 보인 것으로 센다.
 - **세 장면.** 모두 `check_polyte_level.sh`가 저장하고 쿠킹하고 견준다.
   - `mountain`: 산맥 장면 그대로다. 텍스처, 법선, 그림자까지 본다.

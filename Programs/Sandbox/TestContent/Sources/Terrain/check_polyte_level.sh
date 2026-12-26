@@ -10,10 +10,12 @@
 # 장면을 견준 뒤 하나라도 한도를 넘었으면 1로 끝난다.
 #
 # 먼저 해 둘 것과 환경 변수(ROCKS_SANDBOX_SOURCE, ROCKS_COMMANDLET, ROCKS_SANDBOX, ROCKS_RUN)는
-# check_cooked_level.sh와 같다.
+# check_cooked_level.sh와 같다. ROCKS_RUN의 명령은 Sandbox의 출력을 자기 출력으로 내보내야 한다(로그를
+# 읽는다). weights는 import_terrain.sh의 M_TerrainWeights를, holes는 /Game/Materials/M_TerrainHoles를
+# 쓴다(가져오는 명령은 Docs/Design/Terrain 12장의 "구멍 장면").
 set -euo pipefail
 if [ $# -lt 1 ]; then
-  sed -n '2,14p' "${BASH_SOURCE[0]}"
+  sed -n '2,17p' "${BASH_SOURCE[0]}"
   exit 2
 fi
 
@@ -63,24 +65,28 @@ select_scene() {
   esac
 }
 
-# view <파일 이름> <화면 태그> <설정>...
+# view <파일 이름> <화면 태그> <설정>...: Polyte는 Deferred에서만 그리므로 두 실행 모두 Deferred다.
 view() {
   local name="$1" tag="$2"
   shift 2
   # shellcheck disable=SC2086
   ${ROCKS_RUN:-} "$sandbox" --engine --window --window-size 1920x1080 --ignore-input \
     --fixed-frame-delta "--level=$level" "--view-tag=$tag" \
-    "--set=asset.cooked_root=$project/Saved/Cooked/Windows" "$@" \
+    "--set=asset.cooked_root=$project/Saved/Cooked/Windows" --set=render.path=1 "$@" \
     --capture "$(cygpath -m "$pictures")/$name.png" \
     --capture-after-terrain-ready "$settle_frames" --frames "$deadline_frames" \
-    > "$pictures/$name.log" 2>&1
+    > "$pictures/$name.log" 2>&1 || {
+    echo "$name: Sandbox failed, the end of $pictures/$name.log:" >&2
+    tail -n 20 "$pictures/$name.log" >&2
+    exit 1
+  }
 }
 
 # expect <파일 이름> <정규식>: 그 실행이 지형을 어느 길로 그렸는지 본다.
 expect() {
-  if ! grep -Eq "Terrain components drawn as a heightmap $2" "$pictures/$1.log"; then
+  if ! grep -Eq "Terrain components in the capture: $2, waiting 0" "$pictures/$1.log"; then
     echo "$1: the terrain was not drawn the way this run asks for:" >&2
-    grep "Terrain components drawn" "$pictures/$1.log" >&2 || echo "  (no count was logged)" >&2
+    grep "Terrain components in the capture" "$pictures/$1.log" >&2 || echo "  (no count was logged)" >&2
     exit 1
   fi
 }
@@ -105,9 +111,9 @@ for scene in "$@"; do
     fi
 
     view "polyte$suffix" "$tag" --set=terrain.render_polyte=1
-    expect "polyte$suffix" '0, as Polyte [1-9]'
+    expect "polyte$suffix" 'heightmap 0, Polyte [1-9][0-9]*'
     view "heightmap$suffix" "$tag" --set=terrain.render_polyte=0 --set=terrain.forced_lod=0
-    expect "heightmap$suffix" '[1-9][0-9]*, as Polyte 0([^0-9]|$)'
+    expect "heightmap$suffix" 'heightmap [1-9][0-9]*, Polyte 0'
   done
 
   echo "== $scene"

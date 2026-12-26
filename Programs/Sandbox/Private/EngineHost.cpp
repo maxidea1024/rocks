@@ -858,10 +858,6 @@ private:
         }
 
         if (terrainReadyExitFrame_ != 0 && pumped_ == terrainReadyExitFrame_) {
-            // check_polyte_level.sh가 읽는 줄이다.
-            Log::Info(LogSandboxHost,
-                      "Terrain components drawn as a heightmap {Heightmap}, as Polyte {Polyte}",
-                      screen_->DrawnTerrainHeightmapRows(), screen_->DrawnTerrainPolyteRows());
             terrainReadyExitRequested_ = true;
             engine.RequestExit();
         }
@@ -1355,6 +1351,15 @@ bool WriteScreenCapture(Allocator& allocator, const screen::ScreenHost* screen,
 
     Log::Info(LogSandboxHost, "Screen capture written: {Path} ({Width}x{Height})", StringView(path),
               renderer.CaptureWidth(), renderer.CaptureHeight());
+    // check_polyte_level.sh가 읽는 줄이다. 화면으로 남긴 바로 그 프레임의 수다.
+    const screen::ScreenTerrainRows& terrain = renderer.CapturedTerrainRows(0);
+    if (terrain.heightmap + terrain.polyte + terrain.waiting != 0) {
+        Log::Info(LogSandboxHost,
+                  "Terrain components in the capture: heightmap {Heightmap}, Polyte {Polyte}, "
+                  "waiting {Waiting}",
+                  terrain.heightmap, terrain.polyte, terrain.waiting);
+    }
+
     return true;
 }
 

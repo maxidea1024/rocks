@@ -413,25 +413,25 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
                      ErrorCodeName(recorded.Error()));
     }
 
+    frameTerrainRows_ = {};
     for (const render::RendererSceneOutput& output : sceneOutputs_) {
         if (output.displayed) {
             ++stats_.rendererSceneFrames;
-            uint32 waiting = 0;
-            uint32 heightmapRows = 0;
-            uint32 polyteRows = 0;
+            ScreenTerrainRows& rows = frameTerrainRows_;
             for (const render::RenderViewResult& view : scenes_.GetRenderer().Views()) {
-                waiting += view.terrainWaiting + view.terrainDisplaysWaiting;
-                heightmapRows += static_cast<uint32>(view.visibleTerrain.Size());
-                polyteRows += view.terrainPolyteRows;
+                rows.waiting += view.terrainWaiting + view.terrainDisplaysWaiting;
+                // 반사 capture의 면은 늘 Forward+라 지형을 heightmap으로 그린다.
+                if (!view.reflectionCapture) {
+                    rows.heightmap += static_cast<uint32>(view.visibleTerrain.Size());
+                    rows.polyte += view.terrainPolyteRows;
+                }
             }
 
-            if (waiting == 0) {
+            if (rows.waiting == 0) {
                 lastCompleteTerrainFrame_.Store<platform::MemoryOrder::Relaxed>(packet.number);
             }
 
-            if (waiting == 0 && heightmapRows + polyteRows != 0) {
-                drawnTerrainHeightmapRows_.Store<platform::MemoryOrder::Relaxed>(heightmapRows);
-                drawnTerrainPolyteRows_.Store<platform::MemoryOrder::Relaxed>(polyteRows);
+            if (rows.waiting == 0 && rows.heightmap + rows.polyte != 0) {
                 lastDrawnTerrainFrame_.Store<platform::MemoryOrder::Relaxed>(packet.number);
             }
 
@@ -512,6 +512,7 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
             captureWidth_ = width_;
             captureHeight_ = height_;
             capturedTerrainShadows_[slot] = terrainShadows;
+            capturedTerrainRows_[slot] = frameTerrainRows_;
             ++stats_.captures;
         } else {
             // 앞 프레임의 화면이 남아 있으면 그것이 capture로 저장되므로 실패를 드러낸다.
