@@ -185,6 +185,12 @@ public:
     // 재정의)는 render state를 다시 만든다.
     virtual Color WireframeColorForSceneProxy() const noexcept;
 
+    // 머티리얼이 양면이 아니어도 뒷면을 그리는가다(UE bDisableBackfaceCulling). 뒷면의 법선은
+    // 앞면과 같다. 답이 바뀌면 render state를 다시 만든다.
+    virtual bool DrawsBackFaces() const noexcept {
+        return false;
+    }
+
     // --- 거리장 그림자(Renderer 37.5i절 RD4b) ---
 
     // 렌더 등록이 싣는 값이다: 이 거리(cm) 안의 자기 표면은 거리장 그림자를 드리우지 않는다.

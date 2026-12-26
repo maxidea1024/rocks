@@ -1503,6 +1503,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     flags |= render::RenderInstanceCastShadowTwoSided;
                 }
 
+                if (component.DrawsBackFaces()) {
+                    flags |= render::RenderInstanceDrawBackFaces;
+                }
+
                 if (component.CastsInsetShadow()) {
                     flags |= render::RenderInstanceCastInsetShadow;
                 }

@@ -203,6 +203,15 @@ TEST(PolyteSectionTable_BinsFollowTheDrawState) {
     CHECK(sections.Bins().KeyOf(2).material == PolyteSceneBench::TwoSidedId);
     sections.MarkUploaded();
 
+    // 뒷면을 그리는 인스턴스의 섹션은 머티리얼이 단면이어도 양면이다. bin은 그대로다.
+    REQUIRE(SetFlags(bench, 0, PlainInstanceFlags | RenderInstanceDrawBackFaces));
+    CHECK(sections.States()[sections.StartOf(0) - 1] ==
+          (1u << polyte_layout::PolyteSectionBinShift | polyte_layout::PolyteSectionTwoSided));
+    CHECK(sections.DirtyRanges().Size() == 1);
+    REQUIRE(SetFlags(bench, 0, PlainInstanceFlags));
+    CHECK(sections.States()[sections.StartOf(0) - 1] == 1u << polyte_layout::PolyteSectionBinShift);
+    sections.MarkUploaded();
+
     // 플래그만 바뀌어도 그 행의 줄을 다시 올리고, 그리기 상태가 같으면 올리지 않는다.
     REQUIRE(SetFlags(bench, 1, PlainInstanceFlags | RenderInstanceNoDecals));
     CHECK(binOf(0) == 1 && binOf(1) == 3);

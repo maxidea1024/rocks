@@ -727,6 +727,36 @@ TEST(ProceduralMeshAsyncCollision_UndoBuildsAtOnce) {
     CHECK(bench.HitsAt(50.0, Side, 10.0));
 }
 
+// 도는 동안 옵션을 되돌려 끄면 기다리지 않고 바로 만든다.
+TEST(ProceduralMeshAsyncCollision_UndoOfTheOptionWhileCooking) {
+    AsyncBench async(Gated::Yes);
+    MeshBench& bench = async.bench;
+    REQUIRE(async.ready);
+    async.SetAsync(false);
+    REQUIRE(bench.CreateQuad(0, Quad(0.0f, 10.0f)));
+    PropertyPathBuffer path;
+    {
+        auto lease = bench.types.Acquire(ObjectTypeIdOf<ProceduralMeshComponent>());
+        REQUIRE(lease && ParsePropertyPath(lease.Value(), "useAsyncCooking", path));
+    }
+
+    const Guid fields[] = {path.View().steps[0].fieldId};
+    DetachedValue before(bench.world->Objects().ObjectAllocator());
+    REQUIRE(CaptureUndoValue(bench.world->Objects(), bench.world->Access(), bench.component,
+                             fields[0], before));
+    async.SetAsync(true);
+    REQUIRE(bench.CreateQuad(0, Quad(0.0f, 70.0f)) && async.StartCook());
+    CHECK(bench.HitsAt(50.0, Side, 10.0));
+    DetachedValue* const boxes[] = {&before};
+    const UndoTarget targets[] = {
+        {bench.component, Span<const Guid>(fields), Span<DetachedValue* const>(boxes)}};
+    REQUIRE(
+        ApplyUndo(bench.world->Objects(), bench.world->Access(), Span<const UndoTarget>(targets)));
+    CHECK(!async.IsPending() && bench.HitsAt(50.0, Side, 70.0));
+    REQUIRE(async.FinishCook());
+    CHECK(!async.IsPending() && bench.HitsAt(50.0, Side, 70.0));
+}
+
 // 옵션을 켠 알림을 받은 코드가 구간을 되돌려도 그 편집의 충돌과 경계를 다시 만든다.
 TEST(ProceduralMeshAsyncCollision_UndoInsideTheOptionNotice) {
     AsyncBench async;

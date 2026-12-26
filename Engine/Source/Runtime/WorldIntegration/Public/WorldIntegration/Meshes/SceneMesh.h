@@ -81,6 +81,10 @@ public:
     // UpdateByteRanges가 주는 구간의 최대 수다(위치, tangent·법선, UV 0·1, 색, UV 2·3).
     static constexpr uint32 MaxUpdateRanges = 5;
 
+    // 이만한 메시의 BufferBytes 크기다. uvCount는 1–4다. TryCreate가 받는 상한은 32 bit다. 큰
+    // 메시를 만들기 전에 물어볼 때 쓴다.
+    static uint64 BufferSize(uint64 vertexCount, uint32 uvCount, uint64 indexCount) noexcept;
+
     // 오류: 정점·index·삼각형이 없음, index 수가 3의 배수가 아님, 정점 범위 밖 index, index 범위 밖
     // section, 유한하지 않은 값, 길이가 0인 tangent·법선, 규칙에 어긋난 extraUvs면 InvalidArgument.
     // 크기가 32 bit를 넘으면 CapacityExceeded. 할당 실패.
@@ -175,8 +179,8 @@ private:
 
     Result<void> Build(const SceneMeshDesc& desc) noexcept;
     Result<void> BuildSections(const SceneMeshDesc& desc) noexcept;
-    // 채널 수와 정점 수에서 배치를 정하고 버퍼 크기를 준다.
-    uint64 LayOutPlanes(usize vertexCount, usize indexCount) noexcept;
+    // 채널 수와 정점 수에서 배치를 정한다. 크기는 BufferSize로 먼저 확인한다.
+    void LayOutPlanes(uint32 vertexCount) noexcept;
     void WriteVertices(uint32 firstVertex, Span<const SceneMeshVertex> vertices,
                        const Span<const Vec2> (&extraUvs)[SceneMeshDesc::MaxExtraUvs]) noexcept;
     // 버퍼에 담은 위치로 경계를 센다.

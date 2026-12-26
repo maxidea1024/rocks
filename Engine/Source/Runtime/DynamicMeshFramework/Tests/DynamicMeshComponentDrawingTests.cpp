@@ -212,10 +212,17 @@ TEST(DynamicMeshComponentDrawing_SettingsRedraw) {
     CHECK(bench.MaterialOf(0) == SceneMaterialRef(ToolMaterial) &&
           bench.MaterialOf(1) == SceneMaterialRef(ToolMaterial));
 
-    REQUIRE(bench.Do([](DynamicMeshComponent& mesh) noexcept { mesh.SetTwoSided(true); }));
-    REQUIRE(bench.Frame());
-    REQUIRE(bench.Drawn() && bench.Drawn() != plain);
-    CHECK(bench.Drawn()->VertexCount() == 12);
+    // 양면은 장면의 컬링만 끈다. 메시와 정점은 그대로다.
+    for (const bool twoSided : {true, false}) {
+        const uint64 revision = plain->VertexRevision();
+        REQUIRE(bench.Do([&](DynamicMeshComponent& mesh) noexcept { mesh.SetTwoSided(twoSided); }));
+        REQUIRE(bench.Frame());
+        CHECK(bench.KeptTheMesh() && bench.Drawn() == plain && plain->VertexRevision() == revision);
+        REQUIRE(bench.changes->adds.Size() == 1);
+        const uint32 flags = bench.changes->adds[0].desc.flags;
+        CHECK(((flags & render::RenderInstanceDrawBackFaces) != 0) == twoSided);
+    }
+
     REQUIRE(bench.Frame());
     CHECK(bench.changes->adds.IsEmpty() && bench.KeptTheMesh());
 }
@@ -250,9 +257,11 @@ TEST(DynamicMeshComponentDrawing_SecondarySections) {
     REQUIRE(bench.Do([](DynamicMeshComponent& mesh) noexcept { mesh.SetSecondaryVisible(false); }));
     REQUIRE(bench.Frame());
     CHECK(!first->IsSectionVisible(2) && first->IsSectionVisible(0));
-    REQUIRE(bench.changes->sectionVisibility.Size() == 1);
-    CHECK(bench.changes->sectionVisibility[0].section == 2 &&
-          !bench.changes->sectionVisibility[0].visible);
+    // 장면은 모든 구간의 값을 싣는다.
+    REQUIRE(bench.changes->sectionVisibility.Size() == 3);
+    for (const auto& change : bench.changes->sectionVisibility) {
+        CHECK(change.visible == (change.section != 2));
+    }
 
     // 고른 것이 바뀌었다고 알리면 다시 나눈다. 숨긴 것은 그대로다.
     selected = 1;
@@ -321,6 +330,35 @@ TEST(DynamicMeshComponentDrawing_ColorFunctions) {
     }));
     CHECK(firstColor() == Color(0, 255, 0, 255));
     CHECK(bench.Drawn() == mesh);
+}
+
+// 그리는 함수가 도는 동안에는 메시도 그 함수들도 바꾸지 못한다.
+TEST(DynamicMeshComponentDrawing_FunctionsCannotChangeTheMesh) {
+    ErrorLogs logs;
+    DrawBench bench;
+    REQUIRE(logs.ready && bench.Begin() && bench.EditMesh(&BuildStrip) && bench.Frame());
+    const uint32 before = logs.Count();
+    uint32 asked = 0;
+    REQUIRE(bench.Do([&](DynamicMeshComponent& mesh) noexcept {
+        DynamicMeshComponent* const self = &mesh;
+        mesh.SetTriangleColors(DynamicMeshComponent::TriangleColor::CreateLambda(
+            [&asked, self](const DynamicMesh&, uint32) noexcept {
+                if (asked++ == 0) {
+                    CHECK(self->EditMesh(&BuildStrip).Error() == ErrorCode::Busy);
+                    self->SetTriangleColors({});
+                    self->SetSecondaryTriangles({});
+                    self->SetVertexColorRemap({});
+                    self->RefreshDrawing();
+                }
+
+                return Color(1, 2, 3);
+            }));
+    }));
+    CHECK(asked == 4 && logs.Count() == before + 4);
+    // 끝난 뒤에는 바꿀 수 있다.
+    REQUIRE(bench.Do([](DynamicMeshComponent& mesh) noexcept { mesh.SetTriangleColors({}); }));
+    CHECK(asked == 4 && logs.Count() == before + 4);
+    REQUIRE(bench.EditMesh(&Raise));
 }
 
 // 숨은 동안에는 메시를 놓고, 보이면 지금 값으로 만든다.

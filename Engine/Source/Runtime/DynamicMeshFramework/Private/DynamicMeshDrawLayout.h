@@ -20,6 +20,9 @@ struct DynamicMeshDrawSection {
     bool operator==(const DynamicMeshDrawSection&) const noexcept = default;
 };
 
+// 삼각형마다 정점 셋을 둔 메시가 SceneMesh의 버퍼에 들어가는가다.
+bool FitsDrawBuffer(usize triangles, uint32 uvChannels) noexcept;
+
 // 삼각형을 그리는 차례다. 삼각형마다 정점 셋을 차례로 놓으므로, 배치가 같으면 정점 값만 바꿔 다시
 // 그릴 수 있다. 삼각형의 정점이 바뀐 것(모서리 뒤집기)도 정점 값만 바뀐 것이다.
 class DynamicMeshDrawLayout {
@@ -29,7 +32,7 @@ public:
     }
 
     // 구간은 (보조인가, 머티리얼)의 차례이고, 구간 안은 삼각형 번호의 차례다. 삼각형이 없는 구간은
-    // 두지 않는다. 오류: 정점이나 index의 수가 32 bit를 넘으면 CapacityExceeded, 그 밖은 allocator
+    // 두지 않는다. 오류: 그릴 버퍼(FitsDrawBuffer)를 넘으면 CapacityExceeded, 그 밖은 allocator
     // 오류다. 실패하면 비운다.
     Result<void> Build(const DynamicMesh& mesh, const DynamicMeshDrawOptions& options) noexcept;
 
@@ -46,10 +49,6 @@ public:
         return uvChannels_;
     }
 
-    bool IsTwoSided() const noexcept {
-        return isTwoSided_;
-    }
-
     bool IsSame(const DynamicMeshDrawLayout& other) const noexcept;
 
     void Clear() noexcept;
@@ -60,7 +59,6 @@ private:
     Array<uint32> triangles_;
     Array<DynamicMeshDrawSection> sections_;
     uint32 uvChannels_ = 1;
-    bool isTwoSided_ = false;
 };
 
 } // namespace rocks::detail

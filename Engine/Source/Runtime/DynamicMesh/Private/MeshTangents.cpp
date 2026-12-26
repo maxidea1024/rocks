@@ -30,7 +30,7 @@ struct FaceTangent {
 struct TangentCorner {
     // UV 원소는 정점 하나에만 속하므로 정점을 따로 견주지 않는다.
     uint32 uv = InvalidMeshId;
-    // 법선 원소다. 법선이 없는 삼각형은 원소의 끝 번호 뒤의 저마다 다른 값이다.
+    // 법선 원소다. 법선이 없는 코너는 원소의 끝 번호에 삼각형 번호를 더한 값이다.
     uint64 normal = 0;
     // 삼각형 번호 * 3 + 코너다.
     uint64 corner = 0;
@@ -116,17 +116,22 @@ public:
     }
 
 private:
-    bool HasNormals(uint32 triangle) const noexcept {
-        return normals_ != nullptr && normals_->IsTriangleSet(triangle);
-    }
-
-    Vec3d CornerNormal(uint32 triangle, uint32 corner) const noexcept {
-        if (!HasNormals(triangle)) {
-            return mesh_.TriangleNormal(triangle).NormalizedOr(Vec3d(0, 0, 1));
+    // 코너의 법선 원소다. 법선이 없거나 길이가 0이면(계산할 값) InvalidMeshId다.
+    uint32 NormalElement(uint32 triangle, uint32 corner) const noexcept {
+        if (normals_ == nullptr || !normals_->IsTriangleSet(triangle)) {
+            return InvalidMeshId;
         }
 
         const uint32 element = normals_->TriangleElements(triangle)[corner];
-        return Vec3d(normals_->GetValue(element)).NormalizedOr(Vec3d(0, 0, 1));
+        const Vec3 unit = normals_->GetValue(element).NormalizedOr(Vec3());
+        return unit == Vec3() ? InvalidMeshId : element;
+    }
+
+    Vec3d CornerNormal(uint32 triangle, uint32 corner) const noexcept {
+        const uint32 element = NormalElement(triangle, corner);
+        return element == InvalidMeshId
+                   ? mesh_.TriangleNormal(triangle).NormalizedOr(Vec3d(0, 0, 1))
+                   : Vec3d(normals_->GetValue(element)).NormalizedOr(Vec3d(0, 0, 1));
     }
 
     FaceTangent TangentOf(uint32 triangle, Vec3d (&positions)[3]) const noexcept {
@@ -144,9 +149,8 @@ private:
         for (uint32 corner = 0; corner < 3; ++corner) {
             TangentCorner item;
             item.uv = uvs_.TriangleElements(triangle)[corner];
-            item.normal = HasNormals(triangle)
-                              ? uint64{normals_->TriangleElements(triangle)[corner]}
-                              : normalLimit + triangle;
+            const uint32 normal = NormalElement(triangle, corner);
+            item.normal = normal == InvalidMeshId ? normalLimit + triangle : uint64{normal};
             item.corner = uint64{triangle} * 3 + corner;
             if (face.hasDirection) {
                 const Vec3d bitangent = Cross(CornerNormal(triangle, corner), face.tangent);

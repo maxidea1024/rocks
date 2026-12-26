@@ -19,7 +19,7 @@
 
 // 물체별 그림자와 그림자 묶음 시험이다(Docs/Design/Renderer 53.3절 FU3): 필터 번호, 물체별 그림자의
 // 해상도·투영·bias·fade·셰이더 데이터, 시전 물체 고르기와 cascade·local에서 빼기, 양면 시전, 품질
-// 0, capture view의 따로 된 atlas, 그림자 view의 View 상수.
+// 0, 뒷면 그리기, capture view의 따로 된 atlas, 그림자 view의 View 상수.
 using namespace rocks;
 
 namespace object_shadow_tests_file {
@@ -356,6 +356,27 @@ TEST(ObjectShadow_TwoSidedCasters) {
     for (const render::InstanceBatch& batch : bench.renderer.Views()[0].baseBatches) {
         CHECK(batch.cull != graphics::CullMode::None && !batch.selfShadowOnly);
     }
+}
+
+// 뒷면을 그리는 인스턴스는 그림자와 화면의 모든 묶음에서 컬하지 않고, 다른 인스턴스는 그대로다.
+TEST(ObjectShadow_BackFacesAreDrawnEverywhere) {
+    ShadowBench bench;
+    REQUIRE(bench.surface.ready);
+    REQUIRE(bench.Start({render::RenderInstanceDrawBackFaces, 0, 0}));
+    const auto check = [](Span<const render::InstanceBatch> batches) {
+        uint32 bothSides = 0;
+        uint32 oneSided = 0;
+        for (const render::InstanceBatch& batch : batches) {
+            (batch.cull == graphics::CullMode::None ? bothSides : oneSided) += batch.count;
+        }
+
+        CHECK(bothSides > 0 && oneSided == bothSides * 2);
+    };
+    const render::ShadowFrame& shadows = bench.renderer.Shadows();
+    REQUIRE(shadows.views.Size() == 4u + 1u);
+    const render::ShadowViewBatches& range = shadows.ranges[4];
+    check(shadows.batches.View().Slice(range.depthOffset, range.depthCount));
+    check(bench.renderer.Views()[0].baseBatches.View());
 }
 
 // capture view는 하나씩 자기 묶음과 atlas를 갖고 화면 view의 그림자 배치를 바꾸지 않는다.

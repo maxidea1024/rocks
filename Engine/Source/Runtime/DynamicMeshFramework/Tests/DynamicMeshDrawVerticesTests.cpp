@@ -57,7 +57,7 @@ TEST(DynamicMeshDraw_SectionsFollowMaterials) {
     REQUIRE(layout.Build(mesh, options));
     REQUIRE(layout.Sections().Size() == 1 && layout.Triangles().Size() == 8);
     CHECK((layout.Sections()[0] == DynamicMeshDrawSection{0, false, 0, 8}));
-    CHECK(layout.UvChannels() == 1 && !layout.IsTwoSided());
+    CHECK(layout.UvChannels() == 1);
 
     // 번호가 아주 커도 쓰는 머티리얼의 구간만 생긴다.
     REQUIRE(mesh.Attributes().EnableMaterialIds());
@@ -121,19 +121,50 @@ TEST(DynamicMeshDraw_LayoutsDifferByWhatTheBufferNeeds) {
     CHECK(differs() && second.UvChannels() == 4);
     REQUIRE(mesh.Attributes().SetUvLayerCount(0));
     CHECK(!differs());
-    options.twoSided = true;
-    CHECK(differs() && second.IsTwoSided());
-    options.twoSided = false;
 
     // 삼각형의 수가 같아도 번호가 다르면 배치가 다르다.
     REQUIRE(mesh.RemoveTriangle(0) == MeshEditStatus::Ok);
     CHECK(differs());
-    REQUIRE(first.Build(mesh, options) && mesh.RemoveTriangle(1) == MeshEditStatus::Ok);
-    uint32 added = InvalidMeshId;
-    REQUIRE(mesh.InsertTriangle(0, mesh.TriangleVertices(2)) != MeshEditStatus::Ok ||
-            mesh.RemoveTriangle(0) == MeshEditStatus::Ok);
-    REQUIRE(mesh.AddTriangle({{0, 3, 1}}, added) == MeshEditStatus::Ok);
+    REQUIRE(first.Build(mesh, options));
+    REQUIRE(mesh.InsertTriangle(0, {{0, 4, 1}}) == MeshEditStatus::Ok &&
+            mesh.RemoveTriangle(1) == MeshEditStatus::Ok);
     CHECK(mesh.TriangleCount() == first.Triangles().Size() && differs());
+}
+
+// 버퍼의 크기는 32 bit다. 삼각형 하나는 정점 셋(위치 12, 접선·법선 16, UV 8씩, 색 4 byte)과 index
+// 셋이다.
+TEST(DynamicMeshDraw_BufferLimit) {
+    constexpr usize Limit = 0xffffffffu;
+    CHECK(detail::FitsDrawBuffer(0, 1) && detail::FitsDrawBuffer(Limit / 132, 1));
+    CHECK(!detail::FitsDrawBuffer(Limit / 132 + 1, 1));
+    CHECK(detail::FitsDrawBuffer(Limit / 204, 4) && !detail::FitsDrawBuffer(Limit / 204 + 1, 4));
+    CHECK(!detail::FitsDrawBuffer(Limit, 1));
+}
+
+// 만드는 객체를 다시 쓰면 앞 메시의 값이 남지 않는다.
+TEST(DynamicMeshDraw_PrepareForgetsTheLastMesh) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    BuildGrid(mesh, 1, 1);
+    REQUIRE(mesh.Attributes().SetUvLayerCount(4));
+    MeshUvOverlay& uv = *mesh.Attributes().UvLayer(0);
+    REQUIRE(uv.CreatePerVertex());
+    for (const uint32 element : uv.Elements()) {
+        const Vec3d at = mesh.Position(uv.ElementVertex(element));
+        (void)uv.SetValue(element, Vec2(static_cast<float>(at.y), static_cast<float>(at.x)));
+    }
+
+    DynamicMeshDrawOptions options;
+    options.tangents = DynamicMeshTangentMode::Computed;
+    const uint32 triangles[] = {0, 1};
+    DynamicMeshDrawVertices drawn(allocator);
+    REQUIRE(drawn.Prepare(mesh, options, 4) && drawn.Make(triangles));
+    CHECK(drawn.Vertices()[0].bitangentSign == -1.0f && drawn.ExtraUvs(2).Size() == 6);
+
+    REQUIRE(mesh.Attributes().SetUvLayerCount(0) && drawn.Prepare(mesh, options, 1));
+    REQUIRE(drawn.Make(triangles));
+    CHECK(drawn.Vertices()[0].bitangentSign == 1.0f);
+    CHECK(drawn.ExtraUvs(0).IsEmpty() && drawn.ExtraUvs(2).IsEmpty());
 }
 
 TEST(DynamicMeshDraw_MissingValuesAreFilled) {

@@ -384,26 +384,91 @@ TEST(DynamicMeshComponent_CorruptStorageIsEmpty) {
     REQUIRE(bench.EditMesh(&BuildRock));
     const uint32 before = logs.Count();
     World& world = *bench.world;
-    REQUIRE(bench.Edit([&](DynamicMeshComponent& mesh) noexcept {
+    {
         auto lease = bench.types.Acquire(ObjectTypeIdOf<DynamicMeshComponent>());
         PropertyPathBuffer path;
-        if (!lease || !ParsePropertyPath(lease.Value(), "mesh[0].bytes[0]", path)) {
-            return Result<void>::Failure(ErrorCode::NotFound);
-        }
-
+        REQUIRE(lease && ParsePropertyPath(lease.Value(), "mesh[0].bytes[0]", path));
         FieldValue value(bench.allocator);
         value.kind = ValueKind::UInt8;
         value.unsignedInteger = 0xFF;
-        return PathWrite(world.Objects(), world.Access(), PathTarget::Raw(mesh, lease.Value()),
-                         path.View(), value);
-    }));
+        REQUIRE(PathWrite(world.Objects(), world.Access(), bench.component, path.View(), value));
+    }
+
     bench.Look([](DynamicMeshComponent& mesh) noexcept {
         CHECK(mesh.GetMesh().VertexCount() == 0 && mesh.NumMaterials() == 0);
         CHECK(mesh.Bounds().boxExtent == Vec3d());
     });
     CHECK(logs.Count() == before + 1);
+    // 비어 보이는 메시를 기준으로 슬롯을 없애지 않는다.
+    CHECK(bench.Edit([](DynamicMeshComponent& mesh) noexcept { return mesh.FitMaterialSlots(); })
+              .Error() == ErrorCode::CorruptData);
     REQUIRE(bench.EditMesh(&BuildRock));
     CHECK(bench.Copy().TriangleCount() == 11 && logs.Count() == before + 1);
+    CHECK(bench.Edit([](DynamicMeshComponent& mesh) noexcept { return mesh.FitMaterialSlots(); }));
+}
+
+// 저장 값을 만들지 못했으면 아무것도 바꾸지 않은 편집도 다시 만들어 본다.
+TEST(DynamicMeshComponent_EmptyEditsRetryTheStorage) {
+    SystemAllocator system;
+    rocks::test::NFailAllocator failing(system);
+    ErrorLogs logs;
+    ComponentBench bench(WorldKind::Editor, &failing);
+    REQUIRE(logs.ready && bench.ready && bench.EditMesh(&BuildRock));
+    failing.FailFromAttempt(1);
+    CHECK(bench.EditMesh([](DynamicMesh& mesh) noexcept { return Raise(mesh, 5, 8.0); }));
+    failing.DisableFailure();
+    uint64 revision = 0;
+    bench.Look([&](DynamicMeshComponent& mesh) noexcept { revision = mesh.ContentRevision(); });
+    REQUIRE(bench.EditMesh([](DynamicMesh&) noexcept { return Result<void>::Success(); }));
+    bench.Look(
+        [&](DynamicMeshComponent& mesh) noexcept { CHECK(mesh.ContentRevision() == revision); });
+
+    // 필드에 든 값을 복제로 읽는다. 레벨 저장의 다시 쓰기를 거치지 않는다.
+    World& world = *bench.world;
+    DetachedValue stored(world.Objects().ObjectAllocator());
+    const Guid field = FieldOf(bench.types, "mesh");
+    REQUIRE(CaptureUndoValue(world.Objects(), world.Access(), bench.component, field, stored));
+    REQUIRE(bench.EditMesh([](DynamicMesh& mesh) noexcept { return Raise(mesh, 5, 1.0); }));
+    DetachedValue* const boxes[] = {&stored};
+    const UndoTarget targets[] = {
+        {bench.component, Span<const Guid>(&field, 1), Span<DetachedValue* const>(boxes)}};
+    REQUIRE(ApplyUndo(world.Objects(), world.Access(), Span<const UndoTarget>(targets)));
+    CHECK(bench.Copy().Position(5).z == 8.0);
+    bench.world.Reset();
+}
+
+// 저장 값을 읽을 메모리가 없으면 비어 보이지만, 다음 편집이 읽고 경계까지 맞춘다.
+TEST(DynamicMeshComponent_RecoversWhenMemoryReturns) {
+    SystemAllocator system;
+    rocks::test::NFailAllocator failing(system);
+    ErrorLogs logs;
+    ComponentBench bench(WorldKind::Editor, &failing);
+    REQUIRE(logs.ready && bench.ready && bench.EditMesh(&BuildRock));
+    const uint32 before = logs.Count();
+    World& world = *bench.world;
+    const Guid field = FieldOf(bench.types, "mesh");
+    DetachedValue stored(world.Objects().ObjectAllocator());
+    REQUIRE(CaptureUndoValue(world.Objects(), world.Access(), bench.component, field, stored));
+    DetachedValue* const boxes[] = {&stored};
+    const UndoTarget targets[] = {
+        {bench.component, Span<const Guid>(&field, 1), Span<DetachedValue* const>(boxes)}};
+    REQUIRE(ApplyUndo(world.Objects(), world.Access(), Span<const UndoTarget>(targets)));
+    failing.FailFromAttempt(1);
+    bench.Look([](DynamicMeshComponent& mesh) noexcept {
+        CHECK(mesh.GetMesh().VertexCount() == 0 && mesh.Bounds().boxExtent == Vec3d());
+        CHECK(mesh.FitMaterialSlots().Error() == ErrorCode::OutOfMemory);
+        CHECK(
+            mesh.EditMesh([](DynamicMesh&) noexcept { return Result<void>::Success(); }).Error() ==
+            ErrorCode::OutOfMemory);
+    });
+    failing.DisableFailure();
+    CHECK(logs.Count() == before + 1);
+    REQUIRE(bench.EditMesh([](DynamicMesh&) noexcept { return Result<void>::Success(); }));
+    bench.Look([](DynamicMeshComponent& mesh) noexcept {
+        CHECK(mesh.GetMesh().VertexCount() == 12);
+        CHECK(mesh.Bounds().boxExtent == Vec3d(1.5, 1.0, 0.0));
+    });
+    bench.world.Reset();
 }
 
 // 저장 값을 만들지 못해도 편집은 남고, 레벨을 저장하기 앞에서 다시 만든다.
@@ -419,11 +484,19 @@ TEST(DynamicMeshComponent_StorageIsWrittenAgainBeforeSaving) {
     // 층을 바꾸지 않는 편집은 할당하지 않는다. 처음 실패하는 것이 저장 값이다.
     CHECK(bench.EditMesh([](DynamicMesh& mesh) noexcept { return Raise(mesh, 5, 8.0); }));
     CHECK(bench.EditMesh([](DynamicMesh& mesh) noexcept { return Raise(mesh, 6, 9.0); }));
-    CHECK(!bench.world->NotifyLevelSaving(bench.level));
-    failing.DisableFailure();
-    CHECK(bench.Copy().Position(6).z == 9.0);
-    // 저장 값의 실패는 한 번 알린다. 나머지 하나는 거부한 레벨 저장이다.
+    // 저장 값의 실패는 한 번 알린다.
+    CHECK(logs.Count() == before + 1);
+    // World가 레벨의 목록을 만드는 할당 뒤부터 실패시켜 컴포넌트의 실패에 닿는다. 나머지 하나는
+    // 거부한 레벨 저장이다.
+    for (uint32 attempt = 1; attempt < 20 && logs.Count() == before + 1; ++attempt) {
+        failing.FailFromAttempt(attempt);
+        const bool refused = !bench.world->NotifyLevelSaving(bench.level);
+        failing.DisableFailure();
+        REQUIRE(refused);
+    }
+
     CHECK(logs.Count() == before + 2);
+    CHECK(bench.Copy().Position(6).z == 9.0);
 
     ComponentBench target;
     REQUIRE(target.ready && CopyLevel(bench, target));

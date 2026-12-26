@@ -11,12 +11,15 @@ namespace {
 // 정점만 고칠 때 한 번에 만드는 삼각형의 수다. 큰 메시에서도 임시 메모리가 작다.
 constexpr usize DrawUpdateTriangles = 4096;
 
-// 구간마다 앞면을 모두 놓고, 양면이면 같은 정점을 거꾸로 도는 삼각형을 뒤에 놓는다.
+// 정점을 나눠 쓰지 않으므로 index는 정점의 차례 그대로다.
 Result<void> AddDrawIndices(const DynamicMeshDrawLayout& layout, Array<uint32>& indices,
                             Array<SceneMeshSection>& sections) noexcept {
-    const uint32 sides = layout.IsTwoSided() ? 2 : 1;
-    if (auto reserved = indices.TryReserve(layout.Triangles().Size() * 3 * sides); !reserved) {
-        return reserved;
+    if (auto resized = indices.TryResize(layout.Triangles().Size() * 3); !resized) {
+        return resized;
+    }
+
+    for (usize index = 0; index < indices.Size(); ++index) {
+        indices[index] = static_cast<uint32>(index);
     }
 
     if (auto reserved = sections.TryReserve(layout.Sections().Size()); !reserved) {
@@ -25,18 +28,9 @@ Result<void> AddDrawIndices(const DynamicMeshDrawLayout& layout, Array<uint32>& 
 
     for (const DynamicMeshDrawSection& section : layout.Sections()) {
         SceneMeshSection part;
-        part.firstIndex = static_cast<uint32>(indices.Size());
-        part.triangleCount = section.triangleCount * sides;
+        part.firstIndex = section.firstTriangle * 3;
+        part.triangleCount = section.triangleCount;
         (void)sections.TryPushBack(part);
-        for (uint32 side = 0; side < sides; ++side) {
-            const uint32 second = side == 0 ? 1 : 2;
-            for (uint32 index = 0; index < section.triangleCount; ++index) {
-                const uint32 vertex = (section.firstTriangle + index) * 3;
-                (void)indices.TryPushBack(vertex);
-                (void)indices.TryPushBack(vertex + second);
-                (void)indices.TryPushBack(vertex + 3 - second);
-            }
-        }
     }
 
     return Result<void>::Success();

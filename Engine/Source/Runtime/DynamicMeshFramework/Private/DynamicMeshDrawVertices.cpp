@@ -41,6 +41,13 @@ Result<void> DynamicMeshDrawVertices::Prepare(const DynamicMesh& mesh,
     mesh_ = &mesh;
     options_ = &options;
     uvChannels_ = uvChannels;
+    // 앞에 만든 값이 남아 이번 메시의 것으로 읽히지 않게 한다.
+    tangents_.corners.Clear();
+    tangents_.values.Clear();
+    for (Array<Vec2>& uvs : extraUvs_) {
+        uvs.Clear();
+    }
+
     const bool computes = options.tangents == DynamicMeshTangentMode::Computed &&
                           mesh.Attributes().UvLayer(0) != nullptr;
     return computes ? ComputeCornerTangents(mesh, 0, tangents_) : Result<void>::Success();

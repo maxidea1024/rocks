@@ -104,6 +104,16 @@ void ApplyPassKey(MeshPass pass, uint32 passKey, InstanceBatch& batch) noexcept 
     batch.selfShadowOnly = (passKey & BatchFlagSelfShadowOnly) != 0;
 }
 
+// 인스턴스 플래그까지 본 컬 방향이다(53.3절). 뒷면을 그리는 인스턴스는 모든 pass에서, 양면으로
+// 그림자를 드리우는 인스턴스는 그림자 pass에서만 컬하지 않는다.
+graphics::CullMode DrawCullOf(uint32 instanceFlags, MeshPass pass,
+                              graphics::CullMode cull) noexcept {
+    const bool isShadow = pass == MeshPass::ShadowDepth || pass == MeshPass::ShadowMaterial;
+    const uint32 bothSides =
+        RenderInstanceDrawBackFaces | (isShadow ? uint32{RenderInstanceCastShadowTwoSided} : 0u);
+    return (instanceFlags & bothSides) != 0 ? graphics::CullMode::None : cull;
+}
+
 // 입자 항목 하나의 묶음이다(53.13절 — 정렬·컬링 색인은 표가 view마다 한 번 만든다). 그릴 입자가
 // 없으면 count가 0이다.
 Result<InstanceBatch> MakeParticleBatch(ParticleDrawTable& particles, const RenderScene& scene,
@@ -271,7 +281,7 @@ Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene
         } else {
             const DrawItemKey& key = scene.DrawItems(entry.row)[entry.item];
             batch.mesh = key.mesh;
-            batch.cull = key.cull;
+            batch.cull = DrawCullOf(scene.Flags(entry.row), pass, key.cull);
             batch.material = key.material;
             batch.section = key.section;
             batch.cameraToBounds = scene.WorldBounds(entry.row).origin - cameraLocation;
@@ -348,13 +358,7 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                 passKey |= state.selfShadowOnly ? BatchFlagSelfShadowOnly : 0u;
             }
 
-            // 양면 시전(53.3절)은 그림자 묶음의 cull만 끈다.
-            const bool shadowPass =
-                pass == MeshPass::ShadowDepth || pass == MeshPass::ShadowMaterial;
-            const graphics::CullMode cull =
-                shadowPass && (instanceFlags & RenderInstanceCastShadowTwoSided) != 0
-                    ? graphics::CullMode::None
-                    : key.cull;
+            const graphics::CullMode cull = DrawCullOf(instanceFlags, pass, key.cull);
 
             if (pass == MeshPass::BasePass || pass == MeshPass::Sky ||
                 pass == MeshPass::SingleLayerWater) {

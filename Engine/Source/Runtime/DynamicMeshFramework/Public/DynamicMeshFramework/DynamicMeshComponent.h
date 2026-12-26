@@ -54,8 +54,12 @@ class DynamicMeshDrawing;
 // 비용: 편집마다 메시를 한 번 훑고 저장 값을 다시 만든다. 여러 군데를 고칠 때는 EditMesh 한 번에
 // 모은다. 프레임마다 정점을 모두 움직이는 큰 메시에는 ProceduralMeshComponent를 쓴다.
 //
-// 저장: 메시와 아래의 저장하는 설정은 World와 함께 저장된다. 요소의 번호까지 그대로이므로 앞서 만든
-// MeshChange를 읽은 메시에 적용할 수 있다. 네트워크로는 보내지 않는다(UE와 같다).
+// 저장: 메시와 아래의 저장하는 설정은 레벨과 prefab에 저장된다. 세이브 게임에는 들어가지 않는다.
+// 메시 하나는 레벨에서 60 MiB까지다(삼각형 하나가 100–200 byte). 더 크면 정적 메시로 굽는다. 요소의
+// 번호까지 그대로이므로 앞서 만든 MeshChange를 읽은 메시에 적용할 수 있다. 네트워크로는 보내지
+// 않는다(UE와 같다).
+//
+// 되돌리기와 복제는 저장 값을 읽는다. 저장 값을 만들지 못한 동안에는 앞 메시가 나온다.
 //
 // 오류: 그릴 메시나 저장 값을 만들지 못한 것은 편집의 실패가 아니다. 메시는 바뀌고 Error로
 // 알린다. 저장 값은 다음 편집과 레벨 저장 앞에서 다시 만든다.
@@ -84,7 +88,8 @@ public:
     // 돌려준다. 실패를 돌려줘도 그때까지 고친 것은 남고, 컴포넌트는 남은 메시에 맞춘다. 되돌리려면
     // MeshChange를 쓴다. 메시의 참조를 edit 밖으로 가져가지 않는다.
     //
-    // 오류: edit의 오류. edit를 부르기 전에는 edit 안에서 다시 부르면 Busy, 저장한 메시를 읽을
+    // 오류: edit의 오류. edit를 부르기 전에는 edit나 그리는 함수(SetSecondaryTriangles,
+    // SetTriangleColors, SetVertexColorRemap) 안에서 부르면 Busy, 저장한 메시를 읽을
     // 메모리가 없으면 OutOfMemory, 필드 통지를 낼 수 없는 문맥이면 그 오류다.
     template <typename Edit>
     Result<void> EditMesh(Edit&& edit) noexcept {
@@ -129,12 +134,16 @@ public:
     Result<void> ConfigureMaterials(Span<const SoftObjectRef<MaterialBase>> materials) noexcept;
 
     // 메시가 쓰지 않는 뒤쪽 슬롯을 없앤다. 슬롯 하나는 남긴다(UE ValidateMaterialSlots). 메시가
-    // 쓰는데 없는 슬롯은 만들지 않아도 기본 머티리얼로 그린다.
+    // 쓰는데 없는 슬롯은 만들지 않아도 기본 머티리얼로 그린다. 저장한 메시를 읽지 못했으면 그
+    // 오류를 돌려주고 슬롯을 그대로 둔다.
     Result<void> FitMaterialSlots() noexcept;
 
     SceneMaterialRef SectionMaterial(uint32 section) const noexcept override;
     SharedPtr<SceneMesh> RuntimeMesh() const noexcept override;
     Color WireframeColorForSceneProxy() const noexcept override;
+    bool DrawsBackFaces() const noexcept override {
+        return twoSided_;
+    }
 
     // --- 저장하는 그리기 설정 ---
 
@@ -156,7 +165,8 @@ public:
         return twoSided_;
     }
 
-    // 뒷면도 그린다(기본 거짓 — UE bTwoSided). 뒷면의 법선은 앞면과 같다.
+    // 뒷면도 그린다(기본 거짓 — UE bTwoSided). 뒷면의 법선은 앞면과 같다. 메시를 다시 만들지
+    // 않는다.
     void SetTwoSided(bool enabled) noexcept;
 
     DynamicMeshColorMode ColorOverride() const noexcept {
@@ -184,12 +194,13 @@ public:
     // --- 저장하지 않는 그리기 설정(편집 도구용) ---
 
     // 모든 구간을 이 머티리얼로 그린다(UE SetOverrideRenderMaterial). 제 머티리얼이 있는 보조
-    // 구간은 빼고다. null이면 원래대로다.
+    // 구간은 빼고다. null이면 원래대로다. 에셋만 받는다. 실행 중에 만든 머티리얼은
+    // SetRuntimeMaterial로 슬롯에 넣는다.
     void SetOverrideRenderMaterial(AssetId material) noexcept;
 
     // filter가 참인 삼각형을 보조 구간으로 옮긴다(UE EnableSecondaryTriangleBuffers). 묶지 않은
-    // Delegate를 넣으면 끈다. filter는 메시를 그릴 준비를 할 때마다 삼각형마다 한 번 불린다. 메시를
-    // 고치지 않는다.
+    // Delegate를 넣으면 끈다. filter는 메시를 그릴 준비를 할 때마다 삼각형마다 한 번 불린다. 메시나
+    // 그리는 함수를 바꾸지 않는다(Error를 남기고 무시한다). 아래 두 함수도 같다.
     //
     // 사용 예(고른 면을 노란색으로 보인다. selection은 끌 때까지 살아 있다):
     //   component.SetSecondaryRenderMaterial(selectedFaceMaterial);
@@ -332,6 +343,8 @@ private:
     // mesh_를 blocks_로 쓴다. 실패하면 blocks_는 앞 메시이고 storageStale_이 남는다.
     Result<void> WriteStorage() noexcept;
     const Summary& MeshSummary() const noexcept;
+    // 편집 뒤의 WriteStorage다. 실패는 한 번 알린다.
+    void StoreEditedMesh() noexcept;
     // 메시에서 센 값을 버린다.
     void NoteMeshChanged() noexcept;
 
@@ -347,6 +360,8 @@ private:
     // 저장하는 설정을 drawOptions_에 옮긴다.
     void SyncDrawOptions() noexcept;
     void ShowSecondarySections() noexcept;
+    // 그리는 함수가 도는 중이면 Error를 남기고 거짓이다. 도는 함수를 없애면 안 된다.
+    bool CanChangeDrawFunctions() const noexcept;
     void SetRenderMaterialValue(AssetId& target, AssetId material) noexcept;
 
     // 바뀐 것을 적고, 미루지 않으면 바로 맞춘다.
@@ -364,6 +379,8 @@ private:
     // deferCollisionUpdates의 Apply다.
     void OnDeferCollisionAssigned() noexcept;
 
+    // twoSided의 Apply다.
+    void OnTwoSidedAssigned() noexcept;
     // mesh의 Apply다.
     void OnMeshAssigned() noexcept;
 
@@ -381,7 +398,7 @@ private:
                    Help = "Draws every triangle with one normal.")
     bool flatShading_ = false;
     ROCKS_SETTER(AssignFlatShading, flatShading_)
-    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "RebuildDrawing", Name = "twoSided", Edit,
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnTwoSidedAssigned", Name = "twoSided", Edit,
                    Category = "Rendering", DisplayName = "Two Sided",
                    Help = "Draws the back of every triangle too.")
     bool twoSided_ = false;
@@ -434,8 +451,11 @@ private:
     ROCKS_NATIVE() mutable bool meshStale_ = true;
     // mesh_가 blocks_보다 새것이다. 저장 값을 만들지 못했다.
     ROCKS_NATIVE() bool storageStale_ = false;
-    // 읽기나 쓰기의 실패를 알렸다. 성공하면 지운다.
-    ROCKS_NATIVE() mutable bool readFailed_ = false;
+    // 저장 값을 읽지 못한 까닭이다. 이미 알렸고, 읽거나 메시를 고치면 None이다.
+    ROCKS_NATIVE() mutable ErrorCode readError_ = ErrorCode::None;
+    // 메모리가 모자라 비어 보이던 메시를 읽었다. 다음 편집이 그림, 경계, 충돌을 맞춘다.
+    ROCKS_NATIVE() mutable bool readRecovered_ = false;
+    // 쓰기의 실패를 알렸다. 성공하면 지운다.
     ROCKS_NATIVE() bool writeFailed_ = false;
     // EditMesh 안이다.
     ROCKS_NATIVE() bool editing_ = false;
@@ -458,6 +478,8 @@ private:
     ROCKS_NATIVE() UniquePtr<detail::DynamicMeshDrawing> drawing_;
     // drawing_이 지금 메시나 설정과 다르다. 새로 만들 때까지 앞 모양을 그린다.
     ROCKS_NATIVE() bool drawStale_ = false;
+    // 그릴 정점을 만드는 중이다. drawOptions_의 함수가 불릴 수 있다.
+    ROCKS_NATIVE() bool preparingDrawing_ = false;
     // 그릴 메시를 만들지 못했다고 알렸다. 만들면 지운다.
     ROCKS_NATIVE() bool drawFailed_ = false;
     ROCKS_NATIVE() bool secondaryVisible_ = true;

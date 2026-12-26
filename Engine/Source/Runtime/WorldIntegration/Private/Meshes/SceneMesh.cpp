@@ -118,11 +118,12 @@ Result<void> SceneMesh::Build(const SceneMeshDesc& desc) noexcept {
     }
 
     uvCount_ = 1 + extraUvs.Value();
-    const uint64 total = LayOutPlanes(desc.vertices.Size(), desc.indices.Size());
+    const uint64 total = BufferSize(desc.vertices.Size(), uvCount_, desc.indices.Size());
     if (total > NumericLimits<uint32>::Max()) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
+    LayOutPlanes(static_cast<uint32>(desc.vertices.Size()));
     for (const uint32 index : desc.indices) {
         if (index >= desc.vertices.Size()) {
             return Invalid();
@@ -179,12 +180,17 @@ Result<void> SceneMesh::BuildSections(const SceneMeshDesc& desc) noexcept {
     return hasTriangles ? Result<void>::Success() : Invalid();
 }
 
-uint64 SceneMesh::LayOutPlanes(usize vertexCount, usize indexCount) noexcept {
-    uint64 offset = 0;
+uint64 SceneMesh::BufferSize(uint64 vertexCount, uint32 uvCount, uint64 indexCount) noexcept {
+    const uint64 vertexBytes =
+        PositionBytes + BasisBytes + uint64{uvCount} * TexCoordBytes + ColorBytes;
+    return vertexCount * vertexBytes + indexCount * IndexBytes;
+}
+
+void SceneMesh::LayOutPlanes(uint32 vertexCount) noexcept {
+    uint32 offset = 0;
     const auto place = [&](Plane& plane, uint32 stride) noexcept {
-        // 크기가 32 bit를 넘으면 부른 쪽이 이 배치를 버린다.
-        plane = {static_cast<uint32>(offset), stride};
-        offset += uint64{vertexCount} * stride;
+        plane = {offset, stride};
+        offset += vertexCount * stride;
     };
     const uint32 firstUvs = math::Min(uvCount_, UvsPerStream);
     place(positions_, PositionBytes);
@@ -192,8 +198,7 @@ uint64 SceneMesh::LayOutPlanes(usize vertexCount, usize indexCount) noexcept {
     place(firstUvs_, firstUvs * TexCoordBytes);
     place(colors_, ColorBytes);
     place(secondUvs_, (uvCount_ - firstUvs) * TexCoordBytes);
-    indexOffset_ = static_cast<uint32>(offset);
-    return offset + uint64{indexCount} * IndexBytes;
+    indexOffset_ = offset;
 }
 
 void SceneMesh::WriteVertices(

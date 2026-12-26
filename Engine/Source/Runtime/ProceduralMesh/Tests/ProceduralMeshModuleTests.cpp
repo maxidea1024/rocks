@@ -7,6 +7,7 @@
 #include <ProceduralMesh/ProceduralMeshSection.generated.h>
 #include <ProceduralMesh/ProceduralMeshTangent.generated.h>
 #include <ProceduralMesh/ProceduralMeshVertex.generated.h>
+#include <ProceduralMesh/RuntimeCollisionMeshComponent.generated.h>
 #include <TestSupport/Test.h>
 
 // 모듈 형식 등록 시험이다(Docs/Design/DynamicMesh 3.1절).
@@ -22,6 +23,7 @@ TEST(ProceduralMeshModule_RegistersItsTypes) {
     CHECK(types.Acquire(TypeIdOf<ProceduralMeshVertex>()));
     CHECK(types.Acquire(TypeIdOf<ProceduralMeshSection>()));
     CHECK(types.Acquire(TypeIdOf<ProceduralCollisionConvex>()));
+    CHECK(types.Acquire(ObjectTypeIdOf<RuntimeCollisionMeshComponent>()));
     CHECK(types.Acquire(ObjectTypeIdOf<ProceduralMeshComponent>()));
 }
 

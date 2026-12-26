@@ -2,6 +2,7 @@
 #include <DynamicMeshFramework/DynamicMeshBlock.generated.h>
 #include <DynamicMeshFramework/DynamicMeshComponent.generated.h>
 #include <DynamicMeshFramework/DynamicMeshFrameworkModule.h>
+#include <DynamicMeshFramework/DynamicMeshSimpleCollision.generated.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
@@ -15,7 +16,8 @@ TEST(DynamicMeshFrameworkModule_RegistersItsTypes) {
     TypeRegistry types(allocator);
     ModuleRegistration registration(types, allocator);
     REQUIRE(RegisterDynamicMeshFrameworkTypes(registration));
-    CHECK(types.Acquire(TypeIdOf<DynamicMeshBlock>()));
+    CHECK(types.AcquireValueType(TypeIdOf<DynamicMeshBlock>(), TypeKind::Struct));
+    CHECK(types.AcquireValueType(TypeIdOf<DynamicMeshSimpleCollision>(), TypeKind::Struct));
     CHECK(types.Acquire(ObjectTypeIdOf<DynamicMeshComponent>()));
 }
 

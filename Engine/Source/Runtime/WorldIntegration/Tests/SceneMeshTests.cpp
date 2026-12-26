@@ -98,6 +98,8 @@ TEST(WorldIntegration_SceneMeshRenderDesc) {
     CHECK(color[0] == 1 && color[3] == 4);
     uint32 last = 0;
     CHECK(desc.indices.offset + 6 * sizeof(uint32) == mesh.BufferBytes().Size());
+    CHECK(SceneMesh::BufferSize(mesh.VertexCount(), mesh.UvCount(), 6) ==
+          mesh.BufferBytes().Size());
     platform::MemoryCopy(
         &last, mesh.BufferBytes().Data() + desc.indices.offset + 5 * sizeof(uint32), sizeof(last));
     CHECK(last == 3);

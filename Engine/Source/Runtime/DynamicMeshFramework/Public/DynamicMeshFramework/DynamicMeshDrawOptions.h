@@ -17,7 +17,6 @@ struct DynamicMeshDrawOptions {
     // colorMode가 Constant일 때의 색이다.
     Color constantColor{255, 255, 255, 255};
     bool flatShading = false;
-    bool twoSided = false;
 
     // 참인 삼각형은 보조 구간으로 간다. 삼각형마다 한 번 부른다.
     Delegate<bool(const DynamicMesh&, uint32)> isSecondary;

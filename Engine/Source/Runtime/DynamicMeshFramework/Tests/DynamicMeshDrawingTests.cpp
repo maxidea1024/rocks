@@ -93,8 +93,6 @@ TEST(DynamicMeshDrawing_ReplacesOnlyWhenTrianglesChange) {
     CHECK(replaces());
     REQUIRE(mesh.Attributes().SetUvLayerCount(1));
     CHECK(replaces() && drawing.Mesh()->UvCount() == 1);
-    options.twoSided = true;
-    CHECK(replaces());
 
     // 삼각형이 없으면 그릴 것도 없다. 다시 생기면 다시 그린다.
     DynamicMesh empty(allocator);
@@ -156,14 +154,13 @@ TEST(DynamicMeshDrawing_RandomEditsMatchANewMesh) {
     CHECK(updated > 10 && replaced > 10);
 }
 
-TEST(DynamicMeshDrawing_BackFacesTurnTheOtherWay) {
+TEST(DynamicMeshDrawing_IndicesFollowTheVertices) {
     SystemAllocator allocator;
     DynamicMesh mesh(allocator);
     BuildGrid(mesh, 1, 1);
     REQUIRE(mesh.Attributes().EnableMaterialIds());
     REQUIRE(mesh.Attributes().MaterialIds()->Set(1, 3) == MeshEditStatus::Ok);
     DynamicMeshDrawOptions options;
-    options.twoSided = true;
     DynamicMeshDrawing drawing(allocator);
     REQUIRE(drawing.Refresh(mesh, options) && drawing.Mesh());
     const SceneMesh& scene = *drawing.Mesh();
@@ -171,7 +168,8 @@ TEST(DynamicMeshDrawing_BackFacesTurnTheOtherWay) {
     render::RenderVertexStreamDesc streams[SceneMesh::MaxStreams];
     const render::RenderMeshDesc desc = scene.MakeRenderDesc({}, streams);
     REQUIRE(desc.sections.Size() == 2);
-    const uint32 expected[] = {0, 1, 2, 0, 2, 1, 3, 4, 5, 3, 5, 4};
+    CHECK(desc.sections[1].firstIndex == 3 && desc.sections[1].indexCount == 3);
+    const uint32 expected[] = {0, 1, 2, 3, 4, 5};
     const Span<const uint8> bytes = scene.BufferBytes();
     REQUIRE(bytes.Size() >= sizeof(expected));
     // index는 버퍼의 끝에 있다.
@@ -200,6 +198,48 @@ TEST(DynamicMeshDrawing_FailuresDrawNothing) {
     CHECK(DrawsLikeNew(drawing, mesh, options));
     drawing.Release();
     CHECK(!drawing.Mesh() && drawing.Sections().IsEmpty());
+}
+
+// 정점은 4096 삼각형씩 고친다. 뒤쪽 묶음에서 실패해도 반만 바뀐 메시를 남기지 않는다.
+TEST(DynamicMeshDrawing_LateFailuresLeaveNothingHalfDone) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    BuildGrid(mesh, 60, 45);
+    DynamicMeshDrawOptions options;
+    DynamicMeshDrawing drawing(allocator);
+    REQUIRE(drawing.Refresh(mesh, options) && mesh.TriangleCount() > 4096);
+    const uint32 last = mesh.TriangleVertices(mesh.TriangleIdLimit() - 1)[2];
+    const Vec3d place = mesh.Position(last);
+    REQUIRE(mesh.SetPosition(last, Vec3d(1.0e300, 0, 0)) == MeshEditStatus::Ok);
+    CHECK(drawing.TryUpdate(mesh, options).Error() == ErrorCode::Overflow);
+    CHECK(!drawing.Mesh() && drawing.Sections().IsEmpty());
+    REQUIRE(mesh.SetPosition(last, place) == MeshEditStatus::Ok);
+    CHECK(RefreshOf(drawing, mesh, options) == DynamicMeshDrawChange::MeshReplaced);
+    CHECK(DrawsLikeNew(drawing, mesh, options));
+}
+
+// TryUpdate는 정점만 바꾼다. 삼각형이 달라졌으면 앞 메시를 그대로 두고 거짓이다.
+TEST(DynamicMeshDrawing_TryUpdateNeverReplaces) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    BuildGrid(mesh, 2, 2);
+    DynamicMeshDrawOptions options;
+    DynamicMeshDrawing drawing(allocator);
+    const auto update = [&]() noexcept {
+        auto updated = drawing.TryUpdate(mesh, options);
+        CHECK(updated);
+        return updated && updated.Value();
+    };
+    CHECK(!update() && !drawing.Mesh());
+    REQUIRE(drawing.Refresh(mesh, options));
+    const SharedPtr<SceneMesh> first = drawing.Mesh();
+    REQUIRE(mesh.SetPosition(4, Vec3d(1, 1, 3)) == MeshEditStatus::Ok);
+    CHECK(update() && drawing.Mesh() == first && DrawsLikeNew(drawing, mesh, options));
+
+    const uint64 revision = first->VertexRevision();
+    REQUIRE(mesh.RemoveTriangle(0) == MeshEditStatus::Ok);
+    CHECK(!update() && drawing.Mesh() == first && first->VertexRevision() == revision);
+    CHECK(first->VertexCount() == 24 && drawing.Sections()[0].triangleCount == 8);
 }
 
 TEST(DynamicMeshDrawing_OutOfMemoryDrawsNothing) {

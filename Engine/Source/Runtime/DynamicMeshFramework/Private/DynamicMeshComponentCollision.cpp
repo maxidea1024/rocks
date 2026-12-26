@@ -206,6 +206,12 @@ DynamicMeshComponent::AppendCollisionShapes(RuntimeCollisionShape& shape,
 
 Result<void>
 DynamicMeshComponent::BuildCollisionShape(RuntimeCollisionShape& shape) const noexcept {
+    (void)GetMesh();
+    if (complexCollision_ && meshStale_) {
+        // 읽을 메모리가 없었다. 메시가 빈 것으로 치면 삼각형이 소리 없이 빠진다.
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
     const CollisionComplexity complexity = ResolveCollisionComplexity(collisionComplexity_);
     if (auto added = AppendCollisionShapes(shape, complexity); !added) {
         return added;

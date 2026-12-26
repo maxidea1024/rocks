@@ -14,7 +14,7 @@
 | DM9b(구현) | 그릴 정점 만들기(6.4절, `DynamicMeshFramework` 모듈) |
 | DM9c(구현) | 두 컴포넌트가 함께 쓰는 충돌 기반(6.5절) |
 | DM9d(구현) | 컴포넌트: 편집, 저장, 경계, 머티리얼, 그리기(6.3–6.4절) |
-| DM9e | 충돌(6.5절) |
+| DM9e(구현) | 충돌(6.5절) |
 | DM9f | `DynamicMeshActor`, Sparks 함수, Details 표시, 정점 색 머티리얼, 화면 시험(6.6절) |
 
 ## 6.2 저장 값(DM9a)
@@ -38,7 +38,14 @@
 - 층은 빈 번호에도 자리를 둔다. 이 빈 자리의 합이 256 MiB보다 크면 쓰지도 읽지도 않는다. 쓰기는 `CapacityExceeded`이고, `Compact()`로 번호를 당긴 뒤 다시 쓴다. 층 넷이면 지운 삼각형이 수백만 개일 때다. 이 상한이 없으면 빈 번호가 많고 층도 많다고 적은 140 KB 파일이 메모리를 4 GB 넘게 잡는다. 층이 없는 메시는 빈 번호가 정점·모서리·삼각형 표에만 자리를 두므로, 파일의 200–300배에서 그친다.
 - 크기는 삼각형 하나에 100–200 byte다(층에 따라 다르다). 실행 중에 고치지 않는 큰 메시는 정적 메시 에셋으로 굽는다(4.7절).
 
-컴포넌트는 이 byte를 1 MiB씩 나눈 배열로 갖는다(리플렉션 배열의 상한이 1,048,576개다). 저장, 복사, 되돌리기, prefab이 모두 이 필드를 읽는다.
+컴포넌트는 이 byte를 1 MiB씩 나눈 배열로 갖는다(리플렉션 배열의 상한이 1,048,576개다). 저장, 복사, 되돌리기, prefab이 모두 이 필드를 읽는다. 세이브 게임에는 담지 않는다.
+
+담을 수 있는 크기에는 상한이 있다.
+
+- 레벨: 메시 하나가 60 MiB보다 크면 레벨 저장이 `CapacityExceeded`로 실패하고 Error가 크기와 상한을 적는다. 레벨 파일은 배열 원소를 모두 합쳐 2^26개까지 받으므로, 레벨 하나의 편집 메시를 모두 합쳐도 64 MiB가 끝이다.
+- prefab: 배열 원소를 모두 합쳐 2^22개다. 메시로는 4 MiB쯤이다.
+
+더 큰 메시는 정적 메시 에셋으로 굽는다.
 
 ## 6.3 편집(DM9d)
 
@@ -55,9 +62,10 @@ world.With<DynamicMeshComponent>(rock, [&](DynamicMeshComponent& component) noex
 
 - 무엇을 고쳤는지 부르는 쪽이 알리지 않는다(DMD36). 메시의 버전 셋(모양, 이웃, 속성)과 삼각형의 구간 배정을 앞의 것과 견준다. UE는 `ChangeType`과 플래그를 받고, 잘못 주면 그림이 틀리거나 멈춘다.
 - `edit`가 실패를 돌려줘도 그때까지 고친 것은 남는다. 컴포넌트는 남은 메시에 맞추고 그 오류를 돌려준다. 되돌리려면 `MeshChange`를 쓴다.
-- `edit` 안에서 이 컴포넌트를 다시 고치면 `Busy`다.
-- 저장 값을 만들 메모리가 없으면 메시는 바뀐 채이고 Error를 남긴다. 다음 편집과 레벨 저장 앞에서 다시 만든다. 레벨을 저장할 때도 만들지 못하면 저장이 실패한다.
-- 읽은 저장 값이 깨졌으면 메시는 비고 Error를 한 번 남긴다. 다른 메시로 바꿔 보이지 않는다.
+- `edit` 안에서 이 컴포넌트를 다시 고치면 `Busy`다. 그리기 함수(6.4절의 `SetTriangleColors` 등) 안에서 고쳐도 같다.
+- 저장 값을 만들 메모리가 없으면 메시는 바뀐 채이고 Error를 남긴다. 다음 편집과 레벨 저장 앞에서 다시 만든다. 아무것도 고치지 않은 편집도 다시 만든다. 레벨을 저장할 때도 만들지 못하면 저장이 실패한다. 되돌리기와 복제는 저장 값을 읽으므로, 그때까지는 앞서 저장한 메시를 본다.
+- 읽은 저장 값이 깨졌으면 메시는 비고 Error를 한 번 남긴다. 다른 메시로 바꿔 보이지 않는다. 다음 편집은 빈 메시에서 시작한다.
+- 저장 값을 읽을 메모리가 없으면 메시가 빈 것처럼 보이지만 저장 값은 그대로다. 편집은 `OutOfMemory`로 실패해 덮어쓰지 않는다. 그림과 충돌도 빈 메시로 만들지 않고 같은 오류로 멈춘다. 메모리가 생긴 뒤의 편집이 모두 다시 맞춘다.
 - 편집이 끝날 때마다 메시를 한 번 훑고 저장 값을 새로 만든다. 비용은 고친 양이 아니라 메시의 크기를 따른다. 한 프레임에 여러 번 고치면 `EditMesh` 하나로 묶는다.
 
 | 함수 | 내용 | UE |
@@ -67,7 +75,7 @@ world.With<DynamicMeshComponent>(rock, [&](DynamicMeshComponent& component) noex
 | `SetMesh(mesh)` | 통째로 바꾼다. 받은 메시의 allocator가 다르면 복사한다 | `SetMesh` |
 | `ApplyChange(change)`, `RevertChange(change)` | 변경 기록(5.7절)을 적용하거나 되돌린다 | `ApplyChange` |
 | `TransformMesh(transform)`, `InverseTransformMesh(transform)` | 정점, 법선, 접선을 옮긴다. 뒤집히는 배율이면 삼각형도 뒤집는다 | `ApplyTransform` |
-| `ConfigureMaterials(materials)`, `FitMaterialSlots()` | 머티리얼 슬롯을 통째로 넣는다. 메시가 쓰는 번호에 슬롯 수를 맞춘다. 메시가 비어도 하나는 둔다 | `ConfigureMaterialSet`, `ValidateMaterialSlots` |
+| `ConfigureMaterials(materials)`, `FitMaterialSlots()` | 머티리얼 슬롯을 통째로 넣는다. 메시가 쓰는 번호에 슬롯 수를 맞춘다. 메시가 비어도 하나는 둔다. 저장 값을 읽지 못했으면 슬롯을 없애지 않고 그 오류를 돌려준다 | `ConfigureMaterialSet`, `ValidateMaterialSlots` |
 | `ContentRevision()` | 바뀔 때마다 는다 | `OnMeshChanged` |
 
 바뀐 것은 필드 통지(`mesh`)로도 받는다. 메시를 따로 감싼 객체(UE `UDynamicMesh`)와 그 풀은 두지 않는다(DMD37).
@@ -85,7 +93,10 @@ world.With<DynamicMeshComponent>(rock, [&](DynamicMeshComponent& component) noex
 
 - 구간은 삼각형이 쓰는 머티리얼 번호마다 하나이고, 번호의 차례다. 보조 삼각형의 구간은 그 뒤에 같은 차례로 온다. 쓰지 않는 번호의 구간은 만들지 않는다. 구간의 차례와 슬롯 번호가 다르므로, 렌더러는 `MeshComponent::SectionMaterial(section)`으로 구간의 머티리얼을 묻는다. 기본 구현은 `RenderMaterial(section)`이다.
 - 값이 없는 삼각형은 법선이면 면의 법선, 접선이면 법선에 수직인 방향, UV면 0, 색이면 흰색이다. 길이가 0이거나 유한하지 않은 법선·접선도 같다. UV는 앞의 네 층까지 그린다.
-- 위치는 float로 줄인다. float에 담을 수 없는 위치가 있으면 그리지 않고 Error를 한 번 남긴다. 메모리가 모자라도 같다. 반만 바뀐 메시를 그리지 않는다.
+- 위치는 float로 줄인다. float에 담을 수 없는 위치가 있으면 그리지 않고 Error를 한 번 남긴다. 메모리가 모자라도 같다. 반만 바뀐 메시를 그리지 않는다. 정점과 색인을 합쳐 4 GiB가 넘는 메시는 자리를 잡기 전에 거른다.
+- 색과 보조 삼각형을 정하는 함수는 읽기만 한다. 그 안에서 메시를 고치면 `Busy`이고, 그리기 함수를 바꾸면 Error를 남기고 무시한다.
+- 재정의 머티리얼 함수는 에셋만 받는다. 실행 중에 만든 머티리얼은 `SetRuntimeMaterial`로 슬롯에 넣는다.
+- UE와 다른 점: 슬롯에 머티리얼이 없는 번호도 자기 구간을 갖고 기본 머티리얼로 그린다. UE는 슬롯보다 큰 번호의 삼각형을 0번으로 그리거나 뺀다. 법선이 없는 삼각형은 면의 법선을 쓴다.
 
 설정(모두 저장한다. 괄호는 기본값이다):
 
@@ -93,7 +104,7 @@ world.With<DynamicMeshComponent>(rock, [&](DynamicMeshComponent& component) noex
 |---|---|---|
 | `tangents`(`FromMesh`) | `FromMesh`는 접선 층, `Computed`는 UV 0과 법선에서 계산, `None`은 접선 없이 | `TangentsType` |
 | `flatShading`(끔) | 면의 법선으로 그린다. 접선은 그대로다 | `bEnableFlatShading` |
-| `twoSided`(끔) | 뒷면도 그린다. 같은 정점을 거꾸로 도는 삼각형을 함께 넣는다. 법선은 뒤집지 않는다(UE와 같다) | `bTwoSided` |
+| `twoSided`(끔) | 뒷면도 그린다. 메시는 그대로 두고 렌더러가 컬링만 끈다(`MeshComponent::DrawsBackFaces()`, Renderer 53.3절). 법선은 뒤집지 않는다(UE와 같다). 뒷면에서 법선까지 뒤집으려면 양면 머티리얼을 쓴다 | `bTwoSided`(`bDisableBackfaceCulling`) |
 | `colorOverride`(`None`) | `VertexColors`는 정점 색, `Groups`는 묶음 층 0의 색, `Constant`는 `constantColor`를 정점 색 머티리얼로 보인다. 보조 구간까지 모든 구간이 이 머티리얼을 쓴다 | `ColorMode` |
 | `constantColor`(흰색) | 위의 `Constant`가 쓰는 색 | `ConstantColor` |
 | `vertexColorSpace`(`Unchanged`) | 정점 색을 8 bit로 옮길 때의 변환: `Unchanged`, `LinearToSrgb`, `SrgbToLinear` | `ColorSpaceMode` |
@@ -123,7 +134,7 @@ world.With<DynamicMeshComponent>(rock, [&](DynamicMeshComponent& component) noex
 | `AppendCollisionVertices(vertices)` | 위 삼각형 메시의 정점만, 같은 차례로 |
 | `NumMaterials()` | 삼각형이 쓰는 재질 슬롯의 수 |
 
-메시를 바꾼 뒤에는 `UpdateCollisionShape(change)`를 부르고, 무엇이 바뀌었는지(`Vertices`, `Shape`)만 알린다.
+메시를 바꾼 뒤에는 `UpdateCollisionShape(change)`를 부르고, 무엇이 바뀌었는지(`Vertices`, `Shape`)만 알린다. `None`이면 거부했거나 미뤄 둔 형상만 다시 본다. 답하는 함수는 컴포넌트를 바꾸지 않는다. 답이 오류면 앞 형상을 둔다.
 
 `DynamicMeshComponent`의 충돌은 처음에 꺼져 있다(`NoCollision`, UE와 같다).
 
@@ -136,7 +147,11 @@ world.With<DynamicMeshComponent>(rock, [&](DynamicMeshComponent& component) noex
 | `useAsyncCooking`(끔) | 4.6절과 같다 | `bUseAsyncCooking` |
 
 - 넓이가 없는 삼각형은 뺀다. 면의 재질 슬롯은 머티리얼 번호다. `TriangleFromCollisionFace(face)`가 맞은 면을 메시의 삼각형 번호로 바꾼다. 드릴이 맞은 자리에서 바로 고칠 수 있다.
-- 위치만 바뀌면 충돌 정점만 보낸다. 넓이가 없던 삼각형이 넓어지거나 그 반대면 형상을 다시 만든다.
+- 위치만 바뀌면 충돌 정점만 보낸다. 넓이가 없던 삼각형이 넓어지거나 그 반대면 형상을 다시 만든다. 어느 쪽인지는 지금 형상의 면(삼각형 번호, 정점, 재질 슬롯)을 메시와 견주어 정한다. 그래서 UV나 색만 바꾼 편집은 충돌을 건드리지 않는다.
+- `complexCollision`이 꺼졌으면 삼각형은 어느 질의에도 들지 않는다. `ComplexAsSimple`로 쓰려면 둘 다 켜야 하고, `SetComplexAsSimpleCollision(true)`가 한 번에 한다.
+- `SimpleAsComplex`에서 단순 형상이 하나라도 있으면 그 형상이 complex 질의도 받고, 삼각형은 만들지 않는다(정적 메시와 같다). 단순 형상이 없으면 삼각형을 만들어 complex 질의에만 쓴다.
+- 볼록체는 자기 점을 갖는다. 메시의 정점 번호를 가리키지 않으므로 메시를 고쳐도 그대로다. 점이 모자라거나 크기가 0인 도형은 `SetSimpleCollision`이 거부한다. 저장 값이나 Details에서 온 것은 그 도형만 빼고 Error를 한 번 남긴다.
+- 미루는 동안에도 앞서 부탁한 비동기 작업은 끝나면 들어간다. 새 작업은 부탁하지 않는다. 충돌 설정은 미루는 동안 setter로 바꿔도 함께 미룬다. Details와 되돌리기로 바꾸면 미루지 않고 바로 만든다.
 - 삼각형이 `dynamic_mesh.max_collision_triangles`보다 많으면 충돌 메시를 만들지 않고 Warning을 한 번 남긴다. 기본값은 250,000이고 음수면 상한이 없다(UE `geometry.DynamicMesh.MaxComplexCollisionTriCount`).
 - 편집 도구가 끄는 동안만 미루려면 `HoldCollisionUpdates(true)`를 쓴다. 저장하지 않는다(UE `SetTransientDeferCollisionUpdates`).
 
@@ -145,12 +160,12 @@ world.With<DynamicMeshComponent>(rock, [&](DynamicMeshComponent& component) noex
 - `DynamicMeshActor`: 뿌리가 `DynamicMeshComponent`다. Movable, `BlockAll`이고 겹침 이벤트는 끈다(UE와 같다).
 - Sparks: `ResetMesh`, `ResetMeshToCube`, `IsMeshEmpty`, `MeshTriangleCount`, 위 설정의 함수, `UpdateCollision`, `ConfigureMaterials`, `FitMaterialSlots`. 메시를 고치는 연산 묶음은 Geometry Script에 해당하고 이 문서의 범위 밖이다(1.1절).
 - Details는 설정만 보인다. 메시의 byte는 보이지 않는다.
-- 엔진 머티리얼 `/Engine/Materials/M_VertexColor`(Unlit, 정점 색을 그대로 낸다)를 더한다.
+- 엔진 머티리얼 `/Engine/Materials/M_VertexColor`(Unlit, 정점 색을 그대로 낸다)를 더하고, 쓰는 에셋이 없어도 쿠킹되게 한다. `colorOverride`가 코드에서 고정 id로 찾기 때문이다.
 - 화면 시험은 장면 PM(4.4절)에 넣는다: 면을 깎은 뒤의 모양, 보조 삼각형, 색 재정의 셋, 뒷면.
 
 ## 6.7 시험
 
 - byte: 무작위로 고친 메시와 모든 층을 쓰고 읽으면 번호와 비트까지 같다. 읽은 메시에 앞서 만든 기록이 적용된다. 모든 길이에서 자른 byte와 한 자리씩 바꾼 byte는 오류이거나 검사를 통과하는 메시다. 할당 실패마다 대상이 그대로다.
 - 그릴 정점: 이음매, 빈 층, 면 법선, 보조 삼각형, 색 재정의, 부분 갱신이 새로 만든 것과 byte까지 같은 것.
-- 편집: 바뀐 것마다 그림이 한 일(갱신과 새로 만들기), 실패를 돌려준 편집, 겹친 편집, 메모리 부족, 되돌리기와 복사, 저장하고 읽은 World.
-- 충돌: 4.8절의 충돌·비동기 시험을 두 컴포넌트가 함께 돈다. 미루기, 삼각형 상한, 맞은 면의 삼각형 번호, `CollisionComplexity` 넷.
+- 편집: 바뀐 것마다 그림이 한 일(갱신과 새로 만들기), 실패를 돌려준 편집, 겹친 편집, 메모리 부족, 되돌리기와 복사, 저장하고 읽은 World, 깨진 저장 값, 그리기 함수 안의 편집.
+- 충돌: 기반의 규칙(작업 취소, 거부된 형상, 실패한 작업)은 4.8절의 `ProceduralMeshComponent` 시험이 본다. 여기서는 이 컴포넌트의 답을 본다. 바꾼 것마다 형상을 만들거나 정점만 보내는지, 만드는 동안의 편집, 미루기, 삼각형 상한, 맞은 면의 삼각형 번호, `CollisionComplexity` 넷.

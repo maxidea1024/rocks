@@ -99,7 +99,15 @@ Result<void> DynamicMeshComponent::RefreshDrawMesh() noexcept {
     }
 
     SyncDrawOptions();
-    const auto refreshed = drawing_->Refresh(GetMesh(), drawOptions_);
+    const DynamicMesh& mesh = GetMesh();
+    if (meshStale_) {
+        // 읽을 메모리가 없었다. 빈 메시로 그려 끝난 것으로 치지 않는다.
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    preparingDrawing_ = true;
+    const auto refreshed = drawing_->Refresh(mesh, drawOptions_);
+    preparingDrawing_ = false;
     return refreshed ? Result<void>::Success() : Result<void>::Failure(refreshed.Error());
 }
 
@@ -121,7 +129,10 @@ void DynamicMeshComponent::UpdateDrawing() noexcept {
     }
 
     SyncDrawOptions();
-    const auto updated = drawing_->TryUpdate(GetMesh(), drawOptions_);
+    const DynamicMesh& mesh = GetMesh();
+    preparingDrawing_ = true;
+    const auto updated = drawing_->TryUpdate(mesh, drawOptions_);
+    preparingDrawing_ = false;
     // 실패했으면 통째로 만들어 본다. 그것도 안 되면 그때 알린다.
     if (!updated || !updated.Value()) {
         RebuildDrawing();
@@ -134,7 +145,6 @@ void DynamicMeshComponent::SyncDrawOptions() noexcept {
     drawOptions_.colorSpace = vertexColorSpace_;
     drawOptions_.constantColor = constantColor_;
     drawOptions_.flatShading = flatShading_;
-    drawOptions_.twoSided = twoSided_;
 }
 
 void DynamicMeshComponent::ShowSecondarySections() noexcept {
@@ -160,6 +170,11 @@ void DynamicMeshComponent::SetFlatShading(bool enabled) noexcept {
 
 void DynamicMeshComponent::SetTwoSided(bool enabled) noexcept {
     ChangeField(&DynamicMeshComponent::AssignTwoSided, enabled);
+}
+
+void DynamicMeshComponent::OnTwoSidedAssigned() noexcept {
+    // 정점은 그대로이고 장면이 컬링만 바꾼다.
+    MarkRenderStateDirtyIfPresent();
 }
 
 void DynamicMeshComponent::SetColorOverride(DynamicMeshColorMode mode) noexcept {
@@ -189,7 +204,22 @@ void DynamicMeshComponent::SetSecondaryRenderMaterial(AssetId material) noexcept
     SetRenderMaterialValue(secondaryRenderMaterial_, material);
 }
 
+bool DynamicMeshComponent::CanChangeDrawFunctions() const noexcept {
+    if (preparingDrawing_) {
+        Log::Error(LogDynamicMesh,
+                   "Dynamic mesh component #{Slot} ignored a change of its drawing functions: one "
+                   "of them made it while it was running",
+                   Handle().slot);
+    }
+
+    return !preparingDrawing_;
+}
+
 void DynamicMeshComponent::SetSecondaryTriangles(TriangleFilter&& filter) noexcept {
+    if (!CanChangeDrawFunctions()) {
+        return;
+    }
+
     drawOptions_.isSecondary = Move(filter);
     UpdateDrawing();
 }
@@ -202,17 +232,27 @@ void DynamicMeshComponent::SetSecondaryVisible(bool visible) noexcept {
 }
 
 void DynamicMeshComponent::SetTriangleColors(TriangleColor&& color) noexcept {
+    if (!CanChangeDrawFunctions()) {
+        return;
+    }
+
     drawOptions_.triangleColor = Move(color);
     UpdateDrawing();
 }
 
 void DynamicMeshComponent::SetVertexColorRemap(VertexColorRemap&& remap) noexcept {
+    if (!CanChangeDrawFunctions()) {
+        return;
+    }
+
     drawOptions_.remapColor = Move(remap);
     UpdateDrawing();
 }
 
 void DynamicMeshComponent::RefreshDrawing() noexcept {
-    UpdateDrawing();
+    if (CanChangeDrawFunctions()) {
+        UpdateDrawing();
+    }
 }
 
 } // namespace rocks

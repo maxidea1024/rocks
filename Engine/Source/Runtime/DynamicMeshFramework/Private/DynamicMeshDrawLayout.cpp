@@ -13,15 +13,17 @@ namespace {
 
 constexpr uint32 DrawUvChannels = static_cast<uint32>(SceneMeshDesc::MaxExtraUvs) + 1;
 
-// 양면이면 삼각형 하나가 index 여섯 개다.
-constexpr uint32 MaxDrawTriangles = NumericLimits<uint32>::Max() / 6;
-
 bool DrawsBefore(const DynamicMeshDrawSection& left, const DynamicMeshDrawSection& right) noexcept {
     return left.isSecondary != right.isSecondary ? right.isSecondary
                                                  : left.material < right.material;
 }
 
 } // namespace
+
+bool FitsDrawBuffer(usize triangles, uint32 uvChannels) noexcept {
+    const uint64 corners = uint64{triangles} * 3;
+    return SceneMesh::BufferSize(corners, uvChannels, corners) <= NumericLimits<uint32>::Max();
+}
 
 Result<void> DynamicMeshDrawLayout::Build(const DynamicMesh& mesh,
                                           const DynamicMeshDrawOptions& options) noexcept {
@@ -36,14 +38,14 @@ Result<void> DynamicMeshDrawLayout::Build(const DynamicMesh& mesh,
 Result<void> DynamicMeshDrawLayout::Collect(const DynamicMesh& mesh,
                                             const DynamicMeshDrawOptions& options) noexcept {
     Clear();
-    if (mesh.TriangleCount() > MaxDrawTriangles) {
-        return Result<void>::Failure(ErrorCode::CapacityExceeded);
-    }
-
     const MeshAttributes& attributes = mesh.Attributes();
     const uint32 layers = attributes.UvLayerCount();
     uvChannels_ = layers < 1 ? 1 : (layers < DrawUvChannels ? layers : DrawUvChannels);
-    isTwoSided_ = options.twoSided;
+    // 정점을 만들기 전에 본다. 다 만든 뒤에 거절하면 그 몇 배의 메모리를 쓴 뒤다.
+    if (!FitsDrawBuffer(mesh.TriangleCount(), uvChannels_)) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
     Allocator& allocator = triangles_.GetAllocator();
     if (auto resized = triangles_.TryResize(mesh.TriangleCount()); !resized) {
         return resized;
@@ -122,8 +124,7 @@ Result<void> DynamicMeshDrawLayout::Collect(const DynamicMesh& mesh,
 }
 
 bool DynamicMeshDrawLayout::IsSame(const DynamicMeshDrawLayout& other) const noexcept {
-    if (uvChannels_ != other.uvChannels_ || isTwoSided_ != other.isTwoSided_ ||
-        triangles_.Size() != other.triangles_.Size() ||
+    if (uvChannels_ != other.uvChannels_ || triangles_.Size() != other.triangles_.Size() ||
         sections_.Size() != other.sections_.Size()) {
         return false;
     }
@@ -143,7 +144,6 @@ void DynamicMeshDrawLayout::Clear() noexcept {
     triangles_.Clear();
     sections_.Clear();
     uvChannels_ = 1;
-    isTwoSided_ = false;
 }
 
 } // namespace rocks::detail

@@ -13,6 +13,18 @@
 #include <World/World.h>
 
 namespace rocks {
+namespace {
+
+usize StoredMeshBytes(Span<const DynamicMeshBlock> blocks) noexcept {
+    usize total = 0;
+    for (const DynamicMeshBlock& block : blocks) {
+        total += block.bytes.Size();
+    }
+
+    return total;
+}
+
+} // namespace
 
 DynamicMeshComponent::DynamicMeshComponent(Allocator& allocator) noexcept
     : RuntimeCollisionMeshComponent(allocator), blocks_(allocator), simpleCollision_(allocator),
@@ -61,7 +73,8 @@ Result<void> DynamicMeshComponent::InverseTransformMesh(const Transform& transfo
 }
 
 Result<void> DynamicMeshComponent::BeginEdit() noexcept {
-    if (editing_) {
+    // 그리는 중에 부른 함수가 메시를 바꾸면 만들던 정점이 어긋난다.
+    if (editing_ || preparingDrawing_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -85,24 +98,23 @@ Result<void> DynamicMeshComponent::BeginEdit() noexcept {
 
 void DynamicMeshComponent::FinishEdit() noexcept {
     editing_ = false;
-    const bool relinked = mesh_.TopologyVersion() != editTopologyVersion_;
+    // 앞서 메모리가 모자라 비어 보이던 메시를 이제 읽었으면 모두 바뀐 것이다.
+    const bool relinked = readRecovered_ || mesh_.TopologyVersion() != editTopologyVersion_;
+    readRecovered_ = false;
     const bool moved = relinked || mesh_.ShapeVersion() != editShapeVersion_;
     if (!moved && mesh_.AttributeVersion() == editAttributeVersion_) {
+        if (storageStale_) {
+            StoreEditedMesh();
+        }
+
         return;
     }
 
     // edit 안에서 누가 필드에 넣은 값보다 고친 메시가 나중이다.
     meshStale_ = false;
+    readError_ = ErrorCode::None;
     NoteMeshChanged();
-    if (auto written = WriteStorage(); !written) {
-        if (!writeFailed_) {
-            writeFailed_ = true;
-            Log::Error(LogDynamicMesh,
-                       "Dynamic mesh component #{Slot} could not store its edited mesh ({Error}); "
-                       "the next edit or level save tries again",
-                       Handle().slot, ErrorCodeName(written.Error()));
-        }
-    }
+    StoreEditedMesh();
 
     if (moved) {
         InvalidateBounds();
@@ -121,7 +133,8 @@ Result<void> DynamicMeshComponent::ReadStorage() const noexcept {
     auto read = detail::ReadMeshBlocks(blocks_.View(), mesh_);
     if (read) {
         meshStale_ = false;
-        readFailed_ = false;
+        readRecovered_ = readRecovered_ || readError_ != ErrorCode::None;
+        readError_ = ErrorCode::None;
         return read;
     }
 
@@ -129,8 +142,9 @@ Result<void> DynamicMeshComponent::ReadStorage() const noexcept {
     mesh_ = DynamicMesh(blocks_.GetAllocator());
     // 깨진 byte는 다시 읽어도 같다.
     meshStale_ = read.Error() == ErrorCode::OutOfMemory;
-    if (!readFailed_) {
-        readFailed_ = true;
+    const bool reported = readError_ != ErrorCode::None;
+    readError_ = read.Error();
+    if (!reported) {
         Log::Error(LogDynamicMesh,
                    "Dynamic mesh component #{Slot} could not read its stored mesh ({Error}); it is "
                    "treated as empty",
@@ -138,6 +152,19 @@ Result<void> DynamicMeshComponent::ReadStorage() const noexcept {
     }
 
     return read;
+}
+
+void DynamicMeshComponent::StoreEditedMesh() noexcept {
+    const auto written = WriteStorage();
+    if (written || writeFailed_) {
+        return;
+    }
+
+    writeFailed_ = true;
+    Log::Error(LogDynamicMesh,
+               "Dynamic mesh component #{Slot} could not store its edited mesh ({Error}); the next "
+               "edit or level save tries again. If the mesh has many removed elements, compact it",
+               Handle().slot, ErrorCodeName(written.Error()));
 }
 
 Result<void> DynamicMeshComponent::WriteStorage() noexcept {
@@ -196,6 +223,12 @@ Result<void> DynamicMeshComponent::ConfigureMaterials(
 }
 
 Result<void> DynamicMeshComponent::FitMaterialSlots() noexcept {
+    // 읽지 못해 빈 메시를 기준으로 슬롯을 없애지 않는다.
+    (void)GetMesh();
+    if (readError_ != ErrorCode::None) {
+        return Result<void>::Failure(readError_);
+    }
+
     return TruncateOverrideMaterials(math::Max(MeshSummary().usedMaterials, usize{1}));
 }
 
@@ -225,7 +258,8 @@ void DynamicMeshComponent::OnUnregister() noexcept {
 void DynamicMeshComponent::OnMeshAssigned() noexcept {
     meshStale_ = true;
     storageStale_ = false;
-    readFailed_ = false;
+    readError_ = ErrorCode::None;
+    readRecovered_ = false;
     writeFailed_ = false;
     NoteMeshChanged();
     drawStale_ = true;
@@ -250,6 +284,15 @@ Result<void> DynamicMeshComponent::OnLevelSaving() noexcept {
         if (auto written = WriteStorage(); !written) {
             return written;
         }
+    }
+
+    if (const usize bytes = StoredMeshBytes(blocks_.View()); bytes > detail::MaxLevelMeshBytes) {
+        Log::Error(LogDynamicMesh,
+                   "Dynamic mesh component #{Slot} is too large for a level: its mesh takes "
+                   "{Bytes} bytes and the limit is {Limit}. Convert it to a static mesh asset",
+                   Handle().slot, static_cast<uint64>(bytes),
+                   static_cast<uint64>(detail::MaxLevelMeshBytes));
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
     return RuntimeCollisionMeshComponent::OnLevelSaving();
