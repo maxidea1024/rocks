@@ -236,6 +236,15 @@ bool PlumeScriptTranslator::LowerAssignment(uint32 node) noexcept {
         }
     }
 
+    // 포트 타입 대상은 기본값 Record가 객체를 담지 못해 막는다(9.8.2절).
+    for (const Name target : targets) {
+        const PlumeTypeId targetType = PlumePinTypeOf(FindPin(node, target)->type).type;
+        if (IsPortType(targetType)) {
+            ReportType(PlumeCompileMessageCode::UnsupportedType, id, target, targetType);
+            return FailOutputs(node);
+        }
+    }
+
     Array<Span<const uint8>> values(allocator_);
     Array<StringView> bindings(allocator_);
     bool valid = defaults.Value().Count() == targets.Size();

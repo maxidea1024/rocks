@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Plume/PlumeCompiledExternalData.h>
 #include <Plume/PlumeCompiledParameterData.h>
+#include <Plume/PlumeCompiledPortData.h>
 #include <Plume/PlumeCompiledScriptStats.h>
 #include <Plume/PlumeCompiledUniformData.h>
 #include <Plume/PlumeDataSetLayout.h>
@@ -14,6 +16,8 @@
 // - parameters·parameterLayout: 시스템 단계 스크립트의 인스턴스 매개변수와 그 데이터셋 1 열
 //   layout(목록 차례로 AddVariable — 08.15.4절)이다. 매개변수가 있으면 프로그램 데이터셋이 둘이다.
 //   다른 단계는 비어 있다.
+// - ports·externals: 포트 원소와 외부 함수 선언이다(Docs/Design/Plume/09-DataPorts/
+//   09.8-Pu8bPortCompile.ko.md 9.8.8절 — 형식 구역 PortBindings, 없으면 비어 있다).
 //
 // 사용 예:
 //   PlumeVmProgram program;
@@ -36,6 +40,8 @@ struct ROCKS_PLUME_API PlumeCompiledScriptData {
     Array<PlumeCompiledParameterData> parameters;
     PlumeDataSetLayout parameterLayout;
     PlumeCompiledScriptStats stats;
+    Array<PlumeCompiledPortData> ports;
+    Array<PlumeCompiledExternalData> externals;
 };
 
 } // namespace rocks

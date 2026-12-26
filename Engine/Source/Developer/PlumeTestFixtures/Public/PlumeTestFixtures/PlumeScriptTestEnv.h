@@ -305,6 +305,7 @@ struct ScriptDoc {
         request.role = role;
         request.target = target;
         request.attributes = attributes;
+        request.discardedAttributes = discardedAttributes;
         request.staticValues = statics;
         request.scripts = scripts;
         request.emitterName = emitterName;
@@ -356,6 +357,8 @@ struct ScriptDoc {
     Span<const Name> spawnWrittenAttributes;
     // 이 그래프의 스크립트 변수 기본값 모드다(PU4f2c1 — 06.12.16절 요청 더함).
     Span<const PlumeCompileVariable> variables;
+    // 다듬기가 버린 입자 속성이다(06.12.11 PU4e2b — 요청 discardedAttributes).
+    Span<const PlumeScriptAttribute> discardedAttributes;
     // 처리기 스크립트 옵션이다(PU5g2 — 08.21.3절 요청 더함).
     bool eventSpawn = false;
     bool updateInitialValues = true;
@@ -868,6 +871,51 @@ inline bool OptimizeCheckSameOutputs(const ScriptRun& first, const ScriptRun& se
     return true;
 }
 
+// 두 결과의 포트 원소·외부 함수 선언 테이블이 같은가(9.8.7절 — 최적화·다듬기는 테이블을 바꾸지
+// 않는다).
+inline bool PortTablesSame(const PlumeCompiledScript& left,
+                           const PlumeCompiledScript& right) noexcept {
+    if (left.ports.Size() != right.ports.Size() ||
+        left.externals.Size() != right.externals.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.ports.Size(); ++index) {
+        const PlumeCompiledPort& a = left.ports[index];
+        const PlumeCompiledPort& b = right.ports[index];
+        bool same = a.name == b.name && a.type == b.type && a.kind == b.kind &&
+                    a.owner == b.owner && a.script == b.script &&
+                    a.scriptVersion == b.scriptVersion && a.emitter == b.emitter &&
+                    a.node == b.node && a.mapRead == b.mapRead &&
+                    a.sourceEmitter == b.sourceEmitter && a.mapWrites.Size() == b.mapWrites.Size();
+        for (usize write = 0; same && write < a.mapWrites.Size(); ++write) {
+            same = a.mapWrites[write] == b.mapWrites[write];
+        }
+
+        if (!same) {
+            return false;
+        }
+    }
+
+    for (usize index = 0; index < left.externals.Size(); ++index) {
+        const PlumeCompiledExternal& a = left.externals[index];
+        const PlumeCompiledExternal& b = right.externals[index];
+        bool same = a.port == b.port && a.function == b.function &&
+                    a.functionVersion == b.functionVersion &&
+                    a.specifiers.Size() == b.specifiers.Size();
+        for (usize item = 0; same && item < a.specifiers.Size(); ++item) {
+            same = a.specifiers[item].key == b.specifiers[item].key &&
+                   a.specifiers[item].value == b.specifiers[item].value;
+        }
+
+        if (!same) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // 다듬기를 끈 컴파일과 결과(성공·메시지 수·실행 출력)가 같은지 판정으로 보고한다(시험 대상 —
 // 06.12.13절 공용 fixture).
 inline void CheckOptimizedSame(PlumeScriptCompileRequest request,
@@ -878,7 +926,9 @@ inline void CheckOptimizedSame(PlumeScriptCompileRequest request,
                 __LINE__) ||
         !Expect(plain.Value().succeeded == optimized.succeeded &&
                     plain.Value().messages.Size() == optimized.messages.Size(),
-                "Plume optimize changed the compile outcome", __FILE__, __LINE__)) {
+                "Plume optimize changed the compile outcome", __FILE__, __LINE__) ||
+        !Expect(PortTablesSame(plain.Value(), optimized), "Plume optimize changed the port tables",
+                __FILE__, __LINE__)) {
         return;
     }
 

@@ -4,6 +4,8 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 183 | 2026-12-26 | 6.14절 11항 추가: `.vdb` 원본에서 화면 픽셀까지 보는 SVT 장면 자체 시험(MS12d) 설계. 181·182는 렌더 브랜치의 specular profile과 색 투과 몫 |
+| 180 | 2026-12-26 | 6.9절 "입자 공급 함수": 공급 헤더를 렌더러의 것 하나로 합치고 컴파일 시험을 렌더러의 실제 pass와 정점 입력 넷으로 옮김(Renderer FU13 후속). 16절 MRD20 반영. 원본 필드 `MaterialTraitsDesc::usesDistortion` 삭제(개정 172의 후속 — 파생 값 `MaterialShaderTraits::usesDistortion`은 그대로). 5.6.1절 "오류 모으기": 한 핀의 오류가 다른 핀의 오류를 가리지 않는다. 178·179는 Renderer와 Terrain 몫 |
 | 178 | 2026-12-23 | 6장: 맞춤 UV로 넘기는 채널 수는 픽셀 결과에서 닿는 TexCoord만 세어 정한다. 내리는 동안 읽은 것을 모두 세면 `BreakAttributes`가 모든 출력을 내리므로 쓰지 않는 UV까지 여덟 채널을 보간했다. 번역 너겟 값 6. 렌더러의 171과 번호가 겹쳐 178로 옮겼다. |
 | 177 | 2026-12-25 | 결정 MD4: D3D11 SM5의 단계당 텍스처 상한 16 → 128(Renderer 결정 RN13 개정 746, 사용자 결정). 생성 원문은 바뀌지 않는다 |
 | 176 | 2026-12-25 | 7.9절 추가: 암묵 미분이 있는 함수는 기울기를 직접 계산하는 값 블록을 함께 낸다(`MATERIAL_ANALYTIC_DERIVATIVES` — Polyte PY7a, PYR3). `MaterialInputs`에 그때만 `derivativeCorner` 칸이 있다. 보통 pass가 컴파일하는 내용은 바뀌지 않는다. |

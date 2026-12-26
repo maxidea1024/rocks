@@ -10,8 +10,10 @@
 namespace rocks {
 
 class NamePool;
+class ObjectRegistry;
 class PlumeEmitterVersion;
 class PlumeSystem;
+struct ObjectAccessContext;
 
 // 공유 실행 데이터를 만들 자산 쪽 입력이다(MakePlumeSystemRuntimeData — Docs/Design/Plume/
 // 08-Simulation/08.22-Pu5hWorldAndComponent.ko.md 8.22.4·8.22.11절).
@@ -26,6 +28,9 @@ class PlumeSystem;
 // - meshBounds: Mesh 렌더러 경계 서술의 메시 경계 찾기다(10.14.6절 — 메시 원소가 있는 켜진 Mesh
 //   렌더러가 있으면 필수, 없으면 InvalidArgument).
 // - names: 자산을 읽은 registry의 name pool이다(User 매개변수 이름·타입 원문). 필수다.
+// - registry·access: 자산을 읽은 registry와 읽기 문맥이다(Docs/Design/Plume/09-DataPorts/
+//   09.10-Pu8dPortRuntime.ko.md 9.10.7절 — 포트 객체로 실행 객체를 만든다). 컴파일 결과에 포트
+//   근원이 있으면 필수다(없으면 InvalidArgument).
 // - projectSupportLargeWorld·projectLwcTileUpdateMode: 프로젝트 설정 값이다(8.19.2절 — 실효
 //   supportLargeWorld는 자산 ∧ 프로젝트, tile 모드는 자산 override가 없을 때 프로젝트 값). 프로젝트
 //   설정(11.9절)이 생기기 전에는 기본값(참·Rebase — UE 기본)이다.
@@ -45,6 +50,8 @@ struct PlumeSystemRuntimeInput {
     Span<const PlumeEmitterVersion* const> emitterVersions;
     Span<const PlumeSlotRenderers> emitterRenderers;
     NamePool* names = nullptr;
+    ObjectRegistry* registry = nullptr;
+    const ObjectAccessContext* access = nullptr;
     PlumeRenderDefaults renderDefaults;
     const PlumeMeshBoundsLookup* meshBounds = nullptr;
     bool projectSupportLargeWorld = true;

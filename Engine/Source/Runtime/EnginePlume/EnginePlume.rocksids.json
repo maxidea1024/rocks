@@ -176,6 +176,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::EffectComponent::userPortOverrideNames_",
+      "id": "db7a0f5b228b431bb795c65a79d11e78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::userPortOverrideObjects_",
+      "id": "446930d2ed784469afef4b2b89685105",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::EffectComponent::warmupOverride",
       "id": "707dc0a9c54d45cbb413a7bb2b005033",
       "aliases": [],

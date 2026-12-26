@@ -136,10 +136,30 @@ enum class PlumeCompileMessageCode : uint16 {
     // static 변수 기록(10.17.2절 — subject는 변수 이름): 한 스크립트에서 같은 static 변수에 다른
     // 값, 시스템 생성·갱신이 같은 static 변수에 다른 값(Warning — 갱신 값을 쓴다, PUD239).
     StaticVariableInconsistent,
-    StaticVariableScriptsDiffer
+    StaticVariableScriptsDiffer,
+    // 데이터 포트(Docs/Design/Plume/09-DataPorts/09.8-Pu8bPortCompile.ko.md 9.8.5·9.8.8절 —
+    // subject는 포트 타입·함수·specifier key·핀·변수 이름): 등록 안 된 포트 타입, 서술에 없는 함수,
+    // 노드 판이 서술보다 낮음·높음(PUD249·PUD255), 대상·단계 역할이 맞지 않음, 모르는·겹친
+    // specifier, 멤버 핀 연결 없음, 값을 찾지 못한 포트(PUD252), 시스템이 선언하지 않은 User. 포트
+    // 매개변수(PUD258).
+    PortTypeUnknown,
+    PortFunctionUnknown,
+    PortFunctionVersionMismatch,
+    PortFunctionVersionNewer,
+    PortFunctionTargetUnsupported,
+    PortFunctionRoleUnsupported,
+    PortSpecifierInvalid,
+    PortCallUnbound,
+    PortValueMissing,
+    PortParameterUnbound,
+    // 포트 근원 풀이(Docs/Design/Plume/09-DataPorts/09.9-Pu8cPortCook.ko.md 9.9.2절 — subject는
+    // 포트 매개변수 이름): 읽는데 쓰는 곳이 없음, 한 이름에 다른 근원 둘, 묶음 고리(PUD261).
+    PortParameterUnwritten,
+    PortParameterAssignedTwice,
+    PortParameterBindingCycle
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 90;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 103;
 
 // code의 영어 문구 틀(Loc 원문 — ICU 서식이라 따옴표로 싼 '{Name}'은 ''{Name}''로 쓰여 있다)이다.
 // 표시용이 아니다(화면 문구는 FormatPlumeCompileMessage). 모르는 값이면 빈 문자열이다.

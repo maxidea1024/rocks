@@ -292,7 +292,6 @@ TEST(Material_DefaultTraitsMatchUnreal) {
     CHECK(!traits.disableDepthTest && !traits.writeOnlyAlpha && !traits.sphericalParticleNormals);
     CHECK(!traits.emissiveForAreaLighting);
     CHECK(traits.lightmapDirectionality);
-    CHECK(!traits.usesDistortion);
     CHECK(traits.refractionMethod == material::RefractionMethod::None);
     CHECK(traits.refractionCoverageMode == material::RefractionCoverageMode::CoverageAccountedFor);
     CHECK(traits.refractionDepthBias == 0.0f);

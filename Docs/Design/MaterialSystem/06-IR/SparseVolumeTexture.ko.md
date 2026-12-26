@@ -2,7 +2,7 @@
 
 [목차](../README.ko.md) · [6장](README.ko.md)
 
-### 6.14 MS12 구현 세부(sparse volume texture — `MPQ-SparseVolumeTexture` 해소, 개정 152–155)
+### 6.14 MS12 구현 세부(sparse volume texture — `MPQ-SparseVolumeTexture` 해소, 개정 152–155·182)
 
 UE 근거:
 - lowering은 HT:15906–16167(`SparseVolumeTexture`·`…Parameter`·`…SamplePageTable`·`…SamplePhysicalTileData`·`…Sample`)이다.
@@ -222,4 +222,40 @@ Sample 순서(UE 그대로):
   - 장면 연결: 같은 packet의 SVT·머티리얼 추가와 id, 준비 전 SVT를 기다림, Failed SVT는 null id, 거부 뒤 다시 싣기, 두 머티리얼의 공유, 놓기 순서
   - UI 머티리얼: 종류 7 slot은 Failed다.
   - DynamicMaterialInstance SVT 설정·오류·없음
-- **값 대조.** 그린 값이 SVT voxel과 같은지는 렌더 SVT4b·HV8 Sandbox GPU 시험이 본다(48.10절 6). 머티리얼 쪽은 이 lowering으로 SVT 하나를 그리는 Sandbox 머티리얼 장면 self-test를 더한다. 선행은 렌더 SVT5(쿠킹 단계·가져오기 — Renderer 48.4절)다: SVT 노드는 실제 SVT 에셋이 있어야 번역되고(5항), 그 에셋을 만드는 길이 SVT5다(Renderer 47.5g절 7과 같은 까닭).
+- **값 대조.** 그린 값이 SVT voxel과 같은지는 렌더 SVT4b Sandbox GPU 시험(48.10절 6)과 11항의 장면 자체 시험이 본다.
+
+#### 11. 장면 자체 시험(MS12d, 개정 183 — 설계)
+
+`.vdb` 파일에서 시작해 화면 픽셀까지 한 번에 보는 시험이다: 임포트 → 쿠킹 → 로드 → 스트리밍 → 이 lowering이 만든 셰이더 → 이종 볼륨(HV) 그리기. 지금까지의 시험은 SVT 데이터(SVT4b — 시험이 만든 볼륨)와 셰이더 컴파일을 따로 봤고, 실제 에셋을 머티리얼로 그린 적은 없다.
+
+1. **원본 파일.** `Programs/Sandbox/TestContent/Sources/Volumes/SceneBlocks_0001.vdb`–`_0003.vdb`다. 공식 라이브러리로 쓴다(`Tools/VdbGolden` — Renderer 48.11절 1의 고정 자료와 같은 도구, 출력 자리만 다르다).
+   - grid 둘: `density`(float)와 `emission`(Vec3s). 자동 배정은 density → A.x Unorm8이라 값이 반올림되므로, 임포트 옵션으로 둘 다 Float16을 고른다.
+   - 값은 half로 정확히 담기는 식이다. density = 1 + x/64, emission = ((x + 1)/64, (y + 1)/64, (z + 1)/64). 축마다 값이 달라서 축이 바뀌거나 한 voxel 밀리면 드러난다.
+   - 프레임 1: 64³이고, page (x + y + z)가 짝수인 16³ 칸만 채운다. 나머지 page는 없다.
+   - 프레임 2: active voxel이 없다(mip 하나, page 없음).
+   - 프레임 3: 원점 쪽 16³만 채운다(page 하나 — mip 수가 볼륨보다 적다).
+2. **에셋.** `/Game/Volumes/SVT_SceneBlocks`(세 파일의 시퀀스)와 `/Game/Volumes/SVT_SceneBlocksStatic`(프레임 1만 — `--importer=sparse_volume`)이다. 주소 모드는 임포터 기본값 Clamp다.
+3. **머티리얼.** Volume 영역 셋이다. Extinction = A.x × 상수, Emissive = B.rgb × 상수, Albedo 0이다(빛과 그림자에 상관없는 값만 남긴다). Coordinates는 잇지 않는다(5항 2의 기본 좌표를 함께 본다).
+   - `M_SparseVolume`: 시퀀스, MipLevel 0
+   - `M_SparseVolumeMip`: 시퀀스, MipLevel 0.5(두 mip의 보간)
+   - `M_SparseVolumeParameter`: SVT 파라미터(기본값은 정적 에셋), MipLevel 0
+4. **장면.** Sandbox `--renderer-self-test`의 새 장면이다(`MaterialSceneSparseVolume.h/.cpp`). 카메라·볼륨 배치는 장면 HV와 같고 HV 해상도만 64³이다. 광원·안개·후처리는 끈다.
+
+   | run | 머티리얼 | 프레임 | 기대 |
+   |---|---|---|---|
+   | 1 | 볼륨 없음 | — | 기준(배경) |
+   | 2 | `M_SparseVolume` | 0 | CPU 참조(원본 프레임 1) |
+   | 3 | `M_SparseVolume` | 1 | run 1과 같다(빈 프레임) |
+   | 4 | `M_SparseVolume` | 2 | CPU 참조(원본 프레임 3) |
+   | 5 | `M_SparseVolume` | 3 | run 1과 같다(프레임 범위 밖 — 없음 binding) |
+   | 6 | `M_SparseVolumeMip` | 0 | CPU 참조(mip 0과 1의 평균) |
+   | 7 | `M_SparseVolumeParameter` | 0 | run 2와 같다 |
+   | 8 | `M_SparseVolume`, 스트리밍 요청 없음 | 0 | CPU 참조(root mip만) |
+
+5. **SVT 싣기.** 쿠킹 에셋을 `SparseVolumeTextureRenderCache`로 읽어 게임과 같은 desc(RootOnly와 sidecar 소스)를 쓴다. run 2–7은 `RenderSparseVolumeTextureRequestBlocking` 요청을 싣고 필요한 tile이 모두 올라온 프레임에서 그린다. 기다림은 시간이 아니라 상주 상태로 끝내고, 정한 프레임 수 안에 끝나지 않으면 실패다. run 8은 요청을 싣지 않는다.
+6. **CPU 참조.** 1항의 식에서 바로 계산하고 쿠킹 데이터를 읽지 않는다(쿠킹의 잘못이 참조에 섞이지 않게).
+   - 표본: uvw → voxel 좌표, 표본이 든 page가 없으면 0, 있으면 삼선형(없는 이웃 page의 voxel은 0). 위 mip의 voxel은 아래 여덟의 평균이다(빌더 규칙 — 48.7절 4).
+   - 적분: HV 참조와 같은 step과 식(`HeterogeneousVolumeStepCount`, 휘도 += 발광 × step × T, T ×= exp(−소멸 × step)). `EvaluateHeterogeneousVolumeBox`는 상수 매질용이라 이 장면이 표본 함수를 받는 행진을 따로 둔다.
+   - 비교 픽셀: 화면의 볼륨 위에서 격자로 고른 픽셀 64개다. 가운데 하나만 보면 대칭인 잘못을 놓친다. 허용 오차는 상대 1e-2다(하드웨어 보간 가중이 축마다 8 bit).
+   - 참조 자체의 시험: 축 둘을 바꾼 참조, 한 voxel 민 참조, mip 0만 쓴 참조가 run 2·6과 허용 오차 밖임을 같은 자리에서 확인한다(오차가 너무 커서 아무것도 못 잡는 시험이 되지 않게).
+7. **실행 범위.** SVT를 그릴 수 있는 장치(SM5 이상)에서 돈다. 형식을 지원하지 않는 장치는 NOT RUN으로 적는다.

@@ -367,7 +367,7 @@ public abstract class TestsModule : ModuleRules
         ["MaterialSchema"] = ["ObjectSerialization"],
         // The translator tests build material graphs whose node properties and pin values are written with the reflection codec; the MS2 completion
         // corpus compiles the generated material source with the shader compile manager and its test support (Docs/Design/MaterialSystem section 7.8).
-        ["MaterialCompiler"] = ["ObjectSerialization", "ShaderCompiler"],
+        ["MaterialCompiler"] = ["ObjectSerialization", "RendererShaders", "ShaderCompiler"],
         // The material cook tests build editor packages with the asset test support and write node properties with the reflection codec
         // (Docs/Design/MaterialSystem section 12.8 MS3c), and tag real meshes with the mesh type hooks (section 12.8 MS3g). The development material
         // shader tests drive the development shader provider with cooked material bundles (section 11.6 SP-AS6).
@@ -583,8 +583,10 @@ public abstract class TestsModule : ModuleRules
         // the PU7a renderer tests make mesh renderers and static meshes with the asset test rig (AssetTestFixtures, ContentHashing —
         // Docs/Design/Plume/10-Renderers/10.14-Pu7RibbonMeshLight.ko.md section 10.14.9).
         ["EnginePlume"] = ["PlumeTestFixtures", "AssetTestFixtures", "ContentHashing"],
-        // The Plume schema tests write node property records (Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md section 6.11.6).
-        ["PlumeSchema"] = ["ObjectSerialization"],
+        // The Plume schema tests write node property records (Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md section 6.11.6); the PU8a
+        // port tests use the shared fixture ports and save graph owners with the asset test rig (Docs/Design/Plume/09-DataPorts/
+        // 09.7-Pu8aPortFoundation.ko.md section 9.7.7).
+        ["PlumeSchema"] = ["AssetTestFixtures", "ContentHashing", "ObjectSerialization", "PlumeTestFixtures"],
         // The Plume compiler tests build the system compile request from a system asset made with the asset test rig
         // (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md PU4e2d) and assemble their graphs with the shared Plume test
         // environment (PlumeTestFixtures — Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.13-BasicModules.ko.md PU4f1c).

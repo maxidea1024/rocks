@@ -353,15 +353,11 @@ TEST(MaterialOutputPins_ActivityTable) {
     CHECK(Active(P::Displacement, tessellated, false, One(M::DefaultLit)));
     CHECK(Active(P::Displacement, tessellated, true, One(M::DefaultLit)));
     MaterialTraitsDesc refracting = TraitsOf(MaterialDomain::Surface, BlendMode::Translucent);
-    // 굴절 방식이 None이면 옛 usesDistortion 칸이 켜져 있어도 굴절을 쓰지 않는다(UE
-    // Material.cpp:5392).
-    refracting.usesDistortion = true;
+    // 굴절을 쓰는지는 굴절 방식이 정한다(UE Material.cpp:5392).
     CHECK(!UsesDistortion(refracting));
     CHECK(!Active(P::Refraction, refracting, false, One(M::DefaultLit)));
     CHECK(!Active(P::Refraction, refracting, true, One(M::DefaultLit)));
     CHECK(!Active(P::Normal, refracting, false, One(M::Unlit)));
-    // 에디터가 만든 머티리얼처럼 굴절 방식만 고른 때다.
-    refracting.usesDistortion = false;
     refracting.refractionMethod = RefractionMethod::IndexOfRefraction;
     CHECK(UsesDistortion(refracting));
     CHECK(Active(P::Refraction, refracting, false, One(M::DefaultLit)));
