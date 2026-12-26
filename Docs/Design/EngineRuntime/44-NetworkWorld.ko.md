@@ -372,6 +372,9 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 | `World::FindPlacedNetActor(level, entity)`·`IsPlacedNetActor(actor)` | 명단에서 ID로 찾기, 명단의 Actor인지 |
 | `World::FindSavedNetActor(actor)`·`SavedNetParts(actor)`·`IsActorPlacedInNetLevel(actor)` | 레벨에서 온 Actor의 저장된 구성(명단에 없어도 답한다). 명단이 있는 Level에 놓인 Actor인지. 꺼진 채 놓인 Actor는 자기 복제 필드가 있는 component나 모르는 타입이라 건너뛴 component가 있을 때만 적는다. 그 밖에는 null이다. 켜지 않은 Actor가 대부분이므로 모두 적지 않는다. 명단(`PlacedNetActors`)에는 나타나지 않고 해시에도 들지 않으며, 클라이언트도 받는 것으로 표시하지 않는다 |
 | `World::GetPlacedIndex(component)`·`FindPlacedComponent(actor, index)` | 배치 번호. 실행 중에 더했으면 0 |
+| `World::PlacedRevision()` | 명단이 있는 Level에 놓인 Actor와 그 저장된 component가 생기거나 없어질 때마다 커지는 번호. 저장된 ID로 찾아 둔 handle을 다시 찾을지 정하는 데 쓴다(게임 네트워킹 6.58절) |
+| `World::GetPlacedLayout(component)` | 저장된 component의 첫 번째부터 이것까지의 타입으로 만든 값. 배치 번호가 같은 두 쪽의 component가 정말 같은 것인지 견준다. 재생성이 옮긴다 |
+| `World::SetEntityLinkFilter(filter, owner)`·`IsNotifyingEntityLinks()` | 셀 사이 연결을 채우기 바로 앞에 묻는 곳 하나. 거짓이면 채우지 않고 연결을 버린다. 뒤의 것은 채운 자리의 통지를 내는 중인지다 |
 | `World::GetLevelNetKey(level)` | 인스턴스 Guid, 레벨 에셋, 셀 번호에서 유도한 값. 에셋도 인스턴스도 없으면 빈 값 |
 | `SavedActorArrival::restored` | 이 Actor나 그 component에 저장 기록이 하나라도 있었다. 자리만이 아니라 값만 되살린 것도 든다. 복제는 이 Actor를 바뀐 것으로 본다 |
 | `SavedActorArrival::replicated` | `removed`인 Actor가 없어질 때 클라이언트에도 알릴 것이었다(복제하던 중이거나 `StopReplication(false)`로 클라이언트에서 없앴다 — `World::TellsClientsOfDestroy`). `WorldSaveSource`가 파괴를 적을 때 함께 적는다. 명단에 없던 Actor의 끝을 알리는 데 쓴다. World는 명단에 없던 그런 Actor의 ID를 Level 레코드에 남긴다(`World::RemovedNetActors(level)`). 명단에 있던 것이 거짓이면 `keptOnClients`를 세운다. 적을 메모리가 없으면 명단이 온전하지 않은 것으로 한다 |
