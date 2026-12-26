@@ -6,6 +6,8 @@
 #include <AnimationGraph/AnimationGraph.h>
 #include <AnimationGraph/AnimationStateChange.h>
 #include <AnimationGraph/AnimationTransitionRequestOptions.h>
+#include <AnimationGraph/AnimationValueRef.h>
+#include <AnimationGraph/AnimationValueSlot.h>
 #include <AnimationRuntime/Blend/AnimationBlendEventHit.h>
 #include <AnimationRuntime/ClipBinding.h>
 #include <AnimationRuntime/ClipBindingReport.h>
@@ -18,6 +20,7 @@
 #include <Cloth/ClothSimResult.h>
 #include <Cloth/ClothTeleportMode.h>
 #include <Core/Delegate.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Optional.h>
@@ -51,6 +54,7 @@
 #include <WorldIntegration/Components/SkeletalMeshAnimationLine.h>
 #include <WorldIntegration/Components/SkeletalMeshClipEvent.h>
 #include <WorldIntegration/Components/SkeletalMeshClipEventChannel.h>
+#include <WorldIntegration/Components/SkeletalMeshGraphRole.h>
 #include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.h>
 #include <WorldIntegration/Components/PhysicsTransformUpdateMode.h>
 #include <WorldIntegration/Components/PreviewBoneOffset.h>
@@ -74,6 +78,7 @@ class SkeletalMeshClothInstance;
 class SkeletalMeshGraphPlayback;
 class SkeletalMeshInertialPose;
 struct AnimationGraphEvaluation;
+struct AnimationGraphTrace;
 struct AnimationBlendSamplePlayback;
 struct AnimationBlendShared;
 struct AnimationInertialRequest;
@@ -1062,6 +1067,63 @@ public:
     DescribeAnimation(StringBuilderBase& out, const SkeletalMeshAnimationDescription& parts = {},
                       Array<SkeletalMeshAnimationLine>* lines = nullptr) const noexcept;
 
+    // role의 그래프가 마지막 갱신에 한 일을 out에 모은다(AnimationGraphInstance::CollectTrace).
+    // 편집기의 실행 표시와 도구가 프레임마다 부른다. out에는 연결의 포인터가 있으므로 컴포넌트를
+    // 다시 진행하거나 바꾸기 전까지만 읽는다. 오류: 그 그래프가 돌지 않음 NotReady(후처리가 LOD
+    // 때문에 쉬는 동안도 같다), 할당 실패. 그때 out은 비어 있다.
+    //
+    // 사용 예(배열을 다시 쓰도록 trace를 들고 있는다):
+    //   if (mesh.CollectAnimationTrace(SkeletalMeshGraphRole::Main, trace_)) { ... }
+    Result<void> CollectAnimationTrace(SkeletalMeshGraphRole role,
+                                       AnimationGraphTrace& out) const noexcept;
+
+    // 마지막 갱신에 그래프의 값이 가졌던 값이다(AnimationGraphInstance::TracedValue). graph는
+    // CollectAnimationTrace가 준 graphs의 번호다. role의 그래프가 돌지 않거나, 그 갱신에 계산하지
+    // 않은 값이면 비어 있다.
+    Optional<AnimationValueSlot> TracedAnimationValue(SkeletalMeshGraphRole role, uint32 graph,
+                                                      AnimationValueRef value) const noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // --- 편집기의 진행과 디버그(Docs/Design/AnimationGraph 21.5.2절, 21.7.4절) ---
+
+    // 편집 World의 미리 보기 캐릭터를 deltaSeconds만큼 진행하고 자세를 만든다. OnTick이 하는 일을
+    // 같은 순서로 한다: LOD, 진행, 평가, 이벤트, skinning, morph. 물리 섞기와 천은 하지 않는다.
+    //
+    // World::UpdateEditorFrame 뒤에 프레임마다 한 번 부른다. deltaSeconds가 0이면 시간은 멈춘 채
+    // 지금 파라미터로 자세만 다시 만든다. 편집 World에서 그래프가 보는 시계는 World의 것이 아니라
+    // 컴포넌트가 진행한 시간의 합이다. 그래서 멈춘 동안 전이 요청의 유지 시간도 멈춘다.
+    //
+    // 사용 예:
+    //   (void)world.With<SkeletalMeshComponent>(preview, [&](SkeletalMeshComponent& mesh) noexcept
+    //   {
+    //       advanced = mesh.AdvanceInEditor(isPaused ? 0.0 : frameSeconds * speed);
+    //   });
+    //
+    // 오류: World에 등록하지 않음 NotReady, World의 종류가 Editor나 Preview가 아님 Unsupported,
+    // 유한하지 않거나 음수인 시간 InvalidArgument, 애니메이션 이벤트 처리기 안에서 부름 Busy.
+    Result<void> AdvanceInEditor(double deltaSeconds) noexcept;
+
+    // 다음 갱신에 상태 기계가 섞지 않고 state로 들어간다(UE Set Active State). 도는 전이는 버리고,
+    // 조건은 그다음 갱신부터 본다. 상태의 알림과 이벤트는 보통 전이와 같다. machine은
+    // CurrentAnimationState의 것과 같은 경로다. 다음 갱신 전에 두 번 부르면 뒤의 것만 남고, 그
+    // 사이에 새 그래프나 레이어가 들어오면 버린다. 게임과 Tryout의 캐릭터에도 쓴다.
+    //
+    // 오류: 그런 상태 기계나 상태가 없거나 state가 분기점임 NotFound, 그래프가 돌지 않거나 마지막
+    // 갱신에 그 상태 기계가 돌지 않음 NotReady.
+    Result<void> DebugSetAnimationState(Name machine, Name state) noexcept;
+
+    // 다음 갱신에 클립 재생 노드를 position(초)으로 옮기고 거기서부터 진행한다. 건너뛴 구간의
+    // 이벤트는 내지 않는다. 동기 그룹에 있으면 나머지가 이 재생을 따른다. 범위를 넘은 위치는 끝으로
+    // 자른다. graph는 그래프의 경로이고(주 그래프면 빈 이름, 후처리면 "PostProcess"), program과
+    // node는 그 그래프를 컴파일한 해시(AnimationGraphData::programHash)와 pose 노드의 번호다.
+    //
+    // 오류: 유한하지 않은 위치 InvalidArgument, 그런 그래프나 노드가 없거나 클립 재생이 아님
+    // NotFound, 그래프나 노드가 마지막 갱신에 돌지 않았거나 다른 프로그램이 돎 NotReady,
+    // 컴포지션이 이끄는 동기 그룹에 있음 Unsupported.
+    Result<void> DebugSetPlaybackPosition(Name graph, const ContentHash& program, uint32 node,
+                                          double position) noexcept;
+#endif
+
     // --- 후처리 그래프(Docs/Design/AnimationGraph 19.9절 — UE Post Process Animation Blueprint)
     // --- 재생이 끝난 pose를 받아 고치는 그래프다. 재생 방식과 상관없이, 컴포지션과 관성 블렌드
     // 뒤에 돈다. 메시에 있으면 그 메시를 쓰는 모든 컴포넌트에서 돌고, 컴포넌트에 넣으면 메시의 것
@@ -1833,6 +1895,9 @@ protected:
     Result<void> SettleEditedField(Guid field) noexcept override;
 #endif
 
+    // OnTick 가운데 물리 섞기와 천을 뺀 것이다: LOD, 진행, 평가, 이벤트, skinning.
+    // AdvanceInEditor도 쓴다.
+    void TickSkeletalPose(const TickContext& context) noexcept;
     // 단일 노드면 시간을 진행하고 pose·커브를 평가한다(38.10절 CM7e2).
     void OnPoseTick(const TickContext& context) noexcept override;
     // 이동이 시간을 진행한 뒤에 leader를 따르게 됐으면 그때 남은 이벤트와 통지를 낸다.
@@ -2332,6 +2397,8 @@ private:
     // 후처리를 쓰면 제목과 켠 부분을 쓴다. 오류: DescribeAnimation과 같다.
     Result<void> DescribePostProcess(SkeletalMeshAnimationText& text,
                                      const SkeletalMeshAnimationDescription& parts) const noexcept;
+    // role의 재생이다. 돌고 있지 않으면 nullptr이다.
+    const SkeletalMeshGraphPlayback* FindRunning(SkeletalMeshGraphRole role) const noexcept;
     // path의 상태 기계나 레이어가 있을 재생이다. 없으면 nullptr이다.
     SkeletalMeshGraphPlayback* FindPlayback(Name path) const noexcept;
     // 위와 같지만 재생 중일 때만 준다.
@@ -2832,6 +2899,15 @@ private:
     // AdvanceRootMotion이 가져가거나 다음에 스스로 진행할 때 버린다.
     ROCKS_NATIVE() SkeletalMeshAnimationAdvance animationAdvance_;
     ROCKS_NATIVE() Optional<Transform3f> keptRootMotion_;
+    // 시간을 진행하거나 그 이벤트를 내는 중이어서 시간을 다시 진행할 수 없는지다.
+    bool IsAdvancingAnimation() const noexcept;
+    // 그래프의 조건과 전이 요청이 보는 시계(초)다. 편집 World에서는 컴포넌트가 진행한 시간의
+    // 합이다. 계약: World에 있다.
+    double AnimationClockSeconds() const noexcept;
+    // 이 컴포넌트가 진행한 시간의 합이다. 되돌리면 남은 전이 요청의 시각이 미래가 되므로 늘기만
+    // 한다.
+    ROCKS_NATIVE() double tickedSeconds_ = 0.0;
+
     // 마지막으로 스스로 시간을 진행한 Tick의 World 프레임이다.
     static constexpr uint64 NoTickFrame = NumericLimits<uint64>::Max();
     ROCKS_NATIVE() uint64 tickAdvancedFrame_ = NoTickFrame;

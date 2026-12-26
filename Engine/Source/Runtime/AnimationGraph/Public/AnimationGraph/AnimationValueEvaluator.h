@@ -69,6 +69,10 @@ public:
     // 계산해 둔 값이다.
     AnimationValueSlot Value(AnimationValueRef ref) const noexcept;
 
+    // 갱신 update에 있던 값이다. 진단이 읽는다. 명령의 결과는 그 갱신에 계산했을 때만 있다. 여러
+    // 번 계산했으면 마지막 것이다. 이 그래프에 없는 자리면 비어 있다.
+    Optional<AnimationValueSlot> ValueAt(AnimationValueRef ref, uint64 update) const noexcept;
+
     // 값 노드 밖에서 생긴 잘못된 계산을 함께 알린다.
     void ReportInvalid() noexcept {
         hasInvalid_ = true;

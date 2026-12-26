@@ -5,6 +5,7 @@
 #include <AnimationGraph/AnimationRemainingTime.h>
 #include <AnimationGraph/AnimationSyncRecord.h>
 #include <AnimationRuntime/ClipTravel.h>
+#include <Base/Compiler.h>
 #include <Base/Types.h>
 
 namespace rocks {
@@ -32,6 +33,9 @@ public:
     void Reset() noexcept {
         started_ = false;
         sync_ = AnimationSyncRecord();
+#if ROCKS_WITH_EDITOR_DATA
+        movesAt_ = 0;
+#endif
     }
 
     // 초기화한 뒤로 한 번이라도 진행했는지다. 거짓이면 아래 값에는 뜻이 없다.
@@ -69,6 +73,23 @@ private:
     void Request(const AnimationClipSampleStep& step, bool restarted) noexcept;
     // 적어 둔 일을 시작해 출발할 시간(start_)을 정한다. 이어서 EndAdvance를 한 번 부른다.
     void BeginAdvance(const AnimationGraphData& data) noexcept;
+    // 이번 진행이 편집기가 옮긴 자리에서 출발하는지다(MoveTo).
+    bool IsMoved() const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+        return movesAt_ != 0 && movesAt_ == requested_;
+#else
+        return false;
+#endif
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 번호가 update인 갱신이 seconds에서 출발하게 한다(21.7.4절).
+    void MoveTo(double seconds, uint64 update) noexcept {
+        movedSeconds_ = seconds;
+        movesAt_ = update;
+    }
+#endif
+
     // seconds에서 스스로 갈 구간이다. 표본이면 늘 정해진 구간이다. clip은 재생하는 클립의 자료다.
     ClipTravel OwnTravel(const AnimationClipData& clip, double seconds,
                          double deltaSeconds) const noexcept;
@@ -106,6 +127,11 @@ private:
     bool passes_ = false;
     // 일을 적은 갱신의 번호다. 한 갱신에 두 번 적는 것을 막는다.
     uint64 requested_ = 0;
+
+#if ROCKS_WITH_EDITOR_DATA
+    double movedSeconds_ = 0.0;
+    uint64 movesAt_ = 0;
+#endif
 };
 
 } // namespace rocks

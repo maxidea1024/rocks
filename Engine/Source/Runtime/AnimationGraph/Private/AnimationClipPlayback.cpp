@@ -46,6 +46,13 @@ void AnimationClipPlayback::BeginAdvance(const AnimationGraphData& data) noexcep
         const bool fromEnd = !sample_ && seconds_ == 0.0f && OwnSpeed(clip) < 0.0;
         start_ = fromEnd ? length : math::Clamp(static_cast<double>(seconds_), 0.0, length);
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    if (IsMoved() && !sample_) {
+        start_ = math::Clamp(movedSeconds_, 0.0, length);
+        sync_.beyond = 0.0;
+    }
+#endif
 }
 
 double AnimationClipPlayback::OwnSpeed(const AnimationClipData& clip) const noexcept {

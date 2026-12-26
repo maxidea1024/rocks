@@ -3,7 +3,9 @@
 #include <AnimationGraph/AnimationGraphProgram.h>
 #include <AnimationRuntime/Blend/AnimationBlendData.h>
 #include <AnimationRuntime/SharedAnimationClip.h>
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Curves/TangentCurve.h>
 #include <Object/AssetId.h>
@@ -27,6 +29,13 @@ struct AnimationGraphData {
     AssetId skeleton;
 
     SharedPtr<const AnimationGraphProgram> program;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 에셋에 있던 프로그램 바이트의 해시다. 편집기가 자기 문서의 프로그램인지 볼 때
+    // 쓴다(21.6절). 프로그램을 직접 채운 자료에서는 0이다.
+    ContentHash programHash;
+#endif
+
     // 에셋의 clips가 같은 순서로 있고, 거기에 없는 가산 기준 클립이 뒤에 붙는다.
     Array<SharedAnimationClip> clips;
     // 에셋의 blends와 순서가 같다.

@@ -256,8 +256,9 @@ TEST(SkeletalMeshAnimationText_StateMachine) {
                           "  Run: true\n"
                           "  Rest: false\n"
                           "State machines:\n"
-                          "  Main: Fast {:.2f}s [Calm {:.0f}%, Fast {:.0f}%]\n",
-                          rig.Seconds(), calm, fast);
+                          "  Main: Fast {:.2f}s [Calm {:.0f}%, Fast {:.0f}%]\n"
+                          "    transition Calm -> Fast {:.2f}/{:.2f}s {:.0f}%\n",
+                          rig.Seconds(), calm, fast, rig.Seconds(), BlendSeconds, fast);
     REQUIRE(expected.Status());
     CHECK(rig.Reads(expected.View(), OnlyStates));
 

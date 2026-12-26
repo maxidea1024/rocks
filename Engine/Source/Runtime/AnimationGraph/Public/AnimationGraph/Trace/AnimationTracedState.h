@@ -9,6 +9,8 @@ namespace rocks {
 struct AnimationTracedState {
     // AnimationGraphTrace::machines의 번호다.
     uint32 machine = 0;
+    // 상태 기계 안의 번호다.
+    uint32 state = 0;
     Name name;
     // 상태 기계 안에서 차지한 비율이다.
     float weight = 0.0f;

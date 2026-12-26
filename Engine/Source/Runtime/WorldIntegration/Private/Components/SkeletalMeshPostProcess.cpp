@@ -485,7 +485,7 @@ Result<void> SkeletalMeshComponent::UpdatePostProcess(double deltaSeconds,
     // 컴포지션은 주 재생의 것이고, 이동은 주 재생만 낸다.
     AnimationGraphStep step;
     step.deltaSeconds = deltaSeconds * static_cast<double>(globalAnimRateScale_);
-    step.worldSeconds = GetWorld().Clock().GameTimeSeconds();
+    step.worldSeconds = AnimationClockSeconds();
     step.worldDeltaSeconds = deltaSeconds;
     step.lod = PredictedLod();
     step.events = &events;

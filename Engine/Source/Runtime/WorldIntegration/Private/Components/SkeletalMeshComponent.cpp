@@ -254,6 +254,17 @@ void SkeletalMeshComponent::OnTick(const TickContext& context) noexcept {
     }
 
     poseFinalizeDeferred_ = endPhysicsRegistered_ && ShouldBlendPhysicsBones();
+    TickSkeletalPose(context);
+    // 예측 LOD가 정해진 뒤 천 항목 등록을 판정한다(UE SMC:2045–2050 — 13.3.3절).
+    UpdateClothTickRegistration();
+    if (HasWorld() && !GetWorld().IsTickFunctionRegistered(Handle(), ClothStartTickFunction)) {
+        UpdateClothWhenNotTicking(static_cast<float>(context.deltaSeconds));
+    }
+    RefreshMorphTargets();
+}
+
+void SkeletalMeshComponent::TickSkeletalPose(const TickContext& context) noexcept {
+    tickedSeconds_ += context.deltaSeconds;
     SkinnedMeshComponent::OnTick(context);
     // 미루지 않은 Tick은 여기서 pose가 확정된다(UE PostAnimEvaluation → FinalizeAnimationUpdate —
     // follower·메시 없음은 내지 않는다, ClothSimulation 13.4.2절 1).
@@ -261,12 +272,6 @@ void SkeletalMeshComponent::OnTick(const TickContext& context) noexcept {
         LoadedSkinnedMesh() != nullptr) {
         BroadcastBoneTransformsFinalized();
     }
-    // 예측 LOD가 정해진 뒤 천 항목 등록을 판정한다(UE SMC:2045–2050 — 13.3.3절).
-    UpdateClothTickRegistration();
-    if (HasWorld() && !GetWorld().IsTickFunctionRegistered(Handle(), ClothStartTickFunction)) {
-        UpdateClothWhenNotTicking(static_cast<float>(context.deltaSeconds));
-    }
-    RefreshMorphTargets();
 }
 
 } // namespace rocks

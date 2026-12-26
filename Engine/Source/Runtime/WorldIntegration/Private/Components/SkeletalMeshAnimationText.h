@@ -83,6 +83,9 @@ private:
                                 bool& isFirst) noexcept;
     void AppendLayers(const SkeletalMeshGraphPlayback& playback) noexcept;
     void AppendMachines() noexcept;
+    // 상태 기계 machine의 전이 가운데 도는 것을 한 줄씩 쓴다. next는 trace_.transitions의 번호이고
+    // 쓴 만큼 나아간다.
+    void AppendTransitions(uint32 machine, NamePool& names, usize& next) noexcept;
     void AppendPlaybacks() noexcept;
     Result<void> AppendNodes() noexcept;
     void AppendNodeLabel(const AnimationTracedNode& traced) noexcept;

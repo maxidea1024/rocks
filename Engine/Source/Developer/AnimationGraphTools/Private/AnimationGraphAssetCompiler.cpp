@@ -8,7 +8,9 @@
 #include <AnimationGraph/AnimationGraph.h>
 #include <AnimationGraphTools/AnimationDocumentNodeRegistry.h>
 #include <AnimationGraphTools/AnimationGraphSignature.h>
+#include <AnimationGraphTools/AnimationGraphSourceMap.h>
 #include <AssetRuntime/Package.generated.h>
+#include <Core/Assert.h>
 #include <Core/Move.h>
 #include <CurveAssets/FloatCurveAsset.generated.h>
 #include <Object/ObjectRegistry.h>
@@ -106,10 +108,32 @@ Result<void> ReadAssets(ObjectRegistry& registry, const ObjectAccessContext& acc
     return Result<void>::Success();
 }
 
+// 적용한 서명이 있으면 문서에서 읽은 입력 pose와 파라미터를 그것으로 바꾼다.
+Result<void> UseAppliedSignature(Span<const AnimationGraphAppliedSignature> applied, AssetId graph,
+                                 AnimationGraphSignature& signature) noexcept {
+    for (const AnimationGraphAppliedSignature& entry : applied) {
+        if (!(entry.graph == graph)) {
+            continue;
+        }
+
+        ROCKS_ASSERT(entry.signature != nullptr);
+        signature.inputs.Clear();
+        signature.parameters.Clear();
+        if (auto copied = signature.inputs.TryAppend(entry.signature->inputs.View()); !copied) {
+            return copied;
+        }
+
+        return signature.parameters.TryAppend(entry.signature->parameters.View());
+    }
+
+    return Result<void>::Success();
+}
+
 // 불린 그래프의 정보와 서명을 모은다. out이 signatures의 원소를 가리킨다.
 Result<void> ReadCalledGraphs(ObjectRegistry& registry, const ObjectAccessContext& access,
                               const AnimationGraph& graph,
                               const AnimationDocumentNodeRegistry& nodes,
+                              Span<const AnimationGraphAppliedSignature> applied,
                               Array<AnimationGraphSignature>& signatures,
                               Array<AnimationGraphAssetInfo>& out) noexcept {
     Allocator& allocator = signatures.GetAllocator();
@@ -141,6 +165,12 @@ Result<void> ReadCalledGraphs(ObjectRegistry& registry, const ObjectAccessContex
             return done;
         }
 
+        if (auto used =
+                UseAppliedSignature(applied, AssetId{info.reference.asset}, *signature.Value());
+            !used) {
+            return used;
+        }
+
         // 자기를 바로 부르는 것이다.
         signature.Value()->recursive =
             signature.Value()->recursive || info.reference.asset == graph.Id().value;
@@ -160,16 +190,23 @@ Result<void> CompileAnimationGraphAsset(ObjectRegistry& registry, const ObjectAc
                                         const AnimationDocumentNodeRegistry& nodes,
                                         Allocator& allocator,
                                         nodegraph::GraphDiagnosticList& diagnostics,
-                                        Array<uint8>& out) noexcept {
+                                        Array<uint8>& out,
+                                        const AnimationGraphAssetCompileOptions& options) noexcept {
     using namespace animation_graph_asset_compiler;
     out.Clear();
+    if (options.sourceMap != nullptr) {
+        options.sourceMap->Clear();
+    }
+
     Array<AnimationGraphAssetInfo> assets(allocator);
     if (auto read = ReadAssets(registry, access, graph, assets); !read) {
         return read;
     }
 
     Array<AnimationGraphSignature> signatures(allocator);
-    if (auto read = ReadCalledGraphs(registry, access, graph, nodes, signatures, assets); !read) {
+    if (auto read = ReadCalledGraphs(registry, access, graph, nodes, options.appliedSignatures,
+                                     signatures, assets);
+        !read) {
         return read;
     }
 
@@ -182,14 +219,14 @@ Result<void> CompileAnimationGraphAsset(ObjectRegistry& registry, const ObjectAc
     const AnimationGraphCompileInput input{*document.Value(), graph.parameters.View(),
                                            assets.View(),     nodes.Registry(),
                                            nodes.Catalog(),   graph.Id().value};
-    return CompileAnimationGraph(input, allocator, diagnostics, out);
+    return CompileAnimationGraph(input, allocator, diagnostics, out, options.sourceMap);
 }
 
-Result<void> UpdateAnimationGraphProgram(ObjectRegistry& registry,
-                                         const ObjectAccessContext& access, ObjectHandle graph,
-                                         const AnimationDocumentNodeRegistry& nodes,
-                                         Allocator& allocator,
-                                         nodegraph::GraphDiagnosticList& diagnostics) noexcept {
+Result<void>
+UpdateAnimationGraphProgram(ObjectRegistry& registry, const ObjectAccessContext& access,
+                            ObjectHandle graph, const AnimationDocumentNodeRegistry& nodes,
+                            Allocator& allocator, nodegraph::GraphDiagnosticList& diagnostics,
+                            const AnimationGraphAssetCompileOptions& options) noexcept {
     auto borrowed = registry.Resolve<AnimationGraph>(access, graph);
     auto value =
         borrowed ? borrowed.Value().Get() : Result<AnimationGraph*>::Failure(borrowed.Error());
@@ -199,7 +236,7 @@ Result<void> UpdateAnimationGraphProgram(ObjectRegistry& registry,
 
     AnimationGraph& target = *value.Value();
     return CompileAnimationGraphAsset(registry, access, target, nodes, allocator, diagnostics,
-                                      target.program);
+                                      target.program, options);
 }
 
 } // namespace rocks

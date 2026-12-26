@@ -47,6 +47,9 @@ struct LayerSpec {
 };
 
 struct SlotRig : Rig {
+    explicit SlotRig(WorldKind kind = WorldKind::Game) noexcept : Rig(kind) {
+    }
+
     // slot 하나를 쓰는 2초짜리 컴포지션이다. pose는 내내 root x와 arm x다. morph가 0 이상이면 커브
     // m0에 그 값을 넣는다.
     MutableComposition Pose(StringView group, StringView slot, float rootX, float armX,

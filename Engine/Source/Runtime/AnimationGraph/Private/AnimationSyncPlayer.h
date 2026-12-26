@@ -37,6 +37,9 @@ public:
     bool IsSample() const noexcept;
     bool Loops() const noexcept;
 
+    // 편집기가 옮긴 재생인지다.
+    bool IsMoved() const noexcept;
+
     // 시간이 갈 수 있는지다. 길이가 0이면 아니다. Begin 뒤다. 아래도 같다.
     bool CanMove() const noexcept;
 

@@ -9,6 +9,7 @@
 #include <AnimationGraph/AnimationProgramLimits.h>
 #include <AnimationGraph/AnimationValueSlot.h>
 #include <AnimationGraphTools/AnimationGraphCatalog.h>
+#include <AnimationGraphTools/AnimationGraphSourceMap.h>
 #include <Core/Algorithms.h>
 #include <NodeGraph/GraphValidation.h>
 
@@ -551,33 +552,31 @@ Result<void>
 AnimationGraphCompilation::Report(Code code, uint32 node, Name pin, StringView message,
                                   nodegraph::GraphDiagnosticSeverity severity) noexcept {
     hasErrors_ = hasErrors_ || severity == nodegraph::GraphDiagnosticSeverity::Error;
-    Guid graph = input_.document.mainGraph;
-    Guid id{};
-    if (node != None) {
-        graph = scopes_[nodes_[node].scope].source->id;
-        id = nodes_[node].graph->id;
-        // 접힌 그래프에서 온 노드는 원래 그래프로 알린다.
-        const usize at =
-            algo::LowerBound(owners_.View(), id,
-                             [](const nodegraph::FlattenedNodeOwner& owner,
-                                const Guid& key) noexcept { return GuidLess(owner.node, key); });
-        if (at < owners_.Size() && owners_[at].node == id) {
-            graph = owners_[at].graph;
-        }
-    }
-
-    return diagnostics_.Add(severity, static_cast<uint32>(code), input_.asset, graph, id, pin,
-                            message);
+    const AnimationSourceNode source =
+        node != None ? SourceOf(node) : AnimationSourceNode{input_.document.mainGraph, Guid{}};
+    return diagnostics_.Add(severity, static_cast<uint32>(code), input_.asset, source.graph,
+                            source.node, pin, message);
 }
 
 Result<void> CompileAnimationGraph(const AnimationGraphCompileInput& input, Allocator& allocator,
-                                   nodegraph::GraphDiagnosticList& diagnostics,
-                                   Array<uint8>& out) noexcept {
+                                   nodegraph::GraphDiagnosticList& diagnostics, Array<uint8>& out,
+                                   AnimationGraphSourceMap* sourceMap) noexcept {
     out.Clear();
+    if (sourceMap != nullptr) {
+        sourceMap->Clear();
+    }
+
     AnimationGraphCompilation compilation(input, allocator, diagnostics);
     auto compiled = compilation.Run(out);
+    if (compiled && sourceMap != nullptr) {
+        compiled = compilation.FillSourceMap(out.View(), *sourceMap);
+    }
+
     if (!compiled) {
         out.Clear();
+        if (sourceMap != nullptr) {
+            sourceMap->Clear();
+        }
     }
 
     return compiled;

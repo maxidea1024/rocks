@@ -106,6 +106,40 @@ AnimationValueSlot AnimationValueEvaluator::Value(AnimationValueRef ref) const n
     return AnimationValueSlot();
 }
 
+Optional<AnimationValueSlot> AnimationValueEvaluator::ValueAt(AnimationValueRef ref,
+                                                              uint64 update) const noexcept {
+    using Found = Optional<AnimationValueSlot>;
+    switch (ref.Table()) {
+    case AnimationValueTable::Parameter:
+        return ref.Index() < parameters_.Size() ? Found(Value(ref)) : Found();
+    case AnimationValueTable::Constant:
+        return ref.Index() < data_->program->Constants().Size() ? Found(Value(ref)) : Found();
+    case AnimationValueTable::Result:
+        break;
+    default:
+        return Found();
+    }
+
+    if (ref.Index() >= results_.Size()) {
+        return Found();
+    }
+
+    // 결과의 자리는 명령의 순서다. 자리를 넘지 않는 마지막 명령이 그 결과를 낸다.
+    const Span<const AnimationValueCommand> commands = data_->program->Commands();
+    usize first = 0;
+    usize last = commands.Size();
+    while (last - first > 1) {
+        const usize middle = first + (last - first) / 2;
+        if (commands[middle].firstResult <= ref.Index()) {
+            first = middle;
+        } else {
+            last = middle;
+        }
+    }
+
+    return stamps_[first] == update ? Found(Value(ref)) : Found();
+}
+
 bool AnimationValueEvaluator::TakeInvalid() noexcept {
     const bool invalid = hasInvalid_;
     hasInvalid_ = false;

@@ -17,6 +17,8 @@ namespace animation_sync_groups {
 constexpr float AlwaysLeadScore = 2.0f;
 // 따르기만 하는 재생은 누적 가중에 이것을 더해 늘 뒤에 선다.
 constexpr float FollowScore = -2.0f;
+// 편집기가 막 옮긴 재생은 누구보다 앞에 서서 나머지를 데려간다(21.7.4절).
+constexpr float MovedScore = AlwaysLeadScore + 1.0f;
 // 가중이 이보다 크면 다 들어온 것이다.
 constexpr float FullWeight = 1.0f - 1.0e-5f;
 // 이보다 가까운 두 마커 좌표는 같은 지점이다.
@@ -71,6 +73,16 @@ Optional<AnimationSyncPoint> AnimationSyncGroups::Find(Name name, uint64 succeed
     }
 
     return Optional<AnimationSyncPoint>();
+}
+
+bool AnimationSyncGroups::FollowsComposition(Name name, uint64 succeeded) const noexcept {
+    for (const AnimationSyncGroup& group : groups_) {
+        if (group.name == name) {
+            return group.update == succeeded && group.followsComposition;
+        }
+    }
+
+    return false;
 }
 
 Result<void> AnimationSyncGroups::Advance(const AnimationSyncUpdate& update) noexcept {
@@ -179,7 +191,7 @@ Result<void> AnimationSyncGroups::Join(const AnimationSyncUpdate& update, uint32
     member.player = player;
     member.group = group.Value();
     member.role = role;
-    member.score = ScoreOf(role, weight);
+    member.score = playback.IsMoved() ? MovedScore : ScoreOf(role, weight);
     member.continues = WasRecent(sync.update, update.succeeded) && sync.group == name;
     return members_.TryPushBack(member);
 }
@@ -336,7 +348,7 @@ Result<void> AnimationSyncGroups::AdvanceGroup(const AnimationSyncUpdate& update
     const Member& leader = At(0);
     AnimationSyncPlayer& lead = players_[leader.player];
     const bool usesMemory = !composition && !leader.continues && !lead.IsSample() &&
-                            !lead.Record().settings.startAtOwnPosition &&
+                            !lead.IsMoved() && !lead.Record().settings.startAtOwnPosition &&
                             WasRecent(memory.update, update.succeeded);
     AnimationSyncMarkerTable::Track memoryTrack;
     bool usesMarkers = composition.HasValue();
@@ -408,6 +420,7 @@ Result<void> AnimationSyncGroups::AdvanceGroup(const AnimationSyncUpdate& update
     }
 
     memory.update = update.update;
+    memory.followsComposition = composition.HasValue();
     // 이끄는 클립이 그대로인 동안에는 참조 수를 건드리지 않는다.
     const SharedPtr<const AnimationClipData>* const clip = lead.SharedMarkerClip();
     if (clip == nullptr) {

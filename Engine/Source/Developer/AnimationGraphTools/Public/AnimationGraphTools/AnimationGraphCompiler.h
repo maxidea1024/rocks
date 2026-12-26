@@ -17,6 +17,7 @@ namespace rocks {
 
 class AnimationGraphCatalog;
 struct AnimationGraphSignature;
+struct AnimationGraphSourceMap;
 
 // 그래프가 쓸 수 있는 에셋 하나다. 컴파일러는 에셋을 열지 않으므로 부르는 쪽이 알려 준다.
 struct AnimationGraphAssetInfo {
@@ -56,6 +57,9 @@ struct AnimationGraphCompileInput {
 // 같은 입력에서는 같은 바이트가 나온다. 노드의 id와 문서 안의 순서가 달라도 이어진 모양과 속성이
 // 같으면 같다.
 //
+// sourceMap을 주면 프로그램의 번호가 어느 노드에서 왔는지 채운다(21.6절). 먼저 비운다. 표를
+// 받는지는 프로그램의 바이트를 바꾸지 않는다.
+//
 // 사용 예:
 //   nodegraph::GraphDiagnosticList diagnostics(allocator);
 //   Array<uint8> program(allocator);
@@ -66,10 +70,11 @@ struct AnimationGraphCompileInput {
 //
 // 오류: 문서가 잘못됨 InvalidArgument(오류 진단이 하나 이상 있다), 불린 그래프의 서명을 주지 않음
 // InvalidArgument(진단은 없다), catalog가 등록되지 않았거나 실행
-// 등록표보다 낡음 NotReady, 이름과 할당의 오류. 실패하면 out은 비어 있다.
+// 등록표보다 낡음 NotReady, 이름과 할당의 오류. 실패하면 out과 sourceMap은 비어 있다.
 // 스레드: 어디서나 된다. 입력을 읽기만 한다. 노드의 등록이 바뀌는 동안 부르지 않는다.
 ROCKS_ANIMATIONGRAPHTOOLS_API Result<void>
 CompileAnimationGraph(const AnimationGraphCompileInput& input, Allocator& allocator,
-                      nodegraph::GraphDiagnosticList& diagnostics, Array<uint8>& out) noexcept;
+                      nodegraph::GraphDiagnosticList& diagnostics, Array<uint8>& out,
+                      AnimationGraphSourceMap* sourceMap = nullptr) noexcept;
 
 } // namespace rocks

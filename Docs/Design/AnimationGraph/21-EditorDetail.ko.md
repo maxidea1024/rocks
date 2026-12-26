@@ -142,7 +142,7 @@ Result<void> AdvanceInEditor(double deltaSeconds) noexcept;
 
 - OnTick의 본문을 함께 쓴다. 순서를 두 벌로 적지 않는다. 물리의 끝 단계와 천을 등록하는 부분만 건너뛴다.
 - `TickContext`의 `frameIndex`는 `World::LastStep().frameIndex`다. root motion의 중복 진행과 skinning의 지난 프레임을 이 번호로 가른다.
-- **편집 시계.** 컴포넌트가 `AdvanceInEditor`에 준 시간의 합을 갖는다. 편집 World에서 그래프의 `worldSeconds`는 늘 이 시계다. 읽는 곳이 셋이고(주 그래프의 갱신, 후처리의 갱신, `RequestAnimationTransition`) 한 함수로 모은다. 그래야 멈춘 동안 요청의 유지 시간과 `minTimeBeforeReentry`가 함께 멈춘다. `Reset`하거나 새 그래프가 들어와도 0으로 돌리지 않는다. 시계가 뒤로 가면 남은 요청의 시각이 미래가 된다.
+- **편집 시계.** 컴포넌트가 진행한 시간의 합을 갖는다. 종류가 `Editor`나 `Preview`인 World에서 그래프의 `worldSeconds`는 늘 이 시계다. 읽는 곳이 셋이고(주 그래프의 갱신, 후처리의 갱신, `RequestAnimationTransition`) 한 함수로 모은다. 그래야 멈춘 동안 요청의 유지 시간과 `minTimeBeforeReentry`가 함께 멈춘다. `Reset`하거나 새 그래프가 들어와도 0으로 돌리지 않는다. 시계가 뒤로 가면 남은 요청의 시각이 미래가 된다. `Preview` World는 `World::Tick`으로 돌 수도 있으므로(썸네일) `OnTick`이 진행한 시간도 같은 시계에 더한다.
 - 이벤트는 로그가 아니라 화면 아래쪽에 이름을 잠깐 보인다. 이벤트의 동작(소리, 효과)은 하지 않는다. 컴포지션 편집기가 필요로 하면 ACM10에서 더한다.
 
 | 조작 | 동작 |
@@ -246,7 +246,7 @@ struct AnimationSourceValue {
 
 ### 21.7.2 자료
 
-`SkeletalMeshComponent`에 `CollectAnimationTrace(source, out)`를 더한다. `source`는 주 그래프인지 후처리 그래프인지다. 도는 그래프가 없으면 `NotReady`다. 편집기는 프레임마다 한 번 부르고, 대상의 경로에 해당하는 그래프의 것만 쓴다. 보이지 않는 창은 부르지 않는다. 모은 것에는 연결의 포인터가 있으므로 그 프레임 안에서만 쓴다. `AnimationGraphTrace`에 도는 전이를 더한다.
+`SkeletalMeshComponent`에 `CollectAnimationTrace(role, out)`를 더한다. `role`은 주 그래프인지 후처리 그래프인지다. 도는 그래프가 없으면 `NotReady`다. 후처리가 LOD 때문에 쉬는 동안도 같다. 편집기는 프레임마다 한 번 부르고, 대상의 경로에 해당하는 그래프의 것만 쓴다. 보이지 않는 창은 부르지 않는다. 모은 것에는 연결의 포인터가 있으므로 그 프레임 안에서만 쓴다. `AnimationGraphTrace`에 도는 전이를 더한다.
 
 ```cpp
 // 마지막 갱신에 섞고 있던 전이 하나다(AnimationGraphTrace::transitions).
@@ -256,6 +256,8 @@ struct AnimationTracedTransition {
     // 상태 기계 안의 번호다. 떠난 상태, 도착하는 상태, 섞는 방법을 정한 마지막 전이다.
     uint32 from = 0;
     uint32 to = 0;
+    Name fromName;
+    Name toName;
     uint32 transition = 0;
     // 지나온 전이다. AnimationGraphTrace::steps의 범위이고 지나온 순서다. 마지막은 transition이다.
     uint32 firstStep = 0;
@@ -274,7 +276,7 @@ struct AnimationTracedTransition {
 - `AnimationTracedMachine`에 프로그램에서 상태 기계의 번호를, `AnimationTracedState`에 상태 기계 안의 상태 번호를 더한다. 이름으로 찾지 않아도 된다. 지금 상태가 분기점이면 `state`는 비어 있으므로 지금 상태의 번호도 상태 기계에 적는다.
 - 글(20.4절)에도 도는 전이를 한 줄로 더한다: `transition Walk -> Run 0.12/0.20s 60%`. 게임플레이 디버거에도 나온다.
 
-값의 지금 값은 물은 핀만 읽는다. `AnimationGraphInstance::TracedValue(graph, value)`가 대응표의 `AnimationValueRef`를 받아 마지막 갱신의 값을 준다. `graph`는 `AnimationGraphTrace::graphs`의 번호다. 명령의 결과는 그 갱신에 계산했을 때만 있고, 파라미터는 늘 있다. 조건은 한 갱신에 여러 번 계산할 수 있다(전이를 이어서 탈 때). 그때는 마지막에 계산한 값이다. 값을 보이려고 계산하지 않는다. 계산하면 따라가기 같은 값 노드의 상태가 달라진다.
+값의 지금 값은 물은 핀만 읽는다. `AnimationGraphInstance::TracedValue(graph, value)`가 대응표의 `AnimationValueRef`를 받아 마지막 갱신의 값을 준다. `graph`는 `AnimationGraphTrace::graphs`의 번호다. 컴포넌트의 것은 `TracedAnimationValue(role, graph, value)`다. 명령의 결과는 그 갱신에 계산했을 때만 있고, 파라미터는 늘 있다. 조건은 한 갱신에 여러 번 계산할 수 있다(전이를 이어서 탈 때). 그때는 마지막에 계산한 값이다. 값을 보이려고 계산하지 않는다. 계산하면 따라가기 같은 값 노드의 상태가 달라진다.
 
 ### 21.7.3 보이는 것
 

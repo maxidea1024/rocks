@@ -14,4 +14,7 @@ public sealed class AnimationGraph : EngineModuleRules
     // AnimationRuntime: clip and blend playback data. NodeGraph: the editor-only document field and node property records. CurveAssets:
     // the curve table of the curve nodes. The tests build clips with the test support headers of AnimationRuntime.
     protected override string[] PublicDependencies => ["AnimationRuntime", "CurveAssets", "NodeGraph"];
+
+    // ContentHashing: the program hash the editor compares with its own compiled document (editor data builds only).
+    protected override string[] PrivateDependencies => ["ContentHashing"];
 }

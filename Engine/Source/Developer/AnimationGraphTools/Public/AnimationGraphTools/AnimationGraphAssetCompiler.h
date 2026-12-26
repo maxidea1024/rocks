@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AnimationGraphTools/AnimationGraphAssetCompileOptions.h>
 #include <AnimationGraphTools/AnimationGraphCompiler.h>
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
@@ -28,7 +29,8 @@ ROCKS_ANIMATIONGRAPHTOOLS_API Result<void>
 CompileAnimationGraphAsset(ObjectRegistry& registry, const ObjectAccessContext& access,
                            const AnimationGraph& graph, const AnimationDocumentNodeRegistry& nodes,
                            Allocator& allocator, nodegraph::GraphDiagnosticList& diagnostics,
-                           Array<uint8>& out) noexcept;
+                           Array<uint8>& out,
+                           const AnimationGraphAssetCompileOptions& options = {}) noexcept;
 
 // 컴파일해서 graph의 프로그램에 넣는다. 편집기가 저장하거나 미리 볼 때, 배열을 맞춘 뒤에 부른다.
 // 실패하면 프로그램을 비운다. 옛 프로그램이 새 문서인 것처럼 재생되지 않게 하기 위해서다.
@@ -42,8 +44,8 @@ CompileAnimationGraphAsset(ObjectRegistry& registry, const ObjectAccessContext& 
 ROCKS_ANIMATIONGRAPHTOOLS_API Result<void>
 UpdateAnimationGraphProgram(ObjectRegistry& registry, const ObjectAccessContext& access,
                             ObjectHandle graph, const AnimationDocumentNodeRegistry& nodes,
-                            Allocator& allocator,
-                            nodegraph::GraphDiagnosticList& diagnostics) noexcept;
+                            Allocator& allocator, nodegraph::GraphDiagnosticList& diagnostics,
+                            const AnimationGraphAssetCompileOptions& options = {}) noexcept;
 
 #endif // ROCKS_WITH_EDITOR_DATA
 

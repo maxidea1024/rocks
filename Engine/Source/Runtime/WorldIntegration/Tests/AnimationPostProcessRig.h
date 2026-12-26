@@ -40,6 +40,9 @@ struct PostSpec {
 };
 
 struct PostRig : LayerRig {
+    explicit PostRig(WorldKind kind = WorldKind::Game) noexcept : LayerRig(kind) {
+    }
+
     // 입력 pose에 Strength(기본값 1)만큼 arm 이동을 더하는 그래프다. 실패하면 시험이 실패하고
     // null이다.
     MutableGraph NewPost(const PostSpec& spec = {}, AssetId asset = PostAsset) noexcept {

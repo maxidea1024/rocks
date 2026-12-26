@@ -18,6 +18,8 @@ void AnimationGraphTrace::Clear() noexcept {
     playbacks.Clear();
     machines.Clear();
     states.Clear();
+    transitions.Clear();
+    steps.Clear();
 }
 
 const AnimationTracedNode* AnimationGraphTrace::FindNode(uint32 graph, uint32 node) const noexcept {
@@ -139,6 +141,15 @@ Result<void> AnimationGraphInstance::TraceMachines(const AnimationGraphUnit& uni
         traced.node = static_cast<uint32>(node - out.nodes.Data());
         traced.state = current.isJunction ? Name() : current.name;
         traced.seconds = found->node->Seconds();
+        traced.machine = index;
+        traced.stateIndex = found->state;
+        const Span<const uint32> path = found->node->LastPath();
+        traced.firstStep = static_cast<uint32>(out.steps.Size());
+        traced.stepCount = static_cast<uint32>(path.Size());
+        if (auto added = out.steps.TryAppend(path); !added) {
+            return added;
+        }
+
         if (auto added = out.machines.TryPushBack(traced); !added) {
             return added;
         }
@@ -146,6 +157,7 @@ Result<void> AnimationGraphInstance::TraceMachines(const AnimationGraphUnit& uni
         for (uint32 state = 0; state < found->machine->states.Size(); ++state) {
             AnimationTracedState shown;
             shown.machine = static_cast<uint32>(out.machines.Size() - 1);
+            shown.state = state;
             shown.name = found->machine->states[state].name;
             shown.weight = found->node->Weight(state);
             if (found->machine->states[state].isJunction || !(shown.weight > 0.0f)) {
@@ -156,9 +168,53 @@ Result<void> AnimationGraphInstance::TraceMachines(const AnimationGraphUnit& uni
                 return added;
             }
         }
+
+        if (auto traced = TraceTransitions(*found, out); !traced) {
+            return traced;
+        }
     }
 
     return Result<void>::Success();
+}
+
+Result<void> AnimationGraphInstance::TraceTransitions(const AnimationFoundState& found,
+                                                      AnimationGraphTrace& out) const noexcept {
+    const Span<const AnimationActiveTransition> active = found.node->ActiveTransitions();
+    for (uint32 index = 0; index < active.Size(); ++index) {
+        const AnimationActiveTransition& transition = active[index];
+        const Span<const uint32> path = found.node->ActivePath(index);
+        AnimationTracedTransition traced;
+        traced.machine = static_cast<uint32>(out.machines.Size() - 1);
+        traced.from = transition.from;
+        traced.to = transition.to;
+        traced.fromName = found.machine->states[transition.from].name;
+        traced.toName = found.machine->states[transition.to].name;
+        traced.transition = transition.transition;
+        traced.firstStep = static_cast<uint32>(out.steps.Size());
+        traced.stepCount = static_cast<uint32>(path.Size());
+        traced.seconds = transition.elapsed;
+        traced.duration = transition.seconds;
+        traced.alpha = transition.alpha;
+        if (auto added = out.steps.TryAppend(path); !added) {
+            return added;
+        }
+
+        if (auto added = out.transitions.TryPushBack(traced); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Optional<AnimationValueSlot>
+AnimationGraphInstance::TracedValue(uint32 graph, AnimationValueRef value) const noexcept {
+    ROCKS_ASSERT(unit_);
+    if (status_ != Status::Ready || graph >= units_.Size()) {
+        return Optional<AnimationValueSlot>();
+    }
+
+    return units_[graph]->Values().ValueAt(value, succeeded_);
 }
 
 Result<void> AnimationGraphInstance::TracePlaybacks(AnimationGraphTrace& out) const noexcept {

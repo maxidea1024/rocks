@@ -233,6 +233,10 @@ public:
     // 앞 갱신이 끝났을 때의 남은 시간이다. enteredUpdate는 상태에 들어간 갱신의 번호다.
     AnimationRemainingTime RemainingTime(const AnimationMachineState& state,
                                          uint64 enteredUpdate) const noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    // 번호가 update인 갱신에 machine이 state로 들어가게 한다.
+    void ForceState(uint32 machine, uint32 state, uint64 update) noexcept;
+#endif
     // 이 단위의 모든 상태 기계에 요청을 더하고 뺀다. 인자는 부르는 쪽이 검사했다.
     void AddTransitionRequest(Name name, const AnimationTransitionRequestOptions& options,
                               double worldSeconds) noexcept;

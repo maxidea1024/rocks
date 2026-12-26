@@ -85,6 +85,10 @@ bool AnimationSyncPlayer::IsSample() const noexcept {
     return clip_ != nullptr ? clip_->sample_ : blend_->sample_;
 }
 
+bool AnimationSyncPlayer::IsMoved() const noexcept {
+    return clip_ != nullptr && !clip_->sample_ && clip_->IsMoved();
+}
+
 bool AnimationSyncPlayer::Loops() const noexcept {
     return clip_ != nullptr ? clip_->loop_ : blend_->loop_;
 }

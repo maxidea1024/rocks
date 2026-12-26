@@ -339,6 +339,7 @@ void SkeletalMeshAnimationText::AppendMachines() noexcept {
 
     // 상태는 상태 기계의 순서로 모여 있다.
     usize state = 0;
+    usize transition = 0;
     for (uint32 index = 0; index < trace_.machines.Size(); ++index) {
         const AnimationTracedMachine& machine = trace_.machines[index];
         NamePool& names = ProgramOf(trace_.nodes[machine.node].graph).Names();
@@ -360,6 +361,22 @@ void SkeletalMeshAnimationText::AppendMachines() noexcept {
         }
 
         marks.Close();
+        EndLine();
+        AppendTransitions(index, names, transition);
+    }
+}
+
+void SkeletalMeshAnimationText::AppendTransitions(uint32 machine, NamePool& names,
+                                                  usize& next) noexcept {
+    for (; next < trace_.transitions.Size() && trace_.transitions[next].machine == machine;
+         ++next) {
+        const AnimationTracedTransition& transition = trace_.transitions[next];
+        out_.Append("    transition ");
+        AppendName(&names, transition.fromName);
+        out_.Append(" -> ");
+        AppendName(&names, transition.toName);
+        out_.AppendFormat(" {:.2f}/{:.2f}s {:.0f}%", transition.seconds, transition.duration,
+                          skeletal_mesh_animation_text::Percent(transition.alpha));
         EndLine();
     }
 }

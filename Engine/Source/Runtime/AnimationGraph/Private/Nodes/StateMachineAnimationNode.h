@@ -5,6 +5,7 @@
 #include "../AnimationTransitionRequests.h"
 
 #include <AnimationGraph/AnimationProgramLimits.h>
+#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -58,7 +59,12 @@ public:
     using Shared = StateMachineShared;
 
     explicit StateMachineNode(Allocator& allocator) noexcept
-        : states_(allocator), search_(allocator), requests_(allocator), boneWeights_(allocator) {
+        : states_(allocator), search_(allocator), requests_(allocator), boneWeights_(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+          ,
+          paths_(allocator)
+#endif
+    {
     }
 
     Result<void> Create(const AnimationGraphBinding& binding, const Settings& machine,
@@ -98,6 +104,27 @@ public:
 
     // 진행 중인 그 전이 가운데 가장 새것이다. 없으면 nullptr이다.
     const AnimationActiveTransition* NewestActive(uint32 transition) const noexcept;
+
+    // 진행 중인 전이다. 오래된 것이 앞이다.
+    Span<const AnimationActiveTransition> ActiveTransitions() const noexcept {
+        return Span<const AnimationActiveTransition>(active_, activeCount_);
+    }
+
+    // ActiveTransitions의 index가 지나온 전이다. 분기점을 거친 순서이고 마지막이 그 전이다. 편집기
+    // 자료가 없으면 마지막만 있다.
+    Span<const uint32> ActivePath(uint32 index) const noexcept;
+    // 지금 상태로 들어올 때 지나온 전이다. 처음 상태나
+    // ForceState가 정한 상태에 있거나 편집기 자료가 없으면 비어 있다.
+    Span<const uint32> LastPath() const noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 번호가 update인 갱신에 섞지 않고 state로 들어가게 한다(21.7.4절). 다른 갱신이 먼저 오면
+    // 버린다. 분기점은 줄 수 없다.
+    void ForceState(uint32 state, uint64 update) noexcept {
+        forcedState_ = state;
+        forcedUpdate_ = update;
+    }
+#endif
 
     // 이 상태 기계에 온 전이 요청이다.
     AnimationTransitionRequests& Requests() noexcept {
@@ -153,6 +180,18 @@ private:
                         const Shared& shared, const FoundTransition& found, bool blends) noexcept;
     void Enter(AnimationUpdateContext& update, Context& context, const Settings& machine,
                uint32 state) noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    // 섞지 않고 state로 간다. 오류: 할당 실패. 그때 상태는 그대로다.
+    Result<void> EnterForcedState(AnimationUpdateContext& update, Context& context,
+                                  const Settings& machine, uint32 state) noexcept;
+    // paths_의 row번째 자리다.
+    uint32* PathRow(uint32 row) noexcept {
+        return paths_.Data() + static_cast<usize>(row) * pathLimit_;
+    }
+
+    // 방금 찾은 길을 row번째 자리에 적는다.
+    void RecordPath(uint32 row, const FoundTransition& found) noexcept;
+#endif
     // 방금 찾은 길의 조건들이 읽은 요청을 쓴 것으로 친다.
     void UseRequests(const FoundTransition& found) noexcept;
     // 새 전이가 섞을 시간이다.
@@ -162,8 +201,8 @@ private:
     // --- 섞기 ---
     void ComputeWeights(const AnimationGraphBinding& binding, const Settings& machine) noexcept;
     void RemoveOldest(uint32 count) noexcept;
-    // 끝난 전이를 지우고 알린다.
-    Result<void> Finish(Context& context, const Settings& machine) noexcept;
+    // 끝난 전이를 지우고 알린다. isForced면 전이 없이 지금 상태에 다 들어온 것이다.
+    Result<void> Finish(Context& context, const Settings& machine, bool isForced) noexcept;
     void UpdateInputs(AnimationUpdateContext& update, const Settings& machine) noexcept;
     // index보다 뒤에 같은 전이가 또 있는지다.
     bool IsRepeated(uint32 index) const noexcept;
@@ -198,6 +237,17 @@ private:
     bool warnedBlocked_ = false;
     bool warnedTooMany_ = false;
     bool warnedRequests_ = false;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 진행 중인 전이마다, 그리고 마지막으로 탄 전이의 길이 한 줄씩이다. 길 하나는 pathLimit_까지다.
+    static constexpr uint32 LastPathRow = AnimationMaxActiveTransitions;
+    Array<uint32> paths_;
+    uint32 pathCounts_[AnimationMaxActiveTransitions + 1] = {};
+    uint32 pathLimit_ = 0;
+    // ForceState가 정한다. 0은 없음이다.
+    uint64 forcedUpdate_ = 0;
+    uint32 forcedState_ = 0;
+#endif
 };
 
 } // namespace rocks::animation_nodes

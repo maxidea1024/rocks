@@ -8,6 +8,7 @@
 #include <AnimationGraph/AnimationProgramLimits.h>
 #include <AnimationRuntime/SharedAnimationClipReader.h>
 #include <AssetRuntime/Package.generated.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
@@ -309,6 +310,9 @@ Result<void> GraphReader::Read(const AnimationGraph& graph, AnimationGraphData& 
 
     out.asset = graph.Id();
     out.program = Move(program.Value());
+#if ROCKS_WITH_EDITOR_DATA
+    out.programHash = ContentHasher::Hash(graph.program.View());
+#endif
     if (auto checked = CheckAllReferences(registry_, access_, graph, out.program->References());
         !checked) {
         return checked;

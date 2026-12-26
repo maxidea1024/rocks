@@ -327,7 +327,7 @@ Result<void> SkeletalMeshComponent::RequestAnimationTransition(
 
     // 재생하기 전의 요청은 첫 갱신의 시각을 쓴다.
     const auto request = [&](SkeletalMeshGraphPlayback& playback, Name asked) noexcept {
-        const double now = playback.IsPlaying() ? GetWorld().Clock().GameTimeSeconds() : 0.0;
+        const double now = playback.IsPlaying() ? AnimationClockSeconds() : 0.0;
         return playback.RequestTransition(asked, options, now);
     };
     if (NamePool* const names = AnimationNames()) {
@@ -525,7 +525,7 @@ Result<void> SkeletalMeshComponent::UpdateAnimationGraph(double deltaSeconds,
     const bool isEverything = rootMotionMode_ == rocks::RootMotionMode::Everything;
     AnimationGraphStep step;
     step.deltaSeconds = deltaSeconds * static_cast<double>(globalAnimRateScale_);
-    step.worldSeconds = GetWorld().Clock().GameTimeSeconds();
+    step.worldSeconds = AnimationClockSeconds();
     step.worldDeltaSeconds = deltaSeconds;
     step.lod = PredictedLod();
     step.compositions = animationCompositions_ ? &animationCompositions_->Player() : nullptr;

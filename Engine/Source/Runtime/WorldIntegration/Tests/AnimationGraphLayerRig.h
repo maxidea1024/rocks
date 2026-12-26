@@ -42,6 +42,9 @@ struct CallNode {
 };
 
 struct LayerRig : StateRig {
+    explicit LayerRig(WorldKind kind = WorldKind::Game) noexcept : StateRig(kind) {
+    }
+
     // arm을 내내 arm에 두는 그래프다.
     MutableGraph NewArm(float arm, AssetId asset) noexcept {
         MutableGraph graph = NewEmpty(asset);

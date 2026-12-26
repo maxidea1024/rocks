@@ -70,6 +70,9 @@ struct GraphSpec {
 };
 
 struct GraphRig : BlendRig {
+    explicit GraphRig(WorldKind kind = WorldKind::Game) noexcept : BlendRig(kind) {
+    }
+
     // --- 자료 ---
 
     // arm을 내내 arm에 두는 1초짜리 클립이다. speed가 0이 아니면 root가 그 속도로 움직인다.

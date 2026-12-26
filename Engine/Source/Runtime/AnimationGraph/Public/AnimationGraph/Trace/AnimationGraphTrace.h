@@ -5,6 +5,7 @@
 #include <AnimationGraph/Trace/AnimationTracedNode.h>
 #include <AnimationGraph/Trace/AnimationTracedPlayback.h>
 #include <AnimationGraph/Trace/AnimationTracedState.h>
+#include <AnimationGraph/Trace/AnimationTracedTransition.h>
 #include <Core/Containers/Array.h>
 
 namespace rocks {
@@ -22,7 +23,7 @@ namespace rocks {
 struct ROCKS_ANIMATIONGRAPH_API AnimationGraphTrace {
     explicit AnimationGraphTrace(Allocator& allocator) noexcept
         : graphs(allocator), nodes(allocator), playbacks(allocator), machines(allocator),
-          states(allocator) {
+          states(allocator), transitions(allocator), steps(allocator) {
     }
 
     void Clear() noexcept;
@@ -43,6 +44,10 @@ struct ROCKS_ANIMATIONGRAPH_API AnimationGraphTrace {
     Array<AnimationTracedMachine> machines;
     // 상태 기계 순서이고, 그 안에서는 상태의 순서다.
     Array<AnimationTracedState> states;
+    // 상태 기계 순서이고, 그 안에서는 시작한 순서다.
+    Array<AnimationTracedTransition> transitions;
+    // 지나온 전이다. 상태 기계 안의 번호이고 지나온 순서다. transitions와 machines가 범위를 갖는다.
+    Array<uint32> steps;
 };
 
 } // namespace rocks

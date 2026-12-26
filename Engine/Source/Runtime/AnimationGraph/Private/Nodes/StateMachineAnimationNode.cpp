@@ -93,6 +93,13 @@ Result<void> StateMachineNode::Create(const AnimationGraphBinding& binding, cons
         return reserved;
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    pathLimit_ = machine.junctionCount + 1;
+    if (auto sized = paths_.TryResize(static_cast<usize>(LastPathRow + 1) * pathLimit_); !sized) {
+        return sized;
+    }
+#endif
+
     if (shared.HasProfiles()) {
         if (auto sized = boneWeights_.TryResize(binding.Bones().BoneCount()); !sized) {
             return sized;
@@ -117,6 +124,10 @@ void StateMachineNode::Reset() noexcept {
     started_ = false;
     entering_ = 0;
     removed_ = false;
+#if ROCKS_WITH_EDITOR_DATA
+    pathCounts_[LastPathRow] = 0;
+    forcedUpdate_ = 0;
+#endif
 }
 
 bool StateMachineNode::MakesInertialRequests(const Settings& machine) noexcept {
@@ -159,7 +170,18 @@ Result<void> StateMachineNode::Update(AnimationUpdateContext& update, const Sett
         }
     }
 
-    for (uint32 count = 0; count < machine.maxTransitionsPerFrame; ++count) {
+    bool isForced = false;
+#if ROCKS_WITH_EDITOR_DATA
+    isForced = forcedUpdate_ != 0 && forcedUpdate_ == context.UpdateNumber();
+    forcedUpdate_ = 0;
+    if (isForced) {
+        if (auto entered = EnterForcedState(update, context, machine, forcedState_); !entered) {
+            return entered;
+        }
+    }
+#endif
+
+    for (uint32 count = 0; count < machine.maxTransitionsPerFrame && !isForced; ++count) {
         const Optional<FoundTransition> found = FindTransition(update, context, machine);
         if (!found) {
             break;
@@ -185,7 +207,7 @@ Result<void> StateMachineNode::Update(AnimationUpdateContext& update, const Sett
         active_[index].elapsed += update.DeltaSeconds();
     }
 
-    if (auto finished = Finish(context, machine); !finished) {
+    if (auto finished = Finish(context, machine, isForced); !finished) {
         return finished;
     }
 
@@ -416,6 +438,9 @@ Result<void> StateMachineNode::Follow(AnimationUpdateContext& update, Context& c
         active.to = transition.target;
         active.transition = found.transition;
         active.seconds = BlendSeconds(transition, found.lateSeconds);
+#if ROCKS_WITH_EDITOR_DATA
+        RecordPath(activeCount_, found);
+#endif
         ++activeCount_;
         // 이미 진행 중이던 전이 그래프도 처음부터 다시 한다(UE와 같다).
         if (transition.mode == AnimationTransitionMode::Custom) {
@@ -423,11 +448,79 @@ Result<void> StateMachineNode::Follow(AnimationUpdateContext& update, Context& c
         }
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    RecordPath(LastPathRow, found);
+#endif
     UseRequests(found);
     Enter(update, context, machine, transition.target);
     // 이어지는 전이가 목적지의 가중을 본다.
     ComputeWeights(update.Binding(), machine);
     return Result<void>::Success();
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> StateMachineNode::EnterForcedState(AnimationUpdateContext& update, Context& context,
+                                                const Settings& machine, uint32 state) noexcept {
+    const AnimationMachineState& previous = machine.states[current_];
+    const AnimationMachineState& next = machine.states[state];
+    if (activeCount_ > 0) {
+        const uint32 newest = active_[activeCount_ - 1].transition;
+        if (auto sent = context.Notify(machine.transitions[newest].interruptedEvent); !sent) {
+            return sent;
+        }
+    }
+
+    if (!previous.isJunction) {
+        if (auto sent = context.Notify(previous.exitedEvent); !sent) {
+            return sent;
+        }
+    }
+
+    if (auto sent = context.Notify(next.enteredEvent); !sent) {
+        return sent;
+    }
+
+    const Name previousName = previous.isJunction ? Name() : previous.name;
+    if (auto recorded = context.RecordChange(previousName, next.name); !recorded) {
+        return recorded;
+    }
+
+    // 가려진 상태는 Finish가 알린다.
+    RemoveOldest(activeCount_);
+    removed_ = true;
+    pathCounts_[LastPathRow] = 0;
+    Enter(update, context, machine, state);
+    return Result<void>::Success();
+}
+
+void StateMachineNode::RecordPath(uint32 row, const FoundTransition& found) noexcept {
+    // 찾기가 끝난 스택의 첫 단계는 떠난 상태이고 나머지가 지나온 분기점이다.
+    uint32* const path = PathRow(row);
+    uint32 count = 0;
+    for (usize step = 1; step < search_.Size(); ++step) {
+        path[count++] = search_[step].transition;
+    }
+
+    path[count++] = found.transition;
+    pathCounts_[row] = count;
+}
+#endif
+
+Span<const uint32> StateMachineNode::ActivePath(uint32 index) const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    return paths_.View().Slice(static_cast<usize>(index) * pathLimit_, pathCounts_[index]);
+#else
+    return Span<const uint32>(&active_[index].transition, 1);
+#endif
+}
+
+Span<const uint32> StateMachineNode::LastPath() const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    return paths_.View().Slice(static_cast<usize>(LastPathRow) * pathLimit_,
+                               pathCounts_[LastPathRow]);
+#else
+    return Span<const uint32>();
+#endif
 }
 
 // --- 섞기 ---
@@ -467,13 +560,23 @@ void StateMachineNode::ComputeWeights(const AnimationGraphBinding& binding,
 void StateMachineNode::RemoveOldest(uint32 count) noexcept {
     for (uint32 index = count; index < activeCount_; ++index) {
         active_[index - count] = active_[index];
+#if ROCKS_WITH_EDITOR_DATA
+        const uint32* const path = PathRow(index);
+        uint32* const moved = PathRow(index - count);
+        for (uint32 step = 0; step < pathCounts_[index]; ++step) {
+            moved[step] = path[step];
+        }
+
+        pathCounts_[index - count] = pathCounts_[index];
+#endif
     }
 
     activeCount_ -= count;
     removed_ = removed_ || count > 0;
 }
 
-Result<void> StateMachineNode::Finish(Context& context, const Settings& machine) noexcept {
+Result<void> StateMachineNode::Finish(Context& context, const Settings& machine,
+                                      bool isForced) noexcept {
     uint32 finished = activeCount_;
     while (finished > 0 && active_[finished - 1].elapsed < active_[finished - 1].seconds) {
         --finished;
@@ -511,7 +614,9 @@ Result<void> StateMachineNode::Finish(Context& context, const Settings& machine)
         if (auto sent = context.Notify(machine.transitions[newest].endedEvent); !sent) {
             return sent;
         }
+    }
 
+    if (newestFinished || isForced) {
         if (auto sent = context.Notify(machine.states[current_].fullyBlendedInEvent); !sent) {
             return sent;
         }

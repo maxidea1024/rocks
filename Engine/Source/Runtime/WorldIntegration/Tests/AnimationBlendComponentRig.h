@@ -40,7 +40,7 @@ constexpr float ArmAt(float x) noexcept {
 }
 
 struct BlendRig : SlotRig {
-    BlendRig() noexcept {
+    explicit BlendRig(WorldKind kind = WorldKind::Game) noexcept : SlotRig(kind) {
         ready = ready && MakeRoot();
     }
 

@@ -13,6 +13,7 @@
 #include <AnimationGraph/AnimationStateWarning.h>
 #include <AnimationGraph/AnimationSyncPoint.h>
 #include <AnimationGraph/AnimationSyncWarning.h>
+#include <AnimationGraph/AnimationValueRef.h>
 #include <AnimationGraph/AnimationValueSlot.h>
 #include <AnimationGraph/AnimationValueType.h>
 #include <AnimationRuntime/Blend/AnimationBlendEventHit.h>
@@ -25,6 +26,7 @@
 #include <AnimationRuntime/RootMotionAccumulator.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
@@ -244,6 +246,35 @@ public:
     // 오류: 할당 실패. 그때 out은 비어 있다. 사용 예: AnimationGraphTrace.h.
     Result<void> CollectTrace(AnimationGraphTrace& out) const noexcept;
 
+    // 마지막 갱신에 value가 가졌던 값이다(21.7.2절). graph는 AnimationGraphTrace::graphs의 번호다.
+    // 값을 새로 계산하지 않는다. 파라미터가 아니면 그 갱신에 계산했을 때만 있다. 갱신한 적이
+    // 없거나, 마지막 갱신이 실패했거나, 그런 자리가 없으면 비어 있다. value는 도는 프로그램의
+    // 것이어야 뜻이 있다(AnimationGraphData::programHash).
+    Optional<AnimationValueSlot> TracedValue(uint32 graph, AnimationValueRef value) const noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집기가 도는 그래프를 바꾸는 함수다(21.7.4절). 다음 갱신에만 듣는다. 그 갱신에 상태 기계나
+    // 노드가 돌지 않거나, 그 전에 Reset하거나 레이어가 바뀌면 버린다.
+
+    // 상태 기계가 섞지 않고 state로 들어간다. 도는 전이는 버리고, 그 갱신에는 조건을 보지 않는다.
+    // 알림은 보통 전이와 같이 낸다. machine은 CurrentState의 것과 같은 경로다. 오류: 그런 상태
+    // 기계나 상태가 없음(분기점도 같다) NotFound, 마지막 갱신에 돌지 않았거나 실패했음 NotReady.
+    Result<void> DebugSetState(Name machine, Name state) noexcept;
+
+    // 스스로 시간이 가는 클립 재생을 seconds로 옮긴다. 거기서부터 그 갱신의 시간만큼 간다. 건너뛴
+    // 구간의 이벤트는 내지 않는다. 동기 그룹에 있으면 그 갱신을 이끌어 나머지가 따른다. 한 노드에
+    // 재생이 여럿이면 몫이 가장 큰 것을 옮긴다. 범위를 넘은 시간은 끝으로 자른다.
+    //
+    // graph는 그래프의 경로다. program은 그 그래프의 AnimationGraphData::programHash이고 node는 그
+    // 프로그램의 pose 노드 번호다.
+    //
+    // 오류: 유한하지 않은 시간 InvalidArgument, 그런 그래프나 클립 재생이 없음 NotFound, 마지막
+    // 갱신에 돌지 않았거나 실패했음과 다른 프로그램이 돎 NotReady, 컴포지션이 이끄는 동기 그룹에
+    // 있음 Unsupported.
+    Result<void> DebugSetPlaybackPosition(Name graph, const ContentHash& program, uint32 node,
+                                          double seconds) noexcept;
+#endif
+
     // 평가에 쓰는 버퍼다. 진단과 시험이 수를 본다.
     const AnimationPoseBufferPool& Buffers() const noexcept {
         return buffers_;
@@ -322,6 +353,9 @@ private:
     Result<void> TraceMachines(const AnimationGraphUnit& unit,
                                AnimationGraphTrace& out) const noexcept;
     Result<void> TracePlaybacks(AnimationGraphTrace& out) const noexcept;
+    // out의 마지막 상태 기계인 found의 전이를 더한다.
+    Result<void> TraceTransitions(const AnimationFoundState& found,
+                                  AnimationGraphTrace& out) const noexcept;
 
     // --- 평가 ---
     Result<void> SizeWorkPose(Array<Transform3f>& pose) noexcept;

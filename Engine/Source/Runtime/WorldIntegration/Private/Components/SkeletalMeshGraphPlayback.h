@@ -18,11 +18,11 @@
 #include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
 #include <WorldIntegration/Components/AnimationGraphParameterValue.h>
+#include <WorldIntegration/Components/SkeletalMeshGraphRole.h>
 #include <WorldIntegration/Components/AnimationGraphShared.h>
 
 #include "SkeletalMeshAnimationLayers.h"
 #include "SkeletalMeshAnimationSource.h"
-#include "SkeletalMeshGraphRole.h"
 #include "SkeletalMeshLayerClips.h"
 
 namespace rocks {

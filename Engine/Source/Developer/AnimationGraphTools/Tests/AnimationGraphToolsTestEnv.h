@@ -283,7 +283,7 @@ struct GraphScene {
         Connect(blend, "Pose", Add(AnimationOutputNodeKey), "Result");
     }
 
-    Result<void> Compile() noexcept {
+    Result<void> Compile(AnimationGraphSourceMap* sourceMap = nullptr) noexcept {
         diagnostics.items.Clear();
         CHECK(nodegraph::CanonicalizeGraphDocument(document, nullptr, env.assets.names,
                                                    env.Memory()));
@@ -293,7 +293,7 @@ struct GraphScene {
                                                env.documentNodes.Registry(),
                                                env.documentNodes.Catalog(),
                                                GraphAssetId};
-        return CompileAnimationGraph(input, env.Memory(), diagnostics, program);
+        return CompileAnimationGraph(input, env.Memory(), diagnostics, program, sourceMap);
     }
 
     // 컴파일이 실패하고 진단이 code 하나뿐인지다. 위치는 graph와 node다.

@@ -17,4 +17,7 @@ public sealed class AnimationGraphTools : EngineModuleRules
     // AnimationGraph: the graph asset, runtime node types and the program format. NodeGraph: documents, schema, registry, flattening and
     // migration. AssetCooker: the animation graph cook processor.
     protected override string[] PublicDependencies => ["AnimationGraph", "NodeGraph", "AssetCooker"];
+
+    // ContentHashing: the program hash of the source map the editor matches with a running graph.
+    protected override string[] PrivateDependencies => ["ContentHashing"];
 }

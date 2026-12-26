@@ -43,7 +43,8 @@ struct StateGraphSpec {
 inline constexpr uint32 LongChainStates = 14;
 
 struct StateRig : GraphRig {
-    StateRig() noexcept : changes(fixture.allocator) {
+    explicit StateRig(WorldKind kind = WorldKind::Game) noexcept
+        : GraphRig(kind), changes(fixture.allocator) {
     }
 
     // Run이 참이면 Calm에서 Fast로, Rest가 참이면 Fast에서 Calm으로 간다. 앞 전이의 시작 알림은

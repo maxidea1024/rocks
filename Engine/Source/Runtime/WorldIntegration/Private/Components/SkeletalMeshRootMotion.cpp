@@ -93,9 +93,7 @@ Optional<Transform3f> SkeletalMeshComponent::AdvanceRootMotion(double deltaSecon
         return {};
     }
 
-    if (isAnimationBusy_ || clipEvents_.isDispatching ||
-        (postProcess_ && postProcess_->events.isDispatching) ||
-        (animationCompositions_ && animationCompositions_->IsSendingEvents())) {
+    if (IsAdvancingAnimation()) {
         Log::Warning(skeletal_mesh_root_motion::LogSkeletalMeshRootMotion,
                      "Root motion on skinned mesh {Mesh} was not advanced because it was requested "
                      "inside an animation event handler",
@@ -139,6 +137,12 @@ Optional<Transform3f> SkeletalMeshComponent::AdvanceRootMotion(double deltaSecon
     motion.Accumulate(*kept);
     motion.Accumulate(*advanced);
     return motion.Transform();
+}
+
+bool SkeletalMeshComponent::IsAdvancingAnimation() const noexcept {
+    return isAnimationBusy_ || clipEvents_.isDispatching ||
+           (postProcess_ && postProcess_->events.isDispatching) ||
+           (animationCompositions_ && animationCompositions_->IsSendingEvents());
 }
 
 bool SkeletalMeshComponent::TickAnimation(const TickContext& context) noexcept {

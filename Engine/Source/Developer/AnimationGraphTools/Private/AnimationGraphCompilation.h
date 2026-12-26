@@ -17,6 +17,9 @@
 
 namespace rocks {
 
+struct AnimationGraphSourceMap;
+struct AnimationSourceNode;
+
 // 문서 하나의 컴파일이다(Docs/Design/AnimationGraph 13.7절). 한 번 쓰고 버린다.
 //
 // Report는 진단을 더하고 성공을 돌려준다. Run이 단계가 끝날 때마다 오류 진단이 있는지 보고 멈춘다.
@@ -31,6 +34,10 @@ public:
                               nodegraph::GraphDiagnosticList& diagnostics) noexcept;
 
     Result<void> Run(Array<uint8>& out) noexcept;
+
+    // Run이 낸 program의 대응표다. Run이 성공한 뒤에만 부른다. 오류: 할당 실패.
+    Result<void> FillSourceMap(Span<const uint8> program,
+                               AnimationGraphSourceMap& out) const noexcept;
 
 private:
     using Code = AnimationGraphDiagnosticCode;
@@ -380,6 +387,12 @@ private:
     Result<AnimationValueRef> AppendConstant(uint32 value) noexcept;
     Result<AnimationValueRef> ValueOf(const Input& input) noexcept;
     Result<void> ReportTooLarge() noexcept;
+
+    // --- 대응표 (AnimationGraphCompileSources.cpp) ---
+    AnimationSourceNode SourceOf(uint32 index) const noexcept;
+    Result<void> AddMachineSources(const Machine& machine,
+                                   AnimationGraphSourceMap& out) const noexcept;
+    Result<void> AddValueSources(uint32 index, AnimationGraphSourceMap& out) const noexcept;
 
     // --- 도우미 ---
     uint32 IndexOf(Guid id) const noexcept;
