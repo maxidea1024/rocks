@@ -22,9 +22,9 @@ public sealed class AssetTextSource : EngineModuleRules
     protected override string[] PublicDependencies => ["Core", "LocalizationTools", "WorldBody", "ObjectRuntime", "Prefab", "PrefabEditor"];
 
     // Localization: the text allocator. ObjectSerialization: the body node table (ReadGraphNodeTable). LevelAssets: the level body
-    // limits and BeginLevelBody. LevelAssetsEditor: the Sparks registry binder. World: Actor for the entity Guid node text.
+    // limits and BeginLevelBody. World: Actor for the entity Guid node text.
     // AssetDatabase: AssetService, AssetIndex, EditorPackageSet and ProjectLayout. AssetRuntime: package bulk reads and diagnostics.
     // Projects: FindEngineDirectory and ResolveProjectArgument for EditorPackageTextSourceSession.
     protected override string[] PrivateDependencies =>
-        ["Localization", "ObjectSerialization", "LevelAssets", "LevelAssetsEditor", "World", "AssetDatabase", "AssetRuntime", "Projects"];
+        ["Localization", "ObjectSerialization", "LevelAssets", "World", "AssetDatabase", "AssetRuntime", "Projects"];
 }

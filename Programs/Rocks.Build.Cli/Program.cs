@@ -384,6 +384,11 @@ namespace Rocks.Build.Cli
                 // 그 사용은 오류), 주 실행 파일에 링크하도록 표시한다. 켠 플러그인 모듈은 타깃이 참조하지 않아도 빌드 대상이다.
                 // 규칙 해석·플러그인 적용·메타 배치는 projectfiles와 같은 함수다(Docs/Design/ProjectFiles.ko.md 8.1절).
                 EngineLayout layout = EnginePlanning.Layout(rules, context, root, toolchain, configuration, createDirectories: true);
+                if (rules.Target.ScriptPolicies.ReleaseNotice(targetName, rules.Target.Kind, configuration) is { } scriptNotice)
+                {
+                    Console.WriteLine(scriptNotice);
+                }
+
                 var pluginSet = layout.PluginSet;
                 if (args[0] == "sdk" && pluginSet.EnabledPlugins.Count != 0)
                 {

@@ -131,8 +131,8 @@ EditorPackageTextSourceSession::Create(TypeRegistry& types, StringView projectRo
         return Result<Out>::Failure(service.Error());
     }
 
-    auto source = UniquePtr<EditorPackageTextSource>::TryMake(
-        allocator, types, state.names, state.layout, *state.service, nullptr);
+    auto source = UniquePtr<EditorPackageTextSource>::TryMake(allocator, types, state.names,
+                                                              state.layout, *state.service);
     if (!source) {
         return Result<Out>::Failure(source.Error());
     }

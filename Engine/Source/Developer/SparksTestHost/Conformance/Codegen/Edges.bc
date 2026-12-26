@@ -8,43 +8,75 @@ k1 = 0x3ff0000000000000
 k2 = 0x4000000000000000
 k3 = 0x4010000000000000
 t0 = "Widths"
-t1 = "Compare"
-t2 = "Label"
-t3 = "a"
-t4 = "none"
-t5 = "special"
-t6 = "early"
-t7 = "b"
-t8 = "Validate"
-t9 = ""
-t10 = "Sum"
-t11 = "Beacon.on this.Pinged"
-t12 = "World"
-t13 = ">x"
-t14 = "World.Audio"
-t15 = "Beacon.Cue"
-t16 = "x,x>?<x>"
-t17 = "AudioSystem.StartLoop"
-t18 = ">w"
-t19 = "NextTick"
-t20 = ">?<x>"
-t21 = "Beacon.Target"
-t22 = "x>void"
-t23 = "Actor.Destroyed"
-t24 = "LoopHandle.Pause"
-t25 = "Beacon.Ping"
-t26 = "x,i64>void"
-t27 = "Actor.Pinged"
-t28 = "Beacon"
-t29 = "Actor"
-t30 = "Cue"
-t31 = "SoundAsset"
-t32 = "Target"
-t33 = "Actor?"
-t34 = "this"
-t35 = "Pinged"
-t36 = "sparks 0.4.0"
-t37 = "Main"
+t1 = "a"
+t2 = "int16"
+t3 = "b"
+t4 = "int32"
+t5 = "c"
+t6 = "uint8"
+t7 = "d"
+t8 = "uint16"
+t9 = "e"
+t10 = "uint32"
+t11 = "f"
+t12 = "uint64"
+t13 = "g"
+t14 = "float32"
+t15 = "Compare"
+t16 = "int"
+t17 = "v"
+t18 = "vec3"
+t19 = "w"
+t20 = "Label"
+t21 = "none"
+t22 = "special"
+t23 = "early"
+t24 = "code"
+t25 = "name"
+t26 = "string"
+t27 = "Validate"
+t28 = ""
+t29 = "text"
+t30 = "Sum"
+t31 = "items"
+t32 = "Array<int>"
+t33 = "tags"
+t34 = "Set<Tag>"
+t35 = "total"
+t36 = "item"
+t37 = "scale"
+t38 = "Beacon.on this.Pinged"
+t39 = "World"
+t40 = ">x"
+t41 = "World.Audio"
+t42 = "Beacon.Cue"
+t43 = "x,x>?<x>"
+t44 = "AudioSystem.StartLoop"
+t45 = ">w"
+t46 = "NextTick"
+t47 = ">?<x>"
+t48 = "Beacon.Target"
+t49 = "x>void"
+t50 = "Actor.Destroyed"
+t51 = "LoopHandle.Pause"
+t52 = "this"
+t53 = "Beacon"
+t54 = "level"
+t55 = "hum"
+t56 = "LoopHandle?"
+t57 = "watched"
+t58 = "Actor"
+t59 = "Beacon.Ping"
+t60 = "x,i64>void"
+t61 = "Main:Actor.Pinged"
+t62 = "other"
+t63 = "Cue"
+t64 = "SoundAsset"
+t65 = "Target"
+t66 = "Actor?"
+t67 = "Pinged"
+t68 = "sparks 0.4.0"
+t69 = "Main"
 ref0 = context World
 ref1 = field World.Audio args ">x" id 5a7e0000000000000000000000000161 owner 5a7e0000000000000000000000000010
 ref2 = field Beacon.Cue args ">x"
@@ -53,7 +85,7 @@ ref4 = language NextTick args ">w"
 ref5 = field Beacon.Target args ">?<x>"
 ref6 = event Actor.Destroyed args "x>void" id 5a7e0000000000000000000000000207 owner 5a7e0000000000000000000000000001
 ref7 = native LoopHandle.Pause args "x>void" id 5a7e00000000000000000000000002e1 owner 5a7e00000000000000000000000002e0
-ref8 = event Actor.Pinged args "x,i64>void"
+ref8 = event Main:Actor.Pinged args "x,i64>void"
 class0 = Beacon : Actor s0 r2 b0 base 5a7e0000000000000000000000000001
   field Cue r0 x1 SoundAsset edit target 5a7e000000000000000000000000000e
   field Target r1 x1 Actor? target 5a7e0000000000000000000000000001
@@ -61,23 +93,44 @@ class0 = Beacon : Actor s0 r2 b0 base 5a7e0000000000000000000000000001
 
 function Widths  scalar=8/8 ref=0/0 buf=0/0 params=7/0/0 returns sx1
   body 84b091cd10145ba90f06b0b1d9a705b759b0d1b51846a136ca7cee86bdcdb024
+  param a: int16  s0  0000..0008
+  param b: int32  s1  0000..0008
+  param c: uint8  s2  0000..0008
+  param d: uint16  s3  0000..0008
+  param e: uint32  s4  0000..0008
+  param f: uint64  s5  0000..0008
+  param g: float32  s6  0000..0008
+  @6:5
   0000  ADD.I16  s7, s0, s0    ; 6:15
+  @7:5
   0001  MUL.I32  s7, s1, s1    ; 7:16
+  @8:5
   0002  SUB.U8  s7, s2, s2    ; 8:16
+  @9:5
   0003  ADD.U16  s7, s3, s3    ; 9:15
+  @10:5
   0004  MOD.U32  s7, s4, s4    ; 10:15
+  @11:5
   0005  ADD.U64  s7, s5, s5    ; 11:16
+  @18:5
   0006  MUL.F32  s7, s6, s6    ; 18:12
   0007  RET  s7 x1    ; 18:5
 
 function Compare  scalar=10/10 ref=0/0 buf=0/0 params=8/0/0 returns sx1
   body 1b88fa8830f8d62276c4d0adeb4d92b833b38ad6c3c3192bd9ec6d7bf58a6aff
+  param a: int  s0  0000..0013
+  param b: int  s1  0000..0013
+  param v: vec3  s2..s4  0000..0013
+  param w: vec3  s5..s7  0000..0013
+  @22:5
   0000  LE.I  s8, s0, s1    ; 22:11
   0001  BRT  s8, 0010    ; 22:11
+  @23:9
   0002  MOV.S  s8, s2    ; 23:16
   0003  MOV.S  s9, s5    ; 23:22
   0004  LT.F  s8, s8, s9    ; 23:16
   0005  RET  s8 x1    ; 23:9
+  @26:5
   0006  MOV.S  s8, s3    ; 26:12
   0007  MOV.S  s9, s6    ; 26:19
   0008  LE.F  s8, s9, s8    ; 26:12
@@ -89,64 +142,87 @@ function Compare  scalar=10/10 ref=0/0 buf=0/0 params=8/0/0 returns sx1
 function Label  scalar=2/2 ref=0/0 buf=2/3 params=1/0/1 returns bx1
   body 9d47ecc3bc506d9637f0bc51bb5c2df66c3608c2977cceeeb9a0cd8e2473d3e4
   switch0 [-1: 0006, 7: 0008] else 0005
+  param code: int  s0  0000..0021
+  param name: string  b0  0000..0021
+  @30:5
   0000  SWITCH  s0, switch0    ; 30:5
-  0001  LOADSTR  b1, t3    ; 42:14
+  @41:5
+  0001  LOADSTR  b1, t1    ; 42:14
   0002  EQ.STR  s1, b0, b1    ; 42:14
   0003  BRT  s1, 0015    ; 42:14
   0004  JMP  0017    ; 42:14
   0005  JMP  0001    ; 37:9
-  0006  LOADSTR  b1, t4    ; 32:20
+  @32:13
+  0006  LOADSTR  b1, t21    ; 32:20
   0007  RET  b1 x1    ; 32:13
-  0008  LOADSTR  b1, t5    ; 35:20
+  @35:13
+  0008  LOADSTR  b1, t22    ; 35:20
   0009  RET  b1 x1    ; 35:13
+  @46:13
   0010  TOSTR  b1, s0, display 4    ; 46:21
   0012  MOV.B  b2, b1    ; 46:20
   0013  CONCAT  b1, b2 x1    ; 46:20
   0014  RET  b1 x1    ; 46:13
-  0015  LOADSTR  b1, t6    ; 43:20
+  @43:13
+  0015  LOADSTR  b1, t23    ; 43:20
   0016  RET  b1 x1    ; 43:13
-  0017  LOADSTR  b1, t7    ; 42:19
+  0017  LOADSTR  b1, t3    ; 42:19
   0018  EQ.STR  s1, b0, b1    ; 42:19
   0019  BRT  s1, 0015    ; 42:19
   0020  JMP  0010    ; 41:5
 
 function Validate  scalar=1/1 ref=0/0 buf=2/2 params=0/0/1 returns bx1
   body 45d9ccb1ecb23e85167b59929ed29c3e1d29251aec9ab0168f5b35214701af2c
-  0000  LOADSTR  b1, t9    ; 52:17
+  param text: string  b0  0000..0009
+  @52:5
+  0000  LOADSTR  b1, t28    ; 52:17
   0001  EQ.STR  s0, b0, b1    ; 52:9
   0002  BRF  s0, 0006    ; 52:9
+  @53:9
   0003  LOADI  s0, 0    ; 53:16
   0004  ERR  b1, s0    ; 53:9
   0005  RET  b1 x1    ; 53:9
+  @56:5
   0006  OK  b1, b0 x1    ; 56:5
   0008  RET  b1 x1    ; 56:5
 
 function Sum  scalar=10/10 ref=0/0 buf=3/3 params=0/0/2 returns sx1
   body 642f4f3e4199e5332e343d7e322ee4e3034c13c5327a390e013da88b8619dc39
+  param items: Array<int>  b0  0000..0053
+  param tags: Set<Tag>  b1  0000..0053
+  local total: int  s0  0001..0053
+  local item: int  s3  0008..0009
+  local scale: vec3  s4..s6  0038..0052
+  @60:5
   0000  LOADI  s0, 0    ; 60:17
+  @61:5
   0001  MOV.B  b2, b0    ; 61:5
   0002  LOADI  s1, 0    ; 61:5
   0003  LEN  s2, b2    ; 61:5
   0004  LT.I  s3, s1, s2    ; 61:5
   0005  BRF  s3, 0013    ; 61:5
   0006  GETVAL  s3, b2, s1 [sx1 key sx0]    ; 61:10
+  @62:9
   0008  ADD.I64  s3, s0, s3    ; 62:9
   0009  MOV.S  s0, s3    ; 62:9
   0010  LOADI  s3, 1    ; 61:5
   0011  ADD.I64  s1, s1, s3    ; 61:5
   0012  JMP  0004    ; 61:5
+  @65:5
   0013  MOV.B  b2, b1    ; 65:5
   0014  LOADI  s1, 0    ; 65:5
   0015  LEN  s2, b2    ; 65:5
   0016  LT.I  s3, s1, s2    ; 65:5
   0017  BRF  s3, 0026    ; 65:5
   0018  GETKEY  s3, b2, s1 [sx1 key sx0]    ; 65:10
+  @67:9
   0020  LOADI  s3, 2    ; 67:18
   0021  MUL.I64  s3, s0, s3    ; 67:9
   0022  MOV.S  s0, s3    ; 67:9
   0023  LOADI  s3, 1    ; 65:5
   0024  ADD.I64  s1, s1, s3    ; 65:5
   0025  JMP  0016    ; 65:5
+  @70:5
   0026  LOADK  s1, k0    ; 70:17
   0027  LOADK  s2, k0    ; 70:17
   0028  LOADK  s3, k0    ; 70:17
@@ -159,6 +235,7 @@ function Sum  scalar=10/10 ref=0/0 buf=3/3 params=0/0/2 returns sx1
   0035  MOV.S  s4, s1    ; 70:5
   0036  MOV.S  s5, s2    ; 70:5
   0037  MOV.S  s6, s3    ; 70:5
+  @71:5
   0038  LOADK  s1, k2    ; 71:14
   0039  MUL.F64  s7, s4, s1    ; 71:5
   0040  MUL.F64  s8, s5, s1    ; 71:5
@@ -166,6 +243,7 @@ function Sum  scalar=10/10 ref=0/0 buf=3/3 params=0/0/2 returns sx1
   0042  MOV.S  s4, s7    ; 71:5
   0043  MOV.S  s5, s8    ; 71:5
   0044  MOV.S  s6, s9    ; 71:5
+  @72:5
   0045  LOADK  s1, k3    ; 72:14
   0046  DIV.F64  s7, s4, s1    ; 72:5
   0047  DIV.F64  s8, s5, s1    ; 72:5
@@ -173,6 +251,7 @@ function Sum  scalar=10/10 ref=0/0 buf=3/3 params=0/0/2 returns sx1
   0049  MOV.S  s4, s7    ; 72:5
   0050  MOV.S  s5, s8    ; 72:5
   0051  MOV.S  s6, s9    ; 72:5
+  @74:5
   0052  RET  s0 x1    ; 74:5
 
 function Beacon.on this.Pinged  scalar=2/2 ref=4/6 buf=0/0 params=1/1/0 returns sx0
@@ -180,6 +259,11 @@ function Beacon.on this.Pinged  scalar=2/2 ref=4/6 buf=0/0 params=1/1/0 returns 
   held r1 x1
   await 0023  live r0..r1
   await 0031  live r1
+  param level: int  s0  0000..0044
+  param this: Beacon  r0  0000..0044
+  local hum: LoopHandle?  r1  0010..0043
+  local watched: Actor  r2  0029..0031
+  @83:9
   0000  GETCTX  r2, ref0    ; 83:19
   0001  GETF.R  r2, r2, ref1    ; 83:19
   0003  GETF.R  r3, r0, ref2    ; 83:41
@@ -188,6 +272,7 @@ function Beacon.on this.Pinged  scalar=2/2 ref=4/6 buf=0/0 params=1/1/0 returns 
   0007  CALLN  ref3    ; 83:19
   0008  MOV.R  r2, r4    ; 83:19
   0009  MOV.R  r1, r2    ; 83:9
+  @84:9
   0010  GETCTX  r2, ref0    ; 84:15
   0011  GETF.R  r2, r2, ref1    ; 84:15
   0013  GETF.R  r3, r0, ref2    ; 84:37
@@ -197,15 +282,19 @@ function Beacon.on this.Pinged  scalar=2/2 ref=4/6 buf=0/0 params=1/1/0 returns 
   0018  MOV.R  r2, r4    ; 84:15
   0019  RELEASE  r1    ; 84:9
   0020  MOV.R  r1, r2    ; 84:9
+  @85:9
   0021  CALLL  ref4    ; 85:16
   0022  MOV.R  r2, r4    ; 85:16
   0023  AWAIT  -, r2    ; 85:9
+  @86:9
   0025  GETF.R  r2, r0, ref5    ; 86:27
   0027  ISSOME.R  s1, r2    ; 86:13
   0028  BRF  s1, 0034    ; 86:13
+  @87:13
   0029  WAITEV  r2, r2, ref6    ; 87:19
   0031  AWAIT  -, r2    ; 87:13
   0033  JMP  0037    ; 87:13
+  @90:9
   0034  ISSOME.R  s1, r1    ; 90:9
   0035  BRT  s1, 0038    ; 90:9
   0036  JMP  0042    ; 90:9
@@ -214,17 +303,23 @@ function Beacon.on this.Pinged  scalar=2/2 ref=4/6 buf=0/0 params=1/1/0 returns 
   0039  MOV.R  r4, r2    ; 90:9
   0040  CALLN  ref7    ; 90:9
   0041  JMP  0042    ; 90:9
+  @92:5
   0042  RELEASE  r1    ; 82:32
   0043  RET  -    ; 92:5
 
 function Beacon.Ping  scalar=1/2 ref=2/3 buf=0/0 params=0/2/0 returns sx0
   body 1c2d6ae82d0821ed19294fabd59851a7811b5798136da7eda42b7687806bba89
+  param this: Beacon  r0  0000..0009
+  param other: Actor  r1  0000..0009
+  @95:9
   0000  LOADI  s0, 1    ; 95:26
   0001  MOV.R  r2, r0    ; 95:9
   0002  MOV.S  s1, s0    ; 95:9
   0003  EMIT  ref8    ; 95:9
+  @96:9
   0004  LOADI  s0, 2    ; 96:27
   0005  MOV.R  r2, r1    ; 96:9
   0006  MOV.S  s1, s0    ; 96:9
   0007  EMIT  ref8    ; 96:9
+  @97:5
   0008  RET  -    ; 97:5

@@ -196,8 +196,8 @@ TEST(SparksVmEdge_IntegerBoundaries) {
     CHECK(Faults(RunBinary(Opcode::MulI8, Signed(-128), Signed(-1)), VmFaultKind::IntegerOverflow));
     CHECK(Returns(RunBinary(Opcode::MulI8, Signed(-128), 1), Signed(-128)));
     CHECK(Faults(RunBinary(Opcode::SubI64, min64, 1), VmFaultKind::IntegerOverflow));
-    CHECK(Faults(RunBinary(Opcode::NegI64, min64, 0), VmFaultKind::IntegerOverflow));
-    CHECK(Returns(RunBinary(Opcode::NegI16, Signed(-32767), 0), 32767));
+    CHECK(Faults(RunUnary(Opcode::NegI64, min64), VmFaultKind::IntegerOverflow));
+    CHECK(Returns(RunUnary(Opcode::NegI16, Signed(-32767)), 32767));
     CHECK(Faults(RunBinary(Opcode::DivI16, Signed(-32768), Signed(-1)),
                  VmFaultKind::IntegerOverflow));
     CHECK(Returns(RunBinary(Opcode::ModI8, Signed(-128), Signed(-1)), 0));

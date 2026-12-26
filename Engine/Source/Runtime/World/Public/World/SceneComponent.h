@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/BoxSphereBounds.h>
 #include <Core/Math/Color.h>
+#include <Core/Math/Rotator.h>
 #include <Core/Math/Transform.h>
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
@@ -170,7 +171,25 @@ public:
     Result<void> SetRelativeLocation(const Vec3d& location) noexcept;
     // 부모 기준 회전(단위 quaternion, 왼손 양의 각)이다. 도 단위 Rotator는 ToQuaternion으로 바꾼다.
     Result<void> SetRelativeRotation(const Quatd& rotation) noexcept;
-    // 부모 기준 scale(무차원 배율, 1 = 원래 크기)이다.
+
+    // 부모 기준 회전을 도 단위로 읽고 쓴다(UE GetRelativeRotation·SetRelativeRotation). 저장 값은
+    // quaternion이라 Pitch는 −90–90, Yaw·Roll은 −180–180으로 정규화된 값이 나온다. Sparks에는 쓰기
+    // 가능한 계산 속성 RelativeRotation으로 보인다(Docs/Design/ScriptRuntime 53장 b-D4).
+    //
+    // 사용 예:
+    //   (void)door.SetRelativeRotator(Rotator<double>(0.0, 90.0, 0.0));   // yaw 90도
+    ROCKS_FUNCTION(Pure, ScriptGetter = "RelativeRotation")
+    Rotator<double> RelativeRotator() const noexcept;
+    ROCKS_FUNCTION(ScriptSetter = "RelativeRotation")
+    Result<void> SetRelativeRotator(const Rotator<double>& rotation) noexcept;
+
+    // 부모 기준 scale(무차원 배율, 1 = 원래 크기)이다. Sparks 계산 속성 RelativeScale이다.
+    ROCKS_FUNCTION(Pure, ScriptGetter = "RelativeScale")
+    Vec3d RelativeScale() const noexcept {
+        return relative_.scale;
+    }
+
+    ROCKS_FUNCTION(ScriptSetter = "RelativeScale")
     Result<void> SetRelativeScale(const Vec3d& scale) noexcept;
 
     // 월드 행렬이다. dirty면 부모 사슬을 따라 다시 계산한다. 부모에 접근할 수 없으면(파괴 중 등)
@@ -205,6 +224,9 @@ public:
     // 회전이다. 행렬 분해(TryWorldTransform)와 달리 shear·0 scale·반사에서도 UE와 같은 값이다
     // (Docs/Design/EngineRuntime 25.5절).
     Quatd WorldQuaternion() const noexcept;
+
+    // 위의 것을 도 단위로 바꾼 값이다(UE GetComponentRotation).
+    ROCKS_FUNCTION(Pure, ScriptCallable) Rotator<double> WorldRotation() const noexcept;
 
     ObjectHandle Parent() const noexcept {
         return parent_;

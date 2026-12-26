@@ -7,6 +7,8 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <LevelAssets/LevelBody.h>
+#include <AssetNugget/ScriptClassCookSource.h>
 #include <Object/SoftObjectRef.h>
 #include <WorldBody/WorldBody.h>
 
@@ -56,6 +58,14 @@ public:
     // 저장한 의존 표에 없는 대상·Required 대상 없음 MissingDependency, 의존 열기 오류, 할당 실패.
     Result<void> Read(Span<const WorldBodySoftUse> uses, LevelCookReferences& out) noexcept;
 
+    // body의 노드 형·고른 클래스(classUses)와 placementTypes(배치가 만들 수 있는 타입)의 Sparks
+    // 클래스가 함수에서 쓰는 하드 에셋을 body.softUses에 더하고, 저장한 Hard 의존처럼 받아들인다
+    // (AppendCookDependencies가 쿠커에 이미 알린 에셋이다). 그 본문의 Read 전에 부른다. scripts가
+    // null이면 아무것도 하지 않는다. 오류(진단은 context): 할당 실패.
+    Result<void> AddScriptAssets(const ScriptClassCookSource* scripts,
+                                 Span<const TypeId> placementTypes,
+                                 LevelBodyEncodeResult& body) noexcept;
+
 private:
     Result<void> ReadDependencies() noexcept;
     bool HasDependency(AssetId asset, bool soft) const noexcept;
@@ -63,7 +73,8 @@ private:
     Result<void> AddHard(const SoftObjectRef<>& value, LevelCookReferences& out) noexcept;
 
     CookContext& context_;
-    // 레벨과 구운 레벨이 저장한 Hard·Soft 의존이고 값은 Hard가 있는지다. 첫 Read가 채운다.
+    // 레벨과 구운 레벨이 저장한 Hard·Soft 의존과 AddScriptAssets가 더한 에셋이고 값은 Hard가
+    // 있는지다. 저장한 것은 첫 사용이 채운다.
     HashMap<Guid, bool> dependencies_;
     bool dependenciesRead_ = false;
     // 경고한 없는 대상이다.

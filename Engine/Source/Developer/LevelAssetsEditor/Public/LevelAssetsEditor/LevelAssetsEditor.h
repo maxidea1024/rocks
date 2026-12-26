@@ -126,6 +126,10 @@ struct LevelPlacementTypesHook {
     // 자유다. 오류: 원소 타입 불일치 TypeMismatch, 할당 실패 등(그대로 저장의 오류가 된다).
     Result<void> (*collect)(const InstancedStruct<>& element,
                             Array<TypeId>& out) noexcept = nullptr;
+    // element의 값이 고른 클래스일 수 있는 Guid를 out 끝에 더한다(CollectLevelPlacementClassUses가
+    // 등록한 클래스만 남긴다 — 클래스가 아닌 Guid가 섞여도 된다). null이면 고른 클래스가 없다.
+    Result<void> (*collectClassUses)(Allocator& allocator, const InstancedStruct<>& element,
+                                     Array<Guid>& out) noexcept = nullptr;
 };
 
 // 레벨 저장이 배치 원소 타입의 노드 타입 수집 hook을 찾는 타입별 확장 종류다(AssetTypeHooks::
@@ -157,6 +161,25 @@ RegisterLevelPlacementTypes(AssetTypeHookTable& table, TypeId elementType,
 ROCKS_LEVELASSETSEDITOR_API Result<void>
 CollectLevelPlacementTypes(Allocator& allocator, const AssetTypeHookTable* table,
                            Span<const InstancedStruct<>> placements, Array<TypeId>& out) noexcept;
+
+// placements의 원소마다 hook의 collectClassUses를 불러, 원소 값이 고른 클래스 가운데 types에
+// 클래스로 등록한 것을 out 끝에 더하고 out 전체를 TypeId 순·중복 없이 맞춘다(out은 들어올 때 비우지
+// 않는다 — CollectLevelPlacementTypes의 결과에 잇는다). 값이 고른 클래스는 실행 중에 만들 수
+// 있으므로 레벨이 그 스크립트 에셋을 함께 상주시킨다(Docs/Design/SparksRelease.ko.md 4.1.1절).
+// hook이 없는 타입은 건너뛴다(경고는 CollectLevelPlacementTypes가 남긴다).
+//
+// 사용 예:
+//   auto done = CollectLevelPlacementClassUses(allocator, set.Hooks(), objects.Types(),
+//                                              level.Placements(), out.placementTypes);
+//
+// 오류: hook의 오류(Error 로그), 할당 실패.
+ROCKS_LEVELASSETSEDITOR_API Result<void>
+CollectLevelPlacementClassUses(Allocator& allocator, const AssetTypeHookTable* table,
+                               TypeRegistry& types, Span<const InstancedStruct<>> placements,
+                               Array<TypeId>& out) noexcept;
+
+// types를 TypeId 순·중복 없이 맞춘다.
+ROCKS_LEVELASSETSEDITOR_API void SortLevelTypes(Array<TypeId>& types) noexcept;
 
 // 배치 원소 payload 안 SoftEntityId 값 하나다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절
 // PA1f3c4 — LevelPackage 4.4절 entityLevels). payload 값은 원소가 펼친 노드를 가리키면 펼치기가

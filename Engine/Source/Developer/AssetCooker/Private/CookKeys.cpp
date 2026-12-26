@@ -215,8 +215,8 @@ private:
         return Result<void>::Success();
     }
 
-    // kind 간선(대상이 노드 limit 미만인 것만)으로 CSR을 만든다. Hard는 선언한 파생 에셋을
-    // 포함한다.
+    // kind 간선(대상이 노드 limit 미만인 것만)으로 CSR을 만든다. Hard는 선언한 파생 에셋과
+    // 처리기가 더한 의존을 포함한다.
     Result<void> BuildGraph(PackageDependencyKind kind, usize limit, Array<uint32>& first,
                             Array<uint32>& targets) const noexcept {
         if (auto sized = first.TryResize(limit + 1); !sized) {
@@ -233,6 +233,15 @@ private:
             if (kind == PackageDependencyKind::Hard) {
                 if (auto added = ForEachHardCookEdge(*request_.index, *nodes_[at], add); !added) {
                     return added;
+                }
+
+                // 처리기가 더한 Hard 간선이다(노드 번호 = 대상 번호인 앞쪽 노드만 있다).
+                if (at < request_.targets->targets.Size()) {
+                    for (const AssetId asset : request_.targets->targets[at].added) {
+                        if (auto added = add(asset); !added) {
+                            return added;
+                        }
+                    }
                 }
 
                 continue;
@@ -491,7 +500,13 @@ private:
                 return Result<void>::Failure(wrote.Error());
             }
 
-            if (!wrote.Value()) {
+            // 고른 Sparks 클래스의 코드다(처리기와 관계없이 — ScriptRuntime 54.8절).
+            auto scripted = request_.processors->WriteScriptClassKey(derived, entry);
+            if (!scripted) {
+                return Result<void>::Failure(scripted.Error());
+            }
+
+            if (!wrote.Value() && !scripted.Value()) {
                 continue;
             }
 
@@ -592,9 +607,20 @@ Result<ContentHash> HashTypeTable(Allocator& allocator, const TypeRegistry& type
         return Result<ContentHash>::Failure(listed.Error());
     }
 
-    NuggetKeyWriter writer;
-    writer.WriteList(list.Size());
+    // 스크립트 타입은 넣지 않는다(Docs/Design/ScriptRuntime/54-EI11.ko.md 54.6절 11b-D7 — 클래스
+    // 하나를 더할 때마다 모든 에셋의 키가 바뀐다).
+    usize counted = 0;
     for (const TypeVersionEntry& entry : list) {
+        counted += entry.script ? 0 : 1;
+    }
+
+    NuggetKeyWriter writer;
+    writer.WriteList(counted);
+    for (const TypeVersionEntry& entry : list) {
+        if (entry.script) {
+            continue;
+        }
+
         writer.WriteGuid(entry.type);
         writer.WriteU32(static_cast<uint32>(entry.kind));
         writer.WriteU32(entry.version);

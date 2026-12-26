@@ -125,7 +125,7 @@ public static class InstalledSdk
     internal static SdkModule[] StageConfiguration(string root, string stage, IReadOnlyList<NativeModuleInput> modules,
         IReadOnlyList<MetadataModule> metadata, NativeBuildResult build)
     {
-        SdkModule[] packaged = StageStaticModules(stage, "", modules, metadata, build);
+        SdkModule[] packaged = StageStaticModules(root, stage, "", modules, metadata, build);
         // 고정 버전 외부 라이브러리의 라이선스 원문을 모두 함께 배포한다(BSD 계열은 바이너리 배포 시 고지 의무가 있다).
         // code 라이브러리는 모듈을 담을 때, 데이터 전용 라이브러리(예: Unicode UCD)는 파생물이 들어간 모듈(embeddedIn)을
         // 담을 때 복사하고, 시험 전용 데이터(embeddedIn 없음)는 배포하지 않는다. 경로는 Licenses/<Lib>/<원본 디렉터리 기준
@@ -164,14 +164,14 @@ public static class InstalledSdk
     internal static SdkServerVariant StageServerVariant(string root, string stage, string target, IReadOnlyList<NativeModuleInput> modules,
         IReadOnlyList<MetadataModule> metadata, NativeBuildResult build)
     {
-        SdkModule[] packaged = StageStaticModules(stage, ServerDirectory + "/", modules, metadata, build);
+        SdkModule[] packaged = StageStaticModules(root, stage, ServerDirectory + "/", modules, metadata, build);
         ThirdPartyManifest.CopySdkLicenses(root, stage, packaged.Select(module => module.Name).ToArray());
         return new SdkServerVariant(target, packaged);
     }
 
     // Monolithic 빌드의 정적 라이브러리 모듈을 stage에 싣고 모듈 선언을 돌려준다. 공개 헤더는 Headers/<M>/<n>/, 라이브러리·메타데이터·Sparks
     // schema는 variantPrefix(Game은 빈 값, 그 밖은 "<변형>/") 아래다.
-    private static SdkModule[] StageStaticModules(string stage, string variantPrefix, IReadOnlyList<NativeModuleInput> modules,
+    private static SdkModule[] StageStaticModules(string root, string stage, string variantPrefix, IReadOnlyList<NativeModuleInput> modules,
         IReadOnlyList<MetadataModule> metadata, NativeBuildResult build)
     {
         var packaged = new List<SdkModule>();
@@ -220,6 +220,8 @@ public static class InstalledSdk
                 StageBindingSchema(stage, variantPrefix + SparksDirectory, module.Name, reflected);
             }
 
+            HostBindingSchemas.Stage(root, module, Path.Combine(stage, variantPrefix + SparksDirectory, SchemaDirectory));
+
             // BuildInfo 표지 모듈은 생성 TU가 include하는 선언 헤더를 public include로 담아야 한다.
             if (module.ProvidesBuildInfo &&
                 !includes.Any(relative => File.Exists(Path.Combine(stage, relative, "Core", "Build", "BuildInfo.h"))))
@@ -249,6 +251,9 @@ public static class InstalledSdk
     /// </summary>
     internal const string SparksDirectory = "Sparks";
 
+    // SparksDirectory 아래 binding schema 폴더의 이름이다.
+    private const string SchemaDirectory = "Schema";
+
     // 리플렉션 모듈 하나의 Sparks binding schema를 <variantSparks>/Schema/<모듈>.sparkbind.json에 싣는다. 메타 단계가 모듈마다 쓰므로(빈 types
     // 포함) 없으면 계약 위반이다.
     private static void StageBindingSchema(string stage, string variantSparks, string module, MetadataModule reflected)
@@ -258,7 +263,7 @@ public static class InstalledSdk
             throw new InvalidOperationException($"Module {module} has no generated Sparks binding schema: {reflected.BindingSchema}");
         }
 
-        string schema = Path.Combine(stage, variantSparks, "Schema");
+        string schema = Path.Combine(stage, variantSparks, SchemaDirectory);
         Directory.CreateDirectory(schema);
         File.Copy(reflected.BindingSchema, Path.Combine(schema, module + MetadataModule.BindingSchemaSuffix));
     }
@@ -379,6 +384,8 @@ public static class InstalledSdk
                 File.Copy(reflected.Manifest, Path.Combine(stage, identityManifest));
                 StageBindingSchema(stage, $"{EditorDirectory}/{SparksDirectory}", module.Name, reflected);
             }
+
+            HostBindingSchemas.Stage(root, module, Path.Combine(stage, EditorDirectory, SparksDirectory, SchemaDirectory));
 
             packaged.Add(new(module.Name, includes.ToArray(), [.. module.PublicDefines, .. module.ConsumerDefines],
                 module.PublicDependencies.ToArray(), module.PrivateDependencies.ToArray(), libraries.ToArray(),
@@ -773,6 +780,11 @@ public static class InstalledSdk
 
         GameLayout layout = GamePlanning.Layout(rules, projectDescriptor, availablePlugins, context, toolchain, configuration, sdk, sdkConfiguration,
             createDirectories: true);
+        if (rules.Target.ScriptPolicies.ReleaseNotice(rules.Target.Name, rules.Target.Kind, configuration) is { } scriptNotice)
+        {
+            Console.WriteLine(scriptNotice);
+        }
+
         string[] targets = layout.Targets;
         var plan = layout.Metadata;
         var declaredInputs = GameInputSnapshot.DeclaredInputs(context, plan);
@@ -801,12 +813,12 @@ public static class InstalledSdk
         if (options.TryGetValue(SingleFileCommand.Option, out string? files))
         {
             return await SingleFileCommand.RunAsync(GamePlanning.Request(toolchain, configuration, project, output, plan.Modules, targets, sdk, engineVersion,
-                BuildCommand.Jobs(options), rules.Target.Kind, layout.Editor), files, project, cancellationToken, SingleFileCommand.GameTargets(project, sdk, rulesPath, rules.Target.Name,
+                BuildCommand.Jobs(options), rules.Target.Kind, rules.Target.ScriptPolicies, layout.Editor), files, project, cancellationToken, SingleFileCommand.GameTargets(project, sdk, rulesPath, rules.Target.Name,
                 projectDescriptor, availablePlugins, toolchain, configuration, sdkConfiguration, engineVersion));
         }
 
         var result = await new NativeBuildEngine().BuildAsync(GamePlanning.Request(toolchain, configuration, project, output, plan.Modules, targets, sdk,
-            engineVersion, BuildCommand.Jobs(options), rules.Target.Kind, layout.Editor) with
+            engineVersion, BuildCommand.Jobs(options), rules.Target.Kind, rules.Target.ScriptPolicies, layout.Editor) with
         {
             Unity = BuildCommand.Switch(options, BuildCommand.UnityOption),
             Pch = BuildCommand.Switch(options, BuildCommand.PchOption),
@@ -828,7 +840,8 @@ public static class InstalledSdk
         // 33-EI6d.ko.md 32.83절 d-D1, 32.86절 e2-D8). 엔진 schema는 타깃이 링크한 SDK 변형의 것이다.
         return await SparksCompileRunner.RunAsync(new(project, output, sdk, SparksCompileRunner.SdkTool(sdk),
             SparksCompileRunner.SdkSchemaFolder(sdk, configuration, layout.Variant), EditorSave: false,
-            SparksCompileRunner.IssuesIds(configuration), Kind: rules.Target.Kind.Type), cancellationToken);
+            SparksCompileRunner.IssuesIds(configuration), SparksCompileRunner.KeepsLocals(configuration), Kind: rules.Target.Kind.Type,
+            Declarations: rules.Target.ScriptPolicies.AllowsEval(configuration)), cancellationToken);
     }
 
     public static void PublishVerifiedGameResult(string sdk, NativeConfiguration configuration, NativeToolchain toolchain,

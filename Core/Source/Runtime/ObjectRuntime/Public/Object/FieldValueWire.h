@@ -472,7 +472,7 @@ inline Result<void> WriteValueWire(ArchiveWriter& out, FieldEncodeContext& conte
         }
 
         // C++가 직접 넣은 값은 쓰기 검증을 거치지 않았으므로 저장 때 다시 검사한다. Required 검사
-        // 모드(staged 실효 값)는 Required만 본다.
+        // 모드(staged 실효 값)는 Required만 본다. 판정을 지난 클래스는 hook에 알린다.
         if (!isNull && !context.IsRequiredCheck()) {
             if (auto spent = context.Spend(1); !spent) {
                 return spent;
@@ -485,6 +485,10 @@ inline Result<void> WriteValueWire(ArchiveWriter& out, FieldEncodeContext& conte
 
             if (!found.Value().IsNativeA(staticNative)) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (auto noted = context.NoteClassReference(value.guid); !noted) {
+                return noted;
             }
         }
 

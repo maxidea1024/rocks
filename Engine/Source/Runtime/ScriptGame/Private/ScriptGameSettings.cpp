@@ -12,8 +12,9 @@ constinit BootCVar<String> ProgramFileVar =
     cvar::Boot("script.program_file", "")
         .Help("Sparks program list (Program.sparkprogram.json written by 'sparks build "
               "--program'). Empty means <executable folder>/../Sparks/Program.sparkprogram.json, "
-              "and a missing list there means a game without Sparks modules. Fixed after "
-              "startup.");
+              "and without a list there the game uses the program in the cooked content, if any. "
+              "A release build reads only the cooked content and refuses this setting. Fixed "
+              "after startup.");
 
 } // namespace script_game_detail
 

@@ -76,7 +76,7 @@ bool Contains(StringView text, StringView part) noexcept {
 }
 
 // 값 순회의 단일 값 수를 센다(정수 30이 나오면 출처의 items를 걸었다).
-struct CountingVisitor final : ValueVisitor {
+struct CountingVisitor : ValueVisitor {
     uint32 values = 0;
     bool sawShownItem = false;
 
@@ -169,6 +169,38 @@ TEST(TextGetter_ExportAndVisitUseGetterOncePerField) {
     REQUIRE(VisitValues(target, visitor, fixture.options));
     CHECK(calls == GetterFields);
     CHECK(visitor.sawShownItem);
+}
+
+namespace {
+
+// 이름만 보고 값은 받지 않는다.
+struct NamesOnlyVisitor final : CountingVisitor {
+    uint32 fields = 0;
+
+    Result<void> Field(StringView, const FieldSchema&, uint32) noexcept override {
+        ++fields;
+        return Result<void>::Success();
+    }
+
+    bool WantsValue() noexcept override {
+        return false;
+    }
+};
+
+} // namespace
+
+// 받는 쪽이 원하지 않는 값은 getter도 부르지 않는다.
+TEST(TextGetter_UnwantedValuesDoNotCallGetters) {
+    GetterObjects fixture;
+    uint32 calls = 0;
+    auto root = fixture.Make(calls);
+    const AssignmentTarget target =
+        AssignmentTarget::Live(fixture.objects, fixture.access, root.Handle());
+    NamesOnlyVisitor visitor;
+    REQUIRE(VisitValues(target, visitor, fixture.options));
+    CHECK(visitor.fields >= GetterFields);
+    CHECK(visitor.values == 0);
+    CHECK(calls == 0);
 }
 
 } // namespace text_getter_tests_file

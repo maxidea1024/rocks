@@ -13,7 +13,7 @@
 - **SD9. C++ 수명 hook 가상 함수 이름:** `OnAwake`·`OnStart`·`OnTick` 등 `On` 접두를 사용한다. 일반 `Start()` 메서드와의 충돌을 피하고 Sparks의 `on Start()`와 1:1로 대응한다. 전체 계획의 수명 단계 이름(Initialize·BeginPlay 등)은 내부 단계 이름으로 유지한다. 엔진 수준 결정이며 전체 계획 개정 1.7의 §5.2·§20.2에 반영되어 있다.
 - **SD10. 비활성화 시 동작:** Disable이 실행 취소·유지 자원 해제·이벤트 수신 중지를 수행한다. Unity는 component 비활성화만으로 coroutine을 중지하지 않는다. "비활성 객체는 아무것도 하지 않는다"는 규칙이 누수 방지에 유리하여 Unity와 다르게 정한다.
 - **SD11. 기다리는 handler의 재진입 정책:** `await`가 있는 이벤트 handler(Start 제외)는 `@skipWhileBusy`(실행 중 같은 발행자의 새 이벤트를 버림) 또는 `@restart`(취소 후 다시 시작)를 표시해야 하며 표시가 없으면 오류다. `try await` 한 줄을 추가하는 것만으로 이벤트가 조용히 버려지는 일을 방지한다(§6.1).
-- **SD12. Start의 대기 범위:** Start는 준비 대기(`Load`·`LoadAll`·`Sequencer.Prepare`·`DataLayerReady`)만 기다린다. 시간·이벤트 대기는 Tick을 무기한 보류할 수 있으므로 오류다(§5.1).
+- **SD12. Start의 대기 범위:** Start는 준비 대기(`Load`·`LoadAll`·`Sequencer.Prepare`·`World.LayerReady`)만 기다린다. 시간·이벤트 대기는 Tick을 무기한 보류할 수 있으므로 오류다(§5.1).
 - **SD13. 이벤트 대기의 결과:** `await X.Event`는 값을 반환하지 않는다. 발행자가 사라지면 대기는 완료되지 않은 채 끝나며, 단독 대기는 그 실행을 끝내고 `Race`에서는 그 인자를 완료되지 않은 것으로 본다(§6.1).
 - **SD14. 객체 원소 Array의 파괴 처리:** `Array`는 파괴된 원소의 자리를 유지하고 null로 읽으며 순회는 살아 있는 원소만 제공한다. 자동 제거는 `Set` 원소와 `Map` 키에만 적용하여 번호가 조용히 바뀌는 일을 없앤다(§4.3).
 - **SD15. enum 값 표기:** 식에서는 항상 타입 이름으로 한정한다(`Clock.Game`). 짧은 이름은 attribute가 정의한 인자에만 쓴다(§3.3).

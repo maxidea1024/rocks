@@ -15,6 +15,7 @@
 #include <World/Level.generated.h>
 #include <World/Level.h>
 #include <World/SceneComponent.generated.h>
+#include <World/WorldSettings.generated.h>
 #include <World/WorldTypes.generated.h>
 #include <WorldTestFixtures/DuplicateTextFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
@@ -90,6 +91,42 @@ Result<void> RecordLoaded(void* user, ObjectHandle level) noexcept {
 }
 
 } // namespace
+
+// 본문 값이 고른 클래스(Docs/Design/SparksRelease.ko.md 4.1.1절): WorldSettings의 ClassRef 값이
+// 본문 노드에 없는 클래스를 가리키면 classUses에 하나로 든다. 비우면 없다.
+TEST(LevelBody_ClassUses) {
+    EncodeWorld fixture;
+    REQUIRE(fixture.registered && fixture.world.Get() != nullptr);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    // 게임 World에서는 persistent Level만 WorldSettings를 받는다.
+    const ObjectHandle level = world.PersistentLevel();
+    const ObjectHandle settings = world.LevelWorldSettings(level);
+    REQUIRE(!settings.IsNull());
+    LevelBodyEncodeResult encoded(fixture.allocator);
+    const auto encode = [&](TypeId type, LevelSaveConfig config) noexcept {
+        return world.With<WorldSettings>(settings,
+                                         [type](WorldSettings& value) noexcept {
+                                             value.directorOverride = ClassRef<Actor>(type);
+                                         }) &&
+               EncodeLevelBody(fixture.allocator, world.Objects(), fixture.types, world.Access(),
+                               level, config, encoded);
+    };
+    const TypeId picked = GeneratedType<SaveActor>::Id();
+    REQUIRE(encode(TypeId{}, LevelSaveConfig::Editor));
+    CHECK(encoded.classUses.IsEmpty());
+    for (const LevelSaveConfig config : {LevelSaveConfig::Editor, LevelSaveConfig::Cooked}) {
+        REQUIRE(encode(picked, config));
+        REQUIRE(encoded.classUses.Size() == 1);
+        CHECK(encoded.classUses[0] == picked);
+        for (const WorldBodyType& type : encoded.description.types) {
+            CHECK(!(type.type == picked));
+        }
+    }
+
+    REQUIRE(encode(TypeId{}, LevelSaveConfig::Editor));
+    CHECK(encoded.classUses.IsEmpty());
+}
 
 TEST(LevelBody_EncodeWorldLevel) {
     EncodeWorld fixture;

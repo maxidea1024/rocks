@@ -48,7 +48,7 @@ struct ProgramFolderFiles {
     ProgramFolderFiles(const ProgramFolderFiles&) = delete;
     ProgramFolderFiles& operator=(const ProgramFolderFiles&) = delete;
 
-    // 모듈 파일(`Modules/M<번호>.sparkc`)과 목록을 쓴다(목록 순은 modules 순, 묶음 "Game").
+    // 모듈 파일(`Modules/M<번호>.sparkc`)과 목록을 쓴다(목록 순은 modules 순, 묶음은 packages).
     // hashOf는 첫 모듈의 목록 hash를 바꾼다(섞인 읽기 장면).
     bool WriteProgram(Span<const sparks::BytecodeModule* const> modules,
                       Span<const uint8> hashOf) noexcept {
@@ -56,6 +56,19 @@ struct ProgramFolderFiles {
         list.Append("{\"format\": 1, ");
         if (!strip.IsEmpty()) {
             list.AppendFormat("\"strip\": \"{}\", ", strip);
+        }
+
+        if (!declarations.IsEmpty()) {
+            StringBuilder<192> path(allocator);
+            path.AppendFormat("{}/Modules/D.sparkdecl", StringView(root, rootBytes));
+            char hex[ContentHash::HexBytes + 1];
+            ContentHasher::Hash(declarations).ToHex(hex);
+            list.AppendFormat("\"declarations\": {{\"file\": \"Modules/D.sparkdecl\", "
+                              "\"fileHash\": \"{}\"}}, ",
+                              StringView(hex, ContentHash::HexBytes));
+            if (!WriteBytes(path.View(), declarations)) {
+                return false;
+            }
         }
 
         list.Append("\"modules\": [");
@@ -73,9 +86,10 @@ struct ProgramFolderFiles {
             modulePath.AppendFormat("{}/{}", StringView(root, rootBytes), file.View());
             char hex[ContentHash::HexBytes + 1];
             ContentHasher::Hash(at == 0 && hashOf.Size() != 0 ? hashOf : bytes.View()).ToHex(hex);
-            list.AppendFormat("{}{{\"package\": \"Game\", \"path\": \"{}\", \"file\": \"{}\", "
+            const StringView package = at < packages.Size() ? packages[at] : StringView("Game");
+            list.AppendFormat("{}{{\"package\": \"{}\", \"path\": \"{}\", \"file\": \"{}\", "
                               "\"fileHash\": \"{}\"}}",
-                              at == 0 ? "" : ", ", module.String(module.path), file.View(),
+                              at == 0 ? "" : ", ", package, module.String(module.path), file.View(),
                               StringView(hex, ContentHash::HexBytes));
             if (!WriteBytes(modulePath.View(), bytes.View())) {
                 return false;
@@ -122,6 +136,10 @@ struct ProgramFolderFiles {
     Array<uint8> lastBytes;
     // 다음 WriteProgram이 목록에 적을 뺀 코드(`server`·`client`)다. 비면 적지 않는다.
     StringView strip;
+    // 다음 WriteProgram이 함께 쓸 선언 묶음(`.sparkdecl`)이다. 비면 적지 않는다.
+    Span<const uint8> declarations;
+    // 다음 WriteProgram이 모듈마다 적을 패키지 이름이다. 모자라면 "Game"이다.
+    Span<const StringView> packages;
     char root[96]{};
     usize rootBytes = 0;
     bool made = false;
