@@ -5,7 +5,8 @@
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <TestSupport/Test.h>
 
-// 이름으로 enum 찾기 시험이다(TypeRegistry::AcquireEnumByName — 스크립트 디버거의 값 표기).
+// 이름으로 enum 찾기(TypeRegistry::AcquireEnumByName — 스크립트 디버거의 값 표기)와 namespace 없는
+// 이름(ShortTypeName) 시험이다.
 using namespace rocks;
 namespace type_registry_enum_name_tests_file {
 
@@ -37,6 +38,12 @@ TEST(TypeRegistry_FindsEnumsByName) {
     CHECK(types.AcquireEnumByName(Characters("TextQuality")).Error() == ErrorCode::NotFound);
     CHECK(types.Shutdown());
     CHECK(types.AcquireEnumByName(Characters("TextQuality")).Error() == ErrorCode::ShuttingDown);
+}
+
+TEST(TypeRegistry_ShortTypeName) {
+    CHECK(ShortTypeName("rocks::game::Hero") == "Hero");
+    CHECK(ShortTypeName("Hero") == "Hero");
+    CHECK(ShortTypeName("").IsEmpty());
 }
 
 } // namespace type_registry_enum_name_tests_file

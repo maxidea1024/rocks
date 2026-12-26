@@ -1,19 +1,11 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Text/NumberText.h>
 #include <Object/Object.h>
+#include <Object/TypeRegistry.h>
 #include <World/ObjectName.h>
 #include <World/World.h>
 
 namespace rocks {
-
-StringView ShortTypeName(StringView name) noexcept {
-    StringView space;
-    StringView last;
-    return name.Split("::", space, last, StringComparison::CaseSensitive,
-                      StringSearchDirection::FromEnd)
-               ? last
-               : name;
-}
 
 void AppendObjectName(World& world, ObjectHandle object, StringBuilderBase& out) noexcept {
     if (object.IsNull()) {
