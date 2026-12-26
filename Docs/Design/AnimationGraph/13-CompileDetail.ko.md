@@ -119,7 +119,7 @@ using AnimationValueFn = void (*)(AnimationValueContext& context, const void* se
 - 서술이 가리키는 핀과 글자는 모듈의 정적 자료다. `AnimationGraphData`는 서술의 사본과 `ModuleLease`를 갖는다. 모듈을 내리려면 그 모듈의 노드를 쓰는 자료가 먼저 없어져야 한다. 자료는 게임 스레드에서 만들고 놓는다. 작업 스레드는 인스턴스가 쥔 것을 빌려 읽기만 한다.
 - 쿠킹하는 동안에는 등록을 바꾸지 않는다. 모듈을 모두 올린 뒤 쿠킹을 시작한다.
 
-**속성에 따라 달라지는 핀.** NodeGraph의 `DynamicPinsFn`은 문서만 받으므로 어느 `AnimationNodeType`인지 알 수 없다. `NodeTypeDescriptor`에 `const void* dynamicPinsContext`를 더하고 `DynamicPinsInput`으로 넘긴다(NodeGraph 개정 63). 로드의 검사도 `describePins`로 같은 핀을 구한다. AG1의 엔진 노드는 핀이 고정이고, 시험용 노드가 이 길을 확인한다. 하위 그래프를 갖는 노드의 역할과 capability는 AG4에서 서술에 더한다.
+**속성에 따라 달라지는 핀.** NodeGraph의 `DynamicPinsFn`은 문서만 받으므로 어느 `AnimationNodeType`인지 알 수 없다. `NodeTypeDescriptor`에 `const void* dynamicPinsContext`를 더하고 `DynamicPinsInput`으로 넘긴다(NodeGraph 개정 64). 로드의 검사도 `describePins`로 같은 핀을 구한다. AG1의 엔진 노드는 핀이 고정이고, 시험용 노드가 이 길을 확인한다. 하위 그래프를 갖는 노드의 역할과 capability는 AG4에서 서술에 더한다.
 
 ## 13.4 값 노드
 
@@ -354,14 +354,14 @@ byte는 little-endian이고 `RAGP`와 형식 번호로 시작한다. 이름은 �
 |---|---|
 | `AnimationGraph` | 에셋 `AnimationGraph.h`, `AnimationGraphValue.h`, `AnimationGraphParameter.h`, 노드 서술 `AnimationNodeType.h`, `AnimationNodePin.h`, `AnimationPoseSpace.h`, 등록표 `AnimationNodeRegistry.h`, 프로그램 `AnimationGraphProgram.h`, `AnimationProgramTables.h`, `AnimationProgramFormat.h`, `AnimationProgramLimits.h`, 재생 자료 `AnimationGraphData.h`, 값 계산 `AnimationValueEvaluator.h`, 노드 속성 struct, 엔진 노드의 등록 |
 | `AnimationGraphTools` | `AnimationGraphCatalog.h`, `AnimationDocumentNodeRegistry.h`(편집기 밖에서 쓰는 문서 등록표), `AnimationGraphSchema.h`, `AnimationGraphCompiler.h`, `AnimationGraphAssetCompiler.h`, `AnimationGraphReferences.h`, `AnimationGraphCook.h`, `AnimationGraphTypeHooks.h`(Build 의존), 진단 코드 |
-| `NodeGraph` | `dynamicPinsContext`(개정 63) |
+| `NodeGraph` | `dynamicPinsContext`(개정 64) |
 | `AssetRuntime` | `AssetDiagnosticCode`의 새 값 셋 |
 
 엔진 노드는 `RegisterBuiltInAnimationNodes`가 등록한다. 프로세스가 함께 쓰는 등록표 `EngineAnimationNodes()`는 처음 부를 때 이것을 불러 채운다. 게임 모듈과 쿠킹 도구가 엔진 객체 없이 같은 표를 쓴다. 시험은 자기 등록표를 만든다.
 
 구현은 넷으로 나눈다. 각각 빌드할 수 있는 커밋이다.
 
-1. NodeGraph 개정 63, 값과 등록표, 엔진 노드의 서술, 값 계산.
+1. NodeGraph 개정 64, 값과 등록표, 엔진 노드의 서술, 값 계산.
 2. 프로그램, 형식, 로드, `AnimationGraphData`, 에셋.
 3. 도구의 등록, 연결 판정, 컴파일러.
 4. 참조 배열, 쿠킹, Build 의존.
