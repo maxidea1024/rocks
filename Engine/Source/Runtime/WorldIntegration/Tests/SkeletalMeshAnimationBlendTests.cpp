@@ -373,6 +373,54 @@ TEST(SkeletalMeshBlend_Additive) {
     CHECK(rig.IsPose(0.0f, ArmAt(0.5f)));
 }
 
+// 섞인 길이는 입력에 따라 바뀌고 재생 배율과 상관없다. 바퀴 수는 처음부터 재생할 때만 0이 된다.
+TEST(SkeletalMeshBlend_LengthAndLoops) {
+    BlendRig rig;
+    REQUIRE(rig.ready);
+    const auto isLoops = [&](int64 expected) noexcept {
+        return rig.With(
+            [&](SkeletalMeshComponent& c) noexcept { return c.AnimationBlendLoops() == expected; });
+    };
+    const auto isLength = [&](float expected) noexcept {
+        return rig.With([&](SkeletalMeshComponent& c) noexcept {
+            return Near(static_cast<float>(c.AnimationBlendLength()), expected, BlendTolerance);
+        });
+    };
+    CHECK(isLength(0.0f) && isLoops(0));
+    REQUIRE(rig.PlayBlend(rig.NewBlend(), 0.0f));
+    CHECK(isLength(SlowLength) && isLoops(0));
+    REQUIRE(rig.Tick(3.25));
+    CHECK(rig.IsAtPosition(0.25f) && isLoops(3));
+    REQUIRE(rig.With([](SkeletalMeshComponent& c) noexcept {
+        return c.SetPlayRate(-1.0f).IsOk();
+    }) && rig.Tick(0.5));
+    CHECK(rig.IsAtPosition(0.75f) && isLoops(2) && isLength(SlowLength));
+    REQUIRE(rig.Tick(4.0));
+    CHECK(isLoops(-2));
+
+    // 위치를 옮기거나 멈추거나 새 판을 받아도 그대로다.
+    REQUIRE(rig.With([](SkeletalMeshComponent& c) noexcept {
+        c.Stop();
+        return c.SetPosition(0.1f, false).IsOk();
+    }) && rig.SetInput(0.5f) &&
+            rig.Tick(1.0) && rig.ApplyBlend(rig.NewBlend()));
+    CHECK(isLoops(-2) && isLength(LengthAt(0.5f)));
+    REQUIRE(rig.PlayBlend(rig.NewBlend(), 1.0f));
+    CHECK(isLoops(0) && isLength(FastLength));
+
+    // 모두 한 장이면 길이가 없고 돌지 않는다.
+    const MutableBlend still = rig.NewBlend();
+    REQUIRE(still);
+    for (AnimationBlendSample& sample : still->samples) {
+        sample.useSingleFrame = true;
+    }
+
+    REQUIRE(rig.PlayBlend(still, 0.5f) && rig.Tick(3.0));
+    CHECK(isLength(0.0f) && isLoops(0));
+    REQUIRE(rig.PlayEventClip() && rig.Tick(3.5));
+    CHECK(isLength(0.0f) && isLoops(0));
+}
+
 // 컴포지션이 덮는 동안에도 블렌드의 시간은 흐르고, 끝나면 블렌드로 돌아간다.
 TEST(SkeletalMeshBlend_UnderComposition) {
     BlendRig rig;

@@ -259,6 +259,27 @@ void SkeletalMeshComponent::OnClipReady(const ComponentAssetReady& ready) noexce
     // 2) 범위를 나와 World 범위에서 넣는다. 컴포넌트가 이미 사라졌으면 With가 실패한다(무동작).
     (void)ready.world->With<SkeletalMeshComponent>(
         ready.component, [&](SkeletalMeshComponent& component) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+            if (ready.slot == ComponentPreviewBaseClipAssetSlot) {
+                if (error == ErrorCode::None) {
+                    if (auto applied =
+                            component.ApplyLoadedPreviewBaseClip(ready.asset, source.clip);
+                        !applied) {
+                        error = applied.Error();
+                    }
+                }
+
+                if (error != ErrorCode::None) {
+                    Log::Warning(skeletal_mesh_animation_load::LogSkeletalMeshAnimationLoad,
+                                 "Preview base clip {Asset} failed to load: {Error}", ready.asset,
+                                 ErrorCodeName(error));
+                    component.FailPreviewBaseLoad();
+                }
+
+                return;
+            }
+#endif
+
             if (error != ErrorCode::None) {
                 // 실패는 준비로 친다(클립 없이 시작 — 33.4절). 클립도 블렌드도 아닌 애니메이션
                 // 에셋은 TypeMismatch로 온다(38.10절).

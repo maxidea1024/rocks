@@ -27,6 +27,7 @@
 #include "SkeletalMeshClothInstance.h"
 #include "SkeletalMeshClothSettings.h"
 #include "SkeletalMeshClothSources.h"
+#include "SkeletalMeshPreviewBase.h"
 #include "SkeletalMeshPreviewPose.h"
 
 // SkeletalMeshComponent 천이다(Docs/Design/ClothSimulation 13.3절 — CX7b1b1·CX7b1b2a): 천 칸

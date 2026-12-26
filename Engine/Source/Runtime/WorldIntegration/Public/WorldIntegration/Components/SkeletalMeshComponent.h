@@ -57,6 +57,7 @@
 #include <WorldIntegration/Components/SkeletalMeshGraphRole.h>
 #include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.h>
 #include <WorldIntegration/Components/PhysicsTransformUpdateMode.h>
+#include <WorldIntegration/Components/PreviewBaseClipState.h>
 #include <WorldIntegration/Components/PreviewBoneOffset.h>
 #include <World/Movement/IRootMotionProvider.h>
 #include <World/Physics/BodyForce.h>
@@ -88,6 +89,7 @@ struct SkeletalMeshBoneQuery;
 struct ClothSimulationUpdate;
 struct SkeletalMeshClothSources;
 struct SkeletalMeshPostProcess;
+struct SkeletalMeshPreviewBase;
 struct SkeletalMeshPreviewPose;
 
 // 스켈레탈 메시를 애니메이션하는 컴포넌트다(UE USkeletalMeshComponent — Docs/Design/EngineRuntime
@@ -830,6 +832,14 @@ public:
     ROCKS_FUNCTION(Pure, ScriptCallable) Vec2 AnimationBlendInput() const noexcept;
     // 지금 자세가 쓰는 완화한 입력이다. 축 범위 밖일 수 있다. 블렌드를 로드하지 않았으면 0이다.
     ROCKS_FUNCTION(Pure, ScriptCallable) Vec2 SmoothedAnimationBlendInput() const noexcept;
+    // 재생 배율 1로 한 바퀴를 도는 시간(초)이다. 입력에 따라 바뀐다. 블렌드를 재생하지 않거나 모든
+    // 표본이 한 장이면 0이다(UE GetBlendSpaceLength).
+    double AnimationBlendLength() const noexcept;
+    // 블렌드가 시작한 뒤 돈 바퀴 수다. 거꾸로 돌면 줄어든다. SetAnimation과 단일 노드의 시작이
+    // 0으로 되돌리고, 위치를 옮기는 것은 바꾸지 않는다. 블렌드를 재생하지 않으면 0이다.
+    int64 AnimationBlendLoops() const noexcept {
+        return blendLoops_;
+    }
 
     // 저장 필드 다섯을 쓰고 initialBlendInput을 0으로 되돌린다. 단일 노드로 바꾼 뒤 진행 0으로
     // pose를 평가한다(UE OverrideAnimationData — 이미 단일 노드면 실행 상태는 그대로). 오류: 비유한
@@ -1390,6 +1400,29 @@ public:
     bool RemovePreviewBoneOffset(Name bone) noexcept;
     // 모두 뺀다(UE ResetModifiedBone).
     void ClearPreviewBoneOffsets() noexcept;
+
+    // --- 가산 블렌드의 미리 보기 바탕(Docs/Design/AnimationBlend 10.7절 — UE PreviewBasePose) ---
+
+    // 단일 재생이 가산 블렌드이면 참조 pose 대신 clip의 자세에 더해 보인다. 비어 있는 참조를 주면
+    // 참조 pose로 돌아간다. 바탕은 재생 배율로 반복하고, 이벤트와 root motion은 내지 않는다. 단일
+    // 재생의 에셋을 바꿔도 남고, 가산 블렌드가 아니면 쓰지 않는다. 저장하지 않는다. 로드하는
+    // 동안에는 전의 바탕을 그대로 쓴다. 로드하지 못했거나 메시와 스켈레톤이 다르거나 가산인
+    // 클립이면 Warning을 내고 참조 pose를 쓴다.
+    //
+    // 사용 예:
+    //   if (auto set = mesh.SetPreviewBaseClip(blend.previewBaseClip); !set) { return set; }
+    //   // 프레임마다
+    //   if (mesh.PreviewBaseState() == PreviewBaseClipState::Failed) { ShowBaseWarning(); }
+    //
+    // 오류: 잘못된 soft 참조 InvalidArgument, 할당 실패. 실패하면 그대로다.
+    Result<void> SetPreviewBaseClip(const SoftObjectRef<AnimationClip>& clip) noexcept;
+    PreviewBaseClipState PreviewBaseState() const noexcept;
+    // 지금 쓰는 바탕의 사본이다. 없으면 null이다. 새 클립을 로드하는 동안에는 전의 것이다.
+    const AnimationClipShared* LoadedPreviewBaseClip() const noexcept;
+    // 로드 통지가 바탕의 사본을 넣는다(시험도 부른다). 오류: requested가 마지막에 준 참조가
+    // 아니거나 shared가 null이면 InvalidArgument. 그때 그대로다.
+    Result<void> ApplyLoadedPreviewBaseClip(AssetId requested,
+                                            SharedPtr<const AnimationClipShared> shared) noexcept;
 #endif
 
     // 컴포지션 재생의 상태가 바뀌었다(UE OnMontageStarted·OnMontageEnded 등). 이벤트는 clipEvent로
@@ -2497,6 +2530,8 @@ private:
     bool MatchesMeshSkeleton(const SkinnedMeshShared& mesh, AssetId skeleton) const noexcept;
     // 블렌드를 재생하면 지금 입력과 위치에서 처음부터 다시 시작한다.
     void RestartBlend() noexcept;
+    // 단일 재생을 처음부터 할 때 바퀴 수와 미리 보기 바탕의 시간을 되돌린다.
+    void ResetBlendClock() noexcept;
     // 단일 노드 API를 쓸 수 있는지다(아니면 Warning — api는 로그 이름).
     bool CanUseSingleNodeApi(const char* api) const noexcept;
     // 위치를 AnimationLength로 자른다(사본이 없으면 그대로).
@@ -2551,6 +2586,18 @@ private:
     Result<void> MakePreviewPose() noexcept;
     // 목록이 바뀐 뒤 자세를 다시 계산한다. 시간을 진행하는 중이면 그 뒤의 평가에 맡긴다.
     void RefreshPreviewPose() noexcept;
+
+    // 바탕의 클립을 요청한다. 요청하지 못하면 실패로 친다. 등록하지 않았으면 무동작이다.
+    void RequestPreviewBaseLoad() noexcept;
+    void ReleasePreviewBaseLoad() noexcept;
+    // 바탕을 로드하지 못했다. 참조 pose로 돌아간다.
+    void FailPreviewBaseLoad() noexcept;
+    // 바탕을 지금 메시의 본과 연결한다. 쓸 수 없는 클립이면 Warning을 낸다.
+    void BindPreviewBase() noexcept;
+    // 가산 블렌드를 바탕에 더할 수 있는지다.
+    bool ShowsPreviewBase() const noexcept;
+    // 바탕이 바뀐 뒤 가산 블렌드의 자세를 다시 계산한다.
+    void RefreshPreviewBasePose() noexcept;
 #endif
 
     // 단일 클립(없으면 참조 pose) 위에 컴포지션을 덮은 local pose를 required의 평가 목록 칸에 쓴다.
@@ -2856,6 +2903,7 @@ private:
     ROCKS_NATIVE() UniquePtr<SkeletalMeshBlendPlayback> blendPlayback_;
     // 마지막에 준 블렌드 입력이다.
     ROCKS_NATIVE() Vec2 blendInput_;
+    ROCKS_NATIVE() int64 blendLoops_ = 0;
     // UE proxy CurrentTime·PlayRate·bPlaying·bLooping이다. 위치의 단위는 Position과 같다.
     ROCKS_NATIVE() float clipTime_ = 0.0f;
     ROCKS_NATIVE() float clipPlayRate_ = 1.0f;
@@ -2930,6 +2978,8 @@ private:
     // 편집 미리 보기가 옮긴 본이다. 비면 다음 평가가 없앤다. 에디터 데이터가 없는 빌드에서는 늘
     // null이다.
     ROCKS_NATIVE() UniquePtr<SkeletalMeshPreviewPose> previewPose_;
+    // 가산 블렌드의 미리 보기 바탕이다. 주지 않았거나 에디터 데이터가 없는 빌드면 null이다.
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshPreviewBase> previewBase_;
     // morph override(UE transient MorphTargetCurves — 저장하지 않는다)다. 같은 순서의 이름·값이다.
     ROCKS_NATIVE() Array<Name> morphOverrideNames_;
     ROCKS_NATIVE() Array<float> morphOverrideValues_;

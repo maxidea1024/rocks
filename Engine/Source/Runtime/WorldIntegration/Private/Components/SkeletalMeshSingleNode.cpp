@@ -23,6 +23,7 @@
 #include "SkeletalMeshBlendPlayback.h"
 #include "SkeletalMeshGraphPlayback.h"
 #include "SkeletalMeshPostProcess.h"
+#include "SkeletalMeshPreviewBase.h"
 
 namespace rocks {
 
@@ -93,6 +94,9 @@ Result<void> SkeletalMeshComponent::OnRegister() noexcept {
 
     // 아래의 시작이 저장 값을 읽는다. 등록 전에는 재생하는 그래프가 없다.
     ApplyEditedGraphStartValues();
+#if ROCKS_WITH_EDITOR_DATA
+    RequestPreviewBaseLoad();
+#endif
     if (WantsSingleNode() && !singleNodeActive_) {
         StartSingleNode();
     }
@@ -137,6 +141,9 @@ void SkeletalMeshComponent::OnUnregister() noexcept {
         RestoreReferencePose();
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    ReleasePreviewBaseLoad();
+#endif
     ForgetInertialPose();
     if (animationCompositions_) {
         animationCompositions_->Reset(*this, tearingDown);
@@ -171,6 +178,9 @@ void SkeletalMeshComponent::OnSkinnedMeshChanged() noexcept {
     ForgetInertialPose();
     clipLocalShown_ = false;
     clipCurves_.Clear();
+#if ROCKS_WITH_EDITOR_DATA
+    BindPreviewBase();
+#endif
     RebuildClipBinding();
     // 클립이 있으면 위에서 평가했다. 물리 body와 천은 옮긴 자세에서 만든다.
     if (!hasClipBinding_ && HasPreviewPose() && enableAnimation_ && !noSkeletonUpdate_ &&
@@ -456,6 +466,7 @@ void SkeletalMeshComponent::StartSingleNode() noexcept {
     clipPlaying_ = initialPlaying_;
     clipLooping_ = initialLooping_;
     blendInput_ = initialBlendInput_;
+    ResetBlendClock();
     ++clipChangeSerial_;
     if (auto assigned = currentClip_.TryAssign(animationToPlay_); !assigned) {
         Log::Warning(LogSkeletalMeshSingleNode,
@@ -486,6 +497,7 @@ void SkeletalMeshComponent::StopSingleNode(bool broadcastEnded, bool keepsCompos
     clipTime_ = 0.0f;
     clipPlaying_ = false;
     blendInput_ = Vec2();
+    ResetBlendClock();
     // 빈 경로라 할당하지 않아 실패하지 않는다.
     (void)currentClip_.TryAssign(AssetId{}, StringView{});
     if (keepsCompositions) {

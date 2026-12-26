@@ -91,25 +91,30 @@ TEST(BlendPlayer_PositionSpeedAndLoops) {
     BlendPlayerScene scene;
     REQUIRE(scene.AddStill(1, 1) && scene.AddStill(1, 2) && scene.AddSample(0) &&
             scene.AddSample(1) && scene.AddFrame(0, 0.5f) && scene.Start());
-    CHECK(scene.player.PositionSpeed() == 0.0 && scene.player.PositionLoops() == 0);
+    CHECK(scene.player.PositionSpeed() == 0.0 && scene.player.PositionLoops() == 0 &&
+          scene.player.Length(scene.data) == 0.0);
     scene.Advance(0.25, 0.0);
     CHECK(Near(scene.player.PositionSpeed(), 0.875, Tolerance));
+    CHECK(Near(scene.player.Length(scene.data), 1.0 / 0.875, Tolerance));
     scene.Advance(1.0, 0.5, -2.0f);
     CHECK(Near(scene.player.PositionSpeed(), -1.0, Tolerance) &&
           scene.player.PositionLoops() == -1);
+    // 길이는 재생 배율과 상관없다.
+    CHECK(scene.player.Length(scene.data) == 2.0);
     scene.Advance(0.0, 2.0);
     CHECK(scene.player.PositionSpeed() == 1.0 && scene.player.PositionLoops() == 2);
     // 멈춘 표본만 있거나 위치를 정해 옮겼으면 스스로 가는 속도가 없다.
     scene.Advance(2.0, 0.25);
     CHECK(scene.player.PositionSpeed() == 0.0 && scene.player.PositionLoops() == 0);
-    CHECK(!scene.player.HasMovingSample());
+    CHECK(!scene.player.HasMovingSample() && scene.player.Length(scene.data) == 0.0);
     scene.Advance(0.0, 0.25);
     CHECK(scene.player.HasMovingSample());
     scene.AdvanceTo(0.0, 0.5, true);
     CHECK(scene.player.PositionSpeed() == 0.0 && !scene.player.HasMovingSample());
     // 배율이 0이라 멈춘 것은 움직이는 표본이 있다.
     scene.Advance(0.0, 0.25, 0.0f);
-    CHECK(scene.player.PositionSpeed() == 0.0 && scene.player.HasMovingSample());
+    CHECK(scene.player.PositionSpeed() == 0.0 && scene.player.HasMovingSample() &&
+          scene.player.Length(scene.data) == 1.0);
 
     // 마커를 쓰면 이끄는 표본의 속도다.
     BlendPlayerScene markers;
@@ -118,9 +123,10 @@ TEST(BlendPlayer_PositionSpeedAndLoops) {
             markers.AddMarker(1, "R", 1.5f) && markers.AddSample(0) && markers.AddSample(1) &&
             markers.Start());
     markers.Advance(0.25, 0.125);
-    CHECK(markers.player.PositionSpeed() == 1.0 && markers.player.HasMovingSample());
+    CHECK(markers.player.PositionSpeed() == 1.0 && markers.player.HasMovingSample() &&
+          markers.player.Length(markers.data) == 1.0);
     markers.Advance(0.75, 0.125);
-    CHECK(markers.player.PositionSpeed() == 0.5);
+    CHECK(markers.player.PositionSpeed() == 0.5 && markers.player.Length(markers.data) == 2.0);
 }
 
 TEST(BlendPlayer_Loops) {

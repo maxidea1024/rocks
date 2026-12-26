@@ -102,6 +102,8 @@
 | `SmoothedAnimationBlendInput()` | 완화한 입력. 범위로 자르거나 감싸기 전의 값이다 | `GetBlendSpaceState` |
 | `Position()`, `SetPosition()` | 블렌드를 재생하는 동안에는 0에서 1이다 | `GetPosition` |
 | `AnimationLength()` | 지금 재생 자료의 `Position()` 범위다. 클립이면 길이(초), 블렌드면 1이고, 로드 전이면 비어 있다 | `GetLength` |
+| `AnimationBlendLength()` | 6.1절의 블렌드의 길이(초). 재생 배율은 넣지 않는다. 블렌드를 재생하지 않거나 움직이는 표본이 없으면 0 | `GetBlendSpaceLength`(뜻은 7장) |
+| `AnimationBlendLoops()` | 시작한 뒤 돈 바퀴 수. 거꾸로 돌면 줄어든다 | 없음 |
 | `LoadedAnimationBlend()` | 로드한 블렌드의 재생 자료. 클립을 재생하면 null이고, 그때는 `LoadedClip()`이 있다 | 없음 |
 
 **시작과 교체.**

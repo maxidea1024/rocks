@@ -3,6 +3,9 @@
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <WorldIntegration/Components/AnimationBlendShared.h>
+#include <WorldIntegration/Components/PreviewBaseClipState.h>
+
+#include <Base/InitializerList.h>
 
 // 쿠킹한 애니메이션 블렌드를 읽어 단일 재생에 넣는 시험이다(Docs/Design/AnimationBlend 6.6,
 // 8.2절).
@@ -200,6 +203,104 @@ TEST(SkeletalMeshBlendLoad_OutOfMemory) {
 
     CHECK(completed && failures > 0);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+struct BaseView {
+    const AnimationClipShared* clip = nullptr;
+    PreviewBaseClipState state = PreviewBaseClipState::None;
+
+    bool operator==(const BaseView&) const noexcept = default;
+};
+
+BaseView BaseOf(LoadRig& rig) noexcept {
+    BaseView view;
+    (void)rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
+        view = {c.LoadedPreviewBaseClip(), c.PreviewBaseState()};
+        return true;
+    });
+    return view;
+}
+
+bool IsBase(LoadRig& rig, const AnimationClipShared* clip, PreviewBaseClipState state) noexcept {
+    return BaseOf(rig) == BaseView{clip, state};
+}
+
+ErrorCode SetBase(LoadRig& rig, uint64 asset) noexcept {
+    const auto reference = rig.Soft<AnimationClip>(asset);
+    ErrorCode error = ErrorCode::OutOfMemory;
+    (void)rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
+        error = ErrorOf(c.SetPreviewBaseClip(reference));
+        return true;
+    });
+    return error;
+}
+
+// 미리 보기 바탕을 로드하는 동안에는 전의 것을 쓰고, 실패하면 참조 pose로 돌아간다.
+TEST(SkeletalMeshBlendLoad_PreviewBase) {
+    using State = PreviewBaseClipState;
+    LoadRig rig;
+    REQUIRE(rig.ready && rig.SpawnHero() && PlayOn(rig, rig.hero, HeroClip) && rig.Settle());
+    REQUIRE(SetBase(rig, HeroClip) == ErrorCode::None);
+    CHECK(IsBase(rig, nullptr, State::Loading));
+    REQUIRE(rig.Settle());
+    const BaseView hero = BaseOf(rig);
+    CHECK(hero.state == State::Ready);
+    // 단일 재생과 사본을 나눠 쓰고, 서로 다른 자리에 로드한다.
+    CHECK(rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
+        return hero.clip != nullptr && c.LoadedClip() == hero.clip;
+    }));
+    REQUIRE(PlayOn(rig, rig.hero, Locomotion) && rig.Settle());
+    CHECK(BaseOf(rig) == hero && BlendOf(rig, rig.hero) != nullptr);
+
+    REQUIRE(SetBase(rig, MovingClip) == ErrorCode::None);
+    CHECK(IsBase(rig, hero.clip, State::Loading));
+    REQUIRE(rig.Settle());
+    const BaseView moving = BaseOf(rig);
+    CHECK(moving.state == State::Ready && moving.clip != hero.clip);
+
+    // 로드하는 동안 또 바꾸면 마지막 것만 남는다.
+    REQUIRE(SetBase(rig, HeroClip) == ErrorCode::None &&
+            SetBase(rig, MovingClip) == ErrorCode::None && rig.Settle());
+    CHECK(BaseOf(rig).state == State::Ready && BaseOf(rig).clip->rootMotion.enable);
+
+    // 클립이 아닌 에셋, 매니페스트에 없는 에셋, 스켈레톤이 다른 클립이다.
+    REQUIRE(SetBase(rig, Locomotion) == ErrorCode::None && rig.Settle());
+    CHECK(IsBase(rig, nullptr, State::Failed));
+    REQUIRE(SetBase(rig, Unknown) == ErrorCode::None && rig.Settle());
+    CHECK(IsBase(rig, nullptr, State::Failed));
+    REQUIRE(SetBase(rig, OtherClip) == ErrorCode::None && rig.Settle());
+    CHECK(BaseOf(rig).state == State::Failed);
+
+    // 로드하는 동안 빼면 늦은 사본이 들어오지 않는다.
+    REQUIRE(SetBase(rig, HeroClip) == ErrorCode::None && SetBase(rig, 0) == ErrorCode::None &&
+            rig.Settle());
+    CHECK(IsBase(rig, nullptr, State::None) && BlendOf(rig, rig.hero) != nullptr);
+}
+
+// 자리를 잡다가 실패하면 앞의 바탕이 남거나, 요청하지 못한 것으로 끝난다.
+TEST(SkeletalMeshBlendLoad_PreviewBaseOutOfMemory) {
+    using State = PreviewBaseClipState;
+    LoadRig rig;
+    REQUIRE(rig.ready && rig.SpawnHero() && PlayOn(rig, rig.hero, Locomotion) && rig.Settle());
+    constexpr uint32 MaxFailures = 100;
+    uint32 failures = 0;
+    bool completed = false;
+    for (uint32 attempt = 1; attempt <= MaxFailures && !completed; ++attempt) {
+        REQUIRE(SetBase(rig, 0) == ErrorCode::None);
+        rig.failing.FailFromAttempt(attempt);
+        const ErrorCode error = SetBase(rig, HeroClip);
+        completed = rig.failing.Attempts() < attempt;
+        rig.failing.DisableFailure();
+        failures += completed ? 0 : 1;
+        const State state = BaseOf(rig).state;
+        CHECK(error == ErrorCode::None
+                  ? state == State::Loading || (!completed && state == State::Failed)
+                  : error == ErrorCode::OutOfMemory && state == State::None);
+    }
+
+    CHECK(completed && failures > 0 && rig.Settle() && BaseOf(rig).state == State::Ready);
+}
+#endif
 
 } // namespace skeletal_mesh_animation_blend_load_tests_file
 } // namespace rocks::test

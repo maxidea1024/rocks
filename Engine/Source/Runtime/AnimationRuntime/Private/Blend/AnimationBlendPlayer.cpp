@@ -47,6 +47,15 @@ double LeaderSpeed(const AnimationBlendData& data, uint32 leader) noexcept {
     return math::Abs(RateScaleOf(sample, clip)) / static_cast<double>(clip.playLength);
 }
 
+// 재생 배율 1로 스스로 갈 때 재생 위치가 1초에 가는 거리다. 움직이는 표본이 없으면 0이다.
+double UnscaledSpeed(const AnimationBlendData& data,
+                     Span<const AnimationBlendWeight> weights) noexcept {
+    const uint32 leader = AnimationBlendMarkerSync::FindLeader(data, weights);
+    return leader != NoAnimationBlendSample && !data.matchMarkerPhases
+               ? LeaderSpeed(data, leader)
+               : PositionSpeed(data, weights).ValueOr(0.0);
+}
+
 // 이 거리보다 가까운 두 재생 위치는 같다. 클립 시간에서 되돌리며 생긴 반올림이다.
 constexpr double SamePosition = 1.0e-9;
 
@@ -153,13 +162,13 @@ bool AnimationBlendPlayer::CanMove(const AnimationBlendData& data) const noexcep
 }
 
 double AnimationBlendPlayer::OwnPositionSpeed(const AnimationBlendData& data) const noexcept {
-    const uint32 leader = LeadingSample(data);
-    if (leader != NoAnimationBlendSample && !data.matchMarkerPhases) {
-        return rate_ * animation_blend_player::LeaderSpeed(data, leader);
-    }
+    ROCKS_ASSERT(isAdvancing_);
+    return rate_ * animation_blend_player::UnscaledSpeed(data, weightSmoother_.Weights());
+}
 
-    return rate_ *
-           animation_blend_player::PositionSpeed(data, weightSmoother_.Weights()).ValueOr(0.0);
+double AnimationBlendPlayer::Length(const AnimationBlendData& data) const noexcept {
+    const double speed = animation_blend_player::UnscaledSpeed(data, weightSmoother_.Weights());
+    return speed > 0.0 ? 1.0 / speed : 0.0;
 }
 
 void AnimationBlendPlayer::EndAdvance(const AnimationBlendData& data) noexcept {

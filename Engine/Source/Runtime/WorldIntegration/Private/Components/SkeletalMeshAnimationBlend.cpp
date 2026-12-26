@@ -18,6 +18,7 @@
 #include "SkeletalMeshAnimationSource.h"
 #include "SkeletalMeshBlendPlayback.h"
 #include "SkeletalMeshGraphPlayback.h"
+#include "SkeletalMeshPreviewBase.h"
 
 // 단일 재생에서 애니메이션 블렌드만의 부분이다(Docs/Design/AnimationBlend 6.6절).
 namespace rocks {
@@ -66,6 +67,10 @@ Vec2 SkeletalMeshComponent::SmoothedAnimationBlendInput() const noexcept {
     return LoadedAnimationBlend() != nullptr ? blendPlayback_->SmoothedInput() : Vec2();
 }
 
+double SkeletalMeshComponent::AnimationBlendLength() const noexcept {
+    return LoadedAnimationBlend() != nullptr ? blendPlayback_->Length() : 0.0;
+}
+
 const AnimationBlendShared* SkeletalMeshComponent::LoadedAnimationBlend() const noexcept {
     return blendPlayback_ ? blendPlayback_->Data().Get() : nullptr;
 }
@@ -98,6 +103,15 @@ void SkeletalMeshComponent::RestartBlend() noexcept {
     if (LoadedAnimationBlend() != nullptr) {
         blendPlayback_->Restart(blendInput_, clipTime_, clipLooping_);
     }
+}
+
+void SkeletalMeshComponent::ResetBlendClock() noexcept {
+    blendLoops_ = 0;
+#if ROCKS_WITH_EDITOR_DATA
+    if (previewBase_) {
+        previewBase_->seconds = 0.0;
+    }
+#endif
 }
 
 bool SkeletalMeshComponent::BindLoadedBlend(const SkinnedMeshShared& mesh) noexcept {

@@ -80,10 +80,19 @@ Vec2 SkeletalMeshBlendPlayback::SmoothedInput() const noexcept {
     return Vec2(static_cast<float>(smoothed.x), static_cast<float>(smoothed.y));
 }
 
+double SkeletalMeshBlendPlayback::Length() const noexcept {
+    ROCKS_ASSERT(static_cast<bool>(data_));
+    return player_.Length(*data_);
+}
+
+bool SkeletalMeshBlendPlayback::IsAdditive() const noexcept {
+    return data_ && data_->additiveType != AdditiveType::None;
+}
+
 Result<void> SkeletalMeshBlendPlayback::Bind(const PoseSkeleton& bones,
                                              Array<SharedAnimationClipWarning>& warnings) noexcept {
     ROCKS_ASSERT(static_cast<bool>(data_));
-    const usize differenceSize = data_->additiveType != AdditiveType::None ? bones.BoneCount() : 0;
+    const usize differenceSize = IsAdditive() ? bones.BoneCount() : 0;
     if (auto sized = difference_.TryResize(differenceSize); !sized) {
         return sized;
     }
@@ -110,7 +119,7 @@ void SkeletalMeshBlendPlayback::EvaluatePose(const PoseSkeleton& bones,
                                              const RequiredBones& required, bool extractRootMotion,
                                              Span<Transform3f> local) noexcept {
     ROCKS_ASSERT(static_cast<bool>(data_));
-    if (data_->additiveType == AdditiveType::None) {
+    if (!IsAdditive()) {
         EvaluateAnimationBlend(bones, required, *data_, bindings_.View(), player_,
                                extractRootMotion, local, scratch_);
         return;
@@ -121,6 +130,12 @@ void SkeletalMeshBlendPlayback::EvaluatePose(const PoseSkeleton& bones,
         local[bone] = reference[bone];
     }
 
+    AddPose(bones, required, extractRootMotion, local);
+}
+
+void SkeletalMeshBlendPlayback::AddPose(const PoseSkeleton& bones, const RequiredBones& required,
+                                        bool extractRootMotion, Span<Transform3f> local) noexcept {
+    ROCKS_ASSERT(IsAdditive());
     EvaluateAnimationBlend(bones, required, *data_, bindings_.View(), player_, extractRootMotion,
                            difference_.View(), scratch_);
     constexpr float FullWeight = 1.0f;

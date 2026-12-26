@@ -24,6 +24,7 @@
 #include "SkeletalMeshGraphPlayback.h"
 #include "SkeletalMeshInertialPose.h"
 #include "SkeletalMeshPostProcess.h"
+#include "SkeletalMeshPreviewBase.h"
 #include "SkeletalMeshPreviewPose.h"
 
 namespace rocks {

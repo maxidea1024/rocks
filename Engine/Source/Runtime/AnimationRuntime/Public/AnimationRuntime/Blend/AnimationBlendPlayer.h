@@ -114,6 +114,11 @@ public:
     // 유한하다. 0에서 1로 자른다.
     void SetPosition(const AnimationBlendData& data, double position) noexcept;
 
+    // 블렌드의 길이(초)다. 지금 가중에서 재생 배율 1로 한 바퀴를 도는 시간이다. 축의
+    // 배율(rateAxis)은 넣지 않는다. 마커로 맞추면 이끄는 표본의 길이다. 움직이는 표본이 없거나
+    // 진행한 적이 없으면 0이다. 계약(ROCKS_ASSERT): data는 Initialize에 준 것과 같다.
+    double Length(const AnimationBlendData& data) const noexcept;
+
     // 재생 위치다(0에서 1).
     double Position() const noexcept {
         return position_;

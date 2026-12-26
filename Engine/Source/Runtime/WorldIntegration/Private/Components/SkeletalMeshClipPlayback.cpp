@@ -25,6 +25,7 @@
 #include "SkeletalMeshAnimationCompositions.h"
 #include "SkeletalMeshBlendPlayback.h"
 #include "SkeletalMeshPostProcess.h"
+#include "SkeletalMeshPreviewBase.h"
 #include "SkeletalMeshPreviewPose.h"
 
 namespace rocks {
@@ -93,6 +94,7 @@ SkeletalMeshComponent::SetAnimation(const SoftObjectRef<AnimationAsset>& clip) n
     clipPlaying_ = false;
     // 블렌드는 같은 에셋을 다시 넣어도 입력과 완화를 처음부터 한다.
     blendInput_ = Vec2();
+    ResetBlendClock();
     RestartBlend();
     return Result<void>::Success();
 }
@@ -257,6 +259,12 @@ ClipTravel SkeletalMeshComponent::AdvanceSingleNode(double deltaSeconds) noexcep
         stopAtEnd(signedRate, blendPlayback_->Position(), 1.0);
         blendPlayback_->Advance(math::Abs(deltaSeconds), signedRate, clipLooping_);
         clipTime_ = static_cast<float>(blendPlayback_->Position());
+        blendLoops_ += blendPlayback_->AdvancedLoops();
+#if ROCKS_WITH_EDITOR_DATA
+        if (previewBase_ && blendPlayback_->IsAdditive()) {
+            previewBase_->Advance(deltaSeconds * static_cast<double>(playRate));
+        }
+#endif
         return {};
     }
 
@@ -498,6 +506,14 @@ void SkeletalMeshComponent::EvaluateBasePose(const SkinnedMeshShared& mesh,
 
     const bool extractsRootMotion = rootMotionMode_ != rocks::RootMotionMode::None;
     if (!loadedClip_) {
+#if ROCKS_WITH_EDITOR_DATA
+        if (ShowsPreviewBase()) {
+            previewBase_->EvaluatePose(mesh.bones, required, local, component);
+            blendPlayback_->AddPose(mesh.bones, required, extractsRootMotion, local);
+            return;
+        }
+#endif
+
         blendPlayback_->EvaluatePose(mesh.bones, required, extractsRootMotion, local);
         return;
     }
@@ -521,7 +537,14 @@ void SkeletalMeshComponent::EvaluateBaseCurves(CurveSet& curves) noexcept {
     }
 
     if (!loadedClip_) {
-        if (auto evaluated = blendPlayback_->EvaluateCurves(curves); !evaluated) {
+        auto evaluated = blendPlayback_->EvaluateCurves(curves);
+#if ROCKS_WITH_EDITOR_DATA
+        if (evaluated && ShowsPreviewBase()) {
+            evaluated = previewBase_->AddCurves(curves);
+        }
+#endif
+
+        if (!evaluated) {
             Log::Warning(LogSkeletalMeshClipPlayback,
                          "Animation {Asset} curves could not be stored: {Error}",
                          currentClip_.asset, ErrorCodeName(evaluated.Error()));

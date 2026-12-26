@@ -37,6 +37,9 @@ inline constexpr uint32 ComponentEnvQueryAssetSlot = 12;
 inline constexpr uint32 ComponentAnimationGraphAssetSlot = 13;
 // 후처리 애니메이션 그래프 slot이다(SkeletalMeshComponent — AnimationGraph 19.9절).
 inline constexpr uint32 ComponentPostProcessGraphAssetSlot = 14;
+// 가산 블렌드의 미리 보기 바탕 클립 slot이다(SkeletalMeshComponent, 편집기에서만 쓴다 —
+// AnimationBlend 10.7절).
+inline constexpr uint32 ComponentPreviewBaseClipAssetSlot = 15;
 
 // MeshComponent override 머티리얼 slot 범위다(override 슬롯 i → 시작 + i). 준비 통지 하나에
 // 시스템별 몫이 붙는다(물리 PH7b1b, 렌더 RS0b3). override 수가 크기를 넘으면 등록을 거부한다.
@@ -108,7 +111,7 @@ inline constexpr uint32 ComponentAnimationLayerAssetSlotCount = 64;
 inline constexpr uint32 ComponentPostProcessLayerAssetSlotFirst =
     ComponentAnimationLayerAssetSlotFirst + ComponentAnimationLayerAssetSlotCount;
 
-static_assert(ComponentMaterialSlotFirst > ComponentPostProcessGraphAssetSlot,
+static_assert(ComponentMaterialSlotFirst > ComponentPreviewBaseClipAssetSlot,
               "material slots must not overlap the fixed component asset slots");
 
 } // namespace rocks

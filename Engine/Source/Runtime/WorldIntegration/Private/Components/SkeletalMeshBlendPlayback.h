@@ -60,6 +60,16 @@ public:
 
     Vec2 SmoothedInput() const noexcept;
 
+    // AnimationBlendPlayer::Length와 PositionLoops다. 계약(ROCKS_ASSERT): 자료가 있다.
+    double Length() const noexcept;
+
+    int32 AdvancedLoops() const noexcept {
+        return player_.PositionLoops();
+    }
+
+    // 자료가 있고 가산 블렌드인지다.
+    bool IsAdditive() const noexcept;
+
     // 지금 표본이다. SetPosition 뒤에는 옮긴 구간이다. 이 객체를 바꿀 때까지 유효하다.
     Span<const AnimationBlendSamplePlayback> Samples() const noexcept {
         return player_.Samples();
@@ -82,6 +92,10 @@ public:
     // 계약(ROCKS_ASSERT): bones로 Bind했다. 할당하지 않는다.
     void EvaluatePose(const PoseSkeleton& bones, const RequiredBones& required,
                       bool extractRootMotion, Span<Transform3f> local) noexcept;
+    // 가산 블렌드의 차이값을 local의 자세에 더한다. 나머지는 EvaluatePose와 같다.
+    // 계약(ROCKS_ASSERT): 가산 블렌드다.
+    void AddPose(const PoseSkeleton& bones, const RequiredBones& required, bool extractRootMotion,
+                 Span<Transform3f> local) noexcept;
     // 지금 커브를 out에 쓴다. 오류와 계약은 EvaluateAnimationBlendCurves와 같다.
     Result<void> EvaluateCurves(CurveSet& out) noexcept;
 
