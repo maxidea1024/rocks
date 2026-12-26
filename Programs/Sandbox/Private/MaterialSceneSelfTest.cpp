@@ -39,6 +39,7 @@
 #include "MaterialSceneSimpleElements.h"
 #include "MaterialSceneSkinned.h"
 #include "MaterialSceneSkinnedCloth.h"
+#include "MaterialSceneSparseVolume.h"
 #include "MaterialSceneSubsurfaceBurley.h"
 #include "MaterialSceneSubsurfaceSeparable.h"
 #include "MaterialSceneSupply.h"
@@ -28774,6 +28775,20 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 CheckHeterogeneousVolumeScene(heterogeneousRuns, &Check);
+            }
+
+            // 장면 SV(sparse volume texture 머티리얼 — MaterialSystem 6.14절 11항): 이종 볼륨과
+            // 같은 형식에서만 돈다. 자기 에셋을 스스로 읽는다.
+            if (loaded && testContent) {
+                if (heterogeneousFormat) {
+                    RunSparseVolumeScene(SparseVolumeSceneContext{
+                        device, allocator, handles, *resources.Shaders(),
+                        *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                        content.builtins, manager, *content.engineDefault, removals, &Check});
+                } else {
+                    printf("    scene SV: not run (the shader format has no heterogeneous volume "
+                           "material shaders)\n");
+                }
             }
 
             // 장면 CL·CS(볼륨 구름 — 44.5b–44.5d절): readback 배열이 커서 따로 부른다(이 함수의
