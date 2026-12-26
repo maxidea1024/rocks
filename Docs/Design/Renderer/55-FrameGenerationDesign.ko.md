@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 55. 프레임 생성 설계(2026-12-26, 개정 800 — 장 신설, 초안: 리뷰 전)
+## 55. 프레임 생성 설계(2026-12-26, 개정 800 — 장 신설, 개정 801 — Rendering 설계 리뷰 반영)
 
 그린 프레임 두 장 사이에 프레임 한 장을 만들어 끼운다. 화면에 나가는 프레임 수가 두 배가 된다. 엔진 계획 U4(P3 선택 기능)를 사용자 결정(2026-12-26)으로 앞당긴다. 첫 목표 장치는 RTX 3070 Ti이고, 방식은 FSR 3 프레임 생성이다(DLSS 프레임 생성은 RTX 40부터라 이 장치에서 쓰지 못한다).
 
@@ -46,12 +46,13 @@
   - HDR 창: 전달 함수 2(scRGB)에 `최소 0, 최대 = 화면 최대 휘도 × 80 ÷ paper white 휘도`를 준다. 이러면 화면이 낼 수 있는 가장 밝은 값이 1이 된다.
   - 출력은 두 경우 모두 장면 층과 같은 뜻의 선형 `RGBA16Float`다. alpha는 FFX1이 중간 값으로 쓴다.
 - **D7 반투명·입자.** velocity가 없는 것은 optical flow가 맡는다. FFX1은 두 움직임 가운데 앞뒤 색이 더 비슷한 쪽을 고른다. 반응 마스크 입력은 FFX1에 없으므로 TSR 마스크(54장)는 쓰지 않는다. 54.6절의 반투명 velocity는 장면 velocity에 들어 있으면 그대로 도움이 된다.
-- **D8 렌즈 왜곡.** 왜곡을 켜면 장면 층과 motion의 자리가 어긋난다. FFX1의 distortion field 입력에 54.8절의 변위를 준다. 왜곡이 없으면 1×1의 0이다.
-- **D9 만들지 않는 프레임.** 아래 가운데 하나면 생성 프레임 없이 그린 프레임만 낸다. 이유는 `FrameGenerationSkipReason`으로 남기고 통계에 센다.
-  - 이력 없음: 켠 뒤 첫 프레임, `historyReset`(카메라 cut·첫 view 프레임 — 이때는 velocity도 없다), 창·렌더 크기나 색 공간·전달 함수가 바뀐 프레임.
+- **D8 렌즈 왜곡.** 왜곡을 켜면 장면 층은 휘어 있고 깊이·motion은 곧다. FFX1은 그림의 자리에 distortion field를 더한 자리에서 깊이와 motion을 읽는다(`ffx_frameinterpolation_reconstruct_previous_depth.h`·`game_motion_vector_field.h`·`disocclusion_mask.h`). 곧, 필요한 것은 **휜 화면의 UV → 곧은 화면의 UV** 이동이고 단위는 UV다. 이것은 왜곡 LUT의 `zw`다(`LensUndistortUv`, 51.7.5절). 텍스처를 새로 만들지 않고 콜백이 LUT의 `zw`를 읽는다. 왜곡이 없으면 0이다. field가 하나뿐이라 앞 장면 층에도 이번 왜곡이 쓰인다. 화각만 바뀐 프레임은 앞 그림이 조금 어긋나는데, 알려진 차이로 둔다.
+- **D9 생성하지 않는 프레임.** 아래 가운데 하나면 생성 프레임 없이 그린 프레임만 낸다. 이유는 `FrameGenerationSkipReason`으로 남기고 통계에 센다.
+  - 이력 없음: 켠 뒤 첫 프레임, `historyReset`(카메라 cut·첫 view 프레임 — 이때는 velocity도 없다), 창·렌더 크기, 장면 사각형, 색 공간·전달 함수가 바뀐 프레임, 렌즈 왜곡을 켜거나 끈 프레임(두 `LensDistortionPlan`의 `enabled`가 다름).
   - 장면 없음: 창에 월드 장면이 없거나(메뉴·로딩) 텍스처 검사 화면이다.
   - 여러 view: 창에 장면 view가 둘 이상이다(분할 화면). 첫 구현은 받지 않고 Warning을 한 번 남긴다.
-  - optical flow가 장면 바뀜으로 판정한 프레임은 GPU가 안다. CPU로 읽어 오면 늦으므로 프레임 수는 바꾸지 않고, 그때는 생성 프레임이 새 프레임과 같은 그림이 되게 한다(FFX1은 움직임만 0으로 두어 앞뒤 그림이 섞인다. 이것은 Rocks가 더하는 처리다).
+  - optical flow가 장면 바뀜으로 판정한 프레임은 GPU만 안다. CPU로 읽어 오면 늦으므로 생성 프레임을 그대로 내보내되 그림은 새 장면 S(N)이다. FFX1이 이미 이렇게 한다: 초기화 pass가 장면 바뀜이면 이력 세는 값을 0으로 되돌리고, 보간 pass는 그 값이 0이면 새 그림을 빈 곳 가중치 0으로 내어 채움 pass도 건드리지 않는다. 판정은 최근 네 프레임을 보므로 바뀐 뒤 네 프레임 동안 이어진다. 수는 늦은 readback으로 센다.
+- **D9a 장면 사각형.** 장면이 창보다 작으면(비율 고정 띠, 창 안의 작은 viewport) 그 출력 사각형(`outputRectMin`·크기)을 FFX1의 보간 사각형으로 준다. 사각형 밖은 FFX1이 새 그림을 그대로 낸다. optical flow는 창 전체에서 돈다.
 - **D10 표시.** 전용 present queue에서 내보낸다(55.6절). graphics queue로는 안 된다. 반 프레임 늦게 부른 present가 다음 프레임의 GPU 작업 뒤로 밀리기 때문이다.
 - **D11 쓸 수 없음.** 장치·셰이더가 받지 않으면 끈 것과 같이 그리고 Warning을 (창, 이유)마다 한 번 남긴다. 옵션 화면은 `QueryCaps`로 줄을 회색으로 하고 이유를 보인다.
 - **D12 backend.** 첫 대상은 D3D12다. 그다음이 Vulkan이다(FG6). D3D11은 queue를 나눌 수 없어 받지 않고, OpenGL ES는 필요한 storage 형식이 없어 받지 않는다. Metal은 Metal 순서([구현 계획](../EngineImplementationPlan.ko.md))에서 다시 본다.
@@ -78,19 +79,22 @@
 - **콜백.** 50.6절 2와 같다. `/Engine/Private/PostProcess/FrameGeneration/`에 optical flow와 보간의 Rocks 콜백을 쓰고 자원 선언은 Rocks 규약을 따른다.
 - **pass(FG1b optical flow).** luma 준비 → pyramid(SPD) → 장면 바뀜 히스토그램 → 판정 → 7단계에서 검색·거르기·늘리기(마지막 단계는 늘리기 없음).
 - **pass(FG2 보간).** 준비(`reconstruct_and_dilate`) → 초기화 → 가운데 깊이 → 게임 움직임 field → field pyramid → optical flow field → 가림 마스크 → 보간 → 채움 pyramid → 채움. FFX1의 debug view와 tear line은 들이지 않고, 대신 `render.frame_generation.visualize`(0 끔 · 1 생성 프레임만 표시 · 2 움직임 · 3 가림 마스크)를 둔다.
-- **wave 크기.** 검색 pass는 thread 64개 묶음에서 wave가 32나 64라고 가정한다(`ffx_opticalflow_compute_optical_flow_v5.h`의 `BlockSad64`·`SadMapMinReduction256`). 16 이하면 답이 조용히 틀린다. 지금 `DeviceCaps`에는 wave 크기가 없으므로 `waveLaneCountMin`·`waveLaneCountMax`를 더하고, 둘 다 32–64일 때만 받는다. Intel GPU(8–32)는 셰이더에 wave 크기를 지정하는 규칙이 생긴 뒤에 받는다.
-- **입력 규약.** 깊이는 역 깊이·무한 far다. motion은 현재 → 이전, 렌더 해상도, jitter 없음으로 바꿔 준다. velocity가 없는 픽셀은 깊이와 `clipToPrevClip`으로 채운다(FSR UP2d의 `FsrPrepareMotion`과 같은 식을 함께 쓴다). 길이 단위는 cm이므로 `viewSpaceToMetersFactor`는 0.01이다.
+- **wave 연산.** 검색 pass의 `BlockSad64`·`SadMapMinReduction256`(`ffx_opticalflow_compute_optical_flow_v5.h`)은 wave가 32나 64라고 가정하고 16 이하에서는 답이 조용히 틀린다. 두 함수의 몸을 `/Engine/Private/Common/WaveOperations.rsh`의 `GroupSumUint`·`GroupMinUint`로 바꾼다(`Rocks.patch`). 이 pass는 `numthreads(64, 1, 1)`이라 1차원 조건에 맞는다. 결과가 wave 크기와 무관하므로 새 장치 능력이 필요 없고 Intel GPU와 WARP에서도 돈다. wave 형식 기능이 없는 Vulkan은 groupshared 경로를 쓴다. SPD는 50장처럼 `FFX_SPD_NO_WAVE_OPERATIONS`다.
+- **입력 규약.** 깊이는 역 깊이·무한 far다. motion은 현재 → 이전, 렌더 해상도, jitter 없음으로 바꿔 준다. velocity가 없는 픽셀과 반투명이 "쓰지 않음"으로 표시한 픽셀(54.6절)은 깊이와 `clipToPrevClip`으로 채운다(FSR UP2d의 `FsrPrepareMotion`을 함께 쓴다). 길이 단위는 cm이므로 `viewSpaceToMetersFactor`는 0.01이다.
 - **수명.** 창마다 `FrameGenerationHistory` 하나가 앞 장면 층, optical flow pyramid와 히스토그램 두 벌을 갖는다. 나머지는 그래프의 임시 텍스처다. 끄거나 창 크기가 바뀌거나 창을 닫으면 놓는다.
 
 ### 55.6 표시(FG3, Graphics)
 
 - **API.**
   - `DeviceCaps::pacedPresent`: 표시 queue를 따로 둘 수 있는가.
+  - 부르는 순서: `AcquirePacedFrame` → 합성을 기록하는 그래프 → `EndFrame` → `PresentPaced`.
   - `Device::SetSwapChainPresentMode(swapChain, SwapChainPresentMode)`: `Direct`(지금 방식) · `Paced`. DXGI 스왑체인은 만들 때의 queue에 묶이므로 GPU를 비우고 스왑체인을 다시 만든다. handle은 그대로다. 규칙은 `SetSwapChainColorSpace`와 같고, 실패하면 앞 방식으로 되돌린다.
   - `Device::AcquirePacedFrame(swapChain) → PacedFrame{generated, rendered}`: 장치가 가진 표시 텍스처 한 쌍을 빌린다. 쌍은 둘이다. 남은 쌍이 없으면 기다린다. 그래서 그리는 쪽이 표시보다 한 프레임 넘게 앞서지 못한다.
-  - `Device::PresentPaced(swapChain, PacedPresentDesc{ready, hasGenerated, inputTime})`: 쌍을 표시 쪽에 넘기고 바로 돌아온다.
+  - `Device::PresentPaced(swapChain, PacedPresentDesc{ready, hasGenerated, inputTime})`: 쌍을 표시 쪽에 넘기고 바로 돌아온다. `ready`는 합성을 담은 `EndFrame`이 돌려준 `GpuFencePoint`다. 기록 중이면 Busy, 빌린 쌍이 없으면 InvalidArgument다. 그래프가 실패한 프레임은 `ReleasePacedFrame`으로 쌍을 돌려준다.
+  - 표시 텍스처는 graphics queue의 기록이 끝날 때 여러 queue가 읽을 수 있는 상태(D3D12 `COMMON`)여야 한다. 그래프가 내보낼 때 이 접근 상태로 끝내고, `PresentPaced`는 추적한 상태가 다르면 InvalidArgument다.
   - `Paced`인 스왑체인에는 `BeginFrame`의 present를 받지 않는다(InvalidArgument).
 - **표시 queue에서 하는 일은 복사뿐이다.** FFX1은 표시 queue에서 UI를 합친다. Rocks는 graphics queue에서 합성을 끝낸 텍스처를 백버퍼로 복사만 한다. 표시 쪽이 셰이더와 파이프라인을 몰라도 되고 `Device`의 기록 잠금을 잡지 않는다. 대가는 프레임마다 복사 한 번과 텍스처 네 장이다.
+- **백버퍼 수.** 스왑체인마다 다르게 둔다: `Direct` 2, `Paced` 3. A를 내보낸 뒤 화면이 앞 버퍼를 아직 쓰는 동안에도 B를 복사해 둘 수 있어야 한다. 배열·서술자·회수 항목의 상한은 3으로 올리고, 실제 수는 스왑체인 기록이 갖는다. `Direct`는 지금과 같으므로 지연과 메모리가 늘지 않는다.
 - **스레드.** 스왑체인마다 표시 스레드 하나다. FFX1의 두 스레드가 하는 일(보간 완료 기다리기, 간격 맞추기)을 차례로 한다. 표시 queue의 우선순위는 HIGH다.
   1. 넘겨받은 쌍의 `ready`를 기다린다(fence 이벤트).
   2. A를 복사하고, 복사가 끝난 뒤 목표 시각까지 기다려 `Present`한다.
@@ -99,7 +103,14 @@
 - **기다리기.** 고해상도 waitable timer로 목표 1 ms 앞까지 자고 나머지만 돈다. FFX1의 기본값은 전부 busy wait이지만 코어 하나를 계속 쓰므로 따르지 않는다. 깨는 시각의 오차를 FG3에서 재고, 0.2 ms를 자주 넘으면 앞당기는 폭을 늘린다.
 - **수직 동기화.** 켜면 두 present 모두 간격 1이다. 그린 프레임은 저절로 화면 주사율의 절반으로 묶인다. 끄면 `ALLOW_TEARING`을 쓴다(UE `r.D3D12.UseAllowTearing` 기본 1). 지금 `Direct` 경로에는 없으므로 함께 더한다. 가변 주사율 화면이 창 모드에서 동작하려면 필요하다.
 - **프레임 상한.** 상한은 그린 프레임에 건다. 옵션 화면에는 표시 프레임이 그 두 배임을 적는다. 수직 동기화를 끄고 표시 프레임이 주사율을 넘으면 만든 프레임이 버려지므로, 상한이 없으면 주사율의 절반보다 조금 낮게 묶는 값을 권장으로 보인다(FFX1 권장).
-- **실패와 닫기.** 표시 스레드의 오류는 저장했다가 다음 `AcquirePacedFrame`이 돌려주고, 장치 손실이면 지금의 손실 처리로 간다. 크기 바꾸기·색 공간·방식 바꾸기·닫기는 표시 스레드를 비운 뒤에 한다.
+- **표시 스레드가 만지는 것.** 아래뿐이다. 장치의 다른 상태와 기록 잠금(`gate_`)은 건드리지 않는다.
+  - 자기 것: 표시 queue·fence·명령 할당자와 목록, 간격 계산, 기다리는 timer.
+  - 스왑체인마다: DXGI 스왑체인과 백버퍼, 그 index. `Paced`인 동안에는 표시 스레드만 만진다.
+  - 주고받는 것(전용 잠금): 넘겨받은 쌍의 대기열, 돌려준 쌍, 첫 오류, 통계.
+  - 장치 손실은 표시만 하고, 손실 처리는 기록하는 스레드가 한다.
+- **비우기와 회수.** 지금의 회수 목록은 graphics와 compute의 완료 지점만 본다. 표시 queue는 셋째 queue이므로 표시 텍스처와 백버퍼를 그 목록에 맡기지 않는다. 크기·색 공간·방식 바꾸기, `Retire(swapChain)`, 장치 닫기는 모두 이 순서다: 새 쌍을 받지 않음 → 표시 스레드가 대기열을 끝내거나 버림 → 표시 queue의 fence를 기다림 → graphics 쪽 완료를 기다림 → 놓거나 다시 만듦.
+- **실패.** 표시 스레드의 첫 오류는 저장했다가 다음 `AcquirePacedFrame`이 돌려준다. 장치 손실이면 지금의 손실 처리로 간다.
+- **읽어 오기.** `Paced`에는 graphics queue가 읽을 백버퍼가 없다. 화면 갈무리는 합성 pass의 갈무리 대상(`UiWindowLayers::capture`)이나 표시 텍스처 B에서 읽는다.
 
 ### 55.7 호스트 연결과 지연(FG4)
 
@@ -116,30 +127,35 @@
 
 | 단계 | 내용 | 선행 |
 |---|---|---|
-| FG1 | a 반입·mount·wave 크기 능력, b optical flow(콜백·CS 타입·host·이력) | 이 장 리뷰 |
+| FG1 | a 반입·mount, b optical flow(콜백·CS 타입·host·이력) | 이 장 리뷰 |
 | FG2 | 준비 pass, 보간, 채움, 렌즈 왜곡, 장면 바뀜 처리, 시각화 | FG1 |
 | FG3 | Graphics 표시 API, `PresentPacing`, D3D12 표시 queue·스레드, `ALLOW_TEARING` | 없음(FG1과 나란히 가능) |
 | FG4 | 창 층 두 번 합성, 설정·건너뛰기 이유, 입력 앞 기다리기, 지연·통계 기록 | FG2·FG3 |
 | FG5 | SkyCarrier 옵션·OSD, 3070 Ti 확인, 비용·지연 측정, async compute 결정 | FG4 |
-| FG6 | Vulkan(표시 queue·wave 크기) | FG5 |
+| FG6 | Vulkan(표시 queue) | FG5 |
 
 코드는 Rendering의 LS3–LS7 묶음과 SkyCarrier 브랜치가 트렁크에 들어간 뒤 그 트렁크에서 시작한다.
 
 ### 55.9 완료 기준
 
-- **단위.** `PresentPacing`: 고른 간격, 흔들리는 간격, 0.1초 넘는 간격 뒤 비움, 음수 방지, 생성 프레임 없음(시각은 시험이 준다 — 실제 시간을 재지 않는다). 건너뛰기 이유 표 전부. HDR 최대값 식. wave 크기 판정. 표시 상태 전이(가짜 queue로 쌍이 없을 때 막힘·돌려받음·닫기·오류 전달).
-- **GPU.**
+- **단위.** `PresentPacing`: 고른 간격, 흔들리는 간격, 0.1초 넘는 간격 뒤 비움, 음수 방지, 생성 프레임 없음(시각은 시험이 준다 — 실제 시간을 재지 않는다). 건너뛰기 이유 표 전부. HDR 최대값 식. 표시 상태 전이(가짜 queue로 쌍이 없을 때 막힘·돌려받음·닫기·오류 전달).
+- **GPU.** 보간 쪽은 WARP에서도 돈다. 표시 queue는 실제 장치에서 확인한다.
+  - wave: 검색 pass의 결과가 groupshared 경로를 강제한 것(`GROUP_OPERATION_FORCE_GROUPSHARED`)과 bit까지 같다.
   - optical flow: 통째로 (dx, dy) 옮긴 그림에서 가장자리를 뺀 블록의 움직임이 정답과 같다(0, 1블록 안, 512 픽셀에 가까운 값). 다른 그림으로 바뀌면 장면 바뀜이 선다.
   - 보간: 정지 장면은 생성 프레임이 그린 프레임과 같다(1/255). 일정한 속도로 움직이는 장면은 가운데 시각에 실제로 그린 그림과 비교해, 앞 프레임을 그대로 다시 보인 것보다 오차가 분명히 작다(문턱은 FG2 세부). velocity가 없는 반투명도 같은 시험을 한다.
   - 장면 바뀜·`historyReset` 다음 프레임에 앞 장면의 색이 섞이지 않는다.
+  - 장면이 창보다 작을 때 사각형 밖이 그린 프레임과 같고, 안쪽 움직임의 배율이 맞다.
+  - 렌즈 왜곡을 켠 채 움직이는 장면에서 왜곡 LUT의 `zw`를 준 것이 주지 않은 것보다 오차가 작다(방향 확인).
+  - HDR: 장면 층의 가장 밝은 값이 화면 최대 휘도를 넘지 않고, 정지 장면에서 생성 프레임과 그린 프레임의 밝기가 같다. 넘는다면 전달 함수의 최대값을 장면 층의 상한으로 바꾼다.
   - 창 합성: 그린 프레임이 기능을 끈 그림과 1/255 안에서 같다. UI 영역은 두 프레임이 byte까지 같다(UI가 불투명한 픽셀).
 - **표시.** 켬·끔 전환, 크기 바꾸기, HDR 전환, 창·전체 화면 전환, 최소화, 닫기를 차례로 하는 자체 시험에서 검증 계층 오류가 없고 멈추지 않는다. 표시 순서는 늘 G(N), N이다. 간격은 기록만 하고 통과 조건으로 쓰지 않는다.
 - **사람 확인.** 3070 Ti에서 SkyCarrier: 부드러움, HUD·자막의 일그러짐, 분사구 열기와 구름, 링 통과, 장면이 바뀌는 순간. 켬·끔의 지연 수치를 함께 적는다.
 
 ### 55.10 위험과 확인할 것
 
-- **메모리.** 창 크기 텍스처가 앞 장면 층·생성 장면·UI 층·표시 넷이다. 3440×1440에서 `RGBA16Float` 한 장은 약 40 MB, `RGBA8`은 약 20 MB다. 3 GB 장치에서는 부담이 크다. FG2에서 실제 값을 재어 옵션 설명에 적는다.
+- **메모리.** 창 크기 텍스처가 앞 장면 층·생성 장면·UI 층·표시 넷이다. 3440×1440에서 `RGBA16Float` 한 장은 약 40 MB, `RGBA8`은 약 20 MB다. 3 GB 장치에서는 부담이 크다. FG2에서 실제 값을 재어 옵션 설명에 적는다. 3 GB 장치에서 Radia·TSR과 함께 켠 값도 한 번 잰다(그 조합은 지금도 넘친다).
+- **이력을 버린 뒤.** FFX1은 이력을 비운 뒤 10 프레임 동안 optical flow를 섞지 않고 motion만 쓴다. 그동안 velocity 없는 반투명은 보간이 거칠다. 그대로 따른다.
 - **낮은 프레임.** 그린 프레임이 30 근처면 두 그림의 차이가 커서 일그러짐이 눈에 띄고 지연도 커진다. 막지는 않고 옵션 설명에 "그린 프레임 60 이상 권장"을 적는다.
 - **구름·연기.** 볼륨 구름은 velocity가 없고 무늬가 흐려 optical flow가 찾을 특징이 적다. 이력 지연으로 생기던 자국(44장)이 보간에서 더 드러나는지 FG2의 화면 확인에 넣는다.
-- **GTX 1060.** 개발 머신의 장치는 AMD가 권장하는 등급보다 낮다. wave 크기 32라 기능 시험은 되지만 성능과 부드러움의 판단은 3070 Ti에서만 한다.
+- **GTX 1060.** 개발 머신의 장치는 AMD가 권장하는 등급보다 낮다. 기능 시험은 되지만 성능과 부드러움의 판단은 3070 Ti에서만 한다.
 - **모르는 것.** 표시 스레드의 `Present`와 창 스레드의 메시지 처리가 서로 기다리는 경우가 있는지(FG3에서 최소화·전체 화면 전환 시험으로 확인), 창 모드의 표시 시각 통계가 믿을 만한지.
