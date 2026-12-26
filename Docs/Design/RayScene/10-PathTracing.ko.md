@@ -2,7 +2,7 @@
 
 `RenderMode::PathTracing`은 view 하나를 경로 추적으로 그린다. 픽셀마다 광선을 하나씩 쏘아 여러 프레임에 걸쳐 평균을 낸다. 어림한 조명을 쓰지 않으므로 다른 렌더링 방식이 맞는지 견주는 기준 그림이 된다. 근거는 UE 5.8의 `PathTracing.cpp`, `PathTracingCore.ush`, `PathTracingKernels`, `RayTracingInstanceMask.cpp`다.
 
-view의 요청과 누적의 리셋 규칙은 Renderer 35.2절에 있다. 이 장은 그림을 그리는 쪽을 정한다. PT1과 PT2a, PT2b를 구현했고, 장치 시험은 아직 돌리지 않았다.
+view의 요청과 누적의 리셋 규칙은 Renderer 35.2절에 있다. 이 장은 그림을 그리는 쪽을 정한다. PT1과 PT2a–PT2c를 구현했고, 장치 시험은 아직 돌리지 않았다.
 
 ## 10.1 언제 그리는가
 
@@ -16,7 +16,7 @@ view의 요청과 누적의 리셋 규칙은 Renderer 35.2절에 있다. 이 장
 
 | 항목 | 경로 추적 view |
 | --- | --- |
-| 메시 패스 | 하늘(`MeshPass::Sky`)만 그린다. depth prepass, base, velocity, 반투명, 물, 왜곡, Polyte, 지형의 목록은 비우고 데칼도 그리지 않는다 |
+| 메시 패스 | 하늘(`MeshPass::Sky`)만 그린다. depth prepass, base, velocity, 반투명, 물, 왜곡, Polyte, 지형의 목록은 비운다. 데칼은 화면이 아니라 히트의 표면에 섞는다(10.15절) |
 | 간접광과 반사, 화면 AO | 끈다. 경로가 모두 가져온다 |
 | anti-aliasing | 끈다. 표본마다 픽셀 안의 자리가 달라 누적이 그 일을 한다(10.4절). jitter도 없다 |
 | motion blur | 끈다. velocity가 없다 |
@@ -53,7 +53,7 @@ view의 요청과 누적의 리셋 규칙은 Renderer 35.2절에 있다. 이 장
 
 빛의 자리는 광선마다 16 byte다: 노출을 곱하지 않은 radiance(float 셋)와 첫 불투명 히트의 장치 깊이(float, 0이면 없음)다. half로 두지 않는 것은 물리 단위의 햇빛이 half의 범위를 넘기 때문이다.
 
-히트 기록은 광선마다 32 byte이고, 표면은 투과(10.13.2절)까지 48 byte다. 화면이 커서 한 버퍼에 담기지 않으면 화면을 가로 띠로 나눠 띠마다 1–6을 한다. 띠의 높이는 `limits.storageBufferBytes`에서 구하고, 결과는 띠를 나누는 것과 상관없다.
+히트 기록은 광선마다 32 byte이고, 표면은 투과(10.13.2절)까지 48 byte, 데칼의 기록(10.15.3절)까지 96 byte다. 화면이 커서 한 버퍼에 담기지 않으면 화면을 가로 띠로 나눠 띠마다 1–6을 한다. 띠의 높이는 `limits.storageBufferBytes`에서 구하고, 결과는 띠를 나누는 것과 상관없다.
 
 표면을 구하지 못한 히트(셰이더나 텍스처가 아직 없다)는 빛을 내지 않는 검은 면이다. 머티리얼이 준비되면 누적을 다시 시작한다(10.7절).
 
@@ -141,6 +141,7 @@ view마다 이력을 둔다: RGBA32F(radiance의 평균과 덮인 비율)와 RGB
 | `filter_width` | 3 | 픽셀 필터의 폭(픽셀)(`FilterWidth`). 0이면 픽셀의 가운데만 쏜다 |
 | `max_path_intensity` | 24 | 튕긴 빛의 상한(노출을 곱한 값). 0이면 자르지 않는다(후처리 `PathTracingMaxPathIntensity`의 기본) |
 | `approximate_caustics` | true | 경로의 거칠기로 뒤의 표면을 거칠게 한다(`ApproximateCaustics`) |
+| `decal_roughness_cutoff` | 0.15 | 경로의 거칠기가 이 값 이상이면 데칼을 보지 않는다(0–1, 1이면 언제나 봄, `DecalRoughnessCutoff`) |
 | `max_transparent_layers` | 8 | 튕기지 않고 지나갈 수 있는 반투명 면의 여유(0–64, 10.13.2절) |
 
 광선이 표면에서 뜨는 거리는 히트의 조명과 같은 식이다(8.4.3절). 설정이 바뀌면 누적을 다시 시작한다. view의 값은 후처리의 `pathTracingSamplesPerPixel`과 `pathTracingMaxBounces`다.
@@ -163,7 +164,7 @@ view마다 이력을 둔다: RGBA32F(radiance의 평균과 덮인 비율)와 RGB
 | PT1 | 이 장의 10.1–10.9: 불투명과 마스크, 광원 전부, 하늘, 누적, 합성 |
 | PT2a | 반투명: 확률로 지나치기, 배경의 색 있는 투과, 색 있는 그림자(10.13절) |
 | PT2b | 굴절: 속이 찬 유리와 얇은 유리, 매질의 흡수, 물 |
-| PT2c | 데칼 |
+| PT2c | 데칼(10.15절) |
 | PT3 | 하늘을 광원처럼 고르기, 참조 피사계 심도, 적응 표본, 잡음 제거 공급자의 interface, 후처리의 나머지 항목 |
 | PT4 | 셰이딩 모델: clear coat, cloth, hair, subsurface profile의 random walk, 층이 있는 표면 |
 | PT5 | 볼륨: 참조 대기, 안개, 구름, 이질 볼륨 |
@@ -341,3 +342,57 @@ UE `PathTracingMaterialHitShader.usf`의 굴절, `PathTracingSubstrateSolidGlass
   - *유리 상자*와 *물 상자*(`M_PathGlass`, `M_PathWater`): 고른 하늘 안에 둔다. 빨강은 흡수하지 않으므로 첫 표본부터 하늘과 같은 밝기다(에너지 보존). 물은 그 채널에서 산란도 한다. 흡수하는 채널은 상자 안의 길이가 정하는 값이다.
   - *유리 속의 카메라*: 카메라와 바닥이 유리 안에 있다. 바닥의 색은 거리만큼 `exp(−소멸 × 거리)`로 줄고 잡음이 없다.
   - *유리의 그림자*: 바닥에 떨어진 그림자가 10.14.5절의 식과 같다. 이 내용만 `approximate_caustics`를 켠다.
+
+## 10.15 데칼(PT2c)
+
+UE `PathTracingDecals.ush`, `RayTracingDecals.cpp`, `RayTracingDecalMaterialShader.usf`에 대응한다.
+
+### 10.15.1 어디에 적용하는가
+
+데칼은 광선이 맞은 표면에 Raster의 DBuffer와 같은 방식으로 적용한다(Renderer 30.5절). 데칼을 먼저 평가해 광선마다 값을 모으고, 표면을 구하는 셰이더(8.3.3절)가 머티리얼을 평가한 바로 뒤에 섞는다.
+
+- 불투명과 마스크 구획만 받는다. 반투명과 물은 받지 않는다.
+- 데칼을 받지 않는 인스턴스와 지형은 구획 flag `RayGeometryNoDecals`를 켠다.
+- 머티리얼의 데칼 응답(`decalResponse`)과 `DBufferTexture` 노드가 그대로 동작한다. 여러 겹 머티리얼은 LayeredSurface 8.10절의 식으로 모든 closure에 섞는다.
+- 데칼의 자체발광은 응답과 상관없이 표면의 자체발광에 더한다.
+- 색, 법선, 거칠기 묶음, 자체발광을 쓴다. AO만 쓰는 데칼은 경로 추적에 뜻이 없다.
+- 경로의 거칠기가 `decal_roughness_cutoff`(0.15) 이상이면 데칼을 보지 않는다. 카메라에서 온 광선과 매끈한 반사에만 보인다는 뜻이다. 비용을 줄이는 규칙이고 UE의 기본도 같다. 1이면 언제나 본다.
+
+### 10.15.2 데칼 고르기
+
+장면의 데칼을 모두 살핀다. 반사에 비칠 수 있으므로 view의 frustum으로 거르지 않는다. 숨은 것과, 화면에서 작아져 사라진 것(`fadeScreenSize`)만 뺀다. 섞는 차례는 Raster와 같다(`DecalSortsBefore`). 블렌드 desc는 view의 렌더 경로와 상관없이 DBuffer 경로의 것이다. 그래서 Modulate 데칼은 Translucent로 섞는다.
+
+### 10.15.3 광선마다의 기록과 pass
+
+기록은 표면 버퍼에서 투과의 뒤에 온다. 광선마다 48 byte다(`RayTracing/RayDecals.rsh`).
+
+| byte | 내용 |
+| --- | --- |
+| 0–15 | 맞은 자리(카메라에 상대적인 world, float 셋), 광선의 폭(음수면 데칼을 받지 않는 자리) |
+| 16–39 | base color, 법선, (metallic, specular, roughness)의 half 넷씩. rgb는 opacity를 곱한 값, a는 1 − 쌓인 opacity다 |
+| 40–47 | 자체발광(노출을 곱한 half 셋), 0 |
+
+1. **준비**(`RayDecalPrepareCompute`, 엔진 셰이더). 광선마다 기록을 비우고 자리를 적는다. 데칼마다 상자 안에 든 자리가 있는지 보고, 있으면 그 데칼의 간접 인자를 모든 광선의 그룹 수로 적는다. 없는 데칼은 그룹이 0개다.
+2. **평가**(`RayDecalSurfaceCompute`, `DeferredDecal` 영역의 머티리얼 셰이더). 데칼마다 pass 하나를 차례대로 부른다. 스레드 하나가 광선 하나를 보고, 상자 안이면 머티리얼을 평가해 기록에 섞는다. 앞 데칼의 값을 읽으므로 pass 사이를 UAV 장벽으로 가른다.
+3. **적용**(`RayHitSurfaceCompute`). 묶음 목록의 머리에 데칼 기록의 첫 byte를 적는다. 0이면 데칼이 없다. Radia의 히트 조명은 늘 0이다.
+
+데칼 머티리얼의 문맥은 Raster의 데칼과 같다. 위치는 맞은 자리, UV는 데칼 상자의 자리다. 텍스처의 기울기는 광선의 폭만큼 데칼의 두 축으로 옮긴 이웃에서 구한다. 장면 깊이, custom depth, 장면 법선을 읽는 노드는 8.3.3절처럼 정해진 값(0)을 받는다.
+
+셰이더는 `rayHitMaterials`를 켠 프로젝트에만 쿠킹한다. 데칼의 셰이더나 텍스처가 아직 없으면 그 데칼만 빠지고, 준비되면 누적을 다시 시작한다. 지문(10.7절)의 둘째 값에 데칼의 차례와 파이프라인, 텍스처의 준비를 섞는다. 카메라의 매질을 구하는 광선(10.14.4절)은 데칼을 보지 않는다.
+
+### 10.15.4 UE와 다른 점
+
+| 이름 | 내용 | 이유 |
+| --- | --- | --- |
+| 섞는 자리 | UE는 표면을 구한 뒤에 확산색과 F0에서 base color를 되돌려 섞는다. `DBufferTexture` 노드가 있을 때만 광선을 다시 쏜다 | Rocks는 머티리얼의 dispatch 앞에 데칼을 구할 수 있어 언제나 정확하다 |
+| 데칼 찾기 | UE는 2차원 격자(`RayTracing.DecalGrid`)로 가까운 데칼만 부른다. Rocks는 준비 pass가 모든 데칼의 상자를 본다 | 결과가 같다. 격자는 RT8에서 한다 |
+| AlphaComposite | UE의 광선 추적 데칼은 색에 opacity를 다시 곱한다. Rocks는 Raster처럼 곱하지 않는다 | 같은 데칼이 두 그림에서 같아야 한다 |
+| 메시 데칼 | UE는 데칼 머티리얼을 건 메시를 따로 추적한다(`DecalTLAS`) | Rocks의 메시는 데칼 머티리얼을 받지 않는다. Raster에 생길 때 함께 더한다 |
+
+### 10.15.5 시험
+
+- **단위(EngineTests)**: 데칼을 받지 않는 인스턴스와 지형의 구획 flag, frustum 밖의 데칼을 남기는 목록과 그 차례, AO만 쓰는 데칼을 빼는 것, 셰이더 타입의 거르기, CVar의 범위.
+- **장면(Sandbox 장면 PA의 내용 `Decals`)**: 방향광 하나가 비추는 바닥에 데칼을 놓는다. 답은 데칼을 섞은 표면의 직접광이고 CPU가 구한다.
+  - base color, 법선과 거칠기, 자체발광 데칼이 저마다 맞다. base color 데칼 둘이 겹친 자리는 차례대로 섞인다.
+  - 나란히 놓인 바닥 둘에 데칼 하나가 걸친다. 데칼을 받지 않는 바닥은 그대로다.
+  - 카메라 뒤의 자체발광 데칼이 공중의 거울에 비친다. 한 번만 튕기므로 거울 속의 바닥은 스스로 내는 빛만 보인다.

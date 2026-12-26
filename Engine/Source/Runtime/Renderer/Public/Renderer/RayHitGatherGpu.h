@@ -43,6 +43,23 @@ enum class RaySurfaceContent : uint8 {
     Transparency
 };
 
+// 히트에서 표면을 구하는 것에 넘기는 것이다. hits는 광선마다 히트 기록 하나인 raw 읽기 view이고
+// groups는 광선을 쏜 CS의 간접 인자다.
+//
+// 데칼(Docs/Design/RayScene 10.15절)은 경로 추적만 채운다. places와 paths는 광선마다의
+// 자리(RayHitPlace.rsh)와 경로(RayPath.rsh)이고, 비어 있으면 데칼을 쌓지 않는다. 채웠으면 groups는
+// 비어 있어야 한다.
+struct RayHitSurfaceRequest {
+    GraphBufferView hits;
+    uint32 rayCount = 0;
+    RayHitGroups groups;
+    RaySurfaceContent content = RaySurfaceContent::Surface;
+    GraphBufferView places;
+    GraphBufferView paths;
+    // 경로의 거칠기가 이것 이상이면 데칼을 보지 않는다.
+    float decalRoughnessCutoff = 0.0f;
+};
+
 struct RayHitGatherInputs {
     // 광선 번호의 자리에 있는 히트 기록의 raw 읽기 view와, 구획 테이블(RaySceneBinding)이다.
     GraphBufferView hits;
@@ -53,6 +70,9 @@ struct RayHitGatherInputs {
     // 0이어도 된다. 그러면 모든 표면이 "없음"이다.
     uint32 binCount = 0;
     RaySurfaceContent content = RaySurfaceContent::Surface;
+    // 표면 버퍼의 끝에 데칼 기록(RayTracing/RayDecals.rsh)의 자리를 둔다. 표면을 구하는 셰이더가 그
+    // 기록을 읽으므로 그 앞에 모두 채워야 한다.
+    bool decals = false;
 };
 
 // 모은 결과다. lists는 묶음마다의 (수, 시작)과 광선 번호의 목록이고, arguments는 묶음마다의 간접
@@ -62,6 +82,8 @@ struct RayHitGatherResult {
     GraphBuffer arguments;
     GraphBufferView surfaces;
     GraphBufferView surfacesOutput;
+    // surfaces에서 데칼 기록이 시작하는 byte다. 자리를 두지 않았으면 0이다.
+    uint32 decalFirstByte = 0;
 };
 
 // 셰이더를 연다. 오류: 집합에 없으면 NotFound, 장치가 받지 않으면 Unsupported다(out은 그대로다).

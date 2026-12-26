@@ -171,8 +171,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // RT6b), 마스크의 불투명도 CS(8.2절 RT7a), 히트를 모으고 표면을 구하고 그리는 CS 여섯(8.3절
     // RT7b), 히트를 비추는 CS(8.4절 RT7c), 튕긴 광선을 쏘는 CS(8.4.7절 RT7e), 선형
     // 깊이를 적는 CS(9.2.4절 RT9a), 광선 추적 GI의 CS 다섯(9.3절 RT9b), 경로 추적의 CS 넷과 PS
-    // 하나(10장 PT1)가 더해졌다.
-    REQUIRE(types.Size() == 492);
+    // 하나(10장 PT1), 히트에 데칼을 쌓는 CS 둘(10.15절 PT2c)이 더해졌다.
+    REQUIRE(types.Size() == 494);
     CHECK(FindType("RadiaSceneDepthCompute") != nullptr);
     // 광선을 추적하지 못하는 형식은 광선 추적 GI와 경로 추적의 셰이더를 굽지 않는다.
     const StringView rayTraced[] = {"RayTracedGiRaysCompute",
@@ -1226,6 +1226,45 @@ TEST(RendererShaders_RayOpacityCompilesForSeeThroughMaterials) {
             CHECK(compiles(translucent) == (supported && hitMaterials));
             CHECK(!compiles(solid) && !compiles(decal) && !compiles(additive));
         }
+    }
+}
+
+// 히트에 데칼을 쌓는 CS는 프로젝트가 켠 쿠킹의 DeferredDecal 머티리얼 가운데 표면이나 자체발광을
+// 쓰는 것만, 광선 추적을 쓰는 형식에서만 컴파일한다(Docs/Design/RayScene 10.15.3절).
+TEST(RendererShaders_RayDecalCompilesWhenTheProjectAsks) {
+    const shader::ShaderTypeDesc* type = FindType(render::RayDecalSurfaceComputeType.name);
+    REQUIRE(type != nullptr);
+    CHECK(type->stage == shader::ShaderStageCompute && type->renderPaths == 0);
+    CHECK(type->flags == (shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific));
+    for (const StringView format : {StringView("D3D12_SM6"), StringView("VULKAN_SM5"),
+                                    StringView("D3D11_SM5"), StringView("GLES31_PC")}) {
+        const shader::ShaderFormatFacts facts = FormatFacts(format);
+        CHECK(shader::ShaderTypeAvailableInFormat(*type, facts) ==
+              ((facts.features & shader::ShaderFeatureRayQuery) != 0));
+    }
+
+    for (const bool asked : {false, true}) {
+        shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
+        facts.rayHitMaterials = asked;
+        const auto compiles = [&](MaterialDomain domain, uint8 writes) noexcept {
+            MaterialShaderTraits traits(manager_test::TestAllocator());
+            traits.domain = domain;
+            traits.blendMode = BlendMode::Translucent;
+            traits.shadingModels = Bit(ShadingModel::DefaultLit);
+            traits.decalWrites = writes;
+            const Array<uint8> bytes = TraitsBytes(traits);
+            return type->materialShouldCompile(bytes.View(), shader::NoVertexInputType, 0, facts);
+        };
+        for (const uint8 writes :
+             {material::MaterialDecalWriteBaseColor, material::MaterialDecalWriteNormal,
+              material::MaterialDecalWriteRoughness, material::MaterialDecalWriteEmissive}) {
+            CHECK(compiles(MaterialDomain::DeferredDecal, writes) == asked);
+            CHECK(!compiles(MaterialDomain::Surface, writes));
+        }
+
+        CHECK(!compiles(MaterialDomain::DeferredDecal, 0));
+        CHECK(
+            !compiles(MaterialDomain::DeferredDecal, material::MaterialDecalWriteAmbientOcclusion));
     }
 }
 

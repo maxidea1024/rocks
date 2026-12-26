@@ -17,7 +17,7 @@ namespace rocks::render {
 //
 // 사용 예:
 //   RayHitPasses passes(*this, scene, context);
-//   auto surfaces = passes.AddSurfaces(frame, view, binding, hits, rayCount);
+//   auto surfaces = passes.AddSurfaces(frame, view, binding, request);
 //   // surfaces는 광선 번호의 자리에 있는 표면이다(RayTracing/RaySurface.rsh)
 class RendererGpu::RayHitPasses {
 public:
@@ -26,13 +26,12 @@ public:
           sources_(*gpu.allocator_), dispatches_(*gpu.allocator_) {
     }
 
-    // hits는 광선마다 히트 기록 하나인 raw 읽기 view이고, groups는 광선을 쏜 CS의 간접
-    // 인자다(RayHitGatherInputs). 돌려주는 raw 읽기 view는 광선마다 표면 하나다. 셰이더나 버퍼가
-    // 준비되지 않은 구획의 표면은 "없음"이다. 오류: 할당·파이프라인·그래프 실패.
-    Result<GraphBufferView>
-    AddSurfaces(const SceneGpuFrame& frame, ViewId view, const RaySceneBinding& binding,
-                GraphBufferView hits, uint32 rayCount, const RayHitGroups& groups = {},
-                RaySurfaceContent content = RaySurfaceContent::Surface) noexcept;
+    // 돌려주는 raw 읽기 view는 광선마다 표면 하나다. 셰이더나 버퍼가 준비되지 않은 구획의 표면은
+    // "없음"이다. request가 자리와 경로를 채웠고 문맥에 데칼이 있으면 데칼을 쌓은 표면이다. 오류:
+    // 할당·파이프라인·그래프 실패.
+    Result<GraphBufferView> AddSurfaces(const SceneGpuFrame& frame, ViewId view,
+                                        const RaySceneBinding& binding,
+                                        const RayHitSurfaceRequest& request) noexcept;
 
     // 이 view의 히트에서 표면을 구할 수 있는 묶음과 셰이더의 지문이다. 늦게 준비된 셰이더나 버퍼가
     // 들어오면 바뀐다. AddSurfaces와 같은 객체에 부르지 않는다. 오류: 할당·그래프 실패.
@@ -89,9 +88,8 @@ public:
         : gpu_(gpu), sceneId_(scene), view_(view), binding_(binding), context_(context) {
     }
 
-    Result<GraphBufferView> AddSurfaces(const SceneGpuFrame& frame, GraphBufferView hits,
-                                        uint32 rayCount, const RayHitGroups& groups,
-                                        RaySurfaceContent content) noexcept override;
+    Result<GraphBufferView> AddSurfaces(const SceneGpuFrame& frame,
+                                        const RayHitSurfaceRequest& request) noexcept override;
     void ReportTooManyRays(uint64 rayCount) noexcept override;
 
 private:

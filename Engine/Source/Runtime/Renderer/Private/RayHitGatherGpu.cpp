@@ -64,7 +64,7 @@ Result<void> ClearListHeader(RenderGraph& graph, GraphBuffer lists, uint32 binCo
     graphics::BufferViewDesc desc;
     desc.kind = graphics::BufferViewKind::Raw;
     desc.access = graphics::ViewAccess::ReadWrite;
-    desc.elementCount = (binCount + 1) * RayHitBinBytes / sizeof(uint32);
+    desc.elementCount = (binCount + RayHitListHeaderCells) * RayHitBinBytes / sizeof(uint32);
     auto header = graph.CreateBufferView(lists, desc);
     if (!header) {
         return Result<void>::Failure(header.Error());
@@ -116,7 +116,7 @@ Result<RayHitGatherResult> AddRayHitGatherPasses(RenderGraph& graph, PipelineCac
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
-    const uint64 headerBytes = (uint64{inputs.binCount} + 1) * RayHitBinBytes;
+    const uint64 headerBytes = (uint64{inputs.binCount} + RayHitListHeaderCells) * RayHitBinBytes;
     auto lists = CreateRawBuffer(graph, headerBytes + uint64{inputs.rayCount} * sizeof(uint32),
                                  "RayHitLists");
     // "없음"인 표면의 투과는 채우지 않는다.
@@ -124,7 +124,9 @@ Result<RayHitGatherResult> AddRayHitGatherPasses(RenderGraph& graph, PipelineCac
     const uint64 surfaceBytes = uint64{inputs.rayCount} * RaySurfaceBytes;
     const uint64 behindBytes =
         transparency ? uint64{inputs.rayCount} * RaySurfaceTransparencyBytes : 0u;
-    auto surfaces = CreateRawBuffer(graph, surfaceBytes + behindBytes, "RaySurfaces");
+    const uint64 decalFirstByte = inputs.decals ? surfaceBytes + behindBytes : 0u;
+    const uint64 decalBytes = inputs.decals ? uint64{inputs.rayCount} * RayDecalRecordBytes : 0u;
+    auto surfaces = CreateRawBuffer(graph, surfaceBytes + behindBytes + decalBytes, "RaySurfaces");
     auto* const parameters = graph.AllocateParameters<RayHitGatherParameters>();
     if (!lists || !surfaces || parameters == nullptr) {
         return Out::Failure(!lists      ? lists.Error()
@@ -136,6 +138,7 @@ Result<RayHitGatherResult> AddRayHitGatherPasses(RenderGraph& graph, PipelineCac
     result.lists = lists.Value().read;
     result.surfaces = surfaces.Value().read;
     result.surfacesOutput = surfaces.Value().write;
+    result.decalFirstByte = static_cast<uint32>(decalFirstByte);
     parameters->rayGeometries.view = inputs.geometries;
     parameters->rayHits.view = inputs.hits;
     parameters->rayHitListsOutput.view = lists.Value().write;
@@ -156,9 +159,9 @@ Result<RayHitGatherResult> AddRayHitGatherPasses(RenderGraph& graph, PipelineCac
     }
 
     RayHitGatherConstants constants{};
-    constants.gatherControl =
-        shader::ShaderUint4{inputs.rayCount, inputs.binCount,
-                            transparency ? static_cast<uint32>(surfaceBytes) : 0u, 0u};
+    constants.gatherControl = shader::ShaderUint4{
+        inputs.rayCount, inputs.binCount, transparency ? static_cast<uint32>(surfaceBytes) : 0u,
+        result.decalFirstByte};
     const engine_compute::IndirectGroups rays{inputs.groups.buffer, inputs.groups.offset};
     const auto add = [&](const PostShaderPass& pass, uint32 threads, TraceScopeName& name,
                          const engine_compute::IndirectGroups& indirect) noexcept {

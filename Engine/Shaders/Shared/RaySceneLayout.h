@@ -39,6 +39,8 @@ ROCKS_RAY_SCENE_CONSTANT RayGeometryTranslucent = 8u;
 ROCKS_RAY_SCENE_CONSTANT RayGeometryHidden = 16u;
 // 물이다. 경로 추적의 카메라 광선과 튕긴 광선만 본다(10.14.6절).
 ROCKS_RAY_SCENE_CONSTANT RayGeometryWater = 32u;
+// 데칼을 받지 않는 인스턴스의 구획이다(10.15.1절).
+ROCKS_RAY_SCENE_CONSTANT RayGeometryNoDecals = 64u;
 ROCKS_RAY_SCENE_CONSTANT RayGeometryFlagMask = 255u;
 ROCKS_RAY_SCENE_CONSTANT RayGeometryBinShift = 8u;
 
@@ -125,11 +127,16 @@ ROCKS_RAY_SCENE_CONSTANT RayPathSkyOnly = 32u;
 ROCKS_RAY_SCENE_CONSTANT RayHitShadowsNone = 0u;
 ROCKS_RAY_SCENE_CONSTANT RayHitShadowsCenter = 1u;
 ROCKS_RAY_SCENE_CONSTANT RayHitShadowsArea = 2u;
-// 묶음 목록의 칸(수, 시작)과 간접 dispatch 인자의 byte다. 목록은 묶음 수 + 1칸 뒤에 온다. 마지막 칸은 (목록에서 쓴 자리의 수,
-// 표면의 투과를 적을 첫 byte)이고, 둘째가 0이면 투과를 적지 않는다.
+// 묶음 목록의 칸(수, 시작)과 간접 dispatch 인자의 byte다. 묶음들의 칸 뒤에 RayHitListHeaderCells칸이 있고 그 뒤가 목록이다. 그
+// 칸들은 (목록에서 쓴 자리의 수, 표면의 투과를 적을 첫 byte), (데칼 기록의 첫 byte, 0)이다. 첫 byte가 0이면 그것이 없다.
 ROCKS_RAY_SCENE_CONSTANT RayHitBinBytes = 8u;
+ROCKS_RAY_SCENE_CONSTANT RayHitListHeaderCells = 2u;
 ROCKS_RAY_SCENE_CONSTANT RayHitArgumentBytes = 12u;
 ROCKS_RAY_SCENE_CONSTANT RayHitGroupSize = 64u;
+// 광선마다 데칼을 쌓은 기록(RayTracing/RayDecals.rsh, 10.15.3절)과, 데칼 상자 하나의 칸이다. 상자의 칸은 카메라에 상대적인 world를
+// 데칼의 좌표로 바꾸는 행렬의 열이다. 상자 안은 세 축이 모두 -1..1이다.
+ROCKS_RAY_SCENE_CONSTANT RayDecalRecordBytes = 48u;
+ROCKS_RAY_SCENE_CONSTANT RayDecalBoxFloat4Count = 3u;
 // 평가 레코드(CPU → RayHitSurface.rsf): 묶음마다 uint4 일곱이다.
 // 0 = (구획의 첫 index의 byte, index 하나의 byte, 묶음 번호, 묶음 수), 그 뒤 여섯은 움직이는 표면의 레코드와 같은
 // stream 칸이다.

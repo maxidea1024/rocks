@@ -6,6 +6,7 @@
 #include <Renderer/SceneGpuFrame.h>
 
 #include "OwnedBuffer.h"
+#include "RendererGpuRayDecals.h"
 #include "RendererGpuRayHit.h"
 
 // 경로 추적 view의 누적과 합성이다(Docs/Design/RayScene 10장).
@@ -74,8 +75,9 @@ Result<PathTracingFrame> RendererGpu::PathTracingFrameOf(const SceneGpuFrame& fr
     state.viewRectMin = view.view.viewRectMin;
     state.renderSize = view.view.renderSize;
     state.settings = PathTracingSettingsOf(view.view.post, renderer_->PathTracing());
+    const uint64 surfaceContents = HashCombine(readiness.Value(), context.decals->Contents());
     state.contents =
-        HashCombine(HashCombine(rays.contents, readiness.Value()), buffers.skyCaptureSerial);
+        HashCombine(HashCombine(rays.contents, surfaceContents), buffers.skyCaptureSerial);
     state.cut = view.historyReset;
     return Result<PathTracingFrame>::Success(state);
 }
@@ -88,6 +90,10 @@ Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffer
     const RaySceneBinding* const rays = rayScenes_.FindBinding(scene, view.view.id);
     if (rays == nullptr || !pathTracing_.IsOpen()) {
         return Result<void>::Success();
+    }
+
+    if (auto planned = context.decals->Plan(frame, context); !planned) {
+        return planned;
     }
 
     auto state = PathTracingFrameOf(frame, buffers, scene, view, context, *rays);

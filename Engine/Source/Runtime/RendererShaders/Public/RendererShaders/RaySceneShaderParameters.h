@@ -114,10 +114,35 @@ struct alignas(16) RayHitGatherParameters {
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitArgumentsOutput;
 };
 
-// 그 dispatch별 상수다(16 byte): gatherControl = (광선 수, 묶음 수, 0, 0)이다.
+// 그 dispatch별 상수다(16 byte): gatherControl = (광선 수, 묶음 수, 표면 버퍼에서 투과의 첫 byte,
+// 데칼 기록의 첫 byte)다. 첫 byte가 0이면 그것이 없다.
 ROCKS_SHADER_PARAMETERS(Name = "RayHitGatherRoot", RootConstants)
 struct alignas(16) RayHitGatherConstants {
     shader::ShaderUint4 gatherControl;
+};
+
+// 광선이 맞은 자리에 데칼을 쌓을 준비를 하는 CS의 자원이다(엔진 타입 RayDecalPrepareCompute —
+// 10.15.3절). rayDecalBoxes는 데칼마다 float4 RayDecalBoxFloat4Count개이고, 인자는 데칼마다
+// RayHitArgumentBytes다.
+ROCKS_SHADER_PARAMETERS(Name = "RayDecalPrepare")
+struct alignas(16) RayDecalPrepareParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> rayGeometries;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHits;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHitPlaces;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayPaths;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> rayDecalBoxes;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> raySurfacesOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayDecalArgumentsOutput;
+};
+
+// 그 dispatch별 상수다(48 byte): decalControl = (광선 수, 데칼 수, 기록의 첫 byte, 0),
+// decalGroups = (데칼 하나가 부르는 묶음 수 셋, 0), decalLimits = (데칼을 보는 경로의 거칠기 상한,
+// 0, 0, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "RayDecalPrepareRoot", RootConstants)
+struct alignas(16) RayDecalPrepareConstants {
+    shader::ShaderUint4 decalControl;
+    shader::ShaderUint4 decalGroups;
+    shader::ShaderFloat4 decalLimits;
 };
 
 // 광선 추적 그림자 CS의 자원이다(엔진 타입 RayShadowTraceCompute — 7장, View 공유 상수도 읽는다).

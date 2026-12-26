@@ -1456,6 +1456,10 @@ ROCKS_RENDERERSHADERS_API bool
 DecalEmissivePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 ROCKS_RENDERERSHADERS_API bool
 DecalAmbientOcclusionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 광선이 맞은 자리에 쌓는 CS(Docs/Design/RayScene 10.15.3절)의 판정이다: DBuffer의 표면 셋이나
+// emissive 가운데 하나를 쓴다.
+ROCKS_RENDERERSHADERS_API bool
+RayDecalPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 
 // 광원 함수 atlas PS를 컴파일하는가다(32.14.7절 RS9e4 — LightFunction 영역이고 번역 결과가 atlas
 // 호환, UE MaterialIsLightFunctionAtlasCompatible).

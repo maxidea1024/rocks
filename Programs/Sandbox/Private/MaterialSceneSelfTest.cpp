@@ -31,6 +31,7 @@
 #include "MaterialScenePostMaterials.h"
 #include "MaterialSceneRadiaCards.h"
 #include "MaterialSceneRadiaGather.h"
+#include "MaterialScenePathDecals.h"
 #include "MaterialScenePathTracing.h"
 #include "MaterialScenePathTranslucency.h"
 #include "MaterialSceneRadiaHitLighting.h"
@@ -417,6 +418,8 @@ enum class TestMaterial : uint8 {
     // 장면 PA(경로 추적 — RayScene 10.14.8절)의 색 있는 유리와 물이다.
     PathGlass,
     PathWater,
+    // 같은 장면의 데칼(10.15.5절)이다.
+    DecalAlphaComposite,
     Count
 };
 
@@ -577,7 +580,8 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_PolyteOffset",
     "/Game/Materials/M_PolyteMotion",
     "/Game/Materials/M_PathGlass",
-    "/Game/Materials/M_PathWater"};
+    "/Game/Materials/M_PathWater",
+    "/Game/Materials/M_DecalAlphaComposite"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -617,7 +621,8 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
     {0.25f, 0.5f, 0.75f},  {0.1f, 0.4f, 0.9f},   {0.1f, 0.4f, 0.9f},    {0.25f, 0.5f, 0.75f},
     {0.25f, 0.5f, 0.75f},  {0.5f, 0.25f, 1.0f},  {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1769,10 +1774,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator),
           specularProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 140, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 141, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -15373,9 +15379,26 @@ render::RenderMaterialId PathTranslucencyMaterialId(PathTranslucencyMaterial mat
         return MaterialIdOf(TestMaterial::PathGlass);
     case PathTranslucencyMaterial::Water:
         return MaterialIdOf(TestMaterial::PathWater);
+    case PathTranslucencyMaterial::Mirror:
+        return MaterialIdOf(TestMaterial::SsrMirror);
     }
 
     return MaterialIdOf(TestMaterial::LitConstant);
+}
+
+render::RenderMaterialId PathDecalMaterialId(PathDecalMaterial material) noexcept {
+    switch (material) {
+    case PathDecalMaterial::BaseColor:
+        break;
+    case PathDecalMaterial::NormalRoughness:
+        return MaterialIdOf(TestMaterial::DecalNormalRoughness);
+    case PathDecalMaterial::Emissive:
+        return MaterialIdOf(TestMaterial::DecalEmissive);
+    case PathDecalMaterial::AlphaComposite:
+        return MaterialIdOf(TestMaterial::DecalAlphaComposite);
+    }
+
+    return MaterialIdOf(TestMaterial::DecalBaseColor);
 }
 
 // 장면 PA의 물체를 채우고 그 수를 돌려준다. materials는 물체가 가리키므로 장면보다 오래 산다.
@@ -15386,7 +15409,8 @@ uint32 FillPathTracingObjects(PathTracingSceneContent content, render::RenderMes
                               render::RenderMaterialId (&materials)[PathSceneMaxObjects],
                               render::RenderInstanceAdd (&objects)[PathSceneMaxObjects]) noexcept {
     uint32 count = 0;
-    const auto add = [&](const Mat4d& localToWorld, PathTranslucencyMaterial material) noexcept {
+    const auto add = [&](const Mat4d& localToWorld, PathTranslucencyMaterial material,
+                         bool receivesDecals) noexcept {
         materials[count] = PathTranslucencyMaterialId(material);
         render::RenderInstanceAdd& object = objects[count];
         object.id = render::RenderInstanceId{SlotHandle{count, 1}};
@@ -15394,17 +15418,19 @@ uint32 FillPathTracingObjects(PathTracingSceneContent content, render::RenderMes
         object.desc.localToWorld = localToWorld;
         object.desc.actorWorldPosition = localToWorld.GetTranslation();
         object.desc.sectionMaterials = Span<const render::RenderMaterialId>(&materials[count], 1);
-        object.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+        object.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow |
+                            (receivesDecals ? 0u : render::RenderInstanceNoDecals);
         ++count;
     };
     for (uint32 index = 0; index < radia_test::RadiaSceneObjects; ++index) {
         if (PathTracingSceneShows(content, index)) {
-            add(radia_test::RadiaSceneTransform(index), PathTranslucencyMaterial::LitConstant);
+            add(radia_test::RadiaSceneTransform(index), PathTranslucencyMaterial::LitConstant,
+                true);
         }
     }
 
     for (const PathTranslucencyBox& box : PathTranslucencyBoxes(content)) {
-        add(PathTranslucencyTransform(box), box.material);
+        add(PathTranslucencyTransform(box), box.material, box.receivesDecals);
     }
 
     return count;
@@ -15474,6 +15500,17 @@ void RunPathTracingScene(PathTracingSceneContent sceneContent, graphics::Device&
         lightAdds[light].desc = PathTracingSceneLight(sceneContent, light);
     }
 
+    const Span<const PathSceneDecal> decals = PathSceneDecals(sceneContent);
+    render::RenderDecalAdd decalAdds[PathSceneMaxDecals];
+    for (uint32 index = 0; index < decals.Size(); ++index) {
+        render::RenderDecalAdd& decal = decalAdds[index];
+        decal.id = render::RenderDecalId{SlotHandle{index, 1}};
+        decal.desc.decalToWorld = PathSceneDecalTransform(decals[index]);
+        decal.desc.material = PathDecalMaterialId(decals[index].material);
+        decal.desc.sortOrder = decals[index].sortOrder;
+        decal.desc.fadeScreenSize = 0.0;
+    }
+
     auto skyCube = handles.Reserve(render::RenderResourceKind::Texture);
     const bool hasCube =
         skyCube && BindSpecifiedCaptureCube(device, allocator, handles, skyCube.Value(),
@@ -15505,6 +15542,7 @@ void RunPathTracingScene(PathTracingSceneContent sceneContent, graphics::Device&
             packet.changes.meshAdds = meshAdds;
             packet.changes.adds = Span<const render::RenderInstanceAdd>(objects, objectCount);
             packet.changes.lightAdds = Span<const render::RenderLightAdd>(lightAdds, lightCount);
+            packet.changes.decalAdds = Span<const render::RenderDecalAdd>(decalAdds, decals.Size());
             packet.changes.skyLightChanged = PathTracingSceneHasSky(sceneContent);
             packet.changes.skyLight = skyLight;
         }

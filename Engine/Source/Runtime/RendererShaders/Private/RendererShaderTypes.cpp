@@ -1911,6 +1911,28 @@ constexpr shader::ShaderTypeDesc DeferredDecalAmbientOcclusionPixelDesc = MakeDe
     DeferredDecalAmbientOcclusionPixelType, DeferredDecalAmbientOcclusionSource,
     &DecalPassShouldCompile<&DecalAmbientOcclusionPassNeeded>, shader::DeferredShaderRenderPaths);
 
+// 광선이 맞은 자리에 쌓는 CS(Docs/Design/RayScene 10.15.3절)의 거르기다. 히트의 표면과 같은
+// 쿠킹에만 있다.
+bool RayDecalSurfaceShouldCompile(Span<const uint8> traitsBytes,
+                                  shader::VertexInputTypeId vertexInputType, uint32 permutationId,
+                                  const shader::ShaderFormatFacts& format) noexcept {
+    return format.rayHitMaterials && DecalPassShouldCompile<&RayDecalPassNeeded>(
+                                         traitsBytes, vertexInputType, permutationId, format);
+}
+
+constexpr shader::ShaderTypeDesc MakeRayDecalSurface() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        RayDecalSurfaceComputeType, "/Engine/Private/RayTracing/RayDecalSurface.rsf",
+        "RayDecalSurfaceCompute", shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific;
+    desc.materialShouldCompile = &RayDecalSurfaceShouldCompile;
+    desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureRayQuery;
+    desc.parameterLayouts = DecalLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc RayDecalSurfaceComputeDesc = MakeRayDecalSurface();
+
 // 광원 함수 atlas slot PS(32.14.7절 RS9e4)다: LightFunction 영역 전용 머티리얼 타입(정점 입력 축
 // 없음, 경로 무관), 파라미터는 메시 pass 넷(머티리얼 공급이 GPU Scene 읽기를 include한다)이다.
 constexpr shader::ShaderParameterLayout LightFunctionAtlasLayouts[] = {
@@ -3773,6 +3795,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &ray_scene::HitCountComputeDesc,
     &ray_scene::HitPlaceComputeDesc,
     &ray_scene::HitListComputeDesc,
+    &ray_scene::DecalPrepareComputeDesc,
+    &RayDecalSurfaceComputeDesc,
     &ray_scene::HitTraceViewComputeDesc,
     &ray_scene::SurfaceVisualizeComputeDesc,
     &ray_scene::TraceSampleComputeDesc,
@@ -4316,6 +4340,10 @@ bool DBufferDecalPassNeeded(const material::MaterialShaderTraitsFixed& traits) n
 
 bool DecalEmissivePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return IsDecal(traits) && (traits.decalWrites & material::MaterialDecalWriteEmissive) != 0;
+}
+
+bool RayDecalPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return DBufferDecalPassNeeded(traits) || DecalEmissivePassNeeded(traits);
 }
 
 bool DecalAmbientOcclusionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {

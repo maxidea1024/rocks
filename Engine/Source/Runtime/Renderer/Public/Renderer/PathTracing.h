@@ -34,6 +34,7 @@ struct PathTracingSettings {
     bool approximateCaustics = PathTracingSystemSettings{}.approximateCaustics;
     uint32 maxTransparentLayers =
         static_cast<uint32>(PathTracingSystemSettings{}.maxTransparentLayers);
+    float decalRoughnessCutoff = PathTracingSystemSettings{}.decalRoughnessCutoff;
 
     bool operator==(const PathTracingSettings&) const noexcept = default;
 };

@@ -5,8 +5,9 @@
 // 광선 추적 장면의 엔진 셰이더 타입 이름이다(Docs/Design/RayScene 4장). 원문은
 // /Engine/Private/RayTracing/ 아래 같은 이름의 .rsf, 파라미터 구조체는
 // RendererShaders/RaySceneShaderParameters.h다(RayVertexDeformCompute, RayOpacityCompute,
-// RayHitSurfaceCompute는 머티리얼 셰이더 타입이라 메시 pass 파라미터를 쓴다). 모두
-// ShaderFeatureRayQuery가 필요하므로 하드웨어 광선 추적이 없는 장치에서는 열리지 않는다.
+// RayHitSurfaceCompute, RayDecalSurfaceCompute는 머티리얼 셰이더 타입이라 메시 pass 파라미터를
+// 쓴다). 모두 ShaderFeatureRayQuery가 필요하므로 하드웨어 광선 추적이 없는 장치에서는 열리지
+// 않는다.
 //
 // 사용 예:
 //   auto entry = set.FindEntry(render::RayInstanceFillComputeType.hash,
@@ -26,6 +27,10 @@ ROCKS_SHADER_TYPE_NAME(RayHitPlaceComputeType, "RayHitPlaceCompute");
 ROCKS_SHADER_TYPE_NAME(RayHitListComputeType, "RayHitListCompute");
 // 묶음 하나의 히트에서 표면을 구하는 머티리얼 CS다(64 스레드 — 8.3.3절).
 ROCKS_SHADER_TYPE_NAME(RayHitSurfaceComputeType, "RayHitSurfaceCompute");
+// 맞은 자리에 데칼을 쌓을 준비를 하는 CS와, 데칼 하나를 쌓는 DeferredDecal 머티리얼 CS다(64 스레드
+// — 10.15.3절).
+ROCKS_SHADER_TYPE_NAME(RayDecalPrepareComputeType, "RayDecalPrepareCompute");
+ROCKS_SHADER_TYPE_NAME(RayDecalSurfaceComputeType, "RayDecalSurfaceCompute");
 // 추적 대조 CS다(64 스레드 — 시험·진단).
 ROCKS_SHADER_TYPE_NAME(RaySceneTraceSampleComputeType, "RaySceneTraceSampleCompute");
 // 시각화 CS다(8×8 묶음). 그림은 DistanceFieldVisualizeApplyPixel이 덮는다.
@@ -73,6 +78,8 @@ inline constexpr char RayHitListsOutputName[] = "rayHitListsOutput";
 inline constexpr char RayHitArgumentsOutputName[] = "rayHitArgumentsOutput";
 inline constexpr char RaySurfacesName[] = "raySurfaces";
 inline constexpr char RaySurfacesOutputName[] = "raySurfacesOutput";
+inline constexpr char RayDecalBoxesName[] = "rayDecalBoxes";
+inline constexpr char RayDecalArgumentsOutputName[] = "rayDecalArgumentsOutput";
 inline constexpr char RayInstancesOutputName[] = "rayInstancesOutput";
 inline constexpr char RaySceneTraceInputsName[] = "raySceneTraceInputs";
 inline constexpr char RaySceneTraceResultsName[] = "raySceneTraceResults";

@@ -4,6 +4,7 @@
 
 ## 20. 개정 이력
 
+- 개정 777(2026-12-27): 경로 추적이 데칼을 그린다(RayScene 10.15절 PT2c). 불투명한 면에 Raster의 DBuffer와 같은 식으로 섞고, 매끈한 반사에도 비친다. 설정은 `render.path_tracing.decal_roughness_cutoff`다.
 - 개정 776(2026-12-27): 경로 추적이 유리와 물을 굴절시키고 그 안의 흡수와 산란을 구한다(RayScene 10.14절 PT2b). 카메라가 유리나 물 안에 있어도 맞다. 유리의 그림자는 `render.path_tracing.approximate_caustics`를 켰을 때 어림으로 빛이 지난다.
 - 개정 775(2026-12-27): 경로 추적이 반투명 면을 그린다(RayScene 10.13절 PT2a). 뒤의 빛과 하늘을 채널마다 다르게 통과시키고, 반투명 물체가 색 있는 그림자를 드리운다. 설정은 `render.path_tracing.max_transparent_layers`다. 얇은 유리의 투과 식을 `Shading/ThinTranslucentTransmittance.rsh`로 떼어 Raster와 함께 쓴다.
 - 개정 774(2026-12-27): 머티리얼 텍스처 자리의 종류 검사와 종류별 기본 텍스처(21.13.1절). 셰이더가 읽는 종류와 차원이 다른 텍스처는 묶지 않는다. 텍스처가 없는 cube·배열·볼륨 자리에 흰 2D 텍스처를 묶던 결함을 고친다.

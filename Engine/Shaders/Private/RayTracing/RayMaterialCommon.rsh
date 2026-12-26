@@ -14,17 +14,7 @@
 #define RENDER_PATH_FORWARD_PLUS 0
 #define VERTEX_INPUT_DIRECT_INSTANCE 1
 #define VERTEX_INPUT_INTERPOLATES 1
-#define MATERIAL_ANALYTIC_DERIVATIVES 1
-// 이웃에서 기울기를 구하지 않는 샘플(Custom 노드)은 mip 0이다.
-#define MATERIAL_FORCE_TEXTURE_MIP 1
-// CS에는 화면 미분이 없다. Custom 노드가 직접 부른 것은 0이다.
-#define ddx(value) ((value) * 0.0)
-#define ddy(value) ((value) * 0.0)
-#define ddx_coarse(value) ((value) * 0.0)
-#define ddy_coarse(value) ((value) * 0.0)
-#define ddx_fine(value) ((value) * 0.0)
-#define ddy_fine(value) ((value) * 0.0)
-#define fwidth(value) ((value) * 0.0)
+#include "/Engine/Private/RayTracing/RayMaterialDerivatives.rsh"
 // 지형이 화면의 LOD에 더하는 값이다. main이 레코드에서 채운다.
 static float RayTerrainLodBias = 0.0;
 #define TERRAIN_SECTION_LOD_BIAS RayTerrainLodBias

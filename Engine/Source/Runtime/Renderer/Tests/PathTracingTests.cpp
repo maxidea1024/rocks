@@ -119,6 +119,9 @@ TEST(PathTracing_ResetRules) {
     frame = BaseFrame();
     frame.settings.maxTransparentLayers = 3;
     CHECK(ResetsAfter(frame));
+    frame = BaseFrame();
+    frame.settings.decalRoughnessCutoff = 0.5f;
+    CHECK(ResetsAfter(frame));
     // 늦게 준비된 메시나 머티리얼이 들어왔다.
     frame = BaseFrame();
     frame.contents = 5;
@@ -150,10 +153,12 @@ TEST(PathTracing_SystemSettingsOverrideTheView) {
     system.maxPathIntensity = 0.0f;
     system.approximateCaustics = false;
     system.maxTransparentLayers = 0;
+    system.decalRoughnessCutoff = 0.75f;
     render::PathTracingSettings settings = render::PathTracingSettingsOf(post, system);
     CHECK(settings.samplesPerPixel == 5 && settings.maxBounces == 0);
     CHECK(settings.filterWidth == 1.0f && settings.maxPathIntensity == 0.0f);
     CHECK(!settings.approximateCaustics && settings.maxTransparentLayers == 0);
+    CHECK(settings.decalRoughnessCutoff == 0.75f);
     system.samplesPerPixel = 64;
     system.maxBounces = -1;
     settings = render::PathTracingSettingsOf(post, system);
@@ -170,7 +175,8 @@ TEST(PathTracing_SystemSettingsFromCVars) {
                                           {"render.path_tracing.filter_width", "1.5"},
                                           {"render.path_tracing.max_path_intensity", "10"},
                                           {"render.path_tracing.approximate_caustics", "false"},
-                                          {"render.path_tracing.max_transparent_layers", "3"}};
+                                          {"render.path_tracing.max_transparent_layers", "3"},
+                                          {"render.path_tracing.decal_roughness_cutoff", "0.5"}};
     for (const auto& assignment : assignments) {
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                       assignment[1]));
@@ -181,7 +187,9 @@ TEST(PathTracing_SystemSettingsFromCVars) {
                                       {"render.path_tracing.filter_width", "-1"},
                                       {"render.path_tracing.max_path_intensity", "-1"},
                                       {"render.path_tracing.max_transparent_layers", "-1"},
-                                      {"render.path_tracing.max_transparent_layers", "65"}};
+                                      {"render.path_tracing.max_transparent_layers", "65"},
+                                      {"render.path_tracing.decal_roughness_cutoff", "-0.1"},
+                                      {"render.path_tracing.decal_roughness_cutoff", "1.1"}};
     for (const auto& assignment : refused) {
         CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                      assignment[1]));
@@ -194,6 +202,7 @@ TEST(PathTracing_SystemSettingsFromCVars) {
     CHECK(!settings.enabled && settings.samplesPerPixel == 128 && settings.maxBounces == 6);
     CHECK(settings.filterWidth == 1.5f && settings.maxPathIntensity == 10.0f);
     CHECK(!settings.approximateCaustics && settings.maxTransparentLayers == 3);
+    CHECK(settings.decalRoughnessCutoff == 0.5f);
 }
 
 // 반투명한 구획이 있는 장면만 지나갈 여유를 더한다(10.13.2절).

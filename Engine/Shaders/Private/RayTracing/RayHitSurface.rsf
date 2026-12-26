@@ -6,8 +6,12 @@
 //
 // rayDeformRecords는 Shared/RaySceneLayout.h의 히트 평가 레코드이고, 번호는 MeshDraw.drawFlags다. MeshDraw의 나머지는
 // 그리기와 같다.
+//
+// 데칼의 기록(RayDecals.rsh)이 있으면 머티리얼을 평가한 바로 뒤에 래스터의 base pass처럼 섞는다(10.15.1절).
 #define MATERIAL_PASS_LAYERED_SURFACE 1
+#define MESH_PASS_RAY_DECALS 1
 #include "/Engine/Private/RayTracing/RayMaterialCommon.rsh"
+#include "/Engine/Private/Decal/DBufferDecodeShared.rsh"
 #include "/Engine/Private/RayTracing/RayHitRecord.rsh"
 #include "/Engine/Private/RayTracing/RaySurface.rsh"
 #include "/Engine/Private/RayTracing/RaySurfaceTransparency.rsh"
@@ -15,6 +19,7 @@
 #if defined(MATERIAL_LAYERED_CLOSURES)
 #include "/Engine/Private/Layered/LayeredClosurePlacement.rsh"
 #include "/Engine/Private/Layered/LayeredClosureSurface.rsh"
+#include "/Engine/Private/Layered/LayeredDecals.rsh"
 #endif
 #include "/Engine/Private/RayTracing/RayMaterialTransparency.rsh"
 
@@ -92,6 +97,7 @@ RayMaterialTransparency EvaluateRayHitMaterial(MaterialInputs inputs, inout RayS
     frame.normalSign = 1.0;
 #endif
     frame.mirror = false;
+    ApplyDBufferToClosures(RayHitDecals, frame.normalSign, closures);
     const PlacedLayeredClosures placed = PlaceLayeredClosures(closures, frame);
     float3 normal = float3(0.0, 0.0, 0.0);
     float roughness = 0.0;
@@ -130,7 +136,10 @@ RayMaterialTransparency EvaluateRayHitMaterial(MaterialInputs inputs, inout RayS
 }
 #else
 RayMaterialTransparency EvaluateRayHitMaterial(MaterialInputs inputs, inout RaySurface surface) {
-    const SurfaceAttributes attributes = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
+    SurfaceAttributes attributes = EvaluateMaterialSurface(inputs);
+    ApplyDBufferData(RayHitDecals, inputs.pixelNormal, attributes.subsurfaceColor, attributes.roughness,
+                     attributes.baseColor, attributes.metallic, attributes.specular);
+    attributes = ApplyShadingModelSurfaceRules(attributes);
     const ShadingParameters shading = MakeShadingParameters(attributes);
     const bool transmits = attributes.shadingModel == ShadingModelSubsurface ||
                            attributes.shadingModel == ShadingModelTwoSidedFoliage ||
@@ -184,6 +193,17 @@ RaySurface EvaluateRayHit(uint4 source, RayHitRecord hit, uint slot, out RaySurf
     return surface;
 }
 
+// 그 자리에 쌓인 데칼을 RayHitDecals에 두고, 데칼의 자체발광(노출을 곱한 값)을 낸다. firstByte가 0이면 데칼이 없다.
+float3 TakeRayHitDecals(uint firstByte, uint slot) {
+    RayDecalRecord record = EmptyRayDecalRecord(float3(0.0, 0.0, 0.0), -1.0);
+    if (firstByte != 0u) {
+        record = LoadRayDecalRecord(raySurfacesOutput, firstByte, slot);
+    }
+
+    RayHitDecals = record.values;
+    return record.emissive;
+}
+
 [numthreads(64, 1, 1)]
 void RayHitSurfaceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
     const uint4 source = LoadRayMeshRecord(0u);
@@ -194,12 +214,16 @@ void RayHitSurfaceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Group
         return;
     }
 
-    const uint slot = rayHitLists.Load((source.w + 1u) * RayHitBinBytes + (range.y + number) * 4u);
-    const uint transparencyByte = rayHitLists.Load(source.w * RayHitBinBytes + 4u);
+    const uint slot =
+        rayHitLists.Load((source.w + RayHitListHeaderCells) * RayHitBinBytes + (range.y + number) * 4u);
+    // (투과를 적을 첫 byte, 데칼 기록의 첫 byte)다.
+    const uint2 firstBytes = rayHitLists.Load2(source.w * RayHitBinBytes + 4u);
+    const float3 decalEmissive = TakeRayHitDecals(firstBytes.y, slot);
     RaySurfaceTransparency behind;
-    const RaySurface surface = EvaluateRayHit(source, LoadRayHitRecord(rayHits, slot), slot, behind);
+    RaySurface surface = EvaluateRayHit(source, LoadRayHitRecord(rayHits, slot), slot, behind);
+    surface.emissive += decalEmissive;
     StoreRaySurface(raySurfacesOutput, slot, surface);
-    if (transparencyByte != 0u) {
-        StoreRaySurfaceTransparency(raySurfacesOutput, transparencyByte, slot, behind);
+    if (firstBytes.x != 0u) {
+        StoreRaySurfaceTransparency(raySurfacesOutput, firstBytes.x, slot, behind);
     }
 }

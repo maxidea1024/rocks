@@ -22,6 +22,9 @@ struct PathTracingSystemSettings {
     // 경로 하나가 튕기지 않고 지나갈 수 있는 반투명 면의 여유다(10.13.2절). 하나마다 pass가 늘고,
     // 다 쓴 경로의 뒤는 검다.
     int32 maxTransparentLayers = 8;
+    // 경로의 거칠기가 이것 이상이면 데칼을 보지 않는다(10.15.1절). 0이면 데칼이 없고 1이면 언제나
+    // 보인다.
+    float decalRoughnessCutoff = 0.15f;
 
     bool operator==(const PathTracingSystemSettings&) const noexcept = default;
 };

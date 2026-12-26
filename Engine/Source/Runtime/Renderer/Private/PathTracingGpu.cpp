@@ -45,7 +45,8 @@ TraceScopeName PathTracingStartGatherPassName("Renderer.PathTracingStartMediumGa
 TraceScopeName PathTracingCompositePassName("Renderer.PathTracingComposite");
 
 // 광선마다 가장 큰 칸이 표면이다. 띠의 줄 수를 그것으로 정한다.
-constexpr uint32 PathTracingRayBytes = RaySurfaceBytes + RaySurfaceTransparencyBytes;
+constexpr uint32 PathTracingRayBytes =
+    RaySurfaceBytes + RaySurfaceTransparencyBytes + RayDecalRecordBytes;
 // 경로와 그 매질이다.
 constexpr uint32 PathTracingPathBytes = RayPathBytes + PathTracingMediumBytes;
 static_assert(RayHitRecordBytes <= PathTracingRayBytes && RayHitPlaceBytes <= PathTracingRayBytes &&
@@ -176,14 +177,23 @@ MakePathTracingParameters(RenderGraph& graph, const PathTracingInputs& inputs,
     return made ? Out::Success(parameters) : Out::Failure(made.Error());
 }
 
-// 광선 rays개의 히트(base.rayHits)에서 표면을 구해 묶은 자원이다. 나머지는 base와 같다.
+// 광선 rays개의 히트(base.rayHits)에서 표면을 구해 묶은 자원이다. 나머지는 base와 같다. 자리와
+// 경로가 없는 base(카메라의 매질)의 표면에는 데칼이 없다.
 Result<const PathTracingParameters*> WithPathTracingSurfaces(const SceneGpuFrame& frame,
                                                              const PathTracingInputs& inputs,
                                                              const PathTracingParameters& base,
                                                              uint32 rays) noexcept {
     using Out = Result<const PathTracingParameters*>;
-    auto surfaces = inputs.lighting->surfaces->AddSurfaces(
-        frame, base.rayHits.view, rays, RayHitGroups{}, RaySurfaceContent::Transparency);
+    // 경로의 거칠기는 1까지다. 상한이 1이면 언제나 데칼을 본다.
+    const float cutoff = inputs.settings.decalRoughnessCutoff;
+    RayHitSurfaceRequest request;
+    request.hits = base.rayHits.view;
+    request.rayCount = rays;
+    request.content = RaySurfaceContent::Transparency;
+    request.places = base.rayHitPlaces.view;
+    request.paths = base.rayPaths.view;
+    request.decalRoughnessCutoff = cutoff < 1.0f ? cutoff : 2.0f;
+    auto surfaces = inputs.lighting->surfaces->AddSurfaces(frame, request);
     auto* const parameters = frame.graph.AllocateParameters<PathTracingParameters>();
     if (!surfaces || parameters == nullptr) {
         return Out::Failure(!surfaces ? surfaces.Error() : ErrorCode::OutOfMemory);

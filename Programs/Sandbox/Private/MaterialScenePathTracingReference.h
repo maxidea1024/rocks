@@ -5,6 +5,8 @@
 #include <Core/Math/Vector3.h>
 #include <RenderData/RenderLightDesc.h>
 
+#include "MaterialSceneRadiaCommon.h"
+
 // 장면 PA의 CPU 답이다(Docs/Design/RayScene 10.12절). 셰이더와 다른 방법으로 구한다: 광원은 입체각
 // 대신 면의 넓이를 고르게 나눠 더하고, 튕긴 방향은 lobe를 고르지 않고 언제나 cosine 분포로 고른다.
 //
@@ -13,11 +15,15 @@
 //   const Vec3d light = PathReferenceLight(surface, desc);
 namespace sandbox {
 
-// M_LitConstant인 표면의 한 점이다. toViewer는 표면에서 눈으로 가는 단위 벡터다.
+// DefaultLit인 표면의 한 점이다. 색과 거칠기를 정하지 않으면 M_LitConstant다. toViewer는 표면에서
+// 눈으로 가는 단위 벡터다.
 struct PathReferenceSurface {
     rocks::Vec3d position;
     rocks::Vec3d normal;
     rocks::Vec3d toViewer;
+    rocks::Vec3d diffuse = radia_test::LitConstantDiffuse();
+    rocks::Vec3d specular = radia_test::LitConstantSpecular();
+    double roughness = radia_test::RadiaSceneRoughness;
 };
 
 // 고르게 밝은(sky) 반구가 비추는 밝기다.

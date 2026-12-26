@@ -233,12 +233,13 @@ Result<uint32> RaySceneInstances::RequestGeometry(const RenderScene& scene, Rend
 Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const RenderMeshTable& meshes,
                                            const RenderMaterialTable& materials,
                                            const RayGeometry& geometry, uint32 row) noexcept {
-    // 마스크를 정하는 flag다.
-    constexpr uint32 MaskFlags = RenderInstanceVisible | RenderInstanceCastShadow |
-                                 RenderInstanceIndirectWhileHidden | RenderInstanceNoMainPass |
-                                 RenderInstanceNoDynamicIndirect;
+    // 마스크와 구획 기록을 정하는 flag다.
+    constexpr uint32 RecordFlags = RenderInstanceVisible | RenderInstanceCastShadow |
+                                   RenderInstanceIndirectWhileHidden | RenderInstanceNoMainPass |
+                                   RenderInstanceNoDynamicIndirect | RenderInstanceNoDecals;
     Row& entry = rows_[row];
-    const uint32 flags = scene.Flags(row) & MaskFlags;
+    const uint32 flags = scene.Flags(row) & RecordFlags;
+    const uint32 decalFlag = (flags & RenderInstanceNoDecals) != 0 ? RayGeometryNoDecals : 0u;
     const uint32 generation = scene.Generation(row);
     const uint64 stamp = scene.MaterialStamp(row);
     if (entry.records.count == geometry.sectionCount && entry.generation == generation &&
@@ -271,7 +272,8 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
             continue;
         }
 
-        const uint32 sectionFlags = SectionFlagsOf(scene, materials, row, section, pathTraced_);
+        const uint32 sectionFlags =
+            SectionFlagsOf(scene, materials, row, section, pathTraced_) | decalFlag;
         AddRaySection(sectionFlags, flags, record == entry.records.first, firstFlags, traits);
         records_.Set(record, shader::ShaderUint4{triangle, sectionFlags, section, 0});
         opacityRefs_[record] = RayOpacityRef{};

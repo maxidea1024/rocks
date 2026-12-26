@@ -1,5 +1,6 @@
 #include "RaySceneTestBench.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/BoxSphereBounds.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Graphics/AccelerationStructure.h>
@@ -94,6 +95,9 @@ TEST(RaySceneInstances_MaskFollowsMaterialsAndFlags) {
          RayGeometryCastShadow},
         {OpaqueMaterial, RenderInstanceIndirectWhileHidden, Hidden | RayMaskPathIndirect, Front,
          RayGeometryCastShadow},
+        // 데칼을 받지 않는 인스턴스는 마스크가 그대로다.
+        {OpaqueMaterial, PlainInstanceFlags | RenderInstanceNoDecals, Seen | RayMaskOpaqueShadow,
+         Front, RayGeometryCastShadow | RayGeometryNoDecals},
         {OpaqueMaterial, 0, 0, 0, 0},
         {MaskedMaterial, PlainInstanceFlags, Seen | RayMaskOpaqueShadow, Forced,
          RayGeometryMasked | RayGeometryCastShadow},
@@ -172,6 +176,25 @@ TEST(RaySceneInstances_WaterIsSeenByPathRaysOnly) {
     REQUIRE(bench.Apply());
     CHECK(bench.instances.Candidates().Size() == 1 && !bench.instances.Views()[0].waters);
     CHECK(bench.instances.Records()[bench.FirstRecordOf(0) + 1].y == RayGeometryHidden);
+}
+
+// 데칼을 받는지가 바뀌면 기록이 바뀐다(10.15.1절).
+TEST(RaySceneInstances_DecalFlagReachesTheRecords) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Add(InstanceAddOf(0, TranslationOf(0.0))));
+    CHECK(bench.instances.Records()[bench.FirstRecordOf(0)].y == RayGeometryCastShadow);
+    for (const bool receives : {false, true}) {
+        bench.instances.MarkUploaded();
+        const RenderInstanceFlagsUpdate update{
+            InstanceId(0), PlainInstanceFlags | (receives ? 0u : RenderInstanceNoDecals)};
+        SceneChangeList changes;
+        changes.flagUpdates = Span<const RenderInstanceFlagsUpdate>(&update, 1);
+        REQUIRE(bench.Apply(changes));
+        const uint32 expected = RayGeometryCastShadow | (receives ? 0u : RayGeometryNoDecals);
+        CHECK(bench.instances.Records()[bench.FirstRecordOf(0)].y == expected);
+        CHECK(bench.instances.DirtyRecords().Size() == 1);
+    }
 }
 
 // 거울상 변환도 앞면을 뒤집지 않는다(RYD18).

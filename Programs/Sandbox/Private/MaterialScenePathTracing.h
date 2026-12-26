@@ -10,10 +10,10 @@
 #include <RenderData/ViewDesc.h>
 #include <Renderer/RendererSystemSettings.h>
 
-// 장면 PA(경로 추적 렌더 모드 — Docs/Design/RayScene 10장)다. 장면 RG의 카메라로 내용 아홉을 그리고
+// 장면 PA(경로 추적 렌더 모드 — Docs/Design/RayScene 10장)다. 장면 RG의 카메라로 내용 열을 그리고
 // CPU가 구한 답과 견준다. 반투명 내용의 물체와 답은 MaterialScenePathTranslucency.h, 유리와 물의
-// 답은 MaterialScenePathMedium.h에 있다. 광선을 추적하고 히트의 머티리얼을 평가하는 장치에서만
-// 돈다.
+// 답은 MaterialScenePathMedium.h, 데칼과 그 답은 MaterialScenePathDecals.h에 있다. 광선을 추적하고
+// 히트의 머티리얼을 평가하는 장치에서만 돈다.
 //
 // 내용마다 첫 표본, 목표 수까지 쌓은 그림, 다 쌓은 뒤의 그림, 다시 시작한 첫 표본을 읽는다. 난수가
 // 프레임 번호를 쓰지 않으므로 첫 표본 둘과 다 쌓은 그림 둘은 byte까지 같아야 한다.
@@ -40,6 +40,8 @@ enum class PathTracingSceneContent : rocks::uint8 {
     Water,
     // 카메라와 바닥이 유리 안에 있다.
     InsideGlass,
+    // 바닥에 데칼을 놓는다. 카메라 뒤의 데칼은 거울에 비친다.
+    Decals,
     Count
 };
 

@@ -3,8 +3,6 @@
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 
-#include "MaterialSceneRadiaCommon.h"
-
 using namespace rocks;
 
 namespace sandbox {
@@ -42,7 +40,7 @@ struct SideAxes {
     Vec3d second;
 };
 
-// M_LitConstant의 BRDF × cos다: Lambert와 GGX, Smith joint 근사, Schlick.
+// 표면의 BRDF × cos다: Lambert와 GGX, Smith joint 근사, Schlick.
 Vec3d SurfaceResponse(const PathReferenceSurface& surface, const Vec3d& toLight) noexcept {
     const double NoL = Dot(surface.normal, toLight);
     const double NoV = Dot(surface.normal, surface.toViewer);
@@ -52,18 +50,15 @@ Vec3d SurfaceResponse(const PathReferenceSurface& surface, const Vec3d& toLight)
 
     const Vec3d halfway = (surface.toViewer + toLight).NormalizedOr(surface.normal);
     const double NoH = Dot(surface.normal, halfway);
-    const double alpha = radia_test::RadiaSceneRoughness * radia_test::RadiaSceneRoughness;
+    const double alpha = surface.roughness * surface.roughness;
     const double a2 = alpha * alpha;
     const double slope = NoH * NoH * (a2 - 1.0) + 1.0;
     const double distribution = a2 / (math::Pi<double> * slope * slope);
     const double visibility =
         0.5 / (NoL * (NoV * (1.0 - alpha) + alpha) + NoV * (NoL * (1.0 - alpha) + alpha));
     const double grazing = PlatformMath::Pow(1.0 - Dot(surface.toViewer, halfway), 5.0);
-    const Vec3d fresnel =
-        Vec3d::Splat(grazing) + radia_test::LitConstantSpecular() * (1.0 - grazing);
-    return (radia_test::LitConstantDiffuse() * (1.0 / math::Pi<double>)+fresnel *
-            (distribution * visibility)) *
-           NoL;
+    const Vec3d fresnel = Vec3d::Splat(grazing) + surface.specular * (1.0 - grazing);
+    return (surface.diffuse * (1.0 / math::Pi<double>)+fresnel * (distribution * visibility)) * NoL;
 }
 
 // 광원의 가운데까지의 거리와 방향이 정하는 감쇠다(역제곱은 넣지 않는다).

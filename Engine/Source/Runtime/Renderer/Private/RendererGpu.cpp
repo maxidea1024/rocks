@@ -4,6 +4,7 @@
 #include "PolyteBinDraws.h"
 #include "PostPassHelpers.h"
 #include "PowerOfTwo.h"
+#include "RendererGpuRayDecals.h"
 #include "RendererGpuRayHit.h"
 #include "RendererMaterialDraw.h"
 #include "RendererMaterialPassState.h"
@@ -3305,6 +3306,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     rayScenes_.SetShaders(RaySceneShaders{});
     raySceneVisualize_ = RaySceneVisualizeShaders{};
     rayHitGather_ = RayHitGatherShaders{};
+    rayDecals_ = RayDecalShaders{};
     radiaHitLighting_ = RadiaHitLightingShaders{};
     rayShadow_ = RayShadowShaders{};
     radiaScenes_.SetShaders(RadiaSceneShaders{});
@@ -5226,6 +5228,12 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     if (decal) {
         if (const char* reason = PrepareDecalPasses(*found, textureCount, renderPaths, *entry)) {
             return fail(reason);
+        }
+
+        if (project_->Library().Facts().rayHitMaterials && RayDecalPassNeeded(found->traits)) {
+            if (const char* reason = PrepareRayDecalPass(*found, textureCount, *entry)) {
+                return fail(reason);
+            }
         }
     }
 
@@ -15106,8 +15114,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 경로 추적한 그림을 하늘 위에 합치고 깊이를 쓴다(Docs/Design/RayScene 10.8절). 안개와
         // 구름은 그 깊이 앞에 그린다.
         if (view.view.pathTraced && !output.sceneColor.IsNull()) {
-            const RayHitContext hitContext{*renderScene, buffers,          *parameters,
-                                           imported,     importedTextures, viewIndex};
+            RayDecalPasses hitDecals(*this, scene, view.view);
+            const RayHitContext hitContext{*renderScene,     buffers,   *parameters, imported,
+                                           importedTextures, viewIndex, &hitDecals};
             RadiaHitSurfaces hitSurfaces(*this, scene, view.view.id,
                                          rayScenes_.FindBinding(scene, view.view.id), hitContext);
             RadiaHitLighting hitLighting;

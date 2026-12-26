@@ -4,6 +4,7 @@
 #include <Platform/Memory.h>
 #include <stdio.h>
 
+#include "MaterialScenePathDecals.h"
 #include "MaterialScenePathMedium.h"
 #include "MaterialScenePathTracingReference.h"
 #include "MaterialScenePathTranslucency.h"
@@ -323,6 +324,8 @@ const char* PathTracingSceneName(PathTracingSceneContent content) noexcept {
         return "a water box in an even sky";
     case PathTracingSceneContent::InsideGlass:
         return "a camera inside glass";
+    case PathTracingSceneContent::Decals:
+        return "decals";
     case PathTracingSceneContent::Count:
         break;
     }
@@ -344,6 +347,7 @@ bool PathTracingSceneShows(PathTracingSceneContent content, uint32 object) noexc
     case PathTracingSceneContent::Glass:
     case PathTracingSceneContent::Water:
     case PathTracingSceneContent::InsideGlass:
+    case PathTracingSceneContent::Decals:
     case PathTracingSceneContent::Count:
         break;
     }
@@ -367,6 +371,7 @@ uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept {
         return PathTracingSceneMaxLights;
     case PathTracingSceneContent::Room:
     case PathTracingSceneContent::ColoredShadows:
+    case PathTracingSceneContent::Decals:
         return 1;
     case PathTracingSceneContent::Furnace:
     case PathTracingSceneContent::Layers:
@@ -485,6 +490,9 @@ void CheckPathTracingScene(PathTracingSceneContent content, const PathTracingSce
         break;
     case PathTracingSceneContent::InsideGlass:
         CheckPathInsideGlass(run, check);
+        break;
+    case PathTracingSceneContent::Decals:
+        CheckPathDecals(run, check);
         break;
     default:
         CheckAgainstReference(content, run, check);

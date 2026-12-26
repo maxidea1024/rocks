@@ -80,6 +80,9 @@ void RendererGpu::OpenRayScene(ShaderSet& shaders, const SharedConstantSlotTable
     RayHitGatherShaders gather;
     ReportRaySceneOpen(OpenRayHitGather(*allocator_, shaders, gather), "ray hit");
     rayHitGather_ = Move(gather);
+    RayDecalShaders decals;
+    ReportRaySceneOpen(OpenRayDecals(*allocator_, shaders, decals), "ray decal");
+    rayDecals_ = Move(decals);
     RadiaHitLightingShaders hitLighting;
     ReportRaySceneOpen(OpenRadiaHitLighting(*allocator_, shaders, slots, hitLighting),
                        "Radia ray hit lighting");
@@ -153,8 +156,10 @@ Result<void> RendererGpu::AddRaySceneVisualization(const SceneGpuFrame& frame, R
     }
 
     RayHitPasses passes(*this, scene, context);
-    auto surfaces =
-        passes.AddSurfaces(frame, view.id, *binding, hits.Value(), static_cast<uint32>(rays));
+    RayHitSurfaceRequest request;
+    request.hits = hits.Value();
+    request.rayCount = static_cast<uint32>(rays);
+    auto surfaces = passes.AddSurfaces(frame, view.id, *binding, request);
     if (!surfaces) {
         return Result<void>::Failure(surfaces.Error());
     }

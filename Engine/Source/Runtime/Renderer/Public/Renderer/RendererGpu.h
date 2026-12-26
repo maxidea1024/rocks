@@ -69,6 +69,7 @@
 #include <Renderer/RadiaSceneGpu.h>
 #include <Renderer/RadiaSurfaceGpu.h>
 #include <Renderer/RadiaVisualizeGpu.h>
+#include <Renderer/RayDecalGpu.h>
 #include <Renderer/RayHitGatherGpu.h>
 #include <Renderer/RaySceneGpu.h>
 #include <Renderer/RaySceneSettings.h>
@@ -2334,14 +2335,15 @@ private:
               velocity(allocator), shadow(allocator), wireframe(allocator), hitProxy(allocator),
               editorSelection(allocator), polyteCustomDepth(allocator), voxel(allocator),
               radia(allocator), frontLayer(allocator), rayDeform(allocator), rayOpacity(allocator),
-              rayHitSurface(allocator), translucent(allocator), translucentVolume(allocator),
-              translucencyVolumeMark(allocator), translucentShadowDepth(allocator),
-              distortion(allocator), water(allocator), waterGBuffer(allocator),
-              decalGBuffer(allocator), decalDBuffer(allocator), decalEmissive(allocator),
-              decalAmbientOcclusion(allocator), lightFunction(allocator), postMaterial(allocator),
-              volumetricFogVoxelize(allocator), volumetricFogVoxelizeSprite(allocator),
-              volumetricCloud(allocator), volumetricCloudCompute(allocator),
-              volumetricCloudMinMaxCompute(allocator), volumetricCloudComputeLocalLights(allocator),
+              rayHitSurface(allocator), rayDecalSurface(allocator), translucent(allocator),
+              translucentVolume(allocator), translucencyVolumeMark(allocator),
+              translucentShadowDepth(allocator), distortion(allocator), water(allocator),
+              waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
+              decalEmissive(allocator), decalAmbientOcclusion(allocator), lightFunction(allocator),
+              postMaterial(allocator), volumetricFogVoxelize(allocator),
+              volumetricFogVoxelizeSprite(allocator), volumetricCloud(allocator),
+              volumetricCloudCompute(allocator), volumetricCloudMinMaxCompute(allocator),
+              volumetricCloudComputeLocalLights(allocator),
               volumetricCloudMinMaxComputeLocalLights(allocator),
               volumetricCloudEmptySpaceSkipping(allocator), volumetricCloudShadow(allocator),
               heterogeneousVolume(allocator), heterogeneousVolumeCache(allocator),
@@ -2426,6 +2428,12 @@ private:
         MaterialPassShaders rayHitSurface;
         bool hasRayHitSurface = false;
         bool rayHitMissingReported = false;
+        // 광선이 맞은 자리에 데칼을 쌓는 CS와 그 Decal 상수 지도(Docs/Design/RayScene 10.15.3절 —
+        // DeferredDecal 영역, 위와 같은 프로젝트에만 있다)다. 없음은 decalFailuresReported로
+        // 알린다.
+        MaterialPassShaders rayDecalSurface;
+        ShaderBindingMap rayDecalConstants;
+        bool hasRayDecalSurface = false;
         // 투명 pass(28.3절 — 투명 블렌드 머티리얼은 이것만 있다)다.
         MaterialPassShaders translucent;
         bool hasTranslucent = false;
@@ -2607,6 +2615,10 @@ private:
     const char* PrepareRayHitSurfacePass(const RenderMaterial& material, uint64 meshInput,
                                          uint32 textureCount, MaterialGpu& target) noexcept;
 
+    // 광선이 맞은 자리에 데칼을 쌓는 CS를 연다. 실패 원인 또는 nullptr이다.
+    const char* PrepareRayDecalPass(const RenderMaterial& material, uint32 textureCount,
+                                    MaterialGpu& target) noexcept;
+
     // 광선 추적 장면의 머티리얼 CS가 읽는 메시의 정점 입력이다.
     enum class RayMeshInput : uint8 {
         Static,
@@ -2682,6 +2694,7 @@ private:
     static constexpr uint8 DecalDrawFailureNoShader = 1u << 0;
     static constexpr uint8 DecalDrawFailureNoBlendState = 1u << 1;
     static constexpr uint8 DecalDrawFailureNoIndependentBlend = 1u << 2;
+    static constexpr uint8 DecalDrawFailureNoRayShader = 1u << 3;
 
     // view 하나의 후처리 머티리얼을 그리는 구현과 그 문맥이다(51.9.6절 PP6c —
     // Private/RendererPostMaterials.h).
@@ -3521,8 +3534,11 @@ private:
                                  const MeshPassParameters& parameters,
                                  Array<ImportedBuffer>& imported,
                                  Array<ImportedTexture>& importedTextures) noexcept;
+    // 광선이 맞은 자리에 데칼을 쌓는다(10.15절).
+    class RayDecalPasses;
     // 히트의 표면을 구할 때 읽는 장면의 것이다(Docs/Design/RayScene 8.3절). parameters는 장면
-    // 자원과 시스템 텍스처를 모두 채운 것이고, viewIndex는 추적한 view의 번호다.
+    // 자원과 시스템 텍스처를 모두 채운 것이고, viewIndex는 추적한 view의 번호다. decals는 경로
+    // 추적만 채운다(10.15절).
     struct RayHitContext {
         const RenderScene& renderScene;
         SceneBuffers& buffers;
@@ -3530,6 +3546,7 @@ private:
         Array<ImportedBuffer>& imported;
         Array<ImportedTexture>& importedTextures;
         usize viewIndex = 0;
+        RayDecalPasses* decals = nullptr;
     };
 
     class RayHitPasses;
@@ -3975,6 +3992,7 @@ private:
     // 같다.
     RaySceneVisualizeShaders raySceneVisualize_;
     RayHitGatherShaders rayHitGather_;
+    RayDecalShaders rayDecals_;
     bool raySceneVisualizeReported_ = false;
     // Radia의 광선이 맞은 자리를 비추는 셰이더(8.4절)와, 광선이 버퍼에 다 담기지 않음을
     // 알렸는가(한 번)다.

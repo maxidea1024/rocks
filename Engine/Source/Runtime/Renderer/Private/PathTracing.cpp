@@ -18,6 +18,7 @@ PathTracingSettings PathTracingSettingsOf(const PostSettings& post,
     settings.approximateCaustics = system.approximateCaustics;
     settings.maxTransparentLayers =
         system.maxTransparentLayers > 0 ? static_cast<uint32>(system.maxTransparentLayers) : 0u;
+    settings.decalRoughnessCutoff = system.decalRoughnessCutoff;
     return settings;
 }
 

@@ -58,6 +58,13 @@ constexpr usize ShadowModulate = 1;
 constexpr usize ShadowThin = 2;
 constexpr usize ShadowGlass = 3;
 
+// 바닥 둘과 거울이다. 차례는 MaterialScenePathDecals.cpp가 쓴다. 둘째 바닥은 데칼을 받지 않는다.
+const PathTranslucencyBox DecalBoxes[] = {
+    {Vec3d(-550.0, 0.0, -20.0), Vec3d(650.0, 700.0, 20.0), PathTranslucencyMaterial::LitConstant},
+    {Vec3d(250.0, 0.0, -20.0), Vec3d(150.0, 700.0, 20.0), PathTranslucencyMaterial::LitConstant,
+     false},
+    {Vec3d(-148.0, 275.0, 290.0), Vec3d(PlateHalf, 65.0, 50.0), PathTranslucencyMaterial::Mirror}};
+
 // TestContent의 머티리얼이 갖는 값이다.
 const Vec3d UnlitEmissive(0.25, 0.5, 0.75);
 const Vec3d TranslucentEmissive(0.9, 0.2, 0.1);
@@ -119,6 +126,7 @@ LayerLook LookOf(PathTranslucencyMaterial material) noexcept {
     case PathTranslucencyMaterial::SkyDome:
     case PathTranslucencyMaterial::Glass:
     case PathTranslucencyMaterial::Water:
+    case PathTranslucencyMaterial::Mirror:
         break;
     }
 
@@ -286,6 +294,8 @@ Span<const PathTranslucencyBox> PathTranslucencyBoxes(PathTracingSceneContent co
         boxes = WaterBoxes;
     } else if (content == PathTracingSceneContent::InsideGlass) {
         boxes = InsideGlassBoxes;
+    } else if (content == PathTracingSceneContent::Decals) {
+        boxes = DecalBoxes;
     }
 
     return boxes;

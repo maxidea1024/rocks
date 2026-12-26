@@ -18,6 +18,7 @@ inline constexpr char InstanceFillSource[] = "/Engine/Private/RayTracing/RayInst
 inline constexpr char TraceSampleSource[] = "/Engine/Private/RayTracing/RaySceneTraceSample.rsf";
 inline constexpr char VisualizeSource[] = "/Engine/Private/RayTracing/RaySceneVisualize.rsf";
 inline constexpr char HitGatherSource[] = "/Engine/Private/RayTracing/RayHitGather.rsf";
+inline constexpr char DecalPrepareSource[] = "/Engine/Private/RayTracing/RayDecalPrepare.rsf";
 inline constexpr char SurfaceVisualizeSource[] =
     "/Engine/Private/RayTracing/RaySurfaceVisualize.rsf";
 inline constexpr char ShadowTraceSource[] = "/Engine/Private/RayTracing/RayShadowTrace.rsf";
@@ -43,6 +44,9 @@ inline constexpr shader::ShaderParameterLayout VisualizeLayouts[] = {
 inline constexpr shader::ShaderParameterLayout HitGatherLayouts[] = {
     shader::ShaderParameterLayoutOf<RayHitGatherParameters>(),
     shader::ShaderParameterLayoutOf<RayHitGatherConstants>()};
+inline constexpr shader::ShaderParameterLayout DecalPrepareLayouts[] = {
+    shader::ShaderParameterLayoutOf<RayDecalPrepareParameters>(),
+    shader::ShaderParameterLayoutOf<RayDecalPrepareConstants>()};
 inline constexpr shader::ShaderParameterLayout SurfaceVisualizeLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<RaySurfaceVisualizeParameters>(),
@@ -97,6 +101,8 @@ inline constexpr shader::ShaderTypeDesc HitPlaceComputeDesc =
     MakeType(RayHitPlaceComputeType, HitGatherSource, HitGatherLayouts);
 inline constexpr shader::ShaderTypeDesc HitListComputeDesc =
     MakeType(RayHitListComputeType, HitGatherSource, HitGatherLayouts);
+inline constexpr shader::ShaderTypeDesc DecalPrepareComputeDesc =
+    MakeType(RayDecalPrepareComputeType, DecalPrepareSource, DecalPrepareLayouts);
 inline constexpr shader::ShaderTypeDesc HitTraceViewComputeDesc =
     MakeType(RayHitTraceViewComputeType, SurfaceVisualizeSource, SurfaceVisualizeLayouts);
 inline constexpr shader::ShaderTypeDesc SurfaceVisualizeComputeDesc =

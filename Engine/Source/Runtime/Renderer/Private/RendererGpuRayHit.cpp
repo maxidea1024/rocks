@@ -19,6 +19,7 @@
 #include <TraceCapture/TraceCpuScope.h>
 
 #include "RayMaterialDispatch.h"
+#include "RendererGpuRayDecals.h"
 
 namespace rocks::render {
 
@@ -387,18 +388,26 @@ Result<void> RendererGpu::RayHitPasses::AddSurfacePass(const SceneGpuFrame& fram
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 
-Result<GraphBufferView> RendererGpu::RayHitPasses::AddSurfaces(
-    const SceneGpuFrame& frame, ViewId view, const RaySceneBinding& binding, GraphBufferView hits,
-    uint32 rayCount, const RayHitGroups& groups, RaySurfaceContent content) noexcept {
+Result<GraphBufferView>
+RendererGpu::RayHitPasses::AddSurfaces(const SceneGpuFrame& frame, ViewId view,
+                                       const RaySceneBinding& binding,
+                                       const RayHitSurfaceRequest& request) noexcept {
     using Out = Result<GraphBufferView>;
     const RayHitBins& bins = gpu_.renderer_->RayScenes().HitBins();
+    const bool receivesDecals = !request.places.IsNull() && !request.paths.IsNull();
+    if (receivesDecals && !request.groups.buffer.IsNull()) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
     RayHitGatherInputs inputs;
-    inputs.hits = hits;
+    inputs.hits = request.hits;
     inputs.geometries = binding.geometries;
-    inputs.rayCount = rayCount;
-    inputs.groups = groups;
+    inputs.rayCount = request.rayCount;
+    inputs.groups = request.groups;
     inputs.binCount = bins.Count();
-    inputs.content = content;
+    inputs.content = request.content;
+    inputs.decals = receivesDecals && context_.decals != nullptr && !context_.decals->IsEmpty() &&
+                    gpu_.rayDecals_.IsOpen();
     auto gathered =
         AddRayHitGatherPasses(frame.graph, frame.cache, frame.shaders, gpu_.rayHitGather_, inputs);
     if (!gathered) {
@@ -409,21 +418,30 @@ Result<GraphBufferView> RendererGpu::RayHitPasses::AddSurfaces(
         return Out::Failure(planned.Error());
     }
 
-    if (!dispatches_.IsEmpty()) {
-        if (auto added = AddSurfacePass(frame, hits, gathered.Value(), bins.Count()); !added) {
+    if (dispatches_.IsEmpty()) {
+        return Out::Success(gathered.Value().surfaces);
+    }
+
+    if (inputs.decals) {
+        auto added =
+            context_.decals->AddPasses(frame, context_, binding, request, gathered.Value());
+        if (!added) {
             return Out::Failure(added.Error());
         }
+    }
+
+    if (auto added = AddSurfacePass(frame, request.hits, gathered.Value(), bins.Count()); !added) {
+        return Out::Failure(added.Error());
     }
 
     return Out::Success(gathered.Value().surfaces);
 }
 
 Result<GraphBufferView>
-RendererGpu::RadiaHitSurfaces::AddSurfaces(const SceneGpuFrame& frame, GraphBufferView hits,
-                                           uint32 rayCount, const RayHitGroups& groups,
-                                           RaySurfaceContent content) noexcept {
+RendererGpu::RadiaHitSurfaces::AddSurfaces(const SceneGpuFrame& frame,
+                                           const RayHitSurfaceRequest& request) noexcept {
     RayHitPasses passes(gpu_, sceneId_, context_);
-    return passes.AddSurfaces(frame, view_, *binding_, hits, rayCount, groups, content);
+    return passes.AddSurfaces(frame, view_, *binding_, request);
 }
 
 void RendererGpu::RadiaHitSurfaces::ReportTooManyRays(uint64 rayCount) noexcept {

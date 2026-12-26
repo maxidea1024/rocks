@@ -51,13 +51,20 @@ constinit CVar<int32> MaxTransparentLayersVar =
               "sample of a scene that has translucent surfaces.")
         .Range(0, 64);
 
+constinit CVar<float> DecalRoughnessCutoffVar =
+    cvar::Var("render.path_tracing.decal_roughness_cutoff", Defaults.decalRoughnessCutoff)
+        .Help("Decals are not evaluated behind a bounce that is at least this rough. 0 removes "
+              "decals and 1 always evaluates them (UE r.PathTracing.DecalRoughnessCutoff).")
+        .Range(0.0f, 1.0f);
+
 } // namespace path_tracing_cvars_detail
 
 Result<void> RegisterPathTracingCVars(config::ConfigContext& context) noexcept {
     namespace cvars = path_tracing_cvars_detail;
     return context.Register(cvars::EnabledVar, cvars::SamplesPerPixelVar, cvars::MaxBouncesVar,
                             cvars::FilterWidthVar, cvars::MaxPathIntensityVar,
-                            cvars::ApproximateCausticsVar, cvars::MaxTransparentLayersVar);
+                            cvars::ApproximateCausticsVar, cvars::MaxTransparentLayersVar,
+                            cvars::DecalRoughnessCutoffVar);
 }
 
 PathTracingSystemSettings PathTracingSystemSettingsFromCVars() noexcept {
@@ -70,6 +77,7 @@ PathTracingSystemSettings PathTracingSystemSettingsFromCVars() noexcept {
     settings.maxPathIntensity = cvars::MaxPathIntensityVar.Get();
     settings.approximateCaustics = cvars::ApproximateCausticsVar.Get();
     settings.maxTransparentLayers = cvars::MaxTransparentLayersVar.Get();
+    settings.decalRoughnessCutoff = cvars::DecalRoughnessCutoffVar.Get();
     return settings;
 }
 

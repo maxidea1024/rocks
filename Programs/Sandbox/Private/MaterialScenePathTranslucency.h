@@ -22,13 +22,15 @@ enum class PathTranslucencyMaterial : rocks::uint8 {
     ThinTranslucent,
     SkyDome,
     Glass,
-    Water
+    Water,
+    Mirror
 };
 
 struct PathTranslucencyBox {
     rocks::Vec3d center;
     rocks::Vec3d half;
     PathTranslucencyMaterial material = PathTranslucencyMaterial::LitConstant;
+    bool receivesDecals = true;
 };
 
 inline constexpr rocks::uint32 PathTranslucencyMaxBoxes = 6;
