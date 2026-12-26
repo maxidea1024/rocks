@@ -35,6 +35,7 @@
 namespace rocks {
 
 struct AssetImportFile;
+struct AssetImportOptionPreview;
 struct AssetSourceLocation;
 
 struct AssetServiceConfig {
@@ -57,6 +58,9 @@ struct AssetServiceConfig {
     // 임포터 표다(7.1절 18 A2f — null이면 임포트는 UnsupportedSourceFormat / Unsupported). 표는
     // 서비스보다 오래 살아야 한다.
     AssetImporterTable* importers = nullptr;
+    // 임포트가 출력 하나에 더할 수 있는 bulk raw의 합이다(패키지 파일 상한 — 넘으면 AddBulk가
+    // CapacityExceeded다, 7.1절 28 A2m 5항). 시험만 줄인다.
+    uint64 importBulkBytes = PackageMaxFileBytes;
 };
 
 // 임포트 원본 입력이다: 역할(원본 하나면 DefaultImportSourceRole)과 절대 OS 경로.
@@ -645,6 +649,34 @@ public:
     //   if (importer != nullptr && importer->Info().outputType == TypeIdOf<SkeletalMesh>()) { ... }
     AssetImporter* FindImporter(StringView sourceFile) noexcept;
 
+    // sourceFile(절대 OS 경로)을 무엇으로 가져올지 답한다(Docs/Design/AssetSystem 7.1절 29): 새
+    // 임포트가 고를 임포터, 하나로·시퀀스로 가져오는 짝, 이어지는 번호의 파일들. 하나씩 읽는
+    // 임포터는 파일을 읽지 않고 폴더만 본다. 그 밖의 미리 보는 임포터는 파일을 읽는다. 읽기나 미리
+    // 보기가 실패하면 확장자의 임포터만 채우고 성공한다(까닭은 Import가 알린다). 오류: 맞는
+    // 임포터가 없음 NotFound, 할당 실패.
+    //
+    // 사용 예:
+    //   AssetImportPreview preview(allocator);
+    //   if (service.PreviewImport("D:/Vfx/Smoke_0001.vdb", preview) &&
+    //       preview.importer == preview.sequence) { /* 여러 파일이 에셋 하나가 된다 */ }
+    Result<void> PreviewImport(StringView sourceFile, AssetImportPreview& out) noexcept;
+
+    // importer(previewsOptions인 임포터)가 sourceFile에서 고를 수 있는 것을 out에 채운다.
+    // sourceFile에 고를 것이 없으면 numberedFiles(PreviewImport의 답 — 파일 하나만 볼 때는
+    // 비운다)를 번호 순으로 이어서 본다. 파일을 통째로 읽는다. 실패하면 out은 그대로다. 오류(진단은
+    // failure): 답하지 않는 임포터·맞지 않는 답 InvalidArgument, 파일 없음 NotFound(MissingSource),
+    // 상한 초과·읽기 오류· 손상·모든 파일이 빔 NotFound(InvalidSource), 지원하지 않는
+    // 형식(UnsupportedSourceFormat), 할당 실패.
+    //
+    // 사용 예:
+    //   AssetImportOptionPreview options(allocator);
+    //   auto read = service.PreviewImportOptions(file, *preview.importer,
+    //                                            preview.numberedFiles.View(), options, &failure);
+    Result<void> PreviewImportOptions(StringView sourceFile, AssetImporter& importer,
+                                      Span<const AssetImportNumberedFile> numberedFiles,
+                                      AssetImportOptionPreview& out,
+                                      AssetDiagnostic* failure = nullptr) noexcept;
+
     // 임포트할 수 있는 파일 path(절대 OS 경로)와 그 파일이 꼭 필요로 하는 옆 파일들을 임포트와 같은
     // 규칙으로 읽는다(Docs/Design/MeshEditor 10.14절 1 — 메시 편집기의 LOD 임포트). 에셋을 만들지
     // 않고 잠금도 필요 없다. 없어도 되는 파일(그림)은 읽지 않는다. 실패하면 out은 그대로다.
@@ -925,6 +957,7 @@ private:
     uint32 aliasDays_;
     AssetAliasSearchLimits aliasSearch_;
     AssetImporterTable* importers_;
+    uint64 importBulkBytes_;
     bool initialized_ = false;
 };
 

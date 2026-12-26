@@ -52,7 +52,8 @@ bool FrameWithView(SceneRig& rig, RenderSceneFrame& frame) noexcept {
     return rig.connection->BuildFrame(rig.arena, &OneView, nullptr, frame).IsOk();
 }
 
-// 프레임 셋, mip 다섯인 SVT다. 둘째 프레임부터 해상도와 변환이 다르다.
+// 프레임 셋, mip 다섯인 SVT다. 첫 프레임은 비어서 mip이 하나뿐이고, 둘째 프레임부터 해상도와
+// 변환이 다르다.
 struct VolumeFixture {
     VolumeFixture() noexcept {
         for (uint32 index = 0; index < VolumeFrameCount; ++index) {
@@ -61,6 +62,7 @@ struct VolumeFixture {
             placements[index].volumeResolution = IntVec3(64, 64, 64);
         }
 
+        frames[0].mips = Span<const render::RenderSparseVolumeMipPages>(mips, 1);
         placements[1].volumeResolution = IntVec3(32, 48, 64);
         placements[1].transform.translation = Vec3d(8.0, 0.0, 0.0);
     }
@@ -71,6 +73,7 @@ struct VolumeFixture {
             Span<const render::RenderSparseVolumeTextureFrameDesc>(frames, VolumeFrameCount);
         resources.svtPlacements =
             Span<const SparseVolumeTextureFramePlacement>(placements, VolumeFrameCount);
+        resources.svtMipCount = static_cast<int32>(VolumeMipCount);
     }
 
     render::RenderSparseVolumeMipPages mips[VolumeMipCount];
@@ -177,6 +180,7 @@ TEST(WorldIntegration_RenderSceneVolumeStreamsMaterialTexture) {
     const render::SceneChangeList& moved = frame.packets[0].changes;
     REQUIRE(moved.sparseVolumeTextureRequests.Size() == 1);
     CHECK(moved.sparseVolumeTextureRequests[0].frame == 1.0f);
+    // 상한은 첫 프레임이 아니라 볼륨 전체의 mip 수다.
     CHECK(moved.sparseVolumeTextureRequests[0].mip == 4.0f);
     CHECK(moved.sparseVolumeTextureRequests[0].flags ==
           render::RenderSparseVolumeTextureRequestBlocking);

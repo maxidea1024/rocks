@@ -334,13 +334,23 @@ bool ShellAssetReimport::Run(StringView newSource) noexcept {
     AssetOperationReport report(allocator_);
     Result<void> done = Result<void>::Success();
     {
-        ImportProgress progress(ImportProgressKind::Reimport, 1, 0, progressWarned_);
+        ImportProgress progress(ImportProgressKind::Reimport, 1, 0, progressWarned_,
+                                editing_.Assets().ReimportReportsProgress(editing_.PathOf(id_)));
         progress.EnterItem(AssetName());
         done = editing_.Assets().ReimportOpen(editing_.PathOf(id_), newSource, assets, report);
-        progress.FinishItem();
+        if (!done && done.Error() == ErrorCode::Cancelled) {
+            progress.MarkCancelled();
+        }
     }
 
     const usize warnings = LogImportWarnings(editing_.PathOf(id_), report.warnings.View());
+    // 진행 창에서 취소했다. 값은 되돌아갔으므로 알리지 않는다.
+    if (!done && done.Error() == ErrorCode::Cancelled) {
+        Log::Info(LogEditorFramework, "The reimport of '{Path}' was canceled",
+                  editing_.PathOf(id_));
+        return false;
+    }
+
     if (!done) {
         Log::Error(LogEditorFramework, "'{Path}' could not be reimported ({Error}, {Diagnostic})",
                    editing_.PathOf(id_), ErrorCodeName(done.Error()),

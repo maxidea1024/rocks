@@ -351,7 +351,7 @@ TEST(AssetImportInspect_KeepsMissingRecords) {
     CHECK(Matches(env, scene.base, service.Index()));
 }
 
-// 고정 역할이 하나가 아니면 등록하지 않는다. 같은 역할을 두 번 더할 수 없다.
+// 고정 역할이 하나가 아니면 등록하지 않는다(같은 역할 두 번은 AssetImportNumbered_Refusals).
 TEST(AssetImportInspect_Rules) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -369,8 +369,8 @@ TEST(AssetImportInspect_Rules) {
 
     AssetImportInspection inspection(env.allocator);
     REQUIRE(inspection.AddSource("part:0", "A.tpart", true));
-    CHECK(inspection.AddSource("part:0", "B.tpart", true).Error() == ErrorCode::InvalidArgument &&
-          inspection.sources.Size() == 1 && inspection.sources[0].path.View() == "A.tpart");
+    CHECK(inspection.sources.Size() == 1 && inspection.sources[0].path.View() == "A.tpart" &&
+          inspection.sources[0].number == NoImportSourceNumber);
 }
 
 // 에셋을 만들지 않는 읽기다(10.14절 1): 주 파일과 꼭 필요한 옆 파일만 순서대로 읽는다. 실패하면
