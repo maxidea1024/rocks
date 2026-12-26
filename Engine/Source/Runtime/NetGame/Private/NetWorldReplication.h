@@ -3,6 +3,7 @@
 #include "NetComponentWriter.h"
 #include "NetOwnerTree.h"
 #include "NetPlacedValues.h"
+#include "NetPlacedObjects.h"
 #include "NetPlacedParts.h"
 #include "NetPlacementSource.h"
 #include "NetPlacementWriter.h"
@@ -225,6 +226,7 @@ private:
     World& world_;
     NetStatBlock* stats_;
     NetReplicatedTypes types_;
+    NetPlacedObjects placed_;
     NetServerReplication replication_;
     NetPlacementSource placementSource_;
     NetPlacementWriter placements_;

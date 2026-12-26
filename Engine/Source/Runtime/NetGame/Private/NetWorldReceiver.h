@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NetPlacedObjects.h"
 #include "NetReplicatedTypes.h"
 #include "NetUntouchedCheck.h"
 
@@ -196,6 +197,7 @@ private:
     void SetRole(NetObjectId id, ObjectHandle root, NetRole role, bool owned) noexcept override;
     void OnRoleChanged(NetObjectId id, ObjectHandle root, NetRole role,
                        bool owned) noexcept override;
+    bool IsFillingSavedReferences() const noexcept override;
     NetObjectPhase PhaseOf(ObjectHandle root, ObjectHandle part) const noexcept override;
     NetPlacementAnswer PlacementOf(NetObjectId id, ObjectHandle root) const noexcept override;
     bool Place(NetObjectId id, ObjectHandle root) noexcept override;
@@ -209,6 +211,10 @@ private:
     bool HoldParts(NetObjectId id, ObjectHandle root, const NetFieldMask& parts) noexcept override;
 
     static void OnActor(void* context, World& world, const ActorNotice& notice) noexcept;
+    // 셀 사이 연결이 이 자리를 채워도 되는지다(World::SetEntityLinkFilter). 서버에서 받은 자리는
+    // 서버의 값이 이긴다.
+    static bool AllowsEntityLink(void* owner, World& world, ObjectHandle referrer,
+                                 Span<const PathStep> path) noexcept;
 
     // 만든 Actor를 받은 것으로 적고 parts를 채운다.
     Result<void> Adopt(const NetSpawnRequest& request, ObjectHandle actor,
@@ -327,6 +333,7 @@ private:
 
     World& world_;
     NetReplicatedTypes types_;
+    NetPlacedObjects placedObjects_;
     // 받은 Actor다. 서버가 놓거나 없앨 때까지 있다. 이쪽 게임이 먼저 없애도 그렇다.
     HashMap<ObjectHandle, Received> received_;
     // Adopt가 쓰는 자리다.
@@ -359,6 +366,7 @@ private:
     bool rescanLevels_ = false;
     bool observing_ = false;
     bool listening_ = false;
+    bool filtering_ = false;
     // 위의 것을 쓰므로 맨 뒤다. TryOpen이 만든다.
     UniquePtr<NetClientReplication> replication_;
 };

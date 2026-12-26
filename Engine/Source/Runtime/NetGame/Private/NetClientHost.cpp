@@ -594,6 +594,7 @@ Result<UniquePtr<NetWorldReceiver>> NetClientHost::AttachWorld(World& world) noe
     NetClientReplicationDesc desc;
     desc.maxNewNames = settings.maxNewNames;
     desc.warnClientWrites = settings.warnClientWrites;
+    desc.verifyPlaced = settings.verifyDirty != 0;
     // 이쪽의 설정이 아니라 서버가 싣는 대로 읽는다.
     desc.recordGuards = (accepted.stateChecks & NetCheckRecordGuards) != 0;
     desc.checksum = (accepted.stateChecks & NetCheckStateSums) != 0;

@@ -28,7 +28,7 @@ NetValueContext ContextOf(NetStatBlock* stats) noexcept {
 } // namespace
 
 NetWorldReceiver::NetWorldReceiver(World& world) noexcept
-    : world_(world), received_(NetAllocator()), baseParts_(NetAllocator()),
+    : world_(world), placedObjects_(world), received_(NetAllocator()), baseParts_(NetAllocator()),
       components_(NetAllocator()), toRelease_(NetAllocator()), rerooted_(NetAllocator()),
       levels_(NetAllocator()), memberTypes_(NetAllocator()), memberStarts_(NetAllocator()),
       members_(NetAllocator()), toldLocal_(NetAllocator()), toldDestroyed_(NetAllocator()),
@@ -37,6 +37,10 @@ NetWorldReceiver::NetWorldReceiver(World& world) noexcept
 }
 
 NetWorldReceiver::~NetWorldReceiver() noexcept {
+    if (filtering_) {
+        (void)world_.SetEntityLinkFilter(nullptr, this);
+    }
+
     if (listening_) {
         (void)world_.RemoveLevelListener(&OnLevel, this);
     }
@@ -50,6 +54,7 @@ Result<void> NetWorldReceiver::TryOpen(const NetClientReplicationDesc& options) 
     NetClientReplicationDesc desc = options;
     desc.placementType = ObjectTypeIdOf<NetTransform>();
     desc.partPlacementType = ObjectTypeIdOf<NetComponentState>();
+    desc.placed = &placedObjects_;
     ObjectRegistry& objects = world_.Objects();
     if (auto built = types_.TryBuild(objects.Types()); !built) {
         return built;
@@ -89,9 +94,36 @@ Result<void> NetWorldReceiver::TryOpen(const NetClientReplicationDesc& options) 
     }
 
     listening_ = true;
+    if (auto set = world_.SetEntityLinkFilter(&AllowsEntityLink, this); !set) {
+        return set;
+    }
+
+    filtering_ = true;
     replication_ = Move(made.Value());
     RescanLevels(); // 이미 올라온 레벨이다
     return Result<void>::Success();
+}
+
+bool NetWorldReceiver::AllowsEntityLink(void* owner, World& world, ObjectHandle referrer,
+                                        Span<const PathStep> path) noexcept {
+    const auto& self = *static_cast<const NetWorldReceiver*>(owner);
+    if (!self.replication_) {
+        return true;
+    }
+
+    // Actor와 component가 아니면 그것을 소유한 쪽에 번호가 있다.
+    ObjectHandle inside = referrer;
+    while (!inside.IsNull() && world.GetOwningActor(inside).IsNull()) {
+        const auto outer = world.Objects().GetOuter(world.Access(), inside);
+        inside = outer ? outer.Value() : ObjectHandle{};
+    }
+
+    const NetObjectId id = self.Find(world.GetOwningActor(inside));
+    return id.IsNull() || !self.replication_->HasReceived(id, referrer, path);
+}
+
+bool NetWorldReceiver::IsFillingSavedReferences() const noexcept {
+    return world_.IsNotifyingEntityLinks();
 }
 
 Result<void> NetWorldReceiver::ReadState(NetBitReader& reader, NetStatBlock* stats) noexcept {

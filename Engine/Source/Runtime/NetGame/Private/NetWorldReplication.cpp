@@ -18,7 +18,7 @@
 
 namespace rocks::net {
 NetWorldReplication::NetWorldReplication(World& world, NetStatBlock* stats) noexcept
-    : world_(world), stats_(stats),
+    : world_(world), stats_(stats), placed_(world),
       replication_(world.Objects(), world.Access(), types_.Schemas(), types_.Table()),
       placementSource_(world, replication_), placements_(world, replication_, placementSource_),
       componentStates_(world, replication_, placementSource_),
@@ -64,6 +64,7 @@ Result<void> NetWorldReplication::TryOpen(const NetServerReplicationDesc& option
     }
 
     NetServerReplicationDesc desc = options;
+    desc.placed = &placed_;
     desc.allowedMissing = Span<const Guid>(allowed.Data(), allowed.Size());
     if (auto ready = replication_.TryInitialize(desc); !ready) {
         return ready;
