@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Core/Math/Rotator.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Text/String.h>
 #include <Engine/Engine.h>
 #include <Gameplay/LocalPlayer.h>
@@ -321,6 +323,17 @@ public:
     // 로그인 hook 안이면 Busy, hook이 player를 내보냈으면 Cancelled, 없는 player는 StaleHandle, 그
     // 밖은 Login의 오류(만든 것은 파괴하고 이으려던 PlayerState는 다시 간직한다).
     Result<void> LoginPlayer(ObjectHandle player) noexcept;
+
+    // 구경만 하던 로컬 player를 게임에 들인다(GameDirector::StartSpectatorAt — Docs/Design/
+    // EngineRuntime 19.9절). location과 rotation은 지금 보던 자리다. 들였으면 참이고, 구경만 하는
+    // 플레이어가 아니면 거짓이다. World Tick 밖에서 부른다. Pawn을 만드는 동안 게임이 부른
+    // OpenWorld는 LoginPlayer처럼 다음 OnEngineTick으로 미룬다. 오류: 현재 World가 없거나 Playing이
+    // 아니거나 GameDirector가 없으면 NotReady, 없는 player는 StaleHandle.
+    //
+    // 사용 예(관전 화면의 참가 단추):
+    //   (void)game.JoinSpectator(game.LocalPlayerAt(0), view.location, view.rotation);
+    Result<bool> JoinSpectator(ObjectHandle player, const Vec3d& location,
+                               const Rotator<double>& rotation) noexcept;
 
     // player의 연결을 끊고 GameDirector::Logout을 부르고 PlayerState를 간직한 뒤 PlayerController와
     // Pawn을 파괴한다(파괴는 프레임 끝이다). 이 player의 로그인 hook 안이면 로그인이 끝날 때

@@ -139,7 +139,7 @@ public:
     }
 
     // 구경만 하는 플레이어인지다(UE IsOnlyASpectator). 참이면 GameDirector가 Pawn을 주지 않는다.
-    // 맵 options `?SpectatorOnly=1`이 로컬 플레이어에 켠다(MapDesc::options).
+    // 맵 options `?SpectatorOnly=1`이 맵을 여는 동안 들어온 로컬 플레이어에 켠다(MapDesc::options).
     bool IsOnlySpectator() const noexcept {
         return isOnlySpectator_;
     }

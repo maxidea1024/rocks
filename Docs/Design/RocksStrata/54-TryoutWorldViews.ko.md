@@ -1,6 +1,6 @@
 # Rocks Strata — 54. Tryout World 보기와 조종 놓기(ST10d 상세 설계)
 
-개정 7(2026-12-27 — ST10d2b 구현). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
+개정 8(2026-12-27 — ST10d2b 리뷰 반영). 개정 7(2026-12-27 — ST10d2b 구현). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
 
 ## 54. Tryout World 보기
 
@@ -91,6 +91,7 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 5. 놓으면 Play 전에 골랐던 Actor와 짝이 되는 Actor를 고른다. 잡으면 선택을 비운다.
 6. 다시 잡거나 끝내면 카메라와 Realtime이 놓기 전 값으로 돌아온다. 놓은 채 끝나도 같다. 끌던 기즈모는 지금 값으로 끝나고, 누르고 있던 키와 단추는 놓인 것으로 친다. 놓은 동안 켜진 Realtime은 저장하지 않고, 그동안 Realtime 단추는 꺼진다.
 7. 놓은 동안에도 레벨 섬네일은 편집 카메라로 찍는다.
+8. 놓은 동안에는 `Play`(Alt+P)와 `Selected Viewport`도 다시 잡는다(UE와 같다). `New Editor Window`는 세션을 끝낸다.
 
 ### 54.6 Simulate
 
@@ -98,7 +99,7 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 2. 늘 레벨 viewport에서 돈다. Play 방식은 `Selected Viewport`로 바뀐다. 그래서 다음 Play는 viewport에서 여느 게임으로 시작한다(UE도 마지막 방식이 Simulate면 Play가 viewport에서 돈다). 레벨 viewport가 없으면 Warning을 남기고 플레이어를 바로 들인다.
 3. 툴바에서는 Stop 뒤의 한 칸이다. 세션이 없으면 `Simulate`, 있으면 그 자리가 `Eject`나 `Possess`다. Play Options 메뉴에서는 방식들 아래 구분선 다음이고 체크가 없다. 놓은 채 멈추면 Resume의 그림이 Simulate의 것이다(모두 UE와 같다).
 4. 도는 도중의 Alt+S는 조종 놓기와 같다. 이미 놓았거나 새 창에서 돌거나 스크립트가 멈춰 있으면 꺼진다.
-5. 처음 잡을 때 `GameDirector::StartSpectatorAt`이 폰을 준다(EngineRuntime 19.9절). PlayerStart가 있으면 거기서, 없으면 놓은 화면이 보던 자리에서 시작한다. 두 번째부터는 같은 폰을 다시 잡는다.
+5. 처음 잡을 때 `GameInstance::JoinSpectator`가 폰을 준다(EngineRuntime 19.9절). PlayerStart가 있으면 거기서, 없으면 놓은 화면이 보던 자리에서 시작한다. 두 번째부터는 같은 폰을 다시 잡는다.
 6. Sparks 변경으로 다시 시작하면 앞 세션과 같은 방식(Simulate)으로 시작한다.
 
 ### 54.7 바뀐 것 가져오기
@@ -145,3 +146,4 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 | 5 | 2026-12-27 | ST10d1b 리뷰 반영: 끝나기 전 알림을 플레이어가 나가기 앞으로 옮김, Undo와 Redo가 보는 World에 감, 편집 이름과 폴더를 게임 World로 옮김, 접힌 줄을 게임이 도는 동안에도 지킴, 게임이 바꾼 이름과 루트를 따라감 |
 | 6 | 2026-12-27 | ST10d2a 리뷰 반영: 놓은 화면에서 끌던 기즈모와 누른 키를 잡기 전에 끝냄, 게임 World가 없는 동안 편집 World를 보이지 않음(`TryoutOnly`), 디버그 글자를 문 안에서 만듦 |
 | 7 | 2026-12-27 | ST10d2b 구현: Simulate(Alt+S), 툴바와 메뉴 자리, 처음 잡을 때 폰을 줌(EngineRuntime 19.9절). 자동 조종 폰은 뒤로 미룸 |
+| 8 | 2026-12-27 | ST10d2b 리뷰 반영: 놓은 동안의 `Play`는 다시 잡음(54.5절 8), 플레이어를 들이는 동안 게임이 연 맵은 다음 프레임으로 미룸(`GameInstance::JoinSpectator`), 구경은 맵을 여는 동안 들어온 플레이어만 |

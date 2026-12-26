@@ -327,7 +327,10 @@ Result<ObjectHandle> GameDirector::SpawnPlayerController(ObjectHandle player,
     }
 
     // UE InitNewPlayer → StartSpectatingOnly. 파생의 InitNewPlayer가 기본을 부르지 않아도 듣는다.
-    if (login != nullptr && !login->remote && WantsSpectatorOnly(options_.View())) {
+    // 맵을 여는 동안 들어온 사람만이다. 게임 중에 더한 로컬 플레이어는 바로 논다(UE도 그때는 맵
+    // URL을 보지 않는다 — UGameInstance::CreateLocalPlayer).
+    if (login != nullptr && !login->remote && world.State() != WorldState::Playing &&
+        WantsSpectatorOnly(options_.View())) {
         SetOnlySpectator(world, spawned.Value(), true);
     }
 
@@ -358,9 +361,12 @@ bool GameDirector::MustSpectate(ObjectHandle controller) noexcept {
 void GameDirector::StartSpectatorAt(ObjectHandle controller, const Vec3d& location,
                                     const Rotator<double>& rotation) noexcept {
     World& world = GetWorld();
+    // 자리가 있는지는 Pawn을 만들기 전에 묻는다. 빈 자리만 고르는 파생은 새 Pawn이 선 자리를
+    // 다시 주지 않는다.
+    const bool hasStart = !FindPlayerStart(controller, StringView()).IsNull();
     SetOnlySpectator(world, controller, false);
     RestartPlayer(controller);
-    if (!FindPlayerStart(controller, StringView()).IsNull()) {
+    if (hasStart) {
         return;
     }
 

@@ -297,6 +297,37 @@ Result<void> GameInstance::LoginPlayer(ObjectHandle player) noexcept {
     return logged && left ? Result<void>::Failure(ErrorCode::Cancelled) : Move(logged);
 }
 
+Result<bool> GameInstance::JoinSpectator(ObjectHandle player, const Vec3d& location,
+                                         const Rotator<double>& rotation) noexcept {
+    auto controller = WithLocalPlayer(
+        player, [](LocalPlayer& value) noexcept { return value.PlayerControllerHandle(); });
+    if (!controller) {
+        return Result<bool>::Failure(controller.Error());
+    }
+
+    if (currentWorld_ == nullptr || currentWorld_->State() != WorldState::Playing) {
+        return Result<bool>::Failure(ErrorCode::NotReady);
+    }
+
+    auto* gameplay = currentWorld_->GetSubsystem<GameplayWorldSubsystem>();
+    if (gameplay == nullptr || gameplay->Director().IsNull()) {
+        return Result<bool>::Failure(ErrorCode::NotReady);
+    }
+
+    ++loginDepth_;
+    auto joined = currentWorld_->With<GameDirector>(
+        gameplay->Director(), [&controller, &location, &rotation](GameDirector& director) noexcept {
+            if (!director.MustSpectate(controller.Value())) {
+                return false;
+            }
+
+            director.StartSpectatorAt(controller.Value(), location, rotation);
+            return true;
+        });
+    --loginDepth_;
+    return joined;
+}
+
 Result<void> GameInstance::LogoutPlayer(ObjectHandle player) noexcept {
     ObjectHandle controller;
     ObjectHandle leaving;

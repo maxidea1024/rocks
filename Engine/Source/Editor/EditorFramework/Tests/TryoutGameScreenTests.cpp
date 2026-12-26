@@ -1,6 +1,5 @@
 #include "../../EditorBackend/Tests/TryoutSessionTestSupport.h"
 #include "../Private/Tryout/TryoutGameScreen.h"
-#include "../Private/Tryout/TryoutSpectator.h"
 
 #include <Base/Compiler.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
@@ -237,13 +236,20 @@ TEST(TryoutGameScreen_StartsEjectedWithASpectator) {
         const Optional<editor::TryoutViewPoint> at = screen.EjectedViewPoint();
         REQUIRE(at.HasValue());
         CHECK(at->location == Vec3d(1.0, 2.0, 3.0));
-        CHECK(editor::StartTryoutSpectator(*session.Client(), *at));
+        const auto join = [&session, &at]() noexcept {
+            auto joined = session.Client()->WithInstance([&at](GameInstance& instance) noexcept {
+                return instance.JoinSpectator(instance.LocalPlayerAt(0), at->location,
+                                              at->rotation);
+            });
+            return joined && joined.Value();
+        };
+        CHECK(join());
         CHECK(hasPawn());
         auto yaw = world->With<Controller>(
             controller, [](Controller& value) noexcept { return value.ControlRotation().yaw; });
         CHECK(yaw && yaw.Value() == 45.0);
         // 들인 뒤에는 할 일이 없다.
-        CHECK(!editor::StartTryoutSpectator(*session.Client(), *at));
+        CHECK(!join());
 
         screen.Possess();
         CHECK(slot.shown && !screen.IsEjected());

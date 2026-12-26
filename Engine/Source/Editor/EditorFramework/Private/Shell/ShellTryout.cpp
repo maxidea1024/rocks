@@ -215,9 +215,16 @@ Result<void> ShellTryout::Initialize(const ui::CommandSet& playWorld,
     };
     auto mapped = list.Value()->Map(
         PlayWorldPlayCommand,
-        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->RequestPlay(); }),
-         .canExecute =
-             Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanPlay(); }),
+        // 조종을 놓은 화면에서는 다시 잡는다(UE PlayInViewport_Clicked의 ToggleBetweenPIEandSIE).
+        {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+             if (self->CanPossess()) {
+                 self->RequestPossessEject();
+             } else {
+                 self->RequestPlay();
+             }
+         }),
+         .canExecute = Delegate<bool()>::CreateLambda(
+             [self]() noexcept { return self->CanPlay() || self->CanPossess(); }),
          .isVisible =
              Delegate<bool()>::CreateLambda([self]() noexcept { return !self->HasSession(); }),
          .describe = Delegate<Text()>::CreateLambda([self]() noexcept {
@@ -509,7 +516,9 @@ void ShellTryout::Simulate() noexcept {
 
 void ShellTryout::PlayIn(TryoutPlayMode mode) noexcept {
     preferences_.SetPlayMode(mode);
-    if (NeedsFrames()) {
+    if (mode == TryoutPlayMode::SelectedViewport && CanPossess()) {
+        RequestPossessEject();
+    } else if (NeedsFrames()) {
         RequestStop();
     } else {
         RequestPlay();

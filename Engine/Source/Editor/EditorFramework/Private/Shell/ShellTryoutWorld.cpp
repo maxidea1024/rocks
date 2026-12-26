@@ -2,7 +2,6 @@
 
 #include "ShellLevels.h"
 #include "ShellPreviewText.h"
-#include "../Tryout/TryoutSpectator.h"
 
 #include <Config/CVarAccess.h>
 #include <Core/Diagnostics/Log.h>
@@ -134,18 +133,21 @@ void ShellTryout::StartEjected() noexcept {
 
 void ShellTryout::StartSpectator() noexcept {
     const TryoutViewPoint at = screen_->EjectedViewPoint().ValueOr(TryoutViewPoint{});
-    bool started = false;
+    Result<bool> joined = Result<bool>::Success(false);
     const auto run =
-        RunInSession(Delegate<void(Engine&)>::CreateLambda([this, &at, &started](Engine&) noexcept {
+        RunInSession(Delegate<void(Engine&)>::CreateLambda([this, &at, &joined](Engine&) noexcept {
             if (GameInstanceClient* const client = session_->Client(); client != nullptr) {
-                started = StartTryoutSpectator(*client, at);
+                joined = client->WithInstance([&at](GameInstance& instance) noexcept {
+                    return instance.JoinSpectator(instance.LocalPlayerAt(0), at.location,
+                                                  at.rotation);
+                });
             }
         }));
-    if (!run) {
+    if (!run || !joined) {
         Log::Warning(LogEditorFramework,
                      "The spectating Tryout player could not join the game ({Error})",
-                     ErrorCodeName(run.Error()));
-    } else if (started) {
+                     ErrorCodeName(run ? joined.Error() : run.Error()));
+    } else if (joined.Value()) {
         Log::Info(LogEditorFramework, "Tryout session {Id}: the spectating player joined the game",
                   session_->Id());
     }

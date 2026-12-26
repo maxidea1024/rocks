@@ -934,6 +934,10 @@ void CheckTryoutSimulate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
         expect(commands->Execute(PlayWorldSimulateCommand) && StepTryoutFrames(windows) &&
                    tryout.IsEjected() && TryoutPlayerHasPawn(*world),
                "Simulate ejects the player of a running session");
+        // 놓은 동안의 Play는 다시 잡는다(세션을 새로 시작하지 않는다).
+        expect(commands->Execute(PlayWorldPlayCommand) && StepTryoutFrames(windows) &&
+                   !tryout.IsEjected() && TryoutGameWorld(tryout) == world,
+               "Play possesses the player of an ejected session");
     }
 
     tryout.RequestStop();

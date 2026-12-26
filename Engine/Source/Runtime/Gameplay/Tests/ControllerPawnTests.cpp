@@ -198,7 +198,34 @@ public:
         return GameDirector::InitNewPlayer(controller);
     }
 
+    void RestartPlayer(ObjectHandle controller) noexcept override {
+        GameDirector::RestartPlayer(controller);
+        if (travelClient != nullptr) {
+            auto opened = travelClient->WithInstance([](GameInstance& instance) noexcept {
+                MapDesc next;
+                next.name = "Next";
+                return instance.OpenWorld(next);
+            });
+            CHECK(opened);
+        }
+    }
+
+    // 자리마다 한 번만 준다(빈 자리를 고르는 게임).
+    ObjectHandle FindPlayerStart(ObjectHandle controller, StringView name) noexcept override {
+        const ObjectHandle start = GameDirector::FindPlayerStart(controller, name);
+        if (!emptyStartsOnly || start.IsNull()) {
+            return start;
+        }
+
+        auto pawn = GetWorld().With<Controller>(
+            controller, [](Controller& value) noexcept { return value.PawnHandle(); });
+        return pawn && pawn.Value().IsNull() ? start : ObjectHandle{};
+    }
+
     static inline bool failInitNewPlayer = false;
+    // null이 아니면 RestartPlayer가 다른 맵을 연다.
+    static inline GameInstanceClient* travelClient = nullptr;
+    static inline bool emptyStartsOnly = false;
 };
 
 ObjectHandle placedPawn;
@@ -271,6 +298,16 @@ struct Fixture {
         client.Reset();
         RecordingPawn::nextMode = AutoPossessAi::Disabled;
         RecordingDirector::failInitNewPlayer = false;
+        RecordingDirector::travelClient = nullptr;
+        RecordingDirector::emptyStartsOnly = false;
+    }
+
+    // index번째 LocalPlayer를 구경에서 들인다. 들였는지를 준다.
+    bool Join(uint32 index, const Vec3d& location, const Rotator<double>& rotation) noexcept {
+        auto joined = client->WithInstance([&](GameInstance& instance) noexcept {
+            return instance.JoinSpectator(instance.LocalPlayerAt(index), location, rotation);
+        });
+        return joined && joined.Value();
     }
 
     World& Current() noexcept {
@@ -1010,11 +1047,12 @@ TEST(ControllerPawn_SpectatorOnlyPlayerJoinsLater) {
 
         REQUIRE(fixture.engine->RunFrame());
         const Vec3d viewAt(10.0, 20.0, 30.0);
-        REQUIRE(
-            world.With<GameDirector>(director, [controller, &viewAt](GameDirector& value) noexcept {
-                value.StartSpectatorAt(controller, viewAt, Rotator<double>(-10.0, 45.0, 15.0));
-            }));
+        const Rotator<double> viewFacing(-10.0, 45.0, 15.0);
+        // 새 Pawn이 선 자리를 다시 주지 않는 게임에서도 그 자리에 남는다.
+        RecordingDirector::emptyStartsOnly = placeStart;
+        REQUIRE(fixture.Join(0, viewAt, viewFacing));
         CHECK(!mustSpectate() && flags(false));
+        CHECK(!fixture.Join(0, viewAt, viewFacing));
         const ObjectHandle pawn = fixture.PawnOf(controller);
         REQUIRE(!pawn.IsNull());
         auto root =
@@ -1030,12 +1068,35 @@ TEST(ControllerPawn_SpectatorOnlyPlayerJoinsLater) {
         CHECK(math::Abs(facing.Value().yaw - (placeStart ? 90.0 : 45.0)) < 1.0e-6);
         CHECK(math::Abs(facing.Value().pitch - (placeStart ? 0.0 : -10.0)) < 1.0e-6);
         CHECK(facing.Value().roll == 0.0);
+
+        // 게임 중에 더한 플레이어는 바로 논다.
+        REQUIRE(fixture.client->WithInstance(
+            [](GameInstance& instance) noexcept { return instance.CreateLocalPlayer(1); }));
+        CHECK(!fixture.PawnOf(fixture.PlayerControllerOf(1)).IsNull());
     }
 
     // 값이 1이 아니면 여느 플레이어다.
     Fixture fixture;
     fixture.game.defaultMap.options = "?SpectatorOnly=0";
     REQUIRE(fixture.Start());
+    CHECK(!fixture.PawnOf(fixture.PlayerControllerOf(0)).IsNull());
+}
+
+// 19.9절: 구경하던 플레이어를 들이는 동안 게임이 맵을 열면 다음 프레임으로 미룬다. 그 World의
+// GameDirector 안이라 바로 닫을 수 없다.
+TEST(ControllerPawn_JoiningSpectatorDefersMapTravel) {
+    Fixture fixture;
+    fixture.game.defaultMap.options = "?SpectatorOnly=1";
+    REQUIRE(fixture.Start());
+    World* const world = &fixture.Current();
+    RecordingDirector::travelClient = fixture.client.Get();
+    CHECK(fixture.Join(0, Vec3d(), Rotator<double>()));
+    RecordingDirector::travelClient = nullptr;
+    CHECK(&fixture.Current() == world && world->State() == WorldState::Playing);
+    CHECK(!fixture.PawnOf(fixture.PlayerControllerOf(0)).IsNull());
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(fixture.Current().Name() == StringView("Next"));
+    // 새 맵의 options에는 없으므로 바로 논다.
     CHECK(!fixture.PawnOf(fixture.PlayerControllerOf(0)).IsNull());
 }
 

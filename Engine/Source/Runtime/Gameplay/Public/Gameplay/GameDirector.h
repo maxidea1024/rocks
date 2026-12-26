@@ -174,11 +174,14 @@ public:
 
     // 구경만 하던 플레이어를 게임에 들인다(UE SpawnPlayerFromSimulate): 구경 표시를 지우고
     // RestartPlayer를 부른다. PlayerStart가 없으면 새 Pawn을 보던 자리(location, rotation — Roll은
-    // 버린다)로 옮긴다. World가 시작한 뒤에 부른다.
+    // 버린다)로 옮긴다. World가 시작한 뒤에 GameInstance::JoinSpectator가 부른다. 이 안에서 부른
+    // OpenWorld를 미루려면 그 함수를 거쳐야 한다.
     //
-    // 사용 예(관전 화면의 참가 단추):
-    //   if (director.MustSpectate(controller)) {
-    //       director.StartSpectatorAt(controller, view.location, view.rotation);
+    // 사용 예(파생 — 들어올 때 처음 장비를 준다):
+    //   void StartSpectatorAt(ObjectHandle controller, const Vec3d& location,
+    //                         const Rotator<double>& rotation) noexcept override {
+    //       GameDirector::StartSpectatorAt(controller, location, rotation);
+    //       GiveStartingItems(controller);
     //   }
     virtual void StartSpectatorAt(ObjectHandle controller, const Vec3d& location,
                                   const Rotator<double>& rotation) noexcept;
@@ -229,10 +232,11 @@ public:
 
 protected:
     // Login하는 player의 PlayerController를 만든다(UE SpawnPlayerController). 맵 options에
-    // `SpectatorOnly=1`이 있으면 로컬 플레이어를 구경만 하게 한다. type이 비면
-    // playerControllerType이고 그것도 비면 PlayerController다. 접속한 사람의 것이면 hook이 돌기
-    // 전부터 IsLocalController가 거짓이고, 같은 계정이 간직해 둔 PlayerState가 있으면 새로 만들지
-    // 않고 잇는다. 오류: PlayerController가 아닌 타입이면 InvalidArgument, 그 밖은 Spawn의 오류.
+    // `SpectatorOnly=1`이 있으면 맵을 여는 동안 들어온 로컬 플레이어를 구경만 하게 한다. type이
+    // 비면 playerControllerType이고 그것도 비면 PlayerController다. 접속한 사람의 것이면 hook이
+    // 돌기 전부터 IsLocalController가 거짓이고, 같은 계정이 간직해 둔 PlayerState가 있으면 새로
+    // 만들지 않고 잇는다. 오류: PlayerController가 아닌 타입이면 InvalidArgument, 그 밖은 Spawn의
+    // 오류.
     //
     // 사용 예:
     //   Result<ObjectHandle> Login(ObjectHandle player) noexcept override {
