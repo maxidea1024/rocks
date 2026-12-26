@@ -492,3 +492,4 @@
   - SandboxSource `--save-level-polyte`, `--save-level-terrain-material=<경로>`와 `SourceShowcase::Complete`, 머티리얼 `M_TerrainWeights`를 더했다.
   - 리뷰 반영: 색인의 정리는 훑다가 실패한 다음이 아니라 훑기 전에 한다(World API 밖의 파괴는 번호를 올리지 않는다). 파괴를 기다리는 메시와 Actor도 사라진 것으로 본다.
 - 개정 276(2026-12-26): 3.10.4절에 열린 결함을 적었다 — `terrain-display`의 component 경계에 배경색 픽셀 하나가 보인다. 아는 것과 할 일만 적었고 고치지 않았다.
+- 개정 277(2026-12-26): 개정 276의 배경색 픽셀은 결함이 아니라 강제한 LOD 사이의 T자 이음매였다(3.10.4절). 정점의 격자 반올림까지 넣은 계산이 사진과 같은 픽셀 하나를 낸다. `TerrainDisplayJudge`가 표시 없는 화면에서 지형 안쪽 픽셀을 모두 보고 틈을 실패로 센다(7.8.6절).

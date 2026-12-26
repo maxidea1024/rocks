@@ -227,7 +227,7 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 | `TerrainWorldDisplay_BrushFailures` | 붓 머티리얼을 만들지 못하면 멈춘 동안 다시 하지 않음, 다른 입력이 바뀌면 다시 함, 붓을 보이지 못한 component가 나중에 붓을 받아도 떠날 때 비워짐 |
 | `TerrainEditor_ViewModeCVar` | CVar 값이 표시에 닿음, 없는 값(1) 거부, World 끝에 걷힘 |
 | `TerrainDisplayMaterials_EngineAssets` | id와 저장소 에셋, 사용 대상, 파라미터 이름과 종류 |
-| SandboxSource 쇼케이스 `terrain-display`(모든 장치) | 15° 돌린 3 × 3 component 지형에 `TerrainWorldDisplay`로 보기 모드 여섯, 선택, mask와 반전, 원형 붓 둘(`Falloff` 0.5와 0), 돌린 그림 붓 둘(Alpha와 Pattern), component 붓을 차례로 보이고 화면마다 그림을 남긴다. 표시 머티리얼은 게임에 쿠킹하지 않으므로 `--self-test` 장면이 아니라 실제 에셋을 읽는 소스 모드 쇼케이스다. Unlit 편집 view라 색이 머티리얼 값 그대로다. 4 픽셀마다 광선으로 정점 좌표를 구해 있어야 할 색을 계산하고(붓은 8.1절 식, 덧그린 것은 표시 없는 화면 위에 섞은 색) 채널 차이 8 안에서 맞는지 본다. 같은 표시를 켠 게임 view는 표시 없는 화면과 같아야 한다. 조명을 켠 편집 화면은 사람이 본다. wireframe 채우기가 없는 GL ES에서 그 화면은 NOT RUN이다 |
+| SandboxSource 쇼케이스 `terrain-display`(모든 장치) | 15° 돌린 3 × 3 component 지형에 `TerrainWorldDisplay`로 보기 모드 여섯, 선택, mask와 반전, 원형 붓 둘(`Falloff` 0.5와 0), 돌린 그림 붓 둘(Alpha와 Pattern), component 붓을 차례로 보이고 화면마다 그림을 남긴다. 표시 머티리얼은 게임에 쿠킹하지 않으므로 `--self-test` 장면이 아니라 실제 에셋을 읽는 소스 모드 쇼케이스다. Unlit 편집 view라 색이 머티리얼 값 그대로다. 4 픽셀마다 광선으로 정점 좌표를 구해 있어야 할 색을 계산하고(붓은 8.1절 식, 덧그린 것은 표시 없는 화면 위에 섞은 색) 채널 차이 8 안에서 맞는지 본다. 표시 없는 화면은 지형 안쪽의 모든 픽셀이 지형 색이어야 한다(틈 검사). LOD가 다른 component의 경계에서 1픽셀 안쪽만 예외로 하고, 예외로 받는 픽셀도 8개까지다(강제한 LOD 사이의 T자 이음매 — 3.10.4절). 같은 표시를 켠 게임 view는 표시 없는 화면과 같아야 한다. 조명을 켠 편집 화면은 사람이 본다. wireframe 채우기가 없는 GL ES에서 그 화면은 NOT RUN이다 |
 
 **측정.** 32 × 32 component 지형에서 (1) 표시 없는 `Update()`, (2) 멈춘 붓, (3) 움직이는 반경 1 component 붓, (4) 전체 mask를 켠 첫 프레임, (5) 렌더러 `RecordTerrainDraw`를 전체 mask로, (6) LayerContribution을 켠 첫 프레임의 시간과 텍스처 메모리(CSQ 63과 255)를 잰다. (1)–(3)은 0.05 ms 아래가 목표다. (5)에서 자원 선언 찾기가 0.5 ms를 넘으면 배열 찾기로 바꾼다.
 
