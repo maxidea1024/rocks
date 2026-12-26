@@ -21,6 +21,7 @@
 namespace rocks::sparks {
 
 class VmExecution;
+struct VmFault;
 enum class VmFaultKind : uint8;
 
 // 링크가 host에 묶는 언어 함수인지다(`Time.Delta`·`Saves.Save` 등, 타입 인자는 떼고 본다). 거짓이면
@@ -140,6 +141,21 @@ struct VmIgnoredSite {
     uint32 reason = 0;                 // host 정의 번호(0 아님)
     BytecodeLocation location;
     uint64 instance = 0; // 첫 요청의 instance handle(없으면 0)
+    uint64 count = 0;
+};
+
+// 실행을 끝낸 `try` 실패의 위치별 기록이다(SL 8.2절, ScriptRuntime 48장 35.4절 lg-D7):
+// `Result`를 돌려주지 않는 함수·handler에서 `try`가 실패하면 그 실행이 끝난다. (모듈과 그 링크
+// 세대, 함수, 주소)마다 첫 실패의 상세와 횟수다. fault가 아니다(격리 집계·Tryout 정지에 들지
+// 않는다). module은 VmIgnoredSite와 같은 빌린 포인터다.
+struct VmFailedTrySite {
+    const VmLinkedModule* module = nullptr;
+    uint64 generation = 0;
+    uint32 function = NoBytecodeIndex; // 그 모듈의 함수 번호
+    uint32 address = NoBytecodeIndex;  // 함수 첫 단어부터의 주소
+    uint64 errorCode = 0;              // 첫 실패의 오류 코드(`Error` case 번호 + 1)
+    BytecodeLocation location;
+    uint64 instance = 0; // 첫 실패의 instance handle(없으면 0)
     uint64 count = 0;
 };
 
@@ -369,6 +385,15 @@ public:
     // 요청은 VmSession::IgnoredSites의 count만 는다). session 없는 실행 문맥은 테이블이 없어
     // 요청마다 부른다(count 1). host는 여기서 위치를 붙여 한 번 알린다. VM을 다시 부르지 않는다.
     virtual void OnIgnored(const VmIgnoredSite& site) noexcept;
+
+    // ---- ScriptRuntime 48장 35.4절 — 기본 구현은 아무것도 하지 않는다. ----
+    // session이 새 fault 위치를 기록했다(lg-D6 — 위치·종류마다 한 번, 다음 fault는
+    // VmSession::Faults의 count만 는다). instance는 그 handle이다(없으면 0). fault.module은 이 호출
+    // 동안 살아 있다. host는 여기서 한 번 알린다. VM을 다시 부르지 않는다.
+    virtual void OnFault(const VmFault& fault, uint64 instance) noexcept;
+    // `try` 실패가 실행을 끝낸 위치를 처음 기록했다(lg-D7 — 위치마다 한 번, 다음 실패는
+    // VmSession::FailedTrySites의 count만 는다). VM을 다시 부르지 않는다.
+    virtual void OnTryFailed(const VmFailedTrySite& site) noexcept;
 
     // ---- ScriptRuntime 48장 35.2절 lg-D1 ----
     // 스크립트가 `Log.*`(또는 실패한 `Assert`의 메시지)를 남겼다. true면 host가 받았다 — VM은 실행

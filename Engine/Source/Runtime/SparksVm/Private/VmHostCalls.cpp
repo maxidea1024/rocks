@@ -473,6 +473,12 @@ uint64 VmHost::RandomSeed(uint64 handle) noexcept {
 void VmHost::OnIgnored(const VmIgnoredSite&) noexcept {
 }
 
+void VmHost::OnFault(const VmFault&, uint64) noexcept {
+}
+
+void VmHost::OnTryFailed(const VmFailedTrySite&) noexcept {
+}
+
 bool VmHost::OnScriptLog(const VmLogSite&, VmLogLevel, StringView) noexcept {
     return false;
 }
@@ -505,6 +511,27 @@ void VmExecution::NoteIgnored(uint32 word) noexcept {
     if (link_ != nullptr && link_->host_ != nullptr) {
         link_->host_->OnIgnored(site);
     }
+}
+
+void VmExecution::NoteFailedTry(uint32 word, uint64 errorCode) noexcept {
+    // session이 없으면 부른 쪽이 결과(Ended·errorCode)를 바로 본다. 초기값 캡처와 reload의 새
+    // 기본값 만들기는 host를 부르지 않고 기록도 남기지 않는다(FillsInitialValues).
+    if (session_ == nullptr || frames_.IsEmpty() || FillsInitialValues()) {
+        return;
+    }
+
+    VmFailedTrySite site;
+    const uint32 function = frames_[frames_.Size() - 1].function;
+    site.module = link_;
+    site.generation = link_ != nullptr ? link_->generation_ : 0;
+    site.function = function;
+    site.address = word - module_->functions[function].firstWord;
+    site.errorCode = errorCode;
+    if (word < module_->locations.Size()) {
+        site.location = module_->locations[word];
+    }
+
+    session_->RecordFailedTry(site);
 }
 
 bool VmHost::IsVisible(uint64 handle, uint64) noexcept {

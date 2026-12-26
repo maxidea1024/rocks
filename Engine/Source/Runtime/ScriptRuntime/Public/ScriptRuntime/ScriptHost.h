@@ -946,6 +946,10 @@ public:
     // 엔진이 거부한 요청(CallNative의 RefusedRequestCapture)을 위치마다 한 번 Warning으로 알린다
     // (42장 34.3절 ls3-D3).
     void OnIgnored(const sparks::VmIgnoredSite& site) noexcept override;
+    // 새 fault 위치를 범주 `Sparks`에 Error로 알린다(48장 35.4절 lg-D6 — 위치·종류마다 한 번).
+    void OnFault(const sparks::VmFault& fault, uint64 instance) noexcept override;
+    // 실행을 끝낸 `try` 실패의 새 위치를 범주 `Sparks`에 Warning으로 알린다(lg-D7).
+    void OnTryFailed(const sparks::VmFailedTrySite& site) noexcept override;
     // 스크립트 `Log.*`·`Assert` 메시지를 범주 `Sparks` 엔진 로그로 남기고 받는다(48장 35.2절
     // lg-D3 — 수준은 그대로, 메시지는 인자로만, 위치는 모듈 경로·줄·열·함수 이름).
     bool OnScriptLog(const sparks::VmLogSite& site, sparks::VmLogLevel level,

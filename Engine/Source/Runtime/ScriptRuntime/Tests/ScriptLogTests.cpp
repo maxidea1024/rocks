@@ -18,6 +18,7 @@
 // 35.3절). VM: host OnScriptLog가 true면 실행 기록에 남지 않고 위치·수준·메시지가 host로 간다.
 // false면 실행 기록에도 남는다. 실패한 Assert의 메시지는 Error이고 결과는 AssertFailed fault다.
 // 엔진: ScriptHost가 범주 `Sparks`에 수준 그대로, 메시지는 인자로 남긴다.
+// fault와 실행을 끝낸 `try` 실패(35.4절): 위치마다 한 번만 host에 알리고 다음부터는 수만 센다.
 using namespace rocks;
 using namespace rocks::sparks;
 using namespace rocks::test::script_runtime;
@@ -43,11 +44,18 @@ constexpr uint32 WarningLine = 4;
 constexpr uint32 ErrorLine = 5;
 constexpr uint32 DebugLine = 6;
 constexpr uint32 AssertLine = 9;
+constexpr uint32 DivideLine = 12;
+constexpr uint32 TryLine = 15;
 constexpr uint32 CallColumn = 9;
+// `_ = ` 뒤의 식이다.
+constexpr uint32 DiscardedColumn = 13;
+// 같은 위치를 되풀이하는 수다(격리되는 세 번째 fault 앞에서 멈춘다).
+constexpr uint32 Repeats = 2;
 
 constexpr StringView SessionSchema =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
-{ "name": "Actor", "id": "53534c47000000000000000000000001", "kind": "object", "scriptExtensible": true }
+{ "name": "Actor", "id": "53534c47000000000000000000000001", "kind": "object", "scriptExtensible": true },
+{ "name": "Error", "id": "53524553000000000000000000000001", "kind": "enum", "cases": [ "NotFound", "InvalidArgument", "LoadFailed", "SpawnFailed", "NotAuthority", "AlreadyTraveling", "ModuleUnloading", "Unsupported", "Busy", "Failed" ] }
 ] })";
 
 constexpr StringView Program = R"(class Speaker : Actor {
@@ -60,10 +68,27 @@ constexpr StringView Program = R"(class Speaker : Actor {
     fn Check(ok: bool) {
         Assert(ok, "must hold");
     }
+    fn Divide(by: int) {
+        _ = Math.Div(10, by);
+    }
+    fn Stop(ok: bool) {
+        _ = try Half(ok);
+    }
+}
+
+fn Half(ok: bool): Result<int> {
+    if (!ok) {
+        return Error.LoadFailed;
+    }
+    return 1;
 }
 
 fn FaultInit(owner: Actor?) {
     Assert(owner == null && owner != null, "capture assert");
+}
+
+fn TryInit(owner: Actor?) {
+    _ = try Half(owner != null);
 }
 )";
 
@@ -137,7 +162,23 @@ public:
         return take;
     }
 
+    void OnFault(const VmFault& fault, uint64 instance) noexcept override {
+        ++faults;
+        lastFault = fault;
+        lastFaultInstance = instance;
+    }
+
+    void OnTryFailed(const VmFailedTrySite& site) noexcept override {
+        ++tries;
+        lastTry = site;
+    }
+
     bool take = true;
+    uint32 faults = 0;
+    VmFault lastFault;
+    uint64 lastFaultInstance = 0;
+    uint32 tries = 0;
+    VmFailedTrySite lastTry;
     Received received[MaxLogged];
     uint32 count = 0;
     uint32 overflow = 0;
@@ -270,7 +311,8 @@ struct ManualSparksLogs {
 
 constexpr StringView EngineSchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
-{ "name": "Actor", "id": @{MathTarget}, "kind": "object", "scriptExtensible": true }
+{ "name": "Actor", "id": @{MathTarget}, "kind": "object", "scriptExtensible": true },
+{ "name": "Error", "id": "53524553000000000000000000000001", "kind": "enum", "cases": [ "NotFound", "InvalidArgument", "LoadFailed", "SpawnFailed", "NotAuthority", "AlreadyTraveling", "ModuleUnloading", "Unsupported", "Busy", "Failed" ] }
 ] })";
 
 constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
@@ -452,6 +494,103 @@ TEST(ScriptLog_CaptureAssertStaysInExecution) {
     CHECK(execution.LogMessage(0) == "capture assert");
 }
 
+// fault는 위치·종류마다 한 번만 host에 알린다. 다음 fault는 수만 늘고, 다른 위치는 새로 알린다
+// (lg-D6).
+TEST(ScriptLog_FaultReportedOncePerSite) {
+    SystemAllocator allocator;
+    SessionScene scene(allocator);
+    REQUIRE(scene.Build(allocator));
+    const uint64 two = 2;
+    auto passed = scene.Run("Speaker.Divide", Span<const uint64>(&two, 1));
+    REQUIRE(passed);
+    CHECK(passed.Value().outcome == VmOutcome::Returned);
+    CHECK(scene.host.faults == 0);
+
+    const uint64 zero = 0;
+    for (uint32 round = 0; round < Repeats; ++round) {
+        auto failed = scene.Run("Speaker.Divide", Span<const uint64>(&zero, 1));
+        REQUIRE(failed);
+        CHECK(failed.Value().outcome == VmOutcome::Faulted);
+    }
+
+    CHECK(scene.host.faults == 1);
+    CHECK(scene.host.lastFault.kind == VmFaultKind::DivideByZero);
+    CHECK(scene.host.lastFault.module == &scene.linked);
+    CHECK(scene.host.lastFault.function == FunctionNamed(*scene.module, "Speaker.Divide"));
+    CHECK(scene.host.lastFault.location.line == DivideLine);
+    CHECK(scene.host.lastFault.location.column == DiscardedColumn);
+    CHECK(scene.host.lastFaultInstance == SpeakerHandle);
+    REQUIRE(scene.session.Faults().Size() == 1);
+    CHECK(scene.session.Faults()[0].count == Repeats);
+
+    auto asserted = scene.Run("Speaker.Check", Span<const uint64>(&zero, 1));
+    REQUIRE(asserted);
+    CHECK(asserted.Value().outcome == VmOutcome::Faulted);
+    CHECK(scene.host.faults == 2);
+    CHECK(scene.host.lastFault.kind == VmFaultKind::AssertFailed);
+    CHECK(scene.host.tries == 0);
+}
+
+// 실행을 끝낸 `try` 실패는 위치마다 한 번만 host에 알린다. fault가 아니라 격리도 하지 않는다
+// (lg-D7).
+TEST(ScriptLog_FailedTryReportedOncePerSite) {
+    // 격리되는 fault 수보다 많이 되풀이한다.
+    constexpr uint32 Failures = VmSession::IsolationFaults + 1;
+    SystemAllocator allocator;
+    SessionScene scene(allocator);
+    REQUIRE(scene.Build(allocator));
+    const uint64 holds = 1;
+    auto passed = scene.Run("Speaker.Stop", Span<const uint64>(&holds, 1));
+    REQUIRE(passed);
+    CHECK(passed.Value().outcome == VmOutcome::Returned);
+    CHECK(scene.host.tries == 0);
+    CHECK(scene.session.FailedTrySites().IsEmpty());
+
+    const uint64 fails = 0;
+    const uint64 errorCode = static_cast<uint64>(VmScriptError::LoadFailed) + 1;
+    for (uint32 round = 0; round < Failures; ++round) {
+        auto ended = scene.Run("Speaker.Stop", Span<const uint64>(&fails, 1));
+        REQUIRE(ended);
+        CHECK(ended.Value().outcome == VmOutcome::Ended);
+        CHECK(ended.Value().errorCode == errorCode);
+    }
+
+    CHECK(scene.host.tries == 1);
+    const VmFailedTrySite& site = scene.host.lastTry;
+    CHECK(site.module == &scene.linked);
+    CHECK(site.function == FunctionNamed(*scene.module, "Speaker.Stop"));
+    CHECK(site.address != NoBytecodeIndex);
+    CHECK(site.errorCode == errorCode);
+    CHECK(site.location.line == TryLine);
+    CHECK(site.location.column == DiscardedColumn);
+    CHECK(site.instance == SpeakerHandle);
+    CHECK(site.count == 1); // 알림은 첫 기록 때다
+    REQUIRE(scene.session.FailedTrySites().Size() == 1);
+    CHECK(scene.session.FailedTrySites()[0].count == Failures);
+    CHECK(scene.host.faults == 0);
+    CHECK(scene.session.Faults().IsEmpty());
+    CHECK(scene.session.StateOf(scene.instance) == VmSession::InstanceState::Normal);
+    REQUIRE(scene.session.CloseSession());
+    CHECK(scene.session.FailedTrySites().IsEmpty());
+}
+
+// 초기값 캡처 중의 `try` 실패는 host를 부르지 않고 기록하지도 않는다(lg-D7). 캡처 결과는
+// NeedsInit이다.
+TEST(ScriptLog_CaptureFailedTryIsNotReported) {
+    SystemAllocator allocator;
+    SessionScene scene(allocator);
+    REQUIRE(scene.Build(allocator));
+    const uint32 speaker = ClassNamed(*scene.module, "Speaker");
+    auto& classes = const_cast<BytecodeModule*>(scene.module)->classes;
+    classes[speaker].initializer = FunctionNamed(*scene.module, "TryInit");
+    VmInitialValues values(allocator);
+    auto captured = scene.session.CaptureInitialValues(scene.linked, speaker, values);
+    REQUIRE(captured);
+    CHECK(captured.Value() == VmCaptureOutcome::NeedsInit);
+    CHECK(scene.host.tries == 0);
+    CHECK(scene.session.FailedTrySites().IsEmpty());
+}
+
 // ScriptHost는 범주 `Sparks`에 수준 그대로 남기고, 스크립트 문자열은 인자 `Message`로만 넘긴다
 // (lg-D3).
 TEST(ScriptLog_EngineCategoryAndLevels) {
@@ -491,7 +630,8 @@ TEST(ScriptLog_EngineCategoryAndLevels) {
     }
 }
 
-// 엔진 경로의 실패한 Assert는 범주 `Sparks`에 Error 하나를 남기고 결과는 AssertFailed다(lg-D4).
+// 엔진 경로의 실패한 Assert는 범주 `Sparks`에 메시지 Error 하나와 fault Error 하나를 남기고
+// 결과는 AssertFailed다(lg-D4·lg-D6).
 TEST(ScriptLog_EngineAssertIsSparksError) {
     ManualSparksLogs logs;
     LogInstallScope installed(logs.logs);
@@ -506,9 +646,50 @@ TEST(ScriptLog_EngineAssertIsSparksError) {
         CHECK(failed.Value().fault.kind == VmFaultKind::AssertFailed);
         logs.Pump();
         const SparksLogCapture& capture = logs.capture;
-        REQUIRE(capture.count == 1);
+        REQUIRE(capture.count == 2);
         CHECK(capture.records[0].level == LogLevel::Error);
         CHECK(StringView(capture.records[0].message) == "must hold");
+        CHECK(capture.records[1].level == LogLevel::Error);
+        CHECK(StringView(capture.records[1].rendered)
+                  .StartsWith("Script fault AssertFailed (Main:9:9 in Speaker.Check, object #"));
+        REQUIRE(bench.Finish());
+    }
+}
+
+// 엔진 경로의 fault는 위치와 함께 범주 `Sparks`의 Error 하나다. 실행을 끝낸 `try` 실패는
+// Warning 하나다(lg-D6·lg-D7). 다시 나도 새 기록은 없다.
+TEST(ScriptLog_EngineFaultAndFailedTry) {
+    ManualSparksLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    {
+        Bench bench(allocator);
+        REQUIRE(bench.Start());
+        const uint64 zero = 0;
+        for (uint32 round = 0; round < Repeats; ++round) {
+            auto failed = bench.Run("Speaker.Divide", Span<const uint64>(&zero, 1));
+            REQUIRE(failed);
+            CHECK(failed.Value().outcome == VmOutcome::Faulted);
+            auto ended = bench.Run("Speaker.Stop", Span<const uint64>(&zero, 1));
+            REQUIRE(ended);
+            CHECK(ended.Value().outcome == VmOutcome::Ended);
+        }
+
+        logs.Pump();
+        const SparksLogCapture& capture = logs.capture;
+        REQUIRE(capture.count == 2);
+        CHECK(capture.records[0].level == LogLevel::Error);
+        const StringView fault(capture.records[0].rendered);
+        CHECK(
+            fault.StartsWith("Script fault DivideByZero (Main:12:13 in Speaker.Divide, object #"));
+        CHECK(fault.EndsWith("). Later faults here are counted, not logged"));
+        CHECK(!fault.Contains("object #0)"));
+        CHECK(capture.records[1].level == LogLevel::Warning);
+        const StringView ended(capture.records[1].rendered);
+        CHECK(ended.StartsWith("'try' failed with Error.LoadFailed and ended the execution "
+                               "(Main:15:13 in Speaker.Stop, object #"));
+        CHECK(ended.EndsWith("). Later failures here are counted, not logged"));
+        CHECK(!ended.Contains("object #0)"));
         REQUIRE(bench.Finish());
     }
 }

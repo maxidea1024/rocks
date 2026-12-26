@@ -454,6 +454,9 @@ private:
     // 방금 끝난 host 호출이 무시한 요청(ignored_)을 지금 frame의 word 자리로 기록하고 마커를
     // 지운다(ScriptRuntime 42장 34.3절 ls3-D1).
     void NoteIgnored(uint32 word) noexcept;
+    // 지금 frame의 word 자리(ENDEXEC)에서 `try` 실패가 실행을 끝낸다고 기록한다(ScriptRuntime 48장
+    // 35.4절 lg-D7). frame을 자르기 전에 부른다.
+    void NoteFailedTry(uint32 word, uint64 errorCode) noexcept;
 
     Allocator* allocator_;
     const BytecodeModule* module_ = nullptr;

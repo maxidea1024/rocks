@@ -870,6 +870,12 @@ public:
         return ignored_.View();
     }
 
+    // 실행을 끝낸 `try` 실패의 위치별 기록이다(ScriptRuntime 48장 35.4절 lg-D7 — CloseSession이
+    // 비운다).
+    Span<const VmFailedTrySite> FailedTrySites() const noexcept {
+        return failedTries_.View();
+    }
+
     // ---- 예산(SparksRuntime 2.6절 — LC6d4) ----
 
     // 예산을 바꾼다(host가 session을 만들 때 — SD34 실행 중 변경 금지). 실패: 실행 중이거나 0인
@@ -1667,6 +1673,7 @@ private:
     // fault 처리(LC6d3).
     Array<FaultRecord> faults_;
     Array<VmIgnoredSite> ignored_;
+    Array<VmFailedTrySite> failedTries_;
     uint64 activeFrame_ = 0; // 일시 정지가 아닌 프레임 수(격리 창의 기준)
     // fault를 위치별로 기록하고, counts면 instance의 격리 창에 센다(세 번째면 격리 — 실행 중이면
     // 격리를 표시만 하고 맨 바깥 실행이 끝난 뒤 SettlePendingIsolations가 한다, e10c-D6).
@@ -1678,6 +1685,9 @@ private:
     // 무시한 요청 위치를 기록한다(같은 위치는 수만 — 처음이면 host OnIgnored, ls3-D1). instance는
     // 지금 실행 조각의 것이다.
     void RecordIgnored(const VmIgnoredSite& site) noexcept;
+    // `try` 실패가 실행을 끝낸 위치를 기록한다(같은 위치는 수만 — 처음이면 host OnTryFailed,
+    // lg-D7). 디버거의 식 평가 중에는 기록하지 않는다. instance는 지금 실행 조각의 것이다.
+    void RecordFailedTry(const VmFailedTrySite& site) noexcept;
     // trace 관찰(g3-D1): 실행 조각의 시작·끝(VmExecution이 부른다)과 건너뜀이다.
     void TraceSegmentBegin(const VmLinkedModule& module, uint32 function) noexcept;
     void TraceSegmentEnd(const Result<VmCallResult>& result) noexcept;

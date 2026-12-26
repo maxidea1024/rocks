@@ -613,6 +613,10 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
                 return MakeFault(VmFaultKind::ContractViolation, at, steps);
             }
 
+            const uint64 errorCode =
+                op == Opcode::EndExecS ? s[a] : reinterpret_cast<const uint64*>(b[a]->Bytes())[0];
+            NoteFailedTry(at, errorCode);
+
             // 하위 실행 경계 위면 그 하위 실행만 끝난다(끝난 하위 대기 — SparksRuntime 2.5절).
             usize boundary = 0;
             for (usize index = frames_.Size(); index > 1 && boundary == 0; --index) {
@@ -645,8 +649,7 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
 
             VmCallResult result;
             result.outcome = VmOutcome::Ended;
-            result.errorCode =
-                op == Opcode::EndExecS ? s[a] : reinterpret_cast<const uint64*>(b[a]->Bytes())[0];
+            result.errorCode = errorCode;
             result.steps = steps;
             Unwind();
             return Result<VmCallResult>::Success(result);

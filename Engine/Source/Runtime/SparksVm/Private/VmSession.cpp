@@ -30,7 +30,7 @@ VmSession::VmSession(Allocator& allocator, VmHost* host) noexcept
       resumeWaits_(allocator), requests_(allocator), applying_(allocator), destroys_(allocator),
       inbox_(allocator), nativePending_(allocator), inboxValues_(allocator),
       inboxBuffers_(allocator), deferredRemovals_(allocator), reloadAdds_(allocator),
-      faults_(allocator), ignored_(allocator), retired_(allocator) {
+      faults_(allocator), ignored_(allocator), failedTries_(allocator), retired_(allocator) {
     execution_.session_ = this;
 }
 
@@ -1536,6 +1536,7 @@ Result<void> VmSession::CloseSession() noexcept {
     static_cast<void>(ReleaseWorldState()); // 실행 중이 아니라 실패하지 않는다
     faults_.Clear();
     ignored_.Clear();
+    failedTries_.Clear();
     return Result<void>::Success();
 }
 
@@ -1695,7 +1696,14 @@ void VmSession::RecordFault(const VmFault& fault, uint32 instance) noexcept {
     record.address = fault.address;
     record.kind = fault.kind;
     record.count = 1;
-    static_cast<void>(faults_.TryPushBack(record)); // 기록 실패는 기록만 버린다
+    // 기록 실패는 기록만 버린다(그때는 알리지 않는다 — 다음 fault가 다시 처음이 된다).
+    if (!faults_.TryPushBack(record)) {
+        return;
+    }
+
+    if (host_ != nullptr) {
+        host_->OnFault(fault, record.instance);
+    }
 }
 
 void VmSession::ForgetCode(const VmLinkedModule& code) noexcept {
@@ -1708,6 +1716,12 @@ void VmSession::ForgetCode(const VmLinkedModule& code) noexcept {
     for (usize at = ignored_.Size(); at > 0; --at) {
         if (ignored_[at - 1].module == &code) {
             static_cast<void>(ignored_.TryRemoveAt(at - 1));
+        }
+    }
+
+    for (usize at = failedTries_.Size(); at > 0; --at) {
+        if (failedTries_[at - 1].module == &code) {
+            static_cast<void>(failedTries_.TryRemoveAt(at - 1));
         }
     }
 
@@ -1736,6 +1750,32 @@ void VmSession::RecordIgnored(const VmIgnoredSite& site) noexcept {
 
     if (host_ != nullptr) {
         host_->OnIgnored(record);
+    }
+}
+
+void VmSession::RecordFailedTry(const VmFailedTrySite& site) noexcept {
+    if (probing_) {
+        return;
+    }
+
+    for (VmFailedTrySite& record : failedTries_) {
+        if (record.module == site.module && record.generation == site.generation &&
+            record.function == site.function && record.address == site.address) {
+            ++record.count;
+            return;
+        }
+    }
+
+    VmFailedTrySite record = site;
+    record.instance = CurrentViewer();
+    record.count = 1;
+    // 기록 실패는 기록만 버린다(fault 테이블과 같다 — 그때는 알리지 않는다).
+    if (!failedTries_.TryPushBack(record)) {
+        return;
+    }
+
+    if (host_ != nullptr) {
+        host_->OnTryFailed(record);
     }
 }
 
