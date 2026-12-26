@@ -2354,11 +2354,11 @@ try
         meshReimported.StdOut.Contains("asset-import-unreal: 0 created, 1 reimported, 0 failed, 0 skipped", StringComparison.Ordinal),
         meshReimported);
 
-    // 스킨 메시(UnrealExchange 6.4절 — UX7b): golden SK_Column은 Hard 닫힘의 스켈레톤과 함께 둘이 만들어진다.
+    // 스킨 메시(UnrealExchange 6.4절 — UX7b): golden SK_Column은 Hard 닫힘의 스켈레톤·물리 에셋과 함께 셋이 만들어진다.
     ProcessResult skinnedCreated = await RunUnreal("asset-import-unreal", golden,
         "--only=/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column.SK_Column", projectOption);
-    ReportUnreal("asset-import-unreal skeletal mesh and skeleton created", skinnedCreated.ExitCode == 0 &&
-        skinnedCreated.StdOut.Contains("asset-import-unreal: 2 created, 0 reimported, 0 failed, 0 skipped", StringComparison.Ordinal),
+    ReportUnreal("asset-import-unreal skeletal mesh, skeleton and physics asset created", skinnedCreated.ExitCode == 0 &&
+        skinnedCreated.StdOut.Contains("asset-import-unreal: 3 created, 0 reimported, 0 failed, 0 skipped", StringComparison.Ordinal),
         skinnedCreated);
 
     // 애니메이션 클립(UnrealExchange 7.2절 — UX8b): golden 기둥 클립은 Hard 닫힘의 스켈레톤과 함께 만들어진다(스켈레톤은
