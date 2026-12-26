@@ -18,7 +18,10 @@ using namespace graph_component_fixture;
 constexpr uint32 RandomClipCount = 4;
 constexpr float RandomArmStep = 10.0f;
 constexpr uint32 OrderLength = 16;
-constexpr uint32 LodCount = 2;
+// 시험 메시의 최소 LOD는 1이다. DetailedLod에서만 자세를 더하고 CoarseLod에서는 더하지 않는다.
+constexpr uint32 LodCount = 3;
+constexpr int32 DetailedLod = 1;
+constexpr int32 CoarseLod = 2;
 
 struct NodeRig : GraphRig {
     // arms마다 클립 하나를 만들고 fill이 채운 표로 그래프를 만든다.
@@ -52,13 +55,13 @@ struct NodeRig : GraphRig {
         return Move(made.Value());
     }
 
-    // LOD 0에서만 둘째 클립의 자세까지 더하는 그래프다.
+    // DetailedLod까지만 둘째 클립의 자세까지 더하는 그래프다.
     MutableGraph NewLodGraph() noexcept {
         const float arms[] = {CalmArm, FastestArm};
         return NewNodeGraph(arms, [&](TableBuilder& t) noexcept {
             (void)t.Pose(AnimationApplyAdditiveNodeKey, {2, 3}, {t.Constant(1.0f)});
             t.Properties<AnimationApplyAdditiveProperties>([](NodePropertyWriter& writer) noexcept {
-                return writer.WriteInteger("maxLod", 0);
+                return writer.WriteInteger("maxLod", DetailedLod);
             });
             AddClipNode(t, 0);
             (void)t.Pose(AnimationMakeAdditiveNodeKey, {4, 5}, {}, {},
@@ -145,9 +148,9 @@ bool SameClips(Span<const uint32> left, Span<const uint32> right) noexcept {
 TEST(SkeletalMeshGraphNode_MaxLodUsesThePredictedLod) {
     NodeRig rig;
     REQUIRE(rig.ready && rig.UseLods() && rig.UseGraph(rig.NewLodGraph()));
-    CHECK(rig.TickAtLod(0) && rig.IsArm(FastestArm));
-    CHECK(rig.TickAtLod(1) && rig.IsArm(CalmArm));
-    CHECK(rig.TickAtLod(0) && rig.IsArm(FastestArm));
+    CHECK(rig.TickAtLod(DetailedLod) && rig.IsArm(FastestArm));
+    CHECK(rig.TickAtLod(CoarseLod) && rig.IsArm(CalmArm));
+    CHECK(rig.TickAtLod(DetailedLod) && rig.IsArm(FastestArm));
 }
 
 TEST(SkeletalMeshGraphNode_RandomSeed) {

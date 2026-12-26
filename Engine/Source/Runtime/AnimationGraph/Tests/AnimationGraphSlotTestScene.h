@@ -66,8 +66,10 @@ struct SlotScene : PlayScene {
         value.blendIn.easing = BlendEasing::Linear;
         value.blendOut.time = SlotBlendTime;
         value.blendOut.easing = BlendEasing::Linear;
+        AnimationCompositionSection section;
+        section.name = N("Default");
         CHECK(value.clips.TryPushBack(source) && track.segments.TryPushBack(segment) &&
-              value.tracks.TryPushBack(Move(track)));
+              value.tracks.TryPushBack(Move(track)) && value.sections.TryPushBack(section));
         return Move(made.Value());
     }
 

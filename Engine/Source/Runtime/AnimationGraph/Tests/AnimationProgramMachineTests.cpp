@@ -129,6 +129,31 @@ TEST(AnimationProgramMachine_EveryChangedByteIsHandled) {
     }
 }
 
+// 이름 pool이 다 찬 것은 프로그램이 틀린 것이 아니다. 상한을 하나씩 늘려 상태의 이름을 읽는 모든
+// 자리에서 모자라게 한다.
+TEST(AnimationProgramMachine_FullNamePoolIsNotCorrupt) {
+    constexpr uint64 EnoughNames = 64;
+    GraphTestEnv env;
+    REQUIRE(env.ready);
+    const MachineTables scene(env);
+    Array<uint8> bytes(env.allocator);
+    REQUIRE(WriteAnimationProgram(scene.tables, env.names, bytes));
+    uint32 failures = 0;
+    bool loaded = false;
+    for (uint64 entries = 1; entries <= EnoughNames && !loaded; ++entries) {
+        NamePool names(env.allocator);
+        NamePoolConfig config;
+        config.maxEntries = entries;
+        REQUIRE(names.Initialize(config));
+        const auto result = LoadAnimationProgram(bytes.View(), env.nodes, names, env.allocator);
+        loaded = result.IsOk();
+        failures += loaded ? 0 : 1;
+        CHECK(loaded || result.Error() == ErrorCode::CapacityExceeded);
+    }
+
+    CHECK(loaded && failures > 0);
+}
+
 // 여러 바이트를 함께 바꾼 프로그램과, 처음부터 끝까지 무작위인 바이트다.
 TEST(AnimationProgramMachine_RandomBytesAreHandled) {
     constexpr uint32 Rounds = 2000;

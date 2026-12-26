@@ -396,7 +396,12 @@ struct LoadRig {
             });
         return t.tables.references.TryPushBack(reference) &&
                WriteAnimationProgram(t.tables, names, graph->program) &&
-               source->AddReference(access, handle, graph->clips, clip) && WritePackage(id);
+               asset_test::WithBorrow<AnimationGraph>(
+                   *source, handle,
+                   [&](AnimationGraph& target) noexcept {
+                       return source->AddReference(access, handle, target.clips, clip).IsOk();
+                   }) &&
+               WritePackage(id);
     }
 
     bool WriteAssets() noexcept {

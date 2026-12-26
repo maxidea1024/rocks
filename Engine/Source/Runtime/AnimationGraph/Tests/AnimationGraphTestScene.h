@@ -83,8 +83,7 @@ struct GraphTestEnv {
 
 // 프로그램의 표를 차례로 채운다.
 struct TableBuilder {
-    explicit TableBuilder(Allocator& allocator) noexcept
-        : memory(allocator), tables(allocator) {
+    explicit TableBuilder(Allocator& allocator) noexcept : memory(allocator), tables(allocator) {
     }
 
     uint32 NodeType(StringView key, uint32 version = 1) noexcept {
@@ -156,10 +155,21 @@ struct TableBuilder {
         return static_cast<uint32>(tables.poses.Size() - 1);
     }
 
-    // write가 채운 속성 struct 하나의 Record다.
+    // write가 채운 속성 struct 하나의 Record다. 원소가 상한을 넘는 자료를 읽는 것도 시험하도록
+    // 배열에 쓸 때의 상한은 푼다.
     template <typename T, typename Write>
     Array<uint8> Record(Write write) noexcept {
-        nodegraph::NodePropertyWriter writer(memory, GeneratedType<T>::Schema());
+        TypeSchema schema = GeneratedType<T>::Schema();
+        Array<FieldSchema> fields(memory);
+        CHECK(fields.TryAppend(schema.fields));
+        for (FieldSchema& field : fields) {
+            if (field.value.kind == ValueKind::Array) {
+                field.maxElements = MaxArrayElements;
+            }
+        }
+
+        schema.fields = fields.View();
+        nodegraph::NodePropertyWriter writer(memory, schema);
         CHECK(write(writer));
         auto bytes = writer.Finish();
         if (!bytes) {

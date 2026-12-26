@@ -112,22 +112,22 @@ void CheckChangesNothing(MakeAdditive makeAdditive) noexcept {
     }
 }
 
-void AddIdentity(PlayScene& scene, AnimationPoseSpace space) noexcept {
-    (void)scene.t.Pose(AnimationAdditiveIdentityNodeKey, {}, {}, {}, space);
+// 바꾸지 않는 자세는 어느 가산에나 맞는다.
+void AddIdentity(PlayScene& scene) noexcept {
+    (void)scene.t.Pose(AnimationAdditiveIdentityNodeKey, {}, {}, {},
+                       AnimationPoseSpace::AnyAdditive);
 }
 
 TEST(AnimationGraphAdditive_IdentityChangesNothing) {
-    for (const AnimationPoseSpace space :
-         {AnimationPoseSpace::LocalAdditive, AnimationPoseSpace::MeshAdditive}) {
-        CheckChangesNothing([=](PlayScene& scene) noexcept { AddIdentity(scene, space); });
-        // 쓸 입력이 하나도 없는 여럿 섞기다.
-        CheckChangesNothing([=](PlayScene& scene) noexcept {
-            const AnimationValueRef none = scene.t.Constant(0.0f);
-            (void)scene.t.Pose(AnimationMultiBlendNodeKey, {4, 5}, {none, none}, {}, space);
-            AddIdentity(scene, space);
-            AddIdentity(scene, space);
-        });
-    }
+    CheckChangesNothing([](PlayScene& scene) noexcept { AddIdentity(scene); });
+    // 쓸 입력이 하나도 없는 여럿 섞기다.
+    CheckChangesNothing([](PlayScene& scene) noexcept {
+        const AnimationValueRef none = scene.t.Constant(0.0f);
+        (void)scene.t.Pose(AnimationMultiBlendNodeKey, {4, 5}, {none, none}, {},
+                           AnimationPoseSpace::AnyAdditive);
+        AddIdentity(scene);
+        AddIdentity(scene);
+    });
 }
 
 TEST(AnimationGraphAdditive_AdditiveClip) {

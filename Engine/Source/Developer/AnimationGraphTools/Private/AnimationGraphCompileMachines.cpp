@@ -6,6 +6,7 @@
 #include <AnimationGraph/AnimationProgramLimits.h>
 #include <AnimationGraph/Nodes/AnimationStateTransitionProperties.h>
 #include <AnimationGraphTools/AnimationGraphCatalog.h>
+#include <Base/InitializerList.h>
 #include <Core/Algorithms.h>
 #include <NodeGraph/NodePropertyReader.h>
 
@@ -371,7 +372,12 @@ Result<void> AnimationGraphCompilation::ReadMachineEdge(Machine& machine,
         return nodes_[index].machineItem == None && (kind == AnimationNodeKind::StateTransition ||
                                                      kind == AnimationNodeKind::StateAlias);
     };
-    if (isSkipped(from) || isSkipped(to) || !HasPin(to, edge.toPin, true)) {
+    if (isSkipped(from) || isSkipped(to)) {
+        MarkReportedEnd(machine, from, to);
+        return Result<void>::Success();
+    }
+
+    if (!HasPin(to, edge.toPin, true)) {
         return Result<void>::Success();
     }
 
@@ -411,8 +417,28 @@ Result<void> AnimationGraphCompilation::ReadMachineEdge(Machine& machine,
     return Result<void>::Success();
 }
 
+void AnimationGraphCompilation::MarkReportedEnd(Machine& machine, uint32 from, uint32 to) noexcept {
+    for (const uint32 index : {from, to}) {
+        const Node& node = nodes_[index];
+        if (node.type == nullptr) {
+            continue;
+        }
+
+        if (node.type->kind == AnimationNodeKind::StateEntry) {
+            machine.entryReported = true;
+        } else if (node.type->kind == AnimationNodeKind::StateTransition &&
+                   node.machineItem != None) {
+            TransitionsOf(machine)[node.machineItem].endReported = true;
+        }
+    }
+}
+
 Result<void> AnimationGraphCompilation::ResolveEntry(Machine& machine) noexcept {
     const uint32 entry = scopes_[machine.scope].result;
+    if (machine.entryNode == None && machine.entryReported) {
+        return Result<void>::Success();
+    }
+
     if (machine.entryNode == None) {
         return Report(Code::EntryNotConnected, entry, Name(),
                       "The entry is not connected to a state");
@@ -430,6 +456,10 @@ Result<void> AnimationGraphCompilation::ResolveEntry(Machine& machine) noexcept 
 Result<void> AnimationGraphCompilation::ResolveTarget(const Machine& machine,
                                                       MachineTransition& transition) noexcept {
     if (transition.from == None || transition.to == None) {
+        if (transition.endReported) {
+            return Result<void>::Success();
+        }
+
         return Report(Code::TransitionNotConnected, transition.node, Name(),
                       "The transition must connect two states");
     }

@@ -52,11 +52,13 @@ TEST(AnimationGraphMachineValues_SecondsInACondition) {
         const uint32 b = scene.Hold("B", 8.0f);
         const uint32 c = scene.Hold("C", 16.0f);
         const uint32 seconds = StateSeconds(scene, name);
-        const AnimationProgramCondition waits =
-            Compare(scene, seconds, "Animation.GreaterEqual.Float", 0.5f);
-        (void)scene.machine.Go(a, b, waits, NoBlend());
+        // 두 전이가 조건의 명령 목록을 함께 쓸 수는 없다.
+        const auto waits = [&]() noexcept {
+            return Compare(scene, seconds, "Animation.GreaterEqual.Float", 0.5f);
+        };
+        (void)scene.machine.Go(a, b, waits(), NoBlend());
         // B로 바뀐 순간 시간이 0이므로 같은 갱신에 이어 가지 않는다.
-        (void)scene.machine.Go(b, c, waits, NoBlend());
+        (void)scene.machine.Go(b, c, waits(), NoBlend());
         REQUIRE(scene.StartMachine());
         CHECK(scene.Step(0.25) == 0.0f && scene.Step(0.25) == 0.0f);
         CHECK(scene.Step(0.25) == 8.0f && scene.ChangeCount() == 1);

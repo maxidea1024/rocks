@@ -119,6 +119,8 @@ private:
         // 두 상태를 전이 그래프로 섞는다. 분기점으로 가는 전이는 섞지 않으므로 ResolveTarget이
         // 끈다.
         bool custom = false;
+        // 이미 진단한 노드에 이어져 있다. 끝이 비어 있어도 따로 알리지 않는다.
+        bool endReported = false;
     };
 
     struct MachineAlias {
@@ -142,6 +144,8 @@ private:
         // 입구가 가리키는 노드와, 상태 기계 안에서 센 번호다.
         uint32 entryNode = None;
         uint32 entry = None;
+        // 입구가 이미 진단한 노드에 이어져 있다.
+        bool entryReported = false;
         // 상태 기계 노드의 숨은 입력 가운데 상태의 것이 앞의 몇인지다. LinkMachineInputs가 채운다.
         uint32 stateInputs = 0;
         // 상태들의 자세가 함께 갖는 종류다. StateSpaceOf가 처음 부를 때 채운다.
@@ -285,6 +289,8 @@ private:
     // 별칭이 가리키는 상태를 찾는다. 상태를 모두 읽은 뒤에 부른다.
     Result<void> ResolveAlias(Machine& machine, uint32 index) noexcept;
     Result<void> ReadMachineEdge(Machine& machine, const nodegraph::GraphEdge& edge) noexcept;
+    // 간선의 한쪽이 이미 진단한 노드일 때, 다른 쪽의 입구나 전이에 그 사실을 적는다.
+    void MarkReportedEnd(Machine& machine, uint32 from, uint32 to) noexcept;
     Result<void> ResolveEntry(Machine& machine) noexcept;
     Result<void> ResolveTarget(const Machine& machine, MachineTransition& transition) noexcept;
     Result<void> ReachTransitionGraph(const Machine& machine,
@@ -440,8 +446,8 @@ private:
     // 읽기에 실패했을 때 쓴다. 문서와 상관없는 오류는 그대로 돌려주고 나머지는 진단으로 바꾼다.
     Result<void> ReportUnless(ErrorCode error, Code code, uint32 node, Name pin,
                               StringView message) noexcept {
-        return IsAnimationSystemError(error) ? Result<void>::Failure(error)
-                                             : Report(code, node, pin, message);
+        return IsAnimationReadSystemError(error) ? Result<void>::Failure(error)
+                                                 : Report(code, node, pin, message);
     }
 
     const AnimationGraphCompileInput& input_;

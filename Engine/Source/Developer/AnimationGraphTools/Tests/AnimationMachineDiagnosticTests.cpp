@@ -232,6 +232,16 @@ TEST(AnimationMachineDiagnostics_UnreadableAlias) {
 
         CHECK(scene.FailsOnlyWith(Code::InvalidProperties, alias, graph));
     }
+
+    // 입구도 끝이 없다고 따로 알리지 않는다.
+    MachineDocument scene(env);
+    const auto machine = scene.AddMachine("Main");
+    scene.Show(machine.node);
+    (void)scene.AddState(machine.graph, "Idle");
+    const Guid alias =
+        scene.AddTo(machine.graph, AnimationStateAliasNodeKey, UnreadableAlias(env.Memory()));
+    scene.Enter(machine, alias);
+    CHECK(scene.FailsOnlyWith(Code::InvalidProperties, alias, machine.graph));
 }
 
 // 별칭의 전이는 가리키는 상태마다 목록에 들어간다. 목록이 너무 길면 만들지 않는다.

@@ -21,7 +21,7 @@ inline constexpr LogCategory LogAnimationProgram{"AnimationGraph"};
 
 // 속성에서 나온 오류를 로드의 오류로 바꾼다. 버전이 다른 것과 자료와 상관없는 실패는 그대로다.
 ErrorCode LinkPropertyError(ErrorCode error) noexcept {
-    return error == ErrorCode::Unsupported || IsAnimationSystemError(error)
+    return error == ErrorCode::Unsupported || IsAnimationReadSystemError(error)
                ? error
                : ErrorCode::CorruptData;
 }
@@ -211,7 +211,9 @@ Result<void*> AnimationProgramLinker::LinkNode(uint32 nodeType, AnimationProgram
 
     AnimationSettingsReader settings(reader.Value(), program_.references_, names_, program_.arena_);
     if (auto read = type.readSettings(settings, memory); !read) {
-        return Settings::Failure(LinkPropertyError(read.Error()));
+        return Settings::Failure(settings.NameError() != ErrorCode::None
+                                     ? settings.NameError()
+                                     : LinkPropertyError(read.Error()));
     }
 
     return Settings::Success(memory);

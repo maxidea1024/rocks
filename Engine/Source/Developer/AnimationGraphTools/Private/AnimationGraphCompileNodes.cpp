@@ -471,6 +471,10 @@ Result<void> AnimationGraphCompilation::CheckSettings(uint32 index) noexcept {
 
     AnimationSettingsReader reader(properties.Value(), references_.View(), names_, arena);
     if (auto read = type.readSettings(reader, settings.Value()); !read) {
+        if (reader.NameError() != ErrorCode::None) {
+            return Result<void>::Failure(reader.NameError());
+        }
+
         return ReportUnless(read.Error(), Code::InvalidProperties, index, Name(),
                             "The node properties are not valid");
     }

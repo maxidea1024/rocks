@@ -31,7 +31,7 @@ Result<Name> AnimationSettingsReader::ReadName(StringView field) noexcept {
         return Result<Name>::Failure(text.Error());
     }
 
-    return names_.TryIntern(text.Value());
+    return InternName(text.Value());
 }
 
 } // namespace rocks

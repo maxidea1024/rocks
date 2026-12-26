@@ -17,4 +17,11 @@ constexpr bool IsAnimationSystemError(ErrorCode error) noexcept {
            error == ErrorCode::ShuttingDown;
 }
 
+// 저장된 바이트를 읽다가 난 오류가 바이트와 상관없는지다. 여기서는 CapacityExceeded가 바이트에
+// 적힌 길이나 개수가 상한을 넘었다는 뜻이므로 바이트가 틀린 것이다. 이름 pool이 다 찬 것은 이
+// 값으로 가릴 수 없으니 AnimationSettingsReader::NameError로 먼저 확인한다.
+constexpr bool IsAnimationReadSystemError(ErrorCode error) noexcept {
+    return error == ErrorCode::OutOfMemory || error == ErrorCode::ShuttingDown;
+}
+
 } // namespace rocks

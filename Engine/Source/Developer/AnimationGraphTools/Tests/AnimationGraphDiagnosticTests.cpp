@@ -222,9 +222,12 @@ TEST(AnimationGraphDiagnostics_LongNames) {
     REQUIRE(env.ready);
     for (const usize bytes : {usize{AnimationMaxNameBytes}, usize{AnimationMaxNameBytes} + 1}) {
         const bool fits = bytes == AnimationMaxNameBytes;
+        // 이름의 글자 수에는 따로 상한이 있어(UTF-16 단위 1,023) 한 글자가 여러 바이트인 글로 쓴다.
+        constexpr StringView Wide = "가";
         StringBuilder<> text(env.Memory());
         while (text.View().ByteCount() < bytes) {
-            REQUIRE(text.TryAppend("x"));
+            const bool hasRoom = bytes - text.View().ByteCount() >= Wide.ByteCount();
+            REQUIRE(text.TryAppend(hasRoom ? Wide : StringView("x")));
         }
 
         AnimationGraphValue value;
@@ -525,8 +528,9 @@ TEST(AnimationGraphDiagnostics_Slots) {
         scene.Connect(second, "Pose", scene.Add(AnimationOutputNodeKey), "Result");
         REQUIRE(scene.Compile());
         CHECK(!scene.program.IsEmpty());
+        // 결과에 가까운 노드부터 보고, 뒤에 본 노드에 알린다.
         CHECK(name == "Face" ? scene.diagnostics.items.IsEmpty()
-                             : scene.HasOnly(Code::DuplicateSlot, second, MainGraphId,
+                             : scene.HasOnly(Code::DuplicateSlot, first, MainGraphId,
                                              nodegraph::GraphDiagnosticSeverity::Warning));
     }
 }

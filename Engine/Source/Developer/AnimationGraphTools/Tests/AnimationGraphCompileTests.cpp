@@ -431,9 +431,8 @@ TEST(AnimationGraphCompile_LongChains) {
     GraphScene scene(env);
     Guid last = scene.Add(AnimationReferencePoseNodeKey);
     for (uint32 index = 0; index < Count; ++index) {
-        const Guid next = scene.Add(AnimationTwoWayBlendNodeKey);
-        scene.Connect(last, "Pose", next, "A");
-        scene.Connect(scene.Add(AnimationReferencePoseNodeKey), "Pose", next, "B");
+        const Guid next = scene.Add(AnimationInertializeNodeKey);
+        scene.Connect(last, "Pose", next, "Source");
         last = next;
     }
 
@@ -441,7 +440,7 @@ TEST(AnimationGraphCompile_LongChains) {
     REQUIRE(scene.Compile());
     const auto data = scene.Load();
     REQUIRE(data);
-    CHECK(data->program->Poses().Size() == 2 * Count + 2);
+    CHECK(data->program->Poses().Size() == Count + 2);
 }
 
 // 컴파일러가 하는 일을 모두 거치는 그래프를 만든다: 접힌 그래프, 재경유, 저장한 자세, 파라미터,
