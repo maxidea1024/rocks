@@ -505,3 +505,4 @@
 - 개정 284(2026-12-27): TN15r2를 구현했다(미빌드). `TerrainWorldSubsystem::RenderHeightmap`, `RenderWeightmap`, `RenderWeightmaps`, `LoadedTargetArea`다. 접점의 행 우선 순서와 모서리 규칙을 17.9.4·17.9.5절에 적었다.
 - 개정 285(2026-12-27): TN15r3의 세부를 정했다(17.10절, TND55–TND58). 텍스처 패치가 render target 에셋을 읽는다. 구현은 아직 없다.
 - 개정 286(2026-12-27): TN15r3을 구현했다(미빌드). `TerrainPatchTargets`가 render target을 읽고 `TerrainEditorPatchImages`가 텍스처 에셋과 같은 창구로 준다. 그린 적이 없는 render target은 `NotFound`, 읽는 중은 `NotReady`로 갈랐다.
+- 개정 287(2026-12-27): TN15r2 리뷰를 반영했다(미빌드). 범위에 닿지 않는 component의 텍스처를 묻지 않는다. `RGBA16Float`의 R을 65504에서 자른다. 비율이 1인 자리의 weight가 정점의 값과 byte까지 같다. 기록하다가 실패해도 대상이 읽는 상태로 돌아온다.

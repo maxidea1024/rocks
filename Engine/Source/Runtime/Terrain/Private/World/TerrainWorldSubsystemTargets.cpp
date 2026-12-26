@@ -13,6 +13,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <World/Terrain/RenderTerrainScene.h>
@@ -31,6 +32,18 @@ struct TerrainTargetCorners {
     Vec2d origin;
     Vec2d right;
     Vec2d down;
+
+    // base에서 시작하는 component가 이 범위에 닿을 수 있는지다. 기운 범위는 감싸는 상자로 본다.
+    bool MayTouch(IntVec2 base, int32 size) const noexcept {
+        const double lowX = origin.x + math::Min(right.x, 0.0) + math::Min(down.x, 0.0);
+        const double lowY = origin.y + math::Min(right.y, 0.0) + math::Min(down.y, 0.0);
+        const double highX = origin.x + math::Max(right.x, 0.0) + math::Max(down.x, 0.0);
+        const double highY = origin.y + math::Max(right.y, 0.0) + math::Max(down.y, 0.0);
+        return lowX < base.x + size + TerrainTargetEdgeQuads &&
+               highX > base.x - TerrainTargetEdgeQuads &&
+               lowY < base.y + size + TerrainTargetEdgeQuads &&
+               highY > base.y - TerrainTargetEdgeQuads;
+    }
 };
 
 // 그릴 component와 그 텍스처다. 텍스처는 그리는 동안만 쓴다.
@@ -100,48 +113,60 @@ Result<void> AddTerrainTargetSource(TerrainTargetContent& content,
 }
 
 Result<void> AddTerrainTargetHeights(TerrainTargetContent& content,
-                                     const TerrainComponent& component) noexcept {
+                                     const TerrainComponent& component, bool isDrawn) noexcept {
     const TerrainHeightmapSlot& slot = component.HeightmapSlot();
-    if (!slot.heightmap) {
+    if (isDrawn && !slot.heightmap) {
         // 렌더 자료를 아직 만들지 않았다.
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
     if (auto added = content.components.TryPushBack(
-            SceneTerrainTargetComponent{component.sectionBase, slot.texelOffset});
+            SceneTerrainTargetComponent{component.sectionBase, slot.texelOffset, isDrawn});
         !added) {
         return added;
     }
 
-    return AddTerrainTargetSource(content, slot.heightmap, 0);
+    return AddTerrainTargetSource(content,
+                                  isDrawn ? slot.heightmap : SharedPtr<TerrainRenderTexture>(), 0);
+}
+
+const TerrainWeightmapAllocation* FindTargetLayer(Span<const TerrainWeightmapAllocation> painted,
+                                                  Name layer) noexcept {
+    for (const TerrainWeightmapAllocation& allocation : painted) {
+        if (allocation.layerName == layer) {
+            return &allocation;
+        }
+    }
+
+    return nullptr;
 }
 
 Result<void> AddTerrainTargetWeights(TerrainTargetContent& content,
-                                     const TerrainComponent& component,
+                                     const TerrainComponent& component, bool isDrawn,
                                      Span<const Name> layers) noexcept {
     const SharedPtr<const TerrainWeightmaps>& weightmaps = component.Weightmaps();
-    if (!weightmaps && !component.weightmapLayerAllocations.IsEmpty()) {
+    if (isDrawn && !weightmaps && !component.weightmapLayerAllocations.IsEmpty()) {
         // 칠한 layer가 있는데 텍스처를 아직 만들지 않았다.
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
     if (auto added = content.components.TryPushBack(
-            SceneTerrainTargetComponent{component.sectionBase, IntVec2{}});
+            SceneTerrainTargetComponent{component.sectionBase, IntVec2{}, isDrawn});
         !added) {
         return added;
     }
 
+    // 범위 밖에만 칠한 layer도 이름은 안다.
+    const Span<const TerrainWeightmapAllocation> painted =
+        weightmaps ? weightmaps->allocations.View() : component.weightmapLayerAllocations.View();
     for (usize layer = 0; layer < layers.Size(); ++layer) {
         SharedPtr<TerrainRenderTexture> texture;
         uint32 channel = 0;
-        if (weightmaps) {
-            for (const TerrainWeightmapAllocation& allocation : weightmaps->allocations) {
-                if (allocation.layerName == layers[layer]) {
-                    texture = weightmaps->textures[static_cast<usize>(allocation.textureIndex)];
-                    channel = static_cast<uint32>(allocation.channel);
-                    content.isFound[layer] = true;
-                    break;
-                }
+        if (const TerrainWeightmapAllocation* found = FindTargetLayer(painted, layers[layer])) {
+            content.isFound[layer] = true;
+            if (isDrawn) {
+                texture = weightmaps->textures[static_cast<usize>(found->textureIndex)];
+                channel = static_cast<uint32>(found->channel);
             }
         }
 
@@ -153,8 +178,9 @@ Result<void> AddTerrainTargetWeights(TerrainTargetContent& content,
     return Result<void>::Success();
 }
 
-// layers가 비면 높이를 담는다.
+// layers가 비면 높이를 담는다. corners에 닿지 않는 component(한 변이 size칸)는 이웃으로만 담는다.
 Result<void> CollectTerrainTarget(World& world, Span<const ObjectHandle> components,
+                                  const TerrainTargetCorners& corners, int32 size,
                                   Span<const Name> layers, TerrainTargetContent& content) noexcept {
     if (auto sized = content.isFound.TryResize(layers.Size()); !sized) {
         return sized;
@@ -162,9 +188,11 @@ Result<void> CollectTerrainTarget(World& world, Span<const ObjectHandle> compone
 
     for (const ObjectHandle handle : components) {
         auto added = world.With<TerrainComponent>(
-            handle, [&content, layers](TerrainComponent& component) noexcept {
-                return layers.IsEmpty() ? AddTerrainTargetHeights(content, component)
-                                        : AddTerrainTargetWeights(content, component, layers);
+            handle, [&content, &corners, size, layers](TerrainComponent& component) noexcept {
+                const bool isDrawn = corners.MayTouch(component.sectionBase, size);
+                return layers.IsEmpty()
+                           ? AddTerrainTargetHeights(content, component, isDrawn)
+                           : AddTerrainTargetWeights(content, component, isDrawn, layers);
             });
         if (!added) {
             return Result<void>::Failure(added.Error());
@@ -305,7 +333,8 @@ Result<void> TerrainWorldSubsystem::RenderToTarget(const Guid& terrainGuid,
     }
 
     TerrainTargetContent content;
-    if (auto collected = CollectTerrainTarget(*world_, components.View(), layers, content);
+    if (auto collected = CollectTerrainTarget(*world_, components.View(), corners,
+                                              info->ComponentSizeQuads(), layers, content);
         !collected) {
         return collected;
     }

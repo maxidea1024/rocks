@@ -797,6 +797,8 @@ struct TerrainTargetLaneRig {
             draw.constants.axes.x = 0.5f + static_cast<float>(index);
             draw.constants.options.x = 7 + index;
             draw.sources[1] = sources[index == 1 ? 1 : 0];
+            // 둘째 그리기만 텍스처 둘을 읽는다.
+            draw.sources[2] = index == 1 ? sources[0] : RenderHandle{};
             CHECK(drawing.draws.TryPushBack(draw));
         }
 
@@ -846,7 +848,18 @@ TEST(RenderBase_TerrainTargetDrawsSlices) {
         platform::MemoryCopy(&constants, draw.constants, sizeof(constants));
         CHECK(constants.axes.x == 0.5f + static_cast<float>(index) &&
               constants.options.x == 7 + index);
+        CHECK(device.TextureAccess(draw.target, 0, draw.slice) ==
+              graphics::ResourceAccess::SrvGraphics);
     }
+
+    // 제 텍스처를 묶는다. 읽지 않는 칸에도 그 그리기가 읽는 것이 있다.
+    const graphics::TextureHandle first = draws[0].textures[1];
+    const graphics::TextureHandle second = draws[1].textures[1];
+    CHECK(!first.IsNull() && !second.IsNull() && first != second);
+    CHECK(draws[2].textures[1] == first && draws[1].textures[2] == first);
+    CHECK(draws[0].textures[0] == first && draws[0].textures[2] == first &&
+          draws[0].textures[3] == first);
+    CHECK(first != draws[0].target && second != draws[0].target);
 
     // 높이는 다른 파이프라인이고, 그릴 것이 없는 층도 지운다.
     TerrainTargetDrawing heights = rig.Weights();
@@ -905,6 +918,55 @@ TEST(RenderBase_TerrainTargetFailuresKeepTheTarget) {
                                        ErrorCode::NotFound));
     CHECK(
         resources.NoteUtilityResult(EngineUtilityWork::MipGeneration, target, ErrorCode::NotFound));
+}
+
+// 셰이더가 없거나 읽을 텍스처를 이미 놓았으면 대상을 지우지 않는다.
+TEST(RenderBase_TerrainTargetNeedsItsShaderAndSources) {
+    rocks::texture_cache_test::LogErrorCapture logs("RenderBase.TerrainTarget");
+    REQUIRE(logs.started);
+    TerrainTargetLaneRig bare;
+    // 자리 이름이 다른 셰이더다.
+    bare.rig.provider.fill = &testing::FillMipLayout;
+    REQUIRE(bare.Start());
+    const uint32 passes = bare.rig.CountOps(RecordingDevice::Op::BeginOffscreen);
+    REQUIRE(bare.Post(bare.Weights()));
+    REQUIRE(bare.Post(bare.Weights()));
+    CHECK(logs.Errors() == 1);
+    CHECK(bare.rig.CountOps(RecordingDevice::Op::BeginOffscreen) == passes);
+    REQUIRE(bare.Release());
+
+    TerrainTargetLaneRig late;
+    REQUIRE(late.Start());
+    const uint32 before = late.rig.CountOps(RecordingDevice::Op::BeginOffscreen);
+    REQUIRE(late.rig.lane.Retire(late.sources[1]));
+    REQUIRE(late.Post(late.Weights()));
+    CHECK(logs.Errors() == 2);
+    CHECK(late.rig.CountOps(RecordingDevice::Op::BeginOffscreen) == before);
+    REQUIRE(late.rig.lane.Retire(late.rig.handle));
+    REQUIRE(late.rig.lane.Retire(late.sources[0]));
+}
+
+// 기록하다가 실패해도 대상은 셰이더가 읽는 상태다. 그 뒤의 층은 그리지 않는다.
+TEST(RenderBase_TerrainTargetStaysReadableAfterAFailedDraw) {
+    rocks::texture_cache_test::LogErrorCapture logs("RenderBase.TerrainTarget");
+    REQUIRE(logs.started);
+    TerrainTargetLaneRig rig;
+    REQUIRE(rig.Start());
+    RecordingDevice& device = rig.rig.device;
+    const uint32 passes = rig.rig.CountOps(RecordingDevice::Op::BeginOffscreen);
+    device.SetDrawConstantFailure(1);
+    REQUIRE(rig.Post(rig.Weights()));
+    CHECK(logs.Errors() == 1);
+    REQUIRE(device.DrawInputs().Size() == 1);
+    // 층 하나와 전이 하나다.
+    CHECK(rig.rig.CountOps(RecordingDevice::Op::BeginOffscreen) == passes + 2);
+    const graphics::TextureHandle target = device.DrawInputs()[0].target;
+    CHECK(device.TextureAccess(target, 0, 0) == graphics::ResourceAccess::SrvGraphics &&
+          device.TextureAccess(target, 0, 1) == graphics::ResourceAccess::SrvGraphics);
+    CHECK(device.ValidationErrorCount() == 0);
+    REQUIRE(rig.Post(rig.Weights()));
+    CHECK(device.DrawInputs().Size() == 4 && logs.Errors() == 1);
+    REQUIRE(rig.Release());
 }
 
 // 감시 재컴파일의 교체 연결(9.8절 "SH4 연결"): revision이 오르면 프레임 경계에서 새 집합으로 바꾸고

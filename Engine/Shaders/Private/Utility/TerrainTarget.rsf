@@ -16,6 +16,10 @@
 
 // channels.x의 값이다(C++ TerrainTargetHeightEncoding).
 #define TERRAIN_TARGET_HEIGHT_RED 1u
+#define TERRAIN_TARGET_HEIGHT_RED_HALF 2u
+
+// 16 bit float에 담을 수 있는 가장 큰 값이다.
+#define TERRAIN_TARGET_HALF_MAX 65504.0
 
 // channels의 값이다(C++ TerrainTargetChannelZero·TerrainTargetChannelOne·TerrainTargetChannelFirst).
 #define TERRAIN_TARGET_CHANNEL_ONE 1u
@@ -71,6 +75,11 @@ TerrainTargetTaps MakeTerrainTargetTaps(float2 coordinate) {
     return taps;
 }
 
+// lerp와 달리 비율이 0이거나 1이면 한쪽 값 그대로다. 지형의 마지막 정점은 비율이 1이다.
+float4 BlendTerrainTexels(float4 first, float4 second, float fraction) {
+    return first * (1.0 - fraction) + second * fraction;
+}
+
 float LoadTerrainHeight(int2 texel) {
     const float4 packed = TerrainTargetSource0.Load(int3(texel, 0));
     return round(packed.r * 255.0) * 256.0 + round(packed.g * 255.0);
@@ -91,6 +100,11 @@ float4 TerrainTargetHeightPixel(float4 position : SV_Position) : SV_Target0 {
         return float4(height, 0.0, 0.0, 1.0);
     }
 
+    // 넘는 높이를 그대로 내보내면 무한대가 되는 장치가 있다.
+    if (TerrainTarget.channels.x == TERRAIN_TARGET_HEIGHT_RED_HALF) {
+        return float4(min(height, TERRAIN_TARGET_HALF_MAX), 0.0, 0.0, 1.0);
+    }
+
     const float whole = floor(height + 0.5);
     const float high = floor(whole / 256.0);
     return float4(high / 255.0, (whole - high * 256.0) / 255.0, 0.0, 1.0);
@@ -101,11 +115,11 @@ float ReadTerrainTargetWeight(Texture2D<float4> source, uint channel, TerrainTar
         return channel == TERRAIN_TARGET_CHANNEL_ONE ? 1.0 : 0.0;
     }
 
-    const float4 top = lerp(source.Load(int3(taps.first, 0)), source.Load(int3(taps.first + int2(1, 0), 0)),
-                            taps.fraction.x);
-    const float4 bottom = lerp(source.Load(int3(taps.first + int2(0, 1), 0)),
-                               source.Load(int3(taps.first + int2(1, 1), 0)), taps.fraction.x);
-    const float4 weights = lerp(top, bottom, taps.fraction.y);
+    const float4 top = BlendTerrainTexels(source.Load(int3(taps.first, 0)),
+                                          source.Load(int3(taps.first + int2(1, 0), 0)), taps.fraction.x);
+    const float4 bottom = BlendTerrainTexels(source.Load(int3(taps.first + int2(0, 1), 0)),
+                                             source.Load(int3(taps.first + int2(1, 1), 0)), taps.fraction.x);
+    const float4 weights = BlendTerrainTexels(top, bottom, taps.fraction.y);
     const uint component = channel - TERRAIN_TARGET_CHANNEL_FIRST;
     return component < 2u ? (component == 0u ? weights.r : weights.g) : (component == 2u ? weights.b : weights.a);
 }

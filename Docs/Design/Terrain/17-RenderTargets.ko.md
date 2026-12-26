@@ -136,7 +136,7 @@ terrain.render_target.import_weights <대상 경로> --paint=<칠 layer> [--terr
 | 번호 | 결정 | 까닭 |
 | --- | --- | --- |
 | TND51 | 임시 atlas 없이 component마다 대상에 바로 그린다 | 큰 지형에서 크기 한계와 큰 임시 텍스처가 없다. component 안의 bilinear는 같은 값을 준다. component의 경계 정점은 양쪽에 같은 값으로 있다 |
-| TND52 | 겹치지 않아도 대상을 지우고, 텍스처가 없는 component가 있으면 그리지 않고 `NotReady`를 준다 | 성공했는데 옛 내용이나 구멍이 남으면 부른 쪽이 알 길이 없다 |
+| TND52 | 겹치지 않아도 대상을 지우고, 범위에 닿는 component 가운데 텍스처가 없는 것이 있으면 그리지 않고 `NotReady`를 준다. 닿지 않는 component의 텍스처는 묻지도 올리지도 않는다 | 성공했는데 옛 내용이나 구멍이 남으면 부른 쪽이 알 길이 없다. 먼 곳이 막 스트리밍되는 중이라고 둘레를 못 그리면 안 된다 |
 | TND53 | 범위를 비우면 정점의 상자를 사방으로 반 칸 넓힌다 | 대상의 크기가 정점의 수와 같으면 texel 하나가 정점 하나의 값이다. TN15r1이 내보낸 것과 같고 높이 파일의 크기와도 같다. UE는 끝 정점을 가장자리에 두어 값이 섞인다 |
 | TND54 | 높이를 담는 규칙은 17.4절과 같다. float 형식도 받고 weight도 그렇다 | 형식마다 규칙이 둘이면 내보낸 값을 읽는 쪽이 갈린다 |
 
@@ -175,20 +175,20 @@ const Name layers[] = {grass, rock};
 
 **범위.** `TerrainTargetArea`는 `toWorld`, `minimum`, `maximum`이다. 대상의 왼쪽 위 모서리가 `minimum`, 오른쪽 아래 모서리가 `maximum`이다. 회전해도 된다. 지형의 로컬 위쪽 축을 따라 지형에 내린다. 기본값(`minimum`과 `maximum`이 같다)은 로드된 지형 전체다. `LoadedTargetArea(guid)`가 그 범위를 준다. 다른 화면에서 같은 자리를 맞추는 데 쓴다.
 
-**오류.** 아무것도 바꾸지 않는다.
+**오류.** 아무것도 바꾸지 않는다. 하나만 다르다. mip을 다시 만드는 작업을 lane에 올리지 못하면 그 오류를 주는데, mip 0은 이미 새 내용이다.
 
 | 오류 | 까닭 |
 | --- | --- |
 | `NotFound` | 지형이 없다. 범위를 비웠는데 로드된 component가 없다. 대상을 모른다. `targetLayers`에도 로드된 component에도 없는 layer 이름이다(이름을 로그에 남긴다) |
 | `Unsupported` | 렌더 연결이 없다(전용 서버) |
-| `NotReady` | component의 heightmap이나 대상의 GPU 텍스처가 아직 없다. 다음 프레임에 다시 부른다 |
+| `NotReady` | 범위에 닿는 component의 heightmap이나 대상의 GPU 텍스처가 아직 없다. 다음 프레임에 다시 부른다 |
 | `InvalidArgument` | 유한하지 않은 범위, 한 변이 0인 범위, 지형을 옆에서 보는 범위, 담을 수 없는 형식, 2D가 아닌 높이의 대상, 2D나 2D 배열이 아닌 weight의 대상, 모자란 채널, 빈 layer 목록 |
 
 `targetLayers`에는 있고 로드된 component에는 없는 layer는 오류가 아니다. 0이 그려진다.
 
 ### 17.9.4 값의 모양
 
-- **높이**는 17.4절의 형식 넷이고 채널을 담는 방법도 같다(`TerrainHeightChannels`). 받는 형식의 판정은 에디터와 같은 함수를 쓴다. 정점 사이는 16 bit 높이로 bilinear 보간한다. R과 G에 나눌 때는 보간한 값을 반올림한 뒤에 나눈다. R만 쓸 때는 소수가 남는다.
+- **높이**는 17.4절의 형식 넷이고 채널을 담는 방법도 같다(`TerrainHeightChannels`). 받는 형식의 판정은 에디터와 같은 함수를 쓴다. 정점 사이는 16 bit 높이로 bilinear 보간한다. R과 G에 나눌 때는 보간한 값을 반올림한 뒤에 나눈다. R만 쓸 때는 소수가 남는다. `RGBA16Float`의 R은 65504에서 자른다(17.4절).
 - **weight**는 17.4절의 내보내는 형식 여섯에 `RG8`, `RG16Float`, `RG32Float`를 더한다. layer는 채널 순서로 놓고, 채널이 차면 다음 층으로 간다. 층이 여덟인 RGBA8 배열은 layer 서른둘을 담는다. 이름 목록에 같은 이름이 있어도 된다.
 - 지형 밖은 높이와 weight 모두 0이다. layer를 담는 알파도 0이다. 쓰지 않는 채널은 B가 0, 알파가 1이다. 남는 층은 (0, 0, 0, 1)이다.
 - 정점 자리에서 1/1024 칸 안쪽이면 그 정점의 값이다. 그래서 정점 하나가 texel 하나인 대상에는 정점의 값이 그대로 나온다. `RGBA8`, `R8`과 `R32Float`는 TN15r1이 내보낸 것과 byte까지 같다. 나머지 float 형식은 장치의 나눗셈과 반올림이 달라 끝 자리가 다를 수 있다. 17.4절처럼 읽으면 같은 정수다.
@@ -207,8 +207,8 @@ const Name layers[] = {grass, rock};
 | Terrain | `TerrainWorldSubsystemTargets.cpp` | 지형, 범위, layer를 찾아 접점에 넘긴다 |
 
 - **차례.** Terrain이 component마다 heightmap(이나 weightmap)을 `Acquire`하고 `DrawToTarget`을 부르고 `Release`한다. `DrawToTarget`은 대상을 얻고(`WriteTarget`) 형식을 보고 계획을 만들어 lane 작업을 올린 뒤 `FinishWrite`를 부른다. mip은 그것이 만든다. 작업은 텍스처를 올린 작업 뒤, 텍스처를 놓는 작업 앞에 있다. BuildFrame과 Commit 사이에 부르면 접점의 다른 함수처럼 Fatal이다.
-- **계획.** 범위를 double로 정점 좌표의 평행사변형으로 바꾼다. component마다 픽셀에서 사각형(scissor)을 구하고 대상과 겹치지 않으면 뺀다. 셰이더에는 그 사각형의 왼쪽 위 픽셀을 원점으로 하는 component 안의 좌표를 준다. 그래서 원점에서 먼 지형도 float로 충분하다. component는 행 우선 순서로 그린다. 접점은 이 순서가 아니면 `InvalidArgument`를 준다. 이웃을 이 순서로 찾는다. 둘레 반 칸이 대각선의 두 component에서 겹치면 뒤에 그린 것이 남는다. 모든 component에 소스가 없는 층은 지우기만 한다.
-- **그리기.** 층마다 pass 하나다. 지우기는 pass의 clear다. 전체화면 삼각형을 scissor로 잘라 component마다 한 번 그린다. 셰이더는 component 밖의 픽셀을 버리고 안쪽은 subsection 하나의 texel 넷을 읽어 섞는다. 샘플러를 쓰지 않으므로 이웃 텍셀이 섞이지 않는다. weight는 한 번에 텍스처 넷까지 읽는다.
+- **계획.** 범위를 double로 정점 좌표의 평행사변형으로 바꾼다. 범위에 닿지 않는 component는 텍스처 없이 이웃으로만 목록에 있다. 닿는지는 범위를 감싸는 상자와 component를 반 칸 넓힌 상자로 본다. component마다 픽셀에서 사각형(scissor)을 구하고 대상과 겹치지 않으면 뺀다. 셰이더에는 그 사각형의 왼쪽 위 픽셀을 원점으로 하는 component 안의 좌표를 준다. 그래서 원점에서 먼 지형도 float로 충분하다. component는 행 우선 순서로 그린다. 접점은 이 순서가 아니면 `InvalidArgument`를 준다. 이웃을 이 순서로 찾는다. 둘레 반 칸이 대각선의 두 component에서 겹치면 뒤에 그린 것이 남는다. 모든 component에 소스가 없는 층은 지우기만 한다.
+- **그리기.** 층마다 pass 하나다. 기록하다가 실패하면 그 뒤의 층은 건드리지 않고, 대상은 셰이더가 읽는 상태로 돌려놓는다. 지우기는 pass의 clear다. 전체화면 삼각형을 scissor로 잘라 component마다 한 번 그린다. 셰이더는 component 밖의 픽셀을 버리고 안쪽은 subsection 하나의 texel 넷을 읽어 섞는다. 샘플러를 쓰지 않으므로 이웃 텍셀이 섞이지 않는다. weight는 한 번에 텍스처 넷까지 읽는다.
 - **상수**는 96 byte다. 어느 장치에서나 그리기별 상수에 들어간다.
 
 ### 17.9.6 시험
@@ -217,9 +217,9 @@ const Name layers[] = {grass, rock};
 | --- | --- |
 | 계획 | 정점 하나가 texel 하나인 범위, 일부, 회전, 뒤집힘(음수 scale), 원점에서 먼 지형, 겹치지 않음, 이웃이 있는 쪽과 없는 쪽, 대각선 이웃, 옆에서 보는 범위 |
 | 형식 | 높이와 weight의 받는 형식과 거절하는 형식, 채널 × 층의 수, layer가 층 사이에 놓이는 자리, 층마다의 지우기 값 |
-| lane | 기록 장치로 pass, 지우기, scissor, 상수, 묶은 텍스처와 그리기의 수, 끝난 뒤 셰이더 읽기 상태, 지워진 handle, 셰이더가 없음(Error 한 번) |
+| lane | 기록 장치로 pass, 지우기, scissor, 상수, 묶은 텍스처와 그리기의 수, 끝난 뒤 셰이더 읽기 상태, 지워진 handle, 셰이더가 없음(Error 한 번), 놓은 소스, 기록하다가 실패해도 읽는 상태 |
 | 장면 | 대상과 텍스처의 순서, mip을 다시 만듦, 내용의 번호가 오름, 모르는 텍스처, 연결이 없음 |
-| Terrain | 가짜 장면이 받은 값: 이름으로 고른 channel, layer가 없는 component, 숨긴 component를 빌리고 놓음, region에 나뉜 지형, 로드된 범위, 오류마다 하나 |
+| Terrain | 가짜 장면이 받은 값: 이름으로 고른 channel, layer가 없는 component, 숨긴 component를 빌리고 놓음, region에 나뉜 지형, 로드된 범위, 범위 밖의 준비되지 않은 component와 거기에만 칠한 layer, 오류마다 하나 |
 | 화면 | RT6의 장치 시험: 정점 하나가 texel 하나일 때 높이와 weight가 CPU의 값과 같다. 돌린 범위가 `SampleHeight`의 bilinear와 같다 |
 
 ## 17.10 패치의 render target 소스(TN15r3)

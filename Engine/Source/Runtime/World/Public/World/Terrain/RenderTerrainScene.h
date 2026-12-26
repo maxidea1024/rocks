@@ -157,7 +157,8 @@ public:
     //
     // 오류(대상은 그대로다): 렌더 연결이 없음 Unsupported, 모르는 대상 NotFound, 대상의 GPU
     // 텍스처가 아직 없음 NotReady, 모르는 텍스처 StaleHandle, 담을 수 없는 형식이나 차원, 모자란
-    // 채널, 넓이가 없는 범위, 맞지 않는 목록 InvalidArgument, 할당·lane 오류.
+    // 채널, 넓이가 없는 범위, 맞지 않는 목록 InvalidArgument, 할당·lane 오류. mip을 다시 만드는
+    // 작업을 올리지 못한 오류만 그린 뒤에 난다. 그때 mip 0은 새 내용이다.
     virtual Result<void> DrawToTarget(const SceneTerrainTarget& wanted) noexcept = 0;
 };
 

@@ -106,7 +106,8 @@ bool IsBefore(IntVec2 left, IntVec2 right) noexcept {
 
 Result<void> CheckLists(const SceneTerrainTarget& wanted,
                         Span<const render::RenderHandle> textures) noexcept {
-    const usize perComponent = wanted.layerCount == 0 ? 1u : wanted.layerCount;
+    const bool isHeight = wanted.layerCount == 0;
+    const usize perComponent = isHeight ? 1u : wanted.layerCount;
     if (wanted.sources.Size() != wanted.components.Size() * perComponent ||
         textures.Size() != wanted.sources.Size()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -119,7 +120,7 @@ Result<void> CheckLists(const SceneTerrainTarget& wanted,
 
     for (usize index = 0; index < textures.Size(); ++index) {
         // 높이가 없는 component를 그리면 구멍이 난다.
-        if ((wanted.layerCount == 0 && textures[index].IsNull()) ||
+        if ((isHeight && textures[index].IsNull() && wanted.components[index].isDrawn) ||
             wanted.sources[index].channel >= render::TerrainTargetSourceCount) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
@@ -232,6 +233,17 @@ uint32 UnusedChannel(uint32 channel) noexcept {
     return channel == 3 ? render::TerrainTargetChannelOne : render::TerrainTargetChannelZero;
 }
 
+render::TerrainTargetHeightEncoding EncodingOf(graphics::PixelFormat format,
+                                               TerrainHeightChannels channels) noexcept {
+    if (!StoresTerrainHeightInRed(format, channels)) {
+        return render::TerrainTargetHeightEncoding::RedGreen;
+    }
+
+    return format == graphics::PixelFormat::RGBA16Float
+               ? render::TerrainTargetHeightEncoding::RedHalf
+               : render::TerrainTargetHeightEncoding::Red;
+}
+
 // 층 하나가 담는 첫 layer와 layer의 수다.
 struct SliceLayers {
     uint32 first = 0;
@@ -306,6 +318,10 @@ Result<void> PlanTerrainTarget(const SceneTerrainTarget& wanted,
     Array<VisibleComponent> visible(allocator);
     for (usize index = 0; index < wanted.components.Size(); ++index) {
         const SceneTerrainTargetComponent& component = wanted.components[index];
+        if (!component.isDrawn) {
+            continue;
+        }
+
         const ComponentExtent extent = ExtentOf(wanted.components, component.sectionBase, size);
         const graphics::ScissorRect scissor =
             ScissorOf(mapping.Value(), component.sectionBase, extent, target);
@@ -330,10 +346,7 @@ Result<void> PlanTerrainTarget(const SceneTerrainTarget& wanted,
     drawing.desc.usage = graphics::TextureUsage::RenderTarget;
     drawing.desc.mipLevels = target.mips;
     drawing.isWeight = wanted.layerCount != 0;
-    const uint32 encoding =
-        static_cast<uint32>(StoresTerrainHeightInRed(target.format, wanted.channels)
-                                ? render::TerrainTargetHeightEncoding::Red
-                                : render::TerrainTargetHeightEncoding::RedGreen);
+    const uint32 encoding = static_cast<uint32>(EncodingOf(target.format, wanted.channels));
     for (uint32 slice = 0; slice < target.slices; ++slice) {
         const SliceLayers layers = LayersOf(wanted, slice, channels.Value());
         // 지형 밖은 0이다. layer를 담지 않는 알파만 1이다.

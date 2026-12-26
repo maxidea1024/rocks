@@ -52,7 +52,8 @@ struct TerrainTargetDrawing {
 // 셰이더와 파이프라인은 lane 처리기의 EngineResources()에서 얻는다. 대상의 장치 텍스처가
 // 없으면(만들지 못했거나 이미 Retire) 아무것도 하지 않는다. 처리기가 자원을 내놓지 않거나, 읽을
 // 텍스처가 하나라도 없거나, 파이프라인을 만들지 못하면 대상을 지우지 않고 Error를 남긴다(같은
-// 까닭이 이어지면 한 번만).
+// 까닭이 이어지면 한 번만). 기록하다가 실패하면(장치나 업로드 공간) 그 층까지만 그려져 있을 수
+// 있다. 그때도 mip 0은 읽을 수 있는 상태다.
 ROCKS_RENDERBASE_API void DrawTerrainTargetOnLane(RenderLaneContext& context,
                                                   TerrainTargetDrawing& drawing) noexcept;
 

@@ -42,11 +42,13 @@ struct TargetRig {
         return added ? added.Value() : SlotHandle{};
     }
 
-    RuntimeRenderTargetId Create(RenderTargetTextureFormat format) noexcept {
+    RuntimeRenderTargetId Create(RenderTargetTextureFormat format,
+                                 bool autoGenerateMips = false) noexcept {
         RenderTargetTextureDesc desc;
         desc.sizeX = Texels;
         desc.sizeY = Texels;
         desc.format = format;
+        desc.autoGenerateMips = autoGenerateMips;
         auto created = rig.scene->RenderTargets().Create(desc);
         return created ? created.Value() : RuntimeRenderTargetId{};
     }
@@ -101,6 +103,36 @@ TEST(WorldIntegration_RenderSceneTerrainDrawsToTarget) {
     CHECK(rig.Draw(rig.target, rig.texture).Error() == ErrorCode::StaleHandle);
 }
 
+// 그릴 때마다 내용의 번호가 오른다. mip을 만드는 대상은 캐시의 lane에 mip 작업이 하나 더 간다.
+TEST(WorldIntegration_RenderSceneTerrainFinishesTheTarget) {
+    TargetRig rig;
+    REQUIRE(rig.Begin());
+    RenderTargetScene& targets = rig.rig.scene->RenderTargets();
+    const auto revision = [&targets](const RenderTargetRef& target) noexcept {
+        auto write = targets.WriteTarget(target);
+        CHECK(write);
+        return write ? write.Value().contentRevision : 0u;
+    };
+    const uint64 first = revision(rig.target);
+    uint64 posted = rig.textures.lane.Stats().tasksPosted;
+    REQUIRE(rig.Draw(rig.target, rig.texture));
+    const uint64 second = revision(rig.target);
+    CHECK(second > first && rig.textures.lane.Stats().tasksPosted == posted);
+    REQUIRE(rig.Draw(rig.target, rig.texture));
+    CHECK(revision(rig.target) > second);
+
+    const RuntimeRenderTargetId mipped = rig.Create(RenderTargetTextureFormat::RGBA8, true);
+    REQUIRE(!mipped.IsNull());
+    posted = rig.textures.lane.Stats().tasksPosted;
+    REQUIRE(rig.Draw(mipped, rig.texture));
+    CHECK(rig.textures.lane.Stats().tasksPosted == posted + 1);
+
+    // 그리지 못했으면 번호도 그대로다.
+    const uint64 last = revision(rig.target);
+    CHECK(rig.Draw(rig.target, SlotHandle{77, 1}).Error() == ErrorCode::StaleHandle);
+    CHECK(revision(rig.target) == last);
+}
+
 // 실패하면 lane에 아무것도 가지 않고 대상도 쓰지 않은 그대로다.
 TEST(WorldIntegration_RenderSceneTerrainTargetErrors) {
     TargetRig rig;
@@ -108,7 +140,7 @@ TEST(WorldIntegration_RenderSceneTerrainTargetErrors) {
     const uint64 posted = rig.Posted();
     CHECK(rig.Draw(rig.target, SlotHandle{77, 1}).Error() == ErrorCode::StaleHandle);
     CHECK(rig.Draw(rig.target, SlotHandle{}).Error() == ErrorCode::InvalidArgument);
-    CHECK(rig.Draw(RenderTargetRef{}, rig.texture).Error() == ErrorCode::InvalidArgument);
+    CHECK(rig.Draw(RenderTargetRef{}, rig.texture).Error() == ErrorCode::NotFound);
     const RuntimeRenderTargetId unknown{{5, 9}, rig.rig.scene->RenderTargets().Store().StoreId()};
     CHECK(rig.Draw(unknown, rig.texture).Error() == ErrorCode::NotFound);
     const RuntimeRenderTargetId red = rig.Create(RenderTargetTextureFormat::R8);

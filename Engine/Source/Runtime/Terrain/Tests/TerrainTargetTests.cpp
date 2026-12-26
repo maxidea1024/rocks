@@ -234,6 +234,44 @@ TEST(Terrain_TargetIncludesRegions) {
     REQUIRE(test.rig.GetWorld().Shutdown());
 }
 
+// 범위 밖의 component는 텍스처를 묻지 않는다. 렌더 자료가 없어도 되고, 숨긴 것을 올리지도 않는다.
+TEST(Terrain_TargetSkipsWhatTheAreaDoesNotTouch) {
+    TargetScene test;
+    const IntVec2 bases[] = {IntVec2{0, -SendQuads}, IntVec2{SendQuads, -SendQuads}};
+    Array<ObjectHandle> added(TerrainAllocator());
+    // 높이를 아직 만들지 않은 region이다.
+    (void)SendSpawn<TerrainRegion>(test.rig.GetWorld(), test.desc, bases, added);
+    const Optional<TerrainTargetArea> whole = test.terrains->LoadedTargetArea(test.guid);
+    REQUIRE(whole.HasValue());
+    TerrainTargetArea area = *whole;
+    area.minimum = Vec2d(1.0, 1.0);
+    area.maximum = Vec2d(5.0, 5.0);
+    REQUIRE(test.terrains->RenderHeightmap(test.guid, TargetTexture, area));
+    const SendFakeScene::TargetDraw& draw = test.Last();
+    REQUIRE(draw.components.Size() == 4 && draw.sources.Size() == 4);
+    CHECK(!draw.components[0].isDrawn && !draw.components[1].isDrawn &&
+          draw.components[2].isDrawn && !draw.components[3].isDrawn);
+    CHECK(draw.sources[0].texture.IsNull() && draw.sources[3].texture.IsNull() &&
+          draw.sources[2].texture == test.heightmap->RenderTexture());
+
+    // 반 칸 둘레까지는 이웃의 것일 수 있다.
+    area.minimum = Vec2d(1.0, -0.25);
+    CHECK(test.terrains->RenderHeightmap(test.guid, TargetTexture, area).Error() ==
+          ErrorCode::NotReady);
+
+    // 범위 밖에만 칠한 layer는 아는 이름이고, 그 텍스처는 가지 않는다.
+    const char* const names[] = {"rock"};
+    const SharedPtr<TerrainRenderTexture> right = test.Paint(1, names);
+    const Name rock = test.rig.fixture.Intern("rock");
+    area.minimum = Vec2d(1.0, 1.0);
+    REQUIRE(test.terrains->RenderWeightmap(test.guid, TargetTexture, rock, area));
+    CHECK(test.Last().sources.Size() == 4 && test.Last().sources[3].texture.IsNull());
+    area.maximum = Vec2d(9.0, 5.0);
+    REQUIRE(test.terrains->RenderWeightmap(test.guid, TargetTexture, rock, area));
+    CHECK(test.Last().sources[3].texture == right->RenderTexture());
+    REQUIRE(test.rig.GetWorld().Shutdown());
+}
+
 TEST(Terrain_TargetErrors) {
     TargetScene test;
     const Guid unknown{SendGuidHigh, 77};

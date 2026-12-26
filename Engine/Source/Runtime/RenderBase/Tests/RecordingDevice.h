@@ -548,6 +548,13 @@ public:
         beginFrameError_ = error;
     }
 
+    // 성공한 SetDrawConstants가 succeeding번 나온 뒤의 하나가 OutOfMemory로 실패하게 한다(업로드
+    // 공간이 모자란 장치).
+    void SetDrawConstantFailure(uint32 succeeding) noexcept {
+        drawConstantSuccesses_ = succeeding;
+        failsDrawConstants_ = true;
+    }
+
     // CreateShader를 arrivals번째 호출이 들어올 때까지 붙잡는다(명시 gate — 경쟁하는 생성이 모두
     // 장치 생성까지 간 뒤에 게시하게 한다). 0이면 끈다.
     void HoldShaderCreation(uint32 arrivals) noexcept;
@@ -661,6 +668,9 @@ public:
         // 묶인 파이프라인에 마지막으로 준 그리기별 상수의 앞부분이다.
         uint32 constantBytes = 0;
         alignas(16) uint8 constants[MaxConstantBytes] = {};
+        // 그 pass에서 픽셀 단계의 앞 칸들에 마지막으로 묶은 텍스처다.
+        static constexpr uint32 MaxTextures = 4;
+        graphics::TextureHandle textures[MaxTextures] = {};
     };
 
     // KeepDrawInputs(true)를 부른 뒤의 그리기들이다(순서대로).
@@ -900,6 +910,9 @@ private:
     graphics::PixelFormatCaps overrideCaps_ = graphics::PixelFormatCaps::None;
     ErrorCode createTextureError_ = ErrorCode::None;
     ErrorCode createBufferError_ = ErrorCode::None;
+    // SetDrawConstants 실패 주입이다(SetDrawConstantFailure).
+    uint32 drawConstantSuccesses_ = 0;
+    bool failsDrawConstants_ = false;
     // BeginFrame 실패 주입이다(SetBeginFrameFailure).
     uint32 beginFrameSuccesses_ = 0;
     ErrorCode beginFrameError_ = ErrorCode::None;

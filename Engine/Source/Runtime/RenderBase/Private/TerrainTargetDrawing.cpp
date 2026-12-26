@@ -114,6 +114,52 @@ Result<void> RecordTerrainTargetDraw(graphics::CommandContext& commands,
     return Result<void>::Success();
 }
 
+// 층마다 지우고 그린다. 실패하면 그 뒤의 층은 건드리지 않는다.
+Result<void> RecordTerrainTargetSlices(RenderLaneContext& context, graphics::TextureHandle target,
+                                       const TerrainTargetDrawing& drawing,
+                                       const TerrainTargetPipeline& pipeline) noexcept {
+    graphics::Device& device = context.Device();
+    graphics::TextureHandle sources[TerrainTargetSourceCount];
+    usize next = 0;
+    for (uint32 slice = 0; slice < drawing.slices.Size(); ++slice) {
+        graphics::PassDesc pass;
+        pass.colorCount = 1;
+        pass.colors[0].texture = target;
+        pass.colors[0].load = graphics::LoadAction::Clear;
+        pass.colors[0].clear = drawing.slices[slice];
+        pass.colors[0].slice = slice;
+        auto commands = device.BeginPass(pass);
+        if (!commands) {
+            return Result<void>::Failure(commands.Error());
+        }
+
+        Result<void> drawn = Result<void>::Success();
+        for (; next < drawing.draws.Size() && drawing.draws[next].slice == slice; ++next) {
+            const TerrainTargetDraw& draw = drawing.draws[next];
+            if (drawn) {
+                drawn = FindTerrainTargetSources(context, draw, pipeline.slotCount, sources);
+            }
+
+            if (drawn) {
+                drawn = RecordTerrainTargetDraw(
+                    *commands.Value(), pipeline, draw,
+                    Span<const graphics::TextureHandle>(sources, pipeline.slotCount));
+            }
+        }
+
+        auto ended = device.EndFrame();
+        if (!drawn) {
+            return drawn;
+        }
+
+        if (!ended) {
+            return Result<void>::Failure(ended.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> DrawTerrainTarget(RenderLaneContext& context, EngineRenderResources* resources,
                                graphics::TextureHandle target,
                                const TerrainTargetDrawing& drawing) noexcept {
@@ -140,45 +186,14 @@ Result<void> DrawTerrainTarget(RenderLaneContext& context, EngineRenderResources
         }
     }
 
-    graphics::Device& device = context.Device();
-    usize next = 0;
-    for (uint32 slice = 0; slice < drawing.slices.Size(); ++slice) {
-        graphics::PassDesc pass;
-        pass.colorCount = 1;
-        pass.colors[0].texture = target;
-        pass.colors[0].load = graphics::LoadAction::Clear;
-        pass.colors[0].clear = drawing.slices[slice];
-        pass.colors[0].slice = slice;
-        auto commands = device.BeginPass(pass);
-        if (!commands) {
-            return Result<void>::Failure(commands.Error());
-        }
-
-        Result<void> drawn = Result<void>::Success();
-        for (; next < drawing.draws.Size() && drawing.draws[next].slice == slice; ++next) {
-            const TerrainTargetDraw& draw = drawing.draws[next];
-            if (drawn) {
-                drawn = FindTerrainTargetSources(context, draw, slotCount, sources);
-            }
-
-            if (drawn) {
-                drawn = RecordTerrainTargetDraw(
-                    *commands.Value(), pipeline.Value(), draw,
-                    Span<const graphics::TextureHandle>(sources, slotCount));
-            }
-        }
-
-        auto ended = device.EndFrame();
-        if (!drawn) {
-            return drawn;
-        }
-
-        if (!ended) {
-            return Result<void>::Failure(ended.Error());
-        }
+    auto recorded = RecordTerrainTargetSlices(context, target, drawing, pipeline.Value());
+    // 도중에 실패해도 머티리얼이 읽는 텍스처다.
+    auto readable = MakeMipReadable(context.Device(), target, 0);
+    if (!recorded) {
+        return recorded;
     }
 
-    return MakeMipReadable(device, target, 0);
+    return readable;
 }
 
 } // namespace

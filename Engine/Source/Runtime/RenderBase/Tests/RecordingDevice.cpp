@@ -2117,6 +2117,10 @@ void RecordingDevice::SetTexture(ShaderStage stage, uint32 slot, TextureHandle t
         ++nullTextureBindings_;
     }
 
+    if (stage == ShaderStage::Pixel && slot < DrawInput::MaxTextures) {
+        drawInput_.textures[slot] = texture;
+    }
+
     Record(Op::SetTexture, ResourceValue(stage, slot, state != nullptr ? 1u : 0u));
 }
 
@@ -2157,6 +2161,11 @@ Result<void> RecordingDevice::SetDrawConstants(Span<const uint8> bytes) noexcept
     const uint32* declared = recording_ ? pipelines_.Find(boundPipeline_.slot) : nullptr;
     if (declared == nullptr || bytes.Size() != *declared) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (failsDrawConstants_ && drawConstantSuccesses_-- == 0) {
+        failsDrawConstants_ = false;
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     float first = 0.0f;

@@ -193,10 +193,10 @@ public:
     //
     // 오류(대상은 그대로다): 지형이나 대상이 없음, 범위를 비웠는데 로드된 component가 없음,
     // targetLayers에도 로드된 component에도 없는 layer(Error 로그) NotFound. 렌더 연결이 없음
-    // Unsupported. component나 대상의 텍스처가 아직 없음 NotReady(다음 프레임에 다시 부른다).
-    // 넓이가 없거나 유한하지 않은 범위, 담을 수 없는 형식이나 차원, 모자란 채널, 빈 layer 목록
-    // InvalidArgument. 할당·lane 오류. 성공은 렌더 lane에 올렸다는 뜻이고, 그 뒤의 셰이더나 장치
-    // 실패는 lane이 Error를 남긴다.
+    // Unsupported. 범위에 닿는 component나 대상의 텍스처가 아직 없음 NotReady(다음 프레임에 다시
+    // 부른다). 넓이가 없거나 유한하지 않은 범위, 담을 수 없는 형식이나 차원, 모자란 채널, 빈 layer
+    // 목록 InvalidArgument. 할당·lane 오류. mip을 다시 만드는 작업을 올리지 못한 오류만 그린 뒤에
+    // 난다. 성공은 렌더 lane에 올렸다는 뜻이고, 그 뒤의 셰이더나 장치 실패는 lane이 Error를 남긴다.
     Result<void>
     RenderHeightmap(const Guid& terrainGuid, const RenderTargetRef& target,
                     const TerrainTargetArea& area = {},

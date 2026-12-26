@@ -24,6 +24,9 @@ struct SceneTerrainTargetComponent {
     IntVec2 sectionBase;
     // 텍스처에서 첫 정점이 있는 texel이다(여러 component가 나눠 쓰는 heightmap).
     IntVec2 texelOffset;
+    // 거짓이면 범위 밖이라 그리지 않는다. 텍스처는 없어도 된다. 그리는 component가 이웃이 있는지
+    // 알도록 목록에는 있어야 한다.
+    bool isDrawn = true;
 };
 
 // 지형을 render target에 그릴 값이다(Docs/Design/Terrain 17.9.5절). 만드는 곳은 Terrain의

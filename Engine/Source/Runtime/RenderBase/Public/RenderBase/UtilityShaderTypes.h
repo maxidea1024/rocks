@@ -134,7 +134,9 @@ enum class TerrainTargetHeightEncoding : uint32 {
     // R이 위 8 bit, G가 아래 8 bit다(둘 다 0–1).
     RedGreen,
     // R이 높이 그대로(0–65535)다.
-    Red
+    Red,
+    // Red와 같고 65504를 넘으면 65504다(16 bit float의 가장 큰 값).
+    RedHalf
 };
 
 // TerrainTarget*의 그리기별 상수다(96 byte, 생성 HLSL

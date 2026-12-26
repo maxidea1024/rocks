@@ -285,6 +285,20 @@ TEST(WorldIntegration_TerrainTargetPlanSkipsWhatIsOutside) {
     REQUIRE(plan.Plan(TargetOf(16, 16, PixelFormat::RGBA8Unorm)));
     CHECK(plan.drawing.draws.IsEmpty() && plan.drawing.slices.Size() == 1);
 
+    // 그리지 않는 component는 텍스처가 없어도 되고, 이웃으로는 있다.
+    const IntVec2 pair[] = {{0, 0}, {Quads, 0}};
+    PlanCase partial(pair);
+    partial.components[1].isDrawn = false;
+    partial.textures[1] = {};
+    partial.SetArea(Vec2d(1.0, 1.0), Vec2d(7.0, 5.0));
+    REQUIRE(partial.Plan(TargetOf(16, 16, PixelFormat::RGBA8Unorm)));
+    REQUIRE(partial.drawing.draws.Size() == 1);
+    CHECK(partial.drawing.draws[0].sources[0] == TextureOf(0));
+    CHECK(partial.drawing.draws[0].constants.limits.z == 7.0f);
+    partial.components[1].isDrawn = true;
+    CHECK(partial.Plan(TargetOf(16, 16, PixelFormat::RGBA8Unorm)).Error() ==
+          ErrorCode::InvalidArgument);
+
     PlanCase empty(Span<const IntVec2>{});
     empty.SetArea(Vec2d(0.0, 0.0), Vec2d(1.0, 1.0));
     REQUIRE(empty.Plan(TargetOf(4, 4, PixelFormat::RGBA8Unorm)));
@@ -384,6 +398,12 @@ TEST(WorldIntegration_TerrainTargetPlanRejectsBadValues) {
     plan.wanted.channels = TerrainHeightChannels::Red;
     CHECK(fails(target));
     REQUIRE(plan.Plan(TargetOf(15, 8, PixelFormat::RGBA16Float)));
+    // 16 bit float만 65504에서 자른다.
+    CHECK(plan.drawing.draws[0].constants.channels.x ==
+          static_cast<uint32>(render::TerrainTargetHeightEncoding::RedHalf));
+    REQUIRE(plan.Plan(TargetOf(15, 8, PixelFormat::RGBA32Float)));
+    CHECK(plan.drawing.draws[0].constants.channels.x ==
+          static_cast<uint32>(render::TerrainTargetHeightEncoding::Red));
     plan.wanted.channels = TerrainHeightChannels::RedGreen;
 
     // 텍스처가 없는 높이, 수와 순서가 맞지 않는 목록이다.
