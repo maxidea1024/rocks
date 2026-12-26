@@ -26,6 +26,7 @@ namespace rocks::editor {
 class SceneViewRegistry;
 class ShellSceneRendering;
 class TryoutViewports;
+class TryoutWorldSource;
 
 // 게임 화면 재료다. 모두 화면보다 오래 산다.
 struct TryoutGameScreenArgs {
@@ -35,6 +36,9 @@ struct TryoutGameScreenArgs {
     SceneViewRegistry* views = nullptr;
     // 게임 화면을 끼울 자리다(null이면 화면 없이 돈다).
     TryoutViewports* viewports = nullptr;
+    // 게임 World를 보이는 에디터 패널의 소스다(null이면 없다 — 시험). World가 끝나기 전에 놓게
+    // 한다.
+    TryoutWorldSource* worlds = nullptr;
     TryoutGameInputArgs input{};
     TryoutGameUiArgs ui{};
     // 셰이퍼가 없으면 안내 글을 두지 않는다.
@@ -67,6 +71,8 @@ public:
     void PumpEvents(Engine& engine) noexcept override;
     // 게임 UI를 World보다 먼저 뗀다.
     void BeginShutdown(Engine& engine) noexcept override;
+    // 에디터 패널이 끝나는 World를 놓게 한다(54.3절).
+    void OnWorldEnding(Engine& engine, World& world) noexcept override;
 
     // 화면 요소를 만들어 지금 자리에 보이고 client의 플레이어에 입력을 단다. 오류: 이미 열림
     // AlreadyExists, 할당 실패 OutOfMemory.

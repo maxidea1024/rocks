@@ -132,3 +132,18 @@ Engine Subsystem 가운데에는 호스트가 만든 재료를 붙여야 일하�
 | ERD251 | 호스트 준비는 `EngineLoopHooks`의 함수 하나로 둔다 | 호스트는 이미 이 객체를 넘긴다. client를 감싸는 방법은 `GameInstanceClient`가 상속을 막아 쓸 수 없고, Subsystem 형식마다 설정 값을 두면 Engine이 렌더를 알아야 한다 |
 
 시험: `Engine_HostSetupRunsBetweenSubsystemsAndClientStart`(차례, 실패하면 client를 시작하지 않고 정리).
+
+### 16.10 World를 끝내기 직전(RocksStrata ST10d1b, 2026-12-27)
+
+호스트가 게임 World의 객체를 쥐는 일이 있다. 편집기는 도는 게임의 Actor를 고치려고 World마다 편집 문서를 연다. 문서의 실행 취소 기록은 그 World의 객체 저장소와 타입을 쥐므로, World가 끝나기 전에 놓지 않으면 World가 끝나지 못한다. `OnWorldDestroyed`(16.7절)는 정리가 끝난 뒤라 늦다.
+
+- `EngineLoopHooks::OnWorldEnding(Engine&, World&)`를 World를 끝낼 때 `EndPlay`보다 먼저 부른다. World와 Actor가 모두 살아 있다. 기본 구현은 아무 일도 하지 않는다.
+- World마다 한 번이다. 밖에서 쥔 것이 있어 끝내지 못하고 다음 프레임에 다시 시도할 때는 부르지 않는다.
+- 맵을 옮길 때, `DestroyWorld`를 부를 때, 엔진을 끝낼 때 모두 온다. 만들다 실패한 World에는 오지 않는다.
+- 이 안에서 부른 `DestroyWorld`는 다른 정리 hook과 같이 미뤄진다.
+
+| 결정 | 내용 | 이유 |
+| --- | --- | --- |
+| ERD252 | World를 끝내기 직전의 알림을 `EngineLoopHooks`에 둔다 | 게임 Subsystem이 아니라 호스트가 쥔 것을 놓는 자리다. UE의 `FWorldDelegates::OnWorldBeginTearDown`과 같은 때다 |
+
+시험: `Engine_WorldEndingComesOnceBeforeEndPlay`(살아 있는 Actor, 다시 시도할 때 한 번, 미룬 World, 엔진 끝).

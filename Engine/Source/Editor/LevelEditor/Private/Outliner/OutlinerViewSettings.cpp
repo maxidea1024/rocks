@@ -7,6 +7,7 @@
 #include <EditorBackend/WorldEditing/ActorFolders.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/Worlds/EditorWorldView.h>
 #include <Localization/Loc.h>
 #include <Platform/File.h>
 #include <UiCore/Styles/CoreIcons.h>
@@ -43,6 +44,14 @@ constexpr TextLiteral ClearCurrentText =
     Loc("Outliner.CurrentFolder.Clear", "Clear Current Folder");
 constexpr TextLiteral ClearCurrentToolTipText =
     Loc("Outliner.CurrentFolder.Clear.ToolTip", "New actors you create will appear at the root");
+// World 고르기다(UE FActorMode::BuildWorldPickerMenu).
+constexpr TextLiteral WorldsHeadingText = Loc("Outliner.Settings.Worlds", "Worlds");
+constexpr TextLiteral AutoWorldText = Loc("Outliner.Settings.Worlds.Auto", "Auto");
+constexpr TextLiteral AutoWorldToolTipText =
+    Loc("Outliner.Settings.Worlds.Auto.ToolTip",
+        "Automatically pick the world to display based on context.");
+constexpr TextLiteral ChooseWorldToolTipText =
+    Loc("Outliner.Settings.Worlds.Choose.ToolTip", "Display actors for this world.");
 
 constexpr Vec2 SettingsIconSize{16.0f, 16.0f};
 
@@ -113,9 +122,40 @@ Result<SharedPtr<ui::Element>> OutlinerView::MakeSettingsMenu() noexcept {
                        [self]() noexcept { return self->preferences_.Values().hideEmptyFolders; }),
                    .check = ui::MenuCheckKind::Check,
                    .toolTip = Text(HideEmptyFoldersToolTipText)});
+    FillWorldChoices(menu);
     auto panel = menu.MakePanel();
     return panel ? Result<SharedPtr<ui::Element>>::Success(panel.Value())
                  : Result<SharedPtr<ui::Element>>::Failure(panel.Error());
+}
+
+void OutlinerView::FillWorldChoices(ui::MenuBuilder& menu) noexcept {
+    if (worldView_ == nullptr) {
+        return;
+    }
+
+    EditorWorldView* view = worldView_;
+    menu.BeginSection(Text(WorldsHeadingText));
+    const auto add = [&menu, view](Text label, const TextLiteral& toolTip,
+                                   EditorWorldChoice choice) noexcept {
+        menu.AddEntry(label, {.execute = Delegate<void()>::CreateLambda(
+                                  [view, choice]() noexcept { view->Choose(choice); }),
+                              .isChecked = Delegate<bool()>::CreateLambda(
+                                  [view, choice]() noexcept { return view->Choice() == choice; }),
+                              .check = ui::MenuCheckKind::Radio,
+                              .toolTip = Text(toolTip)});
+    };
+    add(Text(AutoWorldText), AutoWorldToolTipText, EditorWorldChoice::Auto);
+    if (view->EditorSource().IsOpen()) {
+        String name(allocator_);
+        EditLevelName(name);
+        add(Text::Format(OutlinerWorldLabelText, {{"Level", Text::FromValue(name.View())}}),
+            ChooseWorldToolTipText, EditorWorldChoice::Editor);
+    }
+
+    if (const World* world = view->TryoutSource().GetWorld(); world != nullptr) {
+        add(Text::Format(OutlinerTryoutWorldLabelText, {{"Level", Text::FromValue(world->Name())}}),
+            ChooseWorldToolTipText, EditorWorldChoice::Tryout);
+    }
 }
 
 void OutlinerView::AttachPreferences() noexcept {
@@ -187,12 +227,13 @@ void OutlinerView::FillCurrentFolder(ui::MenuBuilder& menu) noexcept {
     if (only != OutlinerNoItem) {
         const Guid folder = model_.Item(only).folder;
         const bool canMake = !IsCurrentFolder(folder);
-        menu.AddEntry(
-            Text(MakeCurrentText),
-            {.execute = Delegate<void()>::CreateLambda(
-                 [self, folder]() noexcept { self->SetCurrentFolder(folder); }),
-             .canExecute = Delegate<bool()>::CreateLambda([canMake]() noexcept { return canMake; }),
-             .toolTip = Text(MakeCurrentToolTipText)});
+        menu.AddEntry(Text(MakeCurrentText),
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [self, folder]() noexcept { self->SetCurrentFolder(folder); }),
+                       .canExecute = Delegate<bool()>::CreateLambda([self, canMake]() noexcept {
+                           return canMake && self->AllowsStructure();
+                       }),
+                       .toolTip = Text(MakeCurrentToolTipText)});
     }
 
     const bool canClear =

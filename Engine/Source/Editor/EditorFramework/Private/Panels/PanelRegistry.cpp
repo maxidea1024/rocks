@@ -190,6 +190,7 @@ Result<SharedPtr<ui::Element>> PanelRegistry::Build(Entry& entry, Allocator& all
                                .types = services_.types,
                                .kinds = services_.kinds,
                                .levels = services_.levels,
+                               .worldView = services_.worldView,
                                .menus = services_.menus,
                                .commands = services_.commands,
                                .mainFrameCommands = services_.mainFrameCommands,

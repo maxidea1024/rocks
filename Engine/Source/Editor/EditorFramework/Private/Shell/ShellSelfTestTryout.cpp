@@ -23,6 +23,8 @@
 #include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
@@ -91,6 +93,11 @@ constexpr StringView TryoutUiFileName = "TryoutGameUi.ppm";
 // 시작 테두리와 마우스 안내 글이 보이는 창이다(눈으로 본다).
 constexpr StringView TryoutStartFileName = "TryoutStart.ppm";
 constexpr StringView TryoutMouseHintFileName = "TryoutMouseHint.ppm";
+constexpr StringView TryoutPanelsFileName = "TryoutPanels.ppm";
+// 게임이 만든 Actor의 이름이다(Outliner가 다른 색으로 보인다).
+constexpr StringView TryoutSpawnedLabel = "Spawned By Game";
+// Outliner가 새 Actor를 모아서 반영할 때까지 도는 프레임 수다.
+constexpr uint32 TryoutPanelFrames = 30;
 constexpr StringView TryoutNewWindowFileName = "TryoutNewWindow.ppm";
 // 안내 글이 다 나타났다고 보는 진하기와 기다릴 시간이다. 나타났다 사라지는 6.5초를 넘는다.
 constexpr float TryoutMouseHintShownAlpha = 0.9f;
@@ -339,7 +346,7 @@ bool SpawnTryoutActor(EditorLevelSession& level, uint64& requestId) noexcept {
 }
 
 // Tryout 설정 문맥 검사다(39장 STD218·ES4b): Tryout Engine 문맥은 셸 문맥과 다른 Tryout 문맥이고,
-// EngineAssets가 에디터 에셋 원천으로 읽는다. 셸 문맥에만 미리보기 언어(설정 struct 필드의 콘솔
+// EngineAssets가 에디터 에셋 소스로 읽는다. 셸 문맥에만 미리보기 언어(설정 struct 필드의 콘솔
 // 이름 — Localization 8.4절 LZ5e2)를 넣고 Tryout 프레임(Tick)을 직접 돌린 뒤 셸 문맥은 셸 값이고
 // Tryout 문맥은 쓰기 전 값 그대로다(Tryout 문맥에 그 설정이 없으면 빈 값 그대로). 프로젝트 파일이
 // 미리보기 언어를 정했을 수 있으므로 쓰기 전 값과 비교한다.
@@ -681,6 +688,59 @@ void CheckTryoutGameUi(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
         [world](Engine&) noexcept { FlushDebugStrings(*world); }));
 }
 
+// Outliner와 Inspector가 게임 World를 보이는지 본다(54.4절). 게임이 Actor를 만들면 그것을 골라
+// 갈무리한다.
+void CheckTryoutPanels(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                       ShellTryout& tryout, const auto& expect) noexcept {
+    EditorWorldView& view = tryout.PanelWorld();
+    World* world = TryoutGameWorld(tryout);
+    if (!expect(world != nullptr && view.ShowsTryout() && view.GetWorld() == world &&
+                    view.Document() != nullptr,
+                "the editor panels show the world of the running game")) {
+        return;
+    }
+
+    ObjectHandle spawned{};
+    (void)tryout.RunInSession(
+        Delegate<void(Engine&)>::CreateLambda([world, &spawned](Engine&) noexcept {
+            auto actor = world->SpawnActor<Actor>();
+            if (actor && world->With<Actor>(actor.Value(), [](Actor& value) noexcept {
+                    return value.SetLabel(TryoutSpawnedLabel);
+                })) {
+                spawned = actor.Value();
+            }
+        }));
+    if (!expect(!spawned.IsNull(), "the running game spawns an actor")) {
+        return;
+    }
+
+    CommandHeader header;
+    header.document = view.Document()->Id();
+    const ObjectHandle handles[] = {spawned};
+    expect(view.Commands()
+               .Select(header, SelectionEdit{.mode = SelectionMode::Replace, .handles = handles})
+               .IsSuccess(),
+           "an actor of the running game can be selected");
+    expect(!view.StructureCommands().DestroyObjects(header, handles).IsSuccess() &&
+               !world->IsPendingDestroy(spawned),
+           "the editor cannot delete an actor of the running game");
+    bool stepped = true;
+    for (uint32 frame = 0; frame < TryoutPanelFrames; ++frame) {
+        stepped = stepped && StepTryoutFrame(windows);
+    }
+
+    ShellImage image(allocator);
+    expect(stepped && CaptureShellWindow(windows, primary, image) &&
+               WriteShellCapture(allocator, image, TryoutPanelsFileName),
+           "the window with the panels of the running game is captured");
+    // 게임이 지우면 선택에서 빠진다.
+    (void)tryout.RunInSession(Delegate<void(Engine&)>::CreateLambda(
+        [world, spawned](Engine&) noexcept { (void)world->DestroyActor(spawned); }));
+    expect(StepTryoutFrames(windows) && view.Document() != nullptr &&
+               view.Document()->Selection().Count() == 0,
+           "an actor the game destroyed leaves the selection");
+}
+
 // 시작 테두리와 마우스 안내 글이다(53.5b절). 안내 글은 시작한 뒤 1.5초에 걸쳐 나타난다.
 void CheckTryoutStart(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                       ShellTryout& tryout, const auto& expect) noexcept {
@@ -931,6 +991,7 @@ bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::U
                        WriteShellCapture(allocator, image, TryoutViewFileName),
                    "the window with the game view is captured");
             CheckTryoutGameUi(allocator, windows, primary, tryout, expect);
+            CheckTryoutPanels(allocator, windows, primary, tryout, expect);
         }
     }
 
@@ -944,6 +1005,8 @@ bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::U
 
     expect(stopped && tryout.Session() == nullptr && tryout.Screen() == nullptr && released,
            "Stop removes the game view and its render target");
+    expect(!tryout.PanelWorld().ShowsTryout(),
+           "the editor panels return to the edited level after Stop");
     CheckTryoutNewWindow(allocator, windows, primary, tryout, scenes, expect);
     tryout.SetFixedFrameDelta(0.0);
     return passed;

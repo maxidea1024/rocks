@@ -274,7 +274,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::ProjectOpenFailed);
     }
 
-    // 프로젝트가 켠 플러그인이다(Docs/Design/ModularGameplay 6.1절): 태그·액션 원천, 편집 Sparks,
+    // 프로젝트가 켠 플러그인이다(Docs/Design/ModularGameplay 6.1절): 태그·액션 소스, 편집 Sparks,
     // Tryout과 모듈들이 이 목록 하나를 본다. 기술자가 깨졌으면 에셋을 열 때 이미 거절됐다.
     ProjectPluginSet plugins;
     if (auto resolved = ResolveToolPlugins(assets.Session().Layout(), plugins); !resolved) {
@@ -641,6 +641,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .types = &assets.Types(),
                                        .kinds = &kinds,
                                        .levels = &levels.Session(),
+                                       .worldView = &tryout.PanelWorld(),
                                        .menus = &menus,
                                        .commands = &commands,
                                        .mainFrameCommands = levels.MainFrameCommandList(),

@@ -471,7 +471,7 @@ Result<void> OutlinerView::BuildCommands() noexcept {
              [self]() noexcept { self->BeginRename(self->CommandUser(), true); }),
          // 고른 것이 Actor나 폴더 하나일 때다(World 줄은 이름이 없다 — 41.4절 2).
          .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
-             return self->worldSource_.IsOpen() && self->tree_ &&
+             return self->AllowsStructure() && self->tree_ &&
                     self->tree_->SelectedKeys().Size() == 1 &&
                     self->model_.FindByKey(self->tree_->SelectedKeys()[0]) != OutlinerNoItem;
          })});
@@ -482,7 +482,7 @@ Result<void> OutlinerView::BuildCommands() noexcept {
             {.execute =
                  Delegate<void()>::CreateLambda([self]() noexcept { self->DeleteSelection(); }),
              .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
-                 return self->worldSource_.IsOpen() &&
+                 return self->AllowsStructure() &&
                         (self->HasSelectedFolder() || LevelSelection::CanDelete(self->Target()));
              })});
     }

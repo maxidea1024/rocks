@@ -169,6 +169,18 @@ public:
     virtual void EndFrame(Engine&) noexcept {
     }
 
+    // world를 끝내기 직전이다(Docs/Design/EngineRuntime 16.10절 ERD252 — UE
+    // FWorldDelegates::OnWorldBeginTearDown의 자리). World와 Actor가 모두 살아 있고 EndPlay를
+    // 부르기 전이다. World 객체를 쥔 호스트 쪽 재료(편집 문서, 화면)를 여기서 놓는다. 쥔 채 두면
+    // World가 끝나지 못하고 파괴를 프레임마다 다시 시도한다. 다시 시도할 때는 부르지 않아 World마다
+    // 한 번이다. 맵을 옮길 때와 엔진을 끝낼 때도 온다. 만들다 실패한 World에는 오지 않는다. 이
+    // 안에서 부른 DestroyWorld는 미뤄진다.
+    //
+    // 사용 예(편집기가 게임 World의 문서를 닫는다):
+    //   void OnWorldEnding(Engine&, World& world) noexcept override { source.Release(world); }
+    virtual void OnWorldEnding(Engine&, World&) noexcept {
+    }
+
     // 게임 스레드가 프레임 가운데에서 멈춰 있다가(스크립트 디버거) 이어 간다
     // (Engine::ResumeAfterStop). 멈춘 동안 쌓인 입력은 여기서 버리게 한다.
     virtual void OnExecutionResumed(Engine&) noexcept {
@@ -290,10 +302,10 @@ struct EngineConfig {
     // Registry·CreateWorld 기본으로 쓴다. 그때 names(한도)가 기본값이 아니면 Initialize가
     // InvalidArgument다(한도는 pool 소유자가 정했다).
     NamePool* sharedNames = nullptr;
-    // 엔진 태그 사전의 원천 폴더다(Docs/Design/TagDictionary.ko.md 7절 — 보통
+    // 엔진 태그 사전의 소스 폴더다(Docs/Design/TagDictionary.ko.md 7절 — 보통
     // 엔진·프로젝트·플러그인 `Config/Tags`). Initialize가 엔진 Registry 전에 폴더마다 `*.json5`를
     // 이름 순으로 읽어 등록된 C++ 선언(ROCKS_DEFINE_TAG)과 함께 사전을 빌드하고 C++ 선언 번호를
-    // 채운다(Engine::Tags). 없는 폴더는 건너뛴다. 원천 오류가 있으면 오류 목록을 로그에 남기고
+    // 채운다(Engine::Tags). 없는 폴더는 건너뛴다. 소스 오류가 있으면 오류 목록을 로그에 남기고
     // Initialize가 InvalidArgument로 실패한다 (깨진 사전으로 게임을 돌리지 않는다). 배열과 글자는
     // Initialize가 끝날 때까지 살아야 한다.
     Span<const StringView> tagDirectories;
@@ -304,7 +316,7 @@ struct EngineConfig {
     // Engine보다 오래 살며 이미 C++ 선언 결합(tags::BindNativeTags)을 마친 사전이어야 한다. 있으면
     // Engine은 사전을 빌드·결합하지 않고 Tags()·CreateWorld 기본으로 쓰며 Shutdown이 결합을 풀지
     // 않는다. tagDirectories·tagFiles와 함께 주거나 결합하지 않은 사전이면 Initialize가 Error
-    // 뒤 InvalidArgument다(원천이 둘·번호가 비었다).
+    // 뒤 InvalidArgument다(소스가 둘·번호가 비었다).
     const tags::TagDictionary* sharedTags = nullptr;
     Span<const EngineSubsystemType> subsystems;
     // 참이면 적재된 모듈이 EngineSubsystemCatalog에 올린 Subsystem을 subsystems 뒤에 붙인다
@@ -733,6 +745,8 @@ private:
         EndPlayReason endReason = EndPlayReason::Quit;
         // 파괴 시도가 실패해 미뤄진 상태다. 첫 실패 프레임부터 센다(WorldDestroyWarnFrames).
         bool destroyDeferred = false;
+        // OnWorldEnding을 이미 불렀다(다시 시도할 때 부르지 않는다).
+        bool endingNoted = false;
         bool destroyWarned = false;
         ErrorCode destroyError = ErrorCode::None;
         uint64 destroyDeferredFrame = 0;

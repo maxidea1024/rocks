@@ -54,4 +54,10 @@ void EditorWorldSource::NotifyWorldChanged() noexcept {
     }
 }
 
+void EditorWorldSource::NotifyWorldAdvanced(bool structureChanged) noexcept {
+    for (usize at = 0; at < worldListeners_.Size(); ++at) {
+        worldListeners_[at]->OnWorldAdvanced(*this, structureChanged);
+    }
+}
+
 } // namespace rocks::editor

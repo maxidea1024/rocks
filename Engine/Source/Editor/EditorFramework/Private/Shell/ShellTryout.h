@@ -8,16 +8,19 @@
 #include "ShellTryoutSparks.h"
 #include "../Tryout/TryoutGameScreen.h"
 #include "../Tryout/TryoutGameWindow.h"
+#include "../Tryout/TryoutWorldSource.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
+#include <EditorBackend/Documents/EditDocumentGate.h>
 #include <EditorBackend/Tryout/TryoutSession.h>
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
 #include <EditorFramework/Shell/ShellTryoutHost.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
+#include <EditorFramework/Worlds/EditorWorldView.h>
 #include <Gameplay/GameStartConfig.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiWindowHost/Window/UiWindowSetListener.h>
@@ -27,6 +30,7 @@ namespace rocks {
 class ModuleLoader;
 class ProjectLayout;
 class ProjectPluginSet;
+class TextContextProviderScope;
 class TextLiteral;
 class TextService;
 
@@ -37,6 +41,12 @@ namespace rocks::config {
 class ConfigContext;
 
 } // namespace rocks::config
+
+namespace rocks::cvar {
+
+class ContextLaneBinding;
+
+} // namespace rocks::cvar
 
 namespace rocks::ui {
 
@@ -67,7 +77,7 @@ class TryoutViewports;
 //
 // Tryout 설정 문맥(39장 STD218 — ES4b, ShellTryoutSettings): 호스트 boot 함수가 있으면 Play마다
 // 둘째 HostSettings를 세워 세션과 같이 쥐고 세션 뒤에 놓는다. Tryout Engine 호출은 그 문맥의 lane
-// 묶음 안에서 돌고 끝나면 셸 스레드는 셸 묶음으로 돌아온다. 그 문맥이 있고 에디터 에셋 원천이 돌면
+// 묶음 안에서 돌고 끝나면 셸 스레드는 셸 묶음으로 돌아온다. 그 문맥이 있고 에디터 에셋 소스가 돌면
 // Tryout Engine에 EngineAssets를 넣는다(39.3절 4). 기능 모듈이 등록한 Tryout 확장
 // (ShellExtensions::RegisterTryoutExtension)의 Subsystem도 넣고 세션의 시작과 끝을 그 확장에
 // 알린다(Docs/Design/AudioSystem 3.60c.3절).
@@ -81,12 +91,13 @@ class TryoutViewports;
 //   ... 주 메뉴 조립: (void)tryout.AttachCommands(app);
 //   ... 프레임 갱신 맨 앞: tryout.Tick();
 //
-// 수명: 로더·레벨·알림·원천은 이 객체보다 오래 산다(레벨 재료 뒤에 만들어 먼저 부순다). 소멸은
+// 수명: 로더·레벨·알림·소스는 이 객체보다 오래 산다(레벨 재료 뒤에 만들어 먼저 부순다). 소멸은
 // 세션을 그 자리에서 끝내고(Shutdown) Tryout 설정 문맥과 엔진 묶음을 놓는다. UI 스레드(로더 스레드)
 // 전용이다.
 class ShellTryout final : public EditorLevelSessionListener,
                           public ShellTryoutState,
                           public ShellTryoutHost,
+                          private EditDocumentGate,
                           private ui::UiWindowSetListener {
 public:
     // settings는 게임 시작 설명을 읽는 셸 설정 문맥이고(없으면 null — 기본 클래스·설정 없는 맵),
@@ -96,7 +107,7 @@ public:
     // 시작 때 settings의 RegionAndLanguageSettings 미리보기 게임 언어로 언어를 고르고(settings가
     // 없거나 그 절이 등록되지 않았으면 원문 언어 — RunShell은 preview가 있으면 settings도 준다)
     // 세션 시작·프레임 동안 기본 공급자로 설치한다(Localization 8.4절 LZ3f3·LZ5e2).
-    // assetSource는 셸 에디터 에셋 원천이고(없으면 null — EngineAssets 없음), settingsBoot는 Tryout
+    // assetSource는 셸 에디터 에셋 소스고(없으면 null — EngineAssets 없음), settingsBoot는 Tryout
     // 설정 문맥을 세우는 호스트 함수다(39장 STD218). extensions는 Tryout 확장을 읽는 등록부다.
     // scripts는 Sparks 프로그램 재료다(ScriptRuntime
     // 35장 32.93절 f-D1 — 비면 스크립트 없음). 모두 이 객체보다 오래 산다.
@@ -111,7 +122,7 @@ public:
     ShellTryout(const ShellTryout&) = delete;
     ShellTryout& operator=(const ShellTryout&) = delete;
 
-    // Sparks 저장 compile을 단다(없으면 null — Play가 원천을 훑는다). 이 객체보다 오래 살거나 먼저
+    // Sparks 저장 compile을 단다(없으면 null — Play가 소스를 훑는다). 이 객체보다 오래 살거나 먼저
     // null로 뗀다(ScriptRuntime 35장 32.97절 b-D8·b-D9, 32.98절 — compile 결과 반영·Play 대기).
     void SetSparksSave(ShellSparksSave* save) noexcept;
 
@@ -243,6 +254,11 @@ public:
         return session_.Get();
     }
 
+    // Outliner와 Inspector가 보는 World다(54장 STD371 — 도는 동안 게임 World, 아니면 편집 World).
+    EditorWorldView& PanelWorld() noexcept {
+        return panelWorld_;
+    }
+
     // 지금 세션의 Tryout 설정 문맥이다(세션이 없거나 boot 함수가 없으면 null — self-test가 Tryout
     // Engine 문맥과 비교한다).
     config::ConfigContext* TryoutSettings() const noexcept;
@@ -267,6 +283,13 @@ private:
     bool ShouldCloseWindow(ui::UiWindow& window) noexcept override;
     Result<void> OnWindowClosing(ui::UiWindow& window, bool closeRequested) noexcept override;
     void OnWindowRemoved(ui::UiWindow& window) noexcept override;
+
+    // EditDocumentGate다(ShellTryoutWorld.cpp): 게임 World를 고치는 명령이 도는 동안 세션에
+    // 들어간다. 오류: 게임 프레임이나 다른 세션 호출 안 Busy, 도는 세션이 없음 NotReady.
+    Result<void> Enter() noexcept override;
+    void Leave() noexcept override;
+    // 에디터 패널이 지금 게임 World를 따라가게 한다. 게임 프레임 밖에서 부른다.
+    void FollowWorld() noexcept;
 
     // Tick 본문이다(재진입 마커 안).
     void TickSession() noexcept;
@@ -316,6 +339,13 @@ private:
     const ShellAssetSource* assetSource_ = nullptr;
     SharedPtr<ui::CommandList> commands_;
     WeakPtr<ui::Application*> app_;
+    // 도는 게임의 World를 보이는 소스와, 그것과 편집 World 가운데 패널에 보일 것을 고르는 소스다.
+    TryoutWorldSource worldSource_;
+    EditorWorldView panelWorld_;
+    // 명령이 세션에 들어간 동안의 게임 글 공급자와 설정 lane 묶음이다.
+    UniquePtr<TextContextProviderScope> gateText_;
+    UniquePtr<cvar::ContextLaneBinding> gateLane_;
+    uint32 gateDepth_ = 0;
     // 세션의 Tryout 설정 문맥이다(STD218 — Engine이 빌리므로 session_보다 먼저 선언해 나중에
     // 부순다. Play마다 새로 세운다).
     ShellTryoutSettings tryoutSettings_;
@@ -364,8 +394,8 @@ private:
     bool engineGroupHeld_ = false;
     bool listening_ = false;
     bool ticking_ = false;
-    // Tick 밖에서 세션에 닿는 중이다(RunInSession, FinishSession). 그 안에서 다시 닿거나 끝내지
-    // 않는다.
+    // Tick 밖에서 세션에 닿는 중이다(RunInSession, FinishSession, Enter). 그 안에서 다시 닿거나
+    // 끝내지 않는다.
     bool inSession_ = false;
     bool reentryReported_ = false;
     bool pendingWorkFailing_ = false;

@@ -13,6 +13,7 @@
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 
 #include <AssetDatabase/ProjectLayout.h>
+#include <Config/CVarAccess.h>
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/String.h>
@@ -77,13 +78,16 @@ ShellTryout::ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevel
                          TextService* preview) noexcept
     : allocator_(allocator), modules_(modules), levels_(levels), notifications_(notifications),
       preview_(preview), settings_(settings), layout_(layout), plugins_(plugins),
-      assetSource_(assetSource), tryoutSettings_(allocator, settings, settingsBoot),
-      scripts_(scripts), sparksReload_(allocator, &ShellTryout::NotifySparksReload, this),
+      assetSource_(assetSource), worldSource_(allocator, *this),
+      panelWorld_(allocator, levels.Session(), worldSource_),
+      tryoutSettings_(allocator, settings, settingsBoot), scripts_(scripts),
+      sparksReload_(allocator, &ShellTryout::NotifySparksReload, this),
       engineSubsystems_(allocator), sessionExtensions_(allocator, extensions),
       preferences_(settings), gameWindow_(allocator), projectName_(allocator),
       backendName_(allocator) {
     // 레벨 재료의 New Level·Open Level 켜짐이 Tryout 상태를 본다(38장 세부 4).
     levels_.SetTryout(this);
+    screenArgs_.worlds = &worldSource_;
 }
 
 ShellTryout::~ShellTryout() noexcept {
@@ -126,6 +130,7 @@ void ShellTryout::FinishSession() noexcept {
     });
     inSession_ = false;
     ReleaseSession();
+    FollowWorld();
 }
 
 bool ShellTryout::EndSessionOf(uint64 extension) noexcept {
@@ -270,6 +275,10 @@ Result<void> ShellTryout::Initialize(const ui::CommandSet& playWorld,
                                         }
                                     }),
                                     .canExecute = Delegate<bool()>::CreateLambda(running)});
+    }
+
+    if (mapped) {
+        mapped = panelWorld_.Initialize();
     }
 
     if (mapped) {
@@ -612,6 +621,7 @@ void ShellTryout::Tick() noexcept {
     ticking_ = true;
     TickSession();
     ticking_ = false;
+    FollowWorld();
     reentryReported_ = false;
 }
 
@@ -785,7 +795,7 @@ void ShellTryout::StartSession() noexcept {
     // Sparks 프로그램이다(ScriptRuntime 35장 32.93절 f-D1): 목록 경로는 부팅 값이라 Tryout 설정
     // 문맥의 봉인 전에 Session 대입으로 넣는다(설계 리뷰 M1). Tryout 설정 문맥도 여기서 세운다
     // (STD218 — 원인 Error는 boot 함수가 남겼다).
-    // 저장 감시가 지금 원천 상태를 알면 훑지 않는다(32.97절 b-D8).
+    // 저장 감시가 지금 소스 상태를 알면 훑지 않는다(32.97절 b-D8).
     const SparksSourceScan* known =
         sparksSave_ != nullptr && sparksSave_->KnowsSources() ? &sparksSave_->LastScan() : nullptr;
     ShellTryoutSparks sparks(allocator_, scripts_, known, &ShellTryout::NotifySparks, this);

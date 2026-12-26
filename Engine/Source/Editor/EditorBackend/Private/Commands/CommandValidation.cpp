@@ -39,6 +39,43 @@ bool ReadsAnyField(const EditConditionProgram& program, Span<const Guid> fields)
     return false;
 }
 
+// 1–4단계다(문은 보지 않는다).
+bool CheckEntry(const EditDocuments& documents, const CommandHeader& header, bool mutates,
+                EditDocument*& document, CommandResult& result, bool allowInteractive,
+                bool allowExclusive) noexcept {
+    document = documents.Find(header.document);
+    if (document == nullptr) {
+        Reject(result, CommandIssue::UnknownDocument);
+        return false;
+    }
+
+    TransactionHistory& history = document->History();
+    if (auto entered = history.CheckCommandEntry(allowInteractive, allowExclusive); !entered) {
+        Reject(result, EntryIssue(entered.Error()), NoTargetIndex, entered.Error());
+        return false;
+    }
+
+    if (mutates && document->IsReadOnly()) {
+        Reject(result, CommandIssue::ReadOnly);
+        return false;
+    }
+
+    if (header.origin == CommandOrigin::Remote && !document->AcceptsRemote()) {
+        Reject(result, CommandIssue::NotPermitted);
+        return false;
+    }
+
+    // 원격 명령이 남의 묶음에 조용히 섞이지 않게 한다(18.6절 4단계).
+    const uint64 open = history.OpenId();
+    if ((header.transactionId != 0 && header.transactionId != open) ||
+        (header.origin == CommandOrigin::Remote && header.transactionId == 0 && open != 0)) {
+        Reject(result, CommandIssue::TransactionMismatch);
+        return false;
+    }
+
+    return true;
+}
+
 } // namespace
 
 CommandResult StartResult(const CommandHeader& header) noexcept {
@@ -77,33 +114,29 @@ CommandIssue EntryIssue(ErrorCode error) noexcept {
 bool CheckDocument(const EditDocuments& documents, const CommandHeader& header, bool mutates,
                    EditDocument*& document, CommandResult& result, bool allowInteractive,
                    bool allowExclusive) noexcept {
-    document = documents.Find(header.document);
-    if (document == nullptr) {
-        Reject(result, CommandIssue::UnknownDocument);
+    if (!CheckEntry(documents, header, mutates, document, result, allowInteractive,
+                    allowExclusive)) {
         return false;
     }
 
-    TransactionHistory& history = document->History();
-    if (auto entered = history.CheckCommandEntry(allowInteractive, allowExclusive); !entered) {
+    // 문이 있는 문서는 값만 고친다(EditDocumentGate).
+    if (document->Gate() != nullptr) {
+        Reject(result, CommandIssue::UnsupportedDocument);
+        return false;
+    }
+
+    return true;
+}
+
+bool CheckDocument(const EditDocuments& documents, const CommandHeader& header, bool mutates,
+                   DocumentEntry& document, CommandResult& result, bool allowInteractive) noexcept {
+    EditDocument* found = nullptr;
+    if (!CheckEntry(documents, header, mutates, found, result, allowInteractive, false)) {
+        return false;
+    }
+
+    if (auto entered = document.Enter(*found); !entered) {
         Reject(result, EntryIssue(entered.Error()), NoTargetIndex, entered.Error());
-        return false;
-    }
-
-    if (mutates && document->IsReadOnly()) {
-        Reject(result, CommandIssue::ReadOnly);
-        return false;
-    }
-
-    if (header.origin == CommandOrigin::Remote && !document->AcceptsRemote()) {
-        Reject(result, CommandIssue::NotPermitted);
-        return false;
-    }
-
-    // 원격 명령이 남의 묶음에 조용히 섞이지 않게 한다(18.6절 4단계).
-    const uint64 open = history.OpenId();
-    if ((header.transactionId != 0 && header.transactionId != open) ||
-        (header.origin == CommandOrigin::Remote && header.transactionId == 0 && open != 0)) {
-        Reject(result, CommandIssue::TransactionMismatch);
         return false;
     }
 

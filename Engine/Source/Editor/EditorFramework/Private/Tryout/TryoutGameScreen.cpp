@@ -1,5 +1,7 @@
 #include "TryoutGameScreen.h"
 
+#include "TryoutWorldSource.h"
+
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Rendering/EditorViewSettings.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
@@ -65,6 +67,12 @@ void TryoutGameScreen::BeginShutdown(Engine&) noexcept {
 
     ui_.Detach();
     input_.Detach();
+}
+
+void TryoutGameScreen::OnWorldEnding(Engine&, World& world) noexcept {
+    if (args_.worlds != nullptr) {
+        args_.worlds->Release(world);
+    }
 }
 
 Result<void> TryoutGameScreen::Open(GameInstanceClient& client) noexcept {

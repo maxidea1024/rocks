@@ -1209,6 +1209,7 @@ Result<void> SceneComponent::LinkParent(ObjectHandle parent, StringView socket) 
     // 부모가 바뀌면 이미 dirty였더라도 새 부모 기준으로 다시 계산하도록 자손까지 표시한다.
     worldDirty_ = false;
     MarkDirty();
+    NoteParentChanged();
     return Result<void>::Success();
 }
 
@@ -1378,8 +1379,10 @@ void SceneComponent::DetachForDestroy() noexcept {
 
     // 루트가 되어 월드 Transform이 바뀌었다(23.3절 통지).
     for (const ObjectHandle child : orphans) {
-        (void)world.With<SceneComponent>(
-            child, [](SceneComponent& component) noexcept { component.NotifyTransformUpdated(); });
+        (void)world.With<SceneComponent>(child, [](SceneComponent& component) noexcept {
+            component.NoteParentChanged();
+            component.NotifyTransformUpdated();
+        });
     }
 }
 

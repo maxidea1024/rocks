@@ -227,7 +227,7 @@ EditCommands::~EditCommands() {
 CommandResult EditCommands::BeginTransaction(const CommandHeader& header,
                                              StringView title) noexcept {
     CommandResult result = StartResult(header);
-    EditDocument* document = nullptr;
+    DocumentEntry document;
     if (!CheckDocument(documents_, header, false, document, result) ||
         CheckRevision(header, *document, result)) {
         return result;
@@ -246,7 +246,7 @@ CommandResult EditCommands::BeginTransaction(const CommandHeader& header,
 
 CommandResult EditCommands::EndTransaction(const CommandHeader& header) noexcept {
     CommandResult result = StartResult(header);
-    EditDocument* document = nullptr;
+    DocumentEntry document;
     if (!CheckDocument(documents_, header, false, document, result)) {
         return result;
     }
@@ -266,7 +266,7 @@ CommandResult EditCommands::EndTransaction(const CommandHeader& header) noexcept
 
 CommandResult EditCommands::CancelTransaction(const CommandHeader& header) noexcept {
     CommandResult result = StartResult(header);
-    EditDocument* document = nullptr;
+    DocumentEntry document;
     if (!CheckDocument(documents_, header, false, document, result)) {
         return result;
     }
@@ -291,7 +291,7 @@ CommandResult EditCommands::SetProperty(const CommandHeader& header,
                                         const FieldValue& value, Array<FieldValue>* conflictValues,
                                         StringView title) noexcept {
     CommandResult result = StartResult(header);
-    EditDocument* document = nullptr;
+    DocumentEntry document;
     if (!CheckDocument(documents_, header, true, document, result)) {
         return result;
     }
@@ -386,7 +386,7 @@ void ReportApplied(const TransactionOutcome& applied, CommandResult& result) noe
 
 CommandResult EditCommands::Undo(const CommandHeader& header) noexcept {
     CommandResult result = StartResult(header);
-    EditDocument* document = nullptr;
+    DocumentEntry document;
     if (!CheckDocument(documents_, header, true, document, result) ||
         CheckRevision(header, *document, result)) {
         return result;
@@ -411,7 +411,7 @@ CommandResult EditCommands::Undo(const CommandHeader& header) noexcept {
 
 CommandResult EditCommands::Redo(const CommandHeader& header) noexcept {
     CommandResult result = StartResult(header);
-    EditDocument* document = nullptr;
+    DocumentEntry document;
     if (!CheckDocument(documents_, header, true, document, result) ||
         CheckRevision(header, *document, result)) {
         return result;
@@ -450,7 +450,7 @@ void WarnUnselectable(const SelectionOutcome& outcome) noexcept {
 CommandResult EditCommands::Select(const CommandHeader& header, const SelectionEdit& edit,
                                    StringView title) noexcept {
     CommandResult result = StartResult(header);
-    EditDocument* document = nullptr;
+    DocumentEntry document;
     if (!CheckDocument(documents_, header, false, document, result)) {
         return result;
     }
@@ -533,6 +533,18 @@ Result<usize> EditCommands::CancelDocumentDrags(DocumentId document) noexcept {
         }
     }
 
+    // 되돌리기도 문서를 고치는 일이다.
+    DocumentEntry entry;
+    for (const UniquePtr<Drag>& drag : drags_) {
+        if (drag->documentId == document) {
+            if (auto entered = entry.Enter(*drag->document); !entered) {
+                return Result<usize>::Failure(entered.Error());
+            }
+
+            break;
+        }
+    }
+
     usize canceled = 0;
     // 회차마다 그 문서의 마지막 끌기를 다시 찾고 포인터로 지운다(취소의 hook·관찰자가 다른 끌기를
     // 지워 칸이 당겨질 수 있다 — ST4e2b1 리뷰 권장 1).
@@ -586,7 +598,7 @@ CommandResult EditCommands::BeginInteractive(const CommandHeader& header,
                                              Span<const ObjectHandle> targets, PropertyPath path,
                                              StringView title) noexcept {
     CommandResult result = StartResult(header);
-    EditDocument* document = nullptr;
+    DocumentEntry document;
     if (!CheckDocument(documents_, header, true, document, result)) {
         return result;
     }
@@ -616,7 +628,7 @@ CommandResult EditCommands::BeginInteractive(const CommandHeader& header,
     }
 
     Drag& drag = *made.Value();
-    drag.document = document;
+    drag.document = document.Get();
     drag.documentId = header.document;
     drag.origin = header.origin;
     Result<void> prepared = drag.targets.TryAppend(targets);
@@ -670,7 +682,7 @@ CommandResult EditCommands::BeginInteractive(const CommandHeader& header,
 CommandResult EditCommands::StepInteractive(const CommandHeader& header, const FieldValue& value,
                                             bool commit) noexcept {
     CommandResult result = StartResult(header);
-    EditDocument* document = nullptr;
+    DocumentEntry document;
     if (!CheckDocument(documents_, header, true, document, result, true)) {
         return result;
     }
@@ -742,7 +754,7 @@ CommandResult EditCommands::CommitInteractive(const CommandHeader& header,
 
 CommandResult EditCommands::CancelInteractive(const CommandHeader& header) noexcept {
     CommandResult result = StartResult(header);
-    EditDocument* document = nullptr;
+    DocumentEntry document;
     // 시작 값으로 되돌리기라 끌기 중 읽기 전용이 된 문서에서도 받는다(CancelDocumentDrags와 같다 —
     // ST4e2b2 리뷰 참고 3).
     if (!CheckDocument(documents_, header, false, document, result, true)) {

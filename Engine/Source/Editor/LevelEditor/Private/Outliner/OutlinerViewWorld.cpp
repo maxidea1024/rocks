@@ -15,6 +15,7 @@
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Menus/MenuBuilder.h>
+#include <World/World.h>
 
 // Outliner 본체의 World 줄 부분이다(Docs/Design/RocksStrata/41-WorldSettingsPanel.ko.md 41.4절 —
 // UE FWorldTreeItem): 이름, 클래스 아이콘, 두 번 누르기, 문맥 메뉴 Hierarchy 묶음.
@@ -29,6 +30,19 @@ constexpr ui::VectorImageKey OutlinerWorldSettingsIcon =
 } // namespace
 
 void OutlinerView::LevelName(String& out) const noexcept {
+    out.Clear();
+    if (const World* world = worldSource_.GetWorld(); ShowsTryout() && world != nullptr) {
+        if (!out.TryAssign(world->Name())) {
+            Log::Warning(LogLevelEditor, "The World row name could not be stored");
+        }
+
+        return;
+    }
+
+    EditLevelName(out);
+}
+
+void OutlinerView::EditLevelName(String& out) const noexcept {
     out.Clear();
     String path(allocator_);
     if (!session_.LevelPath(path)) {
@@ -85,7 +99,7 @@ void OutlinerView::FillWorldSection(ui::MenuBuilder& menu) noexcept {
 bool OutlinerView::CanBrowseToWorld() const noexcept {
     // 저장된 레벨만이다(UE CanBrowseToAsset — 색인에 있는 패키지).
     const AssetId level = session_.LevelId();
-    return menuContext_.browsing != nullptr && menuContext_.assets != nullptr &&
+    return !ShowsTryout() && menuContext_.browsing != nullptr && menuContext_.assets != nullptr &&
            level != AssetId{} && menuContext_.assets->Service().Index().FindById(level).IsOk();
 }
 

@@ -128,6 +128,15 @@ void SceneComponent::UnlinkParent() noexcept {
     parent_ = {};
     attachParent_ = {};
     attachSocket_.Clear();
+    NoteParentChanged();
+}
+
+void SceneComponent::NoteParentChanged() noexcept {
+    const ObjectHandle owner = GetOwner();
+    World& world = GetWorld();
+    if (world.RootOf(owner) == Handle()) {
+        world.NoticeAnnouncedActor(ActorNoticeKind::AttachmentChanged, owner, ObjectHandle{});
+    }
 }
 
 void SceneComponent::LeaveDestroyedParent(ObjectHandle newParent) noexcept {

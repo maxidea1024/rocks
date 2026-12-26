@@ -21,6 +21,7 @@
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
+#include <EditorFramework/Worlds/EditorWorldView.h>
 #include <EditorShellApi/EditorShell.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAsset.h>
@@ -60,13 +61,18 @@ Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context,
         return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
     }
 
+    // Tryout이 돌면 게임 World를 보인다(54장 STD371).
+    EditorWorldSource& worlds = context.worldView != nullptr
+                                    ? static_cast<EditorWorldSource&>(*context.worldView)
+                                    : static_cast<EditorWorldSource&>(*context.levels);
     auto panel =
         SharedPtr<OutlinerView>::TryMake(context.allocator, context.allocator, *context.levels,
-                                         *context.levels, context.shaper, context.assets);
+                                         worlds, context.shaper, context.assets);
     if (!panel) {
         return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
     }
 
+    panel.Value()->SetWorldView(context.worldView);
     panel.Value()->SetMenus(context.menus);
     panel.Value()->SetCommands(context.commands);
     // World 줄이 World Settings 패널을 연다(41장 41.4절 4).

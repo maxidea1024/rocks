@@ -1,6 +1,6 @@
 # Rocks Strata — 54. Tryout World 보기와 조종 놓기(ST10d 상세 설계)
 
-개정 2(2026-12-27 — ST10d1a 구현). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
+개정 3(2026-12-27 — ST10d1b 구현). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
 
 ## 54. Tryout World 보기
 
@@ -54,23 +54,28 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 ```
 
 - `EditorWorldSource`: `IsOpen`, `GetWorld`, `Document`, `Level`, `Types`, `Commands`, `StructureCommands`, `Generation`, `AddListener`, `RemoveListener`, `RequestFrame`, `RequestFrameSelection`. 관찰자 목록은 기반 클래스가 쥔다.
-- `EditorWorldSourceListener`의 알림은 셋이다.
+- `EditorWorldSourceListener`의 알림은 넷이다.
   - `OnWorldReleasing`: 앞 World를 곧 놓는다. 문서와 World가 아직 살아 있다. 패널은 여기서 구독을 풀고 World를 가리키는 것을 버린다. 뒤에 World가 사라지든(레벨 닫기) 살아 있든(보일 World 바꾸기) 같은 코드로 끝난다.
   - `OnWorldChanged`: 새 World를 준다. 열린 것이 없을 수도 있다.
   - `OnFrameRequested`: 레벨 viewport가 고른 것에 화면을 맞춘다.
+  - `OnWorldAdvanced`: 도는 World가 한 프레임을 지났다. Actor나 컴포넌트가 생기거나 없어졌거나 Actor의 부모가 바뀌었는지를 함께 준다.
 - 열려 있던 끌기 기록은 World를 놓는 쪽이 `OnWorldReleasing` 뒤에 취소한다. 패널은 끌던 상태만 버린다.
 - 레벨 파일에 묶인 화면(창 제목, World Settings, 섬네일)은 `EditorLevelSessionListener`로 듣는다. 둘 다 알릴 때는 이쪽이 먼저다.
-- `TryoutWorldSource`는 셸 Tryout이 쥔다. 세션이 Running이 되면 지금 World의 문서를 열고, World가 사라지기 전에 닫는다. 게임 프레임마다 죽은 선택을 뺀다(`SelectionSet::Prune`).
-- 값 명령이 부르는 게임 코드(`PostEditChange`)는 세션 안에서 돈다(`ShellTryoutHost::RunInSession`). 세션이 바쁘면 명령은 Busy로 거부된다.
+- `TryoutWorldSource`는 셸 Tryout이 쥔다. 세션이 Running이 되면 지금 World의 문서를 열고, World가 끝나기 전에 닫는다(`EngineLoopHooks::OnWorldEnding` — EngineRuntime 16.10절). 게임 프레임마다 죽은 선택을 뺀다(`SelectionSet::Prune`). 구조가 바뀐 것은 World의 Actor 관찰자로 안다.
+- `EditorWorldView`는 `EditorFramework/Worlds`에 있다. 자기도 `EditorWorldSource`라 패널은 어느 쪽을 보는지 몰라도 된다. 보일 World가 바뀌면 앞 World가 닫힌 것과 같은 차례로 알린다. Tryout에 고정한 채 끝나면 `Auto`로 돌아간다.
+- Tryout 문서에는 문(`EditDocumentGate`)이 달린다. 값 명령은 문을 지나 세션 안에서 돈다. 명령이 부르는 게임 코드(`PostEditChange`)가 게임의 언어와 설정을 본다. 세션이 바쁘면 명령은 Busy로 거부된다. 구조 명령과 그래프 명령은 문이 있는 문서를 받지 않는다(STD373).
 
 ### 54.4 Outliner와 Inspector
 
 1. Tryout이 시작되면 둘은 Tryout World로 바뀌고, 끝나면 편집 World로 돌아온다(`Auto`). Outliner의 설정 메뉴에서 고정할 수 있다. 고정한 값은 저장하지 않는다.
 2. 편집 World의 선택은 그 문서에 그대로 남는다. 돌아오면 다시 보인다.
-3. Tryout World에만 있는 Actor의 이름은 노란색이다(테마 색 하나).
-4. 이름 바꾸기, 끌어서 붙이기, 폴더, 지우기, 배치 메뉴는 Tryout World에서 꺼진다. 찾기, 정렬, 펼치기, 고르기는 그대로다.
-5. 게임 도중 Actor가 생기고 사라지는 것은 목록에 모아서 반영한다. 정렬은 1초에 한 번까지만 다시 한다(UE와 같다).
-6. Inspector의 값은 게임이 바꾸면 따라 바뀐다. 프레임마다 다시 읽는 것은 보이는 줄뿐이다.
+3. Tryout World에만 있는 Actor의 이름은 노란색이다(UE와 같은 색). 같은 Entity Guid의 Actor가 편집 World에 없으면 그렇다.
+4. 이름 바꾸기, 끌어서 붙이기, 폴더, 지우기, 보이기 눈, 배치 메뉴는 Tryout World에서 꺼진다. 찾기, 정렬, 펼치기, 고르기는 그대로다. 행을 Inspector의 참조 필드로 끄는 것도 된다.
+5. Tryout World에서는 모든 Level의 Actor를 한 목록에 보인다. 게임이 만든 Actor는 맵의 Level이 아니라 영구 Level에 있다.
+6. 게임 도중 Actor가 생기고 사라지는 것은 목록에 모아서 반영한다. 다시 만드는 데 든 시간의 10배를 쉬므로 큰 World에서도 프레임 시간의 10분의 1을 넘게 쓰지 않는다. 숨은 탭은 다시 보일 때 만든다.
+7. Inspector의 값은 게임이 바꾸면 따라 바뀐다. 다시 읽는 간격은 목록과 같은 규칙이다. 컴포넌트가 바뀌면 트리도 바뀐다.
+8. 두 World를 오가도 접은 줄과 스크롤은 그대로다. 짝이 되는 Actor는 줄의 키가 같다.
+9. World 줄의 이름은 `{Level} (Editor)`와 `{Level} (Tryout)`이다.
 
 ### 54.5 조종 놓기와 잡기
 
@@ -110,6 +115,8 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 ### 54.9 한계와 UE와 다른 점
 
 - Tryout World에서 Actor를 지우거나 복제할 수 없다(STD373).
+- 잠근 Inspector는 보는 World가 바뀌면 풀린다. UE는 편집 World의 객체를 계속 보인다.
+- 고르기는 World마다 따로다. Tryout이 시작돼도 편집 World에서 고른 Actor의 짝을 고르지 않는다(놓을 때 고르는 것은 54.5절).
 - UE의 Update In PIE 설정(끄면 Outliner가 게임 도중 갱신을 멈춘다)은 넣지 않는다. 갱신을 모아서 하므로 끌 까닭이 없다. 큰 레벨에서 느리면 다시 본다.
 - Keep Simulation Changes의 애니메이션 저장은 스켈레탈 메시 녹화가 생긴 뒤에 한다.
 
@@ -119,3 +126,4 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 |---|---|---|
 | 1 | 2026-12-27 | 설계: STD370–STD376, 단계 ST10d1a–ST10d5 |
 | 2 | 2026-12-27 | ST10d1a 구현: `EditorWorldSource`와 관찰자를 뽑고 Outliner, Inspector, 레벨 viewport를 옮김. 문서 구독은 World가 살아 있을 때 푼다 |
+| 3 | 2026-12-27 | ST10d1b 구현: `TryoutWorldSource`, `EditorWorldView`, `EditDocumentGate`, `OnWorldAdvanced`, Outliner와 Inspector의 전환. 목록과 값을 다시 읽는 간격을 걸린 시간으로 정함 |

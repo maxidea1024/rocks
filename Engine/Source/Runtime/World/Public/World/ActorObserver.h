@@ -44,6 +44,11 @@ enum class ActorNoticeKind : uint8 {
     // 바꾼 것은 ComponentAdded에서 읽는다. OnEnable이나 스크립트의 Awake·Enable에서 바꾸면
     // ComponentAdded보다 먼저 온다.
     ComponentReplicationChanged,
+    // Starting을 보낸 Actor의 루트가 다른 부모에 붙었거나 부모에서 떨어졌다(UE
+    // GEngine->OnLevelActorAttached·OnLevelActorDetached). 같은 부모의 다른 socket으로 옮긴 것은
+    // 오지 않는다. 새 부모는 읽을 수 있지만 위치는 아직 앞 부모 기준일 수 있다. 부모가 없어져
+    // 떨어진 것도 온다.
+    AttachmentChanged,
 };
 
 struct ActorNotice {
