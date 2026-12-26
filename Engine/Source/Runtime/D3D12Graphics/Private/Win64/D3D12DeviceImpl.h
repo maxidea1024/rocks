@@ -677,9 +677,10 @@ public:
     // 2D texture SRV를 쓴다. plane은 깊이·스텐실·비디오 plane 선택이다.
     // 패스 끝 MSAA resolve다(EndFrame, 잠금 안).
     void ResolveAttachments() noexcept;
-    // attachment (mip, slice)의 RTV·DSV를 handle 칸에 쓴다(3D RTV의 slice는 깊이 면 z).
+    // attachment (mip, slice)의 RTV·DSV를 handle 칸에 쓴다(3D RTV의 slice는 깊이 면 z). RTV는
+    // sliceCount로 이어진 층이나 깊이 면을 함께 담을 수 있다.
     void WriteRenderTargetView(const TextureRecord& record, uint32 mipLevel, uint32 slice,
-                               D3D12_CPU_DESCRIPTOR_HANDLE handle) noexcept;
+                               D3D12_CPU_DESCRIPTOR_HANDLE handle, uint32 sliceCount = 1) noexcept;
     void WriteDepthStencilView(const TextureRecord& record, uint32 mipLevel, uint32 slice,
                                bool readOnly, D3D12_CPU_DESCRIPTOR_HANDLE handle) noexcept;
     Result<TextureHandle> CreateWritableTextureView(TextureHandle texture, TextureRecord& source,
@@ -736,6 +737,9 @@ public:
     Result<void> UpdateTextureRegion(TextureHandle handle, uint32 mipLevel,
                                      const TextureRegion2D& region, uint64 sourceRowPitch,
                                      Span<const uint8> pixels) noexcept override;
+
+    Result<void> ClearRenderTexture(TextureHandle texture,
+                                    const ClearColor& color) noexcept override;
 
     Result<GpuFencePoint> SubmitUploads() noexcept override;
 

@@ -130,6 +130,50 @@ Result<void> D3D11Device::UpdateTextureRegion(TextureHandle handle, uint32 mipLe
     return PushUpload(op);
 }
 
+// 기록 중이 아니므로 쌓인 업로드를 먼저 실행하고 immediate context에서 바로 지운다. view는 mip마다
+// 모든 층(3D는 깊이 면)을 담는다.
+Result<void> D3D11Device::ClearRenderTexture(TextureHandle handle,
+                                             const ClearColor& color) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    platform::LockGuard lock(gate_);
+    const TextureRecord* record = textures_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (record->view || !record->renderTarget || record->sampleCount > 1) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto uploads = FlushUploadsLocked();
+    if (!uploads) {
+        return Result<void>::Failure(uploads.Error());
+    }
+
+    const bool volume = record->dimension == TextureDimension::Texture3D;
+    const float values[4] = {color.r, color.g, color.b, color.a};
+    for (uint32 level = 0; level < record->mipLevels; ++level) {
+        ComRef<ID3D11RenderTargetView> view;
+        const uint32 count = volume ? MipExtent(record->depth, level) : record->slices;
+        const HRESULT created = CreateAttachmentView(*record, level, 0, view, count);
+        if (FAILED(created)) {
+            return Fail("CreateRenderTargetView (clear)", created);
+        }
+
+        immediate_->ClearRenderTargetView(view.Get(), values);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<GpuFencePoint> D3D11Device::SubmitUploads() noexcept {
     auto owner = ownership_.Check();
     if (!owner) {

@@ -174,6 +174,58 @@ Result<void> GlesDevice::UpdateTextureRegion(TextureHandle handle, uint32 mipLev
     return Result<void>::Success();
 }
 
+// (mip, 층)마다 임시 framebuffer에 붙여 지운다(ES에는 텍스처를 바로 지우는 명령이 없다).
+Result<void> GlesDevice::ClearRenderTexture(TextureHandle handle,
+                                            const ClearColor& color) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    const TextureRecord* record = textures_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (record->isView || !record->renderTarget || record->sampleCount > 1) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!MakeCurrentForResources()) {
+        return Fail("cannot make the OpenGL context current");
+    }
+
+    // clear는 쓰기 mask와 scissor를 따른다.
+    ResetPassState();
+    GLuint framebuffer = 0;
+    gl_.GenFramebuffers(1, &framebuffer);
+    gl_.BindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
+    const GLenum drawBuffer = GL_COLOR_ATTACHMENT0;
+    gl_.DrawBuffers(1, &drawBuffer);
+    const bool volume = record->dimension == TextureDimension::Texture3D;
+    Result<void> outcome = Result<void>::Success();
+    for (uint32 level = 0; outcome && level < record->mipLevels; ++level) {
+        const uint32 layers = volume ? MipExtent(record->depth, level) : record->slices;
+        for (uint32 layer = 0; layer < layers; ++layer) {
+            AttachTextureLevel(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, *record, level, layer);
+            if (gl_.CheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+                outcome = Fail("render texture clear framebuffer is incomplete");
+                break;
+            }
+
+            ClearColorBuffer(0, record->format, color);
+        }
+    }
+
+    gl_.BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    gl_.DeleteFramebuffers(1, &framebuffer);
+    return outcome;
+}
+
 Result<GpuFencePoint> GlesDevice::SubmitUploads() noexcept {
     auto owner = ownership_.Check();
     if (!owner) {

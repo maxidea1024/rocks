@@ -499,6 +499,52 @@ Result<void> VulkanDevice::UpdateTextureRegion(TextureHandle handle, uint32 mipL
     return Result<void>::Success();
 }
 
+// 업로드 기록에 vkCmdClearColorImage 하나를 쌓는다(모든 mip과 layer, 3D는 모든 깊이 면). 전송
+// 명령이라 render pass가 필요 없고, 이미지는 모두 전송 대상 용도로 만든다.
+Result<void> VulkanDevice::ClearRenderTexture(TextureHandle handle,
+                                              const ClearColor& color) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    platform::LockGuard lock(gate_);
+    const TextureRecord* record = textures_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (record->isView || !record->renderTarget || record->sampleCount > 1 ||
+        !record->heap.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto opened = OpenUploadList();
+    if (!opened) {
+        return opened;
+    }
+
+    for (uint32 level = 0; level < record->mipLevels; ++level) {
+        MipLayerBarriers(upload_, *record, record->committed, level,
+                         ResourceAccess::CopyDestination, false);
+    }
+
+    const VkClearColorValue value = ClearValueOf(record->format, color);
+    const VkImageSubresourceRange range = {record->aspect, 0, record->mipLevels, 0, record->slices};
+    functions_.vkCmdClearColorImage(upload_, record->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                    &value, 1, &range);
+    for (uint32 level = 0; level < record->mipLevels; ++level) {
+        MipLayerBarriers(upload_, *record, record->committed, level,
+                         ResourceAccess::CopyDestination, true);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<GpuFencePoint> VulkanDevice::SubmitUploads() noexcept {
     auto owner = ownership_.Check();
     if (!owner) {

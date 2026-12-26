@@ -138,6 +138,77 @@ Result<void> MetalDevice::UpdateTextureRegion(TextureHandle handle, uint32 mipLe
     return PushUpload(op);
 }
 
+// 쌓인 업로드를 먼저 commit하고, (mip, 층)마다 비어 있는 render pass의 load clear로 지운다. pass는
+// command buffer 하나에 담는다.
+Result<void> MetalDevice::ClearRenderTexture(TextureHandle handle,
+                                             const ClearColor& color) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    platform::LockGuard lock(gate_);
+    const TextureRecord* record = textures_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (record->view || !record->renderTarget || record->sampleCount > 1) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto uploads = FlushUploadsLocked();
+    if (!uploads) {
+        return Result<void>::Failure(uploads.Error());
+    }
+
+    const bool volume = record->dimension == TextureDimension::Texture3D;
+    @autoreleasepool {
+        id<MTLCommandBuffer> commands = [queue_.Get() commandBuffer];
+        if (commands == nil) {
+            return Fail("MTLCommandQueue commandBuffer (clear)");
+        }
+
+        for (uint32 level = 0; level < record->mipLevels; ++level) {
+            const uint32 layers = volume ? MipDepth(*record, level) : record->slices;
+            for (uint32 layer = 0; layer < layers; ++layer) {
+                MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+                MTLRenderPassColorAttachmentDescriptor* target =
+                    [[pass colorAttachments] objectAtIndexedSubscript:0];
+                [target setTexture:record->texture.Get()];
+                [target setLevel:level];
+                if (volume) {
+                    [target setDepthPlane:layer];
+                } else {
+                    [target setSlice:layer];
+                }
+
+                [target setLoadAction:MTLLoadActionClear];
+                [target setStoreAction:MTLStoreActionStore];
+                [target setClearColor:MTLClearColorMake(color.r, color.g, color.b, color.a)];
+                id<MTLRenderCommandEncoder> encoder =
+                    [commands renderCommandEncoderWithDescriptor:pass];
+                if (encoder == nil) {
+                    return Fail("MTLCommandBuffer renderCommandEncoder (clear)");
+                }
+
+                [encoder endEncoding];
+            }
+        }
+
+        auto committed = CommitCommands(commands);
+        if (!committed) {
+            return Result<void>::Failure(committed.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<GpuFencePoint> MetalDevice::SubmitUploads() noexcept {
     auto owner = ownership_.Check();
     if (!owner) {

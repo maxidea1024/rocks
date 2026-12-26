@@ -255,6 +255,80 @@ Result<void> D3D12Device::UpdateTextureRegion(TextureHandle handle, uint32 mipLe
     return Result<void>::Success();
 }
 
+// 업로드 기록에 지우기를 쌓는다. 제출한 상태에서 render target 상태로 바꿨다가 되돌린다(상태
+// 중립). RTV는 mip마다 모든 층(3D는 깊이 면)을 담고, 기록 중이 아니라 비어 있는 패스용 칸을
+// 쓴다(RTV는 기록할 때 읽힌다).
+Result<void> D3D12Device::ClearRenderTexture(TextureHandle handle,
+                                             const ClearColor& color) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    platform::LockGuard lock(gate_);
+    const TextureRecord* record = textures_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (record->view || !record->renderTarget || record->sampleCount > 1 ||
+        !record->heap.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto opened = OpenUploadList();
+    if (!opened) {
+        return opened;
+    }
+
+    const D3D12_RESOURCE_STATES first = record->committed.At(0, 0);
+    bool uniform = true;
+    for (uint32 index = 1; index < record->committed.Count(); ++index) {
+        uniform = uniform && record->committed[index] == first;
+    }
+
+    const auto transition = [&](bool toTarget) noexcept {
+        const auto move = [&](uint32 subresource, D3D12_RESOURCE_STATES resting) noexcept {
+            if (resting == D3D12_RESOURCE_STATE_RENDER_TARGET) {
+                return;
+            }
+
+            const D3D12_RESOURCE_BARRIER barrier =
+                TransitionSubresource(record->resource.Get(), subresource,
+                                      toTarget ? resting : D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                      toTarget ? D3D12_RESOURCE_STATE_RENDER_TARGET : resting);
+            uploadList_->ResourceBarrier(1, &barrier);
+        };
+        if (uniform) {
+            move(D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, first);
+            return;
+        }
+
+        for (uint32 slice = 0; slice < record->slices; ++slice) {
+            for (uint32 level = 0; level < record->mipLevels; ++level) {
+                move(d3d12::SubresourceIndex(level, slice, 0, record->mipLevels, record->slices),
+                     record->committed.At(level, slice));
+            }
+        }
+    };
+    transition(true);
+    const bool volume = record->dimension == TextureDimension::Texture3D;
+    const float values[4] = {color.r, color.g, color.b, color.a};
+    const D3D12_CPU_DESCRIPTOR_HANDLE view = rtvs_.Cpu(scratchRtvs_[0]);
+    for (uint32 level = 0; level < record->mipLevels; ++level) {
+        WriteRenderTargetView(*record, level, 0, view,
+                              volume ? MipExtent(record->depth, level) : record->slices);
+        uploadList_->ClearRenderTargetView(view, values, 0, nullptr);
+    }
+
+    transition(false);
+    return Result<void>::Success();
+}
+
 Result<GpuFencePoint> D3D12Device::SubmitUploads() noexcept {
     auto owner = ownership_.Check();
     if (!owner) {

@@ -391,6 +391,8 @@ public:
     Result<void> UpdateTextureRegion(TextureHandle texture, uint32 mipLevel,
                                      const TextureRegion2D& region, uint64 sourceRowPitch,
                                      Span<const uint8> pixels) noexcept override;
+    Result<void> ClearRenderTexture(TextureHandle texture,
+                                    const ClearColor& color) noexcept override;
     Result<GpuFencePoint> SubmitUploads() noexcept override;
     UploadStats UploadStatistics() const noexcept override;
     Result<StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;
@@ -515,6 +517,8 @@ private:
     // FramebufferTexture2D, cube는 면 대상, 2D 배열·cube 배열·3D는 FramebufferTextureLayer다.
     void AttachTextureLevel(GLenum target, GLenum attachment, const TextureRecord& record,
                             uint32 mipLevel, uint32 slice) noexcept;
+    // 묶인 그리기 framebuffer의 색 버퍼 하나를 형식에 맞는 값으로 지운다.
+    void ClearColorBuffer(uint32 drawBuffer, PixelFormat format, const ClearColor& clear) noexcept;
     // SetDrawConstants 거부(묶인 파이프라인 없음, 크기가 선언과 다름)의 InvalidArgument다.
     Result<void> RejectDrawConstantSize(bool pipelineBound, usize bytes,
                                         uint32 drawConstantBytes) noexcept;

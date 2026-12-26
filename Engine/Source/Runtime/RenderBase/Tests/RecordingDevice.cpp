@@ -132,6 +132,23 @@ Result<void> RecordingDevice::UpdateTextureRegion(TextureHandle texture, uint32 
     return Result<void>::Success();
 }
 
+Result<void> RecordingDevice::ClearRenderTexture(TextureHandle texture,
+                                                 const graphics::ClearColor& color) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    if (!textures_.IsValid(texture.slot)) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    pendingUpload_ = true;
+    lastClear_ = color;
+    Record(Op::ClearRenderTexture, 0);
+    return Result<void>::Success();
+}
+
 Result<GpuFencePoint> RecordingDevice::SubmitUploads() noexcept {
     if (!pendingUpload_) {
         return Result<GpuFencePoint>::Success(GpuFencePoint{});

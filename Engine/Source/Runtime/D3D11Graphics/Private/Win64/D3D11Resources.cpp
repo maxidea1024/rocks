@@ -492,22 +492,22 @@ Result<TextureHandle> D3D11Device::CreateTexture(const TextureDesc& desc,
 }
 
 HRESULT D3D11Device::CreateAttachmentView(const TextureRecord& record, uint32 mipLevel,
-                                          uint32 slice,
-                                          ComRef<ID3D11RenderTargetView>& out) noexcept {
+                                          uint32 slice, ComRef<ID3D11RenderTargetView>& out,
+                                          uint32 sliceCount) noexcept {
     D3D11_RENDER_TARGET_VIEW_DESC view = {};
     view.Format = MappingOf(record.format).rtv;
     if (record.sampleCount > 1 && record.dimension == TextureDimension::Texture2DArray) {
         // MSAA 배열의 층 하나다(텍스처 GX2 나머지 C부).
         view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DMSARRAY;
         view.Texture2DMSArray.FirstArraySlice = slice;
-        view.Texture2DMSArray.ArraySize = 1;
+        view.Texture2DMSArray.ArraySize = sliceCount;
     } else if (record.sampleCount > 1) {
         view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DMS;
     } else if (record.dimension == TextureDimension::Texture3D) {
         view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE3D;
         view.Texture3D.MipSlice = mipLevel;
         view.Texture3D.FirstWSlice = slice;
-        view.Texture3D.WSize = 1;
+        view.Texture3D.WSize = sliceCount;
     } else if (record.dimension == TextureDimension::Texture2D) {
         view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
         view.Texture2D.MipSlice = mipLevel;
@@ -515,7 +515,7 @@ HRESULT D3D11Device::CreateAttachmentView(const TextureRecord& record, uint32 mi
         view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
         view.Texture2DArray.MipSlice = mipLevel;
         view.Texture2DArray.FirstArraySlice = slice;
-        view.Texture2DArray.ArraySize = 1;
+        view.Texture2DArray.ArraySize = sliceCount;
     }
 
     return device_->CreateRenderTargetView(record.texture.Get(), &view, out.Out());

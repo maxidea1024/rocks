@@ -327,6 +327,8 @@ public:
     Result<void> UpdateTextureRegion(TextureHandle texture, uint32 mipLevel,
                                      const TextureRegion2D& region, uint64 sourceRowPitch,
                                      Span<const uint8> pixels) noexcept override;
+    Result<void> ClearRenderTexture(TextureHandle texture,
+                                    const ClearColor& color) noexcept override;
     Result<GpuFencePoint> SubmitUploads() noexcept override;
     UploadStats UploadStatistics() const noexcept override;
     Result<StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;
@@ -609,9 +611,10 @@ private:
     // CPU 사본 constantValues_ 전체를 상수 버퍼에 WRITE_DISCARD로 쓴다.
     void WriteConstants() noexcept;
     // attachment (mip, slice)의 RTV·DSV를 만든다(배열·cube는 2D 배열 view의 층 하나, 3D RTV는 깊이
-    // 면 하나, 텍스처 GX2 C부).
+    // 면 하나, 텍스처 GX2 C부). RTV는 sliceCount로 이어진 층이나 깊이 면을 함께 담을 수 있다.
     HRESULT CreateAttachmentView(const TextureRecord& record, uint32 mipLevel, uint32 slice,
-                                 ComRef<ID3D11RenderTargetView>& out) noexcept;
+                                 ComRef<ID3D11RenderTargetView>& out,
+                                 uint32 sliceCount = 1) noexcept;
     HRESULT CreateAttachmentView(const TextureRecord& record, uint32 mipLevel, uint32 slice,
                                  bool readOnly, ComRef<ID3D11DepthStencilView>& out) noexcept;
     void ApplyVertexBuffer(uint32 stream) noexcept;

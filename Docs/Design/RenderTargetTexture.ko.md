@@ -138,7 +138,7 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 3. 같은 작업이 모든 층과 mip을 clear 색으로 지운다. GPU가 쓰는 텍스처의 처음 내용은 정해지지 않으므로 지우기 전에 읽히는 때가 없어야 한다.
 4. 통지가 오면 Ready다. `TextureRenderInfo`에 `isRenderTarget`과 `supportsStorage`를 더한다.
 
-- **지우는 방법.** 패스의 load clear는 mip과 층 하나씩이라, 층 2048개에 mip 12개면 패스가 24,576개다. RT2에서 `Device::ClearRenderTexture(handle, 색)`을 더한다. D3D11과 D3D12는 mip마다 모든 층을 담은 render target view 하나를, Vulkan은 `vkCmdClearColorImage` 한 번을, GLES는 (mip, 층)마다 `glClearBuffer`를 쓴다. 색은 float 넷이나 정수 넷이다.
+- **지우는 방법.** 패스의 load clear는 mip과 층 하나씩이라, 층 2048개에 mip 12개면 패스가 24,576개다. RT2에서 `Device::ClearRenderTexture(handle, 색)`을 더한다. D3D11과 D3D12는 mip마다 모든 층을 담은 render target view 하나를, Vulkan은 `vkCmdClearColorImage` 한 번을, GLES와 Metal은 (mip, 층)마다 지우기를 쓴다. 색은 패스의 clear와 같은 `ClearColor`(float 넷)이고, 정수 형식이면 패스처럼 정수로 바꾼다. 에셋의 clear 색도 float이라 정수 색을 따로 받지 않는다. 소유 스레드가 기록 밖에서만 부른다(기록 중이면 `Busy`). GLES는 기록 중인 패스의 framebuffer를 바꾸지 않고는 지울 수 없기 때문이다. 앞서 쌓은 업로드 뒤, 다음 제출보다 먼저 실행된다.
 - mip이 둘 이상이고 형식이 compute를 받으면 storage 용도도 켠다(UE `GetCreateFlags`). 이때도 `supportsStorage`는 거짓이다. 밖에서 UAV로 쓰는 것은 여전히 거절한다.
 - 같은 에셋을 여러 World가 쓰면 GPU 텍스처는 하나다(UE와 같다).
 

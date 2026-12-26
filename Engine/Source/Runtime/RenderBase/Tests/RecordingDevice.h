@@ -57,6 +57,8 @@ public:
         UpdateTexture,
         // value는 (mip << 32) | 원본 byte다. 사각형은 LastTextureRegion()이다.
         UpdateTextureRegion,
+        // 색은 LastRenderTextureClear()다.
+        ClearRenderTexture,
         UploadFromStaging,
         RequestReadback,
         WriteTimestamp,
@@ -432,6 +434,8 @@ public:
     Result<void> UpdateTextureRegion(graphics::TextureHandle texture, uint32 mipLevel,
                                      const graphics::TextureRegion2D& region, uint64 sourceRowPitch,
                                      Span<const uint8> pixels) noexcept override;
+    Result<void> ClearRenderTexture(graphics::TextureHandle texture,
+                                    const graphics::ClearColor& color) noexcept override;
     Result<graphics::GpuFencePoint> SubmitUploads() noexcept override;
     graphics::UploadStats UploadStatistics() const noexcept override;
     Result<graphics::StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;
@@ -458,6 +462,11 @@ public:
 
     uint64 LastTextureRegionPitch() const noexcept {
         return lastRegionPitch_;
+    }
+
+    // 마지막 ClearRenderTexture의 색이다.
+    graphics::ClearColor LastRenderTextureClear() const noexcept {
+        return lastClear_;
     }
 
     // readback이 돌려줄 byte 값이다(시험이 결과를 알아본다).
@@ -912,6 +921,7 @@ private:
     CpuStaging stagingSource_;
     graphics::StagingPool staging_;
     uint8 readbackFill_ = 0;
+    graphics::ClearColor lastClear_{};
     graphics::TextureRegion2D lastRegion_{};
     uint64 lastRegionPitch_ = 0;
     graphics::TimestampRing timestamps_;

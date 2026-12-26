@@ -199,6 +199,9 @@ struct TextureRecord {
 // 접근 상태의 image layout이다(VulkanAccess.cpp LayoutFor — native 접근이 지금 상태를 알린다).
 VkImageLayout ImageLayoutOf(ResourceAccess access, VkImageAspectFlags aspect) noexcept;
 
+// 색 clear 값이다. 형식의 셰이더 값 계열로 쓴다(정수 형식은 D3D처럼 실수를 정수로 바꾼 값).
+VkClearColorValue ClearValueOf(PixelFormat format, const ClearColor& clear) noexcept;
+
 // mip level의 깊이 면 수다(3D만 1보다 크다).
 inline uint32 MipDepth(const TextureRecord& record, uint32 level) noexcept {
     return record.dimension == TextureDimension::Texture3D ? MipExtent(record.depth, level) : 1u;
@@ -565,6 +568,8 @@ public:
     Result<void> UpdateTextureRegion(TextureHandle texture, uint32 mipLevel,
                                      const TextureRegion2D& region, uint64 sourceRowPitch,
                                      Span<const uint8> pixels) noexcept override;
+    Result<void> ClearRenderTexture(TextureHandle texture,
+                                    const ClearColor& color) noexcept override;
     Result<GpuFencePoint> SubmitUploads() noexcept override;
     UploadStats UploadStatistics() const noexcept override;
     Result<StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;
