@@ -26,7 +26,7 @@ namespace names = plume_emitter_properties_port;
 // VM bool 표현이다(5장 — 참 = 모든 비트, 거짓 = 0).
 constexpr int32 VmTrue = -1;
 constexpr int32 VmFalse = 0;
-constexpr uint32 Axes = 3;
+constexpr uint32 BoundsAxes = 3;
 // GetBounds·GetFixedBounds 출력 차례: Valid, Local Min xyz, Local Max xyz.
 constexpr uint32 BoundsValidOutput = 0;
 constexpr uint32 BoundsMinOutput = 1;
@@ -59,15 +59,15 @@ ErrorCode GetLocalSpaceRows(const PlumeVmExternalContext& context) noexcept {
 void WriteBoundsRows(const PlumeVmExternalContext& context, const PlumeBounds& bounds) noexcept {
     const bool valid = bounds.valid;
     // UE FVector3f(FVector): double 성분을 float로 반올림한다.
-    const float minimum[Axes] = {valid ? static_cast<float>(bounds.min.x) : 0.0f,
-                                 valid ? static_cast<float>(bounds.min.y) : 0.0f,
-                                 valid ? static_cast<float>(bounds.min.z) : 0.0f};
-    const float maximum[Axes] = {valid ? static_cast<float>(bounds.max.x) : 0.0f,
-                                 valid ? static_cast<float>(bounds.max.y) : 0.0f,
-                                 valid ? static_cast<float>(bounds.max.z) : 0.0f};
+    const float minimum[BoundsAxes] = {valid ? static_cast<float>(bounds.min.x) : 0.0f,
+                                       valid ? static_cast<float>(bounds.min.y) : 0.0f,
+                                       valid ? static_cast<float>(bounds.min.z) : 0.0f};
+    const float maximum[BoundsAxes] = {valid ? static_cast<float>(bounds.max.x) : 0.0f,
+                                       valid ? static_cast<float>(bounds.max.y) : 0.0f,
+                                       valid ? static_cast<float>(bounds.max.z) : 0.0f};
     for (int32 row = 0; row < context.RowCount(); ++row) {
         context.SetOutputInt(BoundsValidOutput, row, valid ? VmTrue : VmFalse);
-        for (uint32 axis = 0; axis < Axes; ++axis) {
+        for (uint32 axis = 0; axis < BoundsAxes; ++axis) {
             context.SetOutputFloat(BoundsMinOutput + axis, row, minimum[axis]);
             context.SetOutputFloat(BoundsMaxOutput + axis, row, maximum[axis]);
         }
