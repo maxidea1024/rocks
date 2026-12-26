@@ -8,6 +8,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <RenderData/RenderLightDesc.h>
+#include <Renderer/LightShadowRule.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/VoxelConeTracing.h>
 #include <ShaderCore/ShaderParameterTypes.h>
@@ -128,6 +129,8 @@ struct ShadowSettings {
     float polyteLodBias = 1.0f;
     // whole-scene 그림자 캐시(43.5c절 BW3a)다.
     ShadowCacheSettings cache;
+    // 굽지 않은 정적 광원의 미리 보기 그림자(30.6.6절 RS7e2)다.
+    UnbuiltShadowSettings unbuilt;
     // 대기 광원 그림자 표본(UE r.SkyAtmosphere.SampleLightShadowmap 기본 1 — Renderer 44.5d절
     // VC4b2)이다. 켜져 있고 광원이 castShadowsOnClouds나 castShadowsOnAtmosphere(53.6절)이면 마지막
     // CSM 단의 경계 구를 첫 단 near부터 잡고, castShadowsOnAtmosphere면 대기가 그 단을 읽는다.

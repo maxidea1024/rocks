@@ -60,6 +60,7 @@ StaticMeshRenderData {
 }
 StaticMeshRenderLod {
   screenSize      : float                          // 쿠킹 프로파일 값(5.5.2절 8)
+  lightmapLod     : uint32                         // 구운 조명을 찾을 LOD 번호(아래)
   vertexCount     : uint32
   data            : BulkDataRef                    // 이 LOD의 stream·index를 이은 덩어리 하나(스트리밍 단위, 서버 쿠킹은 비움)
   positions       : MeshRenderStream { format = Float3 }
@@ -76,6 +77,7 @@ MeshRenderStream { uint32 vertexFormat;  // GraphicsTypes VertexFormat 번호, 0
                    uint64 offset, byteSize }      // data 안 구간(offset은 16 byte 배수)
 ```
 
+- `lightmapLod`는 굽기 결과에서 이 LOD를 찾는 번호다. 굽기와 쿠킹은 같은 선택(`SelectLodInputs`)으로 LOD를 만들므로 쿠킹한 LOD의 번호와 같다. 줄일 기준이 없어 앞 LOD를 빼면 둘 다 번호를 당긴다. LOD들이 정적 조명을 함께 쓰는 메시는 모두 0이다(Renderer 30.6.11절).
 - 정점 형식은 GraphicsTypes `VertexFormat`의 고정 번호표다(VertexFormat.h:49-70). 번호를 `uint32`로 저장하고 로드 때 검증한다(enum 순서 값을 직렬화하지 않는 RenderBase 10.4절 규칙). `PackedNormal` 패킹은 Core `VertexPacking.h`를 쓴다.
 - 정점 색은 8비트 sRGB로 부호화한다(UE와 같다 — StaticMeshBuilder.cpp:1704-1708). 형식은 쿠킹 프로필에 따라 D3D·Vulkan은 `Bgra8Unorm`, OpenGL ES는 `UByte4Unorm`이다(VertexFormat.h:43 주석, RenderBase 10.4절).
 - UV 두 채널을 한 정점 속성에 묶는 이유: UV 8채널 + 영향 8개 + tangent·색·위치를 각자 속성으로 두면 정점 속성 상한 16(RenderBase 10절)을 채워 인스턴스 stream을 둘 자리가 없다. UE도 UV를 쌍으로 묶는다.

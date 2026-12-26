@@ -142,9 +142,6 @@ struct MaterialTraitsDesc {
     ROCKS_PROPERTY(Edit, Category = "Mobile", DisplayName = "Use Lightmap Directionality",
                    EnableIf = "domain == MaterialDomain::Surface")
     bool lightmapDirectionality = true;
-    // 읽지 않는 옛 칸이다. 굴절을 쓰는지는 refractionMethod가 정한다(MaterialSystem 5.6.1절 개정
-    // 172 — UsesDistortion). 이 칸을 쓰는 다른 작업이 병합되면 지운다.
-    ROCKS_PROPERTY() bool usesDistortion = false;
     ROCKS_PROPERTY(Edit, Category = "Refraction")
     RefractionMethod refractionMethod = RefractionMethod::None;
     ROCKS_PROPERTY(Edit, Category = "Refraction")

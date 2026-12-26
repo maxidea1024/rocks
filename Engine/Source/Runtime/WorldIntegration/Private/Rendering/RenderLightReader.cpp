@@ -61,6 +61,19 @@ uint32 ChannelBits(const LightingChannels& channels) noexcept {
            (channels.channel2 ? 4u : 0u);
 }
 
+render::RenderLightMobility ToRenderMobility(ComponentMobility mobility) noexcept {
+    switch (mobility) {
+    case ComponentMobility::Static:
+        return render::RenderLightMobility::Static;
+    case ComponentMobility::Stationary:
+        return render::RenderLightMobility::Stationary;
+    case ComponentMobility::Movable:
+        break;
+    }
+
+    return render::RenderLightMobility::Movable;
+}
+
 // −X축(광원이 비추는 방향의 반대)과 그에 수직인 Z축이다(UE −GetDirection·광원 Z축, scale 제외).
 void FillFrame(const LightComponent& light, render::RenderLightDesc& desc) noexcept {
     const Vec3d forward = light.Direction();
@@ -92,13 +105,13 @@ void FillCommon(const LightComponent& light, render::RenderLightDesc& desc,
     desc.diffuseScale = light.DiffuseScale();
     desc.indirectLightingScale = math::Max(light.IndirectLightingIntensity(), 0.0f);
     desc.lightingChannels = ChannelBits(light.LightingChannels());
-    // 그림자(Renderer 26.2절 — 정적 그림자는 bake 단계라 동적만). Static 광원은 동적 그림자가
-    // 없다(UE — 정적 광원은 bake만).
+    // 그림자(Renderer 26.2·30.6.6절)다. 구운 결과는 장면 서브시스템이 채운다.
     // 해상도 배율 0도 그림자가 없다(UE — 해상도 0인 그림자는 만들지 않는다).
     const float shadowResolutionScale = light.ShadowResolutionScale();
-    desc.castShadows = light.CastsShadows() && light.CastsDynamicShadows() &&
-                       light.Mobility() != ComponentMobility::Static &&
-                       shadowResolutionScale > 0.0f;
+    desc.castShadows =
+        light.CastsShadows() && light.CastsDynamicShadows() && shadowResolutionScale > 0.0f;
+    desc.castStaticShadows = light.CastsShadows() && light.CastsStaticShadows();
+    desc.mobility = ToRenderMobility(light.Mobility());
     desc.transmission = light.HasTransmission();
     // 물체별 반투명 그림자(Renderer 52.12절 TLV6c — UE CastTranslucentShadows)다.
     desc.castTranslucentShadows = light.CastsTranslucentShadows();

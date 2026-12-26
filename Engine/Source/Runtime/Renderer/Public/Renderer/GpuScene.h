@@ -9,12 +9,17 @@
 #include <Core/Math/Vector3.h>
 #include <Graphics/DeviceTypes.h>
 #include <RenderData/RenderMeshDesc.h>
+#include <RenderData/RenderStaticLightingDesc.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
 // GPU Scene의 CPU 부분이다(Docs/Design/Renderer 22.7절, 21.7절 항목). 장면마다 하나이고 렌더러가
 // 장면 적용 뒤 Update를 부른다. GPU 행은 장면 행과 따로 배정한다(작은 번호 먼저). 제거한 인스턴스의
 // GPU 행은 해제 프레임과 함께 격리하고 해제 프레임 + 프레임 slot 수 이후에만 다시 준다(완료 기준
 // (c)). 행이 없으면 인스턴스는 대기 목록(장면 행 순)에 들어가고 대기가 남은 프레임마다 Log Error다.
+//
+// 라이트맵(30.6.3절 RS7e1)을 가진 인스턴스는 GPU 행을 하나 더 받아 라이트맵 자료를 둔다. 두 행은
+// 함께 배정하고 함께 격리한다(둘 다 받을 수 없으면 기다린다). 인스턴스 항목이 라이트맵 행 번호를
+// 갖는다.
 //
 // 업로드: Update가 이번 프레임에 올릴 GPU 행(변경 행·이번에 배정된 행·해제한 행)의 항목을 GPU 행
 // 순으로 채우고 이어진 행을 구간으로 묶는다. UploadGpuScene이 구간마다 Device::UpdateBuffer를
@@ -42,6 +47,9 @@ inline constexpr uint32 NoGpuSceneRow = 0xFFFF'FFFFu;
 // GPU 행 → 장면 행 값에서 바깥 행(장면 밖 테이블 — 45.2.3절 TNR1)을 가리키는 bit다(장면 행 번호는
 // RenderIdIndexLimit 미만이라 겹치지 않는다).
 inline constexpr uint32 ExternalGpuSceneRowBit = 0x8000'0000u;
+// GPU 행 → 장면 행 값에서 라이트맵 행(30.6.3절 RS7e1)을 가리키는 bit다. 나머지 bit는 그 라이트맵을
+// 쓰는 장면 행이다.
+inline constexpr uint32 LightmapGpuSceneRowBit = 0x4000'0000u;
 // 설정 render.gpu_scene.max_instances의 기본값이다(50 MB — 22.7절 결정 RA4).
 inline constexpr uint32 DefaultGpuSceneMaxInstances = 262144;
 
@@ -121,6 +129,11 @@ public:
         return sceneRow < gpuRowOf_.Size() ? gpuRowOf_[sceneRow] : NoGpuSceneRow;
     }
 
+    // 장면 행의 라이트맵 GPU 행이다(라이트맵이 없거나 기다리는 행이면 NoGpuSceneRow).
+    uint32 LightmapRowOf(uint32 sceneRow) const noexcept {
+        return sceneRow < lightmapRowOf_.Size() ? lightmapRowOf_[sceneRow] : NoGpuSceneRow;
+    }
+
     // Scene slot instanceCount다(배정된 GPU 행 최대 번호 + 1 — 한 번이라도 배정된 행의 최대).
     uint32 InstanceCount() const noexcept {
         return highWater_;
@@ -171,6 +184,12 @@ private:
     void ReleaseQuarantine(uint64 frame) noexcept;
     uint32 TakeFreeRow() noexcept;
     void Quarantine(uint32 gpuRow, uint64 frame) noexcept;
+    // 장면 행이 가진 GPU 행(인스턴스와 라이트맵)을 모두 격리한다.
+    void QuarantineSceneRow(uint32 sceneRow, uint64 frame) noexcept;
+    // 새 GPU 행 count개를 지금 모두 줄 수 있는가다.
+    bool HasFreeRows(uint32 count) const noexcept;
+    // GPU 행을 받아 value(장면 행 값)를 적고 올릴 행에 넣는다(HasFreeRows가 참일 때만 부른다).
+    uint32 AssignRow(uint32 value) noexcept;
     void BuildUpload(const RenderScene& scene, const RenderMeshTable& meshes,
                      const PolyteSectionTable* sections) noexcept;
 
@@ -181,6 +200,8 @@ private:
         bool live = false;
     };
 
+    // sceneRowOf_ 값이 라이트맵 행이면 그 장면 행, 아니면 NoGpuSceneRow다.
+    static uint32 LightmapSceneRow(uint32 value) noexcept;
     // sceneRowOf_ 값이 바깥 행이면 그 번호, 아니면 NoGpuSceneRow다.
     uint32 ExternalIndexOf(uint32 gpuRow) const noexcept;
     // gpuRow가 번호 index의 잡힌 바깥 행인가다.
@@ -190,6 +211,8 @@ private:
     uint32 frameSlots_;
     // 장면 행 → GPU 행이다.
     Array<uint32> gpuRowOf_;
+    // 장면 행 → 라이트맵 GPU 행이다.
+    Array<uint32> lightmapRowOf_;
     // GPU 행 → 장면 행이다(빈 행은 NoGpuSceneRow).
     Array<uint32> sceneRowOf_;
     // 다시 줄 수 있는 GPU 행(내림차순 — 끝이 가장 작다)과 아직 한 번도 주지 않은 첫 행이다.
@@ -221,14 +244,21 @@ private:
 };
 
 // 행을 Polyte로 그릴 수 있으면 그 메시의 PolytePageStreaming 행이고, 아니면 NoPolyteMesh다. 메시,
-// 인스턴스 플래그, 머티리얼 구성만 본다(Docs/Design/Polyte 1.3절 1·3·5).
+// 인스턴스 플래그, 라이트맵, 머티리얼 구성만 본다(Docs/Design/Polyte 1.3절 1·3·5·6).
 ROCKS_RENDERER_API uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
                                       const RenderMeshTable& meshes) noexcept;
 
 // GPU Scene 항목 하나(float4 12개 — 21.7절)를 채운다. out은 GpuSceneInstanceFloat4Count개다.
+// 라이트맵 행 번호는 GpuScene이 뒤에 적는다(여기서는 없음 0이다).
 ROCKS_RENDERER_API void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow,
                                           const RenderMeshTable& meshes, shader::ShaderFloat4* out,
                                           const PolyteSectionTable* sections = nullptr) noexcept;
+
+// 라이트맵 행 하나(30.6.3절 RS7e1)를 채운다. highQuality는 atlas의 인코딩이고 out은
+// GpuSceneInstanceFloat4Count개다.
+ROCKS_RENDERER_API void PackGpuSceneLightmapRow(const RenderStaticLightingDesc& lighting,
+                                                bool highQuality,
+                                                shader::ShaderFloat4* out) noexcept;
 
 // 업로드 구간마다 buffer에 Device::UpdateBuffer를 부르고 성공하면 scene.MarkUploaded()다(offset =
 // 첫 행 × 12 × 16 byte). 오류: 장치 오류(앞 구간은 이미 올라갔다 — 마커를 세우지 않아 다음 Update가
