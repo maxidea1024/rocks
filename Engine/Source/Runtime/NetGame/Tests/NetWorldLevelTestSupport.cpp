@@ -199,8 +199,8 @@ bool IsQuiet(const GameLogCounter& logs) noexcept {
     const bool quiet = logs.warnings == 0 && logs.errors == 0 && logs.replicationErrors == 0 &&
                        logs.replicationWarnings == 0;
     if (!quiet) {
-        printf("  %u warnings and %u errors, %u and %u below\n", logs.warnings, logs.errors,
-               logs.replicationWarnings, logs.replicationErrors);
+        printf("  %u warnings and %u errors, %u and %u below. The last: %s\n", logs.warnings,
+               logs.errors, logs.replicationWarnings, logs.replicationErrors, logs.last);
     }
 
     return quiet;

@@ -1277,6 +1277,13 @@ void NetServerReplication::NoteTouch(uint32 index, NetTouch why) noexcept {
     }
 }
 
+void NetServerReplication::MarkTouched(NetObjectId id, NetTouch why) noexcept {
+    RequireNotSending();
+    if (IsRegistered(id)) {
+        NoteTouch(id.Index(), why);
+    }
+}
+
 void NetServerReplication::NoteChanged(uint32 index, NetStateRef part) noexcept {
     Slot& slot = slots_[index];
     if (!slot.untouched) {

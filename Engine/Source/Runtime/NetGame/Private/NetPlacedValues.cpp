@@ -120,6 +120,10 @@ NetPlacedJudgement NetPlacedValues::Judge(World& world, NetReplicatedTypes& type
         return NetPlacedJudgement{.touch = NetTouch::NotJudged};
     }
 
+    if (linked_) {
+        return NetPlacedJudgement{.touch = NetTouch::Linked};
+    }
+
     // 더하지 못했거나 게임이 뺀 것이다. 자기 필드로 가는, 자리가 없는 component만 상태 객체가 없다.
     for (const KeptComponent& kept : components_) {
         const bool sent = kept.replicated || kept.ownFields;

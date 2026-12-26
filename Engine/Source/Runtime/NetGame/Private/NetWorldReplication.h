@@ -177,6 +177,10 @@ private:
 
     // 놓인 actor의 저장된 값을 담아 둔다. 담지 못하면 그 Actor는 언제나 보낸다.
     void KeepPlaced(ObjectHandle actor) noexcept;
+    // World가 저장된 연결로 referrer의 path 자리를 채우기 바로 앞이다. 복제하는 자리면 그 Actor는
+    // 손댄 것이 된다. 언제나 채우게 한다.
+    static bool OnEntityLink(void* owner, World& world, ObjectHandle referrer,
+                             Span<const PathStep> path) noexcept;
     // 새로 등록한 구성원이 저장된 그대로인지 가린다. 배치와 상태를 쓴 뒤, BeginPass 바로 앞에
     // 부른다.
     void JudgePlaced() noexcept;

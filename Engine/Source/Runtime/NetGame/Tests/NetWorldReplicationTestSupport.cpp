@@ -41,6 +41,16 @@ Result<void> GameLogCounter::Write(const LogEvent& event) noexcept {
     replicationErrors += below && event.level == LogLevel::Error;
     replicationWarnings += below && event.level == LogLevel::Warning;
     replicationNotes += below && event.level == LogLevel::Info;
+    if ((ours || below) && (event.level == LogLevel::Warning || event.level == LogLevel::Error)) {
+        const usize size = event.message.ByteCount() < sizeof(last) - 1 ? event.message.ByteCount()
+                                                                        : sizeof(last) - 1;
+        for (usize index = 0; index < size; ++index) {
+            last[index] = event.message.Data()[index];
+        }
+
+        last[size] = '\0';
+    }
+
     return Result<void>::Success();
 }
 

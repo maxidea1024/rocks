@@ -53,6 +53,12 @@ public:
     Result<void> TryKeep(World& world, NetReplicatedTypes& types, ObjectHandle actor,
                          Span<const PlacedNetPart> saved) noexcept;
 
+    // 담은 뒤에 저장된 연결이 복제 필드를 채웠다. 게임이 곧바로 비우면 담은 값과 같아 보이지만,
+    // 같은 연결을 가진 클라이언트는 채운 채로 있다. 그래서 언제나 보낸다.
+    void MarkLinked() noexcept {
+        linked_ = true;
+    }
+
     // object는 담은 Actor의 등록이다.
     NetPlacedJudgement Judge(World& world, NetReplicatedTypes& types,
                              const NetServerReplication& replication,
@@ -90,6 +96,7 @@ private:
     ObjectHandle actor_{};
     ObjectHandle root_{};
     bool follows_ = false; // ActorReplication::replicateTransform
+    bool linked_ = false;  // MarkLinked
     // 루트와, 복제하는 component다.
     Array<KeptComponent> components_;
     // Actor와, 자기 복제 필드가 있는 component다.

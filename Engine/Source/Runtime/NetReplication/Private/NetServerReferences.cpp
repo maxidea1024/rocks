@@ -283,9 +283,18 @@ bool NetServerReferences::HasObject(const NetObjectReference& reference) noexcep
 }
 
 void NetServerReferences::WarnUnreplicated(ObjectHandle object) noexcept {
+    if (directory_ != nullptr && directory_->IsEnded(object)) {
+        return;
+    }
+
     const auto type = registry_->AcquireType(access_, object);
     if (!type || table_->Find(type.Value().Id()) != NetSchemaTable::NotFound ||
         warned_.Contains(type.Value().Id())) {
+        return;
+    }
+
+    // 파괴한 객체도 회수할 때까지는 타입을 답한다. 필드가 아직 갖고 있는 것은 잘못이 아니다.
+    if (!registry_->TryPin<Object>(access_, object)) {
         return;
     }
 

@@ -63,6 +63,10 @@ public:
         return Result<NetPlacedLookup>::Success(found);
     }
 
+    bool IsEnded(ObjectHandle object) const noexcept override {
+        return !ended.IsNull() && object == ended;
+    }
+
     uint64 Revision() const noexcept override {
         return revision;
     }
@@ -85,6 +89,7 @@ public:
         places_.PushBack(Place{.name = name, .object = object});
     }
 
+    ObjectHandle ended; // 이쪽에서 없어지는 중이다
     uint64 revision = 1;
     ErrorCode error = ErrorCode::None;
     // 물을 때마다 다른 이름이다. 이름표를 채운다.
@@ -573,6 +578,32 @@ TEST(NetPlacedReference_OneRecordCarriesManyNames) {
     // 레코드가 크다는 말뿐이다.
     CHECK((logs.warnings == 1 && logs.errors == 0));
     CHECK(text.Contains("A record of", StringComparison::CaseSensitive));
+}
+
+// 없어지는 중이거나 이미 파괴한 객체를 아직 가리키는 필드는 잘못이 아니다. 알리지 않고 null로 간다.
+TEST(NetPlacedReference_EndedTargetsAreNotReported) {
+    ReplicationTypes types;
+    LogCounter logs(types.allocator);
+    PlacedRig rig(types);
+    rig.OpenHere();
+    auto plain = rig.server.Make<ReplicatedLinksChild>();
+    rig.there.ended = plain.Handle();
+    rig.Point(plain.Handle());
+    rig.Exchange();
+    CHECK((logs.warnings == 0 && logs.errors == 0));
+
+    rig.there.ended = {};
+    REQUIRE(rig.server.registry.RequestDestroy(rig.server.access, plain.Handle()));
+    rig.Point(rig.door.Handle());
+    rig.Exchange();
+    rig.Point(plain.Handle());
+    rig.Exchange();
+    CHECK((logs.warnings == 0 && logs.errors == 0));
+
+    auto alive = rig.server.Make<ReplicatedLinksChild>();
+    rig.Point(alive.Handle());
+    rig.Exchange();
+    CHECK((logs.warnings == 1 && logs.errors == 0));
 }
 
 // 두 쪽의 이름표 번호가 달라도 상태의 합과 글은 같다.

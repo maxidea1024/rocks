@@ -17,6 +17,7 @@ enum class NetTouch : uint8 {
     Component, // component의 켜짐·보임·복제 표지
     Structure, // 부분을 더하거나 뺐다
     Owner,     // 소유 연결이나 조종 연결이 있다
+    Linked,    // 다른 레벨을 가리키는 저장된 참조를 채웠다
     Group,     // 그룹, 필터, 필드의 문
     Memory,    // 담아 둘 메모리가 없었다
     Disabled,  // net.repl.skip_untouched가 꺼져 있다

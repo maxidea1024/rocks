@@ -19,6 +19,7 @@ public:
     // 없앤 것은 없다.
     Result<NetPlacedName> Describe(ObjectHandle object) noexcept override;
     Result<NetPlacedLookup> Find(const NetPlacedName& name) noexcept override;
+    bool IsEnded(ObjectHandle object) const noexcept override;
     uint64 Revision() const noexcept override;
 
 private:

@@ -59,6 +59,12 @@ Result<NetPlacedLookup> NetPlacedObjects::Find(const NetPlacedName& name) noexce
         NetPlacedLookup{.object = same ? object : ObjectHandle{}, .layoutDiffers = !same});
 }
 
+bool NetPlacedObjects::IsEnded(ObjectHandle object) const noexcept {
+    const ObjectHandle actor = world_.GetOwningActor(object);
+    return !actor.IsNull() && (world_.IsPendingDestroy(actor) || world_.IsPendingDestroy(object) ||
+                               world_.IsActorGoneOnClients(actor));
+}
+
 uint64 NetPlacedObjects::Revision() const noexcept {
     return world_.PlacedRevision();
 }

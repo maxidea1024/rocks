@@ -75,7 +75,8 @@ TEST(NetPlacedLink_LevelObjectsAreFound) {
                                    MountOf(server, door),
                                    link.Member(Side::Server, LevelIdle),
                                    server.FindActorByEntityId(link.near.entities[LevelDormant]),
-                                   ArmOf(server, plain)};
+                                   ArmOf(server, plain),
+                                   ArmOf(server, flagged)};
     for (const ObjectHandle target : placed) {
         CHECK((!target.IsNull() && link.server.Server().IsPlaced(target).Value()));
         link.Point(target);
@@ -84,14 +85,14 @@ TEST(NetPlacedLink_LevelObjectsAreFound) {
     }
 
     // 번호로 가는 것들이다.
-    for (const ObjectHandle target :
-         {plain, MountOf(server, plain), flagged, ArmOf(server, flagged)}) {
+    for (const ObjectHandle target : {plain, MountOf(server, plain), flagged}) {
         CHECK(!link.server.Server().FindReference(target).IsNull());
         link.Point(target);
         link.Sync();
         CHECK((!link.Target().IsNull() && link.Agrees()));
     }
 
+    CHECK(IsQuiet(link.logs));
     // 실행 중에 생긴 것과 그 component, 놓인 Actor에 더한 component는 이쪽에서 찾을 길이 없다.
     const ObjectHandle spawned = link.server.Spawn(ObjectTypeIdOf<PlacedActor>(), false);
     for (const ObjectHandle target :
@@ -101,6 +102,10 @@ TEST(NetPlacedLink_LevelObjectsAreFound) {
         link.Sync();
         CHECK((link.Target().IsNull() && link.Agrees()));
     }
+
+    // 셋 가운데 arm의 타입만 복제 표에 없다. 타입마다 한 번 알린다.
+    CHECK((link.logs.replicationWarnings == 1 && link.logs.replicationErrors == 0));
+    CHECK((link.logs.warnings == 0 && link.logs.errors == 0));
 
     // 한 객체의 여러 자리다.
     PlacedSwitch& there = link.Get(Side::Server);
@@ -116,7 +121,7 @@ TEST(NetPlacedLink_LevelObjectsAreFound) {
     const PlacedSwitch& here = link.Get(Side::Client);
     CHECK((!here.doors[0].Handle().IsNull() && here.doors[1].Handle().IsNull()));
     CHECK((!here.doors[2].Handle().IsNull() && !here.wire.target.Handle().IsNull()));
-    CHECK((link.Agrees() && IsQuiet(link.logs)));
+    CHECK((link.Agrees() && link.logs.replicationWarnings == 1));
 }
 
 // 받은 참조는 다른 받은 값처럼 알린다.
@@ -172,7 +177,13 @@ TEST(NetPlacedLink_EndedTargetsLeaveTheField) {
 
                 // 파괴를 기다리는 동안에도 가리키지 않는다.
                 CHECK(link.Exchange());
-                CHECK(link.Target().IsNull());
+                const bool left = link.Target().IsNull();
+                CHECK(left);
+                if (!left) {
+                    printf("  side %u, aim %u, end %u\n", static_cast<uint32>(side),
+                           static_cast<uint32>(aim), static_cast<uint32>(end));
+                }
+
                 link.Sync();
                 CHECK((link.Target().IsNull() && link.Agrees()));
                 CHECK(IsQuiet(link.logs));
@@ -282,7 +293,9 @@ TEST(NetPlacedLink_LevelsComeInAnyOrder) {
     link.Sync();
     CHECK((link.Target() == link.Door(Side::Client) && link.Agrees()));
 
-    // 서버가 문의 레벨을 다시 올리면 옛 handle은 아무것도 아니다.
+    // 서버가 문의 레벨을 다시 올리면 옛 handle은 아무것도 아니다. 이 시험은 클라이언트의 레벨을
+    // 다시 올릴 길을 두지 않으므로 그 말만 한 번 듣는다.
+    CHECK(IsQuiet(link.logs));
     REQUIRE(
         link.Server().DestroyLevel(link.Server().GetActorLevel(link.Door(Side::Server)).Value()));
     REQUIRE(!link.OpenFar(Side::Server).IsNull());
@@ -290,7 +303,9 @@ TEST(NetPlacedLink_LevelsComeInAnyOrder) {
     CHECK((link.Target().IsNull() && link.Agrees()));
     link.Point(link.Door(Side::Server));
     link.Sync();
-    CHECK((link.Target() == link.Door(Side::Client) && link.Agrees() && IsQuiet(link.logs)));
+    CHECK((link.Target() == link.Door(Side::Client) && link.Agrees()));
+    CHECK((link.logs.errors == 1 && link.logs.warnings == 0));
+    CHECK((link.logs.replicationErrors == 0 && link.logs.replicationWarnings == 0));
 }
 
 // 편입만 하고 시작하지 않은 레벨의 것은 아직 가리키지 않는다. 시작하면 다시 쓴다.
@@ -544,16 +559,30 @@ TEST(NetPlacedLink_ParentsAreNumbersOnly) {
     CHECK(PlacementOf(link.server, rider).parent.Handle().IsNull());
     CHECK(link.Matches(rider));
 
+    // 문과 함께 놓인 것은 문이 번호를 받는 동안에만 문에 붙는다. 실행 중에 생긴 rider는 문의
+    // 레벨이 없는 연결에도 가므로 언제나 월드 자리다.
+    const ObjectHandle plain = link.Member(Side::Server, LevelPlain);
+    AttachActor(server, plain, ArmOf(server, door));
+    MoveActor(server, plain, Vec3d(0.0, 20.0, 0.0));
+    link.Sync();
+    CHECK(PlacementOf(link.server, plain).parent.Handle().IsNull());
+    CHECK(link.Matches(plain));
+
     // 문의 복제를 켰다 끄는 패스에도 상대 값이 배치 참조와 섞이지 않는다.
     for (uint32 round = 0; round < 2; ++round) {
         REQUIRE(link.server.SetReplicated(door, true));
         link.Sync();
-        CHECK((link.Matches(rider) && !PlacementOf(link.server, rider).parent.Handle().IsNull()));
+        CHECK((link.Matches(plain) && !PlacementOf(link.server, plain).parent.Handle().IsNull()));
+        CHECK((link.Matches(rider) && PlacementOf(link.server, rider).parent.Handle().IsNull()));
         REQUIRE(link.server.SetReplicated(door, false));
         CHECK(link.Step());
-        CHECK(IsNear(LocationOf(link.Client(), link.Remote(rider)), LocationOf(server, rider),
-                     WorldTolerance));
+        for (const ObjectHandle attached : {rider, plain}) {
+            CHECK(IsNear(LocationOf(link.Client(), link.Remote(attached)),
+                         LocationOf(server, attached), WorldTolerance));
+        }
+
         link.Sync();
+        CHECK((link.Matches(plain) && PlacementOf(link.server, plain).parent.Handle().IsNull()));
         CHECK((link.Matches(rider) && PlacementOf(link.server, rider).parent.Handle().IsNull()));
     }
 
@@ -633,14 +662,89 @@ TEST(NetPlacedLink_SavedLinksAreFilledUntilTheServerSpeaks) {
     CHECK((link.Target() == link.Member(Side::Client, LevelIdle) && HasLocalLinks(link)));
     CHECK(IsQuiet(link.logs));
 
-    // 문의 셀을 다시 올려도 받은 필드는 서버의 것이다. 받지 않은 필드만 새 문을 가리킨다.
+    // 문의 셀을 다시 올려도 받은 필드는 서버의 것이다. 손댄 객체는 전체가 오므로 서버가 말하지 않던
+    // 자리도 이제 서버의 null이다. 복제하지 않는 필드만 새 문을 가리킨다.
     REQUIRE(link.Client().DestroyLevel(link.Client().GetActorLevel(here).Value()));
     link.Sync();
     REQUIRE(!link.OpenFar(Side::Client).IsNull());
     link.Sync();
     CHECK((link.Target() == link.Member(Side::Client, LevelIdle) && HasLocalLinks(link)));
-    CHECK((link.Get(Side::Client).doors[1].Handle() == link.Door(Side::Client)));
+    CHECK((link.Get(Side::Client).doors[1].Handle().IsNull() && link.Agrees()));
     CHECK(IsQuiet(link.logs));
+}
+
+// 서버의 연결이 채운 자리를 게임이 곧바로 비우면 저장된 null과 같아 보인다. 그래도 보내야 한다.
+// 클라이언트의 연결은 채운 채로 있다.
+TEST(NetPlacedLink_LinksFilledAndClearedAreSent) {
+    enum class When : uint8 {
+        BeforeTheSwitchLoads, // 문이 먼저 있어 편입하며 채운다
+        SamePass,             // 스위치를 등록한 패스보다 앞이다
+        Later,                // 스위치가 손대지 않은 것으로 판정된 뒤다
+    };
+    for (const When when : {When::BeforeTheSwitchLoads, When::SamePass, When::Later}) {
+        for (const bool clears : {true, false}) {
+            SwitchLink link;
+            if (when == When::BeforeTheSwitchLoads) {
+                REQUIRE(!link.OpenFar(Side::Server).IsNull());
+            }
+
+            REQUIRE(!link.OpenNear(Side::Server, AllLinks).IsNull());
+            REQUIRE((!link.OpenNear(Side::Client, AllLinks).IsNull() &&
+                     !link.OpenFar(Side::Client).IsNull()));
+            const ObjectHandle there = link.Switch(Side::Server);
+            if (when == When::Later) {
+                link.Sync();
+                CHECK(link.server.Server().TouchOf(link.server.Find(there)) == NetTouch::None);
+            }
+
+            if (when != When::BeforeTheSwitchLoads) {
+                REQUIRE(!link.OpenFar(Side::Server).IsNull());
+            }
+
+            PlacedSwitch& value = link.Get(Side::Server);
+            CHECK(value.door.Handle() == link.Door(Side::Server));
+            if (clears) {
+                value.door = WeakObjectRef<Object>{};
+                value.doors[1] = WeakObjectRef<Object>{};
+                value.wire.target = WeakObjectRef<Object>{};
+                for (const StringView field :
+                     {StringView("door"), StringView("doors"), StringView("wire")}) {
+                    MarkField(link.Server(), there, field);
+                }
+            }
+
+            link.Sync();
+            CHECK(link.server.Server().TouchOf(link.server.Find(there)) == NetTouch::Linked);
+            CHECK((link.Target().IsNull() == clears && link.Agrees()));
+            CHECK((HasLocalLinks(link) && IsQuiet(link.logs)));
+        }
+    }
+}
+
+// 복제하지 않는 자리만 채운 객체는 저장된 그대로다.
+TEST(NetPlacedLink_LocalLinksDoNotTouch) {
+    constexpr SavedLink memo[] = {{.field = "memo"}};
+    for (const bool farFirst : {true, false}) {
+        SwitchLink link;
+        if (farFirst) {
+            REQUIRE(!link.OpenFar(Side::Server).IsNull());
+        }
+
+        REQUIRE(!link.OpenNear(Side::Server, memo).IsNull());
+        link.Sync();
+        if (!farFirst) {
+            REQUIRE(!link.OpenFar(Side::Server).IsNull());
+        }
+
+        REQUIRE(
+            (!link.OpenNear(Side::Client, memo).IsNull() && !link.OpenFar(Side::Client).IsNull()));
+        link.Sync();
+        const ObjectHandle there = link.Switch(Side::Server);
+        CHECK(link.Get(Side::Server).memo.Handle() == link.Door(Side::Server));
+        CHECK(link.Get(Side::Client).memo.Handle() == link.Door(Side::Client));
+        CHECK(link.server.Server().TouchOf(link.server.Find(there)) == NetTouch::None);
+        CHECK((link.Agrees() && IsQuiet(link.logs)));
+    }
 }
 
 // 대상 셀이 먼저 올라와 있던 서버다. 등록할 때 담은 값은 null이고 그 뒤에 연결이 채웠으므로, 손댄

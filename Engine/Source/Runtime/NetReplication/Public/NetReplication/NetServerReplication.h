@@ -297,6 +297,10 @@ public:
     ROCKS_NETREPLICATION_API void SetFirstTouch(NetObjectId id, NetTouch touch, uint32 part = 0,
                                                 uint32 field = 0) noexcept;
 
+    // 값으로는 드러나지 않지만 받는 쪽에서 저장된 것과 달라질 수 있다. 저장된 그대로라 보내지 않던
+    // 객체면 이제 전체를 보낸다. 옛 번호이거나 이미 보내는 객체면 아무것도 하지 않는다.
+    ROCKS_NETREPLICATION_API void MarkTouched(NetObjectId id, NetTouch why) noexcept;
+
     // 이 객체를 보내는 까닭이다. None이면 보내지 않고 있다. 옛 번호면 NotJudged다.
     ROCKS_NETREPLICATION_API NetTouch TouchOf(NetObjectId id) const noexcept;
 

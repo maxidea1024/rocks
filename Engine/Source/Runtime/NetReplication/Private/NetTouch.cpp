@@ -22,6 +22,8 @@ StringView NetTouchText(NetTouch touch) noexcept {
         return "a component or subobject was added or removed";
     case NetTouch::Owner:
         return "a connection owns or controls it";
+    case NetTouch::Linked:
+        return "a reference saved in its level was filled in";
     case NetTouch::Group:
         return "its group, filter or replicated fields were changed";
     case NetTouch::Memory:

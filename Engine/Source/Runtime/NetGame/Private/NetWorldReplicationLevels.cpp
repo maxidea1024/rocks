@@ -399,6 +399,33 @@ void NetWorldReplication::KeepPlaced(ObjectHandle actor) noexcept {
     lostKept_ = lostKept_ || !kept;
 }
 
+bool NetWorldReplication::OnEntityLink(void* owner, World& world, ObjectHandle referrer,
+                                       Span<const PathStep> path) noexcept {
+    auto& self = *static_cast<NetWorldReplication*>(owner);
+    const auto type = world.Objects().AcquireType(world.Access(), referrer);
+    const uint32 schema = type ? self.types_.Table().Find(type.Value().Id())
+                               : static_cast<uint32>(NetSchemaTable::NotFound);
+    if (schema == NetSchemaTable::NotFound ||
+        self.types_.Table().At(schema)->FindField(path) == NetTypeSchema::NoField) {
+        return true;
+    }
+
+    // 필드는 Actor와 component뿐 아니라 그것이 소유한 객체에도 있다.
+    ObjectHandle inside = referrer;
+    while (!inside.IsNull() && world.GetOwningActor(inside).IsNull()) {
+        const auto outer = world.Objects().GetOuter(world.Access(), inside);
+        inside = outer ? outer.Value() : ObjectHandle{};
+    }
+
+    const ObjectHandle actor = world.GetOwningActor(inside);
+    if (UniquePtr<NetPlacedValues>* values = self.kept_.Find(actor); values != nullptr) {
+        (*values)->MarkLinked();
+    }
+
+    self.replication_.MarkTouched(self.replication_.Find(actor), NetTouch::Linked);
+    return true;
+}
+
 void NetWorldReplication::JudgePlaced() noexcept {
     for (const ObjectHandle actor : fresh_) {
         const NetObjectId object = replication_.Find(actor);

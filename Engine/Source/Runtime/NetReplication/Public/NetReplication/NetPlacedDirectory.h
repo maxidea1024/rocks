@@ -55,7 +55,11 @@ public:
     // 이쪽에서 그 이름의 객체다. 파괴를 요청했으면 없는 것이다.
     virtual Result<NetPlacedLookup> Find(const NetPlacedName& name) noexcept = 0;
 
-    // 두 물음의 답이 하나라도 달라질 수 있으면 커진다. 같으면 앞의 답이 그대로다.
+    // 이름이 없는 까닭이 이쪽에서 없어지는 중이거나 상대에게서 없앤 것인지다. 그것을 가리키는
+    // 필드가 null로 가는 것은 잘못이 아니므로 알리지 않는다.
+    virtual bool IsEnded(ObjectHandle object) const noexcept = 0;
+
+    // Describe와 Find의 답이 하나라도 달라질 수 있으면 커진다. 같으면 앞의 답이 그대로다.
     virtual uint64 Revision() const noexcept = 0;
 };
 

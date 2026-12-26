@@ -32,6 +32,7 @@ NetWorldReplication::NetWorldReplication(World& world, NetStatBlock* stats) noex
 NetWorldReplication::~NetWorldReplication() noexcept {
     if (listening_) {
         (void)world_.RemoveLevelListener(&OnLevel, this);
+        (void)world_.SetEntityLinkFilter(nullptr, this);
         world_.SetKeepsPlacedNetActors(false);
     }
 
@@ -80,6 +81,10 @@ Result<void> NetWorldReplication::TryOpen(const NetServerReplicationDesc& option
     }
 
     listening_ = true;
+    if (auto set = world_.SetEntityLinkFilter(&OnEntityLink, this); !set) {
+        return set;
+    }
+
     skipsUntouched_ = options.skipUntouched;
     world_.SetKeepsPlacedNetActors(true);
     return Result<void>::Success();

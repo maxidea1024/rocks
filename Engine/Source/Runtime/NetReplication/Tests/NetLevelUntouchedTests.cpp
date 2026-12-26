@@ -138,6 +138,10 @@ TEST(NetLevel_ChangesOtherThanValuesTouch) {
              CHECK(rig.server.replication.SetFieldReplicated(
                  root, rig.server.FieldId(root, "speed"), false));
          }},
+        {NetTouch::Linked,
+         [](UntouchedRig& rig, NetObjectId id) noexcept {
+             rig.server.replication.MarkTouched(id, NetTouch::Linked);
+         }},
         {NetTouch::Resent,
          [](UntouchedRig& rig, NetObjectId id) noexcept {
              rig.server.replication.Resend(rig.connection, id);
