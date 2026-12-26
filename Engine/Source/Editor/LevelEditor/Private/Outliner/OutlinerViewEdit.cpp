@@ -148,7 +148,7 @@ void OutlinerView::SelectOnlyRow(uint64 key) noexcept {
         return;
     }
 
-    // 비우기·고르기가 알림을 두 번 내므로 표지 안에서 바꾸고 한 번만 보낸다(Undo가 앞 선택으로
+    // 비우기·고르기가 알림을 두 번 내므로 마커 안에서 바꾸고 한 번만 보낸다(Undo가 앞 선택으로
     // 돌아간다).
     syncingSelection_ = true;
     tree_->ClearSelection();
@@ -379,6 +379,12 @@ bool OutlinerView::ValidateName(uint64 key, StringView text, Text& error) noexce
 void OutlinerView::CommitRename(uint64 key, StringView text, ui::TextCommitReason reason) noexcept {
     // 취소(Esc·검사 실패)는 원래 이름으로 온다 — 바꿀 것이 없다.
     if (reason == ui::TextCommitReason::Cleared) {
+        return;
+    }
+
+    if (levelChangedPending_ || !AllowsStructure()) {
+        // 이름을 고치는 사이 보는 World가 바뀌었다. 줄은 앞 World의 것이다.
+        ScheduleRebuild(false);
         return;
     }
 

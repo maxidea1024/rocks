@@ -7,6 +7,7 @@
 #include "OutlinerPreferences.h"
 #include "OutlinerVisibilityPaint.h"
 
+#include <Core/Containers/HashSet.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <EditorBackend/Documents/DocumentListener.h>
@@ -139,7 +140,7 @@ class OutlinerView final : public ui::Element,
     ROCKS_UI_ELEMENT(OutlinerView, ui::Element)
 
 public:
-    // 메뉴 채우기 문맥 객체 형식 표지다(MenuFillContext::Find<OutlinerView>).
+    // 메뉴 채우기 문맥 객체 형식 마커다(MenuFillContext::Find<OutlinerView>).
     static constexpr StringView MenuContextName = "OutlinerView";
 
     // assets는 STD70 self-test가 레벨을 만들 때만 쓴다(없어도 된다 — 그때 그 검사가 실패한다).
@@ -338,7 +339,10 @@ private:
     Result<void> StartFrameWork() noexcept;
     void RunFrameWork() noexcept;
     void ScheduleRebuild(bool levelChanged) noexcept;
-    // 접힌 줄을 기억한다(편집 World와 게임 World를 오갈 때 — 두 World의 짝은 키가 같다).
+    // 게임이 바뀐 것을 다음에 쉴 때 다시 만들게 한다(간격은 OnWorldAdvanced와 같다).
+    void ScheduleGameRebuild() noexcept;
+    // 접힌 줄을 기억한다(편집 World와 게임 World를 오갈 때 — 두 World의 짝은 키가 같다). 게임
+    // World를 놓을 때는 거기 있던 줄만 고친다. 게임에 없던 줄은 편집 World에서 접힌 대로 남는다.
     void RememberCollapsed() noexcept;
     // 모두 펼친 뒤 기억한 줄을 다시 접는다.
     void RestoreCollapsed() noexcept;
@@ -372,7 +376,7 @@ private:
     void OnTreeSelectionChanged(ui::SelectionCause cause) noexcept;
     // 트리에서 고른 World 줄·폴더를 ownSelection_에 기억한다. 할당 실패면 Warning 뒤 남은 것만이다.
     void RememberOwnSelection() noexcept;
-    // 트리 선택을 문서 선택에 맞춘다(되부름 막는 표지 안에서).
+    // 트리 선택을 문서 선택에 맞춘다(되부름 막는 마커 안에서).
     void SyncTreeSelection() noexcept;
     // 문서에서 고른 Actor를 out에 쓴다(문서가 없으면 비운다). 읽지 못하면 거짓이다(Warning).
     bool DocumentActors(Array<ObjectHandle>& out) const noexcept;
@@ -564,7 +568,7 @@ private:
     SharedPtr<ui::MenuAnchor> contextMenu_;
     // 여럿 열기 확인 대화상자다(열려 있을 때만 — self-check가 대답한다).
     SharedPtr<ui::MessageDialog> editConfirm_;
-    // 확인 대화상자 콜백의 수명 표지다(소멸자가 먼저 놓아 닫힘 처리가 이 본체를 부르지 않게 한다).
+    // 확인 대화상자 콜백의 수명 마커다(소멸자가 먼저 놓아 닫힘 처리가 이 본체를 부르지 않게 한다).
     struct EditConfirmToken {};
     SharedPtr<EditConfirmToken> editConfirmToken_;
     MenuRegistry* menus_ = nullptr;
@@ -586,8 +590,8 @@ private:
     // 트리에만 있는 고름(World 줄·폴더의 키)이다. 접히거나 검색에 걸러져 행이 없어도 기억했다가
     // 다시 보이면 고른다(46.5절).
     Array<uint64> ownSelection_;
-    // 다른 World로 바꾸기 전에 접혀 있던 줄이다(다음 다시 만들기가 쓴다).
-    Array<uint64> collapsed_;
+    // 편집 World와 게임 World에서 접은 줄이다. 다른 레벨을 열면 비운다.
+    HashSet<uint64> collapsed_;
     // 거르기 전 펼침 상태다(검색을 지우면 되돌린다).
     Array<uint64> expandedBeforeFilter_;
     // 미룬 일(다시 만들기·보이기·이름 편집 열기)의 프레임 타이머다(할 일이 없으면 놓는다).
@@ -615,7 +619,7 @@ private:
     uint64 nextGameRebuild_ = 0;
     // 앞 World를 놓을 때 게임 World를 보이고 있었는지다.
     bool releasedTryout_ = false;
-    // 다음 다시 만들기가 편집 World와 게임 World를 바꾼 것인지다.
+    // 다음 다시 만들기가 편집 World와 게임 World를 오가거나 게임이 맵을 옮긴 것인지다.
     bool worldSwitched_ = false;
     // 칠하는 동안 숨김이 바뀌어 놓을 때 보임 정렬을 다시 한다.
     bool visibilitySortPending_ = false;

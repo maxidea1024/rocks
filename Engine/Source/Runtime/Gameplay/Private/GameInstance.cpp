@@ -643,6 +643,8 @@ Result<void> GameInstance::AttachSubsystems(World& world, const MapDesc& map) no
 }
 
 void GameInstance::NotifyWorldEnding(World& world) noexcept {
+    // 호스트가 먼저다. 플레이어와 Actor가 모두 남아 있을 때 World에서 쥔 것을 놓는다.
+    engine_->AnnounceWorldEnding(world);
     if (attachedWorld_ != &world) {
         return;
     }

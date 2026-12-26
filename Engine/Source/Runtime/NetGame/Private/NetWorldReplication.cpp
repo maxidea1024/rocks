@@ -223,6 +223,7 @@ void NetWorldReplication::OnActor(void* context, World&, const ActorNotice& noti
         break;
     case ActorNoticeKind::Started:
     case ActorNoticeKind::AttachmentChanged:
+    case ActorNoticeKind::LabelChanged:
         break;
     case ActorNoticeKind::Ending:
         self.OnEnding(notice.actor);

@@ -386,8 +386,9 @@ void OutlinerView::OnWorldChanged(EditorWorldSource&) noexcept {
     ownSelection_.Clear();
     model_.KeepFolder(Guid{});
     WatchHoverExpand(OutlinerNoItem);
-    // 편집 World와 게임 World를 오가면 접힘과 스크롤을 지킨다. 다른 레벨이면 새로 시작한다.
-    worldSwitched_ = releasedTryout_ != ShowsTryout();
+    // 편집 World와 게임 World를 오가면 접힘과 스크롤을 지킨다. 게임이 맵을 옮겨도 편집 World의
+    // 접힘은 남는다. 다른 레벨을 열면 새로 시작한다.
+    worldSwitched_ = releasedTryout_ || ShowsTryout();
     if (!worldSwitched_) {
         collapsed_.Clear();
     }
@@ -399,8 +400,14 @@ void OutlinerView::OnWorldChanged(EditorWorldSource&) noexcept {
 }
 
 void OutlinerView::OnWorldAdvanced(EditorWorldSource&, bool structureChanged) noexcept {
-    gameRebuildPending_ = gameRebuildPending_ || structureChanged;
-    if (!gameRebuildPending_ || rebuildPending_) {
+    if (structureChanged || gameRebuildPending_) {
+        ScheduleGameRebuild();
+    }
+}
+
+void OutlinerView::ScheduleGameRebuild() noexcept {
+    gameRebuildPending_ = true;
+    if (rebuildPending_) {
         return;
     }
 
@@ -421,7 +428,12 @@ bool OutlinerView::AllowsStructure() const noexcept {
 }
 
 void OutlinerView::OnRevisionChanged(const EditDocument&, uint64) noexcept {
-    ScheduleRebuild(false);
+    // 게임 World에서는 값만 바뀐다. 끌어서 고치는 동안 큰 목록을 프레임마다 다시 만들지 않는다.
+    if (ShowsTryout()) {
+        ScheduleGameRebuild();
+    } else {
+        ScheduleRebuild(false);
+    }
 }
 
 void OutlinerView::OnSelectionChanged(const SelectionSet&, const SelectionEvent& event) noexcept {
@@ -613,10 +625,11 @@ void OutlinerView::Rebuild() noexcept {
         // World 줄은 자식이 없어도(빈 레벨) 펼쳐 둔다 — 놓는 Actor가 바로 보인다(UE World 줄
         // 처음 펼침, 41장 41.4절 1). ExpandAll은 자식이 있는 마디만 펼친다.
         WarnOutlinerFailure(tree_->SetExpanded(OutlinerWorldItemKey, true), "expand the World row");
-        if (worldSwitched_) {
-            RestoreCollapsed();
-        } else {
+        if (!worldSwitched_) {
             WarnOutlinerFailure(tree_->SetScrollOffset(0), "scroll to the top");
+        } else if (!model_.IsFiltering()) {
+            // 검색 중이면 맞는 줄을 접어 가리지 않는다.
+            RestoreCollapsed();
         }
 
         worldSwitched_ = false;
@@ -631,19 +644,26 @@ void OutlinerView::Rebuild() noexcept {
 }
 
 void OutlinerView::RememberCollapsed() noexcept {
-    collapsed_.Clear();
+    if (!releasedTryout_) {
+        collapsed_.Clear();
+    }
+
     // 검색 중의 펼침은 사용자가 정한 것이 아니다.
     if (worldView_ == nullptr || !tree_ || model_.IsFiltering()) {
         return;
     }
 
-    bool stored = !model_.HasWorldItem() || tree_->IsExpanded(OutlinerWorldItemKey) ||
-                  collapsed_.TryPushBack(OutlinerWorldItemKey).IsOk();
-    for (uint32 i = 0; stored && i < model_.ItemCount(); ++i) {
-        const uint64 key = model_.Item(i).key;
-        if (model_.ChildCount(i) != 0 && !tree_->IsExpanded(key)) {
-            stored = collapsed_.TryPushBack(key).IsOk();
+    const auto remember = [this](uint64 key) noexcept {
+        if (tree_->IsExpanded(key)) {
+            (void)collapsed_.Erase(key);
+            return true;
         }
+
+        return collapsed_.Add(key).IsOk();
+    };
+    bool stored = !model_.HasWorldItem() || remember(OutlinerWorldItemKey);
+    for (uint32 i = 0; stored && i < model_.ItemCount(); ++i) {
+        stored = model_.ChildCount(i) == 0 || remember(model_.Item(i).key);
     }
 
     if (!stored) {
@@ -658,8 +678,6 @@ void OutlinerView::RestoreCollapsed() noexcept {
             WarnOutlinerFailure(tree_->SetExpanded(key, false), "restore a collapsed row");
         }
     }
-
-    collapsed_.Clear();
 }
 
 void OutlinerView::ShowLevel(bool open) noexcept {

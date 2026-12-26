@@ -97,7 +97,7 @@ public:
     // 닫힌 뒤 불린다(모달이 없다 — 주 창 닫기 요청이 지워지지 않는다).
     void ConfirmDiscard(Continuation&& next) noexcept;
 
-    // 나가기 확인 표지를 켠다: 다음 주 창 닫기에서 다시 묻지 않고 바뀐 레벨을 버린다. 다른
+    // 나가기 확인 마커를 켠다: 다음 주 창 닫기에서 다시 묻지 않고 바뀐 레벨을 버린다. 다른
     // 프로젝트로 다시 띄운 뒤 셸을 닫을 때 쓴다(30.4절 8 ST7c2 — 묻기는 ConfirmDiscard로 이미
     // 했다).
     void ConfirmExit() noexcept {
@@ -139,9 +139,10 @@ public:
         saved_ = Move(handler);
     }
 
-    // Tryout 재료를 건다(38장 세부 4 — New Level·Open Level 켜짐 판정, null이면 뗀다). Tryout
-    // 재료가 만들 때 걸고 소멸 때 뗀다.
-    void SetTryout(const ShellTryout* tryout) noexcept {
+    // Tryout 재료를 건다(38장 세부 4 — New Level·Open Level 켜짐 판정, null이면 뗀다). Undo·Redo는
+    // Tryout 재료의 패널이 보는 World의 문서에 간다(54.4절 10). Tryout 재료가 만들 때 걸고 소멸 때
+    // 뗀다.
+    void SetTryout(ShellTryout* tryout) noexcept {
         tryout_ = tryout;
     }
 
@@ -251,6 +252,10 @@ private:
     Result<void> OpenSession(AssetId id, AssetDiagnostic* failure) noexcept;
     // 지금 창 제목이다.
     Result<void> BuildTitle(String& out) const noexcept;
+    // Undo·Redo가 고칠 World다: Tryout이 도는 동안 패널이 게임 World를 보이면 그것, 아니면 편집
+    // 레벨이다.
+    EditorWorldSource& EditedWorld() noexcept;
+    const WorldDocument* EditedDocument() const noexcept;
     // Undo·Redo 공용 실행이다.
     void Step(bool undo) noexcept;
     // New Level 대화상자의 기본 폴더·이름을 정한다(38장 세부 4).
@@ -290,7 +295,7 @@ private:
     bool choosingLevel_ = false;
     // New Level 대화상자에서 고른 경로다(물음 뒤 만든다).
     String newLevelPath_;
-    const ShellTryout* tryout_ = nullptr;
+    ShellTryout* tryout_ = nullptr;
     uint64 requestId_ = 0;
 };
 

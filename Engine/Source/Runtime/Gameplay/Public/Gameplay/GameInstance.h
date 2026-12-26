@@ -451,7 +451,7 @@ private:
     void ForgetPlayerControllers() noexcept;
     // Subsystem의 OnWorldOpening을 초기화 순서로 부른다. 실패하면 성공한 것만 닫는다.
     Result<void> AttachSubsystems(World& world, const MapDesc& map) noexcept;
-    // 붙은 World면 OnWorldEnding을 역순으로 부른다(아니면 아무것도 하지 않는다).
+    // 호스트에 알리고(Engine::AnnounceWorldEnding), 붙은 World면 OnWorldEnding을 역순으로 부른다.
     void NotifyWorldEnding(World& world) noexcept;
     // 붙은 World면 OnWorldClosing을 역순으로 부른다(아니면 아무것도 하지 않는다).
     void DetachSubsystems(World& world) noexcept;

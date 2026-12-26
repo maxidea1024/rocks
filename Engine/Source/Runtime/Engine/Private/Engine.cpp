@@ -1097,17 +1097,44 @@ Result<World*> Engine::CreateWorld(const WorldCreateDesc& desc) noexcept {
     return Result<World*>::Success(pointer);
 }
 
+void Engine::AnnounceWorldEnding(World& world) noexcept {
+    for (WorldContext& context : worlds_) {
+        if (context.world.Get() != &world) {
+            continue;
+        }
+
+        if (!context.endingNoted) {
+            context.endingNoted = true;
+            if (config_.hooks != nullptr) {
+                // 이 안의 DestroyWorld는 미룬다. World는 아직 끝내지 않았다.
+                const bool deferring = deferWorldDestroy_;
+                deferWorldDestroy_ = true;
+                config_.hooks->OnWorldEnding(*this, world);
+                deferWorldDestroy_ = deferring;
+            }
+        }
+
+        return;
+    }
+}
+
+bool Engine::IsWorldEnding(const World& world) const noexcept {
+    for (const WorldContext& context : worlds_) {
+        if (context.world.Get() == &world) {
+            return context.endingNoted || context.pendingDestroy;
+        }
+    }
+
+    return false;
+}
+
 Result<void> Engine::DestroyWorldNow(usize index) noexcept {
     // 정리 hook이 부른 DestroyWorld는 5단계로 미룬다(이 World를 배열에서 빼는 중이다).
     const bool deferring = deferWorldDestroy_;
     deferWorldDestroy_ = true;
     World* target = worlds_[index].world.Get();
     const EndPlayReason reason = worlds_[index].endReason;
-    if (config_.hooks != nullptr && !worlds_[index].endingNoted) {
-        worlds_[index].endingNoted = true;
-        config_.hooks->OnWorldEnding(*this, *target);
-    }
-
+    AnnounceWorldEnding(*target);
     // 게임 진행 중이면 정리 이유로 먼저 끝낸다(Shutdown은 그다음 — 17.6절).
     auto ended = target->EndPlay(reason);
     (void)ended;

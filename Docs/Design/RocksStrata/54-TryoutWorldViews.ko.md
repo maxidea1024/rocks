@@ -1,6 +1,6 @@
 # Rocks Strata — 54. Tryout World 보기와 조종 놓기(ST10d 상세 설계)
 
-개정 4(2026-12-27 — ST10d2a 구현). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
+개정 5(2026-12-27 — ST10d1b 리뷰 반영). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
 
 ## 54. Tryout World 보기
 
@@ -61,7 +61,7 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
   - `OnWorldAdvanced`: 도는 World가 한 프레임을 지났다. Actor나 컴포넌트가 생기거나 없어졌거나 Actor의 부모가 바뀌었는지를 함께 준다.
 - 열려 있던 끌기 기록은 World를 놓는 쪽이 `OnWorldReleasing` 뒤에 취소한다. 패널은 끌던 상태만 버린다.
 - 레벨 파일에 묶인 화면(창 제목, World Settings, 섬네일)은 `EditorLevelSessionListener`로 듣는다. 둘 다 알릴 때는 이쪽이 먼저다.
-- `TryoutWorldSource`는 셸 Tryout이 쥔다. 세션이 Running이 되면 지금 World의 문서를 열고, World가 끝나기 전에 닫는다(`EngineLoopHooks::OnWorldEnding` — EngineRuntime 16.10절). 게임 프레임마다 죽은 선택을 뺀다(`SelectionSet::Prune`). 구조가 바뀐 것은 World의 Actor 관찰자로 안다.
+- `TryoutWorldSource`는 셸 Tryout이 쥔다. 세션이 Running이 되면 지금 World의 문서를 열고, World가 끝나기 전에 닫는다(`EngineLoopHooks::OnWorldEnding` — EngineRuntime 16.10절. 플레이어가 나가고 Actor가 없어지기 전이다). 게임 프레임마다 죽은 선택을 뺀다(`SelectionSet::Prune`). 구조가 바뀐 것은 World의 Actor 관찰자로 안다.
 - `EditorWorldView`는 `EditorFramework/Worlds`에 있다. 자기도 `EditorWorldSource`라 패널은 어느 쪽을 보는지 몰라도 된다. 보일 World가 바뀌면 앞 World가 닫힌 것과 같은 차례로 알린다. Tryout에 고정한 채 끝나면 `Auto`로 돌아간다.
 - 레벨 viewport는 자기 `EditorWorldView`를 쥔다. 평소에는 편집 World에 고정하고, 조종을 놓은 동안만 `Auto`다. 그래서 게임이 맵을 옮겨도 놓은 화면이 새 World를 따라간다.
 - 놓기와 잡기는 게임 화면을 거는 자리(`TryoutViewports`)를 지난다. 자리는 놓을 수 있는지(`CanEjectTryoutView`) 답하고, 놓으면(`EjectTryoutView`) 편집 화면을 돌려놓는다. 잡기는 같은 게임 화면을 다시 거는 것이다. 놓은 화면의 탭이 닫히면 다음 viewport가 놓은 채로 잇는다.
@@ -73,12 +73,14 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 1. Tryout이 시작되면 둘은 Tryout World로 바뀌고, 끝나면 편집 World로 돌아온다(`Auto`). Outliner의 설정 메뉴에서 고정할 수 있다. 고정한 값은 저장하지 않는다.
 2. 편집 World의 선택은 그 문서에 그대로 남는다. 돌아오면 다시 보인다.
 3. Tryout World에만 있는 Actor의 이름은 노란색이다(UE와 같은 색). 같은 Entity Guid의 Actor가 편집 World에 없으면 그렇다.
-4. 이름 바꾸기, 끌어서 붙이기, 폴더, 지우기, 보이기 눈, 배치 메뉴는 Tryout World에서 꺼진다. 찾기, 정렬, 펼치기, 고르기는 그대로다. 행을 Inspector의 참조 필드로 끄는 것도 된다.
+4. 이름 바꾸기, 끌어서 붙이기, 폴더, 지우기, 보이기 눈, 배치 메뉴는 Tryout World에서 꺼진다. 찾기, 정렬, 펼치기, 고르기는 그대로다.
 5. Tryout World에서는 모든 Level의 Actor를 한 목록에 보인다. 게임이 만든 Actor는 맵의 Level이 아니라 영구 Level에 있다.
-6. 게임 도중 Actor가 생기고 사라지는 것은 목록에 모아서 반영한다. 다시 만드는 데 든 시간의 10배를 쉬므로 큰 World에서도 프레임 시간의 10분의 1을 넘게 쓰지 않는다. 숨은 탭은 다시 보일 때 만든다.
+6. 게임 도중 Actor가 생기고 사라지는 것은 목록에 모아서 반영한다. 다시 만드는 데 든 시간의 10배를 쉬므로 큰 World에서도 프레임 시간의 10분의 1을 넘게 쓰지 않는다(줄을 화면에 놓는 시간은 보이는 줄 수에 묶이므로 재지 않는다). 값을 고칠 때도 같은 간격이다. 숨은 탭은 다시 보일 때 만든다.
 7. Inspector의 값은 게임이 바꾸면 따라 바뀐다. 다시 읽는 간격은 목록과 같은 규칙이다. 컴포넌트가 바뀌면 트리도 바뀐다.
-8. 두 World를 오가도 접은 줄과 스크롤은 그대로다. 짝이 되는 Actor는 줄의 키가 같다.
+8. 두 World를 오가도 접은 줄과 스크롤은 그대로다. 짝이 되는 Actor는 줄의 키가 같다. 게임에 없던 줄은 편집 World에서 접은 대로 남는다.
 9. World 줄의 이름은 `{Level} (Editor)`와 `{Level} (Tryout)`이다.
+10. Undo와 Redo(Ctrl+Z, Ctrl+Y, Edit 메뉴)는 패널이 보는 World의 기록에 간다. 게임 World를 보는 동안 편집 레벨은 바뀌지 않는다. 게임 화면이 초점이면 키는 게임이 받는다.
+11. 게임 World의 Actor는 편집 World의 짝과 같은 이름과 폴더로 보인다. 게임 World는 쿠킹한 본문이라 둘 다 없으므로 `TryoutWorldSource`가 짝에서 옮긴다. 게임이 스스로 정한 이름은 두고, 도중에 생기거나 셀이 읽어 온 Actor도 다음 프레임에 옮긴다. 편집하던 레벨과 상관없는 맵이면 옮길 것이 없다.
 
 ### 54.5 조종 놓기와 잡기
 
@@ -112,7 +114,7 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 | ST10d1b | `TryoutWorldSource`, `EditorWorldView`, Outliner와 Inspector의 전환 | EditorTests: 시작·끝·맵 이동에서 문서 수명, 죽은 Actor가 선택에서 빠짐, 구조 명령이 꺼짐, 편집 선택이 남음. self-test: 도는 동안 Outliner를 갈무리 |
 | ST10d2a | 조종 놓기와 잡기 | EditorTests: 화면과 입력이 바뀜, 카메라 자리, 끝난 뒤의 편집 카메라, 켜짐 조건. self-test: 놓은 화면을 갈무리 |
 | ST10d2b | Simulate | EditorTests: 폰 없는 시작, 잡을 때의 폰 셋. self-test: 시작과 잡기 |
-| ST10d3 | 놓은 화면의 고르기와 기즈모 | EditorTests: 고른 Tryout Actor를 옮김, undo. self-test: 실제 클릭 |
+| ST10d3 | 놓은 화면의 고르기와 기즈모, 중단점에 멈춘 동안의 고르기 | EditorTests: 고른 Tryout Actor를 옮김, undo, 게임 프레임 안에서 고름. self-test: 실제 클릭 |
 | ST10d4 | 바뀐 것 가져오기 | EditorTests: 값·변환·참조, 짝 없음, 읽기 전용, undo 하나, 알림 글 |
 | ST10d5 | 여러 세션(35.9절) | PI03·PI04. NetMode는 네트워킹 세션의 게임 서버 단계 뒤 |
 
@@ -124,6 +126,7 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 - UE의 Update In PIE 설정(끄면 Outliner가 게임 도중 갱신을 멈춘다)은 넣지 않는다. 갱신을 모아서 하므로 끌 까닭이 없다. 큰 레벨에서 느리면 다시 본다.
 - 다시 잡아도 Tryout World의 undo 기록은 남는다. UE는 비운다. 기록이 World와 함께 사라지므로(STD372) 비울 까닭이 없다.
 - 놓은 동안 듣는 자리는 플레이어 카메라 그대로다. UE는 편집 카메라로 옮긴다. AudioSystem의 듣는 자리(AU12)가 끝나면 맞춘다.
+- 스크립트가 중단점에 멈춰 있는 동안에는 Outliner에서 다른 Actor를 고를 수 없다(명령이 Busy로 거부된다). 게임 프레임 가운데라 선택 기록을 열 수 없다. ST10d3에서 고르기를 다룰 때 함께 연다. 첫 `BeginPlay`에서 멈추면 패널은 아직 편집 World를 보인다.
 - Keep Simulation Changes의 애니메이션 저장은 스켈레탈 메시 녹화가 생긴 뒤에 한다.
 
 ### 54.10 개정 이력
@@ -134,3 +137,4 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 | 2 | 2026-12-27 | ST10d1a 구현: `EditorWorldSource`와 관찰자를 뽑고 Outliner, Inspector, 레벨 viewport를 옮김. 문서 구독은 World가 살아 있을 때 푼다 |
 | 3 | 2026-12-27 | ST10d1b 구현: `TryoutWorldSource`, `EditorWorldView`, `EditDocumentGate`, `OnWorldAdvanced`, Outliner와 Inspector의 전환. 목록과 값을 다시 읽는 간격을 걸린 시간으로 정함 |
 | 4 | 2026-12-27 | ST10d2a 구현: 조종 놓기와 잡기(F8), 툴바 단추, `TryoutViewports`의 놓기, viewport의 `EditorWorldView`와 Realtime 덮어쓰기. 끝날 때 되돌리는 것을 카메라와 Realtime으로 정함 |
+| 5 | 2026-12-27 | ST10d1b 리뷰 반영: 끝나기 전 알림을 플레이어가 나가기 앞으로 옮김, Undo와 Redo가 보는 World에 감, 편집 이름과 폴더를 게임 World로 옮김, 접힌 줄을 게임이 도는 동안에도 지킴, 게임이 바꾼 이름과 루트를 따라감 |

@@ -97,6 +97,7 @@ constexpr StringView TryoutPanelsFileName = "TryoutPanels.ppm";
 constexpr StringView TryoutEjectedFileName = "TryoutEjected.ppm";
 // 게임이 만든 Actor의 이름이다(Outliner가 다른 색으로 보인다).
 constexpr StringView TryoutSpawnedLabel = "Spawned By Game";
+constexpr StringView TryoutEditedLabel = "Edited In Tryout";
 // Outliner가 새 Actor를 모아서 반영할 때까지 도는 프레임 수다.
 constexpr uint32 TryoutPanelFrames = 30;
 constexpr StringView TryoutNewWindowFileName = "TryoutNewWindow.ppm";
@@ -691,6 +692,64 @@ void CheckTryoutGameUi(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
 
 // Outliner와 Inspector가 게임 World를 보이는지 본다(54.4절). 게임이 Actor를 만들면 그것을 골라
 // 갈무리한다.
+// 편집 이름과 되돌리기다(54.4절): 게임 World의 Actor는 편집 World의 짝과 이름이 같고, 창의 Ctrl+Z는
+// 게임 World의 값만 되돌린다.
+void CheckTryoutUndo(Allocator& allocator, ui::Application& app, ShellTryout& tryout,
+                     ObjectHandle spawned, const auto& expect) noexcept {
+    EditorWorldView& view = tryout.PanelWorld();
+    World& game = *view.GetWorld();
+    World* const edit = view.EditorSource().GetWorld();
+    WorldDocument* const document = view.EditorSource().Document();
+    if (!expect(edit != nullptr && document != nullptr, "the edited level is still open")) {
+        return;
+    }
+
+    usize named = 0;
+    bool same = true;
+    edit->ForEachActor([&](ObjectHandle actor) noexcept {
+        const ObjectHandle counterpart = game.FindActorByEntityId(edit->GetEntityId(actor));
+        auto source = edit->Resolve<Actor>(actor);
+        auto target = game.Resolve<Actor>(counterpart);
+        if (!source || !target) {
+            return;
+        }
+
+        auto original = source.Value().Get();
+        auto copy = target.Value().Get();
+        if (original && copy && !original.Value()->Label().IsEmpty()) {
+            ++named;
+            same = same && copy.Value()->Label() == original.Value()->Label();
+        }
+    });
+    expect(named > 0 && same, "the actors of the running game keep their editor names");
+
+    PropertyPathBuffer path;
+    FieldValue value(allocator);
+    value.kind = ValueKind::Utf8String;
+    const ObjectHandle targets[] = {spawned};
+    CommandHeader header;
+    header.document = view.Document()->Id();
+    const uint64 revision = document->Revision();
+    const auto labeled = [&](StringView label) noexcept {
+        auto equal = game.With<Actor>(
+            spawned, [label](Actor& actor) noexcept { return actor.Label() == label; });
+        return equal && equal.Value();
+    };
+    expect(ParsePropertyPath(game.Objects(), game.Access(), spawned, Actor::LabelFieldName, path) &&
+               value.string.TryAssign(TryoutEditedLabel) &&
+               view.Commands().SetProperty(header, targets, path.View(), value).IsSuccess() &&
+               labeled(TryoutEditedLabel),
+           "a value of the running game can be edited");
+    // 게임 화면이 초점이면 키는 게임의 것이다.
+    (void)app.SetFocus(0, SharedPtr<ui::Element>{});
+    (void)app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl));
+    (void)app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Z));
+    (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::Z));
+    (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl));
+    expect(labeled(TryoutSpawnedLabel) && document->Revision() == revision,
+           "Ctrl+Z undoes the edit of the running game and leaves the edited level alone");
+}
+
 void CheckTryoutPanels(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                        ShellTryout& tryout, const auto& expect) noexcept {
     EditorWorldView& view = tryout.PanelWorld();
@@ -734,6 +793,7 @@ void CheckTryoutPanels(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     expect(stepped && CaptureShellWindow(windows, primary, image) &&
                WriteShellCapture(allocator, image, TryoutPanelsFileName),
            "the window with the panels of the running game is captured");
+    CheckTryoutUndo(allocator, primary.App(), tryout, spawned, expect);
     // 게임이 지우면 선택에서 빠진다.
     (void)tryout.RunInSession(Delegate<void(Engine&)>::CreateLambda(
         [world, spawned](Engine&) noexcept { (void)world->DestroyActor(spawned); }));

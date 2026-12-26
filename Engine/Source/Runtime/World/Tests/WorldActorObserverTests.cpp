@@ -146,6 +146,8 @@ const char* ObserverText(ActorNoticeKind kind) noexcept {
         return "component replication";
     case ActorNoticeKind::AttachmentChanged:
         return "attachment";
+    case ActorNoticeKind::LabelChanged:
+        return "label";
     }
 
     return "?";
@@ -585,6 +587,71 @@ TEST(WorldActorObserver_RootAttachmentIsAnnounced) {
     CHECK(attachments == 1);
     REQUIRE(world.RemoveActorObserver(&ObserverHear, nullptr));
 }
+
+// 루트를 바꿔 부모가 달라지면 붙이기와 같이 알리고, 같으면 알리지 않는다.
+TEST(WorldActorObserver_NewRootCanChangeTheParent) {
+    ObserverWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    REQUIRE(world.BeginPlay());
+    ObjectHandle actors[2];
+    ObjectHandle roots[2];
+    const auto setRoot = [&world](ObjectHandle actor, ObjectHandle root) noexcept {
+        return world.With<Actor>(
+            actor, [root](Actor& value) noexcept { return value.SetRootComponent(root); });
+    };
+    for (usize index = 0; index < 2; ++index) {
+        auto actor = world.SpawnActor<ObserverActor>();
+        REQUIRE(actor);
+        auto root = world.AddComponent<SceneComponent>(actor.Value());
+        REQUIRE(root);
+        REQUIRE(setRoot(actor.Value(), root.Value()));
+        actors[index] = actor.Value();
+        roots[index] = root.Value();
+    }
+
+    auto loose = world.AddComponent<SceneComponent>(actors[1]);
+    auto other = world.AddComponent<SceneComponent>(actors[1]);
+    REQUIRE(loose && other);
+    REQUIRE(world.With<SceneComponent>(
+        roots[1], [&](SceneComponent& value) noexcept { return value.AttachTo(roots[0]); }));
+    fixture.Frame();
+    observerEventCount = 0;
+    REQUIRE(world.AddActorObserver(&ObserverHear, nullptr));
+    REQUIRE(setRoot(actors[1], loose.Value()));
+    CHECK(observerEvents[0].actor == actors[1]);
+    CHECK(ObserverEventsAre({"attachment"}));
+    REQUIRE(setRoot(actors[1], other.Value()));
+    CHECK(ObserverHeardNothing());
+    REQUIRE(setRoot(actors[1], roots[1]));
+    CHECK(ObserverEventsAre({"attachment"}));
+    REQUIRE(world.RemoveActorObserver(&ObserverHear, nullptr));
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+// 게임이 바꾼 편집 이름도 알린다. 같은 이름이면 알리지 않는다.
+TEST(WorldActorObserver_LabelChangesAreAnnounced) {
+    ObserverWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    REQUIRE(world.BeginPlay());
+    auto actor = world.SpawnActor<ObserverActor>();
+    REQUIRE(actor);
+    fixture.Frame();
+    observerEventCount = 0;
+    REQUIRE(world.AddActorObserver(&ObserverHear, nullptr));
+    const auto label = [&](StringView name) noexcept {
+        return world.With<Actor>(actor.Value(),
+                                 [name](Actor& value) noexcept { return value.SetLabel(name); });
+    };
+    REQUIRE(label("Door"));
+    CHECK(observerEvents[0].actor == actor.Value());
+    CHECK(ObserverEventsAre({"label"}));
+    REQUIRE(label("Door"));
+    CHECK(ObserverHeardNothing());
+    REQUIRE(world.RemoveActorObserver(&ObserverHear, nullptr));
+}
+#endif
 
 // 늦게 더한 관찰자도 앞서 시작한 Actor의 나머지 알림을 받는다.
 TEST(WorldActorObserver_LateObserversHearTheRest) {

@@ -1,5 +1,7 @@
 #include "ShellLevels.h"
 
+#include "ShellTryout.h"
+
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Commands/HistoryMenuText.h>
@@ -35,7 +37,7 @@ namespace {
 constexpr int32 PromptSaveButton = 0;
 constexpr int32 PromptDiscardButton = 1;
 
-// 창 제목의 이름 앞 구분과 dirty 표지다(레벨 이름은 경로 마지막 칸).
+// 창 제목의 이름 앞 구분과 dirty 마커다(레벨 이름은 경로 마지막 칸).
 constexpr StringView TitleSeparator = " - ";
 constexpr StringView TitleDirtyMark = "*";
 
@@ -493,14 +495,15 @@ void ShellLevels::Redo() noexcept {
 }
 
 void ShellLevels::Step(bool undo) noexcept {
-    WorldDocument* document = session_.Document();
+    EditorWorldSource& source = EditedWorld();
+    WorldDocument* document = source.Document();
     if (document == nullptr) {
         return;
     }
 
     const CommandHeader header{.requestId = ++requestId_, .document = document->Id()};
     const CommandResult result =
-        undo ? session_.Commands().Undo(header) : session_.Commands().Redo(header);
+        undo ? source.Commands().Undo(header) : source.Commands().Redo(header);
     if (result.status != CommandStatus::Success) {
         Log::Warning(LogEditorFramework, "The level {Step} failed ({Error})",
                      StringView(undo ? "undo" : "redo"), ErrorCodeName(result.error));
@@ -511,13 +514,25 @@ bool ShellLevels::CanSave() const noexcept {
     return session_.IsOpen() && session_.IsDirty() && !session_.IsReadOnly();
 }
 
+EditorWorldSource& ShellLevels::EditedWorld() noexcept {
+    if (tryout_ != nullptr) {
+        return tryout_->PanelWorld();
+    }
+
+    return session_;
+}
+
+const WorldDocument* ShellLevels::EditedDocument() const noexcept {
+    return tryout_ != nullptr ? tryout_->PanelWorld().Document() : session_.Document();
+}
+
 bool ShellLevels::CanUndo() const noexcept {
-    const WorldDocument* document = session_.Document();
+    const WorldDocument* document = EditedDocument();
     return document != nullptr && document->History().CanUndo().allowed;
 }
 
 bool ShellLevels::CanRedo() const noexcept {
-    const WorldDocument* document = session_.Document();
+    const WorldDocument* document = EditedDocument();
     return document != nullptr && document->History().CanRedo().allowed;
 }
 
@@ -526,7 +541,7 @@ void ShellLevels::AddEditEntries(ui::MenuBuilder& menu) const noexcept {
         return;
     }
 
-    const WorldDocument* document = session_.Document();
+    const WorldDocument* document = EditedDocument();
     menu.AddEntry(UndoMenuText(document),
                   CommandMenuAction(*genericCommands_, GenericUndoCommand, Text()),
                   CommandShortcut(*genericCommands_, GenericUndoCommand));

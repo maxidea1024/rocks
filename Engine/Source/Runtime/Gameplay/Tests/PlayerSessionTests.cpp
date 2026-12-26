@@ -1033,6 +1033,63 @@ TEST(PlayerSession_EndingHookSeesLivePlayersAndCanLogThemOut) {
     CHECK(TookEvents(ended));
 }
 
+// 호스트의 끝내기 전 알림(EngineLoopHooks::OnWorldEnding)은 게임 쪽 알림과 Logout보다
+// 먼저다(16.10절): 맵을 옮길 때와 엔진을 끝낼 때 모두 플레이어의 Actor가 살아 있고 World마다 한
+// 번이다.
+TEST(PlayerSession_HostHearsTheEndingBeforePlayersLeave) {
+    struct HostHooks final : EngineLoopHooks {
+        void OnWorldEnding(Engine& engine, World& world) noexcept override {
+            Record("host");
+            CHECK(world.State() == WorldState::Playing);
+            CHECK(engine.IsWorldEnding(world));
+            auto state = world.GetActorState(controller);
+            CHECK(state && state.Value() == ActorState::Playing);
+        }
+
+        ObjectHandle controller;
+    };
+
+    HostHooks hooks;
+    Fixture fixture;
+    fixture.game.subsystems = hookSubsystems;
+    fixture.config.hooks = &hooks;
+    REQUIRE(fixture.Start());
+    const ObjectHandle player = fixture.Join("acct-1", "Mina");
+    const auto enter = [&]() noexcept {
+        CHECK(fixture.Login(player));
+        CHECK(fixture.engine->RunFrame());
+        CHECK(fixture.With([&](GameInstance& game) noexcept {
+            return game.WithPlayer(player, [&](Player& value) noexcept {
+                hooks.controller = value.PlayerControllerHandle();
+            });
+        }));
+        CHECK(!hooks.controller.IsNull());
+        CHECK(!fixture.engine->IsWorldEnding(*fixture.Current()));
+        eventCount = 0;
+    };
+    enter();
+    REQUIRE(fixture.Open("Next"));
+    REQUIRE(eventCount > 2);
+    CHECK(strcmp(events[0], "host") == 0 && strcmp(events[1], "b.end") == 0);
+    usize heard = 0;
+    for (usize index = 0; index < eventCount; ++index) {
+        heard += strcmp(events[index], "host") == 0 ? 1 : 0;
+    }
+
+    CHECK(heard == 1);
+
+    enter();
+    fixture.ReleasePlayers();
+    REQUIRE(fixture.engine->Shutdown());
+    CHECK(strcmp(events[0], "host") == 0 && strcmp(events[1], "b.end") == 0);
+    heard = 0;
+    for (usize index = 0; index < eventCount; ++index) {
+        heard += strcmp(events[index], "host") == 0 ? 1 : 0;
+    }
+
+    CHECK(heard == 1);
+}
+
 // 끝내기 전 알림 안에서 World를 파괴해도 닫기는 한 번이고, 남은 Subsystem은 없어진 World를 받지
 // 않는다.
 TEST(PlayerSession_EndingHookCanDestroyTheWorld) {

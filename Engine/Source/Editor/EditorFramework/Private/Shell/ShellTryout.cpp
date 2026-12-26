@@ -90,7 +90,7 @@ ShellTryout::ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevel
                          TextService* preview) noexcept
     : allocator_(allocator), modules_(modules), levels_(levels), notifications_(notifications),
       preview_(preview), settings_(settings), layout_(layout), plugins_(plugins),
-      assetSource_(assetSource), worldSource_(allocator, *this),
+      assetSource_(assetSource), worldSource_(allocator, *this, &levels.Session()),
       panelWorld_(allocator, levels.Session(), worldSource_),
       tryoutSettings_(allocator, settings, settingsBoot), scripts_(scripts),
       sparksReload_(allocator, &ShellTryout::NotifySparksReload, this),

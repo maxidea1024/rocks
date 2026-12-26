@@ -10,6 +10,7 @@
 #include <EditorBackend/WorldEditing/LevelSelectionView.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <Engine/Engine.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <Localization/TextContext.h>
@@ -72,6 +73,10 @@ void ShellTryout::FollowWorld() noexcept {
     if (CanStop() && session_->Client() != nullptr) {
         (void)session_->Client()->WithInstance(
             [&world](GameInstance& instance) noexcept { world = instance.CurrentWorld(); });
+        // 게임이 직접 파괴한 World는 다 끝날 때까지 CurrentWorld에 남을 수 있다.
+        if (world != nullptr && session_->GetEngine()->IsWorldEnding(*world)) {
+            world = nullptr;
+        }
     }
 
     worldSource_.Follow(world);

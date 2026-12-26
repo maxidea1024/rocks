@@ -173,8 +173,8 @@ public:
     // FWorldDelegates::OnWorldBeginTearDown의 자리). World와 Actor가 모두 살아 있고 EndPlay를
     // 부르기 전이다. World 객체를 쥔 호스트 쪽 재료(편집 문서, 화면)를 여기서 놓는다. 쥔 채 두면
     // World가 끝나지 못하고 파괴를 프레임마다 다시 시도한다. 다시 시도할 때는 부르지 않아 World마다
-    // 한 번이다. 맵을 옮길 때와 엔진을 끝낼 때도 온다. 만들다 실패한 World에는 오지 않는다. 이
-    // 안에서 부른 DestroyWorld는 미뤄진다.
+    // 한 번이다. 맵을 옮길 때와 엔진을 끝낼 때도 온다(GameInstance가 플레이어를 내보내기 앞).
+    // 만들다 실패한 World에는 오지 않는다. 이 안에서 부른 DestroyWorld는 미뤄진다.
     //
     // 사용 예(편집기가 게임 World의 문서를 닫는다):
     //   void OnWorldEnding(Engine&, World& world) noexcept override { source.Release(world); }
@@ -609,13 +609,28 @@ public:
     // reason은 World EndPlay의 정리 이유다(17.6절 — 기본 Quit).
     Result<void> DestroyWorld(World* world, EndPlayReason reason = EndPlayReason::Quit) noexcept;
 
+    // World를 스스로 끝내는 쪽(GameInstance)이 EndPlay를 부르기 앞에 부른다. 호스트에
+    // EngineLoopHooks::OnWorldEnding을 알린다. 이미 알린 World면 아무것도 하지 않는다.
+    // DestroyWorld만 부르는 쪽은 부르지 않아도 된다(DestroyWorld가 부른다). 모르는 World도
+    // 무시한다.
+    //
+    // 사용 예:
+    //   engine.AnnounceWorldEnding(world);
+    //   (void)world.EndPlay(EndPlayReason::LevelTransition);
+    //   (void)engine.DestroyWorld(&world, EndPlayReason::LevelTransition);
+    void AnnounceWorldEnding(World& world) noexcept;
+
+    // world가 끝나는 중인지다: OnWorldEnding을 알렸거나 파괴가 미뤄져 있다. 모르는 World면
+    // 거짓이다.
+    bool IsWorldEnding(const World& world) const noexcept;
+
     usize WorldCount() const noexcept {
         return worlds_.Size();
     }
 
     // 모든 World에 STW 병렬 전체 수집을 요청한다(World::RequestFullCollection — 레벨 전환·로딩
     // 화면·메모리 압박을 아는 쪽이 부른다). 어느 스레드에서나 부를 수 있다: 엔진의 atomic 요청
-    // 표지만 세우고, 게임 스레드의 다음 프레임이 World Tick 전에 살아 있는 World마다 요청을 건다.
+    // 마커만 세우고, 게임 스레드의 다음 프레임이 World Tick 전에 살아 있는 World마다 요청을 건다.
     void RequestFullCollection() noexcept;
 
     // 엔진이 World에 빌려주는 GC 표식 scheduler다(없으면 nullptr — 직렬). Running 동안 유효하다.
@@ -853,7 +868,7 @@ private:
     uint32 initializedSteps_ = 0;
     // 종료 hook 단계의 진행 정도다(재시도 때 같은 hook을 다시 부르지 않는다).
     uint32 shutdownProgress_ = 0;
-    // 전체 수집 요청 표지다(0·1, platform atomic — 다른 스레드가 세우고 프레임이 소비한다).
+    // 전체 수집 요청 마커다(0·1, platform atomic — 다른 스레드가 세우고 프레임이 소비한다).
     uint32 fullCollectionRequested_ = 0;
     bool inFrame_ = false;
     // 4단계(World Tick) 동안과 World 파괴(DestroyWorldNow) 동안 참이다. 이때 DestroyWorld는 5단계로

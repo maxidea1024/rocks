@@ -14,6 +14,7 @@
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
@@ -331,6 +332,96 @@ TEST(TryoutWorldSource_EditsOnlyValuesThroughTheGate) {
     source.Release(world);
     CHECK(!source.IsOpen());
     fixture.gate.closed = false;
+}
+
+// 게임 World에는 없는 편집 이름과 폴더를 편집 World의 짝에서 옮긴다. 게임이 정한 이름은 두고,
+// 도중에 생긴 Actor도 옮긴다. 짝이 없는 다른 맵에는 폴더도 넣지 않는다.
+TEST(TryoutWorldSource_BringsEditorNamesAndFolders) {
+    SourceFixture fixture;
+    REQUIRE(fixture.ready);
+    SourceWorld edit(fixture.allocator, fixture.types, 2, WorldKind::Editor);
+    REQUIRE(edit.Start());
+    SourceGate editGate;
+    TryoutWorldSource edited(fixture.allocator, editGate);
+    edited.Follow(edit.world.Get());
+    REQUIRE(edited.IsOpen());
+    constexpr Guid Door{0x4e414d45ull, 1};
+    constexpr Guid Lamp{0x4e414d45ull, 2};
+    constexpr Guid Late{0x4e414d45ull, 3};
+    constexpr Guid Props{0x4e414d45ull, 10};
+    constexpr Guid Empty{0x4e414d45ull, 11};
+    REQUIRE(edit.world->With<Level>(edited.Level(), [&](Level& level) noexcept {
+        if (auto added = level.AddFolder(Props, "Props", Guid{}); !added) {
+            return added;
+        }
+
+        return level.AddFolder(Empty, "Empty", Props);
+    }));
+    const auto place = [](SourceWorld& scene, Guid entity, StringView label, Guid folder) noexcept {
+        const ObjectHandle actor = scene.Spawn(entity);
+        CHECK(scene.world->With<Actor>(actor, [&](Actor& value) noexcept {
+            value.SetFolderId(folder);
+            return value.SetLabel(label);
+        }));
+        return actor;
+    };
+    (void)place(edit, Door, "Main Door", Props);
+    (void)place(edit, Lamp, "Lamp", Guid{});
+    (void)place(edit, Late, "Late", Props);
+
+    World& game = *fixture.game.world;
+    const ObjectHandle door = fixture.game.Spawn(Door);
+    const ObjectHandle lamp = place(fixture.game, Lamp, "Lit Lamp", Guid{});
+    const ObjectHandle own = fixture.game.Spawn();
+    REQUIRE(!door.IsNull() && !lamp.IsNull() && !own.IsNull());
+    TryoutWorldSource source(fixture.allocator, fixture.gate, &edited);
+    SourceEars ears;
+    REQUIRE(source.AddListener(ears));
+    source.Follow(&game);
+    REQUIRE(source.IsOpen());
+    CHECK(HasLabel(game, door, "Main Door"));
+    CHECK(HasLabel(game, lamp, "Lit Lamp"));
+    CHECK(HasLabel(game, own, ""));
+    const auto folderOf = [&game](ObjectHandle actor) noexcept {
+        auto folder =
+            game.With<Actor>(actor, [](Actor& value) noexcept { return value.FolderId(); });
+        return folder ? folder.Value() : Guid{};
+    };
+    CHECK(folderOf(door) == Props && folderOf(lamp) == Guid{});
+    REQUIRE(game.With<Level>(source.Level(), [&](Level& level) noexcept {
+        CHECK(level.Folders().Size() == 2);
+        const LevelFolder* empty = level.FindFolder(Empty);
+        CHECK(empty != nullptr && empty->label.View() == "Empty" && empty->parent == Props);
+        return Result<void>::Success();
+    }));
+
+    // 도중에 생긴 Actor다. 이름을 옮긴 것만으로는 구조가 또 바뀌었다고 하지 않는다.
+    const ObjectHandle late = fixture.game.Spawn(Late);
+    REQUIRE(!late.IsNull());
+    REQUIRE(game.Tick(FrameSeconds));
+    source.Follow(&game);
+    CHECK(HasLabel(game, late, "Late") && folderOf(late) == Props);
+    CHECK(ears.structure == 1);
+    source.Follow(&game);
+    CHECK(ears.structure == 1);
+    // 게임이 이름을 바꾸면 알린다.
+    REQUIRE(game.With<Actor>(own, [](Actor& value) noexcept { return value.SetLabel("Spawned"); }));
+    source.Follow(&game);
+    CHECK(ears.structure == 2);
+
+    // 편집하던 레벨과 상관없는 맵이다.
+    SourceWorld next(fixture.allocator, fixture.types, 3, WorldKind::Tryout);
+    REQUIRE(next.Start());
+    REQUIRE(!next.Spawn(Guid{0x4e414d45ull, 99}).IsNull());
+    source.Follow(next.world.Get());
+    REQUIRE(source.IsOpen());
+    REQUIRE(next.world->With<Level>(source.Level(), [](Level& level) noexcept {
+        CHECK(level.Folders().Size() == 0);
+        return Result<void>::Success();
+    }));
+    source.RemoveListener(ears);
+    source.Follow(nullptr);
+    edited.Follow(nullptr);
 }
 
 TEST(EditorWorldView_ShowsTheGameWhileItRuns) {
