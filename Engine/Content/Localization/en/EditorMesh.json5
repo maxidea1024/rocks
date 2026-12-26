@@ -1100,9 +1100,6 @@
     "MeshEditor.Sockets.OpenTabFailed": {
       "source": "The Socket Manager tab could not be opened."
     },
-    "MeshEditor.Tab.PreviewScene": {
-      "source": "Preview Scene Settings"
-    },
     "MeshEditor.ToolBar.ReimportOptions": {
       "source": "Reimport Options"
     },
