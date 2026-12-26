@@ -6,7 +6,7 @@
 #include <Base/Compiler.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
-#include <EditorBackend/EditorBackend.module.generated.h>
+#include <Core/Result.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <Inspector/InspectorTargets.h>
 #include <Inspector/InspectorValueEditors.h>
@@ -19,6 +19,9 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace rocks::sound_graph_editor_test {
+
+// EditorBackend 모듈의 타입을 등록한다.
+Result<void> RegisterEditorBackendTypes(ModuleRegistration& modules) noexcept;
 
 // 편집기 모듈 타입의 등록이다. 끝날 때 뺀다.
 struct EditorTypes {
@@ -42,7 +45,7 @@ struct EditorTypes {
 struct InspectorDetails {
     explicit InspectorDetails(EditorScene& scene) noexcept
         : types(scene.preview.sounds.env), editors(scene.allocator), scene_(scene) {
-        inspectorReady = generated::EditorBackend::RegisterModuleTypes(types.registration) &&
+        inspectorReady = RegisterEditorBackendTypes(types.registration) &&
                          RegisterDefaultValueEditors(editors) &&
                          RegisterSoundArrayElementCell(editors);
         scene.detailsFactory = editor::AssetDetailsFactory::CreateLambda(

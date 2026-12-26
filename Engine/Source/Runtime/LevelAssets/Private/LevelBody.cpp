@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Algorithms.h>
 #include <Core/Guid.h>
 #include <LevelAssets/LevelBody.h>

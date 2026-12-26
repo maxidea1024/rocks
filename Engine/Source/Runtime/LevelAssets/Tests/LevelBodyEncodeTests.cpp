@@ -1,4 +1,5 @@
 #include <AssetRuntime/DuplicatedTextId.h>
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Base/Guid.h>
 #include <Core/Memory/SystemAllocator.h>

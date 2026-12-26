@@ -7,10 +7,10 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
+#include <Core/Result.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorAudio/AudioInspectorUserSettings.generated.h>
-#include <EditorAudio/EditorAudio.module.generated.h>
 #include <EditorAudio/SoundGraphEditorUserSettings.generated.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
@@ -27,6 +27,9 @@ namespace rocks::editor_audio_preferences_test {
 inline constexpr uint32 PreferencesRegistryTag = 0x53475056;
 inline constexpr StringView PreferencesProjectName = "Game";
 
+// EditorAudio 모듈의 타입을 등록한다.
+Result<void> RegisterEditorAudioTypes(ModuleRegistration& modules) noexcept;
+
 // EditorAudio의 설정을 등록한 config 문맥이다. 사용자 폴더는 현재 폴더 아래고 끝나면 지운다.
 struct PreferencesConfig {
     explicit PreferencesConfig(Allocator& allocator) noexcept
@@ -38,7 +41,7 @@ struct PreferencesConfig {
                platform::MakeDirectoryTree(platform::PhysicalFileSystem(), root.View().Data(),
                                            root.View().ByteCount());
         REQUIRE(made && names.Initialize());
-        REQUIRE(generated::EditorAudio::RegisterModuleTypes(registration));
+        REQUIRE(RegisterEditorAudioTypes(registration));
         Reopen();
     }
 

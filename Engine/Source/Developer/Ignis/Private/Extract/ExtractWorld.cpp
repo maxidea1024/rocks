@@ -7,6 +7,7 @@
 #include "LightValues.h"
 #include "ListStandaloneLevelInstances.h"
 
+#include <Base/Compiler.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Math/MathUtility.h>
 #include <Renderer/SkyLightGpu.h>

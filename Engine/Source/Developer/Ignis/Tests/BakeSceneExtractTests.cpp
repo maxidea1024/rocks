@@ -10,6 +10,7 @@
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Math/Float16.h>

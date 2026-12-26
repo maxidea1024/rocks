@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Text/NamePool.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
