@@ -2504,7 +2504,7 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
         // Polyte 메시 대신 editorTerrain의 component를 고른다.
         editorPickRows_.Clear();
         for (const uint32 row : result.visibleRows) {
-            if ((scene.Flags(row) & (RenderInstanceNoEditorPick | RenderInstancePolyteOnly)) == 0) {
+            if ((scene.Flags(row) & (RenderInstanceEditorUnpickable | RenderInstancePolyteOnly)) == 0) {
                 if (auto pushed = editorPickRows_.TryPushBack(row); !pushed) {
                     return pushed;
                 }

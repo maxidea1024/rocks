@@ -120,7 +120,11 @@ enum RenderInstanceFlagBits : uint32 {
     RenderInstanceNoPolyte = 1u << 19,
     // render.polyte.allow_masked가 꺼져도 Masked 머티리얼을 Polyte로 그린다(UE
     // bForceNaniteForMasked).
-    RenderInstancePolyteForceMasked = 1u << 20
+    RenderInstancePolyteForceMasked = 1u << 20,
+    // 편집 picking이 고르지 않는다(UE bSelectable 거짓 — Renderer 49.5절). hit proxy에서만 빠지고
+    // 다른 pass와 선택 외곽선은 그대로다. 비트 21–25는 선택 외곽선 묶음
+    // 번호(RenderInstanceEditorOutlineMask)다.
+    RenderInstanceEditorUnpickable = 1u << 26
 };
 
 // 선택 외곽선 묶음 번호(Renderer 45.2.13절 TNR1e — UE GetStencilValue의 고유 id)가 플래그에서
@@ -132,9 +136,6 @@ enum RenderInstanceFlagBits : uint32 {
 inline constexpr uint32 RenderInstanceEditorOutlineShift = 21;
 inline constexpr uint32 RenderInstanceEditorOutlineMask = 31u << RenderInstanceEditorOutlineShift;
 inline constexpr uint32 RenderInstanceEditorOutlineCount = 28;
-// 에디터 viewport의 picking에 나오지 않는다(UE bSelectable 거짓 — Renderer 49.4절). 가리지도 않아
-// 뒤에 있는 것이 골라진다. 외곽선 번호 위의 비트다.
-inline constexpr uint32 RenderInstanceNoEditorPick = 1u << 26;
 // Polyte로만 그리는 인스턴스다(지형의 Polyte 메시 — Docs/Design/Terrain 16.6절). section
 // 머티리얼은 메시 셰이더 대신 Polyte 셰이더로 고른다. 이 인스턴스를 가리키는 지형
 // component(TerrainRenderDesc::polyteInstance)가 있고 Polyte를 그리는 view에만 보인다. 거리장,

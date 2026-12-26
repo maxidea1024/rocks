@@ -722,7 +722,7 @@ TEST(Renderer_EditorPickSkipsUnselectableInstances) {
     const RenderInstanceAdd adds[] = {
         {RenderInstanceId{SlotHandle{0, 1}},
          InstanceAt(500.0, &material,
-                    render::RenderInstanceNoEditorPick | render::RenderInstanceEditorSelected)},
+                    render::RenderInstanceEditorUnpickable | render::RenderInstanceEditorSelected)},
         {RenderInstanceId{SlotHandle{1, 1}}, InstanceAt(600.0, &material)}};
     ViewDesc view = EditorView(0);
     view.outputSize = IntVec2(32, 24);

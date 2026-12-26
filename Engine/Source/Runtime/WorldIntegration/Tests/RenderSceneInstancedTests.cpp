@@ -189,14 +189,14 @@ TEST(WorldIntegration_RenderSceneInstancedBesideStaticMesh) {
 TEST(WorldIntegration_RenderSceneInstancedUnselectable) {
     InstancedRig rig;
     REQUIRE(rig.Show(2));
-    CHECK((rig.Changes().adds[0].desc.flags & render::RenderInstanceNoEditorPick) == 0);
+    CHECK((rig.Changes().adds[0].desc.flags & render::RenderInstanceEditorUnpickable) == 0);
     REQUIRE(rig.Edit([](InstancedStaticMeshComponent& ism) noexcept {
         ism.SetSelectable(false);
         return !ism.IsSelectable();
     }));
     REQUIRE(rig.Step());
     REQUIRE(rig.Changes().adds.Size() == 1);
-    CHECK((rig.Changes().adds[0].desc.flags & render::RenderInstanceNoEditorPick) != 0);
+    CHECK((rig.Changes().adds[0].desc.flags & render::RenderInstanceEditorUnpickable) != 0);
     CHECK(rig.Matches());
 }
 

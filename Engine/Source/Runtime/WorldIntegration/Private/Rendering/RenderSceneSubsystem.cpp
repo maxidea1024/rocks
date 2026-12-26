@@ -1458,7 +1458,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 }
 
                 if (!component.IsSelectable()) {
-                    flags |= render::RenderInstanceNoEditorPick;
+                    flags |= render::RenderInstanceEditorUnpickable;
                 }
 
                 // 주 pass·반사 capture·실시간 하늘 capture 표시(Renderer 53.2절 FU2 — 기본 참)다.
