@@ -1003,7 +1003,7 @@ public:
 | struct | 경로 대입 `<f>.<m>=v`, 기본값으로 `<f>={}` | 객체(키 = 필드 도구 이름) |
 | struct 원소 컨테이너 | `a=`(비움), `a[i]={}`(i = 길이면 끝에 기본 원소 추가, 작으면 기본값으로 초기화), `m[k]={}`(기본값 삽입·초기화), 이어서 멤버 경로 | 배열·객체 |
 | InstancedStruct | `<f>=<타입 도구 이름>`(형 바꾸기, 기본값), `<f>.<m>=v`, 비움은 `none` | `{"_structType": "<타입 도구 이름>", …}`, 비어 있음은 null(입력은 `{}`도 받는다) |
-| Text | Invariant 원문(명령행은 Invariant만 — 사용자 결정 U7) | 문자열 = Invariant, 객체 `{"id","revision","source"}` = Localized, 객체 `{"key","source"}` = 코드 문구(CodeLiteral — 현지화 LZ1d), null = 비어 있음 |
+| Text | Invariant 원문(명령행은 Invariant만 — 사용자 결정 U7) | 문자열 = Invariant, 객체 `{"id","revision","source"}` = Localized, 객체 `{"key","source"}` = 코드 문구(CodeLiteral — 현지화 LZ1d), 조합 문구는 `{"format","args"}` 등 이력 객체(Localization 4.9절 LZ17), null = 비어 있음 |
 
 - 명령행 대입 종류: `<경로>=<값>`(Set), `--unset=<경로 목록>`(Optional unset), `--erase=<경로 목록>`(Map 키·Set 원소 제거 — `Downscale.perPlatform[Android]`). 목록 옵션이라 "같은 옵션 두 번"에 걸리지 않는다. AS 13절 문법을 함께 고친다(21절).
 - `none`은 참조·ClassRef·InstancedStruct의 null 전용이다. 논리 경로(`/`로 시작)·36자 AssetId·타입 도구 이름(`none` 예약)과 겹치지 않는다. enum 열거자 `None`·Name `None`과는 종류가 달라 모호하지 않다.
@@ -1107,7 +1107,7 @@ public:
 - **allocator 수명**: decode는 `ObjectAllocator()`로 만든다. FieldValue로 읽어 내보낼 때와 Registry 사이 값 복사(에셋 Registry → World Registry)는 `DeepClone`으로 대상 allocator에 새로 만든다. 그래서 한 Registry의 allocator 노드를 다른 수명의 소유자가 쥐지 않는다.
 - wire Text(18)(1.2절). Localized는 `TextId`(Guid — Catalog.h:10)·`sourceRevision`(u64)·fallback 원문. Localized의 textId·sourceRevision 0은 Serialization이 wire에서 InvalidArgument로 거부한다(1.2절 "구현(B9a3)에서 정한 점" — `Text::Localized`의 거부 규칙(Localization/Private/Text.cpp `Localized`)과 같은 규칙을 의존 없이 두 곳에 둔 것이므로, B9l 시험이 두 거부 집합이 같음을 대조한다).
 - 한도: 원문은 `TextCreateLimits.maxSourceBytes`(1 MiB)와 `maxValueBytes`.
-- encode: Format·Integer 이력은 Unsupported(경로와 함께 오류). 런타임에 만든 조합 문구는 저장 대상이 아니다.
+- encode: Format·Integer 이력은 Unsupported(경로와 함께 오류). 런타임에 만든 조합 문구는 저장 대상이 아니다. **(현지화 LZ7·LZ17이 바꿨다: 조합 문구는 이력을 wire 형태 4와 JSON 객체로 저장한다 — Localization 4.9절.)**
 - 같음: wire byte. GC 없음. Required 거부.
 - 경로: 단일 값(`FieldValue.text`, 읽기는 DeepClone).
 - 영속 범위: 잎 형태 셋(비어 있음·Invariant·Localized — 현지화 LZ1d가 넷째 CodeLiteral을 이 규칙대로 형태 값 하나와 codec 함수로 더했다)과 형태 byte만 둔다. 새 형태(문자열 표 등)는 형태 값 하나와 codec 함수 하나로 더한다. 형식 지식은 Localization의 `TryGetPersistentForm`·생성 함수와 codec 한 곳에만 있다.

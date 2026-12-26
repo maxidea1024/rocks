@@ -38,6 +38,7 @@
 | `CulturesToStage`·`-CookCultures=`(CK 412–422행) | `CookSettings.cultures`(LZ5d2b)·`--cultures` | |
 | 편집기 저장 때 키 재발급, PIE 복제 제외(`TextHistory.cpp` 868–893행) | 복제·다른 에셋 붙여 넣기 때 재발급, Tryout 제외 | |
 | `UObjectDisplayNames`·`UObjectToolTips` 경로 키 | 메타데이터 안정 ID 키 | |
-| `FTextHistory_NamedFormat`·`FTextHistory_AsNumber`의 `Serialize`(저장·`FText` 복제) | `WriteTextHistory`·`ReadTextHistory`, wire Text 형태 4 `Composed`(4.9절 LZ7) | JSON 표기는 없음 |
+| `FTextHistory_NamedFormat`·`FTextHistory_AsNumber`의 `Serialize`(저장·`FText` 복제) | `WriteTextHistory`·`ReadTextHistory`, wire Text 형태 4 `Composed`(4.9절 LZ7) | |
+| `FTextStringHelper`·`FTextHistory::WriteToBuffer`·`ReadFromBuffer`(`LOCGEN_…` 글자) | `WriteTextJson`·`ReadTextJson`(4.9절 LZ17) | 글자 대신 JSON 값이다. 명령행 표기는 없음 |
 | `FCulture::IsRightToLeft`·`FLayoutLocalization::GetLocalizedLayoutDirection` | `IsRightToLeftCulture`, `Application`이 `SetLocalizedLayoutDirection`을 부름(9.4a절) | 창마다 언어가 달라도 된다 |
 | `ApplicationDisplayName`(Android)·`BundleDisplayName`(iOS) | `AndroidPackage.DisplayName`·`IosPackage.DisplayName`(6.6절) | 번역도 같은 번역 파일에서 넣는다 |

@@ -1,4 +1,5 @@
 #include "LocalizationInternal.h"
+#include "TextHistoryTags.h"
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
 #include <Core/Time/DateTime.h>
@@ -10,67 +11,6 @@
 namespace rocks::detail {
 
 namespace {
-
-// 노드 표지다. 파일·네트워크에 남는 값이라 바꾸지 않고 뒤에만 더한다.
-enum class TextHistoryTag : uint8 {
-    Invariant = 1,
-    Localized = 2,
-    CodeLiteral = 3,
-    Format = 4,
-    Integer = 5,
-    SignedNumber = 6,
-    UnsignedNumber = 7,
-    RealNumber = 8,
-    UtcTime = 9,
-    WallTime = 10,
-    Duration = 11,
-    CurrencyAmount = 12,
-    CurrencyUnits = 13,
-    UpperCase = 14,
-    LowerCase = 15
-};
-
-// 노드가 놓인 자리다(자리마다 올 수 있는 표지가 다르다).
-enum class TextHistoryRole : uint8 {
-    Root,
-    Pattern,
-    Argument,
-    // 대소문자를 바꾼 문구의 원본이다.
-    CaseSource
-};
-
-bool TagFitsRole(TextHistoryTag tag, TextHistoryRole role) noexcept {
-    switch (tag) {
-    case TextHistoryTag::Invariant:
-    case TextHistoryTag::Localized:
-    case TextHistoryTag::CodeLiteral:
-        return role != TextHistoryRole::Root;
-    case TextHistoryTag::Format:
-    case TextHistoryTag::Integer:
-    case TextHistoryTag::UpperCase:
-    case TextHistoryTag::LowerCase:
-        return role != TextHistoryRole::Pattern;
-    case TextHistoryTag::SignedNumber:
-    case TextHistoryTag::UnsignedNumber:
-    case TextHistoryTag::RealNumber:
-    case TextHistoryTag::UtcTime:
-    case TextHistoryTag::WallTime:
-    case TextHistoryTag::Duration:
-    case TextHistoryTag::CurrencyAmount:
-    case TextHistoryTag::CurrencyUnits:
-        return role == TextHistoryRole::Argument;
-    }
-
-    return false;
-}
-
-Span<const uint8> TextHistoryBytes(StringView text) noexcept {
-    return Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount());
-}
-
-StringView TextHistoryView(Span<const uint8> bytes) noexcept {
-    return StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
-}
 
 static_assert(MaxTextKeyBytes <= NumericLimits<uint8>::Max(), "Text keys use a u8 length");
 static_assert(MaxTextArgumentNameBytes <= NumericLimits<uint8>::Max(),
