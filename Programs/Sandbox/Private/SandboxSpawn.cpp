@@ -33,7 +33,7 @@
 namespace sandbox {
 
 rocks::Result<void> SpawnMesh(rocks::World& world, rocks::AssetId mesh, const rocks::Transform& at,
-                              rocks::AssetId material) noexcept {
+                              rocks::AssetId material, rocks::ObjectHandle* component) noexcept {
     auto actor = world.SpawnActorDeferred<rocks::StaticMeshActor>(rocks::SpawnParams::At(at));
     if (!actor) {
         return rocks::Result<void>::Failure(actor.Error());
@@ -52,17 +52,21 @@ rocks::Result<void> SpawnMesh(rocks::World& world, rocks::AssetId mesh, const ro
     rocks::SoftObjectRef<rocks::MaterialBase> materialReference(allocator);
     materialReference.asset = material;
     auto set = world.With<rocks::StaticMeshComponent>(
-        root.Value(), [&](rocks::StaticMeshComponent& component) noexcept {
-            if (auto meshSet = component.SetStaticMesh(reference); !meshSet) {
+        root.Value(), [&](rocks::StaticMeshComponent& target) noexcept {
+            if (auto meshSet = target.SetStaticMesh(reference); !meshSet) {
                 return meshSet;
             }
 
             return material.IsNull() ? rocks::Result<void>::Success()
-                                     : component.SetMaterial(0, materialReference);
+                                     : target.SetMaterial(0, materialReference);
         });
     if (!set) {
         (void)world.DestroyActor(actor.Value());
         return set;
+    }
+
+    if (component != nullptr) {
+        *component = root.Value();
     }
 
     return world.FinishSpawning(actor.Value());
@@ -92,7 +96,7 @@ constexpr double HdriSunHeight = 500.0;
 // 돔 충돌 프로필이다(UE sky sphere — 충돌 없음).
 constexpr rocks::StringView HdriNoCollisionProfile = "NoCollision";
 
-// 에셋 관리자(쿠킹 매니페스트 또는 에디터 원천 색인 —
+// 에셋 관리자(쿠킹 매니페스트 또는 에디터 소스 색인 —
 // Docs/Design/RocksStrata/39-EditorAssetSourceHost.ko.md 39.3절 3)에서 로직 경로 path의 에셋
 // id를 찾는다. 없으면 Error 로그와 NotFound다.
 rocks::Result<rocks::AssetId> FindHdriAsset(const rocks::AssetManager& manager,

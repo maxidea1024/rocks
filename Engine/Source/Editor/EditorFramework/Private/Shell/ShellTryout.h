@@ -46,6 +46,7 @@ class EditorNotifications;
 class ShellAssetSource;
 class ShellExtensions;
 class ShellLevels;
+class ShellSparksDebug;
 class ShellSparksSave;
 
 // 셸 Tryout 재료다(Docs/Design/RocksStrata 35.13절 — ST10b3, UE PlayLevel.cpp
@@ -104,6 +105,18 @@ public:
     // null로 뗀다(ScriptRuntime 35장 32.97절 b-D8·b-D9, 32.98절 — compile 결과 반영·Play 대기).
     void SetSparksSave(ShellSparksSave* save) noexcept;
 
+    // Sparks 디버거 채널을 단다(없으면 null). 스크립트가 멈춰 있는 동안 Resume·Stop이 멈춘 실행에
+    // 닿고, 채널 알림의 Stop이 이 Stop이다(Docs/Design/SparksDebugger.ko.md 7절 DB-D18). 이
+    // 객체보다 오래 산다.
+    void SetSparksDebug(ShellSparksDebug* debug) noexcept;
+    // 단 채널이다(없으면 null — self-test).
+    ShellSparksDebug* SparksDebug() const noexcept {
+        return sparksDebug_;
+    }
+
+    // 세션의 스크립트가 디버거에 멈춰 있는지다. 이 사이 셸 프레임은 돌지 않고 Resume·Stop만 눌린다.
+    bool IsScriptStopped() const noexcept;
+
     // 재시작이다(ScriptRuntime 35장 32.98절 c-D4 — Sparks 재시작 알림의 단추): 세션이 있으면
     // Stop하고 세션을 놓은 다음 Tick에 Play를 요청한다. 없으면 바로 Play다. 열린 재시작 알림은
     // 닫는다.
@@ -129,9 +142,9 @@ public:
     // 세션이 Running일 때 참이다.
     bool CanStop() const noexcept;
     // Stop 명령이 켜지는지다: 세션이 Running이거나 Play가 저장 compile을 기다린다(32.101절 S1 —
-    // 기다림도 Stop으로 끝낸다).
+    // 기다림도 Stop으로 끝낸다). 스크립트가 멈춰 있으면 시작하는 중에도 켜진다(첫 Awake의 정지).
     bool CanStopOrCancelWait() const noexcept {
-        return CanStop() || playRequests_.IsWaiting();
+        return CanStop() || playRequests_.IsWaiting() || IsScriptStopped();
     }
     // 세션이 Running이고 pause인지다.
     bool IsPaused() const noexcept;
@@ -240,6 +253,8 @@ private:
     ShellTryoutScripts scripts_;
     // Sparks 저장 compile이다(없으면 null — b-D8).
     ShellSparksSave* sparksSave_ = nullptr;
+    // Sparks 디버거 채널이다(없으면 null).
+    ShellSparksDebug* sparksDebug_ = nullptr;
     // 저장 compile 반영·표시다(32.98절 — 세션 ScriptSession의 관찰자가 가리키므로 session_보다
     // 먼저 선언해 나중에 부순다).
     ShellSparksReload sparksReload_;

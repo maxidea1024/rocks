@@ -33,6 +33,7 @@ using script_runtime::FailWith;
 constexpr StringView SchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
 { "name": "CallTarget", "id": @{CallTarget}, "kind": "object", "scriptExtensible": true },
+{ "name": "ScriptSoftTarget", "id": @{ScriptSoftTarget}, "kind": "object", "scriptExtensible": true },
 { "name": "ScriptPack", "id": @{ScriptPack}, "kind": "asset" }
 ] })";
 

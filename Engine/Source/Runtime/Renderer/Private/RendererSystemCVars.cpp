@@ -248,6 +248,24 @@ constinit CVar<int32> ObjectMaxCountVar =
         .Help("Largest number of per-object shadows in a frame; the largest on screen are kept.")
         .Range(0, 1024);
 
+constinit CVar<float> UnbuiltDistanceVar =
+    cvar::Var("render.shadow.unbuilt_distance", 200000.0f)
+        .Help("Shadow distance in centimeters of a static or stationary directional light whose "
+              "lighting is not built (UE r.Shadow.UnbuiltWholeSceneDynamicShadowRadius).")
+        .Range(0.0f, 10000000.0f);
+
+constinit CVar<int32> UnbuiltCascadesVar =
+    cvar::Var("render.shadow.unbuilt_cascades", 4)
+        .Help("Number of shadow cascades of a static or stationary directional light whose "
+              "lighting is not built (UE r.Shadow.UnbuiltNumWholeSceneDynamicShadowCascades).")
+        .Range(0, static_cast<int32>(MaxShadowCascades));
+
+constinit CVar<int32> UnbuiltPreviewInGameVar =
+    cvar::Var("render.shadow.unbuilt_preview_in_game", 1)
+        .Help("Show dynamic shadows of static and stationary lights whose lighting is not built "
+              "in the game as well as in the editor (UE r.Shadow.UnbuiltPreviewInGame).")
+        .Range(0, 1);
+
 constinit CVar<int32> CsmMaxCascadesVar =
     cvar::Var("render.shadow.csm.max_cascades", static_cast<int32>(MaxShadowCascades))
         .Help("Largest number of cascades of a directional light shadow (UE "
@@ -543,6 +561,9 @@ ShadowSettings ShadowSettingsFromCVars() noexcept {
     settings.atlasMaxSize = static_cast<uint32>(cvars::AtlasMaxSizeVar.Get());
     settings.polyteLodBias = cvars::ShadowPolyteLodBiasVar.Get();
     settings.cache = ShadowCacheSettingsFromCVars();
+    settings.unbuilt.distance = cvars::UnbuiltDistanceVar.Get();
+    settings.unbuilt.cascades = static_cast<uint32>(cvars::UnbuiltCascadesVar.Get());
+    settings.unbuilt.previewInGame = cvars::UnbuiltPreviewInGameVar.Get() != 0;
     settings.atmosphereSampleLightShadowmap = SkyAtmosphereSampleLightShadowmapSetting();
     return settings;
 }
@@ -579,7 +600,8 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::OcclusionVar, cvars::ShadowQualityVar, cvars::PerObjectVar,
         cvars::ObjectDepthBiasVar, cvars::ObjectSlopeScaleDepthBiasVar,
         cvars::ObjectTransitionScaleVar, cvars::ObjectCastDistanceScaleVar,
-        cvars::ObjectCastDistanceMinVar, cvars::ObjectMaxCountVar, cvars::CsmMaxCascadesVar,
+        cvars::ObjectCastDistanceMinVar, cvars::ObjectMaxCountVar, cvars::UnbuiltDistanceVar,
+        cvars::UnbuiltCascadesVar, cvars::UnbuiltPreviewInGameVar, cvars::CsmMaxCascadesVar,
         cvars::CsmMaxResolutionVar, cvars::MaxResolutionVar, cvars::MinResolutionVar,
         cvars::FadeResolutionVar, cvars::FadeExponentVar, cvars::DistanceScaleVar,
         cvars::CsmTransitionScaleVar, cvars::TexelsPerPixelVar, cvars::TexelsPerPixelPointVar,

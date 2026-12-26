@@ -16,6 +16,10 @@
       "source": "How the effect age advances.",
       "context": "rocks::EffectComponent::ageUpdateMode Help"
     },
+    "141b5f6a-bca6-e782-f9f5-46a57c07199d": {
+      "source": "Names of the data port user parameters this component overrides.",
+      "context": "rocks::EffectComponent::userPortOverrideNames_ Help"
+    },
     "16985592-e2e4-95f6-1e66-b05823b9ddea": {
       "source": "Warmup Override",
       "context": "rocks::EffectComponent::warmupOverride DisplayName"
@@ -68,6 +72,10 @@
       "source": "Always Disabled",
       "context": "rocks::EffectOcclusionQueryMode::AlwaysDisabled DisplayName"
     },
+    "3b7baf69-65ed-de8b-726a-bf20492a43dc": {
+      "source": "User Port Override Objects",
+      "context": "rocks::EffectComponent::userPortOverrideObjects_ DisplayName"
+    },
     "3d378de5-44c9-dfb3-267f-7054f33f6f21": {
       "source": "System Finished",
       "context": "rocks::EffectComponent::systemFinished DisplayName"
@@ -91,6 +99,10 @@
     "4605d900-6550-b42b-9b77-e817c0572d77": {
       "source": "LOD distance used to preview the effect in the editor.",
       "context": "rocks::EffectComponent::previewLodDistance Help"
+    },
+    "4940c361-a22f-ecb4-82d0-05c2f0475c35": {
+      "source": "Data port objects used instead of the system defaults, in name order.",
+      "context": "rocks::EffectComponent::userPortOverrideObjects_ Help"
     },
     "4ba02b84-5811-35a8-223a-f5c132eaa92d": {
       "source": "Rendering Enabled",
@@ -247,6 +259,10 @@
     "c16026da-1bc6-e05e-8970-e78a4d6536cf": {
       "source": "Keep World Position",
       "context": "rocks::EffectAttachLocation::KeepWorldPosition DisplayName"
+    },
+    "c5164b9d-5ace-f949-6089-2d4162aff685": {
+      "source": "User Port Override Names",
+      "context": "rocks::EffectComponent::userPortOverrideNames_ DisplayName"
     },
     "c68940fe-d767-1c43-3818-61e73d30dc4b": {
       "source": "Effect Pool Method",

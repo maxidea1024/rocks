@@ -12,7 +12,7 @@ namespace rocks::net {
 // 사용 예:
 //   NetShapeTree tree(allocator);
 //   if (auto built = tree.Build(lease, failure); !built) { return built; }
-//   NetSchema::TryMake({lease.Id(), lease.Name(), tree.Fields()}, &failure);
+//   NetSchema::TryMake({lease.Id(), NetTypeName(lease), tree.Fields()}, &failure);
 class NetShapeTree {
 public:
     explicit NetShapeTree(Allocator& allocator) noexcept;

@@ -1,3 +1,5 @@
+#include "CookDependencyBudget.h"
+
 #include <AssetCooker/CookPublish.h>
 #include <AssetCooker/CookLocalizedVariants.h>
 #include <Core/AtomicFileWrite.h>
@@ -725,9 +727,23 @@ Result<void> CookPublisher::PutText(StringView culture, Span<const uint8> bytes)
         return reserved;
     }
 
-    // 폴더는 문구가 있는 쿠킹만 만든다. 새로 만들면 그 이름이 쿠킹 루트에 남도록 루트도 동기화한다.
+    // 폴더는 문구가 있는 쿠킹만 만든다.
+    if (auto remembered = RememberNewFolder(CookedTextDirectoryName); !remembered) {
+        return remembered;
+    }
+
+    if (auto put = PutFile(relative.View(), bytes, row.hash, {}); !put) {
+        return put;
+    }
+
+    // 예약했다.
+    (void)texts_.TryPushBack(Move(row));
+    return Result<void>::Success();
+}
+
+Result<void> CookPublisher::RememberNewFolder(StringView folder) noexcept {
     PathBuilder directory(*allocator_);
-    const StringView pieces[] = {root_.View(), "/", CookedTextDirectoryName};
+    const StringView pieces[] = {root_.View(), "/", folder};
     if (auto built = AppendAll(directory, pieces); !built) {
         return built;
     }
@@ -739,10 +755,45 @@ Result<void> CookPublisher::PutText(StringView culture, Span<const uint8> bytes)
         return Result<void>::Failure(FileErrorCode(checked));
     }
 
-    if (!exists) {
-        if (auto remembered = RememberDirectory(root_.View()); !remembered) {
-            return remembered;
+    return exists ? Result<void>::Success() : RememberDirectory(root_.View());
+}
+
+Result<void> CookPublisher::PutScriptProgram(StringView formatId,
+                                             Span<const uint8> bytes) noexcept {
+    if (!begun_ || finished_ || bytes.IsEmpty() || bytes.Size() > CookedArtifactMaxBytes) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const CookedManifestArtifact& known : artifacts_) {
+        if (known.kind == CookArtifactKind::ScriptProgram && known.formatId.View() == formatId) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
         }
+    }
+
+    CookedManifestArtifact row(*allocator_);
+    row.kind = CookArtifactKind::ScriptProgram;
+    row.bytes = bytes.Size();
+    row.hash = ContentHasher::Hash(bytes);
+    row.cookKey = row.hash;
+    if (auto assigned = row.name.TryAssign(CookedArtifactProjectName); !assigned) {
+        return assigned;
+    }
+
+    if (auto assigned = row.formatId.TryAssign(formatId); !assigned) {
+        return assigned;
+    }
+
+    PathBuilder relative(*allocator_);
+    if (auto built = AppendCookedArtifactPath(relative, row); !built) {
+        return built;
+    }
+
+    if (auto reserved = artifacts_.TryReserve(artifacts_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    if (auto remembered = RememberNewFolder(CookedScriptsDirectoryName); !remembered) {
+        return remembered;
     }
 
     if (auto put = PutFile(relative.View(), bytes, row.hash, {}); !put) {
@@ -750,7 +801,7 @@ Result<void> CookPublisher::PutText(StringView culture, Span<const uint8> bytes)
     }
 
     // 예약했다.
-    (void)texts_.TryPushBack(Move(row));
+    (void)artifacts_.TryPushBack(Move(row));
     return Result<void>::Success();
 }
 
@@ -1038,20 +1089,29 @@ Result<void> CookPublisher::RemoveFiles(const CookedManifest& manifest) noexcept
         }
     }
 
-    return RemoveTextFiles(referenced.View());
+    // 쿠커가 만드는 파일만 지운다(LZ5b2c1의 고정 이름 `<언어>.textcat`도 쿠커의 것이다).
+    if (auto removed =
+            RemoveOwnedFiles(CookedTextDirectoryName, CookedTextExtension, referenced.View());
+        !removed) {
+        return removed;
+    }
+
+    return RemoveOwnedFiles(CookedScriptsDirectoryName, CookedScriptsExtension, referenced.View());
 }
 
-Result<void> CookPublisher::RemoveTextFiles(Span<const String> referenced) noexcept {
+Result<void> CookPublisher::RemoveOwnedFiles(StringView folder, StringView extension,
+                                             Span<const String> referenced) noexcept {
     platform::FileSystem& files = *config_.files;
-    PathBuilder texts(*allocator_);
-    const StringView textPieces[] = {root_.View(), "/", CookedTextDirectoryName};
-    if (auto built = AppendAll(texts, textPieces); !built) {
+    PathBuilder directory(*allocator_);
+    const StringView directoryPieces[] = {root_.View(), "/", folder};
+    if (auto built = AppendAll(directory, directoryPieces); !built) {
         return built;
     }
 
-    // 문구를 한 번도 싣지 않은 쿠킹 루트에는 폴더가 없다.
+    // 한 번도 싣지 않은 쿠킹 루트에는 폴더가 없다.
     bool exists = false;
-    if (auto checked = files.DirectoryExists(texts.View().Data(), texts.View().ByteCount(), exists);
+    if (auto checked =
+            files.DirectoryExists(directory.View().Data(), directory.View().ByteCount(), exists);
         !checked) {
         return Result<void>::Failure(FileErrorCode(checked));
     }
@@ -1061,19 +1121,18 @@ Result<void> CookPublisher::RemoveTextFiles(Span<const String> referenced) noexc
     }
 
     Listing listing(*allocator_);
-    if (auto listed = List(files, texts.View(), listing); !listed) {
+    if (auto listed = List(files, directory.View(), listing); !listed) {
         return listed;
     }
 
     for (const String& name : listing.files) {
-        // 쿠커가 만드는 파일은 `.textcat`뿐이다(LZ5b2c1의 고정 이름 `<언어>.textcat`도). 그 밖의
-        // 파일은 건드리지 않는다.
-        if (!name.View().EndsWith(CookedTextExtension, StringComparison::CaseSensitive)) {
+        // 쿠커가 만들지 않은 파일은 건드리지 않는다.
+        if (!name.View().EndsWith(extension, StringComparison::CaseSensitive)) {
             continue;
         }
 
         PathBuilder relative(*allocator_);
-        const StringView relativePieces[] = {CookedTextDirectoryName, "/", name.View()};
+        const StringView relativePieces[] = {folder, "/", name.View()};
         if (auto built = AppendAll(relative, relativePieces); !built) {
             return built;
         }
@@ -1083,7 +1142,7 @@ Result<void> CookPublisher::RemoveTextFiles(Span<const String> referenced) noexc
         }
 
         PathBuilder full(*allocator_);
-        const StringView fullPieces[] = {texts.View(), "/", name.View()};
+        const StringView fullPieces[] = {directory.View(), "/", name.View()};
         if (auto built = AppendAll(full, fullPieces); !built) {
             return built;
         }
@@ -1192,8 +1251,18 @@ Result<void> CookPublisher::Finish(const CookedManifest* merge,
         algo::Sort(manifest.entries.View(), EntryLess);
         // artifact 표: 이번 쿠킹이 만든 항목이 이기고, 같은 (kind, 이름, formatId)가 없는 이전
         // 항목은 남는다(위에서 이번 구간을 정렬했다 — 이진 탐색).
+        // 프로그램을 하나라도 받았으면 이전 프로그램은 모두 버린다(PutScriptProgram).
         const usize freshArtifacts = manifest.artifacts.Size();
+        bool freshPrograms = false;
+        for (const CookedManifestArtifact& fresh : manifest.artifacts) {
+            freshPrograms |= fresh.kind == CookArtifactKind::ScriptProgram;
+        }
+
         for (const CookedManifestArtifact& old : merge->artifacts) {
+            if (freshPrograms && old.kind == CookArtifactKind::ScriptProgram) {
+                continue;
+            }
+
             const bool replaced = algo::BinarySearch(Span<const CookedManifestArtifact>(
                                                          manifest.artifacts.Data(), freshArtifacts),
                                                      old, CookedArtifactLess) != algo::NotFound;
@@ -1212,6 +1281,21 @@ Result<void> CookPublisher::Finish(const CookedManifest* merge,
     // 언어별 에셋 판 짝 테이블은 병합까지 끝낸 항목으로 다시 짓는다(Localization 6.5절 LZ5d2b).
     if (auto filled = FillCookedLocalizedVariants(*allocator_, manifest); !filled) {
         return filled;
+    }
+
+    if (config_.hardDependencyBudgetBytes != 0) {
+        const usize before = diagnostics_.Size();
+        if (auto checked =
+                CheckHardDependencyBudget(*allocator_, manifest, config_.hardDependencyBudgetBytes,
+                                          config_.processors, diagnostics_);
+            !checked) {
+            return checked;
+        }
+
+        if (diagnostics_.Size() != before) {
+            algo::Sort(diagnostics_.View(), CookDiagnosticBefore);
+            return Result<void>::Success();
+        }
     }
 
     Array<uint8> bytes(*allocator_);

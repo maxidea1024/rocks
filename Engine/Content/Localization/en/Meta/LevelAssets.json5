@@ -8,6 +8,10 @@
       "source": "Spatial",
       "context": "rocks::StreamingCellRecord::spatial DisplayName"
     },
+    "01380a9d-3c2f-b771-7c40-9c731c92fef9": {
+      "source": "Key",
+      "context": "rocks::LevelNodeTag::key DisplayName"
+    },
     "02ada9dd-dc21-26cf-88de-5e8df72a4f9c": {
       "source": "Raw Bytes",
       "context": "rocks::LevelComponentData::rawBytes DisplayName"
@@ -256,6 +260,10 @@
       "source": "Soft References",
       "context": "rocks::StreamingCellRecord::softReferences DisplayName"
     },
+    "78113ca7-389c-32c5-fc56-5ea9197e602f": {
+      "source": "Value",
+      "context": "rocks::LevelNodeTag::value DisplayName"
+    },
     "785049c4-450c-74a1-fbe5-6f35fa9e3a99": {
       "source": "Standalone Levels",
       "context": "rocks::LevelAsset::standaloneLevels DisplayName"
@@ -416,6 +424,10 @@
       "source": "Standalone",
       "context": "rocks::LevelInstanceRuntimeBehavior::Standalone DisplayName"
     },
+    "beb2f59e-a49b-1127-8816-68408d7f150c": {
+      "source": "Asset",
+      "context": "rocks::LevelNodeTag::asset DisplayName"
+    },
     "bf6af05c-9d84-ffeb-043e-f4b5b79a9503": {
       "source": "Body Raw Bytes",
       "context": "rocks::LevelAsset::bodyRawBytes DisplayName"
@@ -423,6 +435,10 @@
     "c0eff6b6-67ee-87d7-1355-4b8b192e556d": {
       "source": "Hierarchy Level",
       "context": "rocks::StreamingCellRecord::hierarchyLevel DisplayName"
+    },
+    "c241a96f-2d0c-58f5-6233-b1a0e3990f49": {
+      "source": "Node Tags",
+      "context": "rocks::LevelAsset::nodeTags DisplayName"
     },
     "c77a9c7a-ab17-5847-3abd-f9ca31377391": {
       "source": "Layer Type",
@@ -479,6 +495,10 @@
     "e39bd0ca-a0d9-193a-d3d5-52cd821f8b9f": {
       "source": "Body Subobjects",
       "context": "rocks::LevelAsset::bodySubobjects DisplayName"
+    },
+    "e6d2f635-e012-1af7-8336-fd90a4f90485": {
+      "source": "Level Node Tag",
+      "context": "rocks::LevelNodeTag DisplayName"
     },
     "e9010094-ece3-4329-6f69-8a587278a2c5": {
       "source": "Z",

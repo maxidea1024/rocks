@@ -19,6 +19,10 @@ internal sealed record ClassSpec(bool Abstract, uint Version, bool WorldOnly, st
     // 쿠킹 데이터에 없는 클래스(TypeFlags::EditorOnly — 상속된다, Docs/Design/AssetSystem 10.2절 A4e2a)다.
     public bool EditorOnly { get; init; }
 
+    // 스크립트 파생이 기본 뿌리 component를 받지 않는 클래스(TypeFlags::NoDefaultRoot — 상속된다, Docs/Design/ScriptRuntime/08-EI2f9.ko.md
+    // f9-D2)다.
+    public bool NoDefaultRoot { get; init; }
+
     public string Within { get; init; } = "";
 
     // 소유 구조 클래스 지정자다(Docs/Design/Prefab 10.2절): 선언 subobject를 담는 소유 목록(SubobjectList), Root subobject를 넣는 필드
@@ -205,6 +209,9 @@ internal sealed record FunctionSpec(bool Pure, bool EditorOnly, string ToolName)
     // schema effects(정규 순서 — Specifiers.ScriptEffectNames)·oneShot·perSecond 매개변수 이름(쓴 순서)이다.
     public IReadOnlyList<string> ScriptEffects { get; init; } = [];
 
+    // 실행 schema의 FunctionFlags::ScriptIo다(효과 `io` — SparksRelease 7.3절).
+    public bool HasIoEffect => ScriptEffects.Contains("io");
+
     public bool ScriptOneShot { get; init; }
 
     // 객체 참조 반환을 `?` 없이 싣는다(SparksBinding B14 개정 10 — host가 null을 계약 위반으로 본다, schema 내보내기만 바꾼다).
@@ -279,7 +286,7 @@ internal static class Specifiers
         foreach ((string key, Value? value) in values)
         {
             bool flag = key is "Abstract" or "WorldOnly" or "Transient" or "Deprecated" or "EditorOnly" or "ScriptType" or "NotScriptType" or
-                "ScriptExtensible" or "NotScriptExtensible" or "ScriptWorldAccess" or "HiddenInPicker" or "NotPlaceable";
+                "ScriptExtensible" or "NotScriptExtensible" or "ScriptWorldAccess" or "HiddenInPicker" or "NotPlaceable" or "NoDefaultRoot";
             bool number = key is "Version";
             bool label = key is "Name" or "Within" or "SubobjectList" or "SubobjectRoot" or "SubobjectAttach" or "DisplayName" or "Category" or "Help" ||
                 EditorSpecifiers.TypeListKeys.Contains(key) || EditorSpecifiers.FieldListKeys.Contains(key);
@@ -313,6 +320,7 @@ internal static class Specifiers
             Transient = values.ContainsKey("Transient"),
             Deprecated = values.ContainsKey("Deprecated"),
             EditorOnly = values.ContainsKey("EditorOnly"),
+            NoDefaultRoot = values.ContainsKey("NoDefaultRoot"),
             Within = within,
             SubobjectList = values.GetValueOrDefault("SubobjectList")?.Text ?? "",
             SubobjectRoot = values.GetValueOrDefault("SubobjectRoot")?.Text ?? "",

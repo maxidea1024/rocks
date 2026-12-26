@@ -7,9 +7,9 @@
 #include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
 #include "MaterialEditorCreate.h"
-#include "MaterialEditorVisuals.h"
 #include "MaterialEditorWindow.h"
 #include "MaterialNodeKeys.h"
+#include "NodePreviews/MaterialNodePreviewBundles.h"
 #include "Preview/MaterialPreview.h"
 #include "Preview/MaterialPreviewToolBar.h"
 
@@ -40,7 +40,6 @@
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <GraphView/GraphEditorActions.h>
 #include <GraphView/GraphEditorCommandIds.h>
-#include <GraphView/GraphVisualRegistry.h>
 #include <Localization/Loc.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
@@ -51,10 +50,13 @@
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialCookTarget.h>
 #include <MaterialCook/MaterialReferenceSync.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
-#include <Platform/Fatal.h>
 #include <Platform/File.h>
+#include <RenderBase/EngineShaderHost.h>
+#include <RenderBase/ProjectBundlePublication.h>
+#include <ShaderCompiler/DevelopmentMaterialBundles.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 #include <TargetProfiles/TargetProfile.h>
 #include <ToolElements/Docking/DockManager.h>
@@ -122,8 +124,26 @@ constexpr TextLiteral MaterialEditorLivePreviewText =
 constexpr TextLiteral MaterialEditorLivePreviewToolTip =
     Loc("MaterialEditor.Commands.LivePreviewToolTip",
         "Toggles real time update of the preview material.");
+constexpr TextLiteral MaterialEditorRealtimeNodesText =
+    Loc("MaterialEditor.Commands.RealtimeNodes", "Realtime Nodes");
+constexpr TextLiteral MaterialEditorRealtimeNodesToolTip =
+    Loc("MaterialEditor.Commands.RealtimeNodesToolTip",
+        "Nodes impacted by time-based functions such as panners, etc. will update realtime.");
+constexpr TextLiteral MaterialEditorAllNodePreviewsText =
+    Loc("MaterialEditor.Commands.AllNodePreviews", "All Node Previews");
+constexpr TextLiteral MaterialEditorAllNodePreviewsToolTip =
+    Loc("MaterialEditor.Commands.AllNodePreviewsToolTip",
+        "All node previews are updated upon any change to the graph.");
+constexpr TextLiteral MaterialEditorRefreshPreviewsText =
+    Loc("MaterialEditor.Commands.RefreshPreviews", "Force Refresh Previews");
+constexpr TextLiteral MaterialEditorRefreshPreviewsToolTip =
+    Loc("MaterialEditor.Commands.RefreshPreviewsToolTip", "Forces a refresh of all previews");
+constexpr TextLiteral MaterialEditorPreviewHoveredNodeText =
+    Loc("MaterialEditor.Commands.PreviewHoveredNode", "Preview Hovered Node");
+constexpr TextLiteral MaterialEditorPreviewHoveredNodeToolTip =
+    Loc("MaterialEditor.Commands.PreviewHoveredNodeToolTip", "Previews the currently-hovered node");
 
-// 명령 정의 한 줄이다(단축키는 UE와 같이 Search에만 있다).
+// 명령 정의 한 줄이다(단축키는 UE와 같다).
 struct MaterialEditorCommandRow {
     Guid id;
     TextLiteral label;
@@ -144,6 +164,18 @@ constexpr MaterialEditorCommandRow MaterialEditorCommandRows[] = {
     {MaterialEditorApplyCommand, MaterialEditorApplyText, MaterialEditorApplyToolTip},
     {MaterialEditorLivePreviewCommand, MaterialEditorLivePreviewText,
      MaterialEditorLivePreviewToolTip},
+    {MaterialEditorRealtimeNodesCommand, MaterialEditorRealtimeNodesText,
+     MaterialEditorRealtimeNodesToolTip},
+    {MaterialEditorAllNodePreviewsCommand, MaterialEditorAllNodePreviewsText,
+     MaterialEditorAllNodePreviewsToolTip},
+    {MaterialEditorRefreshPreviewsCommand,
+     MaterialEditorRefreshPreviewsText,
+     MaterialEditorRefreshPreviewsToolTip,
+     {.primary = {.key = input::Key::Space}, .secondary = {}}},
+    {MaterialEditorPreviewHoveredNodeCommand,
+     MaterialEditorPreviewHoveredNodeText,
+     MaterialEditorPreviewHoveredNodeToolTip,
+     {.primary = {.key = input::Key::Space, .shift = true}, .secondary = {}}},
 };
 
 // 메뉴 소유자 이름은 모듈 이름이다(다른 편집기 모듈과 같은 관례 — AssetBrowser·Inspector).
@@ -153,6 +185,8 @@ constexpr StringView MaterialEditorApplyEntry = "Apply";
 constexpr StringView MaterialEditorSearchEntry = "Search";
 constexpr StringView MaterialEditorLiveUpdateEntry = "LiveUpdate";
 constexpr StringView MaterialEditorLivePreviewEntry = "LivePreview";
+constexpr StringView MaterialEditorRealtimeNodesEntry = "RealtimeNodes";
+constexpr StringView MaterialEditorAllNodePreviewsEntry = "AllNodePreviews";
 constexpr ui::VectorImageKey MaterialEditorApplyIcon =
     ui::VectorImageKey::FromPath("MaterialEditor/Apply");
 constexpr ui::VectorImageKey MaterialEditorLiveUpdateIcon =
@@ -183,7 +217,10 @@ MaterialEditorCommandEntry(StringView name, Guid command, ui::VectorImageKey ico
 } // namespace
 
 MaterialEditorRegistration::MaterialEditorRegistration(Allocator& allocator) noexcept
-    : allocator_(allocator), windows_(allocator) {
+    : allocator_(allocator), windows_(allocator),
+      catalog_(allocator, {.context = this,
+                           .anyWindow = &MaterialEditorRegistration::AnyWindow,
+                           .closeSessions = &MaterialEditorRegistration::CloseSessions}) {
 }
 
 MaterialEditorRegistration::~MaterialEditorRegistration() noexcept {
@@ -302,6 +339,9 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
     extensions_ = &shell.extensions;
     commands_ = &shell.commands;
     notifications_ = shell.notifications;
+    viewports_ = shell.viewports;
+    openSettings_ = shell.openSettings;
+    shaders_ = shell.shaders;
     return Result<void>::Success();
 }
 
@@ -311,17 +351,69 @@ void MaterialEditorRegistration::Tick() noexcept {
             window->Update();
         }
     }
+
+    PublishPreviewBundles();
+}
+
+void MaterialEditorRegistration::PublishPreviewBundles() noexcept {
+    if (!previewBundles_) {
+        return;
+    }
+
+    bool isOpen = false;
+    bool isUpdating = false;
+    for (const WeakPtr<MaterialEditorWindow>& weak : windows_) {
+        const SharedPtr<MaterialEditorWindow> window = weak.Lock();
+        isOpen = isOpen || window;
+        isUpdating =
+            isUpdating || (window && window->Applying() && window->Applying()->IsUpdating());
+    }
+
+    if (!isOpen) {
+        previewBundles_->ReleaseUnused();
+        return;
+    }
+
+    // 편집한 머티리얼이 먼저다. 그 셰이더가 표에 오른 뒤 함께 컴파일한다.
+    if (!isUpdating && previewBundles_->CanPublish()) {
+        previewBundles_->Publish();
+    }
+}
+
+MaterialNodePreviewBundles* MaterialEditorRegistration::EnsurePreviewBundles() noexcept {
+    if (shaders_ == nullptr || shaders_->Provider() == nullptr) {
+        return nullptr;
+    }
+
+    if (!previewBundles_) {
+        const render::EngineShaderHost* host = shaders_;
+        auto made = UniquePtr<MaterialNodePreviewBundles>::TryMake(
+            allocator_, allocator_, shader::DevelopmentMaterialBundles(),
+            MaterialNodePreviewBundles::IsAdopted::CreateLambda(
+                [host](uint64 bundle) noexcept { return host->ProjectBundles().Contains(bundle); }),
+            MaterialNodePreviewBundles::Adoptions::CreateLambda(
+                [host]() noexcept { return host->ProjectBundles().Generation(); }));
+        if (!made) {
+            Log::Error(LogEditorMaterial, "The material node previews could not start ({Error})",
+                       ErrorCodeName(made.Error()));
+            return nullptr;
+        }
+
+        previewBundles_ = Move(made.Value());
+    }
+
+    return previewBundles_.Get();
 }
 
 bool MaterialEditorRegistration::NeedsFrames() const noexcept {
     for (const WeakPtr<MaterialEditorWindow>& weak : windows_) {
         const SharedPtr<MaterialEditorWindow> window = weak.Lock();
-        if (window && window->NeedsDiagnosis()) {
+        if (window && window->NeedsFrames()) {
             return true;
         }
     }
 
-    return false;
+    return previewBundles_ && previewBundles_->CanPublish();
 }
 
 void MaterialEditorRegistration::Release() noexcept {
@@ -333,29 +425,16 @@ void MaterialEditorRegistration::Release() noexcept {
     kind_.Reset();
     menuOwner_.Reset();
     ReleaseCommands();
-    if (catalog_) {
-        // 셸이 살아 있으면 이 등록부의 그래프 세션을 닫는다(창을 닫아도 세션은 남는다 — 5.1절).
-        // 셸이 끝났으면 세션은 셸 그래프 편집 기반과 함께 이미 없다(5.8절 ME1c 세부 8).
-        GraphEditing* graphs = extensions_ != nullptr ? extensions_->Graphs() : nullptr;
-        if (graphs != nullptr) {
-            if (auto closed = graphs->CloseSessions(catalog_->Registry()); !closed) {
-                Log::Error(LogEditorMaterial,
-                           "The material graph sessions could not be closed ({Error}); the "
-                           "material node registry is kept",
-                           ErrorCodeName(closed.Error()));
-                // 세션이 등록부를 가리키므로 부수지 않는다(5.5절 사용 예 — 의도한 누수다).
-                (void)catalog_.Release();
-            }
-        }
-
-        catalog_.Reset();
-    }
-
-    visuals_.Reset();
+    // extensions_를 비우기 전에 놓는다(셸이 살아 있으면 그래프 세션을 닫아야 한다).
+    catalog_.Release();
+    previewBundles_.Reset();
+    shaders_ = nullptr;
     preferences_.Detach();
     extensions_ = nullptr;
     commands_ = nullptr;
     notifications_ = nullptr;
+    viewports_ = nullptr;
+    openSettings_ = nullptr;
 }
 
 Result<void> MaterialEditorRegistration::RegisterCommands(const Shell& shell,
@@ -523,6 +602,22 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
                                                       ui::MenuCheckKind::Check));
     }
 
+    if (added) {
+        added =
+            menus.AddEntry(token, MaterialEditorLiveUpdateMenuName, MaterialEditorLiveUpdateSection,
+                           MaterialEditorCommandEntry(MaterialEditorRealtimeNodesEntry,
+                                                      MaterialEditorRealtimeNodesCommand, {},
+                                                      ui::MenuCheckKind::Check));
+    }
+
+    if (added) {
+        added =
+            menus.AddEntry(token, MaterialEditorLiveUpdateMenuName, MaterialEditorLiveUpdateSection,
+                           MaterialEditorCommandEntry(MaterialEditorAllNodePreviewsEntry,
+                                                      MaterialEditorAllNodePreviewsCommand, {},
+                                                      ui::MenuCheckKind::Check));
+    }
+
     // Auto Arrange는 캔버스 GraphEditor 목록에서 찾는다(창 내용 elementCommands — 세부 4).
     if (added) {
         added = menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorGraphSection,
@@ -619,18 +714,24 @@ Result<void> MaterialEditorRegistration::SyncReferences(const AssetPreSaveArgs& 
     // 참조 맞춤이 연 의존 패키지는 열어 둔다(5.4절 — 닫으면 저장 경로가 다시 연다).
     uint64 opens = 0;
     EditorDependencyOpener opener(args.packages, opens);
-    const MaterialCookGatherContext gather{
-        .registry = &args.packages.Registry(), .access = args.packages.Access(), .opener = &opener};
+    auto nodes = material::MaterialNodeLibrary::Get().Current();
+    if (!nodes) {
+        return Result<void>::Failure(nodes.Error());
+    }
+
+    const MaterialCookGatherContext gather{.registry = &args.packages.Registry(),
+                                           .access = args.packages.Access(),
+                                           .opener = &opener,
+                                           .nodes = nodes.Value().Get()};
     bool changed = false;
     return SyncMaterialReferences(gather, args.object, changed);
 }
 
-Optional<material::MaterialTranslationTarget>
-MaterialEditorRegistration::ReadTarget(ShellHostProfile* host) noexcept {
+void MaterialEditorRegistration::ReadTargets(ShellHostProfile* host, Targets& out) noexcept {
     if (host == nullptr) {
         Log::Info(LogEditorMaterial,
                   "The material editor has no host profile; materials are not checked");
-        return {};
+        return;
     }
 
     TargetProfile profile(allocator_);
@@ -638,18 +739,43 @@ MaterialEditorRegistration::ReadTarget(ShellHostProfile* host) noexcept {
     uint32 renderPaths = 0;
     // 실패의 까닭은 읽는 쪽이 남긴다.
     if (!host->Read(profile, formats) || !host->ReadRenderPaths(renderPaths)) {
-        return {};
+        return;
     }
 
     const shader::ShaderFormatFacts* format = FindHostMaterialFormat(profile, formats.View());
     if (format == nullptr) {
         Log::Error(LogEditorMaterial, "The target profile has no known shader format; materials "
                                       "are not checked");
-        return {};
+    } else {
+        out.material = MakeMaterialCookTarget(material::MaterialQualityLevel::None, *format,
+                                              profile.shaderSettings, renderPaths);
     }
 
-    return MakeMaterialCookTarget(material::MaterialQualityLevel::None, *format,
-                                  profile.shaderSettings, renderPaths);
+    if (shaders_ == nullptr) {
+        return;
+    }
+
+    // 개발 셰이더 공급자는 렌더러가 쓰는 형식만 컴파일한다. 프로필의 첫 형식과 다를 수
+    // 있다(D3D11이나 Vulkan으로 켠 에디터).
+    char used[shader::MaxShaderFormatIdBytes] = {};
+    shaders_->ProjectBundles().CopyFormatId(used);
+    const shader::ShaderFormatFacts* drawn = FindMaterialCookFormat(formats.View(), used);
+    if (drawn == nullptr) {
+        Log::Warning(LogEditorMaterial,
+                     "The renderer's shader format '{Format}' is not known; the material nodes "
+                     "show no previews",
+                     StringView(used));
+        return;
+    }
+
+    if (auto named = out.nodeFormatId.TryAssign(drawn->FormatId()); !named) {
+        Log::Error(LogEditorMaterial, "The shader format could not be named ({Error})",
+                   ErrorCodeName(named.Error()));
+        return;
+    }
+
+    out.nodes = MakeMaterialCookTarget(material::MaterialQualityLevel::None, *drawn,
+                                       profile.shaderSettings, renderPaths);
 }
 
 Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArgs& args) noexcept {
@@ -657,7 +783,7 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
     NamePool* names = args.details.assets != nullptr
                           ? args.details.assets->Packages().Registry().Names()
                           : nullptr;
-    if (auto ready = EnsureCatalog(names); !ready) {
+    if (auto ready = catalog_.Ensure(names); !ready) {
         return Result<AssetEditorContent>::Failure(ready.Error());
     }
 
@@ -672,21 +798,28 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
         return Result<AssetEditorContent>::Failure(window.Error());
     }
 
+    Targets targets{.nodeFormatId = String(allocator_)};
+    ReadTargets(args.hostProfile, targets);
     const MaterialEditorWindowArgs windowArgs{
         .editor = &args,
         .commandSet = commandSet_,
         .extensions = extensions_,
-        .registry = &catalog_->MutableRegistry(),
-        .nodes = &catalog_->Catalog(),
+        .registry = &catalog_.Get()->MutableRegistry(),
+        .nodes = &catalog_.Get()->Catalog(),
         .catalog = catalog_.Get(),
-        .target = ReadTarget(args.hostProfile),
-        .visuals = visuals_,
+        .target = targets.material,
+        .nodeTarget = targets.nodes,
+        .nodeFormatId = targets.nodeFormatId.View(),
+        .previewBundles = EnsurePreviewBundles(),
+        .visuals = catalog_.Visuals(),
         .generic = commands_ != nullptr ? commands_->FindSet(GenericCommandSetName) : nullptr,
         .graphEditor =
             commands_ != nullptr ? commands_->FindSet(GraphEditorCommandSetName) : nullptr,
         .nodeCommands = nodeCommandSet_,
         .bindings = commands_ != nullptr ? &commands_->Bindings() : nullptr,
-        .preferences = &preferences_};
+        .preferences = &preferences_,
+        .viewports = viewports_,
+        .openSettings = openSettings_};
     if (auto built = window.Value()->Build(windowArgs); !built) {
         return Result<AssetEditorContent>::Failure(built.Error());
     }
@@ -749,7 +882,7 @@ Result<AssetId> MaterialEditorRegistration::Create(const AssetCreateArgs& args) 
         return Result<AssetId>::Failure(ErrorCode::NotReady);
     }
 
-    if (auto ready = EnsureCatalog(session->Packages().Registry().Names()); !ready) {
+    if (auto ready = catalog_.Ensure(session->Packages().Registry().Names()); !ready) {
         Log::Error(LogEditorMaterial,
                    "The material '{Path}' could not be created: the material node catalog is not "
                    "ready ({Error})",
@@ -758,7 +891,7 @@ Result<AssetId> MaterialEditorRegistration::Create(const AssetCreateArgs& args) 
         return Result<AssetId>::Failure(ready.Error());
     }
 
-    const nodegraph::NodeTypeRegistry* registry = &catalog_->Registry();
+    const nodegraph::NodeTypeRegistry* registry = &catalog_.Get()->Registry();
     const auto init = AssetCreateInitializer::CreateLambda(
         [registry](const AssetCreateInitArgs& initArgs) noexcept {
             return FillNewMaterial(*registry, initArgs);
@@ -803,47 +936,23 @@ bool MaterialEditorRegistration::SelfCheck(ui::Element& content,
     return false;
 }
 
-void MaterialEditorCatalogDeleter::operator()(MaterialCookCatalog* catalog) const noexcept {
-    DestroyAt(catalog);
-    if (!allocator->Deallocate(catalog)) {
-        platform::Fatal("The material editor catalog storage could not be released");
+bool MaterialEditorRegistration::AnyWindow(void* context) noexcept {
+    const auto& self = *static_cast<const MaterialEditorRegistration*>(context);
+    for (const WeakPtr<MaterialEditorWindow>& weak : self.windows_) {
+        if (weak.Lock()) {
+            return true;
+        }
     }
+
+    return false;
 }
 
-Result<void> MaterialEditorRegistration::EnsureCatalog(NamePool* names) noexcept {
-    if (catalog_) {
-        return Result<void>::Success();
-    }
-
-    if (names == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotReady);
-    }
-
-    auto storage = allocator_.Allocate(sizeof(MaterialCookCatalog), alignof(MaterialCookCatalog));
-    if (!storage) {
-        return Result<void>::Failure(storage.Error());
-    }
-
-    UniquePtr<MaterialCookCatalog, MaterialEditorCatalogDeleter> made(
-        InitializeAt<MaterialCookCatalog>(storage.Value(), allocator_, *names),
-        MaterialEditorCatalogDeleter{&allocator_});
-    if (auto ready = made->Initialize(); !ready) {
-        Log::Error(LogEditorMaterial, "The material node catalog could not be built ({Error})",
-                   ErrorCodeName(ready.Error()));
-        return ready;
-    }
-
-    // 그래프 색 테이블은 catalog 등록부로 만든다(ME1c2b 세부 5 — 실패면 창을 열지 않는다).
-    auto visuals = MakeMaterialEditorVisuals(allocator_, made->Registry());
-    if (!visuals) {
-        Log::Error(LogEditorMaterial, "The material graph colors could not be built ({Error})",
-                   ErrorCodeName(visuals.Error()));
-        return Result<void>::Failure(visuals.Error());
-    }
-
-    visuals_ = Move(visuals.Value());
-    catalog_ = Move(made);
-    return Result<void>::Success();
+Result<usize>
+MaterialEditorRegistration::CloseSessions(void* context,
+                                          const nodegraph::NodeTypeRegistry& registry) noexcept {
+    const auto& self = *static_cast<const MaterialEditorRegistration*>(context);
+    GraphEditing* graphs = self.extensions_ != nullptr ? self.extensions_->Graphs() : nullptr;
+    return graphs != nullptr ? graphs->CloseSessions(registry) : Result<usize>::Success(0);
 }
 
 } // namespace rocks::editor

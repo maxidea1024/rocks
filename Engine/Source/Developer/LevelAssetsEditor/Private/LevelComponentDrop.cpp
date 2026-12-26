@@ -5,8 +5,8 @@
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <Object/ConstructionContext.h>
 #include <Object/ObjectAccessContext.h>
+#include <WorldBody/WorldBodyRegistryBinding.h>
 #include "LevelComponentRows.h"
-#include "LevelScriptBind.h"
 
 // componentData 행 대조·버리기다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.3절 열기 5 —
 // 형이 바뀐 행의 복구, 명령 level-data-drop).
@@ -244,11 +244,8 @@ Result<void> FindMismatchedLevelComponentData(Allocator& allocator, EditorPackag
     ObjectRegistry temporary(allocator, registry.Types(), LevelComponentCheckContext, options);
     const ObjectAccessContext checkAccess = temporary.OwnerAccess();
     // Sparks 클래스 객체를 만들 수 있게 runtime을 묶는다(03-SaveLoad.ko.md 3.7절 LP8a).
-    const LevelScriptRegistryBinder* binder = FindLevelScriptRegistryBinder(set.Hooks());
-    bool bound = false;
-    if (auto bindResult = level_detail::BindLevelScriptRegistry(binder, temporary, asset,
-                                                                "component data check", bound);
-        !bindResult) {
+    WorldBodyRegistryBinding binding("Level", asset.value, "component data check");
+    if (auto bindResult = binding.Bind(temporary); !bindResult) {
         error = bindResult.Error();
     }
 
@@ -287,8 +284,7 @@ Result<void> FindMismatchedLevelComponentData(Allocator& allocator, EditorPackag
         error = closed.Error();
     }
 
-    level_detail::ReleaseLevelScriptRegistry(binder, temporary, bound, closed.IsOk(), asset,
-                                             "component data check");
+    binding.Release(closed.IsOk());
 
     if (error != ErrorCode::None) {
         Log::Error(LogLevelComponentDrop,

@@ -200,6 +200,16 @@ struct PackageWriteOptions {
     // 저장 결과로 만들 수 없는 Dependencies(Build·ImportOwner — 에디터 패키지만)다. 다른 종류나
     // 쿠킹 패키지에서 주면 InvalidArgument다.
     Span<const PackageDependencyEntry> extraDependencies{};
+    // 저장한 값에 나타나지 않는 Hard 의존이다(쿠킹 패키지만 — 에셋이 고른 Sparks 클래스가 함수에서
+    // 쓰는 에셋, Docs/Design/ScriptRuntime/54-EI11.ko.md 54.8절). 로더가 이 에셋을 값이 가리키는
+    // Hard와 같게 먼저 올리고 함께 쥔다. AssetId 오름차순·중복 없음이고 kind는 Hard, expectedType은
+    // 대상 대표 에셋의 타입이다. 값이 이미 Hard로 가리키는 에셋은 합친다. 에디터 패키지에서 주거나
+    // 규칙을 어기거나 자기 id면 InvalidArgument다. 쓰는 동안 살아 있어야 한다.
+    //
+    // 사용 예:
+    //   const PackageDependencyEntry resident[] = {{sound, PackageDependencyKind::Hard,
+    //   soundType}}; options.residentDependencies = resident;
+    Span<const PackageDependencyEntry> residentDependencies{};
     // 에디터 패키지의 ImportRecord·Tags Record byte다(비면 섹션 생략). 쿠킹 패키지에서 주면
     // InvalidArgument다.
     Span<const uint8> importRecord{};

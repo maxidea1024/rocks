@@ -204,6 +204,10 @@
       "source": "Stream Cells",
       "context": "rocks::editor::TryoutPlaySettings::worldStreaming DisplayName"
     },
+    "cc35eb2d-3c04-8d01-dd26-1e721b827024": {
+      "source": "Node Type",
+      "context": "rocks::editor::GraphNodeObject::nodeType DisplayName"
+    },
     "cc9d3330-e2df-cd75-6dfe-551975661732": {
       "source": "Loading & Saving",
       "context": "rocks::editor::LoadingSavingSettings DisplayName"

@@ -92,6 +92,7 @@ internal sealed partial class HeaderFrontEnd
             Transient = classSpec?.Transient ?? false,
             Deprecated = classSpec?.Deprecated ?? false,
             EditorOnly = classSpec?.EditorOnly ?? false,
+            NoDefaultRoot = classSpec?.NoDefaultRoot ?? false,
             WithinSpelling = classSpec?.Within ?? "",
             SubobjectListSpelling = classSpec?.SubobjectList ?? "",
             SubobjectRootSpelling = classSpec?.SubobjectRoot ?? "",

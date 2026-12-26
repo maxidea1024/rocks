@@ -28,6 +28,7 @@ void RunEditorPrepareThread(void* raw) noexcept {
     const Result<void> built = detail::BuildEditorSourceSet(impl);
     {
         platform::LockGuard lock(worker.gate);
+        worker.threadId = platform::CurrentThreadId();
         worker.started = true;
         worker.startup = built ? ErrorCode::None : built.Error();
     }

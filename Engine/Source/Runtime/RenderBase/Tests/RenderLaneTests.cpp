@@ -438,15 +438,25 @@ public:
     Result<uint64> DrainShutdownCleanup(Engine& engine) noexcept override {
         (void)engine;
         steps[stepCount++] = 3;
-        // 첫 drain은 "최종 GC가 파괴한 에셋"이 낸 Retire를 흉내 낸다.
-        if (drains_++ == 0) {
-            for (RenderHandle handle : gcHandles) {
-                auto retired = lane_.Retire(handle);
-                (void)retired;
-            }
+        if (drains_++ != 0) {
+            return lane_.DrainRetires();
         }
 
-        return lane_.DrainRetires();
+        // 첫 drain은 "최종 GC가 파괴한 에셋"이 낸 Retire를 흉내 낸다. lane thread가
+        // DrainRetires보다 먼저 끝낸 것은 DrainRetires의 결과에 없으므로, 내기 전부터 센 수를
+        // 돌려준다.
+        const uint64 completedBefore = lane_.Stats().retiresCompleted;
+        for (RenderHandle handle : gcHandles) {
+            auto retired = lane_.Retire(handle);
+            (void)retired;
+        }
+
+        auto drained = lane_.DrainRetires();
+        if (!drained) {
+            return drained;
+        }
+
+        return Result<uint64>::Success(lane_.Stats().retiresCompleted - completedBefore);
     }
 
     Result<void> VerifyShutdownClosure(Engine& engine) noexcept override {
@@ -712,6 +722,34 @@ TEST(RenderLane_SlowStartIsNotAHang) {
     // 상한이 1 ms라 종료 대기는 hang으로 끝날 수 있다. 그래도 lane은 닫힌다.
     (void)lane.Shutdown();
     CHECK(!lane.Stats().running);
+}
+
+// WaitReady도 느린 시작을 끝까지 기다리고, 끝난 뒤에는 바로 돌아온다. 시작 전·종료 뒤에는 기다릴
+// 것이 없다.
+TEST(RenderLane_WaitReadyOutlastsSlowStart) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    SlowStartProcessor processor;
+    RenderLane lane(allocator, device);
+    processor.lane = &lane;
+    CHECK(lane.WaitReady().Error() == ErrorCode::ShuttingDown);
+    CHECK(lane.BeginFrame().Error() == ErrorCode::ShuttingDown);
+    RenderLaneConfig config;
+    config.mode = RenderLaneMode::Thread;
+    config.processor = &processor;
+    config.pump = {&SlowStartProcessor::Pump, &processor};
+    config.hangTimeoutMs = 1;
+    REQUIRE(lane.Start(config));
+    CHECK(lane.WaitReady());
+    CHECK(lane.IsReady());
+    const RenderLaneStats started = lane.Stats();
+    CHECK(started.startupWaitReports >= 2);
+    CHECK(started.hangReports == 0);
+    CHECK(lane.WaitReady());
+    CHECK(lane.Stats().pumpCalls == started.pumpCalls);
+    // 상한이 1 ms라 종료 대기는 hang으로 끝날 수 있다. 그래도 lane은 닫힌다.
+    (void)lane.Shutdown();
+    CHECK(lane.WaitReady().Error() == ErrorCode::ShuttingDown);
 }
 
 // 종료 작업(OnLaneStop)이 lane 안에서 게시한 Retire는 게임 lane이 앞서 게시한 마커보다 뒤에 선다.

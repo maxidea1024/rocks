@@ -87,8 +87,8 @@ public:
     Result<ObjectHandle> OpenFunction(AssetId function) noexcept;
 
 private:
-    // definition이 선언한 참조 가운데 에셋을 저절로 넣는 첫 것이다(텍스처·함수·컬렉션 — 없으면
-    // null).
+    // definition이 선언한 참조 가운데 에셋을 저절로 넣는 첫 것이다(텍스처·함수·컬렉션, 배열 원소의
+    // 참조 제외 — 없으면 null).
     static const material::MaterialAssetReferenceField*
     FilledReference(const material::MaterialNodeDefinition* definition) noexcept;
     // asset이 definition의 reference에 맞는지다. 맞으면 typeName이 에셋 타입의 도구 이름이다(형식

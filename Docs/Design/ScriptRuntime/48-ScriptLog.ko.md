@@ -33,7 +33,7 @@ Sparks `Log.Info`·`Log.Warning`·`Log.Error`·`Log.Debug`와 `Assert`의 실패
   - 스크립트 문자열은 템플릿이 아닌 인자(`Message`)로만 넘긴다. 그래서 메시지 안의 `{`·`}`가 템플릿으로 해석되지 않는다.
   - `Module`은 bytecode 모듈 경로(확장자 없는 모듈 이름 — 예 `Main`)이고, `Function`은 함수 이름이다(OnIgnored와 같은 출처). 둘 중 없는 것은 빈 문자열이다.
   - instance는 문구에 넣지 않는다. 실행 조각의 상관 id(g3-D4)가 기록에 실려 instance를 가리킨다.
-- **lg-D4 `Assert` 실패.** `Assert`의 메시지도 같은 경로로 `Error` 기록이 된다. fault 기록·통지(`AssertFailed`)는 따로 그대로 남는다.
+- **lg-D4 `Assert` 실패.** `Assert`의 메시지도 같은 경로로 `Error` 기록이 된다. fault 기록·통지(`AssertFailed`)는 따로 그대로 남는다(fault의 로그는 35.4절).
 - **lg-D5 바뀌지 않는 것.** 다음은 이 장에서 바꾸지 않는다.
   - 캡처 중 금지(`Capturable`). `Log.*`는 캡처 중 막혀 있고, 캡처 중에도 도는 `Assert`가 실패하면 그 메시지는 host를 부르지 않고 실행 기록에만 남는다(33장 캡처 중 host 호출 금지 — `HostCallsBlocked`).
   - `.run` golden의 `log` 줄 표기.
@@ -53,4 +53,26 @@ Sparks `Log.Info`·`Log.Warning`·`Log.Error`·`Log.Debug`와 `Assert`의 실패
   - 렌더 메시지가 `"<메시지> (<모듈 경로>:<줄>:<열> in <함수>)"`이다(모듈 경로는 리터럴 `Main`으로 비교한다 — 빈 경로가 통과하지 않게).
   - 속성 `Message`는 스크립트 문자열 그대로다(`{`·`}` 포함).
   - 실행 기록(`VmExecution::LogCount`)은 엔진 host 경로에서 쌓이지 않는다(`ScriptRuntime::Session().Execution()`으로 확인).
-  - 실패한 `Assert`는 범주 `Sparks`에 `Error` 하나를 남기고, 결과는 `AssertFailed` fault다(lg-D4).
+  - 실패한 `Assert`는 범주 `Sparks`에 메시지 `Error` 하나와 fault `Error` 하나를 남기고, 결과는 `AssertFailed` fault다(lg-D4·lg-D6).
+
+### 35.4 fault와 실행을 끝낸 `try` 실패(개정 425)
+
+언어 8.2절과 8.3절은 fault와 실행을 끝낸 `try` 실패를 위치별로 한 번 알리라고 정한다. 그러나 엔진 로그에는 아무것도 나오지 않았다. fault는 session의 테이블(`VmSession::Faults`)과 trace에만 쌓였고, `try` 실패는 어디에도 기록되지 않았다. host 함수가 낸 fault만 host가 원인을 로그로 남겼다. 그래서 0 나눗셈이나 유한하지 않은 값(`NonFinite`)으로 Tick이 멈춰도 사용자는 이유를 볼 수 없었다.
+
+- **lg-D6 fault.** `VmHost`에 가상 함수 `void OnFault(const VmFault& fault, uint64 instance)`를 더한다.
+  - session이 새 위치(모듈·링크 세대·함수·주소·종류)를 기록할 때 한 번 부른다. 같은 위치의 다음 fault는 횟수만 는다.
+  - `ScriptHost`는 범주 `Sparks`에 `Error`로 남긴다: `"Script fault {Fault} ({Module}:{Line}:{Column} in {Function}, object #{Object}). Later faults here are counted, not logged"`.
+  - host 함수가 낸 fault는 지금처럼 host가 원인을 먼저 남기고, 이 기록이 스크립트의 위치를 더한다.
+  - `object`는 그 instance의 객체 slot이다(instance가 없으면 0). fault는 실행 조각이 끝난 뒤에 기록되므로 조각의 상관 id(g3-D4)에 기대지 않는다.
+- **lg-D7 `try` 실패.** `Result`를 돌려주지 않는 함수·handler의 `try` 실패(`ENDEXEC`)를 session이 위치별로 기록한다(`VmSession::FailedTrySites` — `VmFailedTrySite`, 모듈·링크 세대·함수·주소마다 첫 오류 코드와 횟수). 처음이면 `VmHost::OnTryFailed`를 부른다.
+  - `ScriptHost`는 범주 `Sparks`에 `Warning`으로 남긴다: `"'try' failed with Error.{Error} and ended the execution (…). Later failures here are counted, not logged"`.
+  - 하위 실행만 끝나는 경우도 같은 기록이다.
+  - fault가 아니다. 격리 집계와 Tick 중지에 들지 않는다. `Awake`·`Enable`·`Start` 안의 `try` 실패는 fault(`HookTryFailed`)이므로 lg-D6이 알린다.
+  - session 없는 실행은 기록하지 않는다(부른 쪽이 결과의 `Ended`와 오류 코드를 본다).
+- **lg-D8 기록하지 않는 때.** 초기값 캡처, reload의 새 기본값 만들기, 디버거의 식 평가는 둘 다 기록하지 않는다. 캡처 결과(`NeedsInit`)·reload 결과·평가 오류가 따로 알린다. 테이블에 넣지 못하면(할당 실패) 기록과 알림을 함께 버린다.
+- 두 함수 모두 VM을 다시 부르지 않는다. 기본 구현은 아무것도 하지 않으므로 단독 VM과 SparksTestHost의 golden은 바뀌지 않는다.
+- **시험(`ScriptLogTests.cpp`):**
+  - `ScriptLog_FaultReportedOncePerSite`: 같은 위치는 한 번, 다른 위치는 새로 알린다. 종류·모듈·함수·줄·열·instance를 확인한다.
+  - `ScriptLog_FailedTryReportedOncePerSite`: 격리되는 fault 수보다 많이 실패해도 알림은 한 번이고 상태는 정상이다. `CloseSession`이 테이블을 비운다.
+  - `ScriptLog_CaptureFailedTryIsNotReported`: 캡처 중에는 host를 부르지 않고 기록도 없다.
+  - `ScriptLog_EngineFaultAndFailedTry`: 엔진 로그의 수준과 문구, 다시 나도 새 기록이 없음.

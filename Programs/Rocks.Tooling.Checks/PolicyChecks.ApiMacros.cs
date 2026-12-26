@@ -58,6 +58,17 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/Prefab/Private/PrefabBodyNodes.h",
         "Engine/Source/Runtime/Prefab/Private/PrefabOverrideApply.h",
         "Engine/Source/Runtime/EngineAudio/Private/AudioChunkCache.h",
+        // 시험이 handshake·상태 wire·World 복제를 세션 없이 직접 돌린다(GameNetworking — EngineModular 링크).
+        "Engine/Source/Runtime/NetReplication/Private/NetClientReferences.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetCompareReferences.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetPartialReferences.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetStateWire.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetTokenTable.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetTrafficMeter.h",
+        "Engine/Source/Runtime/NetTransport/Private/NetHandshakeClient.h",
+        "Engine/Source/Runtime/NetTransport/Private/NetHandshakeServer.h",
+        "Engine/Source/Runtime/NetGame/Private/NetWorldReceiver.h",
+        "Engine/Source/Runtime/NetGame/Private/NetWorldReplication.h",
         // 시험이 OS 파일 끌기 단계 규칙(Enter·Over·Leave·Drop)을 OLE 없이 직접 돌린다(UiToolkit 36장).
         "Engine/Source/Runtime/PlatformWindow/Private/Common/OsFileDragSession.h",
         // 시험이 부팅 값·품질 묶음 CVar를 직접 읽는다(AU9c — EngineModular 링크).
@@ -148,8 +159,18 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/MeshTools/Private/MeshBuildInternal.h",
         // 시험이 라이트맵 UV 배치를 빌더 없이 직접 돌린다(Ignis IG2a — 14.7.5절).
         "Engine/Source/Developer/MeshTools/Private/LightmapUvLayout.h",
+        // 시험이 Plume 컴파일러 내부 단계(보간 생성 link·즉시 상수 읽기·수 출력 타입·시스템 결합·컴파일 키 byte)를 직접 부른다
+        // (Plume PU5g·PU4 — 공유 라이브러리 빌드에서도 시험이 링크되게, BD27).
+        "Engine/Source/Developer/PlumeCompiler/Private/PlumeInterpolatedSpawnLink.h",
+        "Engine/Source/Developer/PlumeCompiler/Private/PlumeLiveConstantValuesRead.h",
+        "Engine/Source/Developer/PlumeCompiler/Private/PlumeNumericOutput.h",
         // 시험이 연산 낮추기 표가 연산 표 100개를 덮는지 직접 본다(Plume PU4b2 — 6.12.5절).
         "Engine/Source/Developer/PlumeCompiler/Private/PlumeOpLowering.h",
+        // 시험이 시스템 결합·컴파일 키 byte를 직접 부른다(Plume PU5g — 위 첫 Plume 묶음과 같은 까닭, BD27).
+        "Engine/Source/Developer/PlumeCompiler/Private/PlumeSystemBindings.h",
+        "Engine/Source/Developer/PlumeCompiler/Private/PlumeSystemCompileKeyBytes.h",
+        // 시험이 너겟 위 컴파일 캐시를 쿠킹 처리기 없이 직접 만든다(Plume PU5h3b2 — 8.22.12절).
+        "Engine/Source/Developer/PlumeCook/Private/PlumeNuggetCompileCache.h",
         "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
         "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartLegendItem.h",
@@ -168,6 +189,8 @@ public static partial class PolicyChecks
         // 시험이 객체 배열 필드 읽기와 접근성 형식 옮기기를 직접 부른다(UiToolkit 53.7.4·53.14.5절).
         "Engine/Source/Runtime/UiWidget/Private/Core/ObjectArrayField.h",
         "Engine/Source/Runtime/UiWindowHost/Private/Services/AccessibilityConversion.h",
+        // 시험이 월드 위젯 면의 정점을 직접 본다(UiToolkit 53.11.7절 UH6e3).
+        "Engine/Source/Runtime/UiWorld/Private/WidgetSurfaceShape.h",
         // 시험이 부채꼴 소스의 선과 상태별 셀 계수를 직접 본다(WorldStreaming 4.13절).
         "Engine/Source/Runtime/WorldStreaming/Private/StreamingDebugDraw.h",
         "Engine/Source/Runtime/WorldStreaming/Private/WorldStreamingTrace.h"

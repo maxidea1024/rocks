@@ -126,10 +126,6 @@ public:
     // 로드 사본이 있으면 메시 슬롯 수, 없으면 0이다(UE GetNumMaterials).
     usize NumMaterials() const noexcept override;
 
-    // 메시 슬롯 slot을 그리는 머티리얼 에셋이다(30.3절 StaticMesh와 같은 순서): 비어 있지 않은
-    // override, 아니면 로드 사본의 메시 슬롯 머티리얼, 둘 다 없으면 null.
-    AssetId RenderMaterialAsset(uint32 slot) const noexcept;
-
     // UE CalcBounds(SkinnedMeshComponent.cpp:2169 — physics asset 없는 CalcMeshBound): 메시 확장
     // bounds를 옮기고 extent·반지름에 boundsScale을 곱한다. includeComponentLocationIntoBounds면
     // 컴포넌트 위치 상자(extent 1, 반지름 1)와 합친다. 사본이 없으면 위치의 점(과 그 합치기)이다.
@@ -614,12 +610,13 @@ public:
     static constexpr uint64 SkinningLayoutLodMask = (uint64{1} << SkinningLayoutLodBits) - 1;
 
 protected:
+    AssetId MeshSlotMaterial(uint32 slot) const noexcept override;
+
     // Render 상태(Renderer 38.5d절 RS12d2 — 정적 메시 컴포넌트와 같다): 렌더 몫이 있는 skinned
     // 에셋이면 월드 렌더 장면에 프리미티브로 넣고(인스턴스 SkinnedMesh), 변환은 표지만 세운다.
     bool WantsSystemState(SystemStateKind kind) const noexcept override;
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;
-    void OnTransformUpdated() noexcept override;
 
     // 로드 사본의 공유 값이다(없으면 null). 사본을 오래 들고 있어야 하는 쪽(천 인스턴스 — Docs/
     // Design/ClothSimulation 13.3.5절)이 쓴다.

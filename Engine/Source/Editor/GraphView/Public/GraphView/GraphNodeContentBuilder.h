@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <GraphView/GraphNodeBodySource.h>
 #include <GraphView/GraphNodeContent.h>
 #include <GraphView/GraphPinPresenter.h>
 #include <GraphView/GraphPinVisibility.h>
@@ -29,6 +30,10 @@ struct GraphNodeContentInput {
     bool readOnly = false;
     // 핀 모양을 정하는 편집기 처리기다(없으면 모두 보통 모양).
     const GraphPinPresenter* presenter = nullptr;
+    // 노드 본문을 주는 편집기 처리기다(없으면 본문도 화살표도 없다).
+    const GraphNodeBodySource* bodies = nullptr;
+    // 본문을 가질 수 있는 노드에 눈 단추를 둘지다.
+    bool previewsNodes = false;
 };
 
 // 노드 하나의 그릴 내용을 만든다(Docs/Design/NodeGraph 11.4절 NG5b "보일 핀"). 핀 순서는 서술 핀
@@ -40,6 +45,9 @@ struct GraphNodeContentInput {
 // 원문, 흐름 핀은 이름 없음)이다. presenter가 있으면 서술 핀마다 모양을 물어 숨길 핀을 빼고(연결이
 // 있으면 hiddenInputs·hiddenOutputs에 적는다) 흐림·이름(없음도 정한다)·툴팁을 쓴다. 흐린 핀은 값
 // 편집기가 없다.
+//
+// 본문(11.4.17절)은 bodies가 있다고 답한 노드만 갖는다. 접힘은 배치를 따르고, 배치가 없으면 접혀
+// 있다.
 //
 // 재경유(Graph.Reroute)는 reroute가 참이고 핀 이름이 없다(11.4.15절 GD-V121). 고아 핀이 남았으면
 // 여느 노드로 만든다 — 점 하나로는 그 핀을 보일 수 없다.

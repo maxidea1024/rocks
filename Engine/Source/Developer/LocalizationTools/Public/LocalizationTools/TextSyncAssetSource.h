@@ -31,7 +31,7 @@ namespace rocks {
 
 // 열거한 에셋(패키지) 하나다.
 struct TextSyncAssetEntry {
-    TextSyncAssetEntry() noexcept;
+    ROCKS_LOCALIZATIONTOOLS_API TextSyncAssetEntry() noexcept;
 
     // 논리 경로다(`/Engine/UI/Title` — 마운트 접두로 시작하고 빈 구성 요소가 없다).
     String path;

@@ -327,7 +327,8 @@ struct BenchFunctionEmitter {
     BenchFunctionEmitter(const BenchFunctionEmitter&) = delete;
     BenchFunctionEmitter& operator=(const BenchFunctionEmitter&) = delete;
 
-    // 함수 호출 노드다(인터페이스 핀은 시험이 고른다 — 저장 값은 Set으로 넣는다).
+    // 함수 호출 노드다(인터페이스 핀은 시험이 고른다 — 저장 값은 Set으로 넣는다. 엔진 모듈의 포트
+    // 핀은 BenchAppendPortPins가 더한다).
     Guid Call(StringView name, AssetId function,
               std::initializer_list<plume_compiler_test::ScriptPin> inputs,
               std::initializer_list<plume_compiler_test::ScriptPin> outputs) noexcept {
@@ -337,6 +338,7 @@ struct BenchFunctionEmitter {
         properties.script = entry.id;
         properties.scriptVersion = entry.versionId;
         emitter.doc.env.Pins(properties.inputs, inputs);
+        BenchAppendPortPins(emitter.doc.env, properties.inputs, entry.id);
         emitter.doc.env.Pins(properties.outputs, outputs);
         return emitter.doc.Add(PlumeNodeKind::Call, properties);
     }

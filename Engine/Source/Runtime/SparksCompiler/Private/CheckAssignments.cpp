@@ -176,7 +176,23 @@ void TypeChecker::CheckWritablePath(const CheckContext& context, uint32 path,
     bool culpritIsConst = entry.kind == SymbolKind::Const;
     for (usize index = steps.Size(); index > 0; --index) {
         const uint32 step = steps[index - 1];
+        if (tree.Node(step).kind == SyntaxKind::Call) {
+            // 호출은 값을 새로 만든다: 앞 경로(함수 이름)의 사유를 버린다. 결과가 객체에 닿지 않는
+            // 경로는 위에서 알렸다.
+            reason = WritablePath;
+            current = c.ExpressionType(context.module, step);
+            if (current == NoType) {
+                return; // 해석하지 못한 호출은 앞에서 알렸다
+            }
+
+            continue;
+        }
+
         if (current == NoType) {
+            if (index > 1 && tree.Node(steps[index - 2]).kind == SyntaxKind::Call) {
+                continue; // `별칭.F()`의 함수 이름
+            }
+
             // 값이 아닌 뿌리(타입 이름·이름 공간·별칭)의 멤버: enum case·함수는 대입할 수 없고
             // const는 바꿀 수 없다. 그 밖(해석하지 못한 경로)은 앞에서 알렸다.
             const uint32 member = c.NodeSymbol(context.module, step);

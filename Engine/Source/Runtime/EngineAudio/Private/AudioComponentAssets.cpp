@@ -4,6 +4,7 @@
 #include <AudioAssets/ConcurrencyGroup.generated.h>
 #include <AudioAssets/SoundCategory.generated.h>
 #include <AudioAssets/SoundSource.generated.h>
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -25,6 +26,7 @@ using engine_audio_detail::IsAudioAssetLoading;
 using engine_audio_detail::ReadSharedValue;
 using engine_audio_detail::ReleaseAudioAsset;
 using engine_audio_detail::RequestAudioAsset;
+using engine_audio_detail::RequestShownAudioAsset;
 
 bool AudioComponent::IsAssetLoadPending() const noexcept {
     if (!IsRegistered()) {
@@ -74,6 +76,7 @@ void AudioComponent::OnUnregister() noexcept {
         soundFromAsset_ = false;
     }
 
+    shownAttenuation_ = SoundAttenuationRef{};
     ReleaseAudioAsset(*this, ComponentSoundAttenuationAssetSlot);
     if (attenuationFromAsset_) {
         attenuation_ = SoundAttenuationRef{};
@@ -222,6 +225,7 @@ bool AudioComponent::DropSound() noexcept {
     ReleaseAudioAsset(*this, ComponentSoundAssetSlot);
     sound_ = SoundSourceRef{};
     soundFromAsset_ = false;
+    shownAttenuation_ = SoundAttenuationRef{};
     return playing;
 }
 
@@ -291,12 +295,12 @@ void AudioComponent::DropConcurrencyAssets() noexcept {
 }
 
 void AudioComponent::RequestSound() noexcept {
-    RequestAudioAsset(*this, ComponentSoundAssetSlot, soundAsset_, &OnSoundReady);
+    RequestShownAudioAsset(*this, ComponentSoundAssetSlot, soundAsset_, &OnSoundReady);
 }
 
 void AudioComponent::RequestAttenuation() noexcept {
-    RequestAudioAsset(*this, ComponentSoundAttenuationAssetSlot, attenuationAsset_,
-                      &OnAttenuationReady);
+    RequestShownAudioAsset(*this, ComponentSoundAttenuationAssetSlot, attenuationAsset_,
+                           &OnAttenuationReady);
 }
 
 void AudioComponent::RequestCategory() noexcept {
@@ -350,6 +354,15 @@ void AudioComponent::DeliverAsset(const ComponentAssetReady& ready, Result<Value
 }
 
 void AudioComponent::OnSoundReady(const ComponentAssetReady& ready) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    // 소리를 내지 않는 편집 World는 감쇠만 읽는다(3.63.13절).
+    if (!engine_audio_detail::CanHearSound(*ready.world)) {
+        DeliverAsset(ready, engine_audio_detail::ReadShownAttenuation(ready),
+                     &AudioComponent::ApplyShownAttenuation);
+        return;
+    }
+#endif
+
     DeliverAsset(
         ready,
         ReadSharedValue<SoundSourceRef>(ready,
@@ -361,6 +374,14 @@ void AudioComponent::OnSoundReady(const ComponentAssetReady& ready) noexcept {
 }
 
 void AudioComponent::OnAttenuationReady(const ComponentAssetReady& ready) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    if (!engine_audio_detail::CanHearSound(*ready.world)) {
+        DeliverAsset(ready, engine_audio_detail::ReadShownAttenuation(ready),
+                     &AudioComponent::ApplyLoadedAttenuation);
+        return;
+    }
+#endif
+
     DeliverAsset(
         ready,
         ReadSharedValue<SoundAttenuationRef>(ready,

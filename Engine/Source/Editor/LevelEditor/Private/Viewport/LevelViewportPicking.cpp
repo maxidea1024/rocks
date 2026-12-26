@@ -62,6 +62,10 @@ void LevelViewportPicking::SetElementResolver(LevelViewportElementResolver&& res
     elementResolver_ = Move(resolver);
 }
 
+void LevelViewportPicking::SetTerrainResolver(LevelViewportTerrainResolver&& resolver) noexcept {
+    terrainResolver_ = Move(resolver);
+}
+
 Result<void> LevelViewportPicking::RequestClick(const EditorViewportClick& click,
                                                 IntVec2 viewSize) noexcept {
     if (!IsBound() || viewSize.x <= 0 || viewSize.y <= 0) {
@@ -107,12 +111,7 @@ Result<void> LevelViewportPicking::Push(const LevelViewportPickEntry& entry) noe
 Result<void> LevelViewportPicking::Collect(Array<render::EditorPickRequest>& out) noexcept {
     // 앞 프레임에 실렸지만 받아들여지지 않은 원소는 다시 싣는다(42.9절 3). 이번에 싣지 못하면
     // 대기로 남아야 한다 — 요청 없이 나간 프레임이 보냄으로 적지 않게.
-    for (LevelViewportPickEntry& entry : entries_) {
-        if (entry.state == LevelViewportPickState::Loaded) {
-            entry.state = LevelViewportPickState::Waiting;
-        }
-    }
-
+    ReleaseLoaded();
     const usize before = out.Size();
     for (const LevelViewportPickEntry& entry : entries_) {
         // 보낸 원소는 결과를 기다린다.
@@ -140,6 +139,14 @@ Result<void> LevelViewportPicking::Collect(Array<render::EditorPickRequest>& out
     }
 
     return Result<void>::Success();
+}
+
+void LevelViewportPicking::ReleaseLoaded() noexcept {
+    for (LevelViewportPickEntry& entry : entries_) {
+        if (entry.state == LevelViewportPickState::Loaded) {
+            entry.state = LevelViewportPickState::Waiting;
+        }
+    }
 }
 
 void LevelViewportPicking::NoteDrawn() noexcept {
@@ -258,6 +265,21 @@ LevelViewportPickHit LevelViewportPicking::HitOfElement(uint64 frame,
 }
 
 LevelViewportPickHit
+LevelViewportPicking::HitOfTerrain(render::RenderTerrainId terrain) const noexcept {
+    if (terrain.IsNull()) {
+        return {};
+    }
+
+    if (terrainResolver_.IsBound()) {
+        return HitOfComponent(terrainResolver_.Execute(terrain));
+    }
+
+    const auto* scene = world_->GetSubsystem<RenderSceneSubsystem>();
+    return scene != nullptr ? HitOfComponent(scene->FindTerrainComponent(terrain))
+                            : LevelViewportPickHit{};
+}
+
+LevelViewportPickHit
 LevelViewportPicking::HitOfComponent(const Optional<ObjectHandle>& component) const noexcept {
     if (!component.HasValue() || component.Value().IsNull()) {
         return {};
@@ -277,6 +299,11 @@ LevelViewportPickHit LevelViewportPicking::HitAt(const render::EditorPickResult&
     // 편집 요소 칸은 인스턴스가 null이고 elements에 id가 있다(Renderer 49.8절 5).
     if (!result.instances[cell].IsNull()) {
         return HitOf(result.instances[cell]);
+    }
+
+    // 지형 칸도 인스턴스가 null이다(Renderer 45.2.13절).
+    if (cell < result.terrains.Size() && !result.terrains[cell].IsNull()) {
+        return HitOfTerrain(result.terrains[cell]);
     }
 
     return cell < result.elements.Size() ? HitOfElement(result.frame, result.elements[cell])
@@ -327,6 +354,12 @@ Result<void> LevelViewportPicking::PickRect(const render::EditorPickResult& resu
 
     for (const uint32 element : result.elements) {
         if (auto added = add(HitOfElement(result.frame, element).actor); !added) {
+            return added;
+        }
+    }
+
+    for (const render::RenderTerrainId terrain : result.terrains) {
+        if (auto added = add(HitOfTerrain(terrain).actor); !added) {
             return added;
         }
     }

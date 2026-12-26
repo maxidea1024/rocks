@@ -65,8 +65,6 @@ TEST(RadiaRadiosityLayout_HistoryLimit) {
     CHECK(render::RadiosityHistoryLimit(settings) == 1);
 }
 
-} // namespace radia_radiosity_layout_tests_file
-
 // 품질은 광선 수를 √품질만큼 늘린다(0.5–4). 6 이상이면 probe의 간격이 절반이다.
 TEST(RadiaRadiosityLayout_QualityScalesTheRays) {
     const RadiaSettings settings;
@@ -74,3 +72,5 @@ TEST(RadiaRadiosityLayout_QualityScalesTheRays) {
     CHECK((MakeRadiaRadiosityLayout(settings, 4.0f, 1024) == RadiaRadiosityLayout{2, 8}));
     CHECK((MakeRadiaRadiosityLayout(settings, 8.0f, 1024) == RadiaRadiosityLayout{1, 8}));
 }
+
+} // namespace radia_radiosity_layout_tests_file

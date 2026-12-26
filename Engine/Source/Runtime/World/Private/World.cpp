@@ -185,9 +185,10 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
     : allocator_(allocator),
       objects_(allocator, types, desc.context, WorldRegistryOptions(desc, &creationKeyTag_)),
       name_(allocator), ticks_(allocator), subsystems_(allocator), subsystemTypes_(desc.subsystems),
-      timeStep_(desc.timeStep), actors_(allocator), actorIndex_(allocator), entityIndex_(allocator),
-      levels_(allocator), levelSlots_(allocator), componentRecords_(allocator),
-      componentAnchors_(allocator), componentAnchorFrames_(allocator),
+      timeStep_(desc.timeStep), actors_(allocator), movedActors_(allocator),
+      movedComponents_(allocator), rerootedActors_(allocator), reportedLocalMoves_(allocator),
+      actorIndex_(allocator), entityIndex_(allocator), levels_(allocator), levelSlots_(allocator),
+      componentRecords_(allocator), componentAnchors_(allocator), componentAnchorFrames_(allocator),
       componentNameCounters_(allocator), pendingStart_(allocator),
       pendingComponentStart_(allocator), destroyActors_(allocator), destroyComponents_(allocator),
       regenerationSlots_(allocator), regenerationEnded_(allocator),
@@ -324,6 +325,20 @@ Result<void> World::SetRenderTerrainScene(RenderTerrainScene* scene) noexcept {
     }
 
     renderTerrainScene_ = scene;
+    return Result<void>::Success();
+}
+
+Result<void> World::SetRenderMaterialScene(RenderMaterialScene* scene) noexcept {
+    // 광원 접점과 같은 규칙이다(Terrain 14.4.2절 TNR1c2).
+    if (state_ != WorldState::Initialized && state_ != WorldState::TearingDown) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (scene != nullptr && renderMaterialScene_ != nullptr && renderMaterialScene_ != scene) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    renderMaterialScene_ = scene;
     return Result<void>::Success();
 }
 
@@ -585,6 +600,8 @@ Result<void> World::Initialize() noexcept {
         bodyMaterialResolver_ = nullptr;
         renderLightScene_ = nullptr;
         renderTerrainScene_ = nullptr;
+        renderMaterialScene_ = nullptr;
+        renderVisualizerScene_ = nullptr;
         outerOpen_ = false;
         state_ = WorldState::Created;
         return initialized;
@@ -1048,6 +1065,8 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
         bodyMaterialResolver_ = nullptr;
         renderLightScene_ = nullptr;
         renderTerrainScene_ = nullptr;
+        renderMaterialScene_ = nullptr;
+        renderVisualizerScene_ = nullptr;
         outerOpen_ = false;
 
         // 모든 Actor가 정리됐으므로 영구 Level을 포함한 모든 Level 루트를 반환한다.

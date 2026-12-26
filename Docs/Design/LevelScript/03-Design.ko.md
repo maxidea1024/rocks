@@ -28,7 +28,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level, ClassRef<LevelScr
 - **core 프로필에 포함한다**(LD13). `LevelScript`는 SL 3.7절의 핵심 엔진 타입(언어 버전 1에 고정)이다.
 - **한 클래스를 여러 레벨이 쓸 수 있다**(LD19). 레벨마다 다른 값은 `@edit` 필드로 준다.
 - **Outliner·Details**: LevelScript 타입은 Outliner의 일반 Actor 줄에 보이지 않고 Level마다 "레벨 스크립트" 항목 하나로만 노출된다. 그 항목을 고르면 Details에서 `@edit` 값을 편집한다. 이름표 편집·복사·붙여넣기·복제·삭제·이동 명령은 받지 않는다(제거는 "레벨 스크립트 제거" = `SetLevelScript(level, null)`). 새 CLASS 지정자를 만들지 않고 편집기 규칙으로 둔다(UE는 `bEditable = false`·`bActorLabelEditable = false` — 2.2절). 콘텐츠 배치 목록에서 빠지는 것은 UT 7.3절 (e) `NotPlaceable`이 맡는다(LD3).
-- LevelScript는 root component가 없어도 된다(Transform이 의미 없다). 뷰포트에 기즈모를 표시하지 않는다.
+- LevelScript는 root component가 없어도 된다(Transform이 의미 없다). `ROCKS_CLASS(NoDefaultRoot)`라 Sparks 파생도 기본 뿌리를 받지 않는다. 뷰포트에 기즈모를 표시하지 않는다.
 
 ### 4.2 저장과 로드
 

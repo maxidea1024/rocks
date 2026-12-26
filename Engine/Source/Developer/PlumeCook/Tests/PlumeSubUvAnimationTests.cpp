@@ -3,7 +3,9 @@
 #include <Base/InitializerList.h>
 #include <Plume/PlumeLibraryEnums.h>
 #include <Plume/PlumeLibraryVisibility.h>
+#include <Plume/PlumePortSourceKind.h>
 #include <Plume/PlumeScriptVersion.h>
+#include <Plume/PlumeTypeRegistry.h>
 #include <TestSupport/Test.h>
 
 #include <stdio.h>
@@ -13,7 +15,8 @@
 // 설정으로 입자 갱신에 부르고 여러 프레임(BenchFrames) 돌려, 프레임마다 행의
 // Particles.SubImageIndex와 상태(Particles.SubUVAnimation.*)를 판독 식 차례로 계산한 값과 bit로
 // 비교한다. 행마다 다른 입력은 입자 생성이 쓴 속성(NormalizedAge·상태·좌표 probe)이다.
-// Automatic·커브 분기는 PU8 전 UnsupportedFeature다.
+// Automatic 분기는 렌더러 정보 포트(PU8f) 전 UnsupportedFeature, 커브 분기는 PU8e3부터 컴파일된다
+// (값 golden은 PU8e3b).
 namespace rocks::plume_cook_test {
 
 namespace {
@@ -321,15 +324,20 @@ void SuCheck(ModuleBench& bench, const SuCase& test) noexcept {
     CHECK(visited == SuFrames);
 }
 
-// 막힌 경우다: 저장할 static 몇 개와 기대 subject.
-struct SuBlockedCase {
+// 포트 분기 경우다: 저장할 static 몇 개와 기대 결과. portClass가 비면 막힌 경우(렌더러 정보 포트 —
+// 메시지 subject는 낮춘 포트 호출의 함수 이름 GetSubUVDetails), 아니면 컴파일되고 포트 근원 하나의
+// class다.
+struct SuPortCase {
     int32 setup;
     int32 mode;
     int32 renderer;
     bool playRateScale;
-    // 메시지 subject(낮춘 포트 호출의 portType 이름)다.
-    StringView portType;
+    StringView portClass;
 };
+
+// 막힌 렌더러 정보 포트 호출의 함수 이름이다(변환기가 대응 class 없는 DI를 dataPort로 쓴다
+// — 9.11.9절·개정 154).
+constexpr StringView SuRendererInfoFunction = "GetSubUVDetails";
 
 } // namespace
 
@@ -524,24 +532,26 @@ TEST(PlumeCook_SubUvOutputBinding) {
     }
 }
 
-// Automatic 설정(렌더러 정보 포트)과 커브(Curve 모드, 재생 배율 커브)는 PU8e3 전 막힌다(09.11.12절
-// — 엔진 원본의 portType이 PU8 전 이름이라 등록된 포트 타입이 아니다): 메시지는 낮춘 포트 호출 노드
-// 하나의 PortTypeUnknown, subject는 portType 이름, callPath 첫 원소는 모듈 호출 노드다. 기본
-// 호출(static 핀에 저장 값 없음)은 Automatic·Linear·Sprite다.
-TEST(PlumeCook_SubUvBlocked) {
+// 포트 분기(09.11.12절): 커브(Curve 모드 DefaultCurve, 재생 배율 커브 DefaultScaleCurve)는
+// PU8e3부터 컴파일되고 포트 근원은 그 CurvePort 하나다(값 golden은 PU8e3b PlumeCurveModule_*).
+// Automatic 설정(렌더러 정보 포트 — PU8f)은 아직 막힌다: 변환기가 대응 없는 DI를 dataPort로 쓰므로
+// 메시지는 낮춘 포트 호출 노드 하나의 UnsupportedFeature(subject 함수 이름 — 09.8.5절 검사 2),
+// callPath 첫 원소는 모듈 호출 노드다. 기본 호출(static 핀에 저장 값 없음)은
+// Automatic·Linear·Sprite다.
+TEST(PlumeCook_SubUvPortBranches) {
     constexpr int32 automatic = 0;
-    const SuBlockedCase cases[] = {
-        {automatic, SubUvLinear, 0, false, "SpriteRendererInfo"},
-        {automatic, SubUvLinear, SuMesh, false, "MeshRendererInfo"},
-        {automatic, SubUvDirectIndex, 0, false, "SpriteRendererInfo"},
-        {SuManual, SubUvCurve, 0, false, "Curve"},
-        {SuManual, SubUvInfiniteLoop, 0, true, "Curve"},
+    const SuPortCase cases[] = {
+        {automatic, SubUvLinear, 0, false, StringView()},
+        {automatic, SubUvLinear, SuMesh, false, StringView()},
+        {automatic, SubUvDirectIndex, 0, false, StringView()},
+        {SuManual, SubUvCurve, 0, false, "CurvePort"},
+        {SuManual, SubUvInfiniteLoop, 0, true, "CurvePort"},
     };
     ModuleBench bench;
     REQUIRE(bench.ready);
     REQUIRE(bench.ImportAll());
     for (usize index = 0; index < sizeof(cases) / sizeof(cases[0]); ++index) {
-        const SuBlockedCase& test = cases[index];
+        const SuPortCase& test = cases[index];
         BenchFunctionEmitter function(bench);
         BenchWriteRows(function, SuAgeName, "float", SuAges, 1);
         const Guid call = function.Call(SuCall, PlumeEngineScriptSubUVAnimationId,
@@ -561,16 +571,25 @@ TEST(PlumeCook_SubUvBlocked) {
 
         function.update.Then(call);
         BenchFunctionCompile compiled(function, false);
+        if (!test.portClass.IsEmpty()) {
+            REQUIRE(compiled.Clean());
+            const PlumeCompiledSystemData& data = compiled.compiled.data;
+            REQUIRE(data.portSources.Size() == 1);
+            CHECK(data.portSources[0].kind == PlumePortSourceKind::Object);
+            CHECK(PlumeTypeRegistry::Name(data.portSources[0].type) == test.portClass);
+            continue;
+        }
+
         CHECK(!compiled.compiled.succeeded);
         if (compiled.compiled.messages.Size() != 1 ||
-            compiled.compiled.messages[0] != PlumeCompileMessageCode::PortTypeUnknown ||
-            compiled.compiled.subjects[0].View() != test.portType) {
+            compiled.compiled.messages[0] != PlumeCompileMessageCode::UnsupportedFeature ||
+            compiled.compiled.subjects[0].View() != SuRendererInfoFunction) {
             compiled.compiled.PrintMessages();
         }
 
         REQUIRE(compiled.compiled.messages.Size() == 1);
-        CHECK(compiled.compiled.messages[0] == PlumeCompileMessageCode::PortTypeUnknown);
-        CHECK(compiled.compiled.subjects[0].View() == test.portType);
+        CHECK(compiled.compiled.messages[0] == PlumeCompileMessageCode::UnsupportedFeature);
+        CHECK(compiled.compiled.subjects[0].View() == SuRendererInfoFunction);
         CHECK(compiled.compiled.callHeads[0] == call);
         CHECK(compiled.compiled.nodes[0] != Guid{});
     }

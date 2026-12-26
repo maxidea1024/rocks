@@ -22,8 +22,8 @@ namespace rocks {
 inline constexpr StringView MaterialStaticVariantTagKey = "Material.StaticVariant";
 inline constexpr StringView MaterialStaticVariantTagValue = "1";
 
-// 부모가 있고 자기 static 값(스위치·component mask·enum)·변형 trait(HasStaticPermutationOverrides)·
-// 레이어 스택 override 가운데 하나라도 있는가다.
+// 부모가 있고 자기 static 값(스위치·component mask·enum·칠 layer weight)·변형
+// trait(HasStaticPermutationOverrides)· 레이어 스택 override 가운데 하나라도 있는가다.
 inline bool HasMaterialStaticVariantOverrides(const MaterialInstance& instance) noexcept {
     if (instance.parent.Handle().IsNull()) {
         return false;
@@ -37,7 +37,7 @@ inline bool HasMaterialStaticVariantOverrides(const MaterialInstance& instance) 
 
     return !instance.staticSwitchOverrides.IsEmpty() ||
            !instance.staticComponentMaskOverrides.IsEmpty() ||
-           !instance.staticEnumOverrides.IsEmpty() ||
+           !instance.staticEnumOverrides.IsEmpty() || !instance.staticLayerWeights.IsEmpty() ||
            instance.traitOverrides.HasStaticPermutationOverrides();
 }
 

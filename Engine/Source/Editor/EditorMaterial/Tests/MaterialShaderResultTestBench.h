@@ -14,6 +14,8 @@
 namespace rocks::material_shader_result_test {
 
 inline constexpr StringView ResultFormat = "D3D12_SM6";
+// 컴파일한 묶음의 셰이더 수다.
+inline constexpr uint32 ResultShaders = 12;
 
 // text에서 part가 처음 나오는 줄이다(1부터, 없으면 0).
 inline uint32 LineOf(StringView text, StringView part) noexcept {
@@ -75,18 +77,27 @@ struct ShaderResultBench {
 
     bool PublishResult(shader::ShaderBundleDropReason reason, StringView diagnostics,
                        bool failed) noexcept {
-        auto made = SharedPtr<shader::DevelopmentMaterialFailures>::TryMake(allocator, allocator);
+        auto made = SharedPtr<shader::DevelopmentMaterialResults>::TryMake(allocator, allocator);
         Array<shader::ShaderDiagnostic> parsed(allocator);
         if (!made || !shader::ParseShaderDiagnostics(diagnostics, parsed)) {
             return false;
         }
 
-        if (failed && !made.Value()->Add(ResultFormat, shader::MaterialShaderBundleId(set), reason,
-                                         Move(parsed))) {
+        if (failed && !made.Value()->AddFailure(ResultFormat, shader::MaterialShaderBundleId(set),
+                                                reason, Move(parsed))) {
             return false;
         }
 
-        return table.PublishFailures(made.Value(), table.Generation()).IsOk();
+        if (!failed) {
+            Array<shader::ShaderBundleShaderCount> counts(allocator);
+            if (!counts.TryPushBack(
+                    {.bundleId = shader::MaterialShaderBundleId(set), .shaders = ResultShaders}) ||
+                !made.Value()->AddCompiled(ResultFormat, Move(counts))) {
+                return false;
+            }
+        }
+
+        return table.PublishResults(made.Value(), table.Generation()).IsOk();
     }
 
     SystemAllocator allocator;

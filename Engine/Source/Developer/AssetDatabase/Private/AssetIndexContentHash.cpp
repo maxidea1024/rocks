@@ -19,6 +19,11 @@ Result<ContentHash> AssetIndex::ContentDigest(platform::FileSystem& files, Asset
         return Result<Out>::Failure(found.Error());
     }
 
+    if (found.Value()->derived) {
+        // 파일이 없다. 해시는 레시피와 생성기 판에서 정해져 있다.
+        return Result<Out>::Success(found.Value()->contentHash);
+    }
+
     AssetIndexEntry& entry = entries_[static_cast<usize>(found.Value() - entries_.Data())];
     String path(*allocator_);
     Result<void> step = path.TryAppend(layout_->ContentDirectory(entry.mount));

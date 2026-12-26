@@ -53,6 +53,7 @@ private:
 
     Allocator& allocator_;
     AudioInspectorSession& session_;
+    AudioInspectorPreferences& preferences_;
     SharedPtr<ui::TextShaper> shaper_;
     SharedPtr<ui::VerticalStack> stack_;
     SharedPtr<ui::HeaderRow> header_;

@@ -81,6 +81,10 @@ public:
     void SetRealtime(bool realtime) noexcept;
     void SetOnRealtimeChanged(RealtimeChangedHandler&& handler) noexcept;
 
+    // Realtime이 꺼져 있어도 프레임을 이어서 받는다(장면이 스스로 움직이는 동안 — 미리보기의 도는
+    // 조명). 사용자가 고른 Realtime 값은 그대로다. 그릴 일은 주인이 RequestRedraw로 알린다.
+    void SetKeepsDrawing(bool keeps) noexcept;
+
     // 바닥 격자를 보이는가다(37.14절 5 — UE Show > Grid, 기본 켬·저장하지 않음).
     bool IsGridVisible() const noexcept {
         return gridVisible_;
@@ -169,6 +173,13 @@ public:
         return pixelSize_;
     }
 
+    // 창 좌표 position(끌기 사건의 자리 등)이 놓인 출력 픽셀이다(왼쪽 위 0). viewport 밖이거나
+    // 아직 배치하지 않았으면 빈 값이다.
+    //
+    // 사용 예(끌어 놓기):
+    //   const Optional<IntVec2> pixel = view.PixelAt(event.pointer.position);
+    Optional<IntVec2> PixelAt(Vec2 position) const noexcept;
+
     // 서비스에서 받은 렌더 타깃이다(없으면 NoUiTexture).
     ui::UiTextureId RenderTarget() const noexcept {
         return target_;
@@ -204,6 +215,12 @@ public:
         return frameIndex_;
     }
 
+    // 타깃에 그린 장면 프레임 수다(시험·진단 — NotifySceneFrame이 센다). FrameIndex와 달리 거부된
+    // 프레임은 세지 않는다.
+    uint64 DrawnSceneFrames() const noexcept {
+        return drawnSceneFrames_;
+    }
+
     // 프레임 타이머를 쥐고 있는가다(시험 — Realtime이거나 조작이 Tick을 원할 때).
     bool HasFrameTimer() const noexcept {
         return static_cast<bool>(timer_);
@@ -223,6 +240,8 @@ public:
     ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
     void OnFocusLost(uint32 user) noexcept override;
     void OnMouseLeave(uint32 user) noexcept override;
+    // hook이 고른 커서다(카메라나 사각형을 끄는 중이면 기본).
+    input::MouseCursor QueryMouseCursor(Vec2 position) const noexcept override;
 
 private:
     // 사각형 선택 상태다(42.9절 2): 후보(왼쪽을 눌렀고 문턱 전) → 켜짐(문턱을 넘음).
@@ -249,6 +268,10 @@ private:
     // 창 좌표 position의 hook 포인터다(viewport 물리 픽셀). 자기 창 자리를 모르면(배치 전 등) 빈
     // 값이다 — 그 사건은 hook에 넘기지 않는다.
     Optional<EditorViewportPointer> PointerOf(Vec2 position, uint32 user) const noexcept;
+    // 키를 hook에 먼저 준다(51장 51.5절). hook이 받았으면 참이다.
+    bool GiveKeyToInteraction(const ui::KeyEvent& key) noexcept;
+    // hook이 쥔 키를 모두 뗌으로 끝낸다.
+    void ReleaseInteractionKeys(uint32 user) noexcept;
     // hook이 받은 누름을 잃음으로 끝낸다(없으면 아무 일도 없다).
     void LoseInteractionPress() noexcept;
     void EnsureTarget() noexcept;
@@ -283,6 +306,7 @@ private:
     // 끌기를 시작한 사용자다(프레임 Tick의 수정키).
     uint32 user_ = 0;
     uint32 frameIndex_ = 0;
+    uint64 drawnSceneFrames_ = 0;
     // 다시 그리기 판정이다(37.13절 4).
     EditorViewportRedraw redraw_{};
     // 마지막으로 남긴 타깃 실패다(같은 오류가 이어지면 다시 남기지 않는다).
@@ -290,12 +314,16 @@ private:
     // 마지막으로 남긴 프레임 타이머 실패다(같은 오류가 이어지면 다시 남기지 않는다).
     ErrorCode reportedTimerFailure_ = ErrorCode::None;
     bool realtime_ = false;
+    bool keepsDrawing_ = false;
     bool gridVisible_ = true;
     // 이번 끌기에서 커서 잠금을 요청했는가다(처음 Move에 한 번 — capture가 풀리면 지운다).
     bool cursorLocked_ = false;
-    // 입력 hook과 그것이 받은 왼쪽 누름이 진행 중인가다.
+    // 입력 hook과 그것이 받은 누름이 진행 중인가다.
     EditorViewportInteraction* interaction_ = nullptr;
     bool interactionPress_ = false;
+    EditorViewportButton interactionButton_ = EditorViewportButton::Left;
+    // hook이 누름을 받은 키다(뗌도 hook에 준다 — 자리 번호가 Key 값이다).
+    bool interactionKeys_[input::KeyCount]{};
     // 카메라·사각형 누름이다(42.9절 2 — hook이 받은 누름은 따로 센다). 첫 단추·문턱 전 쌓인 움직임
     // (물리 픽셀)·끌기 여부·다른 단추가 끼었는가·왼쪽 더블클릭·연 때의 조작 revision이다.
     bool pressOpen_ = false;

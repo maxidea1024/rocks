@@ -3,6 +3,7 @@
 #include <AssetDatabase/LocalizedAssetPath.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetDatabase/ProjectLayout.h>
+#include <AssetDatabase/ScriptClassTags.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
@@ -37,6 +38,18 @@ bool LocalizedCookLinkLess(const LocalizedCookLink& left, const LocalizedCookLin
     }
 
     return AssetIdLess(left.variant->id, right.variant->id);
+}
+
+// 에셋이 Sparks 클래스를 골랐는지다(ScriptClassTagKey — Docs/Design/ScriptRuntime/54-EI11.ko.md
+// 54.8절).
+bool ChoosesScriptClass(const AssetIndexEntry& entry) noexcept {
+    for (const PackageTag& tag : entry.tags) {
+        if (tag.key.View() == ScriptClassTagKey) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 bool IsCookBundleTag(const PackageTag& tag) noexcept {
@@ -177,7 +190,7 @@ public:
           primary_(allocator), primaryList_(allocator), visited_(allocator), excluded_(allocator),
           queue_(allocator), walk_(allocator), followed_(allocator), reversed_(allocator),
           reverseQueue_(allocator), cultures_(allocator), localizedNever_(allocator),
-          links_(allocator) {
+          links_(allocator), added_(allocator), existingDerived_(allocator) {
     }
 
     Result<void> Run() noexcept {
@@ -191,13 +204,17 @@ public:
             return marked;
         }
 
-        // 원천은 인자만 뿌리다(22.4절 3 — 엔진 필수·alwaysCook·PrimaryAsset 규칙은 뿌리가 아니다).
+        // 소스는 인자만 뿌리다(22.4절 3 — 엔진 필수·alwaysCook·PrimaryAsset 규칙은 뿌리가 아니다).
         if (source_) {
             for (usize index = 0; index < request_.paths.Size(); ++index) {
                 if (auto added = AddSourceRoots(request_.paths[index], static_cast<uint32>(index));
                     !added) {
                     return added;
                 }
+            }
+
+            for (AssetId asset : request_.assets) {
+                AddSourceAsset(asset);
             }
 
             for (usize processed = 0; processed < walk_.Size();) {
@@ -223,6 +240,10 @@ public:
             if (auto added = AddRequired(required[index], static_cast<uint32>(index)); !added) {
                 return added;
             }
+        }
+
+        for (const AssetId asset : request_.programAssets) {
+            AddProgramAsset(asset);
         }
 
         const bool partial = !request_.paths.IsEmpty();
@@ -263,6 +284,7 @@ public:
         }
 
         if (partial && request_.existing != nullptr) {
+            RemoveUndeclaredDerived();
             CheckExisting();
         }
 
@@ -297,7 +319,7 @@ private:
     // 타입이 EditorOnly 클래스인지다(EditorOnly 에셋은 NeverCook과 같은 규칙 — 결정 4, A4e2b). 대표
     // 타입이 이 프로세스에 없으면(NotFound — 로드되지 않은 모듈) 판정하지 않는다(키 단계가
     // UnsupportedVersion 오류를 낸다). 그 밖의 조회 오류는 함수 오류로 남긴다.
-    // 원천 모드는 EditorOnly 클래스만 본다(에디터 프로세스는 neverCook·에디터 콘텐츠를 쓴다
+    // 소스 모드는 EditorOnly 클래스만 본다(에디터 프로세스는 neverCook·에디터 콘텐츠를 쓴다
     // — 22.4절 3).
     // 게임 쿠킹은 쓰지 않을 언어별 에셋 판(지정 밖 언어·경로 오류·원본 오류 —
     // ScanLocalizedVariants)과 대상에서 꺼지는 플러그인의 에셋도 제외 대상이다.
@@ -578,7 +600,7 @@ private:
     }
 
     // 원본 id의 판들을 대상으로 넣는다(UE FRequestCluster::GetLocalizationReferences — 판의 의존도
-    // 폐포가 따라간다). 에디터 원천은 판을 넣지 않는다(LZ5d5).
+    // 폐포가 따라간다). 에디터 소스는 판을 넣지 않는다(LZ5d5).
     void EnqueueLocalizedVariants(AssetId source) noexcept {
         usize at = algo::LowerBound(links_.View(), source,
                                     [](const LocalizedCookLink& link, AssetId key) noexcept {
@@ -831,11 +853,41 @@ private:
         return Result<void>::Success();
     }
 
+    // Sparks 프로그램이 가리키는 에셋 하나를 뿌리로 더한다. 실패는 오류 진단과 영어 Log Error 한
+    // 줄이다(참조한 쪽이 에셋이 아니라서 진단의 asset이 대상 자신이다).
+    void AddProgramAsset(AssetId asset) noexcept {
+        // FindById의 오류는 NotFound·AlreadyExists뿐이다.
+        auto found = request_.index->FindById(asset);
+        if (!found) {
+            const bool missing = found.Error() == ErrorCode::NotFound;
+            Diagnose(missing ? AssetDiagnosticCode::MissingDependency
+                             : AssetDiagnosticCode::DuplicateAssetId,
+                     false, asset);
+            Log::Error(LogCookTargets, "The Sparks program uses asset {Id}, which {Reason}", asset,
+                       missing ? StringView("is not in the asset index")
+                               : StringView("has several package files"));
+            return;
+        }
+
+        const AssetIndexEntry& entry = *found.Value();
+        if (IsNever(entry)) {
+            Diagnose(AssetDiagnosticCode::NeverCookReferenced, false, asset);
+            Log::Error(LogCookTargets,
+                       "The Sparks program uses asset {Path} ({Id}), which is excluded by "
+                       "neverCook, an editor-only class, /Engine/Editor, or the localized version "
+                       "rules",
+                       entry.path.View(), asset);
+            return;
+        }
+
+        Enqueue(entry);
+    }
+
     // text가 가리키는 항목을 뿌리로 더한다. 아무것도 가리키지 않으면 alwaysCook은 경고·인자는
     // 오류 InvalidPath, 에셋 경로가 같은 경로 키 파일 둘 이상이면 오류 DuplicatePath다. 제외 대상
     // 항목은 경고 NeverCookReferenced다 — 다만 항목 자신이 에디터 콘텐츠가 아닌 더 넓은 지정(예:
     // `/Engine/`)이 품은 에디터 콘텐츠는 진단 없이 뺀다(10.5절 결정 3). 부분 쿠킹 인자의 제외
-    // 대상은 자신은 넣지 않고 역방향 Build만 넓힌다(원천만 고친 뒤의 부분 쿠킹 — 10.5절 결정 3).
+    // 대상은 자신은 넣지 않고 역방향 Build만 넓힌다(소스만 고친 뒤의 부분 쿠킹 — 10.5절 결정 3).
     Result<void> AddRoots(StringView text, uint32 setting, bool fromSettings) noexcept {
         PathMatcher matcher(allocator_);
         if (auto made = MakeMatcher(layout_, text, matcher); !made) {
@@ -891,9 +943,9 @@ private:
         return Result<void>::Success();
     }
 
-    // 원천 모드의 인자 뿌리다(22.4절 3): 에셋 경로만 받고(디렉터리는 InvalidArgument — 준비자
+    // 소스 모드의 인자 뿌리다(22.4절 3): 에셋 경로만 받고(디렉터리는 InvalidArgument — 준비자
     // Begin은 에셋 하나다), 없음·같은 경로는 게임 부분 쿠킹과 같은 오류 진단이고, EditorOnly
-    // 클래스는 오류 NeverCookReferenced다(원천은 그 에셋을 줄 수 없다). 역방향 Build는 넓히지
+    // 클래스는 오류 NeverCookReferenced다(소스는 그 에셋을 줄 수 없다). 역방향 Build는 넓히지
     // 않는다.
     Result<void> AddSourceRoots(StringView text, uint32 setting) noexcept {
         PathMatcher matcher(allocator_);
@@ -921,6 +973,24 @@ private:
         }
 
         return Result<void>::Success();
+    }
+
+    // 소스 모드의 id 뿌리다. 색인의 가상 항목도 받는다.
+    void AddSourceAsset(AssetId asset) noexcept {
+        auto found = request_.index->FindById(asset);
+        if (!found) {
+            // FindById의 오류는 NotFound·AlreadyExists뿐이다.
+            Diagnose(found.Error() == ErrorCode::NotFound ? AssetDiagnosticCode::MissingDependency
+                                                          : AssetDiagnosticCode::DuplicateAssetId,
+                     false, asset);
+        } else if (IsNever(*found.Value())) {
+            Diagnose(AssetDiagnosticCode::NeverCookReferenced, false, asset);
+        } else if (found.Value()->duplicatePath) {
+            // 경로 뿌리와 같다: 같은 경로 파일이 둘 이상이면 어느 것도 고를 수 없다.
+            Diagnose(AssetDiagnosticCode::DuplicatePath, false, asset);
+        } else {
+            Enqueue(*found.Value());
+        }
     }
 
     // text가 가리키는 항목을 entries에 모은다. 같은 경로 파일 둘 이상이면 오류 DuplicatePath,
@@ -972,7 +1042,7 @@ private:
     // 디렉터리·PrimaryAsset 규칙으로 닿은 뿌리 entry를 ImportOwner 소유자가 이 프로파일에서 쓰지
     // 않는지다(10.2절 "IG1c1 개정" — 자료 옆 디렉터리에 놓인 모바일의 HQ 라이트맵 텍스처). 소유자의
     // 처리기에 소유자의 entry 간선(Hard·Soft)을 판정하게 하고 Skip이면 참이다. 판정하지 않으면
-    // (처리기 표 없음·소유자 없음·같은 id 둘·간선 없음) 거짓이다.
+    // (처리기 테이블 없음·소유자 없음·같은 id 둘·간선 없음) 거짓이다.
     bool OwnerSkips(const AssetIndexEntry& entry) noexcept {
         if (request_.processors == nullptr) {
             return false;
@@ -1082,6 +1152,59 @@ private:
         return found.Value();
     }
 
+    // entry가 선언한 파생 에셋 하나다(24.5절). 풀린 것은 Hard처럼 따라가고, 풀리지 않은 것은
+    // entry의 오류다. 원본의 문제는 파생 항목 자신의 Hard 간선이 진단하고, 여기서는 어느 패키지의
+    // 선언인지를 로그로 남긴다.
+    void FollowDerived(const AssetIndexEntry& entry, const DerivedAssetEdge& edge) noexcept {
+        AssetDiagnosticCode code = AssetDiagnosticCode::None;
+        StringView reason;
+        switch (edge.problem) {
+        case DerivedAssetProblem::None:
+            break;
+        case DerivedAssetProblem::InvalidTag:
+            code = AssetDiagnosticCode::CorruptPackage;
+            reason = "is malformed";
+            break;
+        case DerivedAssetProblem::RejectedValue:
+            code = AssetDiagnosticCode::CorruptPackage;
+            reason = "has a value that its generator rejects";
+            break;
+        case DerivedAssetProblem::UnknownGenerator:
+            code = AssetDiagnosticCode::UnsupportedVersion;
+            reason = "names a generator that is not registered";
+            break;
+        case DerivedAssetProblem::IdCollision:
+            code = AssetDiagnosticCode::DuplicateAssetId;
+            reason = "has the id of a package on disk";
+            break;
+        }
+
+        if (code != AssetDiagnosticCode::None) {
+            Diagnose(code, false, entry.id, edge.derived);
+            Log::Error(LogCookTargets,
+                       "The derived asset declaration {Tag} of {Path} ({Id}) {Reason}",
+                       edge.tag.View(), entry.path.View(), entry.id, reason);
+            return;
+        }
+
+        // 원본의 마운트가 꺼졌거나 entry가 볼 수 없으면 만들지 않는다.
+        if (!CheckReference(entry, edge.derived)) {
+            return;
+        }
+
+        Follow(entry.id, edge.derived, true);
+        const DerivedAssetRecipe& recipe = *request_.index->FindDerivedRecipe(edge.derived);
+        auto source = request_.index->FindById(recipe.source);
+        if (!source || IsNever(*source.Value())) {
+            Log::Error(LogCookTargets,
+                       "The derived asset {Id} (generator {Generator}) declared by {Path} cannot "
+                       "be cooked because its source {Source} {Reason}",
+                       edge.derived, recipe.generator.View(), entry.path.View(), recipe.source,
+                       source ? StringView("is never cooked")
+                              : StringView("is missing or shares its id"));
+        }
+    }
+
     void Process(const WalkStep& step) noexcept {
         // walk_가 자라면 step의 자리가 옮겨진다.
         const AssetIndexEntry& entry = *step.entry;
@@ -1105,8 +1228,8 @@ private:
             return;
         }
 
-        // 원천은 Soft를 따라가지 않는다(로더가 Soft 대상을 로드하지 않는다 — 22.4절 3). 처리기가
-        // Follow로 답한 Soft는 원천에서도 따라간다.
+        // 소스는 Soft를 따라가지 않는다(로더가 Soft 대상을 로드하지 않는다 — 22.4절 3). 처리기가
+        // Follow로 답한 Soft는 소스에서도 따라간다.
         const bool soft = !source_ && request_.settings->cookSoftReferences;
         const CookProcessor* classifier = Classifier(entry);
         for (const PackageDependencyEntry& dependency : entry.dependencies) {
@@ -1125,6 +1248,14 @@ private:
                 Follow(id, dependency.asset, dependency.kind == PackageDependencyKind::Hard,
                        reach == CookDependencyReach::Through);
             }
+        }
+
+        if (classifier != nullptr) {
+            FollowAdded(*classifier, entry);
+        }
+
+        for (const DerivedAssetEdge& edge : request_.index->DerivedAssetsOf(id)) {
+            FollowDerived(entry, edge);
         }
     }
 
@@ -1151,6 +1282,22 @@ private:
 
         if (!source_) {
             EnqueueLocalizedVariants(id);
+        }
+    }
+
+    // 처리기가 entry에 더하는 Hard 의존을 따라가고 기억한다(Finish가 대상에 나눠 준다).
+    void FollowAdded(const CookProcessor& processor, const AssetIndexEntry& entry) noexcept {
+        Array<AssetId> assets(allocator_);
+        if (auto collected =
+                CollectAddedCookDependencies(*request_.processors, processor, entry, assets);
+            !collected) {
+            Keep(collected);
+            return;
+        }
+
+        for (const AssetId asset : assets) {
+            Follow(entry.id, asset, true);
+            Keep(added_.TryPushBack(AddedEdge{entry.id, asset}));
         }
     }
 
@@ -1193,6 +1340,9 @@ private:
                 } else {
                     Diagnose(AssetDiagnosticCode::DuplicateAssetId, false, entry.asset);
                 }
+            } else if (found.Value()->derived) {
+                // 뿌리로 넣으면 쿠킹하지 않는 레벨의 낡은 선언이 매니페스트에 남는다(24.5절).
+                Keep(existingDerived_.TryPushBack(entry.asset));
             } else if (IsNever(*found.Value())) {
                 Keep(out_.removed.TryPushBack(entry.asset));
             } else {
@@ -1201,11 +1351,59 @@ private:
         }
     }
 
+    // 걷기가 끝난 뒤 어느 대상의 선언으로도 닿지 않은 기존 파생 항목을 사라진 항목으로 둔다.
+    void RemoveUndeclaredDerived() noexcept {
+        for (AssetId asset : existingDerived_) {
+            if (!visited_.Contains(asset)) {
+                Keep(out_.removed.TryPushBack(asset));
+            }
+        }
+
+        // IsRemoved가 이분 탐색한다.
+        algo::Sort(out_.removed.View(), AssetIdLess);
+    }
+
     // 이번에 다시 쿠킹하지 않는 남은 기존 항목(대상도 사라진 항목도 아님 — 같은 id 항목)이 사라진
     // 항목을 Hard로 의존하면 오류다. 대상의 의존은 옛 매니페스트가 아니라 색인으로 이미
     // 보았다(Follow).
     void CheckExisting() noexcept {
         const CookedManifest& existing = *request_.existing;
+        bool programs = false;
+        for (const CookedManifestArtifact& artifact : existing.artifacts) {
+            programs = programs || artifact.kind == CookArtifactKind::ScriptProgram;
+        }
+
+        if (programs && request_.keepsScriptPrograms && !out_.removed.IsEmpty()) {
+            Log::Error(LogCookTargets,
+                       "This partial cook would keep the Sparks program of the previous cook, but "
+                       "{Count} assets are gone since then (the first is {Id}). Give the Sparks "
+                       "program again (--sparks-program)",
+                       static_cast<uint64>(out_.removed.Size()), out_.removed[0]);
+            Diagnose(AssetDiagnosticCode::IncompatibleCook, false, out_.removed[0]);
+        }
+
+        // Sparks 클래스를 고른 에셋은 프로그램 없이 쿠킹할 수 없다(키에 클래스 코드가 들고, 모르는
+        // 클래스의 값은 읽지 못한다). 처리기의 알기 어려운 실패 대신 여기서 알린다.
+        if (programs && request_.keepsScriptPrograms) {
+            const AssetIndexEntry* first = nullptr;
+            uint64 count = 0;
+            for (const AssetIndexEntry* entry : queue_) {
+                if (ChoosesScriptClass(*entry)) {
+                    first = first == nullptr || AssetIdLess(entry->id, first->id) ? entry : first;
+                    ++count;
+                }
+            }
+
+            if (first != nullptr) {
+                Log::Error(LogCookTargets,
+                           "This partial cook has no Sparks program, but {Count} assets to cook "
+                           "choose Sparks classes (the first is {Path}). Give the Sparks program "
+                           "again (--sparks-program)",
+                           count, first->path.View());
+                Diagnose(AssetDiagnosticCode::IncompatibleCook, false, first->id);
+            }
+        }
+
         for (const CookedManifestEntry& entry : existing.entries) {
             if (IsRemoved(entry.asset) || visited_.Contains(entry.asset)) {
                 continue;
@@ -1236,9 +1434,26 @@ private:
             return reserved;
         }
 
+        // 더한 간선도 대상과 같은 순서로 둔다(대상마다의 간선이 이어진다).
+        algo::Sort(added_.View(), [](const AddedEdge& left, const AddedEdge& right) noexcept {
+            return left.from == right.from ? AssetIdLess(left.to, right.to)
+                                           : AssetIdLess(left.from, right.from);
+        });
+        usize edge = 0;
         for (const AssetIndexEntry* entry : queue_) {
             CookTarget target(allocator_);
             target.id = entry->id;
+            // 거쳐 가기만 한 에셋의 간선은 받을 대상이 없다.
+            while (edge < added_.Size() && AssetIdLess(added_[edge].from, entry->id)) {
+                ++edge;
+            }
+
+            for (; edge < added_.Size() && added_[edge].from == entry->id; ++edge) {
+                if (auto pushed = target.added.TryPushBack(added_[edge].to); !pushed) {
+                    return pushed;
+                }
+            }
+
             target.primary = primary_.Contains(entry->id);
             if (target.primary) {
                 if (auto collected = CollectCookBundles(allocator_, *entry, target.bundles);
@@ -1269,7 +1484,7 @@ private:
     const CookTargetRequest& request_;
     const ProjectLayout& layout_;
     CookTargetSet& out_;
-    // 에디터 원천 모드인지다(22.4절 3).
+    // 에디터 소스 모드인지다(22.4절 3).
     bool source_ = false;
     Array<PathMatcher> never_;
     AssetIdSet primary_;
@@ -1291,6 +1506,14 @@ private:
     AssetIdSet localizedNever_;
     // 원본 → 판(LocalizedCookLinkLess 순)이다.
     Array<LocalizedCookLink> links_;
+    // 처리기가 더한 Hard 간선이다.
+    struct AddedEdge {
+        AssetId from{};
+        AssetId to{};
+    };
+    Array<AddedEdge> added_;
+    // 기존 매니페스트에 있는 가상 항목이다.
+    Array<AssetId> existingDerived_;
     ErrorCode error_ = ErrorCode::None;
 };
 
@@ -1529,9 +1752,14 @@ Result<void> ComputeCookTargets(Allocator& allocator, const CookTargetRequest& r
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 원천은 인자만 뿌리이고 재사용은 PlanCookReuse다(22.4절 3).
+    // 소스는 인자만 뿌리이고 재사용은 PlanCookReuse다(22.4절 3).
     if (request.mode == CookTargetMode::EditorSource &&
-        (request.paths.IsEmpty() || request.existing != nullptr)) {
+        ((request.paths.IsEmpty() && request.assets.IsEmpty()) || request.existing != nullptr ||
+         !request.programAssets.IsEmpty())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (request.mode == CookTargetMode::Game && !request.assets.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1539,7 +1767,7 @@ Result<void> ComputeCookTargets(Allocator& allocator, const CookTargetRequest& r
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 의존 판정은 처리기 표와 프로파일을 함께 준다(10.2절 "IG1c1 개정").
+    // 의존 판정은 처리기 테이블과 프로파일을 함께 준다(10.2절 "IG1c1 개정").
     if ((request.processors == nullptr) != (request.profile == nullptr)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -1560,6 +1788,38 @@ Result<const CookProcessor*> FindCookDependencyClassifier(const CookProcessorTab
     }
 
     return Result<const CookProcessor*>::Failure(found.Error());
+}
+
+Result<void> CollectAddedCookDependencies(const CookProcessorTable& processors,
+                                          const CookProcessor& processor,
+                                          const AssetIndexEntry& entry,
+                                          Array<AssetId>& out) noexcept {
+    out.Clear();
+    if (auto appended = processor.AppendCookDependencies(entry, out); !appended) {
+        return appended;
+    }
+
+    if (auto appended = processors.AppendScriptClassAssets(entry, out); !appended) {
+        return appended;
+    }
+
+    algo::Sort(out.View(),
+               [](AssetId left, AssetId right) noexcept { return AssetIdLess(left, right); });
+    usize kept = 0;
+    for (usize at = 0; at < out.Size(); ++at) {
+        const AssetId asset = out[at];
+        bool skip = asset.IsNull() || asset == entry.id || (kept > 0 && out[kept - 1] == asset);
+        for (const PackageDependencyEntry& saved : entry.dependencies) {
+            skip = skip || (saved.kind == PackageDependencyKind::Hard && saved.asset == asset);
+        }
+
+        if (!skip) {
+            out[kept++] = asset;
+        }
+    }
+
+    // 줄이기는 실패하지 않는다.
+    return out.TryResize(kept);
 }
 
 CookDependencyReach CookDependencyFollowed(const CookProcessor* classifier,

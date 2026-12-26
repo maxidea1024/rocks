@@ -25,7 +25,7 @@ struct LinkerScene {
     bool Translate() noexcept {
         ObjectRegistry& registry = *scene.env.source;
         const ObjectAccessContext access = registry.OwnerAccess();
-        const MaterialCookGatherContext gather{&registry, access, &scene.opener};
+        const MaterialCookGatherContext gather{&registry, access, &scene.opener, &catalog.Nodes()};
         material::MaterialTranslationTarget target =
             MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, scene.formats[0]);
         target.lightBake = true;

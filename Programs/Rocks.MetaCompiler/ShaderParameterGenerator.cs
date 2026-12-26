@@ -150,6 +150,8 @@ internal static class ShaderParameterGenerator
         public string OutputRoot = "";
         public string? Compiler;
         public string VirtualRoot = "/Engine";
+        // 가상 경로의 모듈 칸이다(비면 Module).
+        public string VirtualModule = "";
         public string? DefinitionsHeader;
         public readonly List<string> IncludeDirectories = [];
         public readonly List<string> ClangArguments = [];
@@ -380,6 +382,9 @@ internal static class ShaderParameterGenerator
                 case "--virtual-root":
                     options.VirtualRoot = value;
                     break;
+                case "--virtual-module":
+                    options.VirtualModule = value;
+                    break;
                 case "--definitions-header":
                     options.DefinitionsHeader = Path.GetFullPath(value);
                     break;
@@ -394,7 +399,7 @@ internal static class ShaderParameterGenerator
                     break;
                 default:
                     throw new MetadataException("unknown shader-parameters option: " + argument, "RMC1000",
-                        "Use --module, --input/--include, --private, --output-root, --compiler, --virtual-root, --definitions-header, --include-dir, " +
+                        "Use --module, --input/--include, --private, --output-root, --compiler, --virtual-root, --virtual-module, --definitions-header, --include-dir, " +
                         "--dependency-record, --phase-report and --clang-arg=.");
             }
         }
@@ -408,6 +413,16 @@ internal static class ShaderParameterGenerator
         if (!Identifier.IsMatch(options.Module))
         {
             throw new MetadataException("module name must be an identifier: " + options.Module, "RMC1000", "Pass the module name from its rules.");
+        }
+
+        if (options.VirtualModule.Length == 0)
+        {
+            options.VirtualModule = options.Module;
+        }
+        else if (!Identifier.IsMatch(options.VirtualModule))
+        {
+            throw new MetadataException("virtual module name must be an identifier: " + options.VirtualModule, "RMC1000",
+                "Pass ShaderParameterModule from the module rules.");
         }
 
         if (options.VirtualRoot is not ("/Engine" or "/Project") && !Regex.IsMatch(options.VirtualRoot, "^/Plugin/[A-Za-z0-9_]+$", RegexOptions.CultureInvariant))
@@ -1185,7 +1200,7 @@ internal static class ShaderParameterGenerator
     }
 
     private static string VirtualPath(Options options, StructDecl declaration) =>
-        $"{options.VirtualRoot}/Generated/{options.Module}/{declaration.Simple}.rsh";
+        $"{options.VirtualRoot}/Generated/{options.VirtualModule}/{declaration.Simple}.rsh";
 
     private static string HlslType(Member member) => member.Struct is not null ? member.Struct.Simple : member.Scalar!.Hlsl;
 
