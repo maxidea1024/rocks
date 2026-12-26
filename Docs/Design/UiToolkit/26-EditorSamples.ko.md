@@ -68,6 +68,7 @@
 ### 26.8 제자리 이름 편집(`InlineEditableText` — UE `SInlineEditableTextBlock`, UW4w7)
 
 - 보통은 글자 레이블(세로 가운데), 편집 중에는 한 줄 `EditableTextBox`(초점 받을 때 전체 선택)로 바뀐다. 편집기의 Esc 되돌림은 끄고 Esc를 이 요소가 받는다(UE는 Esc가 초점을 지워 `OnCleared` 확정이 된다 — 한 번에 취소).
+- `multiLine`을 켜면 레이블이 받은 자리 전체를 쓰고 위에서 시작한다(에셋 타일의 이름). 줄바꿈과 넘침은 레이블에 정한다. 편집 상자는 그때도 한 줄이고 자리의 맨 위에 놓인다. 끄면(기본) 위와 같다.
 - 선택 질의(`isSelected`)를 묶으면 선택을 행이 관리한다 — 이 요소는 초점을 받지 않는다(UE `SupportsKeyboardFocus`). 행은 F2 명령에서 `EnterEditingMode(user)`를 부른다.
 - 편집 시작(UE 306–386행):
   - F2: 이 요소에 초점이 있을 때.
