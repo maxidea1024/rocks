@@ -12182,7 +12182,7 @@ render::RenderHandle UploadToonHatching(graphics::Device& device, Allocator& all
     return result;
 }
 
-// 네 방식으로 그려 대조한다.
+// 그 장치가 그릴 수 있는 방식(ToonSceneRun)으로 그려 대조한다.
 void CheckToonScenes(graphics::Device& device, Allocator& allocator,
                      render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                      render::ShaderSet& projectShaders,
@@ -12196,11 +12196,18 @@ void CheckToonScenes(graphics::Device& device, Allocator& allocator,
         return;
     }
 
-    const bool layeredSupported =
-        render::SelectDeferredStorage(projectShaders.Library().Facts().renderPaths,
-                                      device.Caps().features.pixelStores,
-                                      true) == render::DeferredStorage::LayeredSurface;
-    if (!layeredSupported) {
+    // Toon은 GBuffer D를 쓴다. D가 없는 형식은 Forward+로만 그린다(Renderer 결정 RN4).
+    ToonSceneStorages storages;
+    storages.gbuffer = projectShaders.Library().Facts().limits.renderTargets >=
+                       render::GBufferPassTargetsWithCustomData;
+    storages.layered = render::SelectDeferredStorage(projectShaders.Library().Facts().renderPaths,
+                                                     device.Caps().features.pixelStores, true) ==
+                       render::DeferredStorage::LayeredSurface;
+    if (!storages.gbuffer) {
+        printf("    scene TN: this format has no GBuffer D, only Forward+ draws toon surfaces\n");
+    }
+
+    if (!storages.layered) {
         printf("    scene TN: this device has no layered surface storage\n");
     }
 
@@ -12213,7 +12220,7 @@ void CheckToonScenes(graphics::Device& device, Allocator& allocator,
     bool drawn = !hatching.IsNull();
     for (uint32 index = 0; drawn && index < ToonSceneRunCount; ++index) {
         const ToonSceneRun run = static_cast<ToonSceneRun>(index);
-        if (run == ToonSceneRun::Layered && !layeredSupported) {
+        if (!ToonSceneRunDrawn(run, storages)) {
             continue;
         }
 
@@ -12225,7 +12232,7 @@ void CheckToonScenes(graphics::Device& device, Allocator& allocator,
     if (drawn) {
         const ToonSceneImages* const images[ToonSceneRunCount] = {&gbuffer, &options, &layered,
                                                                   &forward};
-        CheckToonScene(ramp.View(), images, layeredSupported, &Check);
+        CheckToonScene(ramp.View(), images, storages, &Check);
     }
 }
 
@@ -14706,7 +14713,8 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
         }
 
         if (compares) {
-            // 이종 볼륨의 CS는 D3D12_SM6만 쿠킹한다(장면 HV와 같다). 다른 형식은 볼륨을 그리지 않는다.
+            // 이종 볼륨의 CS는 D3D12_SM6만 쿠킹한다(장면 HV와 같다). 다른 형식은 볼륨을 그리지
+            // 않는다.
             if (RadiaTranslucencyLightsSmoke(step.translucency) &&
                 device.Info().backend != graphics::Backend::D3D12) {
                 printf("        not checked, the shader format has no heterogeneous volume "
@@ -30952,10 +30960,15 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckWireframeScene(wireframeRun, &Check);
                 // 장면 IM(illuminance 계 stamp — 51.4.5절 PP1e4).
                 // run 둘: prepass 켬 + GBuffer D 없음(stamp PS 넷 대상), prepass 끔 + ClearCoat
-                // (GBuffer D — 다섯 대상).
+                // (GBuffer D — 다섯 대상). GBuffer D가 없는 형식(결정 RN4)은 ClearCoat을 Deferred
+                // view에 그리지 않으므로 둘째 run도 LitConstant다.
+                const bool illuminanceCustomData =
+                    resources.ProjectShaders()->Library().Facts().limits.renderTargets >=
+                    render::GBufferPassTargetsWithCustomData;
                 const bool illuminancePrepass[] = {true, false};
-                const TestMaterial illuminanceMaterials[] = {TestMaterial::LitConstant,
-                                                             TestMaterial::ClearCoat};
+                const TestMaterial illuminanceMaterials[] = {
+                    TestMaterial::LitConstant,
+                    illuminanceCustomData ? TestMaterial::ClearCoat : TestMaterial::LitConstant};
                 for (usize run = 0; run < 2; ++run) {
                     IlluminanceMeterSceneReadback illuminanceRun(allocator);
                     RunIlluminanceMeterScene(device, allocator, handles, *resources.Shaders(),
@@ -30965,7 +30978,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                              illuminanceMaterials[run], illuminanceRun);
                     CheckIlluminanceMeterScene(illuminanceRun, &Check);
                     Check(!illuminanceRun.present ||
-                              illuminanceRun.gbufferDPresent == !illuminancePrepass[run],
+                              illuminanceRun.gbufferDPresent ==
+                                  (illuminanceMaterials[run] == TestMaterial::ClearCoat),
                           "scene IM runs bind GBuffer D only for the clear coat box");
                 }
 
