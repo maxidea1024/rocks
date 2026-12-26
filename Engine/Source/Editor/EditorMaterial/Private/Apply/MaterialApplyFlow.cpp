@@ -19,6 +19,7 @@ constexpr StringView MaterialPreviewIdDomain = "MaterialEditor.Preview";
 // 실행 취소 목록에 보이는 이름이다.
 constexpr StringView MaterialDiscardTitle = "Discard Material Changes";
 constexpr StringView FunctionDiscardTitle = "Discard Material Function Changes";
+constexpr StringView FunctionInstanceDiscardTitle = "Discard Material Function Instance Changes";
 
 constexpr TextLiteral ApplyBeforeCloseText =
     Loc("MaterialEditor.Apply.BeforeClose",
@@ -38,6 +39,14 @@ constexpr TextLiteral SaveFunctionWithErrorsText =
     Loc("MaterialEditor.Apply.SaveFunctionWithErrors",
         "This material function has errors. Materials that use it may not render "
         "correctly.\n\n{Errors}\n\nSave it anyway?");
+constexpr TextLiteral ApplyFunctionInstanceWithErrorsText =
+    Loc("MaterialEditor.Apply.FunctionInstanceWithErrors",
+        "This material function instance has errors. Materials that use it may not render "
+        "correctly.\n\n{Errors}\n\nApply the changes anyway?");
+constexpr TextLiteral SaveFunctionInstanceWithErrorsText =
+    Loc("MaterialEditor.Apply.SaveFunctionInstanceWithErrors",
+        "This material function instance has errors. Materials that use it may not render "
+        "correctly.\n\n{Errors}\n\nSave it anyway?");
 constexpr TextLiteral ApplyMoreErrorsText =
     Loc("MaterialEditor.Apply.MoreErrors",
         "{Errors}\n{Count, plural, one {# more error} other {# more errors}}",
@@ -55,6 +64,33 @@ constexpr TextLiteral ViewNodeFailedText =
 constexpr TextLiteral DiscardFailedText =
     Loc("MaterialEditor.Apply.DiscardFailed",
         "The changes could not be discarded ({Error}). See the Output Log for details.");
+
+// subject마다 다른 글이다.
+struct ApplySubjectTexts {
+    StringView discardTitle;
+    TextLiteral applyWithErrors;
+    TextLiteral saveWithErrors;
+};
+
+const ApplySubjectTexts& TextsOf(MaterialApplySubject subject) noexcept {
+    static constexpr ApplySubjectTexts MaterialTexts{MaterialDiscardTitle, ApplyWithErrorsText,
+                                                     SaveWithErrorsText};
+    static constexpr ApplySubjectTexts FunctionTexts{
+        FunctionDiscardTitle, ApplyFunctionWithErrorsText, SaveFunctionWithErrorsText};
+    static constexpr ApplySubjectTexts FunctionInstanceTexts{FunctionInstanceDiscardTitle,
+                                                             ApplyFunctionInstanceWithErrorsText,
+                                                             SaveFunctionInstanceWithErrorsText};
+    switch (subject) {
+    case MaterialApplySubject::Function:
+        return FunctionTexts;
+    case MaterialApplySubject::FunctionInstance:
+        return FunctionInstanceTexts;
+    case MaterialApplySubject::Material:
+        break;
+    }
+
+    return MaterialTexts;
+}
 
 // 오류 목록이다. 다 보이지 못하면 나머지 수를 더한다.
 Text ErrorListText(const MaterialApplyErrors& errors, Allocator& allocator) noexcept {
@@ -101,7 +137,7 @@ Result<void> MaterialApplyFlow::Start(Args&& args) noexcept {
     }
 
     material_ = args.material;
-    isFunction_ = args.isFunction;
+    subject_ = args.subject;
     isEngineFallback_ = args.isEngineFallback;
     preferences_ = args.preferences;
     shaper_ = Move(args.shaper);
@@ -109,14 +145,15 @@ Result<void> MaterialApplyFlow::Start(Args&& args) noexcept {
     readErrors_ = Move(args.readErrors);
     readRefusal_ = Move(args.readRefusal);
     readName_ = Move(args.readName);
-    isLive_ = preferences_->Values().livePreview;
+    isLive_ =
+        subject_ == MaterialApplySubject::FunctionInstance || preferences_->Values().livePreview;
     started_ = true;
     if (args.edits == nullptr) {
         return Result<void>::Success();
     }
 
-    auto held =
-        args.edits->Hold(material_, MaterialPreviewAssetId(material_), isLive_, Move(args.writer));
+    auto held = args.edits->Hold(material_, MaterialPreviewAssetId(material_), isLive_,
+                                 Move(args.writer), Move(args.base));
     if (held) {
         hold_ = Move(held.Value());
     } else if (held.Error() != ErrorCode::NotReady) {
@@ -146,7 +183,7 @@ AssetId MaterialApplyFlow::ShownAsset() const noexcept {
         return MaterialPreviewAssetId(material_);
     }
 
-    return isFunction_ ? AssetId{} : material_;
+    return subject_ == MaterialApplySubject::Material ? material_ : AssetId{};
 }
 
 bool MaterialApplyFlow::HasUnapplied() const noexcept {
@@ -309,8 +346,7 @@ void MaterialApplyFlow::AnswerClose(ui::AppReturnType answer) noexcept {
     }
 
     // 끝내기가 뒤에서 취소돼도 실행 취소로 되살릴 수 있다.
-    if (auto reverted = hold_.Revert(isFunction_ ? FunctionDiscardTitle : MaterialDiscardTitle);
-        !reverted) {
+    if (auto reverted = hold_.Revert(TextsOf(subject_).discardTitle); !reverted) {
         Refuse(Text::Format(DiscardFailedText,
                             {{"Error", Text::FromValue(ErrorCodeName(reverted.Error()))}}));
         return;
@@ -349,10 +385,8 @@ Result<void> MaterialApplyFlow::CheckErrors() noexcept {
         return Result<void>::Success();
     }
 
-    const bool isSaving = purpose_ == Purpose::Save;
-    const Text question(isFunction_
-                            ? (isSaving ? SaveFunctionWithErrorsText : ApplyFunctionWithErrorsText)
-                            : (isSaving ? SaveWithErrorsText : ApplyWithErrorsText));
+    const ApplySubjectTexts& texts = TextsOf(subject_);
+    const Text question(purpose_ == Purpose::Save ? texts.saveWithErrors : texts.applyWithErrors);
     return Ask(MaterialApplyQuestionKind::ApplyWithErrors,
                Text::Format(question, {{"Errors", ErrorListText(errors, allocator_)}}));
 }
@@ -388,6 +422,27 @@ void MaterialApplyFlow::Refuse(Text&& message) noexcept {
     if (!Ask(MaterialApplyQuestionKind::Refused, Move(message))) {
         Finish(false);
     }
+}
+
+void ConnectApplying(const SharedPtr<MaterialApplyFlow>& flow,
+                     AssetEditorContent& content) noexcept {
+    const WeakPtr<MaterialApplyFlow> weak(flow);
+    content.hasUnapplied = Delegate<bool()>::CreateLambda([weak]() noexcept {
+        const SharedPtr<MaterialApplyFlow> locked = weak.Lock();
+        return locked && locked->HasUnapplied();
+    });
+    content.confirmClose = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
+        [weak](AssetEditorCloseReply&& reply) noexcept {
+            const SharedPtr<MaterialApplyFlow> locked = weak.Lock();
+            return locked ? locked->AskBeforeClose(Move(reply))
+                          : Result<void>::Failure(ErrorCode::NotReady);
+        });
+    content.confirmSave = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
+        [weak](AssetEditorCloseReply&& reply) noexcept {
+            const SharedPtr<MaterialApplyFlow> locked = weak.Lock();
+            return locked ? locked->AskBeforeSave(Move(reply))
+                          : Result<void>::Failure(ErrorCode::NotReady);
+        });
 }
 
 void MaterialApplyFlow::Finish(bool accepted) noexcept {

@@ -163,6 +163,8 @@ inline constexpr Guid MaterialInstanceEditorShowInactiveCommand{MaterialInstance
 // Platform Stats 탭을 열고 닫는다(UE TogglePlatformStats). 탭이 열려 있으면 체크다.
 inline constexpr Guid MaterialInstanceEditorPlatformStatsCommand{
     MaterialInstanceEditorCommandDomain, 2};
+// 함수 인스턴스의 편집을 레벨에 적용한다(15.7절 — 머티리얼 인스턴스의 창에는 없다).
+inline constexpr Guid MaterialInstanceEditorApplyCommand{MaterialInstanceEditorCommandDomain, 3};
 inline constexpr StringView MaterialInstanceEditorToolBarName =
     "AssetEditor.MaterialInstanceEditor.ToolBar";
 inline constexpr StringView MaterialInstanceEditorToolsSection = "MaterialInstanceTools";

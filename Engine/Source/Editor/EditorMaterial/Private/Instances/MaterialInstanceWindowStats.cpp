@@ -76,11 +76,13 @@ MaterialPlatformStatsPanel::Input MaterialInstanceWindow::PlatformStatsInput() c
 }
 
 void MaterialInstanceWindow::UpdatePlatformStats() noexcept {
-    platformStats_->Update(PlatformStatsInput());
+    if (platformStats_) {
+        platformStats_->Update(PlatformStatsInput());
+    }
 }
 
 bool MaterialInstanceWindow::PlatformStatsNeedFrames() const noexcept {
-    return platformStats_->NeedsFrames(PlatformStatsInput());
+    return platformStats_ && platformStats_->NeedsFrames(PlatformStatsInput());
 }
 
 bool MaterialInstanceWindow::CheckPlatformStats(const PanelSelfCheckContext& context) noexcept {

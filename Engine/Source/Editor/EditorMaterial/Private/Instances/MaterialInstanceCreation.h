@@ -8,14 +8,16 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
+#include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
 
 namespace rocks::editor {
 
 class EditorAssetSession;
 
-// 머티리얼 인스턴스 에셋을 새로 만든다(Docs/Design/MaterialEditor 15.5절 15 — UE
-// UMaterialInstanceConstantFactoryNew, FMaterialPropertyHelpers::OnClickedSaveNewMaterialInstance).
+// 머티리얼 인스턴스나 머티리얼 함수 인스턴스 에셋을 새로 만든다(Docs/Design/MaterialEditor 15.5절
+// 15 — UE UMaterialInstanceConstantFactoryNew,
+// FMaterialPropertyHelpers::OnClickedSaveNewMaterialInstance).
 //
 // 사용 예(고른 머티리얼의 인스턴스):
 //   String folder(allocator);
@@ -34,15 +36,17 @@ Result<void> SuggestMaterialInstancePath(EditorAssetSession& session, AssetId pa
 struct NewMaterialInstanceArgs {
     // 만들 논리 경로다. 차 있으면 다음 빈 경로다.
     StringView path{};
-    // null이면 부모 없는 인스턴스다.
+    // null이면 부모 없는 인스턴스다. 함수나 함수 인스턴스면 함수 인스턴스를 만든다.
     AssetId parent{};
+    // 부모가 없을 때 만들 타입이다(null이면 MaterialInstance).
+    TypeId type{};
     // 이 인스턴스가 덮은 파라미터를 함께 덮는다(null이면 덮은 것이 없다). 속성 override는
     // 옮기지 않는다 — 부모에게서 물려받는다(UE와 같다).
     AssetId parametersFrom{};
 };
 
 // 새 인스턴스를 만들어 저장하고 그 id를 준다. 되돌리기 기록 하나다. 오류: 부모나 값의 원본을 열지
-// 못함, EditorAssetSession::CreateAsset의 오류.
+// 못함, 부모가 머티리얼도 함수도 아니면 TypeMismatch, EditorAssetSession::CreateAsset의 오류.
 Result<AssetId> CreateMaterialInstance(EditorAssetSession& session,
                                        const NewMaterialInstanceArgs& args,
                                        AssetOperationReport& report) noexcept;

@@ -5,6 +5,7 @@
 #include "MaterialInstanceDetails.h"
 
 #include "../EditorMaterialLog.h"
+#include "../Functions/MaterialFunctionInstanceStandIn.h"
 #include "../MaterialEditorCVars.h"
 #include "../Parameters/MaterialParameterList.h"
 #include "MaterialInstanceEditing.h"
@@ -42,6 +43,8 @@ constexpr StringView ParameterCategory = "Parameter Groups";
 constexpr StringView GeneralCategory = "General";
 constexpr StringView PreviewCategory = "Previewing";
 constexpr StringView PostProcessCategory = "Post Process Overrides";
+// 함수 인스턴스의 속성이다. General로 보인다.
+constexpr StringView FunctionCategory = "Function";
 
 constexpr StringView MissingParentTag = "Parent";
 constexpr StringView UnknownOverridesTag = "Unused";
@@ -56,6 +59,10 @@ constexpr TextLiteral PostProcessCategoryText =
     Loc("MaterialEditor.Instance.PostProcessOverrides", "Post Process Overrides");
 constexpr TextLiteral InstanceEmptyText =
     Loc("MaterialEditor.Instance.Empty", "The material instance has nothing to show.");
+constexpr TextLiteral FunctionInstanceEmptyText = Loc(
+    "MaterialEditor.FunctionInstance.Empty", "The material function instance has nothing to show.");
+constexpr TextLiteral GeneralCategoryText =
+    Loc("MaterialEditor.FunctionInstance.General", "General");
 constexpr TextLiteral InstanceFoundInText =
     Loc("MaterialEditor.Instance.FoundIn", "Found in: {Path}");
 constexpr TextLiteral InstanceCalledText =
@@ -65,6 +72,8 @@ constexpr TextLiteral InstanceDescribedText =
     Loc("MaterialEditor.Instance.Described", "{Description}\n{Place}");
 constexpr TextLiteral MissingParentText =
     Loc("MaterialEditor.Instance.ParentMissing", "The parent material is missing.");
+constexpr TextLiteral MissingFunctionParentText =
+    Loc("MaterialEditor.FunctionInstance.ParentMissing", "The parent function is missing.");
 constexpr TextLiteral UnreadableParentText =
     Loc("MaterialEditor.Instance.ParentUnreadable",
         "The parameters of the parent could not be read ({Error}).");
@@ -295,7 +304,8 @@ Result<void> MaterialInstanceDetails::Start(MaterialInstanceDetailsArgs&& args) 
     AssetDetailsArgs details = args.details;
     details.object = {};
     details.instanceLayouts = Span<const InspectorInstanceLayout>(layouts_, 1);
-    details.emptyText = InstanceEmptyText;
+    isFunction_ = args.editing->StandIn() != nullptr;
+    details.emptyText = isFunction_ ? FunctionInstanceEmptyText : InstanceEmptyText;
     auto filter = MakeCustomFilter();
     if (!filter) {
         return Result<void>::Failure(filter.Error());
@@ -446,20 +456,25 @@ Result<void> MaterialInstanceDetails::BuildLayout(InspectorLayoutBuilder& layout
     }
 
     shown_ = Move(shown);
-    const StringView order[] = {ParameterCategory, GeneralCategory, PreviewCategory,
-                                PostProcessCategory};
+    // 없는 분류의 순서를 정해도 된다.
+    const StringView order[] = {ParameterCategory, FunctionCategory, GeneralCategory,
+                                PreviewCategory, PostProcessCategory};
     built = layout.SortCategories(order);
+    if (built && isFunction_) {
+        built = HideMaterialProperties(layout);
+    }
+
     if (built) {
         built = layout.EditCategory(ParameterCategory, InspectorCategoryPriority::Default,
                                     Text(ParameterCategoryText));
     }
 
-    if (built) {
+    if (built && !isFunction_) {
         built = layout.EditCategory(PostProcessCategory, InspectorCategoryPriority::Default,
                                     Text(PostProcessCategoryText));
     }
 
-    if (built) {
+    if (built && !isFunction_) {
         built = layout.SetInitiallyCollapsed(PostProcessCategory);
     }
 
@@ -480,6 +495,22 @@ Result<void> MaterialInstanceDetails::BuildLayout(InspectorLayoutBuilder& layout
     }
 
     return built;
+}
+
+Result<void>
+MaterialInstanceDetails::HideMaterialProperties(InspectorLayoutBuilder& layout) noexcept {
+    // 함수는 머티리얼 속성을 갖지 않는다. 부모 함수만 General로 보인다(UE).
+    Result<void> hidden = layout.HideCategory(GeneralCategory);
+    if (hidden) {
+        hidden = layout.HideCategory(PostProcessCategory);
+    }
+
+    if (!hidden) {
+        return hidden;
+    }
+
+    return layout.EditCategory(FunctionCategory, InspectorCategoryPriority::Default,
+                               Text(GeneralCategoryText));
 }
 
 Result<void>
@@ -684,15 +715,21 @@ Text MaterialInstanceDetails::MakeToolTip(const MaterialInstanceRow& row,
     return text;
 }
 
+Text MaterialInstanceDetails::ParentProblemText() const noexcept {
+    if (shown_.error == ErrorCode::NotFound) {
+        return Text(isFunction_ ? MissingFunctionParentText : MissingParentText);
+    }
+
+    return Text::Format(Text(UnreadableParentText),
+                        {{"Error", Text::FromValue(ErrorCodeName(shown_.error))}});
+}
+
 Result<void> MaterialInstanceDetails::AddTrailingRows(InspectorLayoutBuilder& layout) noexcept {
     const WeakPtr<MaterialInstanceDetails> weak = WeakFromThis();
     if (shown_.error != ErrorCode::None) {
         InspectorCustomRow row;
         row.tag = MissingParentTag;
-        row.name = shown_.error == ErrorCode::NotFound
-                       ? Text(MissingParentText)
-                       : Text::Format(Text(UnreadableParentText),
-                                      {{"Error", Text::FromValue(ErrorCodeName(shown_.error))}});
+        row.name = ParentProblemText();
         row.filterText = row.name.Clone();
         row.makeWholeRow = InspectorRowFactory::CreateLambda([weak](Allocator& allocator) noexcept {
             const SharedPtr<MaterialInstanceDetails> self = weak.Lock();
@@ -700,14 +737,7 @@ Result<void> MaterialInstanceDetails::AddTrailingRows(InspectorLayoutBuilder& la
                 return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
             }
 
-            const ErrorCode error = self->shown_.error;
-            return self->MakeMessage(
-                allocator,
-                error == ErrorCode::NotFound
-                    ? Text(MissingParentText)
-                    : Text::Format(Text(UnreadableParentText),
-                                   {{"Error", Text::FromValue(ErrorCodeName(error))}}),
-                true);
+            return self->MakeMessage(allocator, self->ParentProblemText(), true);
         });
         if (auto added = layout.AddCustomRow(ParameterCategory, Move(row)); !added) {
             return added;
@@ -1052,7 +1082,12 @@ bool MaterialInstanceDetails::HasParent() const noexcept {
         objects.Resolve<MaterialInstanceObject>(objects.OwnerAccess(), args_.editing->Settings());
     auto settings =
         lease ? lease.Value().Get() : Result<MaterialInstanceObject*>::Failure(lease.Error());
-    return settings && !settings.Value()->parent.assetId.IsNull();
+    if (!settings) {
+        return false;
+    }
+
+    const MaterialInstanceObject& shown = *settings.Value();
+    return !(isFunction_ ? shown.functionParent : shown.parent).assetId.IsNull();
 }
 
 bool MaterialInstanceDetails::AcceptsCurve(usize row, AssetId curve) const noexcept {

@@ -43,6 +43,10 @@ struct MaterialInstanceRows {
 // instance의 줄을 만들고 값을 읽는다(Docs/Design/MaterialEditor 15.5절). 부모가 없으면 줄이 없다.
 // applied가 있으면 다른 창이 적용하지 않은 머티리얼과 함수를 적용한 판으로 읽는다.
 //
+// function은 instance가 대신하는 함수 인스턴스다(15.7절 — MaterialFunctionInstanceStandIn). 있으면
+// 파라미터 줄만 만들고, 덮은 값과 갈 곳 없는 override는 그 객체에서 읽는다. 함수 인스턴스가 덮을 수
+// 없는 종류(DynamicBool)는 칸이 없다.
+//
 // 사용 예:
 //   MaterialInstanceRows rows(allocator);
 //   if (auto listed = ListMaterialInstanceRows(packages, catalog, instance, rows); !listed) { ... }
@@ -53,15 +57,17 @@ struct MaterialInstanceRows {
 Result<void> ListMaterialInstanceRows(EditorPackageSet& packages,
                                       const MaterialCookCatalog& catalog, ObjectHandle instance,
                                       MaterialInstanceRows& out,
-                                      AppliedAssetReader* applied = nullptr) noexcept;
+                                      AppliedAssetReader* applied = nullptr,
+                                      ObjectHandle function = {}) noexcept;
 
-// rows의 own과 inherited를 다시 읽는다. 오류: 부모를 읽지 못함, 할당 실패. 실패하면 rows는 일부만
-// 새 값이다.
+// rows의 own과 inherited를 다시 읽는다(function은 위와 같다). 오류: 부모를 읽지 못함, 할당 실패.
+// 실패하면 rows는 일부만 새 값이다.
 Result<void> ReadMaterialInstanceRowValues(EditorPackageSet& packages, ObjectHandle instance,
                                            Span<MaterialInstanceRow> rows,
-                                           AppliedAssetReader* applied = nullptr) noexcept;
+                                           AppliedAssetReader* applied = nullptr,
+                                           ObjectHandle function = {}) noexcept;
 
-// row의 값을 담는 MaterialInstance 필드의 이름이다(편집 명령에 줄 필드).
+// row의 값을 담는 필드의 이름이다(편집 명령에 줄 필드). 파라미터의 필드는 함수 인스턴스도 같다.
 StringView MaterialInstanceRowField(const MaterialInstanceRow& row) noexcept;
 
 // value가 가리키는 에셋을 연다. 인스턴스가 객체로 참조하는 종류만 열고, 나머지는 null이다.
@@ -69,9 +75,9 @@ Result<ObjectHandle> OpenMaterialInstanceRowAsset(EditorPackageSet& packages,
                                                   const MaterialInstanceRow& row,
                                                   const MaterialInstanceRowValue& value) noexcept;
 
-// value를 instance에 쓴다. asset은 OpenMaterialInstanceRowAsset의 결과다. 바뀐 것이 있으면 참이다.
-// 기록과 통지는 하지 않는다(편집 명령 안에서 부른다). 오류: SetMaterialParameterOverride의 오류,
-// 할당 실패.
+// value를 instance(파라미터면 함수 인스턴스도 된다)에 쓴다. asset은 OpenMaterialInstanceRowAsset의
+// 결과다. 바뀐 것이 있으면 참이다. 기록과 통지는 하지 않는다(편집 명령 안에서 부른다). 오류:
+// SetMaterialParameterOverride의 오류, 할당 실패.
 Result<bool> WriteMaterialInstanceRow(EditorPackageSet& packages, ObjectHandle instance,
                                       const MaterialInstanceRow& row,
                                       const MaterialInstanceRowValue& value,

@@ -14,6 +14,8 @@
 #include <EditorFramework/Shell/AppliedDependencyOpener.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialFunctionInstance.generated.h>
+#include <Material/MaterialFunctionInstance.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialPostProcessResolution.h>
@@ -267,10 +269,10 @@ Result<ParentReading> ReadParent(EditorPackageSet& packages, AppliedAssetReader*
                 : Result<ParentReading>::Failure(root.Error());
 }
 
-// 인스턴스의 값을 빌린 객체에서 읽는다.
+// 인스턴스의 값을 빌린 객체에서 읽는다. function이 있으면 덮은 파라미터를 거기서 읽는다.
 Result<void> ReadRowValue(EditorPackageSet& packages, const MaterialInstance& instance,
-                          const ParentReading& parent, const Array<Name>& parentInputs,
-                          MaterialInstanceRow& row) noexcept {
+                          const MaterialFunctionInstance* function, const ParentReading& parent,
+                          const Array<Name>& parentInputs, MaterialInstanceRow& row) noexcept {
     ObjectRegistry& registry = packages.Registry();
     const ObjectAccessContext access = packages.Access();
     row.own = MaterialInstanceRowValue{};
@@ -283,8 +285,11 @@ Result<void> ReadRowValue(EditorPackageSet& packages, const MaterialInstance& in
             return read;
         }
 
-        auto found =
-            FindMaterialParameterOverride(registry, access, instance, row.parameter, row.own.value);
+        auto found = function != nullptr
+                         ? FindMaterialParameterOverride(registry, access, *function, row.parameter,
+                                                         row.own.value)
+                         : FindMaterialParameterOverride(registry, access, instance, row.parameter,
+                                                         row.own.value);
         if (!found) {
             return Result<void>::Failure(found.Error());
         }
@@ -380,7 +385,7 @@ Result<void> AppendParentRows(EditorPackageSet& packages, const MaterialInstance
 }
 
 Result<void> ListRows(EditorPackageSet& packages, const MaterialCookCatalog& catalog,
-                      ObjectHandle instance, AppliedAssetReader* applied,
+                      ObjectHandle instance, AppliedAssetReader* applied, ObjectHandle function,
                       MaterialInstanceRows& out) noexcept {
     ObjectRegistry& registry = packages.Registry();
     const ObjectAccessContext access = packages.Access();
@@ -415,7 +420,8 @@ Result<void> ListRows(EditorPackageSet& packages, const MaterialCookCatalog& cat
         return listed;
     }
 
-    auto unknown = CountUnknownParameterOverrides(registry, access, instance, parameters.View());
+    auto unknown = CountUnknownParameterOverrides(
+        registry, access, function.IsNull() ? instance : function, parameters.View());
     if (!unknown) {
         return Result<void>::Failure(unknown.Error());
     }
@@ -425,6 +431,17 @@ Result<void> ListRows(EditorPackageSet& packages, const MaterialCookCatalog& cat
     out.usesToonProfile = facts.usesToonProfile;
     if (auto added = AppendParameterRows(packages, parameters, out); !added) {
         return added;
+    }
+
+    if (!function.IsNull()) {
+        for (MaterialInstanceRow& row : out.rows) {
+            if (row.parameter.type == MaterialParameterType::DynamicBool) {
+                row.cell = MaterialInstanceCell::None;
+            }
+        }
+
+        return ReadMaterialInstanceRowValues(packages, instance, out.rows.View(), applied,
+                                             function);
     }
 
     auto parent = ReadParent(packages, applied, *source.Value(), opener);
@@ -504,14 +521,14 @@ Result<bool> WriteSceneTexture(Array<UserSceneTextureOverride>& overrides, Name 
 
 Result<void> ListMaterialInstanceRows(EditorPackageSet& packages,
                                       const MaterialCookCatalog& catalog, ObjectHandle instance,
-                                      MaterialInstanceRows& out,
-                                      AppliedAssetReader* applied) noexcept {
+                                      MaterialInstanceRows& out, AppliedAssetReader* applied,
+                                      ObjectHandle function) noexcept {
     out.rows.Clear();
     out.assets.Clear();
     out.unknownOverrides = 0;
     out.usesSubsurfaceProfile = false;
     out.usesToonProfile = false;
-    auto listed = ListRows(packages, catalog, instance, applied, out);
+    auto listed = ListRows(packages, catalog, instance, applied, function, out);
     if (!listed) {
         out.rows.Clear();
         out.unknownOverrides = 0;
@@ -524,7 +541,8 @@ Result<void> ListMaterialInstanceRows(EditorPackageSet& packages,
 
 Result<void> ReadMaterialInstanceRowValues(EditorPackageSet& packages, ObjectHandle instance,
                                            Span<MaterialInstanceRow> rows,
-                                           AppliedAssetReader* applied) noexcept {
+                                           AppliedAssetReader* applied,
+                                           ObjectHandle function) noexcept {
     if (rows.IsEmpty()) {
         return Result<void>::Success();
     }
@@ -539,6 +557,20 @@ Result<void> ReadMaterialInstanceRowValues(EditorPackageSet& packages, ObjectHan
     auto source = lease.Value().Get();
     if (!source) {
         return Result<void>::Failure(source.Error());
+    }
+
+    Borrow<MaterialFunctionInstance> functionLease;
+    const MaterialFunctionInstance* own = nullptr;
+    if (!function.IsNull()) {
+        auto borrowed = registry.Resolve<MaterialFunctionInstance>(access, function);
+        auto read = borrowed ? borrowed.Value().Get()
+                             : Result<MaterialFunctionInstance*>::Failure(borrowed.Error());
+        if (!read) {
+            return Result<void>::Failure(read.Error());
+        }
+
+        own = read.Value();
+        functionLease = Move(borrowed.Value());
     }
 
     SystemAllocator scratch;
@@ -556,7 +588,7 @@ Result<void> ReadMaterialInstanceRowValues(EditorPackageSet& packages, ObjectHan
     }
 
     for (MaterialInstanceRow& row : rows) {
-        if (auto read = ReadRowValue(packages, *source.Value(), parent.Value(), inputs, row);
+        if (auto read = ReadRowValue(packages, *source.Value(), own, parent.Value(), inputs, row);
             !read) {
             return read;
         }

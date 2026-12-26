@@ -16,6 +16,8 @@
 #include <Inspector/InspectorValueEditors.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialFunctionBase.generated.h>
+#include <Material/MaterialFunctionBase.h>
 #include <Material/MaterialPreviewSettings.generated.h>
 #include <Material/MaterialPreviewSettings.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
@@ -135,7 +137,10 @@ TEST(MaterialReferenceCell_InstanceTypes) {
         }
     }
 
-    CHECK(count == 9);
+    CHECK(count == 10);
+    const Optional<TypeId> function = MaterialReferenceType(
+        FieldId(GeneratedType<editor::MaterialInstanceObject>::Schema(), "functionParent"));
+    CHECK(function && function.Value() == GeneratedType<MaterialFunctionBase>::Id());
     const Optional<TypeId> curve = MaterialReferenceType(
         FieldId(GeneratedType<editor::MaterialParameterObject>::Schema(), "curve"));
     CHECK(curve && curve.Value() == GeneratedType<ColorCurveAsset>::Id());

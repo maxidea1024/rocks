@@ -548,6 +548,7 @@ bool SameMaterialSettings(const MaterialInstanceObject& left,
         return leftOn == rightOn && (!leftOn || leftAsset.assetId == rightAsset.assetId);
     };
     return !changed && left.parent.assetId == right.parent.assetId &&
+           left.functionParent.assetId == right.functionParent.assetId &&
            left.previewMesh.assetId == right.previewMesh.assetId &&
            same(left.overridePhysicalMaterial, left.physicalMaterial,
                 right.overridePhysicalMaterial, right.physicalMaterial) &&

@@ -144,6 +144,10 @@ private:
     struct RowBatch;
 
     Result<void> BuildLayout(InspectorLayoutBuilder& layout) noexcept;
+    // 함수 인스턴스에 없는 머티리얼 속성을 숨긴다.
+    static Result<void> HideMaterialProperties(InspectorLayoutBuilder& layout) noexcept;
+    // 줄을 만들지 못한 까닭이다(shown_.error).
+    Text ParentProblemText() const noexcept;
     Result<void> AddParameterGroups(InspectorLayoutBuilder& layout,
                                     Span<const MaterialInstanceRowLabel> labels) noexcept;
     Result<void> AddParameterGroup(InspectorLayoutBuilder& layout,
@@ -202,6 +206,8 @@ private:
     uint64 seenRevision_ = 0;
     // 그때 텍스처를 검사했는가다(material_editor.check_instance_textures).
     bool checkedTextures_ = false;
+    // 함수 인스턴스의 세부다.
+    bool isFunction_ = false;
 };
 
 } // namespace rocks::editor

@@ -49,7 +49,8 @@ Result<void> MaterialEditorWindow::BuildApply(const MaterialEditorWindowArgs& ar
     return apply_->Start(
         {.edits = args.editor->appliedEdits,
          .material = asset_,
-         .isFunction = IsFunctionWindow(),
+         .subject =
+             IsFunctionWindow() ? MaterialApplySubject::Function : MaterialApplySubject::Material,
          .writer = IsFunctionWindow() ? MakeMaterialFunctionPreviewWriter(args.editor->appliedEdits)
                                       : AssetPreviewWriter(),
          .isEngineFallback = asset_ == EngineDefaultSurfaceMaterialId,

@@ -4,11 +4,12 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "MaterialStandIn.h"
+#include "MaterialTemporaryAsset.h"
+
 #include <Core/Result.h>
 #include <Object/AssetId.h>
-#include <Object/Object.h>
 #include <Object/ObjectHandle.h>
-#include <Object/ObjectRefs.h>
 
 namespace rocks {
 
@@ -30,7 +31,7 @@ class AppliedAssetReader;
 //
 // 수명: Sources가 가리키는 것은 이 객체보다 오래 산다. 돌려준 객체는 이 객체가 부서질 때까지 살고,
 // 다음 Refresh가 내용을 바꾸므로 그 전에 빌림을 놓는다. 소유 스레드 전용이다.
-class MaterialFunctionStandIn final {
+class MaterialFunctionStandIn final : public MaterialStandIn {
 public:
     struct Sources {
         EditorPackageSet& packages;
@@ -41,24 +42,30 @@ public:
         AppliedAssetReader* applied = nullptr;
     };
 
-    explicit MaterialFunctionStandIn(const Sources& sources) noexcept : sources_(sources) {
+    explicit MaterialFunctionStandIn(const Sources& sources) noexcept
+        : sources_(sources), material_(sources.packages) {
     }
 
-    ~MaterialFunctionStandIn() noexcept;
+    ~MaterialFunctionStandIn() noexcept = default;
 
     MaterialFunctionStandIn(const MaterialFunctionStandIn&) = delete;
     MaterialFunctionStandIn& operator=(const MaterialFunctionStandIn&) = delete;
 
     // 함수의 지금 그래프로 머티리얼을 다시 채우고 그 객체를 준다. 오류: 앞에서 준 객체를 아직
     // 빌리고 있음 Busy, BuildFunctionPreviewMaterial의 오류, 할당 실패.
-    Result<ObjectHandle> Refresh() noexcept;
+    Result<ObjectHandle> Refresh() noexcept override;
+
+    ObjectHandle Function() const noexcept override {
+        return sources_.function;
+    }
+
+    AssetId FunctionAsset() const noexcept override {
+        return sources_.asset;
+    }
 
 private:
-    Result<void> Make() noexcept;
-
     Sources sources_;
-    RootRef<Object> package_;
-    ObjectHandle material_{};
+    MaterialTemporaryAsset material_;
 };
 
 } // namespace rocks::editor

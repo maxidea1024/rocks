@@ -23,6 +23,7 @@ using editor::MaterialApplyErrors;
 using editor::MaterialApplyFlow;
 using editor::MaterialApplyQuestion;
 using editor::MaterialApplyQuestionKind;
+using editor::MaterialApplySubject;
 using editor::MaterialEditorPreferences;
 using editor::MaterialPreviewAssetId;
 
@@ -70,7 +71,7 @@ struct FlowBench {
         return flow
             ->Start({.edits = hasEdits ? scene.applied.Get() : nullptr,
                      .material = FixedId(HeroEditId),
-                     .isFunction = isFunction,
+                     .subject = subject,
                      .isEngineFallback = isEngineFallback,
                      .preferences = &preferences,
                      .readErrors = MaterialApplyFlow::ReadErrors::CreateLambda(
@@ -144,7 +145,7 @@ struct FlowBench {
     ErrorCode readError = ErrorCode::None;
     ErrorCode refusalError = ErrorCode::None;
     bool isRefused = false;
-    bool isFunction = false;
+    MaterialApplySubject subject = MaterialApplySubject::Material;
     bool isAccepted = false;
 };
 
@@ -376,7 +377,7 @@ TEST(MaterialApplyFlow_RefusesWhatCannotBeApplied) {
 // 함수는 그대로 그릴 수 없으므로 미리보기 에셋이 없으면 보일 것이 없다. 물음도 함수라고 한다.
 TEST(MaterialApplyFlow_Functions) {
     FlowBench bench;
-    bench.isFunction = true;
+    bench.subject = MaterialApplySubject::Function;
     REQUIRE(bench.Prepare());
     CHECK(bench.flow->ShownAsset() == MaterialPreviewAssetId(FixedId(HeroEditId)));
     CHECK(bench.flow->HasPreview() &&
@@ -388,6 +389,24 @@ TEST(MaterialApplyFlow_Functions) {
     REQUIRE(bench.Answer(ui::AppReturnType::Cancel));
     REQUIRE(bench.Restart(false));
     CHECK(bench.flow->ShownAsset().IsNull() && !bench.flow->HasPreview());
+}
+
+// 함수 인스턴스는 Live Update 설정을 따르지 않고 늘 바로 보인다.
+TEST(MaterialApplyFlow_FunctionInstances) {
+    FlowBench bench;
+    bench.subject = MaterialApplySubject::FunctionInstance;
+    REQUIRE(bench.preferences.SetLivePreview(false));
+    REQUIRE(bench.Prepare());
+    CHECK(bench.flow->IsLive());
+    REQUIRE(bench.scene.SetLevel(bench.saved + 1));
+    bench.errorCount = 1;
+    bench.flow->Apply();
+    CHECK(bench.Asks(MaterialApplyQuestionKind::ApplyWithErrors,
+                     "This material function instance has"));
+    REQUIRE(bench.Answer(ui::AppReturnType::Yes));
+    CHECK(!bench.flow->HasUnapplied());
+    REQUIRE(bench.Restart(false));
+    CHECK(bench.flow->ShownAsset().IsNull());
 }
 
 // Stop 뒤에는 늦은 답을 버리고 아무것도 하지 않는다.

@@ -5,7 +5,7 @@
 #include "MaterialNodePreviews.h"
 
 #include "../EditorMaterialLog.h"
-#include "../Functions/MaterialFunctionStandIn.h"
+#include "../Functions/MaterialStandIn.h"
 #include "../Functions/MaterialSubject.h"
 #include "../MaterialShaderAllocator.h"
 #include "../MaterialShaderReport.h"

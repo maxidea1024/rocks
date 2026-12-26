@@ -315,8 +315,8 @@ TEST(MaterialInstanceWindow_ShowsParentErrors) {
     CHECK(!viewport.IsAlertShown());
 }
 
-// 부모에 적용하지 않은 편집이 있거나 값을 끄는 동안에는 앞의 오류를 그대로 보인다.
-TEST(MaterialInstanceWindow_KeepsTheErrorsWhileTheSourceIsAhead) {
+// 값을 끄는 동안에는 앞의 오류를 그대로 보인다.
+TEST(MaterialInstanceWindow_KeepsTheErrorsWhileDragging) {
     WindowBench bench;
     REQUIRE(bench.ok && bench.FillRock(true) && bench.Open(bench.instance));
     editor::EditorPreviewViewport& viewport = *bench.window->Preview()->Viewport();
@@ -333,9 +333,6 @@ TEST(MaterialInstanceWindow_KeepsTheErrorsWhileTheSourceIsAhead) {
     header.document = editing.Document().Id();
     header.expectedRevision = editor::AnyRevision;
     header.requestId = 1;
-    bool isUnapplied = true;
-    editing.SetUnappliedCheck(editor::MaterialInstanceEditing::UnappliedCheck::CreateLambda(
-        [&](AssetId asset) noexcept { return isUnapplied && asset == bench.assets.rock; }));
     const editor::CommandResult begun = editing.Commands().BeginInteractive(
         header, Span<const ObjectHandle>(&settings, 1), path.View(), "Change Bias");
     REQUIRE(begun.IsSuccess());
@@ -346,23 +343,13 @@ TEST(MaterialInstanceWindow_KeepsTheErrorsWhileTheSourceIsAhead) {
     bias.float32 = 2.0f;
     REQUIRE(editing.Commands().UpdateInteractive(header, bias).IsSuccess());
     REQUIRE(bench.FillRock(false));
-    // 끄는 동안이고 부모도 앞서 있다.
     bench.window->Update();
     CHECK(editing.IsDragging() && viewport.IsAlertShown());
-    // 부모는 적용했고 아직 끄는 중이다.
-    isUnapplied = false;
-    bench.window->Update();
-    CHECK(viewport.IsAlertShown());
     CHECK(bench.window->Errors()->HasWork(editing.Revision()));
-    // 놓았지만 부모가 다시 앞서 있다.
-    isUnapplied = true;
     header.requestId = 3;
     REQUIRE(editing.Commands().CancelInteractive(header).IsSuccess());
     bench.window->Update();
-    CHECK(!editing.IsDragging() && viewport.IsAlertShown());
-    isUnapplied = false;
-    bench.window->Update();
-    CHECK(!viewport.IsAlertShown());
+    CHECK(!editing.IsDragging() && !viewport.IsAlertShown());
 }
 
 // Save Sibling은 같은 부모의 통째 복사, Save Child는 이 인스턴스가 부모이고 덮은 파라미터만 가진

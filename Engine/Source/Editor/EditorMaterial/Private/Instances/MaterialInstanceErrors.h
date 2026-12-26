@@ -14,6 +14,8 @@
 
 namespace rocks::editor {
 
+class MaterialFunctionInstanceStandIn;
+
 // 인스턴스가 쓰는 셰이더의 오류다(Docs/Design/MaterialEditor 15.5c절). 셰이더를 따로 갖는
 // 인스턴스면 자기 것이고, 아니면 물려받은 조상의 것이다. 소유 스레드 전용이다.
 //
@@ -25,9 +27,10 @@ namespace rocks::editor {
 // 수명: Sources가 가리키는 것보다 먼저 부순다.
 class MaterialInstanceErrors final {
 public:
-    // sources.material은 MaterialInstance다.
-    MaterialInstanceErrors(Allocator& allocator,
-                           const MaterialDiagnosis::Sources& sources) noexcept;
+    // sources.material은 MaterialInstance다. standIn이 있으면 함수 인스턴스의 오류를
+    // 본다(sources.standIn은 그 임시 객체다).
+    MaterialInstanceErrors(Allocator& allocator, const MaterialDiagnosis::Sources& sources,
+                           MaterialFunctionInstanceStandIn* standIn = nullptr) noexcept;
     ~MaterialInstanceErrors() noexcept;
 
     MaterialInstanceErrors(const MaterialInstanceErrors&) = delete;
@@ -73,9 +76,14 @@ private:
     Result<void> Read() noexcept;
     // 셰이더를 가진 에셋을 찾는다.
     Result<void> FindOwner() noexcept;
+    // 함수 인스턴스는 임시 객체에서 찾아 진짜 에셋으로 옮긴다.
+    Result<void> FindFunctionOwner() noexcept;
+    // 부모를 읽을 수 있는가다. 읽지 못한 까닭은 미리보기가 알린다.
+    bool HasReadableParent() const noexcept;
 
     Allocator& allocator_;
     MaterialDiagnosis::Sources sources_;
+    MaterialFunctionInstanceStandIn* standIn_ = nullptr;
     MaterialDiagnosis diagnosis_;
     // 마지막으로 본 값이다(0이면 아직이다).
     uint64 seenRevision_ = 0;

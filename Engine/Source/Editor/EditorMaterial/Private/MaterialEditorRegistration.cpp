@@ -1062,8 +1062,7 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
             added = hierarchy_->Register(menus, token,
                                          {.toolBar = MaterialEditorToolBarName,
                                           .section = MaterialEditorToolsSection,
-                                          .menu = MaterialEditorHierarchyMenuName,
-                                          .isShown = shownForMaterials()});
+                                          .menu = MaterialEditorHierarchyMenuName});
         } else {
             added = Result<void>::Failure(hierarchy.Error());
         }
@@ -1377,24 +1376,7 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
                                                     ? MaterialFunctionLayoutVariant
                                                     : StringView(),
                                .release = Move(release.Value())};
-    // 적용하지 않은 변경은 닫기 전에, 오류는 저장하기 전에 묻는다(12.4절).
-    const WeakPtr<MaterialApplyFlow> weak(window.Value()->Applying());
-    content.hasUnapplied = Delegate<bool()>::CreateLambda([weak]() noexcept {
-        const SharedPtr<MaterialApplyFlow> flow = weak.Lock();
-        return flow && flow->HasUnapplied();
-    });
-    content.confirmClose = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
-        [weak](AssetEditorCloseReply&& reply) noexcept {
-            const SharedPtr<MaterialApplyFlow> flow = weak.Lock();
-            return flow ? flow->AskBeforeClose(Move(reply))
-                        : Result<void>::Failure(ErrorCode::NotReady);
-        });
-    content.confirmSave = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
-        [weak](AssetEditorCloseReply&& reply) noexcept {
-            const SharedPtr<MaterialApplyFlow> flow = weak.Lock();
-            return flow ? flow->AskBeforeSave(Move(reply))
-                        : Result<void>::Failure(ErrorCode::NotReady);
-        });
+    ConnectApplying(window.Value()->Applying(), content);
     return Result<AssetEditorContent>::Success(Move(content));
 }
 

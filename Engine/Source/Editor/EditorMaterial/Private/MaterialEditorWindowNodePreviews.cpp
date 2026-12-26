@@ -5,6 +5,7 @@
 #include "MaterialEditorWindow.h"
 
 #include "EditorMaterialLog.h"
+#include "Functions/MaterialFunctionStandIn.h"
 #include "NodePreviews/MaterialNodePicture.h"
 #include "NodePreviews/MaterialNodePreviews.h"
 

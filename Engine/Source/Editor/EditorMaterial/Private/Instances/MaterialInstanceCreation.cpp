@@ -18,6 +18,11 @@
 #include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <Material/MaterialBase.generated.h>
+#include <Material/MaterialBase.h>
+#include <Material/MaterialFunctionBase.generated.h>
+#include <Material/MaterialFunctionBase.h>
+#include <Material/MaterialFunctionInstance.generated.h>
+#include <Material/MaterialFunctionInstance.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <MaterialCook/MaterialInstanceParameterWrite.h>
@@ -32,8 +37,13 @@ namespace {
 
 constexpr StringView InstanceNameSuffix = "_Inst";
 
-Result<Guid> FindInstanceField(StringView name) noexcept {
-    for (const FieldSchema& field : GeneratedType<MaterialInstance>::Schema().fields) {
+const TypeSchema& InstanceSchema(bool isFunction) noexcept {
+    return isFunction ? GeneratedType<MaterialFunctionInstance>::Schema()
+                      : GeneratedType<MaterialInstance>::Schema();
+}
+
+Result<Guid> FindInstanceField(const TypeSchema& schema, StringView name) noexcept {
+    for (const FieldSchema& field : schema.fields) {
         if (StringView(field.name.Data(), field.name.Size()) == name) {
             return Result<Guid>::Success(field.id);
         }
@@ -42,16 +52,23 @@ Result<Guid> FindInstanceField(StringView name) noexcept {
     return Result<Guid>::Failure(ErrorCode::NotFound);
 }
 
-// source의 파라미터 override 배열을 target에 옮긴다.
+// source의 파라미터 override 배열을 target에 옮긴다. 둘의 타입은 같다.
 Result<void> CopyParameterOverrides(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                    ObjectHandle source, ObjectHandle target) noexcept {
+                                    ObjectHandle source, ObjectHandle target,
+                                    bool isFunction) noexcept {
+    const TypeSchema& schema = InstanceSchema(isFunction);
     SystemAllocator scratch;
     Array<Guid> fields(scratch);
     Array<UniquePtr<DetachedValue>> values(scratch);
     Array<Guid> referenceFields(scratch);
     Array<UniquePtr<UndoReferenceValue>> references(scratch);
     for (const material::MaterialParameterType type : MaterialParameterOverrideTypes()) {
-        const Result<Guid> field = FindInstanceField(MaterialParameterOverrideField(type));
+        if (isFunction && type == material::MaterialParameterType::DynamicBool) {
+            // 함수 인스턴스에는 이 배열이 없다.
+            continue;
+        }
+
+        const Result<Guid> field = FindInstanceField(schema, MaterialParameterOverrideField(type));
         if (!field) {
             return Result<void>::Failure(field.Error());
         }
@@ -116,30 +133,51 @@ Result<void> CopyParameterOverrides(ObjectRegistry& registry, const ObjectAccess
              Span<UndoReferenceValue* const>(referenceBoxes.Data(), referenceBoxes.Size())});
 }
 
+// made(Instance)의 부모를 parent로 둔다.
+template <class Instance>
+Result<void> SetInstanceParent(ObjectRegistry& registry, const ObjectAccessContext& access,
+                               ObjectHandle made, ObjectHandle parent) noexcept {
+    auto lease = registry.ResolveForWrite<Instance>(access, made);
+    auto instance = lease ? lease.Value().Get() : Result<Instance*>::Failure(lease.Error());
+    return instance ? registry.SetReference(access, made, instance.Value()->parent, parent)
+                    : Result<void>::Failure(instance.Error());
+}
+
 Result<void> FillNewInstance(const AssetCreateInitArgs& args, ObjectHandle parent,
-                             ObjectHandle parametersFrom) noexcept {
+                             ObjectHandle parametersFrom, bool isFunction) noexcept {
     ObjectRegistry& registry = args.packages.Registry();
     const ObjectAccessContext access = args.packages.Access();
     if (!parent.IsNull()) {
-        auto lease = registry.ResolveForWrite<MaterialInstance>(access, args.object);
-        if (!lease) {
-            return Result<void>::Failure(lease.Error());
-        }
-
-        auto instance = lease.Value().Get();
-        if (!instance) {
-            return Result<void>::Failure(instance.Error());
-        }
-
-        if (auto set = registry.SetReference(access, args.object, instance.Value()->parent, parent);
-            !set) {
+        Result<void> set =
+            isFunction
+                ? SetInstanceParent<MaterialFunctionInstance>(registry, access, args.object, parent)
+                : SetInstanceParent<MaterialInstance>(registry, access, args.object, parent);
+        if (!set) {
             return set;
         }
     }
 
     return parametersFrom.IsNull()
                ? Result<void>::Success()
-               : CopyParameterOverrides(registry, access, parametersFrom, args.object);
+               : CopyParameterOverrides(registry, access, parametersFrom, args.object, isFunction);
+}
+
+// 만들 인스턴스가 함수 인스턴스인가다.
+Result<bool> MakesFunctionInstance(EditorPackageSet& packages, ObjectHandle parent,
+                                   TypeId type) noexcept {
+    if (parent.IsNull()) {
+        return Result<bool>::Success(type == ObjectTypeIdOf<MaterialFunctionInstance>());
+    }
+
+    const auto parentType = packages.Registry().AcquireType(packages.Access(), parent);
+    if (!parentType) {
+        return Result<bool>::Failure(parentType.Error());
+    }
+
+    const bool isFunction = parentType.Value().IsA(ObjectTypeIdOf<MaterialFunctionBase>());
+    return isFunction || parentType.Value().IsA(ObjectTypeIdOf<MaterialBase>())
+               ? Result<bool>::Success(isFunction)
+               : Result<bool>::Failure(ErrorCode::TypeMismatch);
 }
 
 } // namespace
@@ -195,10 +233,16 @@ Result<AssetId> CreateMaterialInstance(EditorAssetSession& session,
         return Result<AssetId>::Failure(source.Error());
     }
 
-    const auto init =
-        AssetCreateInitializer::CreateLambda([parent = parent.Value(), source = source.Value()](
-                                                 const AssetCreateInitArgs& created) noexcept {
-            const Result<void> filled = FillNewInstance(created, parent, source);
+    const Result<bool> isFunction =
+        MakesFunctionInstance(session.Packages(), parent.Value(), args.type);
+    if (!isFunction) {
+        return Result<AssetId>::Failure(isFunction.Error());
+    }
+
+    const auto init = AssetCreateInitializer::CreateLambda(
+        [parent = parent.Value(), source = source.Value(),
+         isFunction = isFunction.Value()](const AssetCreateInitArgs& created) noexcept {
+            const Result<void> filled = FillNewInstance(created, parent, source, isFunction);
             if (!filled && created.failure != nullptr) {
                 *created.failure = AssetDiagnostic{};
                 created.failure->error = filled.Error();
@@ -207,9 +251,9 @@ Result<AssetId> CreateMaterialInstance(EditorAssetSession& session,
 
             return filled ? Result<void>::Success() : Result<void>::Failure(filled.Error());
         });
-    if (auto created =
-            session.CreateAsset(args.path, ObjectTypeIdOf<MaterialInstance>(), init, report);
-        !created) {
+    const TypeId type = isFunction.Value() ? ObjectTypeIdOf<MaterialFunctionInstance>()
+                                           : ObjectTypeIdOf<MaterialInstance>();
+    if (auto created = session.CreateAsset(args.path, type, init, report); !created) {
         return Result<AssetId>::Failure(created.Error());
     }
 

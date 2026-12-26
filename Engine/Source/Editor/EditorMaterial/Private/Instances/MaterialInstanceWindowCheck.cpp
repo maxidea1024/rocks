@@ -4,9 +4,11 @@
 
 #include "MaterialInstanceWindow.h"
 
+#include "../Apply/MaterialApplyFlow.h"
 #include "../EditorMaterialLog.h"
 #include "../MaterialEditorCreate.h"
 #include "../MaterialEditorIcons.h"
+#include "../Functions/MaterialFunctionCreate.h"
 #include "../MaterialSelfCheckMenus.h"
 #include "../Preview/MaterialPreview.h"
 #include "MaterialInstanceDetails.h"
@@ -28,12 +30,15 @@
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorMaterial/MaterialEditorIds.h>
 #include <Localization/TextContext.h>
 #include <EditorViewport/EditorPreviewAlert.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <Localization/Loc.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialFunction.generated.h>
+#include <Material/MaterialFunction.h>
 #include <MaterialCook/MaterialCookCatalog.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialAssetReference.h>
@@ -47,6 +52,7 @@
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <ToolElements/PropertyGrid/PropertyGridSource.h>
+#include <UiFramework/Application/Commands.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Menus/MenuRow.h>
 
@@ -55,13 +61,40 @@ namespace rocks::editor {
 
 namespace {
 
-constexpr StringView InstanceCheckParentPath = "/Game/SelfTest/M_SelfTestParent";
 constexpr StringView InstanceCheckTexturePath = "/Engine/Editor/Tests/T_MaterialEditorTest";
-constexpr StringView InstanceCheckCaptureName = "MaterialInstanceEditor.ppm";
-constexpr StringView InstanceCheckInactiveCaptureName = "MaterialInstanceInactive.ppm";
-constexpr StringView InstanceCheckMenuCaptureName = "MaterialInstanceGroupMenu.ppm";
-constexpr StringView InstanceCheckHierarchyCaptureName = "MaterialInstanceHierarchy.ppm";
-constexpr StringView InstanceCheckWarningsCaptureName = "MaterialInstanceWarnings.ppm";
+// 창이 고치는 에셋마다 다른 부모와 캡처 이름이다.
+struct InstanceCheckNames {
+    StringView parentPath;
+    // 속성 객체에서 부모 칸의 자리다.
+    StringView parentField;
+    StringView window;
+    StringView inactive;
+    StringView groupMenu;
+    StringView hierarchy;
+    StringView warnings;
+};
+constexpr InstanceCheckNames MaterialCheckNames{.parentPath = "/Game/SelfTest/M_SelfTestParent",
+                                                .parentField = "parent.assetId",
+                                                .window = "MaterialInstanceEditor.ppm",
+                                                .inactive = "MaterialInstanceInactive.ppm",
+                                                .groupMenu = "MaterialInstanceGroupMenu.ppm",
+                                                .hierarchy = "MaterialInstanceHierarchy.ppm",
+                                                .warnings = "MaterialInstanceWarnings.ppm"};
+constexpr InstanceCheckNames FunctionCheckNames{
+    .parentPath = "/Game/SelfTest/MF_SelfTestParent",
+    .parentField = "functionParent.assetId",
+    .window = "MaterialFunctionInstanceEditor.ppm",
+    .inactive = "MaterialFunctionInstanceInactive.ppm",
+    .groupMenu = "MaterialFunctionInstanceGroupMenu.ppm",
+    .hierarchy = "MaterialFunctionInstanceHierarchy.ppm",
+    .warnings = "MaterialFunctionInstanceWarnings.ppm"};
+
+const InstanceCheckNames& CheckNamesOf(bool isFunction) noexcept {
+    return isFunction ? FunctionCheckNames : MaterialCheckNames;
+}
+
+// 적용이 끝나기를 기다리는 프레임 수의 상한이다. 오류를 보는 일은 프레임 안에서 끝난다.
+constexpr usize ApplyCheckFrames = 8;
 constexpr StringView InstanceCheckTitle = "Self Check";
 // 2D 텍스처 자리에 넣을 큐브다.
 constexpr StringView InstanceCheckCubePath = "/Engine/Editor/Preview/T_PreviewStudio";
@@ -79,18 +112,21 @@ constexpr Guid ScalarNodeId{0x4d494348, 1};
 constexpr Guid VectorNodeId{0x4d494348, 2};
 constexpr Guid SwitchNodeId{0x4d494348, 3};
 constexpr Guid TextureNodeId{0x4d494348, 4};
+constexpr Guid MultiplyNodeId{0x4d494348, 5};
 
-// 검사가 쓰는 부모 머티리얼의 그래프를 짓는다: 스위치가 색과 텍스처 가운데 하나를 Base Color로
-// 준다.
+// 검사가 쓰는 부모의 그래프를 짓는다: 스위치가 색과 텍스처 가운데 하나를 고른다. 머티리얼이면 그
+// 색이 Base Color이고 스칼라가 Roughness다. 함수면 색에 스칼라를 곱한 것이 출력이다.
 class CheckParentGraph {
 public:
     CheckParentGraph(Allocator& allocator, const MaterialCookCatalog& catalog, NamePool& names,
-                     Material& material) noexcept
-        : allocator_(allocator), catalog_(catalog), names_(names), material_(material) {
+                     nodegraph::GraphDocument& graph, nodegraph::GraphDocumentLayout& layout,
+                     bool isFunction) noexcept
+        : allocator_(allocator), catalog_(catalog), names_(names), graph_(graph), layout_(layout),
+          isFunction_(isFunction) {
     }
 
     Result<void> Build(AssetId texture) noexcept {
-        if (material_.graph.graphs.IsEmpty() || material_.layout.graphs.IsEmpty()) {
+        if (graph_.graphs.IsEmpty() || layout_.graphs.IsEmpty()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -137,7 +173,6 @@ public:
                              });
         }
 
-        const Guid output = OutputNode();
         if (built) {
             built = Connect(VectorNodeId, "RGB", SwitchNodeId, "A");
         }
@@ -147,25 +182,61 @@ public:
         }
 
         if (built) {
-            built = Connect(SwitchNodeId, "Result", output, "BaseColor");
+            built = isFunction_ ? ConnectFunction() : ConnectMaterial();
         }
 
         if (built) {
-            built = Connect(ScalarNodeId, "Result", output, "Roughness");
-        }
-
-        if (built) {
-            built = nodegraph::CanonicalizeGraphDocument(material_.graph, &material_.layout, names_,
-                                                         allocator_);
+            built = nodegraph::CanonicalizeGraphDocument(graph_, &layout_, names_, allocator_);
         }
 
         return built;
     }
 
 private:
+    Result<void> ConnectMaterial() noexcept {
+        const Guid output = OutputNode(material::MaterialOutputNodeTypeName);
+        const Result<void> color = Connect(SwitchNodeId, "Result", output, "BaseColor");
+        return color ? Connect(ScalarNodeId, "Result", output, "Roughness")
+                     : Result<void>::Failure(color.Error());
+    }
+
+    Result<void> ConnectFunction() noexcept {
+        Result<void> built = AddNode(
+            "Material.Multiply", MultiplyNodeId, {-120, 60},
+            [](nodegraph::NodePropertyWriter&) noexcept { return Result<void>::Success(); });
+        if (built) {
+            built = Connect(SwitchNodeId, "Result", MultiplyNodeId, "A");
+        }
+
+        if (built) {
+            built = Connect(ScalarNodeId, "Result", MultiplyNodeId, "B");
+        }
+
+        return built ? Connect(MultiplyNodeId, "Result",
+                               OutputNode(material::MaterialFunctionOutputNodeTypeName), "A")
+                     : Result<void>::Failure(built.Error());
+    }
+
     template <class Write>
     Result<void> AddParameter(StringView type, StringView name, Guid id, Vec2 place,
                               const Write& write) noexcept {
+        return AddNode(type, id, place, [&](nodegraph::NodePropertyWriter& out) noexcept {
+            Result<void> written = out.WriteText("parameterName", name);
+            if (written) {
+                written = out.WriteGuid("parameterId", id);
+            }
+
+            if (written) {
+                written = write(out);
+            }
+
+            return written;
+        });
+    }
+
+    // 속성이 있는 노드면 write가 그 값을 쓴다.
+    template <class Write>
+    Result<void> AddNode(StringView type, Guid id, Vec2 place, const Write& write) noexcept {
         auto typeName = names_.TryIntern(type);
         if (!typeName) {
             return Result<void>::Failure(typeName.Error());
@@ -177,41 +248,34 @@ private:
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
-        nodegraph::NodePropertyWriter writer(allocator_, definition->propertiesSchema());
-        Result<void> written = writer.WriteText("parameterName", name);
-        if (written) {
-            written = writer.WriteGuid("parameterId", id);
-        }
-
-        if (written) {
-            written = write(writer);
-        }
-
-        if (!written) {
-            return written;
-        }
-
-        auto bytes = writer.Finish();
-        if (!bytes) {
-            return Result<void>::Failure(bytes.Error());
-        }
-
-        nodegraph::GraphNode node(material_.graph.graphs.GetAllocator());
+        nodegraph::GraphNode node(graph_.graphs.GetAllocator());
         node.id = id;
         node.type = typeName.Value();
         node.typeSchemaVersion = 1;
-        if (auto copied = node.properties.bytes.TryAppend(bytes.Value().View()); !copied) {
-            return copied;
+        if (definition->propertiesSchema != nullptr) {
+            nodegraph::NodePropertyWriter writer(allocator_, definition->propertiesSchema());
+            if (auto written = write(writer); !written) {
+                return written;
+            }
+
+            auto bytes = writer.Finish();
+            if (!bytes) {
+                return Result<void>::Failure(bytes.Error());
+            }
+
+            if (auto copied = node.properties.bytes.TryAppend(bytes.Value().View()); !copied) {
+                return copied;
+            }
         }
 
-        nodegraph::NodeLayout layout(material_.layout.graphs.GetAllocator());
+        nodegraph::NodeLayout layout(layout_.graphs.GetAllocator());
         layout.node = id;
         layout.position = place;
-        if (auto added = material_.graph.graphs[0].nodes.TryPushBack(Move(node)); !added) {
+        if (auto added = graph_.graphs[0].nodes.TryPushBack(Move(node)); !added) {
             return added;
         }
 
-        return material_.layout.graphs[0].nodes.TryPushBack(Move(layout));
+        return layout_.graphs[0].nodes.TryPushBack(Move(layout));
     }
 
     Result<void> WriteColor(nodegraph::NodePropertyWriter& out) noexcept {
@@ -259,12 +323,12 @@ private:
         edge.fromPin = fromName.Value();
         edge.toNode = to;
         edge.toPin = toName.Value();
-        return material_.graph.graphs[0].edges.TryPushBack(edge);
+        return graph_.graphs[0].edges.TryPushBack(edge);
     }
 
-    Guid OutputNode() noexcept {
-        auto type = names_.TryIntern(material::MaterialOutputNodeTypeName);
-        for (const nodegraph::GraphNode& node : material_.graph.graphs[0].nodes) {
+    Guid OutputNode(StringView typeName) noexcept {
+        auto type = names_.TryIntern(typeName);
+        for (const nodegraph::GraphNode& node : graph_.graphs[0].nodes) {
             if (type && node.type == type.Value()) {
                 return node.id;
             }
@@ -276,17 +340,29 @@ private:
     Allocator& allocator_;
     const MaterialCookCatalog& catalog_;
     NamePool& names_;
-    Material& material_;
+    nodegraph::GraphDocument& graph_;
+    nodegraph::GraphDocumentLayout& layout_;
+    bool isFunction_ = false;
 };
 
+// 새 T(Material이나 MaterialFunction)에 검사의 그래프를 채운다.
+template <class T>
 Result<void> FillCheckParent(Allocator& allocator, const MaterialCookCatalog& catalog,
                              AssetId texture, const AssetCreateInitArgs& args) noexcept {
-    if (auto filled = FillNewMaterial(catalog.Registry(), args); !filled) {
+    constexpr bool IsFunction = IsSameV<T, MaterialFunction>;
+    Result<void> filled = Result<void>::Success();
+    if constexpr (IsFunction) {
+        filled = FillNewMaterialFunction(catalog, material::MaterialFunctionUsage::General, args);
+    } else {
+        filled = FillNewMaterial(catalog.Registry(), args);
+    }
+
+    if (!filled) {
         return filled;
     }
 
     ObjectRegistry& objects = args.packages.Registry();
-    auto borrowed = objects.ResolveForWrite<Material>(args.packages.Access(), args.object);
+    auto borrowed = objects.ResolveForWrite<T>(args.packages.Access(), args.object);
     if (!borrowed) {
         return Result<void>::Failure(borrowed.Error());
     }
@@ -296,7 +372,9 @@ Result<void> FillCheckParent(Allocator& allocator, const MaterialCookCatalog& ca
         return Result<void>::Failure(pointer.Error());
     }
 
-    return CheckParentGraph(allocator, catalog, *objects.Names(), *pointer.Value()).Build(texture);
+    return CheckParentGraph(allocator, catalog, *objects.Names(), pointer.Value()->graph,
+                            pointer.Value()->layout, IsFunction)
+        .Build(texture);
 }
 
 ui::PropertyGrid* FindPropertyGrid(ui::Element& root) noexcept {
@@ -353,13 +431,16 @@ Result<AssetId> MaterialInstanceWindow::MakeCheckParent() noexcept {
 
     const AssetId texture = entry.Value()->id;
     AssetOperationReport report(allocator_);
-    auto made =
-        assets_->CreateAsset(InstanceCheckParentPath, ObjectTypeIdOf<Material>(),
-                             AssetCreateInitializer::CreateLambda(
-                                 [this, texture](const AssetCreateInitArgs& args) noexcept {
-                                     return FillCheckParent(allocator_, *catalog_, texture, args);
-                                 }),
-                             report);
+    auto made = assets_->CreateAsset(
+        CheckNamesOf(isFunction_).parentPath,
+        isFunction_ ? ObjectTypeIdOf<MaterialFunction>() : ObjectTypeIdOf<Material>(),
+        AssetCreateInitializer::CreateLambda(
+            [this, texture](const AssetCreateInitArgs& args) noexcept {
+                return isFunction_
+                           ? FillCheckParent<MaterialFunction>(allocator_, *catalog_, texture, args)
+                           : FillCheckParent<Material>(allocator_, *catalog_, texture, args);
+            }),
+        report);
     return made ? Result<AssetId>::Success(report.id) : Result<AssetId>::Failure(made.Error());
 }
 
@@ -367,7 +448,7 @@ bool MaterialInstanceWindow::SetCheckParent(AssetId parent) noexcept {
     FieldValue value(allocator_);
     value.kind = ValueKind::AssetId;
     value.guid = parent.value;
-    return SetCheckValue(editing_->Settings(), "parent.assetId", value) &&
+    return SetCheckValue(editing_->Settings(), CheckNamesOf(isFunction_).parentField, value) &&
            editing_->ListError() == ErrorCode::None;
 }
 
@@ -427,12 +508,14 @@ bool MaterialInstanceWindow::CheckWarnings(const PanelSelfCheckContext& context)
         item.nameWarning.text.IsValid() && item.nameWarningIsError;
     // 셰이더를 망가뜨리면 로그에 오류가 남으므로 띠는 글만 넣어 그린다.
     preview_->Viewport()->SetAlert(
-        {.message = Invariant("The parent material has errors."),
+        {.message = isFunction_ ? Invariant("The parent function has errors.")
+                                : Invariant("The parent material has errors."),
          .detail = Invariant("Custom: line 1: use of undeclared identifier 'UnknownValue'"),
-         .link = Invariant("Open M_SelfTestParent"),
+         .link =
+             isFunction_ ? Invariant("Open MF_SelfTestParent") : Invariant("Open M_SelfTestParent"),
          .onLink = Delegate<void()>::CreateLambda([]() noexcept {})});
     passed = context.drawFrames.Execute() &&
-             context.capture.Execute(InstanceCheckWarningsCaptureName) && passed;
+             context.capture.Execute(CheckNamesOf(isFunction_).warnings) && passed;
     preview_->Viewport()->SetAlert({});
     isOverridden.boolean = false;
     return SetCheckValue(editing_->RowObject(row), "isOverridden", isOverridden) && passed;
@@ -476,9 +559,26 @@ bool MaterialInstanceWindow::CheckGroupMenu(const PanelSelfCheckContext& context
         Update();
         return isCaptured && context.drawFrames.Execute();
     };
-    return invoke("Enable All Parameters", InstanceCheckMenuCaptureName) &&
+    return invoke("Enable All Parameters", CheckNamesOf(isFunction_).groupMenu) &&
            HasCheckOverrides(true) && invoke("Disable All Parameters", {}) &&
            HasCheckOverrides(false);
+}
+
+bool MaterialInstanceWindow::CheckApply(const PanelSelfCheckContext& context) noexcept {
+    // 앞의 검사들이 부모와 값을 고쳤으므로 적용할 것이 있다.
+    if (!commands_->IsEnabled(MaterialInstanceEditorApplyCommand) ||
+        !commands_->Execute(MaterialInstanceEditorApplyCommand)) {
+        return false;
+    }
+
+    for (usize frame = 0; frame < ApplyCheckFrames && apply_->HasUnapplied(); ++frame) {
+        Update();
+        if (!context.drawFrames.Execute()) {
+            return false;
+        }
+    }
+
+    return !commands_->IsEnabled(MaterialInstanceEditorApplyCommand);
 }
 
 bool MaterialInstanceWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept {
@@ -504,6 +604,7 @@ bool MaterialInstanceWindow::SelfCheck(const PanelSelfCheckContext& context) noe
     }
 
     // 하나라도 틀리면 뒤 단계는 하지 않는다. 고른 Show Inactive는 저장되는 설정이라 되돌린다.
+    const InstanceCheckNames& names = CheckNamesOf(isFunction_);
     const bool showedInactive = ShowsInactive();
     const auto capturesInactive = [&](bool isShown, StringView capture) noexcept {
         SetShowsInactive(isShown);
@@ -513,15 +614,18 @@ bool MaterialInstanceWindow::SelfCheck(const PanelSelfCheckContext& context) noe
     (void)(expect(SetCheckParent(parent.Value()), "the instance takes its parent") &&
            expect(preview_->SelfCheckPicture(context, {}, false),
                   "the preview shows the material of the parent") &&
-           expect(capturesInactive(false, InstanceCheckCaptureName), "the details are drawn") &&
-           expect(capturesInactive(true, InstanceCheckInactiveCaptureName),
-                  "the inactive parameters are drawn") &&
+           expect(preview_->Notice() == MaterialPreviewNotice::None,
+                  "the preview shows the latest version of the instance") &&
+           expect(capturesInactive(false, names.window), "the details are drawn") &&
+           expect(capturesInactive(true, names.inactive), "the inactive parameters are drawn") &&
            expect(CheckWarnings(context), "a wrong texture and the shader errors are shown") &&
            expect(CaptureIconMenu(FindWindowRoot(*docks_), MaterialEditorHierarchyIcon,
-                                  InstanceCheckHierarchyCaptureName, context),
+                                  names.hierarchy, context),
                   "the hierarchy menu shows the parent") &&
            expect(CheckGroupMenu(context), "a group turns its parameters on and off") &&
-           expect(CheckPlatformStats(context), "the Platform Stats tab counts the shaders"));
+           (isFunction_ ? expect(CheckApply(context), "Apply accepts the changes")
+                        : expect(CheckPlatformStats(context),
+                                 "the Platform Stats tab counts the shaders")));
     SetShowsInactive(showedInactive);
     Update();
     return passed;

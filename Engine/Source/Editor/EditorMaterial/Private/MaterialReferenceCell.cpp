@@ -168,6 +168,8 @@ Optional<TypeId> MaterialReferenceType(const Guid& field) noexcept {
          GeneratedType<MaterialBase>::Id()},
         {&GeneratedType<MaterialInstanceObject>::Schema, InstancePreviewMeshField,
          GeneratedType<Asset>::Id()},
+        {&GeneratedType<MaterialInstanceObject>::Schema, "functionParent",
+         GeneratedType<MaterialFunctionBase>::Id()},
         {&GeneratedType<MaterialParameterObject>::Schema, "texture", GeneratedType<Texture>::Id()},
         {&GeneratedType<MaterialParameterObject>::Schema, "sparseVolumeTexture",
          GeneratedType<SparseVolumeTexture>::Id()},

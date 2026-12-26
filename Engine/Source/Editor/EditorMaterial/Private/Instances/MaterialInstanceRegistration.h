@@ -23,6 +23,8 @@
 #include <EditorFramework/Shell/AssetKindToken.h>
 #include <EditorFramework/Shell/ShellExtensionToken.h>
 #include <MaterialCompiler/MaterialTranslationTarget.h>
+#include <Localization/Text.h>
+#include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
 #include <UiFramework/Application/Commands.h>
 
@@ -65,9 +67,10 @@ struct MaterialInstanceTargets {
     SharedPtr<const MaterialPlatforms> platforms{};
 };
 
-// MaterialInstance의 셸 등록이다(Docs/Design/MaterialEditor 15.5절): 에셋 종류(부모 없는 새
-// 인스턴스를 만든다), 인스턴스 창, 저장 전 참조 맞춤, 창의 명령과 툴바, 머티리얼과 인스턴스의 에셋
-// 메뉴 Create Material Instance다. MaterialEditorRegistration이 갖고 부른다. 소유 스레드 전용이다.
+// MaterialInstance와 MaterialFunctionInstance의 셸
+// 등록이다(Docs/Design/MaterialEditor 15.5·15.7절): 에셋 종류(부모 없는 새 인스턴스를 만든다),
+// 인스턴스 창, 저장 전 참조 맞춤, 창의 명령과 툴바, 머티리얼·함수와 그 인스턴스의 에셋 메뉴 Create
+// ... Instance다. MaterialEditorRegistration이 갖고 부른다. 소유 스레드 전용이다.
 //
 // 사용 예(MaterialEditorRegistration):
 //   (void)instances_.Register({.extensions = shell.extensions, ...}, lease);
@@ -124,11 +127,20 @@ private:
     Result<void> RegisterMenus(const ModuleLease& lease) noexcept;
 
     Result<AssetEditorContent> Make(const AssetEditorArgs& args) noexcept;
-    Result<AssetId> Create(const AssetCreateArgs& args, AssetId parent) noexcept;
+    Result<void> RegisterKinds(const ModuleLease& lease) noexcept;
+    // 부모가 없으면 type의 인스턴스를 만든다.
+    Result<AssetId> Create(const AssetCreateArgs& args, AssetId parent, TypeId type) noexcept;
     bool SelfCheck(ui::Element& content, const PanelSelfCheckContext& context) noexcept;
-    Result<void> FillAssetMenu(ui::MenuBuilder& menu, const MenuFillContext& context) noexcept;
+    // type의 인스턴스를 만드는 줄이다.
+    Result<void> FillAssetMenu(ui::MenuBuilder& menu, const MenuFillContext& context,
+                               TypeId type) noexcept;
+    // 고른 함수의 쓰임에 맞는 줄 이름이다.
+    Text FunctionMenuText(Span<const AssetId> parents) noexcept;
+    // 툴바의 문맥이 함수 인스턴스의 창인가다.
+    bool IsFunctionWindow(const MenuFillContext& context) const noexcept;
     // 고른 에셋이 하나면 에셋 브라우저에서 이름을 짓게 하고, 여럿이면 바로 만들어 보인다(UE).
-    void CreateFrom(Span<const AssetId> parents, ShellAssetBrowsing* browsing) noexcept;
+    void CreateFrom(Span<const AssetId> parents, TypeId type,
+                    ShellAssetBrowsing* browsing) noexcept;
     void NotifyCreateFailed(ErrorCode error) noexcept;
 
     Allocator& allocator_;
@@ -140,6 +152,7 @@ private:
     // Hierarchy 콤보다. 메뉴의 채우기가 가리키므로 menuOwner_보다 오래 산다.
     UniquePtr<MaterialHierarchyMenu> hierarchy_;
     AssetKindToken kind_;
+    AssetKindToken functionKind_;
     ShellExtensionToken editor_;
     ShellExtensionToken preSave_;
     CommandSetToken commandsToken_;

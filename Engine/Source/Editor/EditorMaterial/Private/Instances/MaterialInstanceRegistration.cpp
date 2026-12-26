@@ -4,7 +4,9 @@
 
 #include "MaterialInstanceRegistration.h"
 
+#include "../Apply/MaterialApplyFlow.h"
 #include "../EditorMaterialLog.h"
+#include "../Functions/MaterialFunctionInstanceSettings.h"
 #include "../MaterialEditorIcons.h"
 #include "../PlatformStats/MaterialPlatformChoice.h"
 #include "../PlatformStats/MaterialPlatforms.h"
@@ -29,6 +31,7 @@
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetContextMenuContext.h>
+#include <EditorFramework/Shell/AssetEditorMenuContext.h>
 #include <EditorFramework/Shell/AssetInlineCreateArgs.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/AssetPreSaveExtension.h>
@@ -38,6 +41,8 @@
 #include <EditorMaterial/MaterialEditorIds.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <Localization/Loc.h>
+#include <Material/MaterialFunctionInstance.generated.h>
+#include <Material/MaterialFunctionInstance.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <MaterialCook/MaterialCookCatalog.h>
@@ -56,6 +61,10 @@ namespace rocks::editor {
 namespace {
 
 constexpr TextLiteral InstanceKindText = Loc("AssetKind.MaterialInstance", "Material Instance");
+constexpr TextLiteral FunctionInstanceKindText =
+    Loc("AssetKind.MaterialFunctionInstance", "Material Function Instance");
+constexpr TextLiteral FunctionInstanceCreateSection =
+    Loc("AssetKind.MaterialMenu.Advanced", "Advanced");
 constexpr ui::VectorImageKey InstanceKindIcon =
     ui::VectorImageKey::FromPath("AssetBrowser/MaterialInstance");
 constexpr TextLiteral InstanceEditorText =
@@ -77,6 +86,21 @@ constexpr TextLiteral InstanceCreateMenuText =
 constexpr TextLiteral InstanceCreateMenuToolTip =
     Loc("MaterialEditor.Instance.CreateMenuToolTip",
         "Creates a parameterized material using this material as a base.");
+constexpr TextLiteral FunctionInstanceCreateMenuText =
+    Loc("MaterialEditor.FunctionInstance.CreateMenu", "Create Function Instance");
+constexpr TextLiteral LayerInstanceCreateMenuText =
+    Loc("MaterialEditor.FunctionInstance.CreateLayerMenu", "Create Layer Instance");
+constexpr TextLiteral BlendInstanceCreateMenuText =
+    Loc("MaterialEditor.FunctionInstance.CreateBlendMenu", "Create Blend Instance");
+constexpr TextLiteral FunctionInstanceCreateMenuToolTip =
+    Loc("MaterialEditor.FunctionInstance.CreateMenuToolTip",
+        "Creates a parameterized function using this function as a base.");
+constexpr TextLiteral InstanceApplyText = Loc("MaterialEditor.Commands.Apply", "Apply");
+constexpr TextLiteral InstanceApplyToolTip =
+    Loc("MaterialEditor.FunctionInstance.ApplyToolTip",
+        "Apply the changes to the materials that use this function instance");
+// 함수 인스턴스 창의 배치다. 머티리얼 인스턴스 창과 탭이 다르다.
+constexpr StringView FunctionInstanceLayoutVariant = "FunctionInstance";
 // 기본 배치를 바꾸면 올린다.
 constexpr uint32 InstanceLayoutVersion = 1;
 constexpr StringView InstanceMenuOwnerName = "EditorMaterialInstance";
@@ -86,6 +110,8 @@ constexpr StringView InstanceMenuSection = "GetAssetActions";
 struct InstanceMenuRow {
     StringView menu;
     TextLiteral heading;
+    // 함수 인스턴스를 만든다.
+    bool isFunction = false;
 };
 
 constexpr InstanceMenuRow InstanceMenuRows[] = {
@@ -93,6 +119,11 @@ constexpr InstanceMenuRow InstanceMenuRows[] = {
      Loc("MaterialEditor.Instance.MaterialActions", "Material Actions")},
     {"AssetBrowser.AssetContextMenu.MaterialInstance",
      Loc("MaterialEditor.Instance.InstanceActions", "Material Instance Actions")},
+    {"AssetBrowser.AssetContextMenu.MaterialFunction",
+     Loc("MaterialEditor.FunctionInstance.FunctionActions", "Material Function Actions"), true},
+    {"AssetBrowser.AssetContextMenu.MaterialFunctionInstance",
+     Loc("MaterialEditor.FunctionInstance.InstanceActions", "Material Function Instance Actions"),
+     true},
 };
 
 } // namespace
@@ -136,34 +167,26 @@ Result<void> MaterialInstanceRegistration::RegisterAll(const ModuleLease& lease)
         return menus;
     }
 
-    MaterialInstanceRegistration* self = this;
-    const TypeId type = ObjectTypeIdOf<MaterialInstance>();
-    auto kind = shell_->kinds.Register(
-        {.type = type,
-         .displayName = Text(InstanceKindText),
-         .icon = InstanceKindIcon,
-         .tint = ui::ThemeSlot::AccentGreen,
-         .categories = AssetCategoryBit(AssetCategory::Material),
-         .create = AssetCreator::CreateLambda([self](const AssetCreateArgs& args) noexcept {
-             return self->Create(args, AssetId{});
-         }),
-         .lease = lease});
-    if (!kind) {
-        return Result<void>::Failure(kind.Error());
+    if (auto kinds = RegisterKinds(lease); !kinds) {
+        return kinds;
     }
 
-    kind_ = Move(kind.Value());
+    MaterialInstanceRegistration* self = this;
+    const TypeId type = ObjectTypeIdOf<MaterialInstance>();
+    // 함수 인스턴스도 같은 창에서 고친다(UE FMaterialInstanceEditor).
+    const TypeId editedTypes[] = {type, ObjectTypeIdOf<MaterialFunctionInstance>()};
     auto editor = shell_->extensions.RegisterAssetEditor(
-        type, {.name = MaterialInstanceEditorName,
-               .displayName = Text(InstanceEditorText),
-               .make = AssetEditorFactory::CreateLambda(
-                   [self](const AssetEditorArgs& args) noexcept { return self->Make(args); }),
-               .layoutVersion = InstanceLayoutVersion,
-               .selfCheck = AssetEditorSelfCheck::CreateLambda(
-                   [self](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
-                       return self->SelfCheck(content, context);
-                   }),
-               .lease = lease});
+        Span<const TypeId>(editedTypes),
+        {.name = MaterialInstanceEditorName,
+         .displayName = Text(InstanceEditorText),
+         .make = AssetEditorFactory::CreateLambda(
+             [self](const AssetEditorArgs& args) noexcept { return self->Make(args); }),
+         .layoutVersion = InstanceLayoutVersion,
+         .selfCheck = AssetEditorSelfCheck::CreateLambda(
+             [self](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
+                 return self->SelfCheck(content, context);
+             }),
+         .lease = lease});
     if (!editor) {
         return Result<void>::Failure(editor.Error());
     }
@@ -180,6 +203,46 @@ Result<void> MaterialInstanceRegistration::RegisterAll(const ModuleLease& lease)
     }
 
     preSave_ = Move(preSave.Value());
+    return Result<void>::Success();
+}
+
+Result<void> MaterialInstanceRegistration::RegisterKinds(const ModuleLease& lease) noexcept {
+    MaterialInstanceRegistration* self = this;
+    const auto creator = [self](TypeId type) noexcept {
+        return AssetCreator::CreateLambda([self, type](const AssetCreateArgs& args) noexcept {
+            return self->Create(args, AssetId{}, type);
+        });
+    };
+    const TypeId instance = ObjectTypeIdOf<MaterialInstance>();
+    auto kind = shell_->kinds.Register({.type = instance,
+                                        .displayName = Text(InstanceKindText),
+                                        .icon = InstanceKindIcon,
+                                        .tint = ui::ThemeSlot::AccentGreen,
+                                        .categories = AssetCategoryBit(AssetCategory::Material),
+                                        .create = creator(instance),
+                                        .lease = lease});
+    if (!kind) {
+        return Result<void>::Failure(kind.Error());
+    }
+
+    kind_ = Move(kind.Value());
+    // 부모가 없는 인스턴스는 쓰임도 없으므로 레이어와 혼합의 줄을 따로 두지 않는다. 쓰임은 고른
+    // 부모가 정한다.
+    const TypeId functionInstance = ObjectTypeIdOf<MaterialFunctionInstance>();
+    auto functionKind =
+        shell_->kinds.Register({.type = functionInstance,
+                                .displayName = Text(FunctionInstanceKindText),
+                                .icon = InstanceKindIcon,
+                                .tint = ui::ThemeSlot::AccentGreen,
+                                .categories = AssetCategoryBit(AssetCategory::Material),
+                                .create = creator(functionInstance),
+                                .createSection = Text(FunctionInstanceCreateSection),
+                                .lease = lease});
+    if (!functionKind) {
+        return Result<void>::Failure(functionKind.Error());
+    }
+
+    functionKind_ = Move(functionKind.Value());
     return Result<void>::Success();
 }
 
@@ -201,6 +264,13 @@ Result<void> MaterialInstanceRegistration::RegisterCommands(const ModuleLease& l
         if (auto added = made.Value()->Add(MaterialInstanceEditorPlatformStatsCommand,
                                            InstancePlatformStatsText, InstancePlatformStatsToolTip,
                                            ui::CommandChords{}, InstanceEditorText);
+            !added) {
+            return added;
+        }
+
+        if (auto added =
+                made.Value()->Add(MaterialInstanceEditorApplyCommand, InstanceApplyText,
+                                  InstanceApplyToolTip, ui::CommandChords{}, InstanceEditorText);
             !added) {
             return added;
         }
@@ -228,6 +298,19 @@ Result<void> MaterialInstanceRegistration::RegisterMenus(const ModuleLease& leas
     // 툴바는 host가 창을 열 때 등록한다(등록 전 이름에도 더한다).
     Result<void> added = menus.AddSection(owner.Value(), MaterialInstanceEditorToolBarName,
                                           {.name = MaterialInstanceEditorToolsSection});
+    if (added) {
+        added = menus.AddEntry(owner.Value(), MaterialInstanceEditorToolBarName,
+                               MaterialInstanceEditorToolsSection,
+                               {.kind = MenuEntryKind::Command,
+                                .name = "Apply",
+                                .action = {.icon = MaterialEditorApplyIcon},
+                                .command = MaterialInstanceEditorApplyCommand,
+                                .isShown = Delegate<bool(const MenuFillContext&)>::CreateLambda(
+                                    [this](const MenuFillContext& context) noexcept {
+                                        return IsFunctionWindow(context);
+                                    })});
+    }
+
     if (added) {
         added = menus.AddEntry(
             owner.Value(), MaterialInstanceEditorToolBarName, MaterialInstanceEditorToolsSection,
@@ -266,20 +349,26 @@ Result<void> MaterialInstanceRegistration::RegisterMenus(const ModuleLease& leas
             {.kind = MenuEntryKind::Command,
              .name = "PlatformStats",
              .action = {.check = ui::MenuCheckKind::Check, .icon = panel_icons::PlatformStats},
-             .command = MaterialInstanceEditorPlatformStatsCommand});
+             .command = MaterialInstanceEditorPlatformStatsCommand,
+             .isShown = Delegate<bool(const MenuFillContext&)>::CreateLambda(
+                 [this](const MenuFillContext& context) noexcept {
+                     return !IsFunctionWindow(context);
+                 })});
     }
 
     MaterialInstanceRegistration* self = this;
     for (const InstanceMenuRow& row : InstanceMenuRows) {
         if (added) {
+            const TypeId made = row.isFunction ? ObjectTypeIdOf<MaterialFunctionInstance>()
+                                               : ObjectTypeIdOf<MaterialInstance>();
             added = menus.AddDynamicSection(
                 owner.Value(), row.menu,
                 {.name = InstanceMenuSection,
                  .heading = Text(row.heading),
                  .insert = {.position = MenuInsertPosition::First}},
                 {.menu = MenuDynamicFill::CreateLambda(
-                     [self](ui::MenuBuilder& menu, const MenuFillContext& context) noexcept {
-                         return self->FillAssetMenu(menu, context);
+                     [self, made](ui::MenuBuilder& menu, const MenuFillContext& context) noexcept {
+                         return self->FillAssetMenu(menu, context, made);
                      })});
         }
     }
@@ -296,6 +385,7 @@ void MaterialInstanceRegistration::Release() noexcept {
     editor_.Reset();
     preSave_.Reset();
     kind_.Reset();
+    functionKind_.Reset();
     menuOwner_.Reset();
     hierarchy_.Reset();
     commandsToken_.Reset();
@@ -414,10 +504,16 @@ MaterialInstanceRegistration::Make(const AssetEditorArgs& args) noexcept {
         return ContentResult::Failure(listed.Error());
     }
 
-    return ContentResult::Success({.element = SharedPtr<ui::Element>(window->Docks()),
-                                   .commands = window->Commands(),
-                                   .docks = window->Docks().Get(),
-                                   .release = Move(release.Value())});
+    AssetEditorContent content{.element = SharedPtr<ui::Element>(window->Docks()),
+                               .commands = window->Commands(),
+                               .docks = window->Docks().Get(),
+                               .release = Move(release.Value())};
+    if (window->IsFunctionInstance()) {
+        content.layoutVariant = FunctionInstanceLayoutVariant;
+        ConnectApplying(window->Applying(), content);
+    }
+
+    return ContentResult::Success(Move(content));
 }
 
 bool MaterialInstanceRegistration::SelfCheck(ui::Element& content,
@@ -434,13 +530,26 @@ bool MaterialInstanceRegistration::SelfCheck(ui::Element& content,
     return false;
 }
 
-Result<AssetId> MaterialInstanceRegistration::Create(const AssetCreateArgs& args,
-                                                     AssetId parent) noexcept {
+bool MaterialInstanceRegistration::IsFunctionWindow(const MenuFillContext& context) const noexcept {
+    const auto* editor = context.Find<AssetEditorMenuContext>();
+    for (const WeakPtr<MaterialInstanceWindow>& weak : windows_) {
+        const SharedPtr<MaterialInstanceWindow> window = weak.Lock();
+        if (editor != nullptr && window && window->Docks().Get() == editor->docks) {
+            return window->IsFunctionInstance();
+        }
+    }
+
+    return false;
+}
+
+Result<AssetId> MaterialInstanceRegistration::Create(const AssetCreateArgs& args, AssetId parent,
+                                                     TypeId type) noexcept {
     EditorAssetSession* session = shell_ ? shell_->extensions.AssetSession() : nullptr;
     AssetOperationReport report(allocator_);
     Result<AssetId> made =
         session != nullptr && session->IsOpen()
-            ? CreateMaterialInstance(*session, {.path = args.path, .parent = parent}, report)
+            ? CreateMaterialInstance(*session, {.path = args.path, .parent = parent, .type = type},
+                                     report)
             : Result<AssetId>::Failure(ErrorCode::NotReady);
     if (!made) {
         Log::Error(LogEditorMaterial,
@@ -467,8 +576,32 @@ void MaterialInstanceRegistration::NotifyCreateFailed(ErrorCode error) noexcept 
     (void)shell_->notifications->Add(Move(info));
 }
 
+Text MaterialInstanceRegistration::FunctionMenuText(Span<const AssetId> parents) noexcept {
+    EditorAssetSession* session = shell_ ? shell_->extensions.AssetSession() : nullptr;
+    // 여럿이면 쓰임이 섞일 수 있다.
+    if (session == nullptr || !session->IsOpen() || parents.Size() != 1) {
+        return Text(FunctionInstanceCreateMenuText);
+    }
+
+    // 읽지 못한 에셋은 만들 때 알린다.
+    const auto usage = ReadMaterialFunctionUsage(session->Packages(), parents[0]);
+    if (usage && usage.Value()) {
+        switch (*usage.Value()) {
+        case material::MaterialFunctionUsage::Layer:
+            return Text(LayerInstanceCreateMenuText);
+        case material::MaterialFunctionUsage::LayerBlend:
+            return Text(BlendInstanceCreateMenuText);
+        case material::MaterialFunctionUsage::General:
+            break;
+        }
+    }
+
+    return Text(FunctionInstanceCreateMenuText);
+}
+
 Result<void> MaterialInstanceRegistration::FillAssetMenu(ui::MenuBuilder& menu,
-                                                         const MenuFillContext& context) noexcept {
+                                                         const MenuFillContext& context,
+                                                         TypeId type) noexcept {
     const AssetContextMenuContext* selected = context.Find<AssetContextMenuContext>();
     if (selected == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -484,18 +617,30 @@ Result<void> MaterialInstanceRegistration::FillAssetMenu(ui::MenuBuilder& menu,
         return copied;
     }
 
+    const bool isFunction = type == ObjectTypeIdOf<MaterialFunctionInstance>();
+    // 람다에 다 담기에는 커서 하나로 묶는다.
+    struct Request {
+        SharedPtr<Array<AssetId>> parents;
+        TypeId type;
+    };
+    auto request = SharedPtr<Request>::TryMake(allocator_, Request{assets.Value(), type});
+    if (!request) {
+        return Result<void>::Failure(request.Error());
+    }
+
     MaterialInstanceRegistration* self = this;
-    menu.AddEntry(InstanceCreateMenuText,
+    menu.AddEntry(isFunction ? FunctionMenuText(selected->assets) : Text(InstanceCreateMenuText),
                   {.execute = Delegate<void()>::CreateLambda(
-                       [self, parents = assets.Value(), browsing = selected->browsing]() noexcept {
-                           self->CreateFrom(parents->View(), browsing);
+                       [self, asked = request.Value(), browsing = selected->browsing]() noexcept {
+                           self->CreateFrom(asked->parents->View(), asked->type, browsing);
                        }),
                    .icon = InstanceKindIcon,
-                   .toolTip = InstanceCreateMenuToolTip});
+                   .toolTip = Text(isFunction ? FunctionInstanceCreateMenuToolTip
+                                              : InstanceCreateMenuToolTip)});
     return Result<void>::Success();
 }
 
-void MaterialInstanceRegistration::CreateFrom(Span<const AssetId> parents,
+void MaterialInstanceRegistration::CreateFrom(Span<const AssetId> parents, TypeId type,
                                               ShellAssetBrowsing* browsing) noexcept {
     EditorAssetSession* session = shell_ ? shell_->extensions.AssetSession() : nullptr;
     if (session == nullptr || !session->IsOpen()) {
@@ -510,13 +655,14 @@ void MaterialInstanceRegistration::CreateFrom(Span<const AssetId> parents,
         Result<void> done = SuggestMaterialInstancePath(*session, parent, folder, name);
         if (done && parents.Size() == 1 && browsing != nullptr) {
             MaterialInstanceRegistration* self = this;
-            done = browsing->BeginCreate({.folder = folder.View(),
-                                          .name = name.View(),
-                                          .type = ObjectTypeIdOf<MaterialInstance>(),
-                                          .create = AssetCreator::CreateLambda(
-                                              [self, parent](const AssetCreateArgs& args) noexcept {
-                                                  return self->Create(args, parent);
-                                              })});
+            done = browsing->BeginCreate(
+                {.folder = folder.View(),
+                 .name = name.View(),
+                 .type = type,
+                 .create = AssetCreator::CreateLambda(
+                     [self, parent, type](const AssetCreateArgs& args) noexcept {
+                         return self->Create(args, parent, type);
+                     })});
         } else if (done) {
             done = folder.TryAppend("/");
             if (done) {
@@ -524,7 +670,7 @@ void MaterialInstanceRegistration::CreateFrom(Span<const AssetId> parents,
             }
 
             // 실패는 Create가 알린다.
-            const Result<AssetId> created = done ? Create({.path = folder.View()}, parent)
+            const Result<AssetId> created = done ? Create({.path = folder.View()}, parent, type)
                                                  : Result<AssetId>::Failure(done.Error());
             if (created) {
                 (void)made.TryPushBack(created.Value());

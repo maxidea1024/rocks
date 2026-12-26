@@ -70,8 +70,6 @@ ui::CommandAction MaterialTabToggle(const WeakPtr<ui::DockManager>& docks,
             })};
 }
 
-namespace {
-
 ui::CommandAction MaterialApplyAction(const WeakPtr<MaterialApplyFlow>& weak) noexcept {
     return {.execute = Delegate<void()>::CreateLambda([weak]() noexcept {
                 if (const SharedPtr<MaterialApplyFlow> flow = weak.Lock()) {
@@ -83,6 +81,8 @@ ui::CommandAction MaterialApplyAction(const WeakPtr<MaterialApplyFlow>& weak) no
                 return flow && flow->HasUnapplied();
             })};
 }
+
+namespace {
 
 ui::CommandAction MaterialLivePreviewAction(const WeakPtr<MaterialApplyFlow>& weak) noexcept {
     return {.execute = Delegate<void()>::CreateLambda([weak]() noexcept {

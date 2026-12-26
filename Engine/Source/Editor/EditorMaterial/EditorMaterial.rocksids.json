@@ -248,6 +248,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::functionParent",
+      "id": "9833c783f268425da00c87ef882e2cf3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::MaterialInstanceObject::hasPixelAnimation",
       "id": "61951893dc3c43a29211675310ce28f2",
       "aliases": [],
@@ -523,6 +530,13 @@
       "kind": "field",
       "name": "rocks::editor::MaterialInstanceObject::showInherited",
       "id": "ad2892fad3544c4b8abf5fe52310a00b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::showsFunctionParent",
+      "id": "3569035d59b9448e9bc0652ab6bd45d0",
       "aliases": [],
       "retired": false
     },

@@ -36,7 +36,17 @@ public:
 
     ROCKS_PROPERTY() bool isPostProcess = false;
 
+    // 함수 인스턴스의 부모 함수 칸을 보이는가다(Docs/Design/MaterialEditor 15.7절). UE처럼 레이어와
+    // 레이어 블렌드에만 보이고, 부모가 없으면 무엇이 될지 모르므로 보인다.
+    ROCKS_PROPERTY() bool showsFunctionParent = false;
+
     ROCKS_PROPERTY(Edit, Category = "General") material::MaterialAssetReference parent;
+
+    // 함수 인스턴스의 부모(함수나 함수 인스턴스)다. 머티리얼 인스턴스에서는 쓰지 않는다. 함수
+    // 인스턴스에는 General의 나머지가 없어, 그 분류를 숨기고 이 분류를 General로 보인다.
+    ROCKS_PROPERTY(Edit, Category = "Function", ShowIf = "showsFunctionParent",
+                   DisplayName = "Parent")
+    material::MaterialAssetReference functionParent;
 
     ROCKS_PROPERTY(Edit, Category = "General", InlineToggle)
     bool overridePhysicalMaterial = false;

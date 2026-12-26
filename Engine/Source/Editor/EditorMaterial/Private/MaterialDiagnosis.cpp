@@ -5,7 +5,7 @@
 #include "MaterialDiagnosis.h"
 
 #include "Functions/MaterialFunctionOutputs.h"
-#include "Functions/MaterialFunctionStandIn.h"
+#include "Functions/MaterialStandIn.h"
 #include "Functions/MaterialSubject.h"
 #include "MaterialDiagnosticPlace.h"
 #include "NodeTitles/MaterialAssetTitles.h"
@@ -408,16 +408,19 @@ Result<void> MaterialDiagnosis::Examine(Findings& out, bool& unchanged, Findings
     // 여기서 실패해도 같은 변경을 되풀이해 보지 않는다.
     dependencies_.Refresh(sources_.packages);
 
-    // 연 의존 패키지는 열어 둔다. 닫으면 편집할 때마다 다시 읽는다.
-    uint64 opens = 0;
-    AppliedDependencyOpener opener(sources_.packages, opens, sources_.applied, sources_.edited);
-    const MaterialCookGatherContext gather{
-        .registry = &registry, .access = access, .opener = &opener};
     auto translated = OpenTranslated();
     if (!translated) {
         return Result<void>::Failure(translated.Error());
     }
 
+    // 임시 머티리얼은 함수와 id가 같다. 그것을 함수의 적용한 판으로 바꾸지 않게 한다. 연 의존
+    // 패키지는 열어 둔다. 닫으면 편집할 때마다 다시 읽는다.
+    const AssetId self =
+        sources_.standIn != nullptr ? sources_.standIn->FunctionAsset() : sources_.edited;
+    uint64 opens = 0;
+    AppliedDependencyOpener opener(sources_.packages, opens, sources_.applied, self);
+    const MaterialCookGatherContext gather{
+        .registry = &registry, .access = access, .opener = &opener};
     Array<Guid> outputs(allocator_);
     if (auto listed = ListOutputs(*names, outputs); !listed) {
         return listed;
@@ -434,7 +437,7 @@ Result<void> MaterialDiagnosis::Examine(Findings& out, bool& unchanged, Findings
     }
 
     const bool isFunction = sources_.standIn != nullptr;
-    asset_ = isFunction ? sources_.edited : prepared.RootId();
+    asset_ = isFunction ? self : prepared.RootId();
     const nodegraph::GraphDocument& document = prepared.Root()->graph;
     if (isFunction ? outputs.IsEmpty() : !HasMaterialOutput(document, *names)) {
         // 번역기는 이 경우를 내부 오류와 구별하지 않으므로 먼저 본다.
@@ -498,8 +501,14 @@ Result<void> MaterialDiagnosis::ListOutputs(const NamePool& names,
         return Result<void>::Success();
     }
 
-    const auto subject = MaterialSubject::Read(sources_.packages.Registry(),
-                                               sources_.packages.Access(), sources_.material);
+    // 부모가 없는 함수 인스턴스는 볼 그래프가 없다.
+    const ObjectHandle function = sources_.standIn->Function();
+    if (function.IsNull()) {
+        return Result<void>::Failure(ErrorCode::DependencyFailed);
+    }
+
+    const auto subject =
+        MaterialSubject::Read(sources_.packages.Registry(), sources_.packages.Access(), function);
     if (!subject) {
         return Result<void>::Failure(subject.Error());
     }

@@ -23,6 +23,11 @@
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <Localization/Loc.h>
+#include <Material/MaterialFunction.generated.h>
+#include <Material/MaterialFunction.h>
+#include <Material/MaterialFunctionInstance.generated.h>
+#include <Material/MaterialFunctionInstance.h>
+#include <Object/NativeClass.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
 
@@ -32,12 +37,13 @@ namespace {
 
 constexpr TextLiteral HierarchyText = Loc("MaterialEditor.Hierarchy", "Hierarchy");
 constexpr TextLiteral HierarchyToolTip =
-    Loc("MaterialEditor.HierarchyToolTip",
-        "Open the parents and the instances of this material in their editors");
+    Loc("MaterialEditor.HierarchyToolTip", "Open the parents and the instances in their editors");
 constexpr TextLiteral HierarchyParentsHeading =
     Loc("MaterialEditor.Hierarchy.ParentChain", "Parent Chain");
 constexpr TextLiteral HierarchyInstancesHeading =
     Loc("MaterialEditor.Hierarchy.Instances", "Material Instances");
+constexpr TextLiteral HierarchyFunctionInstancesHeading =
+    Loc("MaterialEditor.Hierarchy.FunctionInstances", "Function Instances");
 constexpr TextLiteral HierarchyNoParentText =
     Loc("MaterialEditor.Hierarchy.NoParent", "No Parent Found");
 constexpr TextLiteral HierarchyNoInstancesText =
@@ -67,8 +73,7 @@ Result<void> MaterialHierarchyMenu::Register(MenuRegistry& menus, const MenuOwne
              .name = HierarchyEntryName,
              .label = Text(HierarchyText),
              .action = {.icon = MaterialEditorHierarchyIcon, .toolTip = Text(HierarchyToolTip)},
-             .subMenu = place.menu,
-             .isShown = Move(place.isShown)});
+             .subMenu = place.menu});
     }
 
     if (!added) {
@@ -112,7 +117,12 @@ Result<void> MaterialHierarchyMenu::Fill(ui::MenuBuilder& menu, AssetId asset,
         }
     }
 
-    menu.BeginSection(Text(HierarchyInstancesHeading));
+    const auto entry = session->Service().Index().FindById(asset);
+    const bool isFunction =
+        entry && (entry.Value()->type == ObjectTypeIdOf<MaterialFunction>() ||
+                  entry.Value()->type == ObjectTypeIdOf<MaterialFunctionInstance>());
+    menu.BeginSection(
+        Text(isFunction ? HierarchyFunctionInstancesHeading : HierarchyInstancesHeading));
     for (const MaterialHierarchyItem& instance : found.instances) {
         AddItem(menu, instance);
     }

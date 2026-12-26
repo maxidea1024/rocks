@@ -4,7 +4,10 @@
 
 #include "MaterialInstanceWindow.h"
 
+#include "../Apply/MaterialApplyFlow.h"
 #include "../EditorMaterialLog.h"
+#include "../Functions/MaterialFunctionInstanceStandIn.h"
+#include "../MaterialDependencies.h"
 #include "../MaterialEditorCommands.h"
 #include "../Preview/MaterialEditorPreferences.h"
 #include "../Preview/MaterialFlatServices.h"
@@ -53,6 +56,12 @@ constexpr TextLiteral InstanceViewportText =
 constexpr TextLiteral InstanceDetailsText = Loc("MaterialEditor.Instance.Tab.Details", "Details");
 constexpr TextLiteral InstanceEditRejectedText =
     Loc("MaterialEditor.Instance.EditRejected", "The material instance was not changed");
+constexpr TextLiteral FunctionInstanceEditRejectedText =
+    Loc("MaterialEditor.FunctionInstance.EditRejected",
+        "The material function instance was not changed");
+constexpr TextLiteral FunctionInstanceParentCycleText =
+    Loc("MaterialEditor.FunctionInstance.ParentCycle",
+        "The chosen parent is already a child of this material function instance.");
 constexpr TextLiteral InstanceParentCycleText =
     Loc("MaterialEditor.Instance.ParentCycle",
         "The chosen parent is already a child of this material instance.");
@@ -60,7 +69,7 @@ constexpr TextLiteral InstanceParentCycleText =
 } // namespace
 
 MaterialInstanceWindow::MaterialInstanceWindow(Allocator& allocator) noexcept
-    : allocator_(allocator) {
+    : allocator_(allocator), previewAssets_(allocator) {
 }
 
 MaterialInstanceWindow::~MaterialInstanceWindow() noexcept {
@@ -104,10 +113,24 @@ Result<void> MaterialInstanceWindow::Build(MaterialInstanceWindowArgs&& args) no
     instance_ = editor.details.object;
     Result<void> built = BuildDetails(args);
     if (built) {
-        built = BuildPreview(args);
+        // 적용의 물음이 이 요소의 창에 뜬다.
+        auto docks = SharedPtr<ui::DockManager>::TryMake(allocator_, allocator_);
+        built = docks ? Result<void>::Success() : Result<void>::Failure(docks.Error());
+        if (docks) {
+            docks_ = Move(docks.Value());
+        }
     }
 
     if (built) {
+        built = BuildApply(args);
+    }
+
+    if (built) {
+        built = BuildPreview(args);
+    }
+
+    // UE의 함수 인스턴스 창에는 이 탭이 없다.
+    if (built && !isFunction_) {
         built = BuildPlatformStats(args);
     }
 
@@ -144,6 +167,7 @@ Result<void> MaterialInstanceWindow::BuildDetails(const MaterialInstanceWindowAr
         return started;
     }
 
+    isFunction_ = editing_->StandIn() != nullptr;
     // editing_은 이 창이 쥐고 Release에서 먼저 부서진다.
     MaterialInstanceWindow* self = this;
     editing_->SetOnRejected(MaterialInstanceEditing::RejectedHandler::CreateLambda(
@@ -196,19 +220,29 @@ Result<void> MaterialInstanceWindow::BuildPreview(const MaterialInstanceWindowAr
 
     preview_ = Move(preview.Value());
     return preview_->Build(*args.editor, *preferences_,
-                           {.viewports = args.viewports,
+                           {.applying = apply_.Get(),
+                            .viewports = args.viewports,
                             .flat = Move(flat.Value()),
-                            .values = ReadMaterialInstancePreview(assets_->Packages(), instance_)});
+                            .values = ReadPreviewValues()});
+}
+
+MaterialPreviewValues MaterialInstanceWindow::ReadPreviewValues() const noexcept {
+    // 함수 인스턴스는 임시 인스턴스가 같은 사슬을 갖는다.
+    const MaterialFunctionInstanceStandIn* const standIn = editing_->StandIn();
+    MaterialPreviewValues values = ReadMaterialInstancePreview(
+        assets_->Packages(), standIn != nullptr ? standIn->Instance() : instance_);
+    if (values.problem == MaterialPreviewProblem::None &&
+        editing_->ListError() != ErrorCode::None) {
+        values.problem = MaterialPreviewProblem::MissingParent;
+    }
+
+    // 함수 인스턴스의 까닭은 미리보기가 적용한 상태에서 읽는다.
+    values.notice = isFunction_ ? MaterialPreviewNotice::None : PreviewNotice();
+    return values;
 }
 
 Result<void> MaterialInstanceWindow::BuildDocks(const MaterialInstanceWindowArgs& args) noexcept {
     const SharedPtr<ui::TextShaper>& shaper = args.editor->details.shaper;
-    auto docks = SharedPtr<ui::DockManager>::TryMake(allocator_, allocator_);
-    if (!docks) {
-        return Result<void>::Failure(docks.Error());
-    }
-
-    docks_ = Move(docks.Value());
     ui::DockManager& area = *docks_;
     area.SetTextShaper(shaper);
     auto viewport = ui::MakeDockTabSpawner(allocator_, shaper, InstanceViewportText,
@@ -239,7 +273,7 @@ Result<void> MaterialInstanceWindow::BuildDocks(const MaterialInstanceWindowArgs
         ready = area.SetTabIcon(MaterialInstanceEditorDetailsTab, panel_icons::Details);
     }
 
-    if (ready) {
+    if (ready && platformStats_) {
         ready = platformStats_->Register(docks_, MaterialInstanceEditorPlatformStatsTab);
     }
 
@@ -260,7 +294,7 @@ Result<void> MaterialInstanceWindow::BuildDocks(const MaterialInstanceWindowArgs
         ready = area.SetHideTabWell(MaterialInstanceEditorViewportTab, true);
     }
 
-    if (ready) {
+    if (ready && platformStats_) {
         ready = area.SetClosedPlace(MaterialInstanceEditorPlatformStatsTab,
                                     MaterialInstanceEditorViewportTab, ui::DockSide::Bottom,
                                     InstanceStatsShare);
@@ -317,9 +351,13 @@ MaterialInstanceWindow::BuildCommands(const MaterialInstanceWindowArgs& args) no
     // 참조로 쥐기 때문이다.
     const WeakPtr<MaterialInstanceWindow> weak = WeakFromThis();
     commands_ = Move(made.Value());
-    if (auto mapped = commands_->Map(MaterialInstanceEditorPlatformStatsCommand,
-                                     MaterialTabToggle(WeakPtr<ui::DockManager>(docks_),
-                                                       MaterialInstanceEditorPlatformStatsTab));
+    // 두 창에 하나씩만 있는 명령이다.
+    if (auto mapped =
+            isFunction_ ? commands_->Map(MaterialInstanceEditorApplyCommand,
+                                         MaterialApplyAction(WeakPtr<MaterialApplyFlow>(apply_)))
+                        : commands_->Map(MaterialInstanceEditorPlatformStatsCommand,
+                                         MaterialTabToggle(WeakPtr<ui::DockManager>(docks_),
+                                                           MaterialInstanceEditorPlatformStatsTab));
         !mapped) {
         return mapped;
     }
@@ -359,6 +397,11 @@ void MaterialInstanceWindow::Release() noexcept {
         platformStats_->Release();
     }
 
+    // 적용의 물음이 오류를 읽으므로 먼저 멈춘다.
+    if (apply_) {
+        apply_->Stop();
+    }
+
     errors_.Reset();
     openAsset_ = {};
     // 적던 값을 놓으며 쓸 수 있어 편집보다 세부를 먼저 놓는다.
@@ -368,6 +411,7 @@ void MaterialInstanceWindow::Release() noexcept {
     }
 
     editing_.Reset();
+    previewSources_.Reset();
     if (appliedEdits_ != nullptr) {
         (void)appliedEdits_->SetShownWhileEditing(asset_, false);
     }
@@ -388,14 +432,8 @@ void MaterialInstanceWindow::Update() noexcept {
 
     editing_->Flush();
     details_->Update();
-    MaterialPreviewValues values = ReadMaterialInstancePreview(assets_->Packages(), instance_);
-    if (values.problem == MaterialPreviewProblem::None &&
-        editing_->ListError() != ErrorCode::None) {
-        values.problem = MaterialPreviewProblem::MissingParent;
-    }
-
-    values.notice = PreviewNotice();
-    preview_->SetValues(values);
+    UpdateApply();
+    preview_->SetValues(ReadPreviewValues());
     preview_->Update();
     UpdateErrors();
     UpdatePlatformStats();
@@ -430,11 +468,12 @@ void MaterialInstanceWindow::ShowRejected(StringView title, ErrorCode error) noe
 
     const bool isCycle = error == ErrorCode::CycleDetected;
     ui::NotificationInfo notice(allocator_);
-    notice.text = Text(InstanceEditRejectedText);
-    notice.subText = isCycle ? Text(InstanceParentCycleText)
-                             : Text::Format(Text(Invariant("{Title}: {Error}")),
-                                            {{"Title", Text::FromValue(title)},
-                                             {"Error", Text::FromValue(ErrorCodeName(error))}});
+    notice.text = Text(isFunction_ ? FunctionInstanceEditRejectedText : InstanceEditRejectedText);
+    notice.subText =
+        isCycle ? Text(isFunction_ ? FunctionInstanceParentCycleText : InstanceParentCycleText)
+                : Text::Format(Text(Invariant("{Title}: {Error}")),
+                               {{"Title", Text::FromValue(title)},
+                                {"Error", Text::FromValue(ErrorCodeName(error))}});
     notice.defaultState = ui::NotificationCompletionState::Fail;
     window_->Notify(Move(notice), !isCycle);
 }

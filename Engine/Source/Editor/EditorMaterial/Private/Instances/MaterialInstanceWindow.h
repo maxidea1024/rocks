@@ -7,6 +7,7 @@
 #include "../PlatformStats/MaterialPlatformStatsPanel.h"
 #include "../Preview/MaterialSettingsOpener.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
@@ -43,14 +44,18 @@ class MaterialEditorPreferences;
 class MaterialInstanceDetails;
 class MaterialInstanceEditing;
 class MaterialInstanceErrors;
+class MaterialApplyFlow;
+class MaterialDependencies;
 class MaterialPlatformChoice;
 class MaterialPreview;
 enum class MaterialPreviewNotice : uint8;
+struct MaterialPreviewValues;
 class PreviewSceneTab;
 class ShellAppliedEdits;
 class ShellAssetBrowsing;
 class ShellExtensions;
 struct AssetEditorArgs;
+struct MaterialApplyErrors;
 struct MaterialPlatforms;
 struct PanelSelfCheckContext;
 
@@ -79,6 +84,9 @@ struct MaterialInstanceWindowArgs {
 // 머티리얼 인스턴스 창이다(Docs/Design/MaterialEditor 15.5절 — UE FMaterialInstanceEditor). 왼쪽이
 // 미리보기, 오른쪽이 세부다. 편집은 바로 쿠킹되므로 Apply가 없다. 파라미터의 편집은
 // MaterialInstanceEditing이, 줄은 MaterialInstanceDetails가 한다.
+//
+// 머티리얼 함수 인스턴스도 이 창에서 고친다(15.7절 — UE도 같은 편집기다). 그때는 Apply해야 레벨에
+// 보이고, Platform Stats와 셰이더 수가 없다.
 //
 // 수명: SharedPtr로 만든다(명령과 경로 대화상자가 약하게 잡는다). 탭 내용은 독 영역이 쥐어 이
 // 객체보다 오래 살 수 있다. 문서를 닫기 전에 Release를 부른다. UI 스레드 전용이다.
@@ -115,6 +123,16 @@ public:
         return commands_;
     }
 
+    // 함수 인스턴스의 창인가다.
+    bool IsFunctionInstance() const noexcept {
+        return isFunction_;
+    }
+
+    // 적용한 상태다(머티리얼 인스턴스면 null).
+    const SharedPtr<MaterialApplyFlow>& Applying() const noexcept {
+        return apply_;
+    }
+
     // 미리보기다(툴바 문맥에서 창을 찾을 때와 시험).
     const SharedPtr<MaterialPreview>& Preview() const noexcept {
         return preview_;
@@ -133,7 +151,7 @@ public:
         return released_;
     }
 
-    // Platform Stats다(시험).
+    // Platform Stats다(함수 인스턴스면 null — 시험).
     const MaterialPlatformStatsPanel* PlatformStats() const noexcept {
         return platformStats_.Get();
     }
@@ -159,8 +177,9 @@ public:
     Result<AssetId> SaveSiblingTo(StringView path) noexcept;
     Result<AssetId> SaveChildTo(StringView path) noexcept;
 
-    // self-test 검사다: 파라미터가 있는 부모를 만들어 이 인스턴스에 두고, 세부와 거르기와 묶음
-    // 메뉴를 캡처한다. 에셋을 만들므로 버려도 되는 프로젝트에서만 한다. 부모는 그대로 둔다.
+    // self-test 검사다: 파라미터가 있는 부모(머티리얼이나 함수)를 만들어 이 인스턴스에 두고, 세부와
+    // 거르기와 묶음 메뉴를 캡처한다. 함수 인스턴스면 적용까지 한다. 에셋을 만들므로 버려도 되는
+    // 프로젝트에서만 한다. 부모는 그대로 둔다.
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
 private:
@@ -182,6 +201,13 @@ private:
     void UpdateErrors() noexcept;
     void ShowErrors() noexcept;
     MaterialPreviewNotice PreviewNotice() const noexcept;
+    // 함수 인스턴스의 적용한 상태와 미리보기 사본이다(MaterialInstanceWindowApply.cpp).
+    Result<void> BuildApply(const MaterialInstanceWindowArgs& args) noexcept;
+    Result<void> TrackPreviewSources() noexcept;
+    Result<void> ReadApplyErrors(MaterialApplyErrors& out) noexcept;
+    void UpdateApply() noexcept;
+    void ShowFunctionOutput() noexcept;
+    MaterialPreviewValues ReadPreviewValues() const noexcept;
     Result<void> BuildDocks(const MaterialInstanceWindowArgs& args) noexcept;
     Result<void> RegisterPreviewScene(const MaterialInstanceWindowArgs& args) noexcept;
     Result<void> BuildCommands(const MaterialInstanceWindowArgs& args) noexcept;
@@ -190,6 +216,7 @@ private:
     void ShowPasteProblem(Text text) noexcept;
     Result<void> AskPath(SaveKind kind) noexcept;
     void SaveTo(SaveKind kind, StringView path) noexcept;
+    Text SaveFailedText() const noexcept;
     void NotifySaved(AssetId asset) noexcept;
     Result<void> ReadPath(AssetId asset, String& out) const noexcept;
     // self-test 검사의 부분이다. 부모는 스칼라·색(한 묶음)·스위치·꺼진 가지의 텍스처를 가진다.
@@ -202,6 +229,8 @@ private:
     bool HasCheckOverrides(bool isOverridden) const noexcept;
     bool CheckGroupMenu(const PanelSelfCheckContext& context) noexcept;
     bool CheckPlatformStats(const PanelSelfCheckContext& context) noexcept;
+    // 함수 인스턴스의 편집을 적용한다.
+    bool CheckApply(const PanelSelfCheckContext& context) noexcept;
 
     Allocator& allocator_;
     EditorAssetSession* assets_ = nullptr;
@@ -219,12 +248,21 @@ private:
     SharedPtr<PreviewSceneTab> previewScene_;
     UniquePtr<MaterialInstanceEditing> editing_;
     SharedPtr<MaterialInstanceDetails> details_;
+    // 함수 인스턴스일 때만 있다. preview_가 가리키므로 preview_보다 나중에 놓는다.
+    SharedPtr<MaterialApplyFlow> apply_;
+    // 미리보기 사본을 만드는 데 쓴 에셋이다(사슬의 부모들과 함수).
+    UniquePtr<MaterialDependencies> previewSources_;
+    Array<AssetId> previewAssets_;
+    // 미리보기가 보이는 출력 노드와, 그것을 고른 때의 MaterialInstanceEditing::Revision이다.
+    Guid shownOutput_{};
+    uint64 outputRevision_ = 0;
     // editing_의 revision을 따른다. editing_보다 먼저 놓는다.
     UniquePtr<MaterialPlatformStatsPanel> platformStats_;
     UniquePtr<MaterialInstanceErrors> errors_;
     // 띠의 이름을 읽은 때의 색인이다.
     uint64 shownErrorsIndex_ = 0;
     Delegate<void(TypeId, AssetId)> openAsset_{};
+    bool isFunction_ = false;
     bool released_ = true;
 };
 

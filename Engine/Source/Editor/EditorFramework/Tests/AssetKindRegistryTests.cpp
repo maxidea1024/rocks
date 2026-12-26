@@ -540,11 +540,14 @@ TEST(ShellAssetKinds_TableRowsAreDistinctAndNamed) {
             Span<const char>(rows[at].toolName.Data(), rows[at].toolName.ByteCount())));
         CHECK(!Text(rows[at].displayName).IsEmpty());
         CHECK(!rows[at].icon.IsNull());
-        // LevelAsset은 ShellLevels 몫, Material은 EditorMaterial 몫, StaticMesh·SkeletalMesh는
+        // LevelAsset은 ShellLevels 몫, Material 넷은 EditorMaterial 몫, StaticMesh·SkeletalMesh는
         // EditorMesh 몫, 텍스처 다섯은 EditorTexture 몫이다(겹치면 그 등록이 AlreadyExists —
         // MaterialEditor 5.8절·MeshEditor 6.4절·TextureEditor 7.3절).
         CHECK(rows[at].toolName != "LevelAsset");
         CHECK(rows[at].toolName != "Material");
+        CHECK(rows[at].toolName != "MaterialInstance");
+        CHECK(rows[at].toolName != "MaterialFunction");
+        CHECK(rows[at].toolName != "MaterialFunctionInstance");
         CHECK(rows[at].toolName != "StaticMesh");
         CHECK(rows[at].toolName != "SkeletalMesh");
         CHECK(rows[at].toolName != "Texture2D");

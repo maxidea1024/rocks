@@ -49,6 +49,12 @@ SharedPtr<GraphFindResults> OpenMaterialFindResults(const WeakPtr<ui::DockManage
 //   (void)list.Map(StatsCommand, MaterialTabToggle(docks, StatsTab));
 ui::CommandAction MaterialTabToggle(const WeakPtr<ui::DockManager>& docks, StringView tab) noexcept;
 
+// 창의 편집을 적용하는 명령의 동작이다. 적용할 것이 있을 때만 켜진다. 창을 놓으면 꺼진다.
+//
+// 사용 예:
+//   (void)list.Map(MaterialEditorApplyCommand, MaterialApplyAction(apply));
+ui::CommandAction MaterialApplyAction(const WeakPtr<MaterialApplyFlow>& apply) noexcept;
+
 // 머티리얼 편집기 창 명령 목록을 만든다(Docs/Design/MaterialEditor 5.8절 ME1c2 세부 3): Home·연결선
 // Curve·Line은 캔버스에, Search, Stats, Platform Stats는 자기 탭에 잇는다(10.2절 MEF2, 11.2절
 // MES9). Stats는 독 영역이 있는 동안 켜진다. Apply는 적용할 것이 있을 때만 켜진다(12.4절). 나머지는

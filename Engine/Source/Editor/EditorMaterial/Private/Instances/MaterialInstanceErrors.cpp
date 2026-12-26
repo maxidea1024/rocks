@@ -5,6 +5,7 @@
 #include "MaterialInstanceErrors.h"
 
 #include "../EditorMaterialLog.h"
+#include "../Functions/MaterialFunctionInstanceStandIn.h"
 #include "MaterialInstanceAssets.h"
 #include "MaterialInstancePreview.h"
 
@@ -14,6 +15,10 @@
 #include <Core/Text/StringBuilder.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialFunction.generated.h>
+#include <Material/MaterialFunction.h>
+#include <Material/MaterialFunctionInstance.generated.h>
+#include <Material/MaterialFunctionInstance.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceParameters.h>
@@ -30,8 +35,10 @@ constexpr usize ErrorInlineBytes = 256;
 } // namespace
 
 MaterialInstanceErrors::MaterialInstanceErrors(Allocator& allocator,
-                                               const MaterialDiagnosis::Sources& sources) noexcept
-    : allocator_(allocator), sources_(sources), diagnosis_(allocator, sources), first_(allocator) {
+                                               const MaterialDiagnosis::Sources& sources,
+                                               MaterialFunctionInstanceStandIn* standIn) noexcept
+    : allocator_(allocator), sources_(sources), standIn_(standIn), diagnosis_(allocator, sources),
+      first_(allocator) {
 }
 
 MaterialInstanceErrors::~MaterialInstanceErrors() noexcept = default;
@@ -68,8 +75,7 @@ bool MaterialInstanceErrors::Update(uint64 revision) noexcept {
                          "The shader errors of the material instance could not be read ({Error})",
                          ErrorCodeName(read.Error()));
         }
-    } else if (ReadMaterialInstancePreview(sources_.packages, sources_.material).problem ==
-               MaterialPreviewProblem::None) {
+    } else if (HasReadableParent()) {
         Log::Warning(LogEditorMaterial,
                      "The material instance could not be checked for shader errors ({Error})",
                      ErrorCodeName(diagnosed.Error()));
@@ -111,7 +117,60 @@ Result<void> MaterialInstanceErrors::Read() noexcept {
     return first_.TryAssign(text.View());
 }
 
+bool MaterialInstanceErrors::HasReadableParent() const noexcept {
+    if (standIn_ != nullptr) {
+        // 함수를 읽지 못했으면 부모 탓이다.
+        return !standIn_->Function().IsNull();
+    }
+
+    return ReadMaterialInstancePreview(sources_.packages, sources_.material).problem ==
+           MaterialPreviewProblem::None;
+}
+
+Result<void> MaterialInstanceErrors::FindFunctionOwner() noexcept {
+    ObjectRegistry& registry = sources_.packages.Registry();
+    const ObjectAccessContext access = sources_.packages.Access();
+    const Span<const AssetId> assets = standIn_->Assets();
+    if (assets.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto lease = registry.Resolve<MaterialInstance>(access, standIn_->Instance());
+    auto own = lease ? lease.Value().Get() : Result<MaterialInstance*>::Failure(lease.Error());
+    if (!own) {
+        return Result<void>::Failure(own.Error());
+    }
+
+    if (HasMaterialStaticVariantOverrides(*own.Value())) {
+        return Result<void>::Success();
+    }
+
+    // 부모 함수 인스턴스들은 하나로 합쳐 두었으므로 그 가운데 누구의 값인지는 가리지 않고 가장
+    // 가까운 부모를 연다.
+    const bool hasParents = assets.Size() > 1;
+    bool isParents = false;
+    if (hasParents) {
+        auto parentLease = registry.Resolve<MaterialInstance>(access, own.Value()->parent.Handle());
+        auto parents = parentLease ? parentLease.Value().Get()
+                                   : Result<MaterialInstance*>::Failure(parentLease.Error());
+        if (!parents) {
+            return Result<void>::Failure(parents.Error());
+        }
+
+        isParents = HasMaterialStaticVariantOverrides(*parents.Value());
+    }
+
+    owner_ = isParents ? assets[0] : assets[assets.Size() - 1];
+    ownerType_ =
+        isParents ? ObjectTypeIdOf<MaterialFunctionInstance>() : ObjectTypeIdOf<MaterialFunction>();
+    return Result<void>::Success();
+}
+
 Result<void> MaterialInstanceErrors::FindOwner() noexcept {
+    if (standIn_ != nullptr) {
+        return FindFunctionOwner();
+    }
+
     ObjectRegistry& registry = sources_.packages.Registry();
     const ObjectAccessContext access = sources_.packages.Access();
     ObjectHandle at = sources_.material;

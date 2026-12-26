@@ -5,6 +5,8 @@
 #include "MaterialInstanceEditing.h"
 
 #include "../EditorMaterialLog.h"
+#include "../Functions/MaterialFunctionInstanceSettings.h"
+#include "../Functions/MaterialFunctionInstanceStandIn.h"
 #include "MaterialInstanceAssets.h"
 #include "MaterialInstanceRows.h"
 
@@ -17,6 +19,8 @@
 #include <EditorMaterial/MaterialParameterObject.generated.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialFunctionInstance.generated.h>
+#include <Material/MaterialFunctionInstance.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceParameters.h>
@@ -55,6 +59,7 @@ constexpr ContextId MaterialInstanceProxyContext{0x4d4950524f585931, 1};
 constexpr StringView ResetTitle = "Reset to Default";
 constexpr StringView RemoveUnknownTitle = "Remove Unused Parameter Overrides";
 constexpr StringView ParentField = "parent";
+constexpr StringView FunctionParentField = "functionParent";
 constexpr StringView AssetIdField = "assetId";
 
 // 값이 결과에 닿는 파라미터를 바꾸는 종류다(줄이 숨거나 나타난다).
@@ -169,6 +174,25 @@ Result<void> MaterialInstanceEditing::Start(EditDocument& document,
     }
 
     auto started = [&]() noexcept -> Result<void> {
+        if (assets.Resolve<MaterialFunctionInstance>(packages_.Access(), instance)) {
+            const Result<AssetId> asset = MaterialAssetIdOf(packages_, instance);
+            if (!asset) {
+                return Result<void>::Failure(asset.Error());
+            }
+
+            auto standIn = UniquePtr<MaterialFunctionInstanceStandIn>::TryMake(
+                allocator_, allocator_,
+                MaterialFunctionInstanceStandIn::Sources{.packages = packages_,
+                                                         .instance = instance,
+                                                         .asset = asset.Value(),
+                                                         .applied = applied_});
+            if (!standIn) {
+                return Result<void>::Failure(standIn.Error());
+            }
+
+            standIn_ = Move(standIn.Value());
+        }
+
         RegistryOptions options;
         options.names = assets.Names();
         auto objects = UniquePtr<ObjectRegistry>::TryMake(allocator_, allocator_, assets.Types(),
@@ -205,14 +229,21 @@ Result<void> MaterialInstanceEditing::Start(EditDocument& document,
         }
 
         proxyCommands_ = Move(commands.Value());
-        PropertyPathBuffer parent;
-        if (auto parsed = ParsePropertyPath(*objects_, objects_->OwnerAccess(),
-                                            document_->Settings(), ParentField, parent);
-            !parsed) {
-            return parsed;
+        const struct {
+            StringView name;
+            Guid& id;
+        } parents[] = {{ParentField, parentField_}, {FunctionParentField, functionParentField_}};
+        for (const auto& parent : parents) {
+            PropertyPathBuffer path;
+            if (auto parsed = ParsePropertyPath(*objects_, objects_->OwnerAccess(),
+                                                document_->Settings(), parent.name, path);
+                !parsed) {
+                return parsed;
+            }
+
+            parent.id = path.View().steps[0].fieldId;
         }
 
-        parentField_ = parent.View().steps[0].fieldId;
         if (auto added = document_->History().AddListener(*this); !added) {
             return added;
         }
@@ -262,6 +293,8 @@ void MaterialInstanceEditing::Stop() noexcept {
 
         objects_ = nullptr;
     }
+
+    standIn_ = nullptr;
 }
 
 Span<const MaterialInstanceRow> MaterialInstanceEditing::Rows() const noexcept {
@@ -371,7 +404,9 @@ Result<void> MaterialInstanceEditing::CollectChanges(PreparedWrite& write) noexc
             compared = document_->Visit<MaterialInstanceObject>(
                 document_->StoredSettings(), [&](const MaterialInstanceObject& stored) noexcept {
                     write.settings = !SameMaterialSettings(shown, stored);
-                    write.parentChanged = !(shown.parent.assetId == stored.parent.assetId);
+                    write.parentChanged =
+                        !(shown.parent.assetId == stored.parent.assetId) ||
+                        !(shown.functionParent.assetId == stored.functionParent.assetId);
                     if (!write.settings) {
                         return;
                     }
@@ -387,6 +422,10 @@ Result<void> MaterialInstanceEditing::CollectChanges(PreparedWrite& write) noexc
 }
 
 Result<void> MaterialInstanceEditing::CheckParent(ObjectHandle parent) const noexcept {
+    if (standIn_ != nullptr) {
+        return CheckFunctionInstanceParent(packages_, instance_, parent);
+    }
+
     ObjectRegistry& registry = packages_.Registry();
     const ObjectAccessContext access = packages_.Access();
     ObjectHandle current = parent;
@@ -437,7 +476,17 @@ Result<void> MaterialInstanceEditing::Prepare(PreparedWrite& write) noexcept {
     if (auto visited = document_->Visit<MaterialInstanceObject>(
             document_->Settings(),
             [&](const MaterialInstanceObject& settings) noexcept {
-                opened = OpenMaterialSettingAssets(packages_, settings, write.settingAssets);
+                if (standIn_ == nullptr) {
+                    opened = OpenMaterialSettingAssets(packages_, settings, write.settingAssets);
+                    return;
+                }
+
+                const auto parent = OpenMaterialAsset(packages_, settings.functionParent.assetId);
+                if (parent) {
+                    write.settingAssets.parent = parent.Value();
+                } else {
+                    opened = Result<void>::Failure(parent.Error());
+                }
             });
         !visited) {
         return visited;
@@ -522,12 +571,17 @@ Result<void> MaterialInstanceEditing::WriteInside(const PreparedWrite& write, St
             Result<bool> written = Result<bool>::Success(false);
             auto visited = document_->Visit<MaterialInstanceObject>(
                 document_->Settings(), [&](const MaterialInstanceObject& settings) noexcept {
-                    written =
-                        WriteMaterialSettings(packages_, instance, settings, write.settingAssets);
+                    written = standIn_ != nullptr
+                                  ? WriteFunctionInstanceSettings(packages_, instance, settings,
+                                                                  write.settingAssets.parent)
+                                  : WriteMaterialSettings(packages_, instance, settings,
+                                                          write.settingAssets);
                 });
             return visited ? Move(written) : Result<bool>::Failure(visited.Error());
         });
-    if (auto edited = Edit(MaterialSettingFields(), title, transaction, body); !edited) {
+    const Span<const StringView> fields =
+        standIn_ != nullptr ? FunctionInstanceSettingFields() : MaterialSettingFields();
+    if (auto edited = Edit(fields, title, transaction, body); !edited) {
         return edited;
     }
 
@@ -536,8 +590,7 @@ Result<void> MaterialInstanceEditing::WriteInside(const PreparedWrite& write, St
 
 Result<void> MaterialInstanceEditing::MoveOverrides(StringView title, uint64 transaction) noexcept {
     MaterialInstanceRows listed(allocator_);
-    if (auto made = ListMaterialInstanceRows(packages_, catalog_, instance_, listed, applied_);
-        !made) {
+    if (auto made = ListRows(listed); !made) {
         // 새 부모를 읽을 수 없어도 부모는 바꾼다. override는 그대로 남고 창이 원인을 보인다.
         return made.Error() == ErrorCode::OutOfMemory ? Move(made) : Result<void>::Success();
     }
@@ -814,9 +867,40 @@ void MaterialInstanceEditing::Flush() noexcept {
     }
 }
 
+Result<ObjectHandle> MaterialInstanceEditing::OpenSource(bool isWhole) noexcept {
+    if (standIn_ == nullptr) {
+        return Result<ObjectHandle>::Success(instance_);
+    }
+
+    return isWhole ? standIn_->Refresh() : standIn_->RefreshValues();
+}
+
+AppliedAssetReader* MaterialInstanceEditing::SourceReader() const noexcept {
+    return standIn_ != nullptr ? standIn_->Reader() : applied_;
+}
+
+ObjectHandle MaterialInstanceEditing::SourceFunction() const noexcept {
+    return standIn_ != nullptr ? instance_ : ObjectHandle{};
+}
+
+Result<void> MaterialInstanceEditing::ListRows(MaterialInstanceRows& listed) noexcept {
+    const Result<ObjectHandle> source = OpenSource(true);
+    auto made = source ? ListMaterialInstanceRows(packages_, catalog_, source.Value(), listed,
+                                                  SourceReader(), SourceFunction())
+                       : Result<void>::Failure(source.Error());
+    if (standIn_ != nullptr) {
+        // 부모 함수 인스턴스는 임시 인스턴스의 목록에 없다.
+        if (auto kept = listed.assets.TryAppend(standIn_->Assets()); !kept) {
+            return kept;
+        }
+    }
+
+    return made;
+}
+
 bool MaterialInstanceEditing::ReadRows() noexcept {
     MaterialInstanceRows listed(allocator_);
-    const auto made = ListMaterialInstanceRows(packages_, catalog_, instance_, listed, applied_);
+    const auto made = ListRows(listed);
     if (made.Error() == ErrorCode::Busy) {
         return false;
     }
@@ -880,7 +964,10 @@ Result<bool> MaterialInstanceEditing::TakeRows(MaterialInstanceRows& listed) noe
 }
 
 bool MaterialInstanceEditing::ReadValues() noexcept {
-    auto read = ReadMaterialInstanceRowValues(packages_, instance_, document_->Rows(), applied_);
+    const Result<ObjectHandle> source = OpenSource(false);
+    auto read = source ? ReadMaterialInstanceRowValues(packages_, source.Value(), document_->Rows(),
+                                                       SourceReader(), SourceFunction())
+                       : Result<void>::Failure(source.Error());
     if (read) {
         read = ReadSettings();
     }
@@ -902,7 +989,7 @@ bool MaterialInstanceEditing::ReadValues() noexcept {
 
 Result<void> MaterialInstanceEditing::ReadSettings() noexcept {
     ObjectHandle parent;
-    {
+    if (standIn_ == nullptr) {
         auto lease = packages_.Registry().Resolve<MaterialInstance>(packages_.Access(), instance_);
         if (!lease) {
             return Result<void>::Failure(lease.Error());
@@ -931,7 +1018,7 @@ Result<void> MaterialInstanceEditing::ReadSettings() noexcept {
 
             (void)document_->Visit<MaterialInstanceObject>(
                 document_->Settings(), [&](MaterialInstanceObject& shown) noexcept {
-                    read = ReadMaterialSettings(packages_, instance_, inherited, shown);
+                    read = ReadOwnSettings(inherited, shown);
                 });
         });
     if (!visited || !read) {
@@ -941,13 +1028,25 @@ Result<void> MaterialInstanceEditing::ReadSettings() noexcept {
     return ReadStoredSettings();
 }
 
+Result<void> MaterialInstanceEditing::ReadOwnSettings(const MaterialInstanceObject& inherited,
+                                                      MaterialInstanceObject& out) noexcept {
+    if (standIn_ == nullptr) {
+        return ReadMaterialSettings(packages_, instance_, inherited, out);
+    }
+
+    // UE는 쓰임이 일반이면 부모를 숨긴다. 부모가 없으면 고를 수 있게 보인다.
+    const auto& usage = standIn_->Usage();
+    const bool showsParent = !usage || *usage != material::MaterialFunctionUsage::General;
+    return ReadFunctionInstanceSettings(packages_, instance_, showsParent, out);
+}
+
 Result<void> MaterialInstanceEditing::ReadStoredSettings() noexcept {
     Result<void> read = Result<void>::Success();
     const auto visited = document_->Visit<MaterialInstanceObject>(
         document_->InheritedSettings(), [&](const MaterialInstanceObject& inherited) noexcept {
             (void)document_->Visit<MaterialInstanceObject>(
                 document_->StoredSettings(), [&](MaterialInstanceObject& stored) noexcept {
-                    read = ReadMaterialSettings(packages_, instance_, inherited, stored);
+                    read = ReadOwnSettings(inherited, stored);
                 });
         });
     return visited ? Move(read) : Result<void>::Failure(visited.Error());
@@ -1018,7 +1117,7 @@ bool MaterialInstanceEditing::Differs(ObjectHandle target, const PropertyPath& p
     }
 
     if (target != document_->Settings() || path.steps.IsEmpty() ||
-        path.steps[0].fieldId == parentField_) {
+        path.steps[0].fieldId == parentField_ || path.steps[0].fieldId == functionParentField_) {
         return false;
     }
 
@@ -1233,6 +1332,11 @@ Result<void> MaterialInstanceEditing::RemoveUnknownOverrides() noexcept {
 
     Array<StringView> fields(allocator_);
     for (const material::MaterialParameterType type : MaterialParameterOverrideTypes()) {
+        // 함수 인스턴스에는 그 필드가 없다.
+        if (standIn_ != nullptr && type == material::MaterialParameterType::DynamicBool) {
+            continue;
+        }
+
         if (auto added = fields.TryPushBack(MaterialParameterOverrideField(type)); !added) {
             return added;
         }

@@ -5,6 +5,7 @@
 #include "MaterialInstanceWindow.h"
 
 #include "../EditorMaterialLog.h"
+#include "../Functions/MaterialFunctionInstanceStandIn.h"
 #include "../NodeTitles/MaterialAssetTitles.h"
 #include "../Preview/MaterialPreview.h"
 #include "MaterialInstanceEditing.h"
@@ -35,12 +36,19 @@ constexpr TextLiteral InstanceParentErrorsText =
     Loc("MaterialEditor.Instance.ParentHasErrors", "The parent material has errors.");
 constexpr TextLiteral InstanceSharedErrorsText =
     Loc("MaterialEditor.Instance.ShadersHaveErrors", "The shaders of this material have errors.");
+constexpr TextLiteral FunctionInstanceErrorsText =
+    Loc("MaterialEditor.FunctionInstance.HasErrors", "This material function instance has errors.");
+constexpr TextLiteral FunctionInstanceParentErrorsText =
+    Loc("MaterialEditor.FunctionInstance.ParentHasErrors", "The parent function has errors.");
+constexpr TextLiteral FunctionInstanceSharedErrorsText =
+    Loc("MaterialEditor.FunctionInstance.ShadersHaveErrors",
+        "The shaders of this material function have errors.");
 constexpr TextLiteral InstanceMoreErrorsText =
     Loc("MaterialEditor.Instance.MoreErrors", "{First} (and {Count} more)",
         {.note = "First is the first shader error. Count is the number of the other errors."});
-constexpr TextLiteral InstanceOpenOwnerText =
-    Loc("MaterialEditor.Instance.OpenErrorOwner", "Open {Name}",
-        {.note = "A link that opens the parent material. Name is the name of that asset."});
+constexpr TextLiteral InstanceOpenOwnerText = Loc(
+    "MaterialEditor.Instance.OpenErrorOwner", "Open {Name}",
+    {.note = "A link that opens the parent material or function. Name is the name of that asset."});
 constexpr TextLiteral InstanceOpenParentText =
     Loc("MaterialEditor.Instance.OpenErrorParent", "Open Parent");
 
@@ -59,7 +67,10 @@ Result<void> MaterialInstanceWindow::BuildErrors(const MaterialInstanceWindowArg
                                    .material = instance_,
                                    .target = *args.target,
                                    .shaders = &shader::DevelopmentMaterialBundles(),
-                                   .applied = args.editor->appliedEdits});
+                                   .applied = args.editor->appliedEdits,
+                                   .edited = isFunction_ ? asset_ : AssetId{},
+                                   .standIn = editing_->StandIn()},
+        editing_->StandIn());
     if (!errors) {
         return Result<void>::Failure(errors.Error());
     }
@@ -96,9 +107,12 @@ void MaterialInstanceWindow::ShowErrors() noexcept {
                                    : Text::Format(Text(InstanceMoreErrorsText),
                                                   {{"First", first.Clone()}, {"Count", others}});
         const AssetId owner = errors_->Owner();
-        alert.message = Text(!errors_->IsOwnerKnown() ? InstanceSharedErrorsText
-                             : owner.IsNull()         ? InstanceErrorsText
-                                                      : InstanceParentErrorsText);
+        const TextLiteral& shared =
+            isFunction_ ? FunctionInstanceSharedErrorsText : InstanceSharedErrorsText;
+        const TextLiteral& own = isFunction_ ? FunctionInstanceErrorsText : InstanceErrorsText;
+        const TextLiteral& parent =
+            isFunction_ ? FunctionInstanceParentErrorsText : InstanceParentErrorsText;
+        alert.message = Text(!errors_->IsOwnerKnown() ? shared : owner.IsNull() ? own : parent);
         if (!owner.IsNull() && openAsset_.IsBound()) {
             String name(allocator_);
             const auto named = ReadMaterialAssetName(allocator_, assets_->Service().Index(),
@@ -116,7 +130,8 @@ void MaterialInstanceWindow::ShowErrors() noexcept {
         }
     }
 
-    preview_->SetShaderCount(errors_->ShaderCount());
+    // 함수는 부르는 머티리얼에서 컴파일하므로 셰이더 수가 뜻이 없다(UE에도 없다).
+    preview_->SetShaderCount(isFunction_ ? 0 : errors_->ShaderCount());
     preview_->Viewport()->SetAlert(Move(alert));
 }
 

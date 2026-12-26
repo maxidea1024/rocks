@@ -30,13 +30,13 @@ struct MaterialHierarchyItem {
 };
 
 // 머티리얼이나 인스턴스의 위와 아래다(Docs/Design/MaterialEditor 15.5a절 — UE
-// RebuildInheritanceList).
+// RebuildInheritanceList). 함수와 함수 인스턴스도 같다(15.7절).
 struct MaterialHierarchy {
     explicit MaterialHierarchy(Allocator& allocator) noexcept
         : parents(allocator), instances(allocator) {
     }
 
-    // 맨 위 머티리얼부터 바로 위의 부모까지다. 머티리얼이면 비었다.
+    // 맨 위 머티리얼이나 함수부터 바로 위의 부모까지다. 인스턴스가 아니면 비었다.
     Array<MaterialHierarchyItem> parents;
     // 부모가 이 에셋인 인스턴스다(이름 순). 손자는 들지 않는다.
     Array<MaterialHierarchyItem> instances;

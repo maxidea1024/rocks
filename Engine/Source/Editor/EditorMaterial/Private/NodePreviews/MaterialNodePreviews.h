@@ -46,7 +46,7 @@ namespace rocks::editor {
 
 class AppliedAssetReader;
 class MaterialEditorPreferences;
-class MaterialFunctionStandIn;
+class MaterialStandIn;
 class MaterialNodePicture;
 
 // 머티리얼 창 하나의 노드 그림이다(Docs/Design/MaterialEditor 12.5b절 — UE
@@ -92,7 +92,7 @@ public:
         // 이 창이 고치는 에셋이다. 늘 열린 판을 읽는다.
         AssetId edited{};
         // material이 함수일 때 대신 번역할 임시 머티리얼이다(머티리얼이면 null). Stop까지 산다.
-        MaterialFunctionStandIn* standIn = nullptr;
+        MaterialStandIn* standIn = nullptr;
     };
 
     MaterialNodePreviews(Allocator& allocator, Args&& args) noexcept;

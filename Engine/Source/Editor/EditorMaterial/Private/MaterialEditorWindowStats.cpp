@@ -7,6 +7,7 @@
 #include "Apply/MaterialApplyFlow.h"
 #include "Code/MaterialCodeTab.h"
 #include "EditorMaterialLog.h"
+#include "Functions/MaterialFunctionStandIn.h"
 #include "GraphTools/MaterialGraphTools.h"
 #include "MaterialDiagnosis.h"
 #include "MaterialEditorCommands.h"

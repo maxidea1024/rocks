@@ -5,6 +5,7 @@
 #include "MaterialInstanceWindow.h"
 
 #include "../EditorMaterialLog.h"
+#include "../Functions/MaterialFunctionInstanceSettings.h"
 #include "MaterialInstanceCreation.h"
 #include "MaterialInstanceDetails.h"
 #include "MaterialInstanceEditing.h"
@@ -36,6 +37,8 @@ constexpr TextLiteral InstanceSaveTitleText =
     Loc("MaterialEditor.Instance.SaveTitle", "Save Asset As");
 constexpr TextLiteral InstanceSaveFailedText =
     Loc("MaterialEditor.Instance.SaveFailed", "The material instance was not saved");
+constexpr TextLiteral FunctionInstanceSaveFailedText = Loc(
+    "MaterialEditor.FunctionInstance.SaveFailed", "The material function instance was not saved");
 constexpr TextLiteral InstancePathTakenText =
     Loc("MaterialEditor.Instance.PathTaken", "An asset already exists at {Path}.");
 constexpr TextLiteral InstanceSavedText = Loc("MaterialEditor.Instance.Saved", "Saved {Name}");
@@ -72,7 +75,9 @@ Result<void> MaterialInstanceWindow::AskPath(SaveKind kind) noexcept {
     // UE처럼 형제는 부모의, 자식은 이 인스턴스의 이름과 폴더에서 시작한다.
     AssetId base = asset_;
     if (kind == SaveKind::Sibling) {
-        const Result<AssetId> parent = ReadMaterialInstanceParent(assets_->Packages(), instance_);
+        const Result<AssetId> parent =
+            isFunction_ ? ReadFunctionInstanceParent(assets_->Packages(), instance_)
+                        : ReadMaterialInstanceParent(assets_->Packages(), instance_);
         if (parent && !parent.Value().IsNull()) {
             base = parent.Value();
         }
@@ -101,12 +106,15 @@ Result<void> MaterialInstanceWindow::AskPath(SaveKind kind) noexcept {
                    "The path of the new material instance could not be asked for ({Error})",
                    ErrorCodeName(asked.Error()));
         if (window_ != nullptr) {
-            window_->ShowError(Text(InstanceSaveFailedText),
-                               Text::FromValue(ErrorCodeName(asked.Error())));
+            window_->ShowError(SaveFailedText(), Text::FromValue(ErrorCodeName(asked.Error())));
         }
     }
 
     return asked;
+}
+
+Text MaterialInstanceWindow::SaveFailedText() const noexcept {
+    return Text(isFunction_ ? FunctionInstanceSaveFailedText : InstanceSaveFailedText);
 }
 
 void MaterialInstanceWindow::SaveTo(SaveKind kind, StringView path) noexcept {
@@ -122,11 +130,10 @@ void MaterialInstanceWindow::SaveTo(SaveKind kind, StringView path) noexcept {
     }
 
     if (window_ != nullptr) {
-        window_->ShowError(
-            Text(InstanceSaveFailedText),
-            made.Error() == ErrorCode::AlreadyExists
-                ? Text::Format(Text(InstancePathTakenText), {{"Path", Text::FromValue(path)}})
-                : Text::FromValue(ErrorCodeName(made.Error())));
+        window_->ShowError(SaveFailedText(), made.Error() == ErrorCode::AlreadyExists
+                                                 ? Text::Format(Text(InstancePathTakenText),
+                                                                {{"Path", Text::FromValue(path)}})
+                                                 : Text::FromValue(ErrorCodeName(made.Error())));
     }
 }
 

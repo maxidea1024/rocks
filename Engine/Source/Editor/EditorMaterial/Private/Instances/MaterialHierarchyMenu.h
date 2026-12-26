@@ -55,8 +55,6 @@ public:
         StringView menu;
         // 부모 사슬도 보인다(인스턴스 창).
         bool showsParents = false;
-        // MenuEntryDesc::isShown이다(함수 창에는 콤보가 없다).
-        Delegate<bool(const MenuFillContext&)> isShown{};
     };
 
     MaterialHierarchyMenu(Allocator& allocator, const Shell& shell) noexcept

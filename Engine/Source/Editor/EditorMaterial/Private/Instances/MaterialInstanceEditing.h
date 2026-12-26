@@ -32,6 +32,8 @@ class MaterialCookCatalog;
 namespace rocks::editor {
 
 class AppliedAssetReader;
+class MaterialFunctionInstanceStandIn;
+class MaterialInstanceObject;
 struct MaterialInstanceRows;
 
 // 머티리얼 인스턴스를 속성처럼 고치게 한다(Docs/Design/MaterialEditor 15.5절). 인스턴스는 덮은
@@ -49,6 +51,8 @@ struct MaterialInstanceRows;
 //   - 에셋이 다른 길로 바뀌거나(undo·redo) 부모·함수가 바뀌면 줄을 다시 만든다. 부른 쪽이
 //   프레임마다
 //     Flush를 부른다.
+//   - 함수 인스턴스도 고친다(15.7절). 임시 인스턴스(StandIn)에서 줄과 물려받은 값을 읽고 함수
+//     인스턴스에 쓴다. 속성은 부모 함수와 미리보기 메시뿐이다.
 //   - 쓰지 못한 편집은 Error 로그와 SetOnRejected 통지를 내고 화면을 인스턴스의 값으로 되돌린다.
 //
 // 수명: packages·catalog·commands와 Start에 준 문서보다 먼저 부순다. 소유 스레드 전용이다.
@@ -78,9 +82,9 @@ public:
     MaterialInstanceEditing(const MaterialInstanceEditing&) = delete;
     MaterialInstanceEditing& operator=(const MaterialInstanceEditing&) = delete;
 
-    // document(에셋 문서)의 instance에 잇고 첫 줄을 만든다. 부모를 읽지 못해도 시작한다(ListError).
-    // 오류: 두 번째 호출 AlreadyExists, 에셋 Registry에 Name pool이 없음
-    // InvalidArgument, 할당·구독 실패. 실패하면 시작하지 않은 상태다.
+    // document(에셋 문서)의 instance(MaterialInstance나 MaterialFunctionInstance)에 잇고 첫 줄을
+    // 만든다. 부모를 읽지 못해도 시작한다(ListError). 오류: 두 번째 호출 AlreadyExists, 에셋
+    // Registry에 Name pool이 없음 InvalidArgument, 할당·구독 실패. 실패하면 시작하지 않은 상태다.
     Result<void> Start(EditDocument& document, ObjectHandle instance) noexcept;
 
     // 대리 객체의 문서와 명령이다(Start 성공 뒤).
@@ -95,6 +99,11 @@ public:
     // 속성 객체(MaterialInstanceObject)다. 문서가 있는 동안 같다.
     ObjectHandle Settings() const noexcept {
         return document_->Settings();
+    }
+
+    // 함수 인스턴스를 대신하는 임시 객체다(머티리얼 인스턴스면 null). Flush가 다시 채운다.
+    MaterialFunctionInstanceStandIn* StandIn() const noexcept {
+        return standIn_.Get();
     }
 
     // 지금 줄이다. 값 칸이 없는 줄도 있다. 줄이 바뀌면(SetOnRowsChanged) 다시 읽는다.
@@ -210,6 +219,15 @@ private:
     // 물려받은 속성의 path 값을 보이는 속성에 쓴다.
     Result<void> CopyInherited(const PropertyPath& path) noexcept;
 
+    // 줄과 값을 읽을 MaterialInstance다. 함수 인스턴스면 그 임시 인스턴스를 먼저 채운다. isWhole이
+    // 거짓이면 이 인스턴스의 값만 옮긴다.
+    Result<ObjectHandle> OpenSource(bool isWhole) noexcept;
+    // OpenSource의 객체가 기대는 에셋을 읽는 길이다.
+    AppliedAssetReader* SourceReader() const noexcept;
+    // 대신 읽는 함수 인스턴스다(머티리얼 인스턴스면 null).
+    ObjectHandle SourceFunction() const noexcept;
+    // 지금 부모의 줄을 만든다. 실패해도 listed.assets는 그때까지 읽은 것이다.
+    Result<void> ListRows(MaterialInstanceRows& listed) noexcept;
     // 줄을 다시 만들고 값을 읽는다. 다른 쪽이 에셋을 잡고 있으면 거짓이다(다음에 다시 한다).
     bool ReadRows() noexcept;
     // listed의 줄로 바꾼다. 화면이 달라져야 하면 참이다. 오류: MaterialInstanceDocument::Replace.
@@ -217,6 +235,9 @@ private:
     // 줄은 그대로 두고 값만 다시 읽는다.
     bool ReadValues() noexcept;
     Result<void> ReadSettings() noexcept;
+    // 인스턴스의 속성을 out에 읽는다. 덮지 않은 속성은 inherited의 값이다.
+    Result<void> ReadOwnSettings(const MaterialInstanceObject& inherited,
+                                 MaterialInstanceObject& out) noexcept;
     // 맞춘 속성만 인스턴스에서 다시 읽는다.
     Result<void> ReadStoredSettings() noexcept;
     // 줄의 값을 값 객체에 보인다.
@@ -240,8 +261,10 @@ private:
     // 에셋 문서다.
     EditDocument* owner_ = nullptr;
     ObjectHandle instance_{};
-    // MaterialInstanceObject::parent의 필드다.
+    UniquePtr<MaterialFunctionInstanceStandIn> standIn_;
+    // MaterialInstanceObject의 parent와 functionParent 필드다.
     Guid parentField_{};
+    Guid functionParentField_{};
     UniquePtr<ObjectRegistry> objects_;
     UniquePtr<MaterialInstanceDocument> document_;
     UniquePtr<EditDocuments> proxyDocuments_;

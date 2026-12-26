@@ -46,7 +46,7 @@ namespace rocks::editor {
 
 class AppliedAssetReader;
 class MaterialAssetTitles;
-class MaterialFunctionStandIn;
+class MaterialStandIn;
 
 // 번역 결과(IR)에서 센 자원 수다. 셰이더 명령 수가 아니다.
 struct MaterialStatistics {
@@ -102,7 +102,7 @@ public:
     struct Sources {
         EditorPackageSet& packages;
         const MaterialCookCatalog& catalog;
-        // Material이나 MaterialInstance, MaterialFunction(standIn과 함께) 객체다. 인스턴스면
+        // Material이나 MaterialInstance다(standIn이 있으면 보지 않는다). 인스턴스면
         // 물려받은 그래프를 자기 static 값으로 본다. 노드는 사슬 끝 머티리얼의 것이다.
         ObjectHandle material{};
         material::MaterialTranslationTarget target{};
@@ -115,9 +115,9 @@ public:
         AppliedAssetReader* applied = nullptr;
         // 이 창이 고치는 에셋이다. 늘 열린 판을 읽는다.
         AssetId edited{};
-        // material이 함수일 때 대신 번역할 임시 머티리얼이다(머티리얼이면 null). edited는 함수의
-        // 에셋이다. 이 객체보다 오래 산다.
-        MaterialFunctionStandIn* standIn = nullptr;
+        // 함수나 함수 인스턴스를 대신 번역할 임시 객체다(머티리얼과 머티리얼 인스턴스면 null). 이
+        // 객체보다 오래 산다.
+        MaterialStandIn* standIn = nullptr;
     };
 
     MaterialDiagnosis(Allocator& allocator, const Sources& sources) noexcept;

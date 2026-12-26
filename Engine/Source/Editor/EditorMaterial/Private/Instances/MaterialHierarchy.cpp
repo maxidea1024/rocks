@@ -5,6 +5,7 @@
 #include "MaterialHierarchy.h"
 
 #include "../EditorMaterialLog.h"
+#include "../Functions/MaterialFunctionInstanceSettings.h"
 #include "MaterialInstanceAssets.h"
 #include "MaterialInstancePreview.h"
 
@@ -15,6 +16,10 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
 #include <Core/Move.h>
+#include <Material/MaterialFunction.generated.h>
+#include <Material/MaterialFunction.h>
+#include <Material/MaterialFunctionInstance.generated.h>
+#include <Material/MaterialFunctionInstance.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceParameters.h>
@@ -59,6 +64,21 @@ Optional<AssetId> SavedParentOf(const AssetIndexEntry& entry) noexcept {
     return {};
 }
 
+// 머티리얼과 함수에서 서로 다른 것이다.
+struct HierarchyFamily {
+    TypeId instanceType{};
+    // 인스턴스가 부모를 가리키는 의존의 종류다.
+    PackageDependencyKind parentKind = PackageDependencyKind::Hard;
+};
+
+HierarchyFamily FamilyOf(TypeId type) noexcept {
+    const TypeId functionInstance = ObjectTypeIdOf<MaterialFunctionInstance>();
+    const bool isFunction = type == functionInstance || type == ObjectTypeIdOf<MaterialFunction>();
+    return isFunction
+               ? HierarchyFamily{functionInstance, PackageDependencyKind::Build}
+               : HierarchyFamily{ObjectTypeIdOf<MaterialInstance>(), PackageDependencyKind::Hard};
+}
+
 // 인스턴스의 지금 부모다. 열려 있거나 태그가 없는 파일이면 객체에서 읽는다.
 Result<AssetId> CurrentParentOf(EditorPackageSet& packages, const AssetIndexEntry& entry) noexcept {
     if (packages.Find(entry.id) == nullptr) {
@@ -67,9 +87,15 @@ Result<AssetId> CurrentParentOf(EditorPackageSet& packages, const AssetIndexEntr
         }
     }
 
+    // 여는 동안 색인이 바뀔 수 있어 먼저 읽는다.
+    const bool isFunction = entry.type == ObjectTypeIdOf<MaterialFunctionInstance>();
     const Result<ObjectHandle> object = OpenMaterialAsset(packages, entry.id);
-    return object ? ReadMaterialInstanceParent(packages, object.Value())
-                  : Result<AssetId>::Failure(object.Error());
+    if (!object) {
+        return Result<AssetId>::Failure(object.Error());
+    }
+
+    return isFunction ? ReadFunctionInstanceParent(packages, object.Value())
+                      : ReadMaterialInstanceParent(packages, object.Value());
 }
 
 // 이미 지나온 에셋인가다(고리를 이룬 사슬).
@@ -84,7 +110,6 @@ bool IsInChain(AssetId start, AssetId asset, const Array<MaterialHierarchyItem>&
 
 Result<void> AddParents(EditorPackageSet& packages, const AssetIndex& index, AssetId asset,
                         Array<MaterialHierarchyItem>& out) noexcept {
-    const TypeId instanceType = ObjectTypeIdOf<MaterialInstance>();
     AssetId at = asset;
     for (usize depth = 0; depth < MaxMaterialInstanceChain; ++depth) {
         const Result<const AssetIndexEntry*> entry = index.FindById(at);
@@ -93,13 +118,14 @@ Result<void> AddParents(EditorPackageSet& packages, const AssetIndex& index, Ass
         }
 
         // 여는 동안 색인이 바뀔 수 있어 먼저 담는다.
-        const bool isInstance = entry.Value()->type == instanceType;
+        const TypeId type = entry.Value()->type;
+        const bool isInstance = type == FamilyOf(type).instanceType;
         const Result<AssetId> parent = isInstance ? CurrentParentOf(packages, *entry.Value())
                                                   : Result<AssetId>::Success(AssetId{});
         if (!parent) {
             Log::Warning(LogEditorMaterial,
-                         "The parent of the material instance {Asset} could not be read ({Error})",
-                         at, ErrorCodeName(parent.Error()));
+                         "The parent of the instance {Asset} could not be read ({Error})", at,
+                         ErrorCodeName(parent.Error()));
         }
 
         if (!parent || parent.Value().IsNull() || IsInChain(asset, parent.Value(), out)) {
@@ -132,12 +158,13 @@ Result<void> AddParents(EditorPackageSet& packages, const AssetIndex& index, Ass
 Result<void> ReadMaterialInstancesOf(EditorPackageSet& packages, const AssetIndex& index,
                                      AssetId asset, Array<MaterialHierarchyItem>& out) noexcept {
     out.Clear();
-    const TypeId instanceType = ObjectTypeIdOf<MaterialInstance>();
+    const Result<const AssetIndexEntry*> parentEntry = index.FindById(asset);
+    const HierarchyFamily family = FamilyOf(parentEntry ? parentEntry.Value()->type : TypeId{});
+    const TypeId instanceType = family.instanceType;
     // 여는 동안 색인이 바뀔 수 있어 id로 옮겨 적는다.
     Array<AssetId> candidates(out.GetAllocator());
     Array<const AssetIndexEntry*> referencers(out.GetAllocator());
-    if (auto listed =
-            index.Referencers(asset, DependencyKindBit(PackageDependencyKind::Hard), referencers);
+    if (auto listed = index.Referencers(asset, DependencyKindBit(family.parentKind), referencers);
         !listed) {
         return listed;
     }
@@ -175,8 +202,8 @@ Result<void> ReadMaterialInstancesOf(EditorPackageSet& packages, const AssetInde
         const Result<AssetId> parent = CurrentParentOf(packages, *entry.Value());
         if (!parent) {
             Log::Warning(LogEditorMaterial,
-                         "The parent of the material instance {Asset} could not be read ({Error})",
-                         id, ErrorCodeName(parent.Error()));
+                         "The parent of the instance {Asset} could not be read ({Error})", id,
+                         ErrorCodeName(parent.Error()));
             continue;
         }
 

@@ -331,6 +331,32 @@ Result<void> InstanceTags(const AssetTypeHookContext& context, AssetTagSink& sin
                : Result<void>::Success();
 }
 
+// 함수 인스턴스의 색인 태그다: 부모(Docs/Design/MaterialEditor 15.7절 — 함수의 인스턴스를 파일을
+// 열지 않고 찾는다).
+Result<void> FunctionInstanceTags(const AssetTypeHookContext& context,
+                                  AssetTagSink& sink) noexcept {
+    if (auto base = context.CallBaseTags(sink); !base) {
+        return base;
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    auto borrow =
+        context.registry.Resolve<MaterialFunctionInstance>(context.access, context.object);
+    if (!borrow) {
+        return Result<void>::Failure(borrow.Error());
+    }
+
+    auto pointer = borrow.Value().Get();
+    if (!pointer) {
+        return Result<void>::Failure(pointer.Error());
+    }
+
+    return AddParentTag(context, pointer.Value()->parent.Handle(), sink);
+#else
+    return Result<void>::Success();
+#endif
+}
+
 #if ROCKS_WITH_EDITOR_DATA
 // value 태그 하나를 더한다. 비었으면 더하지 않고, 상한을 넘으면 UTF-8 글자 경계에서 자른다.
 Result<void> AddFunctionTag(AssetTagSink& sink, StringView key, StringView value) noexcept {
@@ -456,7 +482,7 @@ Result<void> RegisterMaterialAssetHooks(AssetTypeHookTable& table,
     const Entry entries[] = {
         {GeneratedType<MaterialInstance>::Id(), &InstanceBuildDependencies, &InstanceTags},
         {GeneratedType<MaterialFunctionInstance>::Id(), &FunctionInstanceBuildDependencies,
-         nullptr},
+         &FunctionInstanceTags},
         {GeneratedType<MaterialAggregate>::Id(), &AggregateBuildDependencies, nullptr},
 #if ROCKS_WITH_EDITOR_DATA
         {GeneratedType<Material>::Id(), &GraphBuildDependencies<Material>, nullptr},
