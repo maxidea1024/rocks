@@ -30,7 +30,7 @@ enum class ScannedCodeTextKind : uint8 {
 // 찾은 문구 하나다. 문자열은 이스케이프를 푼 UTF-8이다. line·column은 `Loc`·`Invariant` 식별자의
 // 자리(1부터, 열은 그 줄의 byte 위치)다.
 struct ScannedCodeText {
-    ScannedCodeText() noexcept;
+    ROCKS_LOCALIZATIONTOOLS_API ScannedCodeText() noexcept;
 
     ScannedCodeTextKind kind = ScannedCodeTextKind::Loc;
     // Invariant이면 비어 있다.
@@ -48,7 +48,7 @@ struct ScannedCodeText {
 // 인자의 첫 리터럴, maxChars 오류는 그 숫자, 끝나지 않은 호출은 `Loc`·`Invariant` 식별자. 메시지는
 // 영어다.
 struct CodeTextScanError {
-    CodeTextScanError() noexcept;
+    ROCKS_LOCALIZATIONTOOLS_API CodeTextScanError() noexcept;
 
     uint32 line = 0;
     uint32 column = 0;
@@ -58,7 +58,7 @@ struct CodeTextScanError {
 // 파일 하나의 결과다. 문구는 소스에 나온 순이다. 오류가 난 호출은 texts에 없고, 한 호출은 오류를
 // 하나만 낸다(첫 오류). 목록은 문구 allocator(Localization TextAllocator)에 둔다.
 struct CodeTextScanResult {
-    CodeTextScanResult() noexcept;
+    ROCKS_LOCALIZATIONTOOLS_API CodeTextScanResult() noexcept;
 
     Array<ScannedCodeText> texts;
     Array<CodeTextScanError> errors;
