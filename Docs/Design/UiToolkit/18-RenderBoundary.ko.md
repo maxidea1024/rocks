@@ -104,8 +104,8 @@ ui::Application ── Paint ──► PaintList ──► DrawBatch
 - UiRender 객체의 장치 멤버 보관. `RetainedSurface`의 합성 pipeline은 `UiLaneRenderer`로, `PostBufferSet`의 크기 판정은 `SurfaceRecorder`로 옮긴다.
 
 **UiWorld.** `WorldWidgetPresenter`(생성자에 장치·셰이더 집합, 게임 쪽 준비와 장면 pass 쪽 Submit이 한 클래스)를 나눈다.
-- `WorldWidgetPresenter`는 게임 lane 기록기만 남는다(UiCore 계약만). 위젯 트리를 보관 렌더 타깃(Premultiplied)에 그리는 pass와 그 안 표면 pass를 draw buffer에 쌓고(`Prepare`), 평면 꼭짓점 투영(`Project`)을 돌려준다.
-- 3D 평면 합성은 장면 렌더러의 장면 pass 기록 함수가 Render lane에서 `WorldWidgetPlane`으로 한다(보관 타깃의 렌더 handle과 투영 결과를 장면 packet에 담는다). `WorldWidgetPlane`은 lane 쪽 그리기 부품이라 장치 타입을 그대로 쓴다.
+- `WorldWidgetPresenter`는 게임 lane 기록기만 남는다(UiCore 계약만). 위젯 트리를 보관 렌더 타깃(Premultiplied)에 그리는 pass와 그 안 표면 pass를 draw buffer에 쌓는다(`Prepare`).
+- 그린 타깃을 3D 장면에 보이는 일은 장면 메시와 머티리얼이 한다(53.11.7절 UH6e).
 
 - **셰이더 감시 교체(최종 동기화 — ShaderSystem 16.3절 SSD76, RenderBase 9.8절 "SH4 연결").**
   - `UiLaneRenderer::Open(device, EngineRenderResources&, format)`으로 열면 `Render` 맨 앞에서 `ApplyShaderUpdates(nullptr)`를 부른다. UI 파이프라인은 캐시를 거치지 않고 장치에 직접 만들기 때문에 캐시를 넘기지 않는다.

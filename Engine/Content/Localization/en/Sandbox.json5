@@ -27,6 +27,15 @@
     "Sandbox.MicrophoneUsage": {
       "source": "Sandbox plays the microphone back through the output device to check audio capture.",
       "note": "Reason shown in the iOS microphone permission dialog."
+    },
+    "Sandbox.WorldPanel.Press": {
+      "source": "Switch the lamp"
+    },
+    "Sandbox.WorldPanel.Presses": {
+      "source": "Pressed: {Count}"
+    },
+    "Sandbox.WorldPanel.Title": {
+      "source": "World panel"
     }
   }
 }

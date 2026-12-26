@@ -677,10 +677,9 @@ Result<GameUiPage> BuildGameUiPage(GalleryContext& context, GalleryWidgetHost& h
         AddGameUiMoreRows(context, sample, rows, status);
     }
 
-    // 월드 위젯은 3D 장면이 필요해 따로 시험한다(16.2절 — SurfaceSelfTest의
-    // VerifyWorldWidgetPlane).
+    // 월드 위젯은 3D 장면이 필요해 Sandbox의 월드 패널 견본(`--world-panel`)에서 보인다(53.11.7절).
     if (status.Ok()) {
-        auto note = MakeText(context, "Needs a 3D scene - checked by UiDemo --surface-test",
+        auto note = MakeText(context, "Needs a 3D scene - shown by Sandbox --world-panel",
                              NormalFont, ColorRef::Specified(LabelColor));
         if (status.Take(note)) {
             rows.AddRow("World Widgets", "WorldWidgetComponent", note.Value());

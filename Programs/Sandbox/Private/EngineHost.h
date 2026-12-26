@@ -62,6 +62,13 @@ struct EngineHostOptions {
     // captureAfterHudReady가 있으면 HUD 표시줄이 준비된 프레임에 연다(패드 주입과 기준 프레임이
     // 같다). 글꼴이나 쿠킹의 견본이 없으면 실행 실패다. hud가 참이어야 한다.
     SandboxConversationKind conversation = SandboxConversationKind::None;
+    // 기본 맵에 월드 패널 견본을 놓고 커서를 보인다(`--world-panel` — Docs/Design/UiToolkit/
+    // 53-Ut6Completion/53.11-Uh6Design.ko.md 53.11.7절 UH6e4). captureAfterHudReady의 준비는 패널이
+    // 장면에 보일 때까지 기다린다. hud가 참이어야 한다.
+    bool worldPanel = false;
+    // 시험용: 준비 프레임 뒤에 마우스로 패널의 단추를 한 번 누른다(`--press-world-panel`).
+    // worldPanel과 captureAfterHudReady가 있어야 한다.
+    bool pressWorldPanel = false;
     // 기본 맵 대신 채울 쇼케이스다(`--showcase <name>` — Docs/Design/MaterialSystem 20장, 지형
     // 장면은 Docs/Design/Terrain 14.7.4절과 14.7.5절).
     SandboxShowcase showcase = SandboxShowcase::None;
@@ -80,7 +87,8 @@ struct EngineHostOptions {
     // 하늘 구성이다(`--sky hdri|atmosphere` — Docs/Design/Renderer 28.10.2절).
     SandboxSky sky = SandboxSky::Atmosphere;
     // 시험용: 창 모드도 실제 시간 대신 고정 프레임 시간(1/60초)으로 돈다(`--fixed-frame-delta` —
-    // 자동 노출·Time 머티리얼이 프레임 수로만 정해져 capture가 기계 속도에 흔들리지 않게).
+    // 자동 노출·Time 머티리얼이 프레임 수로만 정해져 capture가 기계 속도에 흔들리지 않게). 게임
+    // HUD의 UI 시계도 같은 시간으로 흐른다.
     bool fixedFrameDelta = false;
     // Engine branch 설정 파일(JSON)이다. 엔진 층 파일 다음 Project 층으로 읽는다(log.*는 "Settings"
     // 섹션). null이면 읽지 않는다.
