@@ -107,7 +107,11 @@ Result<void> ValidateSparseVolumeTextureHeader(const SparseVolumeTextureHeader& 
 int32 SparseVolumeTextureMipCount(const IntVec3& aabbMin, const IntVec3& aabbMax) noexcept {
     const SparseVolumeTextureHeader header = MakeSparseVolumeTextureHeader(
         aabbMin, aabbMax, PixelFormat::Unknown, PixelFormat::Unknown, Vec4(), Vec4());
-    IntVec3 resolution = header.pageTableResolution;
+    return SparseVolumePageTableMipCount(header.pageTableResolution);
+}
+
+int32 SparseVolumePageTableMipCount(const IntVec3& pageTableResolution) noexcept {
+    IntVec3 resolution = pageTableResolution;
     int32 levels = 1;
     while (resolution.x > 1 || resolution.y > 1 || resolution.z > 1) {
         resolution = resolution / 2;
@@ -138,7 +142,8 @@ Result<void> ValidateSparseVolumeTextureFrame(const SparseVolumeTextureFrameData
 
     const usize mipCount = frame.topology.mips.Size();
     if (frame.mipCount < 1 || usize(frame.mipCount) != mipCount ||
-        mipCount > usize(graphics::SparseVolumeMaxMipCount)) {
+        mipCount > usize(graphics::SparseVolumeMaxMipCount) ||
+        frame.mipCount != SparseVolumePageTableMipCount(frame.header.pageTableResolution)) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 

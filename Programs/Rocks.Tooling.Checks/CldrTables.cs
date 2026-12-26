@@ -119,7 +119,7 @@ public static partial class CldrTables
         return
         [
             (OutputPath, () => Generate(root)), (RulesOutputPath, () => rules.Value.Rules), (RuleExamplesOutputPath, () => rules.Value.Examples),
-            (DatesOutputPath, () => GenerateDates(root)), (NamesOutputPath, () => GenerateNames(root)),
+            (DatesOutputPath, () => GenerateDates(root)), (CurrenciesOutputPath, () => GenerateCurrencies(root)), (NamesOutputPath, () => GenerateNames(root)),
         ];
     }
 

@@ -28,7 +28,7 @@ namespace rocks {
 // 즉시 실패다. 진행 중 읽기는 StreamedBulk와 무관하게 끝난다(손잡이가 파일을 쥔다).
 //
 // 사용 예(캐시 — 게임 lane):
-//   // parts[i] = {svt.frames[i].streamableMips, svt.frames[i].streamableBytes}(manager.With 밖)
+//   // parts[i] = {svt.frames[i].streamableMips, streamableMips.rawBytes}(manager.With 밖)
 //   auto source = StreamedBulkRenderStreamSource::Create(allocator, manager, lease,
 //                                                                     parts.View());
 //   desc.streamSource = source.Value();
