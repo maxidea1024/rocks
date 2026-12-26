@@ -37,6 +37,9 @@ struct MenuAction {
     // 조작("Dbl-Click" 등)을 알릴 때 쓴다. 비어 있으면 AddEntry의 shortcut을 보인다. 툴바에는
     // 보이지 않는다.
     Text keybinding{};
+    // 고른 뒤에도 메뉴를 열어 둔다. 한 번에 여러 개를 켜고 끄는 메뉴에 쓴다(UE
+    // bShouldCloseWindowAfterMenuSelection의 반대). 하위 메뉴 항목에는 뜻이 없다.
+    bool keepsMenuOpen = false;
 };
 
 } // namespace rocks::ui

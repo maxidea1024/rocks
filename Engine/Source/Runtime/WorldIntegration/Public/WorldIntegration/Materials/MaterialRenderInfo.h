@@ -32,6 +32,9 @@ ROCKS_WORLDINTEGRATION_API const char* MaterialRenderStateName(MaterialRenderSta
 // artifact span은 캐시가 잡은 lease가 살린다(RenderMaterialDesc 수명 규칙).
 struct MaterialRenderInfo {
     MaterialRenderState state = MaterialRenderState::Loading;
+    // 판마다 다른 번호다(0은 항목이 없음). desc를 옮겨 만든 것(에디터의 UI 머티리얼 미리보기)이
+    // 새 판인지 안다. 텍스처만 새 판이 되면 그대로다.
+    uint64 version = 0;
     ErrorCode error = ErrorCode::None;
     const render::RenderMaterialDesc* desc = nullptr;
     // desc.textures 칸마다 텍스처 에셋 id다(null이면 텍스처 없음 — 요청 실패 칸 포함). desc와 같은
@@ -78,6 +81,8 @@ struct MaterialRenderInfo {
     // 가장 나중의 새 판을 보이지 못했는가다(Docs/Design/RocksStrata 50.4절 — 로드·셰이더 실패. 이
     // 값들은 마지막으로 성공한 판이다). 다음 새 판이 보이면 거짓이 된다. 새 판이 없으면 거짓이다.
     bool refreshFailed = false;
+    // 새 판을 준비하고 있다. refreshFailed와 함께 참이면 실패한 판 다음의 판이다.
+    bool isRefreshing = false;
     // 더 새로운 판이 있거나 있을 수 있는가다: 새 판을 준비하고 있거나, 텍스처의 새 판을 기다리는
     // 칸이 있거나, 에셋 바꾸기(AssetManager::RefreshAssets)가 아직 끝나지 않았다. 저장한 내용
     // 그대로 그린 것만 받는 쪽(지형 grass map)이 본다. 화면은 이 동안 지금 판을 그린다.

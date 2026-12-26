@@ -105,7 +105,7 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 ### 31.4 세부
 
 1. **목록(ST5g1).** `ConfigContext::GetSettingsTypes(Array<SettingsTypeInfo>&)`는 등록 순서로 `{TypeId, branch, section}`을 준다. 카탈로그는 이 목록에 덮어쓰기 표를 합쳐 트리를 만든다.
-   - 같은 (컨테이너, 범주) 안 절 순서는 표시 이름 원문 순서다. UE category tree는 현지화된 표시 Text 순이다(`SSettingsEditorCategoryTree.cpp` 129–147행) — Rocks는 카탈로그가 창 언어를 모르므로 원문 순이고, 창 언어 순 다시 정렬은 후속 후보다(Localization 6.2절 LZ5a3c, 개정 21).
+   - 같은 (컨테이너, 범주) 안 절 순서는 표시 이름 순(화면 언어의 순서 — Localization 5.11절 LZ13c)이다. UE category tree는 현지화된 표시 Text 순이다(`SSettingsEditorCategoryTree.cpp` 129–147행) — Rocks도 목록을 만들 때의 화면 언어(`CurrentTextContext()`)로 정렬하고, 언어를 바꾸면 다음에 만들 때 새 순서다(Localization 6.2절 LZ5a3c, 개정 21).
    - 절 이름은 타입 표시 이름 Text(`TypeDisplayName`), 설명은 타입 도움말 Text(`TypeHelp`)다(UE `GetSectionText`·`GetSectionDescription`). 표시 이름이 없는 타입은 타입 이름의 기본 표시 이름이다 — 섹션 이름 낱말 나눔은 번역할 id가 없어 없앴다(개정 21, Localization 6.2절 LZ5a3c). 형식 등록부에 없는 절만 섹션 이름 낱말 나눔을 값으로 보인다.
    - 노출(Edit·DisplayOnly) 필드가 하나도 없는 설정 struct는 절을 만들지 않는다(개정 20). 사용자 상태만 담는 struct(예: 36장 `PlacementUserSettings`의 최근 배치 목록)는 config에 등록해 저장하지만 설정 화면에는 보일 것이 없다. UE도 RecentlyPlaced 같은 per-project 사용자 상태는 설정 화면에 두지 않는다. 형식 등록부에 없는 절(available 거짓)은 필드를 알 수 없으므로 그대로 둔다(Warning·안내 글 — STD138).
 2. **대리 객체.** 문서는 절을 고를 때 대리 객체를 만든다(늦게 만들기).
@@ -228,6 +228,9 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
     - 대리 객체의 필드 경로는 `value.{멤버}`다. 값을 고치는 길은 편집 명령뿐이다.
     - 오류: 세션을 시작하지 못함은 `Acquire`의 오류, 카탈로그에 없는 type은 NotFound다. 원인은 이 모듈이 로그로 남긴다.
     - 공개 헤더 `SettingsEditor/SettingsSectionEditing.h`. 설정 화면의 Undo·Redo 범위 명령도 같은 함수로 만든다.
+18. **절 하나를 바로 열기(MaterialEditor 12.5c절 MED58 — UE `ISettingsModule::ShowViewer(container, category, section)`).** 다른 편집기 모듈의 "Settings" 항목이 자기 설정으로 데려간다.
+    - `SettingsEditorModuleApi::ShowSection(config::ConfigContext&, TypeId type)` → `Result<void>`. 그 type의 설정 화면(branch가 `Editor`면 Editor Preferences, 아니면 Project Settings)을 앞에 세우고 절을 고른다.
+    - 오류: 등록되지 않은 설정이나 화면에 서지 않는 절 NotFound, 패널을 열지 못함은 그 오류다. 원인은 이 모듈이 로그로 남긴다.
 
 ### 31.5 시험
 
@@ -313,3 +316,4 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | 23 | 2026-12-19 | 세부 3·31.6: 확정 값이 대상 층 아래 값과 같아진 필드는 쓰지 않고 층에서 지움(Config `ExportBelowLayer` 더함) — 되돌리기 화살표가 값을 되돌리면 사라짐(Strata STD238 — 사용자 보고), 시험 `SettingsSession_UserFieldWritesAndUndoRestores` 늘림 |
 | 24 | 2026-12-23 | 세부 17: 다른 편집기 화면이 설정 절 하나를 고치는 `EditSection`·`SettingsSectionEditing`(MeshEditor 13.7절 — 물리 세션 개정) |
 | 25 | 2026-12-23 | 세부 10: 쓰기와 지우기가 섞인 편집에서 앞서 쓴 멤버를 바깥 변경으로 잘못 보아 실행 취소 기록을 비우던 결함을 고침, 시험 하나(MX5d 리뷰 — 물리 세션 개정) |
+| 26 | 2026-12-25 | 세부 18: 다른 편집기가 설정 절을 바로 여는 `ShowSection`(MaterialEditor ME6e 요청) |

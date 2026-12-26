@@ -1,7 +1,9 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <Core/Text/CaseMapping.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Localization/TextDateTimeSkeleton.h>
@@ -158,6 +160,18 @@ public:
     // true, out) → "-1,234.5".
     static CultureRules Root() noexcept;
 
+    // 표기 데이터가 있는 언어 태그를 모두 out에 둔다(out을 먼저 비운다, 태그 byte 순 — 서식 언어
+    // 고르기 화면의 후보, 8.8절). 대표 문자 체계는 줄이고 대표 지역은 부모 태그로 나온다:
+    // "ko"(ko-KR), "en-GB", "zh-Hant"(zh-TW), "zh-HK". 여기 없는 지역(en-KR)도 Find는 부모 사슬로
+    // 찾는다. 오류: 할당 실패(out은 비어 있다). 예: Array<CultureTag> cultures(allocator); auto
+    // listed = CultureRules::ListCultures(cultures);
+    static Result<void> ListCultures(Array<CultureTag>& out) noexcept;
+
+    // 이 규칙의 기수·서수·대소문자에 formats의 표기(숫자·날짜·통화)를 붙인 규칙이다(8.8절 — 화면
+    // 언어와 서식 언어를 따로 고른 문맥). 예: ru.WithFormatsOf(en)은 5를 Many로 고르고 1234.5를
+    // "1,234.5"로 쓴다.
+    CultureRules WithFormatsOf(const CultureRules& formats) const noexcept;
+
     // 기수(plural)·서수(selectordinal) 범주다. FormatNumber와 같은 반올림 결과(보이는 값)로 고른다.
     // NaN·무한대는 Other다. 예(en): Cardinal(Real(1.0))는 One("1"), 소수 1자리로 보이면
     // Other("1.0"), Ordinal(Signed(22))는 Two.
@@ -207,6 +221,17 @@ public:
     // 고른 칸만 이 언어의 순서로 쓴다(5.9절). 예: ShortMonthDay는 en "Dec 24", ko "12월 24일".
     void FormatSkeleton(DateTime wall, TextDateTimeSkeleton skeleton, String& out) const noexcept;
 
+    // 화면에 보일 글자를 이 언어의 규칙으로 대문자·소문자로 바꿔 out에 덧붙인다(5.10절 — UE
+    // FText::ToUpper·ToLower). 언어 규칙은 tr·az·lt·el·hy가 다르고 나머지는 같다. 글자 수가 바뀔 수
+    // 있다(ß → SS). 파일 이름·식별자 비교에는 쓰지 않는다(언어마다 다르다). 오류: 잘못된 UTF-8
+    // InvalidArgument, 64 MiB 초과 Overflow, 할당 실패(out은 그대로다).
+    //
+    // 사용 예:
+    //   String title(allocator);
+    //   auto made = context.Rules().TryToUpper("diz", title);  // tr "DİZ", en "DIZ"
+    Result<void> TryToUpper(StringView text, String& out) const noexcept;
+    Result<void> TryToLower(StringView text, String& out) const noexcept;
+
     // 그 묶음에 있는 범주다(Zero → Other 순, Other는 늘 있다). 정적 표를 가리킨다.
     Span<const PluralCategory> CardinalCategories() const noexcept;
     Span<const PluralCategory> OrdinalCategories() const noexcept;
@@ -223,17 +248,20 @@ private:
         bool operator==(const Formats&) const noexcept = default;
     };
 
-    CultureRules(const Formats& formats, uint16 cardinal, uint16 ordinal) noexcept
-        : formats_(formats), cardinal_(cardinal), ordinal_(ordinal) {
+    CultureRules(const Formats& formats, uint16 cardinal, uint16 ordinal,
+                 CaseMappingLanguage casing) noexcept
+        : formats_(formats), cardinal_(cardinal), ordinal_(ordinal), casing_(casing) {
     }
 
-    // 표기 profile에 culture의 기수·서수 묶음을 찾아 붙인다(Find·FindWithRootNumbers 공용).
+    // 표기 profile에 culture의 기수·서수 묶음과 대소문자 규칙을 찾아
+    // 붙인다(Find·FindWithRootNumbers 공용).
     static Result<CultureRules> WithPlurals(const CultureTag& culture,
                                             const Formats& formats) noexcept;
 
     Formats formats_;
     uint16 cardinal_;
     uint16 ordinal_;
+    CaseMappingLanguage casing_;
 };
 
 } // namespace rocks

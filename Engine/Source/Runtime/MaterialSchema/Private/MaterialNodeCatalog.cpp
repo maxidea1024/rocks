@@ -195,7 +195,7 @@ Result<void> detail::ValidateNodeDefinition(const MaterialNodeDefinition& defini
     }
 
     // 에셋 참조 선언은 속성(또는 그 struct 배열의 원소)의 MaterialAssetReference 필드이고 같은
-    // 필드는 한 번이다.
+    // 필드는 한 번이다. 클래스는 Opaque 역할만 선언한다.
     if (!definition.assetReferences.IsEmpty()) {
         if (definition.propertiesSchema == nullptr) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -206,7 +206,9 @@ Result<void> detail::ValidateNodeDefinition(const MaterialNodeDefinition& defini
         for (usize index = 0; index < references.Size(); ++index) {
             if (!ResolveMaterialAssetReference(schema, references[index]) ||
                 static_cast<uint8>(references[index].role) >
-                    static_cast<uint8>(LastMaterialAssetReferenceRole)) {
+                    static_cast<uint8>(LastMaterialAssetReferenceRole) ||
+                (references[index].role == MaterialAssetReferenceRole::Opaque) !=
+                    (references[index].assetType != nullptr)) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
@@ -378,6 +380,7 @@ Result<MaterialNodeGroupId> MaterialNodeCatalog::RegisterGroups(
             descriptor.menu = definition.menu;
             descriptor.capabilities = definition.capabilities;
             descriptor.migrate = definition.migrate;
+            descriptor.bodyExpanded = definition.preview == MaterialNodePreviewMode::Expanded;
 
             // 등록표가 핀·통과 쌍을 소유 복사하므로 배열을 다음 정의에 다시 쓴다.
             auto registered = registry.RegisterNodeType(schema.Domain(), descriptor, lease);

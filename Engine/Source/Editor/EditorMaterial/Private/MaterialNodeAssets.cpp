@@ -180,7 +180,7 @@ Result<bool> MaterialNodeAssets::Fits(const MaterialNodeDefinition& definition,
                                                       : Result<bool>::Success(false);
     }
 
-    if (!type.Value().IsA(MaterialReferenceRoleType(reference.role))) {
+    if (!type.Value().IsA(MaterialReferenceAssetType(reference))) {
         return Result<bool>::Success(false);
     }
 

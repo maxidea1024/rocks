@@ -274,6 +274,20 @@ ROCKS_PREFAB_API Result<void> CollectPrefabOverrideSoftValues(Allocator& allocat
                                                               const PrefabOverrideSet& set,
                                                               Array<SoftObjectRef<>>& out) noexcept;
 
+// set의 payload byte 안 0이 아닌 Guid 값(Guid·AssetId·ClassRef 필드 — wire는 구별하지 않는다)을 out
+// 끝에 더한다. 걷는 곳은 CollectPrefabOverrideSoftValues와 같다(key는 ClassRef 종류만). 순서와
+// 중복은 정하지 않는다. override가 고른 클래스를 찾는 쪽이 등록한 클래스의 TypeId만 고른다
+// (Docs/Design/SparksRelease.ko.md 4.1.1절). 어느 스레드에서나 부른다(set만 읽는다).
+//
+// 사용 예:
+//   Array<Guid> values(allocator);
+//   auto done = CollectPrefabOverrideGuids(allocator, placement.overrides, values);
+//
+// 오류: CollectPrefabOverrideSoftValues와 같다. 실패하면 out에 일부가 더해졌을 수 있다.
+ROCKS_PREFAB_API Result<void> CollectPrefabOverrideGuids(Allocator& allocator,
+                                                         const PrefabOverrideSet& set,
+                                                         Array<Guid>& out) noexcept;
+
 // set의 payload byte 안 Soft 값 asset을 table(from 오름차순 — PackageAssetRemap.h)로 제자리에서
 // 바꾼다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G5).
 // CollectPrefabOverrideSoftValues와 같은 곳을 걷는다. 리플렉션 인코딩·writer는 payload 안을 보지

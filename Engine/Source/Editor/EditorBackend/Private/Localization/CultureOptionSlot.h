@@ -16,6 +16,10 @@ namespace rocks::editor {
 // 할당 실패면 Error 로그(listName — "editor language" 꼴) 뒤 그때까지 채운 것이다.
 Array<String> ListCultureOptions(const CultureOptionsSource& slot, StringView listName) noexcept;
 
+// 표기 데이터가 있는 모든 언어 후보다(CultureRules::ListCultures — 8.8절). 배열과 할당 실패는
+// ListCultureOptions와 같다.
+Array<String> ListFormatCultureOptions(StringView listName) noexcept;
+
 // slot에 source를 건다. 오류: list가 null InvalidArgument, 이미 걸려 있음 AlreadyExists.
 Result<void> AttachCultureOptions(CultureOptionsSource& slot,
                                   const CultureOptionsSource& source) noexcept;

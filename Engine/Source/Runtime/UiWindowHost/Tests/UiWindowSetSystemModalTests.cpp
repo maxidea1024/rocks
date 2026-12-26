@@ -245,6 +245,14 @@ TEST(UiWindowHost_SystemModalRunsAfterFrame) {
     const uint64 drawsBefore = scene.DrawCalls();
     scene.b->liveResize.Execute();
     REQUIRE(scene.DrawCalls() > drawsBefore);
+    // 정지 동안은 그리지 않는다(게임 스레드가 프레임 가운데에 있다). 끝나면 다시 그린다.
+    const uint64 drawsStopped = scene.DrawCalls();
+    scene.windows.HoldFrames({});
+    scene.b->liveResize.Execute();
+    CHECK(scene.DrawCalls() == drawsStopped);
+    scene.windows.ReleaseFrames();
+    scene.b->liveResize.Execute();
+    CHECK(scene.DrawCalls() > drawsStopped);
 
     ModalSeen seen;
     SystemModalScene* at = &scene;

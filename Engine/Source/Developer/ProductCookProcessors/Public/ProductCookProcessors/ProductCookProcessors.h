@@ -9,6 +9,7 @@
 #include <AnimationTools/AnimationClipCook.h>
 #include <AnimationTools/AnimationCompositionCook.h>
 #include <AssetCooker/CookProcessor.h>
+#include <AssetNugget/ScriptClassCookSource.h>
 #include <AudioTools/SoundClipCook.h>
 #include <AudioTools/WaveTableBankCook.h>
 #include <Core/Containers/Array.h>
@@ -139,6 +140,10 @@ struct ProductCookProcessors {
     MaterialEditorShaderSetRebuilder rebuilder{material};
     // 변형 인스턴스 쿠킹은 머티리얼 처리기를 빌린다(MaterialSystem 12.9절 MS6b2).
     MaterialInstanceCookProcessor materialInstance{material};
+    // 에셋이 고른 Sparks 클래스의 쿠킹 공급이다. 등록이 테이블에 걸고
+    // SetProductScriptClassCookSource가 공급을
+    // 바꾼다(Docs/Design/ScriptRuntime/54-EI11.ko.md 54.8절).
+    ScriptClassCookSourceLink scriptClasses;
     // 지형 조합 머티리얼을 만드는 파생 에셋 생성기다(Docs/Design/Terrain 14.5.1절).
     TerrainMaterialCombination terrainCombination;
     // 칠 layer 썸네일의 머티리얼을 만드는 파생 에셋 생성기다(Docs/Design/Terrain 14.5.2절).
@@ -174,5 +179,16 @@ struct ProductCookProcessors {
 // binding이 낡는다.
 ROCKS_PRODUCTCOOKPROCESSORS_API Result<void>
 RegisterProductCookProcessors(void* state, CookProcessorTable& table) noexcept;
+
+// Sparks 클래스를 담는 처리기(레벨·프리팹)와 등록한 표에 클래스 쿠킹 공급을 건다. null이면
+// 뗀다(공급이 없어지기 전에 뗀다). 쿠킹이 도는 동안에는 부르지 않는다. 공급은 다음 호출까지 산다.
+//
+// 사용 예:
+//   SetProductScriptClassCookSource(cook, scripts.KeySource());
+//   ... 쿠킹 ...
+//   SetProductScriptClassCookSource(cook, nullptr);
+ROCKS_PRODUCTCOOKPROCESSORS_API void
+SetProductScriptClassCookSource(ProductCookProcessors& processors,
+                                const ScriptClassCookSource* source) noexcept;
 
 } // namespace rocks

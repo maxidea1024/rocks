@@ -45,7 +45,7 @@ namespace {
 // 키로 만드는 노드의 수다(9.2절 MEN4의 표).
 constexpr usize RegisteredNodeKeyCount = 21;
 // 편집기 창 명령의 수다(Home·Curve·Line·Search·Stats·Apply·Preview Material).
-constexpr usize MaterialEditorCommandCount = 7;
+constexpr usize MaterialEditorCommandCount = 11;
 
 } // namespace
 
@@ -106,10 +106,11 @@ TEST(MaterialEditor_RegistersKindEditorAndPreSave) {
 }
 
 // 명령 셋과 툴바(5.8절 ME1c2 세부 2·7): 셋 Strata.MaterialEditor는 부모가 GraphEditor 셋이고
-// Home·Curve·Line·Stats·Apply·Preview Material(단축키 없음)과 Search(Ctrl+F)를 가진다(범주
-// "Material Editor"). 편집기 툴바는 MaterialTools(Apply·Search·Home·Live Update 하위 메뉴)·
-// Graph(Auto Arrange·Wires 하위 메뉴)·Stats(Stats) 순서이고 Wires 하위 메뉴는 Curve·Line, Live
-// Update 하위 메뉴는 Preview Material이다. 놓으면 셋·항목이 빠진다.
+// Home·Curve·Line·Stats·Apply·Preview Material·Realtime Nodes·All Node Previews(단축키 없음),
+// Search(Ctrl+F), Force Refresh Previews(Space)를 가진다(범주 "Material Editor"). 편집기 툴바는
+// MaterialTools(Apply·Search·Home·Live Update 하위 메뉴)· Graph(Auto Arrange·Wires 하위
+// 메뉴)·Stats(Stats) 순서이고 Wires 하위 메뉴는 Curve·Line, Live Update 하위 메뉴는 Preview
+// Material·Realtime Nodes·All Node Previews다. 놓으면 셋·항목이 빠진다.
 TEST(MaterialEditor_CommandSetAndToolBar) {
     SystemAllocator allocator;
     ShellExtensions extensions(allocator);
@@ -133,9 +134,11 @@ TEST(MaterialEditor_CommandSetAndToolBar) {
     const ui::CommandSet* set = commands.FindSet(editor::MaterialEditorCommandSetName);
     REQUIRE(set != nullptr);
     CHECK(set->Parent() == &graphEditor);
-    const Guid ids[] = {editor::MaterialEditorHomeCommand, editor::MaterialEditorCurveWiresCommand,
-                        editor::MaterialEditorLineWiresCommand, editor::MaterialEditorApplyCommand,
-                        editor::MaterialEditorLivePreviewCommand};
+    const Guid ids[] = {
+        editor::MaterialEditorHomeCommand,           editor::MaterialEditorCurveWiresCommand,
+        editor::MaterialEditorLineWiresCommand,      editor::MaterialEditorApplyCommand,
+        editor::MaterialEditorLivePreviewCommand,    editor::MaterialEditorRealtimeNodesCommand,
+        editor::MaterialEditorAllNodePreviewsCommand};
     for (const Guid id : ids) {
         const ui::CommandInfo* info = set->Find(id);
         REQUIRE(info != nullptr);
@@ -156,6 +159,13 @@ TEST(MaterialEditor_CommandSetAndToolBar) {
     REQUIRE(stats != nullptr);
     CHECK(stats->label.SourcePattern() == "Stats");
     CHECK(stats->defaults.primary == ui::KeyChord{});
+    const ui::CommandInfo* refresh = set->Find(editor::MaterialEditorRefreshPreviewsCommand);
+    REQUIRE(refresh != nullptr);
+    CHECK(refresh->label.SourcePattern() == "Force Refresh Previews");
+    CHECK((refresh->defaults.primary == ui::KeyChord{.key = input::Key::Space}));
+    const ui::CommandInfo* hovered = set->Find(editor::MaterialEditorPreviewHoveredNodeCommand);
+    REQUIRE(hovered != nullptr);
+    CHECK((hovered->defaults.primary == ui::KeyChord{.key = input::Key::Space, .shift = true}));
     CHECK(set->Commands().Size() == MaterialEditorCommandCount);
 
     Array<MenuOutlineItem> outline(allocator);
@@ -207,9 +217,11 @@ TEST(MaterialEditor_CommandSetAndToolBar) {
 
     Array<MenuOutlineItem> live(allocator);
     REQUIRE(menus.Outline(editor::MaterialEditorLiveUpdateMenuName, live));
-    REQUIRE(live.Size() == 2);
+    REQUIRE(live.Size() == 4);
     CHECK(live[0].name == editor::MaterialEditorLiveUpdateSection);
     CHECK(live[1].name == "LivePreview");
+    CHECK(live[2].name == "RealtimeNodes");
+    CHECK(live[3].name == "AllNodePreviews");
 
     // 노드 키 셋은 부모가 없다(누른 채 클릭하는 키라 편집 단축키와 겹쳐도 된다).
     const ui::CommandSet* nodeKeys = commands.FindSet(editor::MaterialNodeCommandSetName);

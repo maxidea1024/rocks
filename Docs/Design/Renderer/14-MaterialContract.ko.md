@@ -18,7 +18,7 @@
 | `EvaluateMaterialOpacityMask(MaterialInputs)` | PS | 마스크 값(clip 기준값 빼기 전) | masked 머티리얼의 `Depth`·`DepthVelocity`·`ShadowDepth` |
 | `EvaluateMaterialOpacity(MaterialInputs)` | PS | 반투명 coverage(`SurfaceAttributes.opacity`와 같은 값) | 투명 그림자·coverage만 필요한 pass(후속) |
 | `EvaluateMaterialPixelDepthOffset(MaterialInputs)` | PS | PDO(cm) | PDO를 쓰는 머티리얼의 depth 계열 pass와 base pass(`SV_Depth`) |
-| `EvaluateMaterialPreview(MaterialInputs)` | PS | 노드 미리보기 색 | `MaterialPreview`(에디터 전용) |
+| `EvaluateMaterialPreview(MaterialInputs)` | PS | 쓰는 렌더러 pass 없음(굽기 시험만 부른다) | 없음 |
 
 - **WPO는 `SurfaceAttributes` 필드가 아니다.** 정점 단계 값이므로 정점 함수 결과다(머티리얼 시스템 10.4절 D1). UE도 WPO는 픽셀 입력 구조체(`SH/MaterialTemplate.ush:371` `FPixelMaterialInputs`)가 아니라 정점 파라미터를 받는 함수이고(`SH/MaterialTemplate.ush:4051, 4073`), depth·velocity·base pass 정점 셰이더가 부른다(`SH/DepthOnlyVertexShader.usf:55`, `SH/VelocityShader.usf:73, 81`, `SH/BasePassVertexShader.usf:59, 264`).
 - **마스크 전용 함수(머티리얼 시스템 10.4절 D8).** depth·그림자 pass는 표면 전체를 계산하지 않고 `EvaluateMaterialOpacityMask`만 부른다. UE는 depth PS가 픽셀 입력 전체를 계산한 뒤(`SH/DepthOnlyPixelShader.usf:42–44`) clip 함수만 쓰고(`:96`, `SH/MaterialTemplate.ush:4579`) 나머지는 하위 컴파일러의 불필요 코드 제거에 맡긴다. Rocks는 진입점마다 IR을 따로 내므로(머티리얼 시스템 6.2절) pass별 텍스처 수(7.4절)가 그 pass가 실제로 부르는 함수 기준으로 정확히 세어진다.
@@ -75,7 +75,6 @@
 | `Translucent` | 공통 | VS·PS | 정점(+ 이전, velocity 쓰기면), 표면 + 조명 | 투명 블렌드 |
 | `Velocity` | 공통 | VS·PS | 정점(현재·이전), 마스크 | MSAA view 등 별도 velocity |
 | `Distortion` | 공통 | VS·PS | 굴절 입력(후속) | 굴절 머티리얼 |
-| `MaterialPreview` | 공통(에디터 전용) | VS·PS | 미리보기 | 노드 미리보기 번역(머티리얼 시스템 11.4절) |
 | `Decal` 등 | 각 단계 | — | — | 각 단계 |
 
 - **경로 정의 이름.** 렌더러가 pass job에 `RENDER_PATH_DEFERRED`·`RENDER_PATH_FORWARD_PLUS`를 넣는다. 경로 전용 pass는 그 경로 하나가 1이고, 공통 pass는 둘 다 0이다. 생성 원문의 Render Path Switch는 이 둘로 `#if`를 고른다. 기능 등급 정의 이름은 형식 정의가 정한다(머티리얼 시스템 16절 MSR9).

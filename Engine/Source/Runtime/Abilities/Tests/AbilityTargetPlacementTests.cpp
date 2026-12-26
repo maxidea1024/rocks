@@ -142,7 +142,7 @@ TEST(TargetPlacementActor_ShowsWhatWillBePlaced) {
     CHECK(crew.GetSkinnedAsset().asset == TestPlacedActor::Skin && crew.IsHiddenInGame());
 
     // 조준하는 동안 돌린다. 스스로를 겨누지 않는다.
-    scene.Aimer().rotation = Rotator<double>(0.0, 90.0, 0.0);
+    scene.Aimer().placedRotation = Rotator<double>(0.0, 90.0, 0.0);
     scene.Frame();
     CHECK(scene.PartAt(meshes[1], Vec3d(-barrelAt.y, barrelAt.x, barrelAt.z)));
     CHECK(scene.Aimer().Aim().actor == scene.floor);
@@ -194,7 +194,7 @@ TEST(TargetPlacementActor_RefusesBadSettings) {
     CHECK(scene.Place([](TargetPlacementActor& actor) noexcept { actor.placedClass = {}; }) ==
           ErrorCode::InvalidArgument);
     CHECK(scene.Place([](TargetPlacementActor& actor) noexcept {
-        actor.rotation.yaw = platform::PlatformMath::QuietNaN<double>();
+        actor.placedRotation.yaw = platform::PlatformMath::QuietNaN<double>();
     }) == ErrorCode::InvalidArgument);
     CHECK(scene.Place([](TargetPlacementActor& actor) noexcept {
         if (!actor.blockedMaterial.TryAssign(Refusal, {})) {

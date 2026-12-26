@@ -393,7 +393,7 @@
 **선택 표시와 외곽선 묶음.** 지금 고유 id는 GPU Scene 행이라 인스턴스마다 다르다(49.7절 2). 지형에서는 component마다 줄이 생긴다. UE 규칙으로 고치고 메시에도 같이 적용한다.
 
 - 게임 쪽이 묶음마다 번호(0–27)를 정한다. `EditorSelectionOutlineIds`(WorldIntegration)가 묶음마다 사용자 수를 세고, 선택이 바뀐 packet을 만들 때 번호를 한꺼번에 정한다. 이미 가진 번호는 지키고, 새 묶음은 가장 적게 쓰는 번호를 받으며, 빈 번호가 남으면 겹친 묶음을 그리로 옮긴다. 선택이 하나씩 바뀌는 도중에 정하지 않는 이유는 곧 빌 번호를 몰라서다. 그러면 묶음이 28개 이하여도 겹친 채 남는다. 28개까지는 겹치지 않고, 그 뒤에는 UE처럼 겹친다.
-- 묶음은 `EditorSelectionMark`가 정한다. `Selected`·`Subdued`는 소유 Actor, 새 값 `SelectedComponent`(컴포넌트를 직접 고름 — UE `IsIndividuallySelected`)는 컴포넌트 자신이다. 레벨 편집기는 직접 고른 컴포넌트에 이 값을 준다.
+- 묶음은 `EditorSelectionMark`가 정한다. `Selected`·`Subdued`는 소유 Actor, 새 값 `SelectedComponent`(컴포넌트를 직접 고름 — UE `IsIndividuallySelected`)는 컴포넌트 자신이다. 레벨 편집기는 직접 고른 컴포넌트에 이 값을 준다. 프리미티브가 아닌 컴포넌트(소리·광원 등)도 고른 동안 자기 선을 그리려고 표시를 받지만(RocksStrata 42.9절 5), 외곽선이 없으므로 번호를 쓰지 않는다.
 - 번호는 인스턴스 표시 비트로 간다: `RenderInstanceEditorOutlineShift`(21)부터 5 bit. GPU Scene 표시에는 bit 16–20으로 싣는다. 새 갱신 통로가 필요 없다. 셰이더와 `EditorSelectionCode`는 행 대신 이 번호로 코드를 만든다(선택 = 번호 + 4, 하위 선택 = 32 + 번호).
 - 지형은 `TerrainRenderDesc::editorFlags`(같은 세 가지 비트)로 받고, 선택만 바뀌면 `SceneChangeList::terrainEditorFlagUpdates`로 보낸다. 값 교체(`terrainUpdates`)로 보내지 않는 이유는 행 revision이다. revision이 오르면 그림자 캐시가 버려져, 지형을 고를 때마다 그림자를 다시 그린다.
 - 집기와 외곽선은 Polyte 메시가 대신 그리는 component도 heightmap으로 그린다(`RenderViewResult::editorTerrain`). 메시 하나에는 component가 여럿이라 어느 component인지 가릴 수 없다. `RenderInstancePolyteOnly` 행은 둘에 들어가지 않는다(지형 16.6절).
@@ -516,6 +516,7 @@
   - 시험: `TerrainDrawsTests.cpp`(`Renderer_TerrainBatchedDraws` — 네 종류의 항목·그림자·Wireframe·Volume 묶음과 상한, `Renderer_TerrainMaterialWithoutTerrainShaders`), `TerrainTranslucentTests.cpp`(새 — Renderer 프레임의 메시와 섞은 순서 넷, 볼륨 반투명 그림자), `TranslucentShadowsTests.cpp`(마지막 행), `TerrainRenderSendTests.cpp`(우선순위 −1과 편집).
   - Sandbox: 장면 TB(`MaterialSceneTerrainBlend.h/.cpp` — 판 열둘. 한 층만 그린 판에서 섞인 색을 계산해 순서를 본다. 투명·IOR 굴절·물 지형의 holdout), 장면 VV의 지형 판(local bounds가 같은 상자인 지형이 메시 상자와 같은 그림). 시험 머티리얼 `M_Translucent`·`M_RefractionIor`·`M_Water`의 사용 대상에 `Terrain`을 더했다(TestContent를 다시 쿠킹해야 한다).
   - 리뷰 반영(2026-12-22): 반투명 볼륨 그림자 시험의 화면을 512로 키웠다(64에서는 그림자가 최소 해상도 아래라 빠진다). 장면 TB의 굴절 holdout은 AfterDepthOfField 묶음만 지난다. BeforeDepthOfField를 따로 합치는 길은 메시 장면 TH와 마찬가지로 시험하지 않는다.
+  - 시험 정정(2026-12-26, 지형 개정 279): 장면 TB가 층마다 색과 알파의 투과를 따로 셈한다. holdout을 지원하는 view의 알파는 holdout 누적(46.7절 HO4)이 정하고 AlphaComposite는 그 누적을 바꾸지 않는데, 앞 시험은 알파에도 메시의 opacity를 곱해 옳은 그림을 실패로 셌다.
 - **TNR1d3a(2026-12-22, 개정 645).** 45.2.12절 d3의 자료 몫을 구현했다(빌드·시험 전). 높이 묶음 배치 `RenderData/TerrainHeightBlocks.h`, 계산 `TerrainRenderData::ComputeHeightBlocks`, 보관 `TerrainHeightmapSlot::heightBlocks`(Tryout 복제 형식 2), 전달 `TerrainRenderDesc::heightBlocks`. `heightmapRevision`은 자기 영역이 바뀐 component만 오른다(`RenderSceneTerrain.cpp`). 시험: `TerrainRenderDataTests.cpp`(`TerrainTools_HeightBlocksMatchVertices`), `TerrainWorldRenderDataTests.cpp`, `TerrainTryoutCopyTests.cpp`, `TerrainRenderSendTests.cpp`, `RenderTerrainTableTests.cpp`, `RenderSceneTerrainTests.cpp`(`WorldIntegration_RenderSceneTerrainHeightmapAreas`).
 - **TNR1d3b(2026-12-22, 개정 646).** 45.2.12절 d3의 LOD 블록·점유·바뀜 추적을 구현했다(빌드·시험 전). 이 단계만으로는 지형 페이지가 빈 voxel이다(불투명도·재질·VoxelSun은 d3c).
   - 새 파일: Renderer `TerrainVoxels.h/.cpp`(`TerrainVoxelLod`·`FillTerrainVoxelLods`·`AppendTerrainVoxelBounds`·`MarkTerrainVoxelPages`), `TerrainVoxelTracker.h/.cpp`(view마다의 행 상태와 단계별 점유), `TerrainVoxelRow.h`, `TerrainVoxelChange.h`.
@@ -532,6 +533,7 @@
   - 표시는 렌더러 `RenderTerrainEditorDisplays`가 행마다 갖고, 게임 쪽에서는 `TerrainEditorDisplaySender`가 준비된 표시만 보낸다. 준비를 기다리는 표시는 `RenderSceneSubsystem`의 로드 대기 수에 들어간다.
   - 머티리얼 pass의 채우기 방식은 `MaterialPassStateDesc::wireframe`이 정한다. Wireframe view와 wireframe 덧그리기가 같은 값을 쓴다.
   - 장면 TE는 view 넷(편집 Forward+, 편집 Deferred, 게임, Wireframe 보기의 편집 view)으로 판 열 개를 그린다. 그림자가 그대로인지는 벽에 드리운 그림자 픽셀로 보고, 그림자를 끈 판으로 그 픽셀이 실제 그림자인지 확인한다. 이 장면을 위해 `M_UnlitConstant`와 `M_AlphaComposite`에 `Terrain` 사용을 더했다. 지형을 카메라 앞에 세우는 배치는 장면 TB와 함께 쓰도록 `PlaceTerrainSceneUpright`로 옮겼다.
+  - 시험 정정(2026-12-26, 지형 개정 279): 장면 TE의 지형은 LOD를 하나만 갖는다(`lastLodIndex` 0, `forcedLod` 0). 앞 시험은 `lastLodIndex` 2에 강제 LOD 0을 주어 렌더러가 지형을 받지 않았다.
   - 기다리는 표시(2026-12-23, 개정 656): `RenderViewResult::terrainDisplaysWaiting`은 보이는 행의 편집 표시 가운데 머티리얼을 기다려 그리지 못한 수다(`CountWaitingTerrainDisplays`). 화면을 남기는 쪽이 표시가 다 보이는지 안다. capture view를 다시 찍는 판정에는 쓰지 않는다.
   - 리뷰 반영(2026-12-23, 개정 655): 볼륨 반투명 그림자의 시전 지형을 그리기 항목이 아니라 원래 머티리얼로 고른다(투명 덧그리기가 불투명 지형을 시전자로 만들던 것). LOD별 바탕 가운데 하나가 실패하면 목록을 모두 비운다. 컴파일을 기다리는 머티리얼은 알리지 않는다. 렌더러가 표시를 할당하지 못하면 앞 표시도 없앤다. 장면 TE의 wireframe 판은 모서리가 겹친 픽셀과 가장자리 밖으로 나간 선을 받아들인다.
   - 남은 것: 지형 기록이 heightmap 접근을 한 번만 선언하려고 앞의 목록을 처음부터 찾는다(`RecordTerrainDraw`의 `declared`). heightmap이 다른 component 1,000개에 덧그리기가 둘씩 있으면 비교가 프레임마다 약 300만 번이다. TN6a에서 전체 mask 표시로 재고, 0.5 ms를 넘으면 표시 배열로 바꾼다.

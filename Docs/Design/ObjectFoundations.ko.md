@@ -28,7 +28,7 @@
 ### 1.1 규칙
 
 - **이름 형식**: 이름은 AS 4.2절 경로 구성 요소 규칙을 따른다 — UTF-8 NFC, 1–64 byte, 허용 문자 General_Category L\*·N\*·M\*와 `_`·`-`(첫 문자는 L\*·N\*), Default_Ignorable_Code_Point 거부, Windows 예약 이름(대소문자 무시 `CON PRN AUX NUL COM0-9 LPT0-9 COM¹²³ LPT¹²³`) 거부. 따라서 `.`·`/`가 들어갈 수 없다(AS 4.1). Registry는 정규화하지 않고 검사만 한다(비 NFC 입력은 InvalidArgument — 조회 결과가 입력과 달라지지 않게). 정규화는 입력 계층(A2 경로 정책·명령행)이 한다.
-- **비교 키**: 같은 Outer 안 유일성과 조회는 `TryMakeCaselessKey`(AS 4.2 — NFC(simple case folding(NFD(x))))로 비교한다. 키 생성은 정규화 버퍼(Normalizer segment)를 할당하므로 조회 API도 OutOfMemory를 돌려줄 수 있다 — ASCII만으로 된 이름은 할당 없는 빠른 경로(ASCII 소문자화)로 만든다(같은 결과임을 시험으로 고정). 정렬은 원래 이름의 NFC UTF-8 byte 순이다(AS 4.2). Core `Name`(NamePool)은 쓰지 않는다 — ASCII만 대소문자를 무시하고 `None`·번호 접미 규칙이 있어 AS 4.2와 맞지 않는다(Docs/Implementation/Name.ko.md).
+- **비교 키**: 같은 Outer 안 유일성과 조회는 `TryMakeCaselessKey`(AS 4.2 — NFC(simple case folding(NFD(x))))로 비교한다. 키 생성은 결합 문자가 길게 이어져 분해한 조각이 32글자를 넘는 이름에서만 정규화 버퍼(Normalizer segment)를 할당하고, 이때 조회 API도 OutOfMemory를 돌려줄 수 있다 — ASCII만으로 된 이름은 할당 없는 빠른 경로(ASCII 소문자화)로 만든다(같은 결과임을 시험으로 고정). 정렬은 원래 이름의 NFC UTF-8 byte 순이다(AS 4.2). Core `Name`(NamePool)은 쓰지 않는다 — ASCII만 대소문자를 무시하고 `None`·번호 접미 규칙이 있어 AS 4.2와 맞지 않는다(Docs/Implementation/Name.ko.md).
 - **빈 이름**: (a) Outer가 없는 객체는 빈 이름이어도 된다(지금 모든 객체가 이렇다 — 이름 색인에 넣지 않는다). (b) Outer가 있는 객체의 빈 이름은 **대표 자식**뿐이다: 그 Outer는 Outer가 없는 객체(outermost)여야 하고, 대표 자식이 있는 Outer는 다른 자식을 가질 수 없으며 그 반대도 같다. 대표 자식은 빈 비교 키로 이름 색인에 들어가므로 같은 Outer의 두 번째 대표 자식은 이름 충돌(AlreadyExists)이다. 패키지 정책에서는 대표 자식이 대표 에셋이다(AS 4.1·5.1 "export 1만 빈 이름·outerIndex 0"). (c) 그 밖의 빈 이름은 InvalidArgument다. 이 규칙의 "Inner가 있다"는 이름 점유와 같은 기준이다 — 다른 트랜잭션의 Reserved도 세고, cutoff white·Discard된 객체는 세지 않는다.
 - **유일성**: (Outer, 비교 키)가 같은 객체는 하나다. Outer가 없는 이름 있는 객체는 최상위 이름 공간에서 유일하다. 클래스는 키가 아니다(UE도 같다 — 10절). 공개 전(Reserved) 객체도 생성 때부터 이름을 점유하므로 동시에 열린 두 트랜잭션이 같은 이름을 만들 수 없다(뒤의 Create가 AlreadyExists). GC cutoff white(Unreachable) 객체는 이름을 점유하지 않는다 — 충돌 검사·조회는 그 항목을 건너뛰고, 같은 키의 새 객체를 색인에 넣을 때 그 항목을 그 자리에서 뺀다(실패한 생성은 색인을 바꾸지 않는다. UE의 기본 조회가 Unreachable을 빼는 것과 같은 효과).
 - **객체 경로**: outermost 아래에서 그 객체까지의 이름을 `.`로 이은 것이고 대표 자식의 빈 이름은 건너뛴다(AS 4.1 예: 대표 에셋 아래 `Body` 아래 `Socket` = `Body.Socket`). outermost와 대표 자식의 경로는 빈 문자열이다(SoftObjectRef의 빈 경로 = 대표 에셋, RF 3.3). 경로는 4 KiB 이하다(AS 5.1 문자열 상한) — 넘는 객체는 만들 수 없다(CapacityExceeded). 따라서 Outer 깊이도 경로로 묶인다(최대 2048).
@@ -38,7 +38,7 @@
 
 ### 1.2 공개 API
 
-Core(`Core/Text/NameComponent.h`, `ValidateNameComponent`의 할당은 NFC 검사 scratch뿐이고 `TryMakeNameComponentKey`는 비ASCII 이름에서 out의 allocator로 정규화 임시 저장소를 할당한다):
+Core(`Core/Text/NameComponent.h`, `ValidateNameComponent`의 할당은 NFC 검사 scratch뿐이고 `TryMakeNameComponentKey`의 임시 저장소는 out의 allocator로 할당한다. 둘 다 결합 문자가 길게 이어진 이름에서만 할당한다):
 
 ```cpp
 inline constexpr usize MaxNameComponentBytes = 64;

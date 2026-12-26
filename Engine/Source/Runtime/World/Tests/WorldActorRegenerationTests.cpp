@@ -463,7 +463,8 @@ TEST(ActorRegeneration_EndSpawnRestoreRoundTrip) {
     CHECK(Near(record.children[1].relative.translation, Vec3d(0.0, 0.0, 5.0)));
     CHECK(record.children[1].index == 0);
 
-    // 즉시 종료: Disable → Destroy hook, Entity 해제, 붙은 자식은 월드 위치를 지키며 떨어진다.
+    // 즉시 종료: Disable → Destroy hook, Entity 해제. 붙은 자식은 월드 위치를 지키며 살아남을 바깥
+    // 조상에 붙는다(ERD210).
     const Vec3d riderWorld = fixture.WorldOf(riderRoot);
     const Vec3d badgeWorld = fixture.WorldOf(badgeRoot);
     CHECK(Near(riderWorld, Vec3d(110.0, 20.0, 5.0)));
@@ -476,11 +477,11 @@ TEST(ActorRegeneration_EndSpawnRestoreRoundTrip) {
     CHECK(regenHooks.entries[1].actor == target.Value());
     CHECK(world.FindActorByEntityId(entity).IsNull());
     CHECK(world.GetEntityId(target.Value()) == Guid{});
-    CHECK(fixture.ParentOf(riderRoot).IsNull());
-    CHECK(fixture.ParentOf(badgeRoot).IsNull());
+    CHECK(fixture.ParentOf(riderRoot) == holderRoot);
+    CHECK(fixture.ParentOf(badgeRoot) == holderRoot);
     CHECK(Near(fixture.WorldOf(riderRoot), riderWorld));
     CHECK(Near(fixture.WorldOf(badgeRoot), badgeWorld));
-    CHECK(fixture.ChildAt(holderRoot, 0).IsNull());
+    CHECK(!fixture.ChildAt(holderRoot, 1).IsNull() && fixture.ChildAt(holderRoot, 2).IsNull());
 
     // 같은 Entity로 지연 생성한다(hook 없음). 새 revision의 root는 c5 대신 시험이 더한다.
     auto fresh = world.SpawnActorForRegeneration(record.type, record);
@@ -753,8 +754,8 @@ TEST(ActorRegeneration_ComponentRoundTrip) {
     CHECK(record.fields[0].object == arm);
     CHECK(record.unrecordedFields == 0);
 
-    // 즉시 종료: 꺼진 arm은 Destroy hook만, 붙은 component는 월드 위치를 지키며 떨어진다. 소유
-    // Actor와 다른 component는 남는다.
+    // 즉시 종료: 꺼진 arm은 Destroy hook만, 붙은 component는 월드 위치를 지키며 arm의 부모에
+    // 붙는다(ERD210). 소유 Actor와 다른 component는 남는다.
     const Vec3d tipWorld = fixture.WorldOf(tip);
     const Vec3d riderWorld = fixture.WorldOf(riderRoot);
     CHECK(Near(tipWorld, Vec3d(100.0, 10.0, 5.0)));
@@ -768,11 +769,11 @@ TEST(ActorRegeneration_ComponentRoundTrip) {
     CHECK(fixture.StateOf(host.Value()) == ActorState::Initialized);
     CHECK(fixture.ComponentAt(host.Value(), 0) == hostRoot);
     CHECK(fixture.ComponentAt(host.Value(), 1) == tip);
-    CHECK(fixture.ParentOf(tip).IsNull());
-    CHECK(fixture.ParentOf(riderRoot).IsNull());
+    CHECK(fixture.ParentOf(tip) == hostRoot);
+    CHECK(fixture.ParentOf(riderRoot) == hostRoot);
     CHECK(Near(fixture.WorldOf(tip), tipWorld));
     CHECK(Near(fixture.WorldOf(riderRoot), riderWorld));
-    CHECK(fixture.ChildAt(hostRoot, 0).IsNull());
+    CHECK(!fixture.ChildAt(hostRoot, 1).IsNull() && fixture.ChildAt(hostRoot, 2).IsNull());
 
     // 같은 자리에 hook 없이 만든다.
     auto fresh = world.AddComponentForRegeneration(host.Value(), record.type, record);
@@ -1155,51 +1156,220 @@ struct RegenNotices {
 };
 
 // 재생성은 관찰자에게 옛 Actor의 끝과 새 Actor의 시작이고, 그 Actor를 소유자로 둔 쪽은 소유자가 한
-// 번 바뀐다. 복제로 받았다는 표시는 새 Actor가 이어받는다(엔진 런타임 44.9·44.13절).
+// 번 바뀐다. 복제로 받았다는 표시와 서버가 놓았다는
+// 표시는 새 Actor가 이어받는다(엔진 런타임 44.9·44.13절).
 TEST(ActorRegeneration_KeepsTheReceivedMarkAndTellsObservers) {
+    for (const bool released : {false, true}) {
+        RegenFixture fixture;
+        REQUIRE(fixture.registered && fixture.world);
+        World& world = *fixture.world;
+        world.SetHasAuthority(false);
+        REQUIRE(world.Initialize());
+        REQUIRE(world.BeginPlay());
+        auto old = world.SpawnActorDeferred<RegenActor>();
+        REQUIRE(old);
+        REQUIRE(world.MarkActorReceived(old.Value()));
+        REQUIRE(!fixture.AddScene(old.Value(), true).IsNull());
+        REQUIRE(world.SetActorMovedByServer(old.Value(), true));
+        REQUIRE(world.TrackActorTransform(old.Value(), ActorTransformTracking::Own));
+        REQUIRE(world.FinishSpawning(old.Value()));
+        if (released) {
+            REQUIRE(world.ReleaseReceivedActor(old.Value()));
+        }
+
+        Array<MovedActor> moved(fixture.allocator);
+        REQUIRE(world.TakeMovedActors(moved));
+        SpawnParams owned;
+        owned.owner = old.Value();
+        auto follower = world.SpawnActor<RegenActor>(owned);
+        REQUIRE(follower);
+        REQUIRE(world.Tick(FrameSeconds));
+        CHECK(!world.HasActorAuthority(old.Value()) && world.HasActorAuthority(follower.Value()));
+
+        RegenNotices heard;
+        heard.old = old.Value();
+        heard.owned = follower.Value();
+        REQUIRE(world.AddActorObserver(&RegenNotices::Hear, &heard));
+        ActorRegenerationRecord record(fixture.allocator);
+        REQUIRE(world.CaptureActorRegeneration(old.Value(), record));
+        const ObjectHandle ended[] = {old.Value()};
+        REQUIRE(world.EndActorsForRegeneration(Span<const ObjectHandle>(ended, 1)));
+        CHECK(heard.ending == 1 && heard.total == 1);
+        auto fresh = world.SpawnActorForRegeneration(record.type, record);
+        REQUIRE(fresh);
+        heard.fresh = fresh.Value();
+        CHECK(!world.HasActorAuthority(fresh.Value()));
+        HandleMove move{old.Value(), fresh.Value()};
+        REQUIRE(world.RestoreActorRegeneration(fresh.Value(), record, &HandleMove::Map, &move));
+        REQUIRE(world.RemapRegeneratedHandles(&HandleMove::Map, &move));
+        CHECK(heard.owner == 1 && heard.total == 2);
+        REQUIRE(world.FinishSpawning(fresh.Value()));
+        CHECK(heard.starting == 0);
+        REQUIRE(world.Tick(FrameSeconds));
+        CHECK(heard.starting == 1 && heard.ending == 1 && heard.owner == 1);
+        CHECK(!world.HasActorAuthority(fresh.Value()) && world.HasActorAuthority(follower.Value()));
+        CHECK((world.IsActorReceived(fresh.Value()) &&
+               world.IsActorHeldByServer(fresh.Value()) == !released));
+        // 배치의 추적과, 서버가 옮기는지도 새 루트가 이어받는다.
+        CHECK(world.IsActorMovedByServer(fresh.Value()) == !released);
+        const ObjectHandle root = fixture.AddScene(fresh.Value(), true);
+        auto held = world.With<SceneComponent>(
+            root, [](SceneComponent& value) noexcept { return value.IsMovedByServer(); });
+        CHECK(held && held.Value() == !released);
+        REQUIRE(world.TakeMovedActors(moved));
+        REQUIRE(moved.Size() == 1);
+        CHECK(moved[0].actor == fresh.Value());
+        auto link = world.With<Actor>(follower.Value(),
+                                      [](Actor& value) noexcept { return value.Owner(); });
+        CHECK(link && link.Value() == fresh.Value());
+        REQUIRE(world.RemoveActorObserver(&RegenNotices::Hear, &heard));
+        REQUIRE(world.Shutdown());
+    }
+}
+
+// 재생성한 받은 Actor와, 부모만 재생성해 다시 붙인 받은 Actor는 받은 배치를 다시 써야 한다.
+TEST(ActorRegeneration_ReceivedActorsAskForTheirPlacement) {
+    for (const bool parentOnly : {false, true}) {
+        RegenFixture fixture;
+        REQUIRE(fixture.registered && fixture.world);
+        World& world = *fixture.world;
+        world.SetHasAuthority(false);
+        REQUIRE(world.Initialize());
+        REQUIRE(world.BeginPlay());
+        auto parent = world.SpawnActor<RegenActor>();
+        auto rider = world.SpawnActorDeferred<RegenActor>();
+        REQUIRE(parent && rider);
+        const ObjectHandle parentRoot = fixture.AddScene(parent.Value(), true);
+        REQUIRE(world.MarkActorReceived(rider.Value()));
+        const ObjectHandle riderRoot = fixture.AddScene(rider.Value(), true);
+        REQUIRE(!parentRoot.IsNull() && !riderRoot.IsNull());
+        REQUIRE(world.SetActorMovedByServer(rider.Value(), true));
+        REQUIRE(world.FinishSpawning(rider.Value()));
+        REQUIRE(fixture.Attach(riderRoot, parentRoot, {}, Vec3d(5.0, 0.0, 0.0)));
+        REQUIRE(world.Tick(FrameSeconds));
+        Array<ObjectHandle> rerooted(fixture.allocator);
+        REQUIRE(world.TakeRerootedActors(rerooted));
+
+        const ObjectHandle old = parentOnly ? parent.Value() : rider.Value();
+        ActorRegenerationRecord record(fixture.allocator);
+        REQUIRE(world.CaptureActorRegeneration(old, record));
+        REQUIRE(world.EndActorsForRegeneration(Span<const ObjectHandle>(&old, 1)));
+        auto fresh = world.SpawnActorForRegeneration(record.type, record);
+        REQUIRE(fresh);
+        const ObjectHandle freshRoot = fixture.AddScene(fresh.Value(), true);
+        RegenRemap remap;
+        remap.Add(old, fresh.Value());
+        remap.Add(parentOnly ? parentRoot : riderRoot, freshRoot);
+        REQUIRE(world.RestoreActorRegeneration(fresh.Value(), record, &RegenRemap::Map, &remap));
+        REQUIRE(world.FinishSpawning(fresh.Value()));
+        REQUIRE(world.TakeRerootedActors(rerooted));
+        REQUIRE(rerooted.Size() == 1);
+        CHECK(rerooted[0] == (parentOnly ? rider.Value() : fresh.Value()));
+        CHECK(fixture.ParentOf(parentOnly ? riderRoot : freshRoot) ==
+              (parentOnly ? freshRoot : parentRoot));
+        REQUIRE(world.Shutdown());
+    }
+}
+
+// component 하나를 재생성하면 받은 표시, 배치를 받는 까닭, 추적을 새것이 이어받는다. 받은 배치는
+// 다시 써야 하고, 처음 보는 것으로 적힌다. 놓은 Actor의 것은 까닭이 이미 풀려 있다.
+TEST(ActorRegeneration_ReceivedComponentsKeepTheirMarks) {
+    for (const bool released : {false, true}) {
+        RegenFixture fixture;
+        REQUIRE(fixture.registered && fixture.world);
+        World& world = *fixture.world;
+        REQUIRE(world.Initialize());
+        REQUIRE(world.BeginPlay());
+        auto owner = world.SpawnActorDeferred<RegenActor>();
+        REQUIRE(owner && world.MarkActorReceived(owner.Value()));
+        const ObjectHandle root = fixture.AddScene(owner.Value(), true);
+        const ObjectHandle part = fixture.AddScene(owner.Value(), false);
+        REQUIRE(!root.IsNull() && !part.IsNull());
+        REQUIRE(world.SetComponentReceived(part, true));
+        REQUIRE(world.SetComponentMovedByServer(part, true));
+        REQUIRE(world.TrackComponentTransform(part, ComponentTransformTracking::Own));
+        REQUIRE(world.FinishSpawning(owner.Value()));
+        REQUIRE(fixture.Attach(part, root, {}, Vec3d(5.0, 0.0, 0.0)));
+        REQUIRE(world.Tick(FrameSeconds));
+        if (released) {
+            REQUIRE(world.ReleaseReceivedActor(owner.Value()));
+        }
+
+        Array<MovedComponent> moved(fixture.allocator);
+        Array<ObjectHandle> rerooted(fixture.allocator);
+        REQUIRE(world.TakeMovedComponents(moved) && world.TakeRerootedActors(rerooted));
+        ComponentRegenerationRecord record(fixture.allocator);
+        REQUIRE(world.CaptureComponentRegeneration(part, record));
+        CHECK(record.netReceived && record.movedByServer == !released);
+        CHECK(record.transformTracking == ComponentTransformTracking::Own);
+        REQUIRE(world.EndComponentsForRegeneration(Span<const ObjectHandle>(&part, 1)));
+        auto fresh = world.AddComponentForRegeneration(owner.Value(), record.type, record);
+        REQUIRE(fresh);
+        RegenRemap remap;
+        remap.Add(part, fresh.Value());
+        REQUIRE(
+            world.RestoreComponentRegeneration(fresh.Value(), record, &RegenRemap::Map, &remap));
+        REQUIRE(world.FinishComponentRegeneration(fresh.Value()));
+        CHECK(world.IsComponentReceived(fresh.Value()));
+        auto held = world.With<SceneComponent>(fresh.Value(), [](SceneComponent& value) noexcept {
+            return value.IsMovedByServer() && !value.IsRootMovedByServer();
+        });
+        CHECK(held && held.Value() == !released);
+        REQUIRE(world.TakeMovedComponents(moved));
+        CHECK(moved.Size() == 1 && moved[0].component == fresh.Value() &&
+              moved[0].actor == owner.Value());
+        REQUIRE(world.TakeRerootedActors(rerooted));
+        CHECK(rerooted.Size() == (released ? 0u : 1u));
+        CHECK((released || rerooted[0] == owner.Value()));
+        // 추적도 이어진다.
+        REQUIRE(fixture.Place(fresh.Value(), Vec3d(6.0, 0.0, 0.0)));
+        REQUIRE(world.TakeMovedComponents(moved));
+        CHECK(moved.Size() == 1 && moved[0].component == fresh.Value());
+        record.Clear();
+        CHECK(!record.netReceived && !record.movedByServer);
+        CHECK(record.transformTracking == ComponentTransformTracking::None);
+        REQUIRE(world.Shutdown());
+    }
+}
+
+// Actor를 통째로 재생성하면 실행 중에 더한 component는 받은 표시, 서버가 옮기는 까닭, 추적을 잇지
+// 않는다. 새 Actor의 선언 component와 같다.
+TEST(ActorRegeneration_WholeActorsDropComponentMarks) {
     RegenFixture fixture;
     REQUIRE(fixture.registered && fixture.world);
     World& world = *fixture.world;
-    world.SetHasAuthority(false);
     REQUIRE(world.Initialize());
     REQUIRE(world.BeginPlay());
-    auto old = world.SpawnActorDeferred<RegenActor>();
-    REQUIRE(old);
-    REQUIRE(world.MarkActorReceived(old.Value()));
-    REQUIRE(world.FinishSpawning(old.Value()));
-    SpawnParams owned;
-    owned.owner = old.Value();
-    auto follower = world.SpawnActor<RegenActor>(owned);
-    REQUIRE(follower);
+    auto owner = world.SpawnActorDeferred<RegenActor>();
+    REQUIRE(owner && world.MarkActorReceived(owner.Value()));
+    const ObjectHandle root = fixture.AddScene(owner.Value(), true);
+    const ObjectHandle part = fixture.AddScene(owner.Value(), false);
+    REQUIRE(!root.IsNull() && !part.IsNull());
+    REQUIRE(world.SetComponentReceived(part, true));
+    REQUIRE(world.SetComponentMovedByServer(part, true));
+    REQUIRE(world.TrackComponentTransform(part, ComponentTransformTracking::Own));
+    REQUIRE(world.FinishSpawning(owner.Value()));
     REQUIRE(world.Tick(FrameSeconds));
-    CHECK(!world.HasActorAuthority(old.Value()) && world.HasActorAuthority(follower.Value()));
 
-    RegenNotices heard;
-    heard.old = old.Value();
-    heard.owned = follower.Value();
-    REQUIRE(world.AddActorObserver(&RegenNotices::Hear, &heard));
-    ActorRegenerationRecord record(fixture.allocator);
-    REQUIRE(world.CaptureActorRegeneration(old.Value(), record));
-    const ObjectHandle ended[] = {old.Value()};
-    REQUIRE(world.EndActorsForRegeneration(Span<const ObjectHandle>(ended, 1)));
-    CHECK(heard.ending == 1 && heard.total == 1);
-    auto fresh = world.SpawnActorForRegeneration(record.type, record);
+    const ObjectHandle old = owner.Value();
+    ActorRegenerationRecord actorRecord(fixture.allocator);
+    ComponentRegenerationRecord record(fixture.allocator);
+    REQUIRE(world.CaptureActorRegeneration(old, actorRecord));
+    REQUIRE(world.CaptureComponentRegeneration(part, record));
+    REQUIRE(world.EndActorsForRegeneration(Span<const ObjectHandle>(&old, 1)));
+    auto actor = world.SpawnActorForRegeneration(actorRecord.type, actorRecord);
+    REQUIRE(actor);
+    auto fresh = world.AddComponentForRegeneration(actor.Value(), record.type, record);
     REQUIRE(fresh);
-    heard.fresh = fresh.Value();
-    CHECK(!world.HasActorAuthority(fresh.Value()));
-    HandleMove move{old.Value(), fresh.Value()};
-    REQUIRE(world.RestoreActorRegeneration(fresh.Value(), record, &HandleMove::Map, &move));
-    REQUIRE(world.RemapRegeneratedHandles(&HandleMove::Map, &move));
-    CHECK(heard.owner == 1 && heard.total == 2);
-    REQUIRE(world.FinishSpawning(fresh.Value()));
-    CHECK(heard.starting == 0);
-    REQUIRE(world.Tick(FrameSeconds));
-    CHECK(heard.starting == 1 && heard.ending == 1 && heard.owner == 1);
-    CHECK(!world.HasActorAuthority(fresh.Value()) && world.HasActorAuthority(follower.Value()));
-    auto link =
-        world.With<Actor>(follower.Value(), [](Actor& value) noexcept { return value.Owner(); });
-    CHECK(link && link.Value() == fresh.Value());
-    REQUIRE(world.RemoveActorObserver(&RegenNotices::Hear, &heard));
+    CHECK(world.IsActorHeldByServer(actor.Value()));
+    CHECK(!world.IsComponentReceived(fresh.Value()));
+    auto held = world.With<SceneComponent>(
+        fresh.Value(), [](SceneComponent& value) noexcept { return value.IsMovedByServer(); });
+    CHECK(held && !held.Value());
+    Array<MovedComponent> moved(fixture.allocator);
+    world.MarkComponentMoved(fresh.Value());
+    REQUIRE(world.TakeMovedComponents(moved));
+    CHECK(moved.IsEmpty());
     REQUIRE(world.Shutdown());
 }
 

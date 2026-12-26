@@ -3,6 +3,7 @@
 #include <Inspector/InspectorAssetContext.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <Localization/Text.h>
@@ -12,6 +13,12 @@
 #include <Object/AssetId.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeLease.h>
+
+namespace rocks::ui {
+
+class Element;
+
+} // namespace rocks::ui
 
 namespace rocks::editor {
 
@@ -45,7 +52,7 @@ struct InspectorShape {
 // 형 고르기 후보 하나다(FieldHandle::StructChoices — InstancedStruct에 담을 struct, ClassChoices —
 // ClassRef 클래스, 29장 ST6b3c 세부 4·ST6b3d 세부 3). displayName은 타입 표시 이름 Text다
 // (TypeDisplayName — 보일 때 창 언어로 풀린다, Docs/Design/Localization 6.2절 LZ5a3b2). 후보 순서는
-// 원문(displayName.SourcePattern()) byte 순이다(언어마다 순서가 바뀌지 않는다). 이동만 된다.
+// 보이는 글자의 화면 언어 순이다(Localization 5.11절). 이동만 된다.
 struct InspectorTypeChoice {
     TypeId type{};
     Text displayName{};
@@ -228,8 +235,8 @@ public:
     // 같다.
     Result<CommandResult> RemovePlatform() const noexcept;
 
-    // InstancedStruct 행에 담을 수 있는 struct 후보를 원문 표시 이름(displayName.SourcePattern())의
-    // byte 순(같으면 TypeId 순)으로 out에
+    // InstancedStruct 행에 담을 수 있는 struct 후보를 보이는 이름 순(기본 문맥의 화면 언어 —
+    // Localization 5.11절, 같으면 TypeId 순)으로 out에
     // 둔다(29장 ST6b3c 세부 4 — 등록된 struct 가운데 담을 수 있고 행 Base 자신이나 파생이고 필드
     // 메타 AllowedTypes·ExcludedTypes를 지키는 것, EditorMetadata 2.6절). out은 먼저 비운다. 오류:
     // 없는 행 NotFound, InstancedStruct 행이 아님 Unsupported, 형 목록·조회 오류, 타입 표시 이름
@@ -284,9 +291,9 @@ public:
     Result<CommandResult> SetReference(ObjectHandle object) const noexcept;
 
     // 객체 참조 행(ObjectReference·WeakObjectReference·SoftEntityId — 필드·원소·Map 값)에 고를 수
-    // 있는 객체를 표시 이름 byte 순(같으면 handle 순)으로 out에 둔다(29장 ST6b3d 세부 4 — World
-    // 문서의 파괴 대기 아닌 Actor·Component 가운데 행 기대 형식을 만족하고
-    // AllowedTypes·ExcludedTypes· MustImplement를 지키는 것). World 문서가 아니면 빈 목록이다.
+    // 있는 객체를 표시 이름 순(화면 언어의 순서, 같으면 handle 순)으로 out에 둔다(29장 ST6b3d
+    // 세부 4 — World 문서의 파괴 대기 아닌 Actor·Component 가운데 행 기대 형식을 만족하고
+    // AllowedTypes·ExcludedTypes·MustImplement를 지키는 것). World 문서가 아니면 빈 목록이다.
     // InspectorMaxObjectChoices를 넘으면 앞 이만큼만 두고 Warning이다. out은 먼저 비운다. 오류:
     // 없는 행 NotFound, 객체 참조 행이 아님 Unsupported, 형 조회 오류, 할당 실패.
     //
@@ -310,11 +317,12 @@ public:
     Result<CommandResult> SelectReferenced() const noexcept;
 
     // 에셋 참조 행(AssetId·SoftObjectReference — 필드·원소·Map 값)에 고를 수 있는 에셋을 표시 이름
-    // byte 순(같으면 경로 순)으로 out에 둔다(29장 ST6b3d 세부 5 — 에셋 색인 항목 가운데 대표 타입이
-    // 원본 형 등록부에 있고 Soft 기대 형식(그 형·파생, interface면 구현)과 AllowedTypes·
-    // ExcludedTypes·MustImplement를 지키는 것, AssetId는 필터만). InspectorMaxAssetChoices를
-    // 넘으면 앞 이만큼만 두고 Warning이다. out은 먼저 비운다. 오류: 없는 행 NotFound, 에셋 참조
-    // 행이 아님 Unsupported, 에셋 문맥 없음 NotReady, 형 조회 오류, 할당 실패.
+    // 순(화면 언어의 순서, 같으면 경로 순)으로 out에 둔다(29장 ST6b3d 세부 5 — 에셋 색인 항목
+    // 가운데 대표 타입이 원본 형 등록부에 있고 Soft 기대 형식(그 형·파생, interface면 구현)과
+    // AllowedTypes·ExcludedTypes·MustImplement를 지키는 것, AssetId는 필터만).
+    // InspectorMaxAssetChoices를 넘으면 앞 이만큼만 두고 Warning이다. out은 먼저 비운다. 오류: 없는
+    // 행 NotFound, 에셋 참조 행이 아님 Unsupported, 에셋 문맥 없음 NotReady, 형 조회 오류, 할당
+    // 실패.
     //
     // 사용 예(에셋 콤보 후보):
     //   Array<InspectorAssetChoice> choices(allocator);
@@ -413,6 +421,17 @@ public:
     //   if (auto read = handle.ReadEach(values); !read) { return read; }
     Result<void> ReadEach(Array<FieldValue>& out) const noexcept;
 
+    // 이 행의 대상 객체에서 path(도구 이름 경로) 값을 읽는다. 행으로 보이지 않는 필드도 된다. 값
+    // 칸의 모양이 객체의 다른 필드에 달렸을 때 쓴다. out과 결과는 Read와 같다. 오류: 없는 행이나
+    // 대상 가운데 하나라도 그 경로가 없음 NotFound, 그 밖은 경로 풀기와 읽기의 오류(실패하면 out은
+    // 그대로다).
+    //
+    // 사용 예(노드 종류가 쓰는 멤버의 칸을 고르기):
+    //   FieldValue type(args.allocator);
+    //   auto read = args.handle.ReadTarget("nodeType", type);
+    //   if (read && read.Value() == InspectorValueState::Single) { ... type.name ... }
+    Result<InspectorValueState> ReadTarget(StringView path, FieldValue& out) const noexcept;
+
     // Text 행을 편집 명령 SetText로 쓴다(Docs/Design/Localization 6.4절 "LZ5c1 구현 규칙" — 원문
     // 확정·Localize·코드 문구 고르기·Unlink가 모두 이것이다). requests는 하나(모든 대상)거나 대상
     // 순서로 하나씩이다(호출 동안 산다). 지금 값과 같은 대상은 명령이 쓰지 않고, 모두 같으면 기록이
@@ -488,6 +507,11 @@ public:
     // struct 행의 멤버 행 handle이다(member는 멤버 필드 도구 이름 — 예: "x"). 없는 행·struct가
     // 아닌 행·없는 멤버면 IsValid가 거짓인 handle이다(29장 ST6b3a 세부 2).
     FieldHandle Child(StringView member) const noexcept;
+
+    // 이 행의 값 칸을 만든다(격자가 행에 넣는 것과 같은 칸이고, 값이 바뀌면 원본이 다시 보인다).
+    // 다른 행의 칸 안에 넣을 때 쓴다(MakeMemberCell). 오류: 없는 행 NotFound, 범주처럼 값 칸이
+    // 없는 행 Unsupported, 등록부가 없음 NotReady, 공장 오류.
+    Result<SharedPtr<ui::Element>> MakeCell(Allocator& allocator) const noexcept;
 
     // struct 행 하나의 여러 멤버를 Transaction 하나("Edit {Name}" — 이 행 이름)로 쓴다(ST6b3a 세부
     // 3). 모든 대상이 이미 그 값인 멤버는 건너뛰고, 모두 같으면 명령 없이 성공이다. 멤버 쓰기가

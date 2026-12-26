@@ -2,6 +2,7 @@
 
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetCreateArgs.h>
+#include <EditorFramework/Shell/AssetPlacement.h>
 #include <EditorFramework/Shell/AssetPreview.h>
 
 #include <Core/Delegate.h>
@@ -39,6 +40,8 @@ using AssetCreator = Delegate<Result<AssetId>(const AssetCreateArgs&)>;
 // - isAbstract: 이 타입 그대로인 에셋이 없는 묶음이다(파생 종류의 문맥 메뉴가 이 종류의 것을
 //   물려받고, 섞어 고르면 이 종류의 메뉴가 열린다). Filters 메뉴에 보이지 않는다.
 // - preview: 열지 않고 틀어 보는 방법(없어도 된다 — 파생 타입은 가장 가까운 종류의 것을 쓴다).
+// - placement: 레벨 viewport에 끌어 놓을 때 만들 Actor(없어도 된다 — 파생 타입은 가장 가까운 종류의
+//   것을 쓴다).
 // - lease: 등록한 모듈의 코드 lease다(등록이 남은 동안 함수 코드를 보존한다 — 셸 자신은 비워도
 //   된다).
 //
@@ -55,6 +58,7 @@ struct AssetKindDesc {
     Text createSection{};
     bool isAbstract = false;
     AssetPreview preview{};
+    AssetPlacement placement{};
     ModuleLease lease{};
 };
 

@@ -336,6 +336,12 @@ Result<void> SandboxGameHud::SetUiOnlyInput(bool uiOnly) noexcept {
     });
 }
 
+Result<void> SandboxGameHud::SetGameAndUiInput() noexcept {
+    return WithPlayerScreens([](PlayerScreenUi& screens) noexcept {
+        return screens.SetInputMode(InputModeGameAndUi{});
+    });
+}
+
 template <class Fn>
 Result<void> SandboxGameHud::WithPlayerScreens(Fn&& fn) noexcept {
     if (subsystem_ == nullptr || client_ == nullptr) {

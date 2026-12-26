@@ -180,6 +180,10 @@
       "source": "Layered Closures Per Pixel",
       "context": "rocks::ShaderSettings::layeredClosuresPerPixel DisplayName"
     },
+    "905dcaf6-3d15-261f-cbe7-6d5bace79112": {
+      "source": "Hard Dependency Budget Kb",
+      "context": "rocks::TargetProfile::hardDependencyBudgetKb DisplayName"
+    },
     "92000963-b328-8a2f-2761-d696338b163d": {
       "source": "Low Sample Rate",
       "context": "rocks::AudioCookOverrides::lowSampleRate DisplayName"

@@ -23,12 +23,6 @@ namespace rocks::soundgraph {
 
 namespace {
 
-SoundDocumentRole NewMemberRole(SoundGraphMemberKind kind) noexcept {
-    return kind == SoundGraphMemberKind::Input    ? SoundDocumentRole::Input
-           : kind == SoundGraphMemberKind::Output ? SoundDocumentRole::ValueOutput
-                                                  : SoundDocumentRole::VariableGet;
-}
-
 const nodegraph::GraphNode* FindNode(const nodegraph::GraphReadView& view, Guid graph,
                                      Guid id) noexcept {
     const nodegraph::Graph* found = view.FindGraph(graph);
@@ -303,7 +297,7 @@ CheckSoundGraphMemberName(const SoundGraphMemberEditContext& context, SoundGraph
         return Checked::Success(SoundGraphMemberNameReject::TooLong);
     }
 
-    const SoundNameScope scope = SoundNameScopeOf(NewMemberRole(kind));
+    const SoundNameScope scope = SoundNameScopeOf(SoundMemberRoleOf(kind));
     if (context.patch && scope == SoundNameScope::Interface && IsSoundChannelPinName(text)) {
         return Checked::Success(SoundGraphMemberNameReject::Reserved);
     }
@@ -334,7 +328,7 @@ Result<Guid> AddSoundGraphMember(const SoundGraphMemberEditContext& context,
                                  SoundGraphMemberKind kind, const SoundGraphMemberSpot& spot,
                                  nodegraph::GraphIdSource& ids,
                                  nodegraph::GraphCommandList& list) noexcept {
-    const SoundDocumentRole role = NewMemberRole(kind);
+    const SoundDocumentRole role = SoundMemberRoleOf(kind);
     const SoundDocumentNodeType* type = FindSoundRoleType(role, SoundPinType::Float, context.patch);
     auto key = TypeName(context, type);
     if (!key) {

@@ -91,7 +91,7 @@ Rocks:
 
 UE 근거는 `ED/AdvancedPreviewScene/Private/SAdvancedPreviewDetailsTab.cpp`다.
 
-1. **자리.** 두 메시 창에 탭 "Preview Scene Settings"를 둔다.
+1. **자리.** 두 메시 창에 탭 "Preview Scene Settings"를 둔다. 탭 클래스 `PreviewSceneTab`은 EditorViewport에 있고 머티리얼 편집기도 쓴다. 툴바의 프로필 메뉴에서도 연다([RocksStrata 48.10절](../RocksStrata/48-AssetPreview.ko.md)).
    - 스킨 메시는 기본 배치에서 Asset Details와 같은 묶음의 뒤쪽 탭이다(1.2절). 배치 번호를 올린다.
    - 정적 메시는 기본 배치에 없고 Window 메뉴로 연다. 자리는 Details와 같은 묶음이다(1.1절, MXD3).
 2. **위쪽 줄.** 프로필 콤보와 아이콘 단추 셋(더하기·복사·지우기)이다. 접근성 이름("Add Profile"·"Clone Profile"·"Remove Profile")과 도움말은 UE 그대로다. UE는 글 단추라 좁은 탭에서 콤보가 사라지고 끝 단추가 잘린다.
@@ -103,6 +103,7 @@ UE 근거는 `ED/AdvancedPreviewScene/Private/SAdvancedPreviewDetailsTab.cpp`다
 5. **편집과 저장.** 설정 화면의 세션을 함께 쓴다(RocksStrata 31장 세부 17 `EditSection`).
    - 고친 값은 사용자 층에 저장된다. 열린 Editor Preferences도 같은 값을 보인다.
    - 실행 취소는 설정 화면의 기록이다. 초점이 탭 안에 있으면 Ctrl+Z·Ctrl+Y가 이 기록으로 간다(설정 화면과 같음). 더하기·복제·지우기·고르기는 저마다 실행 취소 하나다.
+   - viewport의 조명 끌기(K·L)와 Toggle Floor·Environment도 같은 길로 고른 프로필에 저장한다(`PreviewProfileEdits::SetRig`, Strata 48.4절 4).
    - 쓸 수 있는 사용자 층이 없으면 콤보·단추와 행이 꺼진다.
 6. **적용.** 고른 프로필은 열린 모든 미리보기에 적용된다. `EditorPreviewScene::FollowSettings`가 설정 문맥의 `OnSynced`를 듣고, 값이 확정될 때마다 고른 프로필을 다시 적용한다. 값을 끄는 동안에는 그 탭의 창만 따라가고, 놓으면 나머지도 바뀐다. 다른 창의 탭이나 Editor Preferences에서 끄는 값은 놓을 때 따라간다.
 7. **모듈.** 탭 요소는 `EditorViewport`의 `PreviewSceneSettings`다. 창은 `EditorViewportModuleApi::MakePreviewSceneSettings`로 만든다. 머티리얼 창 등 다른 미리보기도 같은 함수를 쓴다. 설정 화면 모듈이 없으면 탭은 안내 글을 보인다.

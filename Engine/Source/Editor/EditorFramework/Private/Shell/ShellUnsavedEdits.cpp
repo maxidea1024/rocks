@@ -173,6 +173,20 @@ bool ShellUnsavedEdits::IsEditing() const noexcept {
     return started_ && host_.IsEditing();
 }
 
+bool ShellUnsavedEdits::IsUpdating() const noexcept {
+    if (!refresh_.IsEmpty() || host_.IsUpdating()) {
+        return true;
+    }
+
+    for (const Held& held : held_) {
+        if (OwesPreview(held)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool ShellUnsavedEdits::HasPendingWork() const noexcept {
     if (!started_) {
         return false;
@@ -377,7 +391,8 @@ Result<void> ShellUnsavedEdits::WriteCopyOf(AssetId asset, Edit& edit) noexcept 
         return copied;
     }
 
-    if (auto used = isPreview ? host_.UsePreviewCopy(edit.asset, asset, path.View())
+    if (auto used = isPreview ? host_.UsePreviewCopy(edit.asset, asset, path.View(),
+                                                     held_[FindHeld(asset)].use)
                               : host_.UseCopy(asset, path.View());
         !used) {
         DeleteFile(path.View());

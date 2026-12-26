@@ -10,9 +10,9 @@ class InspectorValueEditors;
 
 // 설정 화면의 언어 칸이다(Docs/Design/Localization 8.4절 "LZ5e5b 구현 규칙" LZ5e5b4 — UE
 // InternationalizationSettingsModelDetails의 SCulturePicker, ActiveAndNativeCultureDisplayName):
-// RegionAndLanguageSettings의 editorLanguage·previewGameLanguage 행은 후보 콤보이고 항목 글자는
-// 언어 이름이다. previewGameLanguage 칸만 맨 앞에 빈 값(원문 언어) "None" 항목이 있다(LZ5e5c — UE
-// CanSelectNone).
+// RegionAndLanguageSettings의 editorLanguage·editorFormatCulture·previewGameLanguage 행은 후보
+// 콤보이고 항목 글자는 언어 이름이다. previewGameLanguage 칸만 맨 앞에 빈 값(원문 언어) "None"
+// 항목이 있다(LZ5e5c — UE CanSelectNone).
 
 // 언어 칸 필드 공장의 등록 주인 이름이다(SettingsEditor 모듈의 다른 등록과 섞이지 않는 이름).
 inline constexpr StringView LanguageCellsOwner = "SettingsEditor.LanguageCells";
@@ -34,12 +34,16 @@ Result<void> LanguageOptionLabel(StringView value, String& out) noexcept;
 // LanguageOptionLabel과 같다.
 Result<void> EditorLanguageLabel(StringView value, String& out) noexcept;
 
-// 두 언어 필드에 필드 공장을 LanguageCellsOwner로 등록한다(모듈 Startup — Shutdown은 패널을 놓은
+// 에디터 서식 언어 칸의 글자다(8.8절 LZ10d): 빈 값이면 지금 표기를 정하는 언어의 이름(OS 지역
+// 서식이나 UI 언어), 아니면 LanguageOptionLabel이다. 오류는 LanguageOptionLabel과 같다.
+Result<void> EditorFormatCultureLabel(StringView value, String& out) noexcept;
+
+// 세 언어 필드에 필드 공장을 LanguageCellsOwner로 등록한다(모듈 Startup — Shutdown은 패널을 놓은
 // 뒤 UnregisterOwner). 필드마다 따로 등록한다: 실패한 필드는 Warning 하나 뒤 그 칸만 태그 후보
 // 콤보이고 다른 필드는 등록된다. 오류: 마지막으로 실패한 필드의 오류(필드를 찾지 못함 NotFound,
 // 그 밖은 RegisterField 오류).
 //
-// 수명: 공장과 칸의 labeler는 이 모듈 코드다. 두 필드는 설정 패널(SettingsEditor가 모듈 lease로
+// 수명: 공장과 칸의 labeler는 이 모듈 코드다. 세 필드는 설정 패널(SettingsEditor가 모듈 lease로
 // 등록 — 셸은 등록을 놓을 때 패널 내용을 먼저 닫고 그 뒤에 lease를 놓는다)의 Inspector 보기에만
 // 보이고, 모듈 Shutdown은 패널 등록을 놓은 뒤 공장을 지우므로 칸은 모듈 코드보다 먼저 사라진다.
 // 이 필드를 다른 Inspector 보기에 보이면 그 보기도 모듈 lease를 쥐어야 한다.

@@ -35,6 +35,9 @@ constexpr double TerrainBlendFrontQuad = TerrainBlendMiddleQuad * 90.0 / 280.0;
 // 머티리얼 원본의 opacity다(M_Translucent, M_AlphaComposite).
 constexpr double TerrainBlendTerrainOpacity = 0.35;
 constexpr double TerrainBlendMeshOpacity = 0.6;
+// 장면 색 알파(배경 가시도)를 가리는 비율이다. holdout을 지원하는 view는 알파를 holdout 누적으로
+// 따로 셈하고, AlphaComposite는 그 누적을 바꾸지 않는다(46.7절 HO4).
+constexpr double TerrainBlendMeshAlphaOpacity = 0.0;
 // 값 허용(half 반올림 몇 번 — 절대 + 상대)과, 덮은 픽셀로 보는 차(절대 허용의 배수)다.
 constexpr double TerrainBlendAbsoluteTolerance = 2.0e-3;
 constexpr double TerrainBlendRelativeTolerance = 4.0e-3;
@@ -72,18 +75,21 @@ bool BlendNear(const rocks::Vec4d& a, const rocks::Vec4d& b, double scale = 1.0)
     return true;
 }
 
-// 한 층만 그린 판에서 얻은 그 픽셀의 층이다: 결과 = color + 뒤 × through.
+// 한 층만 그린 판에서 얻은 그 픽셀의 층이다: 결과 = color + 뒤 × through(채널마다).
 struct BlendLayer {
     rocks::Vec4d color;
-    double through = 1.0;
+    rocks::Vec4d through{1.0, 1.0, 1.0, 1.0};
     bool covered = false;
 };
 
-BlendLayer LayerOf(const rocks::Vec4d& empty, const rocks::Vec4d& alone, double opacity) noexcept {
+// opacity는 색을, alphaOpacity는 알파를 가리는 비율이다.
+BlendLayer LayerOf(const rocks::Vec4d& empty, const rocks::Vec4d& alone, double opacity,
+                   double alphaOpacity) noexcept {
     BlendLayer layer;
     layer.covered = !BlendNear(alone, empty, TerrainBlendCoveredScale);
     if (layer.covered) {
-        layer.through = 1.0 - opacity;
+        const double color = 1.0 - opacity;
+        layer.through = rocks::Vec4d(color, color, color, 1.0 - alphaOpacity);
         layer.color = alone - empty * layer.through;
     }
 
@@ -139,11 +145,14 @@ void CheckBlendView(const rocks::Array<TerrainBlendSceneReadback>& runs, rocks::
             return BlendPixelAt(runs[static_cast<rocks::usize>(mode)].colors[view], pixel);
         };
         const rocks::Vec4d empty = at(Mode::Empty);
-        const BlendLayer farMesh = LayerOf(empty, at(Mode::FarMesh), TerrainBlendMeshOpacity);
-        const BlendLayer nearMesh = LayerOf(empty, at(Mode::NearMesh), TerrainBlendMeshOpacity);
-        const BlendLayer middle =
-            LayerOf(empty, at(Mode::MiddleTerrain), TerrainBlendTerrainOpacity);
-        const BlendLayer front = LayerOf(empty, at(Mode::FrontTerrain), TerrainBlendTerrainOpacity);
+        const BlendLayer farMesh = LayerOf(empty, at(Mode::FarMesh), TerrainBlendMeshOpacity,
+                                           TerrainBlendMeshAlphaOpacity);
+        const BlendLayer nearMesh = LayerOf(empty, at(Mode::NearMesh), TerrainBlendMeshOpacity,
+                                            TerrainBlendMeshAlphaOpacity);
+        const BlendLayer middle = LayerOf(empty, at(Mode::MiddleTerrain),
+                                          TerrainBlendTerrainOpacity, TerrainBlendTerrainOpacity);
+        const BlendLayer front = LayerOf(empty, at(Mode::FrontTerrain), TerrainBlendTerrainOpacity,
+                                         TerrainBlendTerrainOpacity);
         // 판마다 기대하는 값과 지형 자리만 바꾼 두 값이다.
         const rocks::Vec4d actual[OrderCount] = {
             at(Mode::MiddleByDistance), at(Mode::FrontByDistance), at(Mode::FrontLowPriority)};

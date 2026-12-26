@@ -283,6 +283,14 @@ TEST(ScriptWorld_ExtensionRegistrationRules) {
         REQUIRE(session.AddExtension({name, nullptr, &InstallNothing}));
     }
 
+    // 뺀 자리에 다시 넣을 수 있고 나머지는 그대로다.
+    session.RemoveExtension("None");
+    CHECK(session.ExtensionCount() == ScriptSession::MaxSessionExtensions);
+    session.RemoveExtension("E3");
+    CHECK(session.ExtensionCount() == ScriptSession::MaxSessionExtensions - 1);
+    CHECK(session.AddExtension({"E7", nullptr, &InstallNothing}).Error() ==
+          ErrorCode::AlreadyExists);
+    REQUIRE(session.AddExtension({"E3", nullptr, &InstallNothing}));
     CHECK(session.AddExtension({"E0", nullptr, &InstallNothing}).Error() ==
           ErrorCode::AlreadyExists);
     CHECK(session.AddExtension({"E8", nullptr, &InstallNothing}).Error() ==

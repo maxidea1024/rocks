@@ -125,7 +125,8 @@ public:
     // 바뀐 페이지를 올린다). Task는 생성만 하고 끝나면 게임 lane 대기를 깨운다
     // (platform::WakeMessageWait). Task가 실패하면(생성 중 할당 실패) Error로 남기고 다음 Pump가
     // 다시 띄운다. 게임 lane에서 부른다. Initialize 전이면 거짓이다. 오류: Task 띄우기 실패(그 오류
-    // — 글리프는 자리표시로 남고 다음 Pump가 다시 시도한다).
+    // — 글리프는 자리표시로 남고 다음 Pump가 다시 시도한다). 실패한 호출이 반영한 글리프가 있으면
+    // 다음에 성공한 호출이 참을 낸다.
     //
     // 사용 예:
     //   if (auto pumped = font.PumpDistanceFields(); pumped && pumped.Value()) { /* 다시 그린다 */
@@ -189,6 +190,8 @@ private:
     uint64 generation_ = 0;
     text::FontRasterPolicy policy_{};
     text::HangulWrapping hangulWrapping_ = text::HangulWrapping::Word;
+    // 반영한 거리장이 있는데 아직 PumpDistanceFields가 참으로 알리지 못했다.
+    bool distanceFieldsReplaced_ = false;
 };
 
 } // namespace rocks::ui

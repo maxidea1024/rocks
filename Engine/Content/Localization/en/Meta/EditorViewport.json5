@@ -32,6 +32,10 @@
       "source": "Show the sky behind the previewed asset.",
       "context": "rocks::editor::AssetPreviewProfile::showEnvironment Help"
     },
+    "4cf76feb-f85f-1bea-2789-f186f7f63192": {
+      "source": "Post Processing",
+      "context": "rocks::editor::AssetPreviewProfile::postProcessing DisplayName"
+    },
     "4e66bcff-7304-9a09-f48a-557f95fa6c8c": {
       "source": "Show Environment",
       "context": "rocks::editor::AssetPreviewProfile::showEnvironment DisplayName"
@@ -39,6 +43,14 @@
     "4f2dd849-078b-59c7-53fc-b701288fc8f6": {
       "source": "Profile",
       "context": "Category Profile"
+    },
+    "6be43615-a4e1-e6bd-16af-594f06eefb11": {
+      "source": "Post Processing",
+      "context": "Category Post Processing"
+    },
+    "6dea1e8e-3f85-bc50-acfc-ed62e6de0fe2": {
+      "source": "Rotate Sky and Directional Lighting",
+      "context": "rocks::editor::AssetPreviewProfile::rotateLighting DisplayName"
     },
     "865160a4-2e3d-ffa7-1666-03092689197d": {
       "source": "Sky Light Intensity",
@@ -55,6 +67,10 @@
     "987bdaab-4cbe-41cb-0134-cc5dac5513ad": {
       "source": "Lighting and background of asset editor preview viewports.",
       "context": "rocks::editor::AssetPreviewSettings Help"
+    },
+    "a2031960-7681-bd73-9eb3-4b7180919e99": {
+      "source": "Turn the sky and the directional light together. Hold K and drag to turn the sky by hand, or L for the light.",
+      "context": "rocks::editor::AssetPreviewProfile::rotateLighting Help"
     },
     "a4218b46-76af-b744-bfa6-a901031a7e0a": {
       "source": "Environment",
@@ -76,9 +92,21 @@
       "source": "Directional Light Color",
       "context": "rocks::editor::AssetPreviewProfile::directionalLightColor DisplayName"
     },
+    "da6d29e3-d6b1-f1d5-f9d5-c0d03a53d041": {
+      "source": "Apply bloom, color grading, lens effects and ambient occlusion to the preview.",
+      "context": "rocks::editor::AssetPreviewProfile::postProcessing Help"
+    },
+    "db1e7776-f4cc-6eef-6f8b-b520dde0d88a": {
+      "source": "Rotation Speed",
+      "context": "rocks::editor::AssetPreviewProfile::rotationSpeed DisplayName"
+    },
     "e3bc3c52-5e64-0b4b-4ec2-3f610958b859": {
       "source": "Directional Light Yaw",
       "context": "rocks::editor::AssetPreviewProfile::directionalLightYaw DisplayName"
+    },
+    "ec6ae077-65fe-8494-5177-e75ea1562031": {
+      "source": "Degrees per second.",
+      "context": "rocks::editor::AssetPreviewProfile::rotationSpeed Help"
     },
     "f408949e-853a-3bc9-54b1-01203bb467c3": {
       "source": "Preview Scene",

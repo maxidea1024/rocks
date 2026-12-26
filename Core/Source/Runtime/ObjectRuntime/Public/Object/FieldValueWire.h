@@ -355,8 +355,8 @@ static_assert(MaxTextKeyBytes == TextWireMaxKeyBytes,
 // Text 값 하나를 wire Text로 쓴다(리플렉션 B9l — Docs/Design/ReflectionExtensions.ko.md 13절,
 // 단일 값 필드·배열·정적 배열 원소·Map 값 공용). 저장할 수 있는 형태는 비어 있음·Invariant·
 // Localized·CodeLiteral(코드 문구 — 키와 저장 당시 원문, Docs/Design/Localization 4.9절)과 조합
-// 문구(Format·Integer 이력 — Composed, 이력 byte는 문맥의 Scratch에 잠깐 만든다, 4.9절 "LZ7 구현
-// 규칙")다. 메타데이터 문구는 Unsupported이고(이력 안에 있어도), 이력 한도를 넘거나 원문이
+// 문구(Format·숫자·대소문자 이력 — Composed, 이력 byte는 문맥의 Scratch에 잠깐 만든다, 4.9절 "LZ7
+// 구현 규칙")다. 메타데이터 문구는 Unsupported이고(이력 안에 있어도), 이력 한도를 넘거나 원문이
 // TextCreateLimits 기본 maxSourceBytes(1 MiB)를 넘으면 CapacityExceeded다(그 밖의 형식 오류와
 // maxValueBytes 한도는 WriteTextWire). 노드를 복사하지 않는다(원문은 view). 에셋 문구의 id는
 // 문맥의 SubstituteTextId가 정한다(패키지 복제의 재발급 — Docs/Design/Localization 6.4절 "LZ5c2
@@ -472,7 +472,7 @@ inline Result<void> WriteValueWire(ArchiveWriter& out, FieldEncodeContext& conte
         }
 
         // C++가 직접 넣은 값은 쓰기 검증을 거치지 않았으므로 저장 때 다시 검사한다. Required 검사
-        // 모드(staged 실효 값)는 Required만 본다.
+        // 모드(staged 실효 값)는 Required만 본다. 판정을 지난 클래스는 hook에 알린다.
         if (!isNull && !context.IsRequiredCheck()) {
             if (auto spent = context.Spend(1); !spent) {
                 return spent;
@@ -485,6 +485,10 @@ inline Result<void> WriteValueWire(ArchiveWriter& out, FieldEncodeContext& conte
 
             if (!found.Value().IsNativeA(staticNative)) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (auto noted = context.NoteClassReference(value.guid); !noted) {
+                return noted;
             }
         }
 

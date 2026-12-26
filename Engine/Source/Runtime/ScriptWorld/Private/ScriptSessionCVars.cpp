@@ -206,14 +206,20 @@ Result<ScriptLiteralValue> BindCVarLiteral(void* context, const ScriptLiteralReq
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto found = settings->FindVariable(request.text);
+    ValueKind kind = ValueKind::Opaque;
+    auto found =
+        static_cast<ScriptCVarSupport*>(context)->LinkVariable(*settings, request.text, kind);
     if (!found) {
-        reason.AppendFormat("unknown CVar '{}'", request.text);
-        return Out::Failure(found.Error() == ErrorCode::NotFound ? ErrorCode::NotFound
-                                                                 : found.Error());
+        if (found.Error() == ErrorCode::NotFound) {
+            reason.AppendFormat("unknown CVar '{}'", request.text);
+        } else {
+            reason.AppendFormat("CVar '{}' could not be looked up: {}", request.text,
+                                ErrorCodeName(found.Error()));
+        }
+
+        return Out::Failure(found.Error());
     }
 
-    const ValueKind kind = LinkKind(*settings, found.Value());
     const CVarScriptType held = ScriptTypeOfKind(kind);
     if (held == CVarScriptType::None) {
         reason.AppendFormat("CVar '{}' holds {}, which Sparks reads as no type", request.text,
@@ -246,7 +252,8 @@ bool IsKnownCVar(void* context, uint64 index) noexcept {
     const config::ConfigContext* settings = SettingsOf(context);
     const cvar::Index number = IndexOfValue(index);
     return settings != nullptr && number.IsValid() &&
-           LinkKind(*settings, number) != ValueKind::Opaque;
+           static_cast<ScriptCVarSupport*>(context)->LinkedKind(*settings, number) !=
+               ValueKind::Opaque;
 }
 
 Result<uint64> BindCVarValue(void* context, StringView name, StringView descriptor, TypeId,
@@ -461,11 +468,75 @@ void AppendCVarHead(StringBuilderBase& reason, const sparks::BytecodeModule& mod
 
 ScriptCVarSupport::ScriptCVarSupport(ScriptSession& session, Allocator& allocator) noexcept
     : session_(&session), allocator_(&allocator), bindings_(allocator), mirrors_(allocator),
-      services_(allocator), settingsTypes_(allocator) {
+      services_(allocator), settingsTypes_(allocator), variables_(allocator) {
 }
 
 ScriptCVarSupport::~ScriptCVarSupport() {
     Unwatch();
+}
+
+const ScriptCVarSupport* ScriptCVarSupport::LinkAnswers() const noexcept {
+    const ScriptSession* linked = session_->linkAnswers_;
+    return linked != nullptr && linked->runtime_ && linked->cvars_ &&
+                   linked->LinkSettings() == session_->LinkSettings()
+               ? linked->cvars_.Get()
+               : nullptr;
+}
+
+Result<cvar::Index> ScriptCVarSupport::LinkVariable(const config::ConfigContext& settings,
+                                                    StringView name, ValueKind& kind) noexcept {
+    using Out = Result<cvar::Index>;
+    if (const ScriptCVarSupport* linked = LinkAnswers()) {
+        for (const LinkedVariable& answer : linked->variables_) {
+            if (answer.name.View() == name) {
+                kind = answer.kind;
+                return Out::Success(answer.index);
+            }
+        }
+
+        return Out::Failure(ErrorCode::NotFound);
+    }
+
+    auto found = settings.FindVariable(name);
+    if (!found) {
+        return found;
+    }
+
+    kind = LinkKind(settings, found.Value());
+    for (LinkedVariable& known : variables_) {
+        if (known.name.View() == name) {
+            // 다시 링크했다(reload) — 답을 맞춘다.
+            known.index = found.Value();
+            known.kind = kind;
+            return found;
+        }
+    }
+
+    LinkedVariable answer(*allocator_);
+    answer.index = found.Value();
+    answer.kind = kind;
+    Result<void> kept = answer.name.TryAssign(name);
+    if (kept) {
+        kept = variables_.TryPushBack(Move(answer));
+    }
+
+    return kept ? Move(found) : Out::Failure(kept.Error());
+}
+
+ValueKind ScriptCVarSupport::LinkedKind(const config::ConfigContext& settings,
+                                        cvar::Index index) const noexcept {
+    const ScriptCVarSupport* linked = LinkAnswers();
+    if (linked == nullptr) {
+        return LinkKind(settings, index);
+    }
+
+    for (const LinkedVariable& answer : linked->variables_) {
+        if (answer.index.value == index.value) {
+            return answer.kind;
+        }
+    }
+
+    return ValueKind::Opaque;
 }
 
 Result<void> ScriptCVarSupport::Install(ScriptRuntime& runtime) noexcept {
@@ -482,29 +553,32 @@ Result<void> ScriptCVarSupport::Install(ScriptRuntime& runtime) noexcept {
     mirrors_.Clear();
     services_.Clear();
     settingsTypes_.Clear();
+    variables_.Clear();
     const ScriptLiteralProvider literal{CVarLiteralKind, this, &BindCVarLiteral, &MakeCVarLiteral};
     if (auto registered = runtime.RegisterLiteralProvider(literal); !registered) {
         return registered;
     }
 
-    const ScriptLanguageFunction value{CVarValueName, this, &BindCVarValue, &CallCVarValue};
+    const ScriptLanguageFunction value{CVarValueName, this, &BindCVarValue, &CallCVarValue,
+                                       ScriptAccess::World};
     if (auto registered = runtime.RegisterLanguageFunction(value); !registered) {
         return registered;
     }
 
-    const ScriptLanguageFunction find{CVarFindName, this, &BindCVarFind, &CallCVarFind};
+    const ScriptLanguageFunction find{CVarFindName, this, &BindCVarFind, &CallCVarFind,
+                                      ScriptAccess::World};
     if (auto registered = runtime.RegisterLanguageFunction(find); !registered) {
         return registered;
     }
 
-    const ScriptLanguageFunction settings{SettingsGetName, this, &BindSettingsGet,
-                                          &CallSettingsGet};
+    const ScriptLanguageFunction settings{SettingsGetName, this, &BindSettingsGet, &CallSettingsGet,
+                                          ScriptAccess::Configuration};
     if (auto registered = runtime.RegisterLanguageFunction(settings); !registered) {
         return registered;
     }
 
-    const ScriptLanguageEvent changed{CVarChangedName, this, &BindCVarChanged, &Connect,
-                                      &Disconnect};
+    const ScriptLanguageEvent changed{CVarChangedName, this,        &BindCVarChanged,
+                                      &Connect,        &Disconnect, ScriptAccess::World};
     if (auto registered = runtime.RegisterLanguageEvent(changed); !registered) {
         return registered;
     }
@@ -541,7 +615,16 @@ Result<uint64> ScriptCVarSupport::BindSettingsGet(void* context, StringView name
         return Result<uint64>::Failure(ErrorCode::WrongContext);
     }
 
-    if (settings->FindSettings(typeArgument) == nullptr) {
+    bool registered = false;
+    if (const ScriptCVarSupport* linked = self.LinkAnswers()) {
+        for (const SettingsType& entry : linked->settingsTypes_) {
+            registered = registered || entry.type == typeArgument;
+        }
+    } else {
+        registered = settings->FindSettings(typeArgument) != nullptr;
+    }
+
+    if (!registered) {
         reason.AppendFormat("'{}' is not a settings struct of the World's settings context",
                             typeName);
         return Result<uint64>::Failure(ErrorCode::NotFound);
@@ -722,6 +805,7 @@ Result<void> ScriptCVarSupport::RegisterModule(const sparks::BytecodeModule& mod
         return reserved;
     }
 
+    const ScriptCVarSupport* linked = LinkAnswers();
     const usize first = mirrors_.Size();
     for (uint32 entry = 0; entry < module.cvars.Size(); ++entry) {
         const sparks::BytecodeCVar& cvar = module.cvars[entry];
@@ -739,8 +823,26 @@ Result<void> ScriptCVarSupport::RegisterModule(const sparks::BytecodeModule& mod
         mirror.entry = entry;
         mirror.owner = GuidOf(owner);
         mirror.field = GuidOf(field);
-        if (auto registered = RegisterEntry(*settings, module, entry, mirror.index, reason);
-            !registered) {
+        if (linked != nullptr) {
+            // 답을 빌려 준 session이 같은 모듈 객체를 이미 등록했다.
+            const FieldMirror* known = nullptr;
+            for (const FieldMirror& candidate : linked->mirrors_) {
+                if (candidate.module == &module && candidate.entry == entry) {
+                    known = &candidate;
+                    break;
+                }
+            }
+
+            if (known == nullptr) {
+                AppendCVarHead(reason, module, cvar);
+                reason.Append(": the session it joins did not register it");
+                static_cast<void>(mirrors_.TryResize(first));
+                return Result<void>::Failure(ErrorCode::NotFound);
+            }
+
+            mirror.index = known->index;
+        } else if (auto registered = RegisterEntry(*settings, module, entry, mirror.index, reason);
+                   !registered) {
             static_cast<void>(mirrors_.TryResize(first));
             return registered;
         }

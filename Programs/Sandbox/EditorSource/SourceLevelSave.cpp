@@ -168,17 +168,22 @@ Result<void> WritePolyteGroups(World& world, AssetId level) noexcept {
     return Result<void>::Success();
 }
 
-// 채운 World를 레벨로 저장한다. 장면은 persistent Level에 있다.
-bool SaveFilledWorld(Allocator& allocator, EditorAssetSourceProject& project,
-                     const AssetDatabaseLock& lock, World& world, const LogicalPath& path,
-                     const SourceLevelSaveRequest& request) noexcept {
+// 저장할 레벨이다.
+struct SaveTarget {
+    AssetId id;
+    bool isNew = false;
+};
+
+// 채운 World를 저장할 모습으로 맞추고 저장할 레벨을 정한다. 장면은 persistent Level에 있다.
+bool PrepareFilledWorld(Allocator& allocator, EditorAssetSourceProject& project, World& world,
+                        const LogicalPath& path, const SourceLevelSaveRequest& request,
+                        SaveTarget& out) noexcept {
     const StringView levelPath = request.level;
     if (auto settled = world.Settle(); !settled) {
         return FailLevelSave(levelPath, "the world did not settle", settled.Error());
     }
 
-    bool isNew = false;
-    auto level = FindLevelId(project, path, isNew);
+    auto level = FindLevelId(project, path, out.isNew);
     if (!level) {
         return FailLevelSave(levelPath, "no level can be stored at this path", level.Error());
     }
@@ -199,22 +204,34 @@ bool SaveFilledWorld(Allocator& allocator, EditorAssetSourceProject& project,
         }
     }
 
-    // 장면이 다 갖춰진 다음에 만든다. 앞에서 실패하면 빈 레벨이 남지 않는다.
+    out.id = level.Value();
+    return true;
+}
+
+// 빈 레벨을 만든다. 임시 Registry에 객체를 만들므로 다른 World의 접근 범위 안에서 부르면 안 된다.
+bool CreateEmptyLevel(Allocator& allocator, EditorAssetSourceProject& project,
+                      const LogicalPath& path, AssetId level, StringView levelPath) noexcept {
     AssetDiagnostic failure;
-    if (isNew) {
-        if (auto made = NewLevelAsset(allocator, project.Packages(), project.Types(), path,
-                                      level.Value(), &failure);
-            !made) {
-            return FailLevelSave(levelPath,
-                                 failure.code == AssetDiagnosticCode::None
-                                     ? StringView("the level could not be created")
-                                     : StringView(AssetDiagnosticName(failure.code)),
-                                 made.Error());
-        }
+    if (auto made =
+            NewLevelAsset(allocator, project.Packages(), project.Types(), path, level, &failure);
+        !made) {
+        return FailLevelSave(levelPath,
+                             failure.code == AssetDiagnosticCode::None
+                                 ? StringView("the level could not be created")
+                                 : StringView(AssetDiagnosticName(failure.code)),
+                             made.Error());
     }
 
+    return true;
+}
+
+// 갖춘 World를 있는 레벨에 저장한다.
+bool SavePreparedWorld(Allocator& allocator, EditorAssetSourceProject& project,
+                       const AssetDatabaseLock& lock, World& world, AssetId level,
+                       StringView levelPath) noexcept {
+    AssetDiagnostic failure;
     auto saved = SaveLevel(allocator, project.Packages(), lock, world, world.PersistentLevel(),
-                           level.Value(), &failure);
+                           level, &failure);
     if (!saved) {
         return FailLevelSave(levelPath,
                              failure.code == AssetDiagnosticCode::None
@@ -225,7 +242,7 @@ bool SaveFilledWorld(Allocator& allocator, EditorAssetSourceProject& project,
 
     Log::Info(LogSourceLevelSave,
               "Level {Level} saved: {Asset}, {Actors} actors, {Objects} objects", levelPath,
-              level.Value().value, saved.Value().actors, saved.Value().objects);
+              level.value, saved.Value().actors, saved.Value().objects);
     return true;
 }
 
@@ -279,19 +296,26 @@ bool SaveSourceShowcaseLevel(Allocator& allocator, ModuleLoader& modules,
         return FailLevelSave(levelPath, "the editor world did not start", initialized.Error());
     }
 
-    bool saved = false;
+    bool prepared = false;
+    SaveTarget target;
     {
         // 장면 채우기는 엔진 콜백 밖에서 부르므로 접근 범위를 연다.
         ObjectAccessScope scope(world.Access());
         if (auto filled = made.Value()->Populate(world); !filled) {
-            saved = FailLevelSave(levelPath, "the scene could not be built", filled.Error());
+            (void)FailLevelSave(levelPath, "the scene could not be built", filled.Error());
         } else if (auto completed = made.Value()->Complete(world); !completed) {
-            saved = FailLevelSave(levelPath, "the scene could not be completed", completed.Error());
+            (void)FailLevelSave(levelPath, "the scene could not be completed", completed.Error());
         } else {
-            saved = SaveFilledWorld(allocator, project, lock, world, path.Value(), request);
+            prepared = PrepareFilledWorld(allocator, project, world, path.Value(), request, target);
         }
     }
 
+    // 장면이 다 갖춰진 다음에 만든다. 앞에서 실패하면 빈 레벨이 남지 않는다. 만들기와 저장은 임시
+    // Registry를 쓰므로 위 접근 범위 밖이다.
+    const bool saved = prepared &&
+                       (!target.isNew ||
+                        CreateEmptyLevel(allocator, project, path.Value(), target.id, levelPath)) &&
+                       SavePreparedWorld(allocator, project, lock, world, target.id, levelPath);
     made.Value()->LeaveWorld();
     if (auto closed = world.Shutdown(); !closed) {
         return FailLevelSave(levelPath, "the editor world did not close", closed.Error());

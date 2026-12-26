@@ -34,6 +34,11 @@ public:
         }
     }
 
+    // 클래스 기본값 표의 행 수다(일이 없을 때 읽는다).
+    static usize ClassDefaultRows(const EditorAssetSource& source) noexcept {
+        return source.impl_->classDefaults.rows.Size();
+    }
+
     // Game이 끝나지 않은 일을 기다리기 시작하기를 기다린다(helper 스레드에서 부른다 — 표지
     // gameWaiting, 시간 없음). 그 뒤 처리기 gate를 풀면 Game은 기다리는 분기를 지난다(22.4.2 9
     // AS5f4). 표지를 봤으면 참이다. Game이 기다리지 않고 돌아왔으면 StopGameWaiting이 stop을 세워
@@ -100,7 +105,26 @@ public:
             (void)gate_->release.Wait();
         }
 
+        if (context.entry != nullptr && !context.entry->copyOf.IsNull()) {
+            lastCopy_ = context.entry->id;
+            lastCopyOf_ = context.entry->copyOf;
+            lastUse_ = context.entry->copyUse;
+        }
+
         return CookProcessor::Cook(context);
+    }
+
+    // 마지막에 쿠킹한 미리보기 사본과, 그 스냅숏 항목이 가리키는 원본이다(완료 뒤 읽는다).
+    AssetId LastCopy() const noexcept {
+        return lastCopy_;
+    }
+
+    AssetId LastCopyOf() const noexcept {
+        return lastCopyOf_;
+    }
+
+    AssetCopyUse LastUse() const noexcept {
+        return lastUse_;
     }
 
     // 다음 쿠킹의 멈출 호출을 정한다(일이 없을 때 부른다 — 호출 수를 0으로 되돌린다).
@@ -116,6 +140,9 @@ public:
 
 private:
     mutable platform::Atomic<uint32> calls_{0};
+    mutable AssetId lastCopy_{};
+    mutable AssetId lastCopyOf_{};
+    mutable AssetCopyUse lastUse_{};
     uint32 stopAt_ = 0;
     PrepareGate* gate_ = nullptr;
 };

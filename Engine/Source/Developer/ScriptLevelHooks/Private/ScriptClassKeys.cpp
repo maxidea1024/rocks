@@ -1,9 +1,9 @@
 #include <ScriptLevelHooks/ScriptClassKeys.h>
 
 #include <AssetNugget/NuggetKey.h>
+#include <Core/Algorithms.h>
 #include <Core/Containers/Span.h>
 #include <Core/Error.h>
-#include <ScriptAssets/ScriptAssetLookup.h>
 #include <ScriptGame/ScriptProgram.h>
 #include <ScriptRuntime/ScriptModuleReferences.h>
 #include <SparksVm/Bytecode.h>
@@ -30,17 +30,11 @@ usize FindClassModule(const ScriptProgram& program, TypeId type) noexcept {
     return program.ModuleCount();
 }
 
-// 에셋 리터럴 참조인지다(id는 대상 에셋 타입 — 25장 29.16절 a3c2-D1. 태그·액션 등 다른 검증
-// 리터럴은 0이다).
-bool IsAssetLiteral(const sparks::BytecodeRef& ref) noexcept {
-    return ref.kind == sparks::BytecodeRefKind::Literal && !ref.id.IsZero();
-}
-
 } // namespace
 
 ScriptClassKeys::ScriptClassKeys(Allocator& allocator) noexcept
-    : allocator_(allocator), starts_(allocator), imports_(allocator), literalStarts_(allocator),
-      literals_(allocator) {
+    : allocator_(allocator), starts_(allocator), imports_(allocator), uses_(allocator),
+      others_(allocator) {
 }
 
 Result<void> ScriptClassKeys::Build(const ScriptProgram& program,
@@ -48,8 +42,11 @@ Result<void> ScriptClassKeys::Build(const ScriptProgram& program,
     program_ = nullptr;
     starts_.Clear();
     imports_.Clear();
-    literalStarts_.Clear();
-    literals_.Clear();
+    others_.Clear();
+    if (auto built = uses_.Build(program, lookup); !built) {
+        return built;
+    }
+
     const usize count = program.ModuleCount();
     for (usize index = 0; index < count; ++index) {
         if (auto pushed = starts_.TryPushBack(imports_.Size()); !pushed) {
@@ -65,41 +62,31 @@ Result<void> ScriptClassKeys::Build(const ScriptProgram& program,
                 }
             }
         }
-
-        if (auto pushed = literalStarts_.TryPushBack(literals_.Size()); !pushed) {
-            return pushed;
-        }
-
-        for (const sparks::BytecodeRef& ref : module.refs) {
-            if (!IsAssetLiteral(ref)) {
-                continue;
-            }
-
-            AssetId asset{};
-            if (lookup != nullptr) {
-                auto found = lookup->FindByPath(module.String(ref.detail));
-                if (found) {
-                    asset = found.Value();
-                } else if (found.Error() == ErrorCode::OutOfMemory) {
-                    return Result<void>::Failure(found.Error());
-                }
-            }
-
-            if (auto pushed = literals_.TryPushBack(asset); !pushed) {
-                return pushed;
-            }
-        }
     }
 
     if (auto pushed = starts_.TryPushBack(imports_.Size()); !pushed) {
         return pushed;
     }
 
-    if (auto pushed = literalStarts_.TryPushBack(literals_.Size()); !pushed) {
-        return pushed;
+    program_ = &program;
+    return Result<void>::Success();
+}
+
+Result<void> ScriptClassKeys::AddUses(const ScriptAssetUses& uses) noexcept {
+    return others_.TryPushBack(&uses);
+}
+
+Result<void> ScriptClassKeys::AppendClassAssets(TypeId type, Array<AssetId>& out) const noexcept {
+    if (auto appended = uses_.AppendClassAssets(type, out); !appended) {
+        return appended;
     }
 
-    program_ = &program;
+    for (const ScriptAssetUses* other : others_) {
+        if (auto appended = other->AppendClassAssets(type, out); !appended) {
+            return appended;
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -160,14 +147,30 @@ Result<bool> ScriptClassKeys::WriteClassKey(NuggetKeyWriter& writer, TypeId type
         const sparks::BytecodeModule& module = program.Module(index);
         writer.WriteString(ModulePath(module));
         writer.WriteBytes(Span<const uint8>(module.contentHash, sparks::BytecodeHashBytes));
-        const usize first = literalStarts_[index];
-        const usize end = literalStarts_[index + 1];
-        writer.WriteU32(static_cast<uint32>(end - first));
-        for (usize literal = first; literal < end; ++literal) {
-            writer.WriteGuid(literals_[literal].value);
+        const Span<const ScriptAssetLiteral> literals = uses_.Literals(index);
+        writer.WriteU32(static_cast<uint32>(literals.Size()));
+        for (const ScriptAssetLiteral& literal : literals) {
+            writer.WriteGuid(literal.asset.value);
         }
     }
 
+    // 위 모듈 표는 첫 프로그램의 것이다. 클래스가 상주시키는 에셋은 모든 프로그램을 합친 것이므로
+    // 그 목록을 따로 넣는다(프로그램을 더하거나 빼도 셀마다의 몫이 바뀐다).
+    Array<AssetId> assets(allocator_);
+    if (auto appended = AppendClassAssets(type, assets); !appended) {
+        return Result<bool>::Failure(appended.Error());
+    }
+
+    algo::Sort(assets.View(), [](AssetId left, AssetId right) noexcept {
+        return GuidLess(left.value, right.value);
+    });
+    for (usize at = 0; at < assets.Size(); ++at) {
+        if (at == 0 || assets[at] != assets[at - 1]) {
+            writer.WriteGuid(assets[at].value);
+        }
+    }
+
+    writer.WriteGuid(Guid{});
     return Result<bool>::Success(true);
 }
 

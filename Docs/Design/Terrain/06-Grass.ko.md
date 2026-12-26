@@ -29,7 +29,7 @@
 
 **이름으로 잇는다.** 머티리얼 `Terrain.GrassOutput` 원소에 필드 `grassType`(`material::MaterialAssetReference`)을 더한다. 지형의 공유 속성 `grassTypeOverrides`(이름 → `TerrainGrassType`, region마다 바꿀 수 있음 — UE `GrassTypesOverrides`)가 같은 이름의 에셋을 바꾼다. grass map과 캐시의 키는 에셋이 아니라 이름이다. 그 지형의 어느 머티리얼에도 없는 이름을 적었으면 지형마다 Warning 한 번이다(UE `ValidateGrassTypeOverrides` — `Landscape.cpp:712–745`). 머티리얼의 이름을 아는 TN11d가 더한다.
 
-원소의 에셋이 비어 있고 바꾸는 값도 없으면 그 이름은 인스턴스를 만들지 않는다. 머티리얼 쿠킹은 `CheckGrassOutput`이 원소마다 "Grass type not set." Warning을 낸다. grass map이 이 출력을 읽으므로 "읽는 곳이 없음" Warning은 내지 않는다(TN11d2가 지웠다). 노드의 참조는 새 역할 `MaterialAssetReferenceRole::Opaque`다: Build 의존이고, 머티리얼 모듈은 이 에셋의 클래스를 모르므로 읽는 쪽이 확인한다. UnrealExchange는 노드의 `GrassType` 참조를 물리 재질과 같은 규칙으로 옮긴다(TN11a). `ULandscapeGrassType` 에셋을 옮기는 것은 UE 쪽 추출이 함께 있어야 하므로 TN11f다.
+원소의 에셋이 비어 있고 바꾸는 값도 없으면 그 이름은 인스턴스를 만들지 않는다. 머티리얼 쿠킹은 `CheckGrassOutput`이 원소마다 "Grass type not set." Warning을 낸다. grass map이 이 출력을 읽으므로 "읽는 곳이 없음" Warning은 내지 않는다(TN11d2가 지웠다). 노드의 참조는 새 역할 `MaterialAssetReferenceRole::Opaque`다: Build 의존이고, 머티리얼 모듈은 이 에셋의 클래스를 모르므로 노드 선언이 `TerrainGrassType`을 준다(에디터의 참조 칸이 이 클래스만 받는다). 쿠킹에서는 읽는 쪽이 확인한다. UnrealExchange는 노드의 `GrassType` 참조를 물리 재질과 같은 규칙으로 옮긴다(TN11a). `ULandscapeGrassType` 에셋을 옮기는 것은 UE 쪽 추출이 함께 있어야 하므로 TN11f다.
 
 #### 6.8.2 grass map
 
@@ -193,4 +193,8 @@ TN11d2 앞의 단계는 렌더러를 기다리지 않는다. 시험은 손으로
 3. 수명: 다가가면 생기고 멀어져도 시간과 프레임이 지날 때까지 남음, 프레임당 상한, 늦게 온 결과 버리기, S가 바뀔 때 겹침과 빈틈이 없는 교체, 거리 배율만 바뀌면 배치 작업 0개, region 내림, 끄기, 다시 만드는 동안 앞 것이 남음, view가 없으면 그대로. 시간은 시험이 준다. 연 종류의 저장하지 않은 값이 보이고, 닫으면 저장된 값으로 돌아감. 저장한 뒤 닫은 종류는 저장한 값이고, 지운 종류의 grass는 없어짐.
 4. 에디터: 편집 → 새 map → 인스턴스, stroke 중 멈춤, 저장 전 완성과 취소, 다시 열면 GPU 요청 0개, undo, 요청과 그리기 사이의 편집(옛 값이 새 키로 저장되지 않음), 자동 저장, 그리는 사이에 내려간 region, 숨긴 Actor마다 한 번 묻기, 병합이 남은 지형은 남은 일이 아님, 머티리얼만 바뀐 레벨의 dirty, 메뉴의 켜짐과 툴팁, 끄는 까닭마다의 툴팁, 배경 작업의 시작과 끝, Tryout 동안의 멈춤, 취소한 뒤의 수, 편집 중에 온 다시 만들기, 명령의 인자·저장·할 일 없음·일부 실패·머티리얼 대기·읽기 전용.
 5. 쿠킹: 낡은 키와 없는 map의 Error, grass 출력이 없는 머티리얼, 서버 profile, 누른 map의 왕복과 손상된 byte, 증분 재쿠킹(함수 하나만 고친 때 포함), 쿠킹한 게임의 map이 에디터와 같음, 품은 레벨의 옮긴 지형, 종류 에셋과 메시가 대상에 듦(서버는 메시가 빠짐).
-6. 화면: 산맥 장면의 풀 layer에 풀을 놓은 그림. 거리 fade, 그림자, 구멍 둘레를 직접 본다.
+6. 화면: 산맥 장면의 풀 layer에 풀을, 자갈 layer에 돌을 놓은 그림. 거리 fade, 그림자, 구멍 둘레를 직접 본다.
+   - `TestContent/Sources/Terrain/check_grass_level.sh`가 레벨을 저장하고(`M_TerrainMountainGrass`), `terrain-grass`로 grass map을 만들고, 쿠킹해 세 시점을 풀이 있는 채로와 `terrain.grass.enable=0`으로 찍는다. 저장, 명령, 쿠킹, 쿠킹한 게임까지 사용자가 밟는 길 그대로다.
+   - 지면 시점의 두 그림이 거의 같으면 실패다(풀이 나오지 않았다). 모양은 사람이 볼 그림을 남긴다.
+   - grass 출력이 있는 머티리얼을 쓰는 레벨은 grass map이 없으면 쿠킹되지 않는다. 그래서 다른 장면이 쓰는 `M_TerrainMountain`은 그대로 두고 따로 만든다.
+   - 풀과 돌은 `make_terrain.py`가 만든 메시다. 사라지는 거리에서 `PerInstanceFadeAmount`만큼 뿌리 쪽으로 줄어드므로 불투명 머티리얼로 사라진다.

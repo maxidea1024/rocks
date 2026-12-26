@@ -11,6 +11,7 @@
 #include <SaveGame/SaveGameSubsystem.h>
 #include <SaveGame/SaveTicket.h>
 #include <ScriptRuntime/ScriptHost.h>
+#include <ScriptRuntime/ScriptRequestTable.h>
 #include <ScriptWorld/ScriptSession.h>
 #include <SparksVm/VmHost.h>
 
@@ -68,7 +69,7 @@ public:
 
     // 살아 있는 요청 handle 수다(시험·진단 — 끝났지만 아직 놓이지 않은 요청 포함).
     usize RequestCount() const noexcept {
-        return requestCount_;
+        return requests_.UsedCount();
     }
 
     // 스크립트 값에 더 없는 저장 객체의 루트를 놓는다. 프레임 끝 통지가 부르고 시험도 부른다.
@@ -98,21 +99,16 @@ private:
         ScriptSaveBridge* bridge = nullptr;
     };
 
-    // 요청 테이블 칸이다. ticket을 놓으면 콜백이 오지 않으므로 콜백은 칸 번호만 쥔다.
-    struct RequestSlot {
-        RequestSlot() noexcept;
+    // requests_의 같은 번호 칸이 하는 일이다. ticket을 놓으면 콜백이 오지 않으므로 콜백은 칸 번호만
+    // 쥔다.
+    struct RequestWork {
+        RequestWork() noexcept;
         SaveTicket ticket;
         // 슬롯 이름이다(로그).
         String slot;
         // 읽을 클래스다(Load·LoadOrNew).
         TypeId type;
-        // 끝난 결과다. buffer는 참조 하나를 쥔다.
-        sparks::VmLoadOutcome outcome;
-        uint32 generation = 1;
         Operation operation = Operation::Load;
-        bool used = false;
-        bool done = false;
-        bool taken = false;
     };
 
     // 루트로 쥔 저장 객체다. value는 그 객체의 VM handle이다.
@@ -126,12 +122,8 @@ private:
         uint64 operator()(uint64 value) const noexcept;
     };
 
-    // host 값 종류 `SaveRequest`의 연산이다(ScriptHostValueQuery·ScriptHostValueOps).
-    static bool IsLiveRequest(void* context, uint64 index) noexcept;
-    static void ReleaseRequest(void* context, uint64 index) noexcept;
-    static sparks::VmHost::LoadState WatchRequest(void* context, uint64 index, bool take,
-                                                  sparks::VmLoadOutcome& out) noexcept;
-    static bool RequestProgress(void* context, uint64 index, double& out) noexcept;
+    // 놓이는 칸의 일을 비운다(ScriptRequestTable::Released).
+    static void OnRequestReleased(void* owner, uint32 index) noexcept;
     // `Saves.*` 언어 함수다(ScriptLanguageFunction). bind 값은 함수 번호와 클래스 번호다.
     static Result<uint64> Bind(void* context, StringView name, StringView descriptor,
                                TypeId typeArgument, StringBuilderBase& reason) noexcept;
@@ -168,13 +160,9 @@ private:
     // 요청의 결과다. 어느 것이든 기다리는 실행을 깨운다.
     void FinishLoad(uint32 index, Result<LoadedSave>&& loaded) noexcept;
     void FinishList(uint32 index, Result<Array<SaveSlotInfo>>&& listed) noexcept;
-    void Succeed(uint32 index, const sparks::VmLoadOutcome& outcome) noexcept;
-    void SucceedEmpty(uint32 index) noexcept;
     void Fail(uint32 index, ErrorCode error) noexcept;
     // 슬롯 이름이 규칙에 어긋난 요청을 끝낸다. 이름 오류는 여기서만 스크립트에 알린다(SV-D18).
     void FailName(uint32 index) noexcept;
-    void FinishFailed(uint32 index, sparks::VmScriptError code) noexcept;
-    void NotifyDone(uint32 index) noexcept;
     // subsystem이 없다고 한 번 알린다.
     void ReportMissing() noexcept;
     // World 상태를 다룰 subsystem이 없다고 한 번 알린다.
@@ -184,9 +172,8 @@ private:
     // 마지막 칸을 이 자리로 옮긴다.
     void ForgetObject(usize at) noexcept;
 
-    RequestSlot* FindRequest(uint64 index) noexcept;
+    // 표의 칸과 그 일의 자리를 함께 잡는다.
     Result<uint32> AcquireRequest() noexcept;
-    void FreeRequest(uint32 index) noexcept;
     void ReleaseObjects() noexcept;
     void ReleaseAll() noexcept;
 
@@ -196,14 +183,14 @@ private:
     SharedPtr<RestoreLink> restoreLink_;
     ScriptSession* session_ = nullptr;
     ScriptRuntime* runtime_ = nullptr;
-    Array<RequestSlot> requests_;
-    Array<uint32> freeRequests_;
+    ScriptRequestTable requests_;
+    // requests_의 칸 번호로 찾는다.
+    Array<RequestWork> work_;
     Array<ObjectSlot> objects_;
     // VM handle → objects_ 번호다.
     HashMap<uint64, uint32, ValueHash> objectIndex_;
     // 묶은 `T`들이다(bind 값이 이 번호를 가리킨다).
     Array<TypeId> types_;
-    usize requestCount_ = 0;
     uint32 framesSinceCollect_ = 0;
     // BeforeLoaded가 적은 그 객체의 재정의 실패 수다(AfterLoaded가 견준다).
     uint32 failuresBeforeLoaded_ = 0;

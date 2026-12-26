@@ -6,8 +6,10 @@
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/NamePool.h>
 #include <NetBase/NetMemory.h>
 #include <Object/ModuleRegistration.h>
+#include <Object/ModuleTypeRegistrations.h>
 #include <Object/ObjectRefs.h>
 #include <TestSupport/NFailAllocator.h>
 #include <World/World.h>
@@ -15,7 +17,7 @@
 // 세션 없이 World 하나와 그 복제를 잇는 시험 도구다(Docs/Design/GameNetworking 6.23절).
 namespace rocks::net::test {
 
-// 살아 있는 동안 남은 NetGame 로그의 수를 센다.
+// 살아 있는 동안 남은 로그의 수를 센다. warnings와 errors는 NetGame의 것이다.
 class GameLogCounter final : public RuntimeLogSink {
 public:
     explicit GameLogCounter(Allocator& allocator) noexcept;
@@ -28,14 +30,49 @@ public:
 
     uint32 warnings = 0;
     uint32 errors = 0;
+    // NetReplication이 남긴 오류다. 시작에 실패한 객체의 오류가 여기에 든다.
+    uint32 replicationErrors = 0;
+    // NetReplication의 경고와 Info다. 이쪽 코드의 쓰기, 오지 않는 참조, 적용 기록이 든다.
+    uint32 replicationWarnings = 0;
+    uint32 replicationNotes = 0;
 
 private:
     LogSystem logs_;
     LogInstallScope installed_{logs_};
 };
 
+// 시험 World가 등록하는 타입이다. 타입 표의 번호는 등록한 타입 전부로 정해지므로, 상대와 다르면
+// 레코드를 읽지 못한다.
+enum class WorldTypes : uint8 {
+    Fixtures, // World, NetGame, WorldTestFixtures
+    Engine,   // Table의 엔진과 같다. 그 엔진과 말할 때 쓴다
+};
+
+class WorldTypeSet {
+public:
+    WorldTypeSet(TypeRegistry& types, ModuleRegistration& modules, Allocator& allocator,
+                 WorldTypes set) noexcept;
+    ~WorldTypeSet();
+
+    WorldTypeSet(const WorldTypeSet&) = delete;
+    WorldTypeSet& operator=(const WorldTypeSet&) = delete;
+
+    // 시험이 나중에 등록한 타입이다. 모듈의 타입을 기반으로 하므로 그보다 먼저 뺀다.
+    void Hold(Result<TypeRegistrationToken> token) noexcept;
+
+private:
+    TypeRegistry& types_;
+    Optional<TypeRegistrationToken> late_;
+    ModuleRegistration& modules_;
+    ModuleTypeRegistrations registrations_;
+    bool attached_ = false;
+};
+
 struct ServerWorld {
-    explicit ServerWorld(const NetServerReplicationDesc& desc = {}, bool open = true) noexcept;
+    // subsystems는 World가 끝날 때까지 있어야 한다.
+    explicit ServerWorld(const NetServerReplicationDesc& desc = {}, bool open = true,
+                         Span<const WorldSubsystemType> subsystems = {},
+                         WorldTypes set = WorldTypes::Fixtures) noexcept;
     ~ServerWorld();
 
     // 복제를 연다.
@@ -91,9 +128,14 @@ struct ServerWorld {
     ScopedNetAllocatorOverride netMemory{failing};
     TypeRegistry types;
     ModuleRegistration modules;
+    WorldTypeSet typeSet;
+    // 클라이언트와 따로 갖는다. 이름은 글자로 건너간다.
+    NamePool names{allocator};
     NetServerReplicationDesc desc;
     UniquePtr<World> world;
     UniquePtr<NetWorldReplication> replication;
+    // Send마다 하나씩 간다.
+    uint32 tick = 0;
 
 private:
     uint32 itemCount_ = 0;

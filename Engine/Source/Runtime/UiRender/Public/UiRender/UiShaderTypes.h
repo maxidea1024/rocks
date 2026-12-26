@@ -55,11 +55,6 @@ ROCKS_SHADER_TYPE_NAME(UiDistanceFieldTextVertexType, "UiDistanceFieldTextVertex
 ROCKS_SHADER_TYPE_NAME(UiSdfTextPixelType, "UiSdfTextPixel");
 ROCKS_SHADER_TYPE_NAME(UiMsdfTextPixelType, "UiMsdfTextPixel");
 
-// UiWorldPlane.rsf: 월드 공간 위젯 평면(색, 색 + 속도).
-ROCKS_SHADER_TYPE_NAME(UiWorldPlaneVertexType, "UiWorldPlaneVertex");
-ROCKS_SHADER_TYPE_NAME(UiWorldPlanePixelType, "UiWorldPlanePixel");
-ROCKS_SHADER_TYPE_NAME(UiWorldPlaneVelocityPixelType, "UiWorldPlaneVelocityPixel");
-
 // UiMaterial.rsf: UI 머티리얼 pass의 이름과 순열이다. 렌더러도 이 셰이더로 그려서 RenderBase에 있다
 // (머티리얼을 render target에 그리기 — Docs/Design/RenderTargetTexture 7.3절).
 using render::UiMaterialPixelPermutation;
@@ -92,7 +87,6 @@ inline constexpr char UiBackdropName[] = "UiBackdrop";
 // 흐림 합성이 읽는 사슬 결과, 사슬 pass가 읽는 입력이다(18.9절).
 inline constexpr char UiBlurResultName[] = "UiBlurResult";
 inline constexpr char UiBlurSourceName[] = "UiBlurSource";
-inline constexpr char UiSurfaceName[] = "UiSurface";
 // 색각 pass가 읽는 창 색의 사본이다.
 inline constexpr char UiColorVisionSourceName[] = "UiColorVisionSource";
 // 창 층 합성이 읽는 장면 층과 UI 층이다.

@@ -12,6 +12,7 @@
 #include <Core/Hash/TypeHash.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
+#include <Localization/TextSort.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
 
@@ -694,8 +695,8 @@ bool AssetBrowserModel::IsShown(uint32 folder, bool showEngine, bool showPlugins
     return (showEngine || !found.engineOwned) && (showPlugins || !found.plugin);
 }
 
-bool AssetBrowserModel::Precedes(uint64 left, uint64 right,
-                                 const AssetBrowserQuery& query) const noexcept {
+bool AssetBrowserModel::Precedes(uint64 left, uint64 right, const AssetBrowserQuery& query,
+                                 Span<const uint32> typeRanks) const noexcept {
     const AssetBrowserViewEntry a = FindEntryByViewKey(left);
     const AssetBrowserViewEntry b = FindEntryByViewKey(right);
     if (a.folder != b.folder) {
@@ -710,8 +711,9 @@ bool AssetBrowserModel::Precedes(uint64 left, uint64 right,
     };
     int compared = 0;
     if (query.sort == AssetBrowserSortColumn::Type && !a.folder) {
-        compared = CompareIgnoringAsciiCase(types_[items_[a.index]->type]->label.View(),
-                                            types_[items_[b.index]->type]->label.View());
+        const uint32 left = typeRanks[items_[a.index]->type];
+        const uint32 right = typeRanks[items_[b.index]->type];
+        compared = left < right ? -1 : static_cast<int>(left > right);
     } else if (query.sort == AssetBrowserSortColumn::Path) {
         compared = StringView::CompareBytes(keyOf(a), keyOf(b));
     }
@@ -790,9 +792,51 @@ Result<void> AssetBrowserModel::Collect(const AssetBrowserQuery& query,
         }
     }
 
-    out.Sort([this, &query](uint64 left, uint64 right) noexcept {
-        return Precedes(left, right, query);
+    Array<uint32> typeRanks(allocator_);
+    if (query.sort == AssetBrowserSortColumn::Type) {
+        if (auto ranked = RankTypes(typeRanks); !ranked) {
+            out.Clear();
+            return ranked;
+        }
+    }
+
+    out.Sort([this, &query, &typeRanks](uint64 left, uint64 right) noexcept {
+        return Precedes(left, right, query, typeRanks.View());
     });
+    return Result<void>::Success();
+}
+
+Result<void> AssetBrowserModel::RankTypes(Array<uint32>& out) const noexcept {
+    Array<uint32> order(allocator_);
+    for (usize index = 0; index < types_.Size(); ++index) {
+        if (auto pushed = order.TryPushBack(static_cast<uint32>(index)); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (auto sorted = SortByShownText(order.View(), CurrentTextContext(),
+                                      [this](uint32 type, ShownTextKey& key) noexcept {
+                                          return key.Append(types_[type]->label.View());
+                                      });
+        !sorted) {
+        return sorted;
+    }
+
+    if (auto sized = out.TryResize(types_.Size()); !sized) {
+        return sized;
+    }
+
+    // 보이는 이름이 같은 형식은 같은 순위다(그 사이는 에셋 이름이 정한다).
+    uint32 rank = 0;
+    for (usize index = 0; index < order.Size(); ++index) {
+        if (index != 0 &&
+            types_[order[index]]->label.View() != types_[order[index - 1]]->label.View()) {
+            ++rank;
+        }
+
+        out[order[index]] = rank;
+    }
+
     return Result<void>::Success();
 }
 

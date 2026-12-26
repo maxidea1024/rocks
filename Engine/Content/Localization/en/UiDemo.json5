@@ -355,6 +355,10 @@
     "Gallery.Widgets.SaveCurrentLevel": {
       "source": "Save Current Level"
     },
+    "UiDemo.AppName": {
+      "source": "Rocks UI Demo",
+      "note": "Application name under the home screen icon."
+    },
     "UiDemo.EditorParts.Details.Appearance": {
       "source": "Appearance"
     },

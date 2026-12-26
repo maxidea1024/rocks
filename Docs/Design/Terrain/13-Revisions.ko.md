@@ -61,7 +61,7 @@
 - 개정 194(2026-12-24): TN8d 세부 스펙과 TN8d1 구현(8.10.5절).
   - TN8d를 TN8d1(값과 명령), TN8d2(화면), TN8d3(썸네일)으로 나눴다. 줄의 구성, 안내 문구, 메뉴, 자동 채우기 창, 차례 열거형, 거르기의 뜻을 정했다.
   - 차례(`targetLayerOrder`, `isTargetLayerOrderDescending`, `targetLayerCustomOrder`)는 `Terrain`의 편집 전용 필드에, 안 쓰는 layer 보이기(`showsUnusedLayers`)는 사용자 설정에 저장한다.
-  - layer info 칸은 이름이 맞는 에셋만 보인다. Inspector의 `InspectorAssetEntryBox`에 `filter`를 더했다(RocksStrata 29장 개정 60).
+  - layer info 칸은 이름이 맞는 에셋만 보인다. Inspector의 `InspectorAssetEntryBox`에 `filter`를 더했다(RocksStrata 29장 개정 61).
   - TN8c2 리뷰 반영: `layerName` 태그가 없는 layer info는 열어서 이름을 확인한다. 지워진 layer info는 빈칸으로 본다. 경로는 별칭까지 따라가 찾는다(`AssetService::FindEntry`). 편집이 막힌 까닭을 알림으로 보인다.
 - 개정 195(2026-12-24): TN8d2를 구현하고 TN8d1 리뷰를 반영했다(8.10.5절).
   - Target Layers 묶음의 화면이다: 헤더와 단추 셋, 차례와 쓰지 않는 layer의 메뉴, 거르기 칸, 칠 layer 줄, 오른쪽 메뉴, 끌어 옮기기, Auto-Fill 창, 지우기를 묻는 창, 안내. 높이와 구멍 도구에는 줄 하나가 있다.
@@ -124,7 +124,7 @@
   - 패널의 "Splines" 묶음(모두 고르기, 두 설정, 안내, layer 만들기), 고른 점과 segment의 Inspector 줄(길을 따라 옮기기, 종류 바꾸기, 뒤집기), edit layer 메뉴의 "Toggle Splines Tool"과 두 번 누르기.
   - 복사, 자르기, 붙이기, 복제(`TerrainSplineText`, `TerrainSplineClipboard`). 손상된 점과 segment는 복사하지 않는다.
   - Resize가 spline을 옮긴다. 값은 그대로 두고 새 component를 옛것과 World에서 같은 자리에 붙인다(`TerrainSplineEdit::PlaceLike`). 손상된 것은 빼고 Warning이다. 옮기지 못하면 새 지형을 없애고 옛 지형을 남긴다.
-  - 바탕: 상태를 잡는 클래스 배치(RocksStrata 29장 개정 61), 메뉴의 단축키 칸에 보이는 글(UiToolkit 32장 개정 6), 마지막 갱신의 실패(`TerrainEditorSplineUpdate::HasFailed`).
+  - 바탕: 상태를 잡는 클래스 배치(RocksStrata 29장 개정 62), 메뉴의 단축키 칸에 보이는 글(UiToolkit 32장 개정 7), 마지막 갱신의 실패(`TerrainEditorSplineUpdate::HasFailed`).
   - 리뷰 반영: 답이 모두 Cancel이면 고른 것도 그대로고 기록이 없다. 다른 지형의 segment는 그 지형의 표면을 누를 때만 나눈다. 숨거나 잠긴 까닭이 Splines edit layer를 짚어 말한다. 물음에 답할 때 고칠 수 있는지 다시 본다. Inspector에는 한 번만 보인다.
   - TN10a5 리뷰 반영: 고르는 단추와 Ctrl+A도 gizmo의 방식을 맞춘다. 복사할 수 없는 손상된 것이 섞이면 자르지 않는다. 고른 것이 많아도 번호를 빨리 찾는다. 점과 segment를 함께 고르면 Inspector 줄이 없다고 적었다.
   - 시험 `TerrainSplinePath_*`, `TerrainSplineCommand_*`, `TerrainSplinePanel_*`, `TerrainSplineDetails_Rows`, `Terrain_Resize{MovesSplines,SkipsBrokenSplines,KeepsOldWithoutSplines}`, `Terrain_SplineEdit{CopySkipsBroken,AddsNetwork}`, `TerrainEditLayerPanel_TogglesSplines`, `TerrainSplineMode_{EditsOtherTerrain,KeepsRotationWhenOff}`, `TerrainSplineDrag_{AltPicksSegment,TurnedTerrain}`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
@@ -230,7 +230,7 @@
 - 개정 224(2026-12-25): TN12b4를 구현했다(9.8.6절).
   - 내보내기에 `exportSingleFile`과 `flipYAxis` 줄, 명령에 `--per-region`과 `--flip-y`를 더했다. region이 있는 지형은 칸마다 파일 하나가 기본이다.
   - 지형을 한 번만 열고 사각형마다 읽는다. 그림을 한꺼번에 쥐지 않으므로 지형 전체가 한 변의 상한(16384)보다 커도 나눠 쓸 수 있다.
-  - TN12b3 리뷰 반영: Inspector의 덮어쓰기 상자로 배열의 원소 수가 바뀔 때 낡은 줄이 남던 것(RocksStrata 29장 개정 63), Outliner가 지워진 부모를 돌려주던 것, 빈 글로 만든 "Information" 칸의 실패를 고쳤다.
+  - TN12b3 리뷰 반영: Inspector의 덮어쓰기 상자로 배열의 원소 수가 바뀔 때 낡은 줄이 남던 것(RocksStrata 29장 개정 64), Outliner가 지워진 부모를 돌려주던 것, 빈 글로 만든 "Information" 칸의 실패를 고쳤다.
   - 타일 가져오기는 세로줄마다 너비가, 가로줄마다 높이가 다른 타일을 받는다(7.9.5절).
   - 리뷰 반영: 앞서 더 크게 나눠 쓴 타일이 폴더에 남았으면 다 쓴 뒤 알린다. 크기 규칙이 섞인 타일을 모두 거부한다고 적은 것은 틀렸다. 명령 시험의 높이가 모두 같아 타일의 자리와 뒤집기를 보지 못하던 것을 고쳤다.
   - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
@@ -346,7 +346,7 @@
 - 개정 241(2026-12-25): TN10b2 구현(8.13.4–8.13.7절). 미빌드.
   - `TerrainSplineMeshesActor`, `TerrainSplineMeshUpdate`, `TerrainSplineWorldMeshBoxes`, 에디터의 `TerrainEditorSplineMeshUpdate`와 `TerrainEditorUnrecordedSink`.
   - 설계에서 바뀐 것: 만든 Actor의 필드를 모두 EditorOnly로 하고 지형은 GUID로 찾는다. 칸의 Actor는 root를 칸 땅의 가운데에 둔다. 갱신은 병합 처리기나 `TerrainEditorSplineUpdate`가 아니라 따로 둔 클래스가 한다. 지형의 자리와 스트리밍 값은 요청 대신 Tick마다 살핀다.
-  - `Actor::PickTarget`을 더했다(RocksStrata 42.9절 4, 42장 개정 14).
+  - `Actor::PickTarget`을 더했다(RocksStrata 42.9절 4, 42장 개정 18).
   - 레벨 쿠킹 시험 도구에 처리기를 더하는 길과 `ComponentAssetLoader`를 넣고, 정적 메시 패키지를 만드는 시험 도구를 MeshComponentCook의 시험에서 꺼내 함께 쓴다.
 - 개정 242(2026-12-25): TN10b2 리뷰 반영(8.13.6절, 빌드와 시험 전)과 TN10b3의 설계(8.13.8절).
   - 만든 메시가 Actor의 root에 붙지 않아, region의 칸이나 옮긴 지형에서 엉뚱한 자리에 놓이던 것을 고쳤다. 값을 넣을 때마다 붙이므로 떨어진 것도 돌아온다.
@@ -494,6 +494,7 @@
 - 개정 276(2026-12-26): 3.10.4절에 열린 결함을 적었다 — `terrain-display`의 component 경계에 배경색 픽셀 하나가 보인다. 아는 것과 할 일만 적었고 고치지 않았다.
 - 개정 277(2026-12-26): 개정 276의 배경색 픽셀은 결함이 아니라 강제한 LOD 사이의 T자 이음매였다(3.10.4절). 정점의 격자 반올림까지 넣은 계산이 사진과 같은 픽셀 하나를 낸다. `TerrainDisplayJudge`가 표시 없는 화면에서 지형 안쪽 픽셀을 모두 보고 틈을 실패로 센다(7.8.6절).
 - 개정 278(2026-12-26): TN15의 render target 몫을 설계했다. 에셋과 GPU 자원은 새 문서 [Render target 텍스처](../RenderTargetTexture/README.ko.md)이고, 지형 쪽은 그 문서 9장의 TN15r1–r3이다. 구현은 아직 없다.
+- 개정 279(2026-12-26): 렌더러 장면 TB·TE의 시험을 고쳤다(Renderer 45.2.12·45.2.14절). 두 장면은 `--renderer-self-test`에만 있고 병합 뒤 한 번도 돌리지 않아, 트렁크에서 다른 세션이 실패를 찾았다. 지형을 push하기 전에는 `--self-test`와 함께 D3D12 `--renderer-self-test` 전체를 돌린다.
 - 개정 280(2026-12-26): TN15r1의 설계와 구현([17장](17-RenderTargets.ko.md), 미빌드). 콘솔 명령 `terrain.render_target.export_heights`, `import_heights`, `export_weights`, `import_weights`를 더했다.
   - 명령줄의 출력(`TerrainCommandReport`)이 셸 문맥 대신 출력 함수를 갖는다. 콘솔 명령의 결과는 로그에 남는다.
   - 남은 병합을 끝내는 코드(`FinishTerrainMerge`)를 파일 내보내기와 함께 쓴다.
@@ -502,8 +503,10 @@
   - 아무도 쓰지 않은 render target에서는 가져오지 않는다. 지형이 지우기 색의 한 높이로 덮였다.
   - 병합한 값의 내보내기는 열린 Transaction이 닫힐 때까지 기다린다.
 - 개정 282(2026-12-27): TN15r2의 세부를 정했다(17.9절, TND51–TND54). 실행 중에 높이와 weight를 render target에 그린다. UE의 임시 atlas 대신 component마다 바로 그린다.
+- 개정 283(2026-12-27): grass의 화면 확인을 스크립트로 정했다(6.8.7절 6). 산맥 콘텐츠에 풀과 돌의 메시, 머티리얼, `TerrainGrassType` 둘, `M_TerrainMountainGrass`를 더하고 `check_grass_level.sh`가 저장부터 쿠킹한 게임의 화면까지 돌린다. glb를 쓰는 함수는 쇼케이스와 함께 쓰도록 `Tools/Mesh/glb_writer.py`로 옮겼다. (개정 280–282는 render target 작업 브랜치에 있다.)
 - 개정 284(2026-12-27): TN15r2를 구현했다(미빌드). `TerrainWorldSubsystem::RenderHeightmap`, `RenderWeightmap`, `RenderWeightmaps`, `LoadedTargetArea`다. 접점의 행 우선 순서와 모서리 규칙을 17.9.4·17.9.5절에 적었다.
 - 개정 285(2026-12-27): TN15r3의 세부를 정했다(17.10절, TND55–TND58). 텍스처 패치가 render target 에셋을 읽는다. 구현은 아직 없다.
 - 개정 286(2026-12-27): TN15r3을 구현했다(미빌드). `TerrainPatchTargets`가 render target을 읽고 `TerrainEditorPatchImages`가 텍스처 에셋과 같은 창구로 준다. 그린 적이 없는 render target은 `NotFound`, 읽는 중은 `NotReady`로 갈랐다.
 - 개정 287(2026-12-27): TN15r2 리뷰를 반영했다(미빌드). 범위에 닿지 않는 component의 텍스처를 묻지 않는다. `RGBA16Float`의 R을 65504에서 자른다. 비율이 1인 자리의 weight가 정점의 값과 byte까지 같다. 기록하다가 실패해도 대상이 읽는 상태로 돌아온다.
 - 개정 288(2026-12-27): TN15r3 리뷰를 반영했다(미빌드). 막힌 병합이 같은 그림을 다시 그려도 이어진다. 그린 render target은 패치가 쓰지 않게 돼도 레벨을 닫을 때까지 잡는다. 셸이 없으면 `Unsupported`다. 풀지 못한 까닭은 그릴 때마다 되풀이하지 않는다.
+- 개정 290(2026-12-26): 14.4.1절 — UI의 동적 머티리얼(UiToolkit UH6e1)을 런타임 머티리얼로 합치며 두 규칙을 더했다. 삽입 텍스처를 아직 준비되지 않은 에셋으로 바꾸면 부모 텍스처를 그리고, 부모의 교체가 기다리는 동안 바뀐 값은 옛 판의 배치로 보낸다. 14.4.2절의 `CreateRuntimeMaterial`·`RenderMaterial`은 virtual이다(월드 위젯이 재정의한다).

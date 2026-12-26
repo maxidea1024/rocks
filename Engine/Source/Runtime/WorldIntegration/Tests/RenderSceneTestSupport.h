@@ -125,6 +125,9 @@ struct FakeResources final : public RenderSceneResources {
         // render target이면 참이고 내용 번호다(FinishWrite가 올린다).
         bool isRenderTarget = false;
         uint64 contentRevision = 0;
+        // listedMaterials로 알리는 새 판의 기술이다. 내보내기 전에는 desc가 보인다(캐시와 같다).
+        // null이면 시험이 desc를 이미 바꿔 둔 것이다.
+        const render::RenderMaterialDesc* nextDesc = nullptr;
         // Ready 머티리얼의 첫 SVT 파라미터 값이다(Renderer 47.5g절 6).
         AssetId firstVolume{};
     };
@@ -332,13 +335,20 @@ struct FakeResources final : public RenderSceneResources {
                 continue;
             }
 
+            Entry& entry = *Find(material);
+            if (entry.nextDesc != nullptr) {
+                info.desc = entry.nextDesc;
+            }
+
             lastVerdict = judge(context, material, info);
             if (lastVerdict == MaterialNextVerdict::Publish) {
+                entry.desc = entry.nextDesc != nullptr ? entry.nextDesc : entry.desc;
                 (void)out.materials.TryPushBack(material);
                 ++out.retired.materials;
             }
 
             if (lastVerdict != MaterialNextVerdict::Wait) {
+                entry.nextDesc = nullptr;
                 material = AssetId{};
             }
         }
@@ -602,10 +612,11 @@ struct SceneRig {
     }
 
     // target 월드에 메시(slot 0 머티리얼 material)를 가진 컴포넌트를 더한다. T는
-    // StaticMeshComponent이거나 그 파생이다.
+    // StaticMeshComponent이거나 그 파생이다. Actor는 params로 만든다.
     template <class T = StaticMeshComponent>
-    ObjectHandle AddMeshTo(World& target, ObjectHandle& actor, AssetId material) noexcept {
-        auto spawned = target.SpawnActor<SceneActor>();
+    ObjectHandle AddMeshTo(World& target, ObjectHandle& actor, AssetId material,
+                           const SpawnParams& params = {}) noexcept {
+        auto spawned = target.SpawnActor<SceneActor>(params);
         if (!spawned) {
             return {};
         }

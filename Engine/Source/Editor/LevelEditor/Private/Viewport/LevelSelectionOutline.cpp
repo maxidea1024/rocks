@@ -21,19 +21,22 @@ bool LevelSelectionMarkLess(const LevelSelectionMark& left,
     return ObjectHandleLess(left.component, right.component);
 }
 
-// 표시를 받을 컴포넌트인지다: 외곽선을 그리는 프리미티브와 고른 동안 선을 더 그릴 수 있는 것이다.
-// 나머지(빈 SceneComponent 등)는 그릴 것이 없다.
-bool LevelSelectionShows(World& world, ObjectHandle component) noexcept {
-    if (world.With<PrimitiveComponent>(component, [](PrimitiveComponent&) noexcept {})) {
+// 선택 표시를 받을 컴포넌트인지 본다. 프리미티브는 외곽선을 받고, 고른 동안 선을 그릴 수 있는
+// 것(뷰포트 아이콘이 있는 라이트·소리 등, HasEditorSelectionLines)은 자기
+// 선(AppendEditorSelectionLines)을 그린다. 나머지(빈 SceneComponent 등)는 표시로 달라지는 것이
+// 없다.
+bool TakesSelectionMark(World& world, ObjectHandle component) noexcept {
+    const auto primitive = world.With<PrimitiveComponent>(
+        component, [](PrimitiveComponent&) noexcept { return true; });
+    if (primitive) {
         return true;
     }
 
 #if ROCKS_WITH_EDITOR_DATA
-    bool showsLines = false;
-    (void)world.With<SceneComponent>(component, [&showsLines](SceneComponent& value) noexcept {
-        showsLines = value.ShowsEditorSelectionLines();
+    const auto lines = world.With<SceneComponent>(component, [](SceneComponent& scene) noexcept {
+        return scene.ShowsEditorSelectionLines();
     });
-    return showsLines;
+    return lines && lines.Value();
 #else
     return false;
 #endif
@@ -230,7 +233,7 @@ bool LevelSelectionOutline::CollectDesired(Array<LevelSelectionMark>& out) noexc
                 continue;
             }
 
-            if (!LevelSelectionShows(*world_, component)) {
+            if (!TakesSelectionMark(*world_, component)) {
                 continue;
             }
 

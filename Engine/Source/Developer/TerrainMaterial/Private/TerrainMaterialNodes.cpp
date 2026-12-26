@@ -3,6 +3,8 @@
 #include <Core/Move.h>
 #include <MaterialSchema/MaterialCustomOutputKind.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
+#include <Terrain/Grass/TerrainGrassType.generated.h>
+#include <Terrain/Grass/TerrainGrassType.h>
 #include <TerrainMaterial/Nodes/TerrainGrassInput.generated.h>
 #include <TerrainMaterial/Nodes/TerrainGrassOutputProperties.generated.h>
 #include <TerrainMaterial/Nodes/TerrainLayerBlendProperties.generated.h>
@@ -68,7 +70,7 @@ constexpr MaterialAssetReferenceField TerrainPhysicalMaterialReferences[] = {
 
 constexpr MaterialAssetReferenceField TerrainGrassReferences[] = {
     {"grassTypes[].grassType", MaterialAssetReferenceRole::Opaque,
-     &GeneratedType<TerrainGrassInput>::Schema},
+     &GeneratedType<TerrainGrassInput>::Schema, &GeneratedType<TerrainGrassType>::Id},
 };
 
 constexpr MaterialNodeDefinition TerrainNodeDefinitions[] = {

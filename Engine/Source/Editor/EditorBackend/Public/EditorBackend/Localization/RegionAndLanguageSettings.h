@@ -26,7 +26,8 @@ struct RegionAndLanguageSettings {
     ROCKS_GENERATED_BODY()
 
     explicit RegionAndLanguageSettings(Allocator& allocator) noexcept
-        : editorLanguage(allocator), previewGameLanguage(allocator) {
+        : editorLanguage(allocator), editorFormatCulture(allocator),
+          previewGameLanguage(allocator) {
     }
 
     // 에디터 UI 언어 태그다(빈 값이면 OS UI 언어 → 원문 언어 — UE Editor Language). 후보는 엔진
@@ -40,6 +41,18 @@ struct RegionAndLanguageSettings {
                    ConsoleName = "internationalization.editor_culture",
                    Options = "rocks::editor::EditorCultureOptions::EditorLanguages")
     String editorLanguage;
+
+    // 에디터 UI가 숫자·날짜·시각을 쓰는 지역이다(8.8절 LZ10d — UE Editor Locale). 빈 값이면 OS 지역
+    // 서식이다. 번역은 바꾸지 않는다. 후보는 표기 데이터가 있는 모든 언어다. 명령줄
+    // --format-culture=가 이긴다. 콘솔 이름은 EditorShellApi EditorFormatCultureSettingName과 같다.
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Internationalization",
+                   DisplayName = "Editor Region Format",
+                   Help = "Culture tag that formats numbers, dates, and times in the editor UI, "
+                          "such as de or en-GB. Empty uses the OS region. --format-culture= on "
+                          "the command line wins.",
+                   ConsoleName = "internationalization.editor_format_culture",
+                   Options = "rocks::editor::EditorCultureOptions::EditorFormatCultures")
+    String editorFormatCulture;
 
     // Tryout에서 게임 글이 쓰는 언어 태그다(빈 값이면 원문 언어 — UE PreviewGameLanguage). 후보는
     // 번역이 있는 언어다(PreviewCultureOptions). 콘솔 이름은 처음 CVar 때와 같다.

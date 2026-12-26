@@ -268,7 +268,12 @@ TEST(NameField_TextChecksLengthBeforeNfcAndPropagateAllocationFailure) {
     CHECK(failing.attempts == 0);
     CHECK(TextError("Socket_7", failing) == ErrorCode::None);
     CHECK(failing.attempts == 0);
-    CHECK(TextError("e\xCC\x81", failing) == ErrorCode::OutOfMemory);
+    // 짧은 글자의 판정은 할당하지 않는다. 판정할 글이 스택 자리보다 길 때만 할당한다.
+    CHECK(TextError("e\xCC\x81", failing) == ErrorCode::InvalidArgument);
+    CHECK(failing.attempts == 0);
+    const Array<char> decomposed = Repeat(allocator, "e\xCC\x81", 400);
+    CHECK(TextError(ViewOf(decomposed), allocator) == ErrorCode::InvalidArgument);
+    CHECK(TextError(ViewOf(decomposed), failing) == ErrorCode::OutOfMemory);
     CHECK(failing.attempts != 0);
 }
 

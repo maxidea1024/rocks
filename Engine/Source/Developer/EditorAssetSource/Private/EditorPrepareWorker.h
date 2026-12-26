@@ -23,6 +23,8 @@ struct EditorPrepareWorker {
     // 시작 단계(원천 패키지 집합·원천 머리)가 끝났다 — 결과는 startup이다.
     bool started = false;
     ErrorCode startup = ErrorCode::None;
+    // 준비 스레드 번호다(started와 함께 쓰고 그 뒤 바뀌지 않는다 — Game은 시작을 기다린 뒤 읽는다).
+    uint64 threadId = 0;
     // Game이 일을 넘겼다(준비 스레드가 받으면 내린다).
     bool posted = false;
     // 준비 스레드가 일을 끝냈다(Game이 다음 일을 넘길 때 내린다 — 거두기는 그대로 둔다).

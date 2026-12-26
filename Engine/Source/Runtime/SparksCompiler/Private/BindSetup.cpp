@@ -1,6 +1,7 @@
 #include "CompilationChecker.h"
 #include "LanguageNames.h"
 #include "NameBinder.h"
+#include "SchemaInput.h"
 #include "TypeChecker.h"
 
 // 이름 해석의 공통 부분과 언어 이름·엔진 schema 선언·해석이다(Docs/Design/SparksLanguage
@@ -9,8 +10,6 @@
 namespace rocks::sparks::detail {
 
 namespace {
-
-constexpr StringView SchemaFix = "Regenerate the binding schema; do not edit it by hand.";
 
 // 엔진 기반 체인을 따라갈 때의 상한이다(순환은 ResolveEngine이 끊지만 방어로 둔다).
 constexpr uint32 MaxEngineChainSteps = 1u << 16;
@@ -162,6 +161,17 @@ void NameBinder::Report(DiagnosticCode code, SourceId source, SourceSpan span, S
                         StringView explanation, StringView fix) noexcept {
     if (error_ != ErrorCode::None) {
         return;
+    }
+
+    // 실행 중에 보낸 문장의 컴파일이다(SetSnippet). 다른 모듈은 본문이 없어 타입 검사부터의 진단은
+    // 뜻이 없다. import는 도구가 넣은 것이라 쓰지 않거나 이름이 겹쳐도 알리지 않는다. 겹친 이름은
+    // 앞의 import의 것이고, 글이 쓰는 이름이면 도구가 고른 모듈이 맨 앞이다(Snippet.cpp).
+    if (const uint32 snippet = compilation_.snippetModule_; snippet != NoModule) {
+        const bool own = compilation_.modules_[snippet].source == source;
+        if ((checkingTypes_ && !own) || code == DiagnosticCode::UnusedImport ||
+            code == DiagnosticCode::ImportConflict) {
+            return;
+        }
     }
 
     if (auto added = diagnostics_.TryAdd(code, source, span, message, explanation, fix); !added) {
@@ -418,46 +428,8 @@ void NameBinder::DeclareEngine() noexcept {
                 InsertName(members, symbol.name, AddSymbol(symbol));
             }
 
-            for (uint32 function = entry.firstFunction;
-                 function < entry.firstFunction + entry.functionCount; ++function) {
-                const SchemaFunction& source = schema.Functions()[function];
-                Symbol symbol;
-                symbol.kind = SymbolKind::EngineFunction;
-                symbol.name = schema.Text(source.name);
-                symbol.owner = owner;
-                symbol.index = schemaIndex;
-                symbol.item = function;
-                symbol.arity = source.typeParameterCount;
-                symbol.flags = (source.isStatic ? SymbolFlags::Static : 0) |
-                               (source.isAsync ? SymbolFlags::Async : 0) |
-                               (source.overridable ? SymbolFlags::Overridable : 0);
-                const uint32 functionSymbol = AddSymbol(symbol);
-                InsertName(members, symbol.name, functionSymbol);
-                for (uint32 parameter = source.firstTypeParameter;
-                     parameter < source.firstTypeParameter + source.typeParameterCount;
-                     ++parameter) {
-                    Symbol typeParameter;
-                    typeParameter.kind = SymbolKind::EngineTypeParameter;
-                    typeParameter.name = schema.Text(schema.TypeParameters()[parameter].name);
-                    typeParameter.owner = functionSymbol;
-                    typeParameter.index = schemaIndex;
-                    typeParameter.item = parameter;
-                    InsertName(SpaceKey(NameSpaceKind::Parameters, functionSymbol),
-                               typeParameter.name, AddSymbol(typeParameter));
-                }
-            }
-
-            for (uint32 event = entry.firstEvent; event < entry.firstEvent + entry.eventCount;
-                 ++event) {
-                Symbol symbol;
-                symbol.kind = SymbolKind::EngineEvent;
-                symbol.name = schema.Text(schema.Events()[event].name);
-                symbol.owner = owner;
-                symbol.index = schemaIndex;
-                symbol.item = event;
-                InsertName(members, symbol.name, AddSymbol(symbol));
-            }
-
+            DeclareEngineMembers(schemaIndex, owner, entry.firstFunction, entry.functionCount,
+                                 entry.firstEvent, entry.eventCount);
             for (uint32 item = entry.firstCase; item < entry.firstCase + entry.caseCount; ++item) {
                 Symbol symbol;
                 symbol.kind = SymbolKind::EnumCase;
@@ -470,6 +442,7 @@ void NameBinder::DeclareEngine() noexcept {
         }
     }
 
+    DeclareEngineExtensions();
     actor_ = FindName(engine, "Actor");
     component_ = FindName(engine, "Component");
     widgetController_ = FindName(engine, "WidgetController");
@@ -478,9 +451,164 @@ void NameBinder::DeclareEngine() noexcept {
     saveData_ = FindName(engine, "SaveData");
 }
 
+// owner 타입의 함수와 이벤트를 심볼로 만든다. index는 선언한 schema라 `extends`로 더한 멤버는
+// owner의 schema와 다를 수 있다. 이름이 이미 있으면 S1120을 내고 그 멤버만 뺀다.
+void NameBinder::DeclareEngineMembers(uint32 schemaIndex, uint32 owner, uint32 firstFunction,
+                                      uint32 functionCount, uint32 firstEvent,
+                                      uint32 eventCount) noexcept {
+    const BindingSchema& schema = compilation_.schemas_[schemaIndex].schema;
+    const uint64 members = SpaceKey(NameSpaceKind::Members, owner);
+    const auto taken = [&](StringView name, SourceSpan span) noexcept {
+        if (FindName(members, name) == NoSymbol) {
+            return false;
+        }
+
+        StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+        message.AppendFormat("Type '{}' already has a member '{}'.",
+                             compilation_.symbols_[owner].name, name);
+        if (Succeeded(message)) {
+            ReportSchema(schemaIndex, span, message.View());
+        }
+
+        return true;
+    };
+    for (uint32 function = firstFunction; function < firstFunction + functionCount; ++function) {
+        const SchemaFunction& source = schema.Functions()[function];
+        Symbol symbol;
+        symbol.kind = SymbolKind::EngineFunction;
+        symbol.name = schema.Text(source.name);
+        if (taken(symbol.name, source.span)) {
+            continue;
+        }
+
+        symbol.owner = owner;
+        symbol.index = schemaIndex;
+        symbol.item = function;
+        symbol.arity = source.typeParameterCount;
+        symbol.flags = (source.isStatic ? SymbolFlags::Static : 0) |
+                       (source.isAsync ? SymbolFlags::Async : 0) |
+                       (source.overridable ? SymbolFlags::Overridable : 0);
+        const uint32 functionSymbol = AddSymbol(symbol);
+        InsertName(members, symbol.name, functionSymbol);
+        for (uint32 parameter = source.firstTypeParameter;
+             parameter < source.firstTypeParameter + source.typeParameterCount; ++parameter) {
+            Symbol typeParameter;
+            typeParameter.kind = SymbolKind::EngineTypeParameter;
+            typeParameter.name = schema.Text(schema.TypeParameters()[parameter].name);
+            typeParameter.owner = functionSymbol;
+            typeParameter.index = schemaIndex;
+            typeParameter.item = parameter;
+            InsertName(SpaceKey(NameSpaceKind::Parameters, functionSymbol), typeParameter.name,
+                       AddSymbol(typeParameter));
+        }
+    }
+
+    for (uint32 event = firstEvent; event < firstEvent + eventCount; ++event) {
+        Symbol symbol;
+        symbol.kind = SymbolKind::EngineEvent;
+        symbol.name = schema.Text(schema.Events()[event].name);
+        if (taken(symbol.name, schema.Events()[event].span)) {
+            continue;
+        }
+
+        symbol.owner = owner;
+        symbol.index = schemaIndex;
+        symbol.item = event;
+        InsertName(members, symbol.name, AddSymbol(symbol));
+    }
+}
+
+// host가 정의하는 선언 파일의 `extends`다(ScriptRuntime 53.3절 a-D2). 모든 schema의 자기 멤버를
+// 선언한 뒤라 파일을 더한 순서와 무관하다.
+void NameBinder::DeclareEngineExtensions() noexcept {
+    Compilation& c = compilation_;
+    firstExtensionMember_ = static_cast<uint32>(c.symbols_.Size());
+    // 읽지 못한 schema가 있으면 없는 대상은 그 오류의 결과일 수 있다. 원인만 보인다.
+    bool allRead = true;
+    for (const auto& entry : c.schemas_) {
+        allRead = allRead && entry.valid;
+    }
+
+    for (uint32 schemaIndex = 0; schemaIndex < c.schemas_.Size() && error_ == ErrorCode::None;
+         ++schemaIndex) {
+        if (!c.schemas_[schemaIndex].valid) {
+            continue;
+        }
+
+        const BindingSchema& schema = c.schemas_[schemaIndex].schema;
+        for (const SchemaTypeExtension& extension : schema.Extensions()) {
+            const StringView name = schema.Text(extension.target);
+            const uint32 target = FindName(SpaceKey(NameSpaceKind::Engine, 0), name);
+            if (target == NoSymbol ||
+                c.schemas_[c.symbols_[target].index].schema.Types()[c.symbols_[target].item].kind !=
+                    SchemaTypeKind::Object) {
+                if (target == NoSymbol && !allRead) {
+                    continue;
+                }
+
+                StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+                message.AppendFormat("Extended type '{}' is not an object type of the binding "
+                                     "schemas.",
+                                     name);
+                if (Succeeded(message)) {
+                    ReportSchema(schemaIndex, extension.span, message.View());
+                }
+
+                continue;
+            }
+
+            DeclareEngineMembers(schemaIndex, target, extension.firstFunction,
+                                 extension.functionCount, extension.firstEvent,
+                                 extension.eventCount);
+        }
+    }
+
+    endExtensionMember_ = static_cast<uint32>(c.symbols_.Size());
+}
+
 void NameBinder::ReportSchema(uint32 schema, SourceSpan span, StringView message) noexcept {
     Report(DiagnosticCode::InvalidBindingSchema, compilation_.schemas_[schema].source, span,
-           message, "", SchemaFix);
+           message, "",
+           detail::BindingSchemaFix(compilation_.schemas_[schema].schema.IsHostDefined()));
+}
+
+void NameBinder::CheckExtensionOverlaps() noexcept {
+    Compilation& c = compilation_;
+    for (uint32 member = firstExtensionMember_;
+         member < endExtensionMember_ && error_ == ErrorCode::None; ++member) {
+        const Symbol& symbol = c.symbols_[member];
+        if (symbol.kind != SymbolKind::EngineFunction && symbol.kind != SymbolKind::EngineEvent) {
+            continue;
+        }
+
+        for (uint32 type = 0; type < firstExtensionMember_; ++type) {
+            if (c.symbols_[type].kind != SymbolKind::EngineType || type == symbol.owner ||
+                FindName(SpaceKey(NameSpaceKind::Members, type), symbol.name) == NoSymbol) {
+                continue;
+            }
+
+            const bool inherited = EngineChainHas(symbol.owner, type);
+            if (!inherited && !EngineChainHas(type, symbol.owner)) {
+                continue;
+            }
+
+            StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+            message.AppendFormat("Type '{}' cannot get a member '{}': its {} type '{}' already has "
+                                 "one.",
+                                 c.symbols_[symbol.owner].name, symbol.name,
+                                 inherited ? "base" : "derived", c.symbols_[type].name);
+            if (Succeeded(message)) {
+                const BindingSchema& schema = c.schemas_[symbol.index].schema;
+                ReportSchema(symbol.index,
+                             symbol.kind == SymbolKind::EngineFunction
+                                 ? schema.Functions()[symbol.item].span
+                                 : schema.Events()[symbol.item].span,
+                             message.View());
+            }
+
+            break; // 멤버마다 하나만 알린다
+        }
+    }
 }
 
 // schema의 `base`·`constraint`·타입 표기를 해석한다(3.9절 "타입 표기 해석"의 schema 부분).
@@ -566,6 +694,8 @@ void NameBinder::ResolveEngine() noexcept {
             state[walked] = 2;
         }
     }
+
+    CheckExtensionOverlaps();
 
     // 구현 interface(`interfaces` — Docs/Design/InterfaceReflection.ko.md 10절): object·asset
     // 심볼의 base 목록을 Sparks class와 같이 [0] = 기반, [1..] = interface로
