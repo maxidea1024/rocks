@@ -738,7 +738,7 @@ public abstract class TestsModule : ModuleRules
         ["SubtitleUi"] = ["AssetRuntime"],
         ["SmartObjects"] = ["AssetRuntime"],
         ["WorldIntegration"] = ["AssetRuntime"],
-        ["ProceduralMesh"] = ["AssetRuntime"],
+        ["ProceduralMesh"] = ["AssetRuntime", "Navigation"],
         ["DynamicMeshFramework"] = ["ProceduralMesh"],
         ["StaticLightingWorld"] = ["AssetRuntime"],
         ["Terrain"] = ["AssetRuntime"],

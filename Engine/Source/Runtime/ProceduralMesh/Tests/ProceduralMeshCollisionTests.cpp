@@ -4,6 +4,7 @@
 #include <Base/InitializerList.h>
 #include <Collision/BodyMaterial.h>
 #include <Config/Tests/ConfigTestSupport.h>
+#include <NavDebugConfig.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
 #include <Navigation/NavigationModule.h>
 #include <Navigation/NavigationSettings.generated.h>
@@ -205,7 +206,8 @@ TEST(ProceduralMeshCollision_FlatConvexIsLeftOut) {
 
     REQUIRE(bench.CreateQuad(0, Quad(100.0f, 45.0f)));
     CHECK(bench.HitsAt(150.0, 40.0, 45.0));
-    CHECK(bench.HitsAt(0.0, 0.0, BoxHalf));
+    // 삼각형이 있으면 볼록체 대신 삼각형에 맞는다(ComplexAsSimple).
+    CHECK(bench.Misses(0.0, 0.0));
     CHECK(logs.Errors() == 1);
 }
 
@@ -238,7 +240,8 @@ TEST(ProceduralMeshCollision_SubscribersSeeTheNewShape) {
 // 재질 값을 기다리는 동안 구간을 더해도 바닥이 사라지지 않는다.
 TEST(ProceduralMeshCollision_PendingMaterialKeepsTheBody) {
     PendingMaterialResolver resolver;
-    MeshBench bench;
+    // 해결기는 World를 시작하기 전에만 받는다.
+    MeshBench bench(WorldKind::Preview);
     REQUIRE(bench.ready);
     REQUIRE(bench.CreateQuad(0, Quad(0.0f, 0.0f)));
     REQUIRE(bench.world->SetBodyMaterialResolver(&resolver));
@@ -394,6 +397,7 @@ TEST(ProceduralMeshCollision_NavmeshFollowsTheSections) {
     test::config::ConfigFixture settings;
     REQUIRE(RegisterNavigationTypes(settings.registration));
     REQUIRE(settings.Context().RegisterSettings<NavigationSettings>());
+    REQUIRE(navigation::RegisterNavDebugConfig(settings.Context()));
     REQUIRE(settings.Context().AddLayerText(
         config::ConfigLayer::Engine, "Engine.json5", "Engine", "<engine>",
         R"({ "Navigation": { "runtimeGeneration": "Dynamic" } })"));

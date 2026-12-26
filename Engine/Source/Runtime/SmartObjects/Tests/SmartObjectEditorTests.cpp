@@ -68,10 +68,10 @@ TEST(SmartObjectEditor_CVarRefusesTheStart) {
     REQUIRE(scene.Ready());
     ObjectHandle seat;
     REQUIRE(!scene.Seat(BenchPlace, seat).IsNull());
-    (void)console.Run("smart_object.enabled 0");
+    console.Set("smart_object.enabled false");
     CHECK(scene.Objects().StartInEditor().Error() == ErrorCode::NotReady);
     CHECK(!scene.Objects().IsRunning() && scene.Objects().ObjectCount() == 0);
-    (void)console.Run("smart_object.enabled 1");
+    console.Set("smart_object.enabled true");
     REQUIRE(scene.Objects().StartInEditor());
     CHECK(scene.ObjectOf(seat).IsSet());
 }
@@ -264,6 +264,8 @@ TEST(SmartObjectEditor_ClosesWhileRunning) {
         CHECK(scene.world->Shutdown());
         scene.world.Reset();
         CHECK(probe.deactivations == probe.activations);
+        // probe는 scene보다 오래 산다. invalidator는 scene의 메모리를 쥐므로 먼저 놓는다.
+        probe.invalidator = {};
     }
 
     CHECK(probe.liveStates == 0 && logs.Total() == 0);
