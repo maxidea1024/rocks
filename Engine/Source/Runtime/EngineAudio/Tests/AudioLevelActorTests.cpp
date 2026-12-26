@@ -1,6 +1,9 @@
 #include "CookedAudioSceneTestSupport.h"
 
+#include <AudioAssets/AttenuationSettings.generated.h>
+#include <AudioAssets/AttenuationSettings.h>
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -243,6 +246,98 @@ TEST(EngineAudio_AudioComponentSelectionLines) {
         component.allowSpatialization = false;
         CHECK(count() == 0);
     }));
+}
+
+// 에디터의 편집 World에는 소리를 내는 오디오 엔진이 없다. 그래도 사운드와 감쇠 에셋을 읽어 모양을
+// 그린다. 소리를 내지 않는 게임 World는 읽지 않는다.
+TEST(EngineAudio_SelectionLinesWithoutAudioOutput) {
+    using namespace rocks::asset_test;
+    using namespace rocks::engine_audio_test;
+    constexpr uint64 SphereAsset = 1;
+    constexpr uint64 BoxAsset = 2;
+    constexpr uint64 RangedClipAsset = 3;
+    constexpr uint64 PlainClipAsset = 4;
+    constexpr usize SphereLines = 16 * 3;
+    constexpr usize BoxLines = 12;
+    for (const WorldKind kind : {WorldKind::Editor, WorldKind::Game}) {
+        AssetEnv env;
+        CookedAudioScene scene(env, false);
+        scene.kind = kind;
+        REQUIRE(scene.PrepareTypes());
+        const auto fill = [](AttenuationSettings& settings, SoundAttenuationShape shape) noexcept {
+            settings.shape = shape;
+            settings.shapeExtents = Vec3(10.0f, 10.0f, 10.0f);
+            settings.falloffDistance = 0.0f;
+        };
+        REQUIRE(scene.AddAsset<AttenuationSettings>(SphereAsset, [&](auto& settings) noexcept {
+            fill(settings, SoundAttenuationShape::Sphere);
+        }));
+        REQUIRE(scene.AddAsset<AttenuationSettings>(BoxAsset, [&](auto& settings) noexcept {
+            fill(settings, SoundAttenuationShape::Box);
+        }));
+        ObjectRegistry& source = *env.source;
+        const ObjectAccessContext access = source.OwnerAccess();
+        const auto sphere = source.FindChild(access, scene.packages[0].Handle(), StringView());
+        REQUIRE(sphere);
+        const Array<uint8> pcm = ConstantPlatformData(env.allocator, 0.5f, TestRate);
+        bool linked = false;
+        REQUIRE(scene.AddClip(RangedClipAsset, pcm.View(), TestRate, [&](SoundClip& clip) noexcept {
+            linked =
+                source.SetReference(access, clip.Handle(), clip.attenuation, sphere.Value()).IsOk();
+        }));
+        REQUIRE(linked && scene.AddClip(PlainClipAsset, pcm.View(), TestRate));
+        REQUIRE(scene.StartWorld("SilentSelectionLines", PlainClipAsset));
+
+        auto actor = scene.world->SpawnActor<AmbientSound>();
+        REQUIRE(actor);
+        const ObjectHandle audio = scene.world->FindComponent<AudioComponent>(actor.Value());
+        const auto run = [&]() noexcept {
+            return scene.audio.Frames(1) && scene.rig.Settle() && scene.audio.Frames(1);
+        };
+        const auto count = [&]() noexcept {
+            ShapeLineList lines(env.allocator);
+            (void)scene.Ask<AudioComponent>(audio, [&](AudioComponent& component) noexcept {
+                component.AppendEditorSelectionLines(lines);
+                return true;
+            });
+            return lines.Lines().Size();
+        };
+        const auto setSound = [&](uint64 id) noexcept {
+            return scene.Ask<AudioComponent>(audio, [&](AudioComponent& component) noexcept {
+                return component.SetSoundAsset(scene.Ref<SoundSource>(id)).IsOk();
+            });
+        };
+        const auto setAttenuation = [&](const SoftObjectRef<AttenuationSettings>& asset) noexcept {
+            return scene.Ask<AudioComponent>(audio, [&](AudioComponent& component) noexcept {
+                return component.SetAttenuationAsset(asset).IsOk();
+            });
+        };
+        const bool shows = kind == WorldKind::Editor;
+        REQUIRE(setSound(RangedClipAsset));
+        CHECK(count() == 0);
+        // 로드하는 동안 재생을 불러도 기다리지 않는다. 기다렸다면 로드가 끝날 때 재생을 시작하지
+        // 못한 것으로 끝나 autoDestroy가 컴포넌트를 파괴한다.
+        CHECK(scene.Ask<AudioComponent>(audio, [&](AudioComponent& component) noexcept {
+            component.autoDestroy = true;
+            return component.IsAssetLoadPending() == shows && component.Play().IsOk() &&
+                   !component.IsPlaying();
+        }));
+        REQUIRE(run());
+        CHECK(count() == (shows ? SphereLines : 0));
+        CHECK(scene.Loader().Stats().requests == (shows ? 1 : 0));
+
+        // 컴포넌트의 감쇠가 먼저다. 비우면 사운드의 감쇠로 돌아간다.
+        REQUIRE(setAttenuation(scene.Ref<AttenuationSettings>(BoxAsset)) && run());
+        CHECK(count() == (shows ? BoxLines : 0));
+        REQUIRE(setAttenuation(SoftObjectRef<AttenuationSettings>(env.allocator)) && run());
+        CHECK(count() == (shows ? SphereLines : 0));
+
+        // 감쇠가 없는 사운드로 바꾸면 앞 사운드의 선이 바로 없어진다.
+        REQUIRE(setSound(PlainClipAsset));
+        CHECK(count() == 0);
+        REQUIRE(run());
+        CHECK(count() == 0);
+    }
 }
 
 #endif

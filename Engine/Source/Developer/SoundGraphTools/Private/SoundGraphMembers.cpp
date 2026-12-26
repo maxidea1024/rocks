@@ -20,12 +20,6 @@ struct FoundNode {
     uint32 order = 0;
 };
 
-SoundGraphMemberKind KindOf(SoundDocumentRole role) noexcept {
-    return role == SoundDocumentRole::Input         ? SoundGraphMemberKind::Input
-           : role == SoundDocumentRole::ValueOutput ? SoundGraphMemberKind::Output
-                                                    : SoundGraphMemberKind::Variable;
-}
-
 int32 CompareBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
     if (left.Size() != right.Size()) {
         return left.Size() < right.Size() ? -1 : 1;
@@ -43,8 +37,8 @@ int32 CompareBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
 // 한 멤버의 노드가 이어지도록 하는 순서다. 0이면 한 멤버다(IsSameSoundMember와 같다 — 값 출력은
 // 노드마다 다르다).
 int32 CompareMember(const FoundNode& left, const FoundNode& right) noexcept {
-    const SoundGraphMemberKind leftKind = KindOf(left.type->role);
-    const SoundGraphMemberKind rightKind = KindOf(right.type->role);
+    const SoundGraphMemberKind leftKind = SoundMemberKindOf(left.type->role);
+    const SoundGraphMemberKind rightKind = SoundMemberKindOf(right.type->role);
     if (leftKind != rightKind) {
         return leftKind < rightKind ? -1 : 1;
     }
@@ -139,7 +133,7 @@ Result<void> CollectSoundGraphMembers(const nodegraph::GraphDocument& document,
         const FoundNode& node = found[index];
         if (index == 0 || CompareMember(found[index - 1], node) != 0) {
             SoundGraphMember member(allocator);
-            member.kind = KindOf(node.type->role);
+            member.kind = SoundMemberKindOf(node.type->role);
             member.type = node.type->valueType;
             member.firstNode = static_cast<uint32>(index);
             if (auto named = member.name.TryAssign(node.name); !named) {

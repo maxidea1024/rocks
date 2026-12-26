@@ -84,6 +84,15 @@ const NamedNode* FindVariableToJoin(const Array<NamedNode>& nodes,
 
 } // namespace
 
+Span<const StringView>
+SoundGraphSchema::NodeIdentityFields(const nodegraph::NodeTypeDescriptor& type) const noexcept {
+    static constexpr StringView NameField[] = {SoundMemberNameField};
+    const SoundDocumentNodeType* found = catalog_.Find(type.type);
+    return found != nullptr && SoundNameScopeOf(found->role) != SoundNameScope::None
+               ? Span<const StringView>(NameField)
+               : Span<const StringView>{};
+}
+
 Result<void> SoundGraphSchema::WriteNewNodeProperties(const nodegraph::GraphReadView& view,
                                                       const nodegraph::NodeTypeDescriptor& type,
                                                       nodegraph::GraphIdSource* ids,

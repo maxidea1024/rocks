@@ -676,12 +676,31 @@ TEST(Renderer_EditorBatchesFollowSelectionAndMaterialRules) {
     CHECK(renderer.Views()[0].selectionBatches.IsEmpty());
     views[0].visualizeColorGrading = false;
 
+    // 고를 수 없는 인스턴스는 hit proxy에서만 빠진다. 선택 깊이와 base pass에는 남는다.
+    const auto drawn = [&renderer]() noexcept {
+        uint32 count = 0;
+        for (const render::InstanceBatch& batch : renderer.Views()[0].baseBatches) {
+            count += batch.count;
+        }
+
+        return count;
+    };
+    const uint32 baseCount = drawn();
+    const render::RenderInstanceFlagsUpdate unpickable[] = {
+        {adds[0].id, render::RenderInstanceVisible | render::RenderInstanceEditorSelected |
+                         render::RenderInstanceEditorUnpickable}};
+    packet.changes.flagUpdates = unpickable;
+    REQUIRE(renderer.ApplyFrame(packet, 4));
+    CHECK(CountOf(renderer.Views()[0].hitProxyBatches, render::MeshPass::HitProxy) == 1);
+    CHECK(CountOf(renderer.Views()[0].selectionBatches, render::MeshPass::EditorSelection) == 2);
+    CHECK(baseCount != 0 && drawn() == baseCount);
+
     // 선택을 풀면(플래그 갱신) 선택 깊이 묶음이 없다. 요청이 없으면 hit proxy도 없다.
     const render::RenderInstanceFlagsUpdate cleared[] = {
         {adds[0].id, render::RenderInstanceVisible}, {adds[2].id, render::RenderInstanceVisible}};
     packet.changes.flagUpdates = cleared;
     packet.editorPicks = Span<const EditorPickRequest>();
-    REQUIRE(renderer.ApplyFrame(packet, 4));
+    REQUIRE(renderer.ApplyFrame(packet, 5));
     CHECK(!renderer.Views()[0].editorSelection && !renderer.Views()[0].editorHitProxy);
     CHECK(renderer.Views()[0].selectionBatches.IsEmpty());
 }

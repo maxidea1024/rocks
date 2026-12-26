@@ -70,7 +70,8 @@ Result<void> ShellHostProfile::ReadRenderPaths(uint32& renderPaths) noexcept {
                                     packages.Access(),
                                     &types_,
                                     engineConfig.View(),
-                                    assets_.Layout().ConfigDirectory()};
+                                    assets_.Layout().ConfigDirectory(),
+                                    &assets_.Layout()};
     CookSettings settings(allocator_);
     if (auto read = ReadCookSettings(context, settings, diagnostics, nullptr); !read) {
         LogHostProfileDiagnostics("Cook settings", diagnostics);

@@ -358,6 +358,21 @@ TEST(EditorAudio_SoundGraphAssetDropRecursion) {
     const usize nodes = scene.NodeCount();
     REQUIRE(scene.Drop(inner, EmptySpot, NoKeys, "Add {Name}") && scene.Settle());
     CHECK(scene.NodeCount() == nodes + 1);
+
+    // 저장하지 않은 편집으로 자기를 부르게 된 것은 끌 때는 모르고 놓을 때 막는다.
+    SoundScene& sounds = scene.preview.sounds;
+    REQUIRE(sounds.Packages().Open(FixedId(InnerPatchId)));
+    REQUIRE(sounds.Write<SoundGraphPatch>(
+        InnerPatchId, [&](ObjectRegistry&, ObjectHandle, SoundGraphPatch& patch) noexcept {
+            return sounds.FillPatch(patch.document, 1.0f, PatchId);
+        }));
+    const auto drag = scene.Drag(inner);
+    REQUIRE(drag);
+    const usize notices = scene.list->Count();
+    const ui::DragEvent event = scene.EventAt(drag, EmptySpot);
+    CHECK(scene.Canvas().OnDragOver(event) == ui::DragOverReply::Accept);
+    CHECK(!scene.Canvas().OnDrop(event));
+    CHECK(scene.NodeCount() == nodes + 1 && scene.list->Count() == notices + 1);
 }
 
 // 끄는 사이 그 Patch가 저장되어 이 Patch를 부르게 되면 앞 판정을 쓰지 않는다.

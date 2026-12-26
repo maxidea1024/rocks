@@ -122,6 +122,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | 6 | 2026-12-12 | ST8d3 세부(33.11절): 종류 메뉴는 `AssetKindRegistry::AttachMenus`가 등록(조상 종류 메뉴가 부모, 끝은 기본 항목 메뉴), `CommonKindType`·`MenuName`, Copy Reference와 `AssetReferenceText`. Reference Viewer 항목은 ST8d6으로 옮김 |
 | 7 | 2026-12-12 | ST8d4 세부(33.12절): 색인 폴더(에셋 시스템 7.1절 25 A2j)·`EditorAssetSession::AddFolder`, Add 단추·메뉴 `AssetBrowser.AddNewContextMenu`(UE 묶음 순서), New Folder, `AssetCreator`·새 에셋 임시 항목, New Level을 Add 메뉴로 옮김. 단계 ST8d4a–ST8d4c |
 | 8 | 2026-12-12 | ST8d4b 구현 기록(33.12절 7): 빈 묶음은 `MenuBuilder`가 머리글을 첫 항목까지 미뤄 지운다, `ActionButton` 글자는 Text, New Level은 ST8d4c까지 NewBasicAsset 묶음 |
+| 23 | 2026-12-25 | 33.12절 10: 레벨에 놓기 `AssetKindDesc::placement`(42.10절 — 만들 Actor와 루트 필드) |
 | 22 | 2026-12-25 | 33.15절 5(구현): 에셋 창의 Save 전에 내용이 묻는다(`AssetEditorContent::confirmSave` — MaterialEditor 12.4절). 1의 No는 실행 취소로 되살릴 수 있으면 바로 값을 버려도 된다 |
 | 21 | 2026-12-23 | 33.13절 10·11(구현): Inspector의 모든 에셋 칸이 Asset Browser에서 끌어 온 에셋을 받는다. 끌기 연산은 공용 `AssetDragOperation`(22장 개정 32)이다. struct 에셋 칸 `MakeAssetReferenceCell`과 `InspectorStructCellOptions`(MaterialEditor ME2c) |
 | 20 | 2026-12-23 | 33.12절 9: 만들기 메뉴의 범주 안 하위 메뉴 `AssetKindDesc::createMenu`(오디오 모듈레이션 종류) |
@@ -279,6 +280,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - 폴더 카드 메뉴의 New Level, `AssetBrowserActions::CreateLevel`·동작 종류 CreateLevel·실패 문구, 시험 `AssetBrowserActions_CreateLevel`을 지웠다. 대신 `AssetBrowserActions_CreateFolder`(NewFolder·NewFolder1, 되돌리기 기록 없음, `/Engine` 실패)를 더했다.
    - self-test `CheckNewAsset`(앞 `CheckNewLevel` 대체): `/Engine` 꺼짐·`/Game` 켜짐, 임시 항목 고름·이름 편집, Escape면 아무것도 안 생김, Enter면 SelfTestLevel이 생기고 골라짐·되돌리기 하나, undo로 사라짐.
 9. **범주 안 하위 메뉴**(AU10h5b2, AudioSystem 3.60c.4절): 한 범주에 종류가 많으면 `AssetKindDesc::createMenu`로 한 겹 더 묶는다(UE `FAssetCategoryPath`의 하위 범주). 같은 문구(같은 Loc 키)끼리 한 하위 메뉴가 되고 바로 보이는 종류 뒤에 온다. 다른 모듈도 같은 키를 쓰면 함께 모인다. Basic 묶음은 보지 않는다. 시험 `AssetBrowser_CreateMenuGroupsKinds`.
+10. **레벨에 놓기**(ST9c4, 42.10절 2): `AssetKindDesc::placement`(`AssetPlacement { TypeId actor; StringView rootField; }`)가 있는 종류는 Asset Browser에서 레벨 viewport로 끌어 놓을 수 있다(UE `UActorFactory`). 만들 Actor 타입과, 그 루트 컴포넌트에서 에셋 참조를 쓸 필드다. 하나만 있으면 등록이 InvalidArgument다. 파생 타입은 가장 가까운 종류의 것을 쓴다(`AssetKindRegistry::Placement`).
 
 ### 33.13 ST8d5 세부(에셋 선택기·Inspector 에셋 칸 메뉴·Open Level, 개정 10)
 

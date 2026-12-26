@@ -1,9 +1,11 @@
+#include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelBody.h>
 #include <Object/ConstructionContext.h>
 #include <Platform/Fatal.h>
+#include <Platform/Memory.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
@@ -360,5 +362,54 @@ TEST(LevelExpandedReference_AdoptLevelBodyCountsOrphans) {
 
     CHECK(modules.Unregister());
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 편입한 Level에 끌어 놓기의 미리보기만 있으면 참조 행 없이 저장하고 본문도 그대로다(RocksStrata
+// 42.10절 6 — 끄는 동안 자동 저장이 돈다).
+TEST(LevelExpandedReference_EditorPreviewNeedsNoRows) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterWorldTypes(modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(modules));
+    {
+        LevelBodyEncodeResult body(allocator);
+        {
+            ReferenceWorld source(allocator, types, 1);
+            REQUIRE(source.Ready());
+            REQUIRE(source.world->SpawnActor<SaveActor>());
+            REQUIRE(EncodeLevelBody(allocator, source.world->Objects(), types,
+                                    source.world->Access(), source.world->PersistentLevel(),
+                                    LevelSaveConfig::Editor, body));
+            REQUIRE(source.world->Shutdown());
+        }
+
+        ReferenceWorld target(allocator, types, 2);
+        REQUIRE(target.Ready());
+        World& world = *target.world;
+        auto adopted = Adopt(allocator, types, world, body);
+        REQUIRE(adopted);
+        const ObjectHandle level = adopted.Value().level;
+        const auto encode = [&](LevelBodyEncodeResult& out) noexcept {
+            return EncodeLevelBody(allocator, world.Objects(), types, world.Access(), level,
+                                   LevelSaveConfig::Editor, out);
+        };
+        LevelBodyEncodeResult before(allocator);
+        REQUIRE(encode(before));
+        SpawnParams params;
+        params.level = level;
+        params.editorPreview = true;
+        REQUIRE(world.SpawnActor<SaveActor>(params));
+        LevelBodyEncodeResult during(allocator);
+        REQUIRE(encode(during));
+        CHECK(
+            during.bytes.Size() == before.bytes.Size() &&
+            platform::MemoryEquals(during.bytes.Data(), before.bytes.Data(), before.bytes.Size()));
+        REQUIRE(world.Shutdown());
+    }
+
+    CHECK(modules.Unregister());
+}
+#endif
 
 } // namespace level_expanded_reference_tests_file

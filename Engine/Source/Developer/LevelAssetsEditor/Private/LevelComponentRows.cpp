@@ -231,6 +231,13 @@ void WarnExpandedLevelComponentData(World& world, ObjectHandle level, AssetId as
             continue;
         }
 
+#if ROCKS_WITH_EDITOR_DATA
+        // 끌어 놓기의 미리보기는 레벨의 것이 아니다(RocksStrata 42.10절 6).
+        if (world.IsEditorPreviewActor(actor)) {
+            continue;
+        }
+#endif
+
         if (auto collected = CollectActorObjects(registry, access, actor, objects); !collected) {
             Log::Warning(LogLevelComponentRows,
                          "Level {Level} placed actor {Entity} could not be checked for native "

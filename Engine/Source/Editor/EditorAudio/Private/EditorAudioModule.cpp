@@ -5,6 +5,7 @@
 
 #include "EditorAudioLog.h"
 #include "AudioEditorRegistration.h"
+#include "SoundArrayElementCell.h"
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
@@ -14,6 +15,7 @@
 #include <EditorAudio/SoundGraphEditorUserSettings.generated.h>
 #include <EditorAudio/SoundGraphEditorUserSettings.h>
 #include <EditorShellApi/EditorShell.h>
+#include <Inspector/InspectorModuleApi.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
 
@@ -48,21 +50,50 @@ public:
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
-        return registration_.Register({.extensions = shell->Extensions(),
-                                       .kinds = shell->AssetKinds(),
-                                       .commands = shell->Commands(),
-                                       .menus = shell->Menus(),
-                                       .notifications = shell->Notifications(),
-                                       .modules = context.Loader()},
-                                      context.Lease());
+        inspector_ = context.Loader().Find<InspectorModuleApi>(InspectorModuleApi::ModuleName);
+        if (inspector_ == nullptr) {
+            Log::Error(LogEditorAudio, "The audio editor needs the Inspector module {Module}",
+                       StringView(InspectorModuleApi::ModuleName));
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        if (auto cell = RegisterSoundArrayElementCell(inspector_->ValueEditors()); !cell) {
+            inspector_ = nullptr;
+            Log::Error(LogEditorAudio,
+                       "The audio editor could not register its array element cell ({Error})",
+                       ErrorCodeName(cell.Error()));
+            return cell;
+        }
+
+        auto registered = registration_.Register({.extensions = shell->Extensions(),
+                                                  .kinds = shell->AssetKinds(),
+                                                  .commands = shell->Commands(),
+                                                  .menus = shell->Menus(),
+                                                  .notifications = shell->Notifications(),
+                                                  .modules = context.Loader()},
+                                                 context.Lease());
+        if (!registered) {
+            ReleaseCell();
+        }
+
+        return registered;
     }
 
     void Shutdown() noexcept override {
         registration_.Release();
+        ReleaseCell();
     }
 
 private:
+    void ReleaseCell() noexcept {
+        if (inspector_ != nullptr) {
+            (void)inspector_->ValueEditors().UnregisterOwner(SoundArrayElementCellOwner);
+            inspector_ = nullptr;
+        }
+    }
+
     SystemAllocator allocator_;
+    InspectorModuleApi* inspector_ = nullptr;
     AudioEditorRegistration registration_;
 };
 

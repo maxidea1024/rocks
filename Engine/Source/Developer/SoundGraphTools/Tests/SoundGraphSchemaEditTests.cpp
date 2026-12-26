@@ -593,7 +593,7 @@ TEST(SoundGraphSchemaEdit_PatchDefaults) {
     REQUIRE(env.ready);
     SoundDocument document(env);
     SoundPatchProperties properties(env.objects.ObjectAllocator());
-    properties.patch = SchemaEditPatchId;
+    properties.patch = AssetId{SchemaEditPatchId};
     const Guid call = document.Add("Sound.Patch", env.Save(properties));
     SchemaScene scene(document);
     REQUIRE(scene.ready);
@@ -645,12 +645,12 @@ TEST(SoundGraphSchemaEdit_PatchClipDefault) {
     REQUIRE(env.ready);
     SoundDocument document(env);
     SoundPinValue value(env.objects.ObjectAllocator());
-    value.clipAsset = SchemaEditClipId;
+    value.clipAsset = AssetId{SchemaEditClipId};
     SoundPatchPin pin(env.objects.ObjectAllocator());
     pin.type = static_cast<int32>(SoundPinType::Clip);
     REQUIRE(pin.name.TryAssign("Clip") && pin.defaultValue.TryAppend(env.Save(value).View()));
     SoundPatchProperties properties(env.objects.ObjectAllocator());
-    properties.patch = SchemaEditPatchId;
+    properties.patch = AssetId{SchemaEditPatchId};
     REQUIRE(properties.inputs.TryPushBack(Move(pin)));
     const Guid call = document.Add("Sound.Patch", env.Save(properties));
     SchemaScene scene(document);

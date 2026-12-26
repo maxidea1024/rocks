@@ -520,6 +520,10 @@ private:
     void ApplyLoadedSound(const ComponentAssetReady& ready, SoundSourceRef sound) noexcept;
     void ApplyLoadedAttenuation(const ComponentAssetReady& ready,
                                 SoundAttenuationRef attenuation) noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    void ApplyShownAttenuation(const ComponentAssetReady& ready,
+                               SoundAttenuationRef attenuation) noexcept;
+#endif
     void ApplyLoadedCategory(const ComponentAssetReady& ready,
                              SoundCategoryChainRef chain) noexcept;
     void ApplyLoadedConcurrency(const ComponentAssetReady& ready,
@@ -582,6 +586,9 @@ private:
     // 컴포넌트 감쇠와, 에셋에서 온 값인지다.
     ROCKS_NATIVE() SoundAttenuationRef attenuation_;
     ROCKS_NATIVE() bool attenuationFromAsset_ = false;
+    // 소리를 내지 않는 편집 World에서 모양을 그리는 사운드 에셋의 감쇠다(3.63.13절). 다른
+    // World에서는 비어 있다.
+    ROCKS_NATIVE() SoundAttenuationRef shownAttenuation_;
     ROCKS_NATIVE() bool categoryFromAsset_ = false;
     // 에셋에서 온 동시 발음 항목이다(목록 자리마다 하나, 준비된 자리의 bit).
     ROCKS_NATIVE() uint32 loadedConcurrencyMask_ = 0;

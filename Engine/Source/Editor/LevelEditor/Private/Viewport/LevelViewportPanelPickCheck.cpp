@@ -4,22 +4,34 @@
 #include "LevelViewportInteraction.h"
 #include "LevelViewportPanel.h"
 
+#include <AssetDatabase/LogicalPath.h>
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/DragDrop/AssetDragOperation.h>
 #include <EditorFramework/Menus/LevelEditorMenuContext.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorViewport/EditorViewportProjection.h>
 #include <Platform/Clock.h>
+#include <UiCore/DragEvent.h>
+#include <World/Actor.generated.h>
 #include <World/Lights/PointLight.generated.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/ShapeLineList.h>
 #include <World/Primitives/TriggerBox.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 
 // 레벨 viewport 클릭·사각형 선택 self-check다(Docs/Design/RocksStrata 42.9절 6): 실제 렌더러에
 // 큐브를 놓고 빈 곳 클릭·가운데 클릭·전체 사각형의 결과를 선택과 외곽선 표시로 본다. 트리거
 // 상자(선으로만 그리는 편집 요소)도 모서리 선 클릭으로, 그려지는 모양이 없는 Point Light는 아이콘
-// 클릭으로 고르는지 본다(45.6절).
+// 클릭으로 고르는지 본다(45.6절). 큐브 위에 메시와 소리를 끌어 놓으면 그 면에 생기는지도
+// 본다(42.10절 8).
 namespace rocks::editor {
 
 namespace {
@@ -35,6 +47,19 @@ constexpr int32 PickCheckEmptyDivisor = 8;
 // 결과·메시 로드를 기다리는 상한이다(판정은 상태로 하고, 이 시간은 끝나지 않을 때의 실패
 // 판정만이다).
 constexpr double PickCheckLimitSeconds = 120.0;
+
+// 큐브 위에 끌어 놓는 엔진 에셋과 그 캡처다(42.10절 8).
+constexpr StringView DropCheckAssetPath = "/Engine/BasicShapes/Sphere";
+constexpr StringView DropCheckCaptureFileName = "LevelViewportAssetDrop.ppm";
+// 놓기 전, 끌고 있는 동안의 미리보기 캡처다(42.10절 6).
+constexpr StringView DropCheckPreviewCaptureFileName = "LevelViewportDropPreview.ppm";
+// SoundGraph 편집기의 검사가 self-test 프로젝트에 만든 소리와, 그것을 놓은 화면이다(아이콘과 감쇠
+// 선). 이 검사가 먼저 돌았거나 소리 편집기가 없으면 건너뛴다.
+constexpr StringView DropCheckSoundPath = "/Game/SelfTest/SC_SelfTestClip";
+constexpr StringView DropCheckSoundCaptureFileName = "LevelViewportSoundDrop.ppm";
+// 큐브 반 크기(cm)와 깊이로 푼 자리의 허용 오차다.
+constexpr double DropCheckCubeHalfExtent = 50.0;
+constexpr double DropCheckTolerance = 0.5;
 
 // 상한 시계다.
 class PickCheckDeadline {
@@ -227,6 +252,220 @@ bool LevelViewportPanel::CheckPicking(const PanelSelfCheckContext& context) noex
 
     // 뒤 장면 검사는 빈 레벨을 본다.
     expect(undoAll(), "undo removes the point light and its selection");
+    return passed;
+}
+
+bool LevelViewportPanel::CheckAssetDrop(const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView what) noexcept {
+        if (!condition) {
+            Log::Error(LogLevelEditor, "Shell self-test check failed: {What}", what);
+            passed = false;
+        }
+
+        return condition;
+    };
+
+    WorldDocument* document = session_.Document();
+    World* world = session_.GetWorld();
+    const IntVec2 size = viewport_->PixelSize();
+    const Result<Box2<float>> bounds = viewport_->GetGeometry().WindowBounds();
+    const auto path = ParseLogicalPath(allocator_, DropCheckAssetPath);
+    if (!expect(document != nullptr && world != nullptr && size.x > 0 && size.y > 0 && bounds &&
+                    path,
+                "the level viewport can take a dropped asset")) {
+        return false;
+    }
+
+    const auto entry = args_.assets->Service().Index().FindByPath(path.Value());
+    if (!expect(entry.IsOk(), "the dropped engine asset is indexed")) {
+        return false;
+    }
+
+    const usize undoBefore = document->History().UndoCount();
+    CommandHeader header;
+    header.document = document->Id();
+    const auto undoAll = [this, document, &header, undoBefore]() noexcept {
+        while (document->History().UndoCount() > undoBefore) {
+            if (!session_.Commands().Undo(header).IsSuccess()) {
+                return false;
+            }
+        }
+
+        return document->Selection().Count() == 0;
+    };
+
+    // 커서 아래에 놓일 큐브다. 그려져 골라질 때까지 기다려야 놓기가 닿는다.
+    const LevelEditorMenuContext menuContext{
+        .levels = &session_, .types = session_.Types(), .assets = args_.assets};
+    const Vec3d cubeAt = LevelViewportPlacementLocation(viewport_->Navigation().Camera());
+    const SelectionSet& selection = document->Selection();
+    const bool placed =
+        PlacementMenus::PlaceAsset(allocator_, menuContext, GeneratedType<StaticMeshActor>::Id(),
+                                   PickCheckCubePath, cubeAt)
+            .IsSuccess();
+    const IntVec2 center(size.x / 2, size.y / 2);
+    if (!expect(placed && selection.Count() == 1 &&
+                    ClickUntilPicked(context, center, selection.Elements()[0]),
+                "the cube under the dropped asset is drawn")) {
+        (void)undoAll();
+        return false;
+    }
+
+    const ObjectHandle cube = selection.Elements()[0];
+    const auto rootOf = [&](ObjectHandle actor) noexcept {
+        const auto root =
+            world->With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
+        return root ? root.Value() : ObjectHandle();
+    };
+    // actor가 커서 아래 큐브 앞면에 있는지다(미리보기와 놓은 것이 같다).
+    const auto checkPlace = [&](ObjectHandle actor) noexcept {
+        const auto at = world->With<SceneComponent>(
+            rootOf(actor), [](SceneComponent& value) noexcept { return value.WorldLocation(); });
+        const Vec3d offset = at ? at.Value() - cubeAt : Vec3d::Zero();
+        const double reach =
+            math::Max(math::Abs(offset.x), math::Max(math::Abs(offset.y), math::Abs(offset.z)));
+        expect(math::Abs(reach - DropCheckCubeHalfExtent) <= DropCheckTolerance,
+               "the dropped asset sits on the face of the cube under the cursor");
+        const auto projection =
+            EditorViewportProjection::Make(viewport_->Navigation().Camera(), size);
+        const Optional<Vec2d> pixel = projection.HasValue() && at
+                                          ? projection.Value().WorldToPixel(at.Value())
+                                          : Optional<Vec2d>();
+        expect(pixel.HasValue() &&
+                   math::Abs(pixel.Value().x - static_cast<double>(center.x) - 0.5) <= 1.0 &&
+                   math::Abs(pixel.Value().y - static_cast<double>(center.y) - 0.5) <= 1.0,
+               "the dropped asset sits under the cursor");
+    };
+
+    const auto drop = [&](StringView assetPath, const AssetIndexEntry& asset,
+                          StringView previewCapture = {}) noexcept {
+        auto drag = SharedPtr<AssetDragOperation>::TryMake(allocator_, allocator_, shaper_);
+        const AssetDragItem items[] = {{.path = assetPath, .asset = asset.id, .type = asset.type}};
+        if (!expect(drag && drag.Value()->Initialize(items, Text::FromValue(assetPath)),
+                    "a drag of the asset is made")) {
+            return false;
+        }
+
+        ui::DragEvent event;
+        event.pointer.type = ui::PointerEventType::Move;
+        event.pointer.position = bounds.Value().min + Vec2(static_cast<float>(center.x) + 0.5f,
+                                                           static_cast<float>(center.y) + 0.5f);
+        event.operation = drag.Value();
+        const uint64 finished = assetDrop_.FinishedDrops() + 1;
+        expect(OnDragOver(event) == ui::DragOverReply::Accept,
+               "the level viewport accepts the asset from the asset browser");
+        // 메시의 로드가 끝나 경계가 생길 때까지 미리보기를 기다린다(소리는 메시가 없어 만들어지기만
+        // 하면 된다).
+        const PickCheckDeadline previewDeadline;
+        const auto previewShown = [&]() noexcept {
+            const Span<const Guid> shown = dropPreview_.Entities();
+            if (shown.IsEmpty()) {
+                return false;
+            }
+
+            const auto root =
+                world->With<Actor>(world->FindActorByEntityId(shown[0]),
+                                   [](Actor& value) noexcept { return value.RootComponent(); });
+            const auto extent = world->With<PrimitiveComponent>(
+                root ? root.Value() : ObjectHandle(),
+                [](PrimitiveComponent& value) noexcept { return value.Bounds().boxExtent.x; });
+            return !extent || extent.Value() > 0.0;
+        };
+        bool drawing = true;
+        while (drawing && !previewShown()) {
+            drawing = !previewDeadline.Passed() && context.drawFrames.Execute();
+        }
+
+        // 보이는 미리보기 위를 다시 묻는다. 자기에게 걸리면 앞으로 튀어나온다.
+        const Vec2 pointer = event.pointer.position;
+        const Vec2 offsets[] = {Vec2(1.0f, 0.0f), Vec2(0.0f, 0.0f)};
+        for (const Vec2 offset : offsets) {
+            event.pointer.position = pointer + offset;
+            drawing = drawing && OnDragOver(event) == ui::DragOverReply::Accept;
+            while (drawing && dropPreview_.HasPending()) {
+                drawing = !previewDeadline.Passed() && context.drawFrames.Execute();
+            }
+        }
+
+        const Span<const Guid> shown = dropPreview_.Entities();
+        checkPlace(shown.IsEmpty() ? ObjectHandle() : world->FindActorByEntityId(shown[0]));
+        expect(drawing && context.drawFrames.Execute() && selection.Contains(cube),
+               "the dragged asset is previewed without changing the selection");
+        if (!previewCapture.IsEmpty() && context.capture.IsBound()) {
+            expect(context.capture.Execute(previewCapture), "the preview is captured");
+        }
+
+        bool dropped = OnDrop(event);
+        OnDragLeave(event);
+        const PickCheckDeadline deadline;
+        while (dropped && assetDrop_.FinishedDrops() < finished) {
+            dropped = !deadline.Passed() && context.drawFrames.Execute();
+        }
+
+        if (!dropped) {
+            // 뒤 검사에 놓기가 끼어들지 않게 한다.
+            assetDrop_.Clear();
+            EndDropPreview();
+        }
+
+        expect(dropPreview_.Entities().IsEmpty(), "the preview is removed after the drop");
+        return expect(dropped && selection.Count() == 1 && !selection.Contains(cube),
+                      "the dropped asset makes a selected actor");
+    };
+
+    if (drop(DropCheckAssetPath, *entry.Value(), DropCheckPreviewCaptureFileName)) {
+        checkPlace(selection.Elements()[0]);
+        if (context.capture.IsBound()) {
+            expect(context.capture.Execute(DropCheckCaptureFileName),
+                   "the dropped asset is captured");
+        }
+
+        expect(session_.Commands().Undo(header).IsSuccess(), "undo removes the dropped asset");
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    const auto soundPath = ParseLogicalPath(allocator_, DropCheckSoundPath);
+    const auto sound = soundPath ? args_.assets->Service().Index().FindByPath(soundPath.Value())
+                                 : Result<const AssetIndexEntry*>::Failure(soundPath.Error());
+    if (!sound) {
+        Log::Info(LogLevelEditor,
+                  "The level viewport sound drop check is skipped without the self-test sound");
+    } else if (drop(DropCheckSoundPath, *sound.Value())) {
+        checkPlace(selection.Elements()[0]);
+        // 감쇠 선은 소리의 로드가 끝나야 생긴다.
+        ShapeLineList lines(allocator_);
+        const PickCheckDeadline deadline;
+        bool drawing = true;
+        while (drawing && lines.Lines().IsEmpty()) {
+            (void)world->With<SceneComponent>(rootOf(selection.Elements()[0]),
+                                              [&lines](SceneComponent& value) noexcept {
+                                                  value.AppendEditorSelectionLines(lines);
+                                                  return true;
+                                              });
+            drawing = !deadline.Passed() && context.drawFrames.Execute();
+        }
+
+        expect(!lines.Lines().IsEmpty(), "the dropped sound shows the range of its attenuation");
+        expect(!outline_.Marked().IsEmpty(), "the dropped sound is marked as selected");
+        // 선이 생긴 뒤에 그린 장면이 있어야 캡처에 선이 있다. 프레임은 채운 자리에서 바로 세므로
+        // 지금부터 센 프레임 하나면 된다. Realtime이 꺼져 있으면 늦게 온 선은 스스로 다시 그리기를
+        // 부르지 않으므로 요청한다(Docs/Design/AudioSystem 3.63.13절).
+        const uint64 drawnBefore = viewport_->DrawnSceneFrames();
+        while (drawing && viewport_->DrawnSceneFrames() == drawnBefore) {
+            viewport_->RequestRedraw();
+            drawing = !deadline.Passed() && context.drawFrames.Execute();
+        }
+
+        expect(drawing, "the range of the dropped sound is drawn");
+        if (context.capture.IsBound()) {
+            expect(context.capture.Execute(DropCheckSoundCaptureFileName),
+                   "the dropped sound is captured");
+        }
+    }
+#endif
+
+    expect(undoAll(), "undo removes the dropped assets and the cube");
     return passed;
 }
 

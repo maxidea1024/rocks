@@ -36,7 +36,7 @@ float FromBits(uint32 bits) noexcept {
 
 SoundArrayElementValue BankElement(SoundToolsEnv& env, Guid bank) noexcept {
     SoundArrayElementValue element(env.objects.ObjectAllocator());
-    element.waveTableBankAsset = bank;
+    element.waveTableBankAsset = AssetId{bank};
     return element;
 }
 
@@ -58,7 +58,7 @@ SoundGraphInputProperties InputRecord(SoundToolsEnv& env, StringView name) noexc
 
 Array<uint8> BankInput(SoundToolsEnv& env, StringView name, Guid bank) noexcept {
     SoundGraphInputProperties properties = InputRecord(env, name);
-    properties.waveTableBankAsset = bank;
+    properties.waveTableBankAsset = AssetId{bank};
     return env.Save(properties);
 }
 
@@ -101,7 +101,7 @@ Array<uint8> BankVariable(SoundToolsEnv& env, StringView name, Guid initial) noe
         platform::Fatal("Sound graph wave table test variable name was not assigned");
     }
 
-    properties.waveTableBankAsset = initial;
+    properties.waveTableBankAsset = AssetId{initial};
     return env.Save(properties);
 }
 
@@ -196,7 +196,7 @@ void InputDocument(SoundDocument& document, Guid bank) noexcept {
 
 Array<uint8> BankConstant(SoundToolsEnv& env, Guid bank) noexcept {
     SoundConstantProperties properties(env.objects.ObjectAllocator());
-    properties.waveTableBankAsset = bank;
+    properties.waveTableBankAsset = AssetId{bank};
     return env.Save(properties);
 }
 
@@ -308,7 +308,7 @@ TEST(SoundGraphTools_WaveTableBankIds) {
     const Guid set =
         document.Add("Sound.VariableSet.WaveTableBank", BankVariable(env, "Chosen", FirstBank));
     SoundPinValue value(env.objects.ObjectAllocator());
-    value.waveTableBankAsset = SecondBank;
+    value.waveTableBankAsset = AssetId{SecondBank};
     document.SetValue(set, "Value", value);
     REQUIRE(document.ready);
     Array<Guid> banks(env.allocator);
@@ -461,7 +461,7 @@ TEST(SoundGraphTools_WaveTableBankPatch) {
 
     SoundDocument document(env);
     SoundPatchProperties properties(env.objects.ObjectAllocator());
-    properties.patch = PatchAsset;
+    properties.patch = AssetId{PatchAsset};
     SoundPatchPin pin(env.objects.ObjectAllocator());
     pin.type = static_cast<int32>(SoundPinType::Int);
     REQUIRE(pin.name.TryAssign("Count"));
@@ -597,7 +597,7 @@ TEST(SoundGraphTools_WaveTablePatchOutput) {
 
     SoundDocument document(env);
     SoundPatchProperties properties(env.objects.ObjectAllocator());
-    properties.patch = PatchAsset;
+    properties.patch = AssetId{PatchAsset};
     SoundPatchPin pin(env.objects.ObjectAllocator());
     pin.type = static_cast<int32>(SoundPinType::WaveTable);
     REQUIRE(pin.name.TryAssign("Table"));

@@ -798,6 +798,9 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
         slot.spawnedList = entry->spawnedList;
         slot.fromLevel = entry->fromLevel;
         slot.netReceived = entry->netReceived;
+#if ROCKS_WITH_EDITOR_DATA
+        slot.editorPreview = entry->editorPreview;
+#endif
         slot.origin = origin.Value();
         slot.ledgerEntry = entry->ledgerEntry;
         slot.ledgerInstance = entry->ledgerInstance;
@@ -1152,6 +1155,9 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     SpawnParams params;
     params.level = record.level;
     params.entityGuid = record.entityGuid;
+#if ROCKS_WITH_EDITOR_DATA
+    params.editorPreview = slot.editorPreview;
+#endif
     auto spawned = SpawnActorPlaced(type, params, &placement);
     if (!spawned) {
         return spawned;

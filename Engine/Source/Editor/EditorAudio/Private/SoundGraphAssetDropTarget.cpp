@@ -68,8 +68,6 @@ constexpr TextLiteral TypeReject = Loc(
     "Only sound clips, wave table banks and sound graph patches can be placed in a sound graph");
 constexpr TextLiteral MixedReject =
     Loc("SoundGraphEditor.AssetDrop.Mixed", "Place assets of one type at a time");
-constexpr TextLiteral RecursiveReject =
-    Loc("SoundGraphEditor.AssetDrop.Recursive", "A patch cannot call itself");
 constexpr TextLiteral PatchPinReject =
     Loc("SoundGraphEditor.AssetDrop.PatchPin", "Patches cannot be placed on a pin");
 constexpr TextLiteral NotInputReject =
@@ -263,7 +261,7 @@ SoundGraphAssetDropTarget::PlanPatches(const GraphDropSpot& spot,
     }
 
     // SoundGraph를 부르는 Patch는 없다.
-    return args_.target.patch && CallsThisPatch(event) ? Plan{Action::None, RecursiveReject}
+    return args_.target.patch && CallsThisPatch(event) ? Plan{Action::None, RecursivePatchText}
                                                        : Plan{Action::PlacePatches, PatchHint};
 }
 
@@ -306,7 +304,7 @@ bool SoundGraphAssetDropTarget::CallsThisPatch(const ui::DragEvent& event) noexc
         return checkedResult_;
     }
 
-    auto found = FindThisPatch();
+    auto found = CallsSoundGraphPatch(index, assets_.View(), args_.asset, allocator_);
     if (!found) {
         // 읽을 수 없는 Patch의 재귀는 자동 검사가 노드에 표시한다.
         Log::Warning(LogEditorAudio,
@@ -318,49 +316,6 @@ bool SoundGraphAssetDropTarget::CallsThisPatch(const ui::DragEvent& event) noexc
     checkedRevision_ = revision;
     checkedResult_ = found && found.Value();
     return checkedResult_;
-}
-
-Result<bool> SoundGraphAssetDropTarget::FindThisPatch() noexcept {
-    const AssetIndex* index = args_.target.packages->Index();
-    Array<AssetId> pending(allocator_);
-    for (const Guid& asset : assets_) {
-        if (auto pushed = pending.TryPushBack(AssetId{asset}); !pushed) {
-            return Result<bool>::Failure(pushed.Error());
-        }
-    }
-
-    // 앞에서부터 보며 부르는 Patch를 뒤에 더한다.
-    Array<const PackageDependencyEntry*> called(allocator_);
-    for (usize at = 0; at < pending.Size(); ++at) {
-        if (pending[at] == args_.asset) {
-            return Result<bool>::Success(true);
-        }
-
-        called.Clear();
-        auto listed =
-            index != nullptr
-                ? index->Dependencies(pending[at], DependencyKindBit(PackageDependencyKind::Build),
-                                      called)
-                : Result<void>::Success();
-        if (!listed && listed.Error() == ErrorCode::OutOfMemory) {
-            return Result<bool>::Failure(listed.Error());
-        }
-
-        for (const PackageDependencyEntry* entry : called) {
-            bool seen = false;
-            for (usize before = 0; before < pending.Size() && !seen; ++before) {
-                seen = pending[before] == entry->asset;
-            }
-
-            if (!seen) {
-                if (auto pushed = pending.TryPushBack(entry->asset); !pushed) {
-                    return Result<bool>::Failure(pushed.Error());
-                }
-            }
-        }
-    }
-
-    return Result<bool>::Success(false);
 }
 
 soundgraph::SoundGraphDroppedAssets SoundGraphAssetDropTarget::Dropped() const noexcept {
@@ -457,7 +412,14 @@ bool SoundGraphAssetDropTarget::PlacePatches(Guid graph, Vec2 point) noexcept {
     auto gathered = GatherSoundGraphPatches(packages, assets_.View(), allocator_, patches, failure);
     Array<Guid> created(allocator_);
     bool placed = false;
-    if (gathered) {
+    // 끌 때의 판정은 저장된 색인만 본다. 모은 문서에는 저장하지 않은 편집도 있다.
+    const bool recursive =
+        gathered && args_.target.patch && patches.Find(args_.asset.value) != nullptr;
+    if (recursive) {
+        Log::Warning(LogEditorAudio,
+                     "The dropped patches call the edited patch {Asset}; they are not placed",
+                     args_.asset);
+    } else if (gathered) {
         placed = EditSoundGraph(
             args_.target, allocator_, "place patch nodes", Text(DropOnGraphTitle),
             SoundGraphEditBuilder::CreateLambda([&](const SoundGraphEditing& edit) noexcept {
@@ -478,6 +440,10 @@ bool SoundGraphAssetDropTarget::PlacePatches(Guid graph, Vec2 point) noexcept {
 
     ui::NotificationInfo info(allocator_);
     info.text = Text(PatchFailedText);
+    if (recursive) {
+        info.subText = Text(RecursivePatchText);
+    }
+
     info.defaultState = ui::NotificationCompletionState::Fail;
     (void)args_.notifications->AddShowLogLink(info);
     (void)args_.notifications->Add(Move(info));

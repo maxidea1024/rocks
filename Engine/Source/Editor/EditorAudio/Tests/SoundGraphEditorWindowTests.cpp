@@ -1,6 +1,6 @@
 #include "../Private/SoundGraphEditorChecker.h"
 #include "../Private/SoundGraphEditorCommands.h"
-#include "SoundGraphEditorTestSupport.h"
+#include "SoundGraphInspectorTestSupport.h"
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
@@ -194,7 +194,8 @@ TEST(EditorAudio_SoundGraphEditorRollsBack) {
 // 그래프는 검사 전과 같다. 놓으면 재생이 멈추고 모든 명령이 꺼진다.
 TEST(EditorAudio_SoundGraphWindow) {
     EditorScene scene("sound-graph-window", "sound-graph-window-engine");
-    REQUIRE(scene.ready && scene.Register());
+    InspectorDetails inspector(scene);
+    REQUIRE(scene.ready && inspector.inspectorReady && scene.Register());
     const TypeId type = ObjectTypeIdOf<SoundGraph>();
     auto asset = MakeOpened(scene, "/Game/Sounds/SG_Window", type);
     REQUIRE(asset);
@@ -252,7 +253,8 @@ TEST(EditorAudio_SoundGraphWindow) {
 // Patch 창에는 재생 명령이 없다. 다른 사운드의 재생은 창을 닫아도 이어진다.
 TEST(EditorAudio_SoundGraphPatchWindow) {
     EditorScene scene("sound-patch-window", "sound-patch-window-engine");
-    REQUIRE(scene.ready && scene.Register() &&
+    InspectorDetails inspector(scene);
+    REQUIRE(scene.ready && inspector.inspectorReady && scene.Register() &&
             scene.preview.sounds.MakeClip(LongPath, LongId, LongFrames));
     const TypeId type = ObjectTypeIdOf<SoundGraphPatch>();
     auto asset = MakeOpened(scene, "/Game/Sounds/SGP_Window", type);
@@ -317,7 +319,8 @@ TEST(EditorAudio_SoundGraphReleaseWithOpenWindow) {
 // 닫은 에셋을 다시 열면 남아 있던 그래프 세션을 쓴다.
 TEST(EditorAudio_SoundGraphWindowReopens) {
     EditorScene scene("sound-graph-reopen", "sound-graph-reopen-engine");
-    REQUIRE(scene.ready && scene.Register());
+    InspectorDetails inspector(scene);
+    REQUIRE(scene.ready && inspector.inspectorReady && scene.Register());
     const TypeId type = ObjectTypeIdOf<SoundGraph>();
     auto asset = MakeOpened(scene, "/Game/Sounds/SG_Reopen", type);
     REQUIRE(asset);

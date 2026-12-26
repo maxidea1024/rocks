@@ -135,6 +135,11 @@ struct SoundDocumentNodeType {
 // 이 빌드의 문서 노드 종류 전체다(정적 표).
 ROCKS_SOUNDGRAPHTOOLS_API Span<const SoundDocumentNodeType> SoundDocumentNodeTypes() noexcept;
 
+// 이름이 type인 문서 노드 종류다(없으면 nullptr). 정적 표를 차례로 본다. 이름 토큰이 있으면
+// SoundGraphCatalog::Find가 빠르다.
+ROCKS_SOUNDGRAPHTOOLS_API const SoundDocumentNodeType*
+FindSoundDocumentNodeType(StringView type) noexcept;
+
 // from 값을 to 입력에 잇는 자동 변환이 있는가(Float·Int·Bool·Time 사이, 다른 타입).
 ROCKS_SOUNDGRAPHTOOLS_API bool IsSoundConvertible(SoundPinType from, SoundPinType to) noexcept;
 

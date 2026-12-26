@@ -46,8 +46,8 @@ bool PlayInPatch(SoundScene& sounds, uint64 id, uint64 clip, uint64 inner = 0) n
 
     soundgraph::SoundPinValue value(sounds.ObjectAllocator());
     soundgraph::SoundPatchProperties call(sounds.ObjectAllocator());
-    value.clipAsset = FixedId(clip).value;
-    call.patch = FixedId(inner).value;
+    value.clipAsset = FixedId(clip);
+    call.patch = FixedId(inner);
     return sounds.Write<SoundGraphPatch>(
         id, [&](ObjectRegistry&, ObjectHandle, SoundGraphPatch& patch) noexcept {
             return sounds.Fill(patch.document, [&](nodegraph::Graph& main) noexcept {

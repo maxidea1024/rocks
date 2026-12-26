@@ -211,7 +211,8 @@ Result<void> GraphNodeDocument::Reload(Entry& entry, const GraphNodeValue& value
 
     target.Value()->properties = Move(properties);
     target.Value()->description = Move(description);
-    target.Value()->hasDescription = !value.isComment;
+    target.Value()->nodeType = value.nodeType;
+    target.Value()->hasDescription = value.hasDescription;
     // 기준은 노드 종류가 정한다. 같은 종류면 다시 만들지 않는다.
     if (entry.nodeType != value.nodeType || entry.type != value.type) {
         entry.baseline.Clear();
@@ -260,7 +261,8 @@ Result<void> GraphNodeDocument::ReadProperties(const GraphNodeValue& value, Inst
 }
 
 bool GraphNodeDocument::Matches(const Entry& entry, const GraphNodeValue& value) noexcept {
-    return entry.type == value.type && entry.description.View() == value.description &&
+    return entry.nodeType == value.nodeType && entry.type == value.type &&
+           entry.description.View() == value.description &&
            SameGraphNodeBytes(entry.stored.View(), value.properties);
 }
 
