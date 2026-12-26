@@ -326,7 +326,8 @@ bool NetServerReplication::IsValidDesc(const NetObjectDesc& desc) const noexcept
     return maxObjects_ != 0 && !desc.root.IsNull() && desc.subobjects.Size() < NetMaxObjectParts &&
            (desc.owner == 0 || ConnectionOf(desc.owner) != nullptr) &&
            (desc.controller == 0 || ConnectionOf(desc.controller) != nullptr) &&
-           (desc.group.IsNull() || groups_.Contains(desc.group));
+           (desc.group.IsNull() || groups_.Contains(desc.group)) && desc.origin.IsValid() &&
+           (!desc.origin.companion || desc.subobjects.Size() == 1);
 }
 
 Result<NetObjectId> NetServerReplication::Register(const NetObjectDesc& desc,
@@ -371,6 +372,15 @@ Result<void> NetServerReplication::FillSlot(uint32 index, const NetObjectDesc& d
         done = TryAddBasePart(index, desc.subobjects[number], context);
     }
 
+    UniquePtr<NetKeptOrigin> origin;
+    if (done && !desc.origin.IsNull()) {
+        auto made = UniquePtr<NetKeptOrigin>::TryMake(NetAllocator(), NetAllocator());
+        done = made ? made.Value()->TryAssign(desc.origin) : Result<void>::Failure(made.Error());
+        if (done) {
+            origin = Move(made.Value());
+        }
+    }
+
     if (done && !desc.group.IsNull()) {
         done = groups_.TryAddUser(desc.group, index);
     }
@@ -393,6 +403,7 @@ Result<void> NetServerReplication::FillSlot(uint32 index, const NetObjectDesc& d
     slot.owner = desc.owner;
     slot.controller = desc.controller;
     slot.group = desc.group;
+    slot.origin = Move(origin);
     slot.revision = 0;
     slot.structure = 0;
     slot.baseParts = static_cast<uint16>(slot.parts.Size());
@@ -513,8 +524,10 @@ void NetServerReplication::StopReplication(NetObjectId id,
         NetFieldMask unread;
         part.last = capture_.Finish(part.object, revision, WithReferences(context), &unread);
         if (slot->options) {
+            const NetFieldMask& always = table_->At(part.schema)->Schema().InitialFields();
             for (InitialOnlyFields& entry : slot->options->initialOnly) {
-                restarted = (entry.object == part.object && TrySwitch(entry, unread)) || restarted;
+                restarted =
+                    (entry.object == part.object && TrySwitch(entry, unread, always)) || restarted;
             }
         }
 
@@ -578,6 +591,7 @@ void NetServerReplication::ClearSlot(uint32 index) noexcept {
     }
 
     slot.parts.Empty();
+    slot.origin.Reset();
     if (!slot.group.IsNull()) {
         groups_.RemoveUser(slot.group, index);
         slot.group = NetGroupId{};
@@ -828,6 +842,11 @@ bool NetServerReplication::IsRegistered(NetObjectId id) const noexcept {
 
 Span<const NetObjectPart> NetServerReplication::Parts(NetObjectId id) const noexcept {
     return IsRegistered(id) ? slots_[id.Index()].parts.View() : Span<const NetObjectPart>();
+}
+
+NetObjectOrigin NetServerReplication::OriginOf(NetObjectId id) const noexcept {
+    const bool has = IsRegistered(id) && slots_[id.Index()].origin;
+    return has ? slots_[id.Index()].origin->Get() : NetObjectOrigin{};
 }
 
 uint32 NetServerReplication::OwnerOf(NetObjectId id) const noexcept {

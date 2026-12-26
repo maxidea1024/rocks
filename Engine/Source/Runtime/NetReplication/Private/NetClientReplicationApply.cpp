@@ -164,8 +164,14 @@ void NetClientReplication::SpawnObject(uint32 index, Slot& slot,
     auto spawned = host_->Spawn(NetSpawnRequest{.id = id,
                                                 .type = type.Type().Id(),
                                                 .owned = slot.owned,
-                                                .role = RoleFor(slot.controlling)},
+                                                .role = RoleFor(slot.controlling),
+                                                .origin = OriginOf(slot.origin)},
                                 made);
+    slot.waitingAsset = !spawned && spawned.Error() == ErrorCode::NotReady;
+    if (slot.waitingAsset) {
+        return; // 에셋을 다 읽을 때까지 수신 단계마다 다시 한다
+    }
+
     if (spawned) {
         for (usize part = 0; spawned && part < made.Size(); ++part) {
             if (slot.parts[part].ref.IsValid()) {
@@ -183,8 +189,12 @@ void NetClientReplication::SpawnObject(uint32 index, Slot& slot,
     }
 
     if (!spawned) {
-        Log::Error(LogNetRepl, "Could not create object {Index} of {Type}: {Error}", index,
-                   type.Schema().Name(), ErrorCodeName(spawned.Error()));
+        // 쓸 수 없는 에셋은 host가 에셋마다 한 번 알렸다. 발사체마다 알리지 않는다.
+        if (!slot.origin || spawned.Error() != ErrorCode::NotFound) {
+            Log::Error(LogNetRepl, "Could not create object {Index} of {Type}: {Error}", index,
+                       type.Schema().Name(), ErrorCodeName(spawned.Error()));
+        }
+
         typeMismatch_ = typeMismatch_ || spawned.Error() == ErrorCode::TypeMismatch;
         slot.discarded = true;
         ++progress_;
@@ -674,6 +684,7 @@ bool NetClientReplication::HasWork(const Slot& slot) const noexcept {
 void NetClientReplication::SettleQueue(const NetValueContext& context) noexcept {
     // ReasonOf는 대기열의 다른 객체를 본다. 줄이는 것은 모두 물은 뒤다.
     uint32 waitingParent = 0;
+    uint32 waitingAsset = 0;
     for (const uint32 index : queue_) {
         Slot& slot = *FindSlot(index);
         const WaitReason reason = ReasonOf(index, slot);
@@ -681,6 +692,8 @@ void NetClientReplication::SettleQueue(const NetValueContext& context) noexcept 
             slot.waitReason = WaitReason::None;
         } else if (IsParentWait(reason)) {
             ++waitingParent;
+        } else if (reason == WaitReason::Asset) {
+            ++waitingAsset;
         } else {
             CountApplied(context, StatReplApplyRetry);
         }
@@ -701,6 +714,7 @@ void NetClientReplication::SettleQueue(const NetValueContext& context) noexcept 
     (void)queue_.TryResize(kept);
     if (context.stats != nullptr) {
         context.stats->Set(StatReplWaitingParent, static_cast<double>(waitingParent));
+        context.stats->Set(StatReplAssetWaiting, static_cast<double>(waitingAsset));
     }
 }
 
@@ -742,6 +756,7 @@ void NetClientReplication::Release(uint32 index, Slot& slot,
     Dequeue(index, slot);
     ++progress_;
     slot.changes.Reset();
+    slot.origin.Reset();
     slot.placePending = false;
     slot.kept = true;
     slot.detaching = false;
@@ -753,6 +768,14 @@ void NetClientReplication::ReportUnfinished(uint32 index, const Slot& slot,
                                             const NetValueContext& context) noexcept {
     CountApplied(context, StatReplDetachedUnfinished);
     const NetSchema& root = store_.Type(slot.parts[0].ref)->Schema();
+    if (!slot.spawned && slot.waitingAsset) {
+        Log::Error(LogNetRepl,
+                   "Object {Index} of {Type} should have been kept, but prefab {Prefab} was still "
+                   "loading when its number was reused or the connection was reset",
+                   index, root.Name(), OriginOf(slot.origin).prefab);
+        return;
+    }
+
     if (!slot.spawned) {
         Log::Error(LogNetRepl,
                    "Object {Index} of {Type} should have been kept, but it was not created in time",
@@ -902,6 +925,7 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
     if (context.stats != nullptr) {
         context.stats->Set(StatReplUnresolvedRefs, 0.0);
         context.stats->Set(StatReplWaitingParent, 0.0);
+        context.stats->Set(StatReplAssetWaiting, 0.0);
     }
 }
 

@@ -54,6 +54,7 @@ extern ROCKS_NETREPLICATION_API constinit NetStat StatReplDetachedUnfinished;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplChecksumMismatch;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplUnresolvedRefs;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplWaitingParent;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplAssetWaiting;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplClientWrites;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplStaleBlockRecords;
 

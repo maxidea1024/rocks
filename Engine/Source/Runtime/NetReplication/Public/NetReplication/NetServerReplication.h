@@ -4,6 +4,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <NetReplication/NetGroupSet.h>
 #include <NetReplication/NetMessageSender.h>
+#include <NetReplication/NetObjectOrigin.h>
 #include <NetReplication/NetObjectReference.h>
 #include <NetReplication/NetPlacedDirectory.h>
 #include <NetReplication/NetSchemaTable.h>
@@ -54,6 +55,9 @@ struct NetObjectDesc {
     uint32 controller = 0;
     // null이 아니면 이 그룹에 든 연결에만 보낸다(AddGroup).
     NetGroupId group{};
+    // 받는 쪽이 클래스가 아니라 prefab에서 만들 것이면 그 자리다. 등록한 뒤에는 바뀌지 않는다.
+    // 레벨에 놓인 객체(Levels())면 비운다.
+    NetObjectOrigin origin{};
 };
 
 // 등록한 객체 하나를 이루는 것이다.
@@ -157,8 +161,8 @@ public:
     // 복제를 시작한다. 다음 BeginPass가 처음 상태를 읽는다. 실패하면 아무것도 바뀌지 않는다. 오류:
     // 이미 등록한 객체가 있으면 AlreadyExists, 객체나 빈 자리의 타입이 table에 없으면 NotFound,
     // 없는 연결·그룹이나 너무 많은 subobject, 빈 자리에 타입이 없거나 NetBasePart::type이 객체의
-    // 타입과 다르면(table에 없는 것도) InvalidArgument, 자리가 없으면 CapacityExceeded,
-    // NetStateCapture::Add의 오류.
+    // 타입과 다르거나(table에 없는 것도) 보낼 수 없는 origin이면 InvalidArgument, 자리가 없으면
+    // CapacityExceeded, NetStateCapture::Add의 오류.
     //
     // 등록을 풀지 않은 채 회수된 다른 객체는 여기서 등록이 풀린다. 실패해도 그렇다. AddSubobject와
     // StopReplication도 같다.
@@ -218,6 +222,9 @@ public:
     // 루트가 앞이고 subobject가 등록한 순서로 뒤다. 옛 번호면 비어 있다. 객체나 subobject를 더하고
     // 빼는 함수, StopReplication, BeginPass 가운데 먼저 부르는 것까지 유효하다.
     ROCKS_NETREPLICATION_API Span<const NetObjectPart> Parts(NetObjectId id) const noexcept;
+
+    // 등록할 때 준 출처다. 없거나 옛 번호면 빈 값이다. 등록을 풀 때까지 유효하다.
+    ROCKS_NETREPLICATION_API NetObjectOrigin OriginOf(NetObjectId id) const noexcept;
 
     // 소유 연결이다. 없거나 옛 번호면 0이다.
     ROCKS_NETREPLICATION_API uint32 OwnerOf(NetObjectId id) const noexcept;
@@ -286,6 +293,19 @@ public:
     // 복제 필드가 아니면 NotFound, OutOfMemory.
     ROCKS_NETREPLICATION_API Result<void> SetInitialOnlyFields(ObjectHandle object,
                                                                Span<const Guid> fields) noexcept;
+
+    // 처음에만 보내는 필드(SetInitialOnlyFields와 NetCondition::InitialOnly)의 지금 값을, 이
+    // 객체를 아는 연결 모두에 한 번 더 확실히 보낸다. 객체 전체가 처음부터 다시 간다. 그런 필드의
+    // 새 값을 담은 다음 BeginPass부터이고, 담을 메모리가 없으면 담을 때까지 미룬다. 그래서 새 값을
+    // 쓰기 앞이나, 같은 패스의 BeginPass 앞에 부른다. 두 번 불러도 한 번이다.
+    //
+    // 사용 예:
+    //   // 자리를 처음에만 보내는 객체가 다른 것에 붙었다
+    //   replication.ResendInitialFields(placement);
+    //
+    // 오류: 등록한 객체가 아니면 NotFound, OutOfMemory(SetInitialOnlyFields로 정한 필드가 있는
+    // 객체면 나지 않는다).
+    ROCKS_NETREPLICATION_API Result<void> ResendInitialFields(ObjectHandle object) noexcept;
 
     // 레벨에 놓인 객체(Levels())가 저장된 그대로인지다. 등록한 뒤 첫 BeginPass 바로 앞에 한 번
     // 부른다. None이면 받는 쪽이 로드한 것과 같으므로 바뀔 때까지 아무 연결에도 보내지 않는다.
@@ -476,6 +496,12 @@ private:
         ObjectHandle object{};
         NetFieldMask fields{};
         NetFieldMask wanted{};
+        // 새 값을 담은 패스에 처음부터 다시 보낸다(ResendInitialFields).
+        bool resend = false;
+
+        bool IsSettled() const noexcept {
+            return !resend && fields == wanted;
+        }
     };
 
     // 드문 설정이라 쓰는 객체만 갖는다.
@@ -496,6 +522,8 @@ private:
         // 루트가 앞, 등록 때의 subobject가 다음, 실행 중에 더한 것이 더한 순서로 뒤다.
         Array<NetObjectPart> parts;
         UniquePtr<SlotOptions> options;
+        // 없으면 클래스로 만든다.
+        UniquePtr<NetKeptOrigin> origin;
         uint32 owner = 0;
         uint32 controller = 0;
         NetGroupId group{};
@@ -717,8 +745,14 @@ private:
 
     // 이 패스가 담은 객체의 목록을 바꾸고 처음부터 다시 보내게 한다.
     void SwitchInitialOnly() noexcept;
-    // unread는 담지 못한 필드다. 바꿨으면 참이다.
-    static bool TrySwitch(InitialOnlyFields& entry, const NetFieldMask& unread) noexcept;
+    // unread는 담지 못한 필드이고 always는 타입이 처음에만 보내라고 한 것이다. 바꿨으면 참이다.
+    static bool TrySwitch(InitialOnlyFields& entry, const NetFieldMask& unread,
+                          const NetFieldMask& always) noexcept;
+    // 이 객체의 항목이다. 없으면 만든다. 오류: OutOfMemory.
+    Result<InitialOnlyFields*> InitialOnlyOf(Slot& slot, ObjectHandle object) noexcept;
+    // 다음 패스에 항목을 본다. 실패하지 않는다.
+    void QueueSwitch(uint32 index) noexcept;
+    static bool HasInitialOnly(const Slot& slot, ObjectHandle object) noexcept;
     static void DropInitialOnly(Slot& slot, ObjectHandle object) noexcept;
 
     bool UsesGroup(const Slot& slot, NetGroupId group) const noexcept;

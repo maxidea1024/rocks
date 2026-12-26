@@ -27,60 +27,95 @@ Result<void> NetServerReplication::SetInitialOnlyFields(ObjectHandle object,
         }
     }
 
-    InitialOnlyFields* entry = nullptr;
-    if (slot->options) {
-        for (InitialOnlyFields& known : slot->options->initialOnly) {
-            entry = known.object == object ? &known : entry;
-        }
+    if (wanted.IsEmpty() && !HasInitialOnly(*slot, object)) {
+        return Result<void>::Success();
     }
 
-    if (entry == nullptr) {
-        if (wanted.IsEmpty()) {
-            return Result<void>::Success();
-        }
-
-        auto options = OptionsOf(*slot);
-        if (!options) {
-            return Result<void>::Failure(options.Error());
-        }
-
-        auto added =
-            options.Value()->initialOnly.TryEmplaceBack(InitialOnlyFields{.object = object});
-        if (!added) {
-            return Result<void>::Failure(added.Error());
-        }
-
-        entry = added.Value();
+    auto entry = InitialOnlyOf(*slot, object);
+    if (!entry) {
+        return Result<void>::Failure(entry.Error());
     }
 
-    entry->wanted = wanted;
-    if (!(entry->fields == wanted)) {
-        NoteTouch(id.Index(), NetTouch::Group);
-    }
-
-    if (!slot->switching && !(entry->fields == wanted)) {
-        // TakeSlot이 자리 수만큼 잡아 두었다.
-        slot->switching = true;
-        (void)switching_.TryPushBack(id.Index());
+    entry.Value()->wanted = wanted;
+    if (!(entry.Value()->fields == wanted)) {
+        QueueSwitch(id.Index());
     }
 
     return Result<void>::Success();
 }
 
-// 담기 전에 바꾸면 옛 값이 새 회차에 실려 확인되고, 뒤에 담은 값은 목록이 빼므로 다시 갈 길이 없다.
-bool NetServerReplication::TrySwitch(InitialOnlyFields& entry,
-                                     const NetFieldMask& unread) noexcept {
-    bool waiting = false;
-    for (usize field = 0; field < NetMaxSchemaFields; ++field) {
-        waiting =
-            waiting || (entry.fields.Test(field) != entry.wanted.Test(field) && unread.Test(field));
+Result<void> NetServerReplication::ResendInitialFields(ObjectHandle object) noexcept {
+    RequireNotSending();
+    const NetObjectId id = Find(object);
+    Slot* slot = SlotOf(id);
+    if (slot == nullptr || !capture_.Find(object).IsValid()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (waiting || entry.fields == entry.wanted) {
+    auto entry = InitialOnlyOf(*slot, object);
+    if (!entry) {
+        return Result<void>::Failure(entry.Error());
+    }
+
+    entry.Value()->resend = true;
+    QueueSwitch(id.Index());
+    return Result<void>::Success();
+}
+
+bool NetServerReplication::HasInitialOnly(const Slot& slot, ObjectHandle object) noexcept {
+    if (slot.options) {
+        for (const InitialOnlyFields& entry : slot.options->initialOnly) {
+            if (entry.object == object) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+Result<NetServerReplication::InitialOnlyFields*>
+NetServerReplication::InitialOnlyOf(Slot& slot, ObjectHandle object) noexcept {
+    using Entry = Result<InitialOnlyFields*>;
+    auto options = OptionsOf(slot);
+    if (!options) {
+        return Entry::Failure(options.Error());
+    }
+
+    for (InitialOnlyFields& entry : options.Value()->initialOnly) {
+        if (entry.object == object) {
+            return Entry::Success(&entry);
+        }
+    }
+
+    return options.Value()->initialOnly.TryEmplaceBack(InitialOnlyFields{.object = object});
+}
+
+void NetServerReplication::QueueSwitch(uint32 index) noexcept {
+    NoteTouch(index, NetTouch::Group);
+    if (!slots_[index].switching) {
+        // TakeSlot이 자리 수만큼 잡아 두었다.
+        slots_[index].switching = true;
+        (void)switching_.TryPushBack(index);
+    }
+}
+
+// 담기 전에 바꾸면 옛 값이 새 회차에 실려 확인되고, 뒤에 담은 값은 목록이 빼므로 다시 갈 길이 없다.
+bool NetServerReplication::TrySwitch(InitialOnlyFields& entry, const NetFieldMask& unread,
+                                     const NetFieldMask& always) noexcept {
+    bool waiting = false;
+    for (usize field = 0; field < NetMaxSchemaFields; ++field) {
+        const bool resent = entry.resend && (always.Test(field) || entry.wanted.Test(field));
+        const bool changes = entry.fields.Test(field) != entry.wanted.Test(field);
+        waiting = waiting || ((changes || resent) && unread.Test(field));
+    }
+
+    if (waiting || entry.IsSettled()) {
         return false;
     }
 
     entry.fields = entry.wanted;
+    entry.resend = false;
     return true;
 }
 
@@ -113,10 +148,12 @@ void NetServerReplication::SwitchInitialOnly() noexcept {
             InitialOnlyFields& entry = entries[at];
             const NetStateRef ref = capture_.Find(entry.object);
             if (ref.IsValid()) {
-                switched = TrySwitch(entry, store_.DirtyFields(ref)) || switched;
+                switched = TrySwitch(entry, store_.DirtyFields(ref),
+                                     store_.Type(ref)->Schema().InitialFields()) ||
+                           switched;
             }
 
-            if (!(entry.fields == entry.wanted)) {
+            if (!entry.IsSettled()) {
                 slot.switching = true;
             } else if (entry.fields.IsEmpty()) {
                 (void)entries.TryRemoveAtSwap(at);

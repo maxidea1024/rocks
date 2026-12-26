@@ -4,6 +4,9 @@
 #include "NetPlacedNames.h"
 #include "NetTokenTable.h"
 
+#include <Core/Memory/UniquePtr.h>
+#include <NetReplication/NetObjectOrigin.h>
+
 #include <Object/ObjectRegistry.h>
 
 namespace rocks::net {
@@ -73,6 +76,8 @@ public:
     Result<AssetId> ReadAsset(NetBitReader& reader) noexcept override;
     Result<TypeId> ReadClass(NetBitReader& reader) noexcept override;
     Result<void> CheckClass(TypeId type, TypeId base) noexcept override;
+    // 객체의 출처다. 규칙에 맞지 않으면 reader가 실패하고 null이다. 오류: OutOfMemory.
+    Result<UniquePtr<NetKeptOrigin>> ReadOrigin(NetBitReader& reader) noexcept;
 
 private:
     static constexpr uint64 NoRevision = NumericLimits<uint64>::Max();

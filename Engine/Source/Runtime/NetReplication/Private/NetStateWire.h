@@ -10,13 +10,15 @@
 //   State     := header record* (End 또는 frame 끝)
 //   record    := kind(2) index body
 //   Destroy   := reason(2)
-//   Create    := generation(8) owned controlling baseParts schema* [structure] fields* tail
+//   Create    := generation(8) owned controlling hasOrigin(1) [origin] baseParts schema*
+//                [structure] fields* tail
 //   Update    := extra(1) [hasRole(1) [owned controlling] hasStructure(1) [structure]]
 //                [partMask] fields* tail
 //   structure := [hasRemoved(1) [removedMask]] count (serial(16) schema hasType(1) [typeId(128)])*
 //   fields    := fieldMask value*
 //   reference := present(1) [index generation(8) hasPart(1)
 //                [added(1) (serial(16) | base(8))]]
+//   origin    := NetOriginWire.h
 //   token     := form(2) [number] [content](NetTokenTable.h)
 //   tail      := 검사를 켰을 때만: from(32, Update만) epoch(4) hasSums(1) [(fieldMask sum(32))*]
 //

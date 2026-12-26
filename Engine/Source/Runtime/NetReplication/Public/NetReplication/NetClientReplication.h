@@ -187,6 +187,9 @@ public:
     // 이 프로세스에서 맡은 역할이다. 없는 객체면 None이다.
     ROCKS_NETREPLICATION_API NetRole RoleOf(NetObjectId id) const noexcept;
 
+    // 권한 쪽이 알린 출처다. 없으면 빈 값이다. 객체를 놓거나 없앨 때까지 유효하다.
+    ROCKS_NETREPLICATION_API NetObjectOrigin OriginOf(NetObjectId id) const noexcept;
+
     // 이 연결이 소유하는지다. 없는 객체면 거짓이다.
     ROCKS_NETREPLICATION_API bool IsOwned(NetObjectId id) const noexcept;
 
@@ -321,12 +324,13 @@ private:
     enum class WaitReason : uint8 {
         None,
         Create, // 만들지 못했다
+        Asset,  // 만들 에셋을 읽는 중이다
         Write,  // 쓰지 못했다
         Place,  // 옮길 수 있는데 옮기지 못했다
         Parent, // 붙을 부모를 기다린다
         Cycle,  // 붙을 부모가 이쪽에서는 자기 아래에 있다
     };
-    static constexpr usize WaitReasonCount = 6;
+    static constexpr usize WaitReasonCount = 7;
 
     static constexpr bool IsParentWait(WaitReason reason) noexcept {
         return reason == WaitReason::Parent || reason == WaitReason::Cycle;
@@ -402,6 +406,8 @@ private:
         bool starting = false; // 이번에 끝내기로 정했다(FinishQueued)
         // 만들거나 끝내지 못했다. 레코드는 상태에만 쌓는다.
         bool discarded = false;
+        // 만들 에셋을 읽는 중이다(NetObjectHost::Spawn의 NotReady).
+        bool waitingAsset = false;
         // 합이 달랐고 전체 상태를 기다린다.
         bool mismatched = false;
         // 합이 달라 전체를 받았고, 그 뒤로 같다고 확인한 적이 없다.
@@ -470,6 +476,8 @@ private:
         uint32 detachedIn = 0;
         // 아직 알리지 않은 것이다. 없으면 null이다.
         UniquePtr<NetFieldChanges> changes;
+        // 없으면 클래스로 만든다.
+        UniquePtr<NetKeptOrigin> origin;
     };
 
     // 바꾸는 함수가 도는 동안 쥔다. 겹치면 Fatal이다.
@@ -512,6 +520,14 @@ private:
 
     // 레코드에 실린 구성이다(NetStateWire.h의 structure).
     struct Structure;
+
+    // 출처가 없으면 빈 값이다.
+    static NetObjectOrigin OriginOf(const UniquePtr<NetKeptOrigin>& kept) noexcept {
+        return kept ? kept->Get() : NetObjectOrigin{};
+    }
+
+    // 이 부분들로 된 객체의 출처일 수 있는지다. schemas는 기본 부분의 것이다.
+    bool IsOriginSound(const NetObjectOrigin& origin, Span<const uint32> schemas) const noexcept;
 
     static constexpr uint32 PageSlots = 256;
     static constexpr uint32 EverySlot = 0xFFFF'FFFF;
@@ -753,6 +769,8 @@ private:
     // 한다. 후보가 없으면 거짓이다.
     bool ChooseFromCycles(WaitFrom from) noexcept;
     WaitReason ReasonOf(uint32 index, Slot& slot) noexcept;
+    // 부모를 기다리는 객체의 기다림이, 에셋을 읽는 중인 객체에서 끝나는지다.
+    bool EndsAtAsset(uint32 index) noexcept;
     // 이만큼 이어서 기다린 객체를 알리고, 떼어 낼 객체면 놓는다.
     static constexpr uint64 WaitLimitNs = 5'000'000'000;
     static constexpr uint32 WaitLimitSeconds = 5;

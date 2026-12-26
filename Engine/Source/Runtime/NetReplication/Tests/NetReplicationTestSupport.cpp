@@ -96,6 +96,21 @@ RegistryHost::RegistryHost(ObjectRegistry& registry_, Allocator& allocator) noex
 
 Result<void> RegistryHost::Spawn(const NetSpawnRequest& request,
                                  Span<ObjectHandle> parts) noexcept {
+    ++spawnCalls;
+    lastOrigin.Reset();
+    if (!request.origin.IsNull()) {
+        CHECK(request.origin.IsValid());
+        auto kept = UniquePtr<NetKeptOrigin>::TryMake(allocator_, allocator_);
+        if (!kept || !kept.Value()->TryAssign(request.origin)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        lastOrigin = Move(kept.Value());
+        if (request.origin.prefab == loadingPrefab) {
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
+    }
+
     if (spawnError != ErrorCode::None) {
         return Result<void>::Failure(spawnError);
     }

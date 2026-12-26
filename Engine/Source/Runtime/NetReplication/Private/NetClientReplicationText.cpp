@@ -1,6 +1,7 @@
 #include "NetClientReferences.h"
 #include "NetCompareReferences.h"
 #include "NetFieldChange.h"
+#include "NetOriginWire.h"
 #include "NetStateTextParts.h"
 #include "NetSumReferences.h"
 
@@ -33,6 +34,9 @@ void NetClientReplication::DescribeWait(const Slot& slot, uint64 nowNs,
         return;
     case WaitReason::Create:
         out.AppendFormat("  could not be created for {:.1f} s\n", seconds);
+        return;
+    case WaitReason::Asset:
+        out.AppendFormat("  waits for its prefab to load for {:.1f} s\n", seconds);
         return;
     case WaitReason::Write:
         out.AppendFormat("  some values could not be written for {:.1f} s\n", seconds);
@@ -171,6 +175,7 @@ Result<void> NetClientReplication::DescribeObject(NetObjectId id,
     out.AppendFormat("  role {}, owned {}, created {}, started {}\n",
                      slot.controlling ? "Controlling" : "Observing", YesNo(slot.owned),
                      YesNo(slot.spawned), YesNo(slot.finished));
+    AppendOrigin(out, OriginOf(slot.origin));
     if (slot.discarded) {
         out.Append("  discarded: it could not be created or started here; later values are only "
                    "kept in the state\n");

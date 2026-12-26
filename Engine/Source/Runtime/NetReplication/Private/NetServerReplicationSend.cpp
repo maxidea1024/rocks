@@ -452,6 +452,11 @@ NetServerReplication::WriteObject(uint32 number, const Record& record, const Slo
         writer.WriteBits(slot.generation, NetObjectId::GenerationBits);
         writer.WriteBool(slot.owner == number);
         writer.WriteBool(controlling);
+        writer.WriteBool(static_cast<bool>(slot.origin));
+        if (slot.origin) {
+            references_->WriteOrigin(writer, slot.origin->Get());
+        }
+
         writer.WriteBounded(slot.baseParts - 1u, NetMaxObjectParts - 1);
         bool changed = partCount != slot.baseParts;
         for (uint32 part = 0; part < partCount; ++part) {

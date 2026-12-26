@@ -389,7 +389,9 @@ bool NetClientReplication::ChooseFromCycles(WaitFrom from) noexcept {
 
 NetClientReplication::WaitReason NetClientReplication::ReasonOf(uint32 index, Slot& slot) noexcept {
     if (!slot.spawned) {
-        return slot.discarded ? WaitReason::None : WaitReason::Create;
+        return slot.discarded      ? WaitReason::None
+               : slot.waitingAsset ? WaitReason::Asset
+                                   : WaitReason::Create;
     }
 
     if (IsWaiting(slot)) {
@@ -436,15 +438,19 @@ void NetClientReplication::NoteWaits(uint64 nowNs) noexcept {
         const WaitReason reason = ReasonOf(index, slot);
         // 만들기·쓰기·옮기기를 오가며 끝내 되지 않는 것도 알린다. 부모를 기다린 시간은 따로 센다.
         // 그것으로 떼어 낼 객체를 놓는다.
+        // 에셋을 읽은 시간도 따로 센다. 읽고 난 뒤의 실패는 그때부터다.
         if (slot.waitReason == WaitReason::None ||
-            IsParentWait(reason) != IsParentWait(slot.waitReason)) {
+            IsParentWait(reason) != IsParentWait(slot.waitReason) ||
+            (reason == WaitReason::Asset) != (slot.waitReason == WaitReason::Asset)) {
             slot.waitingSinceNs = nowNs;
             slot.waitTold = false;
         }
 
         slot.waitReason = reason;
-        if (reason == WaitReason::None || slot.waitTold ||
-            nowNs - slot.waitingSinceNs < WaitLimitNs) {
+        // 에셋이 오래 걸리는 것은 host가 에셋마다 알린다.
+        if (reason == WaitReason::None || reason == WaitReason::Asset || slot.waitTold ||
+            nowNs - slot.waitingSinceNs < WaitLimitNs ||
+            (IsParentWait(reason) && EndsAtAsset(index))) {
             continue;
         }
 
@@ -464,6 +470,12 @@ void NetClientReplication::NoteWaits(uint64 nowNs) noexcept {
     if (counts[Lost] != 0) {
         ReportWaits(WaitReason::Parent, counts[Lost], examples[Lost]);
     }
+}
+
+bool NetClientReplication::EndsAtAsset(uint32 index) noexcept {
+    const WaitTrace trace = TraceWait(index);
+    const Slot* last = trace.end == WaitEnd::Busy ? FindSlot(trace.last) : nullptr;
+    return last != nullptr && last->waitingAsset;
 }
 
 void NetClientReplication::ReportWaits(WaitReason reason, uint32 count, uint32 example) noexcept {

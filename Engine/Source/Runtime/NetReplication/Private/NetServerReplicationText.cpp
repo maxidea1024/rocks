@@ -1,3 +1,4 @@
+#include "NetOriginWire.h"
 #include "NetServerReferences.h"
 #include "NetStateTextParts.h"
 #include "NetStateWire.h"
@@ -275,6 +276,10 @@ Result<void> NetServerReplication::DescribeObject(NetObjectId id,
             AppendQuoted(out, groups_.Name(slot.group));
             out.Append("\n");
         }
+    }
+
+    if (slot.origin) {
+        AppendOrigin(out, slot.origin->Get());
     }
 
     if (slot.state == SlotState::Stopping) {

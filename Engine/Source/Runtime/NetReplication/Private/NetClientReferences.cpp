@@ -1,5 +1,6 @@
 #include "NetClientReferences.h"
 
+#include "NetOriginWire.h"
 #include "NetReplicationLog.h"
 #include "NetStateWire.h"
 
@@ -245,6 +246,12 @@ Result<AssetId> NetClientReferences::ReadAsset(NetBitReader& reader) noexcept {
 
 Result<TypeId> NetClientReferences::ReadClass(NetBitReader& reader) noexcept {
     return ReadId(reader, NetTokenKind::Class);
+}
+
+Result<UniquePtr<NetKeptOrigin>> NetClientReferences::ReadOrigin(NetBitReader& reader) noexcept {
+    const auto token = ReadToken(reader, NetTokenKind::Prefab, names_, tokens_);
+    return token ? ReadOriginPlace(reader, token.Value())
+                 : Result<UniquePtr<NetKeptOrigin>>::Failure(token.Error());
 }
 
 } // namespace rocks::net

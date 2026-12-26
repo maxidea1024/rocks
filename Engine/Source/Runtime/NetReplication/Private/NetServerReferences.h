@@ -6,6 +6,7 @@
 
 #include <Core/Containers/HashSet.h>
 #include <NetBase/NetStatBlock.h>
+#include <NetReplication/NetObjectOrigin.h>
 #include <NetReplication/NetSchemaTable.h>
 #include <Object/ObjectAccessContext.h>
 
@@ -82,6 +83,8 @@ public:
     void WriteName(NetBitWriter& writer, Name name) noexcept override;
     void WriteAsset(NetBitWriter& writer, AssetId asset) noexcept override;
     void WriteClass(NetBitWriter& writer, TypeId type) noexcept override;
+    // 객체의 출처다(NetOriginWire.h). 비어 있지 않아야 한다.
+    void WriteOrigin(NetBitWriter& writer, const NetObjectOrigin& origin) noexcept;
 
 private:
     static constexpr uint64 NoRevision = NumericLimits<uint64>::Max();

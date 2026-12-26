@@ -1,5 +1,6 @@
 #include "NetServerReferences.h"
 
+#include "NetOriginWire.h"
 #include "NetReplicationLog.h"
 #include "NetStateWire.h"
 
@@ -333,6 +334,12 @@ void NetServerReferences::WriteAsset(NetBitWriter& writer, AssetId asset) noexce
 
 void NetServerReferences::WriteClass(NetBitWriter& writer, TypeId type) noexcept {
     WriteToken(writer, NetToken::Of(NetTokenKind::Class, type));
+}
+
+void NetServerReferences::WriteOrigin(NetBitWriter& writer,
+                                      const NetObjectOrigin& origin) noexcept {
+    WriteToken(writer, PrefabToken(origin));
+    WriteOriginPlace(writer, origin);
 }
 
 } // namespace rocks::net

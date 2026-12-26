@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <NetReplication/NetObjectId.h>
+#include <NetReplication/NetObjectOrigin.h>
 #include <NetReplication/NetRole.h>
 #include <NetReplication/NetSchema.h>
 #include <Object/ObjectHandle.h>
@@ -23,6 +24,8 @@ struct NetSpawnRequest {
     bool owned = false;
     // Controlling이나 Observing이다.
     NetRole role = NetRole::Observing;
+    // 비지 않았으면 type이 아니라 이 prefab의 이 자리에서 만든다. 부르는 동안만 유효하다.
+    NetObjectOrigin origin{};
 };
 
 // 받은 객체가 게임에서 어디까지 왔는지다. 통지마다 바로 앞에서 묻는다.
@@ -117,6 +120,10 @@ public:
     // parts의 크기는 상대가 알린 수이고 같은 수를 채워야 한다. 아직 시작하지 않는다. 처음 상태를 쓴
     // 뒤 FinishSpawn이 온다. 실패하면 만든 것을 되돌린다. OutOfMemory나 Busy면 나중에
     // 다시 부르고(대개 다음 수신 단계), 다른 오류면 그 객체를 다시 시도하지 않는다.
+    //
+    // 출처의 에셋을 아직 읽는 중이면 NotReady다. 기한 없이 다시 부르고 오래 걸려도 알리지 않는다.
+    // 그 에셋을 쓸 수 없으면 NotFound다. 객체마다 알리지 않으므로 구현이 에셋마다 한 번 알린다.
+    // 에셋은 있지만 권한 쪽의 것과 구조가 다르면 TypeMismatch다.
     virtual Result<void> Spawn(const NetSpawnRequest& request,
                                Span<ObjectHandle> parts) noexcept = 0;
 

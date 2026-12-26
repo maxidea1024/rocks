@@ -62,6 +62,11 @@ Result<NetToken> ReadContent(NetBitReader& reader, NetTokenKind kind, NamePool* 
         reader.MarkFailed();
     }
 
+    if (kind == NetTokenKind::Prefab) {
+        const auto layout = static_cast<uint32>(reader.ReadBits(LayoutBits));
+        return Result<NetToken>::Success(NetToken{.kind = kind, .id = id, .layout = layout});
+    }
+
     if (kind != NetTokenKind::Placed) {
         return Result<NetToken>::Success(NetToken::Of(kind, id));
     }
@@ -148,6 +153,9 @@ void WriteTokenContent(NetBitWriter& writer, const NetToken& token, StringView t
     writer.WriteBits(token.id.low, NetMaxFieldBits);
     if (token.kind == NetTokenKind::Placed) {
         writer.WriteVarUInt(token.placedIndex);
+    }
+
+    if (token.kind == NetTokenKind::Placed || token.kind == NetTokenKind::Prefab) {
         writer.WriteBits(token.layout, LayoutBits);
     }
 }

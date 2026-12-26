@@ -172,6 +172,11 @@ public:
     TypeId otherParts;
     // Spawn의 답이다. None이 아니면 이 오류로 실패한다.
     ErrorCode spawnError = ErrorCode::None;
+    // 이 prefab의 Spawn은 NotReady로 실패한다.
+    Guid loadingPrefab{};
+    // 마지막 Spawn이 받은 출처다. 출처가 없었으면 null이다.
+    UniquePtr<NetKeptOrigin> lastOrigin;
+    uint32 spawnCalls = 0;
     ErrorCode subobjectError = ErrorCode::None;
     // TakeSavedReference가 한 번 참이라고 할 자리다.
     ObjectHandle savedObject;

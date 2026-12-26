@@ -8,8 +8,8 @@
 #include <NetBase/NetBitWriter.h>
 #include <NetReplication/NetPlacedDirectory.h>
 
-// 이름·에셋·클래스·배치 객체를 번호로 바꾸는 표와 그 wire 형식이다(Docs/Design/GameNetworking
-// 6.9·6.17·6.58절).
+// 이름·에셋·클래스·배치 객체·prefab을 번호로 바꾸는 표와 그 wire
+// 형식이다(Docs/Design/GameNetworking 6.9·6.17·6.58·6.59절).
 namespace rocks {
 class NamePool;
 } // namespace rocks
@@ -22,6 +22,7 @@ enum class NetTokenKind : uint8 {
     Asset,
     Class,
     Placed, // 레벨에 저장된 객체
+    Prefab, // prefab 에셋과 그 구조의 해시
 };
 
 // 번호 하나가 뜻하는 값이다. 이름은 표기까지 같아야 같은 토큰이다.
@@ -30,8 +31,9 @@ struct NetToken {
     rocks::Name name{};
     // Placed면 저장된 Actor의 ID다.
     Guid id{};
-    // Placed의 나머지다(NetPlacedName). 다른 종류면 0이다.
+    // Placed의 배치 번호다(NetPlacedName). 다른 종류면 0이다.
     uint32 placedIndex = 0;
+    // Placed와 Prefab의 구조의 해시다. 다른 종류면 0이다.
     uint32 layout = 0;
 
     static NetToken Of(rocks::Name name) noexcept {

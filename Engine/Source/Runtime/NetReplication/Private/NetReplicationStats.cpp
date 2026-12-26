@@ -193,6 +193,11 @@ constinit NetStat StatReplWaitingParent{
     NetStatScope::Host,        NetStatAlways,
     NetStatUnit::Count,        "Received objects that wait for the object they are attached to"};
 
+constinit NetStat StatReplAssetWaiting{
+    "net.repl.asset_waiting", NetStatKind::Gauge,
+    NetStatScope::Host,       NetStatAlways,
+    NetStatUnit::Count,       "Received objects whose prefab is still loading"};
+
 constinit NetStat StatReplClientWrites{
     "net.repl.client_writes", NetStatKind::Counter,
     NetStatScope::Host,       NetStatAlways,
@@ -268,6 +273,7 @@ Result<void> TryRegisterNetReplicationStats() noexcept {
                               &StatReplResyncRequests,
                               &StatReplUnresolvedRefs,
                               &StatReplWaitingParent,
+                              &StatReplAssetWaiting,
                               &StatReplClientWrites,
                               &StatReplLargeWaiting,
                               &StatReplDeferred,
