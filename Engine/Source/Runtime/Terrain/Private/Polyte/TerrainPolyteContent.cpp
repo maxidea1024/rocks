@@ -8,8 +8,8 @@
 #include <Core/Math/MathUtility.h>
 #include <Platform/Memory.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
-#include <Terrain/Layers/TerrainHoleWeight.h>
 #include <Terrain/Polyte/TerrainPolyteContent.h>
+#include <Terrain/Polyte/TerrainPolyteGroups.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/TerrainSizing.h>
 
@@ -59,16 +59,6 @@ const TerrainMergedWeights* FindPolyteHoles(const TerrainComponentEditData& data
     return nullptr;
 }
 
-bool HasPolyteHoleWeight(const TerrainMergedWeights& holes) noexcept {
-    for (const uint8 weight : holes.weights) {
-        if (weight != 0) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 bool IsPolyteSourceValid(const TerrainPolyteSource& source, int32 componentSizeQuads) noexcept {
     if (source.data == nullptr || source.data->componentSizeQuads != componentSizeQuads) {
         return false;
@@ -88,15 +78,29 @@ bool IsPolyteCellBefore(IntVec2 left, IntVec2 right) noexcept {
 
 } // namespace
 
-Result<ContentHash> TerrainPolyteContentHash(const TerrainPolyteSettings& settings,
-                                             Span<const TerrainPolyteSource> sources) noexcept {
-    using HashResult = Result<ContentHash>;
+Span<const uint8> TerrainPolyteSource::HoleWeights() const noexcept {
+    const TerrainMergedWeights* holes = FindPolyteHoles(*data);
+    if (holes == nullptr) {
+        return {};
+    }
+
+    for (const uint8 weight : holes->weights) {
+        if (weight != 0) {
+            return holes->weights.View();
+        }
+    }
+
+    return {};
+}
+
+Result<void> ValidateTerrainPolyteSources(const TerrainPolyteSettings& settings,
+                                          Span<const TerrainPolyteSource> sources) noexcept {
     if (auto valid = TerrainPolyteSettings::Validate(settings); !valid) {
-        return HashResult::Failure(valid.Error());
+        return valid;
     }
 
     if (sources.Size() == 0 || sources[0].data == nullptr) {
-        return HashResult::Failure(ErrorCode::InvalidArgument);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     const int32 componentSizeQuads = sources[0].data->componentSizeQuads;
@@ -104,16 +108,31 @@ Result<ContentHash> TerrainPolyteContentHash(const TerrainPolyteSettings& settin
     if (!TerrainSizing::IsValidSubsectionSizeQuads(subsectionSizeQuads) ||
         subsectionSizeQuads * settings.numSubsections != componentSizeQuads ||
         settings.lodIndex > TerrainPolyteSettings::MaxLodIndex(subsectionSizeQuads)) {
-        return HashResult::Failure(ErrorCode::InvalidArgument);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    const int32 side = TerrainPolyteGroups::Side(componentSizeQuads);
+    const IntVec2 group = TerrainPolyteGroups::GroupCell(sources[0].cell, side);
     for (usize index = 0; index < sources.Size(); ++index) {
         if (!IsPolyteSourceValid(sources[index], componentSizeQuads) ||
+            !(TerrainPolyteGroups::GroupCell(sources[index].cell, side) == group) ||
             (index > 0 && !IsPolyteCellBefore(sources[index - 1].cell, sources[index].cell))) {
-            return HashResult::Failure(ErrorCode::InvalidArgument);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
+    return Result<void>::Success();
+}
+
+Result<ContentHash> TerrainPolyteContentHash(const TerrainPolyteSettings& settings,
+                                             Span<const TerrainPolyteSource> sources) noexcept {
+    using HashResult = Result<ContentHash>;
+    if (auto valid = ValidateTerrainPolyteSources(settings, sources); !valid) {
+        return HashResult::Failure(valid.Error());
+    }
+
+    const int32 componentSizeQuads = sources[0].data->componentSizeQuads;
+    const int32 subsectionSizeQuads = componentSizeQuads / settings.numSubsections;
     ContentHasher hasher;
     HashPolyteValue(hasher, TerrainPolyteContentVersion);
     HashPolyteValue(hasher, static_cast<uint64>(settings.lodIndex));
@@ -132,32 +151,14 @@ Result<ContentHash> TerrainPolyteContentHash(const TerrainPolyteSettings& settin
         HashPolyteHeights(hasher, merged.heights.View());
         hasher.Update(merged.normalX.View());
         hasher.Update(merged.normalY.View());
-        const TerrainMergedWeights* holes = FindPolyteHoles(*source.data);
-        const bool hasHoles = holes != nullptr && HasPolyteHoleWeight(*holes);
-        HashPolyteValue(hasher, hasHoles ? 1 : 0);
-        if (hasHoles) {
-            hasher.Update(holes->weights.View());
+        const Span<const uint8> holes = source.HoleWeights();
+        HashPolyteValue(hasher, holes.IsEmpty() ? 0 : 1);
+        if (!holes.IsEmpty()) {
+            hasher.Update(holes);
         }
     }
 
     return HashResult::Success(hasher.Finish());
-}
-
-bool HasTerrainPolyteSurface(Span<const TerrainPolyteSource> sources) noexcept {
-    for (const TerrainPolyteSource& source : sources) {
-        const TerrainMergedWeights* holes = FindPolyteHoles(*source.data);
-        if (holes == nullptr) {
-            return true;
-        }
-
-        for (const uint8 weight : holes->weights) {
-            if (weight <= TerrainHoleWeightThreshold) {
-                return true;
-            }
-        }
-    }
-
-    return false;
 }
 
 } // namespace rocks

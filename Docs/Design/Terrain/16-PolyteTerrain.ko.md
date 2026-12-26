@@ -64,14 +64,14 @@
 
 `TerrainPolyteMesh`(TerrainTools)가 묶음 하나의 편집 데이터에서 정적 메시의 원본 LOD 하나를 만든다. World 없이 저장된 byte만 읽는 순수 함수다.
 
-- **정점.** 묶음의 첫 칸(내림한 자리)을 원점으로 하는 지형 로컬 좌표다. component가 그만큼 옮겨 놓인다. proxy의 원점이 바뀌어도 메시가 같다. 높이와 법선은 2.4절의 mip `polyteLodIndex`에서 읽는다. LOD n의 quad 수는 `((quad + 1) >> n) − 1`이고 정점 간격은 그만큼 넓다. tangent는 heightmap 경로와 같은 식(`TerrainTangentToWorld`)이다.
+- **정점.** 묶음의 첫 칸(내림한 자리)을 원점으로 하는 지형 로컬 좌표다. component가 그만큼 옮겨 놓인다. proxy의 원점이 바뀌어도 메시가 같다. 높이와 법선은 2.4절의 mip `polyteLodIndex`에서 읽는다. LOD n의 quad 수는 `((quad + 1) >> n) − 1`이고 정점 간격은 그만큼 넓다. 낮은 LOD의 정점은 quad의 정수배가 아니므로 수평 자리를 1/4096 quad로 맞춘다. 원점이 다른 묶음에서 센 float도 정확해서 맞닿은 변이 bit까지 같다(잘린 자리도 같다). tangent는 heightmap 경로와 같은 식(`TerrainTangentToWorld`)이다.
 - **삼각형.** quad를 나누는 대각선은 heightmap 경로의 index 버퍼와 같다. 두 경로의 LOD 0 표면이 같은 삼각형이 된다.
 - **섹션.** 지형 component 하나가 섹션 하나다. 섹션 번호는 묶음 안 component의 차례이고 슬롯 이름은 `Component_<x>_<y>`다. 구멍 때문에 삼각형이 없는 component도 빈 섹션으로 남는다.
 - **UV.** 채널 0은 지형 XY, 1은 XZ, 2는 YZ, 3은 weightmap이다. `Terrain` 정점 입력의 채널과 같다. `Terrain.LayerCoords`의 `CustomUv2`가 채널 2를 그대로 읽으므로 비워 두면 안 된다. weightmap UV는 쿠킹한 배치(component마다 자기 텍스처 — TND19)와 에디터의 배치(이웃과 나눠 씀)가 다르다. 그래서 메시에는 **component 안의 정규 좌표**(0–1, subsection 이음매 포함)를 넣고, 배치의 scale과 bias는 머티리얼 instance가 준다(16.5절). `TextureCoordinate` 노드로 채널 3을 직접 읽는 머티리얼은 두 경로에서 값이 다르다(문서에 적는다).
 - **용접.** 위치, 법선, UV가 모두 같은 정점만 합친다. subsection 경계에서는 채널 3이 달라 나뉜다. component 경계는 섹션이 달라 나뉘지만 위치가 bit까지 같으므로 틈이 없다.
-- **구멍.** UE의 marching squares다(16.1절 3). 문턱은 충돌과 같은 170이다. 잘린 정점의 법선과 UV는 quad 안에서 bilinear로 구한다.
+- **구멍.** UE의 marching squares다(16.1절 3). 문턱은 충돌과 같은 170이고, 170인 정점은 남는 쪽이다. 자른 자리의 비율은 늘 변의 앞 끝(좌표가 작은 쪽)에서 센다. 변을 함께 쓰는 quad와 component가 같은 자리를 얻는다. 법선과 UV도 같은 비율로 섞는다. 다각형은 넓이 없는 삼각형이 없게 나눈다(UE는 만든 뒤에 뺀다). 구멍 weight도 LOD의 mip에서 읽으므로, 작은 조각은 낮은 LOD에서 없어질 수 있다. 묶음을 둘지는 그 LOD로 정한다(`TerrainPolyteMesh::HasSurface`).
 - **skirt.** 16.1절 5의 규칙이다. 다른 묶음이나 다른 proxy와 맞닿은 변도 바깥 변이다.
-- **메시 설정.** `virtualGeometry.enabled`는 참, `lerpUvs`는 참, 위치 정밀도와 모서리 길이는 16.1절 6이다. 대체 메시는 `PercentTriangles` 0.01로 줄인다. 그리지는 않지만 정적 메시에는 LOD 0이 있어야 한다. 모든 섹션의 `enableCollision`이 거짓이다: 단순 형상이 없는 메시는 그대로 두면 LOD 0 삼각형을 충돌로 굽고, 섹션이 32개를 넘으면 쿠킹이 실패한다. 내비게이션은 없다. 섹션의 `affectDistanceFieldLighting`은 거짓이라 거리장과 카드가 비어 있다. 지형의 거리장과 간접광은 heightmap 경로가 이미 맡는다.
+- **메시 설정.** `virtualGeometry.enabled`는 참, `lerpUvs`는 참, 위치 정밀도와 모서리 길이는 16.1절 6이다. 대체 메시는 `PercentTriangles` 0.01로 줄인다. 그리지는 않지만 정적 메시에는 LOD 0이 있어야 한다. 모든 섹션의 `enableCollision`이 거짓이다: 단순 형상이 없는 메시는 그대로 두면 LOD 0 삼각형을 충돌로 굽고, 섹션이 32개를 넘으면 쿠킹이 실패한다. 내비게이션은 없다. UV는 float로 둔다(half는 layer 좌표를 담지 못한다). 섹션의 `affectDistanceFieldLighting`은 거짓이라 거리장과 카드가 비어 있다. 지형의 거리장과 간접광은 heightmap 경로가 이미 맡는다.
 
 **UV 정밀도의 한계.** Polyte의 UV는 가수 14비트 실수다(Polyte 3.2절). 정수 좌표는 16384까지 정확하므로 줄이지 않은 cluster의 UV 0은 정확하다. 줄인 cluster에서 옮겨진 정점은 좌표 4096–8192에서 많아야 1/4 quad 어긋날 수 있다. UE와 같은 형식이고 같은 한계다. TN15f6에서 큰 지형으로 재고, 눈에 보이면 UV 0을 위치에서 구하는 길로 바꾼다.
 

@@ -447,3 +447,8 @@
   - 편집 데이터 판 7: 앞부분에 지형 GUID와 `sectionBase`를 적고 `TryReadOwner`가 앞 36 byte만 읽는다. 앞 판은 주인 모름이다.
   - 공유 속성 여섯, `TerrainProxy::polyteGroups`(proxy마다), `TerrainPolyteSettings`·`TerrainPolyteGroup`·`TerrainPolyteGroups`·`TerrainPolyteContentHash`·`TerrainPolyteRecipe`. 원본 레벨의 타입 때문에 Terrain이 LevelAssets에 의존한다.
   - 설계를 고친 것: 510 quad component는 묶음 한 변을 2칸으로 한다(4칸이면 832만 개). 설정은 정한 값만 레시피와 해시에 넣는다.
+- 개정 267(2026-12-26): TN15f2a — Polyte 묶음의 메시(16.4절).
+  - `TerrainPolyteMesh`(TerrainTools): `Build`가 묶음의 편집 소스에서 `MeshSource`를 만들고 `HasSurface`가 그 LOD에 삼각형이 남는지를 답한다. LOD 0만 보던 `HasTerrainPolyteSurface`를 대신한다. 수평 자리의 1/4096 맞춤, 자른 비율을 세는 방향, 문턱과 같은 weight를 정했다.
+  - `ValidateTerrainPolyteSources`(해시와 메시가 같은 검사를 쓴다, 한 묶음에 들지 않는 칸은 거부), `TerrainPolyteSource::HoleWeights`, `TerrainPolyteGroups::OriginQuads`.
+  - UV를 float로 두는 LOD의 빌드는 `UvOutOfRange` 경고를 내지 않는다(메시 스펙 개정 46).
+  - 시험은 문법만 확인했다(빌드는 다음 묶음).

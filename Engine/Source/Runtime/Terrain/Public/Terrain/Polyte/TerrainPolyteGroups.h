@@ -44,6 +44,17 @@ public:
         return IntVec2(FloorToGroup(componentCell.x, side), FloorToGroup(componentCell.y, side));
     }
 
+    // component가 드는 묶음의 메시 원점이다(지형의 절대 quad 좌표). 묶음 칸의 첫 자리라서 그 자리에
+    // component가 없어도 같고, component를 더하거나 지워도 바뀌지 않는다. componentCell은 Create가
+    // 받는 자리의 칸이어야 한다.
+    //
+    // 예: OriginQuads({9, -1}, 63) == {504, -504}.
+    static constexpr IntVec2 OriginQuads(IntVec2 componentCell, int32 componentSizeQuads) noexcept {
+        const int32 side = Side(componentSizeQuads);
+        const IntVec2 group = GroupCell(componentCell, side);
+        return IntVec2(group.x * side * componentSizeQuads, group.y * side * componentSizeQuads);
+    }
+
     // 나눈다. 오류: 허용 밖 componentSizeQuads, 그 배수가 아니거나 겹치거나 int32를 넘는
     // sectionBase InvalidArgument, 할당 실패.
     static Result<TerrainPolyteGroups> Create(int32 componentSizeQuads,

@@ -466,12 +466,14 @@ TEST(Terrain_PolyteContentHashRejects) {
     const TerrainPolyteSource swapped[] = {{{1, 0}, &second}, {{0, 0}, &first}};
     const TerrainPolyteSource repeated[] = {{{0, 0}, &first}, {{0, 0}, &second}};
     const TerrainPolyteSource missing[] = {{{0, 0}, &first}, {{1, 0}, nullptr}};
+    const TerrainPolyteSource apart[] = {{{7, 0}, &first}, {{8, 0}, &second}};
     const TerrainPolyteSource mixed[] = {{{0, 0}, &first}, {{1, 0}, &larger.Value()}};
     REQUIRE(TerrainPolyteContentHash(settings, good));
     CHECK(error(settings, {}) == ErrorCode::InvalidArgument);
     CHECK(error(settings, swapped) == ErrorCode::InvalidArgument);
     CHECK(error(settings, repeated) == ErrorCode::InvalidArgument);
     CHECK(error(settings, missing) == ErrorCode::InvalidArgument);
+    CHECK(error(settings, apart) == ErrorCode::InvalidArgument);
     CHECK(error(settings, mixed) == ErrorCode::InvalidArgument);
 
     // component가 7 quad이면 subsection은 하나, LOD는 2까지다.
@@ -488,20 +490,26 @@ TEST(Terrain_PolyteContentHashRejects) {
     CHECK(error(settings, good) == ErrorCode::InvalidArgument);
 }
 
-// 문턱(170)을 넘은 정점만 구멍이다. 남은 정점이 하나라도 있으면 묶음을 둔다.
-TEST(Terrain_PolyteSurfaceOfHoles) {
-    TerrainComponentEditData first;
-    TerrainComponentEditData second;
-    REQUIRE(FillPolyteData(first, 100));
-    REQUIRE(FillPolyteData(second, 200));
-    const TerrainPolyteSource sources[] = {{{0, 0}, &first}, {{1, 0}, &second}};
-    REQUIRE(AddPolyteWeights(first, EngineTerrainHoleLayerId, 171));
-    CHECK(HasTerrainPolyteSurface(sources));
-    REQUIRE(AddPolyteWeights(second, EngineTerrainHoleLayerId, 255));
-    CHECK(!HasTerrainPolyteSurface(sources));
-    second.merged.weights[0].weights[63] = 170;
-    CHECK(HasTerrainPolyteSurface(sources));
-    CHECK(!HasTerrainPolyteSurface({}));
+// 구멍을 칠하지 않은 것과 모두 0인 것은 같다.
+TEST(Terrain_PolyteSourceHoleWeights) {
+    TerrainComponentEditData data;
+    REQUIRE(FillPolyteData(data, 100));
+    const TerrainPolyteSource source{{0, 0}, &data};
+    CHECK(source.HoleWeights().IsEmpty());
+    REQUIRE(AddPolyteWeights(data, PolyteGrass, 255));
+    REQUIRE(AddPolyteWeights(data, EngineTerrainHoleLayerId, 0));
+    CHECK(source.HoleWeights().IsEmpty());
+    data.merged.weights[1].weights[9] = 1;
+    REQUIRE(source.HoleWeights().Size() == data.VertexCount());
+    CHECK(source.HoleWeights()[9] == 1 && source.HoleWeights()[8] == 0);
+}
+
+// 메시의 원점은 묶음 칸의 첫 자리다. 큰 component는 묶음이 작다.
+TEST(Terrain_PolyteGroupOrigins) {
+    static_assert(TerrainPolyteGroups::OriginQuads({0, 0}, 63) == IntVec2(0, 0));
+    static_assert(TerrainPolyteGroups::OriginQuads({9, -1}, 63) == IntVec2(504, -504));
+    static_assert(TerrainPolyteGroups::OriginQuads({9, -1}, 254) == IntVec2(2032, -1016));
+    static_assert(TerrainPolyteGroups::OriginQuads({9, -1}, 510) == IntVec2(4080, -1020));
 }
 #endif
 

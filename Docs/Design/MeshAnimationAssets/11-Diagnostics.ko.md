@@ -6,7 +6,7 @@ AssetSystem 4.6절 진단 표에 등록한다(요구 MR10).
 |---|---|---|
 | `InvalidMeshData` | 오류 | 위상·속성 불변식 위반, 위치 비유한값 |
 | `NonFiniteAttribute` | 경고 | UV·색 비유한값을 고침 |
-| `UvOutOfRange` | 경고 | UV 절댓값이 `MeshUvRangeWarning` 초과 |
+| `UvOutOfRange` | 경고 | UV 절댓값이 `MeshUvRangeWarning` 초과(`useFullPrecisionUVs`면 빌드가 내지 않는다) |
 | `NonNormalizedWeights` | 경고 | 스킨 가중치 합이 `BoneWeightTotal`이 아님 |
 | `TooManyInfluences` | 오류 | 정점 영향이 `MeshMaxSourceInfluences` 초과(원본 상한) |
 | `InfluencesTrimmed` | 정보 | 쿠킹 상한으로 영향을 버림 |

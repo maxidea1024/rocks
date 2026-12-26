@@ -22,6 +22,7 @@ using Rocks.Build.Rules;
 // Stage TN11e1 adds the grass maps to the cooked components and the cook processor of the grass types.
 // Stage TN10b1 adds the sockets of the control point meshes to the spline edits (TerrainSplineMeshSource) and to the spline text.
 // Stage TN10b2 adds the placement of the spline meshes and the actors that hold them (TerrainSplineMeshUpdate).
+// Stage TN15f2 adds the Polyte meshes of the terrain (TerrainTools/Polyte): the triangles of a group of components.
 // Games carry only cooked data, so none of this is in the runtime Terrain module.
 public sealed class TerrainTools : EngineModuleRules
 {
@@ -38,8 +39,9 @@ public sealed class TerrainTools : EngineModuleRules
     // (TerrainSculptValues — section 8.9.3) that the editor shows and saves. LevelAssetsEditor: the component data cooker the
     // product cook registers (TerrainComponentDataCooker — section 9.7.3) and the level node tag hook. Physics: the settings the
     // cooked collision shapes are built with (TerrainCollisionDataCooker — section 9.7.4). Mesh: the static mesh references whose
-    // sockets the spline edits ask for (TerrainSplineMeshSource — section 8.13.3).
-    protected override string[] PublicDependencies => ["Core", "Localization", "MetaSchema", "ObjectRuntime", "AssetRuntime", "LevelAssetsEditor", "Mesh", "Physics", "Terrain", "World"];
+    // sockets the spline edits ask for (TerrainSplineMeshSource — section 8.13.3). MeshSource: the triangles of the Polyte meshes
+    // (TerrainPolyteMesh — section 16.4).
+    protected override string[] PublicDependencies => ["Core", "Localization", "MetaSchema", "ObjectRuntime", "AssetRuntime", "LevelAssetsEditor", "Mesh", "MeshSource", "Physics", "Terrain", "World"];
 
     // AssetDatabase: TerrainPackageLayers opens the paint layer assets as editor packages (section 14.7.5). AssetNugget: the
     // keys of the cooked component rows. RenderData: the height block layout of the terrain render values
