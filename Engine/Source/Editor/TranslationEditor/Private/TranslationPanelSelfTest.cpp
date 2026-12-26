@@ -144,7 +144,9 @@ bool TranslationPanel::SelfCheck(const PanelSelfCheckContext& context,
                "the Translations panel shows a notice only when there is no language");
     // 사용자의 프로젝트에는 파일을 만들지 않는다.
     const bool edited =
-        !context.scratchProject || projectDirectory_.IsEmpty() || CheckEditing(context);
+        !context.scratchProject || (log.Expect(!projectDirectory_.IsEmpty(),
+                                               "the Translations panel knows the open project") &&
+                                    CheckEditing(context));
     return edited && log.passed;
 }
 
