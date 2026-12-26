@@ -94,13 +94,18 @@ UE 5.8(로컬 클론 5.8.4)에서 인스턴스의 원형 대비 차이는 인스
   - 걷는 것: 값 항목 payload, key 항목 값, Soft 종류 key(PathKey byte는 wire payload와 같다), 추가 노드 Record.
   - 결과는 (asset, 경로) 정렬·중복 제거한 Soft 값을 out에 합친다.
   - opaque가 0이 아니면 Debug 로그를 남긴다(Bytes 블록 안 Soft 값을 놓쳤을 수 있다).
+- **N2a EditorOnly 나누기**(개정 190): PrefabEditor 내부 함수 `CollectPrefabOverrideSoftUses(allocator, types, set, uses)`가 N2의 값을 쓰임(`WorldBodySoftUse`)으로 바꾼다. 레벨 저장(N4), 쿠킹(N6), prefab 저장(N5)이 모두 이 함수를 쓴다.
+  - EditorOnly 필드에만 있는 값은 editorOnly 쓰임이고, 다른 필드에 한 번이라도 있으면 plain 쓰임이다. 묶음 prefab의 `sourceLevel`처럼 편집기만 쓰는 값이 Hard 의존이 되어 쿠킹에 딸려 가는 것을 막는다.
+  - N2를 두 번 부른다. 첫 번째는 모든 값을, 두 번째는 고르기 콜백(`PrefabSoftValueFilter`)으로 EditorOnly가 아닌 자리의 값만 모은다. 둘의 차이가 EditorOnly 값이다.
+  - 값·key 항목은 경로의 첫 필드를 가진 타입을 집합의 `typeVersions`에서 찾아 스키마로 경로를 읽는다. 필드 ID는 바뀌지 않고 타입 사이에서 겹치지 않으므로, 원형에 없는 노드의 항목과 옛 버전 항목도 된다. 추가 노드는 EditorOnly 필드를 뺀 record(16.37.3절 B3 8)를 걷는다.
+  - 타입이나 필드를 찾지 못하면 plain으로 둔다. 쓰임을 잃어 쿠킹에서 빠지는 것보다 의존이 하나 많은 편이 낫다. 컨테이너 원소 struct의 EditorOnly 멤버도 plain이다(record에서 빼는 쪽과 같은 한계).
 - **N3 배치 원소 hook**: LevelAssetsEditor에 원소 타입별 확장 `LevelPlacementSoftValuesExtension`과 `RegisterLevelPlacementSoftValues`를 더한다(AssetTypeHookTable — 다시 매기기 확장 `LevelPlacementRemapExtension`과 같은 꼴).
-  - 확장 값은 `const LevelPlacementSoftValuesHook*`다. 칸 `collect(allocator, element, out)`는 원소(InstancedStruct)의 스키마 밖(payload byte 안) Soft 값을 out에 합친다.
-  - PrefabEditor `RegisterPrefabPlacementSoftValues`가 PrefabPlacement 몫(N2로 `overrides`를 걷는다)을 등록한다. 제품 hook 묶음(ProductAssetHooks)이 다시 매기기 등록 다음에 부른다.
+  - 확장 값은 `const LevelPlacementSoftValuesHook*`다. 칸 `collect(allocator, types, element, uses)`는 원소(InstancedStruct)의 스키마 밖(payload byte 안) Soft 쓰임을 uses에 합친다(정렬·같은 값 하나를 지킨다).
+  - PrefabEditor `RegisterPrefabPlacementSoftValues`가 PrefabPlacement 몫(N2a로 `overrides`를 걷는다)을 등록한다. 제품 hook 묶음(ProductAssetHooks)이 다시 매기기 등록 다음에 부른다.
   - 원소가 있는데 확장이 없는 타입(hook 표가 없을 때 포함)은 타입마다 Warning을 남긴다(조용히 빼지 않는다 — spawn의 hook 없음 진단과 같다).
   - World 배치 hook이 아닌 까닭: 쿠킹(N6)에는 World도 배치 hook도 없다. 저장과 쿠킹이 같은 hook 표(`EditorPackageSet::Hooks`·`CookContext::hooks`)를 쓴다. 원소의 스키마 안 Soft 필드(`PrefabPlacement::prefab`)는 본문 인코딩이 이미 센다.
-- **N4 레벨 저장**: `LevelEditing`이 본문 인코딩 뒤 Level 배치 원소를 N3 hook으로 걸어 Soft 값을 plain 쓰임으로 `encoded.softUses`에 합친다(WorldBody `AddWorldBodyPlainSoftUses` — 인코딩과 같은 정렬·병합 규칙). 그다음 의존 분류를 한다.
-  - 버전 r payload(검토·carry 항목)도 걸어야 하므로 스키마 없이 걷는다. 그래서 EditorOnly·LazyLoad·Required를 모르고 plain(Hard 후보)으로 둔다.
+- **N4 레벨 저장**: `LevelEditing`이 본문 인코딩 뒤 Level 배치 원소를 N3 hook으로 걸어 Soft 쓰임을 `encoded.softUses`에 합친다(WorldBody `MergeWorldBodySoftUses` — 인코딩과 같은 정렬·병합 규칙). 그다음 의존 분류를 한다.
+  - 버전 r payload(검토·carry 항목)도 걸어야 하므로 스키마 없이 걷는다. 그래서 LazyLoad·Required를 모르고 plain(Hard 후보)으로 둔다. EditorOnly는 N2a가 나눈다.
   - 대가: LazyLoad Soft override가 편집기에서 미리 읽힌다.
 - **N5 prefab 저장**: `PrefabEditing` 저장이 자기 `overrides`와 `nested[i].overrides`의 Soft 값을 같은 규칙으로 의존 쓰임에 더한다. 그 뒤 `PrefabReferenceRules`로 분류한다.
 - **N6 쿠킹**: Cooked 의존·Strip은 PF8이 스키마로 정한다. PF8 전까지 `LevelCook`이 Strip 뒤 Level 배치 원소를 N3 hook으로 걸어 Soft 값을 세고, 0이 아니면 Warning을 남긴다. 쿠킹 결과에서 그 대상이 빠질 수 있다는 흔적이다(조용히 놓치지 않는다). 세기는 흔적용이라 걷지 못한 payload는 Error 로그 뒤 쿠킹을 계속한다(할당 실패만 오류).

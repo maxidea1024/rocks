@@ -205,6 +205,14 @@ Result<void> SegmentedControl::Initialize(Args&& args) noexcept {
     return SetValues(initial);
 }
 
+Result<void> SegmentedControl::SetSegmentText(usize index, const Text& text) noexcept {
+    if (index >= entries_.Size() || entries_[index].text == nullptr || text.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return BindPlainLabel(*entries_[index].text, shaper_, text, style_.text.font.size);
+}
+
 Result<void> SegmentedControl::MakeSegment(const SegmentOption& option, usize index) noexcept {
     Entry entry;
     entry.value = option.value;
@@ -259,6 +267,7 @@ Result<void> SegmentedControl::MakeSegment(const SegmentOption& option, usize in
         return built;
     }
 
+    entry.text = option.text.IsEmpty() ? nullptr : label.Value().Get();
     if (spaced) {
         entry.row = row.Value().Get();
         entry.label = label.Value().Get();

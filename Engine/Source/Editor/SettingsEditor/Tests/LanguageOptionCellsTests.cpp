@@ -1,6 +1,7 @@
 #include "../Private/LanguageOptionCells.h"
 
 #include <Core/Memory/SystemAllocator.h>
+#include <EditorBackend/Localization/EditorCultureOptions.h>
 #include <EditorBackend/Localization/RegionAndLanguageSettings.generated.h>
 #include <EditorBackend/Localization/RegionAndLanguageSettings.h>
 #include <Inspector/InspectorValueEditors.h>
@@ -27,11 +28,20 @@ namespace {
 class FixedCultureProvider final : public TextContextProvider {
 public:
     FixedCultureProvider(Allocator& allocator, StringView culture) noexcept
+        : FixedCultureProvider(allocator, culture, StringView()) {
+    }
+
+    // formats는 따로 고른 서식 언어다(빈 뷰면 culture를 따른다).
+    FixedCultureProvider(Allocator& allocator, StringView culture, StringView formats) noexcept
         : changed_(allocator), current_(TextContextSnapshot::Source()) {
         auto tag = CultureTag::Parse(culture);
         CHECK(tag.IsOk());
+        auto formatTag = CultureTag::Parse(formats);
+        CHECK((formats.IsEmpty() || formatTag.IsOk()));
         if (tag) {
-            auto made = TextContextSnapshot::Create(tag.Value(), Span<const CatalogSnapshot>());
+            auto made = TextContextSnapshot::Create(tag.Value(),
+                                                    formatTag ? formatTag.Value() : CultureTag(),
+                                                    Span<const CatalogSnapshot>(), nullptr);
             CHECK(made.IsOk());
             if (made) {
                 current_ = Move(made.Value());
@@ -138,25 +148,62 @@ TEST(LanguageOptionCells_EditorLanguageNamesTheCurrentCulture) {
     }
 }
 
-// 두 언어 필드에 필드 공장을 등록하고, 두 번째는 AlreadyRegistered, 주인으로 둘을 지운다.
+// 서식 언어 칸의 빈 값은 지금 표기를 정하는 언어다(8.8절). 후보 목록의 모든 언어에 이름이 있다.
+TEST(LanguageOptionCells_FormatCultureNamesTheCurrentFormats) {
+    SystemAllocator allocator;
+    String label(allocator);
+    FixedCultureProvider korean(allocator, "ko");
+    FixedCultureProvider mixed(allocator, "en", "de-CH");
+    {
+        const TextContextProviderScope installed(&korean);
+        REQUIRE(editor::EditorFormatCultureLabel("", label).IsOk());
+        CHECK(label.View() == StringView("한국어"));
+    }
+
+    {
+        const TextContextProviderScope installed(&mixed);
+        REQUIRE(editor::EditorFormatCultureLabel("", label).IsOk());
+        CHECK(label.View() == StringView("German (Switzerland) [Deutsch (Schweiz)]"));
+        REQUIRE(editor::EditorFormatCultureLabel("ko", label).IsOk());
+        CHECK(label.View() == StringView("Korean [한국어]"));
+    }
+
+    FixedCultureProvider pseudo(allocator, "en-XA");
+    {
+        const TextContextProviderScope installed(&pseudo);
+        REQUIRE(editor::EditorFormatCultureLabel("", label).IsOk());
+        CHECK(label.View() == StringView("English"));
+    }
+
+    const Array<String> options = editor::EditorCultureOptions::EditorFormatCultures();
+    CHECK(options.Size() > 400);
+    for (const String& option : options) {
+        CHECK(LanguageOptionLabelIn(option.View(), "en", label).IsOk());
+        CHECK(!label.IsEmpty());
+    }
+}
+
+// 세 언어 필드에 필드 공장을 등록하고, 두 번째는 AlreadyRegistered, 주인으로 셋을 지운다.
 TEST(LanguageOptionCells_Registers) {
     SystemAllocator allocator;
     InspectorValueEditors editors(allocator);
     REQUIRE(editor::RegisterLanguageCells(editors).IsOk());
     const Guid editorField = FieldId("editorLanguage");
+    const Guid formatField = FieldId("editorFormatCulture");
     const Guid previewField = FieldId("previewGameLanguage");
+    CHECK(editors.FindField(formatField) != nullptr);
     CHECK(editors.FindField(editorField) != nullptr);
     CHECK(editors.FindField(previewField) != nullptr);
     // 두 칸은 공장이 다르다(미리보기 게임 언어만 빈 값 "None" 항목 — LZ5e5c, 칸 내용은 설정
     // 패널 selfCheck가 본다).
     CHECK(editors.FindField(editorField) != editors.FindField(previewField));
     CHECK(editor::RegisterLanguageCells(editors).Error() == ErrorCode::AlreadyRegistered);
-    CHECK(editors.UnregisterOwner(LanguageCellsOwner) == 2u);
+    CHECK(editors.UnregisterOwner(LanguageCellsOwner) == 3u);
 
     // 한 필드가 이미 다른 주인의 공장이면 그 오류이고, 앞서 등록한 것은 남는다.
     REQUIRE(editors.RegisterField(previewField, "Other", &UnusedCell).IsOk());
     CHECK(editor::RegisterLanguageCells(editors).Error() == ErrorCode::AlreadyRegistered);
-    CHECK(editors.UnregisterOwner(LanguageCellsOwner) == 1u);
+    CHECK(editors.UnregisterOwner(LanguageCellsOwner) == 2u);
     CHECK(editors.FindField(previewField) == &UnusedCell);
 }
 

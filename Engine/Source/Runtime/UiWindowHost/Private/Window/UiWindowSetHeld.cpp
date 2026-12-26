@@ -31,6 +31,7 @@ HeldInput JudgeHeldInput(const input::InputEvent& event) noexcept {
     // 쌓았으므로 버리면 순서가 어긋난다.
     case input::InputEventType::KeyUp:
     case input::InputEventType::GamepadState:
+    case input::InputEventType::VirtualGamepadState:
     case input::InputEventType::PointerCaptureLost:
     case input::InputEventType::FocusLost:
     case input::InputEventType::TextInputMethod:
@@ -88,7 +89,8 @@ void UiWindowSet::DeferHeldInput(UiWindow& window, const input::InputEvent& even
     const bool release = event.type == input::InputEventType::KeyUp ||
                          event.type == input::InputEventType::MouseUp ||
                          event.type == input::InputEventType::TouchEnded;
-    const bool gamepad = event.type == input::InputEventType::GamepadState;
+    const bool gamepad = event.type == input::InputEventType::GamepadState ||
+                         event.type == input::InputEventType::VirtualGamepadState;
     for (usize at = window.held_.Size(); at > 0 && !release; --at) {
         input::InputEvent& known = window.held_[at - 1];
         if (known.type == event.type && (!gamepad || known.gamepadIndex == event.gamepadIndex)) {

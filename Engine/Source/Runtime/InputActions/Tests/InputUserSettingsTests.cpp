@@ -218,7 +218,7 @@ bool BindingsAre(const PlayerActionInput& input, const Expect (&expected)[Count]
 }
 
 bool Apply(PlayerActionInput& input, const InputState& state) noexcept {
-    return input.ApplyPendingChanges(state, 0).IsOk();
+    return input.ApplyPendingChanges(state, 0, nullptr).IsOk();
 }
 
 // 진단 코드 경고 수를 센다(건너뛰기·칸 넘침).
@@ -992,6 +992,49 @@ TEST(InputUserSettings_LoadOverwritesAndClearedSlots) {
     REQUIRE(reread.KeysForBinding("Jump", K(Key::Space), keys));
     REQUIRE(keys.Size() == 1);
     CHECK(keys[0] == K(Key::Space));
+}
+
+// 5.2절: 바인딩의 키를 고를 때 키보드·터치·제스처는 서로 다른 종류다(UE bMatchBasicKeyTypes).
+TEST(InputUserSettings_KeysForBindingSeparatesGestures) {
+    SystemAllocator allocator;
+    InputUserSettings settings(allocator);
+    Builder builder(allocator, 76);
+    builder.Mappable(Jump, "Jump");
+    builder.Bind(Jump, "SpaceBar");
+    REQUIRE(builder.ok);
+    REQUIRE(settings.RegisterContext(builder.bundle));
+    const InputKey pinch = InputKey::FromGesture(TouchGesture::Pinch);
+    const InputKey finger = InputKey::FromTouch(0);
+    REQUIRE(settings.MapPlayerKey("Jump", 1, pinch, {}, true));
+    REQUIRE(settings.MapPlayerKey("Jump", 2, finger, {}, true));
+    Array<InputKey> keys(allocator);
+    for (const InputKey key : {K(Key::Space), pinch, finger}) {
+        REQUIRE(settings.KeysForBinding("Jump", key, keys));
+        REQUIRE(keys.Size() == 1);
+        CHECK(keys[0] == key);
+    }
+}
+
+// 5.3절: 제스처 키로 바꾼 매핑도 이름으로 저장되고 그대로 돌아온다.
+TEST(InputUserSettings_GestureKeySurvivesSaveLoad) {
+    SystemAllocator allocator;
+    Builder builder(allocator, 77);
+    builder.Mappable(Jump, "Jump");
+    builder.Bind(Jump, "Gesture_Pinch");
+    REQUIRE(builder.ok);
+    InputUserSettings settings(allocator);
+    REQUIRE(settings.RegisterContext(builder.bundle));
+    const InputKey rotate = InputKey::FromGesture(TouchGesture::Rotate);
+    REQUIRE(settings.MapPlayerKey("Jump", 0, rotate));
+    StringBuilder<64> saved(allocator);
+    REQUIRE(settings.Save(saved));
+    InputUserSettings loaded(allocator);
+    REQUIRE(loaded.Load(saved.View(), allocator));
+    REQUIRE(loaded.RegisterContext(builder.bundle));
+    const PlayerKeyMapping* jump = Current(loaded, "Jump", 0);
+    REQUIRE(jump != nullptr);
+    CHECK(jump->currentKey == rotate);
+    CHECK(jump->defaultKey == InputKey::FromGesture(TouchGesture::Pinch));
 }
 
 // 생성자 할당 실패: 프로필이 없고 키 바꾸기는 NotFound다. 첫 등록·프로필 만들기·불러오기가 기본

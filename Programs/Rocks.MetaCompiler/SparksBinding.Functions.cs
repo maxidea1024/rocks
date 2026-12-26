@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Rocks.Tooling.Common;
 
 namespace Rocks.MetaCompiler;
 
@@ -19,7 +20,7 @@ internal static partial class SparksBinding
     private static readonly HashSet<string> PerSecondTypes = new(StringComparer.Ordinal) { "float32", "float64", "vec2", "vec3", "vec4", "Rotator" };
 
     // 매개변수 이름은 lowerCamel ASCII다(SL 10.2 — 영문 소문자로 시작, 영문자·숫자).
-    private static readonly Regex LowerCamel = new(@"^[a-z][A-Za-z0-9]*\z", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex LowerCamel = new(@"^[a-z][A-Za-z0-9]*\z", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     // 노출 함수 하나의 규칙이다: 노출 타입의 함수, EditorOnly 아님, 이름·hook 충돌, 매개변수 이름, 표기, perSecond.
     private static void CheckFunction(SchemaModel schema, ClassModel owner, FunctionModel function, SparksNames names)

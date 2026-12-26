@@ -1494,7 +1494,7 @@ Result<void> World::EndComponentsNow(Span<const ObjectHandle> components) noexce
 Result<ObjectHandle>
 World::AddComponentForRegeneration(ObjectHandle actor, TypeId type,
                                    const ComponentRegenerationRecord& record) noexcept {
-    auto added = AddComponentAt(actor, type, record.position, false, &record);
+    auto added = AddComponentAt(actor, type, record.position, false, {}, &record);
     if (!added) {
         return added;
     }

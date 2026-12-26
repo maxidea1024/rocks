@@ -236,13 +236,14 @@ EncodeWorldBody(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& typ
                 const ObjectAccessContext& access, Span<const ObjectHandle> roots,
                 const WorldBodyEncodeOptions& options, WorldBodyEncodeResult& out) noexcept;
 
-// values를 plain 쓰임(Hard 후보)으로 uses에 합친다(본문 인코딩이 보지 못한 payload byte 안 Soft
-// 값 — Docs/Design/Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절 N4·N5). uses는
-// WorldBodyEncodeResult::softUses처럼 (asset, 경로) byte 순 정렬·같은 값 하나여야 하고 결과도
-// 그렇다. 같은 값이 이미 있으면 plain만 켠다. null 값은 넘긴다. values는 순서·중복이 자유다.
+// values를 plain 쓰임(Hard 후보)으로 uses에 합친다. 본문에 적히지 않지만 게임이 읽는 에셋(레벨
+// 노드 태그가 가리키는 에셋 — Docs/Design/Terrain 3.10.4절 TN4d)을 의존에 더할 때 쓴다. 값에 다른
+// 표지가 필요하면 MergeWorldBodySoftUses를 쓴다. uses는 WorldBodyEncodeResult::softUses처럼
+// (asset, 경로) byte 순 정렬·같은 값 하나여야 하고 결과도 그렇다. 같은 값이 이미 있으면 plain만
+// 켠다. null 값은 넘긴다. values는 순서·중복이 자유다.
 //
-// 사용 예(레벨 저장 — 배치 override Soft 값):
-//   auto merged = AddWorldBodyPlainSoftUses(placementValues.View(), encoded.softUses);
+// 사용 예:
+//   auto merged = AddWorldBodyPlainSoftUses(tagAssets.View(), encoded.softUses);
 //
 // 오류: 할당 실패 OutOfMemory(uses는 그대로).
 ROCKS_WORLDBODY_API Result<void> AddWorldBodyPlainSoftUses(Span<const SoftObjectRef<>> values,
@@ -251,7 +252,8 @@ ROCKS_WORLDBODY_API Result<void> AddWorldBodyPlainSoftUses(Span<const SoftObject
 // added의 쓰임을 uses에 합친다(같은 값은 plain·lazy·editorOnly·required를 OR). 둘 다
 // WorldBodyEncodeResult::softUses처럼 (asset, 경로) byte 순 정렬·같은 값 하나여야 하고 결과도
 // 그렇다. 본문을 여러 번 인코딩한 결과(프리팹 부분 그래프 — Docs/Design/Prefab/
-// 30-Pf8cPartialGraphs.ko.md 16.38.1절 E7)의 쓰임을 하나로 모을 때 쓴다.
+// 30-Pf8cPartialGraphs.ko.md 16.38.1절 E7)의 쓰임을 하나로 모을 때와, 본문 인코딩이 보지 못한
+// payload byte 안 Soft 쓰임(28-Pf7gOverrideMigration.ko.md 16.36.3절 N4·N5)을 더할 때 쓴다.
 //
 // 사용 예:
 //   for (const WorldBodyEncodeResult& graph : graphs) {

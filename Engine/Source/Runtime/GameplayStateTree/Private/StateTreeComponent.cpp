@@ -21,6 +21,7 @@
 #include <StateTree/Execution/DescribeStateTree.h>
 #include <StateTree/Execution/StateTreeExecutionContext.h>
 #include <StateTree/Execution/StateTreeStartParameters.h>
+#include <StateTree/Execution/StateTreeTickScheduler.h>
 #include <World/Actor.generated.h>
 #include <World/World.h>
 
@@ -28,14 +29,27 @@
 // StateTree 12.6절). gameplay task owner의 답은 StateTreeComponentGameplayTasks.cpp에 있다.
 namespace rocks {
 
+// UE FStateTreeComponentExecutionExtension이다.
+class StateTreeComponent::TickWaker final : public StateTreeTickScheduler {
+public:
+    explicit TickWaker(StateTreeComponent& owner) noexcept : owner_(owner) {
+    }
+
+    void ScheduleNextTick(StateTreeTickReason reason) noexcept override {
+        owner_.ApplySchedule(StateTreeScheduledTick::NextFrame(reason));
+    }
+
+private:
+    StateTreeComponent& owner_;
+};
+
 StateTreeComponent::StateTreeComponent(Allocator& allocator) noexcept
     : BrainComponent(allocator), runStatusChanged(allocator), stateTree_(allocator),
       linkedStateTreeOverrides_(allocator), linkedTrees_(allocator), nextLinkedTrees_(allocator),
-      overrideTrees_(allocator), waker_(*this), data_(allocator) {
+      overrideTrees_(allocator), data_(allocator) {
     // Tick은 ApplySchedule이 켜고 끈다.
     PrimaryTick().tick = true;
     static_cast<void>(SetTickEnabled(false));
-    data_.SetTickScheduler(&waker_);
 }
 
 StateTreeComponent::~StateTreeComponent() noexcept = default;
@@ -127,6 +141,16 @@ bool StateTreeComponent::PrepareData() noexcept {
                                                              GetWorld(), GetOwner());
         if (made) {
             access_ = Move(made.Value());
+        } else {
+            prepared = Result<void>::Failure(made.Error());
+        }
+    }
+
+    if (prepared && !waker_) {
+        auto made = UniquePtr<TickWaker>::TryMake(linkedTrees_.GetAllocator(), *this);
+        if (made) {
+            waker_ = Move(made.Value());
+            data_.SetTickScheduler(waker_.Get());
         } else {
             prepared = Result<void>::Failure(made.Error());
         }

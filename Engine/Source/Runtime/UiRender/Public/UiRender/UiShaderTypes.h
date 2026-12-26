@@ -54,11 +54,6 @@ ROCKS_SHADER_TYPE_NAME(UiDistanceFieldTextVertexType, "UiDistanceFieldTextVertex
 ROCKS_SHADER_TYPE_NAME(UiSdfTextPixelType, "UiSdfTextPixel");
 ROCKS_SHADER_TYPE_NAME(UiMsdfTextPixelType, "UiMsdfTextPixel");
 
-// UiWorldPlane.rsf: 월드 공간 위젯 평면(색, 색 + 속도).
-ROCKS_SHADER_TYPE_NAME(UiWorldPlaneVertexType, "UiWorldPlaneVertex");
-ROCKS_SHADER_TYPE_NAME(UiWorldPlanePixelType, "UiWorldPlanePixel");
-ROCKS_SHADER_TYPE_NAME(UiWorldPlaneVelocityPixelType, "UiWorldPlaneVelocityPixel");
-
 // UiMaterial.rsf: UI 머티리얼 pass(Docs/Design/UiToolkit 41.4절 b1, UE FSlateMaterialShaderVS·PS).
 // 머티리얼 셰이더 타입(ShaderTypeMaterialShader — 정점 입력 축 없음)이라 머티리얼 쿠킹이
 // UserInterface 영역 머티리얼과 엔진 기본 머티리얼마다 컴파일하고, Project 셰이더 집합에서
@@ -108,7 +103,6 @@ inline constexpr char UiBackdropName[] = "UiBackdrop";
 // 흐림 합성이 읽는 사슬 결과, 사슬 pass가 읽는 입력이다(18.9절).
 inline constexpr char UiBlurResultName[] = "UiBlurResult";
 inline constexpr char UiBlurSourceName[] = "UiBlurSource";
-inline constexpr char UiSurfaceName[] = "UiSurface";
 // 색각 pass가 읽는 창 색의 사본이다.
 inline constexpr char UiColorVisionSourceName[] = "UiColorVisionSource";
 // 창 층 합성이 읽는 장면 층과 UI 층이다.

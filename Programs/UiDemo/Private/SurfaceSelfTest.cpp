@@ -132,8 +132,7 @@ int VerifyRetainedScale(Allocator& allocator, UiRenderer& renderer) noexcept {
 
 } // namespace
 
-int VerifyWidgetSurfaces(Allocator& allocator, LaneUiRenderer& renderer,
-                         render::RenderLane& lane) noexcept {
+int VerifyWidgetSurfaces(Allocator& allocator, LaneUiRenderer& renderer) noexcept {
     constexpr uint32 width = 16;
     constexpr uint32 height = 8;
     const auto bounds = Geometry::Root({width, height}, {});
@@ -303,7 +302,7 @@ int VerifyWidgetSurfaces(Allocator& allocator, LaneUiRenderer& renderer,
     }
 
     const int viewportCheck = VerifyViewportWorld(allocator, renderer);
-    return viewportCheck ? viewportCheck : VerifyWorldWidgetPlane(allocator, renderer, lane);
+    return viewportCheck ? viewportCheck : VerifyWorldWidgetSurface(allocator, renderer);
 }
 
 } // namespace rocks::ui

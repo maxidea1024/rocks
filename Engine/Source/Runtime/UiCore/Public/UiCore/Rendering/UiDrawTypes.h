@@ -39,8 +39,9 @@ struct UiSurfacePass {
     float sigma = 0.0f;
 };
 
-// 그리기 대상 하나다. 창 표면(window)이나 오프스크린 렌더 타깃(renderTarget) 중 하나를 가리킨다.
-// passes는 버퍼의 pass 목록에서 firstPass부터 passCount개다.
+// 그리기 대상 하나다. 창 표면(window)이나 오프스크린 렌더 타깃(renderTarget) 중 하나를 가리킨다. 둘
+// 다 비었으면(IsSurfacesOnly) 표면 pass만 그리고, batch는 null, 크기는 0이다. passes는 버퍼의 pass
+// 목록에서 firstPass부터 passCount개다.
 struct UiDrawTarget {
     UiWindowSurfaceId window{};
     UiTextureId renderTarget{};
@@ -50,6 +51,10 @@ struct UiDrawTarget {
     const DrawBatch* batch = nullptr;
     usize firstPass = 0;
     usize passCount = 0;
+
+    bool IsSurfacesOnly() const noexcept {
+        return batch == nullptr;
+    }
 };
 
 } // namespace rocks::ui

@@ -68,7 +68,8 @@ private:
 
             return Add(node);
         }
-        case TextKind::Format: {
+        case TextKind::Format:
+        case TextKind::CaseMap: {
             auto seen = Seen(node);
             if (!seen) {
                 return Result<void>::Failure(seen.Error());

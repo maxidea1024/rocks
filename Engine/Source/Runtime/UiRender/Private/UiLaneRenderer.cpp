@@ -2320,7 +2320,7 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (target.width == 0 || target.height == 0) {
+    if (!target.surfacesOnly && (target.width == 0 || target.height == 0)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -2418,6 +2418,10 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
         if (auto exported = graph.ExportTexture(producedTextures.Value()[index]); !exported) {
             return Result<void>::Failure(exported.Error());
         }
+    }
+
+    if (target.surfacesOnly) {
+        return Result<void>::Success();
     }
 
     // 창은 렌더러를 연 형식, 오프스크린 대상은 그 렌더 타깃의 형식으로 그린다(53.8절 1항).

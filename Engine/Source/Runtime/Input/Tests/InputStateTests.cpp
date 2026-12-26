@@ -115,6 +115,50 @@ TEST(Input_FocusLostReleasesEverythingAndResetsMouseDelta) {
     CHECK(state.MouseDeltaX() == 0.0f && state.MouseX() == 500.0f);
 }
 
+// 커서가 창을 나가면 자리를 모른다. 위치 값은 남고, 다시 들어오면 안다.
+TEST(Input_MouseLeaveForgetsTheCursorPosition) {
+    InputState state;
+    InputEvent leave;
+    leave.type = InputEventType::MouseLeave;
+    Frame(state, {InputEvent::MouseMove(30.0f, 40.0f)});
+    Frame(state, {leave});
+    CHECK(!state.HasMousePosition() && state.MouseX() == 30.0f && state.MouseY() == 40.0f);
+    Frame(state);
+    CHECK(!state.HasMousePosition());
+    Frame(state, {leave, InputEvent::MouseMove(31.0f, 40.0f)});
+    CHECK(state.HasMousePosition() && state.MouseX() == 31.0f);
+}
+
+// 사람이 뗀 놓임과 끊긴 놓임을 가린다: 뗌, FocusLost, capture 상실, 이벤트 유실.
+TEST(Input_CancelledReleases) {
+    InputState state;
+    const auto press = [&]() noexcept {
+        Frame(state, {InputEvent::KeyDown(Key::A), InputEvent::MouseDown(MouseButton::Left)});
+        CHECK(!state.WasCancelled(Key::A) && !state.WasCancelled(MouseButton::Left));
+    };
+    press();
+    Frame(state, {InputEvent::KeyUp(Key::A), InputEvent::MouseUp(MouseButton::Left)});
+    CHECK(state.WasReleased(Key::A) && !state.WasCancelled(Key::A));
+    CHECK(state.WasReleased(MouseButton::Left) && !state.WasCancelled(MouseButton::Left));
+
+    press();
+    Frame(state, {InputEvent::FocusLost()});
+    CHECK(state.WasReleased(Key::A) && state.WasCancelled(Key::A));
+    CHECK(state.WasReleased(MouseButton::Left) && state.WasCancelled(MouseButton::Left));
+    CHECK(!state.WasCancelled(Key::B) && !state.WasCancelled(MouseButton::Right));
+    Frame(state);
+    CHECK(!state.WasCancelled(Key::A) && !state.WasCancelled(MouseButton::Left));
+
+    // capture 상실은 마우스만 놓는다.
+    press();
+    Frame(state, {InputEvent::CaptureLost()});
+    CHECK(state.IsDown(Key::A) && !state.WasCancelled(Key::A));
+    CHECK(state.WasCancelled(MouseButton::Left));
+    Frame(state, {InputEvent::MouseDown(MouseButton::Left)});
+    state.BeginFrame(Span<const InputEvent>(), true);
+    CHECK(state.WasCancelled(Key::A) && state.WasCancelled(MouseButton::Left));
+}
+
 TEST(Input_TextIsCollectedPerFrameWithLimit) {
     InputState state;
     InputEvent events[InputState::MaxTextPerFrame + 3];
@@ -189,6 +233,101 @@ TEST(Input_RepeatDownForReleasedKeyCountsAsPress) {
     CHECK(state.IsDown(Key::W) && state.WasPressed(Key::W));
     Frame(state, {InputEvent::KeyUp(Key::W)});
     CHECK(state.WasReleased(Key::W));
+}
+
+// 화면 터치 조작의 패드 값(TouchInput 5.3절 TD20)은 실제 패드 상태에 겹친다: 버튼은 합집합이고
+// 고른 축만 대신한다. 어느 쪽이 먼저 놓아도 다른 쪽이 누르는 동안은 눌림이 이어진다.
+TEST(Input_VirtualGamepadOverlaysDevice) {
+    constexpr uint8 Pad = 1;
+    constexpr uint32 South = 1u << static_cast<uint32>(GamepadButton::South);
+    constexpr uint32 East = 1u << static_cast<uint32>(GamepadButton::East);
+    constexpr uint32 LeftX = static_cast<uint32>(GamepadAxis::LeftX);
+    constexpr uint32 RightX = static_cast<uint32>(GamepadAxis::RightX);
+    InputState state;
+    GamepadSnapshot device;
+    device.connected = true;
+    device.buttons = South;
+    device.axes[LeftX] = -1.0f;
+    device.axes[RightX] = 1.0f;
+    GamepadSnapshot overlay;
+    overlay.connected = true;
+    overlay.buttons = South | East;
+    overlay.axes[LeftX] = 1.0f;
+    // 고르지 않은 축의 값은 쓰지 않는다.
+    overlay.axes[RightX] = -1.0f;
+    Frame(state, {InputEvent::Gamepad(Pad, device),
+                  InputEvent::VirtualGamepad(Pad, overlay, 1u << LeftX)});
+    CHECK(state.WasPressed(Pad, GamepadButton::South) &&
+          state.WasPressed(Pad, GamepadButton::East));
+    CHECK(Near(state.GamepadAxisRawValue(Pad, GamepadAxis::LeftX), 1.0f));
+    CHECK(Near(state.GamepadAxisValue(Pad, GamepadAxis::RightX), 1.0f));
+    CHECK(!state.IsGamepadConnected(0));
+
+    // 실제 패드 폴링은 겹친 값을 지우지 않는다. 실제 단추를 놓아도 화면 단추가 눌려 있다.
+    device.buttons = 0;
+    Frame(state, {InputEvent::Gamepad(Pad, device)});
+    CHECK(state.IsDown(Pad, GamepadButton::South) && !state.WasReleased(Pad, GamepadButton::South));
+    CHECK(Near(state.GamepadAxisRawValue(Pad, GamepadAxis::LeftX), 1.0f));
+
+    // 겹치기를 끝내면 버튼이 놓이고 축은 실제 값으로 돌아간다.
+    Frame(state, {InputEvent::VirtualGamepad(Pad, GamepadSnapshot{}, 0)});
+    CHECK(state.WasReleased(Pad, GamepadButton::South) &&
+          state.WasReleased(Pad, GamepadButton::East));
+    CHECK(Near(state.GamepadAxisRawValue(Pad, GamepadAxis::LeftX), -1.0f));
+    CHECK(state.IsGamepadConnected(Pad));
+}
+
+// 실제 패드가 없어도 화면 조작이 값을 내는 동안은 연결된 패드다. 포커스를 잃으면 화면 조작만 놓고
+// 실제 패드는 그대로 둔다(폴링이 다시 알린다).
+TEST(Input_VirtualGamepadWithoutDevice) {
+    constexpr uint8 Alone = 0;
+    constexpr uint8 Both = 2;
+    constexpr uint32 South = 1u << static_cast<uint32>(GamepadButton::South);
+    constexpr uint32 East = 1u << static_cast<uint32>(GamepadButton::East);
+    constexpr uint32 LeftY = static_cast<uint32>(GamepadAxis::LeftY);
+    InputState state;
+    GamepadSnapshot overlay;
+    overlay.connected = true;
+    overlay.buttons = South;
+    overlay.axes[LeftY] = 1.0f;
+    GamepadSnapshot device;
+    device.connected = true;
+    device.buttons = East;
+    Frame(state, {InputEvent::VirtualGamepad(Alone, overlay, 1u << LeftY),
+                  InputEvent::Gamepad(Both, device),
+                  InputEvent::VirtualGamepad(Both, overlay, 1u << LeftY)});
+    CHECK(state.IsGamepadConnected(Alone) && state.IsDown(Alone, GamepadButton::South));
+    CHECK(Near(state.GamepadAxisRawValue(Alone, GamepadAxis::LeftY), 1.0f));
+
+    // 연결이 끊긴 실제 패드의 알림은 화면 조작을 끊지 않는다.
+    Frame(state, {InputEvent::Gamepad(Alone, GamepadSnapshot{})});
+    CHECK(state.IsGamepadConnected(Alone) && state.IsDown(Alone, GamepadButton::South));
+
+    Frame(state, {InputEvent::FocusLost()});
+    CHECK(!state.IsGamepadConnected(Alone) && state.WasReleased(Alone, GamepadButton::South));
+    CHECK(state.GamepadAxisRawValue(Alone, GamepadAxis::LeftY) == 0.0f);
+    CHECK(state.WasReleased(Both, GamepadButton::South));
+    CHECK(state.IsDown(Both, GamepadButton::East) && state.IsGamepadConnected(Both));
+
+    // 사건을 잃었을 때도 같다.
+    Frame(state, {InputEvent::VirtualGamepad(Alone, overlay, 0)});
+    REQUIRE(state.IsDown(Alone, GamepadButton::South));
+    state.BeginFrame(Span<const InputEvent>(), true);
+    CHECK(state.WasReleased(Alone, GamepadButton::South));
+
+    // 같은 묶음에서 포커스를 잃은 뒤에 온 화면 조작은 새 누름이다.
+    Frame(state, {InputEvent::VirtualGamepad(Alone, overlay, 0)});
+    Frame(state, {InputEvent::FocusLost(), InputEvent::VirtualGamepad(Alone, overlay, 0)});
+    CHECK(state.IsDown(Alone, GamepadButton::South) &&
+          state.WasReleased(Alone, GamepadButton::South));
+    // 사건을 잃은 묶음은 남은 사건을 먼저 넣고 마지막에 모두 놓는다.
+    const InputEvent late[] = {InputEvent::VirtualGamepad(Alone, overlay, 0)};
+    state.BeginFrame(Span<const InputEvent>(late, 1), true);
+    CHECK(!state.IsDown(Alone, GamepadButton::South) && !state.IsGamepadConnected(Alone));
+
+    // 범위 밖 번호는 무시한다.
+    Frame(state, {InputEvent::VirtualGamepad(MaxGamepads, overlay, 0)});
+    CHECK(!state.IsGamepadConnected(MaxGamepads));
 }
 
 // 원시 축은 dead zone 전 값이다. 비유한 값은 0, 연결 해제·범위 밖 패드·축은 0이다.

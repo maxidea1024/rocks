@@ -2,6 +2,7 @@
 
 #include "ScriptSessionCVars.h"
 
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
@@ -103,12 +104,16 @@ void ScriptSession::ClearReloadRegeneration() noexcept {
     reloadRevised_.Clear();
     reloadUndrained_ = false;
     editDropped_ = false;
+#if ROCKS_WITH_EDITOR_DATA
     editPairs_.Clear();
     editEnded_.Clear();
     editRevised_.Clear();
+#endif
     lastReload_.regeneration = ScriptRegenerationOutcome{};
     lastReload_.revisedTypes = Span<const TypeId>();
 }
+
+#if ROCKS_WITH_EDITOR_DATA
 
 ScriptEditChanges ScriptSession::DrainEditChanges() noexcept {
     editPairs_.Clear();
@@ -159,6 +164,8 @@ ScriptEditChanges ScriptSession::DrainEditChanges() noexcept {
 
     return ScriptEditChanges{editPairs_.View(), editEnded_.View(), editRevised_.View(), incomplete};
 }
+
+#endif
 
 Result<void> ScriptSession::ApplyPendingReload() noexcept {
     if (!reloadPending_) {

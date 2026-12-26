@@ -1,5 +1,5 @@
 // Generated file. Do not edit by hand: Rocks.ToolTests cldr-tables --root . --write
-// CLDR 49, generator version 1. Source SHA-256:
+// CLDR 49, generator version 2. Source SHA-256:
 //   cldr-core/availableLocales.json
 //     f96e42e059182a3ae1329f7e5d380442e84753c2a2c12119cc1c5c468ff6f620
 //   cldr-core/coverageLevels.json

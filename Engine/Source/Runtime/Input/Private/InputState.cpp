@@ -233,8 +233,10 @@ void InputState::SetMouseTouchEmulation(bool enabled) noexcept {
 void InputState::BeginFrame(Span<const InputEvent> events, bool eventsLost) noexcept {
     keysPressed_ = {};
     keysReleased_ = {};
+    keysCancelled_ = {};
     mousePressed_ = 0;
     mouseReleased_ = 0;
+    mouseCancelled_ = 0;
     mouseDeltaX_ = 0.0f;
     mouseDeltaY_ = 0.0f;
     wheel_ = 0.0f;
@@ -367,9 +369,11 @@ void InputState::BeginFrame(Span<const InputEvent> events, bool eventsLost) noex
         }
         case InputEventType::PointerCaptureLost:
             mouseReleased_ |= mouseDown_;
+            mouseCancelled_ |= mouseDown_;
             mouseDown_ = 0;
             break;
         case InputEventType::MouseLeave:
+            hasMousePosition_ = false;
             break;
         case InputEventType::MouseWheel:
             if (math::IsFinite(event.wheel)) {
@@ -378,7 +382,17 @@ void InputState::BeginFrame(Span<const InputEvent> events, bool eventsLost) noex
             break;
         case InputEventType::GamepadState:
             if (event.gamepadIndex < MaxGamepads) {
-                ApplyGamepad(event.gamepadIndex, event.gamepad);
+                Gamepad& gamepad = gamepads_[event.gamepadIndex];
+                gamepad.device = event.gamepad;
+                ComposeGamepad(gamepad);
+            }
+            break;
+        case InputEventType::VirtualGamepadState:
+            if (event.gamepadIndex < MaxGamepads) {
+                Gamepad& gamepad = gamepads_[event.gamepadIndex];
+                gamepad.overlay = event.gamepad;
+                gamepad.overlayAxes = event.virtualAxes;
+                ComposeGamepad(gamepad);
             }
             break;
         case InputEventType::TouchBegan:
@@ -459,8 +473,18 @@ void InputState::ApplyTouch(const InputEvent& event) noexcept {
     }
 }
 
-void InputState::ApplyGamepad(uint32 index, const GamepadSnapshot& snapshot) noexcept {
-    Gamepad& gamepad = gamepads_[index];
+void InputState::ComposeGamepad(Gamepad& gamepad) noexcept {
+    GamepadSnapshot snapshot = gamepad.device.connected ? gamepad.device : GamepadSnapshot{};
+    if (gamepad.overlay.connected) {
+        snapshot.connected = true;
+        snapshot.buttons |= gamepad.overlay.buttons;
+        for (uint32 axis = 0; axis < GamepadAxisCount; ++axis) {
+            if ((gamepad.overlayAxes & Bit(axis)) != 0) {
+                snapshot.axes[axis] = gamepad.overlay.axes[axis];
+            }
+        }
+    }
+
     const uint32 valid = Bit(GamepadButtonCount) - 1;
     const uint32 buttons = snapshot.connected ? (snapshot.buttons & valid) : 0;
     gamepad.pressed |= buttons & ~gamepad.buttons;
@@ -503,16 +527,27 @@ void InputState::ApplyGamepad(uint32 index, const GamepadSnapshot& snapshot) noe
 void InputState::ReleaseAll() noexcept {
     for (uint32 word = 0; word < KeyWords; ++word) {
         keysReleased_.words[word] |= keysDown_.words[word];
+        keysCancelled_.words[word] |= keysDown_.words[word];
         keysDown_.words[word] = 0;
     }
 
     mouseReleased_ |= mouseDown_;
+    mouseCancelled_ |= mouseDown_;
     mouseDown_ = 0;
     for (Touch& touch : touches_) {
         if (touch.down) {
             touch.down = false;
             touch.ended = true;
             touch.cancelled = true;
+        }
+    }
+
+    // 실제 패드는 상태가 바뀌면 폴링이 알린다. 화면 조작은 손가락이 취소됐으므로 여기서 놓는다.
+    for (Gamepad& gamepad : gamepads_) {
+        if (gamepad.overlay.connected) {
+            gamepad.overlay = GamepadSnapshot{};
+            gamepad.overlayAxes = 0;
+            ComposeGamepad(gamepad);
         }
     }
 
@@ -642,6 +677,15 @@ bool InputState::WasPressed(MouseButton button) const noexcept {
 bool InputState::WasReleased(MouseButton button) const noexcept {
     const uint32 index = static_cast<uint32>(button);
     return index < MouseButtonCount && (mouseReleased_ & Bit(index)) != 0;
+}
+
+bool InputState::WasCancelled(Key key) const noexcept {
+    return ToIndex(key) < KeyCount && keysCancelled_.Get(ToIndex(key));
+}
+
+bool InputState::WasCancelled(MouseButton button) const noexcept {
+    const uint32 index = static_cast<uint32>(button);
+    return index < MouseButtonCount && (mouseCancelled_ & Bit(index)) != 0;
 }
 
 bool InputState::IsGamepadConnected(uint32 index) const noexcept {

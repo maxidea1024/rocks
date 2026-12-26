@@ -1,5 +1,6 @@
 #include <AssetCommandlets/AssetCommandletSupport.h>
 
+#include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/ProjectPluginMounts.h>
 #include <Core/Build/BuildInfo.h>
 #include <Core/FileError.h>
@@ -518,6 +519,41 @@ Result<int32> WriteFailure(CommandletOutput& output, Allocator& allocator, Strin
 
     return Fail(output, allocator, command, 1, "{}: {}: {}", DiagnosticName(failure, error), target,
                 description);
+}
+
+bool ResolveAssetArgument(CommandletOutput& output, Allocator& allocator, StringView command,
+                          const EditSession& session, StringView argument, AssetId& id,
+                          Result<int32>& failure) noexcept {
+    if (!argument.StartsWith("/", StringComparison::CaseSensitive)) {
+        auto parsed = AssetId::TryParse(argument);
+        if (!parsed || parsed.Value().IsNull()) {
+            failure = Fail(output, allocator, command, 1, "InvalidPath: {}: not a path or AssetId",
+                           argument);
+            return false;
+        }
+
+        id = parsed.Value();
+        return true;
+    }
+
+    auto path = session.layout.ParsePath(argument);
+    if (!path) {
+        failure =
+            path.Error() == ErrorCode::OutOfMemory
+                ? Result<int32>::Failure(path.Error())
+                : Fail(output, allocator, command, 1, "InvalidPath: {}: not a path", argument);
+        return false;
+    }
+
+    auto entry = session.service->Index().FindByPath(path.Value());
+    if (!entry) {
+        failure = Fail(output, allocator, command, 1, "{}: {}: no package",
+                       ErrorCodeName(entry.Error()), argument);
+        return false;
+    }
+
+    id = entry.Value()->id;
+    return true;
 }
 
 Result<int32> FlushCache(CommandletOutput& output, Allocator& allocator, StringView command,
