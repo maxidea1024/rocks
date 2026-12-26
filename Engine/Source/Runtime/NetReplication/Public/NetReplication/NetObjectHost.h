@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <NetReplication/NetObjectId.h>
@@ -91,6 +92,15 @@ struct NetPartsPlaced {
     bool failed = false;
 };
 
+// 레벨에 놓인 객체 하나다. 명단의 자리나 ID로 가리킨다.
+struct NetPlacedObject {
+    static constexpr uint32 NotInRoster = 0xFFFF'FFFF;
+
+    uint32 level = 0; // NetClientLevels::TryAdd가 준 번호다
+    uint32 member = NotInRoster;
+    Guid entity{}; // member가 NotInRoster일 때만 있다
+};
+
 // 받는 쪽에서 복제 객체를 만들고 없앤다(Docs/Design/GameNetworking 6.17·6.19절). 게임에서는
 // World가, 시험에서는 Registry가 한다. 부르는 동안 NetClientReplication의 바꾸는 함수를 부르지
 // 않는다. 읽는 함수는 불러도 된다.
@@ -116,7 +126,8 @@ public:
     // 오며, 그때는 할 일이 없으므로 빈 결과로 성공한다.
     virtual Result<NetFinishResult> FinishSpawn(NetObjectId id, ObjectHandle root) noexcept = 0;
 
-    // FinishSpawn이 오지 않은 객체에도 올 수 있다. subobject도 함께 없앤다.
+    // FinishSpawn이 오지 않은 객체에도 올 수 있다. subobject도 함께 없앤다. 번호를 받기 전에 끝난
+    // 레벨의 객체면 id가 null이다(Detach도 그렇다).
     virtual void Destroy(NetObjectId id, ObjectHandle root, NetDestroyReason reason) noexcept = 0;
 
     // 권한 쪽이 실행 중에 더한 subobject를 만든다. 루트의 FinishSpawn 앞에 올 수도 있다. 오류의
@@ -137,6 +148,28 @@ public:
     // 이제 이 객체의 상태가 오지 않는다. 객체는 남기고 이쪽이 관리한다(UE TornOff). 마지막 값의
     // 통지가 끝난 뒤에 온다.
     virtual void Detach(NetObjectId id, ObjectHandle root) noexcept = 0;
+
+    // 아래 셋은 레벨에 놓인 객체에만 온다(NetClientReplication::Levels). 그 객체는 이쪽이 이미 갖고
+    // 있으므로 Spawn과 FinishSpawn이 오지 않는다. 그 뒤의 함수는 다른 객체와 같다.
+
+    // 레벨에 놓인 객체의 루트다. 이쪽에서 이미 없어졌거나 그런 레벨이 없으면 null이다.
+    virtual ObjectHandle FindPlaced(const NetPlacedObject& placed) const noexcept = 0;
+
+    // 레벨에 놓인 객체를 번호에 잇고, 루트를 앞에, 기본 subobject를 권한 쪽 등록과 같은 순서로
+    // parts에 채운다. 이쪽에서 이미 없어진 subobject는 null로 둔다. 게임 코드를 부르지 않는다.
+    // 끊었던(Detach) 것이면 다시 받는 객체가 된다. 역할은 Observing이고 소유하지 않은 것으로 둔다.
+    // 다르면 SetRole이 온다. partsHash는 ID로 가리킬 때만 있다.
+    //
+    // 오류: 객체가 없으면 NotFound이고 번호만 버린다. 구성이 다르면 TypeMismatch이고 연결을 닫게
+    // 된다. 이미 다른 번호에 이어졌으면 AlreadyExists이고 상대의 위반이다. OutOfMemory나 Busy면
+    // 나중에 다시 부른다. 실패하면 아무것도 바꾸지 않는다.
+    virtual Result<void> Bind(NetObjectId id, const NetPlacedObject& placed, uint64 partsHash,
+                              Span<ObjectHandle> parts) noexcept = 0;
+
+    // Bind한 객체를 그대로 두고 번호만 푼다. 레벨을 내렸거나, 권한 쪽이 그 레벨을 닫았거나, 받는
+    // 쪽을 비운 때다. 객체는 이미 없을 수 있다. 상태는 더 오지 않지만 여전히 권한 쪽의 것이다.
+    // 게임 코드를 부르지 않는다.
+    virtual void Unbind(NetObjectId id, ObjectHandle root) noexcept = 0;
 
     // 소유나 조종이 바뀌었다. 저장한 값만 바꾸고 게임 코드를 부르지 않는다. 처음 값은 Spawn에 있다.
     // FinishSpawn 앞에도 온다.

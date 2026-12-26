@@ -472,7 +472,8 @@ NetServerReplication::WriteObject(uint32 number, const Record& record, const Slo
         // 역할과 구성은 확정될 때까지 레코드마다 싣는다. 받는 쪽이 이것으로 뒤를 읽으므로 앞
         // 레코드의 도착에 기대지 않는다.
         const bool role = record.acked == 0;
-        const bool structure = slot.structure > record.acked;
+        // 레벨에 놓인 객체는 생성 레코드가 없다. 등록할 때 이미 없던 부분을 처음에 알린다.
+        const bool structure = slot.structure > record.acked || (role && LacksBasePart(slot));
         // 합을 싣는 동안에는 빈 갱신도 보낸다. 받는 쪽이 어디까지 받았는지를 이어서 알아야 한다.
         if (parts.IsEmpty() && !role && !structure && checksumInterval_ == 0) {
             return WriteOutcome::Nothing;
@@ -533,6 +534,16 @@ NetServerReplication::WriteObject(uint32 number, const Record& record, const Slo
     }
 
     return WriteOutcome::Written;
+}
+
+bool NetServerReplication::LacksBasePart(const Slot& slot) noexcept {
+    for (uint32 part = 1; slot.level != 0 && part < slot.baseParts; ++part) {
+        if (slot.parts[part].object.IsNull()) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // 등록 때의 부분 가운데 빠진 것과, 실행 중에 더한 것 전부다. 받는 쪽은 여기에 없는 것을 지운다.

@@ -42,13 +42,6 @@ struct NetServerLevelDesc {
     NetLevelPlace place{};
 };
 
-// 레벨에 놓인 객체의 복제가 어떻게 끝났는지다.
-enum class NetMemberEnd : uint8 {
-    None,
-    Destroyed,
-    Detached, // 받는 쪽의 객체는 남는다
-};
-
 // 실행 중에 복제를 켠 레벨의 객체다.
 struct NetLateMemberDesc {
     static constexpr uint32 NotInRoster = 0xFFFF'FFFF;
@@ -79,9 +72,6 @@ struct NetLevelMismatch {
     uint64 serverHash = 0;
     uint64 clientHash = 0;
 };
-
-// 연결 하나가 올려 둘 수 있는 레벨의 수다. 넘으면 위반이다.
-inline constexpr uint32 NetMaxLoadedLevels = 16'384;
 
 // 권한 쪽에서 레벨에 놓인 객체를 다룬다(Docs/Design/GameNetworking 6.50–6.53절). 두 쪽이 이미 갖고
 // 있는 객체이므로 만들라고 보내지 않는다. 레벨을 올렸다고 보고한 연결에 명단 순의 번호를 보내고,

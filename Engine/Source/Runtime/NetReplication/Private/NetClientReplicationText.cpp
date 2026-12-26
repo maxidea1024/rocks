@@ -155,6 +155,11 @@ Result<void> NetClientReplication::DescribeObject(NetObjectId id,
         return out.TryAppend("  the server stopped replicating it and left it here\n");
     }
 
+    if (slot.stale) {
+        return out.TryAppend("  placed in a level, but it does not exist here; what the server "
+                             "sends for it is dropped\n");
+    }
+
     out.AppendFormat("  role {}, owned {}, created {}, started {}\n",
                      slot.controlling ? "Controlling" : "Observing", YesNo(slot.owned),
                      YesNo(slot.spawned), YesNo(slot.finished));

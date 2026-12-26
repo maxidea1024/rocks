@@ -276,6 +276,19 @@ void NetWorldReceiver::Detach(NetObjectId, ObjectHandle root) noexcept {
     Release(root);
 }
 
+// 아직 레벨을 알리지 않는다(NW6e3). 그래서 셋 다 오지 않는다.
+ObjectHandle NetWorldReceiver::FindPlaced(const NetPlacedObject&) const noexcept {
+    return ObjectHandle{};
+}
+
+Result<void> NetWorldReceiver::Bind(NetObjectId, const NetPlacedObject&, uint64,
+                                    Span<ObjectHandle>) noexcept {
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+void NetWorldReceiver::Unbind(NetObjectId, ObjectHandle) noexcept {
+}
+
 void NetWorldReceiver::Release(ObjectHandle actor) noexcept {
     // 놓으면 NetTransform도 없어진다.
     ReceivedState state;

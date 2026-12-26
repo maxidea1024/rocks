@@ -59,7 +59,7 @@ NetClientReplication::NetClientReplication(ObjectRegistry& registry,
       waitStack_(NetAllocator()), waitVisited_(NetAllocator()), candidates_(NetAllocator()),
       placementType_(desc.placementType), partPlacementType_(desc.partPlacementType),
       maxObjects_(desc.maxObjects), maxNewNames_(desc.maxNewNames), worldEpoch_(desc.worldEpoch),
-      recordGuards_(desc.recordGuards), checksum_(desc.checksum) {
+      recordGuards_(desc.recordGuards), checksum_(desc.checksum), levels_(*this) {
     if (desc.warnClientWrites) {
         AttachWriteGuard();
     }
@@ -78,6 +78,12 @@ NetClientReplication::Working::Working(NetClientReplication& owner) noexcept : o
     owner.working_ = true;
 }
 
+NetClientReplication::Working::~Working() {
+    // 도는 동안 게임 코드가 내린 레벨이다.
+    owner_.levels_.FinishRemovals();
+    owner_.working_ = false;
+}
+
 // 묶음 안이면 통지가 뒤로 밀려 순서가 깨진다.
 void NetClientReplication::RequireOutsideNotifyGroup() const noexcept {
     if (registry_->IsInNotifyGroup()) {
@@ -92,7 +98,12 @@ const NetClientReplication::Slot* NetClientReplication::SlotAt(uint32 index) con
 
 const NetClientReplication::Slot* NetClientReplication::FindSlot(uint32 index) const noexcept {
     const Slot* slot = SlotAt(index);
-    return slot == nullptr || slot->parts.IsEmpty() || slot->kept ? nullptr : slot;
+    return slot == nullptr || slot->parts.IsEmpty() || slot->kept || slot->stale ? nullptr : slot;
+}
+
+NetClientReplication::Slot* NetClientReplication::FindStale(uint32 index) noexcept {
+    auto* slot = const_cast<Slot*>(SlotAt(index));
+    return slot != nullptr && slot->stale ? slot : nullptr;
 }
 
 NetClientReplication::Slot* NetClientReplication::FindSlot(uint32 index) noexcept {
@@ -298,7 +309,18 @@ Result<void> NetClientReplication::ReadMessage(Span<const uint8> message,
     ++frame_;
     stepRevision_ = 0;
     NetBitReader reader(message);
-    if (reader.ReadBits(NetBitsPerByte) != NetLargeRecordMessageKind) {
+    const auto kind = static_cast<uint8>(reader.ReadBits(NetBitsPerByte));
+    if (kind == NetLevelBlockMessageKind || kind == NetLevelClosedMessageKind ||
+        kind == NetLevelReloadMessageKind) {
+        if (auto ready = TryPrepare(); !ready) {
+            return CloseRead(Move(ready), given);
+        }
+
+        const NetValueContext context = WithReferences(given);
+        return CloseRead(levels_.Read(kind, reader, context), context);
+    }
+
+    if (kind != NetLargeRecordMessageKind) {
         return CloseRead(Corrupt(reader), given);
     }
 
@@ -372,6 +394,10 @@ Result<void> NetClientReplication::ReadRecords(NetBitReader& reader,
 
 Result<void> NetClientReplication::ReadObject(NetBitReader& reader, uint32 index, bool create,
                                               const NetValueContext& context) noexcept {
+    if (Slot* stale = FindStale(index); stale != nullptr) {
+        return ReadStale(reader, index, *stale, create, context);
+    }
+
     // 상태에 쓴 것과 없앤 것을 잊지 않도록 자리를 먼저 잡는다.
     if (auto reserved = queue_.TryEnsureCapacity(liveCount_ + 1); !reserved) {
         return reserved;
@@ -387,7 +413,13 @@ Result<void> NetClientReplication::ReadObject(NetBitReader& reader, uint32 index
         return reserved;
     }
 
-    auto read = create ? ReadCreate(reader, index, context) : ReadUpdate(reader, index, context);
+    Slot* updated = FindSlot(index);
+    if (!create && (updated == nullptr || updated->detaching)) {
+        return Corrupt(reader);
+    }
+
+    auto read =
+        create ? ReadCreate(reader, index, context) : ReadUpdate(reader, index, *updated, context);
     Slot* slot = FindSlot(index);
     if (slot == nullptr) {
         return read;
@@ -559,33 +591,50 @@ Result<void> NetClientReplication::ReadCreate(NetBitReader& reader, uint32 index
     return read;
 }
 
-Result<void> NetClientReplication::ReadUpdate(NetBitReader& reader, uint32 index,
-                                              const NetValueContext& context) noexcept {
-    NetRecordGuardReader guard(reader, recordGuards_);
-    Slot* slot = FindSlot(index);
-    if (slot == nullptr || slot->detaching) {
+Result<void> NetClientReplication::ReadStale(NetBitReader& reader, uint32 index, Slot& slot,
+                                             bool create, const NetValueContext& context) noexcept {
+    // 레벨에 놓인 객체를 만들라고 하지 않는다.
+    if (create) {
         return Corrupt(reader);
     }
 
+    auto read = ReadUpdate(reader, index, slot, context);
+    for (const Part& part : slot.parts) {
+        if (part.ref.IsValid()) {
+            store_.KeepDirty(part.ref, NetFieldMask{}); // 옮길 객체가 없다
+        }
+    }
+
+    if (read) {
+        Count(context, StatReplStaleBlockRecords);
+    }
+
+    return read;
+}
+
+Result<void> NetClientReplication::ReadUpdate(NetBitReader& reader, uint32 index, Slot& slot,
+                                              const NetValueContext& context) noexcept {
+    NetRecordGuardReader guard(reader, recordGuards_);
+
     if (reader.ReadBool()) {
         if (reader.ReadBool()) {
-            slot->owned = reader.ReadBool();
-            slot->controlling = reader.ReadBool();
+            slot.owned = reader.ReadBool();
+            slot.controlling = reader.ReadBool();
         }
 
         if (reader.ReadBool()) {
             Structure structure;
-            if (auto read = ReadStructure(reader, slot->baseParts, structure); !read) {
+            if (auto read = ReadStructure(reader, slot.baseParts, structure); !read) {
                 return read;
             }
 
-            if (auto applied = ApplyStructure(reader, index, *slot, structure); !applied) {
+            if (auto applied = ApplyStructure(reader, index, slot, structure); !applied) {
                 return applied;
             }
         }
     }
 
-    const auto partCount = static_cast<uint32>(slot->parts.Size());
+    const auto partCount = static_cast<uint32>(slot.parts.Size());
     NetFieldMask parts;
     if (partCount > 1) {
         parts = ReadFieldMask(reader, partCount);
@@ -602,19 +651,19 @@ Result<void> NetClientReplication::ReadUpdate(NetBitReader& reader, uint32 index
             continue;
         }
 
-        const NetStateRef ref = slot->parts[part].ref;
+        const NetStateRef ref = slot.parts[part].ref;
         if (!ref.IsValid()) {
             return Corrupt(reader); // 빠진 부분이다
         }
 
-        if (auto read = ReadFields(reader, index, *slot, part, false, context); !read) {
+        if (auto read = ReadFields(reader, index, slot, part, false, context); !read) {
             return read;
         }
     }
 
     if (checksum_) {
         const auto from = static_cast<uint32>(reader.ReadBits(NetRecordSumBits));
-        if (auto read = ReadSums(reader, index, *slot, from, context); !read) {
+        if (auto read = ReadSums(reader, index, slot, from, context); !read) {
             return read;
         }
     }
@@ -622,7 +671,7 @@ Result<void> NetClientReplication::ReadUpdate(NetBitReader& reader, uint32 index
     if (!guard.Finish()) {
         Log::Error(LogNetRepl,
                    "The record of object {Index} of {Type} does not end where it should", index,
-                   store_.Type(slot->parts[0].ref)->Schema().Name());
+                   store_.Type(slot.parts[0].ref)->Schema().Name());
         return Corrupt(reader);
     }
 
@@ -853,7 +902,7 @@ Result<void> NetClientReplication::ReadSums(NetBitReader& reader, uint32 index, 
         compared = compared && static_cast<bool>(sum);
     }
 
-    if (!complete || slot.mismatched) {
+    if (!complete || slot.mismatched || slot.stale) {
         return Result<void>::Success();
     }
 
@@ -929,6 +978,13 @@ Result<void> NetClientReplication::ReadDestroy(NetBitReader& reader, uint32 inde
         return Corrupt(reader);
     }
 
+    if (Slot* stale = FindStale(index); stale != nullptr) {
+        // 권한 쪽은 이것이 도착하면 번호를 다시 쓸 수 있다.
+        ResetSlot(index, *stale);
+        Count(context, StatReplStaleBlockRecords);
+        return Result<void>::Success();
+    }
+
     if (auto reserved = removals_.TryEnsureCapacity(removals_.Size() + 1); !reserved) {
         return reserved;
     }
@@ -991,6 +1047,50 @@ void NetClientReplication::Drop(uint32 index, Slot& slot) noexcept {
 
     const NetObjectId id(index, slot.generation);
     ResetSlot(index, slot);
+    ++progress_;
+    --liveCount_;
+    for (const uint32 part : made) {
+        RewriteUsers(NetObjectReference{.object = id, .part = part});
+    }
+}
+
+void NetClientReplication::Loosen(uint32 index, Slot& slot, bool keepTypes) noexcept {
+    InlineArray<uint32, NetMaxObjectParts> made;
+    for (usize part = 0; part < slot.parts.Size(); ++part) {
+        if (slot.parts[part].made) {
+            made.PushBack(PartNumber(slot, part));
+        }
+    }
+
+    const NetObjectId id(index, slot.generation);
+    UnwatchParts(slot);
+    host_->Unbind(id, store_.Object(slot.parts[0].ref));
+    NoteStep("unbound", id);
+    if (keepTypes) {
+        Dequeue(index, slot);
+        Slot stale;
+        stale.parts = Move(slot.parts);
+        for (Part& part : stale.parts) {
+            if (part.ref.IsValid()) {
+                uses_.RemoveState(part.ref);
+                store_.SetObject(part.ref, ObjectHandle{});
+                store_.KeepDirty(part.ref, NetFieldMask{});
+            }
+
+            part = Part{.ref = part.ref, .serial = part.serial, .type = part.type};
+        }
+
+        stale.baseParts = slot.baseParts;
+        stale.generation = slot.generation;
+        stale.owned = slot.owned;
+        stale.controlling = slot.controlling;
+        stale.level = slot.level;
+        stale.stale = true;
+        slot = Move(stale);
+    } else {
+        ResetSlot(index, slot);
+    }
+
     ++progress_;
     --liveCount_;
     for (const uint32 part : made) {

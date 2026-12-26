@@ -64,6 +64,8 @@ enum class HostCall : uint8 {
     FinishSubobject,
     DestroySubobject,
     Detach,
+    Bind,
+    Unbind,
     SetRole,
     RoleChanged,
 };
@@ -115,6 +117,10 @@ public:
                                  ObjectHandle object) noexcept override;
     void DestroySubobject(NetObjectId id, ObjectHandle root, ObjectHandle object) noexcept override;
     void Detach(NetObjectId id, ObjectHandle root) noexcept override;
+    ObjectHandle FindPlaced(const NetPlacedObject& placed) const noexcept override;
+    Result<void> Bind(NetObjectId id, const NetPlacedObject& placed, uint64 partsHash,
+                      Span<ObjectHandle> parts) noexcept override;
+    void Unbind(NetObjectId id, ObjectHandle root) noexcept override;
     void SetRole(NetObjectId id, ObjectHandle root, NetRole role, bool owned) noexcept override;
     void OnRoleChanged(NetObjectId id, ObjectHandle root, NetRole role,
                        bool owned) noexcept override;
@@ -129,6 +135,15 @@ public:
     NetPlacementAnswer PartPlacementOf(NetObjectId id, ObjectHandle root,
                                        ObjectHandle object) const noexcept override;
     bool HoldParts(NetObjectId id, ObjectHandle root, const NetFieldMask& parts) noexcept override;
+
+    // 레벨에 놓인 객체를 만든다. 루트를 돌려준다.
+    ObjectHandle MakePlaced(const NetPlacedObject& placed, Span<const TypeId> parts) noexcept;
+
+    // 레벨을 내린다. 그 레벨의 객체가 모두 없어진다.
+    void DropLevel(uint32 level) noexcept;
+
+    // 번호에 이은 객체인지다.
+    bool IsBound(ObjectHandle root) const noexcept;
 
     // 이 루트에 대해 들은 것이 이것과 같은지다. parts는 루트까지 센 객체 수다.
     bool Knows(ObjectHandle root, NetRole role, bool owned, usize parts) const noexcept;
@@ -151,6 +166,8 @@ public:
     // Spawn의 답이다. None이 아니면 이 오류로 실패한다.
     ErrorCode spawnError = ErrorCode::None;
     ErrorCode subobjectError = ErrorCode::None;
+    // Bind의 답이다.
+    ErrorCode bindError = ErrorCode::None;
     // 이 타입의 SpawnSubobject는 NotFound로 실패한다.
     TypeId refusedType{};
     // null이 아니면 SpawnSubobject가 이 타입을 대신 만든다.
@@ -175,6 +192,9 @@ public:
     uint32 subobjectsFinished = 0;
     uint32 subobjectsDestroyed = 0;
     uint32 detached = 0;
+    uint32 bound = 0;
+    uint32 unbound = 0;
+    uint64 lastPartsHash = 0;
     ObjectHandle lastDetached{};
     ObjectHandle lastMade{};     // 마지막에 만든 루트나 subobject다
     ObjectHandle lastFinished{}; // 마지막에 끝낸 것이다
@@ -185,11 +205,16 @@ public:
 
 private:
     struct Made {
-        explicit Made(Allocator& allocator) noexcept : parts(allocator) {
+        explicit Made(Allocator& allocator) noexcept : parts(allocator), base(allocator) {
         }
 
         ObjectHandle root{};
         Array<RootRef<Object>> parts;
+        // 레벨에 놓인 것이면 level이 0이 아니고, base는 그때의 부분이다.
+        NetPlacedObject placed{};
+        Array<ObjectHandle> base;
+        // 이은 번호다.
+        NetObjectId id{};
         NetRole role = NetRole::None;
         bool owned = false;
         bool finished = false;

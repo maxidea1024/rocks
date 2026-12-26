@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <NetReplication/NetGroupSet.h>
+#include <NetReplication/NetMessageSender.h>
 #include <NetReplication/NetObjectReference.h>
 #include <NetReplication/NetSchemaTable.h>
 #include <NetReplication/NetStateCapture.h>
@@ -65,21 +66,6 @@ struct NetObjectPart {
     TypeId type{};
     // StopReplication 뒤의 상태다. 그 전에는 비어 있다.
     NetStateRef last{};
-};
-
-// NetConnection::TrySendMessage로 보내는 길이다(SendLargeRecords).
-class NetMessageSender {
-public:
-    // 순번을 돌려준다. SendLargeRecords 안에서 불리므로 이 안에서 NetServerReplication의 바꾸는
-    // 함수를 부르면 Fatal이다. 연결이 닫혀도 RemoveConnection은 돌아온 뒤에 부른다.
-    virtual Result<uint32> TrySendMessage(Span<const uint8> message) noexcept = 0;
-
-    // NetConnection::MessageRoom이다. 규칙은 TrySendMessage와 같다. 이보다 큰 메시지를 넣어 연결이
-    // 닫히는 일이 없게 먼저 묻는다.
-    virtual NetMessageRoom MessageRoom() const noexcept = 0;
-
-protected:
-    ~NetMessageSender() = default;
 };
 
 struct NetServerReplicationDesc {
@@ -717,6 +703,8 @@ private:
     WriteOutcome WriteObject(uint32 number, const Record& record, const Slot& slot, bool create,
                              NetBitWriter& writer, const NetValueContext& context) noexcept;
     void WriteStructure(const Slot& slot, NetBitWriter& writer) const noexcept;
+    // 레벨에 놓인 객체의 기본 부분 가운데 없는 것이 있는지다.
+    static bool LacksBasePart(const Slot& slot) noexcept;
     void WriteSums(uint32 number, const Slot& slot, NetBitWriter& writer) noexcept;
     static bool HasRoom(const Connection& connection, const NetMessageRoom& room,
                         usize bytes) noexcept;

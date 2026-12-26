@@ -95,8 +95,8 @@ void NetClientWriteGuard::OnNetFieldDirty(ObjectHandle object, uint32 field) noe
                  "This client wrote {Field} of a {Type} (#{Index}.{Generation}), which the server "
                  "replicates. The value stays wrong until it changes on the server. Check "
                  "HasAuthority() before setting it",
-                 NetFieldName(written), NetTypeName(type.Value()),
-                 place.object.Index(), uint32{place.object.Generation()});
+                 NetFieldName(written), NetTypeName(type.Value()), place.object.Index(),
+                 uint32{place.object.Generation()});
 }
 
 void NetClientWriteGuard::OnNetObjectReclaimed(ObjectHandle) noexcept {

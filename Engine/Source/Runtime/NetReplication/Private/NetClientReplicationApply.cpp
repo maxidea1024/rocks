@@ -851,7 +851,12 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
             }
 
             const uint32 index = page * PageSlots + cell;
-            if (slot.spawned && !slot.kept) {
+            if (slot.level != 0 && slot.spawned && !slot.kept) {
+                UnwatchParts(slot);
+                host_->Unbind(NetObjectId(index, slot.generation),
+                              store_.Object(slot.parts[0].ref));
+                NoteStep("unbound", NetObjectId(index, slot.generation));
+            } else if (slot.spawned && !slot.kept) {
                 UnwatchParts(slot);
                 host_->Destroy(NetObjectId(index, slot.generation),
                                store_.Object(slot.parts[0].ref), NetDestroyReason::Reset);
@@ -859,11 +864,12 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
                          ReasonText(NetDestroyReason::Reset));
             }
 
-            liveCount_ -= slot.kept ? 0 : 1;
+            liveCount_ -= slot.kept || slot.stale ? 0 : 1;
             ResetSlot(index, slot);
         }
     }
 
+    levels_.Clear();
     mismatches_.Clear();
     mismatchesFull_ = false;
     if (references_) {
@@ -894,6 +900,7 @@ usize NetClientReplication::ApplyPending(const NetValueContext& given, uint64 no
     const NetValueContext context = WithReferences(given);
     ApplyGroup(Reach::All, context);
     NoteWaits(nowNs);
+    levels_.NoteWaits(nowNs);
     ReleaseOverdue(nowNs, context);
     return queue_.Size();
 }

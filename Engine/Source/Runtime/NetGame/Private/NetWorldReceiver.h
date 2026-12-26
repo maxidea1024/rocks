@@ -159,6 +159,10 @@ private:
                                  ObjectHandle object) noexcept override;
     void DestroySubobject(NetObjectId id, ObjectHandle root, ObjectHandle object) noexcept override;
     void Detach(NetObjectId id, ObjectHandle root) noexcept override;
+    ObjectHandle FindPlaced(const NetPlacedObject& placed) const noexcept override;
+    Result<void> Bind(NetObjectId id, const NetPlacedObject& placed, uint64 partsHash,
+                      Span<ObjectHandle> parts) noexcept override;
+    void Unbind(NetObjectId id, ObjectHandle root) noexcept override;
     void SetRole(NetObjectId id, ObjectHandle root, NetRole role, bool owned) noexcept override;
     void OnRoleChanged(NetObjectId id, ObjectHandle root, NetRole role,
                        bool owned) noexcept override;
