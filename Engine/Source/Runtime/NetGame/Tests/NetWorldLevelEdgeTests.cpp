@@ -166,15 +166,20 @@ TEST(NetWorldLevel_EndsBeforeTheFirstState) {
     link.loss = &random;
     link.lossPercent = 100;
     link.OpenBoth();
-    link.Settle();
+    // Settle은 잃지 않고 돈다.
+    const auto lose = [&]() noexcept {
+        for (uint32 step = 0; step < 6; ++step) {
+            CHECK(link.Step());
+        }
+    };
+    lose();
     REQUIRE((link.StateOf(1) == NetClientLevelState::Bound && link.IsJoined(LevelPlain)));
     const ObjectHandle scored = link.Here(LevelScored);
     REQUIRE(link.Server().DestroyActor(link.There(LevelPlain)));
     SetScore(link.Server(), link.There(LevelScored), 21);
     REQUIRE(link.server.SetReplicated(link.There(LevelScored), false));
-    link.Settle();
-    CHECK(!link.Here(LevelPlain).IsNull());
-    link.lossPercent = 0;
+    lose();
+    CHECK((!link.Here(LevelPlain).IsNull() && ScoreOf(link.Client(), scored) == 0));
     link.Settle();
     CHECK(link.Here(LevelPlain).IsNull());
     CHECK((link.client.receiver->IsReleased(scored) && ScoreOf(link.Client(), scored) == 21));
@@ -414,6 +419,7 @@ TEST(NetWorldLevel_RegeneratedActorsKeepTheirPartsOnClients) {
         const ObjectHandle arm = ArmOf(link.Client(), here);
         for (uint32 round = 0; round < 2; ++round) {
             REQUIRE(!Regenerate(link.Server(), link.server.allocator, link.There(member)).IsNull());
+            link.Settle();
             CHECK(link.Follows(member) && link.Here(member) == here);
             CHECK((MountOf(link.Client(), here) == mount && link.client.IsLiveComponent(mount)));
             CHECK((ArmOf(link.Client(), here) == arm && link.client.IsLiveComponent(arm)));
@@ -491,7 +497,7 @@ TEST(NetWorldLevel_IncompleteLevelsAreNotJoined) {
         GameLogCounter logs(link.server.allocator);
         RosterExpander there{link.server.allocator};
         RosterExpander here{link.server.allocator};
-        (onServer ? there : here).reportedFailures = 1;
+        (onServer ? there : here).error = ErrorCode::NotReady;
         link.serverLevel = OpenWithPrefabs(link.saved, link.Server(), link.server.types, there);
         link.clientLevel = OpenWithPrefabs(link.saved, link.Client(), link.client.types, here);
         link.Settle();
@@ -648,7 +654,7 @@ TEST(NetWorldLevel_ConnectionsLoadAndLeaveApart) {
         REQUIRE(link.Server().DestroyActor(link.There(LevelDormant)));
         CHECK((link.Follows(LevelPlain) && link.Follows(LevelScored)));
         CHECK(link.Here(LevelDormant).IsNull());
-        CHECK(link.server.Server().AwaitingReuse() == 1); // 명단의 것이 아닌 번호 하나
+        CHECK(link.server.Server().AwaitingReuse() == 0); // 받는 쪽이 모두 확인했다
         if (!disconnects) {
             REQUIRE(!link.saved.Open(*other.client.world, other.client.types).IsNull());
             exchange();

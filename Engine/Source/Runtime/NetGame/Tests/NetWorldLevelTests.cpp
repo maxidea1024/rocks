@@ -558,6 +558,7 @@ TEST(NetWorldLevel_WaitsForObjectNumbers) {
     server.replication->WhyNotReplicated(plain, why);
     CHECK(why.View() == StringView("its level is still being registered"));
     REQUIRE(server.world->DestroyActor(first));
+    server.Frame();
     server.Send();
     server.Send(); // 파괴를 거둔 패스의 다음에 자리가 난다
     CHECK(server.Has(plain) && server.Server().Levels().PublishedCount() == 1);
