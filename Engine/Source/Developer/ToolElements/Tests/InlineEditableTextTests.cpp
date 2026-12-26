@@ -339,14 +339,12 @@ TEST(ToolElements_InlineEditableTextSeesDragsTheRowCaptures) {
         return bench.app.RoutePointer({type, bench.Center() + Vec2{dx, 0}, 0, 0, source}).IsOk();
     };
     for (const PointerSource source : {PointerSource::Mouse, PointerSource::Touch}) {
-        const float threshold =
-            source == PointerSource::Touch ? TouchDragThreshold : PointerDragThreshold;
         // 문턱 안 움직임은 두드리기다. 놓은 뒤 지연이 지나면 편집을 시작한다.
         REQUIRE(send(source, PointerEventType::Down, 0));
         CHECK(text.HasPendingEnter());
-        REQUIRE(send(source, PointerEventType::Move, threshold - 1));
+        REQUIRE(send(source, PointerEventType::Move, PointerDragThreshold - 1));
         CHECK(text.HasPendingEnter());
-        REQUIRE(send(source, PointerEventType::Up, threshold - 1));
+        REQUIRE(send(source, PointerEventType::Up, PointerDragThreshold - 1));
         bench.Frame(0.6);
         CHECK(text.IsInEditMode());
         bench.Key(input::Key::Escape);
@@ -355,9 +353,9 @@ TEST(ToolElements_InlineEditableTextSeesDragsTheRowCaptures) {
         // 문턱을 넘으면 예약을 버린다.
         REQUIRE(send(source, PointerEventType::Down, 0));
         REQUIRE(text.HasPendingEnter());
-        REQUIRE(send(source, PointerEventType::Move, threshold + 1));
+        REQUIRE(send(source, PointerEventType::Move, PointerDragThreshold + 1));
         CHECK(!text.HasPendingEnter());
-        REQUIRE(send(source, PointerEventType::Up, threshold + 1));
+        REQUIRE(send(source, PointerEventType::Up, PointerDragThreshold + 1));
         bench.Frame(0.6);
         CHECK(!text.IsInEditMode());
 

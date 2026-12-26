@@ -883,11 +883,17 @@ private:
     double SecondsUntilNextToolTip() const noexcept;
     // 포인터 하나의 hover 경로다(잎부터 — 20.18절). 마우스는 사용자마다 하나이고 pointerId를 보지
     // 않는다. 요소는 사용자마다 첫 포인터가 들어올 때와 마지막 포인터가 나갈 때만 통지를 받는다.
+    struct HoverItem {
+        WeakPtr<Element> element;
+        // 이 사용자의 들어옴을 받은 요소다. 받지 않은 요소에는 나감도 보내지 않는다. 같은 사용자의
+        // 다른 포인터가 이어받으면 그 포인터의 항목으로 옮긴다.
+        bool entered = false;
+    };
     struct Hover {
         PointerSource source;
         uint32 user;
         uint32 pointerId;
-        Array<WeakPtr<Element>> path;
+        Array<HoverItem> path;
 
         bool Is(PointerSource otherSource, uint32 otherUser, uint32 otherPointer) const noexcept {
             return source == otherSource && user == otherUser &&
@@ -899,14 +905,16 @@ private:
     Result<void> UpdateHover(PointerSource source, uint32 user, uint32 pointerId, Element* hit,
                              const SharedPtr<Element>& scope) noexcept;
     // 닿은 손가락의 누름 처리기가 끝난 뒤 누른 경로(잎부터)에 들어옴을 보낸다(20.18절). 처리기가
-    // 뗀 요소와 captor 밖 요소는 건너뛴다.
+    // 뗀 요소는 건너뛴다. 조상이 누름을 capture했어도 경로 전부가 받는다.
     Result<void> EnterTouchHover(const PointerEvent& event, Span<const SharedPtr<Element>> path,
                                  const SharedPtr<Element>& scope) noexcept;
     // hover_[index]를 빼고 나감을 알린다.
     void ReleaseHover(usize index) noexcept;
-    // 그 포인터를 뺀 사용자의 다른 포인터가 item 위에 있는지다.
-    bool IsHeldByOtherPointer(const Element& item, PointerSource source, uint32 user,
-                              uint32 pointerId) const noexcept;
+    // 모든 손가락의 hover를 지운다(터치 입력이 끊겼을 때).
+    void ReleaseTouchHover() noexcept;
+    // 포인터 하나의 경로에서 빠진 항목의 나감을 알린다. 그 사용자의 다른 포인터가 아직 위에 있으면
+    // 알리지 않고 그 포인터에 넘긴다.
+    void LeaveHoverItem(const HoverItem& item, uint32 user) noexcept;
     // 초점이 든 경로다(잎부터 루트까지). 보유자를 떼거나 없앤 뒤에도 남은 조상에게 나감을 알리려고
     // 초점과 따로 적어 둔다.
     struct FocusPath {

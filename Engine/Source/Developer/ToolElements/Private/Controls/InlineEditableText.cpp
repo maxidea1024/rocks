@@ -404,10 +404,16 @@ void InlineEditableText::ObservePress(const PointerEvent& event) noexcept {
 
     switch (event.type) {
     case PointerEventType::Move: {
-        // 누른 채 끌기 시작하면 예약을 버린다(UE OnDragOver).
-        const float threshold =
-            pressSource_ == PointerSource::Touch ? TouchDragThreshold : PointerDragThreshold;
-        if ((event.position - pressPosition_).Length() > threshold) {
+        // 누른 채 끌기 시작하면 예약을 버린다(UE OnDragOver). 목록의 터치 팬은 요소 좌표로 같은
+        // 거리에서 시작하므로 화면과 요소 좌표 가운데 큰 쪽으로 잰다.
+        float moved = (event.position - pressPosition_).Length();
+        AffineTransform2D inverse;
+        if (GetGeometry().render.TryInverse(inverse)) {
+            const Vec2 local = inverse.Apply(event.position) - inverse.Apply(pressPosition_);
+            moved = math::Max(moved, local.Length());
+        }
+
+        if (moved > PointerDragThreshold) {
             CancelPendingEnter();
         }
 

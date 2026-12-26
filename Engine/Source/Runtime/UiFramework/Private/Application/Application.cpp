@@ -1806,6 +1806,7 @@ void Application::CancelAllPointers() noexcept {
         ReleaseCapture(captures_[0].source, captures_[0].userId, captures_[0].pointerId);
     }
 
+    ReleaseTouchHover();
     cancelling_ = false;
     DrainDeferredReleases();
 }
@@ -1827,13 +1828,8 @@ void Application::CancelPointers(PointerSource source) noexcept {
     }
 
     // 끊긴 손가락은 hover도 없다. 커서는 자리에 남으므로 그대로 둔다(20.14절).
-    for (usize i = 0; source == PointerSource::Touch && i < hover_.Size();) {
-        if (hover_[i].source == source) {
-            ReleaseHover(i);
-            i = 0;
-        } else {
-            ++i;
-        }
+    if (source == PointerSource::Touch) {
+        ReleaseTouchHover();
     }
 
     cancelling_ = false;
@@ -2114,9 +2110,11 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
         const uint64 previousHoverVersion = hoverVersion_;
         // capture 중에는 captor 경로(captor와 조상)에 든 요소만 들어옴·나감을 받는다(UE
         // RoutePointerMoveEvent 5800–5832행). 두 경로 모두 루트에서 이어지므로 겹치는 부분은 맞은
-        // 요소와 captor의 가장 깊은 공통 조상까지다.
+        // 요소와 captor의 가장 깊은 공통 조상까지다. 목록처럼 터치 팬을 기다리려고 자손 대신 잡은
+        // capture는 UE에 없다. 팬이 시작될 때까지 captor 안에서는 맞은 요소를 그대로 쓴다(20.18절).
         Element* hovered = hit;
-        if (captured) {
+        const bool waitsForPan = allowTouchPan && event.source == PointerSource::Touch;
+        if (captured && !(waitsForPan && hovered && hovered->IsWithin(*captured))) {
             while (hovered && !captured->IsWithin(*hovered)) {
                 hovered = hovered->Parent();
             }

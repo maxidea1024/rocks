@@ -436,9 +436,12 @@ TEST(UiFramework_DragDetectThreshold) {
     REQUIRE(bench.Pointer(PointerEventType::Move, DragPressPoint + Vec2{8, 0}, 0,
                           input::MouseButton::Left, PointerSource::Touch, 3));
     CHECK(bench.source->detected == 1);
+    CHECK(bench.app.IsHovered(*bench.source));
     REQUIRE(bench.Pointer(PointerEventType::Move, DragPressPoint + Vec2{11, 0}, 0,
                           input::MouseButton::Left, PointerSource::Touch, 3));
     CHECK(bench.source->detected == 2 && bench.app.IsDragging(0));
+    // 끌기를 시작한 손가락의 hover는 끝난다(20.18절).
+    CHECK(!bench.app.IsHovered(*bench.source));
     bench.app.CancelDrag(0);
 
     // detectDrag 없는 누름은 감지하지 않는다.

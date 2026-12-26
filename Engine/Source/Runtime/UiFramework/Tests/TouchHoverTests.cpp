@@ -72,11 +72,16 @@ public:
     void OnMouseLeave(uint32 user) noexcept override {
         Frame::OnMouseLeave(user);
         Note('-');
+        // 통지 안에서 다른 포인터의 입력을 끊는다(재진입 시험).
+        if (cutTouchOnLeave) {
+            cutTouchOnLeave->CancelPointers(PointerSource::Touch);
+        }
     }
 
     bool captures = false;
     bool consumesPreview = false;
     HorizontalStack* removeOnDown = nullptr;
+    Application* cutTouchOnLeave = nullptr;
 
 private:
     void Note(char what) noexcept {
@@ -264,6 +269,34 @@ TEST(UiFramework_TouchHoverEndsWithoutTheRelease) {
     CHECK(bench.Took("A-"));
     CHECK(bench.app.IsHovered(*bench.second) && !bench.app.IsHovered(*bench.first));
     bench.app.RemoveInputPreprocessor(watch.Value());
+}
+
+TEST(UiFramework_TouchHoverKeepsUsersApartAndFinishesNotices) {
+    using namespace touch_hover_tests_file;
+    SystemAllocator allocator;
+    Bench bench(allocator);
+    REQUIRE(bench.Make());
+    // 다른 사용자의 손가락은 따로 들어오고 나간다.
+    REQUIRE(bench.Touch(PointerEventType::Down, OverFirst));
+    REQUIRE(bench.app.RoutePointer(
+        {PointerEventType::Down, OverFirst, Finger, 1, PointerSource::Touch}));
+    CHECK(bench.Took("AdA+AdA+"));
+    REQUIRE(
+        bench.app.RoutePointer({PointerEventType::Up, OverFirst, Finger, 1, PointerSource::Touch}));
+    CHECK(bench.Took("AuA-"));
+    CHECK(bench.app.IsHovered(*bench.first, 0) && !bench.app.IsHovered(*bench.first, 1));
+    REQUIRE(bench.Touch(PointerEventType::Up, OverFirst));
+    bench.log.Clear();
+
+    // 나감 통지가 다른 포인터의 hover를 지워도 짝이 남거나 겹치지 않는다.
+    bench.first->cutTouchOnLeave = &bench.app;
+    REQUIRE(bench.Mouse(PointerEventType::Move, OverFirst));
+    REQUIRE(bench.Touch(PointerEventType::Down, OverSecond));
+    CHECK(bench.Took("A+AmBdB+"));
+    REQUIRE(bench.Mouse(PointerEventType::Move, OverSecond));
+    CHECK(bench.app.IsHovered(*bench.second) && !bench.app.IsHovered(*bench.first));
+    // B는 손가락이 먼저 들어왔고 커서가 이어받았으므로 통지가 더 없다.
+    CHECK(bench.Took("A-Bm"));
 }
 
 TEST(UiFramework_TouchPanLeavesThePressedButton) {
