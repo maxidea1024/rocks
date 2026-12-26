@@ -8,6 +8,10 @@
       "source": "Script World Context",
       "context": "rocks::ScriptWorldContext DisplayName"
     },
+    "0e7aafa9-c633-6a19-4c58-c5c3f8c90eaf": {
+      "source": "Script World System",
+      "context": "rocks::ScriptWorldSystem DisplayName"
+    },
     "16432589-3309-fe19-4155-9fd717458e00": {
       "source": "Script Physics System",
       "context": "rocks::ScriptPhysicsSystem DisplayName"
