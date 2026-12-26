@@ -6,22 +6,22 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
+#include <ProceduralMesh/RuntimeCollisionShape.h>
 #include <WorldIntegration/Components/MeshComponent.h>
 
 namespace rocks {
 
 class PhysicsScene;
 class RuntimeCollisionCookSubsystem;
-struct RuntimeCollisionShape;
 
 // 실행 중에 바뀌는 메시로 충돌하는 컴포넌트의 기반이다(Docs/Design/DynamicMesh 4.3·4.6·6.5절).
 // ProceduralMeshComponent와 DynamicMeshComponent가 상속한다. 파생 클래스는 지금 메시의 충돌 형상을
 // 만드는 법만 알려 주고, 이 클래스가 형상을 body에 넣고, 위치만 바뀌면 정점만 보내고, 큰 형상을
 // 작업 스레드에 맡긴다.
 //
-// 새 컴포넌트를 만들 때: 아래 두 순수 가상 함수를 쓰고, 메시를 바꾼 뒤 UpdateCollisionShape를
-// 부른다. 메시가 필드로 바뀌는 자리(Apply)에서는 DropCollisionShape를 부르고 Rebuild 편집 효과를
-// 미룬다.
+// 새 컴포넌트를 만들 때: 아래 두 순수 가상 함수와 NumMaterials를 쓰고, 메시를 바꾼 뒤
+// UpdateCollisionShape를 부른다. 메시가 필드로 바뀌는 자리(Apply)에서는 DropCollisionShape를 부르고
+// Rebuild 편집 효과를 미룬다.
 //
 // 오류: 충돌 형상을 만들지 못한 것은 오류가 아니다. 앞 형상이 남고 Warning으로 알린다. 물리가
 // 형상을 거부하면 body 없이 두고 Error로 알린다.
@@ -66,16 +66,19 @@ public:
 protected:
     // 메시를 바꾼 뒤 충돌에서 다시 만들 것이다.
     enum class CollisionChange : uint8 {
+        // 충돌 원소가 그대로다. 삼각형을 충돌에 넣지 않은 메시를 바꾼 때도 이것이다.
         None,
-        // 충돌 삼각형은 그대로이고 위치만 바뀌었다.
+        // 삼각형 메시 원소의 정점 위치만 바뀌었다. 정점의 수와 차례, 면, 면의 재질 슬롯은 그대로다.
         Vertices,
+        // 그 밖의 모든 변경이다.
         Shape
     };
 
     // 지금 메시의 충돌 원소를 shape.elements에 더한다. 삼각형 메시 원소는 많아야 하나이고 마지막에
-    // 둔다. 삼각형의 재질 슬롯은 shape.slotCount보다 작아야 한다. 충돌할 것이 없으면 더하지 않는다.
-    // 원소의 메모리는 shape.elements의 allocator에서 받는다. 작업 스레드도 이 형상을 읽으므로 이
-    // 컴포넌트의 값을 가리키면 안 된다. 오류: 할당 실패, Overflow.
+    // 두며, BodyShapeElement::DeformableTriangleMesh로 만든다(다른 것은 정점만 보낼 수 없다).
+    // 삼각형의 재질 슬롯은 shape.slotCount(부를 때의 NumMaterials)보다 작아야 한다. 충돌할 것이
+    // 없으면 더하지 않는다. 원소의 메모리는 shape.elements의 allocator에서 받는다. 작업 스레드도 이
+    // 형상을 읽으므로 이 컴포넌트의 값을 가리키면 안 된다. 오류: 할당 실패, Overflow.
     virtual Result<void> BuildCollisionShape(RuntimeCollisionShape& shape) const noexcept = 0;
     // 삼각형 메시 원소의 정점을 BuildCollisionShape와 같은 차례로 더한다. 오류: 위와 같다.
     virtual Result<void> AppendCollisionVertices(Array<Vec3d>& vertices) const noexcept = 0;
@@ -88,6 +91,11 @@ protected:
     // body가 쓰는 형상이다. 메시를 바꾼 뒤 새 형상을 기다리는 동안에는 앞 형상이다. 없으면 지금
     // 값으로 만든다. 첫 작업을 기다리거나 만들지 못하면 null이다.
     const RuntimeCollisionShape* BodyCollisionShape() const noexcept;
+
+    // 위와 같고, 없을 때 만들지 않는다. 바뀐 메시를 body의 형상과 견줄 때 쓴다.
+    const RuntimeCollisionShape* CurrentCollisionShape() const noexcept {
+        return collisionShape_.Get();
+    }
 
     Result<void> OnRegister() noexcept override;
     void OnUnregister() noexcept override;

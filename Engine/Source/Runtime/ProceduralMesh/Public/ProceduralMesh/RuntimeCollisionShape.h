@@ -11,11 +11,11 @@ namespace rocks {
 
 // 실행 중에 바뀌는 메시의 충돌 형상이다(Docs/Design/DynamicMesh 4.6절): 단순 충돌 원소들과,
 // 삼각형이 있으면 마지막의 메시 원소 하나. 메시가 바뀐 뒤에도 body는 새 형상이 준비될 때까지 이것을
-// 쓴다. RuntimeCollisionMeshComponent::BuildCollisionShape가 elements만 채운다. 나머지는 기반이
-// 쓴다.
+// 쓴다. RuntimeCollisionMeshComponent::BuildCollisionShape가 elements와 faceIds만 채운다. 나머지는
+// 기반이 쓴다.
 struct RuntimeCollisionShape {
     explicit RuntimeCollisionShape(Allocator& allocator) noexcept
-        : elements(allocator), movedVertices(allocator) {
+        : elements(allocator), faceIds(allocator), movedVertices(allocator) {
     }
 
     // 삼각형이 없으면 null이다.
@@ -24,6 +24,9 @@ struct RuntimeCollisionShape {
     }
 
     Array<BodyShapeElement> elements;
+    // 삼각형 메시의 면마다 파생 클래스가 붙인 번호다. 맞은 면에서 제 메시의 삼각형을 찾을 때 쓴다.
+    // 쓰지 않는 파생 클래스는 비워 둔다.
+    Array<uint32> faceIds;
     // 만들 때의 머티리얼 슬롯 수다. 삼각형의 재질 슬롯은 모두 이보다 작다.
     usize slotCount = 0;
     // body에 정점만 보낸 뒤의 정점이다. 비었으면 원소의 정점이 그대로다. 매 프레임 바꾸는 메시가

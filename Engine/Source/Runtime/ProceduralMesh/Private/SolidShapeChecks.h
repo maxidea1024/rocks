@@ -14,6 +14,9 @@ namespace rocks::detail {
 inline constexpr usize MinConvexPoints = 4;
 inline constexpr usize MaxConvexPoints = 65535;
 
+// 물리 엔진이 버리지 않을 만큼 넓은 삼각형이면 true다.
+bool HasArea(const Vec3d& a, const Vec3d& b, const Vec3d& c) noexcept;
+
 // 넓이가 있는 삼각형이 하나라도 있으면 true다. 번호와 위치는 온전해야 한다.
 bool HasSurface(const ProceduralMeshSection& section) noexcept;
 

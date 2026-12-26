@@ -12,5 +12,6 @@ public sealed class DynamicMeshFramework : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // ObjectRuntime: the reflected types. ProceduralMesh: its sections and the collision base class. WorldIntegration: the scene mesh and MeshComponent.
-    protected override string[] PublicDependencies => ["DynamicMesh", "MeshSource", "ObjectRuntime", "ProceduralMesh", "WorldIntegration"];
+    // PhysicsAssets: the simple collision shapes.
+    protected override string[] PublicDependencies => ["DynamicMesh", "MeshSource", "ObjectRuntime", "PhysicsAssets", "ProceduralMesh", "WorldIntegration"];
 }

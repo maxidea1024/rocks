@@ -17,10 +17,12 @@
 #include <DynamicMeshFramework/DynamicMeshBlock.h>
 #include <DynamicMeshFramework/DynamicMeshColorMode.h>
 #include <DynamicMeshFramework/DynamicMeshDrawOptions.h>
+#include <DynamicMeshFramework/DynamicMeshSimpleCollision.h>
 #include <DynamicMeshFramework/DynamicMeshTangentMode.h>
 #include <DynamicMeshFramework/DynamicMeshVertexColorSpace.h>
 #include <Meta/Annotations.h>
 #include <Object/AssetId.h>
+#include <PhysicsAssets/SimpleCollision.h>
 #include <ProceduralMesh/RuntimeCollisionMeshComponent.h>
 
 namespace rocks {
@@ -30,8 +32,8 @@ class DynamicMeshDrawing;
 }
 
 // 편집할 수 있는 메시 하나를 그리는 컴포넌트다(UE UDynamicMeshComponent — Docs/Design/DynamicMesh
-// 6장). EditMesh로 메시를 고치면 저장 값, 경계, 그림이 따라온다. 무엇을 고쳤는지 알리지 않아도
-// 된다. 구간의 배열을 통째로 넣기만 하는 메시에는 ProceduralMeshComponent가 가볍다.
+// 6장). EditMesh로 메시를 고치면 저장 값, 경계, 그림, 충돌이 따라온다. 무엇을 고쳤는지 알리지
+// 않아도 된다. 구간의 배열을 통째로 넣기만 하는 메시에는 ProceduralMeshComponent가 가볍다.
 //
 // 사용 예(드릴이 닿은 자리의 바위를 깎는다):
 //   world.With<DynamicMeshComponent>(rock, [&](DynamicMeshComponent& component) noexcept {
@@ -44,6 +46,10 @@ class DynamicMeshDrawing;
 // 그리기: 삼각형이 쓰는 머티리얼 번호마다 구간 하나다. 번호가 머티리얼 슬롯이다(SetMaterial).
 // 위치나 속성만 고치면 정점 값만 GPU로 보낸다. 삼각형이나 머티리얼 번호가 바뀌면 그 프레임에
 // 메시를 새로 만든다.
+//
+// 충돌: 처음에는 부딪치지 않는다(profile NoCollision). 메시의 삼각형으로 부딪치려면 profile을
+// 정하고 SetComplexAsSimpleCollision(true)를 부른다. 삼각형은 움직이는 body에서 부딪치지 못하므로,
+// 물리로 움직이려면 단순 형상도 넣는다(SetSimpleCollision).
 //
 // 비용: 편집마다 메시를 한 번 훑고 저장 값을 다시 만든다. 여러 군데를 고칠 때는 EditMesh 한 번에
 // 모은다. 프레임마다 정점을 모두 움직이는 큰 메시에는 ProceduralMeshComponent를 쓴다.
@@ -215,6 +221,66 @@ public:
     // FastNotifySecondaryTrianglesChanged). 메시를 고치면 저절로 다시 부른다.
     void RefreshDrawing() noexcept;
 
+    // --- 충돌 ---
+
+    bool UsesComplexCollision() const noexcept {
+        return complexCollision_;
+    }
+
+    // 메시의 삼각형으로 충돌 메시를 만든다(기본 거짓 — UE bEnableComplexCollision). 어떤 질의가
+    // 그것을 보는지는 SetCollisionComplexity가 정한다. 넓이가 없는 삼각형은 뺀다. 삼각형이
+    // dynamic_mesh.max_collision_triangles보다 많으면 만들지 않고 Warning을 남긴다.
+    void SetComplexCollision(bool enabled) noexcept;
+
+    CollisionComplexity Complexity() const noexcept {
+        return collisionComplexity_;
+    }
+
+    // 단순 질의와 complex 질의가 무엇을 보는지다(기본 SimpleAsComplex — UE CollisionType).
+    // SimpleAsComplex에서는 단순 형상이 하나라도 있으면 삼각형을 만들지 않는다.
+    void SetCollisionComplexity(CollisionComplexity complexity) noexcept;
+
+    // 켜면 모든 질의가 메시의 삼각형을 본다. 끄면 삼각형을 쓰지 않는다(UE
+    // SetComplexAsSimpleCollisionEnabled). 위의 둘을 함께 바꾼다.
+    //
+    // 사용 예(깎을 수 있는 바위):
+    //   REQUIRE(rock.SetCollisionProfileName("BlockAll"));
+    //   rock.SetComplexAsSimpleCollision(true);
+    void SetComplexAsSimpleCollision(bool enabled) noexcept;
+
+    // 단순 충돌 형상들이다.
+    const DynamicMeshSimpleCollision& SimpleShapes() const noexcept {
+        return simpleCollision_;
+    }
+
+    // 단순 충돌 형상을 통째로 바꾼다(UE SetSimpleCollisionShapes). 실패하면 그대로다. 오류: 쓸 수
+    // 없는 형상이 있으면 InvalidArgument(크기가 0 이하, 부피가 없는 볼록체), 형상이 너무 많으면
+    // CapacityExceeded, 할당 실패, 필드 통지를 낼 수 없는 문맥이면 그 오류다.
+    Result<void> SetSimpleCollision(const DynamicMeshSimpleCollision& shapes) noexcept;
+    Result<void> ClearSimpleCollision() noexcept;
+
+    bool DefersCollisionUpdates() const noexcept {
+        return deferCollisionUpdates_;
+    }
+
+    // 켜면 메시나 충돌 설정을 바꿔도 UpdateCollision을 부를 때까지 앞 형상으로 부딪친다(기본 거짓 —
+    // UE bDeferCollisionUpdates). 끄면 미룬 것을 바로 만든다. 편집기의 편집과 되돌리기는 미루지
+    // 않는다. 켜기 전에 부탁한 비동기 작업도 끝나면 들어간다.
+    void SetDeferCollisionUpdates(bool enabled) noexcept;
+    // 위와 같고 저장하지 않는다(UE SetTransientDeferCollisionUpdates). 편집 도구가 끄는 동안 쓴다.
+    // 둘 중 하나라도 켜져 있으면 미룬다.
+    void HoldCollisionUpdates(bool hold) noexcept;
+    // 미룬 충돌을 지금 메시로 맞춘다. 미룬 것이 없으면 아무 일도 하지 않는다. 비동기 충돌이면
+    // 작업을 부탁한다.
+    void UpdateCollision() noexcept;
+
+    // 맞은 면(HitResult::faceIndex)을 메시의 삼각형 번호로 바꾼다. 삼각형을 맞힌 것이 아니거나, 앞
+    // 형상으로 부딪치는 동안 메시에서 지운 삼각형이면 -1이다.
+    //
+    // 사용 예(드릴이 맞은 삼각형부터 깎는다. 질의는 returnFaceIndex를 켠다):
+    //   const int32 triangle = rock.TriangleFromCollisionFace(hit.faceIndex);
+    int32 TriangleFromCollisionFace(int32 face) const noexcept;
+
 protected:
     Result<void> BuildCollisionShape(RuntimeCollisionShape& shape) const noexcept override;
     Result<void> AppendCollisionVertices(Array<Vec3d>& vertices) const noexcept override;
@@ -245,6 +311,18 @@ private:
         usize usedMaterials = 0;
     };
 
+    // 충돌에 아직 반영하지 않은 변경이다. 뒤로 갈수록 많이 바뀐 것이다.
+    enum class CollisionDue : uint8 {
+        None,
+        // 법선이나 머티리얼 번호 같은 속성
+        Attributes,
+        Positions,
+        // 정점이나 삼각형의 번호와 이웃
+        Topology,
+        // 충돌 설정이나 단순 형상
+        Settings
+    };
+
     // 메시를 고칠 준비를 한다. 성공하면 FinishEdit를 꼭 부른다.
     Result<void> BeginEdit() noexcept;
     // BeginEdit 뒤에 바뀐 것이 있으면 컴포넌트를 맞추고 알린다.
@@ -270,6 +348,22 @@ private:
     void SyncDrawOptions() noexcept;
     void ShowSecondarySections() noexcept;
     void SetRenderMaterialValue(AssetId& target, AssetId material) noexcept;
+
+    // 바뀐 것을 적고, 미루지 않으면 바로 맞춘다.
+    void NoteCollisionChange(CollisionDue due) noexcept;
+    CollisionChange CollisionChangeFor(CollisionDue due) const noexcept;
+    // 메시의 삼각형을 충돌에 넣는지다.
+    bool WantsCollisionFaces() const noexcept;
+    bool FitsCollisionLimit(usize triangles) const noexcept;
+    void ReportCollisionLimit() const noexcept;
+    Result<void> AppendCollisionShapes(RuntimeCollisionShape& shape,
+                                       CollisionComplexity complexity) const noexcept;
+    void CommitSimpleCollision() noexcept;
+    // complexCollision, collisionComplexity, simpleCollision의 Apply다.
+    void OnCollisionSettingAssigned() noexcept;
+    // deferCollisionUpdates의 Apply다.
+    void OnDeferCollisionAssigned() noexcept;
+
     // mesh의 Apply다.
     void OnMeshAssigned() noexcept;
 
@@ -309,6 +403,31 @@ private:
     DynamicMeshVertexColorSpace vertexColorSpace_ = DynamicMeshVertexColorSpace::Unchanged;
     ROCKS_SETTER(AssignVertexColorSpace, vertexColorSpace_)
 
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnCollisionSettingAssigned",
+                   Name = "complexCollision", Edit, Category = "Collision",
+                   DisplayName = "Complex Collision",
+                   Help = "Builds a collision mesh from the triangles.")
+    bool complexCollision_ = false;
+    ROCKS_SETTER(AssignComplexCollision, complexCollision_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnCollisionSettingAssigned",
+                   Name = "collisionComplexity", Edit, Category = "Collision",
+                   DisplayName = "Collision Complexity",
+                   Help = "Which queries hit the simple shapes and which hit the triangles.")
+    CollisionComplexity collisionComplexity_ = CollisionComplexity::SimpleAsComplex;
+    ROCKS_SETTER(AssignCollisionComplexity, collisionComplexity_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnCollisionSettingAssigned", Name = "simpleCollision",
+                   Edit, Category = "Collision", DisplayName = "Simple Collision",
+                   Help = "The boxes, spheres, capsules and convexes that collide.")
+    DynamicMeshSimpleCollision simpleCollision_;
+    ROCKS_SETTER(AssignSimpleCollision, simpleCollision_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnDeferCollisionAssigned",
+                   Name = "deferCollisionUpdates", Edit, Category = "Collision",
+                   DisplayName = "Defer Collision Updates",
+                   Help = "Keeps the previous collision after a mesh edit until UpdateCollision is "
+                          "called.")
+    bool deferCollisionUpdates_ = false;
+    ROCKS_SETTER(AssignDeferCollisionUpdates, deferCollisionUpdates_)
+
     // blocks_를 읽은 메시다. 필요할 때 읽는다.
     ROCKS_NATIVE() mutable DynamicMesh mesh_;
     // blocks_가 mesh_보다 새것이다. 만들 때는 읽어 온 값이 있을 수 있어 참이다.
@@ -327,6 +446,13 @@ private:
     ROCKS_NATIVE() uint64 editTopologyVersion_ = 0;
     ROCKS_NATIVE() uint64 editAttributeVersion_ = 0;
     ROCKS_NATIVE() uint64 contentRevision_ = 0;
+
+    ROCKS_NATIVE() CollisionDue collisionDue_ = CollisionDue::None;
+    ROCKS_NATIVE() bool holdCollisionUpdates_ = false;
+    // 삼각형이 너무 많다고 알렸다. 상한 안으로 돌아오면 지운다.
+    ROCKS_NATIVE() mutable bool collisionLimitReported_ = false;
+    // 쓸 수 없는 단순 형상이 있다고 알렸다. 형상을 바꾸면 지운다.
+    ROCKS_NATIVE() mutable bool badShapesReported_ = false;
 
     // 장면에 그리는 동안만 있다. 숨거나 등록을 풀면 놓는다.
     ROCKS_NATIVE() UniquePtr<detail::DynamicMeshDrawing> drawing_;

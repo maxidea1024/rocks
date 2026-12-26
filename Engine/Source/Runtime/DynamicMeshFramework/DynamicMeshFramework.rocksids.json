@@ -17,8 +17,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::DynamicMeshComponent::collisionComplexity_",
+      "id": "4b5408d8c62646ca9684ee80bdb2eba4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::DynamicMeshComponent::colorOverride_",
       "id": "b1ede3f76a2c45138c333349460463bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DynamicMeshComponent::complexCollision_",
+      "id": "f33337e58aec43bc8bd15f3c8e527f01",
       "aliases": [],
       "retired": false
     },
@@ -31,8 +45,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::DynamicMeshComponent::deferCollisionUpdates_",
+      "id": "20cdca658eea419c9cc991ffcea44f45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::DynamicMeshComponent::flatShading_",
       "id": "f6bbe771635b4de19a72fdec57423794",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DynamicMeshComponent::simpleCollision_",
+      "id": "d1881c052b594a3ab6acd92ac6e6a0cc",
       "aliases": [],
       "retired": false
     },
@@ -58,6 +86,48 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::DynamicMeshSimpleCollision::boxes",
+      "id": "0f54f754870a45e4b609d1ac7a2753f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DynamicMeshSimpleCollision::capsules",
+      "id": "7ec2d604c34f4d998ce4c0c09d766393",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DynamicMeshSimpleCollision::convexes",
+      "id": "d8125d917c8743448cee7f7d70a7bb49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DynamicMeshSimpleCollision::cylinders",
+      "id": "870b01532e4c4d0fb9c13a928d3b0a43",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DynamicMeshSimpleCollision::spheres",
+      "id": "7f4ec896d78c4691ae533a2bf3cdda79",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DynamicMeshSimpleCollision::taperedCapsules",
+      "id": "4ed2753f20944a8fb4ca20967e72342f",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::DynamicMeshBlock",
       "id": "ba992daefb8f4bcd8a998769a2758f8c",
@@ -75,6 +145,13 @@
       "kind": "type",
       "name": "rocks::DynamicMeshComponent",
       "id": "2350ef14c33342ac9c861ad274012b8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::DynamicMeshSimpleCollision",
+      "id": "821e251e90c64b9d981836ea6c0838e2",
       "aliases": [],
       "retired": false
     },

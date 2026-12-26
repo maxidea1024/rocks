@@ -5,16 +5,13 @@
 #include <Core/Move.h>
 #include <ProceduralMesh/ProceduralMeshComponent.generated.h>
 #include <ProceduralMesh/ProceduralMeshComponent.h>
+#include <ProceduralMesh/RuntimeCollisionConvex.h>
 #include <ProceduralMesh/RuntimeCollisionShape.h>
 #include <World/Physics/BodyShapeElement.h>
-#include <World/Physics/ConvexHullPoints.h>
 #include <World/Physics/TriangleMeshData.h>
 
 namespace rocks {
 namespace {
-
-static_assert(detail::MinConvexPoints == ConvexHullMinPoints,
-              "the convex check must use the smallest hull of the physics scene");
 
 // 삼각형 메시가 원소 하나를 쓴다.
 static_assert(ProceduralMeshComponent::MaxCollisionConvexes == BodyGeometryMaxElements - 1,
@@ -27,23 +24,6 @@ Result<void> AppendConvexCopy(Span<const Vec3> points,
         return appended;
     }
     return convexes.TryPushBack(Move(convex));
-}
-
-Result<SharedPtr<ConvexHullPoints>> MakeHullPoints(Span<const Vec3> points,
-                                                   Allocator& allocator) noexcept {
-    auto hull = SharedPtr<ConvexHullPoints>::TryMake(allocator, allocator);
-    if (!hull) {
-        return hull;
-    }
-    if (auto reserved = hull.Value()->points.TryReserve(points.Size()); !reserved) {
-        return Result<SharedPtr<ConvexHullPoints>>::Failure(reserved.Error());
-    }
-    for (const Vec3& point : points) {
-        // 자리를 앞에서 잡았으므로 실패하지 않는다.
-        (void)hull.Value()->points.TryPushBack(Vec3d(point));
-    }
-
-    return hull;
 }
 
 } // namespace
@@ -240,12 +220,12 @@ ProceduralMeshComponent::AppendCollisionHulls(RuntimeCollisionShape& shape) cons
             continue;
         }
 
-        auto hull = MakeHullPoints(convex.points.View(), shape.elements.GetAllocator());
+        auto hull = MakeCollisionConvexElement(convex.points.View(), shape.elements.GetAllocator());
         if (!hull) {
             return Result<void>::Failure(hull.Error());
         }
 
-        BodyShapeElement element = BodyShapeElement::RuntimeConvex(Move(hull.Value()));
+        BodyShapeElement element = Move(hull.Value());
         element.complexQuery = false;
         // 삼각형은 움직이는 body에서 부딪치지 못하므로 그때만 볼록체가 대신한다(정적 메시와 같다).
         element.motionRule =

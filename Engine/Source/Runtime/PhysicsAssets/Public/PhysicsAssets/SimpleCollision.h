@@ -263,6 +263,14 @@ ROCKS_PHYSICSASSETS_API Result<void>
 ValidateSimpleCollision(const SimpleCollision& collision,
                         CollisionDiagnostic* failure = nullptr) noexcept;
 
+// 형상 하나가 위의 값 규칙을 지키는지다(크기 > 0, 길이 ≥ 0, 모든 값이 유한). 형상을 에셋이 아닌
+// 곳에 담는 쪽이 하나씩 가릴 때 쓴다.
+ROCKS_PHYSICSASSETS_API bool IsValidCollisionShape(const CollisionSphere& shape) noexcept;
+ROCKS_PHYSICSASSETS_API bool IsValidCollisionShape(const CollisionBox& shape) noexcept;
+ROCKS_PHYSICSASSETS_API bool IsValidCollisionShape(const CollisionCapsule& shape) noexcept;
+ROCKS_PHYSICSASSETS_API bool IsValidCollisionShape(const CollisionTaperedCapsule& shape) noexcept;
+ROCKS_PHYSICSASSETS_API bool IsValidCollisionShape(const CollisionCylinder& shape) noexcept;
+
 // geometry가 4.8절 3의 점·index 규칙을 지키는지 본다(점 수, 점 유한, index 수, 범위, 삼각형 수).
 // 오류: InvalidCollisionData·InvalidArgument(점 수 상한만 CapacityExceeded)와
 // issue·related다(shape는 Convex, index는 CollisionNoIndex — 호출자가 채운다).

@@ -1,5 +1,5 @@
 // 편집 메시 컴포넌트의 편집, 저장 값, 경계, 머티리얼이다(Docs/Design/DynamicMesh 6.2·6.3절).
-// 그리기는 DynamicMeshComponentDrawing.cpp에 있다.
+// 그리기는 DynamicMeshComponentDrawing.cpp, 충돌은 DynamicMeshComponentCollision.cpp에 있다.
 #include "DynamicMeshBlocks.h"
 #include "DynamicMeshDrawing.h"
 #include "DynamicMeshLog.h"
@@ -15,7 +15,8 @@
 namespace rocks {
 
 DynamicMeshComponent::DynamicMeshComponent(Allocator& allocator) noexcept
-    : RuntimeCollisionMeshComponent(allocator), blocks_(allocator), mesh_(allocator) {
+    : RuntimeCollisionMeshComponent(allocator), blocks_(allocator), simpleCollision_(allocator),
+      mesh_(allocator) {
 }
 
 DynamicMeshComponent::~DynamicMeshComponent() noexcept = default;
@@ -84,8 +85,8 @@ Result<void> DynamicMeshComponent::BeginEdit() noexcept {
 
 void DynamicMeshComponent::FinishEdit() noexcept {
     editing_ = false;
-    const bool moved = mesh_.ShapeVersion() != editShapeVersion_ ||
-                       mesh_.TopologyVersion() != editTopologyVersion_;
+    const bool relinked = mesh_.TopologyVersion() != editTopologyVersion_;
+    const bool moved = relinked || mesh_.ShapeVersion() != editShapeVersion_;
     if (!moved && mesh_.AttributeVersion() == editAttributeVersion_) {
         return;
     }
@@ -108,6 +109,9 @@ void DynamicMeshComponent::FinishEdit() noexcept {
     }
 
     UpdateDrawing();
+    NoteCollisionChange(relinked ? CollisionDue::Topology
+                        : moved  ? CollisionDue::Positions
+                                 : CollisionDue::Attributes);
     if (auto notified = NotifyChanged<&DynamicMeshComponent::blocks_>(); !notified) {
         WarnFieldNotify(notified.Error());
     }
@@ -205,21 +209,10 @@ bool DynamicMeshComponent::TryLocalBounds(ComponentBounds& local) const noexcept
     return true;
 }
 
-Result<void>
-DynamicMeshComponent::BuildCollisionShape(RuntimeCollisionShape& shape) const noexcept {
-    // 충돌은 다음 단계에서 넣는다(6.5절).
-    static_cast<void>(shape);
-    return Result<void>::Success();
-}
-
-Result<void> DynamicMeshComponent::AppendCollisionVertices(Array<Vec3d>& vertices) const noexcept {
-    static_cast<void>(vertices);
-    return Result<void>::Success();
-}
-
 Result<void> DynamicMeshComponent::OnRegister() noexcept {
-    // 등록 밖에서 바뀐 값을 그린다.
+    // 등록 밖에서 바뀐 값을 그린다. body도 지금 값으로 만든다.
     drawStale_ = true;
+    collisionDue_ = CollisionDue::None;
     InvalidateBounds();
     return RuntimeCollisionMeshComponent::OnRegister();
 }
@@ -244,6 +237,8 @@ void DynamicMeshComponent::ApplyEditEffects(uint16 effects) noexcept {
     if ((effects & EditEffectBit(EditEffect::Rebuild)) != 0) {
         InvalidateBounds();
         RebuildDrawing();
+        // 기반이 body를 지금 값으로 다시 만든다.
+        collisionDue_ = CollisionDue::None;
     }
 
     RuntimeCollisionMeshComponent::ApplyEditEffects(effects);

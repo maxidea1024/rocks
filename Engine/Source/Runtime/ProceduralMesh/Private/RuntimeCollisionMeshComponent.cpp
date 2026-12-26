@@ -312,6 +312,11 @@ Result<void> RuntimeCollisionMeshComponent::SendCollisionVertices(PhysicsScene& 
         return gathered;
     }
 
+    // 파생 클래스의 면이 body의 것과 다르다. 정점만 보내면 그 뒤로도 앞 형상이 남는다.
+    if (vertices.Size() != collisionShape_->Triangles()->vertices.Size()) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
     if (auto sent = scene.ReplaceDeformableVertices(BodyHandle(), vertices.View()); !sent) {
         return sent;
     }
@@ -344,6 +349,11 @@ void RuntimeCollisionMeshComponent::MoveCollisionVertices() noexcept {
     }
 
     const Result<void> moved = SendCollisionVertices(*scene);
+    if (!moved && moved.Error() == ErrorCode::TypeMismatch) {
+        RefreshCollision();
+        return;
+    }
+
     if (moved) {
         vertexMoveFailed_ = false;
     } else if (!vertexMoveFailed_) {
