@@ -25,6 +25,7 @@ using editor::AssetBrowserDeleteChoice;
 using editor::AssetBrowserFailureKind;
 using editor::AssetBrowserFolder;
 using editor::AssetBrowserImportAnswer;
+using editor::AssetBrowserImportOptionsAnswer;
 using editor::AssetBrowserModel;
 using editor::AssetBrowserNoFolder;
 using editor::IsAssetBrowserWritablePath;
@@ -76,6 +77,12 @@ public:
                                ImportConflictCallback&& onAnswer) noexcept override {
         ++asked;
         (void)onAnswer.ExecuteIfBound(AssetBrowserImportAnswer{});
+    }
+
+    void ChooseImportOptions(const editor::AssetBrowserImportOptionsQuestion&,
+                             ImportOptionsCallback&& onAnswer) noexcept override {
+        ++asked;
+        (void)onAnswer.ExecuteIfBound(AssetBrowserImportOptionsAnswer{});
     }
 
     void ShowImportFailures(const editor::AssetBrowserImportFailureList&) noexcept override {

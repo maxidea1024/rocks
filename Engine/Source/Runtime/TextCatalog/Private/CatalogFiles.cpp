@@ -1382,6 +1382,10 @@ private:
             return "a number (number, plural or selectordinal)";
         case TextArgumentUse::DateTime:
             return "a date or time (date or time)";
+        case TextArgumentUse::Duration:
+            return "a duration (duration)";
+        case TextArgumentUse::Currency:
+            return "an amount of money (number, currency)";
         case TextArgumentUse::Any:
         case TextArgumentUse::Text:
             break;
@@ -1392,7 +1396,8 @@ private:
 
     static StringView SourceFieldRule(StringView field) noexcept {
         if (field == CatalogArgsField) {
-            return "an object of argument names to \"number\", \"text\" or \"date\"";
+            return "an object of argument names to \"number\", \"text\", \"date\", \"duration\" or "
+                   "\"currency\"";
         }
 
         if (field == CatalogMaxCharsField) {

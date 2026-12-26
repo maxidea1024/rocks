@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/TypeKey.h>
@@ -16,6 +17,7 @@
 #include <Plume/PlumeBoundsCalculator.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeEmitterSimSettings.h>
+#include <Plume/PlumePortRuntime.h>
 #include <Plume/PlumeRendererBoundsNames.h>
 #include <Plume/PlumeSimUserParameter.h>
 #include <Plume/PlumeSystemSimSettings.h>
@@ -32,8 +34,13 @@ namespace rocks {
 //   subsystem 기록에 둔다 — 여기서는 비어 있다).
 // - emitters: 이미터 설정(slot 차례).
 // - userParameters: User 매개변수마다 선언과 기본값(Object는 기본 객체 object — 에셋 Registry
-// handle,
-//   DataPort는 선언만이고 값은 PU15 — 10.17.4절 PU7d3a).
+//   handle, DataPort는 선언만이다 — 기본 객체는 userPortRuntimes의 실행 객체가 된다).
+// - portRuntimes·portTable: 포트 근원 차례의 실행 객체와 settings.ports가 가리키는 포인터
+//   테이블이다(Docs/Design/Plume/09-DataPorts/09.10-Pu8dPortRuntime.ko.md 9.10.7절 — Object 근원은
+//   쿠킹 portObjects로 만들고 User 근원 자리는 null).
+// - userPortRuntimes·userPorts: User 근원 차례의 기본 실행 객체(같은 이름 DataPort User 매개변수의
+//   기본 객체로 만든다)와 그 포인터 테이블이다(효과 컴포넌트 override가 없을 때 인스턴스
+//   userPorts).
 // - requireCurrentFrameData: 실효 phase 계산에 쓴다(거짓이면 ForceFirst — 8.22.6절).
 // - boundsCalculators·boundsNames: 렌더러에서 푼 경계 서술과 그 열 이름(slot마다 같은 차례 —
 //   서술의 이름 view가 boundsNames 문자열을 가리킨다, 10.14.6절).
@@ -76,11 +83,18 @@ struct ROCKS_ENGINEPLUME_API PlumeSystemRuntimeData final : ComponentAssetShared
     Array<PlumeRuntimeRibbonRenderer> ribbonRenderers;
     Array<PlumeRuntimeMeshRenderer> meshRenderers;
     Array<PlumeRuntimeLightRenderer> lightRenderers;
+    // 포트 근원 차례의 실행 객체(User 자리 null)와 settings.ports가 가리키는 테이블이다(9.10.7절).
+    Array<UniquePtr<PlumePortRuntime>> portRuntimes;
+    Array<const PlumePortRuntime*> portTable;
+    // User 근원 차례의 기본 실행 객체와 인스턴스 userPorts 기본값 테이블이다(9.10.7절).
+    Array<UniquePtr<PlumePortRuntime>> userPortRuntimes;
+    Array<const PlumePortRuntime*> userPorts;
 };
 
 // 읽은 컴파일 결과와 자산 필드로 공유 실행 데이터를 만든다(8.22.4절 변환 테이블). 자산 관리자 없이
-// 부를 수 있는 순수 변환이다. 경고(DataPort User 값 — PU15 전, 켜진 렌더러가 경계 서술을 내지 않는
-// Dynamic 경계 이미터, Sprite binding 타입 불일치)는 여기서 한 번 낸다.
+// 부를 수 있는 순수 변환이다(포트 근원이 있으면 input.registry로 포트 객체를 읽어 실행 객체를
+// 만든다 — 9.10.7절). 경고(켜진 렌더러가 경계 서술을 내지 않는 Dynamic 경계 이미터, Sprite binding
+// 타입 불일치)는 여기서 한 번 낸다.
 //
 // 사용 예:
 //   auto made = MakePlumeSystemRuntimeData(Move(compiled), input, allocator);
@@ -91,7 +105,10 @@ struct ROCKS_ENGINEPLUME_API PlumeSystemRuntimeData final : ComponentAssetShared
 // 또는 이미터 fixedBounds가 min > max·비유한 InvalidArgument, fixedTick 비유한·warmup 수 음수·
 // warmup 간격 비유한 InvalidArgument, User 매개변수 저장 형식 오류(LoadPlumeParameters와 같은
 // 코드 — 모르는 타입 NotFound, 크기·값 CorruptData, 중복 AlreadyExists 등), emitterRenderers가
-// 비었는데 판에 렌더러가 있음·수가 slot 수와 다름·null 렌더러 InvalidArgument, 할당 실패
+// 비었는데 판에 렌더러가 있음·수가 slot 수와 다름·null 렌더러 InvalidArgument, 포트 근원이 있는데
+// registry·access 없음 InvalidArgument, portObjects 수가 근원 수와 다름·Object 근원 자리 null·User
+// 근원 자리에 객체·User 근원 이름의 DataPort 매개변수나 기본 객체 없음·포트 객체 class가 근원
+// 타입과 다름 CorruptData, 포트 객체 읽기(AcquireType·Resolve)·MakeRuntime 오류, 할당 실패
 // OutOfMemory.
 ROCKS_ENGINEPLUME_API Result<SharedPtr<PlumeSystemRuntimeData>>
 MakePlumeSystemRuntimeData(PlumeCompiledSystemData&& compiled, const PlumeSystemRuntimeInput& input,
