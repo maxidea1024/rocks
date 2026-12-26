@@ -107,7 +107,7 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 - 텍스처 빌드 단계(압축, mip, 원본 검사)는 이 타입을 건너뛰고 샘플러만 푼다. 원본이 없다는 오류를 내지 않는다.
 - 값 검사 `CheckRenderTargetDesc`를 쿠킹과 실행 중 만들기가 함께 쓴다. 크기 범위, sRGB와 storage의 조합, 정수 형식과 자동 mip의 조합(만들 수 없다)을 본다. 쿠킹 진단은 `InvalidSetting`이고 `detail`이 `RenderTargetTextureIssue`의 번호다.
 - 편집하면 정리 hook(`NormalizeRenderTargetSettings`)이 크기와 층을 범위 안으로 자르고 `srgb`를 형식에 맞춘다. 함께 쓸 수 없는 조합은 고치지 않고 저장도 막지 않는다. 텍스처의 다른 설정과 같은 방식이다.
-- 만드는 길은 셋이다: 명령 `asset-new RenderTargetTexture2D /Game/…`, Strata의 새 에셋 메뉴(Texture 묶음 "Render Target"), 다른 에셋 편집기의 새로 만들기. 메뉴에서 만든 크기는 2D, 배열(층 하나), cube가 한 변 256, volume이 64다(UE `EditorFactories.cpp`의 render target factory 넷과 같다).
+- 만드는 길은 셋이다: 명령 `asset-new RenderTargetTexture2D /Game/…`, Strata의 새 에셋 메뉴(Texture 묶음. 2D는 바로, 나머지 셋은 "Render Target" 제목 아래), 다른 에셋 편집기의 새로 만들기. 메뉴에서 만든 크기는 2D, 배열(층 하나), cube가 한 변 256, volume이 64다(UE `EditorFactories.cpp`의 render target factory 넷과 같다).
 - 한 변이 2048을 넘게 바꾸면 Inspector가 메모리 크기를 경고 줄로 보인다. UE처럼 창을 띄워 묻지 않는다. 메모리 크기를 보이는 세부 배치와 함께 RT2에서 넣는다.
 
 ### 4.4 타입이나 원본을 보는 코드
@@ -119,7 +119,7 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 | `TextureTools`: `TextureCook`, `TextureBuildPrepare`, `TextureSettingsNormalize`, `TextureSettingsCheck`, `TextureSourceRebuild` | 모르는 타입은 TypeMismatch, 빈 원본은 InvalidSource | 4.3절대로 샘플러만 푼다 | RT1 |
 | `MaterialCook`: `MaterialTextureKindOf` | 다섯 클래스만 받는다 | 차원이 같은 종류로 받는다. 정수 형식은 "머티리얼이 샘플링할 수 없다"는 쿠킹 오류다 | RT2 |
 | `MaterialCook`: `ReadMaterialTextureFacts` | 종류를 보고 `Texture2D` 등으로 `static_cast`한다 | 타입을 확인한 뒤 render target은 자기 필드에서 읽는다. 앞 줄만 고치면 잘못된 cast가 된다 | RT2 |
-| `MaterialCook`: `MaterialTextureSamplerType` | `srgb`로 Color와 LinearColor를 가른다 | 그대로다. `srgb`가 형식과 맞으므로 옳은 값이 나온다 | RT2(시험만) |
+| `MaterialCook`: `MaterialTextureSamplerType` | `srgb`로 Color와 LinearColor를 가른다 | 그대로다. 앞줄이 render target의 `srgb`를 필드가 아니라 `targetFormat`에서 준다. 편집 중에는 형식만 바뀌고 `srgb`는 저장할 때 맞춰지기 때문이다 | RT2(시험만) |
 | `EditorMaterial`: `MaterialNodeAssets` | 받는 클래스가 정해져 있다 | render target도 텍스처 노드가 된다 | RT2 |
 | `EditorTexture`: `TextureEditorWindow`, `TextureDetailsLayout` | 원본과 압축 결과를 보인다 | 8장 | RT2 |
 | `UiWorld`: `UiAssetBrushes` | `Texture2D`만 받고, Ready가 된 뒤에는 새 판을 보지 않는다 | `RenderTargetTexture2D`도 받는다. handle이 바뀌면 다시 등록한다 | RT5b |
@@ -139,6 +139,7 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 4. 통지가 오면 Ready다. `TextureRenderInfo`에 `isRenderTarget`과 `supportsStorage`를 더한다.
 
 - **지우는 방법.** 패스의 load clear는 mip과 층 하나씩이라, 층 2048개에 mip 12개면 패스가 24,576개다. RT2에서 `Device::ClearRenderTexture(handle, 색)`을 더한다. D3D11과 D3D12는 mip마다 모든 층을 담은 render target view 하나를, Vulkan은 `vkCmdClearColorImage` 한 번을, GLES와 Metal은 (mip, 층)마다 지우기를 쓴다. 색은 패스의 clear와 같은 `ClearColor`(float 넷)이고, 정수 형식이면 패스처럼 정수로 바꾼다. 에셋의 clear 색도 float이라 정수 색을 따로 받지 않는다. 소유 스레드가 기록 밖에서만 부른다(기록 중이면 `Busy`). GLES는 기록 중인 패스의 framebuffer를 바꾸지 않고는 지울 수 없기 때문이다. 앞서 쌓은 업로드 뒤, 다음 제출보다 먼저 실행된다.
+- **샘플러만 바꾸기.** 장치는 텍스처마다 기본 샘플러를 갖는다. 저장한 에셋의 필터나 주소만 바뀌었을 때 내용을 지키도록 `Device::SetTextureSampler(handle, 샘플러)`를 더한다. handle과 내용은 그대로이고 그 텍스처의 view도 함께 바뀐다. 소유 스레드가 기록 밖에서만 부른다. 비교 샘플러로 바꾸거나 되돌리는 것은 거절한다.
 - mip이 둘 이상이고 형식이 compute를 받으면 storage 용도도 켠다(UE `GetCreateFlags`). 이때도 `supportsStorage`는 거짓이다. 밖에서 UAV로 쓰는 것은 여전히 거절한다.
 - 같은 에셋을 여러 World가 쓰면 GPU 텍스처는 하나다(UE와 같다).
 
@@ -279,3 +280,4 @@ UE `DrawMaterialToRenderTarget`에 대응한다. 머티리얼을 대상 전체�
 - 개정 2(2026-12-26): 리뷰 반영. 판 규칙과 `WriteTarget`의 수명, 쓰기·mip·읽기의 순서, 내용 번호, 올리기를 장치 함수로 넓힘, 쿠킹 결과의 샘플러, 타입을 보는 코드의 목록(4.4절), World에 매이지 않은 저장소. UE 사실 정정: `TargetGamma`, 파일 내보내기, 배열·cube·volume의 기본값, mip 주소. 결정 RTD9, RTD10을 더했다.
 - 개정 3(2026-12-26): Plume의 답을 반영했다. 실행 중에 형식도 바꾼다(`Reshape`), 게임 lane에서 모양을 묻는 함수, 정수 형식의 원자 능력, mip 필터 인자를 넓힐 자리, RT5를 a와 b로 나눔. 쿠킹한 샘플러의 자리(`platformData.sampler`)를 정했다.
 - 개정 4(2026-12-26): RT1 코드를 썼다. 함께 쓸 수 없는 조합을 어디서 막는지 바로잡았다: 편집은 범위와 `srgb`만 정리하고, 쿠킹과 만들기가 오류를 낸다. 메모리 경고 줄은 텍스처 편집기의 세부 배치와 함께 RT2로 옮겼다.
+- 개정 5(2026-12-26): RT1 리뷰 반영. `HideFields`를 Inspector가 읽지 않던 것(EditorMetadata 2.12절의 소비 쪽이 없었다)과, 에디터의 저장이 설정 정리 hook을 부르지 않던 것을 고쳤다. 저장 직전의 정리는 모든 에셋 타입에 걸린다(MaterialEditor 5.4절). 만들기 메뉴는 UE처럼 2D만 바로 보이고 나머지 셋은 "Render Target" 제목 아래에 모인다(RocksStrata 33.12절 10). 5.1절에 `Device::SetTextureSampler`를 더했다.

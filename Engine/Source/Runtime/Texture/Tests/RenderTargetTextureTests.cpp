@@ -293,6 +293,58 @@ TEST(RenderTargetTexture_Normalize) {
 }
 
 // 설정은 모두 실행 필드다 — 쿠킹 정책(EditorOnly 제외)으로 저장해도 그대로 돌아온다.
+// 텍스처 참조 칸(ObjectRef<Texture>)은 render target 넷을 모두 받고, 그래프로 저장하고 읽어도
+// 참조와 구체 타입이 남는다.
+TEST(RenderTargetTexture_FitsTextureReferences) {
+    RenderTargetFixture fixture;
+    const TypeId kinds[] = {
+        TypeIdOf<RenderTargetTexture2D>(), TypeIdOf<RenderTargetTexture2DArray>(),
+        TypeIdOf<RenderTargetTextureCube>(), TypeIdOf<RenderTargetVolumeTexture>()};
+    for (const TypeId kind : kinds) {
+        ObjectRegistry source(fixture.allocator, fixture.types, {0x5254, 4});
+        const ObjectAccessContext access = source.OwnerAccess();
+        auto user = source.NewObject<Texture2D>(access, TypeIdOf<Texture2D>());
+        REQUIRE(user);
+        const ObjectHandle userHandle = user.Value().Handle();
+        // 바깥이 user인 자식이라 그래프에 함께 담긴다.
+        auto target = source.NewObject<Texture>(access, kind, userHandle, "Target");
+        REQUIRE(target);
+        const ObjectHandle targetHandle = target.Value().Handle();
+        {
+            auto borrowed = source.ResolveForWrite<Texture2D>(access, userHandle);
+            REQUIRE(borrowed);
+            auto value = borrowed.Value().Get();
+            REQUIRE(value);
+            REQUIRE(source.SetReference(access, userHandle, value.Value()->compositeTexture,
+                                        targetHandle));
+            CHECK(value.Value()->compositeTexture.Handle() == targetHandle);
+        }
+
+        auto saved = SaveObjectGraph(fixture.allocator, source, access, userHandle, {});
+        REQUIRE(saved);
+        ObjectRegistry loadedInto(fixture.allocator, fixture.types, {0x5254, 5});
+        const ObjectAccessContext reader = loadedInto.OwnerAccess();
+        auto loaded = LoadObjectGraph(fixture.allocator, loadedInto, fixture.types, reader,
+                                      saved.Value().View());
+        REQUIRE(loaded);
+        {
+            auto borrowed = loadedInto.Resolve<Texture2D>(reader, loaded.Value().Handle());
+            REQUIRE(borrowed);
+            auto value = borrowed.Value().Get();
+            REQUIRE(value);
+            auto type = loadedInto.AcquireType(reader, value.Value()->compositeTexture.Handle());
+            REQUIRE(type);
+            CHECK(type.Value().Id() == kind);
+        }
+
+        loaded.Value().Reset();
+        CHECK(loadedInto.Shutdown(reader));
+        target.Value().Reset();
+        user.Value().Reset();
+        CHECK(source.Shutdown(access));
+    }
+}
+
 TEST(RenderTargetTexture_GraphRoundTrip) {
     RenderTargetFixture fixture;
     ObjectRegistry source(fixture.allocator, fixture.types, {0x5254, 2});

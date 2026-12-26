@@ -72,8 +72,7 @@ struct ProductCookProcessors {
         : layout(project), soundGraph(allocator), plumeSystem(allocator), level(allocator),
           prefab(allocator), tags(allocator), abilityEffect(allocator), abilityKit(allocator),
           abilityCue(allocator), material(allocator, {}, nullptr), splineMeshCollision(allocator),
-          formats(allocator),
-          bundles(allocator) {
+          formats(allocator), bundles(allocator) {
     }
 
     // 프로세스 설정 문맥이다(PhysicsModule 7.1.30절 PH6e3c — asset-cook은 쿠킹 프로젝트 층을 넣은

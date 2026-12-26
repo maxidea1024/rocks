@@ -215,4 +215,4 @@ UE에 대응 지정자가 없다. 범주 숨김(`HideCategories`·`ShowCategorie
 - `TypeEditorMeta::hiddenFields`·`multiLineFields`(`Span<const Guid>` — 필드 안정 ID, 병합한 값).
 - descriptor 20이 클래스 타입 편집 블록에 두 목록(필드 ID)을 실어 다른 모듈 파생이 부모 값으로 쓴다(EM-D11). 도구 이름이 아니라 ID라 필드 개명에 흔들리지 않는다.
 - 등록 의미 검사: ID마다 그 타입(기반 포함) 필드이고 노출됨, 중복 없음, `multiLineFields` 대상은 String·Text(와 그 배열), 상한 이하. 어기면 InvalidArgument다.
-- 소비 함수(MetaSchema): `IsFieldHiddenByType(const TypeEditorMeta*, Guid field)`, `FieldEditFlagsFor(const FieldEditorMeta&, const TypeEditorMeta* concrete, Guid field)`(필드 플래그에 실효 `MultiLine`을 더한 값). Inspector는 지금 `MultiLine`을 쓰는 곳이 없으므로 여러 줄 편집 연결은 Strata가 새로 한다.
+- 소비 함수(MetaSchema): `IsFieldHiddenByType(const TypeEditorMeta*, Guid field)`, `FieldEditFlagsFor(const FieldEditorMeta&, const TypeEditorMeta* concrete, Guid field)`(필드 플래그에 실효 `MultiLine`을 더한 값). Inspector는 지금 `MultiLine`을 쓰는 곳이 없으므로 여러 줄 편집 연결은 Strata가 새로 한다. 필드 숨김은 `InspectorSource::HiddenByTargetClass`가 규칙 8·9대로 판정한다(2026-12-26 — RenderTargetTexture 개정 5, 시험 `InspectorSource_HideFieldsOfTheTargetClass`). 그 전에는 Inspector가 이 목록을 읽지 않았다.

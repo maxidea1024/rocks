@@ -93,6 +93,69 @@ TEST(AssetBrowser_CreateMenuGroupsKinds) {
     }
 }
 
+// createSection이 같은 종류는 제목 아래에 모인다. 제목 없는 종류가 앞, 하위 메뉴가 뒤다(33.12절
+// 10 — UE Texture 메뉴의 Render Target 묶음).
+TEST(AssetBrowser_CreateMenuSections) {
+    SystemAllocator allocator;
+    editor::AssetKindRegistry kinds(allocator);
+    struct SectionRow {
+        TextLiteral name;
+        Text menu;
+        Text section;
+    };
+    const SectionRow rows[] = {{Invariant("Array"), {}, Invariant("Target")},
+                               {Invariant("Plain"), {}, {}},
+                               {Invariant("Deep"), Invariant("More"), {}},
+                               {Invariant("Cube"), {}, Invariant("Target")}};
+    editor::AssetKindToken tokens[4];
+    usize count = 0;
+    for (const SectionRow& row : rows) {
+        auto token =
+            kinds.Register({.type = TypeId{78, count + 1},
+                            .displayName = Text(row.name),
+                            .categories = AssetCategoryBit(AssetCategory::Texture),
+                            .create = editor::AssetCreator::CreateLambda(
+                                [](const editor::AssetCreateArgs&) noexcept {
+                                    return Result<AssetId>::Failure(ErrorCode::Unsupported);
+                                }),
+                            .createMenu = row.menu.Clone(),
+                            .createSection = row.section.Clone()});
+        REQUIRE(token);
+        tokens[count++] = Move(token.Value());
+    }
+
+    auto shaper = SharedPtr<editor::test::GraphViewTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    const SharedPtr<ui::TextShaper> labels = shaper.Value();
+    ui::Application app(allocator);
+    auto context = SharedPtr<ui::MenuContext>::TryMake(
+        allocator, allocator, app,
+        ui::MenuLabelFactory::CreateLambda(
+            [&allocator, labels](const Text& text, const ui::FontStyle& font) noexcept {
+                return ui::MakeStyledLabel(allocator, labels, text, font);
+            }));
+    REQUIRE(context);
+    ui::MenuBuilder menu(context.Value(), nullptr);
+    REQUIRE(
+        editor::FillCreatableKinds(allocator, menu, kinds, AssetCategoryBit(AssetCategory::Texture),
+                                   [](ui::MenuBuilder& target, const AssetKindDesc& kind) noexcept {
+                                       target.AddEntry(kind.displayName, {});
+                                   }));
+    auto panel = menu.MakePanel();
+    REQUIRE(panel);
+    // 행이 아닌 것은 구분선과 제목이다: Plain, 구분선, 제목, Array, Cube, 구분선, More.
+    const StringView expected[] = {"Plain", "", "", "Array", "Cube", "", "More"};
+    REQUIRE(panel.Value()->ChildCount() == 7);
+    for (usize at = 0; at < 7; ++at) {
+        auto* row = ui::ElementCast<ui::MenuRow>(panel.Value()->ChildAt(at));
+        CHECK((row == nullptr) == expected[at].IsEmpty());
+        if (row != nullptr) {
+            REQUIRE(row->ChildCount() != 0);
+            CHECK(ui::StaticElementCast<ui::TextLabel>(row->ChildAt(0))->GetText() == expected[at]);
+        }
+    }
+}
+
 } // namespace asset_browser_create_menu_tests_file
 
 #endif // ROCKS_WITH_EDITOR_DATA

@@ -489,6 +489,9 @@ private:
     static bool QueryShown(void* user, uint32 group, const FieldSchema& field,
                            PropertyPath ownerPath) noexcept;
     bool FieldShown(uint32 group, const FieldSchema& field, PropertyPath ownerPath) noexcept;
+    // 묶음 대상 가운데 하나라도 그 구체 클래스가 field를 숨기는지다(HideFields — EditorMetadata
+    // 2.12절 규칙 8·9). 객체 바로 아래 필드에만 쓴다.
+    bool HiddenByTargetClass(uint32 group, const FieldSchema& field) const noexcept;
     // program을 묶음 group 대상마다 ownerPath 주인에서 평가한다(오류는 평가 오류 — 호출자가
     // EnableIf면 켜짐, ShowIf면 보임으로 다룬다). diagnostic은 로그에 적을 필드 경로다.
     Result<EditConditionResult> EvaluateCondition(uint32 group, const FieldSchema& field,

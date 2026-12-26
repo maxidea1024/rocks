@@ -379,6 +379,8 @@ TEST(RenderTargetTextureCook_NormalizeHook) {
         REQUIRE(value);
         value.Value()->sizeX = 0;
         value.Value()->sizeZ = 4000;
+        // 텍스처 규칙이 돌면 4로 올라간다.
+        value.Value()->maxTextureSize = 3;
         value.Value()->targetFormat = RenderTargetTextureFormat::RGBA8Srgb;
     }
 
@@ -391,6 +393,7 @@ TEST(RenderTargetTextureCook_NormalizeHook) {
         REQUIRE(value);
         CHECK(value.Value()->sizeX == 1 && value.Value()->sizeY == 1);
         CHECK(value.Value()->sizeZ == 2048 && value.Value()->srgb == 1);
+        CHECK(value.Value()->maxTextureSize == 3);
     }
 
     created.Value().Reset();

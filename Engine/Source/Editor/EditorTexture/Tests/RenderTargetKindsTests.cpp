@@ -58,6 +58,11 @@ TEST(RenderTargetKinds_RegisterAndRollBack) {
     }
 
     CHECK(kinds.FindExact(types[0])->displayName.SourcePattern() == "Render Target");
+    CHECK(kinds.FindExact(types[0])->createSection.IsEmpty());
+    for (usize index = 1; index < 4; ++index) {
+        CHECK(kinds.FindExact(types[index])->createSection.SourcePattern() == "Render Target");
+    }
+
     CHECK(registration.Register(kinds, extensions, nullptr, {}).Error() ==
           ErrorCode::AlreadyExists);
     registration.Release();

@@ -870,7 +870,7 @@ public:
     Result<void> Write(const LogEvent& event) noexcept override {
         failures += event.level == LogLevel::Error &&
                             event.messageTemplate ==
-                                StringView("The pre-save hook of {Asset} (type {Type}) failed "
+                                StringView("Preparing {Asset} (type {Type}) for saving failed "
                                            "({Stage}): {Error}")
                         ? 1u
                         : 0u;
@@ -1027,6 +1027,81 @@ TEST(AssetEditing_PreSaveHookFailureWritesNothing) {
     probe.fail = ErrorCode::None;
     REQUIRE(scene.editing->Save(FixedId(HeroEditId), scene.lock));
     CHECK(!scene.Info(HeroEditId).dirty && scene.Info(HeroEditId).saves == 2);
+}
+
+namespace {
+
+// 설정 정리 hook이다. level을 NormalizedLevelLimit 아래로 자른다.
+constexpr int32 NormalizedLevelLimit = 3;
+uint32 normalizeCalls = 0;
+usize normalizeAssigned = 0;
+ErrorCode normalizeError = ErrorCode::None;
+
+Result<void> LimitLevel(const AssetTypeHookContext& context,
+                        Span<const StringView> assignedFields) noexcept {
+    ++normalizeCalls;
+    normalizeAssigned = assignedFields.Size();
+    if (normalizeError != ErrorCode::None) {
+        return Result<void>::Failure(normalizeError);
+    }
+
+    const bool wrote = WithBorrow<EditableAsset>(
+        context.registry, context.object, [](EditableAsset& asset) noexcept {
+            asset.level = asset.level > NormalizedLevelLimit ? NormalizedLevelLimit : asset.level;
+            return true;
+        });
+    return wrote ? Result<void>::Success() : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+} // namespace
+
+// 저장이 타입의 설정 정리 hook을 부른다(명령줄 asset-set과 같은 규칙). 저장 전 hook은 정리한 값을
+// 본다. 정리는 undo 목록에 남지 않고, 실패하면 아무것도 쓰지 않는다.
+TEST(AssetEditing_SaveNormalizesSettings) {
+    constexpr int32 Excessive = NormalizedLevelLimit + 10;
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    AssetTypeHooks hooks;
+    hooks.normalizeSettings = &LimitLevel;
+    auto registration = scene.hooks.Register(GeneratedType<EditableAsset>::Id(), hooks);
+    REQUIRE(registration);
+    REQUIRE(scene.Start(env));
+    normalizeCalls = 0;
+    normalizeError = ErrorCode::None;
+    AssetDocument* hero = scene.Open(HeroEditId);
+    REQUIRE(hero != nullptr);
+
+    // 저장 전 hook이 없는 타입도 정리한다.
+    REQUIRE(scene.SetLevel(*hero, HeroEditId, Excessive).IsSuccess());
+    const usize undoCount = scene.History().UndoCount();
+    REQUIRE(scene.editing->Save(FixedId(HeroEditId), scene.lock));
+    CHECK(normalizeCalls == 1 && normalizeAssigned == 0);
+    CHECK(scene.Level(HeroEditId) == NormalizedLevelLimit && !scene.Info(HeroEditId).dirty);
+    CHECK(scene.History().UndoCount() == undoCount && !scene.History().IsUnrecordedOpen());
+
+    int32 seen = 0;
+    auto token =
+        scene.preSave.Register(GeneratedType<EditableAsset>::Id(),
+                               editor::AssetPreSaveHook::CreateLambda(
+                                   [&scene, &seen](const editor::AssetPreSaveArgs& args) noexcept {
+                                       (void)args;
+                                       seen = scene.Level(HeroEditId);
+                                       return Result<void>::Success();
+                                   }));
+    REQUIRE(token);
+    REQUIRE(scene.SetLevel(*hero, HeroEditId, Excessive).IsSuccess());
+    REQUIRE(scene.editing->Save(FixedId(HeroEditId), scene.lock));
+    CHECK(normalizeCalls == 2 && seen == NormalizedLevelLimit);
+
+    normalizeError = ErrorCode::Unsupported;
+    seen = 0;
+    const uint64 saves = scene.Info(HeroEditId).saves;
+    REQUIRE(scene.SetLevel(*hero, HeroEditId, Excessive).IsSuccess());
+    CHECK(ErrorOf(scene.editing->Save(FixedId(HeroEditId), scene.lock)) == ErrorCode::Unsupported);
+    CHECK(seen == 0 && scene.Info(HeroEditId).dirty && scene.Info(HeroEditId).saves == saves);
+    CHECK(!scene.History().IsUnrecordedOpen());
+    normalizeError = ErrorCode::None;
 }
 
 // hook은 기록하지 않는 편집 구간 안에서 돈다: 대표 객체에 쓴 값이 저장되고 undo·redo 목록은

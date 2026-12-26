@@ -38,6 +38,9 @@ constexpr uint32 NewRenderTargetVolumeSide = 64;
 constexpr TextLiteral RenderTargetCreateFailedText =
     Loc("RenderTarget.CreateFailed", "Failed to create asset");
 
+// 만들기 메뉴의 묶음 제목이다. UE처럼 2D만 묶음 밖에 바로 보인다.
+constexpr TextLiteral RenderTargetSectionText = Loc("RenderTarget.CreateSection", "Render Target");
+
 struct RenderTargetKindRow {
     TypeId type;
     TextLiteral text;
@@ -138,6 +141,7 @@ Result<void> RenderTargetKinds::Register(AssetKindRegistry& kinds, ShellExtensio
              .open = {},
              .create = AssetCreator::CreateLambda(
                  [self](const AssetCreateArgs& args) noexcept { return self->Create(args); }),
+             .createSection = index == 0 ? Text() : Text(RenderTargetSectionText),
              .lease = lease});
         if (!kind) {
             Log::Error(LogEditorTexture, "The {Kind} asset kind could not be registered ({Error})",
