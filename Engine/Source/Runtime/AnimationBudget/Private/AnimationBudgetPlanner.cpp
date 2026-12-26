@@ -62,6 +62,7 @@ void AnimationBudgetPlanner::Reset() noexcept {
     fullEnd_ = 0;
     workUnitMs_ = -1.0f;
     pressure_ = 0.0f;
+    framePressure_ = 0.0f;
     isEmergency_ = false;
     reducedWorkWait_ = 0;
 }
@@ -74,7 +75,6 @@ AnimationBudgetStats AnimationBudgetPlanner::Plan(Span<AnimationBudgetEntry> ent
     AnimationBudgetStats stats;
     Collect(entries, frame);
     Distribute(entries, frame, stats);
-    GatherGroups(entries);
     Schedule(entries, frame);
     UpdateReducedWork(entries, frame);
 
@@ -111,8 +111,7 @@ void AnimationBudgetPlanner::Collect(Span<AnimationBudgetEntry> entries,
         entry.isPlanned = entry.presence == AnimationBudgetPresence::OnScreen;
         if (entry.isPlanned) {
             order_[planned_++] = index;
-        } else if (entry.presence == AnimationBudgetPresence::OffScreen &&
-                   entry.leader == AnimationBudgetEntry::NoLeader) {
+        } else if (entry.presence == AnimationBudgetPresence::OffScreen) {
             scratch_[offScreen++] = index;
         }
     }
@@ -127,16 +126,6 @@ void AnimationBudgetPlanner::Collect(Span<AnimationBudgetEntry> entries,
     for (uint32 rank = 0; rank < offScreen; ++rank) {
         entries[scratch_[rank]].isPlanned = true;
         order_[planned_++] = scratch_[rank];
-    }
-
-    // 화면 밖의 follower는 자리를 차지하지 않고 leader를 따라 들어간다.
-    for (uint32 index = 0; index < count && offScreen > 0; ++index) {
-        AnimationBudgetEntry& entry = entries[index];
-        if (!entry.isPlanned && entry.presence == AnimationBudgetPresence::OffScreen &&
-            entry.leader != AnimationBudgetEntry::NoLeader && entries[entry.leader].isPlanned) {
-            entry.isPlanned = true;
-            order_[planned_++] = index;
-        }
     }
 
     algo::Sort(order_.View().Left(planned_), moreImportant);
@@ -163,6 +152,7 @@ void AnimationBudgetPlanner::Distribute(Span<AnimationBudgetEntry> entries, cons
 
     fullEnd_ = 0;
     if (planned_ == 0) {
+        framePressure_ = 0.0f;
         pressure_ =
             math::FInterpTo(pressure_, 0.0f, frame.deltaSeconds, parameters.pressureSmoothingSpeed);
         return;
@@ -236,7 +226,8 @@ void AnimationBudgetPlanner::Distribute(Span<AnimationBudgetEntry> entries, cons
             const float alpha = static_cast<float>(rank - fullEnd_) / interpolated;
             entry.desiredRate = SlopedBudgetRate(
                 alpha, static_cast<float>(parameters.interpolationMaxRate), parameters.maxSkipRate);
-            entry.desiredInterpolates = true;
+            // 상한이 1이면 보간할 사이가 없다.
+            entry.desiredInterpolates = entry.desiredRate > 1;
         } else {
             const float alpha = static_cast<float>(rank - interpolatedEnd) / skippingUnits;
             entry.desiredRate = SlopedBudgetRate(alpha, maxRate, parameters.maxSkipRate);
@@ -248,30 +239,9 @@ void AnimationBudgetPlanner::Distribute(Span<AnimationBudgetEntry> entries, cons
     const float maxPressure =
         2.0f * math::Max(parameters.emergencyPressure,
                          parameters.aggressivePressure + AggressivePressureRange);
-    const float pressure = budget * maxPressure > count ? count / budget : maxPressure;
-    pressure_ =
-        math::FInterpTo(pressure_, pressure, frame.deltaSeconds, parameters.pressureSmoothingSpeed);
-}
-
-void AnimationBudgetPlanner::GatherGroups(Span<AnimationBudgetEntry> entries) noexcept {
-    for (uint32 rank = 0; rank < planned_; ++rank) {
-        const AnimationBudgetEntry& entry = entries[order_[rank]];
-        if (entry.leader == AnimationBudgetEntry::NoLeader) {
-            continue;
-        }
-
-        ROCKS_ASSERT(entry.leader < entries.Size());
-        AnimationBudgetEntry& leader = entries[entry.leader];
-        ROCKS_ASSERT(leader.leader == AnimationBudgetEntry::NoLeader && leader.isPlanned);
-        if (entry.desiredRate < leader.desiredRate) {
-            leader.desiredRate = entry.desiredRate;
-            leader.desiredInterpolates = entry.desiredInterpolates;
-        } else if (entry.desiredRate == leader.desiredRate) {
-            leader.desiredInterpolates |= entry.desiredInterpolates;
-        }
-
-        leader.poseRequested |= entry.poseRequested;
-    }
+    framePressure_ = budget * maxPressure > count ? count / budget : maxPressure;
+    pressure_ = math::FInterpTo(pressure_, framePressure_, frame.deltaSeconds,
+                                parameters.pressureSmoothingSpeed);
 }
 
 void AnimationBudgetPlanner::Schedule(Span<AnimationBudgetEntry> entries,
@@ -282,10 +252,6 @@ void AnimationBudgetPlanner::Schedule(Span<AnimationBudgetEntry> entries,
 
     for (uint32 rank = 0; rank < planned_; ++rank) {
         AnimationBudgetEntry& entry = entries[order_[rank]];
-        if (entry.leader != AnimationBudgetEntry::NoLeader) {
-            continue;
-        }
-
         if (entry.desiredRate == 1) {
             entry.rate = 1;
             entry.interpolates = false;
@@ -314,54 +280,40 @@ void AnimationBudgetPlanner::Schedule(Span<AnimationBudgetEntry> entries,
             entry.poseRequested = false;
         }
     }
-
-    for (uint32 rank = 0; rank < planned_; ++rank) {
-        AnimationBudgetEntry& entry = entries[order_[rank]];
-        if (entry.leader == AnimationBudgetEntry::NoLeader) {
-            continue;
-        }
-
-        const AnimationBudgetEntry& leader = entries[entry.leader];
-        entry.rate = leader.rate;
-        entry.desiredRate = leader.desiredRate;
-        entry.interpolates = leader.interpolates;
-        entry.desiredInterpolates = leader.desiredInterpolates;
-        entry.stateChangeWait = leader.stateChangeWait;
-        entry.evaluatesPose = leader.evaluatesPose;
-        entry.blend = leader.blend;
-        entry.poseRequested &= !leader.evaluatesPose;
-    }
 }
 
 void AnimationBudgetPlanner::UpdateReducedWork(Span<AnimationBudgetEntry> entries,
                                                const Frame& frame) noexcept {
     const AnimationBudgetParameters& parameters = frame.parameters;
     const float emergencyEnd = parameters.emergencyPressure - parameters.reducedWorkHysteresis;
-    isEmergency_ = pressure_ >= (isEmergency_ ? emergencyEnd : parameters.emergencyPressure);
+    isEmergency_ = parameters.allowEmergencyReduction &&
+                   pressure_ >= (isEmergency_ ? emergencyEnd : parameters.emergencyPressure);
 
+    // 무리가 한꺼번에 돌아온 프레임에는 부드럽게 한 값이 아직 낮다. 되돌릴 때는 이번 프레임의
+    // 압박도 본다.
+    const float pressure = math::Max(pressure_, framePressure_);
     for (AnimationBudgetEntry& entry : entries) {
         const bool isOnScreen = entry.presence == AnimationBudgetPresence::OnScreen;
-        const bool mayReduce = entry.priority.allowReducedWork && !entry.priority.neverSkip;
+        const bool isBack = isOnScreen && !entry.wasOnScreen;
         entry.wasOnScreen = isOnScreen;
         if (!entry.canReduceWork) {
+            // 다시 듣기 시작하면 처음부터 정한다.
+            entry.reducedWork = false;
+            entry.reducedInEmergency = false;
             continue;
         }
 
+        const bool mayReduce = entry.priority.allowReducedWork && !entry.priority.neverSkip;
+        entry.reducedInEmergency &= !mayReduce;
         if (entry.reducedWork) {
             const bool isForbidden =
                 !mayReduce && (entry.priority.neverSkip || !entry.reducedInEmergency);
-            const bool isBack = entry.reducedOffScreen && isOnScreen;
-            if (isForbidden || (isBack && pressure_ <= parameters.reducedWorkPressure)) {
+            if (isForbidden || (isBack && pressure <= parameters.reducedWorkPressure)) {
                 entry.reducedWork = false;
                 entry.reducedInEmergency = false;
             }
-
-            if (isBack) {
-                entry.reducedOffScreen = false;
-            }
         } else if (mayReduce && entry.presence == AnimationBudgetPresence::OffScreen) {
             entry.reducedWork = true;
-            entry.reducedOffScreen = true;
         }
     }
 
@@ -372,8 +324,12 @@ void AnimationBudgetPlanner::UpdateReducedWork(Span<AnimationBudgetEntry> entrie
     const float alpha = PressureAlpha(parameters);
     const uint32 limit = static_cast<uint32>(
         math::Lerp(1.0f, static_cast<float>(parameters.reducedWorkMaxPerStep), alpha));
-    uint32 changed = isEmergency_ ? 0 : RestoreWork(entries, limit, true);
-    if (pressure_ < parameters.reducedWorkPressure - parameters.reducedWorkHysteresis) {
+    uint32 changed = RestoreImportantWork(entries, limit);
+    if (!isEmergency_) {
+        changed += RestoreWork(entries, limit - changed, true);
+    }
+
+    if (pressure < parameters.reducedWorkPressure - parameters.reducedWorkHysteresis) {
         RestoreWork(entries, limit - changed, false);
     } else if (pressure_ > parameters.reducedWorkPressure) {
         for (uint32 rank = planned_; rank > fullEnd_ && changed < limit; --rank) {
@@ -395,15 +351,40 @@ void AnimationBudgetPlanner::UpdateReducedWork(Span<AnimationBudgetEntry> entrie
                                       static_cast<float>(parameters.reducedWorkMinFrames), alpha));
 }
 
+uint32 AnimationBudgetPlanner::RestoreImportantWork(Span<AnimationBudgetEntry> entries,
+                                                    uint32 limit) noexcept {
+    // 줄이는 것은 fullEnd_부터라서, 그 절반까지만 되돌리면 경계에서 되풀이하지 않는다.
+    uint32 restored = 0;
+    for (uint32 rank = 0; rank < fullEnd_ / 2 && restored < limit; ++rank) {
+        AnimationBudgetEntry& entry = entries[order_[rank]];
+        // 화면 밖 후보는 돌아올 때까지 줄인 채로 둔다.
+        if (entry.reducedWork && entry.presence == AnimationBudgetPresence::OnScreen) {
+            entry.reducedWork = false;
+            entry.reducedInEmergency = false;
+            ++restored;
+        }
+    }
+
+    return restored;
+}
+
 uint32 AnimationBudgetPlanner::RestoreWork(Span<AnimationBudgetEntry> entries, uint32 limit,
                                            bool onlyEmergency) noexcept {
+    const uint32 onScreen =
+        RestoreWorkOf(entries, AnimationBudgetPresence::OnScreen, limit, onlyEmergency);
+    return onScreen +
+           RestoreWorkOf(entries, AnimationBudgetPresence::Absent, limit - onScreen, onlyEmergency);
+}
+
+uint32 AnimationBudgetPlanner::RestoreWorkOf(Span<AnimationBudgetEntry> entries,
+                                             AnimationBudgetPresence presence, uint32 limit,
+                                             bool onlyEmergency) noexcept {
     uint32 found = 0;
     const uint32 count = static_cast<uint32>(entries.Size());
     for (uint32 index = 0; index < count; ++index) {
         const AnimationBudgetEntry& entry = entries[index];
-        const bool isWanted = entry.reducedWork && entry.canReduceWork &&
-                              entry.presence != AnimationBudgetPresence::OffScreen;
-        if (isWanted && (!onlyEmergency || entry.reducedInEmergency)) {
+        if (entry.reducedWork && entry.presence == presence &&
+            (!onlyEmergency || entry.reducedInEmergency)) {
             scratch_[found++] = index;
         }
     }
@@ -416,7 +397,6 @@ uint32 AnimationBudgetPlanner::RestoreWork(Span<AnimationBudgetEntry> entries, u
     for (uint32 rank = 0; rank < found; ++rank) {
         AnimationBudgetEntry& entry = entries[scratch_[rank]];
         entry.reducedWork = false;
-        entry.reducedOffScreen = false;
         entry.reducedInEmergency = false;
     }
 

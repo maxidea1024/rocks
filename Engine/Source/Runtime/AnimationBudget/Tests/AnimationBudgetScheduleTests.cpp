@@ -297,64 +297,37 @@ TEST(AnimationBudgetSchedule_OffScreenPosesAreNotBlended) {
     }
 }
 
-TEST(AnimationBudgetSchedule_GroupsShareTheShortestInterval) {
-    Crowd crowd;
-    crowd.AddMany(200);
-    // 가장 중요한 0번이 뒤쪽 150번을 따르고, 198번도 150번을 따른다.
-    crowd[0].leader = 150;
-    crowd[198].leader = 150;
-    crowd[0].priority.neverSkip = true;
-    for (uint32 frame = 0; frame < 60; ++frame) {
-        crowd.Step();
-        CHECK(crowd[150].rate == 1 && crowd[150].evaluatesPose);
-        CHECK(crowd[0].evaluatesPose && crowd[198].evaluatesPose && crowd[198].rate == 1);
-    }
-
-    // 묶음이 모두 드물어도 같은 프레임에 같은 비율로 움직인다.
-    crowd[0].priority.neverSkip = false;
-    crowd[0].priority.significance = 0.5f;
-    bool skipped = false;
+TEST(AnimationBudgetSchedule_RatesChangeSoonerWhenThereIsTime) {
+    // 여유가 있으면 4프레임, 압박이 클수록 stateChangeFrames에 가까운 동안 기다린다.
+    Crowd calm;
+    calm.AddMany(12, 0.09f);
+    calm.Step(200);
+    REQUIRE(calm.stats.pressure < 2.0f);
+    uint32 changes = 0;
+    int32 longest = 0;
     for (uint32 frame = 0; frame < 120; ++frame) {
-        crowd.Step();
-        CHECK(crowd[150].evaluatesPose == crowd[198].evaluatesPose);
-        CHECK(crowd[150].evaluatesPose == crowd[0].evaluatesPose);
-        CHECK(crowd[150].blend == crowd[198].blend && crowd[150].rate == crowd[198].rate);
-        skipped |= !crowd[150].evaluatesPose;
+        calm.Step();
+        for (const AnimationBudgetEntry& entry : calm.entries) {
+            longest = math::Max(longest, entry.stateChangeWait);
+            changes += entry.stateChangeWait == 4 ? 1 : 0;
+        }
     }
 
-    CHECK(skipped);
+    CHECK(longest == 4 && changes > 0);
 
-    // follower가 청한 pose도 leader가 바로 계산한다.
-    while (crowd[150].evaluatesPose) {
-        crowd.Step();
+    Crowd busy;
+    busy.AddMany(100, 0.1f);
+    busy.Step(200);
+    REQUIRE(busy.stats.pressure > 4.0f);
+    longest = 0;
+    for (uint32 frame = 0; frame < 120; ++frame) {
+        busy.Step();
+        for (const AnimationBudgetEntry& entry : busy.entries) {
+            longest = math::Max(longest, entry.stateChangeWait);
+        }
     }
 
-    crowd[198].poseRequested = true;
-    crowd.Step();
-    CHECK(crowd[150].evaluatesPose && !crowd[198].poseRequested && !crowd[150].poseRequested);
-}
-
-TEST(AnimationBudgetSchedule_OffScreenGroupsUseOneSlot) {
-    Crowd crowd;
-    crowd.AddMany(12, 0.01f);
-    for (AnimationBudgetEntry& entry : crowd.entries) {
-        entry.presence = AnimationBudgetPresence::OffScreen;
-    }
-
-    // 0–2번이 11번을 따른다. 11번이 뽑히지 않으면 함께 빠진다.
-    crowd[0].leader = 11;
-    crowd[1].leader = 11;
-    crowd[2].leader = 11;
-    crowd.Step();
-    CHECK(crowd.stats.planned == 4);
-    CHECK(!crowd[0].isPlanned && !crowd[11].isPlanned);
-    CHECK(crowd[3].isPlanned && crowd[6].isPlanned && !crowd[7].isPlanned);
-
-    crowd[11].priority.significance = 50.0f;
-    crowd.Step();
-    CHECK(crowd.stats.planned == 7);
-    CHECK(crowd[11].isPlanned && crowd[0].isPlanned && crowd[2].isPlanned);
-    CHECK(crowd[5].isPlanned && !crowd[6].isPlanned);
+    CHECK(longest == busy.parameters.stateChangeFrames);
 }
 
 TEST(AnimationBudgetSchedule_SameInputGivesTheSameResult) {

@@ -37,7 +37,8 @@ struct AnimationBudgetParameters {
     int32 stateChangeFrames = 30;
     // 압박(필요한 계산의 수 / 할 수 있는 수)이 이 값보다 크면 일을 줄이기 시작한다.
     float reducedWorkPressure = 1.5f;
-    // 압박이 (기준 − 이 값)보다 작아져야 되돌린다.
+    // 압박이 (기준 − 이 값)보다 작아져야 되돌린다. 두 기준(reducedWorkPressure,
+    // emergencyPressure)의 절반을 넘지 못한다.
     float reducedWorkHysteresis = 0.25f;
     // 압박이 새 값을 따라가는 빠르기다(1/초).
     float pressureSmoothingSpeed = 3.0f;
@@ -50,6 +51,8 @@ struct AnimationBudgetParameters {
     int32 reducedWorkMaxPerStep = 4;
     // 압박이 이 값 이상이면 allowReducedWork가 거짓인 컴포넌트의 일도 줄인다.
     float emergencyPressure = 2.5f;
+    // 거짓이면 아무리 모자라도 allowReducedWork가 거짓인 것은 줄이지 않는다.
+    bool allowEmergencyReduction = true;
 
     bool operator==(const AnimationBudgetParameters&) const noexcept = default;
 

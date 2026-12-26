@@ -1,6 +1,9 @@
 // 예산을 크게 넘을 때 일을 줄이고 되돌리는 차례의 시험이다(Docs/Design/AnimationBudget 2.2–2.3절).
 #include "AnimationBudgetTestCrowd.h"
 
+#include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
+
 using namespace rocks;
 using namespace rocks::animation_budget_test;
 
@@ -50,14 +53,17 @@ TEST(AnimationBudgetReducedWork_RestoresTheMostImportantFirst) {
     Crowd crowd;
     Fill(crowd, 20, 0.09f);
     crowd.Step(2000);
+    // 1.25와 1.5 사이에서는 줄이지도 되돌리지도 않는다. 매 프레임 묶음의 앞 절반에 든 것만
+    // 예외다.
+    SetCosts(crowd, 0.07f);
+    crowd.Step(400);
+    const uint32 before = crowd.stats.reducedWork;
     uint32 first = 0;
     while (!crowd[first].reducedWork) {
         ++first;
     }
 
-    const uint32 before = crowd.stats.reducedWork;
-    // 1.25와 1.5 사이에서는 줄이지도 되돌리지도 않는다.
-    SetCosts(crowd, 0.07f);
+    CHECK(before == 20 - first && first <= crowd.stats.fullRate / 2);
     crowd.Step(400);
     CHECK(crowd.stats.reducedWork == before);
 
@@ -80,20 +86,23 @@ TEST(AnimationBudgetReducedWork_HighPressureReducesMoreAndFaster) {
     CHECK(crowd.stats.isEmergency);
     CHECK(crowd.stats.reducedWork == 100 - crowd.stats.fullRate);
 
-    Crowd slow;
-    Fill(slow, 100, 0.2f);
-    slow.parameters.reducedWorkMaxPerStep = 1;
-    slow.Step(300);
-    CHECK(slow.stats.reducedWork <= 151);
-    uint32 frames = 0;
-    Crowd counted;
-    Fill(counted, 100, 0.2f);
-    while (counted.Step().reducedWork < 50) {
-        ++frames;
-        REQUIRE(frames < 1000);
-    }
+    // 한 번에 하나씩이면 몇 배 오래 걸린다.
+    const auto framesToReduceHalf = [](int32 perStep) noexcept {
+        Crowd counted;
+        Fill(counted, 100, 0.2f);
+        counted.parameters.reducedWorkMaxPerStep = perStep;
+        uint32 frames = 0;
+        while (counted.Step().reducedWork < 50 && frames < 1000) {
+            ++frames;
+        }
 
-    CHECK(frames < 120);
+        return frames;
+    };
+
+    const uint32 four = framesToReduceHalf(4);
+    const uint32 one = framesToReduceHalf(1);
+    CHECK(four < 120);
+    CHECK(one > four + 50 && one < 1000);
 }
 
 TEST(AnimationBudgetReducedWork_ForbiddenComponentsAreReducedOnlyInAnEmergency) {
@@ -199,7 +208,184 @@ TEST(AnimationBudgetReducedWork_ReturningUnderPressureStaysReduced) {
     REQUIRE(crowd[39].reducedWork && crowd.stats.pressure > 1.5f);
     crowd[39].presence = AnimationBudgetPresence::OnScreen;
     crowd.Step();
-    CHECK(crowd[39].reducedWork && !crowd[39].reducedOffScreen);
+    CHECK(crowd[39].reducedWork);
+}
+
+TEST(AnimationBudgetReducedWork_ACrowdReturningTogetherIsNotToggled) {
+    // 모두 돌아온 프레임에는 부드럽게 한 압박이 아직 낮다. 200개를 켰다가 다시 끄면 안 된다.
+    Crowd crowd;
+    Fill(crowd, 200, 0.05f);
+    for (AnimationBudgetEntry& entry : crowd.entries) {
+        entry.presence = AnimationBudgetPresence::OffScreen;
+    }
+
+    crowd.Step(200);
+    REQUIRE(crowd.stats.reducedWork == 200 && crowd.stats.pressure < 1.0f);
+    for (AnimationBudgetEntry& entry : crowd.entries) {
+        entry.presence = AnimationBudgetPresence::OnScreen;
+    }
+
+    for (uint32 frame = 0; frame < 300; ++frame) {
+        CHECK(crowd.Step().reducedWork == 200);
+    }
+}
+
+TEST(AnimationBudgetReducedWork_ReturningInACalmFrameRestoresWhateverTheReason) {
+    for (const bool isCandidate : {false, true}) {
+        Crowd crowd;
+        Fill(crowd, 60, 0.1f);
+        crowd.Step(600);
+        const uint32 reduced = crowd.stats.reducedWork;
+        REQUIRE(reduced > 40);
+        for (AnimationBudgetEntry& entry : crowd.entries) {
+            entry.presence =
+                isCandidate ? AnimationBudgetPresence::OffScreen : AnimationBudgetPresence::Absent;
+        }
+
+        // 나가 있는 동안 부하가 사라졌다. 많이 되돌리기 전에 돌아온다.
+        SetCosts(crowd, 0.01f);
+        crowd.Step(120);
+        REQUIRE(crowd.stats.reducedWork > 30);
+        for (AnimationBudgetEntry& entry : crowd.entries) {
+            entry.presence = AnimationBudgetPresence::OnScreen;
+        }
+
+        // 평균 비용이 새 값으로 내려온 뒤에 돌아와야 압박이 낮다.
+        crowd.Step();
+        if (crowd.stats.reducedWork != 0) {
+            crowd.Step(120);
+        }
+
+        for (AnimationBudgetEntry& entry : crowd.entries) {
+            entry.presence =
+                isCandidate ? AnimationBudgetPresence::OffScreen : AnimationBudgetPresence::Absent;
+            entry.reducedWork = true;
+        }
+
+        crowd.Step();
+        for (AnimationBudgetEntry& entry : crowd.entries) {
+            entry.presence = AnimationBudgetPresence::OnScreen;
+        }
+
+        CHECK(crowd.Step().reducedWork == 0);
+    }
+}
+
+TEST(AnimationBudgetReducedWork_ComponentsThatBecomeImportantAreRestored) {
+    // 압박이 줄이지도 되돌리지도 않는 자리에 있어도, 가장 중요해진 것은 되돌린다.
+    Crowd crowd;
+    Fill(crowd, 20, 0.09f);
+    crowd.Step(2000);
+    REQUIRE(crowd[19].reducedWork && crowd.stats.pressure > 1.5f && crowd.stats.fullRate >= 2);
+    crowd[19].priority.significance = 1000.0f;
+    crowd.Step(60);
+    CHECK(crowd[19].desiredRate == 1 && !crowd[19].reducedWork);
+
+    // 경계에 있는 것이 켜졌다 꺼지기를 되풀이하지 않는다.
+    crowd.Step(600);
+    const uint32 before = crowd.stats.reducedWork;
+    for (uint32 frame = 0; frame < 600; ++frame) {
+        CHECK(crowd.Step().reducedWork == before);
+    }
+}
+
+TEST(AnimationBudgetReducedWork_RestoresWhatIsSeenFirst) {
+    Crowd crowd;
+    Fill(crowd, 30, 0.01f);
+    crowd.Step();
+    for (uint32 index = 0; index < 30; ++index) {
+        crowd[index].reducedWork = true;
+    }
+
+    // 더 중요한 앞의 스물이 보이지 않는다.
+    for (uint32 index = 0; index < 20; ++index) {
+        crowd[index].presence = AnimationBudgetPresence::Absent;
+    }
+
+    while (crowd.Step().reducedWork > 20) {
+        REQUIRE(crowd.frame < 2000);
+    }
+
+    for (uint32 index = 0; index < 30; ++index) {
+        CHECK(crowd[index].reducedWork == (index < 20));
+    }
+
+    crowd.Step(600);
+    CHECK(crowd.stats.reducedWork == 0);
+}
+
+TEST(AnimationBudgetReducedWork_EmergenciesCanBeTurnedOff) {
+    Crowd crowd;
+    Fill(crowd, 40, 0.3f);
+    crowd.parameters.allowEmergencyReduction = false;
+    for (uint32 index = 0; index < 20; ++index) {
+        crowd[index].priority.allowReducedWork = false;
+    }
+
+    crowd.Step(600);
+    CHECK(crowd.stats.pressure > crowd.parameters.emergencyPressure);
+    CHECK(!crowd.stats.isEmergency);
+    CHECK(crowd.stats.reducedWork == 20);
+    for (uint32 index = 0; index < 20; ++index) {
+        CHECK(!crowd[index].reducedWork);
+    }
+}
+
+TEST(AnimationBudgetReducedWork_VeryLargeSettingsStillRecover) {
+    Crowd crowd;
+    Fill(crowd, 20, 0.05f);
+    crowd.parameters.emergencyPressure = 3.0e38f;
+    crowd.parameters.aggressivePressure = 3.0e38f;
+    crowd.parameters.reducedWorkHysteresis = 1000.0f;
+    crowd.parameters = crowd.parameters.Clamped();
+    crowd.externalMs = 50.0f;
+    crowd.Step(600);
+    CHECK(math::IsFinite(crowd.stats.pressure));
+    CHECK(crowd.stats.reducedWork > 0);
+
+    crowd.externalMs = 0.0f;
+    SetCosts(crowd, 0.02f);
+    crowd.Step(1200);
+    CHECK(crowd.stats.pressure < 0.5f);
+    CHECK(!crowd.stats.isEmergency && crowd.stats.reducedWork == 0);
+}
+
+TEST(AnimationBudgetReducedWork_AllowingLaterForgetsTheEmergency) {
+    Crowd crowd;
+    Fill(crowd, 20, 0.2f);
+    for (AnimationBudgetEntry& entry : crowd.entries) {
+        entry.priority.allowReducedWork = false;
+    }
+
+    crowd.Step(600);
+    REQUIRE(crowd[19].reducedWork && crowd[19].reducedInEmergency);
+
+    // 줄여도 되게 바꾸면 급해서 줄인 것이 아니다. 급한 때가 끝나도 줄인 채로 있는다.
+    crowd[19].priority.allowReducedWork = true;
+    SetCosts(crowd, 0.1f);
+    crowd.Step(1000);
+    CHECK(!crowd.stats.isEmergency && crowd.stats.pressure > 1.5f);
+    CHECK(crowd.stats.reducedWork == 1 && crowd[19].reducedWork);
+
+    // 다시 막으면 바로 되돌린다.
+    crowd[19].priority.allowReducedWork = false;
+    crowd.Step();
+    CHECK(!crowd[19].reducedWork);
+}
+
+TEST(AnimationBudgetReducedWork_LosingTheListenerForgetsTheState) {
+    Crowd crowd;
+    Fill(crowd, 20, 0.09f);
+    crowd.Step(2000);
+    REQUIRE(crowd[19].reducedWork);
+    crowd[19].canReduceWork = false;
+    crowd.Step();
+    CHECK(!crowd[19].reducedWork);
+
+    // 다시 듣기 시작하면 새로 정해 알린다.
+    crowd[19].canReduceWork = true;
+    crowd.Step(60);
+    CHECK(crowd[19].reducedWork);
 }
 
 TEST(AnimationBudgetReducedWork_SilentComponentsAreNotCounted) {

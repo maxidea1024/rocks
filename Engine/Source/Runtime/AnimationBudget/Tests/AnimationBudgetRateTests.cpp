@@ -131,7 +131,10 @@ TEST(AnimationBudgetRate_RespectsAVerySmallLimit) {
     crowd.Step(40);
     for (const AnimationBudgetEntry& entry : crowd.entries) {
         CHECK(entry.rate == 1 && entry.evaluatesPose && entry.blend == 1.0f);
+        CHECK(!entry.interpolates && !entry.desiredInterpolates);
     }
+
+    CHECK(crowd.stats.fullRate == 100 && crowd.stats.interpolated == 0);
 }
 
 TEST(AnimationBudgetRate_NeverSkipRunsEveryFrameEvenOverTheBudget) {
@@ -168,9 +171,9 @@ TEST(AnimationBudgetRate_SpentTimeStaysNearTheBudget) {
         worst = math::Max(worst, spent);
     }
 
-    // 가장 드문 간격이 10이라 300개는 1ms에 다 들어가지 못한다(30개 × 0.05ms = 1.5ms부터). 넘치는
-    // 정도가 그 언저리인지 본다.
-    CHECK(total / static_cast<float>(Frames) < 4.0f);
+    // 가장 드문 간격이 10이라 300개는 1ms에 다 들어가지 못한다. 문서 첫머리의 예(평균 3ms쯤)다.
+    CHECK(total / static_cast<float>(Frames) > 2.8f);
+    CHECK(total / static_cast<float>(Frames) < 3.4f);
     // 한 프레임에 몰리지 않는다.
     CHECK(worst < 1.6f * total / static_cast<float>(Frames));
 }
@@ -225,6 +228,19 @@ TEST(AnimationBudgetRate_UnmeasuredComponentsUseTheInitialEstimate) {
     CHECK(crowd.stats.fullRate == 10);
 }
 
+TEST(AnimationBudgetRate_PressureFallsWhileNothingIsPlanned) {
+    Crowd crowd;
+    crowd.AddMany(60, 0.2f);
+    crowd.Step(200);
+    REQUIRE(crowd.stats.pressure > 5.0f);
+    for (AnimationBudgetEntry& entry : crowd.entries) {
+        entry.presence = AnimationBudgetPresence::Absent;
+    }
+
+    crowd.Step(300);
+    CHECK(crowd.stats.pressure < 0.1f);
+}
+
 TEST(AnimationBudgetRate_EmptyListsDoNothing) {
     Crowd crowd;
     crowd.Step(3);
@@ -259,4 +275,34 @@ TEST(AnimationBudgetRate_ParametersAreClamped) {
     CHECK(clamped.reducedWorkMaxFrames == 30);
     CHECK(clamped.initialWorkUnitMs > 0.0f);
     CHECK(clamped.pressureSmoothingSpeed == AnimationBudgetParameters().pressureSmoothingSpeed);
+
+    AnimationBudgetParameters high;
+    high.fullRateFalloff = 5.0f;
+    high.interpolationFalloff = 5.0f;
+    high.interpolationCost = 5.0f;
+    high.reducedWorkMaxPerStep = 1000;
+    high.reducedWorkPressure = 1000.0f;
+    high.aggressivePressure = 1000.0f;
+    high.emergencyPressure = 4.0f;
+    high.reducedWorkHysteresis = 50.0f;
+    high = high.Clamped();
+    CHECK(high.fullRateFalloff == 0.9f && high.interpolationFalloff == 0.9f);
+    CHECK(high.interpolationCost == 0.9f && high.reducedWorkMaxPerStep == 255);
+    CHECK(high.reducedWorkPressure == 100.0f && high.aggressivePressure == 100.0f);
+    CHECK(high.emergencyPressure == 4.0f && high.reducedWorkHysteresis == 2.0f);
+
+    AnimationBudgetParameters low;
+    low.fullRateFalloff = 0.0f;
+    low.interpolationFalloff = 0.0f;
+    low.interpolationCost = 0.0f;
+    low.reducedWorkMaxPerStep = 0;
+    low.reducedWorkPressure = 0.0f;
+    low.aggressivePressure = 0.0f;
+    low.emergencyPressure = 0.0f;
+    low.reducedWorkHysteresis = -1.0f;
+    low = low.Clamped();
+    CHECK(low.fullRateFalloff == 0.1f && low.interpolationFalloff == 0.1f);
+    CHECK(low.interpolationCost == 0.1f && low.reducedWorkMaxPerStep == 1);
+    CHECK(low.reducedWorkPressure == 1.0f && low.aggressivePressure == 1.0f);
+    CHECK(low.emergencyPressure == 1.0f && low.reducedWorkHysteresis == 0.0f);
 }

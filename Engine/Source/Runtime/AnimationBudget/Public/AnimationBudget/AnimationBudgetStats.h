@@ -6,7 +6,7 @@ namespace rocks {
 
 // 한 프레임의 배분 결과를 요약한 값이다(Docs/Design/AnimationBudget 3.3절).
 struct AnimationBudgetStats {
-    // 배분에 넣은 컴포넌트의 수다. 아래 셋의 합이다.
+    // 배분에 넣은 묶음의 수다. leader pose로 이어진 컴포넌트는 하나로 센다. 아래 셋의 합이다.
     uint32 planned = 0;
     // 간격이 1인 것, 보간하는 것, 계산 사이에 그대로 두는 것의 수다.
     uint32 fullRate = 0;
