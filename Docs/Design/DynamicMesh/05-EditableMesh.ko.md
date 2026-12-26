@@ -17,7 +17,7 @@ UE도 `GeometryCore`와 `GeometryFramework`로 나눈다. 작업 스레드나 �
 
 | 단계 | 내용 |
 |---|---|
-| DM8a | 저장, 번호, 더하기·지우기·뒤집기, 이웃 조회, 검사, 번호 당기기 |
+| DM8a(구현, 빌드 전) | 저장, 번호, 더하기·지우기·뒤집기, 이웃 조회, 검사, 번호 당기기 |
 | DM8b | 모서리 연산: 나누기, 돌리기, 접기, 삼각형 찌르기, 모서리·정점 합치기, 정점 나누기 |
 | DM8c | 속성: 코너 값(UV, 법선, 접선, 색)과 이음매, 삼각형 값(머티리얼, 묶음), 정점 가중치 |
 | DM8d | 법선과 접선 계산, 두 메시 형식과의 변환 |
@@ -101,7 +101,7 @@ for (uint32 edge : mesh.VertexEdges(vertex)) { ... }
 - `FindEdge(a, b)`(모서리가 적은 쪽 정점에서 찾는다), `FindTriangle(a, b, c)`, `OtherVertex(edge, v)`, `OtherTriangle(edge, t)`, `NeighborTriangle(t, side)`, `OpposingVertex(edge, t)`.
 - `IsBoundaryEdge`, `IsBoundaryVertex`, `IsBoundaryTriangle`, `IsBowtieVertex`, `IsClosed()`.
 - `Bounds()`는 정점에서 다시 센다. 삼각형이 없는 정점도 넣는다. 정점이 없으면 빈 상자다.
-- `VertexFan(v, Array<uint32>& triangles, Array<MeshFanRange>& fans)`: 정점 둘레의 삼각형을 이어진 묶음마다 둘레 차례로 준다. 닫힌 묶음인지도 준다(UE `GetVtxContiguousTriangles`). 배열을 채우므로 `Result<void>`다.
+- `VertexFans(v, Array<uint32>& triangles, Array<MeshFan>& fans)`: 정점 둘레의 삼각형을 이어진 묶음마다 둘레 차례로 준다. 닫힌 묶음인지도 준다(UE `GetVtxContiguousTriangles`). 배열을 채우므로 `Result<void>`다.
 
 없는 번호로 조회하면 `SparseArray`의 규칙대로 프로세스를 끝낸다. 확실하지 않으면 `IsVertex`·`IsEdge`·`IsTriangle`로 먼저 본다.
 
@@ -183,7 +183,7 @@ UV처럼 한 정점에서 삼각형마다 다를 수 있는 값이다. 값은 �
 ## 5.7 시험
 
 - 모든 편집 시험은 끝에 `CheckMesh`를 부른다.
-- 무작위 편집 시험: 고정한 씨앗으로 상자·격자·닫힌 구에 연산 수천 번을 섞어 하고, 연산마다 검사한다. 단순한 참조 구현(삼각형 목록만 들고 매번 이웃을 다시 센다)과 이웃·경계·개수를 맞댄다. 접기를 거부하면 참조 구현에서도 접은 결과가 규칙을 어겨야 한다.
+- 무작위 편집 시험: 고정한 씨앗으로 연산 수천 번을 섞어 하고(기본 연산은 정점 열네 개, 모서리 연산은 격자와 닫힌 메시), 연산마다 검사한다. 단순한 참조 구현(삼각형 목록만 들고 매번 이웃을 다시 센다)과 이웃·경계·개수를 맞댄다. 접기를 거부하면 참조 구현에서도 접은 결과가 규칙을 어겨야 한다.
 - 할당 실패 시험: 연산마다 n번째 할당을 실패시키고(`NFailAllocator`), 메시가 부르기 전과 같은지 본다.
 - 거부하는 까닭마다 가장 작은 메시 하나(삼각형 하나, 앞뒤 두 장, 사면체, 사각형, 나비 넥타이).
 - 속성: 이음매를 가로질러·따라·끝에서 나누고 접기, 값이 일부 삼각형에만 있는 층, 층이 없을 때.

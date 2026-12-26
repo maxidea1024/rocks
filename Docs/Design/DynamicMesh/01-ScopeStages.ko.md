@@ -58,7 +58,7 @@ UE도 플러그인 하나로 나눴다. 쓰지 않는 게임은 이 모듈을 �
 | DM5 | 라이브러리: DM5a 컴포넌트 자르기, DM5b 정적 메시에서 구간 꺼내기·컴포넌트 복사, DM5c 스크립트 함수 | DM3 | 구현(빌드 전) |
 | DM6 | 비동기 충돌(`useAsyncCooking`): DM6a 물리 형상 미리 만들기, DM6b 컴포넌트와 World 하위 시스템 | DM3 | 구현(빌드 전) |
 | DM7 | 편집기 모듈 `EditorProceduralMesh`: DM7a 정적 메시로 값 옮기기, DM7b Details 단추와 경로 대화 상자(4.7절) | DM5 | 구현(빌드 전) |
-| DM8 | 편집할 수 있는 메시(UE `FDynamicMesh3`): DM8a 저장과 기본 연산, DM8b 모서리 연산, DM8c 속성, DM8d 법선·접선·변환, DM8e 변경 기록(5.1절) | — | DM8a–DM8d 설계 |
+| DM8 | 편집할 수 있는 메시(UE `FDynamicMesh3`): DM8a 저장과 기본 연산, DM8b 모서리 연산, DM8c 속성, DM8d 법선·접선·변환, DM8e 변경 기록(5.1절) | — | DM8a 구현(빌드 전), DM8b–DM8d 설계 |
 | DM9 | `DynamicMeshComponent` | DM4, DM8 | 설계 전 |
 
 DM5·DM6은 DM4를 기다리지 않는다. DM4가 막혀 있는 동안 DM3의 컴포넌트는 충돌과 데이터만 있고 화면에 나오지 않는다. 이때 컴포넌트를 등록하면 "아직 그리지 않는다"는 Warning을 프로세스에서 한 번 남기고, 컴포넌트 도입 목록에서도 CM20을 구현으로 적지 않는다.

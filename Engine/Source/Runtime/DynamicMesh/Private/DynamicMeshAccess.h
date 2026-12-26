@@ -1,0 +1,34 @@
+#pragma once
+
+#include <DynamicMesh/DynamicMesh.h>
+
+namespace rocks::detail {
+
+// 검사(DynamicMeshCheck.cpp)와 그 시험이 메시의 저장소를 직접 본다.
+struct DynamicMeshAccess {
+    static auto& Vertices(DynamicMesh& mesh) noexcept {
+        return mesh.vertices_;
+    }
+
+    static const auto& Vertices(const DynamicMesh& mesh) noexcept {
+        return mesh.vertices_;
+    }
+
+    static auto& Edges(DynamicMesh& mesh) noexcept {
+        return mesh.edges_;
+    }
+
+    static const auto& Edges(const DynamicMesh& mesh) noexcept {
+        return mesh.edges_;
+    }
+
+    static auto& Triangles(DynamicMesh& mesh) noexcept {
+        return mesh.triangles_;
+    }
+
+    static const auto& Triangles(const DynamicMesh& mesh) noexcept {
+        return mesh.triangles_;
+    }
+};
+
+} // namespace rocks::detail
