@@ -153,3 +153,4 @@
 - 개정 96(2026-12-24): `render.graph.transient_aliasing` CVar(RG5). 장면 그래프의 transient aliasing을 실행 중에 켜고 끈다(기본 켬). Vulkan에서 드물게 나는 장치 손실의 원인을 가르는 데 쓴다.
 - 개정 97(2026-12-25): 렌더 lane 시작 대기는 hang이 아니다(5.2절). 셰이더 캐시가 빈 첫 실행에서 첫 `BeginFrame`·마커 대기가 120초를 넘기면 화면 그리기가 멈추던 결함이다. `RenderLaneStats::startupWaitReports`.
 - 개정 98(2026-12-26): 하드웨어 광선 추적(4장). 가속 구조 버퍼 용도·view·빌드 명령·접근 비트를 [RayScene 2장](../RayScene/02-GraphicsApi.ko.md)에 정했다. 4.6절의 `rayQuery`는 "공개 여부"에서 "켰는지"로 바뀐다.
+- 개정 99(2026-12-27): 내장 팩에 `WhiteCube`·`Black2DArray`·`Black3D`를 더한다(11.4절 5항). 머티리얼 텍스처 자리의 종류별 기본값이다(Renderer 21.13.1절). `FallbackTexture`의 선택표는 그대로다.

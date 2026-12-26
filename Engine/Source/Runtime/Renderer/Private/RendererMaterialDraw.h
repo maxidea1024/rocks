@@ -8,8 +8,10 @@
 #include <Core/Math/IntVector.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <Graphics/DeviceTypes.h>
 #include <Graphics/PipelineState.h>
 #include <Graphics/ShaderBindings.h>
+#include <MaterialSchema/MaterialTextureKind.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/ShaderResourceMap.h>
 #include <RenderBase/SharedConstantSlotMap.h>
@@ -79,6 +81,9 @@ constexpr graphics::ShaderStage MaterialBindStage(bool compute, uint32 stage) no
 struct ImportedTexture {
     RenderHandle handle;
     GraphTexture texture;
+    // 장치 텍스처의 차원·표본 수·형식이다(머티리얼 자리가 처음 볼 때 한 번 읽는다).
+    graphics::TextureViewInfo view;
+    bool viewKnown = false;
 };
 
 // 한 그래프 안 메시 버퍼 import는 handle마다 한 번이다(view·묶음·pass·voxel화가 같은 메시를 다시
@@ -208,6 +213,21 @@ Result<SettingTexture> ImportSettingTexture(graphics::Device& device,
 Result<GraphTexture> ImportTextureOnce(graphics::Device& device, const RenderHandleTable& handles,
                                        RenderGraph& graph, Array<ImportedTexture>& imported,
                                        RenderHandle handle) noexcept;
+
+// 머티리얼 텍스처 자리에 묶으려고 들인 텍스처다. rejected가 null이 아니면 그 자리에 묶을 수 없는
+// 텍스처이고(까닭의 영어 문구) texture는 null이다.
+struct MaterialTextureImport {
+    GraphTexture texture;
+    const char* rejected = nullptr;
+};
+
+// handle의 텍스처를 한 번만 import하고 셰이더가 읽는 종류 kind에 맞는지 본다(21.13.1절): 차원이
+// 같고, 표본이 하나이고, SRV가 있고, float 값으로 읽히고, 기본 샘플러가 비교 샘플러가 아니어야
+// 한다. 오류는 import·조회 오류만이다(준비되지 않은 handle 등).
+ROCKS_RENDERER_API Result<MaterialTextureImport>
+ImportTextureForMaterial(graphics::Device& device, const RenderHandleTable& handles,
+                         RenderGraph& graph, Array<ImportedTexture>& imported, RenderHandle handle,
+                         material::MaterialTextureKind kind) noexcept;
 
 Result<GraphBuffer> ImportBufferOnce(RenderGraph& graph, Array<ImportedBuffer>& imported,
                                      RenderHandle handle, const char* name) noexcept;

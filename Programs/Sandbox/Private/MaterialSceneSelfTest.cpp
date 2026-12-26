@@ -24687,6 +24687,23 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                   volume.Value() ==
                       content.builtins->Texture(render::BuiltinTexture::PerlinGradient3D),
               "the material context binds the builtin noise system textures");
+        // 머티리얼 자리의 기본값(21.13.1절)은 종류마다 그 차원의 팩 텍스처다(cube 배열은 장치에
+        // 능력이 있을 때만).
+        const auto boundTo = [&](render::RenderHandle handle,
+                                 render::BuiltinTexture source) noexcept {
+            if (content.builtins == nullptr || content.builtins->Texture(source).IsNull()) {
+                return content.builtins != nullptr && handle.IsNull();
+            }
+
+            auto texture = handles.Texture(handle);
+            return texture && texture.Value() == content.builtins->Texture(source);
+        };
+        Check(boundTo(system.white2D, render::BuiltinTexture::White2D) &&
+                  boundTo(system.whiteCube, render::BuiltinTexture::WhiteCube) &&
+                  boundTo(system.black2DArray, render::BuiltinTexture::Black2DArray) &&
+                  boundTo(system.blackCubeArray, render::BuiltinTexture::BlackCubeArray) &&
+                  boundTo(system.black3D, render::BuiltinTexture::Black3D),
+              "the material context binds a default texture of every texture kind");
     }
 
     if (opened && out.kind == ShadingModelSceneKind::ShadingModels) {

@@ -10,6 +10,7 @@
 #include <MaterialRuntime/MaterialParameterLookup.h>
 #include <MaterialSchema/MaterialArtifact.h>
 #include <MaterialSchema/MaterialReferenceIndex.h>
+#include <MaterialSchema/MaterialTextureFit.h>
 #include <MaterialSchema/MaterialTextureKind.h>
 #include <WorldIntegration/Rendering/RenderSceneResources.h>
 
@@ -18,30 +19,6 @@ namespace rocks {
 namespace {
 
 inline constexpr LogCategory LogRuntimeMaterial{"WorldIntegration.Materials"};
-
-// 셰이더가 읽는 종류에 이 차원의 텍스처를 묶을 수 있는가다.
-bool RuntimeTextureFits(material::MaterialTextureKind kind,
-                        graphics::TextureDimension dimension) noexcept {
-    switch (kind) {
-    case material::MaterialTextureKind::None:
-    case material::MaterialTextureKind::External:
-        return true;
-    case material::MaterialTextureKind::Texture2D:
-        return dimension == graphics::TextureDimension::Texture2D;
-    case material::MaterialTextureKind::TextureCube:
-        return dimension == graphics::TextureDimension::TextureCube;
-    case material::MaterialTextureKind::Texture2DArray:
-        return dimension == graphics::TextureDimension::Texture2DArray;
-    case material::MaterialTextureKind::TextureCubeArray:
-        return dimension == graphics::TextureDimension::TextureCubeArray;
-    case material::MaterialTextureKind::Texture3D:
-        return dimension == graphics::TextureDimension::Texture3D;
-    case material::MaterialTextureKind::SparseVolumeTexture:
-        return false;
-    }
-
-    return false;
-}
 
 RuntimeMaterialParameter RuntimeParameterOf(const RuntimeMaterialValue& value) noexcept {
     return value.byKey ? RuntimeMaterialParameter(value.key) : RuntimeMaterialParameter(value.name);
@@ -393,7 +370,8 @@ void RuntimeMaterialRenderCache::NoteRefreshed(const RenderResourceSwap& swap) n
 void RuntimeMaterialRenderCache::RefreshShown(const Entry& entry, Cell& cell) noexcept {
     TextureRenderInfo info;
     if (resources_.FindTexture(cell.shown.asset, info) && !info.handle.IsNull() &&
-        info.state != TextureRenderState::Failed && RuntimeTextureFits(cell.kind, info.dimension)) {
+        info.state != TextureRenderState::Failed &&
+        material::MaterialTextureFits(cell.kind, info.dimension)) {
         cell.shownRef = render::RenderTextureRef{info.handle.slot};
         cell.shownExtent = MaterialTextureExtentOf(info);
         return;
@@ -814,7 +792,7 @@ bool RuntimeMaterialRenderCache::ResolveCell(Entry& entry, Cell& cell) noexcept 
     }
 
     // 없음(null)은 렌더러의 기본 텍스처라 차원을 보지 않는다.
-    if (!cell.wanted.IsNull() && !RuntimeTextureFits(cell.kind, dimension)) {
+    if (!cell.wanted.IsNull() && !material::MaterialTextureFits(cell.kind, dimension)) {
         cell.rejected = true;
         Log::Error(LogRuntimeMaterial,
                    "Runtime material of {Asset} cannot use texture {Texture}: its dimension "

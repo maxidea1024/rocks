@@ -1436,8 +1436,8 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
                 continue;
             }
 
-            auto texture = ImportTextureOnce(device, handles, graph, importedTextures,
-                                             material->textures[index]);
+            auto texture = ImportMaterialTexture(device, handles, graph, importedTextures,
+                                                 *material, index, material->textures[index]);
             if (!texture) {
                 recorded = false;
                 break;
@@ -2539,8 +2539,8 @@ Result<HeterogeneousVolumeShadowResources> RendererGpu::AddHeterogeneousVolumeSh
                 continue;
             }
 
-            auto texture = ImportTextureOnce(device, handles, graph, importedTextures,
-                                             material->textures[slot]);
+            auto texture = ImportMaterialTexture(device, handles, graph, importedTextures,
+                                                 *material, slot, material->textures[slot]);
             if (!texture) {
                 recorded = false;
                 break;

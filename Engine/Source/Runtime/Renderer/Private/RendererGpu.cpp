@@ -2023,53 +2023,74 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     return Result<void>::Success();
 }
 
+namespace {
+
+// 내장 팩 텍스처에 잇는 시스템 텍스처 하나다. optional은 장치에 능력이 없어 팩에 없을 수 있는가다.
+struct SystemTextureSource {
+    BuiltinTexture texture;
+    const char* name;
+    RenderHandle RendererGpu::SystemTextureHandles::* handle;
+    bool optional = false;
+};
+
+constexpr SystemTextureSource SystemTextureSources[] = {
+    {BuiltinTexture::PerlinGradient2D, "PerlinGradient2D",
+     &RendererGpu::SystemTextureHandles::perlinNoiseGradient},
+    {BuiltinTexture::PerlinGradient3D, "PerlinGradient3D",
+     &RendererGpu::SystemTextureHandles::perlinNoise3D},
+    {BuiltinTexture::BlueNoise2D, "BlueNoise2D", &RendererGpu::SystemTextureHandles::blueNoise},
+    {BuiltinTexture::White2D, "White2D", &RendererGpu::SystemTextureHandles::white2D},
+    {BuiltinTexture::WhiteCube, "WhiteCube", &RendererGpu::SystemTextureHandles::whiteCube},
+    {BuiltinTexture::Black2DArray, "Black2DArray",
+     &RendererGpu::SystemTextureHandles::black2DArray},
+    {BuiltinTexture::BlackCubeArray, "BlackCubeArray",
+     &RendererGpu::SystemTextureHandles::blackCubeArray, true},
+    {BuiltinTexture::Black3D, "Black3D", &RendererGpu::SystemTextureHandles::black3D}};
+
+} // namespace
+
 Result<void> RendererGpu::InstallMaterialContext(RenderHandleTable& handles,
                                                  const RendererGpuMaterialHooks& hooks) noexcept {
     if (shaders_ == nullptr || project_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    // 머티리얼 noise LUT 시스템 텍스처(21.13절)를 내장 팩 텍스처에 잇는다. 팩이 없으면 머티리얼을
-    // 그리지 않는다(조용한 대체 없음).
-    if (systemTextures_.perlinNoiseGradient.IsNull() || systemTextures_.perlinNoise3D.IsNull() ||
-        systemTextures_.blueNoise.IsNull()) {
-        const BuiltinResources* builtin = desc_.builtinResources;
+    // 시스템 텍스처(21.13절 noise LUT, 21.13.1절 머티리얼 자리의 기본값)를 내장 팩 텍스처에 잇는다.
+    // 팩이 없으면 머티리얼을 그리지 않는다(조용한 대체 없음).
+    const BuiltinResources* builtin = desc_.builtinResources;
+    for (const SystemTextureSource& source : SystemTextureSources) {
+        RenderHandle& target = systemTextures_.*source.handle;
+        if (!target.IsNull()) {
+            continue;
+        }
+
         if (builtin == nullptr || !builtin->IsReady()) {
             Log::Error(LogRenderer,
-                       "Renderer material context needs the builtin resource pack for the noise "
-                       "system textures: {Reason}",
+                       "Renderer material context needs the builtin resource pack for the system "
+                       "textures: {Reason}",
                        builtin == nullptr ? "no pack" : "pack not ready");
             return Result<void>::Failure(builtin == nullptr ? ErrorCode::InvalidArgument
                                                             : ErrorCode::NotReady);
         }
 
-        const BuiltinTexture sources[] = {BuiltinTexture::PerlinGradient2D,
-                                          BuiltinTexture::PerlinGradient3D,
-                                          BuiltinTexture::BlueNoise2D};
-        const char* names[] = {"PerlinGradient2D", "PerlinGradient3D", "BlueNoise2D"};
-        RenderHandle* targets[] = {&systemTextures_.perlinNoiseGradient,
-                                   &systemTextures_.perlinNoise3D, &systemTextures_.blueNoise};
-        static_assert(sizeof(sources) / sizeof(sources[0]) == sizeof(targets) / sizeof(targets[0]));
-        for (usize index = 0; index < sizeof(targets) / sizeof(targets[0]); ++index) {
-            if (!targets[index]->IsNull()) {
-                continue;
-            }
-
-            const graphics::TextureHandle texture = builtin->Texture(sources[index]);
-            auto reserved = handles.Reserve(RenderResourceKind::Texture);
-            if (texture.IsNull() || !reserved) {
-                Log::Error(LogRenderer, "Renderer could not bind the noise system texture {Name}",
-                           names[index]);
-                return Result<void>::Failure(!reserved ? reserved.Error() : ErrorCode::NotFound);
-            }
-
-            if (auto bound = handles.BindTexture(reserved.Value(), texture, &borrowedResourceSink);
-                !bound) {
-                return bound;
-            }
-
-            *targets[index] = reserved.Value();
+        const graphics::TextureHandle texture = builtin->Texture(source.texture);
+        if (texture.IsNull() && source.optional) {
+            continue;
         }
+
+        auto reserved = handles.Reserve(RenderResourceKind::Texture);
+        if (texture.IsNull() || !reserved) {
+            Log::Error(LogRenderer, "Renderer could not bind the system texture {Name}",
+                       source.name);
+            return Result<void>::Failure(!reserved ? reserved.Error() : ErrorCode::NotFound);
+        }
+
+        if (auto bound = handles.BindTexture(reserved.Value(), texture, &borrowedResourceSink);
+            !bound) {
+            return bound;
+        }
+
+        target = reserved.Value();
     }
 
     contextHandles_ = &handles;
@@ -3192,22 +3213,19 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
         contextInstalled_ = false;
     }
 
-    // noise 시스템 텍스처 handle은 주인이 retire한다(빌린 팩 텍스처 — sink가 장치 자원을 놓지
-    // 않는다).
-    RenderHandle* const systemHandles[] = {&systemTextures_.perlinNoiseGradient,
-                                           &systemTextures_.perlinNoise3D,
-                                           &systemTextures_.blueNoise};
-    for (RenderHandle* handle : systemHandles) {
-        if (handle->IsNull()) {
+    // 시스템 텍스처 handle은 주인이 retire한다(빌린 팩 텍스처 — sink가 장치 자원을 놓지 않는다).
+    for (const SystemTextureSource& source : SystemTextureSources) {
+        RenderHandle& handle = systemTextures_.*source.handle;
+        if (handle.IsNull()) {
             continue;
         }
 
-        if (auto pushed = retired.TryPushBack(*handle); !pushed) {
-            Log::Error(LogRenderer, "Renderer noise system texture handle could not be handed "
-                                    "back for retire");
+        if (auto pushed = retired.TryPushBack(handle); !pushed) {
+            Log::Error(LogRenderer, "Renderer system texture handle could not be handed back for "
+                                    "retire");
         }
 
-        *handle = RenderHandle{};
+        handle = RenderHandle{};
     }
 
     contextHandles_ = nullptr;
@@ -4322,10 +4340,9 @@ Result<MaterialDraw*> RendererGpu::BuildMaterialDraw(
         return Result<MaterialDraw*>::Failure(ErrorCode::OutOfMemory);
     }
 
-    // 텍스처를 import하고 처음 보는 것만 이 pass의 SRV로 선언한다.
-    const auto importTexture = [&](RenderHandle handle,
-                                   const char* step) noexcept -> Result<GraphTexture> {
-        auto texture = ImportTextureOnce(device, handles, graph, importedTextures, handle);
+    // import한 텍스처 가운데 처음 보는 것만 이 pass의 SRV로 선언한다.
+    const auto declareTexture = [&](Result<GraphTexture> texture,
+                                    const char* step) noexcept -> Result<GraphTexture> {
         if (!texture) {
             failedStep = step;
             return texture;
@@ -4349,6 +4366,10 @@ Result<MaterialDraw*> RendererGpu::BuildMaterialDraw(
     uint32 textureBindings = 0;
     for (usize slot = 0; slot < material.textures.Size(); ++slot) {
         // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
+        if (material.textureKinds[slot] == material::MaterialTextureKind::SparseVolumeTexture) {
+            continue;
+        }
+
         RenderHandle textureHandle = material.textures[slot];
         for (const RenderMaterialTextureOverride& entry : overrides.textures) {
             if (entry.parameter == material.textureParameters[slot]) {
@@ -4356,11 +4377,10 @@ Result<MaterialDraw*> RendererGpu::BuildMaterialDraw(
             }
         }
 
-        if (textureHandle.IsNull()) {
-            continue;
-        }
-
-        auto texture = importTexture(textureHandle, "texture import");
+        auto texture =
+            declareTexture(ImportMaterialTexture(device, handles, graph, importedTextures, material,
+                                                 slot, textureHandle),
+                           "texture import");
         if (!texture) {
             return Result<MaterialDraw*>::Failure(texture.Error());
         }
@@ -4387,7 +4407,9 @@ Result<MaterialDraw*> RendererGpu::BuildMaterialDraw(
 
     MaterialDraw& bound = *drawMaterial.Value();
     if (!overrides.lightmap.IsNull()) {
-        auto lightmap = importTexture(overrides.lightmap, "lightmap atlas import");
+        auto lightmap = declareTexture(
+            ImportTextureOnce(device, handles, graph, importedTextures, overrides.lightmap),
+            "lightmap atlas import");
         if (!lightmap) {
             return Result<MaterialDraw*>::Failure(lightmap.Error());
         }
@@ -5103,6 +5125,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         current->revision = found->revision;
         // 새 값(텍스처)의 기록 실패는 앞 값의 실패와 다른 일이므로 다시 알린다.
         current->recordFailureReported = false;
+        current->textureMismatchReported = false;
         ++materialValueUpdates_;
         graphics::ConstantBufferHandle replaced;
         if (const char* reason = FillMaterialValues(device, *found, *current, replaced);
@@ -5737,12 +5760,13 @@ const char* RendererGpu::FillMaterialValues(graphics::Device& device,
     const material::MaterialArtifact& artifact = *material.artifact;
     const uint32 textureCount = static_cast<uint32>(artifact.textures.Size());
     entry.sparseVolumeSlots.Clear();
-    if (!entry.textures.TryResize(textureCount) ||
+    if (!entry.textures.TryResize(textureCount) || !entry.textureKinds.TryResize(textureCount) ||
         !entry.textureParameters.TryResize(textureCount)) {
         return "out of memory";
     }
 
     for (uint32 slot = 0; slot < textureCount; ++slot) {
+        entry.textureKinds[slot] = artifact.textures[slot].kind;
         entry.textureParameters[slot] = artifact.textures[slot].parameter;
         const uint32 reference =
             material::MaterialTextureReference(artifact, material.parameters.View(), slot);
@@ -5766,7 +5790,10 @@ const char* RendererGpu::FillMaterialValues(graphics::Device& device,
             return "a texture slot has no texture";
         }
 
-        entry.textures[slot] = RenderHandle{material.textures[reference].slot};
+        // 텍스처가 없는 자리는 셰이더가 읽는 종류의 기본 텍스처다(21.13.1절).
+        const RenderHandle texture{material.textures[reference].slot};
+        entry.textures[slot] =
+            texture.IsNull() ? DefaultMaterialTexture(artifact.textures[slot].kind) : texture;
     }
 
     if (!material.constants.IsEmpty()) {

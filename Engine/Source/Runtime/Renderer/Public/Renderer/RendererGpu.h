@@ -9,6 +9,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Graphics/DeviceTypes.h>
+#include <MaterialSchema/MaterialTextureKind.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/ShaderParameters.h>
@@ -1031,6 +1032,13 @@ public:
         RenderHandle perlinNoise3D;
         // 파란 잡음(RenderBase 11.6절 — 볼륨 구름 추적 jitter)이다.
         RenderHandle blueNoise;
+        // 머티리얼 텍스처 자리의 종류별 기본값이다(21.13.1절 — 텍스처가 없거나 종류가 다를 때).
+        // cube 배열은 장치에 그 능력이 없으면 null이다.
+        RenderHandle white2D;
+        RenderHandle whiteCube;
+        RenderHandle black2DArray;
+        RenderHandle blackCubeArray;
+        RenderHandle black3D;
     };
     SystemTextureHandles SystemTextures() const noexcept {
         return systemTextures_;
@@ -2338,7 +2346,8 @@ private:
               heterogeneousVolumeShadow(allocator), heterogeneousVolumeAvsmShadow(allocator),
               heterogeneousVolumeGridRasterize(allocator), heterogeneousVolumeBakeR16(allocator),
               heterogeneousVolumeBakeR11G11B10(allocator), heterogeneousVolumeBakeRgba16(allocator),
-              textures(allocator), textureParameters(allocator), sparseVolumeSlots(allocator) {
+              textures(allocator), textureKinds(allocator), textureParameters(allocator),
+              sparseVolumeSlots(allocator) {
         }
 
         RenderMaterialId id;
@@ -2528,14 +2537,20 @@ private:
         ShaderBindingMap heterogeneousVolumeBakeConstants[3];
         uint32 heterogeneousVolumeBakeMask = 0;
         bool heterogeneousVolumePreshadingReported = false;
-        // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef). SVT
-        // slot은 null이고 sparseVolumeSlots에 있다(48.10절 4).
+        // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef).
+        // 텍스처가 없는 slot은 종류별 기본 텍스처다(21.13.1절). SVT slot은 null이고
+        // sparseVolumeSlots에 있다(48.10절 4).
         Array<RenderHandle> textures;
+        // 텍스처 slot k를 셰이더가 읽는 종류다.
+        Array<material::MaterialTextureKind> textureKinds;
         // 텍스처 slot k의 매개변수 번호다(없으면 NoMaterialReference).
         Array<uint32> textureParameters;
         Array<MaterialSparseVolumeSlot> sparseVolumeSlots;
         // 그리기 기록 실패(텍스처 import 등)를 알렸는가(값이나 구조가 바뀔 때마다 한 번).
         bool recordFailureReported = false;
+        // 종류가 다른 텍스처를 기본 텍스처로 바꿨다고 알렸는가(값이나 구조가 바뀔 때마다 한 번).
+        // 그리기 기록은 머티리얼을 읽기만 하므로 알림 자국만 mutable이다(기록 스레드는 하나다).
+        mutable bool textureMismatchReported = false;
         // decal을 그리지 못한다고 알린 원인 bit다(DecalDrawFailure* — 원인마다 구조가 바뀔 때마다
         // 한 번, 30.5절 RS7d2·RS7d3).
         uint8 decalFailuresReported = 0;
@@ -2632,6 +2647,20 @@ private:
                                                    GraphPassAccesses& accesses,
                                                    Array<ImportedTexture>& importedTextures,
                                                    Array<GraphTexture>& declared) noexcept;
+
+    // 셰이더가 읽는 종류의 기본 텍스처다(21.13.1절 — UE처럼 2D·cube는 흰색, 배열·볼륨은 0). 문맥
+    // 전이거나 장치가 그 종류를 지원하지 않거나 SVT면 null이다.
+    RenderHandle DefaultMaterialTexture(material::MaterialTextureKind kind) const noexcept;
+
+    // 머티리얼 텍스처 slot에 묶을 텍스처 handle을 import한다(21.13.1절). handle이 null이거나
+    // 셰이더가 읽는 종류와 맞지 않으면 그 종류의 기본 텍스처이고, 맞지 않는 까닭은 머티리얼마다
+    // 값이나 구조가 바뀔 때 한 번 Error로 남긴다. SVT slot에는 부르지 않는다. 오류: 준비되지 않은
+    // handle, import 실패, 장치가 지원하지 않는 종류 Unsupported.
+    Result<GraphTexture> ImportMaterialTexture(graphics::Device& device,
+                                               const RenderHandleTable& handles, RenderGraph& graph,
+                                               Array<ImportedTexture>& importedTextures,
+                                               const MaterialGpu& material, usize slot,
+                                               RenderHandle handle) const noexcept;
 
     // 머티리얼 SVT slot의 묶기를 더한다(48.10절 4). slot마다 FindSparseVolumeTextureBinding(id,
     // frame)의 page table·tile A·B를 textures에(단계마다 자리가 있는 것만), packed 두 값의 그래프
