@@ -115,6 +115,7 @@ Result<void> ValidateTerrainPolyteSources(const TerrainPolyteSettings& settings,
     const IntVec2 group = TerrainPolyteGroups::GroupCell(sources[0].cell, side);
     for (usize index = 0; index < sources.Size(); ++index) {
         if (!IsPolyteSourceValid(sources[index], componentSizeQuads) ||
+            !TerrainPolyteGroups::IsPlaceable(sources[index].cell, componentSizeQuads) ||
             !(TerrainPolyteGroups::GroupCell(sources[index].cell, side) == group) ||
             (index > 0 && !IsPolyteCellBefore(sources[index - 1].cell, sources[index].cell))) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);

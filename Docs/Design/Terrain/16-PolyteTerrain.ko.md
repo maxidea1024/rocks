@@ -38,7 +38,7 @@
 
 **참조만 하는 열기.** 레벨 쿠킹은 파생 에셋의 객체 참조를 적으려고 그것을 연다. 조합 머티리얼은 가볍지만 묶음의 원본 메시는 삼각형 200만 개라, 레벨을 쿠킹할 때마다 모두 만들면 안 된다. `EditorPackageSet::OpenForReference(id)`를 둔다. 파생 에셋이면 빈 대표 에셋만 만들어 돌려주고 생성기는 부르지 않는다. 나중에 같은 id를 `Open`하면 그때 채운다. 만들 수 없는 것은 파생 에셋 자신의 쿠킹이 알린다(레벨의 Hard 간선이라 대상에 늘 있다). `PlaceLevelDerivedAssets`가 이것을 쓴다.
 
-**프로필마다 다른 선언.** 태그에는 profile이 없으므로 지금 규칙으로는 서버와 Polyte를 끈 대상도 메시를 쿠킹한다. `CookProcessorTable::AddDerivedGenerator`가 `bool isCooked(const CookProfile&)`를 함께 받는다(없으면 늘 참). 거짓인 생성기의 간선은 없는 것으로 본다: 대상 계산, `ForEachHardCookEdge`(순서와 키), `CookContext::derivedAssets`, 구운 레벨의 선언, 본문에서 다시 모은 것이 모두 같은 함수 하나로 묻는다. 형식이 틀린 태그의 진단은 profile에 상관없이 낸다.
+**프로필마다 다른 선언.** 태그에는 profile이 없으므로 지금 규칙으로는 서버와 Polyte를 끈 대상도 메시를 쿠킹한다. `CookProcessorTable::AddDerivedGenerator`가 `bool isCooked(const TargetProfile&)`를 함께 받는다(없으면 늘 참). 거짓인 생성기의 간선은 없는 것으로 본다: 대상 계산, `ForEachHardCookEdge`(순서와 키), `CookContext::derivedAssets`, 구운 레벨의 선언, 본문에서 다시 모은 것이 모두 같은 함수 하나로 묻는다. 형식이 틀린 태그의 진단은 profile에 상관없이 낸다.
 
 ## 16.3 설정과 묶음
 
@@ -58,7 +58,7 @@
 - 한 묶음의 component끼리 그리기 설정(보임, 그림자, 그리기 거리, view 목록)이 다르면 메시 인스턴스 하나로 나타낼 수 없다. 그 묶음은 메시를 만들되 heightmap으로 그리고, 상세 패널의 상태 줄에 까닭을 적는다.
 - **묶음의 내용 해시.** BLAKE3에 다음을 차례로 넣는다: 형식 번호, 레시피에 적는 설정, component 크기 셋, component마다 칸 번호, 병합된 높이와 법선, 구멍 plane. 속성 값이 아니라 `TerrainPolyteSettings::Decide`가 **정한 값**을 넣는다: 위치 정밀도는 Actor의 가장 큰 축 scale에서 `trunc(log2(scale) + 속성)`으로 정해 Polyte 빌드가 받는 범위(−20–43)로 자르고, LOD는 subsection이 허락하는 데까지(UE `MakeAsyncNaniteBuildData`의 clamp), skirt를 끄면 깊이는 0이다. 같은 메시가 되는 설정은 같은 해시다. weight와 머티리얼은 넣지 않는다. 모양이 바뀌지 않기 때문이다.
 - **레시피 값.** `<지형 GUID>|<첫 component의 칸 x>,<y>|<subsection 수>,<LOD>,<위치 정밀도>,<모서리 길이 배수>,<skirt 깊이나 ->|<해시 64자>`다. 첫 component는 묶음에서 (y, x)가 가장 작은 것이다. 만드는 데 드는 설정이 모두 값에 있으므로 생성기는 proxy의 속성을 읽지 않는다. 생성기는 해시를 다시 구하고 다르면 `CorruptData`로 실패한다. 저장된 높이와 다른 메시가 조용히 나가지 않는다.
-- **레벨에서 읽는 것은 편집 데이터 행뿐이다.** component의 칸과 지형 GUID는 레벨 본문의 리플렉션 값이라 지금 행에는 없다. 본문을 푸는 공개 함수가 없고 쿠커는 다른 본문을 열 수 없으므로, 행의 앞에 **지형 GUID와 `sectionBase`**를 적는다(`TerrainEditDataFormat` 판 7, `TryReadOwner`가 앞만 읽는다). 저장이 component에서 받아 적고, 편집용으로 읽을 때는 쓰지 않는다. 생성기는 첫 component의 행에서 `entity`(주인 proxy)를 얻고, 같은 `entity`이면서 같은 묶음 자리의 행을 모두 읽는다. component 크기는 그 지형의 아무 행에서 읽는다(한 지형은 모두 같다). 병합이 남은 채 저장된 행이 있으면 `NotReady`다(component 쿠커와 같다). 지형의 행을 찾지 못하면, 주인을 적지 않은 옛 행이 있을 때는 `NotReady`(레벨을 다시 저장하라), 없으면 `CorruptData`다. 묶음의 첫 component가 바뀌었거나 자리가 겹쳐도 `CorruptData`다. 까닭마다 Error 로그를 남긴다(`TerrainPolyteRows`).
+- **레벨에서 읽는 것은 편집 데이터 행뿐이다.** component의 칸과 지형 GUID는 레벨 본문의 리플렉션 값이라 지금 행에는 없다. 본문을 푸는 공개 함수가 없고 쿠커는 다른 본문을 열 수 없으므로, 행의 앞에 **지형 GUID와 `sectionBase`**를 적는다(`TerrainEditDataFormat` 판 7, `TryReadHeader`가 앞만 읽는다). 행마다 큰 byte를 풀지 않도록 레벨 행이 푼 byte의 앞 64 byte를 `head`에 함께 갖고(LevelPackage 7.2절), 생성기는 그것만 보고 고른 뒤 묶음의 component만 bulk에서 읽는다. 다른 행이 깨졌어도 묶음을 만든다. 저장이 component에서 받아 적고, 편집용으로 읽을 때는 쓰지 않는다. 생성기는 첫 component의 행에서 `entity`(주인 proxy)를 얻고, 같은 `entity`이면서 같은 묶음 자리의 행을 모두 읽는다. component 크기도 행의 앞부분에 있다. 병합이 남은 채 저장된 행이 있으면 `NotReady`다(component 쿠커와 같다). 지형의 행을 찾지 못하면, 주인이나 `head`를 적지 않은 옛 행이 있을 때는 `NotReady`(레벨을 다시 저장하라), 새 판의 행이 있을 때는 `Unsupported`, 없으면 `CorruptData`다. 묶음의 첫 component가 바뀌었거나 자리가 겹쳐도 `CorruptData`다. 까닭마다 Error 로그를 남긴다(`TerrainPolyteRows`).
 - `polyteGroups`는 저장 전에 채운다(16.7절). 쿠킹한 게임은 이 목록만으로 파생 id를 계산한다.
 
 ## 16.4 메시 만들기

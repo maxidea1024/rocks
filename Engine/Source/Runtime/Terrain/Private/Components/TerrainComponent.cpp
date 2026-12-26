@@ -315,8 +315,12 @@ Result<void> TerrainComponent::WriteNativeEditData(NativeEditDataWriter& out) co
     if (HasWorld()) {
         if (const auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>()) {
             pending = subsystem->PendingMergeOf(*this);
-            owner.terrainGuid = subsystem->TerrainGuidOf(*this);
         }
+
+        // World에 등록하지 못한 지형도 자기 값은 안다.
+        (void)GetWorld().With<TerrainProxy>(GetOwner(), [&](TerrainProxy& proxy) noexcept {
+            owner.terrainGuid = proxy.terrainGuid;
+        });
     }
 
     Array<uint8> bytes(TerrainAllocator());

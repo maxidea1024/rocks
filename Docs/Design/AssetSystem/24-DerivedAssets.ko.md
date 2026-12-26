@@ -1,6 +1,6 @@
 ## 24. 파생 에셋
 
-개정 7(2026-12-26, 프로필 거르기와 참조만 하는 열기 구현 — 24.11절). 다른 에셋 하나와 짧은 값에서 정해지는 에셋이다. 파일이 없고 쿠커와 에디터 소스가 필요할 때 메모리에 만든다. 사용자는 지형 조합 머티리얼([지형 14장](../Terrain/14-MaterialCombination.ko.md) TND-M1)과 Polyte 지형의 메시([지형 16장](../Terrain/16-PolyteTerrain.ko.md) TND43)다. 지형 단계 TN5d1–TN5d3이 구현한다.
+개정 9(2026-12-26, 원본을 의존으로 내지 않는 생성기의 진단 — 24.5절). 개정 7(2026-12-26, 프로필 거르기와 참조만 하는 열기 구현 — 24.11절). 다른 에셋 하나와 짧은 값에서 정해지는 에셋이다. 파일이 없고 쿠커와 에디터 소스가 필요할 때 메모리에 만든다. 사용자는 지형 조합 머티리얼([지형 14장](../Terrain/14-MaterialCombination.ko.md) TND-M1)과 Polyte 지형의 메시([지형 16장](../Terrain/16-PolyteTerrain.ko.md) TND43)다. 지형 단계 TN5d1–TN5d3이 구현한다.
 
 ### 24.1 레시피와 id
 
@@ -62,7 +62,7 @@
 - 대상 계산(`CookTargets`), 순서(`CookRun::Order`), 키의 Hard 그래프(`CookKeys`), 에디터 소스의 준비 폐포는 항목의 의존을 돈 뒤 `DerivedAssetsOf`를 Hard 간선으로 돈다. 순서와 키는 공용 함수 `ForEachHardCookEdge`를 쓴다. 대상 계산은 풀리지 않은 선언의 진단이, 준비 폐포는 처리기의 의존 판정이 있어 직접 돈다. 그래서 조합이 바뀌거나 원본이 바뀌면 선언한 레벨의 cookKey도 바뀐다.
 - **프로필**(개정 6). 풀린 선언 간선은 `CookDerivedEdges`가 등록 때 받은 `isCooked`로 거른다. 대상 계산, `ForEachHardCookEdge`, `CookContext::derivedAssets`, 준비 폐포, 레벨 쿠킹(구운 레벨의 선언과 본문에서 다시 모은 것)이 모두 이것을 쓴다. 한 곳이라도 빠지면 매니페스트에 쓰지 않는 에셋이 남거나 "선언하지 않은 파생 에셋" 경고가 난다. 문제가 있는 간선의 진단은 거르지 않는다.
 - **키.** 파생 에셋의 cookKey는 위 `contentHash`, export 타입의 기본값, 원본의 cookKey(Hard 의존)로 정해진다. 원본이나 생성기 판이 바뀌면 다시 쿠킹한다.
-- **부모.** 원본이 없거나 NeverCook이면 파생 항목의 Hard 간선이 기존 규칙대로 오류 진단을 낸다. 레벨은 원본도 Hard로 참조하므로 레벨에도 같은 진단이 난다. Error 로그 한 줄이 파생 id, 생성기, 원본, 선언한 패키지 경로를 적는다.
+- **부모.** 원본이 없거나 NeverCook이면 파생 항목의 Hard 간선이 기존 규칙대로 오류 진단을 낸다. 레벨은 원본도 Hard로 참조하므로 레벨에도 같은 진단이 난다. Error 로그 한 줄이 파생 id, 생성기, 원본, 선언한 패키지 경로를 적는다. 원본을 의존으로 내지 않는 생성기의 항목에는 그 간선이 없으므로, 원본이 색인에 없거나 id가 겹치면 대상 계산이 파생 항목에 같은 진단을 한 번 낸다. NeverCook 원본은 괜찮다: 쿠킹하지 않는 원본도 열어서 만든다(개정 9).
 - **패키지.** 선언한 패키지의 쿠킹 결과는 파생 에셋을 객체로 참조한다. 쿠커가 `CookContext::derivedAssets`에 선언한 id를 주고, 그 타입의 쿠킹 처리기가 `context.dependencies->OpenForReference`로 열어(24.6절) 참조 필드에 넣는다. 레벨은 `LevelAsset::assetReferences`다. 셀로 나눈 레벨은 셀에만 실리는 것을 그 셀의 `StreamingCellRecord::assets`(Soft)에 두어, 셀이 내려가면 메모리에서도 내려간다(월드 스트리밍 3.6절 규칙 1). 객체로 참조하면 import와 Hard 의존, 메모리에 남는 근거가 보통 참조와 같고 패키지 형식은 그대로다.
 - 쿠커는 쓴 패키지를 다시 읽을 때 선언한 간선이 모두 Hard나 Soft 의존으로 있는지 본다. 하나라도 없으면 처리기가 선언을 빠뜨린 것이므로 그 에셋의 쿠킹이 MissingDependency로 실패한다.
 - **기존 항목.** 가상 항목은 부분 쿠킹의 뿌리가 되지 않는다. 선언 간선으로만 닿는다. 걷기가 끝난 뒤 닿지 않은 기존 파생 항목은 사라진 항목이다. 뿌리로 넣으면 쿠킹하지 않는 레벨의 낡은 선언이 매니페스트에 조합을 남기고, 부분 쿠킹과 전체 쿠킹의 결과가 달라진다.
@@ -114,6 +114,7 @@ UE는 조합 instance를 레벨 패키지의 하위 객체로 저장한다. Rock
 
 ### 24.11 개정 기록
 
+- 개정 9(2026-12-26): 원본을 의존으로 내지 않는 생성기의 원본 진단(24.5절 "부모"). 지형 TN15f2 리뷰 반영이다.
 - 개정 7(2026-12-26): 개정 6 가운데 프로필 거르기와 참조만 하는 열기를 구현했다(지형 TN15f2b). 거르기는 `CookDerivedEdges`(AssetCooker) 하나이고, `CookKeyRequest::profile`과 `CookContext::processors`를 더했다. 구현하며 바뀐 것: 빈 패키지는 거부하지 않고 쿠커가 채운다. 시험: `EditorPackageDerived_ReferenceOpensShell`·`_ReferenceErrors`·`_OpensUndeclaredSource`·`_AllocationFailures`의 채우기 부분, `CookDerived_ProfileFiltersGenerators`·`_SourceDeclaresItself`, `LevelDerivedCook_FiltersByProfile`, `_SplitsByBody`의 참조 부분. 문법 검사만 했고 빌드와 실행은 다음 묶음이다.
 - 개정 6(2026-12-26): 레벨에서 만드는 파생 에셋(지형 16장 TN15f)에 맞춤. 원본을 의존으로 내지 않는 생성기, 프로필마다 거르는 선언, 참조만 하는 열기. 구현은 TN15f2다.
 - 개정 5(2026-12-23): TN5d3 리뷰 반영. 레시피 하나만 넣고 빼는 길(`AddDerivedAsset`, `AssetIndex::InsertDerivedAsset`·`RemoveUnsavedDerivedAsset`)을 두어 `Acquire`마다 모두 다시 풀던 것을 없앴다. 쓰임이 없어진 `CheckDerivedAsset`은 지웠다. 준비 중인 레시피의 원본도 남긴다. `AssetType`·`PrimaryInfo`도 색인을 맞춘다. 별칭으로 고른 파생 에셋의 임포트 상태도 거부한다. 시험: `AssetIndexDerived_AddsAndRemovesOne`, `EditorAssetSourceDerived_AcquiresWithoutResolvingAll`·`_SavedDeclarationOutlivesUse`·`_KeepsSourceOfPendingRecipe`·`_ChangesWhileJobRuns`·`_IndexAllocationFailure`. 문법 검사만 했고 빌드와 실행은 다음 묶음이다.

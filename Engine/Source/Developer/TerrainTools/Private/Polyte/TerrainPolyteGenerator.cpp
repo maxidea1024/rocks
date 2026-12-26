@@ -36,6 +36,21 @@ constexpr uint32 PolyteGeneratorVersion = 1;
 // 대체 메시에 남길 삼각형의 비율이다. 그리지 않지만 정적 메시에는 LOD 0이 있어야 한다.
 constexpr float PolyteFallbackTriangles = 0.01f;
 
+// 레시피의 설정으로 읽은 데이터를 쓰지 못했다. 할당 실패는 부르는 쪽이 알린다.
+Result<void> FailPolyteData(const DerivedAssetBuildContext& context,
+                            const TerrainPolyteRecipe& recipe, ErrorCode error) noexcept {
+    if (error != ErrorCode::OutOfMemory) {
+        Log::Error(LogTerrainTools,
+                   "The Polyte mesh of the terrain component group at cell ({X}, {Y}) in level "
+                   "{Level} cannot be made: its recorded settings do not fit the terrain data of "
+                   "the level ({Error}); open the level and save it again",
+                   recipe.firstCell.x, recipe.firstCell.y, context.recipe.source,
+                   ErrorCodeName(error));
+    }
+
+    return Result<void>::Failure(error);
+}
+
 // 원본 레벨에서 묶음을 읽고 레시피와 같은 내용인지 본다.
 Result<void> LoadPolyteRows(const DerivedAssetBuildContext& context,
                             const TerrainPolyteRecipe& recipe, TerrainPolyteRows& rows) noexcept {
@@ -59,7 +74,7 @@ Result<void> LoadPolyteRows(const DerivedAssetBuildContext& context,
 
     auto hash = TerrainPolyteContentHash(recipe.settings, rows.Sources());
     if (!hash) {
-        return Result<void>::Failure(hash.Error());
+        return FailPolyteData(context, recipe, hash.Error());
     }
 
     if (hash.Value() != recipe.contentHash) {
@@ -233,7 +248,7 @@ Result<void> TerrainPolyteGenerator::Build(const DerivedAssetBuildContext& conte
     MeshSource source(TerrainAllocator());
     const TerrainPolyteSettings& settings = recipe.Value().settings;
     if (auto built = TerrainPolyteMesh::Build(settings, rows.Sources(), source); !built) {
-        return built;
+        return FailPolyteData(context, recipe.Value(), built.Error());
     }
 
     return FillPolyteMesh(context, settings, rows.Sources(), source);

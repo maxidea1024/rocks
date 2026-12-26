@@ -555,8 +555,6 @@ private:
     // component에 남은 병합 예약이다(지형 전체 예약을 합친다). 색인에 없으면 None이다. 저장
     // hook이 byte에 적는다(5.4절 "남은 병합의 저장").
     TerrainMergeKind PendingMergeOf(const TerrainComponent& component) const noexcept;
-    // component의 주인 proxy가 색인에 등록된 지형이다. 없으면 null이다. 저장 hook이 byte에 적는다.
-    Guid TerrainGuidOf(const TerrainComponent& component) const noexcept;
     // 편집 소스에 읽힌 남은 병합을 예약으로 옮긴다. component가 색인에 없으면 그대로 둔다.
     void TakeSavedPendingMerge(TerrainInfo& info, TerrainComponent& component) noexcept;
     // 색인에서 뺄 component의 예약을 편집 소스에 되돌린다.

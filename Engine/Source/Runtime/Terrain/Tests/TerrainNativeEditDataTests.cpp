@@ -275,10 +275,10 @@ TEST(Terrain_NativeEditDataHookRoundTrip) {
                        NativeEditDataPurpose::Duplicate) == ErrorCode::None);
     REQUIRE(
         NativeWrite(world, components[NativeWithoutData], NativeEditDataPurpose::LevelSave, bytes));
-    auto rewritten = TerrainEditDataFormat::TryReadOwner(bytes.View());
+    auto rewritten = TerrainEditDataFormat::TryReadHeader(bytes.View());
     REQUIRE(rewritten);
-    CHECK(rewritten.Value().terrainGuid == owner.terrainGuid);
-    CHECK(rewritten.Value().sectionBase == NativeBases[NativeWithoutData]);
+    CHECK(rewritten.Value().owner.terrainGuid == owner.terrainGuid);
+    CHECK(rewritten.Value().owner.sectionBase == NativeBases[NativeWithoutData]);
     REQUIRE(NativeRead(world, components[NativeWithoutData], Span<const uint8>(),
                        NativeEditDataPurpose::Undo) == ErrorCode::None);
 
@@ -318,6 +318,33 @@ TEST(Terrain_NativeEditDataHookRoundTrip) {
     CHECK(!NativeHasData(world, components[NativeWithoutData]));
     CHECK(logs.Errors() == 0);
     CHECK(logs.Warnings() == 0);
+}
+
+// World의 색인에 아직 없는 지형의 component도 주인을 적는다.
+TEST(Terrain_NativeEditDataOwnerBeforeRegistration) {
+    TerrainTestWorld env;
+    REQUIRE(env.Ready());
+    World& world = *env.world;
+    const Guid terrainGuid = NativeGuid(NativeTerrainGuidHigh, NativeHookTerrain);
+    auto actor = world.SpawnActorDeferred<Terrain>();
+    REQUIRE(actor);
+    REQUIRE(world.With<TerrainProxy>(
+        actor.Value(), [&](TerrainProxy& proxy) noexcept { proxy.terrainGuid = terrainGuid; }));
+    auto component = world.AddComponent<TerrainComponent>(actor.Value());
+    REQUIRE(component);
+    REQUIRE(world.With<TerrainComponent>(component.Value(), [&](TerrainComponent& value) noexcept {
+        value.sectionBase = NativeBases[NativeWithData];
+        value.componentSizeQuads = NativeQuads;
+        return value.SetEditData(NativeSampleEditData(NativeFirstSeed));
+    }));
+    REQUIRE(env.Subsystem() != nullptr && env.Subsystem()->FindInfo(terrainGuid) == nullptr);
+    Array<uint8> bytes(env.allocator);
+    REQUIRE(NativeWrite(world, component.Value(), NativeEditDataPurpose::LevelSave, bytes));
+    auto header = TerrainEditDataFormat::TryReadHeader(bytes.View());
+    REQUIRE(header);
+    CHECK(header.Value().owner.terrainGuid == terrainGuid);
+    CHECK(header.Value().owner.sectionBase == NativeBases[NativeWithData]);
+    CHECK(header.Value().componentSizeQuads == NativeQuads);
 }
 
 // 끝나지 않은 병합은 byte로 옮겨 가고, 읽은 쪽의 예약으로 되살아난다(5.4절 "남은 병합의 저장").

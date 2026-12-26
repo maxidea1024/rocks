@@ -3,6 +3,7 @@
 #include <AssetRuntime/BulkData.h>
 #include <Base/Compiler.h>
 #include <Base/Guid.h>
+#include <Core/Containers/Array.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
@@ -17,7 +18,11 @@ ROCKS_STRUCT()
 struct LevelComponentData {
     ROCKS_GENERATED_BODY()
 
-    explicit LevelComponentData(Allocator& allocator) noexcept : subPath(allocator) {
+    // head의 가장 많은 byte 수다.
+    static constexpr usize MaxHeadBytes = 64;
+
+    explicit LevelComponentData(Allocator& allocator) noexcept
+        : subPath(allocator), head(allocator) {
     }
 
     // 소유 Actor의 entityGuid(이 레벨 본문 값)다.
@@ -33,6 +38,9 @@ struct LevelComponentData {
     ROCKS_PROPERTY() uint64 rawBytes = 0;
     // 푼 byte의 BLAKE3다(저장 재사용·쿠킹 키 입력 — 열기·로드는 다시 대조하지 않는다).
     ROCKS_PROPERTY() ContentHash hash;
+    // 에디터 패키지 행의 푼 byte 앞 MaxHeadBytes의 사본이다(더 짧으면 전체). 많은 행 가운데 필요한
+    // 것을 data를 읽지 않고 고른다. 이 값을 두기 전에 저장한 행과 쿠킹 패키지의 행은 비어 있다.
+    ROCKS_PROPERTY() Array<uint8> head;
 };
 
 } // namespace rocks

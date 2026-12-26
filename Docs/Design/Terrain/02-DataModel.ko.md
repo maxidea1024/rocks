@@ -106,7 +106,7 @@ weight alpha 평면은 height alpha와 같은 `uint16`(상위 14 bit alpha·하�
 
 **byte 형식(판 7).** 모두 little-endian이고 V = (CSQ + 1)²다.
 
-1. 헤더: 마커 `"TNED"`(4 byte), 판 `uint16` = 7, 남은 병합 `uint16`(`TerrainMergeKind` 마커 — 0이면 아래 3의 병합 결과가 1–2의 편집 소스와 맞는다. 개정 209), CSQ `int32`(`TerrainSizing`이 허용하는 component 크기), 주인(판 7부터 — 앞 판은 모름으로 읽는다): 지형 GUID(`high`·`low` `uint64`)와 `sectionBase`(`int32` 둘). 앞부분은 36 byte다. 주인은 본문을 풀지 않고 행만 읽는 쪽(Polyte 메시 생성기, 16.3절)이 `TryReadOwner`로 쓴다. 편집 소스로 읽을 때는 버린다: component의 값이 진실이다. 지형에 등록하지 않은 component의 GUID는 null이다.
+1. 헤더: 마커 `"TNED"`(4 byte), 판 `uint16` = 7, 남은 병합 `uint16`(`TerrainMergeKind` 마커 — 0이면 아래 3의 병합 결과가 1–2의 편집 소스와 맞는다. 개정 209), CSQ `int32`(`TerrainSizing`이 허용하는 component 크기), 주인(판 7부터 — 앞 판은 모름으로 읽는다): 지형 GUID(`high`·`low` `uint64`)와 `sectionBase`(`int32` 둘). 앞부분은 36 byte다. 주인은 본문을 풀지 않고 행만 읽는 쪽(Polyte 메시 생성기, 16.3절)이 `TryReadHeader`로 읽는다(레벨 행이 앞 byte의 사본을 갖는다). 편집 소스로 읽을 때는 버린다: component의 값이 진실이다. 주인이 지형이 아닌 component의 GUID는 null이다.
 2. edit layer 수 `uint32`, layer마다: `layerGuid`(`high`·`low` `uint64`), 마커 `uint8`(bit 0 = height alpha 있음), heights `uint16 × V`, (있으면) heightAlpha `uint16 × V`, 칠 layer 수 `uint32`, 칠 layer마다: `layerInfo`(`AssetId` — `uint64` 둘), 마커 `uint8`(bit 0 = alpha 있음), weights `uint8 × V`, (있으면) alpha `uint16 × V`.
 3. 병합 결과: heights `uint16 × V`, 법선 X 평면 `uint8 × V`, 법선 Y 평면 `uint8 × V`, 칠 layer 수 `uint32`, 칠 layer마다 `layerInfo`와 weights `uint8 × V`.
 4. 이웃 가장자리: 있음 마커 `uint8`(bit i = 방향 i), 있는 방향마다 소스 지형 GUID(`high`·`low` `uint64`, 판 3부터 — 앞 판은 null로 읽는다)와 높이. 방향 순서는 (−1, −1)·(0, −1)·(+1, −1)·(−1, 0)·(+1, 0)·(−1, +1)·(0, +1)·(+1, +1)이고, 변 방향은 경계 바깥 한 줄 `uint16 × (CSQ + 1)`(x 또는 y 증가 순), 모서리 방향은 `uint16` 하나다.

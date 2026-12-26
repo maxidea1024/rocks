@@ -636,11 +636,14 @@ Result<TerrainComponentEditData> TerrainEditDataFormat::TryRead(Span<const uint8
     return ReadResult::Success(Move(data));
 }
 
-Result<TerrainEditDataOwner> TerrainEditDataFormat::TryReadOwner(Span<const uint8> bytes) noexcept {
+Result<TerrainEditDataHeader>
+TerrainEditDataFormat::TryReadHeader(Span<const uint8> bytes) noexcept {
+    using HeaderResult = Result<TerrainEditDataHeader>;
     ByteReader reader(bytes);
     auto header = ReadEditHeader(reader);
-    return header ? Result<TerrainEditDataOwner>::Success(header.Value().owner)
-                  : Result<TerrainEditDataOwner>::Failure(header.Error());
+    return header ? HeaderResult::Success(TerrainEditDataHeader{header.Value().componentSizeQuads,
+                                                                header.Value().owner})
+                  : HeaderResult::Failure(header.Error());
 }
 
 } // namespace rocks

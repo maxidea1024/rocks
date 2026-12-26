@@ -20,50 +20,44 @@
 
 namespace rocks {
 
-Result<Span<const uint8>> TerrainPolyteRows::Bytes(PackageBulkSource& bulk,
-                                                   const LevelComponentData& row) noexcept {
-    auto stored = bulk.ReadBulk(row.data);
-    return stored ? DecodeWorldBodyBytes(row.codec, row.rawBytes, MaxLevelBodyBytes, stored.Value(),
-                                         scratch_)
-                  : Result<Span<const uint8>>::Failure(stored.Error());
-}
+static_assert(TerrainEditDataFormat::HeaderBytes <= LevelComponentData::MaxHeadBytes,
+              "the owner of terrain edit data must be readable from a level row");
 
 Result<TerrainComponentEditData>
 TerrainPolyteRows::ReadData(PackageBulkSource& bulk, const LevelComponentData& row) noexcept {
-    auto bytes = Bytes(bulk, row);
+    auto stored = bulk.ReadBulk(row.data);
+    auto bytes = stored ? DecodeWorldBodyBytes(row.codec, row.rawBytes, MaxLevelBodyBytes,
+                                               stored.Value(), scratch_)
+                        : Result<Span<const uint8>>::Failure(stored.Error());
     return bytes ? TerrainEditDataFormat::TryRead(bytes.Value())
                  : Result<TerrainComponentEditData>::Failure(bytes.Error());
 }
 
-Result<void> TerrainPolyteRows::FindOwned(PackageBulkSource& bulk,
-                                          Span<const LevelComponentData> rows, const Guid& terrain,
-                                          Array<Owned>& owned, bool& hasUnowned) noexcept {
-    hasUnowned = false;
+Result<void> TerrainPolyteRows::FindOwned(Span<const LevelComponentData> rows, const Guid& terrain,
+                                          Array<Owned>& owned, ErrorCode& otherwise) noexcept {
+    otherwise = ErrorCode::CorruptData;
     const TypeId type = GeneratedType<TerrainComponent>::Id();
     for (const LevelComponentData& row : rows) {
-        if (row.type != type) {
-            continue;
-        }
-
         // 저장 hook은 편집 데이터가 없는 component에 0 byte를 쓴다.
-        if (row.data.IsEmpty()) {
-            hasUnowned = true;
+        if (row.type != type || row.data.IsEmpty()) {
             continue;
         }
 
-        auto bytes = Bytes(bulk, row);
-        auto owner = bytes ? TerrainEditDataFormat::TryReadOwner(bytes.Value())
-                           : Result<TerrainEditDataOwner>::Failure(bytes.Error());
-        if (!owner) {
-            return Result<void>::Failure(owner.Error());
-        }
+        // 앞 byte의 사본이 없으면 그것을 두기 전에 저장한 행이다.
+        auto header = row.head.IsEmpty() ? Result<TerrainEditDataHeader>::Success({})
+                                         : TerrainEditDataFormat::TryReadHeader(row.head.View());
+        if (!header || header.Value().owner.terrainGuid != terrain) {
+            // 다른 지형의 행일 수 있으므로 묶음을 찾지 못했을 때만 까닭으로 쓴다.
+            if (!header && otherwise == ErrorCode::CorruptData) {
+                otherwise = header.Error();
+            } else if (header && header.Value().owner.terrainGuid == Guid{}) {
+                otherwise = ErrorCode::NotReady;
+            }
 
-        if (owner.Value().terrainGuid != terrain) {
-            hasUnowned = hasUnowned || owner.Value().terrainGuid == Guid{};
             continue;
         }
 
-        if (auto pushed = owned.TryPushBack(Owned{&row, owner.Value().sectionBase}); !pushed) {
+        if (auto pushed = owned.TryPushBack(Owned{&row, header.Value()}); !pushed) {
             return pushed;
         }
     }
@@ -81,42 +75,26 @@ Result<void> TerrainPolyteRows::Load(PackageBulkSource& bulk, Span<const LevelCo
         return Result<void>::Failure(error);
     };
     Array<Owned> owned(TerrainAllocator());
-    bool hasUnowned = false;
-    if (auto found = FindOwned(bulk, rows, recipe.terrainGuid, owned, hasUnowned); !found) {
-        return fail(found.Error(), "the terrain data of the level cannot be read");
+    ErrorCode otherwise = ErrorCode::None;
+    if (auto found = FindOwned(rows, recipe.terrainGuid, owned, otherwise); !found) {
+        return found;
     }
 
     const auto failMissing = [&]() noexcept {
-        return hasUnowned
-                   ? fail(ErrorCode::NotReady,
-                          "the level was saved by an older version; open the level and save it "
-                          "again")
-                   : fail(ErrorCode::CorruptData,
-                          "the level has no such terrain components; open the level and save it "
-                          "again");
-    };
-    if (owned.IsEmpty()) {
-        return failMissing();
-    }
-
-    // 한 지형의 component는 모두 크기가 같다.
-    int32 quads = 0;
-    {
-        auto any = ReadData(bulk, *owned[0].row);
-        if (!any) {
-            return fail(any.Error(), "the terrain data of the level cannot be read");
+        switch (otherwise) {
+        case ErrorCode::NotReady:
+            return fail(otherwise, "the level was saved by an older version; open the level and "
+                                   "save it again");
+        case ErrorCode::Unsupported:
+            return fail(otherwise, "the level was saved by a newer version");
+        default:
+            return fail(otherwise, "the level has no such terrain components; open the level and "
+                                   "save it again");
         }
-
-        quads = any.Value().componentSizeQuads;
-    }
-
-    const auto isFirst = [&](const Owned& candidate) noexcept {
-        return candidate.sectionBase.x == static_cast<int64>(recipe.firstCell.x) * quads &&
-               candidate.sectionBase.y == static_cast<int64>(recipe.firstCell.y) * quads;
     };
     const Owned* first = nullptr;
     for (const Owned& candidate : owned) {
-        first = first == nullptr && isFirst(candidate) ? &candidate : first;
+        first = first == nullptr && candidate.IsAt(recipe.firstCell) ? &candidate : first;
     }
 
     if (first == nullptr) {
@@ -125,6 +103,7 @@ Result<void> TerrainPolyteRows::Load(PackageBulkSource& bulk, Span<const LevelCo
 
     // 묶음은 proxy마다 자른다. 같은 지형의 다른 region은 다른 entity다.
     const Guid proxy = first->row->entity;
+    const int32 quads = first->header.componentSizeQuads;
     Array<const LevelComponentData*> members(TerrainAllocator());
     Array<IntVec2> bases(TerrainAllocator());
     for (const Owned& candidate : owned) {
@@ -132,7 +111,8 @@ Result<void> TerrainPolyteRows::Load(PackageBulkSource& bulk, Span<const LevelCo
             continue;
         }
 
-        if (!members.TryPushBack(candidate.row) || !bases.TryPushBack(candidate.sectionBase)) {
+        if (!members.TryPushBack(candidate.row) ||
+            !bases.TryPushBack(candidate.header.owner.sectionBase)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }

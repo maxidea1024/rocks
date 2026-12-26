@@ -15,8 +15,8 @@ namespace rocks {
 //
 // 에디터 데이터 빌드에만 있다.
 struct TerrainEditDataOwner {
-    // component가 속한 지형이다(TerrainProxy::terrainGuid). null이면 모른다: World의 지형에
-    // 등록하지 않은 component를 적었거나 판 7보다 앞선 byte다.
+    // component가 속한 지형이다(TerrainProxy::terrainGuid). null이면 모른다: 주인이 지형이 아닌
+    // component를 적었거나 판 7보다 앞선 byte다.
     Guid terrainGuid;
     // component의 자리다(TerrainComponent::sectionBase). terrainGuid가 null이면 뜻이 없다.
     IntVec2 sectionBase{};

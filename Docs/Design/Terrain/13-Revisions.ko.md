@@ -457,3 +457,10 @@
   - 생성기 `TerrainPolyteGenerator`(TerrainTools)는 저장된 레벨의 편집 데이터 행만 읽는다(`TerrainPolyteRows`). 읽지 못하는 까닭마다 오류와 Error 로그를 정했다.
   - `RegisterTerrainLevelTags`가 `TerrainProxy`의 묶음도 태그로 낸다. 제품 쿠킹 처리기에 생성기와 거르개를 등록했다.
   - 시험: `TerrainPolyteGeneratorTests`(만들기, 다른 내용, 끝나지 않은 데이터), `TerrainLevelPolyteCookTests`(게임에 올리기, 바뀐 묶음만, 낡은 묶음, 서버와 Polyte를 끈 대상, 셀, 복제, 구워 넣은 레벨).
+- 개정 269(2026-12-26): TN15f1–f2c 리뷰 반영(16.2·16.3절, 미빌드).
+  - 생성기가 지형의 모든 행을 풀던 것을 고쳤다. 레벨 행의 앞 byte 사본(`LevelComponentData::head`, LevelPackage 개정 31)으로 묶음을 고르고 그 component만 읽는다. `TryReadOwner`는 component 크기도 주는 `TryReadHeader`가 되었다.
+  - 주인 GUID를 World의 색인이 아니라 주인 `TerrainProxy`에서 읽는다. 등록하지 못한 지형의 component도 주인을 적는다.
+  - 묶음의 원점이 int32를 넘는 칸을 거부한다(`TerrainPolyteGroups::IsPlaceable`).
+  - 해시와 메시 만들기의 실패도 Error 로그를 남긴다. 원본을 의존으로 내지 않는 파생 에셋의 원본이 없으면 쿠킹이 진단한다(AssetSystem 24장 개정 9).
+  - 편집 데이터 판 7 때문에 지형 component의 너겟은 한 번 다시 만들어진다.
+  - 구워 넣은 레벨의 시험이 바깥 레벨의 스트리밍을 켜지 않아 굽는 경로를 거치지 않았다. 셀마다 메시가 붙는지 보도록 바꿨다.

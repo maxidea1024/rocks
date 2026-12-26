@@ -684,9 +684,10 @@ TEST(Terrain_EditDataFormatOwner) {
     CHECK(ReadU32At(bytes, OwnerOffset + GuidSize) == static_cast<uint32>(-14));
     CHECK(ReadU32At(bytes, OwnerOffset + GuidSize + 4) == 7);
 
-    auto read = TerrainEditDataFormat::TryReadOwner(Span<const uint8>(bytes.Data(), HeaderSize));
+    auto read = TerrainEditDataFormat::TryReadHeader(Span<const uint8>(bytes.Data(), HeaderSize));
     REQUIRE(read);
-    CHECK(read.Value() == owner);
+    CHECK(read.Value().owner == owner);
+    CHECK(read.Value().componentSizeQuads == data.componentSizeQuads);
     auto whole = TerrainEditDataFormat::TryRead(bytes.View());
     REQUIRE(whole);
     CHECK(SameEditData(data, whole.Value()));
@@ -695,9 +696,9 @@ TEST(Terrain_EditDataFormatOwner) {
     Array<uint8> unowned(allocator);
     REQUIRE(TerrainEditDataFormat::TryWrite(data, unowned, TerrainMergeKind::Heightmap));
     REQUIRE(unowned.Size() == bytes.Size());
-    auto none = TerrainEditDataFormat::TryReadOwner(unowned.View());
+    auto none = TerrainEditDataFormat::TryReadHeader(unowned.View());
     REQUIRE(none);
-    CHECK(none.Value() == TerrainEditDataOwner{});
+    CHECK(none.Value().owner == TerrainEditDataOwner{});
     bool isSameBody = true;
     for (usize index = 0; index < bytes.Size(); ++index) {
         const bool isOwner = index >= OwnerOffset && index < HeaderSize;
@@ -709,28 +710,29 @@ TEST(Terrain_EditDataFormatOwner) {
     // 앞선 판에는 주인이 없다. 뒤는 보지 않는다.
     Array<uint8> older(allocator);
     REQUIRE(MakeOlderTerrainEditData(Span<const uint8>(bytes.Data(), HeaderSize), 6, older));
-    auto unknown = TerrainEditDataFormat::TryReadOwner(older.View());
+    auto unknown = TerrainEditDataFormat::TryReadHeader(older.View());
     REQUIRE(unknown);
-    CHECK(unknown.Value() == TerrainEditDataOwner{});
+    CHECK(unknown.Value().owner == TerrainEditDataOwner{});
+    CHECK(unknown.Value().componentSizeQuads == data.componentSizeQuads);
     REQUIRE(MakeOlderTerrainEditData(bytes.View(), 6, older));
     auto olderRead = TerrainEditDataFormat::TryRead(older.View());
     REQUIRE(olderRead);
     CHECK(SameEditData(data, olderRead.Value()));
     CHECK(olderRead.Value().merged.pending == TerrainMergeKind::Heightmap);
 
-    const auto ownerError = [&](usize length) noexcept {
-        auto result = TerrainEditDataFormat::TryReadOwner(Span<const uint8>(bytes.Data(), length));
+    const auto headerError = [&](usize length) noexcept {
+        auto result = TerrainEditDataFormat::TryReadHeader(Span<const uint8>(bytes.Data(), length));
         return result ? ErrorCode::None : result.Error();
     };
     for (usize length = 0; length < HeaderSize; ++length) {
-        CHECK(ownerError(length) == ErrorCode::CorruptData);
+        CHECK(headerError(length) == ErrorCode::CorruptData);
     }
 
     bytes[VersionOffset] = static_cast<uint8>(TerrainEditDataFormat::Version + 1);
-    CHECK(ownerError(HeaderSize) == ErrorCode::Unsupported);
+    CHECK(headerError(HeaderSize) == ErrorCode::Unsupported);
     bytes[VersionOffset] = static_cast<uint8>(TerrainEditDataFormat::Version);
     bytes[0] = 'X';
-    CHECK(ownerError(HeaderSize) == ErrorCode::CorruptData);
+    CHECK(headerError(HeaderSize) == ErrorCode::CorruptData);
 }
 
 TEST(Terrain_EditDataFormatWriteAppendsAndRejectsInvalid) {

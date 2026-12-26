@@ -160,6 +160,25 @@ TEST(Terrain_PolyteGroupsRejectBadInput) {
     CHECK(GroupError(PolyteQuads, repeated) == ErrorCode::InvalidArgument);
 }
 
+// 묶음의 원점까지 int32에 들어야 한다.
+TEST(Terrain_PolyteGroupsRejectFarCells) {
+    constexpr int32 Lowest = NumericLimits<int32>::Min() / PolyteQuads;
+    constexpr int32 Highest = NumericLimits<int32>::Max() / PolyteQuads;
+    constexpr int32 LowestGroup = NumericLimits<int32>::Min() / (PolyteQuads * 8) * 8;
+    static_assert(!TerrainPolyteGroups::IsPlaceable({Lowest, 0}, PolyteQuads));
+    static_assert(!TerrainPolyteGroups::IsPlaceable({0, Lowest}, PolyteQuads));
+    static_assert(!TerrainPolyteGroups::IsPlaceable({Highest, 0}, PolyteQuads));
+    static_assert(TerrainPolyteGroups::IsPlaceable({LowestGroup, 0}, PolyteQuads));
+    static_assert(!TerrainPolyteGroups::IsPlaceable({LowestGroup - 1, 0}, PolyteQuads));
+    static_assert(TerrainPolyteGroups::IsPlaceable({0, Highest - 1}, PolyteQuads));
+    const IntVec2 low[] = {{LowestGroup * PolyteQuads, 0}};
+    const IntVec2 tooLow[] = {{Lowest * PolyteQuads, 0}};
+    const IntVec2 tooHigh[] = {{0, Highest * PolyteQuads}};
+    CHECK(TerrainPolyteGroups::Create(PolyteQuads, low));
+    CHECK(GroupError(PolyteQuads, tooLow) == ErrorCode::InvalidArgument);
+    CHECK(GroupError(PolyteQuads, tooHigh) == ErrorCode::InvalidArgument);
+}
+
 // 글은 고정이다: 바뀌면 만들어 둔 메시의 id가 모두 달라진다.
 TEST(Terrain_PolyteRecipeRoundTrip) {
     SystemAllocator allocator;
@@ -475,6 +494,8 @@ TEST(Terrain_PolyteContentHashRejects) {
     CHECK(error(settings, missing) == ErrorCode::InvalidArgument);
     CHECK(error(settings, apart) == ErrorCode::InvalidArgument);
     CHECK(error(settings, mixed) == ErrorCode::InvalidArgument);
+    const TerrainPolyteSource far[] = {{{NumericLimits<int32>::Max(), 0}, &first}};
+    CHECK(error(settings, far) == ErrorCode::InvalidArgument);
 
     // component가 7 quad이면 subsection은 하나, LOD는 2까지다.
     TerrainPolyteSettings bad = settings;

@@ -9,6 +9,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
+#include <Terrain/Edit/TerrainEditDataHeader.h>
 #include <Terrain/Edit/TerrainEditDataOwner.h>
 
 namespace rocks {
@@ -39,17 +40,17 @@ struct ROCKS_TERRAIN_API TerrainEditDataFormat {
     // 안·병합 결과 안)·차례가 어긋나거나 빈 패치 행은 CorruptData, 이 코드보다 새 판은
     // Unsupported, 할당 실패는 OutOfMemory.
     // 안의 grass map이나 충돌 map만 읽을 수 없거나 크기가 다르면 둘 다 없음으로 읽고 Warning을
-    // 남긴다(다시 만든다). 앞의 주인은 버린다(TryReadOwner).
+    // 남긴다(다시 만든다). 앞의 주인은 버린다(TryReadHeader).
     static Result<TerrainComponentEditData> TryRead(Span<const uint8> bytes) noexcept;
 
-    // 앞부분만 읽어 주인을 준다. 레벨의 많은 행 가운데 필요한 것을 고를 때 쓴다: 나머지 byte는
+    // 앞부분만 읽는다. 레벨의 많은 행 가운데 필요한 것을 고를 때 쓴다: 나머지 byte는
     // 보지 않으므로 bytes는 앞의 HeaderBytes만 있어도 된다. 판 7보다 앞선 byte는 빈 주인이다.
     // 실패: 마커 다름·잘림·허용 밖 값은 CorruptData, 이 코드보다 새 판은 Unsupported.
     //
     // 사용 예:
-    //   auto owner = TerrainEditDataFormat::TryReadOwner(row);
-    //   if (owner && owner.Value().terrainGuid == terrain) { Use(owner.Value().sectionBase); }
-    static Result<TerrainEditDataOwner> TryReadOwner(Span<const uint8> bytes) noexcept;
+    //   auto header = TerrainEditDataFormat::TryReadHeader(row);
+    //   if (header && header.Value().owner.terrainGuid == terrain) { ... }
+    static Result<TerrainEditDataHeader> TryReadHeader(Span<const uint8> bytes) noexcept;
 
     // 이 코드가 쓰는 판의 앞부분 byte 수다.
     static constexpr usize HeaderBytes = 36;

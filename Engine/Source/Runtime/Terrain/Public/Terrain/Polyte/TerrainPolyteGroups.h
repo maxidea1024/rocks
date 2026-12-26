@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -45,8 +46,8 @@ public:
     }
 
     // component가 드는 묶음의 메시 원점이다(지형의 절대 quad 좌표). 묶음 칸의 첫 자리라서 그 자리에
-    // component가 없어도 같고, component를 더하거나 지워도 바뀌지 않는다. componentCell은 Create가
-    // 받는 자리의 칸이어야 한다.
+    // component가 없어도 같고, component를 더하거나 지워도 바뀌지 않는다. componentCell은
+    // IsPlaceable이어야 한다.
     //
     // 예: OriginQuads({9, -1}, 63) == {504, -504}.
     static constexpr IntVec2 OriginQuads(IntVec2 componentCell, int32 componentSizeQuads) noexcept {
@@ -55,8 +56,18 @@ public:
         return IntVec2(group.x * side * componentSizeQuads, group.y * side * componentSizeQuads);
     }
 
-    // 나눈다. 오류: 허용 밖 componentSizeQuads, 그 배수가 아니거나 겹치거나 int32를 넘는
-    // sectionBase InvalidArgument, 할당 실패.
+    // 그 칸의 component와 묶음의 원점이 모두 int32 quad 좌표에 드는지다.
+    //
+    // 예: !IsPlaceable({INT32_MIN / 63, 0}, 63) — component는 들지만 묶음의 원점이 넘는다.
+    static constexpr bool IsPlaceable(IntVec2 componentCell, int32 componentSizeQuads) noexcept {
+        const int32 side = Side(componentSizeQuads);
+        const IntVec2 group = GroupCell(componentCell, side);
+        return IsPlaceableAxis(componentCell.x, group.x, side, componentSizeQuads) &&
+               IsPlaceableAxis(componentCell.y, group.y, side, componentSizeQuads);
+    }
+
+    // 나눈다. 오류: 허용 밖 componentSizeQuads, 그 배수가 아니거나 겹치거나
+    // IsPlaceable이 아닌 sectionBase InvalidArgument, 할당 실패.
     static Result<TerrainPolyteGroups> Create(int32 componentSizeQuads,
                                               Span<const IntVec2> sectionBases) noexcept;
 
@@ -86,6 +97,13 @@ private:
         usize start = 0;
         usize count = 0;
     };
+
+    static constexpr bool IsPlaceableAxis(int32 cell, int32 group, int32 side,
+                                          int32 quads) noexcept {
+        const int64 origin = static_cast<int64>(group) * side * quads;
+        const int64 end = (static_cast<int64>(cell) + 1) * quads;
+        return origin >= NumericLimits<int32>::Min() && end <= NumericLimits<int32>::Max();
+    }
 
     static constexpr int32 FloorToGroup(int32 value, int32 side) noexcept {
         const int32 group = value / side;

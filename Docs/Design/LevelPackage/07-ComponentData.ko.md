@@ -24,6 +24,7 @@ struct LevelComponentData {
     ROCKS_PROPERTY() WorldBodyCodec codec = WorldBodyCodec::None;
     ROCKS_PROPERTY() uint64 rawBytes = 0;       // codec이 Zstd면 푼 byte 수, None이면 0
     ROCKS_PROPERTY() ContentHash hash;          // 푼 byte의 BLAKE3(저장 재사용·쿠킹 키 입력)
+    ROCKS_PROPERTY() Array<uint8> head;         // 푼 byte의 앞 64 byte 사본(에디터 행만)
 };
 
 // LevelAsset
@@ -43,6 +44,7 @@ ROCKS_PROPERTY(ReadOnly) Array<LevelComponentData> componentData;
   - 푸는 함수는 `DecodeWorldBodyBytes`다.
 - **0 byte 행**은 빈 ref(`BulkDataRef{}`, `rawBytes` 0, `hash` = 빈 byte의 BLAKE3)다. navigation의 "데이터 없음"과 같은 꼴이다. bulk를 staging하지 않는다.
 - **상한**: 행 수는 `MaxLevelObjects`다(본문 노드 수 상한 — 노드마다 행은 많아야 하나). 행 byte는 `MaxLevelBodyBytes`(1 GiB — 푼 크기)다. 넘으면 저장 `CapacityExceeded`, 열기·로드 `CorruptPackage`다.
+- **`head`**(개정 31)는 푼 byte의 앞 `MaxHeadBytes`(64)다. 짧으면 전체다. 행이 많고 저마다 큰 레벨에서, 필요한 행을 bulk를 풀지 않고 고르려는 도구가 읽는다(지형의 Polyte 메시 생성기 — Terrain 16.3절). 저장이 늘 채우고 복제가 옮긴다. 앞에 저장한 행과 쿠킹 행은 비어 있고, 빈 것은 "모름"이다. 상한이나 푼 byte 수보다 길면 `CorruptData`다.
 - **`hash`**는 저장 재사용과 쿠킹 키에만 쓴다. 열기·로드는 다시 계산해 대조하지 않는다. bulk 무결성은 패키지 bulk SHA-256과 sidecar 검사가 맡는다. GB 단위 지형에서 열기마다 해시 비용을 두 번 내지 않는다.
 - 새 필드·struct는 `ids add --field`·`ids add --type`(RMC2100)으로 등록한다.
 

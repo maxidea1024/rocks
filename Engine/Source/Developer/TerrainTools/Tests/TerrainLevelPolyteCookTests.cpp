@@ -244,12 +244,12 @@ TEST(TerrainTools_LevelCookDuplicatesPolyteMeshes) {
     CHECK(logs.ToolErrors() == 0);
 }
 
-// 지형 레벨을 구워 넣은 레벨도 안쪽 레벨의 메시를 함께 올린다. 메시는 하나다.
+// 지형 레벨을 구워 넣은 스트리밍 레벨은 자기 셀에 안쪽 레벨의 메시를 싣는다. 메시는 하나다.
 TEST(TerrainTools_LevelCookEmbedsPolyteMeshes) {
     AssetEnv env;
     REQUIRE(PolyteRegisterTypes(env));
     TerrainTestLogs logs;
-    PolyteLevelProject level(env, "terrain-polyte-embed", WideShape);
+    PolyteLevelProject level(env, "terrain-polyte-embed", CellShape);
     LevelCookProject& project = level.project;
     REQUIRE(level.ready);
     auto path = ParseLogicalPath(env.allocator, "/Game/Maps/Outer");
@@ -258,6 +258,12 @@ TEST(TerrainTools_LevelCookEmbedsPolyteMeshes) {
     auto outer =
         OpenLevel(env.allocator, project.set, *project.world, FixedId(OuterId), nullptr, false);
     REQUIRE(outer);
+    REQUIRE(project.world->With<WorldSettings>(
+        project.world->LevelWorldSettings(outer.Value().level),
+        [](WorldSettings& settings) noexcept {
+            settings.streaming.enabled = true;
+            settings.streaming.mainGrid.cellSize = CellShape.cellSize;
+        }));
     auto instance = project.world->SpawnActor<LevelInstanceActor>(
         SpawnParams::At(Transform{}, outer.Value().level));
     REQUIRE(instance);
@@ -268,17 +274,25 @@ TEST(TerrainTools_LevelCookEmbedsPolyteMeshes) {
     REQUIRE(SaveLevel(env.allocator, project.set, project.lock, *project.world, outer.Value().level,
                       FixedId(OuterId)));
     REQUIRE(project.Cook("Windows", false));
-    CHECK(level.generator.builds == WideGroups);
+    CHECK(level.generator.builds == 2);
+    const TerrainInfo* info =
+        project.world->GetSubsystem<TerrainWorldSubsystem>()->FindInfo(project.terrainGuid);
+    REQUIRE(info != nullptr);
+    const AssetId ids[2] = {level.MeshIdOf(info->ComponentProxy(IntVec2(0, 0)), 0),
+                            level.MeshIdOf(info->ComponentProxy(IntVec2(2, 0)), 0)};
 
-    // 안쪽 레벨을 내린 뒤 바깥 레벨의 패키지만 올린다.
     LevelCookedGame game(env);
+    game.level = OuterId;
     REQUIRE(game.Start(project, "Windows", 1));
-    REQUIRE(game.Unload(game.main));
-    const AssetId ids[2] = {level.MeshIdOf(project.terrain, 0), level.MeshIdOf(project.terrain, 1)};
     CHECK(HoldsMeshes(game, ids, {false, false}));
-    auto lease = game.rig.manager->LoadBlocking(asset_test::RequestOf(OuterId), "Outer");
-    REQUIRE(lease);
-    CHECK(HoldsMeshes(game, ids, {true, true}));
+    LoadedLevel cell;
+    REQUIRE(game.LoadCell(CellColumns[1], 0, cell));
+    CHECK(HoldsMeshes(game, ids, {false, true}));
+    REQUIRE(game.Unload(cell));
+    REQUIRE(game.LoadCell(CellColumns[0], 0, cell));
+    CHECK(HoldsMeshes(game, ids, {true, false}));
+    REQUIRE(game.Unload(cell));
+    CHECK(HoldsMeshes(game, ids, {false, false}));
     CHECK(logs.ToolErrors() == 0);
 }
 

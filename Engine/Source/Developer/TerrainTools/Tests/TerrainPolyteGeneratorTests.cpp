@@ -63,21 +63,23 @@ struct GeneratorScene {
             return false;
         }
 
-        PackageBulkSource& bulk = *project.set.Find(FixedId(LevelId))->store;
         for (LevelComponentData& row : asset->componentData) {
             if (row.type != GeneratedType<TerrainComponent>::Id()) {
                 continue;
             }
 
-            auto stored = bulk.ReadBulk(row.data);
-            auto now = stored ? TerrainEditDataFormat::TryReadOwner(stored.Value())
-                              : Result<TerrainEditDataOwner>::Failure(stored.Error());
-            if (!now || now.Value().sectionBase != cell * LevelQuads) {
+            auto now = TerrainEditDataFormat::TryReadHeader(row.head.View());
+            if (!now || now.Value().owner.sectionBase != cell * LevelQuads) {
                 continue;
             }
 
             Array<uint8> bytes(project.env.allocator);
             if (!TerrainEditDataFormat::TryWrite(data, bytes, TerrainMergeKind::None, owner)) {
+                return false;
+            }
+
+            row.head.Clear();
+            if (!row.head.TryAppend(bytes.View().Slice(0, LevelComponentData::MaxHeadBytes))) {
                 return false;
             }
 
@@ -93,6 +95,28 @@ struct GeneratorScene {
         }
 
         return false;
+    }
+
+    // 저장된 레벨의 cell 행이다(없으면 null). 돌려준 행을 고쳐도 레벨 파일은 그대로다.
+    LevelComponentData* RowAt(IntVec2 cell) noexcept {
+        LevelCookProject& project = level.project;
+        auto opened = project.set.Open(FixedId(LevelId));
+        LevelAsset* asset = opened ? Pointer<LevelAsset>(project.set.Registry(),
+                                                         RepresentativeOf(project.set, LevelId))
+                                   : nullptr;
+        if (asset == nullptr) {
+            return nullptr;
+        }
+
+        for (LevelComponentData& row : asset->componentData) {
+            auto header = TerrainEditDataFormat::TryReadHeader(row.head.View());
+            if (row.type == GeneratedType<TerrainComponent>::Id() && header &&
+                header.Value().owner.sectionBase == cell * LevelQuads) {
+                return &row;
+            }
+        }
+
+        return nullptr;
     }
 
     TerrainEditDataOwner OwnerOf(IntVec2 cell) const noexcept {
@@ -274,6 +298,48 @@ TEST(TerrainPolyte_GeneratorRefusesUnfinishedData) {
     REQUIRE(scene.ReplaceRow(IntVec2(5, 0), *scene.level.DataAt(IntVec2(5, 0)),
                              scene.OwnerOf(IntVec2(4, 0))));
     CHECK(scene.Open(left.Value()).Error() == ErrorCode::CorruptData && logs.ToolErrors() == 3);
+}
+
+// 저장한 행에는 앞 byte의 사본이 있고, 주인은 bulk를 읽지 않고 그것으로 고른다.
+TEST(TerrainPolyte_GeneratorPicksRowsByHead) {
+    AssetEnv env;
+    REQUIRE(PolyteRegisterTypes(env));
+    TerrainTestLogs logs;
+    GeneratorScene scene(env, "terrain-polyte-head");
+    REQUIRE(scene.ready);
+    auto left = scene.level.RecipeOf(scene.level.project.terrain, 0);
+    auto right = scene.level.RecipeOf(scene.level.project.terrain, 1);
+    REQUIRE(left && right);
+    EditorPackageSet& set = scene.level.project.set;
+
+    // 다른 묶음의 행은 bulk를 읽을 수 없어도 상관없다.
+    constexpr uint32 NoBulk = 0x7777;
+    LevelComponentData* other = scene.RowAt(IntVec2(2, 0));
+    REQUIRE(other != nullptr && other->head.Size() == LevelComponentData::MaxHeadBytes);
+    const BulkDataRef kept = other->data;
+    other->data.bulkId = NoBulk;
+    CHECK(scene.Open(right.Value()));
+    CHECK(logs.ToolErrors() == 0);
+
+    // 자기 묶음의 행이면 만들지 못한다.
+    CHECK(!scene.Open(left.Value()) && logs.ToolErrors() == 1);
+    other->data = kept;
+    CHECK(scene.Open(left.Value()));
+    REQUIRE(set.CloseOpened({}));
+
+    // 사본이 없는 행만 남으면 옛 레벨이고, 읽을 수 없는 새 판이면 그 오류다.
+    LevelComponentData* row = scene.RowAt(IntVec2(8, 0));
+    REQUIRE(row != nullptr);
+    Array<uint8> head = Move(row->head);
+    row->head = Array<uint8>(env.allocator);
+    CHECK(scene.Open(right.Value()).Error() == ErrorCode::NotReady && logs.ToolErrors() == 2);
+    constexpr usize VersionByte = 4;
+    ++head[VersionByte];
+    row->head = Move(head);
+    CHECK(scene.Open(right.Value()).Error() == ErrorCode::Unsupported && logs.ToolErrors() == 3);
+
+    // 다른 묶음은 그 행과 무관하다.
+    CHECK(scene.Open(left.Value()) && logs.ToolErrors() == 3);
 }
 
 } // namespace rocks::test::terrain_polyte_generator_tests_file

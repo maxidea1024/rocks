@@ -961,11 +961,6 @@ TerrainWorldSubsystem::PendingMergeOf(const TerrainComponent& component) const n
     return own != nullptr ? info->fullMerge_ | *own : info->fullMerge_;
 }
 
-Guid TerrainWorldSubsystem::TerrainGuidOf(const TerrainComponent& component) const noexcept {
-    const ProxyEntry* entry = proxies_.Find(component.GetOwner());
-    return entry != nullptr ? entry->guid : Guid{};
-}
-
 void TerrainWorldSubsystem::TakeSavedPendingMerge(TerrainInfo& info,
                                                   TerrainComponent& component) noexcept {
     TerrainComponentEditData* data = component.EditData();

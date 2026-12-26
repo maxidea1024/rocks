@@ -33,6 +33,10 @@ Result<TerrainPolyteGroups> TerrainPolyteGroups::Create(int32 componentSizeQuads
     for (usize order = 0; order < rows.Size(); ++order) {
         const IntVec2 base = sectionBases[static_cast<usize>(rows[order])];
         const IntVec2 cell(base.x / componentSizeQuads, base.y / componentSizeQuads);
+        if (!IsPlaceable(cell, componentSizeQuads)) {
+            return CreateResult::Failure(ErrorCode::InvalidArgument);
+        }
+
         (void)placed.TryPushBack(Placed{GroupCell(cell, side), rows[order], order});
     }
 

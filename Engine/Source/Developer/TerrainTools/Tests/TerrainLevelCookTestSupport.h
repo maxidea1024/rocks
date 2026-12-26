@@ -554,7 +554,7 @@ struct LevelCookedGame {
                     out = Move(result.Value());
                 }
             });
-        if (!asset.TryAssign(FixedId(LevelId), "") || !callback) {
+        if (!asset.TryAssign(FixedId(level), "") || !callback) {
             return false;
         }
 
@@ -607,7 +607,7 @@ struct LevelCookedGame {
     // 쿠킹한 LevelAsset을 fn에 준다. 열지 못하면 거짓이다.
     template <class Fn>
     bool WithLevelAsset(Fn&& fn) noexcept {
-        auto lease = rig.manager->LoadBlocking(asset_test::RequestOf(LevelId), "TerrainLevelCook");
+        auto lease = rig.manager->LoadBlocking(asset_test::RequestOf(level), "TerrainLevelCook");
         bool isOpen = false;
         return lease && rig.manager->With(lease.Value(), [&](ObjectHandle object) noexcept {
             if (const auto* asset = Pointer<LevelAsset>(rig.manager->Registry(), object)) {
@@ -622,6 +622,8 @@ struct LevelCookedGame {
     }
 
     AssetEnv& env;
+    // Start가 올리는 레벨이다. 그 앞에 바꿀 수 있다.
+    uint64 level = LevelId;
     CookedManifest manifest;
     String root;
     // AssetManager보다 오래 산다(그래서 rig보다 먼저 선언한다).

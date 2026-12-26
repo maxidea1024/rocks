@@ -387,6 +387,41 @@ TEST(CookDerived_LostSourceKeepsPublished) {
     }
 }
 
+// 원본을 의존으로 내지 않는 생성기는 쿠킹하지 않는 원본에서도 만든다. 원본이 없으면 선언이
+// 몇이든 진단은 하나다.
+TEST(CookDerived_ContentOnlySource) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DerivedProjectScene scene(env, "cook-derived-content-only");
+    REQUIRE(scene.ready);
+    scene.generator.contentOnly = true;
+    REQUIRE(scene.AddLevel(*env.source, "Content/Levels/Other.rasset", OtherLevelId, "1") &&
+            scene.Rebuild());
+    REQUIRE(cook_test::Push(scene.project.settings.neverCook, "/Game/Leaf"));
+    scene.CheckCook(3, 0);
+    CHECK(scene.generator.builds == 1);
+    const AssetId derived = DerivedTestId(LeafId, "1");
+    const AssetId cooked[] = {FixedId(LevelId), FixedId(OtherLevelId), derived};
+    scene.CheckManifest(cooked);
+
+    scene.project.files.Remove("Content/Leaf.rasset");
+    REQUIRE(scene.Rebuild());
+    CookProjectRequest request = scene.project.Request({});
+    request.processors = &scene.table;
+    CookProjectResult result(env.allocator);
+    REQUIRE(CookProject(env.allocator, request, result));
+    CHECK(!result.published && result.HasErrors());
+    usize missing = 0;
+    for (const CookDiagnostic& diagnostic : result.diagnostics) {
+        missing += diagnostic.code == AssetDiagnosticCode::MissingDependency &&
+                           diagnostic.asset == derived && diagnostic.related == FixedId(LeafId)
+                       ? 1u
+                       : 0u;
+    }
+
+    CHECK(missing == 1);
+}
+
 // 원본 → 파생 에셋 → 선언한 레벨 순서로 쿠킹하고 같은 byte가 나온다.
 TEST(CookDerived_OrderAndBytes) {
     AssetEnv env;

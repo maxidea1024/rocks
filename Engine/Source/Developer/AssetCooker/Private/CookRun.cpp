@@ -116,12 +116,12 @@ private:
             CookDiagnostic{code, false, asset, related, setting, error}));
     }
 
-    // 대상 번호다(대상은 AssetId 순 — 없으면 algo::NotFound).
     // 이 실행이 따라가는 파생 에셋 선언이다.
     CookDerivedEdges DeclaredEdges() const noexcept {
         return CookDerivedEdges(*request_.index, request_.processors, request_.profile);
     }
 
+    // 대상 번호다(대상은 AssetId 순 — 없으면 algo::NotFound).
     usize TargetIndex(AssetId id) const noexcept {
         return algo::BinarySearch(request_.targets->targets.View(), id, TargetOrder{});
     }
