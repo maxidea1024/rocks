@@ -448,8 +448,6 @@ uint16 CultureRulesPluralIndex(Span<const detail::cldr::LocaleIndex> table,
 
 } // namespace
 
-// 표기 profile과 culture의 기수·서수 묶음으로 된 규칙이다. 복수 규칙은 subtag 떼기로
-// 찾는다(parentLocales 없음 — ICU PluralRules와 같다).
 namespace {
 
 // 비교형 키의 태그다. 문자 체계를 빼도 같은 비교형이면 뺀다(ko-Kore → ko, zh-Hant는 그대로). 키는
@@ -488,6 +486,8 @@ CultureTag CultureRulesShortTag(StringView key) noexcept {
 
 } // namespace
 
+// 표기 profile과 culture의 기수·서수 묶음으로 된 규칙이다. 복수 규칙은 subtag 떼기로
+// 찾는다(parentLocales 없음 — ICU PluralRules와 같다).
 Result<CultureRules> CultureRules::WithPlurals(const CultureTag& culture,
                                                const Formats& formats) noexcept {
     auto expanded = ExpandCultureTag(culture);

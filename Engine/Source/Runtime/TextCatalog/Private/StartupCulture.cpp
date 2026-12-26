@@ -32,24 +32,45 @@ void LogUnavailableCulture(StringView culture, StartupCultureSource source,
 struct StartupFormats {
     // 명령줄이나 설정이 고른 값이다(빈 뷰면 없음).
     StringView chosen;
-    // 쓸 수 있는 OS 지역 서식이다(빈 뷰면 없음).
+    // OS 지역 서식이다(빈 뷰면 없음). 처음 쓸 때 쓸 수 있는지 보고, 쓸 수 없으면 비운다 — 쓰지 않을
+    // 값 때문에 언어 폴더를 읽거나 로그를 남기지 않는다.
     StringView os;
+    bool osChecked = false;
     OsFormatCultureUse use = OsFormatCultureUse::Translated;
 
-    // culture를 source에서 골랐을 때의 선택이다.
-    TextCultureSelection Select(StringView culture, StartupCultureSource source) const noexcept {
+    // culture를 source에서 골랐을 때의 선택이다. 오류(Error 로그 뒤): 언어 폴더 찾기의 오류.
+    Result<TextCultureSelection> Select(const TextService& service, StringView culture,
+                                        StartupCultureSource source) noexcept {
         TextCultureSelection selection;
         selection.culture = culture;
         selection.cultureIsDefault =
             source == StartupCultureSource::Os || source == StartupCultureSource::Source;
         if (!chosen.IsEmpty()) {
             selection.formatCulture = chosen;
-        } else if (selection.cultureIsDefault || use == OsFormatCultureUse::Any) {
-            selection.formatCulture = os;
-            selection.formatIsDefault = !os.IsEmpty();
+            return Result<TextCultureSelection>::Success(selection);
         }
 
-        return selection;
+        if (!selection.cultureIsDefault && use != OsFormatCultureUse::Any) {
+            return Result<TextCultureSelection>::Success(selection);
+        }
+
+        if (!osChecked) {
+            auto usable = textcatalog::ChooseOsFormatCulture(service, os, use);
+            if (!usable) {
+                Log::Error(textcatalog::LogTextCatalog,
+                           "The translations of the OS format culture could not be looked up "
+                           "({Error})",
+                           ErrorCodeName(usable.Error()));
+                return Result<TextCultureSelection>::Failure(usable.Error());
+            }
+
+            os = usable.Value();
+            osChecked = true;
+        }
+
+        selection.formatCulture = os;
+        selection.formatIsDefault = !os.IsEmpty();
+        return Result<TextCultureSelection>::Success(selection);
     }
 };
 
@@ -94,8 +115,7 @@ Result<bool> ReadStartupArgument(Span<const StringView> arguments, StringView pr
 }
 
 // 서식 언어 후보를 정한다(8.8절 순서 — cultureGiven은 명령줄에 `--culture=`가 있는지).
-Result<StartupFormats> ReadStartupFormats(const TextService& service,
-                                          const StartupCultureRequest& request,
+Result<StartupFormats> ReadStartupFormats(const StartupCultureRequest& request,
                                           bool cultureGiven) noexcept {
     StartupFormats formats;
     formats.use = request.osFormats;
@@ -134,24 +154,14 @@ Result<StartupFormats> ReadStartupFormats(const TextService& service,
                      request.formatSetting, ErrorCodeName(tag.Error()));
     }
 
-    auto os =
-        textcatalog::ChooseOsFormatCulture(service, request.osFormatLanguage, request.osFormats);
-    if (!os) {
-        Log::Error(textcatalog::LogTextCatalog,
-                   "The translations of the OS format culture could not be looked up ({Error})",
-                   ErrorCodeName(os.Error()));
-        return Result<StartupFormats>::Failure(os.Error());
-    }
-
-    formats.os = os.Value();
+    formats.os = request.osFormatLanguage;
     return Result<StartupFormats>::Success(formats);
 }
 
 // 설정·OS 값 하나를 써 본다. 성공이면 참, 쓸 수 없는 언어면 로그 뒤 거짓, catalog 문제면 그
 // 오류다.
 Result<bool> TryStartupCandidate(TextService& service, StringView culture,
-                                 StartupCultureSource source,
-                                 const StartupFormats& formats) noexcept {
+                                 StartupCultureSource source, StartupFormats& formats) noexcept {
     auto tag = CultureTag::Parse(culture);
     if (!tag) {
         Log::Warning(textcatalog::LogTextCatalog,
@@ -174,7 +184,12 @@ Result<bool> TryStartupCandidate(TextService& service, StringView culture,
         return Result<bool>::Success(false);
     }
 
-    auto changed = service.SetCultures(formats.Select(culture, source));
+    auto selection = formats.Select(service, culture, source);
+    if (!selection) {
+        return Result<bool>::Failure(selection.Error());
+    }
+
+    auto changed = service.SetCultures(selection.Value());
     if (changed) {
         return Result<bool>::Success(true);
     }
@@ -285,15 +300,19 @@ Result<StartupCultureSource> ApplyStartupCulture(TextService& service,
         return Result<StartupCultureSource>::Failure(found.Error());
     }
 
-    auto read = ReadStartupFormats(service, request, found.Value());
+    auto read = ReadStartupFormats(request, found.Value());
     if (!read) {
         return Result<StartupCultureSource>::Failure(read.Error());
     }
 
-    const StartupFormats& formats = read.Value();
+    StartupFormats formats = read.Value();
     if (found.Value()) {
-        auto changed =
-            service.SetCultures(formats.Select(commandLine, StartupCultureSource::CommandLine));
+        auto selection = formats.Select(service, commandLine, StartupCultureSource::CommandLine);
+        if (!selection) {
+            return Result<StartupCultureSource>::Failure(selection.Error());
+        }
+
+        auto changed = service.SetCultures(selection.Value());
         if (!changed) {
             Log::Error(textcatalog::LogTextCatalog,
                        "The culture '{Culture}' given with {Prefix} could not be used ({Error})",
@@ -327,8 +346,12 @@ Result<StartupCultureSource> ApplyStartupCulture(TextService& service,
         }
     }
 
-    auto changed =
-        service.SetCultures(formats.Select(SourceCultureFolder, StartupCultureSource::Source));
+    auto selection = formats.Select(service, SourceCultureFolder, StartupCultureSource::Source);
+    if (!selection) {
+        return Result<StartupCultureSource>::Failure(selection.Error());
+    }
+
+    auto changed = service.SetCultures(selection.Value());
     if (!changed) {
         Log::Error(textcatalog::LogTextCatalog,
                    "The source language '{Culture}' could not be loaded ({Error})",

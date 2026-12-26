@@ -517,6 +517,13 @@ TEST(TextService_SetsTheFormatCulture) {
     REQUIRE(service->SetFormatCulture(""));
     CHECK(journal.count == 2);
     CHECK(service->FormatCulture() == "ko");
+
+    // 따르는 중에 같은 언어를 고르면 표기가 그대로라 게시하지 않고, 다음 SetCulture가 지킨다.
+    REQUIRE(service->SetFormatCulture("ko"));
+    CHECK(journal.count == 2);
+    REQUIRE(service->SetCulture("en"));
+    CHECK(service->FormatCulture() == "ko");
+    CHECK(journal.count == 3);
 }
 
 // SetCulture는 고른 서식 언어를 지키고 OS에서 온 것은 버린다. SetCultures는 한 번만 게시하고,

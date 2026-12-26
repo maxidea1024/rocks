@@ -363,6 +363,23 @@ TEST(StartupCulture_LogsTheFormatCulture) {
     request.osFormatLanguage = "en-GB";
     REQUIRE(ApplyStartupCulture(*fixture.service, request));
     CHECK(logs.Count(LogLevel::Info, FormatChosenTemplate) == 1);
+
+    // 설정이 화면 언어를 정한 게임은 OS 지역 서식을 쓰지 않으므로 찾지도 알리지도 않는다.
+    request.setting = "ko";
+    request.osFormatLanguage = "de-DE";
+    REQUIRE(ApplyStartupCulture(*fixture.service, request));
+    request.osFormatLanguage = "xx";
+    REQUIRE(ApplyStartupCulture(*fixture.service, request));
+    CHECK(logs.Count(LogLevel::Info, FormatUntranslatedTemplate) == 1);
+    CHECK(logs.Count(LogLevel::Warning, FormatOsTemplate) == 1);
+
+    // 화면 언어 후보를 여럿 거쳐도 한 번만 알린다.
+    const StringView languages[] = {"ja", "fr"};
+    request.setting = StringView();
+    request.osLanguages = Span<const StringView>(languages);
+    request.osFormatLanguage = "de-DE";
+    REQUIRE(ApplyStartupCulture(*fixture.service, request));
+    CHECK(logs.Count(LogLevel::Info, FormatUntranslatedTemplate) == 2);
 }
 
 // 명령줄 서식 언어는 명시 요청이라 쓸 수 없으면 Error와 그 오류이고 게시하지 않는다.

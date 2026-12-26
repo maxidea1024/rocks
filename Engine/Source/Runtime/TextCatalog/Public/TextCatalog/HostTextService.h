@@ -49,7 +49,7 @@ struct HostTextServiceDesc {
     // — 출시한 게임은 매니페스트가 묶지 않은 파일을 읽지 않는다). 제품 호스트는 바꾸지 않는다.
     // 시험만 두 규칙을 한 빌드에서 보려고 바꾼다.
     bool release = IsReleaseBuild;
-    // 호스트 명령줄 인자다(`--culture=` — ApplyStartupCulture).
+    // 호스트 명령줄 인자다(`--culture=`·`--format-culture=` — ApplyStartupCulture).
     Span<const StringView> arguments;
     // 처음 언어 고르기의 사용자 설정 값이다. 설정 문맥이 없는 호스트(UiDemo·시험)만 쓴다. config가
     // 있는 Ui 역할은 따르는 설정(cultureSettingName)의 지금 값을 직접 읽으므로 비워 둔다(값이
@@ -94,11 +94,12 @@ struct HostTextServiceDesc {
 // 오류(모두 Error 로그를 남긴다 — 호스트는 다시 남기지 않고 시작 실패로 끝낸다): 루트 경로를
 // 만들 수 없음(할당 실패 — 기본 문구 allocator면 Fatal), cookedTexts를 준 GamePreview 역할과
 // 출시 빌드의 GamePreview 역할 InvalidArgument, 엔진 번역 폴더가 있는지 볼 수 없음(IO 오류),
-// TextService::Create의 오류, config가 있는 Ui 역할의 빈 cultureSettingName·비지 않은 setting
-// InvalidArgument, FollowCultureSettings의 오류(등록되지 않은 이름 NotFound, 문자열이 아닌 설정
-// TypeMismatch, 다른 스레드 WrongThread, 복사 실패), 등록부를 다른 서비스가 소유 중
-// AlreadyRegistered(호스트 구성 오류 — fillsCodeTextRegistry인 서비스 둘),
-// ApplyStartupCulture의 오류(명령줄 값을 쓸 수 없음, catalog 문제).
+// TextService::Create의 오류, config가 있는 Ui 역할의 빈 cultureSettingName·
+// formatCultureSettingName이나 비지 않은 setting·formatSetting InvalidArgument,
+// FollowCultureSettings의 오류(등록되지 않은 이름 NotFound, 문자열이 아닌 설정 TypeMismatch, 다른
+// 스레드 WrongThread, 복사 실패), 등록부를 다른 서비스가 소유 중 AlreadyRegistered(호스트 구성 오류
+// — fillsCodeTextRegistry인 서비스 둘), ApplyStartupCulture의 오류(명령줄 값을 쓸 수 없음, catalog
+// 문제).
 //
 // 사용 예(엔진 부트 — 설정·로그 뒤, 시작 화면 전):
 //   HostTextServiceDesc desc;

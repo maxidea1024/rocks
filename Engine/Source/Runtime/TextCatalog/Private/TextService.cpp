@@ -619,8 +619,14 @@ Result<void> TextService::ApplyFormatCulture(StringView formatCulture, bool isDe
         cultures.formatIsDefault = isDefault;
     }
 
-    if (cultures.format.View() == cultures_.format.View()) {
-        // 표기는 그대로다. 출처만 바뀔 수 있다.
+    // 고르지 않으면 화면 언어의 표기다(pseudo는 원문 언어 — TextContextSnapshot::Create와 같다).
+    StringView shown = cultures.format.View();
+    if (shown.IsEmpty()) {
+        shown = IsPseudoCulture(cultures.culture) ? SourceTextCulture : cultures.culture.View();
+    }
+
+    if (shown == current_.FormatCulture()) {
+        // 표기는 그대로다. 고른 것인지와 출처만 바뀔 수 있다.
         cultures_ = cultures;
         return Result<void>::Success();
     }
@@ -960,8 +966,8 @@ void TextService::OnSettingsSynced(const config::SyncChanges& changes) noexcept 
     }
 
     if (!cultureChanged) {
-        if (formatChanged) {
-            ApplyFormatSetting(format);
+        if (formatChanged && !ApplyFormatSetting(format)) {
+            formatSetting_.remembered = false;
         }
 
         return;
@@ -982,15 +988,18 @@ void TextService::OnSettingsSynced(const config::SyncChanges& changes) noexcept 
         request.osFormatLanguage = osFormat.First();
     }
 
-    // 실패 원인은 고르기가 Error로 남겼고 지금 언어가 그대로다(다음 설정 변경 때 다시 고른다).
-    (void)ApplyStartupCulture(*this, request);
+    // 실패 원인은 고르기가 Error로 남겼고 지금 언어가 그대로다(화면 언어는 그 설정이 다시 바뀔 때
+    // 고른다). 함께 바뀐 서식 언어 설정은 적용하지 못했으므로 다음 Sync가 비교 없이 다시 보게 한다.
+    if (auto chosenCulture = ApplyStartupCulture(*this, request); !chosenCulture && formatChanged) {
+        formatSetting_.remembered = false;
+    }
 }
 
-void TextService::ApplyFormatSetting(StringView value) noexcept {
+bool TextService::ApplyFormatSetting(StringView value) noexcept {
     if (!value.IsEmpty()) {
         auto changed = ApplyFormatCulture(value, false);
         if (changed) {
-            return;
+            return true;
         }
 
         Log::Warning(textcatalog::LogTextCatalog,
@@ -1010,7 +1019,7 @@ void TextService::ApplyFormatSetting(StringView value) noexcept {
             Log::Error(textcatalog::LogTextCatalog,
                        "The translations of the OS format culture could not be looked up ({Error})",
                        ErrorCodeName(chosen.Error()));
-            return;
+            return false;
         }
 
         next = chosen.Value();
@@ -1020,7 +1029,10 @@ void TextService::ApplyFormatSetting(StringView value) noexcept {
         Log::Error(textcatalog::LogTextCatalog,
                    "The format culture could not be changed to '{Culture}' ({Error})", next,
                    ErrorCodeName(changed.Error()));
+        return false;
     }
+
+    return true;
 }
 
 bool TextService::IsWatchedPath(StringView path) const noexcept {

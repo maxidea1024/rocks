@@ -145,14 +145,15 @@ struct TextCultureSettings {
 // 언어 하나의 해석 문맥을 게시하는 서비스다. 원문 언어(en, TextContextSnapshot::Source)로 시작하고
 // SetCulture로 언어를 바꾼다. 데이터는 문구 allocator(TextAllocator)에 둔다.
 //
-// 스레드: Create·SetCulture·Culture·OnTextRevisionChanged 등록과 알림, 감시(StartWatching·
-// NoteFileChange·ReloadChangedFiles — platform::DirectoryWatcher는 열고 Poll하고 닫는 스레드가
-// 같아야 한다)와 파괴는 게임 스레드(ReloadAtConfigSync면 설정 문맥의 소유 스레드)다. Acquire는
-// 어느 스레드에서 불러도 된다(게시 중이면 이전 문맥이나 새 문맥 하나를 받는다). 이미 받은 문맥은
-// 서비스가 사라져도 유효하다.
+// 스레드: Create·SetCulture·SetCultures·SetFormatCulture·Culture·OnTextRevisionChanged 등록과 알림,
+// 감시(StartWatching· NoteFileChange·ReloadChangedFiles — platform::DirectoryWatcher는 열고
+// Poll하고 닫는 스레드가 같아야 한다)와 파괴는 게임 스레드(ReloadAtConfigSync면 설정 문맥의 소유
+// 스레드)다. Acquire는 어느 스레드에서 불러도 된다(게시 중이면 이전 문맥이나 새 문맥 하나를
+// 받는다). 이미 받은 문맥은 서비스가 사라져도 유효하다.
 //
-// 재진입: OnTextRevisionChanged·OnFileRejected 리스너 안에서 SetCulture·ReloadChangedFiles를
-// 부르거나 서비스를 파괴하지 않는다(바깥 게시가 안쪽 결과를 덮는다).
+// 재진입: OnTextRevisionChanged·OnFileRejected 리스너 안에서 SetCulture·SetCultures·
+// SetFormatCulture·ReloadChangedFiles를 부르거나 서비스를 파괴하지 않는다(바깥 게시가 안쪽 결과를
+// 덮는다).
 //
 // 사용 예:
 //   const StringView roots[] = {"Engine/Content/Localization", "Game/Content/Localization"};
@@ -221,7 +222,10 @@ public:
 
     // 서식 언어(숫자·날짜·통화 표기)를 화면 언어와 따로 정한다(8.8절 — UE SetCurrentLocale). 빈
     // 값이면 화면 언어를 따른다. 번역 파일을 다시 읽지 않고 새 문맥(새 revision)을 게시한 뒤
-    // OnTextRevisionChanged를 부른다. 값이 그대로면 게시하지 않는다. 그 언어의 번역은 없어도 되고,
+    // OnTextRevisionChanged를 부른다. 표기하는 언어(FormatCulture())가 그대로면 게시하지 않고 고른
+    // 것만 기억한다(ko를 따르는 중에 "ko"를 고르면 다음 SetCulture가 ko 표기를 지킨다). 빈 값은
+    // 고른 것이 아니므로 화면 언어 설정이 바뀌면 서식 언어 설정을 다시 본다. 그 언어의 번역은
+    // 없어도 되고,
     // CLDR 숫자 데이터가 없는 언어는 SetCulture처럼 경고 뒤 root 표기다. 게임 스레드에서 부른다.
     //
     // 사용 예(옵션 화면의 지역 서식):
@@ -265,7 +269,8 @@ public:
     // 지금 게시한 문맥이다(늘 유효하다). 어느 스레드에서 불러도 된다. 받은 문맥은 서비스와 다음
     // 게시보다 오래 살아도 유효하다.
     TextContextSnapshot Acquire() const noexcept override;
-    // SetCulture가 성공할 때마다 게임 스레드에서 새 문맥의 revision으로 부른다. 등록·제거는 게임
+    // 새 문맥을 게시할 때마다(SetCulture·SetCultures·SetFormatCulture·재게시) 게임 스레드에서 그
+    // 문맥의 revision으로 부른다. 등록·제거는 게임
     // 스레드에서 하고, 등록한 쪽은 서비스보다 먼저 Remove한다(delegate는 서비스가 소유한다).
     MulticastDelegate<void(uint64)>& OnTextRevisionChanged() noexcept override;
 
@@ -317,8 +322,9 @@ public:
     // - 서식 언어 설정만 바뀌면 화면 언어는 그대로 두고 서식 언어만 바꾼다. 비우면 OS 지역
     //   서식(8.8절 순서 4–6), 쓸 수 없는 값이면 Warning 뒤 비운 것과 같다.
     //
-    // 고르기 실패는 Error를 남기고 지금 언어가 그대로다. 출시 빌드에서도 쓴다. config는 서비스보다
-    // 오래 살아야 하고, 서비스 파괴 때 구독을 뗀다(설정 문맥의 소유 스레드에서, Sync 리스너 밖에서
+    // 고르기 실패는 Error를 남기고 지금 언어가 그대로다. 적용하지 못한 서식 언어 설정은 다음에
+    // 무엇이든 바뀐 Sync에서 다시 고른다. 출시 빌드에서도 쓴다. config는 서비스보다 오래 살아야
+    // 하고, 서비스 파괴 때 구독을 뗀다(설정 문맥의 소유 스레드에서, Sync 리스너 밖에서
     // 파괴한다 — 뗄 수 없으면 Fatal). 설정 문맥의 소유 스레드에서 부른다.
     //
     // 오류: 이미 걸었으면 AlreadyExists, 두 이름의 오류(ReadCultureSetting(config, name)과 같다 —
@@ -397,9 +403,10 @@ private:
     // Sync 뒤 값을 value에 읽고 기억을 고친다. 값이 바뀌었으면 참이다(읽지 못하면 Error 로그 뒤
     // 거짓).
     bool RefreshSetting(FollowedSetting& setting, StringView& value) const noexcept;
-    // 서식 언어 설정만 바뀌었을 때 value(빈 값이면 비움)로 서식 언어를 바꾼다.
-    void ApplyFormatSetting(StringView value) noexcept;
-    // 서식 언어만 바꿔 게시한다(값이 그대로면 게시하지 않는다).
+    // 서식 언어 설정만 바뀌었을 때 value(빈 값이면 비움)로 서식 언어를 바꾼다. 적용하지 못했으면
+    // Error 로그 뒤 거짓이다.
+    bool ApplyFormatSetting(StringView value) noexcept;
+    // 서식 언어만 바꿔 게시한다(표기하는 언어가 그대로면 게시하지 않는다).
     Result<void> ApplyFormatCulture(StringView formatCulture, bool isDefault) noexcept;
     // path(루트 기준)가 지금 언어나 원문 언어의 번역 파일·언어 폴더이거나 그 Meta·Assets 하위
     // 폴더·그 바로 아래 번역 파일인지다.
@@ -489,13 +496,6 @@ private:
     FollowedSetting formatSetting_;
     bool settingUsesOs_ = false;
     OsFormatCultureUse settingOsFormats_ = OsFormatCultureUse::Translated;
-};
-bool settingUsesOs_ = false;
-// 따르는 설정의 콘솔 이름과 마지막으로 본 값, 그 값을 기억하는지다(LZ5e5a1 — 기억 실패 뒤엔
-// 비교 없이 고른다).
-String settingName_;
-String settingValue_;
-bool settingRemembered_ = false;
 };
 
 } // namespace rocks

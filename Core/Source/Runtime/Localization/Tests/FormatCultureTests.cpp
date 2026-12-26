@@ -108,6 +108,15 @@ TEST(FormatCulture_FormatsFollowTheFormatCulture) {
     CHECK(FormatCultureTestShows(FormatCultureTestCount.Format({{"Count", 1234}}),
                                  FormatCultureTestContext("en", "ar-EG"),
                                  "\xD9\xA1\xD9\xAC\xD9\xA2\xD9\xA3\xD9\xA4 other"));
+    // 복수형·조사가 없는 문구는 모든 표기 종류가 서식 언어를 화면 언어로 고른 것과 같다.
+    for (const Text& text : {values, dates}) {
+        auto expected = ResolveText(text, FormatCultureTestContext("ar-EG", "ar-EG"));
+        auto english = ResolveText(text, FormatCultureTestContext("en", "en"));
+        REQUIRE(expected && english);
+        CHECK(expected.Value().value != english.Value().value);
+        CHECK(FormatCultureTestShows(text, FormatCultureTestContext("en", "ar-EG"),
+                                     expected.Value().value.View()));
+    }
 }
 
 TEST(FormatCulture_PluralsAndJosaFollowTheTextCulture) {
@@ -227,7 +236,7 @@ TEST(FormatCulture_ListsEveryFormattedCulture) {
     // 대표 문자 체계만 줄인다.
     for (const StringView expected :
          {StringView("ko"), StringView("en"), StringView("en-GB"), StringView("zh"),
-          StringView("zh-Hant"), StringView("zh-TW"), StringView("sr"), StringView("sr-Latn"),
+          StringView("zh-Hant"), StringView("zh-HK"), StringView("sr"), StringView("sr-Latn"),
           StringView("ca-ES-valencia")}) {
         bool listed = false;
         for (const CultureTag& culture : cultures) {

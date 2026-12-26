@@ -179,9 +179,9 @@ Result<UniquePtr<TextService>> StartHostTextService(const HostTextServiceDesc& d
         // 처음 값도 따르는 설정에서 읽는다 — 호스트가 따로 넘긴 값과 어긋나지 않게(LZ5e5a1).
         if (!desc.setting.IsEmpty() || !desc.formatSetting.IsEmpty()) {
             Log::Error(textcatalog::LogTextCatalog,
-                       "The text service reads its first culture from the setting '{Setting}'; "
-                       "the host must leave the setting value empty",
-                       desc.cultureSettingName);
+                       "The text service reads its first cultures from the settings '{Setting}' "
+                       "and '{Format}'; the host must leave both setting values empty",
+                       desc.cultureSettingName, desc.formatCultureSettingName);
             return Result<UniquePtr<TextService>>::Failure(ErrorCode::InvalidArgument);
         }
 

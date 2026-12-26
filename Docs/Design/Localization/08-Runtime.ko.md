@@ -394,7 +394,7 @@ service.SetFormatCulture("");     // 다시 화면 언어를 따른다
   - `Rules()`는 서식 언어의 표기에 화면 언어의 복수·서수 묶음을 붙인 것이다. 그래서 `ResolveText`는 바뀌지 않는다. `CultureRules::WithFormatsOf(const CultureRules& formats)`가 붙인다.
   - `FormatCulture()`는 서식 언어의 태그다(따르는 중이면 `Culture()`와 같다. pseudo 문맥에서 고르지 않았으면 원문 언어). `UsesRootNumbers()`는 서식 언어의 것이다.
   - pseudo 화면 언어도 서식 언어를 가질 수 있다. 서식 언어가 pseudo면 InvalidArgument다(표기가 없는 태그).
-- **서비스(LZ10c).** `TextService::SetFormatCulture(tag)`는 파일을 다시 읽지 않고 지금 사슬과 번역 누락 진단으로 새 문맥을 게시한다. 이미 같은 값이면 게시하지 않는다. `FormatCulture()`는 지금 문맥의 값이다.
+- **서비스(LZ10c).** `TextService::SetFormatCulture(tag)`는 파일을 다시 읽지 않고 지금 사슬과 번역 누락 진단으로 새 문맥을 게시한다. 표기하는 언어가 그대로면 게시하지 않고 고른 것만 기억한다(`ko`를 따르는 중에 `ko`를 고른 경우). 빈 값은 고른 것이 아니다 — 화면 언어 설정이 바뀌면 서식 언어 설정을 다시 본다. `FormatCulture()`는 지금 문맥의 값이다.
   - 오류: 태그 문법, pseudo InvalidArgument, CLDR에 없는 언어 Unsupported. 실패하면 지금 문맥이 그대로다. 숫자 데이터가 없는 언어는 받고 root 표기 경고를 남긴다(`SetCulture`와 같다). 번역 폴더는 필요 없다.
   - `SetCulture(tag)`는 사용자가 고른 서식 언어를 지키고 새 언어를 읽는다. OS에서 온 서식 언어는 버리고 새 언어를 따른다(게임이 언어를 분명히 골랐다). 파일 감시의 재게시는 둘 다 지킨다.
 - **처음 고르기(LZ10c).** `ApplyStartupCulture`가 언어와 함께 고르고 **한 번만 게시한다**. UE처럼 단계마다 서식 언어 값을 먼저, 언어 값을 다음에 본다(TLMC 220–305행):
@@ -407,9 +407,9 @@ service.SetFormatCulture("");     // 다시 화면 언어를 따른다
   6. 화면 언어를 따른다
 
   - 명령줄 값은 명시 요청이다. 빈 값·두 번·쓸 수 없는 값은 Error와 시작 실패다. 설정·OS 값을 쓸 수 없으면 Warning 뒤 다음 순서다.
-  - **게임은 OS 지역 서식을 그 언어의 번역이 있을 때만 쓴다**(`SelectCultureFolders`가 폴더를 고르거나 원문 언어 — UE `ValidateRequestedCulture`). 영어만 있는 게임이 한국어 Windows에서 영어 문장에 `12월 24일`을 섞지 않는다. `en-GB`는 쓴다. 맞지 않으면 정상이라 Info다.
+  - **게임은 OS 지역 서식을 그 언어의 번역이 있을 때만 쓴다**(`SelectCultureFolders`가 폴더를 고르거나 원문 언어 — UE `ValidateRequestedCulture`). 영어만 있는 게임이 한국어 Windows에서 영어 문장에 `12월 24일`을 섞지 않는다. `en-GB`는 쓴다. 맞지 않으면 정상이라 Info다. 순서가 5번에 왔을 때만 언어 폴더를 찾는다.
   - **에디터는 어느 지역이든 쓴다**(UE도 에디터는 이 검사를 건너뛴다 — TLMC 468–469행). 에디터 언어 설정은 UE의 Language라 4번으로 막지 않는다. `StartupCultureRequest::osFormats`(`Translated`·`Any`)로 고르고 Strata UI만 `Any`다.
-- **설정 따르기(LZ10c).** `FollowCultureSettings`(이름을 바꿈)가 서식 언어 설정의 이름도 받는다. 언어 설정이 바뀌면 둘을 함께 다시 고르되, 이미 고른 서식 언어(명령줄·설정·직접)는 지킨다. 서식 언어 설정만 바뀌면 화면 언어는 건드리지 않고 `SetFormatCulture`만 부른다(게임이 직접 고른 언어를 되돌리지 않는다). 값을 비우면 3번 뒤부터 다시 고른다 — 서비스가 지금 언어의 출처를 기억한다(직접 부른 `SetCulture`는 설정이 정한 것과 같게 본다).
+- **설정 따르기(LZ10c).** `FollowCultureSettings`(이름을 바꿈)가 서식 언어 설정의 이름도 받는다. 언어 설정이 바뀌면 둘을 함께 다시 고르되, 이미 고른 서식 언어(명령줄·설정·직접)는 지킨다. 서식 언어 설정만 바뀌면 화면 언어는 건드리지 않고 `SetFormatCulture`만 부른다(게임이 직접 고른 언어를 되돌리지 않는다). 값을 비우면 3번 뒤부터 다시 고른다 — 서비스가 지금 언어의 출처를 기억한다(직접 부른 `SetCulture`는 설정이 정한 것과 같게 본다). 고르기에 실패해 적용하지 못한 서식 언어 설정은 다음에 무엇이든 바뀐 Sync에서 다시 고른다.
 - **OS 지역 서식(LZ10b).** PlatformBase `platform::GetPreferredFormatLanguage(out)`(`Platform/UiLanguages.h`). 태그 하나이고 확장과 Windows 정렬 꼬리(`de-DE_phoneb`)를 뗀다.
   - Windows `GetUserDefaultLocaleName`, macOS·iOS `CFLocaleCopyCurrent`의 identifier, Android `Locale.getDefault(Locale.Category.FORMAT)`를 Launch가 등록한 값(등록 전 NotFound).
   - OS의 세부 사용자 설정(소수점 글자, 날짜 순서 직접 지정)은 읽지 않는다. UE와 같다.

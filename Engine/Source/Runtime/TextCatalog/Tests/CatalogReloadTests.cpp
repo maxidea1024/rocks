@@ -799,6 +799,7 @@ TEST(TextServiceSetting_FollowsTheFormatSetting) {
     ConfigFixture fixture(DevelopmentRules());
     config::ConfigContext& settings = fixture.Context();
     REQUIRE(textcatalog::RegisterTextCatalogSettings(settings));
+    REQUIRE(settings.Register(ReloadUnrelatedSettingVar));
     REQUIRE(settings.Sync());
     UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
     REQUIRE(service->FollowCultureSettings(settings, FollowNames(CultureSettingName)));
@@ -863,6 +864,64 @@ TEST(TextServiceSetting_FollowsTheFormatSetting) {
     CHECK(watch.revisions == 5);
     CHECK(service->Culture() == "ko");
     CHECK(service->FormatCulture() == "de");
+
+    // 적용하지 못한 서식 설정(비움)은 다음에 무엇이든 바뀐 Sync에서 다시 고른다.
+    REQUIRE(assign("other", "internationalization.reloadtestunrelated", "2"));
+    REQUIRE(settings.Sync());
+    CHECK(watch.revisions == 6);
+    CHECK(service->Culture() == "ko");
+    CHECK(service->FormatCulture() == "ko");
+}
+
+// 게임(Translated)은 서식 설정을 비웠을 때, 화면 언어를 사용자가 고르지 않았고 OS 지역의 번역이
+// 있을 때만 OS 지역 서식이다. 어느 기계에서도 두 갈래를 모두 보려고 그 지역의 번역을 만들어 쓴다.
+TEST(TextServiceSetting_ClearedGameFormatNeedsTheRegionTranslation) {
+    OsUiLanguages os;
+    ReadOsFormatLanguage(os);
+    auto region = CultureTag::Parse(os.First());
+    // 원문 언어 지역은 번역 없이도 쓴다.
+    const bool usable = region && ExpandCultureTag(region.Value());
+    const bool english = usable && region.Value().Language() == "en";
+    for (const bool translated : {false, true}) {
+        CatalogScratchDirectory folder;
+        REQUIRE(folder.created);
+        REQUIRE(WriteCatalog(folder, "Engine", "en", "en", "Edit",
+                             "    \"Edit.Copy\": { source: \"Copy\" },\n"));
+        if (translated && usable && !english) {
+            SystemAllocator allocator;
+            StringBuilder<1024> entries(allocator);
+            AppendAcceptedEntry(entries, "Edit.Copy", "copied", "Copy");
+            REQUIRE(WriteCatalog(folder, "Engine", region.Value().View(), region.Value().View(),
+                                 "Edit", entries.View()));
+        }
+
+        const String root = CatalogRootPath(folder, "Engine");
+        const StringView roots[] = {root.View()};
+        for (const bool isDefault : {false, true}) {
+            ConfigFixture fixture(DevelopmentRules());
+            config::ConfigContext& settings = fixture.Context();
+            REQUIRE(textcatalog::RegisterTextCatalogSettings(settings));
+            REQUIRE(settings.AddAssignment(config::ConfigLayer::Console, "format",
+                                           FormatCultureSettingName, "fr"));
+            REQUIRE(settings.Sync());
+            UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
+            TextCultureSettings names = FollowNames(CultureSettingName);
+            names.useOsLanguages = true;
+            REQUIRE(service->FollowCultureSettings(settings, names));
+            TextCultureSelection selection;
+            selection.culture = "en";
+            selection.cultureIsDefault = isDefault;
+            selection.formatCulture = "fr";
+            REQUIRE(service->SetCultures(selection));
+
+            REQUIRE(settings.Unset(config::ConfigLayer::Console, "format"));
+            REQUIRE(settings.Sync());
+            const bool usesRegion = isDefault && usable && (translated || english);
+            CHECK(service->Culture() == "en");
+            CHECK(service->FormatCulture() ==
+                  (usesRegion ? region.Value().View() : StringView("en")));
+        }
+    }
 }
 
 // OS를 보는 에디터(Any)는 서식 설정을 비우면 화면 언어를 설정이 정했어도 OS 지역 서식이다.
@@ -977,8 +1036,8 @@ TEST(TextServiceSetting_HostNeedsASettingName) {
     auto mixed = StartHostTextService(desc);
     CHECK(!mixed && mixed.Error() == ErrorCode::InvalidArgument);
     CHECK(logs.Count(LogLevel::Error,
-                     "The text service reads its first culture from the setting '{Setting}'; the "
-                     "host must leave the setting value empty") == 1);
+                     "The text service reads its first cultures from the settings '{Setting}' and "
+                     "'{Format}'; the host must leave both setting values empty") == 1);
     desc.setting = StringView();
     desc.formatSetting = "de";
     auto mixedFormat = StartHostTextService(desc);

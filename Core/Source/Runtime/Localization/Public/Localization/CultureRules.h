@@ -160,10 +160,10 @@ public:
     static CultureRules Root() noexcept;
 
     // 표기 데이터가 있는 언어 태그를 모두 out에 둔다(out을 먼저 비운다, 태그 byte 순 — 서식 언어
-    // 고르기 화면의 후보, 8.8절). 대표 문자 체계는 줄인다: "ko", "en-GB", "zh-Hant", "zh-TW". 여기
-    // 없는 지역(en-KR)도 Find는 부모 사슬로 찾는다. 오류: 할당 실패(out은 비어 있다).
-    // 예: Array<CultureTag> cultures(allocator); auto listed =
-    // CultureRules::ListCultures(cultures);
+    // 고르기 화면의 후보, 8.8절). 대표 문자 체계는 줄이고 대표 지역은 부모 태그로 나온다:
+    // "ko"(ko-KR), "en-GB", "zh-Hant"(zh-TW), "zh-HK". 여기 없는 지역(en-KR)도 Find는 부모 사슬로
+    // 찾는다. 오류: 할당 실패(out은 비어 있다). 예: Array<CultureTag> cultures(allocator); auto
+    // listed = CultureRules::ListCultures(cultures);
     static Result<void> ListCultures(Array<CultureTag>& out) noexcept;
 
     // 이 규칙의 기수·서수에 formats의 표기(숫자·날짜·통화)를 붙인 규칙이다(8.8절 — 화면 언어와

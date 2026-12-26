@@ -175,7 +175,7 @@ int Usage() noexcept {
             "[--camera-path rotate|fast|cut|cut-reference] "
             "[--showcase materials [--showcase-tour | --showcase-focus <name>]] "
             "[--sky hdri|atmosphere] [--editor-source=<project>] "
-            "[--config <file>] [--culture=<tag>] "
+            "[--config <file>] [--culture=<tag>] [--format-culture=<tag>] "
             "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>]\n");
     return 2;
 }
@@ -515,9 +515,12 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         } else if ((argument.StartsWith("--set=", rocks::StringComparison::CaseSensitive) ||
                     argument.StartsWith("--trace=", rocks::StringComparison::CaseSensitive) ||
                     argument.StartsWith(rocks::CultureArgumentPrefix,
+                                        rocks::StringComparison::CaseSensitive) ||
+                    argument.StartsWith(rocks::FormatCultureArgumentPrefix,
                                         rocks::StringComparison::CaseSensitive)) &&
                    settingCount < MaxSettingArguments) {
-            // --culture=는 엔진 부트의 처음 언어 고르기가 읽는다(Docs/Design/Localization 8.2절).
+            // --culture=·--format-culture=는 엔진 부트의 처음 언어 고르기가
+            // 읽는다(Docs/Design/Localization 8.2절).
             settingArguments[settingCount++] = argument;
         } else {
             return Usage();
