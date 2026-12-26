@@ -16,7 +16,7 @@ struct NetPlacement {
     NetPlacementTarget target;          // Attached: 부모의 어느 component인가
     WeakObjectRef<Actor> parent;        // Attached: 붙은 Actor
     WeakObjectRef<SceneComponent> part; // target이 Part: 복제 부분인 component
-    uint8 declared;                     // target이 Declared: 부모 클래스의 subobject 표에서의 자리
+    uint16 declared;                    // target이 Declared: 부모가 처음부터 갖는 component의 자리 번호(06f)
     Name socket;
     Vec3d location;                     // World: 월드 위치. Attached: 상대 위치. 0.1 cm
     Quatd rotation;                     // 32 bit
@@ -305,9 +305,9 @@ struct NetPlacement {
 
 ```cpp
 class NetComponentState final : public Object {
-    // 자기 Actor의 어느 component인가. 부분이면 part, 아니면 선언 subobject의 자리다
+    // 자기 Actor의 어느 component인가. 부분이면 part, 아니면 자리 번호다(06f의 자리 번호)
     WeakObjectRef<Component> part;
-    uint16 declared;                      // part를 쓰면 256(표의 자리는 255까지다)
+    uint16 declared;                      // 0..1023. part를 쓰면 0이다
     NetPlacement placement;               // SceneComponent가 아니면 None. velocity와 finalPlace는 없다
     bool visible;
     bool hiddenInGame;

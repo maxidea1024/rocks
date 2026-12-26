@@ -370,6 +370,7 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 | `World::SetKeepsPlacedNetActors(keeps)` | 명단을 적게 한다. 서버의 복제가 World에 붙을 때(맵을 편입하기 앞) 켠다. 클라이언트 World(`HasAuthority`가 거짓)는 언제나 적는다. 적을지는 레벨 본문을 넣을 때 한 번 정하고, 배치를 펼친 묶음은 그것을 따른다. 편입 도중에 바꿔도 일부만 든 명단이 생기지 않는다. 이미 편입한 Level에는 명단이 생기지 않는다 |
 | `World::PlacedNetActors(level)`·`PlacedNetParts(level)` | 그 Level의 명단과 복제 부분. `AdoptionFinished`부터 ID 순이다. 항목(`PlacedNetActor`)은 Actor, ID, 타입, 위치를 복제하는지, 저장 기록이 있었는지, 복제 부분의 구간, 저장된 모든 component의 수와 타입의 해시다. 편입이 끝나기 전에 없어진 Actor의 것도 견줘야 하므로 넣을 때 읽어 둔다. 없어진 Actor의 자리는 handle만 null이 된다. 복제를 남기고 끊은 뒤에 없어졌으면 `keptOnClients`가 선다. 저장에서 없어진 것도 같다. 클라이언트의 것은 남아야 하므로 파괴와 가린다. 부분(`PlacedNetPart`)은 자기 복제 필드가 있거나 복제 표지를 켠 component다 |
 | `World::FindPlacedNetActor(level, entity)`·`IsPlacedNetActor(actor)` | 명단에서 ID로 찾기, 명단의 Actor인지 |
+| `World::FindSavedNetActor(actor)`·`SavedNetParts(actor)`·`IsActorPlacedInNetLevel(actor)` | 레벨에서 온 Actor의 저장된 구성(명단에 없어도 답한다). 명단이 있는 Level에 놓인 Actor인지. 꺼진 채 놓인 Actor는 자기 복제 필드가 있는 component나 모르는 타입이라 건너뛴 component가 있을 때만 적는다. 그 밖에는 null이다. 켜지 않은 Actor가 대부분이므로 모두 적지 않는다. 명단(`PlacedNetActors`)에는 나타나지 않고 해시에도 들지 않으며, 클라이언트도 받는 것으로 표시하지 않는다 |
 | `World::GetPlacedIndex(component)`·`FindPlacedComponent(actor, index)` | 배치 번호. 실행 중에 더했으면 0 |
 | `World::GetLevelNetKey(level)` | 인스턴스 Guid, 레벨 에셋, 셀 번호에서 유도한 값. 에셋도 인스턴스도 없으면 빈 값 |
 | `SavedActorArrival::restored` | 이 Actor나 그 component에 저장 기록이 하나라도 있었다. 자리만이 아니라 값만 되살린 것도 든다. 복제는 이 Actor를 바뀐 것으로 본다 |
