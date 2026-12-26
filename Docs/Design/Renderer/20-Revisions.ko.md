@@ -4,6 +4,7 @@
 
 ## 20. 개정 이력
 
+- 개정 756(2026-12-26): D3D11 self-test에서 ACES HDR 색 표 두 칸이 CPU 기준과 다르던 까닭은 규격의 색역 압축 문턱이 불연속인 것이었다. 시험이 문턱 양쪽의 답을 모두 인정한다(51.8.18절). 셰이더는 바뀌지 않는다.
 - 개정 755(2026-12-26): 지형 브랜치와 합치면서 라이트맵 그리기를 메시와 지형이 같이 쓰는 두 함수로 옮겼다(30.6.4절). `ChooseMaterialPassShaders`가 라이트맵 정책의 셰이더를 고르고 `BuildMaterialDraw`가 atlas 텍스처와 샘플러를 묶는다. 그림자 해상도 배율이 0인 광원은 정적 조명 규칙과 상관없이 동적 그림자가 없다.
 - 개정 753(2026-12-26): RS7e1을 Polyte·Radia와 합쳤다(30.6절). 인스턴스의 라이트맵 행 번호를 GPU Scene 항목 9번의 w로, 라이트맵 UV 채널을 라이트맵 행으로 옮겼다(11번의 z·w는 Polyte가 쓴다). 라이트맵을 가진 인스턴스는 대체 메시로 그리고, Polyte의 라이트맵은 단계 RS7e6으로 둔다. Radia view도 voxel GI처럼 구운 하늘빛을 동적 하늘빛으로 바꾼다.
 - 개정 724(2026-12-26): 투명 pass와 Forward+ 불투명 pass가 slab closure마다 조명하고, 투명 pass가 색 투과를 합성한다(LayeredSurface 10장 LS3). 블렌드 모드 `TranslucentColoredTransmittance`를 그린다(14.2절).
