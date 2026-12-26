@@ -31,8 +31,8 @@ namespace rocks::ui::gallery {
 // 좁은 툴바 폭이다(넘침 견본 — 32.5절).
 inline constexpr float NarrowToolBarWidth = 160.0f;
 // 명령 표 견본 크기다(갤러리 행 칸 폭 안 — 이름 칸 최소를 UE 500에서 줄인다, 34.7절).
-inline constexpr Vec2 BindingTableSampleSize{820.0f, 220.0f};
-inline constexpr float BindingTableSampleNameWidth = 340.0f;
+inline constexpr Vec2 BindingTableSampleSize{860.0f, 220.0f};
+inline constexpr float BindingTableSampleNameWidth = 380.0f;
 // 디테일 패널 견본 크기다(35.7절 — 변환 값 칸 375 + 이름 칸이 들어가는 폭, 높이는 처음 펼친 행
 // 전부 — 깊이 4 중첩까지 — 가 한 화면에 들어가는 크기).
 inline constexpr Vec2 DetailsPanelSampleSize{720.0f, 940.0f};
