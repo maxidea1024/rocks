@@ -116,17 +116,21 @@ bool VoxelTemporalHistoryTexel(int2 pixel, float deviceZ, out int2 texel) {
     return best <= VoxelTemporalDepthTolerance;
 }
 
-// 픽셀의 법선이다(GBuffer A 또는 깊이 재구성 — 정규화 안 함, 0일 수 있다).
+// 픽셀의 법선이다(GBuffer A 또는 깊이 재구성 — 정규화 안 함, 0일 수 있다). FXC는 분기 안의 return을 초기화 안 된 값(X4000)으로
+// 보므로 한 번만 return한다.
 float3 VoxelPixelNormal(int2 pixel) {
+    float3 normal = float3(0.0, 0.0, 0.0);
     if ((VoxelAmbientOcclusionPass.grid.w & 1u) == VoxelNormalFromDepth) {
         uint depthWidth = 0u;
         uint depthHeight = 0u;
         voxelSceneDepth.GetDimensions(depthWidth, depthHeight);
-        return ReconstructNormalFromDepth(voxelSceneDepth, pixel, int2(depthWidth, depthHeight) - int2(1, 1));
+        normal = ReconstructNormalFromDepth(voxelSceneDepth, pixel, int2(depthWidth, depthHeight) - int2(1, 1));
+    } else {
+        const int2 gbufferSize = VoxelTextureSize(voxelGBufferA);
+        normal = voxelGBufferA.Load(int3(min(pixel, gbufferSize - int2(1, 1)), 0)).xyz * 2.0 - 1.0;
     }
 
-    const int2 gbufferSize = VoxelTextureSize(voxelGBufferA);
-    return voxelGBufferA.Load(int3(min(pixel, gbufferSize - int2(1, 1)), 0)).xyz * 2.0 - 1.0;
+    return normal;
 }
 
 // 화면 AO다: V × lerp(1, 입력 AO, ssaoAmount). 입력 AO는 장면 extent 또는 흰 1×1이다.
