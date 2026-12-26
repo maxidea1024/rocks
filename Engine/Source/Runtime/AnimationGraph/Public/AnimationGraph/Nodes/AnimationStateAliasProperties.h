@@ -13,6 +13,9 @@ ROCKS_STRUCT()
 struct AnimationStateAliasProperties {
     ROCKS_GENERATED_BODY()
 
+    explicit AnimationStateAliasProperties(Allocator& allocator) noexcept : states(allocator) {
+    }
+
     // 화면에만 쓴다.
     ROCKS_PROPERTY(Edit, Category = "Alias") Name name;
     // 모든 상태와 분기점을 가리킨다. 켜면 states를 보지 않는다.

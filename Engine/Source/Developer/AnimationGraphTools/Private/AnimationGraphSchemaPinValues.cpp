@@ -46,6 +46,8 @@ GraphPinValueKind AnimationPinValueKind(nodegraph::PinTypeId type) noexcept {
     case AnimationPinType::Name:
         return GraphPinValueKind::Text;
     case AnimationPinType::Pose:
+    case AnimationPinType::State:
+    case AnimationPinType::Transition:
         return GraphPinValueKind::None;
     }
 
