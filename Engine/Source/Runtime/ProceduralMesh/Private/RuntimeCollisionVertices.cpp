@@ -35,6 +35,7 @@ Result<SharedPtr<RuntimeCollisionShape>> WithVertices(const RuntimeCollisionShap
         return ShapeResult::Failure(copied.Error());
     }
 
+    made.Value()->faceVersion = shape.faceVersion;
     made.Value()->slotCount = shape.slotCount;
     BodyShapeElement& element = made.Value()->elements.Last();
     element.triangles = Move(mesh.Value());

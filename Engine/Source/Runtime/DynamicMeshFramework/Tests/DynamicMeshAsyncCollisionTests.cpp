@@ -107,4 +107,57 @@ TEST(DynamicMeshAsyncCollision_HoldsBeforeCooking) {
     CHECK(!async.IsPending() && bench.TriangleAt(2) == -2 && bench.TriangleAt(3) == 3);
 }
 
+// 미루기 시작할 때 아직 시작하지 않은 것은 함께 미룬다. 도는 작업은 앞서 부탁한 메시로 끝난다.
+TEST(DynamicMeshAsyncCollision_HoldingTakesBackWaitingWork) {
+    AsyncBench async;
+    REQUIRE(async.ready);
+    CollisionBench& bench = async.bench;
+    const auto hold = [&](bool held) noexcept {
+        bench.Set([&](DynamicMeshComponent& mesh) noexcept { mesh.HoldCollisionUpdates(held); });
+    };
+    REQUIRE(async.Remove(1) && async.IsPending());
+    hold(true);
+    CHECK(!async.IsPending());
+    REQUIRE(bench.Step(1) && !async.IsPending());
+    CHECK(bench.TriangleAt(1) == -1 && bench.TriangleAt(0) == 0);
+    hold(false);
+    REQUIRE(async.IsPending() && bench.Step(1));
+
+    // 도는 동안 바꾼 것은 끝난 뒤의 작업을 기다린다. 그것도 거둔다.
+    REQUIRE(async.Remove(2));
+    hold(true);
+    REQUIRE(async.Remove(3));
+    async.Wait();
+    REQUIRE(bench.Step(1) && !async.IsPending());
+    CHECK(bench.TriangleAt(1) == -2 && bench.TriangleAt(2) == -1 && bench.TriangleAt(3) == -1);
+    hold(false);
+    CHECK(async.IsPending());
+    bench.Set([](DynamicMeshComponent& mesh) noexcept { mesh.BuildPendingCollision(); });
+    CHECK(bench.TriangleAt(2) == -2 && bench.TriangleAt(3) == -2 && bench.TriangleAt(0) == 0);
+}
+
+// 만들지 못한 형상은 메시를 다시 바꾸지 않아도 UpdateCollision이 다시 만들어 본다.
+TEST(DynamicMeshAsyncCollision_UpdateRetriesAFailedShape) {
+    AsyncBench async;
+    REQUIRE(async.ready);
+    CollisionBench& bench = async.bench;
+    detail::RuntimeCollisionCookTestHooks hooks;
+    hooks.failCook = ErrorCode::OutOfMemory;
+    detail::SetCookHooksForTesting(&hooks);
+    const bool sent = async.Remove(1) && bench.Step(1);
+    detail::SetCookHooksForTesting(nullptr);
+    async.Wait();
+    REQUIRE(sent && bench.Step(1));
+    CHECK(!async.IsPending() && bench.TriangleAt(1) == -1);
+
+    bench.Set([](DynamicMeshComponent& mesh) noexcept { mesh.UpdateCollision(); });
+    REQUIRE(async.IsPending() && bench.Step(1));
+    async.Wait();
+    REQUIRE(bench.Step(1) && !async.IsPending());
+    CHECK(bench.TriangleAt(1) == -2 && bench.TriangleAt(0) == 0);
+    // 다 맞았으면 아무 일도 하지 않는다.
+    bench.Set([](DynamicMeshComponent& mesh) noexcept { mesh.UpdateCollision(); });
+    CHECK(!async.IsPending());
+}
+
 } // namespace dynamic_mesh_async_collision_tests_file

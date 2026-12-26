@@ -86,6 +86,17 @@ protected:
     // 메시를 바꾼 뒤 충돌을 맞춘다. 이 동안 겹침 이벤트를 받은 코드가 메시를 다시 바꾸거나 등록을
     // 풀 수 있다.
     void UpdateCollisionShape(CollisionChange change) noexcept;
+    // 부탁했지만 아직 시작하지 않은 비동기 충돌을 거두고, 거둔 것을 준다. 없으면 None이다. 이미
+    // 도는 작업은 그대로 끝나서 들어간다. 충돌 갱신을 미루기 시작하는 파생 클래스가 부르고, 받은
+    // 것을 나중에 UpdateCollisionShape에 넘긴다.
+    CollisionChange WithdrawCollisionUpdate() noexcept;
+
+    // 형상을 만들지 못해 body가 앞 형상을 쓰고 있다. UpdateCollisionShape(Shape)가 다시 만들어
+    // 본다.
+    bool IsBodyShapeStale() const noexcept {
+        return bodyShapeStale_;
+    }
+
     // 기다리던 작업과 앞 형상을 버린다. 다음에 body를 만들 때 지금 값으로 만든다.
     void DropCollisionShape() noexcept;
     // body가 쓰는 형상이다. 메시를 바꾼 뒤 새 형상을 기다리는 동안에는 앞 형상이다. 없으면 지금

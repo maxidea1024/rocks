@@ -288,6 +288,12 @@ TEST(DynamicMeshCollision_BadStoredShapesAreLeftOut) {
     CHECK(logs.Errors() == before + 1);
     REQUIRE(write("simpleCollision.boxes[0].size.z", 20.0) && bench.Step(1));
     CHECK(bench.HitsAt(20.0, 20.0, BoxTop) && logs.Errors() == before + 1);
+
+    // 쓸 수 있는 형상이 없으면 삼각형이 complex 질의를 받는다.
+    bench.Set([](DynamicMeshComponent& mesh) noexcept { mesh.SetComplexCollision(true); });
+    CHECK(bench.HitsAt(20.0, 20.0, BoxTop, true));
+    REQUIRE(write("simpleCollision.boxes[0].size.z", 0.0) && bench.Step(1));
+    CHECK(bench.HitsAt(20.0, 20.0, SlabHeight, true) && bench.Misses(20.0, 20.0));
 }
 
 // 미루는 동안 앞 형상으로 부딪친다. 그사이에 메시에서 지운 삼각형은 번호가 없다.
@@ -336,6 +342,45 @@ TEST(DynamicMeshCollision_UpdatesCanWait) {
     CHECK(isAt(30.0));
     hold(false);
     CHECK(bench.Misses(20.0, 20.0));
+}
+
+// 앞 형상으로 부딪치는 동안 지운 삼각형의 번호를 새 삼각형이 쓴다.
+TEST(DynamicMeshCollision_ReusedTriangleIdsAreNotReturned) {
+    CollisionBench bench;
+    REQUIRE(bench.ready && bench.UseTriangles() && bench.EditMesh(&BuildSlab));
+    bench.Set([](DynamicMeshComponent& mesh) noexcept { mesh.HoldCollisionUpdates(true); });
+    REQUIRE(bench.EditMesh([](DynamicMesh& mesh) noexcept {
+        CHECK(mesh.RemoveTriangle(1) == MeshEditStatus::Ok);
+        MeshIndexTriple corners;
+        for (int corner = 0; corner < 3; ++corner) {
+            const auto vertex = mesh.AddVertex(
+                Vec3d(corner == 1 ? 900.0 : 800.0, corner == 2 ? 100.0 : 0.0, SlabHeight));
+            if (!vertex) {
+                return Result<void>::Failure(vertex.Error());
+            }
+
+            corners[corner] = vertex.Value();
+        }
+
+        uint32 added = InvalidMeshId;
+        CHECK(mesh.AddTriangle(corners, added) == MeshEditStatus::Ok && added == 1);
+        return Result<void>::Success();
+    }));
+    CHECK(bench.TriangleAt(1) == -1 && bench.TriangleAt(0) == 0 && bench.TriangleAt(3) == 3);
+    bench.Set([](DynamicMeshComponent& mesh) noexcept { mesh.UpdateCollision(); });
+    CHECK(bench.TriangleAt(1) == -2 && bench.TriangleAt(3) == 3);
+}
+
+// 단순 형상이 모든 질의를 받으면 삼각형이 많아도 알릴 것이 없다.
+TEST(DynamicMeshCollision_LimitIsQuietWithoutTriangleCollision) {
+    LogCounts logs;
+    CollisionBench bench;
+    REQUIRE(logs.ready && bench.ready && bench.Block() && AddCover(bench));
+    REQUIRE(bench.Command("dynamic_mesh.max_collision_triangles 3"));
+    const uint32 before = logs.Warnings();
+    bench.Set([](DynamicMeshComponent& mesh) noexcept { mesh.SetComplexCollision(true); });
+    REQUIRE(bench.EditMesh(&BuildSlab));
+    CHECK(bench.HitsAt(20.0, 20.0, BoxTop, true) && logs.Warnings() == before);
 }
 
 TEST(DynamicMeshCollision_TriangleLimit) {

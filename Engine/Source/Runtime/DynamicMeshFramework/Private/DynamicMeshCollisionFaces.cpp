@@ -133,4 +133,21 @@ bool HasSameCollisionFaces(const DynamicMesh& mesh, const TriangleMeshData& face
     return face == faceIds.Size();
 }
 
+bool IsFaceInPlace(const DynamicMesh& mesh, const RuntimeCollisionShape& shape,
+                   usize face) noexcept {
+    const TriangleMeshData* const faces = shape.Triangles();
+    if (faces == nullptr) {
+        return false;
+    }
+
+    const Span<const Vec3d> points =
+        shape.movedVertices.IsEmpty() ? faces->vertices.View() : shape.movedVertices.View();
+    const usize first = face * TriangleMeshIndicesPerTriangle;
+    const MeshIndexTriple corners = mesh.TriangleVertices(shape.faceIds[face]);
+    // BuildCollisionFaces가 놓은 차례다.
+    return points[faces->indices[first]] == mesh.Position(corners[0]) &&
+           points[faces->indices[first + 1]] == mesh.Position(corners[2]) &&
+           points[faces->indices[first + 2]] == mesh.Position(corners[1]);
+}
+
 } // namespace rocks::detail

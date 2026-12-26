@@ -37,7 +37,7 @@ inline constexpr usize CollisionIndexBytes = sizeof(uint32);
 // 번호, Docs/Design/CollisionData.ko.md 2.2절). 컴포넌트 body와 같은 타입을 쓴다.
 
 // 단순·복잡 충돌의 쓰임이다(UE ECollisionTraceFlag — 4.6절).
-ROCKS_ENUM()
+ROCKS_ENUM(ScriptType)
 enum class CollisionComplexity : uint8 {
     Default = 0,
     SimpleAndComplex = 1,

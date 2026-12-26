@@ -134,7 +134,7 @@ world.With<DynamicMeshComponent>(rock, [&](DynamicMeshComponent& component) noex
 | `AppendCollisionVertices(vertices)` | 위 삼각형 메시의 정점만, 같은 차례로 |
 | `NumMaterials()` | 삼각형이 쓰는 재질 슬롯의 수 |
 
-메시를 바꾼 뒤에는 `UpdateCollisionShape(change)`를 부르고, 무엇이 바뀌었는지(`Vertices`, `Shape`)만 알린다. `None`이면 거부했거나 미뤄 둔 형상만 다시 본다. 답하는 함수는 컴포넌트를 바꾸지 않는다. 답이 오류면 앞 형상을 둔다.
+메시를 바꾼 뒤에는 `UpdateCollisionShape(change)`를 부르고, 무엇이 바뀌었는지(`Vertices`, `Shape`)만 알린다. `None`이면 아무 일도 하지 않는다. 만들지 못해 앞 형상을 쓰는 중이면 `IsBodyShapeStale()`이 참이고, 파생 클래스가 `Shape`로 다시 부탁할 수 있다. 답하는 함수는 컴포넌트를 바꾸지 않는다. 답이 오류면 앞 형상을 둔다.
 
 `DynamicMeshComponent`의 충돌은 처음에 꺼져 있다(`NoCollision`, UE와 같다).
 
@@ -146,19 +146,22 @@ world.With<DynamicMeshComponent>(rock, [&](DynamicMeshComponent& component) noex
 | `deferCollisionUpdates`(끔) | 메시를 고쳐도 `UpdateCollision()`을 부를 때까지 앞 형상을 둔다 | `bDeferCollisionUpdates` |
 | `useAsyncCooking`(끔) | 4.6절과 같다 | `bUseAsyncCooking` |
 
-- 넓이가 없는 삼각형은 뺀다. 면의 재질 슬롯은 머티리얼 번호다. `TriangleFromCollisionFace(face)`가 맞은 면을 메시의 삼각형 번호로 바꾼다. 드릴이 맞은 자리에서 바로 고칠 수 있다.
+- 넓이가 없는 삼각형은 뺀다. 기준은 물리 엔진이 버리는 것과 같다: 두 배 넓이가 0.02 cm² 이하(컴포넌트 배율을 곱하기 전)다. UE의 기준은 0.0001 cm²다. 한 변이 1.4 mm보다 작은 격자는 삼각형 충돌이 없으므로, 그런 메시는 배율로 키우지 말고 정점을 크게 만든다. 면의 재질 슬롯은 머티리얼 번호다. `TriangleFromCollisionFace(face)`가 맞은 면을 메시의 삼각형 번호로 바꾼다. 드릴이 맞은 자리에서 바로 고칠 수 있다. 앞 형상으로 부딪치는 동안 삼각형을 더하거나 지웠으면, 맞은 삼각형이 메시의 같은 자리에 그대로 있을 때만 번호를 주고 아니면 -1이다. 지운 번호를 새 삼각형이 다시 쓰기 때문이다.
 - 위치만 바뀌면 충돌 정점만 보낸다. 넓이가 없던 삼각형이 넓어지거나 그 반대면 형상을 다시 만든다. 어느 쪽인지는 지금 형상의 면(삼각형 번호, 정점, 재질 슬롯)을 메시와 견주어 정한다. 그래서 UV나 색만 바꾼 편집은 충돌을 건드리지 않는다.
 - `complexCollision`이 꺼졌으면 삼각형은 어느 질의에도 들지 않는다. `ComplexAsSimple`로 쓰려면 둘 다 켜야 하고, `SetComplexAsSimpleCollision(true)`가 한 번에 한다.
-- `SimpleAsComplex`에서 단순 형상이 하나라도 있으면 그 형상이 complex 질의도 받고, 삼각형은 만들지 않는다(정적 메시와 같다). 단순 형상이 없으면 삼각형을 만들어 complex 질의에만 쓴다.
+- `SimpleAsComplex`에서 쓸 수 있는 단순 형상이 하나라도 있으면 그 형상이 complex 질의도 받고, 삼각형은 만들지 않는다(정적 메시와 같다). 단순 형상이 없으면 삼각형을 만들어 complex 질의에만 쓴다.
 - 볼록체는 자기 점을 갖는다. 메시의 정점 번호를 가리키지 않으므로 메시를 고쳐도 그대로다. 점이 모자라거나 크기가 0인 도형은 `SetSimpleCollision`이 거부한다. 저장 값이나 Details에서 온 것은 그 도형만 빼고 Error를 한 번 남긴다.
-- 미루는 동안에도 앞서 부탁한 비동기 작업은 끝나면 들어간다. 새 작업은 부탁하지 않는다. 충돌 설정은 미루는 동안 setter로 바꿔도 함께 미룬다. Details와 되돌리기로 바꾸면 미루지 않고 바로 만든다.
-- 삼각형이 `dynamic_mesh.max_collision_triangles`보다 많으면 충돌 메시를 만들지 않고 Warning을 한 번 남긴다. 기본값은 250,000이고 음수면 상한이 없다(UE `geometry.DynamicMesh.MaxComplexCollisionTriCount`).
+- 미루기 시작할 때 이미 도는 비동기 작업은 끝나면 들어간다. 아직 시작하지 않은 것은 거두어 함께 미루고, 새 작업은 부탁하지 않는다. 미루는 동안 `UpdateCollision()`으로 부탁한 작업은 시작할 때의 메시로 만든다. 충돌 설정은 미루는 동안 setter로 바꿔도 함께 미룬다. Details와 되돌리기로 바꾸면 미루지 않고 바로 만든다.
+- 삼각형이 `dynamic_mesh.max_collision_triangles`보다 많으면 충돌 메시를 만들지 않고 Warning을 한 번 남긴다. 단순 형상이 모든 질의를 받아 삼각형을 쓰지 않을 때는 알리지 않는다. 기본값은 250,000이고 음수면 상한이 없다(UE `geometry.DynamicMesh.MaxComplexCollisionTriCount`).
 - 편집 도구가 끄는 동안만 미루려면 `HoldCollisionUpdates(true)`를 쓴다. 저장하지 않는다(UE `SetTransientDeferCollisionUpdates`).
+- 형상을 만들지 못했으면(메모리 부족, 실패한 작업) 앞 형상을 둔다. 모양이나 충돌 설정을 다시 바꾸거나 `UpdateCollision()`을 부르면 다시 만들어 본다. UV나 색만 바꾼 편집은 다시 만들지 않는다. 매 프레임 색을 바꾸는 메시가 실패를 되풀이하지 않게 한다.
 
 ## 6.6 Actor·스크립트·편집기(DM9f)
 
-- `DynamicMeshActor`: 뿌리가 `DynamicMeshComponent`다. Movable, `BlockAll`이고 겹침 이벤트는 끈다(UE와 같다).
-- Sparks: `ResetMesh`, `ResetMeshToCube`, `IsMeshEmpty`, `MeshTriangleCount`, 위 설정의 함수, `UpdateCollision`, `ConfigureMaterials`, `FitMaterialSlots`. 메시를 고치는 연산 묶음은 Geometry Script에 해당하고 이 문서의 범위 밖이다(1.1절).
+- `DynamicMeshActor`: 뿌리가 `DynamicMeshComponent`다. Movable, `BlockAll`, `CollisionComplexity::Default`이고 겹침 이벤트는 끈다(UE와 같다). 삼각형으로 부딪치려면 `SetComplexAsSimpleCollision(true)`를 부른다. UE의 계산용 메시 풀(`AllocateComputeMesh`)은 두지 않는다(DMD37).
+- Sparks: `ResetMesh`, `ResetMeshToCube`, `IsMeshEmpty`, `MeshTriangleCount`, 6.4·6.5절 설정의 읽기와 쓰기, `HoldCollisionUpdates`, `UpdateCollision`, `ClearSimpleCollision`, `TriangleFromCollisionFace`, `ConfigureMaterials`, `FitMaterialSlots`, `SetOverrideRenderMaterial`, `SetSecondaryRenderMaterial`. `constantColor`는 Sparks의 `Color`로 주고받고 값을 그대로 옮긴다(sRGB 변환이 없다). 함수를 받는 설정(`SetTriangleColors` 등)과 단순 형상 넣기는 C++에만 있다. 메시를 고치는 연산 묶음은 Geometry Script에 해당하고 이 문서의 범위 밖이다(1.1절).
+- `ResetMesh`와 `ResetMeshToCube`는 `DynamicMesh` 모듈의 `EnableStandardLayers`와 `BuildCubeMesh`를 쓴다: UV·법선·머티리얼·묶음 층을 켠 빈 메시, 한 변 100 cm이고 원점이 가운데인 상자(UE `FMinimalBoxMeshGenerator`와 정점·삼각형 차례가 같고 면마다 묶음이 하나다).
+- 레벨 쿠킹(`Commandlet`)과 Strata가 이 모듈의 형식을 등록한다.
 - Details는 설정만 보인다. 메시의 byte는 보이지 않는다.
 - 엔진 머티리얼 `/Engine/Materials/M_VertexColor`(Unlit, 정점 색을 그대로 낸다)를 더하고, 쓰는 에셋이 없어도 쿠킹되게 한다. `colorOverride`가 코드에서 고정 id로 찾기 때문이다.
 - 화면 시험은 장면 PM(4.4절)에 넣는다: 면을 깎은 뒤의 모양, 보조 삼각형, 색 재정의 셋, 뒷면.

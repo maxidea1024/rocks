@@ -21,6 +21,17 @@ bool AreShapesValid(const Array<Shape>& shapes) noexcept {
 }
 
 template <class Shape>
+bool HasValidShape(const Array<Shape>& shapes) noexcept {
+    for (const Shape& shape : shapes) {
+        if (IsValidCollisionShape(shape)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+template <class Shape>
 Result<void> AppendValidShapes(const Array<Shape>& shapes, Array<BodyShapeElement>& out,
                                usize& skipped) noexcept {
     for (const Shape& shape : shapes) {
@@ -75,6 +86,22 @@ Result<void> CheckSimpleShapes(const DynamicMeshSimpleCollision& shapes) noexcep
     }
 
     return Result<void>::Success();
+}
+
+bool HasUsableShape(const DynamicMeshSimpleCollision& shapes) noexcept {
+    if (HasValidShape(shapes.spheres) || HasValidShape(shapes.boxes) ||
+        HasValidShape(shapes.capsules) || HasValidShape(shapes.taperedCapsules) ||
+        HasValidShape(shapes.cylinders)) {
+        return true;
+    }
+
+    for (const ProceduralCollisionConvex& convex : shapes.convexes) {
+        if (IsUsableCollisionConvex(convex.points.View())) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Result<void> CopySimpleShapes(const DynamicMeshSimpleCollision& from,

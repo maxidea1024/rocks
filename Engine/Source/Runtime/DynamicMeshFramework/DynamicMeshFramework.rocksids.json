@@ -128,6 +128,251 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::ClearSimpleCollision",
+      "id": "23576a6b3c2748e1a88393494fb7ad7e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::ColorOverride",
+      "id": "86fd3eb2b16d4172b61b29ac76dae4d5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::Complexity",
+      "id": "5b47c7bea25d4972982536563c14c70f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::DefersCollisionUpdates",
+      "id": "503c0dc231e943718612f48a5cfb0ebd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::FitMaterialSlots",
+      "id": "721d698d1e334fae866395b2e6361e0c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::HoldCollisionUpdates",
+      "id": "9e094e798fe643da8d5431122bc0a930",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::IsMeshEmpty",
+      "id": "57c2f0e97275419093fe66c81a36b3f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::IsSecondaryVisible",
+      "id": "6a0f61f6b77748eda345ea0e547c8b8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::IsTwoSided",
+      "id": "3a410bbd184c424da2f7009e1e1592e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::MeshTriangleCount",
+      "id": "7c2dbd889f8545789dbda562c933dead",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::ResetMesh",
+      "id": "3852b36cb9c7428db72a98537d1d9c50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::ResetMeshToCube",
+      "id": "76a6c305516b41788fef563e1e4efb65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::ScriptConfigureMaterials",
+      "id": "a21912e6d25042a2aae76121dc882883",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::ScriptConstantColor",
+      "id": "a9c11c2689b448978ef9881c0cca56bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::ScriptSetConstantColor",
+      "id": "b166540beb53412aa361536cda34e5d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::ScriptSetOverrideRenderMaterial",
+      "id": "1bf2c24e08174e6390cc13c8d96e2ead",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::ScriptSetSecondaryRenderMaterial",
+      "id": "da7051e7e38049658a293882050dbf73",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::SetCollisionComplexity",
+      "id": "3ae9a2bdc690455cbf9c92b1adc10c0b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::SetColorOverride",
+      "id": "14f9c62368984ac29b3b3f529f17666f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::SetComplexAsSimpleCollision",
+      "id": "26faf894840447a297a9f6aab07c5e4f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::SetComplexCollision",
+      "id": "df555f1c7229438fb2de19085eb0850b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::SetDeferCollisionUpdates",
+      "id": "e9999a1c190e43cb966ac607cb86b035",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::SetFlatShading",
+      "id": "3fa38112430b4858ba9d5fcf8df1d8d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::SetSecondaryVisible",
+      "id": "d0ab602e36b4418aafb5bf862bb7b7e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::SetTangents",
+      "id": "7aac120cfb7644c58530f7c094fe1149",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::SetTwoSided",
+      "id": "7aed3e13f8484a21a34ad50341d3c413",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::SetVertexColorSpace",
+      "id": "837eebef19234b889f37d87d415deead",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::Tangents",
+      "id": "0121fb6ba2c043109a19bface10b2849",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::TriangleFromCollisionFace",
+      "id": "422f342781f5402ba650c2df2dab8d48",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::UpdateCollision",
+      "id": "8b2b3186f69145fd86abd8e4e476a69b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::UsesComplexCollision",
+      "id": "c07ef2d9e8294bada9e28e7b32a9fb5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::UsesFlatShading",
+      "id": "3ba170ddd9504b5cba724828d8e83cba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::VertexColorSpace",
+      "id": "5a90e2b52d834435bf3a9d8459e30bba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::DynamicMeshActor::dynamicMeshComponent",
+      "id": "65b3c63c8a4d45608715d81fa1b29931",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::DynamicMeshActor",
+      "id": "2ab7ecca4a5a43d7a94cc7d7fd800743",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::DynamicMeshBlock",
       "id": "ba992daefb8f4bcd8a998769a2758f8c",

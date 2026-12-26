@@ -6,6 +6,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
 #include <DynamicMesh/DynamicMesh.h>
+#include <ProceduralMesh/RuntimeCollisionShape.h>
 #include <World/Physics/TriangleMeshData.h>
 
 namespace rocks::detail {
@@ -26,5 +27,10 @@ Result<void> BuildCollisionFaces(const DynamicMesh& mesh, TriangleMeshData& out,
 // 이웃 관계는 그대로였어야 한다. 정점의 위치는 보지 않는다.
 bool HasSameCollisionFaces(const DynamicMesh& mesh, const TriangleMeshData& faces,
                            Span<const uint32> faceIds) noexcept;
+
+// shape의 면 face가 메시의 삼각형 shape.faceIds[face]와 같은 자리에 있는지다. 그 번호가 메시에
+// 있어야 한다.
+bool IsFaceInPlace(const DynamicMesh& mesh, const RuntimeCollisionShape& shape,
+                   usize face) noexcept;
 
 } // namespace rocks::detail

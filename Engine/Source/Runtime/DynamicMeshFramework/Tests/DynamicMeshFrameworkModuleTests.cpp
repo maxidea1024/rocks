@@ -1,4 +1,5 @@
 #include <Core/Memory/SystemAllocator.h>
+#include <DynamicMeshFramework/DynamicMeshActor.generated.h>
 #include <DynamicMeshFramework/DynamicMeshBlock.generated.h>
 #include <DynamicMeshFramework/DynamicMeshComponent.generated.h>
 #include <DynamicMeshFramework/DynamicMeshFrameworkModule.h>
@@ -19,6 +20,7 @@ TEST(DynamicMeshFrameworkModule_RegistersItsTypes) {
     CHECK(types.AcquireValueType(TypeIdOf<DynamicMeshBlock>(), TypeKind::Struct));
     CHECK(types.AcquireValueType(TypeIdOf<DynamicMeshSimpleCollision>(), TypeKind::Struct));
     CHECK(types.Acquire(ObjectTypeIdOf<DynamicMeshComponent>()));
+    CHECK(types.Acquire(ObjectTypeIdOf<DynamicMeshActor>()));
 }
 
 } // namespace dynamic_mesh_framework_module_tests_file

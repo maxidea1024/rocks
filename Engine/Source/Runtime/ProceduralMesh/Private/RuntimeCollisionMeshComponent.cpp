@@ -50,6 +50,19 @@ void RuntimeCollisionMeshComponent::UpdateCollisionShape(CollisionChange change)
     }
 }
 
+RuntimeCollisionMeshComponent::CollisionChange
+RuntimeCollisionMeshComponent::WithdrawCollisionUpdate() noexcept {
+    if (cookState_ == CookState::Queued) {
+        // 하위 시스템의 차례에는 남지만, 기다리지 않는 컴포넌트는 지나친다.
+        cookState_ = CookState::Idle;
+        return CollisionChange::Shape;
+    }
+
+    const CollisionChange change = cookChange_;
+    cookChange_ = CollisionChange::None;
+    return change;
+}
+
 const RuntimeCollisionShape* RuntimeCollisionMeshComponent::BodyCollisionShape() const noexcept {
     return EnsureCollisionShape() ? collisionShape_.Get() : nullptr;
 }

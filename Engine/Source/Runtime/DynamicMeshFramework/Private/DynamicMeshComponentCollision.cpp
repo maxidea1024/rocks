@@ -37,11 +37,14 @@ void DynamicMeshComponent::SetComplexAsSimpleCollision(bool enabled) noexcept {
     if (enabled) {
         // 삼각형을 두 번 만들지 않게 종류부터 정한다.
         SetCollisionComplexity(CollisionComplexity::ComplexAsSimple);
-    } else if (collisionComplexity_ == CollisionComplexity::ComplexAsSimple) {
-        SetCollisionComplexity(CollisionComplexity::Default);
+        SetComplexCollision(true);
+        return;
     }
 
-    SetComplexCollision(enabled);
+    SetComplexCollision(false);
+    if (collisionComplexity_ == CollisionComplexity::ComplexAsSimple) {
+        SetCollisionComplexity(CollisionComplexity::Default);
+    }
 }
 
 Result<void>
@@ -91,12 +94,29 @@ void DynamicMeshComponent::SetDeferCollisionUpdates(bool enabled) noexcept {
 
     ChangeFieldNow(EditEffect::Rebuild, &DynamicMeshComponent::AssignDeferCollisionUpdates,
                    enabled);
-    NoteCollisionChange(CollisionDue::None);
+    if (!HoldsCollision()) {
+        UpdateCollision();
+    }
 }
 
 void DynamicMeshComponent::HoldCollisionUpdates(bool hold) noexcept {
+    if (holdCollisionUpdates_ == hold) {
+        return;
+    }
+
     holdCollisionUpdates_ = hold;
-    NoteCollisionChange(CollisionDue::None);
+    if (hold) {
+        PostponeCook();
+    } else if (!HoldsCollision()) {
+        UpdateCollision();
+    }
+}
+
+void DynamicMeshComponent::PostponeCook() noexcept {
+    // 기다리던 것이 위치뿐이어도 body의 형상은 작업 앞의 것이다. 통째로 다시 만든다.
+    if (WithdrawCollisionUpdate() != CollisionChange::None) {
+        collisionDue_ = CollisionDue::Settings;
+    }
 }
 
 void DynamicMeshComponent::NoteCollisionChange(CollisionDue due) noexcept {
@@ -104,12 +124,20 @@ void DynamicMeshComponent::NoteCollisionChange(CollisionDue due) noexcept {
         collisionDue_ = due;
     }
 
-    if (!deferCollisionUpdates_ && !holdCollisionUpdates_) {
-        UpdateCollision();
+    if (!HoldsCollision()) {
+        ApplyCollisionDue();
     }
 }
 
 void DynamicMeshComponent::UpdateCollision() noexcept {
+    if (IsBodyShapeStale() && !IsCollisionPending()) {
+        collisionDue_ = CollisionDue::Settings;
+    }
+
+    ApplyCollisionDue();
+}
+
+void DynamicMeshComponent::ApplyCollisionDue() noexcept {
     // 형상을 바꾸는 동안 겹침 이벤트를 받은 코드가 메시를 다시 바꾸면 그 편집이 새로 적는다.
     const CollisionDue due = collisionDue_;
     collisionDue_ = CollisionDue::None;
@@ -129,7 +157,8 @@ DynamicMeshComponent::CollisionChangeFor(CollisionDue due) const noexcept {
     const RuntimeCollisionShape* const current = CurrentCollisionShape();
     const TriangleMeshData* const faces = current != nullptr ? current->Triangles() : nullptr;
     if (!WantsCollisionFaces() && faces == nullptr && !IsCollisionPending()) {
-        // 메시가 충돌에 들지 않는다.
+        // 메시가 충돌에 들지 않는다. 상한을 넘어서면 형상을 만들지 않아도 알린다.
+        ReportCollisionLimit();
         return CollisionChange::None;
     }
 
@@ -143,17 +172,19 @@ DynamicMeshComponent::CollisionChangeFor(CollisionDue due) const noexcept {
     return due == CollisionDue::Positions ? CollisionChange::Vertices : CollisionChange::None;
 }
 
-bool DynamicMeshComponent::WantsCollisionFaces() const noexcept {
-    if (!complexCollision_) {
+bool DynamicMeshComponent::UsesCollisionFaces() const noexcept {
+    if (!complexCollision_ || GetMesh().TriangleCount() == 0) {
         return false;
     }
 
     // 단순 형상이 complex 질의도 받으면 삼각형을 만들지 않는다(정적 메시와 같다).
-    const bool shapesAnswerAll =
-        ResolveCollisionComplexity(collisionComplexity_) == CollisionComplexity::SimpleAsComplex &&
-        simpleCollision_.ShapeCount() != 0;
-    const usize triangles = GetMesh().TriangleCount();
-    return !shapesAnswerAll && triangles != 0 && FitsCollisionLimit(triangles);
+    return ResolveCollisionComplexity(collisionComplexity_) !=
+               CollisionComplexity::SimpleAsComplex ||
+           !detail::HasUsableShape(simpleCollision_);
+}
+
+bool DynamicMeshComponent::WantsCollisionFaces() const noexcept {
+    return UsesCollisionFaces() && FitsCollisionLimit(GetMesh().TriangleCount());
 }
 
 bool DynamicMeshComponent::FitsCollisionLimit(usize triangles) const noexcept {
@@ -162,7 +193,7 @@ bool DynamicMeshComponent::FitsCollisionLimit(usize triangles) const noexcept {
 }
 
 void DynamicMeshComponent::ReportCollisionLimit() const noexcept {
-    const usize triangles = complexCollision_ ? GetMesh().TriangleCount() : 0;
+    const usize triangles = UsesCollisionFaces() ? GetMesh().TriangleCount() : 0;
     if (FitsCollisionLimit(triangles)) {
         collisionLimitReported_ = false;
         return;
@@ -237,6 +268,7 @@ DynamicMeshComponent::BuildCollisionShape(RuntimeCollisionShape& shape) const no
         return Result<void>::Success();
     }
 
+    shape.faceVersion = GetMesh().TopologyVersion();
     // 삼각형은 움직이는 body에서 부딪치지 못하므로 그때만 단순 형상이 대신한다(정적 메시와 같다).
     const bool complexAsSimple = complexity == CollisionComplexity::ComplexAsSimple;
     if (complexAsSimple) {
@@ -264,9 +296,12 @@ int32 DynamicMeshComponent::TriangleFromCollisionFace(int32 face) const noexcept
         return -1;
     }
 
-    // 앞 형상으로 부딪치는 동안 메시에서 지운 삼각형일 수 있다.
+    // 앞 형상으로 부딪치는 동안 지웠거나, 그 번호를 다른 삼각형이 다시 쓸 수 있다.
+    const DynamicMesh& mesh = GetMesh();
     const uint32 triangle = shape->faceIds[at];
-    return GetMesh().IsTriangle(triangle) ? static_cast<int32>(triangle) : -1;
+    const bool same = mesh.IsTriangle(triangle) && (shape->faceVersion == mesh.TopologyVersion() ||
+                                                    detail::IsFaceInPlace(mesh, *shape, at));
+    return same ? static_cast<int32>(triangle) : -1;
 }
 
 void DynamicMeshComponent::OnCollisionSettingAssigned() noexcept {
@@ -280,8 +315,12 @@ void DynamicMeshComponent::OnCollisionSettingAssigned() noexcept {
 void DynamicMeshComponent::OnDeferCollisionAssigned() noexcept {
     if (!deferCollisionUpdates_ && collisionDue_ != CollisionDue::None) {
         OnCollisionSettingAssigned();
-    } else {
-        (void)ConsumeEditEffectHold(EditEffect::Rebuild);
+        return;
+    }
+
+    (void)ConsumeEditEffectHold(EditEffect::Rebuild);
+    if (deferCollisionUpdates_) {
+        PostponeCook();
     }
 }
 

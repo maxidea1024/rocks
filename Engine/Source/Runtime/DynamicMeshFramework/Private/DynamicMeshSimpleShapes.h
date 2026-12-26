@@ -12,6 +12,9 @@ namespace rocks::detail {
 // 있으면 InvalidArgument.
 Result<void> CheckSimpleShapes(const DynamicMeshSimpleCollision& shapes) noexcept;
 
+// 물리에 넣을 수 있는 형상이 하나라도 있는지다.
+bool HasUsableShape(const DynamicMeshSimpleCollision& shapes) noexcept;
+
 // to를 from의 사본으로 바꾼다. 실패하면 to는 그대로다. 오류: 할당 실패.
 Result<void> CopySimpleShapes(const DynamicMeshSimpleCollision& from,
                               DynamicMeshSimpleCollision& to) noexcept;

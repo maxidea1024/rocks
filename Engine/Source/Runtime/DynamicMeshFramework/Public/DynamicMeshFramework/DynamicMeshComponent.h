@@ -136,6 +136,7 @@ public:
     // 메시가 쓰지 않는 뒤쪽 슬롯을 없앤다. 슬롯 하나는 남긴다(UE ValidateMaterialSlots). 메시가
     // 쓰는데 없는 슬롯은 만들지 않아도 기본 머티리얼로 그린다. 저장한 메시를 읽지 못했으면 그
     // 오류를 돌려주고 슬롯을 그대로 둔다.
+    ROCKS_FUNCTION(ScriptCallable)
     Result<void> FitMaterialSlots() noexcept;
 
     SceneMaterialRef SectionMaterial(uint32 section) const noexcept override;
@@ -147,34 +148,42 @@ public:
 
     // --- 저장하는 그리기 설정 ---
 
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     DynamicMeshTangentMode Tangents() const noexcept {
         return tangents_;
     }
 
     // 접선을 어디서 얻는지 정한다(기본 FromMesh — UE SetTangentsType).
+    ROCKS_FUNCTION(ScriptCallable)
     void SetTangents(DynamicMeshTangentMode mode) noexcept;
 
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     bool UsesFlatShading() const noexcept {
         return flatShading_;
     }
 
     // 면마다 한 법선으로 그린다(기본 거짓 — UE SetEnableFlatShading).
+    ROCKS_FUNCTION(ScriptCallable)
     void SetFlatShading(bool enabled) noexcept;
 
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     bool IsTwoSided() const noexcept {
         return twoSided_;
     }
 
     // 뒷면도 그린다(기본 거짓 — UE bTwoSided). 뒷면의 법선은 앞면과 같다. 메시를 다시 만들지
     // 않는다.
+    ROCKS_FUNCTION(ScriptCallable)
     void SetTwoSided(bool enabled) noexcept;
 
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     DynamicMeshColorMode ColorOverride() const noexcept {
         return colorOverride_;
     }
 
     // 머티리얼 대신 색을 보인다(기본 None — UE SetColorOverrideMode). None이 아니면 다른 머티리얼은
     // 하나도 쓰지 않는다.
+    ROCKS_FUNCTION(ScriptCallable)
     void SetColorOverride(DynamicMeshColorMode mode) noexcept;
 
     Color ConstantColor() const noexcept {
@@ -184,11 +193,13 @@ public:
     // SetColorOverride(Constant)가 보이는 색이다(기본 흰색 — UE SetConstantOverrideColor).
     void SetConstantColor(Color color) noexcept;
 
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     DynamicMeshVertexColorSpace VertexColorSpace() const noexcept {
         return vertexColorSpace_;
     }
 
     // 정점 색을 8 bit로 옮길 때의 변환이다(기본 Unchanged — UE SetVertexColorSpaceTransformMode).
+    ROCKS_FUNCTION(ScriptCallable)
     void SetVertexColorSpace(DynamicMeshVertexColorSpace space) noexcept;
 
     // --- 저장하지 않는 그리기 설정(편집 도구용) ---
@@ -215,11 +226,13 @@ public:
     // 보조 구간의 머티리얼이다(UE SetSecondaryRenderMaterial). null이면 다른 구간과 같은 규칙이다.
     void SetSecondaryRenderMaterial(AssetId material) noexcept;
 
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     bool IsSecondaryVisible() const noexcept {
         return secondaryVisible_;
     }
 
     // 보조 구간을 숨기거나 보인다(기본 참 — UE SetSecondaryBuffersVisibility).
+    ROCKS_FUNCTION(ScriptCallable)
     void SetSecondaryVisible(bool visible) noexcept;
 
     // 삼각형마다 색을 정하는 함수다. 정점 색과 SetColorOverride의 색보다 앞선다(UE
@@ -234,6 +247,7 @@ public:
 
     // --- 충돌 ---
 
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     bool UsesComplexCollision() const noexcept {
         return complexCollision_;
     }
@@ -241,14 +255,17 @@ public:
     // 메시의 삼각형으로 충돌 메시를 만든다(기본 거짓 — UE bEnableComplexCollision). 어떤 질의가
     // 그것을 보는지는 SetCollisionComplexity가 정한다. 넓이가 없는 삼각형은 뺀다. 삼각형이
     // dynamic_mesh.max_collision_triangles보다 많으면 만들지 않고 Warning을 남긴다.
+    ROCKS_FUNCTION(ScriptCallable)
     void SetComplexCollision(bool enabled) noexcept;
 
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     CollisionComplexity Complexity() const noexcept {
         return collisionComplexity_;
     }
 
     // 단순 질의와 complex 질의가 무엇을 보는지다(기본 SimpleAsComplex — UE CollisionType).
     // SimpleAsComplex에서는 단순 형상이 하나라도 있으면 삼각형을 만들지 않는다.
+    ROCKS_FUNCTION(ScriptCallable)
     void SetCollisionComplexity(CollisionComplexity complexity) noexcept;
 
     // 켜면 모든 질의가 메시의 삼각형을 본다. 끄면 삼각형을 쓰지 않는다(UE
@@ -257,6 +274,7 @@ public:
     // 사용 예(깎을 수 있는 바위):
     //   REQUIRE(rock.SetCollisionProfileName("BlockAll"));
     //   rock.SetComplexAsSimpleCollision(true);
+    ROCKS_FUNCTION(ScriptCallable)
     void SetComplexAsSimpleCollision(bool enabled) noexcept;
 
     // 단순 충돌 형상들이다.
@@ -268,29 +286,68 @@ public:
     // 없는 형상이 있으면 InvalidArgument(크기가 0 이하, 부피가 없는 볼록체), 형상이 너무 많으면
     // CapacityExceeded, 할당 실패, 필드 통지를 낼 수 없는 문맥이면 그 오류다.
     Result<void> SetSimpleCollision(const DynamicMeshSimpleCollision& shapes) noexcept;
+    ROCKS_FUNCTION(ScriptCallable)
     Result<void> ClearSimpleCollision() noexcept;
 
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     bool DefersCollisionUpdates() const noexcept {
         return deferCollisionUpdates_;
     }
 
     // 켜면 메시나 충돌 설정을 바꿔도 UpdateCollision을 부를 때까지 앞 형상으로 부딪친다(기본 거짓 —
     // UE bDeferCollisionUpdates). 끄면 미룬 것을 바로 만든다. 편집기의 편집과 되돌리기는 미루지
-    // 않는다. 켜기 전에 부탁한 비동기 작업도 끝나면 들어간다.
+    // 않는다. 켤 때 이미 도는 비동기 작업은 끝나면 들어가고, 아직 시작하지 않은 것은 함께 미룬다.
+    ROCKS_FUNCTION(ScriptCallable)
     void SetDeferCollisionUpdates(bool enabled) noexcept;
     // 위와 같고 저장하지 않는다(UE SetTransientDeferCollisionUpdates). 편집 도구가 끄는 동안 쓴다.
     // 둘 중 하나라도 켜져 있으면 미룬다.
+    ROCKS_FUNCTION(ScriptCallable)
     void HoldCollisionUpdates(bool hold) noexcept;
-    // 미룬 충돌을 지금 메시로 맞춘다. 미룬 것이 없으면 아무 일도 하지 않는다. 비동기 충돌이면
-    // 작업을 부탁한다.
+    // 미룬 충돌을 지금 메시로 맞춘다. 앞에서 만들지 못한 형상도 다시 만들어 본다. 둘 다 아니면 아무
+    // 일도 하지 않는다. 비동기 충돌이면 작업을 부탁한다.
+    ROCKS_FUNCTION(ScriptCallable)
     void UpdateCollision() noexcept;
 
-    // 맞은 면(HitResult::faceIndex)을 메시의 삼각형 번호로 바꾼다. 삼각형을 맞힌 것이 아니거나, 앞
-    // 형상으로 부딪치는 동안 메시에서 지운 삼각형이면 -1이다.
+    // 맞은 면(HitResult::faceIndex)을 메시의 삼각형 번호로 바꾼다. 삼각형을 맞힌 것이 아니면
+    // -1이다. 앞 형상으로 부딪치는 동안 삼각형을 더하거나 지웠으면, 맞은 삼각형이 메시의 같은
+    // 자리에 그대로 있을 때만 번호를 준다.
     //
     // 사용 예(드릴이 맞은 삼각형부터 깎는다. 질의는 returnFaceIndex를 켠다):
     //   const int32 triangle = rock.TriangleFromCollisionFace(hit.faceIndex);
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     int32 TriangleFromCollisionFace(int32 face) const noexcept;
+
+    // --- 스크립트용 편집 ---
+    //
+    // 메시를 고치는 연산은 C++에만 있다(EditMesh). Sparks는 도형을 넣고, 설정을 바꾸고, 결과를
+    // 읽는다.
+    //
+    // 사용 예(Sparks — 부딪치는 정육면체):
+    //   _ = rock.ResetMeshToCube();
+    //   _ = rock.SetCollisionProfileName("BlockAll");
+    //   rock.SetComplexAsSimpleCollision(true);
+
+    // 메시를 비우고 EnableStandardLayers의 층만 남긴다(UE UDynamicMesh::Reset).
+    ROCKS_FUNCTION(ScriptCallable) Result<void> ResetMesh() noexcept;
+    // 메시를 한 변이 100 cm인 정육면체로 바꾼다(BuildCubeMesh — UE ResetToCube).
+    ROCKS_FUNCTION(ScriptCallable) Result<void> ResetMeshToCube() noexcept;
+    // 삼각형이 없다.
+    ROCKS_FUNCTION(ScriptCallable, Pure) bool IsMeshEmpty() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure) int32 MeshTriangleCount() const noexcept;
+
+    // 이름이 같은 C++ 함수와 같고, 머티리얼을 에셋 참조로 받는다. null이면 끈다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ConfigureMaterials")
+    Result<void>
+    ScriptConfigureMaterials(const Array<SoftObjectRef<MaterialBase>>& materials) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetOverrideRenderMaterial")
+    void ScriptSetOverrideRenderMaterial(const SoftObjectRef<MaterialBase>& material) noexcept;
+    // 색은 0–1이고 8 bit로 반올림한다. 머티리얼은 sRGB를 풀지 않고 이 값을 읽는다.
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "ConstantColor")
+    LinearColor ScriptConstantColor() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetConstantColor")
+    void ScriptSetConstantColor(const LinearColor& color) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetSecondaryRenderMaterial")
+    void ScriptSetSecondaryRenderMaterial(const SoftObjectRef<MaterialBase>& material) noexcept;
 
 protected:
     Result<void> BuildCollisionShape(RuntimeCollisionShape& shape) const noexcept override;
@@ -366,7 +423,18 @@ private:
 
     // 바뀐 것을 적고, 미루지 않으면 바로 맞춘다.
     void NoteCollisionChange(CollisionDue due) noexcept;
+    // 적어 둔 것을 충돌에 반영한다.
+    void ApplyCollisionDue() noexcept;
+
+    bool HoldsCollision() const noexcept {
+        return deferCollisionUpdates_ || holdCollisionUpdates_;
+    }
+
+    // 아직 시작하지 않은 비동기 작업을 거두어 함께 미룬다.
+    void PostponeCook() noexcept;
     CollisionChange CollisionChangeFor(CollisionDue due) const noexcept;
+    // 설정으로는 메시의 삼각형을 충돌에 넣는지다. 삼각형 상한은 보지 않는다.
+    bool UsesCollisionFaces() const noexcept;
     // 메시의 삼각형을 충돌에 넣는지다.
     bool WantsCollisionFaces() const noexcept;
     bool FitsCollisionLimit(usize triangles) const noexcept;

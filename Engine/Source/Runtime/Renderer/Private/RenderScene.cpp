@@ -641,8 +641,12 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         }
 
         const uint32 row = update.id.slot.index;
-        // Polyte의 셰이딩 bin은 그리기 상태를 담는다(Docs/Design/Polyte 6.2.1절).
-        if (BasePassDrawStateOf(flags_[row]) != BasePassDrawStateOf(update.flags)) {
+        // Polyte의 셰이딩 bin은 그리기 상태를 담고(Docs/Design/Polyte 6.2.1절), 구간 상태는 뒷면을
+        // 그리는지도 담는다(Docs/Design/Renderer 53.3절).
+        const bool backFacesChanged =
+            ((flags_[row] ^ update.flags) & RenderInstanceDrawBackFaces) != 0;
+        if (backFacesChanged ||
+            BasePassDrawStateOf(flags_[row]) != BasePassDrawStateOf(update.flags)) {
             MarkSectionsChanged(row);
         }
 
