@@ -2422,6 +2422,60 @@ TEST(UiWorld_GameInputFilterTouchFollowsOwner) {
     CHECK(fixture.viewport.PlayerLayer(player)->RemoveChild(*target.Value()));
 }
 
+// 커서가 World 위에 있는지다(TouchInput 5.5절): 자리를 모름, 화면 UI, 창 나감, 손가락과 섞임, 커서
+// 숨김, 숨기고 끄는 동안.
+TEST(UiWorld_GameViewportTellsWhetherTheCursorIsOverTheWorld) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto& viewport = fixture.viewport;
+    const ObjectHandle player = fixture.Player(0);
+    REQUIRE(fixture.SetMode(player, InputModeGameAndUi{}));
+    REQUIRE(viewport.SetPlayerCursor(player, true, true));
+    auto target = fixture.PlaceTarget(player);
+    REQUIRE(target);
+    using input::InputEvent;
+    const auto route = [&](const InputEvent& event) noexcept {
+        (void)RouteOf(viewport, player, event);
+    };
+    InputEvent leave;
+    leave.type = input::InputEventType::MouseLeave;
+
+    CHECK(!viewport.IsCursorOverWorld());
+    route(InputEvent::MouseMove(OutsideTarget, OutsideTarget));
+    CHECK(viewport.IsCursorOverWorld());
+    route(InputEvent::MouseMove(InsideTarget, InsideTarget));
+    CHECK(!viewport.IsCursorOverWorld());
+
+    // 손가락은 마우스 커서의 자리를 바꾸지 않는다.
+    route(InputEvent::TouchBegan(0, OutsideTarget, OutsideTarget));
+    CHECK(!viewport.IsCursorOverWorld());
+    route(InputEvent::TouchEnded(0, OutsideTarget, OutsideTarget));
+    route(InputEvent::MouseMove(OutsideTarget, OutsideTarget));
+    route(InputEvent::TouchBegan(0, InsideTarget, InsideTarget));
+    CHECK(viewport.IsCursorOverWorld());
+    route(InputEvent::TouchEnded(0, InsideTarget, InsideTarget));
+
+    CHECK(viewport.NoteWindowEvent(player, leave));
+    CHECK(!viewport.IsCursorOverWorld());
+    route(InputEvent::MouseMove(OutsideTarget, OutsideTarget));
+    CHECK(viewport.IsCursorOverWorld());
+
+    // 눌러 끄느라 커서를 숨긴 동안은 누른 자리로 답한다.
+    route(MouseEvent(input::InputEventType::MouseDown, OutsideTarget, input::MouseButton::Left));
+    REQUIRE(viewport.IsCaptured());
+    CHECK(viewport.IsCursorOverWorld());
+    route(MouseEvent(input::InputEventType::MouseUp, OutsideTarget, input::MouseButton::Left));
+    CHECK(viewport.IsCursorOverWorld());
+
+    // PlayerController가 커서를 숨기면 가리키는 것이 없다.
+    REQUIRE(viewport.SetPlayerCursor(player, true, false));
+    viewport.FocusViewport();
+    CHECK(!viewport.IsCursorOverWorld());
+    CHECK(viewport.PlayerLayer(player)->RemoveChild(*target.Value()));
+}
+
 // UG2b 리뷰 M1: UI 처리기가 다른 플레이어를 지워도 거르기는 플레이어를 다시 모아 지운 플레이어의
 // 패드 사건을 게임에 그대로 주고, 남은 플레이어만 Sync한다.
 TEST(UiWorld_GameInputFilterHandlerRemovesAnotherPlayer) {

@@ -703,10 +703,10 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         {ObjectTypeIdOf<MeshComponent>(), ObjectTypeIdOf<PrimitiveComponent>(),
-         78 + PrimitiveBakeFields + ComponentEditorFields, true},
+         82 + PrimitiveBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<StaticMeshComponent>(), ObjectTypeIdOf<MeshComponent>(),
-         105 + PrimitiveBakeFields + ComponentEditorFields, false},
-        {ObjectTypeIdOf<StaticMeshActor>(), ObjectTypeIdOf<Actor>(), 17 + ActorEditorFields, false},
+         109 + PrimitiveBakeFields + ComponentEditorFields, false},
+        {ObjectTypeIdOf<StaticMeshActor>(), ObjectTypeIdOf<Actor>(), 21 + ActorEditorFields, false},
     };
     for (const Expected& entry : expected) {
         auto lease = fixture.types.Acquire(entry.id);

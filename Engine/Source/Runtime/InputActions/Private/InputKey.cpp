@@ -254,17 +254,24 @@ KeySample ReadKey(const InputState& state, uint32 gamepad, InputKey key) noexcep
             const bool pressed = state.WasPressed(Key::Enter) || state.WasPressed(Key::NumpadEnter);
             const bool released =
                 !down && (state.WasReleased(Key::Enter) || state.WasReleased(Key::NumpadEnter));
-            return KeyDigitalSample(down, pressed, released);
+            KeySample sample = KeyDigitalSample(down, pressed, released);
+            sample.cancelled = released && (state.WasCancelled(Key::Enter) ||
+                                            state.WasCancelled(Key::NumpadEnter));
+            return sample;
         }
 
-        return KeyDigitalSample(state.IsDown(value), state.WasPressed(value),
-                                state.WasReleased(value));
+        KeySample sample = KeyDigitalSample(state.IsDown(value), state.WasPressed(value),
+                                            state.WasReleased(value));
+        sample.cancelled = state.WasCancelled(value);
+        return sample;
     }
 
     case InputKeyKind::MouseButton: {
         const auto value = static_cast<MouseButton>(key.code);
-        return KeyDigitalSample(state.IsDown(value), state.WasPressed(value),
-                                state.WasReleased(value));
+        KeySample sample = KeyDigitalSample(state.IsDown(value), state.WasPressed(value),
+                                            state.WasReleased(value));
+        sample.cancelled = state.WasCancelled(value);
+        return sample;
     }
 
     case InputKeyKind::MouseAxis: {
@@ -321,6 +328,7 @@ KeySample ReadKey(const InputState& state, uint32 gamepad, InputKey key) noexcep
         sample.down = down;
         sample.pressed = began;
         sample.released = ended;
+        sample.cancelled = state.WasTouchCancelled(finger);
         return sample;
     }
 

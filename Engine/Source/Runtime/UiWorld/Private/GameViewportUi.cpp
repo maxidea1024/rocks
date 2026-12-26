@@ -590,6 +590,11 @@ Result<InputRoute> GameViewportUi::RoutePointer(ObjectHandle player, const input
     // 자리 없는 단추·휠 사건은 마지막 자리에서 일어난 것이다.
     const bool placed =
         event.type == input::InputEventType::MouseMove ? !event.relative : event.hasPointerPosition;
+    if (placed) {
+        cursorPosition_ = Vec2(event.x, event.y);
+        cursorInside_ = true;
+    }
+
     if (placed || IsTouchEvent(event.type)) {
         lastPointer_ = Vec2(event.x, event.y);
         pointerKnown_ = true;
@@ -918,6 +923,10 @@ Result<void> GameViewportUi::RouteWindow(const input::InputEvent& routed) noexce
         LeaveWorldPointers(true);
     }
 
+    if (routed.type == input::InputEventType::MouseLeave) {
+        cursorInside_ = false;
+    }
+
     if (routed.type == input::InputEventType::FocusLost) {
         LoseWindowFocus();
     } else if (routed.type == input::InputEventType::PointerCaptureLost) {
@@ -1158,6 +1167,10 @@ bool GameViewportUi::CursorShown() const noexcept {
 
     const auto* first = FirstControllerPlayer();
     return first == nullptr || first->showCursor;
+}
+
+bool GameViewportUi::IsCursorOverWorld() const noexcept {
+    return cursorInside_ && CursorShown() && app_.HitTest(cursorPosition_) == nullptr;
 }
 
 bool GameViewportUi::PressCaptureIsRelative() const noexcept {

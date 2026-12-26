@@ -29,6 +29,7 @@ asset-load-cooked --profile=<id> [<AssetId|경로 힌트>] [--project=<dir> | --
 ui-sample-content [--replace]   (견본 위젯 에셋 /Game/Ui/W_SandboxHud — 정의는 UiToolkit 51.5절 "Sandbox HUD", UiSampleContent 모듈)
 ui-inventory-content [--replace]   (견본 inventory 화면 /Game/Ui/W_Inventory와 엔트리·입력 에셋 — 프로젝트가 UiInventorySample 플러그인을 켜야 한다(NotEnabled), 정의는 UiToolkit 53.7.5절 6항 c, 플러그인 모듈 UiInventorySampleTools)
 ui-conversation-content [--replace]   (견본 대화·채팅 화면 /Game/Ui/W_Conversation·W_Chat과 엔트리·대본·스타일 시트·입력 에셋 — 프로젝트가 UiConversationSample 플러그인을 켜야 한다(NotEnabled), 정의는 UiToolkit 53.9.5절 17항, 플러그인 모듈 UiConversationSampleTools)
+level-mesh-batch (--level=<레벨> --prefab=<prefab> | --update-of=<레벨|prefab>) [--check]   (레벨의 정적 메시를 묶어 prefab에 저장 — Prefab 16.43.8절)
 nugget-gc --max-bytes=<n> --unused-days=<n>   (Rockpile backend면 `rockpile gc`로 위임 — --max-bytes → maxBytes, --unused-days → maxUnusedDays)
 공통 옵션: --project=<dir>(기본: 현재 디렉터리에서 위로 *.rocksproject 탐색), --wait=<초>(쓰기 잠금 대기, 기본 0),
   --engine-dir=<dir>(호스트 공통 — 명령 앞 어느 자리든, 프로세스 전역 엔진 디렉터리 재정의: `/Engine` 콘텐츠·셰이더·설정이 모두 따른다, 빈 값·4095 byte 초과는 종료 2 — 4.7절 1)

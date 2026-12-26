@@ -122,6 +122,18 @@ ROCKS_EDITORBACKEND_API Result<ObjectHandle> AddComponentRecorded(TransactionHis
                                                                   World& world, ObjectHandle actor,
                                                                   TypeId type) noexcept;
 
+// 이름과 공개 전 채우기를 정해 더하고 기록한다(World::AddComponent의 같은 인수). 기록은 options를
+// 쥐지 않는다. undo가 없애기 직전에 값을 찍으므로 redo는 prepare를 다시 부르지 않고 그 값으로
+// 되살린다. 오류: 위의 오류, 쓰이는 이름 AlreadyExists, prepare의 오류(아무것도 더하지 않는다).
+//
+// 사용 예:
+//   ComponentCreateOptions options;
+//   options.name = "MeshBatch_7f3a";
+//   auto made = AddComponentRecorded(editing.History(), world, actor, type, options);
+ROCKS_EDITORBACKEND_API Result<ObjectHandle>
+AddComponentRecorded(TransactionHistory& history, World& world, ObjectHandle actor, TypeId type,
+                     const ComponentCreateOptions& options) noexcept;
+
 template <class T>
 Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& world,
                                           ObjectHandle actor) noexcept {

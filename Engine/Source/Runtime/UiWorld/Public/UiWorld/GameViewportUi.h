@@ -241,6 +241,10 @@ public:
     bool IsPlayerUiHidden(ObjectHandle player) const noexcept;
     // viewport에 키보드 focus를 준다(GameViewportHost::FocusViewport — 실패하면 Warning).
     void FocusViewport() noexcept;
+    // 마우스 커서가 창 안에 보이고 화면 UI가 그 자리를 가리지 않는지다
+    // (PlayerSceneView::cursorOverWorld에 넣는다). 손가락의 자리는 보지 않는다. 누르고 끄느라
+    // 커서를 숨긴 동안은 숨기기 직전 자리로 답한다(UE도 그 자리로 계속 판정한다).
+    bool IsCursorOverWorld() const noexcept;
     // 커서를 viewport 가운데로 옮긴다(GameViewportHost::SetCursorPosition — 실패하면 Warning).
     void CenterCursor() noexcept;
 
@@ -375,6 +379,9 @@ private:
     // 누른 단추 묶음이다(MouseButton 값 번째 bit — 왼쪽·오른쪽·가운데만).
     uint8 pressedButtons_ = 0;
     bool pointerKnown_ = false;
+    // 창 안의 마우스 커서 자리다(lastPointer_는 손가락 자리일 수도 있다).
+    Vec2 cursorPosition_{};
+    bool cursorInside_ = false;
     bool windowFocused_ = true;
     bool fullscreen_ = false;
     bool captured_ = false;

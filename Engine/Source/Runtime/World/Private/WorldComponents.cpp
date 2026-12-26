@@ -105,11 +105,16 @@ Result<void> CheckMissing(const bool* missing, usize count) noexcept {
 // --- Component ---
 
 Result<ObjectHandle> World::AddComponent(ObjectHandle actor, TypeId type) noexcept {
-    return AddComponentAt(actor, type, AppendComponentPosition, true);
+    return AddComponentAt(actor, type, AppendComponentPosition, true, {}, nullptr);
+}
+
+Result<ObjectHandle> World::AddComponent(ObjectHandle actor, TypeId type,
+                                         const ComponentCreateOptions& options) noexcept {
+    return AddComponentAt(actor, type, AppendComponentPosition, true, options, nullptr);
 }
 
 Result<ObjectHandle> World::AddComponentDeferred(ObjectHandle actor, TypeId type) noexcept {
-    return AddComponentAt(actor, type, AppendComponentPosition, false);
+    return AddComponentAt(actor, type, AppendComponentPosition, false, {}, nullptr);
 }
 
 Result<void> World::FinishAddingComponent(ObjectHandle component) noexcept {
@@ -166,6 +171,7 @@ Result<void> World::FinishAddingComponent(ObjectHandle component) noexcept {
 
 Result<ObjectHandle>
 World::AddComponentAt(ObjectHandle actor, TypeId type, usize position, bool advance,
+                      const ComponentCreateOptions& options,
                       const ComponentRegenerationRecord* regeneration) noexcept {
     if (!CanMutate()) {
         return Result<ObjectHandle>::Failure(
@@ -232,6 +238,18 @@ World::AddComponentAt(ObjectHandle actor, TypeId type, usize position, bool adva
                          "Actor #{Actor}; another object has it, so it gets a new name",
                          regeneration->component.slot, regeneration->name.View(), actor.slot);
         }
+    } else if (regeneration == nullptr && !options.name.IsEmpty()) {
+        // 부른 쪽이 정한 이름은 정체라 다른 이름으로 바꾸지 않는다.
+        auto taken = objects_.IsNameTaken(Access(), actor, options.name);
+        if (!taken) {
+            return Result<ObjectHandle>::Failure(taken.Error());
+        }
+
+        if (taken.Value()) {
+            return Result<ObjectHandle>::Failure(ErrorCode::AlreadyExists);
+        }
+
+        chosen = options.name;
     }
 
     char name[MaxNameComponentBytes];
@@ -271,6 +289,13 @@ World::AddComponentAt(ObjectHandle actor, TypeId type, usize position, bool adva
             auto joined = transaction.JoinCluster(pending.Value(), record->level);
             if (!joined) {
                 return Result<ObjectHandle>::Failure(joined.Error());
+            }
+        }
+
+        if (regeneration == nullptr && options.prepare != nullptr) {
+            if (auto prepared = options.prepare(transaction, pending.Value(), options.user);
+                !prepared) {
+                return Result<ObjectHandle>::Failure(prepared.Error());
             }
         }
 

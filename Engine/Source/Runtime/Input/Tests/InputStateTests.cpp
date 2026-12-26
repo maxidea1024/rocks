@@ -115,6 +115,50 @@ TEST(Input_FocusLostReleasesEverythingAndResetsMouseDelta) {
     CHECK(state.MouseDeltaX() == 0.0f && state.MouseX() == 500.0f);
 }
 
+// 커서가 창을 나가면 자리를 모른다. 위치 값은 남고, 다시 들어오면 안다.
+TEST(Input_MouseLeaveForgetsTheCursorPosition) {
+    InputState state;
+    InputEvent leave;
+    leave.type = InputEventType::MouseLeave;
+    Frame(state, {InputEvent::MouseMove(30.0f, 40.0f)});
+    Frame(state, {leave});
+    CHECK(!state.HasMousePosition() && state.MouseX() == 30.0f && state.MouseY() == 40.0f);
+    Frame(state);
+    CHECK(!state.HasMousePosition());
+    Frame(state, {leave, InputEvent::MouseMove(31.0f, 40.0f)});
+    CHECK(state.HasMousePosition() && state.MouseX() == 31.0f);
+}
+
+// 사람이 뗀 놓임과 끊긴 놓임을 가린다: 뗌, FocusLost, capture 상실, 이벤트 유실.
+TEST(Input_CancelledReleases) {
+    InputState state;
+    const auto press = [&]() noexcept {
+        Frame(state, {InputEvent::KeyDown(Key::A), InputEvent::MouseDown(MouseButton::Left)});
+        CHECK(!state.WasCancelled(Key::A) && !state.WasCancelled(MouseButton::Left));
+    };
+    press();
+    Frame(state, {InputEvent::KeyUp(Key::A), InputEvent::MouseUp(MouseButton::Left)});
+    CHECK(state.WasReleased(Key::A) && !state.WasCancelled(Key::A));
+    CHECK(state.WasReleased(MouseButton::Left) && !state.WasCancelled(MouseButton::Left));
+
+    press();
+    Frame(state, {InputEvent::FocusLost()});
+    CHECK(state.WasReleased(Key::A) && state.WasCancelled(Key::A));
+    CHECK(state.WasReleased(MouseButton::Left) && state.WasCancelled(MouseButton::Left));
+    CHECK(!state.WasCancelled(Key::B) && !state.WasCancelled(MouseButton::Right));
+    Frame(state);
+    CHECK(!state.WasCancelled(Key::A) && !state.WasCancelled(MouseButton::Left));
+
+    // capture 상실은 마우스만 놓는다.
+    press();
+    Frame(state, {InputEvent::CaptureLost()});
+    CHECK(state.IsDown(Key::A) && !state.WasCancelled(Key::A));
+    CHECK(state.WasCancelled(MouseButton::Left));
+    Frame(state, {InputEvent::MouseDown(MouseButton::Left)});
+    state.BeginFrame(Span<const InputEvent>(), true);
+    CHECK(state.WasCancelled(Key::A) && state.WasCancelled(MouseButton::Left));
+}
+
 TEST(Input_TextIsCollectedPerFrameWithLimit) {
     InputState state;
     InputEvent events[InputState::MaxTextPerFrame + 3];

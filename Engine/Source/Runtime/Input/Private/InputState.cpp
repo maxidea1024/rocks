@@ -233,8 +233,10 @@ void InputState::SetMouseTouchEmulation(bool enabled) noexcept {
 void InputState::BeginFrame(Span<const InputEvent> events, bool eventsLost) noexcept {
     keysPressed_ = {};
     keysReleased_ = {};
+    keysCancelled_ = {};
     mousePressed_ = 0;
     mouseReleased_ = 0;
+    mouseCancelled_ = 0;
     mouseDeltaX_ = 0.0f;
     mouseDeltaY_ = 0.0f;
     wheel_ = 0.0f;
@@ -367,9 +369,11 @@ void InputState::BeginFrame(Span<const InputEvent> events, bool eventsLost) noex
         }
         case InputEventType::PointerCaptureLost:
             mouseReleased_ |= mouseDown_;
+            mouseCancelled_ |= mouseDown_;
             mouseDown_ = 0;
             break;
         case InputEventType::MouseLeave:
+            hasMousePosition_ = false;
             break;
         case InputEventType::MouseWheel:
             if (math::IsFinite(event.wheel)) {
@@ -523,10 +527,12 @@ void InputState::ComposeGamepad(Gamepad& gamepad) noexcept {
 void InputState::ReleaseAll() noexcept {
     for (uint32 word = 0; word < KeyWords; ++word) {
         keysReleased_.words[word] |= keysDown_.words[word];
+        keysCancelled_.words[word] |= keysDown_.words[word];
         keysDown_.words[word] = 0;
     }
 
     mouseReleased_ |= mouseDown_;
+    mouseCancelled_ |= mouseDown_;
     mouseDown_ = 0;
     for (Touch& touch : touches_) {
         if (touch.down) {
@@ -671,6 +677,15 @@ bool InputState::WasPressed(MouseButton button) const noexcept {
 bool InputState::WasReleased(MouseButton button) const noexcept {
     const uint32 index = static_cast<uint32>(button);
     return index < MouseButtonCount && (mouseReleased_ & Bit(index)) != 0;
+}
+
+bool InputState::WasCancelled(Key key) const noexcept {
+    return ToIndex(key) < KeyCount && keysCancelled_.Get(ToIndex(key));
+}
+
+bool InputState::WasCancelled(MouseButton button) const noexcept {
+    const uint32 index = static_cast<uint32>(button);
+    return index < MouseButtonCount && (mouseCancelled_ & Bit(index)) != 0;
 }
 
 bool InputState::IsGamepadConnected(uint32 index) const noexcept {

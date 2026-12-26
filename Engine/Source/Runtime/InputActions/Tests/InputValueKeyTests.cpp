@@ -458,4 +458,31 @@ TEST(InputActionKey_NamesRoundTrip) {
     CHECK(InputKey::FromGamepadAxis(GamepadAxisKey::LeftStick).RawType() == InputValueType::Axis2D);
 }
 
+// 끊긴 놓임을 표본이 알린다: 키보드(두 Enter 포함), 마우스 단추, 터치.
+TEST(InputActions_KeySampleTellsCancelledReleases) {
+    InputState state;
+    const InputKey keys[] = {InputKey::FromKey(Key::E), InputKey::FromKey(Key::Enter),
+                             InputKey::FromMouseButton(MouseButton::Left), InputKey::FromTouch(2)};
+    const InputEvent down[] = {InputEvent::KeyDown(Key::E), InputEvent::KeyDown(Key::NumpadEnter),
+                               InputEvent::MouseDown(MouseButton::Left),
+                               InputEvent::TouchBegan(2, 1.0f, 1.0f)};
+    const InputEvent up[] = {InputEvent::KeyUp(Key::E), InputEvent::KeyUp(Key::NumpadEnter),
+                             InputEvent::MouseUp(MouseButton::Left),
+                             InputEvent::TouchEnded(2, 1.0f, 1.0f)};
+    const InputEvent lost = InputEvent::FocusLost();
+    for (bool cancelled : {false, true}) {
+        state.BeginFrame(Span<const InputEvent>(down, 4));
+        for (InputKey key : keys) {
+            CHECK(ReadKey(state, 0, key).pressed && !ReadKey(state, 0, key).cancelled);
+        }
+
+        state.BeginFrame(cancelled ? Span<const InputEvent>(&lost, 1)
+                                   : Span<const InputEvent>(up, 4));
+        for (InputKey key : keys) {
+            const KeySample sample = ReadKey(state, 0, key);
+            CHECK(sample.released && sample.cancelled == cancelled);
+        }
+    }
+}
+
 } // namespace input_value_key_tests_file

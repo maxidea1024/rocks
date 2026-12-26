@@ -250,6 +250,38 @@ Result<void> GameInstance::SetLocalPlayerInput(ObjectHandle player,
     return Result<void>::Success();
 }
 
+Result<void> GameInstance::SetLocalPlayerView(ObjectHandle player,
+                                              const PlayerSceneView& view) noexcept {
+    const bool valid = view.IsValid();
+    auto cleared = ClearLocalPlayerView(player);
+    if (!cleared) {
+        return cleared;
+    }
+
+    if (!valid) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return WithLocalPlayer(player, [&view](LocalPlayer& local) noexcept {
+        local.sceneView_ = view;
+        local.hasSceneView_ = true;
+    });
+}
+
+Result<void> GameInstance::ClearLocalPlayerView(ObjectHandle player) noexcept {
+    bool found = false;
+    for (ObjectHandle existing : localPlayers_.View()) {
+        found = found || existing == player;
+    }
+
+    if (!found) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return WithLocalPlayer(player,
+                           [](LocalPlayer& local) noexcept { local.hasSceneView_ = false; });
+}
+
 Result<void> GameInstance::SetNetMode(NetMode mode) noexcept {
     const auto switchable = [](NetMode value) noexcept {
         return value == NetMode::Standalone || value == NetMode::Client;
@@ -363,6 +395,8 @@ void GameInstance::ForgetPlayerControllers() noexcept {
     for (ObjectHandle player : localPlayers_.View()) {
         auto cleared = WithPlayer(player, forget);
         (void)cleared;
+        // 화면의 시점은 떠나는 World의 것이다. 새 World를 그리면 다시 받는다.
+        (void)ClearLocalPlayerView(player);
     }
 
     for (ObjectHandle player : remotePlayers_) {
@@ -1846,20 +1880,27 @@ void GameInstanceClient::OnEngineTick(Engine& engine) noexcept {
         // 실패는 OpenWorld가 기록했다. 현재 World는 없음이다.
         (void)opened;
         World* world = game.CurrentWorld();
-        if (!settings || world == nullptr) {
+        if (world == nullptr) {
             return;
         }
 
         for (uint32 index = 0; index < game.LocalPlayerCount(); ++index) {
             ObjectHandle controller;
+            PlayerSceneView view;
+            bool hasView = false;
             (void)game.WithLocalPlayer(game.LocalPlayerAt(index),
                                        [&](LocalPlayer& player) noexcept {
                                            controller = player.PlayerControllerHandle();
+                                           hasView = player.SceneView() != nullptr;
+                                           view = hasView ? *player.SceneView() : PlayerSceneView{};
                                        });
             if (!controller.IsNull() && world->HasActor(controller)) {
                 (void)world->With<PlayerController>(controller, [&](PlayerController& pc) noexcept {
-                    pc.ApplyGestureRecognizerSetting(gestures);
-                    pc.ApplyHapticSettings(hapticScale, haptics);
+                    pc.SetSceneView(hasView ? &view : nullptr);
+                    if (settings) {
+                        pc.ApplyGestureRecognizerSetting(gestures);
+                        pc.ApplyHapticSettings(hapticScale, haptics);
+                    }
                 });
             }
         }

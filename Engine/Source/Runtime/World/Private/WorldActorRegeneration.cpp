@@ -1565,7 +1565,7 @@ Result<void> World::EndComponentsNow(Span<const ObjectHandle> components) noexce
 Result<ObjectHandle>
 World::AddComponentForRegeneration(ObjectHandle actor, TypeId type,
                                    const ComponentRegenerationRecord& record) noexcept {
-    return AddComponentAt(actor, type, record.position, false, &record);
+    return AddComponentAt(actor, type, record.position, false, {}, &record);
 }
 
 void World::RestoreRegenerationAnchor(ObjectHandle actor, ObjectHandle component,

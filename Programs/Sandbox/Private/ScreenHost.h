@@ -9,6 +9,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringView.h>
 #include <Gameplay/PlayerController.h>
+#include <Gameplay/PlayerSceneView.h>
 #include <Graphics/Device.h>
 #include <Graphics/VulkanExtensionRequests.h>
 #include <Input/InputState.h>
@@ -429,6 +430,11 @@ private:
     // 게임 viewport UI를 지금 창 크기로 맞추고 창 대상으로 buffer에 더한다.
     Result<void> RecordGameViewport(ui::UiDrawBuffer& buffer, GameInstanceClient* client,
                                     const ScreenView& view) noexcept;
+    // view로 그린 화면을 보는 첫 플레이어의 시점이다.
+    PlayerSceneView PlayerViewOf(const ScreenView& view) const noexcept;
+    // 첫 플레이어의 PlayerController에 시점을 준다(Docs/Design/TouchInput.ko.md 5.5절). 게임 장면을
+    // 그리지 않으면 null이다.
+    void ShareSceneView(GameInstanceClient* client, const ScreenView* view) noexcept;
     // 첫 플레이어의 시점을 view로 정하고 게임 World의 디버그 글자를 게임 viewport에 보인다(없으면
     // 지운다 — Docs/Design/EngineRuntime 45.3절).
     void ShowGameDebugTexts(GameInstanceClient* client, const ScreenView& view) noexcept;

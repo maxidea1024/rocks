@@ -1326,6 +1326,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlayerController::clickKeys",
+      "id": "51fabcb546764788bffd3755eff39e0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlayerController::clickTraceChannel",
+      "id": "a030047cfffa479f82401166beed4d9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlayerController::enableClickEvents",
+      "id": "09303b64aa654b3c98986abfccf337f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlayerController::enableMouseOverEvents",
+      "id": "470f57731d1340b5992d0cea5a366709",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlayerController::enableTouchEvents",
+      "id": "10c41525d9fa4b7e9662712923961e7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlayerController::enableTouchOverEvents",
+      "id": "bfa3435a9cca4eb2b2e1f90c2d3fce47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlayerController::hitResultTraceDistance",
+      "id": "86547e429eee46e78d6427093b435db7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlayerController::streamingSourceEnabled",
       "id": "489f6babcae54eb1bcfb7c7ba000bec1",
       "aliases": [],

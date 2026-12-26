@@ -96,8 +96,13 @@ public:
     bool WasPressed(MouseButton button) const noexcept;
     bool WasReleased(MouseButton button) const noexcept;
 
-    // 마지막으로 알려진 커서 위치(창 client 픽셀)다. 아직 이동 이벤트가 없으면 HasMousePosition이
-    // 거짓이고 위치는 0이다.
+    // 이번 프레임의 놓임이 사람이 뗀 것이 아니라 FocusLost, 마우스 capture 상실, 이벤트 유실
+    // 때문이다(WasReleased도 참이다).
+    bool WasCancelled(Key key) const noexcept;
+    bool WasCancelled(MouseButton button) const noexcept;
+
+    // 마지막으로 알려진 커서 위치(창 client 픽셀)다. 아직 이동 이벤트가 없거나 커서가 창을
+    // 나갔으면(MouseLeave) HasMousePosition이 거짓이고, 위치는 마지막 값(처음이면 0)이다.
     bool HasMousePosition() const noexcept {
         return hasMousePosition_;
     }
@@ -222,9 +227,11 @@ private:
     Bits keysDown_;
     Bits keysPressed_;
     Bits keysReleased_;
+    Bits keysCancelled_;
     uint32 mouseDown_ = 0;
     uint32 mousePressed_ = 0;
     uint32 mouseReleased_ = 0;
+    uint32 mouseCancelled_ = 0;
     bool hasMousePosition_ = false;
     bool mouseDeltaValid_ = false;
     float mouseX_ = 0.0f;

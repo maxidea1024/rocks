@@ -23,6 +23,7 @@
 #include <World/Physics/PhysicsBodyHandle.h>
 #include <World/Physics/PhysicsContactHit.h>
 #include <World/Physics/QueryParams.h>
+#include <World/Pointer/PointerHit.h>
 #include <World/SceneComponent.h>
 #include <World/Primitives/PrimitiveTypes.h>
 #include <World/Primitives/LightBakePrimitiveSettings.h>
@@ -65,7 +66,9 @@ public:
         : SceneComponent(allocator), componentHit(allocator), componentOverlapBegan(allocator),
           componentOverlapEnded(allocator), componentContactBegan(allocator),
           componentContactEnded(allocator), componentWake(allocator), componentSleep(allocator),
-          componentPhysicsStateChanged(allocator), collisionProfileName_(allocator),
+          componentPhysicsStateChanged(allocator), componentPointerPressed(allocator),
+          componentPointerReleased(allocator), componentPointerEntered(allocator),
+          componentPointerLeft(allocator), collisionProfileName_(allocator),
           bodySettings_(allocator), moveIgnoreActors_(allocator), moveIgnoreComponents_(allocator),
           overlappingComponents_(allocator), scopedOverlaps_(allocator), scopedHits_(allocator),
           moveHits_(allocator), moveOverlaps_(allocator) {
@@ -1219,6 +1222,19 @@ public:
     ROCKS_PROPERTY(Category = "Physics", Params = "changedComponent,stateChange")
     Event<WeakObjectRef<PrimitiveComponent>, ComponentPhysicsStateChange>
         componentPhysicsStateChanged;
+
+    // 마우스나 손가락이 화면에서 이 컴포넌트를 누르고, 놓고, 가리키기 시작하고, 그만 가리킬 때의
+    // 이벤트다(UE OnClicked·OnReleased·OnBeginCursorOver·OnEndCursorOver와 OnInputTouch* —
+    // Docs/Design/TouchInput.ko.md 5.5절). 켜는 설정은 Actor의 같은 이벤트와 같다. 누름·놓음·
+    // 들어옴은 Actor 뒤에, 나감은 Actor 앞에 온다. 리플렉션 바인딩은 저장한다.
+    ROCKS_PROPERTY(Category = "Input", Params = "touchedComponent,pointer")
+    Event<WeakObjectRef<PrimitiveComponent>, const PointerHit&> componentPointerPressed;
+    ROCKS_PROPERTY(Category = "Input", Params = "touchedComponent,pointer")
+    Event<WeakObjectRef<PrimitiveComponent>, const PointerHit&> componentPointerReleased;
+    ROCKS_PROPERTY(Category = "Input", Params = "touchedComponent,pointer")
+    Event<WeakObjectRef<PrimitiveComponent>, const PointerHit&> componentPointerEntered;
+    ROCKS_PROPERTY(Category = "Input", Params = "touchedComponent,pointer")
+    Event<WeakObjectRef<PrimitiveComponent>, const PointerHit&> componentPointerLeft;
 
     // 시뮬레이션 접촉 hit 하나를 발행한다(UE AActor::DispatchPhysicsCollisionHit — PhysicsModule
     // 7.1.12절, Physics의 PhysicsResults만 부른다). hit.myComponent나 그 소유 Actor가 사라졌거나

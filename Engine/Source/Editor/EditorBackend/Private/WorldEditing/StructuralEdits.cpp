@@ -928,6 +928,12 @@ Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,
 
 Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& world,
                                           ObjectHandle actor, TypeId type) noexcept {
+    return AddComponentRecorded(history, world, actor, type, ComponentCreateOptions{});
+}
+
+Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& world,
+                                          ObjectHandle actor, TypeId type,
+                                          const ComponentCreateOptions& options) noexcept {
     auto entered = EnterStructural(history, world);
     if (!entered) {
         return Result<ObjectHandle>::Failure(entered.Error());
@@ -950,7 +956,7 @@ Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& wo
         }
     }
 
-    auto added = world.AddComponent(actor, type);
+    auto added = world.AddComponent(actor, type, options);
     if (!added) {
         return added;
     }
