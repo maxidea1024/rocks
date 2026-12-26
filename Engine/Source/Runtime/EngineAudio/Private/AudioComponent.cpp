@@ -51,7 +51,8 @@ Result<void> AudioComponent::StartPlay(ComponentPlayStart start,
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (IsAssetLoadPending()) {
+    // 편집 World는 감쇠 선에만 쓰려고 로드하므로 재생을 기다리지 않는다(3.63.13절).
+    if (IsAssetLoadPending() && engine_audio_detail::CanHearSound(GetWorld())) {
         // 준비 통지가 이어서 재생한다(3.63.3절). 멈춘 앞 재생의 끝은 보지 않는다.
         StopPlayback(audio::DefaultStopFadeFrames);
         lastPlayback_ = PlaybackHandle{};
