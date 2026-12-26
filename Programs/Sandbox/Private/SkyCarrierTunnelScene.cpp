@@ -161,7 +161,7 @@ void SkyCarrierTunnel::ApplyLooks() noexcept {
         const auto dress = [this, &waiting](rocks::StaticMeshComponent& mesh) noexcept {
             waiting = mesh.NumMaterials() == 0;
             for (rocks::uint32 slot = 0; slot < mesh.NumMaterials(); ++slot) {
-                const rocks::AssetId drawn = mesh.RenderMaterialAsset(slot);
+                const rocks::AssetId drawn = mesh.RenderMaterial(slot).asset;
                 for (const Look& look : looks_) {
                     if (drawn != (open_ ? look.closed : look.open)) {
                         continue;
