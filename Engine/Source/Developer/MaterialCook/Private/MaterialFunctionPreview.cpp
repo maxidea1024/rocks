@@ -26,10 +26,6 @@ bool IsFunctionPreviewGraph(const nodegraph::GraphDocument& document,
     }
 
     for (const nodegraph::Graph& graph : document.graphs) {
-        if (!(graph.id == document.mainGraph)) {
-            continue;
-        }
-
         for (const nodegraph::GraphNode& node : graph.nodes) {
             if ((function && node.type == function.Value()) ||
                 (layer && node.type == layer.Value())) {
@@ -94,6 +90,14 @@ Result<void> AddMaterialOutput(NamePool& names, nodegraph::GraphDocument& docume
 
 } // namespace material_function_preview_file
 
+material::MaterialTraitsDesc MakeFunctionPreviewTraits(const MaterialFunction& function) noexcept {
+    material::MaterialTraitsDesc traits;
+    traits.shadingModel = material::ShadingModelPreset::Unlit;
+    traits.domain = function.previewMaterialDomain;
+    traits.blendMode = function.previewBlendMode;
+    return traits;
+}
+
 Result<void> BuildFunctionPreviewMaterial(const MaterialCookGatherContext& context,
                                           ObjectHandle function, ObjectHandle material) noexcept {
     using namespace material_function_preview_file;
@@ -105,7 +109,6 @@ Result<void> BuildFunctionPreviewMaterial(const MaterialCookGatherContext& conte
     NamePool& names = *registry.Names();
     nodegraph::GraphDocument document(registry.ObjectAllocator());
     material::MaterialTraitsDesc traits;
-    traits.shadingModel = material::ShadingModelPreset::Unlit;
     {
         auto borrow = registry.Resolve<MaterialFunction>(context.access, function);
         auto pointer =
@@ -115,8 +118,7 @@ Result<void> BuildFunctionPreviewMaterial(const MaterialCookGatherContext& conte
         }
 
         const MaterialFunction& source = *pointer.Value();
-        traits.domain = source.previewMaterialDomain;
-        traits.blendMode = source.previewBlendMode;
+        traits = MakeFunctionPreviewTraits(source);
         if (auto cloned = nodegraph::CloneGraphDocument(source.graph, document); !cloned) {
             return cloned;
         }
