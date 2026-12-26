@@ -72,9 +72,9 @@ struct Shape {
         return true;
     }
 
-    bool AddSquare(float half, bool hole) noexcept {
-        const Vec2 points[] = {Vec2(-half, -half), Vec2(half, -half), Vec2(half, half),
-                               Vec2(-half, half)};
+    bool AddSquare(float half, bool hole, const Vec2& center = Vec2()) noexcept {
+        const Vec2 points[] = {center + Vec2(-half, -half), center + Vec2(half, -half),
+                               center + Vec2(half, half), center + Vec2(-half, half)};
         return AddRing(Span<const Vec2>(points), hole, Placement(0.0));
     }
 
@@ -407,6 +407,74 @@ TEST(SliceCapTopology_CoincidentOutlines) {
     Cap filled(allocator);
     REQUIRE(filled.Run(doubleSided));
     CHECK(filled.Fills(1600.0));
+}
+
+// 변의 수가 홀수여도 두 벌의 줄이 서로 섞이지 않는다.
+TEST(SliceCapTopology_RepeatedMeshes) {
+    SystemAllocator allocator;
+    SmallRandom random(11);
+    for (uint32 corners = 3; corners <= 9; ++corners) {
+        Array<Vec2> ring(allocator);
+        for (uint32 corner = 0; corner < corners; ++corner) {
+            const double angle = math::Pi<double> * 2.0 * corner / corners;
+            REQUIRE(ring.TryPushBack(Vec2(static_cast<float>(math::Cos(angle) * 50.0),
+                                          static_cast<float>(math::Sin(angle) * 50.0))));
+        }
+
+        const double area =
+            0.5 * corners * 2500.0 * math::Sin(math::Pi<double> * 2.0 / corners) - 16.0;
+        for (usize copies = 1; copies <= 4; ++copies) {
+            Shape shape(allocator);
+            for (usize copy = 0; copy < copies; ++copy) {
+                REQUIRE(shape.AddRing(ring.View(), false, Placement(0.0)));
+                REQUIRE(shape.AddSquare(2.0f, true));
+            }
+
+            for (uint32 order = 0; order < 4; ++order) {
+                Cap cap(allocator);
+                REQUIRE(cap.Run(shape));
+                CHECK(cap.Fills(area));
+                CHECK(cap.report.polygons == 1);
+                CHECK(cap.report.holes == 1);
+                CHECK(cap.CoverCount(Vec3(11.0f, 7.0f, 0.0f)) == 1);
+                shape.Shuffle(random);
+            }
+        }
+    }
+}
+
+// 서로 파고든 두 덩어리는 저마다 메운다. 어느 쪽도 상대의 구멍이 아니다.
+TEST(SliceCapTopology_PartsPushedIntoEachOther) {
+    SystemAllocator allocator;
+    const Vec2 centers[] = {Vec2(52.0f, 3.0f),  Vec2(45.0f, 3.0f),  Vec2(41.0f, 3.0f),
+                            Vec2(-45.0f, 3.0f), Vec2(48.0f, 47.0f), Vec2(3.0f, -52.0f)};
+    for (const Vec2& center : centers) {
+        for (const float half : {10.0f, 20.0f, 50.0f}) {
+            Shape shape(allocator);
+            REQUIRE(shape.AddSquare(50.0f, false));
+            REQUIRE(shape.AddSquare(half, false, center));
+            Cap cap(allocator);
+            REQUIRE(cap.Run(shape));
+            CHECK(cap.report.polygons == 2);
+            CHECK(cap.report.holes == 0);
+            CHECK(cap.Fills(10000.0 + 4.0 * half * half));
+            CHECK(cap.CoverCount(Vec3(-31.0f, -23.0f, 0.0f)) >= 1);
+        }
+    }
+
+    // ㄷ자의 두 팔을 가로지르는 막대다. 막대의 꼭짓점은 모두 ㄷ자 안에 있다.
+    const Vec2 clamp[] = {Vec2(0.0f, 0.0f),    Vec2(100.0f, 0.0f), Vec2(100.0f, 100.0f),
+                          Vec2(70.0f, 100.0f), Vec2(70.0f, 30.0f), Vec2(30.0f, 30.0f),
+                          Vec2(30.0f, 100.0f), Vec2(0.0f, 100.0f)};
+    const Vec2 bar[] = {Vec2(10.0f, 60.0f), Vec2(90.0f, 60.0f), Vec2(90.0f, 71.0f),
+                        Vec2(10.0f, 71.0f)};
+    Shape clamped(allocator);
+    REQUIRE(clamped.AddRing(Span<const Vec2>(clamp), false, Placement(0.4)));
+    REQUIRE(clamped.AddRing(Span<const Vec2>(bar), false, Placement(0.4)));
+    Cap cap(allocator);
+    REQUIRE(cap.Run(clamped));
+    CHECK(cap.report.polygons == 2);
+    CHECK(cap.Fills(10000.0 - 2800.0 + 880.0));
 }
 
 TEST(SliceCapTopology_EdgesShorterThanTheTolerance) {

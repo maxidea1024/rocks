@@ -9,8 +9,10 @@
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
 #include <Navigation/NavigationWorldSubsystem.h>
+#include <Object/PropertyPath.h>
 #include <Object/SoftObjectRef.h>
 #include <Platform/PlatformMath.h>
+#include <World/Physics/BodyMaterialResolver.h>
 #include <World/Physics/PhysicsScene.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
@@ -21,10 +23,29 @@ namespace procedural_mesh_collision_tests_file {
 
 constexpr int FallSteps = 20;
 constexpr int SettleSteps = 180;
+constexpr int BuildStepLimit = 20000;
 constexpr float BoxHalf = 20.0f;
 constexpr double DropHeight = 150.0;
 constexpr double RestTolerance = 3.0;
 constexpr uint8 IceSurface = 3;
+
+// 요청을 받고 값을 주지 않는다.
+struct PendingMaterialResolver final : BodyMaterialResolver {
+    Result<void> Request(ObjectHandle, AssetId) noexcept override {
+        pending = true;
+        return Result<void>::Success();
+    }
+
+    void Release(ObjectHandle) noexcept override {
+        pending = false;
+    }
+
+    bool IsPending(ObjectHandle) const noexcept override {
+        return pending;
+    }
+
+    bool pending = false;
+};
 
 Result<void> AddBoxConvex(MeshBench& bench, float half) noexcept {
     const BoxPoints box(half);
@@ -151,8 +172,8 @@ TEST(ProceduralMeshCollision_UpdatesMoveTheShape) {
     CHECK(logs.Warnings() == before);
 }
 
-// 모든 삼각형의 넓이가 0이 되는 갱신은 앞 형상을 두고 한 번만 알린다.
-TEST(ProceduralMeshCollision_CollapsedUpdateKeepsTheShape) {
+// 모든 삼각형의 넓이가 0인 동안은 부딪치지 않고, 다시 펴면 부딪친다.
+TEST(ProceduralMeshCollision_CollapsedSectionStopsColliding) {
     LogCounts logs;
     MeshBench bench;
     REQUIRE(logs.ready && bench.ready);
@@ -160,14 +181,91 @@ TEST(ProceduralMeshCollision_CollapsedUpdateKeepsTheShape) {
     const uint32 before = logs.Warnings();
     const Quad collapsed(0.0f, 40.0f, 0.0f);
     REQUIRE(bench.MoveQuad(0, collapsed));
-    const uint32 warned = logs.Warnings();
-    CHECK(warned > before);
-    CHECK(bench.HitsAt(50.0, 40.0, 0.0));
+    CHECK(!HasBody(bench));
+    CHECK(bench.Misses(50.0, 40.0));
     REQUIRE(bench.MoveQuad(0, collapsed));
-    CHECK(logs.Warnings() == warned);
     REQUIRE(bench.MoveQuad(0, Quad(0.0f, 15.0f)));
     CHECK(bench.HitsAt(50.0, 40.0, 15.0));
-    CHECK(logs.Warnings() == warned);
+
+    // 다른 구간이 있으면 그 구간은 그대로 부딪친다.
+    REQUIRE(bench.CreateQuad(1, Quad(200.0f, 30.0f)));
+    REQUIRE(bench.MoveQuad(0, collapsed));
+    CHECK(bench.HitsAt(250.0, 40.0, 30.0));
+    CHECK(bench.Misses(50.0, 40.0));
+    CHECK(logs.Warnings() == before);
+    CHECK(logs.Errors() == 0);
+}
+
+// 쓸 수 없는 볼록체 하나가 나머지 충돌을 없애지 않는다. 같은 문제는 한 번만 알린다.
+TEST(ProceduralMeshCollision_FlatConvexIsLeftOut) {
+    LogCounts logs;
+    MeshBench bench;
+    REQUIRE(logs.ready && bench.ready);
+    REQUIRE(bench.CreateQuad(0, Quad(0.0f, 30.0f)));
+    Array<ProceduralMeshSection> sections(bench.allocator);
+    Array<ProceduralCollisionConvex> convexes(bench.allocator);
+    const Quad flat(0.0f, 0.0f);
+    const BoxPoints solid(BoxHalf);
+    REQUIRE(AppendConvex(convexes, Span<const Vec3>(flat.positions)));
+    REQUIRE(AppendConvex(convexes, solid.View()));
+    REQUIRE(bench.Edit([&](ProceduralMeshComponent& mesh) noexcept {
+        return mesh.ReplaceContents(Move(sections), Move(convexes));
+    }));
+    CHECK(logs.Errors() == 1);
+    CHECK(bench.HitsAt(0.0, 0.0, BoxHalf));
+    CHECK(bench.Misses(50.0, 40.0));
+
+    REQUIRE(bench.CreateQuad(0, Quad(100.0f, 45.0f)));
+    CHECK(bench.HitsAt(150.0, 40.0, 45.0));
+    CHECK(bench.HitsAt(0.0, 0.0, BoxHalf));
+    CHECK(logs.Errors() == 1);
+}
+
+// 충돌이 바뀐 뒤에 알리므로, 알림을 받은 코드가 새 바닥을 맞힌다.
+TEST(ProceduralMeshCollision_SubscribersSeeTheNewShape) {
+    MeshBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.CreateQuad(0, Quad(0.0f, 0.0f)));
+    PropertyPathBuffer path;
+    auto lease = bench.types.Acquire(ObjectTypeIdOf<ProceduralMeshComponent>());
+    REQUIRE(lease && ParsePropertyPath(lease.Value(), "sections", path));
+    double height = 0.0;
+    int seen = 0;
+    auto subscribed = bench.world->Objects().TrySubscribe(
+        bench.world->Access(), bench.component, NotifyTarget{path.View().steps[0].fieldId},
+        FieldChangeDelegate::CreateLambda([&](ObjectHandle, Guid) noexcept {
+            seen += bench.HitsAt(50.0, 40.0, height) ? 1 : 0;
+        }));
+    REQUIRE(subscribed);
+
+    height = 25.0;
+    REQUIRE(bench.MoveQuad(0, Quad(0.0f, 25.0f)));
+    CHECK(seen == 1);
+    height = 60.0;
+    REQUIRE(bench.CreateQuad(0, Quad(0.0f, 60.0f)));
+    CHECK(seen == 2);
+    CHECK(bench.world->Objects().Unsubscribe(bench.world->Access(), subscribed.Value()));
+}
+
+// 재질 값을 기다리는 동안 구간을 더해도 바닥이 사라지지 않는다.
+TEST(ProceduralMeshCollision_PendingMaterialKeepsTheBody) {
+    PendingMaterialResolver resolver;
+    MeshBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.CreateQuad(0, Quad(0.0f, 0.0f)));
+    REQUIRE(bench.world->SetBodyMaterialResolver(&resolver));
+    SoftObjectRef<Object> material(bench.allocator);
+    REQUIRE(material.TryAssign(AssetId{Guid{0x1ce, 8}}, {}));
+    REQUIRE(bench.Edit([&](ProceduralMeshComponent& mesh) noexcept {
+        return mesh.SetPhysMaterialOverride(material);
+    }));
+    CHECK(resolver.pending);
+    CHECK(bench.HitsAt(50.0, 40.0, 0.0));
+    REQUIRE(bench.CreateQuad(1, Quad(200.0f, 10.0f)));
+    CHECK(bench.HitsAt(50.0, 40.0, 0.0));
+    CHECK(bench.HitsAt(250.0, 40.0, 10.0));
+    REQUIRE(bench.MoveQuad(1, Quad(200.0f, 20.0f)));
+    CHECK(bench.HitsAt(250.0, 40.0, 20.0));
 }
 
 TEST(ProceduralMeshCollision_SimpleQueriesFollowTheFlag) {
@@ -199,6 +297,11 @@ TEST(ProceduralMeshCollision_RejectsBadConvexes) {
     CHECK(add(box.View().Left(3)).Error() == ErrorCode::InvalidArgument);
     box.points[2].y = platform::PlatformMath::QuietNaN<float>();
     CHECK(add(box.View()).Error() == ErrorCode::InvalidArgument);
+    // 한 평면이나 한 줄에 모인 점은 껍질이 없다.
+    const Quad flat(0.0f, 0.0f);
+    CHECK(add(Span<const Vec3>(flat.positions)).Error() == ErrorCode::InvalidArgument);
+    const Vec3 line[] = {Vec3(0, 0, 0), Vec3(10, 0, 0), Vec3(20, 0, 0), Vec3(30, 0, 0)};
+    CHECK(add(Span<const Vec3>(line)).Error() == ErrorCode::InvalidArgument);
     CHECK(!HasBody(bench));
 
     // 자기 배열을 자기에게 넣어도 된다.
@@ -287,6 +390,12 @@ TEST(ProceduralMeshCollision_WeldedChildFollowsUpdates) {
     CHECK(bench.HitsAt(150.0, 40.0, 0.0, ComplexQuery()));
     REQUIRE(bench.MoveQuad(0, Quad(100.0f, 45.0f)));
     CHECK(bench.HitsAt(150.0, 40.0, 45.0, ComplexQuery()));
+
+    // 접었다 펴도 다시 합쳐진다.
+    REQUIRE(bench.MoveQuad(0, Quad(100.0f, 45.0f, 0.0f)));
+    CHECK(bench.Misses(150.0, 40.0, ComplexQuery()));
+    REQUIRE(bench.MoveQuad(0, Quad(100.0f, 70.0f)));
+    CHECK(bench.HitsAt(150.0, 40.0, 70.0, ComplexQuery()));
 }
 
 // 충돌 구간 위에 navmesh가 생기고, 옮기면 따라가고, 비우면 사라진다.
@@ -335,10 +444,15 @@ TEST(ProceduralMeshCollision_NavmeshFollowsTheSections) {
     const auto walkableAt = [&](double z) noexcept {
         return navigation->ProjectPoint(Vec3d(500, 500, z), extent).IsOk();
     };
+    // 바뀐 타일을 다 만들 때까지 돌린다.
     const auto settle = [&]() noexcept {
-        for (int index = 0; index < SettleSteps; ++index) {
+        CHECK(world.Tick(StepSeconds));
+        for (int index = 0; index < BuildStepLimit &&
+                            navigation->PendingTileCount() + navigation->RunningTileJobCount() != 0;
+             ++index) {
             CHECK(world.Tick(StepSeconds));
         }
+        CHECK(navigation->PendingTileCount() + navigation->RunningTileJobCount() == 0);
     };
 
     CHECK(walkableAt(0.0));

@@ -352,7 +352,12 @@ void SliceEdgeLinks::LinkWedges() noexcept {
         if (a.turn != b.turn) {
             return a.turn < b.turn;
         }
-        return a.arrives != b.arrives ? b.arrives : a.endpoint < b.endpoint;
+        if (a.arrives != b.arrives) {
+            return b.arrives;
+        }
+        // 같은 메시가 두 번 들면 똑같은 선이 겹친다. 들어온 쪽만 거꾸로 놓으면 번호가 작은
+        // 선끼리 짝이 되어, 한 줄이 두 벌을 번갈아 지나지 않는다.
+        return a.arrives ? a.endpoint > b.endpoint : a.endpoint < b.endpoint;
     });
 
     // 겹친 두 선은 맞닿은 두 덩어리의 벽이다. 앞 쐐기를 닫고 나서 뒤 쐐기를 연다.

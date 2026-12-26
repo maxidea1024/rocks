@@ -3,6 +3,7 @@
 #include "MeshInputChecks.h"
 #include "ProceduralMeshLog.h"
 #include "ProceduralSectionCopy.h"
+#include "SolidShapeChecks.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -11,11 +12,13 @@
 #include <ProceduralMesh/ProceduralMeshComponent.generated.h>
 #include <ProceduralMesh/ProceduralMeshComponent.h>
 #include <ProceduralMesh/ProceduralSectionBuild.h>
-#include <World/Physics/ConvexHullPoints.h>
 #include <World/World.h>
 
 namespace rocks {
 namespace {
+
+// 쓸 수 없는 값의 번호들을 수 하나로 모을 때 곱한다.
+constexpr uint64 ProblemMultiplier = 1099511628211ull;
 
 bool HasFinitePositions(const ProceduralMeshSection& section) noexcept {
     for (const ProceduralMeshVertex& vertex : section.vertices) {
@@ -89,7 +92,7 @@ ProceduralMeshComponent::UpdateMeshSection(int32 index,
     }
 
     if (streams.positions.IsEmpty()) {
-        CommitSections(false);
+        CommitSections(CollisionChange::None);
         return Result<void>::Success();
     }
 
@@ -99,10 +102,9 @@ ProceduralMeshComponent::UpdateMeshSection(int32 index,
     }
 
     const bool collides = IsCollisionSection(at);
-    CommitSections(collided != collides);
-    if (collided && collides) {
-        MoveCollisionVertices();
-    }
+    CommitSections(collided != collides ? CollisionChange::Shape
+                   : collides           ? CollisionChange::Vertices
+                                        : CollisionChange::None);
     return Result<void>::Success();
 }
 
@@ -132,7 +134,7 @@ Result<void> ProceduralMeshComponent::ClearAllMeshSections() noexcept {
 
     sections_.Clear();
     sectionStates_.Clear();
-    CommitSections(collided);
+    CommitSections(collided ? CollisionChange::Shape : CollisionChange::None);
     return Result<void>::Success();
 }
 
@@ -147,7 +149,7 @@ Result<void> ProceduralMeshComponent::SetMeshSectionVisible(int32 index, bool vi
     ProceduralMeshSection& section = sections_[static_cast<usize>(index)];
     if (section.visible != visible) {
         section.visible = visible;
-        CommitSections(false);
+        CommitSections(CollisionChange::None);
     }
     return Result<void>::Success();
 }
@@ -181,7 +183,8 @@ ProceduralMeshComponent::SetMeshSection(int32 index,
 Result<void>
 ProceduralMeshComponent::ReplaceContents(Array<ProceduralMeshSection>&& sections,
                                          Array<ProceduralCollisionConvex>&& convexes) noexcept {
-    if (sections.Size() > static_cast<usize>(MaxMaterialSlots)) {
+    if (sections.Size() > static_cast<usize>(MaxMaterialSlots) ||
+        convexes.Size() > MaxCollisionConvexes) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
     if (auto ready = CheckNotifyAccess(); !ready) {
@@ -199,7 +202,7 @@ ProceduralMeshComponent::ReplaceContents(Array<ProceduralMeshSection>&& sections
         WarnNotDrawnIfNeeded();
     }
 
-    CommitSections(true);
+    CommitSections(CollisionChange::Shape);
     if (auto notified = NotifyChanged<&ProceduralMeshComponent::collisionConvexes_>(); !notified) {
         WarnFieldNotify(notified.Error());
     }
@@ -239,6 +242,7 @@ ProceduralMeshComponent::MeasureSection(const ProceduralMeshSection& section) no
     }
 
     state.usable = true;
+    state.hasSurface = detail::HasSurface(section);
     state.low = section.vertices[0].position;
     state.high = state.low;
     for (const ProceduralMeshVertex& vertex : section.vertices) {
@@ -252,17 +256,45 @@ ProceduralMeshComponent::MeasureSection(const ProceduralMeshSection& section) no
     return state;
 }
 
+bool ProceduralMeshComponent::IsSectionBroken(usize index) const noexcept {
+    const ProceduralMeshSection& section = sections_[index];
+    return !IsSectionUsable(index) && (!section.vertices.IsEmpty() || !section.indices.IsEmpty());
+}
+
+uint64 ProceduralMeshComponent::FindProblems() const noexcept {
+    uint64 problems = 0;
+    const auto add = [&](uint64 value) noexcept {
+        problems = problems * ProblemMultiplier + value + 1;
+    };
+    for (usize index = 0; index < sections_.Size(); ++index) {
+        if (IsSectionBroken(index)) {
+            add(index * 2);
+        }
+    }
+    for (usize index = 0; index < collisionConvexes_.Size(); ++index) {
+        if (!detail::IsSolidConvex(collisionConvexes_[index].points.View())) {
+            add(index * 2 + 1);
+        }
+    }
+
+    return problems;
+}
+
 Result<void> ProceduralMeshComponent::MeasureSections() noexcept {
     sectionStates_.Clear();
     if (auto resized = sectionStates_.TryResize(sections_.Size()); !resized) {
         return resized;
     }
-
     for (usize index = 0; index < sections_.Size(); ++index) {
-        const ProceduralMeshSection& section = sections_[index];
-        sectionStates_[index] = MeasureSection(section);
-        if (!sectionStates_[index].usable &&
-            (!section.vertices.IsEmpty() || !section.indices.IsEmpty())) {
+        sectionStates_[index] = MeasureSection(sections_[index]);
+    }
+
+    // 편집할 때마다 같은 것을 되풀이해 알리지 않는다.
+    const uint64 problems = FindProblems();
+    const bool report = problems != reportedProblems_;
+    reportedProblems_ = problems;
+    for (usize index = 0; report && index < sections_.Size(); ++index) {
+        if (IsSectionBroken(index)) {
             Log::Error(
                 LogProceduralMesh,
                 "Procedural mesh component #{Slot} section {Section} is ignored: its indices "
@@ -271,13 +303,13 @@ Result<void> ProceduralMeshComponent::MeasureSections() noexcept {
         }
     }
 
-    for (usize index = 0; index < collisionConvexes_.Size(); ++index) {
-        const Array<Vec3>& points = collisionConvexes_[index].points;
-        if (points.Size() < ConvexHullMinPoints || !detail::AreFinite(points.View())) {
+    for (usize index = 0; report && index < collisionConvexes_.Size(); ++index) {
+        if (!detail::IsSolidConvex(collisionConvexes_[index].points.View())) {
             Log::Error(LogProceduralMesh,
                        "Procedural mesh component #{Slot} collision convex {Convex} is ignored: it "
-                       "needs at least {Minimum} finite points",
-                       Handle().slot, index, ConvexHullMinPoints);
+                       "needs from {Minimum} to {Maximum} finite points that are not all on one "
+                       "plane",
+                       Handle().slot, index, detail::MinConvexPoints, detail::MaxConvexPoints);
         }
     }
 
@@ -307,15 +339,19 @@ Result<void> ProceduralMeshComponent::PlaceSection(int32 index,
         WarnNotDrawnOnce();
     }
 
-    CommitSections(collided || IsCollisionSection(at));
+    CommitSections(collided || IsCollisionSection(at) ? CollisionChange::Shape
+                                                      : CollisionChange::None);
     return Result<void>::Success();
 }
 
-void ProceduralMeshComponent::CommitSections(bool collisionChanged) noexcept {
+void ProceduralMeshComponent::CommitSections(CollisionChange collision) noexcept {
     InvalidateBounds();
     MarkRenderStateDirtyIfPresent();
-    if (collisionChanged) {
+    // 알림을 받은 코드가 광선을 쏴도 새 형상에 맞도록 충돌을 먼저 바꾼다.
+    if (collision == CollisionChange::Shape) {
         RefreshCollision();
+    } else if (collision == CollisionChange::Vertices) {
+        MoveCollisionVertices();
     }
 
     if (auto notified = NotifyChanged<&ProceduralMeshComponent::sections_>(); !notified) {

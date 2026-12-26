@@ -15,6 +15,8 @@ constexpr double MinimumDoubleArea = 1.0e-4;
 constexpr usize MinimumPolygonCorners = 3;
 // 넓이 차이가 이 비율보다 작고 안쪽 점이 겹치는 두 다각형은 같은 자리에 포개진 것이다.
 constexpr double CoincidentAreaRatio = 1.0e-6;
+// 이만큼 밖으로 나간 꼭짓점은 테두리에 있는 것이다(cm). 매듭으로 묶인 두 끝점은 0.01까지 떨어진다.
+constexpr double BorderTolerance = 0.02;
 
 } // namespace
 
@@ -187,9 +189,59 @@ bool SlicePolygonSet::Contains(const Polygon& polygon, const Vec2d& point) const
     return inside;
 }
 
+bool SlicePolygonSet::IsNearBorder(const Polygon& polygon, const Vec2d& point) const noexcept {
+    const Span<const uint32> corners = corners_.View().Slice(polygon.first, polygon.count);
+    for (usize index = 0; index < corners.Size(); ++index) {
+        if (SegmentDistanceSquared(point, points_[corners[index]],
+                                   points_[corners[(index + 1) % corners.Size()]]) <=
+            BorderTolerance * BorderTolerance) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool SlicePolygonSet::BordersCross(const Polygon& a, const Polygon& b) const noexcept {
+    const Span<const uint32> cornersA = corners_.View().Slice(a.first, a.count);
+    const Span<const uint32> cornersB = corners_.View().Slice(b.first, b.count);
+    for (usize indexA = 0; indexA < cornersA.Size(); ++indexA) {
+        const Vec2d& from = points_[cornersA[indexA]];
+        const Vec2d& to = points_[cornersA[(indexA + 1) % cornersA.Size()]];
+        if (math::Max(from.x, to.x) < b.low.x || math::Min(from.x, to.x) > b.high.x ||
+            math::Max(from.y, to.y) < b.low.y || math::Min(from.y, to.y) > b.high.y) {
+            continue;
+        }
+
+        for (usize indexB = 0; indexB < cornersB.Size(); ++indexB) {
+            if (CrossDeeply(from, to, points_[cornersB[indexB]],
+                            points_[cornersB[(indexB + 1) % cornersB.Size()]], BorderTolerance)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+bool SlicePolygonSet::Encloses(const Polygon& larger, const Polygon& polygon) const noexcept {
+    if (!Contains(larger, polygon.inside)) {
+        return false;
+    }
+
+    for (const uint32 corner : corners_.View().Slice(polygon.first, polygon.count)) {
+        const Vec2d& point = points_[corner];
+        if (!Contains(larger, point) && !IsNearBorder(larger, point)) {
+            return false;
+        }
+    }
+
+    return !BordersCross(larger, polygon);
+}
+
 bool SlicePolygonSet::Coincides(const Polygon& larger, const Polygon& polygon) const noexcept {
     return larger.area - polygon.area <= larger.area * CoincidentAreaRatio &&
-           Contains(larger, polygon.inside);
+           Encloses(larger, polygon);
 }
 
 // 앞의 다각형과 포개지면 버리고 true를 돌려준다. 같은 메시가 두 번 든 것이면 하나만 남는다. 도는
@@ -217,8 +269,8 @@ bool SlicePolygonSet::DropCoincident(usize polygon) noexcept {
 }
 
 void SlicePolygonSet::FindParents() noexcept {
-    // 줄은 서로 가로지르지 않으므로 더 넓은 다각형만 이 다각형을 담을 수 있다. 넓은 것부터 보면
-    // 앞의 것만 보면 된다.
+    // 더 넓은 다각형만 이 다각형을 담을 수 있다. 넓은 것부터 보면 앞의 것만 보면 된다. 서로 파고든
+    // 두 덩어리의 윤곽은 가로지른다. 그런 둘은 따로 메워 겹친다(UE와 같다).
     algo::Sort(polygons_.View(), [](const Polygon& a, const Polygon& b) noexcept {
         return a.area != b.area ? a.area > b.area : a.first < b.first;
     });
@@ -231,7 +283,7 @@ void SlicePolygonSet::FindParents() noexcept {
         Polygon& polygon = polygons_[index];
         usize nearest = NoParent;
         for (usize other = 0; other < index; ++other) {
-            if (!polygons_[other].dropped && Contains(polygons_[other], polygon.inside)) {
+            if (!polygons_[other].dropped && Encloses(polygons_[other], polygon)) {
                 ++polygon.depth;
                 nearest = other;
             }

@@ -41,6 +41,31 @@ inline double DistanceFromLine(const Vec2d& before, const Vec2d& corner,
     return length > 0.0 ? math::Abs(SignedDoubleArea(before, after, corner)) / length : 0.0;
 }
 
+// point에서 선분 (from, to)까지의 제곱 거리다.
+inline double SegmentDistanceSquared(const Vec2d& point, const Vec2d& from,
+                                     const Vec2d& to) noexcept {
+    const Vec2d along = to - from;
+    const double lengthSquared = Dot(along, along);
+    const double at =
+        lengthSquared > 0.0 ? math::Clamp(Dot(point - from, along) / lengthSquared, 0.0, 1.0) : 0.0;
+    const Vec2d apart = point - (from + along * at);
+    return Dot(apart, apart);
+}
+
+// 두 선분이 가로지르면 true다. 네 끝점이 모두 상대의 선에서 depth보다 멀어야 한다. 끝이 닿거나
+// 나란히 겹친 것은 아니다.
+inline bool CrossDeeply(const Vec2d& a, const Vec2d& b, const Vec2d& c, const Vec2d& d,
+                        double depth) noexcept {
+    const double depthOnAb = depth * (b - a).Length();
+    const double depthOnCd = depth * (d - c).Length();
+    const double toC = SignedDoubleArea(a, b, c);
+    const double toD = SignedDoubleArea(a, b, d);
+    const double toA = SignedDoubleArea(c, d, a);
+    const double toB = SignedDoubleArea(c, d, b);
+    return ((toC > depthOnAb && toD < -depthOnAb) || (toC < -depthOnAb && toD > depthOnAb)) &&
+           ((toA > depthOnCd && toB < -depthOnCd) || (toA < -depthOnCd && toB > depthOnCd));
+}
+
 // 앞뒤 점을 이은 선에서 이보다 가까운 점은 모서리가 아니다(cm).
 inline constexpr double StraightCornerTolerance = 0.001;
 

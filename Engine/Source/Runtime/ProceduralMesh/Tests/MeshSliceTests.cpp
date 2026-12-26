@@ -1,5 +1,6 @@
 // 메시 하나를 자르는 계산의 시험이다(Docs/Design/DynamicMesh 4.5·4.8절).
 #include "../Private/MeshSlice.h"
+#include "../Private/SolidShapeChecks.h"
 
 #include "SectionTestSupport.h"
 
@@ -157,6 +158,26 @@ TEST(MeshSlice_PlanesOutsideTheMesh) {
     CHECK(above.otherSections.Size() == 3 && above.otherConvexes.Size() == 3);
     for (const ProceduralMeshSection& section : above.keptSections) {
         CHECK(section.vertices.IsEmpty());
+    }
+}
+
+// 평면이 면을 스치면 두께 없는 볼록체와 넓이 없는 구간을 조각으로 만들지 않는다.
+TEST(MeshSlice_GrazingPlaneMakesNoFlatPieces) {
+    SystemAllocator allocator;
+    SliceScene scene(allocator);
+    REQUIRE(scene.ready);
+    for (double height = -200.0; height <= 200.0; height += 0.5) {
+        MeshSlicePlan plan(allocator);
+        REQUIRE(PlanMeshSlice(scene.Input(ProceduralMeshCapOption::NoCap, height), plan));
+        for (const ProceduralCollisionConvex& convex : plan.keptConvexes) {
+            CHECK(detail::IsSolidConvex(convex.points.View()));
+        }
+        for (const ProceduralCollisionConvex& convex : plan.otherConvexes) {
+            CHECK(detail::IsSolidConvex(convex.points.View()));
+        }
+        for (const ProceduralMeshSection& section : plan.otherSections) {
+            CHECK(detail::HasSurface(section));
+        }
     }
 }
 

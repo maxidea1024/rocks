@@ -213,6 +213,14 @@ TEST(ProceduralMeshComponent_SaveRoundTripIgnoresBrokenSections) {
         auto added = world.AddComponent<ProceduralMeshComponent>(actor.Value());
         REQUIRE(added);
         bench.component = added.Value();
+        // 한 평면에 모인 볼록체다. 물리가 받지 않지만, 읽을 때 컴포넌트가 지워지지 않는다.
+        Array<ProceduralMeshSection> none(allocator);
+        Array<ProceduralCollisionConvex> convexes(allocator);
+        const Quad flat(0.0f, 0.0f);
+        REQUIRE(AppendConvex(convexes, Span<const Vec3>(flat.positions)));
+        REQUIRE(bench.Edit([&](ProceduralMeshComponent& mesh) noexcept {
+            return mesh.ReplaceContents(Move(none), Move(convexes));
+        }));
         REQUIRE(bench.CreateQuad(0, Quad(0.0f, 30.0f)));
         REQUIRE(bench.CreateQuad(1, Quad(200.0f, 60.0f)));
 
@@ -235,7 +243,7 @@ TEST(ProceduralMeshComponent_SaveRoundTripIgnoresBrokenSections) {
         saved = Move(bytes.Value());
     }
 
-    CHECK(logs.Errors() == 0);
+    const uint32 before = logs.Errors();
     MeshBench target;
     REQUIRE(target.ready);
     World& world = *target.world;
@@ -254,7 +262,8 @@ TEST(ProceduralMeshComponent_SaveRoundTripIgnoresBrokenSections) {
         levelHandle = adopted.Value().level;
     }
 
-    CHECK(logs.Errors() == 1);
+    // 망가진 구간과 볼록체를 하나씩 알린다.
+    CHECK(logs.Errors() == before + 2);
     ObjectHandle loaded;
     REQUIRE(world.With<Level>(levelHandle, [&](Level& level) noexcept {
         for (const ObjectHandle actorHandle : level.Actors()) {

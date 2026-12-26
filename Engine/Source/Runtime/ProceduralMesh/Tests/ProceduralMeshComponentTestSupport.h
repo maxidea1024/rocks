@@ -62,6 +62,12 @@ struct BoxPoints {
     Vec3 points[8];
 };
 
+inline bool AppendConvex(Array<ProceduralCollisionConvex>& convexes,
+                         Span<const Vec3> points) noexcept {
+    ProceduralCollisionConvex convex(convexes.GetAllocator());
+    return convex.points.TryAppend(points) && convexes.TryPushBack(Move(convex));
+}
+
 class LevelCounter final : public RuntimeLogSink {
 public:
     Result<void> Write(const LogEvent& event) noexcept override {

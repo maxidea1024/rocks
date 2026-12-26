@@ -49,6 +49,9 @@ class ROCKS_PROCEDURALMESH_API ProceduralMeshComponent : public MeshComponent {
     ROCKS_GENERATED_BODY()
 
 public:
+    // 볼록체의 최대 수다. body가 받는 원소 수(BodyGeometryMaxElements)에서 삼각형 몫 하나를 뺐다.
+    static constexpr usize MaxCollisionConvexes = 65534;
+
     explicit ProceduralMeshComponent(Allocator& allocator) noexcept;
 
     // --- 구간 ---
@@ -84,8 +87,8 @@ public:
     }
 
     // 모든 구간과 볼록체를 한 번에 바꾼다. 충돌 형상도 한 번만 다시 만든다. 온전하지 않은 구간과
-    // 볼록체는 Error를 남기고 충돌과 경계에서 뺀다. 구간이 MaxMaterialSlots보다 많으면
-    // CapacityExceeded다. 실패하면 두 인자도 그대로다.
+    // 볼록체는 Error를 남기고 충돌과 경계에서 뺀다. 구간이 MaxMaterialSlots보다 많거나 볼록체가
+    // MaxCollisionConvexes보다 많으면 CapacityExceeded다. 실패하면 두 인자도 그대로다.
     //
     // 사용 예(미리 계산한 동굴을 넣는다):
     //   mesh.ReplaceContents(Move(cave.sections), Move(cave.convexes));
@@ -94,8 +97,8 @@ public:
 
     // --- 볼록 충돌 ---
 
-    // 볼록체를 더한다(UE AddCollisionConvexMesh). 점이 넷보다 적거나 유한하지 않으면
-    // InvalidArgument다.
+    // 볼록체를 더한다(UE AddCollisionConvexMesh). 점이 넷보다 적거나 65535보다 많거나 유한하지
+    // 않거나 한 평면에 모여 있으면 InvalidArgument다. 65534개까지 둔다(넘으면 CapacityExceeded).
     Result<void> AddCollisionConvexMesh(Span<const Vec3> points) noexcept;
     Result<void> ClearCollisionConvexMeshes() noexcept;
     // 모두 바꾼다. convexes는 이 컴포넌트의 배열이어도 된다.
@@ -135,6 +138,8 @@ protected:
     BodyMaterial FallbackBodyMaterial() const noexcept override;
     Result<void> BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept override;
     void ApplyEditEffects(uint16 effects) noexcept override;
+    // 물리가 형상을 거부해도 등록은 성공한다. Error를 남기고 body 없이 둔다.
+    Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
 
 private:
     // 저장하지 않는 구간의 요약이다. 구간 값에서 다시 셀 수 있다.
@@ -143,12 +148,26 @@ private:
         Vec3 high;
         // 정점이 있고 번호와 위치가 온전하다. 아니면 경계·충돌에서 뺀다.
         bool usable = false;
+        // 넓이가 있는 삼각형이 있다. 없으면 충돌에서 뺀다(물리가 빈 메시를 거부한다).
+        bool hasSurface = false;
+    };
+
+    // 구간을 바꾼 뒤 충돌에서 다시 만들 것이다.
+    enum class CollisionChange : uint8 {
+        None,
+        // 삼각형은 그대로이고 위치만 바뀌었다.
+        Vertices,
+        Shape
     };
 
     static SectionState MeasureSection(const ProceduralMeshSection& section) noexcept;
     Result<void> CheckSectionEdit(int32 index) const noexcept;
     bool HasSection(int32 index) const noexcept;
     bool IsSectionUsable(usize index) const noexcept;
+    // 값이 있는데 쓸 수 없는 구간이면 true다.
+    bool IsSectionBroken(usize index) const noexcept;
+    // 쓸 수 없는 구간과 볼록체의 번호를 모은 값이다. 하나도 없으면 0이다.
+    uint64 FindProblems() const noexcept;
     // 충돌 메시에 삼각형을 넣는 구간이면 true다.
     bool IsCollisionSection(usize index) const noexcept;
     // 모든 구간의 요약을 다시 센다. 쓸 수 없는 구간과 볼록체는 Error로 남긴다(읽어 온 값).
@@ -158,7 +177,7 @@ private:
     // 구간을 넣고 알린다. 실패하면 값은 그대로다.
     Result<void> PlaceSection(int32 index, ProceduralMeshSection&& section) noexcept;
     // 구간을 바꾼 뒤 경계·렌더·충돌을 맞추고 알린다.
-    void CommitSections(bool collisionChanged) noexcept;
+    void CommitSections(CollisionChange collision) noexcept;
     // 볼록체를 바꾼 뒤 충돌을 맞추고 알린다.
     void CommitConvexes() noexcept;
     // 충돌 형상을 지금 값으로 다시 만든다.
@@ -194,6 +213,12 @@ private:
     ROCKS_NATIVE() bool bodyShapeStale_ = false;
     // 정점 보내기가 실패한 채다. 성공할 때까지 다시 알리지 않는다.
     ROCKS_NATIVE() bool vertexMoveFailed_ = false;
+    // 물리가 형상을 거부했다고 알렸다. body가 생기면 지운다.
+    ROCKS_NATIVE() bool bodyRejected_ = false;
+    // RefreshCollision을 부른 횟수다.
+    ROCKS_NATIVE() uint32 bodyRefreshes_ = 0;
+    // 마지막으로 알린 FindProblems의 값이다.
+    ROCKS_NATIVE() uint64 reportedProblems_ = 0;
 };
 
 } // namespace rocks

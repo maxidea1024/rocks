@@ -1,6 +1,6 @@
 // 절차 메시 컴포넌트의 충돌이다(Docs/Design/DynamicMesh 4.3절).
-#include "MeshInputChecks.h"
 #include "ProceduralMeshLog.h"
+#include "SolidShapeChecks.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
@@ -15,9 +15,12 @@
 namespace rocks {
 namespace {
 
-bool IsCollisionConvex(Span<const Vec3> points) noexcept {
-    return points.Size() >= ConvexHullMinPoints && detail::AreFinite(points);
-}
+static_assert(detail::MinConvexPoints == ConvexHullMinPoints,
+              "the convex check must use the smallest hull of the physics scene");
+
+// 삼각형 메시가 원소 하나를 쓴다.
+static_assert(ProceduralMeshComponent::MaxCollisionConvexes == BodyGeometryMaxElements - 1,
+              "the convex limit must leave one body element for the triangles");
 
 Result<void> AppendConvexCopy(Span<const Vec3> points,
                               Array<ProceduralCollisionConvex>& convexes) noexcept {
@@ -48,8 +51,11 @@ Result<SharedPtr<ConvexHullPoints>> MakeHullPoints(Span<const Vec3> points,
 } // namespace
 
 Result<void> ProceduralMeshComponent::AddCollisionConvexMesh(Span<const Vec3> points) noexcept {
-    if (!IsCollisionConvex(points)) {
+    if (!detail::IsSolidConvex(points)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+    if (collisionConvexes_.Size() >= MaxCollisionConvexes) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
     if (auto ready = CheckNotifyAccess(); !ready) {
         return ready;
@@ -77,8 +83,11 @@ Result<void> ProceduralMeshComponent::ClearCollisionConvexMeshes() noexcept {
 
 Result<void> ProceduralMeshComponent::SetCollisionConvexMeshes(
     Span<const ProceduralCollisionConvex> convexes) noexcept {
+    if (convexes.Size() > MaxCollisionConvexes) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
     for (const ProceduralCollisionConvex& convex : convexes) {
-        if (!IsCollisionConvex(convex.points.View())) {
+        if (!detail::IsSolidConvex(convex.points.View())) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
@@ -137,8 +146,8 @@ int32 ProceduralMeshComponent::SectionFromCollisionFace(int32 face) const noexce
 }
 
 bool ProceduralMeshComponent::IsCollisionSection(usize index) const noexcept {
-    return IsSectionUsable(index) && sections_[index].collisionEnabled &&
-           !sections_[index].indices.IsEmpty();
+    return IsSectionUsable(index) && sectionStates_[index].hasSurface &&
+           sections_[index].collisionEnabled;
 }
 
 Result<void>
@@ -232,7 +241,7 @@ Result<void> ProceduralMeshComponent::BuildBodyGeometry(BodyGeometry& geometry) 
         useComplexAsSimpleCollision_ && static_cast<bool>(triangles.Value());
     for (const ProceduralCollisionConvex& convex : collisionConvexes_) {
         // 읽어 온 값이 온전하지 않으면 뺀다(MeasureSections가 알렸다).
-        if (!IsCollisionConvex(convex.points.View())) {
+        if (!detail::IsSolidConvex(convex.points.View())) {
             continue;
         }
 
@@ -284,11 +293,43 @@ ProceduralMeshComponent::BuildTriangleMaterials(Array<BodyMaterial>& out) const 
 void ProceduralMeshComponent::RefreshCollision() noexcept {
     collisionTriangles_.Reset();
     vertexMoveFailed_ = false;
-    bodyShapeStale_ = !RefreshBodyGeometry();
+    // 형상을 바꾸는 동안 겹침 이벤트를 받은 코드가 이 메시를 다시 바꿀 수 있다. 나중 것의 결과가
+    // 지금 형상이다.
+    const uint32 refresh = ++bodyRefreshes_;
+    const bool refreshed = RefreshBodyGeometry();
+    if (refresh == bodyRefreshes_) {
+        bodyShapeStale_ = !refreshed;
+    }
     if (IsRegistered()) {
         // 구간 수가 바뀌면 삼각형 슬롯 재질 표의 길이도 바뀐다. 형상만 바꾼 body는 앞 표를 쓴다.
         RefreshBodyContactMaterial();
     }
+}
+
+Result<void> ProceduralMeshComponent::CreateSystemState(SystemStateKind kind) noexcept {
+    auto created = MeshComponent::CreateSystemState(kind);
+    if (kind != SystemStateKind::Physics) {
+        return created;
+    }
+    if (created || created.Error() == ErrorCode::OutOfMemory) {
+        bodyRejected_ = false;
+        return created;
+    }
+
+    // 매 프레임 바꾸는 메시가 같은 것을 되풀이해 알리지 않는다.
+    if (bodyRejected_) {
+        return Result<void>::Success();
+    }
+
+    bodyRejected_ = true;
+    // 여기서 실패를 돌려주면 등록이 실패하고 컴포넌트가 지워져, 읽어 온 구간까지 잃는다. body 없이
+    // 두면 다음에 형상을 바꿀 때 다시 만든다.
+    LogContextScope context("World", GetWorld().Name());
+    Log::Error(LogProceduralMesh,
+               "Procedural mesh component #{Slot} has no collision: its shape was rejected "
+               "({Error}). Changing its sections or convexes tries again",
+               Handle().slot, ErrorCodeName(created.Error()));
+    return Result<void>::Success();
 }
 
 bool ProceduralMeshComponent::HasWeldedParts() noexcept {

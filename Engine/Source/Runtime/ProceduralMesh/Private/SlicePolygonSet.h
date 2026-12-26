@@ -69,6 +69,11 @@ private:
     void MeasurePolygon(Polygon& polygon) const noexcept;
     Vec2d FindInsidePoint(const Polygon& polygon) const noexcept;
     bool Contains(const Polygon& polygon, const Vec2d& point) const noexcept;
+    // polygon이 통째로 larger 안에 있으면 true다. 테두리에 닿은 것은 안이다. 서로 가로지르는 두
+    // 다각형은 어느 쪽도 안이 아니다.
+    bool Encloses(const Polygon& larger, const Polygon& polygon) const noexcept;
+    bool IsNearBorder(const Polygon& polygon, const Vec2d& point) const noexcept;
+    bool BordersCross(const Polygon& a, const Polygon& b) const noexcept;
     bool Coincides(const Polygon& larger, const Polygon& polygon) const noexcept;
     bool DropCoincident(usize polygon) noexcept;
     void FindParents() noexcept;

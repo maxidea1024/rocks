@@ -3,6 +3,7 @@
 
 #include "MeshInputChecks.h"
 #include "ProceduralSectionCopy.h"
+#include "SolidShapeChecks.h"
 
 #include <Core/Move.h>
 #include <ProceduralMesh/ConvexSlice.h>
@@ -126,8 +127,10 @@ private:
         if (auto added = plan_.keptSections.TryPushBack(Move(kept)); !added) {
             return added;
         }
-        return other.indices.IsEmpty() ? Result<void>::Success()
-                                       : AddOther(Move(other), static_cast<int32>(index));
+        // 평면이 꼭짓점만 스치면 넓이가 없는 삼각형만 나온다. 조각으로 치지 않는다.
+        const bool sliver = side == PlaneSide::Both && !HasSurface(other);
+        return other.indices.IsEmpty() || sliver ? Result<void>::Success()
+                                                 : AddOther(Move(other), static_cast<int32>(index));
     }
 
     Result<void> AddOther(ProceduralMeshSection&& section, int32 slot) noexcept {
@@ -214,7 +217,9 @@ private:
         if (auto sliced = SliceConvexPoints(points, plane, piece.points); !sliced) {
             return sliced;
         }
-        return piece.points.IsEmpty() ? Result<void>::Success() : out.TryPushBack(Move(piece));
+        // 평면이 면을 스치면 두께가 없는 조각이 나온다. 부딪칠 것이 없으므로 버린다.
+        return IsSolidConvex(piece.points.View()) ? out.TryPushBack(Move(piece))
+                                                  : Result<void>::Success();
     }
 
     const MeshSliceInput& input_;
