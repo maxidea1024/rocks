@@ -134,6 +134,8 @@ TypeId MaterialReferenceRoleType(MaterialAssetReferenceRole role) noexcept {
         return GeneratedType<ToonProfile>::Id();
     case MaterialAssetReferenceRole::PhysicalMaterial:
         return GeneratedType<PhysicalMaterial>::Id();
+    case MaterialAssetReferenceRole::Opaque:
+        break;
     }
 
     return TypeId{};
