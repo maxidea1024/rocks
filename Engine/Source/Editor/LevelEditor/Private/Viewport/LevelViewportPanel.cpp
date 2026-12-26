@@ -98,6 +98,11 @@ LevelViewportPanel::LevelViewportPanel(Allocator& allocator, EditorLevelSession&
 }
 
 LevelViewportPanel::~LevelViewportPanel() noexcept {
+    // 게임 화면이 여기 있으면 떼어 다른 자리로 보낸다(요소가 살아 있는 동안 — 53.3절).
+    if (slotted_) {
+        args_.tryoutViewports->Remove(*this);
+    }
+
     // 37.12절 5 순서: 관찰자 해제 → view 토큰 → 툴바 → 요소.
     if (listening_) {
         session_.RemoveListener(*this);
@@ -334,7 +339,56 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     ConnectSelection();
     UpdateHint();
     UpdateLightingNotice();
+    if (args_.tryoutViewports != nullptr) {
+        // 도는 Tryout의 화면이 자리를 기다리면 이 안에서 바로 끼운다.
+        auto added = args_.tryoutViewports->Add(*this);
+        slotted_ = added.IsOk();
+        if (!added) {
+            Log::Warning(LogLevelEditor,
+                         "The level viewport could not offer itself to Tryout ({Error})",
+                         ErrorCodeName(added.Error()));
+        }
+    }
+
     return Result<void>::Success();
+}
+
+Result<void> LevelViewportPanel::ShowTryoutView(const SharedPtr<ui::Element>& view) noexcept {
+    if (auto added = TryAddChild(view); !added) {
+        return added;
+    }
+
+    tryoutView_ = view;
+    SetEditViewShown(false);
+    return Result<void>::Success();
+}
+
+void LevelViewportPanel::HideTryoutView() noexcept {
+    (void)RemoveChild(*tryoutView_);
+    tryoutView_.Reset();
+    SetEditViewShown(true);
+}
+
+void LevelViewportPanel::SetEditViewShown(bool shown) noexcept {
+    if (!shown) {
+        // 끌던 카메라·gizmo는 숨는 화면에 남지 않는다.
+        if (ui::Application* app = ui::Application::Find(*this); app != nullptr) {
+            app->ReleasePointerCaptures(*viewport_);
+        }
+    }
+
+    const ui::Visibility visibility = shown ? ui::Visibility::Visible : ui::Visibility::Collapsed;
+    viewport_->SetVisibility(visibility);
+    debugTexts_.Layer()->SetVisibility(shown ? ui::Visibility::HitTestInvisible
+                                             : ui::Visibility::Collapsed);
+    guide_->SetVisibility(shown ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed);
+    // 돌아온 편집 화면은 그동안 바뀐 장면을 다시 그린다.
+    if (shown) {
+        viewport_->RequestRedraw();
+        debugTexts_.Request();
+    }
+
+    InvalidateLayout();
 }
 
 void LevelViewportPanel::ConnectGizmo() noexcept {
@@ -481,6 +535,12 @@ Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept 
     // 세로 상자다(UE SEditorViewport 새 툴바 — 툴바 줄 + viewport 칸).
     Result<void> arranged = toolBarHost_->ArrangeIfNeeded(
         geometry.MakeChild({width, bar}, LevelViewportOffset(0, 0), {}, {}));
+    if (arranged && tryoutView_) {
+        // 게임 화면이 편집 화면 자리를 다 채운다(안내 글·알림은 그 아래에 가려진다).
+        return tryoutView_->ArrangeIfNeeded(
+            geometry.MakeChild({width, below}, LevelViewportOffset(0, bar), {}, {}));
+    }
+
     if (arranged) {
         arranged = viewport_->ArrangeIfNeeded(
             geometry.MakeChild({width, below}, LevelViewportOffset(0, bar), {}, {}));
@@ -524,7 +584,9 @@ ui::KeyReply LevelViewportPanel::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     // OnKeyDown ProcessCommandBindings — Outliner와 같은 꼴, Tryout 키는 창 목록에 양보한다).
     // gizmo를 끄는 동안의 편집은 그 기록 안에 들어가 놓을 때 함께 되돌려질 수 있어 받지 않는다.
     const bool draggingGizmo = gizmo_ && gizmo_->IsDragging();
-    if (key.input.type == input::InputEventType::KeyDown && !YieldsToTryout(key.chord) &&
+    // 게임 화면이 보이는 동안에는 숨은 편집 화면의 명령을 듣지 않는다.
+    if (!tryoutView_ && key.input.type == input::InputEventType::KeyDown &&
+        !YieldsToTryout(key.chord) &&
         ((commands_ && commands_->Process(key.chord, key.input.repeat)) ||
          (!draggingGizmo &&
           ((genericCommands_ && genericCommands_->Process(key.chord, key.input.repeat)) ||
@@ -545,6 +607,10 @@ ui::PointerReply LevelViewportPanel::OnPreviewPointerDown(const ui::PointerEvent
         args_.tracker->SetCurrent(*this);
     }
 
+    if (slotted_) {
+        args_.tryoutViewports->SetCurrent(*this);
+    }
+
     return Element::OnPreviewPointerDown(event);
 }
 
@@ -561,7 +627,8 @@ void LevelViewportPanel::OnLevelChanged(EditorLevelSession&) noexcept {
 }
 
 bool LevelViewportPanel::FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept {
-    return viewport_->FillView(view, id, true);
+    // 숨은 편집 화면은 그리지 않는다.
+    return !tryoutView_ && viewport_->FillView(view, id, true);
 }
 
 void LevelViewportPanel::OnSceneViewDrawn() noexcept {

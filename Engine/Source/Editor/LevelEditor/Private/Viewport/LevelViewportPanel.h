@@ -13,6 +13,7 @@
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
 #include <EditorFramework/Rendering/SceneViewProvider.h>
 #include <EditorFramework/Rendering/SceneViewRegistration.h>
+#include <EditorFramework/Shell/TryoutViewports.h>
 #include <EditorViewport/EditorViewportToolbar.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <Localization/Loc.h>
@@ -72,6 +73,8 @@ struct LevelViewportPanelArgs {
     MenuRegistry* menus = nullptr;
     // 셸 Tryout 상태다(null이면 Tryout이 없는 것으로 본다).
     const ShellTryoutState* tryout = nullptr;
+    // Tryout 게임 화면 자리의 등록부다(53.2절 STD352 — null이면 게임 화면을 보이지 않는다).
+    TryoutViewports* tryoutViewports = nullptr;
     // 구운 조명 상태다(null이면 다시 구우라는 알림이 없다). 패널보다 오래 산다.
     ShellLightingState* lighting = nullptr;
     // 지금 viewport를 아는 곳이다(null이면 배치가 이 패널을 모른다 — 원점).
@@ -101,6 +104,9 @@ struct LevelViewportPanelArgs {
 // EditorViewportLayout). 바뀌면 저장한다(STD203). 노출 덮어쓰기(렌더러 51.4.6절 PP1f5)도 같은
 // 자리에 저장한다.
 //
+// Tryout: 게임 화면의 자리다(53장). 도는 동안 툴바 아래에 게임 화면만 보이고 편집 화면은 숨는다.
+// 끝나면 카메라·보기 모드가 그대로인 편집 화면으로 돌아온다.
+//
 // 사용 예(LevelEditor 패널 내용 함수):
 //   auto panel = SharedPtr<LevelViewportPanel>::TryMake(allocator, allocator, *context.levels,
 //                                                       context.shaper, args);
@@ -110,7 +116,8 @@ struct LevelViewportPanelArgs {
 // 전용이다.
 class LevelViewportPanel final : public ui::Element,
                                  private EditorLevelSessionListener,
-                                 private SceneViewProvider {
+                                 private SceneViewProvider,
+                                 private TryoutViewportSlot {
     ROCKS_UI_ELEMENT(LevelViewportPanel, Element)
 
 public:
@@ -200,6 +207,11 @@ public:
         return debugTexts_;
     }
 
+    // Tryout 게임 화면을 보이고 있는지다(시험).
+    bool IsTryoutViewShown() const noexcept {
+        return static_cast<bool>(tryoutView_);
+    }
+
     // 셸 self-check다(37.12절 10 — 툴바 묶음·명령 실행·안내 글). 실패마다 Error 뒤 거짓이다.
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
@@ -242,6 +254,11 @@ private:
     // viewport 클릭·사각형을 picking 대기열에 넣는다(42.9절 2·3 — 실패는 Warning).
     void RequestClickPick(const EditorViewportClick& click) noexcept;
     void RequestMarqueePick(const EditorViewportMarquee& marquee) noexcept;
+    Result<void> ShowTryoutView(const SharedPtr<ui::Element>& view) noexcept override;
+    void HideTryoutView() noexcept override;
+    // 편집 화면(viewport·글자·가이드)을 보이거나 숨긴다.
+    void SetEditViewShown(bool shown) noexcept;
+
     // picking·외곽선을 지금 레벨에 건다(레벨이 바뀔 때).
     void ConnectSelection() noexcept;
 
@@ -305,6 +322,8 @@ private:
     LevelViewportDebugTexts debugTexts_;
     LevelNavigationDisplay navigationDisplay_;
     SharedPtr<ui::Overlay> toolBarHost_;
+    // 끼운 Tryout 게임 화면이다(없으면 null — 편집 화면이 보인다).
+    SharedPtr<ui::Element> tryoutView_;
     SharedPtr<ui::TextLabel> hint_;
     // 조명 알림 글과 그 바탕 상자다.
     SharedPtr<ui::TextLabel> lightingNotice_;
@@ -320,6 +339,8 @@ private:
     bool initialized_ = false;
     bool listening_ = false;
     bool tracked_ = false;
+    // Tryout 게임 화면 자리로 등록했는지다.
+    bool slotted_ = false;
     bool preferencesAttached_ = false;
     // 조작 설정이 없음을 알렸는지다(한 번만 Warning).
     bool controlSettingsMissingNoted_ = false;

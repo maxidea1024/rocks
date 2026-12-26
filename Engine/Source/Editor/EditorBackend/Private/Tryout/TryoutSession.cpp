@@ -132,6 +132,7 @@ Result<void> TryoutSession::Start(TryoutStartArgs&& args, TryoutLevelBody&& body
     config.context = {TryoutEngineContextTag, sessionId_};
     config.subsystems = args.subsystems;
     config.client = client_.Get();
+    config.hooks = args.hooks;
     config.modules = args.modules;
     config.registerModuleTypes = args.registerModuleTypes;
     config.settings = args.settings;

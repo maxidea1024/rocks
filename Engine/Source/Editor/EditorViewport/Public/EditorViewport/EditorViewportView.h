@@ -5,6 +5,7 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
+#include <EditorFramework/Rendering/SceneViewTarget.h>
 #include <EditorViewport/EditorViewportCamera.h>
 #include <EditorViewport/EditorViewportExposure.h>
 #include <EditorViewport/EditorViewportInteraction.h>
@@ -179,7 +180,7 @@ public:
 
     // 서비스에서 받은 렌더 타깃이다(없으면 NoUiTexture).
     ui::UiTextureId RenderTarget() const noexcept {
-        return target_;
+        return target_.Texture();
     }
 
     // view를 채운다(렌더러 설정 → 카메라·크기·출력 — 37.11절 6). 서비스·타깃이 없거나 크기가
@@ -265,8 +266,6 @@ private:
     void ReleaseInteractionKeys(uint32 user) noexcept;
     // hook이 받은 누름을 잃음으로 끝낸다(없으면 아무 일도 없다).
     void LoseInteractionPress() noexcept;
-    void EnsureTarget() noexcept;
-    void ReportTargetFailure(ErrorCode error, bool resize) noexcept;
     void UpdateTimer() noexcept;
     void OnFrame(double delta) noexcept;
     // 지난번에 알린 뒤 카메라가 바뀌었으면 알린다.
@@ -276,7 +275,6 @@ private:
     // 그릴 바뀜을 세고 다시 그리기를 건다.
     void MarkChanged() noexcept;
 
-    ShellSceneRendering* scenes_ = nullptr;
     EditorViewportNavigation navigation_{};
     RealtimeChangedHandler onRealtimeChanged_{};
     ExposureCommittedHandler onExposureCommitted_{};
@@ -291,8 +289,7 @@ private:
     EditorViewportVisualization orthoVisualization_{};
     EditorViewportExposure exposure_{};
     SharedPtr<ui::UiTimer> timer_{};
-    ui::UiTextureId target_{};
-    IntVec2 targetSize_{};
+    SceneViewTarget target_;
     // 타깃에 지금 World의 장면이 그려졌다(NotifySceneFrame이 켜고 DropSceneImage가 끈다). 크기를
     // 바꾼 타깃은 같은 Step의 장면 프레임이 UI보다 먼저 그리므로(STD199) 끄지 않는다.
     bool sceneImage_ = false;
@@ -304,8 +301,6 @@ private:
     uint32 frameIndex_ = 0;
     // 다시 그리기 판정이다(37.13절 4).
     EditorViewportRedraw redraw_{};
-    // 마지막으로 남긴 타깃 실패다(같은 오류가 이어지면 다시 남기지 않는다).
-    ErrorCode reportedFailure_ = ErrorCode::None;
     // 마지막으로 남긴 프레임 타이머 실패다(같은 오류가 이어지면 다시 남기지 않는다).
     ErrorCode reportedTimerFailure_ = ErrorCode::None;
     bool realtime_ = false;

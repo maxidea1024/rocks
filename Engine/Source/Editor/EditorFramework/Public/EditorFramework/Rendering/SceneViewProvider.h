@@ -1,11 +1,13 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
 #include <RenderData/EditorPicking.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/ViewDesc.h>
+#include <World/PostProcess/PostProcessVolumeBlending.h>
 
 namespace rocks::editor {
 
@@ -27,6 +29,12 @@ public:
     // 렌더러가 옛 view history를 이어 쓰지 않는다). view에는 월드 시계 시간이 이미 들어 있다.
     // 거짓이면 이번 프레임에 이 공급자의 view가 없다(크기 0·렌더 타깃 없음 — STD198).
     virtual bool FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept = 0;
+
+    // 채운 view의 카메라 후처리 층이다(53.4절 — 게임 카메라). 등록부가 World의 볼륨 뒤에 섞는다.
+    // FillSceneView가 참인 직후에 읽고 쥐지 않는다. 기본은 없다(편집 카메라).
+    virtual Span<const PostProcessLayer> CameraPostProcessLayers() const noexcept {
+        return {};
+    }
 
     // 이 공급자의 view를 실은 장면 프레임이 받아들여진 뒤 부른다(STD197 — 요소가 다시 그린다).
     virtual void OnSceneViewDrawn() noexcept = 0;

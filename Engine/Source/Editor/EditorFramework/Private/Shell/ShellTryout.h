@@ -5,6 +5,7 @@
 #include "ShellTryoutPlayRequests.h"
 #include "ShellTryoutSettings.h"
 #include "ShellTryoutSparks.h"
+#include "../Tryout/TryoutGameScreen.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
@@ -46,7 +47,9 @@ class EditorNotifications;
 class ShellAssetSource;
 class ShellExtensions;
 class ShellLevels;
+class ShellSceneRendering;
 class ShellSparksSave;
+class TryoutViewports;
 
 // 셸 Tryout 재료다(Docs/Design/RocksStrata 35.13절 — ST10b3, UE PlayLevel.cpp
 // RequestPlaySession·StartQueuedPlaySessionRequest·RequestEndPlayMap). Tryout 세션 하나(ST10d 전)와
@@ -103,6 +106,15 @@ public:
     // Sparks 저장 compile을 단다(없으면 null — Play가 원천을 훑는다). 이 객체보다 오래 살거나 먼저
     // null로 뗀다(ScriptRuntime 35장 32.97절 b-D8·b-D9, 32.98절 — compile 결과 반영·Play 대기).
     void SetSparksSave(ShellSparksSave* save) noexcept;
+
+    // 다음 세션부터 쓸 게임 화면 재료를 단다(53.3절): scenes는 장면을 그리는 셸 서비스, viewports는
+    // 화면을 끼울 자리다. 둘 다 이 객체보다 오래 산다. 달지 않으면 Tryout이 화면 없이 돈다.
+    void SetScreen(ShellSceneRendering* scenes, TryoutViewports* viewports) noexcept;
+
+    // 지금 세션의 게임 화면이다(없으면 null — self-test).
+    TryoutGameScreen* Screen() const noexcept {
+        return screen_.Get();
+    }
 
     // 재시작이다(ScriptRuntime 35장 32.98절 c-D4 — Sparks 재시작 알림의 단추): 세션이 있으면
     // Stop하고 세션을 놓은 다음 Tick에 Play를 요청한다. 없으면 바로 Play다. 열린 재시작 알림은
@@ -217,6 +229,8 @@ private:
     void FinishSession() noexcept;
     // 세션 Engine의 EngineSubsystem 목록을 채운다(셸의 것 뒤에 Tryout 확장).
     Result<void> CollectSubsystems(const ShellTryoutSparks& sparks) noexcept;
+    // 게임 화면을 닫는다(Engine을 끝내기 전 — 없으면 무동작).
+    void CloseScreen() noexcept;
     // 세션·게임 시작 설명·Tryout 설정 문맥을 이 순서로 놓는다(Engine이 문맥을 빌린다).
     void ReleaseSession() noexcept;
     // pause를 바꾼다(Pause·Resume 공용).
@@ -258,6 +272,9 @@ private:
     // 세션의 게임 시작 설명이다(35.15절 — GameInstanceClient가 그 문자열을 가리키므로 session_보다
     // 먼저 선언해 나중에 부순다. 시작마다 세션이 없을 때 새로 만든다).
     UniquePtr<GameStartConfig> start_;
+    // 세션의 게임 화면이다(Engine이 hook을 가리키므로 session_보다 먼저 선언해 나중에 부순다).
+    UniquePtr<TryoutGameScreen> screen_;
+    TryoutGameScreenArgs screenArgs_{};
     UniquePtr<TryoutSession> session_;
     double fixedFrameDeltaSeconds_ = 0.0;
     uint32 nextSessionId_ = 1;

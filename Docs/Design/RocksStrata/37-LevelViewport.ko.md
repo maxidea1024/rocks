@@ -268,7 +268,7 @@ UE 5.8 확인 위치(경로 약어 UE/ — 37.1절): `UE/Editor/UnrealEd/Private
    - 입력: 카메라, view id, 물리 크기, 출력 handle, `frameIndex`, `cut`, `editorView`. 크기가 0이거나 handle이 비었으면 거짓(view 없음 — STD198).
    - 채움: 위치·회전, 투영, 수평 화각(라디안), `renderSize`·`bufferSize`·`outputTargetSize` = 크기, `outputTarget` = handle slot. 직교는 `orthoWidth` = 확대 ÷ 7500 × 폭이고, 렌더러가 음수 near를 받지 않으므로 카메라를 앞의 반대로 1048576 cm 물리고 near 0·far 2097152 cm로 둔다(카메라 앞뒤가 다 보인다 — UE 직교 near가 음수인 것과 같은 꼴).
    - 렌더러 설정(`FillEditorViewSettings`)과 시간 칸은 부르는 쪽이 채운다(시험은 설정 없이 돈다 — 편집 World 시계는 37.7절 2).
-   - 물리 크기 `EditorViewportPixelSize(배치 크기, 배율)`: 축마다 크기 × 배율을 반올림(0.5 올림)한다. 배율은 요소 배치 변환의 축 길이다(창 DPI·배치 배율이 들어 있다). 음수·유한하지 않으면 0이다.
+   - 물리 크기 `SceneViewPixelSize(배치 크기, 배율)`: 축마다 크기 × 배율을 반올림(0.5 올림)한다. 배율은 요소 배치 변환의 축 길이다(창 DPI·배치 배율이 들어 있다). 음수·유한하지 않으면 0이다.
 5. **Frame Selected 틀 `FrameEditorViewportBox`**(같은 헤더 — EVC `FocusViewportOnBox`, 바로 옮김).
    - 반경 = max(bounds 반 크기 길이, 10 cm — `MinimumFocusRadius`).
    - 원근: 폭 ÷ 높이가 1보다 크면 반경 × 그 비. 거리 = 반경 ÷ tan(화각 ÷ 2). LookAt = 중심, 위치 = 중심 − 앞 × 거리. 회전은 그대로다.

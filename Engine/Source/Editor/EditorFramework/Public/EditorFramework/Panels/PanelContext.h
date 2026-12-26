@@ -43,6 +43,7 @@ class ShellLightingState;
 class ShellTryoutState;
 class SourceCodeAccess;
 class StartupProject;
+class TryoutViewports;
 class MessageLogRegistry;
 class ShellSceneRendering;
 
@@ -116,6 +117,9 @@ struct PanelContext {
     // 받지 않은 키를 지금 레벨 viewport에 보내는 길이다(37.17절 STD276, 셸 수명). 패널보다 오래
     // 산다. 없을 수 있다(셸 밖 시험 패널 — 그때 키는 위로 올라간다).
     LevelViewportKeys* levelKeys = nullptr;
+    // Tryout 게임 화면을 끼울 자리의 등록부다(53.2절 STD352 — 레벨 viewport가 자기를 등록한다, 셸
+    // 수명). 패널보다 오래 산다. 없을 수 있다(셸 밖 시험 패널).
+    TryoutViewports* tryoutViewports = nullptr;
     // 에셋 썸네일 서비스다(52장 — 셸 밖이면 null이고, 그때 타일은 종류 그림을 보인다).
     AssetThumbnailService* thumbnails = nullptr;
     // 이 내용이 든 자리와 그 자리의 패널 id다(Docs/Design/RocksStrata 20.10절 STD162 — 독 탭이면

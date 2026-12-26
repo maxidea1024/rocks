@@ -8,6 +8,7 @@
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
+#include <EditorFramework/Rendering/ShellSceneRendering.h>
 
 #include <AssetDatabase/ProjectLayout.h>
 #include <Config/ConfigContext.h>
@@ -31,6 +32,7 @@
 #include <SaveGame/SaveGameSubsystem.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Notifications/NotificationItem.h>
+#include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
 #include <WorldSave/WorldSaveEngineSubsystem.h>
 
 namespace rocks::editor {
@@ -106,6 +108,7 @@ void ShellTryout::FinishSession() noexcept {
             sessionExtensions_.NotifyEnding(*engine);
         }
 
+        CloseScreen();
         (void)session_->Step();
         session_.Reset();
     });
@@ -328,6 +331,16 @@ void ShellTryout::SetSparksSave(ShellSparksSave* save) noexcept {
     seenSparksCompiles_ = save != nullptr ? save->CompileCount() : 0;
 }
 
+void ShellTryout::SetScreen(ShellSceneRendering* scenes, TryoutViewports* viewports) noexcept {
+    screenArgs_ = {.scenes = scenes, .viewports = viewports};
+}
+
+void ShellTryout::CloseScreen() noexcept {
+    if (screen_) {
+        screen_->Close();
+    }
+}
+
 void ShellTryout::RequestRestart() noexcept {
     CloseRestartNotice();
     if (!session_) {
@@ -399,9 +412,14 @@ void ShellTryout::TickSession() noexcept {
                     if (Engine* engine = session_->GetEngine(); engine != nullptr) {
                         sessionExtensions_.NotifyEnding(*engine);
                     }
+
+                    CloseScreen();
                 }
 
                 (void)session_->Step();
+                if (screen_ && CanStop()) {
+                    screen_->Update(*session_->Client());
+                }
             });
             const TryoutState state = session_->State();
             if (state == TryoutState::Stopped || state == TryoutState::Failed) {
@@ -604,7 +622,18 @@ void ShellTryout::StartSession() noexcept {
     }
 
     session_ = Move(made.Value());
+    auto screen = UniquePtr<TryoutGameScreen>::TryMake(allocator_, allocator_, screenArgs_);
+    if (!screen) {
+        Log::Error(LogEditorFramework, "The Tryout game view could not be made ({Error})",
+                   ErrorCodeName(screen.Error()));
+        ReleaseSession();
+        NotifyStartFailed(screen.Error());
+        return;
+    }
+
+    screen_ = Move(screen.Value());
     TryoutStartArgs args;
+    args.hooks = screen_.Get();
     args.modules = &modules_;
     // Tryout 설정 문맥이다(STD218 — 없으면 null, CVar·프로젝트 설정 기본값으로 돈다).
     args.settings = tryoutContext;
@@ -647,6 +676,14 @@ void ShellTryout::StartSession() noexcept {
     tryoutSettings_.Run([this, scripts]() noexcept {
         sparksReload_.OnSessionStarted(*session_, scripts);
         sessionExtensions_.NotifyStarted(*session_->GetEngine());
+        if (auto opened = screen_->Open(); !opened) {
+            Log::Error(LogEditorFramework,
+                       "The Tryout game view could not be opened ({Error}); the game runs without "
+                       "a view",
+                       ErrorCodeName(opened.Error()));
+        }
+
+        screen_->Update(*session_->Client());
     });
 }
 
@@ -663,6 +700,11 @@ Result<void> ShellTryout::CollectSubsystems(const ShellTryoutSparks& sparks) noe
         if (added) {
             added = engineSubsystems_.TryPushBack(GameFeatureSubsystem::Type());
         }
+    }
+
+    // 게임 World의 장면은 셸 연결로 그린다(53.2절 STD353 — 연결은 게임 화면의 hook이 붙인다).
+    if (added && screenArgs_.scenes != nullptr && screenArgs_.scenes->IsSceneConnected()) {
+        added = engineSubsystems_.TryPushBack(RenderSceneEngineSubsystemType());
     }
 
     // 저장은 프로젝트의 Saved/SaveGames에 쓴다(SaveGame SV-D8). 설정 문맥이 필수다.
@@ -761,7 +803,9 @@ void ShellTryout::ReleaseSession() noexcept {
     // 열린 재시작 알림은 끝난 세션의 것이다(S2).
     sparksReload_.OnSessionEnded();
     CloseRestartNotice();
+    CloseScreen();
     session_.Reset();
+    screen_.Reset();
     start_.Reset();
     sessionExtensions_.Clear();
     tryoutSettings_.Release();

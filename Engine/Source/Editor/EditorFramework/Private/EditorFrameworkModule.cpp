@@ -73,6 +73,7 @@
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Rendering/ShellTexturePreview.h>
 #include <EditorFramework/Shell/LevelViewportKeys.h>
+#include <EditorFramework/Shell/TryoutViewports.h>
 #include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellHostProfile.h>
@@ -378,10 +379,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             : ShellTryoutScripts{.projectDirectory = projectDirectory,
                                  .projectName = args.projectName,
                                  .configuration = args.buildConfiguration};
+    // 게임 화면을 끼울 자리다(53.2절 STD352 — 패널과 Tryout이 함께 쓰므로 둘보다 먼저 만든다).
+    TryoutViewports tryoutViewports(allocator);
     ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings,
                        assets.Session().Layout(), plugins, &assetSource,
                        {args.bootTryoutSettings, args.bootTryoutState}, extensions, tryoutScripts,
                        args.previewTextService);
+    tryout.SetScreen(&scenes, &tryoutViewports);
     // 기능 모듈이 도는 세션에 닿는 길이다. 확장을 놓으면 이것으로 세션을 먼저 끝낸다.
     extensions.AttachTryout(&tryout);
     ROCKS_ON_SCOPE_EXIT {
@@ -626,6 +630,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .scenes = &scenes,
                                        .startupProject = &startup,
                                        .levelKeys = &levelKeys,
+                                       .tryoutViewports = &tryoutViewports,
                                        .thumbnails = &thumbnails.Service()});
     // 에셋 편집기 host다(33장 STD150·MaterialEditor 5.7절 — 여는 함수가 없는 종류의 대체 여는 쪽,
     // 등록 편집기 또는 기본 공장). 에셋 편집 세션 뒤에 만들어 먼저 부순다. 창 집합에는 주 창을 만든

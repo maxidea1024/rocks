@@ -1,0 +1,183 @@
+#include "TryoutGameScreen.h"
+
+#include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Rendering/EditorViewSettings.h>
+#include <EditorFramework/Rendering/SceneViewRegistry.h>
+#include <EditorFramework/Rendering/ShellSceneRendering.h>
+#include <EditorFramework/Shell/TryoutViewports.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+#include <Gameplay/GameInstance.generated.h>
+#include <Gameplay/GameInstanceClient.h>
+#include <World/World.h>
+#include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
+
+// Tryout 세션 하나의 게임 화면이다(Docs/Design/RocksStrata 53.3·53.4절).
+namespace rocks::editor {
+
+TryoutGameScreen::TryoutGameScreen(Allocator& allocator, const TryoutGameScreenArgs& args) noexcept
+    : allocator_(allocator), args_(args),
+      views_(args.views != nullptr ? args.views
+                                   : (args.scenes != nullptr ? &args.scenes->Views() : nullptr)),
+      postLayers_(allocator) {
+}
+
+TryoutGameScreen::~TryoutGameScreen() noexcept {
+    Close();
+}
+
+Result<void> TryoutGameScreen::OnSubsystemsReady(Engine& engine) noexcept {
+    auto* rendering = engine.GetSubsystem<RenderSceneEngineSubsystem>();
+    if (rendering != nullptr && args_.scenes != nullptr) {
+        rendering->Attach(args_.scenes->SceneConnection());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TryoutGameScreen::Open() noexcept {
+    if (view_) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    auto view = SharedPtr<TryoutGameView>::TryMake(allocator_, allocator_, args_.scenes);
+    if (!view) {
+        return Result<void>::Failure(view.Error());
+    }
+
+    view_ = Move(view.Value());
+    if (args_.viewports != nullptr) {
+        args_.viewports->Show(view_);
+    }
+
+    return Result<void>::Success();
+}
+
+void TryoutGameScreen::Close() noexcept {
+    FollowWorld(nullptr);
+    if (view_ && args_.viewports != nullptr) {
+        args_.viewports->Hide();
+    }
+
+    view_.Reset();
+    postLayers_.Clear();
+    hasCamera_ = false;
+}
+
+void TryoutGameScreen::Update(GameInstanceClient& client) noexcept {
+    if (!view_) {
+        return;
+    }
+
+    World* world = nullptr;
+    (void)client.WithInstance(
+        [&world](GameInstance& instance) noexcept { world = instance.CurrentWorld(); });
+    FollowWorld(world);
+    ReadCamera(client);
+}
+
+void TryoutGameScreen::FollowWorld(World* world) noexcept {
+    const ContextId context = world != nullptr ? world->Access().context : ContextId{};
+    if (world == world_ && context == worldContext_) {
+        return;
+    }
+
+    // 앞 World는 이미 부서졌을 수 있다(등록부는 주소만 견준다).
+    registration_.Reset();
+    world_ = world;
+    worldContext_ = context;
+    cutPending_ = true;
+    if (view_) {
+        view_->DropImage();
+    }
+
+    if (world == nullptr || views_ == nullptr) {
+        return;
+    }
+
+    auto added = views_->Add(*world, *this);
+    if (!added) {
+        Log::Error(LogEditorFramework,
+                   "The Tryout game view could not join the scene views; it shows no scene "
+                   "({Error})",
+                   ErrorCodeName(added.Error()));
+        return;
+    }
+
+    registration_ = Move(added.Value());
+}
+
+void TryoutGameScreen::ReadCamera(GameInstanceClient& client) noexcept {
+    const Result<bool> found = FindPlayerCamera(client, camera_, &postLayers_);
+    // 오류는 카메라를 찾은 뒤 후처리 층을 담지 못한 것이다.
+    hasCamera_ = !found || found.Value();
+    const ErrorCode error = found ? ErrorCode::None : found.Error();
+    if (error != reportedCameraError_) {
+        reportedCameraError_ = error;
+        if (error != ErrorCode::None) {
+            Log::Error(LogEditorFramework,
+                       "The Tryout camera post process layers could not be collected ({Error}); "
+                       "the game view draws without them",
+                       ErrorCodeName(error));
+        }
+    }
+
+    cutPending_ = cutPending_ || (hasCamera_ && camera_.view.cameraCut);
+}
+
+bool TryoutGameScreen::FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept {
+    if (!view_ || !hasCamera_) {
+        return false;
+    }
+
+    const IntVec2 size = view_->PixelSize();
+    const render::RenderHandle target = view_->TargetHandle();
+    if (target.IsNull()) {
+        return false;
+    }
+
+    FillEditorViewSettings(view);
+    view.id = id;
+    view.editorView = false;
+    // 게임 화면은 매 프레임 이어서 갱신되므로 motion blur를 그린다(Docs/Design/Renderer 51.6.2절).
+    view.realtimeUpdate = true;
+    view.motionBlur = true;
+    view.cameraLocation = camera_.view.location;
+    view.cameraRotation = camera_.view.rotation;
+    view.horizontalFov = math::DegreesToRadians(camera_.view.fov);
+    if (camera_.view.perspectiveNearClipPlane > 0.0) {
+        view.nearPlane = camera_.view.perspectiveNearClipPlane;
+    }
+
+    view.lodDistanceFactor = camera_.lodDistanceFactor;
+    view.fade.overlayColor[0] = camera_.fade.r;
+    view.fade.overlayColor[1] = camera_.fade.g;
+    view.fade.overlayColor[2] = camera_.fade.b;
+    view.fade.overlayColor[3] = camera_.fade.a;
+    view.renderSize = size;
+    view.bufferSize = size;
+    view.outputTarget = render::RenderTextureRef{target.slot};
+    view.outputTargetSize = size;
+    view.frameIndex = frameIndex_++;
+    view.cut = cutPending_;
+    return true;
+}
+
+Span<const PostProcessLayer> TryoutGameScreen::CameraPostProcessLayers() const noexcept {
+    return postLayers_.View();
+}
+
+void TryoutGameScreen::OnSceneViewDrawn() noexcept {
+    cutPending_ = false;
+    if (view_) {
+        view_->NoteDrawn();
+    }
+}
+
+void TryoutGameScreen::OnSceneChanged() noexcept {
+    // 게임 화면은 프레임마다 그린다.
+}
+
+} // namespace rocks::editor

@@ -59,7 +59,7 @@ TryoutViewports ── TryoutViewportSlot(레벨 viewport 패널)
 
 - 렌더러 설정은 `FillEditorViewSettings`, 카메라는 `FindPlayerCamera`다. 화각은 수평이고 가까운 평면은 10cm다.
 - `editorView`는 거짓, `realtimeUpdate`와 `motionBlur`는 참이다. 카메라 fade와 거리 배율을 싣는다. `cameraCut`이면 view도 cut이다.
-- 카메라 후처리 층은 공급자가 등록부에 준다(`SceneViewProvider::CollectPostProcessLayers`). 등록부가 World 볼륨 뒤에 섞는다.
+- 카메라 후처리 층은 공급자가 등록부에 준다(`SceneViewProvider::CameraPostProcessLayers`). 등록부가 World 볼륨 뒤에 섞는다.
 - 카메라가 없는 동안(플레이어가 아직 없음)에는 view를 내지 않고 검은 화면을 둔다.
 - 일시 정지 중에도 그린다. 게임 시간은 멈춰 있고 화면은 같다.
 - 렌더러 CVar는 셸 문맥의 값이다. 장면 프레임 하나에 편집 World와 Tryout World가 함께 실리기 때문이다. Tryout에서 바꾼 `render.*` 값은 화면에 닿지 않는다(한계).

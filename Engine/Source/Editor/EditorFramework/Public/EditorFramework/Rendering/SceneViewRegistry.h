@@ -67,7 +67,7 @@ public:
     // 내용 대기 중인 등록(Add 뒤 아직 cut 프레임이 받아들여지지 않음)의 view는 로드가 없으면
     // cut을 켠다(37.16절 STD236 — 공급자가 켠 cut은 그대로). 질의는 대기 중인 등록이 있을 때만
     // 호출마다 한 번 부른다.
-    // 채운 view마다 프로젝트 후처리 기본값과 그 카메라 위치의 후처리 볼륨을
+    // 채운 view마다 프로젝트 후처리 기본값과 그 카메라 위치의 후처리 볼륨, 공급자의 카메라 층을
     // 싣는다(Renderer 51.9.4절 — UE 레벨 에디터처럼 Realtime과 관계없다). 섞지 못하면 원인이 바뀔
     // 때 한 번 Error를 남기고 그 view는 볼륨 없이 그린다.
     uint32 FillViews(World& world, Span<render::ViewDesc> out) noexcept;
@@ -133,8 +133,9 @@ public:
 private:
     friend class SceneViewRegistration;
 
-    // view에 world의 후처리를 싣는다.
-    void ApplyPostProcess(World& world, render::ViewDesc& view) noexcept;
+    // view에 world의 후처리와 카메라 층(layers)을 싣는다.
+    void ApplyPostProcess(World& world, Span<const PostProcessLayer> layers,
+                          render::ViewDesc& view) noexcept;
 
     struct Entry {
         World* world = nullptr;

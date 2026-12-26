@@ -58,9 +58,10 @@ void SceneViewRegistry::SetContentLoadingQuery(ContentLoadingQuery query, void* 
     contentLoadingUser_ = user;
 }
 
-void SceneViewRegistry::ApplyPostProcess(World& world, render::ViewDesc& view) noexcept {
+void SceneViewRegistry::ApplyPostProcess(World& world, Span<const PostProcessLayer> layers,
+                                         render::ViewDesc& view) noexcept {
     const Result<uint32> applied =
-        ApplyWorldPostProcessToView(world, order_.GetAllocator(), {}, view);
+        ApplyWorldPostProcessToView(world, order_.GetAllocator(), layers, view);
     const ErrorCode error = applied ? ErrorCode::None : applied.Error();
     if (error == postProcessError_) {
         return;
@@ -103,7 +104,7 @@ uint32 SceneViewRegistry::FillViews(World& world, Span<render::ViewDesc> out) no
             continue;
         }
 
-        ApplyPostProcess(world, out[filled]);
+        ApplyPostProcess(world, entry.provider->CameraPostProcessLayers(), out[filled]);
         if (entry.awaitingContent) {
             if (!loadingAsked) {
                 loadingAsked = true;
