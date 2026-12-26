@@ -45,6 +45,9 @@ public:
     // 반대 값을 넣는다. 다음 Sync에 적용된다. Sync 전에 다시 부르면 넣은 값의 반대다. 거부되면
     // Warning이고 값은 그대로다.
     void Toggle() noexcept;
+    // 켜거나 끈다(Show ▸ Use Defaults는 끈다). 이미 그 값이면(넣은 값 포함) 할 일이 없다. 나머지는
+    // Toggle과 같다.
+    void SetShown(bool shown) noexcept;
     // 지난 Attach나 HasChanged 뒤에 값이 바뀌었는가다(설정 Sync 알림에서 부른다).
     bool HasChanged() noexcept;
 

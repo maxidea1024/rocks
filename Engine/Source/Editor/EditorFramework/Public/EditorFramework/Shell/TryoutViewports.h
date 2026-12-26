@@ -4,6 +4,12 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 
+namespace rocks::render {
+
+struct ViewDesc;
+
+} // namespace rocks::render
+
 namespace rocks::ui {
 
 class Element;
@@ -17,11 +23,19 @@ namespace rocks::editor {
 // TryoutViewports에 등록한다. 편집 화면은 숨기기만 하고 버리지 않는다. 셸 UI 스레드에서 부른다.
 class TryoutViewportSlot {
 public:
-    // 편집 화면 자리에 view를 보인다. 실패하면 편집 화면이 그대로다. 오류: 요소를 붙이지 못함.
-    virtual Result<void> ShowTryoutView(const SharedPtr<ui::Element>& view) noexcept = 0;
+    // 편집 화면 자리에 view를 보인다. toolBarHint는 자리의 툴바에 둘 마우스 안내다(null이면 없음 —
+    // 툴바가 없는 자리는 무시한다, 보이기는 안내가 스스로 정한다). 실패하면 편집 화면이 그대로다.
+    // 오류: 요소를 붙이지 못함.
+    virtual Result<void> ShowTryoutView(const SharedPtr<ui::Element>& view,
+                                        const SharedPtr<ui::Element>& toolBarHint) noexcept = 0;
 
     // 보이던 view를 떼고 편집 화면으로 돌아간다. ShowTryoutView가 성공한 뒤에만 한 번 부른다.
     virtual void HideTryoutView() noexcept = 0;
+
+    // 보이는 동안 프레임마다 다 채운 게임 view를 자리의 표시 값(보기 모드, 표시 항목)으로 고친다.
+    // 카메라, 크기, 출력은 바꾸지 않는다. 기본은 그대로 둔다.
+    virtual void AdjustTryoutView(render::ViewDesc&) noexcept {
+    }
 
 protected:
     ~TryoutViewportSlot() = default;
@@ -60,11 +74,14 @@ public:
     void SetCurrent(TryoutViewportSlot& slot) noexcept;
 
     // 지금 자리에 view를 보인다. 앞 화면이 있으면 먼저 뗀다. 자리가 없거나 붙이지 못하면(원인
-    // Warning) 맡아 두기만 한다. view가 비면 Hide와 같다.
-    void Show(SharedPtr<ui::Element> view) noexcept;
+    // Warning) 맡아 두기만 한다. view가 비면 Hide와 같다. toolBarHint는 ShowTryoutView의 것이다.
+    void Show(SharedPtr<ui::Element> view, SharedPtr<ui::Element> toolBarHint = {}) noexcept;
 
     // 화면을 떼고 놓는다(없으면 무동작).
     void Hide() noexcept;
+
+    // 화면을 보이는 자리의 표시 값을 view에 넣는다(AdjustTryoutView). 보이지 않으면 무동작이다.
+    void AdjustView(render::ViewDesc& view) const noexcept;
 
     // 화면이 지금 어느 자리에 보이는지다.
     bool IsShown() const noexcept {
@@ -90,6 +107,7 @@ private:
     TryoutViewportSlot* current_ = nullptr;
     TryoutViewportSlot* shownIn_ = nullptr;
     SharedPtr<ui::Element> view_;
+    SharedPtr<ui::Element> toolBarHint_;
 };
 
 } // namespace rocks::editor

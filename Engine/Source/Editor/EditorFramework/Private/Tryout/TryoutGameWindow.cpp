@@ -293,7 +293,8 @@ void TryoutGameWindow::FitContent() noexcept {
     }
 }
 
-Result<void> TryoutGameWindow::ShowTryoutView(const SharedPtr<ui::Element>& view) noexcept {
+Result<void> TryoutGameWindow::ShowTryoutView(const SharedPtr<ui::Element>& view,
+                                              const SharedPtr<ui::Element>&) noexcept {
     if (auto added = content_->TryAddChild(view); !added) {
         return added;
     }

@@ -7,6 +7,7 @@
 #include <Core/Optional.h>
 #include <EditorFramework/Rendering/SceneViewTarget.h>
 #include <EditorViewport/EditorViewportCamera.h>
+#include <EditorViewport/EditorViewportDisplay.h>
 #include <EditorViewport/EditorViewportExposure.h>
 #include <EditorViewport/EditorViewportInteraction.h>
 #include <EditorViewport/EditorViewportNavigation.h>
@@ -52,7 +53,8 @@ class ShellSceneRendering;
 //       [this](bool realtime) noexcept { SaveRealtime(realtime); }));
 //   ...view 공급자 안에서:
 //   if (view->FillView(desc, id, true)) { ...보낸다... }
-class ROCKS_EDITORVIEWPORT_API EditorViewportView final : public ui::Element {
+class ROCKS_EDITORVIEWPORT_API EditorViewportView final : public ui::Element,
+                                                          public EditorViewportDisplay {
     ROCKS_UI_ELEMENT(EditorViewportView, Element)
 
 public:
@@ -104,20 +106,31 @@ public:
 
     // 지금 보기 종류의 보기 모드다(원근·직교가 따로 기억한다 — UE PerspViewModeIndex·
     // OrthoViewModeIndex, 기본 둘 다 Lit).
-    render::RenderViewMode ViewMode() const noexcept;
+    render::RenderViewMode ViewMode() const noexcept override;
     // 지금 보기 종류의 보기 모드를 바꾼다(같으면 아무 일도 없다). 값이 렌더러 보기 모드 밖이면
     // InvalidArgument(바꾸지 않는다). 바뀌면 다시 그리고 바뀜 처리기를 부른다.
     // 시각화를 보이고 있었으면 그것도 끈다.
-    Result<void> SetViewMode(render::RenderViewMode mode) noexcept;
+    Result<void> SetViewMode(render::RenderViewMode mode) noexcept override;
 
     // 지금 보기 종류가 장면 대신 보이는 시각화다(Docs/Design/Polyte 6.5.4절 — 원근·직교가 따로
     // 기억한다, 기본 없음).
-    const EditorViewportVisualization& Visualization() const noexcept;
+    const EditorViewportVisualization& Visualization() const noexcept override;
     // 지금 보기 종류의 시각화를 바꾼다(같으면 아무 일도 없다). 시각화는 조명한 장면 위에 그리므로
     // 보기 모드가 Lit이 된다(UE VMI_VisualizeNanite도 보기 모드 하나다). 없음을 주면 보기 모드는
     // 그대로다. 메뉴에 없는 값이면 InvalidArgument(바꾸지 않는다). 바뀌면 다시 그리고 바뀜 처리기를
     // 부른다.
-    Result<void> SetVisualization(const EditorViewportVisualization& visualization) noexcept;
+    Result<void>
+    SetVisualization(const EditorViewportVisualization& visualization) noexcept override;
+
+    // 표시 항목이다(37.20절 — 원근과 직교가 함께 쓴다, 저장하지 않는다). 편집 view만 따른다.
+    const EditorViewportShowFlags& ShowFlags() const noexcept override {
+        return showFlags_;
+    }
+
+    // 표시 항목을 바꾼다(같으면 아무 일도 없다). 바뀌면 다시 그리고 바뀜 처리기를 부른다.
+    void SetShowFlags(const EditorViewportShowFlags& flags) noexcept override;
+    // 표시 항목과 바닥 격자를 기본값으로 돌린다.
+    void UseDefaultShowFlags() noexcept override;
 
     // 노출 덮어쓰기다(렌더러 51.4.6절 PP1f5 — UE FEditorViewportClient::ExposureSettings, 기본 게임
     // 설정). 저장은 레벨 viewport가 한다.
@@ -266,6 +279,15 @@ private:
     void ReleaseInteractionKeys(uint32 user) noexcept;
     // hook이 받은 누름을 잃음으로 끝낸다(없으면 아무 일도 없다).
     void LoseInteractionPress() noexcept;
+    // 지금 보기 종류의 보기 모드와 시각화다.
+    EditorViewportDisplayMode& DisplayMode() noexcept {
+        return navigation_.Camera().IsPerspective() ? perspectiveMode_ : orthoMode_;
+    }
+
+    const EditorViewportDisplayMode& DisplayMode() const noexcept {
+        return navigation_.Camera().IsPerspective() ? perspectiveMode_ : orthoMode_;
+    }
+
     void UpdateTimer() noexcept;
     void OnFrame(double delta) noexcept;
     // 지난번에 알린 뒤 카메라가 바뀌었으면 알린다.
@@ -282,11 +304,10 @@ private:
     ViewChangedHandler onCameraChanged_{};
     // 마지막으로 알린 카메라의 Revision이다.
     uint64 notifiedCamera_ = 0;
-    // 원근·직교 보기 모드다.
-    render::RenderViewMode perspectiveViewMode_ = render::RenderViewMode::Lit;
-    render::RenderViewMode orthoViewMode_ = render::RenderViewMode::Lit;
-    EditorViewportVisualization perspectiveVisualization_{};
-    EditorViewportVisualization orthoVisualization_{};
+    // 원근과 직교의 보기 모드와 시각화다.
+    EditorViewportDisplayMode perspectiveMode_{};
+    EditorViewportDisplayMode orthoMode_{};
+    EditorViewportShowFlags showFlags_ = EditorViewportShowFlags::EditorDefaults();
     EditorViewportExposure exposure_{};
     SharedPtr<ui::UiTimer> timer_{};
     SceneViewTarget target_;

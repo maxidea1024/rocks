@@ -356,6 +356,13 @@ TEST(LevelNavigationDisplay_TogglesTheVariable) {
     CHECK(!display.IsShown());
     CHECK(!display.HasChanged());
 
+    // 끄기는 Sync 전에 누른 켜기도 거둔다. 이미 꺼져 있으면 그대로다.
+    display.SetShown(false);
+    display.Toggle();
+    display.SetShown(false);
+    REQUIRE(fixture.config->Sync());
+    CHECK(!display.IsShown());
+
     // 다른 viewport가 바꿔도 안다.
     editor::LevelNavigationDisplay other(fixture.allocator);
     other.Attach(fixture.config.Get());

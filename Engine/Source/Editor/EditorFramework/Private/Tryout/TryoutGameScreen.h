@@ -4,6 +4,7 @@
 #include "TryoutGameUi.h"
 #include "TryoutGameView.h"
 #include "TryoutMouseHint.h"
+#include "TryoutMouseLabel.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
@@ -103,6 +104,12 @@ public:
         return hint_.Get();
     }
 
+    // viewport 툴바의 마우스 안내다(두지 않았으면 null — self-test·시험). 게임이 마우스를 잡은
+    // 동안만 보인다.
+    const TryoutMouseLabel* ToolBarHint() const noexcept {
+        return toolBarHint_.Get();
+    }
+
     TryoutGameInput& Input() noexcept {
         return input_;
     }
@@ -125,6 +132,8 @@ private:
 
     // 자리에 끼울 요소를 만든다: 안내 글이 있으면 화면과 글을 겹친 것, 없으면 화면이다.
     Result<SharedPtr<ui::Element>> MakeContent() noexcept;
+    // viewport 툴바의 마우스 안내를 만든다. 실패하면 Warning 뒤 없이 간다.
+    void MakeToolBarHint() noexcept;
     // world에 view를 건다(이미 건 World면 무동작, null이면 떼기만 한다).
     void FollowWorld(World* world) noexcept;
     void ReadCamera(GameInstanceClient& client) noexcept;
@@ -134,6 +143,7 @@ private:
     SceneViewRegistry* views_ = nullptr;
     SharedPtr<TryoutGameView> view_;
     SharedPtr<TryoutMouseHint> hint_;
+    SharedPtr<TryoutMouseLabel> toolBarHint_;
     TryoutGameInput input_;
     TryoutGameUi ui_;
     SceneViewRegistration registration_;

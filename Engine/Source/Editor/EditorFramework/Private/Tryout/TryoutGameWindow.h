@@ -109,7 +109,8 @@ private:
         Shown
     };
 
-    Result<void> ShowTryoutView(const SharedPtr<ui::Element>& view) noexcept override;
+    Result<void> ShowTryoutView(const SharedPtr<ui::Element>& view,
+                                const SharedPtr<ui::Element>& toolBarHint) noexcept override;
     void HideTryoutView() noexcept override;
 
     Result<UniquePtr<platform::Window>> MakeWindow(const Args& args) noexcept;

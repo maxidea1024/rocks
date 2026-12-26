@@ -230,6 +230,23 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
 
     transition_ = Move(transition.Value());
     toolBarHost_ = Move(host.Value());
+    auto tryoutBar = SharedPtr<LevelViewportTryoutBar>::TryMake(allocator_, allocator_);
+    if (!tryoutBar) {
+        return Result<void>::Failure(tryoutBar.Error());
+    }
+
+    if (auto ready = tryoutBar.Value()->Initialize({.shaper = shaper_,
+                                                    .commands = args_.commands,
+                                                    .menus = args_.menus,
+                                                    .menuContext = {.levels = &session_,
+                                                                    .settings = args_.settings,
+                                                                    .tryout = args_.tryout,
+                                                                    .assets = args_.assets}});
+        !ready) {
+        return ready;
+    }
+
+    tryoutBar_ = Move(tryoutBar.Value());
     hint_ = Move(hint.Value());
     hint_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     hint_->SetVisibility(ui::Visibility::Collapsed);
@@ -323,6 +340,10 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
         built = TryAddChild(toolBarHost_);
     }
 
+    if (built) {
+        built = TryAddChild(tryoutBar_);
+    }
+
     // 맨 앞이다. 게임 화면은 이 앞에 끼운다(ShowTryoutView).
     if (built) {
         built = TryAddChild(transition_);
@@ -365,12 +386,15 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     return Result<void>::Success();
 }
 
-Result<void> LevelViewportPanel::ShowTryoutView(const SharedPtr<ui::Element>& view) noexcept {
+Result<void>
+LevelViewportPanel::ShowTryoutView(const SharedPtr<ui::Element>& view,
+                                   const SharedPtr<ui::Element>& toolBarHint) noexcept {
     if (auto added = TryInsertChild(ChildCount() - 1, view); !added) {
         return added;
     }
 
     tryoutView_ = view;
+    tryoutBar_->Open(toolBarHint);
     SetEditViewShown(false);
     transition_->Play(LevelViewportTransitionKind::StartingTryout);
     return Result<void>::Success();
@@ -379,8 +403,13 @@ Result<void> LevelViewportPanel::ShowTryoutView(const SharedPtr<ui::Element>& vi
 void LevelViewportPanel::HideTryoutView() noexcept {
     (void)RemoveChild(*tryoutView_);
     tryoutView_.Reset();
+    tryoutBar_->Close();
     SetEditViewShown(true);
     transition_->Play(LevelViewportTransitionKind::ReturningToEditor);
+}
+
+void LevelViewportPanel::AdjustTryoutView(render::ViewDesc& view) noexcept {
+    tryoutBar_->Apply(view);
 }
 
 void LevelViewportPanel::SetEditViewShown(bool shown) noexcept {
@@ -393,8 +422,7 @@ void LevelViewportPanel::SetEditViewShown(bool shown) noexcept {
 
     const ui::Visibility visibility = shown ? ui::Visibility::Visible : ui::Visibility::Collapsed;
     viewport_->SetVisibility(visibility);
-    // 편집 툴바는 숨은 화면의 카메라·gizmo·보기를 바꾼다. 게임 화면의 툴바는 ST10e4다(UE
-    // BuildPIEViewportToolbar).
+    // 편집 툴바는 숨은 화면의 카메라·gizmo·보기를 바꾼다. 게임 화면에는 tryoutBar_가 선다.
     toolBarHost_->SetVisibility(visibility);
     debugTexts_.Layer()->SetVisibility(shown ? ui::Visibility::HitTestInvisible
                                              : ui::Visibility::Collapsed);
@@ -513,7 +541,9 @@ bool LevelViewportPanel::CanFrameSelection() const noexcept {
 
 Vec2 LevelViewportPanel::ComputeDesiredSize(float) const noexcept {
     // 독 칸이 크기를 정한다(viewport는 바라는 크기가 없다 — UE SViewport 기본).
-    return toolBarHost_ ? Vec2{0.0f, toolBarHost_->GetDesiredSize().y} : Vec2{};
+    const ui::Element* bar =
+        tryoutView_ ? static_cast<const ui::Element*>(tryoutBar_.Get()) : toolBarHost_.Get();
+    return bar != nullptr ? Vec2{0.0f, bar->GetDesiredSize().y} : Vec2{};
 }
 
 Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept {
@@ -545,14 +575,15 @@ Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept 
     // 장면 연결은 서비스가 정한다(ST9b4) — 배치마다 안내 글을 맞춘다.
     UpdateHint();
     const float width = geometry.size.x;
-    const bool barShown = toolBarHost_->GetVisibility() != ui::Visibility::Collapsed;
-    const float barHeight = barShown ? toolBarHost_->GetDesiredSize().y : 0.0f;
+    ui::Element& row = tryoutView_ ? static_cast<ui::Element&>(*tryoutBar_) : *toolBarHost_;
+    const bool barShown = row.GetVisibility() != ui::Visibility::Collapsed;
+    const float barHeight = barShown ? row.GetDesiredSize().y : 0.0f;
     const float bar = barHeight < geometry.size.y ? barHeight : geometry.size.y;
     const float below = geometry.size.y - bar;
     // 세로 상자다(UE SEditorViewport 새 툴바 — 툴바 줄 + viewport 칸).
     Result<void> arranged = Result<void>::Success();
     if (barShown) {
-        arranged = toolBarHost_->ArrangeIfNeeded(
+        arranged = row.ArrangeIfNeeded(
             geometry.MakeChild({width, bar}, LevelViewportOffset(0, 0), {}, {}));
     }
 
@@ -868,6 +899,18 @@ Result<void> LevelViewportPanel::BuildCommands() noexcept {
     LevelViewportPanel* self = this;
     // 보기 명령은 에셋 미리보기와 같다(48.4절 4).
     Result<void> mapped = MapEditorViewportViewCommands(*list.Value(), *viewport_);
+    if (mapped) {
+        // 레벨 viewport의 Show 메뉴에는 Navigation이 더 있다(37.19절). 처음 값은 꺼짐이다.
+        list.Value()->Unmap(EditorViewportUseDefaultShowFlagsCommand);
+        mapped = list.Value()->Map(EditorViewportUseDefaultShowFlagsCommand,
+                                   {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                                        self->viewport_->UseDefaultShowFlags();
+                                        if (self->navigationDisplay_.IsAvailable()) {
+                                            self->navigationDisplay_.SetShown(false);
+                                        }
+                                    })});
+    }
+
     if (mapped) {
         mapped = list.Value()->Map(EditorViewportFrameSelectedCommand,
                                    {.execute = Delegate<void()>::CreateLambda(

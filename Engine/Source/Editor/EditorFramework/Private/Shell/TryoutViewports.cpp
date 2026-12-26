@@ -71,9 +71,11 @@ void TryoutViewports::SetCurrent(TryoutViewportSlot& slot) noexcept {
     }
 }
 
-void TryoutViewports::Show(SharedPtr<ui::Element> view) noexcept {
+void TryoutViewports::Show(SharedPtr<ui::Element> view,
+                           SharedPtr<ui::Element> toolBarHint) noexcept {
     Hide();
     view_ = Move(view);
+    toolBarHint_ = Move(toolBarHint);
     Place();
 }
 
@@ -84,6 +86,13 @@ void TryoutViewports::Hide() noexcept {
     }
 
     view_.Reset();
+    toolBarHint_.Reset();
+}
+
+void TryoutViewports::AdjustView(render::ViewDesc& view) const noexcept {
+    if (shownIn_ != nullptr) {
+        shownIn_->AdjustTryoutView(view);
+    }
 }
 
 void TryoutViewports::Place() noexcept {
@@ -91,7 +100,7 @@ void TryoutViewports::Place() noexcept {
         return;
     }
 
-    if (auto shown = current_->ShowTryoutView(view_); !shown) {
+    if (auto shown = current_->ShowTryoutView(view_, toolBarHint_); !shown) {
         Log::Warning(LogEditorFramework,
                      "The Tryout game view could not be shown in the level viewport ({Error})",
                      ErrorCodeName(shown.Error()));

@@ -146,6 +146,11 @@ inline constexpr TextLiteral EditorViewportGridLabelText =
     Loc("EditorViewport.Commands.ToggleGrid", "Grid");
 inline constexpr TextLiteral EditorViewportGridDescriptionText =
     Loc("EditorViewport.Commands.ToggleGridToolTip", "Show Grid");
+// 표시 항목을 기본값으로 돌리는 글과 툴팁이다(UE UseDefaultShowFlags — 단축키 없음).
+inline constexpr TextLiteral EditorViewportUseDefaultShowFlagsLabelText =
+    Loc("EditorViewport.Commands.UseDefaultShowFlags", "Use Defaults");
+inline constexpr TextLiteral EditorViewportUseDefaultShowFlagsDescriptionText =
+    Loc("EditorViewport.Commands.UseDefaultShowFlagsToolTip", "Resets all show flags to default");
 // 노출 토글 글·툴팁이다(UE ToggleInGameExposure — 단축키 없음).
 inline constexpr TextLiteral EditorViewportGameExposureLabelText =
     Loc("EditorViewport.Commands.ToggleInGameExposure", "Game Settings");
@@ -254,7 +259,7 @@ inline constexpr EditorViewportGizmoSpaceCommand EditorViewportGizmoSpaceCommand
 
 // 명령 수다(보기 종류 일곱 + 보기 모드 여섯 + Realtime + Frame Selected + Grid + 노출 + gizmo 모드
 // 넷 + 모드 차례 + 좌표계 차례 + 좌표계 셋 + 미리보기 바닥·배경).
-inline constexpr uint32 EditorViewportCommandCount = 31;
+inline constexpr uint32 EditorViewportCommandCount = 32;
 
 // set에 명령 서른하나를 정의한다(이미 정의된 id는 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
 // ui::CommandSet::Add의 것이다.

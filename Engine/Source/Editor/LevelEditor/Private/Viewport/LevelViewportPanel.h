@@ -5,6 +5,7 @@
 #include "LevelViewportDebugTexts.h"
 #include "LevelViewportPicking.h"
 #include "LevelViewportToolbarContext.h"
+#include "LevelViewportTryoutBar.h"
 
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
@@ -105,7 +106,7 @@ struct LevelViewportPanelArgs {
 // EditorViewportLayout). 바뀌면 저장한다(STD203). 노출 덮어쓰기(렌더러 51.4.6절 PP1f5)도 같은
 // 자리에 저장한다.
 //
-// Tryout: 게임 화면의 자리다(53장). 도는 동안 툴바 아래에 게임 화면만 보이고 편집 화면은 숨는다.
+// Tryout: 게임 화면의 자리다(53장). 도는 동안 게임용 툴바와 게임 화면만 보이고 편집 화면은 숨는다.
 // 끝나면 카메라·보기 모드가 그대로인 편집 화면으로 돌아온다.
 //
 // 사용 예(LevelEditor 패널 내용 함수):
@@ -213,6 +214,11 @@ public:
         return static_cast<bool>(tryoutView_);
     }
 
+    // Tryout 동안의 툴바 줄이다(Initialize 뒤 늘 있다 — 시험·self-check).
+    LevelViewportTryoutBar* TryoutBar() noexcept {
+        return tryoutBar_.Get();
+    }
+
     // 게임 화면과 편집 화면이 바뀔 때의 테두리다(시험·self-test).
     const LevelViewportTransition* Transition() const noexcept {
         return transition_.Get();
@@ -260,8 +266,10 @@ private:
     // viewport 클릭·사각형을 picking 대기열에 넣는다(42.9절 2·3 — 실패는 Warning).
     void RequestClickPick(const EditorViewportClick& click) noexcept;
     void RequestMarqueePick(const EditorViewportMarquee& marquee) noexcept;
-    Result<void> ShowTryoutView(const SharedPtr<ui::Element>& view) noexcept override;
+    Result<void> ShowTryoutView(const SharedPtr<ui::Element>& view,
+                                const SharedPtr<ui::Element>& toolBarHint) noexcept override;
     void HideTryoutView() noexcept override;
+    void AdjustTryoutView(render::ViewDesc& view) noexcept override;
     // 편집 화면(viewport·글자·가이드)을 보이거나 숨긴다.
     void SetEditViewShown(bool shown) noexcept;
 
@@ -328,6 +336,8 @@ private:
     LevelViewportDebugTexts debugTexts_;
     LevelNavigationDisplay navigationDisplay_;
     SharedPtr<ui::Overlay> toolBarHost_;
+    // Tryout 동안 위 자리에 보이는 툴바 줄이다(53.5d절).
+    SharedPtr<LevelViewportTryoutBar> tryoutBar_;
     // 끼운 Tryout 게임 화면이다(없으면 null — 편집 화면이 보인다).
     SharedPtr<ui::Element> tryoutView_;
     // 화면이 바뀐 것을 알리는 테두리다(53.5b절). 게임 화면보다 앞에 그린다.

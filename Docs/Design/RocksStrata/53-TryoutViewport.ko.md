@@ -1,6 +1,6 @@
 # Rocks Strata — 53. Tryout 게임 화면(ST10e 상세 설계)
 
-개정 8(2026-12-27 — ST10e4b 구현 반영, 53.5c절). 개정 7(2026-12-26 — ST10e4a 구현 반영, 53.5b절). 개정 6(2026-12-26 — ST10e3 리뷰 반영, 53.5a절). 개정 5(2026-12-26 — ST10e3 게임 UI 구현 반영, 53.5a절). 개정 4(2026-12-26 — ST10e2 리뷰 반영). 개정 3(2026-12-26 — ST10e2 입력 구현 반영, 53.5절). 개정 2(2026-12-26 — ST10e1 구현 반영, 53.4절). 개정 1(2026-12-26 — 설계). [35장](35-Tryout.ko.md)의 Tryout은 지금까지 화면 없이 돌았다. 이 장은 Tryout 동안 레벨 viewport에 게임 화면을 보이고 게임 입력을 주는 방법을 정한다.
+개정 9(2026-12-27 — ST10e4c 구현 반영, 53.5d절). 개정 8(2026-12-27 — ST10e4b 구현 반영, 53.5c절). 개정 7(2026-12-26 — ST10e4a 구현 반영, 53.5b절). 개정 6(2026-12-26 — ST10e3 리뷰 반영, 53.5a절). 개정 5(2026-12-26 — ST10e3 게임 UI 구현 반영, 53.5a절). 개정 4(2026-12-26 — ST10e2 리뷰 반영). 개정 3(2026-12-26 — ST10e2 입력 구현 반영, 53.5절). 개정 2(2026-12-26 — ST10e1 구현 반영, 53.4절). 개정 1(2026-12-26 — 설계). [35장](35-Tryout.ko.md)의 Tryout은 지금까지 화면 없이 돌았다. 이 장은 Tryout 동안 레벨 viewport에 게임 화면을 보이고 게임 입력을 주는 방법을 정한다.
 
 ## 53. Tryout 게임 화면
 
@@ -45,6 +45,9 @@ Rocks에서 확인한 사실:
 | STD362 | 새 게임 창은 셸 Tryout이 쥔다(`TryoutGameWindow`). 그 창도 `TryoutViewports`의 자리이고, 레벨 viewport와 등록부를 나눈다 | 게임 화면은 자기가 어디에 서는지 모른 채 그대로 쓴다. 새 창에서 도는 동안 레벨 viewport는 편집 화면을 그대로 보인다 |
 | STD363 | 새 게임 창을 닫으면 닫기를 취소하고 세션에 끝내기를 표시한다. 창은 세션이 끝날 때 닫는다 | 게임 화면이 창보다 먼저 닫혀야 렌더 타깃과 입력이 살아 있는 창에서 정리된다. UE도 창 닫기를 세션 끝내기로 바꾼다 |
 | STD364 | 저장할 곳이 없는 실행(시험, 사람 없는 실행)은 마지막 Play 방식과 창 자리를 메모리에만 쥔다 | 자동 검사가 사용자의 설정 파일을 고치지 않는다(STD36) |
+| STD365 | Tryout의 보기 모드와 표시 항목은 편집 viewport와 다른 값이다. 세션마다 처음 값에서 시작하고 저장하지 않는다 | UE도 Play 클라이언트의 값이라 끝나면 사라진다. 편집 화면의 Wireframe이 게임 화면에 남으면 게임이 다르게 보인다 |
+| STD366 | 게임 view는 `TryoutViewportSlot::AdjustTryoutView`에서 자리가 고친다 | 보기 모드는 자리의 툴바가 정한다. 게임 화면은 자리가 무엇인지 모르고, 자리를 옮기면 새 자리의 값이 바로 든다 |
+| STD367 | 세션 음량은 EditorAudio가 Settings 메뉴의 묶음으로 더한다 | LevelEditor가 오디오 모듈을 알 필요가 없다. 오디오 모듈이 없는 에디터에는 줄이 없다 |
 
 ### 53.3 구조
 
@@ -140,6 +143,22 @@ UE 5.8의 `PlayLevel.cpp`(`GeneratePIEViewportWindow`, `TeardownPlaySession`)와
 5. 제목은 `{프로젝트} Preview [NetMode: Standalone] (64-bit/D3D12)`이다. 네트워크 방식과 여러 창의 번호는 ST10d가 채운다.
 6. 새 창에는 마우스 안내 글이 없다(UE와 같다). PlayWorld 단축키(Esc, Pause, Shift+F1)는 이 창에서도 듣는다.
 
+### 53.5d Tryout viewport 툴바
+
+UE 5.8의 `SLevelViewport::BuildPIEViewportToolbar`(`SLevelViewport.cpp`)와 `CreatePIESettingsSubmenu`(`LevelEditorSubmenus.cpp`)를 따른다. Tryout 동안 레벨 viewport 맨 위에 `LevelViewportTryoutBar`가 편집 툴바 대신 선다. 새 게임 창에는 없다(UE와 같다).
+
+1. 항목은 셋이다: `View Modes`, `Show`, `Settings`. 메뉴 이름은 `LevelEditor.TryoutViewportToolbar`와 `LevelEditor.TryoutViewportToolbar.Settings`이고 다른 모듈이 묶음을 더할 수 있다.
+   - `View Modes`와 `Show`는 편집 viewport와 같은 부품이다(37.20절). `Show`에는 게임 화면에 뜻이 있는 것만 있다: `Use Defaults`와 `Post Processing`.
+   - 단축키는 게임이 받으므로 메뉴에서만 고른다.
+2. `Settings`에는 `Volume`과 `Play Settings...`가 있다.
+   - `Volume`은 스피커 단추와 0–1 슬라이더다(UE `SVolumeControl`). 도는 세션의 임시 주 볼륨을 바꾼다([AudioSystem 3.60c.3절](../AudioSystem/03-Design/03.60c-Au10h5ModulationPreview.ko.md)). 음소거한 동안 슬라이더는 0에 있고, 올리면 음소거가 풀린다. 세션마다 음량 1에서 시작하고, `Enable Game Sound`가 꺼져 있으면 음소거로 시작한다.
+   - `Play Settings...`는 Play Options의 `Advanced Settings...`와 같은 절을 연다.
+3. 게임이 마우스를 쥔 동안 줄의 오른쪽 끝에 돌려받는 단축키를 보인다(`TryoutMouseLabel`). 53.5b절의 안내 글과 같은 부품이다.
+4. 차이와 뒤로 미룬 것:
+   - UE는 마우스 안내를 가운데에 둔다. Rocks의 공용 툴바는 항목을 왼쪽부터 채우므로 오른쪽 끝에 둔다.
+   - `Performance and Scalability`는 넣지 않는다. 지금 그 콤보에는 Realtime 하나뿐이고 게임 화면은 늘 다시 그린다.
+   - `Enable editor keyboard shortcuts`(게임 화면에서도 에디터 단축키를 듣기)는 후속이다.
+
 ### 53.6 단계
 
 | 단계 | 내용 | 통과 기준 |
@@ -149,7 +168,7 @@ UE 5.8의 `PlayLevel.cpp`(`GeneratePIEViewportWindow`, `TeardownPlaySession`)와
 | ST10e3 | 게임 UI: `GameViewportUiSubsystem`·`PlayerScreenUi`, 텍스처 합성, 배율, 글꼴, 디버그 글자, 게임용 번역 서비스 | UiWindowHost 시험: 배치 뒤 자리와 pass 차례. EditorTests: 화면 크기의 텍스처, 크기 바꿈, 접힌 화면, 렌더러 없음, 끝난 뒤 남는 텍스처 없음. self-test: 게임이 놓은 상자와 디버그 글자가 장면 위에 보임(`TryoutGameUi.png`) |
 | ST10e4a | 시작·끝 테두리, 마우스 안내 글, Play 설정(`Game Gets Mouse Control`, 안내 글) | EditorTests: 테두리의 색과 사라짐, 안내 글의 글과 자리와 진하기, 초점만 주고 잡지 않음. self-test: 시작 화면과 안내 글을 갈무리(`TryoutStart.png`, `TryoutMouseHint.png`) |
 | ST10e4b | 새 에디터 창에서 Play, 마지막 Play 방식 기억, 창 크기와 자리 설정 | EditorTests: 자리 셈, 숨긴 채 맞추고 보임, 닫기와 마지막 자리, 설정 저장, 툴바 아이콘. self-test: 새 창을 갈무리(`TryoutNewWindow.png`), 창을 닫으면 세션이 끝나고 창이 빠짐 |
-| ST10e4c | Tryout 동안의 viewport 툴바 | 보기 모드와 표시 항목이 게임 view에 닿음 |
+| ST10e4c | Tryout 동안의 viewport 툴바: 보기 모드, 표시 항목, 음량, 마우스 안내 | EditorTests: 보기 모드와 표시 항목이 게임 view에만 닿음, 다음 세션은 처음 값, 음량과 음소거가 세션에 닿음, Settings 메뉴의 차례. self-test: 툴바의 메뉴 셋을 확인하고 갈무리 |
 
 ### 53.7 한계
 
@@ -173,3 +192,4 @@ UE 5.8의 `PlayLevel.cpp`(`GeneratePIEViewportWindow`, `TeardownPlaySession`)와
 | 6 | 2026-12-26 | ST10e3 리뷰 반영: 다시 저장한 에셋 따라가기, 붙는 위젯의 글꼴, 글리프를 올린 프레임, 월드 위젯 다시 달기, 한계 둘 |
 | 7 | 2026-12-26 | ST10e4a 구현 반영: 53.5b절, STD359–STD361, ST10e4를 셋으로 나눔 |
 | 8 | 2026-12-27 | ST10e4b 구현 반영: 53.5c절, STD362–STD364 |
+| 9 | 2026-12-27 | ST10e4c 구현 반영: 53.5d절, STD365–STD367 |

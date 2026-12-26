@@ -7,6 +7,7 @@
 #include "../Private/Viewport/LevelThumbnail.h"
 #include "../Private/Viewport/LevelViewportGizmo.h"
 #include "../Private/Viewport/LevelViewportPanel.h"
+#include "../Private/Viewport/LevelViewportTryoutBar.h"
 #include "../Private/Viewport/LevelViewportToolbar.h"
 #include "../Private/Viewport/LevelViewportTracker.h"
 
@@ -872,6 +873,28 @@ TEST(LevelViewportPanel_HostsTheTryoutView) {
           camera.perspective.location);
     viewports.Show(game.Value());
     REQUIRE(panel.IsTryoutViewShown());
+
+    // 툴바의 보기 모드와 표시 항목은 게임 화면에만 닿고, 끝난 세션의 값은 남지 않는다.
+    render::ViewDesc view;
+    viewports.AdjustView(view);
+    CHECK(view.viewMode == render::RenderViewMode::Lit);
+    LevelViewportTryoutBar* bar = panel.TryoutBar();
+    REQUIRE(bar != nullptr && bar->Commands() != nullptr);
+    CHECK(bar->GetVisibility() == ui::Visibility::Visible);
+    CHECK(bar->Commands()->Execute(EditorViewportWireframeModeCommand));
+    EditorViewportShowFlags flags = bar->Display().ShowFlags();
+    flags.Set(EditorViewportShowFlag::Vignette, false);
+    bar->Display().SetShowFlags(flags);
+    viewports.AdjustView(view);
+    CHECK(view.viewMode == render::RenderViewMode::Wireframe);
+    CHECK(!view.vignette);
+    CHECK(panel.Viewport().ViewMode() == render::RenderViewMode::Lit);
+    CHECK(panel.Viewport().ShowFlags().IsShown(EditorViewportShowFlag::Vignette));
+    viewports.Hide();
+    CHECK(bar->GetVisibility() == ui::Visibility::Collapsed);
+    viewports.Show(game.Value());
+    CHECK(bar->Display().ViewMode() == render::RenderViewMode::Lit);
+    CHECK(bar->Display().ShowFlags().IsShown(EditorViewportShowFlag::Vignette));
     first.Value().Reset();
     CHECK(viewports.Count() == 1 && second.Value()->IsTryoutViewShown());
     CHECK(game.Value()->Parent() == second.Value().Get());

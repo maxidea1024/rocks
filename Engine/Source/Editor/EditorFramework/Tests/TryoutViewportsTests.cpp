@@ -1,5 +1,6 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <EditorFramework/Shell/TryoutViewports.h>
+#include <RenderData/ViewDesc.h>
 #include <TestSupport/Test.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Layout/Overlay.h>
@@ -20,7 +21,8 @@ namespace {
 // 받은 화면을 쥐고 부름을 세는 자리다.
 class RecordingSlot final : public TryoutViewportSlot {
 public:
-    Result<void> ShowTryoutView(const SharedPtr<ui::Element>& view) noexcept override {
+    Result<void> ShowTryoutView(const SharedPtr<ui::Element>& view,
+                                const SharedPtr<ui::Element>& toolBarHint) noexcept override {
         ++shows;
         if (fails) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -28,6 +30,7 @@ public:
 
         CHECK(!shown);
         shown = view;
+        hint = toolBarHint;
         return Result<void>::Success();
     }
 
@@ -35,9 +38,17 @@ public:
         ++hides;
         CHECK(static_cast<bool>(shown));
         shown.Reset();
+        hint.Reset();
+    }
+
+    void AdjustTryoutView(render::ViewDesc& view) noexcept override {
+        ++adjusts;
+        view.viewMode = render::RenderViewMode::Unlit;
     }
 
     SharedPtr<ui::Element> shown;
+    SharedPtr<ui::Element> hint;
+    uint32 adjusts = 0;
     uint32 shows = 0;
     uint32 hides = 0;
     bool fails = false;
@@ -150,6 +161,37 @@ TEST(TryoutViewports_KeepsTheViewWhenASlotFails) {
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 표시 값은 화면을 보이는 자리만 고치고, 안내는 화면과 함께 옮겨 간다.
+TEST(TryoutViewports_AdjustsTheViewInItsSlot) {
+    SystemAllocator allocator;
+    {
+        TryoutViewports viewports(allocator);
+        RecordingSlot first;
+        RecordingSlot second;
+        render::ViewDesc view;
+        viewports.AdjustView(view);
+        CHECK(view.viewMode == render::RenderViewMode::Lit);
+        REQUIRE(viewports.Add(first));
+        REQUIRE(viewports.Add(second));
+        const SharedPtr<ui::Element> hint = MakeView(allocator);
+        viewports.Show(MakeView(allocator), hint);
+        CHECK(first.hint.Get() == hint.Get());
+        viewports.AdjustView(view);
+        CHECK(view.viewMode == render::RenderViewMode::Unlit);
+        CHECK(first.adjusts == 1);
+        CHECK(second.adjusts == 0);
+
+        viewports.Remove(first);
+        CHECK(second.hint.Get() == hint.Get());
+        viewports.AdjustView(view);
+        CHECK(second.adjusts == 1);
+        viewports.Hide();
+        viewports.AdjustView(view);
+        CHECK(second.adjusts == 1);
+        viewports.Remove(second);
+    }
 }
 
 } // namespace tryout_viewports_tests_file

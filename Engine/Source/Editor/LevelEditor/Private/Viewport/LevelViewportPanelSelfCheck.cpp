@@ -10,6 +10,7 @@
 #include <EditorFramework/Menus/ShellMenuToolBar.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Shell/ShellMenuNames.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <LevelEditor/LevelEditorIds.h>
 #include <ToolElements/ToolBars/ToolBar.h>
@@ -97,6 +98,14 @@ bool LevelViewportPanel::SelfCheck(const PanelSelfCheckContext& context) noexcep
                        sections[1] == LevelViewportToolbarRightSection,
                    "the level viewport tool bar sections are Left then Right");
         }
+
+        // Tryout 툴바의 Settings 메뉴에 묶음을 더하는 모듈이 있다(53.5d절).
+        expect(args_.menus->IsRegistered(LevelViewportTryoutToolbarMenuName),
+               "the Tryout viewport tool bar menu is registered");
+        outline.Clear();
+        expect(args_.menus->Outline(ShellTryoutViewportSettingsMenuName, outline).IsOk() &&
+                   !outline.IsEmpty(),
+               "the Tryout viewport settings menu has sections");
     }
 
     // 명령: 셋 "EditorViewport"로 지은 목록이 보기 종류·보기 모드를 바꾼다(되돌린다).

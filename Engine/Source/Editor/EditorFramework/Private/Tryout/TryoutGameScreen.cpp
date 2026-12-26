@@ -88,7 +88,9 @@ Result<void> TryoutGameScreen::Open(GameInstanceClient& client) noexcept {
     }
 
     if (args_.viewports != nullptr) {
-        args_.viewports->Show(content ? Move(content.Value()) : SharedPtr<ui::Element>(view_));
+        MakeToolBarHint();
+        args_.viewports->Show(content ? Move(content.Value()) : SharedPtr<ui::Element>(view_),
+                              toolBarHint_);
     }
 
     input_.Open(client, view_);
@@ -129,6 +131,30 @@ Result<SharedPtr<ui::Element>> TryoutGameScreen::MakeContent() noexcept {
     return Out::Success(Move(stack.Value()));
 }
 
+void TryoutGameScreen::MakeToolBarHint() noexcept {
+    if (!args_.mouseHint.shaper) {
+        return;
+    }
+
+    auto label = SharedPtr<TryoutMouseLabel>::TryMake(allocator_, allocator_);
+    Result<void> built =
+        label
+            ? label.Value()->Initialize({.shaper = args_.mouseHint.shaper,
+                                         .commands = args_.mouseHint.commands,
+                                         .text = ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground),
+                                         .icon = ui::ThemeSlot::Foreground})
+            : Result<void>::Failure(label.Error());
+    if (!built) {
+        Log::Warning(LogEditorFramework,
+                     "The Tryout tool bar mouse hint could not be made ({Error})",
+                     ErrorCodeName(built.Error()));
+        return;
+    }
+
+    toolBarHint_ = Move(label.Value());
+    toolBarHint_->SetVisibility(ui::Visibility::Collapsed);
+}
+
 void TryoutGameScreen::Close() noexcept {
     FollowWorld(nullptr);
     input_.Close();
@@ -140,6 +166,7 @@ void TryoutGameScreen::Close() noexcept {
     }
 
     hint_.Reset();
+    toolBarHint_.Reset();
     view_.Reset();
     postLayers_.Clear();
     hasCamera_ = false;
@@ -160,6 +187,13 @@ void TryoutGameScreen::Update(GameInstanceClient& client) noexcept {
         const GameViewportUi* viewport = input_.Viewport();
         hint_->Sync(viewport != nullptr && viewport->IsPlayerCursorHidden(),
                     input_.IsMouseCaptured());
+    }
+
+    if (toolBarHint_) {
+        const bool captured = input_.IsMouseCaptured();
+        (void)toolBarHint_->SetCaptured(captured);
+        toolBarHint_->SetVisibility(captured ? ui::Visibility::HitTestInvisible
+                                             : ui::Visibility::Collapsed);
     }
 }
 
@@ -273,6 +307,10 @@ bool TryoutGameScreen::FillSceneView(render::ViewDesc& view, render::ViewId id) 
     view.outputTargetSize = size;
     view.frameIndex = frameIndex_++;
     view.cut = cutPending_;
+    if (args_.viewports != nullptr) {
+        args_.viewports->AdjustView(view);
+    }
+
     return true;
 }
 

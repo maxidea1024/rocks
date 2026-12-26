@@ -253,10 +253,19 @@ private:
             }
         }
 
-        // Play Options에서 Tryout 설정 절을 바로 연다(53.5c절). 설정 문맥이 없는 셸에는 없다.
+        // Play Options와 Tryout viewport 툴바에서 Tryout 설정 절을 바로 연다(53.5c·53.5d절).
+        if (auto added = AddPlaySettings(ShellPlayOptionsMenuName); !added) {
+            return added;
+        }
+
+        return AddPlaySettings(ShellTryoutViewportSettingsMenuName);
+    }
+
+    // menu에 "Advanced Settings..."를 더한다. 설정 문맥이 없는 셸에는 없다.
+    Result<void> AddPlaySettings(StringView menuName) noexcept {
         SettingsEditorModule* self = this;
         return shell_->Menus().AddDynamicSection(
-            menus_, ShellPlayOptionsMenuName, {.name = PlaySettingsSection},
+            menus_, menuName, {.name = PlaySettingsSection},
             {.menu = MenuDynamicFill::CreateLambda(
                  [self](ui::MenuBuilder& menu, const MenuFillContext& fill) noexcept {
                      const auto* level = fill.Find<LevelEditorMenuContext>();

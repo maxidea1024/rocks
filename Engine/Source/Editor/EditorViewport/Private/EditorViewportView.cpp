@@ -95,55 +95,55 @@ void EditorViewportView::SetViewportType(EditorViewportType type) noexcept {
 }
 
 render::RenderViewMode EditorViewportView::ViewMode() const noexcept {
-    return navigation_.Camera().IsPerspective() ? perspectiveViewMode_ : orthoViewMode_;
+    return DisplayMode().viewMode;
 }
 
 Result<void> EditorViewportView::SetViewMode(render::RenderViewMode mode) noexcept {
-    if (static_cast<uint8>(mode) > render::LastRenderViewMode) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    const auto changed = DisplayMode().SetViewMode(mode);
+    if (!changed) {
+        return Result<void>::Failure(changed.Error());
     }
 
-    render::RenderViewMode& current =
-        navigation_.Camera().IsPerspective() ? perspectiveViewMode_ : orthoViewMode_;
-    EditorViewportVisualization& visualization =
-        navigation_.Camera().IsPerspective() ? perspectiveVisualization_ : orthoVisualization_;
-    if (current == mode && visualization.IsNone()) {
-        return Result<void>::Success();
+    if (changed.Value()) {
+        MarkChanged();
+        onViewChanged_.ExecuteIfBound();
     }
 
-    current = mode;
-    visualization = {};
-    MarkChanged();
-    onViewChanged_.ExecuteIfBound();
     return Result<void>::Success();
 }
 
 const EditorViewportVisualization& EditorViewportView::Visualization() const noexcept {
-    return navigation_.Camera().IsPerspective() ? perspectiveVisualization_ : orthoVisualization_;
+    return DisplayMode().visualization;
 }
 
 Result<void>
 EditorViewportView::SetVisualization(const EditorViewportVisualization& visualization) noexcept {
-    const bool none = visualization == EditorViewportVisualization{};
-    if (!none && FindEditorViewportVisualization(visualization) == nullptr) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    const auto changed = DisplayMode().SetVisualization(visualization);
+    if (!changed) {
+        return Result<void>::Failure(changed.Error());
     }
 
-    const bool perspective = navigation_.Camera().IsPerspective();
-    EditorViewportVisualization& current =
-        perspective ? perspectiveVisualization_ : orthoVisualization_;
-    if (current == visualization) {
-        return Result<void>::Success();
+    if (changed.Value()) {
+        MarkChanged();
+        onViewChanged_.ExecuteIfBound();
     }
 
-    current = visualization;
-    if (!none) {
-        (perspective ? perspectiveViewMode_ : orthoViewMode_) = render::RenderViewMode::Lit;
+    return Result<void>::Success();
+}
+
+void EditorViewportView::SetShowFlags(const EditorViewportShowFlags& flags) noexcept {
+    if (showFlags_ == flags) {
+        return;
     }
 
+    showFlags_ = flags;
     MarkChanged();
     onViewChanged_.ExecuteIfBound();
-    return Result<void>::Success();
+}
+
+void EditorViewportView::UseDefaultShowFlags() noexcept {
+    SetShowFlags(EditorViewportShowFlags::EditorDefaults());
+    SetGridVisible(true);
 }
 
 Result<void> EditorViewportView::SetExposure(const EditorViewportExposure& exposure) noexcept {
@@ -209,10 +209,12 @@ bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
     }
 
     FillEditorViewSettings(view);
-    // 편집 view는 motion blur를 그리지 않고 Tryout 게임 view는 그린다(Docs/Design/Renderer 51.6.2절
-    // PP3 — UE 에디터 show flag 초기값). 게임 view는 늘 이어서 갱신된다.
+    // 게임 view는 늘 이어서 갱신된다(Docs/Design/Renderer 51.6.2절 PP3).
     view.realtimeUpdate = realtime_ || !editorView;
-    view.motionBlur = !editorView;
+    if (editorView) {
+        ApplyEditorViewportShowFlags(showFlags_, view);
+    }
+
     const EditorViewportViewInput input{.id = id,
                                         .size = pixelSize_,
                                         .target = handle,

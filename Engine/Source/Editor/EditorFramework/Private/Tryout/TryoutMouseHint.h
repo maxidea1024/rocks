@@ -1,9 +1,10 @@
 #pragma once
 
+#include "TryoutMouseLabel.h"
+
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <EditorBackend/Tryout/TryoutPlaySettings.h>
-#include <Localization/Text.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Application/ElementAnimation.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -12,7 +13,6 @@ namespace rocks::ui {
 
 class CommandList;
 class Frame;
-class TextLabel;
 
 } // namespace rocks::ui
 
@@ -67,7 +67,7 @@ public:
     }
 
     const ui::TextLabel* Label() const noexcept {
-        return label_.Get();
+        return label_ ? label_->Label() : nullptr;
     }
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
@@ -77,21 +77,17 @@ private:
     void Step(float ratio) noexcept;
     void Play(double seconds, bool fadingIn) noexcept;
     void SetAlpha(float alpha) noexcept;
-    // 지금 상태의 글이다.
-    Text HintText() const noexcept;
-    void UpdateText() noexcept;
     void UpdateVisibility() noexcept;
 
     Allocator& allocator_;
     TryoutMouseHintArgs args_;
     SharedPtr<ui::Frame> box_;
-    SharedPtr<ui::TextLabel> label_;
+    SharedPtr<TryoutMouseLabel> label_;
     ui::ElementAnimation fade_;
     float alpha_ = 0.0f;
     bool startPending_ = false;
     bool fadingIn_ = false;
     bool playerCursorHidden_ = false;
-    bool captured_ = false;
     bool reported_ = false;
 };
 
