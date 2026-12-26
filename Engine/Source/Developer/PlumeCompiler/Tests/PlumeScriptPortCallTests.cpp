@@ -493,7 +493,9 @@ TEST(PlumeCompiler_PortCallErrors) {
             return call;
         },
         Code::PortCallUnbound, "Fixture"));
-    // 속성 byte가 깨지면 InvalidNodeProperties 하나다(9.8.5절 1 — 속성 읽기 실패).
+    // 속성 byte가 깨지면 메시지는 모두 그 노드의 InvalidNodeProperties다(9.8.5절 1). 호출 속성
+    // 읽기(LowerCall)·핀 모으기·출력 찾기가 저마다 알린다 — 번역기의 깨진 노드 규칙(포트 호출에
+    // 이르기 전, 6.12.4절)이라 수는 단언하지 않는다.
     {
         PortCallStage stage(env);
         const Guid call = PortCall(stage.doc, env.ports.port, "Scale");
@@ -503,13 +505,19 @@ TEST(PlumeCompiler_PortCallErrors) {
         bytes.Clear();
         Need(bytes.TryPushBack(PortCallCorruptByte).IsOk(), "corrupt byte failed");
         const PlumeCompiledScript compiled = stage.Compile();
-        if (compiled.messages.Size() != 1 ||
-            CountMessages(compiled, Code::InvalidNodeProperties) != 1) {
+        bool onlyCall = !compiled.messages.IsEmpty();
+        for (const PlumeCompileMessage& message : compiled.messages) {
+            onlyCall =
+                onlyCall && message.code == Code::InvalidNodeProperties && message.node == call;
+        }
+
+        if (!onlyCall) {
             PrintCompileMessages(compiled.messages);
         }
 
-        CHECK(CountMessages(compiled, Code::InvalidNodeProperties) == 1);
-        CHECK(compiled.messages.Size() == 1 && !compiled.succeeded);
+        CHECK(onlyCall);
+        CHECK(!compiled.succeeded);
+        CHECK(compiled.ports.IsEmpty());
     }
 
     // script가 있는 포트 호출은 InvalidNodeProperties(subject 함수 이름).

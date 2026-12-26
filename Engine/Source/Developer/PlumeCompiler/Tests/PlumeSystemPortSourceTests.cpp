@@ -1,5 +1,6 @@
 #include <PlumeTestFixtures/PlumeScriptCallTestEnv.h>
 #include <PlumeTestFixtures/PlumeScriptPortTestEnv.h>
+#include <PlumeTestFixtures/PlumeScriptStageTestEnv.h>
 #include <PlumeTestFixtures/PlumeSystemBindTestEnv.h>
 #include <PlumeTestFixtures/PlumeSystemTestEnv.h>
 
@@ -115,7 +116,9 @@ struct SourceScene {
             calleeReady = true;
         }
 
-        const Guid call = CallNode(doc, "Fn", CallScriptId(1), {}, {{"Out", "float"}});
+        // 호출 이름은 그래프 안에서 고유하다(시스템 그래프는 생성·갱신 단계를 함께 담는다).
+        const Guid call = CallNode(doc, inSpawn ? "FnSpawn" : "FnUpdate", CallScriptId(1), {},
+                                   {{"Out", "float"}});
         const StringView target = NextSystemFloat();
         const Guid set = doc.MapSet({{target, "float"}});
         doc.Connect(call, "Out", set, target);
@@ -287,6 +290,14 @@ bool SourceSameTable(const PlumeCompiledSystemData& data,
     }
 
     return true;
+}
+
+// 활성 이미터 Fire(slot 0)의 EmitterRef다. 시스템 단계 그래프에는 활성 이미터마다 EmitterRef가
+// 있어야 한다(EmitterRefMissing). 꺼진 EmitterRef도 있음으로 보므로 이미터 그래프 없이 꺼진 노드를
+// 둔다.
+void SourceDisabledFireRef(ScriptDoc& doc) noexcept {
+    const Guid fire = StageEmitterRef(doc, StageEmitterId(0), PlumeScriptRole::EmitterUpdate);
+    doc.Find(fire).enableState = nodegraph::NodeEnableState::Disabled;
 }
 
 } // namespace
@@ -536,6 +547,7 @@ TEST(PlumeCompiler_PortInstanceReadScript) {
         doc.Connect(get, entry.read, scale, "Fixture");
         doc.Connect(scale, "result", set, "System.F0");
         doc.Connect(set, "Dest", output, "Source");
+        SourceDisabledFireRef(doc);
         const PlumeCompileVariable variables[] = {{env.Intern("Local.Fx"), env.ports.port,
                                                    PlumeDefaultMode::Binding,
                                                    env.Intern("System.Bound")}};
@@ -567,6 +579,7 @@ TEST(PlumeCompiler_PortInstanceReadScript) {
         doc.Connect(get, "Off.P", scale, "Fixture");
         doc.Connect(scale, "result", set, "System.F0");
         doc.Connect(set, "Dest", output, "Source");
+        SourceDisabledFireRef(doc);
         CHECK(OnlyMessage(doc.Compile(output, PlumeScriptRole::SystemUpdate),
                           PlumeCompileMessageCode::PortValueMissing, "Off.P"));
     }
