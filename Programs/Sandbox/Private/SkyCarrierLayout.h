@@ -107,6 +107,9 @@ struct SkyCarrierRam {
     SkyCarrierOffset end;
 };
 
+// The hull is drawn in this many meshes at one origin: SM_SkyCarrier_Part00 and up (split_ship.py).
+inline constexpr int SkyCarrierShipParts = 54;
+
 inline constexpr SkyCarrierFan SkyCarrierFans[] = {
     {500.0f, -3250.0f, -159.17f, -1038.12f, 0.6754f, 0.6446f},
     {500.0f, 3250.0f, -159.17f, -1038.12f, 0.6754f, 0.6446f},

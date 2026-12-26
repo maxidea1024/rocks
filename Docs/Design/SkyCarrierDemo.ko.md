@@ -23,7 +23,8 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 
 | 에셋 | 역할 | 배치 |
 | --- | --- | --- |
-| `SM_SkyCarrier` | 선체 218.4 × 60.0 × 100.0 m. +X가 함수 | 1 |
+| `SM_SkyCarrier_Part00`–`Part53` | 선체 218.4 × 60.0 × 100.0 m. +X가 함수. 약 27 × 25 × 20 m 격자로 자른 조각이다("그래픽스 옵션" 절의 Radia) | 같은 원점에 하나씩 |
+| `SM_SkyCarrier_Grilles` | 리프트 덕트 열 개 위의 보호 격자. 간접광을 막지 않게 선체에서 떼었다 | 선체와 같은 원점 |
 | `SM_LiftFan_Upper`, `SM_LiftFan_Lower` | 날개 안 덕트 팬. 위아래가 반대로 돈다 | 덕트마다 한 쌍, 10곳 |
 | `SM_LiftFan_Upper_Spin`, `SM_LiftFan_Lower_Spin` | 돌고 있는 팬. 날개 대신 회전으로 번진 원판이고 축에 제트 엔진처럼 흰 나선을 칠했다. 아래 팬은 고정 날개(stator)보다 아래에 둔다: 그 위에 있으면 밑에서 볼 때 멈춘 고정 날개만 보여 팬이 서 있는 것 같다 | 도는 동안 위 팬 대신 |
 | `SM_CarrierTurret`, `SM_CarrierTurret_Guns` | 포탑의 몸통과 포신. 포신은 포이에서 위아래로 돈다 | 갑판과 배 밑, `SkyCarrierTurrets` |
@@ -315,6 +316,15 @@ TSR(`render.anti_aliasing.method=4`)은 엔진의 기본 안티에일리어싱�
 Radia는 메시 거리장을 쿠킹한 프로젝트에서만 돈다. 그래서 데모의 `TargetProfiles/Windows.json5`가 `meshDistanceFields.generate`를 켠다. 품질은 `quality.global_illumination`(1–4)과 `quality.reflections`(2–4) 묶음이다. Radia 반사는 간접광이 Radia일 때만 쓸 수 있으므로, 간접광을 다른 방식으로 바꾸면 반사도 화면 공간으로 돌린다. AO 세기는 Radia일 때 Radia의 AO에 적용한다(100 %와 140 %가 같다. Radia의 상한이 1이다).
 
 품질 묶음은 Radia를 켜지 않는다. Radia는 Lighting 탭에서 직접 고른다. 위와 같은 조건에서 Radia를 켜면 전용 VRAM을 약 2.0 GB, 공유 메모리를 약 430 MB 쓰고, 관계없는 패스까지 느려진다(TSR 합계 18.4 → 239 ms). 다른 작업이 없을 때 다시 재도 같았다. 일부 리소스가 시스템 메모리로 밀려난 것으로 추정한다. 그래서 이 값으로 Radia 자체의 비용을 판단하지 않는다.
+
+선체는 조각으로 나눠 그린다. 메시 거리장은 크기와 상관없이 축마다 128칸이 상한이고(배율 1, Renderer 37.5a절) 카드는 12장까지다. 218 m를 메시 하나로 두면 한 칸이 약 1.7 m가 된다. 그러면 갑판 위의 구조물이 뭉개지고 대부분의 면에 카드가 없어 반사된 빛을 읽지 못한다. 27 m 조각이면 한 칸이 약 21 cm이고 카드도 조각마다 생긴다. `split_ship.py`가 내보낸 `SM_SkyCarrier.glb`를 격자 면에서 자른다. 면에 걸친 삼각형은 실제로 잘라 조각이 칸을 넘지 않게 하고, 모서리를 함께 쓰는 두 삼각형이 정확히 같은 점을 얻게 해 틈이 생기지 않는다. 조각이 하나라도 없으면 데모는 시작하지 않는다.
+
+거리장에 넣지 않는 것이 둘 있다. 그리기는 그대로 하고 `AffectDistanceFieldLighting`과 `AffectDynamicIndirectLighting`만 끈다.
+
+- **리프트 팬 위의 보호 격자.** 살의 지름이 9 cm라 거리장의 칸(21–40 cm)에서 서로 붙어 뚜껑이 된다. 삼각형에 광선을 직접 쏘아 재면 팬에서 위쪽 하늘이 49–60% 보이는데, Radia에서는 0이었다. `split_ship.py`가 고리 30개와 살 240개를 찾아 떼고, 수가 다르면 실패한다.
+- **도는 리프트 팬.** 메시가 회전 잔상을 그린 막힌 원판이다. 실제 날개 사이로는 빛이 지나간다.
+
+GI를 끈 화면이 더 밝은 것은 대부분 잘못된 빛이다. sky light는 배 아래의 햇빛 받은 구름까지 담고, GI가 없으면 그 빛이 가림 없이 갑판과 덕트 안까지 닿는다. 하늘의 아래 반구만 지워 보면 60초 자리의 팬이 0.0158에서 0.0010으로 어두워진다. Radia에서는 배가 그 빛을 막는다.
 
 Polyte는 재질이 모두 불투명한 메시만 그린다. 반투명 슬롯이 하나라도 있으면 인스턴스 전체가 보통 메시로 그려지므로, 기체의 유리(캐노피, 창, HUD)는 `SM_CarrierFighter_Glass`와 `SM_AssaultLifter_Glass`로 떼어 같은 원점에 붙인다(`split_glass.py`가 내보낸 GLB에서 유리 재질의 primitive를 옮긴다. 정점은 바뀌지 않는다). 그래서 유리 메시를 뺀 모든 내보낸 메시(선체, 포탑, 터널, 팬, 기체와 그 부품)에 켠다. 대체 메시를 줄이지 않고 원본 그대로 둔다(`fallbackPercentTriangles=1`). 그래서 Polyte를 꺼도 그림이 같고, 두 길의 속도를 바로 비교할 수 있다.
 

@@ -44,6 +44,7 @@
 #include <World/Lights/SkyLightComponent.h>
 #include <World/PostProcess/PostProcessComponent.generated.h>
 #include <World/PostProcess/PostProcessComponent.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
@@ -115,7 +116,6 @@ constexpr rocks::Vec3d ShipHazeScale(80.0, 6.0, 5.2);
 constexpr rocks::Vec3d FighterHazeScale(17.0, 1.35, 0.95);
 constexpr rocks::Vec3d LifterHazeScale(16.0, 1.5, 1.5);
 
-constexpr const char* ShipPath = "/Game/SkyCarrier/Meshes/SM_SkyCarrier";
 constexpr const char* UpperFanPath = "/Game/SkyCarrier/Meshes/SM_LiftFan_Upper";
 constexpr const char* LowerFanPath = "/Game/SkyCarrier/Meshes/SM_LiftFan_Lower";
 // 도는 팬은 날개가 회전으로 흐려진 메시다.
@@ -360,15 +360,15 @@ enum class AircraftState : rocks::uint8 {
 };
 
 // 부품 메시(이름만)를 찾는다. 이름이 없으면(null) null id다.
-rocks::AssetId FindPart(const rocks::AssetManager& manager, const char* name) noexcept {
-    if (name == nullptr) {
+rocks::AssetId FindPart(const rocks::AssetManager& manager, rocks::StringView name) noexcept {
+    if (name.IsEmpty()) {
         return rocks::AssetId{};
     }
 
     char storage[128];
     rocks::FixedStringBuilder path{rocks::Span<char>(storage)};
     // 생성 헤더의 이름은 이보다 훨씬 짧다. 잘리면 아래에서 찾지 못해 Error 로그가 남는다.
-    (void)path.TryAppendFormat("{}{}", MeshFolder, rocks::StringView(name));
+    (void)path.TryAppendFormat("{}{}", MeshFolder, name);
     return FindAsset(manager, path.View());
 }
 
@@ -437,6 +437,19 @@ rocks::Result<void> SpawnFlames(rocks::World& world, rocks::AssetId mesh,
     return rocks::Result<void>::Success();
 }
 
+// 간접광과 거리장에서 뺀다. 메시가 없어 만들지 않은 부품(빈 handle)은 건너뛴다.
+rocks::Result<void> LetLightThrough(rocks::World& world, rocks::ObjectHandle part) noexcept {
+    if (part.IsNull()) {
+        return rocks::Result<void>::Success();
+    }
+
+    return world.With<rocks::PrimitiveComponent>(
+        part, [](rocks::PrimitiveComponent& primitive) noexcept {
+            primitive.SetAffectDistanceFieldLighting(false);
+            primitive.SetAffectDynamicIndirectLighting(false);
+        });
+}
+
 // 덕트마다 서로 반대로 도는 팬 한 쌍을 둔다. turnRate가 0이면 멈춰 있다.
 template <rocks::usize Count>
 rocks::Result<void> SpawnFans(rocks::World& world, rocks::AssetId upper, rocks::AssetId lower,
@@ -455,6 +468,19 @@ rocks::Result<void> SpawnFans(rocks::World& world, rocks::AssetId upper, rocks::
                                 parent, counter);
         if (!top || !bottom) {
             return Fail(!top ? top.Error() : bottom.Error());
+        }
+
+        // 도는 팬의 메시는 눈에 보이는 잔상을 그린 막힌 원판이다. 실제로는 날개 사이로 빛이
+        // 지나가므로 간접광을 막는 물체로 세지 않는다.
+        if (turnRate != 0.0) {
+            auto open = LetLightThrough(world, top.Value());
+            if (open) {
+                open = LetLightThrough(world, bottom.Value());
+            }
+
+            if (!open) {
+                return open;
+            }
         }
     }
 
@@ -776,19 +802,62 @@ rocks::Result<void> SpawnBoost(rocks::World& world, const rocks::AssetManager& m
     return rocks::Result<void>::Success();
 }
 
+// 항모의 선체다. 거리장과 카드가 조각마다 생기도록 격자로 자른 메시(split_ship.py)들을 첫 조각에
+// 같은 원점으로 붙인다. 리프트 팬 위의 보호 격자는 살이 거리장의 칸보다 가늘어 막힌 뚜껑이
+// 되므로 따로 두고 간접광은 지나가게 한다. 돌려주는 값은 첫 조각이다. 하나라도 없으면 구멍 난
+// 배 대신 실패한다.
+rocks::Result<rocks::ObjectHandle> SpawnHull(rocks::World& world,
+                                             const rocks::AssetManager& manager) noexcept {
+    using Made = rocks::Result<rocks::ObjectHandle>;
+    rocks::ObjectHandle root;
+    for (int index = 0; index < SkyCarrierShipParts; ++index) {
+        char storage[32];
+        rocks::FixedStringBuilder name{rocks::Span<char>(storage)};
+        if (auto named = name.TryAppendFormat("SM_SkyCarrier_Part{}{}", index / 10, index % 10);
+            !named) {
+            return Made::Failure(named.Error());
+        }
+
+        const rocks::AssetId mesh = FindPart(manager, name.View());
+        auto part = root.IsNull() ? SpawnPart(world, mesh, Placed(ShipOrigin))
+                                  : SpawnPart(world, mesh, rocks::Transform(), root);
+        if (!part) {
+            return part;
+        }
+
+        if (part.Value().IsNull()) {
+            return Made::Failure(rocks::ErrorCode::NotFound);
+        }
+
+        root = root.IsNull() ? part.Value() : root;
+    }
+
+    auto grilles =
+        SpawnPart(world, FindPart(manager, "SM_SkyCarrier_Grilles"), rocks::Transform(), root);
+    if (!grilles) {
+        return grilles;
+    }
+
+    if (grilles.Value().IsNull()) {
+        return Made::Failure(rocks::ErrorCode::NotFound);
+    }
+
+    if (auto open = LetLightThrough(world, grilles.Value()); !open) {
+        return Made::Failure(open.Error());
+    }
+
+    return Made::Success(root);
+}
+
 // 항모(팬·갑판 기체를 붙인다)와 비행 기체, 이들을 움직이는 SkyCarrierMotion을 둔다. 돌려주는 값은
 // 그 SkyCarrierMotion이다. 배와 나는 기체의 소리는 sound(SkyCarrierSound)에 더한다.
 rocks::Result<rocks::ObjectHandle> SpawnShipAndAircraft(rocks::World& world,
                                                         const rocks::AssetManager& manager,
                                                         rocks::ObjectHandle sound) noexcept {
     using Made = rocks::Result<rocks::ObjectHandle>;
-    auto ship = SpawnPart(world, FindAsset(manager, ShipPath), Placed(ShipOrigin));
+    auto ship = SpawnHull(world, manager);
     if (!ship) {
-        return Made::Failure(ship.Error());
-    }
-
-    if (ship.Value().IsNull()) {
-        return Made::Failure(rocks::ErrorCode::NotFound);
+        return ship;
     }
 
     const rocks::AssetId upper = FindAsset(manager, UpperFanSpinPath);

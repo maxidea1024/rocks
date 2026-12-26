@@ -17,6 +17,7 @@
 #include <Localization/TextContext.h>
 #include <PlatformWindow/Window.h>
 #include <Platform/Memory.h>
+#include <RenderData/ViewDesc.h>
 #include <TextCatalog/StartupCulture.h>
 #include <stdio.h>
 
@@ -108,6 +109,9 @@
 //                                  그 탭으로 연 채 시작한다(capture에도 보인다)
 //                                  --graphics-choice "<option>=<value>"는 옵션창에 보이는 이름의
 //                                  값을 고른 채 시작한다(예 "Global Illumination=SVOTI Diffuse")
+//                                  --radia-view <1-13>은 장면 대신 Radia가 보는 것을 그린다
+//                                  (RenderData ViewDesc.h RadiaVisualization의 값 — 예 3은
+//                                  surface cache의 빛이고, 카드가 없는 곳은 노랑이다)
 //                                  --showcase-wait-start는 공중 항모 데모의 투어가 시작 단추를
 //                                  기다린다
 //                                  --graphics-options-check는 옵션의 값을 하나씩 적용해 보고
@@ -205,6 +209,7 @@ int Usage() noexcept {
             "[--showcase-tour-start <seconds>] [--showcase-wait-start] | --showcase-focus <name>] "
             "[--graphics-menu <1-8>] [--graphics-options-check] "
             "[--graphics-choice <option>=<value>]...] "
+            "[--radia-view <1-13>] "
             "[--sky hdri|atmosphere] [--editor-source=<project>] "
             "[--config <file>] [--culture=<tag>] "
             "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>]\n");
@@ -391,6 +396,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     bool skyGiven = false;
     rocks::uint64 frameRate = 0;
     rocks::uint64 graphicsMenu = 0;
+    rocks::uint64 radiaView = 0;
     rocks::uint64 toneSeconds = sandbox::DefaultAudioToneSeconds;
     for (rocks::usize index = 0; index < arguments.Size(); ++index) {
         const StringView argument = arguments[index];
@@ -478,6 +484,11 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         } else if (Is(argument, "--graphics-choice") && hasValue &&
                    options.graphicsChoiceCount < sandbox::EngineHostOptions::MaxGraphicsChoices) {
             options.graphicsChoices[options.graphicsChoiceCount++] = arguments[++index].Data();
+        } else if (Is(argument, "--radia-view") && hasValue &&
+                   ParseFrames(arguments[index + 1], radiaView) && radiaView > 0 &&
+                   radiaView <= rocks::render::LastRadiaVisualization) {
+            options.radiaView = static_cast<rocks::uint32>(radiaView);
+            ++index;
         } else if (Is(argument, "--graphics-options-check")) {
             options.graphicsOptionsCheck = true;
         } else if (Is(argument, "--showcase-focus") && hasValue) {

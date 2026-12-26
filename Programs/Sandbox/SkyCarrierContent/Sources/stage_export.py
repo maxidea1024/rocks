@@ -8,6 +8,7 @@ import bmesh
 import bpy
 
 import split_glass
+import split_ship
 
 OUT = pathlib.Path(__file__).resolve().parent / "Export"
 # Aircraft in flight have their landing gear up: every loose part that reaches below this height (metres) is gear.
@@ -90,6 +91,8 @@ def write(name, objects, gear_below=None):
     print(name, round(path.stat().st_size / 1e6, 1), "MB")
     if name in split_glass.GLAZED:
         split_glass.split(name)
+    if name == split_ship.SOURCE:
+        split_ship.split()
 
 
 def steps():

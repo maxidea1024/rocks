@@ -78,6 +78,9 @@ struct EngineHostOptions {
     static constexpr rocks::usize MaxGraphicsChoices = 8;
     const char* graphicsChoices[MaxGraphicsChoices] = {};
     rocks::usize graphicsChoiceCount = 0;
+    // 장면 대신 Radia가 보는 것을 그린다(`--radia-view <1-13>` — RenderData ViewDesc.h
+    // RadiaVisualization의 값, 예: 3 = surface cache의 빛, 9 = 직접광). 0이면 장면이다.
+    rocks::uint32 radiaView = 0;
     // 이 전시물(머티리얼 이름 — 예 MI_WaterClear) 앞에서 시작한다(`--showcase-focus <name>` —
     // Docs/Design/MaterialSystem 20.23절). null이면 전경 시작점이다. 문자열은 명령줄 인자 수명이다.
     const char* showcaseFocus = nullptr;

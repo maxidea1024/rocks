@@ -1737,6 +1737,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
             if (host &&
                 host.Value()->Start(*window, render::RenderLaneMode::Thread, bridge.LanePump())) {
                 screenHost = Move(host.Value());
+                screenHost->SetRadiaVisualization(
+                    static_cast<render::RadiaVisualization>(options.radiaView));
                 bridge.AttachScreen(screenHost.Get());
                 if (options.captureVideoPath != nullptr) {
                     if (auto opened = screenHost->OpenVideo(options.captureVideoPath); !opened) {

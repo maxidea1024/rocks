@@ -962,6 +962,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     // AfterDOF·AfterMotionBlur 분리 반투명은 설정 render.translucency.separate다(28.4.2절 RS5c3).
     out.translucencySeparate = render::TranslucencySeparateSetting();
     out.translucencyAutoBeforeDepthOfField = render::TranslucencyAutoBeforeDepthOfFieldSetting();
+    out.radiaVisualization = host.radiaVisualization_;
     host.ApplyPostProcess(world, out);
     if (host.SceneContentStarting(world)) {
         // 빈 화면에 맞춘 노출을 이어받지 않는다(Docs/Design/Renderer 51.4.1절). Fixed인 동안에는

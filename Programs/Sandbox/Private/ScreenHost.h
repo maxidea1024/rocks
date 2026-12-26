@@ -427,7 +427,15 @@ public:
         return submitted_;
     }
 
+    // 장면 대신 Radia가 보는 것을 그린다(`--radia-view` — RenderData ViewDesc.h
+    // RadiaVisualization). GI가 Radia가 아니어도 그 view의 거리장과 surface cache를 만든다. 게임
+    // lane 전용이다.
+    void SetRadiaVisualization(render::RadiaVisualization visualization) noexcept {
+        radiaVisualization_ = visualization;
+    }
+
 private:
+    render::RadiaVisualization radiaVisualization_ = render::RadiaVisualization::None;
     graphics::Device& device_;
     ScreenRenderer renderer_;
     render::RenderLane lane_;

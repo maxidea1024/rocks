@@ -38,7 +38,9 @@ TOOL = os.environ.get("ROCKS_COMMANDLET", str(REPO / "out/dotnet-windows-command
 SETS = ("Hull", "Deck", "Mech", "Rim", "Fighter", "Skin", "Trim", "Drone", "Lifter")
 # The aircraft come in one piece for the deck and in parts for flight: every exported file of these names is a mesh.
 AIRCRAFT = ("SM_CarrierFighter", "SM_ReconDrone", "SM_StrikeDrone", "SM_AssaultLifter")
-MESHES = ("SM_SkyCarrier", "SM_LiftFan_Upper", "SM_LiftFan_Lower", "SM_CarrierTurret", "SM_CarrierTurret_Guns",
+# The carrier is drawn in parts (split_ship.py): one mesh of its size gets too coarse a distance field and too few cards.
+MESHES = (*(p.stem for p in sorted((HERE / "Export").glob("SM_SkyCarrier_Part*.glb"))), "SM_SkyCarrier_Grilles",
+          "SM_LiftFan_Upper", "SM_LiftFan_Lower", "SM_CarrierTurret", "SM_CarrierTurret_Guns",
           *(p.stem for p in sorted((HERE / "Export").glob("SM_Tunnel_*.glb"))),
           *(p.stem for a in AIRCRAFT for p in sorted((HERE / "Export").glob(a + "*.glb"))))
 # Jet flames: one generated mesh, imported once per look. core and edge colour, brightness, shock diamonds per length.

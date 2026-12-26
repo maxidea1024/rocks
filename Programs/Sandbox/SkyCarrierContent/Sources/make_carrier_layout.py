@@ -22,6 +22,7 @@ import stage_fighter as fighter
 import stage_lifter as lifter
 import stage_lifter_rig as lifter_rig
 import split_glass
+import split_ship
 import turret_limits
 
 # The flame starts this far inside the ring of petals: at the lip it would hang behind the engine.
@@ -200,6 +201,9 @@ struct SkyCarrierRam {{
     int joint;
     SkyCarrierOffset end;
 }};
+
+// The hull is drawn in this many meshes at one origin: SM_SkyCarrier_Part00 and up (split_ship.py).
+inline constexpr int SkyCarrierShipParts = {len(list(split_glass.OUT.glob(split_ship.PART + "*.glb")))};
 
 {table("SkyCarrierFan", "SkyCarrierFans", fans)}
 {table("SkyCarrierSpot", "SkyCarrierParkedFighters", parked)}
