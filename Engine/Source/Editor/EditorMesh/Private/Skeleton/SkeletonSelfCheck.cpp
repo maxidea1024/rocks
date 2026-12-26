@@ -10,6 +10,8 @@
 #include "../Viewport/ViewportSelfCheck.h"
 #include "BoneDrawSize.h"
 #include "MeshSkeletonTools.h"
+#include "SkeletonBoneDetailsPanel.h"
+#include "SkeletonBonePose.h"
 #include "SkeletonBlendHeader.h"
 #include "SkeletonEditing.h"
 #include "SkeletalMeshViewTool.h"
@@ -18,6 +20,7 @@
 #include "SkeletonTreePanel.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/Rotator.h>
 #include <Core/Move.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
@@ -45,6 +48,7 @@ constexpr StringView BlendNameCaptureName = "SkeletalMeshBlendProfileName.ppm";
 constexpr StringView SelfCheckProfileName = "RocksSelfCheck";
 constexpr StringView BonesCaptureName = "SkeletalMeshViewportBones.ppm";
 constexpr StringView BonesMenuCaptureName = "SkeletalMeshViewportBonesMenu.ppm";
+constexpr StringView BonePoseCaptureName = "SkeletalMeshBonePose.ppm";
 constexpr StringView SocketCaptureName = "SkeletalMeshSocketGizmo.ppm";
 constexpr StringView BonesMenuLabel = "Bones";
 constexpr StringView AddVirtualBoneLabel = "Add Virtual Bone";
@@ -222,6 +226,57 @@ bool CheckSkeletalMeshView(MeshEditorWindow& window,
     CaptureBonesMenu(window, context, passed);
     return Expect(DrawViewportScene(context) && tool->Overlay()->Names().IsEmpty(),
                   "the viewport draws without a selection", passed) &&
+           passed;
+}
+
+bool CheckSkeletonBonePose(MeshEditorWindow& window, TransactionHistory& history,
+                           const PanelSelfCheckContext& context) noexcept {
+    if (!context.drawFrames.IsBound() || !context.capture.IsBound()) {
+        return true;
+    }
+
+    bool passed = true;
+    SkeletalMeshViewTool* const tool = window.SkeletalViewTool();
+    const MeshSkeletonTools* const tools = window.Skeleton();
+    const SharedPtr<ui::DockManager> docks = window.Docks();
+    if (!Expect(tool != nullptr && tools != nullptr && docks && tools->State() &&
+                    tools->BonePose() && !tools->State()->Model().Items().IsEmpty(),
+                "the window has the bone tools", passed)) {
+        return false;
+    }
+
+    SkeletonSelection& selection = tools->State()->Selection();
+    SkeletonBonePose& bones = *tools->BonePose();
+    const SkeletonItemRef bone = tools->State()->Model().Items()[0].ref;
+    const usize records = history.UndoCount();
+    const auto isTurned = [tool, &bone]() noexcept {
+        const uint32 joint = tool->Pose().Find(bone);
+        return joint != NoSkeletonJoint &&
+               AngularDistance(tool->Pose().Transforms()[joint].rotation,
+                               tool->Pose().Bases()[joint].rotation) > 0.5;
+    };
+    const PreviewBoneOffset turn{
+        .bone = bone.name,
+        .offset = Transform(Rotator<double>(0.0, 0.0, 60.0).ToQuaternion(), Vec3d(), Vec3d::One())};
+    Expect(selection.SelectOne(bone).IsOk() && bones.Set("Rotate Bone", {&turn, 1}).IsOk() &&
+               docks->ActivateTab(SkeletalMeshEditorDetailsTab).IsOk() &&
+               DrawViewportScene(context) && tool->Gizmo().Frame().HasValue() && isTurned(),
+           "the preview shows a turned bone with a gizmo", passed);
+    const SkeletonBoneDetailsPanel* const details = tools->DetailsTab()->BonePanel();
+    Expect(details != nullptr && details->GetVisibility() == ui::Visibility::Visible,
+           "the details show the bone", passed);
+    Expect(context.capture.Execute(BonePoseCaptureName), "the capture of the bone is written",
+           passed);
+
+    // 돌린 본과 앞으로 가져온 탭을 되돌린다.
+    Expect(history.UndoCount() == records + 1 && history.Undo().IsOk() && bones.Offsets().IsEmpty(),
+           "the bone is undone", passed);
+    Expect(DrawViewportScene(context) && !isTurned(), "the preview shows the bone turned back",
+           passed);
+    selection.Clear();
+    return Expect(docks->ActivateTab(SkeletalMeshEditorAssetDetailsTab).IsOk() &&
+                      DrawViewportScene(context) && !tool->Gizmo().Frame().HasValue(),
+                  "the viewport draws without the bone", passed) &&
            passed;
 }
 

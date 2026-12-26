@@ -238,6 +238,7 @@ struct ViewBench {
                 .state = Window().Skeleton()->State(),
                 .editing = Window().Skeleton()->Editing(),
                 .options = options,
+                .bones = Window().Skeleton()->BonePose(),
                 .source = source ? UniquePtr<editor::SkeletonPoseSource>(Move(source.Value()))
                                  : UniquePtr<editor::SkeletonPoseSource>(),
                 .preview = &screen->State(),

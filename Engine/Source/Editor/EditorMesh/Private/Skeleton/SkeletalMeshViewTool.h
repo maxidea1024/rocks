@@ -4,12 +4,13 @@
 #include "../Viewport/ViewportNameLabels.h"
 #include "BoneDrawSize.h"
 #include "SkeletalMeshOverlay.h"
+#include "SkeletonBonePose.h"
 #include "SkeletonCommands.h"
 #include "SkeletonEditing.h"
+#include "SkeletonGizmo.h"
 #include "SkeletonItemRef.h"
 #include "SkeletonPose.h"
 #include "SkeletonPoseSource.h"
-#include "SkeletonSocketGizmo.h"
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -59,9 +60,9 @@ inline constexpr usize SkeletalMeshMaxBoneNames = 2'000;
 
 // 스킨 메시 viewport의 도구다(Docs/Design/MeshEditor 17.5절 — UE FAnimationViewportClient,
 // FSkeletonSelectionEditMode): 본과 소켓을 그리고, 클릭과 사각형으로 고르고, 고른 것에 카메라를
-// 맞추고, 이름을 쓰고, 고른 소켓을 gizmo로 옮긴다(17.8절 4). 천 칠하기 도구를 안에 품는다. 칠하는
-// 동안에는 그리기와 입력이 모두 칠하기 도구의 것이다. 스킨 메시 창이 하나를 갖는다. UI 스레드
-// 전용이다.
+// 맞추고, 이름을 쓰고, 고른 소켓과 본을 gizmo로 옮긴다(17.8절 4, 17.13절 5). 천 칠하기 도구를 안에
+// 품는다. 칠하는 동안에는 그리기와 입력이 모두 칠하기 도구의 것이다. 스킨 메시 창이 하나를 갖는다.
+// UI 스레드 전용이다.
 //
 // 사용 예(스킨 메시 창):
 //   viewTool_->Start({.document = document, .commands = commands, .mesh = mesh,
@@ -87,6 +88,8 @@ public:
         SharedPtr<SkeletonState> state{};
         SharedPtr<SkeletonEditing> editing{};
         SharedPtr<SkeletonViewOptions> options{};
+        // 선택 — 본에 더한 자세다. 없으면 본에는 gizmo가 없다.
+        SharedPtr<SkeletonBonePose> bones{};
         UniquePtr<SkeletonPoseSource> source{};
         MeshPreviewState* preview = nullptr;
         // 선택 — 안에 품는 칠하기 도구다. BlocksPicking이 참인 동안이 칠하는 동안이다.
@@ -154,7 +157,7 @@ public:
         return args_.shaper;
     }
 
-    const SkeletonSocketGizmo& Gizmo() const noexcept {
+    const SkeletonGizmo& Gizmo() const noexcept {
         return gizmo_;
     }
 
@@ -221,9 +224,10 @@ private:
     DelegateHandle assetsRead_{};
     DelegateHandle selectionChanged_{};
     DelegateHandle previewChanged_{};
+    DelegateHandle bonesChanged_{};
     BoneDrawSize boneSize_;
     SharedPtr<SkeletalMeshOverlay> overlay_;
-    SkeletonSocketGizmo gizmo_;
+    SkeletonGizmo gizmo_;
     SharedPtr<EditorViewportGizmoGuideView> guide_;
     // 지금 누름을 gizmo가 받았다. 끌기가 먼저 끝나도 뗄 때까지 gizmo의 것이다.
     bool gizmoHoldsLeft_ = false;

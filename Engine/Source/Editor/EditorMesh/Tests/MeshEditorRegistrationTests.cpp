@@ -113,7 +113,8 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
 
     // 명령 셋 둘에는 재임포트 넷씩이 있고 부모가 없다(6.6절·10.13절·10.14절 7). 정적 메시에는 충돌
     // 명령 열일곱(16.4절 4)과 보기 명령 아홉(16.6절 1), 스킨 메시에는 천 칠하기 토글과 칠하기 명령
-    // 일곱(14.6절 1·14.8절 6), 본 보기 명령 열셋(17.5절 10)도 있다.
+    // 일곱(14.6절 1·14.8절 6), 본 보기 명령 열셋(17.5절 10), 본 자세 되돌리기 둘(17.13절 6)도
+    // 있다.
     const ui::CommandSet* staticSet =
         shell.commands.FindSet(editor::StaticMeshEditorCommandSetName);
     const ui::CommandSet* skeletalSet =
@@ -127,7 +128,7 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
           staticSet->Find(editor::StaticMeshReimportNewFileCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshReimportLodsCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshReimportLodsNewFileCommand) != nullptr);
-    CHECK(skeletalSet->Commands().Size() == 31 &&
+    CHECK(skeletalSet->Commands().Size() == 33 &&
           skeletalSet->Find(editor::SkeletalMeshClothPaintCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshReimportCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshReimportNewFileCommand) != nullptr &&
@@ -144,7 +145,9 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
           skeletalSet->Find(editor::SkeletalMeshPasteSocketsToBoneCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshCreateMeshSocketCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshRemoveMeshSocketCommand) != nullptr &&
-          skeletalSet->Find(editor::SkeletalMeshPromoteSocketCommand) != nullptr);
+          skeletalSet->Find(editor::SkeletalMeshPromoteSocketCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshResetBoneTransformsCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshResetAllBoneTransformsCommand) != nullptr);
     CHECK(staticSet->Find(editor::StaticMeshAddSphereCollisionCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshFindSourceCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshShowSocketsCommand) != nullptr &&

@@ -351,6 +351,16 @@ void MeshPreview::SetMorphWeights(MorphWeights&& weights) noexcept {
     morphWeights_ = Move(weights);
 }
 
+void MeshPreview::SetBonePose(BonePose&& pose) noexcept {
+    bonePose_ = Move(pose);
+}
+
+void MeshPreview::SetSkeletalPoseShown(SkeletalPoseShown&& shown) noexcept {
+    skeletalPoseShown_ = Move(shown);
+    poseGeneration_ = 0;
+    poseLod_ = -1;
+}
+
 void MeshPreview::SetElementPick(ElementPick&& pick) noexcept {
     elementPick_ = Move(pick);
 }
@@ -392,6 +402,36 @@ void MeshPreview::NotifySkinnedLod(const SkeletalMeshComponent& component) noexc
     shownGeneration_ = mesh->generation;
     shownLod_ = lod;
     skinnedLodShown_.Execute(*mesh, static_cast<uint32>(lod));
+}
+
+bool MeshPreview::WriteBonePose(SkeletalMeshComponent& component) noexcept {
+    if (!bonePose_.IsBound()) {
+        return false;
+    }
+
+    // 자세가 실패해도 메시와 천, 섹션 표시는 따라간다.
+    const auto written = bonePose_.Execute(component);
+    if (!written && !poseFailureReported_) {
+        Log::Error(LogEditorMesh,
+                   "The skeletal mesh preview could not apply the bone transforms ({Error})",
+                   ErrorCodeName(written.Error()));
+    }
+
+    poseFailureReported_ = !written;
+    return written && written.Value();
+}
+
+bool MeshPreview::TakePoseMesh(const SkeletalMeshComponent& component) noexcept {
+    const auto* const mesh = component.LoadedSkinnedMesh();
+    const uint64 generation = mesh != nullptr ? mesh->generation : 0;
+    const int32 lod = mesh != nullptr ? component.RenderLod() : -1;
+    if (generation == poseGeneration_ && lod == poseLod_) {
+        return false;
+    }
+
+    poseGeneration_ = generation;
+    poseLod_ = lod;
+    return true;
 }
 
 void MeshPreview::FillMarks(uint32 lod, EditorSectionView& view) const noexcept {
@@ -549,12 +589,13 @@ Result<void> MeshPreview::UpdateStatic(World& world, int32 forcedLodModel) noexc
 
 Result<void> MeshPreview::UpdateSkeletal(World& world, int32 forcedLodModel) noexcept {
     // World가 멈춘 동안에도 LOD와 메시를 따르게, Tick이 하던 LOD 고르기와 skinning을 여기서도
-    // 한다(기준 자세라 LOD나 메시가 바뀔 때만 다시 구한다).
+    // 한다(기준 자세라 LOD나 메시, 본 자세가 바뀔 때만 다시 구한다).
     const uint64 frame = world.LastStep().frameIndex;
     Optional<uint32> minimumLod;
+    bool poseChanged = false;
     Result<void> updated = world.With<SkeletalMeshComponent>(
-        component_,
-        [this, forcedLodModel, frame, &minimumLod](SkeletalMeshComponent& value) noexcept {
+        component_, [this, forcedLodModel, frame, &minimumLod,
+                     &poseChanged](SkeletalMeshComponent& value) noexcept {
             if (auto forced = value.SetForcedLodModel(forcedLodModel); !forced) {
                 return forced;
             }
@@ -564,15 +605,23 @@ Result<void> MeshPreview::UpdateSkeletal(World& world, int32 forcedLodModel) noe
             value.SetDesiredLodFromRender(0);
             (void)value.UpdateLodStatus();
             if (value.LoadedSkinnedMesh() == nullptr) {
+                // 그리던 메시가 없어졌으면 그 자세를 읽던 쪽도 비운다.
+                poseChanged = TakePoseMesh(value);
                 return Result<void>::Success();
             }
 
             minimumLod = static_cast<uint32>(value.ComputeMinLod());
             NotifySkinnedLod(value);
-            if (!value.HasSkinningFrame() || value.SkinningLod() != value.RenderLod()) {
+            const bool posed = WriteBonePose(value);
+            poseChanged = TakePoseMesh(value) || posed;
+            poseNotSkinned_ = poseNotSkinned_ || posed;
+            if (poseNotSkinned_ || !value.HasSkinningFrame() ||
+                value.SkinningLod() != value.RenderLod()) {
                 if (auto refreshed = value.RefreshSkinning(frame); !refreshed) {
                     return refreshed;
                 }
+
+                poseNotSkinned_ = false;
             }
 
             if (!morphWeights_.IsBound()) {
@@ -595,6 +644,10 @@ Result<void> MeshPreview::UpdateSkeletal(World& world, int32 forcedLodModel) noe
     if (minimumLod.HasValue()) {
         // 듣는 쪽이 World를 읽을 수 있게 컴포넌트를 놓은 뒤에 알린다.
         state_->SetMinimumLod(minimumLod.Value());
+    }
+
+    if (poseChanged && skeletalPoseShown_.IsBound()) {
+        skeletalPoseShown_.Execute();
     }
 
     return updated;

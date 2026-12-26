@@ -8,6 +8,7 @@
 #include "SkeletonPose.h"
 #include "SkinnedBoneNames.h"
 
+#include <AnimationRuntime/PoseSkeleton.h>
 #include <Core/Containers/Array.h>
 #include <Core/Move.h>
 #include <Core/Optional.h>
@@ -42,7 +43,7 @@ Result<void> PreviewSkeletonReader::ReadFrom(const SkeletalMeshComponent& compon
 
     const SkeletonPoseKey key{.generation = mesh.generation, .lod = static_cast<uint32>(lod)};
     if (pose.Key() == Optional<SkeletonPoseKey>(key)) {
-        return pose.SetTransforms(transforms);
+        return ReadPlaces(component, pose);
     }
 
     const uint32 count = mesh.bones.BoneCount();
@@ -72,7 +73,29 @@ Result<void> PreviewSkeletonReader::ReadFrom(const SkeletalMeshComponent& compon
     }
 
     auto set = pose.SetJoints(key, Move(joints));
-    return set ? pose.SetTransforms(transforms) : Move(set);
+    if (set) {
+        set = pose.SetReferences(mesh.bones.ReferenceLocal());
+    }
+
+    return set ? ReadPlaces(component, pose) : Move(set);
+}
+
+Result<void> PreviewSkeletonReader::ReadPlaces(const SkeletalMeshComponent& component,
+                                               SkeletonPose& pose) noexcept {
+    if (auto set = pose.SetTransforms(component.ComponentSpaceTransforms()); !set) {
+        return set;
+    }
+
+    const PoseSkeleton& bones = component.LoadedSkinnedMesh()->bones;
+    for (const PreviewBoneOffset& offset : component.PreviewBoneOffsets()) {
+        const int32 bone = bones.FindBone(offset.bone);
+        const Optional<Transform> base = component.FindPreviewBoneBase(offset.bone);
+        if (bone >= 0 && base.HasValue()) {
+            pose.SetBase(static_cast<uint32>(bone), base.Value());
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks::editor

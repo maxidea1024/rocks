@@ -803,6 +803,19 @@ Result<void> MeshEditorWindow::RegisterSkeleton(const MeshEditorWindowArgs& args
     }
 
     const AssetEditorArgs& editor = *args.editor;
+    NamePool* const names = editor.details.document->History().Registry().Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto source = SharedPtr<PreviewSkeletonReader>::TryMake(allocator_, *preview_, *names);
+    if (!source) {
+        return Result<void>::Failure(source.Error());
+    }
+
+    // 칠하기는 기준 자세의 천을 보인다.
+    auto paused = Delegate<bool()>::CreateLambda(
+        [this]() noexcept { return paintTool_ && paintTool_->BlocksPicking(); });
     EditorAssetSession* const assets = editor.details.assets;
     if (auto started =
             made.Value()->Start({.document = editor.details.document,
@@ -813,6 +826,8 @@ Result<void> MeshEditorWindow::RegisterSkeleton(const MeshEditorWindowArgs& args
                                  .packages = assets != nullptr ? &assets->Packages() : nullptr,
                                  .commands = args.commands,
                                  .window = editor.window,
+                                 .poseSource = SharedPtr<SkeletonPoseSource>(source.Value()),
+                                 .posePaused = Move(paused),
                                  .curves = curves_->State(),
                                  .curveEdits = curves_->Edits()});
         !started) {
@@ -827,6 +842,10 @@ Result<void> MeshEditorWindow::RegisterSkeleton(const MeshEditorWindowArgs& args
                 morphs_->ShowMesh(mesh);
             }
         }));
+    preview_->SetBonePose(
+        MeshPreview::BonePose::CreateRaw(skeleton_.Get(), &MeshSkeletonTools::WritePose));
+    preview_->SetSkeletalPoseShown(
+        MeshPreview::SkeletalPoseShown::CreateRaw(skeleton_.Get(), &MeshSkeletonTools::ShowPose));
     if (auto registered = RegisterLazyTab(
             allocator_, area, editor.details.shaper, SkeletalMeshEditorSkeletonTreeTab,
             SkeletalMeshEditorSkeletonTreeText, panel_icons::SkeletonTree, skeleton_->Tab());
@@ -946,6 +965,7 @@ Result<void> MeshEditorWindow::StartSkeletalView(const MeshEditorWindowArgs& arg
                                  .state = skeleton_->State(),
                                  .editing = skeleton_->Editing(),
                                  .options = skeleton_->Options(),
+                                 .bones = skeleton_->BonePose(),
                                  .source = UniquePtr<SkeletonPoseSource>(Move(source.Value())),
                                  .preview = &previewState_,
                                  .paint = paintTool_.Get(),
@@ -1239,6 +1259,9 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
                              passed);
         MeshEditorSelfExpect(CheckSkeletalMeshView(*this, context),
                              "the viewport shows the bones of the mesh", passed);
+        MeshEditorSelfExpect(document_ != nullptr &&
+                                 CheckSkeletonBonePose(*this, document_->History(), context),
+                             "the preview shows the pose of a bone", passed);
         MeshEditorSelfExpect(document_ != nullptr &&
                                  CheckSkeletonSocket(*this, document_->History(), context),
                              "the socket has a gizmo and details", passed);
@@ -1548,6 +1571,8 @@ void MeshEditorWindow::Release() noexcept {
 
     if (const UniquePtr<MeshSkeletonTools> skeleton = Move(skeleton_)) {
         preview_->SetSkinnedLodShown({});
+        preview_->SetBonePose({});
+        preview_->SetSkeletalPoseShown({});
         skeleton->Release();
     }
 

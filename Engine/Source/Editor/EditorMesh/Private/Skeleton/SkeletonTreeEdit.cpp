@@ -120,6 +120,10 @@ Result<SharedPtr<ui::Element>> SkeletonTree::MakeContextMenu() noexcept {
                        .canExecute = Delegate<bool()>::CreateLambda(
                            [this]() noexcept { return CanCopyBoneNames(); }),
                        .toolTip = Text(CopyBoneNamesToolTip)});
+        if (joints != virtualBones) {
+            commands.AddTo(menu, SkeletalMeshResetBoneTransformsCommand);
+        }
+
         if (joints == 1) {
             commands.AddTo(menu, SkeletalMeshAddSocketCommand);
             commands.AddTo(menu, GenericPasteCommand);
