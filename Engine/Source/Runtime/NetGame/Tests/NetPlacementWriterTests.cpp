@@ -69,7 +69,7 @@ TEST(NetPlacementWriter_EveryTargetIsNamed) {
     server.Send();
     CHECK(Is(server, child, NetPlacementMode::Attached, parent, NetPlacementTarget::Declared));
     CHECK(
-        (PlacementOf(server, child).declared == 1 && PlacementOf(server, child).socket == Name{}));
+        (PlacementOf(server, child).declared == 2 && PlacementOf(server, child).socket == Name{}));
 
     // 실행 중에 만든, 복제하지 않는 component다.
     auto plain = world.AddComponent<SceneComponent>(parent);

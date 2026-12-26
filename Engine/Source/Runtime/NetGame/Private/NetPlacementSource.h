@@ -24,7 +24,7 @@ struct NetAttachment {
     NetPlacementTarget target = NetPlacementTarget::Root;
     // component의 소유 Actor다. found가 아니어도 있다.
     ObjectHandle parent{};
-    uint8 declared = 0;
+    uint16 declared = 0;
 };
 
 // 서버 World의 자리를 NetPlacement로 옮길 때 루트(NetPlacementWriter)와

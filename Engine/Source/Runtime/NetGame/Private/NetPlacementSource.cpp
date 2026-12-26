@@ -57,7 +57,7 @@ NetAttachment NetPlacementSource::FindIn(NetObjectId parent,
     if (declared != NetComponentState::NotDeclared) {
         result.found = true;
         result.target = NetPlacementTarget::Declared;
-        result.declared = static_cast<uint8>(declared);
+        result.declared = static_cast<uint16>(declared);
         return result;
     }
 

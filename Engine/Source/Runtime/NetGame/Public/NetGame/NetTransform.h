@@ -29,7 +29,7 @@ enum class NetPlacementTarget : uint8 {
     Root,
     // 부모와 함께 복제되는 component다(NetPlacement::part).
     Part,
-    // 부모 클래스가 선언한 component다(NetPlacement::declared).
+    // 부모가 두 쪽에 처음부터 갖는 component다(NetPlacement::declared).
     Declared
 };
 
@@ -48,8 +48,9 @@ struct NetPlacement {
     ROCKS_PROPERTY() NetPlacementTarget target = NetPlacementTarget::Root;
     ROCKS_PROPERTY() WeakObjectRef<Actor> parent;
     ROCKS_PROPERTY() WeakObjectRef<SceneComponent> part;
-    // 부모 클래스의 subobject 표에서의 자리다.
-    ROCKS_PROPERTY() uint8 declared = 0;
+    // 부모가 처음부터 갖는 component의 자리 번호다. 0이면 없다. 부모가 레벨에 놓인 것이면
+    // World::GetPlacedIndex, 아니면 클래스의 subobject 표의 자리에 1을 더한 값이다.
+    ROCKS_PROPERTY(NetRange = "0..1023") uint16 declared = 0;
     ROCKS_PROPERTY() Name socket;
     ROCKS_PROPERTY(NetPrecision = 0.1) Vec3d location;
     ROCKS_PROPERTY(NetBits = 10) Quatd rotation;
@@ -59,6 +60,7 @@ struct NetPlacement {
     // 부모를 따르지 않는 성분이다: 위치 1, 회전 2, 크기 4.
     ROCKS_PROPERTY(NetRange = "0..7") uint8 absolute = 0;
 
+    static constexpr uint32 MaxDeclared = 1023;
     static constexpr uint32 CounterCount = 16;
     static constexpr uint8 AbsoluteLocation = 1;
     static constexpr uint8 AbsoluteRotation = 2;
