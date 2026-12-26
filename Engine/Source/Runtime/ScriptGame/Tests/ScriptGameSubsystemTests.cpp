@@ -362,9 +362,14 @@ struct GameHarness {
         return gameplay != nullptr ? gameplay->Director() : ObjectHandle();
     }
 
+    // 현재 World에 있는 object의 타입이다(World마다 자기 Registry가 있다).
     TypeId TypeOf(ObjectHandle object) noexcept {
-        ObjectRegistry& objects = engine->Objects();
-        auto lease = objects.AcquireType(objects.OwnerAccess(), object);
+        World* world = Current();
+        if (world == nullptr) {
+            return TypeId{};
+        }
+
+        auto lease = world->Objects().AcquireType(world->Access(), object);
         return lease ? lease.Value().Id() : TypeId{};
     }
 

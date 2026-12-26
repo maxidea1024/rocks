@@ -607,7 +607,8 @@ TEST(SparksRules_DiscardedSaveRequestFixes) {
     constexpr StringView Schema =
         R"({ "format": 1, "package": "Rocks", "module": "Engine", "types": [
 { "name": "SaveData", "id": "5a7e000000000000000000000000000a", "kind": "object", "scriptExtensible": true },
-{ "name": "ScriptableComponent", "id": "5a7e0000000000000000000000000003", "kind": "object", "scriptExtensible": true }
+{ "name": "Component", "id": "5a7e0000000000000000000000000002", "kind": "object" },
+{ "name": "ScriptableComponent", "id": "5a7e0000000000000000000000000003", "kind": "object", "base": "Component", "scriptExtensible": true }
 ] })";
     constexpr StringView Source = R"(class Hero : SaveData {
 }
