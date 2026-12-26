@@ -5,6 +5,7 @@
 #include <TestSupport/Test.h>
 #include <UiWidget/Controls/ButtonWidget.generated.h>
 #include <UiWidget/Controls/ButtonWidgetSlot.generated.h>
+#include <UiWidget/Core/ContentWidget.generated.h>
 #include <UiWidget/Core/PanelWidget.generated.h>
 #include <UiWidget/Core/Widget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
@@ -39,6 +40,33 @@ struct SlotBench {
     ObjectHandle panel{};
     ObjectHandle content{};
     ObjectHandle slot{};
+    SharedPtr<Element> live;
+
+    // content와 같은 크기의 자식을 새로 만든다(붙이지는 않는다). 실패하면 빈 handle이다.
+    ObjectHandle MakeContent(StringView name) noexcept {
+        const auto access = objects.OwnerAccess();
+        auto design = objects.ResolveForWrite<WidgetTree>(access, tree.Handle());
+        if (!design) {
+            return {};
+        }
+
+        auto made = design.Value().Get().Value()->ConstructWidget(
+            objects, GeneratedType<SpacerWidget>::Id(), name);
+        if (!made) {
+            return {};
+        }
+
+        auto spacer = objects.ResolveForWrite<SpacerWidget>(access, made.Value().Handle());
+        if (!spacer || !spacer.Value().Get().Value()->SetSize(ContentSize)) {
+            return {};
+        }
+
+        // 패널에 붙을 때까지 살려 둔다.
+        spare = Move(made.Value());
+        return spare.Handle();
+    }
+
+    RootRef<Widget> spare;
 
     bool Begin(TypeId panelType) noexcept {
         const auto access = objects.OwnerAccess();
@@ -74,6 +102,7 @@ struct SlotBench {
     }
 
     // 패널을 PanelSize로 배치하고 자식이 놓인 자리(왼쪽 위 x·y, 크기 z·w)를 준다. 실패하면 음수다.
+    // 만든 화면은 Release까지 live가 쥔다(위젯은 Element를 약하게만 쥔다).
     Vec4 Place() noexcept {
         constexpr Vec4 Failed{-1, -1, -1, -1};
         const auto access = objects.OwnerAccess();
@@ -84,8 +113,12 @@ struct SlotBench {
         }
 
         auto element = box.Value().Get().Value()->TakeElement(objects);
-        if (!element || !element.Value()->Prepass(1) ||
-            !element.Value()->Arrange(Geometry::Root(PanelSize, {}))) {
+        if (!element) {
+            return Failed;
+        }
+
+        live = element.Value();
+        if (!live->Prepass(1) || !live->Arrange(Geometry::Root(PanelSize, {}))) {
             return Failed;
         }
 
@@ -102,6 +135,8 @@ struct SlotBench {
         if (auto box = objects.ResolveForWrite<PanelWidget>(objects.OwnerAccess(), panel)) {
             box.Value().Get().Value()->ReleaseElements();
         }
+
+        live = {};
     }
 };
 
@@ -178,9 +213,11 @@ TEST(UiWidget_ScaleLayerSlotAlignsItsContent) {
     REQUIRE(layer.Value().Get().Value()->SetFit(FitMode::None));
     CHECK(bench.Place() == Vec4(40, 25, 20, 10));
 
+    const Element* const shown = bench.live.Get();
     REQUIRE(placed.SetHorizontalAlignment(bench.objects, StackAlignment::Start));
     REQUIRE(placed.SetVerticalAlignment(bench.objects, StackAlignment::End));
     CHECK(bench.Place() == Vec4(0, 50, 20, 10));
+    CHECK(bench.live.Get() == shown);
     bench.Release();
     CHECK(bench.Place() == Vec4(0, 50, 20, 10));
 
@@ -191,8 +228,40 @@ TEST(UiWidget_ScaleLayerSlotAlignsItsContent) {
     bench.Release();
 }
 
-// 기본값과 다른 배치(꽉 채움·여백 0)는 저장되고, 기본값은 읽을 때 다시 기본값이 된다.
+// 열린 화면에서 내용을 바꾸면 새 자식도 슬롯의 배치로 놓인다. 화면을 다시 만든 자리와 같다.
+TEST(UiWidget_ReplacedContentKeepsTheSlotPlacement) {
+    for (const TypeId panel :
+         {GeneratedType<ButtonWidget>::Id(), GeneratedType<ScaleLayerWidget>::Id()}) {
+        SlotBench bench;
+        const auto access = bench.objects.OwnerAccess();
+        ObjectAccessScope scope(access);
+        REQUIRE(bench.Begin(panel));
+        const Vec4 first = bench.Place();
+        const Element* const shown = bench.live.Get();
+        const ObjectHandle next = bench.MakeContent("Next");
+        REQUIRE(!next.IsNull());
+        {
+            auto host = bench.objects.ResolveForWrite<ContentWidget>(access, bench.panel);
+            REQUIRE(host);
+            REQUIRE(host.Value().Get().Value()->SetContent(bench.objects, next));
+            CHECK(host.Value().Get().Value()->GetContentSlot() == bench.slot);
+        }
+
+        bench.content = next;
+        CHECK(bench.Place() == first);
+        CHECK(bench.live.Get() == shown);
+        bench.Release();
+        CHECK(bench.Place() == first);
+        bench.Release();
+    }
+}
+
+// 에셋처럼 차이만 저장한다. 기본값과 다른 배치(꽉 채움·여백 0)는 저장되고, 기본값은 적지 않아도
+// 읽을 때 다시 기본값이 된다.
 TEST(UiWidget_PanelSlotDefaultsSurviveSaving) {
+    ObjectGraphSaveOptions options;
+    options.baseline = GraphBaseline::Editor;
+    usize defaultSize = 0;
     for (const bool filled : {false, true}) {
         SlotBench bench;
         Array<uint8> bytes(bench.allocator);
@@ -214,10 +283,15 @@ TEST(UiWidget_PanelSlotDefaultsSurviveSaving) {
         {
             const auto access = bench.objects.OwnerAccess();
             ObjectAccessScope scope(access);
-            auto saved =
-                SaveObjectGraph(bench.allocator, bench.objects, access, bench.tree.Handle());
+            auto saved = SaveObjectGraph(bench.allocator, bench.objects, access,
+                                         bench.tree.Handle(), options);
             REQUIRE(saved);
             bytes = Move(saved.Value());
+            if (filled) {
+                CHECK(bytes.Size() > defaultSize);
+            } else {
+                defaultSize = bytes.Size();
+            }
         }
 
         ObjectRegistry target(bench.allocator, bench.types, {0x534C44, 2});

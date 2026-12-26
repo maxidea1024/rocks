@@ -261,8 +261,8 @@ TEST(UiWidget_ViewModelColorFollowsPath) {
 
     REQUIRE(ViewModelVectorSetStats(bench, model, second));
     CHECK(ViewModelVectorTint(bench, image) == ViewModelVectorGreen);
-    // 지연 결합이 아직 돌지 않아 테두리의 기본 여백이다.
-    CHECK(ViewModelVectorReadBorder(bench, border).padding == Vec4(4, 2, 4, 2));
+    // Construct의 첫 실행이 넣은 first의 여백(0)이다. 바뀐 끝의 여백은 지연 실행 때 온다.
+    CHECK(ViewModelVectorReadBorder(bench, border).padding == Vec4{});
     CHECK(ViewModelVectorFlush(bench, owner) == 1);
     CHECK(ViewModelVectorReadBorder(bench, border).padding == Margin);
     REQUIRE(ViewModelVectorSetTone(bench, first, ViewModelVectorRed));
