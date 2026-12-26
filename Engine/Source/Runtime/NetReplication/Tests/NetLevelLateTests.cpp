@@ -441,8 +441,9 @@ TEST(NetLevel_ClosingWritesTheLastValues) {
 
 // 레벨 메시지를 처리하는 도중의 통지에서 게임 코드가 그 레벨을 내린다.
 TEST(NetLevel_LevelMessagesMayUnloadTheLevel) {
-    // 명단에 적힌 떼어 냄, 다시 켜기 전에 끝내는 앞의 놓기, 닫음 앞의 놓기다.
-    for (uint32 moment = 0; moment < 3; ++moment) {
+    // 명단에 적힌 떼어 냄, 다시 켜기 전에 끝내는 앞의 놓기, 닫음 앞에 억지로 놓기, 닫음 앞의 적용이
+    // 마지막 값을 쓰고 놓기다.
+    for (uint32 moment = 0; moment < 4; ++moment) {
         ReplicationTypes types;
         LevelRig rig(types);
         ServerLevel& level = rig.Open(1);
@@ -473,19 +474,31 @@ TEST(NetLevel_LevelMessagesMayUnloadTheLevel) {
             const ObjectHandle placed = rig.Placed(unloader.serial, 0);
             CHECK(rig.server.Get(level.members[0].writer).SetSpeed(12));
             Stop(rig, rig.IdOf(1, 0));
-            auto pin = rig.client.registry.PinForEncode(rig.client.host.access, placed);
-            REQUIRE(pin);
-            rig.Exchange(2);
-            CHECK(rig.client.host.detached == 0);
-            if (moment == 1) {
-                CHECK(!rig.AddLate(level, 0).IsNull());
-            } else {
-                rig.Shut(1);
+            const auto hear = [&]() noexcept {
+                if (moment == 1) {
+                    CHECK(!rig.AddLate(level, 0).IsNull());
+                } else {
+                    rig.Shut(1);
+                }
+
+                rig.Speak();
+                listen();
+                CHECK(rig.HearMessage());
+            };
+            {
+                auto pin = rig.client.registry.PinForEncode(rig.client.host.access, placed);
+                REQUIRE(pin);
+                rig.Exchange(2);
+                CHECK(rig.client.host.detached == 0);
+                if (moment != 3) {
+                    hear();
+                }
             }
 
-            rig.Speak();
-            listen();
-            CHECK(rig.HearMessage());
+            if (moment == 3) {
+                hear();
+                CHECK(SpeedOf(rig, placed) == 12);
+            }
         }
 
         CHECK((unloader.seen == 1 && rig.client.replication.ObjectCount() == 0));
@@ -495,7 +508,7 @@ TEST(NetLevel_LevelMessagesMayUnloadTheLevel) {
         rig.Exchange();
         CHECK(rig.client.replication.Levels().Count() == 0);
         const uint32 again = rig.Load(1);
-        if (moment == 2) {
+        if (moment >= 2) {
             (void)rig.Open(1);
         }
 

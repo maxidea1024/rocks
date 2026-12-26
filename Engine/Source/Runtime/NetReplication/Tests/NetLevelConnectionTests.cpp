@@ -53,15 +53,69 @@ bool HasGuestConverged(LevelRig& rig, LevelRig& guest, uint32 connection,
            rig.server.replication.IsSettled(connection);
 }
 
-// 배치가 언제나 되고, 옮긴 횟수를 센다.
-class OpenPlaces final : public PlacementAnswers {
+// 구성원 둘이 저마다 배치 부분을 갖는 레벨이다. 배치는 시험이 정한 까닭으로만 기다린다.
+class PlacedLevel final : public PlacementAnswers {
 public:
-    NetPlacementAnswer PlacementOf(NetObjectId) noexcept override {
+    explicit PlacedLevel(ReplicationTypes& types) noexcept
+        : rig(types, {.maxObjects = 16}, {.placementType = TypeIdOf<ReplicatedPlace>()}) {
+        rig.client.host.placement = this;
+        const TypeId parts[] = {TypeIdOf<ReplicatedWriter>(), TypeIdOf<ReplicatedPlace>()};
+        const NetClientLevelMember members[] = {{.parts = parts}, {.parts = parts}};
+        auto loaded = rig.client.replication.Levels().TryAdd(
+            {.key = LevelRig::KeyOf(1), .name = "Placed", .rosterHash = 1, .members = members});
+        CHECK(loaded);
+        serial = loaded ? loaded.Value() : 0;
+        NetServerLevels& levels = rig.server.replication.Levels();
+        auto added = levels.TryAdd({.key = LevelRig::KeyOf(1), .memberCount = 2, .rosterHash = 1});
+        CHECK(added);
+        level = added ? added.Value() : NetServerLevelId{};
+        for (uint32 member = 0; member < 2; ++member) {
+            CHECK(!rig.client.host.MakePlaced({.level = serial, .member = member}, parts).IsNull());
+            roots[member] = rig.server.Make<ReplicatedWriter>();
+            places[member] = rig.server.Make<ReplicatedPlace>();
+            const NetBasePart base[] = {{.object = places[member].Handle()}};
+            CHECK(levels.Register(level, member,
+                                  {.root = roots[member].Handle(), .subobjects = base},
+                                  rig.server.context));
+        }
+
+        CHECK(levels.Publish(level));
+        for (uint32 member = 0; member < 2; ++member) {
+            ids[member] = levels.MemberId(level, member);
+            CHECK(!ids[member].IsNull());
+        }
+    }
+
+    PlacedLevel(const PlacedLevel&) = delete;
+    PlacedLevel& operator=(const PlacedLevel&) = delete;
+
+    // 복제를 끝낸 뒤에도 같은 번호다.
+    NetObjectId IdOf(uint32 member) const noexcept {
+        return ids[member];
+    }
+
+    // 번호까지만 받게 한다. 구성원의 레코드는 아직 오지 않는다.
+    void Bind() noexcept {
+        rig.Report();
+        CHECK(rig.HearReport());
+        rig.Speak();
+        CHECK(rig.HearMessage());
+    }
+
+    NetPlacementAnswer PlacementOf(NetObjectId id) noexcept override {
+        if (id == IdOf(0) && !parent.IsNull() && rig.client.replication.Find(parent).IsNull()) {
+            return NetPlacementAnswer{.state = NetPlacementState::Missing};
+        }
+
+        if (id == IdOf(0) && cycles && placed[1] == 0) {
+            return NetPlacementAnswer{.state = NetPlacementState::Cycle, .blocker = IdOf(1)};
+        }
+
         return NetPlacementAnswer{};
     }
 
-    bool Place(NetObjectId) noexcept override {
-        ++placed;
+    bool Place(NetObjectId id) noexcept override {
+        ++placed[id == IdOf(0) ? 0 : 1];
         return true;
     }
 
@@ -70,11 +124,33 @@ public:
     }
 
     bool UseFinalPlace(NetObjectId) noexcept override {
+        ++forced;
         return false;
     }
 
-    uint32 placed = 0;
+    LevelRig rig;
+    RootRef<ReplicatedWriter> roots[2];
+    RootRef<ReplicatedPlace> places[2];
+    NetServerLevelId level{};
+    NetObjectId ids[2]{};
+    uint32 serial = 0;
+    // 첫 구성원은 이 객체가 생길 때까지 기다린다.
+    NetObjectId parent{};
+    // 첫 구성원은 둘째가 옮겨질 때까지 둘째와의 고리에 있다.
+    bool cycles = false;
+    uint32 placed[2]{};
+    uint32 forced = 0;
 };
+
+// 많은 레벨을 내리는 차례다: 앞에서부터, 뒤에서부터, 하나 걸러.
+constexpr uint32 OrderCount = 3;
+
+uint32 PickOf(uint32 order, uint32 at, uint32 count) noexcept {
+    return order == 0       ? at
+           : order == 1     ? count - 1 - at
+           : at < count / 2 ? at * 2
+                            : (at - count / 2) * 2 + 1;
+}
 
 } // namespace
 
@@ -181,8 +257,12 @@ TEST(NetLevel_DisconnectsReleaseInEveryState) {
 
             if (state >= State::Open) {
                 rig.Exchange();
+            }
+
+            if (state >= State::LateSending) {
                 CHECK(!rig.AddLate(*rig.FindOpen(1), 102).IsNull());
                 rig.Speak();
+                CHECK(rig.down.Count() == 1);
             }
 
             if (state >= State::Closing) {
@@ -225,7 +305,7 @@ TEST(NetLevel_DisconnectsReleaseInEveryState) {
             CHECK((rig.server.replication.AwaitingReuse() == 0 && CanFill(rig, 6)));
             CHECK(rig.server.replication.ObjectCount() == 0);
 
-            // 받는 쪽도 모두 풀고, 다시 접속해 같은 객체를 다시 잇는다.
+            // 받는 쪽도 모두 푼다. 놓인 객체는 남는다.
             rig.client.replication.Clear(rig.client.context);
             CHECK((rig.client.replication.ObjectCount() == 0 &&
                    rig.client.host.bound == rig.client.host.unbound));
@@ -329,9 +409,54 @@ TEST(NetLevel_UnheardLevelsReopenWithoutReload) {
     }
 }
 
-// 닫고 다시 연 뒤에 옛 레코드의 결말이 온다. 새 번의 기록을 바꾸지 않는다.
+// 아무것도 넣지 않은 채 서버가 내린 뒤에 받는 쪽도 내리거나, 서버가 다른 내용으로 다시 올린다.
+TEST(NetLevel_UnheardLevelsMayChange) {
+    enum class Change : uint8 {
+        Unload,
+        OtherHash,
+        OtherCount,
+        Count
+    };
+    for (uint32 at = 0; at < static_cast<uint32>(Change::Count); ++at) {
+        const auto change = static_cast<Change>(at);
+        ReplicationTypes types;
+        LogCounter logs(types.allocator);
+        LevelRig rig(types);
+        (void)rig.Open(1);
+        const uint32 serial = rig.Load(1);
+        rig.down.room.now = 8;
+        rig.Exchange(2);
+        rig.Shut(1);
+        rig.Exchange(2);
+        CHECK((rig.down.attempts == 0 && rig.LinkOf(1) == NetLevelLink::Waiting));
+        rig.down.room.now = NetMaxReliableMessageBytes;
+        if (change == Change::Unload) {
+            rig.Unload(serial);
+            rig.Exchange();
+            CHECK((rig.LinkOf(1) == NetLevelLink::None &&
+                   rig.client.replication.Levels().Count() == 0));
+            (void)rig.Open(1);
+            const uint32 again = rig.Load(1);
+            rig.Exchange();
+            CHECK((rig.StateOf(again) == NetClientLevelState::Bound && rig.HasConverged()));
+            CHECK(logs.errors == 0);
+            continue;
+        }
+
+        (void)rig.Open(1, {.members = change == Change::OtherCount ? 5u : 4u,
+                           .hash = change == Change::OtherHash ? 0x4321u : 0x1234u});
+        rig.Exchange(2);
+        CHECK(rig.server.replication.Levels().MismatchOf(rig.connection) != nullptr);
+        CHECK((rig.down.attempts == 0 && logs.errors == 1));
+        CHECK(rig.StateOf(serial) == NetClientLevelState::Waiting);
+    }
+}
+
+// 옛 레코드의 결말이 닫힌 동안이나 다시 연 뒤에 온다. 새 번의 기록을 바꾸지 않는다.
 TEST(NetLevel_LateFatesDoNotTouchTheNewBinding) {
-    for (const bool delivered : {false, true}) {
+    for (uint32 shape = 0; shape < 4; ++shape) {
+        const bool delivered = shape % 2 != 0;
+        const bool whileClosed = shape / 2 != 0;
         ReplicationTypes types;
         LevelRig rig(types);
         ServerLevel& level = rig.Open(1);
@@ -350,6 +475,11 @@ TEST(NetLevel_LateFatesDoNotTouchTheNewBinding) {
         rig.Report();
         CHECK(rig.HearReport());
         CHECK(rig.RecordOf(rig.IdOf(1, 0)) == NetRecordState::None);
+        if (whileClosed) {
+            Resolve(rig.server, rig.connection, old, delivered);
+            CHECK(rig.RecordOf(rig.IdOf(1, 0)) == NetRecordState::None);
+        }
+
         rig.Speak();
         CHECK(rig.HearMessage());
         const uint32 again = rig.Load(1);
@@ -358,8 +488,11 @@ TEST(NetLevel_LateFatesDoNotTouchTheNewBinding) {
         rig.Speak();
         CHECK(rig.HearMessage());
         CHECK(rig.RecordOf(rig.IdOf(1, 0)) == NetRecordState::Present);
-        Resolve(rig.server, rig.connection, old, delivered);
-        CHECK(rig.RecordOf(rig.IdOf(1, 0)) == NetRecordState::Present);
+        if (!whileClosed) {
+            Resolve(rig.server, rig.connection, old, delivered);
+            CHECK(rig.RecordOf(rig.IdOf(1, 0)) == NetRecordState::Present);
+        }
+
         rig.Exchange();
         CHECK((rig.HasConverged() && SpeedOf(rig, rig.Placed(again, 0)) == 50));
     }
@@ -547,40 +680,71 @@ TEST(NetLevel_FirstValuesTellOnlyWhatDiffers) {
 // 이은 객체의 배치는 첫 레코드가 올 때까지 받은 적이 없다. 그 앞에서 다시 옮기면 원점으로 간다.
 TEST(NetLevel_PlacesAreNotUsedBeforeTheyArrive) {
     ReplicationTypes types;
-    LevelRig rig(types, {.maxObjects = 16}, {.placementType = TypeIdOf<ReplicatedPlace>()});
-    OpenPlaces places;
-    rig.client.host.placement = &places;
-    const TypeId parts[] = {TypeIdOf<ReplicatedWriter>(), TypeIdOf<ReplicatedPlace>()};
-    const NetClientLevelMember members[] = {{.parts = parts}};
-    auto serial = rig.client.replication.Levels().TryAdd(
-        {.key = LevelRig::KeyOf(1), .name = "Placed", .rosterHash = 1, .members = members});
-    REQUIRE(serial);
-    CHECK(!rig.client.host.MakePlaced({.level = serial.Value(), .member = 0}, parts).IsNull());
-
-    NetServerLevels& replicated = rig.server.replication.Levels();
-    auto level = replicated.TryAdd({.key = LevelRig::KeyOf(1), .memberCount = 1, .rosterHash = 1});
-    REQUIRE(level);
-    const auto root = rig.server.Make<ReplicatedWriter>();
-    const auto place = rig.server.Make<ReplicatedPlace>();
-    const NetBasePart base[] = {{.object = place.Handle()}};
-    CHECK(replicated.Register(level.Value(), 0, {.root = root.Handle(), .subobjects = base},
-                              rig.server.context));
-    CHECK(replicated.Publish(level.Value()));
-    rig.Report();
-    CHECK(rig.HearReport());
-    rig.Speak();
-    CHECK(rig.HearMessage());
-    const NetObjectId id = replicated.MemberId(level.Value(), 0);
+    PlacedLevel scene(types);
+    LevelRig& rig = scene.rig;
+    scene.Bind();
+    const NetObjectId id = scene.IdOf(0);
     CHECK(rig.client.host.IsBound(rig.client.replication.Find(id)));
     rig.client.replication.RequestPlace(id);
     CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
-    CHECK((places.placed == 0 && !rig.client.replication.IsPlacePending(id)));
+    CHECK((scene.placed[0] == 0 && !rig.client.replication.IsPlacePending(id)));
 
     rig.Exchange();
-    CHECK(places.placed == 1);
+    CHECK((scene.placed[0] == 1 && scene.placed[1] == 1));
     rig.client.replication.RequestPlace(id);
     CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
-    CHECK(places.placed == 2);
+    CHECK(scene.placed[0] == 2);
+}
+
+// 고리를 풀려고 상대를 다시 옮길 때도 같다. 상대의 자리가 온 뒤에 풀린다.
+TEST(NetLevel_CyclesDoNotUsePlacesThatDidNotArrive) {
+    ReplicationTypes types;
+    PlacedLevel scene(types);
+    LevelRig& rig = scene.rig;
+    const NetObjectId other = scene.IdOf(1);
+    CHECK(rig.server.replication.SetFilter(other, NetObjectFilter::OwnerOnly, false));
+    scene.cycles = true;
+    rig.Exchange();
+    CHECK(rig.client.host.IsBound(rig.client.replication.Find(other)));
+    CHECK((scene.placed[0] == 0 && scene.placed[1] == 0));
+    CHECK(rig.client.replication.IsPlacePending(scene.IdOf(0)));
+
+    CHECK(rig.server.replication.SetOwner(other, rig.connection));
+    rig.Exchange();
+    CHECK((scene.placed[0] == 1 && scene.placed[1] == 1));
+    CHECK(!rig.client.replication.IsPlacePending(scene.IdOf(0)));
+}
+
+// 끝난 구성원이 아직 만들지 못한 부모를 기다린다. 닫음을 처리할 때 부모를 만들고 그 자리에 놓는다.
+TEST(NetLevel_ClosingMakesTheParentsItWaitsFor) {
+    ReplicationTypes types;
+    LogCounter logs(types.allocator);
+    PlacedLevel scene(types);
+    LevelRig& rig = scene.rig;
+    rig.Exchange();
+    CHECK(scene.placed[0] == 1);
+
+    const auto parent = rig.server.Make<ReplicatedWriter>();
+    auto made = rig.server.replication.Register({.root = parent.Handle()}, rig.server.context);
+    REQUIRE(made);
+    scene.parent = made.Value();
+    rig.client.host.spawnError = ErrorCode::Busy;
+    const NetObjectId id = scene.IdOf(0);
+    rig.server.Get(scene.places[0]).target = WeakObjectRef<Object>(parent.Handle());
+    rig.server.Mark(scene.places[0].Handle(), "target");
+    rig.server.replication.StopReplication(id, rig.server.context);
+    rig.Exchange(2);
+    CHECK((rig.client.host.detached == 0 && scene.placed[0] == 1));
+    CHECK(rig.client.replication.Find(scene.parent).IsNull());
+
+    rig.client.host.spawnError = ErrorCode::None;
+    rig.server.replication.Levels().Remove(scene.level);
+    rig.Speak();
+    CHECK(rig.HearMessage());
+    CHECK(rig.StateOf(scene.serial) == NetClientLevelState::Closed);
+    CHECK(!rig.client.replication.Find(scene.parent).IsNull());
+    CHECK((scene.placed[0] == 2 && scene.forced == 0 && rig.client.host.detached == 1));
+    CHECK((logs.errors == 0 && rig.client.stats.Total(StatReplDetachedUnfinished) == 0.0));
 }
 
 // 많은 레벨을 앞에서부터, 뒤에서부터, 하나 걸러 내린다.
@@ -589,7 +753,7 @@ TEST(NetLevel_ManyEntriesAreErasedInAnyOrder) {
     LevelRig rig(types);
     constexpr uint32 Count = 300;
     constexpr LevelOptions Empty{.members = 0};
-    for (uint32 order = 0; order < 3; ++order) {
+    for (uint32 order = 0; order < OrderCount; ++order) {
         uint32 serials[Count]{};
         for (uint32 key = 0; key < Count; ++key) {
             serials[key] = rig.Load(key + 1, Empty);
@@ -598,10 +762,7 @@ TEST(NetLevel_ManyEntriesAreErasedInAnyOrder) {
         rig.Exchange(2);
         const uint32 first = serials[0];
         for (uint32 at = 0; at < Count; ++at) {
-            const uint32 key = order == 0       ? at
-                               : order == 1     ? Count - 1 - at
-                               : at < Count / 2 ? at * 2
-                                                : (at - Count / 2) * 2 + 1;
+            const uint32 key = PickOf(order, at, Count);
             rig.Unload(first + key);
             serials[key] = 0;
             if (at % 7 == 0) {
@@ -616,6 +777,72 @@ TEST(NetLevel_ManyEntriesAreErasedInAnyOrder) {
         rig.Exchange(2);
         CHECK(rig.client.replication.Levels().Count() == 0);
         CHECK(rig.server.replication.IsSettled(rig.connection));
+    }
+}
+
+// 서버가 먼저 닫은 항목은 내렸다는 보고가 지운다. 지운 자리를 모으기 전에 같은 레벨을 다시 올린다.
+TEST(NetLevel_ClosedEntriesAreErasedWhileOthersArrive) {
+    ReplicationTypes types;
+    LevelRig rig(types);
+    constexpr uint32 Count = 200;
+    constexpr LevelOptions One{.members = 1};
+    for (uint32 order = 0; order < OrderCount; ++order) {
+        uint32 serials[Count]{};
+        for (uint32 key = 0; key < Count; ++key) {
+            (void)rig.Open(key + 1, One);
+            serials[key] = rig.Load(key + 1, One);
+        }
+
+        rig.Exchange(3);
+        CHECK(rig.HasConverged());
+        for (uint32 key = 0; key < Count; ++key) {
+            rig.Shut(key + 1);
+        }
+
+        rig.Exchange(2);
+        bool reloaded[Count]{};
+        for (uint32 at = 0; at < Count; ++at) {
+            const uint32 key = PickOf(order, at, Count);
+            CHECK(rig.StateOf(serials[key]) == NetClientLevelState::Closed);
+            rig.Unload(serials[key]);
+            serials[key] = 0;
+            if (at % 5 == 0) {
+                serials[key] = rig.Load(key + 1, One);
+                reloaded[key] = true;
+            }
+
+            if (at % 7 == 0) {
+                rig.Exchange(2);
+                for (uint32 other = 0; other < Count; ++other) {
+                    if (serials[other] == 0 || reloaded[other]) {
+                        CHECK(rig.LinkOf(other + 1) ==
+                              (reloaded[other] ? NetLevelLink::Waiting : NetLevelLink::None));
+                    }
+                }
+            }
+        }
+
+        // 다시 올린 것은 그대로 이어진다.
+        for (uint32 key = 0; key < Count; ++key) {
+            if (reloaded[key]) {
+                (void)rig.Open(key + 1, One);
+            }
+        }
+
+        rig.Exchange(3);
+        CHECK((rig.HasConverged() && rig.client.replication.Levels().Count() == Count / 5));
+        for (uint32 key = 0; key < Count; ++key) {
+            if (reloaded[key]) {
+                CHECK(rig.StateOf(serials[key]) == NetClientLevelState::Bound);
+                rig.Unload(serials[key]);
+                rig.Shut(key + 1);
+            }
+        }
+
+        rig.Exchange(3);
+        CHECK(rig.client.replication.Levels().Count() == 0);
+        CHECK((rig.server.replication.IsSettled(rig.connection) &&
+               rig.server.replication.AwaitingReuse() == 0));
     }
 }
 

@@ -273,6 +273,44 @@ TEST(NetLevel_LoadedLevelsAreBounded) {
           ErrorCode::CapacityExceeded);
 }
 
+// 닫음을 확인하지 않는 연결은 항목이 다 차면 기다린다. 확인하면 이어 간다.
+TEST(NetLevel_UnconfirmedLevelsAreBounded) {
+    ReplicationTypes types;
+    LevelRig rig(types);
+    NetServerLevels& levels = rig.server.replication.Levels();
+    const auto hear = [&](uint32 serial) noexcept {
+        // 하나를 내리고 하나를 올린다.
+        return serial <= NetMaxLoadedLevels
+                   ? levels.ReadReport(rig.connection, MakeReport({Loaded(serial, serial)}).View(),
+                                       nullptr)
+                   : levels.ReadReport(rig.connection,
+                                       MakeReport({{.serial = serial - NetMaxLoadedLevels},
+                                                   Loaded(serial, serial)})
+                                           .View(),
+                                       nullptr);
+    };
+    uint32 next = 1;
+    for (; next <= 2 * NetMaxLoadedLevels; ++next) {
+        REQUIRE(hear(next) == NetFrameOutcome::Accepted);
+    }
+
+    CHECK(hear(next) == NetFrameOutcome::Retry);
+    CHECK(hear(next) == NetFrameOutcome::Retry);
+    rig.Speak();
+    CHECK(rig.down.Count() > 100);
+    // 절반이 되지 않아 지운 항목이 아직 남아 있다. 그만큼만 더 받는다.
+    for (uint32 confirmed = 0; confirmed < 100; ++confirmed) {
+        rig.server.replication.OnMessageDelivered(rig.connection, rig.down.FrontSequence());
+        rig.down.Pop();
+    }
+
+    for (uint32 more = 0; more < 100; ++more, ++next) {
+        CHECK(hear(next) == NetFrameOutcome::Accepted);
+    }
+
+    CHECK(hear(next) == NetFrameOutcome::Retry);
+}
+
 TEST(NetLevel_WrongRegistrationsAreRefused) {
     ReplicationTypes types;
     LevelRig rig(types, {.maxObjects = 8});

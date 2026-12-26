@@ -16,6 +16,8 @@ namespace {
 
 constexpr uint32 KeyCount = 4;
 constexpr uint32 LateCount = 3;
+constexpr uint32 DynamicCount = 8;
+constexpr uint32 MaxNumbers = 200;
 constexpr usize MaxFlying = 24;
 constexpr LevelOptions Members{.members = 5};
 
@@ -34,6 +36,8 @@ struct Seen {
     uint32 detached = 0;
     uint32 destroyed = 0;
     uint32 lates = 0;
+    uint32 dynamics = 0;
+    uint32 inherited = 0;
     uint32 reloads = 0;
     uint32 shortages = 0;
     double stale = 0.0;
@@ -43,12 +47,15 @@ class Simulation {
 public:
     Simulation(ReplicationTypes& types, uint64 seed) noexcept
         : random_(seed), rig_(types,
-                              {.maxObjects = seed % 2 == 0 ? 60u : 200u,
+                              {.maxObjects = seed % 2 == 0 ? 60u : MaxNumbers,
                                .recordGuards = seed % 3 == 0,
                                .checksumInterval = seed % 4 == 0 ? 2u : 0u},
                               {.recordGuards = seed % 3 == 0,
                                .checksum = seed % 4 == 0,
-                               .maxObjects = seed % 2 == 0 ? 60u : 200u}) {
+                               .maxObjects = seed % 2 == 0 ? 60u : MaxNumbers}) {
+        for (uint32 at = 0; at < DynamicCount; ++at) {
+            CHECK(rig_.plain.TryPushBack(NetObjectId{}));
+        }
     }
 
     void Run(uint32 steps) noexcept {
@@ -90,6 +97,8 @@ public:
         seen.destroyed += rig_.client.host.destroyed;
         seen.stale += rig_.client.stats.Total(StatReplStaleBlockRecords);
         seen.lates += lates_;
+        seen.dynamics += dynamics_;
+        seen.inherited += inherited_;
         seen.reloads += reloads_;
         seen.shortages += shortages_;
         return good;
@@ -116,7 +125,12 @@ private:
 
     void Mutate() noexcept {
         const uint32 key = random_.NextUInt32Below(KeyCount);
-        const uint32 pick = random_.NextUInt32Below(24);
+        const uint32 pick = random_.NextUInt32Below(28);
+        if (pick >= 24) {
+            ChangeDynamic(random_.NextUInt32Below(DynamicCount));
+            return;
+        }
+
         if (pick == 0) {
             if (loads_[key] != 0) {
                 rig_.Unload(loads_[key]);
@@ -157,7 +171,7 @@ private:
 
         if (pick < 7) {
             // 끊은 것만 다시 켜진다. 파괴로 끝냈거나 아직 복제하면 거절된다.
-            lates_ += rig_.AddLate(*level, member).IsNull() ? 0 : 1;
+            CountLate(rig_.AddLate(*level, member));
             return;
         }
 
@@ -177,7 +191,7 @@ private:
     void ToggleLate(ServerLevel& level) noexcept {
         if (level.lates.Size() < LateCount) {
             const auto entity = static_cast<uint32>(100 + level.lates.Size());
-            lates_ += rig_.AddLate(level, entity).IsNull() ? 0 : 1;
+            CountLate(rig_.AddLate(level, entity));
             return;
         }
 
@@ -200,7 +214,48 @@ private:
             level.id, {.entity = LevelRig::EntityOf(level.key, 100 + late), .object = desc},
             rig_.server.context);
         CHECK((added || added.Error() == ErrorCode::CapacityExceeded));
-        lates_ += added ? 1 : 0;
+        CountLate(added ? added.Value() : NetObjectId{});
+    }
+
+    void CountLate(NetObjectId id) noexcept {
+        if (!id.IsNull()) {
+            ++lates_;
+            wasLate_[id.Index()] = true;
+        }
+    }
+
+    // 레벨에 없는 객체를 만들고, 바꾸고, 끝낸다. 레벨의 객체가 쓰던 번호를 이어받기도 한다.
+    void ChangeDynamic(uint32 at) noexcept {
+        NetServerReplication& server = rig_.server.replication;
+        NetObjectId& id = rig_.plain[at];
+        if (id.IsNull()) {
+            dynamic_[at] = rig_.server.Make<ReplicatedWriter>();
+            auto added = server.Register({.root = dynamic_[at].Handle()}, rig_.server.context);
+            CHECK((added || added.Error() == ErrorCode::CapacityExceeded));
+            if (added) {
+                id = added.Value();
+                ++dynamics_;
+                inherited_ += wasLate_[id.Index()] ? 1 : 0;
+                wasLate_[id.Index()] = false;
+            }
+
+            return;
+        }
+
+        switch (random_.NextUInt32Below(4)) {
+        case 0:
+            server.Unregister(id);
+            id = NetObjectId{};
+            return;
+        case 1:
+            server.StopReplication(id, rig_.server.context);
+            id = NetObjectId{};
+            return;
+        default:
+            CHECK(rig_.server.Get(dynamic_[at])
+                      .SetSpeed(static_cast<int32>(random_.NextUInt32Below(200))));
+            return;
+        }
     }
 
     void Change(const LevelMember& member, int32 value) noexcept {
@@ -375,6 +430,10 @@ private:
     ScopedNetAllocatorOverride memory_{failing_};
     RandomStream random_;
     LevelRig rig_;
+    // rig_.plain과 나란하다.
+    RootRef<ReplicatedWriter> dynamic_[DynamicCount];
+    // 추가 객체가 쓴 번호다.
+    bool wasLate_[MaxNumbers]{};
     uint32 loads_[KeyCount]{};
     Flying flying_[MaxFlying];
     // down의 메시지와 나란하다.
@@ -383,6 +442,8 @@ private:
     uint64 lastReceived_ = 0;
     uint32 now_ = 0;
     uint32 lates_ = 0;
+    uint32 dynamics_ = 0;
+    uint32 inherited_ = 0;
     uint32 reloads_ = 0;
     uint32 shortages_ = 0;
 };
@@ -410,7 +471,7 @@ TEST(NetLevel_ConvergesAfterRandomLoadsAndLoss) {
     CHECK(logs.errors == 0);
     CHECK((seen.bound > 2'000 && seen.detached > 200 && seen.destroyed > 50));
     CHECK((seen.lates > 300 && seen.reloads > 30 && seen.shortages > 100));
-    CHECK(seen.stale > 100.0);
+    CHECK((seen.dynamics > 300 && seen.inherited > 30 && seen.stale > 100.0));
 }
 
 // 한 시나리오의 모든 할당을 하나씩 실패시킨다. 다시 하면 같은 끝에 닿는다.

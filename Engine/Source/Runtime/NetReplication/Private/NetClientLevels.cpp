@@ -375,8 +375,9 @@ Result<void> NetClientLevels::ReadClosed(Level& level, const NetValueContext& co
         return any;
     };
     if (choose()) {
-        // 앞에서 쓰지 못한 마지막 값을 한 번 더 쓴다. 게임 코드가 돌므로 다시 고른다.
-        owner_->ApplyGroup(NetClientReplication::Reach::Detaching, context);
+        // 앞에서 쓰지 못한 마지막 값을 한 번 더 쓴다. 놓을 것이 아직 만들지 못한 부모를 기다릴 수
+        // 있으므로 모두 적용한다. 게임 코드가 돌므로 다시 고른다.
+        owner_->ApplyGroup(NetClientReplication::Reach::All, context);
         if (choose()) {
             owner_->ForceRelease(context);
         }
