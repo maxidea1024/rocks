@@ -420,6 +420,13 @@ public:
         return hudReadyFrame_;
     }
 
+    // 고정 프레임 시간 실행(`--fixed-frame-delta`)에서 HUD가 볼 시각(초)이다. 월드처럼 펌프한
+    // 프레임 수로만 흐르므로, 기계가 느려도 프레임 번호로 넣는 패드 입력과 대사·화면 전환이
+    // 어긋나지 않는다.
+    double FixedFrameSeconds() const noexcept {
+        return static_cast<double>(pumped_) * HeadlessFrameSeconds;
+    }
+
     // 장면 준비 캡처가 계획한 프레임(R + K + 1)에 종료를 요청했는가와 준비된 프레임 R이다.
     bool SceneReadyExitRequested() const noexcept {
         return sceneReadyExitRequested_;
@@ -1859,6 +1866,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
         if (shown.Value()) {
             hud = Move(made.Value());
+            // UE Slate.UseFixedDeltaTime에 해당한다. bridge는 HUD보다 오래 산다.
+            if (options.fixedFrameDelta) {
+                hud->Viewport()->App().SetClock(
+                    Delegate<double()>::CreateRaw(&bridge, &HostLoopBridge::FixedFrameSeconds));
+            }
         }
     }
 

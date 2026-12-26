@@ -76,7 +76,8 @@ struct EngineHostOptions {
     // 하늘 구성이다(`--sky hdri|atmosphere` — Docs/Design/Renderer 28.10.2절).
     SandboxSky sky = SandboxSky::Atmosphere;
     // 시험용: 창 모드도 실제 시간 대신 고정 프레임 시간(1/60초)으로 돈다(`--fixed-frame-delta` —
-    // 자동 노출·Time 머티리얼이 프레임 수로만 정해져 capture가 기계 속도에 흔들리지 않게).
+    // 자동 노출·Time 머티리얼이 프레임 수로만 정해져 capture가 기계 속도에 흔들리지 않게). 게임
+    // HUD의 UI 시계도 같은 시간으로 흐른다.
     bool fixedFrameDelta = false;
     // Engine branch 설정 파일(JSON)이다. 엔진 층 파일 다음 Project 층으로 읽는다(log.*는 "Settings"
     // 섹션). null이면 읽지 않는다.

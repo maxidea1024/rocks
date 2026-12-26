@@ -64,8 +64,8 @@
 //                                  --ignore-input은 시험용으로 창·게임패드 입력을 pawn에 넘기지
 //                                  않는다(capture가 사람 입력에 흔들리지 않게)
 //                                  --fixed-frame-delta는 시험용으로 창 모드도 고정 프레임
-//                                  시간(1/60초)으로 돈다(자동 노출·Time 머티리얼이 프레임 수로만
-//                                  정해진다)
+//                                  시간(1/60초)으로 돈다(자동 노출·Time 머티리얼·게임 HUD의
+//                                  UI 시계가 프레임 수로만 정해진다)
 //                                  --resize-at-frame N은 시험용으로 N번째 프레임에 창 client
 //                                  크기를 1000×600으로 바꾼다
 //                                  --camera-path <rotate|fast|cut|cut-reference>는 시험용으로 장면
