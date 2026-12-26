@@ -4,7 +4,6 @@
 #include "NetGameLog.h"
 #include "NetTold.h"
 
-#include <Core/Assert.h>
 #include <Core/Move.h>
 #include <Core/Optional.h>
 #include <NetBase/NetMemory.h>
