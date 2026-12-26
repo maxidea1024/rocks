@@ -236,7 +236,7 @@ struct LinkAsker {
 
     bool answer = false;
     uint32 calls = 0;
-    ObjectHandle referrer;
+    ObjectHandle referrer{};
     usize steps = 0;
     Guid field{};
 };
@@ -346,7 +346,7 @@ struct LinkKeeper {
 
     Guid kept{};
     uint32 calls = 0;
-    ObjectHandle referrer;
+    ObjectHandle referrer{};
     Guid target{};
 };
 
