@@ -10,8 +10,11 @@
 #include <Core/Text/StringView.h>
 #include <MaterialCook/MaterialInstanceParameterWrite.h>
 #include <MaterialCook/MaterialLayerStackView.h>
+#include <MaterialSchema/MaterialBackgroundLayer.h>
 
 namespace rocks::editor {
+
+using material::MaterialBackgroundLayerId;
 
 // 레이어의 함수 자리다.
 enum class MaterialLayerSlot : uint8 {
@@ -28,9 +31,6 @@ enum class MaterialLayerSlot : uint8 {
 // 사용 예(맨 위에 레이어를 더하고 함수를 정한다):
 //   if (auto added = AddMaterialLayer(stack, layerId); !added) { return added; }
 //   (void)SetMaterialLayerFunction(stack, stack.layers.Size() - 1, MaterialLayerSlot::Layer, rust);
-
-// 배경 레이어의 id다(UE BackgroundGuid). 모든 머티리얼이 같다.
-inline constexpr Guid MaterialBackgroundLayerId{0x0000000200000000ull, 0};
 
 // 맨 위에 빈 레이어 "Layer N"을 더한다. 스택이 비었으면 배경부터 만든다. 오류: 할당 실패.
 Result<void> AddMaterialLayer(MaterialLayerStackView& stack, Guid layerId) noexcept;

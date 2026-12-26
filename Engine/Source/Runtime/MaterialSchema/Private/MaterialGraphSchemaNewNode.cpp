@@ -6,6 +6,7 @@
 #include <Core/Text/StringView.h>
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <CoreTypeBindings/CoreValueTypes.h>
+#include <MaterialSchema/MaterialBackgroundLayer.h>
 #include <MaterialSchema/MaterialFunctionPinName.h>
 #include <MaterialSchema/MaterialGraphSchema.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
@@ -16,6 +17,8 @@
 #include <MaterialSchema/Nodes/Functions/FunctionInputProperties.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionInputProperties.h>
 #include <MaterialSchema/Nodes/Functions/FunctionsNodeEnums.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.generated.h>
 #include <MaterialSchema/Nodes/Math/OperatorInput.generated.h>
 #include <MaterialSchema/Nodes/Switches/SwitchInput.generated.h>
 #include <MaterialSchema/Nodes/Vectors/VectorsNodeEnums.generated.h>
@@ -71,6 +74,10 @@ constexpr MaterialNewNodeElements NewNodeElements[] = {
     {"Material.Switch", "inputs", &GeneratedType<SwitchInput>::Schema, 1},
     {"Material.Operator", "dynamicInputs", &GeneratedType<OperatorInput>::Schema, 2},
 };
+
+// 배경 레이어 하나를 갖는 레이어 노드와 그 필드다.
+constexpr StringView LayerNodeTypes[] = {"Material.AttributeLayers", "Material.LayerStack"};
+constexpr StringView DefaultLayersField = "defaultLayers";
 
 // UE는 새 TransformPosition을 Local → World로 만든다(CreateMaterialExpressionEx).
 constexpr StringView TransformPositionType = "Material.TransformPosition";
@@ -188,6 +195,35 @@ Result<void> WriteNewNodeElements(StringView type, Allocator& allocator,
     }
 
     return Result<void>::Success();
+}
+
+// 새 레이어 노드의 배경 레이어를 쓴다. 함수는 비어 있다(UE FMaterialLayersFunctions::
+// AddDefaultBackgroundLayer).
+Result<void> WriteBackgroundLayer(Allocator& allocator,
+                                  nodegraph::NodePropertyWriter& writer) noexcept {
+    const TypeSchema& layerSchema = GeneratedType<LayerStackLayer>::Schema();
+    nodegraph::NodePropertyWriter layer(allocator, layerSchema);
+    Result<void> written = layer.WriteGuid("layerId", MaterialBackgroundLayerId);
+    if (written) {
+        written = layer.WriteText("displayName", MaterialBackgroundLayerName);
+    }
+
+    auto record = written ? layer.Finish() : Result<Array<uint8>>::Failure(written.Error());
+    if (!record) {
+        return Result<void>::Failure(record.Error());
+    }
+
+    const TypeSchema& stackSchema = GeneratedType<LayerStackDefaults>::Schema();
+    nodegraph::NodePropertyWriter stack(allocator, stackSchema);
+    if (auto listed = stack.WriteRecordArray("layers", layerSchema,
+                                             Span<const Array<uint8>>(&record.Value(), 1));
+        !listed) {
+        return listed;
+    }
+
+    auto bytes = stack.Finish();
+    return bytes ? writer.WriteRecord(DefaultLayersField, stackSchema, bytes.Value().View())
+                 : Result<void>::Failure(bytes.Error());
 }
 
 // 번호가 새 노드와 같은 DynamicParameter가 문서에 있으면 그 이름과 기본값을 옮긴다(UE
@@ -436,6 +472,16 @@ Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphR
 
     if (auto written = WriteNewNodeElements(definition->type, allocator, writer); !written) {
         return written;
+    }
+
+    for (const StringView layered : LayerNodeTypes) {
+        if (layered != definition->type) {
+            continue;
+        }
+
+        if (auto written = WriteBackgroundLayer(allocator, writer); !written) {
+            return written;
+        }
     }
 
     if (definition->type == TransformPositionType) {

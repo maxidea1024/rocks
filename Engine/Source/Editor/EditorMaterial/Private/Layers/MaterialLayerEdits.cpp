@@ -12,8 +12,6 @@ namespace rocks::editor {
 
 namespace {
 
-// 문서에 저장되는 이름이라 번역하지 않는다(UE의 기본 이름과 같다).
-constexpr StringView BackgroundLayerName = "Background";
 constexpr usize LayerNameBytes = 32;
 
 bool IsUpperLayer(const MaterialLayerStackView& stack, usize index) noexcept {
@@ -57,9 +55,9 @@ Guid& FunctionOf(MaterialLayerView& layer, MaterialLayerSlot slot) noexcept {
 } // namespace
 
 Result<void> AddMaterialBackgroundLayer(MaterialLayerStackView& stack) noexcept {
-    return stack.layers.IsEmpty()
-               ? AppendNewLayer(stack, MaterialBackgroundLayerId, BackgroundLayerName)
-               : Result<void>::Success();
+    return stack.layers.IsEmpty() ? AppendNewLayer(stack, MaterialBackgroundLayerId,
+                                                   material::MaterialBackgroundLayerName)
+                                  : Result<void>::Success();
 }
 
 Result<void> AddMaterialLayer(MaterialLayerStackView& stack, Guid layerId) noexcept {

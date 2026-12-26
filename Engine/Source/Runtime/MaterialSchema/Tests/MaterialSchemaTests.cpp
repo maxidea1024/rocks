@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Text/String.h>
 #include <Core/Text/Json.h>
 #include <Core/FileRead.h>
@@ -7,6 +8,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <MaterialSchema/MaterialAttributeTable.h>
+#include <MaterialSchema/MaterialBackgroundLayer.h>
 #include <MaterialSchema/MaterialGraphSchema.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/MaterialFunctionPinName.h>
@@ -15,6 +17,8 @@
 #include <MaterialSchema/MaterialSchemaModule.h>
 #include <MaterialSchema/Nodes/Custom/CustomInput.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionsNodeEnums.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.generated.h>
 #include <MaterialSchema/Nodes/Math/OperatorInput.generated.h>
 #include <MaterialSchema/Nodes/Particles/DynamicParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Particles/DynamicParameterProperties.h>
@@ -1647,6 +1651,31 @@ TEST(MaterialNewNodeProperties_FirstElements) {
     CHECK(count("Material.CustomHlsl", "inputs", GeneratedType<CustomInput>::Schema()) == 1);
     CHECK(count("Material.Switch", "inputs", GeneratedType<SwitchInput>::Schema()) == 1);
     CHECK(count("Material.Operator", "dynamicInputs", GeneratedType<OperatorInput>::Schema()) == 2);
+
+    // 레이어 노드는 배경 하나를 갖는다. 되돌리기의 기준(ids 없음)도 같다.
+    for (const StringView type :
+         {StringView("Material.AttributeLayers"), StringView("Material.LayerStack")}) {
+        for (nodegraph::GraphIdSource* source : {static_cast<nodegraph::GraphIdSource*>(&ids),
+                                                 static_cast<nodegraph::GraphIdSource*>(nullptr)}) {
+            bool isWritten = false;
+            const Array<uint8> bytes = node.Write(node.env.material, type, source, isWritten);
+            REQUIRE(isWritten);
+            auto properties = nodegraph::NodePropertyReader::Open(allocator, bytes.View(),
+                                                                  node.PropertiesOf(type));
+            REQUIRE(properties);
+            auto stack = properties.Value().OpenStruct("defaultLayers",
+                                                       GeneratedType<LayerStackDefaults>::Schema());
+            REQUIRE(stack);
+            auto layers =
+                stack.Value().OpenStructArray("layers", GeneratedType<LayerStackLayer>::Schema());
+            REQUIRE(layers && layers.Value().Count() == 1);
+            auto layer = layers.Value().Element(0);
+            REQUIRE(layer);
+            CHECK(layer.Value().ReadGuid("layerId", Guid{}).Value() == MaterialBackgroundLayerId);
+            CHECK(layer.Value().ReadText("displayName").Value() == MaterialBackgroundLayerName);
+            CHECK(layer.Value().ReadBool("visible", true).Value());
+        }
+    }
 
     bool written = false;
     const Array<uint8> transform =

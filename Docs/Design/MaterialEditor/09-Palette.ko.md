@@ -53,7 +53,7 @@
   | O | OneMinus | C | 주석(NG6b) |
 
 - **MEN5 첫 배열 원소(MaterialSystem E15).** Custom은 이름 없는 입력 하나, Switch도 이름 없는 입력 하나, Operator는 연산의 항 수만큼이다.
-  - Layer Stack의 배경 층은 Layer Parameters 탭(ME9)과 함께 넣는다.
+  - Material Attribute Layers와 Layer Stack은 배경 레이어 하나다(`MaterialBackgroundLayer.h` — UE `AddDefaultBackgroundLayer`).
 - **MEN6 그 밖의 첫 값.** TransformPosition은 Local에서 World로 만든다. DynamicParameter의 이름은 Param1–Param4다. 문서에 `parameterIndex`가 같은 노드가 있으면 그 노드의 이름 넷과 기본값을 가져온다. 이름을 덜 적은 노드면 나머지는 기본 이름이다.
   - UE와 다른 것: 그런 노드가 여럿이면 UE는 먼저 만든 노드, 우리는 id가 가장 앞선 노드를 본다(그래프가 노드를 id 순서로 둔다). 번호가 같은 노드는 값이 같아야 하므로 정상 문서에서는 결과가 같다.
 - **MEN7 고른 에셋 넣기.** Asset Browser에서 고른 에셋이 새 노드에 맞으면 넣는다: 텍스처 노드에 텍스처, 함수 호출에 머티리얼 함수, 파라미터 컬렉션 노드에 컬렉션. 텍스처 노드는 샘플러 종류도 그 텍스처에 맞춘다(UE `AutoSetSampleType`). 맞지 않으면 빈 채로 만든다. Details에서 텍스처를 바꿀 때도 샘플러 종류를 맞춘다(UE `PostEditChangeProperty`). 이때 undo는 하나다.
