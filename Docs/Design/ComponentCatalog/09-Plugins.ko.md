@@ -51,7 +51,7 @@
 | `UAbilitySystemComponent`(`PL/Runtime/GameplayAbilities`, 부모 `UGameplayTasksComponent`) | 같은 이름([능력 체계](../Abilities/README.ko.md) — 수치와 태그까지 구현) | CR45, CM16 | CM25 |
 | `UStateTreeComponent`(부모 `UBrainComponent`)·`UStateTreeAIComponent`(`PL/Runtime/GameplayStateTree`) | `StateTreeComponent`·`StateTreeAiComponent` | CR46, CM16 | CM26 |
 | `USmartObjectComponent`·`USmartObjectUserComponent`(`PL/Runtime/SmartObjects`) | 같은 이름 | CR47 | CM26 |
-| `USmartObjectRenderingComponent`·`USmartObjectContainerRenderingComponent`·`USmartObjectDebugRenderingComponent`·`USmartObjectSubsystemRenderingComponent` | `SmartObjectDrawComponent`·`SmartObjectContainerDrawComponent`·`SmartObjectDebugDrawComponent`·`SmartObjectSubsystemDrawComponent` | CR47·CR23 | CM26 |
+| `USmartObjectRenderingComponent`·`USmartObjectContainerRenderingComponent`·`USmartObjectDebugRenderingComponent`·`USmartObjectSubsystemRenderingComponent` | `SmartObjectDrawComponent` 하나. 나머지 셋의 일은 모음 component와 subsystem이 `DebugDrawSource`로 한다([Smart Object 8장](../SmartObject/08-DrawingTesting.ko.md) SMOD12·13) | CR47·CR23 | CM26 |
 
 **PCG**(`PL/PCG`)
 

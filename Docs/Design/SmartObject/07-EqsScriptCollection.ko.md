@@ -75,7 +75,7 @@ class SeatFinder : AiController {
 - `SmartObjectSearch`(struct): `userTags`, `anyActivityTags`, `allActivityTags`, `noActivityTags`, `behavior`(`Class<SmartObjectBehaviorDefinition>?`), `claimPriority`(Normal), `evaluateConditions`(참), `includeClaimedSlots`·`includeDisabledSlots`(거짓). `TagQuery`는 Sparks 타입이 아니라서 태그 목록 셋으로 쓴다. 셋은 모두 맞아야 하고, 빈 목록은 보지 않는다. `userTags`가 비면 사용자의 태그를 쓴다.
 - `SmartObjectEntrance`(struct): `location`, `rotation`, `tags`, `entrance`(handle).
 - `Class<T>`는 full profile의 타입이라, core profile의 패키지는 `behavior`와 `Occupy`를 쓰지 못한다.
-- UE의 `FindSmartObjectsInTargetingRequest`는 Targeting 시스템이 없어서 뺀다. handle을 문자열로 바꾸는 함수는 디버그 그리기와 함께 CR23 뒤에 한다(1.1절). 정의 에셋의 입구를 읽는 함수(`GetNumSlotEntrances` 등)는 정의가 Sparks에 열린 에셋이 아니라서 뺀다.
+- UE의 `FindSmartObjectsInTargetingRequest`는 Targeting 시스템이 없어서 뺀다. handle을 문자열로 바꾸는 함수는 없다. 번호는 실행마다 달라 스크립트가 쓸 일이 없고, 진단에는 `smart_object.dump`를 쓴다(8.6절). 정의 에셋의 입구를 읽는 함수(`GetNumSlotEntrances` 등)는 정의가 Sparks에 열린 에셋이 아니라서 뺀다.
 
 **쓰기의 끝 `SmartObjectUse`.** `Use`가 돌려주는 객체다(UE의 비동기 task node).
 
