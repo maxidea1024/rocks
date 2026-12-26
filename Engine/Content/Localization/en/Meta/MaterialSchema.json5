@@ -2704,10 +2704,6 @@
       "source": "Kind",
       "context": "rocks::material::MaterialTextureSlot::kind DisplayName"
     },
-    "7040ab10-2cac-eb19-c578-31c4053bf893": {
-      "source": "Uses Distortion",
-      "context": "rocks::material::MaterialTraitsDesc::usesDistortion DisplayName"
-    },
     "7055ebd5-3f13-98d6-ec63-91c4866777c6": {
       "source": "Shares one value across all call sites of the containing function.",
       "context": "rocks::material::TextureSampleParameterVolumeProperties::shared Help"
