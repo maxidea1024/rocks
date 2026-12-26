@@ -65,6 +65,9 @@ struct CookKeyRequest {
     const CookProcessorTable* processors = nullptr;
     // A4b 결과다(대상·제외 목록).
     const CookTargetSet* targets = nullptr;
+    // 대상 프로파일이다. 이 프로파일이 쿠킹하지 않는 파생 에셋의 선언을 거른다(CookDerivedEdges —
+    // null이면 거르지 않는다). 대상 계산에 준 것과 같아야 한다.
+    const TargetProfile* profile = nullptr;
     // 프로파일 출력 설정 SHA-256이다(HashTargetProfile).
     ContentHash profileSettings{};
     // 프로젝트 세대 Guid다(9.1절 결정 4 — 없으면 null).

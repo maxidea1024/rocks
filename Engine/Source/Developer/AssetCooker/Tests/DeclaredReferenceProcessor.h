@@ -30,7 +30,7 @@ public:
         }
 
         for (AssetId derived : context.derivedAssets) {
-            auto package = context.dependencies->Open(derived, context.failure);
+            auto package = context.dependencies->OpenForReference(derived, context.failure);
             if (!package) {
                 return Result<void>::Failure(package.Error());
             }

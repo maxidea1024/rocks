@@ -1,4 +1,5 @@
 #include <AssetCooker/CookTargets.h>
+#include <AssetCooker/CookDerivedEdges.h>
 #include <AssetCooker/CookProcessor.h>
 #include <AssetDatabase/LocalizedAssetPath.h>
 #include <AssetDatabase/LogicalPath.h>
@@ -907,9 +908,9 @@ private:
         return found.Value();
     }
 
-    // entry가 선언한 파생 에셋 하나다(24.5절). 풀린 것은 Hard처럼 따라가고, 풀리지 않은 것은
-    // entry의 오류다. 원본의 문제는 파생 항목 자신의 Hard 간선이 진단하고, 여기서는 어느 패키지의
-    // 선언인지를 로그로 남긴다.
+    // entry가 선언한 파생 에셋 하나다(24.5절). 풀린 것은 Hard처럼 따라가고(이 프로파일이 쿠킹하지
+    // 않는 생성기의 것은 빼고), 풀리지 않은 것은 프로파일과 무관하게 entry의 오류다. 원본의 문제는
+    // 파생 항목 자신의 Hard 간선이 진단하고, 여기서는 어느 패키지의 선언인지를 로그로 남긴다.
     void FollowDerived(const AssetIndexEntry& entry, const DerivedAssetEdge& edge) noexcept {
         AssetDiagnosticCode code = AssetDiagnosticCode::None;
         StringView reason;
@@ -939,6 +940,11 @@ private:
             Log::Error(LogCookTargets,
                        "The derived asset declaration {Tag} of {Path} ({Id}) {Reason}",
                        edge.tag.View(), entry.path.View(), entry.id, reason);
+            return;
+        }
+
+        if (!CookDerivedEdges(*request_.index, request_.processors, request_.profile)
+                 .Follows(edge)) {
             return;
         }
 

@@ -3,6 +3,7 @@
 #include "LevelStreamingTestSupport.h"
 
 #include <AssetCooker/CookProcessor.h>
+#include <AssetCooker/CookDerivedEdges.h>
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetNugget/NuggetKey.h>
@@ -55,6 +56,8 @@ struct CellCookOptions {
     // 있으면 패키지와 의존 bulk를 이것으로 쓰고 읽는다(실패 시험).
     PackageSink* sink = nullptr;
     CookDependencyOpener* dependencies = nullptr;
+    // 있으면 파생 에셋의 선언을 이 테이블의 거르개로 거른다.
+    const CookProcessorTable* processors = nullptr;
     // null이면 쿠커를 더하지 않은 처리기다.
     const LevelCookProcessor* processor = nullptr;
 };
@@ -95,13 +98,15 @@ inline Result<void> CookMain(DescriptorScene& scene, CellCook& out,
     context.warnings = &out.warnings;
     // 저장 태그로 선언한 파생 에셋이다(실행기가 채우는 값과 같다).
     Array<AssetId> derived(scene.env.allocator);
-    for (const DerivedAssetEdge& edge : scene.project.index.DerivedAssetsOf(FixedId(MainId))) {
-        if (edge.problem == DerivedAssetProblem::None && !derived.TryPushBack(edge.derived)) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
+    auto collected =
+        CookDerivedEdges(scene.project.index, options.processors, &profile)
+            .ForEach(FixedId(MainId), [&](AssetId id) noexcept { return derived.TryPushBack(id); });
+    if (!collected) {
+        return collected;
     }
 
     context.derivedAssets = derived.View();
+    context.processors = options.processors;
     const LevelCookProcessor& processor = options.processor != nullptr ? *options.processor : plain;
     return processor.Cook(context);
 }

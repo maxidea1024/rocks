@@ -1,5 +1,6 @@
 #include "LevelDerivedAssetCook.h"
 
+#include <AssetCooker/CookDerivedEdges.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetRuntime/DerivedAsset.h>
 #include <Core/Algorithms.h>
@@ -41,6 +42,11 @@ bool Contains(Span<const AssetId> sorted, const AssetId& id) noexcept {
     return at < sorted.Size() && sorted[at] == id;
 }
 
+// 이 쿠킹이 따라가는 파생 에셋 선언이다.
+CookDerivedEdges DeclaredEdges(const CookContext& context) noexcept {
+    return CookDerivedEdges(*context.index, context.processors, context.profile);
+}
+
 // 레벨과 구운 안쪽 레벨이 저장 태그로 선언한 파생 에셋이다(id 순·중복 없음).
 Result<void> CollectDeclared(const CookContext& context,
                              Span<const UniquePtr<LevelEmbedSource>> embedded,
@@ -50,15 +56,11 @@ Result<void> CollectDeclared(const CookContext& context,
     }
 
     for (const UniquePtr<LevelEmbedSource>& source : embedded) {
-        for (const DerivedAssetEdge& edge :
-             context.index->DerivedAssetsOf(source->context.entry->id)) {
-            if (edge.problem != DerivedAssetProblem::None) {
-                continue;
-            }
-
-            if (auto pushed = out.TryPushBack(edge.derived); !pushed) {
-                return pushed;
-            }
+        auto collected = DeclaredEdges(context).ForEach(
+            source->context.entry->id,
+            [&](AssetId derived) noexcept { return out.TryPushBack(derived); });
+        if (!collected) {
+            return collected;
         }
     }
 
@@ -141,11 +143,13 @@ Result<void> NoteUndeclared(const LevelBodyDerivedAssets& found,
     return Result<void>::Success();
 }
 
-// 파생 에셋을 열어 대표 에셋을 찾는다. 셀에만 싣는 것도 열어, 만들지 못하면 여기서 실패한다.
+// 참조로 적을 파생 에셋의 대표 에셋을 찾는다. 내용은 만들지 않는다. 만들지 못하는 것은 그 에셋
+// 자신의 쿠킹이 알린다(레벨보다 먼저 쿠킹한다). 원본이 이 레벨이거나 큰 에셋이어도 여기서 다시 열지
+// 않는다.
 Result<ObjectHandle> OpenDerived(CookContext& context, AssetId derived) noexcept {
     using Opened = Result<ObjectHandle>;
     AssetDiagnostic opened;
-    auto package = context.dependencies->Open(derived, &opened);
+    auto package = context.dependencies->OpenForReference(derived, &opened);
     if (!package) {
         return Opened::Failure(
             LevelCookFail(context, opened.code, package.Error(), derived).Error());
@@ -192,8 +196,14 @@ Result<void> CollectBodyDerivedAssets(ObjectRegistry& registry, const ObjectAcce
             continue;
         }
 
-        auto id = DerivedAssetId(
-            {key.SliceBytes(prefix, key.ByteCount() - prefix), tag.asset.asset, tag.value.View()});
+        // 이 프로파일이 쿠킹하지 않는 것은 저장 태그에서도 빠졌다. 남기면 선언하지 않았다고
+        // 경고한다.
+        const StringView generator = key.SliceBytes(prefix, key.ByteCount() - prefix);
+        if (!level_derived_asset_cook::DeclaredEdges(context).CooksGenerator(generator)) {
+            continue;
+        }
+
+        auto id = DerivedAssetId({generator, tag.asset.asset, tag.value.View()});
         if (!id) {
             return Result<void>::Failure(id.Error());
         }

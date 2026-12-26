@@ -299,6 +299,9 @@ struct EditorPackageInfo {
     // 색인의 가상 항목에서 만든 패키지다(파일이 없다 — Docs/Design/AssetSystem 24.6절). dirty가
     // 되지 않고, 저장·복제·사본 쓰기는 PermissionDenied다. fileName과 logicalPath는 비어 있다.
     bool derived = false;
+    // 참조만 하려고 연 파생 에셋이다(OpenForReference). 대표 에셋은 아직 채우지 않았다. Open이
+    // 채우고 끈다.
+    bool unfilled = false;
     // 저장 수다: Save가 성공할 때마다 1 오른다(사본 쓰기는 올리지 않는다). 편집 기록부의 dirty
     // fence다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.3절 — 기록 뒤 저장했으면 undo한
     // 상태는 디스크와 다르다. UE FTransactionPackageDirtyFenceCounter).
@@ -402,6 +405,20 @@ public:
     // 그 밖의 의존 열기 실패는 그 진단, 생성기의 오류(진단 None).
     Result<ObjectHandle> Open(AssetId id, Array<EditorWarning>* warnings = nullptr,
                               AssetDiagnostic* failure = nullptr) noexcept;
+    // 쿠킹 패키지에 객체 참조를 적을 때처럼 id와 타입만 필요할 때 연다(Docs/Design/AssetSystem
+    // 24.6절). 가상 항목이면 의존과 원본을 열지 않고 빈 대표 에셋만 만든다
+    // (EditorPackageInfo::unfilled). 뒤에 같은 id를 Open하면 그 패키지를 채운다. 그 채우기가
+    // 실패해도 앞의 참조가 남아 있을 수 있어 이 패키지는 닫지 않고 unfilled로 둔다. 디스크 에셋과
+    // 이미 열린 패키지는 Open과 같다. 만들지 못하는 파생 에셋은 여기서 드러나지 않는다.
+    //
+    // 오류: 생성기 테이블이나 그 생성기가 없음은 Open과 같다. 그 밖은 할당 실패, 디스크 에셋이면
+    // Open의 오류.
+    //
+    // 사용 예:
+    //   auto package = packages.OpenForReference(derived, nullptr, &failure);
+    //   auto asset = registry.FindChild(access, package.Value(), "");   // 참조 필드에 넣는다
+    Result<ObjectHandle> OpenForReference(AssetId id, Array<EditorWarning>* warnings = nullptr,
+                                          AssetDiagnostic* failure = nullptr) noexcept;
     // 논리 경로로 연다(색인 FindByPath — 같은 경로 키 둘은 DuplicatePath / AlreadyExists, 없음은
     // NotFound). 그 밖은 Open(id)와 같다.
     Result<ObjectHandle> Open(const LogicalPath& path, Array<EditorWarning>* warnings = nullptr,
@@ -1018,9 +1035,13 @@ private:
     Result<ObjectHandle> OpenEntry(AssetId id, Array<EditorWarning>* warnings,
                                    AssetDiagnostic* failure, StringView rootFile = {},
                                    const CopySource* copy = nullptr) noexcept;
-    // 색인의 가상 항목 entry를 만들어 연다(Open의 설명 — EditorPackageDerived.cpp).
+    // 색인의 가상 항목 entry를 만들어 연다(Open의 설명 — EditorPackageDerived.cpp). 이미 열린
+    // unfilled 패키지면 그것을 채운다.
     Result<ObjectHandle> OpenDerived(const AssetIndexEntry& entry, Array<EditorWarning>* warnings,
                                      AssetDiagnostic* failure) noexcept;
+    // 빈 대표 에셋만 있는 파생 패키지 id를 공개하고 테이블에 unfilled로 넣는다. 실패하면 아무것도
+    // 남지 않는다.
+    Result<ObjectHandle> CreateDerivedShell(AssetId id, TypeId type) noexcept;
     // 파일에서 읽지 않은 새 패키지를 공개하고 테이블에 넣는다(Create·OpenDerived 공용). info.id를
     // 뺀 package·store 칸은 여기서 채운다. 실패하면 아무것도 공개하지 않는다(transaction은 부른
     // 쪽이 되돌린다).

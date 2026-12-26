@@ -117,6 +117,11 @@ private:
     }
 
     // 대상 번호다(대상은 AssetId 순 — 없으면 algo::NotFound).
+    // 이 실행이 따라가는 파생 에셋 선언이다.
+    CookDerivedEdges DeclaredEdges() const noexcept {
+        return CookDerivedEdges(*request_.index, request_.processors, request_.profile);
+    }
+
     usize TargetIndex(AssetId id) const noexcept {
         return algo::BinarySearch(request_.targets->targets.View(), id, TargetOrder{});
     }
@@ -127,6 +132,7 @@ private:
         const usize count = targets.Size();
         Array<uint32> first(allocator_);
         Array<uint32> edges(allocator_);
+        const CookDerivedEdges declared = DeclaredEdges();
         if (auto sized = first.TryResize(count + 1); !sized) {
             return sized;
         }
@@ -140,7 +146,7 @@ private:
             }
 
             auto added = ForEachHardCookEdge(
-                *request_.index, *entry.Value(), [&](AssetId dependency) noexcept -> Result<void> {
+                declared, *entry.Value(), [&](AssetId dependency) noexcept -> Result<void> {
                     const usize target = TargetIndex(dependency);
                     return target == algo::NotFound
                                ? Result<void>::Success()
@@ -185,7 +191,9 @@ private:
             return Result<void>::Success();
         }
 
-        if (packages.Find(target.id) == nullptr) {
+        // 앞의 대상이 참조만 하려고 연 파생 패키지는 비어 있으므로 여기서 채운다.
+        if (const EditorPackageInfo* before = packages.Find(target.id);
+            before == nullptr || before->unfilled) {
             ++result_.opens;
             AssetDiagnostic failure;
             auto opened = packages.Open(target.id, nullptr, &failure);
@@ -246,18 +254,15 @@ private:
         EditorDependencyOpener dependencies(packages, result_.opens);
         context.dependencies = &dependencies;
         derived_.Clear();
-        for (const DerivedAssetEdge& edge : request_.index->DerivedAssetsOf(target.id)) {
-            // 풀리지 않은 선언은 대상 계산이 이미 진단했다.
-            if (edge.problem != DerivedAssetProblem::None) {
-                continue;
-            }
-
-            if (auto pushed = derived_.TryPushBack(edge.derived); !pushed) {
-                return pushed;
-            }
+        // 풀리지 않은 선언은 대상 계산이 이미 진단했다.
+        auto collected = DeclaredEdges().ForEach(
+            target.id, [&](AssetId derived) noexcept { return derived_.TryPushBack(derived); });
+        if (!collected) {
+            return collected;
         }
 
         context.derivedAssets = derived_.View();
+        context.processors = request_.processors;
         // World 객체를 가리키는 Soft 참조 거부(LevelPackage 4.3절 — 색인과 hook 테이블이 있을 때).
         context.hooks = packages.Hooks();
         Optional<WorldObjectSoftReferenceCheck> softCheck;

@@ -214,6 +214,7 @@ Result<void> RunEditorCook(EditorAssetSource::Impl& impl) noexcept {
     keyRequest.types = config.types;
     keyRequest.processors = config.processors;
     keyRequest.targets = &targets;
+    keyRequest.profile = &impl.profile;
     keyRequest.profileSettings = impl.header.profileSettings;
     keyRequest.projectGeneration = config.nuggets->ProjectGeneration();
     keyRequest.cookerVersion = impl.header.cookerVersion;

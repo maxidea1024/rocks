@@ -38,6 +38,10 @@ public:
         }
 
         out.type = IdOf<TestAsset>();
+        if (contentOnly) {
+            return Result<void>::Success();
+        }
+
         // 순서와 중복은 색인에 넣는 쪽이 정리한다.
         for (PackageDependencyKind kind :
              {PackageDependencyKind::Build, PackageDependencyKind::Hard,
@@ -90,6 +94,10 @@ public:
         }
 
         asset->value = source->value + (context.recipe.value.Data()[0] - '0');
+        if (contentOnly) {
+            return Result<void>::Success();
+        }
+
         return registry.SetReference(access, context.asset, asset->hard, context.source);
     }
 
@@ -98,6 +106,9 @@ public:
     }
 
     uint32 version = 1;
+    // 참이면 원본을 의존으로 내지 않고 만든 에셋도 참조하지 않는다(24.3절 "원본을 의존으로 내지
+    // 않는 생성기"). 태그도 내지 않는다.
+    bool contentOnly = false;
     // null이 아니면 Describe가 Hard 의존으로 더한다.
     AssetId extraDependency{};
     // null이 아니면 Build가 연다.

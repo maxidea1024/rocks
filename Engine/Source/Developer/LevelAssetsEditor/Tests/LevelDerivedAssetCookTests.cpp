@@ -86,8 +86,11 @@ public:
     }
 
     Result<void> Build(const DerivedAssetBuildContext&) const noexcept override {
+        ++builds;
         return Result<void>::Success();
     }
+
+    mutable uint32 builds = 0;
 };
 
 // 노드가 파생 에셋을 선언하는 레벨 장면이다.
@@ -140,9 +143,9 @@ struct DerivedCellScene {
                ResolveDerivedAssets(scene.project.index, generators, {}).IsOk();
     }
 
-    Result<void> Cook(CellCook& out) noexcept {
+    Result<void> Cook(CellCook& out, const CellCookOptions& options = {}) noexcept {
         isCooking = true;
-        auto cooked = CookMain(scene, out, {});
+        auto cooked = CookMain(scene, out, options);
         isCooking = false;
         return cooked;
     }
@@ -236,6 +239,14 @@ TEST(LevelDerivedCook_SplitsByBody) {
     CHECK(CellHolds(level.Cell(0, true, 1, 0, 0), second));
     CHECK(CellHolds(level.Cell(0, true, 2, 0, 0), {}));
     CHECK(CellHolds(level.Cell(0, true, 3, 0, 0), {}));
+
+    // 레벨은 참조만 한다. 내용은 파생 에셋 자신의 쿠킹이 만든다.
+    CHECK(derived.generator.builds == 0);
+    for (const AssetId& id : {grass, rock, snow, saved}) {
+        const EditorPackageInfo* info = scene.set.Find(id);
+        REQUIRE(info != nullptr);
+        CHECK(info->unfilled);
+    }
 
     // 다시 쿠킹하면 같은 byte다.
     CellCook again(scene.env.allocator);
@@ -390,8 +401,47 @@ TEST(LevelDerivedCook_WarnsAboutStaleEmbeddedLevels) {
           cooked.warnings[0].related == CellAssetId(CookedOnlyCaption));
 }
 
-// 셀에만 싣는 파생 에셋도 만들지 못하면 쿠킹이 그 id로 실패한다. 에디터 객체는 그대로다.
-TEST(LevelDerivedCook_FailsWhenNotBuilt) {
+// 프로파일이 쿠킹하지 않는 생성기의 것은 주 레벨에도, 셀에도, 구운 안쪽 레벨에서도 싣지 않고
+// 경고하지 않는다.
+TEST(LevelDerivedCook_FiltersByProfile) {
+    DerivedCellScene derived("level-derived-filter");
+    REQUIRE(derived.ready);
+    DescriptorScene& scene = derived.scene;
+    REQUIRE(EnableStreaming(scene));
+    const InnerLevel inner = NewInner(scene, InnerId, "/Game/Maps/Inner");
+    REQUIRE(!inner.level.IsNull());
+    REQUIRE(derived.Place(inner.level, 100.0, "grass") && SaveInner(scene, inner));
+    REQUIRE(!EmbedAt(scene, scene.level, InnerId, Transform::Identity()).IsNull());
+    REQUIRE(derived.Place(scene.level, 100.0, "rock") && derived.PlaceAlways("snow"));
+    REQUIRE(derived.Save());
+
+    DefaultCookProcessor fallback;
+    CookProcessorTable table(scene.env.allocator, scene.env.types, fallback);
+    REQUIRE(table.AddDerivedGenerator(derived.generator, [](const TargetProfile& profile) noexcept {
+        return profile.highQualityLightmaps;
+    }));
+    CellCookOptions options;
+    options.processors = &table;
+    for (const bool isCooked : {true, false}) {
+        options.highQualityLightmaps = isCooked;
+        CellCook cooked(scene.env.allocator);
+        REQUIRE(derived.Cook(cooked, options));
+        CHECK(cooked.warnings.IsEmpty());
+        auto contents = ReadPackage(scene.env.allocator, cooked.sink.Bytes(), {});
+        REQUIRE(contents);
+        for (const StringView caption : {"grass", "rock"}) {
+            CHECK(Depends(contents.Value(), CellAssetId(caption), PackageDependencyKind::Soft) ==
+                  isCooked);
+        }
+
+        CHECK(Depends(contents.Value(), CellAssetId("snow"), PackageDependencyKind::Hard) ==
+              isCooked);
+    }
+}
+
+// 생성기를 주지 않은 패키지 집합에서는 셀에만 싣는 파생 에셋도 그 id로 실패한다. 에디터 객체는
+// 그대로다.
+TEST(LevelDerivedCook_FailsWithoutGenerators) {
     DerivedCellScene derived("level-derived-failure");
     REQUIRE(derived.ready);
     DescriptorScene& scene = derived.scene;
