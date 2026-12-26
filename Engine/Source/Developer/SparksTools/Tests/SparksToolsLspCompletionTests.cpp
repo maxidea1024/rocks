@@ -1079,6 +1079,67 @@ TEST(SparksLsp_CompletionGolden) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// full 전용 엔진 함수(`fullOnly` — S1113)는 core 패키지의 후보에 없고 full 패키지에는 있다. 이름을
+// 다 써도 같다. 같은 타입의 다른 함수는 둘 다에 있다.
+TEST(SparksLsp_CompletionHidesFullOnlyFunctionsInCore) {
+    constexpr StringView Host =
+        "{ format: 1, package: 'Rocks', module: 'Streaming', hostDefined: true, types: [\n"
+        "    { extends: 'World', functions: [\n"
+        "        { name: 'Prepare', id: '5a7e0000000000000000000000000051', fullOnly: true },\n"
+        "        { name: 'Preview', id: '5a7e0000000000000000000000000052' }] }] }\n";
+    constexpr StringView Main = "class Door : ScriptableComponent {\n"
+                                "    on Start() {\n"
+                                "        World.Pre;\n"
+                                "        World.Prepare;\n"
+                                "    }\n"
+                                "}\n";
+    SystemAllocator allocator;
+    {
+        LspFolder folder(allocator);
+        REQUIRE(folder.Write("Game/SparksPackage.json5", LspTestFullManifest));
+        REQUIRE(folder.Write("Basic/SparksPackage.json5", LspCompletionBaseManifest));
+        REQUIRE(folder.Write("Game/Main.spark", Main));
+        REQUIRE(folder.Write("Basic/Main.spark", Main));
+        REQUIRE(LspCopySchema(allocator, folder, "Schemas"));
+        REQUIRE(folder.Write("Schemas/Streaming.sparkbind.json5", Host));
+        const String root = folder.UriOf("");
+        const String game = folder.UriOf("Game/Main.spark");
+        const String basic = folder.UriOf("Basic/Main.spark");
+        String params(allocator);
+        CHECK(params.TryAppend("{\"capabilities\":{},\"rootUri\":"));
+        LspQuote(params, root.View());
+        CHECK(params.TryAppend(",\"initializationOptions\":{\"schemas\":[\"Schemas\"]}}"));
+        LspScript script(allocator);
+        script.Call(1, "initialize", params.View())
+            .Notify("initialized")
+            .Open(game.View(), 1, Main)
+            .Open(basic.View(), 1, Main)
+            .At(10, "textDocument/completion", game.View(), 2, 17)
+            .At(11, "textDocument/completion", basic.View(), 2, 17)
+            .At(12, "textDocument/completion", game.View(), 3, 21)
+            .At(13, "textDocument/completion", basic.View(), 3, 21)
+            .End(2);
+        const LspRun run = LspRunScript(allocator, {}, script.text.View());
+        CHECK(run.code == LspTestClean);
+        const auto offers = [&](int64 id, StringView label) noexcept {
+            StringBuilder<64> text(allocator);
+            text.AppendFormat("\"label\":\"{}\"", label);
+            return LspResultText(allocator, run.output.View(), id)
+                .View()
+                .Contains(text.View(), StringComparison::CaseSensitive);
+        };
+        CHECK(offers(10, "Prepare"));
+        CHECK(offers(10, "Preview"));
+        CHECK(!offers(11, "Prepare"));
+        CHECK(offers(11, "Preview"));
+        CHECK(offers(12, "Prepare"));
+        CHECK(LspResultText(allocator, run.output.View(), 13).View() ==
+              "{\"isIncomplete\":false,\"items\":[]}");
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 TEST(SparksLsp_CompletionEdges) {
     // 열지 않은 문서·manifest·작업 공간 밖 문서는 빈 목록, 위치 인자가 틀리면 -32602.
     SystemAllocator allocator;
