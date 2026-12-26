@@ -38,6 +38,18 @@ bool SameNumber(double left, double right) noexcept {
     return left == right || (left != left && right != right);
 }
 
+// 두 테이블이 같은 파라미터를 같은 차례로 담는가다.
+bool HasSameParameters(Span<const material::MaterialParameterInfo> left,
+                       Span<const material::MaterialParameterInfo> right) noexcept {
+    bool same = left.Size() == right.Size();
+    for (usize index = 0; same && index < left.Size(); ++index) {
+        same = left[index].type == right[index].type &&
+               material::CompareParameterKeys(left[index].key, right[index].key) == 0;
+    }
+
+    return same;
+}
+
 Vec4d BaseValueOf(const material::MaterialParameterInfo& parameter,
                   Span<const MaterialDraftDefault> drafts) noexcept {
     const MaterialDraftDefault* draft = FindMaterialDraftDefault(drafts, parameter);
@@ -325,10 +337,10 @@ uint32 MaterialRenderCache::PublishNext(Span<const AssetId> changedTextures,
                                         Array<AssetId>& refilled) noexcept {
     uint32 count = 0;
     entries_.ForEach([&](const AssetId& material, Entry& entry) noexcept {
-        const bool redrawn = RefillDrafts(material, entry.current);
+        const bool redrawn = RefillDrafts(material, entry.current, count);
         const bool filled = RefillTextures(material, entry.current, changedTextures) || redrawn;
         if (entry.next) {
-            (void)RefillDrafts(material, *entry.next);
+            (void)RefillDrafts(material, *entry.next, count);
             (void)RefillTextures(material, *entry.next, changedTextures);
         }
 
@@ -444,7 +456,8 @@ void MaterialRenderCache::EraseDrafts(AssetId owner) noexcept {
     }
 }
 
-bool MaterialRenderCache::RefillDrafts(AssetId material, Version& version) noexcept {
+bool MaterialRenderCache::RefillDrafts(AssetId material, Version& version,
+                                       uint32& retired) noexcept {
     // Resolve를 거치지 않은 판은 Resolve가 지금 값을 쓴다.
     const MaterialRenderState state = version.info.state;
     if (draftChanges_.IsEmpty() ||
@@ -471,20 +484,36 @@ bool MaterialRenderCache::RefillDrafts(AssetId material, Version& version) noexc
         Array<ObjectHandle> textures(allocator_);
         auto resolved = ResolveMaterialInstanceParameters(registry, access, object, parameters,
                                                           textures, drafts_.View());
-        if (!resolved || parameters.Size() != storage.parameters.Size()) {
-            error = resolved ? ErrorCode::CorruptData : resolved.Error();
+        if (!resolved) {
+            error = resolved.Error();
             return;
         }
 
-        // 텍스처 번호는 덧붙인 표의 번호라 그대로 둔다. desc가 이 칸들을 가리킨다.
+        // 부모가 다른 구성으로 다시 저장됐다. 준비 중인 새 판이 지금 값을 쓴다.
+        if (!HasSameParameters(parameters.View(), storage.parameters.View())) {
+            return;
+        }
+
+        bool replaced = false;
         for (usize index = 0; index < parameters.Size(); ++index) {
+            const material::MaterialParameterInfo& shown = storage.parameters[index];
+            // 텍스처 번호는 덧붙인 테이블의 번호다.
+            parameters[index].texture = shown.texture;
             for (usize component = 0; component < material::MaterialParameterComponents;
                  ++component) {
-                const double value = parameters[index].defaults[component];
-                double& shown = storage.parameters[index].defaults[component];
-                changed = changed || !SameNumber(shown, value);
-                shown = value;
+                replaced = replaced || !SameNumber(shown.defaults[component],
+                                                   parameters[index].defaults[component]);
             }
+        }
+
+        if (replaced) {
+            if (auto swapped = ReplaceParameters(storage, Move(parameters)); !swapped) {
+                error = swapped.Error();
+                return;
+            }
+
+            ++retired;
+            changed = true;
         }
 
         if (!storage.hasPostProcess) {
@@ -522,6 +551,27 @@ bool MaterialRenderCache::RefillDrafts(AssetId material, Version& version) noexc
     }
 
     return changed && state == MaterialRenderState::Ready;
+}
+
+Result<void> MaterialRenderCache::ReplaceParameters(
+    Storage& storage, Array<material::MaterialParameterInfo>&& parameters) noexcept {
+    // 앞 packet의 desc가 옛 배열을 가리킨다. 렌더 lane이 다 읽을 때까지 옛 판처럼 붙든다.
+    auto kept = UniquePtr<Storage>::TryMake(allocator_, allocator_);
+    if (!kept) {
+        return Result<void>::Failure(kept.Error());
+    }
+
+    if (auto reserved = retired_.TryEnsureCapacity(retired_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    kept.Value()->parameters = Move(storage.parameters);
+    Version old;
+    old.storage = Move(kept.Value());
+    (void)retired_.TryPushBack(Move(old));
+    storage.parameters = Move(parameters);
+    storage.desc.parameters = storage.parameters.View();
+    return Result<void>::Success();
 }
 
 void MaterialRenderCache::ReleaseRetired(uint32 count) noexcept {

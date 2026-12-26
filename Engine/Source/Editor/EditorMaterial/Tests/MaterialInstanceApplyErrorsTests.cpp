@@ -135,6 +135,13 @@ TEST(MaterialInstanceApplyErrors_StopsAtTheLimit) {
     CHECK(errors.instanceCount == MaterialApplyInstanceLimit);
     CHECK(errors.instanceLines.Size() == editor::MaterialApplyErrorLines);
     CHECK(errors.uncheckedInstances == ExtraInstances);
+
+    // 상한 뒤에 있어도 이미 본 것과 번역이 같으면 본 것이다.
+    REQUIRE(rig.SetMasked(InstanceTotal - 1, 1.0f / static_cast<float>(InstanceTotal + 1)));
+    MaterialApplyErrors repeated(rig.bench.nodes.env.allocator);
+    REQUIRE(rig.Read(repeated));
+    CHECK(repeated.instanceCount == MaterialApplyInstanceLimit);
+    CHECK(repeated.uncheckedInstances == ExtraInstances - 1);
 }
 
 } // namespace material_instance_apply_errors_tests_file

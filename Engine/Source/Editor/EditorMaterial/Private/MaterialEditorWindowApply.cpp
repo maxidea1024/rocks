@@ -92,13 +92,16 @@ bool MaterialEditorWindow::DraftValuesNeedFrames() const noexcept {
 }
 
 void MaterialEditorWindow::UpdateDraftValues() noexcept {
-    if (!draftValues_ ||
-        !draftValues_->HasWork(document_->Revision(), document_->OpenDrags() != 0)) {
+    const bool isDragging = document_->OpenDrags() != 0;
+    if (!draftValues_ || !draftValues_->HasWork(document_->Revision(), isDragging)) {
         return;
     }
 
     if (auto read = model_->Read()) {
-        draftValues_->Update(read.Value().View(), document_->Revision());
+        draftValues_->Update(read.Value().View(), document_->Revision(), isDragging);
+    } else if (read.Error() != ErrorCode::Busy) {
+        // 문서를 읽지 못하는 까닭은 창이 이미 알렸다. 프레임마다 다시 읽지 않는다.
+        draftValues_->Skip(document_->Revision());
     }
 }
 

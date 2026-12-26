@@ -62,7 +62,8 @@ class ObjectRegistry;
 //
 // 저장하지 않은 기본값(Docs/Design/MaterialEditor 15.9절 MED116): 에디터가 SetDraftDefaults로 준
 // 수 기본값은 쿠킹하지 않고 desc의 값만 바꾼다. 그 머티리얼이나 함수를 쓰는 모든 머티리얼에
-// 보이고, 인스턴스의 override는 그대로다. 바뀐 머티리얼은 PublishNext의 refilled에 든다.
+// 보이고, 인스턴스의 override는 그대로다. 바뀐 머티리얼은 PublishNext의 refilled에 들고, 옛 값은 옛
+// 판처럼 놓기를 기다린다.
 //
 // 스레드: 게임 lane(AssetManager 소유 스레드) 전용이다.
 // 수명: manager·textures는 이 캐시보다 오래 산다. 준비 callback이 이 객체를 가리키므로 AssetManager
@@ -231,8 +232,13 @@ private:
     // Loading → WaitingTextures → Ready로 한 번 진행한다. 바뀐 단계 수를 돌려준다.
     uint32 Advance(AssetId material, const Entry& entry, Version& version) noexcept;
     void Resolve(AssetId material, const Entry& entry, Version& version) noexcept;
-    // 저장하지 않은 기본값이 바뀐 판이면 desc의 수 값을 다시 푼다. 바뀐 값이 있으면 참이다.
-    bool RefillDrafts(AssetId material, Version& version) noexcept;
+    // 저장하지 않은 기본값이 바뀐 판이면 desc의 수 값을 다시 푼다. 바뀐 값이 있으면 참이다. 놓기
+    // 대기 줄에 넣은 수를 retired에 더한다.
+    bool RefillDrafts(AssetId material, Version& version, uint32& retired) noexcept;
+    // storage의 파라미터를 parameters로 바꾸고 옛 배열을 놓기 대기 줄에 넣는다. 오류: 할당
+    // 실패(그대로다).
+    Result<void> ReplaceParameters(Storage& storage,
+                                   Array<material::MaterialParameterInfo>&& parameters) noexcept;
     void EraseDrafts(AssetId owner) noexcept;
     // material 객체의 후처리 칸을 storage와 desc에 채운다. table은 artifact 주인의 파라미터 표(기반
     // 값)다. PostProcess 영역이 아니면 비운다.

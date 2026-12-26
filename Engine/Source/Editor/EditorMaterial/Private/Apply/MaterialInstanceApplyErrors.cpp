@@ -138,8 +138,8 @@ Result<void> ReadMaterialInstanceApplyErrors(Allocator& allocator,
     };
     usize checked = 0;
     for (usize index = 0; index < instances.Size(); ++index) {
-        if (checked == MaterialApplyInstanceLimit || index == MaxOpenedInstances) {
-            out.uncheckedInstances = instances.Size() - index;
+        if (index == MaxOpenedInstances) {
+            out.uncheckedInstances += instances.Size() - index;
             break;
         }
 
@@ -157,6 +157,11 @@ Result<void> ReadMaterialInstanceApplyErrors(Allocator& allocator,
         }
 
         if (seen.Contains(key.Value())) {
+            continue;
+        }
+
+        if (checked == MaterialApplyInstanceLimit) {
+            ++out.uncheckedInstances;
             continue;
         }
 

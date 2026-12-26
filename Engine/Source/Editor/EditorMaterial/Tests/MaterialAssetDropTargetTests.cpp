@@ -148,7 +148,7 @@ struct DropBench {
 
     // 호출 노드가 부르는 함수다.
     AssetId Function(Guid id) noexcept {
-        return tools.nodes.Look(DropCallType, "function", tools.Stored(id)).asset;
+        return tools.nodes.Look(DropCallType, "materialFunction", tools.Stored(id)).asset;
     }
 
     GraphToolsBench tools;

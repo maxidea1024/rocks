@@ -42,7 +42,7 @@ MaterialDraftTarget MakeShellDraftTarget(ShellSceneRendering* scenes) noexcept;
 // 사용 예(머티리얼 창):
 //   values.Start(asset, catalog, MakeShellDraftTarget(scenes), document.Revision());
 //   if (values.HasWork(document.Revision(), dragging)) {
-//       values.Update(view, document.Revision());   // 프레임마다
+//       values.Update(view, document.Revision(), dragging);   // 프레임마다
 //   }
 //   values.Stop(&view);   // 창을 닫을 때
 class MaterialDraftValues {
@@ -63,13 +63,16 @@ public:
     void Start(AssetId asset, const material::MaterialNodeCatalog& catalog,
                MaterialDraftTarget&& target, uint64 revision) noexcept;
 
-    // Start 뒤에 문서가 바뀌었는가다. 끄는 동안에는 문서 번호가 그대로라 늘 참이다.
+    // 다시 보일 것이 있는가다. 끄는 동안에는 문서 번호가 그대로라 늘 참이다. 끌기를 취소해도 문서
+    // 번호가 그대로라, 끌기가 끝난 뒤에도 한 번 참이다.
     bool HasWork(uint64 revision, bool isDragging) const noexcept {
-        return target_.set.IsBound() && (isDragging || revision != revision_);
+        return target_.set.IsBound() && (isDragging || checksAfterDrag_ || revision != revision_);
     }
 
     // view의 값을 보인다. 실패는 로그로 남긴다.
-    void Update(const nodegraph::GraphReadView& view, uint64 revision) noexcept;
+    void Update(const nodegraph::GraphReadView& view, uint64 revision, bool isDragging) noexcept;
+    // 읽을 수 없는 문서(revision)를 건너뛴다. 문서가 바뀌면 다시 본다.
+    void Skip(uint64 revision) noexcept;
 
     // 값을 더 주지 않는다. view는 창이 닫힐 때의 문서다: 적용했으면 적용한 값, 버렸으면 되돌린
     // 값이라 그대로 남는다. 읽을 수 없으면(null) 저장된 값으로 돌아간다. 두 번째는 무동작이다.
@@ -87,6 +90,8 @@ private:
     Array<MaterialDraftDefault> drafts_;
     AssetId asset_{};
     uint64 revision_ = 0;
+    // 끄는 값을 보냈다.
+    bool checksAfterDrag_ = false;
     // 한 번이라도 보냈다.
     bool isSent_ = false;
     // 같은 실패를 프레임마다 남기지 않는다.

@@ -154,7 +154,7 @@ struct LibraryBench {
         }
 
         auto record = called.Finish();
-        if (!record || !writer.WriteRecord("function", reference, record.Value().View())) {
+        if (!record || !writer.WriteRecord("materialFunction", reference, record.Value().View())) {
             return false;
         }
 

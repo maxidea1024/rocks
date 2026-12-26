@@ -84,11 +84,11 @@ struct DraftBench : GraphToolsBench {
         values.Start(Edited, nodes.catalog.Catalog(), Target(), revision);
     }
 
-    void Update(uint64 revision) noexcept {
+    void Update(uint64 revision, bool isDragging = false) noexcept {
         auto read = model->Read();
         CHECK(read);
         if (read) {
-            values.Update(read.Value().View(), revision);
+            values.Update(read.Value().View(), revision, isDragging);
         }
     }
 
@@ -146,6 +146,28 @@ TEST(MaterialDraftValues_SendsEditedNumbers) {
     bench.failure = ErrorCode::OutOfMemory;
     bench.Update(Opened + 2);
     CHECK(bench.sends == 2 && !bench.values.HasWork(Opened + 2, false));
+}
+
+// 끌기를 취소하면 문서 번호가 그대로다. 끌기가 끝난 뒤 한 번 더 보내 되돌린 값을 보인다.
+TEST(MaterialDraftValues_ShowsCancelledDrag) {
+    DraftBench bench;
+    REQUIRE(bench.ok);
+    bench.Start(1);
+    REQUIRE(bench.SetGloss(SecondGloss));
+    bench.Update(1, true);
+    REQUIRE(bench.Shown(GlossNode) != nullptr);
+    CHECK(bench.Shown(GlossNode)->values[0] == static_cast<double>(SecondGloss));
+    REQUIRE(bench.SetGloss(FirstGloss));
+    CHECK(bench.values.HasWork(1, false));
+    bench.Update(1);
+    REQUIRE(bench.Shown(GlossNode) != nullptr);
+    CHECK(bench.Shown(GlossNode)->values[0] == static_cast<double>(FirstGloss));
+    CHECK(!bench.values.HasWork(1, false));
+
+    // 읽을 수 없는 문서는 바뀔 때까지 다시 보지 않는다.
+    CHECK(bench.values.HasWork(2, false));
+    bench.values.Skip(2);
+    CHECK(!bench.values.HasWork(2, false) && bench.values.HasWork(3, false));
 }
 
 // 닫을 때의 문서를 마지막으로 보내고 놓는다: 버린 편집은 되돌린 값이다. 읽을 수 없으면 비운다.

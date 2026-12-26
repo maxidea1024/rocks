@@ -127,6 +127,24 @@ TEST(MaterialParameterGroupMove_WritesTheShownOrder) {
     CHECK(bench.Is(down));
 }
 
+// 묶음 안의 묶음은 함께 움직인다. 인스턴스 창은 안의 묶음이 처음 나온 자리에 바깥 묶음을 둔다.
+TEST(MaterialParameterGroupMove_TakesInnerGroups) {
+    OrderBench bench;
+    const StringView shown[] = {"Wear", "wear|Edges", "Wearing", "Color"};
+    REQUIRE(bench.Moves(shown, "Wear", "Color", false, true));
+    const StringView moved[] = {"Wearing", "Color", "Wear", "wear|Edges"};
+    CHECK(bench.Is(moved));
+    // 이미 그 자리이거나 자기 안의 묶음이다.
+    CHECK(bench.Moves(moved, "Wear", "Color", false, false));
+    CHECK(bench.Moves(moved, "Wear", "wear|Edges", false, false));
+    CHECK(bench.Moves(moved, "Color", "Wear", true, false));
+    CHECK(bench.Is(moved));
+    // 안의 묶음만 옮길 수도 있다.
+    REQUIRE(bench.Moves(moved, "wear|Edges", "Wearing", true, true));
+    const StringView inner[] = {"wear|Edges", "Wearing", "Color", "Wear"};
+    CHECK(bench.Is(inner));
+}
+
 // 이미 그 자리이거나, 같은 묶음이거나, 보이지 않는 묶음이면 차례를 건드리지 않는다.
 TEST(MaterialParameterGroupMove_LeavesAnUnchangedOrder) {
     OrderBench bench;

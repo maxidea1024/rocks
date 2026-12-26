@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 191 | 2026-12-26 | 6.8절: 번역 규칙 버전 4. Convert의 적지 않은 기본값 알파(1)와 LayerStack 입력 핀의 이름이 바뀌어 같은 그래프의 번역이 달라짐 |
 | 190 | 2026-12-26 | 12.8절(MaterialEditor MED116): 쿠킹한 파라미터 표의 항목에 기본값을 정한 에셋(`MaterialParameterInfo::defaultOwner`)을 더함. `ResolveMaterialInstanceParameters`가 저장하지 않은 기본값(`MaterialDraftDefault`)을 받음 |
 | 189 | 2026-12-26 | 19.13.3절·6.12절(MaterialEditor ME9g): LayerStack의 입력 핀은 키와 표시 이름이 "이름 (종류)"다(UE `GetInputName`). 이름이 같고 종류가 다른 입력을 함께 가질 수 있다. 연결하지 않은 입력의 문구도 이 이름을 쓴다 |
 | 188 | 2026-12-26 | 4.6.1절: `MaterialLayerStack` struct를 없애고 레이어 배열과 지운 부모 레이어의 id를 `MaterialInstance`의 최상위 필드(`layers`·`deletedParentLayerIds`)로 둠. undo가 강한 참조를 담은 배열을 최상위 필드에서만 기록하기 때문(MaterialEditor ME9f2) |

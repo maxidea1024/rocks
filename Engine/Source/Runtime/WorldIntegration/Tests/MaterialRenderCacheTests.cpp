@@ -854,11 +854,17 @@ TEST(WorldIntegration_MaterialRenderCacheDraftDefaults) {
     };
 
     const uint64 before = rig.InfoOf(PostMaterial).version;
+    const Span<const material::MaterialParameterInfo> sent =
+        rig.InfoOf(PostMaterial).desc->parameters;
     MaterialDraftDefault edited = draft(Edited);
     REQUIRE(cache.SetDraftDefaults(owner, Span<const MaterialDraftDefault>(&edited, 1)));
     CHECK(cache.HasDraftChanges() && shown(PostMaterial) == Base);
-    CHECK(rig.PublishAll() == 0 && rig.changed.IsEmpty() && rig.refilled.Size() == 2);
-    CHECK(!cache.HasDraftChanges() && cache.RetiredCount() == 0);
+    // 렌더 lane이 읽고 있을 수 있는 옛 배열은 놓을 때까지 옛 값이다. 인스턴스는 자기 값이라 배열이
+    // 그대로다.
+    CHECK(rig.PublishAll() == 1 && rig.changed.IsEmpty() && rig.refilled.Size() == 2);
+    CHECK(!cache.HasDraftChanges() && cache.RetiredCount() == 1);
+    CHECK(sent[0].defaults[0] == Base);
+    rig.ReleaseRetired();
     CHECK(shown(PostMaterial) == Edited && base(PostMaterial) == Edited);
     CHECK(shown(PostInstance) == static_cast<double>(Own) && base(PostInstance) == Edited);
     CHECK(rig.InfoOf(PostMaterial).version != before);
@@ -873,7 +879,7 @@ TEST(WorldIntegration_MaterialRenderCacheDraftDefaults) {
     MaterialDraftDefault wrong = draft(Edited);
     wrong.type = material::MaterialParameterType::Vector;
     REQUIRE(cache.SetDraftDefaults(owner, Span<const MaterialDraftDefault>(&wrong, 1)));
-    CHECK(rig.PublishAll() == 0 && rig.refilled.Size() == 2 && shown(PostMaterial) == Base);
+    CHECK(rig.PublishAll() == 1 && rig.refilled.Size() == 2 && shown(PostMaterial) == Base);
 
     // 새로 준비하는 판도 값을 쓴다. 놓은 뒤에 준비하는 판은 저장된 값을 쓴다.
     REQUIRE(cache.SetDraftDefaults(owner, Span<const MaterialDraftDefault>(&edited, 1)));
@@ -892,10 +898,10 @@ TEST(WorldIntegration_MaterialRenderCacheDraftDefaults) {
 
     // 비운 값은 저장된 기본값이다.
     REQUIRE(cache.SetDraftDefaults(owner, Span<const MaterialDraftDefault>(&edited, 1)));
-    CHECK(rig.PublishAll() == 0 && shown(PostMaterial) == Edited);
+    CHECK(rig.PublishAll() == 1 && shown(PostMaterial) == Edited);
     REQUIRE(cache.SetDraftDefaults(owner, {}));
     cache.ReleaseDraftDefaults(owner);
-    CHECK(rig.PublishAll() == 0 && shown(PostMaterial) == SavedBase);
+    CHECK(rig.PublishAll() == 1 && shown(PostMaterial) == SavedBase);
     REQUIRE(cache.Release(owner) && cache.Release(FixedId(PostInstance)));
     cache.Shutdown();
     CHECK(cache.SetDraftDefaults(owner, {}).Error() == ErrorCode::ShuttingDown);

@@ -409,6 +409,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
   - 규칙은 `MaterialParameterGroupRank` 하나다. Parameters 탭과 인스턴스 창이 함께 쓴다. `Material::parameterGroups`에 적힌 묶음이 적힌 차례로 앞이고, 나머지는 이름 순으로 그 뒤다. "A\|B"가 적혀 있지 않으면 A의 자리를 따른다. 대소문자를 가리지 않는다.
   - 이름 없는 묶음은 움직이지 않는다. Parameters 탭에서는 맨 앞, 인스턴스 창에서는 맨 뒤다(MED72, MED105). 묶음이 하나뿐이면 손잡이가 없다.
   - 처음 옮길 때 보이는 묶음을 모두 적는다. 그래서 하나를 옮겨도 나머지는 제자리다. 보이지 않는 이름(함수의 묶음, 지운 묶음)은 지우지 않는다.
+  - "A"를 옮기면 "A\|B"도 함께 간다. 인스턴스 창은 안의 묶음이 처음 나온 자리에 바깥 묶음을 두기 때문이다.
   - 함수의 묶음도 이름이 같으면 함께 움직인다. 함수 창에는 적을 곳이 없어 손잡이가 없다.
   - 차례는 번역과 관계없다(semantic hash 밖). 바꿔도 셰이더를 다시 만들지 않는다.
 - **숫자 기본값(MED116).** 창이 문서가 바뀔 때마다 수 파라미터(Scalar·Vector·DoubleVector·DynamicBool)의 기본값을 모두 보낸다. 값을 끄는 동안에는 프레임마다 보낸다. Live Update와 관계없다. 구현했다(`MaterialDraftValues`, `MaterialRenderCache::SetDraftDefaults`).
@@ -447,7 +448,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 - **Layer Stack의 입력.** `layerInputs`를 채운다. UE `UMaterialExpressionLayerStack::ResolveLayerInputs`다. 고를 수 있는 함수 모두의 입력에서 혼합 전용이 아닌 것을 이름과 타입으로 모은다. 있던 것은 남기고, 없어진 것은 빼고, 타입과 이름 순으로 둔다. 구현했다(`MaterialLayerStackInputs`, `CollectLayerStackInputs`).
   - 채우는 때는 셋이다: Details에서 두 목록을 바꿀 때(같은 편집), 그래프를 열거나 노드를 붙여 넣었을 때, 고른 함수의 적용된 판이 바뀔 때. 뒤의 둘은 함수 호출과 같은 길이다(`MaterialCallPins`, MED110). undo 하나이고, 되돌리면 함수가 다시 바뀔 때까지 그대로 둔다. UE는 두 목록을 바꿀 때와 열 때만 채운다.
   - StaticBool 입력은 받지 않는다(UE). 이름은 대소문자를 가리지 않는다.
-  - 핀의 키와 표시 이름은 "이름 (종류)"다(UE `FMaterialLayerInput::GetInputName`). 이름이 같고 종류가 다르면 다른 핀이다. 함수가 입력의 종류를 바꾸면 옛 핀이 없어지고 새 핀이 생긴다.
+  - 핀의 키와 표시 이름은 "이름 (종류)"다(UE `FMaterialLayerInput::GetInputName`). 이름이 같고 종류가 다르면 다른 핀이다. 함수가 입력의 종류를 바꾸면 옛 핀이 없어지고 새 핀이 생긴다. 키가 이름뿐이던 때에 저장한 그래프는 옮기지 않는다: 저장소에 그런 그래프가 없다. 있으면 그 입력은 연결되지 않은 것으로 열린다.
   - 없어진 입력의 연결은 함께 끊는다(UE). 함수 호출은 연결을 남은 핀으로 남긴다.
   - 고른 함수 가운데 하나라도 읽지 못하면 Warning을 남기고 입력을 그대로 둔다. 무엇이 없어졌는지 알 수 없기 때문이다. UE는 읽지 못한 함수의 입력을 뺀다.
   - 함수 창에서는 고치는 함수에 닿는 함수를 목록에 넣을 수 없다(MED111).
@@ -513,3 +514,4 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | 32 | 2026-12-26 | ME9g: Stats의 함수 안 오류에서 그 함수의 노드로 감(15.9절) |
 | 33 | 2026-12-26 | ME9g: Layer Stack의 입력을 쓸 수 있는 레이어와 혼합에 맞춤, 핀 이름에 종류를 붙임(15.9절) |
 | 34 | 2026-12-26 | ME9g: 숫자 기본값을 Apply 전에도 레벨에 보임(MED116) |
+| 35 | 2026-12-26 | ME9g 리뷰 반영: 묶음을 옮기면 안의 묶음도 함께 감, 취소한 끌기의 값을 레벨에서 되돌림, 렌더 lane이 읽는 파라미터를 제자리에서 고치지 않음(15.9절) |

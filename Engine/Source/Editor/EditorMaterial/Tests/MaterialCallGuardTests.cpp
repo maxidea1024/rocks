@@ -140,18 +140,19 @@ TEST(MaterialCallGuard_RefusesInNodes) {
     // 고른 것이 여럿이면 막힌 것을 건너뛰고 다음 것을 넣는다. 알리지 않는다.
     const Array<uint8> filled =
         nodes.Filled(CallType, {FixedId(SecondFunctionId), FixedId(FirstFunctionId)});
-    CHECK(nodes.Look(CallType, "function", filled.View()).asset == FixedId(FirstFunctionId));
+    CHECK(nodes.Look(CallType, "materialFunction", filled.View()).asset ==
+          FixedId(FirstFunctionId));
     const Array<uint8> empty = nodes.Filled(CallType, {FixedId(SecondFunctionId), AssetId{}});
-    CHECK(nodes.Look(CallType, "function", empty.View()).asset.IsNull());
+    CHECK(nodes.Look(CallType, "materialFunction", empty.View()).asset.IsNull());
     CHECK(!bench.guard.TakeRefusal());
 
     // Details에서 바꾸면 노드가 그대로다.
     const Guid changed[] = {CallNode};
     const usize edges = nodes.EdgeCount();
-    CHECK(nodes.Change(changed, "function", FixedId(FunctionInstanceId)).Error() ==
+    CHECK(nodes.Change(changed, "materialFunction", FixedId(FunctionInstanceId)).Error() ==
           ErrorCode::DependencyFailed);
     CHECK(bench.guard.TakeRefusal() && nodes.EdgeCount() == edges);
-    CHECK(nodes.Change(changed, "function", FixedId(TwinFunctionId)));
+    CHECK(nodes.Change(changed, "materialFunction", FixedId(TwinFunctionId)));
     CHECK(!bench.guard.TakeRefusal());
 
     // 떼면 막지 않는다.

@@ -48,15 +48,22 @@ void MaterialDraftValues::Start(AssetId asset, const material::MaterialNodeCatal
     revision_ = revision;
 }
 
-void MaterialDraftValues::Update(const nodegraph::GraphReadView& view, uint64 revision) noexcept {
+void MaterialDraftValues::Update(const nodegraph::GraphReadView& view, uint64 revision,
+                                 bool isDragging) noexcept {
     if (!target_.set.IsBound()) {
         return;
     }
 
     revision_ = revision;
+    checksAfterDrag_ = isDragging;
     if (Collect(view)) {
         Send();
     }
+}
+
+void MaterialDraftValues::Skip(uint64 revision) noexcept {
+    revision_ = revision;
+    checksAfterDrag_ = false;
 }
 
 void MaterialDraftValues::Stop(const nodegraph::GraphReadView* view) noexcept {
