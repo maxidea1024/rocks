@@ -24,6 +24,11 @@ public:
         return next_.ReadBulk(ref);
     }
 
+    Result<Span<const uint8>> ReadTransientBulk(const BulkDataRef& ref,
+                                                Array<uint8>& scratch) noexcept override {
+        return next_.ReadTransientBulk(ref, scratch);
+    }
+
     Result<PackageStoredBulk> ReadStoredBulk(const BulkDataRef& ref) noexcept override {
         return next_.ReadStoredBulk(ref);
     }

@@ -1,12 +1,14 @@
 #include <WorldIntegration/Textures/SparseVolumeTextureRenderCache.h>
 
+#include <AssetRuntime/Package.generated.h>
+#include <AssetRuntime/Package.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/SparseVolumeTexture.h>
-#include <Texture/SparseVolumeTextureData.h>
+#include <Texture/SparseVolumeTextureFrame.h>
 
 namespace rocks {
 
@@ -14,15 +16,25 @@ namespace {
 
 inline constexpr LogCategory LogSparseVolumeTextureRenderCache{"WorldIntegration.Textures"};
 
-// 배열 끝에 values를 붙이고 붙인 구간을 돌려준다(용량을 미리 잡아 주소가 바뀌지 않는다).
-template <class T>
-Result<Span<const T>> AppendSpan(Array<T>& out, Span<const T> values) noexcept {
-    const usize start = out.Size();
-    if (auto appended = out.TryAppend(values); !appended) {
-        return Result<Span<const T>>::Failure(appended.Error());
+// 프레임의 resident bulk를 패키지에서 읽어 data에 풀고 에셋 값과 맞는지 본다.
+Result<void> ReadFrame(const SparseVolumeTexture& asset, const Package& package,
+                       const SparseVolumeTextureFrame& frame,
+                       SparseVolumeTextureFrameData& data) noexcept {
+    auto resident = package.BulkBytes(frame.resident);
+    if (!resident) {
+        return Result<void>::Failure(resident.Error());
     }
 
-    return Result<Span<const T>>::Success(Span<const T>(out.Data() + start, values.Size()));
+    if (auto decoded = DecodeSparseVolumeTextureFrame(frame.header, resident.Value(),
+                                                      frame.streamableMips.rawBytes, data);
+        !decoded) {
+        return decoded;
+    }
+
+    // 작은 프레임과 빈 프레임은 mip이 에셋보다 적다(UE와 같다 — 48.11절 4).
+    const bool matches = frame.header.formatA == asset.formatA &&
+                         frame.header.formatB == asset.formatB && data.mipCount <= asset.mipCount;
+    return matches ? Result<void>::Success() : Result<void>::Failure(ErrorCode::CorruptData);
 }
 
 } // namespace
@@ -299,36 +311,19 @@ bool SparseVolumeTextureRenderCache::HasReadyNext() const noexcept {
 }
 
 Result<void>
-SparseVolumeTextureRenderCache::Fill(const SparseVolumeTexture& asset, Storage& storage,
+SparseVolumeTextureRenderCache::Fill(const SparseVolumeTexture& asset, const Package& package,
+                                     Storage& storage,
                                      Array<StreamedBulkRenderStreamSource::Part>& bulks) noexcept {
     if (asset.frames.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
-    // 검증하고 사본 크기를 센다(용량을 한 번에 잡아 span 주소가 바뀌지 않게).
-    usize mipTotal = 0;
-    usize wordTotal = 0;
-    usize countTotal = 0;
-    usize byteTotal = 0;
-    for (const SparseVolumeTextureFrameData& frame : asset.frames) {
-        if (auto valid = ValidateSparseVolumeTextureFrame(frame); !valid) {
-            return valid;
-        }
-
-        if (frame.header.formatA != asset.formatA || frame.header.formatB != asset.formatB ||
-            frame.mipCount != asset.mipCount) {
-            return Result<void>::Failure(ErrorCode::CorruptData);
-        }
-
-        const SparseVolumeTexturePageTopology& topology = frame.topology;
-        mipTotal += topology.mips.Size();
-        wordTotal += topology.pageCoords.Size() + topology.tileIndices.Size() +
-                     topology.parentIndices.Size() + frame.streaming.tileDataOffsets.Size();
-        countTotal += frame.streaming.voxelCountsA.Size();
-        byteTotal += frame.rootData.Size();
+    // desc의 span이 data와 mips를 가리키므로 용량을 한 번에 잡아 주소가 바뀌지 않게 한다.
+    const usize frameCount = asset.frames.Size();
+    if (auto reserved = storage.data.TryReserve(frameCount); !reserved) {
+        return reserved;
     }
 
-    const usize frameCount = asset.frames.Size();
     if (auto reserved = storage.frames.TryReserve(frameCount); !reserved) {
         return reserved;
     }
@@ -337,32 +332,36 @@ SparseVolumeTextureRenderCache::Fill(const SparseVolumeTexture& asset, Storage& 
         return reserved;
     }
 
-    if (auto reserved = storage.mips.TryReserve(mipTotal); !reserved) {
-        return reserved;
-    }
-
-    if (auto reserved = storage.words.TryReserve(wordTotal); !reserved) {
-        return reserved;
-    }
-
-    if (auto reserved = storage.counts.TryReserve(countTotal); !reserved) {
-        return reserved;
-    }
-
-    if (auto reserved = storage.bytes.TryReserve(byteTotal); !reserved) {
-        return reserved;
-    }
-
     if (auto reserved = bulks.TryReserve(frameCount); !reserved) {
         return reserved;
     }
 
-    for (const SparseVolumeTextureFrameData& frame : asset.frames) {
+    usize mipTotal = 0;
+    for (const SparseVolumeTextureFrame& frame : asset.frames) {
+        auto data = storage.data.TryEmplaceBack(storage.data.GetAllocator());
+        if (!data) {
+            return Result<void>::Failure(data.Error());
+        }
+
+        if (auto read = ReadFrame(asset, package, frame, *data.Value()); !read) {
+            return read;
+        }
+
+        mipTotal += data.Value()->topology.mips.Size();
+    }
+
+    if (auto reserved = storage.mips.TryReserve(mipTotal); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < frameCount; ++index) {
+        const SparseVolumeTextureFrame& frame = asset.frames[index];
+        const SparseVolumeTextureFrameData& data = storage.data[index];
         render::RenderSparseVolumeTextureFrameDesc desc;
         desc.pageTableResolution = frame.header.pageTableResolution;
         desc.pageTableAabbMin = frame.header.pageTableAabbMin;
         const usize mipStart = storage.mips.Size();
-        for (const SparseVolumeTextureMipPages& pages : frame.topology.mips) {
+        for (const SparseVolumeTextureMipPages& pages : data.topology.mips) {
             if (auto pushed = storage.mips.TryPushBack(
                     render::RenderSparseVolumeMipPages{pages.pageOffset, pages.pageCount});
                 !pushed) {
@@ -371,25 +370,15 @@ SparseVolumeTextureRenderCache::Fill(const SparseVolumeTexture& asset, Storage& 
         }
 
         desc.mips = Span<const render::RenderSparseVolumeMipPages>(storage.mips.Data() + mipStart,
-                                                                   frame.topology.mips.Size());
-        auto pageCoords = AppendSpan(storage.words, frame.topology.pageCoords.View());
-        auto tileIndices = AppendSpan(storage.words, frame.topology.tileIndices.View());
-        auto parentIndices = AppendSpan(storage.words, frame.topology.parentIndices.View());
-        auto offsets = AppendSpan(storage.words, frame.streaming.tileDataOffsets.View());
-        auto counts = AppendSpan(storage.counts, frame.streaming.voxelCountsA.View());
-        auto root = AppendSpan(storage.bytes, frame.rootData.View());
-        if (!pageCoords || !tileIndices || !parentIndices || !offsets || !counts || !root) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        desc.pageCoords = pageCoords.Value();
-        desc.tileIndices = tileIndices.Value();
-        desc.parentIndices = parentIndices.Value();
-        desc.tileDataOffsets = offsets.Value();
-        desc.voxelCountsA = counts.Value();
-        desc.firstStreamingTile = frame.streaming.firstStreamingTile;
-        desc.rootData = root.Value();
-        desc.streamableBytes = frame.streamableBytes;
+                                                                   data.topology.mips.Size());
+        desc.pageCoords = data.topology.pageCoords.View();
+        desc.tileIndices = data.topology.tileIndices.View();
+        desc.parentIndices = data.topology.parentIndices.View();
+        desc.tileDataOffsets = data.streaming.tileDataOffsets.View();
+        desc.voxelCountsA = data.streaming.voxelCountsA.View();
+        desc.firstStreamingTile = data.streaming.firstStreamingTile;
+        desc.rootData = data.rootData.View();
+        desc.streamableBytes = data.streamableBytes;
         if (auto pushed = storage.frames.TryPushBack(desc); !pushed) {
             return pushed;
         }
@@ -404,7 +393,7 @@ SparseVolumeTextureRenderCache::Fill(const SparseVolumeTexture& asset, Storage& 
 
         StreamedBulkRenderStreamSource::Part bulk;
         bulk.bulk = frame.streamableMips;
-        bulk.bytes = frame.streamableBytes;
+        bulk.bytes = data.streamableBytes;
         if (auto pushed = bulks.TryPushBack(bulk); !pushed) {
             return pushed;
         }
@@ -412,6 +401,7 @@ SparseVolumeTextureRenderCache::Fill(const SparseVolumeTexture& asset, Storage& 
 
     // 형식은 프레임 header의 PixelFormat 번호로 정한다(모든 프레임이 같다 — 위에서 보았다).
     const SparseVolumeTextureHeader& header = asset.frames[0].header;
+    storage.mipCount = asset.mipCount;
     render::RenderSparseVolumeTextureDesc& desc = storage.desc;
     desc.volumeResolution = asset.volumeResolution;
     desc.formatA = SparseVolumeAttributeFormat(header, 0);
@@ -435,19 +425,23 @@ void SparseVolumeTextureRenderCache::Build(AssetId svt, const Entry& entry,
     if (storage) {
         auto opened = manager_.With(version.lease, [&](ObjectHandle object) noexcept {
             ObjectRegistry& registry = manager_.Registry();
-            auto resolved = registry.Resolve<SparseVolumeTexture>(registry.OwnerAccess(), object);
-            if (!resolved) {
-                filled = Result<void>::Failure(resolved.Error());
+            const ObjectAccessContext access = registry.OwnerAccess();
+            auto asset = registry.Resolve<SparseVolumeTexture>(access, object);
+            auto package = registry.Resolve<Package>(access, version.lease.Package());
+            if (!asset || !package) {
+                filled = Result<void>::Failure(!asset ? asset.Error() : package.Error());
                 return;
             }
 
-            auto value = resolved.Value().Get();
-            if (!value) {
-                filled = Result<void>::Failure(value.Error());
+            auto assetValue = asset.Value().Get();
+            auto packageValue = package.Value().Get();
+            if (!assetValue || !packageValue) {
+                filled =
+                    Result<void>::Failure(!assetValue ? assetValue.Error() : packageValue.Error());
                 return;
             }
 
-            filled = Fill(*value.Value(), *storage.Value(), bulks);
+            filled = Fill(*assetValue.Value(), *packageValue.Value(), *storage.Value(), bulks);
         });
         if (!opened) {
             filled = Result<void>::Failure(opened.Error());
@@ -481,6 +475,7 @@ void SparseVolumeTextureRenderCache::Build(AssetId svt, const Entry& entry,
     version.info.error = ErrorCode::None;
     version.info.desc = &version.storage->desc;
     version.info.placements = version.storage->placements.View();
+    version.info.mipCount = version.storage->mipCount;
 }
 
 bool SparseVolumeTextureRenderCache::Find(AssetId svt,

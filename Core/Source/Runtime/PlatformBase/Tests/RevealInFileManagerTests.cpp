@@ -1,5 +1,6 @@
 #include <TestSupport/Test.h>
 
+#include <Base/Compiler.h>
 #include <Platform/RevealInFileManager.h>
 
 // 파일 관리자 보이기 시험이다(Docs/Design/RocksStrata 31장 세부 14 c2). 실제 창을 띄우지 않도록
@@ -30,9 +31,8 @@ TEST(RevealInFileManager_MissingPath) {
     const platform::FileStatus status =
         platform::RevealInFileManager(RevealMissingPath, sizeof(RevealMissingPath) - 1);
     CHECK(!status);
-    // 파일 관리자를 아직 열지 않는 플랫폼은 경로를 보기 전에 Unsupported다.
-    CHECK(status.code == platform::FileCode::NotFound ||
-          status.code == platform::FileCode::Unsupported);
+    CHECK(status.code ==
+          (IsWindows ? platform::FileCode::NotFound : platform::FileCode::Unsupported));
 }
 
 } // namespace reveal_in_file_manager_tests_file
