@@ -10,7 +10,7 @@ constexpr uint32 WindowWidth = 400;
 constexpr uint32 WindowHeight = 300;
 
 // 숨긴 창이다. OS 창이 없는 플랫폼에서는 실패한다.
-Result<UniquePtr<Window>> CreateHidden(Allocator& allocator) noexcept {
+Result<UniquePtr<Window>> CreateMonitorWindow(Allocator& allocator) noexcept {
     return Window::Create(allocator, {.title = "WindowMonitor",
                                       .width = WindowWidth,
                                       .height = WindowHeight,
@@ -26,7 +26,7 @@ TEST(PlatformWindow_MovesBetweenMonitorsInEveryMode) {
     }
 
     SystemAllocator allocator;
-    auto made = CreateHidden(allocator);
+    auto made = CreateMonitorWindow(allocator);
     REQUIRE(made);
     Window& window = *made.Value();
     const uint32 count = window.MonitorCount();
@@ -59,7 +59,7 @@ TEST(PlatformWindow_FullscreenSizesBelongToTheMonitor) {
     }
 
     SystemAllocator allocator;
-    auto made = CreateHidden(allocator);
+    auto made = CreateMonitorWindow(allocator);
     REQUIRE(made);
     const Window& window = *made.Value();
     const IntVec2 sizes[] = {{1280, 720}, {1920, 1080}, {3840, 2160}, {123, 45}};
@@ -78,7 +78,7 @@ TEST(PlatformWindow_ClientPixelsAreExact) {
     }
 
     SystemAllocator allocator;
-    auto made = CreateHidden(allocator);
+    auto made = CreateMonitorWindow(allocator);
     REQUIRE(made);
     Window& window = *made.Value();
     CHECK(window.SetClientPixels({641, 363}));

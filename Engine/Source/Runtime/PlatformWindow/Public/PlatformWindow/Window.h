@@ -2,6 +2,7 @@
 
 #include <Input/WindowRegionMap.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/LogCategory.h>
@@ -422,7 +423,7 @@ public:
     // backend가 없는 플랫폼은 Windowed 외 전부).
     virtual Result<void> SetWindowMode(WindowMode mode) noexcept;
     // 창이 놓인 모니터를 뜻하는 번호다.
-    static constexpr uint32 CurrentMonitor = 0xffffffffu;
+    static constexpr uint32 CurrentMonitor = NumericLimits<uint32>::Max();
     // 실제 창 모드다(UE GetWindowMode).
     virtual WindowMode GetWindowMode() const noexcept;
     // Fullscreen 모드의 해상도(픽셀)를 정한다. (0, 0)은 모니터의 지금 해상도다. 이미 Fullscreen이면
