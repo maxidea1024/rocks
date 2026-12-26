@@ -7,6 +7,7 @@
 #include <MaterialCook/MaterialSourceImporter.h>
 #include <MeshTools/Import/BasicShapeImporter.h>
 #include <PlumeCook/PlumeScriptSourceImporter.h>
+#include <TextureTools/SparseVolumeTextureImporter.h>
 #include <TextureTools/TextureImport.h>
 
 namespace rocks {
@@ -28,6 +29,7 @@ namespace rocks {
 // 수명: 등록한 표·토큰보다 오래 산다. 소유 스레드에서만 쓴다.
 struct ProductImporterSet {
     TextureImporterSet textures;
+    SparseVolumeTextureImporterSet sparseVolumeTextures;
     SoundClipImporter sound;
     ImpulseResponseImporter impulse;
     WaveTableBankImporter waveTableBank;

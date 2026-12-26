@@ -145,6 +145,7 @@ EditorPackageSet::~EditorPackageSet() {
     packageIds_.Clear();
     registry_.Reset();
     cache_.Reset();
+    spill_.Reset();
     observer_.Reset();
 }
 
@@ -168,6 +169,25 @@ Result<void> EditorPackageSet::Initialize() noexcept {
         return Result<void>::Failure(cache.Error());
     }
 
+    auto spill = UniquePtr<UnsavedBulkSpill>::TryMake(allocator, allocator, *config_.files,
+                                                      config_.unsavedBulkResidentBytes);
+    if (!spill) {
+        return Result<void>::Failure(spill.Error());
+    }
+
+    // 폴더는 처음 내보낼 때 만든다(7.1절 28).
+    String unsavedBulk(allocator);
+    if (auto named = asset_database_detail::UnsavedBulkDirectory(*config_.layout, unsavedBulk);
+        !named) {
+        return named;
+    }
+
+    if (!unsavedBulk.IsEmpty()) {
+        if (auto set = spill.Value()->SetDirectory(unsavedBulk.View()); !set) {
+            return set;
+        }
+    }
+
     RegistryOptions options = config_.registryOptions;
     options.policy.packageNativeType = NativeTypeKey<Package>();
     options.policy.rejectWorldOnly = true;
@@ -180,6 +200,7 @@ Result<void> EditorPackageSet::Initialize() noexcept {
 
     observer_ = Move(observer.Value());
     cache_ = Move(cache.Value());
+    spill_ = Move(spill.Value());
     registry_ = Move(registry.Value());
     return Result<void>::Success();
 }
@@ -466,6 +487,11 @@ Result<void> EditorPackageSet::SetImportRecord(AssetId id, Span<const uint8> byt
 Result<void> EditorPackageSet::DiscardOpen(usize at, StringView cachePath) noexcept {
     if (auto discarded = registry_->Discard(Access(), open_[at].package); !discarded) {
         return discarded;
+    }
+
+    // 버린 큰 bulk가 객체 회수까지 디스크에 남지 않게 한다(7.1절 28).
+    if (open_[at].store != nullptr) {
+        open_[at].store->DropSpilled();
     }
 
     if (!cachePath.IsEmpty()) {
@@ -875,7 +901,8 @@ Result<void> EditorPackageSet::PreparePending(Pending& pending,
         }
     }
 
-    auto store = UniquePtr<FilePackageBulkStore>::TryMake(allocator, allocator, *cache_);
+    auto store =
+        UniquePtr<FilePackageBulkStore>::TryMake(allocator, allocator, *cache_, spill_.Get());
     if (!store) {
         return fail(AssetDiagnosticCode::None, store.Error());
     }
@@ -1412,7 +1439,8 @@ Result<ObjectHandle> EditorPackageSet::Create(const LogicalPath& path, TypeId ty
 
     info.mount = path.GetMount();
 
-    auto store = UniquePtr<FilePackageBulkStore>::TryMake(allocator, allocator, *cache_);
+    auto store =
+        UniquePtr<FilePackageBulkStore>::TryMake(allocator, allocator, *cache_, spill_.Get());
     if (!store) {
         return fail(AssetDiagnosticCode::None, store.Error());
     }
@@ -2695,6 +2723,18 @@ public:
         }
 
         return original_->ReadBulk(ref);
+    }
+
+    Result<Span<const uint8>> ReadTransientBulk(const BulkDataRef& ref,
+                                                Array<uint8>& scratch) noexcept override {
+        for (const Pair& pair : pairs_) {
+            if (pair.replacement == ref) {
+                return memory_.ReadBulk(ref);
+            }
+        }
+
+        return original_ == nullptr || ref.IsEmpty() ? ReadBulk(ref)
+                                                     : original_->ReadTransientBulk(ref, scratch);
     }
 
     Result<PackageStoredBulk> ReadStoredBulk(const BulkDataRef& ref) noexcept override {

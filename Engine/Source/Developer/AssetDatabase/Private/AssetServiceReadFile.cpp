@@ -1,3 +1,4 @@
+#include "AssetImportInspect.h"
 #include "AssetImportLog.h"
 
 #include <AssetDatabase/AssetImportFile.h>
@@ -38,6 +39,13 @@ Result<void> AssetService::ReadImportFile(StringView path, AssetImportFile& out,
                         ErrorCode::Unsupported);
     }
 
+    // 하나씩 읽는 임포터의 원본은 통째로 읽어 줄 크기가 아니다(7.1절 28 A2m 3항).
+    const AssetImporterInfo& info = importer->Info();
+    if (info.readsSourcesOnDemand) {
+        return FailRead(failure, AssetDiagnosticCode::UnsupportedSourceFormat,
+                        ErrorCode::Unsupported);
+    }
+
     AssetSourceRoots roots(allocator, *layout_);
     if (auto loaded = roots.Load(*files_, failure); !loaded) {
         return loaded;
@@ -61,7 +69,7 @@ Result<void> AssetService::ReadImportFile(StringView path, AssetImportFile& out,
         }
 
         ContentHash digest{};
-        const uint64 limit = remaining < MaxImportSourceBytes ? remaining : MaxImportSourceBytes;
+        const uint64 limit = remaining < info.maxSourceBytes ? remaining : info.maxSourceBytes;
         if (auto loaded = ReadImportSource(*files_, from, source.bytes, digest, limit, failure);
             !loaded) {
             if (failure != nullptr) {
@@ -79,7 +87,6 @@ Result<void> AssetService::ReadImportFile(StringView path, AssetImportFile& out,
         return Result<void>::Success();
     };
 
-    const AssetImporterInfo& info = importer->Info();
     const StringView mainRole = info.roles.IsEmpty() ? DefaultImportSourceRole : info.roles[0];
     if (auto loaded = read(mainRole, path); !loaded) {
         return loaded;
@@ -88,15 +95,11 @@ Result<void> AssetService::ReadImportFile(StringView path, AssetImportFile& out,
     AssetImportInspection inspection(allocator);
     if (info.inspectsSource) {
         const AssetImportFile::Source& main = file.storage[0];
-        if (auto inspected =
-                importer->Inspect({mainRole, main.path.View(), main.bytes.View()}, inspection);
+        AssetDiagnosticCode code = AssetDiagnosticCode::None;
+        if (auto inspected = asset_database_detail::InspectImportSource(
+                *files_, *importer, main.path.View(), main.bytes.View(), false, inspection, code);
             !inspected) {
-            const ErrorCode error = inspected.Error();
-            return FailRead(failure,
-                            error == ErrorCode::Unsupported
-                                ? AssetDiagnosticCode::UnsupportedSourceFormat
-                                : AssetDiagnosticCode::InvalidSource,
-                            error);
+            return FailRead(failure, code, inspected.Error());
         }
     }
 
@@ -111,7 +114,7 @@ Result<void> AssetService::ReadImportFile(StringView path, AssetImportFile& out,
             continue;
         }
 
-        if (file.storage.Size() >= MaxImportSources) {
+        if (file.storage.Size() >= info.maxSources) {
             return FailRead(failure, AssetDiagnosticCode::InvalidSource,
                             ErrorCode::CapacityExceeded, file.storage.Size());
         }
@@ -141,8 +144,11 @@ Result<void> AssetService::ReadImportFile(StringView path, AssetImportFile& out,
     }
 
     for (const AssetImportFile::Source& source : file.storage) {
-        (void)file.sources.TryPushBack(
-            AssetImportSource{source.role.View(), source.path.View(), source.bytes.View()});
+        AssetImportSource view;
+        view.role = source.role.View();
+        view.path = source.path.View();
+        view.bytes = source.bytes.View();
+        (void)file.sources.TryPushBack(view);
     }
 
     out = ::rocks::Move(file);

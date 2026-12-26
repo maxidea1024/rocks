@@ -40,7 +40,7 @@ Localization은 Core만 의존한다(지금과 같다). 파일·설정·명령�
   - 단계 수는 `MaxCultureChainSteps`(16)까지다. 넘으면 CapacityExceeded다. 생성기가 parentLocales에 고리가 없는지 보고 가장 깊은 이동 수(`MaxParentDepth`, CLDR 49에서 2)를 내보낸다. C++가 처음 1 + 확장형에 들어가는 변이형 수(10) + 이동마다 두 단계 + 마지막 지역 떼기 1이 16 이하인지 static_assert한다(지금 가장 긴 사슬은 `hi-Latn-IN`에 변이형 열 개를 단 15단계).
 - **폴더 고르기**(`SelectCultureFolders`): 폴더 태그마다 비교형을 구하고, 사슬 단계마다 비교형이 같은 폴더를 단계 순서로 고른다. 한 단계에 여럿 맞으면(`ko-KR`·`ko-Kore-KR`) 원래 태그의 subtag가 많은 쪽 먼저, 같으면 정규화 표기의 byte 순이다. 고른 폴더가 `MaxTextCultureChain`(8)보다 많으면 CapacityExceeded, 정규화 표기가 같은 폴더가 둘이면 AlreadyExists다. 예: 폴더 `ko`·`ko-KR`에 요청 `ko-KR` → `ko-KR`, `ko`. 요청 `ko`도 확장형 `ko-Kore-KR`에서 시작하므로 `ko-KR`, `ko`다(OS가 지역 없이 준 언어는 그 언어의 대표 지역을 먼저 본다).
 - **출처 병합과 사슬은 다르다**: 한 언어 안에서는 엔진·프로젝트·플러그인의 catalog를 하나로 합친다(출처 병합 — 같은 TextId가 다른 원문으로 두 출처에서 오면 4.3절 오류). 언어 사슬의 단계들(`ko-KR`·`ko`)은 합치지 않는다. 문구마다 사슬 앞에서부터 보며 **revision이 맞는 첫 번역**을 쓴다. 그래서 `ko-KR`의 낡은 번역이 `ko`의 맞는 번역을 가리지 않는다. 사슬 끝까지 맞는 번역이 없으면 원문이고 진단(missing 또는 stale)을 센다.
-- 언어(번역)와 지역 서식(숫자 표기)은 처음에는 같은 태그를 쓴다. 따로 고르는 일(UE `SetCurrentLocale` — I18N 80행)은 후속이다(11.3절).
+- 언어(번역)와 서식 언어(숫자·날짜 표기)는 따로 고를 수 있다(8.8절 — UE `SetCurrentLocale`, I18N 80행). 고르지 않으면 같은 태그다.
 
 ### 8.3 TextService
 
@@ -378,3 +378,40 @@ LZ3d3 구현 규칙:
 - **한도**: 언어 하나에서 `MaxReportedTranslationMisses`(4096)개를 알린 뒤 새 TextId가 오면(한도를 넘으면) Warning 하나(`Culture '{Culture}' has more than {Limit} texts without a current translation; further ones are not reported`)를 남기고 그 언어의 알림과 셈을 멈춘다. TextId 집합 할당이 실패하면 Error 하나(`A translation miss in culture '{Culture}' could not be recorded ({Error}); further recording failures are not reported` — 그 언어에서 처음 한 번)를 남기고 그 TextId는 알리지도 세지도 않는다(기본 문구 allocator면 Fatal이라 시험 override에서만 생긴다).
 - **Trace 카운터**: `text.translation.missing`·`text.translation.stale`(정수, `Count`, `OnChange`)는 **지금 게시한 언어**의 서로 다른 TextId 수다(방문 횟수가 아니다 — 같은 문구를 프레임마다 풀어도 늘지 않는다). 게시할 때 그 언어의 누계로 Set하고 이후 그 언어의 새 TextId마다 1 더한다. 카운터는 프로세스 전역이라 TextService가 여럿이면(에디터 UI와 게임 미리보기 — 8.4절) 마지막으로 게시한 서비스의 값이다: 카운터를 쥔 관찰자는 프로세스에 하나이고, 게시하면 이전 소유자(다른 서비스의 것 포함)를 끈 뒤 자기 누계로 Set한다. 원문 언어를 게시하면 소유자를 끄고 둘 다 0이다. 꺼진 관찰자(이전 언어·다른 서비스·사라진 서비스의 문맥으로 아직 푸는 해석)는 Warning은 남기지만 카운터를 바꾸지 않는다(관찰자 gate 아래에서 켜져 있는지 본다 — 잠금 순서는 소유자 gate 다음 관찰자 gate). 서비스가 사라지면 자기 관찰자를 끈다(카운터 값은 그대로 둔다).
 - **해석 실패**: 번역을 고를 때 알리므로 그 뒤 해석 전체가 한도 등으로 실패해도 알림과 기록은 남는다.
+
+### 8.8 서식 언어
+
+**LZ10 구현 규칙**(2026-12-26). 화면 언어는 영어로 두고 숫자·날짜는 독일 표기로 보는 식으로, 번역과 표기를 따로 고른다. UE의 Language와 Locale이다. 이름은 하는 일대로 **서식 언어**(`FormatCulture`)라 한다.
+
+```cpp
+service.SetCulture("en");
+service.SetFormatCulture("de");   // "Dec 24, 2026" → "24.12.2026", 1,234.5 → 1.234,5
+service.SetFormatCulture("");     // 다시 화면 언어를 따른다
+```
+
+- **무엇이 따르나.** 숫자·백분율·통화·기간·날짜·시각·skeleton의 표기(숫자 체계, 달·요일 이름 포함)는 서식 언어다. 번역, 복수형·서수, 조사, 글꼴 언어는 화면 언어다. UE와 같다(`AsNumber`·`AsDate` 등은 `GetCurrentLocale`, 복수형은 `GetCurrentLanguage` — `TextFormatArgumentModifier.cpp` 290행). 달 이름이 화면 언어와 다른 말로 나오는 것도 UE와 같다.
+- **문맥(LZ10a).** `TextContextSnapshot::Create(culture, formatCulture, chain, observer)`를 더한다(인자 넷 모두 명시). 빈 `formatCulture`는 `culture`와 같다. 지금의 `Create(culture, chain, observer)`는 그대로이고 이것을 부른다.
+  - `Rules()`는 서식 언어의 표기에 화면 언어의 복수·서수 묶음을 붙인 것이다. 그래서 `ResolveText`는 바뀌지 않는다. `CultureRules::WithFormatsOf(const CultureRules& formats)`가 붙인다.
+  - `FormatCulture()`는 서식 언어의 태그다(따르는 중이면 `Culture()`와 같다. pseudo 문맥에서 고르지 않았으면 원문 언어). `UsesRootNumbers()`는 서식 언어의 것이다.
+  - pseudo 화면 언어도 서식 언어를 가질 수 있다. 서식 언어가 pseudo면 InvalidArgument다(표기가 없는 태그).
+- **서비스(LZ10c).** `TextService::SetFormatCulture(tag)`는 파일을 다시 읽지 않고 지금 사슬과 번역 누락 진단으로 새 문맥을 게시한다. 이미 같은 값이면 게시하지 않는다. `FormatCulture()`는 지금 문맥의 값이다.
+  - 오류: 태그 문법, pseudo InvalidArgument, CLDR에 없는 언어 Unsupported. 실패하면 지금 문맥이 그대로다. 숫자 데이터가 없는 언어는 받고 root 표기 경고를 남긴다(`SetCulture`와 같다). 번역 폴더는 필요 없다.
+  - `SetCulture(tag)`는 사용자가 고른 서식 언어를 지키고 새 언어를 읽는다. OS에서 온 서식 언어는 버리고 새 언어를 따른다(게임이 언어를 분명히 골랐다). 파일 감시의 재게시는 둘 다 지킨다.
+- **처음 고르기(LZ10c).** `ApplyStartupCulture`가 언어와 함께 고르고 **한 번만 게시한다**. UE처럼 단계마다 서식 언어 값을 먼저, 언어 값을 다음에 본다(TLMC 220–305행):
+
+  1. 명령줄 `--format-culture=<태그>`
+  2. 명령줄 `--culture=`가 있으면 화면 언어를 따른다
+  3. 사용자 설정 `internationalization.format_culture`(CVar, `UserSetting()`, 기본 빈 값)
+  4. 언어를 사용자 설정이 정했으면 화면 언어를 따른다(에디터 제외 — 아래)
+  5. OS의 지역 서식(`useOsLanguages`일 때)
+  6. 화면 언어를 따른다
+
+  - 명령줄 값은 명시 요청이다. 빈 값·두 번·쓸 수 없는 값은 Error와 시작 실패다. 설정·OS 값을 쓸 수 없으면 Warning 뒤 다음 순서다.
+  - **게임은 OS 지역 서식을 그 언어의 번역이 있을 때만 쓴다**(`SelectCultureFolders`가 폴더를 고르거나 원문 언어 — UE `ValidateRequestedCulture`). 영어만 있는 게임이 한국어 Windows에서 영어 문장에 `12월 24일`을 섞지 않는다. `en-GB`는 쓴다. 맞지 않으면 정상이라 Info다.
+  - **에디터는 어느 지역이든 쓴다**(UE도 에디터는 이 검사를 건너뛴다 — TLMC 468–469행). 에디터 언어 설정은 UE의 Language라 4번으로 막지 않는다. `StartupCultureRequest::osFormats`(`Translated`·`Any`)로 고르고 Strata UI만 `Any`다.
+- **설정 따르기(LZ10c).** `FollowCultureSetting`이 서식 언어 설정의 이름도 받는다. 언어 설정이 바뀌면 둘을 함께 다시 고른다. 서식 언어 설정만 바뀌면 화면 언어는 건드리지 않고 `SetFormatCulture`만 부른다(게임이 직접 고른 언어를 되돌리지 않는다). 값을 비우면 3번 뒤부터 다시 고른다 — 서비스가 지금 언어의 출처를 기억한다(직접 부른 `SetCulture`는 설정이 정한 것과 같게 본다).
+- **OS 지역 서식(LZ10b).** PlatformBase `platform::GetPreferredFormatLanguage(out)`(`Platform/UiLanguages.h`). 태그 하나이고 확장과 Windows 정렬 꼬리(`de-DE_phoneb`)를 뗀다.
+  - Windows `GetUserDefaultLocaleName`, macOS·iOS `CFLocaleCopyCurrent`의 언어·문자 체계·나라, Android `Locale.getDefault(Locale.Category.FORMAT)`를 Launch가 등록한 값(등록 전 NotFound).
+  - OS의 세부 사용자 설정(소수점 글자, 날짜 순서 직접 지정)은 읽지 않는다. UE와 같다.
+- **Strata(LZ10d).** `RegionAndLanguageSettings::editorFormatCulture`("Editor Region Format", 콘솔 이름 `internationalization.editor_format_culture`, 빈 값 = OS 지역 서식). UE Editor Locale 자리다. 후보는 표기 데이터가 있는 모든 언어이고 글자는 언어 표시 이름(LZ5e5b)이다. 게임 미리보기는 미리보기 언어를 따른다(UE도 미리보기 서식 언어를 두지 않는다).
+- **서버.** 서버는 문구를 풀지 않으므로 서식 언어도 고르지 않는다(8.6절).
