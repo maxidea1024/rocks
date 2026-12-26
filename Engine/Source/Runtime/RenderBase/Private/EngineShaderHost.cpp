@@ -566,10 +566,11 @@ Result<PipelineCache*> EngineRenderResources::UtilityPipelines() noexcept {
     return Result<PipelineCache*>::Success(utilityPipelines_.Get());
 }
 
-bool EngineRenderResources::NoteUtilityResult(RenderHandle target, ErrorCode error) noexcept {
+bool EngineRenderResources::NoteUtilityResult(EngineUtilityWork work, RenderHandle target,
+                                              ErrorCode error) noexcept {
     for (usize index = 0; index < utilityFailures_.Size(); ++index) {
         UtilityFailure& known = utilityFailures_[index];
-        if (!(known.target == target)) {
+        if (known.work != work || !(known.target == target)) {
             continue;
         }
 
@@ -592,7 +593,7 @@ bool EngineRenderResources::NoteUtilityResult(RenderHandle target, ErrorCode err
     }
 
     // 적지 못하면 다음에 한 번 더 알릴 뿐이다.
-    (void)utilityFailures_.TryPushBack(UtilityFailure{target, error});
+    (void)utilityFailures_.TryPushBack(UtilityFailure{work, target, error});
     return true;
 }
 

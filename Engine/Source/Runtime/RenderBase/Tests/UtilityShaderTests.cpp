@@ -139,11 +139,12 @@ TEST(RenderBase_UtilityShaderTypesRegistered) {
     REQUIRE(registry.Register(EngineShaderTypes()));
     REQUIRE(registry.Freeze());
     const uint64 hashes[] = {
-        GenerateMipsComputeType.hash,   GenerateMipsPixelType.hash,
-        ClearWritableComputeType.hash,  ClearRegionVertexType.hash,
-        ClearRegionPixelType.hash,      InitializeDispatchArgumentsComputeType.hash,
-        CopyDepthToColorPixelType.hash, CopyDepthPixelType.hash,
-        SolidColorPixelType.hash,       DepthOnlyPixelType.hash,
+        GenerateMipsComputeType.hash,      GenerateMipsPixelType.hash,
+        ClearWritableComputeType.hash,     ClearRegionVertexType.hash,
+        ClearRegionPixelType.hash,         InitializeDispatchArgumentsComputeType.hash,
+        CopyDepthToColorPixelType.hash,    CopyDepthPixelType.hash,
+        SolidColorPixelType.hash,          DepthOnlyPixelType.hash,
+        TerrainTargetHeightPixelType.hash, TerrainTargetWeightPixelType.hash,
         MissingShaderPixelType.hash};
     for (const uint64 hash : hashes) {
         CHECK(registry.Find(hash) != nullptr);

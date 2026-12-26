@@ -647,6 +647,31 @@ public:
         return copyTargetFormats_.View();
     }
 
+    // 그리기(Draw) 하나가 받은 것이다. 첫 색 대상만 적는다.
+    struct DrawInput {
+        static constexpr usize MaxConstantBytes = 256;
+
+        graphics::TextureHandle target;
+        uint32 slice = 0;
+        // 그 pass를 시작할 때 지운 색이다. 지우지 않는 pass면 cleared가 false다.
+        bool cleared = false;
+        graphics::ClearColor clear{};
+        // 그 pass에서 정한 적이 없으면 크기가 0이다.
+        graphics::ScissorRect scissor{};
+        // 묶인 파이프라인에 마지막으로 준 그리기별 상수의 앞부분이다.
+        uint32 constantBytes = 0;
+        alignas(16) uint8 constants[MaxConstantBytes] = {};
+    };
+
+    // KeepDrawInputs(true)를 부른 뒤의 그리기들이다(순서대로).
+    Span<const DrawInput> DrawInputs() const noexcept {
+        return drawInputs_.View();
+    }
+
+    void KeepDrawInputs(bool keep) noexcept {
+        keepsDrawInputs_ = keep;
+    }
+
     // 그리기(Draw·DrawIndexed) 하나의 깊이·stencil 상태다(Docs/Design/UiToolkit 45.7절 SH-F4 —
     // UI stencil clipping zone 시험). passDepthFormat은 그 pass 깊이 attachment 형식(없거나
     // 스왑체인이면 Unknown), pipelineDepthFormat은 묶인 파이프라인의 desc.depthFormat이다. 둘이
@@ -935,6 +960,10 @@ private:
     Array<graphics::PixelFormat> copyTargetFormats_;
     // 그리기마다의 깊이·stencil 상태와 pass 시작마다의 깊이 attachment다.
     Array<DrawDepthState> drawDepthStates_;
+    Array<DrawInput> drawInputs_;
+    // 다음 그리기가 받을 것이다.
+    DrawInput drawInput_;
+    bool keepsDrawInputs_ = false;
     Array<PassDepthTarget> passDepthTargets_;
     // 지금 pass의 깊이 attachment 형식과 stencil 기준 값이다.
     graphics::PixelFormat passDepthFormat_ = graphics::PixelFormat::Unknown;

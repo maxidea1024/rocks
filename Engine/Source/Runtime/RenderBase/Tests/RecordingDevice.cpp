@@ -18,9 +18,9 @@ RecordingDevice::RecordingDevice(Allocator& allocator) noexcept
       transitions_(allocator), bufferUpdates_(allocator), splits_(allocator),
       pendingSplits_(allocator), pipelines_(allocator), pipelineFormats_(allocator),
       boundPipelineFormats_(allocator), copyTargetFormats_(allocator), drawDepthStates_(allocator),
-      passDepthTargets_(allocator), swapChains_(allocator), shaders_(allocator),
-      bufferViews_(allocator), constantBuffers_(allocator), retired_(allocator),
-      readbacks_(allocator),
+      drawInputs_(allocator), passDepthTargets_(allocator), swapChains_(allocator),
+      shaders_(allocator), bufferViews_(allocator), constantBuffers_(allocator),
+      retired_(allocator), readbacks_(allocator),
       staging_(allocator, stagingSource_, graphics::DefaultStagingBudgetBytes),
       timestamps_(allocator), timestampPool_(allocator) {
     stagingSource_.allocator = &allocator;
@@ -1112,6 +1112,14 @@ Result<CommandContext*> RecordingDevice::BeginPass(const PassDesc& pass) noexcep
     NotePassDepthTarget(
         {false, depthTexture != nullptr ? depthTexture->format : graphics::PixelFormat::Unknown,
          pass.depth.stencilLoad, pass.depth.clearStencil});
+    if (pass.colorCount > 0) {
+        const ColorAttachment& color = pass.colors[0];
+        drawInput_.target = color.texture;
+        drawInput_.slice = color.slice;
+        drawInput_.cleared = color.load == LoadAction::Clear;
+        drawInput_.clear = color.clear;
+    }
+
     Record(Op::BeginOffscreen);
     return Result<CommandContext*>::Success(this);
 }
@@ -1127,6 +1135,7 @@ Result<GpuFencePoint> RecordingDevice::EndFrame() noexcept {
     }
 
     recording_ = false;
+    drawInput_ = DrawInput{};
     if (recordingQueue_ == QueueKind::AsyncCompute) {
         recordingQueue_ = QueueKind::Graphics;
         validationErrors_ += splits_.Close();
@@ -1524,7 +1533,7 @@ void RecordingDevice::SetViewport(const Viewport& viewport) noexcept {
 }
 
 void RecordingDevice::SetScissor(const ScissorRect& scissor) noexcept {
-    (void)scissor;
+    drawInput_.scissor = scissor;
 }
 
 void RecordingDevice::SetStencilReference(uint32 reference) noexcept {
@@ -2155,6 +2164,10 @@ Result<void> RecordingDevice::SetDrawConstants(Span<const uint8> bytes) noexcept
         platform::MemoryCopy(&first, bytes.Data(), sizeof(first));
     }
 
+    drawInput_.constantBytes = static_cast<uint32>(bytes.Size());
+    const usize kept =
+        bytes.Size() < DrawInput::MaxConstantBytes ? bytes.Size() : DrawInput::MaxConstantBytes;
+    platform::MemoryCopy(drawInput_.constants, bytes.Data(), kept);
     Record(Op::SetDrawConstants,
            (static_cast<uint64>(bytes.Size()) << 32) | static_cast<uint32>(first * 255.0f));
     return Result<void>::Success();
@@ -2166,6 +2179,10 @@ void RecordingDevice::Draw(uint32 vertexCount, uint32 instanceCount, uint32 firs
     }
 
     NoteDrawDepthState();
+    if (keepsDrawInputs_ && !drawInputs_.TryPushBack(drawInput_)) {
+        ++validationErrors_;
+    }
+
     Record(Op::Draw, (static_cast<uint64>(vertexCount) << 40) |
                          (static_cast<uint64>(instanceCount) << 20) | firstVertex);
 }

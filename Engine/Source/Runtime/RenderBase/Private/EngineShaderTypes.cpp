@@ -174,6 +174,18 @@ constexpr shader::ShaderTypeDesc MakeGenerateMipsPixel() noexcept {
     return desc;
 }
 
+constexpr shader::ShaderParameterLayout TerrainTargetLayouts[] = {
+    shader::ShaderParameterLayoutOf<TerrainTargetConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeTerrainTargetPixel(shader::ShaderTypeName name,
+                                                        StringView entry) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, "/Engine/Private/Utility/TerrainTarget.rsf", entry,
+                                   shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = TerrainTargetLayouts;
+    return desc;
+}
+
 constexpr StringView ClearDimensionNames[] = {"Buffer", "Texture2D", "Texture2DArray", "Texture3D"};
 constexpr shader::ShaderPermutationDimension ClearWritableDimensions[] = {
     shader::ShaderPermutationDimension::Enum("CLEAR_DIMENSION", ClearDimensionNames),
@@ -281,6 +293,10 @@ constexpr shader::ShaderTypeDesc MakePlaceholder(shader::ShaderTypeName name,
 
 constexpr shader::ShaderTypeDesc GenerateMipsComputeDesc = MakeGenerateMipsCompute();
 constexpr shader::ShaderTypeDesc GenerateMipsPixelDesc = MakeGenerateMipsPixel();
+constexpr shader::ShaderTypeDesc TerrainTargetHeightDesc =
+    MakeTerrainTargetPixel(TerrainTargetHeightPixelType, "TerrainTargetHeightPixel");
+constexpr shader::ShaderTypeDesc TerrainTargetWeightDesc =
+    MakeTerrainTargetPixel(TerrainTargetWeightPixelType, "TerrainTargetWeightPixel");
 constexpr shader::ShaderTypeDesc ClearWritableComputeDesc = MakeClearWritableCompute();
 constexpr shader::ShaderTypeDesc ClearRegionVertexDesc = MakeClearRegionVertex();
 constexpr shader::ShaderTypeDesc ClearRegionPixelDesc = MakeClearRegionPixel();
@@ -318,6 +334,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&FullscreenTriangleVertexDesc
                                                    &TexturePreviewBackgroundDesc,
                                                    &GenerateMipsComputeDesc,
                                                    &GenerateMipsPixelDesc,
+                                                   &TerrainTargetHeightDesc,
+                                                   &TerrainTargetWeightDesc,
                                                    &ClearWritableComputeDesc,
                                                    &ClearRegionVertexDesc,
                                                    &ClearRegionPixelDesc,

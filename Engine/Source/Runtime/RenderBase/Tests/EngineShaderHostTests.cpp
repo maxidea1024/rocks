@@ -2,6 +2,7 @@
 #include "../../WorldIntegration/Tests/LogErrorCapture.h"
 #include "MipShaderLayout.h"
 #include "RegistryShaderSet.h"
+#include "TerrainTargetShaderLayout.h"
 
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -10,12 +11,14 @@
 #include <Engine/Engine.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
+#include <Platform/Memory.h>
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/FullscreenPass.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderBase/RenderTargetResource.h>
+#include <RenderBase/TerrainTargetDrawing.h>
 #include <ShaderCore/ShaderTypeRegistry.h>
 #include <TestSupport/Test.h>
 
@@ -702,24 +705,34 @@ TEST(RenderBase_RenderTargetMipFailuresLogOnce) {
         EngineRenderResources resources(Allocator_());
         const RenderHandle first{SlotHandle{1, 1}};
         const RenderHandle second{SlotHandle{2, 1}};
-        CHECK(resources.NoteUtilityResult(first, ErrorCode::NotFound));
+        CHECK(resources.NoteUtilityResult(EngineUtilityWork::MipGeneration, first,
+                                          ErrorCode::NotFound));
         for (uint32 frame = 0; frame < 3; ++frame) {
-            CHECK(!resources.NoteUtilityResult(second, ErrorCode::None));
-            CHECK(!resources.NoteUtilityResult(first, ErrorCode::NotFound));
+            CHECK(!resources.NoteUtilityResult(EngineUtilityWork::MipGeneration, second,
+                                               ErrorCode::None));
+            CHECK(!resources.NoteUtilityResult(EngineUtilityWork::MipGeneration, first,
+                                               ErrorCode::NotFound));
         }
 
-        CHECK(resources.NoteUtilityResult(second, ErrorCode::Unsupported));
-        CHECK(!resources.NoteUtilityResult(first, ErrorCode::NotFound) &&
-              !resources.NoteUtilityResult(second, ErrorCode::Unsupported));
-        CHECK(resources.NoteUtilityResult(first, ErrorCode::OutOfMemory));
+        CHECK(resources.NoteUtilityResult(EngineUtilityWork::MipGeneration, second,
+                                          ErrorCode::Unsupported));
+        CHECK(!resources.NoteUtilityResult(EngineUtilityWork::MipGeneration, first,
+                                           ErrorCode::NotFound) &&
+              !resources.NoteUtilityResult(EngineUtilityWork::MipGeneration, second,
+                                           ErrorCode::Unsupported));
+        CHECK(resources.NoteUtilityResult(EngineUtilityWork::MipGeneration, first,
+                                          ErrorCode::OutOfMemory));
         // 기억하는 수에는 끝이 있다. 밀려난 대상만 다시 알린다.
         for (uint32 index = 0; index < EngineRenderResources::UtilityFailureLimit; ++index) {
-            CHECK(resources.NoteUtilityResult(RenderHandle{SlotHandle{10 + index, 1}},
+            CHECK(resources.NoteUtilityResult(EngineUtilityWork::MipGeneration,
+                                              RenderHandle{SlotHandle{10 + index, 1}},
                                               ErrorCode::NotFound));
         }
 
-        CHECK(!resources.NoteUtilityResult(RenderHandle{SlotHandle{10, 1}}, ErrorCode::NotFound));
-        CHECK(resources.NoteUtilityResult(first, ErrorCode::OutOfMemory));
+        CHECK(!resources.NoteUtilityResult(EngineUtilityWork::MipGeneration,
+                                           RenderHandle{SlotHandle{10, 1}}, ErrorCode::NotFound));
+        CHECK(resources.NoteUtilityResult(EngineUtilityWork::MipGeneration, first,
+                                          ErrorCode::OutOfMemory));
     }
 
     MipLaneRig bare;
@@ -729,6 +742,169 @@ TEST(RenderBase_RenderTargetMipFailuresLogOnce) {
     REQUIRE(bare.Generate());
     CHECK(logs.Errors() == 3 && bare.CountOps(RecordingDevice::Op::Dispatch) == 0);
     REQUIRE(bare.lane.Retire(bare.handle));
+}
+
+namespace {
+
+// 층 둘인 render target과 원본 텍스처 둘이 있는 lane이다.
+struct TerrainTargetLaneRig {
+    TerrainTargetLaneRig() noexcept {
+        rig.provider.fill = &testing::FillTerrainTargetLayout;
+        rig.device.KeepDrawInputs(true);
+        rig.desc.mipLevels = 1;
+        rig.desc.dimension = graphics::TextureDimension::Texture2DArray;
+        rig.desc.arraySize = 2;
+        rig.desc.format = graphics::PixelFormat::RGBA8Unorm;
+        rig.desc.usage = graphics::TextureUsage::RenderTarget;
+    }
+
+    bool Start() noexcept {
+        if (!rig.Start()) {
+            return false;
+        }
+
+        for (RenderHandle& source : sources) {
+            auto reserved = rig.lane.ReserveHandle(RenderResourceKind::Texture);
+            if (!reserved) {
+                return false;
+            }
+
+            source = reserved.Value();
+            RenderTargetCreation creation;
+            creation.handle = source;
+            creation.desc = rig.desc;
+            if (!rig.lane.PostResource(Move(creation), &CreateRenderTargetOnLane)) {
+                return false;
+            }
+        }
+
+        return rig.Finish();
+    }
+
+    // 층 1에 하나, 층 0에 둘을 그린다.
+    TerrainTargetDrawing Weights() const noexcept {
+        TerrainTargetDrawing drawing(Allocator_());
+        drawing.target = rig.handle;
+        drawing.desc = rig.desc;
+        drawing.isWeight = true;
+        CHECK(drawing.slices.TryPushBack(graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f}));
+        CHECK(drawing.slices.TryPushBack(graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f}));
+        const uint32 slices[] = {0, 0, 1};
+        for (uint32 index = 0; index < 3; ++index) {
+            TerrainTargetDraw draw;
+            draw.slice = slices[index];
+            draw.scissor = {index, 1, 2 + index, 3};
+            draw.constants.axes.x = 0.5f + static_cast<float>(index);
+            draw.constants.options.x = 7 + index;
+            draw.sources[1] = sources[index == 1 ? 1 : 0];
+            CHECK(drawing.draws.TryPushBack(draw));
+        }
+
+        return drawing;
+    }
+
+    bool Post(TerrainTargetDrawing&& drawing) noexcept {
+        return rig.lane.PostResource(Move(drawing), &DrawTerrainTargetOnLane).IsOk() &&
+               rig.Finish();
+    }
+
+    bool Release() noexcept {
+        return rig.lane.Retire(rig.handle).IsOk() && rig.lane.Retire(sources[0]).IsOk() &&
+               rig.lane.Retire(sources[1]).IsOk();
+    }
+
+    MipLaneRig rig;
+    RenderHandle sources[2];
+};
+
+} // namespace
+
+// 층마다 pass 하나로 지우고, 그 층의 그리기를 제 scissor와 상수로 그린다. 파이프라인은 종류마다 한
+// 번 만든다. 끝난 mip은 셰이더가 읽는 상태다.
+TEST(RenderBase_TerrainTargetDrawsSlices) {
+    TerrainTargetLaneRig rig;
+    REQUIRE(rig.Start());
+    RecordingDevice& device = rig.rig.device;
+    const uint32 passes = rig.rig.CountOps(RecordingDevice::Op::BeginOffscreen);
+    const uint32 pipelines = rig.rig.CountOps(RecordingDevice::Op::CreatePipeline);
+    const uint32 transitions = rig.rig.CountOps(RecordingDevice::Op::Transition);
+    REQUIRE(rig.Post(rig.Weights()));
+    // 층 둘과 전이 하나다.
+    CHECK(rig.rig.CountOps(RecordingDevice::Op::BeginOffscreen) == passes + 3);
+    CHECK(rig.rig.CountOps(RecordingDevice::Op::CreatePipeline) == pipelines + 1);
+    CHECK(rig.rig.CountOps(RecordingDevice::Op::Transition) == transitions + 1);
+    const Span<const RecordingDevice::DrawInput> draws = device.DrawInputs();
+    REQUIRE(draws.Size() == 3);
+    for (uint32 index = 0; index < 3; ++index) {
+        const RecordingDevice::DrawInput& draw = draws[index];
+        CHECK(draw.slice == (index == 2 ? 1u : 0u) && draw.cleared);
+        CHECK(draw.clear.a == (index == 2 ? 1.0f : 0.0f));
+        CHECK(draw.scissor.x == index && draw.scissor.y == 1 && draw.scissor.width == 2 + index &&
+              draw.scissor.height == 3);
+        REQUIRE(draw.constantBytes == sizeof(TerrainTargetConstants));
+        TerrainTargetConstants constants;
+        platform::MemoryCopy(&constants, draw.constants, sizeof(constants));
+        CHECK(constants.axes.x == 0.5f + static_cast<float>(index) &&
+              constants.options.x == 7 + index);
+    }
+
+    // 높이는 다른 파이프라인이고, 그릴 것이 없는 층도 지운다.
+    TerrainTargetDrawing heights = rig.Weights();
+    heights.isWeight = false;
+    heights.draws.Clear();
+    REQUIRE(rig.Post(Move(heights)));
+    CHECK(rig.rig.CountOps(RecordingDevice::Op::BeginOffscreen) == passes + 6);
+    CHECK(rig.rig.CountOps(RecordingDevice::Op::CreatePipeline) == pipelines + 2);
+    CHECK(device.DrawInputs().Size() == 3);
+    REQUIRE(rig.Post(rig.Weights()));
+    CHECK(rig.rig.CountOps(RecordingDevice::Op::CreatePipeline) == pipelines + 2);
+    CHECK(device.ValidationErrorCount() == 0);
+
+    // 놓은 대상에는 아무것도 하지 않는다.
+    TerrainTargetDrawing late = rig.Weights();
+    REQUIRE(rig.Release());
+    const uint32 before = rig.rig.CountOps(RecordingDevice::Op::BeginOffscreen);
+    REQUIRE(rig.Post(Move(late)));
+    CHECK(rig.rig.CountOps(RecordingDevice::Op::BeginOffscreen) == before);
+}
+
+// 읽을 텍스처가 없으면 대상을 지우지 않고 한 번만 알린다. mip을 만드는 일의 결과와 섞이지 않는다.
+TEST(RenderBase_TerrainTargetFailuresKeepTheTarget) {
+    rocks::texture_cache_test::LogErrorCapture logs("RenderBase.TerrainTarget");
+    REQUIRE(logs.started);
+    TerrainTargetLaneRig rig;
+    REQUIRE(rig.Start());
+    const uint32 passes = rig.rig.CountOps(RecordingDevice::Op::BeginOffscreen);
+    for (uint32 round = 0; round < 2; ++round) {
+        // 마지막 그리기만 읽을 것이 없다.
+        TerrainTargetDrawing drawing = rig.Weights();
+        drawing.draws[2].sources[1] = {};
+        REQUIRE(rig.Post(Move(drawing)));
+        CHECK(logs.Errors() == 1);
+    }
+
+    CHECK(rig.rig.CountOps(RecordingDevice::Op::BeginOffscreen) == passes);
+    CHECK(rig.rig.device.DrawInputs().IsEmpty());
+
+    // 성공한 뒤의 실패는 다시 알린다.
+    REQUIRE(rig.Post(rig.Weights()));
+    CHECK(rig.rig.device.DrawInputs().Size() == 3);
+    TerrainTargetDrawing again = rig.Weights();
+    again.draws[0].sources[1] = {};
+    REQUIRE(rig.Post(Move(again)));
+    CHECK(logs.Errors() == 2);
+    REQUIRE(rig.Release());
+
+    // 같은 대상의 다른 일은 따로 기억한다.
+    EngineRenderResources resources(Allocator_());
+    const RenderHandle target{SlotHandle{1, 1}};
+    CHECK(
+        resources.NoteUtilityResult(EngineUtilityWork::TerrainTarget, target, ErrorCode::NotFound));
+    CHECK(!resources.NoteUtilityResult(EngineUtilityWork::MipGeneration, target, ErrorCode::None));
+    CHECK(!resources.NoteUtilityResult(EngineUtilityWork::TerrainTarget, target,
+                                       ErrorCode::NotFound));
+    CHECK(
+        resources.NoteUtilityResult(EngineUtilityWork::MipGeneration, target, ErrorCode::NotFound));
 }
 
 // 감시 재컴파일의 교체 연결(9.8절 "SH4 연결"): revision이 오르면 프레임 경계에서 새 집합으로 바꾸고

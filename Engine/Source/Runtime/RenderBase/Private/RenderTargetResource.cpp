@@ -111,7 +111,7 @@ void GenerateRenderTargetMipsOnLane(RenderLaneContext& context,
 
     auto generated =
         GenerateRenderTargetMips(context.Device(), *resources, texture.Value(), generation);
-    if (resources->NoteUtilityResult(generation.handle,
+    if (resources->NoteUtilityResult(EngineUtilityWork::MipGeneration, generation.handle,
                                      generated ? ErrorCode::None : generated.Error())) {
         Log::Error(LogRenderTargetResource,
                    "The mips of a {Format} render target could not be generated: {Error}; they "

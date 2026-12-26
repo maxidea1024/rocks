@@ -5,6 +5,8 @@
 #include <RenderBase/MipGenerationRecord.h>
 #include <RenderBase/UtilityShaderTypes.h>
 
+#include "MipTransition.h"
+
 // 밉 생성 도우미다(Docs/Design/EngineShaders 14.4절 5항·14.5절 2항).
 namespace rocks::render {
 
@@ -80,32 +82,6 @@ void RetireViews(graphics::Device& device, graphics::TextureHandle* views, uint3
             views[index] = {};
         }
     }
-}
-
-// texture의 mip 하나(모든 slice)를 after로 바꾸는 전이다.
-graphics::ResourceTransition MipTransition(graphics::TextureHandle texture, uint32 mip,
-                                           graphics::ResourceAccess after) noexcept {
-    graphics::ResourceTransition transition;
-    transition.texture = texture;
-    transition.range.firstMip = mip;
-    transition.range.mipCount = 1;
-    transition.after = after;
-    return transition;
-}
-
-// raster pass 밖에서 mip 하나를 셰이더 읽기로 바꾼다. 그리는 pass 안에서는 전이할 수 없다.
-Result<void> MakeMipReadable(graphics::Device& device, graphics::TextureHandle texture,
-                             uint32 mip) noexcept {
-    auto frame = device.BeginPass(graphics::PassDesc{});
-    if (!frame) {
-        return Result<void>::Failure(frame.Error());
-    }
-
-    const graphics::ResourceTransition transition =
-        MipTransition(texture, mip, graphics::ResourceAccess::SrvGraphics);
-    frame.Value()->Transition(Span<const graphics::ResourceTransition>(&transition, 1));
-    auto ended = device.EndFrame();
-    return ended ? Result<void>::Success() : Result<void>::Failure(ended.Error());
 }
 
 Result<void> GenerateCompute(graphics::Device& device, const MipGenerationPipeline& pipeline,
