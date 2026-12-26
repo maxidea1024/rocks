@@ -300,3 +300,32 @@ Content/Localized/ko/Textures/Signs/ShopSign
 - **처음 계획과 다른 점**: 에디터 원천 매니페스트의 짝 테이블로 Tryout이 미리보기 언어의 판을 고르는 것(처음 LZ5d5)은 하지 않는다 — UE에 없는 동작이고, 에디터 안 Tryout이 판을 바꾸면 같은 프로세스의 편집 viewport와 상주 에셋이 엇갈린다.
 - **후속**: Sandbox 원천 모드(게임 호스트 — UE `-game` 비쿠킹은 판으로 바꾼다)의 짝 테이블은 준비자가 색인에서 짝을 지어 주는 단계로 남긴다(LZ5d6 — 쓰는 곳이 생기면). Standalone 실행에 미리보기 언어를 언어 인자(`--culture=` — 8.3절 처음 언어 고르기)로 넘기는 것은 LZ5e다(그 프로세스는 게임 호스트라 LZ5d4대로 판을 쓴다).
 - **시험**: `EngineAssets_AssetCultureEditorEngine`(에디터 Engine은 ko 공급자에도 횟수 0·원본 2·Info 없음), `EngineAssets_EditorSourceDisabledOrAbsent`(원문 공급자 — 매니페스트 모드는 서비스가 있어도 Initialize 뒤와 프레임 뒤 횟수 1), 원천 모드 0은 `EngineAssetsEditorSourceTests.cpp` 앞 시험(LZ5d4).
+
+**LZ11 구현 규칙**(2026-12-26 — 에셋 그룹별 언어. 자막은 한국어, 음성은 영어로 두는 게임의 음성 언어 옵션이다)
+
+```json5
+// 프로젝트의 Config/Engine.json5
+{ "AssetCultureGroups": { "groups": [ { "name": "Voice", "types": ["rocks::SoundWave"] } ] } }
+```
+
+```cpp
+assets->SetAssetGroupCulture("Voice", "en");   // 다음 로드부터 음성은 영어 판(원본), 글과 텍스처는 화면 언어
+assets->SetAssetGroupCulture("Voice", "");     // 다시 화면 언어를 따른다
+```
+
+- **UE 대응**(5.8): 그룹은 `[Internationalization.AssetGroupClasses]`(그룹=클래스), 언어는 `[Internationalization.AssetGroupCultures]`(그룹=언어)와 `SetCurrentAssetGroupCulture`·`ClearCurrentAssetGroupCulture`다. 클래스는 정확히 같은 것만 맞는다(`EnginePackageLocalizationCache.cpp` `FindAssetGroupPackages` — `bRecursiveClasses = false`).
+- **자리**: EngineAssets다. 언어별 판을 고르는 곳이 여기뿐이고(LZ5d4) 문구 해석은 그룹을 모른다. UE는 `FInternationalization`에 두지만 읽는 곳은 패키지 cache뿐이다.
+- **LZ11a 해석 표**: `LocalizedAssetRedirects::Build(pairs, requested, typeCultures, entries)`를 더한다. `typeCultures`는 `AssetTypeCulture { TypeId type; CultureTag culture; }` 목록이고, 원본 항목(`entries` — 매니페스트의 `AssetId` 순 항목)의 대표 타입이 목록에 있으면 그 언어로 사슬을 고른다. 나머지는 `requested`다. 지금의 `Build(pairs, requested)`는 빈 목록으로 이것을 부른다. 고른 언어의 판이 없으면 원본이고 화면 언어의 판으로 가지 않는다(UE와 같다. 영어 음성을 골랐는데 한국어 음성이 나오면 안 된다).
+  - pseudo 언어는 그 타입만 원본이다. 화면 언어가 pseudo여도 그룹 언어는 그대로 쓴다.
+  - 오류: 그룹 언어도 `requested`와 같은 검사를 받는다(표에 없는 언어 Unsupported 등). 같은 타입이 두 번이면 InvalidArgument, 짝의 원본이 `entries`에 없으면 CorruptData다. 실패하면 앞 표 그대로다.
+  - `AssetManager::SetAssetCulture(culture, typeCultures)`가 이것을 쓴다. 규칙과 오류는 한 인자 판과 같다.
+- **LZ11b 설정과 API**(EngineAssets):
+  - 프로젝트 설정 `AssetCultureGroupSettings`(Branch `Engine`, Section `AssetCultureGroups`, Project Settings 화면에 나온다): `groups`(`name`, `types` — 타입 도구 이름이나 TypeId 텍스트. `ParseClassReferenceText`로 엔진 시작 때 한 번 푼다, ERD133과 같다)와 `cultures`(`UserConfig` — `group`, `culture`. 플레이어가 고른 값이 사용자 층에 저장된다).
+  - 그룹 이름은 ASCII 대소문자를 가리지 않는다(UE `FName`). 빈 이름, 같은 이름 둘, 풀 수 없는 타입, 두 그룹에 든 타입은 프로젝트 설정의 잘못이라 Error를 남기고 엔진 시작이 실패한다(ERD134와 같다. UE도 모르는 클래스는 Fatal이다. 두 그룹에 든 클래스는 UE가 경고 뒤 앞 것을 쓰지만 어느 쪽인지 조용히 고르지 않는다).
+  - `cultures`의 모르는 그룹이나 쓸 수 없는 언어는 플레이어 환경이라 Warning 뒤 그 줄만 뺀다(화면 언어를 따른다). 설정이 실행 중 바뀌면 다음 프레임 시작에 다시 맞춘다.
+  - `--culture=`가 있으면 시작 때의 `cultures`를 쓰지 않는다(UE — 언어를 덮은 단계보다 낮은 설정은 보지 않는다. `--culture=ja`로 확인할 때 음성도 `ja`다). 그 뒤 설정을 바꾸면 따른다.
+  - `SetAssetGroupCulture(group, culture)`: 설정보다 먼저인 실행 중 값이다. 빈 값이면 화면 언어를 따른다. 다음 프레임이 아니라 바로 표를 다시 짓는다. 설정에는 저장하지 않는다(저장하려면 설정을 바꾼다). 오류: 모르는 그룹 NotFound, 태그 문법 InvalidArgument, 표에 없는 언어 Unsupported, 다른 스레드 WrongThread, 에디터 Engine·원천 모드 Unsupported. 실패하면 그대로다.
+  - `AssetGroupCulture(group)`: 그 그룹이 쓰는 언어다(따로 고르지 않았으면 화면 언어).
+  - 화면 언어가 바뀌어도 그룹 언어는 지킨다. 이미 로드한 에셋은 그대로다(6.5절 언어를 바꿀 때). 한 프레임에 여럿이 바뀌어도 표는 한 번 짓는다.
+- **LZ11c 도구**: 쿠킹은 바꾸지 않는다(판은 `CookSettings::cultures`대로 모두 들어간다). `text-check --assets`의 빠진 판 목록도 그대로다.
+- **에디터**: 에디터 Engine과 원천 모드는 판을 쓰지 않으므로 그룹 언어도 걸지 않는다(LZ5d5).
