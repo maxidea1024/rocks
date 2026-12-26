@@ -13,6 +13,8 @@ namespace rocks {
 
 Result<void> FinishTerrainMerge(TerrainToolTarget& target) noexcept {
     if (TerrainEditorMerge* merge = target.Merge()) {
+        // 앞의 처리가 실패해 남은 예약은 새 예약 마커가 꺼져 있다. 켜야 Tick이 다시 한다.
+        merge->NoticeRequests();
         merge->Tick();
     }
 

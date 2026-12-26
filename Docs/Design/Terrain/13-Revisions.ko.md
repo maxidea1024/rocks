@@ -497,3 +497,7 @@
 - 개정 280(2026-12-26): TN15r1의 설계와 구현([17장](17-RenderTargets.ko.md), 미빌드). 콘솔 명령 `terrain.render_target.export_heights`, `import_heights`, `export_weights`, `import_weights`를 더했다.
   - 명령줄의 출력(`TerrainCommandReport`)이 셸 문맥 대신 출력 함수를 갖는다. 콘솔 명령의 결과는 로그에 남는다.
   - 남은 병합을 끝내는 코드(`FinishTerrainMerge`)를 파일 내보내기와 함께 쓴다.
+- 개정 281(2026-12-27): TN15r1의 리뷰를 반영했다(17.5·17.7·17.8절).
+  - 앞에서 실패해 남은 병합도 내보내기 전에 다시 한다. 파일 내보내기도 같다.
+  - 아무도 쓰지 않은 render target에서는 가져오지 않는다. 지형이 지우기 색의 한 높이로 덮였다.
+  - 병합한 값의 내보내기는 열린 Transaction이 닫힐 때까지 기다린다.

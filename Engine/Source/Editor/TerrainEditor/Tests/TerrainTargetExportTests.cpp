@@ -93,6 +93,11 @@ TEST(TerrainTargetExport_CutsAtTarget) {
     TargetScene scene(env);
     REQUIRE(scene.StartTargets(env, true));
     scene.store.Add(TargetId, PixelFormat::R32Float, OpsSide, OpsSide + 1);
+    // 자리마다 다른 높이여야 틀린 자리가 드러난다.
+    scene.store.Add(OtherTargetId, PixelFormat::RGBA8Unorm, TargetWideSide, TargetWideSide);
+    scene.Fill(*scene.store.Find(OtherTargetId),
+               TargetScene::Pattern<uint16>(TargetWideSide, TargetWideSide, 20000, 7));
+    REQUIRE(scene.Run(TargetScene::Request(Operation::ImportHeights, "Base", {}, OtherTargetPath)));
     REQUIRE(scene.Run(TargetScene::Request(Operation::ExportHeights, "Base")));
     CHECK(scene.Said("the rest of the terrain was left out"));
     const TerrainHeightImage written = TargetScene::HeightsOf(*scene.store.Find(TargetId));

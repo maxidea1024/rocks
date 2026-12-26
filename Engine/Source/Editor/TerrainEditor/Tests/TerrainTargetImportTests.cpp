@@ -69,6 +69,42 @@ TEST(TerrainTargetImport_CopiesLayer) {
     CHECK(scene.EditorErrors() == 0 && scene.EditorWarnings() == 0);
 }
 
+// component가 없는 칸의 정점은 건너뛴다. 만들지 않는다.
+TEST(TerrainTargetImport_SkipsEmptyCells) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    TargetScene scene(env);
+    REQUIRE(scene.StartTargets(env));
+    const IntVec2 cells[] = {IntVec2(-1, 0), IntVec2(0, -1)};
+    REQUIRE(scene.AddCells(cells) && scene.Merge());
+    scene.store.Add(TargetId, PixelFormat::RGBA8Unorm, TargetWideSide, TargetWideSide);
+    const TerrainHeightImage pattern =
+        TargetScene::Pattern<uint16>(TargetWideSide, TargetWideSide, PatternFirst, PatternStep);
+    scene.Fill(*scene.store.Find(TargetId), pattern);
+    REQUIRE(scene.Run(TargetScene::Request(Operation::ImportHeights)));
+    const TerrainHeightImage heights = scene.Heights(OpsBase);
+    REQUIRE(heights.size == pattern.size);
+    uint32 wrong = 0;
+    uint32 changed = 0;
+    for (int32 y = 0; y < TargetWideSide; ++y) {
+        for (int32 x = 0; x < TargetWideSide; ++x) {
+            const usize index = static_cast<usize>(y * TargetWideSide + x);
+            const bool isSame = heights.values[index] == pattern.values[index];
+            // 빈 칸의 안쪽이다. 경계의 정점은 이웃 component의 것이다.
+            const bool isEmpty = x < OpsQuads && y < OpsQuads;
+            wrong += !isEmpty && !isSame ? 1u : 0u;
+            changed += isEmpty && isSame ? 1u : 0u;
+        }
+    }
+
+    // 빈 칸은 이웃 값으로 채워 읽으므로 우연히 같은 정점은 있을 수 있다.
+    CHECK(wrong == 0 && changed < static_cast<uint32>(OpsQuads * OpsQuads) / 2);
+
+    // 빈 칸이 있어도 자리가 밀리지 않는다.
+    REQUIRE(scene.Run(TargetScene::Request(Operation::ExportHeights, "Base")));
+    CHECK(IsSame(TargetScene::HeightsOf(*scene.store.Find(TargetId)), heights));
+}
+
 // 작은 render target은 겹치는 정점만 바꾸고, 큰 것은 지형만큼 읽는다.
 TEST(TerrainTargetImport_ChangesOverlap) {
     AssetEnv env;
@@ -171,7 +207,11 @@ TEST(TerrainTargetImport_Refuses) {
                scene.History().UndoCount() == undo;
     };
     CHECK(refuses("Upper", "locked"));
-    CHECK(refuses("Splines", "spline"));
+    CHECK(refuses("Splines", "reserved for Terrain Splines"));
+    // 아무도 쓰지 않은 것을 넣으면 지형이 지우기 색의 높이가 된다.
+    scene.store.Find(TargetId)->shape.isWritten = false;
+    CHECK(refuses("Base", "nothing has been written to /Game/Textures/RT_Terrain"));
+    scene.store.Find(TargetId)->shape.isWritten = true;
     // 잠긴 layer도 내보낼 수 있다.
     CHECK(scene.Run(TargetScene::Request(Operation::ExportHeights, "Upper")));
     scene.transfer.Detach();

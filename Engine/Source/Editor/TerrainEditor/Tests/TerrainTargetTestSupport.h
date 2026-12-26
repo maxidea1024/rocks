@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
 #include <Core/Text/StringView.h>
@@ -14,6 +15,7 @@
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainProxy.h>
 #include <Terrain/TerrainEngineAssetIds.h>
+#include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
 #include <TerrainTools/Files/TerrainSampleImage.h>
@@ -76,10 +78,14 @@ struct TargetScene : ServiceTerrainScene {
     }
 
     bool Widen() noexcept {
+        const IntVec2 keys[] = {IntVec2(-1, 0), IntVec2(-1, -1), IntVec2(0, -1)};
+        return AddCells(keys);
+    }
+
+    bool AddCells(Span<const IntVec2> keys) noexcept {
         auto unrecorded = History().BeginUnrecorded();
         TerrainDiscardChangeSink sink;
         Array<ObjectHandle> added(level.allocator);
-        const IntVec2 keys[] = {IntVec2(-1, 0), IntVec2(-1, -1), IntVec2(0, -1)};
         return unrecorded && AddTerrainComponents(GetWorld(), OpsTerrainGuid(), keys, sink, added);
     }
 
@@ -90,8 +96,10 @@ struct TargetScene : ServiceTerrainScene {
             return false;
         }
 
-        services.Tick();
-        return !HasMerge();
+        // 직접 넣은 예약은 병합 처리기가 스스로 알아보지 않는다.
+        TerrainEditorMerge* merge = service.Find(GetWorld());
+        auto unrecorded = History().BeginUnrecorded();
+        return merge != nullptr && unrecorded && merge->ProcessPending() && !HasMerge();
     }
 
     static TerrainTargetRequest Request(TerrainTargetOperation operation, StringView layer = {},

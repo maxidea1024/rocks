@@ -7,7 +7,6 @@
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Containers/Array.h>
-#include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
@@ -17,6 +16,7 @@
 
 #include "../Private/RenderTargets/TerrainTargetArguments.h"
 #include "../Private/RenderTargets/TerrainTargetCommands.h"
+#include "TerrainTargetConsoleSupport.h"
 #include "TerrainTargetTestSupport.h"
 
 namespace rocks::test::terrain_editor::target_command_tests_file {
@@ -48,22 +48,14 @@ struct ReadLine {
     Optional<TerrainCommandUsage> wrong;
 };
 
-// 콘솔에 쓴 글이다.
-class CommandSink final : public rocks::config::ConsoleSink {
-public:
-    Result<void> Write(StringView value) noexcept override {
-        return text.TryAppend(value);
+struct BoundCommands {
+    ~BoundCommands() {
+        UnbindTerrainTargetCommands(context, transfer);
     }
 
-    String text{TerrainAllocator()};
+    rocks::config::ConfigContext& context;
+    TerrainTargetTransfer& transfer;
 };
-
-// line을 콘솔에 적고 답을 answer에 준다.
-bool Execute(rocks::config::ConfigContext& context, StringView line, String& answer) noexcept {
-    auto sink = SharedPtr<CommandSink>::TryMake(TerrainAllocator());
-    return sink && context.ExecuteConsoleLine(line, sink.Value()) && context.Sync() &&
-           answer.TryAssign(sink.Value()->text.View());
-}
 
 } // namespace
 
@@ -117,18 +109,20 @@ TEST(TerrainTargetCommand_RunsFromConsole) {
     constexpr StringView Export =
         "terrain.render_target.export_heights /Game/Textures/RT_Terrain --layer=Base";
     String answer(TerrainAllocator());
-    REQUIRE(Execute(context, Export, answer));
+    REQUIRE(ExecuteTargetLine(context, Export, answer));
     CHECK(answer.View().Contains("the terrain editor is not running"));
 
     REQUIRE(BindTerrainTargetCommands(context, scene.transfer));
-    REQUIRE(Execute(context, "terrain.render_target.export_heights", answer));
+    // 아래에서 멈춰도 설정보다 먼저 푼다. 두 번 풀어도 된다.
+    const BoundCommands bound{context, scene.transfer};
+    REQUIRE(ExecuteTargetLine(context, "terrain.render_target.export_heights", answer));
     CHECK(answer.View().Contains("missing argument (<render target>)") &&
           answer.View().Contains("[--red-only]") && !scene.transfer.IsBusy());
-    REQUIRE(Execute(context, Export, answer));
+    REQUIRE(ExecuteTargetLine(context, Export, answer));
     CHECK(answer.View() == "terrain.render_target.export_heights: started\n");
     // 명령 안에서는 요청만 넣는다.
     CHECK(scene.transfer.IsBusy() && scene.store.Users() == 0);
-    REQUIRE(Execute(context, Export, answer));
+    REQUIRE(ExecuteTargetLine(context, Export, answer));
     CHECK(answer.View().Contains("is still running"));
     scene.Update();
     CHECK(!scene.transfer.IsBusy() && scene.Succeeded());
@@ -141,7 +135,7 @@ TEST(TerrainTargetCommand_RunsFromConsole) {
           StringView("terrain.render_target.import_weights /Game/Textures/RT_Terrain "
                      "--paint=Grass")}) {
         scene.capture.Clear();
-        REQUIRE(Execute(context, command, answer));
+        REQUIRE(ExecuteTargetLine(context, command, answer));
         CHECK(answer.View().Contains("started"));
         scene.Update();
         CHECK(!scene.transfer.IsBusy() && scene.Succeeded());
@@ -153,7 +147,7 @@ TEST(TerrainTargetCommand_RunsFromConsole) {
     }
 
     UnbindTerrainTargetCommands(context, scene.transfer);
-    REQUIRE(Execute(context, Export, answer));
+    REQUIRE(ExecuteTargetLine(context, Export, answer));
     CHECK(answer.View().Contains("the terrain editor is not running") && !scene.transfer.IsBusy());
 }
 

@@ -48,13 +48,15 @@ struct MemoryTarget {
 
 class MemoryTargetStore final : public TerrainTargetStore {
 public:
-    // id의 render target을 만든다. 내용은 0이다. 앞서 Find가 준 포인터는 무효다.
+    // id의 render target을 만든다. 내용은 0이고 쓴 적이 있는 것으로 본다. 앞서 Find가 준 포인터는
+    // 무효다.
     void Add(const AssetId& id, graphics::PixelFormat format, int32 width, int32 height) noexcept {
         MemoryTarget target;
         target.id = id;
         target.shape.format = format;
         target.shape.width = static_cast<uint32>(width);
         target.shape.height = static_cast<uint32>(height);
+        target.shape.isWritten = true;
         const usize count = static_cast<usize>(width) * static_cast<usize>(height);
         CHECK(target.bytes.TryResize(count * target.TexelBytes()));
         CHECK(targets.TryPushBack(Move(target)));

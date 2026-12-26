@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 #include <Core/Error.h>
 #include <Core/Text/StringView.h>
+#include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <GraphicsTypes/PixelFormat.h>
 #include <Terrain/World/TerrainInfo.h>
@@ -27,6 +28,8 @@ using Operation = TerrainTargetOperation;
 constexpr uint32 PatternFirst = 25000;
 constexpr uint32 PatternStep = 11;
 constexpr int32 WaitFrames = 3;
+constexpr uint64 ReadOnlyLevelId = 5731;
+constexpr StringView ReadOnlyLevelPath = "/Engine/Maps/TargetReadOnly";
 
 struct WaitScene : TargetScene {
     using TargetScene::TargetScene;
@@ -117,6 +120,51 @@ TEST(TerrainTargetWait_WaitsForOpenTransaction) {
     CHECK(!scene.transfer.IsBusy() && scene.Succeeded());
     CHECK(IsSame(scene.Heights(OpsBase), scene.pattern));
     CHECK(scene.History().UndoCount() == undo + 1);
+}
+
+// 병합한 값은 Transaction이 닫혀야 끝낼 수 있다. 한 layer의 값은 기다리지 않는다.
+TEST(TerrainTargetWait_ExportWaitsForOpenTransaction) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    WaitScene scene(env);
+    REQUIRE(scene.StartWait(env));
+    {
+        auto drag = scene.History().BeginToken("Drag");
+        REQUIRE(drag && scene.History().IsOpen());
+        CHECK(scene.Run(TargetScene::Request(Operation::ExportHeights, "Base")));
+        scene.store.Find(TargetId)->calls.Clear();
+        scene.capture.Clear();
+        REQUIRE(scene.transfer.Start(TargetScene::Request(Operation::ExportHeights)));
+        for (int32 frame = 0; frame < WaitFrames; ++frame) {
+            scene.Update();
+            CHECK(scene.transfer.IsBusy() && scene.store.Find(TargetId)->calls.IsEmpty());
+        }
+    }
+
+    REQUIRE(!scene.History().IsOpen());
+    scene.Update();
+    CHECK(!scene.transfer.IsBusy() && scene.Succeeded());
+    CHECK(IsSame(TargetScene::HeightsOf(*scene.store.Find(TargetId)), scene.MergedHeights()));
+}
+
+// 읽기 전용 레벨에는 넣지 않는다.
+TEST(TerrainTargetWait_RefusesReadOnlyLevel) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    WaitScene scene(env);
+    REQUIRE(scene.StartWait(env));
+    REQUIRE(scene.level.MakeLevel(env, ReadOnlyLevelPath, ReadOnlyLevelId));
+    EditorPackageSet& set = scene.Packages();
+    REQUIRE(set.Open(FixedId(ReadOnlyLevelId)));
+    const auto marked = editor::MarkReadOnlyContent(set, FixedId(ReadOnlyLevelId));
+    REQUIRE(marked && marked.Value());
+    REQUIRE(scene.level.levels->Close(true));
+    REQUIRE(scene.level.levels->Open(FixedId(ReadOnlyLevelId)));
+    CHECK(!scene.Run(TargetScene::Request(Operation::ImportHeights)));
+    CHECK(scene.Said("the level is read-only") && scene.store.Users() == 0);
+    // 내보내기는 받는다. 이 레벨에는 지형이 없다.
+    CHECK(!scene.Run(TargetScene::Request(Operation::ExportHeights)));
+    CHECK(!scene.Said("read-only"));
 }
 
 TEST(TerrainTargetWait_StopsWhenLevelCloses) {

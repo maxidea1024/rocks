@@ -300,7 +300,18 @@ Result<int32> TerrainTargetTransfer::Prepare(const TerrainCommandReport& report,
     }
 
     if (!IsImport()) {
+        if (isMerged_ && scene.levels->Document()->History().IsOpen()) {
+            // 붓을 누르고 있거나 값을 끄는 중에는 병합을 끝낼 수 없다. 끝나면 내보낸다.
+            return Passed();
+        }
+
         return Export(report, tool, extent, target.Value());
+    }
+
+    if (!target.Value().isWritten) {
+        return report.Failed("nothing has been written to {} since it was loaded; nothing was "
+                             "imported",
+                             request_.target.View());
     }
 
     if (auto checked = CheckWeightSize(report, SizeOf(target.Value()), extent);
