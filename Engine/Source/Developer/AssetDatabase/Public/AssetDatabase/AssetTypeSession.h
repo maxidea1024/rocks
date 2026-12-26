@@ -59,7 +59,8 @@ inline constexpr StringView AssetTypeModules[] = {"Animation",      "Mesh",
                                                   "UiWorld",        "SubtitleUi",
                                                   "StaticLighting", "Abilities",
                                                   "AbilityCues",    "AbilityFeatures",
-                                                  "GameFeatures",   "GameplayInteractions", "TerrainMaterial"};
+                                                  "GameFeatures",   "GameplayInteractions",
+                                                  "TerrainMaterial"};
 
 // 에셋 타입 등록 세션이다(ModuleLoader 3.11절): 에셋 타입 모듈(AssetTypeModules — AssetRuntime은 그
 // 의존)을 시작하고 이 TypeRegistry의 타입 등록기를 붙인다. Name pool도 둔다. 소멸이 등록기를 떼고

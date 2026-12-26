@@ -117,15 +117,15 @@ struct CookTargetRequest {
     Span<const AssetId> assets{};
     // 부분 쿠킹의 기존 매니페스트다(없으면 null).
     const CookedManifest* existing = nullptr;
-    // 처리기의 의존 판정과, 규칙 없이도 PrimaryAsset이고 뿌리인 타입(CookProcessor::AlwaysPrimary)을
-    // 묻는 곳이다(Docs/Design/AssetSystem 10.2절 "IG1c1 개정"). 둘 다 주거나 둘 다
-    // null이다(하나만 주면 InvalidArgument). 주면 대상마다 판정 처리기
+    // 처리기의 의존 판정과, 규칙 없이도 PrimaryAsset이고 뿌리인
+    // 타입(CookProcessor::AlwaysPrimary)을 묻는 곳이다(Docs/Design/AssetSystem 10.2절 "IG1c1
+    // 개정"). 둘 다 주거나 둘 다 null이다(하나만 주면 InvalidArgument). 주면 대상마다 판정 처리기
     // (FindCookDependencyClassifier)를 찾아 Hard·Soft 의존을 CookDependencyFollowed로 따라간다 —
     // Skip은 진단·excluded 없이 빠지고, Follow인 Soft는 cookSoftReferences 없이도 따라간다(bundle
     // 구성원은 판정하지 않는다). Through면 그 에셋의 의존만 대상이 된다. 디렉터리·PrimaryAsset
     // 규칙으로 닿은 뿌리는 ImportOwner 소유자의 그 에셋 간선이 Skip이면 넣지 않는다. null이면
-    // 판정하지 않고(모두 Default) 늘 PrimaryAsset인 타입도 없다 — 대상 규칙만 보는 시험이 쓰고, 쿠킹 흐름(CookProject)과 에디터
-    // 소스 준비는 늘 준다.
+    // 판정하지 않고(모두 Default) 늘 PrimaryAsset인 타입도 없다 — 대상 규칙만 보는 시험이 쓰고,
+    // 쿠킹 흐름(CookProject)과 에디터 소스 준비는 늘 준다.
     const CookProcessorTable* processors = nullptr;
     const TargetProfile* profile = nullptr;
     // 쿠킹 대상에서 꺼지는 플러그인의 마운트다(ProjectCookPluginMounts —

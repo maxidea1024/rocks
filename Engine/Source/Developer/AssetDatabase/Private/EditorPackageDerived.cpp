@@ -141,6 +141,7 @@ Result<ObjectHandle> EditorPackageSet::OpenDerived(const AssetIndexEntry& entry,
         EditorPackageInfo info(allocator);
         info.id = id;
         info.derived = true;
+        info.mount = entry.mount;
         return PublishNew(transaction, package, Move(info));
     };
     if (auto created = create(); !created) {

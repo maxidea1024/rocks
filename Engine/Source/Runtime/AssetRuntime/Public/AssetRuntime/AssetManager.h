@@ -711,8 +711,8 @@ public:
     uint32 PendingRefreshes() const noexcept;
 
     // 에셋 언어를 정한다(Localization 6.5절 LZ5d3b, UE 현재 언어의 LocalizedPackages). 매니페스트의
-    // 언어별 판 짝 테이블과 culture로 해석 테이블을 다시 짓고, 다음 요청부터 원본 AssetId를 그 언어의
-    // 판으로 바꾼다 —
+    // 언어별 판 짝 테이블과 culture로 해석 테이블을 다시 짓고, 다음 요청부터 원본 AssetId를 그
+    // 언어의 판으로 바꾼다 —
     // RequestAsset·LoadBlocking·RunWhenReady·AcquireResidentLease·FindLoadedObject·LoadPrimaryAsset·
     // EstimatePrimaryAsset의 대상과 로드하는 Hard 의존·import(티켓·lease의 Asset()은 판이다).
     // FindByPath·AssetType·lease를 받는 API·AddEntries는 바꾸지 않는다. 처음은 원본(빈 테이블)이고,

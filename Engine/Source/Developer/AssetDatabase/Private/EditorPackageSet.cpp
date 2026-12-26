@@ -1503,8 +1503,8 @@ Result<ObjectHandle> EditorPackageSet::Create(const LogicalPath& path, TypeId ty
 
 Result<void> EditorPackageSet::PublishNew(ConstructionContext& transaction, ObjectHandle package,
                                           EditorPackageInfo&& info) noexcept {
-    auto store = UniquePtr<FilePackageBulkStore>::TryMake(*allocator_, *allocator_, *cache_,
-                                                             spill_.Get());
+    auto store =
+        UniquePtr<FilePackageBulkStore>::TryMake(*allocator_, *allocator_, *cache_, spill_.Get());
     if (!store) {
         return Result<void>::Failure(store.Error());
     }

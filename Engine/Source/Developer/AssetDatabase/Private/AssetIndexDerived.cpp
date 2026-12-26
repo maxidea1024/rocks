@@ -18,7 +18,7 @@ bool SameDerivedEntries(const Array<AssetIndexEntry>& left,
     }
 
     for (usize index = 0; index < left.Size(); ++index) {
-        if (!(left[index].id == right[index].id) ||
+        if (!(left[index].id == right[index].id) || left[index].mount != right[index].mount ||
             !(left[index].contentHash == right[index].contentHash)) {
             return false;
         }

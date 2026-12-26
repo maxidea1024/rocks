@@ -1140,6 +1140,11 @@ private:
             return;
         }
 
+        // 원본의 마운트가 꺼졌거나 entry가 볼 수 없으면 만들지 않는다.
+        if (!CheckReference(entry, edge.derived)) {
+            return;
+        }
+
         Follow(entry.id, edge.derived, true);
         const DerivedAssetRecipe& recipe = *request_.index->FindDerivedRecipe(edge.derived);
         auto source = request_.index->FindById(recipe.source);
@@ -1176,7 +1181,7 @@ private:
             return;
         }
 
-        // 소스은 Soft를 따라가지 않는다(로더가 Soft 대상을 로드하지 않는다 — 22.4절 3). 처리기가
+        // 소스는 Soft를 따라가지 않는다(로더가 Soft 대상을 로드하지 않는다 — 22.4절 3). 처리기가
         // Follow로 답한 Soft는 소스에서도 따라간다.
         const bool soft = !source_ && request_.settings->cookSoftReferences;
         const CookProcessor* classifier = Classifier(entry);
