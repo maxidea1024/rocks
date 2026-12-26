@@ -32,7 +32,8 @@ Result<void> ShellTryout::Enter() noexcept {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    if (!CanStop() || session_->WillStop()) {
+    // 끝내기를 요청한 뒤에도 World가 살아 있는 동안은 받는다(열려 있던 끌기를 닫는다).
+    if (!CanStop()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 

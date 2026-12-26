@@ -1,6 +1,6 @@
 # Rocks Strata — 54. Tryout World 보기와 조종 놓기(ST10d 상세 설계)
 
-개정 5(2026-12-27 — ST10d1b 리뷰 반영). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
+개정 6(2026-12-27 — ST10d2a 리뷰 반영). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
 
 ## 54. Tryout World 보기
 
@@ -63,10 +63,10 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 - 레벨 파일에 묶인 화면(창 제목, World Settings, 섬네일)은 `EditorLevelSessionListener`로 듣는다. 둘 다 알릴 때는 이쪽이 먼저다.
 - `TryoutWorldSource`는 셸 Tryout이 쥔다. 세션이 Running이 되면 지금 World의 문서를 열고, World가 끝나기 전에 닫는다(`EngineLoopHooks::OnWorldEnding` — EngineRuntime 16.10절. 플레이어가 나가고 Actor가 없어지기 전이다). 게임 프레임마다 죽은 선택을 뺀다(`SelectionSet::Prune`). 구조가 바뀐 것은 World의 Actor 관찰자로 안다.
 - `EditorWorldView`는 `EditorFramework/Worlds`에 있다. 자기도 `EditorWorldSource`라 패널은 어느 쪽을 보는지 몰라도 된다. 보일 World가 바뀌면 앞 World가 닫힌 것과 같은 차례로 알린다. Tryout에 고정한 채 끝나면 `Auto`로 돌아간다.
-- 레벨 viewport는 자기 `EditorWorldView`를 쥔다. 평소에는 편집 World에 고정하고, 조종을 놓은 동안만 `Auto`다. 그래서 게임이 맵을 옮겨도 놓은 화면이 새 World를 따라간다.
+- 레벨 viewport는 자기 `EditorWorldView`를 쥔다. 평소에는 편집 World에 고정하고, 조종을 놓은 동안만 `TryoutOnly`다. 그래서 게임이 맵을 옮겨도 놓은 화면이 새 World를 따라가고, 그 사이나 맵을 열지 못했을 때 편집 World가 비치지 않는다(안내 글 `The game has no level open.`).
 - 놓기와 잡기는 게임 화면을 거는 자리(`TryoutViewports`)를 지난다. 자리는 놓을 수 있는지(`CanEjectTryoutView`) 답하고, 놓으면(`EjectTryoutView`) 편집 화면을 돌려놓는다. 잡기는 같은 게임 화면을 다시 거는 것이다. 놓은 화면의 탭이 닫히면 다음 viewport가 놓은 채로 잇는다.
 - 명령은 표시만 하고 셸 프레임 끝에서 바꾼다. 게임 Tick 도중에 화면 트리를 고치지 않는다(STD179와 같은 까닭).
-- Tryout 문서에는 문(`EditDocumentGate`)이 달린다. 값 명령은 문을 지나 세션 안에서 돈다. 명령이 부르는 게임 코드(`PostEditChange`)가 게임의 언어와 설정을 본다. 세션이 바쁘면 명령은 Busy로 거부된다. 구조 명령과 그래프 명령은 문이 있는 문서를 받지 않는다(STD373).
+- Tryout 문서에는 문(`EditDocumentGate`)이 달린다. 값 명령은 문을 지나 세션 안에서 돈다. 명령이 부르는 게임 코드(`PostEditChange`)가 게임의 언어와 설정을 본다. 세션이 바쁘면 명령은 Busy로 거부된다. 끝내기를 요청한 뒤에도 World가 살아 있는 동안은 받는다. 놓은 화면에서 끌던 기록을 닫아야 하기 때문이다. 놓은 화면의 디버그 글자도 이 문 안에서 만든다. 스크립트가 멈춰 있으면 앞 글자를 둔다. 구조 명령과 그래프 명령은 문이 있는 문서를 받지 않는다(STD373).
 
 ### 54.4 Outliner와 Inspector
 
@@ -84,12 +84,12 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 
 ### 54.5 조종 놓기와 잡기
 
-1. 명령은 `Possess or Eject Player`(F8, `Strata.PlayWorld`)다. 툴바 단추는 돌 때만 보이고, 놓을 수 있으면 `Eject`, 잡을 수 있으면 `Possess`다. 새 게임 창에서 돌거나 스크립트가 멈춰 있으면 꺼진다.
+1. 명령은 `Possess or Eject Player`(F8, `Strata.PlayWorld`)다. 툴바 단추는 돌 때만 보이고, 놓을 수 있으면 `Eject`, 잡을 수 있으면 `Possess`다. 새 게임 창에서 돌거나 스크립트가 멈춰 있으면 명령이 꺼지고 단추도 숨는다(UE와 같다).
 2. 놓기: 게임 화면을 내리고 게임 입력을 비운다(`FocusLost`와 같은 길). 편집 화면이 Tryout World를 그린다. 카메라는 플레이어가 보던 자리와 방향이고 Roll은 0이다. 직교 보기면 자리만 옮긴다. Realtime은 켜진다.
 3. 잡기: 게임 화면이 돌아오고 초점을 얻는다. 마우스는 누를 때 잡는다.
 4. 바뀔 때마다 53.5b절의 테두리가 보인다. 놓을 때는 노란색, 잡을 때는 초록색이다.
 5. 놓으면 Play 전에 골랐던 Actor와 짝이 되는 Actor를 고른다. 잡으면 선택을 비운다.
-6. 다시 잡거나 끝내면 카메라와 Realtime이 놓기 전 값으로 돌아온다. 놓은 채 끝나도 같다. 놓은 동안 켜진 Realtime은 저장하지 않고, 그동안 Realtime 단추는 꺼진다.
+6. 다시 잡거나 끝내면 카메라와 Realtime이 놓기 전 값으로 돌아온다. 놓은 채 끝나도 같다. 끌던 기즈모는 지금 값으로 끝나고, 누르고 있던 키와 단추는 놓인 것으로 친다. 놓은 동안 켜진 Realtime은 저장하지 않고, 그동안 Realtime 단추는 꺼진다.
 7. 놓은 동안에도 레벨 섬네일은 편집 카메라로 찍는다.
 
 ### 54.6 Simulate
@@ -138,3 +138,4 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 | 3 | 2026-12-27 | ST10d1b 구현: `TryoutWorldSource`, `EditorWorldView`, `EditDocumentGate`, `OnWorldAdvanced`, Outliner와 Inspector의 전환. 목록과 값을 다시 읽는 간격을 걸린 시간으로 정함 |
 | 4 | 2026-12-27 | ST10d2a 구현: 조종 놓기와 잡기(F8), 툴바 단추, `TryoutViewports`의 놓기, viewport의 `EditorWorldView`와 Realtime 덮어쓰기. 끝날 때 되돌리는 것을 카메라와 Realtime으로 정함 |
 | 5 | 2026-12-27 | ST10d1b 리뷰 반영: 끝나기 전 알림을 플레이어가 나가기 앞으로 옮김, Undo와 Redo가 보는 World에 감, 편집 이름과 폴더를 게임 World로 옮김, 접힌 줄을 게임이 도는 동안에도 지킴, 게임이 바꾼 이름과 루트를 따라감 |
+| 6 | 2026-12-27 | ST10d2a 리뷰 반영: 놓은 화면에서 끌던 기즈모와 누른 키를 잡기 전에 끝냄, 게임 World가 없는 동안 편집 World를 보이지 않음(`TryoutOnly`), 디버그 글자를 문 안에서 만듦 |

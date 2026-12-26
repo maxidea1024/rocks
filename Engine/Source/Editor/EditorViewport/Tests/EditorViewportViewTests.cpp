@@ -289,6 +289,34 @@ TEST(EditorViewport_SetCameraMovesTheWholeView) {
     CHECK(view.Navigation().Camera().ortho.location == Vec3d());
 }
 
+TEST(EditorViewport_StopInputEndsTheFlight) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    view.SetRealtime(false);
+    CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Right));
+    CHECK(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::W)));
+    const Vec3d start = view.Navigation().Camera().perspective.location;
+    REQUIRE(bench.Frame(0.1));
+    REQUIRE(bench.Frame(0.1));
+    const Vec3d flown = view.Navigation().Camera().perspective.location;
+    CHECK(flown != start);
+
+    // 누른 채 놓으면 카메라가 그 자리에 멈춘다. 초점은 남는다.
+    view.StopInput();
+    CHECK(!view.Navigation().AnyButtonDown());
+    CHECK(!bench.app.HasMouseCapture(view, 0, 0));
+    CHECK(bench.app.GetFocus(0).Get() == &view);
+    CHECK(!view.HasFrameTimer());
+    REQUIRE(bench.Frame(0.1));
+    REQUIRE(bench.Frame(0.1));
+    CHECK(view.Navigation().Camera().perspective.location == flown);
+
+    // 아무것도 받고 있지 않으면 무동작이다.
+    view.StopInput();
+    CHECK(view.Navigation().Camera().perspective.location == flown);
+}
+
 TEST(EditorViewport_ViewOrthoStartsIdle) {
     ViewportBench bench(EditorViewportType::Top);
     REQUIRE(bench.ok);

@@ -200,6 +200,19 @@ Result<void> EditorViewportView::SetCamera(const EditorViewportCamera& camera) n
     return Result<void>::Success();
 }
 
+void EditorViewportView::StopInput() noexcept {
+    if (ui::Application* app = ui::Application::Find(*this); app != nullptr) {
+        app->ReleasePointerCaptures(*this);
+    }
+
+    LoseInteractionPress();
+    ReleaseInteractionKeys(user_);
+    ClosePress();
+    navigation_.ReleaseAll();
+    cursorLocked_ = false;
+    UpdateTimer();
+}
+
 Result<void> EditorViewportView::SetFieldOfView(double degrees) noexcept {
     const uint64 revision = navigation_.Revision();
     if (auto set = navigation_.SetFieldOfView(degrees); !set) {

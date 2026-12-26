@@ -50,6 +50,10 @@ void EditorWorldView::Choose(EditorWorldChoice choice) noexcept {
 }
 
 EditorWorldSource& EditorWorldView::Pick() const noexcept {
+    if (choice_ == EditorWorldChoice::TryoutOnly) {
+        return tryout_;
+    }
+
     return choice_ != EditorWorldChoice::Editor && tryout_.IsOpen() ? tryout_ : editor_;
 }
 

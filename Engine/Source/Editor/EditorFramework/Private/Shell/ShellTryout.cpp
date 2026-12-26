@@ -127,10 +127,11 @@ ShellTryout::~ShellTryout() noexcept {
 void ShellTryout::FinishSession() noexcept {
     // 게임 코드(EndPlay)는 미리보기 언어로 돈다(Localization 8.4절 LZ3f3).
     const TextContextProviderScope previewText(TryoutTextProvider(preview_));
-    session_->RequestStop();
     if (screen_) {
         screen_->LeaveEjected();
     }
+
+    session_->RequestStop();
 
     // 끝나지 않으면(Stopping) 세션 소멸자가 Warning과 함께 Shutdown한다 — 여기서 다시 남기지
     // 않는다. Engine 호출은 Tryout 설정 묶음 안이다(STD218).

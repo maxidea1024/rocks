@@ -170,6 +170,14 @@ public:
     // EditorViewportNavigation::SetCamera와 같다(카메라 그대로).
     Result<void> SetCamera(const EditorViewportCamera& camera) noexcept;
 
+    // 받고 있는 입력을 모두 놓는다: 마우스를 놓고, hook의 끌기는 지금 값으로 끝내고, 눌린 키와
+    // 단추로 움직이던 카메라를 멈춘다. 초점은 그대로다. 보이는 것을 바꾸기 전에 부른다.
+    //
+    // 사용 예:
+    //   view.StopInput();                  // 앞 World에서 끌던 gizmo가 여기서 끝난다
+    //   (void)view.SetCamera(saved);
+    void StopInput() noexcept;
+
     // 원근 화각(도)을 바꾸고 다시 그린다(툴바 Field of View — EditorViewportNavigation::
     // SetFieldOfView 규칙).
     Result<void> SetFieldOfView(double degrees) noexcept;

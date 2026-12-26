@@ -993,6 +993,8 @@ TEST(LevelViewportPanel_EjectShowsTheGameWorld) {
     // 게임이 맵을 옮기면 놓은 화면도 새 World를 따라간다.
     source.Release(*game.Value());
     source.Follow(nullptr);
+    // 새 World를 기다리는 동안 편집 World가 비치지 않는다.
+    CHECK(panel.IsEjected() && scene.views.ViewCount(edit) == 0);
     desc.context.high += 1;
     auto next = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
     REQUIRE(next && next.Value()->Initialize() && next.Value()->BeginPlay());
@@ -1021,6 +1023,105 @@ TEST(LevelViewportPanel_EjectShowsTheGameWorld) {
     CHECK(viewport.Navigation().Camera().ortho.location == top.ortho.location);
     CHECK(scene.views.ViewCount(edit) == 1);
 
+    made.Value().Reset();
+    source.Follow(nullptr);
+    REQUIRE(scene.levels->Close(true));
+}
+
+// 기즈모를 끄는 도중 조종을 다시 잡으면 끌기가 게임 World의 기록에서 끝난다.
+TEST(LevelViewportPanel_PossessEndsTheGameDrag) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+    WorldDesc desc;
+    desc.name = "DraggedGame";
+    desc.context = {0x44524147ull, 1};
+    desc.kind = WorldKind::Tryout;
+    auto game = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
+    REQUIRE(game && game.Value()->Initialize() && game.Value()->BeginPlay());
+    World& world = *game.Value();
+    auto actor = world.SpawnActor<Actor>(SpawnParams{});
+    REQUIRE(actor);
+    auto root = world.AddComponent<SceneComponent>(actor.Value());
+    REQUIRE(root);
+    REQUIRE(world.With<Actor>(actor.Value(), [&root](Actor& value) noexcept {
+        return value.SetRootComponent(root.Value());
+    }));
+    ViewportPanelGate gate;
+    TryoutWorldSource source(env.allocator, gate);
+    source.Follow(&world);
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    TryoutViewports viewports(env.allocator);
+    auto made = SharedPtr<LevelViewportPanel>::TryMake(
+        env.allocator, env.allocator, *scene.levels, shaper.Value(),
+        LevelViewportPanelArgs{.views = &scene.views,
+                               .commands = &scene.commands,
+                               .tryoutViewports = &viewports,
+                               .tracker = &scene.tracker,
+                               .tryoutWorld = &source});
+    REQUIRE(made);
+    LevelViewportPanel& panel = *made.Value();
+    REQUIRE(panel.Initialize());
+    ui::ManualClock clock;
+    ui::Application app(env.allocator);
+    app.SetClock(clock.Function());
+    auto host = SharedPtr<ui::Overlay>::TryMake(env.allocator, env.allocator);
+    REQUIRE(host);
+    REQUIRE(host.Value()->TryAddChild(made.Value()));
+    app.SetRoot(host.Value());
+    const auto frame = [&app, &clock]() noexcept {
+        clock.Advance(ViewportPanelFrameSeconds);
+        app.BeginFrame();
+        return app.PrepareLayout(ui::Geometry::Root(ViewportPanelFrameSize, {}), 1).IsOk();
+    };
+    REQUIRE(frame());
+    auto screen = SharedPtr<ui::Overlay>::TryMake(env.allocator, env.allocator);
+    REQUIRE(screen);
+    viewports.Show(screen.Value());
+    REQUIRE(viewports.Eject(Optional<TryoutViewPoint>()));
+    REQUIRE(frame());
+
+    CommandHeader header;
+    header.document = source.Document()->Id();
+    header.expectedRevision = source.Document()->Revision();
+    const ObjectHandle handles[] = {actor.Value()};
+    REQUIRE(source.Commands()
+                .Select(header, SelectionEdit{.mode = SelectionMode::Replace, .handles = handles})
+                .IsSuccess());
+    const EditorViewportView& viewport = panel.Viewport();
+    auto projection =
+        EditorViewportProjection::Make(viewport.Navigation().Camera(), viewport.PixelSize());
+    REQUIRE(projection);
+    const Optional<Vec2d> handle =
+        ViewportPanelGizmoPixel(*projection, Vec3d(), Vec3d::UnitX(),
+                                ViewportPanelTranslateHandleUnits, viewport.DpiScale());
+    REQUIRE(handle);
+    const Result<Box2<float>> bounds = viewport.GetGeometry().WindowBounds();
+    REQUIRE(bounds);
+    ui::PointerEvent event{ui::PointerEventType::Down,
+                           bounds.Value().min +
+                               Vec2(static_cast<float>(handle->x), static_cast<float>(handle->y))};
+    event.button = input::MouseButton::Left;
+    REQUIRE(app.RoutePointer(event));
+    REQUIRE(panel.Gizmo()->IsDragging());
+    TransactionHistory& history = source.Document()->History();
+    CHECK(history.IsOpen());
+    event.type = ui::PointerEventType::Move;
+    event.position.x += 20.0f;
+    REQUIRE(app.RoutePointer(event));
+
+    viewports.Possess();
+    CHECK(!panel.Gizmo()->IsDragging() && !history.IsOpen());
+    CHECK(history.UndoCount() == 1);
+    CHECK(!app.HasMouseCapture(viewport, 0, 0));
+    CHECK(!scene.levels->Document()->History().IsOpen());
+
+    app.SetRoot({});
+    host.Value().Reset();
     made.Value().Reset();
     source.Follow(nullptr);
     REQUIRE(scene.levels->Close(true));

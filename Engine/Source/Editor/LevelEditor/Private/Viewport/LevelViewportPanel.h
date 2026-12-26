@@ -321,6 +321,9 @@ private:
     void RemoveTryoutView() noexcept;
     // 조종을 놓은 화면이면 편집 World, 편집 카메라, 고른 Realtime으로 돌아간다.
     void RestoreEditView() noexcept;
+    // 화면이 볼 World의 디버그 글자를 놓는다. 게임이 중단점에 멈춰 들어갈 수 없으면 앞 글자를 두고
+    // 다음 배치에서 다시 한다.
+    void ShowDebugTexts() noexcept;
     // 카메라를 바꾼다(실패는 Warning).
     void ShowCamera(const EditorViewportCamera& camera) noexcept;
     // 편집 화면에 키보드 초점을 준다(창 밖이면 무동작, 실패는 Warning).

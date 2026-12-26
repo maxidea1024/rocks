@@ -12,6 +12,9 @@ enum class EditorWorldChoice : uint8 {
     Editor,
     // Tryout World다. 도는 것이 없으면 Auto로 돌아간다.
     Tryout,
+    // Tryout World만이다. 도는 것이 없으면 아무 World도 보이지 않고 다음 World를 기다린다(조종을
+    // 놓은 레벨 viewport — 게임이 맵을 옮기는 동안 편집 World가 비치지 않는다).
+    TryoutOnly,
 };
 
 } // namespace rocks::editor

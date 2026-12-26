@@ -514,5 +514,37 @@ TEST(EditorWorldView_KeepsTheEditorWorldPinned) {
     view.RemoveListener(ears);
 }
 
+TEST(EditorWorldView_WaitsForTheNextGameWorld) {
+    SourceFixture fixture;
+    REQUIRE(fixture.ready);
+    SourceWorld edit(fixture.allocator, fixture.types, 2, WorldKind::Editor);
+    REQUIRE(edit.Start());
+    SourceGate editGate;
+    TryoutWorldSource levels(fixture.allocator, editGate);
+    levels.Follow(edit.world.Get());
+    EditorWorldView view(fixture.allocator, levels, fixture.source);
+    SourceEars ears;
+    REQUIRE(view.Initialize());
+    REQUIRE(view.AddListener(ears));
+    fixture.source.Follow(fixture.game.world.Get());
+    view.Choose(EditorWorldChoice::TryoutOnly);
+    CHECK(view.ShowsTryout() && view.IsOpen());
+
+    // 게임 World가 없는 동안 편집 World로 넘어가지 않는다.
+    ears.Reset();
+    fixture.source.Follow(nullptr);
+    CHECK(ears.releasing == 1 && ears.changed == 1);
+    CHECK(view.ShowsTryout() && !view.IsOpen() && view.GetWorld() == nullptr);
+    CHECK(view.Choice() == EditorWorldChoice::TryoutOnly);
+    fixture.source.Follow(fixture.game.world.Get());
+    CHECK(ears.changed == 2 && view.GetWorld() == fixture.game.world.Get());
+
+    // World가 없을 때도 편집 World로 돌아갈 수 있다.
+    fixture.source.Follow(nullptr);
+    view.Choose(EditorWorldChoice::Editor);
+    CHECK(!view.ShowsTryout() && view.GetWorld() == edit.world.Get());
+    view.RemoveListener(ears);
+}
+
 } // namespace tryout_world_source_tests_file
 #endif

@@ -39,7 +39,7 @@ public:
         return choice_;
     }
 
-    // 지금 Tryout World를 보이는지다.
+    // 지금 Tryout World를 보이는지다. TryoutOnly면 도는 World가 없어도 참이다(IsOpen은 거짓).
     bool ShowsTryout() const noexcept {
         return current_ == &tryout_;
     }

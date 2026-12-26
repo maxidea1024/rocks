@@ -17,6 +17,7 @@
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
+#include <EditorBackend/Documents/EditDocumentGate.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
@@ -53,6 +54,9 @@ namespace {
 // viewport 칸 가운데 안내 글이다(37.12절 5).
 constexpr TextLiteral LevelViewportNoLevelHint =
     Loc("LevelEditor.Viewport.NoLevel", "Open a level to view it here.");
+// 조종을 놓은 동안 게임에 열린 레벨이 없을 때다(맵을 옮기는 중이거나 옮기지 못했다).
+constexpr TextLiteral LevelViewportNoGameLevelHint =
+    Loc("LevelEditor.Viewport.NoGameLevel", "The game has no level open.");
 // 장면 연결이 없을 때다(STD193 — 편집기 에셋 소스가 있어야 장면을 그린다).
 constexpr TextLiteral LevelViewportNoSceneHint =
     Loc("LevelEditor.Viewport.NoScene", "Scene rendering needs the editor asset source");
@@ -469,7 +473,7 @@ bool LevelViewportPanel::CanEjectTryoutView() const noexcept {
 void LevelViewportPanel::EjectTryoutView(const Optional<TryoutViewPoint>& point) noexcept {
     RemoveTryoutView();
     editCamera_ = viewport_->Navigation().Camera();
-    worldView_->Choose(EditorWorldChoice::Auto);
+    worldView_->Choose(EditorWorldChoice::TryoutOnly);
     if (point.HasValue()) {
         // 편집 카메라에는 Roll을 고칠 길이 없다. 직교 보기의 회전은 보기 종류가 정한다(UE
         // ToggleBetweenPIEandSIE).
@@ -494,10 +498,27 @@ void LevelViewportPanel::RestoreEditView() noexcept {
         return;
     }
 
+    // 게임 World에서 끌던 기즈모는 그 World를 보는 동안 끝내야 기록이 닫힌다.
+    viewport_->StopInput();
     worldView_->Choose(EditorWorldChoice::Editor);
     ShowCamera(editCamera_.Value());
     editCamera_.Reset();
     viewport_->SetRealtimeOverride({});
+}
+
+void LevelViewportPanel::ShowDebugTexts() noexcept {
+    const WorldDocument* const document = worldSource_->Document();
+    // 글자를 만드는 것은 게임 코드다. 게임의 설정과 언어 안에서 부른다.
+    EditDocumentGate* const gate = document != nullptr ? document->Gate() : nullptr;
+    if (gate != nullptr && !gate->Enter()) {
+        return;
+    }
+
+    debugTexts_.Show(worldSource_->GetWorld(), viewport_->Navigation().Camera(),
+                     viewport_->PixelSize(), viewport_->DpiScale());
+    if (gate != nullptr) {
+        gate->Leave();
+    }
 }
 
 void LevelViewportPanel::ShowCamera(const EditorViewportCamera& camera) noexcept {
@@ -526,10 +547,8 @@ void LevelViewportPanel::AdjustTryoutView(render::ViewDesc& view) noexcept {
 
 void LevelViewportPanel::SetEditViewShown(bool shown) noexcept {
     if (!shown) {
-        // 끌던 카메라·gizmo는 숨는 화면에 남지 않는다.
-        if (ui::Application* app = ui::Application::Find(*this); app != nullptr) {
-            app->ReleasePointerCaptures(*viewport_);
-        }
+        // 끌던 카메라와 기즈모, 눌린 키는 숨는 화면에 남지 않는다.
+        viewport_->StopInput();
     }
 
     const ui::Visibility visibility = shown ? ui::Visibility::Visible : ui::Visibility::Collapsed;
@@ -718,8 +737,7 @@ Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept 
     if (arranged) {
         // viewport가 새 크기와 배율을 안 뒤에 놓는다.
         if (debugTexts_.IsRequested()) {
-            debugTexts_.Show(worldSource_->GetWorld(), viewport_->Navigation().Camera(),
-                             viewport_->PixelSize(), viewport_->DpiScale());
+            ShowDebugTexts();
         }
 
         arranged = debugTexts_.Layer()->ArrangeIfNeeded(
@@ -1300,7 +1318,7 @@ void LevelViewportPanel::ConnectView() noexcept {
 void LevelViewportPanel::UpdateHint() noexcept {
     const TextLiteral* shown = nullptr;
     if (!worldSource_->IsOpen()) {
-        shown = &LevelViewportNoLevelHint;
+        shown = editCamera_.HasValue() ? &LevelViewportNoGameLevelHint : &LevelViewportNoLevelHint;
     } else if (args_.scenes == nullptr || !args_.scenes->IsSceneConnected()) {
         shown = &LevelViewportNoSceneHint;
     }
