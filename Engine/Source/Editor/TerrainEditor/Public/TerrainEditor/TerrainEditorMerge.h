@@ -181,6 +181,18 @@ public:
     //   merge->ProcessBeforeSave();
     void ProcessBeforeSave() noexcept;
 
+    // ProcessBeforeSave 뒤에 생긴 Collision 예약을 같은 방법으로 처리한다(4.7.4절). 저장 직전에
+    // 만든 grass map이 충돌을 바꾼 때다. 남은 Collision 예약이 없으면 아무것도 하지 않는다.
+    //
+    // 사용 예:
+    //   grass->ProcessBeforeSave();
+    //   merge->ProcessCollisionBeforeSave();
+    void ProcessCollisionBeforeSave() noexcept;
+
+    // 다른 쪽이 직접 한 예약이 남아 있으면 다음 Tick이 처리하게 한다. proxy의 편집 hook과
+    // TerrainGrassBuilder가 한 Collision 예약이 그렇다(4.6절 5 TN3c2 세부·4.7.4절).
+    void NoticeRequests() noexcept;
+
     // 지형의 남은 spline layer 갱신을 마친다(8.12.3절). Collapse처럼 그 layer의 데이터를 읽어
     // 없애는 조작 앞에 부른다. 남은 것이 없으면 바로 성공이다. 스스로 기록 없는 편집 구간을 열고,
     // 앞서 실패한 갱신도 다시 하고, 다른 예약도 함께 처리한다. 열린 Transaction 안에서 부르지
@@ -392,9 +404,10 @@ private:
     static bool OpenedCollisionDiscarded(const TerrainInfo& info, ObjectHandle pair,
                                          ObjectHandle owner) noexcept;
 
-    // 짝의 데이터가 낡았는지다: 없음, 크기가 칸 proxy mip과 다름, source 있는 재질 값이 충돌
-    // 소스의 지금 값과 다름(읽기 실패 포함). 짝·proxy를 읽지 못하면 그 오류다.
-    Result<bool> OpenedCollisionStale(ObjectHandle pair, ObjectHandle proxy,
+    // component의 짝의 데이터가 낡았는지다: 없음, 크기가 칸 proxy mip과 다름, 머티리얼에서 만든
+    // 값이 component에 저장한 것과 다름, source 있는 재질 값이 충돌 소스의 지금 값과 다름(읽기 실패
+    // 포함). 짝·component·proxy를 읽지 못하면 그 오류다.
+    Result<bool> OpenedCollisionStale(ObjectHandle pair, ObjectHandle component, ObjectHandle proxy,
                                       const TerrainComponentTexels& texels) noexcept;
 
     // component와 같은 칸 key에 충돌 짝을 미뤄 추가로 만든다(sectionBase·상대 자리를 먼저 넣고
@@ -427,13 +440,12 @@ private:
     // 예약이 남은 지형이 있는지다.
     bool AnyRequests() const noexcept;
 
-    // proxy 편집·undo 뒤 예약이 남아 있으면 새 예약 마커를 켠다(proxy hook이 직접 한 Collision
-    // 예약을 처리 지점이 보게 — 4.6절 5 TN3c2 세부).
-    void NoticeProxyRequests() noexcept;
-
-    // 값이 그대로인(changed가 아닌) Commit의 객체가 proxy면 NoticeProxyRequests를 부른다(끌기를
+    // 값이 그대로인(changed가 아닌) Commit의 객체가 proxy면 NoticeRequests를 부른다(끌기를
     // 놓는 Commit이 마지막 갱신과 같은 값일 때 — proxy hook은 그때 충돌 값 변경을 예약한다).
     void NoticeProxyEdit(ObjectHandle object) noexcept;
+
+    // 저장 전 처리다. retriesFailed면 앞서 실패한 갱신도 다시 하고 문제를 알린다.
+    void ProcessSaving(bool retriesFailed) noexcept;
 
     // 지금 처리해도 되는지다(Interactive 편집·편집 진입 Busy면 거짓 — where는 Debug 로그용).
     bool CanProcessNow(const char* where) const noexcept;

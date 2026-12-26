@@ -82,11 +82,6 @@ Guid AddPhysicalOutput(GraphFixture& fixture, usize count, usize open = NoOpenIn
     return node;
 }
 
-usize UnreadWarnings(const MaterialTranslation& out) noexcept {
-    return CountDiagnostics(out, MaterialDiagnosticCode::PrerequisiteMissing,
-                            nodegraph::GraphDiagnosticSeverity::Warning);
-}
-
 usize UnsetWarnings(const MaterialTranslation& out) noexcept {
     return CountDiagnostics(out, MaterialDiagnosticCode::InvalidProperty,
                             nodegraph::GraphDiagnosticSeverity::Warning);
@@ -114,7 +109,6 @@ TEST(TerrainOutputs_GrassWeights) {
     CHECK(OutputConstant(out, "GrassWeight0") == OutputValue);
     CHECK(OutputConstant(out, "GrassWeight1") == 0.0f);
     CHECK(OutputConstant(out, "GrassWeight2") == OutputValue);
-    CHECK(UnreadWarnings(out) == 0);
     CHECK(UnsetWarnings(out) == 0);
 }
 
@@ -174,7 +168,7 @@ TEST(TerrainOutputs_PhysicalMaterials) {
     REQUIRE(out.succeeded);
     CHECK(OutputConstant(out, "PhysicalMaterial0") == OutputValue);
     CHECK(OutputConstant(out, "PhysicalMaterial1") == OutputValue);
-    CHECK(UnreadWarnings(out) == 1);
+    CHECK(out.diagnostics.items.IsEmpty());
 
     GraphFixture open(scene.env);
     const Guid openNode = AddPhysicalOutput(open, 2, 1);
@@ -189,7 +183,6 @@ TEST(TerrainOutputs_PhysicalMaterials) {
     REQUIRE(scene.Translate(empty, emptyOut));
     CHECK(HasOnlyErrorAt(emptyOut, MaterialDiagnosticCode::InvalidProperty, emptyNode));
     CHECK(HasMessage(emptyOut, "Physical material not set."));
-    CHECK(UnreadWarnings(emptyOut) == 0);
 }
 
 // 최대 수까지는 되고 하나라도 넘으면 오류다.
@@ -206,7 +199,6 @@ TEST(TerrainOutputs_InputLimits) {
             MaterialTranslation out(scene.env.allocator);
             REQUIRE(scene.Translate(fixture, out));
             CHECK(out.succeeded == (count == maximum));
-            CHECK(UnreadWarnings(out) == (!grass && count == maximum ? 1u : 0u));
             if (count > maximum) {
                 CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::BudgetExceeded, node));
             }

@@ -336,17 +336,23 @@ bool EditorMergePackageListed(const AssetId& id, Span<const AssetId> packages) n
     return false;
 }
 
-// 충돌 데이터가 요청한 물리 재질(칸 proxy의 기본 물리 재질, 데이터 칠 layer info의 물리 재질)에
+// 충돌 데이터가 요청한 물리 재질(칸 proxy의 기본 물리 재질, 지형 머티리얼이 정한 물리 재질
+// outputMaterials, 데이터 칠 layer info의 물리 재질)에
 // packages 중 하나가 있는지다. 읽지 못해 엔진 기본으로 대체된 재질은 재질 테이블 source가 비어
 // 있어 이것으로 잡는다(그 에셋을 만들거나 고친 경우). layer info를 읽지 못하면 Warning을 남기고
 // 그 layer는 건너뛴다.
-bool EditorMergeRequestsMaterial(World& world, ObjectHandle proxy, Span<const AssetId> layerInfos,
-                                 TerrainCollisionSource& collision,
+bool EditorMergeRequestsMaterial(World& world, ObjectHandle proxy,
+                                 Span<const AssetId> outputMaterials,
+                                 Span<const AssetId> layerInfos, TerrainCollisionSource& collision,
                                  Span<const AssetId> packages) noexcept {
     bool requested = false;
     (void)world.With<TerrainProxy>(proxy, [&](TerrainProxy& value) noexcept {
         requested = EditorMergePackageListed(value.defaultPhysicalMaterial.asset, packages);
     });
+    for (const AssetId& material : outputMaterials) {
+        requested = requested || EditorMergePackageListed(material, packages);
+    }
+
     if (requested) {
         return true;
     }
@@ -380,6 +386,7 @@ Result<bool> EditorMergeUsesPhysicalMaterial(World& world, const TerrainInfo& in
     }
 
     Array<AssetId> layerInfos(TerrainAllocator());
+    Array<AssetId> outputMaterials(TerrainAllocator());
     for (const ObjectHandle component : components) {
         const Optional<IntVec2> key = info.ComponentKey(component);
         const ObjectHandle pair =
@@ -399,6 +406,10 @@ Result<bool> EditorMergeUsesPhysicalMaterial(World& world, const TerrainInfo& in
                 if (hasData && !uses) {
                     layerInfos.Clear();
                     copied = layerInfos.TryAppend(data->componentLayerInfos.View());
+                    outputMaterials.Clear();
+                    if (copied) {
+                        copied = outputMaterials.TryAppend(data->outputMaterials.View());
+                    }
                 }
             });
         if (uses) {
@@ -413,8 +424,8 @@ Result<bool> EditorMergeUsesPhysicalMaterial(World& world, const TerrainInfo& in
             return Result<bool>::Failure(copied.Error());
         }
 
-        if (EditorMergeRequestsMaterial(world, info.ComponentProxy(*key), layerInfos.View(),
-                                        collision, packages)) {
+        if (EditorMergeRequestsMaterial(world, info.ComponentProxy(*key), outputMaterials.View(),
+                                        layerInfos.View(), collision, packages)) {
             return Result<bool>::Success(true);
         }
     }
@@ -823,7 +834,7 @@ void TerrainEditorMerge::ReserveEdited(ObjectHandle object, const EditBatch& bat
     const bool proxy =
         kind.Value() == EditorMergeObject::Terrain || kind.Value() == EditorMergeObject::Proxy;
     if (proxy && (cancelled || !HasEditKind(batch.kind, EditChangeKind::Interactive))) {
-        NoticeProxyRequests();
+        NoticeRequests();
     }
 
     const Guid* field = nullptr;
@@ -959,7 +970,7 @@ void TerrainEditorMerge::ReserveUndone(const UndoEvent& undo) noexcept {
         return;
     case EditorMergeObject::Proxy:
         // region undo는 병합하지 않는다. 충돌 값을 되쓰면 AfterUndo가 이미 예약했다(TN3c2).
-        NoticeProxyRequests();
+        NoticeRequests();
         return;
     case EditorMergeObject::Component:
         ReserveComponent(object);
@@ -1171,7 +1182,7 @@ void TerrainEditorMerge::ReservePhysicalMaterialsChanged(Span<const AssetId> pac
     }
 }
 
-void TerrainEditorMerge::NoticeProxyRequests() noexcept {
+void TerrainEditorMerge::NoticeRequests() noexcept {
     if (AnyRequests()) {
         newRequests_ = true;
     }
@@ -1185,7 +1196,7 @@ void TerrainEditorMerge::NoticeProxyEdit(ObjectHandle object) noexcept {
     }
 
     if (kind.Value() == EditorMergeObject::Terrain || kind.Value() == EditorMergeObject::Proxy) {
-        NoticeProxyRequests();
+        NoticeRequests();
     }
 }
 
@@ -1445,6 +1456,24 @@ void TerrainEditorMerge::TickMerge() noexcept {
 }
 
 void TerrainEditorMerge::ProcessBeforeSave() noexcept {
+    ProcessSaving(true);
+}
+
+void TerrainEditorMerge::ProcessCollisionBeforeSave() noexcept {
+    const auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    bool isRequested = false;
+    for (usize index = 0; subsystem != nullptr && index < subsystem->InfoCount(); ++index) {
+        isRequested =
+            isRequested || subsystem->HasMergeRequests(subsystem->InfoAt(index).TerrainGuid(),
+                                                       TerrainMergeKind::Collision);
+    }
+
+    if (isRequested) {
+        ProcessSaving(false);
+    }
+}
+
+void TerrainEditorMerge::ProcessSaving(bool retriesFailed) noexcept {
     if (observers_ == nullptr) {
         return;
     }
@@ -1458,12 +1487,15 @@ void TerrainEditorMerge::ProcessBeforeSave() noexcept {
         return;
     }
 
-    propagation_.FlushAll();
-    sockets_.FlushAll();
-    splines_.Retry();
-    patchBindings_.ReportProblems();
-    (void)CheckGroups(true);
-    (void)CheckPatches(true);
+    if (retriesFailed) {
+        propagation_.FlushAll();
+        sockets_.FlushAll();
+        splines_.Retry();
+        patchBindings_.ReportProblems();
+        (void)CheckGroups(true);
+        (void)CheckPatches(true);
+    }
+
     if (auto merged = ProcessPending(); !merged) {
         Log::Error(LogTerrainEditor,
                    "Terrain merge before saving failed; the level is saved without it and the "
@@ -1772,7 +1804,7 @@ bool TerrainEditorMerge::CheckOpenedCollision(TerrainWorldSubsystem& subsystem,
             ++created;
             reserve = true;
         } else {
-            auto stale = OpenedCollisionStale(pair, proxy, texels.Value());
+            auto stale = OpenedCollisionStale(pair, component, proxy, texels.Value());
             if (!stale) {
                 Log::Warning(LogTerrainEditor,
                              "Terrain {Terrain} collision at component ({X}, {Y}) was not checked "
@@ -1817,13 +1849,23 @@ bool TerrainEditorMerge::CheckOpenedCollision(TerrainWorldSubsystem& subsystem,
 }
 
 Result<bool>
-TerrainEditorMerge::OpenedCollisionStale(ObjectHandle pair, ObjectHandle proxy,
+TerrainEditorMerge::OpenedCollisionStale(ObjectHandle pair, ObjectHandle component,
+                                         ObjectHandle proxy,
                                          const TerrainComponentTexels& texels) noexcept {
     auto mips = world_.With<TerrainProxy>(proxy, [](TerrainProxy& value) noexcept {
         return IntVec2{value.collisionMipLevel, value.simpleCollisionMipLevel};
     });
     if (!mips) {
         return Result<bool>::Failure(mips.Error());
+    }
+
+    // 머티리얼에서 만든 값이 충돌에 들어가기 전에 저장했으면 해시가 다르다(4.7.4절).
+    auto map = world_.With<TerrainComponent>(component, [](const TerrainComponent& value) noexcept {
+        const TerrainComponentEditData* edit = value.EditData();
+        return edit != nullptr ? edit->grass.CollisionHash() : ContentHash{};
+    });
+    if (!map) {
+        return Result<bool>::Failure(map.Error());
     }
 
     const TerrainCollisionSizes sizes =
@@ -1835,7 +1877,8 @@ TerrainEditorMerge::OpenedCollisionStale(ObjectHandle pair, ObjectHandle proxy,
         pair, [&](TerrainCollisionComponent& value) noexcept {
             const TerrainCollisionData* data = value.CollisionData();
             stale = data == nullptr || data->collisionSizeQuads != sizes.collisionSizeQuads ||
-                    data->simpleCollisionSizeQuads != sizes.simpleCollisionSizeQuads;
+                    data->simpleCollisionSizeQuads != sizes.simpleCollisionSizeQuads ||
+                    data->mapHash != map.Value();
             if (!stale) {
                 copied = materials.TryAppend(data->materials.View());
             }

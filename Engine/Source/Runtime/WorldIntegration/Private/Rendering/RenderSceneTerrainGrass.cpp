@@ -24,8 +24,9 @@ platform::Atomic<uint32> nextTerrainGrassMapRequest{1};
 
 // --- 장면 서브시스템 ---
 
-Result<uint32> RenderSceneSubsystem::RequestGrassMap(SlotHandle component,
-                                                     uint32 weightCount) noexcept {
+Result<uint32>
+RenderSceneSubsystem::RequestGrassMap(SlotHandle component,
+                                      const SceneTerrainGrassMapRequest& wanted) noexcept {
     if (connection_ == nullptr) {
         return Result<uint32>::Failure(ErrorCode::NotFound);
     }
@@ -35,7 +36,7 @@ Result<uint32> RenderSceneSubsystem::RequestGrassMap(SlotHandle component,
         return Result<uint32>::Failure(ErrorCode::StaleHandle);
     }
 
-    if (weightCount == 0 || weightCount > render::TerrainGrassMapMaxWeights) {
+    if (wanted.weightCount > render::TerrainGrassMapMaxWeights) {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -46,7 +47,7 @@ Result<uint32> RenderSceneSubsystem::RequestGrassMap(SlotHandle component,
 
     TerrainGrassMapQueue::Entry request(allocator_);
     request.component = component;
-    request.weightCount = weightCount;
+    request.wanted = wanted;
     request.verts = entry->desc.numSubsections * entry->desc.subsectionSizeQuads + 1;
     request.valueSerial = entry->valueSerial;
     request.textureSerial = terrainTextureSerial_;
@@ -126,7 +127,8 @@ RenderSceneSubsystem::BuildTerrainGrassMaps(FrameArena& arena,
         }
 
         requests.Value()[count++] = render::RenderTerrainGrassMapRequest{
-            entry.result.request, render::RenderTerrainId{entry.component}, entry.weightCount};
+            entry.result.request, render::RenderTerrainId{entry.component},
+            entry.wanted.weightCount, entry.wanted.readsPhysicalMaterial};
         TerrainGrassMapQueue::Load(entry);
     }
 

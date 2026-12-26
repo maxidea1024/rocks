@@ -15,7 +15,7 @@ namespace rocks {
 // 언제 그릴지는 RenderSceneSubsystem이 정한다. 취소하지 않은 요청에는 결과가 꼭 하나 나온다.
 //
 // 사용 예(RenderSceneSubsystem):
-//   auto added = queue.Add({.request = number, .component = component, .weightCount = 2, ...});
+//   auto added = queue.Add({.request = number, .component = component, .wanted = wanted, ...});
 //   // BuildFrame: 기다리는 요청을 packet에 싣거나 끝낸다.
 //   for (TerrainGrassMapQueue::Entry& entry : queue.Entries()) {
 //       if (entry.state == TerrainGrassMapQueue::State::Waiting) { queue.Load(entry); }
@@ -45,7 +45,7 @@ public:
 
         State state = State::Waiting;
         SlotHandle component;
-        uint32 weightCount = 0;
+        SceneTerrainGrassMapRequest wanted;
         // component 한 변의 정점 수다.
         uint32 verts = 0;
         // 요청한 때의 번호다. packet에 실을 때 하나라도 다르면 요청한 데이터가 아니다.

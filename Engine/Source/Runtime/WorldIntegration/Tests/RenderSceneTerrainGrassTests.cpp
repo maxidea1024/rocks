@@ -71,7 +71,7 @@ struct GrassRig {
     }
 
     uint32 Request() noexcept {
-        auto request = terrain->RequestGrassMap(component, GrassWeights);
+        auto request = terrain->RequestGrassMap(component, {.weightCount = GrassWeights});
         return request ? request.Value() : 0u;
     }
 
@@ -154,6 +154,7 @@ TEST(WorldIntegration_TerrainGrassMapGoesWithItsComponent) {
     REQUIRE(request != 0);
     CHECK(grass.Send(false) == 1);
     CHECK(grass.sent.request == request && grass.sent.weightCount == GrassWeights);
+    CHECK(!grass.sent.readsPhysicalMaterial);
     CHECK(grass.sent.terrain.slot == grass.component);
     // 거부된 packet의 요청에는 결과가 없다.
     CHECK(grass.TakeOnly(request) == NoOnlyResult);
@@ -311,16 +312,46 @@ TEST(WorldIntegration_TerrainGrassMapNeedsItsTextures) {
     CHECK(answer() == ErrorCode::None);
 }
 
+// 물리 머티리얼 번호를 청하면 마지막 장의 R이 번호로 온다. weight 없이도 청한다.
+TEST(WorldIntegration_TerrainGrassMapReadsPhysicalMaterials) {
+    GrassRig grass;
+    REQUIRE(grass.Begin());
+    auto asked = grass.terrain->RequestGrassMap(grass.component, {.readsPhysicalMaterial = true});
+    REQUIRE(asked);
+    CHECK(grass.Send() == 1);
+    CHECK(grass.sent.weightCount == 0 && grass.sent.readsPhysicalMaterial);
+    // 장이 하나뿐인 그림은 받지 않는다.
+    REQUIRE(grass.Answer(asked.Value(), ErrorCode::None, GrassRig::ImageBytes));
+    CHECK(grass.TakeOnly(asked.Value()) == ErrorCode::CorruptData);
+    CHECK(grass.result.physicalMaterials.IsEmpty());
+
+    asked = grass.terrain->RequestGrassMap(grass.component, {.readsPhysicalMaterial = true});
+    REQUIRE(asked);
+    CHECK(grass.Send() == 1);
+    REQUIRE(grass.Answer(asked.Value(), ErrorCode::None, 2 * GrassRig::ImageBytes));
+    REQUIRE(grass.TakeOnly(asked.Value()) == ErrorCode::None);
+    CHECK(grass.result.weights.IsEmpty());
+    REQUIRE(grass.result.heights.Size() == GrassVerts * GrassVerts);
+    REQUIRE(grass.result.physicalMaterials.Size() == GrassVerts * GrassVerts);
+    // 첫 행의 둘째 장은 texel GrassVerts부터다(Answer가 byte 번호로 채웠다).
+    CHECK(grass.result.physicalMaterials[1] == (GrassVerts + 1) * 4);
+}
+
 // 잘못된 요청은 번호를 주지 않는다.
 TEST(WorldIntegration_TerrainGrassMapRejectsBadRequests) {
     GrassRig grass;
     REQUIRE(grass.Begin());
-    CHECK(grass.terrain->RequestGrassMap(grass.component, 0).Error() == ErrorCode::InvalidArgument);
-    CHECK(
-        grass.terrain->RequestGrassMap(grass.component, render::TerrainGrassMapMaxWeights).IsOk());
-    CHECK(grass.terrain->RequestGrassMap(grass.component, render::TerrainGrassMapMaxWeights + 1)
+    // 높이만 읽는 요청이다.
+    CHECK(grass.terrain->RequestGrassMap(grass.component, {}).IsOk());
+    CHECK(grass.terrain
+              ->RequestGrassMap(grass.component, {.weightCount = render::TerrainGrassMapMaxWeights})
+              .IsOk());
+    CHECK(grass.terrain
+              ->RequestGrassMap(grass.component,
+                                {.weightCount = render::TerrainGrassMapMaxWeights + 1})
               .Error() == ErrorCode::InvalidArgument);
-    CHECK(grass.terrain->RequestGrassMap(SlotHandle{9, 1}, 1).Error() == ErrorCode::StaleHandle);
+    CHECK(grass.terrain->RequestGrassMap(SlotHandle{9, 1}, {.weightCount = 1}).Error() ==
+          ErrorCode::StaleHandle);
 }
 
 // 취소, 잘못된 그림, 잃은 연결과 다른 장면의 결과다.
@@ -354,7 +385,8 @@ TEST(WorldIntegration_TerrainGrassMapGivesOneResultPerRequest) {
     REQUIRE(grass.terrain->TakeGrassMap(grass.result));
     CHECK(grass.result.request == sent && grass.result.error == ErrorCode::NotReady);
     CHECK(grass.TakeOnly(waiting) == ErrorCode::NotReady);
-    CHECK(grass.terrain->RequestGrassMap(grass.component, 1).Error() == ErrorCode::NotFound);
+    CHECK(grass.terrain->RequestGrassMap(grass.component, {.weightCount = 1}).Error() ==
+          ErrorCode::NotFound);
 }
 
 } // namespace rocks::test

@@ -12,6 +12,7 @@
 #include <Core/Math/Transform.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Object/AssetId.h>
@@ -26,6 +27,7 @@
 namespace rocks {
 
 class ProgressScope;
+class TerrainCollisionMap;
 class TerrainGrassMapRenderer;
 class TerrainGrassMaterialSource;
 class TerrainInfo;
@@ -44,6 +46,10 @@ struct PackageDirtyState;
 // 넣어도 undo 기록에 들지 않고 레벨을 dirty로 만들지 않는다. 머티리얼만 바뀐 레벨은 MarkUnsaved로
 // dirty로 만든다.
 //
+// 같은 그림에서 충돌을 바꾸는 값(TerrainCollisionMap — 4.7절: 물리 머티리얼 번호와 WPO가 옮긴
+// 높이)도 만들어 함께 저장한다. 그 값이 바뀐 component는 Collision 병합을 예약하고, 부르는 쪽은
+// TakeCollisionRequested를 보고 병합 처리기에 알린다.
+//
 // Tick마다 조금씩 한다: 바뀐 것이 있을 때만 훑고, 해시는 몇 개씩 계산하고, 한 번에 몇 개만 그린다.
 // 카메라에 가까운 것부터다. Transaction이 열려 있거나 끄는 중이면 쉰다. 병합이나 렌더 자료의 예약이
 // 남은 지형도 그것이 끝날 때까지 미룬다. spline 갱신의 예약은 기다리지 않는다: 실패한 갱신은
@@ -54,6 +60,7 @@ struct PackageDirtyState;
 //   grass.SetRenderer(&renderer);
 //   merge.Tick();
 //   grass.Tick();              // 매 프레임
+//   if (grass.TakeCollisionRequested()) { merge.NoticeRequests(); }
 //   grass.ProcessBeforeSave(); // 레벨을 저장하기 직전
 //
 // 수명: world, history, materials, 렌더러를 빌린다. World가 끝나기 전에 부순다. 스레드: 게임 스레드
@@ -80,6 +87,9 @@ public:
 
     // 끝난 결과를 저장하고 다음 일을 한다. 매 프레임 부른다.
     void Tick() noexcept;
+
+    // 앞서 물은 뒤 Collision 병합을 예약했는지다. Tick이나 Finish, ProcessBeforeSave 뒤에 묻는다.
+    bool TakeCollisionRequested() noexcept;
 
     // 한동안 Tick이 오지 않는다(에디터의 Tryout). 남은 일이 있어도 World가 프레임을 더 요구하지
     // 않게 한다. 다음 Tick이 이어 간다.
@@ -128,7 +138,7 @@ private:
     enum class State : uint8 {
         // 생성 키를 견줘야 한다.
         Unchecked,
-        // 지금 입력으로 만든 map이 있거나, 머티리얼이 grass를 내지 않는다.
+        // 지금 입력으로 만든 map이 있거나, 머티리얼에서 만들 것이 없다.
         Current,
         // 머티리얼을 저장하지 않았거나 읽지 못해 견줄 수 없다.
         Waiting,
@@ -148,6 +158,10 @@ private:
         ContentHash placement{};
         int32 componentSizeQuads = 0;
         uint32 weightCount = 0;
+        uint64 mergedRevision = 0;
+        bool bakesHeight = false;
+        // 물리 머티리얼 출력의 순서다. 비면 번호를 청하지 않았다.
+        Array<AssetId> physicalMaterials{TerrainAllocator()};
         // 결과를 채울 평면과 그 셰이더 출력 번호다.
         Array<TerrainGrassPlane> planes{TerrainAllocator()};
         Array<uint32> indices{TerrainAllocator()};
@@ -168,7 +182,11 @@ private:
         uint64 mergedRevision = 0;
         ContentHash placement{};
         ContentHash key{};
-        // key가 지금 mergedRevision과 materialHash의 것이다.
+        // 지형이 머티리얼의 높이를 충돌에 굽는다(bakeMaterialPositionOffsetIntoCollision).
+        bool bakesHeight = false;
+        // 저장한 충돌 값이 바뀌었다. 충돌을 다시 만들지는 RequestCollision이 견준다.
+        bool isCollisionChanged = false;
+        // key가 지금 mergedRevision과 materialHash, bakesHeight의 것이다.
         bool isKeyed = false;
         // 키가 같아도 다시 만든다(RebuildAll).
         bool isForced = false;
@@ -223,9 +241,12 @@ private:
     // component와 머티리얼의 지금 입력을 entry에 옮기고 상태를 정한다. root는 proxy의 자리다.
     // 입력이 바뀌었으면 다시 견주게 한다.
     void ScanComponent(const TerrainInfo& info, const GrassRoot& root, Entry& entry) noexcept;
-    // 머티리얼의 해시를 entry에 옮기고 참을 준다. 머티리얼을 읽을 수 없으면 Waiting으로, grass를
-    // 내지 않으면 저장된 map을 지우고 Current로 두고 거짓을 준다.
+    // 머티리얼의 해시를 entry에 옮기고 참을 준다. 머티리얼을 읽을 수 없으면 Waiting으로, 만들 것이
+    // 없으면(NeedsMap) 저장된 map을 지우고 Current로 두고 거짓을 준다.
     bool ApplyMaterial(Entry& entry) noexcept;
+    // 그림을 만드는지다(4.7.2절): grass나 물리 머티리얼을 내는 머티리얼이거나, 머티리얼이 있는
+    // 지형이 높이를 굽는다. 쿠커가 같은 규칙으로 낡았는지 본다(CookGrassMap).
+    static bool NeedsMap(const TerrainGrassMaterial* material, bool bakesHeight) noexcept;
     // 지형의 proxy마다 머티리얼에 없는 grassTypeOverrides 이름을 한 번 알린다. entries는 그 지형의
     // 것이다. 오류: 할당 실패.
     Result<void> WarnUnknownOverrides(const TerrainInfo& info, Span<const Entry> entries) noexcept;
@@ -260,6 +281,14 @@ private:
     // 결과가 아직 없어 다시 요청하게 둔다.
     void Retry(Entry& entry, State state) noexcept;
     Result<void> StoreResult(Entry& entry, TerrainGrassMapResult& result) noexcept;
+    // 결과의 충돌 값이다. 바꾸는 것이 없으면 null이다. 오류: 요청한 뒤 병합 높이가 바뀌었으면
+    // NotReady, 어긋난 결과 InvalidArgument, 할당 실패.
+    Result<SharedPtr<const TerrainCollisionMap>>
+    MakeCollisionMap(const Entry& entry, TerrainGrassMapResult& result) noexcept;
+    // 저장한 충돌 값이 충돌 데이터의 것과 다른 component마다 Collision 병합을 예약한다.
+    void RequestCollision() noexcept;
+    // component의 충돌 데이터가 저장한 충돌 값과 다른 것으로 만들어졌는지다.
+    bool IsCollisionOutdated(const TerrainInfo& info, const Entry& entry) noexcept;
     void Fail(Entry& entry, ErrorCode error) noexcept;
     // 저장된 map이 바뀐 것을 적는다.
     void NoteMapChanged(Entry& entry) noexcept;
@@ -292,6 +321,8 @@ private:
     // 마지막 저장 경고가 알린 수다. Tick이 0으로 되돌린다.
     uint32 warnedCount_ = 0;
     bool isScanned_ = false;
+    // Collision 병합을 예약했고 아직 TakeCollisionRequested가 가져가지 않았다.
+    bool isCollisionRequested_ = false;
     // RebuildAll을 받았고 아직 component에 옮기지 않았다.
     bool isRebuildPending_ = false;
     // Tick이 멈췄다(Suspend).

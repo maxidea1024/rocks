@@ -16,10 +16,12 @@ class SharedConstantSlotTable;
 } // namespace rocks::render
 
 // 장면 TG(지형 grass map — Docs/Design/Renderer 55.7절 TNR10)다. 장면 TR의 지형을 view 없이 그려
-// 머티리얼 M_TerrainGrass의 weight와 높이를 readback하고 정점마다 CPU 식과 대조한다.
+// 머티리얼 M_TerrainGrass의 weight, 물리 머티리얼 번호와 높이를 readback하고 정점마다 CPU 식과
+// 대조한다.
 //
 // 프레임: (1) heightmap이 아직 없다 — NotReady, (2) 모두 준비됐다 — 결과, 엔진 기본 머티리얼의
-// component는 DependencyFailed, 없는 component는 NotFound, (3) view가 있는 프레임에서도 같은 결과.
+// component는 Unsupported(그릴 것이 없다), 없는 component는 NotFound, (3) view가 있는 프레임에서도
+// 같은 결과.
 namespace sandbox {
 
 inline constexpr rocks::render::RenderSceneId TerrainGrassSceneId{78, 1, 0};

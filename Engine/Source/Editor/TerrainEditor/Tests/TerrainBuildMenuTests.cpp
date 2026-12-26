@@ -34,7 +34,12 @@ using editor::MenuOutlineItem;
 constexpr uint64 ReadOnlyLevelId = 5712;
 constexpr StringView ReadOnlyLevelPath = "/Engine/Maps/GrassReadOnly";
 constexpr StringView UpToDateTip = "The grass maps are up to date";
-constexpr StringView CountedTip = "Builds the terrain grass maps that are out of date (1)";
+constexpr StringView BuildTip =
+    "Builds the terrain grass maps that are out of date, with the physical materials and collision "
+    "heights that come from the terrain material";
+constexpr StringView CountedTip =
+    "Builds the terrain grass maps that are out of date (1), with the physical materials and "
+    "collision heights that come from the terrain material";
 
 namespace {
 
@@ -210,7 +215,7 @@ TEST(TerrainBuildMenu_UncheckedAndWaitingMaps) {
     REQUIRE(builder != nullptr);
     builder->RebuildAll();
     CHECK(builder->UncheckedCount() == 1 && builder->OutdatedCount() == 0);
-    CHECK(bench.IsOn() && bench.TipIs("Builds the terrain grass maps that are out of date"));
+    CHECK(bench.IsOn() && bench.TipIs(BuildTip));
     REQUIRE(setup.service.BuildGrassMaps(setup.GetWorld()).IsComplete());
 
     EditorPackageSet& set = setup.Packages();

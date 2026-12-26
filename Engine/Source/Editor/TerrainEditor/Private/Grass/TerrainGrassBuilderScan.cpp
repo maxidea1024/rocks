@@ -21,6 +21,7 @@
 #include <Terrain/Edit/TerrainGrassMapKey.h>
 #include <Terrain/Render/TerrainCombinationSource.h>
 #include <Terrain/World/TerrainInfo.h>
+#include <Terrain/World/TerrainMergeKind.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/Grass/TerrainGrassBuilder.h>
 #include <TerrainEditor/Grass/TerrainGrassMaterialSource.h>
@@ -33,6 +34,10 @@
 namespace rocks {
 
 namespace {
+
+// 그림의 입력을 바꾸는 병합이다. 충돌은 그림의 결과로 만들므로 기다리지 않는다.
+constexpr TerrainMergeKind GrassInputMerges =
+    TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap;
 
 // proxy root의 World 안 자리와 레벨 안 자리를 읽는다.
 Result<void> ReadGrassRoot(World& world, ObjectHandle proxy, Transform& toWorld,
@@ -225,6 +230,7 @@ void TerrainGrassBuilder::SetNothingToBuild(Entry& entry) noexcept {
 void TerrainGrassBuilder::ScanComponent(const TerrainInfo& info, const GrassRoot& root,
                                         Entry& entry) noexcept {
     AssetId material{};
+    bool bakesHeight = false;
     Transform local;
     bool hasEditData = false;
     auto read = world_.With<TerrainComponent>(
@@ -233,6 +239,7 @@ void TerrainGrassBuilder::ScanComponent(const TerrainInfo& info, const GrassRoot
             return world_.With<TerrainProxy>(
                 value.GetOwner(), [&](const TerrainProxy& proxy) noexcept {
                     material = TerrainCombinationSource::Of(value, proxy).GrassMaterial();
+                    bakesHeight = proxy.bakeMaterialPositionOffsetIntoCollision;
                     local.translation = TerrainComponent::ExpectedRelativeLocation(
                         value.sectionBase, proxy.sectionBase);
                 });
@@ -259,6 +266,12 @@ void TerrainGrassBuilder::ScanComponent(const TerrainInfo& info, const GrassRoot
         isChanged = true;
     }
 
+    if (entry.bakesHeight != bakesHeight) {
+        entry.bakesHeight = bakesHeight;
+        entry.isKeyed = false;
+        isChanged = true;
+    }
+
     const bool wasWaiting = entry.state == State::Waiting;
     const ContentHash materialHash = entry.materialHash;
     if (!ApplyMaterial(entry)) {
@@ -275,6 +288,12 @@ void TerrainGrassBuilder::ScanComponent(const TerrainInfo& info, const GrassRoot
     }
 }
 
+bool TerrainGrassBuilder::NeedsMap(const TerrainGrassMaterial* material,
+                                   bool bakesHeight) noexcept {
+    return material != nullptr &&
+           (!material->outputs.IsEmpty() || !material->physicalMaterials.IsEmpty() || bakesHeight);
+}
+
 bool TerrainGrassBuilder::ApplyMaterial(Entry& entry) noexcept {
     auto grass = materials_.Find(entry.material);
     if (!grass) {
@@ -283,7 +302,7 @@ bool TerrainGrassBuilder::ApplyMaterial(Entry& entry) noexcept {
         return false;
     }
 
-    if (grass.Value() == nullptr || grass.Value()->outputs.IsEmpty()) {
+    if (!NeedsMap(grass.Value(), entry.bakesHeight)) {
         SetNothingToBuild(entry);
         bool hadGrass = false;
         auto cleared = world_.With<TerrainComponent>(
@@ -418,8 +437,8 @@ void TerrainGrassBuilder::RefreshBusy() noexcept {
     }
 
     for (TerrainState& terrain : terrains_) {
-        terrain.isBusy =
-            subsystem->HasMergeRequests(terrain.guid) || subsystem->HasRenderRequests(terrain.guid);
+        terrain.isBusy = subsystem->HasMergeRequests(terrain.guid, GrassInputMerges) ||
+                         subsystem->HasRenderRequests(terrain.guid);
     }
 }
 
@@ -452,7 +471,8 @@ bool TerrainGrassBuilder::ComputeKey(Entry& entry) noexcept {
                 return Result<void>::Failure(ErrorCode::NotFound);
             }
 
-            auto key = TerrainGrassMapKey({*value.EditData(), entry.materialHash});
+            auto key =
+                TerrainGrassMapKey({*value.EditData(), entry.materialHash, entry.bakesHeight});
             if (!key) {
                 return Result<void>::Failure(key.Error());
             }

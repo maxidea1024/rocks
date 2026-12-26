@@ -1116,6 +1116,20 @@ bool TerrainWorldSubsystem::HasMergeRequests(const Guid& terrainGuid) const noex
            (info->fullMerge_ != TerrainMergeKind::None || info->mergeRequests_.Count() != 0);
 }
 
+bool TerrainWorldSubsystem::HasMergeRequests(const Guid& terrainGuid,
+                                             TerrainMergeKind kinds) const noexcept {
+    const TerrainInfo* info = FindInfo(terrainGuid);
+    if (info == nullptr) {
+        return false;
+    }
+
+    bool isFound = HasTerrainMergeKind(info->fullMerge_, kinds);
+    info->mergeRequests_.ForEach([&](const ObjectHandle&, TerrainMergeKind kind) noexcept {
+        isFound = isFound || HasTerrainMergeKind(kind, kinds);
+    });
+    return isFound;
+}
+
 Result<void> TerrainWorldSubsystem::ClearModifiedProxies(const Guid& terrainGuid) noexcept {
     TerrainInfo* info = FindMutableInfo(terrainGuid);
     if (info == nullptr) {

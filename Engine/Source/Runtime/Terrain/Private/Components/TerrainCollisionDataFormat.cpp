@@ -23,6 +23,9 @@ constexpr uint16 CollisionDataReserved = 0;
 constexpr uint8 CollisionDataHasDominantLayers = 1u << 0;
 constexpr uint8 CollisionDataKnownFlags = CollisionDataHasDominantLayers;
 
+// 끝에 머티리얼 출력의 번호와 충돌 map의 해시를 적기 시작한 판이다.
+constexpr uint16 CollisionDataOutputVersion = 2;
+
 usize CollisionDataVertexCount(int32 sizeQuads) noexcept {
     const usize side = static_cast<usize>(sizeQuads) + 1;
     return side * side;
@@ -179,6 +182,38 @@ Result<void> ReadCollisionBody(ByteReader& reader, TerrainCollisionData& data) n
     return Result<void>::Success();
 }
 
+// 머티리얼 출력의 물리 머티리얼 목록(0이면 번호가 없다), 번호, 충돌 map의 해시를 읽는다.
+Result<void> ReadCollisionOutputs(ByteReader& reader, TerrainCollisionData& data) noexcept {
+    const uint32 count = reader.ReadU32LE();
+    if (reader.Failed() || count > TerrainCollisionMaxOutputMaterials) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    for (uint32 index = 0; index < count; ++index) {
+        if (auto added = data.outputMaterials.TryPushBack(AssetId{ReadCollisionGuid(reader)});
+            !added) {
+            return added;
+        }
+    }
+
+    if (count != 0) {
+        if (auto read = ReadCollisionPlane8(reader, data.heights.Size(), data.outputNumbers);
+            !read) {
+            return read;
+        }
+
+        if (auto read =
+                ReadCollisionPlane8(reader, data.simpleHeights.Size(), data.simpleOutputNumbers);
+            !read) {
+            return read;
+        }
+    }
+
+    reader.ReadInto(Span<uint8>(data.mapHash.bytes));
+    return reader.Failed() ? Result<void>::Failure(ErrorCode::CorruptData)
+                           : Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> TerrainCollisionDataFormat::TryWrite(const TerrainCollisionData& data,
@@ -219,6 +254,14 @@ Result<void> TerrainCollisionDataFormat::TryWrite(const TerrainCollisionData& da
         terrain::WriteBodyMaterial(writer, material);
     }
 
+    writer.WriteU32LE(static_cast<uint32>(data.outputMaterials.Size()));
+    for (const AssetId& material : data.outputMaterials) {
+        WriteCollisionGuid(writer, material.value);
+    }
+
+    writer.WriteBytes(data.outputNumbers.View());
+    writer.WriteBytes(data.simpleOutputNumbers.View());
+    writer.WriteBytes(Span<const uint8>(data.mapHash.bytes));
     return writer.Status();
 }
 
@@ -254,6 +297,12 @@ Result<TerrainCollisionData> TerrainCollisionDataFormat::TryRead(Span<const uint
     TerrainCollisionData data(allocator);
     if (auto read = ReadCollisionBody(reader, data); !read) {
         return ReadResult::Failure(read.Error());
+    }
+
+    if (version >= CollisionDataOutputVersion) {
+        if (auto read = ReadCollisionOutputs(reader, data); !read) {
+            return ReadResult::Failure(read.Error());
+        }
     }
 
     if (reader.Failed() || !reader.AtEnd()) {

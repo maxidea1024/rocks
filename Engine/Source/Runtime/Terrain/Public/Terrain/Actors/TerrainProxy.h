@@ -338,6 +338,15 @@ public:
                    Help = "Maximum number of paint layers painted on one component (0 means no "
                           "limit).")
     int32 maxPaintedLayersPerComponent = 0;
+
+    // 지형 머티리얼의 World Position Offset이 표면을 옮긴 높이를 충돌에도 넣는다(4.7절 — UE
+    // bBakeMaterialPositionOffsetIntoCollision, 상속, 에디터 전용: 게임은 구운 충돌을 읽는다).
+    // 세로로 옮긴 것만이다. grass map과 함께 다시 만든다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Collision", Advanced,
+                   Help =
+                       "Bake the vertical world position offset of the terrain material into the "
+                       "collision heightfield. Only vertical (Z) offsets are supported.")
+    bool bakeMaterialPositionOffsetIntoCollision = false;
 #endif
 
     // 선언 root(UE RootComponent)의 handle이다. SpawnActor부터 있고 파괴되면 null이다.

@@ -31,6 +31,7 @@ void TerrainGrassMapQueue::Finish(Entry& entry, ErrorCode error) noexcept {
     entry.result.error = error;
     entry.result.heights.Clear();
     entry.result.weights.Clear();
+    entry.result.physicalMaterials.Clear();
 }
 
 void TerrainGrassMapQueue::Commit(bool accepted) noexcept {
@@ -49,8 +50,11 @@ bool TerrainGrassMapQueue::Deliver(uint32 request, ErrorCode error,
         }
 
         if (error == ErrorCode::None) {
-            auto decoded = render::DecodeTerrainGrassMap(
-                pixels, entry.verts, entry.weightCount, entry.result.heights, entry.result.weights);
+            const render::TerrainGrassMapLayout layout{entry.verts, entry.wanted.weightCount,
+                                                       entry.wanted.readsPhysicalMaterial};
+            auto decoded =
+                render::DecodeTerrainGrassMap(pixels, layout, entry.result.heights,
+                                              entry.result.weights, entry.result.physicalMaterials);
             error = decoded ? ErrorCode::None : decoded.Error();
         }
 

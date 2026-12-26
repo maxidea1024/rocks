@@ -17,6 +17,7 @@
 #include <Terrain/Actors/TerrainProxy.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Components/TerrainComponent.h>
+#include <Terrain/Edit/TerrainCollisionMap.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/Edit/TerrainGrassMapKey.h>
 #include <Terrain/Grass/TerrainGrassMap.h>
@@ -42,6 +43,8 @@ inline constexpr AssetId GrassGround{Guid{GrassGuidHigh, 1}};
 inline constexpr AssetId GrassBare{Guid{GrassGuidHigh, 2}};
 inline constexpr AssetId GrassUnsaved{Guid{GrassGuidHigh, 3}};
 inline constexpr AssetId GrassMeadowType{Guid{GrassGuidHigh, 4}};
+inline constexpr AssetId GrassStone{Guid{GrassGuidHigh, 5}};
+inline constexpr AssetId GrassStoneSurface{Guid{GrassGuidHigh, 6}};
 // GrassGround의 출력 번호다. 1번은 이름이 빈 자리다.
 inline constexpr uint32 GrassMeadowIndex = 0;
 inline constexpr uint32 GrassRockIndex = 2;
@@ -50,12 +53,17 @@ inline constexpr uint32 GrassWeightCount = 3;
 inline constexpr uint8 GrassFakeWeight = 100;
 
 // 머티리얼 답을 정해 둔 소스다. GrassGround는 Meadow와 Rock을 내고 GrassBare는 내지 않는다.
-// GrassUnsaved는 isSaved가 참이 될 때까지 NotReady이고 그 뒤에는 GrassGround와 같다.
+// GrassStone은 grass 없이 물리 머티리얼 둘(GrassStoneSurface, 기본 재질)을 정한다. GrassUnsaved는
+// isSaved가 참이 될 때까지 NotReady이고 그 뒤에는 GrassGround와 같다.
 class GrassTable final : public TerrainGrassMaterialSource {
 public:
     GrassTable() noexcept {
         CHECK(Add("Meadow", GrassMeadowType, GrassMeadowIndex));
         CHECK(Add("Rock", AssetId{}, GrassRockIndex));
+        CHECK(stone.physicalMaterials.TryPushBack(GrassStoneSurface) &&
+              stone.physicalMaterials.TryPushBack(AssetId{}));
+        bare.hash.bytes[1] = 1;
+        stone.hash.bytes[1] = 2;
         SetHash(1);
     }
 
@@ -71,6 +79,10 @@ public:
 
         if (material == GrassGround || material == GrassUnsaved) {
             return Found::Success(&ground);
+        }
+
+        if (material == GrassStone) {
+            return Found::Success(&stone);
         }
 
         return Found::Success(material == GrassBare ? &bare : nullptr);
@@ -92,6 +104,7 @@ public:
 
     TerrainGrassMaterial ground;
     TerrainGrassMaterial bare;
+    TerrainGrassMaterial stone;
     uint64 revision = 1;
     bool isSaved = false;
 };
@@ -104,6 +117,9 @@ public:
         ObjectHandle component{};
         AssetId material{};
         uint32 weightCount = 0;
+        bool readsPhysicalMaterial = false;
+        // 요청할 때의 병합 높이다.
+        Array<uint16> heights{TerrainAllocator()};
     };
 
     bool IsAvailable(const World& world) const noexcept override {
@@ -123,7 +139,6 @@ public:
     }
 
     Result<uint64> Begin(World& world, const TerrainGrassMapRequest& request) noexcept override {
-        (void)world;
         ++begins;
         const bool isBusy = waits < singleUntilWaits && !waiting.IsEmpty();
         if (isRefusingAll || isBusy || request.component == refused || acceptsLeft == 0) {
@@ -132,8 +147,13 @@ public:
 
         --acceptsLeft;
         const uint64 ticket = ++lastTicket;
-        CHECK(waiting.TryPushBack(
-            Request{ticket, request.component, request.material, request.weightCount}));
+        Request started{ticket, request.component, request.material, request.weightCount,
+                        request.readsPhysicalMaterial};
+        CHECK(world.With<TerrainComponent>(
+            request.component, [&](const TerrainComponent& value) noexcept {
+                CHECK(started.heights.TryAppend(value.EditData()->merged.heights.View()));
+            }));
+        CHECK(waiting.TryPushBack(Move(started)));
         return Result<uint64>::Success(ticket);
     }
 
@@ -202,17 +222,24 @@ public:
         }
     }
 
-    // 시작한 요청을 모두 끝낸다. error가 있으면 실패로 끝낸다.
+    // 시작한 요청을 모두 끝낸다. 높이는 요청할 때의 병합 높이 + raised, 물리 머티리얼 번호는 모두
+    // surface다. error가 있으면 실패로 끝낸다.
     void CompleteAll(ErrorCode error = ErrorCode::None) noexcept {
         for (const Request& request : waiting) {
             TerrainGrassMapResult result;
             result.ticket = request.ticket;
             result.error = error;
             if (error == ErrorCode::None) {
-                CHECK(result.heights.TryResize(OpsVertices));
+                CHECK(result.heights.TryAppend(request.heights.View()));
                 CHECK(result.weights.TryResize(OpsVertices * request.weightCount));
                 for (uint16& height : result.heights) {
-                    height = TerrainHeightCodec::DefaultHeight;
+                    height = static_cast<uint16>(height + raised);
+                }
+
+                CHECK(result.physicalMaterials.TryResize(request.readsPhysicalMaterial ? OpsVertices
+                                                                                       : 0));
+                for (uint8& number : result.physicalMaterials) {
+                    number = surface;
                 }
 
                 for (usize index = 0; index < result.weights.Size(); ++index) {
@@ -233,6 +260,10 @@ public:
     uint32 begins = 0;
     uint32 cancels = 0;
     uint32 waits = 0;
+    // 머티리얼이 표면을 옮긴 높이다(heightmap 단위).
+    uint16 raised = 0;
+    // 모든 정점의 물리 머티리얼 번호다.
+    uint8 surface = 1;
     // 이 component의 Begin은 refusal로 거부한다.
     ObjectHandle refused{};
     // 모든 Begin을 거부한다.
@@ -288,6 +319,7 @@ inline bool SetMergedHeight(World& world, ObjectHandle component, uint16 height)
 struct StoredGrass {
     ContentHash key{};
     SharedPtr<const TerrainGrassMap> map;
+    SharedPtr<const TerrainCollisionMap> collision;
     usize typeCount = 0;
 };
 
@@ -296,17 +328,19 @@ inline StoredGrass ReadGrass(World& world, ObjectHandle component) noexcept {
     CHECK(world.With<TerrainComponent>(component, [&](const TerrainComponent& value) noexcept {
         stored.key = value.EditData()->grass.key;
         stored.map = value.EditData()->grass.map;
+        stored.collision = value.EditData()->grass.collision;
         stored.typeCount = value.grassTypes.Size();
     }));
     return stored;
 }
 
-// component의 지금 병합 결과와 머티리얼 해시의 생성 키다.
-inline ContentHash CurrentKey(World& world, ObjectHandle component,
-                              const ContentHash& material) noexcept {
+// component의 지금 병합 결과와 머티리얼 해시의 생성 키다. bakesHeight는 지형이 머티리얼의 높이를
+// 굽는지다.
+inline ContentHash CurrentKey(World& world, ObjectHandle component, const ContentHash& material,
+                              bool bakesHeight = false) noexcept {
     ContentHash key{};
     CHECK(world.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
-        auto made = TerrainGrassMapKey({*value.EditData(), material});
+        auto made = TerrainGrassMapKey({*value.EditData(), material, bakesHeight});
         CHECK(made);
         key = made ? made.Value() : ContentHash{};
     }));
@@ -340,6 +374,21 @@ struct GrassScene {
             isSet =
                 isSet && GetWorld().With<TerrainProxy>(proxy, [&](TerrainProxy& value) noexcept {
                     value.terrainMaterial.asset = material;
+                    return value.ResendRenderValues();
+                });
+        }
+
+        return isSet && DropRequests(GetWorld());
+    }
+
+    // 주인과 region이 머티리얼의 높이를 충돌에 굽는지 바꾼다.
+    bool SetBakesHeight(bool bakes) noexcept {
+        bool isSet = true;
+        const ObjectHandle proxies[] = {editor.scene.owner, editor.scene.region};
+        for (const ObjectHandle proxy : proxies) {
+            isSet =
+                isSet && GetWorld().With<TerrainProxy>(proxy, [&](TerrainProxy& value) noexcept {
+                    value.bakeMaterialPositionOffsetIntoCollision = bakes;
                     return value.ResendRenderValues();
                 });
         }

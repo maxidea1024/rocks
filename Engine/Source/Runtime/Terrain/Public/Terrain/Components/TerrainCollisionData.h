@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Collision/BodyMaterial.h>
 #include <Core/Containers/Array.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
@@ -17,6 +18,10 @@ inline constexpr uint8 TerrainCollisionNoDominantLayer = 255;
 // 재질 테이블(layer 재질 + 기본 재질)가 255칸을 넘지 않게 한다(Docs/Design/Terrain 4.6절 1).
 inline constexpr usize TerrainCollisionMaxLayerInfos = 254;
 
+// 지형 머티리얼의 PhysicalMaterial 출력이 정하는 물리 머티리얼 수 상한이다(4.7절 — UE
+// LandscapePhysicalMaterial의 16).
+inline constexpr usize TerrainCollisionMaxOutputMaterials = 16;
+
 // 재질 테이블 칸 수 상한이다(번호 0–254 — 255는 구멍).
 inline constexpr usize TerrainCollisionMaxMaterials = 255;
 
@@ -28,8 +33,8 @@ inline constexpr usize TerrainCollisionMaxMaterials = 255;
 // TerrainCollisionBuild), 게임은 쿠킹 데이터가 채운다(9.7.4절).
 //
 // 배열은 모두 행 우선이다. 높이는 2.1절 부호(로컬 높이 = (h − 32768) / 128)이고, 칸 (x, y)의 재질과
-// 구멍은 데이터를 만들 때 그 칸 왼쪽 위 정점의 우세 layer로 정해 cellMaterials에 풀어 둔다. body는
-// cellMaterials·materials만 읽는다(에셋을 읽지 않는다).
+// 구멍은 데이터를 만들 때 그 칸 왼쪽 위 정점의 우세 layer와 머티리얼 출력 번호로 정해
+// cellMaterials에 풀어 둔다. body는 cellMaterials·materials만 읽는다(에셋을 읽지 않는다).
 //
 // 사용 예(평지 한 칸, 칠 layer 없음, 엔진 기본 재질):
 //   TerrainCollisionData data(allocator);
@@ -41,7 +46,8 @@ inline constexpr usize TerrainCollisionMaxMaterials = 255;
 struct ROCKS_TERRAIN_API TerrainCollisionData {
     explicit TerrainCollisionData(Allocator& allocator) noexcept
         : heights(allocator), componentLayerInfos(allocator), dominantLayers(allocator),
-          simpleHeights(allocator), simpleDominantLayers(allocator), cellMaterials(allocator),
+          simpleHeights(allocator), simpleDominantLayers(allocator), outputMaterials(allocator),
+          outputNumbers(allocator), simpleOutputNumbers(allocator), cellMaterials(allocator),
           materials(allocator) {
     }
 
@@ -75,6 +81,21 @@ struct ROCKS_TERRAIN_API TerrainCollisionData {
     // simpleDominantLayers는 dominantLayers가 비면 함께 빈다(UE는 한 bulk에 이어 둔다).
     Array<uint16> simpleHeights;
     Array<uint8> simpleDominantLayers;
+
+    // 지형 머티리얼의 PhysicalMaterial 출력이 정한 물리 머티리얼이다(4.7절 — 출력 번호 순서,
+    // TerrainCollisionMaxOutputMaterials 이하). 빈 id는 지형의 기본 재질이다. 머티리얼이 정하지
+    // 않으면 비어 있다.
+    Array<AssetId> outputMaterials;
+
+    // 형상 정점마다 outputMaterials의 자리 + 1이다(0은 지형의 기본 재질). outputMaterials가 있으면
+    // heights·simpleHeights와 같은 길이이고, 구멍이 아닌 칸의 재질을 우세 layer 대신 정한다. 없으면
+    // 비어 있다.
+    Array<uint8> outputNumbers;
+    Array<uint8> simpleOutputNumbers;
+
+    // 이 데이터를 만들 때 쓴 충돌 map의 해시다(TerrainStoredGrassMap::CollisionHash). 쓰지 않았으면
+    // 0이다. 에디터가 저장된 map과 견줘 충돌을 다시 만들지 정한다.
+    ContentHash mapHash{};
 
     // 칸 재질 번호다: 복잡 칸 collisionSizeQuads² 뒤에 단순 칸 simpleCollisionSizeQuads²(UE
     // ResolveMaterials 순서). 값은 materials 번호이고 HeightfieldHoleMaterial(255)은 구멍이다.

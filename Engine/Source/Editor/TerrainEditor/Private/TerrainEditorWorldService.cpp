@@ -111,6 +111,8 @@ TerrainGrassBuildSummary TerrainEditorWorldService::BuildGrassMaps(World& world)
     entry.merge->ProcessBeforeSave();
     entry.splineMeshes->ProcessBeforeSave(true);
     TerrainGrassBuildSummary summary = entry.grass->Finish();
+    (void)entry.grass->TakeCollisionRequested();
+    entry.merge->ProcessCollisionBeforeSave();
     summary.unsaved = static_cast<uint32>(entry.grass->MarkUnsaved());
     entry.grassProgress->Update(entry.grass->PendingCount());
     return summary;
@@ -334,6 +336,12 @@ void TerrainEditorWorldService::Saving(void* context, World& world, AssetId leve
     // 자동 저장은 사용자를 멈추지 않는다: 낡은 map은 그대로 저장되고 다시 열면 이어서 만든다.
     if (TerrainGrassBuilder* grass = copy ? nullptr : self.FindGrassBuilder(world)) {
         grass->ProcessBeforeSave();
+        (void)grass->TakeCollisionRequested();
+    }
+
+    // 방금 만든 map과 앞의 처리에서 남은 것이 충돌에 들어간 채 저장한다.
+    if (TerrainEditorMerge* merge = self.Find(world)) {
+        merge->ProcessCollisionBeforeSave();
     }
 }
 
@@ -445,6 +453,10 @@ void TerrainEditorWorldService::TickGrass(World& world, Entry& entry) noexcept {
     }
 
     entry.grass->Tick();
+    if (entry.grass->TakeCollisionRequested()) {
+        entry.merge->NoticeRequests();
+    }
+
     entry.grassProgress->Update(entry.grass->PendingCount());
 }
 

@@ -14,7 +14,7 @@ namespace rocks {
 
 // TerrainGrassMapKey의 판이다. 키 식을 고치면 올린다: 저장한 grass map이 모두 낡은 것이 되고, 쿠킹
 // 키에 들어 이미 쿠킹한 레벨도 다시 본다.
-inline constexpr uint32 TerrainGrassMapKeyVersion = 1;
+inline constexpr uint32 TerrainGrassMapKeyVersion = 2;
 
 // grass map의 생성 키를 만드는 입력이다(Docs/Design/Terrain 6.8.2절 "생성 키" — UE
 // ULandscapeComponent::ComputeGrassMapGenerationHash). 이 값들이 같으면 grass map도 같다.
@@ -24,13 +24,16 @@ inline constexpr uint32 TerrainGrassMapKeyVersion = 1;
 //
 // 사용 예:
 //   auto material = TerrainGrassMaterial::Read(gather, materialAsset);
-//   auto key = TerrainGrassMapKey({*component.EditData(), material.Value().hash});
+//   auto key = TerrainGrassMapKey({*component.EditData(), material.Value().hash, bakesHeight});
 //   if (key && key.Value() != component.EditData()->grass.key) { ... 다시 만든다 ... }
 struct TerrainGrassMapKeyInput {
     // 병합이 끝난 편집 소스다. 병합한 높이, 법선, weight를 읽는다.
     const TerrainComponentEditData& data;
     // component가 LOD 0에 그리는 머티리얼의 해시다(TerrainMaterial의 TerrainGrassMaterial).
     ContentHash material;
+    // 지형이 World Position Offset을 충돌에 굽는지다(TerrainProxy::
+    // bakeMaterialPositionOffsetIntoCollision — 4.7절). 함께 저장하는 충돌 map이 달라진다.
+    bool bakesHeight = false;
 };
 
 // 입력의 생성 키다. 칠하지 않은 layer와 모두 0인 layer는 같다. 오류: 구조가 어긋난 편집 소스는

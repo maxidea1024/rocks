@@ -1,9 +1,11 @@
 // 지형 component의 grass map을 그린다(머티리얼 셰이더 타입 TerrainGrassVertex·TerrainGrassPixel — Docs/Design/Renderer
-// 55.7절, UE LandscapeGrassWeight.usf). 머티리얼의 GrassWeight 출력과 WPO를 더한 높이를 정점마다 픽셀 하나에 쓴다.
+// 55.7절, UE LandscapeGrassWeight.usf·LandscapePhysicalMaterial.usf). 머티리얼의 GrassWeight 출력, 가장 큰
+// PhysicalMaterial 출력의 번호, WPO를 더한 높이를 정점마다 픽셀 하나에 쓴다.
 //
 // 대상은 RGBA8Unorm이고 너비는 정점 수 × pass 수, 높이는 정점 수다. pass 0은 높이의 위 byte, 아래 byte, weight 1, weight
-// 0이고 뒤 pass는 weight 넷씩이다. pass 하나가 인스턴스 하나이고, MeshDraw.instanceListOffset이 pass 수다(LOD를 읽지
-// 않으므로 비어 있는 칸이다). 정점 버퍼 없이 SV_VertexID / 3이 격자 정점이다.
+// 0이고 뒤 pass는 weight 넷씩이다. 물리 머티리얼 번호를 청했으면 마지막 pass의 R이 번호다(0은 없음). pass 하나가 인스턴스
+// 하나이고, MeshDraw.instanceListOffset이 pass 수와 번호를 청했다는 bit다(LOD를 읽지 않으므로 비어 있는 칸이다). 정점 버퍼
+// 없이 SV_VertexID / 3이 격자 정점이다.
 //
 // View는 지형을 위에서 내려다보는 직교 view다(시간 0). 경로를 가리지 않는 pass라 렌더 경로 조건은 둘 다 거짓이다.
 
@@ -16,6 +18,8 @@
 static const uint TerrainGrassMaxWeights = 32u;
 // 마지막 pass가 상한을 넘어 읽는 칸까지다.
 static const uint TerrainGrassWeightSlots = TerrainGrassMaxWeights + 4u;
+// MeshDraw.instanceListOffset에서 마지막 pass가 물리 머티리얼 번호라는 bit다(C++ RendererTerrainGrass.cpp와 같다).
+static const uint TerrainGrassNumberLayerBit = 0x80000000u;
 
 // 픽셀 (0, 0)의 가운데에서 잰 삼각형의 꼭짓점이다. 자기 픽셀의 가운데만 덮는다.
 static const float2 TerrainGrassCorners[3] = {float2(-0.5, -0.4), float2(0.5, -0.4), float2(0.0, 0.6)};
@@ -32,7 +36,9 @@ VertexInputAttributes TerrainGrassAttributes(TerrainRecord record, uint2 vertex)
 VertexInputVaryings TerrainGrassVertex(uint vertexId : SV_VertexID, uint layer : SV_InstanceID) {
     const TerrainRecord record = LoadTerrainRecord();
     const uint verts = uint(record.subsectionOffset.w) * uint(record.lod.x) + 1u;
-    const uint layerCount = max(MeshDraw.instanceListOffset, 1u);
+    const uint layerCount = max(MeshDraw.instanceListOffset & ~TerrainGrassNumberLayerBit, 1u);
+    const bool isNumberLayer =
+        (MeshDraw.instanceListOffset & TerrainGrassNumberLayerBit) != 0u && layer + 1u == layerCount;
     const uint index = vertexId / 3u;
     const uint2 vertex = uint2(index % verts, index / verts);
 
@@ -54,7 +60,7 @@ VertexInputVaryings TerrainGrassVertex(uint vertexId : SV_VertexID, uint layer :
         VertexInputGetVaryings(input, intermediates, result, intermediates.translatedWorldPosition,
                                float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.5, 1.0));
     varyings.tangentToWorld0 =
-        float4(clamp(round(height * 128.0) + 32768.0, 0.0, 65535.0), 0.0, 0.0, float(layer));
+        float4(clamp(round(height * 128.0) + 32768.0, 0.0, 65535.0), isNumberLayer ? 1.0 : 0.0, 0.0, float(layer));
     return varyings;
 }
 
@@ -163,8 +169,80 @@ void EvaluateTerrainGrassWeights(MaterialInputs inputs, out float weights[Terrai
 #endif
 }
 
+// weight가 지금까지의 가장 큰 값보다 크면 그 번호로 바꾼다. 같으면 앞의 번호가 남고, 0 이하와 NaN은 고르지 않는다.
+void TerrainPhysicalMaterialCandidate(float weight, uint candidate, inout float best, inout uint number) {
+    if (weight > best) {
+        best = weight;
+        number = candidate;
+    }
+}
+
+#define TERRAIN_PHYSICAL_WEIGHT(index)                                                                                 \
+    TerrainPhysicalMaterialCandidate(EvaluateMaterialCustomOutput_PhysicalMaterial##index(inputs).x, index##u + 1u,    \
+                                     best, number);
+
+// 가장 큰 PhysicalMaterial 출력의 번호 + 1이다. 모두 0 이하면 0이다(TerrainMaterial
+// MaxTerrainPhysicalMaterialOutputInputs = 16개까지).
+uint EvaluateTerrainPhysicalMaterial(MaterialInputs inputs) {
+    float best = 0.0;
+    uint number = 0u;
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_PHYSICAL_MATERIAL0)
+    TERRAIN_PHYSICAL_WEIGHT(0)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_PHYSICAL_MATERIAL1)
+    TERRAIN_PHYSICAL_WEIGHT(1)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_PHYSICAL_MATERIAL2)
+    TERRAIN_PHYSICAL_WEIGHT(2)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_PHYSICAL_MATERIAL3)
+    TERRAIN_PHYSICAL_WEIGHT(3)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_PHYSICAL_MATERIAL4)
+    TERRAIN_PHYSICAL_WEIGHT(4)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_PHYSICAL_MATERIAL5)
+    TERRAIN_PHYSICAL_WEIGHT(5)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_PHYSICAL_MATERIAL6)
+    TERRAIN_PHYSICAL_WEIGHT(6)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_PHYSICAL_MATERIAL7)
+    TERRAIN_PHYSICAL_WEIGHT(7)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_PHYSICAL_MATERIAL8)
+    TERRAIN_PHYSICAL_WEIGHT(8)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_PHYSICAL_MATERIAL9)
+    TERRAIN_PHYSICAL_WEIGHT(9)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_PHYSICAL_MATERIAL10)
+    TERRAIN_PHYSICAL_WEIGHT(10)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_PHYSICAL_MATERIAL11)
+    TERRAIN_PHYSICAL_WEIGHT(11)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_PHYSICAL_MATERIAL12)
+    TERRAIN_PHYSICAL_WEIGHT(12)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_PHYSICAL_MATERIAL13)
+    TERRAIN_PHYSICAL_WEIGHT(13)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_PHYSICAL_MATERIAL14)
+    TERRAIN_PHYSICAL_WEIGHT(14)
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_PHYSICAL_MATERIAL15)
+    TERRAIN_PHYSICAL_WEIGHT(15)
+#endif
+    return number;
+}
+
 float4 TerrainGrassPixel(VertexInputVaryings varyings) : SV_Target0 {
     const MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, true);
+    if (varyings.tangentToWorld0.y > 0.5) {
+        return float4(float(EvaluateTerrainPhysicalMaterial(inputs)) / 255.0, 0.0, 0.0, 0.0);
+    }
+
     float weights[TerrainGrassWeightSlots];
     EvaluateTerrainGrassWeights(inputs, weights);
 

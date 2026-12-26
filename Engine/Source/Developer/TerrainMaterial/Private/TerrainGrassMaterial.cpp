@@ -1,4 +1,4 @@
-// 지형 머티리얼의 grass 이름과 해시 읽기(Docs/Design/Terrain 6.8.2절).
+// 지형 머티리얼의 grass 이름, 물리 머티리얼과 해시 읽기(Docs/Design/Terrain 6.8.2절·4.7절).
 #include "TerrainGatheredMaterial.h"
 #include "TerrainGrassMaterialHash.h"
 #include "TerrainMaterialGraphs.h"
@@ -18,8 +18,11 @@
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <Object/ObjectRegistry.h>
+#include <Terrain/Components/TerrainCollisionData.h>
 #include <TerrainMaterial/Nodes/TerrainGrassInput.generated.h>
 #include <TerrainMaterial/Nodes/TerrainGrassOutputProperties.generated.h>
+#include <TerrainMaterial/Nodes/TerrainPhysicalMaterialInput.generated.h>
+#include <TerrainMaterial/Nodes/TerrainPhysicalMaterialOutputProperties.generated.h>
 #include <TerrainMaterial/TerrainGrassMaterial.h>
 #include <TerrainMaterial/TerrainMaterialNodes.h>
 
@@ -27,8 +30,11 @@ namespace rocks {
 
 namespace {
 
-// 읽을 수 없는 노드는 grass가 없는 것과 같다. 번역이 그 노드를 진단한다.
-Result<void> SkipGrassNode(ErrorCode error) noexcept {
+// 충돌 데이터는 번역이 허용하는 수만큼 담는다.
+static_assert(MaxTerrainPhysicalMaterialOutputInputs == TerrainCollisionMaxOutputMaterials);
+
+// 읽을 수 없는 노드는 없는 것과 같다. 번역이 그 노드를 진단한다.
+Result<void> SkipOutputNode(ErrorCode error) noexcept {
     return error == ErrorCode::OutOfMemory ? Result<void>::Failure(error) : Result<void>::Success();
 }
 
@@ -36,7 +42,7 @@ Result<void> AddGrassInput(nodegraph::NodePropertyReader& input, uint32 index,
                            Array<TerrainGrassMaterialOutput>& out) noexcept {
     auto name = input.ReadText("name");
     if (!name) {
-        return SkipGrassNode(name.Error());
+        return SkipOutputNode(name.Error());
     }
 
     // 빈 이름과 None은 이름이 없는 입력이다.
@@ -76,19 +82,19 @@ Result<void> ReadGrassNode(const nodegraph::GraphNode& node,
         nodegraph::NodePropertyReader::Open(TerrainAllocator(), node.properties.bytes.View(),
                                             GeneratedType<TerrainGrassOutputProperties>::Schema());
     if (!properties) {
-        return SkipGrassNode(properties.Error());
+        return SkipOutputNode(properties.Error());
     }
 
     auto inputs = properties.Value().OpenStructArray("grassTypes",
                                                      GeneratedType<TerrainGrassInput>::Schema());
     if (!inputs) {
-        return SkipGrassNode(inputs.Error());
+        return SkipOutputNode(inputs.Error());
     }
 
     for (usize index = 0; index < inputs.Value().Count(); ++index) {
         auto input = inputs.Value().Element(index);
         auto added = input ? AddGrassInput(input.Value(), static_cast<uint32>(index), out)
-                           : SkipGrassNode(input.Error());
+                           : SkipOutputNode(input.Error());
         if (!added) {
             return added;
         }
@@ -97,8 +103,56 @@ Result<void> ReadGrassNode(const nodegraph::GraphNode& node,
     return Result<void>::Success();
 }
 
-const nodegraph::GraphNode* FindGrassNode(const nodegraph::GraphDocument& document,
-                                          Name type) noexcept {
+// 노드의 물리 머티리얼을 차례대로 out에 더한다. 쓸 수 없는 노드면 out이 비어 있다.
+Result<void> ReadPhysicalMaterialNode(const nodegraph::GraphNode& node,
+                                      Array<AssetId>& out) noexcept {
+    auto properties = nodegraph::NodePropertyReader::Open(
+        TerrainAllocator(), node.properties.bytes.View(),
+        GeneratedType<TerrainPhysicalMaterialOutputProperties>::Schema());
+    if (!properties) {
+        return SkipOutputNode(properties.Error());
+    }
+
+    auto inputs = properties.Value().OpenStructArray(
+        "inputs", GeneratedType<TerrainPhysicalMaterialInput>::Schema());
+    if (!inputs) {
+        return SkipOutputNode(inputs.Error());
+    }
+
+    // 상한을 넘은 노드는 번역이 거부한다.
+    if (inputs.Value().Count() > MaxTerrainPhysicalMaterialOutputInputs) {
+        return Result<void>::Success();
+    }
+
+    bool hasMaterial = false;
+    for (usize index = 0; index < inputs.Value().Count(); ++index) {
+        auto input = inputs.Value().Element(index);
+        auto reference = input ? input.Value().OpenStruct(
+                                     "physicalMaterial",
+                                     GeneratedType<material::MaterialAssetReference>::Schema())
+                               : Result<nodegraph::NodePropertyReader>::Failure(input.Error());
+        auto id = reference ? reference.Value().ReadGuid("assetId", Guid{})
+                            : Result<Guid>::Failure(reference.Error());
+        if (!id && id.Error() == ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(id.Error());
+        }
+
+        const AssetId material = id ? AssetId{id.Value()} : AssetId{};
+        hasMaterial = hasMaterial || !material.IsNull();
+        if (auto added = out.TryPushBack(material); !added) {
+            return added;
+        }
+    }
+
+    if (!hasMaterial) {
+        out.Clear();
+    }
+
+    return Result<void>::Success();
+}
+
+const nodegraph::GraphNode* FindNodeOfType(const nodegraph::GraphDocument& document,
+                                           Name type) noexcept {
     for (const nodegraph::Graph& graph : document.graphs) {
         for (const nodegraph::GraphNode& node : graph.nodes) {
             if (node.type == type && node.enableState != nodegraph::NodeEnableState::Disabled) {
@@ -146,22 +200,23 @@ Result<bool> ReachesRootMaterial(const MaterialCookGatherContext& context,
     return Result<bool>::Success(true);
 }
 
-// 번역이 이 머티리얼의 출력으로 보는 GrassOutput 노드를 찾는다: 루트 그래프와 거기서 부르는 함수의
-// 그래프다. 번역이 부르지 않는 함수는 보지 않는다: 꺼진 노드의 것, 숨긴 머티리얼 layer의 것,
+// 번역이 이 머티리얼의 출력으로 보는 노드(종류마다 하나)를 찾는다: 루트 그래프와 거기서 부르는
+// 함수의 그래프다. 번역이 부르지 않는 함수는 보지 않는다: 꺼진 노드의 것, 숨긴 머티리얼 layer의 것,
 // 맨 아래 layer의 혼합, 고를 수 있는 layer의 목록. MaterialSample로 닿는 머티리얼의 출력은 이
-// 머티리얼의 것이 아니다. 번역은 이 노드를 하나만 받으므로 처음 찾은 것이 그것이다.
-class GrassNodeFinder final {
+// 머티리얼의 것이 아니다. 번역은 종류마다 노드를 하나만 받으므로 처음 찾은 것이 그것이다.
+class TerrainOutputNodeFinder final {
 public:
-    GrassNodeFinder(const MaterialCookGatherContext& context,
-                    const TerrainGatheredMaterial& gathered) noexcept
+    TerrainOutputNodeFinder(const MaterialCookGatherContext& context,
+                            const TerrainGatheredMaterial& gathered) noexcept
         : context_(context), gathered_(gathered), functions_(TerrainAllocator()) {
     }
 
-    // 없으면 null이다. 오류: 할당 실패.
-    Result<const nodegraph::GraphNode*> Find() noexcept {
+    // 종류가 nodeType인 노드다. 없으면 null이다. 오류: 할당 실패.
+    Result<const nodegraph::GraphNode*> Find(StringView nodeType) noexcept {
         using Found = Result<const nodegraph::GraphNode*>;
+        functions_.Clear();
         const NamePool& names = *context_.registry->Names();
-        const auto type = names.TryFind(TerrainGrassOutputNodeType);
+        const auto type = names.TryFind(nodeType);
         if (!type) {
             // 없는 이름의 노드는 없다.
             return type.Error() == ErrorCode::NotFound ? Found::Success(nullptr)
@@ -169,7 +224,7 @@ public:
         }
 
         const nodegraph::GraphDocument& root = gathered_.root->graph;
-        const nodegraph::GraphNode* node = FindGrassNode(root, type.Value());
+        const nodegraph::GraphNode* node = FindNodeOfType(root, type.Value());
         if (node != nullptr) {
             return Found::Success(node);
         }
@@ -186,7 +241,7 @@ public:
                 continue;
             }
 
-            node = FindGrassNode(*function->document, type.Value());
+            node = FindNodeOfType(*function->document, type.Value());
             if (node != nullptr) {
                 return Found::Success(node);
             }
@@ -226,7 +281,7 @@ private:
                 auto isLayers = ReadMaterialLayerNode(*context_.registry->Names(), node, defaults);
                 if (!isLayers) {
                     // 읽을 수 없는 노드는 번역이 진단한다.
-                    if (auto skipped = SkipGrassNode(isLayers.Error()); !skipped) {
+                    if (auto skipped = SkipOutputNode(isLayers.Error()); !skipped) {
                         return skipped;
                     }
 
@@ -328,13 +383,26 @@ Result<TerrainGrassMaterial> TerrainGrassMaterial::Read(const MaterialCookGather
         }
 
         result.hash = hash.Value();
-        auto node = GrassNodeFinder(context, gathered).Find();
-        if (!node) {
-            return Result<void>::Failure(node.Error());
+        TerrainOutputNodeFinder finder(context, gathered);
+        auto grass = finder.Find(TerrainGrassOutputNodeType);
+        if (!grass) {
+            return Result<void>::Failure(grass.Error());
         }
 
-        return node.Value() != nullptr ? ReadGrassNode(*node.Value(), result.outputs)
-                                       : Result<void>::Success();
+        if (grass.Value() != nullptr) {
+            if (auto done = ReadGrassNode(*grass.Value(), result.outputs); !done) {
+                return done;
+            }
+        }
+
+        auto physical = finder.Find(TerrainPhysicalMaterialOutputNodeType);
+        if (!physical) {
+            return Result<void>::Failure(physical.Error());
+        }
+
+        return physical.Value() != nullptr
+                   ? ReadPhysicalMaterialNode(*physical.Value(), result.physicalMaterials)
+                   : Result<void>::Success();
     };
     if (auto done =
             WithTerrainMaterial(context, material, TerrainMaterialVisitor::CreateLambda(read));

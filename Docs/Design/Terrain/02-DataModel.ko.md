@@ -104,16 +104,16 @@ UE는 편집 데이터도 GPU 텍스처 객체(`UTexture2D` 하위 객체)로 �
 
 weight alpha 평면은 height alpha와 같은 `uint16`(상위 14 bit alpha·하위 2 bit 마커 — UE `PackWeightAlpha`·`UnpackWeightAlpha`, `LandscapeCommon.ush:79–93`)이다. 정점 순서는 행 우선(y 바깥, x 안)이다.
 
-**byte 형식(판 5).** 모두 little-endian이고 V = (CSQ + 1)²다.
+**byte 형식(판 6).** 모두 little-endian이고 V = (CSQ + 1)²다.
 
-1. 헤더: 마커 `"TNED"`(4 byte), 판 `uint16` = 5, 남은 병합 `uint16`(`TerrainMergeKind` 마커 — 0이면 아래 3의 병합 결과가 1–2의 편집 소스와 맞는다. 개정 209), CSQ `int32`(`TerrainSizing`이 허용하는 component 크기).
+1. 헤더: 마커 `"TNED"`(4 byte), 판 `uint16` = 6, 남은 병합 `uint16`(`TerrainMergeKind` 마커 — 0이면 아래 3의 병합 결과가 1–2의 편집 소스와 맞는다. 개정 209), CSQ `int32`(`TerrainSizing`이 허용하는 component 크기).
 2. edit layer 수 `uint32`, layer마다: `layerGuid`(`high`·`low` `uint64`), 마커 `uint8`(bit 0 = height alpha 있음), heights `uint16 × V`, (있으면) heightAlpha `uint16 × V`, 칠 layer 수 `uint32`, 칠 layer마다: `layerInfo`(`AssetId` — `uint64` 둘), 마커 `uint8`(bit 0 = alpha 있음), weights `uint8 × V`, (있으면) alpha `uint16 × V`.
 3. 병합 결과: heights `uint16 × V`, 법선 X 평면 `uint8 × V`, 법선 Y 평면 `uint8 × V`, 칠 layer 수 `uint32`, 칠 layer마다 `layerInfo`와 weights `uint8 × V`.
 4. 이웃 가장자리: 있음 마커 `uint8`(bit i = 방향 i), 있는 방향마다 소스 지형 GUID(`high`·`low` `uint64`, 판 3부터 — 앞 판은 null로 읽는다)와 높이. 방향 순서는 (−1, −1)·(0, −1)·(+1, −1)·(−1, 0)·(+1, 0)·(−1, +1)·(0, +1)·(+1, +1)이고, 변 방향은 경계 바깥 한 줄 `uint16 × (CSQ + 1)`(x 또는 y 증가 순), 모서리 방향은 `uint16` 하나다.
-5. grass map(판 4부터 — 앞 판은 없음으로 읽는다): 있음 `uint8`(0이나 1), 있으면 생성 키 32 byte, 자리의 해시 32 byte, byte 수 `uint32`, grass map byte(6.8.2절 `TerrainGrassMapFormat`).
+5. grass map(판 4부터 — 앞 판은 없음으로 읽는다): 있음 `uint8`(0이나 1), 있으면 생성 키 32 byte, 자리의 해시 32 byte, byte 수 `uint32`, grass map byte(6.8.2절 `TerrainGrassMapFormat`), 충돌 map의 byte 수 `uint32`(판 6부터 — 앞 판은 없음으로 읽는다, 4.7.3절)와 그 byte. 충돌 map은 0 byte이거나, 마커 `uint8`(bit 0 = 높이 차이, bit 1 = 번호, 적어도 하나), (있으면) 높이 차이 `int16 × V`, (있으면) 물리 머티리얼 수 `uint32`와 `AssetId`들, 번호 `uint8 × V`다.
 6. 적용한 패치(판 5부터 — 앞 판은 없음으로 읽는다, 15.7절): 행 수 `uint32`, 행마다 `key`, `layer`, `level`, `levelInstance`(GUID 넷), 마커 `uint8`(bit 0 = `missing`), `heightState`와 `weightState`(32 byte씩). 행은 (`key`, `level`, `levelInstance`) 순서이고 겹치지 않는다. 순서가 어긋나거나 빈 행은 `CorruptData`다.
 
-읽기 오류: 마커 다름·잘림·남는 byte·판 0·null `layerGuid` 또는 null `layerInfo`·같은 `layerGuid` 두 번·같은 layer 안 또는 병합 결과 안 같은 `layerInfo` 두 번·알 수 없는 마커 bit·허용 밖 CSQ는 `CorruptData`, 판이 이 코드보다 새로우면 `Unsupported`다. 줄이 없는 방향의 소스 GUID는 null이어야 한다(`Validate`). 알 수 없는 남은 병합 마커도 `CorruptData`다. 안의 grass map만 읽을 수 없거나 크기가 다르면 없음으로 읽고 Warning을 남긴다: 다시 만들 수 있는 값이 손으로 만든 높이와 weight를 막지 않는다. 다른 layer끼리 같은 `layerInfo`는 정상이다. 겹침 검사는 정렬로 해서 항목 수 n에 O(n log n)이다(손상된 bulk의 큰 n이 시간을 끌지 않게).
+읽기 오류: 마커 다름·잘림·남는 byte·판 0·null `layerGuid` 또는 null `layerInfo`·같은 `layerGuid` 두 번·같은 layer 안 또는 병합 결과 안 같은 `layerInfo` 두 번·알 수 없는 마커 bit·허용 밖 CSQ는 `CorruptData`, 판이 이 코드보다 새로우면 `Unsupported`다. 줄이 없는 방향의 소스 GUID는 null이어야 한다(`Validate`). 알 수 없는 남은 병합 마커도 `CorruptData`다. 안의 grass map이나 충돌 map만 읽을 수 없거나 크기가 다르면 둘 다 없음으로 읽고 Warning을 남긴다: 다시 만들 수 있는 값이 손으로 만든 높이와 weight를 막지 않는다. 다른 layer끼리 같은 `layerInfo`는 정상이다. 겹침 검사는 정렬로 해서 항목 수 n에 O(n log n)이다(손상된 bulk의 큰 n이 시간을 끌지 않게).
 
 `TerrainComponent`의 리플렉션 필드(런타임에도 있음):
 
@@ -206,6 +206,7 @@ UE 공유 속성 중 들이는 것(근거 `LandscapeProxy.h` 줄 번호, 기본�
 | `generateOverlapEvents` | (864) | 덮어쓰기 가능 | 끔 |
 | `usedForNavigation`·`fillCollisionUnderTerrainForNavmesh` | (933·937) | 덮어쓰기 가능 | 켬·끔 |
 | `maxPaintedLayersPerComponent` | (948, 에디터 전용) | 덮어쓰기 가능 | 0 |
+| `bakeMaterialPositionOffsetIntoCollision` | `bBakeMaterialPositionOffsetIntoCollision`(869). Rocks는 에디터 전용: 에디터와 쿠킹만 읽는다(4.7절) | 상속 | 끔 |
 | `grassTypeOverrides` | `GrassTypesOverrides`(842) | 덮어쓰기 가능 | 비움 |
 | `streamingDistanceMultiplier` | (599) | 덮어쓰기 가능 | 1 |
 | `stripPhysicsWhenCookedClient/Server` | (986–998) | 덮어쓰기 가능 | 끔 |

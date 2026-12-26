@@ -454,6 +454,8 @@ TEST(Terrain_GrassMapStoredWithEditData) {
     REQUIRE(resized.TryAppend(otherMap.View()));
     resized[mapStart - 4] = static_cast<uint8>(otherMap.Size());
     resized[mapStart - 3] = static_cast<uint8>(otherMap.Size() >> 8);
+    // 충돌 map의 byte 수(0)와 패치 수(0)다.
+    REQUIRE(resized.TryResize(resized.Size() + 2 * PatchCountSize));
     auto mismatched = TerrainEditDataFormat::TryRead(resized.View());
     REQUIRE(mismatched);
     CHECK(!mismatched.Value().grass.map && logs.Warnings() == 2);
@@ -468,6 +470,14 @@ TEST(Terrain_GrassMapKeyFollowsInputs) {
     CHECK(!(base == ContentHash{}));
     CHECK(GrassKeyOf(data) == base);
     CHECK(!(GrassKeyOf(data, 2) == base));
+
+    // 머티리얼이 옮긴 높이를 충돌에 굽는지만 달라도 다시 만든다.
+    TerrainGrassMapKeyInput baked{data, ContentHash{}};
+    auto unbakedKey = TerrainGrassMapKey(baked);
+    baked.bakesHeight = true;
+    auto bakedKey = TerrainGrassMapKey(baked);
+    REQUIRE(unbakedKey && bakedKey);
+    CHECK(!(unbakedKey.Value() == bakedKey.Value()));
 
     data.merged.normalX[3] ^= 9;
     const ContentHash turnedX = GrassKeyOf(data);

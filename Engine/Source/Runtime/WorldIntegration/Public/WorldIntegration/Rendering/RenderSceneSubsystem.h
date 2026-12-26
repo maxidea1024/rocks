@@ -272,7 +272,8 @@ public:
     Result<void> SetEditorDisplay(SlotHandle component, Span<const SceneMaterialRef> baseMaterials,
                                   Span<const SceneTerrainOverlay> overlays) noexcept override;
     void RemoveComponent(SlotHandle component) noexcept override;
-    Result<uint32> RequestGrassMap(SlotHandle component, uint32 weightCount) noexcept override;
+    Result<uint32> RequestGrassMap(SlotHandle component,
+                                   const SceneTerrainGrassMapRequest& wanted) noexcept override;
     void CancelGrassMap(uint32 request) noexcept override;
     bool TakeGrassMap(SceneTerrainGrassMap& out) noexcept override;
     // 장면에 들어온 지형 component 수(보내기 전 포함)와 살아 있는 삽입 텍스처 수다.

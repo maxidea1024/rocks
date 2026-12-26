@@ -14,6 +14,8 @@
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Transform.h>
 #include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
+#include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Object/CookedLevelData.h>
 #include <Object/NativeEditData.h>
 #include <Physics/PhysicsWorldSubsystem.h>
@@ -25,12 +27,14 @@
 #include <Terrain/Components/TerrainCollisionComponent.generated.h>
 #include <Terrain/Components/TerrainCollisionData.h>
 #include <Terrain/Components/TerrainCookedCollisionData.h>
+#include <Terrain/Edit/TerrainCollisionMap.h>
 #include <Terrain/Layers/TerrainLayerInfo.generated.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/TerrainModule.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainTools/Collision/TerrainCollisionBuild.h>
 #include <TerrainTools/Cook/TerrainCollisionDataCooker.h>
+#include <TerrainTools/RenderData/TerrainRenderData.h>
 #include <TerrainTools/World/TerrainPackageLayers.h>
 #include <TestSupport/Test.h>
 #include <World/Physics/BodyGeometry.h>
@@ -66,6 +70,8 @@ constexpr double CookRootScale = 100.0;
 constexpr int32 CookUnitsPerQuad = 128;
 constexpr double CookTraceTop = 5000.0;
 constexpr double CookTolerance = 0.01;
+// 물리의 float 접점과 double 기대값의 허용 오차다(cm).
+constexpr double CookTraceTolerance = 0.05;
 // componentLayerInfos의 번호다.
 constexpr uint8 CookGrassLayer = 0;
 constexpr uint8 CookHoleLayer = 1;
@@ -73,6 +79,7 @@ constexpr uint8 CookRockLayer = 2;
 constexpr IntVec2 CookGrassCell{1, 1};
 constexpr IntVec2 CookHoleCell{3, 3};
 constexpr IntVec2 CookUnpaintedCell{5, 5};
+constexpr IntVec2 CookNumberedCell{2, 1};
 // 헤더의 판 번호 자리다.
 constexpr usize CookVersionOffset = 4;
 
@@ -116,6 +123,26 @@ TerrainCollisionData CookStoredData() noexcept {
     (void)data.cellMaterials.TryResize(cells);
     (void)data.materials.TryPushBack(BodyMaterial{});
     return data;
+}
+
+// 저장된 데이터에 머티리얼 출력의 번호를 더한다. Grass 칸 하나는 Ice, 구멍은 구멍 그대로, 칸
+// CookNumberedCell은 비운 출력, 나머지는 0이다.
+void CookAddOutputs(TerrainCollisionData& data) noexcept {
+    CHECK(data.outputMaterials.TryPushBack(FixedId(CookIceId)));
+    CHECK(data.outputMaterials.TryPushBack(AssetId{}));
+    CHECK(data.outputNumbers.TryResize(data.heights.Size()));
+    CHECK(data.simpleOutputNumbers.TryResize(data.simpleHeights.Size()));
+    const auto vertex = [](IntVec2 cell) noexcept {
+        return static_cast<usize>(cell.y * (CookQuads + 1) + cell.x);
+    };
+    data.outputNumbers[vertex(CookGrassCell)] = 1;
+    data.outputNumbers[vertex(CookHoleCell)] = 1;
+    data.outputNumbers[vertex(CookNumberedCell)] = 2;
+    for (uint8& number : data.simpleOutputNumbers) {
+        number = 1;
+    }
+
+    data.mapHash.bytes[0] = 1;
 }
 
 // 쿠킹 실행기의 의존 열기다.
@@ -246,7 +273,11 @@ struct CookScene {
 
     // 에디터의 병합 처리처럼 지금의 에셋으로 칸 재질을 정해 component에 넣는다.
     Result<void> Merge(const AssetId& defaultMaterial = AssetId{}) noexcept {
-        TerrainCollisionData data = CookStoredData();
+        return MergeData(CookStoredData(), defaultMaterial);
+    }
+
+    Result<void> MergeData(TerrainCollisionData&& data,
+                           const AssetId& defaultMaterial = AssetId{}) noexcept {
         TerrainPackageLayers layers(assets.set, *GetWorld().Objects().Names());
         if (auto built = TerrainCollisionBuild::RebuildMaterials(data, defaultMaterial, layers);
             !built) {
@@ -572,6 +603,155 @@ TEST(TerrainTools_CookedCollisionFollowsMaterials) {
     REQUIRE(scene.GetWorld().Shutdown());
 }
 
+// 머티리얼 출력이 정한 물리 재질도 지금 에셋을 따른다. 쿠킹한 데이터에는 번호가 남지 않는다.
+TEST(TerrainTools_CookedCollisionFollowsMaterialOutputs) {
+    AssetEnv env;
+    Sources sources(env.allocator);
+    REQUIRE(CookEnvironment(env, sources));
+    CookScene scene(env, sources);
+    REQUIRE(scene.ready);
+    TerrainCollisionData stored = CookStoredData();
+    CookAddOutputs(stored);
+    REQUIRE(scene.MergeData(Move(stored)));
+    CHECK(scene.FrictionAt(CookGrassCell) == CookIceFriction);
+    CHECK(scene.FrictionAt(CookHoleCell) == -1.0);
+    // 번호가 0이면 칠한 Grass의 Stone이 아니라 기본 재질이다.
+    CHECK(scene.MaterialAt(CookNumberedCell) == Optional<AssetId>(AssetId{}));
+    CHECK(scene.MaterialAt(IntVec2(0, 0)) == Optional<AssetId>(AssetId{}));
+    const CookProbe editor = CookProbeCell(scene, CookGrassCell.x, CookGrassCell.y);
+    CHECK(editor.hit[0] && editor.material[0] == FixedId(CookIceId));
+    CHECK(editor.hit[1] && editor.material[1] == FixedId(CookIceId));
+
+    const LevelComponentCookInput input = scene.Input();
+    auto original = scene.Key(input);
+    REQUIRE(original);
+    REQUIRE(scene.SaveFriction(CookIceId, CookStoneNewFriction));
+    auto changed = scene.Key(input);
+    REQUIRE(changed);
+    CHECK(changed.Value() != original.Value());
+
+    // 출력의 물리 재질을 읽으므로 기본 재질이 없어도 에셋을 열어야 한다.
+    Array<uint8> cooked(TerrainAllocator());
+    REQUIRE(scene.Cook(input, cooked));
+    CHECK(scene.warnings.IsEmpty());
+    auto parsed = TerrainCookedCollisionData::TryRead(cooked.View());
+    REQUIRE(parsed);
+    CHECK(parsed.Value().values.outputMaterials.IsEmpty() &&
+          parsed.Value().values.outputNumbers.IsEmpty() &&
+          parsed.Value().values.simpleOutputNumbers.IsEmpty());
+    CHECK(parsed.Value().values.mapHash == ContentHash{});
+    REQUIRE(scene.Read(cooked.View()));
+    CHECK(scene.FrictionAt(CookGrassCell) == CookStoneNewFriction);
+    CHECK(CookSameProbe(CookProbeCell(scene, CookGrassCell.x, CookGrassCell.y), editor));
+    REQUIRE(scene.GetWorld().Shutdown());
+}
+
+// 머티리얼의 값으로 만든 충돌에 쏜 trace는 옮긴 높이와 출력의 물리 재질을 준다(4.7.4절).
+TEST(TerrainTools_CollisionTraceSeesTheMaterialMap) {
+    AssetEnv env;
+    Sources sources(env.allocator);
+    REQUIRE(CookEnvironment(env, sources));
+    CookScene scene(env, sources);
+    REQUIRE(scene.ready);
+    auto texels = TerrainComponentTexels::Create(CookQuads, 1);
+    REQUIRE(texels);
+    const usize vertices = texels.Value().VertexCount();
+    Array<uint16> heights(TerrainAllocator());
+    Array<uint8> normals(TerrainAllocator());
+    Array<uint8> chain(TerrainAllocator());
+    Array<int16> offsets(TerrainAllocator());
+    Array<uint8> numbers(TerrainAllocator());
+    Array<AssetId> materials(TerrainAllocator());
+    REQUIRE(heights.TryResize(vertices) && normals.TryResize(vertices) &&
+            chain.TryResize(texels.Value().MipChainByteSize()) && offsets.TryResize(vertices) &&
+            numbers.TryResize(vertices) && materials.TryPushBack(FixedId(CookIceId)));
+    // 정점 x마다 한 칸 높이씩 오르는 경사다. 앞의 세 줄만 Ice다.
+    constexpr usize IceRows = 3;
+    for (usize vertex = 0; vertex < vertices; ++vertex) {
+        const usize x = vertex % (CookQuads + 1);
+        heights[vertex] = HeightfieldZeroHeight;
+        offsets[vertex] = static_cast<int16>(x * CookUnitsPerQuad);
+        numbers[vertex] = vertex / (CookQuads + 1) < IceRows ? 1 : 0;
+    }
+
+    REQUIRE(TerrainRenderData::BuildHeightmapMips(texels.Value(), heights.View(), normals.View(),
+                                                  normals.View(), chain.View()));
+    auto map =
+        TerrainCollisionMap::TryCreate(CookQuads, Move(offsets), Move(numbers), Move(materials));
+    REQUIRE(map && map.Value());
+    TerrainCollisionBuildInput input;
+    input.texels = texels.Value();
+    input.heightmapMipChain = chain.View();
+    input.cachedLocalBox = Box<double>(Vec3d(0.0, 0.0, -1.0), Vec3d(CookQuads, CookQuads, 1.0));
+    input.map = map.Value().Get();
+    TerrainCollisionData data(TerrainAllocator());
+    TerrainPackageLayers layers(scene.assets.set, *scene.GetWorld().Objects().Names());
+    REQUIRE(TerrainCollisionBuild::Build(input, layers, data));
+    REQUIRE(scene.GetWorld().With<TerrainCollisionComponent>(
+        scene.component, [&](TerrainCollisionComponent& value) noexcept {
+            return value.SetCollisionData(Move(data));
+        }));
+    for (int32 y = 0; y < CookQuads; ++y) {
+        for (int32 x = 0; x < CookQuads; ++x) {
+            const CookProbe probe = CookProbeCell(scene, x, y);
+            // CookProbeCell은 칸의 0.4 자리를 본다.
+            CHECK(probe.hit[0] &&
+                  math::Abs(probe.z[0] - (x + 0.4) * CookRootScale) <= CookTraceTolerance);
+            CHECK(probe.material[0] ==
+                  (y < static_cast<int32>(IceRows) ? FixedId(CookIceId) : AssetId{}));
+        }
+    }
+
+    REQUIRE(scene.GetWorld().Shutdown());
+}
+
+// 이 레벨을 굽는 바깥 레벨의 키는 안쪽 레벨이 쓰는 물리 재질과 layer info의 수정을 따른다. 지형이
+// 없는 레벨은 쓰는 것이 없다.
+TEST(TerrainTools_CookedCollisionEmbeddedKeyFollowsMaterials) {
+    AssetEnv env;
+    Sources sources(env.allocator);
+    REQUIRE(CookEnvironment(env, sources));
+    CookScene scene(env, sources);
+    REQUIRE(scene.ready);
+    AssetIndexEntry level(env.allocator);
+    for (const uint64 id : {CookGrassId, CookIceId, CookMissingId}) {
+        REQUIRE(level.dependencies.TryPushBack(
+            PackageDependencyEntry{FixedId(id), PackageDependencyKind::Soft, TypeId{}, false}));
+    }
+
+    const auto keyOf = [&]() noexcept {
+        Array<uint8> buffer(TerrainAllocator());
+        NuggetKeyWriter writer(buffer);
+        CHECK(scene.cooker.WriteEmbeddedLevelKey(writer, level, scene.assets.project.index));
+        auto key = writer.Finish();
+        CHECK(key);
+        return key ? key.Value() : ContentHash{};
+    };
+    const ContentHash plain = keyOf();
+    REQUIRE(scene.SaveFriction(CookIceId, CookIceFriction * 2.0f));
+    CHECK(keyOf() == plain);
+
+    constexpr usize TypeTextBytes = 36;
+    char storage[TypeTextBytes];
+    FixedStringBuilder text{Span<char>(storage)};
+    REQUIRE(text.TryAppendFormat("{}", GeneratedType<TerrainCollisionComponent>::Id()));
+    PackageTag tag(env.allocator);
+    REQUIRE(tag.key.TryAssign(LevelBodyTypeTagKey) && tag.value.TryAssign(text.View()) &&
+            level.tags.TryPushBack(Move(tag)));
+    const ContentHash first = keyOf();
+    CHECK(first != plain && keyOf() == first);
+    REQUIRE(scene.SaveFriction(CookIceId, CookIceFriction));
+    const ContentHash second = keyOf();
+    CHECK(second != first);
+    // layer info가 쓰는 물리 재질이다.
+    REQUIRE(scene.SaveFriction(CookStoneId, CookStoneNewFriction));
+    const ContentHash third = keyOf();
+    CHECK(third != second);
+    REQUIRE(scene.SaveGrassMaterial(CookIceId));
+    CHECK(keyOf() != third);
+    REQUIRE(scene.GetWorld().Shutdown());
+}
+
 // 없는 물리 재질은 에디터처럼 엔진 기본 재질로 두고 알린다. 나머지는 실패한다: 있는데 읽지 못한
 // 물리 재질, 충돌 데이터 없는 저장, 에셋을 열 수 없는 실행기, 없는 layer info, 손상되거나 새 판인
 // byte.
@@ -690,7 +870,22 @@ TEST(TerrainTools_CookedCollisionFormat) {
     REQUIRE(cooked.TryPushBack(uint8{0}));
     CHECK(error(cooked.View()) == ErrorCode::CorruptData);
 
-    // 형상 없는 값과 우세 layer가 남은 값은 쓰지 않는다.
+    // 번호, 충돌 map의 해시, 우세 layer가 남은 값과 형상 없는 값은 쓰지 않는다.
+    TerrainCollisionData& values = read.Value().values;
+    again.Clear();
+    values.mapHash.bytes[0] = 1;
+    CHECK(read.Value().TryWrite(again).Error() == ErrorCode::InvalidArgument);
+    values.mapHash = ContentHash{};
+    REQUIRE(read.Value().TryWrite(again));
+    REQUIRE(values.outputMaterials.TryPushBack(FixedId(CookIceId)) &&
+            values.outputNumbers.TryResize(values.heights.Size()) &&
+            values.simpleOutputNumbers.TryResize(values.simpleHeights.Size()));
+    REQUIRE(values.Validate());
+    again.Clear();
+    CHECK(read.Value().TryWrite(again).Error() == ErrorCode::InvalidArgument);
+    values.outputMaterials.Clear();
+    values.outputNumbers.Clear();
+    values.simpleOutputNumbers.Clear();
     read.Value().simpleShape.Reset();
     again.Clear();
     CHECK(read.Value().TryWrite(again).Error() == ErrorCode::InvalidArgument && again.IsEmpty());

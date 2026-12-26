@@ -6,6 +6,7 @@
 
 #include <Core/Hash/ContentHash.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Terrain/Edit/TerrainCollisionMap.h>
 #include <Terrain/Grass/TerrainGrassMap.h>
 
 namespace rocks {
@@ -20,6 +21,15 @@ struct TerrainStoredGrassMap {
     ContentHash key;
     ContentHash placement;
     SharedPtr<const TerrainGrassMap> map;
+    // 같은 그림에서 나온, 충돌을 바꾸는 값이다(4.7절). map이 null이면 null이다. 머티리얼이 충돌을
+    // 바꾸지 않아도 null이다.
+    SharedPtr<const TerrainCollisionMap> collision;
+
+    // 충돌 데이터가 이 값으로 만들어졌는지 견줄 해시다(TerrainCollisionData::mapHash). 바꾸는 값이
+    // 없으면 0이다.
+    ContentHash CollisionHash() const noexcept {
+        return collision ? collision->Hash() : ContentHash{};
+    }
 };
 
 } // namespace rocks

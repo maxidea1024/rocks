@@ -28,6 +28,8 @@
 #include <TerrainMaterial/Nodes/TerrainGrassInput.generated.h>
 #include <TerrainMaterial/Nodes/TerrainGrassOutputProperties.generated.h>
 #include <TerrainMaterial/Nodes/TerrainLayerWeightProperties.generated.h>
+#include <TerrainMaterial/Nodes/TerrainPhysicalMaterialInput.generated.h>
+#include <TerrainMaterial/Nodes/TerrainPhysicalMaterialOutputProperties.generated.h>
 #include <TerrainMaterial/TerrainGrassMaterial.h>
 #include <TerrainMaterial/TerrainMaterialNodes.h>
 #include <World/World.h>
@@ -149,6 +151,16 @@ struct GrassAssets {
                AddNode(graph, TerrainGrassOutputNodeType, properties);
     }
 
+    // 어디에서나 물리 머티리얼 하나를 쓰는 출력이다.
+    bool AddPhysicalMaterial(nodegraph::GraphDocument& graph, uint64 physicalMaterial) noexcept {
+        TerrainPhysicalMaterialOutputProperties properties(env.allocator);
+        TerrainPhysicalMaterialInput input;
+        input.id = Guid{GrassNodeSpace, ++nodeCount};
+        input.physicalMaterial.assetId = FixedId(physicalMaterial);
+        return properties.inputs.TryPushBack(input) &&
+               AddNode(graph, TerrainPhysicalMaterialOutputNodeType, properties);
+    }
+
     bool CallFunction(nodegraph::GraphDocument& graph) noexcept {
         material::FunctionCallProperties call(env.allocator);
         call.materialFunction.assetId = FixedId(GrassFunctionId);
@@ -171,9 +183,10 @@ struct GrassAssets {
         return used.IsOk();
     }
 
-    // component가 지금 값으로 만든 것처럼 map을 저장한다.
-    bool StoreMap(World& world, ObjectHandle component,
-                  SharedPtr<const TerrainGrassMap> map) noexcept {
+    // component가 지금 값으로 만든 것처럼 map을 저장한다. bakesHeight는 지형이 머티리얼의 높이를
+    // 굽는지다.
+    bool StoreMap(World& world, ObjectHandle component, SharedPtr<const TerrainGrassMap> map,
+                  bool bakesHeight = false) noexcept {
         auto library = material::MaterialNodeLibrary::Get().Current();
         if (!library) {
             return false;
@@ -188,7 +201,8 @@ struct GrassAssets {
 
         auto stored = world.With<TerrainComponent>(
             component, [&](TerrainComponent& value) noexcept -> Result<void> {
-                auto key = TerrainGrassMapKey({*value.EditData(), material.Value().hash});
+                auto key =
+                    TerrainGrassMapKey({*value.EditData(), material.Value().hash, bakesHeight});
                 Array<TerrainNamedGrassType> types(TerrainAllocator());
                 auto name = world.Objects().Names()->TryIntern(GrassOutputName);
                 if (!key || !name || !types.TryEmplaceBack(TerrainAllocator())) {
@@ -202,7 +216,8 @@ struct GrassAssets {
                 }
 
                 // 자리는 쿠커가 보지 않는다. 어느 자리와도 다른 값을 넣는다.
-                return value.StoreGrassMap({key.Value(), ContentHash{}, Move(map)}, Move(types));
+                return value.StoreGrassMap({key.Value(), ContentHash{}, Move(map), {}},
+                                           Move(types));
             });
         return stored.IsOk();
     }

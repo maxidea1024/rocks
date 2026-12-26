@@ -89,7 +89,9 @@ struct GrassRendererRig {
     }
 
     Result<uint64> Begin(ObjectHandle component) noexcept {
-        return renderer.Begin(GetWorld(), {.component = component, .weightCount = AskedWeights});
+        return renderer.Begin(GetWorld(), {.component = component,
+                                           .weightCount = AskedWeights,
+                                           .readsPhysicalMaterial = component != Owner()});
     }
 
     // 결과가 하나뿐이고 ticket의 것이면 그 오류다. 아니면 Unsupported다.
@@ -132,7 +134,9 @@ TEST(TerrainEditor_SceneGrassMatchesTickets) {
     REQUIRE(first && second);
     CHECK(first.Value() != 0 && second.Value() != 0 && first.Value() != second.Value());
     REQUIRE(rig.scene.grassRequests.Size() == 2);
-    CHECK(rig.scene.grassRequests[0].weightCount == AskedWeights);
+    CHECK(rig.scene.grassRequests[0].wanted.weightCount == AskedWeights);
+    CHECK(!rig.scene.grassRequests[0].wanted.readsPhysicalMaterial);
+    CHECK(rig.scene.grassRequests[1].wanted.readsPhysicalMaterial);
     CHECK(!(rig.scene.grassRequests[0].component == rig.scene.grassRequests[1].component));
     CHECK(!rig.renderer.Take(rig.GetWorld(), rig.result));
 
@@ -144,6 +148,8 @@ TEST(TerrainEditor_SceneGrassMatchesTickets) {
     CHECK(rig.TakeOnly(second.Value()) == ErrorCode::None);
     REQUIRE(rig.result.heights.Size() == 1 && rig.result.weights.Size() == AskedWeights);
     CHECK(rig.result.heights[0] == secondRequest);
+    REQUIRE(rig.result.physicalMaterials.Size() == 1);
+    CHECK(rig.result.physicalMaterials[0] == secondRequest);
 
     // 요청이 없으면 장면을 돌리지 않는다. 모르는 번호는 무시한다.
     rig.renderer.Wait(rig.GetWorld());

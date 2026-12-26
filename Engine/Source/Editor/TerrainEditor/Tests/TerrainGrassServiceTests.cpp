@@ -11,6 +11,7 @@
 #include <Core/ScopeExit.h>
 #include <Progress/ProgressHub.h>
 #include <Progress/ProgressSnapshot.h>
+#include <Terrain/Components/TerrainCollisionComponent.generated.h>
 #include <Terrain/Grass/TerrainGrassType.generated.h>
 #include <Terrain/Grass/TerrainGrassType.h>
 #include <Terrain/Render/TerrainConsoleSettings.h>
@@ -27,6 +28,37 @@ using namespace grass_service_support;
 namespace {
 
 constexpr uint64 GrassMissingId = 5601;
+constexpr uint64 GrassSurfaceId = 5602;
+
+// 칸 (0, 0) 짝의 충돌이 저장된 충돌 map으로 만들어졌고 모든 정점이 병합 높이 + raised인지다.
+bool GrassCollisionFollows(ServiceTerrainScene& setup, uint16 raised) noexcept {
+    const TerrainInfo* info = setup.Subsystem().FindInfo(OpsTerrainGuid());
+    if (info == nullptr) {
+        return false;
+    }
+
+    bool follows = false;
+    Array<uint16> expected(TerrainAllocator());
+    ContentHash hash{};
+    CHECK(setup.GetWorld().With<TerrainComponent>(
+        info->FindComponent(IntVec2{}), [&](const TerrainComponent& value) noexcept {
+            CHECK(expected.TryAppend(value.EditData()->merged.heights.View()));
+            hash = value.EditData()->grass.CollisionHash();
+        }));
+    CHECK(setup.GetWorld().With<TerrainCollisionComponent>(
+        info->FindCollisionComponent(IntVec2{}),
+        [&](const TerrainCollisionComponent& value) noexcept {
+            const TerrainCollisionData* data = value.CollisionData();
+            follows = data != nullptr && !(hash == ContentHash{}) && data->mapHash == hash &&
+                      data->heights.Size() == expected.Size() &&
+                      value.outputPhysicalMaterials.Size() == 1 &&
+                      value.outputPhysicalMaterials[0].asset == FixedId(GrassSurfaceId);
+            for (usize vertex = 0; follows && vertex < expected.Size(); ++vertex) {
+                follows = data->heights[vertex] == expected[vertex] + raised;
+            }
+        }));
+    return follows;
+}
 
 } // namespace
 
@@ -118,6 +150,100 @@ TEST(TerrainEditor_GrassServiceBuildsAndSaves) {
     REQUIRE(builder != nullptr);
     CHECK(builder->PendingCount() == 0 && renderer.begins == begins);
     CHECK(ReadGrass(setup.GetWorld(), info->FindComponent(IntVec2{})).key == key);
+    setup.service.SetGrassRenderer(nullptr);
+    CHECK(setup.EditorErrors() == 0 && setup.EditorWarnings() == 0);
+}
+
+// 레벨 저장은 병합, 그림, 그림으로 만드는 충돌을 모두 끝낸다(4.7.4절). 다시 연 레벨은 할 일이 없고
+// dirty가 아니다. 충돌을 만들기 전에 저장된 레벨은 열 때 맞춘다.
+TEST(TerrainEditor_GrassServiceBakesCollisionBeforeSave) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    FakeGrassRenderer renderer;
+    GrassServiceScene scene(env);
+    REQUIRE(scene.ready);
+    ServiceTerrainScene& setup = scene.setup;
+    REQUIRE(scene.assets->CreateAsset("/Game/Terrain/Surface",
+                                      GeneratedType<PhysicalMaterial>::Id(), GrassSurfaceId) &&
+            scene.assets->Save(GrassSurfaceId));
+    REQUIRE(scene.assets->Edit<Material>(
+        GrassMaterialId, [&](nodegraph::GraphDocument& graph) noexcept {
+            graph.graphs[0].nodes.Clear();
+            return scene.assets->AddPhysicalMaterial(graph, GrassSurfaceId);
+        }));
+    REQUIRE(setup.SpawnTerrain(false));
+    REQUIRE(scene.assets->UseMaterial(setup.GetWorld(), setup.spawned.owner, GrassMaterialId));
+    REQUIRE(
+        setup.GetWorld().With<TerrainProxy>(setup.spawned.owner, [](TerrainProxy& proxy) noexcept {
+            proxy.bakeMaterialPositionOffsetIntoCollision = true;
+        }));
+    setup.service.SetGrassRenderer(&renderer);
+    constexpr TerrainMergeKind Merged = TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap;
+    REQUIRE(setup.Subsystem().RequestFullMerge(OpsTerrainGuid(), Merged));
+    renderer.raised = 64;
+    REQUIRE(setup.level.SaveSettled());
+    CHECK(GrassCollisionFollows(setup, 64));
+    CHECK(!setup.HasMerge() && !setup.LevelDirty());
+
+    const uint32 begins = renderer.begins;
+    const auto reopen = [&]() noexcept {
+        const bool opened = setup.level.levels->Close().IsOk() && setup.OpenLevel();
+        setup.services.Tick();
+        setup.services.Tick();
+        return opened;
+    };
+    REQUIRE(reopen());
+    CHECK(renderer.begins == begins && GrassCollisionFollows(setup, 64));
+    CHECK(!setup.HasMerge() && !setup.LevelDirty());
+
+    // 병합이 충돌을 다시 만들어도 저장된 값을 쓰므로 다시 열 때 할 일이 없다.
+    REQUIRE(setup.Subsystem().RequestFullMerge(OpsTerrainGuid(), Merged));
+    REQUIRE(setup.level.SaveSettled() && reopen());
+    CHECK(renderer.begins == begins && GrassCollisionFollows(setup, 64));
+    CHECK(!setup.HasMerge() && !setup.LevelDirty());
+
+    // "Build Grass Maps"도 충돌까지 끝낸다.
+    renderer.raised = 32;
+    REQUIRE(scene.assets->Touch<Material>(GrassMaterialId));
+    CHECK(setup.service.BuildGrassMaps(setup.GetWorld()).IsComplete());
+    CHECK(GrassCollisionFollows(setup, 32) && !setup.HasMerge() && setup.LevelDirty());
+
+    // 저장된 그림과 다른 충돌이 저장된 레벨이다.
+    const TerrainInfo* info = setup.Subsystem().FindInfo(OpsTerrainGuid());
+    REQUIRE(info != nullptr);
+    const ObjectHandle component = info->FindComponent(IntVec2{});
+    {
+        auto unrecorded = setup.History().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        CHECK(setup.GetWorld().With<TerrainComponent>(
+            component, [](TerrainComponent& value) noexcept -> Result<void> {
+                TerrainStoredGrassMap stored = value.EditData()->grass;
+                Array<int16> offsets(TerrainAllocator());
+                Array<uint8> numbers(TerrainAllocator());
+                Array<AssetId> materials(TerrainAllocator());
+                CHECK(offsets.TryResize(OpsVertices) && numbers.TryResize(OpsVertices) &&
+                      materials.TryPushBack(FixedId(GrassSurfaceId)));
+                for (int16& offset : offsets) {
+                    offset = 16;
+                }
+
+                auto changed = TerrainCollisionMap::TryCreate(OpsQuads, Move(offsets),
+                                                              Move(numbers), Move(materials));
+                if (!changed) {
+                    return Result<void>::Failure(changed.Error());
+                }
+
+                stored.collision = Move(changed.Value());
+                return value.StoreGrassMap(Move(stored),
+                                           Array<TerrainNamedGrassType>(TerrainAllocator()));
+            }));
+        setup.History().MarkPackages(Span<const ObjectHandle>(&component, 1));
+    }
+
+    REQUIRE(setup.level.SaveSettled());
+    CHECK(!GrassCollisionFollows(setup, 16) && !setup.LevelDirty());
+    REQUIRE(reopen());
+    CHECK(GrassCollisionFollows(setup, 16) && !setup.HasMerge() && setup.LevelDirty());
     setup.service.SetGrassRenderer(nullptr);
     CHECK(setup.EditorErrors() == 0 && setup.EditorWarnings() == 0);
 }

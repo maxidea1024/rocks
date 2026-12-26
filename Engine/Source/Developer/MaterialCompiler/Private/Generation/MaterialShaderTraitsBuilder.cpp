@@ -33,6 +33,7 @@ constexpr StringView FirstPersonOutputName = "FirstPersonOutput";
 constexpr StringView TemporalResponsivenessOutputName = "TemporalResponsivenessOutput";
 // 지형 머티리얼 모듈(TerrainMaterialNodes)이 등록하는 이름이다.
 constexpr StringView TerrainGrassOutputName = "GrassWeight";
+constexpr StringView TerrainPhysicalMaterialOutputName = "PhysicalMaterial";
 constexpr StringView MotionVectorOffsetOutputName = "MotionVectorWorldOffsetOutput";
 // usedSceneTextures 비트 수다(UE UsedSceneTextures u32 — 그 위 id는 사용자 scene texture).
 constexpr uint64 SceneTextureMaskBits = 32;
@@ -144,14 +145,16 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
     bool firstPerson = false;
     out.usesTemporalResponsiveness = false;
     out.usesMotionVectorOffset = false;
-    out.usesTerrainGrass = false;
+    // 지형 충돌은 WPO만 있는 머티리얼도 읽는다(높이를 굽는 지형).
+    out.usesTerrainGrass = out.usesWpo;
     for (const IrCustomOutput& output : module.CustomOutputs()) {
         firstPerson = firstPerson || output.name == FirstPersonOutputName;
         out.usesTemporalResponsiveness =
             out.usesTemporalResponsiveness || output.name == TemporalResponsivenessOutputName;
         out.usesMotionVectorOffset =
             out.usesMotionVectorOffset || output.name == MotionVectorOffsetOutputName;
-        out.usesTerrainGrass = out.usesTerrainGrass || output.name == TerrainGrassOutputName;
+        out.usesTerrainGrass = out.usesTerrainGrass || output.name == TerrainGrassOutputName ||
+                               output.name == TerrainPhysicalMaterialOutputName;
     }
 
     const bool movesMesh = out.usesWpo || out.usesPdo || firstPerson;

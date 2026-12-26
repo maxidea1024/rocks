@@ -1,4 +1,4 @@
-// component 편집 소스의 byte 형식(Docs/Design/Terrain 2.3절 "byte 형식(판 5)").
+// component 편집 소스의 byte 형식(Docs/Design/Terrain 2.3절 "byte 형식(판 6)").
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -34,6 +34,14 @@ constexpr uint16 EditGrassMapVersion = 4;
 
 // 끝에 적용한 패치를 적기 시작한 판이다.
 constexpr uint16 EditAppliedPatchVersion = 5;
+
+// grass map 뒤에 충돌 map을 적기 시작한 판이다.
+constexpr uint16 EditCollisionMapVersion = 6;
+
+// 충돌 map의 마커 bit다.
+constexpr uint8 EditCollisionHasOffsets = 1u << 0;
+constexpr uint8 EditCollisionHasNumbers = 1u << 1;
+constexpr uint8 EditCollisionKnownFlags = EditCollisionHasOffsets | EditCollisionHasNumbers;
 
 // 패치 행 마커 bit다(로드되지 않은 레벨의 패치가 빠짐).
 constexpr uint8 EditPatchMissing = 1u << 0;
@@ -219,23 +227,115 @@ Result<void> ReadEditNeighbors(ByteReader& reader, uint16 version, int32 compone
     return Result<void>::Success();
 }
 
-// grass map이 없으면 0 한 byte, 있으면 1과 생성 키, 자리의 해시, map의 byte 수, map이다.
+// 충돌 map의 byte다: 마커, 차이, 물리 머티리얼 목록, 번호. map이 null이면 아무것도 적지 않는다.
+Result<void> WriteCollisionMap(const TerrainCollisionMap* map, Array<uint8>& output) noexcept {
+    if (map == nullptr) {
+        return Result<void>::Success();
+    }
+
+    ByteWriter writer(output);
+    const bool hasOffsets = map->HeightOffsets().Size() != 0;
+    const bool hasNumbers = map->MaterialNumbers().Size() != 0;
+    writer.WriteU8(static_cast<uint8>((hasOffsets ? EditCollisionHasOffsets : 0u) |
+                                      (hasNumbers ? EditCollisionHasNumbers : 0u)));
+    for (const int16 offset : map->HeightOffsets()) {
+        writer.WriteU16LE(static_cast<uint16>(offset));
+    }
+
+    if (hasNumbers) {
+        writer.WriteU32LE(static_cast<uint32>(map->Materials().Size()));
+        for (const AssetId& material : map->Materials()) {
+            WriteEditDataGuid(writer, material.value);
+        }
+
+        writer.WriteBytes(map->MaterialNumbers());
+    }
+
+    return writer.Status();
+}
+
+// bytes 전체를 충돌 map 하나로 읽는다. 빈 bytes는 null이다. 오류: 어긋난 값 CorruptData, 할당 실패.
+Result<SharedPtr<const TerrainCollisionMap>> ReadCollisionMap(Span<const uint8> bytes,
+                                                              int32 componentSizeQuads) noexcept {
+    using MapResult = Result<SharedPtr<const TerrainCollisionMap>>;
+    if (bytes.Size() == 0) {
+        return MapResult::Success(SharedPtr<const TerrainCollisionMap>{});
+    }
+
+    ByteReader reader(bytes);
+    const uint8 flags = reader.ReadU8();
+    if ((flags & ~EditCollisionKnownFlags) != 0 || flags == 0) {
+        return MapResult::Failure(ErrorCode::CorruptData);
+    }
+
+    const usize side = static_cast<usize>(componentSizeQuads) + 1;
+    const usize vertices = side * side;
+    Array<int16> offsets(TerrainAllocator());
+    if ((flags & EditCollisionHasOffsets) != 0) {
+        if (!reader.CanRead(vertices * sizeof(uint16))) {
+            return MapResult::Failure(ErrorCode::CorruptData);
+        }
+
+        if (auto sized = offsets.TryResize(vertices); !sized) {
+            return MapResult::Failure(sized.Error());
+        }
+
+        for (int16& offset : offsets) {
+            offset = static_cast<int16>(reader.ReadU16LE());
+        }
+    }
+
+    Array<AssetId> materials(TerrainAllocator());
+    Array<uint8> numbers(TerrainAllocator());
+    if ((flags & EditCollisionHasNumbers) != 0) {
+        const uint32 count = reader.ReadU32LE();
+        if (reader.Failed() || count == 0 || count > TerrainCollisionMaxOutputMaterials) {
+            return MapResult::Failure(ErrorCode::CorruptData);
+        }
+
+        for (uint32 index = 0; index < count; ++index) {
+            if (auto added = materials.TryPushBack(AssetId{ReadEditDataGuid(reader)}); !added) {
+                return MapResult::Failure(added.Error());
+            }
+        }
+
+        if (auto read = ReadEditPlane8(reader, vertices, numbers); !read) {
+            return MapResult::Failure(read.Error());
+        }
+    }
+
+    if (reader.Failed() || !reader.AtEnd()) {
+        return MapResult::Failure(ErrorCode::CorruptData);
+    }
+
+    auto map = TerrainCollisionMap::TryCreate(componentSizeQuads, Move(offsets), Move(numbers),
+                                              Move(materials));
+    return map || map.Error() == ErrorCode::OutOfMemory
+               ? Move(map)
+               : MapResult::Failure(ErrorCode::CorruptData);
+}
+
+// grass map이 없으면 0 한 byte, 있으면 1과 생성 키, 자리의 해시, map의 byte 수, map, 충돌 map의
+// byte 수, 충돌 map이다.
 Result<void> WriteEditGrass(ByteWriter& writer, const TerrainStoredGrassMap& grass,
-                            const Array<uint8>& mapBytes) noexcept {
+                            const Array<uint8>& mapBytes,
+                            const Array<uint8>& collisionBytes) noexcept {
     writer.WriteU8(grass.map ? uint8{1} : uint8{0});
     if (grass.map) {
         writer.WriteBytes(Span<const uint8>(grass.key.bytes));
         writer.WriteBytes(Span<const uint8>(grass.placement.bytes));
         writer.WriteU32LE(static_cast<uint32>(mapBytes.Size()));
         writer.WriteBytes(mapBytes.View());
+        writer.WriteU32LE(static_cast<uint32>(collisionBytes.Size()));
+        writer.WriteBytes(collisionBytes.View());
     }
 
     return writer.Status();
 }
 
-// 안의 grass map만 읽을 수 없으면 없음으로 읽고 알린다: 다시 만들 수 있는 값이 손으로 만든 높이와
-// weight를 막지 않는다. 바깥의 길이가 어긋난 것은 손상이다.
-Result<void> ReadEditGrass(ByteReader& reader, int32 componentSizeQuads,
+// 안의 grass map이나 충돌 map만 읽을 수 없으면 둘 다 없음으로 읽고 알린다: 다시 만들 수 있는 값이
+// 손으로 만든 높이와 weight를 막지 않는다. 바깥의 길이가 어긋난 것은 손상이다.
+Result<void> ReadEditGrass(ByteReader& reader, uint16 version, int32 componentSizeQuads,
                            TerrainStoredGrassMap& grass) noexcept {
     const uint8 present = reader.ReadU8();
     if (reader.Failed() || present > 1) {
@@ -250,6 +350,8 @@ Result<void> ReadEditGrass(ByteReader& reader, int32 componentSizeQuads,
     const Span<const uint8> placement = reader.Take(ContentHash::Bytes);
     const uint32 size = reader.ReadU32LE();
     const Span<const uint8> mapBytes = reader.Take(size);
+    const uint32 collisionSize = version >= EditCollisionMapVersion ? reader.ReadU32LE() : 0;
+    const Span<const uint8> collisionBytes = reader.Take(collisionSize);
     if (reader.Failed()) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
@@ -259,7 +361,12 @@ Result<void> ReadEditGrass(ByteReader& reader, int32 componentSizeQuads,
         return Result<void>::Failure(map.Error());
     }
 
-    const bool usable = map && map.Value()->ComponentSizeQuads() == componentSizeQuads;
+    auto collision = ReadCollisionMap(collisionBytes, componentSizeQuads);
+    if (!collision && collision.Error() == ErrorCode::OutOfMemory) {
+        return Result<void>::Failure(collision.Error());
+    }
+
+    const bool usable = map && map.Value()->ComponentSizeQuads() == componentSizeQuads && collision;
     if (!usable) {
         Log::Warning(terrain::LogTerrain,
                      "The stored grass map of a terrain component could not be read and has to be "
@@ -274,6 +381,7 @@ Result<void> ReadEditGrass(ByteReader& reader, int32 componentSizeQuads,
     }
 
     grass.map = Move(map.Value());
+    grass.collision = Move(collision.Value());
     return Result<void>::Success();
 }
 
@@ -351,6 +459,12 @@ Result<void> TerrainEditDataFormat::TryWrite(const TerrainComponentEditData& dat
         }
     }
 
+    // component 하나의 충돌 map은 크기가 정해져 있어 uint32를 넘지 않는다.
+    Array<uint8> collisionBytes(TerrainAllocator());
+    if (auto written = WriteCollisionMap(data.grass.collision.Get(), collisionBytes); !written) {
+        return written;
+    }
+
     ByteWriter writer(output);
     writer.WriteBytes(Span<const uint8>(EditDataMagic));
     writer.WriteU16LE(Version);
@@ -402,7 +516,7 @@ Result<void> TerrainEditDataFormat::TryWrite(const TerrainComponentEditData& dat
         }
     }
 
-    if (auto written = WriteEditGrass(writer, data.grass, grassBytes); !written) {
+    if (auto written = WriteEditGrass(writer, data.grass, grassBytes, collisionBytes); !written) {
         return written;
     }
 
@@ -457,7 +571,7 @@ Result<TerrainComponentEditData> TerrainEditDataFormat::TryRead(Span<const uint8
     }
 
     if (version >= EditGrassMapVersion) {
-        if (auto read = ReadEditGrass(reader, componentSizeQuads, data.grass); !read) {
+        if (auto read = ReadEditGrass(reader, version, componentSizeQuads, data.grass); !read) {
             return ReadResult::Failure(read.Error());
         }
     }

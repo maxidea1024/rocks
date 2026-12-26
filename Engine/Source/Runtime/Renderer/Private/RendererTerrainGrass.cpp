@@ -1,6 +1,6 @@
 // 지형 grass map 그리기다(Docs/Design/Renderer 55.7절 TNR10 — UE FLandscapeGrassWeightExporter):
-// 요청한 component의 머티리얼에서 GrassWeight 출력과 정점 높이를 텍스처 하나에 그리고 readback으로
-// 내보낸다.
+// 요청한 component의 머티리얼에서 GrassWeight 출력, 물리 머티리얼 번호와 정점 높이를 텍스처 하나에
+// 그리고 readback으로 내보낸다.
 #include <Renderer/RendererGpu.h>
 
 #include "RendererMaterialDraw.h"
@@ -30,6 +30,8 @@ TraceScopeName TerrainGrassPassName("Renderer.TerrainGrassMap");
 constexpr graphics::PixelFormat TerrainGrassMapFormat = graphics::PixelFormat::RGBA8Unorm;
 // 정점 하나를 그리는 삼각형의 꼭짓점 수다.
 constexpr uint32 TerrainGrassVertexCorners = 3;
+// 장 수와 함께 담는, 마지막 장이 물리 머티리얼 번호라는 bit다(TerrainGrassPass.rsf와 같다).
+constexpr uint32 TerrainGrassNumberLayerBit = 0x80000000u;
 // 직교 view의 깊이 범위다(cm — 그림의 깊이는 읽지 않는다).
 constexpr double TerrainGrassViewDepth = 2097152.0;
 
@@ -70,6 +72,7 @@ struct TerrainGrassRecord {
     graphics::ScissorRect scissor;
     uint32 vertexCount = 0;
     uint32 layerCount = 0;
+    bool hasNumberLayer = false;
 };
 
 // 그렸으면 참이다.
@@ -79,8 +82,10 @@ bool ExecuteTerrainGrass(GraphPassContext& pass, const TerrainGrassRecord& recor
     commands.SetScissor(record.scissor);
     commands.SetPipeline(record.draw.pipeline);
     const MaterialDraw& material = *record.draw.material;
-    // LOD 블록 자리에 장 수를 담는다(TerrainGrassPass.rsf).
-    const MeshDrawConstants constants{record.layerCount, record.draw.texCoordCount, 0,
+    // LOD 블록 자리에 장 수와 번호 장이 있는지를 담는다(TerrainGrassPass.rsf).
+    const uint32 layers =
+        record.layerCount | (record.hasNumberLayer ? TerrainGrassNumberLayerBit : 0u);
+    const MeshDrawConstants constants{layers, record.draw.texCoordCount, 0,
                                       record.draw.vertexInputRecord};
     const bool isBound = record.bindings->Apply(commands, material.slotMap) &&
                          pass.SetParameters(*material.resourceMap, record.parameters) &&
@@ -136,6 +141,12 @@ RendererGpu::TerrainGrassPassesOf(TerrainDrawFrame& frame, uint32 row) noexcept 
         return Passes::Failure(ErrorCode::DependencyFailed);
     }
 
+    // 이 pass가 읽을 것이 하나도 없는 머티리얼이라 셰이더를 만들지 않았다. 읽을 것이 있는데
+    // 셰이더가 없는 것(아래)과 다르다.
+    if (!TerrainGrassMaterialNeeded(material->traits)) {
+        return Passes::Failure(ErrorCode::Unsupported);
+    }
+
     MaterialGpu* owner = PrepareMaterial(*frame.device, id);
     if (owner == nullptr || owner->terrain == nullptr || !owner->terrain->hasTerrainGrass) {
         return Passes::Failure(ErrorCode::DependencyFailed);
@@ -161,7 +172,7 @@ Result<RenderHandle> RendererGpu::AddTerrainGrassPass(
     TerrainDrawFrame& frame, const RenderTerrainGrassMapRequest& request, usize index,
     const MeshPassParameters& parameters, Span<const GraphBufferView> bufferReads) noexcept {
     using Exported = Result<RenderHandle>;
-    if (request.weightCount == 0 || request.weightCount > TerrainGrassMapMaxWeights) {
+    if (request.weightCount > TerrainGrassMapMaxWeights) {
         return Exported::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -250,7 +261,8 @@ Result<RenderHandle> RendererGpu::AddTerrainGrassPass(
     }
 
     const uint32 verts = desc.componentSizeQuads + 1;
-    const uint32 layers = TerrainGrassMapLayerCount(request.weightCount);
+    const uint32 layers =
+        TerrainGrassMapLayerCount(request.weightCount, request.readsPhysicalMaterial);
     const uint32 width = verts * layers;
     auto viewBlock = TerrainGrassViewConstantBlock(*frame.buffers, index);
     auto bindings = graph.Arena().TryNew<SharedConstantBindings>(*slots_);
@@ -315,6 +327,7 @@ Result<RenderHandle> RendererGpu::AddTerrainGrassPass(
     out.scissor = graphics::ScissorRect{0, 0, width, verts};
     out.vertexCount = verts * verts * TerrainGrassVertexCorners;
     out.layerCount = layers;
+    out.hasNumberLayer = request.readsPhysicalMaterial;
     const TerrainGrassRecord* kept = &out;
     if (auto added = graph.AddPass(
             TerrainGrassPassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,

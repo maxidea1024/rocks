@@ -3,14 +3,13 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainToolsLog.h"
+#include "TerrainCookLevelTypes.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetNugget/NuggetKey.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
-#include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
-#include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialSchema/MaterialNodeLibrary.h>
 #include <Object/ObjectAccessContext.h>
@@ -32,23 +31,36 @@ namespace {
 // 기억하는 머티리얼 수다. 지형은 대개 몇 개를 쓴다.
 constexpr usize MaxKnownGrassMaterials = 16;
 
-// 레벨의 타입 태그가 쓰는 Guid 표기의 글자 수다.
-constexpr usize CookedTypeTextBytes = 36;
+// 주인 proxy까지 보고 정한 값이다.
+struct CookedGrassOwner {
+    // component가 LOD 0에 그리는 머티리얼이다.
+    AssetId material;
+    // 지형이 머티리얼의 높이를 충돌에 굽는다.
+    bool bakesHeight = false;
+    // 서버 쿠킹에서 물리를 뺀다.
+    bool stripsOnServer = false;
+};
 
-// component가 LOD 0에 그리는 머티리얼이다. 행의 component는 World 밖이라 Outer로 주인을 찾는다.
-Result<AssetId> CookedGrassMaterialId(const LevelComponentCookInput& input,
-                                      const TerrainComponent& component) noexcept {
+// 행의 component는 World 밖이라 Outer로 주인을 찾는다.
+Result<CookedGrassOwner> ReadCookedGrassOwner(const LevelComponentCookInput& input,
+                                              const TerrainComponent& component) noexcept {
+    using OwnerResult = Result<CookedGrassOwner>;
     auto outer = input.registry->GetOuter(input.access, input.node);
     if (!outer) {
-        return Result<AssetId>::Failure(outer.Error());
+        return OwnerResult::Failure(outer.Error());
     }
 
     auto borrowed = input.registry->Resolve<TerrainProxy>(input.access, outer.Value());
     auto proxy =
         borrowed ? borrowed.Value().Get() : Result<TerrainProxy*>::Failure(borrowed.Error());
-    return proxy ? Result<AssetId>::Success(
-                       TerrainCombinationSource::Of(component, *proxy.Value()).GrassMaterial())
-                 : Result<AssetId>::Failure(proxy.Error());
+    if (!proxy) {
+        return OwnerResult::Failure(proxy.Error());
+    }
+
+    const TerrainProxy& owner = *proxy.Value();
+    return OwnerResult::Success(CookedGrassOwner{
+        TerrainCombinationSource::Of(component, owner).GrassMaterial(),
+        owner.bakeMaterialPositionOffsetIntoCollision, owner.stripPhysicsWhenCookedServer});
 }
 
 // material에서 의존을 따라간 머티리얼 그래프 에셋의 id와 지문을 id 순서로 쓴다. 색인에 없는 에셋은
@@ -134,7 +146,8 @@ FindCookedGrassMaterial(CookContext& context, const LevelComponentCookInput& inp
     }
 
     const TerrainCookedGrassMaterial made{material, closure.Value(), read.Value().hash,
-                                          !read.Value().outputs.IsEmpty()};
+                                          !read.Value().outputs.IsEmpty(),
+                                          !read.Value().physicalMaterials.IsEmpty()};
     if (known.Size() == MaxKnownGrassMaterials) {
         known.Clear();
     }
@@ -143,29 +156,11 @@ FindCookedGrassMaterial(CookContext& context, const LevelComponentCookInput& inp
     return added ? Found::Success(made) : Found::Failure(added.Error());
 }
 
-// 레벨의 본문이나 배치 원소에 TerrainComponent가 있는지다.
-Result<bool> HasCookedTerrain(const AssetIndexEntry& level) noexcept {
-    char storage[CookedTypeTextBytes];
-    FixedStringBuilder text{Span<char>(storage)};
-    if (auto formatted = text.TryAppendFormat("{}", GeneratedType<TerrainComponent>::Id());
-        !formatted) {
-        return Result<bool>::Failure(formatted.Error());
-    }
-
-    for (const PackageTag& tag : level.tags) {
-        if (tag.key.View() == LevelBodyTypeTagKey && tag.value.View() == text.View()) {
-            return Result<bool>::Success(true);
-        }
-    }
-
-    return Result<bool>::Success(false);
-}
-
 } // namespace
 
 Result<void> WriteEmbeddedGrassKey(NuggetKeyWriter& writer, const AssetIndexEntry& embedded,
                                    const AssetIndex& index) noexcept {
-    auto hasTerrain = HasCookedTerrain(embedded);
+    auto hasTerrain = CookedLevelHasType(embedded, GeneratedType<TerrainComponent>::Id());
     if (!hasTerrain || !hasTerrain.Value()) {
         return hasTerrain ? Result<void>::Success() : Result<void>::Failure(hasTerrain.Error());
     }
@@ -186,29 +181,36 @@ Result<void> WriteEmbeddedGrassKey(NuggetKeyWriter& writer, const AssetIndexEntr
 
 Result<void> WriteCookedGrassKey(NuggetKeyWriter& writer, const LevelComponentCookInput& input,
                                  const TerrainComponent& component) noexcept {
-    auto material = CookedGrassMaterialId(input, component);
-    if (!material) {
-        return Result<void>::Failure(material.Error());
+    auto owner = ReadCookedGrassOwner(input, component);
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
     }
 
-    writer.WriteGuid(material.Value().value);
-    return WriteCookedMaterialClosure(writer, *input.index, material.Value());
+    writer.WriteBool(owner.Value().bakesHeight);
+    writer.WriteBool(owner.Value().stripsOnServer);
+    writer.WriteGuid(owner.Value().material.value);
+    return WriteCookedMaterialClosure(writer, *input.index, owner.Value().material);
 }
 
 Result<void> CookGrassMap(CookContext& context, const LevelComponentCookInput& input,
                           const TerrainComponent& component, const TerrainComponentEditData& edit,
                           Array<TerrainCookedGrassMaterial>& known, Array<uint8>& out) noexcept {
-    auto id = CookedGrassMaterialId(input, component);
-    if (!id) {
-        return Result<void>::Failure(id.Error());
+    auto owner = ReadCookedGrassOwner(input, component);
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
     }
 
-    if (id.Value().IsNull()) {
+    const bool hasGraphics =
+        context.profile == nullptr || !context.profile->graphicsBackends.IsEmpty();
+    const bool hasCollision = hasGraphics || !owner.Value().stripsOnServer;
+    const AssetId& id = owner.Value().material;
+    if (id.IsNull() || !hasCollision) {
         return Result<void>::Success();
     }
 
-    // 없거나 머티리얼이 아닌 에셋이면 엔진 기본 머티리얼로 그린다. 그것은 grass를 내지 않는다.
-    auto entry = input.index->FindById(id.Value());
+    // 없거나 머티리얼이 아닌 에셋이면 엔진 기본 머티리얼로 그린다. 그것은 grass를 내지 않고 충돌도
+    // 바꾸지 않는다.
+    auto entry = input.index->FindById(id);
     if (entry ? !IsTerrainGrassMaterial(*entry.Value()) : entry.Error() == ErrorCode::NotFound) {
         return Result<void>::Success();
     }
@@ -217,16 +219,19 @@ Result<void> CookGrassMap(CookContext& context, const LevelComponentCookInput& i
         return Result<void>::Failure(entry.Error());
     }
 
-    auto material = FindCookedGrassMaterial(context, input, component, id.Value(), known);
+    auto material = FindCookedGrassMaterial(context, input, component, id, known);
     if (!material) {
         return Result<void>::Failure(material.Error());
     }
 
-    if (!material.Value().hasGrass) {
+    // 에디터가 그림을 만드는 조건과 같다(4.7.2절).
+    const bool bakesHeight = owner.Value().bakesHeight;
+    const bool readsGrass = hasGraphics && material.Value().hasGrass;
+    if (!readsGrass && !material.Value().hasPhysicalMaterials && !bakesHeight) {
         return Result<void>::Success();
     }
 
-    auto key = TerrainGrassMapKey({edit, material.Value().hash});
+    auto key = TerrainGrassMapKey({edit, material.Value().hash, bakesHeight});
     if (!key) {
         return Result<void>::Failure(key.Error());
     }
@@ -239,8 +244,9 @@ Result<void> CookGrassMap(CookContext& context, const LevelComponentCookInput& i
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    return edit.grass.map->IsEmpty() ? Result<void>::Success()
-                                     : TerrainGrassMapFormat::TryPack(*edit.grass.map, out);
+    return !readsGrass || edit.grass.map->IsEmpty()
+               ? Result<void>::Success()
+               : TerrainGrassMapFormat::TryPack(*edit.grass.map, out);
 }
 
 } // namespace rocks::terrain_tools

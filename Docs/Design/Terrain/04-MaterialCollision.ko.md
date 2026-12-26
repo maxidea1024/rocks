@@ -49,7 +49,7 @@ grass map을 그리는 pass가 둘을 함께 낸다. 이미 정점마다 머티�
 
 `TerrainCollisionBuildInput::map`(빌림, null 가능)을 더한다.
 
-- **높이.** 충돌 정점 i의 자리는 정수 비 i × `componentSizeQuads` ÷ (한 변의 충돌 칸 수)다. 실수 scale을 곱하면 마지막 정점이 가장자리 바로 앞에 떨어져, 이웃한 두 component의 가장자리가 1 단위 어긋날 수 있다. 그 자리의 차이를 네 정점에서 bilinear로 읽어 반올림하고, mip 사슬에서 읽은 높이에 더해 0–65535로 자른다. mip 0이면 정점의 값 그대로다. UE는 mip마다 다시 그린다. Rocks는 LOD 0의 차이를 쓴다: mip 정점의 법선으로 계산한 WPO와 조금 다를 수 있고, 화면에 가까이서 보이는 표면(LOD 0)에는 더 가깝다.
+- **높이.** 충돌 정점 i의 자리는 정수 비 i × `componentSizeQuads` ÷ (한 변의 충돌 칸 수)다. 실수 scale을 곱하면 마지막 정점이 가장자리 바로 앞에 떨어져, 이웃한 두 component의 가장자리가 1 단위 어긋날 수 있다. 그 자리의 차이를 네 정점에서 bilinear로 읽어 반올림하고, mip 사슬에서 읽은 높이에 더해 0–65535로 자른다. mip 0이면 정점의 값 그대로다. UE는 mip마다 다시 그린다. Rocks는 LOD 0의 차이를 쓴다: mip 정점의 법선으로 계산한 WPO와 조금 다를 수 있고, 화면에 가까이서 보이는 표면(LOD 0)에는 더 가깝다. 충돌 데이터의 `cachedLocalBox`는 옮긴 높이가 들어가게 세로로 넓힌다: component의 상자는 옮기지 않은 높이로 만든 것이라 그대로 두면 물리의 bounds 밖으로 형상이 나간다.
 - **번호.** `TerrainCollisionData`에 `outputNumbers`와 `simpleOutputNumbers`(정점마다), `outputMaterials`(목록)를 더한다. 충돌 정점은 가장 가까운 component 정점의 번호를 쓴다. 우세 layer와 같이 두는 까닭도 같다: 쿠킹이 칸 재질을 지금 에셋 값으로 다시 만든다(`RebuildMaterials`).
 - **칸 재질.** 칸의 왼쪽 위 정점으로 정한다. 구멍이면 255다. 번호가 있으면 그 물리 머티리얼이고, 번호가 0이거나 id가 비었으면 `defaultPhysicalMaterial`이다. 번호가 없는 데이터면 4.6절의 칠 layer 규칙이다.
 - **물리 머티리얼의 참조.** 노드의 참조는 머티리얼의 Build 의존이라 쿠킹이 따라가지 않는다. 그대로 두면 trace가 돌려준 `AssetId`의 에셋이 게임에 없다. `TerrainCollisionComponent`에 리플렉션 필드 `outputPhysicalMaterials`(Soft 참조의 목록)를 두고, 충돌 데이터를 넣을 때 `outputMaterials`와 함께 바꾼다. 레벨의 의존이 되므로 서버 profile에도 쿠킹된다. grass 종류의 `grassTypes`와 같은 방법이다.

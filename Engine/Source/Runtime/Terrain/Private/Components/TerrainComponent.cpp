@@ -267,6 +267,11 @@ Result<void> TerrainComponent::StoreGrassMap(TerrainStoredGrassMap&& stored,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (stored.collision &&
+        (!stored.map || stored.collision->ComponentSizeQuads() != componentSizeQuads)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     auto table = MakeGrassTypeTable(types.View());
     if (!table) {
         return Result<void>::Failure(table.Error());

@@ -139,7 +139,7 @@ Result<void> CookedCheckLayerNames(CookContext& context, const LevelComponentCoo
 }
 
 // component 행을 만든다. 화면 없는 대상은 저장된 값만 확인하고 행을 내지 않는다(그 대상의 충돌도
-// 같은 병합에서 나왔다).
+// 같은 병합과 같은 그림에서 나왔다).
 Result<void> CookedComponentRow(CookContext& context, const LevelComponentCookInput& input,
                                 const TerrainComponent& component,
                                 Array<TerrainCookedGrassMaterial>& grassMaterials,
@@ -178,6 +178,13 @@ Result<void> CookedComponentRow(CookContext& context, const LevelComponentCookIn
         }
     }
 
+    Array<uint8> grassMap(TerrainAllocator());
+    if (auto grass = terrain_tools::CookGrassMap(context, input, component, edit.Value(),
+                                                 grassMaterials, grassMap);
+        !grass) {
+        return grass;
+    }
+
     if (context.profile != nullptr && context.profile->graphicsBackends.IsEmpty()) {
         return Result<void>::Success();
     }
@@ -199,12 +206,7 @@ Result<void> CookedComponentRow(CookContext& context, const LevelComponentCookIn
         return Result<void>::Failure(cooked.Error());
     }
 
-    if (auto grass = terrain_tools::CookGrassMap(context, input, component, edit.Value(),
-                                                 grassMaterials, cooked.Value().grassMap);
-        !grass) {
-        return grass;
-    }
-
+    cooked.Value().grassMap = Move(grassMap);
     return cooked.Value().TryWrite(out);
 }
 

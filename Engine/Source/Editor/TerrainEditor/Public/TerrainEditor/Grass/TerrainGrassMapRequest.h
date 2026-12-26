@@ -14,6 +14,8 @@ struct TerrainGrassMapRequest {
     AssetId material{};
     // 결과에 담을 weight 평면 수다: 셰이더 출력 GrassWeight0부터 이 수까지다.
     uint32 weightCount = 0;
+    // 정점마다 머티리얼이 정한 물리 머티리얼의 번호도 담는다(4.7절).
+    bool readsPhysicalMaterial = false;
 };
 
 } // namespace rocks

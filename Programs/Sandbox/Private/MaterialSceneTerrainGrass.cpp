@@ -25,20 +25,33 @@ using namespace rocks;
 namespace {
 
 constexpr uint32 GrassSceneComponents = TerrainSceneComponentGrid * TerrainSceneComponentGrid;
-// 이 component만 엔진 기본 머티리얼이다(GrassWeight 출력이 없다).
+// 이 component만 엔진 기본 머티리얼이다. 출력도 World Position Offset도 없어 그릴 것이 없다.
 constexpr uint32 GrassSceneDefaultComponent = 3;
 constexpr uint32 GrassSceneSteps = 3;
 constexpr uint32 GrassSceneHeightmapStep = 1;
 constexpr uint32 GrassSceneViewStep = 2;
-// component마다 하나, 없는 component 하나, 첫 component의 다른 weight 수다. 머티리얼에 없는
-// 출력(32개짜리의 뒤쪽)은 0이다.
+// component마다 하나, 없는 component 하나, 첫 component의 다른 값이다. 머티리얼에 없는
+// 출력(32개짜리의 뒤쪽)은 0이다. weight가 0개면 높이와 번호만 읽는다.
+struct GrassSceneWanted {
+    uint32 weightCount = 0;
+    bool readsPhysicalMaterial = false;
+};
+
 constexpr uint32 GrassSceneMissingRequest = GrassSceneComponents;
 constexpr uint32 GrassSceneCountRequest = GrassSceneComponents + 1;
-constexpr uint32 GrassSceneOtherCounts[] = {1, 2, 3, 6, render::TerrainGrassMapMaxWeights};
-constexpr uint32 GrassSceneOtherCountCount =
-    static_cast<uint32>(sizeof(GrassSceneOtherCounts) / sizeof(GrassSceneOtherCounts[0]));
-constexpr uint32 GrassSceneRequests = GrassSceneCountRequest + GrassSceneOtherCountCount;
-constexpr uint32 GrassSceneWeights = 7;
+constexpr GrassSceneWanted GrassSceneOthers[] = {
+    {0, false},
+    {0, true},
+    {1, false},
+    {2, true},
+    {3, false},
+    {6, true},
+    {render::TerrainGrassMapMaxWeights, false},
+};
+constexpr uint32 GrassSceneOtherCount =
+    static_cast<uint32>(sizeof(GrassSceneOthers) / sizeof(GrassSceneOthers[0]));
+constexpr uint32 GrassSceneRequests = GrassSceneCountRequest + GrassSceneOtherCount;
+constexpr GrassSceneWanted GrassSceneAll{7, true};
 constexpr uint32 GrassSceneVerts = TerrainSceneComponentQuads + 1;
 constexpr usize GrassSceneVertexCount = usize{GrassSceneVerts} * GrassSceneVerts;
 // 결과를 기다리는 횟수와 간격이다(장치가 끝낸 뒤라 대개 첫 번에 온다).
@@ -50,6 +63,10 @@ constexpr int32 GrassSceneViewSize = 64;
 constexpr double GrassPositionScale = 0.0005;
 constexpr double GrassPositionBias = 0.5;
 constexpr double GrassOffsetScale = 0.1;
+// 물리 머티리얼의 weight는 world x와 y에 이 값을 더한 것이다. 정점은 50 cm마다라 두 값이 0이나
+// 서로와 같은 정점이 없다. 세 번째 출력은 첫째와 같아 이기지 못한다.
+constexpr double GrassPhysicalBiasX = -613.37;
+constexpr double GrassPhysicalBiasY = 21.7;
 constexpr double GrassHeightPerUnit = 128.0;
 constexpr double GrassNormalHalfRange = 127.5;
 constexpr double GrassByteMax = 255.0;
@@ -60,19 +77,19 @@ constexpr int32 GrassWeightTolerance = 1;
 // 요청 하나의 결과다.
 struct GrassSceneResult {
     explicit GrassSceneResult(Allocator& allocator) noexcept
-        : heights(allocator), weights(allocator) {
+        : heights(allocator), weights(allocator), physicalMaterials(allocator) {
     }
 
     bool received = false;
     ErrorCode error = ErrorCode::None;
     Array<uint16> heights;
     Array<uint8> weights;
+    Array<uint8> physicalMaterials;
 };
 
-uint32 GrassSceneWeightCountOf(uint32 request) noexcept {
-    return request >= GrassSceneCountRequest
-               ? GrassSceneOtherCounts[request - GrassSceneCountRequest]
-               : GrassSceneWeights;
+GrassSceneWanted GrassSceneWantedOf(uint32 request) noexcept {
+    return request >= GrassSceneCountRequest ? GrassSceneOthers[request - GrassSceneCountRequest]
+                                             : GrassSceneAll;
 }
 
 // 요청이 읽는 component 번호다(없는 component의 요청은 장면에 없는 번호다).
@@ -101,14 +118,29 @@ double GrassSceneWeightAt(uint32 plane, const Vec3d& location, double normalZ) n
     }
 }
 
-// component 하나의 결과가 CPU 값과 다른 정점 수를 센다.
-bool CheckGrassSceneComponent(Allocator& allocator, uint32 component, uint32 weightCount,
+// 정점 하나의 물리 머티리얼 번호의 CPU 값이다.
+uint8 GrassScenePhysicalMaterialAt(const Vec3d& location) noexcept {
+    const double first = location.x + GrassPhysicalBiasX;
+    const double second = location.y + GrassPhysicalBiasY;
+    if (first <= 0.0 && second <= 0.0) {
+        return 0;
+    }
+
+    return first >= second ? uint8{1} : uint8{2};
+}
+
+// component 하나의 결과가 모든 정점에서 CPU 값과 같은지 본다.
+bool CheckGrassSceneComponent(Allocator& allocator, uint32 component,
+                              const GrassSceneWanted& wanted,
                               const GrassSceneResult& result) noexcept {
+    const uint32 weightCount = wanted.weightCount;
+    const usize numberCount = wanted.readsPhysicalMaterial ? GrassSceneVertexCount : 0;
     const uint32 cx = component % TerrainSceneComponentGrid;
     const uint32 cy = component / TerrainSceneComponentGrid;
     Array<uint8> heightmap(allocator);
     if (result.heights.Size() != GrassSceneVertexCount ||
         result.weights.Size() != GrassSceneVertexCount * weightCount ||
+        result.physicalMaterials.Size() != numberCount ||
         !FillTerrainSceneHeightmap(cx, cy, heightmap)) {
         return false;
     }
@@ -117,6 +149,7 @@ bool CheckGrassSceneComponent(Allocator& allocator, uint32 component, uint32 wei
     int32 worstHeight = 0;
     int32 worstWeight = 0;
     uint32 worstPlane = 0;
+    uint32 wrongNumbers = 0;
     for (uint32 y = 0; y < GrassSceneVerts; ++y) {
         for (uint32 x = 0; x < GrassSceneVerts; ++x) {
             const usize vertex = usize{y} * GrassSceneVerts + x;
@@ -133,6 +166,10 @@ bool CheckGrassSceneComponent(Allocator& allocator, uint32 component, uint32 wei
             const int32 heightError = math::Abs(static_cast<int32>(result.heights[vertex]) -
                                                 static_cast<int32>(math::Round(moved)));
             worstHeight = math::Max(worstHeight, heightError);
+            if (wanted.readsPhysicalMaterial &&
+                result.physicalMaterials[vertex] != GrassScenePhysicalMaterialAt(location)) {
+                ++wrongNumbers;
+            }
 
             // 법선은 heightmap byte에서 푼 값이다. subsection 경계 정점은 뒤 subsection의 첫
             // texel을 읽는다.
@@ -158,9 +195,12 @@ bool CheckGrassSceneComponent(Allocator& allocator, uint32 component, uint32 wei
         }
     }
 
-    printf("    scene TG component %u, %u weights: height error %d, weight error %d (plane %u)\n",
-           component, weightCount, worstHeight, worstWeight, worstPlane);
-    return worstHeight <= GrassHeightTolerance && worstWeight <= GrassWeightTolerance;
+    printf("    scene TG component %u, %u weights%s: height error %d, weight error %d (plane %u), "
+           "%u wrong physical materials\n",
+           component, weightCount, wanted.readsPhysicalMaterial ? " and physical materials" : "",
+           worstHeight, worstWeight, worstPlane, wrongNumbers);
+    return worstHeight <= GrassHeightTolerance && worstWeight <= GrassWeightTolerance &&
+           wrongNumbers == 0;
 }
 
 // step의 요청 번호다(1부터, 겹치지 않는다).
@@ -226,25 +266,27 @@ public:
     bool Run(uint32 step, Span<GrassSceneResult> results) noexcept {
         render::RenderMaterialAdd materials[2] = {input_.defaultMaterial, input_.grassMaterial};
         const render::RenderMaterialId grass[1] = {input_.grassMaterial.id};
-        const render::RenderMaterialId none[1] = {render::RenderMaterialId{}};
+        const render::RenderMaterialId engineDefault[1] = {input_.defaultMaterial.id};
         const uint8 lodToMaterial[TerrainSceneLastLod + 1] = {};
         render::RenderTerrainAdd terrains[GrassSceneComponents];
         render::RenderTerrainGrassMapRequest requests[GrassSceneRequests];
         for (uint32 index = 0; index < GrassSceneComponents; ++index) {
             terrains[index].id = render::RenderTerrainId{SlotHandle{index, 1}};
-            terrains[index].desc =
-                TerrainSceneDesc(index % TerrainSceneComponentGrid,
-                                 index / TerrainSceneComponentGrid, heightmaps_[index],
-                                 Span<const render::RenderMaterialId>(
-                                     index == GrassSceneDefaultComponent ? none : grass, 1),
-                                 Span<const uint8>(lodToMaterial, TerrainSceneLastLod + 1));
+            terrains[index].desc = TerrainSceneDesc(
+                index % TerrainSceneComponentGrid, index / TerrainSceneComponentGrid,
+                heightmaps_[index],
+                Span<const render::RenderMaterialId>(
+                    index == GrassSceneDefaultComponent ? engineDefault : grass, 1),
+                Span<const uint8>(lodToMaterial, TerrainSceneLastLod + 1));
         }
 
         for (uint32 index = 0; index < GrassSceneRequests; ++index) {
             requests[index].request = GrassSceneRequestNumber(step, index);
             requests[index].terrain =
                 render::RenderTerrainId{SlotHandle{GrassSceneComponentOf(index), 1}};
-            requests[index].weightCount = GrassSceneWeightCountOf(index);
+            const GrassSceneWanted wanted = GrassSceneWantedOf(index);
+            requests[index].weightCount = wanted.weightCount;
+            requests[index].readsPhysicalMaterial = wanted.readsPhysicalMaterial;
         }
 
         render::ViewDesc view;
@@ -374,9 +416,11 @@ private:
                 result.error = tag.error;
                 ++count;
                 if (tag.error == ErrorCode::None) {
-                    ok = render::DecodeTerrainGrassMap(blob.Value().View(), GrassSceneVerts,
-                                                       GrassSceneWeightCountOf(index),
-                                                       result.heights, result.weights)
+                    const GrassSceneWanted wanted = GrassSceneWantedOf(index);
+                    ok = render::DecodeTerrainGrassMap(
+                             blob.Value().View(),
+                             {GrassSceneVerts, wanted.weightCount, wanted.readsPhysicalMaterial},
+                             result.heights, result.weights, result.physicalMaterials)
                              .IsOk() &&
                          ok;
                 }
@@ -416,7 +460,7 @@ private:
 // 준비된 프레임의 결과다.
 bool CheckGrassSceneResults(Allocator& allocator, Span<const GrassSceneResult> results) noexcept {
     bool ok = results[GrassSceneMissingRequest].error == ErrorCode::NotFound &&
-              results[GrassSceneDefaultComponent].error == ErrorCode::DependencyFailed;
+              results[GrassSceneDefaultComponent].error == ErrorCode::Unsupported;
     for (uint32 index = 0; index < GrassSceneRequests; ++index) {
         if (index == GrassSceneMissingRequest || index == GrassSceneDefaultComponent) {
             continue;
@@ -430,22 +474,21 @@ bool CheckGrassSceneResults(Allocator& allocator, Span<const GrassSceneResult> r
         }
 
         ok = CheckGrassSceneComponent(allocator, GrassSceneComponentOf(index),
-                                      GrassSceneWeightCountOf(index), results[index]) &&
+                                      GrassSceneWantedOf(index), results[index]) &&
              ok;
     }
 
     return ok;
 }
 
-// heightmap이 없는 프레임의 결과다. 없는 component와 출력이 없는 머티리얼의 답이 함께 오면 장면을
-// 기록했고 머티리얼도 판정한 것이므로, 나머지가 기다리는 것은 heightmap이다.
+// heightmap이 없는 프레임의 결과다. 없는 component와 그릴 것이 없는 머티리얼의 답이 함께 오면
+// 장면을 기록했고 머티리얼도 판정한 것이므로, 나머지가 기다리는 것은 heightmap이다.
 bool CheckGrassSceneWaits(Span<const GrassSceneResult> results) noexcept {
     bool ok = true;
     for (uint32 index = 0; index < GrassSceneRequests; ++index) {
-        const ErrorCode expected = index == GrassSceneMissingRequest ? ErrorCode::NotFound
-                                   : index == GrassSceneDefaultComponent
-                                       ? ErrorCode::DependencyFailed
-                                       : ErrorCode::NotReady;
+        const ErrorCode expected = index == GrassSceneMissingRequest     ? ErrorCode::NotFound
+                                   : index == GrassSceneDefaultComponent ? ErrorCode::Unsupported
+                                                                         : ErrorCode::NotReady;
         if (results[index].error != expected) {
             printf("    scene TG request %u: %s, expected %s\n", index,
                    ErrorCodeName(results[index].error), ErrorCodeName(expected));
@@ -488,7 +531,8 @@ void RunTerrainGrassScene(const TerrainGrassSceneInput& input,
             check(CheckGrassSceneResults(allocator, results.View()),
                   step == GrassSceneViewStep
                       ? "the terrain grass maps are the same in a frame with a view"
-                      : "the terrain grass maps hold the material weights and the moved heights");
+                      : "the terrain grass maps hold the material weights, the physical materials "
+                        "and the moved heights");
         }
     }
 

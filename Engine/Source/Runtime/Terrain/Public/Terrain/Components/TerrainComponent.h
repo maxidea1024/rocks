@@ -224,7 +224,8 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
     // 새로 만든 grass map과 생성 키, 그 map의 이름마다 놓을 grass 종류를 한 번에 넣는다(6.8.2절).
     // 저장하면 함께 저장된다. 빈 값 둘을 주면 grass를 없앤다. 오류(바뀌지 않는다): 편집 소스가 없음
-    // NotFound, map의 크기가 다름 InvalidArgument, SetGrassTypes의 오류.
+    // NotFound, map이나 collision의 크기가 다름과 map 없는 collision은 InvalidArgument,
+    // SetGrassTypes의 오류.
     //
     // 사용 예:
     //   auto stored = component.StoreGrassMap({key, placement, map}, Move(types));
@@ -272,7 +273,7 @@ public:
     // 보내지 않았거나 연결이 바뀌었으면 null이다. 다음 보내기나 Render 상태 다시 만들기까지 쓴다.
     //
     // 사용 예(지형 에디터의 grass map):
-    //   auto request = scene->RequestGrassMap(component.RenderSceneComponent(), weightCount);
+    //   auto request = scene->RequestGrassMap(component.RenderSceneComponent(), wanted);
     SlotHandle RenderSceneComponent() const noexcept;
 
     // 그리는 런타임 머티리얼이다(UE GetMaterialInstanceDynamic). index는 원본 머티리얼 목록

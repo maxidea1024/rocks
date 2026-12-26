@@ -133,9 +133,8 @@ bool TerrainSharedNear(double left, double right) noexcept {
     return difference <= TerrainSharedTolerance && -difference <= TerrainSharedTolerance;
 }
 
-// 공유 속성 수다(에디터 데이터 빌드 — maxPaintedLayersPerComponent 포함, 충돌 여섯 — TN3a,
-// TN12a4).
-constexpr usize TerrainSharedFieldCount = 44;
+// 공유 속성 수다(에디터 데이터 빌드 — 에디터 전용 둘 포함).
+constexpr usize TerrainSharedFieldCount = 45;
 
 // 주인에 둘 값이다(모두 TerrainProxy 기본과 다르다).
 constexpr uint64 TerrainSharedGuidHigh = 0x11;
@@ -230,6 +229,7 @@ Result<void> TerrainSharedSetEveryOwnerValue(TerrainProxy& proxy, Name layer,
     proxy.negativeZBoundsExtension = TerrainSharedNegativeZ;
     proxy.positiveZBoundsExtension = TerrainSharedPositiveZ;
     proxy.maxPaintedLayersPerComponent = TerrainSharedPaintedLayers;
+    proxy.bakeMaterialPositionOffsetIntoCollision = true;
     proxy.collisionMipLevel = TerrainSharedCollisionMip;
     proxy.simpleCollisionMipLevel = TerrainSharedSimpleCollisionMip;
     proxy.generateOverlapEvents = true;
@@ -357,6 +357,9 @@ void TerrainSharedCompare(const TerrainProxy& region, const TerrainProxy& owner,
         region.positiveZBoundsExtension == owner.positiveZBoundsExtension);
     put("maxPaintedLayersPerComponent",
         region.maxPaintedLayersPerComponent == owner.maxPaintedLayersPerComponent);
+    put("bakeMaterialPositionOffsetIntoCollision",
+        region.bakeMaterialPositionOffsetIntoCollision ==
+            owner.bakeMaterialPositionOffsetIntoCollision);
     put("defaultPhysicalMaterial",
         detail::SameValue(region.defaultPhysicalMaterial, owner.defaultPhysicalMaterial));
     put("collisionMipLevel", region.collisionMipLevel == owner.collisionMipLevel);

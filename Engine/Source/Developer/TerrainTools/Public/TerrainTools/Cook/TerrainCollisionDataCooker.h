@@ -33,8 +33,14 @@ public:
     Result<void> WriteLevelKey(NuggetKeyWriter& writer, const AssetIndexEntry& level,
                                const AssetIndex& index) const noexcept override;
 
+    // embedded에 TerrainCollisionComponent가 있으면 레벨이 쓰는 layer info(와 그 의존)와 물리
+    // 재질의 지문을 쓴다. 안에 든 레벨의 물리 재질을 고치면 바깥 레벨을 다시 쿠킹한다. 오류: 할당
+    // 실패.
+    Result<void> WriteEmbeddedLevelKey(NuggetKeyWriter& writer, const AssetIndexEntry& embedded,
+                                       const AssetIndex& index) const noexcept override;
+
     // 주인 proxy의 stripPhysicsWhenCookedServer, layer info마다 자기와 그 Hard 의존(물리 재질)의
-    // 지문, 기본 물리 재질의 id와 지문을 쓴다.
+    // 지문, 기본 물리 재질과 지형 머티리얼이 정한 물리 재질의 id와 지문을 쓴다.
     // 오류: 주인 proxy를 읽지 못함, 할당 실패.
     Result<void> WriteComponentKey(NuggetKeyWriter& writer,
                                    const LevelComponentCookInput& input) const noexcept override;

@@ -270,6 +270,7 @@ TEST(Terrain_ActorClassesAndDefaultsMatchUe) {
         CHECK(proxy.negativeZBoundsExtension == 0.0f && proxy.positiveZBoundsExtension == 0.0f);
 #if ROCKS_WITH_EDITOR_DATA
         CHECK(proxy.maxPaintedLayersPerComponent == 0);
+        CHECK(!proxy.bakeMaterialPositionOffsetIntoCollision);
 #endif
         CHECK(!proxy.SceneRootHandle().IsNull());
     }));

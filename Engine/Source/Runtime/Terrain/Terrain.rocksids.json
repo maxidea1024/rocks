@@ -73,6 +73,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainCollisionComponent::outputPhysicalMaterials",
+      "id": "d2496484bf7a4203a86f8a78b4e30c9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainCollisionComponent::sectionBase",
       "id": "0d3c8c4d045e4d53a912be2e0b7a85ef",
       "aliases": [],
@@ -677,6 +684,13 @@
       "kind": "field",
       "name": "rocks::TerrainProxy::affectDynamicIndirectLighting",
       "id": "18257a49d4994e8ebcb651f9ad23bba0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::bakeMaterialPositionOffsetIntoCollision",
+      "id": "8ba232fcaf0e43a5826a124193da4c0c",
       "aliases": [],
       "retired": false
     },

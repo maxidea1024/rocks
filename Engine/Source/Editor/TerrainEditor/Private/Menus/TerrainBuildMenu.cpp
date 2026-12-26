@@ -35,10 +35,13 @@ constexpr TextLiteral TerrainBuildHeading = Loc("TerrainEditor.BuildMenu.Heading
 constexpr TextLiteral BuildGrassLabel =
     Loc("TerrainEditor.BuildMenu.GrassMaps", "Build Grass Maps");
 constexpr TextLiteral BuildGrassTip = Loc("TerrainEditor.BuildMenu.GrassMapsTip",
-                                          "Builds the terrain grass maps that are out of date");
+                                          "Builds the terrain grass maps that are out of date, "
+                                          "with the physical materials and collision heights "
+                                          "that come from the terrain material");
 constexpr TextLiteral BuildGrassCountTip =
     Loc("TerrainEditor.BuildMenu.GrassMapsCount",
-        "Builds the terrain grass maps that are out of date ({Count})");
+        "Builds the terrain grass maps that are out of date ({Count}), with the physical "
+        "materials and collision heights that come from the terrain material");
 constexpr TextLiteral BuildGrassNoLevelTip =
     Loc("TerrainEditor.BuildMenu.GrassMapsNoLevel", "Open a level to build its grass maps");
 constexpr TextLiteral BuildGrassTryoutTip =

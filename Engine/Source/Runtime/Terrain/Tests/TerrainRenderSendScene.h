@@ -75,7 +75,7 @@ public:
     struct GrassRequest {
         uint32 number = 0;
         SlotHandle component{};
-        uint32 weightCount = 0;
+        SceneTerrainGrassMapRequest wanted;
         bool isDone = false;
         ErrorCode error = ErrorCode::None;
     };
@@ -246,7 +246,8 @@ public:
         ++unknownHandles;
     }
 
-    Result<uint32> RequestGrassMap(SlotHandle component, uint32 weightCount) noexcept override {
+    Result<uint32> RequestGrassMap(SlotHandle component,
+                                   const SceneTerrainGrassMapRequest& wanted) noexcept override {
         if (!connected || failGrassMap != ErrorCode::None) {
             return Result<uint32>::Failure(connected ? failGrassMap : ErrorCode::NotFound);
         }
@@ -261,7 +262,7 @@ public:
             return Result<uint32>::Failure(ErrorCode::StaleHandle);
         }
 
-        CHECK(grassRequests.TryPushBack(GrassRequest{++lastGrassRequest, component, weightCount}));
+        CHECK(grassRequests.TryPushBack(GrassRequest{++lastGrassRequest, component, wanted}));
         return Result<uint32>::Success(lastGrassRequest);
     }
 
@@ -275,7 +276,7 @@ public:
         }
     }
 
-    // 끝낸 요청의 결과를 낸다. 높이와 weight는 요청 번호로 채운다.
+    // 끝낸 요청의 결과를 낸다. 높이, weight, 물리 머티리얼 번호는 요청 번호로 채운다.
     bool TakeGrassMap(SceneTerrainGrassMap& out) noexcept override {
         for (usize index = 0; index < grassRequests.Size(); ++index) {
             const GrassRequest request = grassRequests[index];
@@ -288,9 +289,14 @@ public:
             out.error = request.error;
             out.heights.Clear();
             out.weights.Clear();
+            out.physicalMaterials.Clear();
             if (request.error == ErrorCode::None) {
                 CHECK(out.heights.TryPushBack(static_cast<uint16>(request.number)));
-                CHECK(out.weights.TryResize(request.weightCount));
+                CHECK(out.weights.TryResize(request.wanted.weightCount));
+                if (request.wanted.readsPhysicalMaterial) {
+                    CHECK(out.physicalMaterials.TryPushBack(static_cast<uint8>(request.number)));
+                }
+
                 for (uint8& weight : out.weights) {
                     weight = static_cast<uint8>(request.number);
                 }

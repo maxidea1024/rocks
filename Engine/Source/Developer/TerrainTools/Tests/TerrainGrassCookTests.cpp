@@ -11,6 +11,8 @@
 #include <Core/Hash/ContentHash.h>
 #include <Core/Text/StringBuilder.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <PhysicsAssets/PhysicalMaterial.generated.h>
+#include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Components/TerrainCookedComponentData.h>
 #include <Terrain/Grass/TerrainGrassMapFormat.h>
 #include <TerrainMaterial/TerrainMaterialModule.h>
@@ -41,8 +43,42 @@ struct GrassCookScene {
         return grass.UseMaterial(cook.data.GetWorld(), cook.data.owner, id);
     }
 
-    bool StoreMap(SharedPtr<const TerrainGrassMap> map) noexcept {
-        return grass.StoreMap(cook.data.GetWorld(), cook.data.components[0], Move(map));
+    bool StoreMap(SharedPtr<const TerrainGrassMap> map, bool bakesHeight = false) noexcept {
+        return grass.StoreMap(cook.data.GetWorld(), cook.data.components[0], Move(map),
+                              bakesHeight);
+    }
+
+    // grass가 없는 머티리얼의 그림을 지금 값으로 저장한다.
+    bool StoreEmpty(bool bakesHeight = false) noexcept {
+        auto empty = TerrainGrassMap::TryCreateEmpty(DataQuads);
+        return empty && StoreMap(Move(empty.Value()), bakesHeight);
+    }
+
+    // 머티리얼의 노드를 지우고 물리 머티리얼 출력 하나만 남긴다. 0이면 아무것도 남기지 않는다.
+    bool KeepOnlyPhysicalMaterial(uint64 physicalMaterial) noexcept {
+        return grass.Edit<Material>(GrassMaterialId, [&](nodegraph::GraphDocument& graph) noexcept {
+            graph.graphs[0].nodes.Clear();
+            return physicalMaterial == 0 || grass.AddPhysicalMaterial(graph, physicalMaterial);
+        });
+    }
+
+    // 지형의 속성을 change로 바꾼다.
+    template <class Function>
+    bool ChangeTerrain(const Function& change) noexcept {
+        return cook.data.GetWorld()
+            .With<TerrainProxy>(cook.data.owner,
+                                [&](TerrainProxy& proxy) noexcept { change(proxy); })
+            .IsOk();
+    }
+
+    // 병합한 weight 하나를 바꾼다. 저장한 map이 낡는다.
+    bool Repaint() noexcept {
+        return cook.data.GetWorld()
+            .With<TerrainComponent>(cook.data.components[0],
+                                    [](TerrainComponent& value) noexcept {
+                                        value.EditData()->merged.weights[0].weights[3] ^= 1;
+                                    })
+            .IsOk();
     }
 
     bool StoreMeadow() noexcept {
@@ -159,6 +195,76 @@ TEST(TerrainTools_GrassCookWithoutGrassOutput) {
             return true;
         }));
     CHECK(scene.CookedMapBytes() == 0);
+    REQUIRE(scene.cook.data.GetWorld().Shutdown());
+}
+
+// 물리 머티리얼을 정하는 머티리얼의 그림이 낡으면 서버 쿠킹도 거부한다: 충돌은 서버에도 있다.
+// 서버에서 물리를 빼는 지형은 서버에서 보지 않는다. grass 평면은 없다.
+TEST(TerrainTools_GrassCookChecksPhysicalMaterialsForServers) {
+    AssetEnv env;
+    Sources sources(env.allocator);
+    REQUIRE(GrassCookEnvironment(env, sources));
+    GrassCookScene scene(env, sources);
+    constexpr uint64 PhysicalId = 5494;
+    REQUIRE(scene.ready &&
+            scene.grass.CreateAsset("/Game/Terrain/PhysicalRock",
+                                    GeneratedType<PhysicalMaterial>::Id(), PhysicalId));
+    REQUIRE(scene.grass.Save(PhysicalId) && scene.KeepOnlyPhysicalMaterial(PhysicalId));
+    Array<uint8> out(TerrainAllocator());
+    CHECK(scene.Cook(out) == ErrorCode::NotReady);
+    REQUIRE(scene.StoreEmpty());
+    CHECK(scene.CookedMapBytes() == 0);
+    REQUIRE(scene.Repaint());
+    CHECK(scene.Cook(out) == ErrorCode::NotReady && out.IsEmpty());
+
+    scene.cook.profile.graphicsBackends.Clear();
+    CHECK(scene.Cook(out) == ErrorCode::NotReady && out.IsEmpty());
+    REQUIRE(scene.StoreEmpty());
+    CHECK(scene.Cook(out) == ErrorCode::None && out.IsEmpty());
+
+    REQUIRE(scene.Repaint());
+    REQUIRE(scene.ChangeTerrain(
+        [](TerrainProxy& proxy) noexcept { proxy.stripPhysicsWhenCookedServer = true; }));
+    CHECK(scene.Cook(out) == ErrorCode::None && out.IsEmpty());
+    REQUIRE(scene.cook.data.GetWorld().Shutdown());
+}
+
+// 높이를 굽는 지형은 머티리얼에 두 출력이 없어도 견준다. 속성만 바꿔도 행의 너겟 키가 바뀌어, 앞의
+// 너겟이 견주기를 건너뛰게 하지 않는다.
+TEST(TerrainTools_GrassCookChecksBakedHeights) {
+    AssetEnv env;
+    Sources sources(env.allocator);
+    REQUIRE(GrassCookEnvironment(env, sources));
+    GrassCookScene scene(env, sources);
+    REQUIRE(scene.ready && scene.KeepOnlyPhysicalMaterial(0));
+    Array<uint8> out(TerrainAllocator());
+    CHECK(scene.Cook(out) == ErrorCode::None);
+    const ContentHash flat = scene.Key();
+    const auto bake = [&](bool bakes) noexcept {
+        return scene.ChangeTerrain([bakes](TerrainProxy& proxy) noexcept {
+            proxy.bakeMaterialPositionOffsetIntoCollision = bakes;
+        });
+    };
+    REQUIRE(scene.StoreEmpty() && bake(true));
+    const ContentHash baked = scene.Key();
+    CHECK(!(baked == flat));
+    CHECK(scene.Cook(out) == ErrorCode::NotReady && out.IsEmpty());
+    REQUIRE(scene.StoreEmpty(true));
+    CHECK(scene.Cook(out) == ErrorCode::None);
+    scene.cook.profile.graphicsBackends.Clear();
+    CHECK(scene.Cook(out) == ErrorCode::None);
+    REQUIRE(scene.Repaint());
+    CHECK(scene.Cook(out) == ErrorCode::NotReady);
+
+    // 머티리얼이 없으면 엔진 기본 머티리얼로 그리므로 옮길 것이 없다.
+    REQUIRE(scene.UseMaterial(0));
+    CHECK(scene.Cook(out) == ErrorCode::None);
+    REQUIRE(scene.UseMaterial(GrassMaterialId) && bake(false));
+    CHECK(scene.Cook(out) == ErrorCode::None);
+    const ContentHash before = scene.Key();
+    REQUIRE(scene.ChangeTerrain(
+        [](TerrainProxy& proxy) noexcept { proxy.stripPhysicsWhenCookedServer = true; }));
+    CHECK(!(scene.Key() == before));
     REQUIRE(scene.cook.data.GetWorld().Shutdown());
 }
 

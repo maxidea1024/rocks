@@ -103,7 +103,7 @@ bool TerrainCollisionSameMaterials(const Array<BodyMaterial>* left,
 } // namespace
 
 TerrainCollisionComponent::TerrainCollisionComponent(Allocator& allocator) noexcept
-    : PrimitiveComponent(allocator) {
+    : PrimitiveComponent(allocator), outputPhysicalMaterials(allocator) {
     // UE 생성자와 같다(LandscapeCollision.cpp:2496–2503 — profile BlockAll은 기반 기본).
     SetMobility(ComponentMobility::Static);
     generateOverlapEvents_ = false;
@@ -189,9 +189,34 @@ Result<void> TerrainCollisionComponent::ApplySharedCollisionSettings(
     return settings.ApplyTo(*this);
 }
 
+Result<Array<SoftObjectRef<PhysicalMaterial>>>
+TerrainCollisionComponent::MakeOutputReferences(const TerrainCollisionData& data) noexcept {
+    using References = Result<Array<SoftObjectRef<PhysicalMaterial>>>;
+    Array<SoftObjectRef<PhysicalMaterial>> references(TerrainAllocator());
+    if (auto reserved = references.TryReserve(data.outputMaterials.Size()); !reserved) {
+        return References::Failure(reserved.Error());
+    }
+
+    for (const AssetId& material : data.outputMaterials) {
+        SoftObjectRef<PhysicalMaterial> reference(TerrainAllocator());
+        if (auto assigned = reference.TryAssign(material, StringView()); !assigned) {
+            return References::Failure(assigned.Error());
+        }
+
+        (void)references.TryPushBack(Move(reference));
+    }
+
+    return References::Success(Move(references));
+}
+
 Result<void> TerrainCollisionComponent::SetCollisionData(TerrainCollisionData&& data) noexcept {
     if (auto valid = data.Validate(); !valid) {
         return valid;
+    }
+
+    auto references = MakeOutputReferences(data);
+    if (!references) {
+        return Result<void>::Failure(references.Error());
     }
 
     auto shapes = TerrainCollisionShapes::Make(data);
@@ -209,6 +234,7 @@ Result<void> TerrainCollisionComponent::SetCollisionData(TerrainCollisionData&& 
     const TerrainCollisionShapes previous = Move(shapes_);
     data_ = Move(made.Value());
     shapes_ = Move(shapes.Value());
+    outputPhysicalMaterials = Move(references.Value());
     cookedComplexShape_.Reset();
     cookedSimpleShape_.Reset();
     InvalidateBounds();
@@ -219,6 +245,7 @@ Result<void> TerrainCollisionComponent::SetCollisionData(TerrainCollisionData&& 
 void TerrainCollisionComponent::ResetCollisionData() noexcept {
     const bool hadData = static_cast<bool>(data_);
     data_.Reset();
+    outputPhysicalMaterials.Clear();
     shapes_ = TerrainCollisionShapes{};
     cookedComplexShape_.Reset();
     cookedSimpleShape_.Reset();

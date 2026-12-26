@@ -25,17 +25,18 @@ struct ROCKS_TERRAIN_API TerrainCookedCollisionData {
     // 키에 든다).
     static constexpr uint16 Version = 2;
 
-    // 우세 layer(componentLayerInfos, dominantLayers, simpleDominantLayers)는 비어 있다. 칸 재질을
-    // 정한 뒤에는 게임이 읽지 않는다.
+    // 우세 layer(componentLayerInfos, dominantLayers, simpleDominantLayers)와 머티리얼 출력의
+    // 번호(outputMaterials, outputNumbers, simpleOutputNumbers)는 비어 있고 mapHash는 0이다. 칸
+    // 재질을 정한 뒤에는 게임이 읽지 않는다.
     TerrainCollisionData values{TerrainAllocator()};
     // values의 heightfield(TerrainCollisionShapes)를 쿠킹한 형상이다. 단순 형상을 따로 두지 않으면
     // simpleShape는 null이다.
     SharedPtr<CookedShape> complexShape;
     SharedPtr<CookedShape> simpleShape;
 
-    // out 끝에 덧붙인다. 같은 값은 같은 byte다. 오류: values가 Validate를 어김, 우세 layer가 남아
-    // 있음, 형상이 없거나 빔, 형상 수가 values와 다름 InvalidArgument(out은 그대로), 형상이 4 GiB를
-    // 넘음 CapacityExceeded, 할당 실패.
+    // out 끝에 덧붙인다. 같은 값은 같은 byte다. 오류: values가 Validate를 어김, 우세 layer나 번호가
+    // 남아 있음, 형상이 없거나 빔, 형상 수가 values와 다름 InvalidArgument(out은 그대로), 형상이 4
+    // GiB를 넘음 CapacityExceeded, 할당 실패.
     Result<void> TryWrite(Array<uint8>& out) const noexcept;
 
     // bytes 전체를 읽는다. 구조와 값의 범위를 본다. 형상 byte의 해시와 형식은 물리가 body를 만들 때

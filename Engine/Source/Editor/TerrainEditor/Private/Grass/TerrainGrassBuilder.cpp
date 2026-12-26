@@ -10,6 +10,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
+#include <Core/Optional.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/Documents/PackageDirtyTracker.h>
@@ -21,11 +22,17 @@
 #include <Progress/ProgressHub.h>
 #include <Progress/ProgressScope.h>
 #include <Progress/ProgressTaskHandle.h>
+#include <Terrain/Components/TerrainCollisionComponent.generated.h>
+#include <Terrain/Components/TerrainCollisionComponent.h>
+#include <Terrain/Components/TerrainCollisionData.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Components/TerrainComponent.h>
+#include <Terrain/Edit/TerrainCollisionMap.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/Grass/TerrainGrassMap.h>
 #include <Terrain/TerrainEngineAssetIds.h>
+#include <Terrain/World/TerrainInfo.h>
+#include <Terrain/World/TerrainMergeKind.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/Grass/TerrainGrassBuilder.h>
 #include <TerrainEditor/Grass/TerrainGrassMapRenderer.h>
@@ -155,7 +162,14 @@ void TerrainGrassBuilder::Tick() noexcept {
         StartRequests();
     }
 
+    RequestCollision();
     UpdatePending();
+}
+
+bool TerrainGrassBuilder::TakeCollisionRequested() noexcept {
+    const bool isRequested = isCollisionRequested_;
+    isCollisionRequested_ = false;
+    return isRequested;
 }
 
 void TerrainGrassBuilder::Suspend() noexcept {
@@ -246,6 +260,7 @@ void TerrainGrassBuilder::NoteMapChanged(Entry& entry) noexcept {
     editor::PackageDirtyState state;
     entry.isMapChanged = history_.FindPackageState(entry.component, state);
     entry.savesAtChange = state.saves;
+    entry.isCollisionChanged = true;
 }
 
 bool TerrainGrassBuilder::IsMapUnsaved(const Entry& entry,
@@ -277,7 +292,9 @@ usize TerrainGrassBuilder::MarkUnsaved() noexcept {
 
 void TerrainGrassBuilder::UpdatePending() noexcept {
     if (auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>()) {
-        subsystem->SetGrassMapsPending(!isSuspended_ && !IsEditing() && PendingCount() != 0);
+        // 예약한 충돌은 다음 프레임의 병합 처리가 만든다.
+        const bool isLeft = PendingCount() != 0 || isCollisionRequested_;
+        subsystem->SetGrassMapsPending(!isSuspended_ && !IsEditing() && isLeft);
     }
 }
 
@@ -371,9 +388,11 @@ void TerrainGrassBuilder::Start(Entry& entry) noexcept {
     }
 
     const bool wasHidden = entry.state == State::Hidden;
+    const bool readsPhysicalMaterial = !entry.capture.physicalMaterials.IsEmpty();
     auto begun = renderer_->Begin(world_, {.component = entry.component,
                                            .material = entry.material,
-                                           .weightCount = entry.capture.weightCount});
+                                           .weightCount = entry.capture.weightCount,
+                                           .readsPhysicalMaterial = readsPhysicalMaterial});
     if (begun) {
         entry.ticket = begun.Value();
         entry.state = State::Rendering;
@@ -416,6 +435,13 @@ Result<void> TerrainGrassBuilder::CaptureInputs(Entry& entry,
     Capture capture;
     capture.key = entry.key;
     capture.placement = entry.placement;
+    capture.mergedRevision = entry.mergedRevision;
+    capture.bakesHeight = entry.bakesHeight;
+    if (auto copied = capture.physicalMaterials.TryAppend(material.physicalMaterials.View());
+        !copied) {
+        return copied;
+    }
+
     for (const TerrainGrassMaterialOutput& output : material.outputs) {
         TerrainGrassPlane plane;
         auto text = output.name.TryClone(TerrainAllocator());
@@ -495,7 +521,10 @@ uint32 TerrainGrassBuilder::TakeResults() noexcept {
         entry->ticket = 0;
         entry->state = State::Unchecked;
         ErrorCode error = result.error;
-        if (error == ErrorCode::None) {
+        // 높이만 청했는데 옮기는 것이 없는 머티리얼이다. 빈 결과를 저장해 다시 묻지 않는다.
+        const bool isUnmoved = error == ErrorCode::Unsupported && entry->capture.weightCount == 0 &&
+                               entry->capture.physicalMaterials.IsEmpty();
+        if (error == ErrorCode::None || isUnmoved) {
             auto kept = StoreResult(*entry, result);
             error = kept ? ErrorCode::None : kept.Error();
         }
@@ -526,9 +555,18 @@ Result<void> TerrainGrassBuilder::StoreResult(Entry& entry,
     Capture& capture = entry.capture;
     const usize side = static_cast<usize>(capture.componentSizeQuads) + 1;
     const usize vertexCount = side * side;
-    if (result.heights.Size() != vertexCount ||
-        result.weights.Size() != vertexCount * capture.weightCount) {
+    const bool isDrawn = result.error == ErrorCode::None;
+    const usize numberCount = capture.physicalMaterials.IsEmpty() ? 0 : vertexCount;
+    if (isDrawn && (result.heights.Size() != vertexCount ||
+                    result.weights.Size() != vertexCount * capture.weightCount ||
+                    result.physicalMaterials.Size() != numberCount)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto collision = isDrawn ? MakeCollisionMap(entry, result)
+                             : Result<SharedPtr<const TerrainCollisionMap>>::Success({});
+    if (!collision) {
+        return Result<void>::Failure(collision.Error());
     }
 
     for (usize index = 0; index < capture.planes.Size(); ++index) {
@@ -539,8 +577,10 @@ Result<void> TerrainGrassBuilder::StoreResult(Entry& entry,
         }
     }
 
-    auto map = TerrainGrassMap::TryCreate(capture.componentSizeQuads, Move(result.heights),
-                                          Move(capture.planes), capture.holeWeights.View());
+    auto map = isDrawn
+                   ? TerrainGrassMap::TryCreate(capture.componentSizeQuads, Move(result.heights),
+                                                Move(capture.planes), capture.holeWeights.View())
+                   : TerrainGrassMap::TryCreateEmpty(capture.componentSizeQuads);
     if (!map) {
         return Result<void>::Failure(map.Error());
     }
@@ -548,14 +588,117 @@ Result<void> TerrainGrassBuilder::StoreResult(Entry& entry,
     // 레벨을 dirty로 만들지 않고 undo에도 넣지 않는다: 다른 데이터에서 다시 구할 수 있는 값이다.
     auto stored = world_.With<TerrainComponent>(
         entry.component, [&](TerrainComponent& value) noexcept -> Result<void> {
-            return value.StoreGrassMap({capture.key, capture.placement, Move(map.Value())},
-                                       Move(capture.types));
+            return value.StoreGrassMap(
+                {capture.key, capture.placement, Move(map.Value()), Move(collision.Value())},
+                Move(capture.types));
         });
     if (stored) {
         NoteMapChanged(entry);
     }
 
     return stored;
+}
+
+Result<SharedPtr<const TerrainCollisionMap>>
+TerrainGrassBuilder::MakeCollisionMap(const Entry& entry, TerrainGrassMapResult& result) noexcept {
+    using MapResult = Result<SharedPtr<const TerrainCollisionMap>>;
+    const Capture& capture = entry.capture;
+    if (!capture.bakesHeight && capture.physicalMaterials.IsEmpty()) {
+        return MapResult::Success({});
+    }
+
+    Array<int16> offsets(TerrainAllocator());
+    if (capture.bakesHeight) {
+        const auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+        const TerrainInfo* info =
+            subsystem != nullptr ? subsystem->FindInfo(terrains_[entry.terrain].guid) : nullptr;
+        if (info == nullptr || info->MergedRevision(entry.component) != capture.mergedRevision) {
+            return MapResult::Failure(ErrorCode::NotReady);
+        }
+
+        auto read = world_.With<TerrainComponent>(
+            entry.component, [&](const TerrainComponent& value) noexcept -> Result<void> {
+                const TerrainComponentEditData* data = value.EditData();
+                if (data == nullptr) {
+                    return Result<void>::Failure(ErrorCode::NotReady);
+                }
+
+                auto made = TerrainCollisionMap::HeightOffsets(result.heights.View(),
+                                                               data->merged.heights.View());
+                if (!made) {
+                    return Result<void>::Failure(made.Error());
+                }
+
+                offsets = Move(made.Value());
+                return Result<void>::Success();
+            });
+        if (!read) {
+            return MapResult::Failure(read.Error());
+        }
+    }
+
+    Array<AssetId> materials(TerrainAllocator());
+    if (auto copied = materials.TryAppend(capture.physicalMaterials.View()); !copied) {
+        return MapResult::Failure(copied.Error());
+    }
+
+    return TerrainCollisionMap::TryCreate(capture.componentSizeQuads, Move(offsets),
+                                          Move(result.physicalMaterials), Move(materials));
+}
+
+bool TerrainGrassBuilder::IsCollisionOutdated(const TerrainInfo& info,
+                                              const Entry& entry) noexcept {
+    const Optional<IntVec2> cell = info.ComponentKey(entry.component);
+    const ObjectHandle pair = cell.HasValue() ? info.FindCollisionComponent(*cell) : ObjectHandle{};
+    if (pair.IsNull()) {
+        return false;
+    }
+
+    ContentHash wanted{};
+    bool isOutdated = false;
+    (void)world_.With<TerrainComponent>(
+        entry.component, [&](const TerrainComponent& value) noexcept {
+            const TerrainComponentEditData* data = value.EditData();
+            wanted = data != nullptr ? data->grass.CollisionHash() : ContentHash{};
+        });
+    (void)world_.With<TerrainCollisionComponent>(
+        pair, [&](const TerrainCollisionComponent& value) noexcept {
+            const TerrainCollisionData* data = value.CollisionData();
+            isOutdated = data != nullptr && data->mapHash != wanted;
+        });
+    return isOutdated;
+}
+
+void TerrainGrassBuilder::RequestCollision() noexcept {
+    auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr) {
+        return;
+    }
+
+    for (Entry& entry : entries_) {
+        if (!entry.isCollisionChanged) {
+            continue;
+        }
+
+        entry.isCollisionChanged = false;
+        const TerrainInfo* info = subsystem->FindInfo(terrains_[entry.terrain].guid);
+        if (info == nullptr || !IsCollisionOutdated(*info, entry)) {
+            continue;
+        }
+
+        if (auto requested = subsystem->RequestMerge(info->TerrainGuid(), entry.component,
+                                                     TerrainMergeKind::Collision);
+            !requested) {
+            // 레벨을 다시 열 때 같은 비교를 한다.
+            Log::Error(LogTerrainEditor,
+                       "The collision of terrain component ({X}, {Y}) could not be updated from "
+                       "its material: {Error}",
+                       entry.cell.x, entry.cell.y, ErrorCodeName(requested.Error()));
+            continue;
+        }
+
+        isCollisionRequested_ = true;
+    }
 }
 
 void TerrainGrassBuilder::Fail(Entry& entry, ErrorCode error) noexcept {
@@ -602,6 +745,7 @@ TerrainGrassBuildSummary TerrainGrassBuilder::Finish() noexcept {
 
     if (!ScanIfChanged()) {
         summary.isUnknown = true;
+        RequestCollision();
         return summary;
     }
 
@@ -656,6 +800,8 @@ TerrainGrassBuildSummary TerrainGrassBuilder::Finish() noexcept {
         CountRemaining(summary);
     }
 
+    // 취소했거나 렌더러가 멈췄어도 그때까지 저장한 것은 충돌에 넣는다.
+    RequestCollision();
     UpdatePending();
     return summary;
 }

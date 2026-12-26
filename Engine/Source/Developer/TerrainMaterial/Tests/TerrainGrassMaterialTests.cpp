@@ -15,12 +15,14 @@
 #include <MaterialSchema/Nodes/MaterialAttributes/AggregateProperties.h>
 #include <TerrainMaterial/Nodes/TerrainGrassInput.generated.h>
 #include <TerrainMaterial/Nodes/TerrainGrassOutputProperties.generated.h>
+#include <TerrainMaterial/Nodes/TerrainPhysicalMaterialInput.generated.h>
+#include <TerrainMaterial/Nodes/TerrainPhysicalMaterialOutputProperties.generated.h>
 #include <TerrainMaterial/TerrainGrassMaterial.h>
 
-// 지형 머티리얼의 grass 이름과 해시의 시험이다(Docs/Design/Terrain 6.8.2절). 이름: 입력 순서와
-// 번호, 겹친 이름과 빈 이름, 끈 노드, 함수와 instance가 덮은 layer, 번역이 부르지 않는 함수와
-// MaterialSample의 제외. 해시: 값, 그래프, aggregate의 칸을 따르고, 배치와 다른 필드에서 계산한
-// 테이블은 따르지 않는다.
+// 지형 머티리얼의 grass 이름, 물리 머티리얼과 해시의 시험이다(Docs/Design/Terrain 6.8.2절). 이름:
+// 입력 순서와 번호, 겹친 이름과 빈 이름, 끈 노드, 함수와 instance가 덮은 layer, 번역이 부르지 않는
+// 함수와 MaterialSample의 제외. 해시: 값, 그래프, aggregate의 칸을 따르고, 배치와 다른 필드에서
+// 계산한 테이블은 따르지 않는다.
 namespace rocks::material_cook_test {
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -30,6 +32,9 @@ namespace {
 
 constexpr Guid GrassNodeId{LayerNodeSpace, 300};
 constexpr Guid AggregateNodeId{LayerNodeSpace, 301};
+constexpr Guid PhysicalNodeId{LayerNodeSpace, 302};
+constexpr AssetId RockSurface{Guid{0x726f636b, 1}};
+constexpr AssetId MudSurface{Guid{0x6d7564, 1}};
 constexpr AssetId MeadowType{Guid{0x6d656164, 1}};
 constexpr AssetId FernType{Guid{0x6665726e, 1}};
 constexpr uint64 SampledMaterialId = 0x9c5;
@@ -54,6 +59,38 @@ struct GrassMaterialScene : MaterialGraphScene {
         }
 
         return Scene().AddNode(graph, GrassNodeId, TerrainGrassOutputNodeType, &properties);
+    }
+
+    bool AddPhysicalMaterials(nodegraph::GraphDocument& graph,
+                              Span<const AssetId> materials) noexcept {
+        TerrainPhysicalMaterialOutputProperties properties(Memory());
+        for (const AssetId& material : materials) {
+            TerrainPhysicalMaterialInput input;
+            input.id = Guid{LayerNodeSpace, ++nodes};
+            input.physicalMaterial.assetId = material;
+            if (!properties.inputs.TryPushBack(input)) {
+                return false;
+            }
+        }
+
+        return Scene().AddNode(graph, PhysicalNodeId, TerrainPhysicalMaterialOutputNodeType,
+                               &properties);
+    }
+
+    // material의 물리 머티리얼이 expected와 차례까지 같은지다.
+    bool Surfaces(ObjectHandle material, Span<const AssetId> expected) noexcept {
+        auto read = Read(material);
+        if (!read || read.Value().physicalMaterials.Size() != expected.Size()) {
+            return false;
+        }
+
+        for (usize index = 0; index < expected.Size(); ++index) {
+            if (read.Value().physicalMaterials[index] != expected[index]) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // 함수 "FunctionLayer"를 열어 그 그래프를 바꾼다.
@@ -223,6 +260,57 @@ TEST(TerrainGrassMaterial_ReadsOutputs) {
         return true;
     }));
     CHECK(scene.Outputs(scene.root, {}));
+}
+
+// 물리 머티리얼은 노드의 차례 그대로다. 정하지 않은 입력도 자리를 차지하고, 모두 정하지 않았거나 끈
+// 노드는 없는 것과 같다. grass와 상관없이 읽는다.
+TEST(TerrainGrassMaterial_ReadsPhysicalMaterials) {
+    GrassMaterialScene scene;
+    REQUIRE(scene.ready);
+    CHECK(scene.Surfaces(scene.root, {}));
+    const AssetId surfaces[] = {RockSurface, AssetId{}, MudSurface, RockSurface};
+    REQUIRE(scene.EditRoot([&](nodegraph::GraphDocument& graph) noexcept {
+        return scene.AddPhysicalMaterials(graph, surfaces);
+    }));
+    CHECK(scene.Surfaces(scene.root, surfaces));
+    CHECK(scene.Surfaces(scene.parent, surfaces));
+    CHECK(scene.Outputs(scene.root, {}));
+    REQUIRE(scene.EditRoot([](nodegraph::GraphDocument& graph) noexcept {
+        graph.graphs[0].nodes.Last().enableState = nodegraph::NodeEnableState::Disabled;
+        return true;
+    }));
+    CHECK(scene.Surfaces(scene.root, {}));
+
+    GrassMaterialScene open;
+    REQUIRE(open.ready);
+    const AssetId nothing[] = {AssetId{}, AssetId{}};
+    REQUIRE(open.EditRoot([&](nodegraph::GraphDocument& graph) noexcept {
+        return open.AddPhysicalMaterials(graph, nothing);
+    }));
+    CHECK(open.Surfaces(open.root, {}));
+}
+
+// 물리 머티리얼 노드도 부른 함수와 layer 안에서 찾는다. grass 노드와 다른 그래프에 있어도 된다.
+TEST(TerrainGrassMaterial_FindsPhysicalMaterialsInFunctions) {
+    const GrassEntry entries[] = {{"Meadow", MeadowType}};
+    const StringView names[] = {"Meadow"};
+    const AssetId surfaces[] = {MudSurface};
+    GrassMaterialScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.EditFunction([&](nodegraph::GraphDocument& graph) noexcept {
+        return scene.AddPhysicalMaterials(graph, surfaces);
+    }));
+    REQUIRE(scene.EditRoot(
+        [&](nodegraph::GraphDocument& graph) noexcept { return scene.AddGrass(graph, entries); }));
+    CHECK(scene.Surfaces(scene.root, {}));
+    REQUIRE(scene.OverrideLayers());
+    CHECK(scene.Surfaces(scene.parent, surfaces));
+    CHECK(scene.Outputs(scene.parent, names));
+    CHECK(scene.Surfaces(scene.root, {}));
+    REQUIRE(scene.EditRoot(
+        [&](nodegraph::GraphDocument& graph) noexcept { return scene.CallFunction(graph); }));
+    CHECK(scene.Surfaces(scene.root, surfaces));
+    CHECK(scene.Outputs(scene.root, names));
 }
 
 // 부른 함수의 노드는 이 머티리얼의 출력이다. instance가 덮은 layer의 함수는 그 instance의 것이다.

@@ -188,14 +188,7 @@ Result<void> CheckPhysicalMaterialOutput(MaterialLoweringContext& context) noexc
                                         "Physical material not set.");
             return failed ? Result<bool>::Success(false) : Result<bool>::Failure(failed.Error());
         });
-    if (!checked || !checked.Value()) {
-        return checked ? Result<void>::Success() : Result<void>::Failure(checked.Error());
-    }
-
-    // TODO(TN15): 물리 재질을 굽는 pass가 이 출력을 읽으면 지운다.
-    return context.Warning(
-        MaterialDiagnosticCode::PrerequisiteMissing, StringView(),
-        "Terrain physical materials are not baked yet, so nothing reads these weights");
+    return checked ? Result<void>::Success() : Result<void>::Failure(checked.Error());
 }
 
 } // namespace rocks::terrain_material

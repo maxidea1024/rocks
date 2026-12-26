@@ -77,7 +77,8 @@ Result<uint64> TerrainSceneGrassRenderer::Begin(World& world,
         entry.isDone = true;
         entry.result.error = ErrorCode::NotReady;
     } else {
-        auto asked = scene.RequestGrassMap(component, request.weightCount);
+        auto asked =
+            scene.RequestGrassMap(component, {request.weightCount, request.readsPhysicalMaterial});
         if (!asked) {
             // 방금 읽은 component를 장면이 모르는 것은 지형이 사라진 것과 다르다(StaleHandle을
             // 그대로 주면 만들 것이 없는 component로 본다).
@@ -137,6 +138,7 @@ void TerrainSceneGrassRenderer::Collect(World& world) noexcept {
             entry.result.error = map.error;
             entry.result.heights = Move(map.heights);
             entry.result.weights = Move(map.weights);
+            entry.result.physicalMaterials = Move(map.physicalMaterials);
             break;
         }
     }

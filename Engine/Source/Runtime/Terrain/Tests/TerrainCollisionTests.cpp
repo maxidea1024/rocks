@@ -81,6 +81,8 @@ constexpr usize CollisionFormatBoxOffset = 20;
 // 재질 한 칸 byte 수(f64 다섯·u8 셋·guid 16)와 재질 수(u32) byte 수다.
 constexpr usize CollisionFormatMaterialBytes = 59;
 constexpr usize CollisionFormatCountBytes = 4;
+// 재질 뒤에 오는 값이다: 머티리얼 출력의 물리 머티리얼 수(u32)와 충돌 map의 해시.
+constexpr usize CollisionFormatOutputBytes = CollisionFormatCountBytes + ContentHash::Bytes;
 // 재질 한 칸에서 마찰 결합 byte의 위치다(f64 다섯 뒤).
 constexpr usize CollisionFormatCombineOffset = 40;
 constexpr uint8 CollisionFormatUnknownCombine = 0xff;
@@ -493,8 +495,8 @@ TEST(Terrain_CollisionDataFormatRoundTrip) {
 
     // byte는 맞지만 값이 규칙 밖이다: 칸 재질이 표 밖, 모르는 결합 값, heightfield 상한을 넘는
     // 크기, NaN 상자.
-    const usize materialsStart =
-        plainBytes.Size() - plain.materials.Size() * CollisionFormatMaterialBytes;
+    const usize materialsStart = plainBytes.Size() - CollisionFormatOutputBytes -
+                                 plain.materials.Size() * CollisionFormatMaterialBytes;
     const usize cellsStart = materialsStart - CollisionFormatCountBytes - CollisionComplexCells;
     Array<uint8> outOfRange = copyOf(plainBytes);
     REQUIRE(outOfRange[cellsStart] == 0);
@@ -517,6 +519,78 @@ TEST(Terrain_CollisionDataFormatRoundTrip) {
 
     CHECK(readError(notANumber) == ErrorCode::CorruptData);
     CHECK(readError(Array<uint8>(allocator)) == ErrorCode::CorruptData);
+}
+
+// 머티리얼 출력의 번호와 충돌 map의 해시다(4.7.4절): 규칙, 같음, 왕복, 손상, 앞 판.
+TEST(Terrain_CollisionDataKeepsMaterialOutputs) {
+    SystemAllocator allocator;
+    const auto fill = [&]() noexcept {
+        TerrainCollisionData data = CollisionRampData(allocator);
+        CollisionAddSimple(data);
+        CHECK(data.outputMaterials.TryPushBack(CollisionMaterialC));
+        CHECK(data.outputMaterials.TryPushBack(AssetId{}));
+        CHECK(data.outputNumbers.TryResize(data.heights.Size()));
+        CHECK(data.simpleOutputNumbers.TryResize(data.simpleHeights.Size()));
+        data.outputNumbers[3] = 1;
+        data.outputNumbers[4] = 2;
+        data.simpleOutputNumbers[2] = 1;
+        data.mapHash.bytes[7] = 9;
+        return data;
+    };
+    const TerrainCollisionData data = fill();
+    REQUIRE(data.Validate());
+    const auto rejects = [&](auto&& change) noexcept {
+        TerrainCollisionData changed = fill();
+        change(changed);
+        return changed.Validate().Error() == ErrorCode::InvalidArgument;
+    };
+    CHECK(rejects([](TerrainCollisionData& value) noexcept { value.outputNumbers[0] = 3; }));
+    CHECK(rejects([](TerrainCollisionData& value) noexcept { value.simpleOutputNumbers[0] = 3; }));
+    CHECK(rejects([](TerrainCollisionData& value) noexcept { value.outputNumbers.Clear(); }));
+    CHECK(rejects([](TerrainCollisionData& value) noexcept { value.simpleOutputNumbers.Clear(); }));
+    CHECK(rejects([](TerrainCollisionData& value) noexcept { value.outputMaterials.Clear(); }));
+    CHECK(rejects([](TerrainCollisionData& value) noexcept {
+        CHECK(value.outputMaterials.TryResize(TerrainCollisionMaxOutputMaterials + 1));
+    }));
+
+    const auto differs = [&](auto&& change) noexcept {
+        TerrainCollisionData changed = fill();
+        change(changed);
+        return !changed.SameAs(data);
+    };
+    CHECK(!differs([](TerrainCollisionData&) noexcept {}));
+    CHECK(differs([](TerrainCollisionData& value) noexcept { value.outputNumbers[0] = 1; }));
+    CHECK(differs([](TerrainCollisionData& value) noexcept { value.simpleOutputNumbers[0] = 1; }));
+    CHECK(differs([](TerrainCollisionData& value) noexcept {
+        value.outputMaterials[1] = CollisionMaterialA;
+    }));
+    CHECK(differs([](TerrainCollisionData& value) noexcept { value.mapHash.bytes[7] = 8; }));
+
+    Array<uint8> bytes(allocator);
+    REQUIRE(TerrainCollisionDataFormat::TryWrite(data, bytes));
+    auto read = TerrainCollisionDataFormat::TryRead(bytes.View(), allocator);
+    REQUIRE(read);
+    CHECK(read.Value().SameAs(data));
+    for (usize length = 0; length < bytes.Size(); ++length) {
+        auto cut =
+            TerrainCollisionDataFormat::TryRead(Span<const uint8>(bytes.Data(), length), allocator);
+        REQUIRE(!cut && cut.Error() == ErrorCode::CorruptData);
+    }
+
+    // 목록에 없는 번호다: 단순 번호의 끝은 해시 바로 앞이다.
+    bytes[bytes.Size() - ContentHash::Bytes - 1] = 3;
+    auto outOfRange = TerrainCollisionDataFormat::TryRead(bytes.View(), allocator);
+    CHECK(!outOfRange && outOfRange.Error() == ErrorCode::CorruptData);
+
+    // 판 1은 번호와 해시를 적지 않았다.
+    TerrainCollisionData plain = CollisionRampData(allocator);
+    Array<uint8> older(allocator);
+    REQUIRE(TerrainCollisionDataFormat::TryWrite(plain, older));
+    REQUIRE(older.TryResize(older.Size() - CollisionFormatOutputBytes));
+    older[CollisionFormatVersionOffset] = 1;
+    auto olderRead = TerrainCollisionDataFormat::TryRead(older.View(), allocator);
+    REQUIRE(olderRead);
+    CHECK(olderRead.Value().SameAs(plain));
 }
 #endif
 

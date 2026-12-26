@@ -181,6 +181,13 @@ public:
     // 스레드 전용이다(이 subsystem의 모든 함수와 같다).
     bool HasMergeRequests(const Guid& terrainGuid) const noexcept;
 
+    // 위와 같지만 kinds에 든 종류의 예약만 본다. 병합 결과를 읽는 쪽은 Collision 예약을 기다리지
+    // 않는다: 충돌은 병합 결과를 바꾸지 않는다.
+    //
+    // 예: subsystem->HasMergeRequests(guid, TerrainMergeKind::Heightmap |
+    // TerrainMergeKind::Weightmap)
+    bool HasMergeRequests(const Guid& terrainGuid, TerrainMergeKind kinds) const noexcept;
+
     // 지형의 재저장 목록(TerrainInfo::ModifiedProxyCount)을 비운다(5.7절 TN2d5 — UE
     // ULandscapeInfo::MarkModifiedPackagesAsDirty의 비우기). 에디터 병합 처리기가 목록 proxy의
     // 패키지를 dirty로 둔 뒤 부른다. 지형이 없으면 NotFound다. 그 지형의 TerrainInfo::
@@ -323,7 +330,8 @@ public:
 
     // grass map의 입력이 바뀔 때마다 커지는 번호다(처음 0 — 6.8.2절 "에디터에서 만들기").
     // component가 들고 날 때, 병합 결과나 편집 소스가 바뀔 때, component의 렌더 값(머티리얼,
-    // 자리)을 다시 보낼 때다. 바뀌지 않았으면 에디터는 component를 훑지 않는다.
+    // 자리)을 다시 보낼 때다. 지형 속성의 편집도 렌더 값을 다시 보낸다. 바뀌지 않았으면 에디터는
+    // component를 훑지 않는다.
     //
     // 사용 예:
     //   if (subsystem->GrassInputSerial() != seen_) {

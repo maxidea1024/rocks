@@ -131,8 +131,8 @@ struct MaterialShaderTraits {
     // Radia의 앞층 반사를 받는 반투명이다(Renderer 37.5r절 RD9c — UE bAllowFrontLayerTranslucency,
     // 버전 20). 다른 블렌드는 false다.
     bool frontLayerTranslucency = false;
-    // 지형의 grass weight를 낸다(GrassWeight 결과가 있다 — Renderer 55.7절, 버전 21). 에디터가
-    // component마다 grass map을 그리는 셰이더를 컴파일한다.
+    // 지형 grass map이 읽을 것이 있다(GrassWeight나 PhysicalMaterial 결과, World Position Offset —
+    // Renderer 55.7절, 버전 21). 에디터가 component마다 grass map을 그리는 셰이더를 컴파일한다.
     bool usesTerrainGrass = false;
 };
 

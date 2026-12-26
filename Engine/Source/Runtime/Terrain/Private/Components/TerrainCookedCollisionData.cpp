@@ -114,6 +114,7 @@ Result<void> TerrainCookedCollisionData::TryWrite(Array<uint8>& out) const noexc
 
     const bool hasSimple = values.simpleCollisionSizeQuads > 0;
     if (!values.componentLayerInfos.IsEmpty() || !values.dominantLayers.IsEmpty() ||
+        !values.outputMaterials.IsEmpty() || values.mapHash != ContentHash{} ||
         !CookedCollisionUsableShape(complexShape) || hasSimple != static_cast<bool>(simpleShape) ||
         (hasSimple && !CookedCollisionUsableShape(simpleShape))) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

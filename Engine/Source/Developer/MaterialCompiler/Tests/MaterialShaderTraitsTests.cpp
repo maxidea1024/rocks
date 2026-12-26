@@ -128,6 +128,12 @@ TEST(MaterialShaderTraits_DerivedFromMathGraph) {
     REQUIRE(glassOut.module.SetCustomOutputs(grass));
     REQUIRE(MakeMaterialShaderTraits(glassOut, Traits(), MaterialQualityLevel::None, glassTraits));
     CHECK(glassTraits.usesTerrainGrass && !glassTraits.writesVelocity);
+    // 물리 머티리얼 출력만 있어도 지형 충돌이 읽는다.
+    const IrCustomOutput physical[] = {
+        {"PhysicalMaterial", "PHYSICAL_MATERIAL", MaterialCustomOutputFrequency::Pixel, 1, false}};
+    REQUIRE(glassOut.module.SetCustomOutputs(physical));
+    REQUIRE(MakeMaterialShaderTraits(glassOut, Traits(), MaterialQualityLevel::None, glassTraits));
+    CHECK(glassTraits.usesTerrainGrass && !glassTraits.usesWpo);
 
     // 실패한 번역은 거부한다.
     MaterialTranslation failed(env.allocator);

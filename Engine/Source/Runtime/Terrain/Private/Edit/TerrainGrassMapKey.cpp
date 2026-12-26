@@ -108,6 +108,7 @@ Result<ContentHash> TerrainGrassMapKey(const TerrainGrassMapKeyInput& input) noe
     HashGrassKeyValue(hasher, TerrainGrassMapFormat::Version);
     HashGrassKeyValue(hasher, static_cast<uint64>(data.componentSizeQuads));
     hasher.Update(Span<const uint8>(input.material.bytes));
+    HashGrassKeyValue(hasher, input.bakesHeight ? 1 : 0);
     HashGrassKeyHeights(hasher, data.merged.heights.View());
     hasher.Update(data.merged.normalX.View());
     hasher.Update(data.merged.normalY.View());

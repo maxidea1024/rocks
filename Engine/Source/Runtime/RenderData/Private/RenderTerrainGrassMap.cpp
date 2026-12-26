@@ -23,9 +23,12 @@ WeightPlace WeightPlaceOf(uint32 weight) noexcept {
     return WeightPlace{1 + (weight - 2) / 4, (weight - 2) % 4};
 }
 
-Result<void> DecodeInto(Span<const uint8> pixels, uint32 verts, uint32 weightCount,
-                        Array<uint16>& heights, Array<uint8>& weights) noexcept {
-    const uint32 layers = TerrainGrassMapLayerCount(weightCount);
+Result<void> DecodeInto(Span<const uint8> pixels, const TerrainGrassMapLayout& layout,
+                        Array<uint16>& heights, Array<uint8>& weights,
+                        Array<uint8>& physicalMaterials) noexcept {
+    const uint32 verts = layout.verts;
+    const uint32 weightCount = layout.weightCount;
+    const uint32 layers = TerrainGrassMapLayerCount(weightCount, layout.readsPhysicalMaterial);
     const usize count = static_cast<usize>(verts) * verts;
     if (count == 0 || pixels.Size() != count * layers * TerrainGrassMapTexelBytes) {
         return Result<void>::Failure(ErrorCode::CorruptData);
@@ -36,6 +39,11 @@ Result<void> DecodeInto(Span<const uint8> pixels, uint32 verts, uint32 weightCou
     }
 
     if (auto sized = weights.TryResize(count * weightCount); !sized) {
+        return sized;
+    }
+
+    if (auto sized = physicalMaterials.TryResize(layout.readsPhysicalMaterial ? count : 0);
+        !sized) {
         return sized;
     }
 
@@ -56,6 +64,15 @@ Result<void> DecodeInto(Span<const uint8> pixels, uint32 verts, uint32 weightCou
             uint8* plane = weights.Data() + weight * count + first;
             for (uint32 x = 0; x < verts; ++x) {
                 plane[x] = source[static_cast<usize>(x) * TerrainGrassMapTexelBytes];
+            }
+        }
+
+        if (layout.readsPhysicalMaterial) {
+            const uint8* source =
+                row + (static_cast<usize>(layers - 1) * verts) * TerrainGrassMapTexelBytes;
+            for (uint32 x = 0; x < verts; ++x) {
+                physicalMaterials[first + x] =
+                    source[static_cast<usize>(x) * TerrainGrassMapTexelBytes];
             }
         }
     }
@@ -80,18 +97,21 @@ bool DecodeTerrainGrassMapTag(uint64 value, TerrainGrassMapTag& out) noexcept {
     return true;
 }
 
-Result<void> DecodeTerrainGrassMap(Span<const uint8> pixels, uint32 verts, uint32 weightCount,
-                                   Array<uint16>& heights, Array<uint8>& weights) noexcept {
+Result<void> DecodeTerrainGrassMap(Span<const uint8> pixels, const TerrainGrassMapLayout& layout,
+                                   Array<uint16>& heights, Array<uint8>& weights,
+                                   Array<uint8>& physicalMaterials) noexcept {
     heights.Clear();
     weights.Clear();
-    if (weightCount == 0 || weightCount > TerrainGrassMapMaxWeights) {
+    physicalMaterials.Clear();
+    if (layout.weightCount > TerrainGrassMapMaxWeights) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto decoded = DecodeInto(pixels, verts, weightCount, heights, weights);
+    auto decoded = DecodeInto(pixels, layout, heights, weights, physicalMaterials);
     if (!decoded) {
         heights.Clear();
         weights.Clear();
+        physicalMaterials.Clear();
     }
 
     return decoded;

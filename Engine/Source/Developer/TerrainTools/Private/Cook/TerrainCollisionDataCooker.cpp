@@ -5,6 +5,7 @@
 
 #include "../TerrainToolsLog.h"
 #include "TerrainCookCollisionSource.h"
+#include "TerrainCookLevelTypes.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetNugget/NuggetKey.h>
@@ -13,11 +14,13 @@
 #include <Core/Move.h>
 #include <Object/ObjectRegistry.h>
 #include <Physics/PhysicsShapeCook.h>
+#include <PhysicsAssets/PhysicalMaterial.generated.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Components/TerrainCollisionComponent.generated.h>
 #include <Terrain/Components/TerrainCollisionDataFormat.h>
 #include <Terrain/Components/TerrainCollisionShapes.h>
 #include <Terrain/Components/TerrainCookedCollisionData.h>
+#include <Terrain/Layers/TerrainLayerInfo.generated.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <TerrainTools/Collision/TerrainCollisionBuild.h>
@@ -40,6 +43,21 @@ const AssetIndexEntry* WriteCookedAssetKey(NuggetKeyWriter& writer, const AssetI
 
     writer.WriteDigest(entry.Value()->fingerprint.digest);
     return entry.Value();
+}
+
+// layer info와 그것이 의존하는 에셋의 지문을 쓴다. 물리 재질의 값도 결과에 든다. layer info의
+// 의존은 몇 개뿐이라 가려내지 않는다.
+void WriteCookedLayerKey(NuggetKeyWriter& writer, const AssetIndex& index,
+                         const AssetId& layerInfo) noexcept {
+    const AssetIndexEntry* entry = WriteCookedAssetKey(writer, index, layerInfo);
+    writer.WriteList(entry != nullptr ? entry->dependencies.Size() : 0);
+    if (entry == nullptr) {
+        return;
+    }
+
+    for (const PackageDependencyEntry& dependency : entry->dependencies) {
+        (void)WriteCookedAssetKey(writer, index, dependency.asset);
+    }
 }
 
 // 쿠킹이 주인 proxy에서 읽는 값이다.
@@ -80,7 +98,7 @@ bool CookedReadsAssets(const TerrainCollisionData& data, const AssetId& defaultM
         }
     }
 
-    return !defaultMaterial.IsNull();
+    return !defaultMaterial.IsNull() || !data.outputMaterials.IsEmpty();
 }
 
 Result<SharedPtr<CookedShape>> CookedCollisionShape(const HeightfieldData& heightfield,
@@ -163,6 +181,10 @@ Result<void> CookedCollisionRow(CookContext& context, const LevelComponentCookIn
     cooked.values.componentLayerInfos.Clear();
     cooked.values.dominantLayers.Clear();
     cooked.values.simpleDominantLayers.Clear();
+    cooked.values.outputMaterials.Clear();
+    cooked.values.outputNumbers.Clear();
+    cooked.values.simpleOutputNumbers.Clear();
+    cooked.values.mapHash = ContentHash{};
     return cooked.TryWrite(out);
 }
 
@@ -198,6 +220,40 @@ Result<void> TerrainCollisionDataCooker::WriteLevelKey(NuggetKeyWriter& writer,
 }
 
 Result<void>
+TerrainCollisionDataCooker::WriteEmbeddedLevelKey(NuggetKeyWriter& writer,
+                                                  const AssetIndexEntry& embedded,
+                                                  const AssetIndex& index) const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    auto hasTerrain =
+        terrain_tools::CookedLevelHasType(embedded, GeneratedType<TerrainCollisionComponent>::Id());
+    if (!hasTerrain || !hasTerrain.Value()) {
+        return hasTerrain ? Result<void>::Success() : Result<void>::Failure(hasTerrain.Error());
+    }
+
+    // 색인만으로는 어느 것을 지형이 읽는지 모르므로 레벨이 쓰는 것을 모두 쓴다.
+    for (const PackageDependencyEntry& dependency : embedded.dependencies) {
+        auto target = index.FindById(dependency.asset);
+        if (!target) {
+            continue;
+        }
+
+        if (target.Value()->type == GeneratedType<TerrainLayerInfo>::Id()) {
+            WriteCookedLayerKey(writer, index, dependency.asset);
+        } else if (target.Value()->type == GeneratedType<PhysicalMaterial>::Id()) {
+            (void)WriteCookedAssetKey(writer, index, dependency.asset);
+        }
+    }
+
+    return writer.Error();
+#else
+    (void)writer;
+    (void)embedded;
+    (void)index;
+    return Result<void>::Success();
+#endif
+}
+
+Result<void>
 TerrainCollisionDataCooker::WriteComponentKey(NuggetKeyWriter& writer,
                                               const LevelComponentCookInput& input) const noexcept {
 #if ROCKS_WITH_EDITOR_DATA
@@ -219,16 +275,12 @@ TerrainCollisionDataCooker::WriteComponentKey(NuggetKeyWriter& writer,
 
     writer.WriteList(data.Value().componentLayerInfos.Size());
     for (const AssetId& layerInfo : data.Value().componentLayerInfos) {
-        const AssetIndexEntry* entry = WriteCookedAssetKey(writer, *input.index, layerInfo);
-        writer.WriteList(entry != nullptr ? entry->dependencies.Size() : 0);
-        if (entry == nullptr) {
-            continue;
-        }
+        WriteCookedLayerKey(writer, *input.index, layerInfo);
+    }
 
-        // 물리 재질의 값도 결과에 든다. layer info의 의존은 몇 개뿐이라 가려내지 않는다.
-        for (const PackageDependencyEntry& dependency : entry->dependencies) {
-            (void)WriteCookedAssetKey(writer, *input.index, dependency.asset);
-        }
+    writer.WriteList(data.Value().outputMaterials.Size());
+    for (const AssetId& material : data.Value().outputMaterials) {
+        (void)WriteCookedAssetKey(writer, *input.index, material);
     }
 
     return Result<void>::Success();

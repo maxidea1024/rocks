@@ -8,6 +8,8 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
+#include <Object/SoftObjectRef.h>
+#include <PhysicsAssets/PhysicalMaterial.h>
 #include <Terrain/Components/TerrainCollisionData.h>
 #include <Terrain/Components/TerrainCollisionShapes.h>
 #include <World/Physics/CookedShape.h>
@@ -27,8 +29,8 @@ struct TerrainSharedCollisionSettings;
 //
 // 데이터(TerrainCollisionData — 높이, 우세 layer, 풀어 둔 칸 재질과 재질 테이블)는 리플렉션 밖
 // 소유 값이고 Transaction이 기록하지 않는다(UE 충돌 데이터 갱신도 기록하지 않는다). 리플렉션 필드는
-// sectionBase뿐이다. 에디터는 병합 처리가 SetCollisionData로 넣고, 쿠킹한 레벨은
-// ReadCookedLevelData로 데이터와 쿠킹한 물리 형상을 함께 넣는다(9.7.4절).
+// sectionBase와 outputPhysicalMaterials다. 에디터는 병합 처리가 SetCollisionData로 넣고, 쿠킹한
+// 레벨은 ReadCookedLevelData로 데이터와 쿠킹한 물리 형상을 함께 넣는다(9.7.4절).
 //
 // body: 데이터가 있으면 Static heightfield 원소 하나(단순 형상이 같으면) 또는 둘(복잡 —
 // complexQuery만, 단순 — simpleQuery만)이다. 원소 샘플 간격은 (collisionScale, collisionScale,
@@ -63,13 +65,20 @@ public:
     ROCKS_PROPERTY()
     IntVec2 sectionBase{};
 
+    // 지형 머티리얼이 정한 물리 머티리얼이다(4.7절). 충돌 데이터의 outputMaterials와 같은 에셋이고
+    // SetCollisionData가 함께 바꾼다. 사람이 고치는 값이 아니다. 머티리얼 그래프의 참조는 게임에
+    // 없으므로, 질의가 돌려주는 에셋을 레벨이 이 참조로 함께 쿠킹한다.
+    ROCKS_PROPERTY()
+    Array<SoftObjectRef<PhysicalMaterial>> outputPhysicalMaterials;
+
     // 충돌 데이터다(없으면 null). 포인터는 다음 SetCollisionData·ResetCollisionData·component
     // 해제까지 유효하다.
     const TerrainCollisionData* CollisionData() const noexcept {
         return data_.Get();
     }
 
-    // 데이터를 넘겨받고 물리에 반영한다(Docs/Design/Terrain 4.6절 3):
+    // 데이터를 넘겨받고 물리에 반영한다(Docs/Design/Terrain 4.6절 3). outputPhysicalMaterials도
+    // 데이터의 것으로 바꾼다:
     // - 등록돼 있고 body가 있으며 원소 구성(원소 수·각 샘플 수)이 같으면(에디터 데이터 빌드) 바뀐
     //   원소만 PhysicsScene::ReplaceHeightfield로 바꾸고, 재질 테이블이 바뀌었으면 삼각형 재질
     //   테이블을 다시 넣는다(잠든 body를 깨우지 않는다).
@@ -142,6 +151,10 @@ protected:
     }
 
 private:
+    // 데이터의 outputMaterials를 가리키는 참조 목록을 만든다. 오류: 할당 실패.
+    static Result<Array<SoftObjectRef<PhysicalMaterial>>>
+    MakeOutputReferences(const TerrainCollisionData& data) noexcept;
+
     // 새 형상을 물리에 넣는다(SetCollisionData의 반영 — 위). previous는 바꾸기 전 형상이고
     // previousMaterials는 바꾸기 전 재질 테이블이다.
     void ApplyToPhysics(const TerrainCollisionShapes& previous,
