@@ -22335,8 +22335,14 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 }
             }
 
-            Check(read && !voxel.lights.IsEmpty(),
-                  "scene V direct frame voxel radiance reads back");
+            // 모드 0은 opacity만 읽어 radiance를 만들지 않는다(36.7.1절 VC8a).
+            if (out.voxelSettings.integrationMode == 0) {
+                Check(info.radianceAtlas.IsNull(),
+                      "scene V occlusion mode allocates no voxel radiance");
+            } else {
+                Check(read && !voxel.lights.IsEmpty(),
+                      "scene V direct frame voxel radiance reads back");
+            }
         }
 
         if (ok && voxelScene && frame == lastFrame) {
