@@ -48,6 +48,8 @@ constexpr double OuterInstanceX = 1000.0;
 constexpr double RuntimeY = 500.0;
 constexpr double SecondRuntimeY = -700.0;
 constexpr double MovedRuntimeZ = 300.0;
+// 알리지 않는 움직임이다(cm).
+constexpr double SmallMove = 0.5;
 // 단계를 끝까지 돌리는 횟수 상한이다.
 constexpr uint32 MaxRounds = 32;
 constexpr double FrameSeconds = 1.0 / 60.0;
@@ -56,6 +58,9 @@ constexpr double PositionTolerance = 1.0e-6;
 constexpr double HalfRightAngle = 0.70710678118654752440;
 // 직접 읽는 Outer의 레벨 인스턴스 Guid다(중첩 결정성 시험).
 constexpr Guid OuterLoadGuid{0x4f555445ull, 1};
+// 서버가 정한 인스턴스 Guid다.
+constexpr Guid ServerGuid{0x53525652ull, 1};
+constexpr Guid OtherServerGuid{0x53525652ull, 2};
 
 Quatd YawRightAngle() noexcept {
     return Quatd(0.0, 0.0, HalfRightAngle, HalfRightAngle);
@@ -86,22 +91,23 @@ bool NearTransform(const Transform& value, const Transform& expected) noexcept {
            NearVector(value.scale, expected.scale.x, expected.scale.y, expected.scale.z);
 }
 
-// "Level instance"로 시작하는 Error 줄을 센다(Manual 모드 — Count가 Pump한다).
-class InstanceErrorCounter final : public RuntimeLogSink {
+// "Level instance"로 시작하는 Error와 Warning 줄을 센다(Manual 모드 — 읽을 때 Pump한다).
+class InstanceLineCounter final : public RuntimeLogSink {
 public:
     Result<void> Write(const LogEvent& event) noexcept override {
         constexpr char needle[] = "Level instance";
         const usize bytes = sizeof(needle) - 1;
         const StringView text = event.message;
-        if (event.level == LogLevel::Error && text.ByteCount() >= bytes &&
-            memcmp(text.Data(), needle, bytes) == 0) {
-            ++count;
+        if (text.ByteCount() >= bytes && memcmp(text.Data(), needle, bytes) == 0) {
+            errors += event.level == LogLevel::Error ? 1u : 0u;
+            warnings += event.level == LogLevel::Warning ? 1u : 0u;
         }
 
         return Result<void>::Success();
     }
 
-    uint32 count = 0;
+    uint32 errors = 0;
+    uint32 warnings = 0;
 };
 
 struct InstanceLogs {
@@ -118,10 +124,15 @@ struct InstanceLogs {
 
     uint32 Count() noexcept {
         (void)logs.Pump();
-        return counter.count;
+        return counter.errors;
     }
 
-    InstanceErrorCounter counter;
+    uint32 Warnings() noexcept {
+        (void)logs.Pump();
+        return counter.warnings;
+    }
+
+    InstanceLineCounter counter;
     SystemAllocator logAllocator;
     LogSystem logs;
     LogInstallScope installed;
@@ -288,14 +299,16 @@ struct InstanceScene {
         return rig.Start() || SetupFailed("manager start");
     }
 
-    // World를 띄운다. withInstances가 거짓이면 LevelInstanceSubsystem을 넣지 않는다.
-    bool StartWorld(uint64 salt, bool withInstances = true,
-                    WorldKind kind = WorldKind::Game) noexcept {
+    // World를 띄운다. withInstances가 거짓이면 LevelInstanceSubsystem을 넣지 않는다. authority가
+    // 거짓이면 클라이언트의 World다.
+    bool StartWorld(uint64 salt, bool withInstances = true, WorldKind kind = WorldKind::Game,
+                    bool authority = true) noexcept {
         subsystems[0] = LevelLoader::Type();
         subsystems[1] = LevelInstanceSubsystem::Type();
         WorldDesc desc;
         desc.name = "LevelInstanceGame";
         desc.kind = kind;
+        desc.hasAuthority = authority;
         desc.context = {0x4c564c49ull, salt};
         desc.objects.names = &scene.names;
         desc.timeStep = {FrameSeconds, 0.25, 8};
@@ -343,6 +356,77 @@ struct InstanceScene {
         }
 
         return actor.Value();
+    }
+
+    // 서버에서 받은 것처럼 만든다. 자기 level은 Outer지만 쓰이지 않아야 한다.
+    ObjectHandle SpawnReceived(const Transform& at) noexcept {
+        auto actor = world->SpawnActorDeferred<LevelInstanceActor>(SpawnParams::At(at));
+        if (!actor || !world->MarkActorReceived(actor.Value()) ||
+            !world->With<LevelInstanceActor>(actor.Value(),
+                                             [](LevelInstanceActor& value) noexcept {
+                                                 return value.level.TryAssign(FixedId(OuterId), "");
+                                             }) ||
+            !world->FinishSpawning(actor.Value())) {
+            return ObjectHandle{};
+        }
+
+        return actor.Value();
+    }
+
+    // 서버의 값이 온 것처럼 필드에 쓰고 알린다(NetClientReplication이 쓰는 길이다).
+    bool ReceiveSource(ObjectHandle actor, const LevelInstanceSource& source) noexcept {
+        auto lease = scene.env.types.Acquire(ObjectTypeIdOf<LevelInstanceActor>());
+        if (!lease) {
+            return false;
+        }
+
+        const RuntimeFieldOps* ops = nullptr;
+        for (const FieldSchema& field : lease.Value().Schema().fields) {
+            if (StringView(field.name.Data(), field.name.Size()) == StringView("source")) {
+                ops = lease.Value().FieldOps(lease.Value().FieldIndex(field.id));
+            }
+        }
+
+        if (ops == nullptr || ops->storage == nullptr || ops->onReplicated == nullptr) {
+            return false;
+        }
+
+        return world
+            ->With<LevelInstanceActor>(actor,
+                                       [&](LevelInstanceActor& value) noexcept {
+                                           const auto bytes = ops->storage(value);
+                                           CHECK(bytes.Size() == sizeof(source));
+                                           *reinterpret_cast<LevelInstanceSource*>(
+                                               const_cast<uint8*>(bytes.Data())) = source;
+                                           ops->onReplicated->call(value, nullptr);
+                                       })
+            .IsOk();
+    }
+
+    LevelInstanceSource SourceOf(ObjectHandle actor) noexcept {
+        auto source = world->With<LevelInstanceActor>(
+            actor, [](LevelInstanceActor& value) noexcept { return value.Source(); });
+        CHECK(source);
+        return source ? source.Value() : LevelInstanceSource{};
+    }
+
+    Guid InstanceGuid(ObjectHandle level) noexcept {
+        auto instance = world->GetLevelInstanceGuid(level);
+        return instance ? instance.Value() : Guid{};
+    }
+
+    bool IsLevelOf(ObjectHandle level, uint64 id) noexcept {
+        auto asset = world->GetLevelAsset(level);
+        return asset && asset.Value() == FixedId(id);
+    }
+
+    // actor가 old가 아닌 Level을 읽을 때까지 진행한다. 새 Level이고, 실패하면 null이다.
+    ObjectHandle StepUntilReplaced(ObjectHandle actor, ObjectHandle old) noexcept {
+        const bool replaced = StepUntil([&]() noexcept {
+            const ObjectHandle level = instances->GetLoadedLevel(actor);
+            return !level.IsNull() && level != old;
+        });
+        return replaced && !LevelAlive(old) ? instances->GetLoadedLevel(actor) : ObjectHandle{};
     }
 
     // 에셋을 상주시키고 로더·Subsystem 단계를 한 번 넘긴다(틱 없는 경로).
@@ -544,8 +628,11 @@ TEST(LevelInstance_LoadsAtActorTransform) {
     CHECK(logs.Count() == 0);
 }
 
-// 읽은 뒤 Actor를 옮겨도 Level과 그 Actor는 그대로다(UE 게임 World와 같다 — I4).
+// 읽은 뒤 Actor를 옮겨도 Level과 그 Actor는 그대로다(UE 게임 World와 같다 — I4). 조금 움직인 것은
+// 넘기고, 넘게 움직이면 한 번만 알린다.
 TEST(LevelInstance_MovingActorAfterLoadKeepsLevel) {
+    InstanceLogs logs;
+    REQUIRE(logs.started);
     PlacementScene scene("level-instance-moving");
     REQUIRE(scene.ready);
     InstanceScene game(scene);
@@ -558,11 +645,17 @@ TEST(LevelInstance_MovingActorAfterLoadKeepsLevel) {
     const ObjectHandle level = game.instances->GetLoadedLevel(actor);
     const ObjectHandle placed = game.FirstActor<SubobjectActor>(level);
     REQUIRE(!placed.IsNull());
-    REQUIRE(game.world->With<SceneComponent>(
-        RootOf(*game.world, actor), [](SceneComponent& value) noexcept {
-            return value.SetRelativeLocation(Vec3d(0.0, 0.0, MovedRuntimeZ));
-        }));
-    REQUIRE(game.Steps(3));
+    const auto moveTo = [&](const Vec3d& to) noexcept {
+        return game.world
+            ->With<SceneComponent>(
+                RootOf(*game.world, actor),
+                [&](SceneComponent& value) noexcept { return value.SetRelativeLocation(to); })
+            .IsOk();
+    };
+    REQUIRE(moveTo(Vec3d(0.0, RuntimeY + SmallMove, 0.0)) && game.Steps(3));
+    CHECK(logs.Warnings() == 0);
+    REQUIRE(moveTo(Vec3d(0.0, 0.0, MovedRuntimeZ)) && game.Steps(3));
+    CHECK(logs.Warnings() == 1 && logs.Count() == 0);
     CHECK(NearVector(game.RootLocation(actor), 0.0, 0.0, MovedRuntimeZ));
     CHECK(game.instances->GetLoadedLevel(actor) == level);
     CHECK(NearTransform(game.LevelTransformOf(level), At(0.0, RuntimeY, 0.0)));
@@ -884,6 +977,280 @@ TEST(LevelInstance_LevelRemovedElsewhereClearsTable) {
     REQUIRE(game.world->DestroyActor(actor));
     REQUIRE(game.Steps(3));
     CHECK(game.State(actor) == LevelInstanceState::None);
+    CHECK(logs.Count() == 0);
+}
+
+// 부탁을 받으면 내렸다 다시 읽는다. 새 Level은 자리와 인스턴스 Guid가 같고, 안쪽 인스턴스도 새로
+// 읽힌다.
+TEST(LevelInstance_ReloadsOnRequest) {
+    InstanceLogs logs;
+    REQUIRE(logs.started);
+    PlacementScene scene("level-instance-reload");
+    REQUIRE(scene.ready);
+    InstanceScene game(scene);
+    REQUIRE(game.Prepare());
+    REQUIRE(game.StartWorld(17));
+    InstanceScene::Nested old;
+    REQUIRE(game.LoadNested(At(0.0, RuntimeY, 0.0), old));
+    const Guid outerGuid = game.InstanceGuid(old.outerLevel);
+    const Guid innerGuid = game.InstanceGuid(old.innerLevel);
+    REQUIRE(game.world->RequestLevelReload(old.outerLevel));
+    // 부탁한 자리에서는 내리지 않는다.
+    CHECK(game.State(old.outerActor) == LevelInstanceState::Loaded);
+    const ObjectHandle outerLevel = game.StepUntilReplaced(old.outerActor, old.outerLevel);
+    REQUIRE(!outerLevel.IsNull());
+    const ObjectHandle innerActor = game.FirstActor<LevelInstanceActor>(outerLevel);
+    REQUIRE(!innerActor.IsNull() && innerActor != old.innerActor);
+    const ObjectHandle innerLevel = game.StepUntilReplaced(innerActor, old.innerLevel);
+    REQUIRE(!innerLevel.IsNull());
+    CHECK(game.InstanceGuid(outerLevel) == outerGuid);
+    CHECK(game.InstanceGuid(innerLevel) == innerGuid);
+    CHECK(NearTransform(game.LevelTransformOf(outerLevel), At(0.0, RuntimeY, 0.0)));
+    const ObjectHandle placed = game.FirstActor<SubobjectActor>(innerLevel);
+    REQUIRE(!placed.IsNull());
+    CHECK(NearVector(game.RootLocation(placed), OuterInstanceX, RuntimeY + InnerActorX, 0.0));
+    CHECK(game.loader->Stats().requests == 4);
+
+    // 안쪽만 부탁하면 안쪽만 바뀐다.
+    REQUIRE(game.world->RequestLevelReload(innerLevel));
+    const ObjectHandle innerAgain = game.StepUntilReplaced(innerActor, innerLevel);
+    REQUIRE(!innerAgain.IsNull());
+    CHECK(game.InstanceGuid(innerAgain) == innerGuid);
+    CHECK(game.instances->GetLoadedLevel(old.outerActor) == outerLevel);
+    CHECK(game.loader->Stats().requests == 5);
+
+    // 이 Subsystem이 읽지 않은 Level은 맡지 않는다.
+    LoadedLevel direct;
+    REQUIRE(game.LoadDirect(InnerId, OuterLoadGuid, direct));
+    auto asked = game.world->RequestLevelReload(direct.Level());
+    CHECK(!asked && asked.Error() == ErrorCode::NotFound);
+    CHECK(logs.Count() == 0 && logs.Warnings() == 0);
+}
+
+// 옛 Level의 Actor와 Entity ID가 같으므로 옛 Level이 정리된 뒤에 요청한다. 그사이 Actor가 없어지면
+// 다시 읽지 않는다.
+TEST(LevelInstance_ReloadWaitsForTheOldLevel) {
+    InstanceLogs logs;
+    REQUIRE(logs.started);
+    PlacementScene scene("level-instance-reload-waits");
+    REQUIRE(scene.ready);
+    InstanceScene game(scene);
+    REQUIRE(game.Prepare());
+    REQUIRE(game.StartWorld(18));
+    const ObjectHandle actor = game.SpawnInstance(InnerId, At(0.0, 0.0, 0.0));
+    REQUIRE(!actor.IsNull());
+    const ObjectHandle first = game.StepUntilReplaced(actor, ObjectHandle{});
+    REQUIRE(!first.IsNull());
+    REQUIRE(game.world->RequestLevelReload(first));
+    for (uint32 round = 0; round < 2; ++round) {
+        game.instances->Advance();
+        CHECK(game.State(actor) == LevelInstanceState::None);
+        CHECK(game.loader->Stats().requests == 1);
+    }
+
+    REQUIRE(game.world->Settle());
+    REQUIRE(!game.LevelAlive(first));
+    game.instances->Advance();
+    CHECK(game.State(actor) == LevelInstanceState::Loading);
+    CHECK(game.loader->Stats().requests == 2);
+    const ObjectHandle second = game.StepUntilReplaced(actor, first);
+    REQUIRE(!second.IsNull());
+
+    // 내리기를 기다리는 동안 없어진 것이다.
+    REQUIRE(game.world->RequestLevelReload(second));
+    game.instances->Advance();
+    REQUIRE(game.world->DestroyActor(actor));
+    REQUIRE(game.Steps(4));
+    CHECK(!game.LevelAlive(second));
+    CHECK(game.State(actor) == LevelInstanceState::None);
+    CHECK(game.loader->Stats().requests == 2);
+    CHECK(logs.Count() == 0);
+}
+
+// 서버는 올라와 있는 레벨만 source에 적는다. 레벨에 놓인 것에는 적지 않는다.
+TEST(LevelInstance_ServerSourceFollowsTheLevel) {
+    PlacementScene scene("level-instance-source");
+    REQUIRE(scene.ready);
+    InstanceScene game(scene);
+    REQUIRE(game.Prepare());
+    REQUIRE(game.StartWorld(19));
+    const Transform at = OuterInstanceTransform();
+    const ObjectHandle actor = game.SpawnInstance(OuterId, at);
+    REQUIRE(!actor.IsNull());
+    game.instances->Advance();
+    REQUIRE(game.State(actor) == LevelInstanceState::Loading);
+    CHECK(game.SourceOf(actor).instance == Guid{});
+    const ObjectHandle first = game.StepUntilReplaced(actor, ObjectHandle{});
+    REQUIRE(!first.IsNull());
+    const Guid instance = game.InstanceGuid(first);
+    const auto matches = [&]() noexcept {
+        const LevelInstanceSource source = game.SourceOf(actor);
+        return source.instance == instance && source.level == FixedId(OuterId) &&
+               NearTransform(source.transform, at);
+    };
+    CHECK(instance != Guid{} && matches());
+
+    REQUIRE(game.world->RequestLevelReload(first));
+    CHECK(matches());
+    game.instances->Advance();
+    CHECK(game.SourceOf(actor).instance == Guid{});
+    CHECK(game.SourceOf(actor).level.IsNull());
+    const ObjectHandle second = game.StepUntilReplaced(actor, first);
+    REQUIRE(!second.IsNull());
+    CHECK(matches());
+
+    const ObjectHandle inner = game.FirstActor<LevelInstanceActor>(second);
+    REQUIRE(!inner.IsNull());
+    REQUIRE(!game.StepUntilReplaced(inner, ObjectHandle{}).IsNull());
+    CHECK(game.SourceOf(inner).instance == Guid{});
+
+    // 다른 길로 내려가도 비운다.
+    REQUIRE(game.world->DestroyLevel(second));
+    CHECK(game.SourceOf(actor).instance == Guid{});
+}
+
+// 서버에서 받은 Actor는 자기 level이 아니라 서버의 값으로 읽는다. 값이 비면 내리고, 바뀌면 바꾼다.
+TEST(LevelInstance_ReceivedActorFollowsTheServer) {
+    InstanceLogs logs;
+    REQUIRE(logs.started);
+    PlacementScene scene("level-instance-received");
+    REQUIRE(scene.ready);
+    InstanceScene game(scene);
+    REQUIRE(game.Prepare());
+    REQUIRE(game.StartWorld(20, true, WorldKind::Game, false));
+    const ObjectHandle actor = game.SpawnReceived(At(0.0, RuntimeY, 0.0));
+    REQUIRE(!actor.IsNull());
+    REQUIRE(game.Steps(3));
+    CHECK(game.State(actor) == LevelInstanceState::None);
+    CHECK(game.loader->Stats().requests == 0);
+
+    // 자리도 Actor의 자리가 아니라 서버의 값이다.
+    const Transform at = OuterInstanceTransform();
+    LevelInstanceSource source{ServerGuid, FixedId(InnerId), at};
+    REQUIRE(game.ReceiveSource(actor, source));
+    const ObjectHandle first = game.StepUntilReplaced(actor, ObjectHandle{});
+    REQUIRE(!first.IsNull());
+    CHECK(game.InstanceGuid(first) == ServerGuid && game.IsLevelOf(first, InnerId));
+    CHECK(NearTransform(game.LevelTransformOf(first), at));
+
+    // 부탁으로 다시 올려도 서버의 값은 그대로다.
+    REQUIRE(game.world->RequestLevelReload(first));
+    const ObjectHandle second = game.StepUntilReplaced(actor, first);
+    REQUIRE(!second.IsNull());
+    CHECK(game.InstanceGuid(second) == ServerGuid);
+    CHECK(game.SourceOf(actor).instance == ServerGuid);
+
+    // 서버가 내렸다.
+    const uint32 requests = game.loader->Stats().requests;
+    REQUIRE(game.ReceiveSource(actor, {}));
+    REQUIRE(game.Steps(4));
+    CHECK(!game.LevelAlive(second));
+    CHECK(game.State(actor) == LevelInstanceState::None);
+    CHECK(game.loader->Stats().requests == requests);
+
+    // 빈 값을 거치지 않고 바뀌어도 새 값으로 간다. Guid가 같으면 옛 Level을 기다린다.
+    REQUIRE(game.ReceiveSource(actor, source));
+    const ObjectHandle third = game.StepUntilReplaced(actor, ObjectHandle{});
+    REQUIRE(!third.IsNull());
+    source.transform = At(0.0, SecondRuntimeY, 0.0);
+    REQUIRE(game.ReceiveSource(actor, source));
+    const ObjectHandle fourth = game.StepUntilReplaced(actor, third);
+    REQUIRE(!fourth.IsNull());
+    CHECK(game.InstanceGuid(fourth) == ServerGuid);
+    CHECK(NearTransform(game.LevelTransformOf(fourth), source.transform));
+    source = {OtherServerGuid, FixedId(OuterId), at};
+    REQUIRE(game.ReceiveSource(actor, source));
+    const ObjectHandle fifth = game.StepUntilReplaced(actor, fourth);
+    REQUIRE(!fifth.IsNull());
+    CHECK(game.InstanceGuid(fifth) == OtherServerGuid && game.IsLevelOf(fifth, OuterId));
+    CHECK(logs.Count() == 0);
+}
+
+// 읽는 도중에 값이 바뀌면 앞의 요청을 버린다. 여러 번 바뀌면 마지막 값이다.
+TEST(LevelInstance_ReceivedSourceChangesWhileLoading) {
+    InstanceLogs logs;
+    REQUIRE(logs.started);
+    PlacementScene scene("level-instance-received-late");
+    REQUIRE(scene.ready);
+    InstanceScene game(scene);
+    REQUIRE(game.Prepare());
+    REQUIRE(game.StartWorld(21, true, WorldKind::Game, false));
+    const ObjectHandle actor = game.SpawnReceived(At(0.0, 0.0, 0.0));
+    REQUIRE(!actor.IsNull());
+    const LevelInstanceSource outer{ServerGuid, FixedId(OuterId), Transform{}};
+    const LevelInstanceSource inner{OtherServerGuid, FixedId(InnerId), Transform{}};
+    REQUIRE(game.ReceiveSource(actor, outer));
+    game.instances->Advance();
+    REQUIRE(game.State(actor) == LevelInstanceState::Loading);
+    REQUIRE(game.ReceiveSource(actor, inner));
+    CHECK(game.State(actor) == LevelInstanceState::None);
+    CHECK(game.loader->Stats().cancelled == 1);
+    ObjectHandle level = game.StepUntilReplaced(actor, ObjectHandle{});
+    REQUIRE(!level.IsNull());
+    CHECK(game.InstanceGuid(level) == OtherServerGuid && game.IsLevelOf(level, InnerId));
+    CHECK(game.loader->Stats().loaded == 1);
+
+    REQUIRE(game.ReceiveSource(actor, {}) && game.ReceiveSource(actor, inner) &&
+            game.ReceiveSource(actor, outer));
+    level = game.StepUntilReplaced(actor, level);
+    REQUIRE(!level.IsNull());
+    CHECK(game.InstanceGuid(level) == ServerGuid);
+    CHECK(game.loader->Stats().loaded == 2);
+
+    // 읽는 도중에 비면 읽지 않은 것이 된다.
+    REQUIRE(game.ReceiveSource(actor, inner));
+    REQUIRE(game.StepUntil(
+        [&]() noexcept { return game.State(actor) == LevelInstanceState::Loading; }));
+    REQUIRE(game.ReceiveSource(actor, {}) && game.Steps(4));
+    CHECK(game.State(actor) == LevelInstanceState::None);
+    CHECK(game.loader->Stats().cancelled == 2 && game.loader->Stats().live == 0);
+    CHECK(logs.Count() == 0);
+}
+
+// 읽지 못한 뒤에도 서버의 새 값은 다시 읽는다.
+TEST(LevelInstance_ReceivedSourceRetriesAfterFailure) {
+    InstanceLogs logs;
+    REQUIRE(logs.started);
+    PlacementScene scene("level-instance-received-retry");
+    REQUIRE(scene.ready);
+    InstanceScene game(scene);
+    REQUIRE(game.Prepare());
+    REQUIRE(game.StartWorld(22, true, WorldKind::Game, false));
+    const ObjectHandle actor = game.SpawnReceived(At(0.0, 0.0, 0.0));
+    REQUIRE(!actor.IsNull());
+    REQUIRE(game.ReceiveSource(actor, {ServerGuid, FixedId(UncookedId), Transform{}}));
+    REQUIRE(
+        game.StepUntil([&]() noexcept { return game.State(actor) == LevelInstanceState::Failed; }));
+    CHECK(logs.Count() == 1);
+    REQUIRE(game.ReceiveSource(actor, {OtherServerGuid, FixedId(InnerId), Transform{}}));
+    REQUIRE(!game.StepUntilReplaced(actor, ObjectHandle{}).IsNull());
+    CHECK(logs.Count() == 1);
+}
+
+// 클라이언트에서도 레벨에 놓인 것과 스스로 만든 것은 자기 값으로 읽는다.
+TEST(LevelInstance_ClientLoadsItsOwnInstances) {
+    InstanceLogs logs;
+    REQUIRE(logs.started);
+    PlacementScene scene("level-instance-client-own");
+    REQUIRE(scene.ready);
+    InstanceScene game(scene);
+    REQUIRE(game.Prepare());
+    REQUIRE(game.StartWorld(23, true, WorldKind::Game, false));
+    const ObjectHandle outer = game.SpawnInstance(OuterId, At(0.0, RuntimeY, 0.0));
+    REQUIRE(!outer.IsNull());
+    const ObjectHandle outerLevel = game.StepUntilReplaced(outer, ObjectHandle{});
+    REQUIRE(!outerLevel.IsNull());
+    CHECK(game.SourceOf(outer).instance == Guid{});
+    const ObjectHandle inner = game.FirstActor<LevelInstanceActor>(outerLevel);
+    REQUIRE(!inner.IsNull());
+    // 복제하는 레벨의 Actor는 편입 때 받은 것이 된다.
+    REQUIRE(game.world->MarkActorReceived(inner));
+    const ObjectHandle innerLevel = game.StepUntilReplaced(inner, ObjectHandle{});
+    REQUIRE(!innerLevel.IsNull());
+    CHECK(game.IsLevelOf(innerLevel, InnerId));
+    REQUIRE(game.ReceiveSource(inner, {ServerGuid, FixedId(OuterId), Transform{}}));
+    REQUIRE(game.Steps(4));
+    CHECK(game.instances->GetLoadedLevel(inner) == innerLevel);
     CHECK(logs.Count() == 0);
 }
 
