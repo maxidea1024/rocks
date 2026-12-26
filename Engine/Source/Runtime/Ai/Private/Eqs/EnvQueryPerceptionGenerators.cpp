@@ -22,6 +22,7 @@
 #include <Gameplay/Pawn.generated.h>
 #include <Gameplay/Pawn.h>
 #include <Meta/GeneratedType.h>
+#include <Object/Interface.h>
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
