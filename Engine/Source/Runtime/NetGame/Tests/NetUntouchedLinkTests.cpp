@@ -130,7 +130,7 @@ TEST(NetUntouchedLink_GameWritesAreReported) {
     }
 }
 
-// 서버에서 대상이 있으면 연결이 채운 값이 저장된 것과 다르다. 그 값이 간다.
+// 서버에서 대상이 있으면 연결이 채운다. 그 값이 간다.
 TEST(NetUntouchedLink_ReferencesFilledOnTheServerAreSent) {
     CellLink link;
     REQUIRE(!link.OpenFar(link.Server(), link.server.types).IsNull());
@@ -139,7 +139,7 @@ TEST(NetUntouchedLink_ReferencesFilledOnTheServerAreSent) {
     link.Settle(8);
     const NetObjectId id =
         link.server.Find(link.Server().FindActorByEntityId(link.near.entities[LevelPlain]));
-    CHECK((link.server.Server().TouchOf(id) == NetTouch::Value && !link.IsAsSaved()));
+    CHECK((link.server.Server().TouchOf(id) == NetTouch::Linked && !link.IsAsSaved()));
     CHECK(link.DoorHere().IsNull());
     // 대상의 셀이 뒤에 오면 채워진다.
     REQUIRE(!link.OpenFar(link.Client(), link.client.types).IsNull());

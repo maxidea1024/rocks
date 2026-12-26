@@ -1,11 +1,11 @@
 #include "NetPlacedLinkTestSupport.h"
 
 #include <Base/InitializerList.h>
-#include <Core/Diagnostics/Log.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <WorldTestFixtures/PlacedActorFixture.generated.h>
 #include <WorldTestFixtures/PlacedSwitchFixture.generated.h>
+#include <stdio.h>
 
 // 레벨을 올리고 내리고, 대상을 없애고 다시 만들고, 복제를 켜고 끄는 일을 섞어 돌린다. 잠잠해질
 // 때마다 모든 참조가 서버와 같은 것을 가리켜야 한다(Docs/Design/GameNetworking 6.58절).
@@ -20,9 +20,17 @@ class Simulation {
 public:
     explicit Simulation(uint64 seed) noexcept : random_(seed), loss_(seed + 1) {
         link_.loss = &loss_;
+        REQUIRE(link_.Client().AddLevelReloader(&OnReload, this));
         CHECK(!link_.OpenNear(Side::Server).IsNull());
         CHECK(!link_.OpenNear(Side::Client).IsNull());
         spawned_ = link_.server.Spawn(ObjectTypeIdOf<PlacedActor>(), true);
+    }
+
+    Simulation(const Simulation&) = delete;
+    Simulation& operator=(const Simulation&) = delete;
+
+    ~Simulation() {
+        CHECK(link_.Client().RemoveLevelReloader(&OnReload, this));
     }
 
     // 어긋나면 거기서 멈추고 거짓이다.
@@ -35,6 +43,7 @@ public:
                     link_.lossPercent = random_.NextUInt32Below(3) * 40;
                     link_.sendsMessages = random_.NextUInt32Below(3) != 0;
                     CHECK(link_.Step());
+                    Reload();
                 }
             }
 
@@ -42,12 +51,16 @@ public:
                 link_.sendsMessages = true;
                 link_.lossPercent = 0;
                 link_.Sync(5);
+                if (Reload()) {
+                    link_.Sync(5);
+                }
+
                 const bool same =
                     link_.Agrees() && link_.logs.errors == 0 && link_.logs.replicationErrors == 0;
                 CHECK(same);
                 if (!same) {
-                    Log::Error(LogCategory{"NetTest"}, "The references differ after round {Round}",
-                               round);
+                    printf("  The references differ after round %u. The last: %s\n", round,
+                           link_.logs.last);
                     return false;
                 }
 
@@ -62,7 +75,36 @@ public:
     uint32 resolved = 0;
     uint32 empty = 0;
 
+    uint32 reloads = 0;
+
 private:
+    // 서버가 레벨을 내렸다 다시 올리면 이쪽도 새로 올려야 한다. 스트리밍처럼 다음 갱신에 한다.
+    static bool OnReload(void* owner, World&, ObjectHandle level) noexcept {
+        auto& self = *static_cast<Simulation*>(owner);
+        if (level != self.Level(Side::Client)) {
+            return false;
+        }
+
+        self.reloading_ = true;
+        return true;
+    }
+
+    bool Reload() noexcept {
+        if (!reloading_) {
+            return false;
+        }
+
+        reloading_ = false;
+        ++reloads;
+        // 그사이 이쪽이 내렸거나 새로 올렸어도 다시 올려서 틀리지 않는다.
+        if (IsOpen(Side::Client)) {
+            CHECK(link_.Client().DestroyLevel(Level(Side::Client)));
+            Level(Side::Client) = link_.OpenFar(Side::Client);
+        }
+
+        return true;
+    }
+
     bool IsOpen(Side side) noexcept {
         return !Level(side).IsNull();
     }
@@ -179,6 +221,7 @@ private:
     RandomStream random_;
     RandomStream loss_;
     ObjectHandle levels_[2];
+    bool reloading_ = false;
     ObjectHandle spawned_;
 };
 
@@ -187,19 +230,21 @@ private:
 TEST(NetPlacedLink_RandomChangesConverge) {
     uint32 resolved = 0;
     uint32 empty = 0;
+    uint32 reloads = 0;
     for (uint64 seed = 1; seed <= 24; ++seed) {
         Simulation simulation(seed);
         const bool same = simulation.Run(80);
         resolved += simulation.resolved;
         empty += simulation.empty;
+        reloads += simulation.reloads;
         if (!same) {
-            Log::Error(LogCategory{"NetTest"}, "seed {Seed}", seed);
+            printf("  seed %llu\n", static_cast<unsigned long long>(seed));
             break;
         }
     }
 
     // 찾은 때도 찾지 못한 때도 넉넉히 보았다.
-    CHECK((resolved > 100 && empty > 100));
+    CHECK((resolved > 100 && empty > 100 && reloads > 20));
 }
 
 } // namespace rocks::net::test::net_placed_link_random_tests_file

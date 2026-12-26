@@ -175,11 +175,16 @@ TEST(NetPlacedLink_EndedTargetsLeaveTheField) {
                     break;
                 }
 
-                // 파괴를 기다리는 동안에도 가리키지 않는다.
+                // 파괴를 기다리는 동안에도 가리키지 않는다. 다만 번호가 있는 Actor의 번호는 서버가
+                // 그것을 끝낼 때 필드와 함께 없어진다.
+                const bool numbered = !link.server.Server().Find(target).IsNull();
+                CHECK(!numbered || aim == Aim::PlainActor);
                 CHECK(link.Exchange());
-                const bool left = link.Target().IsNull();
-                CHECK(left);
-                if (!left) {
+                const bool holds = numbered && side == Side::Server;
+                const bool right =
+                    holds ? link.Target() == Pick(link, Side::Client, aim) : link.Target().IsNull();
+                CHECK(right);
+                if (!right) {
                     printf("  side %u, aim %u, end %u\n", static_cast<uint32>(side),
                            static_cast<uint32>(aim), static_cast<uint32>(end));
                 }

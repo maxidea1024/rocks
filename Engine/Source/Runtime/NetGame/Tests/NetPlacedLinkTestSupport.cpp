@@ -148,6 +148,11 @@ ObjectHandle SwitchLink::Expected(ObjectHandle there) noexcept {
     }
 
     ObjectHandle here;
+    if (there != actor && !server.Server().FindReference(there).IsNull()) {
+        here = RemoteOf(there); // 부분에는 자기 번호가 있다
+        return here.IsNull() || Client().IsPendingDestroy(here) ? ObjectHandle{} : here;
+    }
+
     if (server.Has(actor)) {
         here = client.Find(server.Find(actor));
     } else if (Server().IsActorPlacedInNetLevel(actor) && !Server().IsActorGoneOnClients(actor)) {
