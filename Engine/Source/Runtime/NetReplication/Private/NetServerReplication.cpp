@@ -8,6 +8,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Assert.h>
 #include <NetBase/NetMemory.h>
+#include <NetReplication/NetReplicationStats.h>
 #include <NetReplication/NetServerLevels.h>
 #include <NetReplication/NetServerReplication.h>
 #include <Object/ObjectRegistry.h>
@@ -1236,7 +1237,8 @@ Result<uint32> NetServerReplication::VerifyDirty(uint32 portion,
     }
 
     auto missed = capture_.VerifyDirty(portion, WithReferences(context));
-    return missed ? Result<uint32>::Success(missed.Value() + placed) : missed;
+    return missed ? Result<uint32>::Success(missed.Value() + placed)
+                  : Result<uint32>::Failure(missed.Error());
 }
 
 void NetServerReplication::Touch(uint32 index) noexcept {

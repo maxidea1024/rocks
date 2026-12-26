@@ -9,6 +9,38 @@
 
 namespace rocks::net {
 
+namespace {
+
+// 경로의 나머지 steps가 node 안의 값에 닿는지다. 컨테이너의 원소는 단계를 늘리지 않는다.
+bool HoldsPath(Span<const NetValueNode> nodes, const NetValueNode* node,
+               Span<const PathStep> steps) noexcept {
+    for (;;) {
+        // 원소의 값은 마지막 자식이다. 앞의 것은 키다.
+        while (node->form != NetValueForm::Struct && node->childCount != 0) {
+            node = &nodes[node->firstChild + node->childCount - 1];
+        }
+
+        if (steps.IsEmpty()) {
+            return true;
+        }
+
+        const NetValueNode* member = nullptr;
+        for (uint32 child = 0; child < node->childCount && member == nullptr; ++child) {
+            const NetValueNode& each = nodes[node->firstChild + child];
+            member = each.id == steps[0].fieldId ? &each : nullptr;
+        }
+
+        if (member == nullptr) {
+            return false;
+        }
+
+        node = member;
+        steps = steps.Slice(1, steps.Size() - 1);
+    }
+}
+
+} // namespace
+
 Result<SharedPtr<const NetTypeSchema>> NetTypeSchema::TryMake(const TypeLease& type,
                                                               NetSchemaFailure* failure,
                                                               bool numberedObjects) noexcept {
@@ -84,6 +116,28 @@ NetTypeSchema::FieldRange NetTypeSchema::SchemaFields(uint32 number) const noexc
     }
 
     return range;
+}
+
+usize NetTypeSchema::FindField(Span<const PathStep> path) const noexcept {
+    const uint32 number = path.IsEmpty() ? NetFieldIndexNone : type_.NetFieldIndex(path[0].fieldId);
+    if (number == NetFieldIndexNone) {
+        return NoField;
+    }
+
+    const Span<const PathStep> inside = path.Slice(1, path.Size() - 1);
+    const FieldRange range = SchemaFields(number);
+    for (usize index = range.first; index < usize{range.first} + range.count; ++index) {
+        const NetSchemaField& field = schema_->Fields()[index];
+        const bool split = field.memberAddress != nullptr;
+        if (split && (inside.IsEmpty() || inside[0].fieldId != field.id)) {
+            continue;
+        }
+
+        const Span<const PathStep> rest = split ? inside.Slice(1, inside.Size() - 1) : inside;
+        return HoldsPath(schema_->Nodes(), &schema_->Nodes()[field.node], rest) ? index : NoField;
+    }
+
+    return NoField;
 }
 
 const RuntimeReplicatedHandler* NetTypeSchema::OnReplicated(uint32 number) const noexcept {

@@ -10,7 +10,8 @@
 namespace rocks::net {
 
 void NetClientReplication::AttachWriteGuard() noexcept {
-    auto made = UniquePtr<NetClientWriteGuard>::TryMake(NetAllocator(), *this, *registry_, access_);
+    auto made =
+        UniquePtr<NetClientWriteGuard>::TryMake(NetAllocator(), *this, *host_, *registry_, access_);
     if (!made) {
         Log::Warning(LogNetRepl,
                      "Writes to received fields are not reported (net.debug.warn_client_write): "

@@ -3,8 +3,9 @@
 #include "../Private/NetTokenTable.h"
 #include "NetReplicationTestSupport.h"
 
-#include <TestSupport/NFailAllocator.h>
+#include <Base/InitializerList.h>
 #include <Core/Containers/InlineArray.h>
+#include <TestSupport/NFailAllocator.h>
 #include <Core/Text/StringBuilder.h>
 #include <NetBase/NetMemory.h>
 

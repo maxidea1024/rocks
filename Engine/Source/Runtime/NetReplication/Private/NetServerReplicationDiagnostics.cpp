@@ -1,5 +1,6 @@
 #include "NetFieldReports.h"
 #include "NetReplicationLog.h"
+#include "NetServerReferences.h"
 
 #include <Base/Compiler.h>
 #include <NetReplication/NetServerReplication.h>
@@ -35,15 +36,17 @@ void NetServerReplication::NoteMissingTarget(NetStateRef user, uint32 field,
                                static_cast<uint32>(target >> 32)};
     const auto targetType = registry_->AcquireType(access_, missing);
     const auto userType = registry_->AcquireType(access_, store_.Object(user));
-    // 표에 없는 타입은 처음 가리켰을 때 이미 알렸다(NetServerReferences).
+    // 표에 없는 타입은 처음 가리켰을 때 이미 알렸다(NetServerReferences). 이름표가 차서 못 가리키는
+    // 것은 그때 알리지 않았다.
+    const bool refused = references_->IsPlacedNameRefused(missing);
     if (!targetType || !userType ||
-        table_->Find(targetType.Value().Id()) == NetSchemaTable::NotFound ||
+        (!refused && table_->Find(targetType.Value().Id()) == NetSchemaTable::NotFound) ||
         !missingTargets_->TakeFirst(userType.Value().Id(), schemaField.id)) {
         return;
     }
 
     const NetObjectId id = Find(store_.Object(user));
-    if (references_->IsPlacedNameRefused(missing)) {
+    if (refused) {
         Log::Warning(LogNetRepl,
                      "{Field} of a {Type} (#{Index}.{Generation}) refers to a {Target} in a level, "
                      "but too many level objects are referred to. Clients get null",

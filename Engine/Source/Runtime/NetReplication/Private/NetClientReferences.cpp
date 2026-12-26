@@ -30,7 +30,7 @@ Result<ObjectHandle> NetClientReferences::ObjectOf(const NetObjectReference& ref
                            ? FindPlaced(reference.part)
                            : Result<ObjectHandle>::Success(replication_->Find(reference));
     if (!found) {
-        return found;
+        return Result<ObjectHandle>::Failure(found.Error());
     }
 
     const ObjectHandle object = found.Value();

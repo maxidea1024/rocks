@@ -205,6 +205,12 @@ public:
     // 자리면 IsValid()가 거짓이다.
     ROCKS_NETREPLICATION_API NetStateRef StateOf(NetObjectId id, usize part = 0) const noexcept;
 
+    // id의 루트나 부분인 object에서, path의 값을 권한 쪽에서 받은 적이 있는지다. 경로가 복제하지
+    // 않는 멤버를 지나면 거짓이다. 참이면 그 자리는 권한 쪽이 정한다. 레벨이 저장한 참조를 늦게
+    // 채우는 쪽이 받은 값을 덮지 않는지 볼 때 쓴다(World::SetEntityLinkFilter).
+    ROCKS_NETREPLICATION_API bool HasReceived(NetObjectId id, ObjectHandle object,
+                                              Span<const PathStep> path) const noexcept;
+
     // 받은 참조 가운데 대상이 아직 이쪽에 없어 null로 둔 것의 수다.
     usize UnresolvedReferences() const noexcept {
         return uses_.MissingCount();

@@ -3,15 +3,16 @@
 #include "NetReplicationLog.h"
 
 #include <NetReplication/NetClientReplication.h>
+#include <NetReplication/NetObjectHost.h>
 #include <NetReplication/NetTypeNames.h>
 #include <Object/ObjectRegistry.h>
 
 namespace rocks::net {
 
 NetClientWriteGuard::NetClientWriteGuard(const NetClientReplication& owner,
-                                         ObjectRegistry& registry,
+                                         const NetObjectHost& host, ObjectRegistry& registry,
                                          const ObjectAccessContext& access) noexcept
-    : owner_(owner), registry_(registry), access_(access) {
+    : owner_(owner), host_(host), registry_(registry), access_(access) {
 }
 
 NetClientWriteGuard::~NetClientWriteGuard() {
@@ -69,7 +70,7 @@ void NetClientWriteGuard::Unwatch(ObjectHandle object) noexcept {
 }
 
 void NetClientWriteGuard::OnNetFieldDirty(ObjectHandle object, uint32 field) noexcept {
-    if (paused_ != 0) {
+    if (paused_ != 0 || host_.IsFillingSavedReferences()) {
         return;
     }
 

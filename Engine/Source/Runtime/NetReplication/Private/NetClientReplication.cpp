@@ -178,6 +178,23 @@ NetStateRef NetClientReplication::StateOf(NetObjectId id, usize part) const noex
                : NetStateRef{};
 }
 
+bool NetClientReplication::HasReceived(NetObjectId id, ObjectHandle object,
+                                       Span<const PathStep> path) const noexcept {
+    const Slot* slot = FindSlot(id.Index());
+    if (slot == nullptr || slot->generation != id.Generation() || object.IsNull()) {
+        return false;
+    }
+
+    for (const Part& part : slot->parts) {
+        if (part.ref.IsValid() && store_.Object(part.ref) == object) {
+            const usize field = store_.Type(part.ref)->FindField(path);
+            return field != NetTypeSchema::NoField && store_.FieldRevisions(part.ref)[field] != 0;
+        }
+    }
+
+    return false;
+}
+
 NetRole NetClientReplication::RoleOf(NetObjectId id) const noexcept {
     const Slot* slot = FindSlot(id.Index());
     return slot != nullptr && slot->generation == id.Generation() ? RoleFor(slot->controlling)

@@ -98,9 +98,10 @@ void NetClientReplication::DescribePart(const Slot& slot, usize number,
 
     out.Append("\n");
     NetFieldMask lost;
-    uses_.VisitTargets(part.ref, [&lost](uint32 field, const NetReferenceTarget& target) noexcept {
+    NetFieldMask lostPlaced;
+    uses_.VisitTargets(part.ref, [&](uint32 field, const NetReferenceTarget& target) noexcept {
         if (target.missing) {
-            lost.Set(field);
+            (target.placed ? lostPlaced : lost).Set(field);
         }
     });
     const NetAudience audience = slot.controlling ? NetAudience::Controller : NetAudience::Observer;
@@ -124,6 +125,7 @@ void NetClientReplication::DescribePart(const Slot& slot, usize number,
             NetTextNotes notes(out);
             notes.AddIf(store_.DirtyFields(part.ref).Test(field), "not written yet");
             notes.AddIf(lost.Test(field), "refers to an object that is not here");
+            notes.AddIf(lostPlaced.Test(field), "refers to a level object that is not here");
         }
 
         out.Append("\n");

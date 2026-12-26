@@ -1,9 +1,12 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringBuilder.h>
+#include <Meta/PropertyPathSchema.h>
 #include <NetReplication/NetSchema.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeLease.h>
@@ -63,6 +66,12 @@ public:
     };
 
     ROCKS_NETREPLICATION_API FieldRange SchemaFields(uint32 number) const noexcept;
+
+    static constexpr usize NoField = NumericLimits<usize>::Max();
+
+    // path의 값을 나르는 schema 번호다. 경로는 이 타입의 객체에서 시작한다. 복제하지 않는 필드거나
+    // 복제하지 않는 멤버를 지나는 경로면 NoField다.
+    ROCKS_NETREPLICATION_API usize FindField(Span<const PathStep> path) const noexcept;
 
     // 복제 번호 number의 OnReplicated 함수다. 없으면 null이다.
     ROCKS_NETREPLICATION_API const RuntimeReplicatedHandler*
