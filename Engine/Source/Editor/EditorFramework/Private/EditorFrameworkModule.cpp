@@ -63,6 +63,7 @@
 #include "Shell/ShellUnbuiltLighting.h"
 #include "Shell/ShellUnsavedEdits.h"
 #include "Shell/ShellUnsavedEditsView.h"
+#include "Shell/ShellUnsavedWork.h"
 #include "Thumbnails/ShellThumbnails.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -482,6 +483,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ShellExitPrompts exits(levels, assetEditing.IsStarted() ? &saveContent : nullptr);
     exits.SetLeaveBlocker(Delegate<bool()>::CreateLambda(
         [shellLightBake]() noexcept { return shellLightBake->WarnIfBuilding(); }));
+    // 확장의 저장하지 않은 일(번역 등 — Docs/Design/Localization 7.10절)은 에셋 창 다음에 묻는다.
+    ShellUnsavedWork unsavedWork(allocator, extensions, shaper.Value());
+    exits.SetUnsavedWork(&unsavedWork);
     // 폴더 Save All 서비스다(36장 36.3절 13 — 패널 등록부보다 먼저 만들어 나중에 부순다).
     ShellFolderSaving folderSaving(allocator, assetEditing.IsStarted() ? &saveContent : nullptr,
                                    levels.Session(),
@@ -1298,6 +1302,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     levels.AttachWindow(windows, *primary.Value(), content.Value().root);
     saveContent.AttachWindow(content.Value().root);
+    unsavedWork.AttachWindow(content.Value().root);
     sparksRetire.AttachWindow(content.Value().root);
     ROCKS_ON_SCOPE_EXIT {
         sparksRetire.DetachWindow();
@@ -1309,6 +1314,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     exits.AttachWindow(*primary.Value());
     ROCKS_ON_SCOPE_EXIT {
         exits.DetachWindow();
+        unsavedWork.DetachWindow();
         saveContent.DetachWindow();
     };
     projectSwitch.AttachWindow(*primary.Value());

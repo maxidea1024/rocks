@@ -14,6 +14,7 @@
 #include <EditorFramework/Shell/ShellExtensionToken.h>
 #include <EditorFramework/Shell/ShellFrameExtension.h>
 #include <EditorFramework/Shell/TryoutExtension.h>
+#include <EditorFramework/Shell/UnsavedWorkExtension.h>
 #include <EditorFramework/Thumbnails/AssetThumbnailExtension.h>
 #include <EditorFramework/Thumbnails/AssetThumbnailStage.h>
 
@@ -407,6 +408,17 @@ public:
     // 붙어 있고 프레임이 필요한 확장이 있는지다(셸 백그라운드 갱신이 묻는다).
     bool FrameExtensionsNeedFrames() const noexcept;
 
+    // 저장하지 않은 일을 등록한다(설명은 UnsavedWorkExtension — 에디터가 끝나기 전에 셸이 묻는다).
+    // 오류: 빈 owner나 함수 없음 InvalidArgument, 할당 실패.
+    Result<ShellExtensionToken> RegisterUnsavedWork(UnsavedWorkExtension&& extension) noexcept;
+
+    // after 번호 뒤에 등록한 것 가운데 물을 말이 있는 첫 등록의 번호다(처음은 0을 넘긴다, 없으면
+    // 0이다). 셸의 끝내기 물음이 부른다.
+    uint64 NextUnsavedWork(uint64 after) const noexcept;
+
+    // 번호의 등록이다(놓았으면 null). 다음 등록이나 놓기까지 산다.
+    const UnsavedWorkExtension* FindUnsavedWork(uint64 handle) const noexcept;
+
     // Tryout 세션마다 할 일을 등록한다(설명은 TryoutExtension). 다음 세션부터 들어간다. 토큰을
     // 놓으면 이 확장이 든 도는 세션을 먼저 끝낸다(ending이 온 뒤 Engine이 없다). Tryout 프레임이나
     // 알림 안에서 놓으면 세션은 다음 셸 프레임에 끝나고 ending은 오지 않는다(Error 로그).
@@ -482,6 +494,12 @@ private:
     struct FrameEntry {
         uint64 handle = 0;
         ShellFrameExtension extension;
+    };
+
+    // 저장하지 않은 일의 등록 하나다.
+    struct UnsavedEntry {
+        uint64 handle = 0;
+        UnsavedWorkExtension extension;
     };
 
     struct TryoutEntry {
@@ -560,6 +578,8 @@ private:
     uint64 thumbnailRevision_ = 0;
     // 프레임 확장이다(등록 순서).
     Array<FrameEntry> frames_;
+    // 저장하지 않은 일이다(등록 순서 — 번호가 커지는 순서와 같다).
+    Array<UnsavedEntry> unsaved_;
     // Tryout 확장이다(등록 순서).
     Array<TryoutEntry> tryouts_;
     ShellTryoutHost* tryoutHost_ = nullptr;

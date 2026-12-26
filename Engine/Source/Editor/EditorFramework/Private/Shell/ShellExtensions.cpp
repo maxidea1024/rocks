@@ -8,7 +8,7 @@ namespace rocks::editor {
 ShellExtensions::ShellExtensions(Allocator& allocator) noexcept
     : allocator_(allocator), entries_(allocator), pages_(allocator), galleryListeners_(allocator),
       drawerHosts_(allocator), editors_(allocator), preSaveHooks_(allocator), preSaves_(allocator),
-      thumbnails_(allocator), frames_(allocator), tryouts_(allocator) {
+      thumbnails_(allocator), frames_(allocator), unsaved_(allocator), tryouts_(allocator) {
 }
 
 ShellExtensions::~ShellExtensions() noexcept {
@@ -757,6 +757,41 @@ bool ShellExtensions::FrameExtensionsNeedFrames() const noexcept {
     return false;
 }
 
+Result<ShellExtensionToken>
+ShellExtensions::RegisterUnsavedWork(UnsavedWorkExtension&& extension) noexcept {
+    if (extension.owner.IsEmpty() || !extension.question.IsBound() || !extension.save.IsBound()) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint64 handle = nextHandle_++;
+    if (auto pushed = unsaved_.TryPushBack({.handle = handle, .extension = Move(extension)});
+        !pushed) {
+        return Result<ShellExtensionToken>::Failure(pushed.Error());
+    }
+
+    return Result<ShellExtensionToken>::Success(ShellExtensionToken(*this, handle));
+}
+
+uint64 ShellExtensions::NextUnsavedWork(uint64 after) const noexcept {
+    for (const UnsavedEntry& entry : unsaved_) {
+        if (entry.handle > after && !entry.extension.question.Execute().IsEmpty()) {
+            return entry.handle;
+        }
+    }
+
+    return 0;
+}
+
+const UnsavedWorkExtension* ShellExtensions::FindUnsavedWork(uint64 handle) const noexcept {
+    for (const UnsavedEntry& entry : unsaved_) {
+        if (entry.handle == handle) {
+            return &entry.extension;
+        }
+    }
+
+    return nullptr;
+}
+
 void ShellExtensions::Release(uint64 handle) noexcept {
     if (handle != 0 &&
         (ReleaseEditor(handle) || ReleaseThumbnail(handle) || ReleaseTryout(handle))) {
@@ -770,6 +805,13 @@ void ShellExtensions::Release(uint64 handle) noexcept {
             }
 
             (void)frames_.TryRemoveAt(at);
+            return;
+        }
+    }
+
+    for (usize at = 0; handle != 0 && at < unsaved_.Size(); ++at) {
+        if (unsaved_[at].handle == handle) {
+            (void)unsaved_.TryRemoveAt(at);
             return;
         }
     }
