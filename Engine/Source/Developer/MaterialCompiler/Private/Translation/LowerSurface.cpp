@@ -1307,7 +1307,7 @@ Result<void> LowerSurfaceSlab(LoweringContext& context) noexcept {
         return basis ? Result<void>::Success() : Result<void>::Failure(basis.Error());
     }
 
-    // glint는 Rocks 렌더러에 없으므로 UE 미지원 경로처럼 F0·F90에 굽는다(S:1758–1768).
+    // 글린트다. 표면 하나로 내보내거나 섞을 때 F0·F90에 굽는다(SurfaceExporter — S:1758–1768).
     auto glintConnected = context.IsConnected("GlintValue");
     if (!glintConnected) {
         return Result<void>::Failure(glintConnected.Error());
@@ -1324,16 +1324,13 @@ Result<void> LowerSurfaceSlab(LoweringContext& context) noexcept {
             return Result<void>::Failure(coverage.Error());
         }
 
-        const SlabValue baked[] = {SlabValue::F0, SlabValue::F90};
-        for (SlabValue value : baked) {
-            auto scaled = context.Binary(IrOp::Multiply, slab[value], coverage.Value(),
-                                         NumberRule::FloatOnly);
-            if (!scaled) {
-                return Result<void>::Failure(scaled.Error());
-            }
-
-            slab[value] = scaled.Value();
+        auto uv = FloatOr(context, "GlintUV", 2, 0.0f);
+        if (!uv || uv.Value() == NoIrValue) {
+            return uv ? Result<void>::Success() : Result<void>::Failure(uv.Error());
         }
+
+        slab[SlabValue::GlintDensity] = coverage.Value();
+        slab[SlabValue::GlintUv] = uv.Value();
     }
 
     auto simple = context.Builder().BoolConstant(Span<const bool>(&SurfaceFalse, 1));

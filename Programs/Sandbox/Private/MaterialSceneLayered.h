@@ -20,6 +20,10 @@
 // GBuffer 저장과 같다. 다층 저장은 MFP 산란과 겉층의 거친 굴절(11.4절 LS4)도 본다: 법선 decal이
 // 만든 밝기의 계단이 벽에서 얼마나 무뎌지는지를 켠 프레임과 끈 프레임으로 잰다. 이어서 Unlit 벽
 // 앞에 반투명 판을 세워 배경에 한 일을 손 계산과 대조한다.
+//
+// 거친 확산(12.1절 LS5a)을 켠 벽은 어느 저장에서나 같은 비율로 바뀐다. 글린트 벽(12.2절 LS5b)은 B의
+// 절반을 조각으로 덮은 것이라 평균이 B의 절반이고 화소마다 밝기가 다르다. GBuffer 저장은 고르게
+// 절반이다.
 namespace sandbox {
 
 inline constexpr rocks::IntVec2 LayeredSceneSize(256, 256);
@@ -41,7 +45,8 @@ enum class LayeredSceneBox : rocks::uint8 {
 // 벽의 머티리얼이다. A와 B는 slab 하나씩이고, Mix는 A와 B를 가로로 섞은 것, Coat는 A를 일부 덮은
 // B다. CoatRough는 거친 굴절을 켠 Coat다(겉층이 얇아 흐려지지 않는다). Scatter는 MFP로 산란하는
 // slab이고 ScatterOff는 산란을 끈 것이다. RoughOff와 Rough는 두꺼운 거친 겉층의 벽을 거친 굴절
-// 없이, 있이 그린 것이다. SlabASky는 광원을 모두 뺀 A이고, 광원을 되돌리지 않으므로 마지막이다.
+// 없이, 있이 그린 것이다. RoughDiffuse는 거친 확산을 켠 A이고 Glint는 글린트를 더한 B다. SlabASky는
+// 광원을 모두 뺀 A이고, 광원을 되돌리지 않으므로 마지막이다.
 enum class LayeredSceneWall : rocks::uint8 {
     DefaultLit,
     SlabA,
@@ -53,6 +58,8 @@ enum class LayeredSceneWall : rocks::uint8 {
     ScatterOff,
     RoughOff,
     Rough,
+    RoughDiffuse,
+    Glint,
     SlabASky,
     Count
 };
@@ -132,6 +139,8 @@ LayeredSceneFrame LayeredSceneFrameAt(rocks::uint32 read) noexcept;
 rocks::render::ViewDesc MakeLayeredSceneView(LayeredSceneRun run, LayeredSceneFrame frame) noexcept;
 // 이 프레임이 겉층의 거친 굴절을 켜는가다.
 bool LayeredSceneRoughRefraction(LayeredSceneFrame frame) noexcept;
+// 이 프레임이 거친 확산을 켜는가다.
+bool LayeredSceneRoughDiffuse(LayeredSceneFrame frame) noexcept;
 // 그림자 없는 directional과 point다.
 rocks::render::RenderLightDesc LayeredSceneLight(rocks::uint32 index) noexcept;
 // cube mesh(한 변 100 cm)의 local → world다.

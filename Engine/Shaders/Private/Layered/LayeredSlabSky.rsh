@@ -69,7 +69,7 @@ float3 LayeredSkySpecular(ShadingParameters shading, LayeredSkyInput sky, float 
         specular += radiance * (shading.f0 * ab.x + f90 * ab.y) * (haze ? hazeWeight : 1.0 - hazeWeight);
     }
 
-    return specular;
+    return specular * LayeredGlintMean(slab);
 }
 
 // closure 하나의 sky light·반사 capture 기여다(closure 무게를 곱하기 전).

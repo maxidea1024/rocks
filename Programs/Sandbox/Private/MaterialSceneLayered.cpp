@@ -60,6 +60,16 @@ constexpr double BlurredStep = 0.85;
 constexpr double SharpStepTolerance = 0.05;
 // 고른 빛에서 산란과 흐림이 색을 바꾸지 않는 정도다. 멀리 간 빛 조금은 decal 자리에서 온다.
 constexpr double UniformTolerance = 0.05;
+// 거친 확산이 A를 바꾸는 정도의 하한과, 저장마다의 바뀐 비율이 다른 정도의 상한이다.
+constexpr double RoughDiffuseContrast = 0.015;
+constexpr double RoughDiffuseMeanTolerance = 0.01;
+constexpr double RoughDiffusePixelTolerance = 0.04;
+// M_LayerGlint의 조각이 덮는 비율과, 벽 평균의 상대 오차·화소 밝기의 상대 편차 한도다. 화소 하나에
+// 조각이 열 개쯤 있다.
+constexpr double GlintDensity = 0.5;
+constexpr double GlintMeanTolerance = 0.06;
+constexpr double MinimumGlintDeviation = 0.08;
+constexpr double MaximumSmoothDeviation = 0.02;
 // 어두운 자리의 상대 오차가 커지지 않게 하는 바닥 값이다.
 constexpr double BrightnessFloor = 0.02;
 // 자리마다 최소 밝기와, A와 B 벽이 서로 다른 정도의 하한이다.
@@ -310,6 +320,82 @@ StepContrast DecalStep(const Array<uint8>& image) noexcept {
     return result;
 }
 
+// 기준 벽에 곱한 비율의 평균과 상대 편차다(초록 채널, decal이 없는 자리).
+struct ShareStatistics {
+    double mean = 0.0;
+    double deviation = 0.0;
+};
+
+ShareStatistics WallShare(const Array<uint8>& image, const Array<uint8>& reference) noexcept {
+    const Region bare = WallRegion(LayeredSceneDecalCount);
+    double sum = 0.0;
+    double squares = 0.0;
+    double count = 0.0;
+    // 견주는 색 대신 화소마다 비율을 모은다.
+    CompareRegion(bare, image, [&](usize texel) noexcept {
+        const double base =
+            math::Max(static_cast<double>(MsaaSceneColor(reference, texel).g), 1.0e-6);
+        const double share = MsaaSceneColor(image, texel).g / base;
+        sum += share;
+        squares += share * share;
+        count += 1.0;
+        return MsaaSceneColor(image, texel);
+    });
+    ShareStatistics result;
+    if (count > 0.0) {
+        result.mean = sum / count;
+        const double variance = math::Max(squares / count - result.mean * result.mean, 0.0);
+        result.deviation = math::Sqrt(variance) / math::Max(result.mean, 1.0e-6);
+    }
+
+    return result;
+}
+
+// 글린트 벽은 B에 조각의 비율을 곱한 것이다. closure를 담으면 화소마다 다르고 아니면 고르다.
+void CheckGlintWall(const LayeredSceneImages& images, bool closures, const char* run,
+                    LayeredSceneCheck check) noexcept {
+    const ShareStatistics share =
+        WallShare(images.At(LayeredSceneWall::Glint), images.At(LayeredSceneWall::SlabB));
+    printf("    scene LS %s glint wall: mean share %.4f, deviation %.4f\n", run, share.mean,
+           share.deviation);
+    char text[128];
+    snprintf(text, sizeof(text), "scene LS %s glint keeps the covered share of the lobe", run);
+    check(math::Abs(share.mean / GlintDensity - 1.0) <= GlintMeanTolerance, text);
+    snprintf(text, sizeof(text), "scene LS %s glint %s", run,
+             closures ? "sparkles pixel by pixel" : "is baked evenly");
+    check(closures ? share.deviation >= MinimumGlintDeviation
+                   : share.deviation <= MaximumSmoothDeviation,
+          text);
+}
+
+// 거친 확산이 A를 바꾼 비율이 GBuffer 저장과 같은가다.
+void CheckRoughDiffuseWall(const LayeredSceneImages& gbuffer, const LayeredSceneImages& images,
+                           const char* name, LayeredSceneCheck check) noexcept {
+    const Region bare = WallRegion(LayeredSceneDecalCount);
+    const Difference change = CompareRegion(bare, images.At(LayeredSceneWall::RoughDiffuse),
+                                            ColorsOf(images.At(LayeredSceneWall::SlabA)));
+    printf("    scene LS %s changes the slab by %.4f\n", name, change.mean);
+    check(change.mean >= RoughDiffuseContrast, "scene LS rough diffuse changes the slab");
+    Expect(name, bare,
+           CompareRegion(bare, images.At(LayeredSceneWall::RoughDiffuse),
+                         [&gbuffer, &images](usize texel) noexcept {
+                             const LinearColor lit =
+                                 MsaaSceneColor(gbuffer.At(LayeredSceneWall::RoughDiffuse), texel);
+                             const LinearColor plain =
+                                 MsaaSceneColor(gbuffer.At(LayeredSceneWall::SlabA), texel);
+                             const LinearColor base =
+                                 MsaaSceneColor(images.At(LayeredSceneWall::SlabA), texel);
+                             const auto channel = [](float value, float over,
+                                                     float times) noexcept {
+                                 return over > 0.0f ? value / over * times : times;
+                             };
+                             return LinearColor(channel(lit.r, plain.r, base.r),
+                                                channel(lit.g, plain.g, base.g),
+                                                channel(lit.b, plain.b, base.b), 1.0f);
+                         }),
+           RoughDiffuseMeanTolerance, RoughDiffusePixelTolerance, check);
+}
+
 // decal 사이 띠의 가운데다. 산란과 흐림이 닿는 decal 가장자리와 벽 가장자리를 뺀다.
 Region QuietWallRegion() noexcept {
     return Region{"middle of the bare wall", WallDistance, DecalSpacingY * 0.5, WallCenterZ, 15.0,
@@ -389,10 +475,11 @@ LayeredSceneImages::LayeredSceneImages(Allocator& allocator) noexcept
     : walls{Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
             Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
             Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
-            Array<uint8>(allocator), Array<uint8>(allocator)},
+            Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
+            Array<uint8>(allocator)},
       panels{Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
              Array<uint8>(allocator), Array<uint8>(allocator)} {
-    static_assert(LayeredSceneWallCount == 11 && LayeredScenePanelCount == 5,
+    static_assert(LayeredSceneWallCount == 13 && LayeredScenePanelCount == 5,
                   "LayeredSceneImages initializes one image per wall material and panel");
 }
 
@@ -414,6 +501,11 @@ LayeredSceneFrame LayeredSceneFrameAt(uint32 read) noexcept {
 bool LayeredSceneRoughRefraction(LayeredSceneFrame frame) noexcept {
     const LayeredSceneWall wall = static_cast<LayeredSceneWall>(frame.index);
     return !frame.panel && (wall == LayeredSceneWall::CoatRough || wall == LayeredSceneWall::Rough);
+}
+
+bool LayeredSceneRoughDiffuse(LayeredSceneFrame frame) noexcept {
+    return !frame.panel &&
+           static_cast<LayeredSceneWall>(frame.index) == LayeredSceneWall::RoughDiffuse;
 }
 
 render::ViewDesc MakeLayeredSceneView(LayeredSceneRun run, LayeredSceneFrame frame) noexcept {
@@ -515,6 +607,9 @@ void CheckLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImag
     }
 
     CheckLayeredScattering(layered, check);
+    CheckRoughDiffuseWall(gbuffer, layered, "rough diffuse in layered storage", check);
+    CheckGlintWall(gbuffer, false, "GBuffer", check);
+    CheckGlintWall(layered, true, "layered", check);
 }
 
 void CheckForwardLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImages& forward,
@@ -543,6 +638,9 @@ void CheckForwardLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSc
             CheckLayeredWalls(forward, index, check);
         }
     }
+
+    CheckRoughDiffuseWall(gbuffer, forward, "Forward+ rough diffuse", check);
+    CheckGlintWall(forward, closures, "Forward+", check);
 
     const Array<uint8>& background = forward.At(LayeredScenePanel::Background);
     const auto glass = [&background](double coverage, bool colored) noexcept {

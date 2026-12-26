@@ -50,6 +50,15 @@ IrValueId SurfaceMath::Scalar(float value) noexcept {
     return Check(context_.FloatScalar(value));
 }
 
+IrValueId SurfaceMath::Vector2(float x, float y) noexcept {
+    if (failed_) {
+        return NoIrValue;
+    }
+
+    const float components[] = {x, y};
+    return Check(context_.FloatConstant(Span<const float>(components, 2), StringView()));
+}
+
 IrValueId SurfaceMath::Vector3(float value) noexcept {
     return Vector3(value, value, value);
 }

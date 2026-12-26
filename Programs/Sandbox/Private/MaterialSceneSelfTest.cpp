@@ -343,9 +343,10 @@ enum class TestMaterial : uint8 {
     LayerGlassGrey,
     UnlitTransmittance,
     LayerHalfLit,
-    // 장면 LS의 산란 벽과 거친 굴절 벽(11.4절 LS4)이다.
+    // 장면 LS의 산란 벽과 거친 굴절 벽(11.4절 LS4), 글린트 벽(12.4절 LS5)이다.
     LayerScatter,
     LayerRough,
+    LayerGlint,
     // Toon 재질 둘(ToonShading TO5 — TestContentLayered, 장면 TN만 쓴다): 비금속과 금속이다.
     ToonLit,
     ToonMetal,
@@ -519,6 +520,7 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_LayerHalfLit",
     "/Game/Materials/M_LayerScatter",
     "/Game/Materials/M_LayerRough",
+    "/Game/Materials/M_LayerGlint",
     "/Game/Materials/M_ToonLit",
     "/Game/Materials/M_ToonMetal",
     "/Game/Materials/M_SkyDome",
@@ -553,40 +555,41 @@ static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCo
 
 // 원본(.rmaterial)의 상수 emissive다(선형). 텍스처 머티리얼은 쓰지 않는다.
 constexpr float ConstantEmissive[][3] = {
-    {0.25f, 0.5f, 0.75f},  {0.0f, 0.0f, 0.0f},    {0.9f, 0.3f, 0.1f},   {0.2f, 0.8f, 0.2f},
-    {0.8f, 0.8f, 0.2f},    {0.5f, 0.2f, 0.8f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f},    {0.1f, 0.3f, 0.6f},   {0.5f, 0.8f, 0.3f},
-    {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.01f, 0.01f, 0.01f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {1.6f, 0.4f, 1.2f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.9f, 0.2f, 0.1f},   {0.1f, 0.3f, 0.6f},
-    {0.5f, 0.8f, 0.3f},    {0.2f, 0.4f, 0.6f},    {0.1f, 0.6f, 0.3f},   {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f},   {0.002f, 0.0f, 0.0f},
-    {0.002f, 0.0f, 0.0f},  {0.2f, 0.3f, 0.4f},    {0.9f, 0.2f, 0.1f},   {0.002f, 0.0f, 0.0f},
-    {0.002f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.1f, 0.4f, 0.9f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.5f, 0.25f, 0.125f}, {0.2f, 0.6f, 0.4f},   {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.9f, 0.2f, 0.1f},    {0.9f, 0.2f, 0.1f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.01f, 0.01f, 0.01f}, {0.01f, 0.01f, 0.01f}, {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.25f, 0.5f, 0.75f}, {0.1f, 0.4f, 0.9f},
-    {0.1f, 0.4f, 0.9f},    {0.25f, 0.5f, 0.75f},  {0.25f, 0.5f, 0.75f}, {0.5f, 0.25f, 1.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}};
+    {0.25f, 0.5f, 0.75f},  {0.0f, 0.0f, 0.0f},    {0.9f, 0.3f, 0.1f},    {0.2f, 0.8f, 0.2f},
+    {0.8f, 0.8f, 0.2f},    {0.5f, 0.2f, 0.8f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f},    {0.1f, 0.3f, 0.6f},    {0.5f, 0.8f, 0.3f},
+    {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.01f, 0.01f, 0.01f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {1.6f, 0.4f, 1.2f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.9f, 0.2f, 0.1f},    {0.1f, 0.3f, 0.6f},
+    {0.5f, 0.8f, 0.3f},    {0.2f, 0.4f, 0.6f},    {0.1f, 0.6f, 0.3f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f},
+    {0.002f, 0.0f, 0.0f},  {0.2f, 0.3f, 0.4f},    {0.9f, 0.2f, 0.1f},    {0.002f, 0.0f, 0.0f},
+    {0.002f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.1f, 0.4f, 0.9f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.5f, 0.25f, 0.125f}, {0.2f, 0.6f, 0.4f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.9f, 0.2f, 0.1f},    {0.9f, 0.2f, 0.1f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.01f, 0.01f, 0.01f}, {0.01f, 0.01f, 0.01f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.25f, 0.5f, 0.75f},
+    {0.1f, 0.4f, 0.9f},    {0.1f, 0.4f, 0.9f},    {0.25f, 0.5f, 0.75f},  {0.25f, 0.5f, 0.75f},
+    {0.5f, 0.25f, 1.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1734,9 +1737,10 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 136, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 137, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -11621,7 +11625,8 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
         TestMaterial::LitConstant,  TestMaterial::LayerA,       TestMaterial::LayerB,
         TestMaterial::LayerMix,     TestMaterial::LayerCoat,    TestMaterial::LayerCoat,
         TestMaterial::LayerScatter, TestMaterial::LayerScatter, TestMaterial::LayerRough,
-        TestMaterial::LayerRough,   TestMaterial::LayerA};
+        TestMaterial::LayerRough,   TestMaterial::LayerA,       TestMaterial::LayerGlint,
+        TestMaterial::LayerA};
     // 판이 없는 프레임(Background)의 값은 쓰지 않는다.
     const TestMaterial panelMaterials[LayeredScenePanelCount] = {
         TestMaterial::LayerGlass, TestMaterial::LayerGlass, TestMaterial::LayerGlassGrey,
@@ -11694,6 +11699,7 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
         const render::ViewDesc view = MakeLayeredSceneView(run, scene);
         render::RendererSystemSettings settings;
         settings.layeredRoughRefraction.enabled = LayeredSceneRoughRefraction(scene);
+        settings.roughDiffuse = LayeredSceneRoughDiffuse(scene);
         renderer.SetSystemSettings(settings);
         const LayeredScenePanel panel = static_cast<LayeredScenePanel>(scene.index);
         const bool drawsPanel = scene.panel && panel != LayeredScenePanel::Background;

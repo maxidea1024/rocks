@@ -37,7 +37,7 @@ SurfaceAttributes LayeredApproximateSurface(inout LayeredReader reader, LayeredP
     for (uint index = 0u; index < layered.header.closureCount; ++index) {
         const LayeredSlab slab = ReadLayeredSlab(reader, layered, topRoughness);
         diffuse += slab.weight * slab.diffuseAlbedo;
-        f0 += slab.weight * slab.f0;
+        f0 += slab.weight * slab.f0 * LayeredGlintMean(slab);
         total += slab.weight;
         if (LayeredScatterKind(slab.state) == LayeredScatterProfile) {
             scatterColor = slab.weight * slab.diffuseAlbedo;

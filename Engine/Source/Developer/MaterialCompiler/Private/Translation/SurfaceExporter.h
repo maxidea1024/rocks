@@ -101,6 +101,8 @@ private:
     IrValueId MergedSubsurface(IrValueId merged, IrValueId radiusScale, IrValueId mfp) noexcept;
     // slab의 F90을 F0에 굽는다(UE SubstrateBakeF90ToReflectivity).
     void BakeF90(SurfaceSlab& slab, IrValueId noV) noexcept;
+    // 글린트를 평균 비율로 F0·F90에 굽고 없앤다(표면 하나나 섞은 slab은 조각을 담지 못한다).
+    void BakeGlint(SurfaceSlab& slab) noexcept;
     // slab을 고전 칸으로 내보낸다(UE SubstrateMaterialExportOut — origin은 경고 위치).
     Result<void> ExportSlab(const SurfaceSlab& slab, const Guid& origin,
                             SurfaceRecord& out) noexcept;

@@ -254,7 +254,7 @@ TEST(MaterialSurfaceBsdf_F90Bake) {
     CHECK(out.shadingModels == ModelBit(rocks::ShadingModel::DefaultLit));
 }
 
-// glint는 F0에 saturate(GlintValue)로 굽는다(Rocks에 glint가 없다 — UE 미지원 경로).
+// 표면 하나로 내보내면 글린트를 F0에 saturate(GlintValue)로 굽는다(UE 미지원 경로와 같다).
 TEST(MaterialSurfaceBsdf_GlintBake) {
     TranslatorEnv env;
     REQUIRE(env.ready);

@@ -338,6 +338,86 @@ TEST(MaterialLayeredSurface_DisabledFeatures) {
     }
 }
 
+// 글린트는 비율과 UV, 그 화면 미분을 closure에 그대로 넘긴다. 비율이 1인 상수이거나 연결이 없으면
+// 값을 내지 않는다.
+TEST(MaterialLayeredSurface_Glint) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const struct {
+        BlendMode blend;
+        float density;
+        bool connected;
+        bool kept;
+    } cases[] = {{BlendMode::Opaque, 0.5f, true, true},
+                 {BlendMode::Translucent, 0.5f, true, true},
+                 {BlendMode::Opaque, 2.0f, true, false},
+                 {BlendMode::Opaque, 0.0f, false, false}};
+    for (const auto& item : cases) {
+        GraphFixture fixture(env);
+        const Guid slab = AddSlab(fixture, 0.25f);
+        fixture.Connect(AddConstant(fixture, 0.5f), "Result", slab, "F0");
+        if (item.connected) {
+            fixture.Connect(AddConstant(fixture, item.density), "Result", slab, "GlintValue");
+            fixture.Connect(AddVarying(fixture, 3.0f), "Result", slab, "GlintUV");
+        }
+
+        ConnectSurface(fixture, Mix(fixture, AddSlab(fixture, 0.5f), slab, 0.5f));
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(item.blend), out, LayeredTarget()));
+        REQUIRE(out.succeeded);
+        CHECK(out.module.LayeredSurface().glintClosures == (item.kept ? 0b10 : 0));
+        CHECK(FindResult(out, "items[0].glintDensity") == nullptr);
+        const IrResult* density = FindResult(out, "items[1].glintDensity");
+        const IrResult* uv = FindResult(out, "items[1].glintUv");
+        const IrResult* dx = FindResult(out, "items[1].glintUvDx");
+        const IrResult* dy = FindResult(out, "items[1].glintUvDy");
+        CHECK((density != nullptr) == item.kept);
+        // F0에는 굽지 않는다.
+        const float f0[] = {0.5f, 0.5f, 0.5f};
+        CHECK(IsFloatResult(out, "items[1].f0", Span<const float>(f0, 3)));
+        if (item.kept) {
+            REQUIRE(uv != nullptr);
+            REQUIRE(dx != nullptr);
+            REQUIRE(dy != nullptr);
+            CHECK(IsRoughness(out, "items[1].glintDensity", item.density));
+            CHECK(ValueOf(out, uv->value).type.components == 2);
+            CHECK(ValueOf(out, dx->value).op == IrOp::Ddx);
+            CHECK(ValueOf(out, dy->value).op == IrOp::Ddy);
+            CHECK(ValueOf(out, dx->value).operands[0] == uv->value);
+        }
+    }
+}
+
+// slab 하나로 접거나 예산이 글린트를 끄면 F0에 굽는다.
+TEST(MaterialLayeredSurface_GlintBakes) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const struct {
+        uint32 bytes;
+        uint32 closures;
+        bool mixed;
+    } cases[] = {{LargeBytes, 1, true}, {20, LargeClosures, false}};
+    for (const auto& item : cases) {
+        GraphFixture fixture(env);
+        Guid slabs[2];
+        for (Guid& slab : slabs) {
+            slab = AddSlab(fixture, 0.25f);
+            fixture.Connect(AddConstant(fixture, 0.5f), "Result", slab, "F0");
+            fixture.Connect(AddConstant(fixture, 0.5f), "Result", slab, "GlintValue");
+        }
+
+        ConnectSurface(fixture, item.mixed ? Mix(fixture, slabs[0], slabs[1], 0.5f) : slabs[0]);
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), out, LayeredTarget(item.bytes, item.closures)));
+        REQUIRE(out.succeeded);
+        const IrLayeredSurface& layered = out.module.LayeredSurface();
+        CHECK(layered.closureCount == 1);
+        CHECK(layered.glintClosures == 0);
+        const float f0[] = {0.25f, 0.25f, 0.25f};
+        CHECK(IsFloatResult(out, "items[0].f0", Span<const float>(f0, 3)));
+    }
+}
+
 // 내보내기는 다른 진입점 값을 바꾸지 않고 IR hash는 바꾼다. 원문에는 정의와 함수 둘이 있다.
 TEST(MaterialLayeredSurface_GeneratedSource) {
     TranslatorEnv env;
@@ -362,6 +442,7 @@ TEST(MaterialLayeredSurface_GeneratedSource) {
         "#define MATERIAL_LAYERED_COMPLEX 1\n",
         "#define MATERIAL_LAYERED_TOP_MASK 5u\n",
         "#define MATERIAL_LAYERED_BOTTOM_MASK 6u\n",
+        "#define MATERIAL_LAYERED_GLINT 0u\n",
         "#define MATERIAL_LAYERED_SHADING_MODELS 2\n",
         "void EvaluateMaterialLayeredClosures(in MaterialInputs c",
         "LayeredNode CombineMaterialLayeredClosures(LayeredMaterialClosures closures,\n",

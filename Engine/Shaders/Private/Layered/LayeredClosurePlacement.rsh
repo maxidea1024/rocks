@@ -85,6 +85,18 @@ LayeredSlab LayeredSlabFromClosure(LayeredMaterialClosure closure, uint index, f
         slab.fuzzRoughness = saturate(closure.fuzzRoughness);
     }
 
+#if LAYERED_SURFACE_GLINT
+    // 비율이 1이면 매끄러운 GGX라 담지 않는다.
+    if ((MATERIAL_LAYERED_GLINT & bit) != 0u && closure.glintDensity < 1.0) {
+        slab.state |= LayeredStateGlint;
+        slab.glintDensity = saturate(closure.glintDensity);
+        // 저장을 거친 값과 같은 자리를 쓴다(Forward+와 Deferred의 조각이 같다).
+        slab.glintUv = DecodeLayeredGlintUv(EncodeLayeredGlintUv(closure.glintUv));
+        slab.glintUvDx = closure.glintUvDx;
+        slab.glintUvDy = closure.glintUvDy;
+    }
+#endif
+
     // 바닥이 아닌 closure의 산란은 그 MFP의 얇은 부피다. MFP가 0이면 산란이 없다.
     const uint scatter = isBottom ? closure.scatter : LayeredScatterSimpleVolume;
     const float3 meanFreePath =
@@ -105,7 +117,7 @@ LayeredSlab LayeredSlabFromClosure(LayeredMaterialClosure closure, uint index, f
 float LayeredSpecularTransmission(LayeredSlab slab, float NoV) {
     const float f90 = saturate(EnvironmentBrdfF90Scale * slab.f0.g);
     const float3 reflected = EnvironmentBrdfApproxSpecular(slab.f0, f90, NoV, slab.roughness);
-    return saturate(1.0 - dot(reflected, AmbientOcclusionLuminanceWeights));
+    return saturate(1.0 - LayeredGlintMean(slab) * dot(reflected, AmbientOcclusionLuminanceWeights));
 }
 
 // 거칠기 하나로 읽는 기능에 주는 거칠기다. clear coat면 위층 거칠기가 보이는 만큼 섞는다

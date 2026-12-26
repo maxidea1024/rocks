@@ -21,6 +21,8 @@ struct IrLayeredSurface {
     // 맨 위·맨 아래 closure 비트다.
     uint8 topClosures = 0;
     uint8 bottomClosures = 0;
+    // 글린트(LayeredSurface 12.2절)가 있을 수 있는 closure 비트다.
+    uint8 glintClosures = 0;
     // 공유 기저 수와, 접선이 있는 기저의 비트다.
     uint8 basisCount = 0;
     uint8 basisTangents = 0;

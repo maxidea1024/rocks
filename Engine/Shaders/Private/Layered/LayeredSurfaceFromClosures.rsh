@@ -38,6 +38,7 @@ LayeredClosurePixel LayeredPixelFromClosures(LayeredMaterialClosures closures, L
     LayeredSlab only = placed.slabs[0];
     uint visibleCount = 0u;
     bool scatters = false;
+    bool special = false;
     float3 weightSum = float3(0.0, 0.0, 0.0);
     float3 topNormal = float3(0.0, 0.0, 0.0);
     float topRoughness = 0.0;
@@ -52,8 +53,9 @@ LayeredClosurePixel LayeredPixelFromClosures(LayeredMaterialClosures closures, L
             visibleCount += 1u;
             const uint scatterKind = LayeredScatterKind(slab.state);
             scatters = scatters || (scatterKind != LayeredScatterNone && scatterKind != LayeredScatterSimpleVolume);
+            special = special || HasLayeredState(slab.state, LayeredStateGlint);
             weightSum += slab.weight;
-            result.f0 += slab.f0 * slab.weight;
+            result.f0 += slab.f0 * slab.weight * LayeredGlintMean(slab);
             result.diffuse += slab.diffuseAlbedo * slab.weight;
             result.emissive += max(closures.items[placedIndex].emissive, 0.0) * slab.weight;
             topNormal += placed.bases.normals[LayeredClosureBasis(placedIndex)] * slabTopWeight;
@@ -70,7 +72,7 @@ LayeredClosurePixel LayeredPixelFromClosures(LayeredMaterialClosures closures, L
     header.closureCount = visibleCount;
     header.basisCount = MATERIAL_LAYERED_BASES;
     header.basisTypes = MATERIAL_LAYERED_BASIS_TANGENTS;
-    header.complexPath = LayeredComplexPathSlab;
+    header.complexPath = special ? LayeredComplexPathSpecialSlab : LayeredComplexPathSlab;
     if (visibleCount != 0u) {
         LayeredTopLayer topLayer;
         topLayer.kind = LayeredTopSurface;

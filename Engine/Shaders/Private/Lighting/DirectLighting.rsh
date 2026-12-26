@@ -932,6 +932,10 @@ ForwardDirectLightingTerms ForwardSubsurfaceProfileBxDF(ShadingParameters shadin
                              ? lerp(RectGgxApproxLtc(lobes.roughness0, shading.f0, N, V, area.rect),
                                     RectGgxApproxLtc(lobes.roughness1, shading.f0, N, V, area.rect), lobes.mix)
                              : weight * ForwardDualSpecularGgx(averageRoughness, lobes, shading.f0, context, area);
+#if LAYERED_SLAB_SHADING
+        terms.specular *= LayeredGlintFactor(shading.slab, Pow2(averageRoughness),
+                                             area.isRect ? 0.0 : area.sphereSinAlpha, N, V, area.specularL);
+#endif
     }
 
     return terms;

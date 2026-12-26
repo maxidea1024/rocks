@@ -349,6 +349,38 @@ constexpr TableGroup RoughRefractionGroups[] = {
     {"smooth layer and pixel size", RoughRefractionRecords},
 };
 
+// 글린트 화소 데이터의 되돌림이다(LayeredGlintProbes.rsf). UV는 64로 나눈 나머지다.
+constexpr float ExpectedGlintPacking[][TableRecordWords] = {
+    {0.5f, 1.25f, 63.5f, 12.0f}, {0.01f, -0.002f, 0.003f, 0.02f}, {0.6f, 0.2f, 1.0f, 0.0f}};
+
+constexpr uint32 GlintPackingRecords =
+    static_cast<uint32>(sizeof(ExpectedGlintPacking) / sizeof(ExpectedGlintPacking[0]));
+
+constexpr TableGroup GlintPackingGroups[] = {
+    {"density and coordinates", 1},
+    {"derivatives", 2},
+    {"following closure", GlintPackingRecords},
+};
+
+constexpr float GlintPackingTolerance = 2.0e-5f;
+
+// 사례마다 g의 평균은 비율과 같고 분산은 조각 수가 정한다(표본 4096개의 오차까지 본다).
+constexpr float ExpectedGlintDistributions[][TableRecordWords] = {
+    {1.0f, 1.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 0.0f, 0.0f},
+    {1.0f, 1.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 0.0f, 0.0f},
+    {1.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}};
+
+constexpr uint32 GlintDistributionRecords =
+    static_cast<uint32>(sizeof(ExpectedGlintDistributions) / sizeof(ExpectedGlintDistributions[0]));
+
+constexpr TableGroup GlintDistributionGroups[] = {
+    {"footprint sizes", 4},
+    {"stretched footprints", 6},
+    {"smooth and empty", GlintDistributionRecords},
+};
+
+constexpr float GlintDistributionTolerance = 0.06f;
+
 void CheckTable(ProbeContext& context, const ProbeTable& table,
                 const Array<uint32>& words) noexcept {
     uint32 record = 0;
@@ -444,7 +476,12 @@ void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
          Span<const TableGroup>(ScatterGroups), ConversionTolerance},
         {"LayeredSurface.RoughRefraction", &shaders::LayeredRoughRefractionProbe,
          ExpectedRoughRefractions, RoughRefractionRecords,
-         Span<const TableGroup>(RoughRefractionGroups), OperatorTolerance}};
+         Span<const TableGroup>(RoughRefractionGroups), OperatorTolerance},
+        {"LayeredSurface.GlintPacking", &shaders::LayeredGlintPackingProbe, ExpectedGlintPacking,
+         GlintPackingRecords, Span<const TableGroup>(GlintPackingGroups), GlintPackingTolerance},
+        {"LayeredSurface.GlintDistribution", &shaders::LayeredGlintDistributionProbe,
+         ExpectedGlintDistributions, GlintDistributionRecords,
+         Span<const TableGroup>(GlintDistributionGroups), GlintDistributionTolerance}};
     for (const ProbeTable& table : tables) {
         RunTable(context, device, table);
     }

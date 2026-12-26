@@ -168,6 +168,36 @@ Result<void> Translator::TranslateLayeredSurface(LoweringContext& context, IrVal
             !added) {
             return added;
         }
+
+        // 비율이 늘 1이면 글린트가 없다. 미분은 해석 미분을 쓰는 pass에서도 맞도록 여기서 구한다.
+        const IrValueId density = closure.slab[SlabValue::GlintDensity];
+        const IrValueId uv = closure.slab[SlabValue::GlintUv];
+        float constant = 0.0f;
+        if (context.ConstantFloat(density, constant) && constant == 1.0f) {
+            continue;
+        }
+
+        auto dx = context.Unary(IrOp::Ddx, uv, NumberRule::FloatOnly);
+        auto dy = context.Unary(IrOp::Ddy, uv, NumberRule::FloatOnly);
+        if (!dx || !dy) {
+            return Result<void>::Failure(dx ? dy.Error() : dx.Error());
+        }
+
+        layered.glintClosures |= static_cast<uint8>(1u << index);
+        const struct {
+            LayeredClosureSlot slot;
+            IrValueId value;
+        } glint[] = {{LayeredClosureSlot::GlintDensity, density},
+                     {LayeredClosureSlot::GlintUv, uv},
+                     {LayeredClosureSlot::GlintUvDx, dx.Value()},
+                     {LayeredClosureSlot::GlintUvDy, dy.Value()}};
+        for (const auto& item : glint) {
+            if (auto added =
+                    add(LayeredClosureSlotNames[index][static_cast<usize>(item.slot)], item.value);
+                !added) {
+                return added;
+            }
+        }
     }
 
     for (uint32 basis = 0; basis < layered.basisCount; ++basis) {

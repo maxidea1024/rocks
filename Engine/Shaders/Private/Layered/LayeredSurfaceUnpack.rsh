@@ -134,6 +134,17 @@ void ReadSlabFeatures(inout LayeredReader reader, inout LayeredSlab slab) {
         slab.transmittanceAbove = above.rgb;
         slab.coverageAbove = above.a;
     }
+
+#if LAYERED_SURFACE_GLINT
+    if (HasLayeredState(slab.state, LayeredStateGlint)) {
+        const uint glintX = ReadLayeredWord(reader);
+        const uint glintY = ReadLayeredWord(reader);
+        slab.glintUv = DecodeLayeredGlintUv(uint2(glintX, glintY) & 0xFFFFFFu);
+        slab.glintDensity = DecodeUnorm((glintX >> 24) | ((glintY >> 24) << 8), 16u);
+        slab.glintUvDx = UnpackHalf2(ReadLayeredWord(reader));
+        slab.glintUvDy = UnpackHalf2(ReadLayeredWord(reader));
+    }
+#endif
 }
 
 // 전용 배치의 셋째 단어다. slab.roughness는 부르는 쪽이 최상층 데이터의 값으로 채워 둔다.

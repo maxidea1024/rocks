@@ -26,6 +26,7 @@
 #define MATERIAL_LAYERED_TOP_MASK 1u
 #define MATERIAL_LAYERED_BOTTOM_MASK 6u
 #define MATERIAL_LAYERED_OPERATORS 1
+#define MATERIAL_LAYERED_GLINT 0u
 
 #include "/Engine/Private/Layered/LayeredMaterialClosures.rsh"
 

@@ -34,10 +34,15 @@ enum class LayeredClosureSlot : uint8 {
     HasHaze,
     SimpleClearCoat,
     HasFuzz,
-    HasAnisotropy
+    HasAnisotropy,
+    // 글린트가 있는 closure만 낸다(IrLayeredSurface::glintClosures).
+    GlintDensity,
+    GlintUv,
+    GlintUvDx,
+    GlintUvDy
 };
 
-inline constexpr uint32 LayeredClosureSlotCount = 25;
+inline constexpr uint32 LayeredClosureSlotCount = 29;
 // 공유 기저 한도다(LayeredMaxBases — UE SUBSTRATE_MAX_SHAREDLOCALBASES_REGISTERS).
 inline constexpr uint32 LayeredBasisSlotCount = 4;
 
@@ -66,7 +71,11 @@ inline constexpr uint32 LayeredBasisSlotCount = 4;
      "items[" #index "].hasHaze",                                                                  \
      "items[" #index "].simpleClearCoat",                                                          \
      "items[" #index "].hasFuzz",                                                                  \
-     "items[" #index "].hasAnisotropy"}
+     "items[" #index "].hasAnisotropy",                                                            \
+     "items[" #index "].glintDensity",                                                             \
+     "items[" #index "].glintUv",                                                                  \
+     "items[" #index "].glintUvDx",                                                                \
+     "items[" #index "].glintUvDy"}
 
 inline constexpr StringView LayeredClosureSlotNames[IrMaxLayeredClosures][LayeredClosureSlotCount] =
     {ROCKS_LAYERED_CLOSURE_SLOTS(0), ROCKS_LAYERED_CLOSURE_SLOTS(1), ROCKS_LAYERED_CLOSURE_SLOTS(2),

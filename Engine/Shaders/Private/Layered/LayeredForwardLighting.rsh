@@ -105,10 +105,10 @@ float LayeredForwardTopRoughness(PlacedLayeredClosures placed) {
 // 반사 capture를 찍는 view는 closure를 거친 확산으로 바꾼다(ForwardShadingParameters와 같은 규칙).
 void ApplyCaptureFaceToSlab(inout LayeredSlab slab) {
     if (reflectionCaptureParameters.x != 0u) {
-        slab.diffuseAlbedo += ForwardFullyRoughDiffuseScale * slab.f0;
+        slab.diffuseAlbedo += ForwardFullyRoughDiffuseScale * LayeredGlintMean(slab) * slab.f0;
         slab.f0 = float3(0.0, 0.0, 0.0);
         slab.roughness = 1.0;
-        slab.state &= ~(LayeredStateHaze | LayeredStateAnisotropy);
+        slab.state &= ~(LayeredStateHaze | LayeredStateAnisotropy | LayeredStateGlint);
         slab.simpleClearCoat = false;
         slab.hazeWeight = 0.0;
     }
@@ -145,7 +145,7 @@ float3 LayeredForwardSpecular(ShadingParameters shading, LayeredForwardInput inp
         specular += radiance * (shading.f0 * ab.x + f90 * ab.y) * (haze ? hazeWeight : 1.0 - hazeWeight);
     }
 
-    return specular;
+    return specular * LayeredGlintMean(slab);
 }
 #endif
 
@@ -214,7 +214,7 @@ LayeredForwardResult ShadeForwardClosures(LayeredMaterialClosures closures, Plac
         if (any(slab.weight > 0.0)) {
             result.emissive += max(closures.items[index].emissive, 0.0) * slab.weight;
             result.albedo += slab.diffuseAlbedo * slab.weight;
-            result.f0 += slab.f0 * slab.weight;
+            result.f0 += slab.f0 * slab.weight * LayeredGlintMean(slab);
             if (any(slab.transmittanceAbove < 1.0)) {
                 slab.state |= LayeredStateTransmittanceAbove;
             }

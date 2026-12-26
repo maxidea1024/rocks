@@ -23,10 +23,10 @@ namespace rocks {
 
 // 번역 너겟 정체성이다(IR·생성 규칙·값 배치가 바뀌면 버전 Guid를 바꾼다 — 모든 키가 바뀐다). 버전은
 // 머티리얼 쿠킹 설정 키에도 들어가 이미 쿠킹한 패키지가 재사용되지 않게 한다(12.8절).
-// 0d: MFP로 산란하는 바닥 closure가 SubsurfaceProfile을 켠다(LayeredSurface 11.1절).
+// 0e: closure가 글린트의 비율과 UV를 낸다(LayeredSurface 12.2절).
 inline constexpr NuggetProcessorId MaterialTranslationNuggetId{
     Guid{0x524f434b4d415452ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d41544eull, 0x000000000000000dull}};
+    Guid{0x524f434b4d41544eull, 0x000000000000000eull}};
 
 // 번역 너겟 bucket이다(소문자 규칙 — UE "MaterialTranslation" 버킷 대응, 12.1절).
 inline constexpr char MaterialTranslationBucket[] = "material_translation";

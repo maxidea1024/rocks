@@ -6,6 +6,7 @@
 
 #include "/Engine/Private/Common/HenyeyGreenstein.rsh"
 #include "/Engine/Private/Layered/LayeredFuzz.rsh"
+#include "/Engine/Private/Layered/LayeredGlint.rsh"
 #include "/Engine/Private/Layered/LayeredOperators.rsh"
 #include "/Engine/Private/Layered/LayeredVolumeAlbedo.rsh"
 #include "/Engine/Private/Shading/SubsurfacePerPixel.rsh"
@@ -18,6 +19,8 @@ static const float LayeredMinimumAxisAlpha = 0.001;
 static const float LayeredAboveInverseIor = 1.0 / 1.5;
 static const float LayeredMinimumAboveTransmittance = 1.0e-4;
 static const float LayeredMinimumAboveNoL = 1.0e-3;
+// 구 광원이 글린트가 보는 lobe를 넓히는 비율이다(ForwardEnergyNormalization과 같다).
+static const float LayeredGlintSphereWidening = 0.25;
 
 float3 LayeredSlabF90(LayeredSlab slab) {
     const float largest = max(slab.f0.r, max(slab.f0.g, slab.f0.b));
@@ -47,10 +50,34 @@ float LayeredAnisotropicGgx(float roughness, float anisotropy, float3 N, float3 
     return distribution * 0.5 / max(visibilityV + visibilityL, 1.0e-6);
 }
 
+// GGX lobe에 곱하는 글린트 비율이다(12.2절). alpha는 lobe의 α, L은 광원의 대표 방향이다. 글린트가 없으면 1이다.
+float LayeredGlintFactor(LayeredSlab slab, float alpha, float sphereSinAlpha, float3 N, float3 V, float3 L) {
+    float factor = 1.0;
+#if LAYERED_SURFACE_GLINT
+    [branch]
+    if (HasLayeredState(slab.state, LayeredStateGlint)) {
+        const float3 H = normalize(V + L);
+        float3 tangent = float3(1.0, 0.0, 0.0);
+        float3 bitangent = float3(0.0, 1.0, 0.0);
+        BuildOrthonormalBasis(N, tangent, bitangent);
+        const float width = saturate(alpha + LayeredGlintSphereWidening * sphereSinAlpha);
+        const float a2 = Pow2(width);
+        const float NoH = saturate(dot(N, H));
+        // D(h) ÷ D(n)이다.
+        const float lobeRatio = Pow2(a2 / max(1.0 - NoH * NoH * (1.0 - a2), 1.0e-12));
+        factor = LayeredGlintRatio(slab.glintDensity, slab.glintUv, slab.glintUvDx, slab.glintUvDy,
+                                   float2(dot(tangent, H), dot(bitangent, H)), width, lobeRatio);
+    }
+#endif
+    return factor;
+}
+
 // GGX lobe 하나다(× 조도). 구 광원 각은 area를 만든 거칠기 몫을 이 lobe의 것으로 바꾼다.
 float3 LayeredGgxLobe(ShadingParameters shading, float roughness, float3 N, float3 V, ForwardAreaLight area) {
     const LayeredSlab slab = shading.slab;
     const float3 f90 = LayeredSlabF90(slab);
+    float alpha = Pow2(roughness);
+    float sphereSinAlpha = 0.0;
     float3 lobe = float3(0.0, 0.0, 0.0);
     if (area.isRect) {
         // 사각형 적분은 등방만 있다(UE와 같다).
@@ -65,6 +92,8 @@ float3 LayeredGgxLobe(ShadingParameters shading, float roughness, float3 N, floa
         if (HasLayeredState(slab.state, LayeredStateAnisotropy)) {
             lobe = weight * LayeredFresnel(slab.f0, f90, context.VoH) *
                    LayeredAnisotropicGgx(roughness, slab.anisotropy, N, shading.tangent, V, area.specularL, area.NoL);
+            // 두 축의 기하 평균이다.
+            alpha *= sqrt(saturate(1.0 - Pow2(slab.anisotropy)));
         } else {
             ForwardSphereMaxNoH(context, lobeArea.sphereSinAlpha, true);
             context.NoV = saturate(abs(context.NoV) + 1.0e-5);
@@ -73,10 +102,11 @@ float3 LayeredGgxLobe(ShadingParameters shading, float roughness, float3 N, floa
             const float distribution = ForwardDistributionGgx(a2, context.NoH) * energy;
             const float visibility = ForwardVisibilitySmithJointApprox(a2, context.NoV, area.NoL);
             lobe = (weight * distribution * visibility) * LayeredFresnel(slab.f0, f90, context.VoH);
+            sphereSinAlpha = lobeArea.sphereSinAlpha;
         }
     }
 
-    return lobe;
+    return lobe * LayeredGlintFactor(slab, max(alpha, LayeredMinimumAxisAlpha), sphereSinAlpha, N, V, area.specularL);
 }
 
 // 바닥 lobe다: 확산(또는 얇은 부피)과 GGX, 흐린 광택이다. ForwardDefaultLitBxDF가 부른다.
