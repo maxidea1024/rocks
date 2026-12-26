@@ -1,6 +1,6 @@
 # Rocks Strata — 54. Tryout World 보기와 조종 놓기(ST10d 상세 설계)
 
-개정 9(2026-12-27 — ST10d3 구현). 개정 8(2026-12-27 — ST10d2b 리뷰 반영). 개정 7(2026-12-27 — ST10d2b 구현). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
+개정 10(2026-12-27 — ST10d3 리뷰 반영). 개정 9(2026-12-27 — ST10d3 구현). 개정 8(2026-12-27 — ST10d2b 리뷰 반영). 개정 7(2026-12-27 — ST10d2b 구현). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
 
 ## 54. Tryout World 보기
 
@@ -93,7 +93,7 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 6. 다시 잡거나 끝내면 카메라와 Realtime이 놓기 전 값으로 돌아온다. 놓은 채 끝나도 같다. 끌던 기즈모는 지금 값으로 끝나고, 누르고 있던 키와 단추는 놓인 것으로 친다. 놓은 동안 켜진 Realtime은 저장하지 않고, 그동안 Realtime 단추는 꺼진다.
 7. 놓은 동안에도 레벨 섬네일은 편집 카메라로 찍는다.
 8. 놓은 동안에는 `Play`(Alt+P)와 `Selected Viewport`도 다시 잡는다(UE와 같다). `New Editor Window`는 세션을 끝낸다.
-9. 놓은 화면에서는 편집 화면과 같이 Actor를 고르고 기즈모로 옮긴다. 기록은 게임 World의 것이다. 끌 수 있는 것은 Mobility가 Movable인 것뿐이다(UE `CanMoveElement`). 다른 것은 골라도 기즈모가 없다. 게임이 고른 Actor에 컴포넌트를 더하거나 부모를 바꾸면 외곽선과 기즈모가 다음 프레임에 따라간다.
+9. 놓은 화면에서는 편집 화면과 같이 Actor를 고르고 기즈모로 옮긴다. 기록은 게임 World의 것이다. 끌 수 있는 것은 Mobility가 Movable인 것뿐이다(UE `CanMoveElement`). 다른 것은 골라도 기즈모가 없다. 게임이 고른 Actor에 컴포넌트를 더하거나 부모를 바꾸면 외곽선과 기즈모가 다음 프레임에 따라간다. 끄는 동안 게임이 지웠거나 움직일 수 없게 한 것은 빠지고 남은 것은 계속 끌린다. 이 화면이 초점이면 Undo와 Redo는 이 화면이 보이는 World로 간다. Outliner를 편집 World에 고정했어도 그렇다.
 
 ### 54.6 Simulate
 
@@ -151,3 +151,4 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 | 7 | 2026-12-27 | ST10d2b 구현: Simulate(Alt+S), 툴바와 메뉴 자리, 처음 잡을 때 폰을 줌(EngineRuntime 19.9절). 자동 조종 폰은 뒤로 미룸 |
 | 8 | 2026-12-27 | ST10d2b 리뷰 반영: 놓은 동안의 `Play`는 다시 잡음(54.5절 8), 플레이어를 들이는 동안 게임이 연 맵은 다음 프레임으로 미룸(`GameInstance::JoinSpectator`), 구경은 맵을 여는 동안 들어온 플레이어만 |
 | 9 | 2026-12-27 | ST10d3 구현: 놓은 화면의 고르기와 기즈모(54.5절 9), Movable이 아닌 것은 끌 수 없음, 멈춘 동안의 고르기는 열지 않음(STD382) |
+| 10 | 2026-12-27 | ST10d3 리뷰 반영: 화면의 Undo와 Redo가 그 화면의 World로 감, 끄는 동안 사라진 대상만 뺌, 게임이 바꾼 Mobility와 부모를 프레임마다 따라감 |

@@ -92,25 +92,18 @@ bool IsIdentityDelta(const EditorViewportGizmoDelta& delta) noexcept {
            delta.scale == Vec3d(1.0, 1.0, 1.0);
 }
 
-// 게임 World에서 움직일 수 없는 것을 뺀다. 편집 World에서는 모두 끌 수 있다.
-void KeepMovableRoots(World& world, Array<ObjectHandle>& roots) noexcept {
-    if (world.Kind() != WorldKind::Game && world.Kind() != WorldKind::Tryout) {
-        return;
+// component를 끌 수 있는지다. 게임 World에서는 Movable인 것만, 편집 World에서는 모두 끌 수 있다.
+bool CanMoveComponent(World& world, ObjectHandle component) noexcept {
+    if (world.IsPendingDestroy(component)) {
+        return false;
     }
 
-    usize kept = 0;
-    for (usize index = 0; index < roots.Size(); ++index) {
-        const auto movable =
-            world.With<SceneComponent>(roots[index], [](SceneComponent& scene) noexcept {
-                return scene.Mobility() == ComponentMobility::Movable;
-            });
-        if (movable && movable.Value()) {
-            roots[kept++] = roots[index];
-        }
-    }
-
-    // 줄이기는 실패하지 않는다.
-    (void)roots.TryResize(kept);
+    const bool anyMobility = world.Kind() != WorldKind::Game && world.Kind() != WorldKind::Tryout;
+    const auto movable =
+        world.With<SceneComponent>(component, [anyMobility](SceneComponent& scene) noexcept {
+            return anyMobility || scene.Mobility() == ComponentMobility::Movable;
+        });
+    return movable && movable.Value();
 }
 
 } // namespace
@@ -333,6 +326,10 @@ void LevelViewportGizmo::StepDrag(const Vec2d& pixel) noexcept {
         return;
     }
 
+    if (World* const world = worldSource_.GetWorld(); world != nullptr) {
+        DropLostTargets(*world);
+    }
+
     if (!ApplyDelta(drag_.Update(pixel))) {
         failed_ = true;
     }
@@ -413,7 +410,15 @@ Span<const ObjectHandle> LevelViewportGizmo::Roots() noexcept {
     Result<void> read = selected_.Read(*world, listened_->Selection().Elements());
     if (read) {
         read = selected_.ManipulationRoots(*world, roots_);
-        KeepMovableRoots(*world, roots_);
+        usize kept = 0;
+        for (const ObjectHandle root : roots_) {
+            if (CanMoveComponent(*world, root)) {
+                roots_[kept++] = root;
+            }
+        }
+
+        // 줄이기는 실패하지 않는다.
+        (void)roots_.TryResize(kept);
     }
 
     if (!read) {
@@ -525,6 +530,18 @@ bool LevelViewportGizmo::CollectTargets() noexcept {
     return !targets_.IsEmpty();
 }
 
+void LevelViewportGizmo::DropLostTargets(World& world) noexcept {
+    usize kept = 0;
+    for (const LevelViewportGizmoTarget& target : targets_) {
+        if (CanMoveComponent(world, target.component)) {
+            targets_[kept++] = target;
+        }
+    }
+
+    // 줄이기는 실패하지 않는다.
+    (void)targets_.TryResize(kept);
+}
+
 bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta) noexcept {
     World* world = worldSource_.GetWorld();
     if (world == nullptr) {
@@ -632,7 +649,7 @@ bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta) noexc
         }
     }
 
-    if (!IsIdentityDelta(delta)) {
+    if (!targets_.IsEmpty() && !IsIdentityDelta(delta)) {
         written_ = true;
     }
 

@@ -172,15 +172,13 @@ bool LevelViewportPanel::CheckTryoutEditing(const PanelSelfCheckContext& context
         projection->WorldPerPixel(origin) * EditorViewportGizmoSizeCoefficient * dpi;
     const Optional<Vec2d> handle =
         projection->WorldToPixel(origin + Vec3d::UnitZ() * (TryoutCheckHandleUnits * unitWorld));
-    // 창 자리는 물리 픽셀이 아니라 배치 단위다.
-    const float scale = size.x / static_cast<float>(pixels.x);
     if (expect(handle.HasValue(), "the gizmo of the running game is in the viewport")) {
-        cursor = bounds.Value().min +
-                 Vec2(static_cast<float>(handle->x), static_cast<float>(handle->y)) * scale;
+        cursor =
+            bounds.Value().min + Vec2(static_cast<float>(handle->x), static_cast<float>(handle->y));
         expect(route(ui::PointerEventType::Move) && route(ui::PointerEventType::Down) &&
                    gizmo_->IsDragging(),
                "the gizmo of a game actor is grabbed");
-        cursor.y += TryoutCheckDragPixels;
+        cursor.y += TryoutCheckDragPixels * viewport_->DpiScale();
         expect(route(ui::PointerEventType::Move) && context.drawFrames.Execute() &&
                    gizmo_->IsDragging(),
                "the game runs while its actor is dragged");

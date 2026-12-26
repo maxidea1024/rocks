@@ -1059,10 +1059,10 @@ void LevelViewportPanel::OnFrameRequested(EditorWorldSource&,
 }
 
 void LevelViewportPanel::OnWorldAdvanced(EditorWorldSource&, bool structureChanged) noexcept {
-    // 게임이 바꾼 것은 문서 revision을 올리지 않는다. 고른 Actor에 컴포넌트가 생겼거나 부모가
-    // 바뀌었을 수 있다.
+    // 게임이 바꾼 것은 문서 revision을 올리지 않는다. Mobility나 루트가 아닌 컴포넌트의 부모는
+    // 알림도 없이 바뀐다.
+    gizmo_->OnWorldAdvanced();
     if (structureChanged) {
-        gizmo_->OnStructureChanged();
         outline_.Sync();
     }
 }
@@ -1089,7 +1089,8 @@ Result<void> LevelViewportPanel::BuildGenericCommands() noexcept {
         args_.commands != nullptr ? args_.commands->FindSet(GenericCommandSetName) : nullptr;
     if (generic == nullptr) {
         Log::Warning(LogLevelEditor,
-                     "The level viewport has no Generic command set; Delete is unavailable");
+                     "The level viewport has no Generic command set; Delete, Select All, Undo and "
+                     "Redo are unavailable");
         return Result<void>::Success();
     }
 
@@ -1107,6 +1108,11 @@ Result<void> LevelViewportPanel::BuildGenericCommands() noexcept {
              [self]() noexcept { return self->CanDeleteSelection(); })});
     if (mapped) {
         mapped = MapLevelSelectAllCommand(*list.Value(), allocator_, *worldSource_);
+    }
+
+    // 창의 Undo는 Outliner가 보는 World로 간다. 이 화면이 다른 World를 보일 수 있다(54.5절 9).
+    if (mapped) {
+        mapped = MapLevelHistoryCommands(*list.Value(), *worldSource_);
     }
 
     if (mapped) {

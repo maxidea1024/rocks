@@ -29,4 +29,8 @@ Result<void> MapLevelCommands(ui::CommandList& list, Allocator& allocator,
 Result<void> MapLevelSelectAllCommand(ui::CommandList& list, Allocator& allocator,
                                       EditorWorldSource& source) noexcept;
 
+// 셸 Generic 셋의 Undo와 Redo를 list에 매핑한다. source가 보는 World의 기록을 되돌린다(수명·오류는
+// MapLevelCommands와 같다).
+Result<void> MapLevelHistoryCommands(ui::CommandList& list, EditorWorldSource& source) noexcept;
+
 } // namespace rocks::editor

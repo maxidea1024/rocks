@@ -231,6 +231,11 @@ public:
         return levelCommands_.Get();
     }
 
+    // 셸 Generic 셋의 명령 목록이다(Delete·Select All·Undo·Redo — 셋이 없으면 null, 시험).
+    const ui::CommandList* GenericCommands() const noexcept {
+        return genericCommands_.Get();
+    }
+
     // 디버그 글자다(37.19절 — 시험).
     const LevelViewportDebugTexts& DebugTexts() const noexcept {
         return debugTexts_;

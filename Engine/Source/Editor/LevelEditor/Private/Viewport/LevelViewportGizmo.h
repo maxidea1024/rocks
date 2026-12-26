@@ -74,9 +74,9 @@ public:
     // 보던 World를 곧 놓는다. 선택 구독을 놓고 진행 중 끌기를 잊는다(기록은 World를 놓는 쪽이
     // 취소한다 — EditorWorldSourceListener::OnWorldReleasing).
     void Release() noexcept;
-    // 도는 게임이 부모나 컴포넌트를 바꿨다. 끌 수 있는 것을 다음에 다시 읽는다(문서 revision은
-    // 그대로다 — EditorWorldSourceListener::OnWorldAdvanced).
-    void OnStructureChanged() noexcept {
+    // 도는 게임이 한 프레임 나아갔다. 끌 수 있는 것을 다음에 다시 읽는다(게임은 부모나 Mobility를
+    // 문서 revision을 올리지 않고 바꾼다 — EditorWorldSourceListener::OnWorldAdvanced).
+    void OnWorldAdvanced() noexcept {
         rootsRead_ = false;
     }
 
@@ -132,6 +132,8 @@ private:
     Span<const ObjectHandle> Roots() noexcept;
     // 끌기 대상의 시작 상태를 모은다(없으면 거짓 — 할당 실패는 Warning 뒤 거짓).
     bool CollectTargets() noexcept;
+    // 끄는 동안 게임이 지웠거나 움직일 수 없게 한 대상을 뺀다. 남은 것은 계속 끌린다.
+    void DropLostTargets(World& world) noexcept;
     // 시작 대비 변화를 대상마다 쓴다(열린 Transaction 안 — 실패는 Warning 뒤 거짓).
     bool ApplyDelta(const EditorViewportGizmoDelta& delta) noexcept;
     // pixel까지 끈 변화를 쓴다(앞 걸음이 실패했으면 버린다).

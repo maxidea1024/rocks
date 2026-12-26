@@ -260,6 +260,12 @@ struct ViewportPanelScene {
             !generic.Add(GenericSelectAllCommand, Invariant("Select All"), Invariant("Selects"),
                          {.primary = {.key = input::Key::A, .control = true}, .secondary = {}},
                          Invariant("Test")) ||
+            !generic.Add(GenericUndoCommand, Invariant("Undo"), Invariant("Undoes"),
+                         {.primary = {.key = input::Key::Z, .control = true}, .secondary = {}},
+                         Invariant("Test")) ||
+            !generic.Add(GenericRedoCommand, Invariant("Redo"), Invariant("Redoes"),
+                         {.primary = {.key = input::Key::Y, .control = true}, .secondary = {}},
+                         Invariant("Test")) ||
             !DefineLevelEditorCommands(level)) {
             return false;
         }
@@ -1257,6 +1263,35 @@ TEST(LevelViewportPanel_MovesActorsOfTheEjectedGame) {
         REQUIRE(view.Route(ui::PointerEventType::Up, 0.0f));
         CHECK(ViewportPanelWorldLocation(world, movingRoot).x > 1.0);
         CHECK(ViewportPanelNear(ViewportPanelRelative(world, childRoot).translation, relative));
+
+        // 끄는 동안 게임이 하나를 지우고 하나를 고정하면 남은 것만 계속 끌린다.
+        const Vec3d far(0.0, 0.0, 100.0);
+        const ObjectHandle doomed = view.SpawnActor(far, ComponentMobility::Movable);
+        const ObjectHandle frozen = view.SpawnActor(far, ComponentMobility::Movable);
+        const ObjectHandle kept = view.SpawnActor(Vec3d(), ComponentMobility::Movable);
+        const ObjectHandle frozenRoot = ViewportPanelRoot(world, frozen);
+        const ObjectHandle keptRoot = ViewportPanelRoot(world, kept);
+        const ObjectHandle three[] = {doomed, frozen, kept};
+        REQUIRE(view.Select(three));
+        const usize records = history.UndoCount();
+        REQUIRE(view.Press(Vec3d()));
+        REQUIRE(world.DestroyActor(doomed));
+        REQUIRE(world.With<SceneComponent>(frozenRoot, [](SceneComponent& value) noexcept {
+            value.SetMobility(ComponentMobility::Static);
+        }));
+        REQUIRE(view.Route(ui::PointerEventType::Move, 20.0f));
+        REQUIRE(view.Route(ui::PointerEventType::Up, 0.0f));
+        CHECK(history.UndoCount() == records + 1);
+        CHECK(ViewportPanelWorldLocation(world, keptRoot).x > 1.0);
+        CHECK(ViewportPanelNear(ViewportPanelWorldLocation(world, frozenRoot), far));
+
+        // 화면의 Undo는 이 화면이 보이는 World의 기록을 되돌린다.
+        const ui::CommandList* const generic = panel.GenericCommands();
+        REQUIRE(generic != nullptr);
+        CHECK(generic->IsEnabled(GenericUndoCommand) && generic->Execute(GenericUndoCommand));
+        CHECK(ViewportPanelNear(ViewportPanelWorldLocation(world, keptRoot), Vec3d()));
+        CHECK(generic->IsEnabled(GenericRedoCommand) && generic->Execute(GenericRedoCommand));
+        CHECK(ViewportPanelWorldLocation(world, keptRoot).x > 1.0);
     }
 
     REQUIRE(scene.levels->Close(true));
