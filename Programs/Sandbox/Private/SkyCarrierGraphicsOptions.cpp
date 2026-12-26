@@ -315,6 +315,54 @@ constexpr Choice OsdCorners[] = {{"Top Left", "osd.corner=0"},
                                  {"Bottom Left", "osd.corner=2"},
                                  {"Bottom Right", "osd.corner=3"}};
 
+// 검증용 화면이다. 값은 SkyCarrierGraphics.cpp의 DebugKind와 렌더러 enum의 값이다. 종류를 고르면
+// 그 화면을 켠다.
+constexpr Choice DebugViews[] = {{"Lit", "debug.view=0"},
+                                 {"Unlit", "debug.view=1"},
+                                 {"Wireframe", "debug.view=2"},
+                                 {"Detail Lighting", "debug.view=3"},
+                                 {"Lighting Only", "debug.view=4"},
+                                 {"Reflections", "debug.view=5"},
+                                 {"Polyte", "debug.view=6"},
+                                 {"Radia", "debug.view=7"},
+                                 {"Distance Field", "debug.view=8"},
+                                 {"Post Process", "debug.view=9"}};
+constexpr Choice DebugPolyte[] = {{"Overview", "debug.polyte=12", "debug.view=6"},
+                                  {"Mask", "debug.polyte=4", "debug.view=6"},
+                                  {"Fallback Reasons", "debug.polyte=13", "debug.view=6"},
+                                  {"Triangles", "debug.polyte=1", "debug.view=6"},
+                                  {"Clusters", "debug.polyte=2", "debug.view=6"},
+                                  {"Groups", "debug.polyte=5", "debug.view=6"},
+                                  {"Pages", "debug.polyte=7", "debug.view=6"},
+                                  {"Instances", "debug.polyte=6", "debug.view=6"},
+                                  {"Overdraw", "debug.polyte=11", "debug.view=6"},
+                                  {"Raster Mode", "debug.polyte=3", "debug.view=6"},
+                                  {"Raster Bins", "debug.polyte=8", "debug.view=6"},
+                                  {"Shading Bins", "debug.polyte=9", "debug.view=6"},
+                                  {"Material Count", "debug.polyte=10", "debug.view=6"}};
+constexpr Choice DebugRadia[] = {{"Surface Cache", "debug.radia=3", "debug.view=7"},
+                                 {"Scene", "debug.radia=2", "debug.view=7"},
+                                 {"Card Placement", "debug.radia=1", "debug.view=7"},
+                                 {"Geometry Normals", "debug.radia=4", "debug.view=7"},
+                                 {"Albedo", "debug.radia=5", "debug.view=7"},
+                                 {"Normals", "debug.radia=6", "debug.view=7"},
+                                 {"Emissive", "debug.radia=7", "debug.view=7"},
+                                 {"Card Weights", "debug.radia=8", "debug.view=7"},
+                                 {"Direct Lighting", "debug.radia=9", "debug.view=7"},
+                                 {"Direct Updates", "debug.radia=10", "debug.view=7"},
+                                 {"Indirect Lighting", "debug.radia=11", "debug.view=7"},
+                                 {"Indirect Updates", "debug.radia=12", "debug.view=7"},
+                                 {"Radiosity Frames", "debug.radia=13", "debug.view=7"}};
+constexpr Choice DebugDistanceField[] = {{"Meshes", "debug.distance_field=1", "debug.view=8"},
+                                         {"Global", "debug.distance_field=2", "debug.view=8"}};
+constexpr Choice DebugPost[] = {{"Local Exposure", "debug.post=1", "debug.view=9"},
+                                {"HDR", "debug.post=2", "debug.view=9"},
+                                {"Depth of Field", "debug.post=3", "debug.view=9"},
+                                {"Motion Blur", "debug.post=4", "debug.view=9"},
+                                {"Reprojection", "debug.post=5", "debug.view=9"},
+                                {"Super Resolution", "debug.post=6", "debug.view=9"},
+                                {"Color Grading", "debug.post=7", "debug.view=9"}};
+
 constexpr Option Options[] = {
     {Tab::Display, "Quality Preset", "Sets shadows, clouds, reflections and effects together.",
      Presets},
@@ -397,12 +445,22 @@ constexpr Option Options[] = {
     {Tab::Osd, "Show Frame Rate", "Frames per second, always on the screen.", OsdRate},
     {Tab::Osd, "Show Frame Time", "Milliseconds that one frame takes.", OsdTime},
     {Tab::Osd, "Show Resolution", "Rendered size and output size.", OsdSize},
-    {Tab::Osd, "Position", "Corner of the screen for the lines above.", OsdCorners}};
+    {Tab::Osd, "Position", "Corner of the screen for the lines above.", OsdCorners},
+
+    {Tab::Debug, "View Mode", "What the screen shows. Lit is the normal picture.", DebugViews},
+    {Tab::Debug, "Polyte View", "Dark things are not drawn by Polyte.", DebugPolyte,
+     "debug.view=6"},
+    {Tab::Debug, "Radia View", "What Radia sees when it gathers light.", DebugRadia,
+     "debug.view=7"},
+    {Tab::Debug, "Distance Field View", "Shapes that Radia traces rays through.",
+     DebugDistanceField, "debug.view=8"},
+    {Tab::Debug, "Post Process View", "Values inside the picture effects.", DebugPost,
+     "debug.view=9"}};
 
 static_assert(sizeof(Options) / sizeof(Options[0]) == SkyCarrierGraphicsOptionCount);
 
-constexpr const char* TabNames[] = {"DISPLAY", "FPS",     "SCALING", "LIGHTING",
-                                    "SKY",     "EFFECTS", "DETAIL",  "OSD"};
+constexpr const char* TabNames[] = {"DISPLAY", "FPS",    "SCALING", "LIGHTING", "SKY",
+                                    "EFFECTS", "DETAIL", "OSD",     "DEBUG"};
 static_assert(sizeof(TabNames) / sizeof(TabNames[0]) == SkyCarrierGraphicsTabCount);
 
 } // namespace

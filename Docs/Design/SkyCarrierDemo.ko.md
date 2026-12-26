@@ -293,6 +293,7 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 | Effects | bloom, 렌즈 플레어, 모션 블러, 피사계 심도, 필름 그레인, 색수차, 비네트, 자동 노출 |
 | Detail | 비등방 필터, 그리기 거리, Polyte 켬·끔, Polyte의 삼각형 크기, 가림 제거, 표면 아래 산란, 거친 굴절 |
 | OSD | 화면에 늘 띄울 것: 프레임률, 프레임 시간(ms), 렌더·출력 해상도, 놓을 구석(시작은 왼쪽 위). 모두 끈 채 시작하고 품질 묶음과 상관없다. 오른쪽 구석의 표시는 옵션창이 열린 동안 숨는다 |
+| Debug | 검증용 화면: Lit, Unlit, Wireframe, Detail Lighting, Lighting Only, Reflections, Polyte(13종), Radia(13종), 거리장(메시, 전역), 후처리(지역 노출, HDR, 피사계 심도, 모션 블러, 재투영, TSR, 색 보정) |
 
 값을 적용하는 길은 셋이다.
 
@@ -330,9 +331,11 @@ Polyte는 재질이 모두 불투명한 메시만 그린다. 반투명 슬롯이
 
 업스케일러를 쓸 수 있는지는 렌더러가 등록하며 정한 `TemporalUpscalerAvailability`를 게임 lane이 받아 판단한다. DLSS는 `render.dlss.project_id`가 있어야 켜진다. NVIDIA가 준 id가 없는 프로젝트는 GUID를 쓰므로 데모가 자기 GUID를 넣는다(Main.cpp `SkyCarrierSettings`). Radia와 Polyte도 같은 때에 장치 능력을 옮겨 둔다. 배포 묶음에는 `nvngx_dlss.dll`과 `libxess.dll`이 실행 파일 옆에 있어야 한다.
 
+Debug 탭은 장면 대신 렌더러의 중간 결과를 보인다(`ScreenDebugView`). 첫 줄 View Mode가 보일 것을 정하고, Polyte, Radia, 거리장, 후처리를 고르면 그 종류를 고르는 줄이 아래에 생긴다. 에디터의 보기 메뉴와 같은 것이고 한 번에 하나만 보인다. 보기는 화질이 아니므로 저장하지 않는다: 다음 실행은 늘 Lit으로 시작한다. 시작 인자로는 `--graphics-choice "Polyte View=Clusters"`처럼 종류만 주면 된다. 보기를 켠 채 잰 프레임률은 게임의 속도가 아니다.
+
 시작할 때 값을 읽어 표에서 맞는 칸을 고른다. 맞는 칸이 없으면 "Custom"이고, 아직 아무것도 고르지 않았으면 "Default"다. Reset은 이 창이 쓴 값을 모두 지워 시작할 때의 값으로 돌린다. 고른 값은 사용자 폴더의 `SkyCarrierGraphics.json`에 저장해 다음 실행에 되살린다. 저장은 실행이 정상으로 끝날 때만 한다: 실행을 멈추게 한 값은 되살아나지 않는다. `--showcase-tour-start`처럼 시험 인자를 준 실행과 capture는 읽지도 쓰지도 않는다.
 
-시험 인자는 셋이다. `--graphics-choice "<옵션>=<값>"`은 창에 보이는 이름의 값을 고른 채 시작한다(예 `"Global Illumination=SVOTI Diffuse"`, 여러 번 줄 수 있다). `--graphics-menu <1-8>`은 그 탭을 연 채 시작하고 capture에도 보인다. `--graphics-options-check`는 표의 모든 값을 하나씩 적용해 네 프레임씩 그린 뒤 값이 그대로인지 보고, 끝에 Reset까지 확인한다. 모니터보다 큰 창 크기는 OS가 줄이므로 실패로 세지 않고 로그만 남긴다.
+시험 인자는 셋이다. `--graphics-choice "<옵션>=<값>"`은 창에 보이는 이름의 값을 고른 채 시작한다(예 `"Global Illumination=SVOTI Diffuse"`, 여러 번 줄 수 있다). `--graphics-menu <1-9>`은 그 탭을 연 채 시작하고 capture에도 보인다. `--graphics-options-check`는 표의 모든 값을 하나씩 적용해 네 프레임씩 그린 뒤 값이 그대로인지 보고, 끝에 Reset까지 확인한다. 모니터보다 큰 창 크기는 OS가 줄이므로 실패로 세지 않고 로그만 남긴다.
 
 ## Release 묶음
 

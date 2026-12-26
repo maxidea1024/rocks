@@ -37,6 +37,21 @@ struct SkyCarrierOsd {
     rocks::uint32 values[ItemCount] = {};
 };
 
+// 검증용 화면의 값이다. 순서는 SkyCarrierGraphics.cpp의 DebugNames와 같다.
+struct SkyCarrierDebug {
+    enum Item : rocks::uint8 {
+        // 0–5는 렌더러의 보기 모드, 그 뒤는 아래 넷 가운데 보일 것이다.
+        View,
+        Polyte,
+        Radia,
+        DistanceField,
+        PostProcess,
+        ItemCount
+    };
+
+    rocks::uint32 values[ItemCount] = {0, 1, 3, 1, 1};
+};
+
 // 그래픽스 옵션의 값을 읽고 바꾼다(Docs/Design/SkyCarrierDemo.ko.md "그래픽스 옵션"). 화면은
 // SkyCarrierGraphicsMenu다. 고른 값은 초안에 모으고 Commit이 한꺼번에 적용한다: 값 하나마다 화면을
 // 다시 만들지 않는다. 고른 줄만 기억하고, 적용할 때 고른 줄 전부를 표의 순서대로 다시 쓴다: 품질
@@ -101,7 +116,7 @@ public:
     // 하지 않고, 읽지 못하면 Warning을 남긴다.
     void Load() noexcept;
     // 고른 값을 쓴다. 실행이 정상으로 끝날 때만 부른다: 멈추게 한 값이 다음 실행에 되살아나지
-    // 않는다. 실패는 Warning이다.
+    // 않는다. 검증용 화면은 쓰지 않는다. 실패는 Warning이다.
     void Save() const noexcept;
 
     // 초당 프레임의 상한이다(0이면 없음).
@@ -137,6 +152,8 @@ private:
     void ApplyWindow(const SkyCarrierGraphicsChoice& choice) noexcept;
     // 고른 줄을 모두 로그에 남긴다: 다른 컴퓨터의 로그만으로 무엇을 켰는지 안다.
     void LogChoices() const noexcept;
+    // 검증용 화면을 화면에 준다.
+    void ApplyDebug() noexcept;
     // 창 모드와 크기를 적용한다. 크기는 픽셀이다.
     void ApplyDisplay() noexcept;
     // 고른 모니터로 옮긴다. 고르지 않았으면 시작한 모니터다.
@@ -183,6 +200,9 @@ private:
     rocks::uint32 startHeight_ = 0;
     rocks::uint32 frameLimit_;
     SkyCarrierOsd osd_;
+    // 검증용 화면과 시작할 때의 값이다.
+    SkyCarrierDebug debug_;
+    SkyCarrierDebug startDebug_;
     // 업스케일을 골랐는지다. 꺼도 렌더러의 값(업스케일러 0, 배율 100 %)은 내장 업스케일러의 100 %와
     // 같아 설정만으로는 가릴 수 없다.
     bool upscaling_ = false;

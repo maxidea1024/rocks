@@ -40,7 +40,7 @@ constexpr float GearSize = 52.0f;
 constexpr float GearIconSize = 28.0f;
 constexpr float OsdGap = 16.0f;
 constexpr float OsdStep = 26.0f;
-constexpr float PanelWidth = 720.0f;
+constexpr float PanelWidth = 820.0f;
 constexpr float PanelHeight = 724.0f;
 constexpr float PanelRadius = 30.0f;
 // 톱니 단추 위에 놓이게 가운데에서 올린다.
@@ -52,15 +52,15 @@ constexpr float SizesY = 57.0f;
 constexpr float TabY = 96.0f;
 constexpr float TabHeight = 38.0f;
 // 탭마다 글자 말고 차지하는 폭과 탭 사이의 틈이다.
-constexpr float TabSides = 24.0f;
+constexpr float TabSides = 20.0f;
 constexpr float TabGap = 4.0f;
 constexpr float RuleY = 126.0f;
 constexpr float RowTop = 156.0f;
 constexpr float RowStep = 42.0f;
 constexpr float RowHeight = 38.0f;
 constexpr float LabelX = 44.0f;
-constexpr float PreviousX = 356.0f;
-constexpr float NextX = 676.0f;
+constexpr float PreviousX = 436.0f;
+constexpr float NextX = PanelWidth - LabelX;
 constexpr float ArrowSize = 34.0f;
 constexpr float ArrowIconSize = 20.0f;
 constexpr float HintY = 634.0f;

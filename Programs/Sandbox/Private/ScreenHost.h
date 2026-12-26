@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ScreenDebugView.h"
 #include "ScreenOverlay.h"
 #include "ScreenRenderer.h"
 
@@ -427,15 +428,18 @@ public:
         return submitted_;
     }
 
-    // 장면 대신 Radia가 보는 것을 그린다(`--radia-view` — RenderData ViewDesc.h
-    // RadiaVisualization). GI가 Radia가 아니어도 그 view의 거리장과 surface cache를 만든다. 게임
-    // lane 전용이다.
-    void SetRadiaVisualization(render::RadiaVisualization visualization) noexcept {
-        radiaVisualization_ = visualization;
+    // 장면 대신 렌더러의 중간 결과를 보인다. Radia와 거리장은 GI가 Radia가 아니어도 그 view의
+    // 거리장과 surface cache를 만든다. 게임 lane 전용이다.
+    void SetDebugView(const ScreenDebugView& view) noexcept {
+        debugView_ = view;
+    }
+
+    const ScreenDebugView& DebugView() const noexcept {
+        return debugView_;
     }
 
 private:
-    render::RadiaVisualization radiaVisualization_ = render::RadiaVisualization::None;
+    ScreenDebugView debugView_;
     graphics::Device& device_;
     ScreenRenderer renderer_;
     render::RenderLane lane_;

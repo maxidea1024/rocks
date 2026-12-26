@@ -1,5 +1,6 @@
 #include "SkyCarrierGraphics.h"
 
+#include "ScreenDebugView.h"
 #include "ScreenHost.h"
 
 #include <Config/ConfigContext.h>
@@ -70,6 +71,18 @@ constexpr StringView PostNames[] = {GiName,       ReflectionsName, "post.ao",   
 constexpr StringView OsdNames[] = {"osd.frame_rate", "osd.frame_time", "osd.resolution",
                                    "osd.corner"};
 static_assert(sizeof(OsdNames) / sizeof(OsdNames[0]) == SkyCarrierOsd::ItemCount);
+constexpr StringView DebugNames[] = {"debug.view", "debug.polyte", "debug.radia",
+                                     "debug.distance_field", "debug.post"};
+static_assert(sizeof(DebugNames) / sizeof(DebugNames[0]) == SkyCarrierDebug::ItemCount);
+// debug.view의 값이다. 이보다 작으면 렌더러의 보기 모드다.
+enum DebugKind : uint32 {
+    ViewPolyte = render::LastRenderViewMode + 1,
+    ViewRadia,
+    ViewDistanceField,
+    ViewPostProcess
+};
+// 옵션 표에 적힌 수다.
+static_assert(ViewPolyte == 6);
 constexpr float PostStart[] = {0.0f, 1.0f, 0.7f, 0.675f, 0.0f, 0.0f, 0.4f};
 static_assert(sizeof(PostNames) / sizeof(PostNames[0]) == PostCount &&
               sizeof(PostStart) / sizeof(PostStart[0]) == PostCount);
@@ -173,6 +186,12 @@ SkyCarrierGraphics::SkyCarrierGraphics(Allocator& allocator, Engine& engine,
         post_[index] = PostStart[index];
     }
 
+    if (const auto radia = screen_.DebugView().radia; radia != render::RadiaVisualization::None) {
+        debug_.values[SkyCarrierDebug::View] = ViewRadia;
+        debug_.values[SkyCarrierDebug::Radia] = static_cast<uint32>(radia);
+    }
+
+    startDebug_ = debug_;
     upscaling_ = !Matches(UpscalerName, "0") || !Matches(ScaleName, "100");
     startUpscaling_ = upscaling_;
     for (usize option = 0; option < SkyCarrierGraphicsOptionCount; ++option) {
@@ -621,6 +640,34 @@ void SkyCarrierGraphics::ApplyWindow(StringView name, StringView value) noexcept
             osd_.values[item] = CountOf(value);
         }
     }
+
+    for (usize item = 0; item < SkyCarrierDebug::ItemCount; ++item) {
+        if (Same(name, DebugNames[item])) {
+            debug_.values[item] = CountOf(value);
+            ApplyDebug();
+        }
+    }
+}
+
+void SkyCarrierGraphics::ApplyDebug() noexcept {
+    const uint32 kind = debug_.values[SkyCarrierDebug::View];
+    screen::ScreenDebugView view;
+    if (kind <= render::LastRenderViewMode) {
+        view.mode = static_cast<render::RenderViewMode>(kind);
+    } else if (kind == ViewPolyte) {
+        view.polyte =
+            static_cast<render::PolyteVisualization>(debug_.values[SkyCarrierDebug::Polyte]);
+    } else if (kind == ViewRadia) {
+        view.radia = static_cast<render::RadiaVisualization>(debug_.values[SkyCarrierDebug::Radia]);
+    } else if (kind == ViewDistanceField) {
+        view.distanceField = static_cast<render::DistanceFieldVisualization>(
+            debug_.values[SkyCarrierDebug::DistanceField]);
+    } else {
+        view.postProcess =
+            static_cast<screen::PostProcessView>(debug_.values[SkyCarrierDebug::PostProcess]);
+    }
+
+    screen_.SetDebugView(view);
 }
 
 // 창 모드와 크기는 함께 정해진다. 고르지 않은 것은 시작할 때의 값이다.
@@ -715,6 +762,13 @@ bool SkyCarrierGraphics::RestoreWindow() noexcept {
     for (usize item = 0; item < SkyCarrierOsd::ItemCount; ++item) {
         if (dropped(OsdNames[item])) {
             osd_.values[item] = SkyCarrierOsd().values[item];
+        }
+    }
+
+    for (usize item = 0; item < SkyCarrierDebug::ItemCount; ++item) {
+        if (dropped(DebugNames[item])) {
+            debug_.values[item] = startDebug_.values[item];
+            ApplyDebug();
         }
     }
 
@@ -949,6 +1003,12 @@ bool SkyCarrierGraphics::Matches(StringView name, StringView value) const noexce
         }
     }
 
+    for (usize item = 0; item < SkyCarrierDebug::ItemCount; ++item) {
+        if (Same(name, DebugNames[item])) {
+            return debug_.values[item] == CountOf(value);
+        }
+    }
+
     return false;
 }
 
@@ -999,18 +1059,22 @@ const char* SkyCarrierGraphics::Blocked(usize option, usize choice) const noexce
         }
     }
 
-    const bool radia =
-        (FindAssignment(picked, GiName, value) || FindAssignment(picked, ReflectionsName, value)) &&
-        Same(value, RadiaValue);
+    const uint32 debug =
+        FindAssignment(picked, DebugNames[SkyCarrierDebug::View], value) ? CountOf(value) : 0;
+    const bool radia = debug == ViewRadia || ((FindAssignment(picked, GiName, value) ||
+                                               FindAssignment(picked, ReflectionsName, value)) &&
+                                              Same(value, RadiaValue));
     if (radia && !renderer.Supports(screen::ScreenFeature::Radia)) {
         return Unsupported;
     }
 
-    if (radia && !renderer.Supports(screen::ScreenFeature::MeshDistanceFields)) {
+    if ((radia || debug == ViewDistanceField) &&
+        !renderer.Supports(screen::ScreenFeature::MeshDistanceFields)) {
         return "The content was cooked without mesh distance fields.";
     }
 
-    const bool polyte = FindAssignment(picked, PolyteName, value) && CountOf(value) != 0;
+    const bool polyte =
+        debug == ViewPolyte || (FindAssignment(picked, PolyteName, value) && CountOf(value) != 0);
     return polyte && !renderer.Supports(screen::ScreenFeature::Polyte) ? Unsupported : nullptr;
 }
 
@@ -1091,7 +1155,7 @@ void SkyCarrierGraphics::Save() const noexcept {
     auto written = writer.BeginObject();
     const auto options = SkyCarrierGraphicsOptions();
     for (usize option = 0; written && option < options.Size(); ++option) {
-        if (chosen_[option] == Custom) {
+        if (chosen_[option] == Custom || options[option].tab == SkyCarrierGraphicsTab::Debug) {
             continue;
         }
 
