@@ -22,6 +22,7 @@
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellAssetEvents.h>
 #include <Localization/Loc.h>
+#include <Localization/TextSort.h>
 #include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/Controls/Breadcrumb.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -1371,9 +1372,18 @@ Result<void> AssetBrowserView::FillCategoryFilters(ui::MenuBuilder& menu,
         }
     }
 
-    listed.Sort([](const AssetBrowserType* left, const AssetBrowserType* right) noexcept {
-        return CompareIgnoringAsciiCase(left->label.View(), right->label.View()) < 0;
-    });
+    if (auto sorted = SortByShownText(listed.View(), CurrentTextContext(),
+                                      [](const AssetBrowserType* type, ShownTextKey& key) noexcept {
+                                          if (auto added = key.Append(type->label.View()); !added) {
+                                              return added;
+                                          }
+
+                                          return key.AppendIdentifier(type->name.View());
+                                      });
+        !sorted) {
+        return sorted;
+    }
+
     for (const AssetBrowserType* type : listed) {
         menu.AddEntry(type->displayName, TypeFilterAction(type->name.View()));
     }

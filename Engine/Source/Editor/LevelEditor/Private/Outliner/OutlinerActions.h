@@ -113,7 +113,7 @@ public:
     // Attach To 선택기 후보를 out에 쓴다(36.3절 19 — UE FillActorMenu의 IsAttachableActor).
     // level(비면 영구 Level)의 살아 있는 Actor 가운데 CheckAttach(world, selected, 그 Actor)가
     // Allowed이고 보이는 이름(Outliner 행과 같다)에 filter가 들어 있는(ASCII 대소문자 무시, 빈
-    // filter는 전부) 것이다. 보이는 이름의 대소문자 무시 순서, 같으면 handle 순서다. Actor를 한 번
+    // filter는 전부) 것이다. 보이는 이름 순(화면 언어의 순서), 같으면 handle 순서다. Actor를 한 번
     // 훑고 후보마다 selected를 본다.
     //
     // 사용 예:

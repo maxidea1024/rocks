@@ -28,9 +28,10 @@ constexpr uint32 BeforeFirstHangulTrail = 0x11A7;
 constexpr uint32 HangulTrailCount = 28;
 constexpr uint32 HangulVowelBlock = 21 * HangulTrailCount;
 constexpr usize MaxSyllableJamo = 3;
-// 떨어진 축약을 찾을 때 건너뛰는 결합 부호의 상한이다. Unicode의 Stream-Safe Text Format(UAX #15)이
-// 한 글자에 두는 상한과 같다. 없으면 부호만 길게 이은 글자가 제곱 시간이 된다.
-constexpr usize MaxSkippedMarks = 30;
+// 떨어진 축약을 찾을 때 살펴보는 결합 부호의 상한이다(건너뛰는 것은 29개까지다). Unicode의
+// Stream-Safe Text Format(UAX #15)이 한 글자에 두는 상한과 같다. 없으면 부호만 길게 이은 글자가
+// 제곱 시간이 된다.
+constexpr usize MaxScannedMarks = 30;
 
 constexpr uint64 MakeElement(uint32 primary, uint32 secondary, uint32 tertiary) noexcept {
     return (static_cast<uint64>(primary) << 32) | (static_cast<uint64>(secondary) << 16) | tertiary;
@@ -272,7 +273,7 @@ Result<void> AppendContext(uint32 value, PointList& points, usize at, ElementLis
     consumed = 1 + ContextView(contexts[match]).suffixCount;
     uint8 skippedClass = 0;
     for (usize next = at + consumed;
-         next < points.View().Size() && next - (at + consumed) < MaxSkippedMarks; ++next) {
+         next < points.View().Size() && next - (at + consumed) < MaxScannedMarks; ++next) {
         const uint32 point = points.View()[next];
         const uint8 combining = GetCanonicalCombiningClass(point);
         if (combining == 0) {

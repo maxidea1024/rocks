@@ -7,6 +7,7 @@
 #include <EditorFramework/Style/BasicShapes.h>
 #include <EditorFramework/Style/ClassIcons.h>
 #include <Localization/Loc.h>
+#include <Localization/MetadataTextId.h>
 #include <Localization/TextSort.h>
 #include <Meta/EditorMetadata.h>
 #include <Object/EditorDisplayText.h>
@@ -148,13 +149,14 @@ Result<void> AppendCatalogTypes(TypeRegistry& types, Array<ComponentCatalogEntry
         ComponentCatalogEntry entry{.rank = ComponentCatalogRank::Category,
                                     .group = Text(ComponentCatalogCustom)};
         if (schema.editor != nullptr && !schema.editor->category.IsEmpty()) {
-            auto group = CategoryText(
-                StringView(schema.editor->category.Data(), schema.editor->category.Size()));
+            const StringView path(schema.editor->category.Data(), schema.editor->category.Size());
+            auto group = CategoryText(path);
             if (!group) {
                 return Result<void>::Failure(group.Error());
             }
 
             entry.group = Move(group.Value());
+            entry.groupId = CategoryTextId(path);
         }
 
         if (auto described = DescribeCatalogType(types, schema, entry); !described) {
@@ -169,13 +171,17 @@ Result<void> AppendCatalogTypes(TypeRegistry& types, Array<ComponentCatalogEntry
     return Result<void>::Success();
 }
 
-// 범주 항목의 차례다: 보이는 묶음 이름 → 보이는 이름 → 타입 id. 글이 같고 문구가 다른 두 묶음이
-// 섞이면 제목이 되풀이되므로 묶음 이름 뒤에 원문도 본다. Common·Basic Shapes는 넣은 순서를 지키므로
-// 정렬하지 않는다(범주 구간만 정렬한다).
+// 범주 항목의 차례다: 보이는 묶음 이름 → 보이는 이름 → 타입 id. 글이 같고 문구가 다른 두 묶음
+// ("A|Editor"·"B|Editor")이 섞이면 제목이 되풀이되므로 묶음 이름 뒤에 문구 id도 본다. Common·Basic
+// Shapes는 넣은 순서를 지키므로 정렬하지 않는다(범주 구간만 정렬한다).
 Result<void> AppendCatalogKey(const ComponentCatalogEntry& entry, ShownTextKey& key) noexcept {
     auto added = key.Append(entry.group);
     if (added) {
-        added = key.AppendIdentifier(entry.group.SourcePattern());
+        added = key.AppendNumber(entry.groupId.high);
+    }
+
+    if (added) {
+        added = key.AppendNumber(entry.groupId.low);
     }
 
     if (added) {

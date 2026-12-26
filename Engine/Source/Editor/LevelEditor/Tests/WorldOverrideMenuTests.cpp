@@ -274,9 +274,6 @@ TEST(WorldOverrideMenu_CollectsDirectorClasses) {
         CHECK(choice.type != ObjectTypeIdOf<AbstractOverrideDirector>());
         CHECK(choice.type != ObjectTypeIdOf<NotOverrideDirector>());
     }
-
-    CHECK(StringView::CompareBytes(choices[0].displayName.SourcePattern(),
-                                   choices[1].displayName.SourcePattern()) < 0);
 }
 
 TEST(WorldOverrideMenu_SetsOverride) {

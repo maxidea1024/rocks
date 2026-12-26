@@ -35,7 +35,8 @@ enum class TextCompareLevel : uint8 {
 // 128자, 한글 28자쯤까지)는 할당하지 않고, 길면 문구 allocator(TextAllocator)를 쓴다.
 //
 // 사용 예(작은 목록):
-//   const TextCollator order = TextCollator::Find(context.Culture());
+//   auto culture = CultureTag::Parse(context.Culture());
+//   const TextCollator order = culture ? TextCollator::Find(culture.Value()) : TextCollator();
 //   names.Sort([&](const String& left, const String& right) noexcept {
 //       return order.Compare(left.View(), right.View(), TextCompareLevel::Identical) < 0;
 //   });
@@ -70,10 +71,10 @@ public:
     }
 
     // byte 순으로 비교하면(CompareSortKeys) Compare(…, level)과 같은 순서가 되는 키를 out 뒤에
-    // 붙인다. 크기는 라틴 글자와 한자마다 8 byte쯤, 한글 음절마다 16–24 byte이고
-    // Identical이면 NFD 글자가 더 붙는다. 같은 순서(operator==)와 같은 level로 만든 키끼리만
-    // 견준다. 키를 저장하지 않는다(CLDR 판이 오르면 바뀐다). 오류: 잘못된 UTF-8 InvalidArgument, 64
-    // MiB 초과 Overflow, 할당 실패(out은 그대로다).
+    // 붙인다. 크기는 라틴 글자와 한자마다 8 byte쯤, 한글 음절(한국어 순서에서는 한자도)마다 16–24
+    // byte이고 Identical이면 NFD 글자가 더 붙는다. 같은 순서(operator==)와 같은 level로 만든
+    // 키끼리만 견준다. 키를 저장하지 않는다(CLDR 판이 오르면 바뀐다). 오류: 잘못된 UTF-8
+    // InvalidArgument, 64 MiB 초과 Overflow, 할당 실패(out은 그대로다).
     Result<void> TryMakeSortKey(StringView text, TextCompareLevel level,
                                 Array<uint8>& out) const noexcept;
 

@@ -13,7 +13,8 @@
 namespace rocks {
 
 // 목록의 정렬 키를 만든다. 한 줄 안에서 앞에 붙인 것이 먼저 비교된다. SortByShownText가 만들어
-// 넘긴다.
+// 넘긴다. U+0000이 든 글자는 순서가 늘 같을 뿐 어디에 놓일지는 정하지 않는다(조각의 끝을 그 값으로
+// 적는다).
 class ROCKS_LOCALIZATION_API ShownTextKey {
 public:
     // context의 화면 언어로 풀고 견준다. context는 이 객체보다 오래 산다.

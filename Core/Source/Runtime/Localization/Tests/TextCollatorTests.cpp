@@ -318,7 +318,8 @@ TEST(TextCollator_ContextsAndExpansionsApply) {
 
 TEST(TextCollator_LongMarkRunsStayLinear) {
     // 문맥을 가진 부호(U+0F71)와 떨어진 축약(и + U+0323 + U+0306)이 길게 이어진 글자다. 제곱
-    // 시간이면 몇 분이 걸린다. 건너뛰는 상한(30개) 안의 부호는 이어진다.
+    // 시간이면 몇 분이 걸린다. 30번째 부호까지 살펴보므로 29개를
+    // 건너뛴 축약은 이어지고 30개는 아니다.
     SystemAllocator allocator;
     for (const StringView piece :
          {StringView("\u0F71"), StringView("\u0438\u0323\u0306"), StringView("\u0F71\u0323")}) {
