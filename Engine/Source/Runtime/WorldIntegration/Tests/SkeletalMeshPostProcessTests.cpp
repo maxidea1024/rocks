@@ -225,5 +225,77 @@ TEST(SkeletalMeshPostProcess_WarnsOnce) {
     CHECK(capture.Pumped().slotInPost == 1);
 }
 
+// 애니메이션을 끄면 주 재생과 함께 멈추고, 켜면 이어 간다. 꺼진 동안 온 그래프는 켤 때 시작한다.
+TEST(SkeletalMeshPostProcess_AnimationDisabled) {
+    PostRig rig;
+    REQUIRE(rig.ready && rig.UseGraph() && rig.UsePost(Eventful()) && rig.Tick(0.1875) &&
+            rig.Enable(false) && rig.Tick(0.5));
+    CHECK(rig.IsPostPlaying() && rig.recorder.seen.IsEmpty());
+    REQUIRE(rig.Enable(true) && rig.Tick(0.125));
+    CHECK(rig.CountOf(Phase::Triggered, "nudge") == 1 && rig.IsArm(CalmArm + PostArm));
+
+    PostSpec other;
+    other.arm = OtherPostArm;
+    REQUIRE(rig.Enable(false) && rig.UsePost(rig.NewPost(other, OtherPostAsset)));
+    CHECK(!rig.IsPostPlaying() && rig.LoadedPost() != nullptr);
+    REQUIRE(rig.Enable(true) && rig.Tick(ShortFrame));
+    CHECK(rig.IsPostPlaying() && rig.IsArm(CalmArm + OtherPostArm));
+}
+
+// 같은 에셋의 새 판이 오면 앞 판의 구간을 끝내고 처음부터 시작한다. 준 값은 남는다. 같은 자료가
+// 다시 오면 이어 간다.
+TEST(SkeletalMeshPostProcess_NewVersion) {
+    constexpr float HalfStrength = 0.5f;
+    PostRig rig;
+    const MutableGraph first = rig.NewPost(Eventful());
+    REQUIRE(rig.ready && rig.UseGraph() && rig.UsePost(first) &&
+            rig.Set(PostStrength, HalfStrength) && rig.Tick(0.5625));
+    CHECK(rig.IsArm(CalmArm + PostArm * HalfStrength));
+    CHECK(rig.CountOf(Phase::Triggered, "nudge") == 1 && rig.CountOf(Phase::Began, "hold") == 1);
+    REQUIRE(rig.ApplyPost(first));
+    CHECK(rig.CountOf(Phase::Ended, "hold") == 0);
+
+    PostSpec edited = Eventful();
+    edited.arm = OtherPostArm;
+    const MutableGraph second = rig.NewPost(edited);
+    REQUIRE(rig.ApplyPost(second));
+    CHECK(rig.IsPostPlaying() && rig.LoadedPost() == second.Get());
+    CHECK(rig.CountOf(Phase::Ended, "hold") == 1);
+    REQUIRE(rig.Tick(PastNudge));
+    CHECK(rig.IsArm(CalmArm + OtherPostArm * HalfStrength));
+    CHECK(rig.CountOf(Phase::Triggered, "nudge") == 2 && rig.CountOf(Phase::Began, "hold") == 1);
+}
+
+// 갱신이나 평가에 실패한 프레임에는 받은 pose를 그대로 보이고, 다음 프레임에 다시 적용한다.
+TEST(SkeletalMeshPostProcess_FailedFrame) {
+    constexpr uint64 MaxAttempts = 64;
+    uint64 failures = 0;
+    bool finished = false;
+    for (uint64 attempt = 1; attempt <= MaxAttempts && !finished; ++attempt) {
+        PostRig rig;
+        PostSpec slotted;
+        slotted.hasSlot = true;
+        // 재생하는 것이 없어 할당은 후처리의 것이다. Slot 노드의 몫을 적는 둘째 배열은 시작한 뒤의
+        // 첫 Tick에 잡는다.
+        REQUIRE(rig.ready && rig.UsePost(slotted));
+        NFailAllocator& allocator = rig.fixture.worldAllocator;
+        allocator.FailOnAttempt(attempt);
+        const bool ticked = rig.Tick(ShortFrame);
+        finished = allocator.Attempts() < attempt;
+        allocator.DisableFailure();
+        REQUIRE(ticked && rig.IsPostPlaying());
+        if (rig.IsArm(ReferenceArm)) {
+            ++failures;
+        } else {
+            CHECK(rig.IsArm(ReferenceArm + PostArm));
+        }
+
+        REQUIRE(rig.Tick(ShortFrame));
+        CHECK(rig.IsArm(ReferenceArm + PostArm));
+    }
+
+    CHECK(finished && failures > 0);
+}
+
 } // namespace skeletal_mesh_post_process_tests_file
 } // namespace rocks::test
