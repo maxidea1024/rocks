@@ -2,10 +2,12 @@
 #include "EditorCookRecord.h"
 
 #include <AssetCooker/CookKeys.h>
+#include <AssetCooker/CookPassScope.h>
 #include <AssetCooker/CookPublish.h>
 #include <AssetCooker/CookRun.h>
 #include <AssetCooker/CookTargets.h>
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/DerivedGeneratorScope.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetNugget/NuggetCache.h>
 #include <Core/Algorithms.h>
@@ -13,7 +15,7 @@
 #include <Core/Move.h>
 #include <Platform/Fatal.h>
 
-// 원천 쿠킹 한 번이다(Docs/Design/AssetSystem 22.4절 5 "쿠킹 한 번"·"AS5d2b 쿠킹 세부").
+// 소스 쿠킹 한 번이다(Docs/Design/AssetSystem 22.4절 5 "쿠킹 한 번"·"AS5d2b 쿠킹 세부").
 // 넘기기(Game — 쿠킹 1단계), 일(준비 쪽 — 2–5·OnPrepared·CloseOpened), 거두기(Game — 기록·누계·
 // 로그)로 나눈다(22.4.2 9 AS5f3a).
 namespace rocks {
@@ -100,7 +102,7 @@ bool EditorCookTargetHas(const CookTargetSet& targets, AssetId asset) noexcept {
 // 쿠킹 1단계: 기록에 붙은 handle의 에셋을 뿌리로 모은다. 색인에 없거나 같은 id 파일이 둘이거나
 // EditorOnly 클래스가 된 에셋의 handle만 실패로 둔다. 오류: 그 밖의 조회 오류, 할당 실패.
 Result<void> CollectEditorCookRoots(EditorAssetSource::Impl& impl, uint32 recordIndex,
-                                    Array<AssetId>& ids, Array<StringView>& paths) noexcept {
+                                    Array<AssetId>& ids) noexcept {
     const EditorAssetSourceConfig& config = impl.config;
     for (EditorPrepareHandleSlot& slot : impl.handles) {
         if (!slot.live || slot.record != recordIndex) {
@@ -146,10 +148,6 @@ Result<void> CollectEditorCookRoots(EditorAssetSource::Impl& impl, uint32 record
         if (auto pushed = ids.TryPushBack(slot.asset); !pushed) {
             return pushed;
         }
-
-        if (auto pushed = paths.TryPushBack(found.Value().path); !pushed) {
-            return pushed;
-        }
     }
 
     return Result<void>::Success();
@@ -173,23 +171,14 @@ void WriteEditorCookRecordFile(EditorAssetSource::Impl& impl,
     }
 }
 
-// 일의 쿠킹 2–5단계다(준비 쪽 — 기록 표·handle 표·누계는 만지지 않는다). 기록 단위 실패는 일
-// 결과에 적고 Success다. 오류는 함수 오류(IO·할당 등 — 호출자가 결과를 그 오류로 Failed로 둔다)다.
-// listener가 있으면 OnPrepared packages 포인터 배열 용량을 결과가 Cooked가 되기 전에 잡는다(22.4.1
-// — 잡지 못하면 기록 실패). 쿠킹 기록(record·verified)과 기록 파일은 여기서 바꾼다.
+// 일의 쿠킹 2–5단계다(준비 쪽 — 기록 테이블·handle 테이블·누계는 만지지 않는다). 기록 단위 실패는
+// 일 결과에 적고 Success다. 오류는 함수 오류(IO·할당 등 — 호출자가 결과를 그 오류로 Failed로
+// 둔다)다. listener가 있으면 OnPrepared packages 포인터 배열 용량을 결과가 Cooked가 되기 전에
+// 잡는다(22.4.1 — 잡지 못하면 기록 실패). 쿠킹 기록(record·verified)과 기록 파일은 여기서 바꾼다.
 Result<void> RunEditorCook(EditorAssetSource::Impl& impl) noexcept {
     Allocator& allocator = impl.allocator;
     const EditorAssetSourceConfig& config = impl.config;
     EditorPrepareJob& job = impl.job;
-    Array<StringView> rootPaths(allocator);
-    if (auto reserved = rootPaths.TryReserve(job.rootPaths.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (const String& rootPath : job.rootPaths) {
-        (void)rootPaths.TryPushBack(rootPath.View());
-    }
-
     // 2. 대상·키.
     CookTargetRequest targetRequest;
     targetRequest.mode = CookTargetMode::EditorSource;
@@ -197,8 +186,9 @@ Result<void> RunEditorCook(EditorAssetSource::Impl& impl) noexcept {
     targetRequest.types = config.types;
     targetRequest.settings = &impl.settings;
     targetRequest.engineContent = config.engineContent;
-    targetRequest.paths = rootPaths.View();
-    // 프로파일별 의존 제외(AssetSystem 10.2절 "IG1c1 개정" — 원천은 호스트 프로파일로 쿠킹한다).
+    // 파생 에셋은 경로로 찾을 수 없으므로 id로 준다(24.5절).
+    targetRequest.assets = job.rootIds.View();
+    // 프로파일별 의존 제외(AssetSystem 10.2절 "IG1c1 개정" — 소스는 호스트 프로파일로 쿠킹한다).
     targetRequest.processors = config.processors;
     targetRequest.profile = &impl.profile;
     CookTargetSet targets(allocator);
@@ -398,7 +388,7 @@ void NotifyEditorJobPrepared(EditorAssetSource::Impl& impl) noexcept {
     detail::NotifyEditorPrepared(impl, job.listeners.View(), request);
 }
 
-// 원천을 고장 상태로 둔다(쿠킹 6 — 열린 옛 판이 남아 이후 쿠킹이 낡은 판을 쓸 수 있다). 남은
+// 소스를 고장 상태로 둔다(쿠킹 6 — 열린 옛 판이 남아 이후 쿠킹이 낡은 판을 쓸 수 있다). 남은
 // Pending 기록은 모두 그 오류로 Failed다.
 void BreakEditorSource(EditorAssetSource::Impl& impl, ErrorCode error) noexcept {
     impl.broken = error;
@@ -427,7 +417,7 @@ bool PrepareEditorJob(EditorAssetSource::Impl& impl, uint32 recordIndex) noexcep
     job.active = true;
     job.record = recordIndex;
     job.root = record.root;
-    job.rootPaths.Clear();
+    job.rootIds.Clear();
     job.listeners.Clear();
     job.cancel.Store<platform::MemoryOrder::Release>(false);
     job.state = EditorPrepareRecordState::Pending;
@@ -442,20 +432,10 @@ bool PrepareEditorJob(EditorAssetSource::Impl& impl, uint32 recordIndex) noexcep
     job.listenerNanoseconds = 0;
     job.closeError = ErrorCode::None;
     job.started = detail::EditorSourceNow(impl);
-    // 1. 뿌리(경로는 일에 복사한다 — 셸 색인 항목을 쥐지 않는다).
-    Array<AssetId> rootIds(impl.allocator);
-    Array<StringView> rootPaths(impl.allocator);
-    Result<void> collected = CollectEditorCookRoots(impl, recordIndex, rootIds, rootPaths);
+    // 1. 파생 에셋을 지금 색인에 맞추고 뿌리를 모은다.
+    Result<void> collected = impl.derived.Refresh();
     if (collected) {
-        collected = job.rootPaths.TryReserve(rootPaths.Size());
-    }
-
-    for (usize at = 0; collected && at < rootPaths.Size(); ++at) {
-        String copy(impl.allocator);
-        collected = copy.TryAssign(rootPaths[at]);
-        if (collected) {
-            (void)job.rootPaths.TryPushBack(Move(copy));
-        }
+        collected = CollectEditorCookRoots(impl, recordIndex, job.rootIds);
     }
 
     if (!collected) {
@@ -466,13 +446,13 @@ bool PrepareEditorJob(EditorAssetSource::Impl& impl, uint32 recordIndex) noexcep
         return false;
     }
 
-    if (job.rootPaths.IsEmpty()) {
+    if (job.rootIds.IsEmpty()) {
         // handle마다 실패가 있다(기록 실패는 비어 있다).
         FailEditorJob(job, ErrorCode::None, AssetDiagnosticCode::None, {}, {});
         return false;
     }
 
-    // 타입 표 지문은 Game이 구해 넘긴다(TypeRegistry 전체 목록은 소유 스레드 전용 — 22.4.2 2).
+    // 타입 테이블 지문은 Game이 구해 넘긴다(TypeRegistry 전체 목록은 소유 스레드 전용 — 22.4.2 2).
     auto typeTable = HashTypeTable(impl.allocator, *impl.config.types);
     if (!typeTable) {
         Log::Error(detail::LogEditorAssetSource,
@@ -483,9 +463,9 @@ bool PrepareEditorJob(EditorAssetSource::Impl& impl, uint32 recordIndex) noexcep
     }
 
     job.typeTable = typeTable.Value();
-    // 스냅숏(Thread): 셸 색인이나 편집본이 바뀌었으면 넘기기 전에 다시 만든다. 준비 스레드가 쉬고
-    // 원천 집합은 CloseOpened 뒤라 스냅숏 항목을 쥐지 않는다(22.4.2 4, 22.10절). 실패하면 옛
-    // 스냅숏으로 쿠킹하지 않고 그 기록이 실패다.
+    // 스냅숏(Thread): 셸 색인이나 파생 항목, 편집본이 바뀌었으면 넘기기 전에 다시 만든다. 준비
+    // 스레드가 쉬고 소스 집합은 CloseOpened 뒤라 스냅숏 항목을 쥐지 않는다(22.4.2 4, 22.10절).
+    // 실패하면 옛 스냅숏으로 쿠킹하지 않고 그 기록이 실패다.
     if (detail::EditorPrepareThreaded(impl)) {
         if (auto refreshed = detail::RefreshEditorSnapshot(impl); !refreshed) {
             Log::Error(detail::LogEditorAssetSource,
@@ -509,7 +489,18 @@ bool PrepareEditorJob(EditorAssetSource::Impl& impl, uint32 recordIndex) noexcep
 // 동작 — 거두기가 Info로 남긴다).
 void PerformEditorJob(EditorAssetSource::Impl& impl) noexcept {
     EditorPrepareJob& job = impl.job;
-    if (auto ran = RunEditorCook(impl); !ran) {
+    // 쿠킹 pass는 OnPrepared까지다(지형 14.6.1절): listener가 셰이더 묶음을 이 일의 cookKey로 다시
+    // 만들 수 있다.
+    CookPassScope pass(*impl.config.processors);
+    // listener가 파생 머티리얼을 열 수도 있으므로 아래의 닫기까지 건다(24.6절).
+    const DerivedGeneratorScope generators(*impl.packages,
+                                           impl.config.processors->DerivedGenerators());
+    Result<void> ran = pass.Begin();
+    if (ran) {
+        ran = RunEditorCook(impl);
+    }
+
+    if (!ran) {
         const bool cancelled = ran.Error() == ErrorCode::Cancelled &&
                                job.cancel.Load<platform::MemoryOrder::Acquire>();
         if (!cancelled) {
@@ -528,7 +519,7 @@ void PerformEditorJob(EditorAssetSource::Impl& impl) noexcept {
         job.listenerNanoseconds = detail::EditorSourceNow(impl) - notified;
     }
 
-    // 원천 집합은 쿠킹 밖에서 패키지를 열지 않는다 — 빈 목록이면 이번에 연 것 전부다.
+    // 소스 집합은 쿠킹 밖에서 패키지를 열지 않는다 — 빈 목록이면 이번에 연 것 전부다.
     const Result<void> closed = impl.packages->CloseOpened(Span<const AssetId>());
     job.closeError = closed ? ErrorCode::None : closed.Error();
     job.finished = detail::EditorSourceNow(impl);
@@ -547,7 +538,7 @@ void RemoveEditedTargets(const EditedCopyFileSystem& files, Array<AssetId>& ids)
 }
 
 // 거두기 본문이다(Game): 결과를 기록에 옮기고(놓인 기록이면 버리고 칸을 놓는다) 누계·로그를 한다.
-// 오류는 닫기 오류뿐이다(원천 고장 상태).
+// 오류는 닫기 오류뿐이다(소스 고장 상태).
 Result<void> ApplyEditorJob(EditorAssetSource::Impl& impl) noexcept {
     EditorPrepareJob& job = impl.job;
     EditorPrepareRecord& record = impl.records[job.record];

@@ -60,7 +60,7 @@ struct PinDescriptor {
     bool advanced = false;
     PinValuePolicy valuePolicy = PinValuePolicy::Editable;
     // 영어 표시 이름이다. 가리키는 data는 핀 목록보다 오래 살아야 한다(서술 모듈 data 또는 노드
-    // 속성 바이트).
+    // 속성 바이트). 이어 붙인 이름은 PinList::AddWithName으로 더한다.
     StringView displayName;
 };
 
@@ -133,16 +133,28 @@ struct NodeMenuInfo {
 
 // 노드 하나의 핀 목록이다(정적 핀 + 동적 핀). NodeTypeRegistry::CollectPins가 채운다.
 //
-// 수명: 핀의 displayName은 원래 data를 가리킨다(복사하지 않는다). allocator는 목록보다 오래 살아야
+// 수명: 핀의 displayName은 원래 data를 가리킨다(복사하지 않는다). AddWithName으로 더한 핀만 목록이
+// 가진 글자를 가리키므로, 목록보다 오래 쓰는 쪽은 글자를 복사한다. allocator는 목록보다 오래 살아야
 // 한다.
 class ROCKS_NODEGRAPH_API PinList {
 public:
-    explicit PinList(Allocator& allocator) noexcept : pins_(allocator) {
+    explicit PinList(Allocator& allocator) noexcept
+        : allocator_(&allocator), pins_(allocator), ownedNames_(allocator) {
     }
 
     // 핀을 끝에 더한다. key가 None이거나 이미 있으면 InvalidArgument, MaxPinsPerNode를 넘으면
     // CapacityExceeded, 할당 실패는 그 오류다. 실패하면 목록은 그대로다.
     Result<void> Add(const PinDescriptor& pin) noexcept;
+
+    // 표시 이름이 nameParts를 이은 글자인 핀을 끝에 더한다. 글자는 목록이 가지며 Clear나 목록의
+    // 소멸까지 유효하다(목록을 옮겨도 그대로다). pin.displayName은 무시한다. 오류는 Add와 같다.
+    //
+    // 사용 예(속성의 layer 이름 앞에 말을 붙인 핀):
+    //   const StringView parts[] = {"Layer ", layerName};
+    //   if (auto added = out.AddWithName(InputPin(key, type, StringView()), parts); !added) {
+    //       return added;
+    //   }
+    Result<void> AddWithName(PinDescriptor pin, Span<const StringView> nameParts) noexcept;
 
     // key인 핀이다(Name 비교 규칙). 없으면 nullptr이다. 포인터는 다음 Add·Clear까지 유효하다.
     const PinDescriptor* Find(Name key) const noexcept;
@@ -171,10 +183,15 @@ public:
 
     void Clear() noexcept {
         pins_.Clear();
+        ownedNames_.Clear();
     }
 
 private:
+    Allocator* allocator_;
     Array<PinDescriptor> pins_;
+    // AddWithName의 글자다. 핀은 안쪽 배열의 저장소를 가리키고, 바깥 배열이 자라거나 목록이 옮겨도
+    // 그 저장소는 그대로다.
+    Array<Array<char>> ownedNames_;
 };
 
 // 동적 핀 함수의 입력이다. 문서 읽기 view다(CollapsedGraph가 하위 그래프 경계에서 핀을 유도한다 —

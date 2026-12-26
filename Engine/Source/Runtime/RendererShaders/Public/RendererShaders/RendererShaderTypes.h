@@ -83,6 +83,10 @@ ROCKS_SHADER_TYPE_NAME(ScreenSpaceReflectionsTemporalPixelType,
 // VoxelizePass 루트 상수·자원.
 ROCKS_SHADER_TYPE_NAME(VoxelClearBrickComputeType, "VoxelClearBrickCompute");
 ROCKS_SHADER_TYPE_NAME(VoxelizeOpacityComputeType, "VoxelizeOpacityCompute");
+// 지형 voxel화 CS(45.2.12절 TNR1d3c, 소스 /Engine/Private/VoxelConeTracing/VoxelizeTerrain.rsf —
+// 엔진 타입, 퍼뮤테이션 없음, 모든 형식)다. 파라미터 VoxelizeTerrainPass 루트 상수·자원, group 8×8
+// (스레드마다 LOD 칸 하나)이다.
+ROCKS_SHADER_TYPE_NAME(VoxelizeTerrainOpacityComputeType, "VoxelizeTerrainOpacityCompute");
 // VoxelConeTracing voxel AO CS(36.4a절 VC3b, 원문
 // /Engine/Private/VoxelConeTracing/VoxelAmbientOcclusion.rsf — 엔진 타입, 퍼뮤테이션 없음, 모든
 // 형식): 픽셀마다 cone 여섯을 추적해 화면 AO를 쓴다. 파라미터 View·VoxelAmbientOcclusionPass·

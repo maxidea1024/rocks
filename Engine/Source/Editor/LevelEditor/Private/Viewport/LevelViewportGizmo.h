@@ -105,10 +105,10 @@ public:
         return drag_.IsActive();
     }
 
-    bool OnLeftDown(const EditorViewportPointer& pointer) noexcept override;
-    void OnLeftDrag(const EditorViewportPointer& pointer) noexcept override;
-    void OnLeftUp(const EditorViewportPointer& pointer) noexcept override;
-    void OnLeftLost() noexcept override;
+    bool OnPress(const EditorViewportPointer& pointer) noexcept override;
+    void OnDrag(const EditorViewportPointer& pointer) noexcept override;
+    void OnRelease(const EditorViewportPointer& pointer) noexcept override;
+    void OnPressLost() noexcept override;
     void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept override;
 
 private:

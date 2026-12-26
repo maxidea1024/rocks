@@ -157,25 +157,40 @@ public:
         return out.AddLine(render::RenderDepthGroup::Foreground, {Vec3d(), Vec3d(1.0, 0.0, 0.0)});
     }
 
-    bool OnKey(const ui::KeyEvent& key) noexcept override {
+    bool OnKey(const editor::EditorViewportKey& key) noexcept override {
+        firstKeyDowns += key.key == firstKey && key.down ? 1u : 0u;
+        firstKeyUps += key.key == firstKey && !key.down ? 1u : 0u;
+        return key.key == firstKey;
+    }
+
+    bool OnKeyEvent(const ui::KeyEvent& key) noexcept override {
         ++keys;
         return key.input.key == handledKey;
     }
 
-    bool OnLeftDown(const editor::EditorViewportPointer&) noexcept override {
+    bool OnPress(const editor::EditorViewportPointer&) noexcept override {
         ++downs;
+        if (app != nullptr) {
+            CHECK(app->SetFocus(0, SharedPtr<ui::Element>()).IsOk());
+        }
+
         return takesPress;
     }
 
-    void OnLeftDrag(const editor::EditorViewportPointer&) noexcept override {
+    Optional<input::MouseCursor>
+    Cursor(const editor::EditorViewportPointer&) const noexcept override {
+        return cursor;
+    }
+
+    void OnDrag(const editor::EditorViewportPointer&) noexcept override {
         ++drags;
     }
 
-    void OnLeftUp(const editor::EditorViewportPointer&) noexcept override {
+    void OnRelease(const editor::EditorViewportPointer&) noexcept override {
         ++ups;
     }
 
-    void OnLeftLost() noexcept override {
+    void OnPressLost() noexcept override {
         ++losses;
     }
 
@@ -207,6 +222,13 @@ public:
     editor::EditorViewportGizmoModes* modes = nullptr;
     bool blocksPicking = false;
 
+    // 카메라보다 먼저 받는 키다.
+    input::Key firstKey = input::Key::None;
+    uint32 firstKeyDowns = 0;
+    uint32 firstKeyUps = 0;
+    // 있으면 누름을 받는 동안 초점을 비운다.
+    ui::Application* app = nullptr;
+    Optional<input::MouseCursor> cursor{};
     input::Key handledKey = input::Key::None;
     bool takesPress = true;
     uint32 draws = 0;
@@ -796,12 +818,25 @@ TEST(EditorPreviewViewport_ToolTakesLeftPress) {
     REQUIRE(bench.viewport->DrawSceneViewElements(render::ViewDesc{}, elements));
     CHECK(tool.draws == 1u && elements.IsEmpty());
 
+    // 받는 동안 초점을 옮긴 누름은 그 자리에서 끝난다. 뒤의 끌기와 뗌은 도구에 오지 않는다.
+    tool.app = &bench.app;
+    bench.viewport->SetTool(&tool);
+    CHECK(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter));
+    CHECK(tool.downs == 4u && tool.losses == 2u);
+    const uint32 drags = tool.drags;
+    (void)bench.Pointer(ui::PointerEventType::Move, moved);
+    (void)bench.Pointer(ui::PointerEventType::Up, moved);
+    CHECK(tool.drags == drags && tool.ups == 2u);
+    bench.viewport->SetTool(nullptr);
+    CHECK(tool.losses == 2u);
+    tool.app = nullptr;
+
     // 받지 않은 누름의 뗌은 클릭으로 온다.
     tool.takesPress = false;
     bench.viewport->SetTool(&tool);
     CHECK(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter));
     CHECK(bench.Pointer(ui::PointerEventType::Up, PreviewViewCenter));
-    CHECK(tool.downs == 4u && tool.ups == 2u && tool.clicks == 1u);
+    CHECK(tool.downs == 5u && tool.ups == 2u && tool.clicks == 1u);
     bench.viewport->SetTool(nullptr);
 }
 
@@ -827,6 +862,17 @@ TEST(EditorPreviewViewport_ToolSeesKeys) {
     tool.handledKey = input::Key::None;
     CHECK(bench.Key(input::Key::O, true));
     CHECK(tool.keys == 3u && !bench.scene->IsFloorVisible());
+    (void)bench.Key(input::Key::O, false);
+
+    // 먼저 받는 키는 비행 조작도, 뒤의 키 처리도 모른다. 커서도 도구에 묻는다.
+    const uint32 keys = tool.keys;
+    tool.firstKey = input::Key::W;
+    CHECK(bench.Key(input::Key::W, true));
+    CHECK(!viewport.View().Navigation().IsKeyDown(input::Key::W));
+    CHECK(bench.Key(input::Key::W, false));
+    CHECK(tool.firstKeyDowns == 1u && tool.firstKeyUps == 1u && tool.keys == keys);
+    tool.cursor = input::MouseCursor::Crosshair;
+    CHECK(viewport.View().QueryMouseCursor(PreviewViewCenter) == input::MouseCursor::Crosshair);
 
     REQUIRE(bench.app.SetFocus(0, SharedPtr<ui::Element>()));
     CHECK(tool.focusLosses >= 1u);

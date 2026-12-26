@@ -114,10 +114,10 @@ struct ClothBench {
     }
 
     bool HoldKey(bool down) noexcept {
-        return Window().PaintTool()->OnKey({.input = down
-                                                         ? input::InputEvent::KeyDown(input::Key::H)
-                                                         : input::InputEvent::KeyUp(input::Key::H),
-                                            .chord = {.key = input::Key::H}});
+        return Window().PaintTool()->OnKeyEvent(
+            {.input = down ? input::InputEvent::KeyDown(input::Key::H)
+                           : input::InputEvent::KeyUp(input::Key::H),
+             .chord = {.key = input::Key::H}});
     }
 
     PreviewWorlds& worlds;

@@ -48,6 +48,7 @@ using editor::LevelViewportComponentResolver;
 using editor::LevelViewportElementResolver;
 using editor::LevelViewportPicking;
 using editor::LevelViewportPickState;
+using editor::LevelViewportTerrainResolver;
 using editor::WorldDocument;
 
 namespace {
@@ -446,6 +447,58 @@ TEST(LevelViewportPicking_PicksEditorElements) {
     CHECK(fixture.SelectionIs(both));
 }
 
+// 지형(Renderer 45.2.13절 TNR1e): 지형 칸은 그 component의 actor다. 지난 generation은 빈 곳이다.
+// 사각형은 인스턴스와 지형을 합친다. 지형 component 여럿이 걸린 actor는 하나만 남는다.
+TEST(LevelViewportPicking_PicksTerrain) {
+    PickFixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle mesh = fixture.Spawn(0);
+    const ObjectHandle terrain = fixture.Spawn(1);
+    REQUIRE((!mesh.IsNull() && !terrain.IsNull()));
+    PickFixture* owner = &fixture;
+    fixture.picking.SetTerrainResolver(
+        LevelViewportTerrainResolver::CreateLambda([owner](render::RenderTerrainId id) noexcept {
+            return id.slot.generation == 1 ? Optional<ObjectHandle>(owner->components[1])
+                                           : Optional<ObjectHandle>();
+        }));
+
+    // 1×3: 메시, 지형, 빈 칸.
+    const auto apply = [&fixture](uint32 generation) noexcept {
+        render::EditorPickResult result(fixture.allocator);
+        result.request = fixture.SendClick(EditorViewportButton::Left, NoKeys);
+        result.size = IntVec2(3, 1);
+        (void)result.instances.TryPushBack(PickFixture::Instance(0));
+        (void)result.instances.TryPushBack(render::RenderInstanceId{});
+        (void)result.instances.TryPushBack(render::RenderInstanceId{});
+        (void)result.terrains.TryPushBack(render::RenderTerrainId{});
+        (void)result.terrains.TryPushBack(render::RenderTerrainId{SlotHandle{3, generation}});
+        (void)result.terrains.TryPushBack(render::RenderTerrainId{});
+        fixture.picking.ApplyResult(result);
+    };
+    apply(1);
+    const ObjectHandle onlyTerrain[] = {terrain};
+    CHECK(fixture.SelectionIs(onlyTerrain));
+    apply(2);
+    const ObjectHandle onlyMesh[] = {mesh};
+    CHECK(fixture.SelectionIs(onlyMesh));
+
+    EditorViewportMarquee marquee;
+    marquee.end = IntVec2(60, 40);
+    REQUIRE(fixture.picking.RequestMarquee(marquee));
+    Array<render::EditorPickRequest> out(fixture.allocator);
+    REQUIRE(fixture.picking.Collect(out));
+    fixture.picking.NoteDrawn();
+    render::EditorPickResult result(fixture.allocator);
+    result.request = out[0].request;
+    result.kind = render::EditorPickKind::Rect;
+    REQUIRE(result.instances.TryPushBack(PickFixture::Instance(0)));
+    REQUIRE(result.terrains.TryPushBack(render::RenderTerrainId{SlotHandle{3, 1}}));
+    REQUIRE(result.terrains.TryPushBack(render::RenderTerrainId{SlotHandle{4, 1}}));
+    fixture.picking.ApplyResult(result);
+    const ObjectHandle both[] = {mesh, terrain};
+    CHECK(fixture.SelectionIs(both));
+}
+
 TEST(LevelViewportPicking_BindDropsOldRequests) {
     PickFixture fixture;
     REQUIRE(fixture.Start());
@@ -835,7 +888,8 @@ TEST(LevelSelectionOutline_MarksPrimitiveComponentsOfSelection) {
     CHECK(marks.IsEmpty());
 }
 
-// 고른 컴포넌트는 Selected, 같은 Actor의 나머지는 Subdued다(47.4절 — UE GetStencilValue).
+// 직접 고른 컴포넌트는 SelectedComponent, 같은 Actor의 나머지는 Subdued다(47.4절 — UE
+// GetStencilValue).
 TEST(LevelSelectionOutline_SubduesTheRestOfTheActor) {
     PickFixture fixture;
     REQUIRE(fixture.Start());
@@ -859,7 +913,7 @@ TEST(LevelSelectionOutline_SubduesTheRestOfTheActor) {
     CHECK(markOf(fixture.components[0]) == EditorSelectionMark::Selected);
     CHECK(markOf(extra.Value()) == EditorSelectionMark::Selected);
     fixture.Click(EditorViewportButton::Left, NoKeys, 0, true);
-    CHECK(markOf(fixture.components[0]) == EditorSelectionMark::Selected);
+    CHECK(markOf(fixture.components[0]) == EditorSelectionMark::SelectedComponent);
     CHECK(markOf(extra.Value()) == EditorSelectionMark::Subdued);
     REQUIRE(fixture.document->History().Undo());
     CHECK(markOf(extra.Value()) == EditorSelectionMark::Selected);

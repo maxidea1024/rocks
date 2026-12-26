@@ -83,10 +83,10 @@ struct CookRunRequest {
     uint32 cookerVersion = CookerVersion;
     // 이번 쿠킹이 열어 둘 패키지 수 상한이다(0이면 InvalidArgument).
     usize maxOpenPackages = CookMaxOpenPackages;
-    // 재사용 표지다(대상과 같은 수 — 0이 아니면 그 대상은 열지 않고 건너뛴다, PlanCookReuse). 비면
+    // 재사용 마커다(대상과 같은 수 — 0이 아니면 그 대상은 열지 않고 건너뛴다, PlanCookReuse). 비면
     // 재사용 없음이다.
     Span<const uint8> reuse{};
-    // 처리기에 넘길 너겟 캐시와 verify 표지다(CookContext로 그대로 넘긴다).
+    // 처리기에 넘길 너겟 캐시와 verify 마커다(CookContext로 그대로 넘긴다).
     NuggetCache* nuggets = nullptr;
     bool verifyNuggets = false;
     // 처리기 안 병렬 실행이다(AssetSystem 12.17.9 4 — 텍스처 블록 압축). scheduler가 있으면
@@ -95,9 +95,9 @@ struct CookRunRequest {
     WorkerScheduler* scheduler = nullptr;
     Allocator* scratch = nullptr;
     CookOutputSink* output = nullptr;
-    // 취소 표지다(Docs/Design/AssetSystem 22.4.2절 5 — AS5f). null이면 취소가 없다. 어느 스레드든
+    // 취소 마커다(Docs/Design/AssetSystem 22.4.2절 5 — AS5f). null이면 취소가 없다. 어느 스레드든
     // true로 세우면 CookPackages가 다음 패키지를 시작하기 전에 보고 Cancelled로 끝낸다. 처리기 한
-    // 번 안은 끊지 않는다(그 패키지는 끝까지 쿠킹해 sink에 넘긴다). 표지는 CookPackages가 돌아올
+    // 번 안은 끊지 않는다(그 패키지는 끝까지 쿠킹해 sink에 넘긴다). 마커는 CookPackages가 돌아올
     // 때까지 살아 있어야 한다.
     //
     // 사용 예(준비 스레드가 쿠킹하고 Game 스레드가 취소 — 쓰는 쪽은 <Platform/Atomics.h>를
@@ -136,10 +136,11 @@ struct CookRunResult {
 //
 // 진단(에셋별 — 계속 진행): 읽기 전용 패키지(더 새 버전 등) UnsupportedVersion, 열기 실패(Open의
 // 진단 코드·오류), 미해결 import MissingDependency(related = 대상), 처리기 실패(그 진단 코드·오류),
-// 쿠킹 byte 검증 실패 CorruptPackage(error = 읽기 오류), 로더 대조(CheckCookedPackage — 프로파일
-// 칸·대표 타입 등) 실패 CorruptPackage(error = 대조 오류).
+// 쿠킹 byte 검증 실패 CorruptPackage(error = 읽기 오류), 선언한 파생 에셋이 쿠킹 패키지의 Hard
+// 의존에 없음 MissingDependency(related = 그 id, Error 로그), 로더 대조(CheckCookedPackage —
+// 프로파일 칸·대표 타입 등) 실패 CorruptPackage(error = 대조 오류).
 //
-// 오류(멈춤): 요청 인자 null·상한 0·키 수나 재사용 표지 수가 대상 수와 다름·대상이 색인에 없음
+// 오류(멈춤): 요청 인자 null·상한 0·키 수나 재사용 마커 수가 대상 수와 다름·대상이 색인에 없음
 // InvalidArgument, 시작
 // 때 dirty 패키지 Busy, 처리기 조회 오류, 출력 sink 오류, 닫기 오류, 할당 실패. 멈춰도 이번 쿠킹이
 // 연 패키지는 닫는다(닫기 오류는 원래 오류 뒤에 묻힌다). 닫기 자체가 할당에 실패하면 패키지가 열린
@@ -147,7 +148,7 @@ struct CookRunResult {
 // 부른다.
 //
 // 취소(request.cancel이 섰음 — 오류 아닌 끝): 다음 패키지를 시작하기 전에 Cancelled다. 쿠킹할
-// 패키지가 남지 않았으면 표지를 보지 않고 성공한다. 그때까지 sink에 넘긴 패키지는 그대로
+// 패키지가 남지 않았으면 마커를 보지 않고 성공한다. 그때까지 sink에 넘긴 패키지는 그대로
 // 남는다(게시본 매니페스트는 호출자가 Finish하지 않아 바뀌지 않는다). 이번 쿠킹이 연 패키지는
 // 닫는다. result의 수(cooked·opens·releases)는 그때까지의 값이고 진단은 정렬하지 않는다(다른 오류로
 // 멈출 때와 같다). Cancelled는 그때까지 모인 진단 오류보다 먼저고, 닫기 오류는 그 뒤에 묻힌다.

@@ -26,6 +26,9 @@
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <LevelAssets/LevelAsset.generated.h>
+#include <Material/Material.generated.h>
+#include <Material/Material.h>
+#include <Material/MaterialModule.h>
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
@@ -41,15 +44,21 @@
 #include <Terrain/Edit/TerrainEditDataFormat.h>
 #include <Terrain/Layers/TerrainLayerBlendMethod.generated.h>
 #include <Terrain/Layers/TerrainLayerInfo.generated.h>
+#include <Terrain/Render/TerrainConsoleSettings.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/TerrainModule.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainMergeBatch.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/TerrainEditorCollisionSource.h>
+#include <TerrainEditor/TerrainEditorHoleCheck.h>
+#include <TerrainEditor/TerrainEditorHoleMaterials.h>
+#include <TerrainEditor/TerrainEditorLayerColors.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorPaintLayers.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
+#include <TerrainTools/Display/TerrainDisplayMaterials.h>
+#include <TerrainTools/Display/TerrainWorldDisplay.h>
 #include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
 #include <TerrainTools/World/TerrainEditLayerClearTargets.h>
 #include <TerrainTools/World/TerrainEditLayerOps.h>
@@ -58,6 +67,7 @@
 #include <World/World.h>
 #include <World/WorldSubsystemCatalog.h>
 
+#include "../../../Runtime/Terrain/Tests/TerrainRenderSendTestSupport.h"
 #include "../../EditorBackend/Tests/EditorLevelSessionTestSupport.h"
 #include "TerrainEditorTestSupport.h"
 
@@ -103,11 +113,16 @@ constexpr Guid ServiceOtherTerrainGuid{0x7365727669636532ull, 2};
 constexpr StringView ServiceIcePath = "/Game/Physics/Ice";
 constexpr AssetId ServiceIceId{Guid{0x6963657068797369ull, 1}};
 constexpr float ServiceIceFriction = 0.125f;
+// 구멍 검사 시험의 지형 머티리얼 패키지다.
+constexpr StringView ServiceGroundPath = "/Game/Materials/Ground";
+constexpr AssetId ServiceGroundId{Guid{0x67726f756e643031ull, 1}};
 constexpr float ServiceGrassMinimumWeight = 0.5f;
 
 bool ServiceRegisterTerrainTypes(ModuleRegistration& modules) noexcept {
     // 물리 재질은 충돌 소스 시험이 만든다(layer info의 physicalMaterial 참조 대상).
-    return RegisterTerrainTypes(modules).IsOk() && RegisterPhysicsAssetsTypes(modules).IsOk();
+    // 머티리얼은 구멍 검사 시험이 만든다.
+    return RegisterTerrainTypes(modules).IsOk() && RegisterPhysicsAssetsTypes(modules).IsOk() &&
+           RegisterMaterialTypes(modules).IsOk();
 }
 
 // 저장소 Engine 폴더 아래 relative 파일을 읽는다(시험 소스 위치 기준 —
@@ -167,7 +182,8 @@ struct ServiceTerrainScene {
     }
 
     // withHole이면 저장소의 구멍 layer 패키지를 시험 엔진 Content에 복사한 뒤 연다.
-    bool Start(AssetEnv& env, bool withHole) noexcept {
+    // settings는 World의 설정 문맥이다(렌더 장면을 붙이는 시험).
+    bool Start(AssetEnv& env, bool withHole, config::ConfigContext* settings = nullptr) noexcept {
         if (!logsReady || !catalog.ready) {
             return false;
         }
@@ -181,7 +197,7 @@ struct ServiceTerrainScene {
             }
         }
 
-        return level.Start(env, &catalog.catalog, nullptr, {}, {}, nullptr, &services);
+        return level.Start(env, &catalog.catalog, settings, {}, {}, nullptr, &services);
     }
 
     // 서비스 객체를 목록에 등록해 token에 쥔다.
@@ -639,6 +655,151 @@ TEST(TerrainEditor_WorldServiceTick) {
     CHECK(!setup.HasMerge());
     CHECK(setup.BackendWarnings() == warningsBefore);
     CHECK(setup.EditorWarnings() == 0);
+    CHECK(setup.EditorErrors() == 0);
+}
+
+// 편집 표시(7.8절 TN6a4): 서비스 tick이 보기 모드 콘솔 변수와 layer info의 표시 색을 표시에 넘기고,
+// World가 끝나면 걷힌다. 없는 번호 1은 콘솔 변수가 거부한다.
+TEST(TerrainEditor_ViewModeCVar) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(terrain::RegisterTerrainConsoleSettings(context));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "terrain.debug_view_mode",
+                                 "1"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "terrain.debug_view_mode",
+                                  "Lod"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+
+    terrain_render_send::SendFakeScene scene;
+    terrain_render_send::SendFakeMaterials materials(scene);
+    materials.expectedMissing = RuntimeMaterialMissing::Report;
+    ServiceTerrainScene setup(env);
+    REQUIRE(setup.Start(env, false, &context));
+    REQUIRE(setup.Register());
+    REQUIRE(setup.OpenLevel());
+    REQUIRE(setup.SpawnTerrain(false));
+    World& world = setup.GetWorld();
+    CHECK(setup.service.FindDisplay(world) != nullptr);
+
+    // 렌더 연결이 없으면 아무것도 만들지 않는다.
+    setup.services.Tick();
+    CHECK(materials.createdCount == 0);
+    REQUIRE(world.SetRenderTerrainScene(&scene));
+    REQUIRE(world.SetRenderMaterialScene(&materials));
+    scene.Connect();
+    setup.services.Tick();
+    CHECK(setup.service.FindDisplay(world)->ViewMode() == TerrainViewMode::Lod);
+    CHECK(materials.LiveCount() == TerrainDisplayMaterials::LodColorCount);
+
+    // layer info의 표시 색은 열린 에셋에서 읽는다.
+    REQUIRE(setup.MakeLayerInfo(ServiceGrassPath, OpsGrass, TerrainLayerBlendMethod::None));
+    REQUIRE(setup.MakePhysicalMaterial(ServiceIcePath, ServiceIceId, ServiceIceFriction));
+    TerrainEditorLayerColors colors(setup.services);
+    REQUIRE(colors.Find(OpsGrass));
+    CHECK(colors.Find(OpsSand).Error() == ErrorCode::NotFound);
+    CHECK(colors.Find(ServiceIceId).Error() == ErrorCode::InvalidArgument);
+
+    REQUIRE(setup.level.levels->Close());
+    CHECK(materials.LiveCount() == 0);
+    CHECK(setup.EditorErrors() == 0);
+}
+
+// 구멍 검사(14.7.4절 TN5f2): 서비스 tick이 처리기 뒤에 보고, 막힌 구멍이 새로 생기면 콜백을 한 번
+// 부른다. 소스는 열린 머티리얼 패키지의 지금 값을 읽고, 머티리얼이 바뀐 알림 뒤에 다시 본다.
+TEST(TerrainEditor_WorldServiceInvisibleHoles) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceTerrainScene setup(env);
+    REQUIRE(setup.Start(env, false));
+    TerrainEditorHoleMaterials materials(setup.services);
+    CHECK(materials.Find(ServiceGroundId).Error() == ErrorCode::NotReady);
+    REQUIRE(setup.Register());
+    uint32 notices = 0;
+    setup.service.SetOnInvisibleHoles(
+        Delegate<void()>::CreateLambda([&notices]() noexcept { ++notices; }));
+    REQUIRE(setup.level.base.CreateSaved(PlainAssetPath, PlainAssetId));
+    REQUIRE(setup.OpenLevel());
+    REQUIRE(setup.SpawnTerrain(false));
+    World& world = setup.GetWorld();
+    TerrainEditorHoleCheck* holes = setup.service.FindHoleCheck(world);
+    REQUIRE(holes != nullptr);
+    setup.services.Tick();
+    CHECK(notices == 0);
+
+    EditorPackageSet& set = setup.Packages();
+    {
+        auto path = ParseLogicalPath(env.allocator, ServiceGroundPath);
+        auto scope = setup.level.base.session.BeginWrite();
+        REQUIRE(path && scope);
+        REQUIRE(set.Create(path.Value(), GeneratedType<Material>::Id(), ServiceGroundId));
+    }
+
+    CHECK(materials.Find(FixedId(PlainAssetId)).Error() == ErrorCode::InvalidArgument);
+    CHECK(materials.Find(ServiceIceId).Error() == ErrorCode::NotFound);
+    auto masking = materials.Find(ServiceGroundId);
+    REQUIRE(masking);
+    CHECK(masking.Value() == TerrainHoleMasking::OverrideToMasked);
+
+    REQUIRE(world.With<TerrainProxy>(setup.spawned.owner, [](TerrainProxy& value) noexcept {
+        value.terrainMaterial.asset = ServiceGroundId;
+    }));
+    REQUIRE(
+        world.With<TerrainComponent>(setup.spawned.component, [](TerrainComponent& value) noexcept {
+            TerrainWeightmapAllocation hole(TerrainAllocator());
+            hole.layerInfo.asset = EngineTerrainHoleLayerId;
+            CHECK(value.weightmapLayerAllocations.TryPushBack(Move(hole)));
+        }));
+    const AssetId changed[] = {ServiceGroundId};
+    setup.services.NotifyPackagesChanged(changed);
+    setup.services.Tick();
+    CHECK(notices == 0 && holes->InvisibleCount() == 0);
+
+    // 엔진 기본으로 바꾸면 막힌다.
+    {
+        auto asset = setup.Representative(ServiceGroundId);
+        REQUIRE(asset);
+        auto writable = set.Registry().ResolveForWrite<Material>(set.Access(), asset.Value());
+        REQUIRE(writable);
+        auto material = writable.Value().Get();
+        REQUIRE(material);
+        material.Value()->traits.engineDefaultMaterial = true;
+    }
+
+    setup.services.NotifyPackagesChanged(changed);
+    setup.services.Tick();
+    CHECK(notices == 1 && holes->InvisibleCount() == 1);
+    setup.services.NotifyPackagesChanged(changed);
+    setup.services.Tick();
+    CHECK(notices == 1);
+
+    // 칠이 렌더 자료를 예약하면 다른 알림이 없어도 처리한 tick에 본다. heightmap만 예약해 시험이
+    // 넣은 배치를 병합이 바꾸지 않게 한다.
+    const auto setHole = [&](bool painted) noexcept {
+        return world.With<TerrainComponent>(
+            setup.spawned.component, [painted](TerrainComponent& value) noexcept {
+                value.weightmapLayerAllocations.Clear();
+                if (painted) {
+                    TerrainWeightmapAllocation hole(TerrainAllocator());
+                    hole.layerInfo.asset = EngineTerrainHoleLayerId;
+                    CHECK(value.weightmapLayerAllocations.TryPushBack(Move(hole)));
+                }
+            });
+    };
+    REQUIRE(setHole(false));
+    REQUIRE(setup.Subsystem().RequestRenderHeightmap(OpsTerrainGuid(), setup.spawned.component));
+    setup.services.Tick();
+    CHECK(notices == 1 && holes->InvisibleCount() == 0);
+    REQUIRE(setHole(true));
+    setup.services.Tick();
+    CHECK(notices == 1);
+    REQUIRE(setup.Subsystem().RequestRenderHeightmap(OpsTerrainGuid(), setup.spawned.component));
+    setup.services.Tick();
+    CHECK(notices == 2 && holes->InvisibleCount() == 1);
+    setup.token.Reset();
+    CHECK(setup.service.FindHoleCheck(world) == nullptr);
     CHECK(setup.EditorErrors() == 0);
 }
 

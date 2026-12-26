@@ -249,7 +249,7 @@ bool ClothPaintViewportTool::BlocksPicking() const noexcept {
     return args_.viewport != nullptr && args_.isActive.Execute();
 }
 
-bool ClothPaintViewportTool::OnKey(const ui::KeyEvent& key) noexcept {
+bool ClothPaintViewportTool::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     // 포인터가 멈춰 있어도 Ctrl·Shift가 고를 쪽을 바꾼다.
     if (pointer_.HasValue()) {
         pointer_.Value().modifiers = {
@@ -299,7 +299,7 @@ void ClothPaintViewportTool::ApplyGradient() noexcept {
     (void)painter_.ApplyGradient(Settings());
 }
 
-bool ClothPaintViewportTool::OnLeftDown(const EditorViewportPointer& pointer) noexcept {
+bool ClothPaintViewportTool::OnPress(const EditorViewportPointer& pointer) noexcept {
     pointer_ = pointer;
     const bool perspective = args_.viewport->View().Navigation().Camera().IsPerspective();
     if (hidden_ || !perspective || pointer.modifiers.alt || !Prepare()) {
@@ -315,17 +315,17 @@ bool ClothPaintViewportTool::OnLeftDown(const EditorViewportPointer& pointer) no
     return true;
 }
 
-void ClothPaintViewportTool::OnLeftDrag(const EditorViewportPointer& pointer) noexcept {
+void ClothPaintViewportTool::OnDrag(const EditorViewportPointer& pointer) noexcept {
     pointer_ = pointer;
 }
 
-void ClothPaintViewportTool::OnLeftUp(const EditorViewportPointer& pointer) noexcept {
+void ClothPaintViewportTool::OnRelease(const EditorViewportPointer& pointer) noexcept {
     pointer_ = pointer;
     FinishStroke();
     ForgetOutsidePointer();
 }
 
-void ClothPaintViewportTool::OnLeftLost() noexcept {
+void ClothPaintViewportTool::OnPressLost() noexcept {
     FinishStroke();
     ForgetOutsidePointer();
 }

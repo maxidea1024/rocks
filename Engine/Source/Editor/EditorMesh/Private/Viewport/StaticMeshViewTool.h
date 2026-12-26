@@ -126,23 +126,23 @@ public:
     // --- EditorPreviewViewportTool ---
     Result<void> DrawElements(const render::ViewDesc& view,
                               SceneViewElements& out) noexcept override;
-    bool OnKey(const ui::KeyEvent& key) noexcept override;
+    bool OnKeyEvent(const ui::KeyEvent& key) noexcept override;
     EditorViewportGizmoModes* GizmoModes() noexcept override {
         return &gizmo_;
     }
 
     // --- EditorViewportInteraction --- (gizmo가 잡지 않은 누름은 카메라의 것이다)
-    bool OnLeftDown(const EditorViewportPointer& pointer) noexcept override {
-        return gizmo_.OnLeftDown(pointer);
+    bool OnPress(const EditorViewportPointer& pointer) noexcept override {
+        return gizmo_.OnPress(pointer);
     }
-    void OnLeftDrag(const EditorViewportPointer& pointer) noexcept override {
-        gizmo_.OnLeftDrag(pointer);
+    void OnDrag(const EditorViewportPointer& pointer) noexcept override {
+        gizmo_.OnDrag(pointer);
     }
-    void OnLeftUp(const EditorViewportPointer& pointer) noexcept override {
-        gizmo_.OnLeftUp(pointer);
+    void OnRelease(const EditorViewportPointer& pointer) noexcept override {
+        gizmo_.OnRelease(pointer);
     }
-    void OnLeftLost() noexcept override {
-        gizmo_.OnLeftLost();
+    void OnPressLost() noexcept override {
+        gizmo_.OnPressLost();
     }
     void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept override {
         gizmo_.OnHover(pointer);

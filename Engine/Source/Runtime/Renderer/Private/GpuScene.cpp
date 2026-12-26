@@ -51,6 +51,17 @@ void MatrixColumns(const Mat4d& localToWorld, const Vec3d& high,
     }
 }
 
+// 편집 선택 표시(RenderInstanceEditorSelectionMask)를 GPU Scene 표시 비트로 옮긴다(49.5·45.2.13절).
+uint32 EditorGpuSceneFlags(uint32 renderFlags) noexcept {
+    const uint32 outline =
+        (renderFlags & RenderInstanceEditorOutlineMask) >> RenderInstanceEditorOutlineShift;
+    return ((renderFlags & RenderInstanceEditorSelected) != 0 ? GpuSceneInstanceFlagEditorSelected
+                                                              : 0u) |
+           ((renderFlags & RenderInstanceEditorSubdued) != 0 ? GpuSceneInstanceFlagEditorSubdued
+                                                             : 0u) |
+           (outline << GpuSceneInstanceEditorOutlineShift);
+}
+
 // 바깥 행 값이 유한하고 bounds 크기가 음수가 아닌가다.
 bool IsValidExternalEntry(const GpuSceneExternalEntry& entry) noexcept {
     const RenderLocalBounds& bounds = entry.localBounds;
@@ -65,7 +76,8 @@ void PackExternalGpuSceneEntry(const GpuSceneExternalEntry& entry,
                                shader::ShaderFloat4* out) noexcept {
     const Vec3d high = HighPart(entry.localToWorld.GetTranslation());
     const uint32 flags =
-        entry.localToWorld.Determinant() < 0.0 ? GpuSceneInstanceFlagNegativeDeterminant : 0u;
+        (entry.localToWorld.Determinant() < 0.0 ? GpuSceneInstanceFlagNegativeDeterminant : 0u) |
+        EditorGpuSceneFlags(entry.editorFlags);
     out[GpuSceneCurrentPositionFloat4] = PositionFloat4(high, static_cast<float>(flags));
     MatrixColumns(entry.localToWorld, high, out + GpuSceneCurrentMatrixFloat4);
     out[GpuScenePreviousPositionFloat4] =
@@ -114,15 +126,12 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
     const RenderLocalBounds& bounds = scene.LocalBounds(sceneRow);
 
     // 표시 비트는 정수값 float다(21.7절 — denormal 손실 방지).
-    const uint32 sceneFlags = scene.Flags(sceneRow);
     const uint32 flags =
         (scene.NegativeDeterminant(sceneRow) ? GpuSceneInstanceFlagNegativeDeterminant : 0u) |
-        ((sceneFlags & RenderInstanceEditorSelected) != 0 ? GpuSceneInstanceFlagEditorSelected
-                                                          : 0u) |
-        ((sceneFlags & RenderInstanceEditorSubdued) != 0 ? GpuSceneInstanceFlagEditorSubdued : 0u) |
+        EditorGpuSceneFlags(scene.Flags(sceneRow)) |
         (scene.EvaluatesWorldOffset(sceneRow) ? 0u : GpuSceneInstanceFlagWorldOffsetOff) |
         (scene.PolyteMaterialsOf(sceneRow) == PolyteMaterials::Masked &&
-                 (sceneFlags & RenderInstancePolyteForceMasked) == 0
+                 (scene.Flags(sceneRow) & RenderInstancePolyteForceMasked) == 0
              ? GpuSceneInstanceFlagPolyteMasked
              : 0u);
     out[GpuSceneCurrentPositionFloat4] = PositionFloat4(currentHigh, static_cast<float>(flags));

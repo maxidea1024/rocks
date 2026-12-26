@@ -83,7 +83,7 @@ ROCKS_RENDERDATA_API uint32 EditorPickResultHeight(uint32 capacity) noexcept;
 
 struct EditorPickResult {
     explicit EditorPickResult(Allocator& allocator) noexcept
-        : instances(allocator), elements(allocator), sections(allocator) {
+        : instances(allocator), elements(allocator), terrains(allocator), sections(allocator) {
     }
 
     uint64 request = 0;
@@ -101,8 +101,12 @@ struct EditorPickResult {
     // 요소 칸은 null id다.
     Array<RenderInstanceId> instances;
     // 편집 요소 hit proxy id(1–EditorPickMaxElementProxies — 49.8절)다. Point: instances와 같은 칸
-    // 수의 지도(0 = 빈 칸이거나 인스턴스 칸, 비면 요소 없음), Rect: 중복 없는 집합이다.
+    // 수의 지도(0 = 다른 종류이거나 빈 칸, 비면 요소 없음), Rect: 중복 없는 집합이다.
     Array<uint32> elements;
+    // 지형 component id다(45.2.13절 TNR1e). Point: instances와 같은 칸 수의 지도(null = 다른
+    // 종류이거나 빈 칸, 비면 지형 없음), Rect: 중복 없는 집합이다. 지워진 component를 버리는 규칙은
+    // instances와 같다.
+    Array<RenderTerrainId> terrains;
     // 그 칸 인스턴스의 렌더 메시 섹션 번호다(49.10절 SP-RN2d — UE HActor::SectionIndex). Point:
     // instances와 같은 칸 수의 지도(섹션이 없으면 EditorPickNoSection, 비면 섹션 자료 없음), Rect:
     // 늘 비었다. 렌더 메시는 LOD 하나라 LOD 번호는 없다. 결과가 오는 사이 LOD가 바뀌면 인스턴스가
@@ -122,11 +126,12 @@ struct EditorPickResult {
 
 // 결과를 readback blob 배치(결과 텍스처 RGBA8 전체 — 높이 EditorPickResultHeight(항목 수))로
 // 쓴다. DecodeEditorPickResult의 역이다(시험·도구가 렌더러 없이 결과 blob을 만든다). out은 비우고
-// 다시 채운다. Point는 칸마다 elements가 0이 아니면 요소, 아니면 인스턴스 항목이고, Rect는
-// instances 뒤에 elements를 잇는다. 실패: 항목 수가 형식 상한(uint32 texel)을 넘거나, Point의
-// elements·sections가 비지 않았는데 instances와 칸 수가 다르거나, 요소 id가 상한 밖(Rect는
-// 0도)이거나, 인스턴스가 없는 칸에 섹션이 있거나 섹션 번호가 65534를 넘거나, Rect에 sections가
-// 있으면 InvalidArgument, 할당 실패는 그 오류다.
+// 다시 채운다. Point는 칸마다 값이 있는 종류(요소·지형·인스턴스)의 항목이고, Rect는 instances 뒤에
+// elements, terrains를 잇는다. 실패: 항목 수가 형식 상한(uint32 texel)을 넘거나, Point의
+// elements·terrains·sections가 비지 않았는데 instances와 칸 수가 다르거나, Point의 한 칸에 두
+// 종류가 있거나, 요소 id가 상한 밖(Rect는 0도)이거나, 지형 id가 null(Rect)·마커 비트와 겹치거나,
+// 인스턴스가 없는 칸에 섹션이 있거나 섹션 번호가 65534를 넘거나, Rect에 sections가 있으면
+// InvalidArgument, 할당 실패는 그 오류다.
 //
 // 사용 예(호스트 시험 — 가짜 picking 결과):
 //   EditorPickResult fake(allocator);
@@ -137,10 +142,11 @@ struct EditorPickResult {
 ROCKS_RENDERDATA_API Result<void> EncodeEditorPickResult(const EditorPickResult& result,
                                                          Array<uint8>& out) noexcept;
 
-// readback blob(결과 텍스처 RGBA8 전체 — Docs/Design/Renderer 49.4·49.8·49.10절, 형식 3)을 푼다.
-// 요소 generation 항목은 elements로 간다(Point는 두 지도를 칸마다 채운다). 실패: magic·형식
-// 번호(형식 1·2 포함)·종류·상태·크기·항목 수·요소 id 범위·섹션 값이 맞지 않으면 CorruptData, 할당
-// 실패는 그 오류다. 실패하면 out은 바뀌었을 수 있다.
+// readback blob(결과 텍스처 RGBA8 전체 — Docs/Design/Renderer 49.4·49.8·49.10·45.2.13절, 형식 4)을
+// 푼다. 요소 generation 항목은 elements로, 지형 마커가 선 항목은 terrains로 간다(Point는 네 지도를
+// 칸마다 채운다). 실패: magic·형식 번호(앞 형식 포함)·종류·상태·크기·항목 수·요소 id 범위·섹션
+// 값이 맞지 않거나 지형 항목의 generation이 0이면 CorruptData, 할당 실패는 그 오류다.
+// 실패하면 out은 바뀌었을 수 있다.
 ROCKS_RENDERDATA_API Result<void> DecodeEditorPickResult(Span<const uint8> bytes,
                                                          EditorPickResult& out) noexcept;
 

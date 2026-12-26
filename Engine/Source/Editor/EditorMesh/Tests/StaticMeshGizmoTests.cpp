@@ -107,7 +107,7 @@ struct GizmoBench : ViewBench {
         grabbed = HandlePoint(x, y, units);
         EditorViewportPointer pointer = At(grabbed);
         pointer.modifiers.alt = alt;
-        return tool.OnLeftDown(pointer);
+        return tool.OnPress(pointer);
     }
 
     bool GrabX(bool alt = false) noexcept {
@@ -116,11 +116,11 @@ struct GizmoBench : ViewBench {
 
     // 잡은 자리에서 offset만큼 떨어진 곳으로 끈다.
     void Drag(const Vec3d& offset) noexcept {
-        tool.OnLeftDrag(At(grabbed + offset));
+        tool.OnDrag(At(grabbed + offset));
     }
 
     void Drop(const Vec3d& offset) noexcept {
-        tool.OnLeftUp(At(grabbed + offset));
+        tool.OnRelease(At(grabbed + offset));
     }
 
     // 소켓 index를 fn(소켓)으로 본다.
@@ -505,9 +505,9 @@ TEST(StaticMeshGizmo_SwallowsKeysWhileDragging) {
     REQUIRE(bench.ready && bench.SelectSockets(grip) && bench.GrabX());
     const ui::KeyEvent remove{.input = input::InputEvent::KeyDown(input::Key::Delete),
                               .chord = {.key = input::Key::Delete}};
-    CHECK(bench.tool.OnKey(remove) && bench.deletes == 0u);
+    CHECK(bench.tool.OnKeyEvent(remove) && bench.deletes == 0u);
     bench.Drop({});
-    CHECK(bench.tool.OnKey(remove) && bench.deletes == 1u);
+    CHECK(bench.tool.OnKeyEvent(remove) && bench.deletes == 1u);
 }
 
 // 끄는 중에 다른 쪽이 메시를 고치면 그 편집을 지키고 끌기를 끝낸다.
@@ -578,7 +578,7 @@ TEST(StaticMeshGizmo_KeepsValueWhenInterrupted) {
         if (released) {
             bench.tool.Release();
         } else {
-            bench.tool.OnLeftLost();
+            bench.tool.OnPressLost();
         }
 
         CHECK(!bench.Gizmo().IsDragging() && bench.Recorded("Translate Socket"));

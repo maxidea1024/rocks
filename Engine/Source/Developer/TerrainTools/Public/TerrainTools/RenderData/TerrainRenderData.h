@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Shapes.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Result.h>
 #include <TerrainTools/RenderData/TerrainComponentTexels.h>
 #include <TerrainTools/RenderData/TerrainHeightmapPlacement.h>
@@ -72,8 +73,17 @@ struct ROCKS_TERRAINTOOLS_API TerrainRenderData {
                                            Span<const TerrainWeightmapComponentLayers> components,
                                            Span<uint8> mipChain) noexcept;
 
+    // weightmap 사슬 mip 0의 channel 하나에 weight 평면을 규칙 1 배치로 쓴다. 다른 channel과 나머지
+    // mip은 그대로다. 바뀐 channel을 모두 쓴 뒤 GenerateMips(Weightmap)를 한 번 부른다(여러
+    // component가 나누는 텍스처의 한 몫만 고칠 때 쓴다).
+    // 실패: 무효 texels·channel이 0 – 3 밖·평면 길이가 정점 수와 다름·mipChain 길이가 다름은
+    // InvalidArgument(mipChain은 바뀌지 않는다).
+    static Result<void> WriteWeightmapChannel(const TerrainComponentTexels& texels, int32 channel,
+                                              Span<const uint8> weights,
+                                              Span<uint8> mipChain) noexcept;
+
     // mip 0이 채워진 사슬에서 mip 1 – M − 1을 만든다(UE GenerateMipsPS — subsection 안 2×2 표본,
-    // 경계 texel은 경계 줄 표본만, 마지막 mip은 넷 모두 — 규칙 3). mip 0은 읽기만 한다.
+    // 경계 texel은 경계 줄 샘플만, 마지막 mip은 넷 모두 — 규칙 3). mip 0은 읽기만 한다.
     // 실패: 무효 texels·알 수 없는 kind·mipChain 길이가 다름은 InvalidArgument.
     static Result<void> GenerateMips(const TerrainComponentTexels& texels, TerrainMipKind kind,
                                      Span<uint8> mipChain) noexcept;
@@ -88,6 +98,14 @@ struct ROCKS_TERRAINTOOLS_API TerrainRenderData {
     static Result<Box<double>> ComputeHeightBounds(const TerrainComponentTexels& texels,
                                                    Span<const uint8> heightmapMipChain,
                                                    Span<double> mipToMipMaxDeltas) noexcept;
+
+    // heightmap mip 사슬의 mip 0에서 높이 묶음마다 local 높이의 (최소, 최대)를 쓴다(가장자리 정점
+    // 포함 — 배치는 RenderData/TerrainHeightBlocks.h, Docs/Design/Renderer 45.2.12절). 높이가 모두
+    // 같아도 넓히지 않는다. heightBlocks는 texels.HeightBlockCount()개다.
+    // 실패: 무효 texels·사슬 길이·heightBlocks 길이가 다름은 InvalidArgument(출력은 바뀌지 않는다).
+    static Result<void> ComputeHeightBlocks(const TerrainComponentTexels& texels,
+                                            Span<const uint8> heightmapMipChain,
+                                            Span<Vec2> heightBlocks) noexcept;
 
     // 공유 텍스처(mip 0 크기 textureSize, mip mipCount개)의 mip 사슬 byte 수와 mip 시작 byte다.
     // 크기는 TerrainHeightmapSharing::TextureSize 값(양의 2의 거듭제곱)이고 mip은 0 이상, 마지막

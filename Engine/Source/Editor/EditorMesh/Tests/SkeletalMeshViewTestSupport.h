@@ -102,25 +102,25 @@ public:
         return painting;
     }
 
-    bool OnKey(const ui::KeyEvent&) noexcept override {
+    bool OnKeyEvent(const ui::KeyEvent&) noexcept override {
         ++keys;
         return painting;
     }
 
-    bool OnLeftDown(const editor::EditorViewportPointer&) noexcept override {
+    bool OnPress(const editor::EditorViewportPointer&) noexcept override {
         ++downs;
         return painting;
     }
 
-    void OnLeftDrag(const editor::EditorViewportPointer&) noexcept override {
+    void OnDrag(const editor::EditorViewportPointer&) noexcept override {
         ++drags;
     }
 
-    void OnLeftUp(const editor::EditorViewportPointer&) noexcept override {
+    void OnRelease(const editor::EditorViewportPointer&) noexcept override {
         ++ups;
     }
 
-    void OnLeftLost() noexcept override {
+    void OnPressLost() noexcept override {
         ++losses;
     }
 

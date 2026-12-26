@@ -63,6 +63,7 @@
 - 개정 61(2026-12-07): UX6b2 리뷰 반영 — 대체 전 열지 못한 참조 지움, 결과 2번 shading model은 Substrate 되돌림 전 값, MaterialAttributes·FrontMaterial은 버림이 아님, 보조 텍스처 VT·lodGroup 고정, 다시 임포트하는 주인의 보조 경로 예외, 굽지 않은 인스턴스 Log.
 - 개정 62(2026-12-18): 천 데이터(20장 — 천 시뮬레이션 CXR5·CX9c, 물리 세션). UX10a 추출(섹션 바인딩 새 키 `clothBindings`, golden 도우미), UX10b 임포트(`MeshClothingAssets` 행을 코드가 봄, 2.8절 정규화 — 구현에서 정한 점: `assetGuid` 모양, 시뮬레이션 `WeightMaps`는 버림(쿠킹이 칠한 map에서 만든다), Rocks에 없는 map 대상 경고, 천 본문 detail = 천 번호·바인딩 detail = LOD, golden 전 합성 덤프 시험, 리뷰 반영 — GUID 칸은 UE `FGuid`대로 int32라 공용 `ReadUnrealGuid`로 읽음). PhysicsAsset 교환은 범위 밖으로 남김(20.3절).
 - 개정 63(2026-12-22): 8.7절 6번에 후속 UX11을 적었다(MaterialSystem MS11c 알림 — 옛 루트를 `Material.Output` 고전 핀에 바로 잇고 `UseConstant` 값은 `inputDefaults`에 쓴다). 구현은 뒤에 한다.
+- 개정 64(2026-12-23): 지형 머티리얼 노드 8개(8.7절 15번 — 지형 세션 TN5c2). 원소가 핀을 만드는 배열 규칙(결정적 원소 id, 번호로 핀 맞추기, 입력 수 검사)과 구멍 layer 이름.
 - 개정 65(2026-12-23): UX6b3(8.9절 10번) — `PreviousTags`로 결과 변화 판정, `MaterialResultChanged` detail, 고아 출력은 서비스 몫(결과 2번으로 돌아오면 이어받음), 자식 인스턴스 목록은 하지 않음(Log 경고 문구로 대신). 12-07에 멈춘 설계를 옮겨 마무리함.
 - 개정 66(2026-12-24): AnimationComposition ACM9(21장) — UE AnimMontage·`CurveFloat`·스켈레톤 슬롯 그룹을 옮기는 단계 ACM9a–ACM9d. ACM9a 구현: 스켈레톤 설정 표의 `SlotGroups`를 명세로 옮김(6.4절 1번).
 - 개정 67(2026-12-24): ACM9b–ACM9d 구현 — 교환 클래스 `CurveFloat`·`AnimMontage`(2절·10.4절 9번)와 임포터 `unreal_curve_float`·`unreal_anim_montage`, UE 추출기 둘. 구현에서 정한 점: `bIsEventCurve`는 `eventCurve`로 옮김(21.3절), 세그먼트 위치·AnimMontage 길이는 적지 않음(UE가 로드할 때 빈틈을 없앤다 — 21.4절), 즉시 이벤트는 `IsBranchingPoint()`, 없는 섹션을 가리키는 연결은 비우고 경고(21.6절).

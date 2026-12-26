@@ -612,9 +612,9 @@ bool SkeletalMeshViewTool::BlocksPicking() const noexcept {
     return IsPainting();
 }
 
-bool SkeletalMeshViewTool::OnKey(const ui::KeyEvent& key) noexcept {
+bool SkeletalMeshViewTool::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     // 칠하지 않을 때도 준다. H의 뗌과 수정키를 기억하는 도구다.
-    if (args_.paint != nullptr && args_.paint->OnKey(key)) {
+    if (args_.paint != nullptr && args_.paint->OnKeyEvent(key)) {
         return true;
     }
 
@@ -630,42 +630,42 @@ EditorViewportGizmoModes* SkeletalMeshViewTool::GizmoModes() noexcept {
     return IsPainting() ? nullptr : &gizmo_;
 }
 
-bool SkeletalMeshViewTool::OnLeftDown(const EditorViewportPointer& pointer) noexcept {
-    gizmoHoldsLeft_ = !IsPainting() && gizmo_.OnLeftDown(pointer);
+bool SkeletalMeshViewTool::OnPress(const EditorViewportPointer& pointer) noexcept {
+    gizmoHoldsLeft_ = !IsPainting() && gizmo_.OnPress(pointer);
     if (gizmoHoldsLeft_) {
         return true;
     }
 
-    return args_.paint != nullptr && args_.paint->OnLeftDown(pointer);
+    return args_.paint != nullptr && args_.paint->OnPress(pointer);
 }
 
-void SkeletalMeshViewTool::OnLeftDrag(const EditorViewportPointer& pointer) noexcept {
+void SkeletalMeshViewTool::OnDrag(const EditorViewportPointer& pointer) noexcept {
     if (gizmoHoldsLeft_) {
-        gizmo_.OnLeftDrag(pointer);
+        gizmo_.OnDrag(pointer);
         return;
     }
 
-    args_.paint->OnLeftDrag(pointer);
+    args_.paint->OnDrag(pointer);
 }
 
-void SkeletalMeshViewTool::OnLeftUp(const EditorViewportPointer& pointer) noexcept {
-    if (gizmoHoldsLeft_) {
-        gizmoHoldsLeft_ = false;
-        gizmo_.OnLeftUp(pointer);
-        return;
-    }
-
-    args_.paint->OnLeftUp(pointer);
-}
-
-void SkeletalMeshViewTool::OnLeftLost() noexcept {
+void SkeletalMeshViewTool::OnRelease(const EditorViewportPointer& pointer) noexcept {
     if (gizmoHoldsLeft_) {
         gizmoHoldsLeft_ = false;
-        gizmo_.OnLeftLost();
+        gizmo_.OnRelease(pointer);
         return;
     }
 
-    args_.paint->OnLeftLost();
+    args_.paint->OnRelease(pointer);
+}
+
+void SkeletalMeshViewTool::OnPressLost() noexcept {
+    if (gizmoHoldsLeft_) {
+        gizmoHoldsLeft_ = false;
+        gizmo_.OnPressLost();
+        return;
+    }
+
+    args_.paint->OnPressLost();
 }
 
 void SkeletalMeshViewTool::OnOtherButtonDown(EditorViewportButton button) noexcept {

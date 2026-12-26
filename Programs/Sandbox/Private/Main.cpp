@@ -78,6 +78,24 @@
 //                                  --showcase materials는 기본 맵 대신 머티리얼 쇼케이스 맵을
 //                                  채운다(Docs/Design/MaterialSystem 20장). asset.cooked_root를
 //                                  주지 않으면 TestContent 쿠킹을 쓰고, 그 쿠킹이 없으면 실패다.
+//                                  --showcase terrain-holes는 지형 구멍 장면이다(Docs/Design/
+//                                  Terrain 14.7.4절 — --editor-source·--window가 있어야 한다).
+//                                  --capture를 주면 구멍과 충돌, 캐시한 그림자를 판정하고 스스로
+//                                  끝낸다(--frames는 상한이라 꼭 준다, 어긋나면 종료 1). 사용자가
+//                                  주지 않았으면 --set=render.shadow.csm_caching=1을 넣는다.
+//                                  --showcase terrain-mountain은 산맥 장면이다(Docs/Design/Terrain
+//                                  14.7.5절 — 받는 인자는 terrain-holes와 같다). --capture를 주면
+//                                  세 화면과 그 layer weight 그림을 그 이름 뒤에 말을 붙여 남기고
+//                                  판정한 뒤 스스로 끝낸다.
+//                                  --showcase terrain-display는 지형 편집 표시 장면이다(Docs/
+//                                  Design/Terrain 7.8.6절 — 받는 인자는 terrain-holes와 같다).
+//                                  --capture를 주면 보기 모드, 선택, mask, 붓의 화면을 그 이름 뒤에
+//                                  말을 붙여 남기고 색을 판정한 뒤 스스로 끝낸다. 주지 않으면 콘솔
+//                                  변수 terrain.debug_view_mode의 보기 모드로 창을 열어 둔다.
+//                                  사용자가 주지 않았으면 --set=render.screen_percentage=100을
+//                                  넣는다(픽셀의 색을 계산과 견준다).
+//                                  --window-size <W>x<H>는 창의 client 영역 크기(픽셀)다(기본
+//                                  1280x720, 변마다 16–16384, --window가 있어야 한다)
 //                                  --sky hdri는 대기 하늘 대신 HDRI 돔·지정 cube sky light·HDRI 해
 //                                  directional을 둔다(Docs/Design/Renderer 28.10.2절 — 기본
 //                                  atmosphere, 쇼케이스는 기본 hdri — MaterialSystem 20.20절,
@@ -87,6 +105,9 @@
 //                                  --showcase-focus <name>은 그 전시물(머티리얼 이름 — 예
 //                                  MI_WaterClear) 앞에서 자유 이동으로 시작한다(20.23절 — 투어와
 //                                  같이 줄 수 없다)
+//                                  --showcase-focus-recolor는 그 전시물의 구체를 런타임
+//                                  머티리얼로 바꿔 초록으로 칠한다(시험용 —
+//                                  Docs/Design/Terrain 14.4.2절, --showcase-focus와 같이)
 //                                  --export-sparks-dictionary <path>는 창 없이 엔진을 시작해 첫
 //                                  프레임 전에 Sparks 리터럴 사전(태그·액션·CVar 이름)을 path에
 //                                  쓰고 끝낸다(Docs/Design/ScriptRuntime/24-EI5h.ko.md 28.6절
@@ -173,7 +194,9 @@ int Usage() noexcept {
             "--capture-after-hud-ready K | --capture-after-scene-ready K]] "
             "[--export-sparks-dictionary <path>] "
             "[--camera-path rotate|fast|cut|cut-reference] "
-            "[--showcase materials [--showcase-tour | --showcase-focus <name>]] "
+            "[--showcase materials [--showcase-tour | --showcase-focus <name> "
+            "[--showcase-focus-recolor]] | --showcase terrain-holes | "
+            "--showcase terrain-mountain | --showcase terrain-display] [--window-size <W>x<H>] "
             "[--sky hdri|atmosphere] [--map <level package path>] [--editor-source=<project>] "
             "[--config <file>] [--culture=<tag>] "
             "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>]\n");
@@ -186,6 +209,15 @@ constexpr StringView CookedRootSetting = "--set=asset.cooked_root=";
 constexpr StringView EditorSourcePrefix = "--editor-source=";
 // 대화 견본 인자의 앞부분이다(뒤가 dialogue·chat·subtitles).
 constexpr StringView ConversationPrefix = "--conversation=";
+// 받는 창 크기(변마다 픽셀)의 범위다.
+constexpr rocks::uint64 MinWindowExtent = 16;
+constexpr rocks::uint64 MaxWindowExtent = 16384;
+// 지형 구멍 장면이 켜는 해 그림자 캐시 설정 인자와 그 앞부분이다.
+constexpr StringView CsmCachingSetting = "--set=render.shadow.csm_caching=";
+constexpr StringView CsmCachingOnSetting = "--set=render.shadow.csm_caching=1";
+// 지형 편집 표시 장면이 정하는 화면 비율 인자와 그 앞부분이다.
+constexpr StringView ScreenPercentageSetting = "--set=render.screen_percentage=";
+constexpr StringView ScreenPercentageFullSetting = "--set=render.screen_percentage=100";
 // --inject-key-at-frame을 받는 횟수다(EngineHostOptions::injectKeyAtFrames).
 constexpr rocks::usize InjectKeyFrameCount = 2;
 
@@ -219,6 +251,27 @@ bool ParseFrames(StringView text, rocks::uint64& frames) noexcept {
 
     frames = value;
     return value != 0;
+}
+
+// `<W>x<H>`를 읽는다(변마다 MinWindowExtent–MaxWindowExtent).
+bool ParseWindowSize(StringView text, rocks::uint32& width, rocks::uint32& height) noexcept {
+    const rocks::usize cross = text.Find("x", rocks::StringComparison::CaseSensitive);
+    if (cross == StringView::NotFound) {
+        return false;
+    }
+
+    rocks::uint64 parsedWidth = 0;
+    rocks::uint64 parsedHeight = 0;
+    if (!ParseFrames(text.SliceBytes(0, cross), parsedWidth) ||
+        !ParseFrames(text.SliceBytes(cross + 1, text.ByteCount() - cross - 1), parsedHeight) ||
+        parsedWidth < MinWindowExtent || parsedWidth > MaxWindowExtent ||
+        parsedHeight < MinWindowExtent || parsedHeight > MaxWindowExtent) {
+        return false;
+    }
+
+    width = static_cast<rocks::uint32>(parsedWidth);
+    height = static_cast<rocks::uint32>(parsedHeight);
+    return true;
 }
 
 // `N:<단추>`를 읽는다(N은 ParseFrames 규칙, 단추는 PadInjectionButtonNames 중 하나).
@@ -299,6 +352,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     bool shaderReload = false;
     bool rendererPasses = false;
     bool framesGiven = false;
+    bool windowSizeGiven = false;
     rocks::usize injectKeyCount = 0;
     bool audioTone = false;
     bool microphone = false;
@@ -380,6 +434,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             options.showcaseTour = true;
         } else if (Is(argument, "--showcase-focus") && hasValue) {
             options.showcaseFocus = arguments[++index].Data();
+        } else if (Is(argument, "--showcase-focus-recolor")) {
+            options.showcaseRecolor = true;
         } else if (Is(argument, "--no-render")) {
             options.render = false;
         } else if (Is(argument, "--graphics-validation")) {
@@ -451,11 +507,31 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             options.previewPlacement.scale = rocks::Vec3d(values[6], values[6], values[6]);
             previewGiven = true;
         } else if (Is(argument, "--showcase") && hasValue) {
-            if (!Is(arguments[++index], "materials")) {
+            const StringView showcase = arguments[++index];
+            if (Is(showcase, "materials")) {
+                options.showcase = sandbox::SandboxShowcase::Materials;
+            } else if (Is(showcase, "terrain-holes") || Is(showcase, "terrain-mountain") ||
+                       Is(showcase, "terrain-display")) {
+#if SANDBOX_EDITOR_SOURCE
+                options.showcase =
+                    Is(showcase, "terrain-holes")      ? sandbox::SandboxShowcase::TerrainHoles
+                    : Is(showcase, "terrain-mountain") ? sandbox::SandboxShowcase::TerrainMountain
+                                                       : sandbox::SandboxShowcase::TerrainDisplay;
+#else
+                fprintf(stderr,
+                        "error: --showcase %.*s needs the SandboxSource target outside Release "
+                        "builds\n",
+                        static_cast<int>(showcase.ByteCount()), showcase.Data());
+                return 2;
+#endif
+            } else {
                 return Usage();
             }
-
-            options.showcase = sandbox::SandboxShowcase::Materials;
+        } else if (Is(argument, "--window-size") && hasValue &&
+                   ParseWindowSize(arguments[index + 1], options.windowWidth,
+                                   options.windowHeight)) {
+            windowSizeGiven = true;
+            ++index;
         } else if (Is(argument, "--sky") && hasValue) {
             skyGiven = true;
             const StringView sky = arguments[++index];
@@ -532,6 +608,10 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         options.frames = 0;
     }
 
+    if (windowSizeGiven && (!engine || !options.window)) {
+        return Usage();
+    }
+
     // 소스 모드는 엔진 실행에서만 쓴다. 엔진을 돌리지 않는 실행과 첫 프레임 전에 끝나는 사전
     // 내보내기와는 같이 줄 수 없다(39.3절 3 — 소스 옵션을 조용히 버리거나 헛되이 시작하지 않는다).
     if (options.editorSourceProject != nullptr &&
@@ -550,6 +630,40 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
          options.capturePath == nullptr || options.captureFrame != 0 || !options.window ||
          !framesGiven)) {
         return Usage();
+    }
+
+    // 지형 장면들은 소스 모드의 창 렌더 경로에서만 돌고 하늘·미리보기 메시·캡처 프레임을 받지
+    // 않는다(지형 14.7.4절과 14.7.5절 — 장면이 스스로 정한다). 화면을 남기는 실행은 프레임 상한이
+    // 있어야 한다.
+    if (sandbox::IsSourceShowcase(options.showcase) &&
+        (options.editorSourceProject == nullptr || !options.window || !options.render ||
+         options.captureFrame != 0 || options.captureAfterHudReady != 0 || options.hud ||
+         skyGiven || previewGiven || (options.capturePath != nullptr && !framesGiven))) {
+        return Usage();
+    }
+
+    // 구멍 장면은 해 그림자 캐시까지 보고, 편집 표시 장면은 픽셀의 색을 계산과 견준다. 사용자가
+    // 정했으면 그 값을 쓴다.
+    if (options.showcase == sandbox::SandboxShowcase::TerrainHoles ||
+        options.showcase == sandbox::SandboxShowcase::TerrainDisplay) {
+        const bool holes = options.showcase == sandbox::SandboxShowcase::TerrainHoles;
+        const StringView setting = holes ? CsmCachingSetting : ScreenPercentageSetting;
+        bool given = false;
+        for (rocks::usize index = 0; index < settingCount; ++index) {
+            given |=
+                settingArguments[index].StartsWith(setting, rocks::StringComparison::CaseSensitive);
+        }
+
+        if (!given) {
+            if (settingCount == MaxSettingArguments) {
+                fprintf(stderr, "error: there is no room for the setting that the terrain "
+                                "showcase needs\n");
+                return 1;
+            }
+
+            settingArguments[settingCount++] =
+                holes ? CsmCachingOnSetting : ScreenPercentageFullSetting;
+        }
     }
 
     // 게임 HUD는 창 렌더 경로가 있는 엔진 실행에서만 쓴다(UiToolkit 51.5절). HUD 입력 모드 시험은
@@ -626,18 +740,23 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     rocks::SystemAllocator showcaseAllocator;
     rocks::String showcaseCookedRoot(showcaseAllocator);
     // 자동 투어는 쇼케이스 맵에만 있다(20.12절).
-    if (options.showcaseTour && options.showcase == sandbox::SandboxShowcase::None) {
+    if (options.showcaseTour && options.showcase != sandbox::SandboxShowcase::Materials) {
         return Usage();
     }
 
     // 전시물 바로 보기도 쇼케이스 맵에만 있고, 투어와 같이 줄 수 없다(20.23절).
     if (options.showcaseFocus &&
-        (options.showcase == sandbox::SandboxShowcase::None || options.showcaseTour)) {
+        (options.showcase != sandbox::SandboxShowcase::Materials || options.showcaseTour)) {
+        return Usage();
+    }
+
+    // 다시 칠할 전시물이 있어야 한다.
+    if (options.showcaseRecolor && !options.showcaseFocus) {
         return Usage();
     }
 
     // 쇼케이스는 --sky를 주지 않으면 HDRI 하늘이다(MaterialSystem 20.20절 — 사용자 요청).
-    const bool showcaseMap = options.showcase != sandbox::SandboxShowcase::None;
+    const bool showcaseMap = options.showcase == sandbox::SandboxShowcase::Materials;
     if (showcaseMap && !skyGiven) {
         options.sky = sandbox::SandboxSky::Hdri;
     }

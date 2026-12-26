@@ -7,7 +7,8 @@ using Rocks.Build.Rules;
 // data processor (StaticLightingCook — Docs/Design/Ignis section 14.6.9) strips the lightmap textures a target profile does not use, and the game
 // feature data processor (GameFeaturesCook — Docs/Design/ModularGameplay section 6.3) stops the cook of a feature that cannot turn on. The
 // ability effect processor (AbilitiesCook — Docs/Design/Abilities section 3.6) stops the cook of an effect that cannot be applied; the set builds the tag
-// dictionary it checks with from the tag sources of the project. The process-wide material
+// dictionary it checks with from the tag sources of the project. The set also registers the derived asset generator of the terrain
+// material combinations (TerrainMaterial — Docs/Design/Terrain section 14.5.1). The process-wide material
 // shader bundle binding stays with the command-line tool, which runs the shader library cook stage.
 public sealed class ProductCookProcessors : EngineModuleRules
 {
@@ -18,7 +19,7 @@ public sealed class ProductCookProcessors : EngineModuleRules
     // The processor set members and the cook processor table in the public header.
     protected override string[] PublicDependencies =>
         ["Core", "AbilitiesCook", "AssetCooker", "AnimationTools", "AudioTools", "CurveAssetTools", "GameFeaturesCook", "LevelAssetsEditor", "MaterialCook", "MeshTools", "PlumeCook",
-            "PrefabEditor", "SoundGraphTools", "StaticLightingCook", "Tags", "TextureTools", "UiAssetTools"];
+            "PrefabEditor", "SoundGraphTools", "StaticLightingCook", "Tags", "TerrainMaterial", "TextureTools", "UiAssetTools"];
 
     // AssetDatabase: the project layout and its enabled plugins. Projects: the plugin set. SparksDictionaryExport: the order of the Config folders the tag
     // dictionary of a project is built from, shared with the editor shell.

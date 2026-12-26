@@ -137,7 +137,7 @@ Result<ui::DockTabViews> PanelRegistry::Spawn(StringView id, Allocator& allocato
     }
 
     auto header = makeLabel_.IsBound()
-                      ? makeLabel_.Execute(entry->displayName, ui::FontStyle{})
+                      ? makeLabel_.Execute(entry->TabName(), ui::FontStyle{})
                       : Result<SharedPtr<ui::TextLabel>>::Failure(ErrorCode::NotReady);
     if (!header) {
         Log::Error(LogEditorFramework, "Panel '{Panel}' could not be created ({Error})", id,
@@ -164,6 +164,7 @@ Result<ui::DockTabViews> PanelRegistry::Spawn(StringView id, Allocator& allocato
     }
 
     entry->content = WeakPtr<ui::Element>(content.Value());
+    entry->header = WeakPtr<ui::TextLabel>(header.Value());
     return Result<ui::DockTabViews>::Success(ui::DockTabViews{header.Value(), content.Value()});
 }
 
@@ -345,6 +346,24 @@ Result<void> PanelRegistry::SetClosedPlace(StringView id, StringView relativeTo,
     }
 
     return area_.SetClosedPlace(id, relativeTo, side, share);
+}
+
+Result<void> PanelRegistry::SetTitle(StringView id, Text&& title) noexcept {
+    Entry* entry = Find(id);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 열린 탭의 레이블은 만들 때와 같은 양식으로 다시 묶는다.
+    if (const SharedPtr<ui::TextLabel> header = entry->header.Lock()) {
+        const Text& shown = title.IsEmpty() ? entry->displayName : title;
+        if (auto bound = header->BindText(shown, services_.shaper, ui::FontStyle{}); !bound) {
+            return bound;
+        }
+    }
+
+    entry->title = Move(title);
+    return Result<void>::Success();
 }
 
 Result<void> PanelRegistry::Reveal(StringView panel) noexcept {

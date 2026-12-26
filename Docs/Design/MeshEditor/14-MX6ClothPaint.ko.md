@@ -87,7 +87,7 @@ UE와 다른 점:
 | MX6c1 | 값 색 메시, 브러시 원, 정점 점, viewport 도구 연결점 | 렌더러 39.5f절 |
 | MX6c2 | 칠하는 동안 묶인 섹션 숨기기 | MXR16 |
 
-1. **viewport 도구 연결점.** `EditorPreviewViewport::SetTool(EditorPreviewViewportTool*)`이다(UE `FEdMode` 자리). `EditorPreviewViewportTool`은 `EditorViewportInteraction`에 `DrawElements(view, out)`(그리기)와 `OnKey(key)`(키 — 처리했으면 참)를 더한 것이다. 누름은 K·L 조명 끌기, 도구, 카메라 순서로 받는다. 빌린 포인터이고 도구가 부서지기 전에 null로 푼다. 도구가 누름을 받은 채 풀리면 그 누름을 잃었다고 알린다. 도구가 없으면 지금과 같다. MX5b의 섹션 클릭도 같은 자리를 쓴다.
+1. **viewport 도구 연결점.** `EditorPreviewViewport::SetTool(EditorPreviewViewportTool*)`이다(UE `FEdMode` 자리). `EditorPreviewViewportTool`은 `EditorViewportInteraction`에 `DrawElements(view, out)`(그리기)와 `OnKeyEvent(key)`(카메라 조작이 쓰지 않은 키 — 처리했으면 참)를 더한 것이다. 카메라보다 먼저 받을 키는 물려받은 `OnKey`로 받는다(Rocks Strata 51.5절). 누름은 K·L 조명 끌기, 도구, 카메라 순서로 받는다. 빌린 포인터이고 도구가 부서지기 전에 null로 푼다. 도구가 누름을 받은 채 풀리면 그 누름을 잃었다고 알린다. 도구가 없으면 지금과 같다. MX5b의 섹션 클릭도 같은 자리를 쓴다.
 2. **그릴 자료**(`ClothPaintMesh`). 고른 천 LOD의 시뮬레이션 메시 위치·index·이웃과 고른 마스크 값의 사본이다. 문서 revision이나 고른 천·LOD·마스크가 바뀌면 다시 읽는다. 위치는 시뮬레이션 메시 값 그대로다. 미리보기가 기준 자세라 skin한 값과 같기 때문이다(13.2절). 미리보기가 다른 자세를 보이게 되면 그때 skin한다. 읽지 못하면 그리지 않고 Warning 한 번이다.
 3. **언제 그리나.** 칠하기가 켜져 있고(`IsClothPaintActive`) 고른 마스크가 있을 때다. UE는 고른 천만 있으면 마스크가 없어도 화면을 바꾸지만 값이 없어 아무것도 그리지 않는다(D 1377행).
 4. **값 색 메시**(D 1396–1443행).

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "MaterialEditorCatalog.h"
+
 #include "Preview/MaterialEditorPreferences.h"
 
 #include <EditorFramework/Commands/EditorCommands.h>
@@ -12,7 +14,6 @@
 #include <Core/Containers/Array.h>
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Memory/SharedPtr.h>
-#include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <EditorBackend/AssetEditing/AssetPreSaveHook.h>
@@ -20,34 +21,16 @@
 #include <Object/AssetId.h>
 #include <UiFramework/Application/Commands.h>
 
-namespace rocks {
-class MaterialCookCatalog;
-class NamePool;
-} // namespace rocks
-
-namespace rocks::nodegraph {
-class NodeTypeRegistry;
-} // namespace rocks::nodegraph
-
 namespace rocks::editor {
 
 class AssetKindRegistry;
 class EditorNotifications;
 class GraphEditing;
-class GraphVisualRegistry;
 class MaterialEditorWindow;
 class MenuFillContext;
 class ShellExtensions;
 class ShellHostProfile;
 struct PanelSelfCheckContext;
-
-// 편집기 catalog의 deleter다(allocator에 직접 할당한다 — 그래프 세션을 닫지 못하면 Release로
-// 소유를 놓아 등록부를 남길 수 있게, Docs/Design/MaterialEditor 5.8절 ME1c 세부 8).
-struct MaterialEditorCatalogDeleter {
-    Allocator* allocator = nullptr;
-
-    void operator()(MaterialCookCatalog* catalog) const noexcept;
-};
 
 // 머티리얼 편집기 모듈의 셸 등록이다(Docs/Design/MaterialEditor 5.8절 ME1c1·ME1c2): 명령 셋
 // Strata.MaterialEditor(Home·연결선 Curve·Line — 부모 GraphEditor 셋), 편집기 툴바 묶음
@@ -97,11 +80,12 @@ public:
 
     // 셸의 그래프 편집 기반이다. 셸에 에셋 편집이 없거나 등록 전이면 null이다.
     GraphEditing* Graphs() const noexcept;
-    // 편집기 창과 같은 노드 종류 등록부다. 없으면 만든다. 오류: 셸 에셋 세션이 없음 NotReady,
-    // catalog를 만드는 오류.
+    // 편집기 창과 같은 노드 종류 등록부다. 없으면 만든다. 노드 등록이 바뀌면 다른 등록부로 바뀔 수
+    // 있으니(MaterialEditorCatalog) 쥐어 두지 않고 쓸 때마다 부른다. 오류: 셸 에셋 세션이 없음
+    // NotReady, catalog를 만드는 오류.
     Result<nodegraph::NodeTypeRegistry*> NodeTypes() noexcept;
 
-    // 편집기 노드 catalog다(첫 창을 열기 전이면 null — 시험).
+    // 편집기 노드 catalog다(첫 창을 열기 전이거나 노드 등록이 바뀌어 놓았으면 null — 시험).
     const MaterialCookCatalog* Catalog() const noexcept {
         return catalog_.Get();
     }
@@ -137,9 +121,12 @@ private:
     // 문맥의 viewport가 이 등록이 만든 창의 것이면 도형 콤보를 채운다(다른 편집기면 빈 묶음).
     Result<void> FillPreviewToolBar(ui::ToolBarBuilder& bar,
                                     const MenuFillContext& context) noexcept;
-    // 첫 창이나 첫 만들기에서 편집기 catalog를 만든다(names는 에셋 Registry의 Name pool — 그래프
-    // 세션 Open이 같은 pool을 요구한다). 오류: names null NotReady, catalog·색 테이블의 오류.
-    Result<void> EnsureCatalog(NamePool* names) noexcept;
+    // 만든 창 내용이 하나라도 살아 있는가다(catalog를 바꿀 수 있는지 — MaterialEditorCatalogUsers).
+    static bool AnyWindow(void* context) noexcept;
+    // 셸 그래프 편집 기반이 살아 있으면 registry의 그래프 세션을 닫는다. 셸이 끝났으면 세션은 이미
+    // 없다(5.8절 ME1c 세부 8).
+    static Result<usize> CloseSessions(void* context,
+                                       const nodegraph::NodeTypeRegistry& registry) noexcept;
 
     Allocator& allocator_;
     // Register가 받은 셸 재료다(Release까지).
@@ -154,14 +141,12 @@ private:
     SharedPtr<ui::CommandSet> commandSet_;
     // 키로 노드를 만드는 셋이다(9.2절 MEN4 — 수명은 commandSet_과 같다).
     SharedPtr<ui::CommandSet> nodeCommandSet_;
-    // 편집기 catalog는 등록 토큰보다 먼저 선언된다(토큰을 먼저 놓아 창 내용이 catalog를 놓은 뒤
-    // 부서진다).
-    UniquePtr<MaterialCookCatalog, MaterialEditorCatalogDeleter> catalog_;
-    // 머티리얼 그래프 시각 등록 테이블이다(catalog와 같이 만든다 — ME1c2b 세부 5). 캔버스가 공유
-    // 소유로 쥔다.
-    SharedPtr<const GraphVisualRegistry> visuals_;
-    // 만든 창 내용이다(self-test 검사가 창 내용으로 찾는다 — 놓인 창은 다음 Make가 치운다).
+    // 만든 창 내용이다(self-test 검사가 창 내용으로 찾고, catalog가 열린 창이 있는지 묻는다 — 놓인
+    // 창은 다음 Make가 치운다). catalog_보다 먼저 선언한다(catalog_의 알림이 읽는다).
     Array<WeakPtr<MaterialEditorWindow>> windows_;
+    // 편집기 catalog와 그래프 색 테이블이다. 등록 토큰보다 먼저 선언된다(토큰을 먼저 놓아 창 내용이
+    // catalog를 놓은 뒤 부서진다).
+    MaterialEditorCatalog catalog_;
     AssetKindToken kind_;
     ShellExtensionToken editor_;
     ShellExtensionToken preSave_;

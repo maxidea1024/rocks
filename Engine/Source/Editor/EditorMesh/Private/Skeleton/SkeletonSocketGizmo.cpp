@@ -221,7 +221,7 @@ void SkeletonSocketGizmo::OnAssetsRead() noexcept {
 
 // ---- 끌기 ----
 
-bool SkeletonSocketGizmo::OnLeftDown(const EditorViewportPointer& pointer) noexcept {
+bool SkeletonSocketGizmo::OnPress(const EditorViewportPointer& pointer) noexcept {
     if (drag_.IsActive() || !CanGrab()) {
         return false;
     }
@@ -288,13 +288,13 @@ void SkeletonSocketGizmo::Step(const Vec2d& pixel) noexcept {
     Redraw();
 }
 
-void SkeletonSocketGizmo::OnLeftDrag(const EditorViewportPointer& pointer) noexcept {
+void SkeletonSocketGizmo::OnDrag(const EditorViewportPointer& pointer) noexcept {
     if (drag_.IsActive()) {
         Step(pointer.pixel);
     }
 }
 
-void SkeletonSocketGizmo::OnLeftUp(const EditorViewportPointer& pointer) noexcept {
+void SkeletonSocketGizmo::OnRelease(const EditorViewportPointer& pointer) noexcept {
     if (!drag_.IsActive()) {
         return;
     }
@@ -304,7 +304,7 @@ void SkeletonSocketGizmo::OnLeftUp(const EditorViewportPointer& pointer) noexcep
     UpdateHover(pointer);
 }
 
-void SkeletonSocketGizmo::OnLeftLost() noexcept {
+void SkeletonSocketGizmo::OnPressLost() noexcept {
     FinishDrag(true);
     OnTargetChanged();
 }

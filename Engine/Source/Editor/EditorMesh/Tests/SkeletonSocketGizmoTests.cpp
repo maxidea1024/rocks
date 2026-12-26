@@ -94,7 +94,7 @@ struct GizmoBench : ViewBench {
         grabbed = HandlePoint(x, y, units);
         EditorViewportPointer pointer = At(grabbed);
         pointer.modifiers.alt = alt;
-        return Tool().OnLeftDown(pointer);
+        return Tool().OnPress(pointer);
     }
 
     bool GrabX(bool alt = false) noexcept {
@@ -103,11 +103,11 @@ struct GizmoBench : ViewBench {
 
     // 잡은 자리에서 offset만큼 떨어진 곳으로 끈다.
     void Drag(const Vec3d& offset) noexcept {
-        Tool().OnLeftDrag(At(grabbed + offset));
+        Tool().OnDrag(At(grabbed + offset));
     }
 
     void Drop(const Vec3d& offset) noexcept {
-        Tool().OnLeftUp(At(grabbed + offset));
+        Tool().OnRelease(At(grabbed + offset));
     }
 
     // 그 에셋의 소켓 name을 fn(소켓)으로 본다. 없으면 거짓이다.
@@ -389,7 +389,7 @@ TEST(SkeletonSocketGizmo_Ends) {
         if (released) {
             bench.Tool().Release();
         } else {
-            bench.Tool().OnLeftLost();
+            bench.Tool().OnPressLost();
         }
 
         CHECK(!bench.Tool().Gizmo().IsDragging() && bench.Recorded("Translate Socket") &&
@@ -430,7 +430,7 @@ TEST(SkeletonSocketGizmo_SharesInputWithPaint) {
     CHECK(paint.downs == 1u);
     const input::InputEvent press = input::InputEvent::KeyDown(input::Key::Delete);
     const ui::KeyEvent remove{.input = press, .chord = {.key = input::Key::Delete}};
-    CHECK(bench.Tool().OnKey(remove) &&
+    CHECK(bench.Tool().OnKeyEvent(remove) &&
           bench.assets.Find(bench.State(), OnMesh, "Grip") != editor::NoSkeletonItem);
     bench.Tool().OnOtherButtonDown(editor::EditorViewportButton::Right);
     paint.painting = true;
@@ -456,11 +456,11 @@ TEST(SkeletonSocketGizmo_NeedsDrawnMesh) {
     const Optional<SkeletonPoseKey> key = bench.pose.key;
     bench.pose.key = {};
     REQUIRE(bench.Draw());
-    CHECK(bench.out.IsEmpty() && !bench.Tool().OnLeftDown(bench.At(handle)));
+    CHECK(bench.out.IsEmpty() && !bench.Tool().OnPress(bench.At(handle)));
     bench.pose.key = key;
     REQUIRE(bench.Draw());
-    CHECK(bench.Tool().OnLeftDown(bench.At(handle)));
-    bench.Tool().OnLeftLost();
+    CHECK(bench.Tool().OnPress(bench.At(handle)));
+    bench.Tool().OnPressLost();
     CHECK(bench.Unchanged());
 }
 

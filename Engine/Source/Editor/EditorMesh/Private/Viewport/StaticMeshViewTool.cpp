@@ -959,7 +959,7 @@ bool StaticMeshViewTool::Focus() noexcept {
     return true;
 }
 
-bool StaticMeshViewTool::OnKey(const ui::KeyEvent& key) noexcept {
+bool StaticMeshViewTool::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     if (gizmo_.IsDragging() && key.input.type == input::InputEventType::KeyDown) {
         // Delete나 실행 취소가 끌기에 섞이지 않게 삼킨다.
         return true;

@@ -2,13 +2,16 @@
 #include <EditorFramework/Shell/ShellExtensions.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/Commands.h>
 
 namespace rocks::editor {
 
 ShellExtensions::ShellExtensions(Allocator& allocator) noexcept
     : allocator_(allocator), entries_(allocator), pages_(allocator), galleryListeners_(allocator),
-      drawerHosts_(allocator), editors_(allocator), preSaveHooks_(allocator), preSaves_(allocator),
-      thumbnails_(allocator), frames_(allocator), tryouts_(allocator) {
+      drawerHosts_(allocator), editors_(allocator), windowCommands_(allocator),
+      detaching_(allocator), preSaveHooks_(allocator), preSaves_(allocator), thumbnails_(allocator),
+      frames_(allocator), tryouts_(allocator) {
 }
 
 ShellExtensions::~ShellExtensions() noexcept {
@@ -17,17 +20,18 @@ ShellExtensions::~ShellExtensions() noexcept {
                              (pathPickerHandle_ != 0 ? 1u : 0u) +
                              (referenceViewerHandle_ != 0 ? 1u : 0u);
     if (!entries_.IsEmpty() || !pages_.IsEmpty() || factories != 0 || !preSaves_.IsEmpty() ||
-        !editors_.IsEmpty() || !thumbnails_.IsEmpty() || stageHandle_ != 0 || !frames_.IsEmpty() ||
-        !tryouts_.IsEmpty()) {
-        Log::Error(LogEditorFramework,
-                   "The shell extension registry is destroyed with {Count} panel extension(s), "
-                   "{Pages} gallery page(s), {Factories} asset details, picker, path picker or "
-                   "reference viewer factories, {Editors} asset editor(s), {PreSaves} pre-save "
-                   "hook(s), {Thumbnails} asset thumbnail(s), {Frames} frame extension(s) and "
-                   "{Tryouts} Tryout extension(s) still registered",
-                   entries_.Size(), pages_.Size(), factories, editors_.Size(), preSaves_.Size(),
-                   thumbnails_.Size() + (stageHandle_ != 0 ? 1 : 0), frames_.Size(),
-                   tryouts_.Size());
+        !editors_.IsEmpty() || !windowCommands_.IsEmpty() || !thumbnails_.IsEmpty() ||
+        stageHandle_ != 0 || !frames_.IsEmpty() || !tryouts_.IsEmpty()) {
+        Log::Error(
+            LogEditorFramework,
+            "The shell extension registry is destroyed with {Count} panel extension(s), "
+            "{Pages} gallery page(s), {Factories} asset details, picker, path picker or "
+            "reference viewer factories, {Editors} asset editor(s), {Commands} window command "
+            "list(s), {PreSaves} pre-save hook(s), {Thumbnails} asset thumbnail(s), {Frames} "
+            "frame extension(s) and {Tryouts} Tryout extension(s) still registered",
+            entries_.Size(), pages_.Size(), factories, editors_.Size(), windowCommands_.Size(),
+            preSaves_.Size(), thumbnails_.Size() + (stageHandle_ != 0 ? 1 : 0), frames_.Size(),
+            tryouts_.Size());
     }
 
     // 남은 hook 등록을 표보다 먼저 놓는다(테이블 소멸자는 남은 등록을 Fatal로 막는다). 원소마다
@@ -80,6 +84,97 @@ Result<void> ShellExtensions::ClosePanel(StringView id) noexcept {
     }
 
     return panels_->Close(id);
+}
+
+Result<void> ShellExtensions::SetPanelTitle(StringView id, Text&& title) noexcept {
+    if (panels_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return panels_->SetTitle(id, Move(title));
+}
+
+const PanelServices* ShellExtensions::Services() const noexcept {
+    return panels_ != nullptr ? &panels_->Services() : nullptr;
+}
+
+void ShellExtensions::CloseTransientPanels() noexcept {
+    if (panels_ == nullptr) {
+        return;
+    }
+
+    // 번호로 돈다 — 닫히는 내용(모듈 코드)이 목록을 바꿔도 된다.
+    for (usize at = 0; at < entries_.Size(); ++at) {
+        const PanelExtension& extension = entries_[at]->extension;
+        if (!extension.transient || !entries_[at]->published ||
+            !panels_->IsOpen(extension.panel.id)) {
+            continue;
+        }
+
+        if (auto closed = panels_->Close(extension.panel.id); !closed) {
+            Log::Warning(LogEditorFramework,
+                         "Panel extension '{Panel}' could not be closed ({Error})",
+                         extension.panel.id, ErrorCodeName(closed.Error()));
+        }
+    }
+}
+
+Result<ShellExtensionToken>
+ShellExtensions::RegisterWindowCommands(SharedPtr<ui::CommandList> commands,
+                                        ModuleLease lease) noexcept {
+    if (!commands) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const WindowCommandsEntry& entry : windowCommands_) {
+        if (entry.commands.Get() == commands.Get()) {
+            return Result<ShellExtensionToken>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    if (auto reserved = windowCommands_.TryEnsureCapacity(windowCommands_.Size() + 1); !reserved) {
+        return Result<ShellExtensionToken>::Failure(reserved.Error());
+    }
+
+    if (commandWindow_ != nullptr) {
+        if (auto added = commandWindow_->AddWindowCommands(commands); !added) {
+            return Result<ShellExtensionToken>::Failure(added.Error());
+        }
+    }
+
+    const uint64 handle = nextHandle_++;
+    // 위에서 확보했으므로 실패하지 않는다.
+    (void)windowCommands_.TryPushBack({handle, Move(lease), Move(commands)});
+    return Result<ShellExtensionToken>::Success(ShellExtensionToken(*this, handle));
+}
+
+void ShellExtensions::AttachWindowCommands(ui::Application& app) noexcept {
+    commandWindow_ = &app;
+    for (const WindowCommandsEntry& entry : windowCommands_) {
+        if (auto added = app.AddWindowCommands(entry.commands); !added) {
+            Log::Error(LogEditorFramework,
+                       "An extension's window commands could not be attached ({Error}); their "
+                       "shortcuts do not work",
+                       ErrorCodeName(added.Error()));
+        }
+    }
+}
+
+bool ShellExtensions::ReleaseWindowCommands(uint64 handle) noexcept {
+    for (usize at = 0; at < windowCommands_.Size(); ++at) {
+        if (windowCommands_[at].handle != handle) {
+            continue;
+        }
+
+        if (commandWindow_ != nullptr) {
+            commandWindow_->RemoveWindowCommands(*windowCommands_[at].commands);
+        }
+
+        (void)windowCommands_.TryRemoveAt(at);
+        return true;
+    }
+
+    return false;
 }
 
 Result<void> ShellExtensions::RequestRestart() noexcept {
@@ -398,6 +493,7 @@ bool ShellExtensions::InPendingPlacementCycle(const Entry& entry) const noexcept
 }
 
 void ShellExtensions::Detach() noexcept {
+    detaching_.Broadcast();
     // 프레임 확장이 셸 에셋 세션을 쓰는 일을 끝낸다(세션을 떼기 전, 등록 역순).
     for (usize left = panels_ != nullptr ? frames_.Size() : 0; left > 0; --left) {
         ShellFrameExtension& extension = frames_[left - 1].extension;
@@ -409,6 +505,14 @@ void ShellExtensions::Detach() noexcept {
     for (const UniquePtr<Entry>& entry : entries_) {
         RemoveDrawers(*entry);
         entry->published = false;
+    }
+
+    if (commandWindow_ != nullptr) {
+        for (const WindowCommandsEntry& entry : windowCommands_) {
+            commandWindow_->RemoveWindowCommands(*entry.commands);
+        }
+
+        commandWindow_ = nullptr;
     }
 
     panels_ = nullptr;
@@ -758,8 +862,8 @@ bool ShellExtensions::FrameExtensionsNeedFrames() const noexcept {
 }
 
 void ShellExtensions::Release(uint64 handle) noexcept {
-    if (handle != 0 &&
-        (ReleaseEditor(handle) || ReleaseThumbnail(handle) || ReleaseTryout(handle))) {
+    if (handle != 0 && (ReleaseEditor(handle) || ReleaseWindowCommands(handle) ||
+                        ReleaseThumbnail(handle) || ReleaseTryout(handle))) {
         return;
     }
 

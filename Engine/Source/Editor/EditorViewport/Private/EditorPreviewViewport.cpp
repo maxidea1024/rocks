@@ -645,7 +645,7 @@ void EditorPreviewViewport::SetTool(EditorPreviewViewportTool* tool) noexcept {
 
     if (toolPress_) {
         toolPress_ = false;
-        tool_->OnLeftLost();
+        tool_->OnPressLost();
     }
 
     tool_ = tool;
@@ -670,7 +670,7 @@ ui::KeyReply EditorPreviewViewport::OnKeyEvent(const ui::KeyEvent& key) noexcept
         return ui::KeyReply::Handled();
     }
 
-    if (tool_ != nullptr && (down || up) && tool_->OnKey(key)) {
+    if (tool_ != nullptr && (down || up) && tool_->OnKeyEvent(key)) {
         return ui::KeyReply::Handled();
     }
 
@@ -690,14 +690,26 @@ void EditorPreviewViewport::OnViewFocusLost() noexcept {
     }
 }
 
-bool EditorPreviewViewport::OnLeftDown(const EditorViewportPointer& pointer) noexcept {
-    if (scene_ == nullptr) {
+bool EditorPreviewViewport::OnKey(const EditorViewportKey& key) noexcept {
+    return tool_ != nullptr && tool_->OnKey(key);
+}
+
+bool EditorPreviewViewport::OnPress(const EditorViewportPointer& pointer) noexcept {
+    if (pointer.button != EditorViewportButton::Left || scene_ == nullptr) {
         return false;
     }
 
     if (!skyKeyDown_ && !lightKeyDown_) {
-        toolPress_ = tool_ != nullptr && tool_->OnLeftDown(pointer);
-        return toolPress_;
+        if (tool_ == nullptr) {
+            return false;
+        }
+
+        // 받는 동안 초점을 옮기면 그 자리에서 OnPressLost가 와 toolPress_를 끈다. 그래서 부르기
+        // 전에 켠다.
+        toolPress_ = true;
+        const bool taken = tool_->OnPress(pointer);
+        toolPress_ = toolPress_ && taken;
+        return taken;
     }
 
     drag_ = skyKeyDown_ ? RigDrag::Sky : RigDrag::Light;
@@ -705,12 +717,11 @@ bool EditorPreviewViewport::OnLeftDown(const EditorViewportPointer& pointer) noe
     return true;
 }
 
-void EditorPreviewViewport::OnLeftDrag(const EditorViewportPointer& pointer) noexcept {
+void EditorPreviewViewport::OnDrag(const EditorViewportPointer& pointer) noexcept {
     if (toolPress_) {
-        tool_->OnLeftDrag(pointer);
+        tool_->OnDrag(pointer);
         return;
     }
-
     if (scene_ == nullptr || drag_ == RigDrag::None) {
         return;
     }
@@ -731,19 +742,19 @@ void EditorPreviewViewport::OnLeftDrag(const EditorViewportPointer& pointer) noe
     view_->RequestRedraw();
 }
 
-void EditorPreviewViewport::OnLeftUp(const EditorViewportPointer& pointer) noexcept {
+void EditorPreviewViewport::OnRelease(const EditorViewportPointer& pointer) noexcept {
     drag_ = RigDrag::None;
     if (toolPress_) {
         toolPress_ = false;
-        tool_->OnLeftUp(pointer);
+        tool_->OnRelease(pointer);
     }
 }
 
-void EditorPreviewViewport::OnLeftLost() noexcept {
+void EditorPreviewViewport::OnPressLost() noexcept {
     drag_ = RigDrag::None;
     if (toolPress_) {
         toolPress_ = false;
-        tool_->OnLeftLost();
+        tool_->OnPressLost();
     }
 }
 
@@ -757,6 +768,11 @@ void EditorPreviewViewport::OnHover(const Optional<EditorViewportPointer>& point
     if (tool_ != nullptr) {
         tool_->OnHover(pointer);
     }
+}
+
+Optional<input::MouseCursor>
+EditorPreviewViewport::Cursor(const EditorViewportPointer& pointer) const noexcept {
+    return tool_ != nullptr ? tool_->Cursor(pointer) : Optional<input::MouseCursor>();
 }
 
 void EditorPreviewViewport::OnClick(const EditorViewportClick& click) noexcept {

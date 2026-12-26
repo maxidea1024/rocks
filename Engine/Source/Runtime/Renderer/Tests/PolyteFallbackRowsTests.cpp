@@ -4,6 +4,7 @@
 
 #include <Renderer/PolyteRowSource.h>
 #include <Renderer/RenderLightmapAtlasTable.h>
+#include <Shared/GpuSceneLayout.h>
 #include <TestSupport/Test.h>
 
 // 보통 메시로 그린 까닭의 시험이다(Docs/Design/Polyte 6.5.2절).
