@@ -798,6 +798,11 @@ Result<void> NetClientReplication::ReadStructure(NetBitReader& reader, uint32 ba
 // 부분을 받은 구성과 같게 만든다. 실패하면 바뀌지 않는다.
 Result<void> NetClientReplication::ApplyStructure(NetBitReader& reader, uint32 index, Slot& slot,
                                                   const Structure& structure) noexcept {
+    // 딸린 것의 나머지는 이쪽이 따로 돌린다. 서버에서 자리를 뺀 것은 받는다.
+    if (slot.origin && slot.origin->Get().companion && !structure.added.IsEmpty()) {
+        return Corrupt(reader);
+    }
+
     for (uint32 part = 1; part < slot.baseParts; ++part) {
         // 한번 뺀 것은 돌아오지 않는다.
         if (!slot.parts[part].ref.IsValid() && !structure.removed.Test(part - 1)) {

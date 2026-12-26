@@ -88,6 +88,45 @@ TEST(NetLevel_NoRecordLeavesBeforeTheNumbersArrive) {
     CHECK(SpeedOf(rig, rig.Placed(serial, 0)) == 50);
 }
 
+// 번호가 가는 동안 부탁한 다시 보내기도 번호가 도착한 뒤에 간다.
+TEST(NetLevel_ResendsWaitForTheNumbers) {
+    ReplicationTypes types;
+    LevelRig rig(types);
+    ServerLevel& level = rig.Open(1);
+    const ObjectHandle writer = level.members[0].writer.Handle();
+    const Guid fields[] = {rig.server.FieldId(writer, "speed")};
+    REQUIRE(rig.server.replication.SetInitialOnlyFields(writer, fields));
+    const uint32 serial = rig.Load(1);
+    rig.Report();
+    CHECK(rig.HearReport());
+    rig.Speak();
+    REQUIRE(rig.RecordOf(rig.IdOf(1, 0)) == NetRecordState::Binding);
+    CHECK(rig.server.Get(level.members[0].writer).SetSpeed(50));
+    CHECK(rig.server.replication.ResendInitialFields(writer));
+    rig.Speak();
+    CHECK(rig.PassPackets() == 0);
+    rig.Exchange();
+    CHECK(rig.StateOf(serial) == NetClientLevelState::Bound);
+    CHECK(SpeedOf(rig, rig.Placed(serial, 0)) == 50);
+    CHECK(rig.server.replication.IsSettled(rig.connection));
+}
+
+// 레벨에 놓인 객체는 두 쪽이 이미 갖고 있으므로 출처를 받지 않는다.
+TEST(NetLevel_PlacedObjectsHaveNoOrigin) {
+    ReplicationTypes types;
+    LevelRig rig(types);
+    NetServerLevels& levels = rig.server.replication.Levels();
+    auto level = levels.TryAdd({.key = LevelRig::KeyOf(9), .name = "Nine", .memberCount = 1});
+    REQUIRE(level);
+    auto root = rig.server.Make<ReplicatedWriter>();
+    const NetObjectDesc desc{.root = root.Handle(), .origin = {.prefab = Guid{1, 2}}};
+    CHECK(levels.Register(level.Value(), 0, desc, rig.server.context).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(levels.AddLate(level.Value(), {.entity = Guid{3, 4}, .object = desc}, rig.server.context)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(levels.Register(level.Value(), 0, {.root = root.Handle()}, rig.server.context));
+}
+
 TEST(NetLevel_TheServerMayLoadLater) {
     ReplicationTypes types;
     LevelRig rig(types);

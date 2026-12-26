@@ -54,7 +54,7 @@ uint32 Connect(ServerSide& server) noexcept {
     return connection ? connection.Value() : 0;
 }
 
-// 에셋을 기다린 뒤에도 문법이 맞으면 null이 아니다.
+// write가 쓴, 토큰 뒤의 문법을 받아들이는지다.
 template <class Write>
 bool Reads(Write&& write) noexcept {
     uint8 bytes[256]{};
@@ -383,10 +383,13 @@ TEST(NetOrigin_IsShownInTheText) {
 
 // 손으로 쓴 생성 레코드다. 필드는 없다.
 struct Forged {
+    static constexpr uint32 NoPart = 0xffff'ffffu;
+
     const NetSchemaTable& table;
 
+    // added가 있으면 그 schema의 부분을 실행 중에 더한 것으로 싣는다.
     ErrorCode Send(ClientSide& client, uint8 generation, const NetObjectOrigin& origin,
-                   Span<const uint32> schemas) const noexcept {
+                   Span<const uint32> schemas, uint32 added = NoPart) const noexcept {
         uint8 body[512]{};
         NetPacketWriter packet(Span<uint8>(body), 16);
         NetBitWriter& bits = packet.BeginFrame(NetFrameKind::State);
@@ -409,10 +412,28 @@ struct Forged {
             bits.WriteBounded(schema, table.Count() - 1);
         }
 
-        bits.WriteBool(false);
-        for (const uint32 schema : schemas) {
+        const auto writeNoFields = [&](uint32 schema) noexcept {
             WriteFieldMask(bits, NetFieldMask{},
                            static_cast<uint32>(table.At(schema)->Schema().Fields().Size()));
+        };
+        bits.WriteBool(added != NoPart);
+        if (added != NoPart) {
+            if (schemas.Size() > 1) {
+                bits.WriteBool(false); // 뺀 기본 부분이 없다
+            }
+
+            bits.WriteBounded(1, NetMaxObjectParts - schemas.Size());
+            bits.WriteBits(7, NetPartSerialBits);
+            bits.WriteBounded(added, table.Count() - 1);
+            bits.WriteBool(false);
+        }
+
+        for (const uint32 schema : schemas) {
+            writeNoFields(schema);
+        }
+
+        if (added != NoPart) {
+            writeNoFields(added);
         }
 
         CHECK(packet.EndFrame());
@@ -630,7 +651,8 @@ TEST(NetOrigin_UnusablePrefabsAreReportedByTheHost) {
     };
     for (const Case& given :
          {Case{ErrorCode::NotFound, true, 0}, Case{ErrorCode::NotFound, false, 1},
-          Case{ErrorCode::TypeMismatch, true, 1}, Case{ErrorCode::InvalidArgument, true, 1}}) {
+          Case{ErrorCode::NotReady, false, 1}, Case{ErrorCode::TypeMismatch, true, 1},
+          Case{ErrorCode::InvalidArgument, true, 1}}) {
         ServerSide server(types);
         ClientSide client(types);
         const uint32 connection = Connect(server);
@@ -706,8 +728,11 @@ TEST(NetOrigin_EveryAllocationMayFail) {
         if (error != ErrorCode::None) {
             CHECK(error == ErrorCode::OutOfMemory);
             ++failures;
-            // 읽지 못한 패킷은 잃은 것이다. 비우고 처음부터 다시 받는다.
-            client.replication.Clear(client.context);
+            // 읽지 못한 패킷은 잃은 것이다. 비우고 처음부터 받아도, 그대로 다시 받아도 된다.
+            if (attempt % 2 == 0) {
+                client.replication.Clear(client.context);
+            }
+
             (void)Deliver(server, client, connection);
         }
 
@@ -721,6 +746,312 @@ TEST(NetOrigin_EveryAllocationMayFail) {
     }
 
     CHECK((failures >= 3 && !reached));
+}
+
+// 부모가 에셋을 읽은 시간은 자식의 기한에 넣지 않는다. 다 읽은 바로 그때 알리거나 놓지 않는다.
+TEST(NetOrigin_LoadingDoesNotUseUpTheTimeOfChildren) {
+    ReplicationTypes types;
+    // 읽은 뒤에도 부모를 만들지 못한다.
+    {
+        PlaceRig rig(types);
+        rig.client.host.loadingPrefab = House;
+        const uint32 parent = rig.Add(0, 1, Sound[1]);
+        const uint32 child = rig.Add(parent, 2);
+        CHECK(rig.Exchange() == ErrorCode::None);
+        LogCounter logs(types.allocator);
+        // 기한이 지나기 직전에 다 읽는다. 앞에서 한 번 새로 센 것과 겹치지 않는다.
+        CHECK((rig.Apply(1) == 2 && rig.Apply(PlaceRig::LimitMs * 2 - 1) == 2));
+        rig.client.host.loadingPrefab = Guid{};
+        rig.client.host.spawnError = ErrorCode::Busy;
+        CHECK((rig.Apply() == 2 && rig.Apply(PlaceRig::LimitMs - 1) == 2));
+        CHECK((logs.warnings == 0 && logs.errors == 0));
+        CHECK(rig.Apply(1) == 2);
+        CHECK((logs.warnings == 2 && logs.errors == 0)); // 부모와 자식의 까닭이 다르다
+        CHECK((rig.Apply(PlaceRig::LimitMs) == 2 && logs.warnings == 2));
+        rig.client.host.spawnError = ErrorCode::None;
+        CHECK((rig.Apply() == 0 && rig.IsPlaced(child)));
+    }
+
+    // 떼어 낼 자식이다. 읽은 부모가 이번에는 오지 않을 것을 기다린다.
+    for (const bool toldBefore : {false, true}) {
+        PlaceRig rig(types);
+        rig.client.host.loadingPrefab = House;
+        const uint32 missing = rig.Add();
+        rig.Pause(missing);
+        const uint32 parent = rig.Add(missing, 1, Sound[1]);
+        const uint32 child = rig.Add(parent, 2);
+        if (toldBefore) {
+            // 부모가 늦게 와서 자식은 이미 한 번 알렸다.
+            rig.Pause(parent);
+            CHECK(rig.Exchange() == ErrorCode::None);
+            CHECK((rig.Apply() == 1 && rig.Apply(PlaceRig::LimitMs) == 1));
+            CHECK(
+                rig.server.replication.SetFilter(rig.IdOf(parent), NetObjectFilter::Always, false));
+        }
+
+        CHECK(rig.Exchange() == ErrorCode::None);
+        rig.Stop(child);
+        rig.Settle();
+        for (uint32 round = 0; round < 4; ++round) {
+            CHECK(rig.Apply(PlaceRig::LimitMs) == 2);
+        }
+
+        rig.client.host.loadingPrefab = Guid{};
+        CHECK((rig.Apply() == 2 && rig.Apply(PlaceRig::LimitMs - 1) == 2));
+        CHECK((!rig.IsReleased(child) && !rig.IsFinished(child)));
+        CHECK(rig.Apply(1) == 1);
+        CHECK((rig.IsReleased(child) && rig.client.host.detached == 1));
+    }
+}
+
+// 부모의 에셋을 쓸 수 없었으면, 자식의 오류는 그때부터 5초 뒤에 한 번이다.
+TEST(NetOrigin_ChildrenOfUnusablePrefabsAreReportedOnce) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    rig.client.host.loadingPrefab = House;
+    const uint32 parent = rig.Add(0, 1, Sound[1]);
+    const uint32 child = rig.Add(parent, 2);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    LogCounter logs(types.allocator);
+    CHECK((rig.Apply() == 2 && rig.Apply(PlaceRig::LimitMs * 3) == 2));
+    rig.client.host.loadingPrefab = Guid{};
+    rig.client.host.spawnError = ErrorCode::NotFound;
+    CHECK((rig.Apply() == 1 && rig.Apply(PlaceRig::LimitMs - 1) == 1));
+    CHECK((logs.warnings == 0 && logs.errors == 0));
+    CHECK((rig.Apply(1) == 1 && rig.Apply(PlaceRig::LimitMs) == 1));
+    CHECK((logs.warnings == 0 && logs.errors == 1));
+    rig.client.host.spawnError = ErrorCode::None;
+    rig.Move(child, 0, 7);
+    CHECK((rig.Exchange() == ErrorCode::None && rig.Apply() == 0 && rig.IsPlaced(child)));
+}
+
+// 기다리는 동안 부모를 바꾸면 새 부모에게 바로 붙는다. 기다리는 것 자신의 부모가 바뀌어도 같다.
+TEST(NetOrigin_ParentsMayChangeWhileThePrefabLoads) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    rig.client.host.loadingPrefab = House;
+    const uint32 loading = rig.Add(0, 1, Sound[1]);
+    const uint32 other = rig.Add(0, 5);
+    const uint32 child = rig.Add(loading, 2);
+    CHECK((rig.Exchange() == ErrorCode::None && rig.Apply() == 2));
+    rig.Move(child, other, 3);
+    rig.Move(loading, child, 4);
+    CHECK((rig.Exchange() == ErrorCode::None && rig.Apply() == 1));
+    CHECK((rig.IsPlaced(other) && rig.IsPlaced(child) && !rig.IsLive(loading)));
+    rig.client.host.loadingPrefab = Guid{};
+    CHECK((rig.Apply() == 0 && rig.IsPlaced(loading)));
+}
+
+// 기다리는 동안 바뀐 것은 모두 만들 때 한꺼번에 적용한다.
+TEST(NetOrigin_ChangesWhileThePrefabLoadsAreKept) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    ClientSide client(types);
+    const uint32 connection = Connect(server);
+    auto root = server.Make<ReplicatedWriter>();
+    auto base = server.Make<ReplicatedWriter>();
+    auto first = server.Make<ReplicatedWriter>();
+    auto second = server.Make<ReplicatedWriter>();
+    const NetBasePart parts[] = {{.object = base.Handle()}};
+    client.host.loadingPrefab = House;
+    const NetObjectId id =
+        Register(server, {.root = root.Handle(), .subobjects = parts, .origin = Sound[1]});
+    const NetObjectId ids[] = {id};
+    const auto exchange = [&]() noexcept {
+        server.Pass();
+        (void)Deliver(server, client, connection);
+    };
+    exchange();
+
+    // 소유와 조종이 바뀐다.
+    REQUIRE(server.replication.SetOwner(id, connection));
+    REQUIRE(server.replication.SetController(id, connection));
+    exchange();
+    // 부분을 더하고, 더한 것과 기본 부분을 뺀다.
+    REQUIRE(server.replication.AddSubobject(id, first.Handle(), server.context));
+    exchange();
+    REQUIRE(server.replication.RemoveSubobject(first.Handle()));
+    REQUIRE(server.replication.AddSubobject(id, second.Handle(), server.context));
+    REQUIRE(server.Get(second).SetSpeed(9));
+    REQUIRE(server.replication.RemoveSubobject(base.Handle()));
+    exchange();
+    CHECK((client.host.spawned == 0 && client.host.subobjectsMade == 0));
+    CHECK(client.host.roleChanges == 0);
+    client.host.loadingPrefab = Guid{};
+    CHECK(client.replication.ApplyPending(client.context, 1) == 0);
+    // 처음부터 그 역할이다. 바뀌었다고 알리지 않는다.
+    CHECK((client.host.spawned == 1 && client.host.lastOwned));
+    CHECK((client.host.lastRole == NetRole::Controlling && client.host.roleChanges == 0));
+    CHECK((client.host.subobjectsMade == 1 && client.Get<ReplicatedWriter>(id, 2)->speed == 9));
+    CHECK(client.Get<ReplicatedWriter>(id, 1) == nullptr);
+    CHECK(HasConverged(server, client, connection, ids));
+
+    // 범위를 나갔다 돌아온다. 나간 것은 만들지 않고, 돌아온 것은 다시 기다린다.
+    for (const bool keep : {false, true}) {
+        REQUIRE(server.replication.SetFilter(id, NetObjectFilter::Always, keep));
+        const uint32 other = Connect(server);
+        ClientSide late(types);
+        late.host.loadingPrefab = House;
+        REQUIRE(server.replication.SetOwner(id, other));
+        server.Pass();
+        (void)Deliver(server, late, other);
+        CHECK((late.replication.ObjectCount() == 1 && late.host.spawned == 0));
+        REQUIRE(server.replication.SetFilter(id, NetObjectFilter::OwnerOnly, keep));
+        REQUIRE(server.replication.SetOwner(id, 0));
+        server.Pass();
+        (void)Deliver(server, late, other);
+        CHECK(late.replication.ObjectCount() == (keep ? 1u : 0u));
+        CHECK(late.replication.ApplyPending(late.context, 1) == (keep ? 1u : 0u));
+        REQUIRE(server.Get(second).SetSpeed(keep ? 11 : 10));
+        server.Pass();
+        REQUIRE(server.replication.SetOwner(id, other));
+        (void)Deliver(server, late, other);
+        CHECK((late.replication.ObjectCount() == 1 && late.host.spawned == 0));
+        late.host.loadingPrefab = Guid{};
+        CHECK(late.replication.ApplyPending(late.context, 2) == 0);
+        REQUIRE(late.Get<ReplicatedWriter>(id, 2) != nullptr);
+        CHECK(late.Get<ReplicatedWriter>(id, 2)->speed == (keep ? 11 : 10));
+        CHECK((late.host.spawned == 1 && late.host.destroyed == 0));
+        CHECK(HasConverged(server, late, other, ids));
+        server.replication.RemoveConnection(other);
+    }
+}
+
+// 한 패킷에 들어가지 않는 생성은 메시지로 간다. 출처도 함께 간다.
+TEST(NetOrigin_LargeCreationsCarryTheOrigin) {
+    ReplicationTypes types;
+    for (const bool loading : {false, true}) {
+        ServerSide server(types);
+        ClientSide client(types);
+        const uint32 connection = Connect(server);
+        auto root = server.Make<ReplicatedInventory>();
+        for (int32 value = 0; value < 900; ++value) {
+            REQUIRE(server.Get(root).order.TryPushBack(value));
+        }
+
+        client.host.loadingPrefab = loading ? House : Guid{};
+        const NetObjectId id = Register(server, {.root = root.Handle(), .origin = Sound[5]});
+        const NetObjectId ids[] = {id};
+        server.Pass();
+        (void)Deliver(server, client, connection, NetMaxBodyBytes);
+        CHECK(server.stats.Total(StatReplLargeRecords) == 1);
+        CHECK(client.host.spawned == (loading ? 0u : 1u));
+        CHECK(client.replication.OriginOf(id) == Sound[5]);
+        client.host.loadingPrefab = Guid{};
+        CHECK(client.replication.ApplyPending(client.context, 1) == 0);
+        REQUIRE(client.host.lastOrigin);
+        CHECK(client.host.lastOrigin->Get() == Sound[5]);
+        CHECK(HasConverged(server, client, connection, ids));
+    }
+}
+
+// 딸린 것에는 부분을 더할 수 없다. 자리가 먼저 없어지는 것은 된다.
+TEST(NetOrigin_CompanionsTakeNoParts) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    ClientSide client(types);
+    const uint32 connection = Connect(server);
+    auto root = server.Make<ReplicatedWriter>();
+    auto place = server.Make<ReplicatedWriter>();
+    auto more = server.Make<ReplicatedWriter>();
+    const NetBasePart parts[] = {{.object = place.Handle()}};
+    const NetObjectId id =
+        Register(server, {.root = root.Handle(), .subobjects = parts, .origin = Sound[2]});
+    const NetObjectId ids[] = {id};
+    CHECK(server.replication.AddSubobject(id, more.Handle(), server.context).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(server.replication.Parts(id).Size() == 2);
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    REQUIRE(server.replication.RemoveSubobject(place.Handle()));
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    CHECK((client.host.subobjectsDestroyed == 1 && client.host.destroyed == 0));
+    CHECK(HasConverged(server, client, connection, ids));
+
+    // 받는 쪽도 더한 부분이 실린 레코드를 거절한다.
+    const uint32 writer = types.table.Find(TypeIdOf<ReplicatedWriter>());
+    const uint32 schemas[] = {writer, types.table.Find(TypeIdOf<ReplicatedPlace>())};
+    const Forged forged{types.table};
+    for (const bool companion : {false, true}) {
+        for (const bool update : {false, true}) {
+            ClientSide other(types, {.placementType = TypeIdOf<ReplicatedPlace>()});
+            other.host.spawnError = ErrorCode::Busy;
+            NetObjectOrigin origin = Sound[1];
+            origin.companion = companion;
+            if (update) {
+                CHECK(forged.Send(other, 0, origin, schemas) == ErrorCode::None);
+            }
+
+            // 갱신이 아니라 다시 온 생성이어도 부분의 목록은 같은 곳에서 읽는다.
+            const ErrorCode error = forged.Send(other, 0, origin, schemas, writer);
+            CHECK(error == (companion ? ErrorCode::CorruptData : ErrorCode::None));
+            CHECK(other.replication.PartCount(NetObjectId(5, 0)) ==
+                  (companion ? (update ? 2u : 0u) : 3u));
+        }
+    }
+}
+
+// 출처가 없으면 읽을 에셋이 없다. 기다리지 않고 버린다.
+TEST(NetOrigin_NotReadyWithoutAPrefabIsAnError) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    ClientSide client(types);
+    const uint32 connection = Connect(server);
+    auto root = server.Make<ReplicatedWriter>();
+    client.host.spawnError = ErrorCode::NotReady;
+    LogCounter logs(types.allocator);
+    const NetObjectId id = Register(server, {.root = root.Handle()});
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    CHECK((logs.errors == 1 && client.host.spawnCalls == 1));
+    CHECK(client.replication.ApplyPending(client.context, 1) == 0);
+    CHECK((client.stats.Value(StatReplAssetWaiting) == 0 && client.host.spawnCalls == 1));
+    SystemAllocator allocator;
+    StringBuilder<2048> text(allocator);
+    REQUIRE(client.replication.DescribeObject(id, {}, text));
+    CHECK(text.View().Contains("started here (NotReady)", StringComparison::CaseSensitive));
+}
+
+// 남길 객체를 만들지 못한 채 비우면 알린다. 위반으로 멈춘 뒤에 비워도 같다.
+TEST(NetOrigin_ClearingReportsWhatWasNotKept) {
+    ReplicationTypes types;
+    enum class State {
+        Loading,
+        Discarded,
+        Unstarted
+    };
+    for (const bool violated : {false, true}) {
+        for (const State state : {State::Loading, State::Discarded, State::Unstarted}) {
+            PlaceRig rig(types);
+            const uint32 missing = rig.Add();
+            rig.Pause(missing);
+            rig.client.host.loadingPrefab = state == State::Loading ? House : Guid{};
+            rig.client.host.spawnError =
+                state == State::Discarded ? ErrorCode::NotFound : ErrorCode::None;
+            const uint32 label = rig.Add(state == State::Unstarted ? missing : 0, 3, Sound[1]);
+            CHECK(rig.Exchange() == ErrorCode::None);
+            rig.Stop(label, false);
+            TestPacket last;
+            rig.Write(last);
+            CHECK(rig.Read(last) == ErrorCode::None);
+            if (violated) {
+                // 딸린 것인데 부분이 하나다.
+                NetObjectOrigin origin = Sound[1];
+                origin.companion = true;
+                const uint32 one[] = {types.table.Find(TypeIdOf<ReplicatedWriter>())};
+                CHECK(Forged{types.table}.Send(rig.client, 0, origin, one) ==
+                      ErrorCode::CorruptData);
+            }
+
+            LogCounter logs(types.allocator);
+            rig.client.replication.Clear(rig.client.context);
+            const bool counted = state != State::Discarded;
+            CHECK(logs.errors + logs.warnings == (counted ? 1u : 0u));
+            CHECK(rig.client.stats.Total(StatReplDetachedUnfinished) == (counted ? 1.0 : 0.0));
+            CHECK((rig.client.replication.ObjectCount() == 0 && !rig.IsLive(label)));
+        }
+    }
 }
 
 } // namespace net_origin_tests_file

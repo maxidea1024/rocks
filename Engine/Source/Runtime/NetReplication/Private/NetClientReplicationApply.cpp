@@ -167,8 +167,14 @@ void NetClientReplication::SpawnObject(uint32 index, Slot& slot,
                                                 .role = RoleFor(slot.controlling),
                                                 .origin = OriginOf(slot.origin)},
                                 made);
-    slot.waitingAsset = !spawned && spawned.Error() == ErrorCode::NotReady;
-    if (slot.waitingAsset) {
+    // 출처가 없으면 읽을 에셋도 없다. 기다리면 아무 말 없이 끝나지 않는다.
+    const bool loading = !spawned && spawned.Error() == ErrorCode::NotReady && slot.origin;
+    if (loading && !slot.waitingAsset) {
+        NoteStep("waiting", id, WholeObject, "its prefab is loading");
+    }
+
+    slot.waitingAsset = loading;
+    if (loading) {
         return; // 에셋을 다 읽을 때까지 수신 단계마다 다시 한다
     }
 
@@ -189,14 +195,10 @@ void NetClientReplication::SpawnObject(uint32 index, Slot& slot,
     }
 
     if (!spawned) {
-        // 쓸 수 없는 에셋은 host가 에셋마다 한 번 알렸다. 발사체마다 알리지 않는다.
-        if (!slot.origin || spawned.Error() != ErrorCode::NotFound) {
-            Log::Error(LogNetRepl, "Could not create object {Index} of {Type}: {Error}", index,
-                       type.Schema().Name(), ErrorCodeName(spawned.Error()));
-        }
-
+        ReportNotCreated(index, slot, spawned.Error());
         typeMismatch_ = typeMismatch_ || spawned.Error() == ErrorCode::TypeMismatch;
         slot.discarded = true;
+        slot.discardError = spawned.Error();
         ++progress_;
         NoteStep("gave up", id, WholeObject, type.Schema().Name());
         return;
@@ -224,6 +226,31 @@ void NetClientReplication::SpawnObject(uint32 index, Slot& slot,
     }
 
     CountApplied(context, StatReplCreated);
+}
+
+void NetClientReplication::ReportNotCreated(uint32 index, const Slot& slot,
+                                            ErrorCode error) const noexcept {
+    const StringView type = store_.Type(slot.parts[0].ref)->Schema().Name();
+    if (!slot.origin) {
+        Log::Error(LogNetRepl, "Could not create object {Index} of {Type}: {Error}", index, type,
+                   ErrorCodeName(error));
+        return;
+    }
+
+    // 쓸 수 없는 에셋은 host가 에셋마다 한 번 알렸다. 발사체마다 오류로 알리지 않는다.
+    const NetObjectOrigin& origin = slot.origin->Get();
+    if (error == ErrorCode::NotFound) {
+        Log::Debug(LogNetRepl,
+                   "Object {Index} of {Type} is not created, because prefab {Prefab} cannot be "
+                   "used (root {Root})",
+                   index, type, origin.prefab, origin.root);
+        return;
+    }
+
+    Log::Error(LogNetRepl,
+               "Could not create object {Index} of {Type} from prefab {Prefab} (layout {Layout}, "
+               "root {Root}): {Error}",
+               index, type, origin.prefab, origin.layout, origin.root, ErrorCodeName(error));
 }
 
 // 실행 중에 더한 subobject를 만든다.
@@ -540,6 +567,7 @@ bool NetClientReplication::FinishRoot(uint32 index, Slot& slot,
                    index, type.Schema().Name(), ErrorCodeName(done.Error()));
         NoteStep("gave up", NetObjectId(index, slot.generation));
         DiscardObject(index, slot);
+        slot.discardError = done.Error();
         return true;
     }
 
@@ -783,6 +811,15 @@ void NetClientReplication::ReportUnfinished(uint32 index, const Slot& slot,
         return;
     }
 
+    if (!slot.finished) {
+        Log::Error(
+            LogNetRepl,
+            "Object {Index} of {Type} should have been kept, but it was not started when the "
+            "connection was reset after an error",
+            index, root.Name());
+        return;
+    }
+
     uint32 unmade = 0;
     uint32 unstarted = 0;
     uint32 unwritten = 0;
@@ -836,7 +873,12 @@ void NetClientReplication::ReleaseUnapplied(const NetValueContext& context) noex
         const uint32 index = queue_[entry];
         Slot& slot = *FindSlot(index);
         if (!slot.detaching || !slot.finished) {
-            ++entry; // 끝내지 않은 것은 부르는 쪽이 없앤다
+            // 끝내지 않은 것은 부르는 쪽이 없앤다. 버린 것은 버릴 때 알렸다.
+            if (slot.detaching && !slot.discarded) {
+                ReportUnfinished(index, slot, context);
+            }
+
+            ++entry;
             continue;
         }
 

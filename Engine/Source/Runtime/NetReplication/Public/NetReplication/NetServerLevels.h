@@ -107,8 +107,8 @@ public:
     TryAdd(const NetServerLevelDesc& desc) noexcept;
 
     // 구성원 하나의 복제를 시작한다. 실패하면 그 구성원만 등록되지 않은 채 남으므로 다시 불러도
-    // 된다. 오류: 옛 번호, 없는 구성원, 이미 등록했거나 끝난 구성원이면 InvalidArgument, 그 밖은
-    // NetServerReplication::Register와 같다.
+    // 된다. 오류: 옛 번호, 없는 구성원, 이미 등록했거나 끝난 구성원, origin이 있는 객체면
+    // InvalidArgument, 그 밖은 NetServerReplication::Register와 같다.
     ROCKS_NETREPLICATION_API Result<void> Register(NetServerLevelId level, uint32 member,
                                                    const NetObjectDesc& desc,
                                                    const NetValueContext& context) noexcept;

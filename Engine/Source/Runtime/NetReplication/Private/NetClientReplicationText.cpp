@@ -177,8 +177,9 @@ Result<void> NetClientReplication::DescribeObject(NetObjectId id,
                      YesNo(slot.spawned), YesNo(slot.finished));
     AppendOrigin(out, OriginOf(slot.origin));
     if (slot.discarded) {
-        out.Append("  discarded: it could not be created or started here; later values are only "
-                   "kept in the state\n");
+        out.AppendFormat("  discarded: it could not be created or started here ({}); later values "
+                         "are only kept in the state\n",
+                         ErrorCodeName(slot.discardError));
     }
 
     if (slot.detaching) {

@@ -487,6 +487,188 @@ TEST(NetReplication_InitialOnlyFieldsFollowTheirPart) {
     CHECK(client.Get<ReplicatedWriter>(next.id)->speed == 6);
 }
 
+// 생성이 도착했는지 아직 모르는 채 부탁해도 마지막 값이 간다.
+TEST(NetReplication_ResendsFollowAnUnansweredCreation) {
+    ReplicationTypes types;
+    for (const bool firstLost : {false, true}) {
+        for (const bool secondLost : {false, true}) {
+            ServerSide server(types);
+            ClientSide client(types);
+            const uint32 connection = Connect(server);
+            Subject subject(server);
+            REQUIRE(subject.Close());
+            server.Pass();
+            TestPacket packets[2];
+            const bool lost[] = {firstLost, secondLost};
+            WritePacket(server, connection, packets[0]);
+            REQUIRE(packets[0].itemCount == 1);
+            REQUIRE(subject.Get().SetSpeed(4));
+            CHECK(server.replication.ResendInitialFields(subject.root.Handle()));
+            server.Pass();
+            WritePacket(server, connection, packets[1]);
+            for (usize index = 0; index < 2; ++index) {
+                if (packets[index].bytes != 0 && !lost[index]) {
+                    CHECK(ReadPacket(client, packets[index].Body()) == ErrorCode::None);
+                }
+            }
+
+            for (usize index = 0; index < 2; ++index) {
+                if (packets[index].bytes != 0) {
+                    Resolve(server, connection, packets[index], !lost[index]);
+                }
+            }
+
+            (void)Deliver(server, client, connection);
+            CHECK(server.replication.IsSettled(connection));
+            REQUIRE(client.Get<ReplicatedWriter>(subject.id) != nullptr);
+            CHECK(client.Get<ReplicatedWriter>(subject.id)->speed == 4);
+            CHECK((client.host.spawned == 1 && client.host.destroyed == 0));
+        }
+    }
+}
+
+// 메시지로 가는 동안 부탁하면 메시지가 처리된 뒤에 한 번 더 간다.
+TEST(NetReplication_ResendsWaitForTheMessageInFlight) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    ClientSide client(types);
+    const uint32 connection = Connect(server);
+    auto root = server.Make<ReplicatedInventory>();
+    for (int32 value = 0; value < 900; ++value) {
+        REQUIRE(server.Get(root).order.TryPushBack(value));
+    }
+
+    const NetObjectId id = Register(server, {.root = root.Handle()});
+    const Guid fields[] = {server.FieldId(root.Handle(), "coins")};
+    REQUIRE(server.replication.SetInitialOnlyFields(root.Handle(), fields));
+    server.Pass();
+    TestPacket packet;
+    TestMessages messages(types.allocator);
+    WritePacket(server, connection, packet, NetMaxBodyBytes);
+    REQUIRE(server.replication.SendLargeRecords(connection, messages, server.context) == 1);
+    server.Get(root).coins = 31;
+    server.Mark(root.Handle(), "coins");
+    CHECK(server.replication.ResendInitialFields(root.Handle()));
+    server.Pass();
+    WritePacket(server, connection, packet, NetMaxBodyBytes);
+    CHECK(server.replication.SendLargeRecords(connection, messages, server.context) == 0);
+    CHECK(messages.DeliverNext(server, client, connection));
+    REQUIRE(client.Get<ReplicatedInventory>(id) != nullptr);
+    CHECK(client.Get<ReplicatedInventory>(id)->coins == 0);
+    (void)Deliver(server, client, connection, NetMaxBodyBytes);
+    CHECK(client.Get<ReplicatedInventory>(id)->coins == 31);
+    CHECK((server.replication.IsSettled(connection) && client.host.spawned == 1));
+}
+
+// 답이 오지 않는 동안 여러 번 부탁해 회차를 다 써도, 답이 오면 마지막 값이 간다.
+TEST(NetReplication_ResendsSurviveRunningOutOfEpochs) {
+    ReplicationTypes types;
+    constexpr usize Rounds = 40;
+    for (const uint32 lossEvery : {1u, 2u, 1000u}) {
+        ServerSide server(types);
+        ClientSide client(types);
+        const uint32 connection = Connect(server);
+        Subject subject(server);
+        REQUIRE(subject.Close());
+        server.Pass();
+        (void)Deliver(server, client, connection);
+        const ReplicatedWriter* copy = client.Get<ReplicatedWriter>(subject.id);
+        REQUIRE(copy != nullptr);
+        TestPacket packets[Rounds];
+        usize silent = 0;
+        for (usize round = 0; round < Rounds; ++round) {
+            REQUIRE(subject.Get().SetSpeed(static_cast<int32>(round) + 1));
+            CHECK(server.replication.ResendInitialFields(subject.root.Handle()));
+            server.Pass();
+            WritePacket(server, connection, packets[round]);
+            silent += packets[round].bytes == 0 ? 1 : 0;
+        }
+
+        CHECK(silent != 0); // 회차를 다 써서 답을 기다렸다
+        for (usize round = 0; round < Rounds; ++round) {
+            if (packets[round].bytes == 0) {
+                continue;
+            }
+
+            const bool lost = (round + 1) % lossEvery == 0;
+            if (!lost) {
+                CHECK(ReadPacket(client, packets[round].Body()) == ErrorCode::None);
+            }
+
+            Resolve(server, connection, packets[round], !lost);
+        }
+
+        (void)Deliver(server, client, connection);
+        CHECK((copy->speed == static_cast<int32>(Rounds) &&
+               server.replication.IsSettled(connection)));
+        CHECK((client.host.spawned == 1 && client.host.destroyed == 0));
+    }
+}
+
+// 같은 패스에 소유자가 바뀌면 새 소유자도 새 값으로 받는다.
+TEST(NetReplication_ResendsFollowTheOwner) {
+    ReplicationTypes types;
+    for (const bool keep : {false, true}) {
+        ServerSide server(types);
+        ClientSide clients[] = {ClientSide(types), ClientSide(types)};
+        const uint32 connections[] = {Connect(server), Connect(server)};
+        Subject subject(server, {.filter = NetObjectFilter::OwnerOnly,
+                                 .keepWhenOutOfScope = keep,
+                                 .owner = connections[0]});
+        REQUIRE(subject.Close());
+        const auto exchange = [&]() noexcept {
+            server.Pass();
+            for (usize index = 0; index < 2; ++index) {
+                (void)Deliver(server, clients[index], connections[index]);
+            }
+        };
+        exchange();
+        REQUIRE(clients[0].Get<ReplicatedWriter>(subject.id) != nullptr);
+        CHECK(clients[1].replication.ObjectCount() == 0);
+        REQUIRE(subject.Get().SetSpeed(6));
+        CHECK(server.replication.ResendInitialFields(subject.root.Handle()));
+        REQUIRE(server.replication.SetOwner(subject.id, connections[1]));
+        exchange();
+        REQUIRE(clients[1].Get<ReplicatedWriter>(subject.id) != nullptr);
+        CHECK(clients[1].Get<ReplicatedWriter>(subject.id)->speed == 6);
+        CHECK(clients[0].replication.ObjectCount() == (keep ? 1u : 0u));
+        REQUIRE(server.replication.SetOwner(subject.id, connections[0]));
+        exchange();
+        REQUIRE(clients[0].Get<ReplicatedWriter>(subject.id) != nullptr);
+        CHECK(clients[0].Get<ReplicatedWriter>(subject.id)->speed == 6);
+        CHECK((server.replication.IsSettled(connections[0]) &&
+               server.replication.IsSettled(connections[1])));
+    }
+}
+
+// 부분에 건 부탁은 그 부분의 값을 보낸다.
+TEST(NetReplication_ResendsWorkForParts) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    ClientSide client(types);
+    const uint32 connection = Connect(server);
+    Subject subject(server);
+    auto part = server.Make<ReplicatedWriter>();
+    REQUIRE(server.replication.AddSubobject(subject.id, part.Handle(), server.context));
+    REQUIRE(server.replication.SetInitialOnlyFields(part.Handle(), subject.fields));
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    REQUIRE(server.Get(part).SetSpeed(4));
+    CHECK(server.replication.ResendInitialFields(part.Handle()));
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    REQUIRE(client.Get<ReplicatedWriter>(subject.id, 1) != nullptr);
+    CHECK(client.Get<ReplicatedWriter>(subject.id, 1)->speed == 4);
+
+    // 부탁한 채 부분을 빼면 부탁도 사라진다.
+    CHECK(server.replication.ResendInitialFields(part.Handle()));
+    REQUIRE(server.replication.RemoveSubobject(part.Handle()));
+    CHECK(ErrorOf(server.replication.ResendInitialFields(part.Handle())) == ErrorCode::NotFound);
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    CHECK((server.replication.IsSettled(connection) && client.host.subobjectsDestroyed == 1));
+}
+
 TEST(NetReplication_IsSeenWithComparesTheScopes) {
     ReplicationTypes types;
     ServerSide server(types);

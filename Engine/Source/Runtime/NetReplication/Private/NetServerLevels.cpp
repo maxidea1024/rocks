@@ -187,7 +187,8 @@ Result<void> NetServerLevels::Register(NetServerLevelId id, uint32 number,
     owner_->RequireNotSending();
     Level* level = LevelOf(id);
     if (level == nullptr || number >= level->members.Size() || level->members[number].registered ||
-        level->members[number].end != NetMemberEnd::None || !owner_->IsValidDesc(desc)) {
+        level->members[number].end != NetMemberEnd::None || !owner_->IsValidDesc(desc) ||
+        !desc.origin.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -348,7 +349,8 @@ Result<NetObjectId> NetServerLevels::AddLate(NetServerLevelId id, const NetLateM
     Level* level = LevelOf(id);
     const bool listed = desc.member != NetLateMemberDesc::NotInRoster;
     if (level == nullptr || desc.entity == Guid{} ||
-        (listed && desc.member >= level->members.Size()) || !owner_->IsValidDesc(desc.object)) {
+        (listed && desc.member >= level->members.Size()) || !owner_->IsValidDesc(desc.object) ||
+        !desc.object.origin.IsNull()) {
         return Added::Failure(ErrorCode::InvalidArgument);
     }
 

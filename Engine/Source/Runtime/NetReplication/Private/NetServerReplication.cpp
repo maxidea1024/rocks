@@ -638,7 +638,8 @@ Result<void> NetServerReplication::AddSubobject(NetObjectId id, ObjectHandle obj
     RequireNotSending();
     DropLostObjects(revision_ + 1); // Register와 같다
     Slot* slot = SlotOf(id);
-    if (slot == nullptr) {
+    // 딸린 것은 Actor와 그 자리만 간다.
+    if (slot == nullptr || (slot->origin && slot->origin->Get().companion)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1344,6 +1345,8 @@ void NetServerReplication::SetFirstTouch(NetObjectId id, NetTouch touch, uint32 
         touch = NetTouch::Owner;
     } else if (grouped) {
         touch = NetTouch::Group;
+    } else if (HasResend(*slot)) {
+        touch = NetTouch::Resent;
     } else if (LacksBasePart(*slot) || slot->touched) {
         touch = NetTouch::Structure;
     } else {

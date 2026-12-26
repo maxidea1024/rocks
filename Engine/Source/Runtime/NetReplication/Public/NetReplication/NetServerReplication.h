@@ -186,8 +186,8 @@ public:
                                                   const NetValueContext& context) noexcept;
 
     // 실행 중에 생긴 subobject를 더한다. 다음 BeginPass가 처음 상태를 읽는다. 실패하면 아무것도
-    // 바뀌지 않는다. 오류: 옛 번호면 InvalidArgument, 부분이 256개면 CapacityExceeded, 그 밖은
-    // Register와 같다.
+    // 바뀌지 않는다. 오류: 옛 번호나 딸린 것(NetObjectOrigin::companion)이면 InvalidArgument,
+    // 부분이 256개면 CapacityExceeded, 그 밖은 Register와 같다.
     //
     // 표에 없는 타입은 as로 더한다: 물려받은 타입 가운데 표에 있고 복제 필드가 같은 것이다. 실제
     // 타입을 함께 보내므로 받는 쪽은 같은 타입을 만든다. 받는 쪽에 그 타입이 없으면 그쪽에만 없다.
@@ -751,8 +751,10 @@ private:
     // 이 객체의 항목이다. 없으면 만든다. 오류: OutOfMemory.
     Result<InitialOnlyFields*> InitialOnlyOf(Slot& slot, ObjectHandle object) noexcept;
     // 다음 패스에 항목을 본다. 실패하지 않는다.
-    void QueueSwitch(uint32 index) noexcept;
+    void QueueSwitch(uint32 index, NetTouch why) noexcept;
     static bool HasInitialOnly(const Slot& slot, ObjectHandle object) noexcept;
+    // 처음 값을 다시 보내라는 부탁이 남았는지다(ResendInitialFields).
+    static bool HasResend(const Slot& slot) noexcept;
     static void DropInitialOnly(Slot& slot, ObjectHandle object) noexcept;
 
     bool UsesGroup(const Slot& slot, NetGroupId group) const noexcept;

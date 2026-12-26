@@ -38,7 +38,7 @@ Result<void> NetServerReplication::SetInitialOnlyFields(ObjectHandle object,
 
     entry.Value()->wanted = wanted;
     if (!(entry.Value()->fields == wanted)) {
-        QueueSwitch(id.Index());
+        QueueSwitch(id.Index(), NetTouch::Group);
     }
 
     return Result<void>::Success();
@@ -58,7 +58,7 @@ Result<void> NetServerReplication::ResendInitialFields(ObjectHandle object) noex
     }
 
     entry.Value()->resend = true;
-    QueueSwitch(id.Index());
+    QueueSwitch(id.Index(), NetTouch::Resent);
     return Result<void>::Success();
 }
 
@@ -91,8 +91,20 @@ NetServerReplication::InitialOnlyOf(Slot& slot, ObjectHandle object) noexcept {
     return options.Value()->initialOnly.TryEmplaceBack(InitialOnlyFields{.object = object});
 }
 
-void NetServerReplication::QueueSwitch(uint32 index) noexcept {
-    NoteTouch(index, NetTouch::Group);
+bool NetServerReplication::HasResend(const Slot& slot) noexcept {
+    if (slot.options) {
+        for (const InitialOnlyFields& entry : slot.options->initialOnly) {
+            if (entry.resend) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+void NetServerReplication::QueueSwitch(uint32 index, NetTouch why) noexcept {
+    NoteTouch(index, why);
     if (!slots_[index].switching) {
         // TakeSlot이 자리 수만큼 잡아 두었다.
         slots_[index].switching = true;

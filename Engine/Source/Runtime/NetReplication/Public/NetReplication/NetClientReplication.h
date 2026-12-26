@@ -161,7 +161,8 @@ public:
     // 푼다. 올린 레벨의 기록도 지우므로 다시 더한다(NetClientLevels::TryAdd). 월드를 바꿀 때에는
     // 새로 만든다. 권한 쪽이 남기라고 했지만 아직 놓지 못한 객체는 없애지 않고, 한 번 더 써 보고
     // 알린 뒤 놓는다. 다 쓰지 못했으면 오류를 남기고 net.repl.detached_unfinished에 더한다. 실패
-    // 상태였으면 쓰지도 알리지도 않고 지금 값으로 놓는다.
+    // 상태였으면 쓰지도 게임에 알리지도 않고 지금 값으로 놓으며, 아직 시작하지 않은 것은 남기지
+    // 않고 같은 오류로 남긴다.
     ROCKS_NETREPLICATION_API void Clear(const NetValueContext& context) noexcept;
 
     // 레벨에 놓인 객체를 다룬다.
@@ -381,6 +382,10 @@ private:
         bool waitsForNext = false;
         // 끝이 이쪽에서 버린 객체다.
         bool discarded = false;
+        // 끝의 하나가 에셋을 읽는 중이다.
+        bool loading = false;
+        // 지나온 것 가운데 에셋을 가장 늦게까지 읽은 때다(Slot::loadedAtNs).
+        uint64 loadedAtNs = 0;
         NetObjectId last{}; // 마지막에 본 것이다
     };
 
@@ -406,8 +411,12 @@ private:
         bool starting = false; // 이번에 끝내기로 정했다(FinishQueued)
         // 만들거나 끝내지 못했다. 레코드는 상태에만 쌓는다.
         bool discarded = false;
+        // 버린 까닭이다. discarded일 때에만 본다.
+        ErrorCode discardError = ErrorCode::None;
         // 만들 에셋을 읽는 중이다(NetObjectHost::Spawn의 NotReady).
         bool waitingAsset = false;
+        // 에셋을 읽고 있던 마지막 시각이다. 이것을 기다리는 객체의 기한은 이때부터다(NoteWaits).
+        uint64 loadedAtNs = 0;
         // 합이 달랐고 전체 상태를 기다린다.
         bool mismatched = false;
         // 합이 달라 전체를 받았고, 그 뒤로 같다고 확인한 적이 없다.
@@ -457,6 +466,8 @@ private:
         WaitReason waitReason = WaitReason::None;
         bool waitTold = false;
         uint64 waitingSinceNs = 0;
+        // 기한을 세기 시작한 때다. 기다리는 대상이 에셋을 읽은 시간은 뺀다(IsWaitOverdue).
+        uint64 waitCountedFromNs = 0;
         // PlacementOf의 답과, 그것을 물은 때의 progress_다. Ready가 아니고 그 뒤로 바뀐 것이 없으면
         // 다시 묻지 않는다.
         NetPlacementAnswer answer{};
@@ -658,6 +669,7 @@ private:
     void ReleaseUnapplied(const NetValueContext& context) noexcept;
     // 다 쓰지 못하고 놓는 객체를 세고 알린다.
     void ReportUnfinished(uint32 index, const Slot& slot, const NetValueContext& context) noexcept;
+    void ReportNotCreated(uint32 index, const Slot& slot, ErrorCode error) const noexcept;
     bool IsWaiting(const Slot& slot) const noexcept;
     // 만들기·쓰기·끝내기·옮기기 가운데 남은 것이 있는지다. 있으면 대기열에 남고, 놓지 않는다.
     bool HasWork(const Slot& slot) const noexcept;
@@ -770,7 +782,7 @@ private:
     bool ChooseFromCycles(WaitFrom from) noexcept;
     WaitReason ReasonOf(uint32 index, Slot& slot) noexcept;
     // 부모를 기다리는 객체의 기다림이, 에셋을 읽는 중인 객체에서 끝나는지다.
-    bool EndsAtAsset(uint32 index) noexcept;
+    bool IsWaitOverdue(uint32 index, Slot& slot, uint64 nowNs) noexcept;
     // 이만큼 이어서 기다린 객체를 알리고, 떼어 낼 객체면 놓는다.
     static constexpr uint64 WaitLimitNs = 5'000'000'000;
     static constexpr uint32 WaitLimitSeconds = 5;

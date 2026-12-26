@@ -146,6 +146,11 @@ TEST(NetLevel_ChangesOtherThanValuesTouch) {
          [](UntouchedRig& rig, NetObjectId id) noexcept {
              rig.server.replication.Resend(rig.connection, id);
          }},
+        {NetTouch::Resent,
+         [](UntouchedRig& rig, NetObjectId) noexcept {
+             CHECK(
+                 rig.server.replication.ResendInitialFields(rig.level.members[0].writer.Handle()));
+         }},
         {NetTouch::None,
          [](UntouchedRig& rig, NetObjectId id) noexcept {
              CHECK(rig.server.replication.SetOwner(id, 0));
@@ -222,6 +227,10 @@ TEST(NetLevel_FirstTouchKeepsTheReasonsToSend) {
         const NetObjectId late = rig.AddLate(*rig.FindOpen(1), 100);
         rig.server.replication.SetFirstTouch(late, NetTouch::None);
         CHECK(rig.server.replication.TouchOf(late) == NetTouch::Late);
+        // 처음 값을 다시 보내기로 한 뒤에 판정해도 보낸다.
+        CHECK(rig.server.replication.ResendInitialFields(rig.FindOpen(1)->members[3].Root()));
+        rig.server.replication.SetFirstTouch(rig.IdOf(1, 3), NetTouch::None);
+        CHECK(rig.server.replication.TouchOf(rig.IdOf(1, 3)) == NetTouch::Resent);
         // 상태를 담은 뒤에는 늦었다.
         rig.Speak();
         rig.server.replication.SetFirstTouch(rig.IdOf(1, 2), NetTouch::None);

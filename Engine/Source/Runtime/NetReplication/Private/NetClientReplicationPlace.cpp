@@ -465,7 +465,7 @@ void NetClientReplication::ReleaseOverdue(uint64 nowNs, const NetValueContext& c
     for (const uint32 index : queue_) {
         Slot& slot = *FindSlot(index);
         slot.forced = slot.detaching && IsParentWait(slot.waitReason) &&
-                      nowNs - slot.waitingSinceNs >= WaitLimitNs;
+                      nowNs - slot.waitCountedFromNs >= WaitLimitNs;
         any = any || slot.forced;
     }
 
