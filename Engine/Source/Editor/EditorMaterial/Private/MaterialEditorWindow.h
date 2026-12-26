@@ -97,6 +97,7 @@ class MaterialPlatformChoice;
 class MaterialPlatformCode;
 class MaterialPlatformStatsPanel;
 class MaterialPlatformStatsTab;
+class MaterialLayersTab;
 class MaterialPreview;
 class MaterialPrimitiveDataTab;
 class MaterialStatsListing;
@@ -160,13 +161,13 @@ struct MaterialEditorWindowArgs {
 // 탭). 독 영역 하나에 Viewport(미리보기 — 6장)·Details(Inspector 세부 공장 — 머티리얼 객체)·
 // Graph(그래프 세션 캔버스)·Palette(9장)·Find Results(10장)·Stats(11장)·
 // Preview Scene Settings(12.5a절)·Parameters·Nodes Overview(13.5절)·Named Reroutes·
-// Custom Primitive Data(13.6절) 탭을
+// Custom Primitive Data(13.6절)·Layer Parameters(15.8절 — 머티리얼만) 탭을
 // 등록하고 기본 배치(왼쪽 기둥 0.25 — 위 Viewport·아래 Details 1:1, 가운데 Graph, 오른쪽 옆줄에
 // 접은 Palette· Named Reroutes, Viewport·Graph 탭 줄 숨김, Graph 아래 Stats)로 연다. Find Results는
-// 닫혀 있고, 열면 Stats와 같은 자리다. Preview Scene Settings와 Custom Primitive Data도 닫혀 있고,
-// 열면 Details와 같은 자리다. Parameters와 Nodes Overview는 Details 뒤에 열려 있다. Release는
-// 캔버스 모델·세부 내용을 놓는다(그 뒤 문서·명령·객체를 쓰지 않는다 — AssetEditorContent 계약).
-// 소유 스레드 전용이다.
+// 닫혀 있고, 열면 Stats와 같은 자리다. Preview Scene Settings와 Custom Primitive Data와
+// Layer Parameters도 닫혀 있고, 열면 Details와 같은 자리다. Parameters와 Nodes Overview는 Details
+// 뒤에 열려 있다. Release는 캔버스 모델·세부 내용을 놓는다(그 뒤 문서·명령·객체를 쓰지 않는다 —
+// AssetEditorContent 계약). 소유 스레드 전용이다.
 //
 // 클립보드(5.8절 ME1c2b 세부 6): 창이 조각 JSON 문맥(에셋 Registry의 Name pool·Registry·접근
 // 문맥)을 쥐고 캔버스에 OS 클립보드로 단다(출처는 그래프 세션의 에셋 id). 결과 노드는 정의에
@@ -271,6 +272,11 @@ public:
         return primitiveData_.Get();
     }
 
+    // Layer Parameters 탭이다(함수 창이거나 번역 재료가 없으면 null — 시험·self-test).
+    MaterialLayersTab* Layers() const noexcept {
+        return layers_.Get();
+    }
+
     // Nodes Overview 탭이다(시험·self-test).
     MaterialOverviewTab* Overview() const noexcept {
         return overview_.Get();
@@ -316,8 +322,8 @@ public:
     // 다음 Update가 진단할지다. 끄는 동안에는 거짓이고, 그 끝이 프레임을 부른다.
     bool NeedsDiagnosis() const noexcept;
 
-    // 다음 Update가 할 일이 있는가다(진단, 노드 그림, Parameters·Custom Primitive Data·
-    // Nodes Overview·Named Reroutes·HLSL Code·Platform Stats 탭).
+    // 다음 Update가 할 일이 있는가다(진단, 노드 그림, Parameters·Custom Primitive Data·Layer
+    // Parameters· Nodes Overview·Named Reroutes·HLSL Code·Platform Stats 탭).
     bool NeedsFrames() const noexcept;
 
     // 창 명령 목록이다(편집기 셋 — Home·연결선 Curve·Line·Search, 5.8절 ME1c2 세부 3).
@@ -448,6 +454,13 @@ private:
                                        ui::DockManager& area) noexcept;
     void ReleasePrimitiveData() noexcept;
     bool IsShowingPrimitiveData() const noexcept;
+    // Layer Parameters 탭을 짓는다(MaterialEditorWindowLayers.cpp). 함수 창에는 없다. 번역 재료나
+    // 대상을 바꾸는 세부 공장이 없으면 Warning을 남기고 탭 없이 연다.
+    Result<void> BuildLayers(const MaterialEditorWindowArgs& args) noexcept;
+    Result<void> RegisterLayers(const SharedPtr<ui::TextShaper>& shaper,
+                                ui::DockManager& area) noexcept;
+    void ReleaseLayers() noexcept;
+    bool IsShowingLayers() const noexcept;
     // Nodes Overview 탭의 표를 짓는다(MaterialEditorWindowOverview.cpp).
     Result<void> BuildOverview(const MaterialEditorWindowArgs& args) noexcept;
     Result<void> RegisterOverview(const SharedPtr<ui::TextShaper>& shaper,
@@ -606,6 +619,10 @@ private:
     // 되돌린다. 읽기 전용이거나 프레임을 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckPrimitiveData(const PanelSelfCheckContext& context) noexcept;
     bool AddPrimitiveDataNodes() noexcept;
+    // Layer Parameters self-check다(15.8절 "머티리얼 창"): 새 레이어 노드에 배경이 있고, 탭이
+    // 레이어를 노드에 쓰고, undo를 따라간다. 레이어 둘의 화면을 캡처하고 되돌린다. 읽기 전용이거나
+    // 프레임을 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheckLayers(const PanelSelfCheckContext& context) noexcept;
     // 미리보기 메시가 가진 custom primitive data의 수다.
     usize PreviewPrimitiveDataCount() const noexcept;
     // self-check의 파라미터 노드를 undo 하나로 더하고 그 id를 added에 담는다.
@@ -634,6 +651,8 @@ private:
     Allocator& allocator_;
     // 노드 정의다(Build 뒤 — 모듈의 것이라 이 창보다 오래 산다).
     const material::MaterialNodeCatalog* nodeCatalog_ = nullptr;
+    // 번역 재료다(없을 수 있다 — self-check가 함수를 만든다).
+    const MaterialCookCatalog* cookCatalog_ = nullptr;
     AssetDetailsContent details_{};
     SharedPtr<GraphSessionModel> model_;
     SharedPtr<GraphCanvas> canvas_;
@@ -703,6 +722,8 @@ private:
     // Custom Primitive Data 탭이다(nodeAssets_와 미리보기를 쓴다 — Release가 둘을 놓기 전에
     // 멈춘다).
     UniquePtr<MaterialPrimitiveDataTab> primitiveData_;
+    // Layer Parameters 탭이다(Release가 모델과 머티리얼을 놓기 전에 멈춘다).
+    UniquePtr<MaterialLayersTab> layers_;
     // Nodes Overview 탭이다(nodeAssets_를 쓴다 — Release가 모델을 놓기 전에 멈춘다).
     UniquePtr<MaterialOverviewTab> overview_;
     // Named Reroutes 탭이다(Release가 모델을 놓기 전에 멈춘다).

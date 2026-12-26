@@ -56,6 +56,8 @@ struct MaterialInstanceRows;
 //     인스턴스에 쓴다. 속성은 부모 함수와 미리보기 메시뿐이다.
 //   - 레이어 스택은 줄이 아니라 Layers로 읽고 EditLayers로 고친다(15.8절). 레이어의 파라미터는 다른
 //     파라미터와 같은 줄이다.
+//   - 머티리얼 창은 레이어 노드를 임시 인스턴스로 보인다. Start에 LayerWriter를 주면 스택만 그
+//     함수로 쓰고 나머지는 읽기 전용이다. 부모와의 링크도 없다.
 //   - 쓰지 못한 편집은 Error 로그와 SetOnRejected 통지를 내고 화면을 인스턴스의 값으로 되돌린다.
 //
 // 수명: packages·catalog·commands와 Start에 준 문서보다 먼저 부순다. 소유 스레드 전용이다.
@@ -74,6 +76,9 @@ public:
     using ChangeHandler = Delegate<void()>;
     // 쓰지 못한 편집의 이름과 원인이다. 부모가 자기 자신이나 자기 자식이면 CycleDetected다.
     using RejectedHandler = Delegate<void(StringView title, ErrorCode error)>;
+    // 고친 스택을 인스턴스 대신 다른 곳에 쓴다(undo 하나).
+    using LayerWriter =
+        Delegate<Result<void>(StringView title, const MaterialLayerStackView& stack)>;
 
     // applied가 있으면 다른 창이 적용하지 않은 머티리얼과 함수를 적용한 판으로 읽는다. 적용하면
     // 줄을 다시 만든다(Docs/Design/MaterialEditor 15.1절 MED118). 이 객체보다 오래 산다.
@@ -88,7 +93,19 @@ public:
     // document(에셋 문서)의 instance(MaterialInstance나 MaterialFunctionInstance)에 잇고 첫 줄을
     // 만든다. 부모를 읽지 못해도 시작한다(ListError). 오류: 두 번째 호출 AlreadyExists, 에셋
     // Registry에 Name pool이 없음 InvalidArgument, 할당·구독 실패. 실패하면 시작하지 않은 상태다.
-    Result<void> Start(EditDocument& document, ObjectHandle instance) noexcept;
+    //
+    // layers를 주면 EditLayers만 쓸 수 있고 그 결과를 layers에 넘긴다. document는 layers가 고치는
+    // 문서다. 그 문서가 바뀌면 다시 읽는다.
+    Result<void> Start(EditDocument& document, ObjectHandle instance,
+                       LayerWriter&& layers = {}) noexcept;
+
+    // 레이어 스택만 고치는가다(Start에 layers를 줌).
+    bool EditsOnlyLayers() const noexcept {
+        return layerWriter_.IsBound();
+    }
+
+    // EditLayers를 부를 수 없는가다.
+    bool AreLayersReadOnly() const noexcept;
 
     // 대리 객체의 문서와 명령이다(Start 성공 뒤).
     EditDocument& Document() const noexcept {
@@ -245,7 +262,11 @@ private:
                       const Delegate<Result<bool>(ObjectHandle, uint32)>& apply) noexcept;
     // 밖에서 부른 편집을 지금 할 수 있는지 본다(읽기 전용·끌기·통지).
     Result<void> BeginEdit() noexcept;
+    // 미룬 것을 맞추고 쉬는 중인지 본다. 아니면 Busy다.
+    Result<void> CatchUp() noexcept;
     Result<void> Apply(PreparedWrite& write, StringView title) noexcept;
+    // stack을 layerWriter_에 넘기고 다시 읽는다. 실패하면 알린다.
+    Result<void> SendLayers(const MaterialLayerStackView& stack, StringView title) noexcept;
     // write를 자기 Transaction 하나로 쓰고 다시 읽는다. 실패하면 알린다.
     Result<void> WriteLayers(const LayerWrite& write, StringView title) noexcept;
     Result<void> WriteLayersInside(const LayerWrite& write, StringView title,
@@ -330,6 +351,7 @@ private:
     bool liveBlocked_ = false;
     // 열린 대리 편집의 이름이다.
     String liveTitle_;
+    LayerWriter layerWriter_{};
     ChangeHandler onPending_{};
     ChangeHandler onRowsChanged_{};
     RejectedHandler onRejected_{};

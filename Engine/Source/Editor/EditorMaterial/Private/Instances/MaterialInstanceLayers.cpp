@@ -58,7 +58,10 @@ bool SameMaterialInstanceLayers(const MaterialInstanceLayers& left,
                                 const MaterialInstanceLayers& right) noexcept {
     return left.hasStack == right.hasStack && left.isOverridden == right.isOverridden &&
            left.error == right.error && SameStackViews(left.own, right.own) &&
-           SameStackViews(left.parent, right.parent);
+           SameStackViews(left.parent, right.parent) &&
+           left.choices.isLimited == right.choices.isLimited &&
+           left.choices.layers == right.choices.layers &&
+           left.choices.blends == right.choices.blends;
 }
 
 Result<void> ReadMaterialInstanceLayers(EditorPackageSet& packages, ObjectHandle instance,
@@ -80,8 +83,15 @@ Result<void> ReadMaterialInstanceLayers(EditorPackageSet& packages, ObjectHandle
 
     uint64 opens = 0;
     AppliedDependencyOpener opener(packages, opens, applied, AssetId{});
-    const auto read =
-        ReadMaterialLayerStack(registry, access, instance, out.own, &out.parent, &opener);
+    auto read = ReadMaterialLayerStack(registry, access, instance, out.own, &out.parent, &opener);
+    if (read && read.Value()) {
+        const auto choices =
+            ReadMaterialLayerChoices(registry, access, instance, out.choices, &opener);
+        if (!choices) {
+            read = Result<bool>::Failure(choices.Error());
+        }
+    }
+
     if (read) {
         out.hasStack = read.Value();
         return Result<void>::Success();

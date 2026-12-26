@@ -8,6 +8,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <MaterialCook/MaterialLayerChoices.h>
 #include <MaterialCook/MaterialLayerStackView.h>
 #include <Object/ObjectHandle.h>
 
@@ -22,12 +23,14 @@ class AppliedAssetReader;
 // 인스턴스 하나의 레이어 스택이다(Docs/Design/MaterialEditor 15.8절).
 struct MaterialInstanceLayers {
     explicit MaterialInstanceLayers(Allocator& allocator) noexcept
-        : own(allocator), parent(allocator) {
+        : own(allocator), parent(allocator), choices(allocator) {
     }
 
     // 인스턴스의 유효 스택과 부모의 유효 스택이다.
     MaterialLayerStackView own;
     MaterialLayerStackView parent;
+    // 루트 머티리얼의 레이어 노드가 고르게 하는 함수다.
+    MaterialLayerChoices choices;
     // 루트 머티리얼에 레이어 노드가 있다. 거짓이면 두 스택은 비었다.
     bool hasStack = false;
     // 인스턴스가 스택을 덮는다. 읽지 못한 스택이어도 맞는 값이다.

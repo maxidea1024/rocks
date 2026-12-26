@@ -36,7 +36,11 @@ struct MaterialInstanceEditing::LayerWrite {
 
 Result<bool> MaterialInstanceEditing::EditLayers(
     StringView title, const Delegate<Result<bool>(MaterialLayerStackView&)>& change) noexcept {
-    if (auto ready = BeginEdit(); !ready) {
+    if (AreLayersReadOnly()) {
+        return Result<bool>::Failure(ErrorCode::PermissionDenied);
+    }
+
+    if (auto ready = CatchUp(); !ready) {
         return Result<bool>::Failure(ready.Error());
     }
 
@@ -54,6 +58,11 @@ Result<bool> MaterialInstanceEditing::EditLayers(
     auto changed = change.Execute(write.stack);
     if (!changed || !changed.Value()) {
         return changed;
+    }
+
+    if (EditsOnlyLayers()) {
+        auto sent = SendLayers(write.stack, title);
+        return sent ? Result<bool>::Success(true) : Result<bool>::Failure(sent.Error());
     }
 
     write.dropsStack = MatchesParentLayers(write.stack, layers_.parent);
@@ -84,6 +93,19 @@ Result<void> MaterialInstanceEditing::ResetLayers() noexcept {
     write.dropsStack = true;
     write.clearsAllScopes = true;
     return WriteLayers(write, ResetLayersTitle);
+}
+
+Result<void> MaterialInstanceEditing::SendLayers(const MaterialLayerStackView& stack,
+                                                 StringView title) noexcept {
+    Result<void> written = layerWriter_.Execute(title, stack);
+    ++revision_;
+    MarkPending(true);
+    if (!written) {
+        Reject(title, written.Error());
+    }
+
+    Flush();
+    return written;
 }
 
 Result<void> MaterialInstanceEditing::WriteLayers(const LayerWrite& write,

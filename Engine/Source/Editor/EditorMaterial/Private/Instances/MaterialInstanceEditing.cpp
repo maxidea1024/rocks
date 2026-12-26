@@ -164,8 +164,8 @@ MaterialInstanceEditing::~MaterialInstanceEditing() noexcept {
     Stop();
 }
 
-Result<void> MaterialInstanceEditing::Start(EditDocument& document,
-                                            ObjectHandle instance) noexcept {
+Result<void> MaterialInstanceEditing::Start(EditDocument& document, ObjectHandle instance,
+                                            LayerWriter&& layers) noexcept {
     if (document_ != nullptr) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -216,6 +216,8 @@ Result<void> MaterialInstanceEditing::Start(EditDocument& document,
             return begun;
         }
 
+        document_->SetReadOnly(layers.IsBound());
+
         auto documents = UniquePtr<EditDocuments>::TryMake(allocator_, allocator_);
         if (!documents) {
             return Result<void>::Failure(documents.Error());
@@ -260,6 +262,7 @@ Result<void> MaterialInstanceEditing::Start(EditDocument& document,
 
     owner_ = &document;
     instance_ = instance;
+    layerWriter_ = Move(layers);
     rowsPending_ = true;
     Flush();
     return Result<void>::Success();
@@ -270,6 +273,7 @@ void MaterialInstanceEditing::Stop() noexcept {
     onPending_ = {};
     onRowsChanged_ = {};
     onRejected_ = {};
+    layerWriter_ = {};
     CancelLive();
     if (owner_ != nullptr) {
         owner_->RemoveListener(*this);
@@ -977,11 +981,25 @@ Result<bool> MaterialInstanceEditing::TakeRows(MaterialInstanceRows& listed) noe
     return Result<bool>::Success(!looksSame || countChanged);
 }
 
+bool MaterialInstanceEditing::AreLayersReadOnly() const noexcept {
+    // 대리 문서는 layerWriter_가 있으면 늘 읽기 전용이다.
+    return owner_ == nullptr ||
+           (EditsOnlyLayers() ? owner_->IsReadOnly() : document_->IsReadOnly());
+}
+
 Result<bool> MaterialInstanceEditing::ReadLayers() noexcept {
     MaterialInstanceLayers read(allocator_);
     if (standIn_ == nullptr) {
         if (auto done = ReadMaterialInstanceLayers(packages_, instance_, read, applied_); !done) {
             return Result<bool>::Failure(done.Error());
+        }
+    }
+
+    if (EditsOnlyLayers()) {
+        // 노드의 레이어는 물려받은 것이 아니다.
+        read.parent = MaterialLayerStackView(allocator_);
+        for (MaterialLayerView& layer : read.own.layers) {
+            layer.linkState = MaterialLayerLinkState::NotFromParent;
         }
     }
 
@@ -1177,6 +1195,10 @@ Result<void> MaterialInstanceEditing::BeginEdit() noexcept {
         return Result<void>::Failure(ErrorCode::PermissionDenied);
     }
 
+    return CatchUp();
+}
+
+Result<void> MaterialInstanceEditing::CatchUp() noexcept {
     // 인스턴스의 지금 값에서 시작한다.
     Flush();
     return rowsPending_ || valuesPending_ || document_->OpenDrags() != 0 ||

@@ -100,7 +100,9 @@ struct MaterialInstanceDetailsArgs {
 // 대상, 후처리 줄을 UE의 순서로 놓는다. 값은 MaterialInstanceEditing의 대리 객체가 갖는다.
 //
 // view가 Layers면 레이어 탭이다(15.8절 — UE SMaterialLayersFunctionsInstanceTree). 레이어마다 묶음
-// 하나이고 맨 위 레이어부터다. 한 편집에 두 패널을 함께 이을 수 있다.
+// 하나이고 맨 위 레이어부터다. 한 편집에 두 패널을 함께 이을 수 있다. 레이어만 고치는 편집
+// (EditsOnlyLayers)이면 덮기와 되돌리기, 저장 단추가 없고 파라미터는 함수의 기본값을 꺼진 채
+// 보인다.
 //
 // 수명: SharedPtr로 만든다(줄이 약하게 잡는다). Element는 창이 쥐어 이 객체보다 오래 살 수 있다.
 // 소유 스레드 전용이다.
@@ -220,6 +222,7 @@ private:
     bool IsShown(usize row) const noexcept;
     bool AnyShown(Span<const usize> rows) const noexcept;
     bool IsReadOnly() const noexcept;
+    bool AreLayersReadOnly() const noexcept;
     bool HasParent() const noexcept;
     bool AcceptsCurve(usize row, AssetId curve) const noexcept;
     // 미룬 읽기를 먼저 한다. 줄이 바뀌어 group이 더는 그 묶음이 아니면 거짓이다.
@@ -245,7 +248,7 @@ private:
                           GroupRoom& room) noexcept;
     Result<SharedPtr<ui::Element>> MakeLayersBar(Allocator& allocator) noexcept;
     Result<SharedPtr<ui::Element>> MakeLayerHeader(Allocator& allocator, Guid layerId) noexcept;
-    // 에셋 줄의 값 칸이다: 에셋 칸과 거르기 토글, 아래에 Save Child.
+    // 에셋 줄의 값 칸이다: 에셋 칸과 거르기 토글, 인스턴스면 아래에 Save Child.
     Result<SharedPtr<ui::Element>> MakeLayerAsset(Allocator& allocator, Guid layerId,
                                                   MaterialLayerSlot slot) noexcept;
     Result<SharedPtr<ui::Element>> MakeLayerFilter(Allocator& allocator, Guid layerId,

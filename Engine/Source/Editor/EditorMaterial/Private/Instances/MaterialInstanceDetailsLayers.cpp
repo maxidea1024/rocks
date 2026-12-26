@@ -61,6 +61,8 @@ constexpr TextLiteral LayersCategoryText = Loc("MaterialEditor.Layers.Title", "M
 constexpr TextLiteral NoStackText =
     Loc("MaterialEditor.Layers.NoStack",
         "Add a Material Attribute Layers parameter to the parent to see its layers here.");
+constexpr TextLiteral NoLayerNodeText = Loc(
+    "MaterialEditor.Layers.NoNode", "Add a Material Attribute Layers parameter to see it here.");
 constexpr TextLiteral BrokenStackText =
     Loc("MaterialEditor.Layers.Unreadable", "The layers could not be read ({Error}).");
 constexpr TextLiteral AddLayerToolTip =
@@ -120,7 +122,8 @@ MaterialInstanceDetails::BuildLayers(InspectorLayoutBuilder& layout,
     }
 
     if (!layers.hasStack && layers.error == ErrorCode::None) {
-        return AddLayersMessage(layout, Text(NoStackText), false);
+        return AddLayersMessage(
+            layout, Text(args_.editing->EditsOnlyLayers() ? NoLayerNodeText : NoStackText), false);
     }
 
     built = AddLayersBar(layout);
@@ -189,12 +192,26 @@ MaterialInstanceDetails::MakeLayersBar(Allocator& allocator) noexcept {
                                        self->AddLayerOnTop();
                                    }
                                }));
-    auto reset = SharedPtr<ui::ResetToDefaultButton>::TryMake(allocator, allocator, shaper);
-    if (!row || !add || !reset) {
-        return ElementResult::Failure(!row ? row.Error() : !add ? add.Error() : reset.Error());
+    if (!row || !add) {
+        return ElementResult::Failure(!row ? row.Error() : add.Error());
     }
 
-    add.Value()->SetEnabled(!IsReadOnly() && layers.error == ErrorCode::None);
+    add.Value()->SetEnabled(!AreLayersReadOnly() && layers.error == ErrorCode::None);
+    const ui::StackSlot slot{.after = LayerRowGap, .alignment = ui::StackAlignment::Center};
+    if (auto added = row.Value()->TryAddSlot(add.Value(), slot); !added) {
+        return ElementResult::Failure(added.Error());
+    }
+
+    if (args_.editing->EditsOnlyLayers()) {
+        // 되돌릴 부모도 저장할 인스턴스도 없다.
+        return ElementResult::Success(SharedPtr<ui::Element>(row.Value()));
+    }
+
+    auto reset = SharedPtr<ui::ResetToDefaultButton>::TryMake(allocator, allocator, shaper);
+    if (!reset) {
+        return ElementResult::Failure(reset.Error());
+    }
+
     if (auto made = reset.Value()->Initialize(); !made) {
         return ElementResult::Failure(made.Error());
     }
@@ -221,12 +238,7 @@ MaterialInstanceDetails::MakeLayersBar(Allocator& allocator) noexcept {
         relink = SharedPtr<ui::Element>(button.Value());
     }
 
-    const ui::StackSlot slot{.after = LayerRowGap, .alignment = ui::StackAlignment::Center};
-    Result<void> made = row.Value()->TryAddSlot(add.Value(), slot);
-    if (made) {
-        made = row.Value()->TryAddSlot(reset.Value(), slot);
-    }
-
+    Result<void> made = row.Value()->TryAddSlot(reset.Value(), slot);
     if (made) {
         made = AppendSaveButtons(allocator, *row.Value(), relink);
     }
@@ -316,6 +328,10 @@ InspectorCustomRow MaterialInstanceDetails::MakeLayerAssetRow(Guid layerId,
             return self ? self->MakeLayerAsset(allocator, layerId, slot)
                         : Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
         });
+    if (args_.editing->EditsOnlyLayers()) {
+        return row;
+    }
+
     row.reset = Delegate<void()>::CreateLambda([weak, layerId, slot]() noexcept {
         if (const auto self = weak.Lock()) {
             self->SetLayerFunction(layerId, slot, self->ParentLayerFunction(layerId, slot));
@@ -352,7 +368,7 @@ Result<SharedPtr<ui::Element>> MaterialInstanceDetails::MakeLayerHeader(Allocato
     args.isBackground = index == 0;
     args.isVisible = layer.value.visible;
     args.isLinked = layer.linkState == MaterialLayerLinkState::LinkedToParent;
-    args.isReadOnly = IsReadOnly();
+    args.isReadOnly = AreLayersReadOnly();
     args.layer = AssetId{layer.value.layer};
     args.blend = AssetId{layer.value.blend};
     args.toggleVisible = Delegate<void(bool)>::CreateLambda([weak,
@@ -427,7 +443,7 @@ MaterialInstanceDetails::MakeLayerAsset(Allocator& allocator, Guid layerId,
              }),
          .enabled = Delegate<bool()>::CreateLambda([weak]() noexcept {
              const auto self = weak.Lock();
-             return self && !self->IsReadOnly();
+             return self && !self->AreLayersReadOnly();
          }),
          .accepts =
              Delegate<bool(AssetId)>::CreateLambda([weak, layerId, slot](AssetId asset) noexcept {
@@ -435,24 +451,12 @@ MaterialInstanceDetails::MakeLayerAsset(Allocator& allocator, Guid layerId,
                  return self && self->AcceptsLayerFunction(layerId, slot, asset);
              })});
     auto filter = MakeLayerFilter(allocator, layerId, slot);
-    auto save = MakeButton(allocator, Text(SaveLayerChildText), Text(SaveLayerChildToolTip),
-                           args_.saveLayerChild.IsBound() && !IsReadOnly() &&
-                               !LayerFunction(layerId, slot).IsNull(),
-                           Delegate<void()>::CreateLambda([weak, layerId, slot]() noexcept {
-                               if (const auto self = weak.Lock()) {
-                                   self->args_.saveLayerChild.ExecuteIfBound(layerId, slot);
-                               }
-                           }));
     auto line =
         SharedPtr<ui::StackPanel>::TryMake(allocator, allocator, ui::StackDirection::Horizontal);
-    auto column =
-        SharedPtr<ui::StackPanel>::TryMake(allocator, allocator, ui::StackDirection::Vertical);
-    if (!entry || !filter || !save || !line || !column) {
+    if (!entry || !filter || !line) {
         return ElementResult::Failure(!entry    ? entry.Error()
                                       : !filter ? filter.Error()
-                                      : !save   ? save.Error()
-                                      : !line   ? line.Error()
-                                                : column.Error());
+                                                : line.Error());
     }
 
     Result<void> made = line.Value()->TryAddSlot(
@@ -462,10 +466,27 @@ MaterialInstanceDetails::MakeLayerAsset(Allocator& allocator, Guid layerId,
             filter.Value(), {.before = LayerRowGap, .alignment = ui::StackAlignment::Center});
     }
 
-    if (made) {
-        made = column.Value()->TryAddSlot(line.Value(), {});
+    if (!made || args_.editing == nullptr || args_.editing->EditsOnlyLayers()) {
+        // 머티리얼에는 자식으로 저장할 값이 없다.
+        return made ? ElementResult::Success(SharedPtr<ui::Element>(line.Value()))
+                    : ElementResult::Failure(made.Error());
     }
 
+    auto save = MakeButton(allocator, Text(SaveLayerChildText), Text(SaveLayerChildToolTip),
+                           args_.saveLayerChild.IsBound() && !IsReadOnly() &&
+                               !LayerFunction(layerId, slot).IsNull(),
+                           Delegate<void()>::CreateLambda([weak, layerId, slot]() noexcept {
+                               if (const auto self = weak.Lock()) {
+                                   self->args_.saveLayerChild.ExecuteIfBound(layerId, slot);
+                               }
+                           }));
+    auto column =
+        SharedPtr<ui::StackPanel>::TryMake(allocator, allocator, ui::StackDirection::Vertical);
+    if (!save || !column) {
+        return ElementResult::Failure(!save ? save.Error() : column.Error());
+    }
+
+    made = column.Value()->TryAddSlot(line.Value(), {});
     if (made) {
         // 단추는 오른쪽 끝에 놓는다.
         made = column.Value()->TryAddSlot(
@@ -510,7 +531,7 @@ MaterialInstanceDetails::MakeLayerFilter(Allocator& allocator, Guid layerId,
         return ElementResult::Failure(made.Error());
     }
 
-    box.SetEnabled(!IsReadOnly());
+    box.SetEnabled(!AreLayersReadOnly());
     box.BindState(Delegate<ui::CheckState()>::CreateLambda([weak, layerId, slot]() noexcept {
         const auto self = weak.Lock();
         return self && self->IsLayerRestricted(layerId, slot) ? ui::CheckState::Checked
@@ -585,6 +606,12 @@ bool MaterialInstanceDetails::IsLayerRestricted(Guid layerId,
 bool MaterialInstanceDetails::AcceptsLayerFunction(Guid layerId, MaterialLayerSlot slot,
                                                    AssetId asset) const noexcept {
     if (args_.editing == nullptr || args_.details.assets == nullptr) {
+        return false;
+    }
+
+    const MaterialLayerChoices& choices = args_.editing->Layers().choices;
+    const Array<Guid>& listed = slot == MaterialLayerSlot::Layer ? choices.layers : choices.blends;
+    if (choices.isLimited && !listed.Contains(asset.value)) {
         return false;
     }
 

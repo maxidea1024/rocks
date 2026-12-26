@@ -20,6 +20,7 @@
 #include "Parameters/MaterialParametersTab.h"
 #include "PlatformStats/MaterialPlatformStatsPanel.h"
 #include "Preview/MaterialPreview.h"
+#include "Layers/MaterialLayersTab.h"
 #include "PrimitiveData/MaterialPrimitiveDataTab.h"
 #include "Reroutes/MaterialRerouteTab.h"
 
@@ -163,6 +164,10 @@ void MaterialEditorWindow::Update() noexcept {
         primitiveData_->Update(CanReadGraph(), IsShowingPrimitiveData());
     }
 
+    if (layers_) {
+        layers_->Update(CanReadGraph(), IsShowingLayers());
+    }
+
     if (overview_) {
         overview_->Update(CanReadGraph(), IsShowingOverview());
     }
@@ -235,6 +240,7 @@ bool MaterialEditorWindow::NeedsFrames() const noexcept {
             parameters_->NeedsFrames(CanReadGraph(), IsShowingParameters())) ||
            (primitiveData_ && !released_ &&
             primitiveData_->NeedsFrames(CanReadGraph(), IsShowingPrimitiveData())) ||
+           (layers_ && !released_ && layers_->NeedsFrames(CanReadGraph(), IsShowingLayers())) ||
            (overview_ && !released_ &&
             overview_->NeedsFrames(CanReadGraph(), IsShowingOverview())) ||
            (reroutes_ && !released_ &&

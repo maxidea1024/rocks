@@ -50,65 +50,20 @@ T* FindElement(ui::Element* root, usize& skip) noexcept {
     return nullptr;
 }
 
-// 세부 패널과 그 Inspector 보기다. 소멸: 패널(보기를 놓는다) → 값 칸 등록부.
-struct DetailsPanel {
-    explicit DetailsPanel(MaterialInstanceBench& bench,
-                          editor::MaterialInstanceDetailsView view =
-                              editor::MaterialInstanceDetailsView::Parameters) noexcept
-        : bench(bench), allocator(bench.env.allocator), editors(allocator) {
-        auto made = SharedPtr<editor::MaterialInstanceDetails>::TryMake(allocator, allocator);
+// 실제 Inspector 보기 하나와 그 줄을 찾는 함수들이다. 화면은 MakeContent를 받은 쪽이 놓는다.
+struct InspectorPanel {
+    explicit InspectorPanel(Allocator& allocator) noexcept
+        : allocator(allocator), editors(allocator) {
         auto text = SharedPtr<editor::test::GraphViewTestShaper>::TryMake(allocator, allocator);
-        if (!made || !text || !editor::RegisterDefaultValueEditors(editors) ||
-            !editor::RegisterMaterialReferenceCell(editors) ||
-            !editor::RegisterMaterialMaskCell(editors)) {
-            return;
+        if (text && editor::RegisterDefaultValueEditors(editors) &&
+            editor::RegisterMaterialReferenceCell(editors) &&
+            editor::RegisterMaterialMaskCell(editors)) {
+            shaper = text.Value();
         }
-
-        shaper = text.Value();
-        details = Move(made.Value());
-        editor::MaterialInstanceDetailsArgs args;
-        args.details.allocator = &allocator;
-        args.details.shaper = shaper;
-        args.makeDetails = editor::AssetDetailsFactory::CreateRaw(this, &DetailsPanel::MakeContent);
-        args.editing = bench.instances.Get();
-        args.view = view;
-        args.packages = bench.set.Get();
-        args.catalog = &bench.catalog.Catalog();
-        args.readPath = Delegate<Result<void>(AssetId, String&)>::CreateLambda(
-            [](AssetId, String& out) noexcept { return out.TryAssign(DetailsBasePath); });
-        args.saveSibling = Delegate<void()>::CreateLambda([this]() noexcept { ++siblings; });
-        args.saveChild = Delegate<void()>::CreateLambda([this]() noexcept { ++children; });
-        args.saveLayerChild = Delegate<void(Guid, editor::MaterialLayerSlot)>::CreateLambda(
-            [this](Guid layer, editor::MaterialLayerSlot slot) noexcept {
-                ++layerChildren;
-                childLayer = layer;
-                childSlot = slot;
-            });
-        args.onOnlyOverriddenChanged = Delegate<void(bool)>::CreateLambda(
-            [this](bool isOnly) noexcept { savedOnlyOverridden = isOnly; });
-        args.platform = {
-            .readClipboardText =
-                [](String& out) noexcept { return out.TryAssign(DetailsClipboard().View()); },
-            .writeClipboardText =
-                [](StringView text) noexcept { return DetailsClipboard().TryAssign(text); }};
-        args.notify = Delegate<void(Text)>::CreateLambda([this](Text) noexcept { ++problems; });
-        ready = details->Start(Move(args)).IsOk() && shown;
-        bench.instances->SetOnRowsChanged(
-            MaterialInstanceEditing::ChangeHandler::CreateLambda([this]() noexcept {
-                if (details) {
-                    details->NoteRowsChanged();
-                }
-            }));
     }
 
-    ~DetailsPanel() {
-        if (bench.instances) {
-            bench.instances->SetOnRowsChanged({});
-        }
-
-        if (details) {
-            details->Stop();
-        }
+    editor::AssetDetailsFactory Factory() noexcept {
+        return editor::AssetDetailsFactory::CreateRaw(this, &InspectorPanel::MakeContent);
     }
 
     Result<editor::AssetDetailsContent> MakeContent(const editor::AssetDetailsArgs& args) noexcept {
@@ -229,21 +184,80 @@ struct DetailsPanel {
         return FindElement<T>(row.Get(), number);
     }
 
-    MaterialInstanceBench& bench;
     Allocator& allocator;
     editor::InspectorValueEditors editors;
     SharedPtr<ui::TextShaper> shaper;
     SharedPtr<editor::InspectorView> shown;
-    SharedPtr<editor::MaterialInstanceDetails> details;
     // 마지막으로 만든 줄의 내용이다.
     SharedPtr<ui::Element> row;
+    SharedPtr<ui::PropertyGridCustomFilter> filter;
+};
+
+// 세부 패널과 그 Inspector 보기다. 소멸: 패널(보기를 놓는다) → 값 칸 등록부.
+struct DetailsPanel : InspectorPanel {
+    explicit DetailsPanel(MaterialInstanceBench& bench,
+                          editor::MaterialInstanceDetailsView view =
+                              editor::MaterialInstanceDetailsView::Parameters) noexcept
+        : InspectorPanel(bench.env.allocator), bench(bench) {
+        auto made = SharedPtr<editor::MaterialInstanceDetails>::TryMake(allocator, allocator);
+        if (!made || !shaper) {
+            return;
+        }
+
+        details = Move(made.Value());
+        editor::MaterialInstanceDetailsArgs args;
+        args.details.allocator = &allocator;
+        args.details.shaper = shaper;
+        args.makeDetails = Factory();
+        args.editing = bench.instances.Get();
+        args.view = view;
+        args.packages = bench.set.Get();
+        args.catalog = &bench.catalog.Catalog();
+        args.readPath = Delegate<Result<void>(AssetId, String&)>::CreateLambda(
+            [](AssetId, String& out) noexcept { return out.TryAssign(DetailsBasePath); });
+        args.saveSibling = Delegate<void()>::CreateLambda([this]() noexcept { ++siblings; });
+        args.saveChild = Delegate<void()>::CreateLambda([this]() noexcept { ++children; });
+        args.saveLayerChild = Delegate<void(Guid, editor::MaterialLayerSlot)>::CreateLambda(
+            [this](Guid layer, editor::MaterialLayerSlot slot) noexcept {
+                ++layerChildren;
+                childLayer = layer;
+                childSlot = slot;
+            });
+        args.onOnlyOverriddenChanged = Delegate<void(bool)>::CreateLambda(
+            [this](bool isOnly) noexcept { savedOnlyOverridden = isOnly; });
+        args.platform = {
+            .readClipboardText =
+                [](String& out) noexcept { return out.TryAssign(DetailsClipboard().View()); },
+            .writeClipboardText =
+                [](StringView text) noexcept { return DetailsClipboard().TryAssign(text); }};
+        args.notify = Delegate<void(Text)>::CreateLambda([this](Text) noexcept { ++problems; });
+        ready = details->Start(Move(args)).IsOk() && shown;
+        bench.instances->SetOnRowsChanged(
+            MaterialInstanceEditing::ChangeHandler::CreateLambda([this]() noexcept {
+                if (details) {
+                    details->NoteRowsChanged();
+                }
+            }));
+    }
+
+    ~DetailsPanel() {
+        if (bench.instances) {
+            bench.instances->SetOnRowsChanged({});
+        }
+
+        if (details) {
+            details->Stop();
+        }
+    }
+
+    MaterialInstanceBench& bench;
+    SharedPtr<editor::MaterialInstanceDetails> details;
     uint32 siblings = 0;
     uint32 children = 0;
     uint32 layerChildren = 0;
     Guid childLayer{};
     editor::MaterialLayerSlot childSlot = editor::MaterialLayerSlot::Layer;
     uint32 problems = 0;
-    SharedPtr<ui::PropertyGridCustomFilter> filter;
     Optional<bool> savedOnlyOverridden;
     bool ready = false;
 };

@@ -268,12 +268,15 @@ Result<void> MaterialInstanceDetails::Start(MaterialInstanceDetailsArgs&& args) 
     details.emptyText = args.view == MaterialInstanceDetailsView::Layers ? NoLayersText
                         : isFunction_                                    ? FunctionInstanceEmptyText
                                                                          : InstanceEmptyText;
-    auto filter = MakeCustomFilter();
-    if (!filter) {
-        return Result<void>::Failure(filter.Error());
+    if (!args.editing->EditsOnlyLayers()) {
+        auto filter = MakeCustomFilter();
+        if (!filter) {
+            return Result<void>::Failure(filter.Error());
+        }
+
+        details.customFilter = Move(filter.Value());
     }
 
-    details.customFilter = Move(filter.Value());
     auto content = args.makeDetails.Execute(details);
     if (!content) {
         return Result<void>::Failure(content.Error());
@@ -570,7 +573,11 @@ Result<void> MaterialInstanceDetails::AddGroup(InspectorLayoutBuilder& layout,
     made.parent = source.parent == IndexNone ? place.outer : groups_[source.parent].tag.View();
     made.name = GroupText(source);
     made.filterText = made.name.Clone();
-    made.menuItems = menu;
+    const bool hasOverrides = !args_.editing->EditsOnlyLayers();
+    if (hasOverrides) {
+        made.menuItems = menu;
+    }
+
     if (args_.platform.writeClipboardText != nullptr) {
         made.copy = Delegate<void()>::CreateLambda([weak = WeakFromThis(), group]() noexcept {
             if (const SharedPtr<MaterialInstanceDetails> self = weak.Lock()) {
@@ -579,7 +586,7 @@ Result<void> MaterialInstanceDetails::AddGroup(InspectorLayoutBuilder& layout,
         });
     }
 
-    if (args_.platform.readClipboardText != nullptr) {
+    if (hasOverrides && args_.platform.readClipboardText != nullptr) {
         made.paste = Delegate<void()>::CreateLambda([weak = WeakFromThis(), group]() noexcept {
             if (const SharedPtr<MaterialInstanceDetails> self = weak.Lock()) {
                 self->PasteGroup(group);
@@ -616,6 +623,7 @@ Result<void> MaterialInstanceDetails::AppendParameterRow(usize row,
     made.toolTip = MakeToolTip(source, label);
     made.slider = label.slider;
     made.subdued = !source.parameter.isVisible;
+    made.hidesToggle = args_.editing->EditsOnlyLayers();
     if (IsInHiddenLayer(source)) {
         made.enabled = Delegate<bool()>::CreateLambda([]() noexcept { return false; });
     }
@@ -1062,6 +1070,10 @@ bool MaterialInstanceDetails::AnyShown(Span<const usize> rows) const noexcept {
 
 bool MaterialInstanceDetails::IsReadOnly() const noexcept {
     return args_.editing == nullptr || args_.editing->Document().IsReadOnly();
+}
+
+bool MaterialInstanceDetails::AreLayersReadOnly() const noexcept {
+    return args_.editing == nullptr || args_.editing->AreLayersReadOnly();
 }
 
 bool MaterialInstanceDetails::HasParent() const noexcept {

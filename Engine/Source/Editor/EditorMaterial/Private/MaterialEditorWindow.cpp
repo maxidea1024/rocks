@@ -40,6 +40,7 @@
 #include "PlatformStats/MaterialPlatformStatsPanel.h"
 #include "Preview/MaterialFlatServices.h"
 #include "Preview/MaterialPreview.h"
+#include "Layers/MaterialLayersTab.h"
 #include "PrimitiveData/MaterialPrimitiveDataTab.h"
 #include "Reroutes/MaterialRerouteTab.h"
 
@@ -237,6 +238,10 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
 
     if (built) {
         built = BuildPrimitiveData(args);
+    }
+
+    if (built) {
+        built = BuildLayers(args);
     }
 
     if (built) {
@@ -601,6 +606,10 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
     }
 
     if (ready) {
+        ready = RegisterLayers(shaper, area);
+    }
+
+    if (ready) {
         ready = RegisterOverview(shaper, area);
     }
 
@@ -611,8 +620,8 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
     // 기본 배치: 가운데 Graph, 왼쪽 기둥(위 Viewport·아래 Details), 오른쪽 옆줄에 접은 Palette와
     // Named Reroutes, Graph 아래 Stats, Viewport·Graph 탭 줄 숨김(UE). Stats와 Find Results는 같은
     // 자리를 선언해 한 묶음이 된다. 닫아 둔 HLSL Code와 Platform Stats도 그 묶음이다. Parameters,
-    // Nodes Overview, 닫아 둔 Preview Scene Settings와 Custom Primitive Data는 Details와 같은
-    // 묶음이다(UE).
+    // Nodes Overview, 닫아 둔 Preview Scene Settings와 Custom Primitive Data와 Layer Parameters는
+    // Details와 같은 묶음이다(UE).
     if (ready) {
         ready = area.OpenTab(MaterialEditorGraphTab);
     }
@@ -684,6 +693,11 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
 
     if (ready) {
         ready = area.SetClosedPlace(MaterialEditorCustomPrimitiveDataTab, MaterialEditorDetailsTab,
+                                    ui::DockSide::Center);
+    }
+
+    if (ready && layers_) {
+        ready = area.SetClosedPlace(MaterialEditorLayersTab, MaterialEditorDetailsTab,
                                     ui::DockSide::Center);
     }
 
@@ -1287,6 +1301,11 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
         passed = false;
     }
 
+    // 레이어(15.8절): 새 레이어 노드의 배경과, 탭이 노드에 쓴 레이어.
+    if (!SelfCheckLayers(context)) {
+        passed = false;
+    }
+
     // 적용(12.4절): 바꾼 뒤에만 Apply가 켜지고, Live Update를 끄면 미리보기가 멈춘다.
     if (!SelfCheckApply(context)) {
         passed = false;
@@ -1308,6 +1327,7 @@ void MaterialEditorWindow::Release() noexcept {
 
     ReleaseParameters();
     ReleasePrimitiveData();
+    ReleaseLayers();
     ReleaseOverview();
     ReleaseReroutes();
     ReleaseGraphTools();

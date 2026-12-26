@@ -6,7 +6,7 @@
 
 머티리얼 인스턴스, 머티리얼 함수(레이어·레이어 혼합 포함), 함수 인스턴스를 편집하는 창을 더한다. Hierarchy 콤보와 Layer Parameters 탭도 여기서 넣는다. 데이터와 쿠킹은 [MaterialSystem](../MaterialSystem/README.ko.md) MS6(인스턴스)·MS7(레이어)이 끝냈다. 이 장은 화면과 편집이다.
 
-상태: 개정 22(2026-12-26 — ME9f3 구현: 인스턴스 창의 Layer Parameters 탭). 개정 21(2026-12-26 — ME9f2 구현: 인스턴스에 레이어 스택 쓰기). 개정 20(2026-12-26 — ME9e 리뷰 반영, ME9f 세부 확정과 ME9f1 구현). 개정 19(2026-12-26 — ME9e2·ME9e3 구현: 함수 인스턴스의 창). 개정 18(2026-12-26 — ME9e 설계를 임시 머티리얼과 임시 인스턴스로 바꿈, ME9e1 구현). 개정 17(2026-12-26 — ME9d2 리뷰 반영). 개정 12(2026-12-26 — ME9d1 "부르는 쪽의 쿠킹" 확정: 표를 늘 다시 만들고 함수가 의존을 적음). 개정 11(2026-12-26 — ME9c 리뷰 반영: 행을 이름으로 합침, 색인이 바뀌면 목록만 다시 읽음, 적용하지 않은 부모의 편집은 띠가 기다림, 쓸 수 없는 텍스처의 경고, 셰이더 수). 개정 10(2026-12-26 — ME9c3 구현 반영: 셰이더 오류의 띠, 텍스처 줄의 경고, 저장된 판의 알림).
+상태: 개정 23(2026-12-26 — ME9f4 구현: 머티리얼 창의 Layer Parameters 탭). 개정 22(2026-12-26 — ME9f3 구현: 인스턴스 창의 Layer Parameters 탭). 개정 21(2026-12-26 — ME9f2 구현: 인스턴스에 레이어 스택 쓰기). 개정 20(2026-12-26 — ME9e 리뷰 반영, ME9f 세부 확정과 ME9f1 구현). 개정 19(2026-12-26 — ME9e2·ME9e3 구현: 함수 인스턴스의 창). 개정 18(2026-12-26 — ME9e 설계를 임시 머티리얼과 임시 인스턴스로 바꿈, ME9e1 구현). 개정 17(2026-12-26 — ME9d2 리뷰 반영). 개정 12(2026-12-26 — ME9d1 "부르는 쪽의 쿠킹" 확정: 표를 늘 다시 만들고 함수가 의존을 적음). 개정 11(2026-12-26 — ME9c 리뷰 반영: 행을 이름으로 합침, 색인이 바뀌면 목록만 다시 읽음, 적용하지 않은 부모의 편집은 띠가 기다림, 쓸 수 없는 텍스처의 경고, 셰이더 수). 개정 10(2026-12-26 — ME9c3 구현 반영: 셰이더 오류의 띠, 텍스처 줄의 경고, 저장된 판의 알림).
 
 ### 15.1 확인한 UE 5.8 사실
 
@@ -393,10 +393,11 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 
 #### 머티리얼 창(ME9f4)
 
-1. 레이어 노드의 `defaultLayers`를 같은 화면으로 고친다. UE는 읽기만 하고, 고치는 곳은 노드의 세부다. 노드가 여럿일 수 없으므로(MaterialSystem 5.4절) 대상은 하나다.
-2. 부모가 없으므로 링크와 되돌리기, Save Sibling·Save Child, 에셋 줄의 Save Child가 없다. 파라미터는 함수의 기본값을 꺼진 채 보인다(UE와 같다).
-3. Layer Stack 노드가 고를 수 있는 레이어나 혼합을 정했으면(`availableLayers`·`availableBlends`) 그 안에서 고른다.
-4. 팔레트로 만든 레이어 노드는 배경 레이어 하나를 가진다(9장 MEN5의 남은 일).
+1. 레이어 노드의 `defaultLayers`를 같은 화면으로 고친다(`MaterialLayersTab`). UE는 읽기만 하고, 고치는 곳은 노드의 세부다. 노드가 여럿일 수 없으므로(MaterialSystem 5.4절) 대상은 하나다. 노드가 없으면 까닭만 보인다.
+2. **같은 화면.** 고치는 머티리얼을 부모로 한 임시 인스턴스를 만들어 `MaterialInstanceEditing`과 `MaterialInstanceDetails`로 보인다. 임시 인스턴스에는 아무것도 쓰지 않는다. 고친 스택은 `LayerWriter`가 받아 그래프 명령 하나로 노드에 쓴다. undo는 그래프의 편집과 한 목록이다. 만드는 것은 탭을 처음 볼 때다. 다른 창이 적용하지 않은 함수는 적용한 판으로 읽고, 고치는 머티리얼은 지금 판으로 읽는다.
+3. 부모가 없으므로 링크와 되돌리기, Save Sibling·Save Child, 에셋 줄의 Save Child, 거르기 메뉴가 없다. 파라미터는 함수의 기본값을 꺼진 채 보이고 override 체크가 없다(UE와 같다). 묶음은 복사만 된다.
+4. Layer Stack 노드에서는 목록에 든 함수만 고른다(`availableLayers`·`availableBlends`, 읽기는 `ReadMaterialLayerChoices`). 목록이 비었으면 고를 것이 없다. 번역이 목록 밖의 함수를 거절하기 때문이다. 인스턴스 창도 같다.
+5. 새 레이어 노드는 배경 레이어 하나를 가진다. 배경의 함수를 비운 채 위 레이어에 함수를 넣으면 번역은 "Invalid number of layers" 오류다(UE와 같다).
 
 ### 15.9 ME9g 세부
 
@@ -407,6 +408,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 - **Parameters 탭.** 위에 Save Child 단추를 둔다. 아래에 부르는 함수 안의 파라미터를 읽기 전용 줄로 보인다. 두 번 누르면 함수 창에서 그 노드를 연다.
 - **Operator의 Add Pin.** 노드 아래 "Add Pin" 단추와 핀 메뉴의 "Remove Pin"이다. 연산을 입력이 둘인 것으로 바꾸면 이어지지 않은 뒤 핀을 지운다. 이어진 핀은 남기고 오류로 보인다.
 - **Shading Model.** 8장의 핀 활성 판정이 부르는 함수 안의 노드도 센다. 15.4절의 걷기를 쓴다.
+- **Layer Stack의 입력.** `layerInputs`를 채운다. UE `UMaterialExpressionLayerStack::ResolveLayerInputs`다. 고를 수 있는 함수 모두의 입력에서 혼합 전용이 아닌 것을 이름과 타입으로 모은다. 있던 것은 남기고, 없어진 것은 빼고, 타입과 이름 순으로 둔다. 두 목록이 바뀔 때와 머티리얼을 열 때 채운다.
 - **Stats의 오류.** 함수 안의 오류를 두 번 누르면 함수 창을 열고 그 노드로 간다. 지금은 부르는 노드로 간다. 한 번 누르면 지금처럼 부르는 노드를 고른다.
 
 ### 15.10 시험과 화면 확인
@@ -418,7 +420,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | ME9d1 | 없어진 입력과 출력, 새 입력, 뒤처진 참조 표, 타입이 다른 사본의 준비, 임시 머티리얼 | — |
 | ME9d2 | 출력 노드 보기, 모든 출력의 진단, 이름 겹침, 물음, 도는 호출(두 창), 적용 뒤 핀, 새 함수 셋. self-test는 함수와 레이어를 하나씩 만들어 Home, 출력에 이은 값의 미리보기, 물음의 No와 Yes를 본다 | `MaterialFunctionEditor`, `MaterialLayerEditor`, `MaterialFunctionDeleteQuestion` |
 | ME9e | 사슬 읽기(끊긴 것과 도는 것), 함수 인스턴스의 override 쓰기, 합친 값(None 텍스처, 겹친 키), 사본 둘의 붙들기와 놓기, 끄는 동안의 미리보기, 적용과 되돌리기, 부모 줄. self-test는 파라미터가 있는 함수를 만들어 부모로 고르고 창과 적용을 본다 | `MaterialFunctionInstanceEditor`, `MaterialFunctionInstanceInactive`, `MaterialFunctionInstanceGroupMenu`, `MaterialFunctionInstanceHierarchy`, `MaterialFunctionInstanceWarnings` |
-| ME9f | 스택 복사, 순서, 끊기와 잇기(지운 레이어 포함), 거르기, 배경, 에셋을 바꾼 뒤의 override, Save Child | `MaterialLayerParameters`, `MaterialLayerMenu` |
+| ME9f | 스택 복사, 순서, 끊기와 잇기(지운 레이어 포함), 거르기, 배경, 에셋을 바꾼 뒤의 override, Save Child | `MaterialLayerParameters`, `MaterialLayerMenu`, `MaterialLayerDefaults` |
 | ME9g | 항목마다 | `MaterialParameterGroupOrder`, `MaterialOperatorPins` |
 
 ### 15.11 알려진 차이
@@ -454,3 +456,4 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | 20 | 2026-12-26 | ME9e 리뷰 반영(15.7절): 호출 안 파라미터의 소유 에셋, 출력 목록을 읽는 때. ME9f 세부 확정(15.8절): f1–f4로 나눔, 부모와 같아진 스택은 덮지 않음, 거르기는 자기 것. ME9f1 구현 |
 | 21 | 2026-12-26 | ME9f2 구현 반영(15.8절): `EditLayers`와 `ResetLayers`, 부모를 바꿀 때 레이어의 override는 같은 레이어의 같은 자리로만 옮김 |
 | 22 | 2026-12-26 | ME9f3 구현 반영(15.8절): 머리 줄의 썸네일과 Alt, 처음 접힘, 함수의 쓰임 태그, 탭의 자리와 두 탭의 거르기 |
+| 23 | 2026-12-26 | ME9f4 구현 반영(15.8절 "머티리얼 창"): 임시 인스턴스로 보이는 같은 화면, Layer Stack의 목록, 새 노드의 배경 레이어. Layer Stack의 `layerInputs` 채우기를 ME9g에 더함 |

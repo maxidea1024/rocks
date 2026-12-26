@@ -24,6 +24,8 @@ inline constexpr StringView MaterialEditorPreviewSceneTab = "MaterialEditor.Prev
 inline constexpr StringView MaterialEditorParametersTab = "MaterialEditor.Parameters";
 inline constexpr StringView MaterialEditorCustomPrimitiveDataTab =
     "MaterialEditor.CustomPrimitiveData";
+// 레이어 노드가 처음 갖는 레이어다(함수 창에는 없다).
+inline constexpr StringView MaterialEditorLayersTab = "MaterialEditor.LayerParameters";
 inline constexpr StringView MaterialEditorOverviewTab = "MaterialEditor.Overview";
 inline constexpr StringView MaterialEditorNamedReroutesTab = "MaterialEditor.NamedReroutes";
 
