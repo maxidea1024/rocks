@@ -46,6 +46,7 @@ namespace rocks::editor {
 
 class AppliedAssetReader;
 class MaterialAssetTitles;
+class MaterialFunctionStandIn;
 
 // 번역 결과(IR)에서 센 자원 수다. 셰이더 명령 수가 아니다.
 struct MaterialStatistics {
@@ -83,6 +84,9 @@ struct MaterialDiagnosisChange {
 // 오류를 더한다(Docs/Design/MaterialEditor 11장 MES1·MES3·MES7·MES13–MES17). 화면을 모른다. 언제
 // 부를지는 쓰는 쪽이 정한다(MES2).
 //
+// 함수(15.6절)는 모든 출력 노드를 하나씩 본 결과를 합친다. 자원 수와 셰이더 원문은 보이는 출력의
+// 것이고, 출력을 보고 있지 않으면 첫 출력의 것이다.
+//
 // 사용 예(문서가 바뀐 다음 프레임):
 //   MaterialDiagnosis diagnosis(allocator, {.packages = packages, .catalog = catalog,
 //                                           .material = material, .target = target});
@@ -98,8 +102,8 @@ public:
     struct Sources {
         EditorPackageSet& packages;
         const MaterialCookCatalog& catalog;
-        // Material이나 MaterialInstance 객체다. 인스턴스면 물려받은 그래프를 자기 static 값으로
-        // 본다. 노드는 사슬 끝 머티리얼의 것이다.
+        // Material이나 MaterialInstance, MaterialFunction(standIn과 함께) 객체다. 인스턴스면
+        // 물려받은 그래프를 자기 static 값으로 본다. 노드는 사슬 끝 머티리얼의 것이다.
         ObjectHandle material{};
         material::MaterialTranslationTarget target{};
         // 셰이더 컴파일 결과를 읽을 표다(없으면 셰이더 오류를 보지 않는다).
@@ -111,6 +115,9 @@ public:
         AppliedAssetReader* applied = nullptr;
         // 이 창이 고치는 에셋이다. 늘 열린 판을 읽는다.
         AssetId edited{};
+        // material이 함수일 때 대신 번역할 임시 머티리얼이다(머티리얼이면 null). edited는 함수의
+        // 에셋이다. 이 객체보다 오래 산다.
+        MaterialFunctionStandIn* standIn = nullptr;
     };
 
     MaterialDiagnosis(Allocator& allocator, const Sources& sources) noexcept;
@@ -239,9 +246,19 @@ private:
     // view는 볼 노드의 결과다. 바뀌지 않은 것은 채우지 않고 unchanged·isViewUnchanged로 알린다.
     Result<void> Examine(Findings& out, bool& unchanged, Findings& view,
                          bool& isViewUnchanged) noexcept;
-    // node가 0이면 머티리얼, 아니면 그 노드의 보기를 번역한다.
+    // node가 0이면 머티리얼, 아니면 그 노드의 보기를 번역한다. countsResources가 참이면 자원 수도
+    // 센다.
     Result<void> Translate(const MaterialTranslationPrepared& prepared, Guid node,
-                           Findings& out) noexcept;
+                           bool countsResources, Findings& out) noexcept;
+    // 머티리얼이나, 함수의 모든 출력(outputs — 머티리얼이면 비었다)을 번역한다.
+    Result<void> TranslateResult(const MaterialTranslationPrepared& prepared,
+                                 Span<const Guid> outputs, Findings& out) noexcept;
+    // 출력마다의 결과를 합친다. 같은 진단은 하나만 남긴다. 원문과 자원 수는 처음 것이다.
+    static Result<void> MergeOutputs(Span<Findings> found, Findings& out) noexcept;
+    // 번역할 머티리얼이나 인스턴스다. 함수면 임시 머티리얼을 다시 채운다.
+    Result<ObjectHandle> OpenTranslated() const noexcept;
+    // 함수의 출력 노드를 위에서부터 담되, 보고 있는 출력을 맨 앞에 둔다. 머티리얼이면 비운다.
+    Result<void> ListOutputs(const NamePool& names, Array<Guid>& out) const noexcept;
     Result<void> ReadStatistics(const material::MaterialTranslation& translation,
                                 Findings& out) const noexcept;
     // from의 severity 진단을 노드 제목과 함께 out에 더한다.
@@ -249,9 +266,9 @@ private:
                          const nodegraph::GraphDiagnosticList& from,
                          Span<const material::MaterialExpandedSite> sites,
                          nodegraph::GraphDiagnosticSeverity severity, Findings& out) const noexcept;
-    // findings의 노드 제목을 다시 읽는다.
-    // 번역한 머티리얼(사슬 끝)의 지금 판이다.
+    // 번역한 머티리얼(사슬 끝)이나 함수의 지금 판이다.
     Result<ObjectHandle> OpenRoot() const noexcept;
+    // findings의 노드 제목을 다시 읽는다.
     Result<void> RefreshTitles(Findings& findings) const noexcept;
     // 셰이더 오류와 번역 결과를 합쳐 found_를 바꾼다.
     Result<MaterialDiagnosisChange> Present() noexcept;
@@ -297,7 +314,9 @@ private:
     Guid viewedNode_{};
     // 마지막 Update가 본 viewedNode_다.
     Guid examinedNode_{};
-    // 노드를 가진 Material의 에셋이다(Sources::material이 인스턴스면 사슬의 끝 — 첫 번역 뒤).
+    // 마지막으로 번역한 함수의 출력 노드다(머티리얼이면 비었다).
+    Array<Guid> outputs_;
+    // 노드를 가진 에셋이다(Sources::material이 인스턴스면 사슬의 끝 — 첫 번역 뒤).
     AssetId asset_{};
     MaterialDependencies dependencies_;
     uint32 translations_ = 0;

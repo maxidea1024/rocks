@@ -6,9 +6,35 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
 
 // 편집 창이 붙잡은 에셋의 적용한 상태와 미리보기 에셋이다(Docs/Design/MaterialEditor 12.4절).
 namespace rocks::editor {
+
+UnshownEditsReason ShellUnsavedEdits::PreviewProblemOf(const Held& held,
+                                                       const EditorPackageInfo& package) noexcept {
+    const UnshownEditsReason problem = CopyProblemOf(package);
+    const bool isOnlyProtected =
+        problem == UnshownEditsReason::ReadOnly && !package.readOnly && held.writer.IsBound();
+    if (!isOnlyProtected) {
+        return problem;
+    }
+
+    return package.unresolved.IsEmpty() ? UnshownEditsReason::None
+                                        : UnshownEditsReason::MissingReference;
+}
+
+bool ShellUnsavedEdits::CanPreview(const Held& held,
+                                   const EditorPackageInfo& package) const noexcept {
+    return held.writer.IsBound() ? PreviewProblemOf(held, package) == UnshownEditsReason::None
+                                 : CanCopy(package);
+}
+
+UnshownEditsReason ShellUnsavedEdits::WhyNoPreview(AssetId asset) const noexcept {
+    const usize at = FindHeld(asset);
+    const EditorPackageInfo* package = at < held_.Size() ? packages_.Find(asset) : nullptr;
+    return package != nullptr ? PreviewProblemOf(held_[at], *package) : UnshownEditsReason::None;
+}
 
 usize ShellUnsavedEdits::FindHeld(AssetId asset) const noexcept {
     usize at = 0;
@@ -57,7 +83,7 @@ Result<void> ShellUnsavedEdits::Hold(AssetId asset, AssetId preview, bool live,
     added.preview.asset = preview;
     added.live = live;
     added.writer = Move(writer);
-    const bool canCopy = CanCopy(*package);
+    const bool canCopy = CanPreview(added, *package);
     if (auto pushed = held_.TryPushBack(Move(added)); !pushed) {
         return pushed;
     }
@@ -140,7 +166,7 @@ Result<void> ShellUnsavedEdits::SetUse(AssetId asset, const AssetCopyUse& use) n
 
 Result<void> ShellUnsavedEdits::RenewPreview(Held& held,
                                              const EditorPackageInfo* package) noexcept {
-    if (package == nullptr || !CanCopy(*package)) {
+    if (package == nullptr || !CanPreview(held, *package)) {
         return Result<void>::Failure(package == nullptr ? ErrorCode::NotFound
                                                         : ErrorCode::DependencyFailed);
     }
@@ -226,7 +252,7 @@ Result<void> ShellUnsavedEdits::ShowApplied(AssetId asset) noexcept {
     }
 
     const EditorPackageInfo* current = packages_.Find(asset);
-    if (current != nullptr && CanCopy(*current) &&
+    if (current != nullptr && CanPreview(held_[at], *current) &&
         !(held_[at].preview.package == current->package &&
           held_[at].preview.generation == current->generation)) {
         (void)WritePreview(held_[at]);
@@ -259,7 +285,8 @@ bool ShellUnsavedEdits::NeedsPreview(const Held& held) const noexcept {
     }
 
     // 앞의 모습이 나온 다음 마지막 상태를 보낸다(STD319).
-    return (held.preview.path.View().IsEmpty() || !host_.IsUpdating()) && CanCopy(*package);
+    return (held.preview.path.View().IsEmpty() || !host_.IsUpdating()) &&
+           CanPreview(held, *package);
 }
 
 void ShellUnsavedEdits::WritePreviews() noexcept {
@@ -276,7 +303,7 @@ bool ShellUnsavedEdits::IsCurrent(const Held& held, const EditorPackageInfo& pac
 
 bool ShellUnsavedEdits::OwesPreview(const Held& held) const noexcept {
     const EditorPackageInfo* package = held.needsCopy ? packages_.Find(held.asset) : nullptr;
-    return package != nullptr && !IsCurrent(held, *package) && CanCopy(*package);
+    return package != nullptr && !IsCurrent(held, *package) && CanPreview(held, *package);
 }
 
 Result<void> ShellUnsavedEdits::WritePreview(Held& held) noexcept {

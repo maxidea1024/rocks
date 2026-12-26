@@ -18,6 +18,7 @@ namespace {
 constexpr StringView MaterialPreviewIdDomain = "MaterialEditor.Preview";
 // 실행 취소 목록에 보이는 이름이다.
 constexpr StringView MaterialDiscardTitle = "Discard Material Changes";
+constexpr StringView FunctionDiscardTitle = "Discard Material Function Changes";
 
 constexpr TextLiteral ApplyBeforeCloseText =
     Loc("MaterialEditor.Apply.BeforeClose",
@@ -29,6 +30,14 @@ constexpr TextLiteral ApplyWithErrorsText =
 constexpr TextLiteral SaveWithErrorsText =
     Loc("MaterialEditor.Apply.SaveWithErrors",
         "This material has errors and may not render correctly.\n\n{Errors}\n\nSave it anyway?");
+constexpr TextLiteral ApplyFunctionWithErrorsText =
+    Loc("MaterialEditor.Apply.FunctionWithErrors",
+        "This material function has errors. Materials that use it may not render "
+        "correctly.\n\n{Errors}\n\nApply the changes anyway?");
+constexpr TextLiteral SaveFunctionWithErrorsText =
+    Loc("MaterialEditor.Apply.SaveFunctionWithErrors",
+        "This material function has errors. Materials that use it may not render "
+        "correctly.\n\n{Errors}\n\nSave it anyway?");
 constexpr TextLiteral ApplyMoreErrorsText =
     Loc("MaterialEditor.Apply.MoreErrors",
         "{Errors}\n{Count, plural, one {# more error} other {# more errors}}",
@@ -92,6 +101,7 @@ Result<void> MaterialApplyFlow::Start(Args&& args) noexcept {
     }
 
     material_ = args.material;
+    isFunction_ = args.isFunction;
     isEngineFallback_ = args.isEngineFallback;
     preferences_ = args.preferences;
     shaper_ = Move(args.shaper);
@@ -104,7 +114,8 @@ Result<void> MaterialApplyFlow::Start(Args&& args) noexcept {
         return Result<void>::Success();
     }
 
-    auto held = args.edits->Hold(material_, MaterialPreviewAssetId(material_), isLive_);
+    auto held =
+        args.edits->Hold(material_, MaterialPreviewAssetId(material_), isLive_, Move(args.writer));
     if (held) {
         hold_ = Move(held.Value());
     } else if (held.Error() != ErrorCode::NotReady) {
@@ -129,7 +140,11 @@ void MaterialApplyFlow::Stop() noexcept {
 }
 
 AssetId MaterialApplyFlow::ShownAsset() const noexcept {
-    return hold_.HasPreview() ? MaterialPreviewAssetId(material_) : material_;
+    if (hold_.HasPreview()) {
+        return MaterialPreviewAssetId(material_);
+    }
+
+    return isFunction_ ? AssetId{} : material_;
 }
 
 bool MaterialApplyFlow::HasUnapplied() const noexcept {
@@ -292,7 +307,8 @@ void MaterialApplyFlow::AnswerClose(ui::AppReturnType answer) noexcept {
     }
 
     // 끝내기가 뒤에서 취소돼도 실행 취소로 되살릴 수 있다.
-    if (auto reverted = hold_.Revert(MaterialDiscardTitle); !reverted) {
+    if (auto reverted = hold_.Revert(isFunction_ ? FunctionDiscardTitle : MaterialDiscardTitle);
+        !reverted) {
         Refuse(Text::Format(DiscardFailedText,
                             {{"Error", Text::FromValue(ErrorCodeName(reverted.Error()))}}));
         return;
@@ -320,7 +336,10 @@ Result<void> MaterialApplyFlow::CheckErrors() noexcept {
         return Result<void>::Success();
     }
 
-    const Text question(purpose_ == Purpose::Save ? SaveWithErrorsText : ApplyWithErrorsText);
+    const bool isSaving = purpose_ == Purpose::Save;
+    const Text question(isFunction_
+                            ? (isSaving ? SaveFunctionWithErrorsText : ApplyFunctionWithErrorsText)
+                            : (isSaving ? SaveWithErrorsText : ApplyWithErrorsText));
     return Ask(MaterialApplyQuestionKind::ApplyWithErrors,
                Text::Format(question, {{"Errors", ErrorListText(errors, allocator_)}}));
 }

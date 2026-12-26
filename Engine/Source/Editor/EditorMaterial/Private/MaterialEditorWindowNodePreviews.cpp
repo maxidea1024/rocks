@@ -130,7 +130,8 @@ MaterialEditorWindow::BuildNodePreviews(const MaterialEditorWindowArgs& args) no
             .textures = Move(textures.Value()),
             .preferences = *args.preferences,
             .applied = args.editor->appliedEdits,
-            .edited = asset_});
+            .edited = asset_,
+            .standIn = standIn_.Get()});
     if (!made) {
         return Result<void>::Failure(made.Error());
     }

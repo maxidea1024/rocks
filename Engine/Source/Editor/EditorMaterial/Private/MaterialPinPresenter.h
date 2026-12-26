@@ -76,8 +76,8 @@ public:
     // 에셋 이름이 바뀌었을 수 있으면 캔버스에 다시 보라고 알린다. 창이 프레임마다 부른다.
     void FollowAssetNames() noexcept;
 
-    // 문서를 구독한다(Initialize 뒤). asset은 문서의 머티리얼이고 문서는 Stop까지 산다. 오류: 구독
-    // 오류.
+    // 문서를 구독한다(Initialize 뒤). asset은 문서의 머티리얼이나 함수이고 문서는 Stop까지 산다.
+    // 오류: 구독 오류.
     Result<void> Start(EditDocument& document, ObjectHandle asset,
                        const SharedPtr<GraphCanvas>& canvas) noexcept;
 
@@ -125,7 +125,7 @@ private:
 
     Allocator& allocator_;
     EditDocument* document_ = nullptr;
-    ObjectHandle material_{};
+    ObjectHandle asset_{};
     WeakPtr<GraphCanvas> canvas_;
     Name outputType_{};
     Name makeType_{};

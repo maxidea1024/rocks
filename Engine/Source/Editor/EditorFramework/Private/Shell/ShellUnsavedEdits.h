@@ -74,9 +74,9 @@ public:
 
     // asset의 지금 상태를 적용한 상태로 붙잡는다. 그 뒤의 변경은 ShowApplied까지 레벨에 보이지
     // 않는다. preview는 색인에 없는 에셋이고, live이면 여기서 바로 asset의 사본이 된다. 사본을 쓸
-    // 수 없으면(새 패키지·읽기 전용) HasPreview가 거짓이고 붙잡기는 성공한다. 오류: 켜지 않았으면
-    // NotReady, 열리지 않은 패키지 NotFound, 이미 붙잡았으면 AlreadyExists, 할당 실패.
-    // writer가 있으면 asset의 사본 대신 writer가 쓴 에셋이 preview다.
+    // 수 없으면(새 패키지·읽기 전용 — WhyNoPreview) HasPreview가 거짓이고 붙잡기는 성공한다. 오류:
+    // 켜지 않았으면 NotReady, 열리지 않은 패키지 NotFound, 이미 붙잡았으면 AlreadyExists, 할당
+    // 실패. writer가 있으면 asset의 사본 대신 writer가 쓴 에셋이 preview다.
     Result<void> Hold(AssetId asset, AssetId preview, bool live,
                       AssetPreviewWriter writer = {}) noexcept;
     // 붙잡기를 풀고 미리보기 에셋을 거둔다. 적용하지 않은 변경은 다른 에셋처럼 보인다. 붙잡지
@@ -105,6 +105,9 @@ public:
 
     // asset의 저장하지 않은 편집을 사본으로 쓸 수 없는 까닭이다(ShellAppliedEdits::WhyUnshown).
     UnshownEditsReason WhyUnshown(AssetId asset) const noexcept;
+
+    // 붙잡은 asset의 미리보기를 쓰지 못하는 까닭이다(붙잡지 않았으면 None).
+    UnshownEditsReason WhyNoPreview(AssetId asset) const noexcept;
 
     // 다음 Tick이 할 일이 있는가다(셸이 유휴 대기를 줄인다).
     bool HasPendingWork() const noexcept;
@@ -172,6 +175,11 @@ private:
     bool IsFrozen(const EditorPackageInfo& package) const noexcept;
     // package의 사본을 쓰지 못하게 하는 상태다. None이어도 레벨이면 쓰지 못한다.
     static UnshownEditsReason CopyProblemOf(const EditorPackageInfo& package) noexcept;
+    // held의 미리보기를 쓰지 못하게 하는 상태다. 쓰기 보호한 에셋도 writer가 만드는 미리보기는
+    // 볼 수 있다(파일 그대로의 모습을 보일 다른 길이 없다).
+    static UnshownEditsReason PreviewProblemOf(const Held& held,
+                                               const EditorPackageInfo& package) noexcept;
+    bool CanPreview(const Held& held, const EditorPackageInfo& package) const noexcept;
     // 사본을 쓸 수 있는 패키지인가다.
     bool CanCopy(const EditorPackageInfo& package) const noexcept;
     // 붙잡은 에셋의 미리보기 사본을 지금 다시 써야 하는가다.

@@ -5,6 +5,8 @@
 #include "MaterialNodePreviews.h"
 
 #include "../EditorMaterialLog.h"
+#include "../Functions/MaterialFunctionStandIn.h"
+#include "../Functions/MaterialSubject.h"
 #include "../MaterialShaderAllocator.h"
 #include "../MaterialShaderReport.h"
 #include "../Preview/MaterialEditorPreferences.h"
@@ -495,15 +497,14 @@ void MaterialNodePreviews::NoteChanges() noexcept {
 }
 
 Result<void> MaterialNodePreviews::ReadChanges(bool dependenciesChanged) noexcept {
-    ObjectRegistry& registry = args_.packages.Registry();
-    auto borrow = registry.Resolve<Material>(args_.packages.Access(), args_.material);
-    auto material = borrow ? borrow.Value().Get() : Result<Material*>::Failure(borrow.Error());
-    if (!material) {
-        return Result<void>::Failure(material.Error());
+    const auto subject =
+        MaterialSubject::Read(args_.packages.Registry(), args_.packages.Access(), args_.material);
+    if (!subject) {
+        return Result<void>::Failure(subject.Error());
     }
 
     Array<Guid> stale(allocator_);
-    auto changed = changes_.Note(material.Value()->graph, stale);
+    auto changed = changes_.Note(subject.Value().Graph(), stale);
     if (!changed) {
         return Result<void>::Failure(changed.Error());
     }
@@ -525,7 +526,7 @@ Result<void> MaterialNodePreviews::ReadChanges(bool dependenciesChanged) noexcep
         state.isStale = state.isStale || (isChanged && state.hasProblem);
     }
 
-    for (const nodegraph::GraphLayout& graph : material.Value()->layout.graphs) {
+    for (const nodegraph::GraphLayout& graph : subject.Value().Layout().graphs) {
         for (const nodegraph::NodeLayout& node : graph.nodes) {
             NodeState* state = FindState(node.node);
             if (state == nullptr) {
@@ -584,9 +585,15 @@ Result<void> MaterialNodePreviews::Translate(Span<NodeState* const> nodes) noexc
     const MaterialCookGatherContext gather{
         .registry = &registry, .access = args_.packages.Access(), .opener = &opener};
     const uint64 started = platform::MonotonicTicks();
+    auto translated = args_.standIn != nullptr ? args_.standIn->Refresh()
+                                               : Result<ObjectHandle>::Success(args_.material);
+    if (!translated) {
+        return Result<void>::Failure(translated.Error());
+    }
+
     // 머티리얼 읽기 borrow를 쥐므로 이 함수 안에서 끝낸다.
     MaterialTranslationPrepared prepared(allocator_);
-    if (auto ready = prepared.Prepare(gather, args_.catalog, args_.material); !ready) {
+    if (auto ready = prepared.Prepare(gather, args_.catalog, translated.Value()); !ready) {
         return ready;
     }
 
@@ -621,10 +628,10 @@ Result<void> MaterialNodePreviews::Translate(Span<NodeState* const> nodes) noexc
             continue;
         }
 
-        if (auto translated = TranslateNode(prepared, state); !translated) {
+        if (auto drawn = TranslateNode(prepared, state); !drawn) {
             Log::Warning(LogEditorMaterial,
                          "The preview of the material node {Node} could not be made ({Error})",
-                         state.node, ErrorCodeName(translated.Error()));
+                         state.node, ErrorCodeName(drawn.Error()));
             Refuse(state, Text(NodePreviewFailedText));
         }
     }

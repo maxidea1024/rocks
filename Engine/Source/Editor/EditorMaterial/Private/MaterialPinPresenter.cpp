@@ -5,6 +5,7 @@
 #include "MaterialPinPresenter.h"
 
 #include "EditorMaterialLog.h"
+#include "Functions/MaterialSubject.h"
 
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Diagnostics/Log.h>
@@ -13,8 +14,6 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <GraphView/GraphCanvas.h>
 #include <Localization/Text.h>
-#include <Material/Material.generated.h>
-#include <Material/Material.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
 #include <MaterialSchema/MaterialPinType.h>
 #include <NodeGraph/GraphDocument.h>
@@ -198,7 +197,7 @@ Result<void> MaterialPinPresenter::Start(EditDocument& document, ObjectHandle as
     }
 
     document_ = &document;
-    material_ = asset;
+    asset_ = asset;
     canvas_ = WeakPtr<GraphCanvas>(canvas);
     return Result<void>::Success();
 }
@@ -337,16 +336,18 @@ bool MaterialPinPresenter::Update(const nodegraph::GraphReadView& view, Guid gra
     const bool isRecolored = UpdateTitleColors(view);
     const bool isRetitled = UpdateTitleNames(view) || isRecolored;
     const TransactionHistory& history = document_->History();
-    auto resolved = history.Registry().Resolve<Material>(history.Access(), material_);
-    auto pointer = resolved ? resolved.Value().Get()
-                            : decltype(resolved.Value().Get())::Failure(resolved.Error());
-    if (!pointer) {
-        MaterialPinLook next[MaterialOutputPinCount]{};
-        ShowAll(next, pointer.Error());
-        return Replace(next) || isRetitled;
+    const auto subject = MaterialSubject::Read(history.Registry(), history.Access(), asset_);
+    if (subject && !IsFunctionSubject(subject.Value().Kind())) {
+        return Follow(subject.Value().Traits(), view, graph) || isRetitled;
     }
 
-    return Follow(pointer.Value()->traits, view, graph) || isRetitled;
+    // 함수에는 결과 노드가 없고, 속성을 묶고 푸는 노드는 모든 속성을 보인다.
+    MaterialPinLook next[MaterialOutputPinCount]{};
+    if (!subject) {
+        ShowAll(next, subject.Error());
+    }
+
+    return Replace(next) || isRetitled;
 }
 
 bool MaterialPinPresenter::UpdateTitleNames(const nodegraph::GraphReadView& view) noexcept {

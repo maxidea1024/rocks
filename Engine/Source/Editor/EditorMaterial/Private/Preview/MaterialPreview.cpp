@@ -6,6 +6,7 @@
 
 #include "../Apply/MaterialApplyFlow.h"
 #include "../EditorMaterialLog.h"
+#include "../Functions/MaterialSubject.h"
 #include "MaterialEditorPreferences.h"
 
 #include <AssetDatabase/AssetIndex.h>
@@ -16,6 +17,7 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorViewport/AssetPreviewSettings.h>
 #include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorPreviewViewport.h>
@@ -52,6 +54,14 @@ constexpr TextLiteral MaterialPreviewNoParentText =
 constexpr TextLiteral MaterialPreviewMissingParentText =
     Loc("MaterialEditor.Preview.MissingParent",
         "The parent material could not be read. See the Output Log for details.");
+constexpr TextLiteral MaterialPreviewFunctionNoFileText =
+    Loc("MaterialEditor.Preview.FunctionNoFile", "Save this material function to preview it.");
+constexpr TextLiteral MaterialPreviewFunctionReferenceText =
+    Loc("MaterialEditor.Preview.FunctionMissingReference",
+        "This material function cannot be previewed because it uses a missing asset.");
+constexpr TextLiteral MaterialPreviewFunctionText =
+    Loc("MaterialEditor.Preview.FunctionFailed",
+        "This material function cannot be previewed. See the Output Log for details.");
 constexpr TextLiteral MaterialPreviewMaterialText =
     Loc("MaterialEditor.Preview.MaterialFailed",
         "The material could not be shown. See the Output Log for details.");
@@ -101,6 +111,12 @@ Text ProblemText(MaterialPreviewProblem problem) noexcept {
         return Text(MaterialPreviewMissingParentText);
     case MaterialPreviewProblem::Domain:
         return Text(MaterialPreviewDomainText);
+    case MaterialPreviewProblem::FunctionNoFile:
+        return Text(MaterialPreviewFunctionNoFileText);
+    case MaterialPreviewProblem::FunctionMissingReference:
+        return Text(MaterialPreviewFunctionReferenceText);
+    case MaterialPreviewProblem::FunctionFailed:
+        return Text(MaterialPreviewFunctionText);
     case MaterialPreviewProblem::Mesh:
         return Text(MaterialPreviewMeshText);
     case MaterialPreviewProblem::Material:
@@ -325,28 +341,32 @@ void MaterialPreview::Release() noexcept {
     applying_ = nullptr;
 }
 
-bool DeclaresStaticMeshInput(const Material& material, const NamePool& names) noexcept {
-    const auto name = names.TryFind(material::StaticMeshVertexInputName);
-    return name && material::ContainsVertexInput(material.usage, name.Value());
-}
-
 Result<MaterialPreviewValues> MaterialPreview::ReadEdited() const noexcept {
     const TransactionHistory& history = document_->History();
-    auto material = history.Registry().Resolve<Material>(history.Access(), material_);
-    if (!material) {
-        return Result<MaterialPreviewValues>::Failure(material.Error());
+    const auto subject = MaterialSubject::Read(history.Registry(), history.Access(), material_);
+    if (!subject) {
+        return Result<MaterialPreviewValues>::Failure(subject.Error());
     }
 
-    auto pointer = material.Value().Get();
-    if (!pointer) {
-        return Result<MaterialPreviewValues>::Failure(pointer.Error());
-    }
-
+    const MaterialSubject& read = subject.Value();
     return Result<MaterialPreviewValues>::Success(
-        {.mesh = pointer.Value()->preview.mesh.assetId,
-         .domain = pointer.Value()->traits.domain,
-         .hasStaticMeshInput =
-             DeclaresStaticMeshInput(*pointer.Value(), *history.Registry().Names())});
+        {.mesh = read.PreviewMesh(),
+         .domain = read.Traits().domain,
+         .hasStaticMeshInput = read.HasStaticMeshInput(*history.Registry().Names())});
+}
+
+MaterialPreviewProblem MaterialPreview::FunctionProblem() const noexcept {
+    switch (applying_->WhyNoPreview()) {
+    case UnshownEditsReason::NoFile:
+        return MaterialPreviewProblem::FunctionNoFile;
+    case UnshownEditsReason::MissingReference:
+        return MaterialPreviewProblem::FunctionMissingReference;
+    case UnshownEditsReason::ReadOnly:
+    case UnshownEditsReason::None:
+        break;
+    }
+
+    return MaterialPreviewProblem::FunctionFailed;
 }
 
 AssetId MaterialPreview::AssetToShow() const noexcept {
@@ -771,6 +791,8 @@ void MaterialPreview::UpdateProblem() noexcept {
     ScreenState screen;
     if (edited_.problem != MaterialPreviewProblem::None) {
         screen.problem = edited_.problem;
+    } else if (applying_ != nullptr && shownAsset_.IsNull()) {
+        screen.problem = FunctionProblem();
     } else if (isFlat_) {
         screen = ReadFlatScreen();
     } else if (IsDomainShown()) {

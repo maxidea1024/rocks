@@ -5,11 +5,13 @@
 #include "MaterialSubject.h"
 
 #include <Core/Move.h>
+#include <Core/Text/NamePool.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
 #include <MaterialCook/MaterialFunctionPreview.h>
+#include <MaterialSchema/VertexInputUsage.h>
 #include <Object/ObjectRegistry.h>
 
 namespace rocks::editor {
@@ -30,6 +32,11 @@ MaterialSubjectKind KindOf(material::MaterialFunctionUsage usage) noexcept {
 }
 
 } // namespace
+
+bool DeclaresStaticMeshInput(const Material& material, const NamePool& names) noexcept {
+    const auto name = names.TryFind(material::StaticMeshVertexInputName);
+    return name && material::ContainsVertexInput(material.usage, name.Value());
+}
 
 Result<MaterialSubject> MaterialSubject::Read(ObjectRegistry& registry,
                                               const ObjectAccessContext& access,
@@ -70,6 +77,15 @@ Result<MaterialSubject> MaterialSubject::Read(ObjectRegistry& registry,
     subject.layout_ = &value.layout;
     subject.traits_ = MakeFunctionPreviewTraits(value);
     return Out::Success(Move(subject));
+}
+
+bool MaterialSubject::HasStaticMeshInput(const NamePool& names) const noexcept {
+    if (IsFunctionSubject(kind_)) {
+        return true;
+    }
+
+    const auto material = material_.Get();
+    return material && DeclaresStaticMeshInput(*material.Value(), names);
 }
 
 } // namespace rocks::editor

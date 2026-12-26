@@ -46,6 +46,7 @@ namespace rocks::editor {
 
 class AppliedAssetReader;
 class MaterialEditorPreferences;
+class MaterialFunctionStandIn;
 class MaterialNodePicture;
 
 // 머티리얼 창 하나의 노드 그림이다(Docs/Design/MaterialEditor 12.5b절 — UE
@@ -73,7 +74,7 @@ public:
         const MaterialCookCatalog& catalog;
         // 머티리얼 문서의 revision이다(바뀌면 그래프를 다시 본다).
         Delegate<uint64()> readRevision;
-        // Material 객체다.
+        // Material이나 MaterialFunction(standIn과 함께) 객체다.
         ObjectHandle material{};
         // 노드가 지금 캔버스에 보이는가다. 보이지 않는 노드는 보일 때 만든다. 없으면 한 번이라도
         // 그린 노드를 모두 만든다.
@@ -90,6 +91,8 @@ public:
         AppliedAssetReader* applied = nullptr;
         // 이 창이 고치는 에셋이다. 늘 열린 판을 읽는다.
         AssetId edited{};
+        // material이 함수일 때 대신 번역할 임시 머티리얼이다(머티리얼이면 null). Stop까지 산다.
+        MaterialFunctionStandIn* standIn = nullptr;
     };
 
     MaterialNodePreviews(Allocator& allocator, Args&& args) noexcept;

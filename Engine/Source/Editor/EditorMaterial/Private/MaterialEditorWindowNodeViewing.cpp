@@ -6,6 +6,7 @@
 
 #include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
+#include "Functions/MaterialFunctionOutputs.h"
 #include "GraphTools/MaterialNodeActions.h"
 #include "MaterialDiagnosis.h"
 #include "NodePreviews/MaterialNodeViewing.h"
@@ -58,12 +59,16 @@ Result<void> MaterialEditorWindow::BuildNodeViewing(const MaterialEditorWindowAr
             .readRevision = Delegate<uint64()>::CreateLambda(
                 [this]() noexcept { return document_->Revision(); }),
             .isAvailable = Delegate<bool()>::CreateLambda([this]() noexcept {
-                // 사본이 없으면 머티리얼 자체가 보인다. 그때는 노드로 바꿀 수
-                // 없다.
-                return apply_->IsStarted() && !(apply_->ShownAsset() == asset_);
+                // 사본이 없으면 노드로 바꿀 수 없다.
+                return apply_->IsStarted() && apply_->HasPreview();
             }),
             .show = Delegate<bool(Guid, const Text&)>::CreateLambda(
                 [this](Guid node, const Text& banner) noexcept { return ShowNode(node, banner); }),
+            .readDefault = IsFunctionWindow()
+                               ? Delegate<Guid(Guid)>::CreateLambda([this](Guid current) noexcept {
+                                     return ReadShownOutput(current);
+                                 })
+                               : Delegate<Guid(Guid)>(),
             .titles = titles_});
     if (!made) {
         return Result<void>::Failure(made.Error());
@@ -76,6 +81,28 @@ Result<void> MaterialEditorWindow::BuildNodeViewing(const MaterialEditorWindowAr
         }));
     UpdateNodeViewing();
     return Result<void>::Success();
+}
+
+Guid MaterialEditorWindow::ReadShownOutput(Guid current) const noexcept {
+    auto read = model_->Read();
+    Array<Guid> outputs(allocator_);
+    const Result<void> listed =
+        read ? ListMaterialFunctionOutputs(read.Value().Document(), read.Value().Layout(),
+                                           read.Value().Registry().Names(), outputs)
+             : Result<void>::Failure(read.Error());
+    if (!listed) {
+        Log::Warning(LogEditorMaterial,
+                     "The outputs of the material function {Asset} could not be read ({Error})",
+                     asset_, ErrorCodeName(listed.Error()));
+        return current;
+    }
+
+    // 노드를 옮긴다고 보이는 출력이 바뀌지 않게, 있는 동안은 그대로 둔다.
+    if (outputs.Contains(current)) {
+        return current;
+    }
+
+    return outputs.IsEmpty() ? Guid{} : outputs[0];
 }
 
 void MaterialEditorWindow::ExtendGraphMenu(const GraphContextMenuContext& context,
@@ -104,6 +131,7 @@ void MaterialEditorWindow::ExtendGraphMenu(const GraphContextMenuContext& contex
     if (viewing_->HasMenuEntry(context.node)) {
         const WeakPtr<MaterialNodeViewing> weak(viewing_);
         const bool isViewing = viewing_->IsViewing(context.node);
+        const bool isShownFirst = isViewing && viewing_->IsViewingDefault();
         const Guid node = context.node;
         // 여러 노드를 골랐으면 하지 않는다(UE OnPreviewNode).
         const bool isSingle = context.selection.Size() == 1;
@@ -113,9 +141,10 @@ void MaterialEditorWindow::ExtendGraphMenu(const GraphContextMenuContext& contex
                     target->Toggle(node);
                 }
             }),
-            .canExecute = Delegate<bool()>::CreateLambda([weak, isSingle]() noexcept {
+            .canExecute = Delegate<bool()>::CreateLambda([weak, isSingle, isShownFirst]() noexcept {
                 const SharedPtr<MaterialNodeViewing> target = weak.Lock();
-                return isSingle && target && target->IsAvailable();
+                // 처음 보이는 출력은 멈춰도 그대로다.
+                return isSingle && target && target->IsAvailable() && !isShownFirst;
             }),
             .toolTip = Text(isViewing ? NodeViewingStopToolTip : NodeViewingStartToolTip)};
         menu.AddEntry(Text(isViewing ? NodeViewingStopText : NodeViewingStartText), Move(action));

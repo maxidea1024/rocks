@@ -8,6 +8,7 @@
 namespace rocks::editor {
 
 class ShellAppliedEdits;
+enum class UnshownEditsReason : uint8;
 
 // 편집 창이 붙잡은 에셋이다(Docs/Design/MaterialEditor 12.4절 — ShellAppliedEdits::Hold가 만든다).
 // 붙잡은 동안 고친 내용은 창의 미리보기 에셋에만 보이고, Apply해야 레벨과 Tryout에 보인다. 저장은
@@ -36,6 +37,8 @@ public:
 
     // 미리보기 에셋을 읽을 수 있는가다. 거짓이면(새 패키지·읽기 전용) 창은 원래 에셋을 보인다.
     bool HasPreview() const noexcept;
+    // 미리보기 에셋을 쓸 수 없는 까닭이다(놓았으면 None).
+    UnshownEditsReason WhyNoPreview() const noexcept;
     // 적용한 뒤 바뀌었는가다. undo로 돌아와도 바뀐 것으로 친다(UE도 undo 뒤 Apply가 켜진다).
     bool HasUnapplied() const noexcept;
     // 미리보기 에셋이 변경을 따라가는지 정한다. 켜면 바로 지금 상태로 맞춘다.

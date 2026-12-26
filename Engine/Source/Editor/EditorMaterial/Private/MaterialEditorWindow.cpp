@@ -14,6 +14,7 @@
 #include "Apply/MaterialApplyFlow.h"
 #include "Code/MaterialCodeTab.h"
 #include "EditorMaterialLog.h"
+#include "Functions/MaterialFunctionStandIn.h"
 #include "GraphTools/MaterialGraphTools.h"
 #include "GraphTools/MaterialNodeActions.h"
 #include "GraphTools/MaterialNodeOpener.h"
@@ -65,6 +66,8 @@
 #include <Localization/Loc.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialFunction.generated.h>
+#include <Material/MaterialFunction.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/NodeTypeRegistry.h>
@@ -81,7 +84,7 @@ namespace rocks::editor {
 
 namespace {
 
-// 머티리얼 그래프 결합 필드 이름이다(Material::graph·layout — 5.8절).
+// 그래프 결합 필드 이름이다(Material과 MaterialFunction의 graph·layout — 5.8절).
 constexpr StringView MaterialGraphField = "graph";
 constexpr StringView MaterialLayoutField = "layout";
 // 기본 배치다(5.8절 — 왼쪽 기둥 0.25, 그 안 위·아래 1:1, UE v17 두 stack에 계수가 없다 — 1.1절).
@@ -278,10 +281,31 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
     return Result<void>::Success();
 }
 
+Result<void> MaterialEditorWindow::ReadSubjectKind(EditorPackageSet& packages,
+                                                   ObjectHandle object) noexcept {
+    // 그래프 세션이 객체를 열기 전에 빌림을 놓는다.
+    const auto subject = MaterialSubject::Read(packages.Registry(), packages.Access(), object);
+    if (!subject) {
+        return Result<void>::Failure(subject.Error());
+    }
+
+    subjectKind_ = subject.Value().Kind();
+    return Result<void>::Success();
+}
+
 Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& args) noexcept {
     const AssetEditorArgs& editor = *args.editor;
-    const GraphBinding binding = MakeGraphBinding<Material, &Material::graph, &Material::layout>(
-        *args.registry, MaterialGraphField, MaterialLayoutField);
+    EditorPackageSet& packages = editor.details.assets->Packages();
+    if (auto read = ReadSubjectKind(packages, editor.details.object); !read) {
+        return read;
+    }
+
+    const GraphBinding binding =
+        IsFunctionWindow() ? MakeGraphBinding<MaterialFunction, &MaterialFunction::graph,
+                                              &MaterialFunction::layout>(
+                                 *args.registry, MaterialGraphField, MaterialLayoutField)
+                           : MakeGraphBinding<Material, &Material::graph, &Material::layout>(
+                                 *args.registry, MaterialGraphField, MaterialLayoutField);
     if (!binding.IsValid()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -319,7 +343,6 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
 
     // 클립보드 조각 문맥이다(ME1c2b 세부 6 — 에셋 Registry의 Name pool·Registry·접근 문맥, OS
     // 클립보드). 그래프 세션 Open이 같은 Name pool을 요구하므로 catalog와 같은 pool이다.
-    EditorPackageSet& packages = editor.details.assets->Packages();
     NamePool* names = packages.Registry().Names();
     if (names == nullptr) {
         (void)canvas.Value()->SetModel({});
@@ -334,6 +357,20 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
     }
 
     asset_ = session.Value()->GetAssetId();
+    if (IsFunctionWindow()) {
+        auto standIn = UniquePtr<MaterialFunctionStandIn>::TryMake(
+            allocator_, MaterialFunctionStandIn::Sources{.packages = packages,
+                                                         .function = editor.details.object,
+                                                         .asset = asset_,
+                                                         .applied = editor.appliedEdits});
+        if (!standIn) {
+            (void)canvas.Value()->SetModel({});
+            return Result<void>::Failure(standIn.Error());
+        }
+
+        standIn_ = Move(standIn.Value());
+    }
+
     clipboardAsset_ = asset_.value;
     canvas.Value()->SetClipboard({.text = text.Value().Get(), .sourceAsset = clipboardAsset_});
     clipboardText_ = Move(text.Value());
@@ -1252,6 +1289,8 @@ void MaterialEditorWindow::Release() noexcept {
     }
 
     ReleaseStats();
+    // 진단과 노드 그림이 놓은 뒤 임시 패키지를 버린다.
+    standIn_.Reset();
     // 캔버스가 클립보드 문맥과 세션 모델에서 손을 뗀 뒤 문맥·모델을 놓는다(캔버스는 탭 생성기가
     // 쥐어 더 오래 살 수 있다 — 갤러리 쪽과 같은 순서).
     if (canvas_) {

@@ -11,6 +11,7 @@
 #include <Core/Text/String.h>
 #include <EditorFramework/Shell/AppliedEditsHold.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <EditorFramework/Shell/AssetPreviewWriter.h>
 #include <Localization/Text.h>
 #include <Object/AssetId.h>
 
@@ -59,7 +60,12 @@ public:
     struct Args {
         // 없으면(셸 밖) 저장된 머티리얼을 보이고 적용할 것이 없다.
         ShellAppliedEdits* edits = nullptr;
+        // 창이 고치는 머티리얼이나 함수다.
         AssetId material{};
+        // material이 함수다. 함수는 그대로 그릴 수 없어, 미리보기 에셋이 없으면 보일 것이 없다.
+        bool isFunction = false;
+        // 미리보기 에셋을 쓰는 이다(비면 material의 사본이다).
+        AssetPreviewWriter writer{};
         // 엔진이 실패한 머티리얼 대신 그리는 머티리얼이다. 오류가 있으면 적용·저장하지 않는다.
         bool isEngineFallback = false;
         MaterialEditorPreferences* preferences = nullptr;
@@ -90,8 +96,18 @@ public:
         return started_;
     }
 
-    // 미리보기가 보일 에셋이다: 미리보기 에셋, 없으면 머티리얼.
+    // 미리보기가 보일 에셋이다: 미리보기 에셋, 없으면 머티리얼. 함수면 null이다.
     AssetId ShownAsset() const noexcept;
+    // 미리보기 에셋이 있는가다. 없으면 노드 하나를 보일 수 없다.
+    bool HasPreview() const noexcept {
+        return hold_.HasPreview();
+    }
+
+    // 미리보기 에셋이 없는 까닭이다(있거나 모르면 None).
+    UnshownEditsReason WhyNoPreview() const noexcept {
+        return hold_.WhyNoPreview();
+    }
+
     bool HasUnapplied() const noexcept;
 
     // Live Update의 Preview Material이다. 끄면 미리보기와 진단이 멈추고, 켜면 바로 맞춘다. 다음에
@@ -159,6 +175,7 @@ private:
     AppliedEditsHold hold_;
     AssetCopyUse use_{};
     AssetId material_{};
+    bool isFunction_ = false;
     bool isEngineFallback_ = false;
     MaterialEditorPreferences* preferences_ = nullptr;
     SharedPtr<ui::TextShaper> shaper_;

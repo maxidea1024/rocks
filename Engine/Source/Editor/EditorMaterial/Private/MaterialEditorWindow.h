@@ -3,6 +3,7 @@
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 
+#include "Functions/MaterialSubject.h"
 #include "Preview/MaterialSettingsOpener.h"
 
 #include <Base/Guid.h>
@@ -21,6 +22,7 @@
 
 namespace rocks {
 
+class EditorPackageSet;
 class MaterialCookCatalog;
 struct FieldValue;
 
@@ -71,6 +73,7 @@ class MaterialCodeTab;
 class MaterialDiagnosis;
 class MaterialEditorPreferences;
 class MaterialFindWords;
+class MaterialFunctionStandIn;
 class MaterialGraphTools;
 class MaterialNodeActions;
 class MaterialNodeAssets;
@@ -329,7 +332,18 @@ public:
     // 한다. 먼저 미리보기를 확인하고 캡처한다(6.5절). 실패는 Error 로그와 거짓이다.
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
+    // 이 창이 고치는 에셋의 종류다(Build 뒤).
+    MaterialSubjectKind SubjectKind() const noexcept {
+        return subjectKind_;
+    }
+
 private:
+    // 함수나 레이어를 고치는 창인지다(15.6절).
+    bool IsFunctionWindow() const noexcept {
+        return IsFunctionSubject(subjectKind_);
+    }
+
+    Result<void> ReadSubjectKind(EditorPackageSet& packages, ObjectHandle object) noexcept;
     Result<void> BuildGraph(const MaterialEditorWindowArgs& args) noexcept;
     // Palette를 짓고 노드 메뉴에 함수 항목을 잇는다.
     Result<void> BuildPalette(const MaterialEditorWindowArgs& args) noexcept;
@@ -353,6 +367,8 @@ private:
     // 뷰포트로 보는 노드와 노드 메뉴의 항목을 잇는다(MaterialEditorWindowNodeViewing.cpp).
     Result<void> BuildNodeViewing(const MaterialEditorWindowArgs& args) noexcept;
     void ReleaseNodeViewing() noexcept;
+    // 함수 창이 고른 노드가 없을 때 보일 출력이다: current가 아직 있으면 그대로, 아니면 첫 출력.
+    Guid ReadShownOutput(Guid current) const noexcept;
     // 노드 메뉴와 핀 메뉴에 머티리얼 편집기의 항목을 더한다(ReleaseNodeViewing이 캔버스에서 뗀다).
     void ExtendGraphMenu(const GraphContextMenuContext& context,
                          ui::MenuBuilder& menu) const noexcept;
@@ -615,6 +631,9 @@ private:
     // 찾기 화면이 쓰는 머티리얼 검색 글이다(nodeAssets_를 쓴다 — Release가 화면에서 뗀 뒤 부순다).
     UniquePtr<MaterialFindWords> findWords_;
     SharedPtr<GraphFindResults> find_;
+    MaterialSubjectKind subjectKind_ = MaterialSubjectKind::Material;
+    // 함수를 번역할 임시 머티리얼이다(머티리얼 창이면 null). 진단과 노드 그림이 빌린다.
+    UniquePtr<MaterialFunctionStandIn> standIn_;
     // Stats 탭이다. 목록은 진단의 글을 빌리므로 진단보다 먼저 부순다.
     UniquePtr<MaterialDiagnosis> diagnosis_;
     UniquePtr<MaterialStatsListing> stats_;

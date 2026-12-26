@@ -50,6 +50,11 @@ enum class MaterialPreviewProblem : uint8 {
     // 보일 방법이 없는 도메인이다(Post Process 등). 도형을 숨긴다(기본 머티리얼을 자기 머티리얼로
     // 오해하지 않게).
     Domain,
+    // 함수의 미리보기를 쓸 수 없다: 저장한 적이 없다, 가리키는 에셋이 없다, 그 밖. 함수는 그대로
+    // 그릴 수 없어 도형은 기본 머티리얼로 보인다.
+    FunctionNoFile,
+    FunctionMissingReference,
+    FunctionFailed,
     // 메시를 찾거나 로드하지 못했다.
     Mesh,
     // 머티리얼을 로드하거나 풀지 못했다.
@@ -89,9 +94,6 @@ struct MaterialPreviewValues {
     friend bool operator==(const MaterialPreviewValues&,
                            const MaterialPreviewValues&) noexcept = default;
 };
-
-// material이 정적 메시용 셰이더를 만든다고 선언했는가다. 아니면 미리보기가 메시의 입력을 더한다.
-bool DeclaresStaticMeshInput(const Material& material, const NamePool& names) noexcept;
 
 // 미리보기의 재료다. 포인터는 MaterialPreview::Release까지 산다.
 struct MaterialPreviewArgs {
@@ -278,6 +280,8 @@ private:
     void UpdateAsset() noexcept;
     void UpdateSlots() noexcept;
     void UpdateProblem() noexcept;
+    // 함수의 미리보기가 없는 까닭이다.
+    MaterialPreviewProblem FunctionProblem() const noexcept;
     // 화면에 있는 머티리얼의 도메인을 정하고 3D와 평면 화면을 바꾼다(12.5c절 MED54).
     void UpdateScreen() noexcept;
     // 두 화면이 함께 쓰는 상태다.

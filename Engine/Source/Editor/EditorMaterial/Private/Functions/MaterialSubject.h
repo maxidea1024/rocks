@@ -15,6 +15,7 @@ namespace rocks {
 
 class Material;
 class MaterialFunction;
+class NamePool;
 struct ObjectAccessContext;
 class ObjectRegistry;
 
@@ -33,6 +34,9 @@ enum class MaterialSubjectKind : uint8 {
 inline bool IsFunctionSubject(MaterialSubjectKind kind) noexcept {
     return kind != MaterialSubjectKind::Material;
 }
+
+// material이 정적 메시용 셰이더를 만든다고 선언했는가다. 아니면 미리보기가 메시의 입력을 더한다.
+bool DeclaresStaticMeshInput(const Material& material, const NamePool& names) noexcept;
 
 // 머티리얼 창이 고치는 에셋을 읽은 것이다(Docs/Design/MaterialEditor 15.6절 "창" 1항). 머티리얼과
 // 함수는 그래프와 배치가 같은 모양이므로, 창의 부품은 어느 것인지 가리지 않고 이것으로 읽는다.
@@ -64,6 +68,10 @@ public:
     const material::MaterialTraitsDesc& Traits() const noexcept {
         return traits_;
     }
+
+    // 미리보는 사본이 정적 메시용 셰이더를 만드는가다(DeclaresStaticMeshInput). 함수의 임시
+    // 머티리얼은 늘 만든다. names는 에셋 Registry의 것이다.
+    bool HasStaticMeshInput(const NamePool& names) const noexcept;
 
     // 에셋이 기억하는 미리보기 메시다(함수에는 없다).
     AssetId PreviewMesh() const noexcept {

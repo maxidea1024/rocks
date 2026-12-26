@@ -6,6 +6,7 @@
 
 #include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
+#include "Functions/MaterialFunctionPreviewWriter.h"
 #include "MaterialDiagnosis.h"
 #include "NodeTitles/MaterialAssetTitles.h"
 #include "Preview/MaterialPreview.h"
@@ -19,6 +20,7 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 #include <GraphView/GraphCanvas.h>
 #include <Material/EngineMaterialIds.h>
@@ -47,6 +49,9 @@ Result<void> MaterialEditorWindow::BuildApply(const MaterialEditorWindowArgs& ar
     return apply_->Start(
         {.edits = args.editor->appliedEdits,
          .material = asset_,
+         .isFunction = IsFunctionWindow(),
+         .writer = IsFunctionWindow() ? MakeMaterialFunctionPreviewWriter(args.editor->appliedEdits)
+                                      : AssetPreviewWriter(),
          .isEngineFallback = asset_ == EngineDefaultSurfaceMaterialId,
          .preferences = args.preferences,
          .shaper = args.editor->details.shaper,

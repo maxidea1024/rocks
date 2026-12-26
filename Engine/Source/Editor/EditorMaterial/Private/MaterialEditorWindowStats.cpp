@@ -109,7 +109,8 @@ Result<void> MaterialEditorWindow::BuildStats(const MaterialEditorWindowArgs& ar
                                        .shaders = &shader::DevelopmentMaterialBundles(),
                                        .titles = titles_.Get(),
                                        .applied = args.editor->appliedEdits,
-                                       .edited = asset_});
+                                       .edited = asset_,
+                                       .standIn = standIn_.Get()});
         if (!diagnosis) {
             return Result<void>::Failure(diagnosis.Error());
         }

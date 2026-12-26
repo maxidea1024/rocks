@@ -4,6 +4,7 @@
 
 #include "MaterialInstancePreview.h"
 
+#include "../Functions/MaterialSubject.h"
 #include "MaterialInstanceAssets.h"
 
 #include <AssetDatabase/EditorPackageSet.h>

@@ -35,6 +35,10 @@ AppliedEditsHold::~AppliedEditsHold() noexcept {
     Reset();
 }
 
+UnshownEditsReason AppliedEditsHold::WhyNoPreview() const noexcept {
+    return owner_ != nullptr ? owner_->edits_.WhyNoPreview(asset_) : UnshownEditsReason::None;
+}
+
 bool AppliedEditsHold::HasPreview() const noexcept {
     return owner_ != nullptr && owner_->edits_.HasPreview(asset_);
 }
