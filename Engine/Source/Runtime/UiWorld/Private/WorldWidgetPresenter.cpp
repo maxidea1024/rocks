@@ -3,13 +3,6 @@
 
 namespace rocks::ui {
 
-namespace {
-
-// 보관 표면은 투명 바탕에 그린다(합성 셰이더가 미리 곱한 알파로 읽는다).
-constexpr LinearColor WorldWidgetClear{0, 0, 0, 0};
-
-} // namespace
-
 WorldWidgetPresenter::WorldWidgetPresenter(Allocator& allocator, UiRenderer& renderer) noexcept
     : renderer_(renderer), children_(allocator, renderer, UiTargetBlendSpace::Linear),
       batch_(allocator) {
@@ -59,6 +52,7 @@ Result<bool> WorldWidgetPresenter::Prepare(WorldWidgetComponent& component, uint
         return Result<bool>::Success(false);
     }
 
+    const LinearColor clear = component.SurfaceClearColor();
     const usize pendingBefore = buffer.PendingPassCount();
     if (children_.CaptureChangedContent(renderer_.HasPendingMaterialUpdates())) {
         redraw_ = true;
@@ -76,7 +70,7 @@ Result<bool> WorldWidgetPresenter::Prepare(WorldWidgetComponent& component, uint
         return Result<bool>::Failure(cache.Error());
     }
 
-    if (!redraw_ && root_.Lock().Get() == root.Get() && size_ == size &&
+    if (!redraw_ && root_.Lock().Get() == root.Get() && size_ == size && clear_ == clear &&
         revision_ == cache.Value()->Revision() && !prepared.Value() &&
         buffer.PendingPassCount() == pendingBefore) {
         statistics_.PublishFrame(component.WindowApplication(), &children_, batch_);
@@ -105,14 +99,14 @@ Result<bool> WorldWidgetPresenter::Prepare(WorldWidgetComponent& component, uint
         }
     }
 
-    if (auto added = buffer.AddRetainedPass(surface_, width, height, WorldWidgetClear, batch_);
-        !added) {
+    if (auto added = buffer.AddRetainedPass(surface_, width, height, clear, batch_); !added) {
         children_.InvalidateCaptures();
         return Result<bool>::Failure(added.Error());
     }
 
     root_ = root;
     size_ = size;
+    clear_ = clear;
     revision_ = cache.Value()->Revision();
     redraw_ = false;
     statistics_.PublishFrame(component.WindowApplication(), &children_, batch_);
@@ -120,22 +114,22 @@ Result<bool> WorldWidgetPresenter::Prepare(WorldWidgetComponent& component, uint
     return Result<bool>::Success(true);
 }
 
-void WorldWidgetPresenter::SkipFrame() noexcept {
-    statistics_.PublishIdle();
+void WorldWidgetPresenter::Invalidate() noexcept {
+    redraw_ = true;
+    children_.InvalidateCaptures();
 }
 
-Result<WorldWidgetClipPlane>
-WorldWidgetPresenter::Project(const WorldWidgetComponent& component,
-                              const Mat4d& viewProjection) const noexcept {
-    const auto root = component.WindowRoot();
-    if (!component.IsWidgetActive() || component.IsScreenSpace() || !root || surface_.IsNull() ||
-        root_.Lock().Get() != root.Get() || size_ != component.CurrentDrawSize()) {
-        return Result<WorldWidgetClipPlane>::Failure(ErrorCode::NotReady);
-    }
+bool WorldWidgetPresenter::NeedsRedraw() const noexcept {
+    return redraw_ || children_.HasDroppedTargets();
+}
 
-    Vec3d tl, tr, bl;
-    component.PlaneCorners(tl, tr, bl);
-    return WorldWidgetClipPlane::Project(tl, tr, bl, viewProjection);
+void WorldWidgetPresenter::AdvanceTextureContentSeen(uint64 beforeUpload) noexcept {
+    children_.AdvanceTextureContentSeen(beforeUpload);
+}
+
+void WorldWidgetPresenter::SkipFrame() noexcept {
+    children_.SkipCapture();
+    statistics_.PublishIdle();
 }
 
 } // namespace rocks::ui

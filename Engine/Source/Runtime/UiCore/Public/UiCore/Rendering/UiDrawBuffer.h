@@ -56,6 +56,14 @@ public:
     Result<void> AddOffscreen(UiTextureId target, uint32 width, uint32 height, LinearColor clear,
                               const DrawBatch& batch) noexcept;
 
+    // 쌓인 pass만 그리는 대상으로 닫는다. 창에 그릴 것 없이 보관 표면만 다시 그릴 때 쓴다(3D 장면이
+    // 읽는 월드 위젯의 타깃). 쌓인 pass가 없으면 아무것도 더하지 않는다. 오류: 할당 실패.
+    //
+    // 사용 예(장면보다 먼저 그릴 월드 위젯):
+    //   (void)widgets->Draw(frame, buffer);
+    //   (void)buffer.AddSurfaces();
+    Result<void> AddSurfaces() noexcept;
+
     // 머티리얼 시간을 넣는다(이 버퍼의 모든 대상이 쓴다). Clear는 지우지 않는다 — 호스트가
     // 프레임마다 넣는다. 기본은 모두 0이다.
     //
@@ -83,6 +91,8 @@ private:
     friend class UiSceneExtract;
 
     Result<void> AddTarget(UiDrawTarget target, const DrawBatch& batch) noexcept;
+    // target이 쌓인 pass를 갖게 하고 목록에 더한다.
+    Result<void> CloseTarget(UiDrawTarget target) noexcept;
     Result<void> PostPacket(usize pass, UiScenePacket&& packet) noexcept;
 
     Allocator& allocator_;

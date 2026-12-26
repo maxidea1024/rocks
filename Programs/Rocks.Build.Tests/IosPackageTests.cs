@@ -53,6 +53,13 @@ internal static class IosPackageTests
                 $"repository directory '{directory}' accepted");
         }
 
+        // 묶음 문구(Docs/Design/Localization 6.6절)는 키가 있고 서식 인자·제어 문자가 없는 글자다. 빈 마이크 문구도 오류다(뺄 때는 null).
+        foreach (PackageText text in new PackageText[] { new("", "Game"), new("Game.AppName", ""), new("Game.AppName", "{Name}"), new("Game.AppName", "a\nb") })
+        {
+            Rejects(WithPackage(cross, package with { DisplayName = text }), "needs a key and a source text", $"display name '{text}' accepted");
+            Rejects(WithPackage(cross, package with { MicrophoneUsageDescription = text }), "needs a key and a source text", $"microphone text '{text}' accepted");
+        }
+
         InputValidation.Validate(WithPackage(cross, new IosPackage("com.rocks.fixture-1",
             RepositoryDirectories: ["Engine/Source/ThirdParty/IcuData", "Programs/UiDemo/Content"])));
     }

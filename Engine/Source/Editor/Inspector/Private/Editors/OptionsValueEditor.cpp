@@ -198,9 +198,7 @@ struct OptionsEdit {
     // 번 뒤 원문이다. 오류: 할당 실패.
     Result<void> NoneLabel(String& out) noexcept {
         const Text text(InspectorComboNoneText);
-        const TextContextProvider* provider = DefaultTextContextProvider();
-        const TextContextSnapshot context =
-            provider != nullptr ? provider->Acquire() : TextContextSnapshot::Source();
+        const TextContextSnapshot context = CurrentTextContext();
         auto resolved = ResolveText(text, context);
         if (!resolved && resolved.Error() == ErrorCode::OutOfMemory) {
             return Result<void>::Failure(resolved.Error());

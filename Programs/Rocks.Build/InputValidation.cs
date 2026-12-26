@@ -598,6 +598,19 @@ internal static class InputValidation
             throw new ArgumentException($"Module {module.Name}: invalid Android package name '{package.PackageName}' " +
                 "(two or more dot-separated segments of ASCII letters, digits and underscores, each starting with a letter).");
         }
+
+        ValidatePackageText(module, package.DisplayName);
+    }
+
+    // 묶음 문구(Docs/Design/Localization 6.6절)는 OS가 그대로 보여 주므로 서식 인자와 제어 문자가 없어야 한다. 키 문법은 text-sync가 본다.
+    private static void ValidatePackageText(NativeModuleInput module, PackageText? text)
+    {
+        if (text is not null && (string.IsNullOrWhiteSpace(text.Key) || string.IsNullOrWhiteSpace(text.Source) ||
+            text.Source.Any(letter => letter is '{' or '}' || char.IsControl(letter))))
+        {
+            throw new ArgumentException($"Module {module.Name}: package text '{text.Key}' needs a key and a source text without '{{', '}}' or " +
+                $"control characters: '{text.Source}'");
+        }
     }
 
     // iOS 앱 번들 실행 파일(Docs/Design/IosPlatform.ko.md 9절)은 iOS 대상의 Monolithic 실행 파일만 받고, 번들 ID는 점으로 나눈 조각 둘
@@ -629,6 +642,8 @@ internal static class InputValidation
                 "(two or more dot-separated segments of ASCII letters, digits and hyphens).");
         }
 
+        ValidatePackageText(module, package.DisplayName);
+        ValidatePackageText(module, package.MicrophoneUsageDescription);
         if (package.ResourcesDirectory is string resources && !Path.IsPathFullyQualified(resources))
         {
             throw new ArgumentException($"Module {module.Name}: IosPackage resources directory must be an absolute path: {resources}");

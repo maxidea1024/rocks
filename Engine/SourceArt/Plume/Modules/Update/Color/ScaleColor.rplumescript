@@ -22,7 +22,7 @@
     "variables": [
       {
         "name": "Module.Linear Color Curve",
-        "type": "dataPort",
+        "type": "ColorCurvePort",
         "defaultMode": "Custom"
       },
       {
@@ -34,6 +34,136 @@
         "name": "Module.Color Value To Scale",
         "type": "color",
         "defaultMode": "Custom"
+      }
+    ],
+    "portDefaults": [
+      {
+        "node": "6eb85fee-1d0c-5cc0-b169-920f8047f935",
+        "class": "ColorCurvePort",
+        "properties": {
+          "useLut": true,
+          "optimizeLut": true,
+          "overrideOptimizeThreshold": false,
+          "optimizeThreshold": 0.009999999776482582,
+          "exposeCurve": false,
+          "exposedName": "Color Curve",
+          "redCurve": {
+            "keys": [
+              {
+                "time": 0.0,
+                "value": 1.0,
+                "interp": "Linear",
+                "tangentMode": "Auto",
+                "tangentWeight": "None",
+                "arriveTangent": 0.0,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 0.0,
+                "leaveTangentWeight": 0.0
+              },
+              {
+                "time": 1.0,
+                "value": 1.0,
+                "interp": "Linear",
+                "tangentMode": "Auto",
+                "tangentWeight": "None",
+                "arriveTangent": 0.0,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 0.0,
+                "leaveTangentWeight": 0.0
+              }
+            ],
+            "defaultValue": null,
+            "preExtrapolation": "Constant",
+            "postExtrapolation": "Constant"
+          },
+          "greenCurve": {
+            "keys": [
+              {
+                "time": 0.0,
+                "value": 1.0,
+                "interp": "Linear",
+                "tangentMode": "Auto",
+                "tangentWeight": "None",
+                "arriveTangent": 0.0,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 0.0,
+                "leaveTangentWeight": 0.0
+              },
+              {
+                "time": 1.0,
+                "value": 1.0,
+                "interp": "Linear",
+                "tangentMode": "Auto",
+                "tangentWeight": "None",
+                "arriveTangent": 0.0,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 0.0,
+                "leaveTangentWeight": 0.0
+              }
+            ],
+            "defaultValue": null,
+            "preExtrapolation": "Constant",
+            "postExtrapolation": "Constant"
+          },
+          "blueCurve": {
+            "keys": [
+              {
+                "time": 0.0,
+                "value": 1.0,
+                "interp": "Linear",
+                "tangentMode": "Auto",
+                "tangentWeight": "None",
+                "arriveTangent": 0.0,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 0.0,
+                "leaveTangentWeight": 0.0
+              },
+              {
+                "time": 1.0,
+                "value": 1.0,
+                "interp": "Linear",
+                "tangentMode": "Auto",
+                "tangentWeight": "None",
+                "arriveTangent": 0.0,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 0.0,
+                "leaveTangentWeight": 0.0
+              }
+            ],
+            "defaultValue": null,
+            "preExtrapolation": "Constant",
+            "postExtrapolation": "Constant"
+          },
+          "alphaCurve": {
+            "keys": [
+              {
+                "time": 0.0,
+                "value": 1.0,
+                "interp": "Linear",
+                "tangentMode": "Auto",
+                "tangentWeight": "None",
+                "arriveTangent": 0.0,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 0.0,
+                "leaveTangentWeight": 0.0
+              },
+              {
+                "time": 1.0,
+                "value": 0.0,
+                "interp": "Linear",
+                "tangentMode": "Auto",
+                "tangentWeight": "None",
+                "arriveTangent": 0.0,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 0.0,
+                "leaveTangentWeight": 0.0
+              }
+            ],
+            "defaultValue": null,
+            "preExtrapolation": "Constant",
+            "postExtrapolation": "Constant"
+          }
+        }
       }
     ]
   },
@@ -600,7 +730,7 @@
                   },
                   {
                     "name": "Module.Linear Color Curve",
-                    "type": "dataPort",
+                    "type": "ColorCurvePort",
                     "isStatic": false
                   },
                   {
@@ -748,7 +878,7 @@
                 "canAutoBind": false,
                 "hidden": true,
                 "name": "ColorCurve",
-                "type": "dataPort",
+                "type": "ColorCurvePort",
                 "defaultValue": "",
                 "callSortPriority": 2,
                 "isStatic": false,
@@ -772,12 +902,12 @@
                 "script": "00000000-0000-0000-0000-000000000000",
                 "scriptVersion": "00000000-0000-0000-0000-000000000000",
                 "function": "SampleColorCurve",
-                "portType": "ColorCurve",
+                "portType": "ColorCurvePort",
                 "debugState": "NoDebug",
                 "inputs": [
                   {
                     "name": "ColorCurve",
-                    "type": "dataPort",
+                    "type": "ColorCurvePort",
                     "isStatic": false
                   },
                   {

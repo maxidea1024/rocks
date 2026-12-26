@@ -422,8 +422,7 @@ void AudioDeviceContext::FillInspection(ControlBatch& batch, uint64 now) noexcep
 
         AudioListenerSnapshot listener;
         listener.scene = AudioSceneId{index, scene.epoch};
-        listener.position = scene.listenerPosition;
-        listener.rotation = scene.listenerRotation;
+        listener.place = scene.listener;
         listener.reverbZone = scene.reverbZone;
         (void)batch.listenerSnapshots.TryPushBack(listener);
     }

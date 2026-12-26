@@ -13,7 +13,8 @@
 // "nan"·"inf"·"-inf" / enum 도구 이름 문자열 / Flags enum 이름 배열 ["A","B"](0은 []) / Guid·
 // AssetId·Digest256·String·Name 문자열 / ObjectRef·WeakObjectRef·Soft·ClassRef 문자열(resolver·타입
 // 도구 이름), null은 null / Array·StaticArray·Set 배열 / Map 객체(키는 명령행 키 텍스트, 삽입 순서)
-// / Optional unset은 null / struct 객체.
+// / Optional unset은 null / struct 객체 / Text는 평문 문자열·빈 문구 null·그 밖은 이력 객체
+// (Localization/TextJson.h — Docs/Design/Localization 4.9절 "LZ17 구현 규칙").
 namespace rocks::reflection_text {
 
 // target의 필드를 JSON 객체 하나로 writer에 쓴다(키 순서는 스키마 필드 순서, Map 항목·Set 원소는
@@ -25,9 +26,9 @@ namespace rocks::reflection_text {
 // 반환: 성공하면 writer에 객체 하나를 다 썼다(Finish는 호출자가 한다). 오류: 옵션 InvalidArgument,
 // options.names가 대상 Registry의 pool과 다르면 InvalidArgument, 쓸 수 없는 값(resolver가 쓰지
 // 못한 non-null Hard·Weak·경로 있는 Soft, 이름 없는 enum 값, 아직 표기가 없는 종류 —
-// InstancedStruct·Text·Opaque)은 Unsupported, 경로 연산의 오류(StaleHandle·WrongThread·Busy 등),
-// writer의 오류(InvalidArgument·CapacityExceeded·OutOfMemory). 실패하면 writer는 실패 상태다(결과를
-// 버린다).
+// InstancedStruct·Opaque, 메타데이터 문구)은 Unsupported, 경로 연산의
+// 오류(StaleHandle·WrongThread·Busy 등), writer의
+// 오류(InvalidArgument·CapacityExceeded·OutOfMemory). 실패하면 writer는 실패 상태다(결과를 버린다).
 //
 // 사용 예(asset-info --json):
 //   StringBuilder<> text(allocator);
@@ -61,7 +62,8 @@ ROCKS_REFLECTIONTEXT_API Result<void> ExportJson(const AssignmentTarget& target,
 //
 // 반환: 진단이 없으면 게시할 묶음(Touches·Append·Publish — 10.2절). 오류: 진단을 남겼으면
 // InvalidArgument(내용은 diagnostics), Report 용도·옵션 InvalidArgument, 무효 root InvalidArgument,
-// JSON 깊이가 options.maxJsonDepth를 넘거나 입력 byte(키·문자열·숫자 토큰)가
+// JSON 깊이가 options.maxJsonDepth를 넘거나(문구 객체 안은 세지 않는다 — 이력 깊이 한도
+// MaxTextHistoryDepth가 막는다) 입력 byte(키·문자열·숫자 토큰)가
 // options.maxInputBytes를 넘으면 CapacityExceeded, 그 밖은 PrepareAssignments의 호출 오류. 실패하면
 // 대상은 바뀌지 않는다(Name intern은 남을 수 있다).
 //

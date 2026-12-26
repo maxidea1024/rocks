@@ -13,6 +13,7 @@
 #include <EngineAudio/AudioAttenuation.h>
 #include <EngineAudio/AudioControlStats.h>
 #include <EngineAudio/AudioInspection.h>
+#include <EngineAudio/AudioListenerPlace.h>
 #include <EngineAudio/AudioPlayback.h>
 #include <EngineAudio/AudioSpatialization.h>
 #include <AudioAssets/BusEffectTypes.h>
@@ -298,8 +299,7 @@ struct UserVolumeSettings {
 struct SceneUpdate {
     uint32 index = 0;
     uint32 epoch = 0;
-    Vec3d position;
-    Quatd rotation = Quatd::Identity();
+    AudioListenerPlace listener;
     // scene 일시정지(World 값 OR SetScenePaused — 3.44.1절)다.
     bool paused = false;
     // 리스너를 받았는지다(리버브 영역 질의 — 3.48.5절).

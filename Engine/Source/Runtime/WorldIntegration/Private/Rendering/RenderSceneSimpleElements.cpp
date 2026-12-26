@@ -396,6 +396,7 @@ Result<SlotHandle> RenderSceneSubsystem::AddVisualizer(ObjectHandle component,
     visualizer.kind = kind;
     visualizer.live = true;
     ++visualizer.generation;
+    visualizersChanged_ = true;
     return Result<SlotHandle>::Success(SlotHandle{index, visualizer.generation});
 }
 
@@ -412,6 +413,7 @@ void RenderSceneSubsystem::RemoveVisualizer(SlotHandle visualizer) noexcept {
     UpdateVisualizerTexture(entry, AssetId{});
     entry.live = false;
     entry.component = ObjectHandle{};
+    visualizersChanged_ = true;
     // 빈 칸 목록 할당이 실패하면 그 칸은 다시 쓰지 않는다(새 칸을 늘린다 — 동작은 같다).
     (void)freeVisualizers_.TryPushBack(visualizer.index);
 }

@@ -6,12 +6,11 @@
 namespace rocks::ui {
 
 // 창을 만들지 않고 장면·보관 표면·후처리 버퍼를 실제 장치에서 합성하고 픽셀을 검사한다(Render lane
-// 경로 — Docs/Design/UiToolkit 18.5절).
-int VerifyWorldWidgetPlane(Allocator& allocator, LaneUiRenderer& renderer,
-                           render::RenderLane& lane) noexcept;
+// 경로 — Docs/Design/UiToolkit 18.5절). 월드 위젯은 보관 타깃까지만 본다(장면 표시는 Sandbox의
+// 월드 패널 검사가 본다 — 53.11.7절). 실패하면 141–153이다.
+int VerifyWorldWidgetSurface(Allocator& allocator, UiRenderer& renderer) noexcept;
 int VerifyViewportWorld(Allocator& allocator, UiRenderer& renderer) noexcept;
-int VerifyWidgetSurfaces(Allocator& allocator, LaneUiRenderer& renderer,
-                         render::RenderLane& lane) noexcept;
+int VerifyWidgetSurfaces(Allocator& allocator, LaneUiRenderer& renderer) noexcept;
 // UI 렌더러의 셰이더 다시 만들기 규칙(lease 유지, 실패 시 옛 집합 유지)을 렌더 lane에서
 // 본다(18.4절).
 int VerifyShaderReload(LaneUiRenderer& renderer, render::RenderLane& lane) noexcept;

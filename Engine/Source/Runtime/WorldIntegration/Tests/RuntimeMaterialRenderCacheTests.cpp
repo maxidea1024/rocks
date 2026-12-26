@@ -363,6 +363,46 @@ TEST(WorldIntegration_RuntimeMaterialCacheFailedTexture) {
           bench.resources.Find(SecondTexture)->users == 0);
 }
 
+// 삽입 텍스처를 아직 읽는 중이거나 읽지 못한 에셋으로 바꾸면 앞 텍스처 대신 부모 텍스처를 그린다.
+// 주인은 값을 바꾼 뒤 옛 텍스처를 바로 놓을 수 있다.
+TEST(WorldIntegration_RuntimeMaterialCacheDropsReplacedLaneTexture) {
+    for (const TextureRenderState next :
+         {TextureRenderState::Loading, TextureRenderState::Uploading, TextureRenderState::Failed}) {
+        Bench bench;
+        REQUIRE(bench.ready);
+        bench.ParentReady();
+        const RuntimeMaterialParameter weights = bench.parent.Named("Weights");
+        const render::RenderHandle lane{SlotHandle{70, 3}};
+        REQUIRE(
+            bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(lane, LaneExtent)));
+        REQUIRE(bench.cache.Acquire(bench.id));
+        REQUIRE(bench.Info().desc != nullptr);
+        const auto shown = [&bench]() noexcept {
+            const render::RenderMaterialDesc& desc = *bench.Info().desc;
+            return desc.textures[desc.parameters[WeightsParameter].texture].slot;
+        };
+        CHECK(shown() == lane.slot);
+        bench.cache.MarkSent(bench.id);
+
+        bench.SetTexture(FirstTexture, next);
+        REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(FirstTexture)));
+        bench.cache.Update();
+        CHECK(shown() == ParentTextureSlot && bench.cache.HasUnsentValues(bench.id));
+        bench.cache.MarkSent(bench.id);
+        bench.cache.DropUnmarkedRetired();
+        CHECK(!bench.cache.UsesLaneTexture(lane));
+
+        if (next != TextureRenderState::Failed) {
+            bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+            bench.cache.Update();
+            CHECK(shown() == bench.resources.TextureSlot(FirstTexture));
+        }
+
+        bench.cache.Release(bench.id);
+        CHECK(bench.resources.Find(FirstTexture)->users == 0);
+    }
+}
+
 // 할당이 어디서 실패해도 실패로 굳지 않고 다음 Update에서 완성된다. 그동안 그리던 사본은 그대로고,
 // 놓으면 사용자가 남지 않는다.
 TEST(WorldIntegration_RuntimeMaterialCacheAllocationRetry) {
