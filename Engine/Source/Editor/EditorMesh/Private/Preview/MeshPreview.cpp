@@ -633,6 +633,11 @@ Optional<Box<double>> MeshPreview::RestBounds() const noexcept {
     return read ? rest : Optional<Box<double>>();
 }
 
+bool MeshPreview::IsSettled() const noexcept {
+    return viewport_ && scenes_ != nullptr && viewport_->Hint() == EditorPreviewHint::None &&
+           viewport_->View().HasSceneImage() && !scenes_->IsContentLoading();
+}
+
 bool MeshPreview::SelfCheck(const PanelSelfCheckContext& context) const noexcept {
     if (!context.drawFrames.IsBound() || !context.capture.IsBound() || !HasScene() ||
         scenes_ == nullptr) {
@@ -641,11 +646,7 @@ bool MeshPreview::SelfCheck(const PanelSelfCheckContext& context) const noexcept
 
     const double frequency = static_cast<double>(platform::MonotonicTickFrequency());
     const uint64 start = platform::MonotonicTicks();
-    const auto ready = [this]() noexcept {
-        return viewport_->Hint() == EditorPreviewHint::None && viewport_->View().HasSceneImage() &&
-               !scenes_->IsContentLoading();
-    };
-    while (!ready()) {
+    while (!IsSettled()) {
         const double elapsed = static_cast<double>(platform::MonotonicTicks() - start) / frequency;
         if (viewport_->Hint() == EditorPreviewHint::Problem || elapsed > MeshPreviewReadySeconds ||
             !context.drawFrames.Execute()) {

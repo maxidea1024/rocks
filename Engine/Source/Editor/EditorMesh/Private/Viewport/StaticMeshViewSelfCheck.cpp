@@ -12,6 +12,7 @@
 #include "../Sockets/MeshSocketTools.h"
 #include "../Sockets/SocketViewState.h"
 #include "PreviewMeshReader.h"
+#include "StaticMeshUvRemoval.h"
 #include "StaticMeshViewTool.h"
 #include "ViewportSelfCheck.h"
 
@@ -31,6 +32,7 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/Clock.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
 
 namespace rocks::editor {
@@ -47,6 +49,10 @@ constexpr StringView CheckSocketName = "SelfTestSocket";
 // 이동 축의 화살표가 원점에서 떨어진 거리(gizmo 단위)와, 그것을 끄는 거리(픽셀)다.
 constexpr double ArrowUnits = 79.0;
 constexpr double DragPixels = 40.0;
+// 쿠킹이 끝나지 않는 고장을 끝내는 상한이다.
+constexpr double ShownWaitSeconds = 300.0;
+// 알림을 받은 컴포넌트가 새 메시를 요청하기까지의 프레임을 넘도록 이어서 보는 수다.
+constexpr uint32 SettledFrames = 3;
 
 bool ExpectView(bool condition, StringView what, bool& passed) noexcept {
     if (!condition) {
@@ -55,6 +61,30 @@ bool ExpectView(bool condition, StringView what, bool& passed) noexcept {
     }
 
     return condition;
+}
+
+// 고친 메시가 화면에 나올 때까지 프레임을 돌린다. 메시가 바뀌면 답을 기다리던 클릭과 고른 변이
+// 버려지므로(번호가 달라질 수 있다) 고친 뒤 누르기 전에 부른다.
+bool WaitForShownMesh(const MeshEditorWindow& window,
+                      const PanelSelfCheckContext& context) noexcept {
+    const StaticMeshUvRemoval* const removal = window.UvRemoval().Get();
+    const MeshPreview& preview = *window.Preview();
+    const double frequency = static_cast<double>(platform::MonotonicTickFrequency());
+    const uint64 start = platform::MonotonicTicks();
+    for (uint32 settled = 0; settled < SettledFrames;) {
+        const double elapsed = static_cast<double>(platform::MonotonicTicks() - start) / frequency;
+        if (elapsed > ShownWaitSeconds || !context.drawFrames.Execute()) {
+            return false;
+        }
+
+        const bool isOutdated =
+            removal != nullptr && removal->ShownState() == AssetShownState::Outdated;
+        settled = !isOutdated && preview.IsSettled() ? settled + 1 : 0;
+    }
+
+    // 도구는 다음 장면 프레임에서 새 메시를 따른다.
+    preview.Viewport()->View().RequestRedraw();
+    return DrawViewportScene(context);
 }
 
 // place에 소켓을, center에 반지름 radius인 구를 더한다.
@@ -238,6 +268,7 @@ bool CheckStaticMeshView(const StaticMeshViewSelfCheckArgs& args,
         return false;
     }
 
+    ExpectView(WaitForShownMesh(window, context), "the preview shows the added shapes", passed);
     tool->Views().Toggle(StaticMeshView::Normals);
     tool->ToggleCollision();
     ExpectView(DrawViewportScene(context) && !tool->Overlay()->Sockets().IsEmpty() &&
@@ -248,6 +279,8 @@ bool CheckStaticMeshView(const StaticMeshViewSelfCheckArgs& args,
                    sockets.IsSelected(socket),
                "a click selects the socket", passed);
     passed = CheckGizmo(viewport, *tool, args.history, context) && passed;
+    ExpectView(WaitForShownMesh(window, context), "the preview shows the mesh after the drag",
+               passed);
     sockets.Clear();
     tool->ToggleCollision();
     tool->Views().Toggle(StaticMeshView::Normals);
