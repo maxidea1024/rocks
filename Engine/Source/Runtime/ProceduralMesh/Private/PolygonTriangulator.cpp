@@ -2,8 +2,8 @@
 #include "PolygonMath.h"
 #include "PolygonTriangulator.h"
 
-#include <Core/Math/MathUtility.h>
 #include <Base/NumericLimits.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 
 namespace rocks::detail {
@@ -71,10 +71,12 @@ usize PolygonTriangulator::FindBridge(const Vec2d& target) const noexcept {
             continue;
         }
 
-        const double x = from.x + (to.x - from.x) * ((target.y - from.y) / (to.y - from.y));
-        if (x < target.x || (candidate != NoCorner && x >= hit.x)) {
+        double x = from.x + (to.x - from.x) * ((target.y - from.y) / (to.y - from.y));
+        if (x < target.x - ContactTolerance || (candidate != NoCorner && x >= hit.x)) {
             continue;
         }
+
+        x = math::Max(x, target.x);
 
         hit = Vec2d(x, target.y);
         candidate = from.x > to.x ? corner : next;
@@ -92,7 +94,9 @@ usize PolygonTriangulator::FindBridge(const Vec2d& target) const noexcept {
     usize visible = NoCorner;
     for (usize corner = 0; corner < ring_.Size(); ++corner) {
         const Vec2d& point = PointAt(corner);
-        if (point.x < target.x || point.x > end.x || !IsInOrOnTriangle(point, target, hit, end) ||
+        // target이 변 위에 있으면 삼각형이 선분으로 줄어, 그 연장선의 점도 변 위로 셈한다.
+        if (point.x < target.x || point.x > end.x || point.y < math::Min(target.y, end.y) ||
+            point.y > math::Max(target.y, end.y) || !IsInOrOnTriangle(point, target, hit, end) ||
             !OpensToward(corner, target)) {
             continue;
         }
@@ -138,7 +142,7 @@ bool PolygonTriangulator::IsEar(usize corner, bool allowTouching) const noexcept
         if (point == a || point == b || point == c) {
             continue;
         }
-        if (allowTouching ? IsStrictlyInTriangle(point, a, b, c)
+        if (allowTouching ? IsDeepInTriangle(point, a, b, c, ContactTolerance)
                           : IsInOrOnTriangle(point, a, b, c)) {
             return false;
         }

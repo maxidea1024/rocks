@@ -39,6 +39,11 @@ public:
         return polygons_[polygon].parent;
     }
 
+    // 메울 바깥 윤곽이면 true다. 구멍과, 겹친 다른 다각형에 지워진 다각형은 아니다.
+    bool IsOutline(usize polygon) const noexcept {
+        return !polygons_[polygon].dropped && polygons_[polygon].parent == NoParent;
+    }
+
 private:
     struct Polygon {
         usize first = 0;
@@ -49,6 +54,11 @@ private:
         // 다각형 안의 점이다. 포함 관계를 이 점으로 본다.
         Vec2d inside;
         usize parent = NoParent;
+        // 이 다각형을 둘러싼 다각형 수다.
+        usize depth = 0;
+        // 줄이 이은 방향으로 시계 방향이면 true다.
+        bool clockwise = false;
+        bool dropped = false;
     };
 
     Result<void> AddLoop(Span<const uint32> loop, Array<uint32>& distinct) noexcept;
@@ -59,6 +69,8 @@ private:
     void MeasurePolygon(Polygon& polygon) const noexcept;
     Vec2d FindInsidePoint(const Polygon& polygon) const noexcept;
     bool Contains(const Polygon& polygon, const Vec2d& point) const noexcept;
+    bool Coincides(const Polygon& larger, const Polygon& polygon) const noexcept;
+    bool DropCoincident(usize polygon) noexcept;
     void FindParents() noexcept;
 
     Span<const Vec2d> points_;

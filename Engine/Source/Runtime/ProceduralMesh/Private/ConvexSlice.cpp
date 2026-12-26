@@ -86,17 +86,18 @@ private:
             }
         }
 
-        // 마지막 점은 처음 점과 같다.
-        for (usize index = 0; index + 1 < hull_.Size(); ++index) {
-            if (auto pushed = out_.TryPushBack(crossings_[hull_[index]].position); !pushed) {
-                return pushed;
-            }
-        }
-        if (hull_.Size() == 1) {
-            return out_.TryPushBack(crossings_[hull_[0]].position);
+        if (hull_.IsEmpty()) {
+            return Result<void>::Success();
         }
 
-        return Result<void>::Success();
+        // 마지막 점은 처음 점과 같다. 기운 평면에서는 한 직선 위의 점도 반올림만큼 튀어나와 껍질에
+        // 남으므로 꺾이는 점만 넣는다.
+        return detail::VisitBentCorners(
+            hull_.Size() - 1,
+            [&](usize index) noexcept { return crossings_[hull_[index]].planePosition; },
+            [&](usize index) noexcept {
+                return out_.TryPushBack(crossings_[hull_[index]].position);
+            });
     }
 
     // 왼쪽으로 돌지 않는 점을 빼고 index를 더한다. first보다 앞의 점은 건드리지 않는다.

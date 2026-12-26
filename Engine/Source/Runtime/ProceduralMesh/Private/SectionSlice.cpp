@@ -178,8 +178,8 @@ private:
                                Array<SectionSliceEdge>& edges) noexcept {
         PieceCorners keptCorners;
         PieceCorners otherCorners;
-        Vec3 crossings[2];
-        usize crossingCount = 0;
+        SectionSliceEdge edge;
+        bool crosses = false;
         for (usize corner = 0; corner < 3; ++corner) {
             const uint32 vertex = triangle[corner];
             const uint32 next = triangle[(corner + 1) % 3];
@@ -195,8 +195,9 @@ private:
 
             keptCorners.Add(cut.Value().kept);
             otherCorners.Add(cut.Value().other);
-            crossings[crossingCount] = kept_.Vertex(cut.Value().kept).position;
-            ++crossingCount;
+            // 남는 쪽을 벗어나는 점이 시작이다. 그래서 이웃한 삼각형의 선이 같은 쪽으로 이어진다.
+            (IsKept(vertex) ? edge.start : edge.end) = kept_.Vertex(cut.Value().kept).position;
+            crosses = true;
         }
 
         if (auto added = kept_.AddPolygon(keptCorners.View()); !added) {
@@ -208,10 +209,10 @@ private:
             }
         }
 
-        if (crossingCount != 2 || crossings[0] == crossings[1]) {
+        if (!crosses || edge.start == edge.end) {
             return Result<void>::Success();
         }
-        return edges.TryPushBack(SectionSliceEdge{crossings[0], crossings[1]});
+        return edges.TryPushBack(edge);
     }
 
     // 모서리가 평면과 만나는 정점이다. 같은 모서리는 한 번만 만든다.

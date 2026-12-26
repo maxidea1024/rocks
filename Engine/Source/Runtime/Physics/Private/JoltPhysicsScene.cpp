@@ -1408,8 +1408,8 @@ Result<void> JoltPhysicsScene::ApplyShape(BodySlot& slot, Array<BodyShapeElement
 
     const BodyMass bodyMass =
         ComputeBodyMass(shape.Value().inner, elementShapes.View(), parts.View(), scale);
-    // 표면 값 교체는 질량 중심을 옮기지 않는다(아래 Deform 갈래가 constraint frame을 다시 맞추지
-    // 않는 근거 — 메시·heightfield 질량 중심은 늘 0).
+    // 정점 교체는 질량 중심을 옮기지 않는다(아래 Deform 갈래가 constraint frame을 다시 맞추지 않는
+    // 근거 — 삼각형 메시는 질량이 0이고 나머지 원소는 그대로다).
     ROCKS_ASSERT(change != ShapeChange::Deform || bodyMass.shift == slot.massShift);
     JPH::BodyInterface& bodies = system_.GetBodyInterface();
     if (change == ShapeChange::Resize) {
@@ -1461,8 +1461,9 @@ Result<void> JoltPhysicsScene::ApplyShape(BodySlot& slot, Array<BodyShapeElement
     slot.inner = shape.Value().inner;
     ReleaseElementShapes(&sharedShapes_, previous);
     slot.massShift = bodyMass.shift;
-    // 붙은 constraint frame에 질량 중심 이동을 알린다(8.3절). 정점 교체는 질량 중심이 그대로라
-    // (Jolt 메시 형상의 질량 중심은 늘 0 — 9.9.1절 PH9e2b1) 다시 맞추지 않는다(warm start 유지).
+    // 붙은 constraint frame에 질량 중심 이동을 알린다(8.3절). 정점 교체는 질량 중심이
+    // 그대로라(메시는 질량이 0이고 다른 원소는 바뀌지 않는다 — 9.9.1절 PH9e2b1) 다시 맞추지
+    // 않는다(warm start 유지).
     if (change != ShapeChange::Deform) {
         SyncConstraintCenters(static_cast<uint32>(&slot - slots_.Data()));
     }

@@ -3,6 +3,9 @@
 // 메시·정점을 바꾼 메시·heightfield도 같다.
 #include "../Private/JoltPhysicsScene.h"
 
+#include <Base/Compiler.h>
+#include <Base/InitializerList.h>
+#include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>

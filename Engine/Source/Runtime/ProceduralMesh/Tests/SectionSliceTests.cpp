@@ -30,6 +30,97 @@ private:
     uint64 state_ = 20261226;
 };
 
+// 상자를 쌓은 덩어리다. 맞닿은 벽은 만들지 않는다.
+class BoxStack {
+public:
+    static constexpr int32 Extent = 4;
+    static constexpr float BoxSize = 20.0f;
+
+    void FillRandomly(SmallRandom& random) noexcept {
+        for (bool& filled : filled_) {
+            filled = random.Next() < 0.2;
+        }
+    }
+
+    double Volume() const noexcept {
+        double volume = 0.0;
+        for (const bool filled : filled_) {
+            volume += filled ? static_cast<double>(BoxSize * BoxSize * BoxSize) : 0.0;
+        }
+
+        return volume;
+    }
+
+    bool AddTo(ProceduralMeshSection& section) const noexcept {
+        for (int32 z = 0; z < Extent; ++z) {
+            for (int32 y = 0; y < Extent; ++y) {
+                for (int32 x = 0; x < Extent; ++x) {
+                    if (IsFilled(x, y, z) && !AddBox(x, y, z, section)) {
+                        return false;
+                    }
+                }
+            }
+        }
+
+        return true;
+    }
+
+private:
+    static constexpr int32 BoxCount = Extent * Extent * Extent;
+
+    bool IsFilled(int32 x, int32 y, int32 z) const noexcept {
+        return x >= 0 && y >= 0 && z >= 0 && x < Extent && y < Extent && z < Extent &&
+               filled_[(z * Extent + y) * Extent + x];
+    }
+
+    bool AddBox(int32 x, int32 y, int32 z, ProceduralMeshSection& section) const noexcept {
+        const int32 cell[] = {x, y, z};
+        for (int32 axis = 0; axis < 3; ++axis) {
+            for (int32 side = 0; side < 2; ++side) {
+                int32 beside[] = {x, y, z};
+                beside[axis] += side * 2 - 1;
+                if (!IsFilled(beside[0], beside[1], beside[2]) &&
+                    !AddFace(cell, axis, side, section)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    // 상자의 한 면을 더한다. 앞면은 바깥을 본다.
+    bool AddFace(const int32 (&cell)[3], int32 axis, int32 side,
+                 ProceduralMeshSection& section) const noexcept {
+        const int32 around[] = {0, 1, 1, 0};
+        const int32 up[] = {0, 0, 1, 1};
+        const auto base = static_cast<uint32>(section.vertices.Size());
+        ProceduralMeshVertex vertices[4];
+        for (usize corner = 0; corner < 4; ++corner) {
+            float values[3] = {};
+            values[axis] = static_cast<float>(cell[axis] + side) * BoxSize;
+            values[(axis + 1) % 3] =
+                static_cast<float>(cell[(axis + 1) % 3] + around[corner]) * BoxSize;
+            values[(axis + 2) % 3] =
+                static_cast<float>(cell[(axis + 2) % 3] + up[corner]) * BoxSize;
+            vertices[corner].position = Vec3(values[0], values[1], values[2]);
+            float normal[3] = {};
+            normal[axis] = side == 1 ? 1.0f : -1.0f;
+            vertices[corner].normal = Vec3(normal[0], normal[1], normal[2]);
+        }
+
+        const Vec3d front = procedural_mesh_test::FrontVector(
+            vertices[0].position, vertices[1].position, vertices[2].position);
+        const bool flip = Dot(front, Vec3d(vertices[0].normal)) < 0.0;
+        const uint32 indices[] = {base, base + (flip ? 2u : 1u), base + (flip ? 1u : 2u),
+                                  base, base + (flip ? 3u : 2u), base + (flip ? 2u : 3u)};
+        return section.vertices.TryAppend(Span<const ProceduralMeshVertex>(vertices)).IsOk() &&
+               section.indices.TryAppend(Span<const uint32>(indices)).IsOk();
+    }
+
+    bool filled_[BoxCount] = {};
+};
+
 struct SlicedPair {
     explicit SlicedPair(Allocator& allocator) noexcept
         : kept(allocator), other(allocator), edges(allocator) {
@@ -149,6 +240,39 @@ TEST(SectionSlice_BlockWithCavitiesKeepsTheVolume) {
     }
 
     CHECK(mostHoles >= 8);
+}
+
+TEST(SectionSlice_RandomBoxStacksKeepTheVolume) {
+    SystemAllocator allocator;
+    // 모서리와 꼭짓점으로만 닿은 상자가 많다. 셋 가운데 하나는 격자의 꼭짓점을 지나는 대각 평면이라
+    // 자른 선이 한 점에 여럿 모인다.
+    const Vec3d diagonals[] = {Vec3d(1.0, 1.0, 1.0), Vec3d(1.0, 1.0, 0.0), Vec3d(1.0, -1.0, 0.0),
+                               Vec3d(0.0, 1.0, 1.0), Vec3d(1.0, 1.0, 2.0)};
+    SmallRandom random;
+    for (usize attempt = 0; attempt < 150; ++attempt) {
+        BoxStack stack;
+        stack.FillRandomly(random);
+        ProceduralMeshSection boxes(allocator);
+        REQUIRE(stack.AddTo(boxes));
+        CHECK(math::Abs(SignedVolume(boxes) - stack.Volume()) < 1.0);
+
+        const Vec3d normal = attempt % 3 == 0 ? diagonals[attempt / 3 % 5]
+                                              : Vec3d(random.Next(), random.Next(), random.Next());
+        const Vec3d point = attempt % 3 == 0
+                                ? Vec3d(40.0, 40.0, 40.0)
+                                : Vec3d(random.Next(), random.Next(), random.Next()) * 25.0 +
+                                      Vec3d(40.0, 40.0, 40.0);
+        auto plane = Plane<double>::TryFromPointNormal(point, normal);
+        REQUIRE(plane);
+        SlicedPair sliced(allocator);
+        REQUIRE(sliced.Run(boxes, plane.Value()));
+        CHECK(!sliced.report.IsIncomplete());
+        CHECK(OpenArea(sliced.kept) < 0.5);
+        CHECK(OpenArea(sliced.other) < 0.5);
+        CHECK(math::Abs(SignedVolume(sliced.kept) + SignedVolume(sliced.other) - stack.Volume()) <
+              stack.Volume() * 1.0e-4 + 1.0);
+        CHECK(FrontsMatchNormals(sliced.kept, sliced.firstCapIndex));
+    }
 }
 
 TEST(SectionSlice_TouchingBoxesKeepTheVolume) {

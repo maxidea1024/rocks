@@ -88,6 +88,21 @@ TEST(ConvexSlice_KeepsOnlyOuterCrossings) {
     CHECK(piece.Size() == 8);
 }
 
+TEST(ConvexSlice_TiltedPlaneKeepsOnlyCorners) {
+    SystemAllocator allocator;
+    // 옆면 넷을 비스듬히 자른다. 면마다 만나는 점이 여럿 한 직선에 놓이지만 꼭짓점 넷만 남는다.
+    for (usize index = 0; index < 60; ++index) {
+        const double angle = static_cast<double>(index) * 0.37;
+        auto plane = Plane<double>::TryFromPointNormal(
+            Vec3d(0.0, 0.0, static_cast<double>(index % 5) - 2.0),
+            Vec3d(math::Cos(angle) * 0.4, math::Sin(angle) * 0.4, 1.0));
+        REQUIRE(plane);
+        Array<Vec3> piece(allocator);
+        REQUIRE(SliceConvexPoints(Span<const Vec3>(UnitCube), plane.Value(), piece));
+        CHECK(piece.Size() == 8);
+    }
+}
+
 TEST(ConvexSlice_WholeAndEmptyPieces) {
     SystemAllocator allocator;
     Array<Vec3> piece(allocator);

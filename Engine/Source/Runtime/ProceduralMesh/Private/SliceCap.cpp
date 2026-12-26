@@ -1,6 +1,7 @@
 // 자른 면이다(Docs/Design/DynamicMesh 3.5절).
 #include "MeshInputChecks.h"
 #include "PolygonTriangulator.h"
+#include "SliceContacts.h"
 #include "SliceLoops.h"
 #include "SlicePolygonSet.h"
 
@@ -39,8 +40,9 @@ public:
     CapBuilder(Span<const SectionSliceEdge> edges, const Plane<double>& plane, usize firstVertex,
                ProceduralMeshSection& cap) noexcept
         : edges_(edges), plane_(plane), firstVertex_(firstVertex), cap_(cap),
-          points_(cap.vertices.GetAllocator()), vertexOf_(cap.vertices.GetAllocator()),
-          holes_(cap.vertices.GetAllocator()), triangles_(cap.vertices.GetAllocator()) {
+          sources_(cap.vertices.GetAllocator()), points_(cap.vertices.GetAllocator()),
+          vertexOf_(cap.vertices.GetAllocator()), holes_(cap.vertices.GetAllocator()),
+          triangles_(cap.vertices.GetAllocator()) {
     }
 
     Result<void> Build(SliceCapReport& report) noexcept {
@@ -62,7 +64,7 @@ public:
         report.openChains = loops.openChains;
         detail::PolygonTriangulator triangulator(points_.View(), allocator);
         for (usize polygon = 0; polygon < polygons.Count(); ++polygon) {
-            if (polygons.Parent(polygon) != detail::SlicePolygonSet::NoParent) {
+            if (!polygons.IsOutline(polygon)) {
                 continue;
             }
             if (auto filled = FillPolygon(polygons, polygon, triangulator, report); !filled) {
@@ -82,24 +84,40 @@ private:
         double right = 0.0;
     };
 
-    const Vec3& EndpointPosition(usize endpoint) const noexcept {
-        const SectionSliceEdge& edge = edges_[endpoint / 2];
-        return endpoint % 2 == 0 ? edge.start : edge.end;
+    // edges_의 두 끝을 차례로 센 번호의 자리다.
+    const Vec3& SourcePosition(usize source) const noexcept {
+        const SectionSliceEdge& edge = edges_[source / 2];
+        return source % 2 == 0 ? edge.start : edge.end;
     }
 
     Result<void> ProjectEdges() noexcept {
         if (edges_.Size() > NoVertex / 2) {
             return Result<void>::Failure(ErrorCode::Overflow);
         }
-        if (auto resized = points_.TryResize(edges_.Size() * 2); !resized) {
+
+        Array<Vec2d> projected(points_.GetAllocator());
+        if (auto resized = projected.TryResize(edges_.Size() * 2); !resized) {
             return resized;
         }
-        if (auto resized = vertexOf_.TryResize(points_.Size()); !resized) {
+        for (usize source = 0; source < projected.Size(); ++source) {
+            projected[source] = plane_.Project(SourcePosition(source));
+        }
+
+        if (auto split = detail::SplitAtContacts(projected.View(), sources_); !split) {
+            return split;
+        }
+        if (sources_.Size() >= NoVertex) {
+            return Result<void>::Failure(ErrorCode::Overflow);
+        }
+        if (auto resized = points_.TryResize(sources_.Size()); !resized) {
+            return resized;
+        }
+        if (auto resized = vertexOf_.TryResize(sources_.Size()); !resized) {
             return resized;
         }
 
-        for (usize endpoint = 0; endpoint < points_.Size(); ++endpoint) {
-            points_[endpoint] = plane_.Project(EndpointPosition(endpoint));
+        for (usize endpoint = 0; endpoint < sources_.Size(); ++endpoint) {
+            points_[endpoint] = projected[sources_[endpoint]];
             vertexOf_[endpoint] = NoVertex;
         }
 
@@ -198,7 +216,7 @@ private:
         }
 
         ProceduralMeshVertex vertex;
-        vertex.position = EndpointPosition(endpoint);
+        vertex.position = SourcePosition(sources_[endpoint]);
         vertex.normal = Vec3(-plane_.normal);
         vertex.tangent = ProceduralMeshTangent(Vec3(plane_.axisX));
         vertex.uv0 = Vec2(points_[endpoint] / CapUvLength);
@@ -214,6 +232,8 @@ private:
     CapPlane plane_;
     usize firstVertex_;
     ProceduralMeshSection& cap_;
+    // 닿은 자리에서 나눈 선의 끝점마다 edges_의 끝점 번호, 평면 위의 자리, section 안 정점 번호다.
+    Array<uint32> sources_;
     Array<Vec2d> points_;
     Array<uint32> vertexOf_;
     Array<Hole> holes_;

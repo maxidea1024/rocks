@@ -14,6 +14,9 @@ namespace {
 // 축마다 이보다 멀지 않은 정점은 같은 자리로 본다(UE FindVertOverlaps — FVector::Equals의 기본
 // 허용 오차).
 constexpr double SamePositionTolerance = 1.0e-4;
+// 두 변의 외적이나 변이 이보다 짧은 삼각형은 방향이 없다(UE GetSafeNormal — 제곱 길이 1e-8). 아주
+// 가는 삼각형의 반올림이 온전한 단위 법선으로 끼어들지 않는다.
+constexpr double MinimumTriangleVector = 1.0e-4;
 // 단위 벡터를 더한 값이 이보다 짧으면 방향이 없다(서로 지운 뒤의 반올림을 방향으로 쓰지 않는다).
 constexpr double MinimumDirectionSum = 1.0e-4;
 
@@ -180,9 +183,9 @@ struct TriangleBasis {
 TriangleBasis MakeTriangleBasis(const Vec3d& p0, const Vec3d& p1, const Vec3d& p2,
                                 const Vec2d* uvs) noexcept {
     TriangleBasis basis;
-    basis.normal = Cross(p1 - p2, p0 - p2).NormalizedOr(Vec3d());
+    basis.normal = Cross(p1 - p2, p0 - p2).NormalizedOr(Vec3d(), MinimumTriangleVector);
     if (uvs == nullptr) {
-        basis.tangent = (p0 - p2).NormalizedOr(Vec3d());
+        basis.tangent = (p0 - p2).NormalizedOr(Vec3d(), MinimumTriangleVector);
         basis.bitangent = Cross(basis.tangent, basis.normal).NormalizedOr(Vec3d());
         return basis;
     }

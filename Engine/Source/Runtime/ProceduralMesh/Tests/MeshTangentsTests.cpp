@@ -117,6 +117,22 @@ TEST(MeshTangents_UndefinedDirectionsUseDefaults) {
     CHECK(computed.normals[0] == Vec3(0.0f, 0.0f, 1.0f));
 }
 
+TEST(MeshTangents_SliversDoNotTurnTheNormal) {
+    SystemAllocator allocator;
+    // 위를 보는 삼각형 곁에 옆을 보는 아주 가는 삼각형이 정점을 나눠 쓴다(두 변의 외적 길이 5e-5).
+    const Vec3 positions[] = {Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 0.0f, 0.0f),
+                              Vec3(0.0f, 1.0f, 0.0f), Vec3(0.5f, 0.0f, 0.00005f)};
+    const uint32 indices[] = {0u, 1u, 2u, 0u, 1u, 3u};
+    Array<Vec3> normals(allocator);
+    Array<ProceduralMeshTangent> tangents(allocator);
+    REQUIRE(CalculateMeshTangents(Span<const Vec3>(positions), Span<const uint32>(indices), {},
+                                  normals, tangents));
+    CHECK(math::Abs(math::Abs(normals[0].z) - 1.0f) < 1.0e-6f);
+    CHECK(math::Abs(math::Abs(normals[1].z) - 1.0f) < 1.0e-6f);
+    // 가는 삼각형만 쓰는 정점은 기본값이다.
+    CHECK(normals[3] == Vec3(0.0f, 0.0f, 1.0f));
+}
+
 TEST(MeshTangents_RejectsBadInputAndKeepsOutput) {
     SystemAllocator allocator;
     const Vec3 positions[] = {Vec3(), Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 1.0f, 0.0f)};

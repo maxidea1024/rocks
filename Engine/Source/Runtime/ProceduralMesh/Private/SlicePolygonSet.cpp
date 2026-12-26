@@ -2,6 +2,7 @@
 #include "PolygonMath.h"
 #include "SlicePolygonSet.h"
 
+#include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 
 namespace rocks::detail {
@@ -9,19 +10,11 @@ namespace {
 
 // 이웃한 점의 제곱 거리가 이보다 작으면 하나로 본다(UE FixPolyWinding).
 constexpr double MinimumCornerDistanceSquared = 1.0e-4;
-// 앞뒤 점을 이은 선에서 이보다 가까운 점은 모서리가 아니다(cm). 이어서 지운 점의 거리를 모두 더한
-// 값에 건다. 잘게 나눈 곡선이 조금씩 깎이지 않는다.
-constexpr double StraightCornerTolerance = 0.001;
 // 넓이의 두 배가 이보다 작은 다각형은 메우지 않는다(cm²).
 constexpr double MinimumDoubleArea = 1.0e-4;
 constexpr usize MinimumPolygonCorners = 3;
-
-// before와 after를 지나는 선에서 corner까지의 거리다. 두 점이 같은 자리면 0이다(갔다 돌아오는
-// 가시).
-double DistanceFromLine(const Vec2d& before, const Vec2d& corner, const Vec2d& after) noexcept {
-    const double length = (after - before).Length();
-    return length > 0.0 ? math::Abs(SignedDoubleArea(before, after, corner)) / length : 0.0;
-}
+// 넓이 차이가 이 비율보다 작고 안쪽 점이 겹치는 두 다각형은 같은 자리에 포개진 것이다.
+constexpr double CoincidentAreaRatio = 1.0e-6;
 
 } // namespace
 
@@ -60,6 +53,7 @@ Result<void> SlicePolygonSet::AddLoop(Span<const uint32> loop, Array<uint32>& di
     polygon.first = first;
     polygon.count = count;
     polygon.area = math::Abs(doubleArea) * 0.5;
+    polygon.clockwise = doubleArea < 0.0;
     MeasurePolygon(polygon);
     return polygons_.TryPushBack(polygon);
 }
@@ -90,24 +84,9 @@ Result<void> SlicePolygonSet::KeepCorners(Span<const uint32> distinct) noexcept 
         return Result<void>::Success();
     }
 
-    uint32 before = distinct[count - 1];
-    double removedDistance = 0.0;
-    for (usize index = 0; index < count; ++index) {
-        const uint32 corner = distinct[index];
-        const uint32 after = distinct[(index + 1) % count];
-        removedDistance += DistanceFromLine(points_[before], points_[corner], points_[after]);
-        if (removedDistance < StraightCornerTolerance) {
-            continue;
-        }
-
-        if (auto pushed = corners_.TryPushBack(corner); !pushed) {
-            return pushed;
-        }
-        before = corner;
-        removedDistance = 0.0;
-    }
-
-    return Result<void>::Success();
+    return VisitBentCorners(
+        count, [&](usize index) noexcept { return points_[distinct[index]]; },
+        [&](usize index) noexcept { return corners_.TryPushBack(distinct[index]); });
 }
 
 double SlicePolygonSet::DoubleArea(usize first, usize count) const noexcept {
@@ -208,24 +187,57 @@ bool SlicePolygonSet::Contains(const Polygon& polygon, const Vec2d& point) const
     return inside;
 }
 
-void SlicePolygonSet::FindParents() noexcept {
-    for (Polygon& polygon : polygons_) {
-        usize depth = 0;
-        usize nearest = NoParent;
-        for (usize other = 0; other < polygons_.Size(); ++other) {
-            // 줄은 서로 가로지르지 않으므로 더 넓은 다각형만 이 다각형을 담을 수 있다.
-            const Polygon& candidate = polygons_[other];
-            if (candidate.area <= polygon.area || !Contains(candidate, polygon.inside)) {
-                continue;
-            }
+bool SlicePolygonSet::Coincides(const Polygon& larger, const Polygon& polygon) const noexcept {
+    return larger.area - polygon.area <= larger.area * CoincidentAreaRatio &&
+           Contains(larger, polygon.inside);
+}
 
-            ++depth;
-            if (nearest == NoParent || candidate.area < polygons_[nearest].area) {
+// 앞의 다각형과 포개지면 버리고 true를 돌려준다. 같은 메시가 두 번 든 것이면 하나만 남는다. 도는
+// 방향이 반대인 둘은 구멍과 그 구멍을 꼭 채운 덩어리이므로 다른 다각형 안에서는 함께 사라진다. 밖에
+// 있으면 양면으로 만든 메시이므로 하나를 메운다.
+bool SlicePolygonSet::DropCoincident(usize polygon) noexcept {
+    for (usize other = polygon; other-- > 0;) {
+        Polygon& larger = polygons_[other];
+        if (larger.area - polygons_[polygon].area > larger.area * CoincidentAreaRatio) {
+            break;
+        }
+        if (!Coincides(larger, polygons_[polygon])) {
+            continue;
+        }
+
+        polygons_[polygon].dropped = true;
+        if (larger.clockwise != polygons_[polygon].clockwise && larger.depth > 0) {
+            larger.dropped = true;
+            larger.parent = NoParent;
+        }
+        return true;
+    }
+
+    return false;
+}
+
+void SlicePolygonSet::FindParents() noexcept {
+    // 줄은 서로 가로지르지 않으므로 더 넓은 다각형만 이 다각형을 담을 수 있다. 넓은 것부터 보면
+    // 앞의 것만 보면 된다.
+    algo::Sort(polygons_.View(), [](const Polygon& a, const Polygon& b) noexcept {
+        return a.area != b.area ? a.area > b.area : a.first < b.first;
+    });
+
+    for (usize index = 0; index < polygons_.Size(); ++index) {
+        if (DropCoincident(index)) {
+            continue;
+        }
+
+        Polygon& polygon = polygons_[index];
+        usize nearest = NoParent;
+        for (usize other = 0; other < index; ++other) {
+            if (!polygons_[other].dropped && Contains(polygons_[other], polygon.inside)) {
+                ++polygon.depth;
                 nearest = other;
             }
         }
 
-        polygon.parent = depth % 2 == 1 ? nearest : NoParent;
+        polygon.parent = polygon.depth % 2 == 1 ? nearest : NoParent;
     }
 }
 
