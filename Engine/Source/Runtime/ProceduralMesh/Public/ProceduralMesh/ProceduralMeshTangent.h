@@ -10,7 +10,7 @@ namespace rocks {
 //
 // 사용 예:
 //   vertex.tangent = ProceduralMeshTangent{Vec3(0.0f, 1.0f, 0.0f), false};
-ROCKS_STRUCT()
+ROCKS_STRUCT(ScriptType)
 struct ProceduralMeshTangent {
     ROCKS_GENERATED_BODY()
 
@@ -24,9 +24,9 @@ struct ProceduralMeshTangent {
                                      const ProceduralMeshTangent&) noexcept = default;
 
     // UV의 U가 늘어나는 방향(단위 벡터)이다.
-    ROCKS_PROPERTY(Edit, Category = "Tangent")
+    ROCKS_PROPERTY(Edit, Category = "Tangent", ScriptWritable)
     Vec3 direction{1.0f, 0.0f, 0.0f};
-    ROCKS_PROPERTY(Edit, Category = "Tangent")
+    ROCKS_PROPERTY(Edit, Category = "Tangent", ScriptWritable)
     bool flipBitangent = false;
 };
 

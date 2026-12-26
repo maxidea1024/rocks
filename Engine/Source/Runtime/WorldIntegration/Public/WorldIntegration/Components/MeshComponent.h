@@ -83,6 +83,7 @@ public:
     // 잘못된 soft 참조 값(InvalidArgument), 등록된 동안 null이 아닌 머티리얼을
     // index ≥ ComponentMaterialSlotCount에 둠(CapacityExceeded — 오류 로그, 값 유지), 할당
     // 실패(값 유지). 같은 값이면 아무것도 하지 않는다.
+    ROCKS_FUNCTION(ScriptCallable)
     Result<void> SetMaterial(int32 index, const SoftObjectRef<MaterialBase>& material) noexcept;
 
     // 메시 슬롯 수다(UE GetNumMaterials — 기반은 0, StaticMeshComponent는 로드 정보의 슬롯 수).

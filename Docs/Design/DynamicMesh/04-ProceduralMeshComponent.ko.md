@@ -90,7 +90,7 @@
 
 ## 4.5 라이브러리와 스크립트(DM5)
 
-C++은 이름공간 함수로 낸다. 컴포넌트를 받는 함수는 `World`와 handle을 받는다. 스크립트에는 `ProceduralMeshSystem`이 같은 기능을 내놓는다(DM5c).
+C++은 이름공간 함수로 낸다. 컴포넌트를 받는 함수는 `World`와 handle을 받는다. 스크립트는 컴포넌트의 함수와 `ProceduralMeshSystem`으로 같은 기능을 쓴다(DM5c).
 
 **DM5a 자르기** — `SliceProceduralMesh(world, component, planePosition, planeNormal, options)`. `options`는 `createOtherHalf`, `cap`, `capMaterial`이다. 새 반쪽 컴포넌트의 handle을 돌려준다. 만들지 않았으면 null이다.
 
@@ -111,7 +111,14 @@ C++은 이름공간 함수로 낸다. 컴포넌트를 받는 함수는 `World`�
 - 머티리얼은 원본 컴포넌트의 override가 먼저이고, 없으면 메시 슬롯의 머티리얼이다(DMD16).
 - `collision`이 참이면 볼록 원소와 상자 원소를 볼록체로 옮긴다. 구·캡슐·원기둥과 두께 없는 상자는 옮기지 않고 Warning 하나에 개수를 적는다(UE는 볼록만 옮긴다). 충돌을 끈 형상은 뺀다. 구간의 충돌은 `collision`과 원본 구간의 `enableCollision`이 모두 참일 때 켠다.
 
-**DM5c 스크립트** — `ProceduralMeshSystem`(`ScriptWorldSystem`). 3장의 상자·격자·접선, 구간 만들기와 갱신, 자르기, 정적 메시 복사를 내놓는다. 실패는 Warning과 `false`(값이 있으면 빈 `Optional`)다.
+**DM5c 스크립트** — UE처럼 구간을 다루는 함수는 컴포넌트에, 라이브러리 함수는 World 객체에 둔다.
+
+- `ProceduralMeshComponent`의 함수: `CreateMeshSection`(위치·번호·법선·UV0), `UpdateMeshSection`(위치·법선·UV0), `SetMeshSectionUvs`(채널 0–3), `SetMeshSectionColors`, `SetMeshSectionTangents`, `RecalculateMeshSectionTangents`, `ClearMeshSection`, `ClearAllMeshSections`, `SetMeshSectionVisible`, `AddCollisionConvexMesh`, `ClearCollisionConvexMeshes`, `SetUseComplexAsSimpleCollision`. 빈 배열은 "없음"이고 갱신에서는 앞 값을 둔다. 한 함수에 배열을 다 받지 않고 나눈 까닭은 DMD18이다.
+- 읽는 함수: `NumSections`, `MeshSectionPositions`·`Indices`·`Normals`·`Uvs`·`Colors`·`Tangents`. 사본을 준다. 없는 구간이면 빈 배열이다.
+- `ProceduralMeshSystem`(`ScriptWorldSystem`): `CreateBox`, `CreateGrid`, `CreateSplitGrid`, `GridTriangles`, `Slice`, `CopyFromStaticMesh`. 도형 함수는 배열을 돌려주지 않고 구간을 바로 만든다. 값이 필요하면 만든 구간에서 읽는다. UE의 `CalculateTangentsForMesh`는 컴포넌트의 `RecalculateMeshSectionTangents`가, `GetSectionFromProceduralMesh`는 읽는 함수가 맡는다.
+- 값이 없는 함수는 `Result<void>`를 준다. 값을 주는 함수(`Slice`, `GridTriangles`)가 실패하면 null이나 빈 배열이고 Warning을 남긴다.
+- 정점 번호는 `int32`다. 음수는 범위 밖 번호로 거부한다.
+- 자른 면의 머티리얼과 컴포넌트의 머티리얼을 스크립트에서 넣을 수 있게 `MaterialBase`를 Sparks 형식으로 열고 `MeshComponent::SetMaterial`을 스크립트 함수로 냈다(UE도 BlueprintCallable이다).
 
 네트워크로 보내지 않는다(UE와 같다). 서버와 클라이언트가 같은 결과를 원하면 자르는 평면을 보내 각자 자른다.
 

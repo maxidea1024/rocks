@@ -1,5 +1,7 @@
 // 정적 메시 컴포넌트를 절차 메시 컴포넌트로 복사하는 시험이다(Docs/Design/DynamicMesh 4.5절).
 // 쿠킹한 패키지를 손으로 돌리는 로더로 읽는다. 순서는 모두 시험이 정한다.
+#include "WarningCounter.h"
+
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
 
 #include <AssetRuntime/AssetManager.h>
@@ -7,7 +9,6 @@
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Diagnostics/LogSystem.h>
-#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -37,6 +38,7 @@
 
 using namespace static_mesh_lod_test_support;
 using namespace rocks::asset_test;
+using procedural_mesh_test_support::WarningCounter;
 
 namespace static_mesh_copy_tests_file {
 namespace {
@@ -57,27 +59,6 @@ constexpr double BoxSize = 40.0;
 constexpr double ConvexHalf = 15.0;
 constexpr double ConvexLift = 5.0;
 constexpr double ConvexX = -200.0;
-
-// 이 모듈의 Warning 가운데 text가 든 것의 수를 센다.
-class WarningCounter final : public RuntimeLogSink {
-public:
-    explicit WarningCounter(StringView text) noexcept : text_(text) {
-    }
-
-    Result<void> Write(const LogEvent& event) noexcept override {
-        if (event.level == LogLevel::Warning && event.category == "ProceduralMesh" &&
-            StringView(event.message).Contains(text_, StringComparison::CaseSensitive)) {
-            ++count;
-        }
-
-        return Result<void>::Success();
-    }
-
-    uint32 count = 0;
-
-private:
-    StringView text_;
-};
 
 struct CopyLogs {
     CopyLogs() noexcept

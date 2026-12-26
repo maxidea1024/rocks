@@ -6,7 +6,7 @@
 namespace rocks {
 
 // 절차 메시를 자른 자리를 메우는 법이다(UE EProcMeshSliceCapOption).
-ROCKS_ENUM()
+ROCKS_ENUM(ScriptType)
 enum class ProceduralMeshCapOption : uint8 {
     // 메우지 않는다. 안이 들여다보인다.
     NoCap,

@@ -19,7 +19,7 @@
 
 | 모듈 | 내용 | 의존 |
 |---|---|---|
-| `ProceduralMesh`(`Engine/Source/Runtime/ProceduralMesh`) | 구간 구조체, 계산 함수, `ProceduralMeshComponent`, 라이브러리 | 공개: `World`, `WorldIntegration`(로드한 정적 메시를 읽는 `Mesh`·`AssetRuntime`·`EngineAssets`·`PhysicsAssets`가 따라온다 — DM5b). 비공개: `Physics`(DM6 — 충돌 쿠킹 함수) |
+| `ProceduralMesh`(`Engine/Source/Runtime/ProceduralMesh`) | 구간 구조체, 계산 함수, `ProceduralMeshComponent`, 라이브러리 | 공개: `World`, `ScriptWorld`(DM5c — `ProceduralMeshSystem`의 기반), `WorldIntegration`(로드한 정적 메시를 읽는 `Mesh`·`AssetRuntime`·`EngineAssets`·`PhysicsAssets`가 따라온다 — DM5b). 비공개: `Physics`(DM6 — 충돌 쿠킹 함수) |
 | `Mesh`(있음) | 정적 메시 LOD의 정점 읽기 `StaticMeshLodVertices`(DM5b) | |
 | `Physics`(있음) | 실행 중 만든 볼록 원소(DM1) | |
 | `WorldIntegration`·`Renderer`(있음) | 장면 메시의 정점 갱신(DM4) | |
@@ -46,7 +46,7 @@ UE도 플러그인 하나로 나눴다. 쓰지 않는 게임은 이 모듈을 �
 | DM2 | 모듈, 구간 구조체, 계산 함수(상자·격자·접선·자르기·자른 면·볼록 자르기) | — | 구현(빌드 전) |
 | DM3 | `ProceduralMeshComponent`의 데이터·경계·충돌·재질·저장 | DM1, DM2 | 구현(빌드 전) |
 | DM4 | 렌더: DM4a `SceneMesh`의 UV 넷·빈 구간·정점 갱신, DM4b 장면 연결과 경계 갱신, DM4c 컴포넌트 연결과 화면 시험 | DM3, UH6e(UI 세션의 push) | 설계 |
-| DM5 | 라이브러리: DM5a 컴포넌트 자르기, DM5b 정적 메시에서 구간 꺼내기·컴포넌트 복사, DM5c 스크립트 함수 | DM3 | DM5a·DM5b 구현(빌드 전), DM5c 설계 |
+| DM5 | 라이브러리: DM5a 컴포넌트 자르기, DM5b 정적 메시에서 구간 꺼내기·컴포넌트 복사, DM5c 스크립트 함수 | DM3 | 구현(빌드 전) |
 | DM6 | 비동기 충돌 쿠킹(`useAsyncCooking`) | DM3 | 설계 |
 | DM7 | 편집기: 정적 메시 에셋으로 바꾸기 | DM5 | 설계 |
 | DM8 | 편집할 수 있는 메시(UE `FDynamicMesh3`) | — | 설계 전 |
@@ -75,3 +75,4 @@ DM5·DM6은 DM4를 기다리지 않는다. DM4가 막혀 있는 동안 DM3의 �
 | DMD17 | 부피 없는 볼록체와 넓이 없는 구간은 충돌에서 뺀다. 함수로 넣는 볼록체는 `InvalidArgument`로 거부한다. 물리가 그래도 형상을 거부하면 Error를 남기고 body 없이 등록한다 | body의 형상은 원소 하나만 잘못되어도 통째로 거부된다. 그 실패를 등록까지 올리면 읽어 온 컴포넌트가 지워진다 |
 | DMD15 | 정적 메시에 "CPU 접근 허용" 설정을 더하지 않는다. 스트리밍하지 않는 LOD는 패키지가 메모리에 들고 있으므로 그대로 읽고, 스트리밍하는 LOD는 `Unsupported`로 거부한다 | 이미 있는 `numStreamedLods`를 0으로 두면 모든 LOD가 메모리에 남는다. 뜻이 같은 설정이 둘이면 서로 어긋난다 |
 | DMD16 | 정적 메시에서 복사한 구간의 머티리얼은 그 구간의 `materialIndex`가 가리키는 슬롯에서 가져온다 | UE는 구간 번호를 슬롯 번호로 그대로 써서, 두 구간이 한 슬롯을 나눠 쓰는 메시의 머티리얼이 밀린다 |
+| DMD18 | 스크립트의 구간 함수는 위치·번호·법선·UV0만 받고, 나머지 채널과 색·접선은 함수를 따로 둔다 | UE의 `CreateMeshSection_LinearColor`는 배열 여덟을 받는다. Sparks의 배열 인자는 기본값을 가질 수 없어 부를 때마다 빈 배열을 넷씩 적게 된다 |

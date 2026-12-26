@@ -3,6 +3,8 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Color.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
@@ -10,6 +12,7 @@
 #include <ProceduralMesh/ProceduralCollisionConvex.h>
 #include <ProceduralMesh/ProceduralMeshSection.h>
 #include <ProceduralMesh/ProceduralMeshStreams.h>
+#include <ProceduralMesh/ProceduralMeshTangent.h>
 #include <World/Physics/TriangleMeshData.h>
 #include <WorldIntegration/Components/MeshComponent.h>
 
@@ -64,13 +67,21 @@ public:
                                    bool collisionEnabled = false) noexcept;
     // 있는 배열만 정점에 덮어쓴다(UE UpdateMeshSection). 배열의 규칙은 UpdateProceduralSection이다.
     Result<void> UpdateMeshSection(int32 index, const ProceduralMeshStreams& streams) noexcept;
+    // 구간의 위치·삼각형·UV0으로 법선과 접선을 다시 계산해 넣는다(UE CalculateTangentsForMesh를
+    // 부르고 다시 만드는 일). 규칙은 CalculateMeshTangents다.
+    //
+    // 사용 예(파도 모양으로 정점을 옮긴 뒤):
+    //   if (mesh.UpdateMeshSection(0, moved)) { (void)mesh.RecalculateMeshSectionTangents(0); }
+    ROCKS_FUNCTION(ScriptCallable)
+    Result<void> RecalculateMeshSectionTangents(int32 index) noexcept;
     // 구간을 빈 기본값으로 되돌린다. 뒤 구간의 번호는 그대로다(UE ClearMeshSection).
-    Result<void> ClearMeshSection(int32 index) noexcept;
-    Result<void> ClearAllMeshSections() noexcept;
+    ROCKS_FUNCTION(ScriptCallable) Result<void> ClearMeshSection(int32 index) noexcept;
+    ROCKS_FUNCTION(ScriptCallable) Result<void> ClearAllMeshSections() noexcept;
     // 그리기만 끄고 켠다. 충돌은 그대로다(UE와 같다).
+    ROCKS_FUNCTION(ScriptCallable)
     Result<void> SetMeshSectionVisible(int32 index, bool visible) noexcept;
     // 없는 번호면 거짓이다.
-    bool IsMeshSectionVisible(int32 index) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure) bool IsMeshSectionVisible(int32 index) const noexcept;
 
     usize NumSections() const noexcept {
         return sections_.Size();
@@ -100,7 +111,7 @@ public:
     // 볼록체를 더한다(UE AddCollisionConvexMesh). 점이 넷보다 적거나 65535보다 많거나 유한하지
     // 않거나 한 평면에 모여 있으면 InvalidArgument다. 65534개까지 둔다(넘으면 CapacityExceeded).
     Result<void> AddCollisionConvexMesh(Span<const Vec3> points) noexcept;
-    Result<void> ClearCollisionConvexMeshes() noexcept;
+    ROCKS_FUNCTION(ScriptCallable) Result<void> ClearCollisionConvexMeshes() noexcept;
     // 모두 바꾼다. convexes는 이 컴포넌트의 배열이어도 된다.
     Result<void> SetCollisionConvexMeshes(Span<const ProceduralCollisionConvex> convexes) noexcept;
 
@@ -110,9 +121,9 @@ public:
 
     // 삼각형을 단순 질의에도 쓴다(기본 참 — UE bUseComplexAsSimpleCollision). 끄면 단순 질의는
     // 볼록체만 본다.
-    void SetUseComplexAsSimpleCollision(bool enabled) noexcept;
+    ROCKS_FUNCTION(ScriptCallable) void SetUseComplexAsSimpleCollision(bool enabled) noexcept;
 
-    bool UsesComplexAsSimpleCollision() const noexcept {
+    ROCKS_FUNCTION(ScriptCallable, Pure) bool UsesComplexAsSimpleCollision() const noexcept {
         return useComplexAsSimpleCollision_;
     }
 
@@ -128,7 +139,60 @@ public:
     // 사용 예:
     //   const int32 section = mesh.SectionFromCollisionFace(hit.faceIndex);
     //   const SoftObjectRef<MaterialBase>* material = mesh.OverrideMaterial(section);
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     int32 SectionFromCollisionFace(int32 face) const noexcept;
+
+    // --- Sparks 함수 ---
+    //
+    // 이름이 같은 C++ 함수의 배열판이다. 오류도 같다. 정점 번호는 int32이고 음수는 범위 밖이다. 빈
+    // 배열은 "없음"이다.
+    //
+    // 사용 예(Sparks — 삼각형 하나):
+    //   _ = mesh.CreateMeshSection(0, [vec3(0, 0, 0), vec3(0, 100, 0), vec3(100, 0, 0)],
+    //                              [0, 1, 2], [], [], true);
+
+    // UV0만 받는다. 나머지 채널·색·접선은 SetMeshSection… 함수로 넣는다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "CreateMeshSection")
+    Result<void> ScriptCreateMeshSection(int32 index, const Array<Vec3>& positions,
+                                         const Array<int32>& indices, const Array<Vec3>& normals,
+                                         const Array<Vec2>& uvs, bool collision) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "UpdateMeshSection")
+    Result<void> ScriptUpdateMeshSection(int32 index, const Array<Vec3>& positions,
+                                         const Array<Vec3>& normals,
+                                         const Array<Vec2>& uvs) noexcept;
+    // channel은 0–3이다. 아니면 InvalidArgument다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetMeshSectionUvs")
+    Result<void> ScriptSetMeshSectionUvs(int32 index, int32 channel,
+                                         const Array<Vec2>& uvs) noexcept;
+    // 색은 0–1이고 정점의 8 bit로 반올림한다. srgb가 참이면 sRGB로 바꿔 담는다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetMeshSectionColors")
+    Result<void> ScriptSetMeshSectionColors(int32 index, const Array<LinearColor>& colors,
+                                            bool srgb) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetMeshSectionTangents")
+    Result<void>
+    ScriptSetMeshSectionTangents(int32 index,
+                                 const Array<ProceduralMeshTangent>& tangents) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "AddCollisionConvexMesh")
+    Result<void> ScriptAddCollisionConvexMesh(const Array<Vec3>& points) noexcept;
+
+    // 구간 값의 사본이다(UE GetSectionFromProceduralMesh). 없는 구간이면 빈 배열이다. 할당이
+    // 실패하면 빈 배열이고 Warning을 남긴다.
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "NumSections")
+    int32 ScriptNumSections() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "MeshSectionPositions")
+    Array<Vec3> ScriptMeshSectionPositions(int32 index) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "MeshSectionIndices")
+    Array<int32> ScriptMeshSectionIndices(int32 index) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "MeshSectionNormals")
+    Array<Vec3> ScriptMeshSectionNormals(int32 index) const noexcept;
+    // channel이 0–3이 아니면 빈 배열이다.
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "MeshSectionUvs")
+    Array<Vec2> ScriptMeshSectionUvs(int32 index, int32 channel) const noexcept;
+    // 정점의 8 bit 값을 255로 나눈 색이다. sRGB를 풀지 않는다.
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "MeshSectionColors")
+    Array<LinearColor> ScriptMeshSectionColors(int32 index) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "MeshSectionTangents")
+    Array<ProceduralMeshTangent> ScriptMeshSectionTangents(int32 index) const noexcept;
 
     Result<void> BuildBodyGeometry(BodyGeometry& geometry) const noexcept override;
 

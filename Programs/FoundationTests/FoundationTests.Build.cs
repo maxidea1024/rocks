@@ -498,8 +498,9 @@ public abstract class TestsModule : ModuleRules
         ["Physics"] = ["ConfigTestFixtures", "ContentHashing"],
         ["PlatformBase"] = ["Core"],
         // The component tests trace against a real physics world, build a navmesh over the sections and save the component (Docs/Design/DynamicMesh
-        // section 4.8).
-        ["ProceduralMesh"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Navigation", "ObjectSerialization", "Physics"],
+        // section 4.8). The script tests (section 4.5) compile Sparks programs (test only, SR-D1) and run them with a script session.
+        ["ProceduralMesh"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Navigation", "ObjectSerialization", "Physics", "ScriptRuntime",
+            "ScriptWorld", "SparksCompiler", "SparksTestHost"],
         ["ReflectionText"] = ["CoreTypeBindings", "ReflectionTestFixtures"],
         // The RenderBase tests also cover its integration with the engine (render settings through Config, GPU trace through TraceAnalysis, the
         // World render lane) and build resource maps from the generated shader parameter fixture structs (Docs/Design/ShaderSystem section 16.2 SSD64).

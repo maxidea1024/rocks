@@ -14,5 +14,6 @@ public sealed class ProceduralMesh : EngineModuleRules
 
     // CoreTypeBindings: the vector and color fields of the section structs.
     // World, WorldIntegration: the base class MeshComponent of ProceduralMeshComponent.
-    protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "World", "WorldIntegration"];
+    // ScriptWorld: the base of ProceduralMeshSystem, the World object that Sparks calls.
+    protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "World", "WorldIntegration", "ScriptWorld"];
 }
