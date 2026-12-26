@@ -130,6 +130,75 @@ TEST(AnimationBudgetSchedule_NewComponentsTakeTheirRateAfterTheFirstPose) {
     CHECK(crowd.stats.evaluated < 100);
 }
 
+TEST(AnimationBudgetSchedule_EqualSignificanceKeepsTheRegistrationOrder) {
+    // 모두 중요도가 같으면 먼저 등록한 것이 앞이다. 프레임마다 순서가 뒤집히지 않는다.
+    // 예산(10개 몫)보다 조금 많아 앞의 몇만 매 프레임 계산한다.
+    Crowd crowd;
+    for (uint32 index = 0; index < 12; ++index) {
+        crowd.Add(1.0f);
+    }
+
+    crowd.Step();
+    for (uint32 frame = 0; frame < 60; ++frame) {
+        crowd.Step();
+        CHECK(crowd[0].desiredRate == 1);
+        for (uint32 index = 1; index < 12; ++index) {
+            CHECK(crowd[index].desiredInterpolates != crowd[index - 1].desiredInterpolates ||
+                  crowd[index].desiredRate >= crowd[index - 1].desiredRate);
+        }
+
+        CHECK(crowd[11].desiredRate > 1);
+    }
+}
+
+TEST(AnimationBudgetSchedule_BecomingImportantTakesEffectAtOnce) {
+    // 매 프레임 계산하게 된 것은 지난 간격의 다음 차례를 기다리지 않는다.
+    Crowd crowd;
+    crowd.AddMany(60);
+    crowd.Step(120);
+
+    constexpr uint32 Chosen = 59;
+    REQUIRE(crowd[Chosen].rate > 2);
+    while (!crowd[Chosen].evaluatesPose) {
+        crowd.Step();
+    }
+
+    crowd[Chosen].priority.neverSkip = true;
+    for (uint32 frame = 0; frame < 5; ++frame) {
+        crowd.Step();
+        CHECK(crowd[Chosen].evaluatesPose);
+        CHECK(crowd[Chosen].rate == 1 && !crowd[Chosen].interpolates);
+        CHECK(crowd[Chosen].blend == 1.0f);
+    }
+}
+
+TEST(AnimationBudgetSchedule_ReturningComponentsTakeTheirRateAtOnce) {
+    // 간격을 막 바꾼 뒤 사라졌다 돌아온 것은 남은 기다림을 이어 가지 않는다.
+    Crowd crowd;
+    crowd.AddMany(60);
+    crowd.Step(120);
+
+    constexpr uint32 Chosen = 59;
+    while (!crowd[Chosen].evaluatesPose || crowd[Chosen].stateChangeWait <= 2) {
+        crowd.Step();
+    }
+
+    const int32 oldRate = crowd[Chosen].rate;
+    REQUIRE(oldRate > 2);
+    crowd[Chosen].presence = AnimationBudgetPresence::Absent;
+    crowd.Step();
+    CHECK(!crowd[Chosen].evaluatesPose);
+
+    // 돌아올 때는 예산이 넉넉해져 원하는 간격이 달라져 있다.
+    crowd.parameters.interpolationMaxRate = 2;
+    crowd.parameters.maxSkipRate = 2;
+    crowd[Chosen].presence = AnimationBudgetPresence::OnScreen;
+    crowd.Step();
+    CHECK(crowd[Chosen].evaluatesPose);
+    CHECK(crowd[Chosen].desiredRate == 2);
+    CHECK(crowd[Chosen].rate == 2);
+}
+
 TEST(AnimationBudgetSchedule_EvaluationsStaySpreadAfterACameraCut) {
     Crowd crowd;
     crowd.AddMany(300);
