@@ -1,5 +1,7 @@
+#include <Base/InitializerList.h>
 #include <Localization/CultureTag.h>
 #include <Core/Algorithms.h>
+#include <Core/Text/Unicode.h>
 #include "CldrTables.generated.h"
 
 // 언어 태그(Docs/Design/Localization 8.2절 — LZ3b). 표는 CldrTables.generated.h(5.5절)다.
@@ -355,6 +357,206 @@ Result<const cldr::TagPair*> CultureFindParent(const CultureTag& step) noexcept 
         CultureFind(parents, CultureKey(language, 0, region)));
 }
 
+// 읽은 태그의 칸이다. 글자는 모두 소문자이고 뷰는 입력 사본이나 생성 표를 가리킨다.
+struct CultureSubtags {
+    StringView language;
+    StringView script;
+    StringView region;
+    StringView variants[CultureMaxVariants];
+    usize variantCount = 0;
+
+    usize FindVariant(StringView variant) const noexcept {
+        for (usize index = 0; index < variantCount; ++index) {
+            if (variants[index] == variant) {
+                return index;
+            }
+        }
+
+        return IndexNone;
+    }
+
+    void RemoveVariant(usize index) noexcept {
+        for (--variantCount; index < variantCount; ++index) {
+            variants[index] = variants[index + 1];
+        }
+    }
+
+    // 변이형을 글자 순으로 정렬한다(UTS #35).
+    void SortVariants() noexcept {
+        for (usize index = 1; index < variantCount; ++index) {
+            for (usize at = index; at > 0 && CultureViewBefore(variants[at], variants[at - 1]);
+                 --at) {
+                const StringView swap = variants[at];
+                variants[at] = variants[at - 1];
+                variants[at - 1] = swap;
+            }
+        }
+    }
+};
+
+StringView CultureTableText(const char* text) noexcept {
+    usize length = 0;
+    while (text[length] != '\0') {
+        ++length;
+    }
+
+    return StringView(text, length);
+}
+
+// 표의 from과 같은 글자의 to다. 없으면 빈 뷰다.
+StringView CultureFindText(Span<const cldr::TextPair> table, StringView text) noexcept {
+    for (const cldr::TextPair& pair : table) {
+        if (CultureTableText(pair.from) == text) {
+            return CultureTableText(pair.to);
+        }
+    }
+
+    return StringView();
+}
+
+// 문법 밖 앞부분(extlang zh-yue, irregular grandfathered i-klingon)을 대체로 바꾸고 out에 쓴다.
+// i-…는 태그 전체일 때만 별칭이고, 나머지는 뒤에 subtag가 더 있어도 된다(zh-cmn-Hans-CN). 바꿀
+// 것이 없으면 text 그대로다. 대체가 더 길어 out을 넘으면 빈 뷰다.
+StringView CultureReplacePrefix(StringView text, char (&out)[MaxCultureTagBytes]) noexcept {
+    for (const cldr::TextPair& pair : cldr::PrefixAliases) {
+        const StringView from = CultureTableText(pair.from);
+        if (text.ByteCount() < from.ByteCount() || text.SliceBytes(0, from.ByteCount()) != from) {
+            continue;
+        }
+
+        const StringView rest =
+            text.SliceBytes(from.ByteCount(), text.ByteCount() - from.ByteCount());
+        const bool whole = from.Data()[1] == '-';
+        if (!rest.IsEmpty() && (whole || rest.Data()[0] != '-')) {
+            continue;
+        }
+
+        const StringView to = CultureTableText(pair.to);
+        if (to.ByteCount() + rest.ByteCount() > MaxCultureTagBytes) {
+            return StringView();
+        }
+
+        usize length = 0;
+        for (const StringView part : {to, rest}) {
+            for (usize index = 0; index < part.ByteCount(); ++index) {
+                out[length++] = part.Data()[index];
+            }
+        }
+
+        return StringView(out, length);
+    }
+
+    return text;
+}
+
+// 규칙이 보는 칸이 태그에 모두 있으면 바꾸고 참이다. 규칙이 본 지역·변이형은 빠지고, 대체의 문자
+// 체계·지역은 빈 칸만 채운다(UTS #35 부록 C).
+bool CultureApplyRule(const cldr::LanguageRule& rule, CultureSubtags& tag) noexcept {
+    const StringView language = CultureTableText(rule.language);
+    const StringView region = CultureTableText(rule.region);
+    if ((!language.IsEmpty() && language != tag.language) ||
+        (!region.IsEmpty() && CultureRegionPacked(region) != CultureRegionPacked(tag.region))) {
+        return false;
+    }
+
+    for (const char* variant : rule.variants) {
+        const StringView wanted = CultureTableText(variant);
+        if (!wanted.IsEmpty() && tag.FindVariant(wanted) == IndexNone) {
+            return false;
+        }
+    }
+
+    for (const char* variant : rule.variants) {
+        if (const usize found = tag.FindVariant(CultureTableText(variant)); found != IndexNone) {
+            tag.RemoveVariant(found);
+        }
+    }
+
+    if (const StringView to = CultureTableText(rule.toLanguage); !to.IsEmpty()) {
+        tag.language = to;
+    }
+
+    if (!region.IsEmpty()) {
+        tag.region = StringView();
+    }
+
+    if (tag.region.IsEmpty()) {
+        tag.region = CultureTableText(rule.toRegion);
+    }
+
+    if (tag.script.IsEmpty()) {
+        tag.script = CultureTableText(rule.toScript);
+    }
+
+    // 규칙은 넣는 수보다 많은 변이형을 뺀다(hepburn-heploc → alalc97) — 자리가 있다.
+    if (const StringView to = CultureTableText(rule.toVariant);
+        !to.IsEmpty() && tag.FindVariant(to) == IndexNone) {
+        tag.variants[tag.variantCount++] = to;
+    }
+
+    return true;
+}
+
+enum class CultureRuleScope : uint8 {
+    // 언어를 적은 규칙(zh-hakka)이다.
+    OneLanguage,
+    // 모든 언어의 규칙(und-aaland)이다.
+    AnyLanguage
+};
+
+// 여러 subtag 언어 별칭을 더 맞는 것이 없을 때까지 바꾼다. 바꿀 때마다 변이형이나 지역이 하나 이상
+// 줄어 끝난다.
+void CultureApplyRules(CultureSubtags& tag, CultureRuleScope scope) noexcept {
+    // 규칙은 모두 지역이나 변이형을 본다.
+    bool changed = true;
+    while (changed && (!tag.region.IsEmpty() || tag.variantCount != 0)) {
+        changed = false;
+        for (const cldr::LanguageRule& rule : cldr::LanguageRules) {
+            const bool anyLanguage = CultureTableText(rule.language).IsEmpty();
+            if (anyLanguage == (scope == CultureRuleScope::AnyLanguage) &&
+                CultureApplyRule(rule, tag)) {
+                changed = true;
+                break;
+            }
+        }
+    }
+}
+
+// 대체가 여럿인 지역(YU → RS·ME)에서 고른다: 언어(+문자 체계)의 대표 지역이 목록에 있으면 그것,
+// 없으면 첫 값이다(UTS #35).
+Result<uint32> CultureChooseRegion(const cldr::TerritoryChoice& choice,
+                                   const CultureSubtags& tag) noexcept {
+    const Span<const uint32> regions =
+        Span<const uint32>(cldr::TerritoryChoiceRegions).Slice(choice.first, choice.count);
+    auto base = CultureTagBuilder::Make(tag.language, tag.script, {}, {});
+    if (!base) {
+        return Result<uint32>::Failure(base.Error());
+    }
+
+    const auto likely = ExpandCultureTag(base.Value());
+    if (likely) {
+        const uint32 packed = CultureRegionPacked(likely.Value().Region());
+        for (const uint32 region : regions) {
+            if (region == packed) {
+                return Result<uint32>::Success(region);
+            }
+        }
+    }
+
+    // 표에 없는 언어다(Unsupported). 태그는 짧아서 길이 오류는 나지 않는다.
+    return Result<uint32>::Success(regions[0]);
+}
+
+const cldr::TerritoryChoice* CultureFindChoice(uint32 packed) noexcept {
+    for (const cldr::TerritoryChoice& choice : cldr::TerritoryChoices) {
+        if (choice.key == packed) {
+            return &choice;
+        }
+    }
+
+    return nullptr;
+}
+
 } // namespace
 
 Result<CultureTag> CultureTagBuilder::Parse(StringView text) noexcept {
@@ -379,7 +581,13 @@ Result<CultureTag> CultureTagBuilder::Parse(StringView text) noexcept {
         }
     }
 
-    const StringView normalized(lower, text.ByteCount());
+    char replaced[MaxCultureTagBytes];
+    const StringView normalized =
+        CultureReplacePrefix(StringView(lower, text.ByteCount()), replaced);
+    if (normalized.IsEmpty()) {
+        return Result<CultureTag>::Failure(ErrorCode::CapacityExceeded);
+    }
+
     StringView subtags[CultureMaxSubtags];
     usize subtagCount = 0;
     usize start = 0;
@@ -394,9 +602,10 @@ Result<CultureTag> CultureTagBuilder::Parse(StringView text) noexcept {
         }
     }
 
-    StringView language = subtags[0];
-    const usize languageBytes = language.ByteCount();
-    if (!CultureAllAlpha(language) || languageBytes < CultureMinLanguageBytes ||
+    CultureSubtags tag;
+    tag.language = subtags[0];
+    const usize languageBytes = tag.language.ByteCount();
+    if (!CultureAllAlpha(tag.language) || languageBytes < CultureMinLanguageBytes ||
         languageBytes == CultureReservedLanguageBytes || languageBytes > CultureMaxLanguageBytes) {
         return Result<CultureTag>::Failure(ErrorCode::InvalidArgument);
     }
@@ -410,15 +619,11 @@ Result<CultureTag> CultureTagBuilder::Parse(StringView text) noexcept {
     };
 
     Stage stage = Stage::Script;
-    StringView script;
-    StringView region;
-    StringView variants[CultureMaxVariants];
-    usize variantCount = 0;
     for (usize index = 1; index < subtagCount; ++index) {
         const StringView subtag = subtags[index];
         const usize bytes = subtag.ByteCount();
         if (stage == Stage::Script && bytes == CultureScriptBytes && CultureAllAlpha(subtag)) {
-            script = subtag;
+            tag.script = subtag;
             stage = Stage::Region;
             continue;
         }
@@ -426,7 +631,7 @@ Result<CultureTag> CultureTagBuilder::Parse(StringView text) noexcept {
         if (stage != Stage::Variant &&
             ((bytes == CultureRegionLetterBytes && CultureAllAlpha(subtag)) ||
              (bytes == CultureRegionDigitBytes && CultureAllDigits(subtag)))) {
-            region = subtag;
+            tag.region = subtag;
             stage = Stage::Variant;
             continue;
         }
@@ -439,54 +644,87 @@ Result<CultureTag> CultureTagBuilder::Parse(StringView text) noexcept {
             return Result<CultureTag>::Failure(ErrorCode::InvalidArgument);
         }
 
-        variants[variantCount++] = subtag;
+        tag.variants[tag.variantCount++] = subtag;
         stage = Stage::Variant;
     }
 
-    // 변이형은 글자 순으로 정렬하고(UTS #35) 같은 것이 둘이면 거부한다.
-    for (usize index = 1; index < variantCount; ++index) {
-        for (usize at = index; at > 0 && CultureViewBefore(variants[at], variants[at - 1]); --at) {
-            const StringView swap = variants[at];
-            variants[at] = variants[at - 1];
-            variants[at - 1] = swap;
-        }
-    }
-
-    for (usize index = 1; index < variantCount; ++index) {
-        if (variants[index] == variants[index - 1]) {
+    // 같은 변이형이 둘이면 거부한다.
+    tag.SortVariants();
+    for (usize index = 1; index < tag.variantCount; ++index) {
+        if (tag.variants[index] == tag.variants[index - 1]) {
             return Result<CultureTag>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
-    // CLDR 별칭: 한 subtag 언어 별칭은 언어를 바꾸고 빈 문자 체계·지역만 채운다. 대체가 하나인 지역
-    // 별칭은 지역을 바꾼다.
+    // CLDR 별칭(UTS #35 부록 C): 언어를 적은 여러 subtag 별칭, 한 subtag 언어 별칭, 모든 언어의
+    // 별칭, 문자 체계, 지역, 변이형 순이다. 생성기가 대체가 다시 별칭이 아님을 확인했으므로 한
+    // 번씩이면 된다. 언어나 지역이 바뀐 뒤에는 새 값으로 언어를 적은 별칭을 다시 본다(cmn-hakka →
+    // hak, sgn-DD → gsg).
+    CultureApplyRules(tag, CultureRuleScope::OneLanguage);
     CultureFields languageAlias;
-    if (const uint32 packed = CulturePackLanguage(language); packed != 0) {
+    if (const uint32 packed = CulturePackLanguage(tag.language); packed != 0) {
         if (const cldr::TagPair* alias =
                 CultureFind(Span<const cldr::TagPair>(cldr::LanguageAliases), packed)) {
             languageAlias = CultureDecode(alias->value);
-            language = languageAlias.Language();
-            if (script.IsEmpty()) {
-                script = languageAlias.Script();
+            tag.language = languageAlias.Language();
+            if (tag.script.IsEmpty()) {
+                tag.script = languageAlias.Script();
             }
 
-            if (region.IsEmpty()) {
-                region = languageAlias.Region();
+            if (tag.region.IsEmpty()) {
+                tag.region = languageAlias.Region();
             }
+
+            CultureApplyRules(tag, CultureRuleScope::OneLanguage);
         }
+    }
+
+    CultureApplyRules(tag, CultureRuleScope::AnyLanguage);
+    if (const StringView script =
+            CultureFindText(Span<const cldr::TextPair>(cldr::ScriptAliases), tag.script);
+        !script.IsEmpty()) {
+        tag.script = script;
     }
 
     CultureFields regionAlias;
-    if (!region.IsEmpty()) {
-        if (const cldr::TagPair* alias = CultureFind(
-                Span<const cldr::TagPair>(cldr::TerritoryAliases), CultureRegionPacked(region))) {
-            CultureDecodeCode(cldr::RegionCodes[alias->value - 1], CultureRegionDigitBytes,
-                              regionAlias.region, regionAlias.regionLength);
-            region = regionAlias.Region();
+    if (!tag.region.IsEmpty()) {
+        const uint32 packed = CultureRegionPacked(tag.region);
+        uint32 region = 0;
+        if (const cldr::TagPair* alias =
+                CultureFind(Span<const cldr::TagPair>(cldr::TerritoryAliases), packed)) {
+            region = cldr::RegionCodes[alias->value - 1];
+        } else if (const cldr::TerritoryChoice* choice = CultureFindChoice(packed)) {
+            auto chosen = CultureChooseRegion(*choice, tag);
+            if (!chosen) {
+                return Result<CultureTag>::Failure(chosen.Error());
+            }
+
+            region = chosen.Value();
+        }
+
+        if (region != 0) {
+            CultureDecodeCode(region, CultureRegionDigitBytes, regionAlias.region,
+                              regionAlias.regionLength);
+            tag.region = regionAlias.Region();
+            CultureApplyRules(tag, CultureRuleScope::OneLanguage);
         }
     }
 
-    return Make(language, script, region, Span<const StringView>(variants, variantCount));
+    for (usize index = 0; index < tag.variantCount;) {
+        const StringView variant =
+            CultureFindText(Span<const cldr::TextPair>(cldr::VariantAliases), tag.variants[index]);
+        if (variant.IsEmpty()) {
+            ++index;
+        } else if (tag.FindVariant(variant) != IndexNone) {
+            tag.RemoveVariant(index);
+        } else {
+            tag.variants[index++] = variant;
+        }
+    }
+
+    tag.SortVariants();
+    return Make(tag.language, tag.script, tag.region,
+                Span<const StringView>(tag.variants, tag.variantCount));
 }
 
 } // namespace rocks::detail
@@ -540,6 +778,25 @@ usize CultureTag::SubtagCount() const noexcept {
 bool IsPseudoCulture(const CultureTag& tag) noexcept {
     const StringView view = tag.View();
     return view == StringView("pseudo") || view == StringView("en-XA");
+}
+
+bool IsRightToLeftCulture(const CultureTag& tag) noexcept {
+    if (tag.IsEmpty() || IsPseudoCulture(tag)) {
+        return false;
+    }
+
+    // 방향은 변이형과 무관하다. 빼고 찾아야 긴 태그의 확장형이 넘치지 않는다.
+    auto base = detail::CultureTagBuilder::Make(tag.Language(), tag.Script(), tag.Region(), {});
+    if (!base) {
+        return false;
+    }
+
+    const auto likely = ExpandCultureTag(base.Value());
+    // 표에 없는 언어도 문자 체계를 적었으면 그것으로 안다(xx-Arab).
+    const StringView script = likely ? likely.Value().Script() : tag.Script();
+    // ISO 15924의 변형 code는 Script 값이 아니다: Aran은 아랍 문자, Syre·Syrj·Syrn은 시리아 문자다.
+    return script == "Aran" || script == "Syre" || script == "Syrj" || script == "Syrn" ||
+           IsRightToLeftScript(script);
 }
 
 Result<CultureTag> ExpandCultureTag(const CultureTag& tag) noexcept {

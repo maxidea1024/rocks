@@ -61,6 +61,8 @@ StringView GetScript(char32 codePoint) noexcept;
 // code가 Scripts.txt에 나오는 Script 값의 ISO 15924 code이거나 "Zzzz"인지다(대소문자 구별 — "Latn" 참,
 // "latn"·"Latf"·"Kore"·"Hrkt" 거짓).
 bool IsScriptCode(StringView code) noexcept;
+// 글자(L*)의 Bidi_Class가 R이나 AL인 문자 체계인지다(Localization LZ14). 모르는 code는 거짓이다.
+bool IsRightToLeftScript(StringView code) noexcept;
 ```
 
 - 알고리즘(UAX #15): 완전 정규 분해 → 정규 순서(결합 등급이 0이 아닌 연속 구간을 결합 등급 계수 정렬로 안정 정렬 — O(n)) → (NFC면) 정규 합성(차단 규칙 포함).
@@ -74,7 +76,7 @@ bool IsScriptCode(StringView code) noexcept;
 - `NormalizationTest.txt` 전체(Part 0–3): 각 줄의 c1–c5에 대해 UAX #15 표의 등식(NFC: c2 = toNFC(c1) = toNFC(c2) = toNFC(c3), c4 = toNFC(c4) = toNFC(c5), NFD도 같은 방식). Part 1에 없는 모든 코드 포인트 X는 toNFC(X) = toNFD(X) = X. 각 열에 대해 `IsNormalized`가 (정규화 결과 == 입력)과 같은지도 본다.
 - 시험 데이터는 ThirdParty 원본을 실행 시 읽는다(빌드 산출물에 넣지 않는다). Android 기기 시험은 데이터 배포 경로를 기기 시험 도입 때 정한다(지금 Android는 빌드 확인만).
 - caseless 키: 모든 코드 포인트와 NormalizationTest의 결합 문자열에 대해 멱등성 K(K(x)) = K(x)를 망라 검사하고, U+0130·U+0345·U+1E96·U+01F0·U+1F80(ᾀ ≡ ἀι)을 고정 사례로 둔다.
-- Script(LZ4d2a): `Scripts.txt`의 모든 구간(값의 짧은 이름은 `PropertyValueAliases.txt`에서)과 나머지 `Zzzz`, `IsScriptCode`의 참·거짓 사례.
+- Script(LZ4d2a): `Scripts.txt`의 모든 구간(값의 짧은 이름은 `PropertyValueAliases.txt`에서)과 나머지 `Zzzz`, `IsScriptCode`의 참·거짓 사례. `IsRightToLeftScript`(LZ14)는 `UnicodeData.txt`의 모든 글자의 Bidi_Class와 맞춘다.
 - case folding: `CaseFolding.txt`의 C·S 줄 전부. General_Category: `UnicodeData.txt`의 모든 줄(구간 표기 `First>`·`Last>` 포함)과 미할당 Cn. Default_Ignorable: `DerivedCoreProperties.txt` 전부.
 - 잘못된 UTF-8(overlong·surrogate·잘림), 출력 실패 시 out 복원, 상한, Hangul 경계, 생성기 결정성, 정책 검사 `unicode-tables`.
 

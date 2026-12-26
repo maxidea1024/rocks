@@ -430,6 +430,9 @@ internal static partial class SelfTests
             Mutated("Scripts.txt", "0041..005A    ; Latin", "005A..0041    ; Latin", "is reversed");
             Mutated("Scripts.txt", "0041..005A    ; Latin", "0041..005A    ; Latin ; Extra", "Scripts.txt: malformed line");
 
+            // 문자 체계의 방향(LZ14, Localization 9.4a절): 한 문자 체계에 두 방향의 글자가 섞이면 표를 만들지 않는다.
+            Mutated("UnicodeData.txt", "05D1;HEBREW LETTER BET;Lo;0;R;", "05D1;HEBREW LETTER BET;Lo;0;L;", "the letters of Hebr have both directions");
+
             // 대소문자 원본(LZ12, CoreDataFoundations 1.6절): 코드로 옮긴 조건 줄이 바뀌면 표를 만들지 않는다.
             Mutated("SpecialCasing.txt", "0049; 0131; 0049; 0049; tr Not_Before_Dot;", "0049; 0131; 0049; 0049; tr More_Above;",
                 "the conditional mappings differ");

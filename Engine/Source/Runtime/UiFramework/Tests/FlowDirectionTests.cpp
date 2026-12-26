@@ -1,3 +1,5 @@
+#include "TextContextTestSupport.h"
+
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/FlowDirection.h>
@@ -225,6 +227,51 @@ TEST(UiFramework_FlowDirectionCultureFollowsLocalizedDirection) {
 
     CHECK(GetLocalizedLayoutDirection() == FlowDirection::LeftToRight);
     CHECK(inner->ComputeFlowDirection() == FlowDirection::LeftToRight);
+}
+
+// 화면 언어가 오른쪽부터 쓰는 언어면 Application이 배치 방향을 알린다(Localization 9.4a절).
+// 공급자가 다른 두 창은 서로의 방향에 물들지 않는다.
+TEST(UiFramework_FlowDirectionFollowsTheTextContext) {
+    SystemAllocator allocator;
+    const flow_direction_tests_file::LocalizedDirectionScope restore(FlowDirection::LeftToRight);
+    SwitchingTextContextProvider provider(allocator);
+    SwitchingTextContextProvider english(allocator);
+    auto row = flow_direction_tests_file::MakeRow(allocator);
+    auto first = flow_direction_tests_file::MakeLeaf(allocator, {10, 10});
+    auto second = flow_direction_tests_file::MakeLeaf(allocator, {15, 10});
+    auto otherRow = flow_direction_tests_file::MakeRow(allocator);
+    auto otherLeaf = flow_direction_tests_file::MakeLeaf(allocator, {10, 10});
+    REQUIRE(row && first && second && otherRow && otherLeaf);
+    REQUIRE(row->TryAddSlot(first, Auto));
+    REQUIRE(row->TryAddSlot(second, Auto));
+    REQUIRE(otherRow->TryAddSlot(otherLeaf, Auto));
+    row->SetFlowDirectionPreference(FlowDirectionPreference::Culture);
+    otherRow->SetFlowDirectionPreference(FlowDirectionPreference::Culture);
+    Application app(allocator);
+    app.SetTextContextProvider(&provider);
+    app.SetRoot(row);
+    Application other(allocator);
+    other.SetTextContextProvider(&english);
+    other.SetRoot(otherRow);
+    const Geometry geometry = Geometry::Root(flow_direction_tests_file::RowSize, {});
+    REQUIRE(app.UpdatePaintCache(geometry, 1));
+    REQUIRE(other.UpdatePaintCache(geometry, 1));
+    CHECK(first->GetGeometry().layout.tx == 0);
+    CHECK(second->GetGeometry().layout.tx == 10);
+
+    provider.Set(MakeTestTextContext("ar", {}));
+    for (int frame = 0; frame < 2; ++frame) {
+        REQUIRE(app.UpdatePaintCache(geometry, 1));
+        CHECK(first->GetGeometry().layout.tx == 90);
+        CHECK(second->GetGeometry().layout.tx == 75);
+        REQUIRE(other.UpdatePaintCache(geometry, 1));
+        CHECK(otherLeaf->GetGeometry().layout.tx == 0);
+    }
+
+    provider.Set(MakeTestTextContext("ko", {}));
+    REQUIRE(app.UpdatePaintCache(geometry, 1));
+    CHECK(first->GetGeometry().layout.tx == 0);
+    CHECK(second->GetGeometry().layout.tx == 10);
 }
 
 TEST(UiFramework_FlowDirectionReparentRearrangesSameGeometry) {

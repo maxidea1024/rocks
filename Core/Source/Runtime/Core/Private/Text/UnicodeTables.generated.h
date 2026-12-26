@@ -1,5 +1,5 @@
 // Generated file. Do not edit by hand: Rocks.ToolTests unicode-tables --root . --write
-// Unicode 18.0.0, generator version 3. Source SHA-256:
+// Unicode 18.0.0, generator version 4. Source SHA-256:
 //   CaseFolding.txt a004797658a457bec4dc11683e39f69249ea3b595b752dbea6721c4c9f587b0d
 //   CompositionExclusions.txt c759b100e9ae8960ae6b50fc5765950a7581fd9f30d4ef95f68f25a6d97e818e
 //   DerivedCoreProperties.txt 09c928886a178fcafd93c29e4bd59073a058e5a100b716d425cb563ab50f68c9
@@ -5240,6 +5240,12 @@ inline constexpr char ScriptCodes[] =
     "ZinhZyyy";
 inline constexpr usize ScriptCodeCount = 178;
 inline constexpr usize ScriptCodeLength = 4;
+// Scripts whose letters run right to left (Bidi_Class R or AL): bit n of word n / 32 is ScriptCodes[n].
+inline constexpr uint32 RightToLeftScripts[] = {
+    0x120000B2u, 0x086000A0u, 0x0E640004u, 0xAB862160u, 0x20020C81u, 0x00002000u,
+};
+inline constexpr usize RightToLeftScriptsCount = 6;
+
 inline constexpr uint32 ScriptShift = 17;
 inline constexpr uint32 ScriptMask = 0xFFu;
 inline constexpr uint32 CasedShift = 25;

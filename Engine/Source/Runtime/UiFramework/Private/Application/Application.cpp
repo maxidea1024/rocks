@@ -1,6 +1,7 @@
 #include <UiFramework/Application/Application.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/ScopeExit.h>
+#include <Localization/CultureTag.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <UiCore/TimeUnits.h>
@@ -448,9 +449,30 @@ void Application::SyncTextContext() noexcept {
         platform::Fatal("A text context provider returned an invalid context");
     }
 
+    SyncLayoutDirection(context);
     if (context.Revision() != host_->TextRevision()) {
         host_->SetTextContext(Move(context));
     }
+}
+
+void Application::SyncLayoutDirection(const TextContextSnapshot& context) noexcept {
+    if (context.Revision() != directionRevision_) {
+        directionRevision_ = context.Revision();
+        const auto culture = CultureTag::Parse(context.Culture());
+        const FlowDirection direction = culture && IsRightToLeftCulture(culture.Value())
+                                            ? FlowDirection::RightToLeft
+                                            : FlowDirection::LeftToRight;
+        // 크기가 그대로인 요소도 자식을 다시 놓아야 한다.
+        if (layoutDirection_ != direction && root_) {
+            InvalidateSubtreeLayout(*root_);
+        }
+
+        layoutDirection_ = direction;
+    }
+
+    // 값은 프로세스에 하나다. 공급자가 다른 창이 바꿨을 수 있으므로 배치마다 이 창의 방향으로 둔다
+    // (같으면 아무 일도 없다).
+    SetLocalizedLayoutDirection(layoutDirection_);
 }
 
 void Application::InvalidateTextShaping() noexcept {

@@ -19,6 +19,8 @@
 | LZ11 | 에셋 그룹별 언어(6.5절 — 음성만 영어): LZ11a 타입별 언어를 받는 해석 표와 `AssetManager::SetAssetCulture`, LZ11b 설정 `AssetCultureGroupSettings`·`SetAssetGroupCulture`·명령줄 규칙 | 10장 에셋 그룹별 언어 행 |
 | LZ12 | 대소문자 바꾸기(5.10절 — UE `FText::ToUpper`·`ToLower`): LZ12a Core `CaseMapping`과 UCD 표(`SpecialCasing.txt`·`PropList.txt` vendoring), LZ12b `CultureRules::TryToUpper`·`Text::ToUpper`·이력 표지 14·15, LZ12c `TextLabel` 변환 정책 | 10장 대소문자 행 |
 | LZ13 | 언어별 정렬 비교(5.11절 — UE `FText::CompareTo`): LZ13a CLDR 정렬 원본 vendoring, 생성기와 루트 순서, `TextCollator`, LZ13b 언어별 규칙(모든 `standard`·`zh` pinyin·`zh-Hant` stroke), LZ13c 쓰는 곳 | 10장 정렬 비교 행 |
+| LZ14 | 배치 방향 알림(9.4a절 — UE `FCulture::IsRightToLeft`): Core `IsRightToLeftScript`, `IsRightToLeftCulture`, `Application`이 `SetLocalizedLayoutDirection`을 부름 | 10장 배치 방향 행 |
+| LZ15 | 언어 태그 별칭 전부(8.2절 — UTS #35 부록 C): 여러 subtag 별칭·grandfathered·extlang 꼴, 문자 체계·변이형 별칭, 대체가 여럿인 지역 | 10장 태그 별칭 행 |
 
 LZ1b 측정(2026-12-04, Release, `Programs/TextBench`): intern한 리터럴 변환 약 10 ns·할당 0, 600개를 돌아가며 약 12 ns, 처음 보는 리터럴의 첫 변환 약 0.9 µs(리터럴마다 한 번), `Text::FromValue` 약 100 ns·할당 2, `Loc(...).Format({{"Count", n}})` 약 185 ns·할당 5, 그 해석까지 약 315 ns·할당 7, 보통 노드 `Clone` 약 35 ns. 컴파일 시간은 4.5절(`Loc` 1만 개 0.55초, 기준 0.14초).
 
@@ -212,8 +214,7 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 ### 11.3 후속(이 설계의 단계 밖)
 
 - 시간대 이름(`PST` — 5.9절의 크기 근거로 넣지 않음. 필요한 화면이 생기면)
-- 오른쪽에서 왼쪽 언어의 UI 배치 반전(UiToolkit)
-- 언어 태그의 여러 subtag 별칭·regular grandfathered(`zh-hakka` → `hak`)와 문자 체계·변이형 별칭(8.2절 — LZ3b는 한 subtag 언어 별칭과 지역 별칭만)
+- 오른쪽에서 왼쪽 언어의 컨트롤 그리기·팝업·스크롤 반전(UiToolkit 9장 RTL 컨트롤 — 방향 알림은 LZ14)
 - 앱 표시 이름·스토어 문구(플랫폼 패키징)
 - 조합 이력(4.9절 LZ7)의 JSON 표기(지금은 Unsupported — 사람이 고치는 조합 문구를 쓰는 곳이 생기면)
 - Rocks Strata 안 번역 패널(UE Localization Dashboard·Translation Editor 자리): 언어별 항목 테이블, 화면 미리보기 옆에서 번역, 문구가 보이는 화면 캡처를 번역자 문맥으로 첨부

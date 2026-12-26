@@ -366,6 +366,44 @@ TEST(Unicode_IsScriptCode) {
     CHECK(!IsScriptCode("Zzzzz"));
 }
 
+TEST(Unicode_IsRightToLeftScript) {
+    for (const StringView code : {StringView("Arab"), StringView("Hebr"), StringView("Syrc"),
+                                  StringView("Thaa"), StringView("Nkoo"), StringView("Adlm"),
+                                  StringView("Rohg"), StringView("Hung"), StringView("Phnx")}) {
+        CHECK(IsRightToLeftScript(code));
+    }
+
+    for (const StringView code :
+         {StringView("Latn"), StringView("Hang"), StringView("Hani"), StringView("Mong"),
+          StringView("Phag"), StringView("Ital"), StringView("Zyyy"), StringView("Zinh"),
+          StringView("Zzzz"), StringView("Kore"), StringView("arab"), StringView("")}) {
+        CHECK(!IsRightToLeftScript(code));
+    }
+
+    // 원본의 모든 글자와 맞다: 글자(L*)의 강한 방향이 그 문자 체계의 방향이다.
+    SystemAllocator allocator;
+    Array<char> text(allocator);
+    REQUIRE(ReadUcd("UnicodeData.txt", text));
+    usize letters = 0;
+    usize mismatches = 0;
+    ForEachLine(text, [&](StringView line, StringView) noexcept {
+        usize position = 0;
+        const uint32 point = ParseHex(Field(line, 0), position);
+        const StringView script = GetScript(point);
+        const StringView bidi = Field(line, 4);
+        const bool rightToLeft = bidi == StringView("R") || bidi == StringView("AL");
+        if (Field(line, 2).Data()[0] != 'L' || (!rightToLeft && bidi != StringView("L")) ||
+            script == StringView("Zyyy") || script == StringView("Zinh") ||
+            script == StringView("Zzzz")) {
+            return;
+        }
+
+        ++letters;
+        mismatches += IsRightToLeftScript(script) == rightToLeft ? 0u : 1u;
+    });
+    CHECK(letters > 0 && mismatches == 0);
+}
+
 TEST(Unicode_CaselessKeyIsIdempotentAndCaseless) {
     SystemAllocator allocator;
     StringBuilder<64> a(allocator);

@@ -98,6 +98,8 @@
 
 | 시험 | 확인 |
 |---|---|
+| 태그 별칭(LZ15) | 여러 subtag 별칭(언어를 적은 규칙이 먼저, 다른 칸 유지), 문법 밖 꼴(뒤에 subtag가 더 있는 것, `i-…`는 전체만), 사용 범위로만 바뀌는 태그 거부, 문자 체계·변이형 별칭과 겹친 변이형 합치기, 대체가 여럿인 지역 고르기(대표 지역·첫 값·모르는 언어), 다시 읽어도 같음, 대체로 길이 초과 CapacityExceeded. 생성기: 대체가 다시 별칭인 것(언어·지역·문자 체계·변이형)·`und`와 언어를 섞은 것·짝이 맞지 않는 것이면 실패 |
+| 배치 방향(LZ14) | `IsRightToLeftScript`: 오른쪽·왼쪽부터 쓰는 문자 체계, 알려지지 않은 code는 거짓. 생성기: 한 문자 체계에 두 방향의 글자가 섞이면 실패. `IsRightToLeftCulture`: likely subtags(`az`·`az-IR`·`pa-PK`), 적은 문자 체계(`ar-Latn`·`xx-Arab`), 변형 code(`ur-Aran`), pseudo·모르는 언어·빈 태그. `Application`: 문맥이 바뀌면 `Culture` 요소가 다시 놓임, 공급자가 다른 두 창 |
 | 언어 태그(LZ3b) | 정규화(`_`·대소문자·변이형 정렬), 문법 거부(빈 값·4 글자 언어·extlang·확장·사용 범위·grandfathered·순서 어긋남·같은 변이형·ASCII 밖), 길이 CapacityExceeded, 언어·지역 별칭(`iw`·`sh`·`840`, 입력에 있는 문자 체계·지역 유지), 확장형(CLDR 49판 순서 — `ko`·`zh-TW`·`und-TW`·`und-Hant-JP`(언어-문자 먼저)·`Zzzz`·`ZZ`는 없는 것·다 있으면 그대로(`xx-Latn-US`)·변이형 유지·테이블에 없는 문자 체계 유지, `xx`·`xx-Latn`·`xx-Hant`(und-문자로 찾지 않음)·`pseudo` Unsupported, 64 byte 태그 확장 CapacityExceeded — 비교형·사슬·폴더 고르기도), 비교형, 사슬 예 전부(8.2절), parent가 und, 대표가 아닌 문자 체계는 짧은 키로 찾지 않음(`hi-Latn-IN`), 변이형 떼기(변이형 열 개 15단계), 폴더 고르기(같은 단계 여럿 순서 — subtag 수, 같으면 byte 순·없음·한도 8·중복 폴더·빈 폴더·테이블에 없는 폴더 언어), 생성 테이블이 원본과 같음과 결정성·손으로 고침 감지(도구 시험) |
 | 서식 구조 꺼내기(LZ3c2a) | 인자(이름·합친 사용)·값 자리(Plain·Number·NumberUngrouped·Josa와 위치)·선택 인자(종류·위치, 안쪽 먼저)와 selector(키워드·=N), 서식 밖 글자 수가 CheckTextPattern과 같음, case 본문 안 값 자리, 문법 오류는 값이고 목록이 빔, 다시 읽으면(성공·실패 뒤) 앞 결과를 버림, 출력 모드는 hook을 부르지 않음, hook이 false면 그 자리 위치로 Stopped, 할당 실패 주입(OutOfMemory·빈 목록) |
 | 리치 텍스트 마크업(LZ3c2b — UiFramework에서 옮김) | 기존 시험 그대로(범위·자체 닫힘·`</>`·`</Name>`·중첩, 이스케이프, 잘못된 마크업은 글자 그대로) — Foundation에서 돈다, UiFramework의 RichText 시험은 옮긴 파서로 그대로 통과 |

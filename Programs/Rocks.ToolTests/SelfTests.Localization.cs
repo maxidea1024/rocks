@@ -229,6 +229,17 @@ internal static partial class SelfTests
             Mutated("cldr-dates-full/main/gd/ca-gregorian.json", "\"yMMM\": \"LLL Y\"", "\"yMMM\": \"LLL y\"", "review its entry in SkeletonFixes");
             Mutated("cldr-dates-full/main/de/timeZoneNames.json", "\"hourFormat\": \"+HH:mm;-HH:mm\"", "\"hourFormat\": \"+HH:mm\"",
                 "is not supported");
+
+            // 태그 별칭(LZ15): C++는 한 번씩만 바꾸므로 대체가 다시 별칭이면 안 된다.
+            const string aliasFile = "cldr-core/supplemental/aliases.json";
+            Mutated(aliasFile, "\"_replacement\": \"hak\"", "\"_replacement\": \"iw\"", "the alias result iw is an alias itself");
+            Mutated(aliasFile, "\"_replacement\": \"hak\"", "\"_replacement\": \"und\"", "mixes und and a language");
+            Mutated(aliasFile, "\"_replacement\": \"RS ME\"", "\"_replacement\": \"RS YU\"", "the alias result YU is an alias itself");
+            Mutated(aliasFile, "\"_replacement\": \"Zinh\"", "\"_replacement\": \"Qaai\"", "the alias result qaai is an alias itself");
+            Mutated(aliasFile, "\"_replacement\": \"Zinh\"", "\"_replacement\": \"Zin\"", "is not a pair of scripts");
+            Mutated(aliasFile, "\"_replacement\": \"alalc97\"", "\"_replacement\": \"hakka\"", "the alias result hakka is an alias itself");
+            Mutated(aliasFile, "\"_replacement\": \"alalc97\"", "\"_replacement\": \"abc\"", "is not a pair of variants");
+
             Mutated("cldr-core/availableLocales.json", "\"pt-PT\",", "\"pt-PT\", \"pt-XX\",", "missing: cldr-numbers-full/main/pt-XX/currencies.json, cldr-numbers-full/main/pt-XX/numbers.json");
             // 언어 이름 테이블(LZ5e5b1, Docs/Design/Localization 8.4절): 패턴·구분자 자리표시 계약, 빈 이름.
             Mutated("cldr-localenames-full/main/en/localeDisplayNames.json", "\"localePattern\": \"{0} ({1})\"",

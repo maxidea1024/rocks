@@ -19,6 +19,7 @@
 #include <UiFramework/Application/ApplicationAttachment.h>
 #include <UiFramework/Application/InputPreprocessorKey.h>
 #include <UiFramework/Application/InputPreview.h>
+#include <UiCore/FlowDirection.h>
 #include <UiCore/FocusCause.h>
 #include <UiCore/NavigationConfig.h>
 #include <UiCore/StyleRegistry.h>
@@ -995,7 +996,14 @@ private:
                                    const SharedPtr<Element>& scope) noexcept;
     // 스타일이 바뀌었으면 테마 revision을 올리고 트리 전체 측정을 다시 하게 한다.
     void SyncStyleRevision() noexcept;
+    // 문맥의 화면 언어가 오른쪽부터 쓰는 언어인지 배치 방향(SetLocalizedLayoutDirection)에 알리고,
+    // 이 Application의 방향이 바뀌었으면 트리를 다시 배치하게
+    // 한다(Docs/Design/Localization 9.4a절).
+    void SyncLayoutDirection(const TextContextSnapshot& context) noexcept;
     TextContextProvider* textProvider_ = nullptr;
+    // layoutDirection_을 정한 문맥의 revision이다(0은 아직 없음).
+    uint64 directionRevision_ = 0;
+    FlowDirection layoutDirection_ = FlowDirection::LeftToRight;
     SharedPtr<StyleRegistry> styles_;
     uint64 styleRevision_ = 0;
     ClockFunction clock_;

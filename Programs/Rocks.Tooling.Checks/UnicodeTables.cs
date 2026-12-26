@@ -15,10 +15,14 @@ public static class UnicodeTables
 {
     public const string LibraryName = "UnicodeData";
     public const string OutputPath = "Core/Source/Runtime/Core/Private/Text/UnicodeTables.generated.h";
-    public const int GeneratorVersion = 3;
+    public const int GeneratorVersion = 4;
 
     // Script 값 수의 상한이다(레코드의 Script 색인은 8비트 — bit 17–24).
     private const int MaxScripts = 256;
+    private const byte NoDirection = 0;
+    private const byte LeftToRightLetter = 1;
+    private const byte RightToLeftLetter = 2;
+    private const int WordBits = 32;
     private const int ScriptShift = 17;
     private const int ScriptCodeLength = 4;
     private const int ScriptMask = MaxScripts - 1;
@@ -200,6 +204,8 @@ public static class UnicodeTables
         public readonly bool[] SoftDotted = new bool[CodePointCount];
         public readonly byte[] Script = new byte[CodePointCount];          // ScriptCodes 색인(0은 Zzzz)
         public readonly List<string> ScriptCodes = new();
+        public readonly byte[] LetterDirection = new byte[CodePointCount]; // 글자(L*)의 강한 방향: 0 없음, 1 왼쪽부터, 2 오른쪽부터
+        public bool[] ScriptRightToLeft = [];                              // ScriptCodes와 같은 순서
     }
 
     private static IEnumerable<string[]> Records(string[] lines)
@@ -269,10 +275,18 @@ public static class UnicodeTables
                 rangeFirst = null;
             }
 
+            // Bidi_Class(필드 4)의 강한 방향이다(UAX #9 — L, R·AL).
+            byte direction = fields[2][0] != 'L' ? NoDirection : fields[4] switch
+            {
+                "L" => LeftToRightLetter,
+                "R" or "AL" => RightToLeftLetter,
+                _ => NoDirection,
+            };
             for (int point = first; point <= code; ++point)
             {
                 data.Category[point] = (byte)category;
                 data.CombiningClass[point] = combining;
+                data.LetterDirection[point] = direction;
             }
 
             if (fields[5].Length != 0 && !fields[5].StartsWith('<'))
@@ -490,6 +504,33 @@ public static class UnicodeTables
                 data.Script[point] = index[code];
             }
         }
+
+        FindScriptDirections(data);
+    }
+
+    // 문자 체계의 방향이다: 강한 방향이 오른쪽부터인 글자가 든 문자 체계(ICU uscript_isRightToLeft와 같은 뜻). 한 문자 체계에 두
+    // 방향의 글자가 섞이면 방향을 하나로 말할 수 없으므로 실패한다(지금 원본에는 없다).
+    private static void FindScriptDirections(Data data)
+    {
+        var directions = new byte[data.ScriptCodes.Count];
+        for (int point = 0; point < CodePointCount; ++point)
+        {
+            byte direction = data.LetterDirection[point];
+            int script = data.Script[point];
+            if (direction == NoDirection || data.ScriptCodes[script] is UnknownScriptCode or "Zyyy" or "Zinh")
+            {
+                continue;
+            }
+
+            if (directions[script] != NoDirection && directions[script] != direction)
+            {
+                throw new FormatException($"UnicodeData.txt: the letters of {data.ScriptCodes[script]} have both directions (U+{point:X4})");
+            }
+
+            directions[script] = direction;
+        }
+
+        data.ScriptRightToLeft = directions.Select(direction => direction == RightToLeftLetter).ToArray();
     }
 
     // Full_Composition_Exclusion = CompositionExclusions ∪ singleton 분해 ∪ 비시작 문자 분해여야 한다(UAX #15).
@@ -673,6 +714,10 @@ public static class UnicodeTables
 
         Line($"inline constexpr usize ScriptCodeCount = {data.ScriptCodes.Count};");
         Line($"inline constexpr usize ScriptCodeLength = {ScriptCodeLength};");
+        Line("// Scripts whose letters run right to left (Bidi_Class R or AL): bit n of word n / 32 is ScriptCodes[n].");
+        EmitArray(text, "uint32", "RightToLeftScripts",
+            data.ScriptRightToLeft.Chunk(WordBits)
+                .Select(chunk => $"0x{chunk.Select((set, bit) => set ? 1u << bit : 0u).Aggregate(0u, (word, value) => word | value):X8}u"), 8);
         Line($"inline constexpr uint32 ScriptShift = {ScriptShift};");
         Line($"inline constexpr uint32 ScriptMask = 0x{ScriptMask:X}u;");
         Line($"inline constexpr uint32 CasedShift = {CasedShift};");

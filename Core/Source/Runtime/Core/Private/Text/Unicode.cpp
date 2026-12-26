@@ -38,6 +38,39 @@ StringView UnicodeScriptAt(usize index) noexcept {
                       tables::ScriptCodeLength);
 }
 
+constexpr usize UnicodeScriptWordBits = 32;
+static_assert(tables::RightToLeftScriptsCount * UnicodeScriptWordBits >= tables::ScriptCodeCount);
+
+// ScriptCodes의 색인이다. Script 값이 아니면 IndexNone이다.
+usize UnicodeScriptIndex(StringView code) noexcept {
+    if (code.ByteCount() != tables::ScriptCodeLength) {
+        return IndexNone;
+    }
+
+    // 색인 0(Zzzz) 뒤는 byte 순이다.
+    if (code == UnicodeScriptAt(0)) {
+        return 0;
+    }
+
+    usize low = 1;
+    usize high = tables::ScriptCodeCount;
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        const int compared = StringView::CompareBytes(UnicodeScriptAt(middle), code);
+        if (compared == 0) {
+            return middle;
+        }
+
+        if (compared < 0) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return IndexNone;
+}
+
 uint32 QuickCheckOf(NormalizationForm form, char32_t point) noexcept {
     const uint32 record = PropertyRecord(point);
     return form == NormalizationForm::NFC ? (record >> 13) & 3u : (record >> 15) & 1u;
@@ -400,32 +433,14 @@ StringView GetScript(char32_t codePoint) noexcept {
 }
 
 bool IsScriptCode(StringView code) noexcept {
-    if (code.ByteCount() != tables::ScriptCodeLength) {
-        return false;
-    }
+    return UnicodeScriptIndex(code) != IndexNone;
+}
 
-    // 색인 0(Zzzz) 뒤는 byte 순이다.
-    if (code == UnicodeScriptAt(0)) {
-        return true;
-    }
-
-    usize low = 1;
-    usize high = tables::ScriptCodeCount;
-    while (low < high) {
-        const usize middle = low + (high - low) / 2;
-        const int compared = StringView::CompareBytes(UnicodeScriptAt(middle), code);
-        if (compared == 0) {
-            return true;
-        }
-
-        if (compared < 0) {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-
-    return false;
+bool IsRightToLeftScript(StringView code) noexcept {
+    const usize index = UnicodeScriptIndex(code);
+    return index != IndexNone && ((tables::RightToLeftScripts[index / UnicodeScriptWordBits] >>
+                                   (index % UnicodeScriptWordBits)) &
+                                  1u) != 0;
 }
 
 char32_t SimpleCaseFold(char32_t codePoint) noexcept {
