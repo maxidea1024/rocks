@@ -1,7 +1,10 @@
 #include "RuntimeMaterialTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Move.h>
 #include <Core/Optional.h>
+#include <MaterialSchema/MaterialParameterCopy.h>
 #include <RenderData/RenderTerrainDesc.h>
 #include <TestSupport/Test.h>
 #include <World/Terrain/RenderTerrainScene.h>
@@ -11,6 +14,303 @@
 using namespace rocks;
 using namespace rocks::test::render_scene_test_support;
 using namespace rocks::test::runtime_material_test_support;
+
+namespace render_scene_runtime_material_tests_file {
+
+constexpr AssetId FirstVolume{Guid{0x524d504100000000ull, 4}};
+constexpr AssetId SecondVolume{Guid{0x524d504100000000ull, 5}};
+constexpr AssetId SpecularAsset{Guid{0x524d504100000000ull, 6}};
+// 고친 부모의 파라미터 자리다: Wetness와 Weights만 남겨 번호가 당겨졌다(테이블은 키 순서다).
+constexpr uint32 EditedWetness = 0;
+constexpr uint32 EditedWeights = 1;
+constexpr uint32 EditedParameterCount = 2;
+
+// SVT 하나와 specular profile 하나를 읽는 부모와, 그것을 쓰는 런타임 머티리얼이다. Weights에는 렌더
+// 타깃을 넣는다.
+struct WaitingScene {
+    WaitingScene() noexcept
+        : parent(rig.allocator), edited(rig.allocator), editedArtifacts(rig.allocator) {
+    }
+
+    bool Begin() noexcept {
+        if (!parent.ready || !MakeEdited()) {
+            return false;
+        }
+
+        parent.Install(rig.resources);
+        SetVolume(FirstVolume);
+        rig.resources.Ensure(ParentAsset).state = MaterialRenderState::Ready;
+        if (!SetSpecularProfile()) {
+            return false;
+        }
+
+        rig.resources.Ensure(FirstVolume).svtState = SparseVolumeTextureRenderState::Ready;
+        rig.resources.Ensure(SecondVolume);
+        if (!rig.Begin()) {
+            return false;
+        }
+
+        auto made = Store().Create(ParentAsset);
+        if (!made) {
+            return false;
+        }
+
+        id = made.Value();
+        if (!SetWetness(0.5f) || !SetTarget(first)) {
+            return false;
+        }
+
+        auto used = rig.connection->UseMaterial(id);
+        if (!used || !rig.Frame(frame)) {
+            return false;
+        }
+
+        slot = used.Value();
+        const render::RenderMaterialAdd* add = FindAdd(frame, slot);
+        if (add == nullptr || add->desc.sparseVolumeTextures.Size() != 1) {
+            return false;
+        }
+
+        volume = add->desc.sparseVolumeTextures[0];
+        if (add->desc.specularProfiles.Size() != 1) {
+            return false;
+        }
+
+        specular = add->desc.specularProfiles[0];
+        return !volume.IsNull() && !specular.IsNull() && Commit(true);
+    }
+
+    bool MakeEdited() noexcept {
+        for (const uint32 source : {WetnessParameter, WeightsParameter}) {
+            auto copied = material::TryCopyMaterialParameters(
+                Span<const material::MaterialParameterInfo>(&parent.parameters[source], 1),
+                rig.allocator);
+            if (!copied || !edited.TryPushBack(Move(copied.Value()[0]))) {
+                return false;
+            }
+        }
+
+        if (!editedArtifacts.TryEmplaceBack(rig.allocator)) {
+            return false;
+        }
+
+        material::MaterialTextureSlot texture;
+        texture.source = material::MaterialTextureSource::Parameter;
+        texture.kind = material::MaterialTextureKind::Texture2D;
+        texture.parameter = EditedWeights;
+        texture.texture = 0;
+        editedDesc.parameters = edited.View();
+        editedDesc.artifacts = editedArtifacts.View();
+        editedDesc.referencedTextureCount = ParentTextureCount;
+        editedDesc.textures =
+            Span<const render::RenderTextureRef>(parent.textures, ParentTextureCount);
+        editedDesc.textureExtents =
+            Span<const render::RenderTextureExtent>(parent.extents, ParentTextureCount);
+        return editedArtifacts[0].textures.TryPushBack(texture).IsOk();
+    }
+
+    bool SetSpecularProfile() noexcept {
+        auto made = SharedPtr<SpecularProfileRenderData>::TryMake(rig.allocator);
+        if (!made) {
+            return false;
+        }
+
+        FakeResources::Entry& entry = rig.resources.Ensure(ParentAsset);
+        entry.specularProfiles[0] = SpecularAsset;
+        entry.specularData[0] = Move(made.Value());
+        entry.specularCount = 1;
+        return true;
+    }
+
+    void SetVolume(AssetId asset) noexcept {
+        FakeResources::Entry& entry = rig.resources.Ensure(ParentAsset);
+        entry.volumes[0] = asset;
+        entry.volumeCount = 1;
+    }
+
+    // 부모를 desc의 판으로 고쳐 저장했다.
+    void RefreshParent(const render::RenderMaterialDesc* desc, AssetId asset) noexcept {
+        rig.resources.Ensure(ParentAsset).desc = desc;
+        SetVolume(asset);
+        rig.resources.listedMaterials[0] = ParentAsset;
+    }
+
+    RuntimeMaterialStore& Store() noexcept {
+        return rig.scene->RuntimeMaterials();
+    }
+
+    bool SetWetness(float value) noexcept {
+        return Store().SetScalar(id, parent.Named("Wetness"), value).IsOk();
+    }
+
+    bool SetTarget(render::RenderHandle target) noexcept {
+        return Store()
+            .SetTexture(id, parent.Named("Weights"), RuntimeMaterialTexture(target, LaneExtent))
+            .IsOk();
+    }
+
+    // 한 프레임을 만들고 변경을 준다(실패하면 null).
+    const render::SceneChangeList* Build() noexcept {
+        return rig.Frame(frame) && frame.packets.Size() == 1 ? &frame.packets[0].changes : nullptr;
+    }
+
+    // packet을 끝내고 lane이 놓을 것을 놓는다.
+    bool Commit(bool accepted) noexcept {
+        rig.connection->Commit(accepted);
+        if (!rig.Settle()) {
+            return false;
+        }
+
+        rig.connection->Update();
+        return true;
+    }
+
+    // 값만 바꾸는 갱신도 profile id를 함께 싣는다(렌더러는 수가 다른 갱신을 거절한다).
+    bool KeepsSpecularProfile(const render::RenderMaterialUpdate& update) const noexcept {
+        return update.specularProfiles.Size() == 1 && update.specularProfiles[0] == specular;
+    }
+
+    // 렌더러에 있는 첫 판의 배치로 온 갱신인가다.
+    bool IsOldLayout(const render::RenderMaterialUpdate& update, double wetness,
+                     render::RenderHandle target) const noexcept {
+        return update.id == slot && update.parameters.Size() == ParentParameterCount &&
+               update.textures.Size() == ParentTextureCount + 2 &&
+               update.parameters[WetnessParameter].defaults[0] == wetness &&
+               update.textures[update.parameters[WeightsParameter].texture].slot == target.slot &&
+               update.sparseVolumeTextures.Size() == 1 &&
+               update.sparseVolumeTextures[0] == volume && KeepsSpecularProfile(update);
+    }
+
+    SceneRig rig;
+    ParentMaterial parent;
+    Array<material::MaterialParameterInfo> edited;
+    Array<material::MaterialArtifact> editedArtifacts;
+    render::RenderMaterialDesc editedDesc;
+    render::RenderHandle first{SlotHandle{70, 3}};
+    render::RenderHandle second{SlotHandle{71, 3}};
+    RuntimeMaterialId id;
+    render::RenderMaterialId slot;
+    render::RenderSparseVolumeTextureId volume;
+    render::RenderSpecularProfileId specular;
+    RenderSceneFrame frame;
+};
+
+// 부모의 새 판이 SVT를 기다리는 동안 바꾼 값과 렌더 타깃은 렌더러에 있는 옛 판의 배치와 id로 바로
+// 간다. 옛 타깃의 주인은 그 packet 뒤 놓을 수 있다. SVT가 준비되면 새 판으로 교체한다.
+TEST(WorldIntegration_RenderSceneRuntimeMaterialSendsValuesWhileReplaceWaits) {
+    WaitingScene scene;
+    REQUIRE(scene.Begin());
+    scene.RefreshParent(&scene.editedDesc, SecondVolume);
+    const render::SceneChangeList* changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->materialReplaces.IsEmpty() && changes->materialUpdates.IsEmpty());
+    REQUIRE(scene.Commit(true));
+
+    REQUIRE((scene.SetWetness(1.0f) && scene.SetTarget(scene.second)));
+    for (const bool accepted : {false, true}) {
+        changes = scene.Build();
+        REQUIRE(changes != nullptr);
+        CHECK(changes->materialReplaces.IsEmpty() && changes->sparseVolumeTextureRemoves.IsEmpty());
+        REQUIRE(changes->materialUpdates.Size() == 1);
+        CHECK(scene.IsOldLayout(changes->materialUpdates[0], 1.0, scene.second));
+        REQUIRE(scene.Commit(accepted));
+        CHECK(scene.rig.resources.released.materials == 0);
+        CHECK(scene.rig.connection->RuntimeMaterials().UsesLaneTexture(scene.first) == !accepted);
+    }
+
+    // 그대로면 보낼 것이 없다.
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->materialReplaces.IsEmpty() && changes->materialUpdates.IsEmpty());
+    REQUIRE(scene.Commit(true));
+
+    scene.rig.resources.Ensure(SecondVolume).svtState = SparseVolumeTextureRenderState::Ready;
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->materialUpdates.IsEmpty());
+    REQUIRE(changes->materialReplaces.Size() == 1 && changes->sparseVolumeTextureAdds.Size() == 1);
+    const render::RenderMaterialDesc& replaced = changes->materialReplaces[0].desc;
+    REQUIRE(replaced.parameters.Size() == EditedParameterCount);
+    CHECK(replaced.parameters[EditedWetness].defaults[0] == 1.0);
+    CHECK(replaced.textures[replaced.parameters[EditedWeights].texture].slot == scene.second.slot);
+    REQUIRE(replaced.sparseVolumeTextures.Size() == 1);
+    CHECK(replaced.sparseVolumeTextures[0] == changes->sparseVolumeTextureAdds[0].id);
+    REQUIRE(scene.Commit(true));
+    CHECK(scene.rig.resources.released.materials == 1);
+
+    // 교체 뒤에는 새 배치로 값만 보낸다.
+    REQUIRE(scene.SetWetness(2.0f));
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->materialUpdates.Size() == 1);
+    CHECK(changes->materialUpdates[0].parameters.Size() == EditedParameterCount);
+    CHECK(scene.KeepsSpecularProfile(changes->materialUpdates[0]));
+    REQUIRE(scene.Commit(true));
+    scene.rig.connection->UnuseMaterial(scene.id);
+    REQUIRE(scene.Store().Release(scene.id));
+    REQUIRE(scene.Build() != nullptr);
+    REQUIRE(scene.Commit(true));
+    CHECK(!scene.rig.connection->RuntimeMaterials().UsesLaneTexture(scene.second));
+    CHECK(scene.rig.resources.Find(ParentAsset)->users == 0);
+}
+
+// 새 판을 실은 packet이 거절된 뒤 부모가 또 새 판을 기다려도, 렌더러가 받은 첫 판의 배치로 보낸다.
+TEST(WorldIntegration_RenderSceneRuntimeMaterialKeepsSentLayoutAfterRejectedReplace) {
+    WaitingScene scene;
+    REQUIRE(scene.Begin());
+    scene.RefreshParent(&scene.editedDesc, FirstVolume);
+    const render::SceneChangeList* changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->materialReplaces.Size() == 1);
+    CHECK(changes->materialReplaces[0].desc.parameters.Size() == EditedParameterCount);
+    REQUIRE(scene.Commit(false));
+
+    scene.RefreshParent(&scene.editedDesc, SecondVolume);
+    REQUIRE((scene.SetWetness(2.0f) && scene.SetTarget(scene.second)));
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->materialReplaces.IsEmpty());
+    REQUIRE(changes->materialUpdates.Size() == 1);
+    CHECK(scene.IsOldLayout(changes->materialUpdates[0], 2.0, scene.second));
+    REQUIRE(scene.Commit(true));
+
+    scene.rig.resources.Ensure(SecondVolume).svtState = SparseVolumeTextureRenderState::Ready;
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->materialReplaces.Size() == 1);
+    CHECK(changes->materialReplaces[0].desc.parameters[EditedWetness].defaults[0] == 2.0);
+    REQUIRE(scene.Commit(true));
+    CHECK(scene.rig.resources.released.materials == 2);
+}
+
+// SVT만 새 판이 와도 기다리는 동안 값은 간다. 렌더러에 있는 옛 SVT id를 쓰고, 그 제거는 교체 뒤다.
+TEST(WorldIntegration_RenderSceneRuntimeMaterialSendsValuesWhileVolumeRefreshes) {
+    WaitingScene scene;
+    REQUIRE(scene.Begin());
+    scene.rig.resources.listedVolumes[0] = FirstVolume;
+    scene.rig.resources.Ensure(FirstVolume).svtState = SparseVolumeTextureRenderState::Loading;
+    REQUIRE((scene.SetWetness(1.0f) && scene.SetTarget(scene.second)));
+    const render::SceneChangeList* changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->materialReplaces.IsEmpty() && changes->sparseVolumeTextureRemoves.IsEmpty());
+    REQUIRE(changes->materialUpdates.Size() == 1);
+    CHECK(scene.IsOldLayout(changes->materialUpdates[0], 1.0, scene.second));
+    REQUIRE(scene.Commit(true));
+
+    scene.rig.resources.Ensure(FirstVolume).svtState = SparseVolumeTextureRenderState::Ready;
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->materialUpdates.IsEmpty());
+    REQUIRE(changes->materialReplaces.Size() == 1);
+    const auto volumes = changes->materialReplaces[0].desc.sparseVolumeTextures;
+    REQUIRE(volumes.Size() == 1);
+    CHECK(!(volumes[0] == scene.volume));
+    CHECK(changes->sparseVolumeTextureRemoves.Size() == 1 &&
+          changes->sparseVolumeTextureRemoves[0] == scene.volume);
+    REQUIRE(scene.Commit(true));
+}
+
+} // namespace render_scene_runtime_material_tests_file
 
 // 추가 뒤 값이 바뀌면 다시 추가하지 않고 값 교체만 싣는다. 거부되면 다음 packet에 다시 싣고, 제거가
 // 끝나면 자원을 모두 돌려준다.

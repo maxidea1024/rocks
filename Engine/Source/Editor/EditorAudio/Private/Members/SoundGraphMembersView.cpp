@@ -93,6 +93,7 @@ void SoundGraphMembersView::Stop() noexcept {
     }
 
     started_ = false;
+    onSelectionChanged_ = {};
     menu_->DisconnectMenu();
     args_.model->RemoveListener(*this);
     // 줄이 등록부를 읽지 않게 목록을 비운다. 요소는 독 영역의 탭이 더 오래 쥔다.
@@ -222,6 +223,7 @@ void SoundGraphMembersView::OnModelClosed() noexcept {
     tree_->Refresh();
     rebuildPending_ = false;
     renameKey_ = NoSoundGraphMemberKey;
+    NotifySelection();
 }
 
 void SoundGraphMembersView::Rebuild() noexcept {
@@ -242,6 +244,8 @@ void SoundGraphMembersView::Rebuild() noexcept {
         // 이름을 고치기 전에 되돌린 멤버다.
         renameKey_ = NoSoundGraphMemberKey;
     }
+
+    NotifySelection();
 }
 
 uint64 SoundGraphMembersView::SelectedKey() const noexcept {
@@ -250,6 +254,10 @@ uint64 SoundGraphMembersView::SelectedKey() const noexcept {
 }
 
 void SoundGraphMembersView::OnTreeSelectionChanged(ui::SelectionCause cause) noexcept {
+    if (!syncing_) {
+        NotifySelection();
+    }
+
     // 다시 채움이 없어진 줄을 뺀 것은 사용자가 고른 것이 아니다.
     if (syncing_ || !started_ || cause == ui::SelectionCause::Direct ||
         SelectedKey() == NoSoundGraphMemberKey) {
@@ -277,6 +285,13 @@ void SoundGraphMembersView::SelectSilently(uint64 key) noexcept {
     }
 
     syncing_ = before;
+    NotifySelection();
+}
+
+void SoundGraphMembersView::NotifySelection() const noexcept {
+    if (started_ && onSelectionChanged_.IsBound()) {
+        onSelectionChanged_.Execute();
+    }
 }
 
 void SoundGraphMembersView::SelectMember(uint64 key) noexcept {

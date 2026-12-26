@@ -1,6 +1,7 @@
 #include "PlumeAllocator.h"
 #include "PlumeEmitterBoundsInputs.h"
 #include "PlumeLog.h"
+#include "PlumePortChecks.h"
 #include "PlumeProgramChecks.h"
 #include "PlumeSimUserChecks.h"
 
@@ -46,10 +47,11 @@ bool HasParameters(const PlumeCompiledScriptData& script) noexcept {
     return script.parameterLayout.VariableCount() > 0;
 }
 
-// 시스템 스크립트 프로그램을 읽고 묶음 계약(데이터셋 수·uniform 수·열)을 본다.
-Result<void> LoadSystemProgram(const PlumeCompiledScriptData& script,
-                               const PlumeDataSetLayout& instanceLayout,
+// 시스템 스크립트 프로그램을 읽고 묶음 계약(데이터셋 수·uniform 수·열·외부 함수 선언)을 본다.
+Result<void> LoadSystemProgram(const PlumeCompiledSystemData& data,
+                               const PlumeCompiledScriptData& script,
                                PlumeVmProgram& out) noexcept {
+    const PlumeDataSetLayout& instanceLayout = data.instanceLayout;
     PlumeVmLoadRejection rejection;
     if (auto loaded = PlumeVmProgram::Load(script.bytecode.View(), out, rejection); !loaded) {
         return Result<void>::Failure(loaded.Error() == ErrorCode::OutOfMemory
@@ -57,8 +59,9 @@ Result<void> LoadSystemProgram(const PlumeCompiledScriptData& script,
                                          : ErrorCode::CorruptData);
     }
 
-    if (out.ExternalCount() != 0) {
-        return Result<void>::Failure(ErrorCode::Unsupported);
+    // 외부 함수 선언은 컴파일 externals와 같아야 한다(09.10.5절 대조 — 결합이 번호로 묶는다).
+    if (!detail::PlumeExternalsMatch(out, script, data)) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
     const bool hasParameters = HasParameters(script);
@@ -184,13 +187,22 @@ PlumeSystemBatch::PlumeSystemBatch() noexcept
       updateUniforms_(detail::PlumeAllocator()), shortUniforms_(detail::PlumeAllocator()),
       emitterScripts_(detail::PlumeAllocator()), instances_(detail::PlumeAllocator()),
       running_(detail::PlumeAllocator()), pending_(detail::PlumeAllocator()),
-      paused_(detail::PlumeAllocator()), pendingPaused_(detail::PlumeAllocator()) {
+      paused_(detail::PlumeAllocator()), pendingPaused_(detail::PlumeAllocator()),
+      ports_(detail::PlumeAllocator()), portSources_(detail::PlumeAllocator()),
+      spawnExternals_(detail::PlumeAllocator()), updateExternals_(detail::PlumeAllocator()),
+      spawnPortCalls_(detail::PlumeAllocator()), updatePortCalls_(detail::PlumeAllocator()),
+      portFailed_(detail::PlumeAllocator()) {
 }
 
 PlumeSystemBatch::~PlumeSystemBatch() noexcept {
     // 알림 처리기 안에서 묶음을 없애면 지금 도는 처리기와 대기열이 사라진다(8.17.6절 — 계약 위반).
     if (dispatching_) {
         platform::Fatal("Plume system batch was destroyed inside its completion notification");
+    }
+
+    // 남은 인스턴스의 포트 데이터를 해제한다(9.10.4절 — 실행 객체는 묶음보다 오래 산다).
+    for (UniquePtr<PlumeSystemInstance>& instance : instances_) {
+        ReleaseInstancePorts(*instance);
     }
 }
 
@@ -274,6 +286,11 @@ Result<void> PlumeSystemBatch::Initialize(const PlumeSystemSimSettings& settings
 
     if (auto scripts = InitializeSystemScripts(); !scripts) {
         return scripts;
+    }
+
+    // 포트 테이블·시스템 스크립트 결합(9.10.3·9.10.5절 — 시스템 프로그램을 읽은 뒤).
+    if (auto ports = InitializePorts(settings.ports); !ports) {
+        return ports;
     }
 
     const PlumeCompiledSystemData& data = *compiled_;
@@ -372,13 +389,11 @@ Result<void> PlumeSystemBatch::Initialize(const PlumeSystemSimSettings& settings
 
 Result<void> PlumeSystemBatch::InitializeSystemScripts() noexcept {
     const PlumeCompiledSystemData& data = *compiled_;
-    if (auto loaded = LoadSystemProgram(data.systemSpawn, data.instanceLayout, spawnProgram_);
-        !loaded) {
+    if (auto loaded = LoadSystemProgram(data, data.systemSpawn, spawnProgram_); !loaded) {
         return loaded;
     }
 
-    if (auto loaded = LoadSystemProgram(data.systemUpdate, data.instanceLayout, updateProgram_);
-        !loaded) {
+    if (auto loaded = LoadSystemProgram(data, data.systemUpdate, updateProgram_); !loaded) {
         return loaded;
     }
 
@@ -524,6 +539,11 @@ PlumeSystemBatch::AddInstance(const PlumeInstanceSimSettings& instanceSettings,
     instance.randomSeedOffset_ = instanceSettings.randomSeedOffset;
     if (auto users = InitializeUsers(instance); !users) {
         return InstanceResult::Failure(users.Error());
+    }
+
+    // User 포트 실행 객체·포트 데이터 블록·결합 칸(9.10.3절).
+    if (auto ports = PrepareInstancePorts(instance, instanceSettings.userPorts); !ports) {
+        return InstanceResult::Failure(ports.Error());
     }
 
     // 실행 중 이미터 고정 경계 자리(무효 — 8.19.4절). ReInit이 이미터를 새로 만들어도 남는다.
@@ -687,6 +707,11 @@ Result<void> PlumeSystemBatch::ResetInstanceCore(PlumeSystemInstance& instance,
     const bool bindReset = mode != PlumeResetMode::ResetSystem ||
                            instance.actual_ == PlumeExecutionState::Complete ||
                            instance.actual_ == PlumeExecutionState::Disabled;
+    // 결합 재설정은 포트 데이터를 먼저 해제한다(옛 이미터가 살아 있을 때, BuildEmitters가 실패해도
+    // 블록이 남지 않게 — 9.10.4절).
+    if (bindReset) {
+        ReleaseInstancePorts(instance);
+    }
     if (instance.actual_ == PlumeExecutionState::Disabled) {
         mode = PlumeResetMode::ReInit;
     }
@@ -752,6 +777,14 @@ Result<void> PlumeSystemBatch::ResetInstanceCore(PlumeSystemInstance& instance,
     instance.SetRequestedRaw(PlumeExecutionState::Active);
     if (hasActiveEmitters) {
         instance.SetActualExecutionState(PlumeExecutionState::Active);
+        // 포트 데이터는 상태를 Active로 둔 뒤, 생성 대기에 넣기 전에 초기화한다(UE
+        // SetActualExecutionState(Active) → InitDataInterfaces → AddInstance, 9.10.4절). 실패면
+        // 활성 뒤 완료로 끝낸다(재설정은 성공, 완료 알림도 간다 — UE Complete(true), PUD269).
+        if (bindReset && !InitInstancePorts(instance)) {
+            FinishInstance(instance, true);
+            return Result<void>::Success();
+        }
+
         SetInstanceState(instance, PlumeSystemInstanceState::PendingSpawn);
         (void)pending_.TryPushBack(&instance); // 위에서 자리를 잡았다
     } else {
@@ -806,6 +839,8 @@ void PlumeSystemBatch::RequestInstanceState(PlumeSystemInstance& instance,
 
     // 아직 알리지 않은 완료 알림도 빠진다(UE Cleanup은 그 프레임 완료 전에 인스턴스를 뺀다).
     CancelNotification(instance);
+    // UE Cleanup도 DI 인스턴스 데이터를 해제한다(9.10.4절).
+    ReleaseInstancePorts(instance);
     instance.actual_ = PlumeExecutionState::Disabled;
     instance.requested_ = PlumeExecutionState::Disabled;
     for (UniquePtr<PlumeEmitterInstance>& emitter : instance.emitters_) {
@@ -967,6 +1002,8 @@ Result<void> PlumeSystemBatch::RemoveInstance(PlumeSystemInstance* instance) noe
     (void)LeaveLists(*instance);
     // 지운 인스턴스는 알리지 않는다(UE 컴포넌트 소멸은 delegate를 먼저 푼다).
     CancelNotification(*instance);
+    // 포트 데이터는 소멸을 미뤄도 지금 해제한다(부르는 쪽이 제거 뒤 실행 객체를 놓는다 — 9.10.4절).
+    ReleaseInstancePorts(*instance);
     if (dispatching_ || frameDepth_ > 0 || instance->pinned_ > 0) {
         // 알림 중이면 지금 도는 delegate를 지우지 않게, TickFrame 도중이면 그 프레임이 쥔 포인터가
         // 남게, 전진·처리기가 붙잡고 있으면 그 끝까지 객체 소멸을 미룬다(8.20.3절).
@@ -982,7 +1019,9 @@ Result<void> PlumeSystemBatch::RemoveInstance(PlumeSystemInstance* instance) noe
 
 void PlumeSystemBatch::FinishInstance(PlumeSystemInstance& instance, bool external) noexcept {
     // UE Complete(external) — 8.17.6절(목록에서는 이미 뺐다): 실제·요청 상태 Complete(Disabled면
-    // 그대로), 이미터 강제 완료, 알림 표시가 켜져 있으면 끄고 대기열에 넣는다.
+    // 그대로), 포트 데이터 해제(UE Complete가 DestroyDataInterfaceInstanceData — 9.10.4절), 이미터
+    // 강제 완료, 알림 표시가 켜져 있으면 끄고 대기열에 넣는다.
+    ReleaseInstancePorts(instance);
     instance.SetActualExecutionState(PlumeExecutionState::Complete);
     instance.SetRequestedRaw(PlumeExecutionState::Complete);
     for (UniquePtr<PlumeEmitterInstance>& emitter : instance.emitters_) {
@@ -1188,6 +1227,18 @@ void PlumeSystemBatch::TickFrameBody(const PlumeBatchTickArgs& args) noexcept {
         }
     }
 
+    // 포트 앞 tick(9.10.6절 — 타일 다시 정하기 뒤 한 번, 매개변수 채우기 앞. 실패한 인스턴스는 이
+    // 프레임 시뮬레이션 전에 끝난다).
+    if (!TickPorts(args.deltaTime, false)) {
+        return;
+    }
+
+    // 앞 tick이 모든 인스턴스를 끝냈으면 맨 앞의 빈 묶음처럼 이 프레임을 건너뛴다(시스템 단계
+    // uniform은 첫 인스턴스 값으로 채우므로 빈 목록으로 진행할 수 없다. tick 수도 늘리지 않는다).
+    if (running_.IsEmpty() && pending_.IsEmpty()) {
+        return;
+    }
+
     const int32 existing = static_cast<int32>(running_.Size());
     const int32 spawnCount = static_cast<int32>(pending_.Size());
     for (PlumeSystemInstance* instance : pending_) {
@@ -1236,6 +1287,11 @@ void PlumeSystemBatch::TickFrameBody(const PlumeBatchTickArgs& args) noexcept {
 
     if (auto completed = CompleteInstances(); !completed) {
         Disable("could not remove completed instances", completed.Error());
+        return;
+    }
+
+    // 포트 뒤 tick(UE FinalizeTick — 완료 처리 뒤 아직 실행 중인 인스턴스만, 9.10.6절).
+    if (!TickPorts(args.deltaTime, true)) {
         return;
     }
 
@@ -1408,7 +1464,11 @@ Result<void> PlumeSystemBatch::Execute(const PlumeVmProgram& program, Span<const
                                        const PlumeParameterColumns& parameters, bool hasParameters,
                                        int32 inputOffset, int32 rowCount, uint32 run) noexcept {
     const PlumeVmDataSetBinding dataSets[] = {instances, parameters.Binding(inputOffset)};
+    // 포트 결합: 인스턴스별 함수 서술에 이 실행의 행 표를 둔다(첫 행 = inputOffset — 9.10.5절).
+    const bool spawn = run == PlumeSystemRunSpawn;
+    SetPortCallRows(spawn, inputOffset);
     PlumeVmExecuteArgs args;
+    args.externals = spawn ? spawnExternals_.View() : updateExternals_.View();
     args.rowCount = rowCount;
     args.uniforms = uniforms;
     args.dataSets = Span<const PlumeVmDataSetBinding>(

@@ -421,6 +421,36 @@ TEST(UiCore_DrawBufferDiscardsOnlyLaterPasses) {
     renderer.ReleaseTexture(target);
 }
 
+TEST(UiCore_DrawBufferClosesSurfacesWithoutAWindow) {
+    SystemAllocator allocator;
+    NullUiRenderer renderer(allocator);
+    UiDrawBuffer buffer(allocator);
+    const UiTextureId target = renderer.CreateRenderTarget(8, 8, UiTextureSampling::Image).Value();
+    DrawBatch content(allocator);
+    // 쌓인 pass가 없으면 대상을 더하지 않는다.
+    REQUIRE(buffer.AddSurfaces());
+    CHECK(buffer.Targets().IsEmpty());
+
+    // 앞뒤 대상은 자기 pass만 갖는다.
+    REQUIRE(buffer.AddRetainedPass(target, 8, 8, {}, content));
+    REQUIRE(buffer.AddOffscreen(target, 8, 8, {}, content));
+    REQUIRE(buffer.AddRetainedPass(target, 8, 8, {}, content));
+    REQUIRE(buffer.AddRetainedPass(target, 8, 8, {}, content));
+    REQUIRE(buffer.AddSurfaces());
+    CHECK(buffer.PendingPassCount() == 0);
+    REQUIRE(buffer.AddSurfaces());
+    REQUIRE(buffer.AddOffscreen(target, 8, 8, {}, content));
+    REQUIRE(buffer.Targets().Size() == 3);
+    const UiDrawTarget& surfaces = buffer.Targets()[1];
+    CHECK(!buffer.Targets()[0].IsSurfacesOnly() && !buffer.Targets()[2].IsSurfacesOnly());
+    CHECK(surfaces.IsSurfacesOnly());
+    CHECK(surfaces.window.IsNull() && surfaces.renderTarget.IsNull());
+    CHECK(surfaces.firstPass == 1 && surfaces.passCount == 2);
+    CHECK(buffer.Targets()[2].firstPass == 3 && buffer.Targets()[2].passCount == 0);
+    CHECK(renderer.DrawWindows(buffer));
+    renderer.ReleaseTexture(target);
+}
+
 TEST(UiCore_ScenePacketMovesAndDestroysOnce) {
     SystemAllocator allocator;
     scenePacketsDestroyed = 0;
@@ -732,4 +762,27 @@ TEST(UiCore_SurfaceRecorderBuildsBlurredMaskSurfaces) {
     CHECK(mask->managed == buffer.Passes()[0].target);
     CHECK(recorder.RenderTargetCount() == 2);
     CHECK(renderer.LiveTextures() == 2);
+}
+
+// 머티리얼 값 읽기의 계약이다(Docs/Design/UiToolkit 41.11절 12항).
+TEST(UiCore_MaterialValueRequests) {
+    SystemAllocator allocator;
+    NullUiRenderer renderer(allocator);
+    auto material = renderer.CreateMaterial({});
+    REQUIRE(material);
+    Array<LinearColor> values(allocator);
+    renderer.SetMaterialValue({}, ErrorCode::NotReady);
+    auto request = renderer.RequestMaterialValues(material.Value(), 2, 3);
+    REQUIRE(request);
+    CHECK(renderer.TakeMaterialValues(request.Value(), values).Error() == ErrorCode::NotReady);
+    CHECK(renderer.LiveMaterialValueRequests() == 1);
+    renderer.SetMaterialValue({-0.5f, 2.0f, 0.25f, 1.0f});
+    REQUIRE(renderer.TakeMaterialValues(request.Value(), values));
+    CHECK(values.Size() == 6 && (values[5] == LinearColor{-0.5f, 2.0f, 0.25f, 1.0f}));
+    CHECK(renderer.TakeMaterialValues(request.Value(), values).Error() == ErrorCode::NotFound);
+    auto cancelled = renderer.RequestMaterialValues(material.Value(), 1, 1);
+    REQUIRE(cancelled);
+    renderer.CancelMaterialValues(cancelled.Value());
+    CHECK(renderer.LiveMaterialValueRequests() == 0);
+    CHECK(renderer.Statistics().materialValueRequests == 2);
 }

@@ -6,6 +6,7 @@
 #include <Core/Containers/HashSet.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/FrameArena.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
@@ -39,6 +40,8 @@ struct RenderLightRead;
 struct TextureRenderInfo;
 
 class RenderSceneConnection;
+class MeshComponent;
+class SceneMesh;
 
 // 렌더 프리미티브 id다(월드 안 — 컴포넌트가 Render 상태로 갖는다).
 struct RenderPrimitiveId {
@@ -143,6 +146,10 @@ public:
     // 그대로 그리고, 새 인스턴스의 추가와 같은 packet에서 뺀다(Docs/Design/RocksStrata 49.5절).
     // 모르는 id는 무동작이다.
     void RemovePrimitive(RenderPrimitiveId primitive) noexcept;
+    // 런타임 머티리얼을 쓰는 프리미티브·지형이 있는가다. RemovePrimitive 뒤 새것을 기다리며 옛
+    // 모습을 그리는 동안에도 참이다. 머티리얼에 자기 lane 텍스처를 넣은 쪽은 거짓이 될 때까지 살아
+    // 있는 텍스처를 넣어 둔다. 연결이 없으면 거짓이다.
+    bool UsesRuntimeMaterial(RuntimeMaterialId material) const noexcept;
     // 변환 마커를 세운다(아직 추가 전이면 무동작 — 추가 때 최종 변환을 읽는다).
     void MarkTransformDirty(RenderPrimitiveId primitive) noexcept;
     // 다음 변환 갱신에서 이전 변환을 현재 변환으로 둔다(velocity 0 — Docs/Design/Renderer 53.4절).
@@ -374,6 +381,11 @@ private:
         RenderMeshKind kind = RenderMeshKind::Static;
         RenderMeshKey mesh{};
         bool meshUsed = false;
+        // 실행 중 만든 메시다(있으면 mesh 대신 이것의 사용자를 잡는다 —
+        // MeshComponent::RuntimeMesh).
+        SharedPtr<SceneMesh> sceneMesh;
+        // 실행 중 메시를 올리지 못한 까닭을 알렸다(매 프레임 다시 하므로 한 번만).
+        bool sceneMeshFailureReported = false;
         render::RenderMeshId meshId;
         // section 순 머티리얼과 렌더 id다(정해지면 채운다). 준비에 실패한 머티리얼은 사용자를
         // 쥔 채 id만 null이다(엔진 기본 머티리얼로 그린다) — 고쳐 저장하면 다시 그린다.
@@ -424,8 +436,8 @@ private:
         }
     };
 
-    // 편집 선택 표시 하나다. group은 외곽선 묶음(소유 Actor나 컴포넌트)이다. 번호는
-    // editorOutlines_가 준다.
+    // 편집 선택 표시 하나다. group은 외곽선 묶음(소유 Actor나 컴포넌트)이고 외곽선이 없는
+    // 컴포넌트(프리미티브가 아님)면 null이다. 번호는 editorOutlines_가 준다.
     struct EditorSelection {
         EditorSelectionMark mark = EditorSelectionMark::None;
         ObjectHandle group;
@@ -575,6 +587,15 @@ private:
     void CommitLights(bool accepted) noexcept;
     void ClearLights() noexcept;
     void PreparePrimitive(Primitive& primitive) noexcept;
+    // 실행 중 만든 메시(MeshComponent::RuntimeMesh)를 잡고 준비됐는지 본다.
+    bool PrepareRuntimeMesh(MeshComponent& component, const SharedPtr<SceneMesh>& mesh,
+                            Primitive& primitive) noexcept;
+    // component의 section 머티리얼을 잡고 모두 준비됐는지 본다. slots는 section마다의 머티리얼
+    // 슬롯이고 비어 있으면 section 번호가 슬롯이다.
+    bool PrepareSectionMaterials(MeshComponent& component, usize sections, Span<const uint32> slots,
+                                 Primitive& primitive) noexcept;
+    // 대신하려던 옛 인스턴스를 뺀다(그릴 메시가 없다).
+    void DropPredecessor(Primitive& primitive) noexcept;
     // World에 꽂은 접점을 모두 뗀다.
     void ClearWorldScenes(World& world) noexcept;
     // 로그에 적을 머티리얼 에셋이다(런타임 머티리얼이면 부모).

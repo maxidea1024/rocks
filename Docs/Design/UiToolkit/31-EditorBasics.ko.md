@@ -57,6 +57,7 @@
 - 고름: 하나(기본) 또는 여럿(`multiSelect` — Shift·Ctrl+누름이 더하기·빼기, 그냥 누름은 그것 하나만). `allowEmpty`는 여럿 고름에서 수정키로 마지막 하나를 뺄 때만 의미가 있다(UE CommitValue 499–535행 — 수정키 없이 누르면 다시 고른다).
 - 콜백: `OnValueChanged(value)`(고름이 바뀐 그냥 누름), `OnValuesChanged(values)`(고름 집합이 바뀔 때마다), `OnValueChecked(value, state)` — Rocks는 실제로 바뀐 값만 정확한 상태로 알린다(UE는 여럿 고름에서 고른 칸을 그냥 누르면 선택이 남는데도 Unchecked를 보낸다 — 557행, 개선).
 - 키보드(Rocks 개선 — UE는 체크 상자마다 초점): 컨트롤이 초점을 받고 ←·→가 하나 고름을 옮긴다(여럿 고름이면 초점 칸만 옮기고 Space가 토글, Shift·Ctrl+Space는 수정키 규칙). 접근성 역할 RadioGroup(하나)·Group(여럿), 칸은 RadioButton·CheckBox와 체크 상태.
+- 칸 글자 바꾸기(LZ18b3): `SetSegmentText(index, text)`는 칸을 다시 만들지 않고 글자만 바꾼다. 고름·초점은 그대로다. 범위 밖 번호, 빈 글자, 글자 없이 만든 칸은 `InvalidArgument`다.
 
 ### 31.6 UW4c4 ExpanderArrow·ExpandableArea
 

@@ -105,6 +105,7 @@ Result<void> CloneNodeLayout(const NodeLayout& source, NodeLayout& out) noexcept
     out.position = source.position;
     out.size = source.size;
     out.collapsed = source.collapsed;
+    out.bodyLive = source.bodyLive;
     out.showAdvanced = source.showAdvanced;
     out.bubbleVisible = source.bubbleVisible;
     return CloneText(source.bubble, out.bubble);

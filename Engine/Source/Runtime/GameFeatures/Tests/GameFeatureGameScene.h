@@ -242,7 +242,7 @@ public:
     GameInstanceConfig game;
     UniquePtr<GameInstanceClient> client;
     UniquePtr<Engine> engine;
-    test::config::ConfigFixture settings;
+    engine_assets_test::AssetConfigFixture settings;
 
 private:
     Function<void(World&)> onPopulate;

@@ -29,8 +29,9 @@ using detail::ValidateFieldList;
 
 // 클래스·struct가 받는 TypeFlags 비트다. 그 밖의 비트(클래스의 Atomic, struct의 Abstract·
 // WorldOnly 포함)는 InvalidArgument다.
-constexpr uint32 KnownStructFlags =
-    static_cast<uint32>(TypeFlags::Atomic) | static_cast<uint32>(TypeFlags::PropertyBag);
+constexpr uint32 KnownStructFlags = static_cast<uint32>(TypeFlags::Atomic) |
+                                    static_cast<uint32>(TypeFlags::PropertyBag) |
+                                    static_cast<uint32>(TypeFlags::Script);
 
 // struct 함수표에서 필드 ID의 valueNativeType(key면 keyNativeType)을 찾는다.
 const void* StructThunkType(const void* context, Guid fieldId, bool key) noexcept {

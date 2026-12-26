@@ -3,14 +3,17 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../EditorAudioLog.h"
+#include "SoundGraphMemberNameText.h"
 #include "SoundGraphMembersView.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Core/Optional.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphNodeElement.h>
 #include <GraphView/GraphSessionModel.h>
 #include <Localization/Loc.h>
 #include <SoundGraphTools/SoundGraphNodeRegistry.h>
@@ -46,38 +49,17 @@ constexpr TextLiteral ShowNodesToolTip =
     Loc("SoundGraphEditor.Members.ShowNodesToolTip",
         "Selects the nodes of this member and shows them in the graph.");
 
-constexpr TextLiteral EmptyNameText =
-    Loc("SoundGraphEditor.Members.EmptyName", "The name cannot be empty");
-constexpr TextLiteral LongNameText =
-    Loc("SoundGraphEditor.Members.LongName", "The name is too long");
-constexpr TextLiteral TakenNameText =
-    Loc("SoundGraphEditor.Members.TakenName", "Another member already uses this name");
-constexpr TextLiteral ReservedNameText = Loc("SoundGraphEditor.Members.ReservedName",
-                                             "This name is reserved for the audio channel pins");
 constexpr TextLiteral UnreadableNamesText =
     Loc("SoundGraphEditor.Members.UnreadableNames",
         "The names of this graph could not be read; see the log");
 
-// 노드가 이미 있는 자리에서 비키는 거리와 그 횟수다.
+// 새 노드와 이미 있는 노드 사이의 거리다.
+constexpr float SpotGap = 32.0f;
+// 아직 재지 않은 노드(새 노드 포함)의 크기로 보는 값이다.
+constexpr Vec2 UnmeasuredNodeSize{200, 80};
+// 보이는 자리가 꽉 찼을 때 한 번에 비키는 거리와 그 횟수다.
 constexpr float SpotStep = 32.0f;
 constexpr uint32 MaxSpotSteps = 64;
-
-Text NameRejectText(SoundGraphMemberNameReject reject) noexcept {
-    switch (reject) {
-    case SoundGraphMemberNameReject::Empty:
-        return Text(EmptyNameText);
-    case SoundGraphMemberNameReject::TooLong:
-        return Text(LongNameText);
-    case SoundGraphMemberNameReject::Taken:
-        return Text(TakenNameText);
-    case SoundGraphMemberNameReject::Reserved:
-        return Text(ReservedNameText);
-    case SoundGraphMemberNameReject::None:
-        break;
-    }
-
-    return Text();
-}
 
 bool IsUnused(Span<const SoundGraphMemberNode> nodes) noexcept {
     for (const SoundGraphMemberNode& node : nodes) {
@@ -98,6 +80,47 @@ bool HasNodeNear(const nodegraph::GraphLayout& graph, Vec2 point) noexcept {
     }
 
     return false;
+}
+
+// spot에 새 노드를 두면 겹치는(사이가 SpotGap보다 좁은) 노드의 아래 변이다. 없으면 빈 값이다.
+Optional<float> BlockedUntil(const GraphCanvas& canvas, const nodegraph::GraphLayout& graph,
+                             Vec2 spot) noexcept {
+    for (const nodegraph::NodeLayout& node : graph.nodes) {
+        const GraphNodeElement* element = canvas.FindNodeElement(node.node);
+        Vec2 size = element != nullptr ? element->Layout().size : Vec2{};
+        if (size.x <= 0.0f || size.y <= 0.0f) {
+            size = UnmeasuredNodeSize;
+        }
+
+        if (spot.x < node.position.x + size.x + SpotGap &&
+            node.position.x < spot.x + UnmeasuredNodeSize.x + SpotGap &&
+            spot.y < node.position.y + size.y + SpotGap &&
+            node.position.y < spot.y + UnmeasuredNodeSize.y + SpotGap) {
+            return node.position.y + size.y;
+        }
+    }
+
+    return {};
+}
+
+// start부터 아래로, 다음에는 오른쪽 열로 가며 노드와 겹치지 않는 자리를 찾는다. 새 노드가 end
+// 안에 들어가는 자리가 없으면 빈 값이다.
+Optional<Vec2> FreeSpot(const GraphCanvas& canvas, const nodegraph::GraphLayout& graph, Vec2 start,
+                        Vec2 end) noexcept {
+    for (float x = start.x; x + UnmeasuredNodeSize.x <= end.x;
+         x += UnmeasuredNodeSize.x + SpotGap) {
+        // 막는 노드의 아래로만 가므로 끝난다.
+        for (float y = start.y; y + UnmeasuredNodeSize.y <= end.y;) {
+            const Optional<float> bottom = BlockedUntil(canvas, graph, {x, y});
+            if (!bottom) {
+                return Vec2{x, y};
+            }
+
+            y = *bottom + SpotGap;
+        }
+    }
+
+    return {};
 }
 
 } // namespace
@@ -128,10 +151,18 @@ soundgraph::SoundGraphMemberSpot
 SoundGraphMembersView::CenterSpot(const nodegraph::GraphDocumentLayout& layout) const noexcept {
     soundgraph::SoundGraphMemberSpot spot{
         .graph = args_.canvas->Graph(), .position = ViewCenter(), .layout = nullptr, .pin = {}};
+    const Vec2 end = args_.canvas->View().PanelToGraph(args_.canvas->GetGeometry().size);
     for (const nodegraph::GraphLayout& graph : layout.graphs) {
-        for (uint32 step = 0;
-             graph.graph == spot.graph && step < MaxSpotSteps && HasNodeNear(graph, spot.position);
-             ++step) {
+        if (graph.graph != spot.graph) {
+            continue;
+        }
+
+        if (const Optional<Vec2> free = FreeSpot(*args_.canvas, graph, spot.position, end)) {
+            spot.position = *free;
+            break;
+        }
+
+        for (uint32 step = 0; step < MaxSpotSteps && HasNodeNear(graph, spot.position); ++step) {
             spot.position = {spot.position.x + SpotStep, spot.position.y + SpotStep};
         }
     }
@@ -192,7 +223,7 @@ bool SoundGraphMembersView::VerifyName(uint64 key, StringView text, Text& error)
         return true;
     }
 
-    error = NameRejectText(reject);
+    error = SoundGraphMemberNameRejectText(reject);
     return false;
 }
 

@@ -238,6 +238,8 @@ TEST(ShellTexturePreview_NeedsTextureCache) {
         view.lod = platform::PlatformMath::Infinity<float>();
         CHECK(textures.Draw(target.Value(), view).Error() == ErrorCode::InvalidArgument);
 
+        CHECK(textures.ShareTexture(id).Error() == ErrorCode::NotReady);
+
         // 건 것이 없으면 프레임을 보내지 않는다.
         textures.Cancel(target.Value());
         textures.Frame();
@@ -280,12 +282,19 @@ TEST(ShellTexturePreview_DrawsReadyTextureOnce) {
     ShellTexturePreview& textures = *bench.textures;
     CHECK(textures.IsReady());
     CHECK(textures.Draw(target, view).Error() == ErrorCode::NotReady);
+    CHECK(textures.ShareTexture(view.texture).Error() == ErrorCode::NotReady);
     CHECK(!textures.IsPending(target));
 
     REQUIRE(bench.assets.RunFrame());
     TextureRenderInfo info;
     REQUIRE(textures.Find(view.texture, info));
     CHECK(info.state == TextureRenderState::Ready && !info.refreshing);
+    // 이은 UI 텍스처는 캐시의 텍스처 그대로다.
+    auto shared = textures.ShareTexture(view.texture);
+    REQUIRE(shared);
+    CHECK(bench.renderer->HandleOf(shared.Value()) == info.handle);
+    textures.UnshareTexture(shared.Value());
+    CHECK(bench.renderer->HandleOf(shared.Value()).IsNull());
     REQUIRE(textures.Draw(target, view));
     view.desaturate = true;
     REQUIRE(textures.Draw(target, view));

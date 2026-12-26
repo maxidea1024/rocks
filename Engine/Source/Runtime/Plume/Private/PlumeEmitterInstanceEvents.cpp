@@ -371,7 +371,7 @@ Result<void> PlumeEmitterInstance::RunSpawnedHandlers(int32 eventSpawnStart,
         BindHandler(handler, particle, entry.row);
         const Span<uint32> uniforms = RefillHandlerUniforms(handler, entry.count, sources, slot);
         auto kept = Execute(
-            scripts_->HandlerProgram(handler), uniforms, bindings_.View(), entry.count,
+            PlumeEmitterFirstHandlerScript + handler, uniforms, bindings_.View(), entry.count,
             PlumeParticleEventRun(static_cast<uint32>(handler), static_cast<uint32>(entry.row)),
             options, scheduler);
         if (!kept) {
@@ -437,7 +437,7 @@ Result<void> PlumeEmitterInstance::RunEveryParticleHandlers(const PlumeScriptInp
             BindHandler(handler, particle, row);
             const Span<uint32> uniforms = RefillHandlerUniforms(handler, count, sources, slot);
             auto kept = Execute(
-                scripts_->HandlerProgram(handler), uniforms, bindings_.View(), count,
+                PlumeEmitterFirstHandlerScript + handler, uniforms, bindings_.View(), count,
                 PlumeParticleEventRun(static_cast<uint32>(handler), static_cast<uint32>(row)),
                 options, scheduler);
             if (persistentIds) {

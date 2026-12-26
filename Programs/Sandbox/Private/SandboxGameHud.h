@@ -120,6 +120,10 @@ public:
     // SetInputMode의 오류.
     Result<void> SetUiOnlyInput(bool uiOnly) noexcept;
 
+    // 첫 플레이어의 입력을 GameAndUi로 둔다: 커서가 보이고, UI와 월드 위젯이 받지 않은 입력만
+    // 게임에 간다(`--world-panel`). 오류: Show 전 NotReady, PlayerScreenUi의 오류.
+    Result<void> SetGameAndUiInput() noexcept;
+
     // 게임 viewport Application에 걸 UI 에셋 해석기다(Show 전에 부른다 — null이면 걸지 않는다.
     // Hide가 뗀다). resolver는 Hide까지 산다.
     void SetAssetResolver(ui::UiAssetResolver* resolver) noexcept {

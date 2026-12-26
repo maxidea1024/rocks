@@ -167,6 +167,9 @@ public:
     Result<void> CollectSoftReference(AssetId asset, StringView objectPath,
                                       TypeId expectedType) noexcept;
 
+    // 지금 위치에 쓴 null이 아닌 ClassRef 값을 hook에 알린다(플래그는 문맥이 채운다).
+    Result<void> NoteClassReference(TypeId type) noexcept;
+
     // 이 필드 처리의 작업량이다. 복원 1단계는 2단계 몫까지 두 배를 청구하고(건너뛰는 값은 2단계가
     // 읽지 않으므로 한 배), 2단계는 청구하지 않는다.
     virtual Result<void> Spend(uint64 work) noexcept = 0;

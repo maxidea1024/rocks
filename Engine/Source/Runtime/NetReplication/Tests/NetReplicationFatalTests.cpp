@@ -28,6 +28,7 @@ enum class Inner : uint8 {
     ReadMessage,
     ApplyPending,
     Clear,
+    RequestPlace,
     Destructor,
     Look, // 읽는 함수는 불러도 된다
 };
@@ -54,11 +55,13 @@ constexpr Probe Probes[] = {
     {"net-replication-message-in-read", Outer::ReadState, Inner::ReadMessage},
     {"net-replication-apply-in-read", Outer::ReadState, Inner::ApplyPending},
     {"net-replication-clear-in-read", Outer::ReadState, Inner::Clear},
+    {"net-replication-place-in-read", Outer::ReadState, Inner::RequestPlace},
     {"net-replication-destroy-in-read", Outer::ReadState, Inner::Destructor},
     {"net-replication-look-in-read", Outer::ReadState, Inner::Look},
     {"net-replication-apply-in-message", Outer::ReadMessage, Inner::ApplyPending},
     {"net-replication-look-in-message", Outer::ReadMessage, Inner::Look},
     {"net-replication-apply-in-apply", Outer::ApplyPending, Inner::ApplyPending},
+    {"net-replication-place-in-apply", Outer::ApplyPending, Inner::RequestPlace},
     {"net-replication-look-in-apply", Outer::ApplyPending, Inner::Look},
     {"net-replication-apply-in-clear", Outer::Clear, Inner::ApplyPending},
     {"net-replication-look-in-clear", Outer::Clear, Inner::Look},
@@ -90,10 +93,13 @@ struct Reentry {
             (void)replication.ReadMessage(packet.Body(), context);
             break;
         case Inner::ApplyPending:
-            (void)replication.ApplyPending(context);
+            (void)replication.ApplyPending(context, 0);
             break;
         case Inner::Clear:
             replication.Clear(context);
+            break;
+        case Inner::RequestPlace:
+            replication.RequestPlace(NetObjectId{});
             break;
         case Inner::Destructor:
             client.Reset();
@@ -187,7 +193,7 @@ void EnterTwice(const Probe& probe, int& result) noexcept {
         (void)Deliver(server, *reentry.client, connection.Value(), WholePacket);
         host.spawnError = ErrorCode::None;
         host.onCall = enter;
-        (void)reentry.client->replication.ApplyPending(reentry.client->context);
+        (void)reentry.client->replication.ApplyPending(reentry.client->context, 0);
         break;
     case Outer::Clear:
         host.onCall = enter;

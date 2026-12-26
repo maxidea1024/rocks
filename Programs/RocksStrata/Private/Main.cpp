@@ -100,9 +100,9 @@ constexpr int TextServiceFailed = 27;
 // 셸과 함께 적재하는 기능 모듈이다(Docs/Design/RocksStrata 22장 STD46 — 각 모듈이 Startup에서 셸
 // 확장을 등록한다). 셸 뒤·Freeze 앞에 적재한다(동적 폐포 모듈의 셰이더 타입 등록 자리).
 constexpr rocks::StringView StrataFeatureModules[] = {
-    "AssetBrowser",  "LevelEditor",   "Inspector",       "SettingsEditor",
-    "GraphView",     "TerrainEditor", "EditorMaterial",  "EditorMesh",
-    "EditorTexture", "EditorAudio",   "EditorThumbnails"};
+    "AssetBrowser",  "LevelEditor",   "Inspector",        "SettingsEditor",
+    "GraphView",     "TerrainEditor", "EditorMaterial",   "EditorMesh",
+    "EditorTexture", "EditorAudio",   "EditorThumbnails", "TranslationEditor"};
 
 // 에디터가 싣는 엔진 런타임 리플렉션 모듈이다(40.14절 7 — UE 에디터가 엔진 런타임 모듈을 시작
 // 때 싣는 것과 같다). 셸 뒤·기능 모듈 앞에 시작해 Freeze 전에 타입·설정 절·셰이더 타입이
@@ -568,6 +568,9 @@ StartStrataTextServices(rocks::Span<const rocks::StringView> arguments, bool una
     // 처음 값도 에디터 설정에서 읽는다(설정 시작 때 EditorFramework의 RegisterSettings가
     // RegionAndLanguageSettings를 등록했다 — 없으면 시작 실패).
     uiDesc.cultureSettingName = rocks::editor::EditorCultureSettingName;
+    uiDesc.formatCultureSettingName = rocks::editor::EditorFormatCultureSettingName;
+    // 에디터는 번역이 없는 지역의 표기도 쓴다(Localization 8.8절 — UE 에디터와 같다).
+    uiDesc.osFormats = rocks::OsFormatCultureUse::Any;
     uiDesc.useOsLanguages = !unattended;
     uiDesc.config = &config;
     // 코드 문구 등록부는 게임 문구 원문까지 있는 게임 미리보기 서비스가 채운다(Localization 7.3절).

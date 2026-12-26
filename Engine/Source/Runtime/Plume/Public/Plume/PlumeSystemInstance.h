@@ -7,6 +7,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Plume/PlumeBounds.h>
 #include <Plume/PlumeEmitterInstance.h>
@@ -14,11 +15,14 @@
 #include <Plume/PlumeExecutionState.h>
 #include <Plume/PlumeInstanceDataRow.h>
 #include <Plume/PlumeParameterStore.h>
+#include <Plume/PlumePortTickGroups.h>
 #include <Plume/PlumeResetMode.h>
 #include <Plume/PlumeSystemInstanceState.h>
+#include <PlumeVm/PlumeVmExternal.h>
 
 namespace rocks {
 
+class PlumePortRuntime;
 class PlumeSystemBatch;
 class PlumeSystemInstance;
 
@@ -45,6 +49,8 @@ using PlumeCompletionHandler = Delegate<void(PlumeSystemInstance& instance, bool
 class ROCKS_PLUME_API PlumeSystemInstance {
 public:
     PlumeSystemInstance() noexcept;
+
+    ~PlumeSystemInstance() noexcept;
 
     PlumeSystemInstance(const PlumeSystemInstance&) = delete;
     PlumeSystemInstance& operator=(const PlumeSystemInstance&) = delete;
@@ -141,6 +147,24 @@ public:
     // 끝마다 다시 정하고(완료·일시정지 인스턴스는 그대로), ReInit·AddInstance가 활성화 경계로
     // 둔다(8.19.4절).
     const PlumeBounds& LocalBounds() const noexcept;
+
+    // User 포트 실행 객체를 바꾼다(효과 컴포넌트 override — Docs/Design/Plume/09-DataPorts/
+    // 09.10-Pu8dPortRuntime.ko.md 9.10.3절). userPorts(User 근원 차례)는 복사한다. 포트 데이터가
+    // 있는 인스턴스는 다시 초기화한다: 실행·생성 대기면 ReInit 재설정(UE override 변경 — 끄는
+    // 중이면 요청이 Active로 돌아온다), 일시정지면 그 자리에서 포트만(해제 → 바꿈 → 초기화 → 다시
+    // 결합). 포트 데이터가 없는 인스턴스(Inactive·Complete·Disabled)는 바꾸기만 하고 활성하지
+    // 않는다.
+    //   const PlumePortRuntime* const ports[] = {overrideRuntime.Get()};
+    //   (void)instance->SetUserPorts(ports);
+    // 오류: 수·null InvalidArgument(바꾸지 않는다), 지운 인스턴스·꺼진 묶음 WrongContext, ReInit
+    // 재설정 오류(그 인스턴스는 완료된다). 할당하지 않는다(User 칸은 AddInstance가 잡았다). 포트
+    // 초기화·결합 실패는 오류가 아니라 Error 로그와 인스턴스 완료다(9.10.4절).
+    // 수명: 돌아온 뒤 옛 실행 객체를 놓아도 된다(해제는 초기화에 쓴 객체로 했다).
+    Result<void> SetUserPorts(Span<const PlumePortRuntime* const> userPorts) noexcept;
+
+    // 포트 tick 그룹 요구의 교집합이다(flag TickGroups 근원들 — first 최대, last 최소, 9.10.8절).
+    // 그런 근원이 없거나 포트 데이터가 없으면(Complete·Disabled) 제한 없음이다.
+    PlumePortTickGroups PortTickGroups() const noexcept;
 
     // User 저장소다(userRedirection 켬 — 설정 userParameters로 만든다). 매개변수를 더하거나 빼면
     // RefreshUserIndices를 부른다(값만 바꾸면 부르지 않아도 된다).
@@ -264,6 +288,18 @@ private:
     int32 pinned_ = 0;            // 전진이 붙잡은 깊이(지워도 소멸을 미룬다)
     bool handlerRunning_ = false; // 완료 처리기가 도는 중(그 동안 난 알림은 뒤로 미룬다)
     uint32 gatherStamp_ = 0;      // 마지막으로 모은 묶음 프레임 표지(0 = 모은 적 없음)
+    // 포트(Docs/Design/Plume/09-DataPorts/09.10-Pu8dPortRuntime.ko.md 9.10.3·9.10.4절): User 실행
+    // 객체, 포트 데이터를 초기화할 때 쓴 User 실행 객체(해제는 늘 이 기록으로), 근원마다 초기화됨,
+    // 인스턴스 데이터 블록(묶음 portBlockSize_ byte, 16 byte 정렬 — 인스턴스와 같이 산다), 포트
+    // 데이터가 있음, 시스템 생성·갱신 스크립트의 인스턴스별 결합(외부 함수 선언 차례 — 공유 결합
+    // 자리는 비어 있다).
+    Array<const PlumePortRuntime*> userPorts_;
+    Array<const PlumePortRuntime*> portInitUserPorts_;
+    Array<uint8> portLive_;
+    void* portBlock_ = nullptr;
+    bool portsReady_ = false;
+    Array<PlumeVmBoundExternal> spawnPortBindings_;
+    Array<PlumeVmBoundExternal> updatePortBindings_;
 };
 
 } // namespace rocks

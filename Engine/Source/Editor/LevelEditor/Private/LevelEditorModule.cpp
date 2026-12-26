@@ -122,7 +122,8 @@ MakeLevelViewportPanel(const PanelContext& context,
                                       .preferences = services.preferences,
                                       .keys = context.levelKeys,
                                       .settings = context.settings,
-                                      .assets = context.assets};
+                                      .assets = context.assets,
+                                      .kinds = context.kinds};
     auto panel = SharedPtr<LevelViewportPanel>::TryMake(context.allocator, context.allocator,
                                                         *context.levels, context.shaper, args);
     if (!panel) {

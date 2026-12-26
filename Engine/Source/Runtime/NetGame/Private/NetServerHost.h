@@ -69,6 +69,9 @@ public:
 
     // 세션 연결의 복제 연결 번호다. 없으면 0이다.
     uint32 ReplicationLinkOf(uint32 connectionId) const noexcept;
+    // 복제 연결 번호 - 1의 자리마다 세션 연결의 번호를 채운다. 없는 자리는 0이다. 오류:
+    // OutOfMemory.
+    Result<void> ListConnectionIds(Array<uint32>& ids) const noexcept;
 
 private:
     struct Entry {
@@ -86,6 +89,8 @@ private:
     void OnPlayerReady(NetSessionPlayer& player) noexcept override;
     void OnPlayerLeft(NetSessionPlayer& player) noexcept override;
     bool WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet) noexcept override;
+    NetFrameOutcome OnMessage(NetSessionPlayer& player,
+                              Span<const uint8> message) noexcept override;
     void OnMessageDelivered(NetSessionPlayer& player, uint32 sequence) noexcept override;
     void OnPacketFate(NetSessionPlayer& player, const NetPacketFate& fate) noexcept override;
 
@@ -117,6 +122,9 @@ private:
     NetTick tick_{1};
     // 통계에 이미 더한 값이다.
     NetTickStats recordedTicks_;
+    // 듣기 시작할 때 정하고 접속하는 쪽에 알린 것이다.
+    uint32 checksumInterval_ = 0;
+    bool recordGuards_ = false;
     bool listening_ = false;
 };
 

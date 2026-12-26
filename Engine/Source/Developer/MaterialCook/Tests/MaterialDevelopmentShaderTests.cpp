@@ -264,6 +264,14 @@ TEST(MaterialCook_DevelopmentRebuildLeavesOutBrokenBundles) {
                                              shader::ShaderTypeNameHash("ForwardOpaquePixel"),
                                              render::StaticMeshVertexInputName.hash, 0},
                     entry));
+    uint32 shaders = 0;
+    for (uint32 index = 0; index < view.EntryCount(); ++index) {
+        shaders += view.Entry(index).key.bundleId == bundles.goodId ? 1u : 0u;
+    }
+
+    REQUIRE(report.compiled.Size() == 1);
+    CHECK(report.compiled[0].bundleId == bundles.goodId);
+    CHECK(report.compiled[0].shaders == shaders);
 
     // 2. 같은 묶음은 byte가 같다.
     REQUIRE(project.Rebuild(DevelopmentFormatId, good.View(), report));
@@ -273,6 +281,9 @@ TEST(MaterialCook_DevelopmentRebuildLeavesOutBrokenBundles) {
     // 3. 깨진 묶음은 그것만 빠진다(좋은 묶음은 남아 byte가 그대로다).
     REQUIRE(project.Rebuild(DevelopmentFormatId, mixed.View(), report));
     CHECK(report.outcome == shader::ShaderReloadOutcome::Unchanged);
+    // byte가 그대로여도 수는 알린다.
+    REQUIRE(report.compiled.Size() == 1);
+    CHECK(report.compiled[0].shaders == shaders);
     REQUIRE(report.dropped.Size() == 1);
     CHECK(report.dropped[0].bundleId == bundles.brokenId);
     CHECK(report.dropped[0].reason == shader::ShaderBundleDropReason::JobFailed);
@@ -291,6 +302,7 @@ TEST(MaterialCook_DevelopmentRebuildLeavesOutBrokenBundles) {
     REQUIRE(report.dropped.Size() == 1);
     CHECK(report.dropped[0].bundleId == bundles.goodId);
     CHECK(report.dropped[0].reason == shader::ShaderBundleDropReason::NoShaders);
+    CHECK(report.compiled.IsEmpty());
     CHECK(report.failedJobs == 0);
     CHECK(!project.ContainsReadyBundle(DevelopmentFormatId, bundles.goodId));
     REQUIRE(project.Rebuild(DevelopmentFormatId, good.View(), report));
@@ -376,15 +388,17 @@ TEST(MaterialCook_DevelopmentProviderCompilesPublishedBundles) {
           render::MaterialBundleProvision::Ready);
     CHECK(provider.BundleProvision(DevelopmentFormatId, bundles.brokenId) ==
           render::MaterialBundleProvision::Failed);
-    const shader::DevelopmentMaterialFailuresCurrent failures = table.Failures();
-    CHECK(failures.revision == 1 && table.FailuresRevision() == 1);
-    REQUIRE(failures.failures && failures.failures->Items().Size() == 1);
+    const shader::DevelopmentMaterialResultsCurrent judged = table.Results();
+    CHECK(judged.revision == 1 && table.ResultsRevision() == 1);
+    REQUIRE(judged.results && judged.results->Failures().Size() == 1);
     const shader::DevelopmentMaterialFailure* broken =
-        failures.failures->Find(DevelopmentFormatId, bundles.brokenId);
+        judged.results->FindFailure(DevelopmentFormatId, bundles.brokenId);
     REQUIRE(broken != nullptr);
     CHECK(broken->reason == shader::ShaderBundleDropReason::JobFailed);
     CHECK(HasErrorAt(broken->diagnostics.View(), BrokenLine(bundles)));
-    CHECK(failures.failures->Find(DevelopmentFormatId, bundles.goodId) == nullptr);
+    CHECK(judged.results->FindFailure(DevelopmentFormatId, bundles.goodId) == nullptr);
+    CHECK(judged.results->ShaderCount(DevelopmentFormatId, bundles.goodId) > 0);
+    CHECK(judged.results->ShaderCount(DevelopmentFormatId, bundles.brokenId) == 0);
 
     // 실패한 묶음이 있으면 원문을 고칠 때마다 다시 만든다. 라이브러리에 없는 묶음이 읽는 파일인지는
     // 알 수 없다.
@@ -393,8 +407,8 @@ TEST(MaterialCook_DevelopmentProviderCompilesPublishedBundles) {
     // 통지 하나는 다시 읽기의 것이고, 그다음이 다시 만들기의 것이다.
     REQUIRE(
         provider.WaitForReload(notice.sequence + 1, MaterialRebuildWaitLimitMilliseconds, notice));
-    CHECK(table.FailuresRevision() == 2);
-    CHECK(table.Failures().failures->Find(DevelopmentFormatId, bundles.brokenId) != nullptr);
+    CHECK(table.ResultsRevision() == 2);
+    CHECK(table.Results().results->FindFailure(DevelopmentFormatId, bundles.brokenId) != nullptr);
 
     auto good = SharedPtr<shader::DevelopmentMaterialBundleSnapshot>::TryMake(allocator, allocator);
     REQUIRE(good);
@@ -409,10 +423,10 @@ TEST(MaterialCook_DevelopmentProviderCompilesPublishedBundles) {
     CHECK(provider.BundleProvision(DevelopmentFormatId, bundles.brokenId) ==
           render::MaterialBundleProvision::Unknown);
     // 고친 뒤의 다시 만들기는 빈 목록을 올린다. 공급자가 멈추면 목록을 놓는다.
-    CHECK(table.FailuresRevision() == 3);
-    CHECK(table.Failures().failures && table.Failures().failures->Items().IsEmpty());
+    CHECK(table.ResultsRevision() == 3);
+    CHECK(table.Results().results && table.Results().results->Failures().IsEmpty());
     provider.Shutdown();
-    CHECK(!table.Failures().failures);
+    CHECK(!table.Results().results);
     table.Reset();
 }
 #endif

@@ -243,6 +243,7 @@ bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
 void EditorViewportView::NotifySceneFrame() noexcept {
     // 받아들여진 프레임이 그린 바뀜까지를 그렸다고 적는다(거부된 프레임은 적지 않는다).
     redraw_.Drawn();
+    ++drawnSceneFrames_;
     sceneImage_ = true;
     // 이미지 PaintBox는 그대로라 창이 다시 제출하도록 타깃 내용이 바뀐 것을 알린다(41.18절).
     if (scenes_ != nullptr && !target_.IsNull()) {
@@ -874,6 +875,20 @@ void EditorViewportView::TrackPointer(const Optional<EditorViewportPointer>& poi
     }
 }
 
+Optional<IntVec2> EditorViewportView::PixelAt(Vec2 position) const noexcept {
+    const Result<Box2<float>> bounds = GetGeometry().WindowBounds();
+    if (!bounds) {
+        return Optional<IntVec2>();
+    }
+
+    const Vec2 local = position - bounds.Value().min;
+    const IntVec2 pixel(static_cast<int32>(math::Floor(local.x)),
+                        static_cast<int32>(math::Floor(local.y)));
+    const bool inside =
+        pixel.x >= 0 && pixel.y >= 0 && pixel.x < pixelSize_.x && pixel.y < pixelSize_.y;
+    return inside ? Optional<IntVec2>(pixel) : Optional<IntVec2>();
+}
+
 void EditorViewportView::LoseInteractionPress() noexcept {
     if (!interactionPress_) {
         return;
@@ -931,6 +946,13 @@ void EditorViewportView::EnsureTarget() noexcept {
     MarkChanged();
 }
 
+void EditorViewportView::SetKeepsDrawing(bool keeps) noexcept {
+    if (keepsDrawing_ != keeps) {
+        keepsDrawing_ = keeps;
+        UpdateTimer();
+    }
+}
+
 void EditorViewportView::MarkChanged() noexcept {
     redraw_.MarkChanged();
     InvalidatePaint();
@@ -947,7 +969,7 @@ void EditorViewportView::ReportTargetFailure(ErrorCode error, bool resize) noexc
 }
 
 void EditorViewportView::UpdateTimer() noexcept {
-    const bool wanted = realtime_ || navigation_.NeedsTick();
+    const bool wanted = realtime_ || keepsDrawing_ || navigation_.NeedsTick();
     if (!wanted) {
         timer_.Reset();
         return;
@@ -984,7 +1006,7 @@ void EditorViewportView::UpdateTimer() noexcept {
 
 void EditorViewportView::OnFrame(double delta) noexcept {
     const bool moved = navigation_.Tick(delta, ModifiersOf(user_));
-    if (moved || realtime_) {
+    if (moved || realtime_ || keepsDrawing_) {
         InvalidatePaint();
     }
 

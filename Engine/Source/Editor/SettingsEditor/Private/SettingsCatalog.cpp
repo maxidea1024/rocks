@@ -3,6 +3,7 @@
 #include "SettingsEditorLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/TextSort.h>
 #include <Meta/EditorMetadata.h>
 #include <Meta/TypeSchema.h>
 #include <Object/EditorDisplayText.h>
@@ -13,26 +14,20 @@ namespace {
 
 constexpr StringView CatalogGameBranch = "Game";
 
-// 두 절의 순서다: 컨테이너 → 범주 열쇠 → 표시 이름 원문(SourcePattern) → 섹션 이름(모두 byte 순 —
-// 언어마다 순서가 바뀌지 않는다).
-bool CatalogSectionBefore(const SettingsCatalogSection& left,
-                          const SettingsCatalogSection& right) noexcept {
-    if (left.container != right.container) {
-        return left.container < right.container;
+// 절의 순서다: 컨테이너 → 범주 열쇠 → 보이는 이름(화면 언어 순 — UE SSettingsEditor와 같다) → 섹션
+// 이름.
+Result<void> AppendCatalogSectionKey(const SettingsCatalogSection& section,
+                                     ShownTextKey& key) noexcept {
+    auto added = key.AppendNumber(static_cast<uint64>(section.container));
+    if (added) {
+        added = key.AppendIdentifier(section.category.View());
     }
 
-    if (const int category = StringView::CompareBytes(left.category.View(), right.category.View());
-        category != 0) {
-        return category < 0;
+    if (added) {
+        added = key.Append(section.displayName);
     }
 
-    if (const int name = StringView::CompareBytes(left.displayName.SourcePattern(),
-                                                  right.displayName.SourcePattern());
-        name != 0) {
-        return name < 0;
-    }
-
-    return StringView::CompareBytes(left.section, right.section) < 0;
+    return added ? key.AppendIdentifier(section.section) : Move(added);
 }
 
 // 설정 화면에 보일 필드(노출 Edit·DisplayOnly, Event 아님)가 하나라도 있는지다(세부 1 개정 20).
@@ -51,6 +46,28 @@ bool CatalogHasShownField(const TypeSchema& schema) noexcept {
 
 SettingsCatalog::SettingsCatalog(Allocator& allocator) noexcept
     : allocator_(allocator), sections_(allocator) {
+}
+
+SettingsContainer SettingsCatalog::ContainerOf(StringView branch) noexcept {
+    return branch == SettingsEditorBranch ? SettingsContainer::EditorPreferences
+                                          : SettingsContainer::ProjectSettings;
+}
+
+Result<SettingsContainer> SettingsCatalog::FindContainer(Allocator& allocator,
+                                                         const config::ConfigContext& config,
+                                                         TypeId type) noexcept {
+    Array<config::SettingsTypeInfo> infos(allocator);
+    if (auto listed = config.GetSettingsTypes(infos); !listed) {
+        return Result<SettingsContainer>::Failure(listed.Error());
+    }
+
+    for (const config::SettingsTypeInfo& info : infos) {
+        if (info.type == type) {
+            return Result<SettingsContainer>::Success(ContainerOf(info.branch));
+        }
+    }
+
+    return Result<SettingsContainer>::Failure(ErrorCode::NotFound);
 }
 
 StringView SettingsCatalog::DefaultCategory(StringView branch) noexcept {
@@ -81,13 +98,15 @@ Result<void> SettingsCatalog::Build(const config::ConfigContext& config, TypeReg
         listed = AddSection(infos[index], types, overrides);
     }
 
-    if (!listed) {
-        sections_.Clear();
-        return listed;
+    if (listed) {
+        listed = SortByShownText(sections_.View(), CurrentTextContext(), &AppendCatalogSectionKey);
     }
 
-    sections_.Sort(&CatalogSectionBefore);
-    return Result<void>::Success();
+    if (!listed) {
+        sections_.Clear();
+    }
+
+    return listed;
 }
 
 const SettingsCatalogSection* SettingsCatalog::Find(TypeId type) const noexcept {
@@ -106,9 +125,7 @@ Result<void> SettingsCatalog::AddSection(const config::SettingsTypeInfo& info, T
                                    .branch = info.branch,
                                    .section = info.section,
                                    .schema = info.schema,
-                                   .container = info.branch == SettingsEditorBranch
-                                                    ? SettingsContainer::EditorPreferences
-                                                    : SettingsContainer::ProjectSettings,
+                                   .container = ContainerOf(info.branch),
                                    .category = String(allocator_)};
     const SettingsSections::Entry* custom = overrides.Find(info.type);
     const bool customCategory = custom != nullptr && !custom->category.IsEmpty();

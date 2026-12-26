@@ -116,6 +116,14 @@ Result<void> UiDrawBuffer::AddTarget(UiDrawTarget target, const DrawBatch& batch
     }
 
     target.batch = &batch;
+    return CloseTarget(target);
+}
+
+Result<void> UiDrawBuffer::AddSurfaces() noexcept {
+    return PendingPassCount() == 0 ? Result<void>::Success() : CloseTarget(UiDrawTarget{});
+}
+
+Result<void> UiDrawBuffer::CloseTarget(UiDrawTarget target) noexcept {
     target.firstPass = closedPasses_;
     target.passCount = passes_.Size() - closedPasses_;
     if (auto added = targets_.TryPushBack(target); !added) {

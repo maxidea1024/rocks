@@ -1,7 +1,9 @@
+#include "NetFieldReports.h"
 #include "NetReplicationLog.h"
 #include "NetServerReferences.h"
 #include "NetStateWire.h"
 #include "NetSumReferences.h"
+#include "NetTrafficMeter.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Assert.h>
@@ -30,7 +32,8 @@ NetServerReplication::NetServerReplication(ObjectRegistry& registry,
     : registry_(&registry), access_(access), table_(&table),
       capture_(registry, access, schemas, store_), slots_(NetAllocator()), indexOf_(NetAllocator()),
       connections_(NetAllocator()), written_(NetAllocator()), touched_(NetAllocator()),
-      message_(NetAllocator()), sumScratch_(NetAllocator()), traffic_(NetAllocator()) {
+      switching_(NetAllocator()), message_(NetAllocator()), sumScratch_(NetAllocator()),
+      traffic_(NetAllocator()), allowedMissing_(NetAllocator()) {
 }
 
 NetServerReplication::~NetServerReplication() {
@@ -70,6 +73,25 @@ Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc&
         return Result<void>::Failure(sums.Error());
     }
 
+    auto meter = UniquePtr<NetTrafficMeter>::TryMake(NetAllocator());
+    if (!meter) {
+        return Result<void>::Failure(meter.Error());
+    }
+
+    if (auto ready = meter.Value()->TryInitialize(table_->Count()); !ready) {
+        return ready;
+    }
+
+    auto reports = UniquePtr<NetFieldReports>::TryMake(NetAllocator());
+    if (!reports) {
+        return Result<void>::Failure(reports.Error());
+    }
+
+    allowedMissing_.Clear();
+    if (auto copied = allowedMissing_.TryAppend(desc.allowedMissing); !copied) {
+        return copied;
+    }
+
     // 자리 0은 null이다.
     if (slots_.IsEmpty()) {
         if (auto pushed = slots_.TryPushBack(Slot(NetAllocator())); !pushed) {
@@ -83,6 +105,8 @@ Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc&
 
     references_ = Move(references.Value());
     sumReferences_ = Move(sums.Value());
+    meter_ = Move(meter.Value());
+    missingTargets_ = Move(reports.Value());
     maxObjects_ = desc.maxObjects;
     maxGroups_ = desc.maxGroups;
     checksumInterval_ = desc.checksumInterval;
@@ -171,6 +195,10 @@ Result<uint32> NetServerReplication::TakeSlot() noexcept {
         return Result<uint32>::Failure(grown.Error());
     }
 
+    if (auto grown = switching_.TryEnsureCapacity(next + 1); !grown) {
+        return Result<uint32>::Failure(grown.Error());
+    }
+
     if (auto pushed = slots_.TryPushBack(Slot(NetAllocator())); !pushed) {
         return Result<uint32>::Failure(pushed.Error());
     }
@@ -194,15 +222,23 @@ void NetServerReplication::ReleaseSlot(uint32 index) noexcept {
 
 // 부른 쪽이 parts의 자리를 잡아 두었다. 실패하면 아무것도 바뀌지 않는다.
 Result<void> NetServerReplication::TryAddPart(uint32 index, ObjectHandle object, uint32 serial,
-                                              const NetValueContext& context) noexcept {
-    auto added = capture_.Add(object, NetStateOrigin::Spawned, WithReferences(context));
+                                              TypeId as, const NetValueContext& context) noexcept {
+    auto added = capture_.Add(object, NetStateOrigin::Spawned, WithReferences(context), as);
     if (!added) {
         return Result<void>::Failure(added.Error());
     }
 
-    const uint32 schema = table_->Find(store_.Type(added.Value())->Type().Id());
+    const TypeId sent = store_.Type(added.Value())->Type().Id();
+    const uint32 schema = table_->Find(sent);
     auto done = schema == NetSchemaTable::NotFound ? Result<void>::Failure(ErrorCode::NotFound)
                                                    : Result<void>::Success();
+    TypeId actual{};
+    if (done && as != TypeId{}) {
+        const auto type = registry_->AcquireType(access_, object);
+        done = type ? Result<void>::Success() : Result<void>::Failure(type.Error());
+        actual = type && type.Value().Id() != sent ? type.Value().Id() : TypeId{};
+    }
+
     if (done && object.slot >= indexOf_.Size()) {
         done = indexOf_.TryResize((object.slot / IndexGrowth + 1) * IndexGrowth);
     }
@@ -214,7 +250,7 @@ Result<void> NetServerReplication::TryAddPart(uint32 index, ObjectHandle object,
 
     indexOf_[object.slot] = index;
     (void)slots_[index].parts.TryPushBack(
-        NetObjectPart{.object = object, .schema = schema, .serial = serial});
+        NetObjectPart{.object = object, .schema = schema, .serial = serial, .type = actual});
     capture_.MarkUsers(object); // 등록 전에 null로 담은 참조다
     return done;
 }
@@ -236,7 +272,7 @@ Result<void> NetServerReplication::TryAddBasePart(uint32 index, const NetBasePar
         return parts.TryPushBack(NetObjectPart{.schema = schema});
     }
 
-    if (auto added = TryAddPart(index, part.object, 0, context); !added) {
+    if (auto added = TryAddPart(index, part.object, 0, {}, context); !added) {
         return added;
     }
 
@@ -288,7 +324,7 @@ Result<NetObjectId> NetServerReplication::Register(const NetObjectDesc& desc,
     Slot& slot = slots_[index];
     auto done = slot.parts.TryReserve(desc.subobjects.Size() + 1);
     if (done) {
-        done = TryAddPart(index, desc.root, 0, context);
+        done = TryAddPart(index, desc.root, 0, {}, context);
     }
 
     for (usize number = 0; done && number < desc.subobjects.Size(); ++number) {
@@ -400,6 +436,7 @@ void NetServerReplication::StopReplication(NetObjectId id,
         return;
     }
 
+    bool restarted = false;
     for (NetObjectPart& part : slot->parts) {
         if (part.object.IsNull()) {
             continue;
@@ -407,7 +444,14 @@ void NetServerReplication::StopReplication(NetObjectId id,
 
         // 부분끼리의 참조는 남으므로 모두 담은 뒤에 번호를 거둔다. 앞에서 뺀 부분을 가리키던 필드는
         // 여기서 다시 읽는다.
-        part.last = capture_.Finish(part.object, revision, WithReferences(context));
+        NetFieldMask unread;
+        part.last = capture_.Finish(part.object, revision, WithReferences(context), &unread);
+        if (slot->options) {
+            for (InitialOnlyFields& entry : slot->options->initialOnly) {
+                restarted = (entry.object == part.object && TrySwitch(entry, unread)) || restarted;
+            }
+        }
+
         const uint32 newest = store_.Revision(part.last);
         slot->revision = newest > slot->revision ? newest : slot->revision;
     }
@@ -434,7 +478,7 @@ void NetServerReplication::StopReplication(NetObjectId id,
             continue;
         }
 
-        const Record& record = RecordOf(*connection, index);
+        Record& record = RecordOf(*connection, index);
         if (record.state == NetRecordState::Creating && !record.everSent) {
             SetPending(*connection, index, false);
             Forget(*connection, index);
@@ -442,6 +486,10 @@ void NetServerReplication::StopReplication(NetObjectId id,
             // 범위 밖의 값은 보내지 않는다.
             BeginDestroy(*connection, index, static_cast<uint8>(NetRecordEnd::Detached));
         } else if (record.state != NetRecordState::None) {
+            if (restarted && record.state != NetRecordState::Destroying) {
+                NextEpoch(record);
+            }
+
             Refresh(*connection, index);
         }
     }
@@ -494,7 +542,8 @@ void NetServerReplication::RetireStopped() noexcept {
 }
 
 Result<void> NetServerReplication::AddSubobject(NetObjectId id, ObjectHandle object,
-                                                const NetValueContext& context) noexcept {
+                                                const NetValueContext& context,
+                                                TypeId as) noexcept {
     RequireNotSending();
     DropLostObjects(revision_ + 1); // Register와 같다
     Slot* slot = SlotOf(id);
@@ -521,7 +570,7 @@ Result<void> NetServerReplication::AddSubobject(NetObjectId id, ObjectHandle obj
     }
 
     const uint32 index = id.Index();
-    if (auto added = TryAddPart(index, object, serial, context); !added) {
+    if (auto added = TryAddPart(index, object, serial, as, context); !added) {
         return added;
     }
 
@@ -610,6 +659,7 @@ void NetServerReplication::DropSubobject(uint32 index, usize number, uint32 revi
         }
     }
 
+    DropInitialOnly(slot, object);
     DropFieldGroups(index, schema);
     slot.structure = revision;
     Touch(index);
@@ -709,6 +759,25 @@ bool NetServerReplication::InScope(const Slot& slot, uint32 connection) const no
     return slot.state == SlotState::Live &&
            (slot.filter == NetObjectFilter::Always || slot.owner == connection) &&
            (slot.group.IsNull() || groups_.IsMember(slot.group, connection));
+}
+
+bool NetServerReplication::IsSeenWith(NetObjectId child, NetObjectId parent) const noexcept {
+    if (!IsRegistered(child) || !IsRegistered(parent)) {
+        return false;
+    }
+
+    const Slot& inner = slots_[child.Index()];
+    const Slot& outer = slots_[parent.Index()];
+    const bool everyone = outer.filter == NetObjectFilter::Always;
+    if (everyone && outer.group.IsNull()) {
+        return true;
+    }
+
+    const bool byOwner =
+        everyone || (inner.filter == NetObjectFilter::OwnerOnly && inner.owner == outer.owner);
+    const bool byGroup = outer.group.IsNull() || inner.group == outer.group;
+    // 범위에서 나간 자식이 남으면 부모도 남아야 한다.
+    return byOwner && byGroup && (outer.keepWhenOutOfScope || !inner.keepWhenOutOfScope);
 }
 
 void NetServerReplication::Rescope(uint32 connection, uint32 index, bool revealed) noexcept {
@@ -1060,6 +1129,12 @@ void NetServerReplication::Resend(uint32 connection, NetObjectId id) noexcept {
     }
 }
 
+Result<uint32> NetServerReplication::VerifyDirty(uint32 portion,
+                                                 const NetValueContext& context) noexcept {
+    RequireNotSending();
+    return capture_.VerifyDirty(portion, WithReferences(context));
+}
+
 void NetServerReplication::Touch(uint32 index) noexcept {
     Slot& slot = slots_[index];
     if (!slot.touched) {
@@ -1096,6 +1171,7 @@ Result<uint32> NetServerReplication::AddConnection(uint64 firstPacket) noexcept 
     }
 
     made.Value()->firstPacket = firstPacket;
+    made.Value()->serial = ++lastConnectionSerial_;
     connections_[number - 1] = Move(made.Value());
     for (uint32 index = 1; index < slots_.Size(); ++index) {
         if (InScope(slots_[index], number)) {

@@ -25,9 +25,10 @@ enum class FlowDirectionPreference : uint8 {
 };
 
 // 현재 culture의 배치 방향이다(UE FLayoutLocalization::GetLocalizedLayoutDirection). 프로세스에
-// 하나이고 기본은 LeftToRight다. culture를 바꾸는 쪽(현지화)이 RTL culture일 때
-// SetLocalizedLayoutDirection으로 알린다. 바꿔도 이미 배치한 Element를 다시 배치하지는 않는다 —
-// 바꾼 쪽이 창 배치를 무효화한다. UI 스레드에서만 부른다.
+// 하나이고 기본은 LeftToRight다. ui::Application이 배치 전마다 자기 문구 문맥의 화면 언어로
+// 알린다(SyncTextContext — 문맥 공급자가 없으면 건드리지 않는다). 다른 곳에서 부르면 다음 배치 때
+// 덮인다. 바꿔도 이미 배치한 Element를 다시 배치하지는 않는다 — 바꾼 쪽이 창 배치를 무효화한다. UI
+// 스레드에서만 부른다.
 ROCKS_UICORE_API FlowDirection GetLocalizedLayoutDirection() noexcept;
 ROCKS_UICORE_API void SetLocalizedLayoutDirection(FlowDirection direction) noexcept;
 

@@ -18,7 +18,7 @@
 // 그려 CPU의 적분에 가까워지는지 보고, 크기가 0인 광원은 끈 화면과 byte까지 같은지 본다.
 namespace sandbox {
 
-inline constexpr rocks::render::RenderSceneId RayShadowSceneId{80, 1, 0};
+inline constexpr rocks::render::RenderSceneId RayShadowSceneId{85, 1, 0};
 inline constexpr rocks::IntVec2 RayShadowSceneSize{160, 120};
 inline constexpr rocks::uint32 RayShadowSceneObjects = 4;
 // 광원 일곱이다: 크기가 0인 방향광·점·스폿, 크기가 있는 방향광·점·스폿·사각.

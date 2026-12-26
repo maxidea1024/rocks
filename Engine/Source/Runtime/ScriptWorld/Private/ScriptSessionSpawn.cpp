@@ -218,6 +218,7 @@ Result<void> InstallSpawnSupport(ScriptRuntime& runtime, ScriptSession& session)
     desc.context = &session;
     desc.bind = &BindSpawnActor;
     desc.call = &CallSpawnActor;
+    desc.access = ScriptAccess::World;
     if (auto defined = runtime.DefineHostFunction(desc); !defined) {
         return defined;
     }
@@ -229,6 +230,7 @@ Result<void> InstallSpawnSupport(ScriptRuntime& runtime, ScriptSession& session)
     component.context = &session;
     component.bind = &BindAddComponent;
     component.call = &CallAddComponent;
+    component.access = ScriptAccess::World;
     return runtime.DefineHostFunction(component);
 }
 

@@ -4,6 +4,8 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 183 | 2026-12-26 | 6.14절 11항 추가: `.vdb` 원본에서 화면 픽셀까지 보는 SVT 장면 자체 시험(MS12d) 설계. 181·182는 렌더 브랜치의 specular profile과 색 투과 몫 |
+| 180 | 2026-12-26 | 6.9절 "입자 공급 함수": 공급 헤더를 렌더러의 것 하나로 합치고 컴파일 시험을 렌더러의 실제 pass와 정점 입력 넷으로 옮김(Renderer FU13 후속). 16절 MRD20 반영. 원본 필드 `MaterialTraitsDesc::usesDistortion` 삭제(개정 172의 후속 — 파생 값 `MaterialShaderTraits::usesDistortion`은 그대로). 5.6.1절 "오류 모으기": 한 핀의 오류가 다른 핀의 오류를 가리지 않는다. 178·179는 Renderer와 Terrain 몫 |
 | 178 | 2026-12-23 | 6장: 맞춤 UV로 넘기는 채널 수는 픽셀 결과에서 닿는 TexCoord만 세어 정한다. 내리는 동안 읽은 것을 모두 세면 `BreakAttributes`가 모든 출력을 내리므로 쓰지 않는 UV까지 여덟 채널을 보간했다. 번역 너겟 값 6. 렌더러의 171과 번호가 겹쳐 178로 옮겼다. |
 | 181 | 2026-12-26 | specular profile(LayeredSurface 12.3절 LS5c): `SpecularProfile` 에셋, `MaterialBase::specularProfiles`, 인스턴스 override, IR `SpecularProfile`. `MPQ-SpecularProfile` 해소. 개정 178–180은 다른 세션이 쓰고 LS3은 182로 옮겼다 |
 | 182 | 2026-12-26 | 블렌드 모드 `TranslucentColoredTransmittance`와 `SurfaceUnlit`의 `TransmittanceColor`를 그린다(LayeredSurface 10장 LS3). 전제 `MPQ-ColoredTransmittance`를 지우고, 반투명 slab도 closure를 낸다. traits에 `composesTransmittance`(판 21)를 더했다 |

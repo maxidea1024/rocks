@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <Localization/CultureTag.h>
 
 // 언어별 에셋 판의 실행 중 해석 표다(Docs/Design/Localization 6.5절 "LZ5d3 구현 규칙"). 쿠킹
 // 매니페스트의 짝 테이블(원본, 언어, 판)과 요청 언어로 원본 AssetId → 판 AssetId 표 한 벌을 짓는다.
@@ -22,7 +23,16 @@
 // (AssetManager는 소유 스레드에서만 짓고 로더가 같은 스레드에서 읽는다 — LZ5d3b).
 namespace rocks {
 
-class CultureTag;
+// 에셋 타입 하나가 따로 쓰는 언어다(Docs/Design/Localization 6.5절 "LZ11 구현 규칙" — 에셋 그룹의
+// 언어. 화면은 한국어, 음성은 영어인 게임). 타입은 원본 에셋의 대표 타입과 정확히 같은 것만
+// 맞는다(파생 타입은 아니다 — UE 에셋 그룹과 같다).
+//
+// 사용 예:
+//   const AssetTypeCulture voices[] = {{TypeIdOf<SoundWave>(), english}};
+struct AssetTypeCulture {
+    TypeId type{};
+    CultureTag culture;
+};
 
 // 원본 하나의 판이다.
 struct LocalizedAssetRedirect {
@@ -56,6 +66,22 @@ public:
     // 할당 실패.
     Result<void> Build(Span<const CookedManifestLocalizedVariant> pairs,
                        const CultureTag& requested) noexcept;
+
+    // Build(pairs, requested)와 같되 typeCultures에 있는 타입의 원본은 그 언어로 판을 고른다. 그
+    // 언어의 판이 없으면 원본이다(requested의 판으로 가지 않는다 — 영어 음성을 골랐는데 한국어
+    // 음성이 나오지 않게). pseudo 언어인 타입은 원본이다. entries는 원본의 타입을 찾는 매니페스트
+    // 항목이다(AssetId 엄격 오름차순 — CookedManifest::entries). 뷰는 모두 이 호출 동안만 빌린다.
+    //
+    // 예(화면 ko, 음성 en):
+    //   const AssetTypeCulture voices[] = {{TypeIdOf<SoundWave>(), english}};
+    //   auto built = redirects.Build(pairs, korean, voices, manifest.entries.View());
+    //
+    // 오류(실패하면 앞 내용 그대로다): 위 Build의 오류(typeCultures의 언어도 requested와 같은
+    // 검사를 받는다), 같은 타입이 두 번 InvalidArgument, typeCultures가 있는데 짝의 원본이
+    // entries에 없음 CorruptData.
+    Result<void> Build(Span<const CookedManifestLocalizedVariant> pairs,
+                       const CultureTag& requested, Span<const AssetTypeCulture> typeCultures,
+                       Span<const CookedManifestEntry> entries) noexcept;
 
     // 빈 표로 만든다(모든 원본을 그대로 쓴다).
     void Clear() noexcept;

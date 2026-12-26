@@ -214,6 +214,16 @@ Result<void> SyncField(const MaterialCookGatherContext& context, ObjectHandle ow
 
 } // namespace
 
+Result<void> CollectMaterialReferenceTables(const MaterialCookSources& sources,
+                                            MaterialReferenceTables& out) noexcept {
+    out.textures.Clear();
+    out.collections.Clear();
+    out.subsurfaceProfiles.Clear();
+    out.sparseVolumeTextures.Clear();
+    out.toonProfiles.Clear();
+    return HandlesOf(sources, out);
+}
+
 Result<void>
 AddMaterialVariantReferences(Span<const material::MaterialLayerOverride> layers,
                              Span<const material::MaterialStaticLayerWeight> layerWeights,

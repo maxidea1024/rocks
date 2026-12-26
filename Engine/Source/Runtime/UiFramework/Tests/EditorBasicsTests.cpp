@@ -405,6 +405,31 @@ TEST(UiFramework_SegmentedControlSingleSelection) {
     CHECK(*control.Value()->Value() == SegmentB);
 }
 
+// 칸의 글자를 바꾸면 고름은 그대로고 칸 폭이 새 글자를 따른다. 글자 없는 칸은 바꾸지 못한다.
+TEST(UiFramework_SegmentedControlChangesSegmentText) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto control =
+        SharedPtr<SegmentedControl>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(bench.shaper && control);
+    const SegmentOption options[] = {{.value = SegmentA, .text = Text::FromValue("A")},
+                                     {.value = SegmentB, .icon = icons::Search}};
+    const uint64 initial[] = {SegmentB};
+    REQUIRE(control.Value()->Initialize(
+        {.options = options, .initial = initial, .fontSize = TestFontSize}));
+    REQUIRE(bench.Make(control.Value()));
+    const float narrow = control.Value()->GetDesiredSize().x;
+    REQUIRE(control.Value()->SetSegmentText(0, Text::FromValue("A much longer name")));
+    REQUIRE(bench.Frame());
+    CHECK(control.Value()->GetDesiredSize().x > narrow);
+    CHECK(*control.Value()->Value() == SegmentB);
+    CHECK(control.Value()->SetSegmentText(0, Text()).Error() == ErrorCode::InvalidArgument);
+    CHECK(control.Value()->SetSegmentText(1, Text::FromValue("B")).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(control.Value()->SetSegmentText(2, Text::FromValue("C")).Error() ==
+          ErrorCode::InvalidArgument);
+}
+
 // 칸 폭은 가장 넓은 칸(글자 + 좌우 여백 8)이고 모든 칸이 같다(UE SUniformGridPanel) — 좁은 칸의
 // 글자가 옆 칸으로 넘치지 않는다.
 TEST(UiFramework_SegmentedControlCellsFitWidestLabel) {

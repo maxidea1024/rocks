@@ -141,6 +141,8 @@ const char* ObserverText(ActorNoticeKind kind) noexcept {
         return "subobject added";
     case ActorNoticeKind::SubobjectRemoved:
         return "subobject removed";
+    case ActorNoticeKind::ComponentReplicationChanged:
+        return "component replication";
     }
 
     return "?";

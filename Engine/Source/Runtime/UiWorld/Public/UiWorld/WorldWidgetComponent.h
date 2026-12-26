@@ -3,14 +3,20 @@
 #include <Base/Compiler.h>
 #include <Object/ClassRef.h>
 #include <Object/SoftObjectRef.h>
+#include <RenderData/RenderMaterialDesc.h>
 #include <UiFramework/Application/Application.h>
 #include <UiWidget/Core/UserWidget.h>
 #include <UiWidget/Core/WidgetAsset.h>
+#include <UiWorld/WidgetBlendMode.h>
 #include <UiWorld/WidgetGeometryMode.h>
 #include <UiWorld/WidgetSpace.h>
 #include <UiWorld/WidgetTimingPolicy.h>
 #include <UiWorld/WorldWidgetPlayerView.h>
 #include <WorldIntegration/Components/MeshComponent.h>
+
+namespace rocks {
+class RuntimeMaterialStore;
+}
 
 namespace rocks::ui {
 
@@ -35,7 +41,13 @@ namespace rocks::ui {
 // WorldWidgetSubsystem이 막지 않고 하며, 그동안 GetWidget은 null이다.
 //
 // 그리기: World의 WorldWidgetSubsystem이 등록된 컴포넌트를 모아 그리고 화면에 놓는다(다시 그리는
-// 조건은 그 헤더). 입력은 호출자가 전달한 플레이어의 레이를 사용한다. GPU 장치를 소유하지 않는다.
+// 조건은 그 헤더). 월드 공간이면 그린 그림을 입힌 면이 장면 메시로 들어간다(53.11.7절 UH6e3).
+// 입력은 호출자가 전달한 플레이어의 레이를 사용한다. GPU 장치를 소유하지 않는다.
+//
+// 머티리얼: 슬롯은 0번 하나다. SetMaterial(0, …)로 바꾸면 그 머티리얼이 그림과 색을 파라미터로
+// 받는다. 이름은 WidgetTexture(알파를 미리 곱한 그림), TintColorAndOpacity, OpacityFromTexture다.
+// 그 이름이 없는 머티리얼에서는 경고 없이 빠진다.
+// 바꾸지 않으면 BlendMode와 TwoSided로 엔진 머티리얼을 고른다.
 // 스레드: World의 게임 lane 전용이다.
 ROCKS_CLASS(DisplayName = "World Widget", Category = "User Interface")
 class ROCKS_UIWORLD_API WorldWidgetComponent final : public MeshComponent {
@@ -80,6 +92,26 @@ public:
     void SetScreenSpace(bool enabled, uint32 playerId = 0) noexcept;
     bool IsScreenSpace() const noexcept;
     uint32 PlayerId() const noexcept;
+
+    // 면을 장면에 섞는 방법이다(UE SetBlendMode). 슬롯 0에 머티리얼을 걸었으면 그 머티리얼의 것을
+    // 따른다.
+    void SetBlendMode(WidgetBlendMode mode) noexcept;
+    WidgetBlendMode BlendMode() const noexcept;
+    // 켜면 뒷면도 그린다(좌우가 뒤집혀 보인다). 슬롯 0에 머티리얼을 걸었으면 그 머티리얼의 것을
+    // 따른다.
+    void SetTwoSided(bool twoSided) noexcept;
+    bool IsTwoSided() const noexcept;
+    // 위젯 뒤에 깔리는 색이다(UE SetBackgroundColor). Opaque면 불투명하게 깔고, Masked면 깔지
+    // 않는다. 간격이나 수동 다시 그리기와 상관없이 다음 그리기에 보인다. 오류: 유한하지 않은 값.
+    Result<void> SetBackgroundColor(const LinearColor& color) noexcept;
+    LinearColor BackgroundColor() const noexcept;
+    // 그림에 곱하는 색과 불투명도다(UE SetTintColorAndOpacity). 오류: 유한하지 않은 값.
+    Result<void> SetTintColorAndOpacity(const LinearColor& color) noexcept;
+    LinearColor TintColorAndOpacity() const noexcept;
+    // 그림의 불투명도를 얼마나 쓰는지다: 1이면 그대로, 0이면 면 전체가 불투명하다(UE
+    // SetOpacityFromTexture). 0–1로 자른다. 오류: 유한하지 않은 값.
+    Result<void> SetOpacityFromTexture(float amount) noexcept;
+    float OpacityFromTexture() const noexcept;
 
     // 켜면 게임 화면의 마우스·터치·키보드를 직접 받는다(UE ReceiveHardwareInput — 53.11.6절).
     // 앞면만 받고, 화면 UI와 장면 물체에 가리면 받지 않는다.
@@ -135,8 +167,38 @@ public:
                                  const SharedPtr<AnchorCanvas>& layer) noexcept;
     // 화면에서 뗀다. 놓이지 않았으면 아무것도 하지 않는다.
     void RemoveFromScreen() noexcept;
-    // 평면의 좌상·우상·좌하 순서다. 역변환 hit와 같은 피벗·크기·WorldMatrix를 쓴다.
-    void PlaneCorners(Vec3d& topLeft, Vec3d& topRight, Vec3d& bottomLeft) const noexcept;
+    // --- 장면에 보이는 면(WorldWidgetSubsystem이 부른다) ---
+
+    // 보관 타깃을 지울 색이다(알파를 미리 곱한 값 — 섞는 방법과 배경색이 정한다).
+    LinearColor SurfaceClearColor() const noexcept;
+    // 그린 보관 타깃을 면에 입혀 장면에 보인다. 이미 보이면 텍스처와 색만 바꾼다. 화면 공간이거나
+    // 크기가 0이면 장면에 넣지 않는다. 면의 크기는 extent다(다시 그리기 전에 그리기 크기를 바꿔도
+    // 앞 그림이 늘어나지 않는다 — UE와 같다). 타깃은 HideSurface나 다음 ShowSurface까지 살아 있어야
+    // 한다.
+    // 오류: null 텍스처(InvalidArgument), 할당 실패(면은 장면에서 빠진다).
+    Result<void> ShowSurface(render::RenderTextureRef texture,
+                             const render::RenderTextureExtent& extent) noexcept;
+    // 면을 장면에서 빼고 텍스처를 놓는다. 보이지 않았으면 아무것도 하지 않는다.
+    void HideSurface() noexcept;
+    // 장면이 더 그리지 않는 옛 머티리얼에서 타깃을 뺀다(매 프레임).
+    void ReleaseReplacedMaterials() noexcept;
+    // 지금 보이는 타깃이다(없으면 null).
+    render::RenderTextureRef SurfaceTexture() const noexcept;
+    // 면이 장면에 있는지다. 숨겼거나 장면 상태를 만들지 못했으면 거짓이다.
+    bool IsSurfaceShown() const noexcept;
+
+    // 슬롯 0에 런타임 머티리얼을 건 것이 없으면 이 컴포넌트가 만든 것이다. 여러 컴포넌트에 같은
+    // 런타임 머티리얼을 걸면 마지막에 그린 위젯이 모두에 보인다.
+    SceneMaterialRef RenderMaterial(uint32 slot) const noexcept override;
+    // 슬롯 0은 이 컴포넌트가 그리는 런타임 머티리얼이다(저장되는 override는 source가 있을 때만
+    // 바뀐다). 섞는 방법·양면·슬롯의 머티리얼을 바꾸거나 등록을 해제하면 새로 만들어지므로, 넣은
+    // 값은 다시 넣는다(UE와 같다).
+    Result<RuntimeMaterialId> CreateRuntimeMaterial(int32 index,
+                                                    AssetId source = {}) noexcept override;
+    SharedPtr<SceneMesh> RuntimeMesh() const noexcept override;
+    usize NumMaterials() const noexcept override {
+        return 1;
+    }
 
     StringView DefaultCollisionProfileName() const noexcept override {
         return "UI";
@@ -150,9 +212,14 @@ public:
     void OnDestroy(EndPlayReason reason) noexcept override;
 
 protected:
+    // 섞는 방법과 양면이 고르는 엔진 머티리얼이다.
+    AssetId MeshSlotMaterial(uint32 slot) const noexcept override;
     Result<void> OnRegister() noexcept override;
     void OnUnregister() noexcept override;
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
+    bool WantsSystemState(SystemStateKind kind) const noexcept override;
+    Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
+    void DestroySystemState(SystemStateKind kind) noexcept override;
     // 편집한 크기·모양·공간·플레이어를 그림, 충돌과 화면 층에 맞춘다.
     void ApplyEditEffects(uint16 effects) noexcept override;
 
@@ -161,24 +228,50 @@ protected:
 #endif
 
 private:
+    // World의 런타임 머티리얼 저장소다(렌더 장면이 없으면 null).
+    RuntimeMaterialStore* SurfaceMaterialStore() const noexcept;
+    // 슬롯 0을 그릴 런타임 머티리얼이다. 건 것이 없으면 제 것을 (필요하면 새로) 만든다. 오류: 렌더
+    // 장면이 없으면 NotReady, 할당 실패.
+    Result<RuntimeMaterialId> EnsureSurfaceMaterial() noexcept;
+    // 제 런타임 머티리얼의 사용자를 놓는다(없으면 무동작).
+    void ReleaseSurfaceMaterial() noexcept;
+    // 머티리얼 파라미터 이름을 발급받는다(처음 한 번). 오류: 할당 실패.
+    Result<void> InternSurfaceNames() noexcept;
+    // 지금 보이는 면이 모양과 머티리얼에 맞는지다.
+    bool IsSurfaceCurrent() const noexcept;
+    // 그림과 색을 머티리얼에 넣는다. 오류: 할당 실패.
+    Result<void> ApplySurfaceMaterial() noexcept;
+    // 색 필드의 Apply다. 보이는 머티리얼에 넣는다(실패는 Warning).
+    void ApplySurfaceColors() noexcept;
     // 위젯이 없으면 widgetAsset_을 준비하거나 widgetClass_로 만든다. 둘 다 없으면 아무것도 하지
     // 않는다.
     Result<void> CreateConfiguredWidget() noexcept;
     Result<void> CreateWidgetFromClass() noexcept;
-    // 위젯이 바뀐 것을 WorldWidgetSubsystem에 알린다.
+    // 앞 위젯의 그림을 장면에서 빼고, 위젯이 바뀐 것을 WorldWidgetSubsystem에 알린다.
     void NotifyWidgetChanged() noexcept;
     // widget의 트리에 글꼴 서비스가 없으면 게임 화면의 것(GameViewportUiSubsystem::TextShaper)을
     // 준다. 그것도 없으면 그대로 둔다(글자가 있는 위젯은 그리기가 NotReady로 실패한다).
     Result<void> ProvideTextShaper(ObjectRegistry& objects, UserWidget& widget) noexcept;
     // 지금 크기를 바꾸고, 바뀌었으면 충돌과 bounds를 맞춘다.
     void ApplyDrawSize(Vec2 size) noexcept;
-    void RefreshShape() noexcept;
+    // 크기나 모양이 바뀌었다: bounds와 충돌 상자, 면을 맞춘다. 면은 보이는 타깃의 크기를 따르므로
+    // 그리기 크기만 바뀌었으면(reshaped가 거짓) 다시 그릴 때까지 그대로다.
+    void RefreshShape(bool reshaped) noexcept;
+    // RefreshShape에서 충돌을 뺀 것이다(편집 효과는 기반이 body를 다시 만든다).
+    void RefreshSurfaceShape(bool reshaped) noexcept;
+    // material에 넣어 둔 타깃을 빼고 사용자를 놓는다. 같은 머티리얼을 쓰는 다른 위젯이 넣은 것은
+    // 두고 간다.
+    void LeaveMaterial(RuntimeMaterialStore& store, RuntimeMaterialId material) noexcept;
+    // shownMaterial_과 replacedMaterials_를 모두 떠난다(LeaveMaterial).
+    void ReleaseShownTexture() noexcept;
+    // 장면이 그리는 옛 머티리얼에 지금 타깃을 넣고, 더 그리지 않는 것은 타깃을 빼고 놓는다.
+    void UpdateReplacedMaterials() noexcept;
     // 면의 로컬 y 너비다(원통이면 현의 길이 — UE ComputeComponentWidth).
     double PlaneWidth() const noexcept;
     Result<Vec2> CylinderRayToLocal(const Vec3d& at, const Vec3d& ray,
                                     double* distance) const noexcept;
     Result<void> EnsureRoot() noexcept;
-    // 지금 공간에 맞게 화면 층에서 떼고 창 root를 다시 정한다.
+    // 지금 공간에 맞게 화면 층에서 떼고 창 root를 다시 정한다. 화면 공간이면 장면의 면도 뺀다.
     void RefreshLayer() noexcept;
     // 크기·모양·공간·플레이어 필드의 Apply다.
     void OnLayoutFieldAssigned() noexcept;
@@ -230,6 +323,33 @@ private:
                    Help = "Angle the cylinder surface covers.")
     float cylinderArcAngle_ = 180.0f;
     ROCKS_SETTER(AssignCylinderArcAngle, cylinderArcAngle_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "blendMode",
+                   Edit, Category = "Rendering", EnableIf = "space == WidgetSpace::World",
+                   Help = "How the widget surface blends with the scene.")
+    WidgetBlendMode blendMode_ = WidgetBlendMode::Masked;
+    ROCKS_SETTER(AssignBlendMode, blendMode_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "twoSided",
+                   Edit, Category = "Rendering", EnableIf = "space == WidgetSpace::World",
+                   Help = "Draw the back of the widget surface too.")
+    bool twoSided_ = false;
+    ROCKS_SETTER(AssignTwoSided, twoSided_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "backgroundColor", Edit, Category = "Rendering",
+                   EnableIf = "space == WidgetSpace::World",
+                   Help = "Color drawn behind the widget. Masked surfaces do not draw it.")
+    LinearColor backgroundColor_{0.0f, 0.0f, 0.0f, 0.0f};
+    ROCKS_SETTER(AssignBackgroundColor, backgroundColor_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "ApplySurfaceColors", Name = "tintColorAndOpacity",
+                   Edit, Category = "Rendering", EnableIf = "space == WidgetSpace::World",
+                   Help = "Color and opacity the widget image is multiplied by.")
+    LinearColor tintColorAndOpacity_{1.0f, 1.0f, 1.0f, 1.0f};
+    ROCKS_SETTER(AssignTintColorAndOpacity, tintColorAndOpacity_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "ApplySurfaceColors", Name = "opacityFromTexture",
+                   Edit, Category = "Rendering", Min = 0, Max = 1,
+                   EnableIf = "space == WidgetSpace::World",
+                   Help = "How much of the widget opacity the surface uses; 0 makes the whole "
+                          "surface opaque.")
+    float opacityFromTexture_ = 1.0f;
+    ROCKS_SETTER(AssignOpacityFromTexture, opacityFromTexture_)
     ROCKS_PROPERTY(ReadOnly, Notify, Name = "redrawInterval", Edit, Category = "Rendering",
                    Units = "Milliseconds", EnableIf = "space == WidgetSpace::World",
                    Help = "Time between redraws of the widget; 0 redraws every frame.")
@@ -265,6 +385,27 @@ private:
     ROCKS_NATIVE() Application window_;
     ROCKS_NATIVE() SharedPtr<Element> root_;
     ROCKS_NATIVE() WeakPtr<AnchorCanvas> layer_;
+    // 보이는 타깃이다(null이면 장면에 없다).
+    ROCKS_NATIVE() render::RenderTextureRef surfaceTexture_ {};
+    ROCKS_NATIVE() render::RenderTextureExtent surfaceExtent_ {};
+    ROCKS_NATIVE() SharedPtr<SceneMesh> surfaceMesh_;
+    // 타깃 크기·pivot·모양이 surfaceMesh_를 만든 뒤 바뀌었다.
+    ROCKS_NATIVE() bool surfaceMeshStale_ = false;
+    // 슬롯 0에 건 것이 없을 때 쓰는 머티리얼과, 지금 그림을 넣어 둔 머티리얼과 그 그림이다.
+    // 셋(surfaceMaterial_, shownMaterial_, replacedMaterials_) 모두 저장소의 사용자를 하나씩
+    // 잡는다.
+    ROCKS_NATIVE() RuntimeMaterialId surfaceMaterial_;
+    // surfaceMaterial_의 부모다. 고른 머티리얼이 이것과 다르면 새로 만든다.
+    ROCKS_NATIVE() AssetId surfaceParent_;
+    ROCKS_NATIVE() RuntimeMaterialId shownMaterial_;
+    ROCKS_NATIVE() render::RenderTextureRef shownTexture_ {};
+    // 바꾸기 전의 머티리얼이다. 새 머티리얼이 준비될 때까지 장면이 앞 면을 그리므로 타깃을 계속
+    // 넣어 준다.
+    ROCKS_NATIVE() Array<RuntimeMaterialId> replacedMaterials_;
+    // 머티리얼 파라미터 이름이다(InternSurfaceNames).
+    ROCKS_NATIVE() Name textureName_;
+    ROCKS_NATIVE() Name tintName_;
+    ROCKS_NATIVE() Name opacityName_;
 };
 
 ROCKS_UIWORLD_API Result<void> RegisterUiWorldTypes(ModuleRegistration& registration) noexcept;

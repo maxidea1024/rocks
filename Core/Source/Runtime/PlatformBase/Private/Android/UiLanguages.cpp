@@ -8,7 +8,8 @@ namespace rocks::platform {
 
 namespace {
 
-// Launch가 등록한 목록이다(LocaleList.toLanguageTags() — 쉼표로 이은 BCP 47 태그).
+// Launch가 등록한 목록이다(쉼표로 이은 BCP 47 태그 — UI 언어 LocaleList.toLanguageTags(), 지역 서식
+// 언어 Locale.toLanguageTag()).
 struct AndroidUiLanguageList {
     Mutex gate;
     char list[MaxUiLanguageListBytes] = {};
@@ -21,23 +22,23 @@ AndroidUiLanguageList& RegisteredAndroidUiLanguages() noexcept {
     return languages;
 }
 
-} // namespace
+AndroidUiLanguageList& RegisteredAndroidFormatLanguage() noexcept {
+    static AndroidUiLanguageList language;
+    return language;
+}
 
-// Android: 앱의 언어 목록은 Java LocaleList에만 있어 Launch가 시작할 때 JNI로 읽어 등록한다
-// (Launch/Private/Android/AndroidActivity.cpp). 앱별 언어(Android 13)가 있으면 그 값이 앞에 온다.
-FileStatus GetPreferredUiLanguages(PreferredUiLanguages& out) noexcept {
+FileStatus ReadAndroidUiLanguages(AndroidUiLanguageList& from, PreferredUiLanguages& out) noexcept {
     out = {};
-    AndroidUiLanguageList& languages = RegisteredAndroidUiLanguages();
-    LockGuard lock(languages.gate);
-    if (!languages.registered) {
+    LockGuard lock(from.gate);
+    if (!from.registered) {
         return {FileCode::NotFound, 0};
     }
 
-    detail::AppendUiLanguageList(out, languages.list, languages.bytes, ',');
+    detail::AppendUiLanguageList(out, from.list, from.bytes, ',');
     return {};
 }
 
-FileStatus RegisterPreferredUiLanguages(const char* tags) noexcept {
+FileStatus StoreAndroidUiLanguages(AndroidUiLanguageList& to, const char* tags) noexcept {
     if (tags == nullptr) {
         return {FileCode::InvalidArgument, 0};
     }
@@ -51,15 +52,34 @@ FileStatus RegisterPreferredUiLanguages(const char* tags) noexcept {
         return {FileCode::InvalidArgument, 0};
     }
 
-    AndroidUiLanguageList& languages = RegisteredAndroidUiLanguages();
-    LockGuard lock(languages.gate);
+    LockGuard lock(to.gate);
     for (usize index = 0; index < bytes; ++index) {
-        languages.list[index] = tags[index];
+        to.list[index] = tags[index];
     }
 
-    languages.bytes = bytes;
-    languages.registered = true;
+    to.bytes = bytes;
+    to.registered = true;
     return {};
+}
+
+} // namespace
+
+// Android: 앱의 언어 목록과 지역 서식 언어는 Java에만 있어 Launch가 시작할 때 JNI로 읽어 등록한다
+// (Launch/Private/Android/AndroidActivity.cpp). 앱별 언어(Android 13)가 있으면 그 값이 앞에 온다.
+FileStatus GetPreferredUiLanguages(PreferredUiLanguages& out) noexcept {
+    return ReadAndroidUiLanguages(RegisteredAndroidUiLanguages(), out);
+}
+
+FileStatus RegisterPreferredUiLanguages(const char* tags) noexcept {
+    return StoreAndroidUiLanguages(RegisteredAndroidUiLanguages(), tags);
+}
+
+FileStatus GetPreferredFormatLanguage(PreferredUiLanguages& out) noexcept {
+    return ReadAndroidUiLanguages(RegisteredAndroidFormatLanguage(), out);
+}
+
+FileStatus RegisterPreferredFormatLanguage(const char* tag) noexcept {
+    return StoreAndroidUiLanguages(RegisteredAndroidFormatLanguage(), tag);
 }
 
 } // namespace rocks::platform

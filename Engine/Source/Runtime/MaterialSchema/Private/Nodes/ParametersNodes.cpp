@@ -136,6 +136,7 @@ constexpr MaterialNodeDefinition ParametersDefinitions[] = {
         .Menu("Scalar Parameter", "Parameters", "Parameters", "Scalar Parameter.")
         .Flags(MaterialNodeFlags::Parameter),
     MaterialNode("Material.VectorParameter")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .ParameterValue(&VectorParameterValue)
         .Properties(&GeneratedType<VectorParameterProperties>::Schema, VectorParameterNonSemantic)
         .TextDefaults(VectorParameterTextDefaults)
@@ -143,6 +144,7 @@ constexpr MaterialNodeDefinition ParametersDefinitions[] = {
         .Menu("Vector Parameter", "Parameters", "Parameters", "Vector Parameter.")
         .Flags(MaterialNodeFlags::Parameter),
     MaterialNode("Material.DoubleVectorParameter")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .ParameterValue(&DoubleVectorParameterValue)
         .Properties(&GeneratedType<DoubleVectorParameterProperties>::Schema,
                     DoubleVectorParameterNonSemantic)
@@ -151,6 +153,7 @@ constexpr MaterialNodeDefinition ParametersDefinitions[] = {
         .Menu("Double Vector Parameter", "Parameters", "Parameters", "Double Vector Parameter.")
         .Flags(MaterialNodeFlags::Parameter),
     MaterialNode("Material.ChannelMaskParameter")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .ParameterValue(&ChannelMaskParameterValue)
         .Properties(&GeneratedType<ChannelMaskParameterProperties>::Schema,
                     ChannelMaskParameterNonSemantic)
@@ -160,6 +163,7 @@ constexpr MaterialNodeDefinition ParametersDefinitions[] = {
               "Channel Mask Parameter.")
         .Flags(MaterialNodeFlags::Parameter),
     MaterialNode("Material.StaticBoolParameter")
+        .Preview(MaterialNodePreviewMode::Hidden)
         .ParameterValue(&StaticSwitchParameterValue)
         .Properties(&GeneratedType<StaticBoolParameterProperties>::Schema,
                     StaticBoolParameterNonSemantic)
@@ -168,6 +172,7 @@ constexpr MaterialNodeDefinition ParametersDefinitions[] = {
         .Menu("Static Bool Parameter", "Parameters", "Parameters", "Static Bool Parameter.")
         .Flags(MaterialNodeFlags::Parameter),
     MaterialNode("Material.StaticSwitchParameter")
+        .Preview(MaterialNodePreviewMode::Hidden)
         .ParameterValue(&StaticSwitchParameterValue)
         .Properties(&GeneratedType<StaticSwitchParameterProperties>::Schema,
                     StaticSwitchParameterNonSemantic)
@@ -176,6 +181,7 @@ constexpr MaterialNodeDefinition ParametersDefinitions[] = {
         .Menu("Static Switch Parameter", "Parameters", "Parameters", "Static Switch Parameter.")
         .Flags(MaterialNodeFlags::Parameter),
     MaterialNode("Material.StaticComponentMaskParameter")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .ParameterValue(&StaticComponentMaskParameterValue)
         .Properties(&GeneratedType<StaticComponentMaskParameterProperties>::Schema,
                     StaticComponentMaskParameterNonSemantic)
@@ -185,12 +191,14 @@ constexpr MaterialNodeDefinition ParametersDefinitions[] = {
               "Static Component Mask Parameter.")
         .Flags(MaterialNodeFlags::Parameter),
     MaterialNode("Material.ParameterCollectionValue")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .AssetReferences(CollectionReference)
         .Properties(&GeneratedType<ParameterCollectionValueProperties>::Schema)
         .Pins(ParameterCollectionValuePins)
         .Menu("Parameter Collection Value", "Parameters", "Parameters CollectionParameter",
               "Parameter Collection Value."),
     MaterialNode("Material.ParameterCollectionTransform")
+        .Preview(MaterialNodePreviewMode::Hidden)
         .AssetReferences(CollectionReference)
         .Properties(&GeneratedType<ParameterCollectionTransformProperties>::Schema)
         .Pins(ParameterCollectionTransformPins)

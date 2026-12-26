@@ -5,7 +5,7 @@
 #include <Ai/DataProviders/AiDataProviderQueryParams.h>
 #include <Core/Text/NamePool.h>
 #include <Object/ObjectRegistry.h>
-#include <World/ObjectName.h>
+#include <Object/TypeRegistry.h>
 #include <World/World.h>
 
 namespace rocks::eqs_text {

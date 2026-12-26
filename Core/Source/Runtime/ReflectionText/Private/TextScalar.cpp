@@ -432,8 +432,8 @@ Result<void> FormatTextScalar(TextCodecContext& context, const TextScalarType& t
     case ValueKind::Utf8String:
         return out.TryAppend(value.string.View());
     case ValueKind::Text: {
-        // 명령행 Text는 Invariant 원문이다(비어 있음은 빈 텍스트). Localized·CodeLiteral·Format·
-        // Integer는 명령행 표기가 없다(Unsupported — Localized·CodeLiteral은 JSON 객체로 쓴다,
+        // 명령행 Text는 Invariant 원문이다(비어 있음은 빈 텍스트). Localized·CodeLiteral·조합
+        // 문구는 명령행 표기가 없다(Unsupported — Localized·CodeLiteral은 JSON 객체로 쓴다,
         // 리플렉션 B9l·Docs/Design/Localization 4.9절).
         TextPersistentView view;
         if (auto got = value.text.TryGetPersistentForm(view); !got) {

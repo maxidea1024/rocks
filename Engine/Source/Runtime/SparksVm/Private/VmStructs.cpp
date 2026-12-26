@@ -84,11 +84,17 @@ VmFaultKind VmExecution::Structured(Opcode op, uint32 word, uint32 extra, const 
         out.offset = host.offset;
         return host.slots != 0;
     };
-    // bank 레지스터 at부터 slots개를 target에 복사한다(Buf는 참조 +1).
-    auto store = [&](uint64* target, uint32 bank, uint32 at, uint32 slots) noexcept {
+    // bank 레지스터 at의 묶음을 다른 버퍼에 넣을 수 있는지다(중첩 상한 — Buf 묶음은 1 slot).
+    auto mayStore = [&](uint32 bank, uint32 at, uint32 slots) noexcept {
+        return bank != VmStructBufBank || slots == 0 || VmMayHoldChild(banks.b[at]);
+    };
+    // bank 레지스터 at부터 slots개를 owner의 target에 복사한다(Buf는 참조 +1).
+    auto store = [&](VmBuffer* owner, uint64* target, uint32 bank, uint32 at,
+                     uint32 slots) noexcept {
         for (uint32 slot = 0; slot < slots; ++slot) {
             if (bank == VmStructBufBank) {
                 Retain(banks.b[at + slot]);
+                VmHoldChild(owner, banks.b[at + slot]);
                 target[slot] = VmStructBits(banks.b[at + slot]);
             } else {
                 target[slot] = bank == VmStructScalarBank ? banks.s[at + slot] : banks.r[at + slot];
@@ -179,7 +185,8 @@ VmFaultKind VmExecution::Structured(Opcode op, uint32 word, uint32 extra, const 
         BytecodeTypeField field;
         VmBuffer*& slot = banks.b[a];
         if (!fieldOf(DecodeAx(extra), field) || slot == nullptr ||
-            slot->kind != VmBufferKind::Struct || !FieldFits(slot, field)) {
+            slot->kind != VmBufferKind::Struct || !FieldFits(slot, field) ||
+            !mayStore(VmFieldBank(op), bb, c)) {
             return VmFaultKind::ContractViolation;
         }
 
@@ -195,6 +202,7 @@ VmFaultKind VmExecution::Structured(Opcode op, uint32 word, uint32 extra, const 
             copy->count = slot->count;
             copy->capacity = slot->capacity;
             copy->indexCapacity = slot->indexCapacity;
+            copy->depth = slot->depth;
             platform::MemoryCopy(VmStructSlots(copy), VmStructSlots(slot),
                                  uint64(slot->count) * sizeof(uint64));
             for (uint32 at = copy->count - copy->capacity; at < copy->count; ++at) {
@@ -213,7 +221,7 @@ VmFaultKind VmExecution::Structured(Opcode op, uint32 word, uint32 extra, const 
 
         uint64* target = VmStructSlots(slot) + field.offset;
         const uint64 previous = target[0]; // Buf 필드는 slot 하나다
-        store(target, bank, bb, c);
+        store(slot, target, bank, bb, c);
         if (bank == VmStructBufBank) {
             Release(VmStructChild(previous));
         }
@@ -228,6 +236,10 @@ VmFaultKind VmExecution::Structured(Opcode op, uint32 word, uint32 extra, const 
             return VmFaultKind::ContractViolation; // 초안은 Result 값으로 담지 않는다(f9-D3)
         }
 
+        if (!mayStore(bank, bb, slots)) {
+            return VmFaultKind::ContractViolation;
+        }
+
         const Allocation allocation =
             AllocateBytes(VmBufferKind::Result, (uint64(slots) + 1) * sizeof(uint64), budget);
         error = allocation.error;
@@ -240,7 +252,7 @@ VmFaultKind VmExecution::Structured(Opcode op, uint32 word, uint32 extra, const 
         result->valueBank = static_cast<uint8>(bank);
         result->valueSlots = static_cast<uint8>(slots);
         VmStructSlots(result)[0] = 0;
-        store(VmStructSlots(result) + 1, bank, bb, slots);
+        store(result, VmStructSlots(result) + 1, bank, bb, slots);
         put(a, result);
         return VmFaultKind::None;
     }

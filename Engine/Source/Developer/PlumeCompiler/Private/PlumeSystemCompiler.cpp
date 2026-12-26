@@ -1,17 +1,18 @@
 #include "PlumeCompilerAllocator.h"
 #include "PlumeCompilerLog.h"
 #include "PlumeCompileMessageRules.h"
-#include <Plume/PlumeEmitterNameRules.h>
 #include "PlumeInterpolatedSpawnLink.h"
 #include "PlumeSystemBindings.h"
 #include "PlumeSystemEventChecks.h"
 #include "PlumeSystemEvents.h"
+#include "PlumeSystemPorts.h"
 #include "PlumeSystemStatics.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
+#include <Plume/PlumeEmitterNameRules.h>
 #include <Plume/PlumeTypeId.h>
 #include <PlumeCompiler/PlumeIrAttributeDependencies.h>
 #include <PlumeCompiler/PlumeScriptCompiler.h>
@@ -1151,7 +1152,7 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
 
             auto linked = plume_compiler_detail::PlumeLinkInterpolatedSpawn(
                 result.emitters[index].particleSpawn, update, emitter.interpolatedSpawn,
-                static_cast<int32>(index), request.optimize);
+                static_cast<int32>(index), request.optimize, names);
             if (!linked) {
                 if (linked.Error() == ErrorCode::OutOfMemory) {
                     return Out::Failure(ErrorCode::OutOfMemory);
@@ -1166,6 +1167,11 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
                 }
             }
         }
+    }
+
+    // 포트 합성(09.8.8절): Node 원소 owner를 시스템·이미터 문서로 바꾸고 근원을 푼다(9.9.2절).
+    if (auto ports = detail::PlumeComposePorts(request, names, result); !ports) {
+        return Out::Failure(ports.Error());
     }
 
     // 이벤트 합치기(08.21.3절): 입자 단계가 성공한 이미터의 생성기(보간 생성은 link 결과 번호 —
@@ -1211,6 +1217,14 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
 
     // 어느 단계든 Error가 있으면 거짓이다(모으기의 InternalError·결합 TypeMismatch 포함).
     result.succeeded = SystemCompileNoErrors(result);
+
+    // 형식 구역 PortBindings의 글 사본(09.8.8절 — 성공한 결과만 형식으로 쓴다). 근원 테이블도
+    // 성공한 결과에만 남긴다(9.9.4절 — 두 구역은 함께 있다).
+    if (!result.succeeded) {
+        result.portSources.Clear();
+    } else if (auto copied = detail::PlumeCopyPortBindings(request, names, result); !copied) {
+        return Out::Failure(copied.Error());
+    }
 
     return Out::Success(Move(result));
 }

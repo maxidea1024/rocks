@@ -7,6 +7,7 @@
 #include <Abilities/EffectAssetTags.h>
 #include <Abilities/EffectGrantedTags.generated.h>
 #include <Abilities/EffectGrantedTags.h>
+#include <Base/InitializerList.h>
 
 // Sparks의 Actor가 능력 컴포넌트를 쓰는 시험의 환경이다(Docs/Design/Abilities 9.4절, 11.4절).
 namespace rocks::ability_test {

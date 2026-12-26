@@ -44,7 +44,7 @@ TEST(NetApply_OneFrameGoesInOrder) {
                      "Apply.power:2 Heard.power:2 On.power:2 Heard.charge:2 On.charge:2 "
                      "On.leader:2 told:2 "));
     CHECK(whole);
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
     CHECK(rig.Traced(""));
 }
 
@@ -66,6 +66,27 @@ TEST(NetApply_AddedPartsStartWithTheirValues) {
     CHECK(rig.Exchange() == ErrorCode::None);
     CHECK(rig.Traced("destroyPart:1 part:12 finishPart:1 *On.charge:12 Heard.charge:1 "
                      "On.charge:1 "));
+}
+
+// 있던 객체의 새 부분을 모두 끝낸 뒤에 새 객체를 끝낸다. 레코드의 순서와 무관하다.
+TEST(NetApply_NewPartsStartBeforeNewObjects) {
+    ReplicationTypes types;
+    for (const bool partFirst : {false, true}) {
+        ApplyRig rig(types);
+        const NetObjectId id = rig.Add();
+        CHECK(rig.Exchange() == ErrorCode::None);
+        (void)rig.Traced("spawn:1 finish:1 ");
+        if (partFirst) {
+            (void)rig.AddPart(id);
+            (void)rig.Add();
+        } else {
+            (void)rig.Add();
+            (void)rig.AddPart(id);
+        }
+
+        CHECK(rig.Exchange() == ErrorCode::None);
+        CHECK(rig.trace.View().EndsWith("finishPart:1 finish:2 "));
+    }
 }
 
 // 만든 직후와 같은 값은 알리지 않는다. 다시 온 같은 값도 그렇다.
@@ -202,7 +223,7 @@ TEST(NetApply_ObjectsThatFailToStartAreDropped) {
     rig.client.host.finishError = ErrorCode::None;
     REQUIRE(rig.Server(bad).SetPower(9));
     CHECK(rig.Exchange() == ErrorCode::None);
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
     rig.server.replication.Unregister(bad);
     CHECK(rig.Exchange() == ErrorCode::None);
     CHECK(rig.Traced(""));
@@ -296,7 +317,7 @@ TEST(NetApply_EndedObjectsGetNoParts) {
     CHECK(rig.Traced("spawn:1 part:11 finish:1 "));
     REQUIRE(rig.AddPart(id).SetPower(3));
     CHECK(rig.Exchange() == ErrorCode::None);
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
     CHECK((rig.Traced("") && logs.errors == 0));
     rig.Settle();
 }
@@ -391,7 +412,7 @@ TEST(NetApply_RolesAreStoredBeforeTheyAreTold) {
     CHECK(rig.Exchange() == ErrorCode::None);
     CHECK(rig.Traced(""));
     rig.client.host.spawnError = ErrorCode::None;
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
     CHECK(rig.Traced("spawn:1 finish:1 "));
     CHECK((rig.client.host.lastOwned && rig.client.host.lastRole == NetRole::Controlling));
 
@@ -405,7 +426,7 @@ TEST(NetApply_RolesAreStoredBeforeTheyAreTold) {
     CHECK(rig.Exchange() == ErrorCode::None);
     CHECK(rig.Traced("role:2 "));
     rig.client.host.subobjectError = ErrorCode::None;
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
     CHECK(rig.Traced("part:21 finish:2 finishPart:2 "));
 
     // 끝난 뒤의 변화는 값이 먼저 가고 필드 통지 뒤에 알린다.

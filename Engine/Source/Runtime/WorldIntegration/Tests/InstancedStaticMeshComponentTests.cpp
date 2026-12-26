@@ -550,12 +550,12 @@ TEST(InstancedStaticMesh_DefaultsAndReflection) {
     CHECK(HasFlag(schema.flags, TypeFlags::WorldOnly));
     CHECK(!HasFlag(schema.flags, TypeFlags::Abstract));
     CHECK(schema.baseType == ObjectTypeIdOf<StaticMeshComponent>());
-    // StaticMeshComponent 105(StaticMeshComponentTests) + ISM 10 + Primitive 굽기 필드
+    // StaticMeshComponent 107(StaticMeshComponentTests) + ISM 10 + Primitive 굽기 필드
     // (lightmapType, 에디터 데이터 빌드의 lightBakeSettings — Ignis 14.8.1절).
     constexpr usize PrimitiveBakeFields = 1 + (ROCKS_WITH_EDITOR_DATA ? 1 : 0);
     // Component의 편집 전용 이름(componentLabel — Docs/Design/RocksStrata 47장 CT3)이다.
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
-    CHECK(schema.fields.Size() == 115 + PrimitiveBakeFields + ComponentEditorFields);
+    CHECK(schema.fields.Size() == 117 + PrimitiveBakeFields + ComponentEditorFields);
 
     World& world = *fixture.world;
     REQUIRE(world.Initialize());
