@@ -288,8 +288,10 @@ public:
 
     explicit DynamicMesh(Allocator& allocator) noexcept;
 
-    DynamicMesh(DynamicMesh&&) noexcept = default;
-    DynamicMesh& operator=(DynamicMesh&&) noexcept = default;
+    // 내용을 넘긴다. other는 빈 메시로 남는다. 받는 쪽과 other의 버전은 저마다 늘기만 한다.
+    // 대입하면 allocator도 other의 것이 된다.
+    DynamicMesh(DynamicMesh&& other) noexcept;
+    DynamicMesh& operator=(DynamicMesh&& other) noexcept;
     DynamicMesh(const DynamicMesh&) = delete;
     DynamicMesh& operator=(const DynamicMesh&) = delete;
 
@@ -388,8 +390,8 @@ public:
     // 삼각형이 없는 정점을 지우고 그 수를 준다.
     uint32 RemoveIsolatedVertices() noexcept;
 
-    // 삼각형의 번호를 두고 정점을 바꾼다. 거부: NotATriangle과 AddTriangle의 것(이 삼각형이 지금
-    // 차지한 모서리 자리는 비어 있는 것으로 본다).
+    // 삼각형의 번호를 두고 정점을 바꾼다. 두 정점이 그대로인 모서리는 번호도 그대로다. 거부:
+    // NotATriangle과 AddTriangle의 것(이 삼각형이 지금 차지한 모서리 자리는 비어 있는 것으로 본다).
     MeshEditStatus SetTriangle(uint32 triangle, const MeshIndexTriple& vertices,
                                IsolatedVertices isolated = IsolatedVertices::Remove) noexcept;
 
@@ -401,7 +403,8 @@ public:
     MeshEditStatus SetPosition(uint32 vertex, const Vec3d& position) noexcept;
 
     // 정점과 삼각형이 이 수가 될 때까지의 자리를 미리 잡는다. 모서리는 닫힌 메시의
-    // 수(삼각형의 1.5배) 만큼 잡는다. 오류: allocator 오류.
+    // 수(삼각형의 1.5배) 만큼 잡는다. 오류: 번호가 넘치면 CapacityExceeded, 그 밖은 allocator
+    // 오류다.
     Result<void> Reserve(uint32 vertexCount, uint32 triangleCount) noexcept;
 
     // 요소를 모두 지운다. 잡아 둔 자리는 남긴다.
@@ -409,8 +412,9 @@ public:
 
     // ---- 통째로 옮기기(DynamicMeshCopy.cpp) ----
 
-    // other를 번호까지 그대로 베낀다. 빈 번호를 다시 쓰는 차례는 원본과 다를 수 있다. 오류:
-    // allocator 오류(메시는 그대로다).
+    // other를 번호까지 그대로 베낀다. 빈 번호를 다시 쓰는 차례는 원본과 다를 수 있다.
+    // 저장소를 새로 만들므로 앞서 Reserve로 잡은 자리는 남지 않는다. 오류: allocator 오류(메시는
+    // 그대로다).
     Result<void> CopyFrom(const DynamicMesh& other) noexcept;
 
     // other를 뒤에 붙인다. 정점을 합치지 않는다. other가 이 메시여도 된다. 성공할 때만 offsets를
@@ -540,7 +544,9 @@ private:
     MeshEditStatus ReserveLimits(usize vertexLimit, usize edgeLimit, usize triangleLimit) noexcept;
 
     // 삼각형을 붙일 수 있는지 본다. replaced는 곧 떼어 낼 삼각형이다(없으면 InvalidMeshId).
-    MeshEditStatus CheckTriangle(const MeshIndexTriple& vertices, uint32 replaced) const noexcept;
+    // newEdges는 새로 만들 모서리의 수다.
+    MeshEditStatus CheckTriangle(const MeshIndexTriple& vertices, uint32 replaced,
+                                 uint32& newEdges) const noexcept;
 
     // 아래는 실패하지 않는다. 자리와 조건은 부르는 쪽이 이미 보았다.
     uint32 CreateEdge(uint32 vertexA, uint32 vertexB) noexcept;
@@ -548,7 +554,8 @@ private:
     void LinkEdge(uint32 edge, uint32 side) noexcept;
     void UnlinkEdge(uint32 edge, uint32 side) noexcept;
     void AttachTriangle(uint32 triangle, const MeshIndexTriple& vertices) noexcept;
-    void DetachTriangle(uint32 triangle) noexcept;
+    // 두 정점이 모두 kept에 든 모서리는 떼지 않는다. 곧 AttachTriangle이 같은 모서리를 다시 쓴다.
+    void DetachTriangle(uint32 triangle, const MeshIndexTriple& kept = {}) noexcept;
     void RemoveIfIsolated(uint32 vertex) noexcept;
 
     void MarkShapeChanged() noexcept {

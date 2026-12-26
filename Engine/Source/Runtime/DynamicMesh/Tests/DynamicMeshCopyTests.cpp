@@ -31,8 +31,35 @@ TEST(DynamicMeshCopy_KeepsIds) {
 
     DynamicMesh moved(Move(copy));
     CHECK(IsSound(moved) && moved.TriangleCount() == mesh.TriangleCount());
+    CHECK(copy.VertexIdLimit() == 0 && copy.EdgeIdLimit() == 0 && IsSound(copy));
     REQUIRE(moved.CopyFrom(DynamicMesh(allocator)));
     CHECK(IsSound(moved) && moved.VertexCount() == 0);
+}
+
+TEST(DynamicMeshCopy_MovesNeverRepeatAVersion) {
+    SystemAllocator allocator;
+    DynamicMesh target(allocator);
+    BuildGrid(target, 1, 1);
+    DynamicMesh source(allocator);
+    BuildOctahedron(source);
+    REQUIRE(source.RemoveVertex(0) == MeshEditStatus::Ok);
+    const uint64 targetShape = target.ShapeVersion();
+    const uint64 targetTopology = target.TopologyVersion();
+    const uint64 sourceShape = source.ShapeVersion();
+    const uint64 sourceTopology = source.TopologyVersion();
+    target = Move(source);
+    CHECK(target.TriangleCount() == 4 && IsSound(target));
+    CHECK(target.ShapeVersion() > targetShape && target.TopologyVersion() > targetTopology);
+    CHECK(source.VertexCount() == 0 && IsSound(source));
+    CHECK(source.ShapeVersion() > sourceShape && source.TopologyVersion() > sourceTopology);
+
+    // 새로 만드는 쪽은 이어서 세고, 내준 쪽은 는다.
+    const uint64 before = target.TopologyVersion();
+    const DynamicMesh built(Move(target));
+    CHECK(built.TopologyVersion() == before && target.TopologyVersion() > before);
+    // 내준 메시는 다시 쓸 수 있다.
+    BuildGrid(source, 1, 1);
+    CHECK(source.TriangleCount() == 2 && IsSound(source));
 }
 
 TEST(DynamicMeshCopy_AppendsWithOffsets) {
@@ -60,7 +87,8 @@ TEST(DynamicMeshCopy_AppendsWithOffsets) {
     REQUIRE(mesh.Append(mesh, offsets));
     CHECK(IsSound(mesh) && mesh.TriangleCount() == triangles * 2);
     // 붙인 뒤 빈 번호를 다시 쓴다.
-    CHECK(AddPoint(mesh, 1, 1, 1) < mesh.VertexIdLimit());
+    const uint32 limit = mesh.VertexIdLimit();
+    CHECK(AddPoint(mesh, 1, 1, 1) < limit);
     CHECK(IsSound(mesh));
 
     const uint64 version = mesh.TopologyVersion();

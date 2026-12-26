@@ -29,6 +29,9 @@ public:
     // 요소와 개수, 경계 모서리의 수가 mesh와 같은지다.
     bool Matches(const DynamicMesh& mesh) const noexcept;
 
+    // 정점마다 둘레 조회(이웃, 삼각형, 경계, 묶음)가 같은지다.
+    bool MatchesAround(const DynamicMesh& mesh) const noexcept;
+
     bool IsVertex(uint32 vertex) const noexcept {
         return vertex < vertices_.Size() && vertices_[vertex];
     }
@@ -45,7 +48,15 @@ public:
         return static_cast<uint32>(triangles_.Size());
     }
 
+    uint32 VertexLimit() const noexcept {
+        return static_cast<uint32>(vertices_.Size());
+    }
+
 private:
+    // vertex를 쓰는 삼각형을 모서리로 이어진 묶음으로 나눈 수다.
+    uint32 CountFans(uint32 vertex) const noexcept;
+    bool MatchesVertex(const DynamicMesh& mesh, uint32 vertex) const noexcept;
+
     Array<bool> vertices_;
     Array<MeshIndexTriple> triangles_;
 };

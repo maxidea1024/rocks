@@ -45,10 +45,6 @@ Result<void> DynamicMesh::CopyFrom(const DynamicMesh& other) noexcept {
         return appended;
     }
 
-    // 버전은 되돌아가지 않는다.
-    copy.shapeVersion_ = shapeVersion_;
-    copy.topologyVersion_ = topologyVersion_;
-    copy.MarkTopologyChanged();
     *this = Move(copy);
     return Result<void>::Success();
 }

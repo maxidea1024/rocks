@@ -87,7 +87,7 @@ for (uint32 edge : mesh.VertexEdges(vertex)) { ... }
 | `RemoveTriangle(id, IsolatedVertices)` | 삼각형을 지운다. 기본값 `Remove`는 삼각형이 하나도 남지 않은 정점도 지운다 |
 | `RemoveVertex(id)` | 정점과 거기 붙은 삼각형을 모두 지운다. 그 때문에 홀로 남은 이웃 정점은 남긴다 |
 | `RemoveIsolatedVertices()` | 삼각형이 없는 정점을 지우고 개수를 준다 |
-| `SetTriangle(id, vertices, IsolatedVertices)` | 번호를 두고 정점을 바꾼다. 속성은 비운다 |
+| `SetTriangle(id, vertices, IsolatedVertices)` | 번호를 두고 정점을 바꾼다. 두 정점이 그대로인 모서리는 번호도 그대로다. 속성은 비운다 |
 | `ReverseTriangle(id)`, `ReverseOrientation()` | 도는 방향을 뒤집는다. 정점 0과 1을 바꾼다 |
 | `SetPosition(id, position)` | 위치를 바꾼다 |
 | `Reserve(vertices, triangles)`, `Clear()`, `CopyFrom(other)` | `CopyFrom`은 번호를 지킨다. 빈 번호를 다시 쓰는 차례는 원본과 다를 수 있다 |
@@ -105,7 +105,7 @@ for (uint32 edge : mesh.VertexEdges(vertex)) { ... }
 
 없는 번호로 조회하면 `SparseArray`의 규칙대로 프로세스를 끝낸다. 확실하지 않으면 `IsVertex`·`IsEdge`·`IsTriangle`로 먼저 본다.
 
-`ShapeVersion()`은 위치나 이웃이 바뀔 때, `TopologyVersion()`은 이웃이 바뀔 때 1씩 는다. 렌더와 충돌은 이 값으로 다시 만들지 정한다(DM9). 거부된 편집은 값을 바꾸지 않는다.
+`ShapeVersion()`은 위치나 이웃이 바뀔 때, `TopologyVersion()`은 이웃이 바뀔 때 1씩 는다. 렌더와 충돌은 이 값으로 다시 만들지 정한다(DM9). 거부된 편집은 값을 바꾸지 않는다. 메시를 대입해도(`a = Move(b)`) 받는 쪽의 값은 되돌아가거나 그대로 있지 않고 1 는다. 내준 쪽도 빈 메시가 되므로 는다.
 
 ### 5.3.1 검사
 

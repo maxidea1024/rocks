@@ -1,8 +1,9 @@
 // 정점과 삼각형을 더하고 지우는 시험이다(Docs/Design/DynamicMesh 5.3·5.7절).
+#include "DynamicMeshFailures.h"
 #include "DynamicMeshTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Text/StringView.h>
-#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 using namespace rocks;
@@ -10,8 +11,6 @@ using namespace rocks;
 namespace dynamic_mesh_edit_tests_file {
 
 using namespace rocks::dynamic_mesh_test;
-
-constexpr uint32 MaxFailedAttempts = 64;
 
 double NotANumber() noexcept {
     return platform::PlatformMath::QuietNaN<double>();
@@ -242,67 +241,116 @@ TEST(DynamicMesh_StatusNamesAndCodes) {
     CHECK(ToErrorCode(MeshEditStatus::NonmanifoldEdge) == ErrorCode::Unsupported);
 }
 
-// 연산마다 n번째 할당을 실패시킨다. 실패하면 메시가 그대로이고, 마지막에는 성공한다.
-template <typename Edit>
-void CheckFailures(Edit&& edit) noexcept {
-    SystemAllocator system;
-    bool finished = false;
-    uint32 failures = 0;
-    for (uint32 attempt = 1; attempt <= MaxFailedAttempts && !finished; ++attempt) {
-        test::NFailAllocator allocator(system);
-        DynamicMesh mesh(allocator);
-        BuildGrid(mesh, 1, 1);
-        // 자리가 꼭 맞게 찬 메시로 만들어 다음 편집이 꼭 할당하게 한다.
-        DynamicMesh tight(allocator);
-        REQUIRE(tight.Reserve(4, 2) && tight.CopyFrom(mesh));
-        DynamicMesh before(system);
-        REQUIRE(before.CopyFrom(tight));
-        const uint64 version = tight.ShapeVersion();
-        allocator.FailOnAttempt(attempt);
-        const ErrorCode error = edit(tight);
-        allocator.DisableFailure();
-        if (error == ErrorCode::None) {
-            finished = true;
-        } else {
-            ++failures;
-            CHECK(error == ErrorCode::OutOfMemory);
-            CHECK(IsSameMesh(tight, before) && tight.ShapeVersion() == version);
-        }
-
-        CHECK(IsSound(tight));
-    }
-
-    CHECK(finished && failures != 0);
+// 삼각형 둘과 홀로 있는 정점 4다.
+void BuildFailureMesh(DynamicMesh& mesh) noexcept {
+    BuildGrid(mesh, 1, 1);
+    (void)AddPoint(mesh, 0, -1, 0);
 }
 
 TEST(DynamicMesh_OutOfMemoryChangesNothing) {
-    CheckFailures([](DynamicMesh& mesh) noexcept {
+    CheckFailures(1, BuildFailureMesh, [](DynamicMesh& mesh) noexcept {
         const auto added = mesh.AddVertex(Vec3d(1, 2, 3));
         return added ? ErrorCode::None : added.Error();
     });
-    CheckFailures([](DynamicMesh& mesh) noexcept {
-        return ToErrorCode(mesh.InsertVertex(40, Vec3d(1, 2, 3)));
+    CheckFailures(2, BuildFailureMesh, [](DynamicMesh& mesh) noexcept {
+        return ToErrorCode(mesh.InsertVertex(200, Vec3d(1, 2, 3)));
     });
-    CheckFailures([](DynamicMesh& mesh) noexcept {
-        return ToErrorCode(mesh.InsertTriangle(40, {{0, 1, 3}}));
+    // 모서리와 삼각형의 저장소가 따로 실패한다.
+    CheckFailures(2, BuildFailureMesh, [](DynamicMesh& mesh) noexcept {
+        uint32 added = InvalidMeshId;
+        const MeshEditStatus status = mesh.AddTriangle({{0, 1, 4}}, added);
+        CHECK((added != InvalidMeshId) == (status == MeshEditStatus::Ok));
+        return ToErrorCode(status);
     });
-    CheckFailures([](DynamicMesh& mesh) noexcept {
+    CheckFailures(2, BuildFailureMesh, [](DynamicMesh& mesh) noexcept {
+        return ToErrorCode(mesh.InsertTriangle(200, {{0, 1, 4}}));
+    });
+    CheckFailures(1, BuildFailureMesh, [](DynamicMesh& mesh) noexcept {
+        return ToErrorCode(mesh.SetTriangle(0, {{0, 1, 4}}));
+    });
+    CheckFailures(3, BuildFailureMesh, [](DynamicMesh& mesh) noexcept {
         MeshAppendOffsets offsets;
         const auto appended = mesh.Append(mesh, offsets);
         return appended ? ErrorCode::None : appended.Error();
     });
-    CheckFailures([](DynamicMesh& mesh) noexcept {
-        MeshCompactMap map(mesh.GetAllocator());
-        const auto compacted = mesh.Compact(&map);
-        return compacted ? ErrorCode::None : compacted.Error();
-    });
-    CheckFailures([](DynamicMesh& mesh) noexcept {
+    // 빈 번호가 있어야 당길 것이 있다.
+    CheckFailures(
+        3,
+        [](DynamicMesh& mesh) noexcept {
+            BuildFailureMesh(mesh);
+            REQUIRE(mesh.RemoveTriangle(0, IsolatedVertices::Keep) == MeshEditStatus::Ok);
+        },
+        [](DynamicMesh& mesh) noexcept {
+            MeshCompactMap map(mesh.GetAllocator());
+            const auto compacted = mesh.Compact(&map);
+            return compacted ? ErrorCode::None : compacted.Error();
+        });
+    CheckFailures(3, BuildFailureMesh, [](DynamicMesh& mesh) noexcept {
         SystemAllocator system;
         DynamicMesh other(system);
         BuildOctahedron(other);
         const auto copied = mesh.CopyFrom(other);
         return copied ? ErrorCode::None : copied.Error();
     });
+}
+
+TEST(DynamicMesh_ReserveKeepsLaterAddsFromAllocating) {
+    SystemAllocator system;
+    for (uint32 attempt = 1; attempt <= 3; ++attempt) {
+        test::NFailAllocator allocator(system);
+        DynamicMesh mesh(allocator);
+        allocator.FailOnAttempt(attempt);
+        const auto reserved = mesh.Reserve(6, 8);
+        allocator.DisableFailure();
+        CHECK(!reserved && reserved.Error() == ErrorCode::OutOfMemory);
+        CHECK(IsSound(mesh) && mesh.VertexIdLimit() == 0);
+    }
+
+    test::NFailAllocator allocator(system);
+    DynamicMesh mesh(allocator);
+    REQUIRE(mesh.Reserve(6, 8));
+    allocator.FailOnAttempt(1);
+    BuildOctahedron(mesh);
+    allocator.DisableFailure();
+    CHECK(mesh.VertexCount() == 6 && mesh.EdgeCount() == 12 && mesh.TriangleCount() == 8);
+    CHECK(IsSound(mesh));
+}
+
+TEST(DynamicMesh_AddsACopyOfItsOwnVertex) {
+    SystemAllocator allocator;
+    for (const bool insert : {false, true}) {
+        DynamicMesh mesh(allocator);
+        BuildGrid(mesh, 1, 1);
+        // 다음 더하기에서 저장소가 옮겨진다.
+        MakeTight(mesh);
+        const Vec3d expected = mesh.Position(3);
+        if (insert) {
+            CHECK(mesh.InsertVertex(4, mesh.Position(3)) == MeshEditStatus::Ok);
+        } else {
+            CHECK(mesh.AddVertex(mesh.Position(3)));
+        }
+
+        CHECK(mesh.VertexCount() == 5 && mesh.Position(4) == expected);
+    }
+}
+
+TEST(DynamicMesh_SetTriangleKeepsTheEdgesItStillUses) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    for (uint32 point = 0; point < 4; ++point) {
+        (void)AddPoint(mesh, point, point * point, 0);
+    }
+
+    const uint32 triangle = AddFace(mesh, 0, 1, 2);
+    const MeshIndexTriple edges = mesh.TriangleEdges(triangle);
+    REQUIRE(mesh.SetTriangle(triangle, {{0, 1, 2}}) == MeshEditStatus::Ok);
+    CHECK(mesh.TriangleEdges(triangle) == edges && IsSound(mesh));
+    // 돌린 차례와 뒤집은 차례에서도 같은 두 정점은 같은 모서리다.
+    REQUIRE(mesh.SetTriangle(triangle, {{2, 1, 0}}) == MeshEditStatus::Ok);
+    CHECK((mesh.TriangleEdges(triangle) == MeshIndexTriple{{edges[1], edges[0], edges[2]}}));
+    REQUIRE(mesh.SetTriangle(triangle, {{0, 1, 3}}) == MeshEditStatus::Ok);
+    CHECK(mesh.TriangleEdges(triangle)[0] == edges[0] && !mesh.IsVertex(2));
+    CHECK(mesh.EdgeCount() == 3 && IsSound(mesh));
 }
 
 } // namespace dynamic_mesh_edit_tests_file

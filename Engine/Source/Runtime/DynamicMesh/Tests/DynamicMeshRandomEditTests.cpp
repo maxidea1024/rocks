@@ -15,6 +15,8 @@ constexpr uint32 Steps = 4000;
 constexpr uint32 VertexRange = 14;
 constexpr uint32 TriangleRange = 40;
 constexpr uint32 CompactEvery = 500;
+// 둘레 조회는 느리므로 몇 걸음마다 본다.
+constexpr uint32 AroundEvery = 5;
 constexpr uint32 CornerDraws = 4;
 
 // 정답 구현이 삼각형을 받아들이는지다. replaced는 바꿀 삼각형이다.
@@ -50,8 +52,10 @@ public:
     void Run() noexcept {
         for (uint32 step = 1; step <= Steps; ++step) {
             Edit();
-            CHECK(model_.Matches(mesh_));
-            if (!IsSound(mesh_)) {
+            const bool matched =
+                model_.Matches(mesh_) && (step % AroundEvery != 0 || model_.MatchesAround(mesh_));
+            CHECK(matched);
+            if (!matched || !IsSound(mesh_)) {
                 return;
             }
 
@@ -61,10 +65,24 @@ public:
             }
         }
 
+        CheckCopies();
         CHECK(accepted_ > Steps / 4 && refused_ > Steps / 20);
     }
 
 private:
+    // 구멍과 나비 넥타이가 많은 메시를 베끼고 붙인다.
+    void CheckCopies() noexcept {
+        DynamicMesh copy(mesh_.GetAllocator());
+        REQUIRE(copy.CopyFrom(mesh_));
+        CHECK(IsSound(copy) && IsSameMesh(copy, mesh_));
+        MeshAppendOffsets offsets;
+        REQUIRE(copy.Append(mesh_, offsets));
+        CHECK(IsSound(copy) && copy.TriangleCount() == mesh_.TriangleCount() * 2);
+        DynamicMeshModel doubled(mesh_.GetAllocator());
+        REQUIRE(doubled.Read(copy));
+        CHECK(doubled.Matches(copy) && doubled.MatchesAround(copy));
+    }
+
     MeshIndexTriple Corners() noexcept {
         MeshIndexTriple corners;
         for (uint32& corner : corners.ids) {
@@ -115,6 +133,29 @@ private:
         case 6:
             Reverse(triangle);
             return;
+        case 10:
+            InsertTriangle(triangle);
+            return;
+        case 11:
+            // 드물게 메시 전체를 바꾼다.
+            if (triangle == 0) {
+                mesh_.ReverseOrientation();
+                for (uint32 each = 0; each < model_.TriangleLimit(); ++each) {
+                    ReverseModel(each);
+                }
+            } else if (triangle == 1) {
+                uint32 isolatedCount = 0;
+                for (uint32 each = 0; each < model_.VertexLimit(); ++each) {
+                    if (model_.IsVertex(each) && model_.CountVertexUses(each) == 0) {
+                        ++isolatedCount;
+                        model_.SetVertex(each, false);
+                    }
+                }
+
+                CHECK(mesh_.RemoveIsolatedVertices() == isolatedCount);
+            }
+
+            return;
         default:
             AddTriangle();
             return;
@@ -129,6 +170,17 @@ private:
         if (expected == MeshEditStatus::Ok) {
             CHECK(!model_.IsTriangle(added));
             model_.SetTriangle(added, corners);
+        }
+    }
+
+    void InsertTriangle(uint32 triangle) noexcept {
+        const MeshIndexTriple corners = Corners();
+        const MeshEditStatus expected = model_.IsTriangle(triangle)
+                                            ? MeshEditStatus::AlreadyExists
+                                            : Expect(model_, corners, InvalidMeshId);
+        Count(mesh_.InsertTriangle(triangle, corners), expected);
+        if (expected == MeshEditStatus::Ok) {
+            model_.SetTriangle(triangle, corners);
         }
     }
 
@@ -181,7 +233,11 @@ private:
         const bool alive = model_.IsTriangle(triangle);
         Count(mesh_.ReverseTriangle(triangle),
               alive ? MeshEditStatus::Ok : MeshEditStatus::NotATriangle);
-        if (alive) {
+        ReverseModel(triangle);
+    }
+
+    void ReverseModel(uint32 triangle) noexcept {
+        if (model_.IsTriangle(triangle)) {
             const MeshIndexTriple corners = model_.Triangle(triangle);
             model_.SetTriangle(triangle, {{corners[1], corners[0], corners[2]}});
         }

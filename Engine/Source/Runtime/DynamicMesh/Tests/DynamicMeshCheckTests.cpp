@@ -92,6 +92,41 @@ TEST(DynamicMeshCheck_FindsBrokenRings) {
     });
 }
 
+// 두 모서리가 같은 두 정점을 잇는다. 고리와 개수는 모두 맞는다.
+TEST(DynamicMeshCheck_FindsDuplicateEdges) {
+    SystemAllocator allocator;
+    DynamicMesh mesh(allocator);
+    for (uint32 point = 0; point < 5; ++point) {
+        (void)AddPoint(mesh, point, point * point, 0);
+    }
+
+    const uint32 first = AddFace(mesh, 0, 1, 2);
+    const uint32 second = AddFace(mesh, 0, 3, 4);
+    // 정점 3을 정점 1로 바꾸고 두 고리를 잇는다.
+    const uint32 ring[4] = {mesh.TriangleEdges(first)[0], mesh.TriangleEdges(first)[1],
+                            mesh.TriangleEdges(second)[0], mesh.TriangleEdges(second)[1]};
+    auto& edges = MeshAccess::Edges(mesh);
+    edges[ring[2]].vertices[1] = 1;
+    edges[ring[3]].vertices[0] = 1;
+    for (uint32 slot = 0; slot < 4; ++slot) {
+        auto& edge = edges[ring[slot]];
+        const uint32 side = edge.vertices[0] == 1 ? 0 : 1;
+        edge.next[side] = ring[(slot + 1) % 4];
+        edge.previous[side] = ring[(slot + 3) % 4];
+    }
+
+    auto& vertices = MeshAccess::Vertices(mesh);
+    vertices[1].edgeCount = 4;
+    vertices[1].triangleCount = 2;
+    MeshAccess::Triangles(mesh)[second].vertices[1] = 1;
+    REQUIRE(vertices.TryRemoveAt(3));
+    MeshCheckIssue issue;
+    auto checked = CheckMesh(mesh, MeshCheckOptions{}, issue);
+    REQUIRE(checked);
+    CHECK(!checked.Value() && issue.rule == MeshCheckRule::DuplicateEdge);
+    CHECK(issue.element == ring[2]);
+}
+
 TEST(DynamicMeshCheck_OptionsRefuseAllowedShapes) {
     SystemAllocator allocator;
     MeshCheckIssue issue;

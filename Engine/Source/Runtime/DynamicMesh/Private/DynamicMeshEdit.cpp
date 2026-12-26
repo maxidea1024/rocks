@@ -1,12 +1,10 @@
 #include <Core/Assert.h>
+#include <Core/Move.h>
 #include <DynamicMesh/DynamicMesh.h>
 
 namespace rocks {
 
 namespace {
-
-// 더할 수 있는 번호의 수다. InvalidMeshId는 번호로 쓰지 않는다.
-constexpr usize MaxMeshIds = InvalidMeshId;
 
 MeshEditStatus StatusOf(ErrorCode error) noexcept {
     return error == ErrorCode::Overflow || error == ErrorCode::CapacityExceeded
@@ -17,16 +15,17 @@ MeshEditStatus StatusOf(ErrorCode error) noexcept {
 // 번호가 limit 미만인 자리를 모두 잡는다. 되풀이해 조금씩 늘려도 할당 횟수가 로그로 는다.
 template <typename Item>
 MeshEditStatus ReserveIds(SparseArray<Item>& items, usize limit) noexcept {
+    constexpr usize MaxIds = SparseArray<Item>::MaxSlots;
     if (limit <= items.Capacity()) {
         return MeshEditStatus::Ok;
     }
 
-    if (limit > MaxMeshIds) {
+    if (limit > MaxIds) {
         return MeshEditStatus::TooManyElements;
     }
 
     const usize grown = ArrayGrowthCapacity(items.Capacity(), limit, sizeof(Item));
-    auto reserved = items.TryReserve(grown < MaxMeshIds ? grown : MaxMeshIds);
+    auto reserved = items.TryReserve(grown < MaxIds ? grown : MaxIds);
     return reserved ? MeshEditStatus::Ok : StatusOf(reserved.Error());
 }
 
@@ -36,6 +35,14 @@ MeshEditStatus ReserveItems(SparseArray<Item>& items, usize count) noexcept {
     const usize reusable = items.MaxIndex() - items.Size();
     return count <= reusable ? MeshEditStatus::Ok
                              : ReserveIds(items, items.MaxIndex() + (count - reusable));
+}
+
+// 정확히 capacity개의 자리를 잡는다.
+template <typename Item>
+Result<void> ReserveExactly(SparseArray<Item>& items, usize capacity) noexcept {
+    auto reserved = items.TryReserve(capacity);
+    return reserved ? Result<void>::Success()
+                    : Result<void>::Failure(ToErrorCode(StatusOf(reserved.Error())));
 }
 
 // 잡아 둔 자리에 더한다.
@@ -64,8 +71,30 @@ DynamicMesh::DynamicMesh(Allocator& allocator) noexcept
     : vertices_(allocator), edges_(allocator), triangles_(allocator) {
 }
 
+DynamicMesh::DynamicMesh(DynamicMesh&& other) noexcept
+    : vertices_(Move(other.vertices_)), edges_(Move(other.edges_)),
+      triangles_(Move(other.triangles_)), shapeVersion_(other.shapeVersion_),
+      topologyVersion_(other.topologyVersion_) {
+    other.MarkTopologyChanged();
+}
+
+DynamicMesh& DynamicMesh::operator=(DynamicMesh&& other) noexcept {
+    if (this != &other) {
+        vertices_ = Move(other.vertices_);
+        edges_ = Move(other.edges_);
+        triangles_ = Move(other.triangles_);
+        MarkTopologyChanged();
+        other.MarkTopologyChanged();
+    }
+
+    return *this;
+}
+
 Result<uint32> DynamicMesh::AddVertex(const Vec3d& position) noexcept {
-    if (!position.IsFinite()) {
+    // 자리를 잡으면 저장소가 옮겨질 수 있다. position이 이 메시의 정점이어도 되게 먼저 베낀다.
+    Vertex vertex;
+    vertex.position = position;
+    if (!vertex.position.IsFinite()) {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -73,15 +102,15 @@ Result<uint32> DynamicMesh::AddVertex(const Vec3d& position) noexcept {
         return Result<uint32>::Failure(ToErrorCode(reserved));
     }
 
-    Vertex vertex;
-    vertex.position = position;
     const uint32 id = AddReserved(vertices_, vertex);
     MarkTopologyChanged();
     return Result<uint32>::Success(id);
 }
 
 MeshEditStatus DynamicMesh::InsertVertex(uint32 vertex, const Vec3d& position) noexcept {
-    if (vertex == InvalidMeshId || !position.IsFinite()) {
+    Vertex item;
+    item.position = position;
+    if (vertex == InvalidMeshId || !item.position.IsFinite()) {
         return MeshEditStatus::InvalidValue;
     }
 
@@ -94,8 +123,6 @@ MeshEditStatus DynamicMesh::InsertVertex(uint32 vertex, const Vec3d& position) n
         return reserved;
     }
 
-    Vertex item;
-    item.position = position;
     const bool inserted = vertices_.TryEmplaceAt(vertex, item).IsOk();
     ROCKS_ASSERT(inserted);
     MarkTopologyChanged();
@@ -104,12 +131,14 @@ MeshEditStatus DynamicMesh::InsertVertex(uint32 vertex, const Vec3d& position) n
 
 MeshEditStatus DynamicMesh::AddTriangle(const MeshIndexTriple& vertices,
                                         uint32& triangle) noexcept {
-    if (const MeshEditStatus checked = CheckTriangle(vertices, InvalidMeshId);
+    uint32 newEdges = 0;
+    if (const MeshEditStatus checked = CheckTriangle(vertices, InvalidMeshId, newEdges);
         checked != MeshEditStatus::Ok) {
         return checked;
     }
 
-    if (const MeshEditStatus reserved = ReserveMore(0, 3, 1); reserved != MeshEditStatus::Ok) {
+    if (const MeshEditStatus reserved = ReserveMore(0, newEdges, 1);
+        reserved != MeshEditStatus::Ok) {
         return reserved;
     }
 
@@ -130,12 +159,14 @@ MeshEditStatus DynamicMesh::InsertTriangle(uint32 triangle,
         return MeshEditStatus::AlreadyExists;
     }
 
-    if (const MeshEditStatus checked = CheckTriangle(vertices, InvalidMeshId);
+    uint32 newEdges = 0;
+    if (const MeshEditStatus checked = CheckTriangle(vertices, InvalidMeshId, newEdges);
         checked != MeshEditStatus::Ok) {
         return checked;
     }
 
-    if (const MeshEditStatus reserved = ReserveMore(0, 3, 0); reserved != MeshEditStatus::Ok) {
+    if (const MeshEditStatus reserved = ReserveMore(0, newEdges, 0);
+        reserved != MeshEditStatus::Ok) {
         return reserved;
     }
 
@@ -207,17 +238,19 @@ MeshEditStatus DynamicMesh::SetTriangle(uint32 triangle, const MeshIndexTriple& 
         return MeshEditStatus::NotATriangle;
     }
 
-    if (const MeshEditStatus checked = CheckTriangle(vertices, triangle);
+    uint32 newEdges = 0;
+    if (const MeshEditStatus checked = CheckTriangle(vertices, triangle, newEdges);
         checked != MeshEditStatus::Ok) {
         return checked;
     }
 
-    if (const MeshEditStatus reserved = ReserveMore(0, 3, 0); reserved != MeshEditStatus::Ok) {
+    if (const MeshEditStatus reserved = ReserveMore(0, newEdges, 0);
+        reserved != MeshEditStatus::Ok) {
         return reserved;
     }
 
     const MeshIndexTriple before = triangles_[triangle].vertices;
-    DetachTriangle(triangle);
+    DetachTriangle(triangle, vertices);
     AttachTriangle(triangle, vertices);
     if (isolated == IsolatedVertices::Remove) {
         for (const uint32 vertex : before.ids) {
@@ -270,15 +303,15 @@ MeshEditStatus DynamicMesh::SetPosition(uint32 vertex, const Vec3d& position) no
 }
 
 Result<void> DynamicMesh::Reserve(uint32 vertexCount, uint32 triangleCount) noexcept {
-    if (auto reserved = vertices_.TryReserve(vertexCount); !reserved) {
+    if (auto reserved = ReserveExactly(vertices_, vertexCount); !reserved) {
         return reserved;
     }
 
-    if (auto reserved = triangles_.TryReserve(triangleCount); !reserved) {
+    if (auto reserved = ReserveExactly(triangles_, triangleCount); !reserved) {
         return reserved;
     }
 
-    return edges_.TryReserve(usize{triangleCount} + usize{triangleCount} / 2);
+    return ReserveExactly(edges_, usize{triangleCount} + usize{triangleCount} / 2);
 }
 
 void DynamicMesh::Clear() noexcept {
@@ -320,8 +353,8 @@ MeshEditStatus DynamicMesh::ReserveLimits(usize vertexLimit, usize edgeLimit,
     return status;
 }
 
-MeshEditStatus DynamicMesh::CheckTriangle(const MeshIndexTriple& vertices,
-                                          uint32 replaced) const noexcept {
+MeshEditStatus DynamicMesh::CheckTriangle(const MeshIndexTriple& vertices, uint32 replaced,
+                                          uint32& newEdges) const noexcept {
     for (const uint32 vertex : vertices.ids) {
         if (!IsVertex(vertex)) {
             return MeshEditStatus::NotAVertex;
@@ -332,10 +365,12 @@ MeshEditStatus DynamicMesh::CheckTriangle(const MeshIndexTriple& vertices,
         return MeshEditStatus::RepeatedVertex;
     }
 
+    newEdges = 0;
     for (uint32 side = 0; side < 3; ++side) {
         const uint32 edge = FindEdge(vertices[side], vertices[(side + 1) % 3]);
-        if (edge != InvalidMeshId && !IsBoundaryEdge(edge) &&
-            !edges_[edge].triangles.Contains(replaced)) {
+        if (edge == InvalidMeshId) {
+            ++newEdges;
+        } else if (!IsBoundaryEdge(edge) && !edges_[edge].triangles.Contains(replaced)) {
             return MeshEditStatus::NonmanifoldEdge;
         }
     }
@@ -413,7 +448,10 @@ void DynamicMesh::AttachTriangle(uint32 triangle, const MeshIndexTriple& vertice
         }
 
         MeshIndexPair& sides = edges_[edge].triangles;
-        sides[sides[0] == InvalidMeshId ? 0 : 1] = triangle;
+        if (!sides.Contains(triangle)) {
+            sides[sides[0] == InvalidMeshId ? 0 : 1] = triangle;
+        }
+
         item.edges[side] = edge;
         ++vertices_[start].triangleCount;
     }
@@ -421,10 +459,14 @@ void DynamicMesh::AttachTriangle(uint32 triangle, const MeshIndexTriple& vertice
     triangles_[triangle] = item;
 }
 
-void DynamicMesh::DetachTriangle(uint32 triangle) noexcept {
+void DynamicMesh::DetachTriangle(uint32 triangle, const MeshIndexTriple& kept) noexcept {
     const Triangle item = triangles_[triangle];
     for (uint32 side = 0; side < 3; ++side) {
         --vertices_[item.vertices[side]].triangleCount;
+        if (kept.Contains(item.vertices[side]) && kept.Contains(item.vertices[(side + 1) % 3])) {
+            continue;
+        }
+
         MeshIndexPair& sides = edges_[item.edges[side]].triangles;
         if (sides[0] == triangle) {
             sides[0] = sides[1];
