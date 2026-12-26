@@ -98,12 +98,42 @@ void RendererRayScenes::SetSettings(const RaySceneSettings& settings) noexcept {
     opacity_.SetLimits(opacityBytes, settings.opacityEvaluationsPerFrame);
 }
 
+const char* RendererRayScenes::PathTracingBlocker() const noexcept {
+    if (!pathTracingEnabled_) {
+        return "render.path_tracing.enabled is off";
+    }
+
+    if (!caps_.supported) {
+        return "the device or the cooked engine shaders have no hardware ray tracing";
+    }
+
+    if (!settings_.enabled) {
+        return "render.ray_scene.enabled is off";
+    }
+
+    if (!caps_.pathTracing) {
+        return "the engine shaders have no path tracer (recook the engine shaders)";
+    }
+
+    return caps_.hitMaterials ? nullptr
+                              : "the project shaders are cooked without "
+                                "shaderSettings.rayHitMaterials in the target profile";
+}
+
 bool RendererRayScenes::ViewTracesRays(const ViewDesc& view) const noexcept {
+    if (view.renderMode == RenderMode::PathTracing) {
+        return PathTracingBlocker() == nullptr;
+    }
+
     return CanTrace() && (view.raySceneVisualization != RaySceneVisualization::None ||
                           ViewTracesIndirectRays(view, indirectLightingCaps_, radia_));
 }
 
 bool RendererRayScenes::ViewShadesRayHits(const ViewDesc& view) const noexcept {
+    if (view.renderMode == RenderMode::PathTracing) {
+        return PathTracingBlocker() == nullptr;
+    }
+
     return CanTrace() && caps_.hitMaterials &&
            (ShowsRaySurface(view.raySceneVisualization) ||
             ShadesIndirectHits(
@@ -161,6 +191,7 @@ Result<void> RendererRayScenes::Update(const RenderScene& scene, const GpuScene&
             RaySceneViewDesc traced;
             traced.view = view.id;
             traced.origin = view.cameraLocation;
+            traced.keepsAll = view.renderMode == RenderMode::PathTracing;
             for (const RayTerrainViewLods& entry : terrainLods) {
                 if (entry.view == view.id) {
                     traced.terrainLods = entry.lods;

@@ -1,0 +1,226 @@
+// 경로가 맞은 표면을 비추고 다음 광선을 고른다(엔진 셰이더 타입 PathTracingShadeCompute — Docs/Design/RayScene 10.5절, UE
+// PathTracing.usf의 튕김 하나). thread 하나가 광선 하나다.
+//
+//   빛 += 경로의 무게 × (자체발광 + 광원 하나에서 고른 직접광 + 다음 방향에 놓인 광원들)
+//
+// 뒤의 둘은 같은 직접광을 두 가지로 고른 것이라 power heuristic으로 나눈다. 광원은 장면에 면으로 있지 않아서 튕긴 광선이
+// 스스로 맞힐 수 없다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/CloudShadowSamplingConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingParameters.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingConstants.rsh"
+#include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
+
+#define DIRECT_LIGHTING_LIGHT_DATA forwardLight_lightData
+#define DIRECT_LIGHTING_LIGHT_GRID forwardLight_lightGrid
+#define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
+#define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
+#define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
+#define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS forwardLight_lightProfileAtlas
+#define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER forwardLight_lightProfileAtlasSampler
+#define DIRECT_LIGHTING_RECT_ATLAS forwardLight_rectLightAtlas
+#define DIRECT_LIGHTING_RECT_ATLAS_SAMPLER forwardLight_rectLightAtlasSampler
+#define DIRECT_LIGHTING_CLOUD_SHADOW 1
+#define DIRECT_LIGHTING_ATMOSPHERE_TRANSMITTANCE 1
+#include "/Engine/Private/Lighting/DirectLighting.rsh"
+#define PREINTEGRATED_GF_TABLE forwardLight_preintegratedGf
+#include "/Engine/Private/Shading/PreintegratedGf.rsh"
+
+#include "/Engine/Private/PathTracing/PathTracingCommon.rsh"
+#include "/Engine/Private/PathTracing/PathTracingLights.rsh"
+#include "/Engine/Private/PathTracing/PathTracingSurface.rsh"
+#include "/Engine/Private/RayTracing/RayHitPlace.rsh"
+#include "/Engine/Private/RayTracing/RayPath.rsh"
+#include "/Engine/Private/RayTracing/RaySceneCommon.rsh"
+#include "/Engine/Private/RayTracing/RayHitRecord.rsh"
+
+// 광선의 시작을 표면에서 띄우는 거리(cm)의 하한과, 카메라까지의 거리에 곱하는 값이다(8.4.3절과 같다).
+static const float PathRayBias = 0.05;
+static const float PathRayRelativeBias = 1.0e-4;
+
+// 고른 광원이다. total이 0이면 빛을 줄 광원이 없다.
+struct PathLightChoice {
+    uint lightIndex;
+    float estimate;
+    float total;
+};
+
+// direction으로 떠나는 광선의 시작이다.
+float3 PathRayStart(RayHitPlace place, float3 direction) {
+    const float bias = max(length(place.position) * PathRayRelativeBias, PathRayBias);
+    return place.position + place.normal * (dot(place.normal, direction) < 0.0 ? -bias : bias);
+}
+
+// 어림에 비례하는 확률로 광원 하나를 고른다. 훑으면서 고르므로 배열이 필요 없다. 난수 하나를 남은 구간으로 늘려 다시 쓴다.
+PathLightChoice ChoosePathLight(PathSurface surface, float3 position, float random) {
+    const bool transmits = surface.transmissionShare > 0.0;
+    PathLightChoice choice = (PathLightChoice)0;
+    [loop]
+    for (uint index = 0u; index < PathTracingRoot.pathTracingState.x; ++index) {
+        const float estimate =
+            EstimatePathLight(LoadForwardLight(index), position, surface.geometryNormal, transmits);
+        if (estimate > 0.0) {
+            choice.total += estimate;
+            const float share = estimate / choice.total;
+            if (random < share) {
+                choice.lightIndex = index;
+                choice.estimate = estimate;
+                random /= share;
+            } else {
+                random = (random - share) / (1.0 - share);
+            }
+        }
+    }
+
+    return choice;
+}
+
+// 자기 확률 own으로 고른 표본의 무게다. other는 다른 방법이 같은 방향을 고를 확률이다.
+float PathPowerHeuristic(float own, float other) {
+    const float ratio = other / own;
+    return 1.0 / (1.0 + ratio * ratio);
+}
+
+// lobe마다 광원의 배율을 곱한 BRDF × cos다.
+float3 PathLightResponse(PathScattering scattering, ForwardLight light) {
+    return scattering.diffuse * light.diffuseScale + scattering.specular * light.specularScale;
+}
+
+bool PathSeesLight(RayHitPlace place, ForwardLight light, PathLightRay lightRay) {
+    bool seen = true;
+    if (light.castsShadows) {
+        const RayDesc ray =
+            MakeRay(PathRayStart(place, lightRay.direction), 0.0, lightRay.direction, lightRay.reach);
+        seen = !TraceRayScene(ray, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, RayMaskOpaqueShadow).found;
+    }
+
+    return seen;
+}
+
+// 광원 하나를 골라 그 면의 한 점에서 오는 빛이다.
+float3 PathLightSampled(uint slot, PathSurface surface, RayHitPlace place, PathLightChoice choice) {
+    float3 result = float3(0.0, 0.0, 0.0);
+    if (choice.total > 0.0) {
+        const ForwardLight light = LoadForwardLight(choice.lightIndex);
+        const float share = choice.estimate / choice.total;
+        const PathLightRay picked =
+            SamplePathLight(light, place.position, PathTracingRandom(slot, PathRandomLight));
+        if (picked.valid) {
+            const PathScattering scattering = EvaluatePathSurface(surface, picked.direction);
+            // 크기가 없는 광원은 튕긴 광선이 맞힐 수 없으므로 모두 여기서 온다.
+            const float weight = picked.pdf > 0.0 ? PathPowerHeuristic(picked.pdf * share, scattering.pdf) : 1.0;
+            const float3 value = PathLightResponse(scattering, light) * picked.radianceOverPdf * (weight / share);
+            if (any(value > 0.0)) {
+                if (PathSeesLight(place, light, picked)) {
+                    result = value * PathLightTint(choice.lightIndex, light, place.position,
+                                                   !PathTracingHas(PathTracingPrimary));
+                }
+            }
+        }
+    }
+
+    return result;
+}
+
+// 다음 광선의 방향에 놓인 광원들의 빛이다.
+float3 PathLightsAlong(PathSurface surface, RayHitPlace place, PathLightChoice choice, float3 direction,
+                       PathScattering scattering) {
+    const bool transmits = surface.transmissionShare > 0.0;
+    float3 result = float3(0.0, 0.0, 0.0);
+    [loop]
+    for (uint index = 0u; index < PathTracingRoot.pathTracingState.x; ++index) {
+        const ForwardLight light = LoadForwardLight(index);
+        const float estimate = EstimatePathLight(light, place.position, surface.geometryNormal, transmits);
+        if (estimate > 0.0) {
+            const PathLightRay met = HitPathLight(light, place.position, direction);
+            if (met.valid) {
+                const float weight = PathPowerHeuristic(scattering.pdf, met.pdf * estimate / choice.total);
+                const float3 value =
+                    PathLightResponse(scattering, light) * met.radiance * (weight / scattering.pdf);
+                if (any(value > 0.0)) {
+                    if (PathSeesLight(place, light, met)) {
+                        result +=
+                            value * PathLightTint(index, light, place.position, !PathTracingHas(PathTracingPrimary));
+                    }
+                }
+            }
+        }
+    }
+
+    return result;
+}
+
+// 다음 광선이다. 무게가 줄어든 만큼의 확률로 끝낸다(Russian roulette).
+RayPath ContinuePath(RayPath path, RayHitRecord record, RayHitPlace place, PathDirection next, float3 throughput,
+                     float random) {
+    const float3 weight = path.weight * throughput;
+    const float before = max(path.weight.x, max(path.weight.y, path.weight.z));
+    const float after = max(weight.x, max(weight.y, weight.z));
+    const float survival = before > 0.0 ? sqrt(saturate(after / before)) : 0.0;
+    RayPath result = EndedRayPath();
+    if (random < survival) {
+        result.alive = true;
+        result.start = PathRayStart(place, next.direction);
+        result.direction = next.direction;
+        result.weight = weight / survival;
+        result.roughness = max(path.roughness, next.roughness);
+        result.width = record.coneWidth;
+        result.spread = path.spread;
+    }
+
+    return result;
+}
+
+void ShadePathHit(uint slot, RayHitRecord record) {
+    const RayPath path = LoadRayPath(rayPathsOutput, slot);
+    const RayHitPlace place = LoadRayHitPlace(rayHitPlaces, slot);
+    const RaySurface stored = LoadRaySurface(raySurfaces, slot);
+    RayPath next = EndedRayPath();
+    // 표면을 구하지 못했으면 빛을 내지 않는 검은 면이다.
+    float3 light = float3(0.0, 0.0, 0.0);
+    if (stored.found) {
+        light = place.lit ? stored.emissive * oneOverPreExposure : light;
+        const float roughness =
+            PathTracingHas(PathTracingRoughens) ? max(stored.roughness, path.roughness) : stored.roughness;
+        const PathSurface surface = MakePathSurface(stored, place.normal, -record.direction, roughness);
+        [branch]
+        if (!PathTracingHas(PathTracingLast) && PathSurfaceScatters(surface)) {
+            const float2 choices = PathTracingRandom(slot, PathRandomChoice);
+            const PathLightChoice choice = ChoosePathLight(surface, place.position, choices.x);
+            light += PathLightSampled(slot, surface, place, choice);
+            const PathDirection direction = SamplePathSurface(
+                surface, PathTracingRandom(slot, PathRandomDirection), PathTracingRandom(slot, PathRandomLobe).x);
+            if (direction.valid) {
+                const PathScattering scattering = EvaluatePathSurface(surface, direction.direction);
+                if (scattering.pdf > 0.0) {
+                    light += PathLightsAlong(surface, place, choice, direction.direction, scattering);
+                    next = ContinuePath(path, record, place, direction,
+                                        (scattering.diffuse + scattering.specular) / scattering.pdf, choices.y);
+                }
+            }
+        }
+    }
+
+    const float3 carried = path.weight * light;
+    const float3 before = asfloat(pathTracingLightsOutput.Load3(slot * PathTracingLightBytes));
+    pathTracingLightsOutput.Store3(
+        slot * PathTracingLightBytes,
+        asuint(before + (PathTracingHas(PathTracingPrimary) ? carried : LimitPathLight(carried))));
+    StoreRayPath(rayPathsOutput, slot, next);
+}
+
+[numthreads(64, 1, 1)]
+void PathTracingShadeCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, RayHitGroupSize);
+    if (slot < PathTracingRoot.pathTracingState.y) {
+        const RayHitRecord record = LoadRayHitRecord(rayHits, slot);
+        [branch]
+        if (record.found) {
+            ShadePathHit(slot, record);
+        } else {
+            StoreRayPath(rayPathsOutput, slot, EndedRayPath());
+        }
+    }
+}

@@ -1,0 +1,452 @@
+#include <Renderer/PathTracingGpu.h>
+
+#include <Base/NumericLimits.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+#include <Graphics/Device.h>
+#include <Platform/Atomics.h>
+#include <RenderBase/ComputeDispatch.h>
+#include <RenderBase/EngineShaderTypes.h>
+#include <RenderBase/FullscreenPass.h>
+#include <RenderBase/PipelineStatePresets.h>
+#include <RenderGraph/GraphPassAccesses.h>
+#include <RenderGraph/RenderGraph.h>
+#include <Renderer/LightProfileAtlasGpu.h>
+#include <Renderer/RadiaHitLightingGpu.h>
+#include <Renderer/RectLightAtlasGpu.h>
+#include <Renderer/RendererGpu.h>
+#include <Renderer/RendererLog.h>
+#include <Renderer/SceneGpuFrame.h>
+#include <Renderer/SkyLightGpu.h>
+#include <Renderer/VolumetricCloudGpu.h>
+#include <RendererShaders/PathTracingShaderParameters.h>
+#include <RendererShaders/PathTracingShaderParameters.shaderparams.h>
+#include <RendererShaders/PathTracingShaderTypes.h>
+#include <RendererShaders/RaySceneShaderTypes.h>
+#include <Shared/RaySceneLayout.h>
+
+#include "EngineComputeDispatch.h"
+#include "PostPassHelpers.h"
+#include "RadiaLightingPasses.h"
+#include "RadiaProbePasses.h"
+#include "RadiaTraceBindings.h"
+
+namespace rocks::render {
+
+namespace {
+
+TraceScopeName PathTracingCameraRaysPassName("Renderer.PathTracingCameraRays");
+TraceScopeName PathTracingTracePassName("Renderer.PathTracingTrace");
+TraceScopeName PathTracingShadePassName("Renderer.PathTracingShade");
+TraceScopeName PathTracingAccumulatePassName("Renderer.PathTracingAccumulate");
+TraceScopeName PathTracingCompositePassName("Renderer.PathTracingComposite");
+
+// 광선마다 가장 큰 칸이 히트 기록이다. 띠의 줄 수를 그것으로 정한다.
+static_assert(RaySurfaceBytes <= RayHitRecordBytes && RayHitPlaceBytes <= RayHitRecordBytes &&
+              RayPathBytes <= RayHitRecordBytes && PathTracingLightBytes <= RayHitRecordBytes);
+
+using PathTracingRecorder = radia_probe::Recorder<PathTracingParameters, PathTracingConstants>;
+
+graphics::PipelineBindingNames PathTracingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[0] = "forwardLight_lightData";
+    names.bufferViews[1] = RaySceneName;
+    names.bufferViews[2] = RayGeometriesName;
+    names.bufferViews[3] = RayTrianglesName;
+    names.bufferViews[4] = RayHitsName;
+    names.bufferViews[5] = RayHitPlacesName;
+    names.bufferViews[6] = RaySurfacesName;
+    names.bufferViews[7] = RayPathsName;
+    names.bufferViews[8] = PathTracingLightsName;
+    names.writableBuffers[0] = RayHitsOutputName;
+    names.writableBuffers[1] = RayHitPlacesOutputName;
+    names.writableBuffers[2] = RayPathsOutputName;
+    names.writableBuffers[3] = PathTracingLightsOutputName;
+    names.writableTextures[4] = PathTracingColorOutputName;
+    names.writableTextures[5] = PathTracingDepthOutputName;
+    return names;
+}
+
+// 띠 하나의 광선마다의 것이다. 다음 띠가 다시 쓴다.
+struct PathTracingStreams {
+    GraphBuffer hits;
+    GraphBuffer places;
+    GraphBuffer paths;
+    GraphBuffer lights;
+};
+
+Result<PathTracingStreams> CreatePathTracingStreams(RenderGraph& graph, uint64 rays) noexcept {
+    struct Request {
+        GraphBuffer* target;
+        uint32 bytes;
+        const char* name;
+    };
+
+    PathTracingStreams streams;
+    const Request requests[] = {{&streams.hits, RayHitRecordBytes, "PathTracingHits"},
+                                {&streams.places, RayHitPlaceBytes, "PathTracingHitPlaces"},
+                                {&streams.paths, RayPathBytes, "PathTracingPaths"},
+                                {&streams.lights, PathTracingLightBytes, "PathTracingLights"}};
+    for (const Request& request : requests) {
+        auto made = radia_lighting::CreateRawBuffer(graph, rays * (request.bytes / sizeof(uint32)),
+                                                    request.name);
+        if (!made) {
+            return Result<PathTracingStreams>::Failure(made.Error());
+        }
+
+        *request.target = made.Value();
+    }
+
+    return Result<PathTracingStreams>::Success(streams);
+}
+
+bool HasPathTracingInputs(const PathTracingInputs& inputs) noexcept {
+    const bool history = !inputs.historyColor.IsNull() && !inputs.historyDepth.IsNull();
+    return inputs.renderSize.x > 0 && inputs.renderSize.y > 0 && inputs.bindings != nullptr &&
+           !inputs.scene.scene.IsNull() && inputs.lighting != nullptr &&
+           inputs.lighting->surfaces != nullptr && !inputs.skyCube.IsNull() &&
+           (inputs.sample == 0 || history);
+}
+
+// 표면만 빼고 모두 채운 자원이다. CS마다 제가 쓰는 것만 고르므로 읽는 칸과 쓰는 칸이 같은 버퍼여도
+// 된다.
+Result<PathTracingParameters*>
+MakePathTracingParameters(RenderGraph& graph, const PathTracingInputs& inputs,
+                          const PathTracingStreams& streams,
+                          const PathTracingTargets& targets) noexcept {
+    using Out = Result<PathTracingParameters*>;
+    auto* const parameters = graph.AllocateParameters<PathTracingParameters>();
+    if (parameters == nullptr) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    const RadiaHitLighting& lighting = *inputs.lighting;
+    ForwardLightResources& lights = parameters->forwardLight;
+    lights.lightData.view = lighting.lights;
+    lights.lightProfileAtlas.texture = lighting.lightProfileAtlas;
+    lights.lightProfileAtlas.sampler = SamplerOverride::Of(LightProfileAtlasSampler());
+    lights.rectLightAtlas.texture = lighting.rectLightAtlas;
+    lights.rectLightAtlas.sampler = SamplerOverride::Of(RectLightAtlasSampler());
+    lights.preintegratedGf.texture = lighting.preintegratedGf;
+    CloudShadowMapResources& clouds = parameters->cloudShadowMaps;
+    clouds.map0.texture = lighting.cloudShadowMaps[0];
+    clouds.map0.sampler = SamplerOverride::Of(VolumetricCloudSampler());
+    clouds.map1.texture = lighting.cloudShadowMaps[1];
+    clouds.map1.sampler = SamplerOverride::Of(VolumetricCloudSampler());
+    parameters->radiaSkyCube.texture = inputs.skyCube;
+    parameters->radiaSkyCube.sampler = SamplerOverride::Of(SkyLightCubeSampler());
+    parameters->rayScene.view = inputs.scene.scene;
+    parameters->rayGeometries.view = inputs.scene.geometries;
+    parameters->rayTriangles.view = inputs.scene.triangles;
+
+    radia_lighting::GraphViews views(graph);
+    parameters->rayHits.view = views.Read(streams.hits);
+    parameters->rayHitPlaces.view = views.Read(streams.places);
+    parameters->rayPaths.view = views.Read(streams.paths);
+    parameters->pathTracingLights.view = views.Read(streams.lights);
+    parameters->rayHitsOutput.view = views.Write(streams.hits);
+    parameters->rayHitPlacesOutput.view = views.Write(streams.places);
+    parameters->rayPathsOutput.view = views.Write(streams.paths);
+    parameters->pathTracingLightsOutput.view = views.Write(streams.lights);
+    parameters->pathTracingColorOutput.view = views.Write(targets.color);
+    parameters->pathTracingDepthOutput.view = views.Write(targets.depth);
+    auto made = views.Status();
+    return made ? Out::Success(parameters) : Out::Failure(made.Error());
+}
+
+// 첫 표본은 이력을 읽지 않는다. 그 자리에 묶을 텍스처 하나를 둔다.
+Result<void> FillPathTracingHistory(RenderGraph& graph, const PathTracingInputs& inputs,
+                                    PathTracingParameters& out) noexcept {
+    if (inputs.sample != 0) {
+        out.pathTracingHistoryColor.texture = inputs.historyColor;
+        out.pathTracingHistoryDepth.texture = inputs.historyDepth;
+        return Result<void>::Success();
+    }
+
+    auto none = post_pass::AddEmptyTexture(graph, 1, graphics::PixelFormat::RGBA32Float,
+                                           "PathTracingNoHistory");
+    if (!none) {
+        return Result<void>::Failure(none.Error());
+    }
+
+    out.pathTracingHistoryColor.texture = none.Value();
+    out.pathTracingHistoryDepth.texture = none.Value();
+    return Result<void>::Success();
+}
+
+uint32 PathTracingFlagsOf(const PathTracingInputs& inputs, uint32 bounce) noexcept {
+    return (bounce == 0 ? PathTracingPrimary : 0u) |
+           (bounce == inputs.settings.maxBounces ? PathTracingLast : 0u) |
+           (inputs.settings.approximateCaustics ? PathTracingRoughens : 0u) |
+           (inputs.sample != 0 ? PathTracingBlendsHistory : 0u);
+}
+
+// 띠 하나의 표본을 구해 이력에 섞는다(10.3절). shared는 표면이 빈 자원이다.
+Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingShaders& shaders,
+                                const PathTracingInputs& inputs,
+                                const PathTracingParameters& shared, uint32 firstRow,
+                                uint32 rows) noexcept {
+    const uint32 width = static_cast<uint32>(inputs.renderSize.x);
+    const uint32 rays = width * rows;
+    const PathTracingSettings& settings = inputs.settings;
+    PathTracingConstants constants{};
+    constants.pathTracingControl = shader::ShaderUint4{width, firstRow, inputs.sample, 0u};
+    constants.pathTracingState =
+        shader::ShaderUint4{inputs.lighting->lightCount, rays, PathTracingFlagsOf(inputs, 0), 0u};
+    constants.pathTracingScale =
+        shader::ShaderFloat4{settings.filterWidth, settings.maxPathIntensity, PathTracingRayLength,
+                             1.0f / (static_cast<float>(inputs.sample) + 1.0f)};
+
+    const graphics::PipelineBindingNames names = PathTracingNames();
+    const ComputeGroupCount groups = WrapGroupCount(GroupsFor(rays, RayHitGroupSize));
+    PathTracingRecorder recorder(frame, &shared, constants, *inputs.bindings);
+    recorder.Add(shaders.cameraRays, names, PathTracingCameraRaysPassName, groups);
+    for (uint32 bounce = 0; bounce <= settings.maxBounces; ++bounce) {
+        constants.pathTracingControl.w = bounce;
+        constants.pathTracingState.z = PathTracingFlagsOf(inputs, bounce);
+        recorder.SetParameters(&shared);
+        recorder.Add(shaders.trace, names, PathTracingTracePassName, groups);
+        if (auto added = recorder.Status(); !added) {
+            return added;
+        }
+
+        auto surfaces = inputs.lighting->surfaces->AddSurfaces(frame, shared.rayHits.view, rays,
+                                                               RayHitGroups{});
+        auto* const parameters = frame.graph.AllocateParameters<PathTracingParameters>();
+        if (!surfaces || parameters == nullptr) {
+            return Result<void>::Failure(!surfaces ? surfaces.Error() : ErrorCode::OutOfMemory);
+        }
+
+        *parameters = shared;
+        parameters->raySurfaces.view = surfaces.Value();
+        recorder.SetParameters(parameters);
+        recorder.Add(shaders.shade, names, PathTracingShadePassName, groups);
+    }
+
+    recorder.SetParameters(&shared);
+    recorder.Add(shaders.accumulate, names, PathTracingAccumulatePassName, groups);
+    return recorder.Status();
+}
+
+// pass가 값으로 잡는 기록이다.
+struct PathTracingCompositeRecord {
+    SharedConstantBindings bindings;
+    SharedConstantSlotMap slotMap;
+    const ShaderResourceMap* resourceMap = nullptr;
+    const PathTracingCompositeParameters* parameters = nullptr;
+    graphics::PipelineHandle pipeline;
+    IntVec2 origin;
+    IntVec2 size;
+    uint32* failures = nullptr;
+};
+
+void ExecutePathTracingComposite(GraphPassContext& pass,
+                                 const PathTracingCompositeRecord& record) noexcept {
+    graphics::CommandContext& commands = pass.Commands();
+    commands.SetPipeline(record.pipeline);
+    commands.SetViewport(post_pass::RectViewport(record.origin, record.size));
+    commands.SetScissor(post_pass::RectScissor(record.origin, record.size));
+    if (!record.bindings.Apply(commands, record.slotMap) ||
+        !pass.SetParameters(*record.resourceMap, record.parameters)) {
+        if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
+            Log::Error(LogRenderer, "Path tracing could not bind its constants or resources; the "
+                                    "traced image is not drawn");
+        }
+
+        return;
+    }
+
+    DrawFullscreenTriangle(commands);
+}
+
+// 색은 덮인 비율을 알파로 하는 premultiplied 값이고, 덮은 만큼 장면 알파의 투명함을 없앤다. 깊이는
+// 늘 쓴다.
+Result<graphics::PipelineHandle>
+FindPathTracingCompositePipeline(const SceneGpuFrame& frame, const PathTracingShaders& shaders,
+                                 graphics::PixelFormat depthFormat) noexcept {
+    using Out = Result<graphics::PipelineHandle>;
+    auto request =
+        FullscreenPipelineRequest(frame.shaders, shaders.composite.entry, RendererSceneColorFormat);
+    if (!request) {
+        return Out::Failure(request.Error());
+    }
+
+    GraphicsPipelineRequest pipeline = request.Value();
+    pipeline.vertexEntry = shaders.vertexEntry;
+    graphics::ColorTargetBlend blend;
+    blend.enable = true;
+    blend.sourceColor = graphics::BlendFactor::One;
+    blend.destinationColor = graphics::BlendFactor::InverseSourceAlpha;
+    blend.sourceAlpha = graphics::BlendFactor::Zero;
+    blend.destinationAlpha = graphics::BlendFactor::InverseSourceAlpha;
+    blend.writeMask = graphics::ColorWriteMask::All;
+    SetBlend(pipeline.state, blend);
+    pipeline.state.depthFormat = depthFormat;
+    pipeline.state.depthStencil.depthTest = true;
+    pipeline.state.depthStencil.depthWrite = true;
+    pipeline.state.depthStencil.depthCompare = graphics::CompareFunction::Always;
+    auto handle = frame.cache.FindOrCreate(pipeline);
+    if (!handle) {
+        Log::Error(LogRenderer, "The path tracing composite pipeline could not be created: {Error}",
+                   ErrorCodeName(handle.Error()));
+    }
+
+    return handle;
+}
+
+} // namespace
+
+Result<void> OpenPathTracing(Allocator& allocator, ShaderSet& shaders,
+                             const SharedConstantSlotTable& slots,
+                             PathTracingShaders& out) noexcept {
+    struct Request {
+        const shader::ShaderTypeName& type;
+        RadiaProbeShaderPass& target;
+    };
+
+    PathTracingShaders opened;
+    const Request requests[] = {{PathTracingCameraRaysComputeType, opened.cameraRays},
+                                {PathTracingTraceComputeType, opened.trace},
+                                {PathTracingShadeComputeType, opened.shade},
+                                {PathTracingAccumulateComputeType, opened.accumulate}};
+    for (const Request& request : requests) {
+        auto made = radia_trace::OpenRayPass<PathTracingParameters>(
+            allocator, shaders, slots, request.type, 0, PathTracingNames(), request.target);
+        if (!made) {
+            return made;
+        }
+
+        if (request.target.shader.map == nullptr) {
+            return Result<void>::Success();
+        }
+    }
+
+    auto vertex = shaders.FindEntry(FullscreenTriangleVertexType.hash, shader::NoVertexInputType);
+    auto pixel = shaders.FindEntry(PathTracingCompositePixelType.hash, shader::NoVertexInputType);
+    if (!vertex || !pixel) {
+        return radia_trace::IgnoreMissingRayPass(
+            Result<void>::Failure(!vertex ? vertex.Error() : pixel.Error()));
+    }
+
+    opened.vertexEntry = vertex.Value();
+    auto composite = OpenFullscreenPixelShader(
+        allocator, shaders, slots, opened.vertexEntry, pixel.Value(),
+        shader::ShaderParameterLayoutOf<PathTracingCompositeParameters>(),
+        graphics::PipelineBindingNames{}, "path tracing composite", opened.composite);
+    if (!composite) {
+        return composite;
+    }
+
+    out = Move(opened);
+    return Result<void>::Success();
+}
+
+uint32 PathTracingBandRows(IntVec2 renderSize, uint64 bufferBytes) noexcept {
+    if (renderSize.x <= 0 || renderSize.y <= 0) {
+        return 0;
+    }
+
+    const uint64 width = static_cast<uint64>(renderSize.x);
+    const uint64 rays =
+        math::Min(bufferBytes / RayHitRecordBytes, uint64{NumericLimits<uint32>::Max()});
+    return static_cast<uint32>(math::Min(rays / width, static_cast<uint64>(renderSize.y)));
+}
+
+Result<PathTracingTargets> AddPathTracingPasses(const SceneGpuFrame& frame,
+                                                const PathTracingShaders& shaders,
+                                                const PathTracingInputs& inputs) noexcept {
+    using Out = Result<PathTracingTargets>;
+    const uint32 bandRows =
+        PathTracingBandRows(inputs.renderSize, frame.device.Caps().limits.storageBufferBytes);
+    if (!shaders.IsOpen() || !HasPathTracingInputs(inputs) || bandRows == 0) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    RenderGraph& graph = frame.graph;
+    auto color = post_pass::CreateTexture(graph, inputs.renderSize, 1,
+                                          graphics::PixelFormat::RGBA32Float, "PathTracingColor");
+    auto depth = post_pass::CreateTexture(graph, inputs.renderSize, 1,
+                                          graphics::PixelFormat::R32Float, "PathTracingDepth");
+    if (!color || !depth) {
+        return Out::Failure(!color ? color.Error() : depth.Error());
+    }
+
+    const PathTracingTargets targets{color.Value(), depth.Value()};
+    const uint32 rows = static_cast<uint32>(inputs.renderSize.y);
+    auto streams = CreatePathTracingStreams(graph, static_cast<uint64>(inputs.renderSize.x) *
+                                                       static_cast<uint64>(bandRows));
+    if (!streams) {
+        return Out::Failure(streams.Error());
+    }
+
+    auto shared = MakePathTracingParameters(graph, inputs, streams.Value(), targets);
+    if (!shared) {
+        return Out::Failure(shared.Error());
+    }
+
+    if (auto filled = FillPathTracingHistory(graph, inputs, *shared.Value()); !filled) {
+        return Out::Failure(filled.Error());
+    }
+
+    for (uint32 first = 0; first < rows; first += bandRows) {
+        auto added = AddPathTracingBand(frame, shaders, inputs, *shared.Value(), first,
+                                        math::Min(bandRows, rows - first));
+        if (!added) {
+            return Out::Failure(added.Error());
+        }
+    }
+
+    return Out::Success(targets);
+}
+
+Result<void> AddPathTracingCompositePass(const SceneGpuFrame& frame,
+                                         const PathTracingShaders& shaders,
+                                         const PathTracingCompositeInputs& inputs) noexcept {
+    if (!shaders.IsOpen() || inputs.bindings == nullptr || inputs.traced.color.IsNull() ||
+        inputs.traced.depth.IsNull() || inputs.aerialPerspective.IsNull() ||
+        inputs.sceneColor.IsNull() || inputs.sceneDepth.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    RenderGraph& graph = frame.graph;
+    auto pipeline = FindPathTracingCompositePipeline(frame, shaders, inputs.depthFormat);
+    if (!pipeline) {
+        return Result<void>::Failure(pipeline.Error());
+    }
+
+    auto* const parameters = graph.AllocateParameters<PathTracingCompositeParameters>();
+    auto failures = graph.Arena().TryNew<uint32>(0u);
+    if (parameters == nullptr || !failures) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    parameters->pathTracingColor.texture = inputs.traced.color;
+    parameters->pathTracingDepth.texture = inputs.traced.depth;
+    parameters->aerialPerspectiveVolume.texture = inputs.aerialPerspective;
+
+    GraphColorTarget color;
+    color.texture = inputs.sceneColor;
+    color.load = GraphLoadAction::Load;
+    GraphDepthTarget depth;
+    depth.texture = inputs.sceneDepth;
+    depth.depthLoad = GraphLoadAction::Load;
+    depth.stencilLoad = GraphLoadAction::Load;
+    GraphPassAccesses accesses(graph);
+    accesses.ColorTarget(color)
+        .DepthTarget(depth)
+        .Texture(inputs.traced.color, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.traced.depth, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.aerialPerspective, graphics::ResourceAccess::SrvGraphics);
+
+    const PathTracingCompositeRecord record{
+        *inputs.bindings,  shaders.composite.slotMap, shaders.composite.resourceMap.Get(),
+        parameters,        pipeline.Value(),          inputs.viewRectMin,
+        inputs.renderSize, failures.Value()};
+    auto added = graph.AddPass(
+        PathTracingCompositePassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
+        [record](GraphPassContext& pass) noexcept { ExecutePathTracingComposite(pass, record); });
+    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+}
+
+} // namespace rocks::render

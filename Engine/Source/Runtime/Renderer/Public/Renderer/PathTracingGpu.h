@@ -1,0 +1,107 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <GraphicsTypes/PixelFormat.h>
+#include <RenderBase/ShaderSet.h>
+#include <RenderBase/SharedConstantBindings.h>
+#include <RenderBase/SharedConstantSlotTable.h>
+#include <RenderGraph/GraphTypes.h>
+#include <Renderer/FullscreenPixelShader.h>
+#include <Renderer/PathTracing.h>
+#include <Renderer/RadiaProbeGpu.h>
+#include <Renderer/RaySceneGpu.h>
+
+// 경로 추적의 pass들이다(Docs/Design/RayScene 10장). 표본 하나를 구해 이력에 섞고, 쌓은 그림을 장면
+// 색과 깊이에 합친다. 하드웨어 광선 추적이 필요하다.
+//
+// 사용 예(RendererGpu::AddPathTracing):
+//   const uint32 sample = render::AdvancePathTracingAccumulation(accumulation, state);
+//   if (sample < state.settings.samplesPerPixel) {
+//       auto traced = render::AddPathTracingPasses(frame, shaders, inputs);  // export해 이력에
+//       담는다
+//   }
+//   render::AddPathTracingCompositePass(frame, shaders, composite);
+namespace rocks::render {
+
+struct RadiaHitLighting;
+struct SceneGpuFrame;
+
+// 광선의 길이(cm)다. 멀리 있는 것도 자르지 않는다.
+inline constexpr float PathTracingRayLength = 1.0e9f;
+
+// 열린 셰이더들이다. 엔진 집합에 없거나 장치가 받지 않으면 IsOpen이 거짓이다.
+struct PathTracingShaders {
+    RadiaProbeShaderPass cameraRays;
+    RadiaProbeShaderPass trace;
+    RadiaProbeShaderPass shade;
+    RadiaProbeShaderPass accumulate;
+    FullscreenPixelShader composite;
+    uint32 vertexEntry = NoShaderSetEntry;
+
+    bool IsOpen() const noexcept {
+        return cameraRays.shader.map != nullptr && trace.shader.map != nullptr &&
+               shade.shader.map != nullptr && accumulate.shader.map != nullptr &&
+               composite.IsOpen();
+    }
+};
+
+// view 하나의 표본 하나다(그래프 자원 — 같은 그래프의 것).
+struct PathTracingInputs {
+    // View, SkyLight, CloudShadowSampling을 묶은 것이다.
+    const SharedConstantBindings* bindings = nullptr;
+    RaySceneBinding scene;
+    // 광원의 자료(RadiaLightUse::PathTracing)와 표면을 구하는 것이다. 간접광의 칸은 읽지 않는다.
+    const RadiaHitLighting* lighting = nullptr;
+    GraphTexture skyCube;
+    IntVec2 renderSize;
+    PathTracingSettings settings;
+    // 이번에 구하는 표본의 번호다. 0이 아니면 이력이 있어야 한다.
+    uint32 sample = 0;
+    GraphTexture historyColor;
+    GraphTexture historyDepth;
+};
+
+// 이번 표본까지의 그림이다. 배치는 PathTracingHistory와 같다.
+struct PathTracingTargets {
+    GraphTexture color;
+    GraphTexture depth;
+};
+
+struct PathTracingCompositeInputs {
+    // View, SkyAtmosphere를 묶은 것이다.
+    const SharedConstantBindings* bindings = nullptr;
+    PathTracingTargets traced;
+    // 카메라의 공중 원근 볼륨이다. 대기가 없으면 빈 볼륨이다.
+    GraphTexture aerialPerspective;
+    GraphTexture sceneColor;
+    GraphTexture sceneDepth;
+    graphics::PixelFormat depthFormat = graphics::PixelFormat::Unknown;
+    IntVec2 viewRectMin;
+    IntVec2 renderSize;
+};
+
+// 셰이더를 연다. 집합에 없거나 장치가 받지 않으면 out을 닫힌 채 두고 성공이다. 오류: 자원 map 오류.
+ROCKS_RENDERER_API Result<void> OpenPathTracing(Allocator& allocator, ShaderSet& shaders,
+                                                const SharedConstantSlotTable& slots,
+                                                PathTracingShaders& out) noexcept;
+
+// 한 번에 추적하는 줄의 수다. 광선마다의 기록이 bufferBytes를 넘지 않는 가장 큰 띠이고, 한 줄도
+// 담지 못하면 0이다.
+ROCKS_RENDERER_API uint32 PathTracingBandRows(IntVec2 renderSize, uint64 bufferBytes) noexcept;
+
+// 표본 하나를 구해 이력에 섞는 pass들을 넣는다. 오류: 입력이 비었거나 열지 않은 셰이더, 한 줄도
+// 담지 못하는 크기면 InvalidArgument, 그 밖에는 할당·파이프라인·그래프 오류다.
+ROCKS_RENDERER_API Result<PathTracingTargets>
+AddPathTracingPasses(const SceneGpuFrame& frame, const PathTracingShaders& shaders,
+                     const PathTracingInputs& inputs) noexcept;
+
+// 쌓은 그림을 장면 색과 깊이에 합치는 pass를 넣는다. 아무것도 맞지 않은 픽셀은 그대로 둔다. 오류는
+// 위와 같다.
+ROCKS_RENDERER_API Result<void>
+AddPathTracingCompositePass(const SceneGpuFrame& frame, const PathTracingShaders& shaders,
+                            const PathTracingCompositeInputs& inputs) noexcept;
+
+} // namespace rocks::render

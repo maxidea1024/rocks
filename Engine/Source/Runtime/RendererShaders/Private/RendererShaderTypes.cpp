@@ -19,6 +19,7 @@
 #include "ColorShaderTypeDescs.h"
 #include "LensShaderTypeDescs.h"
 #include "MotionBlurShaderTypeDescs.h"
+#include "PathTracingShaderTypeDescs.h"
 #include "PolyteShaderTypeDescs.h"
 #include "RadiaLightingShaderTypeDescs.h"
 #include "RadiaProbeShaderTypeDescs.h"
@@ -3776,6 +3777,11 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &ray_scene::ShadowFilterComputeDesc,
     &ray_scene::ShadowTemporalComputeDesc,
     &ray_scene::ShadowResolveComputeDesc,
+    &path_tracing::CameraRaysComputeDesc,
+    &path_tracing::TraceComputeDesc,
+    &path_tracing::ShadeComputeDesc,
+    &path_tracing::AccumulateComputeDesc,
+    &path_tracing::CompositePixelDesc,
     // Radia 장면 표의 대조와 카드 배치 시각화(37.5f절 RD3b2)다.
     &radia::SceneSampleComputeDesc,
     &radia::CardPlacementVertexDesc,

@@ -1,6 +1,7 @@
 #include "RendererGpuRayHit.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Hash/TypeHash.h>
 #include <Graphics/Device.h>
 #include <GraphicsTypes/IndexFormat.h>
 #include <Platform/Atomics.h>
@@ -226,6 +227,47 @@ Result<void> RendererGpu::RayHitPasses::PlanBin(const SceneGpuFrame& frame, uint
     return planned.Value() ? dispatches_.TryPushBack(dispatch) : Result<void>::Success();
 }
 
+// 이 view의 광선이 맞을 수 있는 묶음을 모두 살핀다.
+Result<void> RendererGpu::RayHitPasses::PlanBins(const SceneGpuFrame& frame, ViewId view) noexcept {
+    const RayHitBins& bins = gpu_.renderer_->RayScenes().HitBins();
+    for (uint32 number = 0; number < bins.Count(); ++number) {
+        const RayHitBin& bin = bins.Bin(number);
+        const bool ownScene = bin.key.row == NoRayHitRow || bin.key.scene == sceneId_;
+        const bool ownView = bin.key.view.IsNull() || bin.key.view == view;
+        if (!bins.IsRequested(number) || !ownScene || !ownView) {
+            continue;
+        }
+
+        if (auto planned = PlanBin(frame, number, bin); !planned) {
+            return planned;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<uint64> RendererGpu::RayHitPasses::Contents(const SceneGpuFrame& frame,
+                                                   ViewId view) noexcept {
+    if (auto planned = PlanBins(frame, view); !planned) {
+        return Result<uint64>::Failure(planned.Error());
+    }
+
+    const RayHitBins& bins = gpu_.renderer_->RayScenes().HitBins();
+    uint64 contents = 0;
+    for (const Dispatch& dispatch : dispatches_) {
+        const Evaluator& evaluator = evaluators_[dispatch.evaluator];
+        const SlotHandle pipeline = evaluator.pipeline.slot;
+        contents = HashCombine(contents, bins.Bin(dispatch.bin).serial);
+        contents = HashCombine(contents, uint64{pipeline.index} << 32 | pipeline.generation);
+        // 스트리밍이 밉을 바꾸는 것은 세지 않는다. 처음 들어올 때만 다르다.
+        for (const RenderHandle texture : evaluator.owner->textures) {
+            contents = HashCombine(contents, texture.IsNull() ? 0u : 1u);
+        }
+    }
+
+    return Result<uint64>::Success(contents);
+}
+
 Result<GraphBufferView> RendererGpu::RayHitPasses::UploadRecords(const SceneGpuFrame& frame,
                                                                  uint32 binCount) noexcept {
     using Out = Result<GraphBufferView>;
@@ -363,17 +405,8 @@ RendererGpu::RayHitPasses::AddSurfaces(const SceneGpuFrame& frame, ViewId view,
         return Out::Failure(gathered.Error());
     }
 
-    for (uint32 number = 0; number < bins.Count(); ++number) {
-        const RayHitBin& bin = bins.Bin(number);
-        const bool ownScene = bin.key.row == NoRayHitRow || bin.key.scene == sceneId_;
-        const bool ownView = bin.key.view.IsNull() || bin.key.view == view;
-        if (!bins.IsRequested(number) || !ownScene || !ownView) {
-            continue;
-        }
-
-        if (auto planned = PlanBin(frame, number, bin); !planned) {
-            return Out::Failure(planned.Error());
-        }
+    if (auto planned = PlanBins(frame, view); !planned) {
+        return Out::Failure(planned.Error());
     }
 
     if (!dispatches_.IsEmpty()) {

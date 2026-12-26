@@ -1,18 +1,29 @@
+#include "RendererTestInstances.h"
+#include "RendererTestMaterials.h"
+
+#include <Config/ConfigContext.h>
+#include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <RenderBase/RenderLane.h>
 #include <Renderer/PathTracing.h>
+#include <Renderer/PathTracingGpu.h>
+#include <Renderer/PathTracingHistory.h>
 #include <Renderer/Renderer.h>
+#include <Renderer/RendererRayScenes.h>
+#include <Renderer/RendererSettings.h>
+#include <Renderer/RendererSystemSettings.h>
+#include <Shared/RaySceneLayout.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 
 // RS11b PathTracing 골격 시험이다(Docs/Design/Renderer 35.2절 — UE PathTracingInvalidate·대화형
 // 리셋· FPathTracingConfig::IsDifferent): 리셋 규칙(처음·장면 무효화·카메라 각 0.18°·위치 0.001 cm
 // 경계·투영· 사각형·설정·cut·강제), 표본 진행과 상한, 렌더러 장면 무효화 카운터(변경 있는
-// packet만), PathTracing view는 그리지 않고(Unsupported) Error 한 번, 같은 packet의 Raster view는
-// 그대로.
+// packet만), 장치가 못 하는 PathTracing view는 그리지 않고(Unsupported) Error 한 번, 같은 packet의
+// Raster view는 그대로. RayScene 10장 PT1: 설정, 그리는 view의 목록, 이력, 띠.
 using namespace rocks;
 
 namespace path_tracing_tests_file {
@@ -20,8 +31,7 @@ namespace path_tracing_tests_file {
 namespace {
 
 constexpr char UnsupportedError[] =
-    "Path traced view {Index}:{Generation} is not rendered: no path tracer is available "
-    "(hardware ray tracing or compute fallback)";
+    "Path traced view {Index}:{Generation} is not rendered: {Reason}";
 
 class PathTracingErrorCapture final : public RuntimeLogSink {
 public:
@@ -104,6 +114,13 @@ TEST(PathTracing_ResetRules) {
     frame.settings.maxBounces = 4;
     CHECK(ResetsAfter(frame));
     frame = BaseFrame();
+    frame.settings.approximateCaustics = false;
+    CHECK(ResetsAfter(frame));
+    // 늦게 준비된 메시나 머티리얼이 들어왔다.
+    frame = BaseFrame();
+    frame.contents = 5;
+    CHECK(ResetsAfter(frame));
+    frame = BaseFrame();
     frame.cut = true;
     CHECK(ResetsAfter(frame));
     frame = BaseFrame();
@@ -116,6 +133,191 @@ TEST(PathTracing_ResetRules) {
     post.pathTracingMaxBounces = 3;
     const render::PathTracingSettings settings = render::PathTracingSettingsOf(post);
     CHECK(settings.samplesPerPixel == 5 && settings.maxBounces == 3);
+}
+
+// 시스템 설정이 있으면 view의 값보다 먼저다. 표본 수는 0도 view의 것이고, 튕김 수는 0이 값이다.
+TEST(PathTracing_SystemSettingsOverrideTheView) {
+    render::PostSettings post;
+    post.pathTracingSamplesPerPixel = 5;
+    post.pathTracingMaxBounces = 3;
+    render::PathTracingSystemSettings system;
+    system.samplesPerPixel = 0;
+    system.maxBounces = 0;
+    system.filterWidth = 1.0f;
+    system.maxPathIntensity = 0.0f;
+    system.approximateCaustics = false;
+    render::PathTracingSettings settings = render::PathTracingSettingsOf(post, system);
+    CHECK(settings.samplesPerPixel == 5 && settings.maxBounces == 0);
+    CHECK(settings.filterWidth == 1.0f && settings.maxPathIntensity == 0.0f);
+    CHECK(!settings.approximateCaustics);
+    system.samplesPerPixel = 64;
+    system.maxBounces = -1;
+    settings = render::PathTracingSettingsOf(post, system);
+    CHECK(settings.samplesPerPixel == 64 && settings.maxBounces == 3);
+}
+
+TEST(PathTracing_SystemSettingsFromCVars) {
+    test::config::ConfigFixture fixture(test::config::DevelopmentRules());
+    config::ConfigContext& context = fixture.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    const char* const assignments[][2] = {{"render.path_tracing.enabled", "false"},
+                                          {"render.path_tracing.samples_per_pixel", "128"},
+                                          {"render.path_tracing.max_bounces", "6"},
+                                          {"render.path_tracing.filter_width", "1.5"},
+                                          {"render.path_tracing.max_path_intensity", "10"},
+                                          {"render.path_tracing.approximate_caustics", "false"}};
+    for (const auto& assignment : assignments) {
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                      assignment[1]));
+    }
+
+    const char* const refused[][2] = {{"render.path_tracing.samples_per_pixel", "-2"},
+                                      {"render.path_tracing.max_bounces", "-2"},
+                                      {"render.path_tracing.filter_width", "-1"},
+                                      {"render.path_tracing.max_path_intensity", "-1"}};
+    for (const auto& assignment : refused) {
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                     assignment[1]));
+    }
+
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    const render::PathTracingSystemSettings settings =
+        render::RendererSystemSettingsFromCVars().pathTracing;
+    CHECK(!settings.enabled && settings.samplesPerPixel == 128 && settings.maxBounces == 6);
+    CHECK(settings.filterWidth == 1.5f && settings.maxPathIntensity == 10.0f);
+    CHECK(!settings.approximateCaustics);
+}
+
+// 화면에서 어림하는 것은 모두 끄고, 무엇을 그릴지와 크기는 그대로 둔다.
+TEST(PathTracing_ViewDropsScreenSpaceLighting) {
+    render::ViewDesc view;
+    view.renderMode = render::RenderMode::PathTracing;
+    view.renderPath = render::RenderPath::Deferred;
+    view.viewMode = render::RenderViewMode::Wireframe;
+    view.renderSize = IntVec2(64, 32);
+    view.post.dynamicGlobalIlluminationMethod = render::DynamicGiMethod::Radia;
+    view.post.reflectionMethod = render::ReflectionMethod::ScreenSpace;
+    view.post.ambientOcclusionIntensity = 1.0f;
+    view.post.antiAliasing = render::AntiAliasingMethod::TemporalAA;
+    view.radiaVisualization = render::RadiaVisualization::Scene;
+    view.raySceneVisualization = render::RaySceneVisualization::Masks;
+    const render::ViewDesc lowered = render::PathTracingViewOf(view);
+    CHECK(lowered.renderMode == render::RenderMode::PathTracing);
+    CHECK(lowered.renderPath == render::RenderPath::Deferred);
+    CHECK(lowered.renderSize.x == 64 && lowered.renderSize.y == 32);
+    CHECK(lowered.viewMode == render::RenderViewMode::Lit);
+    CHECK(lowered.post.dynamicGlobalIlluminationMethod == render::DynamicGiMethod::None);
+    CHECK(lowered.post.reflectionMethod == render::ReflectionMethod::None);
+    CHECK(lowered.post.ambientOcclusionIntensity == 0.0f);
+    CHECK(lowered.post.antiAliasing == render::AntiAliasingMethod::None);
+    CHECK(!lowered.motionBlur && !lowered.subsurfaceEnable);
+    CHECK(lowered.radiaVisualization == render::RadiaVisualization::None);
+    CHECK(lowered.raySceneVisualization == render::RaySceneVisualization::Masks);
+}
+
+// 광선마다의 기록이 버퍼에 담기는 만큼씩 줄을 나눈다.
+TEST(PathTracing_BandsFitTheBufferLimit) {
+    const IntVec2 size(100, 50);
+    constexpr uint64 Row = 100ull * render::RayHitRecordBytes;
+    CHECK(render::PathTracingBandRows(size, Row * 50) == 50);
+    CHECK(render::PathTracingBandRows(size, Row * 1000) == 50);
+    CHECK(render::PathTracingBandRows(size, Row * 50 - 1) == 49);
+    CHECK(render::PathTracingBandRows(size, Row) == 1);
+    CHECK(render::PathTracingBandRows(size, Row - 1) == 0);
+    CHECK(render::PathTracingBandRows(IntVec2(0, 50), Row) == 0);
+    // 광선 번호는 32 bit다.
+    CHECK(render::PathTracingBandRows(IntVec2(65536, 65536), NumericLimits<uint64>::Max()) ==
+          65535);
+}
+
+namespace {
+
+render::ViewId ViewOf(uint32 index) noexcept {
+    return render::ViewId{SlotHandle{index, 1}};
+}
+
+struct HistoryBench {
+    HistoryBench() noexcept
+        : handles(allocator), retired(allocator), views(allocator), list(allocator) {
+    }
+
+    render::RenderHandle Texture(bool ready) noexcept {
+        auto handle = handles.Reserve(render::RenderResourceKind::Texture);
+        if (!handle) {
+            return render::RenderHandle{};
+        }
+
+        if (ready) {
+            // 시험은 상태만 본다. 장치 자원은 없다.
+            const graphics::TextureHandle texture{SlotHandle{handle.Value().slot.index, 1}};
+            (void)handles.BindTexture(handle.Value(), texture);
+        }
+
+        return handle.Value();
+    }
+
+    bool Record(uint32 view, bool colorReady = true, bool depthReady = true) noexcept {
+        render::PathTracingHistory history;
+        history.view = ViewOf(view);
+        history.color = Texture(colorReady);
+        history.depth = Texture(depthReady);
+        history.accumulation.sampleIndex = view;
+        return list.Record(history, retired).IsOk();
+    }
+
+    bool AddView(uint32 view, bool reset) noexcept {
+        render::RenderViewResult result(allocator);
+        result.view.id = ViewOf(view);
+        result.historyReset = reset;
+        return views.TryPushBack(Move(result)).IsOk();
+    }
+
+    bool Begin() noexcept {
+        return list.BeginFrame(handles, views.View(), retired).IsOk();
+    }
+
+    SystemAllocator allocator;
+    render::RenderHandleTable handles;
+    Array<render::RenderHandle> retired;
+    Array<render::RenderViewResult> views;
+    render::PathTracingHistoryList list;
+};
+
+} // namespace
+
+// 다시 담지 않아도 프레임을 넘어 남고, 새로 담으면 전의 것만 놓는다.
+TEST(PathTracingHistory_StaysUntilReplaced) {
+    HistoryBench bench;
+    REQUIRE(bench.Record(3) && bench.AddView(3, false));
+    for (uint32 frame = 0; frame < 3; ++frame) {
+        REQUIRE(bench.Begin());
+        REQUIRE(bench.list.Find(ViewOf(3)) != nullptr && bench.retired.IsEmpty());
+    }
+
+    const render::PathTracingHistory before = *bench.list.Find(ViewOf(3));
+    CHECK(before.accumulation.sampleIndex == 3);
+    REQUIRE(bench.Record(3) && bench.retired.Size() == 2);
+    CHECK(bench.retired[0] == before.color && bench.retired[1] == before.depth);
+    const render::PathTracingHistory* const after = bench.list.Find(ViewOf(3));
+    REQUIRE(after != nullptr);
+    CHECK(after->color != before.color && after->depth != before.depth);
+}
+
+// 끊긴 view, 사라진 view, 준비되지 않은 텍스처는 버린다. 버린 handle은 모두 놓는다.
+TEST(PathTracingHistory_DropsBrokenViews) {
+    HistoryBench bench;
+    REQUIRE(bench.Record(0) && bench.Record(1) && bench.Record(2, false) &&
+            bench.Record(3, true, false) && bench.Record(5));
+    REQUIRE(bench.AddView(0, true) && bench.AddView(2, false) && bench.AddView(3, false) &&
+            bench.AddView(5, false) && bench.Begin());
+    for (uint32 view = 0; view < 5; ++view) {
+        CHECK(bench.list.Find(ViewOf(view)) == nullptr);
+    }
+
+    CHECK(bench.list.Find(ViewOf(5)) != nullptr && bench.retired.Size() == 8);
+    bench.list.Release(bench.retired);
+    CHECK(bench.list.Find(ViewOf(5)) == nullptr && bench.retired.Size() == 10);
 }
 
 // 표본 번호는 0부터 오르고 목표 표본 수에서 멈추며, 리셋이면 0으로 돌아간다.
@@ -191,6 +393,64 @@ TEST(PathTracing_RendererInvalidationAndUnsupportedViews) {
     packet.changes.skinPoses = Span<const render::RenderSkinPose>(poses, 1);
     REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
     CHECK(renderer.PathTracingInvalidation() == 2);
+}
+
+// 광선을 쏠 수 있으면 메시를 그리지 않고 광선 추적 장면에 넣는다. 멀리 있는 것도 넣는다. 설정이나
+// 장치가 모자라면 까닭이 있다(RayScene 10.1절).
+TEST(PathTracing_SupportedViewsTraceInsteadOfDrawing) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    renderer_test::TestMaterialContext context;
+    renderer.SetMaterialContext(&context.context);
+    renderer_test::TestMaterial unlit(allocator, {});
+    REQUIRE(unlit.ready);
+    const renderer_test::BoxMesh mesh(50.0);
+    const render::RenderMaterialAdd materialAdds[] = {
+        {renderer_test::DrawMaterialId, unlit.Desc()}};
+    const render::RenderMeshAdd meshAdds[] = {{renderer_test::BoxMeshId(), mesh.desc}};
+    const render::RenderInstanceAdd adds[] = {
+        renderer_test::InstanceAddOf(0, renderer_test::TranslationOf(300.0)),
+        renderer_test::InstanceAddOf(1, renderer_test::TranslationOf(-90000.0))};
+    render::ViewDesc view;
+    view.id = ViewOf(0);
+    view.renderSize = view.bufferSize = IntVec2(32, 32);
+    render::RendererFramePacket packet;
+    packet.scene = render::RenderSceneId{4, 1, 0};
+    packet.views = Span<const render::ViewDesc>(&view, 1);
+    packet.changes.materialAdds = materialAdds;
+    packet.changes.meshAdds = meshAdds;
+    packet.changes.adds = adds;
+    render::RaySceneCaps caps;
+    caps.supported = caps.hitMaterials = caps.pathTracing = true;
+    renderer.SetRaySceneCaps(caps);
+    REQUIRE(renderer.ApplyFrame(packet, 1));
+    REQUIRE(renderer.Views().Size() == 1);
+    CHECK(!renderer.Views()[0].view.pathTraced && !renderer.Views()[0].baseBatches.IsEmpty());
+    CHECK(!renderer.RayScenes().ViewTracesRays(view));
+
+    packet.changes = render::SceneChangeList{};
+    view.renderMode = render::RenderMode::PathTracing;
+    REQUIRE(renderer.ApplyFrame(packet, 2));
+    REQUIRE(renderer.Views().Size() == 1);
+    const render::RenderViewResult& traced = renderer.Views()[0];
+    CHECK(traced.view.pathTraced && traced.shadesRayHits && traced.historyReset);
+    CHECK(traced.batches.IsEmpty() && traced.materialDepthBatches.IsEmpty() &&
+          traced.baseBatches.IsEmpty() && traced.velocityBatches.IsEmpty());
+    const render::RaySceneInstances* const instances = renderer.RayScenes().FindScene(packet.scene);
+    REQUIRE(instances != nullptr);
+    CHECK(instances->Candidates().Size() == 2);
+    CHECK(renderer.UnsupportedViewCount() == 0);
+
+    REQUIRE(renderer.ApplyFrame(packet, 3));
+    REQUIRE(renderer.Views().Size() == 1);
+    CHECK(!renderer.Views()[0].historyReset);
+
+    caps.hitMaterials = false;
+    renderer.SetRaySceneCaps(caps);
+    CHECK(renderer.RayScenes().PathTracingBlocker() != nullptr);
+    REQUIRE(renderer.ApplyFrame(packet, 4));
+    CHECK(renderer.Views().IsEmpty() && renderer.UnsupportedViewCount() == 1);
 }
 
 } // namespace path_tracing_tests_file

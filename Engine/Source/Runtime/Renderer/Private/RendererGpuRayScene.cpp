@@ -90,6 +90,9 @@ void RendererGpu::OpenRayScene(ShaderSet& shaders, const SharedConstantSlotTable
                        "ray traced global illumination");
     rayTracedGi_ = Move(globalIllumination);
     rayTracedGiReported_ = false;
+    PathTracingShaders pathTracing;
+    ReportRaySceneOpen(OpenPathTracing(*allocator_, shaders, slots, pathTracing), "path tracing");
+    pathTracing_ = Move(pathTracing);
     RayShadowShaders shadow;
     ReportRaySceneOpen(OpenRayShadow(*allocator_, shaders, slots, shadow), "ray shadow");
     rayShadow_ = Move(shadow);

@@ -2,6 +2,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Graphics/AccelerationStructure.h>
@@ -333,6 +334,7 @@ Result<void> RaySceneGpu::Prepare(const SceneGpuFrame& frame, RendererRayScenes&
     contents.strideBytes = sizeof(shader::ShaderUint4);
     contents.format = graphics::PixelFormat::RGBA32Uint;
     contents.name = RayGeometriesLabel;
+    table->serial += contents.dirty.IsEmpty() ? 0u : 1u;
     if (auto updated = table->geometries.Update(frame, *allocator_, contents); !updated) {
         return updated;
     }
@@ -349,6 +351,7 @@ Result<void> RaySceneGpu::Prepare(const SceneGpuFrame& frame, RendererRayScenes&
         entry.binding.geometries = geometries.Value();
         entry.binding.triangles = triangles.Value();
         entry.binding.origin = view.origin;
+        entry.binding.contents = table->serial;
         if (auto added = AddView(frame, cache, *instances, view, gpuSceneInstances, entry.binding);
             !added) {
             return added;
@@ -1175,6 +1178,9 @@ Result<void> RaySceneGpu::AddView(const SceneGpuFrame& frame, const RayGeometryC
         (void)inputs.TryPushBack(shader::ShaderUint4{
             candidate.idAndMask, candidate.hitGroupOffsetAndFlags,
             static_cast<uint32>(geometry.address), static_cast<uint32>(geometry.address >> 32)});
+        const uint64 identity =
+            uint64{candidate.idAndMask} << 32 | candidate.hitGroupOffsetAndFlags;
+        out.contents = HashCombine(HashCombine(out.contents, identity), geometry.address);
     }
 
     const uint32 count = static_cast<uint32>(inputs.Size());

@@ -53,6 +53,11 @@ public:
         radia_ = settings;
     }
 
+    // 설정이 경로 추적을 켰는가다(render.path_tracing.enabled).
+    void SetPathTracingEnabled(bool enabled) noexcept {
+        pathTracingEnabled_ = enabled;
+    }
+
     void SetIndirectLightingCaps(const IndirectLightingCaps& caps) noexcept {
         indirectLightingCaps_ = caps;
     }
@@ -71,7 +76,11 @@ public:
         return caps_.hitMaterials;
     }
 
+    // 경로 추적 view를 그릴 수 없는 까닭이다(10.1절, 로그에 쓰는 영어). 그릴 수 있으면 null이다.
+    const char* PathTracingBlocker() const noexcept;
+
     // view의 간접광과 반사, 시각화가 하드웨어 광선을 쏘는가다. 거짓이면 Radia는 거리장을 추적한다.
+    // 경로 추적 view는 그릴 수 있을 때 참이다.
     bool ViewTracesRays(const ViewDesc& view) const noexcept;
 
     // 이 방식으로 그리는 view의 간접광이나 반사가 히트를 그 자리에서 비추는가다(8.4절).
@@ -156,6 +165,7 @@ private:
     Array<RaySceneViewDesc> views_;
     uint64 lastRequestFrame_ = 0;
     bool active_ = false;
+    bool pathTracingEnabled_ = true;
     bool unsupportedReported_ = false;
     bool hitMaterialsReported_ = false;
     bool hitLightingReported_ = false;

@@ -75,6 +75,8 @@
 #include <Renderer/RayShadowGpu.h>
 #include <Renderer/RayShadowHistory.h>
 #include <Renderer/RayTracedGiGpu.h>
+#include <Renderer/PathTracingGpu.h>
+#include <Renderer/PathTracingHistory.h>
 #include <Renderer/SceneColorCopyGpu.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyAtmosphereGpu.h>
@@ -1223,6 +1225,7 @@ public:
         caps.supported = device.Caps().features.rayQuery && rayScenes_.IsOpen();
         caps.hitMaterials = caps.supported && rayHitGather_.IsOpen() && project_ != nullptr &&
                             project_->Library().Facts().rayHitMaterials;
+        caps.pathTracing = caps.supported && pathTracing_.IsOpen();
         return caps;
     }
 
@@ -1611,19 +1614,19 @@ private:
               latestSsrInput(allocator), previousSsrInput(allocator),
               temporalUpscalerViews(allocator), latestGtaoHistory(allocator),
               previousGtaoHistory(allocator), radiaGather(allocator), rayShadowHistory(allocator),
-              latestSsrHistory(allocator), previousSsrHistory(allocator),
-              latestDepthOfFieldHistory(allocator), previousDepthOfFieldHistory(allocator),
-              latestReprojectionColor(allocator), previousReprojectionColor(allocator),
-              bloomKernels(allocator), latestSubsurfaceHistory(allocator),
-              previousSubsurfaceHistory(allocator), latestVolumetricFog(allocator),
-              previousVolumetricFog(allocator), latestLightShaft(allocator),
-              previousLightShaft(allocator), latestRoughRefraction(allocator),
-              previousRoughRefraction(allocator), latestVolumetricCloud(allocator),
-              previousVolumetricCloud(allocator), toonProfileAtlasLayout(allocator),
-              specularProfileAtlasLayout(allocator), rectLightAtlasLayout(allocator),
-              lightProfileAtlasLayout(allocator), voxelViews(allocator),
-              terrainHeightmapReports(allocator), terrainRecordFailures(allocator),
-              radiaFeedbackBytes(allocator) {
+              pathTracingHistory(allocator), latestSsrHistory(allocator),
+              previousSsrHistory(allocator), latestDepthOfFieldHistory(allocator),
+              previousDepthOfFieldHistory(allocator), latestReprojectionColor(allocator),
+              previousReprojectionColor(allocator), bloomKernels(allocator),
+              latestSubsurfaceHistory(allocator), previousSubsurfaceHistory(allocator),
+              latestVolumetricFog(allocator), previousVolumetricFog(allocator),
+              latestLightShaft(allocator), previousLightShaft(allocator),
+              latestRoughRefraction(allocator), previousRoughRefraction(allocator),
+              latestVolumetricCloud(allocator), previousVolumetricCloud(allocator),
+              toonProfileAtlasLayout(allocator), specularProfileAtlasLayout(allocator),
+              rectLightAtlasLayout(allocator), lightProfileAtlasLayout(allocator),
+              voxelViews(allocator), terrainHeightmapReports(allocator),
+              terrainRecordFailures(allocator), radiaFeedbackBytes(allocator) {
         }
 
         RenderSceneId scene;
@@ -1736,6 +1739,8 @@ private:
         RadiaGatherHistoryList radiaGather;
         // view마다 지난 프레임의 잡음을 없앤 광선 추적 그림자다(Docs/Design/RayScene 7.5.6절).
         RayShadowHistoryList rayShadowHistory;
+        // 경로 추적 view마다 쌓고 있는 그림이다(Docs/Design/RayScene 10.7절).
+        PathTracingHistoryList pathTracingHistory;
         // 마지막 AddScenePasses가 export한 SSR 시간 필터 출력과 이어 쓸 직전 출력이다(34.2절
         // RS10c).
         Array<ScreenSpaceReflectionHistoryEntry> latestSsrHistory;
@@ -1805,6 +1810,8 @@ private:
         RenderHandle latestSkyCloudTraceColor;
         RenderHandle latestSkyCloudTraceDepth;
         RenderSkyLightDesc skyCaptured;
+        // 실시간이 아닌 sky light를 새로 찍을 때마다 오른다. 경로 추적의 누적이 다시 시작한다.
+        uint64 skyCaptureSerial = 0;
         // subsurface profile atlas(32.6.10절 RS9b1b2b — export handle, 그 높이, 올린 값의 cache
         // revision)다. 값은 렌더러 전역이고 장면마다 텍스처 하나다(한 그래프에 장면 여럿 — 장면마다
         // 자기 handle을 import한다).
@@ -3497,6 +3504,19 @@ private:
     class RayHitPasses;
     // Radia의 pass가 쏜 광선의 히트에 위의 것을 잇는다(8.4.2절).
     class RadiaHitSurfaces;
+    // 경로 추적 view를 그린다(Docs/Design/RayScene 10장). inputs에는 공유 상수와 히트의 조명, sky
+    // cube를, composite에는 장면 색과 깊이, 공중 원근을 채워 넘긴다. 이번 프레임의 그림을 buffers의
+    // 이력에 담는다. 광선 추적 장면이 아직 없으면 아무것도 그리지 않는다.
+    Result<void> AddPathTracing(const SceneGpuFrame& frame, SceneBuffers& buffers,
+                                RenderSceneId scene, const RenderViewResult& view,
+                                const RayHitContext& context, PathTracingInputs& inputs,
+                                PathTracingCompositeInputs& composite) noexcept;
+    // 누적을 이을지 정하는 이번 프레임의 값이다.
+    Result<PathTracingFrame> PathTracingFrameOf(const SceneGpuFrame& frame,
+                                                const SceneBuffers& buffers, RenderSceneId scene,
+                                                const RenderViewResult& view,
+                                                const RayHitContext& context,
+                                                const RaySceneBinding& rays) noexcept;
     // 광선 추적 장면(Docs/Design/RayScene 4.6절)으로 장면 색을 덮는다. inputs에는 공유 상수와 장면
     // 색을 채워 넘긴다. 그리지 못하면 한 번 알리고 넘긴다.
     Result<void> AddRaySceneVisualization(const SceneGpuFrame& frame, RenderSceneId scene,
@@ -3932,6 +3952,8 @@ private:
     // 광선 추적 GI의 셰이더(9.3절)와, 구하지 못함을 알렸는가(한 번)다.
     RayTracedGiShaders rayTracedGi_;
     bool rayTracedGiReported_ = false;
+    // 경로 추적의 셰이더다(Docs/Design/RayScene 10장).
+    PathTracingShaders pathTracing_;
     // 광선 추적 그림자의 셰이더다(Docs/Design/RayScene 7장).
     RayShadowShaders rayShadow_;
     // 화면 probe의 셰이더(37.5m절)와, Radia view를 비추지 못함을 알렸는가(한 번)다.

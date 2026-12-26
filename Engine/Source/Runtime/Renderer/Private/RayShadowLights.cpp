@@ -68,7 +68,7 @@ bool RayShadowLightHasSize(const RenderLightDesc& light) noexcept {
 
 bool ViewReadsRayShadows(const RenderView& view) noexcept {
     return view.renderPath == RenderPath::Deferred && view.lighting && view.directLighting &&
-           !view.wireframe;
+           !view.wireframe && !view.pathTraced;
 }
 
 Result<void> SelectRayShadowLights(const RenderView& view, const ViewLights& lights,

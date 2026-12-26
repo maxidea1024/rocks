@@ -23,7 +23,8 @@ using namespace terrain_draw_bench;
 constexpr ViewId FirstView{SlotHandle{0, 1}};
 constexpr ViewId SecondView{SlotHandle{1, 1}};
 constexpr uint32 ShadowMask = RayMaskOpaqueShadow;
-constexpr uint32 SeenMask = RayMaskOpaque | RayMaskOpaqueReflection;
+constexpr uint32 SeenMask =
+    RayMaskOpaque | RayMaskOpaqueReflection | RayMaskCamera | RayMaskPathIndirect;
 
 // 지형 둘을 나란히 놓은 장면이다. LOD는 view마다 칸마다 시험이 정한다.
 //

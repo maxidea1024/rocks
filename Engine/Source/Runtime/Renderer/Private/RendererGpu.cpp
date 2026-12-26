@@ -2403,6 +2403,7 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     scene.previousGtaoHistory.Clear();
     scene.radiaGather.Release(retired);
     scene.rayShadowHistory.Release(retired);
+    scene.pathTracingHistory.Release(retired);
     for (const ScreenSpaceReflectionHistoryEntry& entry : scene.latestSsrHistory) {
         if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
             Log::Error(LogRenderer,
@@ -6336,6 +6337,7 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
                 buffers.skyWorkCube = RenderHandle{};
                 buffers.skyCubeSize = frame.resolution;
                 buffers.skyCaptured = frame.desc;
+                buffers.skyCaptureSerial += frame.desc.realTimeCapture ? 0u : 1u;
                 out.cube = captured.Value().convolved;
                 out.irradiance = captured.Value().irradiance;
             } else {
@@ -6793,6 +6795,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     if (auto begun = buffers.rayShadowHistory.BeginFrame(handles, frameViews, retired); !begun) {
+        return begun;
+    }
+
+    if (auto begun = buffers.pathTracingHistory.BeginFrame(handles, frameViews, retired); !begun) {
         return begun;
     }
 
@@ -10269,7 +10275,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 로그)이다. capture face view(반사·sky)도 그린다(RS7d5 — UE CaptureSceneToScratchCubemap은
         // decal을 끄지 않는다). 감김 반전은 UE bReverseCulling 식이다(cube face는 반전 아님).
         Array<ViewDecal> viewDecals(*allocator_);
-        const bool decalView = drawMaterials && !wireframeView;
+        const bool decalView = drawMaterials && !wireframeView && !view.view.pathTraced;
         if (decalView) {
             Array<DecalSkip> skipped(*allocator_);
             if (auto built =
@@ -12922,6 +12928,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             output.dbufferC = dbuffer[2];
         }
 
+        // 광선이 맞은 자리를 비추는 것의, 이 view의 광원과 텍스처를 채운다(Docs/Design/RayScene
+        // 8.4절). 표면을 구하는 것과 셰이더는 부르는 쪽이 넣는다.
+        const auto fillHitLighting = [&](RadiaHitLighting& lighting) noexcept -> Result<void> {
+            lighting.preintegratedGf = sky.preintegratedGf;
+            lighting.skyIrradiance = sky.irradiance;
+            lighting.lightProfileAtlas = sky.lightProfileAtlas;
+            lighting.rectLightAtlas = rectLightAtlas;
+            if (auto sampled = sampledCloudShadowMaps(lighting.cloudShadowMaps); !sampled) {
+                return sampled;
+            }
+
+            return UploadRadiaHitLights(graph, view.rayHitLights, lighting);
+        };
+
         // Radia 확산 간접광(37.5m절 6 — HZB 뒤, 두 경로 모두 화면 AO의 자리)이다. 광선이 읽는
         // surface cache 조명은 이 그래프의 첫 Radia view에서 이미 비췄다.
         const auto addRadiaGather =
@@ -12966,19 +12986,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (rays != nullptr) {
                 hitLighting.surfaces = &hitSurfaces;
                 hitLighting.shaders = &radiaHitLighting_;
-                hitLighting.preintegratedGf = sky.preintegratedGf;
-                hitLighting.skyIrradiance = sky.irradiance;
                 // 광선 추적 GI의 경로는 이 값을 보지 않는다(9.3.2절). 반사의 히트만 읽는다.
                 hitLighting.skyLit = rayTracedIndirect;
-                hitLighting.lightProfileAtlas = sky.lightProfileAtlas;
-                hitLighting.rectLightAtlas = rectLightAtlas;
-                if (auto sampled = sampledCloudShadowMaps(hitLighting.cloudShadowMaps); !sampled) {
-                    return sampled;
-                }
-
-                if (auto uploaded = UploadRadiaHitLights(graph, view.rayHitLights, hitLighting);
-                    !uploaded) {
-                    return uploaded;
+                if (auto filled = fillHitLighting(hitLighting); !filled) {
+                    return filled;
                 }
 
                 gatherInputs.hitLighting = &hitLighting;
@@ -13051,7 +13062,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // UsePrecalculated 0). 머티리얼 pass가 없는 view(Wireframe 포함)도 그렇다.
         const ExposureIlluminanceOptions& illuminanceOptions = view.view.eyeAdaptation.illuminance;
         const bool illuminanceRequested =
-            drawMaterials && !wireframeView && illuminanceOptions.usePrecalculatedIlluminance &&
+            drawMaterials && !wireframeView && !view.view.pathTraced &&
+            illuminanceOptions.usePrecalculatedIlluminance &&
             UsesExposureIlluminance(
                 illuminanceOptions,
                 ResolveAutoExposureMethod(view.view.post.exposureMethod, view.view.eyeAdaptation));
@@ -15061,6 +15073,37 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 !added) {
                 return added;
             }
+        }
+
+        // 경로 추적한 그림을 하늘 위에 합치고 깊이를 쓴다(Docs/Design/RayScene 10.8절). 안개와
+        // 구름은 그 깊이 앞에 그린다.
+        if (view.view.pathTraced && !output.sceneColor.IsNull()) {
+            const RayHitContext hitContext{*renderScene, buffers,          *parameters,
+                                           imported,     importedTextures, viewIndex};
+            RadiaHitSurfaces hitSurfaces(*this, scene, view.view.id,
+                                         rayScenes_.FindBinding(scene, view.view.id), hitContext);
+            RadiaHitLighting hitLighting;
+            hitLighting.surfaces = &hitSurfaces;
+            if (auto filled = fillHitLighting(hitLighting); !filled) {
+                return filled;
+            }
+
+            PathTracingInputs traced;
+            traced.bindings = &bindings;
+            traced.lighting = &hitLighting;
+            traced.skyCube = sky.cube;
+            PathTracingCompositeInputs composite;
+            composite.aerialPerspective = skyAerialPerspective;
+            composite.sceneColor = output.sceneColor;
+            composite.sceneDepth = depth.Value();
+            composite.depthFormat = depthDesc.format;
+            if (auto added =
+                    AddPathTracing(sceneFrame, buffers, scene, view, hitContext, traced, composite);
+                !added) {
+                return added;
+            }
+
+            depthReadCopy = GraphTexture{};
         }
 
         // 광선 축 가림(40.5g절 LS1b — UE RenderLightShaftOcclusion: 조명 뒤, 안개 pass 앞)이다.

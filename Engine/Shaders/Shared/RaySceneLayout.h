@@ -23,6 +23,9 @@ ROCKS_RAY_SCENE_CONSTANT RayMaskOpaqueShadow = 4u;
 ROCKS_RAY_SCENE_CONSTANT RayMaskTranslucentShadow = 8u;
 // 반사가 보는 불투명·마스크다.
 ROCKS_RAY_SCENE_CONSTANT RayMaskOpaqueReflection = 16u;
+// 경로 추적의 카메라 광선과 튕긴 광선이 보는 불투명·마스크다(10.2절).
+ROCKS_RAY_SCENE_CONSTANT RayMaskCamera = 32u;
+ROCKS_RAY_SCENE_CONSTANT RayMaskPathIndirect = 64u;
 
 // ---- 구획 테이블: (인스턴스, 삼각형이 있는 구획)마다 uint4 하나 ----
 // x = 삼각형 테이블의 첫 삼각형, y = 아래 flag | (히트를 평가할 묶음의 번호 + 1) << RayGeometryBinShift(8.3.1절, 0은 묶음
@@ -185,6 +188,16 @@ ROCKS_RAY_SCENE_FLOAT RayTracedGiMaxDistance = 65472.0f;
 ROCKS_RAY_SCENE_CONSTANT RayTracedGiHistory = 1u;
 ROCKS_RAY_SCENE_CONSTANT RayTracedGiVisibility = 2u;
 ROCKS_RAY_SCENE_CONSTANT RayTracedGiOcclusionRow = 4u;
+
+// ---- 경로 추적(10장, PathTracing/PathTracingCommon.rsh) ----
+// 광선마다의 빛이다: 노출을 곱하지 않은 radiance와 첫 히트의 장치 깊이(0 = 빗나감)의 float 넷.
+ROCKS_RAY_SCENE_CONSTANT PathTracingLightBytes = 16u;
+// PathTracingRoot.pathTracingState.z의 flag다: 카메라에서 떠난 광선, 더 튕기지 않는 히트, 경로의 거칠기로 표면을 거칠게 함,
+// 읽을 이력이 있음.
+ROCKS_RAY_SCENE_CONSTANT PathTracingPrimary = 1u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingLast = 2u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingRoughens = 4u;
+ROCKS_RAY_SCENE_CONSTANT PathTracingBlendsHistory = 8u;
 
 // ---- 한 그룹의 스레드 수 ----
 ROCKS_RAY_SCENE_CONSTANT RayTriangleGroupSize = 64u;

@@ -4,6 +4,7 @@
 
 ## 20. 개정 이력
 
+- 개정 773(2026-12-27): `RenderMode::PathTracing`이 그림을 그린다(RayScene 10장 PT1). 픽셀마다 광선을 쏘아 불투명 표면을 비추고 view마다 누적한다. 설정은 `render.path_tracing.*`다. 새 셰이더는 `PathTracing…Compute` 넷과 `PathTracingCompositePixel`이다. 12.3절의 건너뛰는 pass, 누적, 깊이를 구현에 맞게 고친다.
 - 개정 772(2026-12-27): `DynamicGiMethod::RayTraced`를 구현한다(RayScene 9.3절 RT9b). 픽셀의 광선과 재표본추출로 구한 확산 간접광을 Radia와 같은 텍스처로 낸다. 설정은 `render.ray_traced_gi.*`와 `PostSettings::rayTracedGiMaxBounces`다. 새 CS는 `RayTracedGi…Compute` 다섯이다.
 - 개정 771(2026-12-27): `ReflectionMethod::RayTraced`를 구현한다(RayScene 9.2절 RT9a). GI의 방식과 상관없이 Radia 반사의 pass로 추적하고 히트를 머티리얼로 비춘다. 낮춘 사유 `NoHitMaterials`가 늘고, 쓸 수 없으면 Radia 반사, 화면 반사의 차례로 낮춘다. 새 CS는 `RadiaSceneDepthCompute`다. 12.2절의 "denoise 뒤"를 외부 잡음 제거 기능과 맞게 고친다.
 - 개정 770(2026-12-26): 하드웨어 광선으로 추적하는 반사가 여러 번 튕긴다(RayScene 8.4.7절 RT7e). `PostRadiaSettings::reflectionMaxBounces`(기본 1)와 `render.radia.reflection.max_bounces`다. view는 `PostRadiaSettings::rayLighting`으로 히트의 조명 방식을 `lighting_mode` 대신 고른다. 새 CS는 `RadiaRayBounceTraceCompute`이고, `RadiaRayHitLightingCompute`에 퍼뮤테이션 `RADIA_RAY_PATHS`가 늘었다.

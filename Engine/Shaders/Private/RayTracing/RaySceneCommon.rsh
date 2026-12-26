@@ -45,7 +45,8 @@ struct RaySceneHit {
 bool AcceptsRaySection(uint flags, uint mask) {
     const uint wanted = (flags & RayGeometryTranslucent) != 0u
                             ? RayMaskTranslucent | RayMaskTranslucentShadow
-                            : RayMaskOpaque | RayMaskOpaqueShadow | RayMaskOpaqueReflection;
+                            : RayMaskOpaque | RayMaskOpaqueShadow | RayMaskOpaqueReflection | RayMaskCamera |
+                                  RayMaskPathIndirect;
     const bool shadowOnly = (mask & ~RayMaskAnyShadow) == 0u;
     return (flags & RayGeometryHidden) == 0u && (mask & wanted) != 0u &&
            (!shadowOnly || (flags & RayGeometryCastShadow) != 0u);
@@ -66,6 +67,13 @@ bool RayOpacityBlocks(uint4 geometry, uint primitive, float2 barycentrics) {
     return blocked;
 }
 
+// 뒷면을 지나치는 광선(RAY_FLAG_CULL_BACK_FACING_TRIANGLES)이 이 후보를 버리는가다. 양면 구획이 섞인 인스턴스는 하드웨어가
+// 뒷면을 거르지 않으므로 한 면짜리 구획을 여기서 거른다(10.2절).
+bool RaySectionCulled(uint sectionFlags, uint rayFlags, bool frontFace) {
+    return !frontFace && (rayFlags & RAY_FLAG_CULL_BACK_FACING_TRIANGLES) != 0u &&
+           (sectionFlags & RayGeometryTwoSided) == 0u;
+}
+
 // mask는 RayMask*의 조합이다.
 RaySceneHit TraceRayScene(RayDesc ray, uint rayFlags, uint mask) {
     SceneRayQuery query;
@@ -74,7 +82,8 @@ RaySceneHit TraceRayScene(RayDesc ray, uint rayFlags, uint mask) {
         if (IsTriangleCandidate(query)) {
             const RayHit candidate = CandidateHit(query);
             const uint4 section = rayGeometries[candidate.geometry];
-            if (AcceptsRaySection(section.y, mask)) {
+            if (AcceptsRaySection(section.y, mask) &&
+                !RaySectionCulled(section.y, rayFlags, candidate.frontFace)) {
                 if (RayOpacityBlocks(section, candidate.primitive, candidate.barycentrics)) {
                     query.CommitNonOpaqueTriangleHit();
                 }

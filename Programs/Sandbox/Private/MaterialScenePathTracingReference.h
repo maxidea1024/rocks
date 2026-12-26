@@ -1,0 +1,36 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Vector3.h>
+#include <RenderData/RenderLightDesc.h>
+
+// 장면 PA의 CPU 답이다(Docs/Design/RayScene 10.12절). 셰이더와 다른 방법으로 구한다: 광원은 입체각
+// 대신 면의 넓이를 고르게 나눠 더하고, 튕긴 방향은 lobe를 고르지 않고 언제나 cosine 분포로 고른다.
+//
+// 사용 예:
+//   const PathReferenceSurface surface{position, normal, toViewer};
+//   const Vec3d light = PathReferenceLight(surface, desc);
+namespace sandbox {
+
+// M_LitConstant인 표면의 한 점이다. toViewer는 표면에서 눈으로 가는 단위 벡터다.
+struct PathReferenceSurface {
+    rocks::Vec3d position;
+    rocks::Vec3d normal;
+    rocks::Vec3d toViewer;
+};
+
+// 고르게 밝은(sky) 반구가 비추는 밝기다.
+rocks::Vec3d PathReferenceSky(const PathReferenceSurface& surface,
+                              const rocks::Vec3d& sky) noexcept;
+
+// 가려지지 않은 광원 하나가 비추는 밝기다. 크기가 있는 광원만 받는다.
+rocks::Vec3d PathReferenceLight(const PathReferenceSurface& surface,
+                                const rocks::render::RenderLightDesc& light) noexcept;
+
+// 장면 RG의 방에서 surface가 눈으로 보내는 밝기다. 자체발광과 해, 하늘과 튕긴 빛을 모두 담는다.
+// 셰이더처럼 bounces번째 히트는 자체발광만 더한다. seed가 같으면 값이 같다.
+rocks::Vec3d PathReferenceRoom(const PathReferenceSurface& surface, rocks::uint32 bounces,
+                               const rocks::Vec3d& sky, rocks::uint32 seed) noexcept;
+
+} // namespace sandbox

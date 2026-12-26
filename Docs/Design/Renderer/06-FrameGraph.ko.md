@@ -55,4 +55,4 @@
 - **F8 Forward+ 보조 출력.** Forward+는 GBuffer가 없으므로 screen-space 효과(AO·SSR·contact shadow·screen-space GI)가 켜진 view에서만 depth prepass가 보조 법선·roughness(`RGB10A2Unorm`)를 함께 쓴다(계획 11.1절 "필요한 depth/normal/roughness 보조 출력 선언"). 간접광 합성(F12)이 albedo를 요구하면 base pass가 보조 색 타깃을 하나 더 쓴다(8.4절).
 - **decal.** 계획 11.1절은 Deferred에 GBuffer decal, Forward에 mesh decal 또는 pre-shading decal을 요구한다. Deferred는 F10에서 GBuffer에 블렌드하고, Forward+는 F8a에서 DBuffer(base pass 전 decal 버퍼)에 그려 base pass가 읽는다. UE도 DBuffer decal을 base pass 전에 그린다(`DSR:2962`, `R/CompositionLighting/CompositionLighting.cpp:548`). DBuffer는 base pass SRV 예산을 쓰므로 퍼뮤테이션으로 켠다(7.4절).
 - **순환 금지.** F12의 screen-space 추적은 F9·F11 뒤의 현재 SceneColor를 읽고, 결과는 별도 기여 버퍼로 합성한다(계획 11.4절 "같은 항을 이중 가산하지 않는다"). 렌더 그래프가 한 pass 안의 같은 subresource 읽기·쓰기를 거부한다(RenderBase 7.2절).
-- **path tracing.** `RenderMode::PathTracing` view는 F4–F14를 건너뛰고 누적 pass로 SceneColor를 만든 뒤 F15로 간다(12.3절).
+- **path tracing.** `RenderMode::PathTracing` view는 메시를 그리는 pass를 건너뛴다. 하늘 위에 누적한 그림과 깊이를 합치고, 안개와 구름을 그린 뒤 F15로 간다(12.3절, RayScene 10장).

@@ -1,0 +1,60 @@
+// 살아 있는 경로의 광선을 쏘아 맞은 자리를 적는다(엔진 셰이더 타입 PathTracingTraceCompute — Docs/Design/RayScene 10.3절).
+// 카메라 광선은 빛의 자리를 비우고 첫 히트의 깊이를 적는다. 튕긴 광선이 빗나가면 하늘빛을 더한다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingParameters.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingConstants.rsh"
+
+#include "/Engine/Private/PathTracing/PathTracingCommon.rsh"
+#include "/Engine/Private/Radia/RadiaSkyRadiance.rsh"
+#include "/Engine/Private/RayTracing/RayHitPlace.rsh"
+#include "/Engine/Private/RayTracing/RayPath.rsh"
+#include "/Engine/Private/RayTracing/RaySceneCommon.rsh"
+#include "/Engine/Private/RayTracing/RayHitRecord.rsh"
+
+RayHitPlace PathHitPlace(RayPath path, RaySceneHit hit) {
+    RayHitPlace place = NoRayHitPlace();
+    place.position = path.start + path.direction * hit.distanceAlong;
+    place.normal = hit.frontFace ? hit.normal : -hit.normal;
+    place.lit = hit.frontFace || (hit.flags & RayGeometryTwoSided) != 0u;
+    return place;
+}
+
+float PathDeviceDepth(float3 position) {
+    const float4 clip = mul(float4(position, 1.0), translatedWorldToClip);
+    return saturate(clip.z / clip.w);
+}
+
+// 카메라 광선만 한 면짜리 구획의 뒷면을 지나친다(10.2절).
+RaySceneHit TracePath(RayPath path) {
+    const bool primary = PathTracingHas(PathTracingPrimary);
+    const RayDesc ray = MakeRay(path.start, 0.0, path.direction, PathTracingRoot.pathTracingScale.z);
+    return TraceRayScene(ray, primary ? RAY_FLAG_CULL_BACK_FACING_TRIANGLES : RAY_FLAG_NONE,
+                         primary ? RayMaskCamera : RayMaskPathIndirect);
+}
+
+[numthreads(64, 1, 1)]
+void PathTracingTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, RayHitGroupSize);
+    if (slot < PathTracingRoot.pathTracingState.y) {
+        const RayPath path = LoadRayPath(rayPaths, slot);
+        if (path.alive) {
+            const RaySceneHit hit = TracePath(path);
+            const RayHitPlace place = PathHitPlace(path, hit);
+            StoreRayHitRecord(rayHitsOutput, slot,
+                              MakeRayHitRecord(hit, path.direction, path.width + path.spread * hit.distanceAlong));
+            StoreRayHitPlace(rayHitPlacesOutput, slot, place);
+            if (PathTracingHas(PathTracingPrimary)) {
+                const float depth = hit.found ? PathDeviceDepth(place.position) : 0.0;
+                pathTracingLightsOutput.Store4(slot * PathTracingLightBytes, asuint(float4(0.0, 0.0, 0.0, depth)));
+            } else if (!hit.found) {
+                const float3 light = asfloat(pathTracingLightsOutput.Load3(slot * PathTracingLightBytes));
+                const float3 sky = LimitPathLight(path.weight * RadiaSkyRadiance(path.direction, 0.0));
+                pathTracingLightsOutput.Store3(slot * PathTracingLightBytes, asuint(light + sky));
+            }
+        } else {
+            rayHitsOutput.Store(slot * RayHitRecordBytes, RayHitNone);
+        }
+    }
+}

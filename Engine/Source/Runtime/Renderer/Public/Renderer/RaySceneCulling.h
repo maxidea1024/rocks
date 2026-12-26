@@ -27,6 +27,10 @@ ROCKS_RENDERER_API RayCullingView MakeRayCullingView(const RaySceneSettings& set
                                                      const Vec3d& origin,
                                                      double drawDistanceScale) noexcept;
 
+// 그리기 거리만 보는 것이다. 경로 추적 view가 쓴다(10.2절).
+ROCKS_RENDERER_API RayCullingView MakeRayKeepingView(const Vec3d& origin,
+                                                     double drawDistanceScale) noexcept;
+
 // 장면에서 빼는가다: 상자까지 radius보다 멀거나, 너무 작게 보이거나, 그리기 거리 밖이다. 카메라의
 // 앞뒤를 가리지 않는다.
 ROCKS_RENDERER_API bool IsRayInstanceCulled(const RayCullingView& view,

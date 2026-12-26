@@ -1,0 +1,30 @@
+#pragma once
+
+#include <ShaderCore/ShaderType.h>
+
+// 경로 추적의 엔진 셰이더 타입 이름이다(Docs/Design/RayScene 10장). 원문은
+// /Engine/Private/PathTracing/ 아래 같은 이름의 .rsf, 파라미터 구조체는
+// RendererShaders/PathTracingShaderParameters.h다. 모두 ShaderFeatureRayQuery가 필요하므로
+// 하드웨어 광선 추적이 없는 장치에서는 열리지 않는다.
+//
+// 사용 예:
+//   auto entry = set.FindEntry(render::PathTracingTraceComputeType.hash,
+//                              shader::NoVertexInputType);
+namespace rocks::render {
+
+// 표본 하나를 구하는 CS들이다(64 스레드): 카메라 광선, 광선 쏘기, 비추고 다음 광선 고르기, 이력에
+// 섞기.
+ROCKS_SHADER_TYPE_NAME(PathTracingCameraRaysComputeType, "PathTracingCameraRaysCompute");
+ROCKS_SHADER_TYPE_NAME(PathTracingTraceComputeType, "PathTracingTraceCompute");
+ROCKS_SHADER_TYPE_NAME(PathTracingShadeComputeType, "PathTracingShadeCompute");
+ROCKS_SHADER_TYPE_NAME(PathTracingAccumulateComputeType, "PathTracingAccumulateCompute");
+// 쌓은 그림을 장면 색과 깊이에 합치는 PS다(FullscreenTriangleVertex와 짝).
+ROCKS_SHADER_TYPE_NAME(PathTracingCompositePixelType, "PathTracingCompositePixel");
+
+// 자원의 이름이다(PipelineBindingNames에 적는다).
+inline constexpr char PathTracingLightsName[] = "pathTracingLights";
+inline constexpr char PathTracingLightsOutputName[] = "pathTracingLightsOutput";
+inline constexpr char PathTracingColorOutputName[] = "pathTracingColorOutput";
+inline constexpr char PathTracingDepthOutputName[] = "pathTracingDepthOutput";
+
+} // namespace rocks::render

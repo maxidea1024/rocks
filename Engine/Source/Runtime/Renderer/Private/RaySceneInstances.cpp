@@ -108,7 +108,8 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
         out.origin = view.origin;
         out.candidates.first = static_cast<uint32>(candidates_.Size());
         const RayCullingView culling =
-            MakeRayCullingView(settings, view.origin, scene.ViewDistanceScale());
+            view.keepsAll ? MakeRayKeepingView(view.origin, scene.ViewDistanceScale())
+                          : MakeRayCullingView(settings, view.origin, scene.ViewDistanceScale());
         // 빌드 상한이 모자랄 때 땅이 먼저 생기게 지형을 앞에 둔다.
         if (auto added = terrain_.AddView(terrain, view, culling, candidates_, out.culled);
             !added) {
@@ -220,8 +221,9 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
                                            const RenderMaterialTable& materials,
                                            const RayGeometry& geometry, uint32 row) noexcept {
     // 마스크를 정하는 flag다.
-    constexpr uint32 MaskFlags =
-        RenderInstanceVisible | RenderInstanceCastShadow | RenderInstanceIndirectWhileHidden;
+    constexpr uint32 MaskFlags = RenderInstanceVisible | RenderInstanceCastShadow |
+                                 RenderInstanceIndirectWhileHidden | RenderInstanceNoMainPass |
+                                 RenderInstanceNoDynamicIndirect;
     Row& entry = rows_[row];
     const uint32 flags = scene.Flags(row) & MaskFlags;
     const uint32 generation = scene.Generation(row);

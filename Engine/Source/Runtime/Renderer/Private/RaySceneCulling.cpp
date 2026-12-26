@@ -1,6 +1,7 @@
 #include <Renderer/RaySceneCulling.h>
 
 #include <Core/Math/MathUtility.h>
+#include <Platform/PlatformMath.h>
 #include <Renderer/RaySceneSettings.h>
 
 namespace rocks::render {
@@ -16,6 +17,14 @@ RayCullingView MakeRayCullingView(const RaySceneSettings& settings, const Vec3d&
     const double radians =
         math::DegreesToRadians(math::Clamp(settings.cullingAngleDegrees, 0.0, LargestAngleDegrees));
     view.sizeRatioSquared = math::Square(math::Tan(radians));
+    return view;
+}
+
+RayCullingView MakeRayKeepingView(const Vec3d& origin, double drawDistanceScale) noexcept {
+    RayCullingView view;
+    view.origin = origin;
+    view.radius = platform::PlatformMath::Infinity<double>();
+    view.drawDistanceScale = drawDistanceScale;
     return view;
 }
 

@@ -1,0 +1,134 @@
+#include <Core/Hash/TypeHash.h>
+#include <RenderGraph/RenderGraph.h>
+#include <Renderer/PathTracingGpu.h>
+#include <Renderer/Renderer.h>
+#include <Renderer/RendererGpu.h>
+#include <Renderer/SceneGpuFrame.h>
+
+#include "OwnedBuffer.h"
+#include "RendererGpuRayHit.h"
+
+// 경로 추적 view의 누적과 합성이다(Docs/Design/RayScene 10장).
+namespace rocks::render {
+
+namespace {
+
+constexpr char PathTracingImageLabel[] = "Path tracing image";
+
+// 이번 그림을 다음 프레임에 넘긴다.
+Result<void> RecordPathTracing(const SceneGpuFrame& frame, ViewId view,
+                               const PathTracingAccumulation& accumulation,
+                               const PathTracingTargets& traced,
+                               PathTracingHistoryList& list) noexcept {
+    auto color = frame.graph.ExportTexture(traced.color);
+    if (!color) {
+        return Result<void>::Failure(color.Error());
+    }
+
+    PathTracingHistory history;
+    history.view = view;
+    history.color = color.Value();
+    history.accumulation = accumulation;
+    auto depth = frame.graph.ExportTexture(traced.depth);
+    history.depth = depth ? depth.Value() : RenderHandle{};
+    auto recorded =
+        depth ? list.Record(history, frame.retired) : Result<void>::Failure(depth.Error());
+    if (!recorded) {
+        HandBackResource(history.color, frame.retired, PathTracingImageLabel);
+        HandBackResource(history.depth, frame.retired, PathTracingImageLabel);
+    }
+
+    return recorded;
+}
+
+} // namespace
+
+Result<PathTracingFrame> RendererGpu::PathTracingFrameOf(const SceneGpuFrame& frame,
+                                                         const SceneBuffers& buffers,
+                                                         RenderSceneId scene,
+                                                         const RenderViewResult& view,
+                                                         const RayHitContext& context,
+                                                         const RaySceneBinding& rays) noexcept {
+    RayHitPasses surfaces(*this, scene, context);
+    auto readiness = surfaces.Contents(frame, view.view.id);
+    if (!readiness) {
+        return Result<PathTracingFrame>::Failure(readiness.Error());
+    }
+
+    PathTracingFrame state;
+    state.sceneInvalidation = renderer_->PathTracingInvalidation();
+    state.cameraLocation = rays.origin;
+    state.translatedWorldToView = view.view.translatedWorldToView;
+    state.viewToClipNoJitter = view.view.viewToClipNoJitter;
+    state.viewRectMin = view.view.viewRectMin;
+    state.renderSize = view.view.renderSize;
+    state.settings = PathTracingSettingsOf(view.view.post, renderer_->PathTracing());
+    state.contents =
+        HashCombine(HashCombine(rays.contents, readiness.Value()), buffers.skyCaptureSerial);
+    state.cut = view.historyReset;
+    return Result<PathTracingFrame>::Success(state);
+}
+
+Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffers& buffers,
+                                         RenderSceneId scene, const RenderViewResult& view,
+                                         const RayHitContext& context, PathTracingInputs& inputs,
+                                         PathTracingCompositeInputs& composite) noexcept {
+    // BLAS나 셰이더가 아직 없는 프레임은 하늘만 보인다.
+    const RaySceneBinding* const rays = rayScenes_.FindBinding(scene, view.view.id);
+    if (rays == nullptr || !pathTracing_.IsOpen()) {
+        return Result<void>::Success();
+    }
+
+    auto state = PathTracingFrameOf(frame, buffers, scene, view, context, *rays);
+    if (!state) {
+        return Result<void>::Failure(state.Error());
+    }
+
+    PathTracingHistory* const history = buffers.pathTracingHistory.Find(view.view.id);
+    PathTracingAccumulation accumulation;
+    if (history != nullptr) {
+        accumulation = history->accumulation;
+    }
+
+    inputs.scene = *rays;
+    inputs.settings = state.Value().settings;
+    inputs.renderSize = view.view.renderSize;
+    inputs.sample = AdvancePathTracingAccumulation(accumulation, state.Value());
+    PathTracingTargets image;
+    if (inputs.sample != 0) {
+        // 표본이 있었다면 이력도 있다.
+        auto color = frame.graph.ImportTexture(history->color, "PathTracingPreviousColor");
+        auto depth = frame.graph.ImportTexture(history->depth, "PathTracingPreviousDepth");
+        if (!color || !depth) {
+            return Result<void>::Failure(!color ? color.Error() : depth.Error());
+        }
+
+        image = PathTracingTargets{color.Value(), depth.Value()};
+    }
+
+    if (inputs.sample < inputs.settings.samplesPerPixel) {
+        inputs.historyColor = image.color;
+        inputs.historyDepth = image.depth;
+        auto traced = AddPathTracingPasses(frame, pathTracing_, inputs);
+        if (!traced) {
+            return Result<void>::Failure(traced.Error());
+        }
+
+        image = traced.Value();
+        if (auto recorded = RecordPathTracing(frame, view.view.id, accumulation, image,
+                                              buffers.pathTracingHistory);
+            !recorded) {
+            return recorded;
+        }
+    } else {
+        history->accumulation = accumulation;
+    }
+
+    composite.bindings = inputs.bindings;
+    composite.traced = image;
+    composite.viewRectMin = view.view.viewRectMin;
+    composite.renderSize = view.view.renderSize;
+    return AddPathTracingCompositePass(frame, pathTracing_, composite);
+}
+
+} // namespace rocks::render

@@ -21,8 +21,10 @@
 | RT8 | 비용 줄이기. 기능 단계(RT9) 뒤로 미룬다: BLAS 압축, 전역 거리장 갱신 멈추기, 광선을 쓰는 광원의 그림자 맵 끄기, 측정 뒤 비용 줄이기 | RT6b |
 | RT9a | `ReflectionMethod::RayTraced`(9.2절). 구현함(장치 시험은 아직 돌리지 않음) | RT7e |
 | RT9b | `DynamicGiMethod::RayTraced`(9.3절). 구현함(장치 시험은 아직 돌리지 않음) | RT9a |
+| PT1 | `RenderMode::PathTracing`(10장): 불투명과 마스크, 광원, 하늘, 누적, 합성. 구현함(장치 시험은 아직 돌리지 않음) | RT7c |
+| PT2–PT5 | 반투명, 표본을 줄이는 기능, 셰이딩 모델, 볼륨(10.11절) | PT1 |
 
-`RenderMode::PathTracing`은 RT7 뒤 Renderer 35장의 단계로 한다. RD11은 RT4, RT4b, RT7c가 끝나면 끝이다.
+RD11은 RT4, RT4b, RT7c가 끝나면 끝이다.
 
 ## 6.2 시험 장치
 

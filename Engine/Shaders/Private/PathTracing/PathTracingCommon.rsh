@@ -1,0 +1,46 @@
+// 경로 추적 pass들이 함께 쓰는 자리, 난수, 빛의 버퍼다(Docs/Design/RayScene 10장, 배치는 Shared/RaySceneLayout.h).
+//
+// include하기 전에 PathTracingConstants를 선언해야 한다. root 상수 PathTracingRoot: pathTracingControl = (view의 폭, 띠의 첫
+// 줄, 표본 번호, 튕긴 횟수), pathTracingState = (광원 수, 띠의 광선 수, PathTracing* flag, 0), pathTracingScale = (픽셀 필터의
+// 폭(픽셀), 튕긴 빛의 상한(0이면 자르지 않음), 광선의 길이(cm), 새 표본의 비율)이다.
+#pragma once
+
+#include "/Engine/Private/Math/IntegerHash.rsh"
+#include "/Engine/Private/Math/LowDiscrepancy.rsh"
+#include "/Engine/Shared/RaySceneLayout.h"
+
+// 한 번 튕길 때 쓰는 난수의 쓰임새다.
+static const uint PathRandomLight = 0u;
+static const uint PathRandomChoice = 1u;
+static const uint PathRandomDirection = 2u;
+static const uint PathRandomLobe = 3u;
+static const uint PathRandomCount = 4u;
+// 카메라 광선의 자리다. 튕긴 횟수와 겹치지 않는다.
+static const uint PathRandomCamera = 0x9E3779B9u;
+
+bool PathTracingHas(uint flag) {
+    return (PathTracingRoot.pathTracingState.z & flag) != 0u;
+}
+
+// 광선 번호의 픽셀이다(view 사각형의 왼쪽 위에서 잰다).
+uint2 PathTracingPixelOf(uint slot) {
+    const uint width = PathTracingRoot.pathTracingControl.x;
+    return uint2(slot % width, PathTracingRoot.pathTracingControl.y + slot / width);
+}
+
+// 프레임 번호를 쓰지 않으므로 같은 장면은 같은 그림이 된다.
+float2 PathTracingRandomOf(uint slot, uint salt) {
+    const uint2 pixel = PathTracingPixelOf(slot);
+    return SobolOwen2D(PathTracingRoot.pathTracingControl.z, HashCombine(HashCombine(pixel.x, pixel.y), salt));
+}
+
+float2 PathTracingRandom(uint slot, uint use) {
+    return PathTracingRandomOf(slot, PathTracingRoot.pathTracingControl.w * PathRandomCount + use);
+}
+
+// 튕긴 광선이 가져온 빛을 색을 지키며 줄인다. 상한은 노출을 곱한 값으로 잰다.
+float3 LimitPathLight(float3 light) {
+    const float limit = PathTracingRoot.pathTracingScale.y;
+    const float brightest = max(light.x, max(light.y, light.z)) * preExposure;
+    return limit > 0.0 && brightest > limit ? light * (limit / brightest) : light;
+}

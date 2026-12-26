@@ -49,6 +49,7 @@
 #include <Renderer/RendererRadia.h>
 #include <Renderer/RayShadowLights.h>
 #include <Renderer/RayShadowSettings.h>
+#include <Renderer/PathTracingSystemSettings.h>
 #include <Renderer/RayTracedGiSettings.h>
 #include <Renderer/RendererRayScenes.h>
 #include <Renderer/RendererSystemSettings.h>
@@ -94,6 +95,8 @@ class WorkerScheduler;
 } // namespace rocks
 
 namespace rocks::render {
+
+struct TerrainBatchSource;
 
 // 실시간 sky light capture 구름 face 하나다(Docs/Design/Renderer 44.5f절 VC6d1 — UE
 // ReflectionEnvironmentRealTimeCapture.cpp:627–681). capture 위치·90°·near 5 cm·저해상도 view와 그
@@ -576,8 +579,8 @@ struct RenderViewResult {
     ViewLightGrid lightGrid;
     // 그림자를 광선으로 구하는 광원이다(Docs/Design/RayScene 7.1절). 자리가 마스크의 층이다.
     Array<RayShadowLight> rayShadows;
-    // Radia의 광선이 맞은 자리를 머티리얼로 비추는가와, 그때의 광원이다(Docs/Design/RayScene
-    // 8.4.3절). 비추지 않으면 광원은 비었다.
+    // 광선이 맞은 자리를 머티리얼로 비추는가와, 그때의 광원이다(Docs/Design/RayScene 8.4.3절,
+    // 경로 추적 view는 10.6절). 비추지 않으면 광원은 비었다.
     bool shadesRayHits = false;
     RadiaLights rayHitLights;
     // 반투명 조명 볼륨 주입 후보(52.6절 TLV2 — 광원 데이터 순서의 directional과 남은 local 가운데
@@ -876,6 +879,11 @@ public:
     // 광선 추적 GI의 설정이다(Docs/Design/RayScene 9.3.6절).
     const RayTracedGiSettings& RayTracedGi() const noexcept {
         return rayTracedGi_;
+    }
+
+    // 모든 view의 경로 추적에 걸리는 설정이다(Docs/Design/RayScene 10.9절).
+    const PathTracingSystemSettings& PathTracing() const noexcept {
+        return pathTracing_;
     }
 
     // 이번 프레임에 surface cache를 비추는 view와 광원이다(37.5h절 4.3).
@@ -1189,8 +1197,19 @@ private:
     void RemoveSparseVolumeTextures(const SceneChangeList& changes) noexcept;
     // 바뀐 머티리얼을 쓰는 모든 장면 행을 다시 만들고 바뀐 목록을 비운다.
     void ApplyMaterialChanges(RenderSceneId applying) noexcept;
-    Result<void> BuildViews(const RendererFramePacket& packet, const RenderScene& scene,
-                            const GpuScene& gpuScene, uint64 frame) noexcept;
+    // packet의 view 가운데 경로 추적의 것을 PathTracingViewOf로 바꾼 목록이다. 없으면 packet의 것
+    // 그대로다. 이번 적용 동안만 쓴다. 오류: 할당 실패.
+    Result<Span<const ViewDesc>> LowerPathTracedViews(Span<const ViewDesc> views) noexcept;
+    // 경로 추적 view를 그릴 수 있는가다. 없으면 그 view를 세고 까닭을 한 번 알린다.
+    bool AcceptPathTracedView(const ViewDesc& desc) noexcept;
+    // views는 LowerPathTracedViews가 준 것이다(packet.views와 같은 순서).
+    Result<void> BuildViews(const RendererFramePacket& packet, Span<const ViewDesc> views,
+                            const RenderScene& scene, const GpuScene& gpuScene,
+                            uint64 frame) noexcept;
+    // 볼륨 안개를 그리는 view의 볼륨 머티리얼 묶음(40.5i절 VF5)이다.
+    Result<void> AppendFogVoxelizeBatches(const RenderScene& scene, const GpuScene& gpuScene,
+                                          const TerrainBatchSource& terrain,
+                                          RenderViewResult& result, uint32& skipped) noexcept;
     // 장면 sky light 프레임 값을 만든다(30.2절 RS7a2). view보다 먼저 돌고 장면 capture sky의 찍기를
     // 계획한다(30.3절 RS7b5c2 — RenderScene::SkySceneCapture를 고친다).
     void BuildSkyLightFrame(RenderScene& scene) noexcept;
@@ -1233,7 +1252,7 @@ private:
     Result<void> BuildTerrain(const RenderScene& scene) noexcept;
     Result<void> SelectViewRayShadows(const RenderScene& scene, bool capture,
                                       RenderViewResult& result) noexcept;
-    Result<void> UpdateRayScenes(const RendererFramePacket& packet, const RenderScene& scene,
+    Result<void> UpdateRayScenes(Span<const ViewDesc> views, const RenderScene& scene,
                                  const GpuScene& gpuScene, uint64 frame) noexcept;
     Result<RenderViewResult*> NextViewResult() noexcept;
     // view 하나의 결과(광원·grid·안개·대기·가시성·묶음)를 만든다 — packet view와 capture view가
@@ -1325,6 +1344,8 @@ private:
     Array<uint32> editorSelectedRows_;
     // custom depth, 집기, 선택을 보통 메시로 그리는 행이다(AppendPolyteListRows).
     Array<uint32> listMeshRows_;
+    // LowerPathTracedViews의 목록이다.
+    Array<ViewDesc> loweredViews_;
     uint64 editorPickRejections_ = 0;
     SceneConstants sceneConstants_;
     uint32 gpuSceneCapacity_;
@@ -1423,6 +1444,7 @@ private:
     Array<ViewId> rayShadowViews_;
     bool rayShadowLimitReported_ = false;
     RayTracedGiSettings rayTracedGi_;
+    PathTracingSystemSettings pathTracing_;
     // 지형 자료가 typed buffer 상한을 넘은 Error를 냈다(넘는 동안 한 번).
     bool terrainOverLimitLogged_ = false;
     // voxel 단계 LOD 블록이다(TerrainVoxelLods).

@@ -1,0 +1,43 @@
+// 픽셀마다 카메라 광선을 하나 고른다(엔진 셰이더 타입 PathTracingCameraRaysCompute — Docs/Design/RayScene 10.4절, UE
+// PathTracing.usf의 카메라 광선). 자리는 폭이 pathTracingScale.x인 Gaussian 필터의 분포를 따르고, 필터의 밖은 자른다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingParameters.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingConstants.rsh"
+
+#include "/Engine/Private/DistanceField/DistanceFieldViewRay.rsh"
+#include "/Engine/Private/Math/MathConstants.rsh"
+#include "/Engine/Private/PathTracing/PathTracingCommon.rsh"
+#include "/Engine/Private/RayTracing/RayPath.rsh"
+
+// 필터의 폭 ÷ 표준편차다. 그래서 반지름은 표준편차의 세 배이고, 그 밖의 비율은 exp(−4.5)다.
+static const float PathFilterDeviations = 6.0;
+static const float PathFilterInside = 1.0 - 0.011108996538;
+
+float2 PathFilterOffset(float2 random) {
+    const float deviation = PathTracingRoot.pathTracingScale.x / PathFilterDeviations;
+    const float radius = deviation * sqrt(max(-2.0 * log(1.0 - random.x * PathFilterInside), 0.0));
+    const float angle = TwoPi * random.y;
+    return radius * float2(cos(angle), sin(angle));
+}
+
+[numthreads(64, 1, 1)]
+void PathTracingCameraRaysCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, RayHitGroupSize);
+    if (slot < PathTracingRoot.pathTracingState.y) {
+        const float2 offset = PathFilterOffset(PathTracingRandomOf(slot, PathRandomCamera));
+        const DistanceFieldViewRay view =
+            MakeDistanceFieldViewRay(float2(PathTracingPixelOf(slot)) + 0.5 + offset);
+        // 픽셀 하나의 폭이다: 원근은 1 cm마다, 직교는 어디서나 같다.
+        const float pixelWidth = 2.0 / (viewToClip[0][0] * renderSize.x);
+        const bool perspective = viewToClip[3][3] == 0.0;
+        RayPath path = FirstRayPath();
+        path.alive = true;
+        path.start = view.start;
+        path.direction = view.direction;
+        path.width = perspective ? 0.0 : pixelWidth;
+        path.spread = perspective ? pixelWidth : 0.0;
+        StoreRayPath(rayPathsOutput, slot, path);
+    }
+}

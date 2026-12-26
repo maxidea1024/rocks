@@ -127,6 +127,36 @@ TEST(RadiaLights_RayHitsAlsoTakeLightsThatOnlyReflect) {
     CHECK(lights.local[0] == 1 && lights.local[1] == 3);
 }
 
+// 경로 추적은 직접광도 같은 목록에서 고른다. 간접광 배율은 색에 곱하지 않고 따로 싣는다(RayScene
+// 10.6절).
+TEST(RadiaLights_PathTracingKeepsTheIndirectScaleApart) {
+    SystemAllocator allocator;
+    RenderLightTable table(allocator);
+    RenderLightDesc directOnly = LocalLight(RenderLightKind::Point, Vec3d(100.0, 0.0, 0.0));
+    directOnly.indirectLightingScale = 0.0f;
+    RenderLightDesc boosted = LocalLight(RenderLightKind::Rect, Vec3d(200.0, 0.0, 0.0));
+    boosted.indirectLightingScale = 3.0f;
+    boosted.diffuseScale = 0.0f;
+    RenderLightDesc nothing = boosted;
+    nothing.specularScale = 0.0f;
+    RenderLightDesc dark = directOnly;
+    dark.color = Vec3d();
+    const RenderLightDesc descs[] = {directOnly, boosted, nothing, dark};
+    REQUIRE(AddLights(table, descs));
+
+    RadiaLights lights(allocator);
+    REQUIRE(BuildRadiaLights(table, ForwardLightAtlasSlots{}, {}, Vec3d(), Unlimited, lights,
+                             render::RadiaLightUse::PathTracing));
+    REQUIRE(lights.count == 2 && lights.local.Size() == 2);
+    CHECK(lights.local[0] == 0 && lights.local[1] == 1);
+    const shader::ShaderFloat4* const first = lights.data.Data();
+    const shader::ShaderFloat4* const second = first + ForwardLightFloat4Count;
+    CHECK(first[1].x == 1.0f && first[1].y == 2.0f && first[1].z == 4.0f);
+    CHECK(second[1].x == 1.0f && second[1].y == 2.0f && second[1].z == 4.0f);
+    CHECK(first[render::PathTracingLightScaleCell].z == 0.0f);
+    CHECK(second[render::PathTracingLightScaleCell].z == 3.0f);
+}
+
 TEST(RadiaLights_KeepsTheDirectionalLightsWhenTheBufferIsSmall) {
     SystemAllocator allocator;
     RenderLightTable table(allocator);

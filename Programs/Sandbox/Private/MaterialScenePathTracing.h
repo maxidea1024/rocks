@@ -1,0 +1,90 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Memory/Allocator.h>
+#include <RenderData/RenderIds.h>
+#include <RenderData/RenderLightDesc.h>
+#include <RenderData/ViewDesc.h>
+#include <Renderer/RendererSystemSettings.h>
+
+// 장면 PA(경로 추적 렌더 모드 — Docs/Design/RayScene 10장)다. 장면 RG의 카메라와 물체로 내용 셋을
+// 그리고 CPU가 구한 답과 견준다. 광선을 추적하고 히트의 머티리얼을 평가하는 장치에서만 돈다.
+//
+// 내용마다 첫 표본, 목표 수까지 쌓은 그림, 다 쌓은 뒤의 그림, 다시 시작한 첫 표본을 읽는다. 난수가
+// 프레임 번호를 쓰지 않으므로 첫 표본 둘과 다 쌓은 그림 둘은 byte까지 같아야 한다.
+namespace sandbox {
+
+inline constexpr rocks::render::RenderSceneId PathTracingSceneId{84, 1, 0};
+inline constexpr rocks::IntVec2 PathTracingSceneSize{128, 96};
+
+enum class PathTracingSceneContent : rocks::uint8 {
+    // 색이 고른 하늘 안의 상자 하나다(furnace). 물체의 가장자리도 본다.
+    Furnace,
+    // 바닥 하나를 크기가 있는 방향광·점·스폿·캡슐·사각이 함께 비춘다. 튕긴 빛은 없다.
+    Lights,
+    // 장면 RG의 방이다. 해와 하늘이 네 번 튕긴다.
+    Room,
+    Count
+};
+
+inline constexpr rocks::uint32 PathTracingSceneMaxLights = 5;
+
+enum class PathTracingSceneImage : rocks::uint8 {
+    First,
+    Full,
+    Finished,
+    Restarted,
+    // 읽지 않는 프레임이다.
+    None
+};
+
+inline constexpr rocks::usize PathTracingSceneImages = 4;
+
+struct PathTracingSceneStep {
+    PathTracingSceneImage image = PathTracingSceneImage::None;
+    // 누적을 다시 시작한다.
+    bool cut = false;
+};
+
+rocks::uint32 PathTracingSceneFrames() noexcept;
+PathTracingSceneStep PathTracingSceneStepOf(rocks::uint32 frame) noexcept;
+
+const char* PathTracingSceneName(PathTracingSceneContent content) noexcept;
+// 이 내용이 radia_test의 물체 object를 그리는가다.
+bool PathTracingSceneShows(PathTracingSceneContent content, rocks::uint32 object) noexcept;
+bool PathTracingSceneHasSky(PathTracingSceneContent content) noexcept;
+rocks::Vec3 PathTracingSceneSky() noexcept;
+rocks::uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept;
+rocks::render::RenderLightDesc PathTracingSceneLight(PathTracingSceneContent content,
+                                                     rocks::uint32 light) noexcept;
+rocks::render::ViewDesc MakePathTracingSceneView(PathTracingSceneContent content,
+                                                 const PathTracingSceneStep& step) noexcept;
+rocks::render::RendererSystemSettings PathTracingSceneSettings() noexcept;
+
+// 장면 색(RGBA16Float, 줄 사이 빈 곳 없음)이다. 순서는 PathTracingSceneImage다.
+struct PathTracingSceneReadback {
+    explicit PathTracingSceneReadback(rocks::Allocator& allocator) noexcept
+        : images{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
+                 rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)} {
+    }
+
+    rocks::Array<rocks::uint8>& Of(PathTracingSceneImage image) noexcept {
+        return images[static_cast<rocks::usize>(image)];
+    }
+
+    const rocks::Array<rocks::uint8>& Of(PathTracingSceneImage image) const noexcept {
+        return images[static_cast<rocks::usize>(image)];
+    }
+
+    rocks::Array<rocks::uint8> images[PathTracingSceneImages];
+};
+
+using PathTracingSceneCheckFn = void (*)(bool, const char*) noexcept;
+
+void CheckPathTracingScene(PathTracingSceneContent content, const PathTracingSceneReadback& run,
+                           PathTracingSceneCheckFn check) noexcept;
+
+} // namespace sandbox

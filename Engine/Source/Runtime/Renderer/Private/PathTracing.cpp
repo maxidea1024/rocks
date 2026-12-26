@@ -5,11 +5,37 @@
 // PathTracing 누적·리셋 규칙이다(Docs/Design/Renderer 35.2절 RS11b).
 namespace rocks::render {
 
-PathTracingSettings PathTracingSettingsOf(const PostSettings& post) noexcept {
+PathTracingSettings PathTracingSettingsOf(const PostSettings& post,
+                                          const PathTracingSystemSettings& system) noexcept {
     PathTracingSettings settings;
-    settings.samplesPerPixel = post.pathTracingSamplesPerPixel;
-    settings.maxBounces = post.pathTracingMaxBounces;
+    settings.samplesPerPixel = system.samplesPerPixel > 0
+                                   ? static_cast<uint32>(system.samplesPerPixel)
+                                   : post.pathTracingSamplesPerPixel;
+    settings.maxBounces = system.maxBounces >= 0 ? static_cast<uint32>(system.maxBounces)
+                                                 : post.pathTracingMaxBounces;
+    settings.filterWidth = system.filterWidth;
+    settings.maxPathIntensity = system.maxPathIntensity;
+    settings.approximateCaustics = system.approximateCaustics;
     return settings;
+}
+
+ViewDesc PathTracingViewOf(const ViewDesc& view) noexcept {
+    ViewDesc lowered = view;
+    lowered.viewMode = RenderViewMode::Lit;
+    lowered.post.dynamicGlobalIlluminationMethod = DynamicGiMethod::None;
+    lowered.post.reflectionMethod = ReflectionMethod::None;
+    lowered.post.ambientOcclusionIntensity = 0.0f;
+    lowered.post.antiAliasing = AntiAliasingMethod::None;
+    lowered.motionBlur = false;
+    lowered.subsurfaceEnable = false;
+    // 그리지 않는 것을 보여 주는 화면이다.
+    lowered.visualizeMotionBlur = false;
+    lowered.visualizeReprojection = false;
+    lowered.visualizeSuperResolution = false;
+    lowered.radiaVisualization = RadiaVisualization::None;
+    lowered.polyteVisualization = PolyteVisualization::None;
+    lowered.layeredVisualization = LayeredVisualization::None;
+    return lowered;
 }
 
 bool PathTracingShouldReset(const PathTracingAccumulation& accumulation,
@@ -19,14 +45,13 @@ bool PathTracingShouldReset(const PathTracingAccumulation& accumulation,
     }
 
     const PathTracingFrame& last = accumulation.last;
-    return last.sceneInvalidation != frame.sceneInvalidation ||
+    return last.sceneInvalidation != frame.sceneInvalidation || last.contents != frame.contents ||
            IsLargeCameraMovement(frame.translatedWorldToView, frame.cameraLocation,
                                  last.translatedWorldToView, last.cameraLocation,
                                  PathTracingCameraRotationDegrees, PathTracingCameraTranslation) ||
            frame.viewToClipNoJitter != last.viewToClipNoJitter ||
            frame.viewRectMin != last.viewRectMin || frame.renderSize != last.renderSize ||
-           frame.settings.samplesPerPixel != last.settings.samplesPerPixel ||
-           frame.settings.maxBounces != last.settings.maxBounces;
+           frame.settings != last.settings;
 }
 
 uint32 AdvancePathTracingAccumulation(PathTracingAccumulation& accumulation,

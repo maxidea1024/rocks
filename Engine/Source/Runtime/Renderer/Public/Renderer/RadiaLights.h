@@ -19,10 +19,18 @@ enum class RadiaLightUse : uint8 {
     SurfaceCache,
     // 광선이 맞은 자리의 머티리얼이다(Docs/Design/RayScene 8.4.3절). 반사만 비추는 광원도 넣는다.
     RayHits,
+    // 경로 추적이다(RayScene 10.6절). 색에 간접광 배율을 곱하지 않고 PathTracingLightScaleCell의
+    // z에 따로 담는다. 배율이 0인 광원도 첫 히트를 비추므로 넣는다.
+    PathTracing,
 };
 
+// 광원 자료에서 경로 추적용 간접광 배율이 놓이는 칸이다(PathTracing/PathTracingLights.rsh). 다른
+// 쓰임에서는 반투명 그림자의 자리다.
+inline constexpr uint32 PathTracingLightScaleCell = 10;
+
 // surface cache나 광선이 맞은 자리를 비추는 광원의 자료다(Docs/Design/Renderer 37.5h절 4.3). 배치는
-// view의 광원 자료(LightGrid.h PackForwardLightData)와 같고, 색에 광원의 간접광 배율을 곱했다.
+// view의 광원 자료(LightGrid.h PackForwardLightData)와 같고, 색에 광원의 간접광 배율을 곱했다(경로
+// 추적은 곱하지 않는다).
 // directional의 순서도 view와 같다(구름 그림자 상수가 그 번호를 쓴다).
 struct RadiaLights {
     explicit RadiaLights(Allocator& allocator) noexcept : local(allocator), data(allocator) {

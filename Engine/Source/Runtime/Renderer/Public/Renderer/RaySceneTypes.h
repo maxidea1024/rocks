@@ -34,6 +34,8 @@ struct RaySceneViewDesc {
     // 비었으면 이 view에 지형이 없다.
     Span<const float> terrainLods;
     uint32 terrainLodBlock = 0;
+    // 거리와 크기로 인스턴스를 빼지 않는다(10.2절 — 그리기 거리는 지킨다).
+    bool keepsAll = false;
 };
 
 // 마스크 구획의 기록 번호와, 그 구획이 받은 불투명도 테이블이다(테이블을 쓰지 않으면 빈 값).

@@ -58,6 +58,8 @@ struct RaySceneCaps {
     // 프로젝트의 셰이더 집합이 히트에서 머티리얼을 평가하는 셰이더를 쿠킹했다(대상 프로필의
     // shaderSettings.rayHitMaterials — 8.3.4절).
     bool hitMaterials = false;
+    // 엔진 셰이더 집합에 경로 추적의 셰이더가 있다(10.1절).
+    bool pathTracing = false;
 };
 
 } // namespace rocks::render

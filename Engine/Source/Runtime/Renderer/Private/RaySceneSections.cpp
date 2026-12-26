@@ -37,6 +37,26 @@ uint32 RayGeometryValueOf(uint32 flags, uint32 hitBin) noexcept {
     return (flags & RayGeometryFlagMask) | number << RayGeometryBinShift;
 }
 
+namespace {
+
+// 경로 추적의 광선에 보이는가다(10.2절). 간접광에 넣지 않는 설정은 경로 추적만 지킨다.
+uint32 PathMaskOf(uint32 rowFlags) noexcept {
+    const bool visible = (rowFlags & RenderInstanceVisible) != 0;
+    uint32 mask = 0;
+    if (visible && (rowFlags & RenderInstanceNoMainPass) == 0) {
+        mask |= RayMaskCamera;
+    }
+
+    if (visible ? (rowFlags & RenderInstanceNoDynamicIndirect) == 0
+                : (rowFlags & RenderInstanceIndirectWhileHidden) != 0) {
+        mask |= RayMaskPathIndirect;
+    }
+
+    return mask;
+}
+
+} // namespace
+
 void AddRaySection(uint32 sectionFlags, uint32 rowFlags, bool first, uint32& firstFlags,
                    RayInstanceTraits& traits) noexcept {
     constexpr uint32 NonOpaque = RayGeometryMasked | RayGeometryTranslucent | RayGeometryHidden;
@@ -44,9 +64,10 @@ void AddRaySection(uint32 sectionFlags, uint32 rowFlags, bool first, uint32& fir
         firstFlags = sectionFlags;
     }
 
-    // 구획마다 그림자 설정이 다르면 광선이 구획을 봐야 한다.
-    traits.forceNonOpaque = traits.forceNonOpaque || (sectionFlags & NonOpaque) != 0 ||
-                            ((sectionFlags ^ firstFlags) & RayGeometryCastShadow) != 0;
+    // 구획마다 그림자 설정이나 양면 여부가 다르면 광선이 구획을 봐야 한다.
+    traits.forceNonOpaque =
+        traits.forceNonOpaque || (sectionFlags & NonOpaque) != 0 ||
+        ((sectionFlags ^ firstFlags) & (RayGeometryCastShadow | RayGeometryTwoSided)) != 0;
     if ((sectionFlags & RayGeometryHidden) != 0) {
         return;
     }
@@ -55,6 +76,10 @@ void AddRaySection(uint32 sectionFlags, uint32 rowFlags, bool first, uint32& fir
     const bool seen = (rowFlags & (RenderInstanceVisible | RenderInstanceIndirectWhileHidden)) != 0;
     if (seen) {
         traits.mask |= translucent ? RayMaskTranslucent : RayMaskOpaque | RayMaskOpaqueReflection;
+    }
+
+    if (!translucent) {
+        traits.mask |= PathMaskOf(rowFlags);
     }
 
     if ((rowFlags & RenderInstanceCastShadow) != 0 && (sectionFlags & RayGeometryCastShadow) != 0) {

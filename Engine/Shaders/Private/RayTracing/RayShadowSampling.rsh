@@ -10,12 +10,11 @@
 #include "/Engine/Private/Lighting/ForwardLightData.rsh"
 #include "/Engine/Private/Lighting/RectLightShape.rsh"
 #include "/Engine/Private/Math/SampleWarping.rsh"
+#include "/Engine/Private/Math/SphericalRect.rsh"
 #include "/Engine/Private/Math/VectorMath.rsh"
 
 // 방향광의 광선 길이다(장면의 끝을 넘는다).
 static const float RayShadowDirectionalReach = 1.0e7;
-// 이보다 작은 입체각은 면적에서 고른다(UE SPHERICAL_RECT_MIN_SOLIDANGLE).
-static const float RayShadowMinRectSolidAngle = 1.0e-3;
 // 이보다 작은 sin²에서는 1 − cos를 급수로 구한다(UE UniformSampleConeRobust).
 static const float RayShadowSmallConeSinSquared = 0.01;
 
@@ -59,10 +58,15 @@ RayShadowSample NoRayShadowSample() {
     return result;
 }
 
-// axis 둘레 원뿔에서 입체각에 고르게 고른 방향이다. sinSquared는 원뿔 반각의 sin²(1 이하)다. cosine은 축과의 cos다.
+// 원뿔의 1 − cos다. 입체각은 여기에 2π를 곱한 것이다. sinSquared는 원뿔 반각의 sin²(1 이하)다.
+float RayShadowConeHeight(float sinSquared) {
+    return sinSquared < RayShadowSmallConeSinSquared ? sinSquared * (0.5 + 0.125 * sinSquared)
+                                                     : 1.0 - sqrt(max(1.0 - sinSquared, 0.0));
+}
+
+// axis 둘레 원뿔에서 입체각에 고르게 고른 방향이다. oneMinusCosine은 1 − 축과의 cos다.
 float3 SampleRayShadowCone(float3 axis, float sinSquared, float2 random, out float oneMinusCosine) {
-    const float widest = sinSquared < RayShadowSmallConeSinSquared ? sinSquared * (0.5 + 0.125 * sinSquared)
-                                                                   : 1.0 - sqrt(max(1.0 - sinSquared, 0.0));
+    const float widest = RayShadowConeHeight(sinSquared);
     const float2 disk = ConcentricSquareToDisk(random);
     const float radiusSquared = dot(disk, disk);
     oneMinusCosine = widest * radiusSquared;
@@ -103,40 +107,10 @@ RayShadowSample SampleRayShadowSphere(float3 toCenter, float radius, float2 rand
     return result;
 }
 
-// 사각형의 점 하나를 표면에서 본 입체각에 고르게 고른다(Ureña, Fajardo, King, "An Area-Preserving Parametrization for
-// Spherical Rectangles", EGSR 2013).
+// 사각형의 점 하나를 표면에서 본 입체각에 고르게 고른다. RectLightVisible이 참이어야 한다.
 RayShadowSample SampleRayShadowRect(RectLightRect rect, float2 random) {
-    const float3 local =
-        float3(dot(rect.axisX, rect.origin), dot(rect.axisY, rect.origin), dot(rect.axisZ, rect.origin));
-    const float x0 = local.x - rect.extent.x;
-    const float x1 = local.x + rect.extent.x;
-    const float y0 = local.y - rect.extent.y;
-    const float y1 = local.y + rect.extent.y;
-    // 사각형은 −z에 있다고 본다. RectLightVisible이 참이면 local.z > 0이다.
-    const float z0 = -local.z;
-    const float zSquared = z0 * z0;
-    const float n0 = -y0 * rsqrt(zSquared + y0 * y0);
-    const float n1 = x1 * rsqrt(zSquared + x1 * x1);
-    const float n2 = y1 * rsqrt(zSquared + y1 * y1);
-    const float n3 = -x0 * rsqrt(zSquared + x0 * x0);
-    const float k = asin(clamp(n2 * n3, -1.0, 1.0)) + asin(clamp(n3 * n0, -1.0, 1.0));
-    const float solidAngle = asin(clamp(n0 * n1, -1.0, 1.0)) + asin(clamp(n1 * n2, -1.0, 1.0)) + k;
-    float x = lerp(x0, x1, random.x);
-    float y = lerp(y0, y1, random.y);
-    if (solidAngle > RayShadowMinRectSolidAngle) {
-        const float angle = random.x * solidAngle - k;
-        const float f = (cos(angle) * n0 + n2) / sin(angle);
-        const float c = clamp(rsqrt(f * f + n0 * n0) * (f > 0.0 ? 1.0 : -1.0), -1.0, 1.0);
-        x = clamp(-(c * z0) * rsqrt(max(1.0 - c * c, 1.0e-12)), x0, x1);
-        const float d2 = x * x + zSquared;
-        const float h0 = y0 * rsqrt(d2 + y0 * y0);
-        const float h1 = y1 * rsqrt(d2 + y1 * y1);
-        const float h = h0 + random.y * (h1 - h0);
-        const float rest = 1.0 - h * h;
-        y = rest > 0.0 ? clamp(h * sqrt(d2 / rest), y0, y1) : y1;
-    }
-
-    const float3 toPoint = rect.axisX * x + rect.axisY * y + rect.axisZ * local.z;
+    const float3 toPoint =
+        SampleSphericalRect(MakeSphericalRect(rect.origin, rect.axisX, rect.axisY, rect.axisZ, rect.extent), random);
     const float reach = length(toPoint);
     return MakeRayShadowSample(toPoint / reach, reach);
 }

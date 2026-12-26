@@ -1,0 +1,29 @@
+// 표본 하나를 이력에 섞는다(엔진 셰이더 타입 PathTracingAccumulateCompute — Docs/Design/RayScene 10.7절). 색은 노출을 곱하지
+// 않은 평균이고 알파는 덮인 비율의 평균이다. 깊이는 평균 내지 않고 가장 가까운 값을 남긴다(UE WriteDepth).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingParameters.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingConstants.rsh"
+
+#include "/Engine/Private/Math/ScalarMath.rsh"
+#include "/Engine/Private/PathTracing/PathTracingCommon.rsh"
+
+[numthreads(64, 1, 1)]
+void PathTracingAccumulateCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, RayHitGroupSize);
+    if (slot < PathTracingRoot.pathTracingState.y) {
+        const uint2 pixel = PathTracingPixelOf(slot);
+        const float4 light = asfloat(pathTracingLights.Load4(slot * PathTracingLightBytes));
+        // 한 표본이 유한하지 않으면 그 픽셀의 평균이 영영 망가지므로 버린다.
+        float4 color = float4(IsFiniteValue(light.xyz) ? light.xyz : float3(0.0, 0.0, 0.0), light.w > 0.0 ? 1.0 : 0.0);
+        float depth = light.w;
+        if (PathTracingHas(PathTracingBlendsHistory)) {
+            color = lerp(pathTracingHistoryColor.Load(int3(pixel, 0)), color, PathTracingRoot.pathTracingScale.w);
+            depth = max(depth, pathTracingHistoryDepth.Load(int3(pixel, 0)));
+        }
+
+        pathTracingColorOutput[pixel] = color;
+        pathTracingDepthOutput[pixel] = depth;
+    }
+}

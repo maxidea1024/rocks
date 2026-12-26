@@ -5,18 +5,26 @@
 
 namespace rocks::render {
 
+static_assert(PathTracingLightScaleCell < ForwardLightFloat4Count);
+
 namespace {
 
 bool LightsRadiaSurfaces(const RenderLightDesc& desc, RadiaLightUse use) noexcept {
-    const bool shines =
-        desc.diffuseScale > 0.0f || (use == RadiaLightUse::RayHits && desc.specularScale > 0.0f);
-    return shines && desc.indirectLightingScale > 0.0f && desc.color.MaxComponent() > 0.0;
+    const bool shines = desc.diffuseScale > 0.0f ||
+                        (use != RadiaLightUse::SurfaceCache && desc.specularScale > 0.0f);
+    const bool reaches = use == RadiaLightUse::PathTracing || desc.indirectLightingScale > 0.0f;
+    return shines && reaches && desc.color.MaxComponent() > 0.0;
 }
 
 void PackRadiaLight(RenderLightDesc desc, const Vec3d& color, const Vec3d& cameraLocation,
-                    shader::ShaderFloat4* out) noexcept {
-    desc.color = color * static_cast<double>(desc.indirectLightingScale);
+                    RadiaLightUse use, shader::ShaderFloat4* out) noexcept {
+    const float indirect = desc.indirectLightingScale;
+    const bool separate = use == RadiaLightUse::PathTracing;
+    desc.color = separate ? color : color * static_cast<double>(indirect);
     PackForwardLightData(desc, cameraLocation, out, false);
+    if (separate) {
+        out[PathTracingLightScaleCell].z = indirect;
+    }
 }
 
 Result<void> CollectRadiaLights(const RenderLightTable& lights, const ForwardLightAtlasSlots& slots,
@@ -47,13 +55,13 @@ Result<void> CollectRadiaLights(const RenderLightTable& lights, const ForwardLig
 
     for (usize index = 0; index < directionalCount; ++index) {
         const uint32 row = directional[index];
-        PackRadiaLight(lights.Desc(row), lights.LightingColor(row), cameraLocation,
+        PackRadiaLight(lights.Desc(row), lights.LightingColor(row), cameraLocation, use,
                        &out.data[index * ForwardLightFloat4Count]);
     }
 
     for (usize index = 0; index < out.local.Size(); ++index) {
         const RenderLightDesc& desc = lights.Desc(out.local[index]);
-        PackRadiaLight(desc, desc.color, cameraLocation,
+        PackRadiaLight(desc, desc.color, cameraLocation, use,
                        &out.data[(directionalCount + index) * ForwardLightFloat4Count]);
     }
 
@@ -62,7 +70,7 @@ Result<void> CollectRadiaLights(const RenderLightTable& lights, const ForwardLig
     rows.directional = directional.Left(directionalCount);
     rows.local = out.local.View();
     rows.cameraLocation = cameraLocation;
-    rows.indirectLighting = true;
+    rows.indirectLighting = use != RadiaLightUse::PathTracing;
     return AppendForwardLightRecords(lights, slots, rows, maxEntries, out.data, out.records);
 }
 

@@ -33,6 +33,10 @@ public:
                                         const RaySceneBinding& binding, GraphBufferView hits,
                                         uint32 rayCount, const RayHitGroups& groups = {}) noexcept;
 
+    // 이 view의 히트에서 표면을 구할 수 있는 묶음과 셰이더의 지문이다. 늦게 준비된 셰이더나 버퍼가
+    // 들어오면 바뀐다. AddSurfaces와 같은 객체에 부르지 않는다. 오류: 할당·그래프 실패.
+    Result<uint64> Contents(const SceneGpuFrame& frame, ViewId view) noexcept;
+
 private:
     static constexpr uint32 NotReady = 0xFFFF'FFFFu;
 
@@ -58,6 +62,7 @@ private:
     Result<uint32> EvaluatorOf(const SceneGpuFrame& frame, RenderMaterialId id,
                                RayMeshInput input) noexcept;
     Result<void> PlanBin(const SceneGpuFrame& frame, uint32 number, const RayHitBin& bin) noexcept;
+    Result<void> PlanBins(const SceneGpuFrame& frame, ViewId view) noexcept;
     Result<bool> PlanMesh(const SceneGpuFrame& frame, const RayHitBin& bin, Dispatch& out) noexcept;
     Result<bool> PlanTerrain(const SceneGpuFrame& frame, const RayHitBin& bin,
                              Dispatch& out) noexcept;

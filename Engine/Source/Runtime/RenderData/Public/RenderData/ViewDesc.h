@@ -35,9 +35,9 @@ enum class RenderPath : uint8 {
     Deferred = 1
 };
 
-// view 렌더 모드다(Docs/Design/Renderer 12.3절·35.2절 RS11b — UE PathTracing show flag).
-// PathTracing은 path tracer(하드웨어 RT 또는 compute fallback — 계획 14.3절)가 생기기 전까지
-// Unsupported다(렌더러가 그 view를 그리지 않고 Error를 한 번 남긴다 — Raster로 몰래 바꾸지 않는다).
+// view 렌더 모드다(Docs/Design/Renderer 12.3절·35.2절 RS11b, RayScene 10장 — UE PathTracing show
+// flag). PathTracing은 ray query를 지원하고 히트의 머티리얼을 쿠킹한 곳에서만 그린다. 아니면
+// 렌더러가 그 view를 그리지 않고 Error를 한 번 남긴다(Raster로 몰래 바꾸지 않는다).
 enum class RenderMode : uint8 {
     Raster = 0,
     PathTracing = 1

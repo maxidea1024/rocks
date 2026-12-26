@@ -317,6 +317,28 @@ ForwardLight LoadForwardLight(uint index) {
     return light;
 }
 
+// local 광원의 거리 감쇠의 창, 스폿의 원뿔, rect의 앞뒤를 곱한 값이다(UE GetLocalLightAttenuation·RadialAttenuation·
+// SpotAttenuation). L은 표면에서 광원 중심으로 가는 단위 벡터다. 역제곱 감쇠의 1 ÷ 거리²은 들어 있지 않다.
+float ForwardLocalLightMask(ForwardLight light, float3 L, float distSqr) {
+    float mask = 1.0;
+    if (light.falloffExponent == 0.0) {
+        mask = Pow2(saturate(1.0 - Pow2(distSqr * Pow2(light.invRadius))));
+    } else {
+        mask = pow(1.0 - saturate(distSqr * Pow2(light.invRadius)), light.falloffExponent);
+    }
+
+    if (light.kind == ForwardLightKindSpot) {
+        mask *= Pow2(saturate((dot(L, light.direction) - light.cosOuterCone) * light.invCosConeDifference));
+    }
+
+    // rect 면 뒤는 빛이 없다(32.14절 RS9e2b).
+    if (light.kind == ForwardLightKindRect && dot(light.direction, L) < 0.0) {
+        mask = 0.0;
+    }
+
+    return mask;
+}
+
 // UE BxDFContext(등방 몫)다.
 struct ForwardBxDFContext {
     float NoV;
@@ -1544,26 +1566,10 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
     float mask = 1.0;
     bool inverseSquared = false;
     if (light.kind != ForwardLightKindDirectional) {
-        // UE GetLocalLightAttenuation·RadialAttenuation·SpotAttenuation.
         toLight = light.position - P;
         const float distSqr = dot(toLight, toLight);
-        const float3 L = toLight * rsqrt(distSqr);
         inverseSquared = light.falloffExponent == 0.0;
-        if (inverseSquared) {
-            mask = Pow2(saturate(1.0 - Pow2(distSqr * Pow2(light.invRadius))));
-        } else {
-            mask = pow(1.0 - saturate(distSqr * Pow2(light.invRadius)), light.falloffExponent);
-        }
-
-        if (light.kind == ForwardLightKindSpot) {
-            mask *= Pow2(saturate((dot(L, light.direction) - light.cosOuterCone) * light.invCosConeDifference));
-        }
-
-        // rect 면 뒤는 빛이 없다(UE GetLocalLightAttenuation — 32.14절 RS9e2b).
-        if (light.kind == ForwardLightKindRect && dot(light.direction, L) < 0.0) {
-            mask = 0.0;
-        }
-
+        mask = ForwardLocalLightMask(light, toLight * rsqrt(distSqr), distSqr);
         // IES profile은 광원 색에 곱한다(UE ForwardLightingCommon·ClusteredDeferredShadingPixelShader·
         // DeferredLightPixelShaders ComputeLightProfileMultiplier — Direction 인자는 −Direction, 32.14.6절 RS9e3).
         mask *= ComputeLightProfileMultiplier(P, light.position, -light.direction, light.tangent, light.iesSlice);

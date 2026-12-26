@@ -405,6 +405,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.id = desc.id;
     view.projection = desc.projection;
     view.renderPath = desc.renderPath;
+    view.pathTraced = desc.renderMode == RenderMode::PathTracing;
     view.post = desc.post;
     // 편집 보기 모드 파생값(42.5a절 RN6a — UE EngineShowFlagOverride: Unlit·Wireframe은 Lighting·
     // PostProcessing 끔)이다.

@@ -56,6 +56,13 @@ TEST(RaySceneCulling_DropsFarOrSmallInstances) {
     CHECK(IsRayInstanceCulled(view, BoundsAt(2100.0, 40.0), range));
     CHECK(!IsRayInstanceCulled(MakeRayCullingView(RaySceneSettings{}, Vec3d{}, 2.0),
                                BoundsAt(2100.0, 40.0), range));
+
+    // 경로 추적 view는 멀거나 작아도 넣고 그리기 거리만 지킨다(10.2절).
+    const RayCullingView keeping = MakeRayKeepingView(Vec3d{}, 1.0);
+    CHECK(!IsRayInstanceCulled(keeping, BoundsAt(1.0e7, 1.0), unlimited));
+    CHECK(!IsRayInstanceCulled(keeping, BoundsAt(-1.0e7, 1.0), unlimited));
+    CHECK(IsRayInstanceCulled(keeping, BoundsAt(2100.0, 40.0), range));
+    CHECK(!IsRayInstanceCulled(MakeRayKeepingView(Vec3d{}, 2.0), BoundsAt(2100.0, 40.0), range));
 }
 
 // 구획 하나짜리 인스턴스의 마스크와 flag다(1.4절).
@@ -63,7 +70,8 @@ TEST(RaySceneInstances_MaskFollowsMaterialsAndFlags) {
     using Flags = graphics::RayInstanceFlags;
     constexpr uint32 Front = static_cast<uint32>(Flags::FrontCounterClockwise);
     constexpr uint32 Forced = Front | static_cast<uint32>(Flags::ForceNonOpaque);
-    constexpr uint32 Seen = RayMaskOpaque | RayMaskOpaqueReflection;
+    constexpr uint32 Hidden = RayMaskOpaque | RayMaskOpaqueReflection;
+    constexpr uint32 Seen = Hidden | RayMaskCamera | RayMaskPathIndirect;
     struct Case {
         uint32 material;
         uint32 instanceFlags;
@@ -75,12 +83,16 @@ TEST(RaySceneInstances_MaskFollowsMaterialsAndFlags) {
         {OpaqueMaterial, PlainInstanceFlags, Seen | RayMaskOpaqueShadow, Front,
          RayGeometryCastShadow},
         {OpaqueMaterial, RenderInstanceVisible, Seen, Front, RayGeometryCastShadow},
-        // 간접광에 기여하지 않는 인스턴스도 빛을 가린다.
+        // 간접광에 기여하지 않는 인스턴스도 빛을 가린다. 경로 추적의 튕긴 광선에는 보이지 않는다.
         {OpaqueMaterial, PlainInstanceFlags | RenderInstanceNoDynamicIndirect,
-         Seen | RayMaskOpaqueShadow, Front, RayGeometryCastShadow},
+         Hidden | RayMaskCamera | RayMaskOpaqueShadow, Front, RayGeometryCastShadow},
+        // main pass에서 뺀 것은 카메라 광선에만 보이지 않는다.
+        {OpaqueMaterial, PlainInstanceFlags | RenderInstanceNoMainPass,
+         Hidden | RayMaskPathIndirect | RayMaskOpaqueShadow, Front, RayGeometryCastShadow},
         {OpaqueMaterial, RenderInstanceCastShadow, RayMaskOpaqueShadow, Front,
          RayGeometryCastShadow},
-        {OpaqueMaterial, RenderInstanceIndirectWhileHidden, Seen, Front, RayGeometryCastShadow},
+        {OpaqueMaterial, RenderInstanceIndirectWhileHidden, Hidden | RayMaskPathIndirect, Front,
+         RayGeometryCastShadow},
         {OpaqueMaterial, 0, 0, 0, 0},
         {MaskedMaterial, PlainInstanceFlags, Seen | RayMaskOpaqueShadow, Forced,
          RayGeometryMasked | RayGeometryCastShadow},
@@ -168,6 +180,22 @@ TEST(RaySceneInstances_RecordsFollowSections) {
     CHECK(bench.instances.Records()[first + 1].y == RayGeometryCastShadow);
     CHECK((bench.FlagsOf(1) & static_cast<uint32>(graphics::RayInstanceFlags::ForceNonOpaque)) ==
           0);
+}
+
+// 한 면짜리 구획과 양면 구획이 섞이면 어느 쪽인지 셰이더가 본다.
+TEST(RaySceneInstances_MixedSidesLeaveCullingToTheShader) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId materials[] = {MaterialId(OpaqueMaterial), MaterialId(OpaqueMaterial),
+                                          MaterialId(TwoSidedMaterial)};
+    RenderInstanceAdd add = InstanceAddOf(0, TranslationOf(0.0), PlainInstanceFlags, BoxMeshId(1));
+    add.desc.sectionMaterials = materials;
+    REQUIRE(bench.Add(add));
+    REQUIRE(bench.instances.Candidates().Size() == 1);
+    using Flags = graphics::RayInstanceFlags;
+    CHECK(bench.FlagsOf(0) ==
+          static_cast<uint32>(Flags::FrontCounterClockwise | Flags::DisableTriangleCull |
+                              Flags::ForceNonOpaque));
 }
 
 // 지운 행의 기록 자리를 다시 쓴다. 멀리 있는 인스턴스는 세기만 한다.

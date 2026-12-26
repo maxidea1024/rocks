@@ -1,0 +1,26 @@
+#pragma once
+
+#include <Base/Types.h>
+
+namespace rocks::render {
+
+// 모든 view의 경로 추적에 걸리는 설정이다(Docs/Design/RayScene 10.9절 — CVar render.path_tracing.*,
+// UE r.PathTracing.*). enabled를 뺀 값이 바뀌면 누적을 다시 시작한다.
+struct PathTracingSystemSettings {
+    // 거짓이면 경로 추적 view를 그리지 않는다.
+    bool enabled = true;
+    // 0보다 크면 모든 view의 목표 표본 수다. 아니면 view의 후처리 설정을 쓴다.
+    int32 samplesPerPixel = -1;
+    // 0 이상이면 모든 view의 튕김 수다. 음수면 view의 후처리 설정을 쓴다.
+    int32 maxBounces = -1;
+    // 픽셀 필터(Gaussian)의 폭(픽셀)이다. 0이면 픽셀의 가운데만 쏜다.
+    float filterWidth = 3.0f;
+    // 튕긴 광선 하나가 가져오는 빛의 상한(노출을 곱한 값)이다. 0이면 자르지 않는다.
+    float maxPathIntensity = 24.0f;
+    // 거친 면에서 튕긴 뒤에 만나는 표면을 그만큼 거칠게 본다. 흰 점이 줄고 caustics가 흐려진다.
+    bool approximateCaustics = true;
+
+    bool operator==(const PathTracingSystemSettings&) const noexcept = default;
+};
+
+} // namespace rocks::render

@@ -31,6 +31,7 @@
 #include "MaterialScenePostMaterials.h"
 #include "MaterialSceneRadiaCards.h"
 #include "MaterialSceneRadiaGather.h"
+#include "MaterialScenePathTracing.h"
 #include "MaterialSceneRadiaHitLighting.h"
 #include "MaterialSceneRadiaLeak.h"
 #include "MaterialSceneRadiaSmoke.h"
@@ -15334,6 +15335,181 @@ void RunRadiaHitLightingScene(graphics::Device& device, Allocator& allocator,
 
     if (ok) {
         CheckRadiaHitLightingScene(run, &Check);
+    }
+
+    if (skyCube) {
+        RetireHandle(device, handles, skyCube.Value(), removals);
+    }
+
+    close();
+}
+
+// 장면 PA(경로 추적 렌더 모드 — RayScene 10장, MaterialScenePathTracing.h)의 내용 하나를 그리고
+// 대조한다.
+void RunPathTracingScene(PathTracingSceneContent sceneContent, graphics::Device& device,
+                         Allocator& allocator, render::RenderHandleTable& handles,
+                         render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
+                         const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                         const MaterialMesh& cube, Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene PA renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    const render::RendererSystemSettings settings = PathTracingSceneSettings();
+    renderer.SetSystemSettings(settings);
+    gpu.SetSystemSettings(settings);
+    const render::RaySceneCaps rayCaps = gpu.RaySceneCapsFor(device);
+    if (!rayCaps.supported) {
+        printf("    scene PA: skipped, the device cannot trace rays\n");
+        close();
+        return;
+    }
+
+    Check(rayCaps.pathTracing, "scene PA finds the path tracing shaders in the cook");
+    renderer.SetRaySceneCaps(rayCaps);
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId material = MaterialIdOf(TestMaterial::LitConstant);
+    render::RenderInstanceAdd objects[radia_test::RadiaSceneObjects];
+    uint32 objectCount = 0;
+    for (uint32 index = 0; index < radia_test::RadiaSceneObjects; ++index) {
+        if (!PathTracingSceneShows(sceneContent, index)) {
+            continue;
+        }
+
+        render::RenderInstanceAdd& object = objects[objectCount];
+        object.id = render::RenderInstanceId{SlotHandle{objectCount, 1}};
+        object.desc.mesh = meshAdds[0].id;
+        object.desc.localToWorld = radia_test::RadiaSceneTransform(index);
+        object.desc.actorWorldPosition = object.desc.localToWorld.GetTranslation();
+        object.desc.sectionMaterials = Span<const render::RenderMaterialId>(&material, 1);
+        object.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+        ++objectCount;
+    }
+
+    render::RenderLightAdd lightAdds[PathTracingSceneMaxLights];
+    const uint32 lightCount = PathTracingSceneLights(sceneContent);
+    for (uint32 light = 0; light < lightCount; ++light) {
+        lightAdds[light].id = render::RenderLightId{SlotHandle{light, 1}};
+        lightAdds[light].desc = PathTracingSceneLight(sceneContent, light);
+    }
+
+    auto skyCube = handles.Reserve(render::RenderResourceKind::Texture);
+    const bool hasCube =
+        skyCube && BindSpecifiedCaptureCube(device, allocator, handles, skyCube.Value(),
+                                            PathTracingSceneSky());
+    Check(hasCube, "scene PA makes its sky cube");
+    render::RenderSkyLightDesc skyLight;
+    skyLight.present = true;
+    skyLight.color = Vec3d::Splat(1.0);
+    skyLight.lowerHemisphereIsBlack = false;
+    skyLight.source = render::RenderSkyLightSource::SpecifiedCubemap;
+    skyLight.cubemap = render::RenderTextureRef{skyCube ? skyCube.Value().slot : SlotHandle{}};
+    skyLight.cubemapMips = SpecifiedCaptureCubeMips;
+    PathTracingSceneReadback run(allocator);
+    bool ok = hasCube && rayCaps.pathTracing;
+    for (uint32 index = 0; ok && index < PathTracingSceneFrames(); ++index) {
+        const uint64 frame = FirstFrame + 1 + index;
+        const PathTracingSceneStep step = PathTracingSceneStepOf(index);
+        const bool reads = step.image != PathTracingSceneImage::None;
+        const render::ViewDesc view = MakePathTracingSceneView(sceneContent, step);
+        gpu.CollectSceneReadbacks(device, PathTracingSceneId);
+        render::RendererFramePacket packet;
+        packet.scene = PathTracingSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (index == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = meshAdds;
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(objects, objectCount);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(lightAdds, lightCount);
+            packet.changes.skyLightChanged = PathTracingSceneHasSky(sceneContent);
+            packet.changes.skyLight = skyLight;
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, PathTracingSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, PathTracingSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1;
+            if (ok && reads) {
+                auto handle = outputs[0].sceneColor.IsNull()
+                                  ? Result<render::RenderHandle>::Failure(ErrorCode::NotFound)
+                                  : graph.ExportTexture(outputs[0].sceneColor);
+                ok = handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene PA exports the image to compare");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+            Check(ok, "the scene PA frame is drawn");
+        }
+
+        ok = device.WaitIdle().IsOk() && ok;
+        if (ok && reads) {
+            const usize bytes = static_cast<usize>(PathTracingSceneSize.x) *
+                                static_cast<usize>(PathTracingSceneSize.y) * 8;
+            ok = ReadExported(device, handles, exported, bytes, run.Of(step.image));
+            Check(ok, "scene PA the image reads back");
+        }
+
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    }
+
+    if (ok) {
+        CheckPathTracingScene(sceneContent, run, &Check);
     }
 
     if (skyCube) {
@@ -32336,6 +32512,16 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 RunRadiaHitLightingScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, cube, plane, removals);
+
+                // 장면 PA(경로 추적 렌더 모드 — RayScene 10장): 내용 셋이다.
+                for (uint32 pathContent = 0;
+                     pathContent < static_cast<uint32>(PathTracingSceneContent::Count);
+                     ++pathContent) {
+                    RunPathTracingScene(
+                        static_cast<PathTracingSceneContent>(pathContent), device, allocator,
+                        handles, *resources.Shaders(), *resources.ProjectShaders(),
+                        cooked.Host().SharedConstantSlots(), content, cube, removals);
+                }
 
                 // 장면 PT(sprite 입자 — 53.13절 FU13a), PB(ribbon 입자 — 53.13b절 FU13b), PX(mesh
                 // 입자 — 53.13c절 FU13c): 같은 두 렌더 경로다.

@@ -1,0 +1,68 @@
+#include "PathTracingCVars.h"
+
+#include <Config/CVar.h>
+#include <Renderer/PathTracingSystemSettings.h>
+
+// 경로 추적의 설정이다(Docs/Design/RayScene 10.9절 — UE r.PathTracing.*). 범위 밖 대입은 거부한다.
+namespace rocks::render {
+
+namespace path_tracing_cvars_detail {
+
+constexpr PathTracingSystemSettings Defaults;
+
+constinit CVar<bool> EnabledVar =
+    cvar::Var("render.path_tracing.enabled", Defaults.enabled)
+        .Help("Draw views that use the path tracing render mode. They are not drawn when it is "
+              "off (UE r.PathTracing).");
+
+constinit CVar<int32> SamplesPerPixelVar =
+    cvar::Var("render.path_tracing.samples_per_pixel", Defaults.samplesPerPixel)
+        .Help("Samples accumulated for each pixel in every view. 0 or less uses the setting of the "
+              "view (UE r.PathTracing.SamplesPerPixel).")
+        .Range(-1, 1000000);
+
+constinit CVar<int32> MaxBouncesVar =
+    cvar::Var("render.path_tracing.max_bounces", Defaults.maxBounces)
+        .Help("Bounces of each path in every view. 0 shows only emission. -1 uses the setting of "
+              "the view (UE r.PathTracing.MaxBounces).")
+        .Range(-1, 1000);
+
+constinit CVar<float> FilterWidthVar =
+    cvar::Var("render.path_tracing.filter_width", Defaults.filterWidth)
+        .Help("Width of the pixel filter, in pixels. 0 traces only the pixel center (UE "
+              "r.PathTracing.FilterWidth).")
+        .Range(0.0f, 16.0f);
+
+constinit CVar<float> MaxPathIntensityVar =
+    cvar::Var("render.path_tracing.max_path_intensity", Defaults.maxPathIntensity)
+        .Help("Clamp for the exposed brightness that one bounced ray adds. Lower values remove "
+              "bright dots but lose energy. 0 does not clamp (UE r.PathTracing.MaxPathIntensity).")
+        .Range(0.0f, 65000.0f);
+
+constinit CVar<bool> ApproximateCausticsVar =
+    cvar::Var("render.path_tracing.approximate_caustics", Defaults.approximateCaustics)
+        .Help("Treat surfaces behind a rough bounce as at least as rough. Removes bright dots and "
+              "blurs caustics (UE r.PathTracing.ApproximateCaustics).");
+
+} // namespace path_tracing_cvars_detail
+
+Result<void> RegisterPathTracingCVars(config::ConfigContext& context) noexcept {
+    namespace cvars = path_tracing_cvars_detail;
+    return context.Register(cvars::EnabledVar, cvars::SamplesPerPixelVar, cvars::MaxBouncesVar,
+                            cvars::FilterWidthVar, cvars::MaxPathIntensityVar,
+                            cvars::ApproximateCausticsVar);
+}
+
+PathTracingSystemSettings PathTracingSystemSettingsFromCVars() noexcept {
+    namespace cvars = path_tracing_cvars_detail;
+    PathTracingSystemSettings settings;
+    settings.enabled = cvars::EnabledVar.Get();
+    settings.samplesPerPixel = cvars::SamplesPerPixelVar.Get();
+    settings.maxBounces = cvars::MaxBouncesVar.Get();
+    settings.filterWidth = cvars::FilterWidthVar.Get();
+    settings.maxPathIntensity = cvars::MaxPathIntensityVar.Get();
+    settings.approximateCaustics = cvars::ApproximateCausticsVar.Get();
+    return settings;
+}
+
+} // namespace rocks::render

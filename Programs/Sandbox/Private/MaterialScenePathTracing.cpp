@@ -1,0 +1,435 @@
+#include "MaterialScenePathTracing.h"
+
+#include <Core/Math/MathUtility.h>
+#include <Platform/Memory.h>
+#include <stdio.h>
+
+#include "MaterialScenePathTracingReference.h"
+#include "MaterialSceneRadiaCommon.h"
+
+using namespace rocks;
+
+namespace sandbox {
+
+namespace {
+
+using radia_test::IsClearHit;
+using radia_test::IsClearSurface;
+using radia_test::LargestRelativeError;
+using radia_test::PixelColor;
+using radia_test::RadiaCameraRays;
+using radia_test::RadiaFaceSum;
+using radia_test::RadiaSceneObjects;
+using radia_test::RadiaSurfaceHit;
+
+// 하늘 cube와 BLAS, 셰이더가 준비되는 데 걸리는 수보다 넉넉하다.
+constexpr uint32 PathSceneWarmupFrames = 16;
+constexpr uint32 PathSceneSamples = 64;
+// 목표 수에 이른 뒤에 더 그리는 수다.
+constexpr uint32 PathSceneIdleFrames = 3;
+constexpr uint32 PathSceneRoomBounces = 4;
+// 카메라에서 가까운 큰 상자다(radia_test의 물체 번호).
+constexpr uint32 PathSceneBox = 2;
+constexpr uint32 PathSceneDirectional = 0;
+constexpr double PathSceneSunSine = 0.1;
+
+// CPU 답을 구하는 픽셀의 간격이다.
+constexpr uint32 PathScenePixelStep = 4;
+// 표본 64개의 잡음이다. 평균은 픽셀이 많아 훨씬 가깝다.
+constexpr double PathScenePixelTolerance = 0.25;
+constexpr double PathSceneAverageTolerance = 0.03;
+constexpr uint32 PathSceneWrongShare = 20;
+constexpr double PathSceneFloor = 0.05;
+constexpr uint32 PathSceneMinimumPixels = 8;
+// 해의 그림자의 경계에서 이만큼(cm) 안은 견주지 않는다.
+constexpr double PathSceneShadowMargin = 15.0;
+// 쌓은 그림의 오차는 첫 표본의 오차의 이만큼 안이다. 표본 64개면 1/8쯤이다.
+constexpr double PathSceneConvergence = 0.5;
+// 덮인 비율은 픽셀 하나를 가로와 세로로 이만큼 나눠 잰다.
+constexpr uint32 PathSceneCoverageCells = 16;
+// 픽셀 필터(폭 3픽셀)의 반과 표준편차다.
+constexpr double PathSceneFilterHalf = 1.5;
+constexpr double PathSceneFilterDeviation = 0.5;
+constexpr double PathSceneCoverageTolerance = 0.06;
+constexpr double PathSceneCoveragePixelTolerance = 0.25;
+constexpr uint32 PathSceneEdgePixels = 40;
+
+usize PixelCount() noexcept {
+    return static_cast<usize>(PathTracingSceneSize.x) * static_cast<usize>(PathTracingSceneSize.y);
+}
+
+// 이 내용의 물체만 본 첫 히트다.
+RadiaSurfaceHit TraceContent(PathTracingSceneContent content, const Vec3d& start,
+                             const Vec3d& direction) noexcept {
+    if (content == PathTracingSceneContent::Room) {
+        return radia_test::TraceObjects(start, direction);
+    }
+
+    return radia_test::TraceObject(
+        content == PathTracingSceneContent::Furnace ? PathSceneBox : radia_test::RadiaSceneFloor,
+        start, direction);
+}
+
+// 픽셀 필터 안이 모두 같은 면이고, 해의 그림자의 경계에서도 먼 자리인가다.
+bool IsComparable(PathTracingSceneContent content, const RadiaSurfaceHit& hit, const Vec3d& start,
+                  const Vec3d& direction) noexcept {
+    if (!hit.found) {
+        return false;
+    }
+
+    return content == PathTracingSceneContent::Room
+               ? IsClearHit(hit, start, direction) &&
+                     radia_test::ShadeOf(hit, PathSceneShadowMargin) !=
+                         radia_test::RadiaShade::Unknown
+               : IsClearSurface(hit);
+}
+
+Vec3d ExpectedColor(PathTracingSceneContent content, const PathReferenceSurface& surface,
+                    uint32 seed) noexcept {
+    const Vec3d sky(PathTracingSceneSky());
+    if (content == PathTracingSceneContent::Room) {
+        return PathReferenceRoom(surface, PathSceneRoomBounces, sky, seed);
+    }
+
+    Vec3d color = Vec3d::Splat(radia_test::RadiaSceneEmissive);
+    if (content == PathTracingSceneContent::Furnace) {
+        color = color + PathReferenceSky(surface, sky);
+    }
+
+    for (uint32 light = 0; light < PathTracingSceneLights(content); ++light) {
+        color = color + PathReferenceLight(surface, PathTracingSceneLight(content, light));
+    }
+
+    return color;
+}
+
+// 픽셀을 묶는 번호다. 광원의 내용은 가장 가까운 local 광원, 나머지는 물체와 면의 축이다.
+uint32 GroupOf(PathTracingSceneContent content, const RadiaSurfaceHit& hit) noexcept {
+    uint32 group = 0;
+    if (content == PathTracingSceneContent::Lights) {
+        double nearest = 1.0e30;
+        for (uint32 light = PathSceneDirectional + 1; light < PathTracingSceneLights(content);
+             ++light) {
+            const Vec3d offset = PathTracingSceneLight(content, light).position - hit.position;
+            if (offset.LengthSquared() < nearest) {
+                nearest = offset.LengthSquared();
+                group = light;
+            }
+        }
+    } else {
+        const uint32 axis = hit.normal.x != 0.0 ? 0u : (hit.normal.y != 0.0 ? 1u : 2u);
+        group = content == PathTracingSceneContent::Furnace ? axis : hit.object;
+    }
+
+    return group;
+}
+
+constexpr uint32 PathSceneGroups = PathTracingSceneMaxLights;
+
+// 첫 표본과 다 쌓은 그림을 CPU 답과 견준다.
+void CheckAgainstReference(PathTracingSceneContent content, const PathTracingSceneReadback& run,
+                           PathTracingSceneCheckFn check) noexcept {
+    const render::ViewDesc view = MakePathTracingSceneView(content, {});
+    const RadiaCameraRays rays(view, PathTracingSceneSize);
+    const Vec3d start = view.cameraLocation;
+    const uint32 width = static_cast<uint32>(PathTracingSceneSize.x);
+    const uint32 height = static_cast<uint32>(PathTracingSceneSize.y);
+    RadiaFaceSum groups[PathSceneGroups];
+    uint32 count = 0;
+    uint32 wrong = 0;
+    double firstError = 0.0;
+    double fullError = 0.0;
+    for (uint32 row = PathScenePixelStep / 2; row < height; row += PathScenePixelStep) {
+        for (uint32 column = PathScenePixelStep / 2; column < width; column += PathScenePixelStep) {
+            const Vec3d direction = rays.DirectionOf(column, row);
+            const RadiaSurfaceHit hit = TraceContent(content, start, direction);
+            if (!IsComparable(content, hit, start, direction)) {
+                continue;
+            }
+
+            const uint32 index = row * width + column;
+            const PathReferenceSurface surface{hit.position, hit.normal, direction * -1.0};
+            const Vec3d expected = ExpectedColor(content, surface, index + 1);
+            const Vec3d value = PixelColor(run.Of(PathTracingSceneImage::Full), index);
+            const double error = LargestRelativeError(value, expected, PathSceneFloor);
+            groups[GroupOf(content, hit)].Add(value, expected);
+            firstError += LargestRelativeError(
+                PixelColor(run.Of(PathTracingSceneImage::First), index), expected, PathSceneFloor);
+            fullError += error;
+            wrong += error > PathScenePixelTolerance ? 1u : 0u;
+            ++count;
+        }
+    }
+
+    const double scale = 1.0 / math::Max(count, 1u);
+    printf("        %u pixels, %u far from the reference, average error %.4f (one sample %.4f)\n",
+           count, wrong, fullError * scale, firstError * scale);
+    check(count > PathSceneMinimumPixels && wrong * PathSceneWrongShare <= count,
+          "scene PA the path traced light is close to the reference at most pixels");
+    check(fullError <= firstError * PathSceneConvergence,
+          "scene PA more samples bring the image closer to the reference");
+    for (uint32 group = 0; group < PathSceneGroups; ++group) {
+        const RadiaFaceSum& face = groups[group];
+        if (face.count < PathSceneMinimumPixels) {
+            continue;
+        }
+
+        const Vec3d value = face.AverageValue();
+        const Vec3d expected = face.AverageExpected();
+        const double error = LargestRelativeError(value, expected, PathSceneFloor);
+        printf("        group %u: %u pixels, (%.4f, %.4f, %.4f), reference (%.4f, %.4f, %.4f), "
+               "error %.4f\n",
+               group, face.count, value.x, value.y, value.z, expected.x, expected.y, expected.z,
+               error);
+        check(error <= PathSceneAverageTolerance,
+              "scene PA the average path traced light follows the reference");
+    }
+}
+
+// 픽셀 필터로 잰 상자의 덮인 비율이다.
+double CoverageOf(const RadiaCameraRays& rays, const Vec3d& start, uint32 column,
+                  uint32 row) noexcept {
+    double covered = 0.0;
+    double total = 0.0;
+    for (uint32 cellY = 0; cellY < PathSceneCoverageCells; ++cellY) {
+        const double y = ((cellY + 0.5) / PathSceneCoverageCells * 2.0 - 1.0) * PathSceneFilterHalf;
+        for (uint32 cellX = 0; cellX < PathSceneCoverageCells; ++cellX) {
+            const double x =
+                ((cellX + 0.5) / PathSceneCoverageCells * 2.0 - 1.0) * PathSceneFilterHalf;
+            const double weight = platform::PlatformMath::Exp(
+                -0.5 * (x * x + y * y) / (PathSceneFilterDeviation * PathSceneFilterDeviation));
+            total += weight;
+            if (TraceContent(PathTracingSceneContent::Furnace, start,
+                             rays.DirectionOf(column + x, row + y))
+                    .found) {
+                covered += weight;
+            }
+        }
+    }
+
+    return covered / total;
+}
+
+// 상자의 윤곽은 덮인 비율만큼 하늘(여기서는 검정)과 섞이고, 하늘만 있는 픽셀은 그대로다.
+void CheckCoverage(const PathTracingSceneReadback& run, PathTracingSceneCheckFn check) noexcept {
+    const render::ViewDesc view = MakePathTracingSceneView(PathTracingSceneContent::Furnace, {});
+    const RadiaCameraRays rays(view, PathTracingSceneSize);
+    const Array<uint8>& image = run.Of(PathTracingSceneImage::Full);
+    const uint32 width = static_cast<uint32>(PathTracingSceneSize.x);
+    uint32 open = 0;
+    uint32 painted = 0;
+    uint32 edges = 0;
+    double difference = 0.0;
+    double worst = 0.0;
+    for (usize index = 0; index < PixelCount(); ++index) {
+        const uint32 column = static_cast<uint32>(index) % width;
+        const uint32 row = static_cast<uint32>(index) / width;
+        const double coverage = CoverageOf(rays, view.cameraLocation, column, row);
+        const Vec3d color = PixelColor(image, index);
+        if (coverage <= 0.0) {
+            ++open;
+            painted += color.LengthSquared() > 0.0 ? 1u : 0u;
+            continue;
+        }
+
+        // 다른 면과 섞이면 색도 바뀌므로 윤곽에서 처음 맞은 면의 답만 쓴다.
+        const RadiaSurfaceHit hit = TraceContent(
+            PathTracingSceneContent::Furnace, view.cameraLocation, rays.DirectionOf(column, row));
+        if (coverage >= 1.0 || !hit.found) {
+            continue;
+        }
+
+        const PathReferenceSurface surface{hit.position, hit.normal,
+                                           rays.DirectionOf(column, row) * -1.0};
+        const Vec3d expected = ExpectedColor(PathTracingSceneContent::Furnace, surface, 0);
+        const double error = math::Abs(color.y / expected.y - coverage);
+        difference += error;
+        worst = math::Max(worst, error);
+        ++edges;
+    }
+
+    difference /= math::Max(edges, 1u);
+    printf("        coverage: %u open pixels (%u painted), %u edge pixels, average error %.4f, "
+           "worst %.4f\n",
+           open, painted, edges, difference, worst);
+    check(open > 1000 && painted == 0, "scene PA pixels without a surface keep the background");
+    check(edges > PathSceneEdgePixels && difference <= PathSceneCoverageTolerance &&
+              worst <= PathSceneCoveragePixelTolerance,
+          "scene PA the outline blends with the background by its coverage");
+}
+
+bool SameBytes(const Array<uint8>& left, const Array<uint8>& right) noexcept {
+    return !left.IsEmpty() && left.Size() == right.Size() &&
+           platform::MemoryEquals(left.Data(), right.Data(), left.Size());
+}
+
+} // namespace
+
+uint32 PathTracingSceneFrames() noexcept {
+    return PathSceneWarmupFrames + PathSceneSamples + PathSceneIdleFrames + 1;
+}
+
+PathTracingSceneStep PathTracingSceneStepOf(uint32 frame) noexcept {
+    constexpr uint32 LastSample = PathSceneWarmupFrames + PathSceneSamples - 1;
+    PathTracingSceneStep step;
+    if (frame == PathSceneWarmupFrames) {
+        step.image = PathTracingSceneImage::First;
+        step.cut = true;
+    } else if (frame == LastSample) {
+        step.image = PathTracingSceneImage::Full;
+    } else if (frame == LastSample + PathSceneIdleFrames) {
+        step.image = PathTracingSceneImage::Finished;
+    } else if (frame == LastSample + PathSceneIdleFrames + 1) {
+        step.image = PathTracingSceneImage::Restarted;
+        step.cut = true;
+    }
+
+    return step;
+}
+
+const char* PathTracingSceneName(PathTracingSceneContent content) noexcept {
+    switch (content) {
+    case PathTracingSceneContent::Furnace:
+        return "a box in an even sky";
+    case PathTracingSceneContent::Lights:
+        return "every kind of light";
+    case PathTracingSceneContent::Room:
+        return "a room";
+    case PathTracingSceneContent::Count:
+        break;
+    }
+
+    return "unknown";
+}
+
+bool PathTracingSceneShows(PathTracingSceneContent content, uint32 object) noexcept {
+    switch (content) {
+    case PathTracingSceneContent::Furnace:
+        return object == PathSceneBox;
+    case PathTracingSceneContent::Lights:
+        return object == radia_test::RadiaSceneFloor;
+    case PathTracingSceneContent::Room:
+        return object < RadiaSceneObjects;
+    case PathTracingSceneContent::Count:
+        break;
+    }
+
+    return false;
+}
+
+bool PathTracingSceneHasSky(PathTracingSceneContent content) noexcept {
+    return content != PathTracingSceneContent::Lights;
+}
+
+Vec3 PathTracingSceneSky() noexcept {
+    return Vec3(0.5f, 0.75f, 1.0f);
+}
+
+uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept {
+    switch (content) {
+    case PathTracingSceneContent::Lights:
+        return PathTracingSceneMaxLights;
+    case PathTracingSceneContent::Room:
+        return 1;
+    case PathTracingSceneContent::Furnace:
+    case PathTracingSceneContent::Count:
+        break;
+    }
+
+    return 0;
+}
+
+render::RenderLightDesc PathTracingSceneLight(PathTracingSceneContent content,
+                                              uint32 light) noexcept {
+    render::RenderLightDesc desc = radia_test::RadiaSceneSun();
+    if (content == PathTracingSceneContent::Room) {
+        return desc;
+    }
+
+    desc.kind = static_cast<render::RenderLightKind>(math::Min(light, 3u));
+    desc.attenuationRadius = 500.0;
+    desc.direction = Vec3d(0.0, 0.0, 1.0);
+    desc.tangent = Vec3d(0.6, 0.8, 0.0);
+    if (light == PathSceneDirectional) {
+        desc.color = Vec3d(0.3, 0.25, 0.2);
+        desc.direction = radia_test::RadiaSceneToSun();
+        desc.tangent = Vec3d(0.8, -0.6, 0.0);
+        desc.sourceRadius = static_cast<float>(PathSceneSunSine);
+    } else if (desc.kind == render::RenderLightKind::Point) {
+        desc.position = Vec3d(-120.0, 100.0, 110.0);
+        desc.color = Vec3d(30000.0, 24000.0, 18000.0);
+        desc.sourceRadius = 25.0f;
+    } else if (desc.kind == render::RenderLightKind::Spot) {
+        // 안쪽 30°, 바깥쪽 45°다.
+        desc.position = Vec3d(170.0, 170.0, 180.0);
+        desc.color = Vec3d(40000.0, 60000.0, 80000.0);
+        desc.sourceRadius = 12.0f;
+        desc.cosOuterCone = 0.70710678f;
+        desc.invCosConeDifference = 1.0f / (0.86602540f - 0.70710678f);
+    } else if (light == PathTracingSceneMaxLights - 1) {
+        // 캡슐은 길이가 있는 점광원이다. 축이 비스듬하다.
+        desc.kind = render::RenderLightKind::Point;
+        desc.position = Vec3d(20.0, -90.0, 100.0);
+        desc.color = Vec3d(20000.0, 26000.0, 32000.0);
+        desc.tangent = Vec3d(0.6, 0.0, 0.8);
+        desc.direction = Vec3d(-0.8, 0.0, 0.6);
+        desc.sourceRadius = 10.0f;
+        desc.sourceLength = 90.0f;
+    } else {
+        desc.position = Vec3d(270.0, -60.0, 120.0);
+        desc.color = Vec3d(9.0, 8.0, 7.0);
+        desc.sourceRadius = 60.0f;
+        desc.sourceLength = 25.0f;
+    }
+
+    return desc;
+}
+
+render::ViewDesc MakePathTracingSceneView(PathTracingSceneContent content,
+                                          const PathTracingSceneStep& step) noexcept {
+    render::ViewDesc view = radia_test::MakeRadiaSceneView(PathTracingSceneSize);
+    view.renderMode = render::RenderMode::PathTracing;
+    // 경로 추적은 렌더 경로를 가리지 않는다.
+    view.renderPath = content == PathTracingSceneContent::Room ? render::RenderPath::Deferred
+                                                               : render::RenderPath::ForwardPlus;
+    view.post.pathTracingSamplesPerPixel = PathSceneSamples;
+    view.post.pathTracingMaxBounces =
+        content == PathTracingSceneContent::Room ? PathSceneRoomBounces : 1;
+    view.cut = step.cut;
+    return view;
+}
+
+render::RendererSystemSettings PathTracingSceneSettings() noexcept {
+    render::RendererSystemSettings settings;
+    // CPU 답에는 상한도, 튕긴 뒤에 표면을 거칠게 보는 어림도 없다.
+    settings.pathTracing.maxPathIntensity = 0.0f;
+    settings.pathTracing.approximateCaustics = false;
+    return settings;
+}
+
+void CheckPathTracingScene(PathTracingSceneContent content, const PathTracingSceneReadback& run,
+                           PathTracingSceneCheckFn check) noexcept {
+    const usize bytes = PixelCount() * 8;
+    bool complete = true;
+    for (const Array<uint8>& image : run.images) {
+        complete = complete && image.Size() == bytes;
+    }
+
+    printf("    scene PA, %s\n", PathTracingSceneName(content));
+    check(complete, "scene PA has every image");
+    if (!complete) {
+        return;
+    }
+
+    CheckAgainstReference(content, run, check);
+    if (content == PathTracingSceneContent::Furnace) {
+        CheckCoverage(run, check);
+    }
+
+    check(SameBytes(run.Of(PathTracingSceneImage::Full), run.Of(PathTracingSceneImage::Finished)),
+          "scene PA a finished image stays the same");
+    check(SameBytes(run.Of(PathTracingSceneImage::First), run.Of(PathTracingSceneImage::Restarted)),
+          "scene PA a restarted image begins with the same sample");
+}
+
+} // namespace sandbox

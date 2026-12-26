@@ -1,0 +1,33 @@
+// 쌓은 그림을 하늘 위에 합치고 깊이를 쓴다(엔진 셰이더 타입 PathTracingCompositePixel — Docs/Design/RayScene 10.8절).
+// FullscreenTriangleVertex와 짝이다. 색은 덮인 비율을 알파로 하는 premultiplied 값이고 노출과 카메라의 공중 원근을 곱한다.
+// 대기 pass는 깊이가 먼 채로 지나갔으므로 여기서 더한다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/SkyAtmosphereConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingCompositeParameters.rsh"
+
+#include "/Engine/Private/Common/AlphaHoldout.rsh"
+#include "/Engine/Private/Sky/SkyAtmosphereLookup.rsh"
+
+float4 PathTracingCompositePixel(float4 svPosition : SV_Position, out float outDepth : SV_Depth) : SV_Target0 {
+    const float2 pixel = svPosition.xy - float2(viewRectMin);
+    const int3 texel = int3(int2(pixel), 0);
+    const float4 stored = pathTracingColor.Load(texel);
+    const float depth = pathTracingDepth.Load(texel);
+    if (stored.a <= 0.0) {
+        discard;
+    }
+
+    float3 color = stored.rgb * preExposure;
+    if (SkyAerialPerspectiveOnSurfaces()) {
+        const float2 uv = pixel * invRenderSize;
+        const float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+        const float4 position = mul(float4(ndc, depth, 1.0), clipToTranslatedWorld);
+        const float4 aerial = SkyAerialPerspective(aerialPerspectiveVolume, position.xyz / position.w, ndc);
+        const float3 inscatter = SkyAtmosphereHoldoutActive() ? float3(0.0, 0.0, 0.0) : aerial.rgb;
+        color = color * aerial.a + inscatter * (stored.a * preExposure);
+    }
+
+    outDepth = depth;
+    return float4(color, stored.a);
+}

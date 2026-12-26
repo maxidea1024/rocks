@@ -1,0 +1,70 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <RenderGraph/Parameters/GraphBufferSrvParameter.h>
+#include <RenderGraph/Parameters/GraphBufferUavParameter.h>
+#include <RenderGraph/Parameters/GraphTextureParameter.h>
+#include <RenderGraph/Parameters/GraphTextureSrvParameter.h>
+#include <RenderGraph/Parameters/GraphTextureUavParameter.h>
+#include <RendererShaders/RendererShaderParameters.h>
+#include <ShaderCore/ShaderParameterTypes.h>
+#include <ShaderCore/ShaderResourceTypes.h>
+
+// 경로 추적 pass의 상수와 자원이다(Docs/Design/RayScene 10장). 빌드가
+// PathTracingShaderParameters.shaderparams.h(생성 표)와
+// /Engine/Generated/RendererShaders/<구조체 이름>.rsh(생성 HLSL)를 만든다. 버퍼의 배치는
+// Shared/RaySceneLayout.h이고 채우는 쪽은 Renderer/PathTracingGpu다.
+namespace rocks::render {
+
+// 표본 하나를 구하는 CS 넷과 이력에 섞는 CS의 자원이다(엔진 타입 PathTracingCameraRaysCompute,
+// PathTracingTraceCompute, PathTracingShadeCompute, PathTracingAccumulateCompute). CS마다 제가 쓰는
+// 칸만 묶는다. 광원 자원의 이름은 화면의 직접광과 같고, 광원 데이터는 이 view의 카메라에
+// 상대적이다.
+ROCKS_SHADER_PARAMETERS(Name = "PathTracing")
+struct alignas(16) PathTracingParameters {
+    ForwardLightResources forwardLight;
+    CloudShadowMapResources cloudShadowMaps;
+    GraphTextureParameter<shader::ShaderTextureCube<>> radiaSkyCube;
+    GraphBufferSrvParameter<shader::ShaderAccelerationStructure> rayScene;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> rayGeometries;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayTriangles;
+    // 광선 번호마다의 맞은 자리, 표면, 경로, 빛이다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHits;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHitPlaces;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> raySurfaces;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayPaths;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> pathTracingLights;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitsOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitPlacesOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayPathsOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> pathTracingLightsOutput;
+    // 지난 표본까지의 평균과 가장 가까운 깊이, 그리고 새 표본을 섞은 것이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> pathTracingHistoryColor;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> pathTracingHistoryDepth;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba32f>>
+        pathTracingColorOutput;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
+        pathTracingDepthOutput;
+};
+
+// 그 상수다(48 byte): pathTracingControl = (view의 폭, 띠의 첫 줄, 표본 번호, 튕긴 횟수),
+// pathTracingState = (광원 수, 띠의 광선 수, PathTracing* flag, 0), pathTracingScale = (픽셀
+// 필터의 폭(픽셀), 튕긴 빛의 상한(노출을 곱한 값, 0이면 자르지 않음), 광선의 길이(cm), 새 표본의
+// 비율)이다.
+ROCKS_SHADER_PARAMETERS(Name = "PathTracingRoot", RootConstants)
+struct alignas(16) PathTracingConstants {
+    shader::ShaderUint4 pathTracingControl;
+    shader::ShaderUint4 pathTracingState;
+    shader::ShaderFloat4 pathTracingScale;
+};
+
+// 쌓은 그림을 장면 색과 깊이에 합치는 PS의 자원이다(엔진 타입 PathTracingCompositePixel).
+ROCKS_SHADER_PARAMETERS(Name = "PathTracingComposite")
+struct alignas(16) PathTracingCompositeParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> pathTracingColor;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> pathTracingDepth;
+    GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
+};
+
+} // namespace rocks::render
