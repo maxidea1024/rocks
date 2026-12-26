@@ -310,6 +310,99 @@ TEST(NetHostLevels_TheServerWritesItsRosterOnce) {
     CHECK((written.View() == expected.View() && Has(written.View(), "level \"Placed\" ")));
 }
 
+// 다르다는 것을 안 프레임에 서버가 그 레벨을 내렸다. 쓸 것이 없어도 까닭을 알리고 닫는다.
+TEST(NetHostLevels_UnloadedLevelsAreNotWritten) {
+    struct Unload {
+        static Result<void> Run(World& world, const TickContext&, void* user) noexcept {
+            auto& self = *static_cast<Unload*>(user);
+            const NetServerLevels& levels = self.table->Host().ServerReplication()->Levels();
+            if (!self.done && levels.MismatchOf(LinkAt(*self.table, 0)) != nullptr) {
+                self.done = true;
+                CHECK(world.DestroyLevel(self.level));
+            }
+
+            return Result<void>::Success();
+        }
+
+        Table* table;
+        ObjectHandle level;
+        bool done = false;
+    };
+    Folder folder;
+    PeerWorld view;
+    Table table(NetMode::DedicatedServer);
+    table.state.host.stateDirectory = folder.View();
+    REQUIRE(table.Start());
+    SavedLevel saved(table.allocator, view.client.types, nullptr, &AddPart);
+    World& world = *table.Current();
+    Unload unload{&table, saved.Open(world, table.engine->Types())};
+    REQUIRE(!unload.level.IsNull());
+    PeerClient& peer = table.peers[0];
+    peer.state = &view;
+    (void)table.Join(0);
+    REQUIRE(table.RunUntil([&]() noexcept { return peer.started == 1; }));
+    REQUIRE(!saved.Open(*view.client.world, view.client.types).IsNull());
+    // 받은 뒤, 보내기 앞이다.
+    REQUIRE(world.SetEngineStage(EngineStage::LevelStreaming, &Unload::Run, &unload));
+    Report(view, peer);
+    REQUIRE(table.RunUntil([&]() noexcept { return peer.closed == 1; }));
+    world.ClearEngineStage(EngineStage::LevelStreaming);
+    CHECK((unload.done && peer.reason == NetCloseReason::ContentMismatch));
+    String name(NetAllocator());
+    CHECK(folder.CountFiles("-server-levels.txt", name) == 0);
+}
+
+// 파일은 서버가 도는 동안 모두 16개까지다. World를 바꿔도 다시 세지 않는다.
+TEST(NetHostLevels_RosterFilesHaveALimit) {
+    constexpr uint32 LevelCount = 17;
+    constexpr uint32 MaxFiles = 16;
+    Folder folder;
+    Table table(NetMode::DedicatedServer);
+    table.state.host.stateDirectory = folder.View();
+    REQUIRE(table.Start());
+    PeerWorld types;
+    SavedLevel saved(table.allocator, types.client.types, nullptr, &AddPart);
+    // 인스턴스마다 다른 레벨이다.
+    const auto openingOf = [](uint32 index) noexcept {
+        return LevelOpening{.instance = Guid{0x105, uint64{index} + 1}};
+    };
+    const auto openAll = [&]() noexcept {
+        for (uint32 index = 0; index < LevelCount; ++index) {
+            REQUIRE(
+                !saved.Open(*table.Current(), table.engine->Types(), openingOf(index)).IsNull());
+        }
+    };
+    String name(NetAllocator());
+    // 틀린 레벨 하나만 올린 상대가 들어왔다가 닫힌다.
+    const auto visit = [&](uint32 index) noexcept {
+        PeerWorld view;
+        PeerClient peer;
+        peer.state = &view;
+        table.extra = &peer;
+        table.Connect(peer);
+        REQUIRE(table.RunUntil([&]() noexcept { return peer.started == 1; }));
+        REQUIRE(!saved.Open(*view.client.world, view.client.types, openingOf(index)).IsNull());
+        Report(view, peer);
+        REQUIRE(table.RunUntil([&]() noexcept { return peer.closed == 1; }));
+        CHECK(peer.reason == NetCloseReason::ContentMismatch);
+        table.extra = nullptr;
+    };
+    openAll();
+    for (uint32 index = 0; index < LevelCount; ++index) {
+        visit(index);
+        CHECK(folder.CountFiles("-server-levels.txt", name) ==
+              (index < MaxFiles ? index + 1 : MaxFiles));
+    }
+
+    REQUIRE(table.Open("Harbor"));
+    table.Run(2);
+    REQUIRE(table.Current()->Name() == StringView("Harbor"));
+    openAll();
+    visit(0);
+    visit(LevelCount - 1);
+    CHECK(folder.CountFiles("-server-levels.txt", name) == MaxFiles);
+}
+
 // 클라이언트도 남긴다. 두 글은 달라진 Actor의 줄과 머리줄만 다르다.
 TEST(NetHostLevels_ClientsWriteTheirRosters) {
     Folder folder;

@@ -2,6 +2,7 @@
 
 #include <Base/InitializerList.h>
 #include <TestSupport/Test.h>
+#include <World/ActorReplication.h>
 #include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <WorldTestFixtures/PlacedActorFixture.generated.h>
@@ -188,6 +189,48 @@ TEST(NetUntouchedCheck_EveryChangeIsReported) {
     link.OpenBoth();
     link.Settle(8);
     CHECK((link.IsJoined(LevelPlain) && link.logs.warnings == 4 && link.logs.errors == 0));
+}
+
+// 이 연결에는 오지 않는 Actor도 본다. 레코드가 오지 않는 것으로 짐작하지 않고 명단이 알려 준다.
+TEST(NetUntouchedCheck_ActorsOfOthersAreChecked) {
+    CheckedLink link(&ChangeScore);
+    link.serverLevel = link.saved.Adopt(link.Server(), link.server.types);
+    const ObjectHandle there = link.There(LevelPlain);
+    REQUIRE(link.server.Configure(there, NetFilterKind::OwnerOnly, false));
+    REQUIRE(link.Server().NotifyLevelAdoptionFinished(link.serverLevel));
+    REQUIRE(!link.OpenClient().IsNull());
+    link.Settle(8);
+    CHECK((link.IsJoined(LevelPlain) && link.logs.warnings == 1 && link.logs.errors == 0));
+
+    // 서버에서도 바뀌었으면 값이 오지 않아도 알리지 않는다. 무엇과 달라졌는지 이쪽이 모른다.
+    CheckedLink moved(&ChangeScore);
+    moved.serverLevel = moved.saved.Adopt(moved.Server(), moved.server.types);
+    REQUIRE(moved.server.Configure(moved.There(LevelPlain), NetFilterKind::OwnerOnly, false));
+    REQUIRE(moved.Server().NotifyLevelAdoptionFinished(moved.serverLevel));
+    MoveActor(moved.Server(), moved.There(LevelPlain), Vec3d(9.0, 0.0, 0.0));
+    moved.Settle();
+    REQUIRE(!moved.OpenClient().IsNull());
+    moved.Settle(8);
+    CHECK((moved.IsJoined(LevelPlain) && IsQuiet(moved.logs)));
+}
+
+// 복제를 껐다 다시 켠 것은 서버의 값이 모두 온다. 이쪽의 값은 남지 않으므로 알리지 않는다.
+TEST(NetUntouchedCheck_ActorsTurnedOnAgainAreNotChecked) {
+    CheckedLink link(&ChangeScore);
+    REQUIRE(!link.OpenServer().IsNull());
+    link.Settle();
+    const ObjectHandle there = link.There(LevelPlain);
+    REQUIRE(link.server.SetReplicated(there, false));
+    link.Settle();
+    REQUIRE(link.server.SetReplicated(there, true));
+    link.Settle();
+    REQUIRE(!link.OpenClient().IsNull());
+    link.Settle(8);
+    CHECK((link.hook.calls == 1 && link.IsJoined(LevelPlain) && IsQuiet(link.logs)));
+    const auto score = link.Client().With<PlacedActor>(
+        link.Here(LevelPlain), [](PlacedActor& actor) noexcept { return actor.score; });
+    CHECK((score && score.Value() == 0));
+    CHECK(link.Follows(LevelPlain));
 }
 
 // 담거나 견줄 메모리가 없으면 그 Actor를 보지 않을 뿐이고, 복제는 이어진다.
