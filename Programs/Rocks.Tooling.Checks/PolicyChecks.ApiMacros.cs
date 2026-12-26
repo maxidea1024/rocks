@@ -58,6 +58,17 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/Prefab/Private/PrefabBodyNodes.h",
         "Engine/Source/Runtime/Prefab/Private/PrefabOverrideApply.h",
         "Engine/Source/Runtime/EngineAudio/Private/AudioChunkCache.h",
+        // 시험이 handshake·상태 wire·World 복제를 세션 없이 직접 돌린다(GameNetworking — EngineModular 링크).
+        "Engine/Source/Runtime/NetReplication/Private/NetClientReferences.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetCompareReferences.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetPartialReferences.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetStateWire.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetTokenTable.h",
+        "Engine/Source/Runtime/NetReplication/Private/NetTrafficMeter.h",
+        "Engine/Source/Runtime/NetTransport/Private/NetHandshakeClient.h",
+        "Engine/Source/Runtime/NetTransport/Private/NetHandshakeServer.h",
+        "Engine/Source/Runtime/NetGame/Private/NetWorldReceiver.h",
+        "Engine/Source/Runtime/NetGame/Private/NetWorldReplication.h",
         // 시험이 OS 파일 끌기 단계 규칙(Enter·Over·Leave·Drop)을 OLE 없이 직접 돌린다(UiToolkit 36장).
         "Engine/Source/Runtime/PlatformWindow/Private/Common/OsFileDragSession.h",
         // 시험이 부팅 값·품질 묶음 CVar를 직접 읽는다(AU9c — EngineModular 링크).

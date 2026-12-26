@@ -28,7 +28,7 @@ namespace rocks::net {
 //   auto read = receiver.ReadState(reader, &stats);
 //   // 수신 단계마다 한 번, 받은 것이 없어도
 //   receiver.Settle(&stats, nowNs);
-class NetWorldReceiver final : private NetObjectHost {
+class ROCKS_NETGAME_API NetWorldReceiver final : private NetObjectHost {
 public:
     explicit NetWorldReceiver(World& world) noexcept;
     ~NetWorldReceiver() noexcept;

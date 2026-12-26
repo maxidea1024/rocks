@@ -22,7 +22,7 @@ enum class NetApplyRejection : uint8 {
 class NetClientReplication;
 
 // 받는 쪽의 참조 변환이다. 상대가 보낸 번호와 내용을 믿지 않는다.
-class NetClientReferences final : public NetPartialReferences {
+class ROCKS_NETREPLICATION_API NetClientReferences final : public NetPartialReferences {
 public:
     NetClientReferences(const NetClientReplication& replication, ObjectRegistry& registry,
                         const ObjectAccessContext& access, uint32 maxObjects,

@@ -21,7 +21,7 @@ namespace rocks::net {
 //   ... 필드를 쓸 때마다 meter.AddField(schema, field, bits) ...
 //   meter.DropFields(fields);             // 되돌린 레코드
 //   meter.Commit(record, first, count);   // 보낸 레코드
-class NetTrafficMeter {
+class ROCKS_NETREPLICATION_API NetTrafficMeter {
 public:
     // 이보다 길어진 첫 Advance에서 구간을 닫는다.
     static constexpr uint64 WindowNs = 1'000'000'000;

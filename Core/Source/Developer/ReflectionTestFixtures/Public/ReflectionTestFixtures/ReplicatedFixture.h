@@ -358,7 +358,7 @@ struct ReplicatedCall {
 };
 
 ROCKS_CLASS()
-class ReplicatedListener : public Object {
+class ROCKS_REFLECTIONTESTFIXTURES_API ReplicatedListener : public Object {
     ROCKS_GENERATED_BODY()
 
 public:

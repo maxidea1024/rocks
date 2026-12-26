@@ -31,7 +31,7 @@ namespace rocks::net {
 //   replication.Capture(tick);
 //   replication.SendLargeRecords(connection.Value(), sender);
 //   // 그다음 세션의 송신이 WriteState를 부른다
-class NetWorldReplication {
+class ROCKS_NETGAME_API NetWorldReplication {
 public:
     // stats는 이것보다 오래 산다. 없으면 세지 않는다.
     NetWorldReplication(World& world, NetStatBlock* stats) noexcept;

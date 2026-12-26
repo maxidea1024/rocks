@@ -29,7 +29,7 @@ struct NetHalfOpen {
 
 // 서버 쪽 handshake와 방어다(Docs/Design/GameNetworking 3.3·3.12절). 소켓을 모른다: datagram을 받아
 // 보낼 응답을 만든다. 할당은 받아들인 handshake마다 한 번이다.
-class NetHandshakeServer {
+class ROCKS_NETTRANSPORT_API NetHandshakeServer {
 public:
     // 응답 하나의 최대 크기다. 모든 응답은 Hello보다 작다(증폭 방지).
     static constexpr usize MaxReplyBytes = NetWelcomeBytes;
