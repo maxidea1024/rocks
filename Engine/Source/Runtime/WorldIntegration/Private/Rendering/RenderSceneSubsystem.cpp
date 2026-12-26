@@ -89,7 +89,8 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       visualizerBuiltComponents_(allocator), editorSelections_(allocator),
       editorOutlines_(allocator), terrainTextures_(allocator), terrainTextureRetires_(allocator),
       terrains_(allocator), freeTerrains_(allocator), terrainRemoves_(allocator),
-      terrainEditorDisplays_(allocator), terrainGrassMaps_(allocator) {
+      terrainEditorDisplays_(allocator), terrainPolyteLinks_(allocator),
+      terrainGrassMaps_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -1515,11 +1516,16 @@ RenderSceneSubsystem::GroupTarget(const Primitive& primitive) const noexcept {
         return render::RenderInstanceId{};
     }
 
+    // 새 인스턴스를 기다리는 동안에는 앞 인스턴스가 지금 값을 받는다(ERD243).
+    return PacketInstance(primitive);
+}
+
+render::RenderInstanceId
+RenderSceneSubsystem::PacketInstance(const Primitive& primitive) const noexcept {
     if (primitive.addSent || primitive.addInFlight) {
         return primitive.instance;
     }
 
-    // 새 인스턴스를 기다린다. 앞 인스턴스가 아직 그려지고 있으면 그것이 지금 값을 받는다(ERD243).
     if (primitive.predecessor == NoPrimitive) {
         return render::RenderInstanceId{};
     }

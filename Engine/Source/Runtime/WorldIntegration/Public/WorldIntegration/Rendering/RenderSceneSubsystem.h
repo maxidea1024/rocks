@@ -24,6 +24,7 @@
 #include <WorldIntegration/Rendering/EditorSelectionOutlineIds.h>
 #include <WorldIntegration/Rendering/TerrainEditorDisplaySender.h>
 #include <WorldIntegration/Rendering/TerrainGrassMapQueue.h>
+#include <WorldIntegration/Rendering/TerrainPolyteLinks.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/ClothSimulationUpdate.h>
 #include <WorldIntegration/Materials/RuntimeMaterialScene.h>
@@ -271,6 +272,7 @@ public:
                                  Span<const SceneMaterialRef> materials) noexcept override;
     Result<void> SetEditorDisplay(SlotHandle component, Span<const SceneMaterialRef> baseMaterials,
                                   Span<const SceneTerrainOverlay> overlays) noexcept override;
+    Result<void> SetPolyteMesh(SlotHandle component, ObjectHandle mesh) noexcept override;
     void RemoveComponent(SlotHandle component) noexcept override;
     Result<uint32> RequestGrassMap(SlotHandle component,
                                    const SceneTerrainGrassMapRequest& wanted) noexcept override;
@@ -607,6 +609,9 @@ private:
     Result<void> BuildGroupUpdates(FrameArena& arena, render::SceneChangeList& out) noexcept;
     // 이번 packet에서 primitive의 묶음 갱신을 받을 장면 인스턴스다. 없으면 null이다.
     render::RenderInstanceId GroupTarget(const Primitive& primitive) const noexcept;
+    // 이번 packet 뒤에 이 프리미티브를 그리는 인스턴스다. 새 것이 기다리는 동안에는 대신할 앞
+    // 인스턴스다. 없으면 null이다.
+    render::RenderInstanceId PacketInstance(const Primitive& primitive) const noexcept;
     void FreePrimitive(uint32 index) noexcept;
     void FreeInstance(Primitive& primitive) noexcept;
     // 렌더러에 있는 인스턴스의 제거를 쌓고 칸을 비운다.
@@ -683,6 +688,8 @@ private:
         uint32 selectionSent = 0;
         uint32 selectionInFlight = 0;
         bool selectionLoaded = false;
+        // 이 component를 대신 그리는 Polyte 메시다(Terrain 16.7절).
+        TerrainPolyteLink polyte;
         // 마지막으로 받은 값(Span은 비운다 — 아래 배열이 사본)이다.
         render::TerrainRenderDesc desc;
         Array<uint8> lodToMaterial;
@@ -741,6 +748,8 @@ private:
     // 편집 표시(45.2.14절)를 out에 싣는다(BuildTerrainChanges가 추가를 정한 뒤 부른다).
     Result<void> BuildTerrainEditorDisplays(FrameArena& arena,
                                             render::SceneChangeList& out) noexcept;
+    // 메시 component의 인스턴스 가운데 이번 packet 뒤에도 렌더러에 있을 것이다. 없으면 null이다.
+    render::RenderInstanceId PacketInstanceOf(ObjectHandle component) noexcept;
     void CommitTerrain(bool accepted) noexcept;
     // 연결을 뗄 때 모든 지형 항목·텍스처를 놓는다(텍스처는 바로 회수한다).
     void ClearTerrain() noexcept;
@@ -884,6 +893,7 @@ private:
     Array<render::RenderTerrainId> terrainRemoves_;
     usize terrainRemovesInFlight_ = 0;
     TerrainEditorDisplaySender terrainEditorDisplays_;
+    TerrainPolyteLinks terrainPolyteLinks_;
     TerrainGrassMapQueue terrainGrassMaps_;
     // 삽입 텍스처의 내용이 바뀔 때마다 오른다(머티리얼이 어느 것을 읽는지는 모른다).
     uint64 terrainTextureSerial_ = 0;

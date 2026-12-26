@@ -14,6 +14,7 @@ namespace rocks::render {
 
 void Renderer::ClearViewTerrain(RenderViewResult& result) noexcept {
     result.visibleTerrain.Clear();
+    result.editorTerrain.Clear();
     result.terrainLods.Clear();
     result.terrainDraws.Clear();
     result.terrainBatchDraws.Clear();
@@ -55,6 +56,12 @@ Result<void> Renderer::AddViewTerrain(const RenderScene& scene, RenderViewResult
                                              result.visibleTerrain);
         !visible) {
         return visible;
+    }
+
+    if (editorView) {
+        if (auto copied = result.editorTerrain.TryAppend(result.visibleTerrain.View()); !copied) {
+            return copied;
+        }
     }
 
     terrainPolyte_.FilterTerrain(usesPolyte, result.visibleTerrain);

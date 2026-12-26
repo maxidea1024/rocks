@@ -401,9 +401,9 @@ struct RenderViewResult {
           volumetricFogVoxelizeBatches(allocator), hitProxyBatches(allocator),
           selectionBatches(allocator), lights(allocator), lightGrid(allocator),
           translucencyLights(allocator), simpleElements(allocator), hitProxyElements(allocator),
-          visibleTerrain(allocator), terrainCullRows(allocator), terrainLods(allocator),
-          terrainDraws(allocator), terrainBatchDraws(allocator), postMaterials(allocator),
-          postMaterialConstants(allocator) {
+          visibleTerrain(allocator), editorTerrain(allocator), terrainCullRows(allocator),
+          terrainLods(allocator), terrainDraws(allocator), terrainBatchDraws(allocator),
+          postMaterials(allocator), postMaterialConstants(allocator) {
     }
 
     RenderView view;
@@ -591,6 +591,9 @@ struct RenderViewResult {
     // 지형이 없으면 비었다), 그리기 항목(보이는 행 순서로 depth·base, Wireframe view는
     // Wireframe만)과 머티리얼 Wait로 뺀 행 수(capture view는 다시 찍는다)다.
     Array<uint32> visibleTerrain;
+    // 에디터 view의 집기와 선택 외곽선이 그리는 지형 행이다. Polyte 메시가 대신 그리는 행도 있다:
+    // 메시 하나에는 component가 여럿이라 어느 component인지 가릴 수 없다(지형 16.6절).
+    Array<uint32> editorTerrain;
     // 보이는 지형 행마다 GPU 간추리기 후보 하나다(visibleTerrain 순 — GPU Scene 행 | 늘 보임 bit).
     // 후보 번호는 MeshRows 다음부터다. Wireframe view는 비었다(45.2.12절 TNR1d1).
     Array<uint32> terrainCullRows;

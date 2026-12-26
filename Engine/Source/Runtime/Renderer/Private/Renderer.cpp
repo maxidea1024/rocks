@@ -2440,16 +2440,17 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
     // 잇는다).
     const auto appendTerrain = [&](TerrainEditorBatchKind kind,
                                    Array<InstanceBatch>& out) noexcept -> Result<void> {
-        return AppendTerrainEditorBatches(scene.Terrains(), materials_,
-                                          result.visibleTerrain.View(), result.terrainLods.View(),
+        return AppendTerrainEditorBatches(scene.Terrains(), materials_, result.editorTerrain.View(),
+                                          result.terrainLods.View(),
                                           static_cast<uint32>(&result - views_.Data()), kind,
                                           result.view.editorAllowSelectTranslucent, out);
     };
     if (result.editorHitProxy) {
-        // 고를 수 없는 행은 그리지 않아 뒤에 있는 것이 골라진다(UE HitProxy의 IsSelectable).
+        // 고를 수 없는 행은 그리지 않아 뒤에 있는 것이 골라진다(UE HitProxy의 IsSelectable). 지형의
+        // Polyte 메시 대신 editorTerrain의 component를 고른다.
         editorPickRows_.Clear();
         for (const uint32 row : result.visibleRows) {
-            if ((scene.Flags(row) & RenderInstanceNoEditorPick) == 0) {
+            if ((scene.Flags(row) & (RenderInstanceNoEditorPick | RenderInstancePolyteOnly)) == 0) {
                 if (auto pushed = editorPickRows_.TryPushBack(row); !pushed) {
                     return pushed;
                 }
@@ -2488,8 +2489,9 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
     const Span<const uint32> outlined =
         result.view.visualizeColorGrading ? Span<const uint32>() : result.visibleRows.View();
     for (const uint32 row : outlined) {
-        if ((scene.Flags(row) & (RenderInstanceEditorSelected | RenderInstanceEditorSubdued)) !=
-            0) {
+        const uint32 flags = scene.Flags(row);
+        if ((flags & (RenderInstanceEditorSelected | RenderInstanceEditorSubdued)) != 0 &&
+            (flags & RenderInstancePolyteOnly) == 0) {
             if (auto pushed = editorSelectedRows_.TryPushBack(row); !pushed) {
                 return pushed;
             }

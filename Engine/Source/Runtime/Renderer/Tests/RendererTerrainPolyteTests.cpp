@@ -303,6 +303,72 @@ TEST(RendererTerrainPolyte_InstancesHaveNoObjectShadow) {
     CHECK(objectViews() == 0 && bench.Draws(0, false) && bench.Casts(false));
 }
 
+// 에디터 view는 화면에 메시를 그려도 집기와 선택 외곽선에는 component를 그린다.
+TEST(RendererTerrainPolyte_EditorPicksComponents) {
+    RendererBench bench;
+    ViewDesc views[] = {ViewOf(0, RenderPath::Deferred)};
+    views[0].editorView = true;
+    REQUIRE(bench.ready && bench.Start(views) && bench.Frame(views));
+    const RenderTerrainEditorFlagsUpdate selected[] = {{Terrain(1), RenderInstanceEditorSelected}};
+    const RenderInstanceFlagsUpdate mesh{InstanceId(0), PlainInstanceFlags |
+                                                            RenderInstancePolyteOnly |
+                                                            RenderInstanceEditorSelected};
+    EditorPickRequest pick;
+    pick.view = views[0].id;
+    pick.request = 1;
+    pick.kind = EditorPickKind::Point;
+    pick.point = IntVec2(32, 32);
+    RendererFramePacket packet;
+    packet.scene = Scene;
+    packet.views = views;
+    packet.editorPicks = Span<const EditorPickRequest>(&pick, 1);
+    packet.changes.terrainEditorFlagUpdates = selected;
+    packet.changes.flagUpdates = Span<const RenderInstanceFlagsUpdate>(&mesh, 1);
+    REQUIRE(bench.renderer.ApplyFrame(packet, bench.renderer.FrameNumber() + 1));
+    CHECK(bench.Draws(0, true));
+    const RenderViewResult& result = bench.renderer.Views()[0];
+    REQUIRE(result.editorHitProxy && result.editorSelection);
+    REQUIRE(result.hitProxyBatches.Size() == 3 && result.selectionBatches.Size() == 1);
+    for (usize row = 0; row < 3; ++row) {
+        CHECK(result.hitProxyBatches[row].terrainRow == row);
+    }
+
+    CHECK(result.selectionBatches[0].terrainRow == 1);
+    CHECK(!result.polyteLists.Has(PolyteListUse::HitProxy) &&
+          !result.polyteLists.Has(PolyteListUse::EditorSelection));
+}
+
+// 메시만 바꾸는 갱신은 그 프레임에 반영되고 지형 값의 번호를 올리지 않는다.
+TEST(RendererTerrainPolyte_LinkUpdatesApplyInTheSameFrame) {
+    RendererBench bench;
+    const ViewDesc views[] = {ViewOf(0, RenderPath::Deferred)};
+    REQUIRE(bench.ready && bench.Start(views) && bench.Frame(views));
+    CHECK(bench.Draws(0, true));
+    const RenderTerrainTable& terrains = bench.renderer.FindScene(Scene)->Terrains();
+    const uint64 revision = terrains.Revision(0);
+    RenderTerrainPolyteUpdate updates[] = {
+        {Terrain(0), {}}, {Terrain(1), {}}, {Terrain(1, 9), InstanceId(0)}};
+    SceneChangeList changes;
+    changes.terrainPolyteUpdates = updates;
+    CHECK(HasSceneChanges(changes));
+    REQUIRE(bench.Frame(views, changes));
+    CHECK(bench.Draws(0, false) && bench.Casts(false));
+
+    // 새 인스턴스의 추가, 옛 인스턴스의 제거와 한 packet에 간다.
+    const RenderInstanceId removed[] = {InstanceId(0)};
+    RenderInstanceAdd added = renderer_test::InstanceAddOf(
+        0, renderer_test::TranslationOf(GroupX), PlainInstanceFlags | RenderInstancePolyteOnly);
+    added.id = InstanceId(0, 2);
+    updates[0].instance = added.id;
+    updates[1].instance = added.id;
+    changes.terrainPolyteUpdates = Span<const RenderTerrainPolyteUpdate>(updates, 2);
+    changes.removes = removed;
+    changes.adds = Span<const RenderInstanceAdd>(&added, 1);
+    REQUIRE(bench.Frame(views, changes));
+    CHECK(bench.Draws(0, true) && bench.Casts(true));
+    CHECK(terrains.Revision(0) == revision);
+}
+
 // voxel 태양 그림자의 지형은 voxel과 같은 heightmap이고, 화면과 cascade는 메시다.
 TEST(RendererTerrainPolyte_VoxelSunUsesTheHeightmap) {
     RendererBench bench;

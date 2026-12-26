@@ -474,3 +474,6 @@
   - 어떤 view나 그림자가 메시만 뺄 수 있는 플래그, 그리기 거리, 그림자 설정의 차이가 있으면 묶음을 heightmap으로 그린다.
   - 가리키는 지형이 없는 메시는 그리지 않는다. `RenderInstancePolyteOnly`가 아닌 메시를 가리키면 Error다.
   - 거리장, Radia 카드, voxel, 물체별 그림자, voxel 태양 그림자는 메시를 받지 않는다. 콘솔 변수 `terrain.render_polyte`를 더했다.
+- 개정 272(2026-12-26): TN15f5의 설계(16.7절)와 TN15f5a(미빌드).
+  - TN15f5를 셋으로 나눴다: 렌더 접점(f5a), `TerrainPolyteSystem`(f5b), 저장 전 처리와 상세 패널(f5c). 묶음의 상태 여덟과 해시 검사의 때를 정했다. 메시는 저장할 때 새로 생기고, 자동 저장의 사본은 묶음을 고치지 않는다.
+  - f5a: `RenderTerrainScene::SetPolyteMesh`와 `TerrainPolyteLinks`. 메시 인스턴스의 교체는 `terrainPolyteUpdates`로 같은 packet에 간다. 집기와 선택 외곽선은 거르기 전의 지형 목록(`editorTerrain`)으로 그린다.

@@ -412,6 +412,15 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
         SyncGpuRow(row, gpuScene);
     }
 
+    for (const RenderTerrainPolyteUpdate& update : changes.terrainPolyteUpdates) {
+        if (!IsLive(update.id)) {
+            Violation("Polyte update", update.id, "terrain id is not live");
+            continue;
+        }
+
+        rows_[update.id.slot.index].desc.polyteInstance = update.instance;
+    }
+
     for (const RenderTerrainEditorDisplayUpdate& update : changes.terrainEditorDisplayUpdates) {
         ApplyEditorDisplay(update, materials);
     }

@@ -2,6 +2,7 @@
 
 #include <Collision/BodyMaterial.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/SlotArray.h>
 #include <Core/Math/Color.h>
 #include <EngineAssets/ComponentAssetSlots.h>
 #include <Material/Material.h>
@@ -149,6 +150,12 @@ public:
     // 색을 먼저 본다(UE UStaticMeshComponent::GetWireframeColor). 색이 바뀌는 setter(mobility·
     // 재정의)는 render state를 다시 만든다.
     virtual Color WireframeColorForSceneProxy() const noexcept;
+
+    // RenderSceneSubsystem의 프리미티브 자리다(RenderPrimitiveId::slot). 렌더 장면에 없으면
+    // null이다.
+    SlotHandle RenderPrimitiveSlot() const noexcept {
+        return SlotHandle{renderPrimitiveIndex_, renderPrimitiveGeneration_};
+    }
 
     // --- 거리장 그림자(Renderer 37.5i절 RD4b) ---
 

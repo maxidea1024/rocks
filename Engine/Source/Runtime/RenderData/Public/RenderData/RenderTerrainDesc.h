@@ -171,4 +171,12 @@ struct RenderTerrainEditorFlagsUpdate {
     uint32 editorFlags = 0;
 };
 
+// component가 든 묶음의 Polyte 메시만 바꾼다(TerrainRenderDesc::polyteInstance — 다른 값은
+// 그대로다). 메시의 장면 인스턴스는 머티리얼이 바뀔 때마다 새로 만들어진다. 이 갱신은 component의
+// 새 머티리얼을 기다리지 않고 그 추가와 같은 packet에 간다.
+struct RenderTerrainPolyteUpdate {
+    RenderTerrainId id;
+    RenderInstanceId instance;
+};
+
 } // namespace rocks::render

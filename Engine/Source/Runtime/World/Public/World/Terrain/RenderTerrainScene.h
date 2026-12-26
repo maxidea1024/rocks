@@ -108,6 +108,16 @@ public:
                                           Span<const SceneMaterialRef> baseMaterials,
                                           Span<const SceneTerrainOverlay> overlays) noexcept = 0;
 
+    // component가 든 묶음을 Polyte로 그릴 메시 component다(Terrain 16.7절 —
+    // RenderInstancePolyteOnly 인스턴스를 만드는 정적 메시). null이면 heightmap으로만 그린다.
+    // 묶음의 모든 component에 같은 메시를 준다. Polyte를 그리는 view에서는 메시가, 다른 view에서는
+    // heightmap이 보인다.
+    //
+    // 메시가 아직 렌더 장면에 없으면 있을 때까지 heightmap이다. 메시 component를 지우거나 그 렌더
+    // 상태를 없애도 바로 heightmap으로 돌아온다. UpdateComponent는 이 값을 바꾸지 않는다. 오류:
+    // 모르는 handle StaleHandle, 할당 실패(앞 메시 그대로).
+    virtual Result<void> SetPolyteMesh(SlotHandle component, ObjectHandle mesh) noexcept = 0;
+
     // component를 뺀다(편집 표시도 사라진다). 모르는 handle은 무동작이다.
     virtual void RemoveComponent(SlotHandle component) noexcept = 0;
 

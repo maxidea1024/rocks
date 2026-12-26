@@ -134,7 +134,7 @@
 - **머티리얼.** `TerrainPolyteComponent`가 섹션마다 Polyte 조합의 런타임 머티리얼을 갖는다. 값은 heightmap 경로와 같은 곳(`TerrainComponentMaterials`)에서 넣고 `TerrainWeightmapUvScaleBias`를 더한다. component의 weightmap 묶음, 조합, proxy의 머티리얼 값 번호가 바뀐 섹션만 새로 만든다. 그리는 동안 weightmap 텍스처를 component와 따로 잡는다. 텍스처의 내용만 바뀐 붓질은 새로 만들지 않는다. 조합을 얻지 못한 섹션은 엔진 기본 머티리얼이 아니라 **묶음 전체를 heightmap으로** 그린다(16.6절의 조건 2가 null 머티리얼을 바뀐 것으로 보지 않으므로 여기서 막는다. 원본이 null인 component는 그대로 null이다).
 - **물리 재질과 충돌은 없다.** 런타임 머티리얼은 부모를 override로 적지 않는 길(`SetRenderMaterials`)로 넣는다. 보통 길(`SetRuntimeMaterial`)은 물리 재질을 읽으려고 부모 에셋을 따로 요청한다.
 - **그리기 설정**은 묶음의 component에서 옮긴다: 그림자(동적, contact, 볼륨 반투명), decal, holdout, custom depth와 stencil, 주 pass, 이동성. 물체별 그림자, 반사 capture 제외, 거리장, 간접광은 메시에 켜지 않는다(16.6절). Actor 자리 노드가 같은 값을 읽도록 메시의 Actor 자리는 지형 Actor의 자리다. 물체의 중심과 bounds를 읽는 노드는 component가 아니라 묶음의 값을 준다(UE와 같다. 문서에 적는다).
-- **연결.** `RenderTerrainScene::SetPolyteMesh(component, mesh)`가 지형 component와 메시 component를 잇는다. `RenderSceneSubsystem`은 메시의 인스턴스가 렌더러에 있거나 이번 packet에 실릴 때만 그 id를 `polyteInstance`로 보낸다. 인스턴스가 바뀌면 지형 값의 교체를 같은 packet에 싣는다. 지형이 새 머티리얼을 기다려 실을 수 없으면 옛 id가 남는데, 죽은 id는 heightmap이므로 비거나 겹치지 않는다. 보내지 않은 지형 값(머티리얼을 기다리는 교체)이 있으면 그것과 함께 간다.
+- **연결.** `RenderTerrainScene::SetPolyteMesh(component, mesh)`가 지형 component와 메시 component를 잇는다. `RenderSceneSubsystem`은 메시의 인스턴스가 렌더러에 있거나 이번 packet에 실릴 때만 그 id를 보낸다. 지형의 추가와 값 교체는 `polyteInstance`에, 인스턴스만 바뀌었으면 `SceneChangeList::terrainPolyteUpdates`에 싣는다. 뒤의 갱신은 지형 값을 다시 보내지 않으므로 머티리얼을 기다리는 component도 메시의 교체와 같은 packet에 간다. 메시는 묶음마다 하나이므로 packet마다 메시만 찾고(`TerrainPolyteLinks`), 인스턴스가 바뀌었을 때만 component를 훑는다. 행 revision은 오르지 않는다: 무엇으로 그리는지가 바뀌면 그림자의 정적 caster 목록이 바뀐다.
 - **메시를 내릴 때**는 연결을 끊고 component를 지운다. 둘이 같은 packet에 가지 않아도 16.6절의 판정이 한쪽만 그린다.
 
 **에디터.**

@@ -396,6 +396,7 @@
 - 묶음은 `EditorSelectionMark`가 정한다. `Selected`·`Subdued`는 소유 Actor, 새 값 `SelectedComponent`(컴포넌트를 직접 고름 — UE `IsIndividuallySelected`)는 컴포넌트 자신이다. 레벨 편집기는 직접 고른 컴포넌트에 이 값을 준다.
 - 번호는 인스턴스 표시 비트로 간다: `RenderInstanceEditorOutlineShift`(21)부터 5 bit. GPU Scene 표시에는 bit 16–20으로 싣는다. 새 갱신 통로가 필요 없다. 셰이더와 `EditorSelectionCode`는 행 대신 이 번호로 코드를 만든다(선택 = 번호 + 4, 하위 선택 = 32 + 번호).
 - 지형은 `TerrainRenderDesc::editorFlags`(같은 세 가지 비트)로 받고, 선택만 바뀌면 `SceneChangeList::terrainEditorFlagUpdates`로 보낸다. 값 교체(`terrainUpdates`)로 보내지 않는 이유는 행 revision이다. revision이 오르면 그림자 캐시가 버려져, 지형을 고를 때마다 그림자를 다시 그린다.
+- 집기와 외곽선은 Polyte 메시가 대신 그리는 component도 heightmap으로 그린다(`RenderViewResult::editorTerrain`). 메시 하나에는 component가 여럿이라 어느 component인지 가릴 수 없다. `RenderInstancePolyteOnly` 행은 둘에 들어가지 않는다(지형 16.6절).
 
 **게임 쪽.**
 

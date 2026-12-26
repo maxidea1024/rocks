@@ -28,6 +28,7 @@ enum class SendCall : uint8 {
     UpdateComponent,
     RemoveComponent,
     SetEditorDisplay,
+    SetPolyteMesh,
     // 머티리얼 접점(SendFakeMaterials)의 호출이다.
     CreateMaterial,
     ReleaseMaterial,
@@ -61,6 +62,7 @@ public:
         SceneMaterialRef baseMaterials[MaxItemMaterials]{};
         usize overlayCount = 0;
         SceneTerrainOverlay overlays[MaxItemMaterials]{};
+        ObjectHandle polyteMesh;
     };
 
     // 텍스처 하나와 지금까지 올린 내용이다(mip 0부터 꽉 찬 행).
@@ -234,6 +236,23 @@ public:
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
+    Result<void> SetPolyteMesh(SlotHandle component, ObjectHandle mesh) noexcept override {
+        Record(SendCall::SetPolyteMesh);
+        if (failPolyteMesh) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (usize index = 0; index < componentCount; ++index) {
+            if (components[index].handle == component) {
+                components[index].polyteMesh = mesh;
+                return Result<void>::Success();
+            }
+        }
+
+        ++unknownHandles;
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
     void RemoveComponent(SlotHandle component) noexcept override {
         Record(SendCall::RemoveComponent);
         for (usize index = 0; index < componentCount; ++index) {
@@ -368,6 +387,7 @@ public:
     bool failAddComponent = false;
     bool failUpdateComponent = false;
     bool failEditorDisplay = false;
+    bool failPolyteMesh = false;
     int32 failRegionMip = -1;
     // None이 아니면 RequestGrassMap이 이 오류로 실패한다.
     ErrorCode failGrassMap = ErrorCode::None;
