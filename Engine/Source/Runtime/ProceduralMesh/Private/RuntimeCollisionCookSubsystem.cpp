@@ -1,5 +1,5 @@
-// 절차 메시의 비동기 충돌이다(Docs/Design/DynamicMesh 4.6절).
-#include "ProceduralMeshCookSubsystem.h"
+// 실행 중에 바뀌는 메시의 비동기 충돌이다(Docs/Design/DynamicMesh 4.6절).
+#include "RuntimeCollisionCookSubsystem.h"
 
 #include "ProceduralMeshAllocator.h"
 #include "ProceduralMeshLog.h"
@@ -10,21 +10,21 @@
 #include <Core/Move.h>
 #include <Physics/PhysicsShapePrepare.h>
 #include <Physics/WorldPhysicsSettings.h>
-#include <ProceduralMesh/ProceduralMeshComponent.generated.h>
-#include <ProceduralMesh/ProceduralMeshComponent.h>
+#include <ProceduralMesh/RuntimeCollisionMeshComponent.generated.h>
+#include <ProceduralMesh/RuntimeCollisionMeshComponent.h>
 
 namespace rocks {
 namespace {
 
-using detail::ProceduralMeshCookJob;
+using detail::RuntimeCollisionCookJob;
 
 // 작업 스레드 하나에 쌓아 두는 작업 수다. 스케줄러는 World의 다른 일(GC, navmesh)도 하므로 가득
 // 채우지 않는다.
 constexpr usize MaxCooksPerWorker = 4;
 
-const detail::ProceduralMeshCookTestHooks* cookTestHooks = nullptr;
+const detail::RuntimeCollisionCookTestHooks* cookTestHooks = nullptr;
 
-void RunCook(ProceduralMeshCookJob& job, const WorkerTaskContext& context) noexcept {
+void RunCook(RuntimeCollisionCookJob& job, const WorkerTaskContext& context) noexcept {
     if (job.hooks.beforeCook != nullptr) {
         job.hooks.beforeCook(job.hooks.context);
     }
@@ -47,7 +47,7 @@ void RunCook(ProceduralMeshCookJob& job, const WorkerTaskContext& context) noexc
 }
 
 // 끝난 작업이면 아무 일도 없다.
-void StopJob(const ProceduralMeshCookJob& job) noexcept {
+void StopJob(const RuntimeCollisionCookJob& job) noexcept {
     (void)job.task.RequestCancel();
     (void)job.task.TryRevoke();
 }
@@ -65,22 +65,22 @@ bool IsFinished(const WorkerTaskHandle& task) noexcept {
 
 } // namespace
 
-void detail::SetCookHooksForTesting(const ProceduralMeshCookTestHooks* hooks) noexcept {
+void detail::SetCookHooksForTesting(const RuntimeCollisionCookTestHooks* hooks) noexcept {
     cookTestHooks = hooks;
 }
 
-WorldSubsystemType ProceduralMeshCookSubsystem::Type() noexcept {
-    auto type = MakeSubsystemType<WorldSubsystem, ProceduralMeshCookSubsystem>(
-        "ProceduralMeshCookSubsystem");
+WorldSubsystemType RuntimeCollisionCookSubsystem::Type() noexcept {
+    auto type = MakeSubsystemType<WorldSubsystem, RuntimeCollisionCookSubsystem>(
+        "RuntimeCollisionCookSubsystem");
     type.shouldCreate = &WorldSubsystemGameOnly;
     return type;
 }
 
-ProceduralMeshCookSubsystem::ProceduralMeshCookSubsystem() noexcept
+RuntimeCollisionCookSubsystem::RuntimeCollisionCookSubsystem() noexcept
     : queued_(detail::ProceduralMeshAllocator()), jobs_(detail::ProceduralMeshAllocator()) {
 }
 
-Result<void> ProceduralMeshCookSubsystem::Initialize(World& world) noexcept {
+Result<void> RuntimeCollisionCookSubsystem::Initialize(World& world) noexcept {
     scheduler_ = world.GcScheduler();
     // 물리 장면은 만들어질 때의 설정을 끝까지 쓴다. 도중에 설정을 바꿔도 미리 만든 형상이 맞게
     // 한다.
@@ -88,12 +88,12 @@ Result<void> ProceduralMeshCookSubsystem::Initialize(World& world) noexcept {
     return Result<void>::Success();
 }
 
-void ProceduralMeshCookSubsystem::Deinitialize(World&) noexcept {
+void RuntimeCollisionCookSubsystem::Deinitialize(World&) noexcept {
     // 하나를 기다리는 동안 다음 것이 시작하지 않게 모두 취소한 뒤에 기다린다.
-    for (const UniquePtr<ProceduralMeshCookJob>& job : jobs_) {
+    for (const UniquePtr<RuntimeCollisionCookJob>& job : jobs_) {
         StopJob(*job);
     }
-    for (const UniquePtr<ProceduralMeshCookJob>& job : jobs_) {
+    for (const UniquePtr<RuntimeCollisionCookJob>& job : jobs_) {
         (void)job->task.Wait();
     }
 
@@ -102,12 +102,12 @@ void ProceduralMeshCookSubsystem::Deinitialize(World&) noexcept {
     scheduler_ = nullptr;
 }
 
-Result<void> ProceduralMeshCookSubsystem::Queue(ObjectHandle component) noexcept {
+Result<void> RuntimeCollisionCookSubsystem::Queue(ObjectHandle component) noexcept {
     return queued_.TryPushBack(component);
 }
 
-void ProceduralMeshCookSubsystem::Cancel(ObjectHandle component, uint32 ticket) noexcept {
-    for (const UniquePtr<ProceduralMeshCookJob>& job : jobs_) {
+void RuntimeCollisionCookSubsystem::Cancel(ObjectHandle component, uint32 ticket) noexcept {
+    for (const UniquePtr<RuntimeCollisionCookJob>& job : jobs_) {
         // 결과를 적용하는 중인 자리는 비어 있다.
         if (job && job->component == component && job->ticket == ticket) {
             StopJob(*job);
@@ -115,12 +115,12 @@ void ProceduralMeshCookSubsystem::Cancel(ObjectHandle component, uint32 ticket) 
     }
 }
 
-void ProceduralMeshCookSubsystem::OnTick(World& world, const TickContext&) noexcept {
+void RuntimeCollisionCookSubsystem::OnTick(World& world, const TickContext&) noexcept {
     ApplyFinished(world);
     SubmitQueued(world);
 }
 
-void ProceduralMeshCookSubsystem::ApplyFinished(World& world) noexcept {
+void RuntimeCollisionCookSubsystem::ApplyFinished(World& world) noexcept {
     usize kept = 0;
     for (usize index = 0; index < jobs_.Size(); ++index) {
         if (!IsFinished(jobs_[index]->task)) {
@@ -132,10 +132,10 @@ void ProceduralMeshCookSubsystem::ApplyFinished(World& world) noexcept {
             continue;
         }
 
-        const UniquePtr<ProceduralMeshCookJob> job = Move(jobs_[index]);
+        const UniquePtr<RuntimeCollisionCookJob> job = Move(jobs_[index]);
         // 그사이에 사라진 컴포넌트의 결과는 버린다.
-        (void)world.With<ProceduralMeshComponent>(
-            job->component, [&](ProceduralMeshComponent& mesh) noexcept {
+        (void)world.With<RuntimeCollisionMeshComponent>(
+            job->component, [&](RuntimeCollisionMeshComponent& mesh) noexcept {
                 mesh.FinishCook(job->ticket, job->error, Move(job->shape));
             });
     }
@@ -143,7 +143,7 @@ void ProceduralMeshCookSubsystem::ApplyFinished(World& world) noexcept {
     (void)jobs_.TryResize(kept);
 }
 
-void ProceduralMeshCookSubsystem::SubmitQueued(World& world) noexcept {
+void RuntimeCollisionCookSubsystem::SubmitQueued(World& world) noexcept {
     if (queued_.IsEmpty() || scheduler_ == nullptr) {
         return;
     }
@@ -153,8 +153,8 @@ void ProceduralMeshCookSubsystem::SubmitQueued(World& world) noexcept {
     // 바로 만드는 동안 난 이벤트가 queued_ 끝에 더할 수 있다.
     while (taken < queued_.Size() && jobs_.Size() < workers * MaxCooksPerWorker) {
         bool full = false;
-        (void)world.With<ProceduralMeshComponent>(
-            queued_[taken], [&](ProceduralMeshComponent& mesh) noexcept {
+        (void)world.With<RuntimeCollisionMeshComponent>(
+            queued_[taken], [&](RuntimeCollisionMeshComponent& mesh) noexcept {
                 if (!mesh.WaitsForCook()) {
                     return;
                 }
@@ -174,7 +174,7 @@ void ProceduralMeshCookSubsystem::SubmitQueued(World& world) noexcept {
                     submitFailureReported_ = true;
                     LogContextScope context("World", world.Name());
                     Log::Warning(LogProceduralMesh,
-                                 "Procedural mesh collision could not be sent to a worker thread "
+                                 "Runtime mesh collision could not be sent to a worker thread "
                                  "({Error}); building it on the game thread",
                                  ErrorCodeName(submitted.Error()));
                 }
@@ -191,19 +191,19 @@ void ProceduralMeshCookSubsystem::SubmitQueued(World& world) noexcept {
     (void)queued_.TryRemoveAt(0, taken);
 }
 
-Result<void> ProceduralMeshCookSubsystem::Submit(ProceduralMeshComponent& mesh) noexcept {
+Result<void> RuntimeCollisionCookSubsystem::Submit(RuntimeCollisionMeshComponent& mesh) noexcept {
     Allocator& allocator = detail::ProceduralMeshAllocator();
     // 보낸 작업을 잃지 않게 자리를 먼저 잡는다.
     if (auto reserved = jobs_.TryEnsureCapacity(jobs_.Size() + 1); !reserved) {
         return reserved;
     }
 
-    auto made = UniquePtr<ProceduralMeshCookJob>::TryMake(allocator);
+    auto made = UniquePtr<RuntimeCollisionCookJob>::TryMake(allocator);
     if (!made) {
         return Result<void>::Failure(made.Error());
     }
 
-    ProceduralMeshCookJob& job = *made.Value();
+    RuntimeCollisionCookJob& job = *made.Value();
     if (cookTestHooks != nullptr) {
         job.hooks = *cookTestHooks;
         if (job.hooks.failSubmit != ErrorCode::None) {
@@ -220,7 +220,7 @@ Result<void> ProceduralMeshCookSubsystem::Submit(ProceduralMeshComponent& mesh) 
     job.shape = Move(shape.Value());
     job.scale = mesh.WorldScale3D();
     job.settings = settings_;
-    ProceduralMeshCookJob* const running = &job;
+    RuntimeCollisionCookJob* const running = &job;
     auto body = Function<void(WorkerTaskContext&)>::TryCreate(
         allocator, [running](WorkerTaskContext& context) noexcept { RunCook(*running, context); });
     if (!body) {

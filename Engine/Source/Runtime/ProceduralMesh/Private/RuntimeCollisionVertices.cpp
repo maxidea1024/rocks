@@ -1,13 +1,13 @@
-#include "ProceduralCollisionShape.h"
+#include "RuntimeCollisionVertices.h"
 
 #include <Core/Move.h>
 
 namespace rocks::detail {
 
-Result<SharedPtr<ProceduralCollisionShape>> WithVertices(const ProceduralCollisionShape& shape,
-                                                         Span<const Vec3d> vertices,
-                                                         Allocator& allocator) noexcept {
-    using ShapeResult = Result<SharedPtr<ProceduralCollisionShape>>;
+Result<SharedPtr<RuntimeCollisionShape>> WithVertices(const RuntimeCollisionShape& shape,
+                                                      Span<const Vec3d> vertices,
+                                                      Allocator& allocator) noexcept {
+    using ShapeResult = Result<SharedPtr<RuntimeCollisionShape>>;
     const TriangleMeshData& before = *shape.Triangles();
     auto mesh = SharedPtr<TriangleMeshData>::TryMake(allocator, allocator);
     if (!mesh) {
@@ -23,7 +23,7 @@ Result<SharedPtr<ProceduralCollisionShape>> WithVertices(const ProceduralCollisi
         return ShapeResult::Failure(copied.Error());
     }
 
-    auto made = SharedPtr<ProceduralCollisionShape>::TryMake(allocator, allocator);
+    auto made = SharedPtr<RuntimeCollisionShape>::TryMake(allocator, allocator);
     if (!made) {
         return made;
     }
@@ -31,7 +31,7 @@ Result<SharedPtr<ProceduralCollisionShape>> WithVertices(const ProceduralCollisi
         return ShapeResult::Failure(copied.Error());
     }
 
-    made.Value()->sectionCount = shape.sectionCount;
+    made.Value()->slotCount = shape.slotCount;
     BodyShapeElement& element = made.Value()->elements.Last();
     element.triangles = Move(mesh.Value());
     // 앞 정점으로 만든 것이다.

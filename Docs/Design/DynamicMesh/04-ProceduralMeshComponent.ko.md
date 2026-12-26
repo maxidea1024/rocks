@@ -147,6 +147,8 @@ C++은 이름공간 함수로 낸다. 컴포넌트를 받는 함수는 `World`�
 
 ## 4.6 비동기 충돌(DM6b)
 
+이 절의 코드는 `DynamicMeshComponent`와 함께 쓰는 기반 `RuntimeCollisionMeshComponent`에 있다(6.5절).
+
 `useAsyncCooking`(UE `bUseAsyncCooking`, 기본 거짓)이고 게임이나 Tryout World면, 볼록 껍질과 삼각형 메시의 형상을 작업 스레드에서 만든다(2.5절 `PrepareBodyShape`). 게임 스레드는 끝난 형상을 body에 넣기만 한다.
 
 사용 예: 지형을 파는 게임에서 삼각형이 십만 개인 구간을 바꾼다. 켜지 않으면 바꾼 프레임이 형상을 만드는 동안 멈춘다. 켜면 그 프레임은 넘어가고, 몇 프레임 뒤에 충돌이 새 모양이 된다. 그동안 캐릭터는 앞 모양을 밟는다.
@@ -163,10 +165,10 @@ C++은 이름공간 함수로 낸다. 컴포넌트를 받는 함수는 `World`�
 
 **흐름**
 
-- World 하위 시스템 `ProceduralMeshCookSubsystem`이 컴포넌트마다 "다시 만들어야 함" 표시와 도는 작업을 둔다. 컴포넌트마다 도는 작업은 하나다.
+- World 하위 시스템 `RuntimeCollisionCookSubsystem`이 컴포넌트마다 "다시 만들어야 함" 표시와 도는 작업을 둔다. 컴포넌트마다 도는 작업은 하나다.
 - 갱신(`LateUpdate`, 멈춘 World에서도)마다 먼저 끝난 작업을 보낸 차례로 적용하고, 그다음 표시된 컴포넌트의 지금 값을 복사해 작업을 보낸다. 작업은 복사한 값만 읽으므로 그동안 컴포넌트를 마음대로 바꿔도 된다.
 - 작업이 도는 동안 또 바꾸면 표시만 남긴다. 끝난 결과를 적용한 뒤 그때의 값으로 다시 보낸다. 끊임없이 바뀌는 메시도 충돌이 뒤따라온다.
-- 컴포넌트는 body가 쓰는 형상(`ProceduralCollisionShape`: 볼록 원소, 삼각형, 미리 만든 형상)을 쥔다. 작업을 기다리는 동안 다른 까닭으로 body를 다시 만들어도(용접, 충돌 켜기) 앞 형상이 그대로 나온다. `SectionFromCollisionFace`도 이 형상에서 구간을 찾으므로 body와 어긋나지 않는다.
+- 컴포넌트는 body가 쓰는 형상(`RuntimeCollisionShape`: 볼록 원소, 삼각형, 미리 만든 형상)을 쥔다. 작업을 기다리는 동안 다른 까닭으로 body를 다시 만들어도(용접, 충돌 켜기) 앞 형상이 그대로 나온다. `SectionFromCollisionFace`도 이 형상에서 구간을 찾으므로 body와 어긋나지 않는다.
 - 끄면(`SetUseAsyncCooking(false)`) 기다리던 것을 버리고 지금 값으로 바로 만든다.
 - 한 World가 한꺼번에 보내 두는 작업은 작업 스레드마다 넷까지다. 스케줄러는 GC와 navmesh도 함께 쓴다. 나머지는 먼저 부탁한 차례로 다음 갱신을 기다린다.
 - `IsCollisionPending()`은 새 형상을 기다리는 동안 참이다. 예: 새로 판 길의 충돌이 준비된 뒤에 문을 연다.

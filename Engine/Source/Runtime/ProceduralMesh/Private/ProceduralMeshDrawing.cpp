@@ -29,15 +29,20 @@ Color ProceduralMeshComponent::WireframeColorForSceneProxy() const noexcept {
 }
 
 bool ProceduralMeshComponent::WantsSystemState(SystemStateKind kind) const noexcept {
-    return kind == SystemStateKind::Render || MeshComponent::WantsSystemState(kind);
+    return kind == SystemStateKind::Render || RuntimeCollisionMeshComponent::WantsSystemState(kind);
 }
 
 void ProceduralMeshComponent::DestroySystemState(SystemStateKind kind) noexcept {
     if (kind == SystemStateKind::Render) {
         DestroyRenderPrimitive();
     } else {
-        MeshComponent::DestroySystemState(kind);
+        RuntimeCollisionMeshComponent::DestroySystemState(kind);
     }
+}
+
+Result<void> ProceduralMeshComponent::CreateSystemState(SystemStateKind kind) noexcept {
+    return kind == SystemStateKind::Render ? CreateRenderState()
+                                           : RuntimeCollisionMeshComponent::CreateSystemState(kind);
 }
 
 Result<void> ProceduralMeshComponent::CreateRenderState() noexcept {

@@ -1,6 +1,6 @@
 // 절차 메시 컴포넌트의 비동기 충돌 시험이다(Docs/Design/DynamicMesh 4.6·4.8절).
-#include "../Private/ProceduralMeshCookSubsystem.h"
-#include "../Private/ProceduralMeshCookTestHooks.h"
+#include "../Private/RuntimeCollisionCookSubsystem.h"
+#include "../Private/RuntimeCollisionCookTestHooks.h"
 #include "ProceduralMeshComponentTestSupport.h"
 
 #include <Base/Compiler.h>
@@ -70,7 +70,7 @@ private:
 
 class HooksScope {
 public:
-    explicit HooksScope(const detail::ProceduralMeshCookTestHooks& hooks) noexcept {
+    explicit HooksScope(const detail::RuntimeCollisionCookTestHooks& hooks) noexcept {
         detail::SetCookHooksForTesting(&hooks);
     }
 
@@ -114,7 +114,7 @@ enum class Gated : uint8 {
 //   REQUIRE(async.FinishCook());  // 결과가 들어갔다
 struct AsyncBench {
     explicit AsyncBench(Gated gated = Gated::No, WorldKind kind = WorldKind::Game) noexcept
-        : hooksScope(hooks), type(ProceduralMeshCookSubsystem::Type()),
+        : hooksScope(hooks), type(RuntimeCollisionCookSubsystem::Type()),
           bench(kind, Span<const WorldSubsystemType>(&type, 1), &worker.scheduler) {
         if (gated == Gated::Yes) {
             hooks.beforeCook = &CookGate::Pass;
@@ -174,7 +174,7 @@ struct AsyncBench {
     }
 
     CookGate gate;
-    detail::ProceduralMeshCookTestHooks hooks;
+    detail::RuntimeCollisionCookTestHooks hooks;
     HooksScope hooksScope;
     Worker worker;
     WorldSubsystemType type;
@@ -568,7 +568,7 @@ TEST(ProceduralMeshAsyncCollision_ManyComponentsTakeTurns) {
 }
 
 TEST(ProceduralMeshAsyncCollision_BuildsAtOnceWithoutAWorker) {
-    const WorldSubsystemType type = ProceduralMeshCookSubsystem::Type();
+    const WorldSubsystemType type = RuntimeCollisionCookSubsystem::Type();
     const auto buildsAtOnce = [](MeshBench& bench) noexcept {
         CHECK(bench.Edit([](ProceduralMeshComponent& mesh) noexcept {
             mesh.SetUseAsyncCooking(true);

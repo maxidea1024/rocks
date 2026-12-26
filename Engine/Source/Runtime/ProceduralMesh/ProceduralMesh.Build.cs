@@ -17,7 +17,7 @@ public sealed class ProceduralMesh : EngineModuleRules
     // ScriptWorld: the base of ProceduralMeshSystem, the World object that Sparks calls.
     protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "World", "WorldIntegration", "ScriptWorld"];
 
-    // ModuleLoader: the module object offers ProceduralMeshCookSubsystem in the World subsystem catalog.
+    // ModuleLoader: the module object offers RuntimeCollisionCookSubsystem in the World subsystem catalog.
     // Physics, Task: collision shapes prepared on worker threads (stage DM6).
     protected override string[] PrivateDependencies => ["ModuleLoader", "Physics", "Task"];
 }

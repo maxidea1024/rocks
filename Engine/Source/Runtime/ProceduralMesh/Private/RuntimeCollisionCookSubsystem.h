@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ProceduralMeshCookJob.h"
+#include "RuntimeCollisionCookJob.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
@@ -12,19 +12,19 @@
 
 namespace rocks {
 
-class ProceduralMeshComponent;
+class RuntimeCollisionMeshComponent;
 class WorkerScheduler;
 
-// 절차 메시 컴포넌트의 충돌 형상을 작업 스레드에서 만드는 World 하위 시스템이다
+// 실행 중에 바뀌는 메시의 충돌 형상을 작업 스레드에서 만드는 World 하위 시스템이다
 // (Docs/Design/DynamicMesh 4.6절). 게임과 Tryout World에만 있다. 갱신마다 끝난 작업을 보낸 차례로
 // 컴포넌트에 적용하고, 그다음 기다리는 컴포넌트의 작업을 보낸다.
 //
 // 스레드: World의 게임 스레드 전용이다.
-class ProceduralMeshCookSubsystem final : public WorldSubsystem {
+class RuntimeCollisionCookSubsystem final : public WorldSubsystem {
 public:
     static WorldSubsystemType Type() noexcept;
 
-    ProceduralMeshCookSubsystem() noexcept;
+    RuntimeCollisionCookSubsystem() noexcept;
 
     Result<void> Initialize(World& world) noexcept override;
     // 작업을 모두 취소하고 도는 작업이 끝나기를 기다린다.
@@ -56,7 +56,7 @@ public:
 private:
     void ApplyFinished(World& world) noexcept;
     void SubmitQueued(World& world) noexcept;
-    Result<void> Submit(ProceduralMeshComponent& mesh) noexcept;
+    Result<void> Submit(RuntimeCollisionMeshComponent& mesh) noexcept;
 
     WorkerScheduler* scheduler_ = nullptr;
     // 물리 장면이 만들어질 때와 같은 설정이다.
@@ -64,7 +64,7 @@ private:
     // 작업을 기다리는 컴포넌트다(요청한 차례). 그사이에 사라졌거나 기다리지 않게 된 것도 남아 있다.
     Array<ObjectHandle> queued_;
     // 보낸 작업이다(보낸 차례).
-    Array<UniquePtr<detail::ProceduralMeshCookJob>> jobs_;
+    Array<UniquePtr<detail::RuntimeCollisionCookJob>> jobs_;
     // 작업을 보내지 못했다고 알렸다. 다시 보내면 지운다.
     bool submitFailureReported_ = false;
 };

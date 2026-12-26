@@ -8,12 +8,12 @@ namespace rocks::detail {
 // 때를 시간에 기대지 않고 정하고, 자연히 나지 않는 실패를 낸다.
 //
 // 사용 예:
-//   ProceduralMeshCookTestHooks hooks;
+//   RuntimeCollisionCookTestHooks hooks;
 //   hooks.failCook = ErrorCode::OutOfMemory;
 //   SetCookHooksForTesting(&hooks);
 //   ...
 //   SetCookHooksForTesting(nullptr);
-struct ProceduralMeshCookTestHooks {
+struct RuntimeCollisionCookTestHooks {
     // 작업 스레드가 형상을 만들기 전에 context로 부른다.
     void (*beforeCook)(void* context) noexcept = nullptr;
     void* context = nullptr;
@@ -26,6 +26,6 @@ struct ProceduralMeshCookTestHooks {
 // 다음에 보내는 작업부터 쓴다. null이면 끈다. hooks는 그것으로 보낸 작업이 끝날 때까지 살아 있어야
 // 한다.
 // 스레드: 게임 스레드 전용이다.
-void SetCookHooksForTesting(const ProceduralMeshCookTestHooks* hooks) noexcept;
+void SetCookHooksForTesting(const RuntimeCollisionCookTestHooks* hooks) noexcept;
 
 } // namespace rocks::detail

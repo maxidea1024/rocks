@@ -12,7 +12,7 @@
 |---|---|
 | DM9a(구현) | 메시를 byte로 쓰고 읽기(6.2절, `DynamicMesh` 모듈) |
 | DM9b(구현) | 그릴 정점 만들기(6.4절, `DynamicMeshFramework` 모듈) |
-| DM9c | 두 컴포넌트가 함께 쓰는 충돌 기반(6.5절) |
+| DM9c(구현) | 두 컴포넌트가 함께 쓰는 충돌 기반(6.5절) |
 | DM9d | 컴포넌트: 편집, 저장, 경계, 머티리얼, 그리기(6.3–6.4절) |
 | DM9e | 충돌(6.5절) |
 | DM9f | `DynamicMeshActor`, Sparks 함수, Details 표시, 정점 색 머티리얼, 화면 시험(6.6절) |
@@ -111,6 +111,16 @@ world.With<DynamicMeshComponent>(rock, [&](DynamicMeshComponent& component) noex
 ## 6.5 충돌(DM9c·DM9e)
 
 `ProceduralMeshComponent`의 충돌(4.3절)과 비동기(4.6절)에서 메시의 모양을 묻는 곳만 떼어, 추상 클래스 `RuntimeCollisionMeshComponent`로 옮긴다(DM9c). 두 컴포넌트가 이것을 상속한다. 형상 보관, 정점만 보내기, 작업 스레드, 거부된 형상의 처리를 한 번만 쓴다. DM9c는 동작을 바꾸지 않는다.
+
+기반은 `ProceduralMesh` 모듈에 있다. `DynamicMeshFramework`가 이미 이 모듈을 쓰므로 새 모듈을 두지 않는다. 파생 클래스가 답하는 것은 셋이다.
+
+| 함수 | 답 |
+|---|---|
+| `BuildCollisionShape(shape)` | 지금 메시의 충돌 원소들. 삼각형 메시는 마지막 하나다 |
+| `AppendCollisionVertices(vertices)` | 위 삼각형 메시의 정점만, 같은 차례로 |
+| `NumMaterials()` | 삼각형이 쓰는 재질 슬롯의 수 |
+
+메시를 바꾼 뒤에는 `UpdateCollisionShape(change)`를 부르고, 무엇이 바뀌었는지(`Vertices`, `Shape`)만 알린다.
 
 `DynamicMeshComponent`의 충돌은 처음에 꺼져 있다(`NoCollision`, UE와 같다).
 

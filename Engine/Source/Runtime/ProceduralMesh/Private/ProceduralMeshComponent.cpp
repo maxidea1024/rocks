@@ -1,7 +1,6 @@
 // 절차 메시 컴포넌트의 구간·경계·재질이다(Docs/Design/DynamicMesh 4.1·4.2절). 충돌은
 // ProceduralMeshCollision.cpp, 그리기는 ProceduralMeshDrawing.cpp에 있다.
 #include "MeshInputChecks.h"
-#include "ProceduralCollisionShape.h"
 #include "ProceduralMeshLog.h"
 #include "ProceduralSectionCopy.h"
 #include "SolidShapeChecks.h"
@@ -33,7 +32,7 @@ bool HasFinitePositions(const ProceduralMeshSection& section) noexcept {
 } // namespace
 
 ProceduralMeshComponent::ProceduralMeshComponent(Allocator& allocator) noexcept
-    : MeshComponent(allocator), sections_(allocator), collisionConvexes_(allocator),
+    : RuntimeCollisionMeshComponent(allocator), sections_(allocator), collisionConvexes_(allocator),
       sectionStates_(allocator) {
 }
 
@@ -334,12 +333,7 @@ void ProceduralMeshComponent::CommitSections(CollisionChange collision, DrawChan
     }
 
     // 알림을 받은 코드가 광선을 쏴도 새 형상에 맞도록 충돌을 먼저 바꾼다.
-    if (collision == CollisionChange::Shape) {
-        RefreshCollision();
-    } else if (collision == CollisionChange::Vertices) {
-        MoveCollisionVertices();
-    }
-
+    UpdateCollisionShape(collision);
     if (auto notified = NotifyChanged<&ProceduralMeshComponent::sections_>(); !notified) {
         WarnFieldNotify(notified.Error());
     }
@@ -373,32 +367,21 @@ bool ProceduralMeshComponent::TryLocalBounds(ComponentBounds& local) const noexc
     return true;
 }
 
-BodyMaterial ProceduralMeshComponent::FallbackBodyMaterial() const noexcept {
-    const BodyMaterial* material = OverrideSlotBodyMaterial(0);
-    return material != nullptr ? *material : BodyMaterial{};
-}
-
 Result<void> ProceduralMeshComponent::OnRegister() noexcept {
     // 읽어 온 값은 함수를 거치지 않는다. 물리 상태를 만들기 전에 검사한다.
     if (auto measured = MeasureSections(); !measured) {
         return measured;
     }
 
-    DropCollisionShape();
-    bodyShapeStale_ = false;
-    vertexMoveFailed_ = false;
     // 등록 밖에서 바뀐 값을 그린다.
     drawMeshStale_ = true;
     InvalidateBounds();
-    return MeshComponent::OnRegister();
+    return RuntimeCollisionMeshComponent::OnRegister();
 }
 
 void ProceduralMeshComponent::OnUnregister() noexcept {
-    DropCollisionShape();
-    MeshComponent::OnUnregister();
+    RuntimeCollisionMeshComponent::OnUnregister();
     drawMesh_.Reset();
-    // 물리 상태를 지우는 동안 겹침 이벤트를 받은 코드가 메시를 바꾸면 작업을 다시 부탁할 수 있다.
-    DropCollisionShape();
 }
 
 void ProceduralMeshComponent::OnConvexesAssigned() noexcept {
@@ -412,17 +395,6 @@ void ProceduralMeshComponent::OnComplexAsSimpleAssigned() noexcept {
     if (DeferEditEffect(EditEffect::Rebuild)) {
         DropCollisionShape();
     }
-}
-
-void ProceduralMeshComponent::OnAsyncCookingAssigned() noexcept {
-    // setter가 부르면 setter가 스스로 다시 만든다. 쥔 것을 남기면 알림을 받은 코드의 편집이 그것을
-    // 쓴다.
-    if (ConsumeEditEffectHold(EditEffect::Rebuild) || useAsyncCooking_ || !IsCollisionPending()) {
-        return;
-    }
-
-    DropCollisionShape();
-    (void)DeferEditEffect(EditEffect::Rebuild);
 }
 
 void ProceduralMeshComponent::OnSectionsAssigned() noexcept {
@@ -443,16 +415,11 @@ void ProceduralMeshComponent::ApplyEditEffects(uint16 effects) noexcept {
                        Handle().slot, ErrorCodeName(measured.Error()));
         }
 
-        // 편집과 되돌리기는 작업을 기다리지 않고 바로 만든다.
-        DropCollisionShape();
-        bodyShapeStale_ = false;
-        vertexMoveFailed_ = false;
         InvalidateBounds();
         RebuildDrawMesh();
     }
 
-    // 기반이 body를 새 형상으로 다시 만든다.
-    MeshComponent::ApplyEditEffects(effects);
+    RuntimeCollisionMeshComponent::ApplyEditEffects(effects);
 }
 
 } // namespace rocks
