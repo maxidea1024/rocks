@@ -139,6 +139,13 @@ TEST(UiFramework_SearchBoxDelaysChangesTogglesClearAndReportsResults) {
     CHECK(changes == 3 && lastChange.View().IsEmpty() && commits == 1);
     CHECK(search.GetText().IsEmpty());
     CHECK(app.GetFocus(0).Get() == &search.Box()->Editor());
+    // 앱이 글을 넣으면 늦춘 알림은 버린다(지운 글이 뒤늦게 되살아나지 않는다).
+    (void)app.RouteKey(0, input::InputEvent::Text('q'));
+    REQUIRE(search.HasPendingChange());
+    REQUIRE(search.SetText({}));
+    CHECK(!search.HasPendingChange());
+    frame(0.3);
+    CHECK(changes == 3 && search.GetText().IsEmpty());
     // 초점 없는 바뀜은 바로다.
     REQUIRE(app.SetFocus(0, {}));
     REQUIRE(search.SetText("x"));

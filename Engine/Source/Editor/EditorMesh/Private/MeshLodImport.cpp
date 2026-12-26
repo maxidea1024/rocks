@@ -17,6 +17,7 @@
 #include <EditorFramework/Shell/AssetEditorWindow.h>
 #include <MeshTools/Import/MeshFileReaderRegistry.h>
 #include <MeshTools/Import/MeshLodImport.h>
+#include <MeshTools/Import/MorphTargetImport.h>
 #include <MeshTools/Import/SkeletalMeshLodImport.h>
 #include <MeshTools/MeshSectionEditing.h>
 
@@ -704,6 +705,12 @@ MeshLodImport::Outcome MeshLodImport::Perform(uint32 lod, StringView path) noexc
         }
     }
 
+    CarriedMorphs morphs(allocator_);
+    if (auto carried = CarryImportedMorphs(target_, *registry.Names(), lod, read.source, morphs);
+        !carried) {
+        return failed(carried.Error());
+    }
+
     Array<StringView> groups(allocator_);
     Array<StringView> previousGroups(allocator_);
     if (auto named = ReadGroupSlotNames(read.source, groups); !named) {
@@ -715,20 +722,23 @@ MeshLodImport::Outcome MeshLodImport::Perform(uint32 lod, StringView path) noexc
     }
 
     Array<uint32> unbound(allocator_);
-    if (auto written = Write(lod, file, groups.View(), previousGroups.View(), unbound); !written) {
+    if (auto written =
+            Write(lod, file, groups.View(), previousGroups.View(), morphs.kept.View(), unbound);
+        !written) {
         return failed(written.Error());
     }
 
     WarnDroppedProfiles(lod, dropped.View());
+    WarnDroppedMorphs(allocator_, *registry.Names(), lod, morphs.dropped.View());
     WarnUnboundCloths(allocator_, target_, *registry.Names(), lod, unbound.View());
-    outcome.warnings =
-        dropped.Size() + unbound.Size() + ReportMeshFile(subject.View(), path, file, true);
+    outcome.warnings = dropped.Size() + morphs.dropped.Size() + unbound.Size() +
+                       ReportMeshFile(subject.View(), path, file, true);
     return outcome;
 }
 
 Result<void> MeshLodImport::Write(uint32 lod, const MeshFile& file, Span<const StringView> groups,
                                   Span<const StringView> previousGroups,
-                                  Array<uint32>& unbound) noexcept {
+                                  Span<const Name> keptMorphs, Array<uint32>& unbound) noexcept {
     TransactionHistory& history = document_->History();
     ObjectRegistry& registry = history.Registry();
     NamePool& names = *registry.Names();
@@ -740,7 +750,8 @@ Result<void> MeshLodImport::Write(uint32 lod, const MeshFile& file, Span<const S
     MeshLodImportInput input{.source = MeshSourceData(objects),
                              .groups = groups,
                              .previousGroups = previousGroups,
-                             .file = MeshLodImportFile(objects)};
+                             .file = MeshLodImportFile(objects),
+                             .keptMorphs = keptMorphs};
     if (auto described = DescribeMeshInput(file, true, input); !described) {
         return described;
     }

@@ -56,6 +56,17 @@ bool ShellAssetRefresh::IsPending() const noexcept {
            (index_.Revision() != seenRevision_ || compareFailed_ || !changed_.IsEmpty());
 }
 
+bool ShellAssetRefresh::HasSent(AssetId id, const PackageFingerprint& fingerprint) const noexcept {
+    for (const AssetId& waiting : changed_) {
+        if (waiting == id) {
+            return false;
+        }
+    }
+
+    const PackageFingerprint* const seen = fingerprints_.Find(id);
+    return subscription_ != 0 && seen != nullptr && *seen == fingerprint;
+}
+
 Result<void> ShellAssetRefresh::Compare() noexcept {
     seenRevision_ = index_.Revision();
     compareFailed_ = true;

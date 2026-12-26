@@ -10,7 +10,6 @@
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <Localization/Loc.h>
-#include <Meta/TypeSchema.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/KeyEvent.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -37,17 +36,19 @@ constexpr TextLiteral ClothMenuDeleteText = Loc("MeshEditor.Clothing.Menu.Delete
 // 목록 최소 높이다(UE SBox MinDesiredHeight 100).
 constexpr float ClothListMinHeight = 100.0f;
 constexpr float ClothListEmptyInset = 4.0f;
-// 새 행이 배치되기를 기다리는 프레임 수다(접힌 영역이면 생기지 않는다).
-constexpr uint32 ClothRenameMaxFrames = 8;
 
 } // namespace
 
 ClothList::ClothList(Allocator& allocator, Args&& args) noexcept
-    : Element(allocator), allocator_(allocator), args_(Move(args)) {
+    : Element(allocator), allocator_(allocator), args_(Move(args)),
+      rename_(PendingRowRename::FindEditor::CreateLambda([this](uint32 row) noexcept {
+          const ClothListRow* found = FindRow(row);
+          return found != nullptr ? found->Editor() : nullptr;
+      })) {
 }
 
 ClothList::~ClothList() noexcept {
-    frameTimer_.Reset();
+    rename_.Cancel();
     if (header_) {
         header_->SetOnColumnsChanged({});
     }
@@ -195,7 +196,7 @@ void ClothList::Sync() noexcept {
     syncing_ = true;
     if (count != shownCount_ || owner != shownOwner_) {
         // 행을 반납하면 초점을 잃은 칸이 옛 번호로 확정한다. 먼저 버린다.
-        StopPendingRename();
+        rename_.Cancel();
         CancelEditing();
         shownCount_ = count;
         shownOwner_ = owner;
@@ -312,67 +313,7 @@ void ClothList::BeginRename(uint32 row, uint32 user) noexcept {
         return;
     }
 
-    pendingRename_ = row;
-    pendingUser_ = user;
-    pendingFrames_ = 0;
-    if (frameTimer_) {
-        return;
-    }
-
-    ui::Application* application = ui::Application::Find(*this);
-    const SharedPtr<ui::Element> self =
-        Parent() ? Parent()->FindChild(this) : SharedPtr<ui::Element>{};
-    auto timer = application != nullptr && self
-                     ? application->StartFrameTimer(
-                           self, Delegate<void(double)>::CreateLambda(
-                                     [this](double) noexcept { RunPendingRename(); }))
-                     : Result<SharedPtr<ui::UiTimer>>::Failure(ErrorCode::NotReady);
-    if (!timer) {
-        Log::Warning(LogEditorMesh, "The clothing name could not be opened for editing: {Error}",
-                     ErrorCodeName(timer.Error()));
-        pendingRename_.Reset();
-        return;
-    }
-
-    frameTimer_ = Move(timer.Value());
-}
-
-void ClothList::StopPendingRename() noexcept {
-    pendingRename_.Reset();
-    // 타이머 콜백 안에서 놓아도 된다(다음 프레임부터 멈춘다).
-    frameTimer_.Reset();
-}
-
-void ClothList::RunPendingRename() noexcept {
-    if (!pendingRename_ || *pendingRename_ >= ItemCount()) {
-        StopPendingRename();
-        return;
-    }
-
-    const uint32 item = *pendingRename_;
-    ClothListRow* row = list_->IsRefreshPending() ? nullptr : FindRow(item);
-    if (row != nullptr) {
-        const uint32 user = pendingUser_;
-        StopPendingRename();
-        // 이름 칸은 끝날 때 초점을 앞 요소로 되돌린다. 더하기 단추가 아니라 목록으로 돌아와야
-        // Delete·F2가 이 항목에 이어진다.
-        if (ui::Application* application = ui::Application::Find(*this); application != nullptr) {
-            if (auto focused = application->SetFocus(user, *list_, ui::FocusCause::Direct);
-                !focused) {
-                Log::Warning(LogEditorMesh, "A clothing list could not take the focus: {Error}",
-                             ErrorCodeName(focused.Error()));
-            }
-        }
-
-        row->Editor()->EnterEditingMode(user);
-        return;
-    }
-
-    if (++pendingFrames_ > ClothRenameMaxFrames) {
-        Log::Warning(LogEditorMesh, "Clothing list row {Row} is not visible and cannot be renamed",
-                     item);
-        StopPendingRename();
-    }
+    rename_.Begin(list_, row, user);
 }
 
 void ClothList::SetEnabledFlag(uint32, bool) noexcept {
@@ -396,11 +337,6 @@ bool ClothList::IsMenuCurrent() const noexcept {
     Log::Warning(LogEditorMesh, "The clothing changed while its menu was open; the menu command "
                                 "was not run");
     return false;
-}
-
-bool ClothList::IsNoneName(StringView text) noexcept {
-    return EqualsIgnoringAsciiCase(Span<const char>(text.Data(), text.ByteCount()),
-                                   Span<const char>("None", 4));
 }
 
 void ClothList::AddRenameEntry(ui::MenuBuilder& menu) noexcept {

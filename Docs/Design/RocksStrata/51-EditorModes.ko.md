@@ -150,7 +150,7 @@ public:
 
 ### 51.5 입력 길
 
-`EditorViewportInteraction`은 모든 단추의 누름(`OnPress`·`OnDrag`·`OnRelease`·`OnPressLost`), 키(`OnKey`), 커서(`Cursor`)를 카메라보다 먼저 받는다. 앞의 이름 `OnLeftDown` 등은 바꾼다.
+`EditorViewportInteraction`은 모든 단추의 누름(`OnPress`·`OnDrag`·`OnRelease`·`OnPressLost`), 키(`OnKey`), 커서(`Cursor`)를 카메라보다 먼저 받는다. 앞의 이름 `OnLeftDown` 등은 바꾼다. 받은 누름 중에 눌린 다른 단추는 `OnOtherButtonDown`으로 알린다(누름은 그대로 이어진다).
 
 - 키는 비행 조작보다 먼저 준다. 카메라 단추가 눌린 동안 누른 키는 주지 않는다. 그 키는 단추를 놓은 뒤의 되풀이와 뗌도 조작 몫이다. 그러지 않으면 조작에 눌린 키가 남는다.
 - hook이 받은 키의 뗌은 늘 hook에 준다. 초점을 잃거나 hook을 떼면 그때 준다.

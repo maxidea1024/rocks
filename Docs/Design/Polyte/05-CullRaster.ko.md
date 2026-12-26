@@ -271,7 +271,7 @@ view와 칸마다 간접 그리기 하나다. viewport와 상수(`View`, `Shadow
 | 0 | `PolyteViewDepthVertex` | `PolyteViewDepthPixel`, `PolyteHitProxyPixel`, `PolyteEditorSelectionPixel` |
 | 1부터 | `PolyteViewDepthMaterialVertex` | `PolyteViewDepthMaterialPixel`, `PolyteHitProxyMaterialPixel`, `PolyteEditorSelectionMaterialPixel` |
 
-픽셀 셰이더는 custom depth에서도 있다. 섹션마다 버리는 쪽을 PS가 정하기 때문이다. 집기의 값은 GPU Scene 행 + 1이고 선택 코드도 GPU Scene 행의 플래그로 만들므로, 보통 메시로 그린 물체와 한 그림에 섞여도 결과를 읽는 쪽은 바뀌지 않는다.
+픽셀 셰이더는 custom depth에서도 있다. 섹션마다 버리는 쪽을 PS가 정하기 때문이다. 집기는 보통 메시처럼 대상 둘에 쓴다: GPU Scene 행 + 1과, 삼각형의 섹션 번호 + 1이다(Renderer 49.10절). 선택은 섹션 상태에 `PolyteSectionNotOutlined`가 켜진 삼각형을 버린다. 선택 코드도 GPU Scene 행의 플래그로 만들므로, 보통 메시로 그린 물체와 한 그림에 섞여도 결과를 읽는 쪽은 바뀌지 않는다.
 
 **그리기.** 보통 메시의 같은 pass 바로 뒤에 같은 대상에 이어서 한다. 그림자와 같은 코드가 pass의 종류만 바꿔 그린다(`RendererPolyteListPass.cpp`). 보통 메시가 하나도 없으면 그 pass는 대상을 지우기만 한다. 목록은 처음 쓰는 pass가 만들고, 용량과 카운터는 그림자와 따로 갖는다. 그리지 못하면 PYD24를 따른다.
 

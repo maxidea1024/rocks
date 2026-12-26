@@ -70,4 +70,5 @@ UE 기준은 5.8.4(로컬 클론 `C:\github\UnrealEngine`, commit `f45729c0b6f09
 | 23 | 2026-12-16 | 기본 표시 이름은 원천 끝 밑줄을 뗀다(1.4절 — Rocks private 멤버 `id_`가 "Id "로 끝나던 것, Localization LZ5a2d3 리뷰에서 발견) |
 | 1 | 2026-12-04 | 초안: UE 5.8 Details 메타 조사(키 목록·소비처·UHT 검증·빈도)와 Rocks 현재 상태(`FieldSchema`의 `category`·`displayName`만, `Specifiers.cs:364-368`) 대조 |
 | 25 | 2026-12-22 | 2.3·2.4절(Strata 29장 ST6d8b): 숫자 struct 판정이 컨테이너 멤버의 원소·Map 값을 본다(`PerPlatformFloat`·`PerPlatformInt32`에 범위·단위), 편집 명령은 경로의 모든 필드 범위로 자른다(벡터 성분 쓰기가 바깥 필드 범위를 놓치던 것). 텍스처 `downscale` 0–8(5.30절), `SkinWeightProfileInfo::defaultProfileFromLod` 0 이상 |
-| 26 | 2026-12-23 | 3.6절(지형 TN7b3): `InlineToggle` bool을 보이는 필드가 따로 있으면 같은 bool을 읽는 필드에 `NoInlineToggle`을 쓸 수 있다(UE `HideEditConditionToggle`). RMC3413은 보이는 필드가 하나도 없을 때만 난다 |
+| 26 | 2026-12-25 | 5.18절 `SimpleCollision`과 형상 struct, 5.31절 `sockets`·`simpleCollision` 노출(MeshEditor 16.4·16.5절): 노출하지 않은 필드는 편집 명령이 거부해 Collision 메뉴와 Socket Manager가 고치지 못했다. 형상은 UE처럼 Collision 범주의 "Primitives"로 보인다 |
+| 27 | 2026-12-23 | 3.6절(지형 TN7b3): `InlineToggle` bool을 보이는 필드가 따로 있으면 같은 bool을 읽는 필드에 `NoInlineToggle`을 쓸 수 있다(UE `HideEditConditionToggle`). RMC3413은 보이는 필드가 하나도 없을 때만 난다 |

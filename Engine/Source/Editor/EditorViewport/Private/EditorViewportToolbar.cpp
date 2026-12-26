@@ -36,6 +36,16 @@ constexpr ui::VectorImageKey EditorViewportPerformanceIcon =
     ui::VectorImageKey::FromPath("Viewport/Performance");
 constexpr ui::VectorImageKey EditorViewportSettingsIcon =
     ui::VectorImageKey::FromPath("Viewport/Settings");
+// gizmo 모드 단추의 아이콘이다(42.8절 5 — UE select·TransformMove·TransformRotate·TransformScale
+// 자리). 순서는 EditorViewportGizmoMode 값 순서다.
+constexpr ui::VectorImageKey EditorViewportGizmoModeIcons[] = {
+    ui::VectorImageKey::FromPath("Viewport/Select"),
+    ui::VectorImageKey::FromPath("Viewport/TransformMove"),
+    ui::VectorImageKey::FromPath("Viewport/TransformRotate"),
+    ui::VectorImageKey::FromPath("Viewport/TransformScale"),
+};
+static_assert(sizeof(EditorViewportGizmoModeIcons) / sizeof(EditorViewportGizmoModeIcons[0]) ==
+              static_cast<size_t>(EditorViewportGizmoMode::Scale) + 1);
 // 콤보 툴팁이다(UE UnrealEdViewportToolbar — Camera·View Modes는 글이 지금 값이다).
 constexpr TextLiteral EditorViewportCameraToolTip =
     Loc("EditorViewport.Toolbar.CameraToolTip", "Camera type and movement options");
@@ -301,6 +311,12 @@ Text ViewModeLabelOf(const EditorViewportView& view) noexcept {
 
 Result<void> FillShow(ui::MenuBuilder& menu, Allocator&,
                       const EditorViewportToolbarTarget& target) noexcept {
+    if (target.showMenu != nullptr && target.showMenu->IsBound()) {
+        if (auto filled = target.showMenu->Execute(menu); !filled) {
+            return filled;
+        }
+    }
+
     // 다른 show flag는 렌더러에 생길 때 더한다(37.14절 5).
     menu.BeginSection(Text(EditorViewportCommonShowFlagsHeading));
     AddViewportCommand(menu, target, EditorViewportToggleGridCommand, ui::MenuCheckKind::Check);
@@ -413,6 +429,14 @@ Result<void> AppendEditorViewportSettingsCombo(ui::ToolBarBuilder& bar, Allocato
                            MakeViewportMenu(allocator, target, &FillSettings),
                            Text(EditorViewportSettingsToolTip));
     return Result<void>::Success();
+}
+
+void AppendEditorViewportGizmoModes(ui::ToolBarBuilder& bar,
+                                    const ui::CommandList& commands) noexcept {
+    for (const EditorViewportGizmoModeCommand& command : EditorViewportGizmoModeCommands) {
+        bar.AddIconCommand(command.id, commands, ui::MenuCheckKind::Radio,
+                           EditorViewportGizmoModeIcons[static_cast<usize>(command.mode)]);
+    }
 }
 
 } // namespace rocks::editor

@@ -260,6 +260,12 @@ TEST(SkeletalMeshClothing_AcceptsValidData) {
               euclidean.tethers.Clear();
               euclidean.batchStarts.Clear();
           }).issue == MeshIssue::None);
+#if ROCKS_WITH_EDITOR_DATA
+    // 정점 색은 정점 수만큼이다(없어도 된다 — 표본에는 없다).
+    CHECK(Check([](ClothingData& data, Allocator&) {
+              (void)data.lods[1].simMesh.colors.TryResize(Lod1Side * Lod1Side);
+          }).issue == MeshIssue::None);
+#endif
 }
 
 TEST(SkeletalMeshClothing_RejectsLodMapAndBones) {
@@ -318,6 +324,12 @@ TEST(SkeletalMeshClothing_RejectsSimMeshLayout) {
                 MeshIssue::ClothSimMeshLayout, 0, 0));
     CHECK(Fails(Check([](ClothingData& data, Allocator&) { data.lods[0].simMesh.indices.Clear(); }),
                 MeshIssue::ClothSimMeshLayout, 0, 0));
+#if ROCKS_WITH_EDITOR_DATA
+    CHECK(Fails(Check([](ClothingData& data, Allocator&) {
+                    (void)data.lods[1].simMesh.colors.TryResize(Lod1Side * Lod1Side - 1);
+                }),
+                MeshIssue::ClothSimMeshLayout, 1, 0));
+#endif
     // 정점 둘(길이는 서로 맞음).
     CHECK(Fails(Check([](ClothingData& data, Allocator&) {
                     ClothSimMesh& mesh = data.lods[1].simMesh;

@@ -119,6 +119,10 @@ public:
     // 못했으면 거짓이고 고른 점이 남는다.
     bool ApplyGradient(const ClothPaintSettings& settings) noexcept;
 
+    // 맞힌 자리의 브러시다. 그리기와 칠하기가 같은 정점을 고르게 함께 쓴다.
+    ClothPaintBrush BrushAt(const ClothPaintSettings& settings, const ClothPaintHit& hit,
+                            const ClothPaintPointer& pointer, float radius) const noexcept;
+
 private:
     // Sync가 마지막으로 읽은 것이다.
     struct Source {
@@ -131,8 +135,6 @@ private:
     };
 
     void ReadMesh(const Source& next) noexcept;
-    ClothPaintBrush BrushAt(const ClothPaintSettings& settings, const ClothPaintHit& hit,
-                            const ClothPaintPointer& pointer, float radius) const noexcept;
     Result<void> Apply(const ClothPaintSettings& settings, const ClothPaintHit& hit,
                        const ClothPaintPointer& pointer) noexcept;
     Result<void> PickGradient(const ClothPaintSettings& settings, const ClothPaintBrush& brush,

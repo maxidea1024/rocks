@@ -20,11 +20,22 @@ constexpr uint32 SimpleClippedPolygonMax = 4;
 // 화면 길이가 이보다 짧은 두꺼운 선은 가로 방향으로 펼친다(방향이 없다).
 constexpr double SimpleElementMinScreenLength = 1.0e-9;
 
+// sRGB RGBA8 색의 채널 수와 채널 bit 수다.
+constexpr uint32 SimpleColorChannels = 4;
+constexpr uint32 SimpleColorChannelBits = 8;
+constexpr uint32 SimpleColorChannelMask = 0xFFu;
+
 struct ClipPoint {
     double x = 0.0;
     double y = 0.0;
     double z = 0.0;
     double w = 0.0;
+};
+
+// 색을 가진 삼각형 꼭짓점이다(39.5f절).
+struct ColoredPoint {
+    ClipPoint point;
+    uint32 color = 0;
 };
 
 // 정점을 만드는 view 행렬(Jittered·NoJitter 중 하나)과 카메라 위치다.
@@ -59,6 +70,19 @@ ClipPoint Biased(const ClipPoint& point, float bias) noexcept {
 ClipPoint Lerp(const ClipPoint& a, const ClipPoint& b, double t) noexcept {
     return ClipPoint{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t,
                      a.w + (b.w - a.w) * t};
+}
+
+// 두 색을 채널마다 섞는다(셰이더가 정점 색을 보간하는 공간과 같은 sRGB 값 — 가까운 정수).
+uint32 LerpColor(uint32 a, uint32 b, double t) noexcept {
+    uint32 result = 0;
+    for (uint32 channel = 0; channel < SimpleColorChannels; ++channel) {
+        const uint32 shift = channel * SimpleColorChannelBits;
+        const double from = (a >> shift) & SimpleColorChannelMask;
+        const double to = (b >> shift) & SimpleColorChannelMask;
+        result |= static_cast<uint32>(from + (to - from) * t + 0.5) << shift;
+    }
+
+    return result;
 }
 
 SimpleElementVertex VertexOf(const ClipPoint& point, uint32 color) noexcept {
@@ -121,22 +145,24 @@ bool SimpleElementColor(bool hitProxy, uint32 color, uint32 id, SimpleElementHit
 }
 
 // 삼각형(clip 좌표)을 w ≥ SimpleElementMinClipW 쪽으로 자른다(Sutherland–Hodgman — 평면 하나).
-// 결과 꼭짓점 수(0, 3, 4)다.
-uint32 ClipTriangleToNear(const ClipPoint (&input)[SimpleTriangleVertices],
-                          ClipPoint (&output)[SimpleClippedPolygonMax]) noexcept {
+// 새 꼭짓점의 색은 두 끝 색을 같은 비율로 섞는다. 결과 꼭짓점 수(0, 3, 4)다.
+uint32 ClipTriangleToNear(const ColoredPoint (&input)[SimpleTriangleVertices],
+                          ColoredPoint (&output)[SimpleClippedPolygonMax]) noexcept {
     uint32 count = 0;
     for (uint32 index = 0; index < SimpleTriangleVertices; ++index) {
-        const ClipPoint& current = input[index];
-        const ClipPoint& next = input[(index + 1) % SimpleTriangleVertices];
-        const bool currentInside = current.w >= SimpleElementMinClipW;
-        const bool nextInside = next.w >= SimpleElementMinClipW;
+        const ColoredPoint& current = input[index];
+        const ColoredPoint& next = input[(index + 1) % SimpleTriangleVertices];
+        const bool currentInside = current.point.w >= SimpleElementMinClipW;
+        const bool nextInside = next.point.w >= SimpleElementMinClipW;
         if (currentInside) {
             output[count++] = current;
         }
 
         if (currentInside != nextInside) {
-            output[count++] =
-                Lerp(current, next, (SimpleElementMinClipW - current.w) / (next.w - current.w));
+            const double t =
+                (SimpleElementMinClipW - current.point.w) / (next.point.w - current.point.w);
+            output[count++] = ColoredPoint{Lerp(current.point, next.point, t),
+                                           LerpColor(current.color, next.color, t)};
         }
     }
 
@@ -171,6 +197,7 @@ void SimpleElementViewVertices::Clear() noexcept {
         for (SimpleElementBatch& batch : collection) {
             batch.lines.Clear();
             batch.triangles.Clear();
+            batch.occluders.Clear();
             batch.sprites.Clear();
             batch.spriteRuns.Clear();
         }
@@ -204,6 +231,16 @@ uint32 SimpleElementViewVertices::VertexCount() const noexcept {
 }
 
 bool IsValidSimpleElementSet(const RenderSimpleElementSet& set) noexcept {
+    // 그룹 가림은 합성 Foreground에만 있다(39.5f절 — 일반 경로와 World는 깊이 시험이 한다).
+    if (set.occludesGroup && (set.group != RenderDepthGroup::Foreground ||
+                              set.collection == RenderSimpleElementCollection::Normal)) {
+        return false;
+    }
+
+    if (set.hitProxyOnTop && set.group != RenderDepthGroup::Foreground) {
+        return false;
+    }
+
     for (const RenderSimpleLine& line : set.lines) {
         if (!IsFiniteVector(line.start) || !IsFiniteVector(line.end) ||
             !math::IsFinite(line.thickness) || line.thickness < 0.0f ||
@@ -267,7 +304,9 @@ void BuildVertices(const RenderView& view, Span<const RenderSimpleElementSet> se
             continue;
         }
 
-        SimpleElementBatch& batch = out.At(set.collection, set.group);
+        SimpleElementBatch& batch = hitProxy && set.hitProxyOnTop
+                                        ? out.HitProxyTop(set.collection)
+                                        : out.At(set.collection, set.group);
         for (const RenderSimpleLine& line : set.lines) {
             uint32 color = 0;
             if (!SimpleElementColor(hitProxy, line.color, line.hitProxy, stats, color)) {
@@ -349,17 +388,43 @@ void BuildVertices(const RenderView& view, Span<const RenderSimpleElementSet> se
         }
 
         // 삼각형(39.5d절 RS13d1): 근평면으로 자른 다각형을 부채꼴 삼각형으로 붙인다(전부 뒤면
-        // 없음).
+        // 없음). 그룹을 가리는 집합은 그 정점 구간을 남긴다(39.5f절 — hit proxy 그림은 자기 깊이를
+        // 쓴다). 구간을 적을 자리가 없으면 삼각형도 그리지 않는다(가림 없이 그리면 틀린 그림이다).
+        const bool occludes = set.occludesGroup && !hitProxy && !set.triangles.IsEmpty();
+        const bool trianglesDrawable =
+            !occludes || batch.occluders.TryEnsureCapacity(batch.occluders.Size() + 1);
+        const uint32 firstTriangleVertex = static_cast<uint32>(batch.triangles.Size());
+        if (!trianglesDrawable) {
+            dropped += static_cast<uint32>(set.triangles.Size());
+        }
+
         for (const RenderSimpleTriangle& triangle : set.triangles) {
-            uint32 color = 0;
-            if (!SimpleElementColor(hitProxy, triangle.color, triangle.hitProxy, stats, color)) {
+            if (!trianglesDrawable) {
+                break;
+            }
+
+            uint32 colors[SimpleTriangleVertices] = {};
+            bool drawn = true;
+            for (uint32 corner = 0; corner < SimpleTriangleVertices; ++corner) {
+                // hit proxy id는 요소마다 하나라 한 번만 판정한다(범위 밖을 세 번 세지 않게).
+                if (hitProxy && corner > 0) {
+                    colors[corner] = colors[0];
+                    continue;
+                }
+
+                drawn = drawn && SimpleElementColor(hitProxy, triangle.colors[corner],
+                                                    triangle.hitProxy, stats, colors[corner]);
+            }
+
+            if (!drawn) {
                 continue;
             }
 
-            const ClipPoint corners[SimpleTriangleVertices] = {Project(projector, triangle.a),
-                                                               Project(projector, triangle.b),
-                                                               Project(projector, triangle.c)};
-            ClipPoint polygon[SimpleClippedPolygonMax];
+            const ColoredPoint corners[SimpleTriangleVertices] = {
+                {Project(projector, triangle.a), colors[0]},
+                {Project(projector, triangle.b), colors[1]},
+                {Project(projector, triangle.c), colors[2]}};
+            ColoredPoint polygon[SimpleClippedPolygonMax];
             const uint32 count = ClipTriangleToNear(corners, polygon);
             if (count < SimpleTriangleVertices) {
                 continue;
@@ -373,12 +438,21 @@ void BuildVertices(const RenderView& view, Span<const RenderSimpleElementSet> se
             }
 
             for (uint32 fan = 1; fan + 1 < count; ++fan) {
-                (void)batch.triangles.TryPushBack(VertexOf(polygon[0], color));
-                (void)batch.triangles.TryPushBack(VertexOf(polygon[fan], color));
-                (void)batch.triangles.TryPushBack(VertexOf(polygon[fan + 1], color));
+                const uint32 order[SimpleTriangleVertices] = {0, fan, fan + 1};
+                for (const uint32 corner : order) {
+                    (void)batch.triangles.TryPushBack(
+                        VertexOf(polygon[corner].point, polygon[corner].color));
+                }
             }
 
             total += vertices;
+        }
+
+        const uint32 occluderVertices =
+            static_cast<uint32>(batch.triangles.Size()) - firstTriangleVertex;
+        if (occludes && occluderVertices != 0) {
+            (void)batch.occluders.TryPushBack(
+                SimpleElementRange{firstTriangleVertex, occluderVertices});
         }
 
         // sprite(39.5c2절 RS13c2 — UE BatchedElements): 카메라를 보는 world 사각형(위치 ± 카메라

@@ -25,7 +25,7 @@
 - 개정 166(2026-12-23): TN7b1을 구현했다(8.9.3절). 편집 모드에 Sculpt 탭의 도구 다섯(Sculpt, Erase, Smooth, Flatten, Noise)을 잇고, 누름과 멈춘 채 적용, 고칠 수 없는 layer의 알림, 붓 표시, 붓 값을 바꾸는 키와 끌기를 더했다. 새 지형을 만들면 Sculpt 도구가 된다(7.9.6절). 움직이지 않고 놓은 자리에는 다시 적용하지 않는다. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
 - 개정 167(2026-12-23): TN7b2를 구현했다(8.9.3절). 패널에 Manage와 Sculpt 탭, 도구 단추 다섯, 감쇠 모양 단추, 도구마다 보이는 줄을 더했다. 붓 크기 칸의 범위는 프로젝트 설정에서 온다. 선택 영역의 줄은 영역이 있을 때만 보인다. Flatten 목표 높이의 eyedropper와 미리보기 평면은 TN7b3으로 나눴다. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
 - 개정 168(2026-12-23): TN7b1 리뷰를 반영했다(5.7절, 8.9.3절). 값 사각형만 되돌린 undo와 redo도 바로 병합한다. 전에는 경계나 mip 차이가 함께 바뀐 편집만 다시 병합되어, 작은 편집을 되돌리면 화면과 충돌이 앞 높이로 남을 수 있었다. 누르는 동안 layer를 고칠 수 없게 되면 적용한 것은 남기고 남은 자리는 버린다. 지형 밖을 누르면 까닭을 알리지 않는다. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
-- 개정 169(2026-12-23): TN7b3을 구현했다(8.9.3절). Flatten Target 칸의 스포이드 단추로 viewport에서 지형 높이를 고르고, 목표 높이를 격자로 보인다. Flatten Target과 Terrace Interval의 끌기 범위는 대상 지형의 높이 범위를 따른다. 이를 위해 Inspector의 필드 줄이 값 칸만 바꾸는 것을 받고(RocksStrata 29장 개정 56), 같은 bool의 체크 상자를 보이는 필드가 따로 있으면 `NoInlineToggle`을 쓸 수 있다(EditorMetadata 개정 26). 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 169(2026-12-23): TN7b3을 구현했다(8.9.3절). Flatten Target 칸의 스포이드 단추로 viewport에서 지형 높이를 고르고, 목표 높이를 격자로 보인다. Flatten Target과 Terrace Interval의 끌기 범위는 대상 지형의 높이 범위를 따른다. 이를 위해 Inspector의 필드 줄이 값 칸만 바꾸는 것을 받고(RocksStrata 29장 개정 56), 같은 bool의 체크 상자를 보이는 필드가 따로 있으면 `NoInlineToggle`을 쓸 수 있다(EditorMetadata 개정 27). 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
 - 개정 170(2026-12-23): TN7b2와 TN7b3 리뷰를 반영했다(8.9.3절). 목표 높이를 고르는 동안 선택이 다른 지형으로 가면 고르기가 끝난다. 전에는 앞 지형의 높이가 새 지형의 목표가 될 수 있었다. 취소는 칸에 바로 보여, 그 칸을 이어서 끌어도 취소한 높이가 남지 않는다. 숫자 칸을 누르기만 하고 떠나도 반올림된 값으로 바뀌지 않는다(UiToolkit 24장). TN7c의 스펙을 적었다(8.9.4절, 11.2절). 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
 - 개정 171(2026-12-23): TN7c를 구현했다(7.8.2절, 8.9.4절). 붓 네 종류를 도구마다 기억하고, Alpha와 Pattern은 텍스처의 channel 하나를 읽어 쓴다. 화면의 붓 그림과 칠해지는 모양은 같은 자리 식을 쓴다. 텍스처를 읽지 못하면 까닭을 알리고 칠하지 않는다. 기본 붓 텍스처는 고정된 에셋 id로 가리킨다. 붓 종류 단추와 붓마다 보이는 설정 줄, 붓 회전 명령을 더했다. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
 - 개정 172(2026-12-23): TN7c 리뷰를 반영했다(8.9.4절). 쓰던 머티리얼이나 붓 텍스처를 지워도 나머지 도구 설정은 저장된다. 전에는 지운 에셋 하나 때문에 설정 전체를 잃었다. 붓 텍스처가 바뀌면 포인터가 멈춰 있어도 보이는 그림이 바뀐다. 한 줄뿐인 텍스처는 붓으로 쓰지 않는다. 붓 회전 명령은 따라 도는 Alpha에서 듣지 않는다. TN7d의 스펙을 적고(8.9.5절, 11.2절) 침식 두 도구와 경사로의 계산을 구현했다(TN7d1, TN7d2). 침식은 칠 layer의 단단함을 병합한 weight에서 읽는다. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
@@ -276,7 +276,7 @@
   - 렌더가 없는 World가 바뀐 component를 끝없이 적던 것, 먼 component의 구역까지 모두 보던 것, 지형의 자리를 얻지 못한 Tick에 grass를 지우던 것을 고쳤다.
   - 시험: `TerrainGrassInputTests.cpp`(붙들어 둔 작업 스레드, 움직이는 상자와 지형, 이동성, 렌더 다시 붙이기, 에디터 프레임, Halton variety 둘, Level 내림, 에셋 읽기).
   - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
-- 개정 232(2026-12-25): TN11f 구현(UnrealExchange 23장, 개정 81).
+- 개정 232(2026-12-25): TN11f 구현(UnrealExchange 23장, 개정 83).
   - UE `ULandscapeGrassType`을 교환 묶음으로 내보내고 `TerrainGrassType`으로 들인다. 지형 머티리얼의 grass 노드가 가리키는 종류와 그 메시까지 의존을 따라 함께 온다.
   - 밀도와 두 거리는 UE 엔진 설정에 따라 플랫폼별 값이나 품질 수준별 값에서 읽는다. 어느 쪽인지는 내보낼 때 적는다.
   - 없는 메시는 그 variety의 참조만 비운다. 지형 머티리얼 전체가 실패하지 않는다.
@@ -288,7 +288,7 @@
   - 이름마다의 grass 종류를 `TerrainComponent::grassTypes`에 저장한다. grass 종류와 메시가 레벨의 의존을 따라 쿠킹된다(`TerrainGrassTypeCookProcessor`). 전용 서버에는 메시가 들지 않는다.
   - 쿠킹은 grass map을 압축해 component 데이터에 싣는다(`TerrainCookedComponentData` 판 2). 키가 낡았으면 Error로 멈추고 레벨을 다시 저장하라고 알린다.
   - 한 노드에 같은 grass 이름이 둘이면 머티리얼 쿠킹이 Warning을 낸다.
-  - TN11f 리뷰 반영(UnrealExchange 개정 82): 0과 음수 배율을 받는다.
+  - TN11f 리뷰 반영(UnrealExchange 개정 84): 0과 음수 배율을 받는다.
   - 시험: `TerrainGrassMaterialTests.cpp`, `TerrainGrassCookTests.cpp`, `TerrainTools_LevelCookFollowsGrass`, `NuggetReflected_*` 셋, `TerrainOutputs_RepeatedGrassNames`.
   - 문법 검사만 했다. 빌드와 시험 실행은 다음 묶음이다.
 - 개정 234(2026-12-25): TN11e1 리뷰 반영과 TN11d1 설계(6.8.2절, TND32).
@@ -467,7 +467,7 @@
 - 개정 270(2026-12-26): TN15f3 — Polyte 메시의 조합 머티리얼(16.5절, 미빌드).
   - 레시피 마커를 `TerrainCombinationKind`(Heightmap, HeightmapHoles, Polyte)로 정하고 `TerrainPolyteCombination`이 component의 Polyte 조합을 고른다. Polyte를 켠 proxy의 레벨 태그가 그것도 낸다.
   - 노드 없는 정적 스위치 `TerrainWeightmapUvScaleBias`를 켠 instance만 weightmap 좌표에 scale과 bias를 넣는다. 쿠킹의 번역 키가 이 스위치를 버리지 않는다.
-  - Polyte를 끈 프로필의 쿠킹은 `Polyte` 정점 입력을 뺀다. 렌더러는 `Polyte` 셰이더만 있는 머티리얼을 받고, `RenderInstancePolyteOnly` 행이 그것으로 그린다(Polyte 개정 28, Renderer 개정 756).
+  - Polyte를 끈 프로필의 쿠킹은 `Polyte` 정점 입력을 뺀다. 렌더러는 `Polyte` 셰이더만 있는 머티리얼을 받고, `RenderInstancePolyteOnly` 행이 그것으로 그린다(Polyte 개정 29, Renderer 개정 756).
   - 조합은 원본이 선언한 입자 정점 입력도 뺀다. 두 정점 입력의 weight를 GPU에서 견주는 시험은 장면이 있는 TN15f6으로 옮겼다.
 - 개정 271(2026-12-26): TN15f4 — 두 경로의 전환(16.6절, 미빌드).
   - `TerrainPolyteChoice`가 프레임에 한 번 묶음마다 메시로 그릴 수 있는지 정한다. view는 보이는 행을 구한 직후 두 목록을 거르고, 그림자 view는 caster를 모을 때 거른다. 설계의 `TerrainDrawFrame::IsDrawnByPolyte`는 두지 않았다. 뒤의 pass가 모두 그 두 목록을 읽기 때문이다.

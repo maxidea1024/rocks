@@ -4,22 +4,56 @@
 
 #include "MeshEditorWindow.h"
 
+#include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/EditorViewportInteraction.h>
 #include <EditorViewport/PreviewSceneSettings.h>
+#include <EditorViewport/EditorViewportView.h>
 #include <EditorViewport/PreviewSceneTab.h>
 #include <Inspector/InspectorView.h>
 
+#include "Clothing/ClothMotionSelfCheck.h"
 #include "Clothing/ClothingSelfCheck.h"
 #include "Clothing/ClothingTab.h"
+#include "Clothing/Paint/ClothPaintSelfCheck.h"
+#include "Clothing/Paint/ClothPaintViewportTool.h"
+#include "Collision/CollisionSelfCheck.h"
+#include "Collision/ConvexDecompositionTab.h"
+#include "Collision/MeshCollisionTools.h"
 #include "EditorMeshLog.h"
 #include "MeshDetailsLayout.h"
 #include "MeshLodImport.h"
 #include "SkeletalContentImport.h"
 #include "Preview/MeshPreview.h"
+#include "Preview/MeshSectionBounds.h"
+#include "Preview/MeshSectionMenu.h"
+#include "Preview/MeshSectionSelfCheck.h"
+#include "Sockets/MeshSocketEditing.h"
+#include "Curves/CurveInfoSelfCheck.h"
+#include "Curves/CurveInfoState.h"
+#include "Curves/MeshCurveTools.h"
+#include "FindReplace/NameFindSelfCheck.h"
+#include "FindReplace/NameFindTab.h"
+#include "Morphs/MeshMorphTools.h"
+#include "Morphs/MorphTargetSelfCheck.h"
+#include "Skeleton/MeshSkeletonTools.h"
+#include "Skeleton/PreviewSkeletonReader.h"
+#include "Skeleton/SkeletalMeshViewCommands.h"
+#include "Skeleton/SkeletalMeshViewTool.h"
+#include "Skeleton/SkeletonSelfCheck.h"
+#include "Sockets/MeshSocketTools.h"
+#include "Sockets/SocketManagerTab.h"
+#include "Sockets/SocketSelfCheck.h"
+#include "Viewport/PreviewMeshReader.h"
+#include "Viewport/StaticMeshViewCommands.h"
+#include "Viewport/StaticMeshViewSelfCheck.h"
+#include "Viewport/StaticMeshUvRemoval.h"
+#include "Viewport/StaticMeshViewTool.h"
 
 #include <AssetDatabase/AssetSourceRoots.h>
 #include <Core/Delegate.h>
@@ -31,6 +65,7 @@
 #include <EditorBackend/AssetEditing/RecordedEdit.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <Core/Text/NamePool.h>
 #include <Localization/Loc.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
@@ -41,13 +76,14 @@
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/File.h>
+#include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/FontStyle.h>
 #include <UiFramework/Controls/ComboButton.h>
-#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::editor {
@@ -58,6 +94,8 @@ namespace {
 // 몫이다. 스킨 메시도 같은 몫이다(UE v5는 0.2 — 기본 창 폭에서는 슬롯·LOD 줄이 잘린다, MXD4).
 constexpr float StaticMeshEditorDetailsShare = 0.25f / (0.7f + 0.25f);
 constexpr float SkeletalMeshEditorDetailsShare = StaticMeshEditorDetailsShare;
+// 스킨 메시의 오른쪽 기둥에서 위 묶음의 몫이다.
+constexpr float SkeletalMeshEditorTreeShare = 0.5f;
 // 펼친 빌드 묶음의 self-test 캡처다.
 constexpr StringView BuildSettingsCaptureName = "StaticMeshBuildSettings.ppm";
 // 펼친 LOD Import 콤보와 LOD를 임포트한 뒤의 self-test 캡처다.
@@ -90,6 +128,20 @@ constexpr TextLiteral SkeletalMeshEditorAssetDetailsText =
     Loc("SkeletalMeshEditor.Tab.AssetDetails", "Asset Details");
 constexpr TextLiteral SkeletalMeshEditorClothingText =
     Loc("SkeletalMeshEditor.Tab.Clothing", "Clothing");
+constexpr TextLiteral SkeletalMeshEditorDetailsText =
+    Loc("SkeletalMeshEditor.Tab.Details", "Details");
+constexpr TextLiteral SkeletalMeshEditorMorphTargetsText =
+    Loc("SkeletalMeshEditor.Tab.MorphTargets", "Morph Target Previewer");
+constexpr TextLiteral SkeletalMeshEditorAnimCurvesText =
+    Loc("SkeletalMeshEditor.Tab.AnimCurves", "Anim Curves");
+constexpr TextLiteral SkeletalMeshEditorFindReplaceText =
+    Loc("SkeletalMeshEditor.Tab.FindReplace", "Find/Replace");
+constexpr TextLiteral SkeletalMeshEditorSkeletonTreeText =
+    Loc("SkeletalMeshEditor.Tab.SkeletonTree", "Skeleton Tree");
+constexpr TextLiteral StaticMeshEditorConvexDecompositionText =
+    Loc("StaticMeshEditor.Tab.ConvexDecomposition", "Convex Decomposition");
+constexpr TextLiteral StaticMeshEditorSocketManagerText =
+    Loc("StaticMeshEditor.Tab.SocketManager", "Socket Manager");
 
 // 종류별 탭 id·글·배치다.
 struct MeshEditorTabs {
@@ -207,6 +259,45 @@ bool WriteSelfCheckFile(StringView path, StringView text) noexcept {
     return static_cast<bool>(file.Close()) && written;
 }
 
+// tab의 내용을 처음 열 때 만드는 탭 생성기다. 생성기가 tab을 함께 쥔다.
+template <class Tab>
+Result<ui::DockTabSpawner>
+MakeLazyTabSpawner(Allocator& allocator, const SharedPtr<ui::TextShaper>& shaper, TextLiteral title,
+                   const SharedPtr<Tab>& tab) noexcept {
+    return ui::DockTabSpawner::TryCreateLambda(
+        allocator, [tab, shaper, title](Allocator& views) noexcept -> Result<ui::DockTabViews> {
+            auto header = ui::MakeDockTabLabel(views, shaper, Text(title));
+            auto content = tab->Content();
+            if (!header || !content) {
+                return Result<ui::DockTabViews>::Failure(!header ? header.Error()
+                                                                 : content.Error());
+            }
+
+            return Result<ui::DockTabViews>::Success(
+                {.header = SharedPtr<ui::Element>(header.Value()), .content = content.Value()});
+        });
+}
+
+// 내용을 처음 열 때 만드는 탭을 아이콘과 함께 등록한다.
+template <class Tab>
+Result<void> RegisterLazyTab(Allocator& allocator, ui::DockManager& area,
+                             const SharedPtr<ui::TextShaper>& shaper, StringView id,
+                             TextLiteral title, ui::VectorImageKey icon,
+                             const SharedPtr<Tab>& tab) noexcept {
+    auto spawner = MakeLazyTabSpawner(allocator, shaper, title, tab);
+    if (!spawner) {
+        return Result<void>::Failure(spawner.Error());
+    }
+
+    if (auto registered = area.RegisterSpawner(id, Text(title), {}, ui::DockRole::Panel, true, true,
+                                               Move(spawner.Value()));
+        !registered) {
+        return registered;
+    }
+
+    return area.SetTabIcon(id, icon);
+}
+
 } // namespace
 
 MeshEditorWindow::MeshEditorWindow(Allocator& allocator) noexcept
@@ -295,6 +386,22 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
         built = StartContentImport(args);
     }
 
+    if (built && args.kind == MeshEditorKind::Skeletal) {
+        built = StartSectionMenu(args);
+    }
+
+    if (built && args.kind == MeshEditorKind::Skeletal) {
+        built = StartClothPaint(args);
+    }
+
+    if (built && args.kind == MeshEditorKind::Skeletal) {
+        built = StartSkeletalView(args);
+    }
+
+    if (built && args.kind == MeshEditorKind::Static) {
+        built = StartStaticView(args);
+    }
+
     if (!built) {
         Release();
         return built;
@@ -332,6 +439,21 @@ Result<void> MeshEditorWindow::BuildViewport(const MeshEditorWindowArgs& args) n
     if (auto built = preview.Value()->Build(*args.editor, args.kind, previewState_, args.viewports);
         !built) {
         return built;
+    }
+
+    if (args.kind == MeshEditorKind::Skeletal) {
+        auto bounds = UniquePtr<MeshSectionBounds>::TryMake(allocator_, allocator_);
+        if (!bounds) {
+            return Result<void>::Failure(bounds.Error());
+        }
+
+        sectionBounds_ = Move(bounds.Value());
+        const AssetDetailsArgs& details = args.editor->details;
+        sectionBounds_->Start(*details.document, *details.commands, details.object);
+        preview.Value()->SetSectionBounds(MeshPreview::SectionBounds::CreateLambda(
+            [bounds = sectionBounds_.Get()](MeshSectionRef section) noexcept {
+                return bounds->Find(section);
+            }));
     }
 
     preview_ = Move(preview.Value());
@@ -375,6 +497,31 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
 
     if (ready && args.kind == MeshEditorKind::Skeletal) {
         ready = RegisterClothing(args, area);
+        if (ready) {
+            ready = RegisterCurves(args, area);
+        }
+
+        if (ready) {
+            ready = RegisterSkeleton(args, area);
+        }
+
+        if (ready) {
+            ready = RegisterMorphTargets(args, area);
+        }
+
+        if (ready && args.editor->details.assets != nullptr) {
+            ready = RegisterNameFind(args, area);
+        }
+    }
+
+    const bool collides = args.kind == MeshEditorKind::Static && args.collisionWorker != nullptr &&
+                          args.editor->details.assets != nullptr;
+    if (ready && collides) {
+        ready = RegisterCollision(args, area);
+    }
+
+    if (ready && args.kind == MeshEditorKind::Static) {
+        ready = RegisterSockets(args, area);
     }
 
     if (ready && args.viewports != nullptr) {
@@ -394,6 +541,36 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
         ready = area.SetHideTabWell(tabs.viewport, true);
     }
 
+    // Skeleton Tree는 오른쪽 기둥의 위 묶음이다(17.4절 1).
+    if (ready && skeleton_) {
+        ready = area.Dock(SkeletalMeshEditorSkeletonTreeTab, tabs.details, ui::DockSide::Top,
+                          SkeletalMeshEditorTreeShare);
+    }
+
+    // Morph Target Previewer는 Skeleton Tree의 뒤쪽 탭이다(17.10절 1).
+    if (ready && morphs_) {
+        ready = area.Dock(SkeletalMeshEditorMorphTargetsTab, SkeletalMeshEditorSkeletonTreeTab,
+                          ui::DockSide::Center);
+    }
+
+    // Anim Curves는 그 뒤의 탭이다(17.11절 MX9g2 1).
+    if (ready && curves_) {
+        ready = area.Dock(SkeletalMeshEditorAnimCurvesTab, SkeletalMeshEditorSkeletonTreeTab,
+                          ui::DockSide::Center);
+    }
+
+    if (ready && skeleton_) {
+        ready = area.ActivateTab(SkeletalMeshEditorSkeletonTreeTab);
+    }
+
+    // 고른 본과 소켓의 값은 에셋 세부의 뒤쪽 탭이다(17.8절 1).
+    if (ready && skeleton_) {
+        ready = area.Dock(SkeletalMeshEditorDetailsTab, tabs.details, ui::DockSide::Center);
+        if (ready) {
+            ready = area.ActivateTab(tabs.details);
+        }
+    }
+
     // 미리보기 설정은 세부와 같은 묶음이다. 스킨 메시는 그 뒤쪽 탭으로 열려 있고, 정적 메시는 닫혀
     // 있다(13.7절 1).
     if (ready && previewScene_ && args.kind == MeshEditorKind::Skeletal) {
@@ -405,10 +582,28 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
         ready = area.SetClosedPlace(tabs.previewScene, tabs.details, ui::DockSide::Center);
     }
 
-    // Clothing 탭도 세부와 같은 묶음에 열린다. 자리가 없으면 칠할 Viewport를 덮는다(12.5절).
-    if (ready && args.kind == MeshEditorKind::Skeletal) {
-        ready =
-            area.SetClosedPlace(SkeletalMeshEditorClothingTab, tabs.details, ui::DockSide::Center);
+    // Clothing 탭은 자리를 두지 않아 새 창에 열린다(12.5절 1 — UE와 같다).
+
+    // Find/Replace 탭은 viewport 아래에 열린다(17.12절 MX9h2 1).
+    if (ready && nameFind_) {
+        constexpr float FindReplaceShare = 0.4f;
+        ready = area.SetClosedPlace(SkeletalMeshEditorFindReplaceTab, tabs.viewport,
+                                    ui::DockSide::Bottom, FindReplaceShare);
+    }
+
+    // Socket Manager는 세부의 뒤쪽 탭으로 열려 있다(16.5절 2).
+    if (ready && sockets_) {
+        ready = area.Dock(StaticMeshEditorSocketManagerTab, tabs.details, ui::DockSide::Center);
+        if (ready) {
+            ready = area.ActivateTab(tabs.details);
+        }
+    }
+
+    // Convex Decomposition 탭은 세부 아래에 열린다(16.4절 12 — UE도 세부 밑의 따로 된 묶음이다).
+    if (ready && collision_) {
+        constexpr float DecompositionShare = 0.3f;
+        ready = area.SetClosedPlace(StaticMeshEditorConvexDecompositionTab, tabs.details,
+                                    ui::DockSide::Bottom, DecompositionShare);
     }
 
     if (!ready) {
@@ -416,6 +611,22 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
     }
 
     docks_ = Move(docks.Value());
+    if (collision_) {
+        collision_->SetDocks(docks_);
+    }
+
+    if (sockets_) {
+        sockets_->SetDocks(docks_);
+    }
+
+    if (skeleton_) {
+        skeleton_->SetDocks(docks_);
+    }
+
+    if (morphs_) {
+        morphs_->SetDocks(docks_);
+    }
+
     if (previewScene_ && preview_ && preview_->Viewport()) {
         ConnectPreviewSceneTab(*preview_->Viewport(), docks_, tabs.previewScene);
     }
@@ -435,7 +646,7 @@ Result<void> MeshEditorWindow::RegisterClothing(const MeshEditorWindowArgs& args
                                             .extensions = args.extensions,
                                             .window = editor.window,
                                             .commands = args.commands,
-                                            .paint = args.clothPaint,
+                                            .paint = args.settingsServices,
                                             .settings = editor.preview.settings});
         !started) {
         return started;
@@ -471,6 +682,314 @@ Result<void> MeshEditorWindow::RegisterClothing(const MeshEditorWindowArgs& args
     return area.SetTabIcon(SkeletalMeshEditorClothingTab, panel_icons::Clothing);
 }
 
+Result<void> MeshEditorWindow::RegisterCurves(const MeshEditorWindowArgs& args,
+                                              ui::DockManager& area) noexcept {
+    auto made = UniquePtr<MeshCurveTools>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    const AssetEditorArgs& editor = *args.editor;
+    EditorAssetSession* const assets = editor.details.assets;
+    // RegisterNameFind와 같은 조건이다.
+    Delegate<void(Name)> findUses;
+    if (assets != nullptr) {
+        findUses = Delegate<void(Name)>::CreateRaw(this, &MeshEditorWindow::FindCurveUses);
+    }
+
+    if (auto started =
+            made.Value()->Start({.document = editor.details.document,
+                                 .owner = editor.details.object,
+                                 .shaper = editor.details.shaper,
+                                 .packages = assets != nullptr ? &assets->Packages() : nullptr,
+                                 .commands = args.commands,
+                                 .window = editor.window,
+                                 .findUses = Move(findUses)});
+        !started) {
+        return started;
+    }
+
+    curves_ = Move(made.Value());
+    return RegisterLazyTab(allocator_, area, editor.details.shaper, SkeletalMeshEditorAnimCurvesTab,
+                           SkeletalMeshEditorAnimCurvesText, panel_icons::AnimCurves,
+                           curves_->Tab());
+}
+
+Result<void> MeshEditorWindow::RegisterNameFind(const MeshEditorWindowArgs& args,
+                                                ui::DockManager& area) noexcept {
+    auto made = SharedPtr<NameFindTab>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    const AssetDetailsArgs& details = args.editor->details;
+    auto started = made.Value()->Start(
+        {.packages = &details.assets->Packages(),
+         .ui = {.shaper = details.shaper,
+                .platform = {.readClipboardText = &platform::ReadClipboardText,
+                             .writeClipboardText = &platform::WriteClipboardText},
+                .fontSize = ui::NormalFontSize,
+                .assets = {.assets = details.assets,
+                           .browsing = details.browsing,
+                           .kinds = details.kinds}},
+         .history = &details.document->History(),
+         .parameters = args.materialParameters,
+         .window = args.editor->window});
+    if (!started) {
+        return started;
+    }
+
+    nameFind_ = Move(made.Value());
+    return RegisterLazyTab(allocator_, area, details.shaper, SkeletalMeshEditorFindReplaceTab,
+                           SkeletalMeshEditorFindReplaceText, panel_icons::FindResults, nameFind_);
+}
+
+Result<void> MeshEditorWindow::RegisterSkeleton(const MeshEditorWindowArgs& args,
+                                                ui::DockManager& area) noexcept {
+    auto made = UniquePtr<MeshSkeletonTools>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    const AssetEditorArgs& editor = *args.editor;
+    EditorAssetSession* const assets = editor.details.assets;
+    if (auto started =
+            made.Value()->Start({.document = editor.details.document,
+                                 .mesh = editor.details.object,
+                                 .shaper = editor.details.shaper,
+                                 .config = editor.preview.settings,
+                                 .services = args.settingsServices,
+                                 .packages = assets != nullptr ? &assets->Packages() : nullptr,
+                                 .commands = args.commands,
+                                 .window = editor.window,
+                                 .curves = curves_->State(),
+                                 .curveEdits = curves_->Edits()});
+        !started) {
+        return started;
+    }
+
+    skeleton_ = Move(made.Value());
+    preview_->SetSkinnedLodShown(MeshPreview::SkinnedLodShown::CreateLambda(
+        [this](const SkinnedMeshShared& mesh, uint32 lod) noexcept {
+            skeleton_->ShowLod(mesh, lod);
+            if (morphs_) {
+                morphs_->ShowMesh(mesh);
+            }
+        }));
+    if (auto registered = RegisterLazyTab(
+            allocator_, area, editor.details.shaper, SkeletalMeshEditorSkeletonTreeTab,
+            SkeletalMeshEditorSkeletonTreeText, panel_icons::SkeletonTree, skeleton_->Tab());
+        !registered) {
+        return registered;
+    }
+
+    return RegisterLazyTab(allocator_, area, editor.details.shaper, SkeletalMeshEditorDetailsTab,
+                           SkeletalMeshEditorDetailsText, panel_icons::Details,
+                           skeleton_->DetailsTab());
+}
+
+Result<void> MeshEditorWindow::RegisterMorphTargets(const MeshEditorWindowArgs& args,
+                                                    ui::DockManager& area) noexcept {
+    auto made = UniquePtr<MeshMorphTools>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    const AssetEditorArgs& editor = *args.editor;
+    if (auto started =
+            made.Value()->Start({.document = editor.details.document,
+                                 .mesh = editor.details.object,
+                                 .assets = editor.details.assets,
+                                 .commands = args.commands,
+                                 .editCommands = editor.details.commands,
+                                 .readers = args.readers,
+                                 .window = editor.window,
+                                 .shaper = editor.details.shaper,
+                                 .requestRedraw = Delegate<void()>::CreateLambda([this]() noexcept {
+                                     // Realtime이 꺼져도 새 가중치를 그린다.
+                                     preview_->Viewport()->View().RequestRedraw();
+                                 })});
+        !started) {
+        return started;
+    }
+
+    morphs_ = Move(made.Value());
+    preview_->SetMorphWeights(
+        MeshPreview::MorphWeights::CreateRaw(morphs_.Get(), &MeshMorphTools::Write));
+    return RegisterLazyTab(allocator_, area, editor.details.shaper,
+                           SkeletalMeshEditorMorphTargetsTab, SkeletalMeshEditorMorphTargetsText,
+                           panel_icons::MorphTargets, morphs_->Tab());
+}
+
+Result<void> MeshEditorWindow::StartSectionMenu(const MeshEditorWindowArgs& args) noexcept {
+    auto made = UniquePtr<MeshSectionMenu>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    const AssetEditorArgs& editor = *args.editor;
+    if (auto started = made.Value()->Start({.document = editor.details.document,
+                                            .commands = editor.details.commands,
+                                            .mesh = editor.details.object,
+                                            .window = editor.window,
+                                            .layout = layout_.Get(),
+                                            .state = &previewState_,
+                                            .viewport = preview_->Viewport().Get(),
+                                            .settings = editor.preview.settings});
+        !started) {
+        return started;
+    }
+
+    sectionMenu_ = Move(made.Value());
+    preview_->SetSectionMenu(MeshPreview::SectionMenu::CreateLambda(
+        [menu = sectionMenu_.Get()](MeshSectionRef section,
+                                    const EditorViewportClick& click) noexcept {
+            menu->Open(section, click);
+        }));
+    return Result<void>::Success();
+}
+
+Result<void> MeshEditorWindow::StartClothPaint(const MeshEditorWindowArgs& args) noexcept {
+    auto made = UniquePtr<ClothPaintViewportTool>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    paintTool_ = Move(made.Value());
+    preview_->SetHiddenSections(MeshPreview::HiddenSections::CreateLambda(
+        [tool = paintTool_.Get()](uint32 lod, Array<uint32>& out) noexcept {
+            return tool->AppendHiddenSections(lod, out);
+        }));
+    preview_->SetClothStopped(MeshPreview::ClothStopped::CreateLambda(
+        [tool = paintTool_.Get()]() noexcept { return tool->StopsCloth(); }));
+    return paintTool_->Start({.clothing = clothing_.Get(),
+                              .viewport = preview_->Viewport().Get(),
+                              .settings = args.editor->preview.settings,
+                              .isActive = Delegate<bool()>::CreateLambda(
+                                  [this]() noexcept { return IsClothPaintActive(); }),
+                              .commandSet = args.commandSet,
+                              .bindings = args.editor->bindings});
+}
+
+Result<void> MeshEditorWindow::StartSkeletalView(const MeshEditorWindowArgs& args) noexcept {
+    const AssetEditorArgs& editor = *args.editor;
+    NamePool* const names = editor.details.document->History().Registry().Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto made = UniquePtr<SkeletalMeshViewTool>::TryMake(allocator_, allocator_);
+    auto source = UniquePtr<PreviewSkeletonReader>::TryMake(allocator_, *preview_, *names);
+    if (!made || !source) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    EditorAssetSession* const assets = editor.details.assets;
+    if (auto started =
+            made.Value()->Start({.document = editor.details.document,
+                                 .commands = editor.details.commands,
+                                 .mesh = editor.details.object,
+                                 .packages = assets != nullptr ? &assets->Packages() : nullptr,
+                                 .viewport = preview_->Viewport().Get(),
+                                 .shaper = editor.details.shaper,
+                                 .state = skeleton_->State(),
+                                 .editing = skeleton_->Editing(),
+                                 .options = skeleton_->Options(),
+                                 .source = UniquePtr<SkeletonPoseSource>(Move(source.Value())),
+                                 .preview = &previewState_,
+                                 .paint = paintTool_.Get(),
+                                 .socketCommands = skeleton_->Commands()});
+        !started) {
+        return started;
+    }
+
+    skeletalViewTool_ = Move(made.Value());
+    SkeletalMeshViewTool* const tool = skeletalViewTool_.Get();
+    preview_->SetElementPick(MeshPreview::ElementPick::CreateLambda(
+        [tool](const EditorPreviewPick& pick) noexcept { return tool->OnPick(pick); }));
+    preview_->SetElementFocus(
+        MeshPreview::ElementFocus::CreateLambda([tool]() noexcept { return tool->Focus(); }));
+    return Result<void>::Success();
+}
+
+Result<void> MeshEditorWindow::StartStaticView(const MeshEditorWindowArgs& args) noexcept {
+    auto made = UniquePtr<StaticMeshViewTool>::TryMake(allocator_, allocator_);
+    auto source = UniquePtr<PreviewMeshReader>::TryMake(allocator_, *preview_);
+    if (!made || !source) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    const AssetEditorArgs& editor = *args.editor;
+    if (auto started =
+            made.Value()->Start({.document = editor.details.document,
+                                 .commands = editor.details.commands,
+                                 .mesh = editor.details.object,
+                                 .viewport = preview_->Viewport().Get(),
+                                 .shaper = editor.details.shaper,
+                                 .source = UniquePtr<MeshDrawSource>(Move(source.Value())),
+                                 .preview = &previewState_,
+                                 .sockets = &sockets_->Editing(),
+                                 .collision = collision_ ? &collision_->Editing() : nullptr,
+                                 .editCommands = sockets_->Commands()});
+        !started) {
+        return started;
+    }
+
+    viewTool_ = Move(made.Value());
+    // 에셋 세션이 없는 창은 원본을 고치지 못한다(UV 콤보에 지우기 항목이 없다).
+    if (editor.details.assets == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto removal = SharedPtr<StaticMeshUvRemoval>::TryMake(allocator_, allocator_);
+    if (!removal) {
+        return Result<void>::Failure(removal.Error());
+    }
+
+    StaticMeshUvRemoval::ShownStateHook shownState;
+    const AssetDocument* const asset = editor.details.document->AsAssetDocument();
+    if (editor.appliedEdits != nullptr && asset != nullptr) {
+        shownState = StaticMeshUvRemoval::ShownStateHook::CreateLambda(
+            [edits = editor.appliedEdits, id = asset->GetAssetId()]() noexcept {
+                return edits->ShownState(id);
+            });
+    }
+
+    if (auto started = removal.Value()->Start({.document = editor.details.document,
+                                               .commands = editor.details.commands,
+                                               .mesh = editor.details.object,
+                                               .assets = editor.details.assets,
+                                               .window = editor.window,
+                                               .view = viewTool_.Get(),
+                                               .shaper = editor.details.shaper,
+                                               .docks = WeakPtr<ui::DockManager>(docks_),
+                                               .shownState = Move(shownState)});
+        !started) {
+        return started;
+    }
+
+    uvRemoval_ = Move(removal.Value());
+    return Result<void>::Success();
+}
+
+void MeshEditorWindow::SetViewCommands(const WeakPtr<MeshEditorWindow>& self,
+                                       const SharedPtr<ui::CommandList>& commands) noexcept {
+    if ((!viewTool_ && !skeletalViewTool_) || !commands) {
+        return;
+    }
+
+    preview_->Viewport()->SetShowMenu(
+        ui::MenuFill::CreateLambda([self, commands, kind = kind_](ui::MenuBuilder& menu) noexcept {
+            if (kind == MeshEditorKind::Skeletal) {
+                FillSkeletalMeshShowMenu(menu, commands, self);
+            } else {
+                FillStaticMeshShowMenu(menu, *commands);
+            }
+
+            return Result<void>::Success();
+        }));
+}
+
 Result<void> MeshEditorWindow::RegisterPreviewScene(const MeshEditorWindowArgs& args,
                                                     ui::DockManager& area) noexcept {
     const AssetEditorArgs& editor = *args.editor;
@@ -497,9 +1016,48 @@ Result<void> MeshEditorWindow::RegisterPreviewScene(const MeshEditorWindowArgs& 
                                    previewScene_);
 }
 
+Result<void> MeshEditorWindow::RegisterCollision(const MeshEditorWindowArgs& args,
+                                                 ui::DockManager& area) noexcept {
+    auto made = SharedPtr<MeshCollisionTools>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    if (auto started = made.Value()->Start(*args.editor, *args.collisionWorker); !started) {
+        return started;
+    }
+
+    collision_ = Move(made.Value());
+    return RegisterLazyTab(allocator_, area, args.editor->details.shaper,
+                           StaticMeshEditorConvexDecompositionTab,
+                           StaticMeshEditorConvexDecompositionText,
+                           panel_icons::ConvexDecomposition, collision_->Decomposition());
+}
+
+Result<void> MeshEditorWindow::RegisterSockets(const MeshEditorWindowArgs& args,
+                                               ui::DockManager& area) noexcept {
+    auto made = SharedPtr<MeshSocketTools>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    if (auto started = made.Value()->Start({.editor = args.editor,
+                                            .extensions = args.extensions,
+                                            .commands = args.commands,
+                                            .collision = collision_});
+        !started) {
+        return started;
+    }
+
+    sockets_ = Move(made.Value());
+    return RegisterLazyTab(allocator_, area, args.editor->details.shaper,
+                           StaticMeshEditorSocketManagerTab, StaticMeshEditorSocketManagerText,
+                           panel_icons::SocketManager, sockets_->Tab());
+}
+
 bool MeshEditorWindow::IsClothPaintActive() const noexcept {
     return !released_ && clothing_ && clothing_->Paint().IsActive() &&
-           docks_->IsOpen(SkeletalMeshEditorClothingTab);
+           docks_->IsOpenInGroup(SkeletalMeshEditorClothingTab);
 }
 
 void MeshEditorWindow::SetClothPaintActive(bool active) noexcept {
@@ -509,14 +1067,7 @@ void MeshEditorWindow::SetClothPaintActive(bool active) noexcept {
 
     if (active) {
         // 닫힌 탭을 열면 내용이 칠하기를 끄므로 탭이 먼저다.
-        auto shown = docks_->IsOpen(SkeletalMeshEditorClothingTab)
-                         ? Result<void>::Success()
-                         : docks_->OpenTab(SkeletalMeshEditorClothingTab);
-        if (shown) {
-            shown = docks_->ActivateTab(SkeletalMeshEditorClothingTab);
-        }
-
-        if (!shown) {
+        if (auto shown = docks_->InvokeTab(SkeletalMeshEditorClothingTab); !shown) {
             Log::Warning(LogEditorMesh,
                          "The cloth paint tool needs the Clothing tab, which could not be opened "
                          "({Error})",
@@ -526,6 +1077,29 @@ void MeshEditorWindow::SetClothPaintActive(bool active) noexcept {
     }
 
     clothing_->Paint().SetActive(active);
+}
+
+void MeshEditorWindow::FindCurveUses(Name curve) noexcept {
+    if (released_ || !nameFind_) {
+        return;
+    }
+
+    auto shown = docks_->InvokeTab(SkeletalMeshEditorFindReplaceTab);
+    if (shown && curve.IsNone()) {
+        shown = nameFind_->FindUses({.kind = AnimationNameKind::Curve});
+    } else if (shown) {
+        const CurveInfoItem* const item = curves_ ? curves_->State()->Find(curve) : nullptr;
+        shown = item != nullptr ? nameFind_->FindUses({.kind = AnimationNameKind::Curve,
+                                                       .name = item->text.View(),
+                                                       .morphTargets = item->info.isMorphTarget,
+                                                       .materials = item->info.isMaterial})
+                                : Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (!shown) {
+        Log::Warning(LogEditorMesh, "The uses of a curve could not be found ({Error})",
+                     ErrorCodeName(shown.Error()));
+    }
 }
 
 bool MeshEditorWindow::HasUnapplied() const noexcept {
@@ -564,12 +1138,76 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     }
 
     if (kind_ == MeshEditorKind::Skeletal && !context.scratchProject) {
+        MeshEditorSelfExpect(CheckSectionPicking(*this, context),
+                             "a click highlights a section of the mesh", passed);
         passed = SelfCheckPreviewScene(context) && passed;
+        MeshEditorSelfExpect(document_ != nullptr && assets_ != nullptr &&
+                                 CheckClothPaintDrawing({.window = *this,
+                                                         .history = document_->History(),
+                                                         .packages = assets_->Packages(),
+                                                         .mesh = mesh_},
+                                                        context),
+                             "the cloth paint tool draws over the preview", passed);
+        MeshEditorSelfExpect(document_ != nullptr &&
+                                 CheckClothMotion(*this, document_->History(), context),
+                             "unsaved clothing moves in the preview", passed);
+    }
+
+    if (kind_ == MeshEditorKind::Static && preview_ && !context.scratchProject) {
+        MeshEditorSelfExpect(document_ != nullptr && assets_ != nullptr &&
+                                 CheckStaticMeshView({.window = *this,
+                                                      .history = document_->History(),
+                                                      .packages = assets_->Packages(),
+                                                      .mesh = mesh_},
+                                                     context),
+                             "the viewport shows the shapes of the mesh", passed);
+    }
+
+    if (kind_ == MeshEditorKind::Skeletal && !context.scratchProject) {
+        MeshEditorSelfExpect(CheckSkeletonTree(*this, context), "the skeleton tree shows the bones",
+                             passed);
+        MeshEditorSelfExpect(CheckSkeletalMeshView(*this, context),
+                             "the viewport shows the bones of the mesh", passed);
+        MeshEditorSelfExpect(document_ != nullptr &&
+                                 CheckSkeletonSocket(*this, document_->History(), context),
+                             "the socket has a gizmo and details", passed);
+        MeshEditorSelfExpect(document_ != nullptr &&
+                                 CheckSkeletonRetargeting(*this, document_->History(), context),
+                             "the skeleton tree shows the retargeting column", passed);
+        MeshEditorSelfExpect(document_ != nullptr &&
+                                 CheckSkeletonBlendProfiles(*this, document_->History(), context),
+                             "the skeleton tree shows a blend profile", passed);
     }
 
     if (context.scratchProject && kind_ == MeshEditorKind::Static) {
         passed = SelfCheckBuildSettings(context) && passed;
+        MeshEditorSelfExpect(collision_ && CheckMeshCollision(*docks_, *collision_, context),
+                             "the collision menu and the decomposition tab open", passed);
+        MeshEditorSelfExpect(sockets_ && CheckMeshSockets(*docks_, *sockets_, context),
+                             "the socket manager edits the mesh", passed);
     } else if (context.scratchProject) {
+        MeshEditorSelfExpect(morphs_ && document_ != nullptr && assets_ != nullptr &&
+                                 CheckMorphTargets({.docks = *docks_,
+                                                    .tools = *morphs_,
+                                                    .history = document_->History(),
+                                                    .packages = assets_->Packages(),
+                                                    .mesh = mesh_},
+                                                   context),
+                             "the morph target previewer shows the morph targets", passed);
+        MeshEditorSelfExpect(curves_ && skeleton_ && document_ != nullptr &&
+                                 CheckCurveInfos({.docks = *docks_,
+                                                  .tools = *curves_,
+                                                  .details = *skeleton_->DetailsTab(),
+                                                  .history = document_->History()},
+                                                 context),
+                             "the curve tab and the details show the curves", passed);
+        MeshEditorSelfExpect(curves_ && nameFind_ && document_ != nullptr &&
+                                 CheckNameFind({.docks = *docks_,
+                                                .tab = *nameFind_,
+                                                .curves = *curves_,
+                                                .history = document_->History()},
+                                               context),
+                             "the Find/Replace tab finds the curves", passed);
         MeshEditorSelfExpect(clothing_ && document_ != nullptr && assets_ != nullptr &&
                                  CheckClothingTab({.docks = *docks_,
                                                    .tab = *clothing_,
@@ -770,6 +1408,66 @@ void MeshEditorWindow::Release() noexcept {
     }
 
     released_ = true;
+    // 도구는 천 상태와 viewport를 빌린다.
+    const UniquePtr<ClothPaintViewportTool> paintTool = Move(paintTool_);
+    if (paintTool) {
+        preview_->SetHiddenSections({});
+        preview_->SetClothStopped({});
+        paintTool->Release();
+    }
+
+    // 스킨 메시의 보기 도구는 칠하기 도구를 품고 스켈레톤 도구와 미리보기를 빌린다.
+    if (const UniquePtr<SkeletalMeshViewTool> viewTool = Move(skeletalViewTool_)) {
+        preview_->SetElementPick({});
+        preview_->SetElementFocus({});
+        preview_->Viewport()->SetShowMenu({});
+        viewTool->Release();
+    }
+
+    if (const UniquePtr<MeshSectionMenu> sectionMenu = Move(sectionMenu_)) {
+        preview_->SetSectionMenu({});
+        sectionMenu->Release();
+    }
+
+    if (const UniquePtr<MeshSkeletonTools> skeleton = Move(skeleton_)) {
+        preview_->SetSkinnedLodShown({});
+        skeleton->Release();
+    }
+
+    if (const SharedPtr<NameFindTab> nameFind = Move(nameFind_)) {
+        nameFind->Release();
+    }
+
+    if (const UniquePtr<MeshCurveTools> curves = Move(curves_)) {
+        curves->Release();
+    }
+
+    if (const UniquePtr<MeshMorphTools> morphs = Move(morphs_)) {
+        preview_->SetMorphWeights({});
+        morphs->Release();
+    }
+
+    // UV 지우기는 보기 도구를 빌린다.
+    if (const SharedPtr<StaticMeshUvRemoval> removal = Move(uvRemoval_)) {
+        removal->Release();
+    }
+
+    // 보기 도구는 소켓과 충돌의 고른 것, 미리보기를 빌린다.
+    if (const UniquePtr<StaticMeshViewTool> viewTool = Move(viewTool_)) {
+        preview_->Viewport()->SetShowMenu({});
+        viewTool->Release();
+    }
+
+    // 소켓 도구는 충돌 도구를 빌린다.
+    if (const SharedPtr<MeshSocketTools> sockets = Move(sockets_)) {
+        sockets->Release();
+    }
+
+    // 도는 나누기와 열린 물음은 문서보다 먼저 끝낸다.
+    if (const SharedPtr<MeshCollisionTools> collision = Move(collision_)) {
+        collision->Release();
+    }
+
     // 탭 내용은 미리보기 장면을 가리킨다.
     if (const SharedPtr<PreviewSceneTab> previewScene = Move(previewScene_)) {
         previewScene->Release();
@@ -777,6 +1475,11 @@ void MeshEditorWindow::Release() noexcept {
 
     if (preview_) {
         preview_->Release();
+        preview_->SetSectionBounds({});
+    }
+
+    if (sectionBounds_) {
+        sectionBounds_->Release();
     }
 
     if (const SharedPtr<ClothingTab> clothing = Move(clothing_)) {

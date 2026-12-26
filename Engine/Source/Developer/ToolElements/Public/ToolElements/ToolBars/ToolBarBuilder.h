@@ -56,9 +56,11 @@ public:
     // 토글). toolTip이 비면 action의 툴팁 문구를 쓴다.
     void AddButton(const Text& label, VectorImageKey icon, MenuAction action,
                    const Text& toolTip = {}) noexcept;
-    // 토글이다. isChecked가 상태를 정하고 누르면 onChanged(새 값)를 부른다.
+    // 토글이다. isChecked가 상태를 정하고 누르면 onChanged(새 값)를 부른다. isVisible이 묶였으면
+    // 거짓인 동안 칸이 없고 넘침 메뉴에도 없다(다른 토글이나 고름에 딸린 선택지).
     void AddToggle(const Text& label, VectorImageKey icon, Delegate<bool()> isChecked,
-                   Delegate<void(bool)> onChanged, const Text& toolTip = {}) noexcept;
+                   Delegate<void(bool)> onChanged, const Text& toolTip = {},
+                   Delegate<bool()> isVisible = {}) noexcept;
     // 콤보 버튼이다(누르면 fill로 메뉴를 짓는다). 아이콘만 두려면 AddIconComboButton을 쓴다(label이
     // 비면 넘침 메뉴에 이름 없는 줄이 생긴다). canExecute가 묶였으면 그 값이 켜짐이다(UE 콤보
     // 블록의 FUIAction CanExecute — 넘침 메뉴의 하위 메뉴 항목도 같다).

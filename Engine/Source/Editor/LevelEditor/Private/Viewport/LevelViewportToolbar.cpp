@@ -20,18 +20,6 @@ namespace rocks::editor {
 
 namespace {
 
-// Transform 묶음 아이콘이다(42.8절 5 — UE
-// select·TransformMove·TransformRotate·TransformScale·globe· transform-local 자리, 자체 SVG). 모드
-// 순서는 EditorViewportGizmoMode 값 순서다.
-constexpr ui::VectorImageKey LevelViewportGizmoModeIcons[] = {
-    ui::VectorImageKey::FromPath("Viewport/Select"),
-    ui::VectorImageKey::FromPath("Viewport/TransformMove"),
-    ui::VectorImageKey::FromPath("Viewport/TransformRotate"),
-    ui::VectorImageKey::FromPath("Viewport/TransformScale"),
-};
-static_assert(sizeof(LevelViewportGizmoModeIcons) / sizeof(LevelViewportGizmoModeIcons[0]) ==
-              static_cast<size_t>(EditorViewportGizmoMode::Scale) + 1);
-
 // 좌표계마다 순환 버튼의 아이콘과 툴팁이다(42.8절 9 — UE GetIconFromCoordSystem,
 // CoordinateSystemTooltipSingleChord. 단축키는 툴바가 붙인다). 순서는 EditorViewportGizmoSpace 값
 // 순서다.
@@ -123,10 +111,7 @@ Result<void> LevelViewportToolbar::FillLeft(ui::ToolBarBuilder& bar,
     // 좌표계 버튼 아이콘은 지금 좌표계다 — 바뀌면 패널이 다시 짓기를 요청한다). 묶음마다 세로
     // 구분선이 선다: 모드 | 좌표계 | 카메라·보기 모드 | 표시·성능·설정(44장 STD298).
     bar.BeginSection(LevelViewportToolbarLeftSection);
-    for (const EditorViewportGizmoModeCommand& command : EditorViewportGizmoModeCommands) {
-        bar.AddIconCommand(command.id, *commands, ui::MenuCheckKind::Radio,
-                           LevelViewportGizmoModeIcons[static_cast<usize>(command.mode)]);
-    }
+    AppendEditorViewportGizmoModes(bar, *commands);
 
     auto spaces = MakeFill(panel, &LevelViewportToolbar::FillGizmoSpaces);
     if (!spaces) {

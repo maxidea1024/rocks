@@ -36,6 +36,12 @@ namespace rocks::render {
 static_assert(ViewFlagPrimitiveAlphaHoldout == VIEW_FLAG_PRIMITIVE_ALPHA_HOLDOUT);
 static_assert(MeshDrawFlagAlphaHoldout == MESH_DRAW_FLAG_ALPHA_HOLDOUT);
 static_assert(MeshDrawFlagTranslucentHoldoutPass == MESH_DRAW_FLAG_TRANSLUCENT_HOLDOUT_PASS);
+// drawFlags 위 16 bit는 편집 hit proxy pass의 섹션 번호다(49.10절 SP-RN2d).
+static_assert((MeshDrawFlagReceivesDecals | MeshDrawFlagCastContactShadow |
+               MeshDrawFlagAlphaHoldout | MeshDrawFlagTranslucentHoldoutPass |
+               MeshDrawFlagSelfShadowOnly | MeshDrawFlagParticleIdentity | MeshDrawFlagObjectRow |
+               MeshDrawFlagPixelAnimation | MeshDrawFlagVelocityFromDepth) <
+              (1u << EditorPickDrawSectionShift));
 static_assert(ViewFlagPropagateAlpha == VIEW_FLAG_PROPAGATE_ALPHA);
 static_assert(ViewFlagSkyAtmosphereHoldout == VIEW_FLAG_SKY_ATMOSPHERE_HOLDOUT);
 static_assert(ViewFlagVolumetricCloudHoldout == VIEW_FLAG_VOLUMETRIC_CLOUD_HOLDOUT);
@@ -1322,7 +1328,8 @@ void Renderer::BuildSimpleElements(const RendererFramePacket& packet) noexcept {
         if (!IsValidSimpleElementSet(set) && !simpleElementInvalidReported_) {
             simpleElementInvalidReported_ = true;
             Log::Error(LogRenderer, "A simple element set has a non-finite position, a negative "
-                                    "thickness or a point size below 1; the set is not drawn");
+                                    "thickness, a point size below 1 or occludes its group outside "
+                                    "the debug and editor foreground; the set is not drawn");
         }
 
         bool known = set.view.IsNull();
@@ -2389,7 +2396,7 @@ Result<void> Renderer::FinishEditorPicks(const RenderScene& scene,
     // GPU Scene 행 → (장면 행, generation, 묶음의 자리, 자리 세대)다(모음 CS가 hit proxy 값을
     // 인스턴스 id로 바꾼다).
     const uint32 gpuRows = gpuScene.InstanceCount();
-    const usize values = static_cast<usize>(gpuRows) * EditorPickEntryTexels;
+    const usize values = static_cast<usize>(gpuRows) * EditorPickInstanceIdWords;
     if (auto resized = editorPickInstanceIds_.TryResize(values); !resized) {
         return resized;
     }
@@ -2400,7 +2407,7 @@ Result<void> Renderer::FinishEditorPicks(const RenderScene& scene,
             return;
         }
 
-        const usize at = static_cast<usize>(gpuRow) * EditorPickEntryTexels;
+        const usize at = static_cast<usize>(gpuRow) * EditorPickInstanceIdWords;
         editorPickInstanceIds_[at] = index;
         editorPickInstanceIds_[at + 1] = generation;
         editorPickInstanceIds_[at + 2] = slot;
@@ -2478,11 +2485,13 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
 
     // 반투명 section은 view가 허용할 때만이다(UE bAllowTranslucentPrimitivesInHitProxy — 49.4절).
     const auto append = [&](Span<const uint32> rows, MeshPass pass, Array<InstanceBatch>& out,
-                            uint32 hiddenFlags = 0) noexcept -> Result<void> {
-        auto appended = AppendInstanceBatches(
-            scene, gpuScene, DrawRows(rows, &result.visibleInstances), pass, maxInstanceIndices_,
-            *allocator_, instanceIndices_, out, false, &instanceCandidates_,
-            InstanceCandidateUnculledGroup, nullptr, hiddenFlags, &particles_);
+                            uint32 hiddenFlags = 0,
+                            uint32 skippedSectionStates = 0) noexcept -> Result<void> {
+        auto appended =
+            AppendInstanceBatches(scene, gpuScene, DrawRows(rows, &result.visibleInstances), pass,
+                                  maxInstanceIndices_, *allocator_, instanceIndices_, out, false,
+                                  &instanceCandidates_, InstanceCandidateUnculledGroup, nullptr,
+                                  hiddenFlags, &particles_, skippedSectionStates);
         if (!appended) {
             return Result<void>::Failure(appended.Error());
         }
@@ -2562,7 +2571,10 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
 
         const MeshPass passes[] = {MeshPass::HitProxy, MeshPass::HitProxyTranslucent};
         for (const MeshPass pass : passes) {
-            if (auto appended = append(rows.Value(), pass, result.selectionBatches); !appended) {
+            // 강조하지 않는 섹션(49.10절 SP-RN2d)은 외곽선만 빠진다(고르기는 그대로다).
+            if (auto appended = append(rows.Value(), pass, result.selectionBatches, 0,
+                                       RenderSectionNotOutlined);
+                !appended) {
                 return appended;
             }
         }

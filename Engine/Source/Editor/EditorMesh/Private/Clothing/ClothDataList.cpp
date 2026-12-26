@@ -1,5 +1,7 @@
 #include "ClothDataList.h"
 
+#include "../NoneName.h"
+
 #include <Core/Move.h>
 #include <Localization/Loc.h>
 #include <UiFramework/Menus/MenuBuilder.h>
@@ -12,10 +14,14 @@ constexpr TextLiteral ClothListEmptyText =
     Loc("MeshEditor.Clothing.Data.Empty", "No Assets Available");
 constexpr TextLiteral ClothDeleteLodText =
     Loc("MeshEditor.Clothing.Data.DeleteLod", "Delete LOD{ClothLod}");
+constexpr TextLiteral ClothRebuildMasksText =
+    Loc("MeshEditor.Clothing.Data.RebuildMasks", "Rebuild Asset Parameter Masks");
+constexpr TextLiteral ClothRebuildMasksToolTipText =
+    Loc("MeshEditor.Clothing.Data.RebuildMasksToolTip",
+        "Takes the parameter masks in LOD0 and creates masks in all lower LODs to match, casting "
+        "those parameter masks to the new mesh.");
 constexpr TextLiteral ClothNameEmptyText =
     Loc("MeshEditor.Clothing.Data.NameEmpty", "Clothing data must have a name.");
-constexpr TextLiteral ClothNameNoneText =
-    Loc("MeshEditor.Clothing.Data.NameNone", "\"None\" cannot be used as a name.");
 
 } // namespace
 
@@ -37,7 +43,7 @@ bool ClothDataList::ValidateName(StringView text, Text& error) const noexcept {
     }
 
     if (IsNoneName(name)) {
-        error = Text(ClothNameNoneText);
+        error = NoneNameText(name);
         return false;
     }
 
@@ -75,18 +81,32 @@ void ClothDataList::FillMenu(ui::MenuBuilder& menu) noexcept {
     menu.AddSeparator();
     AddDeleteEntry(menu);
     const ClothSnapshot::Cloth* cloth = State().SelectedCloth();
-    if (cloth == nullptr || cloth->lods.Size() < 2) {
-        return;
+    if (cloth != nullptr && cloth->lods.Size() >= 2) {
+        menu.AddEntry(
+            ClothDeleteLodText.Format({{"ClothLod", static_cast<uint32>(cloth->lods.Size() - 1)}}),
+            {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
+                 if (IsMenuCurrent() && CanDelete()) {
+                     (void)State().Editing().DeleteLastLod(State().ClothIndex());
+                 }
+             }),
+             .canExecute =
+                 Delegate<bool()>::CreateLambda([this]() noexcept { return CanDelete(); })});
     }
 
-    menu.AddEntry(
-        ClothDeleteLodText.Format({{"ClothLod", static_cast<uint32>(cloth->lods.Size() - 1)}}),
-        {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
-             if (IsMenuCurrent() && CanDelete()) {
-                 (void)State().Editing().DeleteLastLod(State().ClothIndex());
-             }
-         }),
-         .canExecute = Delegate<bool()>::CreateLambda([this]() noexcept { return CanDelete(); })});
+    menu.AddEntry(Text(ClothRebuildMasksText),
+                  {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
+                       if (IsMenuCurrent() && CanRebuildMasks()) {
+                           (void)State().Editing().RebuildMasks(State().ClothIndex());
+                       }
+                   }),
+                   .canExecute = Delegate<bool()>::CreateLambda(
+                       [this]() noexcept { return CanRebuildMasks(); }),
+                   .toolTip = Text(ClothRebuildMasksToolTipText)});
+}
+
+bool ClothDataList::CanRebuildMasks() const noexcept {
+    const ClothSnapshot::Cloth* cloth = State().SelectedCloth();
+    return CanDelete() && cloth != nullptr && cloth->lods.Size() >= 2;
 }
 
 } // namespace rocks::editor

@@ -81,7 +81,7 @@ TEST(WorldIntegration_RenderSceneSendsVisualizers) {
     REQUIRE(set.triangles.Size() == ArrowTriangles && set.lines.Size() == FrustumLines);
     // 화살표 끝은 크기 1 × 길이 80, 색은 기본 빨강이다.
     CHECK(math::Abs(MaxTriangleX(set) - ArrowComponent::DefaultArrowLength) <= VisualizerTolerance);
-    CHECK(set.triangles[0].color == render::RenderSimpleColor(255, 0, 0));
+    CHECK(set.triangles[0].colors[0] == render::RenderSimpleColor(255, 0, 0));
     // 원평면 모서리: x 1000, |y| 1000 × tan 45°, |z| 그 / 1.333333.
     double maxY = 0.0;
     double maxZ = 0.0;
@@ -547,7 +547,10 @@ TEST(WorldIntegration_RenderSceneSendsComponentLines) {
     const render::RenderSimpleElementSet& drawn = frame.packets[0].simpleElements[0];
     REQUIRE(drawn.triangles.Size() == 1 && drawn.sprites.Size() == 1);
     CHECK(drawn.triangles[0].b == Vec3d(1.0, 0.0, 0.0) && drawn.triangles[0].hitProxy == 2);
-    CHECK(drawn.triangles[0].color == render::RenderSimpleColor(0, 192, 48, 64));
+    for (const uint32 color : drawn.triangles[0].colors) {
+        CHECK(color == render::RenderSimpleColor(0, 192, 48, 64));
+    }
+
     const render::RenderSimpleSprite& sprite = drawn.sprites[0];
     const Color selection = render::ViewDesc().editorSelectionColor.ToSRGB();
     CHECK(sprite.position == Vec3d(0.0, 0.0, 100.0) && sprite.hitProxy == 2);
