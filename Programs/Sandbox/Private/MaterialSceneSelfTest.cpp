@@ -30582,7 +30582,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckHeterogeneousVolumeScene(heterogeneousRuns, &Check);
             }
 
-            // 장면 SV(sparse volume texture 머티리얼 — MaterialSystem 6.14절 11항): 이종 볼륨과
+            // 장면 SVT(sparse volume texture 머티리얼 — MaterialSystem 6.14절 11항): 이종 볼륨과
             // 같은 형식에서만 돈다. 자기 에셋을 스스로 읽는다.
             if (loaded && testContent) {
                 if (heterogeneousFormat) {
@@ -30591,7 +30591,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                         *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
                         content.builtins, manager, *content.engineDefault, removals, &Check});
                 } else {
-                    printf("    scene SV: not run (the shader format has no heterogeneous volume "
+                    printf("    scene SVT: not run (the shader format has no heterogeneous volume "
                            "material shaders)\n");
                 }
             }

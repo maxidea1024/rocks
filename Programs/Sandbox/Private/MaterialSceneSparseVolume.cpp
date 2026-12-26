@@ -101,11 +101,11 @@ void SceneSvRetire(const SparseVolumeSceneContext& context,
 
     auto retired = context.handles.BeginRetire(handle);
     context.check(retired.IsOk() && !retired.Value().deferred,
-                  "scene SV handles retire without leases");
+                  "scene SVT handles retire without leases");
     if (retired) {
         rocks::render::ReleaseRetiredResource(context.device, handle, retired.Value());
         context.check(context.removals.TryPushBack(handle).IsOk(),
-                      "scene SV records a retired handle");
+                      "scene SVT records a retired handle");
     }
 }
 
@@ -117,7 +117,7 @@ bool SceneSvLoad(const SparseVolumeSceneContext& context, rocks::AssetId id, roc
     request.expectedType = type;
     auto lease = context.assets.LoadBlocking(request, SceneSvLoadSite);
     if (!lease || !content.leases.TryPushBack(rocks::Move(lease.Value()))) {
-        printf("    scene SV asset was not loaded from the cook (%s)\n",
+        printf("    scene SVT asset was not loaded from the cook (%s)\n",
                lease ? "out of memory" : rocks::ErrorCodeName(lease.Error()));
         return false;
     }
@@ -176,7 +176,7 @@ bool SceneSvLoadContent(const SparseVolumeSceneContext& context, SceneSvContent&
                       })
                 .IsOk();
         if (!opened || !resolved) {
-            printf("    scene SV material %zu does not reference its volume\n", index);
+            printf("    scene SVT material %zu does not reference its volume\n", index);
             return false;
         }
     }
@@ -211,7 +211,7 @@ bool SceneSvBuildTextures(const SparseVolumeSceneContext& context,
         }
 
         if (info.state != rocks::SparseVolumeTextureRenderState::Ready || info.desc == nullptr) {
-            printf("    scene SV volume %zu is %s (%s)\n", index,
+            printf("    scene SVT volume %zu is %s (%s)\n", index,
                    rocks::SparseVolumeTextureRenderStateName(info.state),
                    rocks::ErrorCodeName(info.error));
             return false;
@@ -223,9 +223,10 @@ bool SceneSvBuildTextures(const SparseVolumeSceneContext& context,
                                         : 1;
         if (info.desc->frames.Size() != frames ||
             info.desc->frames[0].mips.Size() != SparseVolumeSceneMipCount) {
-            printf("    scene SV volume %zu has %zu frames, not the %zu frames with %d mips of its "
-                   "source\n",
-                   index, info.desc->frames.Size(), frames, SparseVolumeSceneMipCount);
+            printf(
+                "    scene SVT volume %zu has %zu frames, not the %zu frames with %d mips of its "
+                "source\n",
+                index, info.desc->frames.Size(), frames, SparseVolumeSceneMipCount);
             return false;
         }
 
@@ -331,7 +332,7 @@ void SceneSvRun(const SparseVolumeSceneContext& context, const SceneSvContent& c
         gpu.Open(context.engineShaders, &context.projectShaders, context.sharedConstantSlots)
             .IsOk() &&
         gpu.InstallMaterialContext(context.handles).IsOk();
-    context.check(opened, "the scene SV renderer opens with its material context");
+    context.check(opened, "the scene SVT renderer opens with its material context");
 
     const SceneSvMaterial material = SceneSvMaterialOf(mode);
     const rocks::usize texture = static_cast<rocks::usize>(SceneSvTextureOf(material));
@@ -410,14 +411,14 @@ void SceneSvRun(const SparseVolumeSceneContext& context, const SceneSvContent& c
                                          SceneSvId, outputs, frameRetired)
                           .IsOk() &&
                       outputs.Size() == 1 && !outputs[0].sceneColor.IsNull();
-            context.check(running, "scene SV applies, uploads and adds the scene passes");
+            context.check(running, "scene SVT applies, uploads and adds the scene passes");
             // 이 그래프가 기록한 올리기는 볼륨 pass 앞이므로, 지금 상주면 이 프레임이 읽는다.
             const SceneSvResidency residency =
                 running ? SceneSvResidencyOf(renderer.SparseVolumeTextureStreamingManager(),
                                              textureAdd.desc, mode)
                         : SceneSvResidency::Failed;
             if (running && residency == SceneSvResidency::Failed) {
-                context.check(false, "scene SV tiles stream without a read failure");
+                context.check(false, "scene SVT tiles stream without a read failure");
                 running = false;
             }
 
@@ -426,19 +427,19 @@ void SceneSvRun(const SparseVolumeSceneContext& context, const SceneSvContent& c
                     mode != SparseVolumeSceneMode::RootOnly ||
                         SceneSvOnlyRootResident(renderer.SparseVolumeTextureStreamingManager(),
                                                 textureAdd.desc),
-                    "scene SV keeps only the root tile without a streaming request");
+                    "scene SVT keeps only the root tile without a streaming request");
                 out.view = renderer.Views()[0].view;
                 auto handle = graph.ExportTexture(outputs[0].sceneColor);
                 running = handle.IsOk();
                 exported = handle ? handle.Value() : rocks::render::RenderHandle{};
-                context.check(running, "scene SV output exports");
+                context.check(running, "scene SVT output exports");
                 drawn = running;
             }
 
             if (running) {
                 auto executed = graph.Execute();
                 running = executed.IsOk();
-                context.check(running, "the scene SV graph executes");
+                context.check(running, "the scene SVT graph executes");
                 if (!executed) {
                     printf("    graph error: %.*s\n",
                            static_cast<int>(graph.LastError().ByteCount()),
@@ -447,14 +448,14 @@ void SceneSvRun(const SparseVolumeSceneContext& context, const SceneSvContent& c
             }
         }
 
-        context.check(context.device.WaitIdle().IsOk(), "the device finishes the scene SV frame");
+        context.check(context.device.WaitIdle().IsOk(), "the device finishes the scene SVT frame");
         if (running && drawn) {
             const rocks::usize bytes =
                 static_cast<rocks::usize>(out.size.x) * out.size.y * SceneSvColorBytes;
             auto color = context.handles.Texture(exported);
             out.present = color && out.color.TryResize(bytes) &&
                           context.device.ReadTexture(color.Value(), 0, 0, out.color.View()).IsOk();
-            context.check(out.present, "scene SV output reads back");
+            context.check(out.present, "scene SVT output reads back");
         }
 
         SceneSvRetire(context, exported);
@@ -465,7 +466,7 @@ void SceneSvRun(const SparseVolumeSceneContext& context, const SceneSvContent& c
 
     if (running && !drawn) {
         char what[160];
-        snprintf(what, sizeof(what), "scene SV %s tiles are resident within %u frames",
+        snprintf(what, sizeof(what), "scene SVT %s tiles are resident within %u frames",
                  SparseVolumeSceneModeName(mode), SceneSvMaximumFrames);
         context.check(false, what);
     }
@@ -482,14 +483,14 @@ void SceneSvRun(const SparseVolumeSceneContext& context, const SceneSvContent& c
 void RunSparseVolumeScene(const SparseVolumeSceneContext& context) noexcept {
     SceneSvContent content(context.allocator);
     const bool loaded = SceneSvLoadContent(context, content);
-    context.check(loaded, "scene SV materials and volumes load from the cook");
+    context.check(loaded, "scene SVT materials and volumes load from the cook");
     if (!loaded) {
         return;
     }
 
     rocks::SparseVolumeTextureRenderCache cache(context.allocator, context.assets);
     const bool built = SceneSvBuildTextures(context, cache, content);
-    context.check(built, "scene SV volumes decode into render descriptions");
+    context.check(built, "scene SVT volumes decode into render descriptions");
     if (built) {
         rocks::Array<SparseVolumeSceneReadback> runs(context.allocator);
         bool allocated = runs.TryReserve(SparseVolumeSceneRunCount).IsOk();
@@ -501,14 +502,14 @@ void RunSparseVolumeScene(const SparseVolumeSceneContext& context) noexcept {
             }
         }
 
-        context.check(allocated, "scene SV readbacks fit in memory");
+        context.check(allocated, "scene SVT readbacks fit in memory");
         CheckSparseVolumeScene(runs, context.check);
     }
 
     cache.Shutdown();
     // 캐시는 이 함수에서 사라지므로 캐시를 가리키는 준비 callback을 그 전에 모두 돌려받는다.
     // Shutdown이 티켓을 놓았으니 아직 끝나지 않은 요청도 이 Pump 하나가 취소로 끝내고 부른다.
-    context.check(context.assets.Pump().IsOk(), "scene SV returns its asset callbacks");
+    context.check(context.assets.Pump().IsOk(), "scene SVT returns its asset callbacks");
 }
 
 } // namespace sandbox

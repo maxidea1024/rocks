@@ -239,7 +239,7 @@ Sample 순서(UE 그대로):
    - `M_SparseVolume`: 시퀀스, MipLevel 0
    - `M_SparseVolumeMip`: 시퀀스, MipLevel 0.5(두 mip의 보간)
    - `M_SparseVolumeParameter`: SVT 파라미터(기본값은 정적 에셋), MipLevel 0
-4. **장면.** Sandbox `--renderer-self-test`의 새 장면(장면 SV)이다. 실행은 `MaterialSceneSparseVolume.h/.cpp`, 배치·CPU 참조·대조는 `MaterialSceneSparseVolumeCheck.h/.cpp`다. 카메라·볼륨 배치는 장면 HV와 같고 HV 해상도만 64³이다. 광원·안개·후처리는 끈다.
+4. **장면.** Sandbox `--renderer-self-test`의 새 장면(장면 SVT)이다. 실행은 `MaterialSceneSparseVolume.h/.cpp`, 배치·CPU 참조·대조는 `MaterialSceneSparseVolumeCheck.h/.cpp`다. 카메라·볼륨 배치는 장면 HV와 같고 HV 해상도만 64³이다. 광원·안개·후처리는 끈다.
    - 볼륨의 `stepFactor`는 0.93이다. 1이면 +X 광선의 표본이 page 경계(voxel 16의 배수)에 정확히 놓여, GPU와 CPU의 반올림 차이로 표본 하나가 0이 되거나 값을 가진다. 시험은 고른 모든 광선의 표본이 경계에서 2e-3 voxel 넘게 떨어져 있는지도 확인한다.
    - 장면은 `MaterialSceneSelfTest.cpp`의 시험 머티리얼 목록에 들지 않고 자기 에셋을 고정 id로 읽는다. 머티리얼마다 SVT 참조가 기대한 에셋 하나인지도 본다.
 

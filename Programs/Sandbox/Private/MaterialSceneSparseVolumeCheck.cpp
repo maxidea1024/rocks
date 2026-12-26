@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
-// 장면 SV(sparse volume texture 머티리얼 — Docs/Design/MaterialSystem 6.14절 11항)의 배치·CPU
+// 장면 SVT(sparse volume texture 머티리얼 — Docs/Design/MaterialSystem 6.14절 11항)의 배치·CPU
 // 참조·대조다.
 namespace sandbox {
 
@@ -352,7 +352,7 @@ void SceneSvCompare(const SparseVolumeSceneReadback& run, const SceneSvImage& ex
 
         // 첫 어긋난 픽셀만 값을 남긴다.
         if (wrong == 0) {
-            printf("    scene SV %s pixel (%d, %d): (%.5f, %.5f, %.5f), expected (%.5f, %.5f, "
+            printf("    scene SVT %s pixel (%d, %d): (%.5f, %.5f, %.5f), expected (%.5f, %.5f, "
                    "%.5f)\n",
                    SparseVolumeSceneModeName(run.mode), pixel.x, pixel.y, actual.x, actual.y,
                    actual.z, reference.x, reference.y, reference.z);
@@ -361,8 +361,10 @@ void SceneSvCompare(const SparseVolumeSceneReadback& run, const SceneSvImage& ex
         ++wrong;
     }
 
-    snprintf(what, sizeof(what), "scene SV %s matches the CPU reference (%u of %u pixels differ)",
+    snprintf(what, sizeof(what), "scene SVT %s matches the CPU reference (%u of %u pixels differ)",
              SparseVolumeSceneModeName(run.mode), wrong, SceneSvPixelCount);
+    // 통과해도 장면이 돌았고 무엇을 비교했는지 로그에 남긴다.
+    printf("    %s\n", what);
     check(wrong == 0, what);
 }
 
@@ -381,8 +383,9 @@ void SceneSvCompareRuns(const SparseVolumeSceneReadback& run,
         }
     }
 
-    snprintf(what, sizeof(what), "scene SV %s draws the same image as %s (%u pixels differ)",
+    snprintf(what, sizeof(what), "scene SVT %s draws the same image as %s (%u pixels differ)",
              SparseVolumeSceneModeName(run.mode), SparseVolumeSceneModeName(reference.mode), wrong);
+    printf("    %s\n", what);
     check(wrong == 0, what);
 }
 
@@ -397,7 +400,7 @@ void SceneSvCheckBackground(const SparseVolumeSceneReadback& none,
         }
     }
 
-    check(black, "scene SV background is black without the volume");
+    check(black, "scene SVT background is black without the volume");
 }
 
 // 일부러 틀린 참조가 맞는 참조와 허용 오차 밖인지 본다.
@@ -411,22 +414,22 @@ void SceneSvCheckReference(const rocks::render::RenderView& view, const SceneSvI
         swapped.swapA = axis;
         swapped.swapB = (axis + 1) % SceneSvAxes;
         SceneSvFill(view, swapped, wrong);
-        snprintf(what, sizeof(what), "scene SV reference tells axes %d and %d apart", swapped.swapA,
-                 swapped.swapB);
+        snprintf(what, sizeof(what), "scene SVT reference tells axes %d and %d apart",
+                 swapped.swapA, swapped.swapB);
         check(SceneSvDifferent(wrong, checker) >= SceneSvMinimumWrongPixels, what);
 
         SceneSvSampling shifted;
         shifted.shift[axis] = 1;
         SceneSvFill(view, shifted, wrong);
-        snprintf(what, sizeof(what), "scene SV reference sees a shift of one voxel on axis %d",
+        snprintf(what, sizeof(what), "scene SVT reference sees a shift of one voxel on axis %d",
                  axis);
         check(SceneSvDifferent(wrong, checker) >= SceneSvMinimumWrongPixels, what);
     }
 
     check(SceneSvDifferent(checker, halfMip) >= SceneSvMinimumMipPixels,
-          "scene SV reference tells mip 0 from the blend of mips 0 and 1");
+          "scene SVT reference tells mip 0 from the blend of mips 0 and 1");
     check(SceneSvDifferent(checker, rootOnly) >= SceneSvMinimumWrongPixels,
-          "scene SV reference tells mip 0 from the root mip");
+          "scene SVT reference tells mip 0 from the root mip");
 }
 
 } // namespace
@@ -497,7 +500,7 @@ void CheckSparseVolumeScene(const rocks::Array<SparseVolumeSceneReadback>& runs,
             present && runs[index].present && static_cast<rocks::usize>(runs[index].mode) == index;
     }
 
-    check(present, "scene SV runs read back");
+    check(present, "scene SVT runs read back");
     if (!present) {
         return;
     }
@@ -532,8 +535,8 @@ void CheckSparseVolumeScene(const rocks::Array<SparseVolumeSceneReadback>& runs,
         lit += firstPage.pixels[index].radiance.Length() > SceneSvLitLevel ? 1u : 0u;
     }
 
-    check(unusable == 0, "scene SV rays cross the volume without a sample on a page boundary");
-    check(lit >= SceneSvMinimumLitPixels, "scene SV pixels see the only page of the third frame");
+    check(unusable == 0, "scene SVT rays cross the volume without a sample on a page boundary");
+    check(lit >= SceneSvMinimumLitPixels, "scene SVT pixels see the only page of the third frame");
     SceneSvCheckReference(view, checker, halfMip, rootOnly, check);
 
     const SparseVolumeSceneReadback& none = runOf(SparseVolumeSceneMode::NoVolume);

@@ -8,7 +8,7 @@
 #include <RenderData/RenderHeterogeneousVolumeDesc.h>
 #include <Renderer/RenderView.h>
 
-// 장면 SV(sparse volume texture 머티리얼 — Docs/Design/MaterialSystem 6.14절 11항)의 배치와 CPU
+// 장면 SVT(sparse volume texture 머티리얼 — Docs/Design/MaterialSystem 6.14절 11항)의 배치와 CPU
 // 참조다. 카메라(x 100)가 +X를 보고, 빛과 안개가 없는 장면 가운데에 64³ 이종 볼륨 하나(world 중심
 // (2100, 0, 0), world 반 크기 300, local unit = 9.375 cm)를 둔다. 볼륨 머티리얼은 A.x를 소멸,
 // B.rgb를 발광으로 쓰고 albedo가 0이라, 픽셀은 광선을 따라 SVT 표본을 적분한 값이다.

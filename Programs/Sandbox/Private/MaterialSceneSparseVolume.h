@@ -22,7 +22,7 @@ class SharedConstantSlotTable;
 
 } // namespace rocks
 
-// 장면 SV(sparse volume texture 머티리얼 — Docs/Design/MaterialSystem 6.14절 11항)의 실행이다.
+// 장면 SVT(sparse volume texture 머티리얼 — Docs/Design/MaterialSystem 6.14절 11항)의 실행이다.
 // 임포트한 .vdb가 쿠킹·로드·스트리밍을 거쳐 머티리얼 셰이더로 그려지는 길 전체를 본다.
 namespace sandbox {
 
