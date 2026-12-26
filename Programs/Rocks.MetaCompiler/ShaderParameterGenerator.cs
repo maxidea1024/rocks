@@ -114,6 +114,9 @@ internal static class ShaderParameterGenerator
         ["rocks::shader::ShaderImageR64ui"] = ("r64ui", Base.Uint64, 1),
     };
 
+    // 셰이더가 쓰면서 읽기도 하는 unorm 형식이다. D3D11은 선언이 unorm이 아니면 읽기를 오류로 본다(한 채널 형식만 읽을 수 있어 rgba8은 해당하지 않는다).
+    private const string ReadableUnormFormat = "ROCKS_IMAGE_FORMAT(r8) ";
+
     // 표지 뒤 구조체 이름(어휘)이다. 헤더마다 어느 구조체가 그 헤더에 있는지 정한다(AST 위치는 파일이 바뀔 때만 실려 있다).
     private static readonly Regex DeclaredStruct = new(
         @"^[ \t]*ROCKS_SHADER_PARAMETERS[ \t]*\((?:[^()]|\([^()]*\))*\)\s*(?:struct|class)\s+(?:alignas\s*\(\s*\d+\s*\)\s*)?(?<name>[A-Za-z_][A-Za-z0-9_]*)",
@@ -1136,7 +1139,7 @@ internal static class ShaderParameterGenerator
             Component = structured ? "None" : element.Base.ToString(),
             Stride = structured ? element.Bytes : 0,
             Sampler = sampler,
-            Declaration = $"{format}{descriptor.Hlsl}<{element.Hlsl}>",
+            Declaration = $"{format}{descriptor.Hlsl}<{(format == ReadableUnormFormat ? "unorm " : "")}{element.Hlsl}>",
             Member = name,
         };
     }
