@@ -138,7 +138,7 @@ TEST(AnimationBudgetSchedule_EqualSignificanceKeepsTheRegistrationOrder) {
         crowd.Add(1.0f);
     }
 
-    crowd.Step();
+    crowd.Step(120);
     for (uint32 frame = 0; frame < 60; ++frame) {
         crowd.Step();
         CHECK(crowd[0].desiredRate == 1);
