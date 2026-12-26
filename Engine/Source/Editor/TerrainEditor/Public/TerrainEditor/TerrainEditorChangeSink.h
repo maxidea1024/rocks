@@ -23,9 +23,9 @@ class TransactionHistory;
 
 // 에디터의 지형 변경 기록 sink다(Docs/Design/Terrain 5.7절 TN2d4a2). TerrainTools 쓰기·edit layer
 // 조작의 기록을 열린 Transaction의 TerrainRectChangeStep에 모아 undo·redo가 되돌리게 한다. 구조
-// 함수(CreateSubobject·DestroySubobjects·SpawnActor·DestroyActor)는 Strata의 기록 진입점
-// (NewSubobjectRecorded·DestroySubobjectsRecorded·SpawnActorRecorded·DestroyActorsRecorded)으로
-// 만들고 없앤다.
+// 함수(CreateSubobject·DestroySubobjects·SpawnActor·DestroyActor·AddComponent·DestroyComponents)는
+// Strata의 기록 진입점(NewSubobjectRecorded·DestroySubobjectsRecorded·SpawnActorRecorded·
+// DestroyActorsRecorded·AddComponentRecorded·DestroyComponentsRecorded)으로 만들고 없앤다.
 //
 // 조작 범위: BeginOperation이 열린 Transaction id를 묶고 EndOperation이 푼다. 획 하나(도구
 // Transaction 하나)나 edit layer 조작 하나가 범위 하나다. 범위 밖 기록·구조 함수는
@@ -108,6 +108,18 @@ public:
     // 범위·World 검사 뒤 editor::DestroyActorsRecorded다(undo가 같은 handle로 되살린다). 오류는
     // CreateSubobject와 같고 마지막은 DestroyActorsRecorded의 오류다.
     Result<void> DestroyActor(World& world, ObjectHandle actor) noexcept override;
+
+    // 범위·World 검사 뒤 editor::AddComponentRecorded(준비 단계 ComponentPrepare가
+    // prepare.Prepare를 부른다 — 7.9.3절)다. undo가 component를 없애고 redo가 같은 handle로
+    // 되살린다(prepare를 다시 부르지 않는다). 오류는 CreateSubobject와 같고 마지막은
+    // AddComponentRecorded의 오류다. prepare는 이 호출 동안만 쓴다.
+    Result<ObjectHandle> AddComponent(World& world, ObjectHandle actor, TypeId type,
+                                      TerrainComponentPrepare& prepare) noexcept override;
+
+    // 범위·World 검사 뒤 editor::DestroyComponentsRecorded다(undo가 편집 소스까지 같은 handle로
+    // 되살린다). 오류는 CreateSubobject와 같고 마지막은 DestroyComponentsRecorded의 오류다.
+    Result<void> DestroyComponents(World& world,
+                                   Span<const ObjectHandle> components) noexcept override;
 
 private:
     // 범위와 열린 Transaction을 본다(what은 로그에 쓰는 기록 이름).

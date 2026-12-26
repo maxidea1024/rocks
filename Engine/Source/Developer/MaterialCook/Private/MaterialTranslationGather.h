@@ -46,12 +46,12 @@ struct MaterialTranslationGatherInputs {
 Result<AssetId> MaterialPackageAssetId(ObjectRegistry& registry, const ObjectAccessContext& access,
                                        ObjectHandle object) noexcept;
 
-// 모으기와 참조 동기화 대조, 변형 static 값 거르기다. variant의 유효 레이어 스택 함수도
-// 연다(12.10절 MS7a 4항). 대조는 Material이면 자기 참조 필드, 인스턴스면 인스턴스 번호 공간이다.
-// 빠진 참조가 있으면 거짓을 돌려주고 첫 빠진 참조를 missing에 쓴다(쿠킹은
-// MaterialReferencesOutOfSync로 진단한다). statics는 들어올 때 variant static 값이고, 나갈 때 루트
-// 기본값과 다른 것만 남는다(12.9절 MS6b 3항). 오류: 인자 null InvalidArgument, 모으기·대조·거르기
-// 오류, 할당 실패.
+// 모으기와 참조 동기화 대조, 변형 static 값 거르기다. variant의 유효 레이어 스택 함수와
+// 칠 layer weight의 빈 weightmap도 연다(12.10절 MS7a 4항, 지형 14.6.2절). 대조는 Material이면 자기
+// 참조 필드, 인스턴스면 인스턴스 번호 공간이다. 빠진 참조가 있으면 거짓을 돌려주고 첫 빠진 참조를
+// missing에 쓴다(쿠킹은 MaterialReferencesOutOfSync로 진단한다). statics는 들어올 때 variant static
+// 값이고, 나갈 때 루트 기본값과 다른 것만 남는다(12.9절 MS6b 3항). 오류: 인자 null InvalidArgument,
+// 모으기·대조·거르기 오류, 할당 실패.
 Result<bool> GatherMaterialTranslation(Allocator& allocator,
                                        const MaterialTranslationGatherInputs& inputs,
                                        MaterialCookSources& sources,

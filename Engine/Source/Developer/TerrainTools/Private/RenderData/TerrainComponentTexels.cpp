@@ -1,5 +1,7 @@
 // component 렌더 텍스처 영역 크기(Docs/Design/Terrain 2.4절 렌더 데이터 규칙 1·2·8).
 #include <Core/Assert.h>
+#include <Core/Math/MathUtility.h>
+#include <RenderData/TerrainHeightBlocks.h>
 #include <Terrain/TerrainSizing.h>
 #include <TerrainTools/RenderData/TerrainComponentTexels.h>
 
@@ -47,6 +49,17 @@ int32 TerrainComponentTexels::TexelVertex(int32 texel) const noexcept {
     ROCKS_ASSERT(texel >= 0 && texel < ComponentTexels());
     const int32 subsectionTexels = SubsectionTexels();
     return (texel / subsectionTexels) * subsectionSizeQuads_ + texel % subsectionTexels;
+}
+
+int32 TerrainComponentTexels::VertexTexel(int32 vertex) const noexcept {
+    ROCKS_ASSERT(vertex >= 0 && vertex < VerticesPerSide());
+    const int32 subsection = math::Min(vertex / subsectionSizeQuads_, numSubsections_ - 1);
+    return subsection * SubsectionTexels() + (vertex - subsection * subsectionSizeQuads_);
+}
+
+usize TerrainComponentTexels::HeightBlockCount() const noexcept {
+    return render::TerrainHeightBlockCount(
+        static_cast<uint32>(numSubsections_ * subsectionSizeQuads_));
 }
 
 int32 TerrainComponentTexels::MipTexels(int32 mip) const noexcept {

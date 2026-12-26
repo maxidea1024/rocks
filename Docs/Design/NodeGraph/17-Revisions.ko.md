@@ -121,5 +121,7 @@
 - 개정 59(2026-12-25): NG6f 큰 그래프의 화면 비용 설계(11.4.16절). 결정 GD-V133–GD-V140.
 - 개정 60(2026-12-25): 노드 하나의 진단이 여럿이면 표지 tooltip에 모두 적음(GD-V19), `ReadGraphNodeTitle`과 `SameGraphDiagnostics`를 공용으로 둠.
 - 개정 61(2026-12-25): 진단 목록을 바꿀 때 표지가 달라지는 노드만 다시 만들고 실패하면 앞 표지를 둠(GD-V19).
-- 개정 62(2026-12-25): NG3d 도메인 하위 그래프의 주인(10.2절). [AnimationGraph](../AnimationGraph/README.ko.md) AG0에서 나옴 — 상태 기계의 상태와 전이가 자기 그래프를 갖는다. 노드 서술의 `ownedGraphs`, 불변식 GI17, 주인과 함께 지우기, `CanPlaceNode`, `RequiresBothEnds`, 속성이 있는 변환 노드, `AppendOwnedGraphs`, 하위 그래프 복사·붙여넣기(접힌 노드 포함 — NG7에서 앞당김)를 더했다. `CollapsedCycle`은 `OwnerCycle`로 이름을 바꿨다.
-- 개정 63(2026-12-25): 동적 핀 함수가 받는 `dynamicPinsContext`(6.2절). [AnimationGraph](../AnimationGraph/README.ko.md) AG1에서 나옴 — 게임 모듈이 실행 등록표에 올린 노드를 문서의 노드 종류로 옮길 때 함수 하나를 함께 쓴다.
+- 개정 62(2026-12-25): 핀 목록이 갖는 표시 이름과 struct 배열 쓰기(6.2절, 11.4.7절). 지형 TN5c1(Terrain 14.6.3절)에서 나옴. `PinList::AddWithName(pin, nameParts)`는 이어 붙인 글자를 목록이 갖는다: 지형 layer 핀 이름 "Layer <이름>"은 속성 바이트에도 모듈 data에도 없는 글자다. 새 노드가 배열 원소 하나로 시작하는 종류는 `NodePropertyWriter::WriteRecordArray`로 그 원소를 쓴다.
+- 개정 63(2026-12-25): NG3d 도메인 하위 그래프의 주인(10.2절). [AnimationGraph](../AnimationGraph/README.ko.md) AG0에서 나옴 — 상태 기계의 상태와 전이가 자기 그래프를 갖는다. 노드 서술의 `ownedGraphs`, 불변식 GI17, 주인과 함께 지우기, `CanPlaceNode`, `RequiresBothEnds`, 속성이 있는 변환 노드, `AppendOwnedGraphs`, 하위 그래프 복사·붙여넣기(접힌 노드 포함 — NG7에서 앞당김)를 더했다. `CollapsedCycle`은 `OwnerCycle`로 이름을 바꿨다.
+- 개정 64(2026-12-25): 동적 핀 함수가 받는 `dynamicPinsContext`(6.2절). [AnimationGraph](../AnimationGraph/README.ko.md) AG1에서 나옴 — 게임 모듈이 실행 등록표에 올린 노드를 문서의 노드 종류로 옮길 때 함수 하나를 함께 쓴다.
+- 개정 65(2026-12-26): `NodePropertyWriter::WriteGuidArray`(11.4.13절). [AnimationGraph](../AnimationGraph/README.ko.md)에서 나옴 — 별칭이 가리키는 상태를 노드 id의 배열로 적는다.

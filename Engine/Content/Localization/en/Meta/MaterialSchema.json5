@@ -344,6 +344,10 @@
       "source": "Output Index",
       "context": "rocks::material::ConvertMapping::outputIndex DisplayName"
     },
+    "0fe91212-2725-d8ec-dc0a-c77b6e5682b5": {
+      "source": "Layer Name",
+      "context": "rocks::material::StaticLayerWeightOverride::layerName DisplayName"
+    },
     "0ffc3d0a-7ce7-9272-117e-1aacd7bd6117": {
       "source": "Apply Fogging",
       "context": "rocks::material::MaterialTraitsDesc::translucencyVertexFog DisplayName"
@@ -815,6 +819,10 @@
     "25b3246c-1417-4183-09bb-7db3077c4043": {
       "source": "Local to World",
       "context": "rocks::material::CollectionTransformType::LocalToWorld DisplayName"
+    },
+    "25b8c843-feb7-7d8c-6983-16ec1f678dfd": {
+      "source": "Static Layer Weight Override",
+      "context": "rocks::material::StaticLayerWeightOverride DisplayName"
     },
     "25bb21d2-f26a-dc38-83a5-9fa18a980a99": {
       "source": "Texture Object Properties",
@@ -1635,6 +1643,10 @@
     "4781fe95-adc9-40dd-107f-23bfad91e686": {
       "source": "Texture Collection Member Type",
       "context": "rocks::material::TextureCollectionMemberType DisplayName"
+    },
+    "478632ad-a394-6190-385a-c3d25165b74a": {
+      "source": "Weightmap Index",
+      "context": "rocks::material::StaticLayerWeightOverride::weightmapIndex DisplayName"
     },
     "47c7f463-08c7-36c7-3d9c-40c3034aedc6": {
       "source": "Texture",

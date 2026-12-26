@@ -9,6 +9,7 @@
 #include <MaterialRuntime/MaterialConstantWorkspace.h>
 #include <MaterialRuntime/MaterialRenderState.h>
 #include <MaterialRuntime/MaterialTextureExtent.h>
+#include <MaterialSchema/MaterialParameterInfo.h>
 #include <MaterialSchema/MaterialPostProcessTraits.h>
 #include <MaterialSchema/MaterialQualityLevel.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
@@ -21,19 +22,23 @@
 #include <RendererShaders/RendererShaderTypes.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 
-// 렌더 머티리얼 표다(Docs/Design/Renderer 23.4절). 렌더 lane 소유이고 장면들이 같이 쓴다(메시 표와
-// 같다). 행 = RenderMaterialId.slot.index다. 머티리얼마다 artifact를 (장치 형식, 품질)로 고르고,
-// 쿠킹 데이터를 한 번 검증하고(ValidateCookedMaterial — 머티리얼 EC4c), 렌더 상태·상수 바이트(렌더
-// lane에서 EvaluateMaterialConstants)·판정을 만든다.
+// 렌더 머티리얼 테이블이다(Docs/Design/Renderer 24.4절). 렌더 lane 소유이고 장면들이 같이 쓴다(메시
+// 테이블과 같다). 행 = RenderMaterialId.slot.index다. 머티리얼마다 artifact를 (장치 형식, 품질)로
+// 고르고, 쿠킹 데이터를 한 번 검증하고(ValidateCookedMaterial — 머티리얼 EC4c), 렌더 상태·상수
+// 바이트(렌더 lane에서 EvaluateMaterialConstants)·판정을 만든다.
 //
 // 판정(머티리얼 단위 — section 판정의 재료):
-//   - Draw: 지원(RendererSupportsMaterial)·컬렉션 미사용·묶음 완결·자원 Ready.
+//   - Draw: 지원(RendererSupportsMaterial)·컬렉션 미사용·묶음 완결(StaticMesh나 Terrain 정점 입력
+//     가운데 하나 — 엔진 기본 머티리얼은 StaticMesh)·자원 Ready.
 //   - Skip: 미지원·컬렉션 사용·묶음 불완전·자원 Failed(RS0b5부터 기본 머티리얼로 대체).
 //   - Wait: 자원 Pending(문맥 없음 포함 — 그리지 않고 대체하지 않는다).
 //
 // 판정 문맥(RendererMaterialContext)이 장치·셰이더 라이브러리에 닿는 부분을 hook으로 준다. 문맥을
-// 바꾸면 모든 머티리얼을 다시 판정한다. 판정·렌더 상태가 바뀐 머티리얼은 Changed()에
-// 남는다(렌더러가 쓰는 장면 행의 그리기 항목을 다시 만든다 — 다음 TakeChanged까지).
+// 바꾸면 모든 머티리얼을 다시 판정한다.
+//
+// 바뀜은 둘로 나눈다(45.2.11절 TNR1c0). 구조(artifact·판정·렌더 상태)가 바뀌면 GPU 자원을 새로
+// 만들고 쓰는 장면 행의 그리기 항목을 다시 만든다. 값(상수·텍스처)만 바뀌면 상수 버퍼와 텍스처
+// 묶기만 바꾼다. 장면이 봐야 하는 머티리얼만 Changed()에 남는다(다음 ClearChanged까지).
 //
 // 사용 예(렌더러 적용 중):
 //   if (auto added = materials.Add(change.id, change.desc); !added) { ... }
@@ -64,7 +69,7 @@ enum class RenderMaterialReason : uint8 {
     PendingTexture,
     // 판정 문맥이 없다(장치를 열기 전).
     NoContext,
-    // section에 머티리얼이 없다(section 판정만 — 머티리얼 표에는 없다).
+    // section에 머티리얼이 없다(section 판정만 — 머티리얼 테이블에는 없다).
     NoMaterial,
     // section 머티리얼이 Surface 영역이 아니다(decal 머티리얼 등 — section 판정만, 30.5절 개정
     // 133).
@@ -73,7 +78,13 @@ enum class RenderMaterialReason : uint8 {
     // MDS7: 영역 기본 머티리얼로 그리고 로그를 남기지 않는다).
     Compiling,
     // 묶음이 공급자 다시 만들기에서 빠졌다(Failed — 머티리얼마다 Error 한 번, job 진단은 공급자).
-    CompileFailed
+    CompileFailed,
+    // 묶음에 Terrain 정점 입력 셰이더가 없다(머티리얼 사용 대상에 지형이 없음 — 지형 고르기만,
+    // 45.2.12절 TNR1d2).
+    NoTerrainShaders,
+    // 묶음에 StaticMesh 정점 입력 셰이더가 없다(지형 조합 머티리얼을 메시에 배정함 — section
+    // 판정만, 45.2.12절 TNR1d2).
+    NoMeshShaders
 };
 
 // Skip·Wait 원인 이름이다(영어 — 로그).
@@ -91,13 +102,25 @@ enum class SectionMaterialChoice : uint8 {
     MissingDefault
 };
 
+// 마지막 ClearChanged 뒤 장면이 봐야 하는 머티리얼 변화다(45.2.11절 TNR1c0).
+enum class RenderMaterialChange : uint8 {
+    // 없다(그림자 깊이에 닿지 않는 값만 바뀐 것도 여기다).
+    None,
+    // 값만 바뀌었고 그 머티리얼의 그림자 깊이가 값에 달렸다(ShadowDepthMaterialNeeded). 쓰는 행의
+    // 그림자 서명만 바꾼다.
+    ShadowValues,
+    // 구조나 최대 WPO 변위가 바뀌었다(추가·엔진 기본 지정 포함). 쓰는 행의 그리기 항목을 다시
+    // 만든다.
+    Structure
+};
+
 struct RenderMaterial;
 
-// section 머티리얼(own — 없거나 표에 없으면 nullptr)과 엔진 기본 머티리얼(없으면 nullptr)로 고른다.
-// own이 Surface 영역이 아니면 Skip처럼 본다(메시는 표면 머티리얼만 그린다 — 30.5절 개정 133).
-// own이 Draw면 Own, Wait면 Wait다. own이 없거나 Skip이면 기본 머티리얼이 Draw일 때 EngineDefault,
-// Wait일 때 Wait, 없거나 Skip이면 판정 문맥이 없을 때(hasContext 거짓 — 장치를 열기 전) Wait, 있을
-// 때 MissingDefault다.
+// section 머티리얼(own — 없거나 테이블에 없으면 nullptr)과 엔진 기본 머티리얼(없으면 nullptr)로
+// 고른다. own이 Surface 영역이 아니면 Skip처럼 본다(메시는 표면 머티리얼만 그린다 — 30.5절 개정
+// 133). own이 Draw면 Own, Wait면 Wait다. own이 없거나 Skip이면 기본 머티리얼이 Draw일 때
+// EngineDefault, Wait일 때 Wait, 없거나 Skip이면 판정 문맥이 없을 때(hasContext 거짓 — 장치를 열기
+// 전) Wait, 있을 때 MissingDefault다.
 ROCKS_RENDERER_API SectionMaterialChoice ChooseSectionMaterial(const RenderMaterial* own,
                                                                const RenderMaterial* engineDefault,
                                                                bool hasContext) noexcept;
@@ -114,8 +137,10 @@ struct RendererMaterialContext {
     material::MaterialQualityLevel quality = material::MaterialQualityLevel::None;
     void* user = nullptr;
     // 묶음 완결 판정이다(RS0b3은 Project 셰이더 집합의 MaterialBundlePasses). null이면
-    // Incomplete다.
+    // Incomplete다. vertexInput은 그 정점 입력의 pass를 본다(StaticMesh는 meshReady, Terrain은
+    // terrainReady). 둘 가운데 하나라도 완결이면 머티리얼은 그릴 수 있다.
     MaterialBundleState (*bundleState)(void* user, uint64 bundleId,
+                                       shader::VertexInputTypeId vertexInput,
                                        const material::MaterialShaderTraitsFixed& traits) = nullptr;
     // 묶음 완결이 아닐 때 공급자 상태다(MaterialSystem 11.6절 MDS-3 세부 — RendererGpu는 Project
     // 집합에 있는 묶음이면 Unknown, 없으면 공급자의 BundleProvision). null이면 Unknown이다.
@@ -128,16 +153,17 @@ struct RendererMaterialContext {
     RenderResourceState (*textureState)(void* user, RenderTextureRef texture) = nullptr;
 };
 
-// 표 안의 머티리얼 하나다. 빌린 칸(parameters·artifacts·formatArtifacts)은 게임 lane lease가
-// 살린다(RenderMaterialDesc 수명 규칙).
+// 테이블 안의 머티리얼 하나다. 빌린 칸(artifacts·formatArtifacts)은 게임 lane lease가
+// 살린다(RenderMaterialDesc 수명 규칙). parameters는 테이블이 갖는 사본이다 — 값 교체가
+// 버려져도(할당 실패로 적용하지 못한 packet) 이미 놓은 값을 읽지 않는다.
 struct RenderMaterial {
     explicit RenderMaterial(Allocator& allocator) noexcept
-        : textures(allocator), textureExtents(allocator), subsurfaceProfiles(allocator),
-          toonProfiles(allocator), sparseVolumeTextures(allocator),
-          userSceneTextureOverrides(allocator), constants(allocator) {
+        : parameters(allocator), textures(allocator), textureExtents(allocator),
+          subsurfaceProfiles(allocator), toonProfiles(allocator), sparseVolumeTextures(allocator),
+          userSceneTextureOverrides(allocator), textureReferences(allocator), constants(allocator) {
     }
 
-    Span<const material::MaterialParameterInfo> parameters;
+    Array<material::MaterialParameterInfo> parameters;
     Span<const material::MaterialArtifact> artifacts;
     Span<const material::MaterialFormatArtifact> formatArtifacts;
     uint32 referencedTextureCount = 0;
@@ -147,18 +173,21 @@ struct RenderMaterial {
     // textures와 같은 순서의 크기(쿠킹 mip 0 — 복사본)다. 상수 평가가 읽는다.
     Array<RenderTextureExtent> textureExtents;
     // artifact 주인 번호 공간 순 subsurface profile(복사본 — 살아 있는 profile마다 사용자 하나를
-    // 잡는다)과 검증 표 크기, override(null이면 없음 — 있으면 사용자 하나)다(32.6.5절).
+    // 잡는다)과 검증 테이블 크기, override(null이면 없음 — 있으면 사용자 하나)다(32.6.5절).
     Array<RenderSubsurfaceProfileId> subsurfaceProfiles;
     uint32 subsurfaceProfileCount = 0;
     RenderSubsurfaceProfileId subsurfaceProfileOverride;
-    // toon profile 표와 override다(ToonShading 5절 — 사용자 수 규칙은 subsurface profile과 같다).
+    // toon profile 테이블과 override다(ToonShading 5절 — 사용자 수 규칙은 subsurface profile과
+    // 같다).
     Array<RenderToonProfileId> toonProfiles;
     uint32 toonProfileCount = 0;
     RenderToonProfileId toonProfileOverride;
-    // Material::referencedSparseVolumeTextures 순 SVT(복사본 — null은 없음 binding)와 검증 표
+    // Material::referencedSparseVolumeTextures 순 SVT(복사본 — null은 없음 binding)와 검증 테이블
     // 크기다(48.10절 3).
     Array<RenderSparseVolumeTextureId> sparseVolumeTextures;
     uint32 referencedSparseVolumeTextureCount = 0;
+    // 마지막으로 받은 삽입 텍스처 내용의 번호다(RenderMaterialDesc::textureContentRevision).
+    uint64 textureContentRevision = 0;
     // 후처리 속성(복사본 — 51.9.6절 PP6c, hasPostProcess가 거짓이면 기본값)과 사용자 장면 텍스처
     // 이름 바꾸기다.
     bool hasPostProcess = false;
@@ -174,14 +203,35 @@ struct RenderMaterial {
     material::MaterialRenderState state;
     // 셰이더 묶음 id(MaterialShaderBundleId(artifact.shaderSetId))다.
     uint64 bundleId = 0;
+    // 묶음이 StaticMesh 정점 입력 pass를 모두 갖췄는가다(판정이 Draw·Wait일 때만 참일 수 있다).
+    // 지형 조합 머티리얼은 Terrain 셰이더만 가져 거짓이고, 메시 section은 엔진 기본 머티리얼로
+    // 바꾼다. 표면이 아닌 영역은 정점 입력이 없어 묶음이 완결이면 참이다.
+    bool meshReady = false;
+    // 묶음이 Terrain 정점 입력 pass를 모두 갖췄는가다(판정이 Draw·Wait일 때만 참일 수 있다). 표면이
+    // 아닌 영역은 정점 입력이 없어 묶음이 완결이면 참이다.
+    bool terrainReady = false;
+    // artifact 텍스처 slot마다 지금 읽는 textures·sparseVolumeTextures 번호다
+    // (MaterialTextureReference). 목록은 그대로 두고 파라미터가 가리키는 번호만 바꾼 갱신을
+    // 알아본다.
+    Array<uint32> textureReferences;
     // 상수 블록 float(floatVectors × 4 — 상수 블록 byte 그대로)다.
     Array<float> constants;
     RenderMaterialVerdict verdict = RenderMaterialVerdict::Wait;
     RenderMaterialReason reason = RenderMaterialReason::NoContext;
     // Draw 판정의 머티리얼이 Polyte 셰이더도 갖는가다. 거짓이면 쓰는 인스턴스를 대체 메시로 그린다.
     bool polyteShaders = false;
-    // 판정·렌더 상태·상수·텍스처가 바뀔 때마다 오른다(렌더러 GPU 자원이 이 값으로 다시 만든다).
+    // 판정·렌더 상태·상수·텍스처가 바뀔 때마다 오른다(렌더러가 GPU 상수·텍스처 묶기를 이 값으로
+    // 다시 만든다).
     uint64 revision = 0;
+    // artifact·판정·렌더 상태가 바뀔 때만 오른다(렌더러가 셰이더까지 다시 여는 기준 — 45.2.11절).
+    uint64 structureRevision = 0;
+    // 그림자 깊이가 달라질 수 있는 마지막 변화의 번호다(테이블 전체 counter — 머티리얼끼리 겹치지
+    // 않는다). 구조가 바뀌거나, ShadowDepthMaterialNeeded인 머티리얼의 값이 바뀌면 새 번호를
+    // 받는다.
+    uint64 shadowRevision = 0;
+    // 쿠킹 데이터 전체를 검증했는가다. 값 갱신은 파라미터 테이블만 다시 본다(artifacts·
+    // formatArtifacts와 수는 추가 때 값 그대로다).
+    bool cookedDataValid = false;
 };
 
 // 텍스처 매개변수 하나를 다른 텍스처로 바꾸는 값이다(EvaluateConstants — 크기는 쿠킹 mip 0).
@@ -206,23 +256,23 @@ public:
     }
 
     // adds의 머티리얼을 넣을 행 용량을 확보한다(RenderIdIndexLimit를 넘는 index는 세지 않는다).
-    // 오류: 할당 실패(표는 그대로).
+    // 오류: 할당 실패(테이블은 그대로).
     Result<void> Reserve(Span<const RenderMaterialAdd> adds) noexcept;
 
-    // profile 표다(32.6.5절 — 렌더러가 생성 때 준다). 머티리얼이 가리키는 profile의 행을 상수
+    // profile 테이블이다(32.6.5절 — 렌더러가 생성 때 준다). 머티리얼이 가리키는 profile의 행을 상수
     // 입력으로 쓰고 사용자 수를 잡는다. null이면 profile을 가리키는 머티리얼 추가·갱신이
-    // NotFound다. 머티리얼을 넣기 전에 정하고 바꾸지 않는다(잡은 사용자 수가 그 표에 있다).
+    // NotFound다. 머티리얼을 넣기 전에 정하고 바꾸지 않는다(잡은 사용자 수가 그 테이블에 있다).
     void SetSubsurfaceProfiles(RenderSubsurfaceProfileTable* profiles) noexcept {
         profiles_ = profiles;
     }
 
-    // toon profile 표다(ToonShading 5절 — 규칙은 SetSubsurfaceProfiles와 같다).
+    // toon profile 테이블이다(ToonShading 5절 — 규칙은 SetSubsurfaceProfiles와 같다).
     void SetToonProfiles(RenderToonProfileTable* profiles) noexcept {
         toonProfiles_ = profiles;
     }
 
-    // SVT 표다(48.10절 3 — 렌더러가 생성 때 준다). 머티리얼 추가·갱신이 null이 아닌 SVT id가 살아
-    // 있는지 본다(사용자 수는 잡지 않는다 — 나중에 지워진 SVT는 binding 조회가 없음으로 본다).
+    // SVT 테이블이다(48.10절 3 — 렌더러가 생성 때 준다). 머티리얼 추가·갱신이 null이 아닌 SVT id가
+    // 살아 있는지 본다(사용자 수는 잡지 않는다 — 나중에 지워진 SVT는 binding 조회가 없음으로 본다).
     // null이면 SVT를 가리키는 머티리얼 추가·갱신이 NotFound다.
     void SetSparseVolumeTextures(const RenderSparseVolumeTextureTable* table) noexcept {
         sparseVolumeTextureTable_ = table;
@@ -232,8 +282,8 @@ public:
     // textures 수가 referencedTextureCount와 다름, subsurfaceProfiles·toonProfiles 수가 desc의 수와
     // 다름, sparseVolumeTextures 수가 referencedSparseVolumeTextureCount와 다름), NotFound(살아
     // 있지 않은 profile·override·SVT), AlreadyExists(같은 index가 살아 있음), StaleHandle(그
-    // index의 지난 generation 이하), 할당 실패(표는 그대로). 쿠킹 데이터 손상은 오류가 아니라 자원
-    // Failed(판정 Skip, Log Error 한 번)다.
+    // index의 지난 generation 이하), 할당 실패(테이블은 그대로). 쿠킹 데이터 손상은 오류가 아니라
+    // 자원 Failed(판정 Skip, Log Error 한 번)다.
     Result<void> Add(RenderMaterialId id, const RenderMaterialDesc& desc) noexcept;
 
     // 살아 있는 머티리얼의 기술 전체를 바꾸고 다시 판정한다(다시 쿠킹한 머티리얼 — artifact·칸 수가
@@ -307,9 +357,15 @@ public:
         return Find(engineDefault_);
     }
 
-    // 마지막 TakeChanged 뒤 판정·렌더 상태가 바뀐 머티리얼이다(추가 포함, 순서는 바뀐 순).
+    // 마지막 ClearChanged 뒤 장면이 봐야 하는 머티리얼이다(추가 포함, 순서는 처음 바뀐 순, 하나씩).
+    // 그림자 깊이에 닿지 않는 값만 바뀐 머티리얼은 없다.
     Span<const RenderMaterialId> Changed() const noexcept {
         return changed_.View();
+    }
+
+    // id가 마지막 ClearChanged 뒤 어떻게 바뀌었는가다(살아 있지 않거나 null이면 None).
+    RenderMaterialChange ChangeOf(RenderMaterialId id) const noexcept {
+        return IsLive(id) ? changes_[id.slot.index] : RenderMaterialChange::None;
     }
 
     // 마지막 ClearChanged 뒤 판정 문맥을 바꿨는가다(장면이 모든 행을 다시 만든다 — 문맥 유무가
@@ -318,17 +374,23 @@ public:
         return contextChanged_;
     }
 
-    void ClearChanged() noexcept {
-        changed_.Clear();
-        contextChanged_ = false;
-    }
+    void ClearChanged() noexcept;
 
 private:
     bool IsLive(RenderMaterialId id) const noexcept;
-    // 머티리얼 하나를 다시 판정한다(판정·렌더 상태·상수가 바뀌면 Changed에 넣는다).
-    // resourcesChanged면 판정·상수가 같아도 revision을 올린다(텍스처·artifact 교체 — GPU 자원이 새
-    // 것을 묶어야 한다).
-    void Evaluate(uint32 row, bool resourcesChanged = false) noexcept;
+    // 다시 판정하는 까닭이다. Textures는 판정·상수가 같아도 값 변화로 본다(텍스처 교체는 GPU가 새
+    // 텍스처를 묶어야 하고, 내용 변화는 캐시된 그림자와 voxel이 낡는다). Context는 늘 구조 변화로
+    // 본다(셰이더 집합이 바뀌었을 수 있다). 기술 전체를 바꾼 뒤에도 이것이다.
+    enum class EvaluateCause : uint8 {
+        Values,
+        Textures,
+        Context
+    };
+    // 머티리얼 하나를 다시 판정하고 바뀜을 적는다.
+    void Evaluate(uint32 row, EvaluateCause cause = EvaluateCause::Values) noexcept;
+    // 장면이 볼 변화를 적는다(None이면 그대로, 이미 적은 것보다 큰 변화만 남긴다). 용량은 추가 때
+    // 행 수만큼 잡아 두어 실패하지 않는다.
+    void MarkChanged(uint32 row, RenderMaterialChange change) noexcept;
     // slot의 텍스처 크기다(대상이 없으면 0).
     material::MaterialTextureExtent TextureExtentOf(const RenderMaterial& material,
                                                     const material::MaterialArtifact& artifact,
@@ -346,7 +408,7 @@ private:
     // desc를 material에 담는다(profile 사용자를 옮긴다 — CheckDesc 전제). 판정·revision은 건드리지
     // 않는다. 오류: 할당 실패(그대로).
     Result<void> StoreDesc(RenderMaterial& material, const RenderMaterialDesc& desc) noexcept;
-    // null이 아닌 SVT가 모두 살아 있는가다(SVT 표가 없으면 모두 null일 때만 참).
+    // null이 아닌 SVT가 모두 살아 있는가다(SVT 테이블이 없으면 모두 null일 때만 참).
     bool SparseVolumeTexturesLive(Span<const RenderSparseVolumeTextureId> ids) const noexcept;
     // material의 후처리 속성과 이름 바꾸기를 바꾼다. changed는 값이 달라졌는가다. 오류: 할당
     // 실패(그대로).
@@ -369,6 +431,10 @@ private:
     Array<uint32> users_;
     Array<RenderMaterial> materials_;
     Array<RenderMaterialId> changed_;
+    // 행마다 마지막 ClearChanged 뒤 변화다(changed_와 같은 내용).
+    Array<RenderMaterialChange> changes_;
+    // RenderMaterial::shadowRevision이 받는 번호다.
+    uint64 shadowRevisionCounter_ = 0;
     Array<material::MaterialTextureExtent> extents_;
     material::MaterialConstantWorkspace workspace_;
     uint32 liveCount_ = 0;

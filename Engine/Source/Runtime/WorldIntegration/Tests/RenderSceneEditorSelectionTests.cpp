@@ -2,6 +2,7 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <RenderBase/RenderLane.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -11,6 +12,7 @@
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
+#include <WorldIntegration/Rendering/EditorSelectionOutlineIds.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
@@ -150,6 +152,213 @@ TEST(WorldIntegration_RenderSceneEditorSelectionSurvivesRecreation) {
     // 빈 handle은 무동작이다.
     rig.scene->SetEditorSelection(ObjectHandle{}, EditorSelectionMark::Selected);
     CHECK(rig.scene->GetEditorSelection(ObjectHandle{}) == EditorSelectionMark::None);
+    REQUIRE(rig.Settle());
+}
+
+// 외곽선 묶음 번호(Renderer 45.2.13절): 28개까지 겹치지 않고, 많이 골랐다가 줄이거나 한꺼번에
+// 바꿔도 겹친 채 남지 않으며, 그대로인 묶음은 번호를 지킨다.
+TEST(WorldIntegration_EditorSelectionOutlineIds) {
+    SystemAllocator allocator;
+    constexpr uint32 Count = render::RenderInstanceEditorOutlineCount;
+    const auto group = [](uint32 index) noexcept { return ObjectHandle{1, index, 1}; };
+    // [first, last) 묶음이 쓰는 번호 가운데 가장 많이 겹친 수다(범위 밖 번호면 0).
+    const auto mostShared = [&](const EditorSelectionOutlineIds& ids, uint32 first,
+                                uint32 last) noexcept -> uint32 {
+        uint32 uses[Count] = {};
+        uint32 most = 0;
+        for (uint32 index = first; index < last; ++index) {
+            const uint32 outline = ids.OutlineOf(group(index));
+            if (outline >= Count) {
+                return 0;
+            }
+
+            most = ++uses[outline] > most ? uses[outline] : most;
+        }
+
+        return most;
+    };
+
+    EditorSelectionOutlineIds ids(allocator);
+    for (uint32 index = 0; index < Count; ++index) {
+        REQUIRE(ids.AddUser(group(index)));
+    }
+
+    // 아직 정하지 않은 번호는 0이고, 정하면 모두 다르다.
+    CHECK(ids.OutlineOf(group(Count - 1)) == 0 && ids.OutlineOf(group(Count)) == 0);
+    ids.Assign();
+    CHECK(mostShared(ids, 0, Count) == 1);
+
+    // 사용자가 둘이면 하나를 빼도 묶음이 남는다. 모르는 묶음을 빼도 아무 일이 없다.
+    REQUIRE(ids.AddUser(group(5)));
+    ids.RemoveUser(group(5));
+    ids.RemoveUser(ObjectHandle{});
+    CHECK(ids.GroupCount() == Count);
+
+    // 하나를 바꾸면 나머지는 번호를 지키고 새 묶음이 빈 번호를 받는다.
+    uint32 before[Count] = {};
+    for (uint32 index = 0; index < Count; ++index) {
+        before[index] = ids.OutlineOf(group(index));
+    }
+
+    REQUIRE(ids.AddUser(group(Count)));
+    ids.RemoveUser(group(5));
+    CHECK(ids.GroupCount() == Count);
+    ids.Assign();
+    CHECK(ids.OutlineOf(group(Count)) == before[5]);
+    for (uint32 index = 0; index < Count; ++index) {
+        CHECK(index == 5 || ids.OutlineOf(group(index)) == before[index]);
+    }
+
+    // 넘치면 고르게 나눠 쓰고, 줄이면 겹치던 묶음이 빈 번호로 흩어진다.
+    REQUIRE(ids.AddUser(group(5)));
+    ids.RemoveUser(group(Count));
+    for (uint32 index = Count; index < Count + 12; ++index) {
+        REQUIRE(ids.AddUser(group(index)));
+    }
+
+    ids.Assign();
+    CHECK(mostShared(ids, 0, Count + 12) == 2);
+    for (uint32 index = 0; index < Count + 12; ++index) {
+        // 번호를 함께 쓰는 쌍을 둘 다 남긴다(0–11과 28–39).
+        if (index >= 12 && index < Count) {
+            ids.RemoveUser(group(index));
+        }
+    }
+
+    ids.Assign();
+    CHECK(ids.GroupCount() == 24);
+    CHECK(mostShared(ids, 0, 12) == 1 && mostShared(ids, Count, Count + 12) == 1);
+    for (uint32 left = 0; left < 12; ++left) {
+        for (uint32 right = Count; right < Count + 12; ++right) {
+            CHECK(ids.OutlineOf(group(left)) != ids.OutlineOf(group(right)));
+        }
+    }
+
+    // 넣는 것이 먼저이고 빼는 것이 나중인 교체다. 도중에는 30개를 넘어도 끝나면 겹치지 않는다.
+    EditorSelectionOutlineIds swapped(allocator);
+    for (uint32 index = 0; index < 15; ++index) {
+        REQUIRE(swapped.AddUser(group(index)));
+    }
+
+    swapped.Assign();
+    for (uint32 index = 15; index < 30; ++index) {
+        REQUIRE(swapped.AddUser(group(index)));
+    }
+
+    for (uint32 index = 0; index < 15; ++index) {
+        swapped.RemoveUser(group(index));
+    }
+
+    swapped.Assign();
+    CHECK(swapped.GroupCount() == 15 && mostShared(swapped, 15, 30) == 1);
+
+    test::NFailAllocator failing(allocator);
+    EditorSelectionOutlineIds broken(failing);
+    failing.FailOnAttempt(1);
+    CHECK(broken.AddUser(group(0)).Error() == ErrorCode::OutOfMemory);
+    CHECK(broken.GroupCount() == 0);
+    failing.DisableFailure();
+    REQUIRE(broken.AddUser(group(0)));
+    broken.Assign();
+    CHECK(broken.GroupCount() == 1 && mostShared(broken, 0, 1) == 1);
+}
+
+// 선택이 28개를 넘었다가 줄면, 남은 인스턴스의 겹친 번호를 갱신으로 바로잡는다. 다시 고르는 순서에
+// 기대지 않는다.
+TEST(WorldIntegration_RenderSceneEditorSelectionSpreadsOutlines) {
+    constexpr uint32 Meshes = render::RenderInstanceEditorOutlineCount + 8;
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    rig.resources.meshReady = true;
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    ObjectHandle components[Meshes];
+    for (ObjectHandle& component : components) {
+        ObjectHandle actor;
+        component = rig.AddMesh(actor);
+        REQUIRE(!component.IsNull());
+        rig.scene->SetEditorSelection(component, EditorSelectionMark::Selected);
+    }
+
+    // 인스턴스마다 렌더러가 지금 가진 번호다.
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    const Span<const render::RenderInstanceAdd> adds = frame.packets[0].changes.adds;
+    REQUIRE(adds.Size() == Meshes);
+    render::RenderInstanceId instances[Meshes];
+    uint32 outlines[Meshes] = {};
+    for (uint32 index = 0; index < Meshes; ++index) {
+        instances[index] = adds[index].id;
+        outlines[index] = adds[index].desc.flags & render::RenderInstanceEditorOutlineMask;
+    }
+
+    rig.connection->Commit(true);
+
+    // 번호를 함께 쓰는 한 쌍만 남긴다.
+    uint32 first = Meshes;
+    uint32 second = Meshes;
+    for (uint32 left = 0; left < Meshes && first == Meshes; ++left) {
+        for (uint32 right = left + 1; right < Meshes; ++right) {
+            if (outlines[left] == outlines[right]) {
+                first = left;
+                second = right;
+                break;
+            }
+        }
+    }
+
+    REQUIRE((first < Meshes && second < Meshes));
+    for (uint32 index = 0; index < Meshes; ++index) {
+        const Optional<ObjectHandle> component = rig.scene->FindComponent(instances[index]);
+        REQUIRE(component.HasValue());
+        if (index != first && index != second) {
+            rig.scene->SetEditorSelection(component.Value(), EditorSelectionMark::None);
+        }
+    }
+
+    REQUIRE(rig.Frame(frame));
+    for (const render::RenderInstanceFlagsUpdate& update : frame.packets[0].changes.flagUpdates) {
+        for (uint32 index = 0; index < Meshes; ++index) {
+            if (instances[index] == update.id) {
+                outlines[index] = update.flags & render::RenderInstanceEditorOutlineMask;
+            }
+        }
+    }
+
+    CHECK(outlines[first] != outlines[second]);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+}
+
+// 메시의 묶음이다: 다른 Actor는 다른 번호이고, 직접 고른 컴포넌트는 자기 묶음으로 옮긴다. 한
+// Actor의 여러 컴포넌트가 한 번호인 것은 지형 시험이 본다(RenderSceneTerrainEditorSelection).
+TEST(WorldIntegration_RenderSceneEditorSelectionGroupsByActor) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    rig.resources.meshReady = true;
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    ObjectHandle actors[2];
+    const ObjectHandle mesh = rig.AddMesh(actors[0]);
+    const ObjectHandle other = rig.AddMesh(actors[1]);
+    REQUIRE((!mesh.IsNull() && !other.IsNull()));
+    rig.scene->SetEditorSelection(mesh, EditorSelectionMark::Selected);
+    rig.scene->SetEditorSelection(other, EditorSelectionMark::Selected);
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.adds.Size() == 2);
+    const auto outlineOf = [](uint32 flags) noexcept {
+        return flags & render::RenderInstanceEditorOutlineMask;
+    };
+    const uint32 first = outlineOf(frame.packets[0].changes.adds[0].desc.flags);
+    CHECK(first != outlineOf(frame.packets[0].changes.adds[1].desc.flags));
+    rig.connection->Commit(true);
+
+    // SelectedComponent는 Actor의 묶음에서 자기 묶음으로 옮긴다. 컴포넌트가 하나뿐이면 빈 번호를
+    // 그대로 다시 받고 색도 같으므로 보낼 것이 없다.
+    rig.scene->SetEditorSelection(mesh, EditorSelectionMark::SelectedComponent);
+    CHECK(rig.scene->GetEditorSelection(mesh) == EditorSelectionMark::SelectedComponent);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.flagUpdates.IsEmpty());
+    rig.connection->Commit(true);
     REQUIRE(rig.Settle());
 }
 

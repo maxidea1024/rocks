@@ -395,6 +395,8 @@ ContentHash LibraryCookKey(const ShaderLibraryCookDesc& desc, const ShaderFormat
     writer.Digest(format.definition.hash);
     // 렌더 경로는 형식 정의 파일이 아니라 쿠킹 설정이 정한다(라이브러리 머리 값 — 개정 75).
     writer.U8(static_cast<uint8>(format.definition.renderPaths));
+    // 정적 조명은 프로필 셰이더 설정이 정한다(Renderer 30.6.4절 RS7e1).
+    writer.U8(format.definition.staticLighting ? 1 : 0);
     writer.Digest(typeSet);
     writer.U32(static_cast<uint32>(entries.Size()));
     for (const ShaderLibraryBuildEntry& entry : entries) {
