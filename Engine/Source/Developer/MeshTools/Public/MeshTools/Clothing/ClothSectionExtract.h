@@ -24,7 +24,7 @@ inline constexpr uint32 ClothExtractMinVertices = 3;
 // 1. 섹션 렌더 정점 [minVertex, maxVertex]를 번호 순서로 보며, 위치 거리² <=
 //    ClothExtractWeldDistanceSquared인 앞 대표 정점 가운데 가장 앞 것에 붙인다(없으면 새 대표 — UE
 //    O(n²) 첫 일치와 같은 결과를 격자 이웃 칸으로 찾는다).
-// 2. 대표 정점의 위치·법선(빌드 법선)을 옮긴다.
+// 2. 대표 정점의 위치·법선(빌드 법선)·색(8비트 sRGB, 빌드에 색이 없으면 흰색)을 옮긴다.
 // 3. 영향: 대표 렌더 정점의 칸을 가중치가 0이 아닌 동안 돈다. 메시 본 = built.boneMap[boneIndex],
 //    그 이름이 usedBoneNames에 없으면 끝에 더한다. 칸 = (이름 번호, 가중치 / built.weightTotal).
 //    남은 칸은 (ClothUnusedBoneSlot, 0)이다. 12칸을 넘으면 앞 12칸이다.
@@ -32,7 +32,7 @@ inline constexpr uint32 ClothExtractMinVertices = 3;
 // 5. 삼각형마다 넓이를 본다. 그다음 정점 수가 3–ClothMaxSimVertices 안인지 본다.
 // 계산은 double이다(UE FVector).
 //
-// out에서 쓰는 칸: positions·normals·indices·boneData·maxBoneWeights. weightMaps·
+// out에서 쓰는 칸: positions·normals·indices·colors·boneData·maxBoneWeights. weightMaps·
 // selfCollisionVertices·두 tether 목록은 비우고 fixedVertexCount는 0이다(쿠킹·천 편집이 채운다).
 //
 // 사용 예:

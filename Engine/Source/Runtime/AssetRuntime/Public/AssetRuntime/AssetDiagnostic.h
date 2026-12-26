@@ -477,7 +477,13 @@ enum class AssetDiagnosticCode : uint16 {
     // 쿠킹 게시(Docs/Design/SparksRelease.ko.md 4.2절 — 오류): PrimaryAsset이나 prefab이 Hard
     // 의존으로 함께 상주시키는 패키지 크기의 합이 프로파일 hardDependencyBudgetKb를 넘었다(asset =
     // 그 에셋, related = 폐포에서 가장 큰 에셋 — 크기와 목록은 로그).
-    HardDependencyBudgetExceeded
+    HardDependencyBudgetExceeded,
+    // 원본 LOD가 하나도 없는 정적·스킨 메시를 LOD 없이 쿠킹했다(Docs/Design/MeshAnimationAssets
+    // 5.5.2절 5, 6.7.2절 — 경고, 막 만든 빈 에셋은 오류가 아니다).
+    EmptyMesh,
+    // 스킨 메시 재임포트의 경고다(Docs/Design/MeshEditor 17.10절 MX9f3 — detail = LOD 번호): 새
+    // 원본의 위상이 달라, 파일에서 따로 넣은 morph target을 뺐다.
+    ImportedMorphDropped
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

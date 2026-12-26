@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingDataCopy.h>
@@ -182,8 +183,15 @@ TEST(ClothingDataCopy_CopiesRuntimeFields) {
     ClothingData copy(allocator);
     // 이미 찬 사본도 먼저 비운다.
     REQUIRE(CopyTestCloth(copy, allocator, names));
+#if ROCKS_WITH_EDITOR_DATA
+    REQUIRE(source.lods[0].simMesh.colors.TryPushBack(Color::White()));
+#endif
     REQUIRE(CopyClothingData(source, copy));
     CHECK(CopyTestSame(source, copy));
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집 칸(정점 색)은 옮기지 않는다.
+    CHECK(copy.lods[0].simMesh.colors.IsEmpty());
+#endif
     CHECK(copy.lods.Size() == 2);
     CHECK(copy.physicsAsset.Handle().IsNull());
 

@@ -757,7 +757,8 @@ public abstract class TestsModule : ModuleRules
     private const string ConfigTestSupportSource = ConfigTestSupportDirectory + "/ConfigTestSupport.cpp";
 
     // The recording device source the editor runner compiles without the rest of the RenderBase tests: the texture preview tests
-    // (Docs/Design/TextureEditor.ko.md section 7.4) run the render lane on it.
+    // (Docs/Design/TextureEditor.ko.md section 7.4) run the render lane on it, and the mesh editor section picking tests (Docs/Design/MeshEditor
+    // chapter 13, MX5b) attach a stand-in renderer to the preview world.
     private const string RenderTestSupportDirectory = "Engine/Source/Runtime/RenderBase/Tests";
 
     private const string RenderTestSupportSource = RenderTestSupportDirectory + "/RecordingDevice.cpp";
@@ -842,6 +843,7 @@ public abstract class TestsModule : ModuleRules
 
         // The asset editing tests use the asset test environment (AssetEnv), whose constructor is defined next to the asset runtime tests.
         // The terrain editor tests use the config fixture (ConfigFixture), whose constructor is defined next to the config tests.
+        // The mesh editor tests use the recording graphics device (RecordingDevice), defined next to the render tests.
         if (editor)
         {
             sources.Add(context.PathInRoot(AssetTestSupportSource));

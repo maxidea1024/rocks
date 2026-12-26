@@ -149,6 +149,52 @@ TEST(PlatformWindow_CustomFrameFixedSizeHasNoEdgesOrMaximize) {
     frame.PublishRegionMap({});
 }
 
+// 저장해 둔 자리에 다시 여는 창(Docs/Design/UiToolkit 33.25절): 자리와 논리 크기가 그대로 돌아오고,
+// 화면 밖 자리는 버린다.
+TEST(PlatformWindow_RestoredPlacementRoundTrip) {
+    SystemAllocator allocator;
+    constexpr IntVec2 Origin{40, 50};
+    // 어느 모니터에도 없는 자리다(이제 없는 모니터).
+    constexpr IntVec2 Gone{1000000, 1000000};
+    for (const WindowFrame frame : {WindowFrame::System, WindowFrame::Custom}) {
+        if (!Window::SupportsFrame(frame)) {
+            continue;
+        }
+
+        WindowDesc desc{.title = "Placement",
+                        .width = FrameWidth,
+                        .height = FrameHeight,
+                        .visible = false,
+                        .useDesktopPosition = true,
+                        .desktopPosition = Origin,
+                        .positionClientOrigin = true,
+                        .requireOnScreen = true,
+                        .frame = frame,
+                        .centerInWorkArea = true};
+        auto window = Window::Create(allocator, desc);
+        REQUIRE(window);
+        auto placed = window.Value()->RestoredPlacement();
+        if (!placed && placed.Error() == ErrorCode::Unsupported) {
+            return;
+        }
+
+        REQUIRE(placed);
+        CHECK(placed.Value().desktopPosition == Origin);
+        CHECK(placed.Value().size ==
+              Vec2(static_cast<float>(FrameWidth), static_cast<float>(FrameHeight)));
+        CHECK(!placed.Value().maximized && !window.Value()->IsShown());
+
+        desc.desktopPosition = Gone;
+        auto moved = Window::Create(allocator, desc);
+        REQUIRE(moved);
+        placed = moved.Value()->RestoredPlacement();
+        REQUIRE(placed);
+        CHECK(placed.Value().desktopPosition.x < Gone.x);
+        CHECK(placed.Value().desktopPosition.y < Gone.y);
+        CHECK(moved.Value()->IsAtDesktopPoint(Gone) == false);
+    }
+}
+
 TEST(PlatformWindow_CustomFrameCloseRequestAndSystemFrameZones) {
     // 직접 그린 테두리가 없는 플랫폼은 아래 Unsupported 시험이 맡는다.
     if (!Window::SupportsFrame(WindowFrame::Custom)) {

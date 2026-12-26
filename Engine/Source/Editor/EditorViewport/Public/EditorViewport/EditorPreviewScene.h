@@ -155,8 +155,21 @@ public:
     // 하늘 구는 대상이 늘 안에 있게 키운다. 오류: 비유한·뒤집힌 경계 InvalidArgument.
     Result<void> FitToTarget(const Box<double>& bounds) noexcept;
 
-    // 프레임 갱신이다. 조명이 돌면 지난 시간만큼 돌린다(World::UpdateEditorFrame — host가 그리기
-    // 전에 프레임마다 부른다). 실패는 같은 오류가 이어지면 처음 한 번 Error로 남긴다.
+    // 참이면 프레임 갱신이 World를 Tick한다: Actor와 컴포넌트가 움직이고 천이 돈다(MeshEditor
+    // 15.5절). 처음 켤 때 World를 BeginPlay한다. 거짓이면 시계와 렌더 상태만 진행한다(기본). 끈
+    // 동안 흐른 시간은 다시 켜도 시뮬레이션에 들어가지 않는다. 강체는 켜도 움직이지 않는다(Preview
+    // World의 물리 장면은 질의 전용이다). 오류: BeginPlay의 오류(꺼진 채다).
+    //
+    // 사용 예(viewport가 보이고 Realtime인 동안만 돌리기, 프레임마다):
+    //   (void)scene.SetTicking(viewport.IsOnScreen() && viewport.View().IsRealtime());
+    Result<void> SetTicking(bool ticking) noexcept;
+
+    bool IsTicking() const noexcept {
+        return ticking_;
+    }
+
+    // 프레임 갱신이다. 조명이 돌면 지난 시간만큼 돌린다(World::UpdateEditorFrame이나 World::Tick —
+    // host가 그리기 전에 프레임마다 부른다). 실패는 같은 오류가 이어지면 처음 한 번 Error로 남긴다.
     void UpdateFrame(double seconds) noexcept override;
 
     // 장면 구성요소다(시험·진단).
@@ -231,6 +244,7 @@ private:
     usize appliedProfile_ = 0;
     usize appliedProfileCount_ = 0;
     uint64 settingsRevision_ = 0;
+    bool ticking_ = false;
     ErrorCode reportedFrameError_ = ErrorCode::None;
 };
 

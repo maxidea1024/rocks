@@ -129,6 +129,27 @@ void RetireVoxelHandle(RenderHandle& handle, Array<RenderHandle>& retired) noexc
 
 } // namespace
 
+VoxelRowState MakeVoxelRowState(const RenderScene& scene, uint32 row) noexcept {
+    VoxelRowState state;
+    if (row < scene.RowCount() && IsVoxelizedRow(scene, row)) {
+        state.bounds = VoxelRowBounds(scene, row);
+        state.localToWorld = scene.LocalToWorld(row);
+        state.mesh = scene.Mesh(row);
+        state.sectionKey = VoxelSectionKey(scene, row);
+        state.tracked = true;
+        state.movable = VoxelRowMovable(scene, row);
+    }
+
+    return state;
+}
+
+bool SameVoxelRow(const VoxelRowState& a, const VoxelRowState& b) noexcept {
+    // 행의 DirtyFrame만으로는 알 수 없다: 섹션 숨김과 머티리얼 배정은 GPU 행을 바꾸지 않는다.
+    return a.tracked == b.tracked && a.movable == b.movable &&
+           (!a.tracked ||
+            (a.localToWorld == b.localToWorld && a.mesh == b.mesh && a.sectionKey == b.sectionKey));
+}
+
 void RendererGpu::ReleaseVoxelViews(SceneBuffers& buffers, Array<RenderHandle>& retired) noexcept {
     for (UniquePtr<VoxelConeTracingViewState>& state : buffers.voxelViews) {
         RetireVoxelHandle(state->atlas, retired);
@@ -409,28 +430,14 @@ Result<void> RendererGpu::AddVoxelViewPasses(
 
     state.clipmap.Update(camera, state.occupied.View(), state.terrain.Pages());
     state.moving.Update(camera, state.movingOccupied.View());
-    // 바뀐 행(추가·이동·삭제·재질로 voxel화 section이 바뀜)의 옛·새 상자를 dirty로 둔다. 다시 만든
-    // clipmap은 점유 페이지가 이미 모두 dirty다.
+    // 바뀐 행(추가·이동·삭제·재질이나 섹션 상태로 voxel화 section이 바뀜)의 옛·새 상자를 dirty로
+    // 둔다. 다시 만든 clipmap은 점유 페이지가 이미 모두 dirty다.
     for (usize row = 0; row < trackedCount; ++row) {
         const uint32 index = static_cast<uint32>(row);
         VoxelRowState& remembered = state.rows[row];
         const bool now = row < rowCount && IsVoxelizedRow(scene, index);
-        VoxelRowState current;
-        if (now) {
-            current.bounds = VoxelRowBounds(scene, index);
-            current.localToWorld = scene.LocalToWorld(index);
-            current.mesh = scene.Mesh(index);
-            current.sectionKey = VoxelSectionKey(scene, index);
-            current.tracked = true;
-            current.movable = VoxelRowMovable(scene, index);
-        }
-
-        const bool same =
-            remembered.tracked == now && remembered.movable == current.movable &&
-            (!now || (row < rowCount && scene.DirtyFrame(index) <= state.seenSceneFrame) ||
-             (remembered.localToWorld == current.localToWorld && remembered.mesh == current.mesh &&
-              remembered.sectionKey == current.sectionKey));
-        if (!same) {
+        const VoxelRowState current = now ? MakeVoxelRowState(scene, index) : VoxelRowState();
+        if (!SameVoxelRow(remembered, current)) {
             // 옛 상자는 옛 층에서, 새 상자는 새 층에서 다시 만든다(36.6c절 BW5c).
             if (remembered.tracked) {
                 (remembered.movable ? state.moving : state.clipmap)

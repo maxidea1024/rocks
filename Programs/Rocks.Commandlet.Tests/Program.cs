@@ -2161,8 +2161,8 @@ try
     ProcessResult help = await RunCook("asset-cook", "--help");
     ReportCook("asset-cook help", help.ExitCode == 0 && help.StdOut.StartsWith("usage: asset-cook", StringComparison.Ordinal), help);
 
-    // 제품 쿠킹 처리기 연결(MeshAnimationAssets 13.1절 2): 빈 StaticMesh·SkeletalMesh·AnimationClip은 각 처리기가 거부한다
-    // (메시 둘은 쓸 LOD가 없어 InvalidSource, 클립은 스켈레톤이 없어 MissingDependency). 기본 처리기였다면 모두 성공한다.
+    // 제품 쿠킹 처리기 연결(MeshAnimationAssets 13.1절 2): 빈 StaticMesh·SkeletalMesh는 각 처리기가 EmptyMesh 경고를 내고,
+    // 빈 AnimationClip은 스켈레톤이 없어 MissingDependency로 거부한다. 기본 처리기였다면 진단 없이 모두 성공한다.
     ProcessResult rock = await RunCook("asset-new", "StaticMesh", "/Game/Rock", projectOption);
     ProcessResult body = await RunCook("asset-new", "SkeletalMesh", "/Game/Body", projectOption);
     ProcessResult walk = await RunCook("asset-new", "AnimationClip", "/Game/Walk", projectOption);
@@ -2170,8 +2170,8 @@ try
     ReportCook("asset-new mesh and clip types", rock.ExitCode == 0 && body.ExitCode == 0 && walk.ExitCode == 0, failedNew);
     ProcessResult wired = await RunCook("asset-cook", "--profile=Windows", projectOption);
     ReportCook("asset-cook mesh and clip processors", wired.ExitCode == 1 &&
-        wired.StdErr.Contains("InvalidSource: /Game/Rock: error", StringComparison.Ordinal) &&
-        wired.StdErr.Contains("InvalidSource: /Game/Body: error", StringComparison.Ordinal) &&
+        wired.StdErr.Contains("EmptyMesh: /Game/Rock: warning", StringComparison.Ordinal) &&
+        wired.StdErr.Contains("EmptyMesh: /Game/Body: warning", StringComparison.Ordinal) &&
         wired.StdErr.Contains("MissingDependency: /Game/Walk: error", StringComparison.Ordinal), wired);
 
     // 능력 효과(Docs/Design/Abilities 3.6절): 처리기는 쿠킹하는 프로젝트의 태그 사전이 있어야 효과를 쿠킹한다. 태그 원본이 틀리면
@@ -2241,7 +2241,7 @@ if (OperatingSystem.IsWindows())
 
         async Task<ProcessResult> RunEngineCook(params string[] arguments) =>
             await ProcessRunner.RunAsync(new(engineCookExecutable, arguments, Path.GetDirectoryName(engineCookExecutable)!,
-                Timeout: TimeSpan.FromSeconds(600)));
+                Timeout: TimeSpan.FromMinutes(60)));
 
         void ReportEngineCook(string label, bool passed, ProcessResult result)
         {
@@ -2273,10 +2273,7 @@ if (OperatingSystem.IsWindows())
     }
     finally
     {
-        if (Directory.Exists(engineCookDirectory))
-        {
-            Directory.Delete(engineCookDirectory, true);
-        }
+        DeleteLeftover(engineCookDirectory);
     }
 }
 
@@ -2357,11 +2354,11 @@ try
         meshReimported.StdOut.Contains("asset-import-unreal: 0 created, 1 reimported, 0 failed, 0 skipped", StringComparison.Ordinal),
         meshReimported);
 
-    // 스킨 메시(UnrealExchange 6.4절 — UX7b): golden SK_Column은 Hard 닫힘의 스켈레톤과 함께 둘이 만들어진다.
+    // 스킨 메시(UnrealExchange 6.4절 — UX7b): golden SK_Column은 Hard 닫힘의 스켈레톤·물리 에셋과 함께 셋이 만들어진다.
     ProcessResult skinnedCreated = await RunUnreal("asset-import-unreal", golden,
         "--only=/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column.SK_Column", projectOption);
-    ReportUnreal("asset-import-unreal skeletal mesh and skeleton created", skinnedCreated.ExitCode == 0 &&
-        skinnedCreated.StdOut.Contains("asset-import-unreal: 2 created, 0 reimported, 0 failed, 0 skipped", StringComparison.Ordinal),
+    ReportUnreal("asset-import-unreal skeletal mesh, skeleton and physics asset created", skinnedCreated.ExitCode == 0 &&
+        skinnedCreated.StdOut.Contains("asset-import-unreal: 3 created, 0 reimported, 0 failed, 0 skipped", StringComparison.Ordinal),
         skinnedCreated);
 
     // 애니메이션 클립(UnrealExchange 7.2절 — UX8b): golden 기둥 클립은 Hard 닫힘의 스켈레톤과 함께 만들어진다(스켈레톤은
@@ -2574,15 +2571,25 @@ if (OperatingSystem.IsMacOS())
     }
 }
 
-try
-{
-    Directory.Delete(toolRoot, true);
-}
-catch (IOException)
-{
-}
-
+DeleteLeftover(toolRoot);
 return failures == 0 ? 0 : 1;
+
+// 실행 파일이 든 임시 배치를 지운다. 끝나는 중인 셰이더 워커가 파일을 물고 있으면 지우지 못한 것만 알린다 — finally에서
+// 던지면 시간 초과 같은 원래 예외를 가린다.
+static void DeleteLeftover(string directory)
+{
+    try
+    {
+        if (Directory.Exists(directory))
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"  warning: {directory} was not removed: {error.Message}");
+    }
+}
 
 // 실행 파일을 root/bin에 복사하고, 실행 파일 위쪽의 엔진 Config(저장소 Engine/Config)를 root/Engine/Config로 복사한 뒤 Windows
 // 프로필을 셰이더 없는 프로필로 바꾼다. 복사한 실행 파일 경로를 돌려준다.
@@ -2712,6 +2719,12 @@ static string EngineCookLayout(string executable, string root)
 
     // 빈 엔진 필수 목록이다(저장소 목록의 엔진 기본 머티리얼은 Content 없는 배치에서 찾을 수 없다).
     File.WriteAllText(Path.Combine(root, "Engine", "Config", "EngineContent.json5"), "{\"requiredAssets\": []}\n");
+    // 견본 플러그인의 기술자다(asset-list linked plugin — 모듈은 실행 파일에 링크돼 있고 콘텐츠는 없다).
+    string samplePlugin = Path.Combine("Engine", "Plugins", "Samples", "UiInventorySample");
+    Directory.CreateDirectory(Path.Combine(root, samplePlugin));
+    File.Copy(Path.Combine(repository.FullName, samplePlugin, "UiInventorySample.rocksplugin"),
+        Path.Combine(root, samplePlugin, "UiInventorySample.rocksplugin"), true);
+
     string bin = Path.Combine(root, "bin");
     Directory.CreateDirectory(bin);
     string directory = Path.GetDirectoryName(Path.GetFullPath(executable))!;

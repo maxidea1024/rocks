@@ -65,15 +65,19 @@ public:
 
         const float shade = GizmoShadingAmbient + (1.0f - GizmoShadingAmbient) *
                                                       static_cast<float>(math::Min(facing, 1.0));
-        return out_.AddTriangle(render::RenderDepthGroup::Foreground,
-                                {a, b, c, GizmoColor(color, shade)});
+        return out_.AddTriangle(
+            render::RenderDepthGroup::Foreground,
+
+            render::RenderSimpleTriangle::Solid(a, b, c, GizmoColor(color, shade)));
     }
 
     // 화면을 보는 평면 삼각형이다(음영·버림 없음).
     Result<void> Flat(const Vec3d& a, const Vec3d& b, const Vec3d& c,
                       const LinearColor& color) noexcept {
-        return out_.AddTriangle(render::RenderDepthGroup::Foreground,
-                                {a, b, c, GizmoColor(color, 1.0f)});
+        return out_.AddTriangle(
+            render::RenderDepthGroup::Foreground,
+
+            render::RenderSimpleTriangle::Solid(a, b, c, GizmoColor(color, 1.0f)));
     }
 
     Result<void> Quad(const Vec3d& a, const Vec3d& b, const Vec3d& c, const Vec3d& d,

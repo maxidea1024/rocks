@@ -1,6 +1,7 @@
 #include "RenderSceneTestSupport.h"
 #include "SkinnedMeshTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
 
@@ -11,6 +12,7 @@ namespace rocks::test::render_scene_skinned_tests_file {
 
 using namespace rocks::test::render_scene_test_support;
 using rocks::test::skinned_mesh_component_tests_file::HeroAsset;
+using rocks::test::skinned_mesh_component_tests_file::SettingsFixture;
 using rocks::test::skinned_mesh_component_tests_file::SkinnedAssets;
 
 // 마지막 BuildFrame의 첫 packet 변경이다.
@@ -21,6 +23,9 @@ const render::SceneChangeList& Changes(const RenderSceneFrame& frame) noexcept {
 TEST(WorldIntegration_RenderSceneSendsSkinnedPoses) {
     SceneRig rig;
     REQUIRE(rig.Begin());
+    // morph 가중치의 상한은 CVar다.
+    SettingsFixture settings(rig.allocator, rig.types);
+    REQUIRE(settings.ready);
     SkinnedAssets assets(rig);
     REQUIRE(assets.ready);
     // LOD 셋(본 2, LOD l의 morph target l + 1개)이다.
@@ -90,6 +95,30 @@ TEST(WorldIntegration_RenderSceneSendsSkinnedPoses) {
     REQUIRE(rig.Frame(frame));
     CHECK(Changes(frame).skinPoses.IsEmpty());
     rig.connection->Commit(true);
+
+    // 자세가 그대로여도 morph 가중치가 달라지면 싣는다. 두 번째 pose가 이전 가중치를 맞추고, 그
+    // 뒤에는 싣지 않는다(엔진 런타임 38.9절).
+    const auto setWeight = [&](float weight) noexcept {
+        return IsTrue(rig.world->With<SkeletalMeshComponent>(
+            mesh, [&](SkeletalMeshComponent& component) noexcept {
+                return component.SetMorphTarget(assets.Intern("m0"), weight, false).IsOk();
+            }));
+    };
+    for (const float weight : {0.75f, 0.0f}) {
+        REQUIRE(setWeight(weight));
+        for (int sent = 0; sent < 2; ++sent) {
+            REQUIRE(rig.Frame(frame));
+            REQUIRE(Changes(frame).skinPoses.Size() == 1);
+            CHECK(Changes(frame).skinPoses[0].morphWeights[0] == weight);
+            rig.connection->Commit(true);
+        }
+
+        // 같은 값을 다시 쓰는 것은 바뀐 것이 아니다.
+        REQUIRE(setWeight(weight));
+        REQUIRE(rig.Frame(frame));
+        CHECK(Changes(frame).skinPoses.IsEmpty());
+        rig.connection->Commit(true);
+    }
 
     // 예측 LOD 2: 옛 인스턴스 제거, LOD 2 메시 추가, 새 인스턴스와 morph 셋의 pose.
     REQUIRE(IsTrue(rig.world->With<SkeletalMeshComponent>(

@@ -66,6 +66,9 @@ struct RenderIndexBufferDesc {
 struct RenderMeshSection {
     uint32 firstIndex = 0;
     uint32 indexCount = 0;
+    // 어떤 pass도 그리지 않는 섹션이다(쿠킹 MeshRenderSection::disabled — UE
+    // FSkelMeshRenderSection::bDisabled). 섹션 번호와 머티리얼 자리는 그대로 있다.
+    bool disabled = false;
 };
 
 // local bounds다(상자 중심·반 크기와 구 반지름 — 메시 에셋 bounds, cm).

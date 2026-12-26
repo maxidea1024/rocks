@@ -1476,6 +1476,10 @@ Result<bool> UiWindowSet::Step() noexcept {
     frameUpdating_ = false;
     // 고른 문구의 화면은 앞 Step의 batch로 찍으므로 창을 다시 그리기 전에 넘긴다.
     DeliverTextPick();
+    for (usize index = 0; index < listeners_.Size(); ++index) {
+        listeners_[index]->OnStepBegin();
+    }
+
     bool painted = false;
     // 앞 Step이 오류로 끝났으면 쌓인 대상이 남아 있다(지금은 없을 수 있는 창의 batch를 가리킨다).
     frame_.Clear();
