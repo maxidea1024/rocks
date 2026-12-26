@@ -491,6 +491,10 @@ Result<void> Application::SetCursorService(SharedPtr<CursorService> service) noe
     return Result<void>::Success();
 }
 
+SharedPtr<CursorService> Application::GetCursorService() const noexcept {
+    return host_ ? host_->Cursor() : SharedPtr<CursorService>{};
+}
+
 Result<void> Application::SetScreenColorService(SharedPtr<ScreenColorService> service) noexcept {
     UiHostServices* host = EnsureHostServices();
     if (!host) {
@@ -2728,6 +2732,39 @@ void Application::ReleasePointerCaptures(const Element& target) noexcept {
             return;
         }
     }
+}
+
+Result<void> Application::CapturePointer(Element& target, Vec2 at, bool lockCursor,
+                                         uint32 userId) noexcept {
+    if (cancelling_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    const SharedPtr<Element> owned =
+        root_.Get() == &target
+            ? root_
+            : (target.Parent() ? target.Parent()->FindChild(&target) : SharedPtr<Element>{});
+    if (!owned || !root_ || !target.IsWithin(*root_)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (!IsFocusablePath(&target)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 응답이 잡은 것과 같은 꼴이다. 누른 단추는 모르므로 왼쪽으로 둔다.
+    PointerEvent event{PointerEventType::Move, at};
+    event.userId = userId;
+    if (auto stored = SetCapture(event, owned, false); !stored) {
+        return stored;
+    }
+
+    if (lockCursor) {
+        LockCaptureCursor(event, owned);
+    }
+
+    return IsDragging(userId) || lockCursor ? Result<void>::Success()
+                                            : NarrowHoverToCaptor(userId, *owned, root_);
 }
 
 void Application::ReleaseCapture(PointerSource source, uint32 userId, uint32 pointerId) noexcept {

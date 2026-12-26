@@ -1,6 +1,6 @@
 # Rocks Strata — 53. Tryout 게임 화면(ST10e 상세 설계)
 
-개정 2(2026-12-26 — ST10e1 구현 반영, 53.4절). 개정 1(2026-12-26 — 설계). [35장](35-Tryout.ko.md)의 Tryout은 지금까지 화면 없이 돌았다. 이 장은 Tryout 동안 레벨 viewport에 게임 화면을 보이고 게임 입력을 주는 방법을 정한다.
+개정 3(2026-12-26 — ST10e2 입력 구현 반영, 53.5절). 개정 2(2026-12-26 — ST10e1 구현 반영, 53.4절). 개정 1(2026-12-26 — 설계). [35장](35-Tryout.ko.md)의 Tryout은 지금까지 화면 없이 돌았다. 이 장은 Tryout 동안 레벨 viewport에 게임 화면을 보이고 게임 입력을 주는 방법을 정한다.
 
 ## 53. Tryout 게임 화면
 
@@ -46,13 +46,15 @@ Rocks에서 확인한 사실:
 ShellTryout ── TryoutGameScreen(세션마다)
                  ├─ TryoutGameView(ui::Element, 장면 렌더 타깃)
                  ├─ SceneViewProvider → 지금 Tryout World
-                 ├─ input::InputState · GameInputFilter        (ST10e2)
-                 └─ GameViewportUi · GameViewportHost          (ST10e3)
+                 └─ TryoutGameInput                            (ST10e2)
+                      ├─ input::InputState · GameInputFilter · 게임패드
+                      └─ GameViewportUi(입력과 capture는 ST10e2, 그림은 ST10e3) · GameViewportHost
 TryoutViewports ── TryoutViewportSlot(레벨 viewport 패널)
 ```
 
 - `TryoutGameScreen`(EditorFramework private): 세션이 Running이 되면 요소를 만들어 지금 자리에 준다. 셸 프레임마다 `RunFrame` 뒤에 GameInstance의 지금 World를 보고, 바뀌었으면 view 등록을 새 World로 옮긴다(맵 이동). World는 주소와 문맥 id를 함께 비교한다.
 - `TryoutViewports`(EditorFramework public, `PanelContext::tryoutViewports`): 자리의 등록부다. 지금 자리는 마지막으로 누름을 받은 viewport다. 세션 도중에 그 패널이 닫히면 남은 자리 가운데 지금 자리로 옮긴다. 자리가 하나도 없으면 다시 열릴 때까지 화면 없이 돈다.
+- `TryoutGameInput`(EditorFramework private): 요소가 받은 포인터와 키를 게임 UI와 게임으로 나누고, 게임이 정한 마우스 잡기와 커서를 셸에 옮긴다. Subsystem이 준비되면 게임 화면 UI를 걸고(`OnSubsystemsReady`), 게임 프레임의 첫 단계에서 모은 입력을 주고(`PumpEvents`), World를 내리기 전에 뗀다(`BeginShutdown`).
 - 끝: 세션 Engine을 끝내기 전에 view 등록을 풀고 자리에서 요소를 뗀다. 편집 화면은 한 번 다시 그린다.
 
 ### 53.4 게임 view
@@ -69,26 +71,30 @@ TryoutViewports ── TryoutViewportSlot(레벨 viewport 패널)
 
 1. 게임 화면이 누름을 받으면 초점을 얻고 `SetWindowFocused(true, false)` 뒤에 그 누름을 보낸다. 누른 자리에서 바로 잡기 위해서다(UiToolkit 51.5절).
 2. 포인터 좌표는 화면 왼쪽 위를 원점으로 하는 물리 픽셀이다. 잡은 동안의 이동은 이동량으로 준다.
-3. `GameViewportHost`의 `LockPointer`·`UnlockPointer`는 요소의 응답(`capture`·`lockCursor`·`releaseCapture`)이 된다. 게임 프레임 안에서 부르면 응답이 없으므로 `Application`에 잡기를 직접 청한다.
+3. `GameViewportHost`의 `LockPointer`·`UnlockPointer`는 누름과 놓음의 응답(`capture`·`lockCursor`·`releaseCapture`)이 된다. 게임 코드가 이벤트 없이 잡거나 놓으면 게임 프레임 뒤의 `Sync`가 `Application::CapturePointer`와 `ReleasePointerCaptures`로 옮긴다. 게임이 잡지 않았어도 누른 단추가 남아 있으면 셸이 마우스를 쥔다. 화면 밖에서 놓은 단추를 받기 위해서다. 셸이 마우스를 잃으면 눌린 단추를 놓고 게임의 capture도 푼다.
 4. 키: PlayWorld 명령(Stop·Pause·Mouse Control)이 먼저다. 나머지는 게임에 주고, 게임이 쓰지 않아도 처리한 것으로 본다.
 5. 글자와 IME는 게임 UI의 입력란이 초점을 가졌을 때만 뜻이 있다(ST10e3).
 6. 게임패드는 세션이 도는 동안 셸이 읽어 게임 화면이 초점을 가졌을 때만 준다. 초점을 잃으면 놓은 상태를 한 번 준다.
-7. 초점을 잃으면 눌린 키와 단추를 모두 놓는다(`InputEvent::FocusLost`).
+7. 초점이 없는 화면의 포인터 이동은 게임 UI의 hover에만 쓰인다. 게임에는 놓는 것(`FocusLost`, `PointerCaptureLost`, `MouseLeave`, 놓은 패드)만 간다. 초점을 잃으면 눌린 키와 단추를 모두 놓는다(`InputEvent::FocusLost`).
 8. `Mouse Control` 명령(Shift+F1, `Strata.PlayWorld` 7번)은 게임 화면의 초점과 잡기를 모두 푼다.
+9. 커서 숨기기와 가두기는 셸 창의 `CursorService`에 건다(UiToolkit 23.5절). 숨기기는 커서가 화면 위에 있거나 화면이 마우스를 쥔 동안만, 가두기는 초점이 있는 동안만이다. 화면을 닫거나 다른 창으로 옮기면 되돌린다. 게임이 커서를 옮기는 청은 초점이 있을 때만 듣는다.
+10. 이벤트는 세션 안에서 거른다(`ShellTryoutHost::RunInSession` — 게임 UI의 처리기가 게임 코드이기 때문이다). 세션이 바쁘면(게임 프레임이나 거르기 안) 미뤘다가 다음 게임 프레임이 온 차례대로 거른다. 거르지 못하면 그 이벤트를 버리고 눌린 것을 모두 놓는다.
+11. 게임 화면을 보이는 동안 레벨 viewport의 편집 툴바는 숨고, 편집 단축키는 듣지 않는다.
 
 ### 53.6 단계
 
 | 단계 | 내용 | 통과 기준 |
 |---|---|---|
 | ST10e1 | `OnSubsystemsReady`, 렌더 연결, 게임 카메라 공용 함수, `TryoutViewports`, `TryoutGameView`(보기만), 레벨 viewport 자리, 맵 이동 | EngineTests: hook 순서와 실패. EditorTests: 자리 고르기, 요소 끼움과 되돌림, World가 바뀌면 view를 옮김. self-test: Play 뒤 게임 화면을 갈무리 |
-| ST10e2 | 입력: `InputState`, 거르기, 초점, 마우스 잡기, `Mouse Control` 명령, 게임패드, 안내 글 | EditorTests: 누름·이동·놓음·키가 게임 입력이 됨, 초점 없으면 가지 않음, Shift+F1이 푼다 |
+| ST10e2 | 입력: `InputState`, 거르기, 초점, 마우스 잡기, 커서, `Mouse Control` 명령, 게임패드 | EditorTests: 누름·이동·놓음·키가 게임 입력이 됨, 초점 없으면 가지 않음, 마지막 단추까지 쥠, Shift+F1과 닫기가 커서를 돌려줌, 게임 코드의 잡기가 셸에 옮겨짐, 바쁜 세션에서 차례를 지킴 |
 | ST10e3 | 게임 UI: `GameViewportUiSubsystem`·`PlayerScreenUi`, 텍스처 합성, 배율, 글꼴, 디버그 글자, 게임용 번역 서비스 | self-test: 화면 위젯이 장면 위에 보임 |
-| ST10e4 | 시작·끝 테두리, Play 설정(`Game Gets Mouse Control`), 새 창에서 Play | 설정 화면, 창을 닫으면 세션이 끝남 |
+| ST10e4 | 시작·끝 테두리, 마우스 안내 글(테두리와 함께 사라지므로 같이 한다), Tryout 툴바, Play 설정(`Game Gets Mouse Control`), 새 창에서 Play | 설정 화면, 창을 닫으면 세션이 끝남 |
 
 ### 53.7 한계
 
 - viewport 여러 개에 나눠 보이기(분할 화면, 여러 세션)는 ST10d다.
 - 카메라의 직교 투영, 중심이 어긋난 투영, 화면비 고정(위아래 검은 띠)은 화면에 반영하지 않는다. Sandbox도 같다. 두 화면이 같은 함수를 쓰므로 함께 넣는다.
+- Tryout이 도는 동안 다시 저장한 메시는 먼저 읽은 버전이 보인다. 세션의 에셋 관리자가 렌더 연결의 cache와 달라 메시를 에셋 id로 청하고, cache는 id마다 하나를 쥐기 때문이다. 세션을 다시 시작하면 새 버전이다.
 - Tryout 화면에서 편집 카메라로 빠져나오기(UE Eject, F8)는 후속이다.
 
 ### 53.8 개정 이력
@@ -97,3 +103,4 @@ TryoutViewports ── TryoutViewportSlot(레벨 viewport 패널)
 |---|---|---|
 | 1 | 2026-12-26 | 설계(STD351–STD357, 단계 ST10e1–ST10e4) |
 | 2 | 2026-12-26 | ST10e1 구현 반영: 가까운 평면, cut을 남기는 규칙, 검은 화면의 조건, 투영 한계 |
+| 3 | 2026-12-26 | ST10e2 구현 반영: `TryoutGameInput`, 누른 단추가 남은 동안 쥐기, 커서 숨기기와 가두기, 바쁜 세션의 미루기, 안내 글을 ST10e4로 옮김, 다시 저장한 메시의 한계 |

@@ -19,15 +19,21 @@ public:
     explicit WindowCursor(platform::Window& window) noexcept;
     ~WindowCursor() noexcept override;
 
-    // 잠금을 풀고 창과의 연결을 끊는다. 그 뒤 LockPointer는 NotReady, UnlockPointer는 아무것도 하지
-    // 않는다.
+    // 잠금과 가두기를 풀고 커서를 보인 뒤 창과의 연결을 끊는다. 그 뒤 UnlockPointer는 아무것도
+    // 하지 않고 나머지는 NotReady다.
     void Detach() noexcept;
 
     Result<void> LockPointer(Vec2 at) noexcept override;
     void UnlockPointer(Vec2 releaseAt) noexcept override;
+    Result<void> SetCursorVisible(bool visible) noexcept override;
+    Result<void> ConfinePointer(const Optional<IntRect>& area) noexcept override;
+    Result<void> MovePointer(Vec2 at) noexcept override;
 
 private:
     platform::Window* window_;
+    // 되돌릴 것이 있는지다(Detach).
+    bool hidden_ = false;
+    bool confined_ = false;
 };
 
 } // namespace rocks::ui

@@ -112,13 +112,19 @@ bool EqsTestRun::ReadPawn(World& world) noexcept {
     }
 
     if (world.Kind() == WorldKind::Editor) {
-        (void)world.With<SceneComponent>(root, [&](SceneComponent& scene) noexcept {
+        auto placed = world.With<SceneComponent>(root, [&](SceneComponent& scene) noexcept {
             Transform transform;
             transform.translation = scene.WorldLocation();
             transform.rotation = scene.WorldQuaternion();
             transform.scale = scene.WorldScale3D();
             ReadTransform(transform);
         });
+        if (!placed) {
+            // 루트가 없으면 끌기도 없다(남겨 두면 끝을 기다리며 계속 다시 그린다).
+            startNeeded_ = startNeeded_ || moving_;
+            moving_ = false;
+        }
+
         ReadSelection(world, rerunOnSelectionChange);
     }
 

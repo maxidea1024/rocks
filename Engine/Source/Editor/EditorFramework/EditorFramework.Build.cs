@@ -56,12 +56,13 @@ public sealed class EditorFramework : EngineModuleRules
     // the shader formats (Docs/Design/Ignis section 14.16.7, IG7f).
     // RasterCodec and ContentHashing: the asset thumbnail service keeps thumbnails as PNG files named by content hash (Docs/Design/RocksStrata
     // section 52.4).
+    // UiWorld: the Tryout game view routes its input through the game UI (Docs/Design/RocksStrata section 53.5).
     protected override string[] PrivateDependencies =>
         [
             "EditorAssetSourceHost", "EngineAssets", "ToolFontSet", "UiWindowHost", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader", "AssetDatabase", "HostConfig",
             "ProductAssetHooks", "ProductAssetImporters", "TextureTools", "AssetRuntime", "LevelAssets",
             "Projects", "SparksDictionaryExport", "Tags", "InputActions", "TextCatalog", "Gameplay", "GameFeatures", "ScriptGame", "ScriptWorld", "ScriptLevelHooks", "SaveGame", "WorldSave",
-            "SourceCodeAccess", "WorldIntegration", "Ignis", "StaticLightingWorld", "RenderGraph",
+            "SourceCodeAccess", "WorldIntegration", "UiWorld", "Ignis", "StaticLightingWorld", "RenderGraph",
             "AssetNugget", "AssetCooker", "TargetProfiles", "MaterialCook", "ShaderCore", "RasterCodec", "ContentHashing",
         ];
 }

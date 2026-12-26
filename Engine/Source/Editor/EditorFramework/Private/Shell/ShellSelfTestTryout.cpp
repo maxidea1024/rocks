@@ -41,6 +41,7 @@
 #include <World/World.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 namespace rocks::editor {
 
@@ -390,8 +391,8 @@ World* TryoutGameWorld(ShellTryout& tryout) noexcept {
     return engine != nullptr && engine->WorldCount() > 0 ? engine->WorldAt(0) : nullptr;
 }
 
-// 게임 화면이 장면을 보이고 로드가 남지 않을 때까지 셸 프레임을 돈다. 세션이 끝나거나 상한을
-// 넘으면 거짓이다.
+// 게임 화면이 장면의 메시를 모두 그리고 로드가 남지 않을 때까지 셸 프레임을 돈다. 세션이 끝나거나
+// 상한을 넘으면 거짓이다.
 bool StepUntilTryoutViewReady(ui::UiWindowSet& windows, ShellTryout& tryout,
                               const ShellSceneRendering& scenes) noexcept {
     const uint64 frequency = platform::MonotonicTickFrequency();
@@ -410,8 +411,11 @@ bool StepUntilTryoutViewReady(ui::UiWindowSet& windows, ShellTryout& tryout,
             return false;
         }
 
+        // 메시가 렌더러에 가지 못하면(렌더 캐시가 잡지 못함) 기다리는 프리미티브가 남는다.
+        const auto* drawn = world->GetSubsystem<RenderSceneSubsystem>();
         if (screen->View()->HasImage() && !loader->HasPendingAssets() &&
-            !scenes.IsContentLoading()) {
+            !scenes.IsContentLoading() && drawn != nullptr && drawn->PendingPrimitives() == 0 &&
+            drawn->LivePrimitives() > 0) {
             return true;
         }
     }
@@ -570,9 +574,8 @@ bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::U
         return condition;
     };
 
-    // 앞에서 보낸 편집 화면 프레임까지 끝난 뒤의 타깃 수다.
     const bool drawn = StepTryoutFrames(windows);
-    const usize targets = scenes.LiveRenderTargets();
+    ui::UiTextureId target{};
     tryout.SetFixedFrameDelta(TryoutSelfTestFrameSeconds);
     tryout.RequestPlay();
     const bool played = StepTryoutFrames(windows);
@@ -592,6 +595,8 @@ bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::U
 
             // 프레임을 도는 동안 세션이 바뀌었을 수 있어 화면을 다시 찾는다.
             screen = tryout.Screen();
+            target = screen != nullptr && screen->View() != nullptr ? screen->View()->Texture()
+                                                                    : ui::UiTextureId{};
             Array<uint8> rgba(allocator);
             expect(settled && screen != nullptr && screen->View() != nullptr &&
                        scenes.CaptureRenderTarget(screen->View()->Texture(), rgba).IsOk() &&
@@ -606,8 +611,13 @@ bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::U
 
     tryout.RequestStop();
     const bool stopped = StepTryoutFrames(windows);
-    expect(stopped && tryout.Session() == nullptr && tryout.Screen() == nullptr &&
-               scenes.LiveRenderTargets() == targets,
+    // 썸네일이 자기 타깃을 만들고 놓을 수 있어 수가 아니라 게임 화면의 타깃만 본다.
+    bool released = true;
+    for (const ui::UiTextureId live : scenes.RenderTargets()) {
+        released = released && !(live == target);
+    }
+
+    expect(stopped && tryout.Session() == nullptr && tryout.Screen() == nullptr && released,
            "Stop removes the game view and its render target");
     tryout.SetFixedFrameDelta(0.0);
     return passed;

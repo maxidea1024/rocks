@@ -8,6 +8,23 @@ namespace rocks::editor {
 
 class ShellSceneRendering;
 
+// 게임 화면 요소가 받은 입력을 처리하는 쪽이다(TryoutGameInput). 자리는 화면 왼쪽 위를 원점으로
+// 하는 물리 픽셀이다(게임 UI와 InputState의 좌표).
+class TryoutGameViewInput {
+public:
+    // 포인터 이벤트다. delta는 커서를 잠근 동안의 이동량이다(event.hasDelta일 때만 뜻이 있다).
+    virtual ui::PointerReply OnViewPointer(const ui::PointerEvent& event, Vec2 pixel,
+                                           Vec2 delta) noexcept = 0;
+    // 키와 문자다. 처리했으면 참이다.
+    virtual bool OnViewKey(const ui::KeyEvent& key) noexcept = 0;
+    virtual void OnViewFocusChanged(bool focused) noexcept = 0;
+    virtual void OnViewPointerCaptureLost(ui::PointerSource source, uint32 pointer) noexcept = 0;
+    virtual void OnViewHoverChanged(bool hovered) noexcept = 0;
+
+protected:
+    ~TryoutGameViewInput() = default;
+};
+
 // Tryout 게임 화면 요소다(Docs/Design/RocksStrata 53.2절 STD351 — UE의 FSceneViewport 자리).
 // TryoutGameScreen이 세션마다 만들고, 레벨 viewport가 편집 화면 자리에 끼운다. 배치 크기의 렌더
 // 타깃을 쥐고 받은 자리를 다 채운다. 게임 장면이 아직 없으면 검은 화면이다.
@@ -47,6 +64,14 @@ public:
     // 그린 장면을 버리고 검은 화면으로 돌아간다(World가 바뀔 때).
     void DropImage() noexcept;
 
+    // 입력을 처리할 쪽을 단다. null이면 떼고, 그 뒤 입력은 받지 않는다. input은 뗄 때까지 산다.
+    void SetInput(TryoutGameViewInput* input) noexcept {
+        input_ = input;
+    }
+
+    // 화면 픽셀의 창 좌표다(커서를 놓을 자리).
+    Vec2 WindowPointOf(Vec2 pixel) const noexcept;
+
     // 장면을 보이고 있는지다.
     bool HasImage() const noexcept {
         return image_;
@@ -56,9 +81,30 @@ public:
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
     Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
 
+    // 누르면 키보드 초점을 얻는다. Tab으로 옮겨 다니다 게임에 들어가지는 않는다.
+    bool SupportsKeyboardFocus() const noexcept override {
+        return true;
+    }
+
+    bool IsTabStop() const noexcept override {
+        return false;
+    }
+
+    ui::PointerReply OnPointerEvent(const ui::PointerEvent& event) noexcept override;
+    void OnPointerCaptureLost(ui::PointerSource source, uint32 user,
+                              uint32 pointer) noexcept override;
+    ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
+    void OnFocusReceived(uint32 user) noexcept override;
+    void OnFocusLost(uint32 user) noexcept override;
+    void OnMouseEnter(uint32 user) noexcept override;
+    void OnMouseLeave(uint32 user) noexcept override;
+
 private:
     SceneViewTarget target_;
     IntVec2 pixelSize_{};
+    // 물리 픽셀 / 배치 단위다.
+    float pixelScale_ = 1.0f;
+    TryoutGameViewInput* input_ = nullptr;
     // 타깃에 지금 World의 장면이 그려졌다.
     bool image_ = false;
 };

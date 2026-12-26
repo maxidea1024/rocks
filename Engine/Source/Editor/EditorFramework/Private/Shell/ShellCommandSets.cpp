@@ -223,6 +223,14 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
                                    PlayWorldCommandCategory);
         }
 
+        if (added) {
+            added = playWorld_.Add(
+                PlayWorldMouseControlCommand, Loc("Shell.Commands.MouseControl", "Mouse Control"),
+                Loc("Shell.Commands.MouseControlToolTip",
+                    "Gives the mouse and keyboard back to the editor while Tryout runs"),
+                {.primary = PlayWorldMouseControlChord, .secondary = {}}, PlayWorldCommandCategory);
+        }
+
         // Compile Sparks Scripts다(ScriptRuntime 32.121절 c2-D4 — UE Live Coding Ctrl+Alt+F11).
         if (added) {
             added = sparks_.Add(

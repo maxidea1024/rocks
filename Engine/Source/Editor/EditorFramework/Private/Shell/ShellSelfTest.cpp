@@ -929,7 +929,8 @@ void CheckCommands(EditorCommands& commands, const ShellMenuBar& menuBar, MenuRe
                playWorld->Find(PlayWorldTogglePauseCommand) != nullptr &&
                playWorld->Find(PlayWorldPauseCommand) != nullptr &&
                playWorld->Find(PlayWorldResumeCommand) != nullptr &&
-               playWorld->Find(PlayWorldSkipCommand) != nullptr,
+               playWorld->Find(PlayWorldSkipCommand) != nullptr &&
+               playWorld->Find(PlayWorldMouseControlCommand) != nullptr,
            "the command registry starts with the Generic, MainFrame, AssetEditor, PlayWorld "
            "and Sparks sets");
     // Generic 편집 명령과 UE 기본 단축키다(Docs/Design/NodeGraph 11.4.8절 GD-V61 — Delete 보조

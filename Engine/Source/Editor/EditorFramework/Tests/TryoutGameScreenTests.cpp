@@ -61,8 +61,8 @@ TEST(TryoutGameScreen_FollowsTheGameWorld) {
     // 열기 전의 갱신은 아무 일도 없다.
     screen.Update(*session.Client());
     CHECK(views.Size() == 0);
-    REQUIRE(screen.Open());
-    CHECK(screen.Open().Error() == ErrorCode::AlreadyExists);
+    REQUIRE(screen.Open(*session.Client()));
+    CHECK(screen.Open(*session.Client()).Error() == ErrorCode::AlreadyExists);
     REQUIRE(screen.View() != nullptr);
 
     World* world = CurrentWorldOf(session);

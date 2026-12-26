@@ -39,12 +39,69 @@ Result<void> TryoutGameView::Arrange(const ui::Geometry& geometry) noexcept {
         return arranged;
     }
 
-    pixelSize_ = SceneViewPixelSize(geometry.size, SceneViewLayoutScale(geometry));
+    pixelScale_ = SceneViewLayoutScale(geometry);
+    pixelSize_ = SceneViewPixelSize(geometry.size, pixelScale_);
     if (target_.Fit(pixelSize_)) {
         InvalidatePaint();
     }
 
     return Result<void>::Success();
+}
+
+Vec2 TryoutGameView::WindowPointOf(Vec2 pixel) const noexcept {
+    return pixelScale_ > 0.0f ? GetGeometry().render.Apply(pixel / pixelScale_) : Vec2();
+}
+
+ui::PointerReply TryoutGameView::OnPointerEvent(const ui::PointerEvent& event) noexcept {
+    ui::AffineTransform2D toLocal;
+    if (input_ == nullptr || !GetGeometry().render.TryInverse(toLocal)) {
+        return Super::OnPointerEvent(event);
+    }
+
+    const Vec2 pixel = toLocal.Apply(event.position) * pixelScale_;
+    // 이동량에는 원점을 뺀 변환만 건다.
+    const Vec2 delta = (toLocal.Apply(event.delta) - toLocal.Apply(Vec2())) * pixelScale_;
+    return input_->OnViewPointer(event, pixel, delta);
+}
+
+void TryoutGameView::OnPointerCaptureLost(ui::PointerSource source, uint32,
+                                          uint32 pointer) noexcept {
+    if (input_ != nullptr) {
+        input_->OnViewPointerCaptureLost(source, pointer);
+    }
+}
+
+ui::KeyReply TryoutGameView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
+    return input_ != nullptr && input_->OnViewKey(key) ? ui::KeyReply::Handled()
+                                                       : Super::OnKeyEvent(key);
+}
+
+void TryoutGameView::OnFocusReceived(uint32 user) noexcept {
+    Super::OnFocusReceived(user);
+    if (input_ != nullptr) {
+        input_->OnViewFocusChanged(true);
+    }
+}
+
+void TryoutGameView::OnFocusLost(uint32 user) noexcept {
+    Super::OnFocusLost(user);
+    if (input_ != nullptr) {
+        input_->OnViewFocusChanged(false);
+    }
+}
+
+void TryoutGameView::OnMouseEnter(uint32 user) noexcept {
+    Super::OnMouseEnter(user);
+    if (input_ != nullptr) {
+        input_->OnViewHoverChanged(true);
+    }
+}
+
+void TryoutGameView::OnMouseLeave(uint32 user) noexcept {
+    Super::OnMouseLeave(user);
+    if (input_ != nullptr) {
+        input_->OnViewHoverChanged(false);
+    }
 }
 
 Result<void> TryoutGameView::OnPaint(ui::PaintList& list, int32 layer) const noexcept {

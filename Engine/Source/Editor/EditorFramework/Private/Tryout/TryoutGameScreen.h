@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TryoutGameInput.h"
 #include "TryoutGameView.h"
 
 #include <Core/Containers/Array.h>
@@ -31,6 +32,7 @@ struct TryoutGameScreenArgs {
     SceneViewRegistry* views = nullptr;
     // 게임 화면을 끼울 자리다(null이면 화면 없이 돈다).
     TryoutViewports* viewports = nullptr;
+    TryoutGameInputArgs input{};
 };
 
 // Tryout 세션 하나의 게임 화면이다(Docs/Design/RocksStrata 53.3절 — UE StartPlayInEditorSession이
@@ -54,9 +56,14 @@ public:
 
     // 기본 맵이 열리기 전에 셸의 렌더 장면 연결을 세션 Engine에 붙인다(EngineRuntime 16.9절).
     Result<void> OnSubsystemsReady(Engine& engine) noexcept override;
+    // 게임 프레임의 첫 단계에서 모은 입력을 게임에 준다.
+    void PumpEvents(Engine& engine) noexcept override;
+    // 게임 UI를 World보다 먼저 뗀다.
+    void BeginShutdown(Engine& engine) noexcept override;
 
-    // 화면 요소를 만들어 지금 자리에 보인다. 오류: 이미 열림 AlreadyExists, 할당 실패 OutOfMemory.
-    Result<void> Open() noexcept;
+    // 화면 요소를 만들어 지금 자리에 보이고 client의 플레이어에 입력을 단다. 오류: 이미 열림
+    // AlreadyExists, 할당 실패 OutOfMemory.
+    Result<void> Open(GameInstanceClient& client) noexcept;
 
     // RunFrame 뒤에 부른다. 게임 World가 바뀌었으면 view 등록을 옮기고 플레이어 카메라를 읽는다.
     // 열지 않았으면 무동작이다.
@@ -66,8 +73,12 @@ public:
     void Close() noexcept;
 
     // 화면 요소다(열지 않았으면 null — self-test·시험).
-    TryoutGameView* View() const noexcept {
-        return view_.Get();
+    const SharedPtr<TryoutGameView>& View() const noexcept {
+        return view_;
+    }
+
+    TryoutGameInput& Input() noexcept {
+        return input_;
     }
 
     // 플레이어 카메라를 찾았는지다(시험).
@@ -89,6 +100,7 @@ private:
     TryoutGameScreenArgs args_;
     SceneViewRegistry* views_ = nullptr;
     SharedPtr<TryoutGameView> view_;
+    TryoutGameInput input_;
     SceneViewRegistration registration_;
     // view를 건 World다. 맵을 옮기면 새 World가 같은 주소를 쓸 수 있어 문맥 id도 함께 본다.
     World* world_ = nullptr;

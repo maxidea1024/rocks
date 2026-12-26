@@ -379,6 +379,9 @@ void LevelViewportPanel::SetEditViewShown(bool shown) noexcept {
 
     const ui::Visibility visibility = shown ? ui::Visibility::Visible : ui::Visibility::Collapsed;
     viewport_->SetVisibility(visibility);
+    // 편집 툴바는 숨은 화면의 카메라·gizmo·보기를 바꾼다. 게임 화면의 툴바는 ST10e4다(UE
+    // BuildPIEViewportToolbar).
+    toolBarHost_->SetVisibility(visibility);
     debugTexts_.Layer()->SetVisibility(shown ? ui::Visibility::HitTestInvisible
                                              : ui::Visibility::Collapsed);
     guide_->SetVisibility(shown ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed);
@@ -528,13 +531,17 @@ Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept 
     // 장면 연결은 서비스가 정한다(ST9b4) — 배치마다 안내 글을 맞춘다.
     UpdateHint();
     const float width = geometry.size.x;
-    const float bar = toolBarHost_->GetDesiredSize().y < geometry.size.y
-                          ? toolBarHost_->GetDesiredSize().y
-                          : geometry.size.y;
+    const bool barShown = toolBarHost_->GetVisibility() != ui::Visibility::Collapsed;
+    const float barHeight = barShown ? toolBarHost_->GetDesiredSize().y : 0.0f;
+    const float bar = barHeight < geometry.size.y ? barHeight : geometry.size.y;
     const float below = geometry.size.y - bar;
     // 세로 상자다(UE SEditorViewport 새 툴바 — 툴바 줄 + viewport 칸).
-    Result<void> arranged = toolBarHost_->ArrangeIfNeeded(
-        geometry.MakeChild({width, bar}, LevelViewportOffset(0, 0), {}, {}));
+    Result<void> arranged = Result<void>::Success();
+    if (barShown) {
+        arranged = toolBarHost_->ArrangeIfNeeded(
+            geometry.MakeChild({width, bar}, LevelViewportOffset(0, 0), {}, {}));
+    }
+
     if (arranged && tryoutView_) {
         // 게임 화면이 편집 화면 자리를 다 채운다(안내 글·알림은 그 아래에 가려진다).
         return tryoutView_->ArrangeIfNeeded(
@@ -598,7 +605,8 @@ ui::KeyReply LevelViewportPanel::OnKeyEvent(const ui::KeyEvent& key) noexcept {
 }
 
 bool LevelViewportPanel::ProcessForwardedKey(const ui::KeyChord& chord, bool repeat) noexcept {
-    return forwardedCommands_ && !YieldsToTryout(chord) &&
+    // 게임 화면이 보이는 동안 숨은 편집 화면을 바꾸지 않는다(OnKeyEvent와 같다).
+    return !tryoutView_ && forwardedCommands_ && !YieldsToTryout(chord) &&
            forwardedCommands_->Process(chord, repeat);
 }
 

@@ -32,6 +32,8 @@
 #include <SaveGame/SaveGameSubsystem.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Notifications/NotificationItem.h>
+#include <UiWorld/GameViewportUiSubsystem.h>
+#include <UiWorld/PlayerScreenUi.h>
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
 #include <WorldSave/WorldSaveEngineSubsystem.h>
 
@@ -146,6 +148,8 @@ Result<void> ShellTryout::RunInSession(const Delegate<void(Engine&)>& run) noexc
     }
 
     inSession_ = true;
+    // 게임 코드는 Tick과 같이 미리보기 언어로 푼다.
+    const TextContextProviderScope previewText(TryoutTextProvider(preview_));
     tryoutSettings_.Run([&run, engine]() noexcept { run.Execute(*engine); });
     inSession_ = false;
     return Result<void>::Success();
@@ -211,6 +215,16 @@ Result<void> ShellTryout::Initialize(const ui::CommandSet& playWorld,
             PlayWorldSkipCommand,
             {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->Skip(); }),
              .canExecute = Delegate<bool()>::CreateLambda(paused)});
+    }
+
+    if (mapped) {
+        mapped = list.Value()->Map(PlayWorldMouseControlCommand,
+                                   {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                                        if (self->screen_) {
+                                            self->screen_->Input().ReleaseToEditor();
+                                        }
+                                    }),
+                                    .canExecute = Delegate<bool()>::CreateLambda(running)});
     }
 
     if (mapped) {
@@ -622,7 +636,9 @@ void ShellTryout::StartSession() noexcept {
     }
 
     session_ = Move(made.Value());
-    auto screen = UniquePtr<TryoutGameScreen>::TryMake(allocator_, allocator_, screenArgs_);
+    TryoutGameScreenArgs screenArgs = screenArgs_;
+    screenArgs.input = {.session = this, .commands = commands_, .pollGamepads = true};
+    auto screen = UniquePtr<TryoutGameScreen>::TryMake(allocator_, allocator_, screenArgs);
     if (!screen) {
         Log::Error(LogEditorFramework, "The Tryout game view could not be made ({Error})",
                    ErrorCodeName(screen.Error()));
@@ -647,6 +663,11 @@ void ShellTryout::StartSession() noexcept {
 
     args.subsystems = engineSubsystems_.View();
     args.game = start_->Game();
+    // 게임 화면 UI(GameViewportUiSubsystem)와 짝인 플레이어 Subsystem이다. 모듈이 내놓은 것은
+    // GameInstance가 뒤에 더한다.
+    static const LocalPlayerSubsystemType PlayerSubsystems[] = {
+        MakeSubsystemType<LocalPlayerSubsystem, PlayerScreenUi>("PlayerScreenUi")};
+    args.game.localPlayerSubsystems = PlayerSubsystems;
     args.fixedFrameDeltaSeconds = fixedFrameDeltaSeconds_;
     args.sessionId = nextSessionId_++;
     args.mapName = mapName.View();
@@ -676,7 +697,7 @@ void ShellTryout::StartSession() noexcept {
     tryoutSettings_.Run([this, scripts]() noexcept {
         sparksReload_.OnSessionStarted(*session_, scripts);
         sessionExtensions_.NotifyStarted(*session_->GetEngine());
-        if (auto opened = screen_->Open(); !opened) {
+        if (auto opened = screen_->Open(*session_->Client()); !opened) {
             Log::Error(LogEditorFramework,
                        "The Tryout game view could not be opened ({Error}); the game runs without "
                        "a view",
@@ -705,6 +726,12 @@ Result<void> ShellTryout::CollectSubsystems(const ShellTryoutSparks& sparks) noe
     // 게임 World의 장면은 셸 연결로 그린다(53.2절 STD353 — 연결은 게임 화면의 hook이 붙인다).
     if (added && screenArgs_.scenes != nullptr && screenArgs_.scenes->IsSceneConnected()) {
         added = engineSubsystems_.TryPushBack(RenderSceneEngineSubsystemType());
+    }
+
+    // 게임 UI와 게임 입력의 길이다(53.5절).
+    if (added) {
+        added = engineSubsystems_.TryPushBack(
+            MakeSubsystemType<EngineSubsystem, GameViewportUiSubsystem>("GameViewportUi"));
     }
 
     // 저장은 프로젝트의 Saved/SaveGames에 쓴다(SaveGame SV-D8). 설정 문맥이 필수다.

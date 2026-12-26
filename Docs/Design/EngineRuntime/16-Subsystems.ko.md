@@ -120,7 +120,7 @@
 
 ### 16.9 호스트 준비 시점(RocksStrata ST10e, 2026-12-26)
 
-Engine Subsystem 가운데에는 호스트가 만든 재료를 붙여야 일하는 것이 있다(렌더 장면 연결 `RenderSceneEngineSubsystem::Attach`). 기본 맵은 client 시작(`GameInstanceClient::OnEngineStart`)에서 열리므로, World가 이 재료를 찾기 전에 붙일 자리가 필요하다.
+Engine Subsystem 가운데에는 호스트가 만든 재료를 붙여야 일하는 것이 있다(렌더 장면 연결 `RenderSceneEngineSubsystem::Attach`). 기본 맵은 client 시작(`GameInstanceClient::OnEngineReady`)에서 열리므로, World가 이 재료를 찾기 전에 붙일 자리가 필요하다.
 
 - `EngineLoopHooks::OnSubsystemsReady(Engine&)`를 Engine Subsystem 초기화와 World 클래스 확인이 끝난 뒤, client 시작 전에 한 번 부른다. 기본 구현은 아무 일도 하지 않고 성공한다.
 - 이때 World는 없다. 엔진 게임 스레드이고 객체 소유 권한 안이다.

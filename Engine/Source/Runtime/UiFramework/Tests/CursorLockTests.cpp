@@ -244,4 +244,38 @@ TEST(UiFramework_CursorLockFreezesHoverAndToleratesServiceFailure) {
     bench.app.Shutdown();
 }
 
+TEST(UiFramework_CapturePointerTakesTheMouseWithoutAnEvent) {
+    SystemAllocator allocator;
+    LockBench bench(allocator);
+    REQUIRE(bench.Build(allocator));
+    auto cursor = SharedPtr<LockCursorProbe>::TryMake(allocator);
+    REQUIRE(cursor && bench.app.SetCursorService(cursor.Value()));
+    CHECK(bench.app.GetCursorService().Get() == cursor.Value().Get());
+
+    // 누름 없이 잡고 잠근다. 다른 요소 위의 이동도 잡은 요소가 받는다.
+    REQUIRE(bench.app.CapturePointer(*bench.drag, {15, 12}, true));
+    CHECK(bench.app.HasMouseCapture(*bench.drag, 0, 0));
+    CHECK(cursor.Value()->locks == 1 && cursor.Value()->lockedAt == Vec2(15, 12));
+    REQUIRE(bench.Move({70, 10}));
+    CHECK(bench.drag->lastHasDelta);
+    // 같은 요소가 다시 잡으면 그대로다.
+    REQUIRE(bench.app.CapturePointer(*bench.drag, {1, 1}, true));
+    CHECK(cursor.Value()->locks == 1 && cursor.Value()->unlocks == 0);
+    // 다른 요소가 잡으면 앞 요소가 잃고 커서가 잠금 자리로 돌아온다.
+    REQUIRE(bench.app.CapturePointer(*bench.other, {70, 10}, false));
+    CHECK(!bench.app.HasMouseCapture(*bench.drag, 0, 0));
+    CHECK(bench.app.HasMouseCapture(*bench.other, 0, 0));
+    CHECK(cursor.Value()->unlocks == 1 && cursor.Value()->releasedAt == Vec2(15, 12));
+    bench.app.ReleasePointerCaptures(*bench.other);
+    CHECK(!bench.app.HasAnyPointerCapture());
+
+    // 트리에 없는 요소와 꺼진 요소는 잡지 못한다.
+    LockDragProbe stray(allocator);
+    CHECK(bench.app.CapturePointer(stray, {}, false).Error() == ErrorCode::NotFound);
+    bench.drag->SetEnabled(false);
+    CHECK(bench.app.CapturePointer(*bench.drag, {}, false).Error() == ErrorCode::InvalidArgument);
+    CHECK(!bench.app.HasAnyPointerCapture());
+    bench.app.Shutdown();
+}
+
 } // namespace rocks::ui

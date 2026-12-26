@@ -21,7 +21,7 @@ TryoutGameScreen::TryoutGameScreen(Allocator& allocator, const TryoutGameScreenA
     : allocator_(allocator), args_(args),
       views_(args.views != nullptr ? args.views
                                    : (args.scenes != nullptr ? &args.scenes->Views() : nullptr)),
-      postLayers_(allocator) {
+      input_(allocator, args.input), postLayers_(allocator) {
 }
 
 TryoutGameScreen::~TryoutGameScreen() noexcept {
@@ -34,10 +34,24 @@ Result<void> TryoutGameScreen::OnSubsystemsReady(Engine& engine) noexcept {
         rendering->Attach(args_.scenes->SceneConnection());
     }
 
+    if (auto attached = input_.Attach(engine); !attached) {
+        Log::Error(LogEditorFramework,
+                   "The Tryout game UI could not be attached ({Error}); the game runs without it",
+                   ErrorCodeName(attached.Error()));
+    }
+
     return Result<void>::Success();
 }
 
-Result<void> TryoutGameScreen::Open() noexcept {
+void TryoutGameScreen::PumpEvents(Engine&) noexcept {
+    input_.Pump();
+}
+
+void TryoutGameScreen::BeginShutdown(Engine&) noexcept {
+    input_.Detach();
+}
+
+Result<void> TryoutGameScreen::Open(GameInstanceClient& client) noexcept {
     if (view_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -52,11 +66,14 @@ Result<void> TryoutGameScreen::Open() noexcept {
         args_.viewports->Show(view_);
     }
 
+    input_.Open(client, view_);
+
     return Result<void>::Success();
 }
 
 void TryoutGameScreen::Close() noexcept {
     FollowWorld(nullptr);
+    input_.Close();
     if (view_ && args_.viewports != nullptr) {
         args_.viewports->Hide();
     }
@@ -76,6 +93,7 @@ void TryoutGameScreen::Update(GameInstanceClient& client) noexcept {
         [&world](GameInstance& instance) noexcept { world = instance.CurrentWorld(); });
     FollowWorld(world);
     ReadCamera(client);
+    input_.Sync();
 }
 
 void TryoutGameScreen::FollowWorld(World* world) noexcept {
@@ -112,7 +130,14 @@ void TryoutGameScreen::FollowWorld(World* world) noexcept {
 void TryoutGameScreen::ReadCamera(GameInstanceClient& client) noexcept {
     const Result<bool> found = FindPlayerCamera(client, camera_, &postLayers_);
     // 오류는 카메라를 찾은 뒤 후처리 층을 담지 못한 것이다.
+    const bool hadCamera = hasCamera_;
     hasCamera_ = !found || found.Value();
+    if (hadCamera && !hasCamera_) {
+        // 카메라가 없는 동안 멈춘 옛 그림을 보이지 않는다. 다시 생긴 카메라는 새 화면이다.
+        view_->DropImage();
+        cutPending_ = true;
+    }
+
     const ErrorCode error = found ? ErrorCode::None : found.Error();
     if (error != reportedCameraError_) {
         reportedCameraError_ = error;

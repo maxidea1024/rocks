@@ -169,6 +169,8 @@ public:
     NotificationList* GetNotificationList() const noexcept;
     // 그 포인터의 capture가 커서를 잠갔는지다(시험·진단).
     bool IsCursorLocked(PointerSource source, uint32 user, uint32 pointer) const noexcept;
+    // 창의 커서 서비스다(달지 않았으면 빈 포인터).
+    SharedPtr<CursorService> GetCursorService() const noexcept;
 
     // 위젯 스타일 색을 풀 테마다(UW3b — 기본은 UE 다크 테마). 바꾸면 그리기 캐시를 모두 다시
     // 만든다. BuildPaintList에 넘긴 목록은 이 Application의 테마를 빌린다.
@@ -391,6 +393,20 @@ public:
     // target이 쥔 capture를 모두 푼다(UE FReply::ReleaseMouseCapture — 끄는 중 Esc 등). 잠근 커서는
     // 되돌리고 target에 OnPointerCaptureLost를 보낸다.
     void ReleasePointerCaptures(const Element& target) noexcept;
+    // 포인터 이벤트의 응답 밖에서 target이 마우스를 잡는다(UE FSlateApplication::
+    // ProcessExternalReply의 CaptureMouse). 게임 화면처럼 이벤트가 아니라 게임 코드가 잡기를
+    // 정하는 요소가 쓴다. 다른 요소가 쥔 capture는 잃는다. lockCursor면 커서를 숨기고
+    // at(창 좌표)에 붙인다(PointerReply::lockCursor와 같다). 이미 target이 쥐었으면 잠금만 더한다.
+    // 단추를 놓아도 쥐고 있으려면 target의 Up 응답이 capture를 요청해야 한다.
+    // 오류: 이 Application의 트리에 없는 target NotFound, 보이지 않거나 비활성 InvalidArgument,
+    // 포인터를 취소하는 중 Busy, 할당 실패.
+    //
+    // 사용 예:
+    //   (void)app->CapturePointer(*this, center, true);
+    //   ...
+    //   app->ReleasePointerCaptures(*this);
+    Result<void> CapturePointer(Element& target, Vec2 at, bool lockCursor,
+                                uint32 userId = 0) noexcept;
     SharedPtr<Element> GetFocus(uint32 userId) const noexcept;
     // cause가 Navigation이면 대상에 초점 외곽선을 켠다(9.1절 UW4f1). 같은 대상에 다시 부르면
     // 원인과 외곽선만 바꾼다(키보드로 옮긴 초점을 마우스로 누르면 외곽선이 꺼진다).

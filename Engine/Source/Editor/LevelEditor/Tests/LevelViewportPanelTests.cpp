@@ -851,18 +851,23 @@ TEST(LevelViewportPanel_HostsTheTryoutView) {
     CHECK(game.Value()->GetGeometry().size.y > 0.0f);
 
     // 숨은 편집 화면의 명령은 듣지 않는다.
-    const render::RenderViewMode mode = panel.Viewport().ViewMode();
-    const ui::KeyReply reply =
-        panel.OnKeyEvent(ui::KeyEvent{.input = input::InputEvent::KeyDown(input::Key::F),
-                                      .chord = EditorViewportFrameSelectedChord});
-    CHECK(!reply.IsHandled());
-    CHECK(panel.Viewport().ViewMode() == mode);
+    const auto pressRotate = [&panel]() noexcept {
+        return panel
+            .OnKeyEvent(ui::KeyEvent{.input = input::InputEvent::KeyDown(input::Key::E),
+                                     .chord = ui::KeyChord{.key = input::Key::E}})
+            .IsHandled();
+    };
+    CHECK(!pressRotate());
+    CHECK(!panel.ProcessForwardedKey(EditorViewportFrameSelectedChord, false));
+    CHECK(panel.Gizmo()->Mode() == EditorViewportGizmoMode::Translate);
 
     // 보이던 패널이 닫히면 남은 패널로 옮긴다.
     viewports.Hide();
     CHECK(!panel.IsTryoutViewShown() && !game.Value()->Parent());
     CHECK(panel.Viewport().GetVisibility() == ui::Visibility::Visible);
     CHECK(panel.Viewport().NeedsRedraw());
+    // 돌아온 편집 화면은 같은 키를 다시 듣는다.
+    CHECK(pressRotate() && panel.Gizmo()->Mode() == EditorViewportGizmoMode::Rotate);
     CHECK(panel.Viewport().Navigation().Camera().perspective.location ==
           camera.perspective.location);
     viewports.Show(game.Value());

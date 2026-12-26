@@ -68,6 +68,8 @@ inline constexpr Guid PlayWorldTogglePauseCommand{PlayWorldCommandDomain, 3};
 inline constexpr Guid PlayWorldPauseCommand{PlayWorldCommandDomain, 4};
 inline constexpr Guid PlayWorldResumeCommand{PlayWorldCommandDomain, 5};
 inline constexpr Guid PlayWorldSkipCommand{PlayWorldCommandDomain, 6};
+// 게임 화면이 잡은 마우스와 키보드를 에디터에 돌려준다(UE GetMouseControl — Shift+F1).
+inline constexpr Guid PlayWorldMouseControlCommand{PlayWorldCommandDomain, 7};
 
 // Sparks 명령 셋 이름이다(Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.121절 c2-D4 — UE Live Coding
 // 명령 자리).

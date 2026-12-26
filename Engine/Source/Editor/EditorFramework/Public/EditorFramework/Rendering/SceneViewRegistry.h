@@ -133,10 +133,6 @@ public:
 private:
     friend class SceneViewRegistration;
 
-    // view에 world의 후처리와 카메라 층(layers)을 싣는다.
-    void ApplyPostProcess(World& world, Span<const PostProcessLayer> layers,
-                          render::ViewDesc& view) noexcept;
-
     struct Entry {
         World* world = nullptr;
         SceneViewProvider* provider = nullptr;
@@ -149,7 +145,12 @@ private:
         bool awaitingContent = true;
         // 이번 프레임에 내용 대기 cut을 실었다(받아들여지면 대기를 끈다).
         bool contentCutFilled = false;
+        // 마지막 후처리 섞기 오류다(바뀔 때만 알린다).
+        ErrorCode postProcessError = ErrorCode::None;
     };
+
+    // view에 world의 후처리와 entry의 카메라 층을 싣는다.
+    void ApplyPostProcess(World& world, Entry& entry, render::ViewDesc& view) noexcept;
 
     void Remove(SlotHandle slot) noexcept;
     // slot이 이번 프레임 목록(drawn_)에 있는가다.
@@ -165,8 +166,6 @@ private:
     // 레벨 내용 로드 질의다(null이면 로드 없음 — 37.16절 STD236).
     ContentLoadingQuery contentLoading_ = nullptr;
     void* contentLoadingUser_ = nullptr;
-    // 마지막 후처리 섞기 오류다(바뀔 때만 알린다).
-    ErrorCode postProcessError_ = ErrorCode::None;
 };
 
 } // namespace rocks::editor

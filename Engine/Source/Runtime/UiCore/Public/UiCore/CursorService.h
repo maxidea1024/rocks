@@ -1,6 +1,8 @@
 #pragma once
 
+#include <Core/Math/Rect.h>
 #include <Core/Math/Vector2.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 
 namespace rocks::ui {
@@ -31,6 +33,29 @@ public:
     virtual Result<void> LockPointer(Vec2 at) noexcept = 0;
     // 잠금을 풀고 커서를 보이며 releaseAt으로 옮긴다.
     virtual void UnlockPointer(Vec2 releaseAt) noexcept = 0;
+
+    // 아래 셋은 창 안에 놓인 게임 viewport가 쓴다(Docs/Design/UiToolkit 51.5절 "창 안 viewport").
+    // 구현하지 않은 창 호스트는 Unsupported다.
+
+    // 이 창 위의 커서를 보이거나 숨긴다. 숨긴 쪽이 다시 보인다. 커서가 자기 자리를 떠날 때도
+    // 보인다.
+    virtual Result<void> SetCursorVisible(bool) noexcept {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 커서를 area(창 좌표, 반열린 [min, max)) 안에 가둔다. 값이 없으면 푼다.
+    //
+    // 사용 예:
+    //   (void)cursor->ConfinePointer(IntRect({left, top}, {right, bottom}));
+    //   (void)cursor->ConfinePointer({});
+    virtual Result<void> ConfinePointer(const Optional<IntRect>&) noexcept {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 커서를 at으로 옮긴다. 창에 초점이 없으면 옮기지 않고 성공이다.
+    virtual Result<void> MovePointer(Vec2) noexcept {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
 };
 
 } // namespace rocks::ui
