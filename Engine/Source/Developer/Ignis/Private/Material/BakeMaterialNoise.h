@@ -30,17 +30,19 @@ struct BakeMaterialNoiseSettings {
 };
 
 // MaterialExpressionNoise(float3 — MaterialNoise.rsh:470–503)다.
-float BakeMaterialNoise(NoiseFloat3 position, float filterWidth,
-                        const BakeMaterialNoiseSettings& settings) noexcept;
+ROCKS_IGNIS_API float BakeMaterialNoise(NoiseFloat3 position, float filterWidth,
+                                        const BakeMaterialNoiseSettings& settings) noexcept;
 
 // MaterialExpressionNoise(MaterialDouble3 — :506–514). 위치를 tile 안 오프셋으로 낮춘 뒤 float
 // 판이다.
-float BakeMaterialNoiseDouble(const material::MaterialDoubleParts (&position)[3], float filterWidth,
-                              const BakeMaterialNoiseSettings& settings) noexcept;
+ROCKS_IGNIS_API float BakeMaterialNoiseDouble(const material::MaterialDoubleParts (&position)[3],
+                                              float filterWidth,
+                                              const BakeMaterialNoiseSettings& settings) noexcept;
 
 // MaterialExpressionVectorNoise(:517–541)다.
-NoiseFloat4 BakeMaterialVectorNoise(NoiseFloat3 position, int32 quality, int32 function,
-                                    bool tiling, float tileSize) noexcept;
+ROCKS_IGNIS_API NoiseFloat4 BakeMaterialVectorNoise(NoiseFloat3 position, int32 quality,
+                                                    int32 function, bool tiling,
+                                                    float tileSize) noexcept;
 
 // LUT 함수 셋이다(BakeMaterialNoiseLut.cpp — MaterialNoise.rsh:320–441). RenderBase noise 표를
 // 표본한다: 2D는 point·wrap, 3D는 bilinear·wrap(SampleLevel 0).
@@ -49,9 +51,9 @@ float NoiseGradientTex(NoiseFloat3 position, float repeatSize) noexcept;
 float NoisePerlinTex3D(NoiseFloat3 position) noexcept;
 
 // 2D gradient 표의 texel 하나를 uv로 point·wrap 표본한 [−1, 1] 방향이다(시험이 표 byte와 대조).
-NoiseFloat3 NoiseGradientTexel(float u, float v) noexcept;
+ROCKS_IGNIS_API NoiseFloat3 NoiseGradientTexel(float u, float v) noexcept;
 
 // 3D 표를 uvw로 bilinear·wrap 표본한 RGBA [0, 1]다(시험이 표 byte와 대조).
-NoiseFloat4 NoiseVolumeSample(NoiseFloat3 uvw) noexcept;
+ROCKS_IGNIS_API NoiseFloat4 NoiseVolumeSample(NoiseFloat3 uvw) noexcept;
 
 } // namespace rocks::bake_material_noise
