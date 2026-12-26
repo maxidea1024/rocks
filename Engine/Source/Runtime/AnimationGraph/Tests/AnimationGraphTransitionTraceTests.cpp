@@ -160,6 +160,30 @@ TEST(AnimationGraphTransitionTrace_ThroughJunctions) {
     CHECK(IsLastPath(trace, 0, {toFirst, toSecond, toB}));
 }
 
+// 별칭에서 나가는 전이는 여러 상태가 함께 쓴다. 떠난 것은 실제로 있던 상태다.
+TEST(AnimationGraphTransitionTrace_SharedByAnAlias) {
+    MachineScene scene;
+    const AnimationValueRef next = scene.Switch("Next");
+    const AnimationValueRef stop = scene.Switch("Stop");
+    const uint32 a = scene.Hold("A", 0.0f);
+    const uint32 b = scene.Hold("B", 8.0f);
+    const uint32 end = scene.Hold("End", 16.0f);
+    TransitionOptions atOnce;
+    atOnce.seconds = 0.0f;
+    const uint32 toEnd = scene.machine.Go(a, end, stop);
+    (void)scene.machine.Go(a, b, next, atOnce);
+    scene.machine.Share(b, toEnd);
+    REQUIRE(scene.StartMachine());
+    scene.On(next);
+    REQUIRE(scene.Advance(0.25) && scene.IsIn("B"));
+    scene.On(stop);
+    REQUIRE(scene.Advance(0.25));
+    AnimationGraphTrace trace(scene.Memory());
+    REQUIRE(scene.graph->CollectTrace(trace) && trace.transitions.Size() == 1);
+    CHECK(trace.transitions[0].from == b && trace.transitions[0].fromName == scene.N("B"));
+    CHECK(trace.transitions[0].to == end && IsActivePath(trace, 0, {toEnd}));
+}
+
 // 상한을 넘어 오래된 것이 빠져도 남은 전이가 자기 길을 지킨다. 길의 길이가 번갈아 다르다.
 TEST(AnimationGraphTransitionTrace_PathsFollowTheirTransitions) {
     constexpr uint32 Transitions = AnimationMaxActiveTransitions + 3;

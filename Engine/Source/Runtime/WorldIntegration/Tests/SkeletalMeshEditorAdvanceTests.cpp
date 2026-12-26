@@ -233,6 +233,51 @@ TEST(SkeletalMeshEditorAdvance_PreviewWorld) {
     CHECK(rig.IsIn("Fast"));
 }
 
+// 캐릭터 이동이 먼저 진행해도 그래프의 시계가 간다. 이어지는 진행은 다시 세지 않는다.
+TEST(SkeletalMeshEditorAdvance_RootMotionMovesTheClock) {
+    EditorRig rig(WorldKind::Preview);
+    StateGraphSpec spec;
+    spec.seconds = 0.0f;
+    spec.minReentry = Reentry;
+    const auto move = [&](double seconds) noexcept {
+        return rig.With([&](SkeletalMeshComponent& c) noexcept {
+            (void)c.AdvanceRootMotion(seconds);
+            return true;
+        });
+    };
+    REQUIRE(rig.SetMode(RootMotionMode::Everything) && rig.PlayStates(spec) &&
+            rig.Advance(ShortFrame));
+    REQUIRE(rig.Set("Run", true) && rig.Advance(ShortFrame) && rig.IsIn("Fast"));
+    REQUIRE(rig.Set("Run", false) && rig.Set("Rest", true) && rig.Advance(ShortFrame) &&
+            rig.IsIn("Calm"));
+    REQUIRE(rig.Set("Run", true) && rig.Set("Rest", false) && rig.PassWorldTime());
+    REQUIRE(move(Reentry * 0.5) && rig.Advance(Reentry * 0.5) && rig.IsIn("Calm"));
+    REQUIRE(rig.PassWorldTime() && move(ShortFrame));
+    CHECK(rig.IsIn("Calm"));
+    REQUIRE(move(Reentry * 0.5));
+    CHECK(rig.IsIn("Fast"));
+}
+
+// pose 확정 알림의 처리기가 다시 부르면 끝없이 진행한다.
+TEST(SkeletalMeshEditorAdvance_RefusesInsideThePoseNotice) {
+    EditorRig rig;
+    REQUIRE(rig.ready && rig.UseGraph() && rig.Advance(ShortFrame));
+    SkeletalMeshComponent* mesh = nullptr;
+    uint32 refused = 0;
+    REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+        mesh = &c;
+        return c
+            .RegisterOnBoneTransformsFinalized(Delegate<void()>::CreateLambda([&]() noexcept {
+                refused += ErrorOf(mesh->AdvanceInEditor(ShortFrame)) == ErrorCode::Busy ? 1 : 0;
+            }))
+            .IsOk();
+    }));
+    REQUIRE(rig.Advance(ShortFrame));
+    CHECK(refused == 1);
+    REQUIRE(rig.Advance(ShortFrame));
+    CHECK(refused == 2);
+}
+
 TEST(SkeletalMeshEditorAdvance_Errors) {
     EditorRig rig;
     GraphSpec spec;

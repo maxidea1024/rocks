@@ -151,6 +151,39 @@ TEST(AnimationGraphSyncComposition_TraceShowsNoLeadingPlayback) {
     CHECK(trace.playbacks[0].usesMarkers);
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+// 컴포지션의 자리로 되돌아갈 재생은 옮길 수 없다. 혼자 가는 재생은 옮길 수 있다.
+TEST(AnimationGraphSyncComposition_DebugMovesOnlyWhatDoesNotFollow) {
+    const auto lead = [](CompositionScene& scene) noexcept {
+        scene.Both(0.125);
+        (void)scene.Leave(scene.Make({{"L", 1.0f}, {"R", 2.0f}, {"L", 3.0f}}), 1.5f);
+        scene.Both(0.25);
+    };
+    const auto move = [](CompositionScene& scene) noexcept {
+        return scene.graph->DebugSetPlaybackPosition(Name(), ContentHash(), 1, 0.25);
+    };
+    CompositionScene followed;
+    followed.Join(0, followed.Short(), 1.0f);
+    REQUIRE(followed.StartProbe());
+    lead(followed);
+    const auto refused = move(followed);
+    CHECK(!refused && refused.Error() == ErrorCode::Unsupported);
+    followed.Both(0.125);
+    CHECK(followed.Goes(0, 0.625, 0.6875));
+
+    CompositionScene alone;
+    const uint32 clip = alone.Short();
+    alone.Join(0, clip, 0.25f);
+    alone.Join(1, clip, 0.75f, AnimationSyncRole::ExclusiveLead);
+    REQUIRE(alone.StartProbe());
+    lead(alone);
+    CHECK(alone.Goes(0, 0.5, 0.625) && alone.Goes(1, 0.125, 0.375));
+    REQUIRE(move(alone));
+    alone.Both(0.125);
+    CHECK(alone.Goes(0, 0.625, 0.6875) && alone.Goes(1, 0.25, 0.375));
+}
+#endif
+
 // 사라진 뒤에는 그 지점에서 이어 간다.
 TEST(AnimationGraphSyncComposition_ContinuesAfterItEnds) {
     CompositionScene scene;

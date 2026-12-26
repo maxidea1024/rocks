@@ -29,8 +29,6 @@ struct AnimationSyncGroup {
     // 값 노드와 게임 코드가 읽는 지점이다. 지난 이름은 passed에 있고 point.passed는 비워 둔다.
     AnimationSyncPoint point;
     Array<Name> passed;
-    // update에 컴포지션이 이끌었는지다.
-    bool followsComposition = false;
     // 순서가 맞지 않는 재생을 이미 알렸다. 되돌려도 남는다.
     bool warned = false;
 };

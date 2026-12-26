@@ -8,6 +8,7 @@
 #include <AnimationGraph/AnimationValueSlot.h>
 #include <Base/Types.h>
 #include <Core/Math/RandomStream.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 
@@ -85,6 +86,11 @@ public:
     // pose 입력 index와 그 아래를 처음 상태로 되돌리게 한다. 그 입력이 다음에 갱신될 때 되돌린다.
     // 이번에 갱신하면 이번에 되돌린다.
     void ResetPose(uint32 index) noexcept;
+
+    // 편집기가 이번 갱신에 playback을 옮기는 자리(초)다. 옮기지 않으면 비어 있다. 클립의 범위를
+    // 넘을 수 있다. playback의 시간으로 앞일을 정하는 노드가 본다: 재생을 시작하기 전에는 옛
+    // 자리가 남아 있다.
+    Optional<double> MovedSeconds(const AnimationClipPlayback& playback) const noexcept;
 
     // 재생이나 표본을 진행하게 한다. 그래프를 다 갱신한 뒤에 진행하므로, 부른 뒤에도 playback의
     // 시간은 아직 그대로다. 이벤트와 root motion은 이 노드의 가중으로 나온다.

@@ -264,7 +264,11 @@ void SkeletalMeshComponent::OnTick(const TickContext& context) noexcept {
 }
 
 void SkeletalMeshComponent::TickSkeletalPose(const TickContext& context) noexcept {
-    tickedSeconds_ += context.deltaSeconds;
+    // AdvanceRootMotion이 먼저 진행한 시간은 거기서 더했다.
+    if (!animationAdvance_.isAhead) {
+        tickedSeconds_ += context.deltaSeconds;
+    }
+
     SkinnedMeshComponent::OnTick(context);
     // 미루지 않은 Tick은 여기서 pose가 확정된다(UE PostAnimEvaluation → FinalizeAnimationUpdate —
     // follower·메시 없음은 내지 않는다, ClothSimulation 13.4.2절 1).

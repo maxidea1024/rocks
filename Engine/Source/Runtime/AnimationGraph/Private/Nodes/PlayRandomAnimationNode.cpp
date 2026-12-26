@@ -166,7 +166,14 @@ public:
         const double delta = context.DeltaSeconds();
         bool startsBlend = false;
         if (!blending_) {
-            const double remaining = RemainingSeconds(context.Binding(), settings, Current());
+            const Optional<double> moved = context.MovedSeconds(Current().playback);
+            if (moved && Current().plays == 0) {
+                // 다 재생했어도 옮긴 자리부터 다시 재생한다.
+                Current().plays = 1;
+            }
+
+            const double remaining =
+                RemainingSeconds(context.Binding(), settings, Current(), moved);
             // 이번 갱신에 끝을 넘는지다.
             const bool passesEnd = remaining < delta || (remaining <= 0.0 && delta > 0.0);
             if (Next().entry != Current().entry) {
@@ -290,9 +297,10 @@ private:
         Choose(settings, Next());
     }
 
-    // 마지막 재생이 끝날 때까지 실제로 걸릴 시간(초)이다. 끝나지 않으면 무한대다.
+    // 마지막 재생이 끝날 때까지 실제로 걸릴 시간(초)이다. 끝나지 않으면 무한대다. moved는 편집기가
+    // 이번 갱신에 옮기는 자리다.
     static double RemainingSeconds(const AnimationGraphBinding& binding, const Settings& settings,
-                                   const Track& track) noexcept {
+                                   const Track& track, const Optional<double>& moved) noexcept {
         const AnimationClipData& clip =
             *binding.Data().clips[settings.entries[track.entry].clip].data;
         const double length = clip.playLength;
@@ -302,7 +310,8 @@ private:
 
         const double speed = static_cast<double>(track.rate) * clip.rateScale;
         const double start = speed < 0.0 ? length : 0.0;
-        const double position = track.playback.HasStarted() ? track.playback.Seconds() : start;
+        const double current = track.playback.HasStarted() ? track.playback.Seconds() : start;
+        const double position = moved ? math::Clamp(*moved, 0.0, length) : current;
         const double play =
             AnimationRemainingTime::At(position / length, speed / length, 0).seconds;
         return track.plays > 1 ? play + (track.plays - 1) * (length / math::Abs(speed)) : play;

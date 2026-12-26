@@ -1100,7 +1100,8 @@ public:
     //   });
     //
     // 오류: World에 등록하지 않음 NotReady, World의 종류가 Editor나 Preview가 아님 Unsupported,
-    // 유한하지 않거나 음수인 시간 InvalidArgument, 애니메이션 이벤트 처리기 안에서 부름 Busy.
+    // 유한하지 않거나 음수인 시간 InvalidArgument, 애니메이션 이벤트나 pose 확정 알림의 처리기
+    // 안에서 부름 Busy.
     Result<void> AdvanceInEditor(double deltaSeconds) noexcept;
 
     // 다음 갱신에 상태 기계가 섞지 않고 state로 들어간다(UE Set Active State). 도는 전이는 버리고,
@@ -1108,8 +1109,9 @@ public:
     // CurrentAnimationState의 것과 같은 경로다. 다음 갱신 전에 두 번 부르면 뒤의 것만 남고, 그
     // 사이에 새 그래프나 레이어가 들어오면 버린다. 게임과 Tryout의 캐릭터에도 쓴다.
     //
-    // 오류: 그런 상태 기계나 상태가 없거나 state가 분기점임 NotFound, 그래프가 돌지 않거나 마지막
-    // 갱신에 그 상태 기계가 돌지 않음 NotReady.
+    // 오류: 그런 상태 기계나 상태가 없거나 state가 분기점임 NotFound, 경로가 가리키는 주 그래프나
+    // 후처리가 돌지 않거나(후처리가 없거나 LOD 때문에 쉬는 것도 같다) 마지막 갱신에 그 상태 기계가
+    // 돌지 않음 NotReady.
     Result<void> DebugSetAnimationState(Name machine, Name state) noexcept;
 
     // 다음 갱신에 클립 재생 노드를 position(초)으로 옮기고 거기서부터 진행한다. 건너뛴 구간의
@@ -1118,8 +1120,9 @@ public:
     // node는 그 그래프를 컴파일한 해시(AnimationGraphData::programHash)와 pose 노드의 번호다.
     //
     // 오류: 유한하지 않은 위치 InvalidArgument, 그런 그래프나 노드가 없거나 클립 재생이 아님
-    // NotFound, 그래프나 노드가 마지막 갱신에 돌지 않았거나 다른 프로그램이 돎 NotReady,
-    // 컴포지션이 이끄는 동기 그룹에 있음 Unsupported.
+    // NotFound, 주 그래프나 후처리가 돌지 않거나(DebugSetAnimationState와 같다) 노드가 마지막
+    // 갱신에 돌지 않았거나 다른 프로그램이 돎 NotReady, 컴포지션이 이끄는 동기 그룹에 있음
+    // Unsupported.
     Result<void> DebugSetPlaybackPosition(Name graph, const ContentHash& program, uint32 node,
                                           double position) noexcept;
 #endif
@@ -2403,6 +2406,10 @@ private:
     SkeletalMeshGraphPlayback* FindPlayback(Name path) const noexcept;
     // 위와 같지만 재생 중일 때만 준다.
     const SkeletalMeshGraphPlayback* FindPlaying(Name path) const noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    // path의 재생이 지금 돌 때만 준다. LOD 때문에 쉬는 후처리는 돌지 않는 것이다.
+    SkeletalMeshGraphPlayback* FindDebugged(Name path) const noexcept;
+#endif
 
     // --- 애니메이션 레이어(SkeletalMeshAnimationLayerApi.cpp) ---
     Result<void> ChooseAnimationLayers(Span<const AnimationLayerChoice> choices) noexcept;
@@ -2913,6 +2920,8 @@ private:
     ROCKS_NATIVE() uint64 tickAdvancedFrame_ = NoTickFrame;
     // 시간을 진행하거나 그 이벤트를 내는 중이다. 처리기가 시간을 다시 진행하지 못하게 한다.
     ROCKS_NATIVE() bool isAnimationBusy_ = false;
+    // AdvanceInEditor가 도는 중이다.
+    ROCKS_NATIVE() bool isAdvancingInEditor_ = false;
     // root motion으로 옮길 수 없는 Actor라는 Warning을 이미 남겼는지다(컴포넌트마다 한 번).
     ROCKS_NATIVE() bool rootMotionBlockedReported_ = false;
     // EvaluateAnimationBones의 작업 버퍼다(처음 부를 때 만든다).

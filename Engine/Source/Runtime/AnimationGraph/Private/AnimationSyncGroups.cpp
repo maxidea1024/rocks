@@ -75,16 +75,6 @@ Optional<AnimationSyncPoint> AnimationSyncGroups::Find(Name name, uint64 succeed
     return Optional<AnimationSyncPoint>();
 }
 
-bool AnimationSyncGroups::FollowsComposition(Name name, uint64 succeeded) const noexcept {
-    for (const AnimationSyncGroup& group : groups_) {
-        if (group.name == name) {
-            return group.update == succeeded && group.followsComposition;
-        }
-    }
-
-    return false;
-}
-
 Result<void> AnimationSyncGroups::Advance(const AnimationSyncUpdate& update) noexcept {
     players_.Clear();
     members_.Clear();
@@ -406,6 +396,7 @@ Result<void> AnimationSyncGroups::AdvanceGroup(const AnimationSyncUpdate& update
         sync.update = update.update;
         sync.usesMarkers = usesMarkers && At(at).track.matches;
         sync.leads = at == 0 && !composition;
+        sync.followsComposition = composition.HasValue();
     }
 
     if (!composition) {
@@ -417,10 +408,10 @@ Result<void> AnimationSyncGroups::AdvanceGroup(const AnimationSyncUpdate& update
         sync.update = update.update;
         sync.usesMarkers = false;
         sync.leads = false;
+        sync.followsComposition = false;
     }
 
     memory.update = update.update;
-    memory.followsComposition = composition.HasValue();
     // 이끄는 클립이 그대로인 동안에는 참조 수를 건드리지 않는다.
     const SharedPtr<const AnimationClipData>* const clip = lead.SharedMarkerClip();
     if (clip == nullptr) {

@@ -90,6 +90,18 @@ bool AnimationUpdateContext::StatesRemainingTime() const noexcept {
     return program.PoseFunctions(program.Poses()[node_]).countsForRemainingTime != nullptr;
 }
 
+Optional<double>
+AnimationUpdateContext::MovedSeconds(const AnimationClipPlayback& playback) const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    if (playback.movesAt_ == unit_.Instance().update_) {
+        return playback.movedSeconds_;
+    }
+#else
+    (void)playback;
+#endif
+    return {};
+}
+
 template <typename T>
 void AnimationUpdateContext::BeginRequest(T& playback) noexcept {
     ROCKS_ASSERT(playback.requested_ != unit_.Instance().update_);

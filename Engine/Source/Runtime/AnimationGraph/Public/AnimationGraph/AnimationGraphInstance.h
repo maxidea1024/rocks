@@ -246,10 +246,10 @@ public:
     // 오류: 할당 실패. 그때 out은 비어 있다. 사용 예: AnimationGraphTrace.h.
     Result<void> CollectTrace(AnimationGraphTrace& out) const noexcept;
 
-    // 마지막 갱신에 value가 가졌던 값이다(21.7.2절). graph는 AnimationGraphTrace::graphs의 번호다.
-    // 값을 새로 계산하지 않는다. 파라미터가 아니면 그 갱신에 계산했을 때만 있다. 갱신한 적이
-    // 없거나, 마지막 갱신이 실패했거나, 그런 자리가 없으면 비어 있다. value는 도는 프로그램의
-    // 것이어야 뜻이 있다(AnimationGraphData::programHash).
+    // 마지막 갱신에 value가 가졌던 값이다(21.7.2절). 파라미터는 그 뒤에 넣은 값도 바로 보인다.
+    // graph는 AnimationGraphTrace::graphs의 번호다. 값을 새로 계산하지 않는다. 파라미터가 아니면 그
+    // 갱신에 계산했을 때만 있다. 갱신한 적이 없거나, 마지막 갱신이 실패했거나, 그런 자리가 없으면
+    // 비어 있다. value는 도는 프로그램의 것이어야 뜻이 있다(AnimationGraphData::programHash).
     Optional<AnimationValueSlot> TracedValue(uint32 graph, AnimationValueRef value) const noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -263,7 +263,8 @@ public:
 
     // 스스로 시간이 가는 클립 재생을 seconds로 옮긴다. 거기서부터 그 갱신의 시간만큼 간다. 건너뛴
     // 구간의 이벤트는 내지 않는다. 동기 그룹에 있으면 그 갱신을 이끌어 나머지가 따른다. 한 노드에
-    // 재생이 여럿이면 몫이 가장 큰 것을 옮긴다. 범위를 넘은 시간은 끝으로 자른다.
+    // 재생이 여럿이면 몫이 가장 큰 것을 옮긴다. 범위를 넘은 시간은 끝으로 자른다. 상태 기계의 자동
+    // 전이는 그 갱신까지 옛 자리의 남은 시간으로 정하고, 다음 갱신부터 새 자리를 본다.
     //
     // graph는 그래프의 경로다. program은 그 그래프의 AnimationGraphData::programHash이고 node는 그
     // 프로그램의 pose 노드 번호다.

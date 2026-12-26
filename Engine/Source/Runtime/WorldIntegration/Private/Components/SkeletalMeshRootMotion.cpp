@@ -119,6 +119,8 @@ Optional<Transform3f> SkeletalMeshComponent::AdvanceRootMotion(double deltaSecon
 
     const Optional<Transform3f> kept = keptRootMotion_;
     keptRootMotion_.Reset();
+    // 이 진행의 그래프가 보는 시계다. 이어지는 Tick은 다시 더하지 않는다.
+    tickedSeconds_ += deltaSeconds;
     AdvanceAnimation(deltaSeconds);
     // 처리기가 애니메이션을 끄거나 leader를 따르게 했어도 이 프레임의 시간은 흘렀다. 남은 이벤트는
     // 그 Tick이 낸다. 컴포넌트를 뗐으면 이어서 할 일이 없다.

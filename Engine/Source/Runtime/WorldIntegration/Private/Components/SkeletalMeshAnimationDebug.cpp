@@ -3,8 +3,10 @@
 #include "SkeletalMeshPostProcess.h"
 
 #include <AnimationGraph/AnimationGraphInstance.h>
+#include <AnimationGraph/AnimationPathName.h>
 #include <AnimationGraph/Trace/AnimationGraphTrace.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Text/NamePool.h>
 #include <Object/ObjectAccessContext.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
@@ -12,6 +14,20 @@
 // 편집기가 재생을 진행하고, 들여다보고, 바꾸는
 // 부분이다(Docs/Design/AnimationGraph 21.5.2절, 21.7절).
 namespace rocks {
+
+#if ROCKS_WITH_EDITOR_DATA
+namespace skeletal_mesh_animation_debug {
+
+// 후처리 그래프 자신의 경로인지다. IsPostProcessAnimationPath는 그 안의 이름만 참이다.
+bool IsPostProcessRoot(NamePool& names, Name path) noexcept {
+    const StringView root = AnimationPostProcessPathName;
+    const auto text = names.Acquire(path);
+    return text && text.Value().View().ByteCount() == root.ByteCount() &&
+           text.Value().View().StartsWith(root, StringComparison::IgnoreAsciiCase);
+}
+
+} // namespace skeletal_mesh_animation_debug
+#endif
 
 const SkeletalMeshGraphPlayback*
 SkeletalMeshComponent::FindRunning(SkeletalMeshGraphRole role) const noexcept {
@@ -62,49 +78,56 @@ Result<void> SkeletalMeshComponent::AdvanceInEditor(double deltaSeconds) noexcep
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (IsAdvancingAnimation()) {
+    if (IsAdvancingAnimation() || isAdvancingInEditor_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
+    // pose 확정 알림의 처리기가 다시 부르지 못하게 한다.
+    isAdvancingInEditor_ = true;
     // 이벤트의 처리기가 Tick에서와 같은 문맥에서 돈다.
     ObjectAccessScope scope(world.Access());
+    // 앞의 Tick이 end physics로 미룬 마무리다.
+    if (poseFinalizeDeferred_) {
+        FinalizeDeferredPose();
+    }
+
     TickContext context;
     context.deltaSeconds = deltaSeconds;
     context.unscaledDeltaSeconds = deltaSeconds;
     context.frameIndex = world.LastStep().frameIndex;
     TickSkeletalPose(context);
     RefreshMorphTargets();
+    isAdvancingInEditor_ = false;
     return Result<void>::Success();
 }
 
-Result<void> SkeletalMeshComponent::DebugSetAnimationState(Name machine, Name state) noexcept {
-    SkeletalMeshGraphPlayback* const playback = FindPlayback(machine);
-    if (playback == nullptr || !playback->IsPlaying()) {
-        return Result<void>::Failure(ErrorCode::NotReady);
+SkeletalMeshGraphPlayback* SkeletalMeshComponent::FindDebugged(Name path) const noexcept {
+    NamePool* const names = AnimationNames();
+    const bool isPostProcess =
+        IsPostProcessPath(path) ||
+        (names != nullptr && skeletal_mesh_animation_debug::IsPostProcessRoot(*names, path));
+    const SkeletalMeshGraphRole role =
+        isPostProcess ? SkeletalMeshGraphRole::PostProcess : SkeletalMeshGraphRole::Main;
+    if (FindRunning(role) == nullptr) {
+        return nullptr;
     }
 
-    return playback->Instance().DebugSetState(machine, state);
+    return isPostProcess ? &postProcess_->playback : graphPlayback_.Get();
+}
+
+Result<void> SkeletalMeshComponent::DebugSetAnimationState(Name machine, Name state) noexcept {
+    SkeletalMeshGraphPlayback* const playback = FindDebugged(machine);
+    return playback != nullptr ? playback->Instance().DebugSetState(machine, state)
+                               : Result<void>::Failure(ErrorCode::NotReady);
 }
 
 Result<void> SkeletalMeshComponent::DebugSetPlaybackPosition(Name graph, const ContentHash& program,
                                                              uint32 node,
                                                              double position) noexcept {
-    SkeletalMeshGraphPlayback* const playbacks[] = {
-        postProcess_ ? &postProcess_->playback : nullptr, graphPlayback_.Get()};
-    ErrorCode error = ErrorCode::NotReady;
-    for (SkeletalMeshGraphPlayback* const playback : playbacks) {
-        if (playback == nullptr || !playback->IsPlaying()) {
-            continue;
-        }
-
-        if (playback->Instance().FindGraph(graph) != nullptr) {
-            return playback->Instance().DebugSetPlaybackPosition(graph, program, node, position);
-        }
-
-        error = ErrorCode::NotFound;
-    }
-
-    return Result<void>::Failure(error);
+    SkeletalMeshGraphPlayback* const playback = FindDebugged(graph);
+    return playback != nullptr
+               ? playback->Instance().DebugSetPlaybackPosition(graph, program, node, position)
+               : Result<void>::Failure(ErrorCode::NotReady);
 }
 #endif
 

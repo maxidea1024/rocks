@@ -18,6 +18,8 @@ struct AnimationSyncRecord {
     bool usesMarkers = false;
     // 그 갱신에 그룹을 이끌었는지다. 진단이 읽는다.
     bool leads = false;
+    // 그 갱신에 컴포지션의 자리로 옮겨졌는지다.
+    bool followsComposition = false;
     // 쓰이기 시작한 뒤로 가중이 1이 된 적이 있다.
     bool wasFull = false;
     // 반복하지 않는 재생이 클립의 처음이나 끝을 넘은 만큼이다. 마커로 맞췄으면 실제 마커 좌표에서

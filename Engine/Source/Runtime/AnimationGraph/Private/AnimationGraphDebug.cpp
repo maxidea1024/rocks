@@ -1,7 +1,6 @@
 #include "AnimationActiveTransition.h"
 #include "AnimationGraphUnit.h"
 #include "AnimationStateMachine.h"
-#include "AnimationSyncGroups.h"
 #include "Nodes/StateMachineAnimationNode.h"
 
 #include <AnimationGraph/AnimationClipPlayback.h>
@@ -88,7 +87,7 @@ Result<void> AnimationGraphInstance::DebugSetPlaybackPosition(Name graph,
 
     // 옮겨도 다음 갱신에 컴포지션의 자리로 돌아간다.
     const AnimationSyncRecord& sync = largest->sync_;
-    if (sync.update == succeeded_ && syncGroups_->FollowsComposition(sync.group, succeeded_)) {
+    if (sync.update == succeeded_ && sync.followsComposition) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 

@@ -1,4 +1,5 @@
 #include "AnimationGraphLayerTestScene.h"
+#include "AnimationGraphRandomPlayTestScene.h"
 #include "AnimationGraphSyncTestScene.h"
 
 #include <AnimationGraph/Trace/AnimationGraphTrace.h>
@@ -291,15 +292,6 @@ TEST(AnimationGraphDebugPosition_LayersDropIt) {
 
 // 옮긴 재생이 가중이 작아도 그 갱신을 이끈다. 나머지가 같은 지점으로 온다.
 TEST(AnimationGraphDebugPosition_LeadsItsSyncGroup) {
-    SyncScene scene;
-    scene.Join(0, scene.Short(), 0.75f);
-    REQUIRE(scene.StartProbe());
-    // 노드 하나에 재생이 여럿이면 몫이 큰 것을 옮긴다.
-    scene.Step(0.125);
-    REQUIRE(scene.graph->DebugSetPlaybackPosition(Name(), NoProgramHash, 1, 0.5));
-    scene.Step(0.125);
-    CHECK(scene.Went(0, 0.5, 0.625));
-
     PlayScene two;
     REQUIRE(two.ready && two.AddSlide(0.0f, 8.0f) && two.AddSlide(0.0f, 8.0f));
     PlayOptions options;
@@ -327,6 +319,77 @@ TEST(AnimationGraphDebugPosition_LeadsItsSyncGroup) {
         CHECK(Near(playback.position, 0.75, SyncTolerance));
         CHECK(playback.leadsSync == (trace.nodes[playback.node].node == 2));
     }
+}
+
+// 노드 하나에 재생이 여럿이면 몫이 큰 것을 옮긴다.
+TEST(AnimationGraphDebugPosition_MovesTheLargestShare) {
+    SyncScene scene;
+    const uint32 clip = scene.Short();
+    for (uint32 slot = 0; slot < 3; ++slot) {
+        SyncPlay& play = scene.board.plays[slot];
+        play.isActive = true;
+        play.clip = clip;
+        play.weight = slot == 1 ? 0.5f : 0.25f;
+    }
+
+    REQUIRE(scene.StartProbe());
+    scene.Step(0.125);
+    REQUIRE(scene.graph->DebugSetPlaybackPosition(Name(), NoProgramHash, 1, 0.5));
+    scene.Step(0.125);
+    CHECK(scene.Went(0, 0.125, 0.25) && scene.Went(1, 0.5, 0.625) && scene.Went(2, 0.125, 0.25));
+}
+
+// 옮기는 갱신에 그룹에 들어가도 그룹이 기억한 지점이 아니라 옮긴 자리에서 시작한다.
+TEST(AnimationGraphDebugPosition_IgnoresTheGroupsMemory) {
+    SyncScene scene;
+    const uint32 clip = scene.Short();
+    scene.Join(0, clip, 0.25f);
+    SyncPlay& alone = scene.board.plays[1];
+    alone.isActive = true;
+    alone.clip = clip;
+    alone.weight = 0.75f;
+    REQUIRE(scene.StartProbe());
+    scene.Step(0.125);
+    REQUIRE(scene.graph->DebugSetPlaybackPosition(Name(), NoProgramHash, 1, 0.5));
+    scene.Stop(0);
+    scene.Join(1, clip, 0.75f);
+    scene.Step(0.125);
+    CHECK(scene.Went(1, 0.5, 0.625));
+}
+
+// 블렌드 재생은 클립 하나의 시간이 없다.
+TEST(AnimationGraphDebugPosition_BlendsHaveNoClipPosition) {
+    PlayScene scene;
+    REQUIRE(scene.ready && scene.AddSlide(0.0f, 8.0f) && scene.clips.AddSample(0) &&
+            scene.clips.AddSample(0));
+    const AnimationValueRef zero = scene.t.Constant(0.0f);
+    (void)scene.t.Pose(AnimationOutputNodeKey, {1});
+    (void)scene.t.Pose(AnimationBlendNodeKey, {}, {zero, zero, scene.t.Constant(1.0f), zero});
+    scene.Properties<AnimationBlendNodeProperties>([](NodePropertyWriter& writer) noexcept {
+        return writer.WriteGuid("blend", BlendGuid).IsOk();
+    });
+    REQUIRE(scene.Start() && scene.Update(0.25));
+    CHECK(FailsWith(scene.graph->DebugSetPlaybackPosition(Name(), NoProgramHash, 1, 0.5),
+                    ErrorCode::NotFound));
+}
+
+// 끝나기 직전에 옮기면 다음 클립으로 넘어가지 않고 옮긴 자리에서 이어 간다.
+TEST(AnimationGraphDebugPosition_KeepsTheRandomClip) {
+    constexpr float Second = 64.0f;
+    RandomEntry first;
+    RandomEntry second;
+    second.clip = 1;
+    RandomPlayScene scene;
+    REQUIRE(scene.ready && scene.AddSlide(0.0f, 8.0f) && scene.AddSlide(Second, Second + 8.0f) &&
+            scene.BuildPair(first, second));
+    const float before = scene.Slide(0.9375);
+    const float start = before > Second * 0.5f ? Second : 0.0f;
+    CHECK(Near(before, start + 7.5f, PlayTolerance));
+    REQUIRE(scene.graph->DebugSetPlaybackPosition(Name(), NoProgramHash, 1, 0.25));
+    CHECK(Near(scene.Slide(0.125), start + 3.0f, PlayTolerance));
+    // 그 뒤에는 보통 때처럼 끝에서 바뀐다.
+    CHECK(Near(scene.Slide(0.5), start + 7.0f, PlayTolerance));
+    CHECK(Near(scene.Slide(0.25), Second - start + 2.0f, PlayTolerance));
 }
 
 } // namespace animation_graph_debug_tests

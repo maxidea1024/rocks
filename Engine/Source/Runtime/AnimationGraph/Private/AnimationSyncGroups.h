@@ -46,9 +46,6 @@ public:
     // 없었으면 비어 있다. passed는 다음 Advance나 Reset까지 유효하다.
     Optional<AnimationSyncPoint> Find(Name name, uint64 succeeded) const noexcept;
 
-    // 갱신 succeeded에 컴포지션이 이끈 그룹인지다.
-    bool FollowsComposition(Name name, uint64 succeeded) const noexcept;
-
     // 이어 갈 수 없게 된 그룹이 쥔 클립을 놓는다. 다시 쓰이지 않는 이름이 물러난 레이어의 클립을
     // 계속 쥐지 않게 한다.
     void ReleaseOldClips(uint64 succeeded) noexcept;

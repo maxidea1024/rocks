@@ -136,13 +136,14 @@ struct AnimationGraphAppliedSignature {
 // 합이다.
 //
 // 오류: World의 종류가 Editor나 Preview가 아님 Unsupported, World에 등록하지 않음 NotReady,
-// 유한하지 않거나 음수인 시간 InvalidArgument, 이벤트 처리기 안에서 부름 Busy.
+// 유한하지 않거나 음수인 시간 InvalidArgument, 이벤트나 pose 확정 알림의 처리기 안에서 부름
+// Busy.
 Result<void> AdvanceInEditor(double deltaSeconds) noexcept;
 ```
 
 - OnTick의 본문을 함께 쓴다. 순서를 두 벌로 적지 않는다. 물리의 끝 단계와 천을 등록하는 부분만 건너뛴다.
 - `TickContext`의 `frameIndex`는 `World::LastStep().frameIndex`다. root motion의 중복 진행과 skinning의 지난 프레임을 이 번호로 가른다.
-- **편집 시계.** 컴포넌트가 진행한 시간의 합을 갖는다. 종류가 `Editor`나 `Preview`인 World에서 그래프의 `worldSeconds`는 늘 이 시계다. 읽는 곳이 셋이고(주 그래프의 갱신, 후처리의 갱신, `RequestAnimationTransition`) 한 함수로 모은다. 그래야 멈춘 동안 요청의 유지 시간과 `minTimeBeforeReentry`가 함께 멈춘다. `Reset`하거나 새 그래프가 들어와도 0으로 돌리지 않는다. 시계가 뒤로 가면 남은 요청의 시각이 미래가 된다. `Preview` World는 `World::Tick`으로 돌 수도 있으므로(썸네일) `OnTick`이 진행한 시간도 같은 시계에 더한다.
+- **편집 시계.** 컴포넌트가 진행한 시간의 합을 갖는다. 종류가 `Editor`나 `Preview`인 World에서 그래프의 `worldSeconds`는 늘 이 시계다. 읽는 곳이 셋이고(주 그래프의 갱신, 후처리의 갱신, `RequestAnimationTransition`) 한 함수로 모은다. 그래야 멈춘 동안 요청의 유지 시간과 `minTimeBeforeReentry`가 함께 멈춘다. `Reset`하거나 새 그래프가 들어와도 0으로 돌리지 않는다. 시계가 뒤로 가면 남은 요청의 시각이 미래가 된다. `Preview` World는 `World::Tick`으로 돌 수도 있으므로(썸네일) `OnTick`이 진행한 시간도 같은 시계에 더한다. 캐릭터 이동이 `AdvanceRootMotion`으로 먼저 진행하면 그때 더하고, 이어지는 `OnTick`은 다시 더하지 않는다.
 - 이벤트는 로그가 아니라 화면 아래쪽에 이름을 잠깐 보인다. 이벤트의 동작(소리, 효과)은 하지 않는다. 컴포지션 편집기가 필요로 하면 ACM10에서 더한다.
 
 | 조작 | 동작 |
@@ -316,9 +317,9 @@ struct AnimationTracedTransition {
 
 UE의 Set Active State와 재생 노드의 슬라이더다. 앞의 것은 조건이 바로 다시 다른 상태로 보낼 수 있다. UE도 그렇다. 상태를 붙잡아 두려면 멈추고 한 프레임씩 본다.
 
-동기 그룹에 든 노드를 옮기면 그 노드가 이번 갱신을 이끌고 나머지가 따른다. 보통 새로 이끄는 재생은 그룹이 기억한 지점으로 옮겨지는데(18.6절), 이번에는 기억을 쓰지 않는다. 컴포지션이 이끄는 그룹이면 `Unsupported`다. 다음 갱신에 컴포지션의 자리로 되돌아가기 때문이다.
+동기 그룹에 든 노드를 옮기면 그 노드가 이번 갱신을 이끌고 나머지가 따른다. 보통 새로 이끄는 재생은 그룹이 기억한 지점으로 옮겨지는데(18.6절), 이번에는 기억을 쓰지 않는다. 컴포지션이 이끄는 그룹이면 `Unsupported`다. 다음 갱신에 컴포지션의 자리로 되돌아가기 때문이다. 그 그룹에서도 `ExclusiveLead`인 클립은 혼자 가므로 옮길 수 있다. 상태 기계의 자동 전이는 앞 갱신의 남은 시간으로 정하므로, 옮긴 자리는 그다음 갱신부터 본다. Play Random은 옮긴 자리에서 남은 시간을 다시 센다.
 
-오류: 없는 경로, 상태, 노드와 클립 재생이 아닌 노드는 `NotFound`. 그래프가 돌지 않거나, 마지막 갱신에 그 상태 기계나 노드가 돌지 않았거나, `program`이 지금 도는 프로그램과 다르면 `NotReady`. 새 판이 들어온 사이에 같은 번호의 다른 노드를 옮기는 일이 없다. 유한하지 않은 위치는 `InvalidArgument`이고, 범위를 넘으면 끝으로 자른다. 다음 갱신 전에 두 번 부르면 뒤의 것만 남는다. 그 사이에 새 판이나 새 레이어가 들어오면 버린다. Tryout의 대상에도 쓸 수 있다.
+오류: 없는 경로, 상태, 노드와 클립 재생이 아닌 노드는 `NotFound`. 경로가 가리키는 주 그래프나 후처리가 돌지 않거나(후처리가 없거나 LOD 때문에 쉬는 것도 같다), 마지막 갱신에 그 상태 기계나 노드가 돌지 않았거나, `program`이 지금 도는 프로그램과 다르면 `NotReady`. 새 판이 들어온 사이에 같은 번호의 다른 노드를 옮기는 일이 없다. 유한하지 않은 위치는 `InvalidArgument`이고, 범위를 넘으면 끝으로 자른다. 다음 갱신 전에 두 번 부르면 뒤의 것만 남는다. 그 사이에 새 판이나 새 레이어가 들어오면 버린다. Tryout의 대상에도 쓸 수 있다.
 
 ### 21.7.5 pose 지켜보기(AG9g)
 
@@ -461,7 +462,7 @@ pose 노드의 메뉴에서 "Toggle Pose Watch"를 켜면 그 노드의 자세�
 - `TracedValue`: 파라미터, 계산한 결과, 그 갱신에 계산하지 않은 결과, 두 번 계산한 조건, 안쪽 그래프.
 - `AdvanceInEditor`: 같은 시간을 넣은 `OnTick`과 자세, 이벤트, 이동이 bit까지 같다. 시간 0에서 파라미터만 바꿔 자세가 바뀐다. 멈춘 동안 World의 시계가 가도 요청과 `minTimeBeforeReentry`가 그대로다(주 그래프와 후처리). 오류마다 하나.
 - `DebugSetAnimationState`: 섞는 도중, 분기점에 있을 때, 자기 상태, 없는 이름과 분기점의 이름, 돌지 않는 상태 기계, 안쪽 그래프, 후처리, 알림의 순서.
-- `DebugSetPlaybackPosition`: 이벤트를 내지 않음, 끝과 처음, 그룹에서 이끌고 기억을 쓰지 않음, 컴포지션이 이끄는 그룹, 클립이 아닌 노드, 돌지 않는 노드, 다른 프로그램의 해시, 부른 뒤 레이어가 바뀜.
+- `DebugSetPlaybackPosition`: 이벤트를 내지 않음, 끝과 처음, 그룹에서 이끌고 기억을 쓰지 않음, 컴포지션이 이끄는 그룹과 거기서 혼자 가는 클립, 클립이 아닌 노드, 돌지 않는 노드, LOD 때문에 쉬는 후처리, 끝나기 직전의 Play Random, 다른 프로그램의 해시, 부른 뒤 레이어가 바뀜.
 
 **AG9b–AG9f(EditorTests).**
 

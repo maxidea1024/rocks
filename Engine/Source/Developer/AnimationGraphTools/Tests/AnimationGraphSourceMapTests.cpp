@@ -1,6 +1,7 @@
 #include "AnimationCallAssetTestScene.h"
 
 #include <AnimationGraph/AnimationProgramFormat.h>
+#include <AnimationGraph/AnimationProgramLimits.h>
 #include <AnimationGraphTools/AnimationGraphSourceMap.h>
 #include <ContentHashing/ContentHasher.h>
 #include <TestSupport/NFailAllocator.h>
@@ -403,6 +404,73 @@ TEST(AnimationGraphAppliedSignature_ReplacesTheDocument) {
     const AnimationGraphAppliedSignature stale[] = {{CallAssetScene::IdOf(called), &renamed}};
     options.appliedSignatures = stale;
     CHECK(!UpdateWith(scene, options));
+}
+
+// 파라미터도 적용한 것을 쓴다.
+TEST(AnimationGraphAppliedSignature_ReplacesTheParameters) {
+    CallAssetScene scene;
+    REQUIRE(scene.ready);
+    ToolsEnv& env = scene.env;
+    const usize called = scene.AddGraph();
+    const auto put = [&](StringView name, AnimationValueType type) noexcept {
+        GraphScene content(env);
+        content.AddParameter(name, type);
+        content.AddReferenceOutput();
+        scene.PutInto(scene.graphs[called], content);
+        return scene.SyncAll();
+    };
+    constexpr CallPin Pins[] = {{"Speed", AnimationValueType::Float}};
+    GraphScene content(env);
+    const Guid call = content.Add(AnimationCallGraphNodeKey,
+                                  CallOf(env, CallAssetScene::GuidOf(called), {}, Pins));
+    content.Connect(call, CallOutputPin, content.Add(AnimationOutputNodeKey), "Result");
+    scene.Put(content);
+    REQUIRE(put("Speed", AnimationValueType::Float));
+    AnimationGraphSignature applied(env.Memory());
+    REQUIRE(scene.Signature(called, applied) && scene.Update());
+    const AnimationGraphAppliedSignature held[] = {{CallAssetScene::IdOf(called), &applied}};
+    AnimationGraphAssetCompileOptions options;
+    options.appliedSignatures = held;
+
+    // 형식을 바꾸는 중이거나 지운 중이다.
+    REQUIRE(put("Speed", AnimationValueType::Bool));
+    CHECK(!scene.Update());
+    CHECK(UpdateWith(scene, options) && scene.diagnostics.items.IsEmpty());
+    REQUIRE(put("Pace", AnimationValueType::Float));
+    CHECK(!scene.Update());
+    CHECK(UpdateWith(scene, options) && scene.diagnostics.items.IsEmpty());
+}
+
+// 깊이는 적용한 서명이 뭐라 하든 지금 문서에서 잰다.
+TEST(AnimationGraphAppliedSignature_DepthComesFromTheDocument) {
+    constexpr usize Count = AnimationMaxCallDepth + 1;
+    static_assert(Count <= CallAssetScene::MaxGraphs);
+    CallAssetScene scene;
+    REQUIRE(scene.ready);
+    for (usize index = 0; index < Count; ++index) {
+        CHECK(scene.AddGraph() == index);
+    }
+
+    for (usize index = 0; index < Count; ++index) {
+        const Guid next[] = {CallAssetScene::GuidOf(index + 1)};
+        const bool calls = index + 1 < Count && index != 0;
+        scene.PutCalls(scene.graphs[index], calls ? Span<const Guid>(next) : Span<const Guid>());
+    }
+
+    const Guid first[] = {CallAssetScene::GuidOf(0)};
+    scene.PutCalls(scene.asset, first);
+    REQUIRE(scene.SyncAll());
+    AnimationGraphSignature applied(scene.env.Memory());
+    REQUIRE(scene.Signature(0, applied) && applied.callDepth == 0);
+    const Guid second[] = {CallAssetScene::GuidOf(1)};
+    scene.PutCalls(scene.graphs[0], second);
+    REQUIRE(scene.SyncAll());
+    const AnimationGraphAppliedSignature held[] = {{CallAssetScene::IdOf(0), &applied}};
+    AnimationGraphAssetCompileOptions options;
+    options.appliedSignatures = held;
+    CHECK(!UpdateWith(scene, options));
+    REQUIRE(scene.diagnostics.items.Size() == 1);
+    CHECK(scene.diagnostics.items[0].code == static_cast<uint32>(Code::CallTooDeep));
 }
 
 // 자기를 부르는지는 적용한 서명이 뭐라 하든 지금 문서에서 본다.

@@ -172,6 +172,19 @@ TEST(SkeletalMeshAnimationDebug_StateErrors) {
     CHECK(rig.StateError(PostMachine, "Turn") == ErrorCode::NotFound);
 }
 
+// LOD 때문에 쉬는 후처리는 바꿀 수 없다. 받아 두면 LOD가 돌아올 때 갑자기 바뀐다.
+TEST(SkeletalMeshAnimationDebug_RestingPostProcess) {
+    constexpr uint32 LodCount = 2;
+    DebugRig rig;
+    REQUIRE(rig.ready && rig.UseMeshPost({}, -1, LodCount) && rig.UseGraph() && rig.UsePost() &&
+            rig.SetPostMaxLod(0) && rig.TickAtLod(0, ShortFrame));
+    CHECK(rig.SetPosition("PostProcess", AddedNode, 0.375));
+    CHECK(rig.StateError(PostMachine, "Turn") == ErrorCode::NotFound);
+    REQUIRE(rig.TickAtLod(1, ShortFrame) && rig.IsPostPlaying());
+    CHECK(rig.PositionError("PostProcess", AddedNode, 0.375) == ErrorCode::NotReady);
+    CHECK(rig.StateError(PostMachine, "Turn") == ErrorCode::NotReady);
+}
+
 // --- 위치 옮기기 ---
 
 // 건너뛴 구간의 이벤트는 내지 않고, 옮긴 자리부터 진행한다.
@@ -211,7 +224,7 @@ TEST(SkeletalMeshAnimationDebug_PositionErrors) {
     CHECK(rig.PositionError("", 1, 0.5) == ErrorCode::NotFound);
     CHECK(rig.PositionError("", 1000, 0.5) == ErrorCode::NotFound);
     CHECK(rig.PositionError("Other", CalmNode, 0.5) == ErrorCode::NotFound);
-    CHECK(rig.PositionError("PostProcess", AddedNode, 0.5) == ErrorCode::NotFound);
+    CHECK(rig.PositionError("PostProcess", AddedNode, 0.5) == ErrorCode::NotReady);
     ContentHash other;
     other.bytes[0] = 1;
     CHECK(rig.PositionError("", CalmNode, 0.5, other) == ErrorCode::NotReady);
