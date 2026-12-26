@@ -6,7 +6,6 @@
 #include <MeshTools/MeshSectionEditing.h>
 
 #include <Animation/BoneHierarchy.h>
-#include <Base/NumericLimits.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
@@ -14,6 +13,7 @@
 #include <MeshSource/MeshSource.h>
 
 #include "../SkeletalBoneRemap.h"
+#include "../SkeletalMeshLodChoice.h"
 #include "MeshLodImportSections.h"
 #include "MorphFileRecords.h"
 
@@ -24,19 +24,6 @@ namespace {
 
 // 프로필 속성 이름("SkinWeights-<프로필>")의 처음 용량이다(StringBuilder가 늘린다).
 constexpr usize ProfileAttributeBytes = 128;
-
-// 파일에서 넣은 LOD는 줄이지 않는다(UE SetCustomLOD). 기본값은 절반으로 줄이는 설정이라
-// 되돌리기로는 되지 않는다. 나머지 값(중요도 등)은 그대로 둔다.
-void DisableReduction(SkeletalMeshReductionSettings& settings, uint32 lod) noexcept {
-    settings.percentTriangles = 1.0f;
-    settings.percentVertices = 1.0f;
-    settings.maxTriangles = NumericLimits<uint32>::Max();
-    settings.maxVertices = NumericLimits<uint32>::Max();
-    settings.maxTrianglesFromPercent = NumericLimits<uint32>::Max();
-    settings.maxVerticesFromPercent = NumericLimits<uint32>::Max();
-    settings.maxDeviationPercent = 0.0f;
-    settings.baseLod = static_cast<int32>(lod);
-}
 
 Result<void> FailBones(SkeletalLodDiagnostic* problem,
                        const SkeletalLodDiagnostic& reason) noexcept {
@@ -266,6 +253,54 @@ Result<void> PrepareSkeletalLodSource(const SkeletalMesh& mesh,
 
 namespace {
 
+// lod의 결과를 줄여 만드는 LOD다. 묶음이 lod의 것이라, lod의 묶음이 바뀌면 묶음 번호로 적은 값도
+// 옮겨야 한다.
+struct FollowerLod {
+    explicit FollowerLod(Allocator& allocator) noexcept : bindings(allocator) {
+    }
+
+    uint32 lod = 0;
+    Array<SkeletalMeshClothBinding> bindings;
+};
+
+bool FollowsLod(const SkeletalMesh& mesh, uint32 other, uint32 lod) noexcept {
+    uint32 base = ChooseSkeletalLodBuild(mesh, other).reduceFrom;
+    while (base != MeshNoIndex && base != lod) {
+        base = ChooseSkeletalLodBuild(mesh, base).reduceFrom;
+    }
+
+    return base == lod;
+}
+
+Result<void> FindFollowers(const SkeletalMesh& mesh, uint32 lod, Array<FollowerLod>& out) noexcept {
+    for (uint32 other = lod + 1; other < mesh.sourceLods.Size(); ++other) {
+        if (!FollowsLod(mesh, other, lod)) {
+            continue;
+        }
+
+        FollowerLod follower(out.GetAllocator());
+        follower.lod = other;
+        if (auto pushed = out.TryPushBack(Move(follower)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 묶음 번호로 적은 머티리얼 맵을 새 묶음 차례로 out에 만든다.
+Result<void> RemapMaterials(const Array<int32>& map, Span<const uint32> previousOf,
+                            Array<int32>& out) noexcept {
+    for (const uint32 old : previousOf) {
+        const int32 slot = old < map.Size() ? map[old] : SkeletalMeshNoMaterialRemap;
+        if (auto pushed = out.TryPushBack(slot); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 원본 LOD lod를 input으로 만들거나(lod == LOD 수) 바꾼다. 따로 넣은 LOD(1 이상)와 LOD 0의 형상만
 // 바꾸기가 함께 쓴다. 둘의 차이는 축소 설정과 파일 기록뿐이다(LOD 0은 둘 다 그대로다).
 Result<void> ReplaceLodSource(SkeletalMesh& mesh, const MeshLodImportContext& context, uint32 lod,
@@ -286,16 +321,33 @@ Result<void> ReplaceLodSource(SkeletalMesh& mesh, const MeshLodImportContext& co
     }
 
     Array<MeshSectionInfoEntry> sections(allocator);
-    if (auto built = mesh_import::RebuildLodSections(mesh.sectionInfo.View(), lod, lod,
+    const uint32 valueLod = lod < mesh.sourceLods.Size() ? SkeletalMeshSectionLod(mesh, lod) : lod;
+    if (auto built = mesh_import::RebuildLodSections(mesh.sectionInfo.View(), lod, valueLod,
                                                      previousOf.View(), slots.View(), sections);
         !built) {
         return built;
     }
 
-    // 다른 LOD가 물려받던 LOD 0의 항목이 바뀐다. 원본 없이 만드는 LOD는 LOD 0의 묶음을 따라간다.
+    Array<FollowerLod> followers(allocator);
+    if (auto found = FindFollowers(mesh, lod, followers); !found) {
+        return found;
+    }
+
+    for (const FollowerLod& follower : followers) {
+        if (auto built = mesh_import::RebuildFollowerSections(
+                sections, follower.lod, SkeletalMeshSectionLod(mesh, follower.lod) == follower.lod,
+                previousOf.View(), slots.View());
+            !built) {
+            return built;
+        }
+    }
+
+    // LOD 0의 항목을 물려받던, 묶음이 바뀌지 않는 LOD는 제 값을 지킨다. 다른 LOD에서 이어받는
+    // LOD는 그 LOD가 지킨다.
     for (uint32 other = 1; lod == 0 && other < mesh.sourceLods.Size(); ++other) {
         const MeshSourceData* own = SectionSourceOf(mesh, other);
-        if (own == nullptr) {
+        if (own == nullptr || FollowsLod(mesh, other, lod) ||
+            SkeletalMeshSectionLod(mesh, other) != other) {
             continue;
         }
 
@@ -333,19 +385,35 @@ Result<void> ReplaceLodSource(SkeletalMesh& mesh, const MeshLodImportContext& co
         return detached;
     }
 
+    for (FollowerLod& follower : followers) {
+        if (auto detached = DetachCloth(mesh, clothContext, follower.lod, follower.bindings);
+            !detached) {
+            return detached;
+        }
+
+        Array<int32>& map = mesh.sourceLods[follower.lod].lodMaterialMap;
+        Array<int32> remapped(allocator);
+        if (map.IsEmpty()) {
+            continue;
+        }
+
+        if (auto mapped = RemapMaterials(map, previousOf.View(), remapped); !mapped) {
+            return mapped;
+        }
+
+        map = Move(remapped);
+    }
+
     SkeletalMeshSourceLod& target = mesh.sourceLods[lod];
     Array<int32> materialMap(allocator);
-    for (const uint32 old : previousOf) {
-        const int32 slot = old < target.lodMaterialMap.Size() ? target.lodMaterialMap[old]
-                                                              : SkeletalMeshNoMaterialRemap;
-        if (auto pushed = materialMap.TryPushBack(slot); !pushed) {
-            return pushed;
-        }
+    if (auto mapped = RemapMaterials(target.lodMaterialMap, previousOf.View(), materialMap);
+        !mapped) {
+        return mapped;
     }
 
     const bool base = lod == 0;
     if (!base) {
-        DisableReduction(target.reduction, lod);
+        mesh_import::DisableSkeletalReduction(target.reduction, lod);
         target.importFile = Move(input.file);
     }
 
@@ -357,7 +425,21 @@ Result<void> ReplaceLodSource(SkeletalMesh& mesh, const MeshLodImportContext& co
     KeepMorphFiles(target.morphFiles, input.keptMorphs);
     target.lodMaterialMap = Move(materialMap);
     mesh.sectionInfo = Move(sections);
-    return AttachCloth(mesh, clothContext, lod, bindings.View(), previousOf.View(), unbound);
+    if (auto attached =
+            AttachCloth(mesh, clothContext, lod, bindings.View(), previousOf.View(), unbound);
+        !attached) {
+        return attached;
+    }
+
+    for (const FollowerLod& follower : followers) {
+        if (auto attached = AttachCloth(mesh, clothContext, follower.lod, follower.bindings.View(),
+                                        previousOf.View(), unbound);
+            !attached) {
+            return attached;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace

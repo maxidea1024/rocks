@@ -9,6 +9,7 @@
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.generated.h>
 #include <Mesh/SkeletalMesh/Clothing/SkeletalMeshClothingValidation.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <MeshTools/Import/InterchangeMesh.h>
 #include <MeshTools/Import/MorphShapeImport.h>
 #include <MeshTools/SkeletalMeshImport.h>
 #include <Object/ModuleRegistration.h>
@@ -326,6 +327,16 @@ SkeletalMeshImportSpec Basic(const SkeletalMeshImportLod& lod, const TestBoneLis
     return spec;
 }
 
+// Interchange 임포트 시험의 reader다: 본 둘에 붙은 스킨 사각형.
+Result<void> ReadSkinnedQuad(Span<const AssetImportSource>,
+                             mesh_import::InterchangeMesh& mesh) noexcept {
+    mesh.skinned = true;
+    const bool built =
+        mesh_source_test::BuildQuad(mesh.source) && mesh.AddBone("Root", NoParentBone, Mat4d{}) &&
+        mesh.AddBone("Tip", 0, Mat4d{}) && RigidWeights(mesh.source, 1) != MeshNoAttribute;
+    return built ? Result<void>::Success() : Result<void>::Failure(ErrorCode::OutOfMemory);
+}
+
 // 시험 천의 칠한 MaxDistance 값이다(정점 0은 고정).
 constexpr float ImportClothMaxDistance = 5.0f;
 
@@ -455,6 +466,29 @@ TEST(SkeletalMeshImport_FillsFields) {
           mesh->curves[0].linkedBones[1] == scene.Intern("Missing"));
     CHECK(mesh->curves[1].name == scene.Intern("Smile") && mesh->curves[1].isMorphTarget &&
           mesh->curves[1].maxLod == 255 && skeleton->curves.IsEmpty());
+}
+
+// 파일에서 넣은 LOD 0은 줄이지 않는다(축소 설정의 기본값은 절반으로 줄이는 것이다 — UE
+// InterchangeSkeletalMeshFactory.cpp AddLodInfo). 재임포트는 사용자가 정한 축소를 지킨다.
+TEST(SkeletalMeshImport_InterchangeDoesNotReduce) {
+    ImportScene scene;
+    REQUIRE(scene.ready);
+    FakeContext first(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator);
+    REQUIRE(mesh_import::ImportInterchange(first, TypeIdOf<SkeletalMesh>(), ReadSkinnedQuad));
+    SkeletalMesh* mesh = scene.Mesh();
+    REQUIRE(mesh != nullptr && mesh->sourceLods.Size() == 1);
+    SkeletalMeshSourceLod& lod = mesh->sourceLods[0];
+    CHECK(!IsSkeletalMeshLodGenerated(lod, 0) && lod.reduction.percentTriangles == 1.0f &&
+          lod.reduction.percentVertices == 1.0f && lod.reduction.baseLod == 0 &&
+          lod.lodHysteresis == 0.02f);
+    lod.reduction.percentTriangles = 0.3f;
+
+    FakeContext again(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator, true);
+    again.previous = &first.bulk;
+    REQUIRE(mesh_import::ImportInterchange(again, TypeIdOf<SkeletalMesh>(), ReadSkinnedQuad));
+    mesh = scene.Mesh();
+    REQUIRE(mesh != nullptr && mesh->sourceLods.Size() == 1);
+    CHECK(mesh->sourceLods[0].reduction.percentTriangles == 0.3f);
 }
 
 // 기존 스켈레톤: 메시 본이 모두 있으면 참조만(EditAsset 없음), 모자라면 EditAsset으로 고쳐 본을

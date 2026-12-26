@@ -177,7 +177,9 @@ TEST(SkeletalContentImport_GeometryKeepsOtherLodSections) {
     REQUIRE(scene.Edit([&](SkeletalMesh& mesh, const MeshLodImportContext& context) noexcept {
         REQUIRE(FillMesh(mesh, scene.names, scene.allocator, 3) && scene.AddSlot(mesh, "Body") &&
                 scene.AddSlot(mesh, "Skirt"));
+        mesh.sourceLods[0].source.polygonGroupCount = 2;
         mesh.sourceLods[1].source.polygonGroupCount = 3;
+        mesh.sourceLods[1].reduction.percentTriangles = 1.0f;
         mesh.sourceLods[2].hasSource = false;
         MeshSectionInfoEntry base;
         base.section = 1;

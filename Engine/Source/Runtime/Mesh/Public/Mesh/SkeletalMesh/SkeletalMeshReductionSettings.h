@@ -7,9 +7,10 @@
 
 // 스킨 메시 축소 설정이다(Docs/Design/MeshAnimationAssets 6.7.1절 4, UE
 // FSkeletalMeshOptimizationSettings — E/Public/SkeletalMeshReductionSettings.h). 정적 메시 축소
-// 설정과 필드·기본값이 다른 별도 struct다. 축소기가 생길 때까지 모든 필드가 보존이다(저장·임포트만
-// 한다). 특징 중요도는 정적과 같은 MeshFeatureImportance다(UE SkeletalMeshOptimizationImportance와
-// 값 순서가 같다 — Off·Lowest·Low·Normal·High·Highest).
+// 설정과 필드·기본값이 다른 별도 struct다. 기본값은 절반으로 줄이는 설정이다. 쿠킹은 Edit 필드를
+// 쓴다(6.8.1절 — volumeImportance·improveTrianglesForCloth는 효과가 없다, 6.8.4절 2). 나머지는
+// 보존이다(저장·임포트만 한다). 특징 중요도는 정적과 같은 MeshFeatureImportance다(UE
+// SkeletalMeshOptimizationImportance와 값 순서가 같다 — Off·Lowest·Low·Normal·High·Highest).
 namespace rocks {
 
 // 축소 종료 기준이다(UE SkeletalMeshTerminationCriterion — 값 순서가 같다).

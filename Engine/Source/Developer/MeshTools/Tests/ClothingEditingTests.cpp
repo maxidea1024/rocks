@@ -1402,8 +1402,9 @@ TEST(ClothingEditing_FailuresKeepMesh) {
     CHECK(missing.code == AssetDiagnosticCode::InvalidSetting && missing.issue == MeshIssue::None);
     CHECK(SameBytes(before, scene.Bytes()) && scene.Valid());
 
-    // 원본도 baked도 없는 LOD는 거부한다.
+    // 만들 것이 없는 LOD(원본도 baked도 없고, 줄일 LOD 0에도 원본이 없다)는 거부한다.
     REQUIRE(scene.Run([](SkeletalMesh& value) noexcept {
+        value.sourceLods[0].hasSource = false;
         value.sourceLods[1].hasSource = false;
         value.sourceLods[1].hasBakedSource = false;
         return Result<void>::Success();

@@ -9,6 +9,9 @@
 // LOD에서 본을 빼는 단계다(Docs/Design/MeshAnimationAssets 6.8.2절, UE FMeshBoneReduction).
 namespace rocks {
 
+// 본 빼기의 결과 bit가 바뀌면 올린다(쿠킹 키가 쓴다).
+inline constexpr uint32 SkinnedMeshBonesVersion = 1;
+
 // mesh에서 bonesToRemove와 그 자식 본을 모두 뺀다. 이 LOD를 그릴 때 그 본을 계산하지 않아도 된다.
 //
 // - 루트 본은 빼지 않는다(그 이름은 건너뛴다). bones에 없는 이름도 건너뛴다.

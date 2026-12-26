@@ -69,6 +69,33 @@ void WriteEntry(Array<MeshSectionInfoEntry>& table, uint32 lod, uint32 section,
     (void)table.TryInsert(entry, SortedPosition(table.View(), lod, section));
 }
 
+// lod의 섹션 값을 value로 쓴다. from은 지금 값을 읽는 LOD다. 다른 LOD에서 이어받던 것이면 lod의
+// 섹션을 모두 이어받던 값으로 적은 뒤 바꾼다(하나만 적으면 쿠킹이 쓰지 않는다). data는 그 LOD의
+// 원본 자료다(쿠킹에서 빠지는 LOD면 null).
+Result<bool> SetInheritedSectionInfo(Array<MeshSectionInfoEntry>& table, const MeshSourceData* data,
+                                     uint32 from, uint32 lod, uint32 section,
+                                     const MeshSectionInfo& value) noexcept {
+    if (from == lod) {
+        return SetSectionInfo(table, lod, section, value);
+    }
+
+    if (SameSectionInfo(SectionInfoForEdit(table.View(), from, section), value)) {
+        return Result<bool>::Success(false);
+    }
+
+    const uint32 groups = data != nullptr ? data->polygonGroupCount : 0;
+    if (auto reserved = table.TryReserve(table.Size() + groups + 1); !reserved) {
+        return Result<bool>::Failure(reserved.Error());
+    }
+
+    if (auto listed = mesh_sections::ListAllSections(table, from, lod, groups); !listed) {
+        return Result<bool>::Failure(listed.Error());
+    }
+
+    WriteEntry(table, lod, section, value);
+    return Result<bool>::Success(true);
+}
+
 // 명시 슬롯 번호 하나를 지운 슬롯 removed에 맞춰 고친다(크면 하나 줄임, 같으면 -1). 바뀌면 참이다.
 bool ShiftExplicit(int32& index, uint32 removed) noexcept {
     if (index < 0) {
@@ -251,40 +278,34 @@ uint32 StaticMeshSectionLod(const StaticMesh& mesh, uint32 lod) noexcept {
     return mesh_cook::FindSectionLod(mesh, lod);
 }
 
+uint32 SkeletalMeshSectionLod(const SkeletalMesh& mesh, uint32 lod) noexcept {
+    return ChooseSkeletalLodBuild(mesh, lod).sectionLod;
+}
+
 MeshSectionInfo StaticMeshSectionInfoForEdit(const StaticMesh& mesh, uint32 lod,
                                              uint32 section) noexcept {
     return SectionInfoForEdit(mesh.sectionInfo.View(), StaticMeshSectionLod(mesh, lod), section);
 }
 
+MeshSectionInfo SkeletalMeshSectionInfoForEdit(const SkeletalMesh& mesh, uint32 lod,
+                                               uint32 section) noexcept {
+    return SectionInfoForEdit(mesh.sectionInfo.View(), SkeletalMeshSectionLod(mesh, lod), section);
+}
+
 Result<bool> SetStaticMeshSectionInfo(StaticMesh& mesh, uint32 lod, uint32 section,
                                       const MeshSectionInfo& value) noexcept {
-    if (lod >= mesh.sourceLods.Size()) {
-        return Result<bool>::Failure(ErrorCode::InvalidArgument);
-    }
+    return lod < mesh.sourceLods.Size()
+               ? SetInheritedSectionInfo(mesh.sectionInfo, SectionSourceOf(mesh, lod),
+                                         StaticMeshSectionLod(mesh, lod), lod, section, value)
+               : Result<bool>::Failure(ErrorCode::InvalidArgument);
+}
 
-    Array<MeshSectionInfoEntry>& table = mesh.sectionInfo;
-    const uint32 from = StaticMeshSectionLod(mesh, lod);
-    if (from == lod) {
-        return SetSectionInfo(table, lod, section, value);
-    }
-
-    if (SameSectionInfo(SectionInfoForEdit(table.View(), from, section), value)) {
-        return Result<bool>::Success(false);
-    }
-
-    const MeshSourceData* const data = SectionSourceOf(mesh, lod);
-    const uint32 groups = data != nullptr ? data->polygonGroupCount : 0;
-    if (auto reserved = table.TryReserve(table.Size() + groups + 1); !reserved) {
-        return Result<bool>::Failure(reserved.Error());
-    }
-
-    // 채우는 동안 이어받을 번호는 처음 구한 것이다.
-    if (auto listed = mesh_sections::ListAllSections(table, from, lod, groups); !listed) {
-        return Result<bool>::Failure(listed.Error());
-    }
-
-    WriteEntry(table, lod, section, value);
-    return Result<bool>::Success(true);
+Result<bool> SetSkeletalMeshSectionInfo(SkeletalMesh& mesh, uint32 lod, uint32 section,
+                                        const MeshSectionInfo& value) noexcept {
+    return lod < mesh.sourceLods.Size()
+               ? SetInheritedSectionInfo(mesh.sectionInfo, SectionSourceOf(mesh, lod),
+                                         SkeletalMeshSectionLod(mesh, lod), lod, section, value)
+               : Result<bool>::Failure(ErrorCode::InvalidArgument);
 }
 
 Result<bool> ShiftSlotIndicesAfterRemove(StaticMesh& mesh, Span<const Array<SectionSlot>> resolved,

@@ -213,7 +213,8 @@ UE의 기본 스킨 축소기(`SkeletalMeshReductionPlugin.cpp`, 약어 SR)와 �
 |---|---|
 | MA9a | `ReduceSkinnedMeshLod`: 빌드 결과를 줄인다(6.8.1절). 정적 축소기와 함께 쓰는 부분을 MeshTools 안쪽 파일로 옮긴다 |
 | MA9b | `RemoveSkinnedMeshBones`: LOD에서 본을 뺀다(6.8.2절) |
-| MA9c | 쿠킹·천 편집·섹션 정보가 줄인 LOD를 쓴다(6.8.3절) |
+| MA9c | 쿠킹·천 편집·섹션 정보·LOD 임포트가 줄인 LOD를 쓴다(6.8.3절) |
+| MA9d | 런타임이 물리 body와 따라가는 천의 본을 필요 본에 더한다(6.8.6절) |
 
 편집 화면은 [메시 편집기](../MeshEditor/README.ko.md) 19장이다.
 
@@ -253,7 +254,8 @@ UE의 기본 스킨 축소기(`SkeletalMeshReductionPlugin.cpp`, 약어 SR)와 �
    | `bonesToPrioritize`, `weightOfPrioritization` | 가장 큰 영향이 이 본들인 정점을 늦게 없앤다. 다른 부분의 오차가 이 값(cm)에 이를 때까지 이 정점들을 잠그고 줄인다. 그래도 목표에 못 미치면 풀고 이어서 줄인다. 0이면 효과가 없다 |
 
 6. **마무리.** 5.7.1절 6과 같다. bone map은 남은 정점이 쓰는 본만으로 다시 만들고, 정점당 칸 수(4·8)도 다시 정한다. 가중치의 합(255·65535)은 기준과 같다. 필요 본과 inverse-bind는 기준의 것이다.
-7. **줄이지 않는 때.** 목표가 지금 수 이상이면 모양은 기준의 사본이고 오차는 0이다. 빼는 섹션과 5의 영향·morph 규칙은 그대로 적용한다. 모든 삼각형이 없어지는 결과가 나와도 사본을 쓴다.
+7. **줄이지 않는 때.** 목표가 지금 수 이상이면 모양은 기준의 사본이고 오차는 0이다. 빼는 섹션, 정점당 영향 수, morph 규칙은 그대로 적용한다. 같은 위치의 영향 통일은 하지 않는다(기준의 정점 영향이 그대로 남는다). 모든 삼각형이 없어지는 결과가 나와도 사본을 쓴다.
+8. **떨어진 조각.** 축소기는 오차보다 작은 외딴 조각을 통째로 없앤다. 이 단계는 잠근 정점도 없애므로 `lockEdges`나 `lockColorBoundaries`를 켰거나 우선 본을 잠근 동안에는 하지 않는다.
 
 #### 6.8.2 본 제거 — `RemoveSkinnedMeshBones`
 
@@ -275,7 +277,8 @@ UE의 기본 스킨 축소기(`SkeletalMeshReductionPlugin.cpp`, 약어 SR)와 �
 5. **천.** 줄인 섹션에도 그 LOD의 천 바인딩을 적용한다. 매핑은 줄인 정점으로 다시 계산한다. 바인딩한 섹션이 비었으면(빼는 섹션, 축소로 사라짐) 그 바인딩만 빼고 `UnsupportedSetting` 경고다. 줄이지 않는 LOD는 지금처럼 `InvalidSetting` 실패다.
 6. **morph.** 줄인 LOD의 morph 이름은 기준 원본에서 온다. `remapMorphTargets`가 거짓이면 없다.
 7. **천 편집.** 섹션에서 천을 만들 때(MeshEditor 5.2절) 줄인 LOD의 섹션도 쿠킹과 같은 결과에서 뽑는다.
-8. **판.** `SkinnedMeshReductionVersion`을 두고 줄이는 LOD의 키에 축소 설정과 함께 넣는다. 처리기 버전을 올린다. 축소 없이 빌드하던 LOD의 `UnsupportedSetting` 경고는 없어진다.
+8. **임포트.** 파일에서 넣은 LOD는 축소 비율을 1로 둔다(UE `InterchangeSkeletalMeshFactory.cpp` `AddLodInfo`, `FbxSkeletalMeshImport.cpp` 2031행). 축소 설정의 기본값은 절반으로 줄이는 것이라 그대로 두면 원본이 줄어든다. LOD의 원본을 바꿔 묶음의 차례가 달라지면, 그 LOD를 줄여 만드는 뒤 LOD의 섹션 정보·`lodMaterialMap`·천 바인딩도 묶음 이름을 따라 옮긴다. 섹션 정보를 이어받는 LOD는 계속 이어받는다. 정적 메시의 섹션 정보도 같다.
+9. **판.** `SkinnedMeshReductionVersion`을 두고 줄이는 LOD의 키에 축소 설정과 함께 넣는다. 처리기 버전을 올린다. 축소 없이 빌드하던 LOD의 `UnsupportedSetting` 경고는 없어진다.
 
 #### 6.8.4 UE와 다른 점
 
@@ -292,3 +295,13 @@ UE의 기본 스킨 축소기(`SkeletalMeshReductionPlugin.cpp`, 약어 SR)와 �
 - `SkinnedMeshBones_*`: 조상으로 옮기기와 합치기, 자식 함께 빼기, 루트·없는 이름, 프로필, 필요 본, 천이 쓰는 본.
 - `SkeletalMeshCookReduction_*`: 기준 고르기와 경고, 차례로 줄이기, 자기 원본 줄이기, 빼는 섹션, 섹션 정보 이어받기, 머티리얼 맵, 천 바인딩, 본 제거, 너겟 키와 적중, 서버 프로파일.
 - 정적 축소의 결과는 바뀌지 않는다(`StaticMeshReduction_*` 그대로).
+- `MeshLodImport_ReducedLodsFollowBase`·`MeshLodImport_StaticReducedLodsFollowBase`·`SkeletalMeshImport_InterchangeDoesNotReduce`: 6.8.3절 8.
+- `SkeletalMeshRequiredBones_*`: 6.8.6절. LOD에서 뺀 본에 physics body가 있을 때와 없을 때, physics asset 바꾸기, 천이 있는 follower와 없는 follower, follower 떼기, 숨긴 본.
+
+#### 6.8.6 런타임 필요 본
+
+LOD에서 뺀 본은 pose를 계산하지 않으므로 참조 pose의 local로 남는다. 그 본을 읽는 다른 기능이 있으면 `RequiredBonesInput::extraBones`로 더한다(UE `USkeletalMeshComponent::ComputeRequiredBones`).
+
+1. **물리.** 컴포넌트가 쓰는 physics asset의 body가 붙은 본을 모두 더한다(UE `GetPhysicsRequiredBones`). 물리 상태가 아직 없어도 더한다. physics asset이 바뀌면 필요 본을 다시 만든다.
+2. **따라가는 천.** 이 컴포넌트를 leader로 삼은 컴포넌트에 천이 있으면, 그 컴포넌트의 LOD 필요 본을 leader의 본 번호로 옮겨 더한다. 그 LOD는 leader의 LOD를 follower의 LOD 범위로 자른 것이다(UE `UChaosClothComponent::GetAdditionalRequiredBonesForLeader`). 천이 없는 follower는 더하지 않는다(UE와 같다). follower가 붙거나 떨어지거나 메시를 바꾸면 다시 만든다.
+3. 숨긴 본은 더한 뒤에 뺀다(AnimationRuntime 3.4절의 순서).
