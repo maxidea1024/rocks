@@ -115,7 +115,7 @@ bool IsFileDiagnostic(const AssetIndexDiagnostic& diagnostic) noexcept {
 // 항목 하나를 읽는다(의미 검사 포함). 형식 위반은 false다.
 Result<bool> ReadEntry(ByteReader& reader, AssetIndexCacheEntry& entry) noexcept {
     const uint8 mount = reader.ReadU8();
-    if (reader.Failed() || mount >= AssetMountCount) {
+    if (reader.Failed() || mount >= AssetMountIndex(AssetMount::FirstPlugin) + MaxPluginMounts) {
         return Result<bool>::Success(false);
     }
 
@@ -297,17 +297,19 @@ AssetIndexCacheKey MakeAssetIndexCacheKey(const PackageReadOptions& options) noe
 AssetIndexCacheKey MakeAssetIndexCacheKey(const PackageReadOptions& options,
                                           const ProjectLayout& layout) noexcept {
     AssetIndexCacheKey key = MakeAssetIndexCacheKey(options);
-    // 마운트마다 (번호 1 byte, 루트 byte 수 8 byte, 루트 byte)를 넣는다(없는 마운트는 길이 0).
-    constexpr usize RootHeadBytes = sizeof(uint8) + sizeof(uint64);
+    // 번호 순서로 마운트마다 (이름, 루트)를 넣는다. 텍스트는 byte 수 8 byte와 그 byte다(없는
+    // 마운트의 루트는 길이 0). 플러그인을 켜거나 끄거나 옮기면 키가 바뀐다(4.8절 6).
     ContentHasher roots;
-    for (usize index = 0; index < AssetMountCount; ++index) {
-        const StringView root = layout.ContentDirectory(static_cast<AssetMount>(index));
-        uint8 head[RootHeadBytes];
-        head[0] = static_cast<uint8>(index);
-        StoreLittleEndian<uint64>(head + 1, root.ByteCount());
-        roots.Update(Span<const uint8>(head, sizeof(head)));
-        roots.Update(
-            Span<const uint8>(reinterpret_cast<const uint8*>(root.Data()), root.ByteCount()));
+    for (usize index = 0; index < layout.MountCount(); ++index) {
+        const AssetMount mount = AssetMountAt(index);
+        const StringView texts[] = {layout.MountName(mount), layout.ContentDirectory(mount)};
+        for (StringView text : texts) {
+            uint8 head[sizeof(uint64)];
+            StoreLittleEndian<uint64>(head, text.ByteCount());
+            roots.Update(Span<const uint8>(head, sizeof(head)));
+            roots.Update(
+                Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()));
+        }
     }
 
     key.roots = roots.Finish();

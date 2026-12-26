@@ -19,7 +19,7 @@ PlumeCookScriptResolver::PlumeCookScriptResolver(Allocator& allocator, ObjectReg
                                                  CookDependencyOpener& opener,
                                                  AssetId owner) noexcept
     : allocator_(&allocator), registry_(&registry), access_(access), opener_(&opener),
-      owner_(owner), opened_(allocator), resolved_(allocator) {
+      owner_(owner), opened_(allocator), resolved_(allocator), versions_(allocator) {
 }
 
 Result<void> PlumeCookScriptResolver::Open(Span<const Guid> roots) noexcept {
@@ -143,8 +143,8 @@ Result<PlumeResolvedScript> PlumeCookScriptResolver::ResolveScript(AssetId scrip
                 return Result<PlumeResolvedScript>::Failure(value.Error());
             }
 
-            return Result<PlumeResolvedScript>::Success(
-                PlumeResolvedScript{&value.Value()->graph, entry.variables.View()});
+            return Result<PlumeResolvedScript>::Success(PlumeResolvedScript{
+                &value.Value()->graph, entry.variables.View(), value.Value()->version.id});
         }
     }
 
@@ -186,6 +186,7 @@ Result<PlumeResolvedScript> PlumeCookScriptResolver::ResolveScript(AssetId scrip
     }
 
     const Guid wanted = version == Guid{} ? value.Value()->exposedVersion : version;
+    ObjectHandle pickedHandle;
     for (usize index = 0; index < value.Value()->versions.Size(); ++index) {
         auto candidate =
             registry_->Resolve<PlumeScriptVersion>(access_, value.Value()->versions[index]);
@@ -196,6 +197,7 @@ Result<PlumeResolvedScript> PlumeCookScriptResolver::ResolveScript(AssetId scrip
         auto candidateValue = candidate.Value().Get();
         if (candidateValue && candidateValue.Value()->version.id == wanted) {
             entry.borrow = Move(candidate.Value());
+            pickedHandle = value.Value()->versions[index];
             break;
         }
     }
@@ -221,8 +223,20 @@ Result<PlumeResolvedScript> PlumeCookScriptResolver::ResolveScript(AssetId scrip
         return discard("a script variable type is unknown", built.Error());
     }
 
+    const Guid pickedVersion = picked.Value()->version.id;
+    bool recorded = false;
+    for (const PlumeCookResolvedVersion& earlier : versions_) {
+        recorded = recorded || (earlier.script == script && earlier.version == pickedVersion);
+    }
+
+    if (!recorded &&
+        !versions_.TryPushBack(PlumeCookResolvedVersion{script, pickedVersion, pickedHandle})) {
+        (void)resolved_.TryPopBack();
+        return Result<PlumeResolvedScript>::Failure(ErrorCode::OutOfMemory);
+    }
+
     return Result<PlumeResolvedScript>::Success(
-        PlumeResolvedScript{&picked.Value()->graph, entry.variables.View()});
+        PlumeResolvedScript{&picked.Value()->graph, entry.variables.View(), pickedVersion});
 }
 
 } // namespace rocks

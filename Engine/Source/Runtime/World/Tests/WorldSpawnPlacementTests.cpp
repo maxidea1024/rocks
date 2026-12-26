@@ -338,4 +338,25 @@ TEST(WorldSpawnPlacement_UnplaceableRootIsNeverRegistered) {
     }
 }
 
+// 크기가 0인 축이 있어도 놓는다. 돌린 자리의 회전과 나머지 크기는 그대로다.
+TEST(WorldSpawnPlacement_FlatScaleIsPlaced) {
+    for (const Vec3d& scale : {Vec3d(1.0, 1.0, 0.0), Vec3d(-2.0, 0.0, 3.0), Vec3d::Zero()}) {
+        PlacementWorld fixture(WorldKind::Game);
+        REQUIRE(fixture.ready);
+        auto turned = Quatd::TryFromAxisAngle(Vec3d(0.0, 0.0, 1.0), math::Pi<double> / 2.0);
+        REQUIRE(turned);
+        const Transform flat(turned.Value(), SpawnPlace, scale);
+        ObjectHandle actor;
+        ObjectHandle root;
+        REQUIRE(fixture.Spawn(At(Vec3d::Zero()), flat, actor, root));
+        CHECK(fixture.LocationOf(root) == SpawnPlace);
+        auto placed = fixture.world->With<SceneComponent>(
+            root, [](SceneComponent& scene) noexcept { return scene.RelativeTransform(); });
+        REQUIRE(placed);
+        CHECK(placed.Value().scale == scale);
+        CHECK(placed.Value().rotation.Equals(turned.Value(), 1.0e-9));
+        REQUIRE(fixture.world->Shutdown());
+    }
+}
+
 } // namespace rocks::test::world_spawn_placement_tests_file

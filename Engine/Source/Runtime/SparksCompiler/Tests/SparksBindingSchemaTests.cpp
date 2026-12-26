@@ -190,7 +190,7 @@ TEST(SparksBindingSchema_ReadsEveryKind) {
   "module": "Engine",
   "types": [
     { "name": "Actor", "id": "5a7e0000000000000000000000000001", "kind": "object",
-      "scriptExtensible": true,
+      "scriptExtensible": true, "worldAccess": true,
       "fields": [
         { "name": "Location", "type": "vec3", "access": "readWrite", "computed": true,
           "getter": "5a7e0000000000000000000000000a01",
@@ -243,6 +243,7 @@ TEST(SparksBindingSchema_ReadsEveryKind) {
         CHECK(schema.Text(actor.id) == StringView("5a7e0000000000000000000000000001"));
         CHECK(actor.kind == SchemaTypeKind::Object);
         CHECK(actor.scriptExtensible);
+        CHECK(actor.worldAccess);
         CHECK(actor.base.length == 0);
         REQUIRE(actor.fieldCount == 3);
         const SchemaField& location = schema.Fields()[actor.firstField];
@@ -279,6 +280,7 @@ TEST(SparksBindingSchema_ReadsEveryKind) {
         CHECK(schema.Types()[2].kind == SchemaTypeKind::Asset);
         CHECK(schema.Types()[3].kind == SchemaTypeKind::Struct);
         CHECK(!schema.Types()[3].constructible);
+        CHECK(!schema.Types()[1].worldAccess);  // 적지 않으면 거짓
         CHECK(schema.Types()[1].constructible); // struct가 아니면 기본값 그대로
         const SchemaType& state = schema.Types()[4];
         CHECK(state.kind == SchemaTypeKind::Enum);
@@ -873,6 +875,7 @@ TEST(SparksBindingSchema_KindRestrictedKeys) {
          "struct",
          "'constructible' must be true or false.",
          {"struct", "", "", ""}},
+        {"worldAccess", "object", "'worldAccess' must be true or false.", {"object", "", "", ""}},
         {"fields",
          "object, asset and struct",
          "'fields' must be an array.",

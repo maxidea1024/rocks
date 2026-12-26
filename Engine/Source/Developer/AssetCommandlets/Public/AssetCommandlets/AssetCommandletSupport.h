@@ -63,7 +63,7 @@ Result<int32> Fail(CommandletOutput& output, Allocator& allocator, StringView co
 
 // 세션이 여는 범위다(Docs/Design/AssetSystem 4.7절 1·10.4절 "EC2 구현 세부" 4).
 enum class AssetSessionScope : uint8 {
-    // 프로젝트와 엔진(`/Game`·`/Engine`)이다.
+    // 프로젝트와 엔진(`/Game`·`/Engine`)과 켜진 플러그인이다.
     Project,
     // 엔진만(`/Engine` — 프로젝트를 찾지 않는다, `asset-cook --engine`)이다. Root·Config·
     // Intermediate·Saved가 엔진 디렉터리의 것이다.
@@ -72,13 +72,23 @@ enum class AssetSessionScope : uint8 {
 
 // 옵션의 프로젝트(없으면 현재 디렉터리에서 위로 찾은 것)와 엔진 디렉터리(engineDirectory —
 // AssetCommandContext의 시험 재정의, 비면 FindEngineDirectory: `--engine-dir` 전역 재정의를
-// 따른다)로 layout을 연다(Docs/Design/AssetSystem 4.7절 1 — 마운트 `/Game`·`/Engine`). 엔진
-// 디렉터리를 찾지 못하면 오류다(조용히 `/Engine` 없이 열지 않는다). 실패하면 오류를 출력하고 그
-// 종료 코드를 failure에 둔다. scope가 EngineOnly면 project를 보지 않고 엔진 전용 배치를 연다.
+// 따른다)로 layout을 연다(Docs/Design/AssetSystem 4.7절 1·4.8절 1 — 마운트 `/Game`·`/Engine`과
+// 프로젝트가 켠 플러그인의 `/<플러그인>`). 플러그인 기술자나 해석이 틀리면 오류다(플러그인 없이
+// 열지 않는다). 엔진 디렉터리를 찾지 못하면 오류다(조용히 `/Engine` 없이 열지 않는다). 실패하면
+// 오류를 출력하고 그 종료 코드를 failure에 둔다. scope가 EngineOnly면 project를 보지 않고 엔진 전용
+// 배치를 연다.
 ROCKS_ASSETCOMMANDLETS_API bool
 OpenProject(CommandletOutput& output, Allocator& allocator, StringView command, StringView project,
             StringView engineDirectory, ProjectLayout& layout, Result<int32>& failure,
             AssetSessionScope scope = AssetSessionScope::Project) noexcept;
+
+// `--mount=<이름>` 값의 마운트를 layout에서 찾아 mount에 둔다(4.8절 6 — 이름은 앞 '/' 없이 `Game`·
+// `Engine`·플러그인 이름, 대소문자 무시). 없으면 있는 이름을 나열한 줄을 쓰고 failure에 종료 코드
+// 2를 두고 거짓이다(할당·출력 쓰기 실패는 그 오류).
+ROCKS_ASSETCOMMANDLETS_API bool FindMountOption(CommandletOutput& output, Allocator& allocator,
+                                                StringView command, const ProjectLayout& layout,
+                                                StringView name, AssetMount& mount,
+                                                Result<int32>& failure) noexcept;
 
 // 에디터 패키지 색인·열기의 읽기 옵션이다(에디터 종류, 이 엔진의 버전 — 더 새 엔진의 패키지는
 // NewerVersion).
@@ -103,19 +113,23 @@ struct AssetTypeHookSetup {
     void* state = nullptr;
 };
 
+struct EditSession;
+
 // asset-cook의 쿠킹 처리기 등록이다(Docs/Design/AssetSystem 12.14절 — 표를 만든 뒤 부른다):
 // table(기본 처리기를 fallback으로 둔 세션 표)에 처리기를 등록한다. 처리기는 state가 소유하고 명령
 // 동안 산다. 실패하면 그 오류로 명령이 실패한다. 없으면 기본 처리기만 쓴다. 제품은 텍스처·정적
 // 메시·스킨 메시·physics asset·애니메이션 클립·사운드 클립·SoundGraph·WaveTable bank·커브 표·
-// 레벨·prefab·머티리얼·머티리얼 인스턴스 처리기 묶음을 건다
+// 레벨·prefab·레벨 조명·게임 기능 데이터·능력 효과·머티리얼·머티리얼 인스턴스 처리기 묶음을 건다
 // (ProductCookProcessors 모듈 — 명령 실행 파일은 전역 머티리얼 원천 연결을 더한 감싸개, RocksStrata
 // 39장).
+// prepare(선택)는 등록 바로 앞에 불린다. 쿠킹하는 프로젝트를 알아야 하는 처리기에 열린 세션을 준다
+// (Docs/Design/Abilities 3.6절 — 태그 원본의 자리). 세션은 명령과 함께 사라지므로 등록이 끝난
+// 뒤에는 쓰지 않는다. 실패하면 등록하지 않고 그 오류로 명령이 실패한다.
 struct AssetCookProcessorSetup {
     Result<void> (*registerProcessors)(void* state, CookProcessorTable& table) noexcept = nullptr;
     void* state = nullptr;
+    Result<void> (*prepare)(void* state, const EditSession& session) noexcept = nullptr;
 };
-
-struct EditSession;
 
 // asset-cook의 Sparks 쿠킹 준비다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D10):
 // `--sparks-program=<목록>`이 있으면 처리기 등록 뒤·CookProject 전에 begin(state, 세션, 목록 절대

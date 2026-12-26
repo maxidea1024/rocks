@@ -84,7 +84,7 @@ public:
     }
 
 private:
-    friend Result<EnvQueryPreparedRequest>
+    friend ROCKS_AI_API Result<EnvQueryPreparedRequest>
     PrepareEnvQueryRequest(BtBuildContext& context,
                            const EnvQueryParametrizedRequest& request) noexcept;
 

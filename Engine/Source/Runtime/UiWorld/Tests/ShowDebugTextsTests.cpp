@@ -43,6 +43,7 @@ class CameraSource final : public DebugTextSource {
 public:
     void DrawDebugText(const DebugDrawView& view, DebugTextBatch& out) noexcept override {
         lastCamera = view.location;
+        lastPlayer = view.player;
         ++calls;
         if (!silent) {
             out.AddLine(view.location.x < 0.0 ? leftText : StringView("right camera"));
@@ -55,6 +56,7 @@ public:
     }
 
     Vec3d lastCamera{};
+    uint32 lastPlayer = DebugViewNoPlayer;
     uint32 calls = 0;
     bool silent = false;
     StringView leftText = "left camera";
@@ -188,6 +190,7 @@ TEST(ShowDebugTexts_DrawsEveryPlayersOwnView) {
     REQUIRE(bench.Shows(0, {"world", "left camera"}));
     REQUIRE(bench.Shows(1, {"world", "right camera"}));
     CHECK(source.calls == 2 && source.lastCamera == Vec3d(1.0, 0.0, 0.0));
+    CHECK(source.lastPlayer == 1);
 #else
     REQUIRE(bench.Shows(0, {"world"}) && bench.Shows(1, {"world"}));
     CHECK(source.calls == 0);

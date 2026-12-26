@@ -57,23 +57,84 @@ Result<void> PointLightComponent::SetUseInverseSquaredFalloff(bool use) noexcept
         return Result<void>::Success();
     }
 
+    // 대입은 값을 쓴 뒤에도 실패할 수 있다(통지 실패). 딸린 필드를 마저 맞추고 첫 오류를 낸다.
+    auto assigned = AssignUseInverseSquaredFalloff(use);
+    auto reset = ResetUnitsForFalloff();
+    return assigned ? Move(reset) : Move(assigned);
+}
+
+Result<void> PointLightComponent::ResetUnitsForFalloff() noexcept {
     // UE: 1/r²가 꺼지면 단위가 Unitless로 돌아간다(PointLightComponent.cpp:230·270).
-    useInverseSquaredFalloff_ = use;
-    if (!use) {
-        intensityUnits_ = LightUnits::Unitless;
-        ClampIntensityForUnits();
+    if (useInverseSquaredFalloff_) {
+        return Result<void>::Success();
     }
 
-    MarkLightDataChanged();
-    return Result<void>::Success();
+    auto assigned = AssignIntensityUnits(LightUnits::Unitless);
+    auto clamped = ClampIntensityForUnits();
+    return assigned ? Move(clamped) : Move(assigned);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+bool PointLightComponent::CanEditField(const EditQuery& query) const noexcept {
+    // UE UPointLightComponent::CanEditChange.
+    if (query.memberField ==
+        GeneratedType<LocalLightComponent>::NotifyId<&PointLightComponent::intensityUnits_>()) {
+        return useInverseSquaredFalloff_;
+    }
+
+    return LocalLightComponent::CanEditField(query);
+}
+
+Result<void> PointLightComponent::AddLinkedFields(Guid field, EditCompanions& out) const noexcept {
+    if (field != GeneratedType<PointLightComponent>::NotifyId<
+                     &PointLightComponent::useInverseSquaredFalloff_>()) {
+        return LocalLightComponent::AddLinkedFields(field, out);
+    }
+
+    if (auto added = out.Add(
+            GeneratedType<LocalLightComponent>::NotifyId<&PointLightComponent::intensityUnits_>());
+        !added) {
+        return added;
+    }
+
+    return out.Add(GeneratedType<LightComponentBase>::NotifyId<&PointLightComponent::intensity_>());
+}
+
+Result<void> PointLightComponent::SettleEditedField(Guid field) noexcept {
+    // UE UPointLightComponent::PostEditChangeProperty. 크기의 위쪽 끝은 두지 않는다(UE와 같다).
+    using Type = GeneratedType<PointLightComponent>;
+    if (field == Type::NotifyId<&PointLightComponent::useInverseSquaredFalloff_>()) {
+        return ResetUnitsForFalloff();
+    }
+
+    if (field == Type::NotifyId<&PointLightComponent::lightFalloffExponent_>()) {
+        return AssignLightFalloffExponent(
+            math::Max(lightFalloffExponent_, MinLightFalloffExponent));
+    }
+
+    if (field == Type::NotifyId<&PointLightComponent::sourceRadius_>()) {
+        return AssignSourceRadius(math::Max(sourceRadius_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&PointLightComponent::softSourceRadius_>()) {
+        return AssignSoftSourceRadius(math::Max(softSourceRadius_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&PointLightComponent::sourceLength_>()) {
+        return AssignSourceLength(math::Max(sourceLength_, 0.0f));
+    }
+
+    return LocalLightComponent::SettleEditedField(field);
+}
+#endif
 
 Result<void> PointLightComponent::SetLightFalloffExponent(float exponent) noexcept {
     if (!math::IsFinite(exponent) || exponent < MinLightFalloffExponent) {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(lightFalloffExponent_, exponent, "lightFalloffExponent");
+    return ChangeLightData(&PointLightComponent::AssignLightFalloffExponent, exponent,
+                           "lightFalloffExponent");
 }
 
 Result<void> PointLightComponent::SetSourceRadius(float radius) noexcept {
@@ -81,7 +142,7 @@ Result<void> PointLightComponent::SetSourceRadius(float radius) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(sourceRadius_, radius, "sourceRadius");
+    return ChangeLightData(&PointLightComponent::AssignSourceRadius, radius, "sourceRadius");
 }
 
 Result<void> PointLightComponent::SetSoftSourceRadius(float radius) noexcept {
@@ -89,7 +150,8 @@ Result<void> PointLightComponent::SetSoftSourceRadius(float radius) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(softSourceRadius_, radius, "softSourceRadius");
+    return ChangeLightData(&PointLightComponent::AssignSoftSourceRadius, radius,
+                           "softSourceRadius");
 }
 
 Result<void> PointLightComponent::SetSourceLength(float length) noexcept {
@@ -97,7 +159,7 @@ Result<void> PointLightComponent::SetSourceLength(float length) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(sourceLength_, length, "sourceLength");
+    return ChangeLightData(&PointLightComponent::AssignSourceLength, length, "sourceLength");
 }
 
 #if ROCKS_WITH_EDITOR_DATA

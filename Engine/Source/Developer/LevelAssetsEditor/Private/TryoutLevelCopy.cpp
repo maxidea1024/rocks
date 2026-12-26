@@ -305,6 +305,15 @@ Result<void> EncodeTryoutBody(Allocator& allocator, World& edit, ObjectHandle le
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    if (auto notified = edit.NotifyLevelSaving(level); !notified) {
+        Log::Error(LogTryoutLevelCopy,
+                   "Level {Level} components could not prepare the tryout copy: {Error}",
+                   out.level.value, ErrorCodeName(notified.Error()));
+        return notified;
+    }
+#endif
+
     // 배치 기록을 펼친 인스턴스에서 다시 만든다(저장 길과 같다 — Prefab 14.9절 PF5g2). 앞선
     // SyncLevelsForTryout 뒤에 바뀐 편집도 담는다.
     if (auto synced = edit.SyncLevelPlacements(level, LevelPlacementSyncPurpose::Tryout); !synced) {

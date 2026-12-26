@@ -15,6 +15,7 @@
 #include <Prefab/PrefabSpawn.h>
 #include <World/Actor.generated.h>
 #include <World/EntityRemap.h>
+#include <World/ScriptCreationScope.h>
 #include <World/World.h>
 #include <World/WorldCreationPermit.h>
 #include <World/WorldSaveSource.h>
@@ -494,6 +495,13 @@ struct PrefabSpawnAccess {
         World& world = prefabs.GetWorld();
         Allocator& allocator = prefabs.allocator_;
         const AssetId asset = archetype.Asset();
+        // 스크립트가 부른 엔진 함수의 spawn이면 새 객체의 생성 hook이 그 조각 안에서
+        // 돈다(EngineRuntime 17.11절). `World.Spawn`은 이미 범위를 열었다.
+        const ScriptCreationScope creation(world);
+        if (creation.Refusal() != ErrorCode::None) {
+            return SpawnFail<void>(failure, creation.Refusal(), asset);
+        }
+
         const Span<const uint32> rootNodes = archetype.Roots();
         const Span<const PrefabNodeInfo> nodeInfo = archetype.NodeInfo();
         const usize count = params.Size();

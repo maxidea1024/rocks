@@ -18,11 +18,13 @@ DecalComponent::DecalComponent(Allocator& allocator) noexcept : SceneComponent(a
     (void)SetTickEnabled(false);
 }
 
+void DecalComponent::OnDecalSizeAssigned() noexcept {
+    InvalidateBounds();
+    MarkRenderStateDirtyIfPresent();
+}
+
 void DecalComponent::SetSortOrder(int32 order) noexcept {
-    if (sortOrder_ != order) {
-        sortOrder_ = order;
-        MarkRenderStateDirtyIfPresent();
-    }
+    ChangeField(&DecalComponent::AssignSortOrder, order);
 }
 
 Result<void> DecalComponent::SetFadeScreenSize(float size) noexcept {
@@ -30,9 +32,7 @@ Result<void> DecalComponent::SetFadeScreenSize(float size) noexcept {
         return component_checks::Invalid();
     }
 
-    fadeScreenSize_ = size;
-    MarkRenderStateDirtyIfPresent();
-    return Result<void>::Success();
+    return AssignFadeScreenSize(size);
 }
 
 Result<void> DecalComponent::SetFadeOut(float startDelay, float duration,
@@ -44,9 +44,10 @@ Result<void> DecalComponent::SetFadeOut(float startDelay, float duration,
         return component_checks::Invalid();
     }
 
-    fadeStartDelay_ = startDelay;
-    fadeDuration_ = duration;
-    destroyOwnerAfterFade_ = destroyOwnerAfterFade;
+    ChangeField(&DecalComponent::AssignFadeStartDelay, startDelay);
+    ChangeField(&DecalComponent::AssignFadeDuration, duration);
+    ChangeField(&DecalComponent::AssignDestroyOwnerAfterFade, destroyOwnerAfterFade);
+    // 값이 같아도 사라지기를 지금부터 다시 센다(UE UpdateDecalFadeOutTime).
     MarkRenderStateDirtyIfPresent();
     return SetLifeSpan(startDelay + duration);
 }
@@ -56,8 +57,8 @@ Result<void> DecalComponent::SetFadeIn(float startDelay, float duration) noexcep
         return component_checks::Invalid();
     }
 
-    fadeInStartDelay_ = startDelay;
-    fadeInDuration_ = duration;
+    ChangeField(&DecalComponent::AssignFadeInStartDelay, startDelay);
+    ChangeField(&DecalComponent::AssignFadeInDuration, duration);
     MarkRenderStateDirtyIfPresent();
     return Result<void>::Success();
 }
@@ -67,13 +68,7 @@ Result<void> DecalComponent::SetDecalSize(const Vec3d& size) noexcept {
         return component_checks::Invalid();
     }
 
-    if (!(decalSize_ == size)) {
-        decalSize_ = size;
-        InvalidateBounds();
-        MarkRenderStateDirtyIfPresent();
-    }
-
-    return Result<void>::Success();
+    return AssignDecalSize(size);
 }
 
 Result<void> DecalComponent::SetDecalColor(const LinearColor& color) noexcept {
@@ -81,9 +76,7 @@ Result<void> DecalComponent::SetDecalColor(const LinearColor& color) noexcept {
         return component_checks::Invalid();
     }
 
-    decalColor_ = color;
-    MarkRenderStateDirtyIfPresent();
-    return Result<void>::Success();
+    return AssignDecalColor(color);
 }
 
 Result<void> DecalComponent::SetLifeSpan(float seconds) noexcept {

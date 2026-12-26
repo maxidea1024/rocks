@@ -17,7 +17,7 @@
 // Size/ScaleSpriteSize·Orientation/SpriteRotationRate를 입자 갱신에 부르고 여러 프레임(BenchFrames)
 // 돌려, 프레임마다 행의 Particles.Color·SpriteSize·SpriteRotation과 Transient 배율(시험이
 // Particles. probe로 옮김)을 판독 식 차례로 계산한 값과 bit로 비교한다. 입자 생성은 행마다 다른
-// 값을 쓴다(Engine.ExecIndex Select). 커브 모드는 PU8 전 UnsupportedFeature다.
+// 값을 쓴다(Engine.ExecIndex Select). 커브 모드는 PU8e3 전 PortTypeUnknown이다.
 namespace rocks::plume_cook_test {
 
 namespace {
@@ -400,8 +400,8 @@ struct ApBlockedCase {
     StringView modePin;
     StringView modeType;
     int32 mode;
-    // 메시지 subject(낮춘 포트 호출의 함수 이름)다.
-    StringView function;
+    // 메시지 subject(낮춘 포트 호출의 portType 이름)다.
+    StringView portType;
 };
 
 } // namespace
@@ -541,21 +541,22 @@ TEST(PlumeCook_SpriteRotationRate) {
     ApRotationCheck(negative);
 }
 
-// 커브 모드는 PU8 전 막힌다(PUO15): 메시지는 모드마다 낮춘 포트 호출 노드 하나이고(Scale Color
-// 포트 호출 하나가 두 MapSet에 이어져도 하나), subject는 포트 함수 이름, callPath 첫 원소는 갱신
+// 커브 모드는 PU8e3 전 막힌다(PUO15, 09.11.12절 — 엔진 원본의 portType이 PU8 전 이름이라 등록된
+// 포트 타입이 아니다): 메시지는 모드마다 낮춘 포트 호출 노드 하나의 PortTypeUnknown이고(Scale Color
+// 포트 호출 하나가 두 MapSet에 이어져도 하나), subject는 portType 이름, callPath 첫 원소는 갱신
 // 단계의 모듈 호출 노드다(어느 모듈이 막혔는지). Scale Sprite Size는 기본 모드가 Uniform Curve라
 // 모드 핀에 저장 값이 없는 호출도 막힌다. 생성은 색·크기를 써 둔다(갱신의 Initial 읽기 —
 // 6.12.9절).
 TEST(PlumeCook_AppearanceCurveBlocked) {
     const ApBlockedCase cases[] = {
         {PlumeEngineScriptScaleColorId, ApColorCalls[0], ApColorModePin, "int", ScaleColorCurve,
-         "SampleColorCurve"},
+         "ColorCurve"},
         {PlumeEngineScriptScaleSpriteSizeId, ApSizeCalls[0], ApSizeModePin,
-         PlumeScaleSpriteSizeTypeName, ApModeUnset, "SampleCurve"},
+         PlumeScaleSpriteSizeTypeName, ApModeUnset, "Curve"},
         {PlumeEngineScriptScaleSpriteSizeId, ApSizeCalls[0], ApSizeModePin,
-         PlumeScaleSpriteSizeTypeName, SpriteSizeUniformCurve, "SampleCurve"},
+         PlumeScaleSpriteSizeTypeName, SpriteSizeUniformCurve, "Curve"},
         {PlumeEngineScriptScaleSpriteSizeId, ApSizeCalls[0], ApSizeModePin,
-         PlumeScaleSpriteSizeTypeName, SpriteSizeNonUniformCurve, "SampleVector2DCurve"},
+         PlumeScaleSpriteSizeTypeName, SpriteSizeNonUniformCurve, "Vector2DCurve"},
     };
     ModuleBench bench;
     REQUIRE(bench.ready);
@@ -575,13 +576,15 @@ TEST(PlumeCook_AppearanceCurveBlocked) {
         function.update.Then(call);
         BenchFunctionCompile compiled(function, false);
         CHECK(!compiled.compiled.succeeded);
-        if (compiled.compiled.messages.Size() != 1) {
+        if (compiled.compiled.messages.Size() != 1 ||
+            compiled.compiled.messages[0] != PlumeCompileMessageCode::PortTypeUnknown ||
+            compiled.compiled.subjects[0].View() != test.portType) {
             compiled.compiled.PrintMessages();
         }
 
         REQUIRE(compiled.compiled.messages.Size() == 1);
-        CHECK(compiled.compiled.messages[0] == PlumeCompileMessageCode::UnsupportedFeature);
-        CHECK(compiled.compiled.subjects[0].View() == test.function);
+        CHECK(compiled.compiled.messages[0] == PlumeCompileMessageCode::PortTypeUnknown);
+        CHECK(compiled.compiled.subjects[0].View() == test.portType);
         CHECK(compiled.compiled.callHeads[0] == call);
         CHECK(compiled.compiled.nodes[0] != Guid{});
     }

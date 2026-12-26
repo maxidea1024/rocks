@@ -2,8 +2,8 @@
 
 #include "../Actions/AssetBrowserActions.h"
 #include "../Actions/AssetBrowserFailure.h"
-#include "../AssetBrowserGamePath.h"
 #include "../AssetBrowserLog.h"
+#include "../AssetBrowserWritablePath.h"
 #include "AssetBrowserDialogPrompter.h"
 
 #include <AssetDatabase/AssetIndex.h>
@@ -98,13 +98,13 @@ StringView AssetBrowserView::ImportFolderPath() const noexcept {
         return StringView();
     }
 
-    const StringView path = model_.Folder(folder)->path.View();
-    return IsAssetBrowserGamePath(path) ? path : StringView();
+    const AssetBrowserFolder& found = *model_.Folder(folder);
+    return found.IsWritable() ? found.path.View() : StringView();
 }
 
 bool AssetBrowserView::CanImportInto(StringView folderPath) const noexcept {
     return session_.CanImport() && actions_ && !actions_->IsBusy() && importDialog_ &&
-           !importDialog_->IsPending() && IsAssetBrowserGamePath(folderPath);
+           !importDialog_->IsPending() && IsAssetBrowserWritablePath(session_.Layout(), folderPath);
 }
 
 bool AssetBrowserView::CanImportHere() const noexcept {
@@ -163,7 +163,7 @@ bool AssetBrowserView::DropFiles(uint32 folder, const ui::DragEvent& event) noex
 
 bool AssetBrowserView::IsImportOwned(StringView path) const noexcept {
     // 엔진 콘텐츠는 읽기 전용이다. 판정은 색인 요약이다(디스크를 읽지 않는다 — STD54).
-    if (!IsAssetBrowserGamePath(path)) {
+    if (!IsAssetBrowserWritablePath(session_.Layout(), path)) {
         return false;
     }
 
@@ -197,7 +197,7 @@ Result<void> AssetBrowserView::ImportInto(StringView folderPath) noexcept {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (found->pending || !IsAssetBrowserGamePath(found->path.View())) {
+    if (found->pending || !found->IsWritable()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

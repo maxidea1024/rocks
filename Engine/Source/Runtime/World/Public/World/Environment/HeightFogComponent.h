@@ -51,10 +51,15 @@ protected:
     void DestroySystemState(SystemStateKind kind) noexcept override;
     void OnTransformUpdated() noexcept override;
 
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "settings", Edit, Category = "Exponential Height Fog Component",
-                   FlattenStruct)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "settings",
+                   Edit, Category = "Exponential Height Fog Component", FlattenStruct)
     HeightFogSettings settings_;
+    ROCKS_SETTER(AssignSettings, settings_)
     // 렌더 장면 항목(RenderLightScene — generation 0이면 없음)이다.
     ROCKS_NATIVE() uint32 renderFogIndex_ = 0;
     ROCKS_NATIVE() uint32 renderFogGeneration_ = 0;

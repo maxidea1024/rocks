@@ -52,6 +52,10 @@
       "source": "Player",
       "context": "rocks::Player DisplayName"
     },
+    "05e9af8b-9341-eb62-03c4-e867ef1e3867": {
+      "source": "Pawn Component",
+      "context": "rocks::PawnComponent DisplayName"
+    },
     "075f5bad-27eb-33b8-efd6-8cea7ff99d63": {
       "source": "Move to Goal Clamped to Navigation",
       "context": "rocks::PathFollowingComponent::moveToGoalClampedToNavigation_ DisplayName"
@@ -307,10 +311,6 @@
     "2d69403b-f273-89f8-db9b-58d1a6be2bea": {
       "source": "Auto Manage Active Camera Target",
       "context": "rocks::PlayerController::autoManageActiveCameraTarget_ DisplayName"
-    },
-    "2d782373-018e-3fc2-0e23-1cb8baa0ea99": {
-      "source": "Camera Shake",
-      "context": "Category Camera Shake"
     },
     "2ecb1537-94d3-c2e8-1378-fd52eeb7f0d2": {
       "source": "Camera Shake Play Space",
@@ -888,6 +888,10 @@
       "source": "Use Rvo Avoidance",
       "context": "rocks::CharacterMovementSettings::useRvoAvoidance DisplayName"
     },
+    "884522fd-f9bb-986c-2639-43b06486d34f": {
+      "source": "Player State Component",
+      "context": "rocks::PlayerStateComponent DisplayName"
+    },
     "89af9585-a25a-280c-0fa7-d5809bc458a9": {
       "source": "Can Swim",
       "context": "rocks::CharacterMovementSettings::canSwim DisplayName"
@@ -1144,6 +1148,10 @@
       "source": "Distance (cm) of the visibility path optimization.",
       "context": "rocks::CrowdFollowingComponent::pathOptimizationRange_ Help"
     },
+    "b703f142-fde8-8630-6fb7-be14351b82b7": {
+      "source": "Game Framework Component",
+      "context": "rocks::GameFrameworkComponent DisplayName"
+    },
     "b98bf3fb-58c1-1bcf-2de1-34d1e8735b57": {
       "source": "View Roll Min",
       "context": "rocks::CameraDirector::viewRollMin_ DisplayName"
@@ -1372,6 +1380,10 @@
       "source": "Duration in seconds. Zero or less plays until stopped.",
       "context": "rocks::CameraShakePatternSettings::duration Help"
     },
+    "d6af534d-ce9a-015c-8f33-a1b3a09633d8": {
+      "source": "Game State Component",
+      "context": "rocks::GameStateComponent DisplayName"
+    },
     "d81f8ece-36a8-2a42-6122-603de1268c86": {
       "source": "Radius (cm) that gathers neighbors and walls.",
       "context": "rocks::CrowdFollowingComponent::collisionQueryRange_ Help"
@@ -1451,6 +1463,10 @@
     "e6529369-be8c-655f-ab74-5805ab83f3d4": {
       "source": "Move to the goal actor itself on the last path segment.",
       "context": "rocks::PathFollowingComponent::moveToGoalOnLastSegment_ Help"
+    },
+    "e692e97f-e790-51df-e8f2-fa22e353cf3d": {
+      "source": "Controller Component",
+      "context": "rocks::ControllerComponent DisplayName"
     },
     "e6a564e7-172a-781a-ec2a-0c6fa2c01ff4": {
       "source": "Camera Local",

@@ -85,7 +85,8 @@ uint32 PlumeScriptTranslator::OpenCallFrame(uint32 node, StringView callName, As
     }
 
     auto document = request_.scripts->ResolveScript(script, version);
-    if (!document || document.Value().document == nullptr) {
+    // 판 없는 결과는 찾지 못한 것과 같다(쿠킹이 다시 찾을 수 없다 — 9.8.6절 해석기 판).
+    if (!document || document.Value().document == nullptr || document.Value().version == Guid{}) {
         if (!document && document.Error() == ErrorCode::OutOfMemory) {
             outOfMemory_ = true;
             return FrontNone;
@@ -160,6 +161,8 @@ uint32 PlumeScriptTranslator::OpenCallFrame(uint32 node, StringView callName, As
 
     frames_[frame].output = frames_[frame].firstNode + static_cast<uint32>(output);
     frames_[frame].module = module;
+    frames_[frame].script = script;
+    frames_[frame].scriptVersion = document.Value().version;
     return frame;
 }
 
@@ -238,6 +241,14 @@ bool PlumeScriptTranslator::CheckCallName(uint32 node, StringView callName) noex
             continue;
         }
 
+        // 포트 함수 호출은 틀을 열지 않아 별칭이 아니다(9.8.5절 검사 1).
+        if (isCall) {
+            auto otherFunction = reader.Value().ReadText("function");
+            if (otherFunction && !otherFunction.Value().IsEmpty()) {
+                continue;
+            }
+        }
+
         valid = !EqualsIgnoringAsciiCase(otherName.Value(), callName);
     }
 
@@ -267,10 +278,9 @@ bool PlumeScriptTranslator::LowerCall(uint32 node) noexcept {
         return FailOutputs(node);
     }
 
-    // 포트 함수 호출은 데이터 포트(PU7·PU8)다.
+    // 포트 함수 호출은 외부 함수 호출로 낮춘다(9.8.5절).
     if (!function.Value().IsEmpty()) {
-        Report(PlumeCompileMessageCode::UnsupportedFeature, id, Name(), function.Value());
-        return FailOutputs(node);
+        return LowerPortCall(node);
     }
 
     if (script.Value() == Guid{}) {
@@ -397,7 +407,17 @@ bool PlumeScriptTranslator::LowerFunctionInput(uint32 node, uint32 caller, Name 
     Span<const uint8> stored;
     bool valid = true;
     const bool linked = source.kind != FrontSource::Kind::Default;
-    // 연결 없는 dataPort 매개변수는 PU8 전 막힌 포트 마커다(포트 기본값 자리가 없다 — PUD114).
+    // 포트 매개변수(9.8.3절 원소 자리 2): 연결 → 부른 쪽 포트 값(새 원소 없음 — UE
+    // GetFunctionParameter), 연결 없음 → 피호출 Input의 기본 포트(owner Script). 호출 핀 저장 값·
+    // required 규칙(PUD65)은 포트에 쓰지 않는다.
+    if (IsPortType(type.type)) {
+        AddOutput(node, outputPin_,
+                  linked ? InputPortValue(caller, name, type.type, false)
+                         : NodePortValue(node, name, type.type));
+        return true;
+    }
+
+    // 연결 없는 일반 dataPort 매개변수는 막힌 포트 마커다(포트 기본값 자리가 없다 — PUD114).
     // 피호출 안 소비 자리가 메시지 하나를 낸다(06.12.19절 PUD112 — 0 성분 값을 조용히 쓰지 않는다).
     if (!linked && IsDataPort(type.type)) {
         AddOutput(node, outputPin_, MakeBlockedPort(type.type, name));

@@ -29,6 +29,7 @@
 #include <UiWorld/BoundActionButtonWidget.generated.h>
 #include <UiWorld/BoundActionButtonWidget.h>
 #include <UiWidget/Animation/WidgetAnimation.generated.h>
+#include <UiWorld/DebugTextLayer.h>
 #include <UiWorld/GameInputFilter.h>
 #include <UiWorld/GameUiClock.h>
 #include <UiWorld/GameViewportDpiScale.h>
@@ -1839,6 +1840,64 @@ TEST(UiWorld_PlayerScreensSeparatePlayers) {
     CHECK(secondScreens->RouteInput(unhandledKey).Error() == ErrorCode::NotReady);
     CHECK(firstScreens->ActiveRouter() == nullptr);
     CHECK(secondScreens->ActiveRouter() == nullptr);
+}
+
+// PC가 게임 UI를 숨기면 그 플레이어의 층이 숨고, 전체 화면 층은 하나라도 숨긴 동안 숨는다. 나중에
+// 만든 월드 위젯 층도 따르고 디버그 글자는 남는다.
+TEST(UiWorld_PlayerScreensHideGameUi) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto& viewport = fixture.viewport;
+    const ObjectHandle first = fixture.Player(0);
+    auto second = fixture.AddPlayer(1);
+    REQUIRE(second);
+    PlayerScreenUi* firstScreens = fixture.ScreenUi(first);
+    PlayerScreenUi* secondScreens = fixture.ScreenUi(second.Value());
+    REQUIRE(firstScreens != nullptr && secondScreens != nullptr);
+    PlayerController firstController(fixture.allocator);
+    PlayerController secondController(fixture.allocator);
+    const auto sync = [&]() noexcept {
+        firstScreens->Sync(FirstControllerHandle, &firstController);
+        secondScreens->Sync(SecondControllerHandle, &secondController);
+    };
+    const auto isHidden = [](const SharedPtr<ui::AnchorCanvas>& layer) noexcept {
+        return layer->GetVisibility() == ui::Visibility::Hidden;
+    };
+    auto texts = viewport.EnsureDebugTextLayer(0);
+    REQUIRE(texts);
+    sync();
+    CHECK(!firstController.IsGameUiHidden());
+    CHECK(!isHidden(viewport.PlayerLayer(first)) && !isHidden(viewport.FullScreenLayer()));
+
+    firstController.SetGameUiHidden(true);
+    sync();
+    CHECK(isHidden(viewport.PlayerLayer(first)) && isHidden(viewport.FullScreenLayer()));
+    CHECK(!isHidden(viewport.PlayerLayer(second.Value())));
+    CHECK(texts.Value()->GetVisibility() != ui::Visibility::Hidden);
+    auto late = viewport.EnsureWorldWidgetLayer(0);
+    auto other = viewport.EnsureWorldWidgetLayer(1);
+    REQUIRE(late && other);
+    CHECK(isHidden(late.Value()) && !isHidden(other.Value()));
+
+    // 둘 다 숨겼다가 하나만 보이면 전체 화면 층은 아직 숨는다. 숨긴 플레이어가 나가면 보인다.
+    secondController.SetGameUiHidden(true);
+    sync();
+    CHECK(isHidden(other.Value()));
+    firstController.SetGameUiHidden(false);
+    sync();
+    CHECK(!isHidden(viewport.PlayerLayer(first)) && !isHidden(late.Value()));
+    CHECK(isHidden(viewport.FullScreenLayer()));
+    REQUIRE(fixture.RemovePlayer(second.Value()));
+    CHECK(!isHidden(viewport.FullScreenLayer()));
+
+    // PC가 없어지면 보인다. 새 PC의 값을 따른다.
+    firstController.SetGameUiHidden(true);
+    firstScreens->Sync(FirstControllerHandle, &firstController);
+    CHECK(isHidden(viewport.PlayerLayer(first)));
+    firstScreens->Sync(ObjectHandle{}, nullptr);
+    CHECK(!isHidden(viewport.PlayerLayer(first)));
 }
 
 // UG2b: 게임 입력 거르기 — UI가 받은 사건은 게임에 가지 않고, 누름의 반복·놓음은 그 누름을 받은

@@ -42,10 +42,11 @@ bool ReadEngineFile(StringView relative, Allocator& allocator, Array<uint8>& out
            existed;
 }
 
-AssetEnv::AssetEnv() noexcept : types(allocator), modules(types, allocator), names(allocator) {
+AssetEnv::AssetEnv(NamePool* sharedNames) noexcept
+    : types(allocator), modules(types, allocator), names(allocator) {
     registered = RegisterAssetTestTypes(modules).IsOk() && names.Initialize().IsOk();
     RegistryOptions options;
-    options.names = &names;
+    options.names = sharedNames != nullptr ? sharedNames : &names;
     options.policy.packageNativeType = NativeTypeKey<Package>();
     options.policy.rejectWorldOnly = true;
     auto made = UniquePtr<ObjectRegistry>::TryMake(allocator, allocator, types,

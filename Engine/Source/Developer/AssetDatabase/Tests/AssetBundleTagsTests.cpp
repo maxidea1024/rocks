@@ -10,12 +10,13 @@
 // AssetBundles의 실효 bundle(경로 목록의 교집합 — 단일·배열·struct 사슬·Map 키·InstancedStruct
 // 내용·PropertyBag 멤버), 지정 없음·null·EditorOnly 경로(필드·InstancedStruct)는 태그 없음, bundle
 // 대상이 없는 타입은 순회하지 않음, 태그 형식(`Bundle.<이름>` = AssetId 표준 문자열, 같은 쌍 합침),
-// 할당 실패.
+// 패키지의 하위 객체(EditorOnly 클래스의 부분 트리는 뺌), 할당 실패.
 using namespace rocks;
 namespace asset_bundle_tags_tests_file {
 
 using namespace rocks::asset_test;
 using asset_fixture::BundleAsset;
+using asset_fixture::BundlePart;
 using asset_fixture::BundleSlot;
 
 namespace {
@@ -42,6 +43,11 @@ constexpr uint64 TailId = 28;
 constexpr uint64 EditorBagArt = 29;
 constexpr uint64 EditorBagIcon = 30;
 constexpr uint64 EditorBagAny = 31;
+constexpr uint64 PartArt = 32;
+constexpr uint64 PartSound = 33;
+constexpr uint64 NestedArt = 34;
+constexpr uint64 EditorPartArt = 35;
+constexpr uint64 UnderEditorArt = 36;
 // 묶음 서술 id의 상위 값이다(하위는 자리 번호).
 constexpr uint64 BagDescIdHigh = 0x42554e42;
 
@@ -126,6 +132,20 @@ struct BundleScene {
     ObjectHandle asset{};
     bool ready = false;
 };
+
+// outer 아래에 BundlePart를 만들고 art·sound(0이면 비움)를 채운다. 실패하면 null handle이다.
+ObjectHandle AddPart(ObjectRegistry& registry, ObjectHandle outer, StringView name, uint64 art,
+                     uint64 sound = 0) noexcept {
+    const ObjectHandle part =
+        Make<BundlePart>(registry, GeneratedType<BundlePart>::Id(), outer, name);
+    BundlePart* value = Pointer<BundlePart>(registry, part);
+    if (value == nullptr || !SetSoft(value->art, art) ||
+        (sound != 0 && !SetSoft(value->sound, sound))) {
+        return ObjectHandle{};
+    }
+
+    return part;
+}
 
 // sink에 (Bundle.<name>, id 표준 문자열) 태그가 있는지다.
 bool HasTag(const AssetTagSink& sink, StringView name, uint64 id) noexcept {
@@ -261,6 +281,62 @@ TEST(AssetBundleTags_UnlistedBagMembers) {
     CHECK(HasTag(sink, "UI", BagIcon) && HasTag(sink, "Game", BagIcon));
     CHECK(!HasMember(sink, BagAny) && !HasMember(sink, BagArt));
     CHECK(sink.Tags().Size() == 2);
+}
+
+// 패키지 수집(Docs/Design/ModularGameplay 6.2절): 대표 에셋에 하위 객체와 그 아래 객체의 태그를
+// 더한다. EditorOnly 클래스의 객체는 자신도, 그 아래의 보통 객체도 빠지고, 그 뒤의 형제는 다시
+// 본다. 하나짜리 수집은 하위 객체를 보지 않는다. 할당은 어디서 실패해도 OutOfMemory다.
+TEST(AssetBundleTags_PackageSubobjects) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    BundleScene scene(env);
+    REQUIRE(scene.ready);
+    ObjectRegistry& registry = *env.source;
+    const ObjectHandle part = AddPart(registry, scene.asset, "Part", PartArt, PartSound);
+    REQUIRE(!part.IsNull());
+    REQUIRE(!AddPart(registry, part, "Nested", NestedArt).IsNull());
+    const ObjectHandle editorPart = Make<asset_fixture::EditorBundlePart>(
+        registry, GeneratedType<asset_fixture::EditorBundlePart>::Id(), scene.asset, "EditorPart");
+    auto* editorValue = Pointer<asset_fixture::EditorBundlePart>(registry, editorPart);
+    REQUIRE(editorValue != nullptr);
+    REQUIRE(SetSoft(editorValue->art, EditorPartArt));
+    REQUIRE(!AddPart(registry, editorPart, "Under", UnderEditorArt).IsNull());
+    // 대표와 같은 구성원은 합쳐진다.
+    REQUIRE(!AddPart(registry, scene.asset, "Same", PortraitId).IsNull());
+
+    AssetTagSink alone(env.allocator);
+    REQUIRE(scene.Collect(env.allocator, alone));
+    CHECK(alone.Tags().Size() == 16 && !HasMember(alone, PartArt));
+
+    AssetTagSink sink(env.allocator);
+    REQUIRE(CollectPackageBundleTags(registry, registry.OwnerAccess(), scene.package.Handle(),
+                                     env.allocator, sink));
+    CHECK(HasTag(sink, "Game", PartArt) && HasTag(sink, "Audio", PartSound) &&
+          !HasTag(sink, "Audio", PartArt));
+    CHECK(HasTag(sink, "Game", NestedArt));
+    CHECK(!HasMember(sink, EditorPartArt) && !HasMember(sink, UnderEditorArt));
+    CHECK(HasTag(sink, "UI", PortraitId) && HasTag(sink, "Game", PortraitId));
+    CHECK(sink.Tags().Size() == 19);
+
+    AssetTagSink stale(env.allocator);
+    CHECK(!CollectPackageBundleTags(registry, registry.OwnerAccess(), ObjectHandle{}, env.allocator,
+                                    stale));
+
+    // 상한은 무한 반복을 막는 장치다.
+    constexpr uint64 MaxAttempts = 10000;
+    bool succeeded = false;
+    for (uint64 failAt = 1; !succeeded && failAt < MaxAttempts; ++failAt) {
+        test::NFailAllocator failing(env.allocator);
+        failing.FailOnAttempt(failAt);
+        AssetTagSink partial(failing);
+        auto collected = CollectPackageBundleTags(registry, registry.OwnerAccess(),
+                                                  scene.package.Handle(), failing, partial);
+        succeeded = static_cast<bool>(collected);
+        CHECK(succeeded ? partial.Tags().Size() == 19
+                        : collected.Error() == ErrorCode::OutOfMemory);
+    }
+
+    CHECK(succeeded);
 }
 
 // 오류: 사라진 객체는 타입 조회 오류, 할당 실패는 모든 지점에서 OutOfMemory(다 지나면 기준과 같다).
