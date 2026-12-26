@@ -1,5 +1,6 @@
 #include <Object/FunctionBinding.h>
 
+#include <Base/NumericLimits.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 

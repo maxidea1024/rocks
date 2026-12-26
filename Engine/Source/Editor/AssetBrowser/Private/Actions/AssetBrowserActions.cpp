@@ -165,9 +165,9 @@ AssetBrowserActions::AssetBrowserActions(Allocator& allocator, EditorAssetSessio
                                          AssetBrowserPrompter& prompter) noexcept
     : allocator_(allocator), session_(session), prompter_(prompter), report_(allocator),
       result_(allocator), paths_(allocator), ids_(allocator), referencers_(allocator),
-      folders_(allocator), imports_(allocator), importFailures_(allocator),
-      reimportFile_(allocator), advancedPlan_(allocator), advancedPaths_(allocator),
-      advancedTarget_(allocator) {
+      folders_(allocator), imports_(allocator), importFolder_(allocator),
+      importFailures_(allocator), reimportFile_(allocator), advancedPlan_(allocator),
+      advancedPaths_(allocator), advancedTarget_(allocator) {
 }
 
 AssetBrowserActions::~AssetBrowserActions() noexcept = default;
@@ -325,6 +325,10 @@ Result<void> AssetBrowserActions::Begin(AssetBrowserActionKind action,
     referencers_.Clear();
     folders_.Clear();
     imports_.Clear();
+    importFolder_.Clear();
+    importOptions_.Reset();
+    importAnswered_ = false;
+    importChoice_.Reset();
     importFailures_.Clear();
     reimportFile_.Clear();
     allSet_ = false;

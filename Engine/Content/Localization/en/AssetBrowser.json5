@@ -356,6 +356,27 @@
     "AssetBrowser.ImportFailures.Unsaved": {
       "source": "the asset is open with unsaved edits"
     },
+    "AssetBrowser.ImportOptions.CancelToolTip": {
+      "source": "Cancels importing this file and the remaining files"
+    },
+    "AssetBrowser.ImportOptions.CurrentAsset": {
+      "source": "Current Asset:"
+    },
+    "AssetBrowser.ImportOptions.Files": {
+      "source": "Found {Count} File(s)"
+    },
+    "AssetBrowser.ImportOptions.Import": {
+      "source": "Import"
+    },
+    "AssetBrowser.ImportOptions.Reset": {
+      "source": "Reset to Default"
+    },
+    "AssetBrowser.ImportOptions.Sequence": {
+      "source": "Import Sequence"
+    },
+    "AssetBrowser.ImportOptions.SequenceToolTip": {
+      "source": "Import the sequentially numbered files as a single animated asset."
+    },
     "AssetBrowser.Menu.AddImportContent": {
       "source": "Add/Import Content"
     },

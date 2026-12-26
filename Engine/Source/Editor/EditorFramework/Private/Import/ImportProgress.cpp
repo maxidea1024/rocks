@@ -24,11 +24,24 @@ constexpr usize ImportProgressCancellableCount = 2;
 
 } // namespace
 
-ImportProgress::ImportProgress(ImportProgressKind kind, usize total, usize done,
-                               bool& warned) noexcept
-    : kind_(kind) {
-    if (done >= total) {
+ImportProgress::Task::~Task() noexcept {
+    if (!handle.IsValid()) {
         return;
+    }
+
+    if (auto finished =
+            handle.Finish(cancelled ? ProgressOutcome::Cancelled : ProgressOutcome::Succeeded);
+        !finished) {
+        Log::Warning(LogEditorFramework, "The import progress could not finish ({Error})",
+                     ErrorCodeName(finished.Error()));
+    }
+}
+
+Optional<ProgressBinding> ImportProgress::Open(Task& task, ImportProgressKind kind, usize total,
+                                               usize done, bool& warned,
+                                               bool itemCancellable) noexcept {
+    if (done >= total) {
+        return {};
     }
 
     const Text title(kind == ImportProgressKind::Reimport ? ReimportProgressTitleText
@@ -36,8 +49,9 @@ ImportProgress::ImportProgress(ImportProgressKind kind, usize total, usize done,
     ProgressTaskDesc desc;
     desc.title = &title;
     desc.presentation = ProgressPresentation::Blocking;
-    desc.cancel = total >= ImportProgressCancellableCount ? ProgressCancel::UserCancellable
-                                                          : ProgressCancel::NotCancellable;
+    desc.cancel = total >= ImportProgressCancellableCount || itemCancellable
+                      ? ProgressCancel::UserCancellable
+                      : ProgressCancel::NotCancellable;
     auto begun = ProgressHub::Get().Begin(desc);
     if (!begun) {
         // hub를 켜지 않은 호스트는 정상 구성이다(23.9절 4).
@@ -52,78 +66,60 @@ ImportProgress::ImportProgress(ImportProgressKind kind, usize total, usize done,
                          ErrorCodeName(begun.Error()));
         }
 
-        return;
+        return {};
     }
 
-    task_ = Move(begun.Value());
-    auto counter = ProgressCounter::ForTask(task_, total);
-    if (!counter) {
-        // 보고가 없으면 UI 펌프가 돌지 않아 창도 Cancel도 없으니 작업을 바로 끝낸다(23.9절 4).
-        if (!warned) {
-            warned = true;
-            Log::Warning(LogEditorFramework,
-                         "The import progress counter could not start ({Error}); the import runs "
-                         "without progress",
-                         ErrorCodeName(counter.Error()));
-        }
-
-        if (auto finished = task_.Finish(ProgressOutcome::Succeeded); !finished) {
-            Log::Warning(LogEditorFramework, "The import progress could not finish ({Error})",
-                         ErrorCodeName(finished.Error()));
-        }
-
-        task_ = ProgressTaskHandle();
-        return;
+    auto bound = ProgressBinding::Bind(begun.Value().Id(), ProgressBindingRole::Primary);
+    task.handle = Move(begun.Value());
+    if (bound) {
+        return Optional<ProgressBinding>(Move(bound.Value()));
     }
 
-    counter_ = Move(counter.Value());
-    if (done > 0) {
-        counter_.Add(done);
-    }
-}
-
-ImportProgress::~ImportProgress() noexcept {
-    if (!task_.IsValid()) {
-        return;
+    // 보고가 없으면 UI 펌프가 돌지 않아 창도 Cancel도 없으니 작업을 바로 끝낸다(23.9절 4).
+    if (!warned) {
+        warned = true;
+        Log::Warning(LogEditorFramework,
+                     "The import progress could not be reported ({Error}); the import runs without "
+                     "progress",
+                     ErrorCodeName(bound.Error()));
     }
 
-    // 계수는 작업보다 먼저 놓는다(끝난 작업의 계수가 남지 않게).
-    counter_ = ProgressCounter();
-    if (auto finished =
-            task_.Finish(cancelled_ ? ProgressOutcome::Cancelled : ProgressOutcome::Succeeded);
-        !finished) {
+    if (auto finished = task.handle.Finish(ProgressOutcome::Succeeded); !finished) {
         Log::Warning(LogEditorFramework, "The import progress could not finish ({Error})",
                      ErrorCodeName(finished.Error()));
     }
+
+    task.handle = ProgressTaskHandle();
+    return {};
 }
 
+ImportProgress::ImportProgress(ImportProgressKind kind, usize total, usize done, bool& warned,
+                               bool itemCancellable) noexcept
+    : binding_(Open(task_, kind, total, done, warned, itemCancellable)),
+      scope_(static_cast<double>(total)), kind_(kind), remaining_(done < total ? total - done : 0) {
+    // 이미 지난 항목들을 한 구간으로 지난다(첫 EnterItem이 끝낸다).
+    if (done != 0 && done < total) {
+        scope_.EnterStep(static_cast<double>(done));
+    }
+}
+
+ImportProgress::~ImportProgress() noexcept = default;
+
 void ImportProgress::EnterItem(StringView name) noexcept {
-    if (!task_.IsValid()) {
+    if (!task_.handle.IsValid()) {
         return;
     }
 
-    entered_ = true;
     const bool reimport = kind_ == ImportProgressKind::Reimport;
     const Text message =
         reimport ? Text::Format(ReimportProgressFileText, {{"Name", Text::FromValue(name)}})
                  : Text::Format(ImportProgressFileText, {{"File", Text::FromValue(name)}});
-    if (auto set = task_.SetMessage(message); !set) {
-        Log::Warning(LogEditorFramework, "The import progress message could not change ({Error})",
-                     ErrorCodeName(set.Error()));
-    }
-}
-
-void ImportProgress::FinishItem() noexcept {
-    if (!entered_) {
-        return;
-    }
-
-    entered_ = false;
-    counter_.Add();
+    scope_.EnterStep(remaining_ != 0 ? 1.0 : 0.0, message);
+    remaining_ -= remaining_ != 0 ? 1 : 0;
 }
 
 bool ImportProgress::IsCancellationRequested() const noexcept {
-    return task_.IsValid() && task_.Token().IsCancellationRequested();
+    return task_.handle.IsValid() && task_.handle.Token().IsCancellationRequested();
 }
 
 } // namespace rocks::editor

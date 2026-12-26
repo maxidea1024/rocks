@@ -31,6 +31,27 @@ inline Result<void> AppendAll(StringBuilderBase& out, Span<const StringView> pie
     return Result<void>::Success();
 }
 
+// 저장하지 않은 bulk의 임시 폴더 이름이다(Intermediate 아래 — 7.1절 28).
+inline constexpr StringView UnsavedBulkDirectoryName = "UnsavedBulk";
+
+// layout의 저장하지 않은 bulk 임시 폴더 경로를 out에 둔다. Initialize 전 배치면 빈 문자열이다(파일
+// 시스템 루트 아래 경로를 만들지 않게).
+inline Result<void> UnsavedBulkDirectory(const ProjectLayout& layout, String& out) noexcept {
+    out.Clear();
+    if (layout.Root().IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const StringView pieces[] = {layout.IntermediateDirectory(), "/", UnsavedBulkDirectoryName};
+    for (StringView piece : pieces) {
+        if (auto appended = out.TryAppend(piece); !appended) {
+            return appended;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // guid 문자열(36자 소문자 하이픈 형식)의 길이와 하이픈 위치다.
 inline constexpr usize EditorGuidTextBytes = 36;
 inline constexpr usize EditorGuidHyphens[] = {8, 13, 18, 23};

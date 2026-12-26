@@ -100,8 +100,17 @@ Result<void> EditorAssetSession::ChooseImporter(StringView sourceFile,
 }
 
 const AssetImporter* EditorAssetSession::FindImporter(StringView sourceFile) noexcept {
+    AssetImportPreview preview(*allocator_);
+    // 실패해도 확장자의 임포터는 정해져 있을 수 있다(고를 수 없으면 null이다).
+    (void)PreviewImport(sourceFile, preview);
+    return preview.importer;
+}
+
+Result<void> EditorAssetSession::PreviewImport(StringView sourceFile,
+                                               AssetImportPreview& out) noexcept {
+    out = AssetImportPreview(*allocator_);
     if (!CanImport()) {
-        return nullptr;
+        return Result<void>::Failure(ErrorCode::NotFound);
     }
 
     AssetImportTranslation translation(*allocator_);
@@ -109,14 +118,53 @@ const AssetImporter* EditorAssetSession::FindImporter(StringView sourceFile) noe
     if (auto chosen = ChooseImporter(sourceFile, translation, importer); !chosen) {
         Log::Warning(LogEditorBackend, "No importer could be chosen for '{Source}' ({Error})",
                      sourceFile, ErrorCodeName(chosen.Error()));
-        return nullptr;
+        return chosen;
     }
 
-    return importer.IsEmpty() ? service_->FindImporter(sourceFile)
-                              : importers_->FindByName(importer);
+    if (importer.IsEmpty()) {
+        return service_->PreviewImport(sourceFile, out);
+    }
+
+    out.importer = importers_->FindByName(importer);
+    return out.importer != nullptr ? Result<void>::Success()
+                                   : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+Result<void>
+EditorAssetSession::PreviewImportOptions(StringView sourceFile, AssetImporter& importer,
+                                         Span<const AssetImportNumberedFile> numberedFiles,
+                                         AssetImportOptionPreview& out,
+                                         AssetOperationReport& report) noexcept {
+    report.Clear();
+    if (!CanImport()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return service_->PreviewImportOptions(sourceFile, importer, numberedFiles, out,
+                                          &report.diagnostic);
+}
+
+bool EditorAssetSession::ReimportReportsProgress(StringView path) const noexcept {
+    if (!CanImport()) {
+        return false;
+    }
+
+    auto target = ParseLogicalPath(*allocator_, path);
+    if (!target) {
+        return false;
+    }
+
+    auto entry = service_->Index().FindByPath(target.Value());
+    if (!entry || !entry.Value()->importRecord.present) {
+        return false;
+    }
+
+    const AssetImporter* importer = importers_->FindById(entry.Value()->importRecord.importerId);
+    return importer != nullptr && importer->Info().reportsProgress;
 }
 
 Result<void> EditorAssetSession::Import(StringView sourceFile, StringView targetPath,
+                                        const EditorImportChoice& choice,
                                         AssetOperationReport& report) noexcept {
     report.Clear();
     if (!CanImport()) {
@@ -134,9 +182,11 @@ Result<void> EditorAssetSession::Import(StringView sourceFile, StringView target
     }
 
     AssetImportTranslation translation(*allocator_);
-    StringView importer;
-    if (auto chosen = ChooseImporter(sourceFile, translation, importer); !chosen) {
-        return chosen;
+    StringView importer = choice.importer;
+    if (importer.IsEmpty()) {
+        if (auto chosen = ChooseImporter(sourceFile, translation, importer); !chosen) {
+            return chosen;
+        }
     }
 
     // 번역기가 고르지 않으면 이름을 주지 않는다 — 서비스가 확장자와 파일 내용으로 고른다
@@ -159,9 +209,10 @@ Result<void> EditorAssetSession::Import(StringView sourceFile, StringView target
 
     reflection_text::TextDiagnostics diagnostics(*allocator_);
     AssetImportResult result(*allocator_);
-    if (auto imported = service_->Import(scope.Value().Lock(), target.Value().Text(), sources,
-                                         importer, translation.options.View(), diagnostics, result,
-                                         &report.warnings, &report.diagnostic);
+    if (auto imported =
+            service_->Import(scope.Value().Lock(), target.Value().Text(), sources, importer,
+                             choice.options.IsEmpty() ? translation.options.View() : choice.options,
+                             diagnostics, result, &report.warnings, &report.diagnostic);
         !imported) {
         return imported;
     }
@@ -277,6 +328,7 @@ Result<void> EditorAssetSession::ClosePackages(Span<const AssetId> ids, bool dis
 }
 
 Result<void> EditorAssetSession::Reimport(StringView path, StringView newSource,
+                                          Span<const reflection_text::TextAssignment> options,
                                           bool discardChanges,
                                           AssetOperationReport& report) noexcept {
     report.Clear();
@@ -315,7 +367,7 @@ Result<void> EditorAssetSession::Reimport(StringView path, StringView newSource,
             scope.Value().Lock(), target.Value().Text(),
             replace ? Span<const AssetImportSourceInput>(replacement)
                     : Span<const AssetImportSourceInput>(),
-            {}, diagnostics, result, &report.warnings, &report.diagnostic, replace);
+            options, diagnostics, result, &report.warnings, &report.diagnostic, replace);
         !reimported) {
         // 사전 검사 뒤 열린 dirty 패키지가 막았으면(진단 없는 Busy) 편집 버리기를 물을 수 있게
         // 알린다(쓰기 잠금으로 오분류하지 않게).

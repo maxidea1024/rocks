@@ -29,6 +29,7 @@
 #include <SoundGraphTools/SoundGraphCook.h>
 #include <StaticLightingCook/LevelLightingDataCook.h>
 #include <Tags/TagDictionary.h>
+#include <TextureTools/SparseVolumeTextureCook.h>
 #include <TextureTools/TextureCook.h>
 #include <UiAssetTools/RichTextStyleSheetCook.h>
 #include <UiAssetTools/WidgetAssetCook.h>
@@ -73,6 +74,8 @@ struct ProductCookProcessors {
     // 능력 효과와 태그 효과 테이블의 쿠킹만 실패한다.
     const ProjectLayout* layout;
     TextureCookProcessor texture;
+    // sparse volume texture(Docs/Design/Renderer 48.11절 7).
+    SparseVolumeTextureCookProcessor sparseVolumeTexture;
     StaticMeshCookProcessor staticMesh;
     SkeletalMeshCookProcessor skeletalMesh;
     // physics asset 쿠킹 hull(PhysicsModule 9.9.3절 PH9e4 — 정적 메시와 같은 프로젝트 물리 설정).

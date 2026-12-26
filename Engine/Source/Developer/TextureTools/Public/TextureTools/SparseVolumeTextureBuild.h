@@ -124,8 +124,8 @@ ROCKS_TEXTURETOOLS_API Vec4 LoadSparseVolumeTextureVoxel(
 // 원본(mip 0만 있는)으로 프레임 쿠킹 데이터를 만든다(UE BuildDerivedData + FResources::Build): page
 // AABB를 globalMipCount에 맞추고, mip 0 테두리, 위 mip(아래 2×2×2 page 중 데이터 있는 것이 있으면
 // 할당, voxel은 아래 mip 8개 평균, 테두리), 위 mip부터 page를 한 줄로(같은 tile 바이트는 하나),
-// topology, tile 압축을 거친다. out.streamableMips는 비우고(쿠킹이 streamable을 bulk로 기록한다)
-// streamableBytes를 채운다. out.transform은 바꾸지 않는다.
+// topology, tile 압축을 거친다. root가 아닌 tile의 byte는 streamable에 쓰고 그 수를
+// out.streamableBytes에 둔다.
 //
 // 오류: 주소 방식이 Border거나 globalMipCount가 원본 mip 수보다 작거나 31을 넘으면, 맞춘 header가
 // 검증을 못 지나면 InvalidArgument, 압축 크기가 uint32를 넘으면 CapacityExceeded, 할당 실패는 그

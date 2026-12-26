@@ -82,6 +82,9 @@ struct EditorPackageSetConfig {
     usize observerMaxKeys = ReferenceObserver::DefaultMaxKeys;
     // bulk 파일 핸들 캐시 용량이다(0이면 InvalidArgument).
     usize fileCacheCapacity = DefaultPackageFileCacheCapacity;
+    // 저장하지 않은 bulk(StageBulk·임포트 출력)를 메모리에 두는 합 상한이다. 넘는 것은
+    // `Intermediate/UnsavedBulk`의 임시 파일에 둔다(7.1절 28 — UnsavedBulkSpill).
+    uint64 unsavedBulkResidentBytes = UnsavedBulkResidentBytes;
     // 엔진 쓰기 잠금 대기다(BeginEngineWrite — 시험은 0으로 줄여 Busy를 바로 본다).
     uint32 engineWriteWaitMilliseconds = EngineWriteLockWaitMilliseconds;
     // 참이면 `/Engine` 패키지를 열거나 만들 때 바로 쓰기 보호한다(EditorPackageInfo::writeProtected
@@ -1097,6 +1100,8 @@ private:
     EditorPackageSetConfig config_;
     UniquePtr<ReferenceObserver> observer_;
     UniquePtr<PackageFileCache> cache_;
+    // 모든 패키지 저장소가 함께 쓰는 저장하지 않은 bulk의 메모리 상한과 임시 파일이다(7.1절 28).
+    UniquePtr<UnsavedBulkSpill> spill_;
     UniquePtr<ObjectRegistry> registry_;
     // 열린 패키지 정보(id 순)와 그 RootRef(같은 순서)다.
     Array<EditorPackageInfo> open_;

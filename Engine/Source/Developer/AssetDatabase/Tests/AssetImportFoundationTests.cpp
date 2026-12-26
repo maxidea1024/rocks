@@ -666,16 +666,16 @@ TEST(AssetImporterTable_RegisterAndFind) {
         CHECK(rejects(info, ErrorCode::InvalidArgument));
     }
 
-    static StringView manyRoles[MaxImportSources + 1];
-    static char roleText[MaxImportSources + 1][8];
-    for (usize index = 0; index <= MaxImportSources; ++index) {
+    static StringView manyRoles[MaxImporterRoles + 1];
+    static char roleText[MaxImporterRoles + 1][8];
+    for (usize index = 0; index <= MaxImporterRoles; ++index) {
         FixedStringBuilder role{Span<char>(roleText[index])};
         CHECK(role.TryAppendFormat("r{}", index));
         manyRoles[index] = role.View();
     }
 
     info = ValidInfo();
-    info.roles = Span<const StringView>(manyRoles, MaxImportSources + 1);
+    info.roles = Span<const StringView>(manyRoles, MaxImporterRoles + 1);
     CHECK(rejects(info, ErrorCode::InvalidArgument));
     // 가변만 받는 임포터(A5h — 12.12절): 고정 역할이 있거나 접두가 없으면 거부, 접두만 있으면
     // 받는다(기본 역할 `source`가 없으므로 그 앞부분인 `sou` 접두도 된다 — 표지가 없으면 모호해
