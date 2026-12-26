@@ -1,5 +1,7 @@
 # 10. 편집기
 
+무엇을 할 수 있는지를 적는다. 단계, 계산, 미리 보기, 시험은 [13장](13-EditorDetail.ko.md)에 있다.
+
 Strata의 화면 배치와 조작은 [UE Animation Montage Editor 문서](https://dev.epicgames.com/documentation/unreal-engine/animation-montage-editor-in-unreal-engine)를 따른다. 문서에 없는 메뉴는 UE 5.8 소스로 확인했다. 화면 문구는 Rocks 용어를 영어로 쓴다.
 
 | 자리 | 할 수 있는 일 |
@@ -15,7 +17,7 @@ Strata의 화면 배치와 조작은 [UE Animation Montage Editor 문서](https:
 잘못된 상태는 편집하는 자리에서 막거나 알린다.
 
 - 첫 섹션은 0초에 고정하고 지울 수 없다.
-- 이미 쓰는 슬롯이나 다른 그룹의 슬롯을 고르면 트랙에 오류를 표시한다.
+- 이미 쓰는 슬롯이나 다른 그룹의 슬롯은 고를 수 없다. 스켈레톤이 바뀌어 그렇게 됐으면 트랙에 오류를 표시한다.
 - 슬롯 트랙의 길이가 서로 다르면 경고한다. UE 문서도 같은 길이를 권한다.
 
 에셋은 콘텐츠 브라우저에서 클립을 골라 바로 만들 수 있고, 모든 편집은 실행 취소가 된다.
