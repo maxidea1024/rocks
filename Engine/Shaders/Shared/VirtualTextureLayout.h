@@ -1,0 +1,34 @@
+// 가상 텍스처의 요청과 페이지 테이블 항목의 배치다(Docs/Design/VirtualTexture 3.1절). HLSL과
+// C++(Renderer/VirtualTexturePage.h)이 같은 번호를 쓴다.
+#pragma once
+
+#if defined(ROCKS_SHADER_MODEL_MAJOR)
+#define ROCKS_VIRTUAL_TEXTURE_CONSTANT static const uint
+#else
+#include <Base/Types.h>
+namespace rocks::render {
+#define ROCKS_VIRTUAL_TEXTURE_CONSTANT inline constexpr rocks::uint32
+#endif
+
+// 요청: x | y << 12 | (level + 3) << 24 | 공간 << 28이다. x와 y는 그 level의 페이지 좌표다.
+ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureRequestCoordinateBits = 12;
+ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureRequestCoordinateMask = 0xFFFu;
+ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureRequestLevelShift = 24;
+ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureRequestLevelMask = 0xFu;
+ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureRequestSpaceShift = 28;
+// level에 더해 적는 값이다. 이보다 작으면 있는 것보다 더 자세한 level을 원한다는 뜻이다.
+ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureRequestLevelBias = 3;
+// 아무것도 적지 않은 칸이다. 공간 15, level 12, 좌표 4095인 페이지는 없으므로 겹치지 않는다.
+ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureRequestNone = 0xFFFFFFFFu;
+
+// 페이지 테이블 항목: 타일 x | 타일 y << 10 | level << 20이다. 0은 페이지가 없다는 뜻이고, 그래서
+// 풀의 타일 (0, 0)은 쓰지 않는다.
+ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureEntryTileBits = 10;
+ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureEntryTileMask = 0x3FFu;
+ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureEntryLevelShift = 20;
+ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureEntryLevelMask = 0xFu;
+
+#undef ROCKS_VIRTUAL_TEXTURE_CONSTANT
+#if !defined(ROCKS_SHADER_MODEL_MAJOR)
+} // namespace rocks::render
+#endif

@@ -64,7 +64,7 @@
 
 ## 8.4 미리 부르기
 
-`RequestPreload(bounds, level)`은 그 범위의 페이지를 `level`까지 요청한다. 요청은 다 만들어지거나 볼륨이 없어질 때까지 남는다. 만들어진 뒤에 붙잡아 두지는 않는다. 순간 이동과 컷신 앞에서 쓴다. 끝났는지는 `VirtualTexturePreloadState`로 묻는다.
+`RequestPreload(bounds, level)`은 그 범위를 덮는 `level`의 페이지를 요청한다. 더 자세하거나 거친 level은 부르지 않는다. 요청은 다 만들어지거나, 취소하거나, 볼륨이 없어질 때까지 남는다. 잠글 페이지와 끝나지 않은 다른 미리 부르기를 더해 풀보다 많으면 `CapacityExceeded`다. 함께 넘치면 서로 자리를 붙잡아 끝나지 않기 때문이다. 만들어진 뒤에 붙잡아 두지는 않는다. 순간 이동과 컷신 앞에서 쓴다. 끝났는지는 `VirtualTexturePreloadState`로 묻는다.
 
 ## 8.5 지형 머티리얼의 권장 모양
 
