@@ -4,6 +4,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/RandomStream.h>
 #include <NetReplication/NetReplicationMessages.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 // 레벨 메시지의 위반이다(Docs/Design/GameNetworking 6.51절). 규칙마다 하나씩 어기고, 잘린 것과
@@ -103,6 +104,14 @@ NetLevelReportItem Loaded(uint32 serial, uint64 key) noexcept {
     return NetLevelReportItem{.serial = serial, .loaded = true, .key = LevelRig::KeyOf(key)};
 }
 
+// 서버의 레벨과 내용이 같다고 한다.
+NetLevelReportItem LoadedAs(uint32 serial, uint64 key, const LevelOptions& options) noexcept {
+    NetLevelReportItem item = Loaded(serial, key);
+    item.memberCount = options.members;
+    item.rosterHash = options.hash;
+    return item;
+}
+
 } // namespace
 
 TEST(NetLevel_BadBlocksCloseTheConnection) {
@@ -139,8 +148,8 @@ TEST(NetLevel_BadBlocksCloseTheConnection) {
     refusedAlone(MakeRoster(1, {{.first = 0, .length = 2}}));        // 0번 자리
     refusedAlone(MakeRoster(1, {{.first = 1, .length = 0}, {.first = 1, .length = 2}}));
     refusedAlone(MakeRoster(1, {{.first = 5, .length = 1}, {.first = 5, .length = 1}})); // 겹친다
-    refusedAlone(MakeRoster(1, {{.first = 131'071, .length = 2}})); // 자리의 끝을 넘는다
-    refusedAlone(MakeLate(1, 5, LevelRig::EntityOf(1, 100)));       // 명단보다 먼저 왔다
+    refusedAlone(MakeRoster(1, {{.first = 1'048'575, .length = 2}})); // 자리의 끝을 넘는다
+    refusedAlone(MakeLate(1, 5, LevelRig::EntityOf(1, 100)));         // 명단보다 먼저 왔다
     refusedAlone(MakeClosed(2));
     refusedAlone(MakeClosed(0));
     refusedAlone(MakeClosed(1, NetLevelReloadMessageKind)); // 닫지 않았다
@@ -155,6 +164,7 @@ TEST(NetLevel_BadBlocksCloseTheConnection) {
     CHECK(refused(good, MakeLate(1, 0, Guid{})));
     CHECK(refused(good, MakeLate(1, 5, LevelRig::EntityOf(1, 100), 0, false)));
     CHECK(refused(good, MakeLate(1, 5, LevelRig::EntityOf(1, 0)))); // 이미 이어진 객체다
+    CHECK(refused(good, MakeLate(1, 0, LevelRig::EntityOf(1, 0)))); // 이어진 채로 끝날 수 없다
     CHECK(refused(MakeClosed(1), good));
     CHECK(refused(MakeClosed(1), MakeClosed(1)));
 
@@ -299,6 +309,74 @@ TEST(NetLevel_WrongRegistrationsAreRefused) {
     server.Remove(old);
 }
 
+// 레벨에 놓인 객체의 번호로 새 객체를 만들라고 한다. 이어져 있든 버리는 중이든 틀린 것이다.
+TEST(NetLevel_CreatingAPlacedObjectIsRefused) {
+    ReplicationTypes types;
+    for (const uint32 state : {0u, 1u, 2u}) {
+        Listener listener(types);
+        CHECK(Read(listener.rig, MakeRoster(1, {{.first = 1, .length = 2}})) == ErrorCode::None);
+        if (state == 1) {
+            listener.rig.Unload(1);
+        } else if (state == 2) {
+            // 닫은 뒤의 번호는 다시 쓸 수 있다.
+            CHECK(Read(listener.rig, MakeClosed(1)) == ErrorCode::None);
+        }
+
+        ServerSide source(types, {.maxObjects = 16});
+        auto connection = source.replication.AddConnection(0);
+        const auto object = source.Make<reflection_fixture::ReplicatedWriter>();
+        auto id = source.replication.Register({.root = object.Handle()}, source.context);
+        REQUIRE((connection && id && id.Value().Index() == 1));
+        source.Pass();
+        TestPacket packet;
+        WritePacket(source, connection.Value(), packet);
+        CHECK(ReadPacket(listener.rig.client, packet.Body()) ==
+              (state == 2 ? ErrorCode::None : ErrorCode::CorruptData));
+        CHECK(listener.rig.client.host.spawned == (state == 2 ? 1u : 0u));
+        CHECK(listener.rig.client.host.destroyed == 0);
+    }
+}
+
+// 보고의 가운데에서 메모리가 모자라면 같은 메시지를 다시 넣는다. 앞의 항목을 두 번 치지 않는다.
+TEST(NetLevel_ReportsResumeWhereTheyStopped) {
+    ReplicationTypes types;
+    SystemAllocator system;
+    uint32 retries = 0;
+    bool failed = true;
+    for (uint32 attempt = 1; failed; ++attempt) {
+        REQUIRE(attempt < 1'000);
+        rocks::test::NFailAllocator failing(system);
+        const ScopedNetAllocatorOverride memory(failing);
+        LevelRig rig(types);
+        NetServerLevels& levels = rig.server.replication.Levels();
+        const Made first = MakeReport({Loaded(1, 1), Loaded(2, 2)});
+        CHECK(levels.ReadReport(rig.connection, first.View(), nullptr) ==
+              NetFrameOutcome::Accepted);
+        const Made second = MakeReport({{.serial = 1},
+                                        Loaded(3, 1),
+                                        Loaded(4, 4),
+                                        Loaded(5, 5),
+                                        Loaded(6, 6),
+                                        Loaded(7, 7),
+                                        {.serial = 2},
+                                        Loaded(8, 2)});
+        failing.FailOnAttempt(attempt);
+        NetFrameOutcome outcome = levels.ReadReport(rig.connection, second.View(), nullptr);
+        failed = failing.Attempts() >= attempt;
+        if (outcome == NetFrameOutcome::Retry) {
+            ++retries;
+            outcome = levels.ReadReport(rig.connection, second.View(), nullptr);
+        }
+
+        CHECK(outcome == NetFrameOutcome::Accepted);
+        for (const uint64 key : {1u, 2u, 4u, 5u, 6u, 7u}) {
+            CHECK(rig.LinkOf(key) == NetLevelLink::Waiting);
+        }
+    }
+
+    CHECK(retries != 0);
+}
+
 // 받는 쪽의 객체가 레벨의 것과 다르다.
 TEST(NetLevel_HostErrorsDecideTheConnection) {
     ReplicationTypes types;
@@ -346,6 +424,7 @@ TEST(NetLevel_RandomBytesAreSafe) {
     RandomStream random(71);
     LogCounter logs(types.allocator);
     uint32 accepted = 0;
+    uint32 blocks = 0;
     for (uint32 round = 0; round < 1'500; ++round) {
         Listener listener(types);
         (void)listener.rig.Place(1, 1, 100);
@@ -367,7 +446,8 @@ TEST(NetLevel_RandomBytesAreSafe) {
 
         LevelRig server(types, {.maxObjects = 16});
         (void)server.Open(1, Listener::Two);
-        Made report = MakeReport({Loaded(1, 1), Loaded(2, 2), {.serial = 1}});
+        Made report = round % 2 == 0 ? MakeReport({LoadedAs(1, 1, Listener::Two), Loaded(2, 2)})
+                                     : MakeReport({LoadedAs(1, 1, Listener::Two), {.serial = 1}});
         const uint32 bit =
             random.NextUInt32Below(static_cast<uint32>(report.size) * NetBitsPerByte);
         report.bytes[bit / NetBitsPerByte] ^= static_cast<uint8>(1u << (bit % NetBitsPerByte));
@@ -375,8 +455,10 @@ TEST(NetLevel_RandomBytesAreSafe) {
             server.connection, report.View(), nullptr);
         CHECK(outcome != NetFrameOutcome::Retry);
         server.Speak();
+        blocks += server.down.Count() != 0 ? 1 : 0;
     }
 
+    CHECK(blocks > 500);
     CHECK((accepted > 1'000 && accepted < 4'500));
 }
 

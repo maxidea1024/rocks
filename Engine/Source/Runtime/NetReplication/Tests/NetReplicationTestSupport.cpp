@@ -243,6 +243,16 @@ void RegistryHost::LosePart(ObjectHandle root, ObjectHandle object) noexcept {
     CHECK(PhaseOf(root, object) == NetObjectPhase::Ending); // 게임이 먼저 없앴을 때만 없다
 }
 
+bool RegistryHost::LoseBasePart(ObjectHandle root, usize base) noexcept {
+    const Made* made = FindMade(root);
+    if (made == nullptr || base >= made->base.Size()) {
+        return false;
+    }
+
+    LosePart(root, made->base[base]);
+    return true;
+}
+
 void RegistryHost::Detach(NetObjectId id, ObjectHandle root) noexcept {
     ++detached;
     lastDetached = root;

@@ -16,6 +16,8 @@ struct LevelMember {
     RootRef<reflection_fixture::ReplicatedWriter> writer;
     RootRef<reflection_fixture::ReplicatedInventory> inventory;
     RootRef<reflection_fixture::ReplicatedReferences> references;
+    // 명단의 차례나 추가 객체의 번호다(EntityOf).
+    uint32 entity = 0;
 
     ObjectHandle Root() const noexcept {
         return !inventory.Handle().IsNull()    ? inventory.Handle()
@@ -71,6 +73,8 @@ public:
     NetObjectId AddLate(ServerLevel& level, uint32 entity) noexcept;
     LevelMember MakeMember(uint32 member) noexcept;
 
+    // 받는 쪽의 복제에만 알린다. 객체는 만들지 않는다.
+    uint32 Announce(uint64 key, const LevelOptions& options = {}) noexcept;
     // 받는 쪽이 레벨을 올린다. 번호를 돌려준다. 메모리가 모자라면 0이다.
     uint32 TryLoad(uint64 key, const LevelOptions& options = {}) noexcept;
     uint32 Load(uint64 key, const LevelOptions& options = {}) noexcept;
@@ -90,11 +94,15 @@ public:
     // 가장 앞의 메시지 하나를 받는 쪽이 처리한다. 없으면 거짓이다.
     bool HearMessage() noexcept;
     // 보낼 패킷을 모두 보내고 도착시킨다. 패킷의 수를 돌려준다.
-    uint32 PassPackets() noexcept;
+    uint32 PassPackets(usize capacity = TestPacketBytes) noexcept;
     // 모두 주고받기를 되풀이한다.
     void Exchange(uint32 rounds = 6) noexcept;
 
-    // 받는 쪽이 올렸고 묶은 레벨의 객체와 plain의 객체가 두 쪽에서 같고, 그 밖에는 없다.
+    // guest의 받는 쪽이 이 서버의 다른 연결이 되어 주고받는다. guest의 서버는 쓰지 않는다.
+    void ExchangeWith(LevelRig& guest, uint32 guestConnection, uint32 rounds = 6) noexcept;
+
+    // 받는 쪽이 올렸고 묶은 레벨의 객체와 plain의 객체가 두 쪽에서 같고, 그 밖에는 없다. 받는 쪽이
+    // 갖지 않은 추가 객체는 번호도 없어야 한다.
     bool HasConverged() noexcept;
 
     // 이 레벨 구성원의 받는 쪽 루트다.
@@ -124,6 +132,17 @@ public:
     Array<UniquePtr<ServerLevel>> levels;
     // 레벨에 없는 객체다. HasConverged가 함께 본다.
     Array<NetObjectId> plain;
+
+private:
+    struct Loaded {
+        uint64 key = 0;
+        uint32 serial = 0;
+    };
+
+    bool IsPlacedHere(const ServerLevel& level, uint32 entity) const noexcept;
+
+    // 레벨마다 마지막에 올린 번호다.
+    Array<Loaded> loaded_;
 };
 
 } // namespace rocks::net::test

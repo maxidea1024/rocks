@@ -157,7 +157,7 @@ NetFrameOutcome NetServerLevels::ApplyItem(uint32 connection, Peer& peer,
         entry->unloaded = true;
         peer.byKey.Erase(entry->key);
         if (entry->closeDelivered) {
-            (void)peer.entries.TryRemoveAt(static_cast<usize>(entry - peer.entries.Data()));
+            EraseEntry(peer, *entry);
         } else if (entry->link != NetLevelLink::Closing) {
             Close(connection, peer, *entry);
         }
@@ -170,7 +170,7 @@ NetFrameOutcome NetServerLevels::ApplyItem(uint32 connection, Peer& peer,
         return NetFrameOutcome::Rejected;
     }
 
-    if (peer.entries.Size() >= MaxEntries ||
+    if (peer.entries.Size() - peer.finishedCount >= MaxEntries ||
         !peer.entries.TryEnsureCapacity(peer.entries.Size() + 1) ||
         !peer.byKey.Insert(Guid(item.key), uint32{item.serial})) {
         return NetFrameOutcome::Retry;
@@ -231,6 +231,17 @@ void NetServerLevels::Close(uint32 connection, Peer& peer, Entry& entry) noexcep
     SetLink(entry, NetLevelLink::Closing);
     entry.dirty = true;
     peer.dirty = true;
+}
+
+// 묶을 구성원이 없어 바로 열었던 항목이다. 상대는 들은 것이 없으므로 닫을 것도 없다.
+void NetServerLevels::Unopen(Peer& peer, Entry& entry) noexcept {
+    ROCKS_ASSERT(levels_[entry.level - 1]->members.IsEmpty());
+    peer.serialOf[entry.level - 1] = 0;
+    --levels_[entry.level - 1]->holders;
+    entry.level = 0;
+    entry.rosterSent = false;
+    entry.heard.Empty();
+    SetLink(entry, NetLevelLink::Waiting);
 }
 
 void NetServerLevels::FinishClosed(Entry& entry) noexcept {
@@ -463,6 +474,7 @@ bool NetServerLevels::SendPiece(uint32 connection, Peer& peer, Entry& entry, uin
         return false;
     }
 
+    entry.told = true;
     if (first == 0) {
         Start(connection, peer, entry, number);
     }
@@ -534,6 +546,7 @@ bool NetServerLevels::SendLates(uint32 connection, Peer& peer, Entry& entry,
             return false;
         }
 
+        entry.told = true;
         heard.revision = late.revision;
         if (alive) {
             NetServerReplication::Record& record =
@@ -596,7 +609,7 @@ void NetServerLevels::OnMessageDelivered(uint32 connection, uint32 sequence) noe
     if (sent.kind == MessageKind::Closed) {
         FinishClosed(*entry);
         if (entry->unloaded) {
-            (void)peer->entries.TryRemoveAt(static_cast<usize>(entry - peer->entries.Data()));
+            EraseEntry(*peer, *entry);
         }
 
         return;

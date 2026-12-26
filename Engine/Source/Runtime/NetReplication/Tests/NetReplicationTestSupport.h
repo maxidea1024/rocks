@@ -154,6 +154,8 @@ public:
     // 게임이 스스로 없앤 것처럼 한다. 객체를 빌린 동안이면 다음 회수까지 남는다.
     void Lose(ObjectHandle root) noexcept;
     void LosePart(ObjectHandle root, ObjectHandle part) noexcept;
+    // 레벨에 놓인 객체가 base번째 기본 부분을 스스로 없앤다. 없으면 거짓이다.
+    bool LoseBasePart(ObjectHandle root, usize base) noexcept;
 
     ObjectRegistry& registry;
     ObjectAccessContext access;

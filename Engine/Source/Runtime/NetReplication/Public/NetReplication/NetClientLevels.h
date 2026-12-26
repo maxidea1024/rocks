@@ -172,6 +172,8 @@ private:
     void Tell(const Level& level, const NetPlacedObject& placed, NetMemberEnd end,
               const NetValueContext& context) noexcept;
     Result<void> TryGrowBound(Level& level) noexcept;
+    // 이 객체가 지금 번호에 이어져 있는지다. 놓는 중인 것은 PrepareSlots가 먼저 끝냈다.
+    bool IsBound(const Level& level, const NetPlacedObject& placed) const noexcept;
 
     NetClientReplication* owner_;
     Array<UniquePtr<Level>> levels_; // serial 순서다

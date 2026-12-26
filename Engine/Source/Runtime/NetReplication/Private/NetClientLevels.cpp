@@ -140,9 +140,10 @@ void NetClientLevels::Remove(uint32 serial) noexcept {
 void NetClientLevels::FinishRemovals() noexcept {
     while (anyRemoving_) {
         anyRemoving_ = false;
-        for (const UniquePtr<Level>& level : levels_) {
-            if (level->removing) {
-                Finish(*level);
+        // 놓는 값의 소멸자가 레벨을 더할 수 있다.
+        for (usize at = 0; at < levels_.Size(); ++at) {
+            if (levels_[at]->removing) {
+                Finish(*levels_[at]);
             }
         }
 
@@ -282,9 +283,8 @@ void NetClientLevels::SendReports(NetMessageSender& sender, bool settled) noexce
             level.waitedNs = 0;
             return true;
         });
+        EraseFinished();
     }
-
-    EraseFinished();
 }
 
 void NetClientLevels::NoteWaits(uint64 nowNs) noexcept {
@@ -364,15 +364,22 @@ Result<void> NetClientLevels::Read(uint8 kind, NetBitReader& reader,
 
 Result<void> NetClientLevels::ReadClosed(Level& level, const NetValueContext& context) noexcept {
     // 떼어 내라는 것을 이미 받은 객체는 이쪽의 것이 된다. 멈추지 않는다.
-    bool detaching = false;
-    for (const uint32 index : owner_->queue_) {
-        NetClientReplication::Slot& slot = *owner_->FindSlot(index);
-        slot.forced = slot.detaching && slot.level == level.serial && !level.IsGone();
-        detaching = detaching || slot.forced;
-    }
+    const auto choose = [&]() noexcept {
+        bool any = false;
+        for (const uint32 index : owner_->queue_) {
+            NetClientReplication::Slot& slot = *owner_->FindSlot(index);
+            slot.forced = slot.detaching && slot.level == level.serial && !level.IsGone();
+            any = any || slot.forced;
+        }
 
-    if (detaching) {
-        owner_->ForceRelease(context);
+        return any;
+    };
+    if (choose()) {
+        // 앞에서 쓰지 못한 마지막 값을 한 번 더 쓴다. 게임 코드가 돌므로 다시 고른다.
+        owner_->ApplyGroup(NetClientReplication::Reach::Detaching, context);
+        if (choose()) {
+            owner_->ForceRelease(context);
+        }
     }
 
     level.closed = true;
@@ -530,6 +537,10 @@ Result<void> NetClientLevels::ReadLate(Level& level, NetBitReader& reader,
         return ready;
     }
 
+    if (!alive && IsBound(level, placed)) {
+        return Corrupt(reader); // 앞 번호의 끝이 먼저 와야 한다
+    }
+
     if (!alive) {
         Tell(level, placed, NetMemberEnd::Destroyed, context);
         return Result<void>::Success();
@@ -546,6 +557,19 @@ Result<void> NetClientLevels::ReadLate(Level& level, NetBitReader& reader,
 
     (void)level.bound.TryPushBack(binding.id.Index());
     return Result<void>::Success();
+}
+
+bool NetClientLevels::IsBound(const Level& level, const NetPlacedObject& placed) const noexcept {
+    const ObjectHandle root = level.IsGone() ? ObjectHandle{} : owner_->host_->FindPlaced(placed);
+    for (const uint32 index : level.bound) {
+        const NetClientReplication::Slot* slot = owner_->FindSlot(index);
+        if (!root.IsNull() && slot != nullptr && slot->level == level.serial &&
+            owner_->store_.Object(slot->parts[0].ref) == root) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // 켜고 끄기를 되풀이하면 옛 자리가 쌓인다. 늘리기 전에 걷어 낸다.

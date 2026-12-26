@@ -188,11 +188,14 @@ TEST(NetLevel_RecordsOfAnUnloadedLevelAreDropped) {
         CHECK(rig.StateOf(serial) == NetClientLevelState::Leaving);
         CHECK(rig.client.replication.ObjectCount() == 1);
         rig.Speak();
+        CHECK(rig.down.Count() == 0);
+        // 패킷에 들어가지 않는 것은 메시지로 간다.
+        CHECK(rig.PassPackets(NetMaxBodyBytes) != 0);
+        rig.Speak();
         CHECK((rig.down.Count() != 0) == large);
         while (rig.HearMessage()) {
         }
 
-        CHECK(rig.PassPackets() != 0);
         CHECK(rig.client.stats.Total(StatReplStaleBlockRecords) >= 2.0);
         CHECK(rig.client.replication.ObjectCount() == 1);
         CHECK(SpeedOf(rig, rig.client.replication.Find(id.Value())) == 9);
@@ -206,6 +209,8 @@ TEST(NetLevel_RecordsOfAnUnloadedLevelAreDropped) {
         const uint32 again = rig.Load(1);
         rig.Exchange();
         CHECK(rig.StateOf(again) == NetClientLevelState::Bound);
+        CHECK(rig.PassPackets(NetMaxBodyBytes) == (large ? 1u : 0u));
+        rig.Exchange();
         CHECK(rig.HasConverged());
     }
 }

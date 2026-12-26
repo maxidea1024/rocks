@@ -84,14 +84,18 @@ bool NetClientReplication::IsPlacementPartLost(NetObjectId id, usize part,
 void NetClientReplication::RequestPlace(NetObjectId id) noexcept {
     const Working working(*this);
     Slot* slot = FindSlot(id);
-    if (failure_ == ErrorCode::None && slot != nullptr && slot->finished && HasPlacement(*slot) &&
-        !slot->finalPlace && !IsEnding(*slot)) {
+    if (failure_ == ErrorCode::None && slot != nullptr && slot->finished &&
+        HasReceivedPlace(*slot) && !slot->finalPlace && !IsEnding(*slot)) {
         MarkPlace(id.Index(), *slot);
     }
 }
 
 bool NetClientReplication::HasPlacement(const Slot& slot) const noexcept {
     return slot.placement != 0 && slot.parts[slot.placement].made;
+}
+
+bool NetClientReplication::HasReceivedPlace(const Slot& slot) const noexcept {
+    return HasPlacement(slot) && store_.Revision(slot.parts[slot.placement].ref) != 0;
 }
 
 bool NetClientReplication::IsPlacementWritten(const Slot& slot) const noexcept {

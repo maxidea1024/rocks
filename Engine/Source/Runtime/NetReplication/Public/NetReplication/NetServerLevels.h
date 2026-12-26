@@ -241,11 +241,13 @@ private:
         bool placed = false;
         bool dirty = true; // 보낼 것이 있을 수 있다
         bool rosterSent = false;
+        bool told = false; // 명단이나 추가 block을 하나라도 넣었다
         bool unloaded = false;
         bool closeSent = false;
         bool closeDelivered = false;
         bool reloadWanted = false;
         bool reloadSent = false;
+        bool finished = false; // 지울 것이다(EraseEntry)
     };
 
     enum class MessageKind : uint8 {
@@ -267,7 +269,8 @@ private:
             : entries(allocator), serialOf(allocator), byKey(allocator), sent(allocator) {
         }
 
-        Array<Entry> entries; // serial 순서다
+        Array<Entry> entries; // serial 순서다. 끝난 것이 섞여 있다
+        usize finishedCount = 0;
         // levels_의 자리마다, 그 번호를 보냈고 닫지 않은 항목의 serial이다.
         Array<uint32> serialOf;
         // 상대가 올려 둔 레벨의 serial이다.
@@ -302,6 +305,9 @@ private:
     static Entry* FindEntry(Peer& peer, uint32 serial) noexcept;
     // 이 레벨의 번호를 보냈고 닫지 않은 항목이다.
     static Entry* OpenEntry(Peer& peer, uint32 level) noexcept;
+    // 두 쪽이 다 내린 항목을 지운다. 표시만 하고, 절반이 그러면 한꺼번에 걷어 낸다. 항목을 가리키던
+    // 포인터는 그 뒤에 쓰지 않는다.
+    static void EraseEntry(Peer& peer, Entry& entry) noexcept;
     Result<void> TryTakeSlots(uint32 number, Level& level, uint32 count) noexcept;
     void TryRelease(uint32 number) noexcept;
     void MarkDirty(uint32 number) noexcept;
@@ -315,6 +321,8 @@ private:
     NetFrameOutcome ApplyItem(uint32 connection, Peer& peer, const NetLevelReportItem& item,
                               NetStatBlock* stats) noexcept;
     void Close(uint32 connection, Peer& peer, Entry& entry) noexcept;
+    // 아무것도 넣지 않은 항목이 서버의 레벨을 놓고 다시 기다린다.
+    void Unopen(Peer& peer, Entry& entry) noexcept;
     // 닫음이 도착했거나 끊겼다. 닫는 동안 쥔 자리를 놓는다.
     void FinishClosed(Entry& entry) noexcept;
     // 넣지 못해 멈춰야 하면 거짓이다.

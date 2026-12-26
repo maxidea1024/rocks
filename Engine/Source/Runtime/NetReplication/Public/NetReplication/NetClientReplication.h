@@ -119,8 +119,8 @@ public:
                                                 uint64 nowNs) noexcept;
 
     // 이 객체를 받은 자리로 다시 옮기게 한다. 이쪽 코드가 루트를 바꾼 때처럼 받은 배치를 잃었을 때
-    // 부른다. 다음 적용(ApplyPending)에서 한다. 배치 부분이 없거나 끝나지 않은 객체면 아무 일도
-    // 하지 않는다.
+    // 부른다. 다음 적용(ApplyPending)에서 한다. 배치를 받은 적이 없거나 끝나지 않은 객체면 아무
+    // 일도 하지 않는다.
     ROCKS_NETREPLICATION_API void RequestPlace(NetObjectId id) noexcept;
 
     // 받은 자리로 옮길 것이 남았는지다. 이번 적용에서 기다리지 않기로 한 객체면 거짓이다.
@@ -230,8 +230,8 @@ public:
         logApply_ = on;
     }
 
-    // 이 객체의 번호와 부분이다(NetObjectReference::part). 놓은 객체도 찾는다. 없으면 null이다.
-    // 모든 자리를 훑으므로 진단에만 쓴다.
+    // 이 객체의 번호와 부분이다(NetObjectReference::part). 놓은 객체도 찾는다. 놓았다가 다른 번호로
+    // 다시 이은 객체면 지금의 번호다. 없으면 null이다. 모든 자리를 훑으므로 진단에만 쓴다.
     ROCKS_NETREPLICATION_API NetObjectReference FindReference(ObjectHandle object) const noexcept;
 
     // 이 자리의 객체의 번호다. 놓은 객체도 권한 쪽이 그 번호를 다시 쓸 때까지 준다. 빈 자리면
@@ -658,6 +658,8 @@ private:
     void TryHold(uint32 index, Slot& slot) noexcept;
     void MarkPlace(uint32 index, Slot& slot) noexcept;
     bool HasPlacement(const Slot& slot) const noexcept;
+    // 레벨에 놓인 객체는 첫 레코드가 올 때까지 배치를 받은 적이 없다.
+    bool HasReceivedPlace(const Slot& slot) const noexcept;
 
     // 배치 부분이다(NetClientReplicationPartPlace.cpp, 6.35절).
     bool IsPartPlace(const Slot& slot, usize number) const noexcept;

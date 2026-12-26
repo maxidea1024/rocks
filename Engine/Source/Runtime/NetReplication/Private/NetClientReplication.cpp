@@ -516,6 +516,8 @@ Result<void> NetClientReplication::ReadCreate(NetBitReader& reader, uint32 index
 
     if (slot.kept) {
         ResetSlot(index, slot);
+    } else if (slot.level != 0) {
+        return Corrupt(reader); // 레벨에 놓인 객체를 만들라고 하지 않는다
     } else if (!slot.parts.IsEmpty() && slot.generation != generation) {
         // 파괴를 확인한 뒤에만 자리를 다시 쓰므로 정상 흐름에서는 나지 않는다.
         Count(context, StatReplCreateReplaced);

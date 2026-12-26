@@ -40,9 +40,33 @@ NetServerLevels::Entry* NetServerLevels::FindEntry(Peer& peer, uint32 serial) no
         }
     }
 
-    return first < peer.entries.Size() && peer.entries[first].serial == serial
+    return first < peer.entries.Size() && peer.entries[first].serial == serial &&
+                   !peer.entries[first].finished
                ? &peer.entries[first]
                : nullptr;
+}
+
+void NetServerLevels::EraseEntry(Peer& peer, Entry& entry) noexcept {
+    entry.finished = true;
+    entry.dirty = false;
+    // 하나씩 당기면 상대가 앞에서부터 내리는 레벨 수의 제곱만큼 옮긴다.
+    if (++peer.finishedCount * 2 < peer.entries.Size()) {
+        return;
+    }
+
+    usize kept = 0;
+    for (usize at = 0; at < peer.entries.Size(); ++at) {
+        if (!peer.entries[at].finished) {
+            if (kept != at) {
+                peer.entries[kept] = Move(peer.entries[at]);
+            }
+
+            ++kept;
+        }
+    }
+
+    (void)peer.entries.TryRemoveAt(kept, peer.entries.Size() - kept);
+    peer.finishedCount = 0;
 }
 
 NetServerLevels::Entry* NetServerLevels::OpenEntry(Peer& peer, uint32 level) noexcept {
@@ -240,7 +264,9 @@ void NetServerLevels::Remove(NetServerLevelId id) noexcept {
     for (uint32 connection = 1; connection <= peers_.Size(); ++connection) {
         Peer* peer = PeerOf(connection);
         Entry* entry = peer != nullptr ? OpenEntry(*peer, id.number) : nullptr;
-        if (entry != nullptr) {
+        if (entry != nullptr && !entry->told) {
+            Unopen(*peer, *entry);
+        } else if (entry != nullptr) {
             Close(connection, *peer, *entry);
         }
     }
@@ -536,7 +562,7 @@ NetLevelLink NetServerLevels::LinkOf(uint32 connection, const Guid& key) const n
     }
 
     for (usize at = peer->entries.Size(); at-- != 0;) {
-        if (peer->entries[at].key == key) {
+        if (peer->entries[at].key == key && !peer->entries[at].finished) {
             return peer->entries[at].link;
         }
     }

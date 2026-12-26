@@ -15,7 +15,8 @@ constexpr uint32 ListedEntities = 100;
 LevelRig::LevelRig(ReplicationTypes& types_, const NetServerReplicationDesc& desc,
                    const NetClientReplicationDesc& clientDesc) noexcept
     : types(types_), server(types_, desc), client(types_, clientDesc), up(types_.allocator),
-      down(types_.allocator), levels(types_.allocator), plain(types_.allocator) {
+      down(types_.allocator), levels(types_.allocator), plain(types_.allocator),
+      loaded_(types_.allocator) {
     auto added = server.replication.AddConnection(0);
     REQUIRE(added);
     connection = added.Value();
@@ -33,6 +34,7 @@ Span<const TypeId> LevelRig::PartsOf(uint32 member) noexcept {
 
 LevelMember LevelRig::MakeMember(uint32 member) noexcept {
     LevelMember made;
+    made.entity = member;
     if (member % 3 != 2) {
         made.writer = server.Make<ReplicatedWriter>();
         CHECK(server.Get(made.writer).SetSpeed(static_cast<int32>(member) + 1));
@@ -148,7 +150,7 @@ NetObjectId LevelRig::AddLate(ServerLevel& level, uint32 entity) noexcept {
     return added ? added.Value() : NetObjectId{};
 }
 
-uint32 LevelRig::TryLoad(uint64 key, const LevelOptions& options) noexcept {
+uint32 LevelRig::Announce(uint64 key, const LevelOptions& options) noexcept {
     Array<NetClientLevelMember> members(types.allocator);
     for (uint32 member = 0; member < options.members; ++member) {
         CHECK(members.TryPushBack(NetClientLevelMember{.parts = PartsOf(member)}));
@@ -163,16 +165,29 @@ uint32 LevelRig::TryLoad(uint64 key, const LevelOptions& options) noexcept {
         return 0;
     }
 
-    for (uint32 member = 0; member < options.members; ++member) {
+    for (Loaded& loaded : loaded_) {
+        if (loaded.key == key) {
+            loaded.serial = added.Value();
+            return added.Value();
+        }
+    }
+
+    CHECK(loaded_.TryPushBack(Loaded{.key = key, .serial = added.Value()}));
+    return added.Value();
+}
+
+uint32 LevelRig::TryLoad(uint64 key, const LevelOptions& options) noexcept {
+    const uint32 serial = Announce(key, options);
+    for (uint32 member = 0; serial != 0 && member < options.members; ++member) {
         CHECK(!client.host
-                   .MakePlaced(NetPlacedObject{.level = added.Value(),
+                   .MakePlaced(NetPlacedObject{.level = serial,
                                                .member = member,
                                                .entity = EntityOf(key, member)},
                                PartsOf(member))
                    .IsNull());
     }
 
-    return added.Value();
+    return serial;
 }
 
 uint32 LevelRig::Load(uint64 key, const LevelOptions& options) noexcept {
@@ -215,11 +230,11 @@ bool LevelRig::HearMessage() noexcept {
     return heard;
 }
 
-uint32 LevelRig::PassPackets() noexcept {
+uint32 LevelRig::PassPackets(usize capacity) noexcept {
     uint32 count = 0;
     TestPacket packet;
     do {
-        WritePacket(server, connection, packet);
+        WritePacket(server, connection, packet, capacity);
         if (packet.bytes == 0) {
             break;
         }
@@ -247,10 +262,51 @@ void LevelRig::Exchange(uint32 rounds) noexcept {
     }
 }
 
+void LevelRig::ExchangeWith(LevelRig& guest, uint32 guestConnection, uint32 rounds) noexcept {
+    for (uint32 round = 0; round < rounds; ++round) {
+        guest.Report();
+        while (guest.up.Count() != 0) {
+            CHECK(server.replication.Levels().ReadReport(guestConnection, guest.up.Front(),
+                                                         &server.stats) ==
+                  NetFrameOutcome::Accepted);
+            guest.up.Pop();
+        }
+
+        server.Pass();
+        server.replication.Levels().SendMessages(guestConnection, guest.down, &server.stats);
+        (void)server.replication.SendLargeRecords(guestConnection, guest.down, server.context);
+        while (guest.down.DeliverNext(server, guest.client, guestConnection)) {
+        }
+
+        CHECK(guest.down.Count() == 0);
+        TestPacket packet;
+        do {
+            WritePacket(server, guestConnection, packet);
+            if (packet.bytes != 0) {
+                CHECK(ReadPacket(guest.client, packet.Body()) == ErrorCode::None);
+                Resolve(server, guestConnection, packet, true);
+            }
+        } while (packet.bytes != 0 && packet.more);
+        (void)guest.client.replication.ApplyPending(guest.client.context, 0);
+    }
+}
+
 NetObjectId LevelRig::IdOf(uint64 key, uint32 member) noexcept {
     const ServerLevel* level = FindOpen(key);
     return level != nullptr ? server.replication.Levels().MemberId(level->id, member)
                             : NetObjectId{};
+}
+
+bool LevelRig::IsPlacedHere(const ServerLevel& level, uint32 entity) const noexcept {
+    for (const Loaded& loaded : loaded_) {
+        if (loaded.key == level.key) {
+            const NetPlacedObject placed{.level = loaded.serial,
+                                         .entity = EntityOf(level.key, entity)};
+            return !client.host.FindPlaced(placed).IsNull();
+        }
+    }
+
+    return false;
 }
 
 bool LevelRig::HasConverged() noexcept {
@@ -274,7 +330,13 @@ bool LevelRig::HasConverged() noexcept {
         }
 
         for (const LevelMember& late : level->lates) {
-            add(server.replication.Find(late.Root()));
+            const NetObjectId id = server.replication.Find(late.Root());
+            if (IsPlacedHere(*level, late.entity)) {
+                add(id);
+            } else if (!client.replication.Find(id).IsNull() ||
+                       client.replication.PartCount(id) != 0) {
+                return false;
+            }
         }
     }
 
