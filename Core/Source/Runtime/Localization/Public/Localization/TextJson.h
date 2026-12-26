@@ -18,7 +18,8 @@
 //   Text::Format       {"format": <잎 문구>, "args": {"Player": "Mina", "Count": {"int64": 3}}}
 //   Text::Integer      {"integer": 3}
 //   ToUpper·ToLower    {"upper": <문구>}, {"lower": <문구>}
-//   Format 인자에만     {"int64": -3}, {"uint64": 3}, {"double": 1.5}(비유한은 "nan"·"inf"·"-inf"),
+//   Format 인자에만     {"int64": -3}, {"uint64": 3}, {"double": 1.5}(비유한은 "nan"·"inf"·"-inf",
+//                      Json5 문서면 NaN·Infinity·-Infinity도 읽는다),
 //                      {"utcTime": "2026-12-26T03:04:05Z"}, {"wallTime": "2026-12-26T03:04:05"},
 //                      {"duration": "01:30:00"}, {"currency": "USD", "amount": 1.5},
 //                      {"currency": "USD", "minorUnits": 150, "digits": 2}
@@ -37,8 +38,9 @@ struct TextJsonReport {
 };
 
 // text를 writer의 다음 값으로 쓴다(객체 안이면 Key를 부른 뒤). 조합 문구는 푼 글자가 아니라 이력을
-// 쓰므로 읽은 쪽이 자기 언어로 다시 푼다. NaN은 부호·payload 없이 "nan"이고, 그 밖의 값은 다시
-// 읽으면 비트까지 같다. text는 바꾸지 않는다.
+// 쓰므로 읽은 쪽이 자기 언어로 다시 푼다. NaN은 부호·payload 없이 "nan"이고 빈 평문
+// (Text::FromValue(""))은 ""라 빈 Text로 읽힌다. 그 밖의 값은 다시 읽으면 비트까지 같다. text는
+// 바꾸지 않는다.
 // 오류: 메타데이터 문구(Text::Metadata)거나 이력 안에 있으면 Unsupported, 이력이 TextHistory.h의
 // 한도를 넘거나 writer의 중첩 한도를 넘으면 CapacityExceeded, 그 밖은 writer·할당의 오류다.
 // 실패하면 writer에 쓰다 만 내용이 남을 수 있다(그 출력은 버린다).

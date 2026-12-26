@@ -19,8 +19,15 @@ internal static partial class PackageTextTranslations
 
     private static readonly string[] EntryFields = ["text", "translatedFrom", "state", "accepted"];
 
-    // 정규화하면 다른 태그가 되는 옛 언어 코드와, 원문에서 만들어 쓰는 pseudo 언어(폴더로 두지 않는다)다.
-    private static readonly string[] UnusableCultures = ["iw", "in", "ji", "en-XA"];
+    private static readonly string[] HeaderFields = ["format", "culture", "domain", "texts"];
+
+    private static readonly string[] States = ["new", "translated", "reviewed", "needs-review"];
+
+    // 정규화하면 다른 태그가 되는 두 글자 언어 코드(CLDR languageAlias)다. 세 글자 코드·지역의 별칭은 text-check가 알린다.
+    private static readonly string[] OldLanguages = ["bh", "in", "iw", "ji", "jw", "mo", "sh", "tl", "tw"];
+
+    // 원문에서 만들어 쓰는 pseudo 언어다(폴더로 두지 않는다).
+    private const string PseudoCulture = "en-XA";
 
     // TextAcceptanceHash의 글자 수다(BLAKE3 앞 8 hex).
     private const int AcceptanceHashLetters = 8;
@@ -53,7 +60,7 @@ internal static partial class PackageTextTranslations
                 continue;
             }
 
-            if (!CultureFolder().IsMatch(culture) || UnusableCultures.Contains(culture))
+            if (!CultureFolder().IsMatch(culture) || OldLanguages.Contains(culture.Split('-')[0]) || culture == PseudoCulture)
             {
                 throw new InvalidDataException($"{folder}: '{culture}' is not a normalized language tag.");
             }
@@ -88,10 +95,10 @@ internal static partial class PackageTextTranslations
             try
             {
                 using JsonDocument document = Json5Reader.ParseDocument(File.ReadAllBytes(file));
-                if (document.RootElement.GetProperty("format").GetInt32() != 1 || Field(document.RootElement, "culture") != Path.GetFileName(folder) ||
-                    Field(document.RootElement, "domain") != domain)
+                if (document.RootElement.EnumerateObject().Any(field => !HeaderFields.Contains(field.Name)) ||
+                    document.RootElement.GetProperty("format").GetInt32() != 1 || Field(document.RootElement, "culture") != Path.GetFileName(folder) || Field(document.RootElement, "domain") != domain)
                 {
-                    throw new InvalidDataException("the header does not match the folder and the file name (format 1, culture, domain)");
+                    throw new InvalidDataException("the header does not match the folder and the file name (format 1, culture, domain, texts)");
                 }
 
                 if (!document.RootElement.GetProperty("texts").TryGetProperty(text.Key, out JsonElement entry))
@@ -125,12 +132,19 @@ internal static partial class PackageTextTranslations
         }
 
         string? translation = Field(entry, "text");
-        if (translation is not null && Field(entry, "state") == "new")
+        string? translatedFrom = Field(entry, "translatedFrom");
+        string? state = Field(entry, "state");
+        if (state is not null && !States.Contains(state))
         {
-            throw new InvalidDataException($"text key '{text.Key}' has 'state: new' but also a 'text'");
+            throw new InvalidDataException($"text key '{text.Key}' has the unknown state '{state}'");
         }
 
-        if (string.IsNullOrEmpty(translation) || Field(entry, "translatedFrom") != text.Source || Field(entry, "accepted") != AcceptanceHash(translation))
+        if (translation is not null && (state == "new" || translatedFrom is null))
+        {
+            throw new InvalidDataException($"text key '{text.Key}' has a 'text' " + (state == "new" ? "but also 'state: new'" : "without 'translatedFrom'"));
+        }
+
+        if (string.IsNullOrEmpty(translation) || translatedFrom != text.Source || Field(entry, "accepted") != AcceptanceHash(translation))
         {
             return null;
         }

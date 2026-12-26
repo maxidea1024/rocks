@@ -13,9 +13,12 @@ internal static class PackageTextFiles
     /// <summary>앱 이름의 Android 문자열 자원 이름이다(UE <c>@string/app_name</c>과 같다).</summary>
     public const string AndroidDisplayName = "app_name";
 
-    // 번역의 언어와 Android가 자원을 찾는 다른 언어 코드다. Android는 자원을 고를 때 he·id·yi를 옛 코드로 바꿔 찾고(ResourcesImpl
-    // adjustLanguageTag — 지금 버전도 같다), 노르웨이어 기기의 nb·nn은 no 폴더를 찾지 않는다.
-    private static readonly (string Tag, string Other)[] AndroidLanguageAliases = [("he", "iw"), ("id", "in"), ("yi", "ji"), ("no", "nb"), ("no", "nn")];
+    // 번역의 언어와 기기가 자원을 찾는 다른 언어 코드다. 노르웨이어 기기의 언어는 nb·nn이고, Android는 no 폴더를 찾지 않는다. iOS가 찾는지는
+    // 정해진 문서가 없어 똑같이 쓴다.
+    private static readonly (string Tag, string Other)[] LanguageAliases = [("no", "nb"), ("no", "nn")];
+
+    // Android는 자원을 고를 때 he·id·yi를 옛 코드로도 바꿔 찾는다(ResourcesImpl adjustLanguageTag — 지금 버전도 같다).
+    private static readonly (string Tag, string Other)[] AndroidLanguageAliases = [("he", "iw"), ("id", "in"), ("yi", "ji"), .. LanguageAliases];
 
     /// <summary>
     /// <paramref name="directory"/>(자원 폴더 <c>res</c>)에 앱 이름을 쓴다. 폴더는 비어 있어야 한다. 폴더 이름의 언어는 BCP 47 꼴
@@ -40,19 +43,26 @@ internal static class PackageTextFiles
         }
 
         Write("-b+" + PackageTextTranslations.SourceCulture, source);
+        foreach ((string culture, string value) in WithAliases(translations, AndroidLanguageAliases))
+        {
+            Write("-b+" + culture.Replace('-', '+'), value);
+        }
+    }
+
+    // 번역마다 aliases의 다른 언어 코드로도 넣은 표다. 그 언어의 번역이 따로 있으면 그것을 쓴다.
+    private static SortedDictionary<string, string> WithAliases(SortedDictionary<string, string> translations, (string Tag, string Other)[] aliases)
+    {
+        var all = new SortedDictionary<string, string>(translations, StringComparer.Ordinal);
         foreach ((string culture, string value) in translations)
         {
-            string[] subtags = culture.Split('-');
-            Write("-b+" + string.Join('+', subtags), value);
-            foreach ((_, string other) in AndroidLanguageAliases.Where(pair => pair.Tag == subtags[0]))
+            string language = culture.Split('-')[0];
+            foreach ((_, string other) in aliases.Where(pair => pair.Tag == language))
             {
-                // 그 언어의 번역이 따로 있으면 그것을 쓴다.
-                if (!translations.ContainsKey(string.Join('-', [other, .. subtags[1..]])))
-                {
-                    Write("-b+" + string.Join('+', [other, .. subtags[1..]]), value);
-                }
+                all.TryAdd(other + culture[language.Length..], value);
             }
         }
+
+        return all;
     }
 
     /// <summary>
@@ -74,7 +84,7 @@ internal static class PackageTextFiles
 
         foreach ((string name, PackageText text) in texts)
         {
-            foreach ((string culture, string value) in PackageTextTranslations.Read(localizationDirectory, text))
+            foreach ((string culture, string value) in WithAliases(PackageTextTranslations.Read(localizationDirectory, text), LanguageAliases))
             {
                 Add(culture, name, value);
             }

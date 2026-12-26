@@ -104,7 +104,7 @@ internal static class PackageTextTests
         PackageTextFiles.WriteIos(bundle, localization, IosPackager.LocalizedTexts(
             new IosPackage("com.rocks.fixture", MicrophoneUsageDescription: usage, DisplayName: name)));
         string?[] folders = [.. Directory.GetDirectories(bundle).Select(Path.GetFileName).Order(StringComparer.Ordinal)];
-        Require(folders.SequenceEqual(["en.lproj", "he.lproj", "ko.lproj", "nn.lproj", "no.lproj", "zh-Hant.lproj"]), "unexpected lproj folders: " + string.Join(' ', folders));
+        Require(folders.SequenceEqual(["en.lproj", "he.lproj", "ko.lproj", "nb.lproj", "nn.lproj", "no.lproj", "zh-Hant.lproj"]), "unexpected lproj folders: " + string.Join(' ', folders));
         string korean = File.ReadAllText(Path.Combine(bundle, "ko.lproj", "InfoPlist.strings"));
         Require(korean == "CFBundleDisplayName = \"락스's \\\"최고\\\"\";\nNSMicrophoneUsageDescription = \"음성 채팅\\n둘째 줄\";\n",
             "unexpected InfoPlist.strings: " + korean);
@@ -127,7 +127,8 @@ internal static class PackageTextTests
         string broken = Fresh();
         Directory.CreateDirectory(Path.Combine(broken, "ko"));
         foreach (string contents in new[] { "{ texts: ", "{ format: 1 }", "{ format: 2, culture: \"ko\", domain: \"Game\", texts: {} }",
-            "{ format: 1, culture: \"ja\", domain: \"Game\", texts: {} }", "{ format: 1, culture: \"ko\", domain: \"Other\", texts: {} }" })
+            "{ format: 1, culture: \"ja\", domain: \"Game\", texts: {} }",
+            "{ format: 1, culture: \"ko\", domain: \"Game\", texts: {}, txts: {} }", "{ format: 1, culture: \"ko\", domain: \"Other\", texts: {} }" })
         {
             File.WriteAllText(Path.Combine(broken, "ko", "Game.json5"), contents);
             ExpectFailure(broken, name, "Game.json5");
@@ -149,9 +150,11 @@ internal static class PackageTextTests
         Bad(Entry("Game.AppName", "{Name}", Quoted), "package text");
         Bad(Entry("Game.AppName", new string('가', 41), Quoted), "41 characters, over the limit of 40");
         Bad("\"Game.AppName\": { state: \"new\", text: \"새\" }", "state: new");
+        Bad(Entry("Game.AppName", "새", Quoted).Replace("translated\"", "done\"", StringComparison.Ordinal), "unknown state 'done'");
+        Bad("\"Game.AppName\": { text: \"새\" }", "without 'translatedFrom'");
         Bad("\"Game.AppName\": { txt: \"새\" }", "unknown field 'txt'");
 
-        foreach (string culture in new[] { "ko_KR", "KO", "ko-kr", "iw", "en-XA", "pseudo" })
+        foreach (string culture in new[] { "ko_KR", "KO", "ko-kr", "iw", "tl", "sh-Latn", "en-XA", "pseudo" })
         {
             string localization = Fresh();
             Directory.CreateDirectory(Path.Combine(localization, culture));

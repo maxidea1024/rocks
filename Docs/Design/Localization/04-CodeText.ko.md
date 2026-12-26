@@ -236,7 +236,7 @@ allocator를 받는 Text API는 Localization 밖 여러 모듈이 쓴다. LZ1을
     | 코드 문구 | `{"key": "<키>", "source": "<저장 당시 원문>"}` |
     | Format | `{"format": <pattern 노드>, "args": {"<이름>": <값 노드>, …}}`(인자 순서 유지, 인자가 없으면 `{}`) |
     | Integer | `{"integer": <i64>}` |
-    | 숫자 인자 | `{"int64": <i64>}`·`{"uint64": <u64>}`·`{"double": <수>}`(비유한은 `"nan"`·`"inf"`·`"-inf"`) |
+    | 숫자 인자 | `{"int64": <i64>}`·`{"uint64": <u64>}`·`{"double": <수>}`(비유한은 `"nan"`·`"inf"`·`"-inf"`. JSON5 문서면 `NaN`·`Infinity`·`-Infinity`도 읽는다) |
     | UTC 시각 인자 | `{"utcTime": "2026-12-26T03:04:05.5Z"}`(읽기는 다른 시간대 표기도 UTC로 바꿔 받는다) |
     | 벽시계 시각 인자 | `{"wallTime": "2026-12-26T03:04:05.5"}`(시간대 표기가 있으면 오류) |
     | 기간 인자 | `{"duration": "[-][일.]시:분:초[.소수부]"}`(Core `TimeSpan` 표기) |
@@ -244,7 +244,7 @@ allocator를 받는 Text API는 Localization 밖 여러 모듈이 쓴다. LZ1을
     | 대문자·소문자 | `{"upper": <원본 노드>}`·`{"lower": <원본 노드>}` |
 
   - **뜻은 byte 이력과 같다.** 자리 규칙(뿌리·pattern·인자·대소문자의 원본), 한도(깊이 64·노드 1024·이력 byte 1 MiB), 거부, 코드 문구의 읽기 순서, pattern과 인자를 대조하지 않는 규칙이 모두 위 LZ7과 같다. 쓰기는 `WriteTextHistory`의 byte를 JSON으로 옮기고, 읽기는 JSON을 이력 byte로 옮긴 뒤 `ReadTextHistory`로 만든다 — 두 표기의 규칙이 갈라지지 않는다. 날 숫자(`"Count": 3`)는 받지 않는다: 종류(정수·부호 없음·실수)가 문구의 일부이고 한 값에 표기 하나여야 한다.
-  - NaN은 부호와 payload 없이 `"nan"` 하나다(읽으면 양의 quiet NaN — 실수 필드의 JSON과 같다). 그 밖의 값은 비트까지 왕복한다.
+  - NaN은 부호와 payload 없이 `"nan"` 하나다(읽으면 양의 quiet NaN — 실수 필드의 JSON과 같다). 빈 평문(`Text::FromValue("")`)은 `""`이고 빈 Text로 읽힌다. 그 밖의 값은 비트까지 왕복한다.
   - 깊이: Format 한 단계가 JSON 두 단계다. JSON 쓰기·읽기의 중첩 한도(기본 128)를 넘으면 그쪽의 CapacityExceeded·DepthLimitExceeded다.
   - 메타데이터 문구(6.2절)는 단독이든 이력 안이든 쓰기가 Unsupported다(위와 같다).
 - **스크립트 쪽 API(Sparks 세션 — ScriptRuntime 23.2절 b-D7·b-D8, EI5b3a)**:

@@ -284,6 +284,28 @@ TEST(TextHistoryJson_AcceptsEquivalentHandWrittenValues) {
                             report);
     REQUIRE(swapped);
     CHECK(swapped.Value().IsIdentical(One(Amount(2.0, "EUR"))));
+
+    // 설정 파일처럼 Json5로 읽은 문서는 비유한 수를 리터럴로도 적는다.
+    SystemAllocator allocator;
+    JsonDocument document(allocator);
+    JsonReadOptions options;
+    options.syntax = JsonSyntax::Json5;
+    REQUIRE(document.Parse("{format: '{A}', args: {A: {double: -Infinity}}}", options).Succeeded());
+    auto literal = ReadTextJson(document.Root(), report);
+    REQUIRE(literal);
+    CHECK(literal.Value().IsIdentical(One(-platform::PlatformMath::Infinity<double>())));
+}
+
+// 빈 평문은 ""로 쓰고 빈 Text로 읽는다(JSON에는 둘을 가르는 표기가 없다).
+TEST(TextHistoryJson_EmptyInvariantReadsAsEmpty) {
+    SystemAllocator allocator;
+    StringBuilder<256> out(allocator);
+    REQUIRE(WriteLine(Text::FromValue(""), out));
+    CHECK(out.View() == "\"\"");
+    TextJsonReport report;
+    auto read = ReadLine(out.View(), report);
+    REQUIRE(read);
+    CHECK(read.Value().IsEmpty() && !read.Value().IsValid());
 }
 
 // 읽은 문구는 읽은 쪽의 언어로 풀리고, 코드 문구 pattern은 지금 원문을 쓴다. 인자가 어긋난
