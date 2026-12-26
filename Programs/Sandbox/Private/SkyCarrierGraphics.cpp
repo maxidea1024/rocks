@@ -335,6 +335,30 @@ void SkyCarrierGraphics::Commit() noexcept {
             ApplyWindow(options[option].choices[static_cast<usize>(chosen_[option])]);
         }
     }
+
+    LogChoices();
+}
+
+bool SkyCarrierGraphics::IsApplying() const noexcept {
+    const config::ConfigContext* const settings = engine_.Settings();
+    return settings != nullptr && settings->HasPendingChanges();
+}
+
+void SkyCarrierGraphics::LogChoices() const noexcept {
+    // 길면 뒤의 줄이 잘린다. 표의 앞쪽이 품질과 창이라 중요한 것이 먼저다.
+    char storage[2048];
+    FixedStringBuilder text{Span<char>(storage)};
+    const auto options = SkyCarrierGraphicsOptions();
+    for (usize option = 0; option < options.Size(); ++option) {
+        if (chosen_[option] != Custom) {
+            (void)text.TryAppendFormat(
+                "{}{} = {}", text.View().IsEmpty() ? "" : ", ", options[option].label,
+                options[option].choices[static_cast<usize>(chosen_[option])].label);
+        }
+    }
+
+    Log::Info(LogSkyCarrierGraphics, "Graphics options: {Options}",
+              text.View().IsEmpty() ? StringView("defaults") : text.View());
 }
 
 bool SkyCarrierGraphics::HasChoices() const noexcept {

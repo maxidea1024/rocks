@@ -295,7 +295,7 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 
 값을 적용하는 길은 셋이다.
 
-- 설정 이름(`render.*`, 품질 묶음 `quality.*`): 콘솔 층에 태그 `graphics-options`로 쓴다. 다음 프레임부터 적용된다.
+- 설정 이름(`render.*`, 품질 묶음 `quality.*`): 콘솔 층에 태그 `graphics-options`로 쓴다. 다음 프레임부터 적용된다. 적용될 때까지 옵션창은 보이던 값을 그대로 둔다: 그 프레임에 다시 읽으면 옛 값이 비친다. 적용할 때마다 고른 줄을 모두 로그에 남긴다.
 - 후처리 값(간접광 방식, 반사 방식, AO, bloom 등): 옵션 전용 `PostProcessComponent`(범위 없음, 우선순위 100)에 고른 값만 덮어쓴다. 데모의 후처리와 터널의 노출 조정은 건드리지 않는다.
 - 창 값: 창 모드와 크기는 `platform::Window`가 함께 바꾼다. Fullscreen은 모니터의 해상도를 고른 크기로 바꾸고, Borderless는 늘 모니터의 지금 해상도다. 그래서 Borderless에서 해상도를 고르면 Fullscreen이 되고, Borderless를 고르면 해상도 선택이 지워진다. 모니터에 없는 해상도는 Windowed에서만 쓸 수 있다. 모니터를 바꾸면 창 모드를 지킨 채 옮기고, 해상도는 새 모니터의 것으로 판단한다. 번호는 OS가 붙인 장치 번호의 순서다. 끌어서 옮긴 창은 모니터 줄을 바꿀 때만 다시 옮긴다. 수직 동기화는 창 표면을 다시 만들어 바꾼다. 프레임 상한은 호스트 루프가 지킨다(기본 60). 데모 프로세스는 DPI를 스스로 다룬다고 알린다(`EnableHighDpiAwareness`). 알리지 않으면 배율이 100 %보다 큰 화면에서 OS가 작게 그린 창을 늘려 흐려진다.
 

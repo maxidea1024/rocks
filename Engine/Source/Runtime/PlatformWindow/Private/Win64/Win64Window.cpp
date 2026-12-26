@@ -11,6 +11,7 @@
 #include <PlatformWindow/Window.h>
 #include <PlatformWindow/MouseLockArea.h>
 
+#include "../Common/DisplayFocus.h"
 #include "../Common/GamepadMotorMapping.h"
 #include "../Common/ModifierLatch.h"
 #include "../Common/PointerLock.h"
@@ -741,6 +742,7 @@ public:
         // 키를 누르지 않고 마우스만 써도 놓친 modifier 뗌이 풀린다(23.5a절).
         for (Win64Window* window = threadWindows; window; window = window->next_) {
             window->ReconcileModifiers();
+            window->SettleDisplay();
         }
     }
 
@@ -2431,8 +2433,12 @@ private:
         }
 
         mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
+        // 바꾸는 동안 OS가 창 프로시저를 부른다. 그 안에서 다시 바꾸지 않는다.
+        changingDisplay_ = true;
         const LONG changed =
             ChangeDisplaySettingsExW(monitor.szDevice, &mode, nullptr, CDS_FULLSCREEN, nullptr);
+        changingDisplay_ = false;
+        displayFocus_.NoteChanged(MonotonicNanoseconds());
         if (changed != DISP_CHANGE_SUCCESSFUL) {
             Log::Warning(LogPlatformWindow,
                          "The monitor could not change to {Width}x{Height} (result {Result})",
@@ -2442,6 +2448,8 @@ private:
 
         static_assert(sizeof(changedDisplay_) == sizeof(monitor.szDevice));
         MemoryCopy(changedDisplay_, monitor.szDevice, sizeof(changedDisplay_));
+        Log::Info(LogPlatformWindow, "The monitor changed to {Width}x{Height} at {Rate} Hz", size.x,
+                  size.y, static_cast<uint32>(mode.dmDisplayFrequency));
         return Result<void>::Success();
     }
 
@@ -2451,8 +2459,11 @@ private:
             return;
         }
 
+        changingDisplay_ = true;
         (void)ChangeDisplaySettingsExW(changedDisplay_, nullptr, nullptr, 0, nullptr);
+        changingDisplay_ = false;
         changedDisplay_[0] = L'\0';
+        Log::Info(LogPlatformWindow, "The monitor returned to its own resolution");
     }
 
     // 전체 화면 창을 지금 모니터 크기에 맞춘다. 내려진 창은 올라올 때 맞춘다(WM_SIZE).
@@ -2473,7 +2484,7 @@ private:
     // 남는다(GetWindowMode가 알린다 — 다시 고를 수 있다).
     void HandleActivation() noexcept {
         if (GetWindowMode() != WindowMode::Fullscreen || fullscreenSize_ == IntVec2() ||
-            changedDisplay_[0] != L'\0') {
+            changedDisplay_[0] != L'\0' || changingDisplay_) {
             return;
         }
 
@@ -2485,13 +2496,72 @@ private:
     }
 
     // Fullscreen 모드에서 앱을 떠나면 모니터를 돌려주고 창을 내린다. 다른 창을 앞으로 밀지 않는다.
-    void HandleAppLeft() noexcept {
+    // 떠났는지는 메시지를 모두 처리한 뒤 앞에 있는 창으로 정한다(DisplayFocus).
+    void SettleDisplay() noexcept {
+        if (!ownsDisplay_) {
+            return;
+        }
+
+        const HWND front = GetForegroundWindow();
+        // 해상도를 바꾸는 동안 놓친 활성화다. 창이 이미 앞에 있으면 WM_ACTIVATE가 다시 오지 않는다.
+        if (front == window_ && !IsIconic(window_)) {
+            HandleActivation();
+        }
+
         if (changedDisplay_[0] == L'\0') {
             return;
         }
 
-        RestoreDisplay();
-        ShowWindow(window_, SW_SHOWMINNOACTIVE);
+        DWORD process = 0;
+        if (front != nullptr) {
+            (void)GetWindowThreadProcessId(front, &process);
+        }
+
+        const DisplayFocus::Front place = process == 0 ? DisplayFocus::Front::Nobody
+                                          : process == GetCurrentProcessId()
+                                              ? DisplayFocus::Front::Ours
+                                              : DisplayFocus::Front::Other;
+        switch (displayFocus_.Settle(place, MonotonicNanoseconds())) {
+        case DisplayFocus::Action::None:
+            break;
+        case DisplayFocus::Action::Reclaim:
+            LogFront("The window comes back to the front after its display change", process);
+            (void)SetForegroundWindow(window_);
+            break;
+        case DisplayFocus::Action::Leave:
+            LogFront("The full screen window is minimized for another program", process);
+            RestoreDisplay();
+            ShowWindow(window_, SW_SHOWMINNOACTIVE);
+            break;
+        }
+    }
+
+    // 앞 자리를 가져간 프로그램의 파일 이름을 남긴다. 읽지 못하면 번호만 남는다.
+    static void LogFront(StringView what, DWORD process) noexcept {
+        wchar_t path[MAX_PATH] = {};
+        DWORD length = MAX_PATH;
+        if (const HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process)) {
+            if (!QueryFullProcessImageNameW(handle, 0, path, &length)) {
+                length = 0;
+            }
+
+            CloseHandle(handle);
+        } else {
+            length = 0;
+        }
+
+        const wchar_t* name = path;
+        for (DWORD index = 0; index < length; ++index) {
+            if (path[index] == L'\\') {
+                name = path + index + 1;
+            }
+        }
+
+        char text[MAX_PATH * 3] = {};
+        const int bytes = WideCharToMultiByte(CP_UTF8, 0, name, -1, text,
+                                              static_cast<int>(sizeof(text)), nullptr, nullptr);
+        Log::Info(LogPlatformWindow, "{What}: {Program} (process {Process})", what,
+                  StringView(bytes > 0 ? text : ""), static_cast<uint32>(process));
     }
 
     void ToggleBorderlessFullscreen() noexcept {
@@ -2903,7 +2973,7 @@ private:
             break;
         case WM_ACTIVATEAPP:
             if (wParam == FALSE) {
-                HandleAppLeft();
+                displayFocus_.NoteLeft();
             }
 
             // 앱의 모든 창에 온다. 같은 상태는 큐가 거른다.
@@ -3354,6 +3424,9 @@ private:
     bool ownsDisplay_ = false;
     IntVec2 fullscreenSize_;
     wchar_t changedDisplay_[CCHDEVICENAME] = {};
+    // 해상도를 바꾸는 OS 호출 안인지와, 앱을 떠났는지의 판정이다.
+    bool changingDisplay_ = false;
+    DisplayFocus displayFocus_;
     // 물어볼 때 채운다(KnownMonitors).
     mutable MonitorList knownMonitors_;
     mutable DisplaySizes knownSizes_[MonitorList::MaxCount];

@@ -76,6 +76,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/PlatformWindow/Private/Common/AccessibilityTextView.h",
         // 시험이 콘솔 영역과 디버그 표시 CVar를 직접 등록한다(Navigation 9.5절 — EngineModular 링크).
         "Engine/Source/Runtime/Navigation/Private/NavDebugConfig.h",
+        // 시험이 해상도를 바꾼 창의 떠남 판정을 모니터 없이 직접 부른다(UiToolkit 19.2절).
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/DisplayFocus.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadMotorMapping.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadSlotTable.h",
         // 시험이 iOS·Mac 입력 대응 표를 Windows에서 직접 푼다.

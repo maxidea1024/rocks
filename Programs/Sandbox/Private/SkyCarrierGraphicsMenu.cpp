@@ -482,7 +482,8 @@ void SkyCarrierGraphicsMenu::Update() noexcept {
     Execute();
     MeasureFrame();
     WriteStats();
-    if (open_) {
+    // 적용한 값이 들어가기 전에 다시 쓰면 옛 값이 한 번 비친다.
+    if (open_ && !graphics_.IsApplying()) {
         // 고른 값에 따라 다른 줄이 생기거나 사라진다.
         FindRows();
         WriteRows();

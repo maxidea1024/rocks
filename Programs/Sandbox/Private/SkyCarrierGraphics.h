@@ -72,6 +72,9 @@ public:
     void Select(rocks::usize option, rocks::usize choice) noexcept;
     // StageReset과 Commit을 이어 부른다.
     void Reset() noexcept;
+    // Commit한 설정이 아직 들어가지 않았는가다(다음 프레임의 Sync가 넣는다). 그동안 적용된 값은 옛
+    // 값이라 창은 보이던 것을 그대로 둔다.
+    bool IsApplying() const noexcept;
 
     // 적용된 줄이 하나라도 있는가다.
     bool HasChoices() const noexcept;
@@ -132,6 +135,8 @@ private:
     rocks::Result<void> ApplyPost() noexcept;
     void ApplyWindow(rocks::StringView name, rocks::StringView value) noexcept;
     void ApplyWindow(const SkyCarrierGraphicsChoice& choice) noexcept;
+    // 고른 줄을 모두 로그에 남긴다: 다른 컴퓨터의 로그만으로 무엇을 켰는지 안다.
+    void LogChoices() const noexcept;
     // 창 모드와 크기를 적용한다. 크기는 픽셀이다.
     void ApplyDisplay() noexcept;
     // 고른 모니터로 옮긴다. 고르지 않았으면 시작한 모니터다.
