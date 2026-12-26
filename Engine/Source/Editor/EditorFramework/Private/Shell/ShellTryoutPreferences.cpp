@@ -63,12 +63,15 @@ void ShellTryoutPreferences::SetPlayMode(TryoutPlayMode mode) noexcept {
         return;
     }
 
-    if (writer_.IsAttached() && writer_.Write(TryoutPlayModeTarget, PlayModeName(mode))) {
-        mode_ = {};
-        return;
+    if (writer_.IsAttached()) {
+        (void)writer_.Write(TryoutPlayModeTarget, PlayModeName(mode));
     }
 
-    mode_ = mode;
+    // 파일에 적지 못해도 문맥의 값은 바뀌었을 수 있다. 그때 따로 쥐면 뒤의 설정 창 편집이 가려진다.
+    mode_ = {};
+    if (Read().lastPlayMode != mode) {
+        mode_ = mode;
+    }
 }
 
 void ShellTryoutPreferences::StoreWindow(const TryoutWindowPlacement& placement) noexcept {
@@ -91,13 +94,15 @@ void ShellTryoutPreferences::StoreWindow(const TryoutWindowPlacement& placement)
                                            {TryoutWindowHeightTarget, height.text.View()},
                                            {TryoutWindowXTarget, x.text.View()},
                                            {TryoutWindowYTarget, y.text.View()}};
-        if (writer_.Write(Span<const UserSettingValue>(values))) {
-            window_ = {};
-            return;
-        }
+        (void)writer_.Write(Span<const UserSettingValue>(values));
     }
 
-    window_ = placement;
+    window_ = {};
+    const TryoutPlaySettings stored = Read();
+    if (stored.newWindowWidth != placement.size.x || stored.newWindowHeight != placement.size.y ||
+        !(stored.newWindowPosition == placement.position)) {
+        window_ = placement;
+    }
 }
 
 } // namespace rocks::editor

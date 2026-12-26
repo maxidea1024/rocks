@@ -18,7 +18,7 @@ class TryoutAudio;
 // 음량과 음소거에 맞는 스피커 아이콘이다(UE SVolumeControl::GetSpeakerImage의 경계).
 ui::VectorImageKey TryoutVolumeIcon(float volume, bool muted) noexcept;
 
-// 도는 Tryout의 음량을 바꾸는 줄이다(Docs/Design/AudioSystem 3.60c.4절 — UE SVolumeControl):
+// 도는 Tryout의 음량을 바꾸는 줄이다(Docs/Design/AudioSystem 3.60c.3절 — UE SVolumeControl):
 // 스피커 단추(음소거)와 슬라이더. 음소거한 동안 슬라이더는 0에 있고, 0보다 크게 옮기면 음소거가
 // 풀린다. 도는 세션이 없으면 꺼져 있다.
 //

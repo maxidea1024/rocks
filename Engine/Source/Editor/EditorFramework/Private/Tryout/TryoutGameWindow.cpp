@@ -20,6 +20,8 @@ namespace {
 
 // 창을 놓을 모니터를 읽지 못한 플랫폼에서 크기 설정이 0일 때 쓰는 화면 크기다.
 constexpr IntRect TryoutFallbackArea{{0, 0}, {1706, 960}};
+// 자리와 크기를 맞춰 보는 횟수다. 옮긴 창이 다른 배율의 모니터에 걸치면 한 번 더 맞춘다.
+constexpr uint32 TryoutFitAttempts = 2;
 
 IntVec2 ScaledPixels(float x, float y, float scale) noexcept {
     return {static_cast<int32>(math::Round(x * scale)), static_cast<int32>(math::Round(y * scale))};
@@ -104,7 +106,8 @@ Result<void> TryoutGameWindow::Open(ui::UiWindowSet& windows, const Args& args) 
 
     window_ = window.Value();
     content_ = Move(content.Value());
-    stage_ = Stage::Arranging;
+    stage_ = Stage::Fitting;
+    fits_ = 0;
     closing_ = false;
     if (args.commands) {
         if (auto attached = window_->App().AddWindowCommands(args.commands); attached) {
@@ -128,7 +131,7 @@ Result<UniquePtr<platform::Window>> TryoutGameWindow::MakeWindow(const Args& arg
         titleHeight = label.Value()->GetDesiredSize().y;
     }
 
-    // 둘레는 셈으로 어림하고, 첫 배치 뒤에 실제 크기로 맞춘다(FitContent).
+    // 둘레는 주 창의 배율로 어림하고, 첫 배치 뒤에 실제 둘레로 맞춘다(FitContent).
     const Vec4 inset = style.borderPadding + style.contentPadding;
     const float barHeight = ui::WindowTitleBar::DesiredHeight(style, titleHeight);
     const float scale = math::Max(primary.DpiScale(), 0.1f);
@@ -141,6 +144,7 @@ Result<UniquePtr<platform::Window>> TryoutGameWindow::MakeWindow(const Args& arg
         PlaceTryoutWindow(args.settings, work ? work.Value() : TryoutFallbackArea, frame,
                           work && IsOnWorkArea(primary, args.settings.newWindowPosition));
     wanted_ = place.size;
+    wantedPosition_ = work ? Optional<IntVec2>(place.position) : Optional<IntVec2>();
 
     platform::WindowDesc desc;
     // 집합이 첫 바퀴에 args.title을 창의 언어로 풀어 넣는다. 그때까지 창은 숨어 있다.
@@ -192,10 +196,7 @@ Optional<TryoutWindowPlacement> TryoutGameWindow::Close() noexcept {
     const platform::Window& native = window_->NativeWindow();
     const IntVec2 size = ContentPixels();
     if (size.x > 0 && size.y > 0 && !native.IsMinimized() && !native.IsMaximized()) {
-        const ui::Geometry geometry = content_->GetGeometry();
-        const Vec2 origin = geometry.layout.Apply(Vec2{});
-        const auto desktop = native.ClientToDesktop(ScaledPixels(origin.x, origin.y, 1.0f));
-        if (desktop) {
+        if (const auto desktop = native.ClientToDesktop(ContentOffset()); desktop) {
             last = TryoutWindowPlacement{.size = size, .position = desktop.Value()};
         }
     }
@@ -243,14 +244,16 @@ void TryoutGameWindow::Tick() noexcept {
     }
 
     switch (stage_) {
-    case Stage::Arranging:
-        if (const IntVec2 size = ContentPixels(); size.x > 0 && size.y > 0) {
-            FitContent();
-            stage_ = Stage::Drawing;
+    case Stage::Fitting:
+        if (const IntVec2 size = ContentPixels(); size.x <= 0 || size.y <= 0) {
+            return;
         }
 
-        return;
-    case Stage::Drawing:
+        if (fits_ < TryoutFitAttempts && FitContent()) {
+            ++fits_;
+            return;
+        }
+
         stage_ = Stage::Shown;
         if (!windows_->AreWindowsHidden()) {
             window_->NativeWindow().ShowAndActivate();
@@ -271,26 +274,49 @@ IntVec2 TryoutGameWindow::ContentPixels() const noexcept {
     return SceneViewPixelSize(geometry.size, SceneViewLayoutScale(geometry));
 }
 
-void TryoutGameWindow::FitContent() noexcept {
+IntVec2 TryoutGameWindow::ContentOffset() const noexcept {
+    const Vec2 origin = content_->GetGeometry().layout.Apply(Vec2{});
+    return ScaledPixels(origin.x, origin.y, 1.0f);
+}
+
+bool TryoutGameWindow::FitContent() noexcept {
+    platform::Window& native = window_->NativeWindow();
     const IntVec2 size = ContentPixels();
-    if (size == wanted_) {
-        return;
+    const IntVec2 offset = ContentOffset();
+    const auto origin = native.ClientToDesktop({});
+    if (!origin) {
+        return false;
     }
 
-    platform::Window& native = window_->NativeWindow();
-    const float scale = math::Max(native.DpiScale(), 0.1f);
-    const float width =
-        static_cast<float>(static_cast<int32>(native.Width()) + wanted_.x - size.x) / scale;
-    const float height =
-        static_cast<float>(static_cast<int32>(native.Height()) + wanted_.y - size.y) / scale;
-    if (auto fitted =
-            native.SetClientSize(static_cast<uint32>(math::Max(math::Round(width), 1.0f)),
-                                 static_cast<uint32>(math::Max(math::Round(height), 1.0f)));
-        !fitted) {
+    // 둘레의 실제 두께는 창이 놓인 모니터의 배율을 따른다. 자리는 게임 화면 칸의 것이라 그 두께가
+    // 달라져도 닫을 때 적는 자리가 같다.
+    IntVec2 from = origin.Value();
+    if (wantedPosition_) {
+        from = {wantedPosition_->x - offset.x, wantedPosition_->y - offset.y};
+        // 제목 막대가 화면 위로 나가면 창을 끌 수 없다.
+        const auto client = native.DesktopToClient(*wantedPosition_);
+        const auto work = client ? DesktopWorkArea(native, client.Value())
+                                 : Result<IntRect>::Failure(client.Error());
+        if (work) {
+            from.y = math::Max(from.y, work.Value().min.y);
+        }
+    }
+
+    if (size == wanted_ && from == origin.Value()) {
+        return false;
+    }
+
+    const IntVec2 to{from.x + math::Max(static_cast<int32>(native.Width()) + wanted_.x - size.x, 1),
+                     from.y +
+                         math::Max(static_cast<int32>(native.Height()) + wanted_.y - size.y, 1)};
+    if (auto fitted = native.SetClientArea(IntRect{from, to}); !fitted) {
         Log::Warning(LogEditorFramework,
                      "The Tryout window could not take the size {Width}x{Height} ({Error})",
                      wanted_.x, wanted_.y, ErrorCodeName(fitted.Error()));
+        return false;
     }
+
+    return true;
 }
 
 Result<void> TryoutGameWindow::ShowTryoutView(const SharedPtr<ui::Element>& view,

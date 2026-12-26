@@ -14,7 +14,7 @@
 #include <TestSupport/Test.h>
 #include <UiFramework/Controls/Slider.h>
 
-// Tryout 음량 줄 시험이다(Docs/Design/AudioSystem 3.60c.4절): 도는 세션의 배수에 닿음, 음소거는
+// Tryout 음량 줄 시험이다(Docs/Design/AudioSystem 3.60c.3절): 도는 세션의 배수에 닿음, 음소거는
 // 음량을 기억함, 슬라이더를 올리면 음소거가 풀림, 세션마다 처음부터, 바쁜 세션과 없는 세션,
 // Settings 메뉴의 맨 위 묶음.
 namespace tryout_volume_tests_file {

@@ -92,9 +92,11 @@ constexpr StringView TryoutUiFileName = "TryoutGameUi.ppm";
 constexpr StringView TryoutStartFileName = "TryoutStart.ppm";
 constexpr StringView TryoutMouseHintFileName = "TryoutMouseHint.ppm";
 constexpr StringView TryoutNewWindowFileName = "TryoutNewWindow.ppm";
-// 안내 글이 다 나타났다고 보는 진하기와 기다릴 프레임 수다. 나타났다 사라지는 6.5초를 넘는다.
+// 안내 글이 다 나타났다고 보는 진하기와 기다릴 시간이다. 나타났다 사라지는 6.5초를 넘는다.
 constexpr float TryoutMouseHintShownAlpha = 0.9f;
-constexpr uint32 TryoutMouseHintFrames = 2000;
+constexpr uint64 TryoutMouseHintNanoseconds = 10'000'000'000;
+// 닫기를 청한 새 창이 세션을 끝낼 때까지 기다릴 시간이다.
+constexpr uint64 TryoutCloseNanoseconds = 30'000'000'000;
 // 게임이 화면 왼쪽 위에 놓는 상자의 자리와 크기(UI 단위), 그 색이다.
 constexpr Vec4 TryoutUiBadgeRect{40.0f, 40.0f, 240.0f, 60.0f};
 constexpr LinearColor TryoutUiBadgeColor{0.0f, 1.0f, 0.0f, 1.0f};
@@ -683,7 +685,8 @@ void CheckTryoutStart(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWind
            "the window that just started Tryout is captured");
     bool stepped = true;
     bool shown = false;
-    for (uint32 frame = 0; stepped && !shown && frame < TryoutMouseHintFrames; ++frame) {
+    const uint64 hintDeadline = platform::MonotonicNanoseconds() + TryoutMouseHintNanoseconds;
+    while (stepped && !shown && platform::MonotonicNanoseconds() < hintDeadline) {
         stepped = StepTryoutFrame(windows);
         const TryoutGameScreen* screen = tryout.Screen();
         const TryoutMouseHint* hint = screen != nullptr ? screen->MouseHint() : nullptr;
@@ -729,8 +732,8 @@ void CheckTryoutNewWindow(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
 
     // 닫기 요청은 OS 메시지로 온다.
     bool stepped = true;
-    for (uint32 frame = 0; stepped && tryout.HasSession() && frame < TryoutMouseHintFrames;
-         ++frame) {
+    const uint64 closeDeadline = platform::MonotonicNanoseconds() + TryoutCloseNanoseconds;
+    while (stepped && tryout.HasSession() && platform::MonotonicNanoseconds() < closeDeadline) {
         stepped = StepTryoutFrame(windows);
     }
 

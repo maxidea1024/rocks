@@ -340,6 +340,7 @@ bool ShellTryout::IsScriptStopped() const noexcept {
 void ShellTryout::SetSparksDebug(ShellSparksDebug* debug) noexcept {
     if (sparksDebug_ != nullptr) {
         sparksDebug_->SetStopAction({});
+        sparksDebug_->SetStopChanged({});
     }
 
     sparksDebug_ = debug;
@@ -347,6 +348,13 @@ void ShellTryout::SetSparksDebug(ShellSparksDebug* debug) noexcept {
         ShellTryout* const self = this;
         sparksDebug_->SetStopAction(
             Delegate<void()>::CreateLambda([self]() noexcept { self->RequestStop(); }));
+        sparksDebug_->SetStopChanged(
+            Delegate<void(bool)>::CreateLambda([self](bool stopped) noexcept {
+                // 멈춘 게임이 마우스를 쥐고 있으면 Resume 단추를 누를 수 없다.
+                if (self->screen_) {
+                    self->screen_->Input().SetSuspended(stopped);
+                }
+            }));
     }
 }
 

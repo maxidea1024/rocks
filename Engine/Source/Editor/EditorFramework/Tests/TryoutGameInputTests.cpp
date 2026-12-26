@@ -518,6 +518,34 @@ TEST(TryoutGameInput_WaitsForTheWindowToBecomeActive) {
     CHECK(rig.Input().IsFocused() && rig.Input().IsMouseCaptured() && rig.HoldsMouse());
 }
 
+// 스크립트가 디버거에 멈춘 동안이다(STD368): 마우스와 커서가 에디터로 돌아가고, 이동은 쌓이지 않고,
+// 이어 가면 누른 단추를 놓은 채 게임이 잡던 마우스를 다시 잡는다.
+TEST(TryoutGameInput_AStoppedScriptLendsTheMouseToTheEditor) {
+    InputRig rig;
+    REQUIRE(rig.Start(true));
+    REQUIRE(rig.Pointer(PointerEventType::Down, PressPoint));
+    REQUIRE(rig.Frame());
+    REQUIRE(rig.Input().IsMouseCaptured() && rig.HoldsMouse());
+    CHECK(rig.cursor->locked && !rig.cursor->visible);
+    CHECK(rig.State().IsDown(MouseButton::Left));
+
+    rig.Input().SetSuspended(true);
+    CHECK(!rig.HoldsMouse() && !rig.cursor->locked);
+    CHECK(rig.cursor->visible && !rig.cursor->area);
+    // 게임이 청한 capture와 키보드 초점은 그대로다.
+    CHECK(rig.Input().IsMouseCaptured() && rig.Input().IsFocused());
+
+    // 멈춘 동안의 hover는 커서를 다시 숨기거나 가두지 않는다.
+    REQUIRE(rig.Pointer(PointerEventType::Move, DragPoint));
+    REQUIRE(rig.Pointer(PointerEventType::Move, ViewSize * 2.0f));
+    CHECK(rig.cursor->visible && !rig.cursor->area && !rig.HoldsMouse());
+
+    rig.Input().SetSuspended(false);
+    REQUIRE(rig.Frame());
+    CHECK(rig.State().WasReleased(MouseButton::Left));
+    CHECK(rig.HoldsMouse() && rig.cursor->locked && !rig.cursor->visible);
+}
+
 TEST(TryoutGameInput_ClosingReturnsTheCursor) {
     InputRig rig;
     REQUIRE(rig.Start(true));

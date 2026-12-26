@@ -102,10 +102,8 @@ public:
 private:
     // 창을 맞추고 보이는 차례다.
     enum class Stage : uint8 {
-        // 첫 배치를 기다린다.
-        Arranging,
-        // 크기를 맞췄고 그 크기로 그리기를 기다린다.
-        Drawing,
+        // 배치를 보고 자리와 크기를 맞춘다. 맞은 배치를 그린 다음 바퀴에 보인다.
+        Fitting,
         Shown
     };
 
@@ -116,7 +114,10 @@ private:
     Result<UniquePtr<platform::Window>> MakeWindow(const Args& args) noexcept;
     // 게임 화면 칸의 크기다(물리 픽셀 — 배치 전이면 0).
     IntVec2 ContentPixels() const noexcept;
-    void FitContent() noexcept;
+    // client 원점에서 게임 화면 칸까지다(물리 픽셀).
+    IntVec2 ContentOffset() const noexcept;
+    // 게임 화면 칸을 청한 자리와 크기로 옮긴다. 이미 맞으면 거짓이다.
+    bool FitContent() noexcept;
 
     Allocator& allocator_;
     TryoutViewports viewports_;
@@ -126,9 +127,12 @@ private:
     SharedPtr<ui::Frame> content_;
     SharedPtr<ui::Element> view_;
     SharedPtr<ui::CommandList> commands_;
-    // 청한 게임 화면 크기다(물리 픽셀).
+    // 청한 게임 화면의 크기와 자리다(물리 픽셀, 자리는 바탕 화면). 자리가 없으면 OS가 놓은 자리에
+    // 둔다.
     IntVec2 wanted_{};
-    Stage stage_ = Stage::Arranging;
+    Optional<IntVec2> wantedPosition_;
+    Stage stage_ = Stage::Fitting;
+    uint32 fits_ = 0;
     bool closing_ = false;
 };
 

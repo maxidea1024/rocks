@@ -94,6 +94,12 @@ public:
     // Control). 게임이 먼저 초점을 청했으면 그 청을 따른다.
     void FocusGameWhenShown() noexcept;
 
+    // 스크립트가 디버거에 멈춰 게임 프레임이 끝나지 않는 동안이다(53.5절 STD368 — UE
+    // FSlateApplication::EnterDebuggingMode). 마우스와 커서를 에디터에 돌려주고 진동을 끈다. 거짓을
+    // 주면 멈춘 동안 놓였을 단추를 게임에서도 놓고, 다음 Sync가 게임이 잡던 마우스를 다시 잡는다.
+    // 키보드 초점은 그대로다. 같은 값이면 아무 일도 없다.
+    void SetSuspended(bool suspended) noexcept;
+
     // 게임 화면이 키보드 초점을 가졌는지다.
     bool IsFocused() const noexcept {
         return focused_;
@@ -155,6 +161,9 @@ private:
     void PollGamepads() noexcept;
     // 플레이어의 진동을 패드에 쓴다.
     void UpdateMotors() noexcept;
+    void StopMotors() noexcept;
+    // 게임에서 누르고 있는 마우스 단추를 모두 놓는다. 셸이 그 놓음을 이 화면에 주지 않을 때다.
+    void ReleasePressedButtons() noexcept;
     void Defer(const input::InputEvent& event) noexcept;
     // 커서 숨김과 가두기를 지금 상태에 맞춘다(바뀐 것만).
     void SyncCursor(ui::Application* app) noexcept;
@@ -199,9 +208,11 @@ private:
     SharedPtr<ui::CursorService> cursor_;
     bool appliedHidden_ = false;
     Optional<IntRect> appliedArea_;
-    // Sync가 스스로 놓는 중이다(그 알림은 잃음이 아니다).
+    // 스스로 놓는 중이다(그 알림은 잃음이 아니다).
     bool releasing_ = false;
     bool reportedCapture_ = false;
+    // 스크립트가 디버거에 멈춰 있다(SetSuspended).
+    bool suspended_ = false;
 
     UniquePtr<platform::GamepadBackend> gamepads_;
     input::InputQueue padQueue_;

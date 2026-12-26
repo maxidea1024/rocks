@@ -1,5 +1,6 @@
 #include "../Private/Tryout/TryoutGameWindow.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/Loc.h>
 #include <TestSupport/Test.h>
@@ -36,6 +37,7 @@ struct WindowRecord {
     uint32 height = 0;
     uint32 shows = 0;
     uint32 resizes = 0;
+    float dpiScale = 1.0f;
     bool closeRequested = false;
     bool maximized = false;
     bool destroyed = false;
@@ -102,9 +104,14 @@ public:
         return Result<void>::Success();
     }
 
-    Result<void> SetClientSize(uint32 width, uint32 height) noexcept override {
-        record_.width = width;
-        record_.height = height;
+    float DpiScale() const noexcept override {
+        return record_.dpiScale;
+    }
+
+    Result<void> SetClientArea(const IntRect& area) noexcept override {
+        record_.position = area.min;
+        record_.width = static_cast<uint32>(area.max.x - area.min.x);
+        record_.height = static_cast<uint32>(area.max.y - area.min.y);
         ++record_.resizes;
         resized_ = true;
         return Result<void>::Success();
@@ -170,8 +177,10 @@ struct GameWindowBench final : ui::UiWindowSetListener {
                 window = WindowRecord{};
                 window.desc = desc;
                 window.position = desc.desktopPosition;
-                window.width = desc.width + extraWidth;
-                window.height = desc.height;
+                window.dpiScale = dpiScale;
+                window.width =
+                    static_cast<uint32>(static_cast<float>(desc.width) * dpiScale) + extraWidth;
+                window.height = static_cast<uint32>(static_cast<float>(desc.height) * dpiScale);
                 auto made = UniquePtr<DesktopWindow>::TryMake(from, window);
                 return made ? Out::Success(UniquePtr<platform::Window>(Move(made.Value())))
                             : Out::Failure(made.Error());
@@ -203,6 +212,8 @@ struct GameWindowBench final : ui::UiWindowSetListener {
     ErrorCode makeError = ErrorCode::None;
     // OS가 청한 것보다 넓게 만든 만큼이다.
     uint32 extraWidth = 0;
+    // 게임 창이 놓이는 모니터의 배율이다. 주 창은 늘 1이다.
+    float dpiScale = 1.0f;
     ui::UiWindowSet windows;
     TryoutGameWindow game;
 };
@@ -283,6 +294,50 @@ TEST(TryoutGameWindow_ShowsAfterFittingTheGameView) {
     settings.newWindowAlwaysOnTop = true;
     REQUIRE(bench.Open(settings));
     CHECK(bench.window.desc.owner == &bench.windows.Primary()->NativeWindow());
+}
+
+// 주 창과 배율이 다른 모니터다. 되풀이해 열고 닫아도 자리와 크기가 그대로여야 한다.
+TEST(TryoutGameWindow_KeepsItsPlaceOnAMonitorOfAnotherScale) {
+    TryoutPlaySettings settings;
+    settings.newWindowWidth = 401;
+    settings.newWindowHeight = 303;
+    settings.newWindowPosition = {200, 150};
+    for (const float scale : {1.25f, 1.5f, 0.75f}) {
+        GameWindowBench bench;
+        bench.dpiScale = scale;
+        for (uint32 session = 0; session < 2; ++session) {
+            REQUIRE(bench.Open(settings));
+            for (uint32 frame = 0; frame < 4; ++frame) {
+                REQUIRE(bench.windows.Step());
+            }
+
+            CHECK(bench.window.shows == 1);
+            const Optional<TryoutWindowPlacement> last = bench.game.Close();
+            REQUIRE(last);
+            CHECK(last->size == IntVec2(401, 303) && last->position == IntVec2(200, 150));
+            settings.newWindowWidth = last->size.x;
+            settings.newWindowHeight = last->size.y;
+            settings.newWindowPosition = last->position;
+            REQUIRE(bench.windows.Step());
+        }
+    }
+}
+
+// 화면 맨 위에 두면 제목 막대가 보이도록 내린다.
+TEST(TryoutGameWindow_KeepsTheTitleBarOnTheScreen) {
+    GameWindowBench bench;
+    TryoutPlaySettings settings;
+    settings.newWindowPosition = {0, 0};
+    REQUIRE(bench.Open(settings));
+    for (uint32 frame = 0; frame < 4; ++frame) {
+        REQUIRE(bench.windows.Step());
+    }
+
+    CHECK(bench.window.shows == 1 && bench.window.position.y == 0);
+    const Optional<TryoutWindowPlacement> last = bench.game.Close();
+    REQUIRE(last);
+    CHECK(last->position.x == 0 && last->position.y > 0);
+    CHECK(last->size == bench.game.RequestedSize());
 }
 
 TEST(TryoutGameWindow_StaysHiddenAndForgetsUnusablePlaces) {

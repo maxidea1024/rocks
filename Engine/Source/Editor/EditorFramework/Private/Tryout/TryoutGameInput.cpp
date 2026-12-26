@@ -135,14 +135,8 @@ void TryoutGameInput::Close() noexcept {
     }
 
     RestoreCursor();
-    if (gamepads_) {
-        for (uint32 index = 0; index < input::MaxGamepads; ++index) {
-            (void)gamepads_->SetMotors(index, input::MotorValues{});
-        }
-
-        gamepads_.Reset();
-    }
-
+    StopMotors();
+    gamepads_.Reset();
     view_.Reset();
     client_ = nullptr;
     deferred_.Clear();
@@ -262,6 +256,16 @@ void TryoutGameInput::UpdateMotors() noexcept {
     });
 }
 
+void TryoutGameInput::StopMotors() noexcept {
+    if (!gamepads_) {
+        return;
+    }
+
+    for (uint32 index = 0; index < input::MaxGamepads; ++index) {
+        (void)gamepads_->SetMotors(index, input::MotorValues{});
+    }
+}
+
 void TryoutGameInput::Defer(const input::InputEvent& event) noexcept {
     if (!deferred_.TryPushBack(event)) {
         lost_ = true;
@@ -269,7 +273,8 @@ void TryoutGameInput::Defer(const input::InputEvent& event) noexcept {
 }
 
 void TryoutGameInput::Route(const input::InputEvent& event) noexcept {
-    if (client_ == nullptr) {
+    // 오래 멈춰 있어도 이동이 쌓이지 않는다. 이어 간 뒤의 첫 이동이 자리를 다시 알린다.
+    if (client_ == nullptr || (suspended_ && event.type == input::InputEventType::MouseMove)) {
         return;
     }
 
@@ -543,6 +548,15 @@ void TryoutGameInput::OnViewPointerCaptureLost(ui::PointerSource source, uint32 
     }
 
     // 잃은 단추의 놓음은 오지 않는다.
+    ReleasePressedButtons();
+    if (ui_) {
+        ui_->ReleaseCapture();
+    }
+
+    Route(input::InputEvent::CaptureLost());
+}
+
+void TryoutGameInput::ReleasePressedButtons() noexcept {
     for (uint32 index = 0; index < static_cast<uint32>(input::MouseButton::Count); ++index) {
         if ((pressedButtons_ & (1u << index)) != 0) {
             Route(input::InputEvent::MouseUp(static_cast<input::MouseButton>(index)));
@@ -550,11 +564,6 @@ void TryoutGameInput::OnViewPointerCaptureLost(ui::PointerSource source, uint32 
     }
 
     pressedButtons_ = 0;
-    if (ui_) {
-        ui_->ReleaseCapture();
-    }
-
-    Route(input::InputEvent::CaptureLost());
 }
 
 void TryoutGameInput::OnViewHoverChanged(bool hovered) noexcept {
@@ -575,6 +584,29 @@ void TryoutGameInput::ReleaseToEditor() noexcept {
     }
 
     Sync();
+}
+
+void TryoutGameInput::SetSuspended(bool suspended) noexcept {
+    if (suspended_ == suspended) {
+        return;
+    }
+
+    suspended_ = suspended;
+    if (!suspended) {
+        // 잡기를 놓은 뒤의 놓음은 그 자리의 에디터 요소가 받는다. 멈추기 앞에 누른 키의 놓음은 셸
+        // 창이 이어 간 뒤에 준다(UiWindowSet::HoldFrames).
+        ReleasePressedButtons();
+        return;
+    }
+
+    if (ui::Application* app = App(); app != nullptr) {
+        releasing_ = true;
+        app->ReleasePointerCaptures(*view_, ui::PointerSource::Mouse);
+        releasing_ = false;
+    }
+
+    RestoreCursor();
+    StopMotors();
 }
 
 void TryoutGameInput::FocusGame() noexcept {
@@ -716,6 +748,10 @@ void TryoutGameInput::Sync() noexcept {
 }
 
 void TryoutGameInput::SyncCursor(ui::Application* app) noexcept {
+    if (suspended_) {
+        return;
+    }
+
     const SharedPtr<ui::CursorService> cursor =
         app != nullptr ? app->GetCursorService() : SharedPtr<ui::CursorService>{};
     if (cursor.Get() != cursor_.Get()) {

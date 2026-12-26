@@ -15,7 +15,7 @@
 #include <UiFramework/Controls/Slider.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 
-// 도는 Tryout의 음량을 바꾸는 줄이다(Docs/Design/AudioSystem 3.60c.4절).
+// 도는 Tryout의 음량을 바꾸는 줄이다(Docs/Design/AudioSystem 3.60c.3절).
 namespace rocks::editor {
 
 namespace {
@@ -114,7 +114,6 @@ Result<void> TryoutVolumeControl::Initialize() noexcept {
 
     icon_ = Move(icon.Value());
     slider_ = Move(slider.Value());
-    SetEnabled(tryout_.Audio() != nullptr);
     Refresh();
     return Result<void>::Success();
 }
@@ -138,6 +137,8 @@ void TryoutVolumeControl::ChangeVolume(float volume) noexcept {
 }
 
 void TryoutVolumeControl::Refresh() noexcept {
+    // 메뉴를 연 채 세션이 끝났으면 다음 조작에서 꺼진다.
+    SetEnabled(tryout_.Audio() != nullptr);
     const float shown = tryout_.IsMuted() ? 0.0f : tryout_.Volume();
     if (slider_->GetValue() != shown) {
         // [0, 1] 안이라 늘 받는 값이다.

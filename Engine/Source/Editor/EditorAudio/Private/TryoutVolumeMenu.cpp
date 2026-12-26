@@ -12,7 +12,7 @@
 #include <Localization/Loc.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 
-// Tryout viewport 툴바의 Volume 줄이다(Docs/Design/AudioSystem 3.60c.4절).
+// Tryout viewport 툴바의 Volume 줄이다(Docs/Design/AudioSystem 3.60c.3절).
 namespace rocks::editor {
 
 namespace {
