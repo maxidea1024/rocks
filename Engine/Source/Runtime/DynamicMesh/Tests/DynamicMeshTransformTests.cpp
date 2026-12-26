@@ -135,15 +135,34 @@ TEST(DynamicMeshTransform_ZeroScaleFlattens) {
     MeshNormalOverlay& normals = *mesh.Attributes().Normals();
     REQUIRE(normals.SetValue(0, Vec3(1.0f, 0.0f, 0.0f)) == MeshEditStatus::Ok);
     REQUIRE(normals.SetValue(1, Vec3()) == MeshEditStatus::Ok);
-    const Transform flat(Quatd::Identity(), Vec3d(), Vec3d(1.0, 1.0, 0.0));
+    const Transform flat(Quatd::FromUnitAxisAngle(Vec3d(0.0, 0.0, 1.0), 0.5 * math::Pi<double>),
+                         Vec3d(), Vec3d(1.0, 1.0, 0.0));
     REQUIRE(TransformMesh(mesh, flat));
-    CHECK(normals.GetValue(0) == Vec3(1.0f, 0.0f, 0.0f));
+    CHECK(normals.GetValue(0).Equals(Vec3(0.0f, 1.0f, 0.0f), Tolerance));
     CHECK(normals.GetValue(1) == Vec3());
     CHECK(normals.GetValue(2).Equals(Vec3(0.0f, 0.0f, 1.0f), Tolerance));
 
     const uint64 shape = mesh.ShapeVersion();
     CHECK(InverseTransformMesh(mesh, flat).Error() == ErrorCode::InvalidArgument);
     CHECK(mesh.ShapeVersion() == shape);
+}
+
+// 배율의 곱이 넘쳐도 방향은 남는다.
+TEST(DynamicMeshTransform_HugeScaleKeepsDirections) {
+    SystemAllocator allocator;
+    DynamicMesh before(allocator);
+    BuildShaded(before);
+    for (const double scale : {1.0e100, 1.0e-100}) {
+        DynamicMesh moved(allocator);
+        REQUIRE(moved.CopyFrom(before));
+        REQUIRE(TransformMesh(moved,
+                              Transform(Quatd::Identity(), Vec3d(), Vec3d(scale, scale, scale))));
+        const MeshNormalOverlay& normals = *before.Attributes().Normals();
+        for (const uint32 element : normals.Elements()) {
+            CHECK(moved.Attributes().Normals()->GetValue(element).Equals(normals.GetValue(element),
+                                                                         Tolerance));
+        }
+    }
 }
 
 TEST(DynamicMeshTransform_RefusalsChangeNothing) {
@@ -176,6 +195,9 @@ TEST(DynamicMeshTransform_EmptyAndPlainMeshes) {
     DynamicMesh empty(allocator);
     CHECK(TransformMesh(empty, MakeTransform(Vec3d(-1.0, 1.0, 1.0))));
     CHECK(empty.VertexCount() == 0);
+    // 되돌릴 수 없는 배율은 메시와 관계없이 거부한다.
+    const Transform flat(Quatd::Identity(), Vec3d(), Vec3d(1.0, 0.0, 1.0));
+    CHECK(InverseTransformMesh(empty, flat).Error() == ErrorCode::InvalidArgument);
 
     // 법선과 접선 층이 없는 메시는 켜지 않는다.
     DynamicMesh plain(allocator);

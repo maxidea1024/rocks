@@ -102,6 +102,31 @@ TEST(WorldIntegration_MeshRuntimeMaterialCreate) {
     CHECK(store.Count() == 0);
 }
 
+// 슬롯을 없애면 런타임 머티리얼을 놓고 메시 슬롯 머티리얼로 돌아간다.
+TEST(WorldIntegration_MeshRuntimeMaterialReleasedByTruncate) {
+    MeshBench bench;
+    REQUIRE(bench.ready);
+    ObjectHandle actor;
+    const ObjectHandle component = bench.rig.AddMesh(actor);
+    REQUIRE(!component.IsNull());
+    const RuntimeMaterialStore& store = bench.rig.scene->RuntimeMaterials();
+    bench.With(component, [&](StaticMeshComponent& mesh) noexcept {
+        REQUIRE(mesh.CreateRuntimeMaterial(0, ParentAsset));
+        REQUIRE(mesh.CreateRuntimeMaterial(2, ParentAsset));
+        CHECK(store.Count() == 2 && mesh.NumOverrideMaterials() == 3);
+        CHECK(mesh.TruncateOverrideMaterials(1));
+        CHECK(store.Count() == 1 && mesh.RuntimeMaterial(2).IsNull() &&
+              !mesh.RuntimeMaterial(0).IsNull());
+        CHECK(mesh.TruncateOverrideMaterials(0));
+        CHECK(store.Count() == 0 && mesh.RenderMaterial(0) == SceneMaterialRef(MaterialAsset));
+        // 놓은 자리를 다시 쓴다.
+        CHECK(mesh.CreateRuntimeMaterial(2, ParentAsset) && store.Count() == 1);
+    });
+    RenderSceneFrame frame;
+    REQUIRE(bench.rig.Frame(frame));
+    bench.rig.connection->Commit(true);
+}
+
 // 오류는 값을 그대로 둔다: 등록 전 NotReady, null 번호와 음수 슬롯 InvalidArgument, 다른 World의
 // 번호 NotFound, 머티리얼이 없는 슬롯 NotFound.
 TEST(WorldIntegration_MeshRuntimeMaterialErrors) {

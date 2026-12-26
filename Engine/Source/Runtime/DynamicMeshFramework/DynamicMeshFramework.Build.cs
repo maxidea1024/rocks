@@ -11,6 +11,6 @@ public sealed class DynamicMeshFramework : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    // ObjectRuntime: the reflected enums. WorldIntegration: the scene mesh that draws a DynamicMesh.
+    // ObjectRuntime: the reflected types. ProceduralMesh: its sections and the collision base class. WorldIntegration: the scene mesh and MeshComponent.
     protected override string[] PublicDependencies => ["DynamicMesh", "MeshSource", "ObjectRuntime", "ProceduralMesh", "WorldIntegration"];
 }

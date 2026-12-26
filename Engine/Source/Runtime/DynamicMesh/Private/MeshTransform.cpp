@@ -7,11 +7,11 @@
 namespace rocks {
 namespace {
 
-// 길이를 1로 맞춘다. 길이가 0이거나 유한하지 않으면 fallback이다.
+// 길이를 1로 맞춘다. 길이가 0이거나 너무 크면 fallback이다.
 Vec3d UnitOr(const Vec3d& value, const Vec3d& fallback) noexcept {
     const double length = value.Length();
-    const Vec3d unit = length > 0.0 && math::IsFinite(length) ? value * (1.0 / length) : fallback;
-    return unit.IsFinite() ? unit : fallback;
+    const Vec3d unit = value * (1.0 / length);
+    return math::IsFinite(length) && unit.IsFinite() ? unit : fallback;
 }
 
 // 위치를 옮기는 함수 point, 법선을 옮기는 함수 normal, 접선을 옮기는 함수 tangent로 메시를 바꾼다.
@@ -35,9 +35,7 @@ Result<void> MoveMesh(DynamicMesh& mesh, bool mirrored, Point&& point, Normal&& 
     if (MeshNormalOverlay* const normals = mesh.Attributes().Normals()) {
         for (const uint32 element : normals->Elements()) {
             const Vec3d value(normals->GetValue(element));
-            if (value != Vec3d{}) {
-                (void)normals->SetValue(element, Vec3(UnitOr(normal(value), rotate(value))));
-            }
+            (void)normals->SetValue(element, Vec3(UnitOr(normal(value), rotate(value))));
         }
     }
 
@@ -45,8 +43,7 @@ Result<void> MoveMesh(DynamicMesh& mesh, bool mirrored, Point&& point, Normal&& 
         for (const uint32 element : tangents->Elements()) {
             const Vec4 before = tangents->GetValue(element);
             const Vec3d value(before.x, before.y, before.z);
-            const Vec3 after =
-                value != Vec3d{} ? Vec3(UnitOr(tangent(value), rotate(value))) : Vec3{};
+            const Vec3 after(UnitOr(tangent(value), rotate(value)));
             (void)tangents->SetValue(
                 element, Vec4(after.x, after.y, after.z, mirrored ? -before.w : before.w));
         }

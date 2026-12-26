@@ -13,7 +13,7 @@
 | DM9a(구현) | 메시를 byte로 쓰고 읽기(6.2절, `DynamicMesh` 모듈) |
 | DM9b(구현) | 그릴 정점 만들기(6.4절, `DynamicMeshFramework` 모듈) |
 | DM9c(구현) | 두 컴포넌트가 함께 쓰는 충돌 기반(6.5절) |
-| DM9d | 컴포넌트: 편집, 저장, 경계, 머티리얼, 그리기(6.3–6.4절) |
+| DM9d(구현) | 컴포넌트: 편집, 저장, 경계, 머티리얼, 그리기(6.3–6.4절) |
 | DM9e | 충돌(6.5절) |
 | DM9f | `DynamicMeshActor`, Sparks 함수, Details 표시, 정점 색 머티리얼, 화면 시험(6.6절) |
 
@@ -57,6 +57,8 @@ world.With<DynamicMeshComponent>(rock, [&](DynamicMeshComponent& component) noex
 - `edit`가 실패를 돌려줘도 그때까지 고친 것은 남는다. 컴포넌트는 남은 메시에 맞추고 그 오류를 돌려준다. 되돌리려면 `MeshChange`를 쓴다.
 - `edit` 안에서 이 컴포넌트를 다시 고치면 `Busy`다.
 - 저장 값을 만들 메모리가 없으면 메시는 바뀐 채이고 Error를 남긴다. 다음 편집과 레벨 저장 앞에서 다시 만든다. 레벨을 저장할 때도 만들지 못하면 저장이 실패한다.
+- 읽은 저장 값이 깨졌으면 메시는 비고 Error를 한 번 남긴다. 다른 메시로 바꿔 보이지 않는다.
+- 편집이 끝날 때마다 메시를 한 번 훑고 저장 값을 새로 만든다. 비용은 고친 양이 아니라 메시의 크기를 따른다. 한 프레임에 여러 번 고치면 `EditMesh` 하나로 묶는다.
 
 | 함수 | 내용 | UE |
 |---|---|---|
@@ -65,7 +67,7 @@ world.With<DynamicMeshComponent>(rock, [&](DynamicMeshComponent& component) noex
 | `SetMesh(mesh)` | 통째로 바꾼다. 받은 메시의 allocator가 다르면 복사한다 | `SetMesh` |
 | `ApplyChange(change)`, `RevertChange(change)` | 변경 기록(5.7절)을 적용하거나 되돌린다 | `ApplyChange` |
 | `TransformMesh(transform)`, `InverseTransformMesh(transform)` | 정점, 법선, 접선을 옮긴다. 뒤집히는 배율이면 삼각형도 뒤집는다 | `ApplyTransform` |
-| `ConfigureMaterials(materials)`, `FitMaterialSlots()` | 머티리얼 슬롯을 통째로 넣는다. 메시가 쓰는 번호에 슬롯 수를 맞춘다 | `ConfigureMaterialSet`, `ValidateMaterialSlots` |
+| `ConfigureMaterials(materials)`, `FitMaterialSlots()` | 머티리얼 슬롯을 통째로 넣는다. 메시가 쓰는 번호에 슬롯 수를 맞춘다. 메시가 비어도 하나는 둔다 | `ConfigureMaterialSet`, `ValidateMaterialSlots` |
 | `ContentRevision()` | 바뀔 때마다 는다 | `OnMeshChanged` |
 
 바뀐 것은 필드 통지(`mesh`)로도 받는다. 메시를 따로 감싼 객체(UE `UDynamicMesh`)와 그 풀은 두지 않는다(DMD37).
@@ -81,7 +83,7 @@ world.With<DynamicMeshComponent>(rock, [&](DynamicMeshComponent& component) noex
 
 어느 쪽인지는 그릴 배치를 새로 만들어 앞의 것과 견주어 정한다. 배치는 구간마다 그릴 삼각형 번호의 목록이다. 그래서 모서리를 돌린 편집처럼 삼각형의 수와 머티리얼이 그대로면 정점 값만 보낸다.
 
-- 구간은 삼각형이 쓰는 머티리얼 번호마다 하나이고, 번호의 차례다. 보조 삼각형의 구간은 그 뒤에 같은 차례로 온다. 쓰지 않는 번호의 구간은 만들지 않는다. `RenderMaterial(section)`이 구간을 머티리얼로 바꾼다.
+- 구간은 삼각형이 쓰는 머티리얼 번호마다 하나이고, 번호의 차례다. 보조 삼각형의 구간은 그 뒤에 같은 차례로 온다. 쓰지 않는 번호의 구간은 만들지 않는다. 구간의 차례와 슬롯 번호가 다르므로, 렌더러는 `MeshComponent::SectionMaterial(section)`으로 구간의 머티리얼을 묻는다. 기본 구현은 `RenderMaterial(section)`이다.
 - 값이 없는 삼각형은 법선이면 면의 법선, 접선이면 법선에 수직인 방향, UV면 0, 색이면 흰색이다. 길이가 0이거나 유한하지 않은 법선·접선도 같다. UV는 앞의 네 층까지 그린다.
 - 위치는 float로 줄인다. float에 담을 수 없는 위치가 있으면 그리지 않고 Error를 한 번 남긴다. 메모리가 모자라도 같다. 반만 바뀐 메시를 그리지 않는다.
 
@@ -92,7 +94,7 @@ world.With<DynamicMeshComponent>(rock, [&](DynamicMeshComponent& component) noex
 | `tangents`(`FromMesh`) | `FromMesh`는 접선 층, `Computed`는 UV 0과 법선에서 계산, `None`은 접선 없이 | `TangentsType` |
 | `flatShading`(끔) | 면의 법선으로 그린다. 접선은 그대로다 | `bEnableFlatShading` |
 | `twoSided`(끔) | 뒷면도 그린다. 같은 정점을 거꾸로 도는 삼각형을 함께 넣는다. 법선은 뒤집지 않는다(UE와 같다) | `bTwoSided` |
-| `colorOverride`(`None`) | `VertexColors`는 정점 색, `Groups`는 묶음 층 0의 색, `Constant`는 `constantColor`를 정점 색 머티리얼로 보인다. 다른 머티리얼은 쓰지 않는다 | `ColorMode` |
+| `colorOverride`(`None`) | `VertexColors`는 정점 색, `Groups`는 묶음 층 0의 색, `Constant`는 `constantColor`를 정점 색 머티리얼로 보인다. 보조 구간까지 모든 구간이 이 머티리얼을 쓴다 | `ColorMode` |
 | `constantColor`(흰색) | 위의 `Constant`가 쓰는 색 | `ConstantColor` |
 | `vertexColorSpace`(`Unchanged`) | 정점 색을 8 bit로 옮길 때의 변환: `Unchanged`, `LinearToSrgb`, `SrgbToLinear` | `ColorSpaceMode` |
 
@@ -100,12 +102,12 @@ world.With<DynamicMeshComponent>(rock, [&](DynamicMeshComponent& component) noex
 
 | 함수 | 뜻 |
 |---|---|
-| `SetOverrideRenderMaterial(material)` | 모든 구간을 이 머티리얼로 그린다. 보조 구간은 빼고다 |
+| `SetOverrideRenderMaterial(material)` | 모든 구간을 이 머티리얼로 그린다. 자기 머티리얼을 넣은 보조 구간과 `colorOverride`는 이보다 앞선다 |
 | `SetSecondaryTriangles(filter)` | 거르는 함수가 참인 삼각형을 보조 구간으로 옮긴다. 고른 면을 다른 색으로 보일 때 쓴다 |
 | `SetSecondaryRenderMaterial(material)`, `SetSecondaryVisible(visible)` | 보조 구간의 머티리얼과 보이기. 머티리얼이 없으면 원래 머티리얼로 그린다 |
 | `SetTriangleColors(color)` | 삼각형마다 색을 정하는 함수. 정점 색보다 앞선다 |
 | `SetVertexColorRemap(remap)` | 정점 색을 그리기 전에 바꾸는 함수. 예: 가중치 채널 하나만 회색으로 보인다 |
-| `RefreshDrawnColors()`, `RefreshSecondaryTriangles()` | 위 함수의 결과가 달라졌을 때 다시 부르게 한다 |
+| `RefreshDrawing()` | 위 함수의 결과가 달라졌을 때 다시 부르게 한다. 배치를 견주므로 색만 달라졌으면 정점 값만 보낸다 |
 
 두지 않는 것: 렌더 버퍼 나누기(`FMeshRenderDecomposition`), 그리기 직전의 메시 처리(`IRenderMeshPostProcessor`), Wireframe 겹쳐 보이기와 그 머티리얼, 그리기 경로 고르기, 뷰 모드 재정의, 면 고르기 허용. 앞의 둘은 조각 도구를 만들 때 비용을 재고 정한다. 그리기 경로는 고를 것이 없다. 나머지는 이 엔진의 렌더러와 편집기에 받을 자리가 생길 때 더한다. 거리장은 UE에서도 없어졌다.
 
