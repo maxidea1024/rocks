@@ -185,8 +185,8 @@ public:
     template <class Visitor>
     void ForEachEditorSelection(Visitor&& visitor) const noexcept {
         editorSelections_.ForEach(
-            [&](const ObjectHandle& component, const EditorSelectionMark& mark) noexcept {
-                visitor(component, mark);
+            [&](const ObjectHandle& component, const EditorSelection& selection) noexcept {
+                visitor(component, selection.mark);
             });
     }
     // 선택 표시가 바뀔 때마다 오르는 번호다. 선택에 맞춰 다시 셈하는 시스템이 앞의 값과 견준다.

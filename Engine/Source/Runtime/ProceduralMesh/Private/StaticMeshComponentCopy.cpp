@@ -183,7 +183,7 @@ Result<void> CopyMaterials(const StaticMeshComponent& source, StaticMeshCopy& ou
                                                  : nullptr;
         auto copied = overridden != nullptr && !overridden->IsNull()
                           ? material.TryAssign(*overridden)
-                          : material.TryAssign(source.RenderMaterialAsset(slot), {});
+                          : material.TryAssign(source.RenderMaterial(slot).asset, {});
         if (!copied) {
             return copied;
         }
