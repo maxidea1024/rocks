@@ -185,11 +185,13 @@ LevelReload      := 21 epoch serial(32)                                         
 
 ## 6.57 진단
 
-- `net.levels`: 서버는 Level마다 key, 이름, 구성원 수, 손대지 않은 수, 끝난 수, 추가 block 수, 연결마다의 상태(6.52절)와 그 상태가 된 뒤의 시간. 클라이언트는 `serial`, 명단 수, 상태(보고 전·기다림·묶임·서버가 닫음·다시 올리는 중·버리는 중).
-- `net.levels <레벨>`: 명단을 차례대로 적는다(ID, 이름, 타입, 부분의 배치 번호와 타입, 번호). 해시가 다를 때 두 쪽의 출력을 견줘 다른 Actor를 찾는다. 해시가 달라 닫을 때 두 쪽 모두 이 목록을 `Saved/Net/`에 파일로 남긴다. 클라이언트도 `ContentMismatch`를 받으면 남긴다. 닫힌 뒤에는 명령을 부를 World가 없을 수 있다. 파일과 오류에는 그 World가 건너뛴 객체의 수(`skippedObjects`, 6.50절)도 적는다. 클라이언트가 자기 수를 알리는 자리가 여기다.
-- `net.object`: 구성원이면 레벨과 자리, block의 상태, 손대지 않은 것인지와 손댔으면 그 까닭(저장 기록, 바뀐 필드의 이름, 위치, component의 상태, 구성, 소유, 그룹, 메모리)을 적는다. 펼친 prefab의 Actor를 가리키는 약한 참조는 `Placed` 뒤에 채워지므로 그 필드가 까닭이 된다. 값은 맞고 최적화만 빠진다. 등록되지 않은 까닭에 다음을 더한다: 레벨에 key가 없음, 같은 key가 둘, 명단이 온전하지 않음(그 까닭), 자리가 모자람, 이 구성원만 등록하지 못함. "레벨에 배치됨(NW6e)"은 없앤다.
+- `net.levels`: 서버는 Level마다 이름, key, 구성원 수, 저장된 그대로인 수, 끝난 수, 올린 뒤에 복제를 켠 수를 적는다. 그 아래에 **열리지 않은** 연결을 하나씩 적고(상태, 그 상태가 된 뒤의 서버 tick 수, `serial`), 열린 연결은 수만 적는다. 연결 번호를 주면 그 연결의 것을 열렸어도 적는다. 이쪽에 없는 레벨을 올린 연결과 명단이 달라 닫히는 연결도 적는다. 클라이언트는 이름, key, `serial`, 명단 수, 상태(보고 전·기다림·묶임·서버가 닫음·내렸고 확인 전)와 기다린 시간을 적는다. 등록하지 못해 따르지 않는 레벨도 적는다.
+- `net.levels <이름 | key>`: 명단을 차례대로 적는다(Entity ID, 이름, 타입, 부분의 배치 번호와 타입, 번호). 같은 이름이 여럿이면 key를 물어본다. 수로 보이는 이름은 따옴표로 묶는다.
+- **명단 파일**: 명단이 달라 닫을 때 서버는 그 레벨의 명단을, `ContentMismatch`를 받은 클라이언트는 명단이 있는 모든 레벨의 명단을 `NetHostDesc::stateDirectory`(기본 `Saved/NetStates`)에 남긴다. 두 파일을 견줘 다른 Actor를 찾는다. 견주기 쉽게 번호는 적지 않는다. 닫힌 뒤에는 명령을 부를 World가 없을 수 있어 그 자리에서 쓴다. 서버는 레벨마다, 클라이언트는 접속마다 한 번만 쓴다(틀린 클라이언트가 거듭 들어와도 파일이 늘지 않는다). 건너뛴 객체의 수(`skippedObjects`, 6.50절)는 오류 로그에 적는다. 클라이언트가 자기 수를 알리는 자리가 여기다. 접속 앞에서 거절되어 World가 없으면 쓰지 않는다.
+- `net.object`: 서버는 구성원이면 레벨과 명단의 자리, 저장된 그대로인지, 손댔으면 그 까닭(저장 기록, 바뀐 필드의 이름, 위치, component의 상태, 구성, 소유, 그룹, 메모리)을 적는다. 펼친 prefab의 Actor를 가리키는 약한 참조는 `Placed` 뒤에 채워지므로 그 필드가 까닭이 된다. 값은 맞고 최적화만 빠진다. 클라이언트는 번호가 없는 까닭을 가른다: 서버가 복제를 끄고 두었음, 이쪽이 만들었음, 복제 없이 저장됨, 레벨이 번호를 기다림, 서버가 레벨을 내림, 서버가 복제하지 않음, 레벨이 서버를 따르지 않음. "레벨에 배치됨(NW6e)"은 없앤다.
 - `net.dump_state`: 손대지 않은 구성원은 값 대신 `as placed`다. 값을 받은 적이 없는 클라이언트의 구성원도 같다. 버리는 중인 번호는 적지 않는다.
-- 통계: `repl.level_blocks`(gauge), `repl.level_block_pending`(gauge. 기다림이거나 보냄인 연결의 항목), `repl.untouched_objects`(gauge), `repl.stale_block_records`, `repl.level_reports`, `repl.level_late_binds`(추가 block), `repl.level_reloads`.
+- **이쪽만 바뀐 값**(`net.debug.warn_client_write`): 클라이언트는 `Placed` 때의 값을 담아 두고, 번호에 이은 뒤 5초 동안 받은 값이 없으면 지금 값과 한 번 견준다. 다르면 타입의 필드마다 한 번 경고한다. World가 셀 사이 연결로 채운 참조(`World::IsFilledByEntityLink`)는 세지 않는다: 대상 셀은 두 쪽에서 다른 때에 올라온다. 복제하지 않는 자리도 세지 않는다. 메모리가 없으면 그 Actor를 보지 않을 뿐이다.
+- 통계: `net.repl.level_blocks`(gauge), `net.repl.level_block_pending`(gauge. 기다림이거나 보냄인 연결의 항목), `net.repl.untouched_objects`(gauge), `net.repl.stale_block_records`, `net.repl.level_reports`, `net.repl.level_late_binds`(추가 block), `net.repl.level_reloads`.
 
 ## 6.58 복제하지 않는 레벨 객체를 가리키는 참조(NW6e4)
 
