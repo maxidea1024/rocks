@@ -39,7 +39,7 @@ bool CheckTargets(const EditDocument& document, ObjectRegistry& registry,
 // 않는다(끌기 시작은 값 없이 본다, EditContainer는 컨테이너 필드 경로로 본다). canEdit 질문 출처는
 // origin이다(명령 머리 출처 — ToEditOrigin, 코어 진입점과 같은 출처로 묻는다, 40.11절).
 // editedTogether는 같은 명령이 함께 고치는 최상위 필드다. 그 가운데 하나를 읽는 최상위 EnableIf는
-// 보지 않는다(명령이 조건까지 정한다).
+// 보지 않는다(명령이 조건까지 정한다). 비지 않으면 함수 편집이라 노출이 없는 필드도 받는다.
 bool CheckField(const EditDocument& document, ObjectRegistry& registry,
                 const ObjectAccessContext& access, Allocator& allocator,
                 Span<const ObjectHandle> targets, PropertyPath path, EditOrigin origin,

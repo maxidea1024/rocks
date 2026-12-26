@@ -122,6 +122,8 @@ struct WindowBench {
 
     // asset의 창을 짓는다.
     Result<void> Open(AssetId asset) noexcept {
+        // 패키지를 먼저 연다.
+        const ObjectHandle object = assets.Open(asset);
         auto document = editing->OpenDocument(asset);
         if (!document) {
             return Result<void>::Failure(document.Error());
@@ -131,7 +133,7 @@ struct WindowBench {
         editor.details.allocator = &assets.env.allocator;
         editor.details.document = document.Value();
         editor.details.commands = &commands;
-        editor.details.object = assets.Open(asset);
+        editor.details.object = object;
         editor.details.assets = &assets.Session();
         editor.details.shaper = shaper;
         editor.bindings = &bindings;
