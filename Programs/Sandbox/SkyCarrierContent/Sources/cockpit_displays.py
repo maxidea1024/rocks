@@ -462,8 +462,14 @@ def hud(g, asset_id):
     # AlphaComposite adds the light as it is: Translucent would multiply it by the opacity of the clear glass. Here the pin of
     # the output, not the one of the surface, says how much of the picture behind the glass is covered.
     g.surface("Unlit", EmissiveColor=g.mul(light, g.scalar_param("Strength", 5.0)))
-    g.out(Opacity=g.add_(0.02, g.mul(g.fresnel(4.0, 0.02), 0.25)))
-    return "head-up display of the assault lifter, drawn from the state of the aircraft", {"traits.blendMode": "AlphaComposite", "traits.twoSided": True}
+    # The symbols cover the picture behind them and write depth and velocity (the clear glass is below the clip value): motion blur
+    # then leaves them alone while the sky turns. They move on the glass, so the history of those pixels is not trusted.
+    brightest = g.max_(g.max_(g.mask(light, "r"), g.mask(light, "g")), g.mask(light, "b"))
+    glass = g.add_(0.02, g.mul(g.fresnel(4.0, 0.02), 0.25))
+    g.out(Opacity=g.max_(glass, g.saturate(g.mul(brightest, 0.9))))
+    g.op("Material.TemporalResponsivenessOutput", Input=1.0)
+    return "head-up display of the assault lifter, drawn from the state of the aircraft", {
+        "traits.blendMode": "AlphaComposite", "traits.twoSided": True, "traits.outputTranslucentVelocity": True}
 
 
 def display(g, asset_id):
