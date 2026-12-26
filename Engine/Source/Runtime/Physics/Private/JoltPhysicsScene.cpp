@@ -1221,14 +1221,32 @@ Result<void> JoltPhysicsScene::ReplaceDeformableVertices(PhysicsBodyHandle body,
     }
 
     BodySlot& slot = slots_[body.index];
-    // 부분 하나·원소 하나·deformable 삼각형 메시만 받는다(9.9.1절 PH9e2b1).
-    if (slot.parts.Size() != 1 || slot.geometry.Size() != 1) {
+    // 부분 하나이고 deformable 삼각형 메시가 정확히 하나인 body만 받는다(9.9.1절 PH9e2b1,
+    // DynamicMesh 2.3절).
+    if (slot.parts.Size() != 1) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const BodyShapeElement& current = slot.geometry[0];
-    if (!current.deformable || current.kind != BodyGeometryKind::TriangleMesh ||
-        !current.triangles || current.triangles->vertices.Size() != vertices.Size()) {
+    usize target = IndexNone;
+    for (usize index = 0; index < slot.geometry.Size(); ++index) {
+        if (!slot.geometry[index].deformable) {
+            continue;
+        }
+
+        if (target != IndexNone) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        target = index;
+    }
+
+    if (target == IndexNone) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const BodyShapeElement& current = slot.geometry[target];
+    if (current.kind != BodyGeometryKind::TriangleMesh || !current.triangles ||
+        current.triangles->vertices.Size() != vertices.Size()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1262,11 +1280,11 @@ Result<void> JoltPhysicsScene::ReplaceDeformableVertices(PhysicsBodyHandle body,
 
     Array<BodyShapeElement> values(allocator);
     Array<BodyPart> parts(allocator);
-    if (!values.TryPushBack(current) || !parts.TryPushBack(slot.parts[0])) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    if (auto copied = CopyParts(slot, IndexNone, nullptr, values, parts); !copied) {
+        return copied;
     }
 
-    values[0].triangles = Move(mesh.Value());
+    values[target].triangles = Move(mesh.Value());
     return ApplyShape(slot, Move(values), Move(parts), slot.scale, ShapeChange::Deform);
 }
 

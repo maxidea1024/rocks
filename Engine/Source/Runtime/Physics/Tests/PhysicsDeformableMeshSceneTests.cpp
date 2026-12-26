@@ -15,8 +15,10 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Physics/PhysicsSettings.h>
 #include <Platform/PlatformMath.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Physics/BodyCreateDesc.h>
+#include <World/Physics/ConvexHullPoints.h>
 #include <World/Physics/CookedShape.h>
 #include <World/Physics/QueryFilter.h>
 #include <World/Physics/QueryParams.h>
@@ -48,6 +50,10 @@ constexpr double DeformTolerance = 0.05; // cm
 // 두 번째 원소(상자)의 반폭과 z 자리(ray 길에서 비킨다)다.
 constexpr double DeformBoxHalf = 5.0;
 constexpr double DeformBoxZ = 500.0;
+constexpr double DeformHullX = 50.0;
+constexpr uint32 DeformHullCorners = 8;
+// 할당 실패 시험이 돌 횟수의 상한이다.
+constexpr uint64 DeformMaxFailures = 256;
 // 사각형 정점 수와 퇴화 삼각형을 더한 index다(처음 퇴화 Warning).
 constexpr usize DeformQuadVertices = 4;
 constexpr uint32 DeformQuadIndices[] = {1u, 0u, 2u, 2u, 0u, 3u};
@@ -92,6 +98,25 @@ SharedPtr<TriangleMeshData> DeformQuad(bool withDegenerate = false) noexcept {
     return filled ? Move(mesh.Value()) : SharedPtr<TriangleMeshData>{};
 }
 
+// (DeformHullX, 0, DeformBoxZ)에 놓인 정육면체의 꼭짓점이다.
+SharedPtr<ConvexHullPoints> DeformHull() noexcept {
+    auto points = SharedPtr<ConvexHullPoints>::TryMake(DeformAllocator(), DeformAllocator());
+    if (!points) {
+        return {};
+    }
+
+    for (uint32 corner = 0; corner < DeformHullCorners; ++corner) {
+        const Vec3d point(DeformHullX + ((corner & 1) != 0 ? DeformBoxHalf : -DeformBoxHalf),
+                          (corner & 2) != 0 ? DeformBoxHalf : -DeformBoxHalf,
+                          DeformBoxZ + ((corner & 4) != 0 ? DeformBoxHalf : -DeformBoxHalf));
+        if (!points.Value()->points.TryPushBack(point)) {
+            return {};
+        }
+    }
+
+    return Move(points.Value());
+}
+
 class DeformWarnings final : public RuntimeLogSink {
 public:
     Result<void> Write(const LogEvent& event) noexcept override {
@@ -115,13 +140,13 @@ public:
 };
 
 struct DeformScene {
-    DeformScene() noexcept {
+    explicit DeformScene(Allocator& sceneAllocator = DeformAllocator()) noexcept {
         PhysicsSettings physics;
         physics.maxBodies = DeformMaxBodies;
         physics.maxBodyPairs = DeformMaxBodyPairs;
         physics.maxContactConstraints = DeformMaxContacts;
         physics.tempAllocatorBytes = DeformTempBytes;
-        auto created = physics::JoltPhysicsScene::Create(allocator, physics, nullptr);
+        auto created = physics::JoltPhysicsScene::Create(sceneAllocator, physics, nullptr);
         if (created) {
             scene = Move(created.Value());
         }
@@ -356,8 +381,8 @@ TEST(Physics_DeformableDegenerateTriangles) {
     CHECK(logs.Count() == 1u);
 }
 
-// 9.9.1절 PH9e2b1 거부(이전 형상을 둔다): 정점 수 다름·비유한 값, deformable 아닌 body, 원소 둘,
-// 없앤 body(StaleHandle).
+// 9.9.1절 PH9e2b1 거부(이전 형상을 둔다): 정점 수 다름·비유한 값, deformable이 없는 body,
+// deformable 원소 둘(DynamicMesh 2.3절), 없앤 body(StaleHandle).
 TEST(Physics_DeformableReplaceRejects) {
     DeformScene scene;
     REQUIRE(scene.scene);
@@ -386,9 +411,8 @@ TEST(Physics_DeformableReplaceRejects) {
         scene.scene->ReplaceDeformableVertices(boxBody.Value(), Span<const Vec3d>(moved)).Error() ==
         ErrorCode::InvalidArgument);
 
-    BodyShapeElement aside = box[0];
-    aside.center = Vec3d(0.0, 0.0, DeformBoxZ);
-    const BodyShapeElement pair[] = {BodyShapeElement::DeformableTriangleMesh(DeformQuad()), aside};
+    const BodyShapeElement pair[] = {BodyShapeElement::DeformableTriangleMesh(DeformQuad()),
+                                     BodyShapeElement::DeformableTriangleMesh(DeformQuad())};
     auto pairBody = scene.TryAdd(pair);
     REQUIRE(pairBody);
     CHECK(scene.scene->ReplaceDeformableVertices(pairBody.Value(), Span<const Vec3d>(moved))
@@ -397,6 +421,67 @@ TEST(Physics_DeformableReplaceRejects) {
     scene.scene->DestroyBody(body);
     CHECK(scene.scene->ReplaceDeformableVertices(body, Span<const Vec3d>(moved)).Error() ==
           ErrorCode::StaleHandle);
+}
+
+// DynamicMesh 2.2·2.3절: 실행 중에 만든 hull은 모든 구성에서 body가 되고, 함께 있는 deformable
+// 원소의 정점만 바꿔도 그대로 남는다. 원소 차례와 상관없고 공유 hull 하나를 계속 쓴다. 동적 body는
+// hull의 질량 그대로다.
+TEST(Physics_DeformableReplaceKeepsOtherElements) {
+    BodyShapeElement hull = BodyShapeElement::RuntimeConvex(DeformHull());
+    REQUIRE(hull.convex);
+    const BodyShapeElement mesh = BodyShapeElement::DeformableTriangleMesh(DeformQuad());
+    REQUIRE(mesh.triangles);
+    const BodyShapeElement orders[][2] = {{hull, mesh}, {mesh, hull}};
+    Vec3d moved[DeformQuadVertices];
+    DeformPose(DeformMeshX + DeformShift, moved);
+    for (const auto& elements : orders) {
+        DeformScene scene;
+        REQUIRE(scene.scene);
+        auto created = scene.TryAdd(elements, BodyMotion::Dynamic);
+        REQUIRE(created);
+        CHECK(scene.HitsAt(DeformFar, DeformNear, DeformMeshX));
+        CHECK(scene.HitsAt(0.0, DeformBoxZ, DeformHullX - DeformBoxHalf));
+        CHECK(scene.scene->Stats().sharedShapes == 1);
+        auto before = scene.scene->ReadKinematics(created.Value());
+        REQUIRE(before);
+        REQUIRE(scene.scene->ReplaceDeformableVertices(created.Value(), Span<const Vec3d>(moved)));
+        CHECK(scene.HitsAt(DeformFar, DeformNear, DeformMeshX + DeformShift));
+        CHECK(scene.HitsAt(0.0, DeformBoxZ, DeformHullX - DeformBoxHalf));
+        CHECK(scene.scene->Stats().sharedShapes == 1);
+        auto after = scene.scene->ReadKinematics(created.Value());
+        REQUIRE(after);
+        CHECK(after.Value().mass == before.Value().mass);
+        CHECK(after.Value().centerOfMass == before.Value().centerOfMass);
+    }
+}
+
+// 정점을 바꾸는 도중의 할당 실패는 앞 형상을 둔다.
+TEST(Physics_DeformableReplaceKeepsTheShapeOnAllocationFailure) {
+    test::NFailAllocator failing(DeformAllocator());
+    DeformScene scene(failing);
+    REQUIRE(scene.scene);
+    const BodyShapeElement elements[] = {BodyShapeElement::RuntimeConvex(DeformHull()),
+                                         BodyShapeElement::DeformableTriangleMesh(DeformQuad())};
+    REQUIRE(elements[0].convex && elements[1].triangles);
+    auto created = scene.TryAdd(elements);
+    REQUIRE(created);
+    Vec3d moved[DeformQuadVertices];
+    DeformPose(DeformMeshX + DeformShift, moved);
+    bool replaced = false;
+    uint64 failures = 0;
+    for (uint64 attempt = 1; !replaced && attempt < DeformMaxFailures; ++attempt) {
+        failing.FailOnAttempt(attempt);
+        const Result<void> result =
+            scene.scene->ReplaceDeformableVertices(created.Value(), Span<const Vec3d>(moved));
+        failing.DisableFailure();
+        replaced = result.IsOk();
+        failures += replaced ? 0 : 1;
+        CHECK(replaced || result.Error() == ErrorCode::OutOfMemory);
+        CHECK(scene.HitsAt(DeformFar, DeformNear,
+                           replaced ? DeformMeshX + DeformShift : DeformMeshX));
+    }
+
+    CHECK(replaced && failures > 0);
 }
 
 // 9.9.1절 PH9e2b1: deformable은 쿠킹 없는 삼각형 메시만 받는다 — 상자·쿠킹 형상이 있는 원소는
@@ -421,6 +506,32 @@ TEST(Physics_DeformableInvalidElements) {
           ErrorCode::InvalidArgument);
     CHECK(logs.Count() == 2u);
     CHECK(scene.scene->Stats().bodies == 0);
+}
+
+// DynamicMesh 2.2절: 실행 중 소스 표지는 쿠킹 형상이 없는 hull만 받는다. 표지가 없는 hull은
+// Release에서 거부된다.
+TEST(Physics_RuntimeSourceInvalidElements) {
+    DeformLogs logs;
+    REQUIRE(logs.started);
+    LogInstallScope installed(logs.logs);
+    DeformScene scene;
+    REQUIRE(scene.scene);
+    BodyShapeElement box =
+        BodyShapeElement::Box(Vec3d(DeformBoxHalf, DeformBoxHalf, DeformBoxHalf));
+    box.runtimeSource = true;
+    CHECK(scene.TryAdd(Span<const BodyShapeElement>(&box, 1)).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(logs.Count() == 1u);
+    BodyShapeElement cooked = BodyShapeElement::RuntimeConvex(DeformHull());
+    auto shape = SharedPtr<CookedShape>::TryMake(DeformAllocator(), DeformAllocator());
+    REQUIRE(shape);
+    cooked.cooked = Move(shape.Value());
+    CHECK(scene.TryAdd(Span<const BodyShapeElement>(&cooked, 1)).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(logs.Count() == 2u);
+    CHECK(scene.scene->Stats().bodies == 0);
+    const BodyShapeElement plain[] = {BodyShapeElement::Convex(DeformHull())};
+    CHECK(scene.TryAdd(plain).IsOk() == DeformRuntimeMeshes);
 }
 
 } // namespace physics_deformable_mesh_scene_tests_file

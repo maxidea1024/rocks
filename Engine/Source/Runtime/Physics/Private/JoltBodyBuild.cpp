@@ -284,7 +284,8 @@ SharedShapeKey CookedSharedShapeKey(const BodyShapeElement& element, float densi
 // 비균일·거울 scale을 받는다 — 0 축은 KindaSmallNumber라 납작한 형상도 만든다). convex radius는 UE
 // margin(scale한 점 bounds 크기의 최솟값 × fraction, 상한 max)을 scale 전 공간으로 나눈
 // 값이다(Jolt가 최소 |scale|을 곱한다). 쿠킹 형상이 있으면 형식이 맞을 때 복원한다(7.1.30절 PH6e3a
-// — radius는 쿠킹 값). 오류: Release 구성의 실행 중 만들기(Unsupported), 쿠킹 형상 형식 불일치
+// — radius는 쿠킹 값). 오류: Release 구성의 실행 중 만들기(Unsupported — runtimeSource 원소는
+// 만든다), 쿠킹 형상 형식 불일치
 // (Unsupported)·변환 있음(InvalidArgument)·복원 실패(CorruptData), 점 부족·비유한 점·hull 생성
 // 실패(InvalidArgument). 거부는 Warning을 남긴다.
 Result<LeafShape> MakeConvex(const BodyShapeElement& element, const Vec3d& scale,
@@ -321,8 +322,10 @@ Result<LeafShape> MakeConvex(const BodyShapeElement& element, const Vec3d& scale
     }
 
     if constexpr (!RuntimeShapeBuilding) {
-        return RejectConvex("runtime hull building is disabled in Release builds", count,
-                            ErrorCode::Unsupported);
+        if (!element.runtimeSource) {
+            return RejectConvex("runtime hull building is disabled in Release builds", count,
+                                ErrorCode::Unsupported);
+        }
     }
 
     auto input = PrepareHull(element.convex ? element.convex->points.View() : Span<const Vec3d>(),
@@ -548,6 +551,15 @@ Result<LeafShape> MakeLeafShape(const BodyShapeElement& element, const Vec3d& sc
         Log::Warning(LogPhysics,
                      "Collision element of kind {Kind} is marked deformable; only triangle mesh "
                      "elements can be deformable",
+                     static_cast<uint32>(element.kind));
+        return Result<LeafShape>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 실행 중 소스 표지는 쿠킹 형상이 없는 hull만 받는다(BodyShapeElement 계약).
+    if (element.runtimeSource && (element.kind != BodyGeometryKind::Convex || element.cooked)) {
+        Log::Warning(LogPhysics,
+                     "Collision element of kind {Kind} is marked as a runtime source; only convex "
+                     "elements without a cooked shape can be",
                      static_cast<uint32>(element.kind));
         return Result<LeafShape>::Failure(ErrorCode::InvalidArgument);
     }
@@ -781,8 +793,8 @@ Result<JPH::Ref<JPH::Shape>> CreateHeightfield(const HeightfieldData& data,
         }
     }
 
-    // 모든 heightfield가 256칸 슬롯 재질 테이블을 쥔다(12.3절 — Jolt는 모든 번호가 테이블보다 작아야 하고,
-    // 테이블이 하나면 칸 번호를 버린다).
+    // 모든 heightfield가 256칸 슬롯 재질 테이블을 쥔다(12.3절 — Jolt는 모든 번호가 테이블보다
+    // 작아야 하고, 테이블이 하나면 칸 번호를 버린다).
     FillHeightfieldMaterials(settings.mMaterials);
     JPH::ShapeSettings::ShapeResult created = settings.Create();
     if (created.HasError()) {
