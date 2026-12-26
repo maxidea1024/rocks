@@ -6,7 +6,7 @@ namespace Rocks.ToolTests;
 
 internal static class IdentityInventoryTests
 {
-    public static void Register(TestSuite suite)
+    public static void Register(TestSuite suite, string root)
     {
         suite.Add("IdentityInventory.RootManifestChangesSourceEvidence", () =>
         {
@@ -37,6 +37,16 @@ internal static class IdentityInventoryTests
             Verify.That(before == SourceSnapshot.Capture(temp.Root), "run output folders changed source evidence");
             temp.Write("Engine/Source/Runtime/Engine/Public/Engine/Saved/SaveGame.h", "2");
             Verify.That(before != SourceSnapshot.Capture(temp.Root), "a source folder named Saved escaped source evidence");
+        });
+        // 목록에서 빠진 프로젝트를 쿠킹하는 동안 빌드하면 스캔이 쿠킹 중인 파일을 열다 멈춘다. .gitignore에 있는 산출물 폴더는 모두 목록에 있어야 한다.
+        suite.Add("SourceSnapshot.ListsEveryIgnoredRunOutputFolder", () =>
+        {
+            string[] ignored = File.ReadAllLines(Path.Combine(root, ".gitignore")).Select(line => line.Trim())
+                .Where(line => line.StartsWith('/') && (line.EndsWith("/Saved/", StringComparison.Ordinal) ||
+                    line.EndsWith("/Intermediate/", StringComparison.Ordinal))).Select(line => line.Trim('/')).ToArray();
+            Verify.That(ignored.Length > 0, ".gitignore lists no run output folder");
+            string[] missing = ignored.Except(SourceSnapshot.RunOutputDirectories, StringComparer.Ordinal).ToArray();
+            Verify.That(missing.Length == 0, "run output folders missing from the source snapshot list: " + string.Join(", ", missing));
         });
         // 다른 프로그램이 스캔 중에 지운 폴더만 건너뛴다. 남아 있는 폴더의 오류와 다른 오류는 숨기지 않는다.
         suite.Add("SourceSnapshot.SkipsOnlyVanishedFolders", () =>
