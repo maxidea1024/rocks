@@ -57,16 +57,17 @@ inline constexpr Guid EditorViewportParentSpaceCommand{EditorViewportCommandDoma
 // ToggleEnvironment). 미리보기 viewport만 동작을 넣는다.
 inline constexpr Guid EditorViewportToggleFloorCommand{EditorViewportCommandDomain, 27};
 inline constexpr Guid EditorViewportToggleEnvironmentCommand{EditorViewportCommandDomain, 28};
+// 구운 조명의 명령은 40부터다(29–39는 미리보기 viewport 명령이 이어 쓴다).
 // 라이트맵 밀도 보기 모드다(Docs/Design/Ignis 14.19.7절 — UE LightmapDensityMode).
-inline constexpr Guid EditorViewportLightmapDensityModeCommand{EditorViewportCommandDomain, 29};
+inline constexpr Guid EditorViewportLightmapDensityModeCommand{EditorViewportCommandDomain, 40};
 // Stationary 광원의 겹침 보기 모드다(Docs/Design/Ignis 14.19.7절 — UE StationaryLightOverlapMode).
 inline constexpr Guid EditorViewportStationaryLightOverlapModeCommand{EditorViewportCommandDomain,
-                                                                      30};
+                                                                      41};
 // 구운 라이트맵의 texel 상태 보기 모드다(Docs/Design/Ignis 14.19.7절 — Rocks가 더한 것).
-inline constexpr Guid EditorViewportLightmapTexelsModeCommand{EditorViewportCommandDomain, 31};
+inline constexpr Guid EditorViewportLightmapTexelsModeCommand{EditorViewportCommandDomain, 42};
 // 볼륨 라이트맵 표본의 표시 토글이다(Docs/Design/Ignis 14.19.7절 — UE Show > Visualize >
 // Volumetric Lightmap).
 inline constexpr Guid EditorViewportToggleVolumeLightmapSamplesCommand{EditorViewportCommandDomain,
-                                                                       32};
+                                                                       43};
 
 } // namespace rocks::editor
