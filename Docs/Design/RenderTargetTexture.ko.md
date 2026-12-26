@@ -254,14 +254,102 @@ mip을 만드는 길은 쓴 곳을 따라 둘이다. 셰이더와 경로 고르�
 
 ## 7. 머티리얼로 그리기
 
-UE `DrawMaterialToRenderTarget`에 대응한다. 머티리얼을 대상 전체의 사각형에 그린다.
+UE `DrawMaterialToRenderTarget`(`KismetRenderingLibrary.cpp` 164–229)에 대응한다. 머티리얼 하나를 2D render target 전체의 사각형에 그린다.
 
-- 받는 영역은 Surface와 UI다. UE는 canvas가 받는 것을 모두 받는다. 후처리 영역은 장면 입력이 없으므로 `InvalidArgument`다.
-- 출력은 Emissive이고, 알파는 불투명 머티리얼이면 1이다. 조명은 없다.
-- 있는 내용을 지우지 않고 그 위에 그린다(UE와 같다). Opaque와 Masked는 덮어쓰고(Masked의 버린 픽셀은 그대로), Translucent, Additive, Modulate는 머티리얼의 블렌드로 섞는다. 새로 시작하려면 부른 쪽이 먼저 `ClearRenderTarget`을 부른다.
-- 그린 뒤 mip을 같은 그래프에서 다시 만들고 `FinishRenderTargetWrite`까지 이 함수가 한다.
-- 그리는 머티리얼이 그 대상을 텍스처로 읽으면 `InvalidArgument`다.
-- 필요한 셰이더 조합을 쿠킹이 미리 만들어야 한다. 머티리얼 사용 유도에 새 사용 `RenderTargetQuad`를 더하는 일이 들어 있다. 세부는 RT6을 시작할 때 이 장에 적고 따로 리뷰한다. 렌더 세션이 크게 고치는 파일에는 호출만 더한다.
+### 7.1 부르는 쪽
+
+창구는 `RenderTargetScene::DrawMaterial(target, material, done) → 번호`다. `material`은 `SceneMaterialRef`(머티리얼 에셋이나 런타임 머티리얼)이고, `done`은 결과를 한 번 받는 함수다(비워도 된다). `CancelDraw(번호)`는 아직 그리지 않은 요청을 버린다. 취소한 요청의 `done`은 부르지 않는다.
+
+- **바로 그리지 않는다.** UE는 부른 자리에서 머티리얼의 컴파일을 기다린다. Rocks는 요청을 줄에 넣고 다음 packet에 싣는다. 머티리얼의 에셋, 텍스처, 셰이더를 읽는 중이면 준비될 때까지 요청이 줄에 남는다. 같은 프레임에 그 대상을 읽는 view는 그린 결과를 본다.
+- **값은 부른 때의 것이다.** 한 틱에 "값을 바꾸고 그린다"를 되풀이하면 그림마다 값이 달라야 한다(UE와 같다). packet에는 머티리얼마다 마지막 값 하나만 실리므로, 런타임 머티리얼은 부른 때의 값을 사본에 담아 그 사본으로 그린다. 사본은 같은 부모의 것을 다시 쓴다(7.4절). 에셋 머티리얼은 사본이 없다.
+- **순서.** 요청은 부른 순서대로 그린다. 앞 요청이 아직 준비되지 않았으면 뒤 요청도 기다린다. 앞의 결과를 뒤에서 읽을 수 있고, 무엇을 읽는지는 셰이더가 준비된 뒤에야 알기 때문이다.
+- 그릴 것이 줄에 남아 있을 때의 다른 쓰기: `Clear`는 같은 줄에 넣어 순서를 지킨다. `Upload`는 lane 작업이라 packet보다 앞서므로, 줄에 그리기가 있으면 `Busy`다(`done`을 받은 뒤에 부른다). `Read`는 그리기를 기다리지 않는다. 그린 내용을 읽으려면 `done`에서 부른다.
+- **끝.** 다 그리면 `FinishRenderTargetWrite(UpToDate)`를 창구가 부른다. mip은 같은 그래프에서 이미 만들었다. 내용 번호는 그린 것이 확인된 뒤에 오른다. 기다리는 동안 프레임마다 오르면 그림자 캐시가 계속 버려지기 때문이다. 그래서 이 텍스처를 읽는 머티리얼의 그림자는 몇 프레임 늦게 바뀐다.
+- 줄은 World마다 256개까지다. 넘으면 `CapacityExceeded`다.
+
+바로 돌려주는 오류:
+
+| 오류 | 까닭 |
+| --- | --- |
+| `Unsupported` | 장면 연결이 없다(전용 서버), 대상이 정수 형식이다 |
+| `NotFound` | 모르는 대상이나 머티리얼 |
+| `InvalidArgument` | 빈 번호 |
+| `TypeMismatch` | 대상이 2D가 아니다. UE도 2D만 받는다 |
+| `CapacityExceeded` | 줄이 찼다 |
+
+`done`이 받는 오류:
+
+| 오류 | 까닭 |
+| --- | --- |
+| `InvalidArgument` | 머티리얼의 영역이 Surface나 UserInterface가 아니다. 머티리얼이 그 대상을 텍스처로 읽는다 |
+| `UnsupportedCapability` | 쿠킹한 머티리얼에 이 용도의 셰이더가 없다(7.3절) |
+| `StaleHandle` | 기다리는 동안 대상의 모양이 바뀌었다. 옛 크기로 그리려던 요청이므로 새 대상에 그리지 않는다 |
+| `Cancelled` | 연결을 뗐거나 대상을 놓았다 |
+| 그 밖 | 머티리얼이나 텍스처를 읽지 못함, 셰이더 컴파일 실패(`DependencyFailed`), 장치 손실(`Destroyed`) |
+
+실패는 `done`이 없어도 같은 대상과 머티리얼의 같은 까닭마다 Error를 한 번 남긴다.
+
+사용 예:
+
+```cpp
+RenderTargetScene& targets = world.GetSubsystem<RenderSceneSubsystem>()->RenderTargets();
+(void)materials->SetScalar(ripple, "Strength", 1.0f);
+(void)targets.DrawMaterial(heightTarget, ripple);
+```
+
+### 7.2 그리는 것
+
+- 받는 영역은 Surface와 UserInterface다. UE의 canvas는 영역을 가리지 않지만, 후처리와 decal 영역은 읽을 장면이 없어 뜻이 없다.
+- 사각형은 정점 넷이다. 로컬 위치는 대상의 픽셀 좌표 (px, py, 0)이고 월드 변환은 단위 행렬이라 월드 위치도 같다. UV는 왼쪽 위가 (0, 0), 오른쪽 아래가 (1, 1)이며 모든 UV 채널이 같다. 정점 색은 흰색, 접선 공간은 X (1, 0, 0), Y (0, 1, 0), Z (0, 0, 1)이다(UE `FCanvasTileRendererItem`, 타일 메시).
+- view는 원점에서 대상 크기만큼을 보는 직교 view다. 시간은 장면의 시간이다. 화면 위치 노드는 대상의 0..1이다. view를 따라가는 값(노출, 이전 프레임, 장면 색과 깊이)은 카드 view의 빈 값이다.
+- World Position Offset과 CustomizedUV, 정점 보간은 적용한다(UE도 base pass 셰이더로 그린다).
+- 조명은 없다. 출력은 Emissive다. 색은 대상의 형식으로 자르거나 부호화한다(half float은 65504까지, sRGB 형식은 장치가 부호화).
+- UserInterface 영역은 UI와 같은 공급을 받는다. 요소의 크기는 대상의 크기다.
+- 있는 내용을 지우지 않고 그 위에 그린다. 새로 시작하려면 먼저 `Clear`를 부른다.
+
+블렌드마다 대상에 남는 값이다. `C`는 Emissive, `a`는 Opacity다.
+
+| 블렌드 | 색 | 알파 |
+| --- | --- | --- |
+| Opaque | C | 1 |
+| Masked | 버리지 않은 픽셀만 C | 1 |
+| Translucent, Thin Translucent, Colored Transmittance | C·a + D·(1 − a) | a + Da·(1 − a) |
+| Additive | C·a + D | 그대로 |
+| Modulate | C·D | 그대로 |
+| Alpha Composite | C + D·(1 − a) | a + Da·(1 − a) |
+| Alpha Holdout | D·(1 − a) | Da·(1 − a) |
+
+UE는 알파를 뒤집어 담는다(불투명이 0). 장면 색의 관례가 canvas로 새어 나온 것이고, 그래서 UE에서는 결과를 UI나 PNG로 쓰려면 알파를 다시 뒤집는다. Rocks의 render target은 알파가 덮은 정도다. UE 프로젝트를 옮길 때 다른 점이므로 여기 적는다.
+
+### 7.3 셰이더와 쿠킹
+
+- **정점 입력 `RenderTargetQuad`.** StaticMesh 정점 입력의 변형이다(입자 메시, 스플라인 메시와 같은 방법). 정점 버퍼 대신 `SV_VertexID`로 사각형을 만들고, 물체 행은 GPU Scene 대신 셰이더가 만드는 단위 행이다. 바운드는 대상의 크기이고 custom primitive data는 0이다.
+- **pass 타입 `RenderTargetQuadVertex`와 `RenderTargetQuadPixel`.** 셰이더 파일은 `BasePass/RenderTargetQuadPass.rsf`이고 지형 grass map과 같이 `MeshPassCommon.rsh`를 쓴다. 이 정점 입력은 이 두 타입하고만, 두 타입은 이 정점 입력하고만 짝이 된다. 머티리얼 조건은 영역이 Surface나 UserInterface인 것이다.
+- **용도.** 머티리얼의 Usage에 `RenderTargetQuad`를 켠다. 켠 머티리얼만 이 조합을 쿠킹한다. UE는 모든 머티리얼이 타일 메시의 셰이더를 갖지만, 그러면 쓰지 않는 조합이 모든 머티리얼에 하나씩 는다. 실행 중에 부르는 코드만 아는 용도라 레벨에서 유도할 수도 없다. 켜지 않은 머티리얼로 그리면 설정의 이름을 적은 Error가 난다.
+- 용도가 이것뿐인 머티리얼은 메시 셰이더를 쿠킹하지 않는다(지형만 쓰는 머티리얼과 같다). UserInterface 영역은 UI pass와 이 pass를 갖는다.
+- 엔진 기본 머티리얼도 이 용도를 켠다. 컴파일하지 못한 머티리얼을 대신하지는 않는다. 잘못된 그림을 대상에 남기는 것보다 오류로 끝내는 편이 낫다.
+
+### 7.4 프레임에 싣기
+
+지형 grass map(Renderer 55.7절)과 같은 틀이다.
+
+- **줄.** `RenderTargetDrawQueue`가 요청을 순서대로 갖는다. 요청은 그리기나 `Clear`다. packet마다 아직 보내지 않은 요청을 순서대로 싣는다(`RendererFramePacket::targetDraws`). 결과가 `NotReady`인 요청은 제자리에서 보내지 않은 것으로 돌아간다. packet에는 번호, 대상의 handle과 크기, 형식, mip 설정, `RenderMaterialId`가 든다. packet이 거부되면 다음 packet이 다시 싣는다.
+- **번호 막음.** 결과는 몇 프레임 뒤에 온다. 그래서 요청 k가 렌더 lane에서 `NotReady`가 되면, 그 뒤에 온 packet의 더 뒤 번호가 먼저 그려질 수 있다. 렌더러가 장면마다 막힌 번호 k를 기억하고, k가 다시 올 때까지 k보다 큰 번호를 모두 `NotReady`로 돌려준다. packet은 살아 있는 가장 작은 번호도 싣는다. k가 그보다 작으면(취소했으면) 막음을 푼다.
+- **그래프.** 장면의 그래프에서 view보다 먼저, 요청마다 raster pass 하나다. 대상은 `ImportTexture`로 넣고 load는 Load다. 같은 handle의 import는 하나로 묶이므로(5.3절) 뒤 요청과 view가 결과를 읽는다. 머티리얼이 읽는 텍스처에 대상의 handle이 있으면 pass를 넣지 않고 `InvalidArgument`다. `Clear`는 mip과 층을 모두 지운다.
+- **mip.** `autoGenerateMips`인 대상은 그 대상에 이어지는 마지막 요청 뒤에 `AddGenerateMipsPass`를 한 번 넣는다.
+- **결과.** 요청마다 통지 하나다. 표시는 `EncodeRenderTargetDrawTag`로 만든다. grass map과 읽기의 표시와 섞이지 않는다.
+- **값 사본.** 런타임 머티리얼의 사본은 줄이 부모마다 모아 둔다. 요청이 끝나면 사본이 비고, 다음 요청이 `CopyValues`로 다시 채운다. 120 프레임 동안 쓰지 않은 사본은 놓는다. 사본도 `RuntimeMaterialStore`의 머티리얼이라 render target을 읽는 칸은 사용자로 잡힌다.
+- 요청이 끝날 때까지 줄이 대상과 머티리얼의 사용자다.
+- 모양을 바꾼 틱에 그 대상을 읽는 요청은 앞 텍스처를 읽는다. 머티리얼의 handle은 `PublishNext`가 바꾼 뒤에 새것이 된다.
+- 렌더 세션이 크게 고치는 파일(`RendererGpu`, `Renderer`, `RendererShaderParameters.h` 등)에는 호출과 멤버만 더한다. 구현은 `RendererTargetDraws.cpp`에 둔다.
+
+### 7.5 단계와 시험
+
+| 단계 | 내용 | 시험 |
+| --- | --- | --- |
+| RT6a | 정점 입력, pass 타입, 용도와 쿠킹 | 셰이더 컴파일(블렌드와 영역마다, 백엔드 넷), 용도가 정하는 조합, 받지 않는 영역 |
+| RT6b | 줄, packet, 그래프 pass, 결과 | 순서, 번호 막음과 취소, 거부된 packet, 자기를 읽는 머티리얼, 모양을 바꿈, 연결을 뗌, mip을 한 번 만듦, 값 사본을 다시 씀 |
+| RT6c | 화면 자체 시험 | 상수, UV, 텍스처, UI 머티리얼의 픽셀 값, 블렌드마다 있는 내용 위의 값, 앞 그림을 읽는 두 번째 그림, 같은 프레임의 view가 읽는 값, WPO로 옮긴 사각형 |
 
 ## 8. 에디터
 
@@ -342,7 +430,7 @@ RGB10A2는 채널을 `round(v * 65535 / 1023)`(알파는 `v * 21845`)으로 넓�
 | RT5a | 실행 중 저장소, 런타임 머티리얼 연결 | 사용자 수, 다른 저장소의 번호, World 없는 저장소, 크기와 형식을 바꾸기 앞뒤의 머티리얼, 전용 서버의 `Unsupported` |
 | RT5b1 | 정적 텍스처와 파일(8.1–8.3절) | 형식마다 texel 값과 원본 설정, PNG와 EXR을 다시 읽은 값, 차원마다 이미지 순서, 요청이 한 틱에 모두 나감, 읽는 중에 닫음, 같은 이름, 정수 형식 |
 | RT5b2 | UI 브러시 | 크기 바꾸기 앞뒤의 UI 브러시 |
-| RT6 | 머티리얼로 그리기 | 상수·UV·텍스처 머티리얼의 픽셀 값, 있는 내용 위에 블렌드마다, 자기를 읽는 머티리얼, 받지 않는 영역 |
+| RT6 | 머티리얼로 그리기. RT6a–RT6c로 나눈다 | 7.5절 |
 | TN15r1–r3 | 9장: 에디터 가져오기·내보내기, 실행 중 그리기, 패치 소스 | 내보내고 가져오면 높이가 같음(R·G에 나눈 형식과 R32Float, RGBA32Float), R만 쓴 RGBA16f의 경고, 최소 좌표가 0이 아닌 지형, 회전한 영역 |
 
 순서는 RT1 → RT2 → RT3 → TN15r1 → RT4 → RT5a → TN15r2 → TN15r3 → RT5b1 → RT5b2 → RT6이다. Plume(PU10)은 RT1–RT5a를(UE처럼 포트의 기본 대상이 실행 중에 만든 render target이다), scene capture(CM9)는 RT1–RT2를 기다린다.
@@ -371,3 +459,4 @@ RGB10A2는 채널을 `round(v * 65535 / 1023)`(알파는 `v * 21845`)으로 넓�
 - 개정 14(2026-12-27): RT5a 리뷰 반영. 수명 결함은 없었다. World의 창구가 같은 캐시를 쓰는 다른 World의 번호를 받던 것을 막았다. 떼었다가 곧바로 다시 붙이면 옛 내용이 남을 수 있던 것을 clear 색으로 되돌린다. 쓰기 전에 모양을 바꾸면 GPU 텍스처를 만들지 않고 장치가 할 수 있는지만 본다. 캐시가 닫힌 뒤의 번호는 `NotFound`가 아니라 `ShuttingDown`이다. 할당에 실패해 만들지 못한 것은 에셋처럼 모양이 바뀔 때까지 다시 하지 않는다(그대로 둠).
 - 개정 15(2026-12-27): RT5b를 둘로 나눴다. UI 브러시는 UI의 코드와 닿아서 뒤로 둔다. 정적 텍스처와 파일 내보내기의 세부를 8.1–8.3절에 정했다. 이미지는 한 틱에 모두 요청한다. 파일 내보내기는 2D만이다.
 - 개정 16(2026-12-27): RT5b1 리뷰 반영. 수명 결함은 없었다. 종류를 섞어 고르면 항목이 없던 것을 추상 종류의 메뉴로 고쳤다. 텍스처로 빌드할 수 없는 크기와 정수 형식, 엔진 폴더를 읽기 전에 막는다. 정적 텍스처의 mip을 UE처럼 끄고, 이 문서가 UE의 mip을 잘못 적은 것을 바로잡았다. 내보내기는 한 번에 하나다. 드라이브의 루트에 저장하면 폴더를 잘못 기억하던 것을 고쳤다.
+- 개정 17(2026-12-27): 7장(머티리얼로 그리기)의 세부를 적었다. 요청을 줄에 넣어 순서대로 그리고, 런타임 머티리얼은 부른 때의 값으로 그린다. 용도는 머티리얼의 Usage로 켠다. 알파는 UE와 달리 덮은 정도다. 단계를 RT6a–RT6c로 나눴다.
