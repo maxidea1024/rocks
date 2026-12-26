@@ -149,7 +149,7 @@ struct MaterialDraw {
     uint32 lightmapSamplerSlot = NoMaterialBindingSlot;
 };
 
-graphics::PipelineBindingNames MeshPassBindingNames() noexcept;
+ROCKS_RENDERER_API graphics::PipelineBindingNames MeshPassBindingNames() noexcept;
 
 // Polyte 정점 입력으로 그리는 메시 pass의 이름 표다.
 graphics::PipelineBindingNames PolyteMeshPassBindingNames() noexcept;
@@ -159,7 +159,8 @@ bool IsMaterialResource(const shader::ShaderBindingResource& resource) noexcept;
 
 // 지형 heightmap 텍스처·샘플러(TerrainHeightmap·TerrainHeightmapSampler — 그리기마다 다르다)인가다
 // (45.2.10절 TNR1b3b1). 엔진 메시 pass(OpenPass)의 바깥 자원 판정이다.
-bool IsTerrainHeightmapResource(const shader::ShaderBindingResource& resource) noexcept;
+ROCKS_RENDERER_API bool
+IsTerrainHeightmapResource(const shader::ShaderBindingResource& resource) noexcept;
 
 // 라이트맵 계수 atlas·샘플러(StaticLightingCoefficients·StaticLightingCoefficientsSampler)인가다
 // (30.6.4절 RS7e1).
@@ -167,7 +168,8 @@ bool IsStaticLightingResource(const shader::ShaderBindingResource& resource) noe
 
 // 머티리얼 메시 pass에서 장면 자원 지도 밖으로 따로 묶는 자원인가다(45.2.10절 TNR1b3b1):
 // 머티리얼 자원, 지형 heightmap, 라이트맵 atlas.
-bool IsMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept;
+ROCKS_RENDERER_API bool
+IsMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept;
 
 // 같은 판정에 Polyte 자원(표면, 머티리얼 래스터, cluster 목록)을 더한 것이다(자기
 // 지도로 따로 묶는다).
@@ -177,8 +179,8 @@ uint32 SlotOrNone(Result<uint32> slot) noexcept;
 
 // pass 셰이더(단계 0 정점, 1 픽셀)의 지형 heightmap 텍스처·샘플러 자리다(45.2.10절 TNR1b3b1).
 // 셰이더가 그 이름을 선언하지 않은 단계는 NoTerrainBindingSlot이다.
-TerrainBindingSlots FindTerrainBindingSlots(const shader::ShaderBindingLayout& vertex,
-                                            const shader::ShaderBindingLayout& pixel) noexcept;
+ROCKS_RENDERER_API TerrainBindingSlots FindTerrainBindingSlots(
+    const shader::ShaderBindingLayout& vertex, const shader::ShaderBindingLayout& pixel) noexcept;
 
 // 라이트맵 계수 atlas의 샘플러다(trilinear·clamp — UE LightMapSampler).
 graphics::SamplerDesc LightmapSamplerDesc() noexcept;

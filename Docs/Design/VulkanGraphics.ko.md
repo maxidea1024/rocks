@@ -1,6 +1,6 @@
 # Vulkan 그래픽 backend(VulkanGraphics) 설계
 
-기준일: 2026-12-08, 개정 11(초안). Vulkan backend `VulkanGraphics`가 Graphics 장치 계약(`Graphics/Device.h`)을 Vulkan 1.1 위에서 어떻게 지키는지 정한다. [셰이더 시스템](ShaderSystem/README.ko.md) P9 "Vulkan 선행"의 산출물이다. 그 문서가 P9 산출물로 "EngineRuntime에 절을 더한다"고 적었지만, 내용이 커서 이 문서로 따로 두고 [엔진 런타임](EngineRuntime/10-Graphics.ko.md) 10절에는 요약과 링크만 둔다.
+기준일: 2026-12-26, 개정 13(초안). Vulkan backend `VulkanGraphics`가 Graphics 장치 계약(`Graphics/Device.h`)을 Vulkan 1.1 위에서 어떻게 지키는지 정한다. [셰이더 시스템](ShaderSystem/README.ko.md) P9 "Vulkan 선행"의 산출물이다. 그 문서가 P9 산출물로 "EngineRuntime에 절을 더한다"고 적었지만, 내용이 커서 이 문서로 따로 두고 [엔진 런타임](EngineRuntime/10-Graphics.ko.md) 10절에는 요약과 링크만 둔다.
 
 UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275b`, 로컬 클론) 원본이다. 경로는 `Engine/Source/Runtime/VulkanRHI/` 기준이며 `Private/`는 `P/`, `Public/`은 `Pub/`로 줄인다. Vulkan 사양 근거는 Vulkan 1.4 사양(Vulkan-Docs)의 절 이름으로 적는다.
 
@@ -183,7 +183,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 
 ## 10. 업로드·readback(GX8)
 
-- 업로드 ring: `HOST_VISIBLE | HOST_COHERENT` 버퍼 하나(기본 4 MiB)를 계속 map해 두고 `UploadRingAllocator`로 나눈다. 꽉 차면 D3D12와 같은 순서(소유 스레드: 쌓인 업로드 제출 → 가장 오래된 묶음 대기, 다른 스레드: 전용 staging)다.
+- 업로드 ring: `HOST_VISIBLE | HOST_COHERENT` 버퍼 하나(기본 4 MiB)를 계속 map해 두고 `UploadRingAllocator`로 나눈다. 꽉 차면 D3D12와 같은 순서(소유 스레드: 쌓인 업로드 제출 → 가장 오래된 묶음 대기, 다른 스레드: 전용 staging)다. 제출할 기록이 없는데 ring이 비지 않으면(장치를 잃어 기록을 열지 못한 뒤) 전용 staging을 쓴다.
 - 업로드 기록은 별도 명령 버퍼다. 소유 스레드의 다음 제출(`EndFrame`·`WaitIdle`·`SubmitUploads`·`ReadPixels`·`RequestReadback`)이 그것을 먼저 제출한다. 그래서 갱신 뒤 기록한 그리기, 기록 중 갱신이면 그 프레임 전체가 새 내용을 본다.
 - 텍스처 복사는 빽빽한 행(`bufferRowLength = 0`)이다. Vulkan은 원본 offset이 texel 크기(4) 배수이기만 하면 되므로 D3D12의 256 byte 행 정렬 재배치가 없다. staging에서 올릴 때 offset이 4의 배수가 아니면 ring으로 옮겨 올린다.
 - staging pool: `StagingPool`에 `HOST_VISIBLE | HOST_COHERENT` 버퍼(`TRANSFER_SRC`)를 대 준다. IO가 바로 쓸 수 있는 고정 주소다.
@@ -313,4 +313,5 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 - 개정 9(2026-11-25): RenderBase GX6 반영 — 상수 버퍼 binding(`UNIFORM_BUFFER_DYNAMIC` 우선, 같은 버퍼면 동적 offset만 다시 묶기), 진단 버퍼 파이프라인은 SL2까지 `Unsupported`(6·18절).
 - 개정 11(2026-12-08): `SetTexture` 암묵 전이가 깊이·스텐실 이미지의 DepthRead+SRV 상태를 읽기 상태로 본다(그래프 읽기 합치기와 어긋나지 않게, 8절). 엔진 자체 추적 오류(before 불일치·acquire·split)는 원인을 장치마다 처음 16개까지 Warning으로 남긴다(8절). 로더 GENERAL 메시지는 ID 표 밖에서 늘 남긴다(12절). RS7c2에서 발견.
 - 개정 12(2026-12-26): 닫은 render pass를 닫은 자리가 아니라 다음 그리기에서만 다시 연다(8절). 회수 목록은 넣은 순서대로 파괴해 framebuffer·view가 원본 이미지와 메모리보다 먼저 사라진다(4절).
+- 개정 13(2026-12-26): 장치를 잃은 뒤 가득 찬 업로드 ring에서 `StageUpload`가 끝나지 않던 것을 고침(D3D11·D3D12·Vulkan 모두).
 - 개정 10(2026-11-26): 장치 생성이 쿠킹 보장 샘플링 표(PixelFormat 7.1절)와 형식 능력을 대조한다(3절). 데스크톱은 BC·16비트 unorm·32F 필터, Android는 ASTC LDR·ETC2를 엔진 요구로 두고 없으면 `Unsupported`다.
