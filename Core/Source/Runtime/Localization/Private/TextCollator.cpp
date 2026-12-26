@@ -16,14 +16,16 @@ namespace {
 namespace collation = detail::collation;
 
 constexpr usize CollatorInlineBytes = 256;
-constexpr uint32 CollatorCaseShift = 14;
-constexpr uint16 CollatorCaseMask = 0xC000;
+// Core 정규화의 입력 상한과 같다(Core/Text/Unicode.h). ASCII는 정규화를 거치지 않으므로 여기서
+// 본다.
+constexpr usize CollatorMaxBytes = usize{64} << 20;
+constexpr uint16 CollatorCaseMask = 3u << collation::ElementCaseShift;
 // 대소문자 값(소문자 0, 섞임 1, 대문자 2)의 최댓값이다.
 constexpr uint32 CollatorMaxCase = 2;
 // 키에서 수준을 나누는 값이다. 무게는 0이 아니므로 짧은 쪽이 앞이다.
 constexpr uint16 CollatorLevelEnd = 0;
 
-using NfdText = StringBuilder<CollatorInlineBytes>;
+using CollatorNfdText = StringBuilder<CollatorInlineBytes>;
 
 bool CollatorIsAscii(StringView text) noexcept {
     for (const char byte : text) {
@@ -36,20 +38,20 @@ bool CollatorIsAscii(StringView text) noexcept {
 }
 
 // 요소에서 한 수준의 무게를 뽑는다. 0이면 그 수준에서 없는 요소다.
-struct SecondaryWeight {
+struct CollatorSecondaryWeight {
     uint32 operator()(uint64 element) const noexcept {
         return collation::SecondaryOf(element);
     }
 };
 
-struct PrimaryWeight {
+struct CollatorPrimaryWeight {
     uint32 operator()(uint64 element) const noexcept {
         return collation::PrimaryOf(element);
     }
 };
 
 // 대소문자만의 수준이다(caseLevel). 둘째 무게가 있는 요소만 자리를 가진다.
-struct CaseWeight {
+struct CollatorCaseWeight {
     bool upperFirst;
 
     uint32 operator()(uint64 element) const noexcept {
@@ -57,13 +59,13 @@ struct CaseWeight {
             return 0;
         }
 
-        const uint32 letterCase = collation::TertiaryOf(element) >> CollatorCaseShift;
+        const uint32 letterCase = collation::TertiaryOf(element) >> collation::ElementCaseShift;
         // 무게 0은 없는 자리라 1부터 센다.
         return 1 + (upperFirst ? CollatorMaxCase - letterCase : letterCase);
     }
 };
 
-struct TertiaryWeight {
+struct CollatorTertiaryWeight {
     // 대문자를 앞세우면 대소문자 bit를 뒤집어 셋째 무게의 앞에 둔다.
     bool upperFirst;
 
@@ -113,7 +115,11 @@ int CollatorCompareLevel(Span<const uint64> left, Span<const uint64> right, cons
 }
 
 // text의 NFD를 storage에 만든다(ASCII는 그대로가 NFD다). 돌려준 뷰는 text나 storage를 가리킨다.
-Result<StringView> CollatorNfd(StringView text, NfdText& storage) noexcept {
+Result<StringView> CollatorNfd(StringView text, CollatorNfdText& storage) noexcept {
+    if (text.ByteCount() > CollatorMaxBytes) {
+        return Result<StringView>::Failure(ErrorCode::Overflow);
+    }
+
     if (CollatorIsAscii(text)) {
         return Result<StringView>::Success(text);
     }
@@ -140,7 +146,7 @@ struct CollatorText {
         return collation::TryAppendElements(language, nfd, elements);
     }
 
-    NfdText storage;
+    CollatorNfdText storage;
     StringView nfd;
     collation::ElementList elements;
 };
@@ -177,19 +183,20 @@ Result<void> CollatorAppendKey(const CollatorText& text, const collation::Compar
     const auto endLevel = [&out]() noexcept {
         return CollatorAppendWeight(CollatorLevelEnd, sizeof(CollatorLevelEnd), out);
     };
-    auto appended = CollatorAppendLevel(elements, PrimaryWeight{}, false, sizeof(uint32), out);
+    auto appended =
+        CollatorAppendLevel(elements, CollatorPrimaryWeight{}, false, sizeof(uint32), out);
     if (appended && level >= TextCompareLevel::Secondary) {
         appended = endLevel();
         if (appended) {
-            appended = CollatorAppendLevel(elements, SecondaryWeight{}, rules.backwardsSecondary,
-                                           sizeof(uint16), out);
+            appended = CollatorAppendLevel(elements, CollatorSecondaryWeight{},
+                                           rules.backwardsSecondary, sizeof(uint16), out);
         }
     }
 
     if (appended && level >= TextCompareLevel::Tertiary) {
         appended = endLevel();
         if (appended && rules.caseLevel) {
-            appended = CollatorAppendLevel(elements, CaseWeight{rules.upperFirst}, false,
+            appended = CollatorAppendLevel(elements, CollatorCaseWeight{rules.upperFirst}, false,
                                            sizeof(uint16), out);
             if (appended) {
                 appended = endLevel();
@@ -197,9 +204,9 @@ Result<void> CollatorAppendKey(const CollatorText& text, const collation::Compar
         }
 
         if (appended) {
-            appended =
-                CollatorAppendLevel(elements, TertiaryWeight{rules.upperFirst && !rules.caseLevel},
-                                    false, sizeof(uint16), out);
+            appended = CollatorAppendLevel(
+                elements, CollatorTertiaryWeight{rules.upperFirst && !rules.caseLevel}, false,
+                sizeof(uint16), out);
         }
     }
 
@@ -246,28 +253,29 @@ int TextCollator::Compare(StringView left, StringView right,
     CollatorText leftText(allocator);
     CollatorText rightText(allocator);
     if (!leftText.TryRead(language_, left) || !rightText.TryRead(language_, right)) {
-        platform::Fatal("TextCollator::Compare needs valid UTF-8 text and enough memory");
+        platform::Fatal(
+            "TextCollator::Compare needs valid UTF-8 text of at most 64 MiB and enough memory");
     }
 
     const collation::CompareRules rules = collation::RulesOf(language_);
     const Span<const uint64> leftElements = leftText.elements.View();
     const Span<const uint64> rightElements = rightText.elements.View();
-    int order = CollatorCompareLevel(leftElements, rightElements, PrimaryWeight{}, false);
+    int order = CollatorCompareLevel(leftElements, rightElements, CollatorPrimaryWeight{}, false);
     if (order == 0 && level >= TextCompareLevel::Secondary) {
-        order = CollatorCompareLevel(leftElements, rightElements, SecondaryWeight{},
+        order = CollatorCompareLevel(leftElements, rightElements, CollatorSecondaryWeight{},
                                      rules.backwardsSecondary);
     }
 
     if (order == 0 && level >= TextCompareLevel::Tertiary) {
         if (rules.caseLevel) {
-            order = CollatorCompareLevel(leftElements, rightElements, CaseWeight{rules.upperFirst},
-                                         false);
+            order = CollatorCompareLevel(leftElements, rightElements,
+                                         CollatorCaseWeight{rules.upperFirst}, false);
         }
 
         if (order == 0) {
-            order =
-                CollatorCompareLevel(leftElements, rightElements,
-                                     TertiaryWeight{rules.upperFirst && !rules.caseLevel}, false);
+            order = CollatorCompareLevel(
+                leftElements, rightElements,
+                CollatorTertiaryWeight{rules.upperFirst && !rules.caseLevel}, false);
         }
     }
 

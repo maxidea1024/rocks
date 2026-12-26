@@ -153,7 +153,7 @@ public static partial class CollationTables
         var languages = tailorings.Select(pair => AddLanguage(tables, root, pair.Key, pair.Value)).ToList();
         var positions = languages.Select((language, position) => (language.Id, position)).ToDictionary(pair => pair.Id, pair => pair.position);
         // 색인 줄은 포인터와 번호다(정렬 때문에 16 byte). 언어 이름 문자열은 다른 CLDR 표와 대부분 겹친다.
-        const int LanguageBytes = 36;
+        const int LanguageBytes = 32;
         const int IndexBytes = 16;
         int bytes = tables.Bytes + implicitRanges.Count * 12 + languages.Count * LanguageBytes + index.Count * IndexBytes;
 
@@ -266,6 +266,8 @@ public static partial class CollationTables
         Line("    bool backwardsSecondary;");
         Line("    bool shifted;");
         Line("};");
+        Line();
+        Line($"static_assert(sizeof(Language) == {Number(LanguageBytes)}, \"The table size of the generator must be right\");");
         Line();
         Line("struct LanguageIndex {");
         Line("    const char* key;");
@@ -432,6 +434,15 @@ public static partial class CollationTables
         if (rows.Count < MinOffsetTableCount)
         {
             return (0, 0);
+        }
+
+        // 실행 코드는 음절을 자모로 나눠 자모마다 요소 하나를 읽는다.
+        foreach (int jamo in rows.SelectMany(row => root.Unicode.Decompose([row.Syllable])).Distinct())
+        {
+            if (RootMappings(jamo) is not [{ IsPlain: true, Elements: [var element] }] || (tables.Pack(element) & UniqueFlag) != 0)
+            {
+                throw new FormatException($"{LibraryName}: the Hangul letter U+{jamo:X4} does not have a single packed element");
+            }
         }
 
         int start = tables.Offsets.Count;
@@ -614,12 +625,15 @@ public static partial class CollationTables
     {
         var text = new StringBuilder();
         void Line(string value = "") => text.Append(value).Append('\n');
-        static string Literal(int[] points) => string.Concat(points.Select(point => point is '"' or '\\'
-            ? "\\" + (char)point
-            : point is >= ' ' and <= '~'
-                ? ((char)point).ToString()
-                : point < ' ' ? throw new FormatException($"{LibraryName}: an example has a control character")
-                : point <= char.MaxValue ? $"\\u{point:X4}" : $"\\U{point:X8}"));
+        static string Letter(int point) => point switch
+        {
+            '"' or '\\' => "\\" + (char)point,
+            >= ' ' and <= '~' => ((char)point).ToString(),
+            < ' ' => throw new FormatException($"{LibraryName}: an example has a control character"),
+            <= char.MaxValue => $"\\u{point:X4}",
+            _ => $"\\U{point:X8}"
+        };
+        static string Literal(int[] points) => string.Concat(points.Select(Letter));
         var keys = index.GroupBy(pair => pair.Value).ToDictionary(group => group.Key, group => group.First().Key, StringComparer.Ordinal);
         Line("// Generated file (tests only). Do not edit by hand: Rocks.ToolTests cldr-collation --root . --write");
         Line($"// CLDR {sources.Manifest.Version}, generator version {Number(GeneratorVersion)}. Languages with more than {Number(MaxExamplesPerLanguage)} relations are sampled evenly.");

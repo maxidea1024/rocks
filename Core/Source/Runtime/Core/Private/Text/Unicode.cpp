@@ -105,6 +105,9 @@ public:
             return Result<void>::Success();
         }
         if (size_ == InlineCount) {
+            if (auto reserved = long_.TryReserve(InlineCount * 2); !reserved) {
+                return reserved;
+            }
             if (auto copied = long_.TryResize(InlineCount); !copied) {
                 return copied;
             }

@@ -28,7 +28,13 @@ public:
         }
 
         if (size_ == InlineCapacity) {
-            if (auto moved = heap_.TryAppend(Span<const T>(inline_, InlineCapacity)); !moved) {
+            // 옮기면서 바로 자라지 않게 다음 자리까지 잡는다.
+            auto moved = heap_.TryReserve(InlineCapacity * 2);
+            if (moved) {
+                moved = heap_.TryAppend(Span<const T>(inline_, InlineCapacity));
+            }
+
+            if (!moved) {
                 return moved;
             }
         }
@@ -46,27 +52,15 @@ public:
         return Result<void>::Success();
     }
 
-    // index의 값을 지우고 뒤를 당긴다.
-    void RemoveAt(usize index) noexcept {
-        T* values = Data();
-        for (usize at = index + 1; at < size_; ++at) {
-            values[at - 1] = values[at];
+    // from의 값을 to로 옮기고 그 사이를 한 칸씩 뒤로 민다(to <= from).
+    void MoveForward(usize from, usize to) noexcept {
+        T* values = size_ > InlineCapacity ? heap_.Data() : inline_;
+        const T moved = values[from];
+        for (usize at = from; at > to; --at) {
+            values[at] = values[at - 1];
         }
 
-        if (size_ > InlineCapacity) {
-            // 줄이는 것은 실패하지 않는다.
-            const auto shrunk = heap_.TryResize(size_ - 1);
-            static_cast<void>(shrunk);
-            if (size_ == InlineCapacity + 1) {
-                for (usize at = 0; at < InlineCapacity; ++at) {
-                    inline_[at] = heap_[at];
-                }
-
-                heap_.Clear();
-            }
-        }
-
-        --size_;
+        values[to] = moved;
     }
 
     void Clear() noexcept {
@@ -83,18 +77,20 @@ public:
     }
 
 private:
-    T* Data() noexcept {
-        return size_ > InlineCapacity ? heap_.Data() : inline_;
-    }
-
     T inline_[InlineCapacity];
     Array<T> heap_;
     usize size_ = 0;
 };
 
+// 할당 없이 다루는 글자와 요소 수다. 라틴 글자 128자, 받침 있는 한글 42자다.
+inline constexpr usize InlineElements = 128;
+
 // 정렬 요소다. 첫째 무게 32 bit, 둘째 16 bit, 대소문자 2 bit, 셋째 14 bit(위에서부터). 무게 0은 그
 // 수준에서 없는 것으로 본다.
-using ElementList = ShortList<uint64, 48>;
+using ElementList = ShortList<uint64, InlineElements>;
+
+// 셋째 무게 칸에서 대소문자의 자리다. 생성 표의 CaseShift와 같다(CollationElements.cpp가 확인한다).
+inline constexpr uint32 ElementCaseShift = 14;
 
 constexpr uint32 PrimaryOf(uint64 element) noexcept {
     return static_cast<uint32>(element >> 32);

@@ -1,5 +1,5 @@
 // Generated file. Do not edit by hand: Rocks.ToolTests cldr-collation --root . --write
-// CLDR 49.0.0, generator version 1, 414754 bytes. Source SHA-256:
+// CLDR 49.0.0, generator version 1, 414306 bytes. Source SHA-256:
 //   common/uca/allkeys_CLDR.txt
 //     cd5bc1048dfb692f0be1944f368905ea9651356dabb9e082cee713ee820cd39d
 //   common/collation/*.xml (117 files; SHA-256 of the sorted "name hash" lines)
@@ -93,6 +93,8 @@ struct Language {
     bool backwardsSecondary;
     bool shifted;
 };
+
+static_assert(sizeof(Language) == 32, "The table size of the generator must be right");
 
 struct LanguageIndex {
     const char* key;

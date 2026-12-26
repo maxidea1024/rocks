@@ -31,14 +31,16 @@ enum class TextCompareLevel : uint8 {
 // 비교할 글자는 그 창의 문맥으로 푼 결과다(ResolveText). Text를 바로 받지 않는 것은 비교 한 번마다
 // 두 문구를 다시 푸는 비용과 해석 실패를 정렬 안에 숨기지 않기 위해서다.
 //
-// 입력은 유효한 UTF-8이어야 한다. 정준 동치인 글자(é와 e + U+0301)는 같다. 짧은 글자는 할당하지
-// 않고, 길면 문구 allocator(TextAllocator)를 쓴다.
+// 입력은 유효한 UTF-8이어야 한다. 정준 동치인 글자(é와 e + U+0301)는 같다. 짧은 글자(ASCII
+// 128자, 한글 28자쯤까지)는 할당하지 않고, 길면 문구 allocator(TextAllocator)를 쓴다.
 //
 // 사용 예(작은 목록):
 //   const TextCollator order = TextCollator::Find(context.Culture());
-//   StableSort(names, [&](const String& left, const String& right) {
+//   names.Sort([&](const String& left, const String& right) noexcept {
 //       return order.Compare(left.View(), right.View(), TextCompareLevel::Identical) < 0;
 //   });
+//
+// 문구나 여러 열로 정렬하는 목록은 SortByShownText(Localization/TextSort.h)가 이 일을 한다.
 //
 // 사용 예(큰 목록 — 줄마다 키를 한 번 만든다):
 //   auto made = order.TryMakeSortKey(row.name.View(), TextCompareLevel::Identical, row.key);
@@ -58,8 +60,9 @@ public:
     // 번체는 획순이다. 실패하지 않는다.
     static TextCollator Find(const CultureTag& culture) noexcept;
 
-    // left가 앞이면 음수, 같으면 0, 뒤면 양수다. 잘못된 UTF-8과 할당 실패는 Fatal이다(정렬 조건자는
-    // 실패를 돌려줄 수 없다). 밖에서 온 글자는 먼저 StringView::ValidateUtf8로 본다.
+    // left가 앞이면 음수, 같으면 0, 뒤면 양수다. 잘못된 UTF-8, 64 MiB 초과, 할당 실패는
+    // Fatal이다(정렬 조건자는 실패를 돌려줄 수 없다). byte가 모두 같으면 읽지 않고 0이다. 밖에서 온
+    // 글자는 먼저 StringView::ValidateUtf8로 본다.
     int Compare(StringView left, StringView right, TextCompareLevel level) const noexcept;
     // Tertiary로 비교한다.
     int Compare(StringView left, StringView right) const noexcept {
@@ -67,7 +70,8 @@ public:
     }
 
     // byte 순으로 비교하면(CompareSortKeys) Compare(…, level)과 같은 순서가 되는 키를 out 뒤에
-    // 붙인다. 크기는 글자마다 8 byte쯤이다. 같은 순서(operator==)와 같은 level로 만든 키끼리만
+    // 붙인다. 크기는 라틴 글자와 한자마다 8 byte쯤, 한글 음절마다 16–24 byte이고
+    // Identical이면 NFD 글자가 더 붙는다. 같은 순서(operator==)와 같은 level로 만든 키끼리만
     // 견준다. 키를 저장하지 않는다(CLDR 판이 오르면 바뀐다). 오류: 잘못된 UTF-8 InvalidArgument, 64
     // MiB 초과 Overflow, 할당 실패(out은 그대로다).
     Result<void> TryMakeSortKey(StringView text, TextCompareLevel level,

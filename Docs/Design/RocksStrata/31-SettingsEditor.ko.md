@@ -105,7 +105,7 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 ### 31.4 세부
 
 1. **목록(ST5g1).** `ConfigContext::GetSettingsTypes(Array<SettingsTypeInfo>&)`는 등록 순서로 `{TypeId, branch, section}`을 준다. 카탈로그는 이 목록에 덮어쓰기 표를 합쳐 트리를 만든다.
-   - 같은 (컨테이너, 범주) 안 절 순서는 표시 이름 원문 순서다. UE category tree는 현지화된 표시 Text 순이다(`SSettingsEditorCategoryTree.cpp` 129–147행) — Rocks는 카탈로그가 창 언어를 모르므로 원문 순이고, 창 언어 순 다시 정렬은 후속 후보다(Localization 6.2절 LZ5a3c, 개정 21).
+   - 같은 (컨테이너, 범주) 안 절 순서는 표시 이름 순(화면 언어의 순서 — Localization 5.11절 LZ13c)이다. UE category tree는 현지화된 표시 Text 순이다(`SSettingsEditorCategoryTree.cpp` 129–147행) — Rocks도 목록을 만들 때의 화면 언어(`CurrentTextContext()`)로 정렬하고, 언어를 바꾸면 다음에 만들 때 새 순서다(Localization 6.2절 LZ5a3c, 개정 21).
    - 절 이름은 타입 표시 이름 Text(`TypeDisplayName`), 설명은 타입 도움말 Text(`TypeHelp`)다(UE `GetSectionText`·`GetSectionDescription`). 표시 이름이 없는 타입은 타입 이름의 기본 표시 이름이다 — 섹션 이름 낱말 나눔은 번역할 id가 없어 없앴다(개정 21, Localization 6.2절 LZ5a3c). 형식 등록부에 없는 절만 섹션 이름 낱말 나눔을 값으로 보인다.
    - 노출(Edit·DisplayOnly) 필드가 하나도 없는 설정 struct는 절을 만들지 않는다(개정 20). 사용자 상태만 담는 struct(예: 36장 `PlacementUserSettings`의 최근 배치 목록)는 config에 등록해 저장하지만 설정 화면에는 보일 것이 없다. UE도 RecentlyPlaced 같은 per-project 사용자 상태는 설정 화면에 두지 않는다. 형식 등록부에 없는 절(available 거짓)은 필드를 알 수 없으므로 그대로 둔다(Warning·안내 글 — STD138).
 2. **대리 객체.** 문서는 절을 고를 때 대리 객체를 만든다(늦게 만들기).

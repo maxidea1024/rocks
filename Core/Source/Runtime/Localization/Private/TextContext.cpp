@@ -289,4 +289,9 @@ TextContextProvider* DefaultTextContextProvider() noexcept {
     return platform::AtomicLoad(&detail::defaultTextContextProvider);
 }
 
+TextContextSnapshot CurrentTextContext() noexcept {
+    const TextContextProvider* provider = DefaultTextContextProvider();
+    return provider != nullptr ? provider->Acquire() : TextContextSnapshot::Source();
+}
+
 } // namespace rocks

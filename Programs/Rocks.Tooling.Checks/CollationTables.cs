@@ -184,8 +184,19 @@ public static partial class CollationTables
             string language = id.Split('-')[0];
             string type = defaults.TryGetValue(id, out string? own) ? own : defaults.GetValueOrDefault(language, StandardType);
             string? text = texts.GetValueOrDefault(type) ?? (own is null ? null : types[language].GetValueOrDefault(type));
-            if (id == RootLocale || text is null)
+            if (id == RootLocale)
             {
+                continue;
+            }
+
+            if (text is null)
+            {
+                // 자기 기본 종류를 적은 언어의 규칙이 없으면 조용히 루트 순서가 되므로 멈춘다.
+                if (own is not null)
+                {
+                    throw new FormatException($"{LibraryName}: {id} has no rules of its default collation '{type}'");
+                }
+
                 continue;
             }
 

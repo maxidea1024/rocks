@@ -47,7 +47,7 @@ public static partial class CollationTables
     private sealed class RuleParser(string name, string text, RuleSet output, Func<string, string> import)
     {
         private const char IndexMarker = '\uFDD0';
-        private const string SyntaxCharacters = "&<=[]/|*#";
+        private const string SurrogatesNotAllowed = "a surrogate is not a character";
         private int _position;
 
         public void Parse()
@@ -142,6 +142,11 @@ public static partial class CollationTables
                     // 결과를 바꾸지 않는다: 정규화는 늘 하고, optimize는 ICU 표 크기 힌트이고, 수준은 부르는 쪽이 고른다.
                     return;
                 case "import":
+                    if (words.Length != 2)
+                    {
+                        throw Error($"malformed import '{setting}'");
+                    }
+
                     new RuleParser(name + "+" + words[1], import(words[1]), output, import).Parse();
                     return;
                 case "reorder":
@@ -200,6 +205,11 @@ public static partial class CollationTables
 
                 if (index + 2 < points.Length && points[index + 1] == '-')
                 {
+                    if (points[index + 2] < points[index])
+                    {
+                        throw Error($"a range of the set '{set}' ends before its start");
+                    }
+
                     for (int point = points[index]; point <= points[index + 2]; ++point)
                     {
                         output.SuppressContractions.Add(point);
@@ -300,20 +310,17 @@ public static partial class CollationTables
             if (_position < text.Length && text[_position] == '|')
             {
                 ++_position;
-                prefix = first;
+                prefix = NotEmpty(first, "context before '|'");
                 first = ParseString();
             }
 
             if (_position < text.Length && text[_position] == '/')
             {
                 ++_position;
-                extension = ParseString();
+                extension = NotEmpty(ParseString(), "expansion after '/'");
             }
 
-            if (first.Length == 0)
-            {
-                throw Error("empty relation");
-            }
+            first = NotEmpty(first, "relation");
 
             // 중국어 규칙은 색인(발음 머리글자)용 자리를 U+FDD0으로 시작하는 가짜 축약으로 둔다. 우리는 색인을 만들지 않는다.
             if (first[0] == IndexMarker)
@@ -324,66 +331,65 @@ public static partial class CollationTables
             output.Rules.Add(new(false, strength, false, SpecialPosition.None, prefix, first, extension));
         }
 
-        // "<*abc"·"<*a-z": 코드 포인트마다 관계 하나다. 구간의 '-'는 인용하지 않은 것만 뜻이 있다.
+        private static bool IsSurrogatePoint(int point) => point is >= 0xD800 and <= 0xDFFF;
+
+        private string NotEmpty(string value, string what) => value.Length != 0 ? value : throw Error($"empty {what}");
+
+        // "<*abc"·"<*a-z": 코드 포인트마다 관계 하나다. 구간은 앞 글자 다음부터 '-' 뒤의 첫 글자까지다(인용한 '-'는 글자다).
         private void ParseStarred(Strength strength)
         {
-            int previous = -1;
-            bool range = false;
-            SkipSpace();
-            while (_position < text.Length)
+            void Add(int point) => output.Rules.Add(new(false, strength, false, SpecialPosition.None, "", char.ConvertFromUtf32(point), ""));
+
+            int[] points = Points(NotEmpty(ParseString(), "relation"));
+            while (true)
             {
-                if (text[_position] == '-')
+                Array.ForEach(points, Add);
+                if (_position == text.Length || text[_position] != '-')
                 {
-                    range = true;
-                    ++_position;
-                    continue;
+                    return;
                 }
 
+                ++_position;
+                int previous = points[^1];
+                points = Points(NotEmpty(ParseString(), "end of a range"));
+                if (points[0] < previous)
+                {
+                    throw Error("a range ends before its start");
+                }
+
+                for (int point = previous + 1; point < points[0]; ++point)
+                {
+                    Add(IsSurrogatePoint(point) ? throw Error(SurrogatesNotAllowed) : point);
+                }
+            }
+        }
+
+        // 공백이나 문법 글자 앞까지의 글자들이다(ICU parseString과 같다). 뒤의 공백은 건너뛴다.
+        private string ParseString()
+        {
+            SkipSpace();
+            var result = new StringBuilder();
+            while (_position < text.Length && !IsPatternWhiteSpace(text[_position]))
+            {
                 string piece = ParsePiece();
                 if (piece.Length == 0)
                 {
                     break;
                 }
 
-                foreach (int point in Points(piece))
-                {
-                    int from = range ? previous + 1 : point;
-                    for (int value = from; value <= point; ++value)
-                    {
-                        output.Rules.Add(new(false, strength, false, SpecialPosition.None, "", char.ConvertFromUtf32(value), ""));
-                    }
-
-                    range = false;
-                    previous = point;
-                }
-            }
-        }
-
-        private string ParseString()
-        {
-            SkipSpace();
-            var result = new StringBuilder();
-            while (true)
-            {
-                string piece = ParsePiece();
-                if (piece.Length == 0)
-                {
-                    return result.ToString();
-                }
-
                 result.Append(piece);
             }
+
+            SkipSpace();
+            return result.ToString();
         }
 
-        // 글자 하나(인용·escape 포함)를 읽는다. 문법 글자나 끝이면 빈 문자열이다. 공백은 건너뛴다.
+        // 인용하지 않은 ASCII 기호는 모두 문법 글자다(ICU isSyntaxChar와 같다). 글자로 쓰려면 인용하거나 escape한다.
+        private static bool IsSyntax(char value) => value is > ' ' and <= '~' && !char.IsAsciiLetterOrDigit(value);
+
+        // 글자 하나(인용·escape 포함)를 읽는다. 문법 글자나 끝이면 빈 문자열이다.
         private string ParsePiece()
         {
-            SkipSpace();
-            if (_position == text.Length || SyntaxCharacters.Contains(text[_position]))
-            {
-                return "";
-            }
-
             char next = text[_position];
             if (next == '\\')
             {
@@ -392,6 +398,11 @@ public static partial class CollationTables
 
             if (next != '\'')
             {
+                if (IsSyntax(next))
+                {
+                    return "";
+                }
+
                 int length = char.IsSurrogatePair(text, _position) ? 2 : 1;
                 _position += length;
                 return text.Substring(_position - length, length);
@@ -453,7 +464,7 @@ public static partial class CollationTables
             }
 
             _position += 2 + digits;
-            return char.ConvertFromUtf32(value);
+            return value is < 0 or > LastPoint || IsSurrogatePoint(value) ? throw Error(SurrogatesNotAllowed) : char.ConvertFromUtf32(value);
         }
     }
 

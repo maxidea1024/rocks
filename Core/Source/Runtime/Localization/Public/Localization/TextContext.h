@@ -265,4 +265,11 @@ private:
 // 프레임마다 묻는다).
 ROCKS_LOCALIZATION_API TextContextProvider* DefaultTextContextProvider() noexcept;
 
+// 기본 공급자의 지금 문맥이다. 공급자가 없으면(도구·시험) 원문 문맥이다. 늘 유효하다. 창에 속한
+// 글은 그 창의 공급자를 쓴다 — 이것은 창 없이 목록을 만드는 코드용이다. 게임 스레드에서 부른다.
+//
+// 사용 예:
+//   auto shown = ResolveText(label, CurrentTextContext());
+ROCKS_LOCALIZATION_API TextContextSnapshot CurrentTextContext() noexcept;
+
 } // namespace rocks

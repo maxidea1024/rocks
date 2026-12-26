@@ -282,7 +282,6 @@ TEST(TextCollator_LanguagesOrderDifferently) {
     CHECK(Ascending(CollatorOf("sv"), {"a", "z", "\u00E5", "\u00E4", "\u00F6"}));
     CHECK(Ascending(CollatorOf("es"), {"nz", "\u00F1a", "o"}));
     CHECK(Ascending(CollatorOf("cs"), {"cz", "\u010Da", "hz", "cha", "ia"}));
-    // 축약은 떨어진 부호가 있어도 이어진다(ch + 아래 점은 c에 붙지 않는다).
     CHECK(Ascending(CollatorOf("sk"), {"h", "ch", "i"}));
     CHECK(Ascending(CollatorOf("lt"), {"i\u0328", "y", "j"}));
     // 한국어: 한글이 라틴 글자보다 앞이고 한자는 그 음의 한글 뒤에 온다.
@@ -295,6 +294,56 @@ TEST(TextCollator_LanguagesOrderDifferently) {
     CHECK(Ascending(CollatorOf("zh-Hant"), {"\u4E00", "\u4E8C", "\u4E09", "a"}));
     // 키릴 언어는 키릴 글자가 라틴 글자보다 앞이다.
     CHECK(Ascending(CollatorOf("ru"), {"1", "\u0430", "\u044F", "a"}));
+}
+
+TEST(TextCollator_ContextsAndExpansionsApply) {
+    // 확장: 헝가리어의 겹친 두 글자 ccs는 cs + cs와 부호까지 같고 셋째 수준에서 뒤다.
+    const TextCollator hungarian = CollatorOf("hu");
+    CHECK(Order(hungarian, "cscs", "ccs", TextCompareLevel::Secondary) == 0);
+    CHECK(Ascending(hungarian, {"cz", "cscs", "ccs", "csd", "d"}));
+    CHECK(Order(TextCollator::Root(), "cscs", "ccs", TextCompareLevel::Primary) != 0);
+    // 앞 문맥: 일본어의 되풀이표는 앞 가나와 같은 글자이고(확장으로 탁점까지), 장음은 앞 모음이다.
+    const TextCollator japanese = CollatorOf("ja");
+    CHECK(Order(japanese, "\u3046\u3046", "\u3046\u309D", TextCompareLevel::Primary) == 0);
+    CHECK(Order(japanese, "\u3046\u3094", "\u3046\u309E", TextCompareLevel::Secondary) == 0);
+    CHECK(Ascending(japanese, {"\u3046\u3044", "\u3046\u309D", "\u3046\u3048"}));
+    CHECK(Order(japanese, "\u30AB\u30FC", "\u30AB\u30A2", TextCompareLevel::Primary) == 0);
+    // 떨어진 축약: 스웨덴어 ö(o + U+0308) 사이에 낀 아래 점은 ö 뒤에 붙는 부호다.
+    const TextCollator swedish = CollatorOf("sv");
+    CHECK(Order(swedish, "\u00F6", "o\u0323\u0308", TextCompareLevel::Primary) == 0);
+    CHECK(Ascending(swedish, {"z", "\u00F6", "o\u0323\u0308", "\u00F6a"}));
+    // 등급이 같은 부호가 끼면 이어지지 않는다(U+0301과 U+0308은 둘 다 230).
+    CHECK(Order(swedish, "\u00F6", "o\u0301\u0308", TextCompareLevel::Primary) != 0);
+}
+
+TEST(TextCollator_LongMarkRunsStayLinear) {
+    // 문맥을 가진 부호(U+0F71)와 떨어진 축약(и + U+0323 + U+0306)이 길게 이어진 글자다. 제곱
+    // 시간이면 몇 분이 걸린다. 건너뛰는 상한(30개) 안의 부호는 이어진다.
+    SystemAllocator allocator;
+    for (const StringView piece :
+         {StringView("\u0F71"), StringView("\u0438\u0323\u0306"), StringView("\u0F71\u0323")}) {
+        String text(allocator);
+        for (int index = 0; index < 100000; ++index) {
+            REQUIRE(text.TryAppend(piece));
+        }
+
+        String longer(allocator);
+        REQUIRE(longer.TryAppend(text.View()));
+        REQUIRE(longer.TryAppend("a"));
+        CHECK(Order(TextCollator::Root(), text.View(), longer.View()) < 0);
+    }
+
+    for (const int marks : {29, 30}) {
+        String text(allocator);
+        REQUIRE(text.TryAppend("o"));
+        for (int index = 0; index < marks; ++index) {
+            REQUIRE(text.TryAppend("\u0323"));
+        }
+
+        REQUIRE(text.TryAppend("\u0308"));
+        const int order = Order(CollatorOf("sv"), "\u00F6", text.View(), TextCompareLevel::Primary);
+        CHECK((order == 0) == (marks < 30));
+    }
 }
 
 TEST(TextCollator_LanguageSettingsApply) {
@@ -348,7 +397,7 @@ TEST(TextCollator_OrderIsConsistentOnMixedText) {
     for (const StringView culture :
          {StringView("en"), StringView("ko"), StringView("ja"), StringView("zh"), StringView("cs"),
           StringView("da"), StringView("fr-CA"), StringView("th"), StringView("cu"),
-          StringView("ca")}) {
+          StringView("hu"), StringView("bo")}) {
         const TextCollator order = CollatorOf(culture);
         for (uint32 round = 0; round < 1500; ++round) {
             String texts[3] = {String(allocator), String(allocator), String(allocator)};
@@ -403,10 +452,23 @@ TEST(TextCollator_LongTextsUseTheTextAllocator) {
     CHECK(Order(root, left.View(), right.View()) < 0);
 
     // 짧은 글자는 할당하지 않는다.
+    String ascii(system);
+    for (int index = 0; index < 128; ++index) {
+        REQUIRE(ascii.TryAppend("a"));
+    }
+
+    String hangul(system);
+    for (int index = 0; index < 28; ++index) {
+        REQUIRE(hangul.TryAppend("\uAC01"));
+    }
+
     test::NFailAllocator none(system);
     {
         const ScopedTextAllocatorOverride scope(none);
         CHECK(root.Compare("Zo\u00EB", "Zoe") > 0);
+        // 문서에 적은 길이까지다: ASCII 128자, 받침 있는 한글 28자.
+        CHECK(root.Compare(ascii.View(), "a") > 0);
+        CHECK(CollatorOf("ko").Compare(hangul.View(), "\uAC01") > 0);
         CHECK(CollatorOf("ko").Compare("\u6F22\u5B57", "\uD55C\uC790") > 0);
     }
 
@@ -421,6 +483,19 @@ TEST(TextCollator_SortKeyErrorsLeaveTheOutput) {
     const auto invalid =
         root.TryMakeSortKey(StringView("a\xFF", 2), TextCompareLevel::Primary, key);
     CHECK(!invalid && invalid.Error() == ErrorCode::InvalidArgument);
+    CHECK(key.Size() == 1 && key[0] == 7);
+
+    // 64 MiB까지다. ASCII만 든 글자도 같다.
+    constexpr usize MaxBytes = usize{64} << 20;
+    Array<char> large(system);
+    REQUIRE(large.TryResize(MaxBytes + 1));
+    for (char& byte : large) {
+        byte = 'a';
+    }
+
+    const auto overflow =
+        root.TryMakeSortKey(StringView(large.Data(), large.Size()), TextCompareLevel::Primary, key);
+    CHECK(!overflow && overflow.Error() == ErrorCode::Overflow);
     CHECK(key.Size() == 1 && key[0] == 7);
 
     // 키는 뒤에 붙는다.

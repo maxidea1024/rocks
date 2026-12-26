@@ -8,7 +8,9 @@
 namespace rocks::detail::collation {
 namespace {
 
-using PointList = ShortList<uint32, 96>;
+using PointList = ShortList<uint32, InlineElements>;
+
+static_assert(CaseShift == ElementCaseShift, "The element layout and the tables must agree");
 
 constexpr uint32 SpanStartMask = (1u << SpanStartBits) - 1;
 constexpr uint32 SpanCountMask = (1u << SpanCountBits) - 1;
@@ -26,6 +28,9 @@ constexpr uint32 BeforeFirstHangulTrail = 0x11A7;
 constexpr uint32 HangulTrailCount = 28;
 constexpr uint32 HangulVowelBlock = 21 * HangulTrailCount;
 constexpr usize MaxSyllableJamo = 3;
+// 떨어진 축약을 찾을 때 건너뛰는 결합 부호의 상한이다. Unicode의 Stream-Safe Text Format(UAX #15)이
+// 한 글자에 두는 상한과 같다. 없으면 부호만 길게 이은 글자가 제곱 시간이 된다.
+constexpr usize MaxSkippedMarks = 30;
 
 constexpr uint64 MakeElement(uint32 primary, uint32 secondary, uint32 tertiary) noexcept {
     return (static_cast<uint64>(primary) << 32) | (static_cast<uint64>(secondary) << 16) | tertiary;
@@ -204,7 +209,7 @@ Result<void> AppendSyllable(const Language* language, uint32 point, ElementList&
                                           BeforeFirstHangulTrail + trail};
     const usize jamoCount = trail != 0 ? MaxSyllableJamo : MaxSyllableJamo - 1;
     for (usize index = 0; index < jamoCount; ++index) {
-        // 자모는 요소가 하나다(생성기가 음절의 요소와 견준 것이라 늘 그렇다).
+        // 자모는 요소가 하나다(생성기가 확인한다).
         uint64 element = FindRoot(jamo[index]).single;
         if (index + 1 == jamoCount) {
             element += static_cast<uint64>(values[2 * count + at]) << 16;
@@ -247,7 +252,7 @@ struct ContextView {
 };
 
 // points[at]의 문맥 가운데 맞는 것을 골라 요소를 붙이고, 쓴 글자 수를 consumed에 둔다. 떨어져 있는
-// 결합 부호를 끌어와 쓰면 points에서 지운다(UCA S2.1).
+// 결합 부호를 끌어와 쓰면 건너뛴 부호의 앞으로 옮긴다(UCA S2.1).
 Result<void> AppendContext(uint32 value, PointList& points, usize at, ElementList& out,
                            usize& consumed) noexcept {
     const Span<const Context> contexts(Contexts + (value & SpanStartMask),
@@ -266,7 +271,8 @@ Result<void> AppendContext(uint32 value, PointList& points, usize at, ElementLis
 
     consumed = 1 + ContextView(contexts[match]).suffixCount;
     uint8 skippedClass = 0;
-    for (usize next = at + consumed; next < points.View().Size();) {
+    for (usize next = at + consumed;
+         next < points.View().Size() && next - (at + consumed) < MaxSkippedMarks; ++next) {
         const uint32 point = points.View()[next];
         const uint8 combining = GetCanonicalCombiningClass(point);
         if (combining == 0) {
@@ -293,10 +299,10 @@ Result<void> AppendContext(uint32 value, PointList& points, usize at, ElementLis
         }
 
         if (extended) {
-            points.RemoveAt(next);
+            points.MoveForward(next, at + consumed);
+            ++consumed;
         } else {
             skippedClass = combining;
-            ++next;
         }
     }
 

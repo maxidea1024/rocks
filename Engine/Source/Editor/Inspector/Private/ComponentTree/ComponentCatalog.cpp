@@ -7,6 +7,7 @@
 #include <EditorFramework/Style/BasicShapes.h>
 #include <EditorFramework/Style/ClassIcons.h>
 #include <Localization/Loc.h>
+#include <Localization/TextSort.h>
 #include <Meta/EditorMetadata.h>
 #include <Object/EditorDisplayText.h>
 #include <Object/TypeRegistry.h>
@@ -168,21 +169,24 @@ Result<void> AppendCatalogTypes(TypeRegistry& types, Array<ComponentCatalogEntry
     return Result<void>::Success();
 }
 
-// 범주 항목의 순서다(묶음 원문, 이름 원문, TypeId 순 — 결정적). Common·Basic Shapes는 넣은 순서를
-// 지키므로 비교하지 않는다(범주 구간만 정렬한다).
-bool CatalogTypeBefore(const ComponentCatalogEntry& left,
-                       const ComponentCatalogEntry& right) noexcept {
-    int order = StringView::CompareBytes(left.group.SourcePattern(), right.group.SourcePattern());
-    if (order == 0) {
-        order = StringView::CompareBytes(left.name.SourcePattern(), right.name.SourcePattern());
+// 범주 항목의 차례다: 보이는 묶음 이름 → 보이는 이름 → 타입 id. 글이 같고 문구가 다른 두 묶음이
+// 섞이면 제목이 되풀이되므로 묶음 이름 뒤에 원문도 본다. Common·Basic Shapes는 넣은 순서를 지키므로
+// 정렬하지 않는다(범주 구간만 정렬한다).
+Result<void> AppendCatalogKey(const ComponentCatalogEntry& entry, ShownTextKey& key) noexcept {
+    auto added = key.Append(entry.group);
+    if (added) {
+        added = key.AppendIdentifier(entry.group.SourcePattern());
     }
 
-    if (order != 0) {
-        return order < 0;
+    if (added) {
+        added = key.Append(entry.name);
     }
 
-    return left.type.high != right.type.high ? left.type.high < right.type.high
-                                             : left.type.low < right.type.low;
+    if (added) {
+        added = key.AppendNumber(entry.type.high);
+    }
+
+    return added ? key.AppendNumber(entry.type.low) : Move(added);
 }
 
 bool IsCatalogSpace(char byte) noexcept {
@@ -249,7 +253,10 @@ Result<void> ComponentCatalog::Collect(TypeRegistry& types,
     }
 
     if (collected) {
-        categories.Sort(&CatalogTypeBefore);
+        collected = SortByShownText(categories.View(), CurrentTextContext(), &AppendCatalogKey);
+    }
+
+    if (collected) {
         collected = out.TryReserve(out.Size() + categories.Size());
     }
 

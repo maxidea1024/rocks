@@ -58,6 +58,17 @@ internal static partial class SelfTests
                          ("a<b", "unexpected 'a'"),
                          ("&\\u0378<b", "relative to an unassigned character"),
                          ("&a<<<*\\u4E00-\\u5200", "weights do not fit"),
+                         ("[import]", "malformed import"),
+                         ("[suppressContractions [z-a]]", "ends before its start"),
+                         ("&a<*z-b", "ends before its start"),
+                         ("&a<*-z", "empty relation"),
+                         ("&a<*x-", "empty end of a range"),
+                         ("&a<*\\uD7FF-\\uE001", "a surrogate is not a character"),
+                         ("&a<\\uD800", "a surrogate is not a character"),
+                         ("&a<x y", "unexpected 'y'"),
+                         ("&a<x!", "unexpected '!'"),
+                         ("&a<|x", "empty context"),
+                         ("&a<x/", "empty expansion"),
                      })
             {
                 ReplaceCollationRule(temporary, rules);
@@ -72,6 +83,16 @@ internal static partial class SelfTests
 
                 throw new InvalidOperationException($"the collation rule '{rules}' must fail with '{message}'");
             }
+        });
+
+        suite.Add("Policy.CollationDefaultNeedsRules", () =>
+        {
+            // 기본 종류를 적고 그 규칙을 빠뜨리면 루트 순서로 조용히 넘어가지 않는다.
+            using TemporaryDirectory temporary = CopyCollationSources(options.Root);
+            ReplaceCollationFile(temporary, "<defaultCollation>phonebook</defaultCollation>");
+            IReadOnlyList<CheckFailure> failures = CollationTables.Check(temporary.Root);
+            Verify.That(failures.Count == 1 && failures[0].Message.Contains("no rules of its default collation 'phonebook'", StringComparison.Ordinal),
+                "a missing default collation escaped audit");
         });
 
         suite.Add("Policy.CollationRulesReadLikeIcu", () =>
@@ -113,13 +134,16 @@ internal static partial class SelfTests
         return temporary;
     }
 
-    // 페로어 파일을 rules 하나만 든 파일로 바꾸고 manifest의 해시를 맞춘다.
-    private static void ReplaceCollationRule(TemporaryDirectory temporary, string rules)
+    private static void ReplaceCollationRule(TemporaryDirectory temporary, string rules) =>
+        ReplaceCollationFile(temporary, $"<collation type=\"standard\"><cr><![CDATA[{rules}]]></cr></collation>");
+
+    // 페로어 파일의 내용을 collations로 바꾸고 manifest의 해시를 맞춘다.
+    private static void ReplaceCollationFile(TemporaryDirectory temporary, string collations)
     {
         string path = temporary.FilePath(CollationRulePath);
         string manifest = temporary.FilePath(CollationLibraryPath + "/ThirdParty.json");
         string before = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path)));
-        File.WriteAllText(path, $"<ldml><collations><collation type=\"standard\"><cr><![CDATA[{rules}]]></cr></collation></collations></ldml>");
+        File.WriteAllText(path, $"<ldml><collations>{collations}</collations></ldml>");
         string after = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path)));
         File.WriteAllText(manifest, File.ReadAllText(manifest).Replace(before, after, StringComparison.Ordinal));
     }
