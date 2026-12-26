@@ -163,8 +163,6 @@ def table():
 
 def fighter():
     p = lib.Part("SM_CarrierFighter")
-    xs = lib.spaced(-6.9, 8.4, 0.17)
-    p.loft([ring(x) for x in xs], lambda c, n, i: "JetSkin")
     wing, tail, fin = foils()
     wing.fixed(p, 1.2, 5.8, .16, (FLAP, AILERON), "JetSkin", "JetDark")
     tail.fixed(p, TAIL[0][0], TAIL_ROOT, .16, (), "JetSkin", "JetDark")   # the stub the tailplane turns on
@@ -225,6 +223,7 @@ def fighter():
     p.cylinder((6.85, .50, 1.98), (7.30, .56, 1.98), .016, "BareMetal", .008, 8)
     p.cylinder((-1.55, 1.50, 1.35), (-2.35, 1.42, 1.62), .05, "BareMetal", sides=10); p.cylinder((-1.86, 1.62, .62), (-1.62, 1.64, .98), .032, "BareMetal", sides=8)
     p.mirror_y()
+    p.loft([ring(x) for x in lib.spaced(-6.9, 8.4, .17)], lambda c, n, i: "JetSkin")   # whole sections: mirrored, the fuselage would lie on itself
     for x, h in ((1.75, .26), (-2.1, .30)):              # blade aerials, dorsal spine, probe, taxi light
         p.box((x, 0, skin_z(x, 0) + h / 2 - .02), (.26, .022, h), "JetDark", .006, taper=(.55, 1), shift=(-.07, 0))
     rings = []                                           # dorsal spine fades in behind the canopy and out between the engines

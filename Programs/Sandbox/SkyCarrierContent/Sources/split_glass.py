@@ -5,6 +5,7 @@ translucent mesh at the same origin. The glTF exporter writes one primitive per 
 for every aircraft; run it alone to split files that were exported before:
     python split_glass.py
 """
+import array
 import json
 import pathlib
 import struct
@@ -65,6 +66,14 @@ def shape(document, blob):
             for p in panes]
 
 
+def same_shape(ours, theirs):
+    """Equal up to rounding: the exporter computes the tangents of every mesh anew, and their last digits depend on the other faces."""
+    def close(a, b):
+        return len(a) == len(b) and all(abs(x - y) < 1e-3 for x, y in zip(array.array("f", a), array.array("f", b)))
+    return len(ours) == len(theirs) and all(
+        a[:2] == b[:2] and a[2].keys() == b[2].keys() and all(close(v, b[2][k]) for k, v in a[2].items()) for a, b in zip(ours, theirs))
+
+
 def split(name):
     path = OUT / f"{name}.glb"
     document, blob = read(path)
@@ -78,7 +87,7 @@ def split(name):
     panes_name = SAME_PANES.get(name, name) + SUFFIX
     target = OUT / f"{panes_name}.glb"
     if name in SAME_PANES:                               # wear is baked per mesh into the vertex colours, no glass reads them
-        if shape(*read(target)) != shape(document, blob):
+        if not same_shape(shape(*read(target)), shape(document, blob)):
             raise RuntimeError(f"{name}: its panes differ from {target.name}, export {SAME_PANES[name]} first")
     else:
         target.write_bytes(subset(document, blob, panes_name, panes))
