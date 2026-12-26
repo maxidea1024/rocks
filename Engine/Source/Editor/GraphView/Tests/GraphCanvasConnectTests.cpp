@@ -3,6 +3,7 @@
 #include "GraphForwardingModel.h"
 #include "GraphViewTestIconProbe.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <GraphView/GraphNodeElement.h>
 #include <GraphView/GraphWireCurve.h>

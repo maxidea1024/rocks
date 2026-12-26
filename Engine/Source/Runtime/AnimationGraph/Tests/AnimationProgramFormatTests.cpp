@@ -1,6 +1,7 @@
 #include "AnimationGraphTestScene.h"
 
 #include <AnimationGraph/AnimationProgramLimits.h>
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 
 // 프로그램의 바이트 형식이다(Docs/Design/AnimationGraph 13.9절).

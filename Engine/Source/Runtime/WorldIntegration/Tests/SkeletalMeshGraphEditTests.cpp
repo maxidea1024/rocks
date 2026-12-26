@@ -2,6 +2,7 @@
 #include "MeshScriptTestSupport.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <World/Tests/ComponentEditTestSupport.h>
 
 // 애니메이션 그래프와 후처리 그래프, 그래프와 블렌드의 시작 값을 편집한다(Docs/Design/EngineRuntime

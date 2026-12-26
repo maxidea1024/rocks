@@ -5,6 +5,7 @@
 #include <AnimationGraph/Nodes/AnimationSelectBlend.h>
 #include <AnimationGraph/Nodes/AnimationSelectByBoolProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationSelectByBoolProperties.h>
+#include <Base/InitializerList.h>
 
 // 전이와 고르기의 본별 프로필이다(Docs/Design/AnimationGraph 17.3절). 프로필은 child만 바꾸므로
 // tip은 늘 전체 비율이다.

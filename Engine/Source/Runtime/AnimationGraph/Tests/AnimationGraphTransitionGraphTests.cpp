@@ -10,6 +10,7 @@
 #include <AnimationGraph/Nodes/AnimationSelectByBoolProperties.h>
 #include <AnimationGraph/Nodes/AnimationStateSecondsProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationStateSecondsProperties.h>
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 
 // 전이 그래프로 두 상태를 섞는 재생이다(Docs/Design/AnimationGraph 17.6절). 섞는 모양이 고르므로

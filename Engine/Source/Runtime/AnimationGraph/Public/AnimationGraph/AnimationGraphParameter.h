@@ -2,9 +2,8 @@
 
 #include <AnimationGraph/AnimationGraphValue.h>
 #include <AnimationGraph/AnimationValueType.h>
-#include <Core/Memory/Allocator.h>
 #include <Core/Text/Name.h>
-#include <Core/Text/String.h>
+#include <Localization/Text.h>
 #include <Meta/Annotations.h>
 
 namespace rocks {
@@ -15,14 +14,11 @@ ROCKS_STRUCT()
 struct AnimationGraphParameter {
     ROCKS_GENERATED_BODY()
 
-    explicit AnimationGraphParameter(Allocator& allocator) noexcept : tooltip(allocator) {
-    }
-
     ROCKS_PROPERTY(Edit, Category = "Parameter") Name name;
     ROCKS_PROPERTY(Edit, Category = "Parameter")
     AnimationValueType type = AnimationValueType::Float;
     ROCKS_PROPERTY(Edit, Category = "Parameter") AnimationGraphValue defaultValue;
-    ROCKS_PROPERTY(Edit, Category = "Parameter") String tooltip;
+    ROCKS_PROPERTY(Edit, Category = "Parameter") Text tooltip;
 };
 
 } // namespace rocks

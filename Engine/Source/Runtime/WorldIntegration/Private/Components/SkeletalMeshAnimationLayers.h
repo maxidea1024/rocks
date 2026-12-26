@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/SharedPtr.h>
@@ -23,7 +24,7 @@ struct SkeletalMeshLayerChange {
 
 // 게임이 고른 레이어 하나다.
 struct SkeletalMeshAnimationLayer {
-    static constexpr uint32 NoSlot = ~uint32{0};
+    static constexpr uint32 NoSlot = NumericLimits<uint32>::Max();
 
     Name path;
     // null이면 기본 그래프로 되돌리는 것이고 isShown이 거짓이다.

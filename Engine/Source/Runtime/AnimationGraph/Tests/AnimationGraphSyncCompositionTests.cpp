@@ -4,6 +4,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionBinding.h>
 #include <AnimationRuntime/Composition/AnimationCompositionData.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlayer.h>
+#include <Base/Compiler.h>
 
 #include <TestSupport/NFailAllocator.h>
 

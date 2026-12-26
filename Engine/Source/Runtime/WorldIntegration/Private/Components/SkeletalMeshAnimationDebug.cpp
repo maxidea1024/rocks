@@ -5,6 +5,7 @@
 #include <AnimationGraph/AnimationGraphInstance.h>
 #include <AnimationGraph/AnimationPathName.h>
 #include <AnimationGraph/Trace/AnimationGraphTrace.h>
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/NamePool.h>
 #include <Object/ObjectAccessContext.h>

@@ -83,11 +83,12 @@ public sealed class CommandletHost : ModuleRules
         // WorldStreaming and WorldSave come from the Sandbox game (Docs/Design/WorldStreaming section 4.1, Docs/Design/SaveGame.ko.md
         // section 7); they register no shader types.
         // GameplayAudio comes from the Sandbox game (Docs/Design/AudioSystem section 3.64); it registers no shader types.
+        // AnimationDebug comes from the Sandbox game (Docs/Design/AnimationGraph section 20.5); it registers no shader types.
         // NetCommandlets (Developer): the net-report and net-query commands (Docs/Design/GameNetworking section 10.10).
         // LevelMeshBatchingCommandlets (Developer): the level-mesh-batch command (Docs/Design/Prefab/35-Pf9cMeshBatch.ko.md section 16.43.8).
         // IgnisCommandlets (Developer): the bake-lighting command (Docs/Design/Ignis section 14.16.5). It starts IgnisWorker beside the tool.
         // Projects: the enabled plugins whose Config folders asset-cook --sparks-program reads (Docs/Design/ModularGameplay section 6.1).
-        PublicDependencies = ["Core", "Launch", "Projects", "TraceAnalysis", "Crypto", "Compression", "HostConfig", "AssetRuntime", "AssetCommandlets", "Animation",
+        PublicDependencies = ["Core", "Launch", "Projects", "TraceAnalysis", "Crypto", "Compression", "HostConfig", "AssetRuntime", "AssetCommandlets", "Animation", "AnimationDebug",
             "Texture", "UnrealExchange", "UsdImporter", "GltfImporter", "NodeGraphTools", "ShaderCompiler", "TextureTools", "MeshTools", "AnimationTools", "Collision",
             "Engine", "Gameplay", "Physics", "Navigation", "EngineAssets", "PlatformWindow", "RenderBase", "RenderGraph", "ShaderCore", "D3D12Graphics", "D3D11Graphics", "MetalGraphics",
             "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "GameplayAudio", "AudioAssets", "AudioTools", "DialogueTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "LevelAssets", "LevelAssetsEditor", "ScriptLevelHooks", "ScriptModules", "Prefab", "PrefabEditor", "Terrain", "StaticLighting", "StaticLightingWorld", "StaticLightingCook", "Abilities", "AbilitiesCook", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameFeaturesCook", "GameplayInteractions", "ProductAssetHooks", "ProductAssetImporters", "ProductCookProcessors", "WorldIntegration", "WorldSave", "WorldStreaming", "Material", "MaterialCook",

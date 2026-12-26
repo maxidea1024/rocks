@@ -5,6 +5,7 @@
 #include <AnimationTools/AnimationTypeHooks.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/PackageWriter.h>
+#include <Base/Compiler.h>
 #include <TestSupport/Test.h>
 
 // 애니메이션 블렌드 쿠킹 시험이다(Docs/Design/AnimationBlend 3.2, 3.3절): 쿠킹 클립과 함께 로드한

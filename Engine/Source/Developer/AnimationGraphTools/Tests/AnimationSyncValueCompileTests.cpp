@@ -8,6 +8,7 @@
 #include <AnimationGraph/Nodes/AnimationSyncMarkerProperties.h>
 #include <AnimationGraph/Nodes/AnimationSyncNodeProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationSyncNodeProperties.h>
+#include <Base/InitializerList.h>
 
 // 동기 그룹을 읽는 전이와 값 노드의 컴파일이다(Docs/Design/AnimationGraph 18.2·18.8절).
 namespace animation_sync_value_compile_tests {

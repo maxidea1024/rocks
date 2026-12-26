@@ -4,6 +4,7 @@
 #include <AnimationGraph/AnimationTransitionRequestOptions.h>
 #include <AnimationGraph/Nodes/AnimationTransitionRequestedProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationTransitionRequestedProperties.h>
+#include <Base/InitializerList.h>
 
 // 레이어를 바꾸는 때, 거부하는 까닭, 기다리는 동안의 일이다(Docs/Design/AnimationGraph 19.8절).
 // 시간은 모두 이진 소수다.

@@ -1,5 +1,6 @@
 #include "GraphToolsTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <NodeGraph/Tests/NodeGraphMachineTestSupport.h>
 #include <NodeGraphTools/GraphActions.h>
 #include <NodeGraphTools/GraphBreakLinks.h>

@@ -4,6 +4,7 @@
 #include <AnimationGraph/AnimationProgramLimits.h>
 #include <AnimationGraph/Nodes/AnimationTransitionRequestedProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationTransitionRequestedProperties.h>
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Math/RandomStream.h>
 #include <Platform/PlatformMath.h>

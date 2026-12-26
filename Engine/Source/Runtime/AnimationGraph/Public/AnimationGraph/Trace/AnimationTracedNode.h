@@ -1,11 +1,12 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 
 namespace rocks {
 
 // 바깥에서 자세를 받는 노드가 아니다(AnimationTracedNode::callerInput).
-inline constexpr uint32 NoTracedCallerInput = 0xffffffffu;
+inline constexpr uint32 NoTracedCallerInput = NumericLimits<uint32>::Max();
 
 // 마지막 갱신에 돈 pose 노드 하나다(AnimationGraphTrace::nodes).
 struct AnimationTracedNode {

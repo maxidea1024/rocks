@@ -1,6 +1,7 @@
 #include "AnimationImportCommon.h"
 
 #include <Animation/AnimationClip.generated.h>
+#include <Base/Compiler.h>
 #include <Object/ObjectRegistry.h>
 
 namespace rocks::animation_import {

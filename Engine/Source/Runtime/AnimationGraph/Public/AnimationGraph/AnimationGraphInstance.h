@@ -24,6 +24,7 @@
 #include <AnimationRuntime/QueuedClipEvent.h>
 #include <AnimationRuntime/RequiredBones.h>
 #include <AnimationRuntime/RootMotionAccumulator.h>
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Hash/ContentHash.h>

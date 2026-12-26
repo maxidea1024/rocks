@@ -4,6 +4,7 @@
 #include <AnimationGraph/AnimationInertialRequest.h>
 #include <AnimationGraph/AnimationSyncMethod.h>
 #include <AnimationRuntime/QueuedClipEvent.h>
+#include <Base/InitializerList.h>
 
 // 그래프를 부른 결과가 그 내용을 바깥에 펴 놓은 결과와 같은지다(Docs/Design/AnimationGraph
 // 19.11절). pose와 커브는 bit까지 같아야 한다.

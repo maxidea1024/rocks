@@ -2,6 +2,7 @@
 
 #include <AnimationRuntime/Composition/AnimationSlotEvaluation.h>
 #include <AnimationRuntime/Composition/AnimationSlotScratch.h>
+#include <Base/InitializerList.h>
 
 // 슬롯 노드다(Docs/Design/AnimationGraph 15.7절).
 namespace animation_graph_slot_tests {

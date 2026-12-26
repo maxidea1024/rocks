@@ -4,6 +4,7 @@
 
 #include <Animation/Blend/AnimationBlend.generated.h>
 #include <Animation/Blend/AnimationBlendValidation.h>
+#include <Base/Compiler.h>
 
 // 애니메이션 블렌드 시험 공용 도우미다(Docs/Design/AnimationBlend 8.2절). 컴포지션 시험의
 // 스켈레톤과 클립 둘(swing 1초, recover 0.5초)에 모든 필드를 채운 정상 블렌드를 더한다.

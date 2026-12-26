@@ -2,6 +2,7 @@
 
 #include <AnimationGraph/AnimationProgramLimits.h>
 #include <AnimationGraphTools/AnimationGraphTypeHooks.h>
+#include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
 
 // 그래프 에셋이 다른 그래프를 부를 때의 서명, 참조, 쿠킹과 재생 자료다(Docs/Design/AnimationGraph

@@ -6,6 +6,7 @@
 #include <AnimationTools/AnimationTypeHooks.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/PackageWriter.h>
+#include <Base/Compiler.h>
 #include <TestSupport/Test.h>
 
 // 애니메이션 컴포지션 쿠킹 시험이다(Docs/Design/AnimationComposition 4.3절 — ACM1): 쿠킹 클립과

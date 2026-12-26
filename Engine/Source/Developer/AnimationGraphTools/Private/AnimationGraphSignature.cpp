@@ -10,6 +10,7 @@
 #include <AnimationGraphTools/AnimationGraphCatalog.h>
 #include <AnimationGraphTools/AnimationGraphSignature.h>
 #include <AssetRuntime/Package.generated.h>
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <NodeGraph/GraphNameOrder.h>
 #include <NodeGraph/NodePropertyReader.h>

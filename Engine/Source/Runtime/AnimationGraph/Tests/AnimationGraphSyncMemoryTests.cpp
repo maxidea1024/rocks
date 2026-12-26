@@ -1,5 +1,7 @@
 #include "AnimationGraphSyncTestScene.h"
 
+#include <Base/InitializerList.h>
+
 // 갱신 사이에 이어지는 것이다: 그룹의 기억, 할당 실패, 무작위(Docs/Design/AnimationGraph 18.6절).
 namespace animation_graph_sync_memory_tests {
 

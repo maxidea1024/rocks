@@ -1,5 +1,7 @@
 #include "AnimationGraphSyncTestScene.h"
 
+#include <Base/InitializerList.h>
+
 // 동기 그룹이 있는 지점과 순서가 맞지 않는 재생의
 // 알림이다(Docs/Design/AnimationGraph 18.6, 18.8절).
 namespace animation_graph_sync_point_tests {

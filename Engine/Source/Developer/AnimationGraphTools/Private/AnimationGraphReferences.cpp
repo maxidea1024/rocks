@@ -10,6 +10,7 @@
 #include <AssetCooker/CookProcessor.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetRuntime/Package.generated.h>
+#include <Base/Compiler.h>
 #include <Core/Algorithms.h>
 #include <CurveAssets/FloatCurveAsset.generated.h>
 #include <NodeGraph/NodePropertyReader.h>

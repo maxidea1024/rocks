@@ -1,5 +1,6 @@
 #include <Animation/Composition/AnimationCompositionValidation.h>
 #include <AnimationTools/AnimationCompositionDraft.h>
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 
 // 컴포지션 초안에서 세그먼트에 연결된 시간을 옮기고(Docs/Design/AnimationComposition 13.4.3절),

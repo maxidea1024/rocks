@@ -91,7 +91,7 @@ concept CountsForRemainingTime = requires { &Node::CountsForRemainingTime; };
 
 // fn을 노드가 가진 설정과 공유 자료로 부른다.
 template <typename Node, typename Fn>
-decltype(auto) WithNodeData(const AnimationPoseNodeData& data, Fn&& fn) noexcept {
+auto WithNodeData(const AnimationPoseNodeData& data, Fn&& fn) noexcept {
     if constexpr (HasSettings<Node> && HasShared<Node>) {
         return fn(*static_cast<const typename Node::Settings*>(data.settings),
                   *static_cast<const typename Node::Shared*>(data.shared));

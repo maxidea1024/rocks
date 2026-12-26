@@ -3,6 +3,7 @@
 #include "AnimationMachineDocumentScene.h"
 
 #include <AnimationGraphTools/AnimationTransitionGraph.h>
+#include <Base/InitializerList.h>
 #include <NodeGraph/GraphIdMapping.h>
 #include <NodeGraph/GraphOwnership.h>
 #include <NodeGraph/NodePropertyReader.h>

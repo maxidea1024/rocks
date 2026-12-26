@@ -1,5 +1,6 @@
 #include <Animation/ClipSource.h>
 #include <AnimationTools/AnimationEventDraft.h>
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/NamePool.h>
 

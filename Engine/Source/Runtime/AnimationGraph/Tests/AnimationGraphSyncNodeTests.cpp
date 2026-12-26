@@ -2,6 +2,7 @@
 
 #include <AnimationGraph/Nodes/AnimationSyncNodeProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationSyncNodeProperties.h>
+#include <Base/InitializerList.h>
 
 // 재생 노드의 동기 속성과 Sync 노드다(Docs/Design/AnimationGraph 18.2절). 클립은 모두 x가 0에서 8로
 // 가고 마커가 없다. 그래서 맞춘 재생은 길이가 달라도 x가 같다.

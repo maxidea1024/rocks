@@ -4,6 +4,7 @@
 #include <AnimationGraph/Nodes/AnimationSlotNodeProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationSlotNodeProperties.h>
 #include <AnimationRuntime/Composition/AnimationCompositionWeight.h>
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 

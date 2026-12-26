@@ -4,6 +4,7 @@
 #include <AnimationGraph/AnimationPoseSpace.h>
 #include <AnimationGraph/Nodes/AnimationCurveProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationCurveProperties.h>
+#include <Base/InitializerList.h>
 #include <Meta/GeneratedType.h>
 #include <TestSupport/NFailAllocator.h>
 

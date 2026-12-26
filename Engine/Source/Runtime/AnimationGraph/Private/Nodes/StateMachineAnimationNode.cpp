@@ -14,6 +14,7 @@
 #include <AnimationRuntime/PoseBlend.h>
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <AnimationRuntime/RequiredBones.h>
+#include <Base/Compiler.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 

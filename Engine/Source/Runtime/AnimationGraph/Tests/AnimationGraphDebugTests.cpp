@@ -3,6 +3,7 @@
 #include "AnimationGraphSyncTestScene.h"
 
 #include <AnimationGraph/Trace/AnimationGraphTrace.h>
+#include <Base/Compiler.h>
 #include <Platform/PlatformMath.h>
 
 #include <Base/InitializerList.h>

@@ -3,6 +3,7 @@
 #include "AnimationStateMachine.h"
 
 #include <AnimationGraph/AnimationPoseBuffer.h>
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Result.h>
 
@@ -44,7 +45,7 @@ public:
     void Finish() noexcept;
 
 private:
-    static constexpr uint32 NoBuffer = 0xffffffffu;
+    static constexpr uint32 NoBuffer = NumericLimits<uint32>::Max();
 
     // 전이 그래프의 node가 buffer를 그대로 결과로 삼는다.
     void Share(uint32 node, uint32 buffer) noexcept;

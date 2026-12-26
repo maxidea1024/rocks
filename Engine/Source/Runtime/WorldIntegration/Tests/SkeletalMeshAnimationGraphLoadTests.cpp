@@ -1,6 +1,7 @@
 #include "AnimationCompositionLoadTestSupport.h"
 #include "AnimationGraphLogTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <WorldIntegration/Components/AnimationGraphShared.h>
 #include <WorldIntegration/Components/AnimationMode.h>
 

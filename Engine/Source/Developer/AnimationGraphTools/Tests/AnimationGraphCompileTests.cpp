@@ -3,6 +3,7 @@
 
 #include <AnimationGraph/Nodes/AnimationMapRangeProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationMapRangeProperties.h>
+#include <Base/InitializerList.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 문서를 프로그램으로 바꾸는 시험이다(Docs/Design/AnimationGraph 13.7절).

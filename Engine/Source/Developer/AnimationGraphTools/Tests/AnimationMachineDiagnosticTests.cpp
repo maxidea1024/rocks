@@ -7,6 +7,7 @@
 #include <AnimationGraph/Nodes/AnimationTransitionRequestedProperties.h>
 #include <AnimationGraph/Nodes/AnimationTwoWayBlendProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationTwoWayBlendProperties.h>
+#include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/PlatformMath.h>
 #include <Serialization/Archive.h>

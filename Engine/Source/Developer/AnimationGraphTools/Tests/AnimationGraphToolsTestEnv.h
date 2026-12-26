@@ -255,7 +255,7 @@ struct GraphScene {
     }
 
     void AddParameter(StringView name, AnimationValueType type, float value = 0.0f) noexcept {
-        AnimationGraphParameter parameter(env.Memory());
+        AnimationGraphParameter parameter;
         parameter.name = env.N(name);
         parameter.type = type;
         parameter.defaultValue.x = value;

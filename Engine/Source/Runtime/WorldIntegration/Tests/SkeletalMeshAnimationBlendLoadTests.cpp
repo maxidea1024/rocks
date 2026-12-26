@@ -1,5 +1,6 @@
 #include "AnimationCompositionLoadTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <WorldIntegration/Components/AnimationBlendShared.h>

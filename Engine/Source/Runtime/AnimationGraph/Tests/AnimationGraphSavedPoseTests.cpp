@@ -1,5 +1,7 @@
 #include "AnimationGraphPlayTestScene.h"
 
+#include <Base/InitializerList.h>
+
 // 저장한 pose와 초기화다(Docs/Design/AnimationGraph 14.5·14.7절).
 namespace animation_graph_saved_pose_tests {
 

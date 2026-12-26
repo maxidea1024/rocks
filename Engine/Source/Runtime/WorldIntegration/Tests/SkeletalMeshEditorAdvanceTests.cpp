@@ -1,5 +1,6 @@
 #include "AnimationPostProcessRig.h"
 
+#include <Base/Compiler.h>
 #include <Platform/PlatformMath.h>
 #include <World/WorldCreationPermit.h>
 

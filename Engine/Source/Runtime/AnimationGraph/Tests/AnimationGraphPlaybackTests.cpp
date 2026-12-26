@@ -5,6 +5,7 @@
 #include <AnimationGraph/Nodes/AnimationClipSampleProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationClipSampleProperties.h>
 #include <AnimationRuntime/Blend/AnimationBlendEvaluation.h>
+#include <Base/InitializerList.h>
 
 // 클립과 블렌드의 재생과 표본이다(Docs/Design/AnimationGraph 14.6·14.8절).
 namespace animation_graph_playback_tests {

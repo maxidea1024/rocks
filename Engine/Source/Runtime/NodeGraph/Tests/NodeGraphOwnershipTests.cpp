@@ -1,5 +1,6 @@
 #include "NodeGraphMachineTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <NodeGraph/GraphConnectCheck.h>
 #include <NodeGraph/GraphFold.h>
 

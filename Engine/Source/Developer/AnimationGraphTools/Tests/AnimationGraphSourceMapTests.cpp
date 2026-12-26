@@ -3,6 +3,7 @@
 #include <AnimationGraph/AnimationProgramFormat.h>
 #include <AnimationGraph/AnimationProgramLimits.h>
 #include <AnimationGraphTools/AnimationGraphSourceMap.h>
+#include <Base/Compiler.h>
 #include <ContentHashing/ContentHasher.h>
 #include <TestSupport/NFailAllocator.h>
 

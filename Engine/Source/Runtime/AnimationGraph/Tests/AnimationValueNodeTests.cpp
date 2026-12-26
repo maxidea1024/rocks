@@ -1,5 +1,6 @@
 #include "AnimationGraphTestScene.h"
 
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Text/StringBuilder.h>
 

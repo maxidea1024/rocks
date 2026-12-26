@@ -8,6 +8,7 @@
 #include <AnimationGraph/AnimationProgramLimits.h>
 #include <AnimationRuntime/SharedAnimationClipReader.h>
 #include <AssetRuntime/Package.generated.h>
+#include <Base/Compiler.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>

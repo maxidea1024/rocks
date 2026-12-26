@@ -1,6 +1,7 @@
 #include <Animation/Tests/CompositionTestSupport.h>
 
 #include <AnimationTools/AnimationCompositionImport.h>
+#include <Base/Compiler.h>
 #include <TestSupport/Test.h>
 
 #include "ImportContextTestSupport.h"

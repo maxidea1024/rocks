@@ -8,6 +8,7 @@
 #include <AnimationGraph/Nodes/AnimationRandomEntry.h>
 #include <AnimationGraph/Nodes/AnimationRemoveCurvesProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationRemoveCurvesProperties.h>
+#include <Base/InitializerList.h>
 
 // 무작위 재생과 커브 노드의 컴파일이다(Docs/Design/AnimationGraph 17.7, 17.8절).
 namespace animation_asset_node_compile_tests {

@@ -3,6 +3,7 @@
 #include <AnimationGraph/AnimationProgramLimits.h>
 #include <AnimationGraph/Nodes/AnimationSyncMarkerProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationSyncMarkerProperties.h>
+#include <Base/InitializerList.h>
 
 // 입력 pose와 그래프 부르기의 컴파일과 진단이다(Docs/Design/AnimationGraph 19.2·19.3절).
 namespace animation_call_diagnostic_tests {

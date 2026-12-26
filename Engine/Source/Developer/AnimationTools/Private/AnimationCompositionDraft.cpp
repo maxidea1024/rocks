@@ -1,5 +1,6 @@
 #include <Animation/Composition/AnimationCompositionValidation.h>
 #include <AnimationTools/AnimationCompositionDraft.h>
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 
 // 컴포지션 초안의 세그먼트, 트랙, 섹션 편집이다(Docs/Design/AnimationComposition 13.4절). 연결과

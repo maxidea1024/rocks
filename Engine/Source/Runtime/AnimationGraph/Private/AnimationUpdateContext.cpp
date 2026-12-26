@@ -4,6 +4,7 @@
 #include <AnimationGraph/AnimationClipPlayback.h>
 #include <AnimationGraph/AnimationGraphInstance.h>
 #include <AnimationGraph/AnimationUpdateContext.h>
+#include <Base/Compiler.h>
 #include <Core/Assert.h>
 #include <Core/Hash/TypeHash.h>
 

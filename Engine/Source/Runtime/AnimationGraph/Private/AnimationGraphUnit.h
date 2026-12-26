@@ -11,6 +11,7 @@
 #include <AnimationGraph/AnimationRemainingTime.h>
 #include <AnimationGraph/AnimationValueEvaluator.h>
 #include <AnimationRuntime/RequiredBones.h>
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>

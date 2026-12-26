@@ -10,6 +10,7 @@
 #include <AnimationGraph/Nodes/AnimationClipSampleProperties.h>
 #include <AnimationGraph/Nodes/AnimationSyncNodeProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationSyncNodeProperties.h>
+#include <Base/InitializerList.h>
 
 // 동기 그룹 속성의 컴파일이다(Docs/Design/AnimationGraph 18.2절).
 namespace animation_sync_compile_tests {

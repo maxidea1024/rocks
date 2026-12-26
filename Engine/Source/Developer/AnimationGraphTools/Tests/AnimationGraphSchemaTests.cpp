@@ -1,5 +1,6 @@
 #include "AnimationGraphEditTestScene.h"
 
+#include <Base/InitializerList.h>
 #include <NodeGraph/GraphPinValue.h>
 #include <Platform/PlatformMath.h>
 

@@ -1,5 +1,7 @@
 #include "AnimationGraphLayerTestScene.h"
 
+#include <Base/InitializerList.h>
+
 // 레이어를 바꿀 때 바깥의 입력이 이어지는지, 부르는 노드를 되돌리는 것과 겹칠 때와 남은 시간이다
 // (Docs/Design/AnimationGraph 19.6, 19.8절). 시간은 모두 이진 소수다.
 namespace animation_graph_layer_input_tests {

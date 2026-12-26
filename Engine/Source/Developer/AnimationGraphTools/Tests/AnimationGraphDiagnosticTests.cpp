@@ -9,6 +9,7 @@
 #include <AnimationGraph/Nodes/AnimationSelectByNameProperties.h>
 #include <AnimationGraph/Nodes/AnimationTwoWayBlendProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationTwoWayBlendProperties.h>
+#include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
 
 // 진단 코드마다 그 코드만 나오는 문서 하나다(Docs/Design/AnimationGraph 13.11절).

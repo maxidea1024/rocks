@@ -1,5 +1,7 @@
 #include "AnimationGraphSyncTestScene.h"
 
+#include <Base/InitializerList.h>
+
 // 그룹에 든 재생이 내는 이벤트와 root motion, 블렌드의 그룹이다(Docs/Design/AnimationGraph 7.4,
 // 18.3, 18.7절).
 namespace animation_graph_sync_output_tests {

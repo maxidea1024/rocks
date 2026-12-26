@@ -13,6 +13,7 @@
 #include <AnimationGraph/Nodes/AnimationPoseLayer.h>
 #include <AnimationGraph/Nodes/AnimationRemoveCurvesProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationRemoveCurvesProperties.h>
+#include <Base/InitializerList.h>
 
 // 커브 노드와 LOD 상한이다(Docs/Design/AnimationGraph 17.8절).
 namespace animation_graph_curve_node_tests {

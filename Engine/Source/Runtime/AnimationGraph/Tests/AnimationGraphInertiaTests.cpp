@@ -4,6 +4,7 @@
 #include <Animation/Composition/CompositionBlendMode.h>
 #include <AnimationRuntime/InertialOffset.h>
 #include <AnimationRuntime/PoseInertializer.h>
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 
 // 관성 노드, 관성 요청의 길, 고르기와 슬롯의 관성이다(Docs/Design/AnimationGraph 15.8절). 시간은

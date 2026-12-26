@@ -1,5 +1,6 @@
 #include "CompositionTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 애니메이션 컴포지션 에셋 시험이다(Docs/Design/AnimationComposition 4장, 11.2절 — ACM1): 기본값,

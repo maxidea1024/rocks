@@ -1,5 +1,7 @@
 #include "AnimationGraphSyncTestScene.h"
 
+#include <Base/InitializerList.h>
+
 // 동기 그룹에 들어가기와 이끄는 재생 고르기다(Docs/Design/AnimationGraph 7.1, 18.3절).
 namespace animation_graph_sync_role_tests {
 

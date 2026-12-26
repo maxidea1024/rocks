@@ -53,7 +53,7 @@ struct AnimationGraphParameter {
     Name name;
     AnimationValueType type = AnimationValueType::Float;
     AnimationGraphValue defaultValue;
-    String tooltip;
+    Text tooltip;
 };
 ```
 

@@ -5,6 +5,7 @@
 #include <AnimationGraph/Nodes/AnimationStateValueProperties.h>
 #include <AnimationGraph/Nodes/AnimationTwoWayBlendProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationTwoWayBlendProperties.h>
+#include <Base/InitializerList.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 상태 기계가 있는 문서를 프로그램의 표로 바꾸는 시험이다(Docs/Design/AnimationGraph 16.5절).

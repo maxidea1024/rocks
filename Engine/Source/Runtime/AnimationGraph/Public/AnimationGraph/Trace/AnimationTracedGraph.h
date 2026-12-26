@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Text/Name.h>
 
@@ -8,7 +9,7 @@ namespace rocks {
 class AnimationGraphBinding;
 
 // 부른 그래프가 없다(AnimationTracedGraph::caller).
-inline constexpr uint32 NoTracedAnimationGraph = 0xffffffffu;
+inline constexpr uint32 NoTracedAnimationGraph = NumericLimits<uint32>::Max();
 
 // 도는 그래프 하나다(AnimationGraphTrace::graphs).
 struct AnimationTracedGraph {

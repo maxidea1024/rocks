@@ -8,6 +8,7 @@
 #include <AnimationGraph/Nodes/AnimationSelectByIntProperties.h>
 #include <AnimationGraph/Nodes/AnimationSelectByNameProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationSelectByNameProperties.h>
+#include <Base/InitializerList.h>
 
 // 고르기 노드 셋이다(Docs/Design/AnimationGraph 14.8절).
 namespace animation_graph_select_tests {

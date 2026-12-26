@@ -5,6 +5,7 @@
 #include <AnimationGraph/Nodes/AnimationMultiBlendProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationMultiBlendProperties.h>
 #include <AnimationRuntime/PoseAdditive.h>
+#include <Base/InitializerList.h>
 
 // 가산을 만들고 더하기다(Docs/Design/AnimationGraph 14.8절).
 namespace animation_graph_additive_tests {

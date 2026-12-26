@@ -1,5 +1,6 @@
 #include <Animation/Blend/AnimationBlendValidation.h>
 #include <AnimationTools/AnimationBlendDraft.h>
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 
 // 블렌드 초안이다(Docs/Design/AnimationBlend 10.3절).

@@ -4,6 +4,7 @@
 #include <AnimationGraph/Nodes/AnimationStateSecondsProperties.h>
 #include <AnimationGraph/Nodes/AnimationStateValueProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationStateValueProperties.h>
+#include <Base/InitializerList.h>
 
 // 상태 값을 읽는 노드와 조건의 계산이다(Docs/Design/AnimationGraph 16.7절).
 namespace animation_graph_machine_value_tests {

@@ -4,6 +4,7 @@
 #include <Animation/ClipSource.h>
 #include <Animation/Composition/AnimationComposition.generated.h>
 #include <Animation/Skeleton.generated.h>
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <CurveAssets/FloatCurveAsset.generated.h>
 #include <Object/ObjectRegistry.h>

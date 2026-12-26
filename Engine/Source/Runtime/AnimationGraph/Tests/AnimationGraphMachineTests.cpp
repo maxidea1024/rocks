@@ -1,6 +1,7 @@
 #include "AnimationGraphMachineTestScene.h"
 
 #include <AnimationGraph/AnimationProgramLimits.h>
+#include <Base/InitializerList.h>
 
 // 상태 기계의 전이 규칙이다(Docs/Design/AnimationGraph 6.2–6.5절, 16.9절). 섞는 모양이 고르므로
 // 값을 손으로 계산한다.

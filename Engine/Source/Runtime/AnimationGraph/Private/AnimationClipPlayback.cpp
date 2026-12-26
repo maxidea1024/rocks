@@ -1,5 +1,6 @@
 #include <AnimationGraph/AnimationClipPlayback.h>
 #include <AnimationGraph/AnimationGraphData.h>
+#include <Base/Compiler.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 

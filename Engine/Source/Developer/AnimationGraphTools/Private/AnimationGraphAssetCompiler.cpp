@@ -10,6 +10,7 @@
 #include <AnimationGraphTools/AnimationGraphSignature.h>
 #include <AnimationGraphTools/AnimationGraphSourceMap.h>
 #include <AssetRuntime/Package.generated.h>
+#include <Base/Compiler.h>
 #include <Core/Assert.h>
 #include <Core/Move.h>
 #include <CurveAssets/FloatCurveAsset.generated.h>

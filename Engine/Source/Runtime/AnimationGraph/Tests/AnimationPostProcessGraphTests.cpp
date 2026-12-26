@@ -6,6 +6,7 @@
 #include <AnimationGraph/AnimationTransitionRequestOptions.h>
 #include <AnimationGraph/Nodes/AnimationTransitionRequestedProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationTransitionRequestedProperties.h>
+#include <Base/InitializerList.h>
 
 // 후처리 그래프로 도는 인스턴스다(Docs/Design/AnimationGraph 19.9절): 바깥에서 준 입력 pose와
 // "PostProcess"로 시작하는 경로.

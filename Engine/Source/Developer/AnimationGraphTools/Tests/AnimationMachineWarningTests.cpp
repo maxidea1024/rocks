@@ -2,6 +2,7 @@
 
 #include <AnimationGraph/Nodes/AnimationTwoWayBlendProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationTwoWayBlendProperties.h>
+#include <Base/InitializerList.h>
 
 // 상태 기계의 경고마다 그 경고만 나오는 문서와, 비슷하지만 알리지 않아야 하는 문서다
 // (Docs/Design/AnimationGraph 16.5절).

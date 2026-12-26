@@ -2,6 +2,7 @@
 
 #include <AnimationGraph/Nodes/AnimationSavedPoseProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationSavedPoseProperties.h>
+#include <Base/InitializerList.h>
 #include <Core/Math/RandomStream.h>
 #include <TestSupport/NFailAllocator.h>
 

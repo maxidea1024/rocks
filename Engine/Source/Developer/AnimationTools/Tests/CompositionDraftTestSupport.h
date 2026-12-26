@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AnimationTools/AnimationCompositionDraft.h>
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
