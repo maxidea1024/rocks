@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 180 | 2026-12-26 | 6.9절 "입자 공급 함수": 공급 헤더를 렌더러의 것 하나로 합치고 컴파일 시험을 렌더러의 실제 pass와 정점 입력 넷으로 옮김(Renderer FU13 후속). 16절 MRD20 반영. 원본 필드 `MaterialTraitsDesc::usesDistortion` 삭제(개정 172의 후속 — 파생 값 `MaterialShaderTraits::usesDistortion`은 그대로). 5.6.1절 "오류 모으기": 한 핀의 오류가 다른 핀의 오류를 가리지 않는다. 178·179는 Renderer와 Terrain 몫 |
 | 177 | 2026-12-25 | 결정 MD4: D3D11 SM5의 단계당 텍스처 상한 16 → 128(Renderer 결정 RN13 개정 746, 사용자 결정). 생성 원문은 바뀌지 않는다 |
 | 176 | 2026-12-25 | 7.9절 추가: 암묵 미분이 있는 함수는 기울기를 직접 계산하는 값 블록을 함께 낸다(`MATERIAL_ANALYTIC_DERIVATIVES` — Polyte PY7a, PYR3). `MaterialInputs`에 그때만 `derivativeCorner` 칸이 있다. 보통 pass가 컴파일하는 내용은 바뀌지 않는다. |
 | 175 | 2026-12-25 | 5.6.1절: 교환이 고전 루트를 결과 노드 고전 핀에 바로 잇는 것(UnrealExchange UX11)을 반영했다. 연결 없는 Tangent 핀은 world 공간에서도 핀 값 (1, 0, 0)임을 UE 근거와 함께 적고 시험을 더했다(동작은 그대로) |

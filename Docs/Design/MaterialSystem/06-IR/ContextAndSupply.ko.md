@@ -225,19 +225,8 @@ MS2b는 네 묶음으로 나눈다. 묶음마다 시험을 함께 넣고, 리뷰
 - 모두 공급 기능 `Particle` 하나에 묶인다. Plume 정점 입력 타입은 이 기능을 선언하고 `MATERIAL_SUPPLY_PARTICLE` 칸을 채운다(이 절 "공급 표지"). 공급하지 않는 칸은 UE 기본값이다(예: ParticleMotionBlurFade 1).
 - 값과 입자 속성의 대응은 Plume이 UE Niagara 정점 팩터리를 따라 정한다(Plume 10.8절). 머티리얼 쪽 원문은 바뀌지 않는다.
 
-**입자 공급 함수(개정 160 — Plume PU6 선행).** `MATERIAL_SUPPLY_PARTICLE`을 켠 pass가 정의해야 하는 `MaterialPass<이름>` 함수는 공용 헤더 `Engine/Shaders/Private/Material/MaterialPassParticleSupply.rsh`가 모두 정의한다. 정점 입력은 값만 채운다.
-- **include 순서.** `MaterialContext.rsh` → 렌더러 `MaterialPassSupply.rsh` → (장면 공급이 있으면) `MaterialPassSceneSupply.rsh` → 이 헤더 → `MaterialCommon.rsh`다. 렌더러 헤더의 `MaterialPassDoubleFromParts`·`MaterialPassRelativeFromDouble`·`MaterialPassAffine`·`MaterialPassSceneDepthAtUv`와 view 상수의 카메라 위치를 읽는다.
-- **채우기.** 정점 입력은 `Evaluate*` 전에 `MATERIAL_PASS_FILL_PARTICLE_DEFAULTS`(정점 단계는 `MATERIAL_PASS_FILL_PREVIOUS_PARTICLE_DEFAULTS`도)로 칸을 UE 기본값(색·motion blur 감쇠 1, 나머지 0)으로 채우고 가진 값을 덮어쓴다. 칸이 없는 함수형 값은 정적 상태 `MaterialPassParticle`에 둔다.
-
-| `MaterialPassParticle` 칸 | 뜻 | 읽는 문맥 값 |
-|---|---|---|
-| `radius` | 입자 반지름(cm — UE `TranslatedWorldPositionAndSize.w`) | ParticleRadius(하한 0.001 — UE `BaseMaterialExpressions.ini`), SphericalParticleOpacity(하한 1e-6) |
-| `spriteRotation` | Sprite 회전(라디안) | ParticleSpriteRotation(라디안, 도) |
-| `macroUv` | MacroUV 중심(NDC xy)·배율(zw) | ParticleMacroUv |
-| `dynamicParameter0`–`3`, `dynamicParameterValidMask` | 값과 쓴 성분의 비트(번호 × 4 + 성분 — UE `DynamicParameterValidMask`) | DynamicParameter. 꺼진 성분은 노드 기본값이다 |
-| `particleToWorld3x3`, `worldToParticle3x3`, `originTranslated` | 메시 입자의 변환과 그 역(행 벡터), 원점의 카메라 상대 위치 | ParticleToWorld·WorldToParticle과 입자 공간 변환. 행렬 칸은 `MATERIAL_PASS_FILL_PARTICLE_TRANSFORM_FIELDS`로 채운다 |
-
-- **변환.** 원점을 카메라 상대로 두어 큰 세계에서도 정밀도를 지킨다. 이전 프레임 변환은 UE처럼 현재 입자 변환에 이전 카메라 위치(`PrevPreViewTranslation`)만 쓴다. Sprite·Ribbon은 UE처럼 변환을 채우지 않는다. 그때 입자 공간 변환 값은 의미가 없고 UE와도 다르다(회전·크기는 0이고 이동만 남는다 — UE는 0 행렬, Rocks는 카메라 위치). "Instance & Particle Space" 변환은 입자 공급이 아니라 primitive 공급(인스턴스 변환)이 준다.
-- **구형 불투명도.** UE `GetSphericalParticleOpacity`(`MaterialTemplate.ush:2692`)와 같은 식이다. 장면 공급이 없는 pass의 장면 깊이는 UE `SCENE_TEXTURES_DISABLED_SCENE_DEPTH_VALUE`(1e6 — 불투명 물체에 잘리지 않음)다. 그림자 깊이 pass는 include 전에 `MATERIAL_PASS_SPHERICAL_OPACITY_FOR_SHADOW_DEPTHS`를 1로 정의한다(구 전체 두께, near 평면 감쇠 없음).
-- **입자가 아닌 메시(개정 173 — MRD20).** UE는 물체 중심·반지름으로 구형 불투명도를 낸다(`MaterialTemplate.ush:2703–2710` `HAS_PRIMITIVE_UNIFORM_BUFFER` 갈래). Rocks는 문맥 값 표의 대체 함수로 낸다. 값에 `substituteDefine`(`MATERIAL_PASS_HAS_OBJECT_SPHERE`)과 `substituteName`(`SphericalObjectOpacity`)이 있으면, 공급 기능 `Particle`이 꺼진 pass 가운데 그 표시를 1로 정의한 pass는 기본값 대신 `MaterialPassSphericalObjectOpacity(c, a0)`를 부른다. 입자 공급이 켜진 pass는 표시와 상관없이 입자 값을 쓴다. 표시가 없는 pass는 지금처럼 0이다. pass는 `MaterialContext.rsh`를 include하기 전에 표시를 정의한다. 함수와 표시는 렌더러 메시 pass가 둔다(Renderer 53.13절). 그 pass가 들어오기 전에는 표시를 정의하는 곳이 없어 결과가 달라지지 않는다.
-- **시험.** `MaterialParticleSupply_Compile`: 입자 값을 모두 읽는 머티리얼(픽셀·정점)을 장면 공급이 있는 pass·없는 pass·그림자 깊이 pass로 모든 셰이더 형식에서 경고 없이 컴파일하고, 함수형 값이 원문에 남았는지 본다. `TransformParticleVectorToTranslatedWorld`는 벡터 변환이 World를 거쳐 만드는 노드가 없으므로 시험 pass가 직접 부른다. 렌더러 헤더의 함수는 시험 pass가 같은 꼴로 대신한다. 실제 렌더러 헤더와 함께 도는 그림과 값 확인은 Plume PU6의 장면 시험이 한다.
+**입자 공급 함수(개정 180 — 개정 160을 대신한다).** `MATERIAL_SUPPLY_PARTICLE`을 켠 pass가 정의해야 하는 `MaterialPass<이름>` 함수는 렌더러의 `Engine/Shaders/Private/BasePass/MaterialPassParticleSupply.rsh`가 모두 정의한다(Renderer 53.13절). 개정 160이 머티리얼 쪽에 둔 같은 이름의 헤더는 쓰는 pass가 없어 지웠다.
+- **나눔.** 문맥 값 표(값 이름, 인자, 단계, 기본값)는 머티리얼이 정한다. 값을 어떻게 얻는지와 정점 입력이 채우는 상태는 렌더러가 정한다. 표에 입자 값을 더하면 렌더러 헤더에도 같은 이름의 함수를 더해야 한다. 빠뜨리면 아래 시험이 컴파일 오류로 알린다.
+- **값.** 식과 단위는 UE를 따른다. ParticleRadius의 하한은 0.001이고, ParticleSpriteRotation은 (라디안, 도)이며, DynamicParameter에서 쓰지 않은 성분은 노드 기본값이다. Sprite·Ribbon의 입자 변환은 항등이다(UE 정점 팩터리도 채우지 않는다).
+- **입자가 아닌 메시(개정 173 — MRD20).** UE는 물체 중심·반지름으로 구형 불투명도를 낸다(`MaterialTemplate.ush:2703–2710` `HAS_PRIMITIVE_UNIFORM_BUFFER` 갈래). Rocks는 문맥 값 표의 대체 함수로 낸다. 값에 `substituteDefine`(`MATERIAL_PASS_HAS_OBJECT_SPHERE`)과 `substituteName`(`SphericalObjectOpacity`)이 있으면, 공급 기능 `Particle`이 꺼진 pass 가운데 그 표시를 1로 정의한 pass는 기본값 대신 `MaterialPassSphericalObjectOpacity(c, a0)`를 부른다. 입자 공급이 켜진 pass는 표시와 상관없이 입자 값을 쓴다. 표시가 없는 pass는 지금처럼 0이다. pass는 `MaterialContext.rsh`를 include하기 전에 표시를 정의한다. 함수와 표시는 렌더러 메시 pass가 둔다(Renderer 53.13절 — `MeshPassCommon.rsh`, `BasePass/MaterialPassSphericalOpacity.rsh`).
+- **시험.** `MaterialParticleSupply_Compile`: 입자 값을 모두 읽는 머티리얼(픽셀 판·정점 판)을 렌더러의 실제 pass로 모든 셰이더 형식에서 경고 없이 컴파일한다. pass는 장면 깊이를 읽는 투명 pass, 읽지 않는 Forward+ 불투명 pass, 그림자 깊이 pass 셋이다. 정점 입력은 PlumeSprite·PlumeRibbon·PlumeMesh·StaticMesh 넷이다. 앞의 셋은 입자의 구, StaticMesh는 물체의 구로 불투명도를 내는지도 전처리 결과에서 본다. `TransformParticleVectorToTranslatedWorld`는 만드는 노드가 없으므로(벡터 변환이 World를 거친다) 시험이 부르는 함수를 원문 앞에 붙인다. 그림과 값은 Sandbox 장면 시험이 본다.
