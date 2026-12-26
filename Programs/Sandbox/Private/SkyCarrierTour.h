@@ -44,9 +44,9 @@ public:
         motion_ = motion;
     }
 
-    // 투어를 움직인 뒤, 조종석 장면이면 구름 표본을 촘촘히 한다.
+    // 투어를 움직인 뒤 그 장면의 설정(구름 표본 간격, Radia의 빠른 카메라)을 넣는다.
     void OnTick(const rocks::TickContext& context) noexcept override;
-    // 바꾼 구름 설정을 되돌린다.
+    // 바꾼 설정을 되돌린다.
     void OnDestroy(rocks::EndPlayReason reason) noexcept override;
 
 protected:
@@ -57,13 +57,14 @@ protected:
     bool CutsOnStart(double seconds) const noexcept override;
 
 private:
-    // 구름 표본 간격 설정을 범위 임시 변경 층에 넣는다. 비었으면 뺀다. 이미 그 값이면 무동작이다.
-    void SetCloudSampling(rocks::StringView kilometers) noexcept;
+    // 출격 구간 leg(SkyCarrierSortieLeg의 값, 구간 밖이면 -1)의 설정을 범위 임시 변경 층에 넣고
+    // 앞 구간의 것은 뺀다. 같은 구간이면 무동작이다.
+    void ApplySettings(rocks::int32 leg) noexcept;
 
     rocks::Vec3d origin_;
     rocks::ObjectHandle motion_;
-    // 넣어 둔 표본 간격 값이다(상수를 가리킨다).
-    rocks::StringView cloudSampling_;
+    // 설정을 넣어 둔 구간이다. -1이면 넣은 것이 없다.
+    rocks::int32 settingsLeg_ = -1;
 };
 
 // tour가 가리키는 투어 카메라의 시각(초)이다. 투어가 꺼져 있거나, 시작을 기다리거나, 카메라가

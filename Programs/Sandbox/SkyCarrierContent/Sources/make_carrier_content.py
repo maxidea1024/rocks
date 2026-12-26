@@ -689,26 +689,32 @@ def imports(only):
     for slot in used:
         texture_set, tile, tint, metallic, roughness, emissive, strength = table[slot]
         name = instance_of[slot] = WHOLE.get(slot, f"MI_{slot}")
-        if slot in WHOLE or not wanted(f"{ROOT}/Materials/{name}"):
+        if slot in WHOLE:
             continue
-        fresh(f"{ROOT}/Materials/{name}")
-        # The sky light knows no walls: what stands inside the tunnel says itself that it does not see the sky.
-        shade = {"Occlusion": 0.04} if slot.startswith("Tunnel") else BELLY_LOOK if slot.startswith("Belly") else {}
-        if slot == "SmokedGlass":
-            run(instance(name, "M_CarrierCanopy", {"Opacity": 0.28}, {"Tint": tint}, {}))
-        elif texture_set:
-            chips, rust = WEAR.get(texture_set, (0.0, 0.0))
-            broad = 0 if texture_set in ("Fighter", "Lifter", "Rim") else 0.8          # one unwrapped sheet, not a tile
-            mean = float(np.asarray(Image.open(HERE / f"Textures/T_{texture_set}_ORM.png"))[..., 1].mean() / 255)
-            run(instance(name, "M_CarrierSurface", {"BroadStrength": broad, "BroadMean": round(mean, 4), "TileMetres": tile or 6.4,
-                                                       "EdgeWear": chips, "Rust": rust, **shade}, {"Tint": tint},
-                         {"BaseColor": f"T_{texture_set}_BaseColor", "Orm": f"T_{texture_set}_ORM", "OrmBroad": f"T_{texture_set}_ORM",
-                          "Normal": f"T_{texture_set}_Normal"}))
-        else:
-            chips, rust = (0.0, 0.0) if emissive or slot in ("Glass", "Rubber") else WEAR[""]
-            run(instance(name, "M_CarrierPlain", {"Metallic": metallic, "Roughness": roughness, "EmissiveStrength": strength,
-                                                  "EdgeWear": chips, "Rust": rust, **shade},
-                         {"Tint": tint, "Emissive": emissive or (0, 0, 0)}, {}))
+        looks = {name: BELLY_LOOK if slot.startswith("Belly") else {}}
+        if slot.startswith("Tunnel"):
+            # The sky light knows no walls: what stands inside the tunnel says itself that it does not see the sky. Radia works
+            # the walls out by itself and would lose the lamps' bounced light to this, so the tunnel swaps to _Open under it.
+            looks = {name: {"Occlusion": 0.04}, f"{name}_Open": {"Occlusion": 1.0}}
+        for name, shade in looks.items():
+            if not wanted(f"{ROOT}/Materials/{name}"):
+                continue
+            fresh(f"{ROOT}/Materials/{name}")
+            if slot == "SmokedGlass":
+                run(instance(name, "M_CarrierCanopy", {"Opacity": 0.28}, {"Tint": tint}, {}))
+            elif texture_set:
+                chips, rust = WEAR.get(texture_set, (0.0, 0.0))
+                broad = 0 if texture_set in ("Fighter", "Lifter", "Rim") else 0.8          # one unwrapped sheet, not a tile
+                mean = float(np.asarray(Image.open(HERE / f"Textures/T_{texture_set}_ORM.png"))[..., 1].mean() / 255)
+                run(instance(name, "M_CarrierSurface", {"BroadStrength": broad, "BroadMean": round(mean, 4), "TileMetres": tile or 6.4,
+                                                           "EdgeWear": chips, "Rust": rust, **shade}, {"Tint": tint},
+                             {"BaseColor": f"T_{texture_set}_BaseColor", "Orm": f"T_{texture_set}_ORM", "OrmBroad": f"T_{texture_set}_ORM",
+                              "Normal": f"T_{texture_set}_Normal"}))
+            else:
+                chips, rust = (0.0, 0.0) if emissive or slot in ("Glass", "Rubber") else WEAR[""]
+                run(instance(name, "M_CarrierPlain", {"Metallic": metallic, "Roughness": roughness, "EmissiveStrength": strength,
+                                                      "EdgeWear": chips, "Rust": rust, **shade},
+                             {"Tint": tint, "Emissive": emissive or (0, 0, 0)}, {}))
     for name in MESHES:
         path = f"{ROOT}/Meshes/{name}"
         if not wanted(path):

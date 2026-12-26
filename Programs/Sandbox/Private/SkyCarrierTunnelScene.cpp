@@ -15,6 +15,8 @@
 #include <World/PostProcess/PostProcessComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/StaticMeshComponent.h>
 
 namespace sandbox {
 
@@ -31,6 +33,17 @@ constexpr const char* TunnelMeshPaths[] = {
     "/Game/SkyCarrier/Meshes/SM_Tunnel_Lift"};
 constexpr rocks::usize TunnelMeshCount = sizeof(TunnelMeshPaths) / sizeof(TunnelMeshPaths[0]);
 static_assert(TunnelMeshCount == static_cast<rocks::usize>(SkyCarrierTunnelMesh::Lift) + 1);
+
+// 안쪽 재질이다. 앞은 하늘빛을 막는 것, 뒤는 막지 않는 것이다(make_carrier_content.py).
+constexpr const char* LookPaths[][2] = {
+    {"/Game/SkyCarrier/Materials/MI_TunnelWall", "/Game/SkyCarrier/Materials/MI_TunnelWall_Open"},
+    {"/Game/SkyCarrier/Materials/MI_TunnelPanel", "/Game/SkyCarrier/Materials/MI_TunnelPanel_Open"},
+    {"/Game/SkyCarrier/Materials/MI_TunnelRib", "/Game/SkyCarrier/Materials/MI_TunnelRib_Open"},
+    {"/Game/SkyCarrier/Materials/MI_TunnelDeck", "/Game/SkyCarrier/Materials/MI_TunnelDeck_Open"},
+    {"/Game/SkyCarrier/Materials/MI_TunnelRim", "/Game/SkyCarrier/Materials/MI_TunnelRim_Open"},
+    {"/Game/SkyCarrier/Materials/MI_TunnelPipe", "/Game/SkyCarrier/Materials/MI_TunnelPipe_Open"},
+    {"/Game/SkyCarrier/Materials/MI_TunnelAmber", "/Game/SkyCarrier/Materials/MI_TunnelAmber_Open"},
+};
 
 // 터널을 띄우는 덕트의 도는 팬이다: 덕트 가운데까지의 거리와 높이(cm), 도는 속도(도/초)다.
 constexpr const char* UpperFanPath = "/Game/SkyCarrier/Meshes/SM_LiftFan_Upper_Spin";
@@ -65,6 +78,8 @@ constexpr double SpeedIntoDark = 3.6;
 constexpr double SpeedIntoLight = 2.6;
 // 카메라가 터널 안에 있을 때 하늘빛의 몫이다.
 constexpr double SkyInside = 0.03;
+// 카메라가 이만큼 안에 있으면(0–1) 해의 간접광을 끈다.
+constexpr double SunOffInside = 0.5;
 // 자유 이동 중에 노출 범위를 넓히기 시작하는 거리와 다 넓히는 거리(cm)다.
 constexpr double WideFar = 40000.0;
 constexpr double WideNear = 12000.0;
@@ -73,7 +88,7 @@ constexpr double LightTolerance = 0.002;
 } // namespace
 
 SkyCarrierTunnel::SkyCarrierTunnel(rocks::Allocator& allocator) noexcept
-    : Actor(allocator), parts_(allocator) {
+    : Actor(allocator), parts_(allocator), looks_(allocator) {
     PrimaryTick().tick = true;
     // 카메라가 이번 프레임의 자리에 놓인 뒤다.
     PrimaryTick().phase = rocks::TickPhase::PreRender;
@@ -87,6 +102,21 @@ rocks::Result<void> SkyCarrierTunnel::AddPart(rocks::ObjectHandle root) noexcept
     return rocks::Result<void>::Failure(rocks::ErrorCode::OutOfMemory);
 }
 
+rocks::Result<void> SkyCarrierTunnel::AddLook(rocks::AssetId closed, rocks::AssetId open) noexcept {
+    if (closed.IsNull() || open.IsNull() || looks_.TryPushBack(Look{closed, open})) {
+        return rocks::Result<void>::Success();
+    }
+
+    return rocks::Result<void>::Failure(rocks::ErrorCode::OutOfMemory);
+}
+
+void SkyCarrierTunnel::SetOpen(bool open) noexcept {
+    if (open != open_) {
+        open_ = open;
+        dressed_ = 0;
+    }
+}
+
 void SkyCarrierTunnel::OnStart() noexcept {
     Check(GetWorld().With<rocks::PostProcessComponent>(
         effects_, [this](rocks::PostProcessComponent& component) noexcept {
@@ -95,9 +125,16 @@ void SkyCarrierTunnel::OnStart() noexcept {
     Check(GetWorld().With<rocks::SkyLightComponent>(
         skyLight_,
         [this](rocks::SkyLightComponent& light) noexcept { skyIntensity_ = light.Intensity(); }));
+    Check(GetWorld().With<rocks::LightComponentBase>(
+        sun_, [this](rocks::LightComponentBase& light) noexcept {
+            sunIndirect_ = light.IndirectLightingIntensity();
+        }));
+    // 처음 재질은 메시의 것(막는 것)이다.
+    dressed_ = open_ ? 0 : parts_.Size();
 }
 
 void SkyCarrierTunnel::OnTick(const rocks::TickContext&) noexcept {
+    ApplyLooks();
     const double seconds = SkyCarrierTourSecondsIn(GetWorld(), tour_);
     const bool touring = seconds >= 0.0;
     SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
@@ -108,12 +145,42 @@ void SkyCarrierTunnel::OnTick(const rocks::TickContext&) noexcept {
     LocalView view;
     if (!shown || !FindLocalView(GetWorld(), view)) {
         SetLight(0.0, 1.0);
+        SetSunIndirect(true);
         return;
     }
 
     const SkyCarrierTunnelPlace place = SkyCarrierTunnelPlaceOf(view.camera.location - origin_);
     SetLight(touring ? 1.0 : 1.0 - rocks::math::SmoothStep(WideNear, WideFar, place.distance),
              rocks::math::Lerp(1.0, SkyInside, place.inside));
+    SetSunIndirect(place.inside < SunOffInside);
+}
+
+void SkyCarrierTunnel::ApplyLooks() noexcept {
+    for (; dressed_ < parts_.Size(); ++dressed_) {
+        bool waiting = false;
+        const auto dress = [this, &waiting](rocks::StaticMeshComponent& mesh) noexcept {
+            waiting = mesh.NumMaterials() == 0;
+            for (rocks::uint32 slot = 0; slot < mesh.NumMaterials(); ++slot) {
+                const rocks::AssetId drawn = mesh.RenderMaterialAsset(slot);
+                for (const Look& look : looks_) {
+                    if (drawn != (open_ ? look.closed : look.open)) {
+                        continue;
+                    }
+
+                    rocks::SystemAllocator allocator;
+                    rocks::SoftObjectRef<rocks::MaterialBase> material(allocator);
+                    material.asset = open_ ? look.open : look.closed;
+                    Check(mesh.SetMaterial(static_cast<rocks::int32>(slot), material));
+                    break;
+                }
+            }
+        };
+        // 등(점광원)인 부품에서는 실패하고, 바꿀 것이 없으므로 지나간다.
+        (void)GetWorld().With<rocks::StaticMeshComponent>(parts_[dressed_], dress);
+        if (waiting) {
+            return;
+        }
+    }
 }
 
 void SkyCarrierTunnel::Show(bool shown) noexcept {
@@ -159,6 +226,19 @@ void SkyCarrierTunnel::SetLight(double wide, double sky) noexcept {
     }
 }
 
+void SkyCarrierTunnel::SetSunIndirect(bool lit) noexcept {
+    if (lit == sunLit_) {
+        return;
+    }
+
+    sunLit_ = lit;
+    const float intensity = lit ? sunIndirect_ : 0.0f;
+    Check(GetWorld().With<rocks::LightComponentBase>(
+        sun_, [intensity](rocks::LightComponentBase& light) noexcept {
+            return light.SetIndirectLightingIntensity(intensity);
+        }));
+}
+
 void SkyCarrierTunnel::Check(const rocks::Result<void>& changed) noexcept {
     if (!changed && !failed_) {
         rocks::Log::Error(LogSkyCarrierTunnel,
@@ -170,8 +250,8 @@ void SkyCarrierTunnel::Check(const rocks::Result<void>& changed) noexcept {
 
 rocks::Result<void> SpawnSkyCarrierTunnel(rocks::World& world, const rocks::AssetManager& manager,
                                           const rocks::Vec3d& origin, rocks::ObjectHandle tour,
-                                          rocks::ObjectHandle effects,
-                                          rocks::ObjectHandle skyLight) noexcept {
+                                          rocks::ObjectHandle effects, rocks::ObjectHandle skyLight,
+                                          rocks::ObjectHandle sun) noexcept {
     rocks::AssetId meshes[TunnelMeshCount];
     for (rocks::usize index = 0; index < TunnelMeshCount; ++index) {
         meshes[index] = sky_carrier::FindAsset(manager, TunnelMeshPaths[index]);
@@ -229,15 +309,35 @@ rocks::Result<void> SpawnSkyCarrierTunnel(rocks::World& world, const rocks::Asse
         }
     }
 
+    for (const auto& paths : LookPaths) {
+        const rocks::AssetId closed = sky_carrier::FindAsset(manager, paths[0]);
+        const rocks::AssetId open = sky_carrier::FindAsset(manager, paths[1]);
+        if (auto added = world.With<SkyCarrierTunnel>(
+                tunnel.Value(),
+                [&](SkyCarrierTunnel& value) noexcept { return value.AddLook(closed, open); });
+            !added) {
+            return added;
+        }
+    }
+
     if (auto set = world.With<SkyCarrierTunnel>(tunnel.Value(),
                                                 [&](SkyCarrierTunnel& value) noexcept {
-                                                    value.Setup(origin, tour, effects, skyLight);
+                                                    value.Setup(origin, tour, effects, skyLight,
+                                                                sun);
                                                 });
         !set) {
         return set;
     }
 
     return world.FinishSpawning(tunnel.Value());
+}
+
+void SetSkyCarrierTunnelOpen(rocks::World& world, bool open) noexcept {
+    world.ForEachActor([&world, open](rocks::ObjectHandle actor) noexcept {
+        // 터널이 아닌 액터에서는 실패하고, 그대로 지나간다.
+        (void)world.With<SkyCarrierTunnel>(
+            actor, [open](SkyCarrierTunnel& tunnel) noexcept { tunnel.SetOpen(open); });
+    });
 }
 
 } // namespace sandbox

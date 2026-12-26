@@ -22,9 +22,19 @@ constexpr rocks::LogCategory LogSkyCarrierTour{"Sandbox.Showcase"};
 // 추적이 두 배다). 다른 장면은 구름이 멀어 필요 없다.
 constexpr rocks::StringView CloudSampleSetting =
     "render.volumetric_cloud.distance_to_sample_max_count";
-constexpr rocks::StringView CockpitCloudKilometers = "3";
-constexpr rocks::StringView TunnelCloudKilometers = "10";
-constexpr rocks::StringView CloudSampleTag = "sky-carrier-tour";
+// 새로 보이는 벽을 Radia의 표면 cache가 제때 찍게 한다(같은 문서 "빠른 장면의 Radia").
+constexpr rocks::StringView RadiaFastSetting = "render.radia.fast_camera";
+constexpr rocks::StringView SceneSettingsTag = "sky-carrier-tour";
+
+// 장면마다 바꾸는 설정이다. cloudKilometers가 비었으면 구름은 그대로 둔다.
+struct SceneSettings {
+    rocks::StringView cloudKilometers;
+    bool fastCamera = false;
+};
+
+// SkyCarrierSortieLeg의 순서다: 이함, 조종석, 터널, 링 코스.
+constexpr SceneSettings LegSettings[] = {{}, {"3", false}, {"10", true}, {{}, true}};
+constexpr rocks::int32 NoLeg = -1;
 
 struct TourKey {
     double x;
@@ -310,40 +320,46 @@ void SkyCarrierTourCamera::OnTick(const rocks::TickContext& context) noexcept {
     SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
     double legSeconds = 0.0;
     const bool flying = IsActive() && SkyCarrierTourSortieAt(TourSeconds(), leg, legSeconds);
-    if (flying && leg == SkyCarrierSortieLeg::Return) {
-        SetCloudSampling(CockpitCloudKilometers);
-    } else if (flying && leg == SkyCarrierSortieLeg::Tunnel) {
-        SetCloudSampling(TunnelCloudKilometers);
-    } else {
-        SetCloudSampling({});
-    }
+    ApplySettings(flying ? static_cast<rocks::int32>(leg) : NoLeg);
 }
 
 void SkyCarrierTourCamera::OnDestroy(rocks::EndPlayReason) noexcept {
-    SetCloudSampling({});
+    ApplySettings(NoLeg);
 }
 
-void SkyCarrierTourCamera::SetCloudSampling(rocks::StringView kilometers) noexcept {
+void SkyCarrierTourCamera::ApplySettings(rocks::int32 leg) noexcept {
     rocks::config::ConfigContext* settings = GetWorld().Settings();
-    if (kilometers == cloudSampling_ || settings == nullptr) {
+    if (leg == settingsLeg_ || settings == nullptr) {
         return;
     }
 
     // 실패해도 상태를 바꾼다(장면마다 한 번만 알리고 매 프레임 되풀이하지 않는다).
+    const auto changes = [](const SceneSettings& scene) noexcept {
+        return !scene.cloudKilometers.IsEmpty() || scene.fastCamera;
+    };
+    const SceneSettings before =
+        settingsLeg_ == NoLeg ? SceneSettings{} : LegSettings[settingsLeg_];
+    const SceneSettings after = leg == NoLeg ? SceneSettings{} : LegSettings[leg];
+    settingsLeg_ = leg;
     rocks::Result<void> changed = rocks::Result<void>::Success();
-    if (!cloudSampling_.IsEmpty()) {
-        changed = settings->Unset(rocks::config::ConfigLayer::Scoped, CloudSampleTag);
+    if (changes(before)) {
+        changed = settings->Unset(rocks::config::ConfigLayer::Scoped, SceneSettingsTag);
     }
 
-    cloudSampling_ = kilometers;
-    if (changed && !kilometers.IsEmpty()) {
-        changed = settings->AddAssignment(rocks::config::ConfigLayer::Scoped, CloudSampleTag,
-                                          CloudSampleSetting, kilometers);
+    if (changed && !after.cloudKilometers.IsEmpty()) {
+        changed = settings->AddAssignment(rocks::config::ConfigLayer::Scoped, SceneSettingsTag,
+                                          CloudSampleSetting, after.cloudKilometers);
+    }
+
+    if (changed && after.fastCamera) {
+        changed = settings->AddAssignment(rocks::config::ConfigLayer::Scoped, SceneSettingsTag,
+                                          RadiaFastSetting, "true");
     }
 
     if (!changed) {
-        rocks::Log::Error(LogSkyCarrierTour, "Sky carrier tour could not change {Setting}: {Error}",
-                          CloudSampleSetting, rocks::ErrorCodeName(changed.Error()));
+        rocks::Log::Error(LogSkyCarrierTour,
+                          "Sky carrier tour could not change its scene settings: {Error}",
+                          rocks::ErrorCodeName(changed.Error()));
     }
 }
 

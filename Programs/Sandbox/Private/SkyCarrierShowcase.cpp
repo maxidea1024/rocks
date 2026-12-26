@@ -1136,6 +1136,7 @@ rocks::Result<void> SpawnClouds(rocks::World& world, const rocks::AssetManager& 
 
 // 장면을 비추는 것 가운데 다른 액터가 바꾸는 컴포넌트다.
 struct Lighting {
+    rocks::ObjectHandle sun;
     rocks::ObjectHandle skyLight;
     rocks::ObjectHandle effects;
 };
@@ -1200,6 +1201,8 @@ rocks::Result<void> SpawnLighting(rocks::World& world, Lighting& made) noexcept 
     if (auto finished = world.FinishSpawning(sun.Value()); !finished) {
         return finished;
     }
+
+    made.sun = sunRoot.Value();
 
     // sky light는 항모 자리에서 하늘과 구름을 찍는다. 아래쪽 반구도 살려 구름에서 올라오는 빛이 배
     // 밑면을 채운다.
@@ -1356,7 +1359,7 @@ rocks::Result<void> PopulateSkyCarrier(rocks::World& world, bool tour, double to
     }
 
     if (auto tunnel = SpawnSkyCarrierTunnel(world, *manager, ShipOrigin, camera.Value(),
-                                            lighting.effects, lighting.skyLight);
+                                            lighting.effects, lighting.skyLight, lighting.sun);
         !tunnel) {
         return tunnel;
     }

@@ -2,6 +2,7 @@
 
 #include "ScreenDebugView.h"
 #include "ScreenHost.h"
+#include "SkyCarrierTunnelScene.h"
 
 #include <Config/ConfigContext.h>
 #include <Core/AtomicFileWrite.h>
@@ -591,9 +592,13 @@ Result<void> SkyCarrierGraphics::ApplyPost() noexcept {
         postComponent_ = made.Value();
     }
 
+    const DynamicGlobalIlluminationMethod gi = GiMethods[static_cast<usize>(post_[PostGi])];
+    // Radia만 벽이 하늘빛을 막는 것을 스스로 계산한다.
+    SetSkyCarrierTunnelOpen(*world,
+                            postChosen_[PostGi] && gi == DynamicGlobalIlluminationMethod::Radia);
     PostProcessSettings settings;
     settings.overrideDynamicGlobalIlluminationMethod = postChosen_[PostGi];
-    settings.dynamicGlobalIlluminationMethod = GiMethods[static_cast<usize>(post_[PostGi])];
+    settings.dynamicGlobalIlluminationMethod = gi;
     settings.overrideReflectionMethod = postChosen_[PostReflections];
     settings.reflectionMethod = ReflectionMethods[static_cast<usize>(post_[PostReflections])];
     settings.overrideAmbientOcclusionIntensity = postChosen_[PostAo];
