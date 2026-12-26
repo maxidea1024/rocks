@@ -159,6 +159,12 @@ NATIVE_STRUCTS = {
     "DateTime": lambda r: r.i64(),
     "Timespan": lambda r: r.i64(),
     "SoftObjectPath": lambda r: soft_object_path(r),
+    # FRichCurveKey::Serialize (RichCurve.cpp): untagged, InterpMode·TangentMode·TangentWeightMode
+    # (1 byte each), then Time·Value·ArriveTangent·ArriveTangentWeight·LeaveTangent·LeaveTangentWeight.
+    "RichCurveKey": lambda r: {
+        "interpMode": r.u8(), "tangentMode": r.u8(), "tangentWeightMode": r.u8(),
+        "time": r.f32(), "value": r.f32(), "arriveTangent": r.f32(), "arriveTangentWeight": r.f32(),
+        "leaveTangent": r.f32(), "leaveTangentWeight": r.f32()},
 }
 
 

@@ -32,9 +32,10 @@ namespace rocks::plume_compiler_detail {
 // 오류: OutOfMemory, CapacityExceeded(IR·VM 한도·이벤트 데이터셋 합이 PlumeVmMaxDataSets 넘음·
 // 합친 포트가 PlumeMaxScriptPorts·선언이 PlumeVmMaxExternals 넘음 — ScriptTooLarge), 그 밖
 // (InvalidArgument 등 — link 입력 결함, InternalError로 알린다).
-Result<void> PlumeLinkInterpolatedSpawn(PlumeCompiledScript& spawn,
-                                        const PlumeCompiledScript& update,
-                                        PlumeInterpolatedSpawnMode mode, int32 emitter,
-                                        bool optimize, NamePool& names) noexcept;
+ROCKS_PLUMECOMPILER_API Result<void> PlumeLinkInterpolatedSpawn(PlumeCompiledScript& spawn,
+                                                                const PlumeCompiledScript& update,
+                                                                PlumeInterpolatedSpawnMode mode,
+                                                                int32 emitter, bool optimize,
+                                                                NamePool& names) noexcept;
 
 } // namespace rocks::plume_compiler_detail
