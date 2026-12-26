@@ -489,6 +489,8 @@ Result<void> EditorPackageSet::DiscardOpen(usize at, StringView cachePath) noexc
         return discarded;
     }
 
+    closedSinceReclaim_ = true;
+
     // 버린 큰 bulk가 객체 회수까지 디스크에 남지 않게 한다(7.1절 28).
     if (open_[at].store != nullptr) {
         open_[at].store->DropSpilled();
@@ -502,6 +504,39 @@ Result<void> EditorPackageSet::DiscardOpen(usize at, StringView cachePath) noexc
     (void)open_.TryRemoveAt(at);
     (void)roots_.TryRemoveAt(at);
     return Result<void>::Success();
+}
+
+bool EditorPackageSet::NeedsReclaim() const noexcept {
+    return closedSinceReclaim_ || IsReclaiming();
+}
+
+bool EditorPackageSet::IsReclaiming() const noexcept {
+    return registry_.Get() != nullptr &&
+           (registry_->CollectionPhase() != GcPhase::Idle || registry_->HasPendingReclaim());
+}
+
+Result<void> EditorPackageSet::Reclaim(GcBudget budget) noexcept {
+    if (!NeedsReclaim()) {
+        return Result<void>::Success();
+    }
+
+    const ObjectAccessContext access = Access();
+    if (registry_->CollectionPhase() == GcPhase::Idle) {
+        // 지난 회수에서 보유로 늦춰진 객체부터 거둔다.
+        if (registry_->HasPendingReclaim()) {
+            auto drained = registry_->DrainRetired(access, budget);
+            return drained ? Result<void>::Success() : Result<void>::Failure(drained.Error());
+        }
+
+        if (auto begun = registry_->BeginCollection(access); !begun) {
+            return begun;
+        }
+
+        closedSinceReclaim_ = false;
+    }
+
+    auto stepped = registry_->StepCollection(access, budget);
+    return stepped ? Result<void>::Success() : Result<void>::Failure(stepped.Error());
 }
 
 Result<void> EditorPackageSet::CloseOpened(Span<const AssetId> before) noexcept {

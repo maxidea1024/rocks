@@ -47,6 +47,7 @@
 #include "Shell/ShellSelfTest.h"
 #include "Shell/ShellSelfTestLighting.h"
 #include "Shell/ShellFolderSaving.h"
+#include "Shell/ShellPackageReclaim.h"
 #include "Shell/ShellSaveContent.h"
 #include "Shell/ShellSelfTestProject.h"
 #include "Shell/ShellSparksDictionary.h"
@@ -881,6 +882,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // Tryout 세션이 있으면 유휴 대기를 짧게 한다(35.13절 9 — 그리는 것이 없어도 셸 프레임마다
     // RunFrame이 돈다, STD180). 대상이 많아 delegate 안에 직접 담지 않는다 — 창 집합보다 먼저
     // 만들어 나중에 부서진다(창 집합이 쥔 delegate가 가리키는 동안 산다).
+    // 닫은 에셋의 메모리를 프레임마다 나누어 돌려준다(AssetSystem 7.1절 30).
+    ShellPackageReclaim packageReclaim(assets.Session());
     struct BackgroundTargets {
         ShellSettingsSync* settings;
         ShellAssets* assets;
@@ -895,6 +898,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         const SourceCodeAccess* sourceCode;
         const ShellUnsavedEdits* unsavedEdits;
         const ShellThumbnails* thumbnails;
+        const ShellPackageReclaim* packageReclaim;
         const ShellExtensions* extensions;
     };
     BackgroundTargets backgroundTargets{.settings = &settingsSync,
@@ -910,6 +914,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                         .sourceCode = &sourceCode,
                                         .unsavedEdits = &unsavedEdits,
                                         .thumbnails = &thumbnails,
+                                        .packageReclaim = &packageReclaim,
                                         .extensions = &extensions};
     BackgroundTargets* background = &backgroundTargets;
     ui::UiWindowSet windows(allocator, renderer, {}, icons,
@@ -978,6 +983,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return progressPending || background->tryout->NeedsFrames() ||
                background->unsavedEdits->HasPendingWork() ||
                background->thumbnails->HasPendingWork() ||
+               background->packageReclaim->HasPendingWork() ||
                background->assetSource->HasPendingWork() ||
                background->lightingValidity->HasPendingWork() ||
                background->lightBake->IsBuilding() ||
@@ -1020,6 +1026,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         SourceCodeAccess* sourceCode;
         EditorWorldServices* worldServices;
         ShellThumbnails* thumbnails;
+        ShellPackageReclaim* packageReclaim;
         ShellExtensions* extensions;
         // 셸 프레임 번호다(로그 프레임 칸 — STD180 3, 1부터).
         uint64 shellFrame = 0;
@@ -1048,6 +1055,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                               .sourceCode = &sourceCode,
                               .worldServices = &worldServices,
                               .thumbnails = &thumbnails,
+                              .packageReclaim = &packageReclaim,
                               .extensions = &extensions};
     FrameTargets* frame = &frameTargets;
     ShellAutosave* shellAutosave = autosave.Get();
@@ -1121,6 +1129,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                               (frame->autosave->IsDue(now) && frame->windows->AnyMenusOpen());
             frame->autosave->Tick(now, busy);
         }
+
+        // 이 프레임의 다른 일이 에셋을 모두 놓은 뒤에 거둔다(AssetSystem 7.1절 30).
+        frame->packageReclaim->Tick(seconds);
     }));
     // 막는 작업의 모달 프레임(진행 보고 UI 펌프)은 진행 창 여닫기만 한다 — 위 프레임 일(창 Tick·
     // 소스 감시·자동 저장)이 막는 작업 안에서 재진입하지 않게(28장 28.5절 6).

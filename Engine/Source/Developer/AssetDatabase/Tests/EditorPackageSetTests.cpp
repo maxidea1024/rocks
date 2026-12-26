@@ -737,6 +737,98 @@ TEST(EditorPackageSet_ArgumentsAndLifetime) {
     CHECK(project.files.OpenHandles() == 0);
 }
 
+// 닫은 패키지의 객체 회수(7.1절 30): 닫기 전에는 할 일이 없고, 조각마다 하나씩 돌려도 끝나며, 열린
+// 패키지는 그대로다. 도중에 닫은 패키지는 다음 회수가 거두고, 빌린 중에는 Busy다.
+TEST(EditorPackageSet_ReclaimsClosedPackages) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    Project project(env.allocator);
+    REQUIRE(project.ready && project.files.Ready());
+    REQUIRE(project.files.AddFile("Base.rasset", sources.base.View()));
+    REQUIRE(project.files.AddFile("Derived.rasset", sources.derived.View()));
+    REQUIRE(project.files.AddFile("Hero.rasset", sources.hero.View()));
+    REQUIRE(project.files.AddFile("Leaf.rasset", sources.leaf.View()));
+    REQUIRE(project.Rebuild());
+
+    constexpr GcBudget oneObject{1, 0};
+    constexpr usize maxSteps = 100000;
+    SystemAllocator owned;
+    {
+        EditorPackageSet set(owned, Config(env, project));
+        CHECK(!set.NeedsReclaim());
+        CHECK(set.Reclaim());
+        REQUIRE(set.Initialize());
+        auto hero = set.Open(FixedId(HeroId));
+        auto leaf = set.Open(FixedId(LeafId));
+        REQUIRE(hero && leaf);
+        CHECK(!set.NeedsReclaim());
+        const auto finish = [&set, oneObject]() noexcept {
+            for (usize step = 0; step < maxSteps; ++step) {
+                if (!set.Reclaim(oneObject)) {
+                    return false;
+                }
+
+                if (!set.IsReclaiming()) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+
+        const uint32 live = set.Registry().Stats().liveObjects;
+        REQUIRE(set.Close(FixedId(LeafId)));
+        CHECK(set.NeedsReclaim());
+        CHECK(!set.IsReclaiming());
+        CHECK(set.Registry().Stats().destroyRequested != 0);
+
+        // 빌린 중에는 시작하지 않는다.
+        {
+            auto borrow = set.Registry().Resolve<Package>(set.Access(), hero.Value());
+            REQUIRE(borrow);
+            CHECK(set.Reclaim(oneObject).Error() == ErrorCode::Busy);
+            CHECK(set.NeedsReclaim());
+        }
+
+        REQUIRE(set.Reclaim(oneObject));
+        CHECK(set.IsReclaiming());
+        CHECK(finish());
+        CHECK(!set.NeedsReclaim());
+        const auto after = set.Registry().Stats();
+        CHECK(after.destroyRequested == 0);
+        CHECK(after.retiredObjects == 0);
+        CHECK(after.liveObjects < live);
+        auto dead = set.Registry().InspectLifecycle(set.Access(), leaf.Value());
+        CHECK(!dead && dead.Error() == ErrorCode::StaleHandle);
+        const TestAsset* asset = AssetOf(set, hero.Value());
+        REQUIRE(asset != nullptr);
+        CHECK(asset->value == HeroValue);
+
+        // 다시 열면 새 객체다. 회수하는 도중에 닫아도 끝까지 거둔다.
+        auto reopened = set.Open(FixedId(LeafId));
+        REQUIRE(reopened);
+        CHECK(reopened.Value() != leaf.Value());
+        REQUIRE(set.Close(FixedId(LeafId)));
+        REQUIRE(set.Reclaim(oneObject));
+        REQUIRE(set.IsReclaiming());
+        REQUIRE(set.Close(FixedId(HeroId)));
+        CHECK(finish());
+        CHECK(set.NeedsReclaim());
+        CHECK(finish());
+        CHECK(!set.NeedsReclaim());
+        CHECK(set.Registry().Stats().destroyRequested == 0);
+
+        // 회수하는 도중에 집합을 부숴도 새지 않는다.
+        REQUIRE(set.Close(FixedId(BaseId)));
+        REQUIRE(set.Reclaim(oneObject));
+        CHECK(set.IsReclaiming());
+    }
+
+    CHECK(owned.Stats().liveAllocations == 0);
+}
+
 // 할당 실패(7.1절 15): 집합 allocator의 할당을 하나씩 실패시키면 Initialize·Open은 OutOfMemory(진단
 // None)이고 아무것도 열리지 않는다. 예외는 Registry가 계약으로 삼키는 GC 참조 테이블 할당
 // 하나다(실패하면 trace로 대신 — 정확성 같음, ObjectRegistryGcMark — 그 할당만 tag GCRT를 쓴다): 그

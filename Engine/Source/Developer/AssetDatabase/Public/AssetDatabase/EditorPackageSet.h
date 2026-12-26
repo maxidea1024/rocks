@@ -902,6 +902,20 @@ public:
     //   auto closed = set.CloseTemporary(before.View());
     Result<void> CloseTemporary(Span<const AssetId> before) noexcept;
 
+    // 닫은 패키지의 객체가 아직 메모리에 남았는가다(7.1절 30 — 닫기는 객체를 조회에서 빼기만 하고
+    // 메모리는 Reclaim이 돌려준다).
+    bool NeedsReclaim() const noexcept;
+    // 시작한 회수가 끝나지 않았는가다.
+    bool IsReclaiming() const noexcept;
+    // 닫은 패키지의 객체를 budget만큼 회수한다. 끝날 때까지 여러 번 부른다. 열린 패키지는 그대로다.
+    // 할 일이 없거나 Initialize 전이면 아무것도 하지 않는다. 회수한 객체의 handle은 StaleHandle이
+    // 된다. 도중에 닫은 패키지는 다음 회수의 몫이다. 오류: 다른 스레드 WrongThread, 객체를 빌렸거나
+    // 만드는 중이면 Busy(나중에 다시 부른다), 할당 실패(이어서 다시 부를 수 있다).
+    //
+    // 사용 예(프레임마다):
+    //   if (set.NeedsReclaim()) { auto stepped = set.Reclaim(); }
+    Result<void> Reclaim(GcBudget budget = {}) noexcept;
+
     // 공개 닫기(Close·CloseOpened)가 닫기 전에 묻고 닫은 뒤 알릴 guard를 건다(null이면 뗀다 —
     // Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.5절, AssetEditing이 건다). guard가 실패를
     // 돌려주면 그 닫기는 아무것도 닫지 않고 그 오류다(진단 None). 한 호출 안에서 연 패키지의
@@ -1166,6 +1180,8 @@ private:
     // 모든 패키지 저장소가 함께 쓰는 저장하지 않은 bulk의 메모리 상한과 임시 파일이다(7.1절 28).
     UniquePtr<UnsavedBulkSpill> spill_;
     UniquePtr<ObjectRegistry> registry_;
+    // 지난 회수를 시작한 뒤에 닫은 패키지가 있는가다(7.1절 30).
+    bool closedSinceReclaim_ = false;
     // 열린 패키지 정보(id 순)와 그 RootRef(같은 순서)다.
     Array<EditorPackageInfo> open_;
     Array<RootRef<Object>> roots_;
