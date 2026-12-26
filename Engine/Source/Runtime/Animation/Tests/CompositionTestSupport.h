@@ -125,6 +125,11 @@ struct CompositionScene {
         return ValidateAnimationComposition(registry, registry.OwnerAccess(), *Value(), failure);
     }
 
+    Result<void> Collect(Array<AnimationCompositionDiagnostic>& issues) noexcept {
+        return CollectAnimationCompositionIssues(registry, registry.OwnerAccess(), *Value(),
+                                                 issues);
+    }
+
     bool SetCurve(AnimationCompositionBlend& blend, ObjectHandle target) noexcept {
         return registry
             .SetReference(registry.OwnerAccess(), composition.object, blend.customCurve, target)

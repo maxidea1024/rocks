@@ -29,10 +29,6 @@ void SortNamedItems(Span<NamedItem> items) noexcept {
 
 namespace {
 
-bool SameName(const NamedItem& a, const NamedItem& b) noexcept {
-    return a.domain == b.domain && a.id == b.id && a.number == b.number;
-}
-
 } // namespace
 
 bool FindFirstDuplicate(Span<const NamedItem> items, uint32& later, uint32& earlier) noexcept {
@@ -41,7 +37,7 @@ bool FindFirstDuplicate(Span<const NamedItem> items, uint32& later, uint32& earl
     // 없다).
     bool found = false;
     for (usize at = 1; at < items.Size(); ++at) {
-        if (SameName(items[at], items[at - 1]) && (!found || items[at].index < later)) {
+        if (HasSameName(items[at], items[at - 1]) && (!found || items[at].index < later)) {
             found = true;
             later = items[at].index;
             earlier = items[at - 1].index;
@@ -68,7 +64,7 @@ uint32 FindNamed(Span<const NamedItem> items, Name name) noexcept {
         }
     }
 
-    return low < items.Size() && SameName(items[low], key) ? items[low].index : SkeletonNoIndex;
+    return low < items.Size() && HasSameName(items[low], key) ? items[low].index : SkeletonNoIndex;
 }
 
 void Report(SkeletonDiagnostic* failure, AssetDiagnosticCode code, ErrorCode error,

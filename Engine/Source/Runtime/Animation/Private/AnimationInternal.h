@@ -1,5 +1,7 @@
 #pragma once
 
+#include "IssueSink.h"
+
 #include <Animation/AnimationDiagnostic.h>
 #include <Animation/BoneHierarchy.h>
 #include <Core/Containers/Array.h>
@@ -32,6 +34,11 @@ inline NamedItem MakeNamedItem(Name name, uint32 index) noexcept {
 // 이름이 항목 이름으로 쓸 수 있는지다(구조가 맞는 Normal 토큰 — None은 안 된다).
 inline bool IsUsableName(Name name) noexcept {
     return name.IsValid() && name.kind == NameKind::Normal;
+}
+
+// 두 항목의 이름이 같은지다.
+inline bool HasSameName(const NamedItem& a, const NamedItem& b) noexcept {
+    return a.domain == b.domain && a.id == b.id && a.number == b.number;
 }
 
 // items를 (이름, 번호) 순으로 정렬한다.
@@ -103,24 +110,34 @@ struct ClipEventRules {
     bool allowImmediate = false;
 };
 
-// events가 rules를 지키는지 본다(시간, 길이, 확률, 거르기 값, 트랙, 즉시 이벤트, 순서). 위반은
-// ClipInvalid 진단(index = 이벤트)이다.
-Result<void> CheckClipEvents(Span<const ClipEvent> events, const ClipEventRules& rules,
-                             ClipDiagnostic* failure) noexcept;
+using ClipIssueSink = IssueSink<ClipDiagnostic>;
+
+// ClipInvalid와 같은 진단을 issues에 더한다.
+inline void AddClipIssue(ClipIssueSink& issues, ClipIssue issue, uint32 index,
+                         uint32 related = ClipNoIndex) noexcept {
+    issues.Add(ClipDiagnostic{AssetDiagnosticCode::InvalidClipData, ErrorCode::InvalidArgument,
+                              issue, index, related});
+}
+
+// events가 rules를 지키는지 본다(시간, 길이, 확률, 거르기 값, 트랙, 즉시 이벤트, 순서). 어긴 것마다
+// 진단(index = 이벤트)을 issues에 더한다.
+void CheckClipEvents(Span<const ClipEvent> events, const ClipEventRules& rules,
+                     ClipIssueSink& issues) noexcept;
 
 // 커브 이름(None·중복)을 본다(진단 번호는 그 배열의 번호다). 커브 키(시간 순·유한)는 TangentCurve
-// API와 리플렉션 검증 hook이 이미 지킨다. 오류: 위반은 ClipInvalid, 이름 표 할당 실패는 그 오류.
+// API와 리플렉션 검증 hook이 이미 지킨다. 이름 표를 할당하지 못하면 issues.Fail이다.
 template <class Curve>
-Result<void> CheckCurveNames(Span<const Curve> curves, Allocator& scratch,
-                             ClipDiagnostic* failure) noexcept {
+void CheckCurveNames(Span<const Curve> curves, Allocator& scratch, ClipIssueSink& issues) noexcept {
     Array<NamedItem> names(scratch);
     if (auto reserved = names.TryReserve(curves.Size()); !reserved) {
-        return reserved;
+        issues.Fail(reserved.Error());
+        return;
     }
 
     for (uint32 index = 0; index < curves.Size(); ++index) {
         if (!IsUsableName(curves[index].name)) {
-            return ClipInvalid(failure, ClipIssue::InvalidCurveName, index);
+            AddClipIssue(issues, ClipIssue::InvalidCurveName, index);
+            continue;
         }
 
         ROCKS_ASSERT(names.TryPushBack(MakeNamedItem(curves[index].name, index)).IsOk());
@@ -129,11 +146,17 @@ Result<void> CheckCurveNames(Span<const Curve> curves, Allocator& scratch,
     SortNamedItems(names.View());
     uint32 later = 0;
     uint32 earlier = 0;
-    if (FindFirstDuplicate(names.View(), later, earlier)) {
-        return ClipInvalid(failure, ClipIssue::DuplicateCurve, later, earlier);
+    if (!FindFirstDuplicate(names.View(), later, earlier)) {
+        return;
     }
 
-    return Result<void>::Success();
+    // 번호가 가장 앞선 것을 먼저 알린다. 나머지는 이름 순이다.
+    AddClipIssue(issues, ClipIssue::DuplicateCurve, later, earlier);
+    for (usize at = 1; at < names.Size(); ++at) {
+        if (names[at].index != later && HasSameName(names[at], names[at - 1])) {
+            AddClipIssue(issues, ClipIssue::DuplicateCurve, names[at].index, names[at - 1].index);
+        }
+    }
 }
 
 // 원문 a와 b를 ASCII 소문자로 접은 byte로 비교한다(음수·0·양수 — 7.5절 6의 트랙 순서).

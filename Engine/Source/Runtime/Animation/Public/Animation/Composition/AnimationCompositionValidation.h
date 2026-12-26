@@ -88,4 +88,21 @@ ValidateAnimationComposition(ObjectRegistry& registry, const ObjectAccessContext
                              const AnimationComposition& composition,
                              AnimationCompositionDiagnostic* failure = nullptr) noexcept;
 
+// ValidateAnimationComposition과 같은 규칙을 같은 차례로 보고 문제를 all에 모두 모은다(편집기의
+// 문제 목록 — 13.6절). all은 먼저 비운다. 첫째는 ValidateAnimationComposition이 알리는 것과 같다.
+// 앞의 문제 때문에 뜻이 없는 검사는 건너뛴다. 예: 클립을 읽지 못하면 그 클립의 길이와 비교하지
+// 않는다.
+//
+// 사용 예:
+//   Array<AnimationCompositionDiagnostic> issues(allocator);
+//   auto collected = CollectAnimationCompositionIssues(registry, access, attack, issues);
+//   // collected가 성공이고 issues가 비었으면 재생할 수 있다.
+//
+// 오류: Name pool 없음 InvalidArgument, 할당 실패는 그 오류다. 이때 all은 비어 있다. 문제가 있는
+// 것은 오류가 아니다. 인자와 스레드는 ValidateAnimationComposition과 같다.
+ROCKS_ANIMATION_API Result<void>
+CollectAnimationCompositionIssues(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                  const AnimationComposition& composition,
+                                  Array<AnimationCompositionDiagnostic>& all) noexcept;
+
 } // namespace rocks
