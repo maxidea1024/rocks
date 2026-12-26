@@ -76,7 +76,7 @@ Result<void> HomeTile::Initialize() noexcept {
     }
 
     // 이름은 칸 폭에서 줄을 바꾼다(UE AutoWrapText).
-    if (auto wrapped = name_->SetWrapping(0, text::TextAlignment::Left); !wrapped) {
+    if (auto wrapped = name_->SetLayoutOptions(0, text::TextAlignment::Left, true); !wrapped) {
         return wrapped;
     }
 
