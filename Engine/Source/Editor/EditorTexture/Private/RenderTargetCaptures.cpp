@@ -5,10 +5,12 @@
 #include "RenderTargetCaptures.h"
 
 #include "EditorTextureLog.h"
+#include "RenderTargetPixels.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <GraphicsTypes/TextureDimension.h>
+#include <TextureTools/TextureBuild.h>
 #include <WorldIntegration/Textures/RenderTargetSource.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
@@ -16,6 +18,9 @@
 namespace rocks::editor {
 
 namespace {
+
+// 텍스처 빌드가 작업하는 texel(RGBA32F)의 크기다.
+constexpr uint64 BuildTexelBytes = 16;
 
 // 장치 차원을 에셋의 차원으로 바꾼다. render target에 없는 차원이면 거짓이다.
 bool AssetDimensionOf(graphics::TextureDimension dimension, TextureDimension& out) noexcept {
@@ -131,6 +136,16 @@ Result<void> RenderTargetCaptures::RequestAll(TextureRenderCache& cache, Job& jo
     const RenderTargetWriteTarget& shape = target.Value();
     if (!AssetDimensionOf(shape.dimension, job.result.dimension)) {
         return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (auto format = RenderTargetSourceFormatOf(shape.format); !format) {
+        return Result<void>::Failure(format.Error());
+    }
+
+    // 이미지를 모두 메모리에 올리므로, 텍스처로 빌드할 수 없는 크기는 읽지 않는다.
+    const uint64 texels = uint64{shape.width} * shape.height * (uint64{shape.slices} * shape.depth);
+    if (texels > TextureBuildMaxWorkingBytes / BuildTexelBytes) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
     job.result.width = shape.width;

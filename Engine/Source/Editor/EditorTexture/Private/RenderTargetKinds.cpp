@@ -41,6 +41,9 @@ constexpr TextLiteral RenderTargetCreateFailedText =
 // 만들기 메뉴의 묶음 제목이다. UE처럼 2D만 묶음 밖에 바로 보인다.
 constexpr TextLiteral RenderTargetSectionText = Loc("RenderTarget.CreateSection", "Render Target");
 
+constexpr TextLiteral AnyRenderTargetText =
+    Loc("AssetKind.RenderTargetTexture", "Any Render Target");
+
 struct RenderTargetKindRow {
     TypeId type;
     TextLiteral text;
@@ -133,6 +136,20 @@ Result<void> RenderTargetKinds::Register(AssetKindRegistry& kinds, ShellExtensio
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
+    auto base = kinds.Register({.type = ObjectTypeIdOf<RenderTargetTexture>(),
+                                .displayName = Text(AnyRenderTargetText),
+                                .icon = RenderTargetKindOf(0).icon,
+                                .tint = ui::ThemeSlot::AccentRed,
+                                .categories = AssetCategoryBit(AssetCategory::Texture),
+                                .isAbstract = true,
+                                .lease = lease});
+    if (!base) {
+        Log::Error(LogEditorTexture, "The {Kind} asset kind could not be registered ({Error})",
+                   Text(AnyRenderTargetText).SourcePattern(), ErrorCodeName(base.Error()));
+        return Result<void>::Failure(base.Error());
+    }
+
+    baseKind_ = Move(base.Value());
     RenderTargetKinds* self = this;
     for (usize index = 0; index < RenderTargetKindCount; ++index) {
         const RenderTargetKindRow row = RenderTargetKindOf(index);
@@ -166,6 +183,8 @@ void RenderTargetKinds::Release() noexcept {
     for (AssetKindToken& kind : kinds_) {
         kind.Reset();
     }
+
+    baseKind_.Reset();
 
     extensions_ = nullptr;
     notifications_ = nullptr;

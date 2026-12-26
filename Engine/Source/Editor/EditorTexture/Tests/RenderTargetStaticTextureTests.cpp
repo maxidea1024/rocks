@@ -113,6 +113,7 @@ TEST(RenderTargetStaticTexture_CreatesEachDimension) {
             CHECK(texture.source.bulk.hash == ContentHasher::Hash(expected.View()));
             CHECK(texture.compressionSettings == TextureCompressionSettings::HDR);
             CHECK(texture.srgb == 0 && texture.lodGroup == TextureGroup::World);
+            CHECK(texture.mipGenSettings == TextureMipGenSettings::NoMipmaps);
             return true;
         }));
     }
@@ -141,6 +142,12 @@ TEST(RenderTargetStaticTexture_KeepsTakenNames) {
         return texture.srgb == 1 &&
                texture.compressionSettings == TextureCompressionSettings::Default;
     }));
+
+    editor::AssetOperationReport report(env.allocator);
+    REQUIRE(session.Undo(report));
+    CHECK(scene.Entry("/Game/RT_Tex") != nullptr && scene.Entry("/Game/RT_Tex1") == nullptr);
+    REQUIRE(session.Undo(report));
+    CHECK(scene.Entry("/Game/RT_Tex") == nullptr);
 }
 
 // 정수 형식과 맞지 않는 이미지는 아무것도 만들지 않는다.

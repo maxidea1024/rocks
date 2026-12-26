@@ -89,6 +89,7 @@ Result<void> FillTexture(const AssetCreateInitArgs& args, StaticTextureContent& 
     texture.source = content.source;
     texture.compressionSettings = content.format.compression;
     texture.srgb = content.format.isSrgb ? 1 : 0;
+    texture.mipGenSettings = TextureMipGenSettings::NoMipmaps;
     return Result<void>::Success();
 }
 

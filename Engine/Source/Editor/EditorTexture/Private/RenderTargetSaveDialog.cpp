@@ -124,7 +124,8 @@ void RenderTargetSaveDialog::SaveTo(StringView path) noexcept {
 }
 
 Result<void> RenderTargetSaveDialog::Write(StringView path) noexcept {
-    const auto folder = Path::Directory(path);
+    // Directory는 드라이브의 루트를 잃는다("C:/x.png"가 "C:"가 된다).
+    const auto folder = Path::Parent(path);
     const auto name = Path::FileName(path);
     if (!folder || !name || name.Value().IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

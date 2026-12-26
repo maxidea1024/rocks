@@ -36,6 +36,8 @@ using AssetCreator = Delegate<Result<AssetId>(const AssetCreateArgs&)>;
 // - createSection: 만들기 메뉴에서 제목 있는 묶음의 이름이다(33.12절 10 — UE
 //   ECategoryMenuType::Section). 같은 이름끼리 제목 아래에 모이고, 제목 없는 종류 뒤, 하위 메뉴
 //   앞에 온다. createMenu와 함께 쓰면 그 하위 메뉴 안의 묶음이다.
+// - isAbstract: 이 타입 그대로인 에셋이 없는 묶음이다(파생 종류의 문맥 메뉴가 이 종류의 것을
+//   물려받고, 섞어 고르면 이 종류의 메뉴가 열린다). Filters 메뉴에 보이지 않는다.
 // - preview: 열지 않고 틀어 보는 방법(없어도 된다 — 파생 타입은 가장 가까운 종류의 것을 쓴다).
 // - lease: 등록한 모듈의 코드 lease다(등록이 남은 동안 함수 코드를 보존한다 — 셸 자신은 비워도
 //   된다).
@@ -51,6 +53,7 @@ struct AssetKindDesc {
     AssetCreator create{};
     Text createMenu{};
     Text createSection{};
+    bool isAbstract = false;
     AssetPreview preview{};
     ModuleLease lease{};
 };

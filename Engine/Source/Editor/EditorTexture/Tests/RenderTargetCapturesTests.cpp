@@ -181,6 +181,29 @@ TEST(RenderTargetCaptures_ReportsFailures) {
     CHECK(scene.log.error == ErrorCode::Destroyed && !scene.captures.IsBusy());
 }
 
+// 텍스처로 담지 못하는 형식과 빌드가 받지 않는 크기는 읽기를 요청하지 않고 끝난다.
+TEST(RenderTargetCaptures_RefusesBeforeReading) {
+    CaptureScene scene;
+    REQUIRE(scene.rig.ready);
+    REQUIRE(scene.rig.AddRenderTarget({TargetA, 8, 4, RenderTargetTextureFormat::R32Uint}));
+    asset_test::TestBulkSource bulk;
+    REQUIRE(scene.rig.AddAsset<RenderTargetTextureCube>(
+        TargetB, bulk, [](RenderTargetTextureCube& value) noexcept {
+            // 여섯 면이 402,653,184 texel이다.
+            value.sizeX = 8192;
+            return true;
+        }));
+    REQUIRE(scene.rig.Start());
+    REQUIRE(scene.captures.Start(FixedId(TargetA), scene.log.Function()));
+    REQUIRE(scene.RunUntilDone());
+    CHECK(scene.log.error == ErrorCode::Unsupported);
+    REQUIRE(scene.captures.Start(FixedId(TargetB), scene.log.Function()));
+    REQUIRE(scene.RunUntilDone(2));
+    CHECK(scene.log.error == ErrorCode::CapacityExceeded);
+    CHECK(scene.rig.CountOps(RecordingDevice::Op::RequestReadback) == 0);
+    CHECK(!scene.captures.IsBusy() && scene.rig.cache->UsersOf(FixedId(TargetB)) == 0);
+}
+
 // 닫으면 결과가 오지 않고 잡은 것이 남지 않는다. 캐시가 먼저 사라지면 오류로 끝난다.
 TEST(RenderTargetCaptures_StopDropsRequests) {
     CaptureScene scene;

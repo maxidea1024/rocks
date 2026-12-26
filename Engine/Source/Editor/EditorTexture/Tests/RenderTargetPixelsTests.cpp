@@ -166,6 +166,19 @@ TEST(RenderTargetPixels_PngRoundTrip) {
     decode(MakeRead(allocator, PixelFormat::RGB10A2Unorm, 1, 1, packed), wide);
     CHECK(wide.image.format == raster::PixelFormat::RGBA16);
     CHECK(Holds(wide.image.pixels, unpacked));
+
+    // 채널이 하나인 형식은 회색이고, 둘인 형식은 B 0, A 255를 채운다.
+    const uint8 pair[] = {7, 200};
+    raster::DecodeResult gray(allocator);
+    decode(MakeRead(allocator, PixelFormat::R8Unorm, 2, 1, pair), gray);
+    CHECK(gray.image.format == raster::PixelFormat::G8);
+    CHECK(Holds(gray.image.pixels, pair));
+
+    const uint8 filled[] = {7, 200, 0, 255};
+    raster::DecodeResult two(allocator);
+    decode(MakeRead(allocator, PixelFormat::RG8Unorm, 1, 1, pair), two);
+    CHECK(two.image.format == raster::PixelFormat::RGBA8);
+    CHECK(Holds(two.image.pixels, filled));
 }
 
 // EXR도 다시 읽으면 값이 그대로다. 채널이 넷인 두 형식이다.
@@ -191,24 +204,33 @@ TEST(RenderTargetPixels_ExrRoundTrip) {
     CHECK(Holds(full.image.pixels, floats));
 }
 
-// 채널이 적은 형식은 있는 채널만 쓴다.
+// 채널이 적은 형식은 있는 채널만 쓴다. 디코더가 빠진 B에 0을, A에 1을 채운다.
 TEST(RenderTargetPixels_ExrKeepsChannels) {
     SystemAllocator allocator;
+    const auto check = [&](const RenderTargetRead& read, TextureSourceFormat format,
+                           const auto& expected) noexcept {
+        Array<uint8> file(allocator);
+        image::ImageDecodeResult decoded(allocator);
+        REQUIRE(editor::EncodeRenderTargetFile(allocator, read, file));
+        CHECK(image::DetectImageFileFormat(file.View()) == image::ImageFileFormat::Exr);
+        REQUIRE(
+            image::DecodeImage(allocator, file.View(), image::ImageFileFormat::Exr, {}, decoded));
+        CHECK(decoded.image.format == format);
+        CHECK(Holds(decoded.image.pixels, expected));
+    };
     const float floats[] = {1.5f, -70000.0f};
-    Array<uint8> one(allocator);
-    Array<uint8> two(allocator);
-    REQUIRE(editor::EncodeRenderTargetFile(
-        allocator, MakeRead(allocator, PixelFormat::R32Float, 2, 1, floats), one));
-    REQUIRE(editor::EncodeRenderTargetFile(
-        allocator, MakeRead(allocator, PixelFormat::RG32Float, 1, 1, floats), two));
-    CHECK(image::DetectImageFileFormat(one.View()) == image::ImageFileFormat::Exr);
-    CHECK(image::DetectImageFileFormat(two.View()) == image::ImageFileFormat::Exr);
-    image::ImageDecodeResult decoded(allocator);
-    REQUIRE(image::DecodeImage(allocator, one.View(), image::ImageFileFormat::Exr, {}, decoded));
-    REQUIRE(decoded.image.pixels.Size() >= sizeof(float));
-    float first = 0.0f;
-    platform::MemoryCopy(&first, decoded.image.pixels.Data(), sizeof(first));
-    CHECK(first == floats[0]);
+    const float filledFloats[] = {1.5f, -70000.0f, 0.0f, 1.0f};
+    check(MakeRead(allocator, PixelFormat::R32Float, 2, 1, floats), TextureSourceFormat::R32F,
+          floats);
+    check(MakeRead(allocator, PixelFormat::RG32Float, 1, 1, floats), TextureSourceFormat::RGBA32F,
+          filledFloats);
+
+    const uint16 halves[] = {0x4000, 0xc000};
+    const uint16 filledHalves[] = {0x4000, 0xc000, 0, HalfOne};
+    check(MakeRead(allocator, PixelFormat::R16Float, 2, 1, halves), TextureSourceFormat::R16F,
+          halves);
+    check(MakeRead(allocator, PixelFormat::RG16Float, 1, 1, halves), TextureSourceFormat::RGBA16F,
+          filledHalves);
 }
 
 } // namespace render_target_pixels_tests_file

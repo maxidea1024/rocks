@@ -19,8 +19,8 @@
 #include <Texture/Texture.generated.h>
 
 // render target 종류 등록 시험이다(Docs/Design/RenderTargetTexture.ko.md 4.3절): 종류 넷이 Texture
-// 묶음의 새 에셋 메뉴에 오르고, 새 에셋의 크기는 UE factory 기본값이다. 세션 없이 만들면
-// NotReady고, 이름이 겹치면 올린 것을 모두 되감는다.
+// 묶음의 새 에셋 메뉴에 오르고, 넷을 묶는 추상 종류는 만들지 못하며, 새 에셋의 크기는 UE factory
+// 기본값이다. 세션 없이 만들면 NotReady고, 이름이 겹치면 올린 것을 모두 되감는다.
 namespace render_target_kinds_tests_file {
 
 using namespace rocks;
@@ -46,12 +46,15 @@ TEST(RenderTargetKinds_RegisterAndRollBack) {
     clash.Value().Reset();
 
     REQUIRE(registration.Register(kinds, extensions, nullptr, {}));
-    CHECK(kinds.Count() == editor::RenderTargetKindCount);
+    CHECK(kinds.Count() == editor::RenderTargetKindCount + 1);
+    const TypeId baseType = ObjectTypeIdOf<RenderTargetTexture>();
+    REQUIRE(kinds.FindExact(baseType) != nullptr);
+    CHECK(kinds.FindExact(baseType)->isAbstract && !kinds.CanCreate(baseType));
     for (TypeId type : types) {
         const editor::AssetKindDesc* kind = kinds.FindExact(type);
         REQUIRE(kind != nullptr);
         CHECK(kind->categories == editor::AssetCategoryBit(editor::AssetCategory::Texture));
-        CHECK(kinds.CanCreate(type));
+        CHECK(kinds.CanCreate(type) && !kind->isAbstract);
         // 에셋 세션이 붙지 않았다.
         CHECK(kinds.Create({.path = "/Game/NewRenderTarget", .type = type}).Error() ==
               ErrorCode::NotReady);

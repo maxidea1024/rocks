@@ -56,6 +56,8 @@ public:
     RenderTargetCaptures& operator=(const RenderTargetCaptures&) = delete;
 
     // asset의 내용을 읽기 시작한다. 성공하면 done을 한 번 부른다(Stop으로 버리면 부르지 않는다).
+    // done이 받는 오류: 텍스처 원본에 담지 못하는 형식(정수) Unsupported, 텍스처 빌드가 받지 않는
+    // 크기 CapacityExceeded(둘 다 읽기 전에 본다), 캐시와 장치의 오류.
     // 오류: 캐시가 없거나 끝남 NotReady, TextureRenderCache::Acquire의 오류, 할당 실패.
     Result<void> Start(const AssetId& asset, Done&& done) noexcept;
     // 요청을 한 걸음씩 나아가게 한다. 끝난 요청의 done은 이 안에서 부른다.
