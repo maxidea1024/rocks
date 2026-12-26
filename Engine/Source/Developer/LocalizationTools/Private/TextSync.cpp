@@ -1508,13 +1508,7 @@ private:
                     return written;
                 }
 
-                TextArgumentKind kind = TextArgumentKind::Text;
-                if (declared[argument].use == TextArgumentUse::Number) {
-                    kind = TextArgumentKind::Number;
-                } else if (declared[argument].use == TextArgumentUse::DateTime) {
-                    kind = TextArgumentKind::Date;
-                }
-
+                const TextArgumentKind kind = TextArgumentKindOf(declared[argument].use);
                 if (auto written = writer.String(TextArgumentKindName(kind)); !written) {
                     return written;
                 }

@@ -1,3 +1,5 @@
+#include "SparseVolumeTextureBuildInternal.h"
+
 #include <Base/NumericLimits.h>
 #include <TextureTools/SparseVolumeTextureBuild.h>
 
@@ -452,6 +454,24 @@ bool SvtbSameTile(const SparseVolumeTextureSource& source, int32 mipA, uint32 ti
 
 } // namespace
 
+namespace svt_build {
+
+Result<void> BeginSource(const SparseVolumeTextureCreateInfo& info,
+                         SparseVolumeTextureSource& out) noexcept {
+    SvtbFormats formats;
+    return SvtbBeginSource(info, out, formats);
+}
+
+Result<void> AllocateSourceTiles(SparseVolumeTextureSource& source, uint32 tileCount) noexcept {
+    return SvtbAllocateTiles(source.mips[0], tileCount, SvtbFormatsOf(source.header));
+}
+
+int64 PaddedRowStart(uint32 tile, int32 y, int32 z) noexcept {
+    return SvtbPaddedIndex(tile, IntVec3(0, y, z));
+}
+
+} // namespace svt_build
+
 Result<void> CreateSparseVolumeTextureSource(const SparseVolumeTextureVoxelProvider& provider,
                                              SparseVolumeTextureSource& out) noexcept {
     SvtbFormats formats;
@@ -659,11 +679,7 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
 
     SvtbWriteBorders(mipped, 0, pages.View(), addressing);
 
-    int32 mipCount = 1;
-    for (IntVec3 resolution = newHeader.pageTableResolution;
-         resolution.x > 1 || resolution.y > 1 || resolution.z > 1; resolution = resolution / 2) {
-        ++mipCount;
-    }
+    const int32 mipCount = SparseVolumePageTableMipCount(newHeader.pageTableResolution);
 
     auto generated = SvtbGenerateMips(mipped, mipCount, addressing, formats, pages);
     if (!generated) {
@@ -918,7 +934,6 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
         }
     }
 
-    out.streamableMips = BulkDataRef{};
     out.streamableBytes = uint64(streamable.Size());
     return Result<void>::Success();
 }

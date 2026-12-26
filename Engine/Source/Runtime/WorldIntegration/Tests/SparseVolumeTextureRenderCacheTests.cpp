@@ -1,6 +1,4 @@
-#include <AssetRuntime/Tests/GateStreamedIoTestSupport.h>
-#include <AssetRuntime/Tests/LoaderTestSupport.h>
-#include <AssetRuntime/Tests/SavedEntriesPreparer.h>
+#include "SparseVolumeRuntimeTestSupport.h"
 
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/Package.generated.h>
@@ -24,12 +22,13 @@
 
 // SVT 렌더 캐시 시험이다(Docs/Design/Renderer 48.9절 10 — SVT3b). 쿠킹 SVT 패키지(streamable
 // 바이트는 sidecar)를 손으로 돌리는 로더 IO·worker·gate 범위 IO 위의 AssetManager로 읽는다.
-// Acquire → Update(desc 사본·RootOnly·소스), StreamedBulk 소스 읽기(그 자리 완료·worker 완료·
-// 제출 전 취소·IO 뒤 취소·없는 프레임), 소스 참조(실음·거부·렌더러 놓기), 손상 블록 CorruptData,
-// Release 뒤 렌더러가 쥔 소스(ShuttingDown), streamable 없는 SVT(소스 없음), 검증 실패(Failed)다.
-// 순서는 모두 시험이 정한다(Settle·Drain — 시간에 기대지 않는다).
+// Acquire → Update(상주 bulk를 푼 desc·RootOnly·소스), StreamedBulk 소스 읽기(그 자리 완료·worker
+// 완료· 제출 전 취소·IO 뒤 취소·없는 프레임), 소스 참조(실음·거부·렌더러 놓기), 손상 블록
+// CorruptData, Release 뒤 렌더러가 쥔 소스(ShuttingDown), streamable 없는 SVT(소스 없음), 검증
+// 실패(Failed)다. 순서는 모두 시험이 정한다(Settle·Drain — 시간에 기대지 않는다).
 using namespace rocks;
 using namespace rocks::asset_test;
+using rocks::svt_runtime_test::SvtRuntime;
 
 namespace rocks::sparse_volume_texture_render_cache_tests_file {
 
@@ -41,13 +40,18 @@ constexpr usize FirstSidecarEntry = 4096;
 constexpr uint64 StreamingSvt = 21;
 constexpr uint64 RootOnlySvt = 22;
 constexpr uint64 MismatchedSvt = 23;
+constexpr uint64 CorruptSvt = 24;
+// mip이 둘인 프레임의 상주 byte에서 첫 page 좌표 자리다(머리 u32 여섯, mip마다 u32 둘).
+constexpr usize ResidentPageCoordOffset = (6 + 2 * 2) * sizeof(uint32);
 
 struct SvtNode {
     uint64 id = 0;
     // 참이면 mip 둘(root + streaming tile 하나 — streamable은 sidecar), 아니면 mip 하나(root만).
     bool streaming = true;
-    // 참이면 에셋 mipCount를 프레임과 다르게 쓴다(검증 실패 CorruptData).
+    // 참이면 에셋 mipCount를 프레임보다 적게 쓴다(검증 실패 CorruptData).
     bool mismatchedMips = false;
+    // 참이면 상주 byte의 내용을 망가뜨린다(CorruptData).
+    bool corruptResident = false;
     // 빈 voxel 값과 streaming tile의 첫 byte다(판을 구별하는 데 쓴다).
     float fallback = 0.25f;
     uint8 firstStreamedByte = 0xa0;
@@ -65,14 +69,9 @@ void RecordComplete(render::RenderStreamRead& read, ErrorCode error) noexcept {
     record.error = error;
 }
 
-// 쿠킹 SVT 장면·로더·AssetManager·캐시다. 파괴 순서: 캐시 Shutdown → AssetManager Shutdown → 캐시
-// → AssetManager.
-struct SvtCacheRig {
-    SvtCacheRig() noexcept
-        : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),
-          files(allocator), paths(allocator), root(allocator), streamable(allocator),
-          preparer(allocator), io(allocator), streamed(allocator), worker(allocator) {
-        ready = RegisterTextureTypes(modules).IsOk() && names.Initialize().IsOk();
+// 손으로 만든 프레임을 쿠킹 패키지로 쓰는 장면이다.
+struct SvtCacheRig : SvtRuntime {
+    SvtCacheRig() noexcept : root(allocator), streamable(allocator) {
         RegistryOptions options;
         options.names = &names;
         options.policy.packageNativeType = NativeTypeKey<Package>();
@@ -93,14 +92,11 @@ struct SvtCacheRig {
     }
 
     ~SvtCacheRig() noexcept {
-        Close();
         source.Reset();
-        CHECK(modules.Unregister());
     }
 
     // 프레임 하나를 채운다(streaming이면 32×16×16 — mip 둘, 아니면 16³ — mip 하나).
-    bool FillFrame(SparseVolumeTextureFrameData& frame, bool streaming,
-                   const BulkDataRef& bulk) noexcept {
+    bool FillFrame(SparseVolumeTextureFrameData& frame, bool streaming) noexcept {
         const IntVec3 extent = streaming ? IntVec3(32, 16, 16) : IntVec3(16, 16, 16);
         frame.header =
             MakeSparseVolumeTextureHeader(IntVec3(0, 0, 0), extent, graphics::PixelFormat::R8Unorm,
@@ -135,7 +131,6 @@ struct SvtCacheRig {
                      topology.parentIndices.TryPushBack(0u).IsOk() &&
                      tiles.tileDataOffsets.TryPushBack(TileBytes * 2).IsOk() &&
                      tiles.voxelCountsA.TryPushBack(uint16(3)).IsOk();
-            frame.streamableMips = bulk;
             frame.streamableBytes = TileBytes;
         }
 
@@ -153,20 +148,36 @@ struct SvtCacheRig {
 
         const ObjectHandle svt = Make<StaticSparseVolumeTexture>(
             registry, GeneratedType<StaticSparseVolumeTexture>::Id(), package.Value().Handle(), "");
+        SparseVolumeTextureFrameData data(allocator);
+        Array<uint8> resident(allocator);
+        if (!FillFrame(data, node.streaming) || !EncodeSparseVolumeTextureFrame(data, resident)) {
+            return false;
+        }
+
+        // 판은 맞고 내용만 틀린 상주 byte다(첫 page 좌표를 page table 밖으로).
+        if (node.corruptResident) {
+            resident[ResidentPageCoordOffset] = 0xff;
+        }
+
         streamable[0] = node.firstStreamedByte;
         TestBulkSource bulk;
         const BulkDataRef streamRef = bulk.Add(1, streamable.View(), PackageBulkPlacement::Sidecar);
+        const BulkDataRef residentRef = bulk.Add(2, resident.View());
         const bool filled = WithBorrow<StaticSparseVolumeTexture>(
             registry, svt, [&](StaticSparseVolumeTexture& value) {
                 value.volumeResolution = node.streaming ? IntVec3(32, 16, 16) : IntVec3(16, 16, 16);
-                value.mipCount = (node.streaming ? 2 : 1) + (node.mismatchedMips ? 1 : 0);
+                value.mipCount = (node.streaming ? 2 : 1) - (node.mismatchedMips ? 1 : 0);
                 value.formatA =
                     static_cast<uint8>(graphics::PixelFormatNumber(graphics::PixelFormat::R8Unorm));
                 value.fallbackA = Vec4(node.fallback, 0.0f, 0.0f, 0.0f);
                 value.streamingPoolSizeFactor = 2.0f;
                 value.prefetchFrameCount = 2;
-                auto frame = value.frames.TryEmplaceBack(value.frames.GetAllocator());
-                return frame && FillFrame(*frame.Value(), node.streaming, streamRef);
+                SparseVolumeTextureFrame frame;
+                frame.header = data.header;
+                frame.transform.translation = Vec3d(1.0, 2.0, 3.0);
+                frame.resident = residentRef;
+                frame.streamableMips = node.streaming ? streamRef : BulkDataRef{};
+                return value.frames.TryPushBack(frame).IsOk();
             });
         if (!filled) {
             return false;
@@ -181,30 +192,7 @@ struct SvtCacheRig {
             return false;
         }
 
-        auto added = manifest.entries.TryEmplaceBack(allocator);
-        if (!added || !FillLoaderEntry(allocator, *added.Value(), file, node.id)) {
-            return false;
-        }
-
-        Array<uint8> streamedBytes = sidecar.Take();
-        if (!streamedBytes.IsEmpty()) {
-            added.Value()->sidecarBytes = streamedBytes.Size();
-            added.Value()->sidecarHash = ContentHasher::Hash(streamedBytes.View());
-            StringBuilder<128> sidecarPath(allocator);
-            if (!sidecarPath.TryAppend(rootDirectory) || !sidecarPath.TryAppendAscii('/') ||
-                !AppendCookedSidecarPath(sidecarPath, FixedId(node.id),
-                                         added.Value()->sidecarHash) ||
-                !io.Add(sidecarPath.View(), streamedBytes.View()) ||
-                !streamed.Add(sidecarPath.View(), streamedBytes.View())) {
-                return false;
-            }
-        }
-
-        StringBuilder<128> path(allocator);
-        String copy(allocator);
-        return LoaderPackagePath(path, rootDirectory, node.id, added.Value()->packageHash) &&
-               copy.TryAssign(path.View()) && paths.TryPushBack(Move(copy)) &&
-               files.TryPushBack(Move(file));
+        return AddCooked(node.id, Move(file), sidecar.Take());
     }
 
     // from이 쿠킹한 파일을 IO에, 항목을 준비자에 더한다(from은 이 rig보다 오래 산다 — byte를
@@ -250,75 +238,6 @@ struct SvtCacheRig {
         return true;
     }
 
-    // 매니페스트를 검증하고 AssetManager·캐시를 시작한다. refreshable이면 준비자가 있는 원천
-    // 모드다(Save).
-    bool Start(bool refreshable = false) noexcept {
-        FillManifestHeader(manifest);
-        if (!ValidateCookedManifest(manifest, allocator)) {
-            return false;
-        }
-
-        if (!AddFiles(*this)) {
-            return false;
-        }
-
-        constexpr uint64 ManagerContextHigh = 0x5356544d4752ull;
-        AssetManagerConfig config;
-        config.loader.allocator = &allocator;
-        config.loader.types = &types;
-        config.loader.manifest = &manifest;
-        config.loader.cookedRoot = rootDirectory;
-        config.loader.runtimeProfile = "Windows";
-        config.loader.io = &io;
-        config.loader.worker = &worker;
-        config.registryContext = ContextId{ManagerContextHigh, 1};
-        config.registryOptions.names = &names;
-        config.preparer = refreshable ? &preparer : nullptr;
-        config.streamedIo = &streamed;
-        auto made = UniquePtr<AssetManager>::TryMake(allocator, config);
-        if (!made) {
-            return false;
-        }
-
-        manager = Move(made.Value());
-        if (!manager->Initialize()) {
-            return false;
-        }
-
-        auto cacheMade =
-            UniquePtr<SparseVolumeTextureRenderCache>::TryMake(allocator, allocator, *manager);
-        if (!cacheMade) {
-            return false;
-        }
-
-        cache = Move(cacheMade.Value());
-        return true;
-    }
-
-    // 로더 IO·worker를 내보내며 Pump를 로더 단위가 없어질 때까지 되풀이한다(횟수 상한).
-    bool Settle() noexcept {
-        constexpr uint32 SettleRounds = 1000;
-        for (uint32 round = 0; round < SettleRounds; ++round) {
-            io.Complete();
-            worker.RunAll();
-            if (!manager->Pump()) {
-                return false;
-            }
-
-            AssetManagerSnapshot snapshot(allocator);
-            if (!manager->Describe(snapshot)) {
-                return false;
-            }
-
-            if (snapshot.loader.units.IsEmpty() && io.held.IsEmpty() && worker.pending.IsEmpty() &&
-                io.active == 0) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     // 읽기와 준비를 끝까지 한 번씩 돌린다.
     bool RunFrame() noexcept {
         if (!Settle()) {
@@ -335,61 +254,17 @@ struct SvtCacheRig {
         return manager->Describe(snapshot) ? snapshot.units.Size() : 0;
     }
 
-    // 범위 IO와 worker를 비울 때까지 내보낸다.
-    void Drain() noexcept {
-        for (uint32 round = 0;
-             round < 64 && (!streamed.held.IsEmpty() || !worker.pending.IsEmpty()); ++round) {
-            streamed.Complete();
-            worker.RunAll();
-        }
-    }
-
-    SparseVolumeTextureRenderInfo InfoOf(uint64 id) const noexcept {
-        SparseVolumeTextureRenderInfo info;
-        info.state = static_cast<SparseVolumeTextureRenderState>(0xff);
-        (void)cache->Find(FixedId(id), info);
-        return info;
-    }
-
-    void Close() noexcept {
-        if (cache) {
-            cache->Shutdown();
-        }
-
-        if (manager) {
-            CHECK(manager->Shutdown());
-        }
-
-        cache.Reset();
-        manager.Reset();
-    }
-
-    SystemAllocator allocator;
-    TypeRegistry types;
-    ModuleRegistration modules;
-    NamePool names;
     UniquePtr<ObjectRegistry> source;
-    CookedManifest manifest;
-    Array<Array<uint8>> files;
-    Array<String> paths;
     // root tile과 streaming tile 내용이다.
     Array<uint8> root;
     Array<uint8> streamable;
-    StringView rootDirectory = "cooked";
-    SavedEntriesPreparer preparer;
-    TestPackageIo io;
-    GateStreamedIo streamed;
-    TestLoaderWorker worker;
-    UniquePtr<AssetManager> manager;
-    UniquePtr<SparseVolumeTextureRenderCache> cache;
-    bool ready = false;
 };
 
-// rig에 세 SVT를 쿠킹하고 시작한다.
+// rig에 SVT들을 쿠킹하고 시작한다.
 bool StartScene(SvtCacheRig& rig) noexcept {
     return rig.ready && rig.AddSvt({StreamingSvt, true, false}) &&
            rig.AddSvt({RootOnlySvt, false, false}) && rig.AddSvt({MismatchedSvt, true, true}) &&
-           rig.Start();
+           rig.AddSvt({CorruptSvt, true, false, true}) && rig.Start();
 }
 
 // 새 판 SVT다(빈 voxel 값과 sidecar 내용이 다르다).
@@ -440,8 +315,8 @@ using namespace rocks::sparse_volume_texture_render_cache_tests_file;
 
 // 양성: Acquire → Update가 RootOnly desc(배열은 캐시 사본)와 StreamedBulk 소스를 만든다. 같은 id
 // 두 번 Acquire는 사용자 둘·요청 하나. 소스 읽기는 sidecar byte를 주고(그 자리 완료·worker 완료),
-// 없는 프레임은 InvalidArgument다. streamable이 없는 SVT는 소스가 없고, 프레임과 다른 mip 수는
-// Failed(CorruptData)다.
+// 없는 프레임은 InvalidArgument다. streamable이 없는 SVT는 소스가 없고, 프레임과 다른 mip 수와
+// 내용이 틀린 상주 bulk는 Failed(CorruptData)다.
 TEST(WorldIntegration_SparseVolumeTextureRenderCacheBuildsDesc) {
     SvtCacheRig rig;
     REQUIRE(StartScene(rig));
@@ -449,11 +324,12 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheBuildsDesc) {
     REQUIRE(rig.cache->Acquire(FixedId(StreamingSvt)));
     REQUIRE(rig.cache->Acquire(FixedId(RootOnlySvt)));
     REQUIRE(rig.cache->Acquire(FixedId(MismatchedSvt)));
+    REQUIRE(rig.cache->Acquire(FixedId(CorruptSvt)));
     CHECK(rig.cache->Acquire(AssetId{}).Error() == ErrorCode::InvalidArgument);
-    CHECK(rig.cache->UsersOf(FixedId(StreamingSvt)) == 2 && rig.cache->Count() == 3);
+    CHECK(rig.cache->UsersOf(FixedId(StreamingSvt)) == 2 && rig.cache->Count() == 4);
     CHECK(rig.InfoOf(StreamingSvt).state == SparseVolumeTextureRenderState::Loading);
     REQUIRE(rig.Settle());
-    CHECK(rig.cache->Update() == 3);
+    CHECK(rig.cache->Update() == 4);
     CHECK(rig.cache->Update() == 0);
 
     const SparseVolumeTextureRenderInfo info = rig.InfoOf(StreamingSvt);
@@ -466,6 +342,10 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheBuildsDesc) {
     CHECK(desc.fallbackA.x == 0.25f && desc.streamingPoolSizeFactor == 2.0f);
     CHECK(desc.prefetchFrameCount == 2 && desc.prefetchPercentageStepSize == 20.0f);
     REQUIRE(desc.frames.Size() == 1);
+    REQUIRE(info.placements.Size() == 1);
+    CHECK(info.placements[0].volumeResolution == IntVec3(32, 16, 16));
+    CHECK(info.placements[0].transform.translation.x == 1.0f &&
+          info.placements[0].transform.translation.z == 3.0f);
     const render::RenderSparseVolumeTextureFrameDesc& frame = desc.frames[0];
     CHECK(frame.pageTableResolution == IntVec3(2, 1, 1));
     REQUIRE(frame.mips.Size() == 2);
@@ -525,7 +405,7 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheBuildsDesc) {
     CHECK(desc.streamSource->Read(missing, false).Error() == ErrorCode::InvalidArgument);
     CHECK(rejected.calls == 0);
 
-    // streamable이 없으면 소스가 없다. 프레임과 다른 mip 수는 Failed다.
+    // streamable이 없으면 소스가 없다. 프레임보다 적은 mip 수는 Failed다.
     const SparseVolumeTextureRenderInfo rootOnly = rig.InfoOf(RootOnlySvt);
     REQUIRE(rootOnly.state == SparseVolumeTextureRenderState::Ready && rootOnly.desc != nullptr);
     CHECK(rootOnly.desc->streamSource == nullptr &&
@@ -534,12 +414,15 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheBuildsDesc) {
     const SparseVolumeTextureRenderInfo mismatched = rig.InfoOf(MismatchedSvt);
     CHECK(mismatched.state == SparseVolumeTextureRenderState::Failed);
     CHECK(mismatched.error == ErrorCode::CorruptData && mismatched.desc == nullptr);
+    const SparseVolumeTextureRenderInfo corrupt = rig.InfoOf(CorruptSvt);
+    CHECK(corrupt.state == SparseVolumeTextureRenderState::Failed);
+    CHECK(corrupt.error == ErrorCode::CorruptData && corrupt.desc == nullptr);
 
     // Release: 첫 Release 뒤에도 Ready, 마지막 Release가 항목을 지운다.
     REQUIRE(rig.cache->Release(FixedId(StreamingSvt)));
     CHECK(rig.InfoOf(StreamingSvt).state == SparseVolumeTextureRenderState::Ready);
     REQUIRE(rig.cache->Release(FixedId(StreamingSvt)));
-    CHECK(rig.cache->Count() == 2 && rig.cache->UsersOf(FixedId(StreamingSvt)) == 0);
+    CHECK(rig.cache->Count() == 3 && rig.cache->UsersOf(FixedId(StreamingSvt)) == 0);
     CHECK(rig.cache->Release(FixedId(StreamingSvt)).Error() == ErrorCode::NotFound);
 }
 

@@ -6,6 +6,7 @@
 #include <DesktopDialogs/OpenFileDialog.h>
 #include <DesktopDialogs/SaveFileDialog.h>
 #include <TestSupport/Test.h>
+#include <stdio.h>
 
 // 저장 대화상자 인자 시험이다(Docs/Design/RocksStrata/27-NotificationsDialogs.ko.md 27.6절 ST5e3):
 // 잘못된 필터·폴더가 든 기본 파일 이름은 대화상자를 열지 않고 InvalidArgument이고 path를 비운다.
@@ -62,7 +63,9 @@ TEST(SaveFileDialog_RejectsBadFilter) {
 // 대화상자가 없는 플랫폼(27.6절): 올바른 인자여도 세 대화상자 모두 Unsupported이고 출력을 비운다.
 // Windows는 진짜 대화상자가 열려 사람 확인이다.
 TEST(FileDialogs_UnsupportedPlatformReportsUnsupported) {
-    if (Path::HostStyle() == PathStyle::Windows) {
+    if (IsWindows) {
+        printf("[SKIP] FileDialogs_UnsupportedPlatformReportsUnsupported: Windows opens real "
+               "dialogs\n");
         return;
     }
 

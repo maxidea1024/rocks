@@ -16,6 +16,12 @@ Result<void> RegisterProductImporters(void* state, AssetImporterTable& table,
         return textures;
     }
 
+    if (auto volumes =
+            RegisterSparseVolumeTextureImporters(&importers.sparseVolumeTextures, table, tokens);
+        !volumes) {
+        return volumes;
+    }
+
     if (auto sound = RegisterSoundClipImporter(&importers.sound, table, tokens); !sound) {
         return sound;
     }

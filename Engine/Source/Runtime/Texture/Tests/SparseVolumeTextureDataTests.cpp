@@ -1,6 +1,7 @@
 #include <AssetRuntime/Package.generated.h>
 #include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/SparseVolumeTextureData.generated.h>
+#include <Texture/SparseVolumeTextureFrame.generated.h>
 #include <Texture/Texture.module.generated.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <GraphicsTypes/PixelFormat.h>
@@ -133,6 +134,10 @@ TEST(SparseVolumeTexture_FrameValidation) {
     using Breaker = void (*)(SparseVolumeTextureFrameData&);
     const Breaker corrupt[] = {
         [](SparseVolumeTextureFrameData& frame) { frame.mipCount = 2; },
+        // page가 둘인 page table에는 mip이 둘 있어야 한다(위 mip이 빠진 데이터).
+        [](SparseVolumeTextureFrameData& frame) {
+            frame.header.pageTableResolution = IntVec3(2, 1, 1);
+        },
         [](SparseVolumeTextureFrameData& frame) { frame.topology.parentIndices.Clear(); },
         [](SparseVolumeTextureFrameData& frame) { frame.topology.mips[0].pageCount = 2; },
         [](SparseVolumeTextureFrameData& frame) { frame.topology.mips[0].pageOffset = 1; },
@@ -173,9 +178,8 @@ TEST(SparseVolumeTexture_RegistrationAndDefaults) {
         auto base = types.Acquire(TypeIdOf<SparseVolumeTexture>());
         auto staticSvt = types.Acquire(TypeIdOf<StaticSparseVolumeTexture>());
         auto animated = types.Acquire(TypeIdOf<AnimatedSparseVolumeTexture>());
-        // 프레임 데이터는 struct라 값 타입으로 연다(Acquire는 클래스만).
-        auto frame =
-            types.AcquireValueType(TypeIdOf<SparseVolumeTextureFrameData>(), TypeKind::Struct);
+        // 프레임은 struct라 값 타입으로 연다(Acquire는 클래스만).
+        auto frame = types.AcquireValueType(TypeIdOf<SparseVolumeTextureFrame>(), TypeKind::Struct);
         REQUIRE(base);
         REQUIRE(staticSvt);
         REQUIRE(animated);
