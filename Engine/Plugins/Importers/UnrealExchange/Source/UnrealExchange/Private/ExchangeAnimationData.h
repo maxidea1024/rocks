@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Animation/Composition/AnimationLinkMethod.h>
 #include <AnimationTools/ClipImportCurve.h>
 #include <AnimationTools/ClipImportEvent.h>
 #include <Core/Containers/Array.h>
@@ -35,6 +36,10 @@ Result<void> ReadExchangeFloatCurves(ExchangeMeshContext& context, JsonValue dat
 Result<void> ReadExchangeEvents(ExchangeMeshContext& context, JsonValue data, StringView objectPath,
                                 Array<ClipImportEvent>& events,
                                 Array<StringView>& eventTracks) noexcept;
+
+// 섹션이나 이벤트가 세그먼트를 따라가는 방법(linkMethod)과 슬롯(linkSlot, null이면 첫 트랙)을
+// 읽는다(21.4절). 없는 키는 그대로 둔다. 형식이 틀리면 거짓이다.
+bool ReadExchangeLink(JsonValue item, AnimationLinkMethod& method, StringView& slot) noexcept;
 
 // 덤프 원문의 블렌드 프로필 참조 reference에서 이름을 읽는다(21.8절). settings의 Skeleton이 가진
 // 프로필이면 name에 그 이름을, 다른 스켈레톤의 것이면 foreign에 그 경로를 둔다 — 이름이 같은 다른

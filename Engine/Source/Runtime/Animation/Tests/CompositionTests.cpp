@@ -797,6 +797,12 @@ TEST(AnimationComposition_PackageRoundTrip) {
     scene.Value()->timeStretchCurve = scene.N("Heat");
     scene.Value()->syncGroup = scene.N("Feet");
     scene.Value()->syncSlot = scene.N("UpperBody");
+#if ROCKS_WITH_EDITOR_DATA
+    scene.Value()->sections[1].linkMethod = AnimationLinkMethod::Proportional;
+    scene.Value()->sections[1].linkSlot = scene.N("UpperBody");
+    scene.Value()->events[0].linkMethod = AnimationLinkMethod::Relative;
+    scene.Value()->events[0].linkSlot = scene.N("UpperBody");
+#endif
     const SceneAsset assets[] = {scene.skeleton, scene.swing, scene.recover, scene.curve,
                                  scene.composition};
     constexpr usize Count = 5;
@@ -854,6 +860,15 @@ TEST(AnimationComposition_PackageRoundTrip) {
     }
 
     REQUIRE(loaded->events.Size() == 2 && loaded->curves.Size() == 2);
+#if ROCKS_WITH_EDITOR_DATA
+    CHECK(loaded->sections[0].linkMethod == AnimationLinkMethod::Absolute &&
+          loaded->sections[0].linkSlot.IsNone() &&
+          loaded->sections[1].linkMethod == AnimationLinkMethod::Proportional &&
+          loaded->sections[1].linkSlot == scene.N("UpperBody"));
+    CHECK(loaded->events[0].linkMethod == AnimationLinkMethod::Relative &&
+          loaded->events[0].linkSlot == scene.N("UpperBody") &&
+          loaded->events[1].linkMethod == AnimationLinkMethod::Absolute);
+#endif
     CHECK(loaded->events[0].immediate && !loaded->events[1].immediate &&
           loaded->events[1].duration == 0.5f);
     CHECK(SameCurve(loaded->curves[0], value.curves[0]) &&

@@ -77,6 +77,13 @@ TEST(AnimationCompositionCook_CookedPackage) {
     CookedFile recover(allocator);
     CookedFile curve(allocator);
     CookedFile composition(allocator);
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집기에서만 쓰는 연결 방법은 쿠킹 결과에 남지 않는다.
+    scene.Value()->sections[1].linkMethod = AnimationLinkMethod::Proportional;
+    scene.Value()->sections[1].linkSlot = scene.N("UpperBody");
+    scene.Value()->events[0].linkMethod = AnimationLinkMethod::Relative;
+    scene.Value()->events[0].linkSlot = scene.N("UpperBody");
+#endif
     REQUIRE(fixture.Cook(fallback, scene.skeleton, SkeletonPackageId, skeleton));
     REQUIRE(fixture.Cook(clipCook, scene.swing, SwingPackageId, swing));
     REQUIRE(fixture.Cook(clipCook, scene.recover, RecoverPackageId, recover));
@@ -105,6 +112,14 @@ TEST(AnimationCompositionCook_CookedPackage) {
     CHECK(clip->source.frameCount == 0 && clip->playback.sampleCount == 16);
     CHECK(AnimationClipLength(*clip) == 0.5);
     CHECK(ValidateAnimationComposition(target, target.OwnerAccess(), *loaded));
+#if ROCKS_WITH_EDITOR_DATA
+    CHECK(loaded->sections[1].name == scene.N("Loop") &&
+          loaded->sections[1].linkMethod == AnimationLinkMethod::Absolute &&
+          loaded->sections[1].linkSlot.IsNone());
+    CHECK(loaded->events[0].name == scene.N("Combo") &&
+          loaded->events[0].linkMethod == AnimationLinkMethod::Absolute &&
+          loaded->events[0].linkSlot.IsNone());
+#endif
 }
 
 // 실패: 규칙 위반은 그 위치, 비어 있는 스켈레톤은 MissingDependency, 다른 타입은 TypeMismatch다.

@@ -13,6 +13,9 @@ constexpr char SubobjectSeparator = ':';
 
 inline constexpr LogCategory LogUnrealExchangeAnimation{"UnrealExchangeAnimation"};
 
+// UE EAnimLinkMethod 이름(AnimationLinkMethod 열거 순서)이다.
+constexpr StringView LinkMethodNames[] = {"Absolute", "Relative", "Proportional"};
+
 // UE EAnimAssetCurveFlags 비트(AnimCurveTypes.h)다.
 constexpr int32 CurveEditableFlag = 0x04;
 constexpr int32 CurveMetadataFlag = 0x10;
@@ -55,6 +58,7 @@ bool ReadEvent(JsonValue item, ClipImportEvent& event) noexcept {
         !ReadFilterType(Member(item, "filterType"), event.filterType) ||
         !OptInt32(Member(item, "filterLod"), event.filterLod) ||
         !OptBool(Member(item, "immediate"), event.immediate) ||
+        !ReadExchangeLink(item, event.linkMethod, event.linkSlot) ||
         (properties.IsValid() && !properties.IsNull() && !properties.IsObject())) {
         return false;
     }
@@ -65,6 +69,32 @@ bool ReadEvent(JsonValue item, ClipImportEvent& event) noexcept {
 }
 
 } // namespace exchange_animation_data
+
+bool ReadExchangeLink(JsonValue item, AnimationLinkMethod& method, StringView& slot) noexcept {
+    using namespace exchange_animation_data;
+    if (const JsonValue value = Member(item, "linkMethod"); value.IsValid()) {
+        constexpr usize Count = sizeof(LinkMethodNames) / sizeof(LinkMethodNames[0]);
+        StringView name;
+        const usize index = ReadString(value, name) ? FindName(LinkMethodNames, name) : Count;
+        if (index == Count) {
+            return false;
+        }
+
+        method = static_cast<AnimationLinkMethod>(index);
+    }
+
+    const JsonValue value = Member(item, "linkSlot");
+    if (!value.IsValid() || value.IsNull()) {
+        return true;
+    }
+
+    if (!ReadString(value, slot)) {
+        return false;
+    }
+
+    slot = WithoutNone(slot);
+    return true;
+}
 
 bool ReadExchangeCurveFlags(JsonValue item, ExchangeCurveFlags& out) noexcept {
     using namespace exchange_animation_data;

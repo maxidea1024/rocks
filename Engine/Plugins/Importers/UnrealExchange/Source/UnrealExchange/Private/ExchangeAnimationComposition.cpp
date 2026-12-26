@@ -153,7 +153,8 @@ struct ExchangeAnimationCompositionBuilder : exchange_detail::ExchangeMeshContex
             if (!ReadString(Member(item, "name"), section.name) ||
                 !ReadFloat(Member(item, "startTime"), section.startTime) ||
                 (!next.IsNull() && !ReadString(next, section.nextSection)) ||
-                !OptInt32(Member(item, "metadataCount"), metadata)) {
+                !OptInt32(Member(item, "metadataCount"), metadata) ||
+                !ReadExchangeLink(item, section.linkMethod, section.linkSlot)) {
                 return Corrupt(index);
             }
 

@@ -97,6 +97,15 @@ Result<void> AppendEvents(AssetImportContext& context, NamePool& names,
         event.filterType = source.filterType;
         event.filterLod = source.filterLod;
         event.immediate = source.immediate;
+#if ROCKS_WITH_EDITOR_DATA
+        auto slot = InternChecked(context, names, source.linkSlot, index);
+        if (!slot) {
+            return Result<void>::Failure(slot.Error());
+        }
+
+        event.linkMethod = source.linkMethod;
+        event.linkSlot = slot.Value();
+#endif
         dropped += source.droppedProperties;
         if (!out.TryPushBack(event)) {
             return OutOfMemory(context);

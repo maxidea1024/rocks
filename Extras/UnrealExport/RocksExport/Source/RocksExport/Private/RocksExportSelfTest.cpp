@@ -1107,6 +1107,12 @@ void RocksExportSelfTest::RunMontageExtraction(TArray<FString>& Errors)
 	Expect(Errors, Events.Num() == 2 && !Events[0]->AsObject()->GetBoolField(TEXT("immediate")) && Events[1]->AsObject()->GetBoolField(TEXT("immediate"))
 		&& Events[1]->AsObject()->GetStringField(TEXT("name")) == TEXT("RxWindow") && float(Events[1]->AsObject()->GetNumberField(TEXT("time"))) == Length,
 		TEXT("montage events"));
+	Expect(Errors, Sections.Num() == 3 && Sections[1]->AsObject()->GetStringField(TEXT("linkMethod")) == TEXT("Absolute")
+		&& Sections[2]->AsObject()->GetStringField(TEXT("linkMethod")) == TEXT("Proportional")
+		&& Sections[2]->AsObject()->GetStringField(TEXT("linkSlot")) == TEXT("DefaultSlot"), TEXT("montage section links"));
+	Expect(Errors, Events.Num() == 2 && Events[0]->AsObject()->GetStringField(TEXT("linkMethod")) == TEXT("Relative")
+		&& Events[0]->AsObject()->GetStringField(TEXT("linkSlot")) == TEXT("RxUpperBody")
+		&& Events[1]->AsObject()->GetStringField(TEXT("linkMethod")) == TEXT("Absolute"), TEXT("montage event links"));
 	Expect(Errors, Data->GetArrayField(TEXT("curves")).Num() == 1, TEXT("montage curves"));
 
 	// 블렌드 프로필(21.8절): 스켈레톤은 하위 객체 덤프, montage는 "스켈레톤 경로:이름" 참조다. 엔진 에셋은 고치지 않는다.

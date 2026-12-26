@@ -53,7 +53,7 @@ struct SpecData {
         // 시작 시간 순이 아니다(서비스가 정렬한다).
         sections[0] = {"End", 1.25f, ""};
         sections[1] = {"Start", 0.0f, "Loop"};
-        sections[2] = {"Loop", 0.5f, "Loop"};
+        sections[2] = {"Loop", 0.5f, "Loop", AnimationLinkMethod::Proportional, "UpperBody"};
         (void)glow.TryAddKey(0.0f, 1.0f);
         curves[0] = {"Glow", true, false, false, &glow};
         events[0].time = 1.0f;
@@ -65,6 +65,8 @@ struct SpecData {
         events[1].time = 0.5f;
         events[1].name = "Combo";
         events[1].immediate = true;
+        events[1].linkMethod = AnimationLinkMethod::Relative;
+        events[1].linkSlot = "UpperBody";
         spec.skeleton = SkeletonAsset;
         spec.tracks = tracks;
         spec.sections = sections;
@@ -151,6 +153,15 @@ TEST(AnimationCompositionImport_FillsFields) {
     CHECK(made->events[0].name == scene.N("Combo") && made->events[0].immediate &&
           made->events[1].name == scene.N("Trail") && !made->events[1].immediate &&
           made->events[1].track == 1 && made->eventTracks[1] == scene.N("Effects"));
+#if ROCKS_WITH_EDITOR_DATA
+    CHECK(made->sections[0].linkMethod == AnimationLinkMethod::Absolute &&
+          made->sections[0].linkSlot.IsNone() &&
+          made->sections[1].linkMethod == AnimationLinkMethod::Proportional &&
+          made->sections[1].linkSlot == scene.N("UpperBody"));
+    CHECK(made->events[0].linkMethod == AnimationLinkMethod::Relative &&
+          made->events[0].linkSlot == scene.N("UpperBody") &&
+          made->events[1].linkMethod == AnimationLinkMethod::Absolute);
+#endif
     REQUIRE(made->curves.Size() == 1);
     CHECK(made->curves[0].name == scene.N("Glow") && made->curves[0].curve.KeyCount() == 1);
     CHECK(made->blendIn.time == 0.125f && made->blendIn.easing == BlendEasing::Linear &&

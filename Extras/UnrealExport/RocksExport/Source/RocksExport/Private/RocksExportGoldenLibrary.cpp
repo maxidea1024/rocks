@@ -226,6 +226,11 @@ void URocksExportGoldenLibrary::FillMontage(UAnimMontage& Montage, UAnimSequence
 	AddEvent(Montage, TEXT("RxHit"), 0.5f * Length, EMontageNotifyTickType::Queued);
 	AddEvent(Montage, TEXT("RxWindow"), Length, EMontageNotifyTickType::BranchingPoint);
 
+	// 시간은 그대로 두고 연결 방법만 바꾼다.
+	Montage.CompositeSections[2].ChangeLinkMethod(EAnimLinkMethod::Proportional);
+	Montage.Notifies[0].ChangeLinkMethod(EAnimLinkMethod::Relative);
+	Montage.Notifies[0].ChangeSlotIndex(1);
+
 	IAnimationDataController& Controller = Montage.GetController();
 	const FAnimationCurveIdentifier CurveId(TEXT("RxCurve"), ERawCurveTrackTypes::RCT_Float);
 	Controller.AddCurve(CurveId, AACF_DefaultCurve, false);

@@ -124,6 +124,15 @@ Result<void> BuildSections(AssetImportContext& context, NamePool& names,
         section.name = name.Value();
         section.startTime = source.startTime;
         section.nextSection = next.Value();
+#if ROCKS_WITH_EDITOR_DATA
+        auto slot = InternChecked(context, names, source.linkSlot, index);
+        if (!slot) {
+            return Result<void>::Failure(slot.Error());
+        }
+
+        section.linkMethod = source.linkMethod;
+        section.linkSlot = slot.Value();
+#endif
         if (!out.TryPushBack(section)) {
             return OutOfMemory(context);
         }

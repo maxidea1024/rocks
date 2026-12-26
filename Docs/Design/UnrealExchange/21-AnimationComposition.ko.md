@@ -41,7 +41,8 @@ AnimMontage만을 위한 것이 아니다. UE 콘텐츠의 곡선 에셋을 옮�
   "slotTracks": [{ "slot": "DefaultSlot", "segments": [
     { "clip": { "objectPath": "/Game/A.A" }, "class": "AnimSequence",
       "clipStartTime": 0, "clipEndTime": 0.75, "playRate": 1, "loopCount": 2 }] }],
-  "sections": [{ "name": "Default", "startTime": 0, "nextSection": null, "metadataCount": 0 }],
+  "sections": [{ "name": "Default", "startTime": 0, "nextSection": null, "metadataCount": 0,
+    "linkMethod": "Absolute", "linkSlot": "DefaultSlot" }],
   "events": [], "eventTracks": [], "curves": []
 }
 ```
@@ -49,8 +50,9 @@ AnimMontage만을 위한 것이 아니다. UE 콘텐츠의 곡선 에셋을 옮�
 - **트랙과 세그먼트:** `FAnimSegment`의 값이다(`Classes/Animation/AnimCompositeBase.h`). 세그먼트는 UE 배열 순서다. UE가 저장한 시작 위치와 AnimMontage 길이는 적지 않는다. UE는 AnimMontage를 로드할 때 세그먼트를 빈틈없이 다시 붙이고 범위를 클립 길이로 자르므로(`FAnimTrack::ValidateSegmentTimes`) 둘 다 앞 세그먼트들의 길이에서 나온다.
 - **세그먼트의 클립:** UE는 `UAnimSequence`와 `UAnimComposite`를 받는다. `class`에 교환 클래스 이름을 적는다. composite는 범위 밖이라 임포터가 거부한다(21.6절).
 - **배율 0:** UE는 클립 `RateScale`과 `AnimPlayRate`의 곱이 0에 가까우면 배율 1로 재생한다(`GetValidPlayRate`). 추출은 `AnimPlayRate`만 0에 가까우면 `1 ÷ RateScale`을 적고 warning `SegmentPlayRateReplaced`를 단다. 화면에 보이는 속도가 같아진다. 클립 `RateScale`이 0에 가까우면 같은 속도를 낼 배율이 없으므로 `AnimPlayRate`를 그대로 적고 warning `SegmentClipRateZero`로 클립을 고치라고 알린다. Rocks는 배율이 0인 클립을 쓰는 컴포지션을 검증에서 거부한다.
-- **섹션:** 시작 시간은 `GetTime()`이 준 타임라인 기준 초다. 시작 시간 순으로 적는다. UE의 연결 방식(Link Method)은 버린다. Rocks에도 편집기 필드가 생기면(ACM10) 다시 본다.
-- **이벤트:** 클립의 이벤트(7절)와 같은 키에 `immediate`를 더한다. 값은 `FAnimNotifyEvent::IsBranchingPoint()`다. `MontageTickType`이 `BranchingPoint`인 것뿐 아니라 늘 branching point인 notify 클래스도 참이다. 시간은 `GetTriggerTime()`이다.
+- **섹션:** 시작 시간은 `GetTime()`이 준 타임라인 기준 초다. 시작 시간 순으로 적는다. 연결 방법은 아래와 같이 함께 적는다.
+- **이벤트:** 클립의 이벤트(7절)와 같은 키에 `immediate`를 더한다. 값은 `FAnimNotifyEvent::IsBranchingPoint()`다. 연결 방법도 적는다. `MontageTickType`이 `BranchingPoint`인 것뿐 아니라 늘 branching point인 notify 클래스도 참이다. 시간은 `GetTriggerTime()`이다.
+- **연결 방법(ACM10a):** 섹션과 이벤트에 `linkMethod`(`Absolute`, `Relative`, `Proportional`)와 `linkSlot`(`SlotIndex`의 트랙이 쓰는 슬롯 이름, 번호가 범위 밖이면 null)을 적는다. 시간은 방법과 상관없이 타임라인 기준 초이므로 뜻이 바뀌지 않는다. 편집기 전용 값이라 재생에는 쓰이지 않는다(AnimationComposition 13.4.3절). 키가 없는 묶음은 `Absolute`와 첫 트랙이다. 구간 이벤트의 끝은 UE가 방법을 시작과 같게 맞추고 슬롯만 따로 둔다. 끝의 슬롯이 시작과 다르면 warning `EventEndLinkSlot`으로 알리고 시작의 것을 적는다.
 - **커브:** 클립의 float 커브(7절)와 같다. AnimMontage의 transform 커브는 UE에서도 쓰지 않으므로 개수가 0이 아니면 info `MontageTransformCurves`로만 알린다.
 
 이벤트와 커브를 쓰는 코드는 `FRocksAnimSequenceExtractor`에서 빼내 함께 쓴다. 클립 묶음의 bytes는 바뀌지 않아야 한다.
