@@ -1,3 +1,5 @@
+#include <AssetRuntime/Package.generated.h>
+#include <AssetRuntime/Package.h>
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -19,8 +21,11 @@
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
+#include <Meta/EditorMetadata.h>
 #include <Meta/TypeSchema.h>
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
 #include <PhysicsAssets/PhysicalMaterial.h>
@@ -105,7 +110,13 @@ TEST(MaterialReferenceCell_Types) {
     CHECK(typed > references);
     const Optional<TypeId> mesh =
         MaterialReferenceType(FieldId(GeneratedType<MaterialPreviewSettings>::Schema(), "mesh"));
-    CHECK(mesh && mesh.Value() == GeneratedType<StaticMesh>::Id());
+    CHECK(mesh && mesh.Value() == GeneratedType<Asset>::Id());
+    const FieldEditorMeta* filters = editor::MaterialReferenceFilters(
+        FieldId(GeneratedType<MaterialPreviewSettings>::Schema(), "mesh"));
+    REQUIRE(filters != nullptr && filters->allowedTypes.Size() == 2);
+    CHECK(filters->allowedTypes[0] == GeneratedType<StaticMesh>::Id());
+    CHECK(filters->allowedTypes[1] == GeneratedType<SkeletalMesh>::Id());
+    CHECK(editor::MaterialReferenceFilters(Guid{}) == nullptr);
     CHECK(
         !MaterialReferenceType(FieldId(GeneratedType<Material>::Schema(), "physicalMaterialMask")));
     CHECK(!MaterialReferenceType(Guid{}));

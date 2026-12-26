@@ -931,6 +931,13 @@ void EditorViewportView::EnsureTarget() noexcept {
     MarkChanged();
 }
 
+void EditorViewportView::SetKeepsDrawing(bool keeps) noexcept {
+    if (keepsDrawing_ != keeps) {
+        keepsDrawing_ = keeps;
+        UpdateTimer();
+    }
+}
+
 void EditorViewportView::MarkChanged() noexcept {
     redraw_.MarkChanged();
     InvalidatePaint();
@@ -947,7 +954,7 @@ void EditorViewportView::ReportTargetFailure(ErrorCode error, bool resize) noexc
 }
 
 void EditorViewportView::UpdateTimer() noexcept {
-    const bool wanted = realtime_ || navigation_.NeedsTick();
+    const bool wanted = realtime_ || keepsDrawing_ || navigation_.NeedsTick();
     if (!wanted) {
         timer_.Reset();
         return;
@@ -984,7 +991,7 @@ void EditorViewportView::UpdateTimer() noexcept {
 
 void EditorViewportView::OnFrame(double delta) noexcept {
     const bool moved = navigation_.Tick(delta, ModifiersOf(user_));
-    if (moved || realtime_) {
+    if (moved || realtime_ || keepsDrawing_) {
         InvalidatePaint();
     }
 

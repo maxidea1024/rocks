@@ -31,6 +31,7 @@
 #include <MaterialCook/MaterialUsageDerivation.h>
 #include <MaterialCook/MaterialCookSources.h>
 #include <MaterialCook/MaterialCookTarget.h>
+#include <MaterialCook/MaterialNodePreview.h>
 #include <MaterialCook/MaterialReferenceSync.h>
 #include <MaterialCook/MaterialShaderBundleRecord.h>
 #include <MaterialCook/MaterialStaticVariant.h>
@@ -175,6 +176,34 @@ public:
         return variant_ != nullptr ? variant_->traits : material.traits;
     }
 
+    // 머티리얼 전체 대신 노드 하나를 보이는 사본이면 그 노드로 바꾼다(MaterialEditor 12.5b절 MED49,
+    // 변형에는 없다). 노드를 지운 편집이 사본에 먼저 닿을 수 있어, 없는 노드면 전체를 쿠킹한다.
+    void SelectViewedNode(const Material& material) noexcept {
+        viewedNode_ = {};
+        const Guid wanted =
+            context_.entry != nullptr ? context_.entry->copyUse.previewNode : Guid{};
+        if (wanted == Guid{}) {
+            return;
+        }
+
+        for (const nodegraph::Graph& graph : material.graph.graphs) {
+            for (const nodegraph::GraphNode& node : graph.nodes) {
+                if (node.id == wanted) {
+                    viewedNode_ = wanted;
+                    return;
+                }
+            }
+        }
+
+        Log::Info(LogMaterialCook,
+                  "Material {Asset} has no node {Node} to preview; the whole material is cooked",
+                  assetId_, wanted);
+    }
+
+    bool IsViewingNode() const noexcept {
+        return !(viewedNode_ == Guid{});
+    }
+
     // 번역 대상이 있는가(형식이 하나도 없는 프로필 — 전용 서버·형식이 빈 backend — 는 빈
     // 테이블이다).
     bool HasTargets() const noexcept {
@@ -255,6 +284,8 @@ public:
         inputs.sources = &sources_;
         inputs.references = &tables_;
         inputs.asset = assetId_;
+        // 보이지 않는 파라미터는 표에 넣지 않는다.
+        inputs.translatedOnly = IsViewingNode();
         MaterialTranslationLinker linker(allocator_, inputs);
         for (const UniquePtr<MaterialTranslationValue>& value : values_) {
             if (auto added = linker.AddOrigins(value->origins.View()); !added) {
@@ -542,6 +573,7 @@ private:
         desc.overridesLayers = OverridesLayers();
         desc.layerWeights = LayerWeights();
         desc.target = target.target;
+        desc.previewNode = viewedNode_;
         desc.sources = &sources_;
         desc.attributes = attributes_;
         NuggetCache* nuggets = context_.nuggets;
@@ -705,12 +737,13 @@ private:
     }
 
     // 번역 → 생성 원문 → 상수 → traits → 값이다. 번역 오류면 MaterialTranslationFailed,
-    // 번역 의존이 모은 참조 밖이면 MaterialDependencyUndeclared다.
+    // 번역 의존이 모은 참조 밖이면 MaterialDependencyUndeclared다. 노드를 보이는 사본이면 그 노드의
+    // 색을 Unlit으로 번역하고, 속성 집합이나 표면이면 조명을 받게 한 번 더 번역한다.
     Result<void> TranslateValue(const Material& material,
                                 const material::MaterialTranslationTarget& target,
                                 MaterialTranslationValue& out) noexcept {
         NamePool& names = *context_.registry->Names();
-        const material::MaterialTraitsDesc& traitsDesc = Traits(material);
+        material::MaterialTraitsDesc traitsDesc = Traits(material);
         material::MaterialTranslationInput input{material.graph,
                                                  catalog_.Catalog(),
                                                  names,
@@ -726,10 +759,14 @@ private:
         input.overridesLayers = OverridesLayers();
         input.layerWeights = LayerWeights();
         input.sparseVolumeTextures = sources_.SparseVolumeTextures();
+        input.previewNode = viewedNode_;
         input.nodes = &catalog_.Nodes();
         material::MaterialTranslation translation(allocator_);
-        if (auto translated = material::TranslateMaterial(allocator_, input, translation);
-            !translated) {
+        const Result<void> translated =
+            IsViewingNode()
+                ? TranslateNodeView(allocator_, Traits(material), input, traitsDesc, translation)
+                : material::TranslateMaterial(allocator_, input, translation);
+        if (!translated) {
             return CookFail(context_, AssetDiagnosticCode::None, translated.Error());
         }
 
@@ -978,6 +1015,8 @@ private:
     Array<material::MaterialStaticParameterValue> statics_;
     // artifact 번호 공간이다(Gather가 채운다).
     MaterialReferenceTables tables_;
+    // 머티리얼 전체 대신 보일 노드다(없으면 0).
+    Guid viewedNode_{};
 };
 #endif
 
@@ -1160,13 +1199,18 @@ Result<bool> MaterialCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
     }
 
     // 유도가 없으면 쓰지 않는다(cookKey가 사용 대상 없는 머티리얼에서 바뀌지 않는다).
-    if (inputs.IsEmpty()) {
+    const Guid viewed = entry.copyUse.previewNode;
+    if (inputs.IsEmpty() && viewed == Guid{}) {
         return Result<bool>::Success(false);
     }
 
     writer.WriteList(inputs.Size());
     for (const String& name : inputs) {
         writer.WriteString(name.View());
+    }
+
+    if (!(viewed == Guid{})) {
+        writer.WriteGuid(viewed);
     }
 
     return Result<bool>::Success(true);
@@ -1518,6 +1562,7 @@ Result<void> MaterialCookProcessor::Run(CookContext& context,
         }
 
         const Material& material = *pointer.Value();
+        run.SelectViewedNode(material);
         if (run.HasTargets()) {
             if (auto gathered = run.Gather(asset.Value(), material); !gathered) {
                 return gathered;

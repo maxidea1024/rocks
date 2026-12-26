@@ -781,6 +781,7 @@ Result<void> UiLaneRenderer::Open(graphics::Device& device, render::ShaderSet& s
     project_ = project;
     builtins_ = builtins;
     failedShaderEpoch_ = 0;
+    failedProjectEpoch_ = 0;
     resources_ = nullptr;
     format_ = format;
     pool_ = Move(pool.Value());
@@ -1026,6 +1027,7 @@ void UiLaneRenderer::Close(graphics::Device& device) noexcept {
     builtins_ = nullptr;
     shaders_ = nullptr;
     failedShaderEpoch_ = 0;
+    failedProjectEpoch_ = 0;
     resources_ = nullptr;
 }
 
@@ -1947,7 +1949,9 @@ Result<void> UiLaneRenderer::AddBatchPass(
 
                         if (!detail::RecordUiMaterialDraw(
                                 commands, *material,
-                                MakeUiMaterialConstants(screen, width, height, materialTime,
+                                MakeUiMaterialConstants(screen, width, height,
+                                                        material->freezeTime ? UiMaterialTime{}
+                                                                             : materialTime,
                                                         command),
                                 command.indexCount, command.firstIndex)) {
                             ++materialBindFailures;
@@ -2520,8 +2524,28 @@ void UiLaneRenderer::SetGpuTrace(render::GpuTrace* trace) noexcept {
     gpuTrace_ = trace;
 }
 
+void UiLaneRenderer::FollowProjectShaders(graphics::Device& device) noexcept {
+    if (resources_ == nullptr) {
+        return;
+    }
+
+    render::ShaderSet* project = resources_->ProjectShaders();
+    if (project == project_ || (project != nullptr && project->Epoch() == failedProjectEpoch_)) {
+        return;
+    }
+
+    if (auto replaced = ReplaceProjectShaders(device, project); !replaced) {
+        failedProjectEpoch_ = project != nullptr ? project->Epoch() : 0;
+        Log::Error(LogUiLane,
+                   "The UI renderer could not take the new material shaders; the previous ones "
+                   "stay in use: {Error}",
+                   ErrorCodeName(replaced.Error()));
+    }
+}
+
 void UiLaneRenderer::Render(render::RenderFrameContext& context, UiFramePacket& packet) noexcept {
     CpuScope frameScope(UiLaneRenderName);
+    lastFrame_ = context.FrameNumber();
     if (!IsOpen()) {
         NoteDroppedTargets(packet.Targets().Size());
         context.ReportFailure(ErrorCode::NotReady);
@@ -2544,6 +2568,9 @@ void UiLaneRenderer::Render(render::RenderFrameContext& context, UiFramePacket& 
                            ErrorCodeName(reloaded.Error()));
             }
         }
+
+        // 머티리얼 묶음도 따라간다(에디터는 편집하는 동안 묶음을 다시 만든다).
+        FollowProjectShaders(context.Device());
     }
 
     for (UiFrameTarget& target : packet.Targets()) {

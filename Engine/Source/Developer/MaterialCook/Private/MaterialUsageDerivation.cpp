@@ -27,6 +27,22 @@ Result<void> UsageDerivationAddName(Array<String>& out, StringView value) noexce
     return out.TryPushBack(Move(name));
 }
 
+// entry의 VertexInputType 태그 값을 out에 더한다.
+Result<void> UsageDerivationAddInputTags(const AssetIndexEntry& entry,
+                                         Array<String>& out) noexcept {
+    for (const PackageTag& tag : entry.tags) {
+        if (!(tag.key.View() == material::VertexInputTypeTagKey) || tag.value.IsEmpty()) {
+            continue;
+        }
+
+        if (auto added = UsageDerivationAddName(out, tag.value.View()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 한 번의 유도가 따라간 머티리얼과 그 인스턴스다.
 class UsageDerivationMaterials {
 public:
@@ -139,8 +155,22 @@ Result<void> DeriveMaterialVertexInputs(const AssetIndex& index, AssetId materia
     const uint32 hard = DependencyKindBit(PackageDependencyKind::Hard);
     Array<AssetId> pending(allocator);
     Array<AssetId> visited(allocator);
-    if (auto pushed = pending.TryPushBack(material); !pushed) {
+    // 미리보기 사본은 아무도 가리키지 않는다. 원본을 쓰는 것들이 이 머티리얼의 용도다.
+    auto entry = index.FindById(material);
+    const AssetId start =
+        entry && !entry.Value()->copyOf.IsNull() ? entry.Value()->copyOf : material;
+    if (auto pushed = pending.TryPushBack(start); !pushed) {
         return pushed;
+    }
+
+    // 사본을 보이는 메시도 이 머티리얼을 쓴다(색인에 없거나 id가 겹친 메시는 화면에도 보이지
+    // 않으므로 더할 것이 없다).
+    if (entry && !entry.Value()->copyUse.shownOn.IsNull()) {
+        if (auto shown = index.FindById(entry.Value()->copyUse.shownOn)) {
+            if (auto added = UsageDerivationAddInputTags(*shown.Value(), out); !added) {
+                return added;
+            }
+        }
     }
 
     while (!pending.IsEmpty()) {
@@ -189,14 +219,8 @@ Result<void> DeriveMaterialVertexInputs(const AssetIndex& index, AssetId materia
                 continue;
             }
 
-            for (const PackageTag& tag : referencer->tags) {
-                if (!(tag.key.View() == material::VertexInputTypeTagKey) || tag.value.IsEmpty()) {
-                    continue;
-                }
-
-                if (auto added = UsageDerivationAddName(out, tag.value.View()); !added) {
-                    return added;
-                }
+            if (auto added = UsageDerivationAddInputTags(*referencer, out); !added) {
+                return added;
             }
         }
     }

@@ -52,9 +52,7 @@ constexpr TextLiteral PreviewRemoveProfileTip =
 constexpr TextLiteral PreviewRemoveConfirmText =
     Loc("EditorViewport.PreviewSettings.RemoveConfirm",
         "Do you want to remove this profile ?\n{Profile}");
-// 이름이 빈 프로필과 안내 글이다.
-constexpr TextLiteral PreviewUnnamedProfileText =
-    Loc("EditorViewport.PreviewSettings.Unnamed", "Profile {Number}");
+// 안내 글이다.
 constexpr TextLiteral PreviewSettingsUnavailableText =
     Loc("EditorViewport.PreviewSettings.Unavailable",
         "Preview scene settings are not available in this run");
@@ -453,11 +451,7 @@ void PreviewSceneSettings::UpdateEnabled() noexcept {
 }
 
 Text PreviewSceneSettings::ProfileLabel(usize index) const noexcept {
-    if (index < names_.Size() && !names_[index].IsEmpty()) {
-        return Text::FromValue(names_[index].View());
-    }
-
-    return Text::Format(PreviewUnnamedProfileText, {{"Number", static_cast<uint64>(index + 1)}});
+    return PreviewProfileLabel(index < names_.Size() ? names_[index].View() : StringView(), index);
 }
 
 void PreviewSceneSettings::OnProfileChosen(int32 index) noexcept {
