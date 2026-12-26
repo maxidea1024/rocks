@@ -400,10 +400,11 @@ struct RenderViewResult {
           radiaFrontLayerBatches(allocator), waterBatches(allocator), wireframeBatches(allocator),
           customDepthBatches(allocator), volumetricFogVoxelizeBatches(allocator),
           hitProxyBatches(allocator), selectionBatches(allocator), lights(allocator),
-          lightGrid(allocator), rayShadows(allocator), translucencyLights(allocator),
-          simpleElements(allocator), hitProxyElements(allocator), visibleTerrain(allocator),
-          terrainCullRows(allocator), terrainLods(allocator), terrainDraws(allocator),
-          terrainBatchDraws(allocator), postMaterials(allocator), postMaterialConstants(allocator) {
+          lightGrid(allocator), rayShadows(allocator), rayHitLights(allocator),
+          translucencyLights(allocator), simpleElements(allocator), hitProxyElements(allocator),
+          visibleTerrain(allocator), terrainCullRows(allocator), terrainLods(allocator),
+          terrainDraws(allocator), terrainBatchDraws(allocator), postMaterials(allocator),
+          postMaterialConstants(allocator) {
     }
 
     RenderView view;
@@ -574,6 +575,10 @@ struct RenderViewResult {
     ViewLightGrid lightGrid;
     // 그림자를 광선으로 구하는 광원이다(Docs/Design/RayScene 7.1절). 자리가 마스크의 층이다.
     Array<RayShadowLight> rayShadows;
+    // Radia의 광선이 맞은 자리를 머티리얼로 비추는가와, 그때의 광원이다(Docs/Design/RayScene
+    // 8.4.3절). 비추지 않으면 광원은 비었다.
+    bool shadesRayHits = false;
+    RadiaLights rayHitLights;
     // 반투명 조명 볼륨 주입 후보(52.6절 TLV2 — 광원 데이터 순서의 directional과 남은 local 가운데
     // affectTranslucentLighting, 경계 구 world cm)다. 볼륨을 만들지 않는 view도 채운다.
     Array<TranslucencyLightingVolumeLight> translucencyLights;
@@ -1255,6 +1260,8 @@ private:
     void ReportForwardLightDrops(const ForwardLightRecordDrops& drops) noexcept;
     // Radia를 쓰는 view와 surface cache를 비추는 광원을 모은다(37.5h절 4.3 — view를 만든 뒤).
     Result<void> BuildRadiaLighting(const RenderScene& scene) noexcept;
+    // 광선이 맞은 자리를 비추는 view마다 장면의 광원을 모은다(Docs/Design/RayScene 8.4.3절).
+    Result<void> BuildRayHitLighting(const RenderScene& scene) noexcept;
     // view의 후처리 머티리얼을 모아 정렬한다(51.9.6절 PP6c). 그릴 수 없는 것은 한 번 알리고 뺀다.
     Result<void> GatherPostMaterials(const ViewDesc& desc, RenderViewResult& result) noexcept;
     // 머티리얼 id를 한 번만 알린다(이미 알렸으면 false).
@@ -1299,6 +1306,7 @@ private:
     RadiaLightingFrame radiaLighting_;
     bool radiaViewsOverLimitReported_ = false;
     bool radiaLightsOverLimitReported_ = false;
+    bool rayHitLightsOverLimitReported_ = false;
     // 장면 id 순서가 아니라 처음 본 순서다(찾기만 한다 — 적용은 packet 하나에 장면 하나).
     Array<UniquePtr<RenderScene>> scenes_;
     // scenes_와 같은 번호의 GPU Scene이다.

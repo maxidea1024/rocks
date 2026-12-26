@@ -57,6 +57,8 @@ struct RadiaSurfaceRayHit {
     RadiaSurfaceSum sum;
     // 볼 수 없는 뒷면이나 너무 가까운 표면이면 0이고, 아니면 1이다.
     float strength;
+    // 맞은 자리에서 이미 비춘 빛(노출을 곱한 값)이다. w가 0이면 비추지 않았으므로 sum을 쓴다(RadiaRayHitStages.rsh).
+    float4 shaded;
     // GPU Scene 행과 그 local 위치다(맞았을 때만).
     uint sceneRow;
     float3 localPosition;
@@ -88,42 +90,71 @@ float RadiaRaySkipDistance(RaySceneHit hit) {
     return skip;
 }
 
-RadiaSurfaceRayHit TraceRadiaSurfaceRay(RadiaSurfaceRay ray) {
+RadiaSurfaceRayHit MakeRadiaSurfaceRayMiss(float distanceAlong) {
     RadiaSurfaceRayHit result;
     result.found = false;
-    result.distanceAlong = ray.ending;
+    result.distanceAlong = distanceAlong;
     result.normal = float3(0.0, 0.0, 1.0);
     result.sum = MakeRadiaSurfaceSum();
     result.strength = 1.0;
+    result.shaded = float4(0.0, 0.0, 0.0, 0.0);
     result.sceneRow = 0u;
     result.localPosition = float3(0.0, 0.0, 0.0);
+    return result;
+}
+
+// 맞은 면이 빛을 내는 쪽인가다. 한 면만 있는 구획의 뒷면은 막히기만 한다.
+bool RadiaRayHitLit(RaySceneHit hit) {
+    return hit.frontFace || (hit.flags & RayGeometryTwoSided) != 0u;
+}
+
+float3 RadiaRayHitNormal(RaySceneHit hit) {
+    return hit.frontFace ? hit.normal : -hit.normal;
+}
+
+// 카드가 쓰는 카메라에 상대적인 맞은 자리다.
+float3 RadiaRayHitPosition(RadiaSurfaceRay ray, float distanceAlong) {
+    return ray.start + ray.direction * distanceAlong - ray.cardOffset;
+}
+
+// 맞은 자리(광선 쪽을 보는 법선)의 표면을 surface cache에서 읽는다.
+RadiaSurfaceSum SampleRadiaRayHit(uint sceneRow, float3 position, float3 normal, float atlasSize, bool finest) {
+    RadiaSurfaceSampling sampling;
+    sampling.bias = RadiaRayHitBias;
+    sampling.encoding = RadiaSurfaceLinear;
+    sampling.finest = finest;
+    sampling.atlasSize = atlasSize;
+    return SampleRadiaObjects(RadiaMeshHitObjects(int(sceneRow)), position, normal, sampling);
+}
+
+// 자기 표면을 건너뛰고 처음 맞은 자리를 찾는다. 빛은 읽지 않는다.
+RaySceneHit FindRadiaSurfaceHit(RadiaSurfaceRay ray) {
+    RaySceneHit hit = (RaySceneHit)0;
+    hit.distanceAlong = ray.ending;
     if (ray.begin < ray.ending) {
-        RaySceneHit hit = TraceRayScene(MakeRay(ray.start, ray.begin, ray.direction, ray.ending), ray.rayFlags,
-                                        ray.mask);
+        hit = TraceRayScene(MakeRay(ray.start, ray.begin, ray.direction, ray.ending), ray.rayFlags, ray.mask);
         const float skip = ray.leavesSurface ? RadiaRaySkipDistance(hit) : -1.0;
         if (skip > 0.0) {
             hit = TraceRayScene(MakeRay(ray.start, min(skip, ray.ending), ray.direction, ray.ending),
                                 ray.rayFlags, ray.mask);
         }
+    }
 
-        if (hit.found) {
-            result.found = true;
-            result.distanceAlong = hit.distanceAlong;
-            result.normal = hit.frontFace ? hit.normal : -hit.normal;
-            result.sceneRow = hit.sceneRow;
-            result.localPosition = hit.localPosition;
-            // 한 면만 있는 구획의 뒷면은 막히기만 한다.
-            const bool visible = hit.frontFace || (hit.flags & RayGeometryTwoSided) != 0u;
-            result.strength = visible && hit.distanceAlong >= ray.minLitDistance ? 1.0 : 0.0;
-            RadiaSurfaceSampling sampling;
-            sampling.bias = RadiaRayHitBias;
-            sampling.encoding = RadiaSurfaceLinear;
-            sampling.finest = ray.finest;
-            sampling.atlasSize = ray.atlasSize;
-            const float3 position = ray.start + ray.direction * hit.distanceAlong - ray.cardOffset;
-            result.sum =
-                SampleRadiaObjects(RadiaMeshHitObjects(int(hit.sceneRow)), position, result.normal, sampling);
-        }
+    return hit;
+}
+
+RadiaSurfaceRayHit TraceRadiaSurfaceRay(RadiaSurfaceRay ray) {
+    const RaySceneHit hit = FindRadiaSurfaceHit(ray);
+    RadiaSurfaceRayHit result = MakeRadiaSurfaceRayMiss(ray.ending);
+    if (hit.found) {
+        result.found = true;
+        result.distanceAlong = hit.distanceAlong;
+        result.normal = RadiaRayHitNormal(hit);
+        result.sceneRow = hit.sceneRow;
+        result.localPosition = hit.localPosition;
+        result.strength = RadiaRayHitLit(hit) && hit.distanceAlong >= ray.minLitDistance ? 1.0 : 0.0;
+        result.sum = SampleRadiaRayHit(hit.sceneRow, RadiaRayHitPosition(ray, hit.distanceAlong), result.normal,
+                                       ray.atlasSize, ray.finest);
     }
 
     return result;

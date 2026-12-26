@@ -121,6 +121,12 @@ bool TraceRadiaDistantScreen(RadiaReflectionRay ray, RadiaDistantTrace distant, 
     return found;
 }
 
+// 픽셀 하나와 원뿔이 맞은 자리에서 덮는 반지름(cm)이다.
+float RadiaReflectionConeRadius(RadiaReflectionRay ray, float distanceAlong) {
+    const float pixelAngle = 1.0 / (viewToClip[0][0] * renderSize.x);
+    return (ray.depth + distanceAlong) * pixelAngle + distanceAlong * tan(min(ray.coneAngle, 1.0));
+}
+
 // 되먹임은 홀수 프레임에만 적는다. 짝수 프레임은 화면 probe의 것이다.
 void WriteRadiaReflectionFeedback(RadiaReflectionRay ray, RadiaTraceHit hit) {
     const uint4 control = RadiaTraceFeedbackControl();
@@ -128,10 +134,7 @@ void WriteRadiaReflectionFeedback(RadiaReflectionRay ray, RadiaTraceHit hit) {
         const uint factor = max(RadiaProbeRoot.probeGrid.z, 1u);
         const uint2 inTile = (ray.pixel & (control.x - 1u)) / factor;
         if (all(inTile == control.yz / factor)) {
-            // 픽셀 하나와 원뿔 가운데 넓은 쪽이 맞은 자리에서 덮는 반지름이다.
-            const float pixelAngle = 1.0 / (viewToClip[0][0] * renderSize.x);
-            const float radius =
-                (ray.depth + hit.distanceAlong) * pixelAngle + hit.distanceAlong * tan(min(ray.coneAngle, 1.0));
+            const float radius = RadiaReflectionConeRadius(ray, hit.distanceAlong);
             WriteRadiaFeedback(ray.pixel, control, hit.sum, radius, RadiaProbeRoot.probeScale.x);
         }
     }

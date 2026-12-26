@@ -50,6 +50,8 @@ constexpr GatherPhase GatherPhases[] = {
     {GatherSettleFrames,
      {RadiaGatherCheck::DistanceFields, false, false, false, true, true, false, 0, false,
       RadiaTranslucencyCase::None, false}},
+    // world probe도 새 방식으로 다시 추적하기를 기다린다.
+    {GatherRelightFrames, {RadiaGatherCheck::HitLighting, false, false, false, true}},
     {GatherSettleFrames, {RadiaGatherCheck::NoWorldProbes, false, false, false, true, false}},
     {GatherSettleFrames, {RadiaGatherCheck::Occlusion, true, false, false, true, true, true}},
     {GatherSettleFrames,
@@ -141,6 +143,8 @@ const char* CheckName(RadiaGatherCheck check) noexcept {
         return "no screen traces";
     case RadiaGatherCheck::DistanceFields:
         return "traced through distance fields";
+    case RadiaGatherCheck::HitLighting:
+        return "materials lit at ray hits";
     case RadiaGatherCheck::NoWorldProbes:
         return "no world probes";
     case RadiaGatherCheck::Occlusion:
@@ -296,8 +300,12 @@ struct GatherFrameCounts {
 };
 
 // 이 장치가 그리는 단계인가다.
-bool DrawsPhase(const GatherPhase& phase, bool rayTracing) noexcept {
-    return rayTracing || (phase.step.rayTracing && !phase.step.rayOcclusion);
+bool DrawsPhase(const GatherPhase& phase, const RadiaGatherSceneRays& rays) noexcept {
+    if (phase.step.check == RadiaGatherCheck::HitLighting) {
+        return rays.traces && rays.shadesHits;
+    }
+
+    return rays.traces || (phase.step.rayTracing && !phase.step.rayOcclusion);
 }
 
 // 표면 화소마다의 누적된 프레임 수를 센다.
@@ -381,23 +389,25 @@ bool IsBackfaceEmpty(const Array<uint8>& gather) noexcept {
 
 } // namespace
 
-uint32 RadiaGatherSceneFrames(bool rayTracing) noexcept {
+uint32 RadiaGatherSceneFrames(const RadiaGatherSceneRays& rays) noexcept {
     uint32 frames = 0;
     for (const GatherPhase& phase : GatherPhases) {
-        frames += DrawsPhase(phase, rayTracing) ? phase.wait + 1 : 0u;
+        frames += DrawsPhase(phase, rays) ? phase.wait + 1 : 0u;
     }
 
     return frames;
 }
 
-RadiaGatherSceneStep RadiaGatherSceneStepOf(uint32 frame, bool rayTracing) noexcept {
+RadiaGatherSceneStep RadiaGatherSceneStepOf(uint32 frame,
+                                            const RadiaGatherSceneRays& rays) noexcept {
     for (const GatherPhase& phase : GatherPhases) {
-        if (!DrawsPhase(phase, rayTracing)) {
+        if (!DrawsPhase(phase, rays)) {
             continue;
         }
 
         if (frame <= phase.wait) {
             RadiaGatherSceneStep step = phase.step;
+            step.hitLighting = step.check == RadiaGatherCheck::HitLighting;
             step.check = frame == phase.wait ? step.check : RadiaGatherCheck::None;
             if (RadiaTranslucencyAverages(step.translucency) &&
                 frame + GatherAveragedFrames > phase.wait) {
@@ -467,6 +477,8 @@ render::RendererSystemSettings RadiaGatherSceneSettings(const RadiaGatherSceneSt
     settings.radia.reflection.downsample = math::Max(step.reflection, 1u);
     settings.radia.rayTracing.enabled = step.rayTracing;
     settings.radia.rayTracing.shortRangeOcclusion = step.rayOcclusion;
+    settings.radia.rayTracing.lighting = step.hitLighting ? render::RadiaRayLighting::HitLighting
+                                                          : render::RadiaRayLighting::SurfaceCache;
     SetRadiaTranslucencySettings(step.translucency, settings.radia.translucency);
     settings.heterogeneousVolume = RadiaSmokeSettings(step.translucency);
     return settings;
@@ -587,6 +599,8 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
         check(CopyImage(gather, state.bounce), "scene RG keeps the image without screen traces");
     } else if (step.check == RadiaGatherCheck::DistanceFields) {
         CheckSameBrightness(state.bounce, gather, "distance fields", check);
+    } else if (step.check == RadiaGatherCheck::HitLighting) {
+        CheckSameBrightness(state.bounce, gather, "materials lit at ray hits", check);
     } else if (step.check == RadiaGatherCheck::NoWorldProbes) {
         CheckSameBrightness(state.bounce, gather, "world probes", check);
     }

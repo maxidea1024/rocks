@@ -31,6 +31,11 @@ inline constexpr shader::ShaderParameterLayout LightingLayouts[] = {
     shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
     shader::ShaderParameterLayoutOf<RadiaLightingParameters>(),
     shader::ShaderParameterLayoutOf<RadiaLightingConstants>()};
+inline constexpr shader::ShaderParameterLayout RayHitLightingLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
+    shader::ShaderParameterLayoutOf<RadiaRayHitLightingParameters>(),
+    shader::ShaderParameterLayoutOf<RadiaRayHitLightingConstants>()};
 inline constexpr shader::ShaderParameterLayout LightingCombineLayouts[] = {
     shader::ShaderParameterLayoutOf<RadiaLightingCombineParameters>(),
     shader::ShaderParameterLayoutOf<RadiaLightingCombineConstants>()};
@@ -68,6 +73,9 @@ constexpr shader::ShaderTypeDesc MakeLightingCombineType() noexcept {
     return desc;
 }
 
+inline constexpr shader::ShaderTypeDesc RayHitLightingComputeDesc =
+    MakeRayType(RadiaRayHitLightingComputeType, "/Engine/Private/Radia/RadiaRayHitLighting.rsf",
+                RayHitLightingLayouts);
 inline constexpr shader::ShaderTypeDesc LightingMoveComputeDesc =
     MakeType(RadiaLightingMoveComputeType, "/Engine/Private/Radia/RadiaLightingMove.rsf",
              shader::ShaderStageCompute, LightingMoveLayouts);

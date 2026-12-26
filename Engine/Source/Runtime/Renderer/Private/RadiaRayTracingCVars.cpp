@@ -84,6 +84,24 @@ constinit CVar<float> ShadowEndBiasVar =
               "light (UE r.LumenScene.DirectLighting.HardwareRayTracing.EndBias).")
         .Range(0.0f, 100.0f);
 
+constinit CVar<int32> LightingModeVar =
+    cvar::Var("render.radia.hardware_ray_tracing.lighting_mode",
+              static_cast<int32>(Defaults.lighting))
+        .Help("How the surfaces that rays hit are lit: 0 = from the surface cache, 1 = their "
+              "materials are evaluated and lit where the rays of the global illumination and the "
+              "reflections hit, 2 = the same for reflections only. 1 and 2 need the project "
+              "shaders cooked with shaderSettings.rayHitMaterials (UE "
+              "r.Lumen.HardwareRayTracing.LightingMode).")
+        .Range(0, 2);
+
+constinit CVar<int32> HitShadowModeVar =
+    cvar::Var("render.radia.hardware_ray_tracing.hit_lighting.shadow_mode",
+              static_cast<int32>(Defaults.hitShadows))
+        .Help("Shadows of the lights at ray hits when lighting_mode is 1 or 2: 0 = none, 1 = "
+              "toward the center of the light, 2 = toward a random point on the light (UE "
+              "r.Lumen.HardwareRayTracing.HitLighting.ShadowMode).")
+        .Range(0, 2);
+
 } // namespace radia_ray_tracing_cvars_detail
 
 Result<void> RegisterRadiaRayTracingCVars(config::ConfigContext& context) noexcept {
@@ -92,7 +110,8 @@ Result<void> RegisterRadiaRayTracingCVars(config::ConfigContext& context) noexce
                             cvars::DirectShadowsVar, cvars::RadiosityVar, cvars::WorldProbesVar,
                             cvars::TranslucencyVolumeVar, cvars::ShortRangeOcclusionVar,
                             cvars::BiasVar, cvars::NormalBiasVar, cvars::PullbackVar,
-                            cvars::ShadowBiasVar, cvars::ShadowEndBiasVar);
+                            cvars::ShadowBiasVar, cvars::ShadowEndBiasVar, cvars::LightingModeVar,
+                            cvars::HitShadowModeVar);
 }
 
 RadiaRayTracingSettings RadiaRayTracingSettingsFromCVars() noexcept {
@@ -111,6 +130,8 @@ RadiaRayTracingSettings RadiaRayTracingSettingsFromCVars() noexcept {
     settings.pullback = cvars::PullbackVar.Get();
     settings.shadowBias = cvars::ShadowBiasVar.Get();
     settings.shadowEndBias = cvars::ShadowEndBiasVar.Get();
+    settings.lighting = static_cast<RadiaRayLighting>(cvars::LightingModeVar.Get());
+    settings.hitShadows = static_cast<RadiaHitShadows>(cvars::HitShadowModeVar.Get());
     return settings;
 }
 

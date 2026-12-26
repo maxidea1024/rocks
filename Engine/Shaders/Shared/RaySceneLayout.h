@@ -66,6 +66,21 @@ ROCKS_RAY_SCENE_CONSTANT RaySurfaceBytes = 32u;
 ROCKS_RAY_SCENE_CONSTANT RaySurfaceFound = 2147483648u;
 ROCKS_RAY_SCENE_CONSTANT RaySurfaceModelShift = 16u;
 ROCKS_RAY_SCENE_CONSTANT RaySurfaceModelMask = 15u;
+// 맞은 자리(RayTracing/RayHitPlace.rsh, 8.4.2절): 카메라에 상대적인 위치와, 면 법선(14 + 14 bit) | 아래 flag다. 빛은 노출을 곱한
+// rgb와 "비췄음"의 half 넷이다.
+ROCKS_RAY_SCENE_CONSTANT RayHitPlaceBytes = 16u;
+ROCKS_RAY_SCENE_CONSTANT RayHitLightBytes = 8u;
+ROCKS_RAY_SCENE_CONSTANT RayHitPlaceNormalBits = 14u;
+// 빛을 내는 면이다(한 면만 있는 구획의 뒷면이 아니다).
+ROCKS_RAY_SCENE_CONSTANT RayHitPlaceLit = 268435456u;
+// surface cache의 빛을 읽어도 된다.
+ROCKS_RAY_SCENE_CONSTANT RayHitPlaceReadsCache = 536870912u;
+// 광선을 쏜 표면에서 볼 때 움직인다.
+ROCKS_RAY_SCENE_CONSTANT RayHitPlaceMoving = 1073741824u;
+// 히트의 그림자 방식이다(RadiaRayTracingSettings::hitShadows와 같은 값).
+ROCKS_RAY_SCENE_CONSTANT RayHitShadowsNone = 0u;
+ROCKS_RAY_SCENE_CONSTANT RayHitShadowsCenter = 1u;
+ROCKS_RAY_SCENE_CONSTANT RayHitShadowsArea = 2u;
 // 묶음 목록의 칸(수, 시작)과 간접 dispatch 인자의 byte다. 목록은 묶음 수 + 1칸 뒤에 온다.
 ROCKS_RAY_SCENE_CONSTANT RayHitBinBytes = 8u;
 ROCKS_RAY_SCENE_CONSTANT RayHitArgumentBytes = 12u;
@@ -155,6 +170,8 @@ ROCKS_RAY_SCENE_CONSTANT RayInstanceGroupSize = 64u;
 ROCKS_RAY_SCENE_CONSTANT RayDeformGroupSize = 64u;
 
 ROCKS_SHADER_STATIC_ASSERT(RayInstanceRowMask == (1u << 24u) - 1u, "the instance id has 24 bits");
+ROCKS_SHADER_STATIC_ASSERT(RayHitPlaceLit == 1u << (2u * RayHitPlaceNormalBits),
+                           "the flags of a hit place fill the bits above its normal");
 ROCKS_SHADER_STATIC_ASSERT(RayOpacityPlaceMask == (1u << RayOpacityLevelShift) - 1u,
                            "the opacity table place fills the bits below the level");
 ROCKS_SHADER_STATIC_ASSERT(RayOpacityRecordUint4Count == RayOpacityStreamsUint4 + RayDeformLocationCount / 2u,

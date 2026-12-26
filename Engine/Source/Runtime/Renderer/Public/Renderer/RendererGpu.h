@@ -60,6 +60,7 @@
 #include <Renderer/RadiaCardPlacementGpu.h>
 #include <Renderer/RadiaGatherHistory.h>
 #include <Renderer/RadiaLightingGpu.h>
+#include <Renderer/RadiaHitLightingGpu.h>
 #include <Renderer/RadiaProbeGpu.h>
 #include <Renderer/RadiaReflectionGpu.h>
 #include <Renderer/RadiaTranslucencyGpu.h>
@@ -3485,6 +3486,8 @@ private:
     };
 
     class RayHitPasses;
+    // Radia의 pass가 쏜 광선의 히트에 위의 것을 잇는다(8.4.2절).
+    class RadiaHitSurfaces;
     // 광선 추적 장면(Docs/Design/RayScene 4.6절)으로 장면 색을 덮는다. inputs에는 공유 상수와 장면
     // 색을 채워 넘긴다. 그리지 못하면 한 번 알리고 넘긴다.
     Result<void> AddRaySceneVisualization(const SceneGpuFrame& frame, RenderSceneId scene,
@@ -3886,6 +3889,10 @@ private:
     RaySceneVisualizeShaders raySceneVisualize_;
     RayHitGatherShaders rayHitGather_;
     bool raySceneVisualizeReported_ = false;
+    // Radia의 광선이 맞은 자리를 비추는 셰이더(8.4절)와, 광선이 버퍼에 다 담기지 않음을
+    // 알렸는가(한 번)다.
+    RadiaProbeShaderPass radiaHitLighting_;
+    bool radiaHitRaysOverLimitReported_ = false;
     // 광선 추적 그림자의 셰이더다(Docs/Design/RayScene 7장).
     RayShadowShaders rayShadow_;
     // 화면 probe의 셰이더(37.5m절)와, Radia view를 비추지 못함을 알렸는가(한 번)다.

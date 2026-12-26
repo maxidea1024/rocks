@@ -24,6 +24,9 @@ struct RadiaSceneQuality {
 ROCKS_RENDERER_API float RadiaMaxTraceDistanceOf(const RadiaSettings& settings,
                                                  const PostRadiaSettings& view) noexcept;
 
+// 표면의 확산색을 밝게 하는 값(1 이상)이다. view의 값을 범위 안으로 자른다.
+ROCKS_RENDERER_API float RadiaColorBoostOf(const PostRadiaSettings& view) noexcept;
+
 // 갱신 속도는 가장 큰 것을, 나머지는 첫 view의 것을 범위 안으로 잘라 쓴다. views가 비면 기본값이다.
 ROCKS_RENDERER_API RadiaSceneQuality
 RadiaSceneQualityOf(const RadiaSettings& settings, Span<const PostRadiaSettings> views) noexcept;

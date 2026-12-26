@@ -1,0 +1,182 @@
+// 광선이 맞은 자리의 표면을 비춘다(엔진 셰이더 타입 RadiaRayHitLightingCompute — Docs/Design/RayScene 8.4절, UE
+// LumenHardwareRayTracingCommon.ush CalculateLightingAtHit). 화면 probe, 반사, world probe가 함께 쓴다. thread 하나가 광선
+// 하나이고, 추적한 pass와 같은 간접 인자로 부른다.
+//
+//   빛 = 자체발광 + 광원마다(BxDF × 빛 × 그림자 광선) + 간접광 ÷ π × (확산색 + 비쳐 나오는 색 + 0.45 × F0)
+//
+// radiaSurfaceValues는 간접 조명 atlas(조도 × 고정 노출)다. root 상수 RadiaRayHitLightingRoot(C++
+// RadiaRayHitLightingConstants): hitLightingControl = (광원 수, 그림자 방식 RayHitShadows*, surface cache 한 변의 texel 수, 0),
+// hitLightingScale = (1 ÷ 고정 노출, 1 ÷ 확산색을 밝게 하는 값(BoostRadiaAlbedo), 방향광 그림자 광선의 길이(cm), 0).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/CloudShadowSamplingConstants.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaRayHitLightingParameters.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaRayHitLightingConstants.rsh"
+#include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
+
+#define DIRECT_LIGHTING_LIGHT_DATA forwardLight_lightData
+#define DIRECT_LIGHTING_LIGHT_GRID forwardLight_lightGrid
+#define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
+#define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
+#define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
+#define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS forwardLight_lightProfileAtlas
+#define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER forwardLight_lightProfileAtlasSampler
+#define DIRECT_LIGHTING_RECT_ATLAS forwardLight_rectLightAtlas
+#define DIRECT_LIGHTING_RECT_ATLAS_SAMPLER forwardLight_rectLightAtlasSampler
+#define DIRECT_LIGHTING_CLOUD_SHADOW 1
+#define DIRECT_LIGHTING_ATMOSPHERE_TRANSMITTANCE 1
+#define RAY_SHADOW_LIGHT_DATA forwardLight_lightData
+#include "/Engine/Private/Lighting/DirectLighting.rsh"
+#include "/Engine/Private/Math/IntegerHash.rsh"
+#include "/Engine/Private/Math/LowDiscrepancy.rsh"
+#include "/Engine/Private/Math/RandomNumbers.rsh"
+#include "/Engine/Private/Radia/RadiaLightingCommon.rsh"
+#include "/Engine/Private/Radia/RadiaSurfaceRay.rsh"
+#include "/Engine/Private/RayTracing/RayHitPlace.rsh"
+#include "/Engine/Private/RayTracing/RayHitRecord.rsh"
+#include "/Engine/Private/RayTracing/RayShadowLightData.rsh"
+#include "/Engine/Private/RayTracing/RaySurface.rsh"
+
+// 끝까지 거친 반사가 확산처럼 되돌리는 비율이다(UE EnvBRDFApproxFullyRough).
+static const float RadiaHitRoughSpecular = 0.45;
+// 그림자 광선이 표면에서 뜨는 거리의 하한(cm — UE HitLighting의 MaxNormalBias)과, 카메라까지의 거리에 곱하는 값이다.
+static const float RadiaHitShadowBias = 0.05;
+static const float RadiaHitShadowRelativeBias = 1.0e-4;
+
+// 비쳐 나오는 색이 있는 모델만 제 식을 쓰고 나머지는 DefaultLit이다(8.4.6절).
+ShadingParameters RadiaHitShading(RaySurface surface) {
+    ShadingParameters shading = (ShadingParameters)0;
+    const bool transmits =
+        surface.shadingModel == ShadingModelSubsurface || surface.shadingModel == ShadingModelTwoSidedFoliage;
+    shading.shadingModel = transmits ? surface.shadingModel : ShadingModelDefaultLit;
+    shading.supported = true;
+    shading.diffuseColor = BoostRadiaAlbedo(surface.diffuse, RadiaRayHitLightingRoot.hitLightingScale.y);
+    shading.f0 = surface.f0;
+    shading.f90 = 1.0;
+    shading.roughness = max(surface.roughness, MinimumGgxRoughness);
+    shading.alpha = RoughnessToAlpha(surface.roughness);
+    shading.baseColor = shading.diffuseColor;
+    shading.specular = 0.5;
+    shading.subsurfaceColor = transmits ? surface.subsurface : float3(0.0, 0.0, 0.0);
+    shading.opacity = surface.opacity;
+    shading.clearCoatBottomNormal = surface.normal;
+    shading.objectShadowReceiver = ObjectShadowReceiverNone;
+    return shading;
+}
+
+// 그림자 광선의 끝이다. 광원의 면에서 고른 점은 프레임마다 바뀌고, 광선의 순서와 상관없이 맞은 자리로 정해진다.
+RayShadowSample RadiaHitShadowTarget(uint lightIndex, ForwardLight light, float3 start) {
+    RayShadowSample target = NoRayShadowSample();
+    if (RadiaRayHitLightingRoot.hitLightingControl.y == RayHitShadowsArea) {
+        uint seed = HashCombine(asuint(start.x), asuint(start.y));
+        seed = HashCombine(HashCombine(seed, asuint(start.z)), lightIndex);
+        const float2 random = SobolOwen2D(stateFrameIndex, seed);
+        const float axisRandom = SobolOwen2D(stateFrameIndex, HashMix32(seed)).x;
+        target = SampleRayShadowLight(LoadRayShadowLight(lightIndex, 1.0), start, random, axisRandom);
+    } else if (light.kind == ForwardLightKindDirectional) {
+        target = MakeRayShadowSample(light.direction, RayShadowDirectionalReach);
+    } else {
+        const float3 toLight = light.position - start;
+        const float reach = length(toLight);
+        target = MakeRayShadowSample(toLight / max(reach, 1.0e-6), reach);
+    }
+
+    if (light.kind == ForwardLightKindDirectional) {
+        target.reach = min(target.reach, RadiaRayHitLightingRoot.hitLightingScale.z);
+    }
+
+    return target;
+}
+
+// 광원이 맞은 자리에 닿는가다. transmits는 빛이 면을 지나 비쳐 나오는 표면이다.
+bool RadiaHitSeesLight(uint lightIndex, ForwardLight light, RayHitPlace place, bool transmits) {
+    bool seen = true;
+    if (light.castsShadows && RadiaRayHitLightingRoot.hitLightingControl.y != RayHitShadowsNone) {
+        const float bias = max(length(place.position) * RadiaHitShadowRelativeBias, RadiaHitShadowBias);
+        const float3 toLight = light.kind == ForwardLightKindDirectional ? light.direction
+                                                                         : normalize(light.position - place.position);
+        const float3 start = place.position + (transmits ? toLight : place.normal) * bias;
+        const RayShadowSample target = RadiaHitShadowTarget(lightIndex, light, start);
+        if (target.valid && target.reach > 0.0) {
+            const RayDesc ray = MakeRay(start, 0.0, target.direction, target.reach);
+            seen = !TraceRayScene(ray, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, RayMaskOpaqueShadow).found;
+        }
+    }
+
+    return seen;
+}
+
+// view가 고른 모든 광원의 직접광이다(노출 앞).
+float3 RadiaHitDirectLighting(ShadingParameters shading, RayHitPlace place, float3 normal, float3 toViewer) {
+    const float viewDepth = mul(float4(place.position, 1.0), translatedWorldToView).z;
+    const bool transmits = shading.shadingModel != ShadingModelDefaultLit;
+    float3 lighting = float3(0.0, 0.0, 0.0);
+    [loop]
+    for (uint lightIndex = 0u; lightIndex < RadiaRayHitLightingRoot.hitLightingControl.x; ++lightIndex) {
+        const ForwardLight stored = LoadForwardLight(lightIndex);
+        ForwardLight light = stored;
+        // 그림자 맵 대신 광선을 쏜다.
+        light.castsShadows = false;
+        light.transmission = false;
+        float cloud = 1.0;
+        if (light.kind == ForwardLightKindDirectional) {
+            light.color = AtmosphereTransmittanceLightColor(lightIndex * ForwardLightFloat4Count, light.color,
+                                                            place.position, light.direction);
+            cloud = DirectLightingCloudShadow(lightIndex, place.position);
+        }
+
+        const LightingSplit split = ForwardLightContribution(
+            light, shading, place.position, normal, toViewer, viewDepth, 1.0, 1.0, (SubsurfaceProfileLobes)0,
+            (ForwardProfileTransmission)0, float4(0.0, 0.0, 0.0, 0.0));
+        const float3 contribution = (split.diffuse + split.specular) * cloud;
+        if (any(contribution > 0.0)) {
+            if (RadiaHitSeesLight(lightIndex, stored, place, transmits)) {
+                lighting += contribution;
+            }
+        }
+    }
+
+    return lighting;
+}
+
+// surface cache의 간접광이다(노출을 곱한 값). 카드가 없는 표면은 0이다.
+float3 RadiaHitIndirectLighting(ShadingParameters shading, uint sceneRow, RayHitPlace place) {
+    float3 lighting = float3(0.0, 0.0, 0.0);
+    if (place.readsCache) {
+        const RadiaSurfaceSum sum = SampleRadiaRayHit(
+            sceneRow, place.position, place.normal, float(RadiaRayHitLightingRoot.hitLightingControl.z), true);
+        const float3 albedo =
+            shading.diffuseColor + shading.subsurfaceColor + shading.f0 * RadiaHitRoughSpecular;
+        lighting = RadiaSurfaceValue(sum) * albedo *
+                   (RadiaInversePi * preExposure * RadiaRayHitLightingRoot.hitLightingScale.x);
+    }
+
+    return lighting;
+}
+
+[numthreads(64, 1, 1)]
+void RadiaRayHitLightingCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, RayHitGroupSize);
+    uint bytes = 0u;
+    rayHitPlaces.GetDimensions(bytes);
+    if (slot < bytes / RayHitPlaceBytes) {
+        RayHitLight light;
+        light.lit = false;
+        light.radiance = float3(0.0, 0.0, 0.0);
+        const RayHitRecord record = LoadRayHitRecord(rayHits, slot);
+        if (record.found) {
+            const RayHitPlace place = LoadRayHitPlace(rayHitPlaces, slot);
+            const RaySurface surface = LoadRaySurface(raySurfaces, slot);
+            light.lit = surface.found;
+            if (surface.found && place.lit) {
+                const ShadingParameters shading = RadiaHitShading(surface);
+                const float3 direct = RadiaHitDirectLighting(shading, place, surface.normal, -record.direction);
+                light.radiance = surface.emissive + direct * preExposure +
+                                 RadiaHitIndirectLighting(shading, record.sceneRow, place);
+            }
+        }
+
+        StoreRayHitLight(rayHitLightsOutput, slot, light);
+    }
+}

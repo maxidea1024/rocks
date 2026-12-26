@@ -15,6 +15,7 @@
 #include "PostPassHelpers.h"
 #include "RadiaLightingPasses.h"
 #include "RadiaProbePasses.h"
+#include "RadiaHitLightingPasses.h"
 #include "RadiaTraceBindings.h"
 
 namespace rocks::render {
@@ -28,6 +29,8 @@ TraceScopeName RadiaReflectionScreenTracePassName("Renderer.RadiaReflectionScree
 TraceScopeName RadiaReflectionCompactPassName("Renderer.RadiaReflectionCompact");
 TraceScopeName RadiaReflectionFieldTracePassName("Renderer.RadiaReflectionFieldTrace");
 TraceScopeName RadiaReflectionRayTracePassName("Renderer.RadiaReflectionRayTrace");
+TraceScopeName RadiaReflectionRayRecordPassName("Renderer.RadiaReflectionRayRecord");
+TraceScopeName RadiaReflectionRayResolvePassName("Renderer.RadiaReflectionRayResolve");
 TraceScopeName RadiaReflectionResolvePassName("Renderer.RadiaReflectionResolve");
 TraceScopeName RadiaReflectionTemporalPassName("Renderer.RadiaReflectionTemporal");
 TraceScopeName RadiaReflectionSpatialPassName("Renderer.RadiaReflectionSpatial");
@@ -383,9 +386,16 @@ Result<void> AddRadiaReflectionDispatches(const SceneGpuFrame& frame,
     const RadiaProbeInputs& traceInputs = *inputs.trace;
     if (radia_trace::ProbesTraceRays(traceInputs, shaders.rayTrace,
                                      traceInputs.settings.rayTracing.reflections)) {
-        auto added = radia_trace::AddRayTracePass(frame, traceInputs, shaders.rayTrace, *sets.field,
-                                                  traceConstants, RadiaReflectionRayTracePassName,
-                                                  work.remainingArguments);
+        const radia_trace::RayTraceRequest request{
+            shaders.rayTrace,
+            RadiaReflectionRayTracePassName,
+            RadiaReflectionRayRecordPassName,
+            RadiaReflectionRayResolvePassName,
+            work.remainingArguments,
+            layout.RayCount(),
+            traceInputs.settings.rayTracing.ReflectionsShadeHits()};
+        auto added = radia_trace::AddRayTracePasses(frame, traceInputs, *sets.field, traceConstants,
+                                                    request);
         if (!added) {
             return added;
         }
@@ -439,7 +449,7 @@ Result<void> OpenRadiaReflections(Allocator& allocator, ShaderSet& shaders,
         }
     }
 
-    if (auto rays = radia_trace::OpenRayPass<RadiaProbeParameters>(
+    if (auto rays = radia_trace::OpenRayTracePasses<RadiaProbeParameters>(
             allocator, shaders, slots, RadiaReflectionRayTraceComputeType, radia_trace::RayNames(),
             opened.rayTrace);
         !rays) {

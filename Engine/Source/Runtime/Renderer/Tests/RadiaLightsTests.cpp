@@ -102,6 +102,31 @@ TEST(RadiaLights_GathersEveryLightThatReachesSurfaces) {
     CHECK(lights.data[2 * ForwardLightFloat4Count + 1].z == 4.0f);
 }
 
+// surface cache에는 확산광만 담긴다. 히트에서 평가한 표면은 정반사도 하므로 정반사만 하는 광원도
+// 비춘다(RayScene 8.4.4절).
+TEST(RadiaLights_RayHitsAlsoTakeLightsThatOnlyReflect) {
+    SystemAllocator allocator;
+    RenderLightTable table(allocator);
+    RenderLightDesc glossOnly = LocalLight(RenderLightKind::Point, Vec3d(100.0, 0.0, 0.0));
+    glossOnly.diffuseScale = 0.0f;
+    RenderLightDesc nothing = glossOnly;
+    nothing.specularScale = 0.0f;
+    RenderLightDesc directOnly = glossOnly;
+    directOnly.indirectLightingScale = 0.0f;
+    const RenderLightDesc descs[] = {nothing, glossOnly, directOnly,
+                                     LocalLight(RenderLightKind::Point, Vec3d(200.0, 0.0, 0.0))};
+    REQUIRE(AddLights(table, descs));
+
+    RadiaLights lights(allocator);
+    REQUIRE(BuildRadiaLights(table, ForwardLightAtlasSlots{}, {}, Vec3d(), Unlimited, lights));
+    REQUIRE(lights.count == 1);
+    CHECK(lights.local[0] == 3);
+    REQUIRE(BuildRadiaLights(table, ForwardLightAtlasSlots{}, {}, Vec3d(), Unlimited, lights,
+                             render::RadiaLightUse::RayHits));
+    REQUIRE(lights.count == 2 && lights.local.Size() == 2);
+    CHECK(lights.local[0] == 1 && lights.local[1] == 3);
+}
+
 TEST(RadiaLights_KeepsTheDirectionalLightsWhenTheBufferIsSmall) {
     SystemAllocator allocator;
     RenderLightTable table(allocator);

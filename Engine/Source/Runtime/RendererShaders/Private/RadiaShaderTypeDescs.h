@@ -7,6 +7,7 @@
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <ShaderCore/ShaderFormatTypes.h>
 #include <ShaderCore/ShaderParameterLayout.h>
+#include <ShaderCore/ShaderPermutation.h>
 #include <ShaderCore/ShaderType.h>
 
 // Radia 엔진 셰이더 타입 desc다(Docs/Design/Renderer 37장). RendererShaderTypes.cpp만 include해
@@ -62,6 +63,18 @@ MakeRayType(shader::ShaderTypeName name, StringView source,
             Span<const shader::ShaderParameterLayout> layouts) noexcept {
     shader::ShaderTypeDesc desc = MakeType(name, source, shader::ShaderStageCompute, layouts);
     desc.requiredFeatures |= shader::ShaderFeatureRayQuery;
+    return desc;
+}
+
+// 히트를 그 자리에서 비추려고 단계로 나뉘는 광선 CS다(Docs/Design/RayScene 8.4.2절).
+inline constexpr shader::ShaderPermutationDimension RayStageDimensions[] = {
+    shader::ShaderPermutationDimension::IntRange(RadiaRayStageDimension, 0, RadiaRayStageCount)};
+
+constexpr shader::ShaderTypeDesc
+MakeStagedRayType(shader::ShaderTypeName name, StringView source,
+                  Span<const shader::ShaderParameterLayout> layouts) noexcept {
+    shader::ShaderTypeDesc desc = MakeRayType(name, source, layouts);
+    desc.permutation.dimensions = RayStageDimensions;
     return desc;
 }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Renderer/RadiaHitLightingGpu.h>
 #include <Renderer/RayHitBins.h>
 #include <Renderer/RaySceneGpu.h>
 #include <Renderer/RendererGpu.h>
@@ -24,12 +25,12 @@ public:
           sources_(*gpu.allocator_), dispatches_(*gpu.allocator_) {
     }
 
-    // hits는 광선마다 히트 기록 하나인 raw 읽기 view다. 돌려주는 raw 읽기 view는 광선마다 표면
-    // 하나다. 셰이더나 버퍼가 준비되지 않은 구획의 표면은 "없음"이다. 오류: 할당·파이프라인·그래프
-    // 실패.
+    // hits는 광선마다 히트 기록 하나인 raw 읽기 view이고, groups는 광선을 쏜 CS의 간접
+    // 인자다(RayHitGatherInputs). 돌려주는 raw 읽기 view는 광선마다 표면 하나다. 셰이더나 버퍼가
+    // 준비되지 않은 구획의 표면은 "없음"이다. 오류: 할당·파이프라인·그래프 실패.
     Result<GraphBufferView> AddSurfaces(const SceneGpuFrame& frame, ViewId view,
                                         const RaySceneBinding& binding, GraphBufferView hits,
-                                        uint32 rayCount) noexcept;
+                                        uint32 rayCount, const RayHitGroups& groups = {}) noexcept;
 
 private:
     static constexpr uint32 NotReady = 0xFFFF'FFFFu;
@@ -70,6 +71,28 @@ private:
     RayMeshSources sources_;
     Array<Dispatch> dispatches_;
     TerrainDrawFrame terrainFrame_;
+};
+
+// Radia의 pass가 광선을 쏠 때마다 RayHitPasses 하나로 표면을 구한다. 한 view의 pass를 넣는 동안만
+// 쓴다. binding이 null이면 부르지 않는다.
+class RendererGpu::RadiaHitSurfaces final : public RayHitSurfaceSource {
+public:
+    RadiaHitSurfaces(RendererGpu& gpu, RenderSceneId scene, ViewId view,
+                     const RaySceneBinding* binding, const RayHitContext& context) noexcept
+        : gpu_(gpu), sceneId_(scene), view_(view), binding_(binding), context_(context) {
+    }
+
+    Result<GraphBufferView> AddSurfaces(const SceneGpuFrame& frame, GraphBufferView hits,
+                                        uint32 rayCount,
+                                        const RayHitGroups& groups) noexcept override;
+    void ReportTooManyRays(uint64 rayCount) noexcept override;
+
+private:
+    RendererGpu& gpu_;
+    RenderSceneId sceneId_;
+    ViewId view_;
+    const RaySceneBinding* binding_;
+    const RayHitContext& context_;
 };
 
 } // namespace rocks::render

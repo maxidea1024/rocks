@@ -50,19 +50,25 @@ uint32 FlagsOf(const RadiaProbeInputs& inputs) noexcept;
 
 // ---- 하드웨어 광선 추적(Docs/Design/RayScene 5장) ----
 
-// 화면 probe와 반사의 광선을 추적하는 CS가 쓰는 자원의 이름이다.
-graphics::PipelineBindingNames RayNames() noexcept;
+// 화면 probe와 반사의 광선을 추적하는 CS가 단계마다 쓰는 자원의 이름이다.
+struct RayStageNames {
+    graphics::PipelineBindingNames trace;
+    graphics::PipelineBindingNames record;
+    graphics::PipelineBindingNames resolve;
+};
+
+RayStageNames RayNames() noexcept;
 
 // 광선을 추적하는 CS를 연다. 셰이더 집합에 없거나 장치가 받지 않으면 out을 닫힌 채 두고 성공이다.
 // 오류: 자원 map 오류.
 template <typename Parameters>
 Result<void> OpenRayPass(Allocator& allocator, ShaderSet& shaders,
                          const SharedConstantSlotTable& slots, const shader::ShaderTypeName& type,
-                         const graphics::PipelineBindingNames& names,
+                         uint32 permutation, const graphics::PipelineBindingNames& names,
                          RadiaProbeShaderPass& out) noexcept {
     RadiaProbeShaderPass opened;
-    auto made =
-        radia_probe::OpenPass<Parameters>(allocator, shaders, slots, type, 0, names, opened);
+    auto made = radia_probe::OpenPass<Parameters>(allocator, shaders, slots, type, permutation,
+                                                  names, opened);
     if (made && shaders.EntryFeaturesSupported(opened.shader.entry)) {
         out = Move(opened);
     }
@@ -72,15 +78,28 @@ Result<void> OpenRayPass(Allocator& allocator, ShaderSet& shaders,
 
 // 화면 probe나 반사가 광선 추적을 쓰는가다. 거짓이면 거리장을 추적한다. feature는 그 기능의
 // 설정이다.
-bool ProbesTraceRays(const RadiaProbeInputs& inputs, const RadiaProbeShaderPass& pass,
+bool ProbesTraceRays(const RadiaProbeInputs& inputs, const RadiaRayTracePasses& passes,
                      bool feature) noexcept;
 
-// 광선을 추적하는 CS 하나를 넣는다. parameters와 constants는 거리장을 추적하는 CS의 것이다.
-Result<void> AddRayTracePass(const SceneGpuFrame& frame, const RadiaProbeInputs& inputs,
-                             const RadiaProbeShaderPass& pass,
-                             const RadiaProbeParameters& parameters,
-                             const RadiaProbeConstants& constants, TraceScopeName& name,
-                             GraphBuffer arguments) noexcept;
+// 광선 목록 하나의 추적이다.
+struct RayTraceRequest {
+    const RadiaRayTracePasses& passes;
+    // 단계마다의 pass 이름이다.
+    TraceScopeName& trace;
+    TraceScopeName& record;
+    TraceScopeName& resolve;
+    // 목록의 간접 인자와, 목록이 담을 수 있는 광선 수다.
+    GraphBuffer arguments;
+    uint64 rays = 0;
+    // 히트를 그 자리에서 비추라는 설정이다(RadiaRayTracingSettings::lighting).
+    bool shadesHits = false;
+};
+
+// 목록의 광선을 추적하는 CS들을 넣는다. parameters와 constants는 거리장을 추적하는 CS의 것이다.
+Result<void> AddRayTracePasses(const SceneGpuFrame& frame, const RadiaProbeInputs& inputs,
+                               const RadiaProbeParameters& parameters,
+                               const RadiaProbeConstants& constants,
+                               const RayTraceRequest& request) noexcept;
 
 // probePreviousColor, probeField, probeFeedback, probeScale을 채운다. 나머지는 부르는 쪽이 정한다.
 RadiaProbeConstants MakeConstants(const RadiaProbeInputs& inputs) noexcept;

@@ -24,6 +24,14 @@ bool ViewTracesRadiaRays(const ViewDesc& view, const IndirectLightingCaps& caps,
            (everyView || (settings.reflections && methods.reflection == ReflectionMethod::Radia));
 }
 
+bool ShadesRadiaHits(const IndirectLightingResolution& methods,
+                     const RadiaRayTracingSettings& settings) noexcept {
+    const bool probes = settings.ProbesShadeHits() && (settings.probes || settings.worldProbes);
+    const bool reflections = settings.ReflectionsShadeHits() && settings.reflections &&
+                             methods.reflection == ReflectionMethod::Radia;
+    return settings.enabled && methods.gi == DynamicGiMethod::Radia && (probes || reflections);
+}
+
 namespace {
 
 bool HasView(Span<const ViewId> views, ViewId wanted) noexcept {
@@ -59,7 +67,36 @@ bool RendererRayScenes::ViewTracesRays(const ViewDesc& view) const noexcept {
 }
 
 bool RendererRayScenes::ViewShadesRayHits(const ViewDesc& view) const noexcept {
-    return CanTrace() && caps_.hitMaterials && ShowsRaySurface(view.raySceneVisualization);
+    return CanTrace() && caps_.hitMaterials &&
+           (ShowsRaySurface(view.raySceneVisualization) ||
+            ShadesRadiaHits(
+                ResolveIndirectLightingMethods(view.post, view.renderPath, indirectLightingCaps_)));
+}
+
+void RendererRayScenes::ReportMissingHitMaterials(const ViewDesc& view) noexcept {
+    if (!CanTrace() || caps_.hitMaterials) {
+        return;
+    }
+
+    if (ShowsRaySurface(view.raySceneVisualization) && !hitMaterialsReported_) {
+        hitMaterialsReported_ = true;
+        Log::Warning(LogRenderer,
+                     "Shading materials at ray hits needs the project shaders cooked with "
+                     "shaderSettings.rayHitMaterials in the target profile; the view shows "
+                     "the scene unchanged (reported once)");
+    }
+
+    if (!hitLightingReported_ &&
+        render::ShadesRadiaHits(
+            ResolveIndirectLightingMethods(view.post, view.renderPath, indirectLightingCaps_),
+            radia_)) {
+        hitLightingReported_ = true;
+        Log::Warning(LogRenderer,
+                     "render.radia.hardware_ray_tracing.lighting_mode {Mode} needs the project "
+                     "shaders cooked with shaderSettings.rayHitMaterials in the target profile; "
+                     "the surface cache lights the ray hits instead (reported once)",
+                     static_cast<uint32>(radia_.lighting));
+    }
 }
 
 Result<void> RendererRayScenes::Update(const RenderScene& scene, const GpuScene& gpuScene,
@@ -80,15 +117,7 @@ Result<void> RendererRayScenes::Update(const RenderScene& scene, const GpuScene&
                          "cooked for them; the view shows the scene unchanged (reported once)");
         }
 
-        if (ShowsRaySurface(view.raySceneVisualization) && CanTrace() && !caps_.hitMaterials &&
-            !hitMaterialsReported_) {
-            hitMaterialsReported_ = true;
-            Log::Warning(LogRenderer,
-                         "Shading materials at ray hits needs the project shaders cooked with "
-                         "shaderSettings.rayHitMaterials in the target profile; the view shows "
-                         "the scene unchanged (reported once)");
-        }
-
+        ReportMissingHitMaterials(view);
         if (ViewTracesRays(view) || (CanTrace() && HasView(shadowViews, view.id))) {
             RaySceneViewDesc traced;
             traced.view = view.id;

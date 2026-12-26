@@ -207,4 +207,55 @@ TEST(RendererRayScenes_HitMaterialsNeedCookedShaders) {
     CHECK(!scenes.HitBins().IsRequested(0));
 }
 
+// 히트를 비추는 Radia view도 머티리얼의 묶음을 요청한다(8.4.5절). 쿠킹한 셰이더가 없으면 surface
+// cache로 돌아가고 광선은 그대로 쏜다.
+TEST(RendererRayScenes_HitLitRadiaViewsRequestMaterials) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Add(InstanceAddOf(0, TranslationOf(0.0))));
+    RendererRayScenes scenes(bench.allocator);
+    IndirectLightingCaps lighting;
+    lighting.radiaImplemented = lighting.radiaDevice = lighting.meshDistanceFields = true;
+    lighting.radiaReflectionsImplemented = true;
+    scenes.SetIndirectLightingCaps(lighting);
+    ViewDesc view;
+    view.id = MainView;
+    view.cameraLocation = bench.origin;
+    view.renderPath = RenderPath::Deferred;
+    view.post.dynamicGlobalIlluminationMethod = DynamicGiMethod::Radia;
+    view.post.reflectionMethod = ReflectionMethod::Radia;
+    const IndirectLightingResolution methods =
+        ResolveIndirectLightingMethods(view.post, view.renderPath, lighting);
+    const auto update = [&]() noexcept {
+        ++bench.frame;
+        return scenes
+            .Update(bench.scene, bench.gpu, bench.meshes, bench.materials,
+                    Span<const ViewDesc>(&view, 1), {}, bench.frame)
+            .IsOk();
+    };
+
+    RaySceneCaps caps;
+    caps.supported = true;
+    scenes.SetCaps(caps);
+    RadiaRayTracingSettings settings;
+    settings.lighting = RadiaRayLighting::HitLightingForReflections;
+    scenes.SetRadia(settings);
+    REQUIRE(update());
+    CHECK(scenes.ViewTracesRays(view));
+    CHECK(!scenes.ViewShadesRayHits(view) && !scenes.ShadesRadiaHits(methods));
+    CHECK(scenes.HitBins().Count() == 0);
+
+    caps.hitMaterials = true;
+    scenes.SetCaps(caps);
+    scenes.SetRadia(RadiaRayTracingSettings{});
+    REQUIRE(update());
+    CHECK(!scenes.ViewShadesRayHits(view) && scenes.HitBins().Count() == 0);
+
+    scenes.SetRadia(settings);
+    REQUIRE(update());
+    CHECK(scenes.ViewShadesRayHits(view) && scenes.ShadesRadiaHits(methods));
+    REQUIRE(scenes.HitBins().Count() == 1);
+    CHECK(scenes.HitBins().IsRequested(0));
+}
+
 } // namespace ray_hit_bins_tests_file

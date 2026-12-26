@@ -247,6 +247,39 @@ struct alignas(16) RadiaRadiosityConstants {
     shader::ShaderUint4 radiosityHistory;
 };
 
+// 광선이 맞은 자리를 비추는 CS의 자원이다(엔진 타입 RadiaRayHitLightingCompute —
+// Docs/Design/RayScene 8.4절). 광원 자원의 이름은 화면의 직접광과 같고 광원 데이터는 이 view의
+// 카메라에 상대적이다. radiaSurfaceValues는 간접 조명 atlas이고, 그것과 깊이의 짝 샘플러는 point
+// clamp다.
+ROCKS_SHADER_PARAMETERS(Name = "RadiaRayHitLighting")
+struct alignas(16) RadiaRayHitLightingParameters {
+    ForwardLightResources forwardLight;
+    CloudShadowMapResources cloudShadowMaps;
+    GraphBufferSrvParameter<shader::ShaderAccelerationStructure> rayScene;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> rayGeometries;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayTriangles;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHits;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHitPlaces;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> raySurfaces;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> radiaCards;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> radiaMeshCards;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint2>> radiaPages;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> radiaCardPages;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> radiaInstances;
+    GraphTextureParameter<shader::ShaderTexture2D<>> radiaSurfaceDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> radiaSurfaceValues;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitLightsOutput;
+};
+
+// 그 상수다(32 byte): hitLightingControl = (광원 수, 그림자 방식(RayHitShadows*), surface cache 한
+// 변의 texel 수, 0), hitLightingScale = (1 ÷ 고정 노출 배율, 1 ÷ 확산색을 밝게 하는
+// 값(BoostRadiaAlbedo), 방향광 그림자 광선의 길이(cm), 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "RadiaRayHitLightingRoot", RootConstants)
+struct alignas(16) RadiaRayHitLightingConstants {
+    shader::ShaderUint4 hitLightingControl;
+    shader::ShaderFloat4 hitLightingScale;
+};
+
 // 최종 조명을 다시 합치는 CS의 자원이다(엔진 타입 RadiaLightingCombineCompute — 4.6절). 간접광은
 // atlas에서 읽고, RADIA_STORE_INDIRECT 퍼뮤테이션은 radiaIndirectUpdate(갱신하는 타일만 담은
 // 텍스처)에서 읽어 atlas에도 쓴다.

@@ -67,4 +67,4 @@ skinned 메시와 지형에는 카드가 없으므로 맞으면 빛은 0이고 �
 
 ## 5.5 히트에서 조명(hit lighting)
 
-`render.radia.hardware_ray_tracing.lighting_mode`: 0은 surface cache(기본), 1은 GI와 반사를 히트에서 조명, 2는 반사만이다(UE와 같다). 규칙은 8.4절이다. RT7c 전에는 1과 2가 0으로 낮아지고 경고를 한 번 남긴다.
+`render.radia.hardware_ray_tracing.lighting_mode`: 0은 surface cache(기본), 1은 GI와 반사를 히트에서 조명, 2는 반사만이다(UE와 같다). 규칙은 8.4절이다. 히트의 머티리얼을 쿠킹하지 않은 프로젝트(8.3.4절)에서는 0으로 보고 경고를 한 번 남긴다.

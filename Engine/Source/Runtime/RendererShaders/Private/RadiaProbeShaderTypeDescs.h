@@ -57,11 +57,11 @@ inline constexpr shader::ShaderTypeDesc ProbeFieldTraceComputeDesc =
              shader::ShaderStageCompute, ProbeTraceLayouts);
 
 inline constexpr shader::ShaderTypeDesc ProbeRayTraceComputeDesc =
-    MakeRayType(RadiaProbeRayTraceComputeType, "/Engine/Private/Radia/RadiaProbeRayTrace.rsf",
-                ProbeTraceLayouts);
+    MakeStagedRayType(RadiaProbeRayTraceComputeType, "/Engine/Private/Radia/RadiaProbeRayTrace.rsf",
+                      ProbeTraceLayouts);
 inline constexpr shader::ShaderTypeDesc ReflectionRayTraceComputeDesc =
-    MakeRayType(RadiaReflectionRayTraceComputeType,
-                "/Engine/Private/Radia/RadiaReflectionRayTrace.rsf", ProbeTraceLayouts);
+    MakeStagedRayType(RadiaReflectionRayTraceComputeType,
+                      "/Engine/Private/Radia/RadiaReflectionRayTrace.rsf", ProbeTraceLayouts);
 
 inline constexpr shader::ShaderTypeDesc ProbeCompositeComputeDesc =
     MakeType(RadiaProbeCompositeComputeType, "/Engine/Private/Radia/RadiaProbeComposite.rsf",

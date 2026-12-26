@@ -23,6 +23,7 @@
 #include "RadiaLightingPasses.h"
 #include "RadiaProbePasses.h"
 #include "RadiaRayBindings.h"
+#include "RadiaHitLightingPasses.h"
 #include "RadiaTraceBindings.h"
 
 namespace rocks::render {
@@ -39,6 +40,8 @@ TraceScopeName RadiaProbeScreenTracePassName("Renderer.RadiaProbeScreenTrace");
 TraceScopeName RadiaProbeCompactPassName("Renderer.RadiaProbeCompact");
 TraceScopeName RadiaProbeFieldTracePassName("Renderer.RadiaProbeFieldTrace");
 TraceScopeName RadiaProbeRayTracePassName("Renderer.RadiaProbeRayTrace");
+TraceScopeName RadiaProbeRayRecordPassName("Renderer.RadiaProbeRayRecord");
+TraceScopeName RadiaProbeRayResolvePassName("Renderer.RadiaProbeRayResolve");
 TraceScopeName RadiaProbeCompositePassName("Renderer.RadiaProbeComposite");
 TraceScopeName RadiaProbeFilterPassName("Renderer.RadiaProbeFilter");
 TraceScopeName RadiaProbeIrradiancePassName("Renderer.RadiaProbeIrradiance");
@@ -594,9 +597,16 @@ Result<void> AddRadiaRemainingTrace(const SceneGpuFrame& frame, const RadiaProbe
                                     const RadiaProbeInputs& inputs, const RadiaProbeWork& work,
                                     const RadiaProbeParameters& parameters,
                                     const RadiaProbeConstants& constants) noexcept {
-    if (radia_trace::ProbesTraceRays(inputs, shaders.rayTrace, inputs.settings.rayTracing.probes)) {
-        return radia_trace::AddRayTracePass(frame, inputs, shaders.rayTrace, parameters, constants,
-                                            RadiaProbeRayTracePassName, work.remainingArguments);
+    const RadiaRayTracingSettings& rayTracing = inputs.settings.rayTracing;
+    if (radia_trace::ProbesTraceRays(inputs, shaders.rayTrace, rayTracing.probes)) {
+        const radia_trace::RayTraceRequest request{shaders.rayTrace,
+                                                   RadiaProbeRayTracePassName,
+                                                   RadiaProbeRayRecordPassName,
+                                                   RadiaProbeRayResolvePassName,
+                                                   work.remainingArguments,
+                                                   inputs.layout.MaxRays(),
+                                                   rayTracing.ProbesShadeHits()};
+        return radia_trace::AddRayTracePasses(frame, inputs, parameters, constants, request);
     }
 
     const graphics::PipelineBindingNames names = radia_trace::TraceNames(radia_trace::FieldNames());
@@ -727,7 +737,7 @@ Result<void> OpenRadiaProbes(Allocator& allocator, ShaderSet& shaders,
         }
     }
 
-    if (auto rays = radia_trace::OpenRayPass<RadiaProbeParameters>(
+    if (auto rays = radia_trace::OpenRayTracePasses<RadiaProbeParameters>(
             allocator, shaders, slots, RadiaProbeRayTraceComputeType, radia_trace::RayNames(),
             opened.rayTrace);
         !rays) {
@@ -735,7 +745,7 @@ Result<void> OpenRadiaProbes(Allocator& allocator, ShaderSet& shaders,
     }
 
     if (auto rays = radia_trace::OpenRayPass<RadiaProbeParameters>(
-            allocator, shaders, slots, RadiaShortRangeRayOcclusionComputeType, screen,
+            allocator, shaders, slots, RadiaShortRangeRayOcclusionComputeType, 0, screen,
             opened.rayOcclusion);
         !rays) {
         return rays;

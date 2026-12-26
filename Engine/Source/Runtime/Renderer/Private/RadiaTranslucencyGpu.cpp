@@ -400,7 +400,7 @@ Result<void> OpenRadiaTranslucency(Allocator& allocator, ShaderSet& shaders,
     }
 
     if (auto rays = radia_trace::OpenRayPass<RadiaTranslucencyParameters>(
-            allocator, shaders, slots, RadiaTranslucencyRayTraceComputeType, names,
+            allocator, shaders, slots, RadiaTranslucencyRayTraceComputeType, 0, names,
             opened.rayTrace);
         !rays) {
         return rays;

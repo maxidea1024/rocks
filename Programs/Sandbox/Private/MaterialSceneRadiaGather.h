@@ -30,6 +30,9 @@ enum class RadiaGatherCheck : rocks::uint8 {
     NoScreenTraces,
     // 광선 추적 대신 거리장으로 추적한 같은 그림이다. 광선 추적이 되는 장치에만 있다.
     DistanceFields,
+    // 히트를 그 자리에서 비춘 같은 그림이다(RayScene 8.4절). 히트의 머티리얼을 평가하는 장치에만
+    // 있다.
+    HitLighting,
     // world probe를 끈 같은 그림이다(37.5n절).
     NoWorldProbes,
     // 짧은 거리 AO를 켠 그림이다(37.5n절 7). 다른 그림은 AO를 끈다.
@@ -72,14 +75,23 @@ struct RadiaGatherSceneStep {
     bool rayTracing = true;
     // 짧은 거리 AO를 화면의 깊이 대신 광선으로 찾는다.
     bool rayOcclusion = false;
+    // 히트의 머티리얼을 평가해 그 자리에서 비춘다(HitLighting 단계의 모든 프레임).
+    bool hitLighting = false;
     // 장면 색을 평균에 더하는 몇 번째 프레임인가다(1부터 센다). 0이면 더하지 않는다.
     rocks::uint32 averaged = 0;
 };
 
-// rayTracing은 장치가 광선을 추적하는가다. 못 하는 장치는 거리장과 견주는 단계를 건너뛰고, 짧은
-// 거리 AO를 광선으로 찾는 단계도 건너뛴다.
-rocks::uint32 RadiaGatherSceneFrames(bool rayTracing) noexcept;
-RadiaGatherSceneStep RadiaGatherSceneStepOf(rocks::uint32 frame, bool rayTracing) noexcept;
+// 장치가 광선을 추적하는가와, 히트의 머티리얼을 평가하는가다. 광선을 못 쏘는 장치는 거리장과
+// 견주는 단계와 짧은 거리 AO를 광선으로 찾는 단계를, 평가하지 못하는 장치는 HitLighting을
+// 건너뛴다.
+struct RadiaGatherSceneRays {
+    bool traces = false;
+    bool shadesHits = false;
+};
+
+rocks::uint32 RadiaGatherSceneFrames(const RadiaGatherSceneRays& rays) noexcept;
+RadiaGatherSceneStep RadiaGatherSceneStepOf(rocks::uint32 frame,
+                                            const RadiaGatherSceneRays& rays) noexcept;
 
 // 어느 방향에서나 같은 하늘의 밝기다.
 rocks::Vec3 RadiaGatherSceneSky() noexcept;

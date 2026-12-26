@@ -80,6 +80,11 @@ void RendererGpu::OpenRayScene(ShaderSet& shaders, const SharedConstantSlotTable
     RayHitGatherShaders gather;
     ReportRaySceneOpen(OpenRayHitGather(*allocator_, shaders, gather), "ray hit");
     rayHitGather_ = Move(gather);
+    RadiaProbeShaderPass hitLighting;
+    ReportRaySceneOpen(OpenRadiaHitLighting(*allocator_, shaders, slots, hitLighting),
+                       "Radia ray hit lighting");
+    radiaHitLighting_ = Move(hitLighting);
+    radiaHitRaysOverLimitReported_ = false;
     RayShadowShaders shadow;
     ReportRaySceneOpen(OpenRayShadow(*allocator_, shaders, slots, shadow), "ray shadow");
     rayShadow_ = Move(shadow);

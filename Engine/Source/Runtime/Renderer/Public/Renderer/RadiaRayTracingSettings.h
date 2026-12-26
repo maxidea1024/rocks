@@ -1,6 +1,30 @@
 #pragma once
 
+#include <Base/Types.h>
+#include <Renderer/IndirectLighting.h>
+
 namespace rocks::render {
+
+// 광선이 맞은 자리의 빛을 구하는 방식이다(Docs/Design/RayScene 8.4절 — UE
+// r.Lumen.HardwareRayTracing.LightingMode, 값도 같다).
+enum class RadiaRayLighting : uint8 {
+    // surface cache에 이미 구한 빛을 읽는다.
+    SurfaceCache = 0,
+    // 화면 probe와 world probe, 반사의 히트에서 머티리얼을 평가해 그 자리에서 비춘다.
+    HitLighting = 1,
+    // 반사의 히트만 그렇게 한다.
+    HitLightingForReflections = 2,
+};
+
+// 히트를 비추는 광원의 그림자다(…HitLighting.ShadowMode, 값은 Shared/RaySceneLayout.h의
+// RayHitShadows*와 같다).
+enum class RadiaHitShadows : uint8 {
+    None = 0,
+    // 광원의 가운데로 쏜다.
+    Center = 1,
+    // 광원의 면에서 고른 한 점으로 쏜다.
+    Area = 2,
+};
 
 // Radia의 하드웨어 광선 추적 설정이다(Docs/Design/RayScene 5.1절 — CVar
 // render.radia.hardware_ray_tracing.*, 괄호는 UE r.Lumen.*). 켜면 기능마다 거리장 추적이 광선
@@ -33,8 +57,26 @@ struct RadiaRayTracingSettings {
     // …HardwareRayTracing.EndBias).
     float shadowBias = 1.0f;
     float shadowEndBias = 1.0f;
+    // 히트의 빛과 그 그림자다. 쿠킹한 프로젝트 셰이더에 히트의 머티리얼이 없으면 lighting은
+    // SurfaceCache로 본다.
+    RadiaRayLighting lighting = RadiaRayLighting::SurfaceCache;
+    RadiaHitShadows hitShadows = RadiaHitShadows::Area;
+
+    // 화면 probe와 world probe가, 반사가 히트를 그 자리에서 비추는가다.
+    constexpr bool ProbesShadeHits() const noexcept {
+        return lighting == RadiaRayLighting::HitLighting;
+    }
+
+    constexpr bool ReflectionsShadeHits() const noexcept {
+        return lighting != RadiaRayLighting::SurfaceCache;
+    }
 
     bool operator==(const RadiaRayTracingSettings&) const noexcept = default;
 };
+
+// 이 방식으로 그리는 view의 Radia가 히트를 그 자리에서 비추는가다(8.4.5절). 장치와 쿠킹은 보지
+// 않는다.
+ROCKS_RENDERER_API bool ShadesRadiaHits(const IndirectLightingResolution& methods,
+                                        const RadiaRayTracingSettings& settings) noexcept;
 
 } // namespace rocks::render

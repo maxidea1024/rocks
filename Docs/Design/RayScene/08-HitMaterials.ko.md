@@ -98,14 +98,74 @@ UE는 raygen·hit 셰이더 테이블이 있는 광선 추적 파이프라인으
 
 ## 8.4 히트에서 조명(RT7c)
 
-UE `LumenHardwareRayTracingMaterials`·`LumenReflectionHardwareRayTracing`의 hit lighting과 같은 식이다.
+UE `CalculateLightingAtHit`(`LumenHardwareRayTracingCommon.ush`)와 같은 식으로, 맞은 자리의 머티리얼을 그 자리에서 비춘다. surface cache에 없는 표면(skinned 메시, 지형)도 빛을 내고, 반사 안의 표면이 카드의 해상도와 확산색에 묶이지 않는다.
 
-- 빛 = 자체발광 + 직접광 + 간접광. 직접광은 view의 광원을 돌며 그림자 광선을 쏜다. 간접광은 surface cache의 간접광에 히트의 확산색을 곱한다.
-- `render.radia.hardware_ray_tracing.lighting_mode`: 0은 surface cache(기본), 1은 GI와 반사, 2는 반사만이다(UE `r.Lumen.HardwareRayTracing.LightingMode`).
-- 한 면만 있는 구획의 뒷면은 검정이다.
-- surface cache에 없는 표면(skinned 메시, 지형)도 이 방식에서는 빛을 낸다.
+### 8.4.1 식
 
-8.3절과 8.4절의 세부는 각 단계를 시작할 때 이 문서에 더한다.
+빛 = 자체발광 + Σ 광원(BxDF × 빛 × 가려짐) + 간접광 ÷ π × (확산색 + 비쳐 나오는 색 + 0.45 × F0)
+
+- 자체발광, 확산색, F0, 거칠기, 법선은 8.3절의 표면이다. 확산색에는 `PostRadiaSettings::diffuseColorBoost`를 카드의 조명과 같은 식으로 건다. 비쳐 나오는 색은 Subsurface와 TwoSidedFoliage의 것이다.
+- 광원의 감쇠, IES, 광원 함수, 대기 투과, 구름 그림자, 면 광원의 BxDF는 화면의 직접광과 같은 함수(`ForwardLightContribution`)가 구한다. 카메라 쪽 벡터는 광선의 반대다.
+- 간접광은 surface cache의 간접 조명 atlas다. 카드가 없는 표면은 0이다. 0.45는 끝까지 거친 반사의 근사(UE `EnvBRDFApproxFullyRough`)다.
+- 한 면만 있는 구획의 뒷면은 검정이다. 화면 probe에서 10 cm 안에 맞은 표면은 간접광만 뺀다(5.2절의 되먹임 규칙과 같다).
+- 유한하지 않은 값과 음수는 0이다. 빛의 상한(`maxRayIntensity`)은 기능이 원래 거는 자리에서 건다.
+- 표면이 "없음"(셰이더나 텍스처가 준비되지 않음)이면 surface cache의 최종 조명을 쓴다.
+
+### 8.4.2 pass(RYD50)
+
+광선을 쏘는 pass 하나가 셋으로 나뉘고, 그 사이에 표면과 조명이 들어간다.
+
+| 순서 | pass | 하는 일 |
+| --- | --- | --- |
+| 1 | 기능의 광선 CS, 단계 `Record` | 광선을 쏘아 히트 기록(8.3.2절)과 자리(아래)를 목록의 번호에 적는다. 자기 교차 규칙은 그대로다 |
+| 2 | 모으기와 머티리얼 평가 | 8.3절. 광선 수만큼만 돈다(기능의 간접 인자를 함께 쓴다) |
+| 3 | `RadiaRayHitLightingCompute` | 표면을 비춰 빛을 적는다. 기능과 상관없는 CS 하나다 |
+| 4 | 기능의 광선 CS, 단계 `Resolve` | 빛을 읽어, 빛샘·되먹임·world probe·하늘 같은 기능의 뒷부분을 그대로 하고 저장한다 |
+
+- 기능은 화면 probe, 반사(앞층과 여러 겹의 closure까지), world probe(화면의 것과 반투명 볼륨의 것)다. 카드의 그림자, radiosity, 반투명 볼륨, 짧은 거리 가림은 surface cache 그대로다(UE와 같다).
+- 광선 CS는 한 파일이고 `RADIA_RAY_STAGE` 퍼뮤테이션(0 = 지금처럼 한 번에, 1 = `Record`, 2 = `Resolve`)으로 나뉜다.
+- 자리는 16 byte다(`RayTracing/RayHitPlace.rsh`): 맞은 자리(카메라에 상대적인 world, cm)와, 광선 쪽을 보는 면 법선(14 + 14 bit)과 flag 넷(빛을 냄, 간접광을 읽음, 움직임, 예약). 히트 기록의 방향은 16 bit로 줄인 것이라 먼 자리를 되돌리면 어긋난다. 그래서 자리를 따로 적는다.
+- 빛은 8 byte다: 노출을 곱한 rgb와 "비췄음"(half 넷).
+- 광선 번호는 기능의 목록에서의 번호이고, 버퍼는 목록이 가질 수 있는 가장 큰 수만큼 잡는다. 1은 부른 thread마다 적으므로(목록 밖이면 "맞지 않음") 버퍼를 먼저 지우지 않는다. 2–4는 1과 같은 간접 인자로 부른다. 한 버퍼에 담지 못하면 그 기능은 surface cache로 추적하고 한 번 알린다.
+- 텍스처의 mip을 정하는 폭(8.3.3절)은 화면 probe와 world probe에서 광선 칸 하나가 덮는 폭이고, 반사에서 픽셀의 폭과 GGX 원뿔의 폭을 더한 것이다. 되먹임이 쓰는 반지름의 두 배다.
+
+### 8.4.3 광원(RYD51)
+
+- view마다 장면의 모든 광원을 모은다(`BuildRadiaLights`와 같은 묶음, 배치는 화면의 광원 데이터). 히트는 화면 밖에도 있으므로 view의 가시성과 거리 fade는 보지 않는다. 색에는 광원의 간접광 배율을 곱한다. 카드의 조명과 달리 확산 배율이 0이고 반사 배율만 있는 광원도 넣는다.
+- 광선마다 모든 광원을 돈다. 닿지 않는 광원은 감쇠에서 끝난다. 광원이 많은 장면의 비용은 격자(UE `r.RayTracing.LightGrid`)로 줄이며 RT8에서 한다.
+
+### 8.4.4 그림자
+
+`hit_lighting.shadow_mode`: 0은 그림자 없음, 1은 광원의 가운데로, 2는 광원의 면에서 고른 한 점으로(기본). UE `HitLighting.ShadowMode`와 같다.
+
+- 빛이 0보다 큰 광원만 쏜다. 그림자를 드리우지 않는 광원은 쏘지 않는다. 점을 고르는 함수는 광선 추적 그림자의 것(7.3절)이고, 난수는 프레임마다 바뀐다. 여러 프레임의 평균은 기능의 이력이 맡는다.
+- 시작은 맞은 자리에서 면 법선 쪽으로 0.05 cm(UE `MaxNormalBias`)와 카메라까지의 거리 × 0.0001 가운데 큰 값만큼 띄운다. 비쳐 나오는 모델은 광원 쪽으로 띄운다. 끝은 광원이고, 방향광은 최대 추적 거리다.
+- 마스크는 `RayMaskOpaqueShadow`이고 처음 맞은 것에서 멈춘다. 마스크 머티리얼의 구멍은 지나간다. 반투명은 그림자를 드리우지 않는다(UE `ShadowTranslucencyMode`의 기본 1과 같다).
+
+### 8.4.5 설정
+
+| CVar(`render.radia.hardware_ray_tracing.`) | 기본 | UE `r.Lumen.HardwareRayTracing.` |
+| --- | --- | --- |
+| `lighting_mode` | 0(0–2): surface cache, GI와 반사, 반사만 | `LightingMode` |
+| `hit_lighting.shadow_mode` | 2(0–2) | `HitLighting.ShadowMode` |
+
+- 기능이 광선 추적을 쓰지 않으면(5.1절) 이 설정은 뜻이 없다. world probe는 `lighting_mode` 1에서만 히트를 비춘다.
+- 쿠킹에 히트의 머티리얼이 없으면(8.3.4절) 0으로 보고 한 번 알린다.
+- `ViewShadesRayHits`는 이 설정으로 히트를 비추는 view에도 참이다. 그 view가 있으면 묶음을 요청한다.
+
+### 8.4.6 UE와 다른 점
+
+| 이름 | 내용 | 이유 |
+| --- | --- | --- |
+| 셰이딩 모델 | Subsurface와 TwoSidedFoliage는 제 식으로, 나머지(ClearCoat, Cloth, Hair, Eye, SubsurfaceProfile, Toon)는 DefaultLit으로 비춘다 | 표면 기록이 32 byte다. 반사와 GI에서 차이가 작다 |
+| `HitLighting.DirectLighting` 0 | 없다. 직접광 없이 쓰려면 `lighting_mode` 0을 고른다 | UE의 성능 시험용 손잡이 |
+| `HitLighting.Skylight`, `ReflectionCaptures` | 없다. 하늘빛은 surface cache의 간접광에 이미 있다. UE의 기본도 GI와 함께 쓸 때는 끔이다 | GI 없이 반사만 쓰는 방식(UE standalone)이 생기면 더한다 |
+| `HitLighting.ForceOpaque`, `ShadowTranslucencyMode` | 없다. 마스크는 불투명도 테이블이 늘 본다 | 8.2절 |
+| 반사가 튕기는 횟수 | 한 번이다. UE의 기본도 1이다 | RT7e |
+
+### 8.4.7 단계 나누기
+
+RT7c는 위의 모두다. 다음 둘은 RT7e로 한다: 반사가 여러 번 튕기는 것(UE `LumenMaxReflectionBounces`), view의 설정으로 `lighting_mode`를 바꾸는 것(UE `LumenRayLightingMode`).
 
 ## 8.5 시험
 
@@ -120,3 +180,9 @@ UE `LumenHardwareRayTracingMaterials`·`LumenReflectionHardwareRayTracing`의 hi
 - **장면(Sandbox 장면 RH, `MaterialSceneRayHit.h`)**: 텍스처, UV와 노멀맵, 뒤집힌 배율, WPO, 뒤에서 본 양면, 자체발광의 사각형 다섯을 벽 앞에 놓는다. 같은 view를 Deferred로 그린 GBuffer와 장면 색(광원 없음)에서 구한 확산색, F0, 거칠기, 법선, 자체발광을 광선 시각화와 픽셀마다 견준다(`RaySurfaceComparison.h`). 래스터의 둘레 3 × 3이 만드는 범위에 들면 같은 값이다. 표면이 없는 픽셀(자홍)도 틀린 값이다. 히트와 표면의 부호화도 이 장면이 본다.
 - **다층 표면**: 다층 표면 콘텐츠에서 같은 장면이 closure 하나짜리 둘과 둘을 섞은 것을 머티리얼의 상수에서 구한 무게 합과 견준다.
 - **움직이는 표면과 지형**: 장면 W(skin, morph, 천, WPO)와 장면 RT(지형)가 셰이딩 법선을 자기 GBuffer와 견준다.
+
+### 8.5.3 RT7c
+
+- **단위(EngineTests)**: 설정의 범위와 넘김, 어느 view가 히트를 평가하는가(방식 셋 × GI와 반사 × 쿠킹), 기능마다 히트를 비추는가, 광원 모으기(반사만 있는 광원), 광원마다의 상수, 버퍼 상한을 넘은 기능이 surface cache로 돌아감, pass의 차례와 퍼뮤테이션.
+- **장면(Sandbox 장면 RI, `MaterialSceneRadiaHitLighting.h`)**: 카메라 앞의 거울이 카메라 뒤의 표면을 비춘다. 비친 표면은 DefaultLit(거친 금속이 섞인 확산), Subsurface, 양면 잎, 뒤에서 보는 양면, Unlit 사각형과 cube 하나이고, 광원은 방향광, 점, 스폿, 잎 뒤의 점이다. 거울 건너편에 대칭으로 놓은 카메라로 같은 표면을 래스터로 그리면 좌우만 뒤집힌 같은 그림이 나온다. 추적한 반사의 층을 그 그림과 픽셀마다 견준다. radiosity를 끄고 하늘이 없어 간접광은 0이다. 둘레가 고르지 않은 픽셀(그림자의 경계)은 뺀다. 그림자 방식 2와 1은 그림자가 있는 래스터와, 0은 그림자가 없는 래스터와 같아야 한다. `lighting_mode` 0에서는 카드가 없는 사각형이 검정이고 카드가 있는 cube만 빛난다.
+- **GI**: 장면 RG(Renderer 37.5m절)의 광선 추적 단계를 `lighting_mode` 1로 한 번 더 그려 CPU 경로 추적과 같은 허용치로 견준다. 히트의 직접광과 카드의 간접광을 더한 것이 카드의 최종 조명과 같은 답에 닿아야 한다.

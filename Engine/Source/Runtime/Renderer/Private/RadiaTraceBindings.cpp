@@ -17,6 +17,7 @@
 #include "DistanceFieldBindings.h"
 #include "EngineComputeDispatch.h"
 #include "PostPassHelpers.h"
+#include "RadiaHitLightingPasses.h"
 
 namespace rocks::render::radia_trace {
 
@@ -52,8 +53,9 @@ bool HasTracedScene(const RadiaProbeHistory& previous) noexcept {
 
 } // namespace
 
-graphics::PipelineBindingNames RayNames() noexcept {
-    graphics::PipelineBindingNames names;
+RayStageNames RayNames() noexcept {
+    RayStageNames stages;
+    graphics::PipelineBindingNames& names = stages.trace;
     names.bufferViews[0] = RadiaWorldProbeTableName;
     names.bufferViews[1] = RadiaWorldProbeCellsName;
     names.bufferViews[2] = RadiaRemainingCountsName;
@@ -71,7 +73,13 @@ graphics::PipelineBindingNames RayNames() noexcept {
     names.writableTextures[0] = RadiaProbeRadianceTargetName;
     names.writableTextures[1] = RadiaProbeHitsTargetName;
     names.writableTextures[2] = RadiaFeedbackTargetName;
-    return names;
+    stages.record = RecordNames(names);
+    stages.resolve = names;
+    // 추적이 끝난 단계는 장면 대신 적힌 히트를 읽는다.
+    stages.resolve.bufferViews[4] = RayHitsName;
+    stages.resolve.bufferViews[5] = RayHitPlacesName;
+    stages.resolve.bufferViews[6] = RayHitLightsName;
+    return stages;
 }
 
 graphics::PipelineBindingNames FieldNames() noexcept {
@@ -220,22 +228,53 @@ RadiaProbeConstants MakeConstants(const RadiaProbeInputs& inputs) noexcept {
     return constants;
 }
 
-bool ProbesTraceRays(const RadiaProbeInputs& inputs, const RadiaProbeShaderPass& pass,
+bool ProbesTraceRays(const RadiaProbeInputs& inputs, const RadiaRayTracePasses& passes,
                      bool feature) noexcept {
-    return TracesRays(inputs.settings.rayTracing, inputs.rayScene, pass.shader, feature) &&
+    return TracesRays(inputs.settings.rayTracing, inputs.rayScene, passes.trace.shader, feature) &&
            !inputs.rayScene.gpuSceneInstances.IsNull();
 }
 
-Result<void> AddRayTracePass(const SceneGpuFrame& frame, const RadiaProbeInputs& inputs,
-                             const RadiaProbeShaderPass& pass,
-                             const RadiaProbeParameters& parameters,
-                             const RadiaProbeConstants& constants, TraceScopeName& name,
-                             GraphBuffer arguments) noexcept {
+Result<void> AddRayTracePasses(const SceneGpuFrame& frame, const RadiaProbeInputs& inputs,
+                               const RadiaProbeParameters& parameters,
+                               const RadiaProbeConstants& constants,
+                               const RayTraceRequest& request) noexcept {
+    const RayStageNames names = RayNames();
     const RadiaProbeConstants values = RayTraceConstants(inputs, constants);
+    const engine_compute::IndirectGroups groups{request.arguments, 0};
     radia_probe::Recorder<RadiaProbeParameters, RadiaProbeConstants> recorder(
         frame, &parameters, values, *inputs.bindings);
-    recorder.Add(pass, RayNames(), name, ComputeGroupCount{},
-                 engine_compute::IndirectGroups{arguments, 0});
+    if (!ShadesHits(frame, inputs, request.passes, request.shadesHits, request.rays)) {
+        recorder.Add(request.passes.trace, names.trace, request.trace, ComputeGroupCount{}, groups);
+        return recorder.Status();
+    }
+
+    auto streams = CreateHitStreams(frame.graph, request.rays);
+    auto* const staged = frame.graph.AllocateParameters<RadiaProbeParameters>();
+    if (!streams || staged == nullptr) {
+        return Result<void>::Failure(!streams ? streams.Error() : ErrorCode::OutOfMemory);
+    }
+
+    *staged = parameters;
+    radia_lighting::GraphViews views(frame.graph);
+    FillHitStreams(streams.Value(), views, *staged);
+    if (auto made = views.Status(); !made) {
+        return made;
+    }
+
+    recorder.SetParameters(staged);
+    recorder.Add(request.passes.record, names.record, request.record, ComputeGroupCount{}, groups);
+    if (auto added = recorder.Status(); !added) {
+        return added;
+    }
+
+    if (auto lit = AddHitLighting(frame, inputs, streams.Value(), request.rays,
+                                  RayHitGroups{groups.buffer, groups.offset});
+        !lit) {
+        return lit;
+    }
+
+    recorder.Add(request.passes.resolve, names.resolve, request.resolve, ComputeGroupCount{},
+                 groups);
     return recorder.Status();
 }
 

@@ -449,6 +449,11 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return lit;
     }
 
+    if (auto lit = BuildRayHitLighting(scene); !lit) {
+        viewCount_ = 0;
+        return lit;
+    }
+
     BuildSimpleElements(packet);
     // 그림자가 voxel 단계의 LOD 블록을 읽으므로 먼저 만든다(45.2.12절 TNR1d3b).
     auto shadows = BuildTerrainVoxelLods(scene);
@@ -2872,6 +2877,37 @@ Result<void> Renderer::BuildRadiaLighting(const RenderScene& scene) noexcept {
                      "The surface cache skips {Count} lights over the device typed buffer limit of "
                      "{Limit} elements (reported once)",
                      radiaLighting_.lights.dropped, maxLightGridEntries_);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> Renderer::BuildRayHitLighting(const RenderScene& scene) noexcept {
+    for (usize index = 0; index < viewCount_; ++index) {
+        RenderViewResult& result = views_[index];
+        result.rayHitLights.Clear();
+        result.shadesRayHits = !result.reflectionCapture && !result.skyLightCapture &&
+                               rayScenes_.ShadesRadiaHits(result.view.indirectLighting);
+        if (!result.shadesRayHits) {
+            continue;
+        }
+
+        RadiaLights& lights = result.rayHitLights;
+        if (auto built = BuildRadiaLights(
+                scene.Lights(), LightAtlasSlots(), result.lights.directional.View(),
+                result.view.cameraLocation, maxLightGridEntries_, lights, RadiaLightUse::RayHits);
+            !built) {
+            return built;
+        }
+
+        ReportForwardLightDrops(lights.records);
+        if (lights.dropped > 0 && !rayHitLightsOverLimitReported_) {
+            rayHitLightsOverLimitReported_ = true;
+            Log::Warning(LogRenderer,
+                         "Ray hits skip {Count} lights over the device typed buffer limit of "
+                         "{Limit} elements (reported once)",
+                         lights.dropped, maxLightGridEntries_);
+        }
     }
 
     return Result<void>::Success();

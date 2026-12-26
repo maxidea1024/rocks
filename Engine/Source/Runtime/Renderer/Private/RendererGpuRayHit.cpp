@@ -363,17 +363,17 @@ Result<void> RendererGpu::RayHitPasses::AddSurfacePass(const SceneGpuFrame& fram
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 
-Result<GraphBufferView> RendererGpu::RayHitPasses::AddSurfaces(const SceneGpuFrame& frame,
-                                                               ViewId view,
-                                                               const RaySceneBinding& binding,
-                                                               GraphBufferView hits,
-                                                               uint32 rayCount) noexcept {
+Result<GraphBufferView>
+RendererGpu::RayHitPasses::AddSurfaces(const SceneGpuFrame& frame, ViewId view,
+                                       const RaySceneBinding& binding, GraphBufferView hits,
+                                       uint32 rayCount, const RayHitGroups& groups) noexcept {
     using Out = Result<GraphBufferView>;
     const RayHitBins& bins = gpu_.renderer_->RayScenes().HitBins();
     RayHitGatherInputs inputs;
     inputs.hits = hits;
     inputs.geometries = binding.geometries;
     inputs.rayCount = rayCount;
+    inputs.groups = groups;
     inputs.binCount = bins.Count();
     auto gathered =
         AddRayHitGatherPasses(frame.graph, frame.cache, frame.shaders, gpu_.rayHitGather_, inputs);
@@ -401,6 +401,25 @@ Result<GraphBufferView> RendererGpu::RayHitPasses::AddSurfaces(const SceneGpuFra
     }
 
     return Out::Success(gathered.Value().surfaces);
+}
+
+Result<GraphBufferView>
+RendererGpu::RadiaHitSurfaces::AddSurfaces(const SceneGpuFrame& frame, GraphBufferView hits,
+                                           uint32 rayCount, const RayHitGroups& groups) noexcept {
+    RayHitPasses passes(gpu_, sceneId_, context_);
+    return passes.AddSurfaces(frame, view_, *binding_, hits, rayCount, groups);
+}
+
+void RendererGpu::RadiaHitSurfaces::ReportTooManyRays(uint64 rayCount) noexcept {
+    if (gpu_.radiaHitRaysOverLimitReported_) {
+        return;
+    }
+
+    gpu_.radiaHitRaysOverLimitReported_ = true;
+    Log::Warning(LogRenderer,
+                 "Radia cannot shade the materials at {Count} ray hits: they need a larger buffer "
+                 "than the device allows; the surface cache lights them instead (reported once)",
+                 rayCount);
 }
 
 const char* RendererGpu::PrepareRayHitSurfacePass(const RenderMaterial& material, uint64 meshInput,

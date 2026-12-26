@@ -383,4 +383,40 @@ TEST(RendererRayScenes_RadiaViewsTraceRays) {
     CHECK(!scenes.ViewTracesRays(radia));
 }
 
+// 히트를 그 자리에서 비추는 것은 고른 방식이 비추는 기능 가운데 켜진 것이 있을 때뿐이다(8.4.5절).
+TEST(RendererRayScenes_LightingModeChoosesWhatShadesHits) {
+    IndirectLightingResolution both;
+    both.gi = DynamicGiMethod::Radia;
+    both.reflection = ReflectionMethod::Radia;
+    IndirectLightingResolution probesOnly = both;
+    probesOnly.reflection = ReflectionMethod::ScreenSpace;
+    IndirectLightingResolution plain = both;
+    plain.gi = DynamicGiMethod::None;
+
+    RadiaRayTracingSettings settings;
+    CHECK(settings.lighting == RadiaRayLighting::SurfaceCache);
+    CHECK(!settings.ProbesShadeHits() && !settings.ReflectionsShadeHits());
+    CHECK(!ShadesRadiaHits(both, settings));
+
+    settings.lighting = RadiaRayLighting::HitLighting;
+    CHECK(settings.ProbesShadeHits() && settings.ReflectionsShadeHits());
+    CHECK(ShadesRadiaHits(both, settings) && ShadesRadiaHits(probesOnly, settings));
+    CHECK(!ShadesRadiaHits(plain, settings));
+    settings.probes = false;
+    CHECK(ShadesRadiaHits(probesOnly, settings));
+    settings.worldProbes = false;
+    // radiosity와 그림자의 광선은 비추지 않는다.
+    CHECK(settings.radiosity && settings.directShadows);
+    CHECK(ShadesRadiaHits(both, settings) && !ShadesRadiaHits(probesOnly, settings));
+    settings.reflections = false;
+    CHECK(!ShadesRadiaHits(both, settings));
+
+    settings = RadiaRayTracingSettings{};
+    settings.lighting = RadiaRayLighting::HitLightingForReflections;
+    CHECK(!settings.ProbesShadeHits() && settings.ReflectionsShadeHits());
+    CHECK(ShadesRadiaHits(both, settings) && !ShadesRadiaHits(probesOnly, settings));
+    settings.enabled = false;
+    CHECK(!ShadesRadiaHits(both, settings));
+}
+
 } // namespace ray_scene_tests_file

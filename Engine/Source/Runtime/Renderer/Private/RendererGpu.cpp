@@ -4,6 +4,7 @@
 #include "PolyteBinDraws.h"
 #include "PostPassHelpers.h"
 #include "PowerOfTwo.h"
+#include "RendererGpuRayHit.h"
 #include "RendererMaterialDraw.h"
 #include "RendererMaterialPassState.h"
 #include "RendererMeshDraw.h"
@@ -3284,6 +3285,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     distanceFieldVisualize_ = DistanceFieldVisualizeShaders{};
     rayScenes_.SetShaders(RaySceneShaders{});
     raySceneVisualize_ = RaySceneVisualizeShaders{};
+    rayHitGather_ = RayHitGatherShaders{};
+    radiaHitLighting_ = RadiaProbeShaderPass{};
     rayShadow_ = RayShadowShaders{};
     radiaScenes_.SetShaders(RadiaSceneShaders{});
     radiaSurfaces_.SetShaders(RadiaSurfaceShaders{});
@@ -12941,6 +12944,30 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             gatherInputs.clearCoatBottomNormal = desc_.clearCoatBottomNormal;
             gatherInputs.velocity = output.velocity;
             gatherInputs.rayScene.gpuSceneInstances = instanceDataView.Value();
+            // 광선이 맞은 자리를 머티리얼로 비추는 view다(Docs/Design/RayScene 8.4절).
+            const RaySceneBinding* const rays =
+                view.shadesRayHits ? rayScenes_.FindBinding(scene, view.view.id) : nullptr;
+            const RayHitContext hitContext{*renderScene, buffers,          *parameters,
+                                           imported,     importedTextures, viewIndex};
+            RadiaHitSurfaces hitSurfaces(*this, scene, view.view.id, rays, hitContext);
+            RadiaHitLighting hitLighting;
+            if (rays != nullptr) {
+                hitLighting.surfaces = &hitSurfaces;
+                hitLighting.pass = &radiaHitLighting_;
+                hitLighting.lightProfileAtlas = sky.lightProfileAtlas;
+                hitLighting.rectLightAtlas = rectLightAtlas;
+                if (auto sampled = sampledCloudShadowMaps(hitLighting.cloudShadowMaps); !sampled) {
+                    return sampled;
+                }
+
+                if (auto uploaded = UploadRadiaHitLights(graph, view.rayHitLights, hitLighting);
+                    !uploaded) {
+                    return uploaded;
+                }
+
+                gatherInputs.hitLighting = &hitLighting;
+            }
+
             return AddRadiaGather(sceneFrame, buffers, view, gatherInputs, frontLayer, surfaces,
                                   importedTemporalHistory, viewIrradiance, viewRadiaReflection,
                                   layeredRadia, viewRadiaTranslucency);

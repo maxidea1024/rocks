@@ -153,20 +153,21 @@ Result<RayHitGatherResult> AddRayHitGatherPasses(RenderGraph& graph, PipelineCac
 
     RayHitGatherConstants constants{};
     constants.gatherControl = shader::ShaderUint4{inputs.rayCount, inputs.binCount, 0u, 0u};
-    const auto add = [&](const PostShaderPass& pass, uint32 threads,
-                         TraceScopeName& name) noexcept {
+    const engine_compute::IndirectGroups rays{inputs.groups.buffer, inputs.groups.offset};
+    const auto add = [&](const PostShaderPass& pass, uint32 threads, TraceScopeName& name,
+                         const engine_compute::IndirectGroups& indirect) noexcept {
         return engine_compute::AddDispatch(
             graph, cache, shaders, pass.entry, *pass.map, RayHitGatherNames(), parameters,
             constants, GraphTextureView{}, WrapGroupCount(GroupsFor(threads, RayHitGroupSize)),
-            name);
+            name, indirect);
     };
-    auto added = add(opened.count, inputs.rayCount, RayHitCountPassName);
+    auto added = add(opened.count, inputs.rayCount, RayHitCountPassName, rays);
     if (added && inputs.binCount != 0) {
-        added = add(opened.place, inputs.binCount, RayHitPlacePassName);
+        added = add(opened.place, inputs.binCount, RayHitPlacePassName, {});
     }
 
     if (added && inputs.binCount != 0) {
-        added = add(opened.list, inputs.rayCount, RayHitListPassName);
+        added = add(opened.list, inputs.rayCount, RayHitListPassName, rays);
     }
 
     return added ? Out::Success(result) : Out::Failure(added.Error());

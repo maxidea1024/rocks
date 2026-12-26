@@ -1,0 +1,68 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <RenderBase/ShaderSet.h>
+#include <RenderBase/SharedConstantSlotTable.h>
+#include <RenderGraph/GraphTypes.h>
+#include <Renderer/RadiaLights.h>
+#include <Renderer/RadiaProbeGpu.h>
+#include <Renderer/RayHitGatherGpu.h>
+#include <Renderer/VolumetricCloudShadow.h>
+
+// Radia의 광선이 맞은 자리를 그 자리에서 비추는 데 필요한 것이다(Docs/Design/RayScene 8.4절). 렌더
+// lane에서만 부른다.
+//
+// 사용 예:
+//   RadiaHitLighting lighting;
+//   lighting.surfaces = &surfaces;   // RayHitSurfaceSource
+//   lighting.pass = &pass;           // OpenRadiaHitLighting
+//   UploadRadiaHitLights(graph, lights, lighting);
+//   ... // atlas와 구름 그림자
+//   inputs.hitLighting = &lighting;  // RadiaProbeInputs
+namespace rocks::render {
+
+struct SceneGpuFrame;
+
+// 히트마다 머티리얼을 평가하는 것이다. Radia의 pass가 광선을 쏠 때마다 부른다.
+class RayHitSurfaceSource {
+public:
+    // hits는 광선마다 히트 기록 하나인 raw 읽기 view이고, 나머지는 RayHitGatherInputs와 같다.
+    // 돌려주는 raw 읽기 view는 광선마다 표면 하나다(RayTracing/RaySurface.rsh).
+    virtual Result<GraphBufferView> AddSurfaces(const SceneGpuFrame& frame, GraphBufferView hits,
+                                                uint32 rayCount,
+                                                const RayHitGroups& groups) noexcept = 0;
+
+    // 광선이 많아 장치의 버퍼에 담지 못해 surface cache로 비추는 것을 알린다.
+    virtual void ReportTooManyRays(uint64 rayCount) noexcept = 0;
+
+protected:
+    ~RayHitSurfaceSource() = default;
+};
+
+// view 하나의 것이다. pass를 넣는 동안만 읽는다.
+struct RadiaHitLighting {
+    RayHitSurfaceSource* surfaces = nullptr;
+    const RadiaProbeShaderPass* pass = nullptr;
+    // 모은 광원의 자료와 그 수다(RadiaLightUse::RayHits).
+    GraphBufferView lights;
+    uint32 lightCount = 0;
+    GraphTexture lightProfileAtlas;
+    GraphTexture rectLightAtlas;
+    // 없는 광원은 1×1 검정이다.
+    GraphTexture cloudShadowMaps[VolumetricCloudShadowMaxLights];
+};
+
+// 히트를 비추는 CS를 연다. 셰이더 집합에 없거나 장치가 받지 않으면 out을 닫힌 채 두고 성공이다.
+// 오류: 자원 map 오류.
+ROCKS_RENDERER_API Result<void> OpenRadiaHitLighting(Allocator& allocator, ShaderSet& shaders,
+                                                     const SharedConstantSlotTable& slots,
+                                                     RadiaProbeShaderPass& out) noexcept;
+
+// 광원의 자료를 올려 out.lights와 out.lightCount에 둔다. 광원이 없어도 버퍼는 있다. 오류: 할당
+// 실패.
+ROCKS_RENDERER_API Result<void> UploadRadiaHitLights(RenderGraph& graph, const RadiaLights& lights,
+                                                     RadiaHitLighting& out) noexcept;
+
+} // namespace rocks::render

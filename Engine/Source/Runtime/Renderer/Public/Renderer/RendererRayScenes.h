@@ -73,6 +73,11 @@ public:
     // view의 Radia나 시각화가 하드웨어 광선을 쏘는가다. 거짓이면 Radia는 거리장을 추적한다.
     bool ViewTracesRays(const ViewDesc& view) const noexcept;
 
+    // 이 방식으로 그리는 view의 Radia가 히트를 그 자리에서 비추는가다(8.4절).
+    bool ShadesRadiaHits(const IndirectLightingResolution& methods) const noexcept {
+        return CanTrace() && caps_.hitMaterials && render::ShadesRadiaHits(methods, radia_);
+    }
+
     // view가 광선이 맞은 자리에서 머티리얼을 평가하는가다(8.3절).
     bool ViewShadesRayHits(const ViewDesc& view) const noexcept;
 
@@ -131,6 +136,7 @@ private:
         RaySceneInstances instances;
     };
 
+    void ReportMissingHitMaterials(const ViewDesc& view) noexcept;
     void Release() noexcept;
     Result<RaySceneInstances*> FindOrCreate(RenderSceneId scene) noexcept;
 
@@ -149,6 +155,7 @@ private:
     bool active_ = false;
     bool unsupportedReported_ = false;
     bool hitMaterialsReported_ = false;
+    bool hitLightingReported_ = false;
 };
 
 } // namespace rocks::render

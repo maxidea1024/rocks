@@ -7,9 +7,10 @@ namespace rocks::render {
 
 namespace {
 
-bool LightsRadiaSurfaces(const RenderLightDesc& desc) noexcept {
-    return desc.diffuseScale > 0.0f && desc.indirectLightingScale > 0.0f &&
-           desc.color.MaxComponent() > 0.0;
+bool LightsRadiaSurfaces(const RenderLightDesc& desc, RadiaLightUse use) noexcept {
+    const bool shines =
+        desc.diffuseScale > 0.0f || (use == RadiaLightUse::RayHits && desc.specularScale > 0.0f);
+    return shines && desc.indirectLightingScale > 0.0f && desc.color.MaxComponent() > 0.0;
 }
 
 void PackRadiaLight(RenderLightDesc desc, const Vec3d& color, const Vec3d& cameraLocation,
@@ -20,12 +21,12 @@ void PackRadiaLight(RenderLightDesc desc, const Vec3d& color, const Vec3d& camer
 
 Result<void> CollectRadiaLights(const RenderLightTable& lights, const ForwardLightAtlasSlots& slots,
                                 Span<const uint32> directional, const Vec3d& cameraLocation,
-                                uint32 maxEntries, RadiaLights& out) noexcept {
+                                uint32 maxEntries, RadiaLightUse use, RadiaLights& out) noexcept {
     const usize limit = maxEntries / ForwardLightFloat4Count;
     const usize directionalCount = directional.Size() < limit ? directional.Size() : limit;
     for (uint32 row = 0; row < lights.RowCount(); ++row) {
         if (!lights.IsRowAlive(row) || lights.Desc(row).kind == RenderLightKind::Directional ||
-            !LightsRadiaSurfaces(lights.Desc(row))) {
+            !LightsRadiaSurfaces(lights.Desc(row), use)) {
             continue;
         }
 
@@ -69,10 +70,10 @@ Result<void> CollectRadiaLights(const RenderLightTable& lights, const ForwardLig
 
 Result<void> BuildRadiaLights(const RenderLightTable& lights, const ForwardLightAtlasSlots& slots,
                               Span<const uint32> directional, const Vec3d& cameraLocation,
-                              uint32 maxEntries, RadiaLights& out) noexcept {
+                              uint32 maxEntries, RadiaLights& out, RadiaLightUse use) noexcept {
     out.Clear();
     auto collected =
-        CollectRadiaLights(lights, slots, directional, cameraLocation, maxEntries, out);
+        CollectRadiaLights(lights, slots, directional, cameraLocation, maxEntries, use, out);
     if (!collected) {
         out.Clear();
     }

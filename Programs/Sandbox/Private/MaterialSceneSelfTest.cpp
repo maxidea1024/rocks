@@ -31,6 +31,7 @@
 #include "MaterialScenePostMaterials.h"
 #include "MaterialSceneRadiaCards.h"
 #include "MaterialSceneRadiaGather.h"
+#include "MaterialSceneRadiaHitLighting.h"
 #include "MaterialSceneRadiaLeak.h"
 #include "MaterialSceneRadiaSmoke.h"
 #include "MaterialSceneRadiaWorldProbes.h"
@@ -14562,7 +14563,8 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
     renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
     const render::RaySceneCaps rayCaps = gpu.RaySceneCapsFor(device);
     renderer.SetRaySceneCaps(rayCaps);
-    printf("    scene RG traces %s\n", rayCaps.supported ? "rays" : "distance fields");
+    const RadiaGatherSceneRays rays{rayCaps.supported, rayCaps.hitMaterials};
+    printf("    scene RG traces %s\n", rays.traces ? "rays" : "distance fields");
     Check(gpu.RadiaSurfaces().IsOpen(), "scene RG the surface cache shaders are cooked");
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
@@ -14620,9 +14622,9 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
     RadiaWorldProbeState worldProbes(allocator);
     RadiaGatherSceneStep last;
     Vec3d lastCamera = Vec3d::Zero();
-    for (uint32 index = 0; hasSky && index < RadiaGatherSceneFrames(rayCaps.supported); ++index) {
+    for (uint32 index = 0; hasSky && index < RadiaGatherSceneFrames(rays); ++index) {
         const uint64 frame = FirstFrame + 1 + index;
-        const RadiaGatherSceneStep step = RadiaGatherSceneStepOf(index, rayCaps.supported);
+        const RadiaGatherSceneStep step = RadiaGatherSceneStepOf(index, rays);
         const bool compares = step.check != RadiaGatherCheck::None;
         const bool reads = compares || step.averaged > 0;
         const render::ViewDesc view = MakeRadiaGatherSceneView(step, path);
@@ -15119,6 +15121,192 @@ void RunRayMaskScene(graphics::Device& device, Allocator& allocator,
     for (const render::RenderHandle handle : closed) {
         RetireHandle(device, handles, handle, removals);
     }
+}
+
+// 장면 RI(히트에서 조명 — RayScene 8.4절, MaterialSceneRadiaHitLighting.h)를 그리고 대조한다.
+void RunRadiaHitLightingScene(graphics::Device& device, Allocator& allocator,
+                              render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                              render::ShaderSet& projectShaders,
+                              const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                              const MaterialMesh& cube, const MaterialMesh& plane,
+                              Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.meshDistanceFieldsCooked = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene RI renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    const render::DistanceFieldCaps caps = gpu.DistanceFieldCapsFor(device);
+    const render::RaySceneCaps rayCaps = gpu.RaySceneCapsFor(device);
+    if (!caps.radia || !rayCaps.supported) {
+        printf("    scene RI: skipped, the device cannot trace rays for Radia\n");
+        close();
+        return;
+    }
+
+    Check(rayCaps.hitMaterials, "scene RI finds the ray hit shaders in the cook");
+    renderer.SetDistanceFieldCaps(caps);
+    renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
+    renderer.SetRaySceneCaps(rayCaps);
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const RadiaCardSceneCards cards;
+    FieldMesh field(allocator);
+    Check(field.Build(FieldShape::Cube), "scene RI the distance field of the cube is built");
+    render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)},
+        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
+    meshAdds[0].desc.cards = &cards.desc;
+    meshAdds[0].desc.distanceField = &field.storage.desc;
+    constexpr TestMaterial Materials[RadiaHitLightingObjects] = {
+        TestMaterial::SsrMirror,   TestMaterial::LitConstant,    TestMaterial::LitConstant,
+        TestMaterial::LitConstant, TestMaterial::Subsurface,     TestMaterial::UnlitConstant,
+        TestMaterial::LitTwoSided, TestMaterial::TwoSidedFoliage};
+    render::RenderMaterialId materials[RadiaHitLightingObjects];
+    render::RenderInstanceAdd objects[RadiaHitLightingObjects];
+    for (uint32 index = 0; index < RadiaHitLightingObjects; ++index) {
+        const RadiaHitLightingObject kind = static_cast<RadiaHitLightingObject>(index);
+        materials[index] = MaterialIdOf(Materials[index]);
+        render::RenderInstanceAdd& object = objects[index];
+        object.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        object.desc.mesh = meshAdds[kind == RadiaHitLightingObject::Caster ? 0 : 1].id;
+        object.desc.localToWorld = RadiaHitLightingTransform(kind);
+        object.desc.actorWorldPosition = object.desc.localToWorld.GetTranslation();
+        object.desc.sectionMaterials = Span<const render::RenderMaterialId>(&materials[index], 1);
+        // cube만 그림자를 드리운다. 벽은 서로 가리지 않는다.
+        object.desc.flags = render::RenderInstanceVisible;
+        if (kind == RadiaHitLightingObject::Caster) {
+            object.desc.flags |= render::RenderInstanceCastShadow;
+        }
+    }
+
+    RadiaHitLightingReadback run(allocator);
+    bool ok = rayCaps.hitMaterials;
+    bool shadowsAdded = false;
+    for (uint32 index = 0; ok && index < RadiaHitLightingSceneFrames(); ++index) {
+        const uint64 frame = FirstFrame + 1 + index;
+        const RadiaHitLightingStep step = RadiaHitLightingSceneStepOf(index);
+        const render::ViewDesc view = MakeRadiaHitLightingView(step);
+        const render::RendererSystemSettings settings = RadiaHitLightingSettings(step);
+        renderer.SetSystemSettings(settings);
+        gpu.SetSystemSettings(settings);
+        gpu.CollectSceneReadbacks(device, RadiaHitLightingSceneId);
+        render::RendererFramePacket packet;
+        packet.scene = RadiaHitLightingSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (index == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = meshAdds;
+            packet.changes.adds = objects;
+        }
+
+        // 그림자를 드리우는 광원은 같은 자리에 새 세대로 바꿔 넣는다.
+        const bool swapsLights = step.CastsShadows() && !shadowsAdded;
+        const uint32 generation = step.CastsShadows() ? 2 : 1;
+        render::RenderLightAdd lightAdds[RadiaHitLightingLights];
+        render::RenderLightId lightRemoves[RadiaHitLightingLights];
+        for (uint32 light = 0; light < RadiaHitLightingLights; ++light) {
+            lightAdds[light].id = render::RenderLightId{SlotHandle{light, generation}};
+            lightAdds[light].desc = RadiaHitLightingLight(light, step.CastsShadows());
+            lightRemoves[light] = render::RenderLightId{SlotHandle{light, 1}};
+        }
+
+        if (index == 0 || swapsLights) {
+            packet.changes.lightAdds = lightAdds;
+        }
+
+        if (swapsLights) {
+            packet.changes.lightRemoves = lightRemoves;
+            shadowsAdded = true;
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, RadiaHitLightingSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, RadiaHitLightingSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1;
+            if (ok && step.reads) {
+                const render::GraphTexture image =
+                    step.IsRaster() ? outputs[0].sceneColor : outputs[0].radiaReflections;
+                auto handle = image.IsNull()
+                                  ? Result<render::RenderHandle>::Failure(ErrorCode::NotFound)
+                                  : graph.ExportTexture(image);
+                ok = handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene RI exports the image to compare");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+            Check(ok, "the scene RI frame is drawn");
+        }
+
+        ok = device.WaitIdle().IsOk() && ok;
+        if (ok && step.reads) {
+            const usize bytes = static_cast<usize>(RadiaHitLightingSceneSize.x) *
+                                static_cast<usize>(RadiaHitLightingSceneSize.y) * 8;
+            ok = run.images.TryPushBack(Array<uint8>(allocator)).IsOk() &&
+                 ReadExported(device, handles, exported, bytes, run.images.Last());
+            Check(ok, "scene RI the image reads back");
+        }
+
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    }
+
+    if (ok) {
+        CheckRadiaHitLightingScene(run, &Check);
+    }
+
+    close();
 }
 
 // 장면 RH(히트의 표면 — RayScene 8.3절, MaterialSceneRayHit.h)를 그리고 대조한다. layered는 다층
@@ -32090,6 +32278,11 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 RunRayHitScene(device, allocator, handles, *resources.Shaders(),
                                *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
                                content, plane, false, removals);
+
+                // 장면 RI(히트에서 조명 — RayScene 8.4절).
+                RunRadiaHitLightingScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube, plane, removals);
 
                 // 장면 PT(sprite 입자 — 53.13절 FU13a), PB(ribbon 입자 — 53.13b절 FU13b), PX(mesh
                 // 입자 — 53.13c절 FU13c): 같은 두 렌더 경로다.

@@ -8,12 +8,13 @@
 // 사용 예:
 //   RadiaRay ray;
 //   ... // start, direction, reached, maxDistance, minLitDistance, mask
-//   const RadiaRayHit hit = TraceRadiaRays(ray);
-//   if (hit.surface.found) { radiance = RadiaTraceRadiance(hit.surface); }
+//   const RadiaSurfaceRayHit hit = TraceRadiaSurfaceRay(RadiaRayPath(ray));
+//   const RadiaTraceHit surface = RadiaRaySurface(ray, hit);
+//   if (surface.found) { radiance = RadiaTraceRadiance(surface); }
 #pragma once
 
 #include "/Engine/Private/Radia/RadiaTraceHit.rsh"
-#include "/Engine/Private/Radia/RadiaSurfaceRay.rsh"
+#include "/Engine/Private/Radia/RadiaRayHitStages.rsh"
 
 struct RadiaRay {
     // 카메라에 상대적인 world(cm)와 단위 벡터다.
@@ -26,13 +27,6 @@ struct RadiaRay {
     float minLitDistance;
     // RayMask*의 조합이다.
     uint mask;
-};
-
-struct RadiaRayHit {
-    RadiaTraceHit surface;
-    // GPU Scene 행과 그 local 위치다(맞았을 때만).
-    uint sceneRow;
-    float3 localPosition;
 };
 
 float RadiaRayNormalBias() {
@@ -51,7 +45,8 @@ void StartRadiaRayOutsideScene(inout float3 start, float3 direction, inout float
     }
 }
 
-RadiaRayHit TraceRadiaRays(RadiaRay ray) {
+// 장면에 쏠 광선이다.
+RadiaSurfaceRay RadiaRayPath(RadiaRay ray) {
     const float bias = RadiaProbeRoot.probeField.x;
     const float ending = RadiaRayEnd(ray.start, ray.direction, ray.maxDistance, RadiaProbeRoot.probeField.y);
     const float reached = max(ray.reached, bias);
@@ -68,14 +63,17 @@ RadiaRayHit TraceRadiaRays(RadiaRay ray) {
     path.cardOffset = float3(0.0, 0.0, 0.0);
     path.atlasSize = float(RadiaProbeRoot.probeControl.w);
     path.finest = true;
-    const RadiaSurfaceRayHit hit = TraceRadiaSurfaceRay(path);
-    RadiaRayHit result;
-    result.surface.found = hit.found;
-    result.surface.distanceAlong = hit.found ? hit.distanceAlong : ray.maxDistance;
-    result.surface.normal = hit.normal;
-    result.surface.sum = hit.sum;
-    result.surface.strength = hit.strength;
-    result.sceneRow = hit.sceneRow;
-    result.localPosition = hit.localPosition;
-    return result;
+    return path;
+}
+
+// 거리장의 추적과 같은 꼴이다. 못 맞은 거리는 장면의 끝이 아니라 추적의 끝이다.
+RadiaTraceHit RadiaRaySurface(RadiaRay ray, RadiaSurfaceRayHit hit) {
+    RadiaTraceHit surface;
+    surface.found = hit.found;
+    surface.distanceAlong = hit.found ? hit.distanceAlong : ray.maxDistance;
+    surface.normal = hit.normal;
+    surface.sum = hit.sum;
+    surface.strength = hit.strength;
+    surface.shaded = hit.shaded;
+    return surface;
 }

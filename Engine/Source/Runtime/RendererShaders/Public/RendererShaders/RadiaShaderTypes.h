@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Types.h>
 #include <ShaderCore/ShaderType.h>
 
 // Radia 엔진 셰이더 타입 이름이다(Docs/Design/Renderer 37장). 원문은 /Engine/Private/Radia/ 아래의
@@ -84,6 +85,16 @@ ROCKS_SHADER_TYPE_NAME(RadiaProbeFieldTraceComputeType, "RadiaProbeFieldTraceCom
 // ShaderFeatureRayQuery가 없는 형식에는 없다.
 ROCKS_SHADER_TYPE_NAME(RadiaProbeRayTraceComputeType, "RadiaProbeRayTraceCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaReflectionRayTraceComputeType, "RadiaReflectionRayTraceCompute");
+// 광선을 쏘는 CS 셋(화면 probe, 반사, world probe)의 단계다(Docs/Design/RayScene 8.4.2절). 0은 한
+// 번에 추적해 surface cache의 빛을 읽고, 1은 맞은 자리만 적고, 2는 그 자리에서 비춘 빛을 읽어
+// 나머지를 한다.
+inline constexpr char RadiaRayStageDimension[] = "RADIA_RAY_STAGE";
+inline constexpr uint32 RadiaRayStageTrace = 0;
+inline constexpr uint32 RadiaRayStageRecord = 1;
+inline constexpr uint32 RadiaRayStageResolve = 2;
+inline constexpr uint32 RadiaRayStageCount = 3;
+// 1과 2 사이에서 맞은 자리의 표면을 비춘다(64 스레드).
+ROCKS_SHADER_TYPE_NAME(RadiaRayHitLightingComputeType, "RadiaRayHitLightingCompute");
 // 추적한 빛을 칸마다 모으기, 이웃 probe와 섞기, 법선마다의 조도다(37.5m절 5).
 ROCKS_SHADER_TYPE_NAME(RadiaProbeCompositeComputeType, "RadiaProbeCompositeCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaProbeFilterComputeType, "RadiaProbeFilterCompute");

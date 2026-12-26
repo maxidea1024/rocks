@@ -4,6 +4,7 @@
 
 ## 20. 개정 이력
 
+- 개정 768(2026-12-26): Radia의 광선이 맞은 표면을 그 자리에서 비춘다(RayScene 8.4절 RT7c). `render.radia.hardware_ray_tracing.lighting_mode`가 1이면 화면 probe, 반사, world probe가, 2면 반사만 히트의 머티리얼을 평가하고 모든 광원과 그림자 광선으로 비춘다. 기본 0은 지금처럼 surface cache를 읽는다. 광선 CS 셋이 퍼뮤테이션 `RADIA_RAY_STAGE`로 기록과 마무리로 나뉘고, 그 사이에서 새 CS `RadiaRayHitLightingCompute`가 비춘다. `BuildRadiaLights`는 `RadiaLightUse`로 정반사만 하는 광원도 모은다.
 - 개정 767(2026-12-26): 광선이 맞은 자리의 표면을 머티리얼로 평가한다(RayScene 8.3절 RT7b). 히트를 메시와 머티리얼의 묶음(`RayHitBins`)마다 모으는 CS 셋과 머티리얼 CS `RayHitSurfaceCompute`를 더했다. 추적한 pass는 `RendererGpu::RayHitPasses::AddSurfaces`로 광선 번호마다의 표면을 받는다. 셰이더는 대상 프로필의 `rayHitMaterials`를 켠 프로젝트만 쿠킹한다. 광선 추적 장면의 시각화에 표면의 값 다섯이 늘었다. 지형의 높이 텍스처를 묶는 함수는 `bool` 대신 `TerrainHeightmapUse`를 받는다.
 - 개정 766(2026-12-26): 광선이 마스크 머티리얼의 구멍을 지나간다(RayScene 8.2절 RT7a). 마스크를 작은 삼각형마다 미리 평가하는 머티리얼 CS `RayOpacityCompute`와 그 테이블의 캐시 `RayOpacityCache`를 더했다. 테이블은 삼각형 테이블의 버퍼를 나눠 쓴다. 메시 pass의 파라미터에 `rayDeformIndices`가 늘었다. 설정은 `render.ray_scene.opacity.*`다. 광선 추적 장면이 머티리얼 CS를 여는 일과 상수·자원 묶기는 `PrepareRayMaterialPass`·`RayMaterialConstants`·`RayMaterialDispatch`로 모았다.
 - 개정 759(2026-12-26): 광선 추적 그림자의 잡음을 없앤다(RayScene 7.5절 RT6b). 크기가 있는 광원의 마스크를 이웃과 지난 프레임의 신호로 고른다. 추적 CS가 맞은 거리도 쓰고, 표면·신호·섞기·누적·마무리 CS 다섯을 더했다. 이력은 view마다 광원의 id로 잇는다(`RayShadowHistoryList`). 지난 화면의 자리를 구하는 셰이더 식은 Radia와 함께 쓰는 `Common/SurfaceReprojection.rsh`로 옮겼다. 설정은 `render.ray_shadows.denoiser.*`다.

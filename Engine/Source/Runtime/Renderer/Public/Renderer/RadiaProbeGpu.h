@@ -38,12 +38,23 @@
 namespace rocks::render {
 
 class RadiaWorldProbeGpu;
+struct RadiaHitLighting;
 struct SceneGpuFrame;
 
 // 공유 상수를 읽는 CS 하나다.
 struct RadiaProbeShaderPass {
     PostShaderPass shader;
     SharedConstantSlotMap slots;
+};
+
+// 하드웨어로 광선을 추적하는 CS의 단계들이다(Docs/Design/RayScene 8.4.2절). 셰이더 집합이나 장치가
+// 받지 않는 것은 닫혀 있다.
+struct RadiaRayTracePasses {
+    // 한 번에 추적해 surface cache의 빛을 읽는다.
+    RadiaProbeShaderPass trace;
+    // 맞은 자리를 적고, 그 자리에서 비춘 빛을 읽어 나머지를 한다.
+    RadiaProbeShaderPass record;
+    RadiaProbeShaderPass resolve;
 };
 
 // 열린 CS들이다. 엔진 집합에 없으면 IsOpen이 거짓이다.
@@ -56,8 +67,8 @@ struct RadiaProbeShaders {
     RadiaProbeShaderPass screenTrace;
     RadiaProbeShaderPass compact;
     RadiaProbeShaderPass fieldTrace;
-    // 하드웨어 광선 추적이다. 셰이더 집합이나 장치가 받지 않으면 닫혀 있고 fieldTrace를 쓴다.
-    RadiaProbeShaderPass rayTrace;
+    // 하드웨어 광선 추적이다. trace가 닫혀 있으면 fieldTrace를 쓴다.
+    RadiaRayTracePasses rayTrace;
     RadiaProbeShaderPass composite;
     RadiaProbeShaderPass filter;
     RadiaProbeShaderPass irradiance;
@@ -115,6 +126,9 @@ struct RadiaProbeInputs {
     GlobalDistanceFieldBinding globalField{};
     DistanceFieldBinding meshFields{};
     RadiaRaySceneBinding rayScene{};
+    // null이 아니면 광선이 맞은 자리를 머티리얼로 비춘다. 어느 기능이 그러는지는
+    // RadiaRayTracingSettings::lighting이 정한다. null이면 surface cache의 빛을 읽는다.
+    const RadiaHitLighting* hitLighting = nullptr;
     RadiaSceneBinding scene{};
     RadiaSurfaceBinding surface{};
     RadiaLightingBinding lighting{};

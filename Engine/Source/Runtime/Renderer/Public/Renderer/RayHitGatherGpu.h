@@ -27,11 +27,20 @@ struct RayHitGatherShaders {
     }
 };
 
+// 광선을 쏜 CS를 부른 간접 인자다(buffer[offset]의 DispatchIndirectArguments, 묶음 하나가 광선
+// RayHitGroupSize개). 비어 있으면 rayCount만큼 부른다.
+struct RayHitGroups {
+    GraphBuffer buffer;
+    uint64 offset = 0;
+};
+
 struct RayHitGatherInputs {
     // 광선 번호의 자리에 있는 히트 기록의 raw 읽기 view와, 구획 테이블(RaySceneBinding)이다.
     GraphBufferView hits;
     GraphBufferView geometries;
     uint32 rayCount = 0;
+    // 이 인자로 부르지 않는 번호의 표면은 정해지지 않는다. rayCount는 그 번호의 상한이다.
+    RayHitGroups groups;
     // 0이어도 된다. 그러면 모든 표면이 "없음"이다.
     uint32 binCount = 0;
 };
