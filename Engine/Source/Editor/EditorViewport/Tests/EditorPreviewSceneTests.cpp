@@ -475,6 +475,29 @@ TEST(EditorPreviewViewport_RotationKeepsDrawing) {
     CHECK(!viewport.View().HasFrameTimer());
 }
 
+// Realtime이 꺼진 미리보기도 후처리를 켜고 끄면 한 번 다시 그린다(원격 접속이면 꺼진 채 시작한다).
+TEST(EditorPreviewViewport_PostProcessingRedraws) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    EditorPreviewViewport& viewport = *bench.viewport;
+    viewport.SetTargetBounds(EditorPreviewViewport::TargetBounds::CreateLambda([]() noexcept {
+        return Optional<Box<double>>(
+            Box<double>{Vec3d(-50.0, -50.0, 0.0), Vec3d(50.0, 50.0, 100.0)});
+    }));
+    viewport.SetScene(bench.scene.Get());
+    viewport.View().SetRealtime(false);
+    (void)bench.SceneFrame();
+    for (const bool enabled : {false, true}) {
+        const uint64 changes = viewport.View().RedrawChanges();
+        REQUIRE(bench.scene->SetPostProcessingEnabled(enabled));
+        (void)bench.SceneFrame();
+        const uint64 changed = viewport.View().RedrawChanges();
+        CHECK(changed > changes);
+        (void)bench.SceneFrame();
+        CHECK(viewport.View().RedrawChanges() == changed);
+    }
+}
+
 // 후처리를 꺼도 노출은 그대로다. 장면은 bloom, SSAO, 화면 공간 반사를, view는 나머지를 끈다.
 TEST(EditorPreviewScene_PostProcessing) {
     PreviewHost host;

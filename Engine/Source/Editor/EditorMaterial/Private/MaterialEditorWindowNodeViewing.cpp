@@ -186,7 +186,7 @@ bool MaterialEditorWindow::SelfCheckNodeViewing(const PanelSelfCheckContext& con
     Update();
     if (expect(preview_->SelfCheckPicture(context, {}, false), "the preview shows the material")) {
         const bool compares = context.keptImage.IsBound();
-        const bool kept = !compares || context.keptImage.Execute(true) >= 0.0f;
+        const bool kept = !compares || context.keptImage.Execute(true, 0) >= 0.0f;
         viewing_->Toggle(node);
         expect(viewing_->ViewedNode() == node && canvas_->PreviewedNode() == node,
                "the node is marked");
@@ -195,14 +195,14 @@ bool MaterialEditorWindow::SelfCheckNodeViewing(const PanelSelfCheckContext& con
         // 노드의 셰이더를 만들지 못하면 앞의 모습과 알림이 남는다.
         expect(preview_->Notice() == MaterialPreviewNotice::None,
                "the preview shows the latest version of the node");
-        const float away = compares ? context.keptImage.Execute(false) : 0.0f;
+        const float away = compares ? context.keptImage.Execute(false, 0) : 0.0f;
         // 숨은 데스크톱에는 마우스 아래의 노드가 없으므로 이 명령은 멈춘다.
         expect(commands_->Execute(MaterialEditorPreviewHoveredNodeCommand),
                "the hovered node command can run");
         expect(viewing_->ViewedNode() == Guid{} && canvas_->PreviewedNode() == Guid{},
                "the node can be stopped");
         expect(preview_->SelfCheckPicture(context, {}, true), "the preview changes again");
-        const float back = compares ? context.keptImage.Execute(false) : 0.0f;
+        const float back = compares ? context.keptImage.Execute(false, 0) : 0.0f;
         expect(kept && back >= 0.0f && back <= away * NodeViewingCheckRest,
                "the preview goes back to the material");
     }

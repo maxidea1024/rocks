@@ -3700,7 +3700,8 @@ void CheckPreviewWindow(Allocator& allocator, ui::UiWindowSet& windows, ShellAss
         return pixels > 0 ? static_cast<float>(changed) / static_cast<float>(pixels) : -1.0f;
     };
     ShellImage kept(allocator);
-    const auto keptImage = [&allocator, &windows, &kept, window](bool keeps) noexcept {
+    const auto keptImage = [&allocator, &windows, &kept, window](bool keeps,
+                                                                 int32 tolerance) noexcept {
         ShellImage now(allocator);
         if (!DrawShellFrames(windows) || !CaptureShellWindow(windows, *window, now)) {
             return -1.0f;
@@ -3716,7 +3717,8 @@ void CheckPreviewWindow(Allocator& allocator, ui::UiWindowSet& windows, ShellAss
             return -1.0f;
         }
 
-        const uint32 changed = CountChangedPixels(kept.View(), now.View(), ShellPixelTolerance);
+        const uint32 changed = CountChangedPixels(kept.View(), now.View(),
+                                                  tolerance > 0 ? tolerance : ShellPixelTolerance);
         return static_cast<float>(changed) / static_cast<float>(pixels);
     };
     const PanelSelfCheckContext context{

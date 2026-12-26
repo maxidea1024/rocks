@@ -10,6 +10,7 @@
 #include "../EditorMaterialLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/ScopeExit.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
@@ -47,6 +48,8 @@ constexpr double MaterialPreviewReadySeconds = 300.0;
 // 구를 큐브로 바꿨을 때 바뀌어야 하는 창 그림의 몫이다(창의 5분의 1인 미리보기에서 두 도형의
 // 윤곽·명암이 다른 넓이보다 작고 툴바 아이콘보다 크다).
 constexpr float MaterialPreviewMinimumChange = 0.003f;
+// 후처리는 구석을 조금 어둡게 하고 색온도를 조금 옮길 뿐이라 작은 차이도 센다(sRGB 8bit).
+constexpr int32 MaterialPreviewPostTolerance = 2;
 
 // 아이콘이 icon인 툴바 콤보를 찾는다(도형 콤보는 지금 도형의 아이콘을 보인다).
 ui::ToolBarComboButton* FindIconCombo(ui::Element& root, const ui::VectorImageKey& icon) noexcept {
@@ -295,19 +298,30 @@ bool MaterialPreview::CaptureLightArrow(const PanelSelfCheckContext& context) no
 }
 
 bool MaterialPreview::CheckPostProcessing(const PanelSelfCheckContext& context) noexcept {
-    // 메뉴의 명령은 사용자 프로필에 저장하므로 장면만 바꾼다.
+    // 메뉴의 명령은 사용자 프로필에 저장하므로 장면만 바꾼다. Realtime을 꺼서, 후처리가 바뀐
+    // 것만으로 다시 그리는지 보고(원격 접속이면 꺼진 채 시작한다) 시간 누적의 떨림이 차이로 세지
+    // 않게 한다.
+    EditorViewportView& view = viewport_->View();
+    const bool isRealtime = view.IsRealtime();
+    view.SetRealtime(false);
+    ROCKS_ON_SCOPE_EXIT {
+        view.SetRealtime(isRealtime);
+    };
+    if (!WaitUntilShown(context)) {
+        return false;
+    }
+
     const bool before = scene_->IsPostProcessingEnabled();
     const auto show = [this, &context](bool enabled) noexcept {
         const bool compares =
-            context.keptImage.IsBound() && context.keptImage.Execute(true) >= 0.0f;
+            context.keptImage.IsBound() && context.keptImage.Execute(true, 0) >= 0.0f;
         if (!scene_->SetPostProcessingEnabled(enabled) || !WaitUntilShown(context)) {
             return false;
         }
 
-        // 노출과 시간 누적이 새 설정을 따라가는 동안 그림은 프레임마다 조금씩 바뀐다.
         float change = 0.0f;
         const auto hasChanged = [&]() noexcept {
-            change = context.keptImage.Execute(false);
+            change = context.keptImage.Execute(false, MaterialPreviewPostTolerance);
             return change >= MaterialPreviewMinimumChange;
         };
         const bool changed =

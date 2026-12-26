@@ -1892,6 +1892,15 @@ int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
     // 셸 장면 렌더 서비스다(37장 STD201): 패널·레벨·Tryout(RunWindows 안)보다 먼저 만들어 나중에,
     // lane Shutdown 전에 부순다.
     ShellSceneRendering scenes(allocator, lane, device, processor.Scenes(), renderer);
+    if (args.settings != nullptr) {
+        if (auto followed = scenes.Views().FollowSettings(*args.settings); !followed) {
+            Log::Warning(LogEditorFramework,
+                         "Viewports that are not real time will not redraw when a setting changes "
+                         "({Error})",
+                         ErrorCodeName(followed.Error()));
+        }
+    }
+
     // 텍스처 편집기의 그리기 서비스다(TextureEditor 7.2절).
     ShellTexturePreview textures(allocator, scenes, processor.TexturePreview());
     // ICU 데이터(fonts)는 글꼴 backend(font 안)보다 오래 살아야 하므로 먼저 만든다. 구성은 도구
