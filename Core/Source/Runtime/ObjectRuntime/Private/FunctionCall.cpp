@@ -319,6 +319,22 @@ bool FunctionCall::ArrayResult(const RuntimeArrayView*& view, const void*& array
     return true;
 }
 
+bool FunctionCall::ArrayArgument(usize index, const RuntimeArrayView*& view,
+                                 void*& array) noexcept {
+    view = nullptr;
+    array = nullptr;
+    const FunctionSchema& schema = function_.Schema();
+    if (frame_ == nullptr || index >= schema.parameters.Size() ||
+        schema.parameters[index].value.kind != ValueKind::Array ||
+        function_.Ops().parameters[index].array == nullptr) {
+        return false;
+    }
+
+    view = function_.Ops().parameters[index].array;
+    array = static_cast<uint8*>(frame_) + schema.parameters[index].offset;
+    return true;
+}
+
 ErrorCode FunctionCall::FunctionError() const noexcept {
     if (frame_ == nullptr || !ReturnsResult(function_.Schema())) {
         return ErrorCode::None;

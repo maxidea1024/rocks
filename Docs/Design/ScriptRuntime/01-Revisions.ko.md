@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 424(2026-12-26): 스크립트가 부르는 엔진 함수가 값 `Array<E>` 인자를 받는다(27장 31.6절 — EI2f6c의 인자 몫, `RuntimeArrayView` 쓰기 연산, `FunctionCall::ArrayArgument`).
 - 개정 423(2026-12-25): 스크립트 객체의 host가 다시 읽은 번호와 격리 여부를 알려 준다(46장 so-D11·so-D12 — `World::ScriptRevision`, `World::IsScriptObjectIsolated`).
 - 개정 422(2026-12-25): 다른 객체 안에만 있는 클래스(Within)의 기본값 대조 생략은 Warning이 아니라 Info다(EI2d3). 능력처럼 엔진이 Within으로 정한 기반을 파생하는 것은 잘못이 아니다.
 - 개정 421(2026-12-25): 스크립트가 부른 엔진 함수도 Sparks 클래스의 객체를 만들 수 있다(25장 29.18절 b-D9 — World가 만드는 동안 spawn 범위를 연다).

@@ -69,7 +69,14 @@ internal static partial class SparksBinding
                     "Rename the C++ parameter.").At(function.Site);
             }
 
-            _ = Notation(schema, parameter, $"{symbol}: parameter '{parameter.Name}'", topLevel: true, FunctionRemedy);
+            string shown = Notation(schema, parameter, $"{symbol}: parameter '{parameter.Name}'", topLevel: true, FunctionRemedy);
+
+            // 컨테이너 매개변수는 값 Array만 열었다(ScriptRuntime 27장 31.6절 — 링크가 같은 것을 거부한다).
+            if (parameter.Kind is "Map" or "Set" || shown == "Array<Tag>")
+            {
+                throw new MetadataException($"{symbol}: parameter '{parameter.Name}' of the type {shown} cannot be shown to Sparks yet (container parameters are value Arrays only)",
+                    "RMC2601", "Take an Array of non-tag elements, or remove ScriptCallable.").At(function.Site);
+            }
         }
 
         foreach (string perSecond in function.Spec.ScriptPerSecond)
