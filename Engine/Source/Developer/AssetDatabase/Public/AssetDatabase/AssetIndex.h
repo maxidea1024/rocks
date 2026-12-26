@@ -311,6 +311,24 @@ public:
     Result<void> RebuildMount(platform::FileSystem& files, const PackageReadOptions& options,
                               AssetMount mount, const AssetIndexCache* cache = nullptr) noexcept;
 
+    // absolutePath의 패키지 파일을 mount의 fileName에 있는 것처럼 읽어 항목 하나를 out에 만든다.
+    // 색인은 바꾸지 않고, 같은 id·경로도 보지 않는다. Content 밖의 사본(편집기의 저장하지 않은
+    // 편집본)이 어떤 타입이고 무엇에 기대는지 알 때 쓴다.
+    //
+    // 사용 예:
+    //   AssetIndexEntry entry(allocator);
+    //   if (index.ReadFileEntry(files, AssetMount::Game, "Hero.rasset", copyPath, options, entry))
+    //   {
+    //       ... entry.dependencies ...
+    //   }
+    //
+    // 오류: fileName이나 mount가 Refresh의 규칙에 맞지 않거나 absolutePath가 비었으면
+    // InvalidArgument, 파일이 없거나 일반 파일이 아니면 NotFound, 읽을 수 없는 패키지면 그 오류,
+    // 할당 실패. 실패하면 out은 그대로다.
+    Result<void> ReadFileEntry(platform::FileSystem& files, AssetMount mount, StringView fileName,
+                               StringView absolutePath, const PackageReadOptions& options,
+                               AssetIndexEntry& out) const noexcept;
+
     // mount Content 상대 이름 fileName(구분자 '/', `.rasset` 확장자 — 색인 항목의 fileName과 같은
     // 철자) 한 파일만 다시 읽는다(저장 뒤 — 7.1절 15 A2c2b). 그 파일의 항목·진단을
     // 바꾸고(없어졌으면 빼고, 새 파일이면 더한다) 같은 id·경로 진단과 표시는 전체에서 다시 정한다.

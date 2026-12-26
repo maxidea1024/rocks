@@ -84,13 +84,15 @@ struct MaterialNodePreview {
 // 뷰포트로 노드를 볼 때의 기본 속성이다(MaterialEditor 12.5b절 MED49 — UE
 // FMatExpressionPreview). UserInterface와 PostProcess는 도메인을 지키고 나머지는 Surface다. 나머지
 // 속성은 기본값이다: 불투명, 한쪽 면. root가 Color면 Unlit, 아니면 Default Lit이다.
+// keepsBlendMode면 블렌드 모드도 material의 것이다(함수 미리보기 — UE는 PreviewBlendMode를 쓴다).
 ROCKS_MATERIALCOOK_API material::MaterialTraitsDesc
-MakeNodeViewTraits(const material::MaterialTraitsDesc& material,
-                   material::MaterialPreviewRoot root) noexcept;
+MakeNodeViewTraits(const material::MaterialTraitsDesc& material, material::MaterialPreviewRoot root,
+                   bool keepsBlendMode = false) noexcept;
 
 // 뷰포트로 볼 노드를 쿠킹과 같게 번역한다(MED49). input.previewNode는 볼 노드이고 input의 traits는
 // 이 함수가 채우는 traits를 가리켜야 한다. material은 머티리얼 자신의 속성이다. 표면이나 속성
-// 묶음을 내는 노드는 조명을 받는 속성으로 한 번 더 번역한다. 그래프의 잘못은 out의 진단이다. 오류:
+// 묶음을 내는 노드는 조명을 받는 속성으로 한 번 더 번역한다. 함수를 보이는 임시 머티리얼
+// (IsFunctionPreviewGraph)이면 블렌드 모드를 지킨다. 그래프의 잘못은 out의 진단이다. 오류:
 // TranslateMaterial의 오류.
 ROCKS_MATERIALCOOK_API Result<void> TranslateNodeView(Allocator& allocator,
                                                       const material::MaterialTraitsDesc& material,

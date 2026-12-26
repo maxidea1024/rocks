@@ -71,10 +71,17 @@ Result<void> DeriveMaterialVertexInputs(const AssetIndex& index, AssetId materia
     const uint32 hard = DependencyKindBit(PackageDependencyKind::Hard);
     Array<AssetId> pending(allocator);
     Array<AssetId> visited(allocator);
-    // 미리보기 사본은 아무도 가리키지 않는다. 원본을 쓰는 것들이 이 머티리얼의 용도다.
+    // 미리보기 사본은 아무도 가리키지 않는다. 원본을 쓰는 것들이 이 머티리얼의 용도다. 원본의
+    // 타입이 다르면(함수를 보이는 머티리얼 — MaterialEditor 15.6절) 원본을 쓰는 것들은 이
+    // 머티리얼을 그리지 않으므로 보지 않는다.
     auto entry = index.FindById(material);
-    const AssetId start =
-        entry && !entry.Value()->copyOf.IsNull() ? entry.Value()->copyOf : material;
+    AssetId start = material;
+    if (entry && !entry.Value()->copyOf.IsNull()) {
+        auto original = index.FindById(entry.Value()->copyOf);
+        start = original && original.Value()->type != entry.Value()->type ? material
+                                                                          : entry.Value()->copyOf;
+    }
+
     if (auto pushed = pending.TryPushBack(start); !pushed) {
         return pushed;
     }

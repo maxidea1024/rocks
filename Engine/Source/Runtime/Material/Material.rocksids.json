@@ -227,6 +227,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MaterialFunction::previewBlendMode",
+      "id": "264a8a529fc043228350572a6b78ab91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialFunction::previewMaterialDomain",
+      "id": "10edb86dfc0542e4be6a3516f7e8b206",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MaterialFunction::usage",
       "id": "192fbb2d4614405b95cb446c81194cc8",
       "aliases": [],

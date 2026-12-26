@@ -566,6 +566,10 @@ private:
     Result<bool> ShowsShadingModel(const nodegraph::GraphNode& node, Name pin) noexcept;
     // 문서의 어느 그래프에든 있는 노드인가다.
     bool IsNodeOfDocument(Guid id) const noexcept;
+    // 함수나 레이어의 출력 노드인가다. 함수 미리보기의 문서에만 있다(MaterialEditor 15.6절).
+    bool IsFunctionOutputNode(const nodegraph::GraphNode& node) const noexcept;
+    // 아무것도 잇지 않은 함수 출력을 그 노드에 진단한다.
+    Result<void> ReportEmptyFunctionOutput(const nodegraph::GraphNode& node) noexcept;
     // node의 첫 출력 핀이다(정적 핀 다음 동적 핀). 출력이 없으면 false다.
     Result<bool> FirstOutputPin(const nodegraph::GraphNode& node, Name& pin) noexcept;
     // 출력 노드 roots 핀(활성 핀)에 들어오는 간선의 출발 노드다(간선 저장 순서).

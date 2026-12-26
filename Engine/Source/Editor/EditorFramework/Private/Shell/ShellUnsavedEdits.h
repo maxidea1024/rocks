@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <EditorFramework/Shell/AssetPreviewWriter.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
@@ -75,7 +76,9 @@ public:
     // 않는다. preview는 색인에 없는 에셋이고, live이면 여기서 바로 asset의 사본이 된다. 사본을 쓸
     // 수 없으면(새 패키지·읽기 전용) HasPreview가 거짓이고 붙잡기는 성공한다. 오류: 켜지 않았으면
     // NotReady, 열리지 않은 패키지 NotFound, 이미 붙잡았으면 AlreadyExists, 할당 실패.
-    Result<void> Hold(AssetId asset, AssetId preview, bool live) noexcept;
+    // writer가 있으면 asset의 사본 대신 writer가 쓴 에셋이 preview다.
+    Result<void> Hold(AssetId asset, AssetId preview, bool live,
+                      AssetPreviewWriter writer = {}) noexcept;
     // 붙잡기를 풀고 미리보기 에셋을 거둔다. 적용하지 않은 변경은 다른 에셋처럼 보인다. 붙잡지
     // 않았으면 무동작이다.
     void Release(AssetId asset) noexcept;
@@ -152,6 +155,8 @@ private:
         uint64 generation = 0;
         // 미리보기 에셋의 사본이다(asset이 미리보기 에셋 id다).
         Edit preview;
+        // 미리보기 에셋을 쓰는 이다(묶이지 않았으면 asset의 사본을 쓴다).
+        AssetPreviewWriter writer;
         // 미리보기 에셋을 어떻게 보이는가다.
         AssetCopyUse use{};
         bool live = true;
@@ -182,6 +187,8 @@ private:
     Result<void> RenewPreview(Held& held, const EditorPackageInfo* package) noexcept;
     // 쓴 사본을 held.use로 다시 읽힌다.
     Result<void> ReusePreview(const Held& held) noexcept;
+    // held의 미리보기 에셋을 absolutePath에 쓴다.
+    Result<void> WritePreviewFile(const Held& held, StringView absolutePath) noexcept;
     // asset을 edit의 새 사본으로 쓰고 읽게 한다. edit.asset이 asset과 다르면 미리보기 에셋이다.
     Result<void> WriteCopyOf(AssetId asset, Edit& edit) noexcept;
     // 저장할 때 맞추는 값을 맞춘다. 그 일이 세대를 올리면 이미 맞춘 상태들도 따라 올린다.

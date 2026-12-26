@@ -227,8 +227,9 @@ Result<void> StartEditorPrepareThread(EditorAssetSource::Impl& impl) noexcept;
 // 스레드가 쉰다). 실패하면 다음 넘기기가 다시 만든다. 오류: 할당 실패, 색인 다시 읽기의 오류.
 Result<void> RefreshEditorSnapshot(EditorAssetSource::Impl& impl) noexcept;
 
-// 원천이 에셋 하나를 물을 때의 답이다. 미리보기 사본이면 entry는 원본의 셸 색인 항목이고(타입·
-// 의존·Primary 판정이 같다) path는 사본의 논리 경로다.
+// 원천이 에셋 하나를 물을 때의 답이다. 저장하지 않은 편집본이나 미리보기 사본이 있으면 entry는 그
+// 파일에서 읽은 항목이다(읽지 못했으면 저장된 파일이나 원본의 셸 색인 항목). path는 셸 색인의
+// 경로이고, 미리보기 사본이면 사본의 논리 경로다.
 struct EditorSourceEntry {
     const AssetIndexEntry* entry = nullptr;
     StringView path{};

@@ -113,8 +113,8 @@ void ShellAppliedEdits::Capture(Entry& entry) noexcept {
     }
 }
 
-Result<AppliedEditsHold> ShellAppliedEdits::Hold(AssetId asset, AssetId preview,
-                                                 bool live) noexcept {
+Result<AppliedEditsHold> ShellAppliedEdits::Hold(AssetId asset, AssetId preview, bool live,
+                                                 AssetPreviewWriter writer) noexcept {
     using Outcome = Result<AppliedEditsHold>;
     Entry added;
     added.asset = asset;
@@ -122,7 +122,7 @@ Result<AppliedEditsHold> ShellAppliedEdits::Hold(AssetId asset, AssetId preview,
         return Outcome::Failure(reserved.Error());
     }
 
-    if (auto held = edits_.Hold(asset, preview, live); !held) {
+    if (auto held = edits_.Hold(asset, preview, live, Move(writer)); !held) {
         return Outcome::Failure(held.Error());
     }
 

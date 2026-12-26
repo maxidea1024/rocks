@@ -240,6 +240,11 @@ TEST(MaterialCook_NodeViewTraits) {
         CHECK(view.blendMode == BlendMode::Opaque && !view.twoSided);
         CHECK(view.shadingModel == material::ShadingModelPreset::Unlit);
         CHECK(!view.useMaterialAttributes);
+        // 함수 미리보기는 블렌드 모드만 더 지킨다.
+        const auto function =
+            MakeNodeViewTraits(traits, material::MaterialPreviewRoot::Color, true);
+        CHECK(function.domain == view.domain && !function.twoSided);
+        CHECK(function.blendMode == BlendMode::Translucent);
     }
 
     const auto attributes = MakeNodeViewTraits(traits, material::MaterialPreviewRoot::Attributes);
@@ -3455,6 +3460,12 @@ TEST(MaterialCook_UsageDerivation) {
         CHECK(viewedKey(Guid{}) == ContentHash{});
     }
 
+    // 아무도 쓰지 않는 머티리얼이다(아래에서 미리보기 사본으로 표시한다).
+    constexpr uint64 UsagePreviewIdValue = 0x9d5;
+    REQUIRE(
+        !create("/Game/UsagePreview", GeneratedType<Material>::Id(), UsagePreviewIdValue).IsNull());
+    REQUIRE(set.Save(asset_test::FixedId(UsagePreviewIdValue), lock, EditorSaveOptions{}));
+
     // 메시 하나는 인스턴스를, 다른 하나는 머티리얼을 직접 쓴다(같은 태그 — 목록에 한 번).
     const ObjectHandle mesh =
         create("/Game/UsageMesh", GeneratedType<asset_fixture::TestAsset>::Id(), UsageMeshIdValue);
@@ -3482,8 +3493,13 @@ TEST(MaterialCook_UsageDerivation) {
     // 미리보기 사본은 원본의 용도를 얻는다. 표시가 없으면 아무도 쓰지 않는 에셋이다.
     AssetIndex snapshot(allocator, project.index.Layout());
     REQUIRE(project.index.CopyTo(snapshot));
-    const AssetId preview = asset_test::FixedId(UsageUntaggedIdValue);
+    const AssetId preview = asset_test::FixedId(UsagePreviewIdValue);
     REQUIRE(DeriveMaterialVertexInputs(snapshot, preview, derived));
+    CHECK(derived.IsEmpty());
+    // 원본과 타입이 다른 사본은 원본의 용도를 얻지 않는다(함수를 보이는 머티리얼).
+    const AssetId otherType = asset_test::FixedId(UsageUntaggedIdValue);
+    REQUIRE(snapshot.MarkCopy(otherType, materialId));
+    REQUIRE(DeriveMaterialVertexInputs(snapshot, otherType, derived));
     CHECK(derived.IsEmpty());
     REQUIRE(snapshot.MarkCopy(preview, materialId));
     REQUIRE(DeriveMaterialVertexInputs(snapshot, preview, derived));

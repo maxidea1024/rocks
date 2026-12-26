@@ -428,7 +428,7 @@ Result<void> ShellUnsavedEdits::WriteCopyOf(AssetId asset, Edit& edit) noexcept 
         return reserved;
     }
 
-    if (auto copied = isPreview ? packages_.WriteAliasCopy(asset, edit.asset, path.View())
+    if (auto copied = isPreview ? WritePreviewFile(held_[FindHeld(asset)], path.View())
                                 : packages_.WriteCopy(asset, path.View());
         !copied) {
         return copied;

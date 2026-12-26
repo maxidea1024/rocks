@@ -411,6 +411,58 @@ TEST(ShellUnsavedEdits_HeldAssetWaitsForApply) {
     CHECK(rig.CopyCount() == 0);
 }
 
+// 미리보기를 쓰는 이를 주면 사본 대신 그것이 쓴 파일을 보인다. 쓰지 못하면 앞의 미리보기가 남고,
+// 레벨에 보이는 적용한 상태는 언제나 에셋의 사본이다.
+TEST(ShellUnsavedEdits_HeldPreviewWriter) {
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    const AssetId hero = FixedId(HeroEditId);
+    const AssetId preview = FixedId(PreviewEditId);
+    struct Calls {
+        uint32 count = 0;
+        ErrorCode error = ErrorCode::None;
+        AssetId asset{};
+        AssetId preview{};
+    };
+
+    Calls calls;
+    auto writer =
+        editor::AssetPreviewWriter::CreateLambda([&calls](EditorPackageSet& packages, AssetId asset,
+                                                          AssetId made, StringView path) noexcept {
+            ++calls.count;
+            calls.asset = asset;
+            calls.preview = made;
+            return calls.error == ErrorCode::None ? packages.WriteAliasCopy(asset, made, path)
+                                                  : Result<void>::Failure(calls.error);
+        });
+    edits.Start();
+    REQUIRE(edits.Hold(hero, preview, true, Move(writer)));
+    CHECK(calls.count == 1 && calls.asset == hero && calls.preview == preview);
+    CHECK(edits.HasPreview(hero) && rig.host.previewCalls == 1);
+    String shown(rig.env.allocator);
+    REQUIRE(CopyPath(rig.host.PathOf(PreviewEditId), shown));
+    CHECK(rig.FileExists(shown.View()));
+
+    calls.error = ErrorCode::NotReady;
+    REQUIRE(rig.Edit(HeroEditId, 5));
+    edits.Tick();
+    CHECK(calls.count == 2 && rig.host.previewCalls == 1);
+    CHECK(rig.host.PathOf(PreviewEditId) == shown.View() && rig.FileExists(shown.View()));
+
+    calls.error = ErrorCode::None;
+    REQUIRE(rig.Edit(HeroEditId, 6));
+    edits.Tick();
+    CHECK(calls.count == 3 && rig.host.previewCalls == 2);
+    CHECK(!(rig.host.PathOf(PreviewEditId) == shown.View()));
+
+    REQUIRE(edits.ShowApplied(hero));
+    CHECK(calls.count == 3 && rig.host.useCalls == 1);
+    edits.Release(hero);
+    CHECK(calls.count == 3 && rig.host.PathOf(PreviewEditId).IsEmpty());
+}
+
 // 따라가기를 끄면 미리보기는 그대로고, 켜거나 적용하면 지금 상태로 맞는다. 붙잡기를 풀면 적용하지
 // 않은 변경이 다른 에셋처럼 보인다.
 TEST(ShellUnsavedEdits_HeldPreviewCanStop) {

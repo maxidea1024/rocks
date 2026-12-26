@@ -9,6 +9,7 @@
 #include <MaterialCompiler/MaterialTranslator.h>
 #include <MaterialCook/MaterialArtifactBuild.h>
 #include <MaterialCook/MaterialCookCatalog.h>
+#include <MaterialCook/MaterialFunctionPreview.h>
 #include <MaterialCook/MaterialNodePreview.h>
 #include <MaterialCook/MaterialTranslationLinker.h>
 #include <MaterialCook/MaterialTranslationPrepared.h>
@@ -18,12 +19,13 @@
 namespace rocks {
 
 material::MaterialTraitsDesc MakeNodeViewTraits(const material::MaterialTraitsDesc& material,
-                                                material::MaterialPreviewRoot root) noexcept {
+                                                material::MaterialPreviewRoot root,
+                                                bool keepsBlendMode) noexcept {
     material::MaterialTraitsDesc traits;
     const bool keepsDomain = material.domain == MaterialDomain::UserInterface ||
                              material.domain == MaterialDomain::PostProcess;
     traits.domain = keepsDomain ? material.domain : MaterialDomain::Surface;
-    traits.blendMode = BlendMode::Opaque;
+    traits.blendMode = keepsBlendMode ? material.blendMode : BlendMode::Opaque;
     traits.shadingModel = root == material::MaterialPreviewRoot::Color
                               ? material::ShadingModelPreset::Unlit
                               : material::ShadingModelPreset::DefaultLit;
@@ -36,7 +38,8 @@ Result<void> TranslateNodeView(Allocator& allocator, const material::MaterialTra
                                material::MaterialTraitsDesc& traits,
                                material::MaterialTranslation& out) noexcept {
     input.previewRoot = material::MaterialPreviewRoot::Color;
-    traits = MakeNodeViewTraits(material, input.previewRoot);
+    const bool isFunction = IsFunctionPreviewGraph(input.document, input.names);
+    traits = MakeNodeViewTraits(material, input.previewRoot, isFunction);
     if (auto translated = material::TranslateMaterial(allocator, input, out);
         !translated || !out.succeeded || traits.domain != MaterialDomain::Surface ||
         out.previewRoot == material::MaterialPreviewRoot::Color) {
@@ -46,7 +49,7 @@ Result<void> TranslateNodeView(Allocator& allocator, const material::MaterialTra
     // 어디에 이을지도 대상에 따라 정해졌다.
     const auto consulted = out.consultedTarget;
     input.previewRoot = out.previewRoot;
-    traits = MakeNodeViewTraits(material, input.previewRoot);
+    traits = MakeNodeViewTraits(material, input.previewRoot, isFunction);
     auto translated = material::TranslateMaterial(allocator, input, out);
     out.consultedTarget |= consulted;
     return translated;

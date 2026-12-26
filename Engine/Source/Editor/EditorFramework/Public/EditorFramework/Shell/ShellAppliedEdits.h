@@ -5,6 +5,7 @@
 #include <Core/Text/StringView.h>
 #include <EditorBackend/Transactions/ObjectCapture.h>
 #include <EditorFramework/Shell/AppliedEditsHold.h>
+#include <EditorFramework/Shell/AssetPreviewWriter.h>
 #include <Object/AssetId.h>
 
 namespace rocks::editor {
@@ -41,10 +42,12 @@ public:
     ShellAppliedEdits& operator=(const ShellAppliedEdits&) = delete;
 
     // 열린 asset의 지금 상태를 적용한 상태로 붙잡고, 색인에 없는 id preview를 그 사본으로 만든다.
+    // writer가 있으면 사본 대신 writer가 쓴 에셋이다.
     // 에셋 하나는 한 번만 붙잡는다. 오류: 화면 갱신이 켜지지 않았으면(사람 없는 실행) NotReady,
     // 열리지 않은 에셋 NotFound, 이미 붙잡았으면 AlreadyExists, 할당 실패. 적용한 상태를 뜨지
     // 못하면 Error 로그를 남기고 성공한다 — 그때 Revert가 실패한다.
-    Result<AppliedEditsHold> Hold(AssetId asset, AssetId preview, bool live) noexcept;
+    Result<AppliedEditsHold> Hold(AssetId asset, AssetId preview, bool live,
+                                  AssetPreviewWriter writer = {}) noexcept;
 
     // asset을 붙잡은 편집기에 적용하지 않은 편집이 있는가다(붙잡지 않았으면 거짓). 그 에셋을 읽는
     // 다른 편집기(머티리얼 인스턴스 창)가 적용할 때까지 기다리는 데 쓴다.

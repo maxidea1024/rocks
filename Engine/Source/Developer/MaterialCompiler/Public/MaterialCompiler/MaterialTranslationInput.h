@@ -58,7 +58,8 @@ struct MaterialTranslationInput {
     bool overridesLayers = false;
     // 노드 미리보기다(Docs/Design/MaterialEditor 12.5b절 MED42). 0이 아니면 출력 노드의 연결 대신
     // 이 노드의 첫 출력을 색으로 바꿔 Emissive Color에 넣고, 그 노드의 상류만 번역한다. 하위 그래프
-    // 안의 노드도 된다. 이 노드가 없거나 출력이 없으면 번역은 InvalidArgument다. traits는 부르는
+    // 안의 노드도 된다. 함수의 출력 노드면 그 입력에 이은 값이다(MaterialEditor 15.6절 — 함수
+    // 미리보기). 이 노드가 없거나 출력이 없으면 번역은 InvalidArgument다. traits는 부르는
     // 쪽이 정한다(노드 그림은 UserInterface·Opaque).
     Guid previewNode{};
     // previewNode의 값을 잇는 자리다. Color가 아니면 값의 종류가 맞아야 한다. 종류는 Color로 번역한

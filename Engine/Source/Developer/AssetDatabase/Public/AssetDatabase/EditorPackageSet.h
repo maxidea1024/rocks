@@ -552,6 +552,29 @@ public:
                                 Array<EditorWarning>* warnings = nullptr,
                                 AssetDiagnostic* failure = nullptr) noexcept;
 
+    // 열린 패키지 id에서 만든 다른 에셋을 alias의 패키지로 absolutePath에 쓴다(편집기 미리 보기 —
+    // Docs/Design/MaterialEditor 15.6절: 머티리얼 함수를 보이는 임시 머티리얼). 비운 type 객체
+    // 하나를 가진 패키지를 만들어 fill로 채우고 쓴 다음 버린다. 열린 패키지 목록에는 들지 않는다.
+    // fill은 다른 패키지를 열 수 있지만 만들거나 저장할 수는 없다. 태그와 의존은 채운 객체에서
+    // 모으고 쓰기는 WriteCopy와 같다. id 패키지는 열려 있고 사본을 쓸 수 있는 상태여야 할 뿐 내용은
+    // 보지 않는다.
+    //
+    // 오류: fill이 null이거나 type이 비었거나 alias가 null·id와 같음·이미 열림 InvalidArgument,
+    // fill의 오류, 나머지는 WriteCopy와 같다.
+    //
+    // 사용 예:
+    //   auto fill = [](ObjectRegistry& registry, const ObjectAccessContext& access,
+    //                  ObjectHandle made, void* user) noexcept -> Result<void> { ... };
+    //   (void)set.WriteDerivedCopy(function, preview, TypeIdOf<Material>(), fill, &source,
+    //                              path.View());
+    Result<void> WriteDerivedCopy(AssetId id, AssetId alias, TypeId type,
+                                  Result<void> (*fill)(ObjectRegistry& registry,
+                                                       const ObjectAccessContext& access,
+                                                       ObjectHandle made, void* user) noexcept,
+                                  void* user, StringView absolutePath,
+                                  Array<EditorWarning>* warnings = nullptr,
+                                  AssetDiagnostic* failure = nullptr) noexcept;
+
     // 사본 파일 copyPath(WriteCopy가 쓴 것)의 내용으로 id 패키지를 연다(19.9절 7 — 자동 저장 복구).
     // original은 자동 저장 때의 원래 파일 지문이다(null = 그때 새 패키지). 색인에 id가 있고 그 파일
     // 지문이 *original과 같으면 그 파일에 이어 연다(파일 이름·마운트·지문은 원래 파일). original이
@@ -1052,6 +1075,13 @@ private:
                                  Span<const PackageDependencyEntry> importOwner,
                                  Span<const uint8> importRecord, SavePlan& plan,
                                  AssetDiagnostic& diagnostic) noexcept;
+    // 사본을 쓸 수 있는 상태인지 보고 열린 패키지의 자리를 준다(사본 쓰기 공용).
+    Result<usize> FindCopySource(AssetId id, StringView absolutePath,
+                                 AssetDiagnostic* failure) const noexcept;
+    // info의 패키지를 사본으로 쓴다(alias가 null이면 자기 id — 사본 쓰기 공용).
+    Result<void> WriteCopyFile(const EditorPackageInfo& info, AssetId alias,
+                               StringView absolutePath, Array<EditorWarning>* warnings,
+                               AssetDiagnostic* failure) noexcept;
     // WriteCopy·WriteAliasCopy의 본문이다(alias가 null이면 같은 id 사본).
     Result<void> WriteCopyAs(AssetId id, AssetId alias, StringView absolutePath,
                              EditorCopyFields* fields, Array<EditorWarning>* warnings,

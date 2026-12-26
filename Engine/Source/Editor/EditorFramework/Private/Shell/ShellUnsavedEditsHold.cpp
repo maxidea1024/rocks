@@ -35,7 +35,8 @@ bool ShellUnsavedEdits::HasPreview(AssetId asset) const noexcept {
     return at < held_.Size() && !held_[at].preview.path.View().IsEmpty();
 }
 
-Result<void> ShellUnsavedEdits::Hold(AssetId asset, AssetId preview, bool live) noexcept {
+Result<void> ShellUnsavedEdits::Hold(AssetId asset, AssetId preview, bool live,
+                                     AssetPreviewWriter writer) noexcept {
     if (!started_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -55,6 +56,7 @@ Result<void> ShellUnsavedEdits::Hold(AssetId asset, AssetId preview, bool live) 
     added.generation = package->generation;
     added.preview.asset = preview;
     added.live = live;
+    added.writer = Move(writer);
     const bool canCopy = CanCopy(*package);
     if (auto pushed = held_.TryPushBack(Move(added)); !pushed) {
         return pushed;
@@ -66,6 +68,13 @@ Result<void> ShellUnsavedEdits::Hold(AssetId asset, AssetId preview, bool live) 
     }
 
     return Result<void>::Success();
+}
+
+Result<void> ShellUnsavedEdits::WritePreviewFile(const Held& held,
+                                                 StringView absolutePath) noexcept {
+    return held.writer.IsBound()
+               ? held.writer.Execute(packages_, held.asset, held.preview.asset, absolutePath)
+               : packages_.WriteAliasCopy(held.asset, held.preview.asset, absolutePath);
 }
 
 void ShellUnsavedEdits::Release(AssetId asset) noexcept {

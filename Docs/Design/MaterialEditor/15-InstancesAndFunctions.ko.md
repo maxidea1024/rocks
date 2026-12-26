@@ -250,18 +250,20 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 
 #### 임시 머티리얼
 
-`BuildFunctionPreviewMaterial(function, viewedOutput, out)`이 `Material` 하나를 채운다.
+`MaterialCook`의 `BuildFunctionPreviewMaterial(gather, function, material)`이 빈 `Material` 하나를 채운다.
 
 - 그래프는 함수의 그래프 사본에 출력 노드 하나(`Material.Output`)를 더한 것이다. 함수의 입력·출력 노드는 그대로 둔다. 입력 노드는 부른 쪽이 없으면 `Preview` 값을 낸다(지금의 `LowerFunctionInput`과 같다).
-- traits는 Unlit이고 도메인과 블렌드 모드는 `MaterialFunction::previewDomain`·`previewBlendMode`(새 EditorOnly 필드, 기본 Surface·Opaque)다. `usage`에는 StaticMesh를 넣는다. 정점 입력이 없으면 셰이더가 하나도 만들어지지 않는다. 참조 표도 채운다(`SyncMaterialReferences`).
-- 보이는 것은 12.5b절의 노드 보기다. `previewNode`가 출력 노드의 id다. 출력 노드에는 출력 핀이 없으므로, 번역기는 그 입력 "A"에 이은 값을 보인다. 속성 집합이면 조명을 받은 모습으로, 숫자면 색으로 보인다.
-- 번역기는 도메인이 Material인 문서에서 함수의 입력·출력 노드를 만나면 V-규칙으로 거절한다. `MaterialTranslationInput::isFunctionPreview`가 참일 때만 허용한다. 저장된 머티리얼의 검사는 그대로다. 이 값은 번역 키에 넣는다. 함수 인스턴스(15.7절)의 바깥 호출에서는 이어지지 않은 입력도 `Preview` 값을 쓴다.
+- traits는 Unlit이고 도메인과 블렌드 모드는 `MaterialFunction::previewMaterialDomain`·`previewBlendMode`(새 EditorOnly 필드, 분류 "Preview", 기본 Surface·Opaque)다. UE와 같다. `usage`에는 StaticMesh를 넣는다. 정점 입력이 없으면 셰이더가 하나도 만들어지지 않는다. 참조 표도 채운다(`SyncMaterialReferences`).
+- 보이는 것은 12.5b절의 노드 보기다. 무엇을 볼지는 파일에 적지 않고, 창이 `AssetCopyUse::previewNode`에 출력 노드의 id를 준다. 출력 노드에는 출력 핀이 없으므로, 번역기는 그 입력 "A"에 이은 값을 보인다. 속성 집합이면 조명을 받은 모습으로, 숫자면 색으로 보인다. 이은 것이 없으면 "Missing function output"을 그 노드에 진단한다(UE의 문구).
+- 노드 보기는 늘 불투명으로 그리지만(MED49), 함수를 볼 때는 `previewBlendMode`를 지킨다. UE와 같다. 함수를 보는 문서인지는 내용으로 안다: 주 그래프에 함수나 레이어의 출력 노드가 있다(`IsFunctionPreviewGraph`). 저장하는 머티리얼에는 없는 노드라 번역 입력에 표시를 더하지 않는다. 그래프가 번역 키에 들므로 키도 그대로다.
+- 함수 인스턴스(15.7절)의 바깥 호출에서는 이어지지 않은 입력도 `Preview` 값을 쓴다.
 
 쓰기는 셸이 한다. `ShellAppliedEdits::Hold`가 받는 사본 쓰기를 바꿀 수 있게 한다.
 
 - `AssetPreviewWriter = Delegate<Result<void>(EditorPackageSet&, AssetId asset, AssetId preview, StringView path)>`를 더한다. 없으면 지금의 `WriteAliasCopy`다.
-- 함수의 writer는 임시 `Material`을 패키지로 쓴다. `EditorPackageSet::WriteDerivedCopy(id, alias, type, fill, path)`를 더한다. 열린 패키지 목록에 넣지 않고 임시 패키지를 만들어 `fill`로 채우고, 저장과 같은 검사를 거쳐 쓰고, 지운다. 의존은 채운 객체에서 모은다.
-- 소스의 `SetPreviewCopy`는 P의 타입과 의존을 원본의 색인 항목에서 답한다(`FindEditorSourceEntry`). 함수는 에디터 전용 타입이라 이대로면 준비 요청이 거절된다. 사본이 항목을 따로 가질 수 있게 한다: 쓴 파일에서 읽은 `AssetIndexEntry`를 `EditedCopy`에 두고, 있으면 그것으로 답한다. 정점 입력의 유도(`DeriveMaterialVertexInputs`)도 원본이 머티리얼이 아니면 사본의 선언만 쓴다.
+- 함수의 writer는 임시 `Material`을 패키지로 쓴다. `EditorPackageSet::WriteDerivedCopy(id, alias, type, fill, user, path)`를 더한다. 열린 패키지 목록에 넣지 않고 임시 패키지를 만들어 `fill`로 채우고, `WriteCopy`와 같은 검사를 거쳐 쓰고, 지운다. 의존은 채운 객체에서 모은다.
+- 소스는 사본의 타입과 의존을 사본의 파일에서 읽는다(AssetSystem 22.10절 EPS21). 함수는 쿠킹 대상이 아닌 타입이라, 원본의 것으로 답하면 준비 요청이 거절된다. 적용만 하고 저장하지 않은 함수의 의존도 이것으로 안다.
+- 정점 입력의 유도(`DeriveMaterialVertexInputs`)는 원본의 타입이 사본과 다르면 원본의 참조자를 보지 않는다. 함수를 부르는 머티리얼을 쓰는 메시는 이 임시 머티리얼을 그리지 않는다. 사본의 선언과 보이는 에셋(`shownOn`)만 쓴다.
 
 #### 부르는 쪽의 쿠킹(ME9d1)
 
@@ -361,3 +363,4 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | 10 | 2026-12-26 | ME9c3 구현 반영: 15.5c절 셰이더 오류의 띠, 텍스처 줄의 경고, 저장된 판의 알림 |
 | 11 | 2026-12-26 | ME9c 리뷰 반영: 행을 이름으로 합침, 색인이 바뀌면 목록만 다시 읽음, 적용하지 않은 부모의 편집은 띠가 기다림, 쓸 수 없는 텍스처의 경고, 셰이더 수 |
 | 12 | 2026-12-26 | ME9d1 "부르는 쪽의 쿠킹" 확정: 쿠킹이 표를 늘 다시 만듦, 함수의 Build 의존에 텍스처·컬렉션·profile, Build 간선의 판정 |
+| 13 | 2026-12-26 | ME9d1 "임시 머티리얼" 구현 반영: 볼 출력은 `AssetCopyUse::previewNode`, 함수 미리보기는 내용으로 알아 블렌드 모드를 지킴(번역 입력의 표시를 뺌), 사본의 타입과 의존은 사본의 파일에서 읽음 |
