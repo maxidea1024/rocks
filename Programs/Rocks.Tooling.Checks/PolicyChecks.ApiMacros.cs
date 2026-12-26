@@ -139,8 +139,18 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/MeshTools/Private/MeshBuildInternal.h",
         // 시험이 라이트맵 UV 배치를 빌더 없이 직접 돌린다(Ignis IG2a — 14.7.5절).
         "Engine/Source/Developer/MeshTools/Private/LightmapUvLayout.h",
+        // 시험이 Plume 컴파일러 내부 단계(보간 생성 link·즉시 상수 읽기·수 출력 타입·시스템 결합·컴파일 키 byte)를 직접 부른다
+        // (Plume PU5g·PU4 — 공유 라이브러리 빌드에서도 시험이 링크되게, BD27).
+        "Engine/Source/Developer/PlumeCompiler/Private/PlumeInterpolatedSpawnLink.h",
+        "Engine/Source/Developer/PlumeCompiler/Private/PlumeLiveConstantValuesRead.h",
+        "Engine/Source/Developer/PlumeCompiler/Private/PlumeNumericOutput.h",
         // 시험이 연산 낮추기 표가 연산 표 100개를 덮는지 직접 본다(Plume PU4b2 — 6.12.5절).
         "Engine/Source/Developer/PlumeCompiler/Private/PlumeOpLowering.h",
+        // 시험이 시스템 결합·컴파일 키 byte를 직접 부른다(Plume PU5g — 위 첫 Plume 묶음과 같은 까닭, BD27).
+        "Engine/Source/Developer/PlumeCompiler/Private/PlumeSystemBindings.h",
+        "Engine/Source/Developer/PlumeCompiler/Private/PlumeSystemCompileKeyBytes.h",
+        // 시험이 너겟 위 컴파일 캐시를 쿠킹 처리기 없이 직접 만든다(Plume PU5h3b2 — 8.22.12절).
+        "Engine/Source/Developer/PlumeCook/Private/PlumeNuggetCompileCache.h",
         "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
         "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartLegendItem.h",
