@@ -205,14 +205,14 @@ Rocks Strata 요청 SP-RN6(ST9b3 뒤 View Modes 메뉴)이다. 에디터 viewpor
 **결정(권장안).**
 
 - **VM6 모드.** `RenderViewMode`에 `QuadOverdraw`, `ShaderComplexity`, `ShaderComplexityWithQuads`를 더한다. 편집기 전용이 아니다. 게임 view도 `ViewDesc::viewMode`로 고른다(SkyCarrier 데모의 DEBUG 탭이 쓴다).
-- **VM7 PS 저장.** quad를 세는 모드는 장치 기능 `pixelStores`가 있어야 한다. 없으면 Wireframe처럼 Error를 한 번 내고 Lit으로 그린다. Shader Complexity는 어디서나 된다.
+- **VM7 PS 저장.** quad를 세는 모드는 장치 기능 `pixelStores`가 있어야 한다. 없으면 Wireframe처럼 Error를 한 번 내고 Lit으로 그린다. 여러 겹 화소(LayeredSurface)의 GBuffer pass도 PS UAV를 쓰므로, 세는 버퍼의 slot이 그것과 겹치지 않게 정하고 두 기능을 함께 켠 시험을 둔다. Shader Complexity는 어디서나 된다.
 - **VM8 명령 수.** 엔진에는 아직 셰이더의 명령 수가 없다. 쿠킹이 형식마다 재서 셰이더 항목에 넣고, 렌더러가 그리기마다 넘긴다. 형식마다 세는 단위가 달라 형식끼리는 비교하지 않는다. 출시 쿠킹에는 넣지 않는다.
 - **VM9 Polyte.** Polyte 픽셀은 이미 있는 Overdraw 수를 같은 눈금으로 더한다. 빼고 그리면 그 자리가 싸 보이므로, 넣지 못하는 view에서는 화면에 그렇다고 적는다.
-- **VM10 범위.** 불투명, masked, 데칼, 반투명, 굴절, 물, Plume 입자를 센다. 전체 화면 pass와 볼륨(안개, 구름)은 UE처럼 세지 않는다.
+- **VM10 범위.** 불투명, masked, 데칼, 반투명, 굴절, 물, Plume 입자를 센다. 전체 화면 pass와 볼륨(안개, 구름)은 UE처럼 세지 않는다. 광선 추적도 화면에 그리는 pass가 아니므로 이 수에 들어가지 않는다.
 
 | 단계 | 내용 | 시험 |
 |---|---|---|
 | RN6d | VM6·VM7·VM9·VM10의 Quad Overdraw | Sandbox: 겹친 반투명 판 n장의 픽셀 = n/16, 불투명 뒤의 판은 0, quad 일부만 덮은 가장자리 = 4 / 덮은 수, Polyte 켬·끔, 기능이 없으면 Error 한 번 |
 | RN6e | VM8과 Shader Complexity, quad를 곱한 모드 | 단위: 쿠킹한 항목의 명령 수가 0이 아니고 읽어도 같다. Sandbox: 판의 색 = CPU로 계산한 색, 출시 쿠킹에는 값이 없다 |
 
-RN6d가 먼저다. RN6e는 셰이더 항목 형식이 바뀌어 재쿠킹이 따르므로 다른 형식 변경과 묶는다. 순서는 Plume 입자(PU6)를 데모에 넣기 전이고, 끝나면 Strata의 View Modes 메뉴와 데모 DEBUG 탭의 View Mode에 항목을 더한다.
+RN6d가 먼저다. RN6e는 셰이더 항목 형식을 올리므로 재쿠킹이 따른다. RT7도 형식을 올릴 수 있지만 서로 기다리지 않고, 나중에 들어가는 쪽이 다음 번호를 쓴다. 착수는 렌더러 묶음(LS3–LS7, RayScene RT1–RT6)이 trunk에 들어간 뒤다. 그 묶음이 `RendererGpu`, 셰이더 타입 목록, 머티리얼 그리기를 크게 바꾼다. 구현은 SkyCarrier 세션, 리뷰는 렌더 세션이 맡는다. Plume 입자(PU6)를 데모에 넣기 전에 마치고, 끝나면 Strata의 View Modes 메뉴와 데모 DEBUG 탭의 View Mode에 항목을 더한다.
