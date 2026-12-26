@@ -484,13 +484,14 @@ TEST(DynamicMeshBytes_RandomWordsNeverBreakTheMesh) {
 TEST(DynamicMeshBytes_OtherSpellingsAreRefused) {
     SystemAllocator allocator;
     DynamicMesh mesh(allocator);
-    for (uint32 point = 0; point < 5; ++point) {
+    for (uint32 point = 0; point < 6; ++point) {
         (void)AddPoint(mesh, point, point * point, 0);
     }
 
     (void)AddFace(mesh, 0, 1, 2);
-    // 번호 3은 비고, 마지막 정점 4는 어느 삼각형도 쓰지 않는다.
-    REQUIRE(mesh.RemoveVertex(3) == MeshEditStatus::Ok && mesh.VertexCount() == 4);
+    // 번호 3과 4는 비고, 마지막 정점 5는 어느 삼각형도 쓰지 않는다.
+    REQUIRE(mesh.RemoveVertex(3) == MeshEditStatus::Ok);
+    REQUIRE(mesh.RemoveVertex(4) == MeshEditStatus::Ok && mesh.VertexCount() == 4);
     REQUIRE(mesh.Attributes().SetGroupLayerCount(1) && mesh.Attributes().SetWeightLayerCount(1));
     Array<uint8> bytes(allocator);
     REQUIRE(WriteDynamicMesh(mesh, bytes));
@@ -503,9 +504,9 @@ TEST(DynamicMeshBytes_OtherSpellingsAreRefused) {
         return error == ErrorCode::CorruptData;
     };
     // 끝 번호는 마지막으로 쓰는 번호의 다음이다. 크면 끝에 빈 번호가 남고, 작으면 정점을 빠뜨린다.
-    REQUIRE(bytes[HeaderBytes] == 5 && bytes[HeaderBytes + 8] == 0b1'0111);
-    CHECK(refuses(HeaderBytes, 6) && refuses(HeaderBytes, 8) && refuses(HeaderBytes, 4));
-    CHECK(!refuses(HeaderBytes, 5));
+    REQUIRE(bytes[HeaderBytes] == 6 && bytes[HeaderBytes + 8] == 0b10'0111);
+    CHECK(refuses(HeaderBytes, 7) && refuses(HeaderBytes, 8));
+    CHECK(refuses(HeaderBytes, 5) && refuses(HeaderBytes, 4) && !refuses(HeaderBytes, 6));
 
     // 모르는 층과 0이어야 하는 자리다.
     for (uint32 bit = 4; bit < 8; ++bit) {
