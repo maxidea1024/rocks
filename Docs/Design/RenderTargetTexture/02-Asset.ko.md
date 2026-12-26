@@ -63,7 +63,7 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 | `MaterialCook`: `MaterialTextureSamplerType` | `srgb`로 Color와 LinearColor를 가른다 | 그대로다. 앞줄이 render target의 `srgb`를 필드가 아니라 `targetFormat`에서 준다. 편집 중에는 형식만 바뀌고 `srgb`는 저장할 때 맞춰지기 때문이다 | RT2(시험만) |
 | `EditorMaterial`: `MaterialNodeAssets` | `MaterialTextureKindOf`를 따른다 | 그대로다. 위의 두 함수를 고치면 render target도 텍스처 노드가 된다 | RT2(시험만) |
 | `EditorTexture`: `TextureEditorWindow`, `TextureDetailsLayout` | 원본과 압축 결과를 보인다 | 8장 | RT2 |
-| `UiWorld`: `UiAssetBrushes` | `Texture2D`만 받고, Ready가 된 뒤에는 새 판을 보지 않는다 | `RenderTargetTexture2D`도 받는다. handle이 바뀌면 다시 등록한다 | RT5b |
+| `UiWorld`: `UiAssetBrushes` | `Texture2D`만 받고, Ready가 된 뒤에는 새 판을 보지 않는다 | `RenderTargetTexture2D`도 받는다. handle이 바뀌면 같은 번호에 바꿔 끼운다(6.1절) | RT5b2 |
 | `Ignis`: `ExtractMaterialTextures`, `BakeTextureSource`, 하늘 cube, IES | 원본을 읽는다 | 내용이 실행 중에 정해지므로 구울 수 없다. 머티리얼의 텍스처는 IGN034의 새 이유 5(render target)다. 하늘 cube와 IES 자리는 이미 IGN030(형 다름)이다 | RT2 |
 | `PlumeCook`: `PlumeCutoutCook` | `Texture2D` 자리의 원본을 읽는다 | 그대로다. 그 자리는 `Texture2D`만 받으므로 render target이 들어오지 못한다 | — |
 

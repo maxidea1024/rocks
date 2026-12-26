@@ -6,6 +6,8 @@
 #include <Material/MaterialBase.h>
 #include <Meta/GeneratedType.h>
 #include <Texture/Texture.generated.h>
+#include <Texture/RenderTargetTexture.generated.h>
+#include <Texture/RenderTargetTexture.h>
 #include <Texture/Texture.h>
 #include <UiWorld/MakeUiMaterialDesc.h>
 
@@ -14,6 +16,10 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogUiAssetBrushes{"UiWorld.AssetBrushes"};
+
+// 실행 중 render target의 키가 갖는 앞 32 bit다("RTGT"). 나머지는 저장소 번호, slot, 세대다.
+constexpr uint64 RuntimeTargetKeyTag = 0x52544754u;
+constexpr uint32 KeyHalfBits = 32;
 
 AssetId AssetOf(UiAssetKey key) noexcept {
     return AssetId{key.id};
@@ -27,7 +33,8 @@ UiAssetKind KindOf(TypeRegistry& types, TypeId type) noexcept {
         return UiAssetKind::Unknown;
     }
 
-    if (lease.Value().IsA(GeneratedType<Texture2D>::Id())) {
+    if (lease.Value().IsA(GeneratedType<Texture2D>::Id()) ||
+        lease.Value().IsA(GeneratedType<RenderTargetTexture2D>::Id())) {
         return UiAssetKind::Texture;
     }
 
@@ -39,6 +46,29 @@ UiAssetKind KindOf(TypeRegistry& types, TypeId type) noexcept {
 }
 
 } // namespace
+
+UiAssetKey UiAssetKeyOf(RuntimeRenderTargetId target) noexcept {
+    if (target.IsNull()) {
+        return {};
+    }
+
+    UiAssetKey key;
+    key.id.high = (RuntimeTargetKeyTag << KeyHalfBits) | target.store;
+    key.id.low = (static_cast<uint64>(target.slot.index) << KeyHalfBits) | target.slot.generation;
+    return key;
+}
+
+RuntimeRenderTargetId RuntimeRenderTargetOf(UiAssetKey key) noexcept {
+    if ((key.id.high >> KeyHalfBits) != RuntimeTargetKeyTag) {
+        return {};
+    }
+
+    RuntimeRenderTargetId target;
+    target.store = static_cast<uint32>(key.id.high);
+    target.slot.index = static_cast<uint32>(key.id.low >> KeyHalfBits);
+    target.slot.generation = static_cast<uint32>(key.id.low);
+    return target;
+}
 
 UiAssetBrushes::UiAssetBrushes(Allocator& allocator, TypeRegistry& types,
                                const CookedManifest& manifest, TextureRenderCache& textures,
@@ -113,15 +143,24 @@ Result<void> UiAssetBrushes::OnAcquire(UiAssetKey key) noexcept {
     }
 
     const CookedManifestEntry* entry = manifest_.Find(asset);
-    const UiAssetKind kind = entry ? KindOf(types_, entry->type) : UiAssetKind::Unknown;
-    auto created = CreateRecord(asset, kind);
+    // 에셋이 먼저다. 매니페스트에 없는 키만 실행 중 render target으로 읽는다.
+    const RuntimeRenderTargetId runtime =
+        entry == nullptr ? RuntimeRenderTargetOf(key) : RuntimeRenderTargetId{};
+    UiAssetKind kind = entry ? KindOf(types_, entry->type) : UiAssetKind::Unknown;
+    RenderTargetRef source = asset;
+    if (!runtime.IsNull()) {
+        kind = UiAssetKind::Texture;
+        source = runtime;
+    }
+
+    auto created = CreateRecord(asset, kind, source);
     if (!created) {
         return Result<void>::Failure(created.Error());
     }
 
     Record& record = *created.Value();
     record.leases = 1;
-    if (entry == nullptr) {
+    if (entry == nullptr && runtime.IsNull()) {
         Fail(asset, record, ErrorCode::NotFound, "is not in the cooked manifest");
     } else if (kind == UiAssetKind::Unknown) {
         Fail(asset, record, ErrorCode::InvalidArgument,
@@ -131,8 +170,9 @@ Result<void> UiAssetBrushes::OnAcquire(UiAssetKey key) noexcept {
     return Result<void>::Success();
 }
 
-Result<UiAssetBrushes::Record*> UiAssetBrushes::CreateRecord(AssetId asset,
-                                                             UiAssetKind kind) noexcept {
+Result<UiAssetBrushes::Record*>
+UiAssetBrushes::CreateRecord(AssetId asset, UiAssetKind kind,
+                             const RenderTargetRef& source) noexcept {
     using ResultType = Result<Record*>;
     auto made = UniquePtr<Record>::TryMake(allocator_, allocator_);
     if (!made) {
@@ -141,6 +181,7 @@ Result<UiAssetBrushes::Record*> UiAssetBrushes::CreateRecord(AssetId asset,
 
     Record* record = made.Value().Get();
     record->kind = kind;
+    record->source = source;
     if (auto inserted = records_.Insert(asset, Move(made.Value())); !inserted) {
         return ResultType::Failure(inserted.Error());
     }
@@ -148,7 +189,7 @@ Result<UiAssetBrushes::Record*> UiAssetBrushes::CreateRecord(AssetId asset,
     // 캐시 사용을 잡는다. 요청 실패는 그 오류로 Failed다(기록은 남아 다시 읽지 않는다).
     Result<void> acquired = Result<void>::Success();
     if (kind == UiAssetKind::Texture) {
-        acquired = textures_.Acquire(asset);
+        acquired = textures_.Acquire(source);
     } else if (kind == UiAssetKind::Material) {
         acquired = materials_.Acquire(asset);
     } else {
@@ -182,7 +223,7 @@ Result<void> UiAssetBrushes::AcquireDependency(AssetId texture) noexcept {
         return Result<void>::Success();
     }
 
-    auto created = CreateRecord(texture, UiAssetKind::Texture);
+    auto created = CreateRecord(texture, UiAssetKind::Texture, texture);
     if (!created) {
         return Result<void>::Failure(created.Error());
     }
@@ -227,7 +268,7 @@ void UiAssetBrushes::ReleaseResources(AssetId asset, Record& record) noexcept {
     if (record.cacheHeld) {
         record.cacheHeld = false;
         const Result<void> released = record.kind == UiAssetKind::Texture
-                                          ? textures_.Release(asset)
+                                          ? textures_.Release(record.source)
                                           : materials_.Release(asset);
         if (!released) {
             Log::Warning(LogUiAssetBrushes, "UI asset {Asset} cache release failed: {Error}", asset,
@@ -263,7 +304,7 @@ void UiAssetBrushes::Fail(AssetId asset, Record& record, ErrorCode error, const 
 
 bool UiAssetBrushes::UpdateTexture(AssetId asset, Record& record) noexcept {
     TextureRenderInfo info;
-    if (!textures_.Find(asset, info)) {
+    if (!textures_.Find(record.source, info)) {
         Fail(asset, record, ErrorCode::NotFound, "lost its texture cache entry");
         return true;
     }
@@ -285,18 +326,7 @@ bool UiAssetBrushes::UpdateTexture(AssetId asset, Record& record) noexcept {
         break;
     }
 
-    // UI 셰이더는 2D 텍스처만 읽는다.
-    if (info.dimension != graphics::TextureDimension::Texture2D) {
-        Fail(asset, record, ErrorCode::InvalidArgument, "is not a 2D texture");
-        return true;
-    }
-
-    // 거리장은 R16Float 한 채널이다(쿠킹 검증 TexturePlatformData::Validate가 막는 조합이라, 오면
-    // 읽은 데이터가 깨진 것이다 — 유리 셰이더가 다른 형식을 거리로 읽지 않게).
-    const TextureDistanceFieldMeta& field = info.distanceField;
-    if (field.spread != 0 && info.format != graphics::PixelFormat::R16Float) {
-        Fail(asset, record, ErrorCode::CorruptData,
-             "has distance field metadata but is not an R16Float texture");
+    if (!CheckDrawable(asset, record, info)) {
         return true;
     }
 
@@ -307,14 +337,99 @@ bool UiAssetBrushes::UpdateTexture(AssetId asset, Record& record) noexcept {
     }
 
     record.texture = registered.Value();
-    record.size = {static_cast<float>(info.width), static_cast<float>(info.height)};
-    record.distanceField = {
-        .spread = field.spread,
-        .contentSize = {static_cast<float>(field.contentSizeX),
-                        static_cast<float>(field.contentSizeY)},
-    };
+    CopyTextureInfo(info, record);
     record.status = UiAssetStatus::Ready;
     return true;
+}
+
+bool UiAssetBrushes::CheckDrawable(AssetId asset, Record& record,
+                                   const TextureRenderInfo& info) noexcept {
+    // UI 셰이더는 2D 텍스처만 읽는다.
+    if (info.dimension != graphics::TextureDimension::Texture2D) {
+        Fail(asset, record, ErrorCode::InvalidArgument, "is not a 2D texture");
+        return false;
+    }
+
+    if (!ReadsAsFloat(info)) {
+        Fail(asset, record, ErrorCode::InvalidArgument,
+             "has an integer format that UI shaders cannot sample");
+        return false;
+    }
+
+    // 거리장은 R16Float 한 채널이다(쿠킹 검증 TexturePlatformData::Validate가 막는 조합이라, 오면
+    // 읽은 데이터가 깨진 것이다 — 유리 셰이더가 다른 형식을 거리로 읽지 않게).
+    if (info.distanceField.spread != 0 && info.format != graphics::PixelFormat::R16Float) {
+        Fail(asset, record, ErrorCode::CorruptData,
+             "has distance field metadata but is not an R16Float texture");
+        return false;
+    }
+
+    return true;
+}
+
+void UiAssetBrushes::CopyTextureInfo(const TextureRenderInfo& info, Record& record) noexcept {
+    record.handle = info.handle;
+    record.contentRevision = info.contentRevision;
+    record.size = {static_cast<float>(info.width), static_cast<float>(info.height)};
+    record.distanceField = {
+        .spread = info.distanceField.spread,
+        .contentSize = {static_cast<float>(info.distanceField.contentSizeX),
+                        static_cast<float>(info.distanceField.contentSizeY)},
+    };
+}
+
+bool UiAssetBrushes::FollowTexture(AssetId asset, Record& record) noexcept {
+    TextureRenderInfo info;
+    if (!textures_.Find(record.source, info) || info.state != TextureRenderState::Ready) {
+        // 캐시는 새 판이 Ready가 될 때까지 옛 판을 준다. 그 밖의 상태면 지금 텍스처로 그린다.
+        return false;
+    }
+
+    if (info.handle == record.handle) {
+        if (info.contentRevision != record.contentRevision) {
+            record.contentRevision = info.contentRevision;
+            renderer_.NoteTextureContentChanged(record.texture);
+        }
+
+        return false;
+    }
+
+    bool isDrawable = CheckDrawable(asset, record, info);
+    if (isDrawable) {
+        if (auto replaced = renderer_.ReplaceExternalTexture(record.texture, info.handle,
+                                                             info.width, info.height);
+            !replaced) {
+            Fail(asset, record, replaced.Error(), "could not follow its new device texture");
+            isDrawable = false;
+        }
+    }
+
+    if (!isDrawable) {
+        // 옛 장치 텍스처는 곧 놓인다. id를 남기면 놓은 handle을 그린다.
+        renderer_.ReleaseTexture(record.texture);
+        record.texture = NoUiTexture;
+        record.handle = {};
+        return true;
+    }
+
+    const Vec2 size = record.size;
+    const UiAssetDistanceField distanceField = record.distanceField;
+    CopyTextureInfo(info, record);
+    return size != record.size || distanceField != record.distanceField;
+}
+
+bool UiAssetBrushes::FollowMaterial(AssetId asset, Record& record) noexcept {
+    for (const AssetId& texture : record.textureAssets) {
+        const Record* slot = texture.IsNull() ? nullptr : FindRecord(texture);
+        if (slot != nullptr && slot->status == UiAssetStatus::Failed) {
+            renderer_.ReleaseMaterial(record.material);
+            record.material = NoUiMaterial;
+            Fail(asset, record, slot->error, "failed", texture);
+            return true;
+        }
+    }
+
+    return false;
 }
 
 bool UiAssetBrushes::UpdateMaterial(AssetId asset, Record& record, bool& holdTextures) noexcept {
@@ -415,17 +530,27 @@ bool UiAssetBrushes::Update() noexcept {
     // 텍스처를 먼저 진행한다 — 같은 Update에서 머티리얼이 Ready 텍스처를 본다.
     records_.ForEach([&](const AssetId& asset, UniquePtr<Record>& record) noexcept {
         // lease 없는 의존 전용 기록의 변화는 그 머티리얼이 바뀔 때 알린다(아래 — 같은 Update).
-        if (record->kind == UiAssetKind::Texture && record->status == UiAssetStatus::Loading &&
-            record->cacheHeld && UpdateTexture(asset, *record) && record->leases > 0) {
-            changed = true;
+        if (record->kind != UiAssetKind::Texture || !record->cacheHeld ||
+            record->status == UiAssetStatus::Failed) {
+            return;
         }
+
+        const bool isUpdated = record->status == UiAssetStatus::Loading
+                                   ? UpdateTexture(asset, *record)
+                                   : FollowTexture(asset, *record);
+        changed = changed || (isUpdated && record->leases > 0);
     });
 
     // 칸 텍스처를 잡을 머티리얼이다(순회 뒤에 잡는다).
     Array<AssetId> holds(allocator_);
     records_.ForEach([&](const AssetId& asset, UniquePtr<Record>& record) noexcept {
-        if (record->kind != UiAssetKind::Material || record->status != UiAssetStatus::Loading ||
-            !record->cacheHeld) {
+        if (record->kind != UiAssetKind::Material || !record->cacheHeld ||
+            record->status == UiAssetStatus::Failed) {
+            return;
+        }
+
+        if (record->status == UiAssetStatus::Ready) {
+            changed = FollowMaterial(asset, *record) || changed;
             return;
         }
 
@@ -507,7 +632,7 @@ void UiAssetBrushes::Shutdown() noexcept {
             record->texturesHeld = false;
         }
     });
-    records_.ForEach([&](const AssetId& asset, UniquePtr<Record>& record) noexcept {
+    records_.ForEach([&](const AssetId&, UniquePtr<Record>& record) noexcept {
         if (record->kind == UiAssetKind::Texture) {
             if (!record->texture.IsNull()) {
                 renderer_.ReleaseTexture(record->texture);
@@ -516,7 +641,7 @@ void UiAssetBrushes::Shutdown() noexcept {
 
             if (record->cacheHeld) {
                 record->cacheHeld = false;
-                (void)textures_.Release(asset);
+                (void)textures_.Release(record->source);
             }
         }
     });

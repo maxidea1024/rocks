@@ -825,6 +825,21 @@ Result<GraphBuffer> RenderGraph::ImportBuffer(RenderHandle handle, const char* n
     return Result<GraphBuffer>::Success(GraphBuffer{imported.Value(), state_->serial});
 }
 
+GraphTexture RenderGraph::FindImportedTexture(RenderHandle handle) const noexcept {
+    if (state_ == nullptr || handle.IsNull()) {
+        return {};
+    }
+
+    for (usize index = 0; index < state_->resources.Size(); ++index) {
+        const ResourceRecord& known = state_->resources[index];
+        if (known.imported && known.kind == GraphResourceKind::Texture && known.handle == handle) {
+            return GraphTexture{static_cast<uint32>(index), state_->serial};
+        }
+    }
+
+    return {};
+}
+
 Result<RenderHandle> RenderGraph::ExportTexture(GraphTexture texture,
                                                 ResourceAccess finalAccess) noexcept {
     if (state_ == nullptr) {

@@ -392,6 +392,15 @@ public:
     Result<GraphBuffer> ImportBuffer(RenderHandle handle, const char* name,
                                      const GraphImportOptions& options = {}) noexcept;
 
+    // 이 그래프가 이미 들인 텍스처다. 없으면 null이다. 새로 들이지 않는다. 텍스처의 모양을 모른 채
+    // handle만 가진 pass(UI의 바깥 텍스처)가, 앞의 pass가 쓴 것이면 읽기를 선언하는 데 쓴다.
+    //
+    // 사용 예:
+    //   if (const GraphTexture written = graph.FindImportedTexture(handle); !written.IsNull()) {
+    //       accesses.Texture(written, graphics::ResourceAccess::SrvGraphics);
+    //   }
+    GraphTexture FindImportedTexture(RenderHandle handle) const noexcept;
+
     // 자원을 그래프 밖으로 내보낸다(7.4절, history 경로). 그래프가 끝날 때 finalAccess로 바꾸고,
     // 만든 자원이면 그 풀 자원을 새 렌더 handle에 잇는다(돌려준 handle은 Execute가 성공하면 Ready,
     // 실패하면 Failed가 된다). 자원은 풀 소속 그대로이고 풀이 그 handle의 Retire 대행자다(결정

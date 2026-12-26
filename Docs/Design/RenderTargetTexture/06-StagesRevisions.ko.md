@@ -12,7 +12,7 @@
 | RT4 | `AddGenerateMipsPass`, 필터, 그래프 밖 쓰기의 mip 작업, 같은 handle의 import를 하나로 묶기 | 짝수 크기는 UE 식의 값, 홀수 크기는 면적 평균, Nearest, 같은 프레임의 뒤 pass가 새 mip을 읽음, `UpToDate`면 그대로. 따로 import한 쓰는 쪽(compute queue와 graphics queue)과 읽는 쪽 사이의 전이와 기다림, 한 pass가 읽으면서 쓰면 거절 |
 | RT5a | 실행 중 저장소, 런타임 머티리얼 연결 | 사용자 수, 다른 저장소의 번호, World 없는 저장소, 크기와 형식을 바꾸기 앞뒤의 머티리얼, 전용 서버의 `Unsupported` |
 | RT5b1 | 정적 텍스처와 파일(8.1–8.3절) | 형식마다 texel 값과 원본 설정, PNG와 EXR을 다시 읽은 값, 차원마다 이미지 순서, 요청이 한 틱에 모두 나감, 읽는 중에 닫음, 같은 이름, 정수 형식 |
-| RT5b2 | UI 브러시 | 크기 바꾸기 앞뒤의 UI 브러시 |
+| RT5b2 | UI 브러시(6.1절) | 에셋과 실행 중 render target, 크기 바꾸기 앞뒤의 번호와 크기와 머티리얼 칸, 내용 번호, 정수 형식으로 바꾸기, 같은 그래프에 쓴 대상의 읽기 선언 |
 | RT6 | 머티리얼로 그리기. RT6a–RT6c로 나눈다 | 7.5절 |
 | TN15r1–r3 | 9장: 에디터 가져오기·내보내기, 실행 중 그리기, 패치 소스 | 내보내고 가져오면 높이가 같음(R·G에 나눈 형식과 R32Float, RGBA32Float), R만 쓴 RGBA16f의 경고, 최소 좌표가 0이 아닌 지형, 회전한 영역 |
 
@@ -50,3 +50,4 @@
 - 개정 22(2026-12-27): RT6b를 썼다. 줄(`RenderTargetDrawQueue`)과 요청(`RenderTargetDrawing`)은 WorldIntegration에, 막힌 번호(`RenderTargetDrawOrder`), 블렌드 표(`RenderTargetDrawBlend`), pass(`RendererTargetDraws.cpp`)는 Renderer에 있다. 아직 읽지 못한 대상은 받아 두고 기다린다. 에셋 머티리얼도 사본처럼 120 프레임 동안 렌더러에 남긴다. packet은 대상의 모양을 함께 싣는다. UI 머티리얼의 정점 배치와 noise의 이름, 샘플러를 RenderBase(`UiMaterialShaders.h`)로 옮겨 두 렌더러가 함께 쓴다.
 - 개정 23(2026-12-27): RT6b 리뷰 반영. 결과에 "그렸을 수 있음"을 담았다. 그래프가 도중에 멈춘 요청을 다시 그리지 않고, mip만 실패한 그리기도 내용 번호를 올린다. 장치를 잃으면 요청을 모두 끝낸다. 아무도 쓰지 않던 에셋에 그리면 읽기 시작한다. 오래 기다리면 Warning을 남긴다. 쉬는 에디터도 줄이 빌 때까지 프레임을 낸다. UI 머티리얼도 65504에서 자른다. 이 pass를 열지 못한 머티리얼도 메시는 그린다.
 - 개정 24(2026-12-27): RT6c를 썼다. 화면 자체 시험 장면 TD의 대상, 프레임, 기대값을 7.6절에 적었다. 리뷰를 반영해 AlphaComposite, AlphaHoldout, UI 머티리얼의 연결과 쿠킹 목록을 고치고, UI 블렌드 넷, 블렌드별 자르기, 요청의 시간을 더했다. 아직 빌드하지 않아 결과는 없다.
+- 개정 25(2026-12-27): RT5b2를 썼다. UI 브러시가 render target 에셋과 실행 중 render target을 그리고, 크기와 내용을 따라간다(6.1절). 보통 텍스처의 새 판도 같은 길로 따라간다. 게임 화면의 UI가 같은 그래프에서 쓴 텍스처를 읽을 때 상태 전이가 빠지던 것을 고쳤다.

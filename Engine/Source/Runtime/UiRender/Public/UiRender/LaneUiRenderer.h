@@ -128,12 +128,11 @@ public:
     // handle은 이 렌더러와 같은 RenderLane의 장치 자원이 이어진(Ready) 텍스처다. 2D인지는 호출자가
     // 본다(UiAssetBrushes가 Texture2D만 넘긴다). ReleaseTexture·소멸자는 id만 치우고(그 id를 쓰는
     // 머티리얼 칸은 해제가 된다) handle을 Retire하지 않는다 — 주인은 handle을 Retire하기 전에 id를
-    // 놓는다(이미 넘긴 프레임은 lane 규칙대로 GPU 완료 뒤 회수된다). UpdateTexture·
-    // ResizeRenderTarget·RequestCapture·IsInitialUploadComplete는 External을 InvalidArgument로
-    // 거부한다.
-    // 오류: null handle·크기 0·생성이 실패한 handle·텍스처가 아닌 handle은 InvalidArgument, 아직
-    // 잇지 않은 handle(Pending)은 NotReady, Retire됐거나 표에 없는 handle은 StaleHandle(표 조회
-    // 오류는 그 오류), 할당 실패는 그 오류.
+    // 놓거나 ReplaceExternalTexture로 바꾼다(이미 넘긴 프레임은 lane 규칙대로 GPU 완료 뒤
+    // 회수된다). UpdateTexture· ResizeRenderTarget·RequestCapture·IsInitialUploadComplete는
+    // External을 InvalidArgument로 거부한다. 오류: null handle·크기 0·생성이 실패한 handle·텍스처가
+    // 아닌 handle은 InvalidArgument, 아직 잇지 않은 handle(Pending)은 NotReady, Retire됐거나 표에
+    // 없는 handle은 StaleHandle(표 조회 오류는 그 오류), 할당 실패는 그 오류.
     //
     // 사용 예(텍스처 에셋 — UiWorld UiAssetBrushes):
     //   auto id = renderer.RegisterExternalTexture(info.handle, width, height);
@@ -142,6 +141,14 @@ public:
     //   renderer.ReleaseTexture(id.Value());   // 그 뒤 주인이 handle을 Retire한다
     Result<UiTextureId> RegisterExternalTexture(render::RenderHandle handle, uint32 width,
                                                 uint32 height) noexcept;
+    // 바깥 텍스처 id가 가리키는 handle과 논리 크기를 바꾼다(render target의 크기를 바꿨을 때 —
+    // Docs/Design/RenderTargetTexture 6.1절). id를 담은 요소와 머티리얼은 그대로 두면 다음
+    // 프레임부터 새 텍스처를 읽는다. 머티리얼 칸을 갱신하는 lane 작업을 바로 내므로, 주인은 이 호출
+    // 뒤에 옛 handle을 Retire해도 된다. 내용이 바뀐 것으로 알린다. 지금과 같은 값이면 아무 일도
+    // 하지 않는다. 오류: 모르는 id NotFound, External이 아닌 id InvalidArgument, handle과 크기는
+    // RegisterExternalTexture와 같다. 오류면 id는 그대로다.
+    Result<void> ReplaceExternalTexture(UiTextureId texture, render::RenderHandle handle,
+                                        uint32 width, uint32 height) noexcept;
 
     // buffer를 frame arena로 복사한 packet을 만든다(처리기가 프레임을 직접 잡는 경우 — Sandbox).
     // buffer의 장면 packet은 arena로 옮겨진다.
@@ -204,6 +211,9 @@ private:
         bool retrying = false;
     };
 
+    // 바깥 텍스처로 이을 수 있는 handle과 크기인지 본다(RegisterExternalTexture의 오류).
+    Result<void> CheckExternalTexture(render::RenderHandle handle, uint32 width,
+                                      uint32 height) const noexcept;
     Result<render::RenderHandle>
     CreateDeviceTexture(const UiTextureDesc& desc, Span<const uint8> pixels,
                         SharedPtr<detail::UiUploadFence> upload = {}) noexcept;

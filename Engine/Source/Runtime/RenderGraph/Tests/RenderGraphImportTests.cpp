@@ -86,6 +86,21 @@ TEST(RenderGraph_OtherHandlesImportSeparately) {
     REQUIRE(graph.Execute());
 }
 
+// 이미 들인 텍스처를 handle만으로 찾는다. 찾는다고 들이지는 않는다.
+TEST(RenderGraph_FindsImportedTextures) {
+    GraphBench bench;
+    const RenderHandle handle = bench.ExternalTarget();
+    const RenderHandle other = bench.ExternalTarget();
+    RenderGraph graph(bench.Next());
+    CHECK(graph.FindImportedTexture(handle).IsNull());
+    auto imported = graph.ImportTexture(handle, "Target");
+    REQUIRE(imported);
+    CHECK(graph.FindImportedTexture(handle) == imported.Value());
+    CHECK(graph.FindImportedTexture(other).IsNull());
+    CHECK(graph.FindImportedTexture({}).IsNull());
+    REQUIRE(graph.Execute());
+}
+
 // 한 pass가 두 import로 같은 텍스처를 읽고 쓰면 장치에 닿기 전에 거절한다.
 TEST(RenderGraph_SameHandleReadWriteConflicts) {
     GraphBench bench;

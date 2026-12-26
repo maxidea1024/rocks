@@ -627,35 +627,44 @@ render::RenderHandle LaneUiRenderer::HandleOf(UiTextureId texture) const noexcep
     return entry ? entry->handle : render::RenderHandle{};
 }
 
-Result<UiTextureId> LaneUiRenderer::RegisterExternalTexture(render::RenderHandle handle,
-                                                            uint32 width, uint32 height) noexcept {
+Result<void> LaneUiRenderer::CheckExternalTexture(render::RenderHandle handle, uint32 width,
+                                                  uint32 height) const noexcept {
     if (handle.IsNull() || width == 0 || height == 0) {
-        return Result<UiTextureId>::Failure(ErrorCode::InvalidArgument);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     // 장치 자원이 이어진(Ready) 텍스처만 받는다. 아직 잇지 않은 handle은 나중에 실패해도 그리기가
     // 조용히 빠지므로 받지 않는다(주인 TextureRenderCache는 Ready 뒤에 등록한다).
     auto state = lane_.Handles().State(handle);
     if (!state) {
-        return Result<UiTextureId>::Failure(state.Error());
+        return Result<void>::Failure(state.Error());
     }
 
     switch (state.Value()) {
     case render::RenderResourceState::Ready:
         break;
     case render::RenderResourceState::Pending:
-        return Result<UiTextureId>::Failure(ErrorCode::NotReady);
+        return Result<void>::Failure(ErrorCode::NotReady);
     case render::RenderResourceState::Failed:
-        return Result<UiTextureId>::Failure(ErrorCode::InvalidArgument);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     default:
-        return Result<UiTextureId>::Failure(ErrorCode::StaleHandle);
+        return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
     // 텍스처가 아닌 handle(버퍼·파이프라인)은 받지 않는다.
     if (auto texture = lane_.Handles().Texture(handle); !texture) {
-        return Result<UiTextureId>::Failure(texture.Error() == ErrorCode::TypeMismatch
-                                                ? ErrorCode::InvalidArgument
-                                                : texture.Error());
+        return Result<void>::Failure(texture.Error() == ErrorCode::TypeMismatch
+                                         ? ErrorCode::InvalidArgument
+                                         : texture.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<UiTextureId> LaneUiRenderer::RegisterExternalTexture(render::RenderHandle handle,
+                                                            uint32 width, uint32 height) noexcept {
+    if (auto checked = CheckExternalTexture(handle, width, height); !checked) {
+        return Result<UiTextureId>::Failure(checked.Error());
     }
 
     UiTextureDesc desc;
@@ -665,6 +674,34 @@ Result<UiTextureId> LaneUiRenderer::RegisterExternalTexture(render::RenderHandle
     desc.usage = UiTextureUsage::Static;
     desc.sampling = UiTextureSampling::Image;
     return textures_.TryAdd({handle, desc, {}});
+}
+
+Result<void> LaneUiRenderer::ReplaceExternalTexture(UiTextureId texture,
+                                                    render::RenderHandle handle, uint32 width,
+                                                    uint32 height) noexcept {
+    TextureEntry* entry = textures_.Find(texture);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (entry->desc.format != UiTextureFormat::External) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto checked = CheckExternalTexture(handle, width, height); !checked) {
+        return checked;
+    }
+
+    if (entry->handle == handle && entry->desc.width == width && entry->desc.height == height) {
+        return Result<void>::Success();
+    }
+
+    entry->handle = handle;
+    entry->desc.width = width;
+    entry->desc.height = height;
+    PostMaterialTextureUpdates(texture);
+    NoteTextureContentChanged(texture);
+    return Result<void>::Success();
 }
 
 Result<UiFrameBatch> LaneUiRenderer::CopyBatch(FrameArena& arena, const DrawBatch& batch) noexcept {
@@ -689,7 +726,8 @@ Result<UiFrameBatch> LaneUiRenderer::CopyBatch(FrameArena& arena, const DrawBatc
         if (const TextureEntry* entry = textures_.Find(resource)) {
             const bool gammaSource = entry->desc.usage == UiTextureUsage::RenderTarget &&
                                      SpaceOf(entry->desc) == UiTargetBlendSpace::Gamma;
-            textures.Value()[index] = {entry->handle, entry->desc.sampling, gammaSource};
+            const bool external = entry->desc.format == UiTextureFormat::External;
+            textures.Value()[index] = {entry->handle, entry->desc.sampling, gammaSource, external};
         }
     }
 
