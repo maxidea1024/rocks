@@ -5,6 +5,7 @@
 #include "ScriptWorldLog.h"
 #include "ScriptWorldRegeneration.h"
 
+#include <Base/Compiler.h>
 #include <Core/ScopeExit.h>
 #include <Platform/Fatal.h>
 #include <ScriptWorld/ScriptSession.h>
@@ -20,8 +21,12 @@ namespace rocks {
 ScriptSession::ScriptSession(Allocator& allocator, ScriptTypeShare* share) noexcept
     : allocator_(&allocator), share_(share), modules_(allocator), groupEnds_(allocator),
       pendingReload_(allocator), reloadReason_(allocator), reloadPairs_(allocator),
-      reloadEnded_(allocator), reloadRevised_(allocator), editPairs_(allocator),
-      editEnded_(allocator), editRevised_(allocator) {
+      reloadEnded_(allocator), reloadRevised_(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+      ,
+      editPairs_(allocator), editEnded_(allocator), editRevised_(allocator)
+#endif
+{
 }
 
 ScriptSession::~ScriptSession() noexcept {
