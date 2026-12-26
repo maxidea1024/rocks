@@ -52,6 +52,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeCallNodeProperties::functionVersion",
+      "id": "72e0727d56b64d688aa07c17ffc2f18e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeCallNodeProperties::inputs",
       "id": "583a91f0b7774e7cb2d5606d6af6bba0",
       "aliases": [],
@@ -89,6 +96,13 @@
       "kind": "field",
       "name": "rocks::PlumeCallNodeProperties::scriptVersion",
       "id": "304de473b10643c59607c6db6ba1fd9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeCallNodeProperties::specifiers",
+      "id": "0ec91014cc754719abe8a446ee2b06b2",
       "aliases": [],
       "retired": false
     },

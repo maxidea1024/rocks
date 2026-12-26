@@ -11,23 +11,30 @@
 #include <Core/Optional.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <Object/ObjectRegistry.h>
 #include <Plume/PlumeCompiledFormat.h>
 #include <Plume/PlumeCompiledSystemData.h>
+#include <Plume/PlumeDataPort.generated.h>
 #include <Plume/PlumeEmitter.generated.h>
 #include <Plume/PlumeEmitter.h>
 #include <Plume/PlumeEmitterSlot.h>
 #include <Plume/PlumeEmitterVersion.generated.h>
 #include <Plume/PlumeEmitterVersion.h>
+#include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumeSystem.generated.h>
 #include <Plume/PlumeSystem.h>
+#include <Plume/PlumeTypeLayout.h>
+#include <Plume/PlumeTypeRegistry.h>
 #include <PlumeCompiler/PlumeCachedCompile.h>
 #include <PlumeCompiler/PlumeCompileMessageCode.h>
 #include <PlumeCompiler/PlumeCompilerVersion.h>
 #include <PlumeCompiler/PlumeSystemAssetRequest.h>
 #include <PlumeCompiler/PlumeSystemCompileInputs.h>
+#include <PlumeCook/PlumeCollectPortEmitterDependencies.h>
 #include <PlumeCook/PlumeCutoutBake.h>
+#include <PlumeCook/PlumeMakePortObjects.h>
 #include <PlumeCook/PlumeSystemCook.h>
 #include <PlumeCook/PlumeSystemCookVersions.h>
 #include <PlumeSchema/PlumeAssetHooks.h>
@@ -172,6 +179,303 @@ Result<void> SwapSystemCompiled(ObjectRegistry& registry, const ObjectAccessCont
     const BulkDataRef held = value.Value()->compiled;
     value.Value()->compiled = compiled;
     compiled = held;
+    return Result<void>::Success();
+}
+
+// 쓰기 Borrow 안에서 portObjects를 held와 교환한다(9.9.6절 — 사본 handle ↔ 에디터 값).
+Result<void> SwapSystemPortObjects(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                   ObjectHandle handle, Array<ObjectHandle>& held) noexcept {
+    auto borrowed = registry.ResolveForWrite<PlumeSystem>(access, handle);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto value = borrowed.Value().Get();
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    PlumeSystem& system = *value.Value();
+    Array<ObjectHandle> previous(held.GetAllocator());
+    for (usize index = 0; index < system.portObjects.Size(); ++index) {
+        if (auto pushed = previous.TryPushBack(system.portObjects[index]); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (auto assigned = registry.AssignReferences(access, handle, system.portObjects, held.View());
+        !assigned) {
+        return assigned;
+    }
+
+    held = Move(previous);
+    return Result<void>::Success();
+}
+
+// 포트 객체 사본의 주인 찾기다(9.9.6절): 시스템, slot 이미터의 고른 판(찾을 때마다 빌리고 놓음),
+// 해석기가 푼 스크립트 판 기록.
+class SystemCookOwners final : public PlumePortOwnerLookup {
+public:
+    SystemCookOwners(ObjectRegistry& registry, const ObjectAccessContext& access,
+                     ObjectHandle system, Span<const PlumeCookResolvedVersion> versions) noexcept
+        : registry_(&registry), access_(&access), system_(system), versions_(versions) {
+    }
+
+    Result<ObjectHandle> FindSystem() const noexcept override {
+        return Result<ObjectHandle>::Success(system_);
+    }
+
+    Result<ObjectHandle> FindEmitter(int32 slot) const noexcept override {
+        auto borrowed = registry_->Resolve<PlumeSystem>(*access_, system_);
+        if (!borrowed) {
+            return Result<ObjectHandle>::Failure(borrowed.Error());
+        }
+
+        auto system = borrowed.Value().Get();
+        if (!system) {
+            return Result<ObjectHandle>::Failure(system.Error());
+        }
+
+        if (slot < 0 || static_cast<usize>(slot) >= system.Value()->emitters.Size()) {
+            return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+        }
+
+        const PlumeEmitterSlot& entry = system.Value()->emitters[static_cast<usize>(slot)];
+        auto emitterBorrow = registry_->Resolve<PlumeEmitter>(*access_, entry.emitter.Handle());
+        if (!emitterBorrow) {
+            return Result<ObjectHandle>::Failure(emitterBorrow.Error());
+        }
+
+        auto emitter = emitterBorrow.Value().Get();
+        if (!emitter) {
+            return Result<ObjectHandle>::Failure(emitter.Error());
+        }
+
+        const Guid wanted = PlumeSlotEmitterVersionId(entry, *emitter.Value());
+        for (usize index = 0; index < emitter.Value()->versions.Size(); ++index) {
+            const ObjectHandle candidate = emitter.Value()->versions[index];
+            auto version = registry_->Resolve<PlumeEmitterVersion>(*access_, candidate);
+            auto versionValue = version ? version.Value().Get()
+                                        : Result<PlumeEmitterVersion*>::Failure(version.Error());
+            if (versionValue && versionValue.Value()->version.id == wanted) {
+                return Result<ObjectHandle>::Success(candidate);
+            }
+        }
+
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
+    Result<ObjectHandle> FindScript(AssetId script, Guid version) const noexcept override {
+        for (const PlumeCookResolvedVersion& resolved : versions_) {
+            if (resolved.script == script && resolved.version == version) {
+                return Result<ObjectHandle>::Success(resolved.handle);
+            }
+        }
+
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
+private:
+    ObjectRegistry* registry_;
+    const ObjectAccessContext* access_;
+    ObjectHandle system_;
+    Span<const PlumeCookResolvedVersion> versions_;
+};
+
+// 사본을 모두 Discard한다(이름을 바로 비워 같은 Registry의 다음 쿠킹이 같은 이름을 쓴다).
+void SystemCookDiscardPorts(ObjectRegistry& registry, const ObjectAccessContext& access,
+                            PlumePortObjects& objects) noexcept {
+    for (RootRef<PlumeDataPort>& object : objects.objects) {
+        const ObjectHandle handle = object.Handle();
+        object.Reset();
+        if (!handle.IsNull()) {
+            if (auto discarded = registry.Discard(access, handle); !discarded) {
+                Log::Error(LogPlumeCook, "Plume port object copy could not be discarded ({Error})",
+                           ErrorCodeName(discarded.Error()));
+            }
+        }
+    }
+
+    objects.objects.Clear();
+}
+
+// 되돌리기 뒤 사본을 놓는다(9.9.6절 쿠킹 차례 5). portObjects 되돌리기(restored)가 실패해
+// 에디터 시스템이 아직 사본을 가리키면 먼저 비운다. 비우지도 못하면 Discard하지 않고 RootRef만
+// 놓는다(에디터 객체가 Discard된 객체를 가리키지 않게 — 오류는 부르는 쪽이 돌려준다).
+void SystemCookReleasePorts(ObjectRegistry& registry, const ObjectAccessContext& access,
+                            ObjectHandle handle, bool restored,
+                            PlumePortObjects& objects) noexcept {
+    if (!restored) {
+        auto borrowed = registry.ResolveForWrite<PlumeSystem>(access, handle);
+        auto system =
+            borrowed ? borrowed.Value().Get() : Result<PlumeSystem*>::Failure(borrowed.Error());
+        auto cleared = system
+                           ? registry.AssignReferences(access, handle, system.Value()->portObjects,
+                                                       Span<const ObjectHandle>())
+                           : Result<void>::Failure(system.Error());
+        if (!cleared) {
+            Log::Error(LogPlumeCook,
+                       "Plume port object copies were kept because the system still refers to "
+                       "them ({Error})",
+                       ErrorCodeName(cleared.Error()));
+            for (RootRef<PlumeDataPort>& object : objects.objects) {
+                object.Reset();
+            }
+
+            objects.objects.Clear();
+            return;
+        }
+    }
+
+    SystemCookDiscardPorts(registry, access, objects);
+}
+
+// 진단 주인의 related 에셋이다(시스템 — 이 에셋, 이미터 — slot id, 스크립트 — 스크립트 id).
+AssetId SystemCookIssueRelated(const CookContext& context, ObjectHandle asset,
+                               const PlumePortOwnerIssue& line) noexcept {
+    if (line.owner == PlumePortOwnerKind::Script) {
+        return line.script;
+    }
+
+    if (line.owner != PlumePortOwnerKind::Emitter) {
+        return SystemCookAsset(context);
+    }
+
+    auto borrowed = context.registry->Resolve<PlumeSystem>(context.access, asset);
+    auto system =
+        borrowed ? borrowed.Value().Get() : Result<PlumeSystem*>::Failure(borrowed.Error());
+    if (!system || line.emitter < 0 ||
+        static_cast<usize>(line.emitter) >= system.Value()->emitters.Size()) {
+        return AssetId{};
+    }
+
+    return AssetId{system.Value()->emitters[static_cast<usize>(line.emitter)].id};
+}
+
+// 기본값 표 진단을 쿠킹 진단으로 옮긴다(9.9.6절 표): 쓰는 원소는 Error(첫 줄), 쓰지 않는 시스템·
+// 이미터 원소는 경고.
+Result<void> SystemCookPortIssues(const CookContext& context, ObjectHandle asset,
+                                  const PlumePortObjects& objects) noexcept {
+    for (const PlumePortOwnerIssue& line : objects.issues) {
+        const uint32 kind = static_cast<uint32>(line.issue.kind);
+        if (line.used) {
+            Log::Error(LogPlumeCook,
+                       "Plume system cook of {Asset}: port default {Index} of node {Node} is "
+                       "invalid ({Kind})",
+                       SystemCookAsset(context), line.issue.index, line.issue.node, kind);
+            return SystemCookFail(context, AssetDiagnosticCode::PlumePortDefaultInvalid,
+                                  ErrorCode::InvalidArgument, kind,
+                                  SystemCookIssueRelated(context, asset, line));
+        }
+
+        if (line.owner == PlumePortOwnerKind::Script) {
+            continue;
+        }
+
+        if (auto warned =
+                SystemCookWarn(context, AssetDiagnosticCode::PlumePortDefaultUnused, kind);
+            !warned) {
+            return SystemCookFail(context, AssetDiagnosticCode::None, warned.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// User 포트 매개변수 객체 문제의 detail이다(9.9.6절).
+constexpr uint64 UserPortParameterNull = 1;
+constexpr uint64 UserPortParameterClassMismatch = 2;
+
+// User 근원마다 PlumeParameterArchive 차례(Object·DataPort 매개변수의 k번째)의 userParameterObjects
+// 원소가 null이 아니고 class가 근원 타입의 objectType과 같은지 본다.
+Result<void> SystemCookCheckUserPorts(const CookContext& context, ObjectHandle asset,
+                                      const PlumeCompiledSystemData& compiled) noexcept {
+    ObjectRegistry& registry = *context.registry;
+    const ObjectAccessContext& access = context.access;
+    NamePool* namePool = registry.Names();
+    if (namePool == nullptr) {
+        return SystemCookFail(context, AssetDiagnosticCode::None, ErrorCode::Unsupported);
+    }
+
+    NamePool& names = *namePool;
+    auto borrowed = registry.Resolve<PlumeSystem>(access, asset);
+    auto system =
+        borrowed ? borrowed.Value().Get() : Result<PlumeSystem*>::Failure(borrowed.Error());
+    if (!system) {
+        return SystemCookFail(context, AssetDiagnosticCode::None, system.Error());
+    }
+
+    const PlumeSystem& value = *system.Value();
+    for (const PlumeCompiledPortSourceData& source : compiled.portSources) {
+        if (source.kind != PlumePortSourceKind::User) {
+            continue;
+        }
+
+        const PlumePortClassDesc* desc = PlumePortRegistry::Find(source.type);
+        if (desc == nullptr) {
+            return SystemCookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+        }
+
+        ObjectHandle object;
+        bool found = false;
+        usize nextObject = 0;
+        for (const PlumeStoredParameter& stored : value.userParameters) {
+            auto typeText = names.Acquire(stored.type);
+            if (!typeText) {
+                return SystemCookFail(context, AssetDiagnosticCode::None, typeText.Error());
+            }
+
+            auto type = PlumeTypeRegistry::Find(typeText.Value().View());
+            const PlumeTypeLayout* layout =
+                type ? PlumeTypeRegistry::Layout(type.Value()) : nullptr;
+            if (layout == nullptr || (layout->typeClass != PlumeTypeClass::Object &&
+                                      layout->typeClass != PlumeTypeClass::DataPort)) {
+                continue;
+            }
+
+            auto nameText = names.Acquire(stored.name);
+            if (!nameText) {
+                return SystemCookFail(context, AssetDiagnosticCode::None, nameText.Error());
+            }
+
+            if (EqualsIgnoringAsciiCase(nameText.Value().View(), source.name.View())) {
+                found = true;
+                object = nextObject < value.userParameterObjects.Size()
+                             ? value.userParameterObjects[nextObject]
+                             : ObjectHandle{};
+                break;
+            }
+
+            ++nextObject;
+        }
+
+        uint64 problem = 0;
+        if (!found || object.IsNull()) {
+            problem = UserPortParameterNull;
+        } else {
+            auto objectType = registry.AcquireType(access, object);
+            if (!objectType) {
+                const ErrorCode error = objectType.Error();
+                if (error != ErrorCode::StaleHandle && error != ErrorCode::Destroyed) {
+                    return SystemCookFail(context, AssetDiagnosticCode::None, error);
+                }
+
+                problem = UserPortParameterNull;
+            } else if (objectType.Value().Id() != desc->objectType) {
+                problem = UserPortParameterClassMismatch;
+            }
+        }
+
+        if (problem != 0) {
+            Log::Error(LogPlumeCook,
+                       "Plume system cook of {Asset}: user port parameter {Name} has no object of "
+                       "its port class ({Problem})",
+                       SystemCookAsset(context), source.name.View(), problem);
+            return SystemCookFail(context, AssetDiagnosticCode::PlumeUserPortParameterInvalid,
+                                  ErrorCode::InvalidArgument, problem);
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -386,11 +690,84 @@ Result<void> SystemCookCollectLods(const CookContext& context, ObjectHandle asse
     return Result<void>::Success();
 }
 
+// 포트 이미터 의존(9.10.8절)을 compiled에서 모은다. merge면 slot에 없는 이름을 Warning으로 알리고,
+// 요청 이미터마다 판 의존 → 포트 의존(근원 차례) 차례로 중복 없이 dependencies에 담으며, 판 의존에
+// 없는 포트 의존이 있었으면 changed가 참이다. merge가 아니면(다시 컴파일 뒤 확인) dependencies에
+// 없는 포트 의존이 있으면 changed가 참이다. 오류: 모으기 오류, compiled slot id가 요청에 없음
+// CorruptData, OutOfMemory.
+Result<void> SystemCookPortDependencies(CookContext& context, Allocator& allocator,
+                                        ObjectHandle asset, const PlumeCompiledSystemData& compiled,
+                                        Span<const PlumeCookResolvedVersion> versions,
+                                        const PlumeSystemCompileInputs& inputs,
+                                        Array<Array<Guid>>& dependencies, bool merge,
+                                        bool& changed) noexcept {
+    changed = false;
+    const SystemCookOwners owners(*context.registry, context.access, asset, versions);
+    PlumePortEmitterDependencies found(allocator);
+    if (auto collected = PlumeCollectPortEmitterDependencies(*context.registry, context.access,
+                                                             compiled, owners, found);
+        !collected) {
+        return SystemCookFail(context, AssetDiagnosticCode::None, collected.Error());
+    }
+
+    if (merge) {
+        for (const PlumePortMissingEmitter& missing : found.missing) {
+            Log::Warning(LogPlumeCook,
+                         "Plume emitter {Emitter} of system {System} depends on emitter "
+                         "{Dependency}, which is not in the system",
+                         compiled.emitters[static_cast<usize>(missing.emitter)].name.View(),
+                         SystemCookAsset(context), missing.dependency.View());
+        }
+
+        dependencies.Clear();
+        for (const PlumeSystemCompileEmitter& emitter : inputs.emitters) {
+            auto added = dependencies.TryEmplaceBack(allocator);
+            if (!added || !added.Value()->TryAppend(emitter.emitterDependencies)) {
+                return SystemCookFail(context, AssetDiagnosticCode::None, ErrorCode::OutOfMemory);
+            }
+        }
+    }
+
+    for (usize slot = 0; slot < found.emitters.Size(); ++slot) {
+        if (found.emitters[slot].IsEmpty()) {
+            continue;
+        }
+
+        usize request = inputs.emitters.Size();
+        for (usize index = 0; index < inputs.emitters.Size(); ++index) {
+            if (inputs.emitters[index].id == compiled.emitters[slot].id) {
+                request = index;
+                break;
+            }
+        }
+
+        if (request == inputs.emitters.Size()) {
+            Log::Error(LogPlumeCook, "Plume system {Asset} compiled an emitter the request lacks",
+                       SystemCookAsset(context));
+            return SystemCookFail(context, AssetDiagnosticCode::None, ErrorCode::CorruptData);
+        }
+
+        for (const Guid& dependency : found.emitters[slot]) {
+            if (dependencies[request].Contains(dependency)) {
+                continue;
+            }
+
+            changed = true;
+            if (merge && !dependencies[request].TryPushBack(dependency)) {
+                return SystemCookFail(context, AssetDiagnosticCode::None, ErrorCode::OutOfMemory);
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 4–6단계(요청·컴파일·메시지)다. 성공하면 format에 결과 형식 byte를 둔다. 해석기·입력(자산
 // Borrow)은 이 함수 지역이라 반환 뒤 시스템을 쓰기로 빌릴 수 있다.
 Result<void> SystemCookCompile(CookContext& context, Allocator& allocator,
                                const nodegraph::NodeTypeRegistry& types, ObjectHandle asset,
-                               Span<const Guid> roots, Array<uint8>& format) noexcept {
+                               Span<const Guid> roots, Array<uint8>& format,
+                               Array<PlumeCookResolvedVersion>& versions) noexcept {
     ObjectRegistry& registry = *context.registry;
     const AssetId id = SystemCookAsset(context);
     PlumeCookScriptResolver resolver(allocator, registry, context.access, *context.dependencies,
@@ -414,14 +791,81 @@ Result<void> SystemCookCompile(CookContext& context, Allocator& allocator,
 
     PlumeCompileCache& cache = nuggets.HasValue() ? static_cast<PlumeCompileCache&>(*nuggets)
                                                   : static_cast<PlumeCompileCache&>(none);
-    auto compiled = CompilePlumeSystemCached(inputs.Request(), cache);
+    // 컴파일 하나다(메시지는 마지막 컴파일만 보고한다 — 9.10.8절 5단계).
+    auto compileOnce = [&]() noexcept -> Result<PlumeCachedCompile> {
+        auto compiled = CompilePlumeSystemCached(inputs.Request(), cache);
+        if (!compiled) {
+            (void)SystemCookFail(context, AssetDiagnosticCode::None, compiled.Error());
+            return compiled;
+        }
+
+        if (nuggets.HasValue() && nuggets->Mismatched()) {
+            (void)SystemCookFail(context, AssetDiagnosticCode::NuggetMismatch,
+                                 ErrorCode::InvalidArgument);
+            return Result<PlumeCachedCompile>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return compiled;
+    };
+
+    auto compiled = compileOnce();
     if (!compiled) {
-        return SystemCookFail(context, AssetDiagnosticCode::None, compiled.Error());
+        return Result<void>::Failure(compiled.Error());
     }
 
-    if (nuggets.HasValue() && nuggets->Mismatched()) {
-        return SystemCookFail(context, AssetDiagnosticCode::NuggetMismatch,
-                              ErrorCode::InvalidArgument);
+    // 1–4) 첫 컴파일이 성공하면 포트 이미터 의존을 모아 판 의존에 없는 것이 있으면 한 번 다시
+    // 컴파일한다(9.10.8절). 의존 배열은 다시 컴파일이 끝날 때까지 산다(요청이 가리킨다).
+    Array<Array<Guid>> dependencies(allocator);
+    if (compiled.Value().succeeded) {
+        PlumeCompiledSystemData first;
+        if (auto read = ReadPlumeCompiledSystemData(compiled.Value().format.View(), first); !read) {
+            return SystemCookFail(context, AssetDiagnosticCode::None, read.Error());
+        }
+
+        bool added = false;
+        if (auto merged = SystemCookPortDependencies(context, allocator, asset, first,
+                                                     resolver.ResolvedVersions(), inputs,
+                                                     dependencies, true, added);
+            !merged) {
+            return merged;
+        }
+
+        if (added) {
+            for (usize index = 0; index < inputs.emitters.Size(); ++index) {
+                inputs.emitters[index].emitterDependencies = dependencies[index].View();
+            }
+
+            compiled = compileOnce();
+            if (!compiled) {
+                return Result<void>::Failure(compiled.Error());
+            }
+
+            if (compiled.Value().succeeded) {
+                PlumeCompiledSystemData second;
+                if (auto read = ReadPlumeCompiledSystemData(compiled.Value().format.View(), second);
+                    !read) {
+                    return SystemCookFail(context, AssetDiagnosticCode::None, read.Error());
+                }
+
+                // 근원·객체가 같으니 의존이 늘지 않는다. 늘면 내부 불일치다.
+                bool grew = false;
+                if (auto checked = SystemCookPortDependencies(context, allocator, asset, second,
+                                                              resolver.ResolvedVersions(), inputs,
+                                                              dependencies, false, grew);
+                    !checked) {
+                    return checked;
+                }
+
+                if (grew) {
+                    Log::Error(LogPlumeCook,
+                               "Plume system {Asset} gained emitter dependencies on its second "
+                               "compile",
+                               id);
+                    return SystemCookFail(context, AssetDiagnosticCode::None,
+                                          ErrorCode::CorruptData);
+                }
+            }
+        }
     }
 
     if (nuggets.HasValue() && nuggets->FirstError() != ErrorCode::None) {
@@ -458,6 +902,13 @@ Result<void> SystemCookCompile(CookContext& context, Allocator& allocator,
     if (!compiled.Value().succeeded) {
         return SystemCookFail(context, AssetDiagnosticCode::PlumeSystemCompileFailed,
                               ErrorCode::InvalidArgument, firstError);
+    }
+
+    // 해석기가 없어지기 전에 푼 스크립트 판을 옮긴다(포트 객체 사본의 주인 찾기 — 9.9.6절).
+    for (const PlumeCookResolvedVersion& resolved : resolver.ResolvedVersions()) {
+        if (auto pushed = versions.TryPushBack(resolved); !pushed) {
+            return SystemCookFail(context, AssetDiagnosticCode::None, pushed.Error());
+        }
     }
 
     format = Move(compiled.Value().format);
@@ -533,6 +984,7 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
 
     // 3) 이미터 검사와 호출 대상 모으기.
     Array<uint8> format(allocator);
+    Array<PlumeCookResolvedVersion> versions(allocator);
     Result<void> compiled = Result<void>::Success();
     {
         SystemCookSlotCheck check;
@@ -548,8 +1000,8 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
                                       0, check.related);
         } else {
             // 4–6) 해석기 미리 열기·요청·컴파일·메시지.
-            compiled =
-                SystemCookCompile(context, allocator, types, asset.Value(), roots.View(), format);
+            compiled = SystemCookCompile(context, allocator, types, asset.Value(), roots.View(),
+                                         format, versions);
         }
     }
 
@@ -585,37 +1037,88 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
         return collected;
     }
 
-    // 9) 형식 byte·cutout·LOD 값을 교환해 쓰고, 성공·실패 모두 다시 교환한다.
+    // 9) 포트 객체 사본(시스템 하위 객체)과 기본값 표·User 포트 매개변수 검사(9.9.6절 — 모든 굽기
+    // 뒤, 교환 앞). 사본은 이 함수의 모든 반환 길에서 Discard한다.
+    PlumePortObjects portObjects(allocator);
+    {
+        const SystemCookOwners owners(registry, access, asset.Value(), versions.View());
+        if (auto made = PlumeMakePortObjects(registry, access, compiledData, owners, asset.Value(),
+                                             portObjects);
+            !made) {
+            return SystemCookFail(context, AssetDiagnosticCode::None, made.Error());
+        }
+    }
+
+    if (auto checked = SystemCookPortIssues(context, asset.Value(), portObjects); !checked) {
+        SystemCookDiscardPorts(registry, access, portObjects);
+        return checked;
+    }
+
+    if (auto checked = SystemCookCheckUserPorts(context, asset.Value(), compiledData); !checked) {
+        SystemCookDiscardPorts(registry, access, portObjects);
+        return checked;
+    }
+
+    Array<ObjectHandle> heldPorts(allocator);
+    for (const RootRef<PlumeDataPort>& object : portObjects.objects) {
+        if (auto pushed = heldPorts.TryPushBack(object.Handle()); !pushed) {
+            SystemCookDiscardPorts(registry, access, portObjects);
+            return SystemCookFail(context, AssetDiagnosticCode::None, pushed.Error());
+        }
+    }
+
+    // 10) 형식 byte·cutout·LOD 값·portObjects를 교환해 쓰고, 성공·실패 모두 역순으로 다시 교환한다.
     CookChainedBulkSource bulk(allocator, context.bulkSource);
     auto added = bulk.Add(format.View());
     if (!added) {
+        SystemCookDiscardPorts(registry, access, portObjects);
         return SystemCookFail(context, AssetDiagnosticCode::None, added.Error());
     }
 
     BulkDataRef held = added.Value();
     if (auto swapped = SwapSystemCompiled(registry, access, asset.Value(), held); !swapped) {
+        SystemCookDiscardPorts(registry, access, portObjects);
         return SystemCookFail(context, AssetDiagnosticCode::None, swapped.Error());
     }
 
     if (auto exchanged = cutouts.Exchange(context); !exchanged) {
         (void)SwapSystemCompiled(registry, access, asset.Value(), held);
+        SystemCookDiscardPorts(registry, access, portObjects);
         return exchanged;
     }
 
     if (auto exchanged = lods.Exchange(context); !exchanged) {
         (void)cutouts.Restore(context);
         (void)SwapSystemCompiled(registry, access, asset.Value(), held);
+        SystemCookDiscardPorts(registry, access, portObjects);
         return exchanged;
+    }
+
+    if (auto exchanged = SwapSystemPortObjects(registry, access, asset.Value(), heldPorts);
+        !exchanged) {
+        (void)lods.Restore(context);
+        (void)cutouts.Restore(context);
+        (void)SwapSystemCompiled(registry, access, asset.Value(), held);
+        SystemCookDiscardPorts(registry, access, portObjects);
+        return SystemCookFail(context, AssetDiagnosticCode::None, exchanged.Error());
     }
 
     CookContext write = context;
     write.bulkSource = &bulk;
     Result<void> cooked = WriteCookedPackage(write, 0);
-    // 되돌리기 실패는 에디터 객체에 쿠킹 값이 남은 것이라 쓰기 오류보다 먼저 알린다.
+    // 역순으로 모두 되돌린 뒤 사본을 놓는다. 되돌리기 실패는 에디터 객체에 쿠킹 값이 남은 것이라
+    // 쓰기 오류보다 먼저 알린다.
+    auto portsRestored = SwapSystemPortObjects(registry, access, asset.Value(), heldPorts);
     auto lodsRestored = lods.Restore(context);
     auto cutoutsRestored = cutouts.Restore(context);
-    if (auto restored = SwapSystemCompiled(registry, access, asset.Value(), held); !restored) {
-        return SystemCookFail(context, AssetDiagnosticCode::None, restored.Error());
+    auto compiledRestored = SwapSystemCompiled(registry, access, asset.Value(), held);
+    SystemCookReleasePorts(registry, access, asset.Value(), portsRestored.IsOk(), portObjects);
+    if (!compiledRestored) {
+        return SystemCookFail(context, AssetDiagnosticCode::None, compiledRestored.Error());
+    }
+
+    if (!portsRestored) {
+        return SystemCookFail(context, AssetDiagnosticCode::None, portsRestored.Error());
     }
 
     if (!lodsRestored) {

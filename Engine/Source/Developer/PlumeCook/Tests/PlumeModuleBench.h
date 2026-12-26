@@ -315,7 +315,7 @@ public:
         for (usize index = 0; index < ids_.Size(); ++index) {
             if (ids_[index] == script && (version == Guid{} || version == versionIds_[index])) {
                 return Result<PlumeResolvedScript>::Success(
-                    PlumeResolvedScript{&Graph(index), Variables(index)});
+                    PlumeResolvedScript{&Graph(index), Variables(index), versionIds_[index]});
             }
         }
 

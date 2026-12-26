@@ -23,10 +23,13 @@ enum class PlumeCompiledSection : uint32 {
     EmitterOrder = 12,
     // 시스템 단계 static 변수 기록이다(형식 7 — 선택 구역, Docs/Design/Plume/10-Renderers/
     // 10.17-Pu7dMeshPrep.ko.md 10.17.2절).
-    StaticVariables = 13
+    StaticVariables = 13,
+    // 포트 근원 테이블이다(형식 9 — PortBindings와 함께 있거나 함께 없다, Docs/Design/Plume/
+    // 09-DataPorts/09.9-Pu8cPortCook.ko.md 9.9.4절).
+    PortSources = 14
 };
 
 // 구역 종류 수다(값 1..PlumeCompiledSectionCount).
-inline constexpr uint32 PlumeCompiledSectionCount = 13;
+inline constexpr uint32 PlumeCompiledSectionCount = 14;
 
 } // namespace rocks
