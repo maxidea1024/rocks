@@ -298,6 +298,12 @@ Result<void> FillShow(ui::MenuBuilder& menu, Allocator&,
     // 다른 show flag는 렌더러에 생길 때 더한다(37.14절 5).
     menu.BeginSection(Text(EditorViewportCommonShowFlagsHeading));
     AddViewportCommand(menu, target, EditorViewportToggleGridCommand, ui::MenuCheckKind::Check);
+    for (const Guid id : target.showFlags) {
+        if (target.showCommands != nullptr && target.showCommands->IsMapped(id)) {
+            menu.AddCommand(id, *target.showCommands, ui::MenuCheckKind::Check);
+        }
+    }
+
     return Result<void>::Success();
 }
 

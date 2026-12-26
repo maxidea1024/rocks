@@ -31,6 +31,12 @@ public:
     // 이 공급자의 view를 실은 장면 프레임이 받아들여진 뒤 부른다(STD197 — 요소가 다시 그린다).
     virtual void OnSceneViewDrawn() noexcept = 0;
 
+    // 받아들여진 장면 프레임의 모든 공급자가 OnSceneViewDrawn을 받은 뒤, 그 프레임에 view를 실은
+    // 공급자마다 한 번 부른다(37.19절 STD349 — 화면마다 보인 다음 한 번 할 일). 기본은 아무 일도
+    // 없다.
+    virtual void OnSceneFrameDrawn() noexcept {
+    }
+
     // 이 공급자 World의 장면이 바뀐 프레임이 받아들여진 뒤 부른다(37.13절 4 바뀜 마커 — 메시·
     // 머티리얼 Ready, 변환·광원 변경 등). Realtime이 꺼진 viewport가 다시 그리기를 요청한다. 안에서
     // 등록 토큰을 놓지 않는다.

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Base/Guid.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
@@ -28,6 +30,10 @@ struct EditorViewportToolbarTarget {
     const ui::CommandList* commands = nullptr;
     // 숫자 칸 글자 셰이퍼다.
     SharedPtr<ui::TextShaper> shaper{};
+    // Show 메뉴 "Common Show Flags"의 Grid 뒤에 체크 항목으로 넣을 명령이다(그 viewport에만 있는
+    // 표시 — 레벨 viewport의 Navigation). showCommands가 null이거나 묶지 않은 명령은 빠진다.
+    const ui::CommandList* showCommands = nullptr;
+    Span<const Guid> showFlags{};
 };
 
 // viewport 툴바 오른쪽 콤보 다섯을 더한다(Docs/Design/RocksStrata 37.12절 6·48.4절 4 — UE

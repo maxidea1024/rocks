@@ -160,8 +160,24 @@ inline constexpr LevelEditorActorCommand LevelEditorActorCommands[] = {
      {.key = input::Key::E, .shift = true, .control = true}},
 };
 
-// set에 선택 명령·보이기 명령·Actor 메뉴 명령을 정의한다(이미 정의돼 있으면 그대로 — 모듈을 다시
-// 시작해도 같은 정의). 오류는 ui::CommandSet::Add의 것이다.
+// Show 메뉴의 표시 명령 한 줄이다(정의만 — 실행은 레벨 viewport 패널이 묶는다).
+struct LevelEditorShowFlagCommand {
+    Guid id;
+    TextLiteral label;
+    TextLiteral description;
+    ui::KeyChord chord;
+};
+
+// 표시 명령 전부다(37.19절 STD350 — UE show flag "Navigation"과 기본 단축키 P).
+inline constexpr LevelEditorShowFlagCommand LevelEditorShowFlagCommands[] = {
+    {LevelEditorToggleNavigationCommand,
+     Loc("LevelEditor.Commands.ShowNavigation", "Navigation"),
+     Loc("LevelEditor.Commands.ShowNavigationToolTip", "Show Navigation"),
+     {.key = input::Key::P}},
+};
+
+// set에 선택 명령·보이기 명령·Actor 메뉴 명령·표시 명령을 정의한다(이미 정의돼 있으면 그대로 —
+// 모듈을 다시 시작해도 같은 정의). 오류는 ui::CommandSet::Add의 것이다.
 Result<void> DefineLevelEditorCommands(ui::CommandSet& set) noexcept;
 
 } // namespace rocks::editor

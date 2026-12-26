@@ -2,6 +2,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Viewport/LevelNavigationDisplay.h"
 #include "../Private/Viewport/LevelViewportPreferences.h"
 
 #include <Config/ConfigContext.h>
@@ -26,7 +27,8 @@
 // 레벨 viewport 사용자 설정 시험이다(Docs/Design/RocksStrata 37.12절 7 — STD203, Placement 시험
 // 꼴): 붙지 않으면 자기 값(viewport마다·빈 key 거부), 붙으면 사용자 층에 써서 Editor 파일로 저장,
 // 저장 파일을 새 문맥이 읽어 되살림, 다른 viewport를 써도 앞 viewport 값이 남음, 놓으면 마지막
-// 값을 자기 값으로, 사용자 층 없으면 메모리 값, 등록 없는 문맥 NotFound, 조작 설정(37.15절 2).
+// 값을 자기 값으로, 사용자 층 없으면 메모리 값, 등록 없는 문맥 NotFound, 조작 설정(37.15절 2),
+// navmesh 표시 전환(37.19절).
 namespace level_viewport_preferences_tests_file {
 
 using namespace rocks;
@@ -313,6 +315,47 @@ TEST(LevelViewportPreferences_ControlSettingsFollowUserLayer) {
     CHECK(synced == 1);
     CHECK(fixture.config->Get<editor::LevelViewportControlSettings>().invertMiddleMousePan);
     CHECK(fixture.config->OnSynced().Remove(handle.Value()));
+}
+
+// Show > Navigation은 navigation.draw를 뒤집는다(37.19절 STD350): 변수가 없으면 쓸 수 없고, 바꾼
+// 값은 다음 Sync에 들며, 다른 쪽이 바꾼 값도 바뀐 것으로 안다.
+TEST(LevelNavigationDisplay_TogglesTheVariable) {
+    ViewportPrefsFixture fixture("navigation-display", false);
+    editor::LevelNavigationDisplay display(fixture.allocator);
+    CHECK(!display.IsAvailable());
+    CHECK(!display.IsShown());
+    display.Toggle();
+    display.Attach(fixture.config.Get());
+    CHECK(!display.IsAvailable());
+
+    REQUIRE(fixture.config->RegisterConsoleRegion("navigation"));
+    config::DynamicVarDefinition draw;
+    draw.name = editor::LevelNavigationDrawVariable;
+    draw.help = "Draws the navigation mesh.";
+    REQUIRE(fixture.config->RegisterDynamic(draw));
+    CHECK(display.IsAvailable());
+    CHECK(!display.IsShown());
+    CHECK(!display.HasChanged());
+
+    display.Toggle();
+    CHECK(!display.IsShown());
+    REQUIRE(fixture.config->Sync());
+    CHECK(display.IsShown());
+    CHECK(display.HasChanged());
+    CHECK(!display.HasChanged());
+
+    display.Toggle();
+    REQUIRE(fixture.config->Sync());
+    CHECK(!display.IsShown());
+    CHECK(display.HasChanged());
+
+    // 다른 viewport가 바꿔도 안다.
+    editor::LevelNavigationDisplay other(fixture.allocator);
+    other.Attach(fixture.config.Get());
+    other.Toggle();
+    REQUIRE(fixture.config->Sync());
+    CHECK(display.IsShown());
+    CHECK(display.HasChanged());
 }
 
 } // namespace level_viewport_preferences_tests_file

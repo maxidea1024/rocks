@@ -1,6 +1,8 @@
 #pragma once
 
+#include "LevelNavigationDisplay.h"
 #include "LevelSelectionOutline.h"
+#include "LevelViewportDebugTexts.h"
 #include "LevelViewportPicking.h"
 #include "LevelViewportToolbarContext.h"
 
@@ -188,6 +190,16 @@ public:
         return outline_;
     }
 
+    // LevelEditor 셋의 명령 목록이다(선택·보이기·Navigation 표시 — 셋이 없으면 null, 시험).
+    const ui::CommandList* LevelCommands() const noexcept {
+        return levelCommands_.Get();
+    }
+
+    // 디버그 글자다(37.19절 — 시험).
+    const LevelViewportDebugTexts& DebugTexts() const noexcept {
+        return debugTexts_;
+    }
+
     // 셸 self-check다(37.12절 10 — 툴바 묶음·명령 실행·안내 글). 실패마다 Error 뒤 거짓이다.
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
@@ -218,6 +230,7 @@ private:
                           Span<const ObjectHandle> objects) noexcept override;
     bool FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept override;
     void OnSceneViewDrawn() noexcept override;
+    void OnSceneFrameDrawn() noexcept override;
     void OnSceneChanged() noexcept override;
     Result<void> DrawSceneViewElements(const render::ViewDesc& view,
                                        SceneViewElements& out) noexcept override;
@@ -258,6 +271,8 @@ private:
     // 조작 설정(LevelViewportControlSettings)을 조작에 넣는다(37.15절 2 — 시작·Sync마다). 문맥에
     // 등록되지 않았으면 기본값이고 Warning 한 번이다.
     void ApplyControlSettings() noexcept;
+    // 설정 Sync가 끝났다(조작 설정과 navmesh 표시를 맞춘다).
+    void OnSettingsSynced() noexcept;
     // Tryout 중 Tryout 키면 참이다(창 목록이 받는다 — Outliner와 같다).
     bool YieldsToTryout(const ui::KeyChord& chord) const noexcept;
 
@@ -286,6 +301,9 @@ private:
     // viewport 클릭·사각형 선택(42.9절 3·4)과 선택 외곽선 표시(42.9절 5)다.
     LevelViewportPicking picking_;
     LevelSelectionOutline outline_;
+    // 편집 World의 디버그 글자와 navmesh 표시 전환이다(37.19절).
+    LevelViewportDebugTexts debugTexts_;
+    LevelNavigationDisplay navigationDisplay_;
     SharedPtr<ui::Overlay> toolBarHost_;
     SharedPtr<ui::TextLabel> hint_;
     // 조명 알림 글과 그 바탕 상자다.

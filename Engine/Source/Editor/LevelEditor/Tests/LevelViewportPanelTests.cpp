@@ -329,6 +329,17 @@ TEST(LevelViewportPanel_CommandsHintsAndViews) {
         CHECK(panel.Viewport().ViewMode() == render::RenderViewMode::Lit);
         CHECK(commands->IsChecked(EditorViewportLitModeCommand));
 
+        // Navigation은 레벨 목록의 체크 명령이다(37.19절). 설정 문맥이 없어 켜지지 않는다.
+        const ui::CommandList* levelCommands = panel.LevelCommands();
+        REQUIRE(levelCommands != nullptr);
+        CHECK(panel.ToolbarTarget().showCommands == levelCommands);
+        REQUIRE(panel.ToolbarTarget().showFlags.Size() == 1);
+        CHECK(panel.ToolbarTarget().showFlags[0] == LevelEditorToggleNavigationCommand);
+        CHECK(levelCommands->IsMapped(LevelEditorToggleNavigationCommand));
+        CHECK(!levelCommands->IsEnabled(LevelEditorToggleNavigationCommand));
+        CHECK(!levelCommands->IsChecked(LevelEditorToggleNavigationCommand));
+        CHECK(panel.DebugTexts().Layer());
+
         // Realtime은 체크 명령이다(저장 없음 — preferences가 없다).
         const bool realtime = panel.Viewport().IsRealtime();
         CHECK(commands->Execute(EditorViewportToggleRealtimeCommand));

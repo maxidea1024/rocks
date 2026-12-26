@@ -40,6 +40,7 @@
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
+#include <UiWorld/DebugTextLayer.h>
 
 namespace rocks::editor {
 
@@ -76,6 +77,9 @@ constexpr Guid LevelViewportForwardedCommands[] = {
     EditorViewportCycleCoordinateSystemCommand,
 };
 
+// Show 메뉴에서 Grid 뒤에 오는 명령이다(37.19절).
+constexpr Guid LevelViewportShowFlags[] = {LevelEditorToggleNavigationCommand};
+
 // 왼쪽 위 원점 배치 변환이다(x, y만큼 옮긴다).
 ui::AffineTransform2D LevelViewportOffset(float x, float y) noexcept {
     return {1, 0, 0, 1, x, y};
@@ -87,7 +91,8 @@ LevelViewportPanel::LevelViewportPanel(Allocator& allocator, EditorLevelSession&
                                        SharedPtr<ui::TextShaper> shaper,
                                        const LevelViewportPanelArgs& args) noexcept
     : Element(allocator), allocator_(allocator), session_(session), shaper_(Move(shaper)),
-      args_(args), toolbarContext_{this}, picking_(allocator), outline_(allocator) {
+      args_(args), toolbarContext_{this}, picking_(allocator), outline_(allocator),
+      navigationDisplay_(allocator) {
     views_ = args_.views != nullptr ? args_.views
                                     : (args_.scenes != nullptr ? &args_.scenes->Views() : nullptr);
 }
@@ -182,6 +187,10 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     }
 
     guide_ = Move(guide.Value());
+    if (auto ready = debugTexts_.Initialize(allocator_, shaper_); !ready) {
+        return ready;
+    }
+
     auto gizmo =
         UniquePtr<LevelViewportGizmo>::TryMake(allocator_, allocator_, session_, *viewport_);
     if (!gizmo) {
@@ -240,10 +249,11 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
 
     // 조작 설정을 넣고 바뀌면 다시 읽는다(37.15절 2 — Editor Preferences에서 바꾼 값은 Sync로
     // 들어온다).
+    navigationDisplay_.Attach(args_.settings);
     if (args_.settings != nullptr) {
         ApplyControlSettings();
         auto synced = args_.settings->OnSynced().TryAddLambda(
-            [self](const config::SyncChanges&) noexcept { self->ApplyControlSettings(); });
+            [self](const config::SyncChanges&) noexcept { self->OnSettingsSynced(); });
         if (!synced) {
             return Result<void>::Failure(synced.Error());
         }
@@ -269,10 +279,17 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
 
     if (built) {
         built = BuildLevelCommands();
+        toolbarTarget_.showCommands = levelCommands_.Get();
+        toolbarTarget_.showFlags = Span<const Guid>(LevelViewportShowFlags);
     }
 
     if (built) {
         built = TryAddChild(viewport_);
+    }
+
+    // 글자는 장면 위, 가이드와 안내 글 아래다.
+    if (built) {
+        built = TryAddChild(debugTexts_.Layer());
     }
 
     if (built) {
@@ -348,6 +365,14 @@ void LevelViewportPanel::ApplyControlSettings() noexcept {
 
     const auto& controls = *static_cast<const LevelViewportControlSettings*>(value);
     viewport_->Navigation().SetInvertMiddleMousePan(controls.invertMiddleMousePan);
+}
+
+void LevelViewportPanel::OnSettingsSynced() noexcept {
+    ApplyControlSettings();
+    // Realtime이 꺼져도 켜고 끈 navmesh가 바로 보인다(메뉴, 단축키, 콘솔 어디서 바꿔도 같다).
+    if (navigationDisplay_.HasChanged()) {
+        viewport_->RequestRedraw();
+    }
 }
 
 void LevelViewportPanel::ApplySavedSettings() noexcept {
@@ -459,6 +484,11 @@ Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept 
     }
 
     if (arranged) {
+        arranged = debugTexts_.Layer()->ArrangeIfNeeded(
+            geometry.MakeChild({width, below}, LevelViewportOffset(0, bar), {}, {}));
+    }
+
+    if (arranged) {
         arranged = guide_->ArrangeIfNeeded(
             geometry.MakeChild({width, below}, LevelViewportOffset(0, bar), {}, {}));
     }
@@ -528,11 +558,17 @@ bool LevelViewportPanel::FillSceneView(render::ViewDesc& view, render::ViewId id
 void LevelViewportPanel::OnSceneViewDrawn() noexcept {
     picking_.NoteDrawn();
     viewport_->NotifySceneFrame();
+    debugTexts_.Show(session_.GetWorld(), viewport_->Navigation().Camera(), viewport_->PixelSize(),
+                     viewport_->DpiScale());
     // 결과를 기다리는 동안 프레임을 이어 돌린다(결과 통지는 다음 장면 프레임이 거둔다 — Realtime이
     // 꺼져도 결과 도착으로 끝난다, 42.9절 3).
     if (picking_.HasPending()) {
         viewport_->RequestRedraw();
     }
+}
+
+void LevelViewportPanel::OnSceneFrameDrawn() noexcept {
+    debugTexts_.NoteShown(session_.GetWorld());
 }
 
 void LevelViewportPanel::OnSceneChanged() noexcept {
@@ -679,6 +715,22 @@ Result<void> LevelViewportPanel::BuildLevelCommands() noexcept {
     }
 
     if (auto mapped = MapLevelCommands(*list.Value(), allocator_, session_); !mapped) {
+        return mapped;
+    }
+
+    // 표시는 viewport의 것이라 Outliner와 나누지 않는다(37.19절).
+    LevelViewportPanel* self = this;
+    if (auto mapped =
+            list.Value()->Map(LevelEditorToggleNavigationCommand,
+                              {.execute = Delegate<void()>::CreateLambda(
+                                   [self]() noexcept { self->navigationDisplay_.Toggle(); }),
+                               .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
+                                   return self->navigationDisplay_.IsAvailable();
+                               }),
+                               .isChecked = Delegate<bool()>::CreateLambda([self]() noexcept {
+                                   return self->navigationDisplay_.IsShown();
+                               })});
+        !mapped) {
         return mapped;
     }
 
@@ -833,8 +885,9 @@ void LevelViewportPanel::BuildToolBar() noexcept {
 
 void LevelViewportPanel::ConnectView() noexcept {
     registration_.Reset();
-    // 앞 World의 그림을 새 World나 안내 글 아래 남기지 않는다(37.13절 4 STD299).
+    // 앞 World의 그림과 글자를 새 World나 안내 글 아래 남기지 않는다(37.13절 4 STD299).
     viewport_->DropSceneImage();
+    debugTexts_.Clear();
     World* world = session_.GetWorld();
     if (views_ == nullptr || world == nullptr) {
         return;

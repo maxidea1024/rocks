@@ -279,6 +279,12 @@ void SceneViewRegistry::NotifyDrawn() noexcept {
         }
     }
 
+    for (usize index = 0; index < drawn_.Size(); ++index) {
+        if (Entry* entry = entries_.Find(drawn_[index])) {
+            entry->provider->OnSceneFrameDrawn();
+        }
+    }
+
     notifying_ = false;
     drawn_.Clear();
 }
