@@ -98,7 +98,7 @@ private:
         ObjectHandle object{};
     };
 
-    InlineArray<Place, 16> places_;
+    InlineArray<Place, 512> places_;
 };
 
 // 가리키는 객체 하나를 복제하는 두 쪽이다. 문(door)은 두 쪽에 따로 있고 복제하지 않는다.
@@ -437,6 +437,142 @@ TEST(NetPlacedReference_LostDefinitionsAreSentAgain) {
         (void)Deliver(small.server, small.client, small.connection, WholePacket);
         CHECK(small.Target() == small.doorHere.Handle());
     }
+}
+
+// 확인만 잃은 정의는 다시 온다. 받는 쪽에는 같은 번호의 같은 내용이다.
+TEST(NetPlacedReference_RepeatedDefinitionsAreTheSame) {
+    ReplicationTypes types;
+    LogCounter logs(types.allocator);
+    PlacedRig rig(types);
+    rig.OpenHere();
+    rig.Exchange();
+    rig.Point(rig.door.Handle());
+    rig.server.Pass();
+    TestPacket arrived;
+    WritePacket(rig.server, rig.connection, arrived, WholePacket);
+    const uint64 once = rig.server.stats.Total(StatReplTokenBytes);
+    REQUIRE((once != 0 && ReadPacket(rig.client, arrived.Body()) == ErrorCode::None));
+    Resolve(rig.server, rig.connection, arrived, false);
+    rig.server.Pass();
+    TestPacket again;
+    WritePacket(rig.server, rig.connection, again, WholePacket);
+    CHECK(rig.server.stats.Total(StatReplTokenBytes) == once * 2);
+    CHECK(ReadPacket(rig.client, again.Body()) == ErrorCode::None);
+    Resolve(rig.server, rig.connection, again, true);
+    CHECK(rig.Target() == rig.doorHere.Handle());
+    rig.Point(rig.lever.Handle());
+    rig.Exchange();
+    rig.Point(rig.door.Handle());
+    rig.Exchange();
+    CHECK(rig.Target() == rig.doorHere.Handle());
+    CHECK((logs.warnings == 0 && logs.errors == 0));
+}
+
+// 이름표는 서버 하나에 하나지만 무엇을 아는지는 연결마다 다르다.
+TEST(NetPlacedReference_ConnectionsLearnNamesSeparately) {
+    ReplicationTypes types;
+    LogCounter logs(types.allocator);
+    PlacedRig rig(types);
+    rig.OpenHere();
+    rig.Point(rig.door.Handle());
+    rig.Exchange();
+    const uint64 once = rig.server.stats.Total(StatReplTokenBytes);
+
+    // 늦게 들어온 연결이다. 아는 이름이 없으므로 정의가 다시 간다.
+    TestPlaces lateHere;
+    ClientSide late(types, {.maxObjects = 1024, .placed = &lateHere, .verifyPlaced = true});
+    auto door = late.registry.NewObject<ReplicatedWriter>(late.host.access,
+                                                          TypeIdOf<ReplicatedWriter>(), {}, {});
+    REQUIRE(door);
+    lateHere.Set(NameOf(1), door.Value().Handle());
+    const uint32 second = rig.server.replication.AddConnection(0).Value();
+    TestPacket lost;
+    rig.server.Pass();
+    WritePacket(rig.server, second, lost, WholePacket);
+    REQUIRE(lost.bytes != 0);
+    CHECK(rig.server.stats.Total(StatReplTokenBytes) == once * 2);
+    Resolve(rig.server, second, lost, false);
+
+    // 한쪽이 잃은 것은 다른 쪽에 다시 가지 않는다.
+    rig.Point(rig.lever.Handle());
+    rig.Exchange();
+    CHECK(rig.Target() == rig.leverHere.Handle());
+    rig.Point(rig.door.Handle());
+    rig.Exchange();
+    CHECK(rig.Target() == rig.doorHere.Handle());
+    const uint64 before = rig.server.stats.Total(StatReplTokenBytes);
+    (void)Deliver(rig.server, late, second, WholePacket);
+    CHECK(rig.server.stats.Total(StatReplTokenBytes) > before);
+    const ReplicatedReferences* copy = late.Get<ReplicatedReferences>(rig.id);
+    REQUIRE(copy != nullptr);
+    CHECK(copy->target.Handle() == door.Value().Handle());
+    const uint64 after = rig.server.stats.Total(StatReplTokenBytes);
+    rig.Point(ObjectHandle{});
+    rig.Exchange();
+    (void)Deliver(rig.server, late, second, WholePacket);
+    rig.Point(rig.door.Handle());
+    rig.Exchange();
+    (void)Deliver(rig.server, late, second, WholePacket);
+    CHECK(rig.server.stats.Total(StatReplTokenBytes) == after);
+    CHECK((logs.warnings == 0 && logs.errors == 0));
+}
+
+// 한 레코드가 이름 수백 개를 싣는다. 패킷에 들어가지 않으므로 메시지로 간다.
+TEST(NetPlacedReference_OneRecordCarriesManyNames) {
+    constexpr uint32 Count = 300;
+    ReplicationTypes types;
+    String text(types.allocator);
+    LogCounter logs(types.allocator, &text);
+    PlacedRig rig(types);
+    Array<RootRef<ReplicatedWriter>> there(types.allocator);
+    Array<RootRef<ReplicatedWriter>> here(types.allocator);
+    auto& named = rig.server.Get(rig.from).named;
+    for (uint32 index = 0; index < Count; ++index) {
+        REQUIRE(there.TryPushBack(rig.server.Make<ReplicatedWriter>()));
+        REQUIRE(here.TryPushBack(rig.MakeHere()));
+        rig.there.Set(NameOf(100 + index, index % 3), there[index].Handle());
+        REQUIRE(named.InsertOrAssign(static_cast<int32>(index),
+                                     WeakObjectRef<Object>(there[index].Handle())));
+    }
+
+    const auto found = [&]() noexcept {
+        uint32 count = 0;
+        const ReplicatedReferences* copy = rig.client.Get<ReplicatedReferences>(rig.id);
+        for (uint32 index = 0; copy != nullptr && index < Count; ++index) {
+            const WeakObjectRef<Object>* each = copy->named.Find(static_cast<int32>(index));
+            CHECK((each != nullptr &&
+                   (each->Handle().IsNull() || each->Handle() == here[index].Handle())));
+            count += each != nullptr && !each->Handle().IsNull() ? 1 : 0;
+        }
+
+        return count;
+    };
+    rig.server.Mark(rig.from.Handle(), "named");
+    rig.Exchange();
+    CHECK(rig.server.stats.Value(StatReplPlacedNames) == static_cast<double>(Count));
+    CHECK(found() == 0);
+    // 레벨이 반만 올라왔다가 모두 올라오고, 다시 반이 내려간다.
+    for (uint32 index = 0; index < Count; index += 2) {
+        rig.here.Set(NameOf(100 + index, index % 3), here[index].Handle());
+    }
+
+    rig.Exchange();
+    CHECK(found() == Count / 2);
+    for (uint32 index = 1; index < Count; index += 2) {
+        rig.here.Set(NameOf(100 + index, index % 3), here[index].Handle());
+    }
+
+    rig.Exchange();
+    CHECK(found() == Count);
+    for (uint32 index = 0; index < Count; index += 2) {
+        rig.here.Set(NameOf(100 + index, index % 3), ObjectHandle{});
+    }
+
+    rig.Exchange();
+    CHECK(found() == Count / 2);
+    // 레코드가 크다는 말뿐이다.
+    CHECK((logs.warnings == 1 && logs.errors == 0));
+    CHECK(text.Contains("A record of", StringComparison::CaseSensitive));
 }
 
 // 두 쪽의 이름표 번호가 달라도 상태의 합과 글은 같다.
