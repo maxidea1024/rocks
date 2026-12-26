@@ -111,14 +111,14 @@ enum RenderInstanceFlagBits : uint32 {
     // 정적 조명을 쓰고 정적 그림자를 드리운다(UE HasStaticLighting ∧ CastsStaticShadow — 움직이지
     // 않는 정적 메시의 castShadow ∧ castStaticShadow, Renderer 30.6.6절 RS7e2c). 굽지 않은 그림자의
     // 미리 보기를 끈 게임이 본다.
-    RenderInstanceCastsStaticShadow = 1u << 21,
+    RenderInstanceCastsStaticShadow = 1u << 28,
     // 그림자가 구운 결과에 있다(RenderInstanceCastsStaticShadow이고, 쓰는 구운 결과에 유효한 항목이
     // 있다). Stationary 광원이 정적 caster로 본다.
-    RenderInstanceBakedOccluder = 1u << 22,
+    RenderInstanceBakedOccluder = 1u << 29,
     // 볼륨 라이트맵으로 그릴 때 채널 0인 directional 광원의 정적 그림자를 볼륨에서 한 점으로 읽는다
     // (UE bSingleSampleShadowFromStationaryLights — Renderer 30.6.10절 RS7e4c). 켜진 볼륨이 없거나
     // 라이트맵이 있으면 뜻이 없다.
-    RenderInstanceSingleSampleStationaryShadow = 1u << 23
+    RenderInstanceSingleSampleStationaryShadow = 1u << 30
 };
 
 struct RenderInstanceDesc {

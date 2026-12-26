@@ -179,7 +179,7 @@ UE 정의(`BaseMaterialExpressions.ini:1038–1140`, `MaterialTemplate.ush`, `Sc
 
 | float4 | 내용 |
 |---|---|
-| 0 | 현재 위치 상위(DF high) xyz, w = 표시 비트를 정수값 float로(`uint(w)` — 비트 0 행렬식 음수, 1 해제된 행, 2·3 편집 선택·하위 선택, 4 WPO 끔(53.5절), 5 Masked Polyte(Polyte 4.1절), 나머지 예약, 2^24 미만). 비트 패턴(`asuint`)으로 담지 않는다: 작은 정수 비트는 float denormal이라 typed·texel buffer fetch(GLES·모바일)가 0으로 내릴 수 있다(개정 20 리뷰) |
+| 0 | 현재 위치 상위(DF high) xyz, w = 표시 비트를 정수값 float로(`uint(w)` — 비트 0 행렬식 음수, 1 해제된 행, 2·3 편집 선택·하위 선택, 4 WPO 끔(53.5절), 5 Masked Polyte(Polyte 4.1절), 7 한 점 정적 그림자(30.6.10절), 나머지 예약, 2^24 미만). 비트 패턴(`asuint`)으로 담지 않는다: 작은 정수 비트는 float denormal이라 typed·texel buffer fetch(GLES·모바일)가 0으로 내릴 수 있다(개정 20 리뷰) |
 | 1–3 | 현재 local → 상대 world 행렬의 열 셋(행 벡터 `p·M`의 열 — `dot(float4(p, 1), 열 j)` = world j − 상위 j) |
 | 4 | 이전 위치 상위 xyz, w = local 경계 구 반지름(메시 에셋 bounds — `ObjectRadius`, 21.6.1절) |
 | 5–7 | 이전 local → 상대 world 행렬의 열 셋 |
