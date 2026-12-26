@@ -6,7 +6,7 @@
 
 머티리얼 인스턴스, 머티리얼 함수(레이어·레이어 혼합 포함), 함수 인스턴스를 편집하는 창을 더한다. Hierarchy 콤보와 Layer Parameters 탭도 여기서 넣는다. 데이터와 쿠킹은 [MaterialSystem](../MaterialSystem/README.ko.md) MS6(인스턴스)·MS7(레이어)이 끝냈다. 이 장은 화면과 편집이다.
 
-상태: 개정 12(2026-12-26 — ME9d1 "부르는 쪽의 쿠킹" 확정: 표를 늘 다시 만들고 함수가 의존을 적음). 개정 11(2026-12-26 — ME9c 리뷰 반영: 행을 이름으로 합침, 색인이 바뀌면 목록만 다시 읽음, 적용하지 않은 부모의 편집은 띠가 기다림, 쓸 수 없는 텍스처의 경고, 셰이더 수). 개정 10(2026-12-26 — ME9c3 구현 반영: 셰이더 오류의 띠, 텍스처 줄의 경고, 저장된 판의 알림).
+상태: 개정 18(2026-12-26 — ME9e 설계를 임시 머티리얼과 임시 인스턴스로 바꿈, ME9e1 구현). 개정 17(2026-12-26 — ME9d2 리뷰 반영). 개정 12(2026-12-26 — ME9d1 "부르는 쪽의 쿠킹" 확정: 표를 늘 다시 만들고 함수가 의존을 적음). 개정 11(2026-12-26 — ME9c 리뷰 반영: 행을 이름으로 합침, 색인이 바뀌면 목록만 다시 읽음, 적용하지 않은 부모의 편집은 띠가 기다림, 쓸 수 없는 텍스처의 경고, 셰이더 수). 개정 10(2026-12-26 — ME9c3 구현 반영: 셰이더 오류의 띠, 텍스처 줄의 경고, 저장된 판의 알림).
 
 ### 15.1 확인한 UE 5.8 사실
 
@@ -34,6 +34,7 @@
 | 파라미터 묶음 바로 아래(General 위)에 Save Sibling(부모가 같은 새 인스턴스)과 Save Child(이 인스턴스를 부모로 한 새 인스턴스) 단추가 있다. 파라미터 묶음이 하나도 없으면 단추도 없다. 새 이름은 `_Inst`를 붙인 것이고 만들기 창을 띄운다. override한 값만 복사한다. 함수 인스턴스면 함수 인스턴스를 만든다 | `CreateGroupsWidget`, `MaterialPropertyHelpers::OnClickedSaveNewMaterialInstance` |
 | 줄의 툴팁은 파라미터의 설명(Description), 이름, 찾은 에셋이다 | `MaterialPropertyHelpers.cpp` |
 | 미리보기 메시는 인스턴스의 것, 없으면 부모의 것, 없으면 기본 도형이다. 바탕 머티리얼이 UI 도메인이면 평면 화면이다 | `RefreshPreviewAsset` |
+| 함수 인스턴스는 임시 객체 셋으로 보인다. 바탕 함수의 노드를 담은 임시 머티리얼, 부모가 함수 인스턴스일 때 그 값들을 합친 임시 머티리얼 인스턴스, 그 위에 편집하는 인스턴스의 값을 담은 임시 머티리얼 인스턴스다. 함수 인스턴스에는 dynamic bool의 override가 없다 | `InitMaterialInstanceEditor` 308–415행, `PreviewMaterial.cpp` 1023행, `MaterialFunctionInstance.h` |
 | viewport에 이 인스턴스가 쓰는 셰이더의 컴파일 오류를 빨갛게 쓴다. static 변형이면 변형 자신의 오류이고, 아니면 바탕 머티리얼의 것이다. 텍스처의 샘플러 종류와 sRGB가 맞지 않거나 텍스처가 잘못됐으면 경고한다. 오른쪽 아래에 "Shaders: N"이다 | `DrawMessages`·`DrawSamplerWarningStrings`, `MaterialInstance.cpp` 2098행 |
 
 #### 함수 창
@@ -77,16 +78,16 @@
 - **MED106 되돌리기 화살표는 부모 값과 다를 때 나온다.** 누르면 부모의 값이 되고 override는 켠 채다. 체크를 끄면 저장한 override가 사라진다. 다시 켜면 창이 열린 동안에는 끄기 전의 값이고, 아니면 부모의 값에서 시작한다. UE와 같다. 기억은 창에만 있고 저장하지 않는다. undo 기록은 다른 에셋을 닫으면 지워지므로 여기에 기대지 않는다.
 - **MED107 이제 없는 파라미터의 override는 말없이 지우지 않는다.** 노드를 지웠거나 부모를 바꾸면 갈 곳이 없는 override가 남는다. UE는 다음 편집에서 말없이 지운다. 부모를 잘못 고른 것만으로 값을 잃는다. 우리는 파라미터 묶음 뒤에 "N overrides are not used by the parent."라는 줄과 Remove 단추를 둔다. 텍스처를 붙들어 쿠킹에 들게 하므로 보이는 곳에 둔다. 부모가 없거나 찾지 못한 동안에는 이 줄을 보이지 않는다. 그때는 모든 override가 여기에 들기 때문이다.
 - **MED108 함수 창의 미리보기는 임시 머티리얼이다.** UE와 같다. 미리보기 에셋 P는 함수의 사본이 아니라, 함수의 그래프를 담은 `Material`이다(15.6절). 쿠킹·셰이더·렌더는 머티리얼 창과 같은 길이다.
-- **MED109 함수의 진단도 같은 임시 머티리얼을 번역한다.** 미리보는 출력만이 아니라 모든 출력을 번역한다. 한 출력에만 있는 오류도 Stats에 보인다. 출력마다 번역 한 번이다. 셰이더는 미리보는 출력만 컴파일한다. 번역은 배경에서 돌고, 새 편집이 오면 남은 출력을 버린다. 통계 줄은 함수 창에 없다. UE도 조건만 남아 있고 줄을 내지 않는다.
+- **MED109 함수의 진단도 같은 임시 머티리얼을 번역한다.** 미리보는 출력만이 아니라 모든 출력을 번역한다. 한 출력에만 있는 오류도 Stats에 보인다. 출력마다 번역 한 번이다. 셰이더는 미리보는 출력만 컴파일한다. 번역은 머티리얼 창과 같이 편집 뒤의 갱신에서 바로 한다. 출력이 많은 함수에서는 편집마다 그 수만큼 걸린다. 통계 줄은 함수 창에 없다. UE도 조건만 남아 있고 줄을 내지 않는다.
 - **MED110 함수를 Apply하면 부르는 쪽의 핀을 맞춘다.** 호출 노드는 함수의 입출력 사본을 속성(`FunctionCallProperties::inputs`·`outputs`)에 갖고 있다. 지금은 함수를 고를 때만 쓴다. 두 곳을 고친다(ME9d1).
   - **번역.** 함수의 지금 입출력이 기준이다. 사본에 있고 함수에 없는 입력은 이어지지 않았으면 무시한다. 이어졌으면 "Function (X) no longer has the input 'Y'."를 경고로 내고 그 연결을 버린다. 없는 출력은 누가 읽을 때만 오류다. 지금은 쓰지 않는 입력 하나를 지워도 부르는 에셋이 모두 쿠킹에 실패한다. UE는 열 때 핀을 맞추므로 실패하지 않는다.
   - **창.** 열 때와, 부르는 함수의 적용된 판이 바뀔 때 사본을 다시 쓴다. 달라졌으면 undo 하나인 편집이고, 고친 노드의 수를 알린다. 같으면 아무것도 하지 않으므로 열기만 해서는 고친 것이 되지 않는다. 같은 id의 핀은 연결이 남는다. 사라진 입력에 이은 연결은 9장 규칙대로 남은 핀(빨강)에 붙어 보이고, 번역은 앞과 같은 경고를 낸다. 이때는 사본에 이름이 없으므로 "Function (X) no longer has a connected input."다. 읽기 전용 문서는 고치지 않는다(`MaterialCallPins`).
     - **노드마다 기억한다.** 호출 노드마다 마지막으로 맞춘 함수와 그 입출력의 지문을 갖는다. 사용자가 이 편집을 되돌리면 같은 지문이므로 다시 하지 않는다. 함수를 저장하기만 해도 지문은 그대로다. 입출력이 달라지면 다시 맞춘다. 붙여 넣거나 undo로 돌아온 노드는 기억에 없으므로 바로 본다.
     - **하지 못했을 때.** 객체가 잠겨 있으면 알리지 않고 다음 프레임에 다시 한다. 묶은 편집이 거절되면 노드를 하나씩 고쳐서, 고칠 수 없는 노드 하나가 나머지를 막지 않게 하고 그 노드는 로그에 남긴다. 같은 문서 상태에서는 되풀이하지 않는다.
-- **MED111 도는 호출은 놓지 못한다.** 함수 창의 팔레트에서 자기 자신과 자기를 부르는 함수는 뺀다. 끌어 놓기와 붙여 넣기, 세부에서 함수를 바꾸는 일은 거절하고 까닭을 알린다. 판정은 열린 패키지의 적용하지 않은 그래프도 본다. 두 창에서 서로를 부르게 만드는 일을 막기 위해서다. undo로도 돌 수 있으므로 Apply와 저장 때 다시 보고, 돌면 거절한다.
-- **MED112 함수 인스턴스는 인스턴스 창이다.** 다른 점은 Apply가 있고, Layer Parameters·Platform Stats가 없는 것이다. General에는 레이어와 혼합의 인스턴스일 때만 부모 줄이 있다. 미리보기는 그 인스턴스를 부르는 임시 머티리얼이다.
+- **MED111 도는 호출은 놓지 못한다.** 함수 창의 팔레트에서 자기 자신과 자기를 부르는 함수는 뺀다. 팔레트의 항목을 끌어 놓기와 붙여 넣기, 세부에서 함수를 바꾸는 일은 거절하고 까닭을 알린다. 판정은 열린 패키지의 적용하지 않은 그래프도 본다. 두 창에서 서로를 부르게 만드는 일을 막기 위해서다. undo로도 돌 수 있으므로 Apply와 저장 때 다시 보고, 돌면 거절한다.
+- **MED112 함수 인스턴스는 인스턴스 창이다.** 다른 점은 Apply가 있고, Layer Parameters·Platform Stats가 없는 것이다. General에는 레이어와 혼합의 인스턴스일 때만 부모 줄이 있다. 미리보기는 임시 머티리얼과 그 임시 인스턴스다(MED120).
   - 편집은 Apply할 때까지 원본에 쓰지 않는다. UE는 고칠 때마다 쓴다. 함수 인스턴스의 값은 상수로 굳어 셰이더에 들어가므로, 끌 때마다 부르는 머티리얼을 모두 다시 컴파일하게 된다. 단추가 하는 일도 이름과 같아진다.
-- **MED113 Hierarchy는 에셋 색인에서 읽는다.** 저장된 것은 `AssetIndex::Referencers`에서 인스턴스 타입만 고른다. Hard 참조에는 부모가 아닌 것도 있으므로 `parent`를 읽어 확인한다. 열린 패키지는 저장하지 않은 부모를 본다: 부모가 바뀐 것은 빼고, 새로 붙은 것은 더한다. 메뉴를 열 때 읽는다. 자식이 없으면 두 창 모두 "No Instances Found"다. 머티리얼 창의 콤보에는 "Material Instances"만 있다. 함수 창에는 "Function Instances"를 보인다. UE의 함수 창은 이 콤보가 비어 있는데, 빈 메뉴를 두지 않는다.
+- **MED113 Hierarchy는 에셋 색인에서 읽는다.** 저장된 것은 `AssetIndex::Referencers`에서 인스턴스 타입만 고른다. Hard 참조에는 부모가 아닌 것도 있으므로 `parent`를 읽어 확인한다. 열린 패키지는 저장하지 않은 부모를 본다: 부모가 바뀐 것은 빼고, 새로 붙은 것은 더한다. 메뉴를 열 때 읽는다. 자식이 없으면 두 창 모두 "No Instances Found"다. 머티리얼 창의 콤보에는 "Material Instances"만 있다. 함수 창의 콤보는 "Function Instances"를 보인다. 함수 인스턴스 창과 함께 넣는다(ME9e3). 그때까지 함수 창에는 콤보가 없다. UE의 함수 창은 이 콤보가 비어 있다.
 - **MED114 새로 만들기.** Asset Browser의 Material 분류에 Material Instance, Material Function, Material Layer, Material Layer Blend를 더한다. 머티리얼과 인스턴스의 메뉴에 "Create Material Instance", 함수의 메뉴에 "Create Function Instance"(레이어면 "Create Layer Instance", 혼합이면 "Create Layer Blend Instance")를 더한다. 이름은 `{이름}_Inst`다.
 - **MED115 묶음의 순위.** `Material::parameterGroups`(EditorOnly, 이름과 순위)를 더한다. UE `ParameterGroupData`다. Parameters 탭에서 묶음을 끌어 순서를 바꾼다. UE는 머티리얼 세부의 "Group Sorting" 배열에서 수를 고친다. 끄는 것이 더 쉽고, 배열도 세부에 보인다.
 - **MED116 숫자 기본값은 Apply 전에도 보인다.** UE와 같다. 머티리얼 창이나 함수 창에서 숫자 파라미터의 기본값을 바꾸면 레벨에 있는 그 머티리얼과, 그 값을 덮지 않은 인스턴스에 바로 보인다. 셰이더가 바뀌지 않는 값만이다. 창을 되돌리고 닫으면 원래대로다. 다시 쿠킹하지 않고 렌더 캐시의 값만 바꾼다. `MaterialRenderCache`에 그런 API가 없으므로 ME9g에서 만든다.
@@ -97,6 +98,9 @@
   - 도는 호출의 판정(MED111)만 적용하지 않은 판을 본다.
   - 인스턴스 창은 부모나 함수에 적용하지 않은 편집이 있어도 기다리지 않는다. 목록, 물려받은 값, 띠가 미리보기와 같은 판을 보이고, 적용하면 한 번 다시 만든다.
 - **MED119 부모를 바꾸면 override를 이름으로 옮긴다.** 키는 노드의 id라서 다른 머티리얼로 부모를 바꾸면 이름이 같은 파라미터도 키가 다르다. 그대로 두면 덮은 값을 모두 잃는다. 새 부모에 없는 키의 override는 이름, 종류, 부른 함수의 이름이 같은 파라미터로 옮긴다. 그 파라미터를 이미 덮었으면 옮기지 않는다. 이름이 같은 것이 여럿이면 순서대로 하나씩 옮긴다. 부모 바꾸기와 undo 하나다. UE는 이름이 키이므로 저절로 이어진다. 한계: 이름은 바로 앞 부모의 줄에서 얻는다. 이름이 없는 부모를 거쳐 다시 바꾸면 이어지지 않으므로 undo로 돌아가서 바꾼다. override에는 이름을 저장하지 않는다.
+- **MED120 함수 인스턴스는 임시 머티리얼 인스턴스로 보인다.** UE와 같다. 바탕 함수의 임시 머티리얼(15.6절)을 부모로 둔 머티리얼 인스턴스를 만들고, 부모 사슬의 override를 합쳐 넣는다. 파라미터 목록, 부모의 값, 미리보기가 모두 머티리얼 인스턴스의 것을 그대로 쓴다. 번역에 새 입력을 더하지 않는다. 처음 설계는 함수를 부르는 노드 하나짜리 머티리얼과 덮은 값을 담는 새 필드였다. 그러면 목록과 값 읽기와 번역에 함수 인스턴스만의 길이 하나씩 더 생긴다.
+  - 함수에 바로 든 파라미터의 키는 소유 에셋이 함수다. 임시 인스턴스에서는 임시 머티리얼이다. 부르는 함수 안의 파라미터는 `callPath`가 함수에서 시작하므로 그대로 맞는다.
+  - dynamic bool은 함수 인스턴스가 덮지 않는다(UE와 같다). 그 줄은 보이지 않는다.
 
 ### 15.3 단계
 
@@ -107,9 +111,9 @@
 | ME9c | 셋으로 나눈다: c1 Hierarchy 콤보(구현 — 15.5a절), c2 Platform Stats 탭(인스턴스 자기와 파생 인스턴스의 열)(구현 — 15.5b절), c3 셰이더 오류의 띠와 텍스처 줄의 경고와 저장된 판의 알림(구현 — 15.5c절) | 부모와 자식을 콤보로 연다 |
 | ME9d1 | 함수 창의 바탕: 부르는 쪽의 핀과 참조 표, 타입이 다른 미리보기 사본, 임시 머티리얼의 번역(15.6절) | 텍스처를 더하고 입력을 지운 함수를 적용해도 부르는 머티리얼이 쿠킹된다 |
 | ME9d2 | 함수 창: 진단, 출력 고르기, 물음, 도는 호출, 핀 맞추기, 새로 만들기(15.6절) — 구현 | 함수를 고치고 Apply하면 부르는 머티리얼이 바뀐다 |
-| ME9e | 함수 인스턴스 창(15.7절) | 값을 덮고 Apply하면 부르는 머티리얼이 바뀐다 |
+| ME9e | 함수 인스턴스 창(15.7절). 셋으로 나눈다: e1 사슬 읽기와 override 쓰기와 임시 인스턴스 채우기와 그 쿠킹(구현), e2 셸이 미리보기 사본 둘을 함께 붙들기, e3 창과 새로 만들기 | 값을 덮고 Apply하면 부르는 머티리얼이 바뀐다 |
 | ME9f | Layer Parameters 탭(15.8절) | 레이어를 더하고 끌고 숨기고 끊고 다시 잇는다 |
-| ME9g | 남은 것: MED115–MED117, Parameters 탭의 Save Child와 함수 안의 파라미터, Operator의 Add Pin, 부르는 함수 안의 Shading Model 노드, Stats 오류에서 함수 창으로 가기(15.9절) | 항목마다 시험 |
+| ME9g | 남은 것: 에셋을 그래프에 끌어 놓기, MED115–MED117, Parameters 탭의 Save Child와 함수 안의 파라미터, Operator의 Add Pin, 부르는 함수 안의 Shading Model 노드, Stats 오류에서 함수 창으로 가기(15.9절) | 항목마다 시험 |
 
 ### 15.4 ME9a 세부 — 파라미터 목록
 
@@ -280,16 +284,19 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 #### 창
 
 1. **대상.** `MaterialEditorWindowArgs::subject`(Material·Function)를 더한다. 문서에서 그래프와 배치를 읽는 곳(진단, 노드 미리보기, 핀 표시, Preview State)은 `MaterialSubject`를 거친다. `MaterialSubject`는 에셋 객체에서 그래프, 배치, traits를 준다. 함수면 임시 머티리얼의 traits다.
-2. **없는 것.** 결과 노드, Platform Stats 탭과 그 단추, "Shaders: N", Layer Parameters 탭(레이어 노드는 머티리얼에만 있다)이다. Window 메뉴에도 없다.
+2. **없는 것.** 결과 노드, Hierarchy 콤보(ME9e3까지), Platform Stats 탭과 그 단추, "Shaders: N", Layer Parameters 탭(레이어 노드는 머티리얼에만 있다)이다. Window 메뉴에도 없다.
 3. **미리보는 출력.** 출력 노드가 여럿이면 노드 메뉴의 Start Previewing Node로 고른다. 고른 것은 `MaterialFunction::previewOutput`(EditorOnly, 노드 id)에 남기지 않고 창에만 둔다. UE는 에셋에 적어서 보기만 해도 저장할 것이 생긴다. 다시 열면 첫 출력이다. 창은 머티리얼처럼 그래프 전체가 보이게 열리고, Home이 보고 있는 출력으로 간다. Stop Previewing Node를 누르면 첫 출력으로 돌아간다. UE는 아무것도 잇지 않은 머티리얼을 보인다. 빈 화면은 쓸모가 없다. 첫 출력은 세로 위치가 가장 위인 것이다.
 4. **세부.** 아무것도 고르지 않으면 함수의 속성이다. 분류는 Material Function과 Previewing이다. 라이브러리 분류는 배열 그대로다.
 5. **입출력 노드.** 새로 만들 때 이름이 겹치면 뒤에 수를 붙인다("In", "In_1"). 이름을 바꾸거나 붙여 넣을 때 겹치면 같은 규칙으로 고친다(`MakeMaterialFunctionPinName`). 입력은 입력끼리, 출력은 출력끼리 견준다. `id`는 13장에서 이미 새로 준다.
-6. **지우기의 물음.** 함수의 입력이나 출력이 지울 노드에 있으면 묻는다. 접은 노드를 지우면 그 안의 것도 함께 지워지므로 안도 본다. 글은 UE와 같다(`MaterialFunctionDeleteQuestion`). Cut과 Delete and Reconnect, 재경유 노드의 Alt 누름도 같은 길이다(NodeGraph 11.4.8절 GD-V149). 레이어와 혼합의 출력 노드는 하나뿐이라 지우지 못한다. UE와 같다. Clean Up은 출력에 닿지 않는 노드를 지우되 입력 노드는 남긴다. 부르는 쪽의 핀이 없어지기 때문이다. 접은 그래프 안의 입력을 남기면 그 접은 노드도 남긴다.
+   - 핀에서 끌어 만든 입력은 그 핀의 종류다. 폭이 정해지지 않은 수면 Scalar, 어느 텍스처나 받는 핀이면 Texture2D다. UE `SetFunctionInputType`과 같다(NodeGraph 11.4.7절 GD-V151). 함수 그래프에서는 어느 핀에서 끌어도 메뉴에 Function Input이 있다.
+   - 머티리얼에서 복사한 노드를 함수에 붙일 수 있고 그 반대도 된다. UE는 두 그래프의 schema가 하나다. 그 그래프에 없는 종류(함수의 입출력, 레이어 스택)와 그 연결은 빼고 로그에 남긴다(`MoveFragmentToDomain`).
+   - Palette와 즐겨찾기에는 그 그래프에서 쓸 수 있는 노드만 나온다.
+6. **지우기의 물음.** 함수의 입력이나 출력이 지울 노드에 있으면 묻는다. 접은 노드를 지우면 그 안의 것도 함께 지워지므로 안도 본다. 글은 UE와 같다(`MaterialFunctionDeleteQuestion`). Cut과 Delete and Reconnect, 재경유 노드의 Alt 누름도 같은 길이다(NodeGraph 11.4.8절 GD-V149). 레이어와 혼합의 출력 노드는 하나뿐이라 지우지 못한다. UE와 같다. Clean Up은 출력에 닿지 않는 노드를 지우되 입력 노드와 그 `Preview`에 이은 노드는 남긴다. 지우면 부르는 쪽의 핀이 없어지거나 기본값이 바뀌기 때문이다. 접은 그래프 안의 입력을 남기면 그 접은 노드도 남긴다.
 7. **적용.** `MaterialApplyFlow`를 그대로 쓴다. 물음의 글만 함수의 것이다. 함수가 바뀌면 부르는 에셋은 원천의 의존을 따라 다시 쿠킹된다(AssetSystem 22장). 레벨에 놓인 것만 실제로 돈다.
 8. **핀 맞추기.** 열린 창의 호출 노드는 부르는 함수의 적용된 판이 바뀌면 핀을 다시 읽는다(MED110·MED118). 적용하지 않은 함수의 입출력은 다른 창에 보이지 않는다.
 9. **도는 호출(MED111).** `EditorMaterial`의 `MaterialCallGuard`가 후보에서 시작해 부르는 함수를 따라간다. 다른 창에서 아직 적용하지 않은 호출도 본다. 두 창에서 서로를 부르게 만들 수 있기 때문이다.
-   - 팔레트와 노드 메뉴는 저장된 색인으로 미리 뺀다(`MaterialFunctionLibrary`). 적용하지 않은 호출 때문에 도는 것은 놓을 때 거절하고 알린다.
-   - 에셋을 끌어 놓을 때와 Details에서 함수를 고를 때도 거절한다.
+   - 팔레트와 노드 메뉴는 저장된 색인으로 미리 뺀다(`MaterialFunctionLibrary`). 적용하지 않은 호출 때문에 도는 것은 끄는 동안 금지 커서와 "{Name} would cause a circular dependency"를 보인다. 메뉴에서 고르면 알림이 뜬다.
+   - Details에서 함수를 고를 때도 거절한다.
    - 붙여 넣을 때는 도는 호출 노드만 빼고 나머지를 넣는다.
    - undo로 생긴 도는 호출은 적용할 때 거절한다.
 10. **모서리 글.** 그래프 오른쪽 아래에 "MATERIAL FUNCTION"·"MATERIAL LAYER"·"MATERIAL LAYER BLEND"를 흐리게 쓴다. 머티리얼 창에는 "MATERIAL"이다. UE와 같다. `GraphCanvas::SetCornerText`를 더한다.
@@ -300,16 +307,37 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 
 ### 15.7 ME9e 세부 — 함수 인스턴스
 
-- 창은 `MaterialInstanceWindow`이고 대상 종류가 FunctionInstance다. 파라미터 목록은 기반 함수의 그래프를 루트로 본 것이다. 키의 `callPath`는 기반 함수에서 시작한다(MaterialSystem 12.9절 MS6c 1항).
-- 문서는 인스턴스 자신이고, 붙잡기(`MaterialApplyFlow`)로 적용 전의 편집을 미리보기에만 보인다.
-- 미리보기의 임시 머티리얼은 함수 호출 노드 하나와 출력 노드다. 호출이 가리키는 것은 인스턴스가 아니라 바탕 함수이고, 덮은 값은 번역 입력의 함수 인스턴스 자리에 넣는다. 인스턴스의 사본을 따로 쓰지 않아도 되므로 붙잡기 하나에 사본 하나라는 지금 구조가 그대로 맞는다. 값이 바뀔 때마다 임시 머티리얼을 다시 쓴다. 끄는 동안은 배경 번역을 한 번에 하나만 둔다.
-- 임시 머티리얼은 덮은 값을 EditorOnly 필드 `previewFunctionInstance`(`MaterialFunctionInstance`와 같은 배열)에 담는다. 번역 입력을 모을 때(`MaterialCookSources`) 그 호출의 함수 인스턴스로 읽는다.
-- 입력이 이어지지 않은 호출이므로, 입력 노드의 `Preview` 값을 써야 한다. `isFunctionPreview`가 참이면 바깥 호출의 빈 입력을 그렇게 다룬다. 지금 번역은 `usePreviewValueAsDefault`가 꺼진 입력이 비면 오류를 낸다.
-- 레이어와 혼합의 인스턴스도 같다. 파라미터의 범위는 전역이다. General에 부모 줄이 있고, 거절 글은 15.1절의 것이다.
-- 세부는 파라미터 묶음, Save Sibling·Save Child(함수 인스턴스를 만든다), General(레이어와 혼합만), Previewing 순이다.
-- `MaterialFunctionInstance`에 dynamic bool의 override 배열이 없다. 더하고 번역이 읽게 한다. 없으면 줄은 보이는데 고칠 수 없다.
-- 붙잡기의 글은 함수 인스턴스의 것이다. 물음은 "The function instance "{0}" has changes that are not applied. Apply them?"이다. 함수의 것과 같은 자리에서 종류로 고른다.
-- 이 인스턴스를 쓰는 다른 창은 적용된 판을 본다(MED118).
+창은 `MaterialInstanceWindow`이고 대상 종류가 FunctionInstance다. 문서는 함수 인스턴스 자신이다.
+
+#### 임시 인스턴스(ME9e1)
+
+- `ReadMaterialFunctionChain(gather, function, out)`이 부모 사슬을 가까운 것부터 읽는다. 끝은 함수다. 부모가 없으면 끝이 null이고, 사슬이 돌면 `CorruptData`다. 쿠킹의 모으기도 이것을 쓴다.
+- `BuildFunctionInstancePreview(gather, {instances, parent, root}, material)`이 빈 머티리얼 인스턴스를 채운다. 여러 인스턴스를 주면 합친다. 같은 파라미터는 가까운 것이 이긴다. None으로 덮은 텍스처는 뒤에 텍스처로 덮은 것이 있으면 그 값이다(실행이 None을 건너뛰는 것과 같다).
+- 채우기를 다시 하면 전의 override는 모두 지운다.
+- `SetMaterialParameterOverride` 등 override를 고치는 함수는 함수 인스턴스도 받는다. dynamic bool이면 `Unsupported`다.
+- 파라미터의 닿음은 임시 머티리얼 안의 함수 출력 노드에서도 시작한다. 결과 노드에는 이은 것이 없기 때문이다.
+- static 값은 부른 자리를 가리지 않는다(MED104). 함수 인스턴스의 static override도 `callPath`가 비면 안쪽 함수의 모든 호출에 걸린다(MaterialSystem 12.9절 MS6c 11항). 임시 인스턴스로 본 모습과 부르는 머티리얼의 모습이 같다.
+
+#### 미리보기 사본 둘(ME9e2)
+
+- 창이 화면에 보이는 것은 저장된 사본이다. 함수 인스턴스는 사본이 둘이다: 바탕 함수의 임시 머티리얼과, 그것을 부모로 둔 임시 인스턴스다. 임시 인스턴스의 사본에는 사슬 전체를 합쳐 넣는다. 부모 함수 인스턴스의 사본은 따로 두지 않는다.
+- `ShellAppliedEdits::Hold`가 바탕 사본을 하나 더 받는다: `AssetPreviewBase{asset, writer}`. 바탕을 먼저 쓰고 등록한다. 붙들기를 놓으면 둘 다 놓는다.
+- 인스턴스의 writer는 바탕 사본의 id로 부모 참조를 적어야 한다. 그 id의 빈 `Material` 패키지를 쓰는 동안만 두고 버린다.
+- 보는 노드(`AssetCopyUse::previewNode`)는 두 사본에 같이 준다. 변형 인스턴스의 쿠킹은 바탕 머티리얼에서 그 노드를 찾는다.
+- 바탕 함수나 조상 함수 인스턴스의 적용된 판이 바뀌면 사본을 다시 쓴다.
+- 함수 인스턴스의 값은 끄는 동안에도 미리보기에 보여야 한다. 지금 셸은 끄는 동안 사본을 쓰지 않는다. 이 붙들기만 끄는 동안에도 쓴다. 숫자는 사본의 쿠킹만 다시 하고 셰이더는 그대로다. 앞의 준비가 끝나기 전에는 다음 것을 시작하지 않는다.
+
+#### 창(ME9e3)
+
+1. **읽는 것과 쓰는 것.** 줄은 메모리의 임시 객체에서 읽는다: 바탕 함수의 임시 머티리얼, 부모가 함수 인스턴스면 조상을 합친 임시 인스턴스, 편집하는 것을 비춘 임시 인스턴스. 쓰기는 함수 인스턴스에 한다. 쓰고 나면 비춘 인스턴스를 다시 채운다. 구조가 바뀌면 셋을 모두 다시 만든다.
+   - 임시 머티리얼의 패키지 id는 바탕 함수의 id다. 그래서 줄의 키를 그대로 함수 인스턴스에 쓴다.
+2. **적용.** 붙들기는 `MaterialApplyFlow`가 한다. 물음은 "The function instance "{0}" has changes that are not applied. Apply them?"이다. 이 인스턴스를 쓰는 다른 창은 적용된 판을 본다(MED118).
+3. **보는 출력.** 함수 창과 같다: 마지막에 보던 출력, 없으면 첫 출력이다.
+4. **세부.** 파라미터 묶음, Save Sibling·Save Child(함수 인스턴스를 만든다), General(레이어와 혼합만), Previewing 순이다. 거절 글은 15.1절의 것이다.
+5. **레이어와 혼합의 인스턴스.** 같은 창이다. 파라미터의 범위는 전역이다.
+6. **없는 것.** Layer Parameters와 Platform Stats 탭, 셰이더 수다.
+7. **Hierarchy.** "Parent Chain"과 "Function Instances"다. UE는 함수 인스턴스의 창에 부모 사슬만 보인다. 함수 창의 콤보도 이때 넣는다(MED113).
+8. **새로 만들기.** 함수·레이어·혼합의 메뉴에 "Create Function Instance", "Create Layer Instance", "Create Layer Blend Instance"를 더한다(MED114).
 
 ### 15.8 ME9f 세부 — Layer Parameters 탭
 
@@ -328,6 +356,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 
 ### 15.9 ME9g 세부
 
+- **에셋 끌어 놓기.** Asset Browser의 텍스처, 함수, 파라미터 컬렉션을 그래프에 놓으면 그것을 넣은 노드가 생긴다. 여럿이면 하나씩 비켜 놓고 undo 하나다. UE `UMaterialGraphSchema::DroppedAssetsOnGraph`다. 넣을 수 없는 에셋과 도는 호출(MED111)이면 금지 커서와 까닭을 보인다. `GraphCanvas::SetDropHandler`를 쓴다.
 - **묶음의 순위(MED115).** 목록은 `Material::parameterGroups`에 있는 묶음을 그 순서로, 없는 묶음을 이름 순으로 뒤에 둔다. Parameters 탭의 묶음 머리를 끌어 옮긴다. 함수의 묶음도 이름이 같으면 함께 움직인다.
 - **숫자 기본값(MED116).** 창이 `MaterialRenderCache`의 값 바꾸기를 쓴다. 그 API가 렌더러에 없으면 이 단계에서 렌더 세션과 정한다.
 - **파생 인스턴스의 오류(MED117).** `MaterialApplyFlow::readErrors`에 인스턴스의 번역 오류를 더한다. 줄은 "인스턴스 이름 — 노드 이름: 까닭"이다.
@@ -344,7 +373,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | ME9b·c | 대리 객체와 override 배열(켜기·끄기·되돌리기·끌기·undo·겹친 키), 부모 거절과 없는 부모, 적용하지 않은 부모, 복사·붙여넣기(끈 줄 포함), 거르기, 남은 override 지우기, Save Child가 덮은 값만 복사, 저장 전 참조 맞춤, Hierarchy 목록(저장하지 않은 부모 포함), 파생 열 | `MaterialInstanceEditor`, `MaterialInstanceInactive`, `MaterialInstanceGroupMenu`, `MaterialInstanceHierarchy`, `MaterialInstanceStats` |
 | ME9d1 | 없어진 입력과 출력, 새 입력, 뒤처진 참조 표, 타입이 다른 사본의 준비, 임시 머티리얼 | — |
 | ME9d2 | 출력 노드 보기, 모든 출력의 진단, 이름 겹침, 물음, 도는 호출(두 창), 적용 뒤 핀, 새 함수 셋. self-test는 함수와 레이어를 하나씩 만들어 Home, 출력에 이은 값의 미리보기, 물음의 No와 Yes를 본다 | `MaterialFunctionEditor`, `MaterialLayerEditor`, `MaterialFunctionDeleteQuestion` |
-| ME9e | 덮은 값의 미리보기, 적용과 되돌리기, 부모 줄, dynamic bool | `MaterialFunctionInstance` |
+| ME9e | 사슬 읽기(끊긴 것과 도는 것), 함수 인스턴스의 override 쓰기, 합친 값(None 텍스처, 겹친 키), 사본 둘의 붙들기와 놓기, 끄는 동안의 미리보기, 적용과 되돌리기, 부모 줄 | `MaterialFunctionInstance` |
 | ME9f | 스택 복사, 순서, 끊기와 잇기(지운 레이어 포함), 거르기, 배경, 에셋을 바꾼 뒤의 override, Save Child | `MaterialLayerParameters`, `MaterialLayerMenu` |
 | ME9g | 항목마다 | `MaterialParameterGroupOrder`, `MaterialOperatorPins` |
 
@@ -375,3 +404,5 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | 14 | 2026-12-26 | ME9d1 "핀 맞추기" 구현 반영(MED110): 경고는 사본이 아니라 남은 연결을 기준으로 냄, 되돌린 편집은 다시 하지 않음, 적용을 기다림 |
 | 15 | 2026-12-26 | ME9d1 리뷰 반영(MED110): 노드마다 맞춘 입출력의 지문을 기억, 붙여 넣은 노드도 맞춤, 거절되면 노드마다 다시. ME9d2 MED118 구현 반영: `AppliedAssetReader`, handle을 따르는 곳의 `Substitute`, 인스턴스 창이 더 기다리지 않음 |
 | 16 | 2026-12-26 | ME9d2 구현 반영(15.6절 "창"): Home과 처음 보기, 이름 번호의 모양, 물음이 보는 범위, Clean Up이 남기는 접은 노드, 도는 호출을 막는 자리들(MED111), 모서리 글의 자리, 배치를 따로 저장함 |
+| 17 | 2026-12-26 | ME9d2 리뷰 반영(15.6절 "창"): 함수 창의 Palette에 함수 입출력, 머티리얼과 함수 사이의 붙여 넣기, 끈 핀의 종류를 받는 입력, 도는 호출을 끌 때의 까닭, Clean Up이 남기는 `Preview`의 입력, 보던 출력이 첫 출력이 될 때의 띠, 읽기 전용 함수의 미리보기 글. MED109·MED111·MED113을 구현에 맞춤. 에셋 끌어 놓기를 ME9g에 더함 |
+| 18 | 2026-12-26 | ME9e의 설계를 바꿈(MED120): 함수 인스턴스는 임시 머티리얼과 임시 머티리얼 인스턴스로 보임(UE와 같다), dynamic bool의 배열은 더하지 않음, e1–e3으로 나눔. ME9e1 구현: 사슬 읽기, 함수 인스턴스의 override 쓰기, 임시 인스턴스 채우기, 변형 인스턴스의 노드 보기 |

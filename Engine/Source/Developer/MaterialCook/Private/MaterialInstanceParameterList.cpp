@@ -8,6 +8,7 @@
 #include <Core/Text/NamePool.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialFunctionInstance.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceParameters.h>
@@ -80,34 +81,12 @@ auto FindTextureOverride(const List& overrides,
     return FindOverride(overrides, parameter);
 }
 
-} // namespace
-
-bool SameMaterialParameterValues(material::MaterialParameterType type,
-                                 const MaterialParameterValue& left,
-                                 const MaterialParameterValue& right) noexcept {
-    if (IsAssetParameter(type)) {
-        return left.asset == right.asset &&
-               (type != material::MaterialParameterType::Font || left.fontPage == right.fontPage);
-    }
-
-    const bool hasComponents = type == material::MaterialParameterType::Vector ||
-                               type == material::MaterialParameterType::DoubleVector ||
-                               type == material::MaterialParameterType::StaticComponentMask;
-    const usize count = hasComponents ? material::MaterialParameterComponents : 1;
-    for (usize index = 0; index < count; ++index) {
-        if (left.numbers[index] != right.numbers[index]) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-Result<bool> FindMaterialParameterOverride(ObjectRegistry& registry,
-                                           const ObjectAccessContext& access,
-                                           const MaterialInstance& instance,
-                                           const MaterialInstanceParameter& parameter,
-                                           MaterialParameterValue& out) noexcept {
+// FindMaterialParameterOverride다. 두 인스턴스 타입이 같은 이름의 배열을 갖는다.
+template <typename Instance>
+Result<bool> FindInstanceOverride(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                  const Instance& instance,
+                                  const MaterialInstanceParameter& parameter,
+                                  MaterialParameterValue& out) noexcept {
     out = MaterialParameterValue{};
     const auto number = [&](const auto* item) noexcept {
         out.numbers[0] = item != nullptr ? static_cast<double>(item->value) : 0.0;
@@ -134,7 +113,11 @@ Result<bool> FindMaterialParameterOverride(ObjectRegistry& registry,
     case material::MaterialParameterType::Scalar:
         return number(FindOverride(instance.scalarOverrides, parameter));
     case material::MaterialParameterType::DynamicBool:
-        return number(FindOverride(instance.dynamicBoolOverrides, parameter));
+        if constexpr (requires { instance.dynamicBoolOverrides; }) {
+            return number(FindOverride(instance.dynamicBoolOverrides, parameter));
+        }
+
+        break;
     case material::MaterialParameterType::StaticSwitch:
         return number(FindOverride(instance.staticSwitchOverrides, parameter));
     case material::MaterialParameterType::StaticEnum:
@@ -194,6 +177,47 @@ Result<bool> FindMaterialParameterOverride(ObjectRegistry& registry,
 
     return Result<bool>::Success(false);
 }
+
+} // namespace
+
+bool SameMaterialParameterValues(material::MaterialParameterType type,
+                                 const MaterialParameterValue& left,
+                                 const MaterialParameterValue& right) noexcept {
+    if (IsAssetParameter(type)) {
+        return left.asset == right.asset &&
+               (type != material::MaterialParameterType::Font || left.fontPage == right.fontPage);
+    }
+
+    const bool hasComponents = type == material::MaterialParameterType::Vector ||
+                               type == material::MaterialParameterType::DoubleVector ||
+                               type == material::MaterialParameterType::StaticComponentMask;
+    const usize count = hasComponents ? material::MaterialParameterComponents : 1;
+    for (usize index = 0; index < count; ++index) {
+        if (left.numbers[index] != right.numbers[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+Result<bool> FindMaterialParameterOverride(ObjectRegistry& registry,
+                                           const ObjectAccessContext& access,
+                                           const MaterialInstance& instance,
+                                           const MaterialInstanceParameter& parameter,
+                                           MaterialParameterValue& out) noexcept {
+    return FindInstanceOverride(registry, access, instance, parameter, out);
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<bool> FindMaterialParameterOverride(ObjectRegistry& registry,
+                                           const ObjectAccessContext& access,
+                                           const MaterialFunctionInstance& instance,
+                                           const MaterialInstanceParameter& parameter,
+                                           MaterialParameterValue& out) noexcept {
+    return FindInstanceOverride(registry, access, instance, parameter, out);
+}
+#endif
 
 Result<void> ReadMaterialParameterValue(ObjectRegistry& registry, const ObjectAccessContext& access,
                                         ObjectHandle asset,

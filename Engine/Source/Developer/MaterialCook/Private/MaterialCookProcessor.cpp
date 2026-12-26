@@ -177,8 +177,9 @@ public:
         return variant_ != nullptr ? variant_->traits : material.traits;
     }
 
-    // 머티리얼 전체 대신 노드 하나를 보이는 사본이면 그 노드로 바꾼다(MaterialEditor 12.5b절 MED49,
-    // 변형에는 없다). 노드를 지운 편집이 사본에 먼저 닿을 수 있어, 없는 노드면 전체를 쿠킹한다.
+    // 머티리얼 전체 대신 노드 하나를 보이는 사본이면 그 노드로 바꾼다(MaterialEditor 12.5b절
+    // MED49). 변형이면 루트의 노드다: 함수 인스턴스의 미리보기(15.7절)다. 노드를 지운 편집이 사본에
+    // 먼저 닿을 수 있어, 없는 노드면 전체를 쿠킹한다.
     void SelectViewedNode(const Material& material) noexcept {
         viewedNode_ = {};
         const Guid wanted =
@@ -1212,6 +1213,7 @@ MaterialCookProcessor::RunInstance(CookContext& context, ObjectHandle asset,
         }
 
         const Material& root = *pointer.Value();
+        run.SelectViewedNode(root);
         if (auto gathered = run.Gather(inputs.root, root); !gathered) {
             return gathered;
         }

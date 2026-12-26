@@ -288,8 +288,9 @@ public:
     Guid ParameterIdentity(Guid node, Guid parameterId, bool shared) const noexcept;
 
     // node 사본의 바깥 호출 사슬(안 → 바깥)에서 (parameterId, 그 호출부터의 상대 callPath — 공유는
-    // 빈 경로, type) override를 찾는다. 가장 바깥 일치가 이긴다(UE 함수 스택 순서). 레이어 합성
-    // 호출은 건너뛰고 MaterialSample 경계에서 멈춘다. 찾았으면 true다. 오류: 할당 실패.
+    // 빈 경로, type) override를 찾는다. 가장 바깥 일치가 이긴다(UE 함수 스택 순서). static 종류의
+    // 빈 경로 항목은 안쪽 함수의 모든 호출에 걸린다(경로가 맞는 항목이 먼저다). 레이어 합성 호출은
+    // 건너뛰고 MaterialSample 경계에서 멈춘다. 찾았으면 true다. 오류: 할당 실패.
     Result<bool> FindFunctionOverride(Guid node, Guid parameterId, MaterialParameterType type,
                                       bool shared, FunctionOverrideHit& out) const noexcept;
 

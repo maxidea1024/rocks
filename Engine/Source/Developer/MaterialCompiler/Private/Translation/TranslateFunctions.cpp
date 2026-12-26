@@ -10,6 +10,7 @@
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
+#include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
 #include <MaterialSchema/MaterialGuidPinKey.h>
@@ -185,13 +186,21 @@ Result<bool> Translator::FindFunctionOverride(Guid node, Guid parameterId,
                     }
                 }
 
+                usize calls = shared ? 0 : inner.Size();
+                const MaterialFunctionParameterOverride* entry =
+                    FindMaterialFunctionParameterOverride(snapshot.overrides, parameterId,
+                                                          relative.View(), type);
+                if (entry == nullptr && calls != 0 && IsStaticParameterType(type)) {
+                    entry = FindMaterialFunctionParameterOverride(snapshot.overrides, parameterId,
+                                                                  Span<const Guid>(), type);
+                    calls = 0;
+                }
+
                 // 바깥으로 오르며 덮어 쓰므로 마지막(가장 바깥) 일치가 남는다.
-                if (const MaterialFunctionParameterOverride* entry =
-                        FindMaterialFunctionParameterOverride(snapshot.overrides, parameterId,
-                                                              relative.View(), type)) {
+                if (entry != nullptr) {
                     out.entry = entry;
                     out.function = snapshot.asset;
-                    out.calls = shared ? 0 : static_cast<uint32>(inner.Size());
+                    out.calls = static_cast<uint32>(calls);
                     found = true;
                 }
             }

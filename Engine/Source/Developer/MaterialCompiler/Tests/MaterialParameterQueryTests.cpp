@@ -16,7 +16,7 @@
 // 파라미터 모으기 시험이다(Docs/Design/MaterialEditor 15.4절): 함수 호출마다의 줄과 공유 파라미터,
 // static 스위치의 두 쪽, 품질 스위치, 레이어와 숨긴 레이어, 구성이 틀린 레이어, 꺼진 핀, 끈 호출,
 // 접힌 그래프, 도는 호출, 함수 입력, 이름 있는 재경유, custom 출력, MaterialSample, 함수 인스턴스가
-// 덮은 기본값, 번역이 남긴 출처와의 일치를 본다.
+// 덮은 기본값과 static 값, 함수를 보이는 임시 머티리얼, 번역이 남긴 출처와의 일치를 본다.
 using namespace rocks;
 using namespace rocks::material;
 namespace material_parameter_query_tests_file {
@@ -789,6 +789,81 @@ TEST(MaterialParameterQuery_FunctionInstance) {
     REQUIRE(shared != nullptr);
     CHECK(shared->functionOverride == nullptr);
     CHECK(CoversTranslation(main, &sources, listing));
+}
+
+// 함수 인스턴스가 덮은 static 값은 호출 경로가 비어 있으면 안쪽 함수의 모든 호출에 걸린다. 경로가
+// 맞는 항목이 있으면 그것이 먼저다.
+TEST(MaterialParameterQuery_FunctionInstanceStatic) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    FunctionFixture switched(env, SwitchedFunction, "Switched");
+    switched.graph.Connect(AddSwitch(switched.graph, true), "Result",
+                           AddFunctionOutput(switched.graph, QueryOutputId), "A");
+    FunctionFixture instance(env, TintInstance, "Outer Off");
+    const Guid outputs[] = {QueryOutputId};
+    const Guid first = AddCall(instance.graph, SwitchedFunction, {}, outputs);
+    const Guid second = AddCall(instance.graph, SwitchedFunction, {}, outputs);
+    const Guid add = instance.graph.Add("Material.Add");
+    instance.graph.Connect(first, PinKey(env, QueryOutputId), add, "A");
+    instance.graph.Connect(second, PinKey(env, QueryOutputId), add, "B");
+    instance.graph.Connect(add, "Result", AddFunctionOutput(instance.graph, QueryOutputId), "A");
+    MaterialFunctionParameterOverride everywhere;
+    everywhere.parameterId = SwitchId;
+    everywhere.type = MaterialParameterType::StaticSwitch;
+    MaterialFunctionParameterOverride atFirst = everywhere;
+    const Guid firstPath[] = {first};
+    atFirst.callPath = Span<const Guid>(firstPath);
+    atFirst.values[0] = 1.0;
+    const MaterialFunctionParameterOverride table[] = {everywhere, atFirst};
+    const auto list = [&](usize count, ParameterListing& out) noexcept {
+        instance.snapshot.overrides = Span<const MaterialFunctionParameterOverride>(table, count);
+        MemorySources sources(env.allocator);
+        if (!sources.AddFunction(switched.snapshot) || !sources.AddFunction(instance.snapshot)) {
+            return false;
+        }
+
+        GraphFixture main(env);
+        EmitEmissive(main, AddCall(main, TintInstance, {}, outputs), PinKey(env, QueryOutputId));
+        return ListOf(main, &sources, out);
+    };
+
+    const auto countReached = [](const ParameterListing& listing, Guid parameterId) noexcept {
+        usize count = 0;
+        for (usize index = 0; index < listing.Count(parameterId); ++index) {
+            count += listing.Reaches(parameterId, index) ? 1 : 0;
+        }
+
+        return count;
+    };
+
+    ParameterListing off(env);
+    REQUIRE(list(1, off));
+    CHECK(countReached(off, WhenOnId) == 0);
+    CHECK(countReached(off, WhenOffId) == 2);
+    ParameterListing mixed(env);
+    REQUIRE(list(2, mixed));
+    CHECK(countReached(mixed, WhenOnId) == 1);
+    CHECK(countReached(mixed, WhenOffId) == 1);
+}
+
+// 주 그래프에 함수의 출력 노드가 있으면(함수를 보이는 임시 머티리얼) 그 노드에 이은 것이 모두
+// 닿는다. 결과 노드에는 아무것도 잇지 않았다.
+TEST(MaterialParameterQuery_FunctionOutputInMainGraph) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture main(env);
+    constexpr Guid SecondOutputId{QueryOutputId.high, 2};
+    main.Connect(AddScalarParameter(main, TintId, "Tint", false), "Result",
+                 AddFunctionOutput(main, QueryOutputId), "A");
+    main.Connect(AddScalarParameter(main, SharedId, "Common", false), "Result",
+                 AddFunctionOutput(main, SecondOutputId, "Second"), "A");
+    (void)AddScalarParameter(main, WhenOnId, "Unused", false);
+    ParameterListing listing(env);
+    REQUIRE(ListOf(main, nullptr, listing));
+    CHECK(listing.Reaches(TintId));
+    CHECK(listing.Reaches(SharedId));
+    CHECK(listing.Count(WhenOnId) == 1);
+    CHECK(!listing.Reaches(WhenOnId));
 }
 
 // 출력 노드가 없는 문서는 InvalidArgument이고 목록은 빈다.

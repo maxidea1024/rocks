@@ -7,6 +7,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <MaterialCompiler/MaterialListedParameter.h>
+#include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
 #include <NodeGraph/NodePropertyReader.h>
 
@@ -23,12 +24,6 @@ constexpr StringView StaticSwitchType = "Material.StaticSwitch";
 constexpr StringView StaticSwitchValuePin = "Value";
 constexpr StringView StaticSwitchTruePin = "A";
 constexpr StringView StaticSwitchFalsePin = "B";
-
-bool IsStaticParameterType(MaterialParameterType type) noexcept {
-    return type == MaterialParameterType::StaticSwitch ||
-           type == MaterialParameterType::StaticComponentMask ||
-           type == MaterialParameterType::StaticEnum;
-}
 
 bool SameOriginKey(const IrParameterOrigin& left, const IrParameterOrigin& right) noexcept {
     if (!(left.owner == right.owner) || !(left.parameterId == right.parameterId) ||
@@ -199,14 +194,16 @@ Result<void> Translator::CollectReachStarts(Array<usize>& out) noexcept {
         }
     }
 
-    // custom 출력 노드도 뿌리다. MaterialSample 안의 것은 이 머티리얼의 출력이 아니다.
+    // custom 출력 노드도 뿌리다. MaterialSample 안의 것은 이 머티리얼의 출력이 아니다. 주 그래프에
+    // 있는 함수의 출력 노드도 뿌리다: 함수를 보이는 임시 머티리얼이다(MaterialEditor 15.7절).
     for (usize index = 0; index < graph_->nodes.Size(); ++index) {
         const nodegraph::GraphNode& node = graph_->nodes[index];
         if (node.enableState == nodegraph::NodeEnableState::Disabled || IsSampledCopy(node.id)) {
             continue;
         }
 
-        bool isOutput = IsNodeType(node, CustomOutputCacheType);
+        bool isOutput = IsNodeType(node, CustomOutputCacheType) ||
+                        (IsFunctionOutputNode(node) && !origins_.Contains(node.id));
         for (const CustomOutputKind& kind : CustomOutputKinds()) {
             isOutput = isOutput || IsNodeType(node, kind.type);
         }

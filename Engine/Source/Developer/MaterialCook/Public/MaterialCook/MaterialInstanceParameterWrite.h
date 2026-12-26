@@ -7,14 +7,15 @@
 #include <Object/ObjectHandle.h>
 
 // 인스턴스의 파라미터 override 쓰기다(Docs/Design/MaterialEditor 15.5절). 읽기는
-// MaterialInstanceParameterList.h다.
+// MaterialInstanceParameterList.h다. 이 파일의 instance는 MaterialInstance나
+// MaterialFunctionInstance다(15.7절).
 namespace rocks {
 
 struct ObjectAccessContext;
 class ObjectRegistry;
 
-// type의 override를 담는 MaterialInstance 필드의 이름이다. 편집 명령(EditCommands::EditFields)에 줄
-// 필드를 찾을 때 쓴다.
+// type의 override를 담는 필드의 이름이다. 두 인스턴스 타입의 이름이 같다. 편집
+// 명령(EditCommands::EditFields)에 줄 필드를 찾을 때 쓴다.
 ROCKS_MATERIALCOOK_API StringView
 MaterialParameterOverrideField(material::MaterialParameterType type) noexcept;
 
@@ -30,9 +31,9 @@ MaterialParameterOverrideField(material::MaterialParameterType type) noexcept;
 //   value.numbers[0] = 0.4;
 //   auto changed = SetMaterialParameterOverride(registry, access, instance, roughness, value, {});
 //
-// 스레드: Registry 소유 스레드 전용이다. 오류: instance가 MaterialInstance가 아니면 TypeMismatch,
-// asset이 그 종류의 텍스처가 아니면 TypeMismatch, asset이 value.asset과 달리 비었으면
-// InvalidArgument, 할당 실패.
+// 스레드: Registry 소유 스레드 전용이다. 오류: instance가 인스턴스가 아니면 TypeMismatch, 함수
+// 인스턴스에 없는 종류(DynamicBool)면 Unsupported, asset이 그 종류의 텍스처가 아니면
+// TypeMismatch, asset이 value.asset과 달리 비었으면 InvalidArgument, 할당 실패.
 ROCKS_MATERIALCOOK_API Result<bool>
 SetMaterialParameterOverride(ObjectRegistry& registry, const ObjectAccessContext& access,
                              ObjectHandle instance, const MaterialInstanceParameter& parameter,

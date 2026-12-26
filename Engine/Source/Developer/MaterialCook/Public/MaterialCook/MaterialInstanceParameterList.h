@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
@@ -11,6 +12,7 @@
 namespace rocks {
 
 class MaterialCookCatalog;
+class MaterialFunctionInstance;
 class MaterialInstance;
 struct MaterialInstanceGraphFacts;
 
@@ -43,6 +45,16 @@ ROCKS_MATERIALCOOK_API Result<void> ListMaterialInstanceParameters(
 ROCKS_MATERIALCOOK_API Result<bool> FindMaterialParameterOverride(
     ObjectRegistry& registry, const ObjectAccessContext& access, const MaterialInstance& instance,
     const MaterialInstanceParameter& parameter, MaterialParameterValue& out) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+// 함수 인스턴스가 스스로 덮은 값이다. 위와 같다. 함수 인스턴스에 없는 종류(DynamicBool)는 늘
+// 거짓이다.
+ROCKS_MATERIALCOOK_API Result<bool>
+FindMaterialParameterOverride(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              const MaterialFunctionInstance& instance,
+                              const MaterialInstanceParameter& parameter,
+                              MaterialParameterValue& out) noexcept;
+#endif
 
 // asset에서 parameter가 갖는 값이다. asset이 인스턴스면 자기부터 루트까지 처음 만난 override이고,
 // 없으면 기본값이다. 인스턴스의 부모를 주면 부모의 값이 된다. 텍스처를 None으로 덮은 것은

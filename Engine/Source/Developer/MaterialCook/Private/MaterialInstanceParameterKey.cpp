@@ -6,10 +6,7 @@ namespace rocks::detail {
 
 bool IsOverrideOf(const material::ParameterKey& key,
                   const MaterialInstanceParameter& parameter) noexcept {
-    const bool isStatic = parameter.type == material::MaterialParameterType::StaticSwitch ||
-                          parameter.type == material::MaterialParameterType::StaticComponentMask ||
-                          parameter.type == material::MaterialParameterType::StaticEnum;
-    if (!isStatic) {
+    if (!material::IsStaticParameterType(parameter.type)) {
         return material::CompareParameterKeys(key, parameter.key) == 0;
     }
 

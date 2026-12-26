@@ -1,8 +1,11 @@
 #include <MaterialCook/MaterialInstanceParameterWrite.h>
 
 #include "MaterialInstanceParameterKey.h"
+#include "MaterialOverrideLists.h"
 
+#include <Base/Compiler.h>
 #include <Core/Move.h>
+#include <Material/MaterialFunctionInstance.generated.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Object/ObjectRegistry.h>
@@ -162,40 +165,39 @@ constexpr material::MaterialParameterType OverrideTypes[] = {
     material::MaterialParameterType::DynamicBool,
 };
 
-// type의 배열에 visit을 부른다. Instance는 MaterialInstance나 const MaterialInstance다.
-template <typename Instance, typename Visit>
-Result<bool> VisitOverrides(Instance& instance, material::MaterialParameterType type,
-                            Visit&& visit) noexcept {
-    switch (type) {
-    case material::MaterialParameterType::Scalar:
-        return visit(instance.scalarOverrides);
-    case material::MaterialParameterType::Vector:
-        return visit(instance.vectorOverrides);
-    case material::MaterialParameterType::DoubleVector:
-        return visit(instance.doubleVectorOverrides);
-    case material::MaterialParameterType::Texture:
-        return visit(instance.textureOverrides);
-    case material::MaterialParameterType::TextureCollection:
-        return visit(instance.textureCollectionOverrides);
-    case material::MaterialParameterType::Font:
-        return visit(instance.fontOverrides);
-    case material::MaterialParameterType::RuntimeVirtualTexture:
-        return visit(instance.virtualTextureOverrides);
-    case material::MaterialParameterType::SparseVolumeTexture:
-        return visit(instance.sparseVolumeTextureOverrides);
-    case material::MaterialParameterType::ParameterCollection:
-        return visit(instance.collectionOverrides);
-    case material::MaterialParameterType::StaticSwitch:
-        return visit(instance.staticSwitchOverrides);
-    case material::MaterialParameterType::StaticComponentMask:
-        return visit(instance.staticComponentMaskOverrides);
-    case material::MaterialParameterType::StaticEnum:
-        return visit(instance.staticEnumOverrides);
-    case material::MaterialParameterType::DynamicBool:
-        return visit(instance.dynamicBoolOverrides);
+// handle의 인스턴스(MaterialInstance나 MaterialFunctionInstance)를 빌려 body를 부른다. Writes면
+// 쓰기로 빌린다.
+template <typename Instance, bool Writes, typename Body>
+auto WithInstance(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle handle,
+                  Body& body) noexcept -> decltype(body(DeclVal<Instance&>())) {
+    using Out = decltype(body(DeclVal<Instance&>()));
+    auto lease = [&]() noexcept {
+        if constexpr (Writes) {
+            return registry.ResolveForWrite<Instance>(access, handle);
+        } else {
+            return registry.Resolve<Instance>(access, handle);
+        }
+    }();
+    if (!lease) {
+        return Out::Failure(lease.Error());
     }
 
-    return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    auto target = lease.Value().Get();
+    return target ? body(*target.Value()) : Out::Failure(target.Error());
+}
+
+template <bool Writes, typename Body>
+auto WithAnyInstance(ObjectRegistry& registry, const ObjectAccessContext& access,
+                     ObjectHandle handle, Body&& body) noexcept
+    -> decltype(body(DeclVal<MaterialInstance&>())) {
+#if ROCKS_WITH_EDITOR_DATA
+    auto type = registry.AcquireType(access, handle);
+    if (type && type.Value().IsA(TypeIdOf<MaterialFunctionInstance>())) {
+        return WithInstance<MaterialFunctionInstance, Writes>(registry, access, handle, body);
+    }
+#endif
+
+    return WithInstance<MaterialInstance, Writes>(registry, access, handle, body);
 }
 
 // key가 known의 type 파라미터 하나를 가리키는가다.
@@ -310,68 +312,53 @@ Result<bool> SetMaterialParameterOverride(ObjectRegistry& registry,
                                           const MaterialInstanceParameter& parameter,
                                           const MaterialParameterValue& value,
                                           ObjectHandle asset) noexcept {
-    auto lease = registry.ResolveForWrite<MaterialInstance>(access, instance);
-    if (!lease) {
-        return Result<bool>::Failure(lease.Error());
-    }
-
-    auto target = lease.Value().Get();
-    if (!target) {
-        return Result<bool>::Failure(target.Error());
-    }
-
     const bool isTexture = parameter.type == material::MaterialParameterType::Texture;
     const bool isVolume = parameter.type == material::MaterialParameterType::SparseVolumeTexture;
-    if ((isTexture || isVolume) && asset.IsNull() != (value.asset == Guid{})) {
-        return Result<bool>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    const ParameterOverrideWriter writer(registry, access, instance, parameter);
-    if (isTexture || isVolume) {
-        // 원소를 넣기 전에 형을 본다. 넣은 뒤 실패하면 빈 override가 남는다.
-        if (!asset.IsNull()) {
-            const ErrorCode error =
-                isTexture ? registry.Resolve<Texture>(access, asset).Error()
-                          : registry.Resolve<SparseVolumeTexture>(access, asset).Error();
-            if (error != ErrorCode::None) {
-                return Result<bool>::Failure(error);
-            }
+    return WithAnyInstance<true>(registry, access, instance, [&](auto& target) noexcept {
+        if ((isTexture || isVolume) && asset.IsNull() != (value.asset == Guid{})) {
+            return Result<bool>::Failure(ErrorCode::InvalidArgument);
         }
 
-        return isTexture ? writer.StoreObject(target.Value()->textureOverrides, asset)
-                         : writer.StoreObject(target.Value()->sparseVolumeTextureOverrides, asset);
-    }
-
-    return VisitOverrides(
-        *target.Value(), parameter.type, [&](auto& overrides) noexcept -> Result<bool> {
-            return writer.Store(overrides, [&](usize index) noexcept -> Result<bool> {
-                if constexpr (requires { AssignOverride(overrides[index], value); }) {
-                    return Result<bool>::Success(AssignOverride(overrides[index], value));
-                } else {
-                    // 텍스처 두 종류는 위에서 썼다.
-                    return Result<bool>::Failure(ErrorCode::InvalidArgument);
+        const ParameterOverrideWriter writer(registry, access, instance, parameter);
+        if (isTexture || isVolume) {
+            // 원소를 넣기 전에 형을 본다. 넣은 뒤 실패하면 빈 override가 남는다.
+            if (!asset.IsNull()) {
+                const ErrorCode error =
+                    isTexture ? registry.Resolve<Texture>(access, asset).Error()
+                              : registry.Resolve<SparseVolumeTexture>(access, asset).Error();
+                if (error != ErrorCode::None) {
+                    return Result<bool>::Failure(error);
                 }
+            }
+
+            return isTexture ? writer.StoreObject(target.textureOverrides, asset)
+                             : writer.StoreObject(target.sparseVolumeTextureOverrides, asset);
+        }
+
+        return detail::VisitMaterialOverrides(
+            target, parameter.type, [&](auto& overrides) noexcept -> Result<bool> {
+                return writer.Store(overrides, [&](usize index) noexcept -> Result<bool> {
+                    if constexpr (requires { AssignOverride(overrides[index], value); }) {
+                        return Result<bool>::Success(AssignOverride(overrides[index], value));
+                    } else {
+                        // 텍스처 두 종류는 위에서 썼다.
+                        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+                    }
+                });
             });
-        });
+    });
 }
 
 Result<bool> ClearMaterialParameterOverride(ObjectRegistry& registry,
                                             const ObjectAccessContext& access,
                                             ObjectHandle instance,
                                             const MaterialInstanceParameter& parameter) noexcept {
-    auto lease = registry.ResolveForWrite<MaterialInstance>(access, instance);
-    if (!lease) {
-        return Result<bool>::Failure(lease.Error());
-    }
-
-    auto target = lease.Value().Get();
-    if (!target) {
-        return Result<bool>::Failure(target.Error());
-    }
-
-    const ParameterOverrideWriter writer(registry, access, instance, parameter);
-    return VisitOverrides(*target.Value(), parameter.type,
-                          [&](auto& overrides) noexcept { return writer.Erase(overrides, 0); });
+    return WithAnyInstance<true>(registry, access, instance, [&](auto& target) noexcept {
+        const ParameterOverrideWriter writer(registry, access, instance, parameter);
+        return detail::VisitMaterialOverrides(
+            target, parameter.type,
+            [&](auto& overrides) noexcept { return writer.Erase(overrides, 0); });
+    });
 }
 
 Span<const material::MaterialParameterType> MaterialParameterOverrideTypes() noexcept {
@@ -382,69 +369,55 @@ Result<usize> CountUnknownParameterOverrides(ObjectRegistry& registry,
                                              const ObjectAccessContext& access,
                                              ObjectHandle instance,
                                              Span<const MaterialInstanceParameter> known) noexcept {
-    auto lease = registry.Resolve<MaterialInstance>(access, instance);
-    if (!lease) {
-        return Result<usize>::Failure(lease.Error());
-    }
+    return WithAnyInstance<false>(registry, access, instance, [&](const auto& source) noexcept {
+        usize count = 0;
+        for (const material::MaterialParameterType type : OverrideTypes) {
+            // 배열이 없는 종류는 셀 것이 없다.
+            (void)detail::VisitMaterialOverrides(source, type, [&](const auto& overrides) noexcept {
+                for (usize index = 0; index < overrides.Size(); ++index) {
+                    count += IsKnownOverride(overrides[index].key, type, known) ? 0 : 1;
+                }
 
-    auto source = lease.Value().Get();
-    if (!source) {
-        return Result<usize>::Failure(source.Error());
-    }
+                return Result<bool>::Success(false);
+            });
+        }
 
-    usize count = 0;
-    for (const material::MaterialParameterType type : OverrideTypes) {
-        (void)VisitOverrides(*source.Value(), type, [&](const auto& overrides) noexcept {
-            for (usize index = 0; index < overrides.Size(); ++index) {
-                count += IsKnownOverride(overrides[index].key, type, known) ? 0 : 1;
-            }
-
-            return Result<bool>::Success(false);
-        });
-    }
-
-    return Result<usize>::Success(count);
+        return Result<usize>::Success(count);
+    });
 }
 
 Result<bool> RemoveUnknownParameterOverrides(ObjectRegistry& registry,
                                              const ObjectAccessContext& access,
                                              ObjectHandle instance,
                                              Span<const MaterialInstanceParameter> known) noexcept {
-    auto lease = registry.ResolveForWrite<MaterialInstance>(access, instance);
-    if (!lease) {
-        return Result<bool>::Failure(lease.Error());
-    }
+    return WithAnyInstance<true>(registry, access, instance, [&](auto& target) noexcept {
+        bool changed = false;
+        for (const material::MaterialParameterType type : OverrideTypes) {
+            auto removed = detail::VisitMaterialOverrides(
+                target, type, [&](auto& overrides) noexcept -> Result<bool> {
+                    for (usize index = overrides.Size(); index-- > 0;) {
+                        if (IsKnownOverride(overrides[index].key, type, known)) {
+                            continue;
+                        }
 
-    auto target = lease.Value().Get();
-    if (!target) {
-        return Result<bool>::Failure(target.Error());
-    }
+                        if (auto done =
+                                RemoveOverrideAt(registry, access, instance, overrides, index);
+                            !done) {
+                            return Result<bool>::Failure(done.Error());
+                        }
 
-    bool changed = false;
-    for (const material::MaterialParameterType type : OverrideTypes) {
-        auto removed =
-            VisitOverrides(*target.Value(), type, [&](auto& overrides) noexcept -> Result<bool> {
-                for (usize index = overrides.Size(); index-- > 0;) {
-                    if (IsKnownOverride(overrides[index].key, type, known)) {
-                        continue;
+                        changed = true;
                     }
 
-                    if (auto done = RemoveOverrideAt(registry, access, instance, overrides, index);
-                        !done) {
-                        return Result<bool>::Failure(done.Error());
-                    }
-
-                    changed = true;
-                }
-
-                return Result<bool>::Success(changed);
-            });
-        if (!removed) {
-            return removed;
+                    return Result<bool>::Success(changed);
+                });
+            if (!removed && removed.Error() != ErrorCode::Unsupported) {
+                return removed;
+            }
         }
-    }
 
-    return Result<bool>::Success(changed);
+        return Result<bool>::Success(changed);
+    });
 }
 
 } // namespace rocks
