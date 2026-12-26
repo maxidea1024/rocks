@@ -4,6 +4,7 @@
 #include "ShellAssets.h"
 #include "ShellLevelConfig.h"
 #include "ShellOuterSubsystems.h"
+#include "ShellPlugins.h"
 #include "ShellSparksEditScripts.h"
 #include "ShellTags.h"
 #include "../Rendering/EditorLaneProcessor.h"
@@ -111,10 +112,15 @@ Result<int32> RunShellCommandlet(const ShellCommandletArgs& args, CommandletOutp
         return Result<int32>::Success(ShellCommandletFailed);
     }
 
+    ShellPlugins plugins;
+    if (auto opened = plugins.Open(assets.Session().Layout(), args.modules->Services()); !opened) {
+        return Result<int32>::Success(ShellCommandletFailed);
+    }
+
     ShellTags tags(allocator);
     // 사전 없이 레벨을 열면 태그를 쓰는 값이 다르게 풀린다. 고친 결과를 저장할 명령이므로 계속하지
     // 않는다. 원인은 ShellTags가 남긴다.
-    if (auto started = tags.Start(assets.Session().Layout()); !started) {
+    if (auto started = tags.Start(assets.Session().Layout(), plugins.Set()); !started) {
         return Result<int32>::Success(ShellCommandletFailed);
     }
 
@@ -181,7 +187,7 @@ Result<int32> RunShellCommandlet(const ShellCommandletArgs& args, CommandletOutp
     sparks.Start({.projectDirectory = args.projectDirectory,
                   .projectName = args.projectName,
                   .configuration = args.buildConfiguration},
-                 assets.Session().Layout(),
+                 assets.Session().Layout(), plugins.Set(),
                  {.manager = sceneConnection ? sceneConnection->Manager() : nullptr,
                   .lookup = &sparksAssets},
                  {.hooks = &assets.Hooks(),

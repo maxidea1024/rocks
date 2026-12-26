@@ -21,6 +21,7 @@
 #include "Shell/ShellAutosave.h"
 #include "Shell/ShellBoot.h"
 #include "Shell/ShellCommandletRun.h"
+#include "Shell/ShellPlugins.h"
 #include "Shell/ShellContent.h"
 #include "Shell/ShellExit.h"
 #include "Shell/ShellSettingsSync.h"
@@ -81,7 +82,6 @@
 #include <EditorFramework/Shell/StartupProject.h>
 #include <EditorFramework/Style/StrataStyle.h>
 
-#include <AssetDatabase/ToolPlugins.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Core/ScopeExit.h>
@@ -273,25 +273,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::ProjectOpenFailed);
     }
 
-    // 프로젝트가 켠 플러그인이다(Docs/Design/ModularGameplay 6.1절): 태그·액션 원천, 편집 Sparks,
-    // Tryout과 모듈들이 이 목록 하나를 본다. 기술자가 깨졌으면 에셋을 열 때 이미 거절됐다.
-    ProjectPluginSet plugins;
-    if (auto resolved = ResolveToolPlugins(assets.Session().Layout(), plugins); !resolved) {
-        Log::Error(LogEditorFramework, "The plugins of the project could not be resolved: {Reason}",
-                   plugins.ErrorText());
+    // 기술자가 깨졌으면 에셋을 열 때 이미 거절됐다.
+    ShellPlugins shellPlugins;
+    if (auto opened = shellPlugins.Open(assets.Session().Layout(), args.modules->Services());
+        !opened) {
         return ExitCode(ShellExit::ProjectOpenFailed);
     }
 
-    HostServices& hostServices = args.modules->Services();
-    if (auto registered = hostServices.Register(plugins); !registered) {
-        Log::Error(LogEditorFramework, "The plugin list could not be offered to modules ({Error})",
-                   ErrorCodeName(registered.Error()));
-        return ExitCode(ShellExit::ProjectOpenFailed);
-    }
-
-    ROCKS_ON_SCOPE_EXIT {
-        (void)hostServices.Unregister(plugins);
-    };
+    const ProjectPluginSet& plugins = shellPlugins.Set();
 
     // 에디터 에셋 소스다(39.3절 4 ES4a): 에셋 재료 바로 뒤, 레벨 재료(편집 World)·Tryout보다 먼저
     // 만들어 그 둘보다 나중에 부순다. 시작은 셸 알림 서비스가 붙은 뒤다(실패 알림이 보이게).

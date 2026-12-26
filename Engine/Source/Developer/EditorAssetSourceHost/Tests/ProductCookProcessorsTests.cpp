@@ -28,7 +28,7 @@ TEST(ProductCookProcessors_RegistersLevelComponentCookers) {
     REQUIRE(settings.CompleteStartup());
     TypeRegistry types(system);
     {
-        ProductCookProcessors processors(system);
+        ProductCookProcessors processors(system, nullptr);
         processors.settings = &settings.Context();
         DefaultCookProcessor fallback;
         CookProcessorTable table(system, types, fallback);
@@ -57,7 +57,7 @@ TEST(ProductCookProcessors_RegistersLevelComponentCookers) {
     }
 
     {
-        ProductCookProcessors unset(system);
+        ProductCookProcessors unset(system, nullptr);
         DefaultCookProcessor fallback;
         CookProcessorTable table(system, types, fallback);
         auto refused = RegisterProductCookProcessors(&unset, table);

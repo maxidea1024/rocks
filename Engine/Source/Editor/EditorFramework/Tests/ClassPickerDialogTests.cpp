@@ -1,9 +1,10 @@
+#include "../../../Developer/ToolElements/Tests/DialogTestBench.h"
+
 #include <Base/InitializerList.h>
 #include <Core/Error.h>
 #include <EditorFramework/ClassPicker/ClassPickerDialog.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
-#include <ToolElements/Tests/DialogTestBench.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
