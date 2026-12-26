@@ -1,0 +1,124 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshSection::collisionEnabled",
+      "id": "8c86855620b0419d8efcf32059fb6230",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshSection::indices",
+      "id": "45dc416a86894dbea35b18d5384f6ef4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshSection::vertices",
+      "id": "be86b24c063242e1bb8d7db85a8c1b15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshSection::visible",
+      "id": "d6b0470ebce24812ba9c791d48df5834",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshTangent::direction",
+      "id": "17d1ca437765471eb785de0f3256519a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshTangent::flipBitangent",
+      "id": "14025c0f057f496585da1d51694e15f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshVertex::color",
+      "id": "9ea3a572cc2640c3a7f2e1456580ced5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshVertex::normal",
+      "id": "a27f7e72399b429999087e8f1c3c8b0f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshVertex::position",
+      "id": "0288eb20cc7643e08f89dcf8cf2b4d2f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshVertex::tangent",
+      "id": "ec929c5515c040bba6b0871c72829650",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshVertex::uv0",
+      "id": "c90aa61788fc41d588ef0137ca098503",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshVertex::uv1",
+      "id": "1200866651ed43d4a5c020b4cae346c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshVertex::uv2",
+      "id": "8d30f0a928a642768af442337e4ba69a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshVertex::uv3",
+      "id": "ca7346b3824641f096df818ed832c8a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ProceduralMeshSection",
+      "id": "dae10558cce34a7ea809e978119c293b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ProceduralMeshTangent",
+      "id": "054fa6aa96444e348baca368b6ac3f8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ProceduralMeshVertex",
+      "id": "0c15adeec0ed46079c48fe2d807b3d83",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}
