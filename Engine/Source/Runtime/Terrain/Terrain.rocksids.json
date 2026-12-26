@@ -1970,6 +1970,13 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::TerrainPolyteActor::sceneRoot",
+      "id": "c34d09e17914484b8ca95c3ea6f4e7c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::TerrainProxy::sceneRoot",
       "id": "5018d09864b14056b3c91026693ccc5d",
       "aliases": [],
@@ -2175,6 +2182,20 @@
       "kind": "type",
       "name": "rocks::TerrainPerQualityFloat",
       "id": "c20749e240624a57bcf9b01b3d2f10d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainPolyteActor",
+      "id": "18981d8c9167478cabaf84abaeff889a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainPolyteComponent",
+      "id": "88c0f1de5f2b4205bb005ba224bd22dd",
       "aliases": [],
       "retired": false
     },

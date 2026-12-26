@@ -14,6 +14,7 @@
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <Terrain/Grass/TerrainGrassSystem.h>
+#include <Terrain/Polyte/TerrainPolyteSystem.h>
 #include <Terrain/Query/TerrainHeightfieldSource.h>
 #include <Terrain/Query/TerrainRayHoles.h>
 #include <Terrain/Render/TerrainLodConsoleValues.h>
@@ -35,6 +36,7 @@ class TerrainCollisionComponent;
 class TerrainComponent;
 class TerrainProxy;
 class TerrainRegion;
+struct TerrainMaterialParameterValue;
 #if ROCKS_WITH_EDITOR_DATA
 class TerrainPatchComponent;
 class TerrainPatchImageSource;
@@ -81,9 +83,11 @@ public:
         return true;
     }
 
-    // 놓을 grass가 남았으면 화면이 가만히 있어도 편집 World의 프레임을 이어 간다.
+    // 놓을 grass나 견줄 Polyte 묶음이 남았으면 화면이 가만히 있어도 편집 World의 프레임을 이어
+    // 간다.
     bool NeedsEditorFrame() const noexcept override {
-        return grass_.HasPendingWork() || HasGrassMapsPending();
+        return grass_.HasPendingWork() || HasGrassMapsPending() ||
+               polyte_.HasPendingWork(renderInputSerial_);
     }
 
     void OnTick(World& world, const TickContext& context) noexcept override;
@@ -96,6 +100,16 @@ public:
 
     const TerrainGrassSystem& Grass() const noexcept {
         return grass_;
+    }
+
+    // 이 World의 지형 Polyte 메시다(Docs/Design/Terrain 16.7절).
+    const TerrainPolyteSystem& Polyte() const noexcept {
+        return polyte_;
+    }
+
+    // 지형 Actor의 polyteGroups를 고쳤다(저장 전 처리). 다음 Tick에 묶음을 다시 본다.
+    void PolyteGroupsChanged() noexcept {
+        ++renderInputSerial_;
     }
 
     // GUID의 색인이다. 없으면 nullptr이다.
@@ -432,6 +446,7 @@ private:
     friend class TerrainCollisionComponent;
     friend class TerrainComponent;
     friend class TerrainGrassSystem;
+    friend class TerrainPolyteSystem;
 #if ROCKS_WITH_EDITOR_DATA
     friend class TerrainPatchComponent;
     friend class TerrainSplineMeshesActor;
@@ -467,11 +482,22 @@ private:
 
     // component가 렌더 값을 다시 보낸다(머티리얼이나 자리가 바뀌었을 수 있다). TerrainComponent가
     // 부른다.
-    void ComponentRenderValuesChanged() noexcept {
+    void ComponentRenderValuesChanged(const TerrainComponent& component) noexcept {
 #if ROCKS_WITH_EDITOR_DATA
         ++grassInputSerial_;
 #endif
+        ComponentRenderStateChanged(component);
     }
+
+    // component의 Render 상태가 생기거나 사라졌다(보이기, 그림자 같은 그리기 설정). grass의 입력은
+    // 아니다. 색인에 없으면 할 일이 없다: 들어올 때 새 번호를 준다.
+    void ComponentRenderStateChanged(const TerrainComponent& component) noexcept;
+
+    // proxy의 머티리얼 값 하나가 바뀌었다(TerrainProxy가 부른다). canApply면 메시의 머티리얼에 바로
+    // 넣고, 아니면 새로 만들게 한다.
+    void ProxyMaterialParameterChanged(ObjectHandle proxy,
+                                       const TerrainMaterialParameterValue& value, bool canApply,
+                                       uint64 previousRevision, uint64 revision) noexcept;
 
     bool HasGrassMapsPending() const noexcept {
 #if ROCKS_WITH_EDITOR_DATA
@@ -582,6 +608,10 @@ private:
     // 생기고 proxy 해제보다 늦게 사라진다(3.10.2절).
     TerrainLodGroups lodGroups_;
     TerrainGrassSystem grass_;
+    TerrainPolyteSystem polyte_;
+    // 지형이 어떻게 그려지는지에 드는 값이 바뀔 때마다 오른다: proxy와 component의 들고 남, 병합
+    // 결과, 렌더 값, polyteGroups. component마다의 마지막 번호가 TerrainInfo::RenderRevision이다.
+    uint64 renderInputSerial_ = 0;
 #if ROCKS_WITH_EDITOR_DATA
     uint64 renderRequestSerial_ = 0;
     // spline layer와 spline 메시의 요청이 함께 쓴다.

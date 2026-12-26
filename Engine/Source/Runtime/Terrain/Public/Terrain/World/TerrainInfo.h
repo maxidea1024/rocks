@@ -69,6 +69,11 @@ public:
         return regions_[index].proxy;
     }
 
+    // 등록된 proxy 모두다(등록 순 — 주인·두 번째 주인·region). 등록과 해제가 무효로 한다.
+    Span<const ObjectHandle> Proxies() const noexcept {
+        return proxies_.View();
+    }
+
     // proxy가 이 색인에 등록돼 있는지다(주인·두 번째 주인·region 모두).
     bool IsRegistered(ObjectHandle proxy) const noexcept;
 
@@ -121,6 +126,11 @@ public:
     // 사용 예(같은 배치 묶음인지):
     //   const bool sameBatch = info->ComponentProxy(left) == info->ComponentProxy(right);
     ObjectHandle ComponentProxy(IntVec2 key) const noexcept;
+
+    // component의 렌더 값(필드, 자리, 렌더 자료, Render 상태)이 마지막으로 바뀐 번호다. 칸 테이블에
+    // 들어올 때도 새 번호다. World 안에서 겹치지 않는다. 칸 테이블에 없으면 0이다. component의
+    // 그리기 값을 옮겨 쓰는 쪽(TerrainPolyteSystem)이 다시 옮길지 정할 때 쓴다.
+    uint64 RenderRevision(ObjectHandle component) const noexcept;
 
     usize ComponentCount() const noexcept {
         return components_.Count();
@@ -213,6 +223,8 @@ private:
         ObjectHandle proxy{};
         // MergedRevision이다. 충돌 칸 테이블과 에디터 데이터가 없는 빌드는 쓰지 않는다.
         uint64 mergedRevision = 0;
+        // RenderRevision이다. 충돌 칸 테이블은 쓰지 않는다.
+        uint64 renderRevision = 0;
     };
 
     static uint64 PackKey(IntVec2 key) noexcept;

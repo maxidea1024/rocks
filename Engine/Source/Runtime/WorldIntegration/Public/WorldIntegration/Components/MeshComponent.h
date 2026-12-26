@@ -134,8 +134,16 @@ public:
     Result<void> SetVectorOnMaterials(Name parameter, const LinearColor& value) noexcept;
 
     // 슬롯 slot을 그리는 머티리얼이다(UE GetMaterial): 런타임 머티리얼, 비어 있지 않은 override,
-    // 메시 슬롯 머티리얼 순이고 모두 없으면 null(엔진 기본 머티리얼)이다.
-    SceneMaterialRef RenderMaterial(uint32 slot) const noexcept;
+    // 메시 슬롯 머티리얼 순이고 모두 없으면 null(엔진 기본 머티리얼)이다. 머티리얼을 스스로 만들어
+    // 갖는 컴포넌트(지형의 Polyte 메시)가 재정의한다. 재정의한 값이 바뀌면
+    // MarkRenderStateDirtyIfPresent를 부른다.
+    virtual SceneMaterialRef RenderMaterial(uint32 slot) const noexcept;
+
+    // 렌더 등록이 싣는 Actor 자리다(머티리얼의 Actor Position 노드). 다른 Actor의 표면을 대신
+    // 그리는 컴포넌트가 그 Actor의 자리로 재정의한다.
+    virtual Vec3d ActorLocationForSceneProxy() const noexcept {
+        return WorldLocation();
+    }
 
     // --- 편집 Wireframe 색(Renderer 42.5c절 RN6c) ---
 

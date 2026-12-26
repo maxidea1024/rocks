@@ -452,7 +452,9 @@ render::RenderInstanceId RenderSceneSubsystem::PacketInstanceOf(ObjectHandle com
     }
 
     const Primitive* primitive = Find(id);
-    return primitive != nullptr ? PacketInstance(*primitive) : render::RenderInstanceId{};
+    const Primitive* drawn = primitive != nullptr ? PacketPrimitive(*primitive) : nullptr;
+    return drawn != nullptr && !HasFailedMaterial(*drawn) ? drawn->instance
+                                                          : render::RenderInstanceId{};
 }
 
 void RenderSceneSubsystem::RemoveComponent(SlotHandle component) noexcept {

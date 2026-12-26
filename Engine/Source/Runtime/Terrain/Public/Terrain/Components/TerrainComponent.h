@@ -284,6 +284,16 @@ public:
     // TerrainProxy::SetTerrainMaterialScalarParameterValue 등으로 준다.
     RuntimeMaterialId RuntimeMaterial(int32 index) const noexcept;
 
+    // 이 component가 든 묶음을 Polyte로 그릴 메시 component를 정한다(Docs/Design/Terrain 16.7절 —
+    // RenderTerrainScene::SetPolyteMesh). null이면 heightmap으로만 그린다. TerrainPolyteSystem만
+    // 부른다. component가 값을 기억해 두었다가 렌더 장면에 새로 들어갈 때 다시 보낸다. 저장하지
+    // 않고, 등록이 풀리면 잊는다. 오류(앞 메시 그대로): 할당 실패.
+    Result<void> SetPolyteMesh(ObjectHandle mesh) noexcept;
+
+    ObjectHandle PolyteMesh() const noexcept {
+        return polyteMesh_;
+    }
+
 #if ROCKS_WITH_EDITOR_DATA
     // 에디터 viewport에만 보이는 표시를 바꾼다(Docs/Design/Renderer 45.2.14절 — 붓, 선택 영역, 보기
     // 모드). 값의 뜻은 RenderTerrainScene::SetEditorDisplay와 같다. component가 값을 기억해
@@ -403,6 +413,10 @@ private:
     Result<void> TrySendRenderValues(RenderTerrainScene& scene, uint64 serial) noexcept;
     // 렌더 장면에서 빼고 머티리얼 instance, 텍스처, LOD 그룹을 놓는다.
     void RemoveRenderValues() noexcept;
+    // 새로 넣은 component를 기억한 메시에 다시 잇는다.
+    void ResendPolyteMesh(RenderTerrainScene& scene) noexcept;
+    // Render 상태가 생기거나 사라졌음을(보이기, 그림자 같은 값의 setter) 지형 subsystem에 알린다.
+    void NoteRenderStateChanged() noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
     // 편집(취소 포함)·undo 뒤 값을 다시 보낸다.
@@ -431,6 +445,8 @@ private:
     // None으로 되돌려 또 알린다.
     ROCKS_NATIVE() ErrorCode sendError_ = ErrorCode::None;
     ROCKS_NATIVE() uint64 sendErrorSerial_ = 0;
+    // 이 component를 대신 그리는 메시 component다(저장하지 않는다).
+    ROCKS_NATIVE() ObjectHandle polyteMesh_;
     // 편집 표시다. 자리는 모든 빌드에 있고 에디터 데이터 빌드에서만 채워진다(editData_와 같다).
     ROCKS_NATIVE() TerrainEditorDisplayState editorDisplay_;
 };

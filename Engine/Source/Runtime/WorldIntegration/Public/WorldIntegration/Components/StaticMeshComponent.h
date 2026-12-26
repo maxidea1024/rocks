@@ -212,6 +212,12 @@ public:
 
     // --- 가상 기하(Nanite) ---
 
+    // 지형 component를 대신해 Polyte로만 그리는 메시인가다(RenderInstancePolyteOnly —
+    // Docs/Design/Terrain 16.6절). 참이면 이 메시를 가리키는 지형 component가 있을 때만 보인다.
+    virtual bool DrawsOnlyAsPolyte() const noexcept {
+        return false;
+    }
+
     bool ForcesNaniteForMasked() const noexcept {
         return forceNaniteForMasked_;
     }

@@ -97,6 +97,11 @@ Result<void> TerrainWorldSubsystem::Initialize(World& world) noexcept {
         return started;
     }
 
+    if (auto started = polyte_.Initialize(); !started) {
+        grass_.Deinitialize(world);
+        return started;
+    }
+
     world_ = &world;
     return Result<void>::Success();
 }
@@ -105,12 +110,14 @@ void TerrainWorldSubsystem::OnTick(World& world, const TickContext& context) noe
     const RenderTerrainScene* scene = world.GetRenderTerrainScene();
     if (scene == nullptr || scene->ConnectionSerial() == 0) {
         grass_.Idle();
+        polyte_.Idle();
         return;
     }
 
     RefreshLodConsole(world);
     // 게임 시간이 멈추거나 느려져도 화면의 grass는 실제 시간으로 유지한다.
     grass_.Tick(world, *this, context.unscaledDeltaSeconds);
+    polyte_.Tick(world, *this, renderInputSerial_);
 }
 
 void TerrainWorldSubsystem::RefreshLodConsole(World& world) noexcept {
@@ -134,6 +141,7 @@ void TerrainWorldSubsystem::RefreshLodConsole(World& world) noexcept {
 }
 
 void TerrainWorldSubsystem::Deinitialize(World& world) noexcept {
+    polyte_.Deinitialize();
     grass_.Deinitialize(world);
     infos_.Clear();
     proxies_.Clear();
@@ -511,6 +519,7 @@ void TerrainWorldSubsystem::DropProxy(TerrainInfo& info, ObjectHandle proxy) noe
             return true;
         });
 
+    ++renderInputSerial_;
 #if ROCKS_WITH_EDITOR_DATA
     ++grassInputSerial_;
 #endif
@@ -612,6 +621,7 @@ bool TerrainWorldSubsystem::PurgeGone(TerrainInfo& info) noexcept {
         info.RecomputeBounds();
         info.ComponentsChanged();
         purged = true;
+        ++renderInputSerial_;
 #if ROCKS_WITH_EDITOR_DATA
         ++grassInputSerial_;
 #endif
@@ -783,6 +793,7 @@ void TerrainWorldSubsystem::AddComponent(TerrainInfo& info, ObjectHandle proxy,
     }
 
     info.ComponentsChanged();
+    info.components_.Find(packed)->renderRevision = ++renderInputSerial_;
     grass_.NoteComponent(info.TerrainGuid(), key);
 #if ROCKS_WITH_EDITOR_DATA
     NoteMerged(info, component);
@@ -814,6 +825,27 @@ void TerrainWorldSubsystem::ComponentGrassChanged(const TerrainComponent& compon
     }
 }
 
+void TerrainWorldSubsystem::ComponentRenderStateChanged(
+    const TerrainComponent& component) noexcept {
+    const ProxyEntry* entry = proxies_.Find(component.GetOwner());
+    TerrainInfo* info = entry == nullptr ? nullptr : FindMutableInfo(entry->guid);
+    const uint64* key = info == nullptr ? nullptr : info->componentKeys_.Find(component.Handle());
+    if (TerrainInfo::ComponentEntry* found =
+            key == nullptr ? nullptr : info->components_.Find(*key)) {
+        found->renderRevision = ++renderInputSerial_;
+    }
+}
+
+void TerrainWorldSubsystem::ProxyMaterialParameterChanged(
+    ObjectHandle proxy, const TerrainMaterialParameterValue& value, bool canApply,
+    uint64 previousRevision, uint64 revision) noexcept {
+    if (canApply && world_ != nullptr) {
+        polyte_.ApplyMaterialParameter(*world_, proxy, value, previousRevision, revision);
+    } else {
+        ++renderInputSerial_;
+    }
+}
+
 void TerrainWorldSubsystem::RemoveComponent(TerrainInfo& info, ObjectHandle component) noexcept {
     // 넣을 때의 칸 키로 찾는다(sectionBase가 그 뒤 바뀌었어도). 칸을 갖지 않은 component(겹침·배수
     // 아님으로 거부)면 지울 것이 없다.
@@ -835,6 +867,8 @@ void TerrainWorldSubsystem::RemoveComponent(TerrainInfo& info, ObjectHandle comp
     if (ProxyEntry* entry = proxies_.Find(proxy); entry != nullptr && entry->components != 0) {
         --entry->components;
     }
+
+    ++renderInputSerial_;
 
 #if ROCKS_WITH_EDITOR_DATA
     (void)info.mergeRequests_.Erase(component);

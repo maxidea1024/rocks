@@ -206,6 +206,7 @@ void TerrainComponent::OnUnregister() noexcept {
         }
     }
 
+    polyteMesh_ = ObjectHandle{};
     PrimitiveComponent::OnUnregister();
 }
 

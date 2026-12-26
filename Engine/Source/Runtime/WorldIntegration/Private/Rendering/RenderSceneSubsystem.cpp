@@ -1038,6 +1038,7 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
                 return;
             }
 
+            primitive.lacksMaterial = false;
             for (usize section = 0; section < sections; ++section) {
                 const SceneMaterialRef material =
                     component.RenderMaterial(info.sectionMaterialIndices[section]);
@@ -1050,6 +1051,7 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
                                  LoggedMaterialAsset(material), ErrorCodeName(used.Error()));
                 }
 
+                primitive.lacksMaterial = primitive.lacksMaterial || !used;
                 primitive.materials[section] = used ? material : SceneMaterialRef{};
                 primitive.materialIds[section] = used ? used.Value() : render::RenderMaterialId{};
             }
@@ -1263,7 +1265,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         (void)world_->With<MeshComponent>(
             primitive.component, [&](MeshComponent& component) noexcept {
                 matrix = component.WorldMatrix();
-                location = component.WorldLocation();
+                location = component.ActorLocationForSceneProxy();
                 // 편집 Wireframe 색(Renderer 42.5c절 RN6c — UE 프록시 WireframeColor)이다.
                 wireframeColor = component.WireframeColorForSceneProxy();
                 // 그리기 거리와 WPO 평가(Renderer 53.5절 FU5)다. setter가 render state를 다시
@@ -1381,6 +1383,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
                 if (component.ForcesNaniteForMasked()) {
                     flags |= render::RenderInstancePolyteForceMasked;
+                }
+
+                if (component.DrawsOnlyAsPolyte()) {
+                    flags |= render::RenderInstancePolyteOnly;
                 }
             });
         flags |= selection;
@@ -1522,18 +1528,37 @@ RenderSceneSubsystem::GroupTarget(const Primitive& primitive) const noexcept {
 
 render::RenderInstanceId
 RenderSceneSubsystem::PacketInstance(const Primitive& primitive) const noexcept {
+    const Primitive* drawn = PacketPrimitive(primitive);
+    return drawn != nullptr ? drawn->instance : render::RenderInstanceId{};
+}
+
+const RenderSceneSubsystem::Primitive*
+RenderSceneSubsystem::PacketPrimitive(const Primitive& primitive) const noexcept {
     if (primitive.addSent || primitive.addInFlight) {
-        return primitive.instance;
+        return &primitive;
     }
 
     if (primitive.predecessor == NoPrimitive) {
-        return render::RenderInstanceId{};
+        return nullptr;
     }
 
     const Primitive& drawn = primitives_[primitive.predecessor];
-    return drawn.kind == primitive.kind && drawn.addSent && !drawn.removeInFlight
-               ? drawn.instance
-               : render::RenderInstanceId{};
+    return drawn.kind == primitive.kind && drawn.addSent && !drawn.removeInFlight ? &drawn
+                                                                                  : nullptr;
+}
+
+bool RenderSceneSubsystem::HasFailedMaterial(const Primitive& primitive) noexcept {
+    if (primitive.lacksMaterial) {
+        return true;
+    }
+
+    for (usize section = 0; section < primitive.materials.Size(); ++section) {
+        if (!primitive.materials[section].IsNull() && primitive.materialIds[section].IsNull()) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Result<void> RenderSceneSubsystem::BuildGroupUpdates(FrameArena& arena,

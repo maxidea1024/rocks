@@ -402,6 +402,8 @@ private:
         bool materialsUsed = false;
         Array<SceneMaterialRef> materials;
         Array<render::RenderMaterialId> materialIds;
+        // 요청하지 못한 머티리얼이 있다(그 section의 materials도 null이다).
+        bool lacksMaterial = false;
         render::RenderInstanceId instance;
         bool addSent = false;
         bool addInFlight = false;
@@ -612,6 +614,11 @@ private:
     // 이번 packet 뒤에 이 프리미티브를 그리는 인스턴스다. 새 것이 기다리는 동안에는 대신할 앞
     // 인스턴스다. 없으면 null이다.
     render::RenderInstanceId PacketInstance(const Primitive& primitive) const noexcept;
+    // 그 인스턴스의 프리미티브다(primitive이거나 대신할 앞 것). 없으면 null이다.
+    const Primitive* PacketPrimitive(const Primitive& primitive) const noexcept;
+    // 준비하지 못해 엔진 기본 머티리얼로 그리는 section이 있는가다. 머티리얼이 원래 없는 section은
+    // 세지 않는다.
+    static bool HasFailedMaterial(const Primitive& primitive) noexcept;
     void FreePrimitive(uint32 index) noexcept;
     void FreeInstance(Primitive& primitive) noexcept;
     // 렌더러에 있는 인스턴스의 제거를 쌓고 칸을 비운다.
@@ -748,7 +755,8 @@ private:
     // 편집 표시(45.2.14절)를 out에 싣는다(BuildTerrainChanges가 추가를 정한 뒤 부른다).
     Result<void> BuildTerrainEditorDisplays(FrameArena& arena,
                                             render::SceneChangeList& out) noexcept;
-    // 메시 component의 인스턴스 가운데 이번 packet 뒤에도 렌더러에 있을 것이다. 없으면 null이다.
+    // 메시 component의 인스턴스 가운데 이번 packet 뒤에도 렌더러에 있을 것이다. 없거나 준비하지
+    // 못한 머티리얼이 있으면 null이다. 렌더러는 그런 섹션을 머티리얼이 없는 섹션과 가르지 못한다.
     render::RenderInstanceId PacketInstanceOf(ObjectHandle component) noexcept;
     void CommitTerrain(bool accepted) noexcept;
     // 연결을 뗄 때 모든 지형 항목·텍스처를 놓는다(텍스처는 바로 회수한다).
