@@ -68,6 +68,7 @@ public:
             hasChanges_ = hasChanges_ || !(instance == entry.instance);
             entry.instance = instance;
         });
+        isResolved_ = true;
     }
 
     // 받아들여진 마지막 packet 뒤로 이은 메시나 인스턴스가 바뀌었는가다.
@@ -94,15 +95,18 @@ public:
         link.isLoaded = false;
     }
 
-    // 거부되거나 만들다 실패한 packet의 변경은 다음 packet에 다시 본다.
+    // 거부되거나 만들다 실패한 packet의 변경은 다음 packet에 다시 본다. 렌더 연결이 준비되지 않아
+    // packet 없이 받아들인 프레임(Resolve를 부르지 않았다)도 변경을 지우지 않는다.
     void Commit(bool accepted) noexcept {
-        hasChanges_ = hasChanges_ && !accepted;
+        hasChanges_ = hasChanges_ && !(accepted && isResolved_);
+        isResolved_ = false;
     }
 
     // 렌더 연결이 떨어졌다. 지형 항목도 모두 사라진다.
     void Clear() noexcept {
         meshes_.Clear();
         hasChanges_ = false;
+        isResolved_ = false;
     }
 
 private:
@@ -120,6 +124,8 @@ private:
 
     HashMap<ObjectHandle, Mesh> meshes_;
     bool hasChanges_ = false;
+    // 마지막 Commit 뒤에 packet을 만들며 메시의 인스턴스를 구했다.
+    bool isResolved_ = false;
 };
 
 } // namespace rocks

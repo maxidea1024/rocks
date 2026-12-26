@@ -101,7 +101,7 @@
   3. 묶음의 어느 component에도 편집 표시(3.9절)가 없다. 덧그리는 도구 표시는 heightmap 경로의 삼각형과 깊이가 같아야 하므로, 지형 편집 모드에서 표시를 받는 묶음은 heightmap으로 그린다.
 - 셋이 참이면 그 view에서 묶음의 지형 component를 뺀다. 아니면 메시를 빼고 지형 component를 그린다. 조건 2와 3은 view와 무관하므로 프레임에 한 번 묶음마다 정하고(`TerrainPolyteChoice`, GPU Scene 갱신 바로 뒤), 조건 1은 view와 그림자 view마다 본다. 그래서 빠지거나 겹치는 프레임이 없다.
 - 메시를 그리는 것은 그 메시를 가리키는 지형 행이 하나라도 있을 때뿐이다. 지형이 먼저 빠지면 메시도 그 프레임에 빠진다. 가리키는 메시가 살아 있지 않으면 heightmap으로 그린다. 살아 있는데 `RenderInstancePolyteOnly`가 없으면 부르는 쪽의 잘못이다. 둘 다 그려지므로 Error를 남긴다(장면마다, 그런 지형 행의 수가 바뀔 때 한 번).
-- **거르는 자리.** 지형을 읽는 곳(주 목록, 덧그리기, 반투명, 볼륨, 집기·선택, GPU culling 항목, 반투명 그림자)은 모두 view의 `visibleTerrain`을, 메시를 읽는 곳은 모두 `visibleRows`를 읽는다. 그래서 두 목록을 만든 직후(`Renderer::AddViewResult`와 `AddViewTerrain`)에 한 번씩 거른다. view가 Polyte를 그리지 않으면 `RenderInstancePolyteOnly` 행을 모두 뺀다. 뒤의 pass는 이 전환을 모른다.
+- **거르는 자리.** 지형을 읽는 곳(주 목록, 덧그리기, 반투명, 볼륨, GPU culling 항목, 반투명 그림자)은 모두 view의 `visibleTerrain`을, 메시를 읽는 곳은 모두 `visibleRows`를 읽는다. 그래서 두 목록을 만든 직후(`Renderer::AddViewResult`와 `AddViewTerrain`)에 한 번씩 거른다. view가 Polyte를 그리지 않으면 `RenderInstancePolyteOnly` 행을 모두 뺀다. 집기와 외곽선만 거르기 전의 목록을 읽는다(아래). 그 밖의 pass는 이 전환을 모른다.
 - **그림자.** 그림자는 보이는 행이 아니라 테이블의 모든 행을 돌므로 그림자 view마다 따로 정한다. 메시 caster가 Polyte를 쓰는지(`usePolyte`: 묶음마다 `MaxPolyteShadowViews`까지, 그리고 Polyte를 그리는 view가 하나라도 있음)를 `AddShadowTerrain`에도 넘기고, 조건 2와 3을 더해 묶음마다 하나만 넣는다. 주 view의 판정을 그대로 쓰면 상한을 넘은 그림자 view에서 둘 다 빠진다. 판정이 바뀌면 정적 caster 서명이 바뀌므로 그림자 캐시가 다시 그린다(시험). `terrain.allow_shadows`가 0이면 메시도 드리우지 않는다.
 - **GPU pass 실패.** Polyte pass를 만들다가 실패하면(PYD24) 그 프레임에는 그 자리가 빈다. 다음 프레임부터 장면에 Polyte가 없으므로 heightmap으로 돌아온다.
 - **물체별 그림자**(렌더러 53.3절)는 heightmap 지형이 받지 않으므로 `RenderInstancePolyteOnly` 행도 받지 않는다.

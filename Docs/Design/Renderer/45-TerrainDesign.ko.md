@@ -387,7 +387,7 @@
 
 - `HitProxyMaterialNeeded`인 머티리얼은 머티리얼 셰이더로 그린다. 구멍을 뚫은 지형은 구멍 뒤의 물체가 골라진다. 나머지는 엔진 셰이더다.
 - 선택 깊이는 선택 표시가 있는 행만, cull 없이 그린다(메시와 같다).
-- LOD 블록은 그 view의 것이다. 편집 view 상수는 jitter가 없을 뿐 같은 카메라라 화면과 같은 모양이다.
+- LOD 블록은 그 view의 것이다. 편집 view 상수는 jitter가 없을 뿐 같은 카메라라 화면과 같은 모양이다. 화면이 Polyte로 그리는 component도 heightmap으로 그린다(Terrain 16.6절).
 - `RecordTerrainDraw`는 `HitProxy`·`HitProxyTranslucent`·`EditorSelection`의 엔진 셰이더를 고르고 표본 수를 1로 둔다. `Terrain`용 엔진 셰이더가 없으면(옛 쿠킹) 기존 "위치 전용 셰이더 없음" Error와 같은 규칙으로 한 번 알린다.
 
 **선택 표시와 외곽선 묶음.** 지금 고유 id는 GPU Scene 행이라 인스턴스마다 다르다(49.7절 2). 지형에서는 component마다 줄이 생긴다. UE 규칙으로 고치고 메시에도 같이 적용한다.

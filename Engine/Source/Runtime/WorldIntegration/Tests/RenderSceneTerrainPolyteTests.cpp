@@ -31,14 +31,19 @@ struct LinkRig : SceneRig {
         resources.Ensure(MaterialAsset).state = meshMaterial;
         resources.Ensure(LateMaterial).state = MaterialRenderState::Loading;
         mesh = AddMesh(actor);
+        return !mesh.IsNull() && AddTerrain() && terrain->SetPolyteMesh(first, mesh).IsOk();
+    }
+
+    // heightmap과 component 둘이다. 메시에는 잇지 않는다.
+    bool AddTerrain() noexcept {
         const uint8 pixels[TextureSize * TextureSize * 4] = {};
         auto added = terrain->AddTexture({TextureSize, TextureSize, 1}, pixels);
-        if (mesh.IsNull() || !added) {
+        if (!added) {
             return false;
         }
 
         texture = added.Value();
-        return Add(first) && Add(second) && terrain->SetPolyteMesh(first, mesh).IsOk();
+        return Add(first) && Add(second);
     }
 
     render::TerrainRenderDesc Values() const noexcept {
@@ -214,19 +219,59 @@ TEST(WorldIntegration_TerrainPolyteLinkBreaks) {
     CHECK(rig.Links(instance));
     rig.connection->Commit(true);
 
+    const SlotHandle removed = rig.first;
+    rig.terrain->RemoveComponent(removed);
+    CHECK(rig.terrain->SetPolyteMesh(removed, rig.mesh).Error() == ErrorCode::StaleHandle);
+    // 같은 자리의 새 component는 살아 있는 앞 메시를 물려받지 않는다.
+    REQUIRE(rig.Add(rig.first) && rig.first.index == removed.index && rig.Frame(rig.frame));
+    REQUIRE(rig.Changes().terrainAdds.Size() == 1);
+    CHECK(rig.Changes().terrainAdds[0].desc.polyteInstance.IsNull());
+    rig.connection->Commit(true);
+    REQUIRE(rig.terrain->SetPolyteMesh(rig.first, rig.mesh) && rig.Frame(rig.frame));
+    CHECK(rig.Links(instance));
+    rig.connection->Commit(true);
+
     REQUIRE(rig.world->DestroyActor(rig.actor));
     REQUIRE(rig.Frame(rig.frame));
     CHECK(rig.Links(render::RenderInstanceId{}));
     rig.connection->Commit(true);
     CHECK(rig.Settled());
+}
 
-    const SlotHandle removed = rig.first;
-    rig.terrain->RemoveComponent(removed);
-    CHECK(rig.terrain->SetPolyteMesh(removed, rig.mesh).Error() == ErrorCode::StaleHandle);
-    // 같은 자리의 새 component는 앞 메시를 물려받지 않는다.
-    REQUIRE(rig.Add(rig.first) && rig.Frame(rig.frame));
-    REQUIRE(rig.Changes().terrainAdds.Size() == 1);
-    CHECK(rig.Changes().terrainAdds[0].desc.polyteInstance.IsNull());
+// 렌더 연결을 떼면 이은 것도 사라진다. 다시 붙인 뒤에 새로 넣은 component는 다시 이어야 한다.
+TEST(WorldIntegration_TerrainPolyteLinkForgetsTheConnection) {
+    LinkRig rig;
+    REQUIRE(rig.Start(MaterialRenderState::Ready) && rig.Frame(rig.frame));
+    rig.connection->Commit(true);
+    REQUIRE(rig.scene->AttachConnection(nullptr));
+    REQUIRE(rig.scene->AttachConnection(rig.connection.Get()));
+    REQUIRE(rig.AddTerrain() && rig.Frame(rig.frame));
+    REQUIRE(rig.Changes().adds.Size() == 1 && rig.Changes().terrainAdds.Size() == 2);
+    const render::RenderInstanceId instance = rig.Changes().adds[0].id;
+    for (const render::RenderTerrainAdd& add : rig.Changes().terrainAdds) {
+        CHECK(add.desc.polyteInstance.IsNull());
+    }
+
+    rig.connection->Commit(true);
+    REQUIRE(rig.terrain->SetPolyteMesh(rig.first, rig.mesh) && rig.Frame(rig.frame));
+    CHECK(rig.Links(instance));
+    rig.connection->Commit(true);
+    CHECK(rig.Settled());
+}
+
+// 머티리얼을 준비하지 못한 메시는 잇지 않는다: 렌더러에는 머티리얼이 없는 섹션과 같아 보인다.
+TEST(WorldIntegration_TerrainPolyteLinkRefusesFailedMaterials) {
+    LinkRig rig;
+    REQUIRE(rig.Start(MaterialRenderState::Failed) && rig.Frame(rig.frame));
+    REQUIRE(rig.Changes().adds.Size() == 1 && rig.Changes().terrainAdds.Size() == 2);
+    CHECK(rig.Changes().terrainAdds[0].desc.polyteInstance.IsNull() &&
+          rig.Changes().terrainAdds[1].desc.polyteInstance.IsNull());
+    rig.connection->Commit(true);
+
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    REQUIRE(rig.Reload() && rig.Frame(rig.frame));
+    REQUIRE(rig.Changes().adds.Size() == 1);
+    CHECK(rig.Links(rig.Changes().adds[0].id));
     rig.connection->Commit(true);
 }
 
@@ -257,7 +302,12 @@ TEST(WorldIntegration_TerrainPolyteLinksCountUsers) {
     CHECK(links.InstanceOf(first).slot.index == 7 && links.InstanceOf(second).slot.index == 7);
     links.Commit(false);
     CHECK(links.HasChanges());
+    // packet을 만들지 않은 프레임의 Commit은 변경을 지우지 않는다.
     links.Commit(true);
+    CHECK(links.HasChanges());
+    resolve();
+    links.Commit(true);
+    CHECK(!links.HasChanges());
     resolve();
     CHECK(!links.HasChanges());
 

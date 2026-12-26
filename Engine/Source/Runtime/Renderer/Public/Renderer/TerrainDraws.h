@@ -114,11 +114,12 @@ enum class TerrainEditorBatchKind : uint8 {
 // 하나이고 terrainRow·terrainLod·terrainLodBlock만 뜻이 있다(간추리지 않고 직접 그린다 —
 // RendererGpu::RecordTerrainDraw). 머티리얼은 화면과 같게 고르며, 기다리는 행과 Volume 영역은
 // 화면의 표면이 아니라 뺀다. HitProxyMaterialNeeded면 머티리얼 셰이더, 아니면 머티리얼 없는
-// 묶음(엔진 셰이더)이다. visibleRows·lodBlock은 AppendTerrainViewDraws와 같고 lodBlockIndex는 그
-// view의 LOD 블록 번호다. 오류: 할당 실패.
+// 묶음(엔진 셰이더)이다. visibleRows는 Polyte로 그리는 component도 든 목록이다(집기와 외곽선은 늘
+// heightmap으로 그린다 — Terrain 16.6절). lodBlock은 AppendTerrainViewDraws와 같고 lodBlockIndex는
+// 그 view의 LOD 블록 번호다. 오류: 할당 실패.
 //
 // 사용 예:
-//   auto added = AppendTerrainEditorBatches(table, materials, result.visibleTerrain.View(),
+//   auto added = AppendTerrainEditorBatches(table, materials, result.editorTerrain.View(),
 //                                           result.terrainLods.View(), viewIndex,
 //                                           TerrainEditorBatchKind::Selection, true,
 //                                           result.selectionBatches);
