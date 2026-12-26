@@ -302,7 +302,18 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 
 TSR(`render.anti_aliasing.method=4`)은 엔진의 기본 안티에일리어싱이고, 렌더 배율이 100 %보다 작으면 업스케일도 한다. 외부 업스케일러와 DLAA도 이 방식 위에서 돌린다: 외부 방식을 쓸 수 없으면 렌더러가 TAA보다 TSR을 먼저 쓴다. TSR 품질은 `quality.anti_aliasing` 묶음이다. Ultra부터 이력을 출력의 두 배 해상도로 쌓는다.
 
+품질 묶음의 TSR 품질은 Low 1, Medium 2, High 3, Ultra 4다. High는 데모가 시작할 때의 값(엔진 기본값 3)과 같다. 비용은 GTX 1060 3GB에서 D3D12, 1920x1080, 52–70초 장면으로 쟀다. TSR 패스마다 구한 중앙값의 합이다.
+
+| `quality.anti_aliasing` | TSR 비용 |
+| --- | --- |
+| 1 | 11.5 ms |
+| 2 | 14.7 ms |
+| 3 | 18.4 ms |
+| 4 | 19.1 ms |
+
 Radia는 메시 거리장을 쿠킹한 프로젝트에서만 돈다. 그래서 데모의 `TargetProfiles/Windows.json5`가 `meshDistanceFields.generate`를 켠다. 품질은 `quality.global_illumination`(1–4)과 `quality.reflections`(2–4) 묶음이다. Radia 반사는 간접광이 Radia일 때만 쓸 수 있으므로, 간접광을 다른 방식으로 바꾸면 반사도 화면 공간으로 돌린다. AO 세기는 Radia일 때 Radia의 AO에 적용한다(100 %와 140 %가 같다. Radia의 상한이 1이다).
+
+품질 묶음은 Radia를 켜지 않는다. Radia는 Lighting 탭에서 직접 고른다. 위와 같은 조건에서 Radia를 켜면 전용 VRAM을 약 2.0 GB, 공유 메모리를 약 430 MB 쓰고, 관계없는 패스까지 느려진다(TSR 합계 18.4 → 239 ms). 다른 작업이 없을 때 다시 재도 같았다. 일부 리소스가 시스템 메모리로 밀려난 것으로 추정한다. 그래서 이 값으로 Radia 자체의 비용을 판단하지 않는다.
 
 Polyte는 재질이 모두 불투명한 메시에만 켠다: 선체, 포탑, 터널. 반투명 유리가 있는 기체는 인스턴스 전체가 보통 메시로 그려지므로 켜지 않는다. 대체 메시를 줄이지 않고 원본 그대로 둔다(`fallbackPercentTriangles=1`). 그래서 Polyte를 꺼도 그림이 같고, 두 길의 속도를 바로 비교할 수 있다.
 

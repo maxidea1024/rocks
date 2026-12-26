@@ -11,7 +11,7 @@ using Tab = SkyCarrierGraphicsTab;
 // 여러 옵션을 한 번에 정하는 품질 묶음이다. High는 데모가 시작할 때의 값이다. 묶음을 고른 뒤 바꾼
 // 줄은 묶음보다 우선한다.
 constexpr Choice Presets[] = {
-    {"Low", "quality.anti_aliasing=0 quality.global_illumination=1 "
+    {"Low", "quality.anti_aliasing=1 quality.global_illumination=1 "
             "render.polyte.max_pixels_per_edge=4 render.ssr.quality=1 render.shadow.quality=2 "
             "render.shadow.csm.max_resolution=1024 "
             "render.shadow.max_resolution=1024 render.shadow.csm.max_cascades=2 "
@@ -23,7 +23,7 @@ constexpr Choice Presets[] = {
             "render.motion_blur.quality=1 render.motion_blur.separable=0 "
             "render.depth_of_field.quality=1 render.max_anisotropy=2 "
             "render.contact_shadows=0"},
-    {"Medium", "quality.anti_aliasing=1 quality.global_illumination=2 "
+    {"Medium", "quality.anti_aliasing=2 quality.global_illumination=2 "
                "render.polyte.max_pixels_per_edge=2 render.ssr.quality=2 render.shadow.quality=3 "
                "render.shadow.csm.max_resolution=1024 "
                "render.shadow.max_resolution=1024 render.shadow.csm.max_cascades=3 "
@@ -35,7 +35,7 @@ constexpr Choice Presets[] = {
                "render.motion_blur.quality=3 render.motion_blur.separable=0 "
                "render.depth_of_field.quality=2 "
                "render.max_anisotropy=4 render.contact_shadows=1"},
-    {"High", "quality.anti_aliasing=2 quality.global_illumination=3 "
+    {"High", "quality.anti_aliasing=3 quality.global_illumination=3 "
              "render.polyte.max_pixels_per_edge=1 render.ssr.quality=3 render.shadow.quality=5 "
              "render.shadow.csm.max_resolution=2048 "
              "render.shadow.max_resolution=2048 render.shadow.csm.max_cascades=4 "
@@ -47,7 +47,7 @@ constexpr Choice Presets[] = {
              "render.motion_blur.quality=4 render.motion_blur.separable=1 "
              "render.depth_of_field.quality=2 render.max_anisotropy=8 "
              "render.contact_shadows=1"},
-    {"Ultra", "quality.anti_aliasing=3 quality.global_illumination=4 "
+    {"Ultra", "quality.anti_aliasing=4 quality.global_illumination=4 "
               "render.polyte.max_pixels_per_edge=1 render.ssr.quality=4 render.shadow.quality=5 "
               "render.shadow.csm.max_resolution=4096 "
               "render.shadow.max_resolution=4096 render.shadow.csm.max_cascades=4 "
