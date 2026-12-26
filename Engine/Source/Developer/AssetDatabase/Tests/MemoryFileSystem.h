@@ -31,6 +31,7 @@ constexpr platform::FileStatus MemoryBusy{platform::FileCode::Busy, 32};
 constexpr platform::FileStatus MemoryMissing{platform::FileCode::NotFound, 2};
 constexpr platform::FileStatus MemoryWrongType{platform::FileCode::WrongType, 0};
 constexpr platform::FileStatus MemoryExists{platform::FileCode::AlreadyExists, 80};
+constexpr platform::FileStatus MemoryNotEmpty{platform::FileCode::DirectoryNotEmpty, 145};
 constexpr platform::FileStatus MemoryNotDurable{platform::FileCode::NotDurable, 5};
 // MemoryFaults::readFailFrom의 "끔" 표지다.
 constexpr uint64 MemoryNoReadLimit = ~uint64{0};
@@ -379,6 +380,44 @@ public:
         return {};
     }
 
+    platform::FileStatus DirectoryExists(const char* path, usize pathBytes,
+                                         bool& exists) noexcept override {
+        const StringView target(path, pathBytes);
+        const Node* node = Find(target);
+        exists = IsContentAncestor(target) ||
+                 (node != nullptr && node->type == platform::FileType::Directory);
+        return {};
+    }
+
+    // 빈 디렉터리만 지운다.
+    platform::FileStatus DeleteDirectory(const char* path, usize pathBytes) noexcept override {
+        if (!faults.remove) {
+            return faults.remove;
+        }
+
+        const Node* node = Find(StringView(path, pathBytes));
+        if (node == nullptr) {
+            return MemoryMissing;
+        }
+
+        if (node->type != platform::FileType::Directory) {
+            return MemoryWrongType;
+        }
+
+        const StringView target(node->path.Data(), node->path.Size());
+        for (const Node& child : nodes_) {
+            const StringView childPath(child.path.Data(), child.path.Size());
+            if (childPath.ByteCount() > target.ByteCount() &&
+                childPath.StartsWith(target, StringComparison::CaseSensitive) &&
+                childPath.Data()[target.ByteCount()] == '/') {
+                return MemoryNotEmpty;
+            }
+        }
+
+        Remove(Relative(*node));
+        return {};
+    }
+
     platform::FileStatus Stat(const char* path, usize pathBytes,
                               platform::FileInfo& info) noexcept override {
         const StringView target(path, pathBytes);
@@ -591,8 +630,7 @@ public:
     platform::FileStatus EnumerateDirectory(const char* path, usize pathBytes,
                                             platform::DirectoryVisitor visitor,
                                             void* context) noexcept override {
-        const StringView directory(path, pathBytes);
-        const Node* node = Find(directory);
+        const Node* node = Find(StringView(path, pathBytes));
         if (node == nullptr || node->fault == MemoryFault::EnumerateMissing) {
             return MemoryMissing;
         }
@@ -605,6 +643,7 @@ public:
             return MemoryError;
         }
 
+        const StringView directory(node->path.Data(), node->path.Size());
         for (const Node& child : nodes_) {
             const StringView childPath(child.path.Data(), child.path.Size());
             if (childPath.ByteCount() <= directory.ByteCount() + 1 ||
@@ -740,9 +779,20 @@ private:
         return node != nullptr && node->type == platform::FileType::Directory;
     }
 
+    // 구분자는 `/`와 `\\`가 같다(플랫폼의 디렉터리 트리 함수는 그 플랫폼의 구분자로 잇는다).
+    static bool SamePath(StringView node, StringView path) noexcept {
+        bool same = node.ByteCount() == path.ByteCount();
+        for (usize at = 0; same && at < node.ByteCount(); ++at) {
+            const char c = path.Data()[at];
+            same = node.Data()[at] == (c == '\\' ? '/' : c);
+        }
+
+        return same;
+    }
+
     Node* Find(StringView path) noexcept {
         for (Node& node : nodes_) {
-            if (StringView(node.path.Data(), node.path.Size()) == path) {
+            if (SamePath(StringView(node.path.Data(), node.path.Size()), path)) {
                 return &node;
             }
         }
@@ -752,7 +802,7 @@ private:
 
     const Node* Find(StringView path) const noexcept {
         for (const Node& node : nodes_) {
-            if (StringView(node.path.Data(), node.path.Size()) == path) {
+            if (SamePath(StringView(node.path.Data(), node.path.Size()), path)) {
                 return &node;
             }
         }

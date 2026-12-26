@@ -39,6 +39,7 @@ constexpr TextLiteral EditorViewportCameraToolTip =
     Loc("EditorViewport.Toolbar.CameraToolTip", "Camera type and movement options");
 constexpr TextLiteral EditorViewportViewModesToolTip =
     Loc("EditorViewport.Toolbar.ViewModesToolTip", "View mode options");
+constexpr TextLiteral EditorViewportShowMenuLabel = Loc("EditorViewport.Toolbar.Show", "Show");
 constexpr TextLiteral EditorViewportShowToolTip =
     Loc("EditorViewport.Toolbar.ShowToolTip", "Show flags related to the current viewport");
 constexpr TextLiteral EditorViewportPerformanceToolTip =
@@ -368,7 +369,7 @@ Result<void> AppendEditorViewportViewCombos(ui::ToolBarBuilder& bar, Allocator& 
 
     // 콤보 글은 지금 값이다(UE GetCameraSubmenuLabelFromViewportType·GetViewModesSubmenuLabel —
     // 바뀌면 쓰는 쪽이 툴바를 다시 짓는다). Show·Performance and Scalability·Settings는
-    // 아이콘만이다 (UE CreateShowSubmenu LabelOverride 빈 글).
+    // 아이콘만이고 넘침 메뉴에서 이름이 보인다(UE CreateShowSubmenu LabelOverride 빈 글).
     const EditorViewportView& viewport = *target.view;
     bar.AddComboButton(Text(EditorViewportTypeCommandOf(viewport.ViewportType()).label),
                        EditorViewportCameraIcon, MakeViewportMenu(allocator, target, &FillCamera),
@@ -377,9 +378,9 @@ Result<void> AppendEditorViewportViewCombos(ui::ToolBarBuilder& bar, Allocator& 
                        MakeViewportMenu(allocator, target, &FillViewModes),
                        Text(EditorViewportViewModesToolTip));
     bar.AddSeparator();
-    bar.AddComboButton(Text(), EditorViewportShowIcon,
-                       MakeViewportMenu(allocator, target, &FillShow),
-                       Text(EditorViewportShowToolTip));
+    bar.AddIconComboButton(Text(EditorViewportShowMenuLabel), EditorViewportShowIcon,
+                           MakeViewportMenu(allocator, target, &FillShow),
+                           Text(EditorViewportShowToolTip));
     return Result<void>::Success();
 }
 
@@ -390,9 +391,9 @@ AppendEditorViewportPerformanceCombo(ui::ToolBarBuilder& bar, Allocator& allocat
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    bar.AddComboButton(Text(), EditorViewportPerformanceIcon,
-                       MakeViewportMenu(allocator, target, &FillPerformance),
-                       Text(EditorViewportPerformanceToolTip));
+    bar.AddIconComboButton(Text(EditorViewportPerformanceToolTip), EditorViewportPerformanceIcon,
+                           MakeViewportMenu(allocator, target, &FillPerformance),
+                           Text(EditorViewportPerformanceToolTip));
     return Result<void>::Success();
 }
 
@@ -402,9 +403,9 @@ Result<void> AppendEditorViewportSettingsCombo(ui::ToolBarBuilder& bar, Allocato
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    bar.AddComboButton(Text(), EditorViewportSettingsIcon,
-                       MakeViewportMenu(allocator, target, &FillSettings),
-                       Text(EditorViewportSettingsToolTip));
+    bar.AddIconComboButton(Text(EditorViewportSettingsToolTip), EditorViewportSettingsIcon,
+                           MakeViewportMenu(allocator, target, &FillSettings),
+                           Text(EditorViewportSettingsToolTip));
     return Result<void>::Success();
 }
 

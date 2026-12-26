@@ -24,6 +24,7 @@ namespace {
 
 constexpr StringView FlatCheckDomainField = "traits.domain";
 constexpr StringView FlatCheckBlendField = "traits.blendMode";
+constexpr StringView FlatCheckEngineDefaultField = "traits.engineDefaultMaterial";
 // 정점 색(흰색)이 왼쪽에서 오른쪽으로 진해져 뒤의 배경이 비친다.
 constexpr StringView FlatCheckColorNode = "Vertex Color";
 constexpr StringView FlatCheckOpacityNode = "Texture Coordinate";
@@ -69,6 +70,16 @@ bool MaterialEditorWindow::SelfCheckFlatPreview(const PanelSelfCheckContext& con
         (void)done(written.IsSuccess() && written.outcome.written > 0);
         return written.IsSuccess();
     };
+    // 시험하는 에셋은 엔진 기본 머티리얼의 사본일 수 있다. 그 표지가 있으면 Surface가 아닌 도메인을
+    // 쿠킹하지 않는다.
+    const auto dropEngineDefault = [&]() noexcept {
+        FieldValue value(allocator_);
+        value.kind = ValueKind::Bool;
+        value.boolean = false;
+        const CommandResult written = WriteMaterialField(FlatCheckEngineDefaultField, value);
+        (void)done(written.IsSuccess() && written.outcome.written > 0);
+        return written.IsSuccess();
+    };
     const auto pinOf = [&](MaterialOutputPin pin) noexcept {
         return GraphPinRef{input->node, pins_->OutputKey(pin), nodegraph::PinDirection::Input};
     };
@@ -78,9 +89,9 @@ bool MaterialEditorWindow::SelfCheckFlatPreview(const PanelSelfCheckContext& con
     };
 
     canvas_->ClearSelection();
-    const bool changed = choose(FlatCheckDomainField, MaterialDomain::UserInterface) &&
-                         choose(FlatCheckBlendField, BlendMode::Translucent) &&
-                         context.drawFrames.Execute();
+    const bool changed =
+        dropEngineDefault() && choose(FlatCheckDomainField, MaterialDomain::UserInterface) &&
+        choose(FlatCheckBlendField, BlendMode::Translucent) && context.drawFrames.Execute();
     if (changed && pins_->Look(MaterialOutputPin::Surface).visible) {
         // 이어진 Surface는 나머지 핀을 가린다.
         (void)done(canvas_->BreakPinLinks(pinOf(MaterialOutputPin::Surface)));

@@ -111,8 +111,8 @@ bool MaterialEditorWindow::SelfCheckPreviewState(const PanelSelfCheckContext& co
                    !canvas_->IsUnused(colors[0]) && canvas_->IsUnused(colors[1]),
                "Epic quality follows the Default input");
         expect(context.capture.Execute(PreviewStateCapture), "the preview state can be captured");
-        expect(CaptureComboMenu(FindIconCombo(WindowRoot(), MaterialEditorPreviewStateIcon),
-                                PreviewStateMenuCapture, context),
+        expect(CaptureIconMenu(WindowRoot(), MaterialEditorPreviewStateIcon,
+                               PreviewStateMenuCapture, context),
                "the Preview State menu opens");
         expect(commands_->Execute(MaterialEditorQualityLowCommand) && draw() &&
                    canvas_->IsUnused(colors[0]) && !canvas_->IsUnused(colors[1]),

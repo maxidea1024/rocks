@@ -18,6 +18,13 @@
 #include <RenderData/MaterialEnums.h>
 #include <UiFramework/Text/TextShaper.h>
 
+namespace rocks {
+
+class Material;
+class NamePool;
+
+} // namespace rocks
+
 namespace rocks::editor {
 
 class AssetDocument;
@@ -72,6 +79,8 @@ struct MaterialPreviewValues {
     // 머티리얼이 정한 메시다. null이면 사용자 설정의 도형이다.
     AssetId mesh{};
     MaterialDomain domain = MaterialDomain::Surface;
+    // 정적 메시용 셰이더를 만든다고 선언했다(DeclaresStaticMeshInput).
+    bool hasStaticMeshInput = false;
     // None이 아니면 에셋 대신 도형의 기본 머티리얼을 보이고 이 까닭을 알린다.
     MaterialPreviewProblem problem = MaterialPreviewProblem::None;
     // 창이 아는 까닭이다. None이 아니면 미리보기가 스스로 찾은 것보다 앞선다.
@@ -80,6 +89,9 @@ struct MaterialPreviewValues {
     friend bool operator==(const MaterialPreviewValues&,
                            const MaterialPreviewValues&) noexcept = default;
 };
+
+// material이 정적 메시용 셰이더를 만든다고 선언했는가다. 아니면 미리보기가 메시의 입력을 더한다.
+bool DeclaresStaticMeshInput(const Material& material, const NamePool& names) noexcept;
 
 // 미리보기의 재료다. 포인터는 MaterialPreview::Release까지 산다.
 struct MaterialPreviewArgs {
@@ -244,6 +256,8 @@ private:
     void TakeValues(const MaterialPreviewValues& values) noexcept;
     // 지금 슬롯에 넣을 에셋이다.
     AssetId AssetToShow() const noexcept;
+    // 지금 메시(mesh)를 그리는 데 모자란 정점 입력을 미리보기 에셋에만 더한다(12.5절 MED38).
+    void ShareMesh(AssetId mesh) noexcept;
     Result<void> BuildScene(const AssetEditorArgs& editor) noexcept;
     // choice를 장면에 놓는다. 실패는 로그와 Mesh 문제로 남는다.
     void Show(const MaterialPreviewChoice& choice) noexcept;
@@ -344,7 +358,7 @@ private:
     bool meshUpdateFailed_ = false;
     // 놓으려고 한 메시의 종류다(놓지 못해도 적는다 — 프레임마다 다시 하지 않는다).
     EditorPreviewMeshKind shownKind_ = EditorPreviewMeshKind::Static;
-    // 미리보기 에셋에 넘긴 스킨 메시다(정적 메시면 null).
+    // 미리보기 에셋에 넘긴 메시다(머티리얼이 선언한 정적 메시 입력으로 그려지면 null).
     AssetId shownOn_{};
     // 그 메시의 셰이더를 더한 미리보기 에셋이 아직 화면에 오지 않았다.
     bool isAdapting_ = false;

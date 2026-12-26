@@ -517,10 +517,9 @@ bool MaterialInstanceWindow::SelfCheck(const PanelSelfCheckContext& context) noe
            expect(capturesInactive(true, InstanceCheckInactiveCaptureName),
                   "the inactive parameters are drawn") &&
            expect(CheckWarnings(context), "a wrong texture and the shader errors are shown") &&
-           expect(
-               CaptureComboMenu(FindIconCombo(FindWindowRoot(*docks_), MaterialEditorHierarchyIcon),
-                                InstanceCheckHierarchyCaptureName, context),
-               "the hierarchy menu shows the parent") &&
+           expect(CaptureIconMenu(FindWindowRoot(*docks_), MaterialEditorHierarchyIcon,
+                                  InstanceCheckHierarchyCaptureName, context),
+                  "the hierarchy menu shows the parent") &&
            expect(CheckGroupMenu(context), "a group turns its parameters on and off") &&
            expect(CheckPlatformStats(context), "the Platform Stats tab counts the shaders"));
     SetShowsInactive(showedInactive);

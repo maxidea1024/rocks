@@ -650,6 +650,25 @@ TEST(MaterialNodePreviews_ShowsProblems) {
     CHECK(broken->HasBrush() && previews.TranslationCount() == translations);
 }
 
+// 지운 노드의 그림은 요소가 없어질 때까지 남는다. 그동안 번역하지도 문제로 보이지도 않는다.
+TEST(MaterialNodePreviews_SkipsRemovedNodes) {
+    PictureBench bench;
+    REQUIRE(bench.ok);
+    MaterialNodePreviews& previews = *bench.previews;
+    REQUIRE(bench.Add(PictureConstant, "Material.Constant"));
+    const SharedPtr<MaterialNodePicture> picture = bench.Show(PictureConstant);
+    REQUIRE(picture);
+    REQUIRE(bench.Finish());
+    const uint64 translations = previews.TranslationCount();
+    REQUIRE(bench.Change([](Graph& graph, GraphDocumentLayout&) noexcept {
+        return graph.nodes.TryPopBack().IsOk();
+    }));
+    previews.RefreshAll();
+    previews.Update(true);
+    CHECK(previews.TranslationCount() == translations && !picture->HasProblem());
+    CHECK(previews.IsSettled());
+}
+
 // 컴파일을 취소하면 까닭을 보이고, Force Refresh가 다시 컴파일한다.
 TEST(MaterialNodePreviews_RecoversFromCancel) {
     PictureBench bench;

@@ -56,6 +56,8 @@ bool ReadRootMaterial(EditorPackageSet& packages, ObjectHandle target,
     }
 
     values.domain = read.Value()->traits.domain;
+    values.hasStaticMeshInput =
+        DeclaresStaticMeshInput(*read.Value(), *packages.Registry().Names());
     if (values.mesh.IsNull()) {
         values.mesh = read.Value()->preview.mesh.assetId;
     }

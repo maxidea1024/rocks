@@ -255,6 +255,7 @@ struct FakeResources final : public RenderSceneResources {
         out.desc = entry->svtState == SparseVolumeTextureRenderState::Ready ? &svtDesc : nullptr;
         out.placements =
             out.desc != nullptr ? svtPlacements : Span<const SparseVolumeTextureFramePlacement>{};
+        out.mipCount = out.desc != nullptr ? svtMipCount : 0;
         return true;
     }
 
@@ -400,6 +401,8 @@ struct FakeResources final : public RenderSceneResources {
     render::RenderSparseVolumeTextureDesc svtDesc;
     // Ready인 SVT의 프레임 배치다(svtDesc.frames와 같은 순서 — 시험이 가진 배열).
     Span<const SparseVolumeTextureFramePlacement> svtPlacements;
+    // Ready인 SVT의 볼륨 mip 수다.
+    int32 svtMipCount = 1;
 };
 
 inline bool IsTrue(const Result<bool>& result) noexcept {

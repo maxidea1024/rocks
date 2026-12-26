@@ -71,11 +71,23 @@
     "EditorViewport.Commands.LitModeToolTip": {
       "source": "Renders the scene with normal lighting"
     },
+    "EditorViewport.Commands.NextProfile": {
+      "source": "Next Profile"
+    },
+    "EditorViewport.Commands.NextProfileToolTip": {
+      "source": "Navigate to the following profile"
+    },
     "EditorViewport.Commands.Perspective": {
       "source": "Perspective"
     },
     "EditorViewport.Commands.PerspectiveToolTip": {
       "source": "Switches the viewport to perspective view"
+    },
+    "EditorViewport.Commands.PreviousProfile": {
+      "source": "Previous Profile"
+    },
+    "EditorViewport.Commands.PreviousProfileToolTip": {
+      "source": "Navigate to the preceding profile"
     },
     "EditorViewport.Commands.ReflectionsMode": {
       "source": "Reflections View Mode"
@@ -126,16 +138,16 @@
       "source": "Select objects"
     },
     "EditorViewport.Commands.ToggleEnvironment": {
-      "source": "Environment"
+      "source": "Toggle Environment"
     },
     "EditorViewport.Commands.ToggleEnvironmentToolTip": {
-      "source": "Toggles environment visibility"
+      "source": "Set the visibility of the preview scene's background."
     },
     "EditorViewport.Commands.ToggleFloor": {
-      "source": "Floor"
+      "source": "Toggle Floor"
     },
     "EditorViewport.Commands.ToggleFloorToolTip": {
-      "source": "Toggles floor visibility"
+      "source": "Set the visibility of the preview scene's floor."
     },
     "EditorViewport.Commands.ToggleGrid": {
       "source": "Grid"
@@ -148,6 +160,12 @@
     },
     "EditorViewport.Commands.ToggleInGameExposureToolTip": {
       "source": "If enabled, uses game settings"
+    },
+    "EditorViewport.Commands.TogglePostProcessing": {
+      "source": "Toggle Post Processing"
+    },
+    "EditorViewport.Commands.TogglePostProcessingToolTip": {
+      "source": "Set whether the preview scene includes post processing."
     },
     "EditorViewport.Commands.ToggleRealTime": {
       "source": "Realtime"
@@ -178,6 +196,42 @@
     },
     "EditorViewport.Commands.WireframeModeToolTip": {
       "source": "Renders the scene in wireframe"
+    },
+    "EditorViewport.PreviewScene.Background": {
+      "source": "Background"
+    },
+    "EditorViewport.PreviewScene.EmptyToolTip": {
+      "source": "Select the Preview Scene Profile for this viewport."
+    },
+    "EditorViewport.PreviewScene.Floor": {
+      "source": "Floor"
+    },
+    "EditorViewport.PreviewScene.OptionsHeading": {
+      "source": "Preview Scene Options"
+    },
+    "EditorViewport.PreviewScene.PostProcessing": {
+      "source": "Post Processing"
+    },
+    "EditorViewport.PreviewScene.ProfileKeysToolTip": {
+      "source": "Set this profile as active\nUse {Previous} to navigate to the previous profile\nUse {Next} to navigate to the next profile"
+    },
+    "EditorViewport.PreviewScene.ProfileToolTip": {
+      "source": "Set this profile as active"
+    },
+    "EditorViewport.PreviewScene.ProfilesHeading": {
+      "source": "Preview Scene Profiles"
+    },
+    "EditorViewport.PreviewScene.Settings": {
+      "source": "Preview Scene Settings..."
+    },
+    "EditorViewport.PreviewScene.SettingsToolTip": {
+      "source": "Open the tab that edits the lighting and background profiles."
+    },
+    "EditorViewport.PreviewScene.Tab": {
+      "source": "Preview Scene Settings"
+    },
+    "EditorViewport.PreviewScene.ToolTip": {
+      "source": "Preview Scene: {Profile}"
     },
     "EditorViewport.PreviewSettings.Add": {
       "source": "Add Profile"

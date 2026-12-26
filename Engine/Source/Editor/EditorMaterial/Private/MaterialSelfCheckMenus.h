@@ -28,6 +28,11 @@ ui::ToolBarComboButton* FindSettingsCombo(ui::Element& root) noexcept;
 bool CaptureComboMenu(ui::ToolBarComboButton* combo, StringView capture,
                       const PanelSelfCheckContext& context) noexcept;
 
+// root 아래에서 아이콘이 icon인 툴바 메뉴를 펼쳐 캡처하고 닫는다. 폭이 모자라 넘침 메뉴로 들어간
+// 메뉴는 넘침 메뉴에서 펼친다. 없으면 거짓이다.
+bool CaptureIconMenu(ui::Element& root, const ui::VectorImageKey& icon, StringView capture,
+                     const PanelSelfCheckContext& context) noexcept;
+
 // root 아래 목록의 행에서 글 칸 옆에 놓인 첫 메뉴 단추를 찾는다(없으면 null — 파라미터의 묶음
 // 이름).
 ui::MenuAnchor* FindTextMenu(ui::Element& root) noexcept;

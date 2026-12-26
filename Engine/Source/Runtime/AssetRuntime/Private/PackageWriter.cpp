@@ -914,13 +914,14 @@ Result<void> WriteSidecar(Allocator& allocator, PackageSink* sink, SidecarKind k
         return written;
     }
 
+    Array<uint8> scratch(allocator);
     for (usize position = 0; position < drafts.Size(); ++position) {
         if (placements[position] != placement) {
             continue;
         }
 
         const BulkDraft& draft = drafts[position];
-        auto raw = options.bulkSource->ReadBulk(draft.original);
+        auto raw = options.bulkSource->ReadTransientBulk(draft.original, scratch);
         if (!raw) {
             return Result<void>::Failure(raw.Error());
         }
@@ -1039,6 +1040,8 @@ Result<void> WriteBulk(Allocator& allocator, SectionWriter& out, const PackageWr
 
     Array<uint8> payload(allocator);
     Array<uint8> container(allocator);
+    // bulk를 하나씩만 메모리에 둔다(7.1절 28).
+    Array<uint8> scratch(allocator);
     for (usize position = 0; position < drafts.Size(); ++position) {
         if (placements[position] != 0) {
             continue;
@@ -1093,7 +1096,7 @@ Result<void> WriteBulk(Allocator& allocator, SectionWriter& out, const PackageWr
             continue;
         }
 
-        auto raw = options.bulkSource->ReadBulk(draft.original);
+        auto raw = options.bulkSource->ReadTransientBulk(draft.original, scratch);
         if (!raw) {
             return Result<void>::Failure(raw.Error());
         }

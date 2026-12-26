@@ -22,6 +22,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Object/NativeClass.h>
 #include <Platform/Clock.h>
+#include <ToolElements/ToolBars/ToolBar.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiCore/KeyEvent.h>
 #include <UiFramework/Menus/MenuRow.h>
@@ -155,11 +156,11 @@ bool MaterialPreview::SelfCheckFlat(const PanelSelfCheckContext& context) noexce
 
     (void)HasChanged(context, 0.0f);
     flat_->ShowLook(MaterialPreviewBackground::Checkerboard, true);
-    const bool passed =
-        DrawSelfCheckFrame(context) && HasChanged(context, MaterialPreviewMinimumChange) &&
-        context.capture.Execute(MaterialFlatCaptureName) &&
-        CaptureComboMenu(FindIconCombo(*flat_->ToolBar().Root(), MaterialFlatViewIcon),
-                         MaterialFlatMenuCaptureName, context);
+    const bool passed = DrawSelfCheckFrame(context) &&
+                        HasChanged(context, MaterialPreviewMinimumChange) &&
+                        context.capture.Execute(MaterialFlatCaptureName) &&
+                        CaptureIconMenu(*flat_->ToolBar().Root(), MaterialFlatViewIcon,
+                                        MaterialFlatMenuCaptureName, context);
     flat_->ShowLook(before.background, before.showsBorder);
     return passed;
 }
@@ -272,8 +273,8 @@ bool MaterialPreview::SelfCheck(const PanelSelfCheckContext& context) noexcept {
                       HasChanged(context, 0.0f),
                   "the preview shows its material") &&
            expect(CaptureLightArrow(context), "turning the light shows its direction") &&
-           expect(CaptureComboMenu(FindIconCombo(*viewport_, panel_icons::PreviewScene),
-                                   MaterialPreviewMenuCaptureName, context),
+           expect(CaptureIconMenu(*viewport_, panel_icons::PreviewScene,
+                                  MaterialPreviewMenuCaptureName, context),
                   "the preview scene menu opens") &&
            expect(CheckPostProcessing(context), "post processing changes the picture") &&
            expect(showsShape(MaterialPreviewShape::Cube, MaterialPreviewCubeCaptureName),

@@ -22,6 +22,7 @@
 #include <PrefabEditor/PrefabCook.h>
 #include <SoundGraphTools/SoundGraphCook.h>
 #include <StaticLightingCook/LevelLightingDataCook.h>
+#include <TextureTools/SparseVolumeTextureCook.h>
 #include <TextureTools/TextureCook.h>
 #include <UiAssetTools/RichTextStyleSheetCook.h>
 #include <UiAssetTools/WidgetAssetCook.h>
@@ -57,6 +58,8 @@ struct ProductCookProcessors {
     // 뒤 등록하므로 등록 때 읽는다). null(설정 부팅 실패)이면 등록이 실패한다.
     config::ConfigContext* settings = nullptr;
     TextureCookProcessor texture;
+    // sparse volume texture(Docs/Design/Renderer 48.11절 7).
+    SparseVolumeTextureCookProcessor sparseVolumeTexture;
     StaticMeshCookProcessor staticMesh;
     SkeletalMeshCookProcessor skeletalMesh;
     // physics asset 쿠킹 hull(PhysicsModule 9.9.3절 PH9e4 — 정적 메시와 같은 프로젝트 물리 설정).

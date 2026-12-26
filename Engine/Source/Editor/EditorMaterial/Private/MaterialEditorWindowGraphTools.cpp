@@ -183,8 +183,8 @@ bool MaterialEditorWindow::SelfCheckGraphTools(const PanelSelfCheckContext& cont
         expect(commands_->Execute(MaterialEditorHideUnconnectedPinsCommand) && draw() &&
                    context.capture.Execute(GraphToolsPinsCapture),
                "the unconnected pins can be hidden");
-        expect(CaptureComboMenu(FindIconCombo(window, MaterialEditorCleanGraphIcon),
-                                GraphToolsCleanMenuCapture, context),
+        expect(CaptureIconMenu(window, MaterialEditorCleanGraphIcon, GraphToolsCleanMenuCapture,
+                               context),
                "the Clean Graph menu opens");
         expect(commands_->Execute(MaterialEditorHideUnconnectedPinsCommand) &&
                    !tools_->HidesUnconnectedPins(),

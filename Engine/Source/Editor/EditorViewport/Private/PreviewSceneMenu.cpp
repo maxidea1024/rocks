@@ -17,6 +17,8 @@ namespace {
 
 // 글은 UE와 같다(UnrealEdViewportToolbar CreateAssetViewerProfileSubmenu,
 // AdvancedPreviewSceneMenus).
+constexpr TextLiteral PreviewSceneMenuLabel =
+    Loc("EditorViewport.PreviewScene.MenuLabel", "Preview Scene");
 constexpr TextLiteral PreviewSceneMenuToolTip =
     Loc("EditorViewport.PreviewScene.ToolTip", "Preview Scene: {Profile}");
 constexpr TextLiteral PreviewSceneMenuEmptyToolTip =
@@ -127,11 +129,11 @@ void AppendPreviewSceneCombo(ui::ToolBarBuilder& bar, EditorPreviewViewport& vie
                                                    SelectedPreviewProfileIndex(*settings))}})
             : Text(PreviewSceneMenuEmptyToolTip);
     EditorPreviewViewport* target = &viewport;
-    bar.AddComboButton(Text(), panel_icons::PreviewScene,
-                       ui::MenuFill::CreateLambda([target](ui::MenuBuilder& menu) noexcept {
-                           return FillPreviewSceneMenu(menu, *target);
-                       }),
-                       toolTip);
+    bar.AddIconComboButton(Text(PreviewSceneMenuLabel), panel_icons::PreviewScene,
+                           ui::MenuFill::CreateLambda([target](ui::MenuBuilder& menu) noexcept {
+                               return FillPreviewSceneMenu(menu, *target);
+                           }),
+                           toolTip);
 }
 
 } // namespace rocks::editor
