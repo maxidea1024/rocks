@@ -340,6 +340,31 @@ Result<void> XYChart::SetYRange(Optional<double> min, Optional<double> max) noex
     return Result<void>::Success();
 }
 
+Result<void> XYChart::SetTitle(const Text& title) noexcept {
+    if (!initialized_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (auto bound = BindPlainLabel(*title_, shaper_, BlankIfEmpty(title), fontSize_); !bound) {
+        return bound;
+    }
+
+    titleText_ = title.Clone();
+    bool changed = false;
+    if (auto named = ResolveName(titleText_, titleShown_, changed); !named) {
+        return named;
+    }
+
+    ViewChanged(false);
+    UpdateSummary();
+    return Result<void>::Success();
+}
+
+void XYChart::SetXReadoutFormat(ChartValueFormat&& format) noexcept {
+    xReadoutFormat_ = Move(format);
+    ViewChanged(false);
+}
+
 Result<void> XYChart::SetNoDataText(const Text& text) noexcept {
     if (!initialized_) {
         return Result<void>::Failure(ErrorCode::NotReady);
@@ -756,8 +781,9 @@ void XYChart::UpdateReadout() noexcept {
     StringBuilder<> text(allocator_);
     scratch_.Clear();
     const bool time = x_.Kind() == ChartAxisKind::Time;
-    auto built = time ? FormatChartTime(*readoutX_, TimeTickPrecision(x_), scratch_)
-                      : FormatChartValue(*readoutX_, 0, false, scratch_);
+    auto built = xReadoutFormat_.IsBound() ? xReadoutFormat_.Execute(*readoutX_, scratch_)
+                 : time ? FormatChartTime(*readoutX_, TimeTickPrecision(x_), scratch_)
+                        : FormatChartValue(*readoutX_, 0, false, scratch_);
     if (built) {
         built = text.TryAppend("x = ");
     }
@@ -791,9 +817,11 @@ void XYChart::UpdateReadout() noexcept {
         }
 
         scratch_.Clear();
-        built = math::IsNaN(points[nearest].y)
-                    ? scratch_.TryAppend("-")
-                    : FormatChartValue(points[nearest].y, 0, series.siPrefix, scratch_);
+        const double value = points[nearest].y;
+        built = math::IsNaN(value) ? scratch_.TryAppend("-")
+                : series.readoutFormat.IsBound()
+                    ? series.readoutFormat.Execute(value, scratch_)
+                    : FormatChartValue(value, 0, series.siPrefix, scratch_);
         if (built) {
             built = text.TryAppend("\n");
         }

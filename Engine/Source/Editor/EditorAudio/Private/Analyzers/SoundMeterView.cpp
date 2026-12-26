@@ -7,8 +7,10 @@
 #include "SoundAnalyzers.h"
 #include "SoundLevelScale.h"
 
+#include <Audio/Decibels.h>
 #include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>
+#include <UiCore/Accessibility/AccessibleValue.h>
 #include <UiCore/PaintList.h>
 
 namespace rocks::editor {
@@ -59,6 +61,37 @@ Result<void> AddBar(ui::PaintList& list, const ui::Geometry& plot, float left, f
     return Result<void>::Success();
 }
 
+// 채널의 짧은 이름이다. 채널이 하나면 이름이 없고, 배치가 없는 채널 수는 번호다.
+Text ChannelText(uint32 count, uint32 index) noexcept {
+    audio::ChannelLayout layout = audio::ChannelLayout::Mono;
+    if (!audio::ClipLayoutForChannels(count, layout)) {
+        return Text::Integer(static_cast<int64>(index) + 1);
+    }
+
+    switch (count == 1 ? audio::AudioChannel::None : audio::ChannelAt(layout, index)) {
+    case audio::AudioChannel::FrontLeft:
+        return Text(Loc("SoundAnalyzers.Channel.FrontLeft", "L"));
+    case audio::AudioChannel::FrontRight:
+        return Text(Loc("SoundAnalyzers.Channel.FrontRight", "R"));
+    case audio::AudioChannel::FrontCenter:
+        return Text(Loc("SoundAnalyzers.Channel.FrontCenter", "C"));
+    case audio::AudioChannel::LowFrequency:
+        return Text(Loc("SoundAnalyzers.Channel.LowFrequency", "LFE"));
+    case audio::AudioChannel::SideLeft:
+        return Text(Loc("SoundAnalyzers.Channel.SideLeft", "Ls"));
+    case audio::AudioChannel::SideRight:
+        return Text(Loc("SoundAnalyzers.Channel.SideRight", "Rs"));
+    case audio::AudioChannel::BackLeft:
+        return Text(Loc("SoundAnalyzers.Channel.BackLeft", "Lb"));
+    case audio::AudioChannel::BackRight:
+        return Text(Loc("SoundAnalyzers.Channel.BackRight", "Rb"));
+    case audio::AudioChannel::None:
+        break;
+    }
+
+    return {};
+}
+
 } // namespace
 
 SoundMeterView::SoundMeterView(Allocator& allocator, const SharedPtr<ui::TextShaper>& shaper,
@@ -87,9 +120,66 @@ Result<void> SoundMeterView::Initialize() noexcept {
     return Result<void>::Success();
 }
 
+void SoundMeterView::Remember(Span<const SoundMeterLevel> levels) const noexcept {
+    const float floor = audio::DecibelsToLinear(MeterScale.bottomDb);
+    const auto bottom = static_cast<int32>(MeterScale.bottomDb);
+    shownCount_ =
+        static_cast<uint32>(math::Min(levels.Size(), static_cast<usize>(audio::MaxOutputChannels)));
+    for (uint32 channel = 0; channel < shownCount_; ++channel) {
+        const SoundMeterLevel& level = levels[channel];
+        const auto decibels =
+            static_cast<int32>(math::Round(audio::LinearToDecibels(level.rms, floor)));
+        shown_[channel] = {.decibels = decibels,
+                           .silent = decibels <= bottom,
+                           .clipped =
+                               level.hasClipped && MeterScale.FromLinear(level.heldPeak) > 0.0f};
+    }
+}
+
+Result<void> SoundMeterView::GetAccessibleValue(ui::AccessibleValue& value) const noexcept {
+    if (shownCount_ == 0) {
+        return Result<void>::Success();
+    }
+
+    String part(value.text.GetAllocator());
+    for (uint32 channel = 0; channel < shownCount_; ++channel) {
+        const Shown& shown = shown_[channel];
+        Text text = shown.silent ? Text(Loc("SoundAnalyzers.MeterSilent", "Silent"))
+                                 : Loc("SoundAnalyzers.MeterDecibels", "{Level} dB")
+                                       .Format({{"Level", shown.decibels}});
+        if (shown.clipped) {
+            text =
+                Loc("SoundAnalyzers.MeterClipped", "{Level} (clipped)").Format({{"Level", text}});
+        }
+
+        if (const Text name = ChannelText(shownCount_, channel); name.IsValid()) {
+            text = Loc("SoundAnalyzers.MeterChannel", "{Channel} {Level}")
+                       .Format({{"Channel", name}, {"Level", text}});
+        }
+
+        auto added = ResolveDisplayText(text, part);
+        if (added && channel > 0) {
+            added = value.text.TryAppend(", ");
+        }
+
+        if (added) {
+            added = value.text.TryAppend(part.View());
+        }
+
+        if (!added) {
+            return added;
+        }
+    }
+
+    value.kind = ui::AccessibleValueKind::Text;
+    value.readOnly = true;
+    return Result<void>::Success();
+}
+
 Result<void> SoundMeterView::PaintPlot(ui::PaintList& list, const ui::Geometry& plot,
                                        int32 layer) const noexcept {
     const Span<const SoundMeterLevel> levels = Analyzers().Meter().Levels();
+    Remember(levels);
     if (levels.IsEmpty()) {
         return Result<void>::Success();
     }

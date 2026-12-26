@@ -7,6 +7,7 @@
 #include <UiCore/StyleSet.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
+#include <ToolElements/Charts/ChartTicks.h>
 #include <ToolElements/Charts/Sparkline.h>
 #include <ToolElements/Charts/XYChart.h>
 #include <UiFramework/Layout/Overlay.h>
@@ -232,6 +233,44 @@ TEST(ToolElements_XYChartReadoutOverlay) {
               .Contains("Linear", StringComparison::CaseSensitive));
     bench.app.ClearHover(0);
     CHECK(!bench.chart->ReadoutX());
+}
+
+// 제목을 바꾸면 요약도 바뀐다. 판독 글자는 정한 함수가 만들고, 비우면 기본 글자로 돌아간다.
+TEST(ToolElements_XYChartTitleAndReadoutFormat) {
+    ChartBench bench;
+    REQUIRE(bench.Make());
+    const auto shows = [&](StringView text) noexcept {
+        REQUIRE(bench.Paint());
+        CHECK(ResolvedChartSummary(*bench.chart, bench.allocator)
+                  .View()
+                  .Contains(text, StringComparison::CaseSensitive));
+    };
+    bench.chart->SetReadoutX(10.0);
+    shows("Chart: Linear");
+    shows("x = 10\nLinear: 10");
+    REQUIRE(bench.chart->SetTitle(ChartTestTitle));
+    shows("Latency: Linear");
+
+    const auto percent = [](double value, String& out) noexcept {
+        auto added = FormatChartValue(value, 0, false, out);
+        return added ? out.TryAppend(" %") : Move(added);
+    };
+    bench.chart->SetXReadoutFormat(ChartValueFormat::CreateLambda(percent));
+    bench.chart->Series(0)->readoutFormat = ChartValueFormat::CreateLambda(percent);
+    bench.chart->Refresh();
+    shows("x = 10 %\nLinear: 10 %");
+
+    // 축과 눈금 글자는 바뀌지 않는다.
+    REQUIRE(bench.chart->YTickLabel(0) != nullptr);
+    CHECK(!bench.chart->YTickLabel(0)->GetText().Contains("%", StringComparison::CaseSensitive));
+    bench.chart->SetXReadoutFormat({});
+    bench.chart->Series(0)->readoutFormat = {};
+    bench.chart->Refresh();
+    shows("x = 10\nLinear: 10");
+
+    SystemAllocator allocator;
+    XYChart early(allocator, {});
+    CHECK(early.SetTitle(ChartTestTitle).Error() == ErrorCode::NotReady);
 }
 
 // 키보드: =는 ×1.25, Ctrl+→는 보이는 기간 5% 이동, Home은 맞춤, →는 판독 커서를 다음 표본으로.

@@ -53,6 +53,8 @@ struct ControlParameterValues {
     // Volume의 dB 바닥·상한이다.
     float minVolumeDb = -100.0f;
     float volumeLimitDb = 20.0f;
+
+    bool operator==(const ControlParameterValues&) const noexcept = default;
 };
 
 // 엔진 대상이다(UE FSoundModulationDefaultSettings 넷).
