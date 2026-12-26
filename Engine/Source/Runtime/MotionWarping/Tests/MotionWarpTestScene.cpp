@@ -4,29 +4,6 @@
 
 namespace rocks::motion_warp_test {
 
-void EventRecorder::Add(const WindowEvent& event) noexcept {
-    REQUIRE(count_ < MaxEvents);
-    events_[count_++] = event;
-}
-
-bool EventRecorder::Began(uint32 step) noexcept {
-    if (read_ == count_) {
-        return false;
-    }
-
-    const WindowEvent& event = events_[read_++];
-    return event.began && event.step == step;
-}
-
-bool EventRecorder::Ended(uint32 step, MotionWarpWindowEnd reason) noexcept {
-    if (read_ == count_) {
-        return false;
-    }
-
-    const WindowEvent& event = events_[read_++];
-    return !event.began && event.step == step && event.reason == reason;
-}
-
 Scene::Scene() noexcept : actor(Quatd::Identity(), Vec3d(), Vec3d::One()), component(actor) {
 }
 
@@ -74,7 +51,7 @@ void Scene::Move(const Transform3f& motion) noexcept {
 }
 
 Transform3f Scene::PlayRanges(Span<const AnimationCompositionRange> ranges) noexcept {
-    MotionWarpInput input{animation, ranges, component, actor, up, translationScale};
+    MotionWarpInput input{animation, ranges, component, actor, up, appliesHeight, translationScale};
     const Transform3f motion = WarpRootMotion(input, Steps(), events);
     Move(motion);
     return motion;

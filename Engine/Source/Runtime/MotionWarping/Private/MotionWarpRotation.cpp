@@ -1,8 +1,6 @@
 #include "MotionWarpPiece.h"
 
 #include <Core/Math/MathUtility.h>
-#include <Core/Math/Matrix4.h>
-#include <Core/Math/MatrixFactory.h>
 #include <Core/Math/Rotator.h>
 
 // 방향을 목표에 맞춘다(Docs/Design/MotionWarping 3.4절).
@@ -10,38 +8,16 @@ namespace rocks {
 
 namespace motion_warp_rotation {
 
-// 목표까지의 수평 거리가 이보다 짧으면 바라볼 방향을 새로 구하지 않는다(cm).
-constexpr double MinFacingDistance = 1.0;
 // 이보다 작게 도는 축에는 배율을 곱하지 않는다(도).
 constexpr double MinScaledAngle = 1.0e-3;
 
-// up을 위로 두고 forward를 앞으로 보는 회전이다. forward는 up과 직각인 단위 벡터다.
-Quatd LookAlong(const Vec3d& forward, const Vec3d& up) noexcept {
-    const Vec3d right = Cross(up, forward);
-    const Mat4d axes = Mat4d::FromRows(Vec4d(forward, 0.0), Vec4d(right, 0.0), Vec4d(up, 0.0),
-                                       Vec4d(0.0, 0.0, 0.0, 1.0));
-    const auto rotation = Quatd::TryFromRotationMatrix(axes);
-    return rotation ? rotation.Value() : Quatd::Identity();
-}
-
-// 목표를 바라보는 Actor의 방향이다. 목표에 거의 닿았으면 마지막 방향을, 그것도 없으면 지금 방향을
-// 쓴다.
-Quatd Facing(MotionWarpWindowState& state, const MotionWarpGoal& goal,
-             const MotionWarpFrame& frame) noexcept {
-    const Vec3d toGoal = frame.WithoutHeight(goal.location - frame.ActorLocation());
-    if (const double distance = toGoal.Length(); distance >= MinFacingDistance) {
-        state.facing = LookAlong(toGoal * (1.0 / distance), frame.Up());
-        state.hasFacing = true;
-    }
-
-    return state.hasFacing ? state.facing : frame.ActorRotation();
-}
-
+// 남은 회전에 견준 이 조각의 비율만큼 남은 차이를 더한다. 갔다가 돌아오는 회전에서도 차이보다 크게
+// 벗어나지 않는다.
 double ScaledAngle(double moved, double remaining, double target, double limit) noexcept {
     double angle = moved;
     if (math::Abs(remaining) >= MinScaledAngle) {
-        const double wanted = remaining + Rotator<double>::NormalizeAxis(target - remaining);
-        angle = moved * (wanted / remaining);
+        const double share = math::Clamp(moved / remaining, 0.0, 1.0);
+        angle += share * Rotator<double>::NormalizeAxis(target - remaining);
     }
 
     return limit > 0.0 ? math::Clamp(angle, -limit, limit) : angle;
@@ -60,20 +36,12 @@ float MotionWarpRotationDeadline(const MotionWarpStep& step) noexcept {
     return ratio >= 1.0f ? step.window.end : startedAt + (step.window.end - startedAt) * ratio;
 }
 
-Quat WarpRotation(MotionWarpStep& step, const MotionWarpGoal& goal,
+Quat WarpRotation(const MotionWarpStep& step, const Quatd& wanted,
                   const MotionWarpPiece& piece) noexcept {
     using namespace motion_warp_rotation;
     const MotionWarpEventSettings& settings = *step.window.warp;
-    const MotionWarpFrame& frame = piece.frame;
-    Quatd wanted = goal.rotation;
-    if (settings.rotationType == MotionWarpRotationType::Facing) {
-        wanted =
-            Facing(step.state, goal, frame) * frame.MeshFromActor() * goal.turnAfter.Conjugate();
-    }
-
-    wanted = settings.rotationOffset.ToQuaternion() * wanted;
     // 셋 다 지금 메시의 방향에서 잰다.
-    const Quatd target = NormalizedRotation(frame.Rotation().Conjugate() * wanted);
+    const Quatd target = NormalizedRotation(piece.frame.Rotation().Conjugate() * wanted);
     const Quatd remaining = NormalizedRotation(Quatd(piece.remaining.rotation));
     const Quatd moved = NormalizedRotation(Quatd(piece.motion.rotation));
     const float length = piece.end - piece.begin;

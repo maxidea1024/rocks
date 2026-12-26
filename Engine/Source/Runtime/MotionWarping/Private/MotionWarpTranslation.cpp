@@ -3,7 +3,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionWeight.h>
 #include <Core/Math/MathUtility.h>
 
-// 이동을 목표에 맞춘다(Docs/Design/MotionWarping 2.3절, 3.3절).
+// 이동을 목표에 맞춘다(Docs/Design/MotionWarping 3.3절).
 namespace rocks {
 
 namespace motion_warp_translation {
@@ -49,32 +49,6 @@ double CorrectedShare(const MotionWarpStep& step, const MotionWarpPiece& piece, 
 
 } // namespace motion_warp_translation
 
-MotionWarpGoal FindMotionWarpGoal(const MotionWarpStep& step, const MotionWarpAnimation& animation,
-                                  const MotionWarpFrame& frame) noexcept {
-    const MotionWarpEventSettings& settings = *step.window.warp;
-    const Transform3f& rootFromPoint = step.state.rootFromPoint;
-    const Quatd mesh = step.target.rotation * frame.MeshFromActor();
-    MotionWarpGoal goal;
-    goal.rotation = mesh * Quatd(rootFromPoint.rotation);
-    goal.location =
-        step.target.location + mesh.RotateVector(frame.Scale() * Vec3d(rootFromPoint.translation));
-    if (settings.arriveAtAnimationEnd && animation.MotionEnd() > step.window.end) {
-        const Transform3f after = animation.ExtractMotion(step.window.end, animation.MotionEnd());
-        goal.turnAfter = Quatd(after.rotation);
-        goal.rotation = goal.rotation * goal.turnAfter.Conjugate();
-        goal.location =
-            goal.location - goal.rotation.RotateVector(frame.Scale() * Vec3d(after.translation));
-    }
-
-    if (!settings.alignFeet) {
-        goal.location =
-            goal.location + frame.Up() * Dot(frame.Location() - frame.ActorLocation(), frame.Up());
-    }
-
-    goal.rotation = NormalizedRotation(goal.rotation);
-    return goal;
-}
-
 bool FollowsMotion(const MotionWarpStep& step, const MotionWarpAnimation& animation,
                    const MotionWarpFrame& frame, float begin) noexcept {
     using namespace motion_warp_translation;
@@ -91,7 +65,7 @@ bool FollowsMotion(const MotionWarpStep& step, const MotionWarpAnimation& animat
     for (uint32 sample = 0; sample < PathSamples; ++sample) {
         const Transform3f piece = animation.ExtractMotion(at(sample), at(sample + 1));
         Vec3d moved = frame.ToWorld(turned.RotateVector(Vec3d(piece.translation)));
-        moved = ignoresHeight ? frame.WithoutHeight(moved) : moved;
+        moved = frame.Measured(moved, ignoresHeight);
         net = net + moved;
         length += moved.Length();
         turned = NormalizedRotation(turned * Quatd(piece.rotation));
@@ -101,17 +75,17 @@ bool FollowsMotion(const MotionWarpStep& step, const MotionWarpAnimation& animat
     return distance > MinTranslation && distance >= length * MinStraightness;
 }
 
-Vec3 WarpTranslation(const MotionWarpStep& step, const MotionWarpGoal& goal,
+Vec3 WarpTranslation(const MotionWarpStep& step, const Vec3d& goal,
                      const MotionWarpPiece& piece) noexcept {
     using namespace motion_warp_translation;
     const MotionWarpEventSettings& settings = *step.window.warp;
     const MotionWarpFrame& frame = piece.frame;
     const auto measured = [&](const Vec3d& translation) noexcept {
-        return settings.ignoreHeight ? frame.WithoutHeight(translation) : translation;
+        return frame.Measured(translation, settings.ignoreHeight);
     };
     const Vec3d moved = measured(frame.ToWorld(Vec3d(piece.motion.translation)));
     const Vec3d remaining = measured(frame.ToWorld(Vec3d(piece.remaining.translation)));
-    const Vec3d error = measured(goal.location - frame.Location()) - remaining;
+    const Vec3d error = measured(goal - frame.Location()) - remaining;
     Vec3d correction = error * CorrectedShare(step, piece, moved, remaining);
     if (settings.maxSpeedRatio > 0.0f && step.state.followsMotion) {
         const Vec3d warped = moved + correction;

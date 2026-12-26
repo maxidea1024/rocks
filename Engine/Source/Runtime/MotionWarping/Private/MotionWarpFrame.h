@@ -49,6 +49,11 @@ public:
         return scale_;
     }
 
+    // 메시의 자리에서 본 Actor의 자리다. 메시의 축이고 scale을 곱하지 않은 World 길이다.
+    const Vec3d& ActorFromMesh() const noexcept {
+        return actorOffset_;
+    }
+
     const Vec3d& Up() const noexcept {
         return up_;
     }
@@ -68,6 +73,11 @@ public:
         return translation - up_ * Dot(translation, up_);
     }
 
+    // 맞출 때 재는 이동이다. 구간이 높이를 맞추지 않거나 이동 컴포넌트가 높이를 쓰지 않으면 뺀다.
+    Vec3d Measured(const Vec3d& translation, bool ignoresHeight) const noexcept {
+        return ignoresHeight || !appliesHeight_ ? WithoutHeight(translation) : translation;
+    }
+
 private:
     Vec3d location_;
     Quatd rotation_;
@@ -76,12 +86,13 @@ private:
     Quatd meshFromActor_;
     Vec3d actorOffset_;
     Vec3d up_;
+    bool appliesHeight_ = true;
     // 지금까지의 움직임이다(컴포넌트 공간).
     Vec3d moved_;
     Quatd turned_ = Quatd::Identity();
 };
 
-// 길이가 0이거나 유한하지 않으면 항등이다.
+// 길이가 0이면 항등이다.
 Quatd NormalizedRotation(const Quatd& rotation) noexcept;
 
 } // namespace rocks
