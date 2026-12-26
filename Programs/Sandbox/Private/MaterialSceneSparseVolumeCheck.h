@@ -49,6 +49,9 @@ rocks::int32 SparseVolumeSceneFrame(SparseVolumeSceneMode mode) noexcept;
 inline constexpr rocks::int32 SparseVolumeSceneSize = 256;
 inline constexpr double SparseVolumeSceneCameraX = 100.0;
 inline constexpr rocks::int32 SparseVolumeSceneResolution = 64;
+// 격자 프레임의 mip 수(64 → 32 → 16 voxel)와 시퀀스의 프레임 수다.
+inline constexpr rocks::int32 SparseVolumeSceneMipCount = 3;
+inline constexpr rocks::usize SparseVolumeSceneSequenceFrames = 3;
 
 // run의 볼륨이다.
 rocks::render::RenderHeterogeneousVolumeDesc
@@ -72,10 +75,11 @@ using SparseVolumeSceneCheck = void (*)(bool, const char*) noexcept;
 // 여덟 run을 대조한다(runs[i]의 mode는 i다).
 // - Checker·FirstPage·HalfMip·RootOnly: 화면의 볼륨 위에서 고른 64개 픽셀이 CPU 참조와 상대 1e−2
 //   안이다.
+// - NoVolume: 모든 픽셀이 0이다(참조는 볼륨의 휘도만 담는다).
 // - EmptyFrame·PastEnd: 모든 픽셀이 NoVolume과 같다.
 // - Parameter: 모든 픽셀이 Checker와 같다.
-// - 참조 자체: 두 축을 바꾼 참조, 한 voxel 민 참조, 다른 mip의 참조가 허용 오차 밖이다. 이것이
-//   실패하면 위 대조가 그 잘못을 잡지 못한다는 뜻이다.
+// - 참조 자체: 두 축을 바꾼 참조, 한 voxel 민 참조, 다른 mip의 참조가 여러 픽셀에서 허용 오차
+//   밖이다. 이것이 실패하면 위 대조가 그 잘못을 잡지 못한다는 뜻이다.
 void CheckSparseVolumeScene(const rocks::Array<SparseVolumeSceneReadback>& runs,
                             SparseVolumeSceneCheck check) noexcept;
 

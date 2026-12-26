@@ -20,8 +20,8 @@ constexpr double SceneSvWorldHalf = 300.0;
 constexpr double SceneSvLocalHalf = SparseVolumeSceneResolution * 0.5;
 constexpr double SceneSvWorldPerLocal = SceneSvWorldHalf / SceneSvLocalHalf;
 // step 계수다. 1이면 +X 광선의 표본이 page 경계(voxel 16의 배수)에 정확히 놓여, 반올림에 따라 표본
-// 하나가 통째로 0이 되거나 값을 가진다. 0.93이면 고른 모든 광선의 표본이 경계에서 0.01 voxel 넘게
-// 떨어진다.
+// 하나가 통째로 0이 되거나 값을 가진다. 0.93이면 고른 모든 광선의 표본이 경계에서 떨어진다(가장
+// 가까운 표본이 약 0.012 voxel — 아래 최소 거리로 확인한다).
 constexpr float SceneSvStepFactor = 0.93f;
 // 참조가 받아들이는 표본과 page 경계의 최소 거리(voxel)다(광선 좌표의 float 오차보다 크다).
 constexpr double SceneSvMinimumBoundaryDistance = 2.0e-3;
@@ -36,7 +36,7 @@ constexpr double SceneSvValueScale = 1.0 / 64.0;
 // 셰이더 Clamp 주소 모드의 uvw 상한이다(SparseVolumeTextureCommon.rsh).
 constexpr double SceneSvMaximumUvw = 1.0 - 1.0 / 65536.0;
 // 볼륨의 맨 위(root) mip이다.
-constexpr rocks::int32 SceneSvRootMip = 2;
+constexpr rocks::int32 SceneSvRootMip = SparseVolumeSceneMipCount - 1;
 constexpr int SceneSvAxes = 3;
 
 // 견주는 픽셀의 가운데 거리(px)다. 볼륨 앞면의 투영 반 폭은 약 22 px이다. 가운데에 대해 대칭이
@@ -48,6 +48,10 @@ constexpr rocks::uint32 SceneSvPixelCount = SceneSvPixelSide * SceneSvPixelSide;
 // 첫 page만 있는 프레임에서 빛나는 픽셀의 최소 수다(참조가 모두 0이면 아무것도 견주지 않는다).
 constexpr rocks::uint32 SceneSvMinimumLitPixels = 4;
 constexpr double SceneSvLitLevel = 1.0e-3;
+// 일부러 틀린 참조가 허용 오차 밖이어야 하는 픽셀의 최소 수다. mip 0과 1은 page 경계 근처에서만
+// 다르므로 따로 낮게 둔다.
+constexpr rocks::uint32 SceneSvMinimumWrongPixels = SceneSvPixelCount / 2;
+constexpr rocks::uint32 SceneSvMinimumMipPixels = SceneSvPixelCount / 8;
 
 // CPU 참조 대조의 상대·절대 허용 오차다(하드웨어 보간 가중이 축마다 8 bit, 장면 색이 half).
 constexpr double SceneSvRelativeTolerance = 1.0e-2;
@@ -382,6 +386,20 @@ void SceneSvCompareRuns(const SparseVolumeSceneReadback& run,
     check(wrong == 0, what);
 }
 
+// 볼륨 없는 run의 모든 픽셀이 0인가다.
+void SceneSvCheckBackground(const SparseVolumeSceneReadback& none,
+                            SparseVolumeSceneCheck check) noexcept {
+    bool black = true;
+    for (rocks::int32 y = 0; y < none.size.y; ++y) {
+        for (rocks::int32 x = 0; x < none.size.x; ++x) {
+            black =
+                black && SceneSvNear(SceneSvPixel(none, rocks::IntVec2(x, y)), rocks::Vec3d(), 0.0);
+        }
+    }
+
+    check(black, "scene SV background is black without the volume");
+}
+
 // 일부러 틀린 참조가 맞는 참조와 허용 오차 밖인지 본다.
 void SceneSvCheckReference(const rocks::render::RenderView& view, const SceneSvImage& checker,
                            const SceneSvImage& halfMip, const SceneSvImage& rootOnly,
@@ -395,19 +413,19 @@ void SceneSvCheckReference(const rocks::render::RenderView& view, const SceneSvI
         SceneSvFill(view, swapped, wrong);
         snprintf(what, sizeof(what), "scene SV reference tells axes %d and %d apart", swapped.swapA,
                  swapped.swapB);
-        check(SceneSvDifferent(wrong, checker) > 0, what);
+        check(SceneSvDifferent(wrong, checker) >= SceneSvMinimumWrongPixels, what);
 
         SceneSvSampling shifted;
         shifted.shift[axis] = 1;
         SceneSvFill(view, shifted, wrong);
         snprintf(what, sizeof(what), "scene SV reference sees a shift of one voxel on axis %d",
                  axis);
-        check(SceneSvDifferent(wrong, checker) > 0, what);
+        check(SceneSvDifferent(wrong, checker) >= SceneSvMinimumWrongPixels, what);
     }
 
-    check(SceneSvDifferent(checker, halfMip) > 0,
+    check(SceneSvDifferent(checker, halfMip) >= SceneSvMinimumMipPixels,
           "scene SV reference tells mip 0 from the blend of mips 0 and 1");
-    check(SceneSvDifferent(checker, rootOnly) > 0,
+    check(SceneSvDifferent(checker, rootOnly) >= SceneSvMinimumWrongPixels,
           "scene SV reference tells mip 0 from the root mip");
 }
 
@@ -487,6 +505,7 @@ void CheckSparseVolumeScene(const rocks::Array<SparseVolumeSceneReadback>& runs,
     const auto runOf = [&runs](SparseVolumeSceneMode mode) noexcept -> const auto& {
         return runs[static_cast<rocks::usize>(mode)];
     };
+
     const rocks::render::RenderView& view = runOf(SparseVolumeSceneMode::Checker).view;
     SceneSvSampling sampling;
     SceneSvImage checker;
@@ -517,11 +536,12 @@ void CheckSparseVolumeScene(const rocks::Array<SparseVolumeSceneReadback>& runs,
     check(lit >= SceneSvMinimumLitPixels, "scene SV pixels see the only page of the third frame");
     SceneSvCheckReference(view, checker, halfMip, rootOnly, check);
 
+    const SparseVolumeSceneReadback& none = runOf(SparseVolumeSceneMode::NoVolume);
+    SceneSvCheckBackground(none, check);
     SceneSvCompare(runOf(SparseVolumeSceneMode::Checker), checker, check);
     SceneSvCompare(runOf(SparseVolumeSceneMode::FirstPage), firstPage, check);
     SceneSvCompare(runOf(SparseVolumeSceneMode::HalfMip), halfMip, check);
     SceneSvCompare(runOf(SparseVolumeSceneMode::RootOnly), rootOnly, check);
-    const SparseVolumeSceneReadback& none = runOf(SparseVolumeSceneMode::NoVolume);
     SceneSvCompareRuns(runOf(SparseVolumeSceneMode::EmptyFrame), none, check);
     SceneSvCompareRuns(runOf(SparseVolumeSceneMode::PastEnd), none, check);
     SceneSvCompareRuns(runOf(SparseVolumeSceneMode::Parameter),

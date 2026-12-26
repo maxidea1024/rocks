@@ -2,7 +2,6 @@
 
 #include <AssetRuntime/AssetManager.h>
 #include <Core/Error.h>
-#include <Core/Math/MathUtility.h>
 #include <Core/Memory/FrameArena.h>
 #include <Core/Move.h>
 #include <Material/Material.generated.h>
@@ -20,7 +19,6 @@
 #include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/SparseVolumeTexture.h>
 #include <WorldIntegration/Textures/SparseVolumeTextureRenderCache.h>
-#include <math.h>
 #include <stdio.h>
 
 namespace sandbox {
@@ -47,11 +45,13 @@ enum class SceneSvMaterial : rocks::uint8 {
     Parameter,
     Count
 };
+
 enum class SceneSvTexture : rocks::uint8 {
     Sequence,
     Static,
     Count
 };
+
 constexpr rocks::usize SceneSvMaterialCount = static_cast<rocks::usize>(SceneSvMaterial::Count);
 constexpr rocks::usize SceneSvTextureCount = static_cast<rocks::usize>(SceneSvTexture::Count);
 constexpr const char* SceneSvMaterialAssets[SceneSvMaterialCount] = {
@@ -78,9 +78,9 @@ SceneSvTexture SceneSvTextureOf(SceneSvMaterial material) noexcept {
                                                   : SceneSvTexture::Sequence;
 }
 
-// run이 스트리밍으로 요청하는 mip이다(HalfMip은 두 mip을 읽는다).
-float SceneSvRequestMip(SparseVolumeSceneMode mode) noexcept {
-    return mode == SparseVolumeSceneMode::HalfMip ? 0.5f : 0.0f;
+// run이 스트리밍 요청을 싣는가다.
+bool SceneSvStreams(SparseVolumeSceneMode mode) noexcept {
+    return mode != SparseVolumeSceneMode::NoVolume && mode != SparseVolumeSceneMode::RootOnly;
 }
 
 struct SceneSvContent {
@@ -217,6 +217,18 @@ bool SceneSvBuildTextures(const SparseVolumeSceneContext& context,
             return false;
         }
 
+        // CPU 참조가 전제하는 모양이다(프레임 0의 mip 수, 시퀀스와 정적 에셋의 프레임 수).
+        const rocks::usize frames = index == static_cast<rocks::usize>(SceneSvTexture::Sequence)
+                                        ? SparseVolumeSceneSequenceFrames
+                                        : 1;
+        if (info.desc->frames.Size() != frames ||
+            info.desc->frames[0].mips.Size() != SparseVolumeSceneMipCount) {
+            printf("    scene SV volume %zu has %zu frames, not the %zu frames with %d mips of its "
+                   "source\n",
+                   index, info.desc->frames.Size(), frames, SparseVolumeSceneMipCount);
+            return false;
+        }
+
         content.textures[index] = *info.desc;
     }
 
@@ -234,7 +246,8 @@ rocks::render::RenderMaterialDesc SceneSvMaterialDesc(const rocks::Material& mat
     return desc;
 }
 
-// run이 읽는 tile의 상주 상태다.
+// run이 읽는 tile의 상주 상태다. 요청을 싣는 run은 그 프레임의 모든 mip을 본다: page table은 조상
+// page까지 상주해야 그 page를 가리킨다. 요청이 없는 run은 root mip만 본다.
 enum class SceneSvResidency : rocks::uint8 {
     Waiting,
     Ready,
@@ -255,14 +268,8 @@ SceneSvResidency SceneSvResidencyOf(const rocks::render::SparseVolumeTextureStre
     }
 
     const rocks::render::RenderSparseVolumeTextureFrameDesc& data = desc.frames[frame];
-    const rocks::usize firstMip =
-        mode == SparseVolumeSceneMode::RootOnly ? data.mips.Size() - 1 : 0;
-    const rocks::usize lastMip =
-        mode == SparseVolumeSceneMode::RootOnly
-            ? firstMip
-            : rocks::math::Min(static_cast<rocks::usize>(ceilf(SceneSvRequestMip(mode))),
-                               data.mips.Size() - 1);
-    for (rocks::usize mip = firstMip; mip <= lastMip; ++mip) {
+    const rocks::usize firstMip = SceneSvStreams(mode) ? 0 : data.mips.Size() - 1;
+    for (rocks::usize mip = firstMip; mip < data.mips.Size(); ++mip) {
         const rocks::render::RenderSparseVolumeMipPages& pages = data.mips[mip];
         for (rocks::uint32 page = 0; page < pages.pageCount; ++page) {
             const rocks::uint32 tile = data.tileIndices[pages.pageOffset + page];
@@ -345,10 +352,9 @@ void SceneSvRun(const SparseVolumeSceneContext& context, const SceneSvContent& c
     render::RenderSparseVolumeTextureRequest request;
     request.id = SceneSvTextureId;
     request.frame = static_cast<float>(SparseVolumeSceneFrame(mode));
-    request.mip = SceneSvRequestMip(mode);
+    // HalfMip도 mip 0을 요청한다. 소수 mip 요청은 mip 0 page의 일부만 읽는다(48.9절 2).
+    request.mip = 0.0f;
     request.flags = render::RenderSparseVolumeTextureRequestBlocking;
-    const bool streams =
-        mode != SparseVolumeSceneMode::NoVolume && mode != SparseVolumeSceneMode::RootOnly;
 
     render::ViewDesc view;
     view.id = render::ViewId{rocks::SlotHandle{0, 1}};
@@ -382,7 +388,7 @@ void SceneSvRun(const SparseVolumeSceneContext& context, const SceneSvContent& c
             textureCache.NoteAddSent(content.textureAssets[texture]);
         }
 
-        if (streams) {
+        if (SceneSvStreams(mode)) {
             packet.changes.sparseVolumeTextureRequests =
                 rocks::Span<const render::RenderSparseVolumeTextureRequest>(&request, 1);
         }
@@ -500,7 +506,8 @@ void RunSparseVolumeScene(const SparseVolumeSceneContext& context) noexcept {
     }
 
     cache.Shutdown();
-    // 캐시를 가리키는 준비 callback이 남아 있으면 캐시가 사라지기 전에 돌려보낸다.
+    // 캐시는 이 함수에서 사라지므로 캐시를 가리키는 준비 callback을 그 전에 모두 돌려받는다.
+    // Shutdown이 티켓을 놓았으니 아직 끝나지 않은 요청도 이 Pump 하나가 취소로 끝내고 부른다.
     context.check(context.assets.Pump().IsOk(), "scene SV returns its asset callbacks");
 }
 

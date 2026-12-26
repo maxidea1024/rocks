@@ -254,10 +254,10 @@ Sample 순서(UE 그대로):
    | 7 | `M_SparseVolumeParameter` | 0 | run 2와 같다 |
    | 8 | `M_SparseVolume`, 스트리밍 요청 없음 | 0 | CPU 참조(root mip만) |
 
-5. **SVT 싣기.** 쿠킹 에셋을 `SparseVolumeTextureRenderCache`로 읽어 게임과 같은 desc(RootOnly와 sidecar 소스)를 쓴다. run 2–7은 `RenderSparseVolumeTextureRequestBlocking` 요청을 싣고 필요한 tile이 모두 올라온 프레임에서 그린다. 기다림은 시간이 아니라 상주 상태로 끝내고, 정한 프레임 수 안에 끝나지 않으면 실패다. run 8은 요청을 싣지 않는다.
+5. **SVT 싣기.** 쿠킹 에셋을 `SparseVolumeTextureRenderCache`로 읽어 게임과 같은 desc(RootOnly와 sidecar 소스)를 쓴다. run 2–7은 `RenderSparseVolumeTextureRequestBlocking` 요청을 싣고 필요한 tile이 모두 올라온 프레임에서 그린다. 기다림은 시간이 아니라 상주 상태로 끝내고, 정한 프레임 수 안에 끝나지 않으면 실패다. 요청 mip은 run 6도 0이다. 소수 mip 요청은 mip 0 page의 일부만 읽는다(Renderer 48.9절 2). 상주는 그 프레임의 모든 mip에서 본다. page table은 조상 page까지 상주해야 그 page를 가리킨다. run 8은 요청을 싣지 않고 root mip만 상주함을 확인한다.
 6. **CPU 참조.** 1항의 식에서 바로 계산하고 쿠킹 데이터를 읽지 않는다(쿠킹의 잘못이 참조에 섞이지 않게).
    - 표본: uvw → voxel 좌표, 표본이 든 page가 없으면 0, 있으면 삼선형(없는 이웃 page의 voxel은 0). 위 mip의 voxel은 아래 여덟의 평균이다(빌더 규칙 — 48.7절 4).
    - 적분: HV 참조와 같은 step과 식(`HeterogeneousVolumeStepCount`, 휘도 += 발광 × step × T, T ×= exp(−소멸 × step)). `EvaluateHeterogeneousVolumeBox`는 상수 매질용이라 이 장면이 표본 함수를 받는 행진을 따로 둔다.
    - 비교 픽셀: 화면의 볼륨 위에서 격자로 고른 픽셀 64개다. 가운데 하나만 보면 대칭인 잘못을 놓치므로, 가운데에 대해 대칭이 아닌 자리를 고르고 일부 광선은 볼륨 안에서 page 경계를 건너게 한다. 허용 오차는 상대 1e-2다(하드웨어 보간 가중이 축마다 8 bit).
-   - 참조 자체의 시험: 축 둘을 바꾼 참조(세 쌍)와 한 voxel 민 참조(세 축)가 run 2의 참조와, mip 0만 쓴 참조가 run 6·8의 참조와 허용 오차 밖임을 같은 자리에서 확인한다(오차가 너무 커서 아무것도 못 잡는 시험이 되지 않게).
+   - 참조 자체의 시험: 축 둘을 바꾼 참조(세 쌍)와 한 voxel 민 참조(세 축)가 run 2의 참조와, mip 0만 쓴 참조가 run 6·8의 참조와 여러 픽셀에서 허용 오차 밖임을 같은 자리에서 확인한다. 오차가 너무 커서 아무것도 못 잡는 시험이 되지 않게 하려는 것이다. 하한은 64개 가운데 절반이고, mip 0과 1은 page 경계 근처에서만 다르므로 그 대조만 1/8이다.
 7. **실행 범위.** D3D12에서만 돈다. 이종 볼륨 머티리얼 CS가 typed UAV load가 있는 형식(D3D12_SM6)에만 있기 때문이다(Renderer 47.5b절 — 장면 HV와 같다). 다른 장치는 실행하지 않았다고 찍는다.
