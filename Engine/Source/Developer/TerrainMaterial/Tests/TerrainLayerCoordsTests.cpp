@@ -113,6 +113,29 @@ TEST(TerrainLayerCoords_CustomUvs) {
     }
 }
 
+// weightmap 좌표는 칠 layer weight가 읽는 자리와 같다: 배치 스위치를 켜면 둘 다 옮긴다(16.5절).
+TEST(TerrainLayerCoords_WeightmapUvFollowsTheLayout) {
+    TerrainNodeEnv scene;
+    REQUIRE(scene.ready);
+    TerrainLayerCoordsProperties properties;
+    properties.customUvType = TerrainCustomUvType::WeightmapUv;
+    for (const bool isScaled : {false, true}) {
+        WeightInput input;
+        input.scalesWeightmapUv = isScaled;
+        GraphFixture coords(scene.env);
+        GraphMath(coords).Emit(PadToFloat3(coords, CoordsNode(coords, properties)));
+        GraphFixture builtin(scene.env);
+        GraphMath(builtin).Emit(PadToFloat3(builtin, Term{AddWeightmapUv(builtin, isScaled)}));
+        MaterialTranslation out(scene.env.allocator);
+        MaterialTranslation expected(scene.env.allocator);
+        REQUIRE(TranslateWeights(scene, coords, input, out));
+        REQUIRE(TranslateWeights(scene, builtin, WeightInput{}, expected));
+        REQUIRE(out.succeeded && expected.succeeded);
+        CHECK(out.module.Hash() == expected.module.Hash());
+        CHECK(out.manipulatesTexCoords && expected.manipulatesTexCoords);
+    }
+}
+
 // Auto와 XY는 좌표 0, XZ는 좌표 1, YZ는 두 좌표의 둘째 성분이다. 기본값은 바꾸지 않는 변환이다.
 TEST(TerrainLayerCoords_MappingTypes) {
     TerrainNodeEnv scene;

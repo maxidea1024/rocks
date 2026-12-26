@@ -549,6 +549,17 @@ Result<void> ParameterTable::KeepChangedStatics(
         }
     }
 
+    // 만들어진 스위치는 노드가 없고 기본값은 끔이다(지형 16.5절).
+    for (usize index = 0; index < statics.Size(); ++index) {
+        const material::MaterialStaticParameterValue& value = statics[index];
+        if (value.kind == material::MaterialStaticParameterKind::Bool && value.value &&
+            !material::IsLayerStaticScope(value.scope) &&
+            material::IsGeneratedStaticSwitch(value.parameterId)) {
+            found[index] = 1;
+            changed[index] = 1;
+        }
+    }
+
     usize kept = 0;
     for (usize index = 0; index < statics.Size(); ++index) {
         if (found[index] != 0 && changed[index] != 0) {

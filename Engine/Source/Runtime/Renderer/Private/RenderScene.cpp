@@ -664,7 +664,13 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             MarkSectionsChanged(row);
         }
 
+        const bool choiceChanged = ((flags_[row] ^ update.flags) & RenderInstancePolyteOnly) != 0;
         flags_[row] = update.flags;
+        // section 머티리얼을 고르는 셰이더가 바뀐다(지형 16.5절).
+        if (choiceChanged) {
+            (void)RebuildDrawItems(row, materials);
+        }
+
         MarkShapeDirty(row, frame);
     }
 
@@ -1432,6 +1438,7 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     const bool isMirrored =
         negativeDeterminant_[row] !=
         (IsSplineMesh(row) && IsSplineMeshStartMirrored(splines_[row]->current));
+    const bool isPolyteOnly = (flags_[row] & RenderInstancePolyteOnly) != 0;
     const graphics::CullMode objectCull =
         isMirrored ? graphics::CullMode::Front : graphics::CullMode::Back;
     for (uint32 section = 0; section < sections.materials.Size(); ++section) {
@@ -1455,10 +1462,13 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
 
         state.choice = ChooseSectionMaterial(ownMaterial, engineDefault, materials.HasContext());
         // 메시 셰이더가 없는 머티리얼(지형 조합)은 머티리얼 전체를 엔진 기본으로 바꾼다(지형
-        // 고르기의 NoTerrainShaders와 짝 — 45.2.12절 TNR1d2).
-        if (state.choice == SectionMaterialChoice::Own && !ownMaterial->meshReady) {
+        // 고르기의 NoTerrainShaders와 짝 — 45.2.12절 TNR1d2). Polyte로만 그리는 행은 Polyte
+        // 셰이더를 본다(지형 16.5절).
+        if (state.choice == SectionMaterialChoice::Own &&
+            !(isPolyteOnly ? ownMaterial->polyteShaders : ownMaterial->meshReady)) {
             state.verdict = RenderMaterialVerdict::Skip;
-            state.reason = RenderMaterialReason::NoMeshShaders;
+            state.reason = isPolyteOnly ? RenderMaterialReason::NoPolyteShaders
+                                        : RenderMaterialReason::NoMeshShaders;
             state.choice = ChooseSectionMaterial(nullptr, engineDefault, materials.HasContext());
         }
 
@@ -1477,6 +1487,15 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
                     "but it is not in the material table or cannot be drawn",
                     row, generation_[row], section, RenderMaterialReasonName(state.reason),
                     own.slot.index, own.slot.generation);
+            } else if (substituted && isPolyteOnly &&
+                       state.reason != RenderMaterialReason::Compiling &&
+                       state.reason != RenderMaterialReason::CompileFailed) {
+                // 이 행은 기본 머티리얼로 그리지 않는다. 지형을 heightmap으로 그린다(지형 16.6절).
+                Log::Info(LogRenderer,
+                          "Render instance {Index}:{Generation} section {Section} is not drawn "
+                          "with Polyte: {Reason} (material {Material}:{MaterialGeneration})",
+                          row, generation_[row], section, RenderMaterialReasonName(state.reason),
+                          own.slot.index, own.slot.generation);
             } else if (substituted && state.reason != RenderMaterialReason::Compiling &&
                        state.reason != RenderMaterialReason::CompileFailed) {
                 // 컴파일 중은 로그가 없고 빠진 묶음은 머티리얼 판정이 Error를 한 번

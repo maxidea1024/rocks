@@ -6,6 +6,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Polyte/TerrainPolyteCombination.h>
 #include <Terrain/Polyte/TerrainPolyteRecipe.h>
 #include <Terrain/Render/TerrainCombinations.h>
 #include <Terrain/TerrainAllocator.h>
@@ -69,7 +70,17 @@ Result<void> LevelTagsOfComponent(ObjectRegistry& registry, const ObjectAccessCo
         }
     }
 
-    return Result<void>::Success();
+    // heightmap의 조합도 늘 필요하다: 메시를 쓸 수 없는 동안과 view는 heightmap으로 그린다.
+    if (!proxy.Value()->enablePolyte) {
+        return Result<void>::Success();
+    }
+
+    TerrainPolyteCombination polyte(TerrainAllocator());
+    if (auto built = polyte.Build(source, *names); !built) {
+        return built;
+    }
+
+    return polyte.HasRecipe() ? sink.AddDerivedAsset(polyte.Recipe()) : Result<void>::Success();
 }
 
 // 묶음은 저장 전 처리가 채운다. 속성을 끄면 목록이 남아 있어도 쓰지 않는다.

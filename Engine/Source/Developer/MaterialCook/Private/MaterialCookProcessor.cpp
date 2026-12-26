@@ -418,21 +418,23 @@ private:
             return added;
         }
 
-        return AddImpliedPolyteInput();
+        return ApplyPolyteInput();
     }
 
     // Polyte를 켠 대상은 정적 메시에 쓰는 머티리얼마다 Polyte 판을
     // 더한다(Docs/Design/Polyte 6.2.3절). 어느 메시가 Polyte인지는 메시 설정이라, 머티리얼은 메시를
-    // 묻지 않고 늘 준비한다.
-    Result<void> AddImpliedPolyteInput() noexcept {
+    // 묻지 않고 늘 준비한다. 끈 대상은 이름을 직접 선언한 머티리얼(지형의 Polyte 조합 — 지형
+    // 16.5절)에서도 뺀다. 남는 정점 입력이 없으면 그 머티리얼은 셰이더가 없다.
+    Result<void> ApplyPolyteInput() noexcept {
+        const uint64 polyte = shader::ShaderTypeNameHash(material::PolyteVertexInputName);
         if (context_.profile == nullptr || !context_.profile->polyte) {
-            return Result<void>::Success();
+            return RemoveVertexInput(polyte);
         }
 
         const uint64 staticMesh = shader::ShaderTypeNameHash(material::StaticMeshVertexInputName);
         for (const uint64 id : bundles.vertexInputTypes) {
             if (id == staticMesh) {
-                return AddVertexInput(shader::ShaderTypeNameHash(material::PolyteVertexInputName));
+                return AddVertexInput(polyte);
             }
         }
 
@@ -483,14 +485,8 @@ private:
                 }
             }
 
-            for (usize index = 0; index < bundles.vertexInputTypes.Size(); ++index) {
-                if (bundles.vertexInputTypes[index] == id) {
-                    if (auto removed = bundles.vertexInputTypes.TryRemoveAt(index); !removed) {
-                        return removed;
-                    }
-
-                    break;
-                }
+            if (auto removed = RemoveVertexInput(id); !removed) {
+                return removed;
             }
         }
 
@@ -518,6 +514,17 @@ private:
         }
 
         return bundles.vertexInputTypes.TryPushBack(id);
+    }
+
+    // 정점 입력 id를 Record에서 뺀다(없으면 그대로).
+    Result<void> RemoveVertexInput(uint64 id) noexcept {
+        for (usize index = 0; index < bundles.vertexInputTypes.Size(); ++index) {
+            if (bundles.vertexInputTypes[index] == id) {
+                return bundles.vertexInputTypes.TryRemoveAt(index);
+            }
+        }
+
+        return Result<void>::Success();
     }
 
     Result<void> TranslateTarget(const Material& material, usize index) noexcept {

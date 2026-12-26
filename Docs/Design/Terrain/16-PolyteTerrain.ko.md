@@ -78,13 +78,16 @@
 
 ## 16.5 머티리얼
 
-**Polyte의 조합은 따로다(TND47).** 섹션마다 heightmap 경로와 같은 layer 배치로 만든 **다른 조합 instance**를 준다. 레시피의 앞에 `polyte,`를 붙인다(구멍 조합의 `holes,`와 같은 자리다. 뒤에 붙이면 `|`가 든 layer 이름과 섞인다). heightmap 조합은 정점 입력 `Terrain`만, Polyte 조합은 `Polyte`만 갖는다. 셰이더의 수는 한 instance가 둘을 갖는 것과 같고, 아래의 차이 셋을 정점 입력마다 갈리는 코드 없이 나타낸다. Polyte를 쓰지 않는 지형의 조합과 키는 그대로다.
+**Polyte의 조합은 따로다(TND47).** 섹션마다 heightmap 경로와 같은 layer 배치로 만든 **다른 조합 instance**를 준다. 레시피의 앞에 `polyte,`를 붙인다(구멍 조합의 `holes,`와 같은 자리이고 둘 가운데 하나만 있다 — `TerrainCombinationKind`. 뒤에 붙이면 `|`가 든 layer 이름과 섞인다). 원본은 LOD 0의 머티리얼이다(구멍을 칠한 component는 구멍 머티리얼이 먼저다 — `TerrainCombinationSource::SurfaceMaterial`). 고르는 곳은 `TerrainPolyteCombination` 하나이고 레벨 태그와 게임이 함께 쓴다. 생성기의 판은 1 그대로다(앞의 글과 결과가 같다). heightmap 조합은 정점 입력 `Terrain`만, Polyte 조합은 `Polyte`만 갖는다. 셰이더의 수는 한 instance가 둘을 갖는 것과 같고, 아래의 차이 셋을 정점 입력마다 갈리는 코드 없이 나타낸다. Polyte를 쓰지 않는 지형의 조합과 키는 그대로다.
 
-- **구멍 없음.** 구멍은 이미 삼각형으로 잘려 있으므로 구멍이 있는 component도 구멍 없는 조합이다. heightmap 경로의 조합 목록(`TerrainCombinations`)에는 이 조합이 없으므로 `enablePolyte`인 지형이 따로 선언한다. UE는 Masked instance를 그대로 써서 모서리를 두 번 자른다.
-- **weightmap UV.** weight를 읽는 lowering(`LowerLayerWeights`)과 `Terrain.LayerCoords`의 `WeightmapUv`는 채널 3을 그대로 쓴다. Polyte 조합에서는 채널 3이 정규 좌표이므로 벡터 파라미터 `TerrainWeightmapUvScaleBias`를 곱하고 더한다. 이 식은 정적 파라미터가 켜진 조합에서만 IR에 들어간다. 다른 조합의 IR에는 파라미터도 없다.
+- **구멍 없음.** 구멍은 이미 삼각형으로 잘려 있으므로 구멍이 있는 component도 구멍 없는 조합이다. 구멍 layer의 배치는 레시피에서 빼고, 다른 layer의 weightmap 번호는 그대로 둔다(같은 텍스처를 쓴다). heightmap 경로의 조합 목록(`TerrainCombinations`)에는 이 조합이 없으므로 `enablePolyte`인 지형이 따로 선언한다. UE는 Masked instance를 그대로 써서 모서리를 두 번 자른다.
+- **weightmap UV.** weight를 읽는 lowering(`LowerLayerWeights`)과 `Terrain.LayerCoords`의 `WeightmapUv`는 채널 3을 그대로 쓴다. Polyte 조합에서는 채널 3이 정규 좌표이므로 벡터 파라미터 `TerrainWeightmapUvScaleBias`를 곱하고 더한다. 이 식은 정적 스위치가 켜진 조합에서만 IR에 들어간다. 다른 조합의 IR에는 파라미터도 없다.
+  - 스위치는 같은 이름에서 만든 고정 id의 `StaticSwitchOverride`다(노드가 없다). 벡터의 xy가 scale, zw가 bias이고 기본값은 (1, 1, 0, 0)이다.
+  - 쿠킹은 노드 기본값과 같은 정적 값을 번역 키에서 뺀다. 노드가 없는 값도 뺐으므로, 만들어진 스위치(`IsGeneratedStaticSwitch`)는 켜져 있으면 남긴다.
+  - 두 lowering은 같은 함수(`WeightmapTextureCoordinate`)로 좌표를 얻는다. 도달 판정 모드에서도 스위치를 따른다.
 - **LOD.** LOD 0의 머티리얼을 쓴다. UE와 같이 `perLodOverrideMaterials`는 듣지 않는다.
-- **Polyte만 갖는 머티리얼.** 지금 렌더러는 `StaticMesh` 셰이더가 없으면 섹션을 엔진 기본 머티리얼로 바꾸고, Polyte 셰이더의 준비도 `StaticMesh`가 있을 때만 참이다. 그대로 두면 지형이 기본 머티리얼로 그려지고 16.6절의 조건도 통과한다. `RenderMaterialTable`은 `polyteShaders`를 `StaticMesh`와 따로 보고, 셋(`StaticMesh`, `Terrain`, `Polyte`)이 모두 없을 때만 미완성으로 본다. `ChooseSectionMaterial`은 `RenderInstancePolyteOnly` 행이면 `polyteShaders`로 고른다. Polyte 6.2.5절의 "`StaticMesh`와 함께만 더한다"를 고친다.
-- **Polyte를 끈 프로필.** 조합의 레시피와 id는 그대로다. 조합이 더한 정점 입력도 profile을 보게 하여(지금은 머티리얼이 스스로 켠 것만 본다) 셰이더를 만들지 않는다. 생성기의 `isCooked`(16.2절)는 이름만 보므로 조합에는 쓰지 못한다. 셰이더 없는 작은 instance가 남는 것은 받아들인다.
+- **Polyte만 갖는 머티리얼.** 지금 렌더러는 `StaticMesh` 셰이더가 없으면 섹션을 엔진 기본 머티리얼로 바꾸고, Polyte 셰이더의 준비도 `StaticMesh`가 있을 때만 참이다. 그대로 두면 지형이 기본 머티리얼로 그려지고 16.6절의 조건도 통과한다. `RenderMaterialTable`은 `polyteShaders`를 `StaticMesh`와 따로 보고, 셋(`StaticMesh`, `Terrain`, `Polyte`)이 모두 없을 때만 미완성으로 본다. 엔진 기본 머티리얼은 지금처럼 `StaticMesh`가 있어야 한다. `RenderScene`은 `RenderInstancePolyteOnly` 행이면 `meshReady` 대신 `polyteShaders`로 고르고, 없으면 이유가 `NoPolyteShaders`인 기본 머티리얼이다(16.6절의 조건 2가 heightmap으로 돌린다). 이 플래그가 바뀌면 행의 섹션을 다시 고른다. Polyte 6.2.5절의 "`StaticMesh`와 함께만 더한다"를 고친다.
+- **Polyte를 끈 프로필.** 조합의 레시피와 id는 그대로다. 쿠킹이 정점 입력을 정한 뒤 profile이 Polyte를 끄면 `Polyte`를 뺀다(지금은 더하기만 profile을 본다). 남은 정점 입력이 없으면 셰이더가 없고 오류가 아니다. 생성기의 `isCooked`(16.2절)는 이름만 보므로 조합에는 쓰지 못한다. 셰이더 없는 작은 instance가 남는 것은 받아들인다.
 - **WPO.** `TerrainPolyteComponent`는 `evaluateWorldPositionOffset`을 끈다(UE 16.1절 7). 머티리얼에 WPO가 있으면 heightmap 경로와 모양이 달라지므로 켤 때 Warning을 한 번 남긴다.
 
 ## 16.6 그리기 — 두 경로의 전환
@@ -94,15 +97,17 @@
 - `TerrainRenderDesc`에 `polyteInstance`(그 묶음의 정적 메시 인스턴스, 없으면 null)를 더한다. 정적 메시 인스턴스에는 플래그 `RenderInstancePolyteOnly`를 더한다. 이 플래그가 선 행은 보통 메시로 그리지 않는다.
 - **판정.** 묶음을 Polyte로 그리는 조건은 셋이다.
   1. view가 Polyte를 그린다(Polyte 1.3절 1과 2).
-  2. `PolyteRowSource::FallbackReasonOf(행)`이 `None`이고 **엔진 기본 머티리얼로 바뀐 섹션이 없다**(메시, 루트 page, 머티리얼, 셰이더). 바뀐 섹션은 그릴 수 있는 것으로 보이므로 따로 센다. 컴파일 중인 머티리얼도 여기서 걸린다.
+  2. 메시 행이 살아 있고 `RenderInstancePolyteOnly`와 `RenderInstanceVisible`이 서 있으며, `PolyteRowSource::FallbackReasonOf(행)`이 `None`이고, **엔진 기본 머티리얼로 바뀐 섹션이 없다**(메시, 루트 page, 머티리얼, 셰이더). 바뀐 섹션은 그릴 수 있는 것으로 보이므로 따로 센다. 컴파일 중인 머티리얼도 여기서 걸린다. 머티리얼이 null인 섹션은 heightmap 경로도 엔진 기본으로 그리므로 바뀐 것이 아니다.
   3. 묶음의 어느 component에도 편집 표시(3.9절)가 없다. 덧그리는 도구 표시는 heightmap 경로의 삼각형과 깊이가 같아야 하므로, 지형 편집 모드에서 표시를 받는 묶음은 heightmap으로 그린다.
-- 셋이 참이면 그 view에서 묶음의 지형 component를 뺀다. 아니면 메시를 빼고 지형 component를 그린다. 판정은 view 준비에서 한 번 하고 그 view의 모든 pass가 같은 답을 쓴다. 그래서 빠지거나 겹치는 프레임이 없다.
-- **지형을 모으는 자리.** 지형은 여러 곳에서 따로 모은다: view의 주 목록, 덧그리기, 반투명, 볼륨, 에디터(집기·선택), GPU culling 항목, 그림자(`TerrainDraws.cpp`). 모두 `TerrainDrawFrame::IsDrawnByPolyte(view, 행)` 하나로 묻는다. 그림자는 보이는 행이 아니라 테이블의 모든 행을 돈다.
-- **그림자.** 그림자 view마다 정한다. 메시 caster가 Polyte를 쓰는지(`usePolyte`: 묶음마다 `MaxPolyteShadowViews`까지, 그리고 Polyte를 그리는 view가 하나라도 있음)를 `AddShadowTerrain`에도 넘기고, 조건 2와 3을 더해 묶음마다 하나만 넣는다. 주 view의 판정을 그대로 쓰면 상한을 넘은 그림자 view에서 둘 다 빠진다. 판정이 바뀌면 caster 목록이 바뀌므로 그림자 캐시가 다시 그린다(시험).
+- 셋이 참이면 그 view에서 묶음의 지형 component를 뺀다. 아니면 메시를 빼고 지형 component를 그린다. 조건 2와 3은 view와 무관하므로 프레임에 한 번 묶음마다 정하고(`TerrainPolyteChoice`, GPU Scene 갱신 바로 뒤), 조건 1은 view와 그림자 view마다 본다. 그래서 빠지거나 겹치는 프레임이 없다.
+- 메시를 그리는 것은 그 메시를 가리키는 지형 행이 하나라도 있을 때뿐이다. 지형이 먼저 빠지면 메시도 그 프레임에 빠진다. 가리키는 메시가 살아 있지 않으면 heightmap으로 그린다. 살아 있는데 `RenderInstancePolyteOnly`가 없으면 부르는 쪽의 잘못이다. 둘 다 그려지므로 Error를 남긴다(그런 지형 행의 수가 바뀔 때 한 번).
+- **거르는 자리.** 지형을 읽는 곳(주 목록, 덧그리기, 반투명, 볼륨, 집기·선택, GPU culling 항목, 반투명 그림자)은 모두 view의 `visibleTerrain`을, 메시를 읽는 곳은 모두 `visibleRows`를 읽는다. 그래서 두 목록을 만든 직후(`Renderer::AddViewResult`와 `AddViewTerrain`)에 한 번씩 거른다. view가 Polyte를 그리지 않으면 `RenderInstancePolyteOnly` 행을 모두 뺀다. 뒤의 pass는 이 전환을 모른다.
+- **그림자.** 그림자는 보이는 행이 아니라 테이블의 모든 행을 돌므로 그림자 view마다 따로 정한다. 메시 caster가 Polyte를 쓰는지(`usePolyte`: 묶음마다 `MaxPolyteShadowViews`까지, 그리고 Polyte를 그리는 view가 하나라도 있음)를 `AddShadowTerrain`에도 넘기고, 조건 2와 3을 더해 묶음마다 하나만 넣는다. 주 view의 판정을 그대로 쓰면 상한을 넘은 그림자 view에서 둘 다 빠진다. 판정이 바뀌면 정적 caster 서명이 바뀌므로 그림자 캐시가 다시 그린다(시험).
+- **물체별 그림자**(렌더러 53.3절)는 heightmap 지형이 받지 않으므로 `RenderInstancePolyteOnly` 행도 받지 않는다.
 - **voxel 태양 그림자**는 voxel과 같은 표면이 드리워야 하므로 늘 heightmap이다. 같은 caster 순회를 쓰므로 `RenderInstancePolyteOnly` 행을 뺀다.
-- **계속 heightmap인 것.** Radia의 거리장과 카드, voxel, grass map, 충돌 굽기, 내비게이션이다. 화면에 보이는 삼각형이 아니다. Radia의 카드·voxel 목록과 인스턴스 묶음은 `RenderInstancePolyteOnly` 행을 받지 않는다.
+- **계속 heightmap인 것.** 거리장, Radia의 카드, voxel, grass map, 충돌 굽기, 내비게이션이다. 화면에 보이는 삼각형이 아니다. 거리장, 카드, voxel 목록은 `RenderInstancePolyteOnly` 행을 받지 않는다(`IsDistanceFieldRow`, `IsRadiaRow`, `IsVoxelizedMeshRow`).
 - **집기.** 메시의 집기 결과는 `TerrainPolyteComponent`이고 에디터는 주인 proxy를 고른다. 지형 도구는 물리 질의를 쓰므로 영향이 없다.
-- 콘솔 변수 `terrain.render_polyte`(기본 1, UE `landscape.RenderNanite`)가 0이면 조건 1이 거짓이다.
+- 콘솔 변수 `terrain.render_polyte`(기본 1, UE `landscape.RenderNanite`)가 0이면 어느 묶음도 Polyte로 그리지 않는다.
 
 ## 16.7 에디터
 
@@ -135,7 +140,7 @@
 | --- | --- | --- |
 | TN15f1 | 공유 속성, 묶음 나누기, 해시, 레시피 글, `polyteGroups`, 편집 데이터 판 7 | 단위: 필드 복사와 덮어쓰기, 음수 칸과 빈 칸이 있는 묶음, 큰 component, 한 자리에 region 둘, 작은 쪽에 component를 더해도 다른 묶음이 그대로, 해시가 값마다 바뀜(scale로 바뀐 정밀도 포함, weight는 바뀌지 않음), 레시피 왕복과 거부, 옛 판 읽기 |
 | TN15f2 | 메시 만들기, 생성기, 원본을 의존으로 내지 않는 레시피, 참조만 하는 열기, 프로필마다의 선언 | 단위: LOD 0 표면이 heightmap 경로의 정점과 bit까지 같음, LOD 1, subsection 1과 2, 구멍(가장자리, 모두 구멍), skirt, 섹션 순서, 할당 실패. 쿠킹: 해시가 다르면 실패, 병합이 남은 행이면 실패, 다른 Actor만 고친 레벨은 메시를 다시 쿠킹하지 않고 열지도 않음, 높이를 바꾸면 그 묶음만, 순환 없음, 복제한 레벨, 구워 넣은 레벨과 셀, 충돌 없음, Polyte를 끈 프로필과 서버에 없음(경고도 없음) |
-| TN15f3 | Polyte 조합, weightmap UV, Polyte만 갖는 머티리얼 | 단위: 레시피와 정점 입력 집합, 구멍이 있는 component의 조합, `\|`와 쉼표가 든 layer 이름, Polyte를 쓰지 않는 지형의 조합과 키가 그대로, Polyte를 끈 프로필의 셰이더 없음, `StaticMesh` 없는 머티리얼의 섹션이 바뀌지 않음. GPU: 두 정점 입력에서 weight가 같음(channel 넷, 나눠 쓴 배치) |
+| TN15f3 | Polyte 조합, weightmap UV, Polyte만 갖는 머티리얼 | 단위: 레시피와 정점 입력 집합, 구멍이 있는 component의 조합, `\|`와 쉼표가 든 layer 이름, Polyte를 쓰지 않는 지형의 조합과 키가 그대로, Polyte를 끈 프로필의 셰이더 없음, `StaticMesh` 없는 머티리얼의 섹션이 바뀌지 않음. 두 정점 입력의 weight가 같은지는 장면이 있는 TN15f6에서 GPU로 본다 |
 | TN15f4 | 렌더러의 전환 | 단위: 조건 셋의 조합(컴파일 중인 섹션 포함), 상한을 넘은 그림자 view, voxel 태양 그림자, 전환 뒤의 그림자 캐시, 모으는 자리마다 한 행도 빠지거나 겹치지 않음. GPU: 같은 장면을 두 경로로 그린 화면의 차이 |
 | TN15f5 | `TerrainPolyteComponent`, 등록, 낡음, 저장 전 처리, 상세 패널, 쿠킹한 게임 | World: 등록과 해제, 붓과 undo, 저장 뒤 전환, region 스트리밍, Tryout. 쿠킹한 게임에서 그림 |
-| TN15f6 | Sandbox 장면과 측정 | 산맥 장면을 두 경로로 그려 화면을 비교하고, 삼각형 수, GPU 시간, 메모리, 쿠킹 시간을 잰다. 큰 지형에서 UV 한계(16.4절)를 확인한다 |
+| TN15f6 | Sandbox 장면과 측정 | GPU: 두 정점 입력에서 weight가 같음(channel 넷, 나눠 쓴 배치). 산맥 장면을 두 경로로 그려 화면을 비교하고, 삼각형 수, GPU 시간, 메모리, 쿠킹 시간을 잰다. 큰 지형에서 UV 한계(16.4절)를 확인한다 |

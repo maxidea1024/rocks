@@ -129,6 +129,9 @@ inline constexpr uint32 RenderInstanceEditorOutlineCount = 28;
 // 에디터 viewport의 picking에 나오지 않는다(UE bSelectable 거짓 — Renderer 49.4절). 가리지도 않아
 // 뒤에 있는 것이 골라진다. 외곽선 번호 위의 비트다.
 inline constexpr uint32 RenderInstanceNoEditorPick = 1u << 26;
+// Polyte로만 그리는 인스턴스다(지형의 Polyte 메시 — Docs/Design/Terrain 16.6절). section
+// 머티리얼은 메시 셰이더 대신 Polyte 셰이더로 고른다.
+inline constexpr uint32 RenderInstancePolyteOnly = 1u << 27;
 // 편집 선택이 쓰는 비트 전체다(TerrainRenderDesc::editorFlags가 받는 비트이기도 하다).
 inline constexpr uint32 RenderInstanceEditorSelectionMask =
     RenderInstanceEditorSelected | RenderInstanceEditorSubdued | RenderInstanceEditorOutlineMask;

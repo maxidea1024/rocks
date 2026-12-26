@@ -93,6 +93,7 @@ Rocks CVar 이름은 소문자 snake_case 마디만 받는다(`Config/ConfigType
 | `terrain.allow_shadows` | `r.AllowLandscapeShadows` | 1 |
 | `terrain.async_lod_computation` | `r.LandscapeUseAsyncTasksForLODComputation` | 1 |
 | `terrain.forced_lod` | `r.ForceLOD`의 지형 몫(`GetViewLodOverride`) | −1 |
+| `terrain.render_polyte` | `landscape.RenderNanite` | 1 |
 | `terrain.debug_view_mode`(편집기 — TN6a) | `Landscape.DebugViewMode`(`LandscapeRender.cpp:298–302`) | 0(2 Layer Debug, 3 Layer Density, 4 Layer Usage, 5 LOD, 6 Wireframe on Top, 7 Layer Contribution) |
 
 ### 3.9 편집 표시

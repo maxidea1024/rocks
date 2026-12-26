@@ -35,6 +35,9 @@ Result<void> AddTerrainVariantLayer(NamePool& names, StringView layer, uint32 we
 Result<void> UseOnlyVertexInput(NamePool& names, StringView used,
                                 material::MaterialTraitOverrides& traits) noexcept;
 
+// 그래프에 노드가 없는 정적 스위치 name을 켠다(material::IsGeneratedStaticSwitch). 오류: 할당 실패.
+Result<void> EnableGeneratedSwitch(StringView name, MaterialInstance& instance) noexcept;
+
 // 다 채운 instance의 에셋 참조를 모은다. 오류: 빈 weightmap 엔진 텍스처를 열지 못하면
 // NotFound(layer가 있을 때), 참조 모으기 오류.
 Result<void> SyncTerrainVariant(const DerivedAssetBuildContext& context) noexcept;

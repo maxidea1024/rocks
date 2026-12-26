@@ -6,6 +6,8 @@
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Optional.h>
+#include <MaterialSchema/ParameterKey.h>
+#include <MaterialSchema/StaticLayerWeightParameters.h>
 #include <MaterialSchema/VertexInputUsage.h>
 #include <Terrain/Render/TerrainMaterialCombinationText.h>
 #include <TerrainMaterial/TerrainMaterialCombination.h>
@@ -39,29 +41,21 @@ TEST(TerrainMaterialCombination_DescribesOnlyCanonicalValues) {
     CombinationScene scene;
     REQUIRE(scene.ready);
     const AssetId material = asset_test::FixedId(MaterialIdValue);
-    const StringView invalid[] = {"grass",
-                                  "0:",
-                                  ":grass",
-                                  "0:Grass",
-                                  "00:grass",
-                                  "0:grass,",
-                                  ",0:grass",
-                                  "1:rock,0:grass",
-                                  "0:rock,1:grass",
-                                  "0:grass,0:grass",
-                                  "1:grass,0:grass",
-                                  "0:grass,holes",
-                                  "holes,holes",
-                                  "holes,",
-                                  "Holes",
-                                  "holes0:grass",
-                                  "0:a%2cb",
-                                  "0:a%2",
-                                  "0:a%41b",
-                                  "-1:grass",
-                                  "4294967296:grass",
-                                  "0 :grass",
-                                  "0:a%GGb",
+    const StringView invalid[] = {"grass",           "0:",
+                                  ":grass",          "0:Grass",
+                                  "00:grass",        "0:grass,",
+                                  ",0:grass",        "1:rock,0:grass",
+                                  "0:rock,1:grass",  "0:grass,0:grass",
+                                  "1:grass,0:grass", "0:grass,holes",
+                                  "holes,holes",     "holes,",
+                                  "Holes",           "holes0:grass",
+                                  "polyte,",         "Polyte",
+                                  "polyte0:grass",   "polyte,holes",
+                                  "holes,polyte",    "polyte,polyte",
+                                  "0:grass,polyte",  "0:a%2cb",
+                                  "0:a%2",           "0:a%41b",
+                                  "-1:grass",        "4294967296:grass",
+                                  "0 :grass",        "0:a%GGb",
                                   "0:a%FF"};
     for (const StringView value : invalid) {
         DerivedAssetDescription description(scene.Memory());
@@ -70,9 +64,11 @@ TEST(TerrainMaterialCombination_DescribesOnlyCanonicalValues) {
         CHECK(!described && described.Error() == ErrorCode::InvalidArgument);
     }
 
-    for (const StringView value : {StringView("0:a%2Cb,3:rock"), StringView("0:젖은%2Cgrass%25흙"),
-                                   StringView("0:grass,1:grass"), StringView("holes,0:holes"),
-                                   StringView("holes"), StringView()}) {
+    for (const StringView value :
+         {StringView("0:a%2Cb,3:rock"), StringView("0:젖은%2Cgrass%25흙"),
+          StringView("0:grass,1:grass"), StringView("holes,0:holes"), StringView("holes"),
+          StringView("polyte"), StringView("polyte,0:holes"), StringView("polyte,0:polyte"),
+          StringView()}) {
         DerivedAssetDescription description(scene.Memory());
         REQUIRE(
             scene.generator.Describe({TerrainMaterialGeneratorName, material, value}, description));
@@ -90,7 +86,8 @@ TEST(TerrainMaterialCombination_BuildsMatchingInstance) {
     Allocator& allocator = scene.Memory();
     const TerrainCombinationLayer layers[] = {{"Rock", 1}, {"Grass", 0}};
     String painted(allocator);
-    REQUIRE(EncodeTerrainMaterialCombination(allocator, layers, false, painted));
+    REQUIRE(EncodeTerrainMaterialCombination(allocator, layers, TerrainCombinationKind::Heightmap,
+                                             painted));
     ObjectRegistry& registry = scene.set.Registry();
     for (const StringView value : {painted.View(), StringView()}) {
         const AssetId id = scene.Resolve(MaterialIdValue, value);
@@ -122,11 +119,55 @@ TEST(TerrainMaterialCombination_BuildsMatchingInstance) {
                       traits.addedVertexInputs[0] ==
                           names.TryIntern(material::TerrainVertexInputName).Value());
                 CHECK(traits.removedVertexInputs.Size() ==
-                      Span<const StringView>(material::MeshVertexInputNames).Size());
+                      Span<const StringView>(material::MeshVertexInputNames).Size() +
+                          Span<const StringView>(material::PlumeVertexInputNames).Size());
                 return true;
             });
         CHECK(matched);
 
+        REQUIRE(CheckEntryMatchesPackage(scene, id, package.Value(), instance.Value()));
+        REQUIRE(scene.set.CloseOpened({}));
+    }
+}
+
+// Polyte 조합은 정점 입력이 Polyte뿐이고 weightmap 좌표의 배치 스위치를 켠다(16.5절). 원본이
+// Opaque여도 Masked로 덮지 않는다.
+TEST(TerrainMaterialCombination_BuildsPolyteInstance) {
+    CombinationScene scene;
+    REQUIRE(scene.ready);
+    ObjectRegistry& registry = scene.set.Registry();
+    material::ParameterKey layout(scene.Memory());
+    material::MakeGeneratedParameterKey(material::WeightmapUvScaleBiasParameterName, layout);
+    for (const StringView value : {StringView("polyte,0:grass"), StringView("polyte")}) {
+        const AssetId id = scene.Resolve(MaterialIdValue, value);
+        REQUIRE(!id.IsNull());
+        auto package = scene.set.Open(id);
+        REQUIRE(package);
+        auto instance = registry.FindChild(scene.set.Access(), package.Value(), "");
+        REQUIRE(instance);
+        CHECK(asset_test::WithBorrow<MaterialInstance>(
+            registry, instance.Value(), [&](MaterialInstance& made) noexcept {
+                NamePool& names = *registry.Names();
+                const auto& switches = made.staticSwitchOverrides;
+                CHECK(switches.Size() == 1 && switches[0].value &&
+                      material::CompareParameterKeys(switches[0].key, layout) == 0);
+                const auto& traits = made.traitOverrides;
+                CHECK(!traits.blendMode.HasValue());
+                CHECK(traits.addedVertexInputs.Size() == 1 &&
+                      traits.addedVertexInputs[0] ==
+                          names.TryIntern(material::PolyteVertexInputName).Value());
+                const Name terrain = names.TryIntern(material::TerrainVertexInputName).Value();
+                bool removesTerrain = false;
+                for (const Name& removed : traits.removedVertexInputs) {
+                    removesTerrain = removesTerrain || removed == terrain;
+                }
+
+                CHECK(removesTerrain);
+                CHECK(traits.removedVertexInputs.Size() ==
+                      Span<const StringView>(material::MeshVertexInputNames).Size() +
+                          Span<const StringView>(material::PlumeVertexInputNames).Size() + 1);
+                return true;
+            }));
         REQUIRE(CheckEntryMatchesPackage(scene, id, package.Value(), instance.Value()));
         REQUIRE(scene.set.CloseOpened({}));
     }

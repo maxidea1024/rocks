@@ -59,7 +59,7 @@ Result<CookedGrassOwner> ReadCookedGrassOwner(const LevelComponentCookInput& inp
 
     const TerrainProxy& owner = *proxy.Value();
     return OwnerResult::Success(CookedGrassOwner{
-        TerrainCombinationSource::Of(component, owner).GrassMaterial(),
+        TerrainCombinationSource::Of(component, owner).SurfaceMaterial(),
         owner.bakeMaterialPositionOffsetIntoCollision, owner.stripPhysicsWhenCookedServer});
 }
 

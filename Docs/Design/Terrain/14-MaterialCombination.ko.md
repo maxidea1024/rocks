@@ -130,10 +130,10 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 
 `TerrainMaterialCombination`(모듈 TerrainMaterial)이 생성기 `TerrainMaterial`이다. 원본은 지형 머티리얼(`MaterialBase`)이고, 값은 어느 layer가 몇 번 weightmap에 있는지다.
 
-- **값.** `<번호>:<layer 이름>`을 쉼표로 잇는다. 예: `0:grass,1:rock`. 이름은 14.6.2절 키와 같은 규칙으로 소문자화하고, 이름 byte 순으로 둔다. 이름의 `%`, `,`, 제어 문자는 `%` 뒤 16진 두 자리로 적는다. 같은 이름이 다른 번호로 둘이면 번호 순으로 둘 다 적고(weight는 UE처럼 더해진다, 14.6.2절), 이름과 번호가 모두 같으면 하나로 줄인다. 구멍 마커 `holes`가 있으면 맨 앞 항목이다. 예: `holes,0:grass,1:hole`(14.7.1절). 빈 목록은 빈 글이다. 칠한 layer가 없는 지형도 지형 정점 입력을 가진 조합이 필요하다.
+- **값.** `<번호>:<layer 이름>`을 쉼표로 잇는다. 예: `0:grass,1:rock`. 이름은 14.6.2절 키와 같은 규칙으로 소문자화하고, 이름 byte 순으로 둔다. 이름의 `%`, `,`, 제어 문자는 `%` 뒤 16진 두 자리로 적는다. 같은 이름이 다른 번호로 둘이면 번호 순으로 둘 다 적고(weight는 UE처럼 더해진다, 14.6.2절), 이름과 번호가 모두 같으면 하나로 줄인다. 구멍 마커 `holes`가 있으면 맨 앞 항목이다. 예: `holes,0:grass,1:hole`(14.7.1절). 같은 자리에 `polyte`가 있으면 Polyte 메시의 조합이다([16.5절](16-PolyteTerrain.ko.md)). 둘은 함께 있지 않다. 빈 목록은 빈 글이다. 칠한 layer가 없는 지형도 지형 정점 입력을 가진 조합이 필요하다.
 - **항목.** 타입은 `MaterialInstance`다. 의존은 원본(Hard·Build)과, 목록이 비지 않으면 빈 weightmap 텍스처(Hard)다. 태그는 `Material.StaticVariant`다.
-- **만들기.** `parent`에 원본을 넣고 `staticLayerWeights`를 채운다. `traitOverrides`에는 정점 입력 `Terrain`을 더하고 메시 정점 입력 넷(`StaticMesh`, `SkinnedMesh`, `SkinnedMeshMorph`, `SkinnedMeshCloth`)을 뺀다. 그 뒤 `SyncMaterialInstanceReferences`를 부른다. 원본이 `MaterialBase`가 아니면 TypeMismatch다.
-- 메시 정점 입력의 이름은 `MeshVertexInputNames`(MaterialSchema) 한 곳에 둔다.
+- **만들기.** `parent`에 원본을 넣고 `staticLayerWeights`를 채운다. `traitOverrides`에는 정점 입력 `Terrain`을 더하고 메시와 입자의 정점 입력을 모두 뺀다. Polyte 조합(16.5절)은 `Polyte`를 더하고 `Terrain`까지 뺀다. 그 뒤 `SyncMaterialInstanceReferences`를 부른다. 원본이 `MaterialBase`가 아니면 TypeMismatch다.
+- 메시와 입자 정점 입력의 이름은 `MeshVertexInputNames`와 `PlumeVertexInputNames`(MaterialSchema) 한 곳에 둔다.
 - 부모가 자기 layer 목록을 가진 instance여도 조합의 목록이 통째로 대신한다. 다만 빈 목록은 "부모 목록을 쓴다"는 뜻이므로, 부모에 목록이 있는데 칠한 layer가 없는 지형에서는 부모의 목록이 쓰인다. UE에서 그런 부모를 만드는 화면은 없고 Rocks도 두지 않는다.
 - 지형 쪽 encoder `EncodeTerrainMaterialCombination(목록, 글)`은 Runtime `Terrain`에 둔다. 조합을 고르는 쪽(TN5e1)과 생성기가 같은 함수를 쓴다.
 
@@ -318,6 +318,8 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | 기본값 | 빈 weightmap 텍스처 | (1, 0, 0, 0) |
 | `ParameterKey` | owner = `GeneratedMaterialParameterOwner`, scope = Global, 호출 경로 없음 | 같음 |
 | `parameterId` | 이름 byte의 BLAKE3 앞 128 bit | 같음 |
+
+Polyte 조합에는 벡터 `TerrainWeightmapUvScaleBias`가 하나 더 있다. 이름이 같은 정적 스위치를 켠 instance만 만들고, 기본값은 (1, 1, 0, 0)이다(16.5절).
 
 - `GeneratedMaterialParameterOwner`는 고정 AssetId 상수다. 이 id를 가진 에셋은 없다.
 - IR 정체(`IrParameter::id`, 파라미터 텍스처의 `IrTexture::id`)도 같은 Guid다. 함수 호출 경로를 섞지 않으므로 함수 여럿이 같은 layer를 써도 파라미터와 텍스처 slot은 하나다.

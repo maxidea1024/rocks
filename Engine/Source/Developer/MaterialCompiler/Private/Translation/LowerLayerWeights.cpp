@@ -25,6 +25,10 @@ namespace {
 constexpr uint32 WeightmapTexCoordChannel = 3;
 // 값을 넣기 전의 layer mask다(UE VectorParameter 기본값).
 constexpr double DefaultLayerMask[MaxIrComponents] = {1.0, 0.0, 0.0, 0.0};
+// 좌표를 옮기지 않는 weightmap 배치다(scale 1, bias 0).
+constexpr double DefaultWeightmapUvScaleBias[MaxIrComponents] = {1.0, 1.0, 0.0, 0.0};
+constexpr uint8 WeightmapUvScaleComponents[] = {0, 1};
+constexpr uint8 WeightmapUvBiasComponents[] = {2, 3};
 // 도달 판정 모드에서 없는 layer의 weight로 쓰는 UV 성분이다.
 constexpr uint8 ReachableWeightComponents[] = {0};
 
@@ -90,16 +94,11 @@ Result<IrValueId> WeightmapTexture(LoweringContext& context, uint32 index) noexc
     return context.Builder().Texture(texture, static_cast<uint8>(SamplerType::Masks));
 }
 
-// layer mask 벡터 파라미터 값이다.
-Result<IrValueId> LayerMask(LoweringContext& context, StringView layerName) noexcept {
-    SystemAllocator scratch;
-    String name(scratch);
-    if (auto made = MakeLayerMaskParameterName(layerName, name); !made) {
-        return Result<IrValueId>::Failure(made.Error());
-    }
-
-    auto id = RecordGeneratedParameter(context, name.View(), MaterialParameterType::Vector,
-                                       DefaultLayerMask, Guid{});
+// 만들어진 벡터 파라미터 값이다.
+Result<IrValueId> GeneratedVector(LoweringContext& context, StringView name,
+                                  const double (&defaults)[MaxIrComponents]) noexcept {
+    auto id =
+        RecordGeneratedParameter(context, name, MaterialParameterType::Vector, defaults, Guid{});
     if (!id) {
         return Result<IrValueId>::Failure(id.Error());
     }
@@ -109,10 +108,21 @@ Result<IrValueId> LayerMask(LoweringContext& context, StringView layerName) noex
     parameter.kind = IrParameterKind::Vector;
     parameter.type = IrFloat(MaxIrComponents);
     for (usize index = 0; index < MaxIrComponents; ++index) {
-        parameter.defaults[index] = DefaultLayerMask[index];
+        parameter.defaults[index] = defaults[index];
     }
 
     return context.Builder().Parameter(parameter);
+}
+
+// layer mask 벡터 파라미터 값이다.
+Result<IrValueId> LayerMask(LoweringContext& context, StringView layerName) noexcept {
+    SystemAllocator scratch;
+    String name(scratch);
+    if (auto made = MakeLayerMaskParameterName(layerName, name); !made) {
+        return Result<IrValueId>::Failure(made.Error());
+    }
+
+    return GeneratedVector(context, name.View(), DefaultLayerMask);
 }
 
 // 도달 판정 모드에서 이 조합에 없는 layer의 weight다. 상수면 안 된다: 0이나 1이면 섞는 식이 접혀
@@ -135,8 +145,8 @@ Result<IrValueId> LayerWeightTerm(LoweringContext& context, StringView layerName
         return texture;
     }
 
-    auto uv = TexCoord(context, WeightmapTexCoordChannel);
-    if (!uv) {
+    auto uv = WeightmapTextureCoordinateValue(context);
+    if (!uv || uv.Value() == NoIrValue) {
         return uv;
     }
 
@@ -150,6 +160,34 @@ Result<IrValueId> LayerWeightTerm(LoweringContext& context, StringView layerName
 }
 
 } // namespace
+
+Result<IrValueId> WeightmapTextureCoordinateValue(LoweringContext& context) noexcept {
+    auto uv = TexCoord(context, WeightmapTexCoordChannel);
+    if (!uv || uv.Value() == NoIrValue ||
+        !context.GeneratedSwitch(GeneratedParameterId(WeightmapUvScaleBiasParameterName))) {
+        return uv;
+    }
+
+    auto layout =
+        GeneratedVector(context, WeightmapUvScaleBiasParameterName, DefaultWeightmapUvScaleBias);
+    if (!layout) {
+        return layout;
+    }
+
+    auto scale = context.Swizzle(layout.Value(), WeightmapUvScaleComponents);
+    if (!scale) {
+        return scale;
+    }
+
+    auto bias = context.Swizzle(layout.Value(), WeightmapUvBiasComponents);
+    if (!bias) {
+        return bias;
+    }
+
+    auto scaled = context.Binary(IrOp::Multiply, uv.Value(), scale.Value(), NumberRule::FloatOnly);
+    return scaled ? context.Binary(IrOp::Add, scaled.Value(), bias.Value(), NumberRule::FloatOnly)
+                  : Move(scaled);
+}
 
 Result<bool> StaticLayerWeightValue(LoweringContext& context, StringView layerName,
                                     Optional<float> previewWeight, IrValueId& out) noexcept {

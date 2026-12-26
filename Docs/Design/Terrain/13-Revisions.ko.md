@@ -464,3 +464,8 @@
   - 해시와 메시 만들기의 실패도 Error 로그를 남긴다. 원본을 의존으로 내지 않는 파생 에셋의 원본이 없으면 쿠킹이 진단한다(AssetSystem 24장 개정 9).
   - 편집 데이터 판 7 때문에 지형 component의 너겟은 한 번 다시 만들어진다.
   - 구워 넣은 레벨의 시험이 바깥 레벨의 스트리밍을 켜지 않아 굽는 경로를 거치지 않았다. 셀마다 메시가 붙는지 보도록 바꿨다.
+- 개정 270(2026-12-26): TN15f3 — Polyte 메시의 조합 머티리얼(16.5절, 미빌드).
+  - 레시피 마커를 `TerrainCombinationKind`(Heightmap, HeightmapHoles, Polyte)로 정하고 `TerrainPolyteCombination`이 component의 Polyte 조합을 고른다. Polyte를 켠 proxy의 레벨 태그가 그것도 낸다.
+  - 노드 없는 정적 스위치 `TerrainWeightmapUvScaleBias`를 켠 instance만 weightmap 좌표에 scale과 bias를 넣는다. 쿠킹의 번역 키가 이 스위치를 버리지 않는다.
+  - Polyte를 끈 프로필의 쿠킹은 `Polyte` 정점 입력을 뺀다. 렌더러는 `Polyte` 셰이더만 있는 머티리얼을 받고, `RenderInstancePolyteOnly` 행이 그것으로 그린다(Polyte 개정 27, Renderer 개정 756).
+  - 조합은 원본이 선언한 입자 정점 입력도 뺀다. 두 정점 입력의 weight를 GPU에서 견주는 시험은 장면이 있는 TN15f6으로 옮겼다.

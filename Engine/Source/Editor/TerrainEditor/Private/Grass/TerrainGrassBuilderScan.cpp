@@ -238,7 +238,7 @@ void TerrainGrassBuilder::ScanComponent(const TerrainInfo& info, const GrassRoot
             hasEditData = value.EditData() != nullptr;
             return world_.With<TerrainProxy>(
                 value.GetOwner(), [&](const TerrainProxy& proxy) noexcept {
-                    material = TerrainCombinationSource::Of(value, proxy).GrassMaterial();
+                    material = TerrainCombinationSource::Of(value, proxy).SurfaceMaterial();
                     bakesHeight = proxy.bakeMaterialPositionOffsetIntoCollision;
                     local.translation = TerrainComponent::ExpectedRelativeLocation(
                         value.sectionBase, proxy.sectionBase);

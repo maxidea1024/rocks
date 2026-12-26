@@ -55,8 +55,12 @@ inline constexpr StringView PlumeRibbonVertexInputName = "PlumeRibbon";
 // 입자 mesh 정점 입력 타입 이름이다(UE bUsedWithNiagaraMeshParticles·bUsedWithMeshParticles — mesh
 // 입자 정점 팩토리, Docs/Design/Renderer 53.13c절 FU13c).
 inline constexpr StringView PlumeMeshVertexInputName = "PlumeMesh";
+// 입자가 쓰는 정점 입력 타입 이름 전부다. 쓰임은 MeshVertexInputNames와 같다.
+inline constexpr StringView PlumeVertexInputNames[] = {
+    PlumeSpriteVertexInputName, PlumeRibbonVertexInputName, PlumeMeshVertexInputName};
 // Polyte 정점 입력 타입 이름이다(UE bUsedWithNanite, Docs/Design/Polyte 6.2.3절). 사람이 고르지
-// 않는다: 대상 profile이 Polyte를 켜면 쿠커가 StaticMesh를 쓰는 머티리얼에 더한다.
+// 않는다: 대상 profile이 Polyte를 켜면 쿠커가 StaticMesh를 쓰는 머티리얼에 더하고, 끄면 지형의
+// Polyte 조합(Docs/Design/Terrain 16.5절)처럼 이름을 직접 담은 머티리얼에서도 뺀다.
 inline constexpr StringView PolyteVertexInputName = "Polyte";
 
 ROCKS_STRUCT()

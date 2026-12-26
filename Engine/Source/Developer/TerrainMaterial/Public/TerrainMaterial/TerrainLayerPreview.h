@@ -33,7 +33,7 @@ public:
     }
 
     uint32 Version() const noexcept override {
-        return 1;
+        return 2;
     }
 
     Result<void> Describe(const DerivedAssetRecipeView& recipe,

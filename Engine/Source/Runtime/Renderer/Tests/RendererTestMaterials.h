@@ -84,6 +84,8 @@ struct TestMaterialOptions {
     uint32 toonProfiles = 0;
     // 상수 첫 벡터가 텍스처 0의 크기(xyz)다(usesTexture와 함께 쓴다).
     bool textureSizeConstant = false;
+    // 엔진 기본 머티리얼로 쿠킹한 것이다.
+    bool engineDefaultMaterial = false;
 };
 
 // 쿠킹 머티리얼 하나(Material의 parameters·artifacts·formatArtifacts)다.
@@ -95,6 +97,7 @@ struct TestMaterial {
         traits.domain = options.domain;
         traits.decalWrites = options.decalWrites;
         traits.isSky = options.isSky;
+        traits.engineDefaultMaterial = options.engineDefaultMaterial;
         traits.blendMode = options.blendMode;
         traits.twoSided = options.twoSided;
         traits.shadingModels = options.shadingModels;
@@ -255,6 +258,10 @@ struct TestMaterialContext {
                 return render::MaterialBundleState::Incomplete;
             }
 
+            if (bundleId != 0 && bundleId == self.polyteOnlyBundle) {
+                return render::MaterialBundleState::Incomplete;
+            }
+
             return bundleId != 0 && bundleId == self.completeBundle
                        ? render::MaterialBundleState::Complete
                        : self.bundle;
@@ -262,9 +269,17 @@ struct TestMaterialContext {
         context.bundleProvision = [](void* user, uint64) noexcept {
             return static_cast<TestMaterialContext*>(user)->provision;
         };
-        context.polyteShaders = [](void* user, uint64,
+        context.polyteShaders = [](void* user, uint64 bundleId,
                                    const material::MaterialShaderTraitsFixed&) noexcept {
-            return static_cast<TestMaterialContext*>(user)->polyteShaders;
+            const TestMaterialContext& self = *static_cast<TestMaterialContext*>(user);
+            if (bundleId == 0 || bundleId == self.terrainOnlyBundle) {
+                return false;
+            }
+
+            const bool isComplete = self.bundle == render::MaterialBundleState::Complete ||
+                                    bundleId == self.completeBundle ||
+                                    bundleId == self.polyteOnlyBundle;
+            return self.polyteShaders && isComplete;
         };
         context.textureState = [](void* user, render::RenderTextureRef) noexcept {
             return static_cast<TestMaterialContext*>(user)->texture;
@@ -282,6 +297,8 @@ struct TestMaterialContext {
     uint64 noTerrainBundle = 0;
     // Terrain 정점 입력 셰이더만 있는 묶음 id다(0이면 없음 — 지형 조합 머티리얼).
     uint64 terrainOnlyBundle = 0;
+    // Polyte 셰이더만 있는 묶음 id다(0이면 없음 — 지형의 Polyte 조합).
+    uint64 polyteOnlyBundle = 0;
     // 묶음 불완전일 때 공급자 상태다(MaterialSystem 11.6절 MDS-3 세부 — 기본 Unknown).
     render::MaterialBundleProvision provision = render::MaterialBundleProvision::Unknown;
     render::RenderResourceState texture = render::RenderResourceState::Ready;

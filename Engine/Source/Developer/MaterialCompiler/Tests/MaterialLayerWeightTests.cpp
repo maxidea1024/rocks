@@ -146,6 +146,42 @@ TEST(MaterialLayerWeight_MatchesBuiltinGraph) {
     }
 }
 
+// 정적 스위치를 켠 instance만 weightmap 좌표에 배치 파라미터를 곱하고 더한다(지형 16.5절). 끈
+// 값은 없는 것과 IR이 같다.
+TEST(MaterialLayerWeight_ScalesTheWeightmapUv) {
+    RegisteredEnv scene(TestLayerWeightModule());
+    REQUIRE(scene.ready);
+    const TestWeight weights[] = {{"Grass", FirstWeightmap}};
+    const Optional<bool> switches[] = {{}, false, true};
+    for (const bool vertex : {false, true}) {
+        for (const Optional<bool>& scales : switches) {
+            GraphFixture fixture(scene.env);
+            EmitWeight(fixture, AddLayerWeight(fixture, GrassLayer), vertex);
+            WeightInput input{weights};
+            input.scalesWeightmapUv = scales;
+            MaterialTranslation out(scene.env.allocator);
+            REQUIRE(TranslateWeights(scene, fixture, input, out));
+            REQUIRE(out.succeeded);
+
+            const bool isScaled = scales.HasValue() && scales.Value();
+            GraphFixture builtin(scene.env);
+            EmitWeight(builtin, AddWeightTerm(builtin, FirstWeightmap, "Grass", isScaled), vertex);
+            MaterialTranslation expected(scene.env.allocator);
+            REQUIRE(TranslateWeights(scene, builtin, WeightInput{}, expected));
+            REQUIRE(expected.succeeded);
+            CHECK(out.module.Hash() == expected.module.Hash());
+            CHECK(out.module.Parameters().Size() == (isScaled ? 2u : 1u));
+            const IrParameterOrigin* const layout = out.module.FindParameterOrigin(
+                GeneratedParameterId(WeightmapUvScaleBiasParameterName));
+            REQUIRE((layout != nullptr) == isScaled);
+            CHECK(!isScaled ||
+                  (layout->generated && layout->type == MaterialParameterType::Vector &&
+                   layout->defaults[0] == 1.0 && layout->defaults[1] == 1.0 &&
+                   layout->defaults[2] == 0.0 && layout->defaults[3] == 0.0));
+        }
+    }
+}
+
 // 만들어진 파라미터의 출처다: 종류, 기본값, 이름, 전역 범위.
 TEST(MaterialLayerWeight_GeneratedOrigins) {
     RegisteredEnv scene(TestLayerWeightModule());

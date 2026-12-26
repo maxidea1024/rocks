@@ -3,6 +3,7 @@
 #include "TerrainMaterialVariant.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <MaterialSchema/StaticLayerWeightParameters.h>
 #include <MaterialSchema/VertexInputUsage.h>
 #include <TerrainMaterial/TerrainMaterialCombination.h>
 #include <TerrainMaterial/TerrainMaterialHoles.h>
@@ -37,7 +38,8 @@ Result<void> MaskOpaqueParent(const DerivedAssetBuildContext& context,
 Result<void> FillCombination(const DerivedAssetBuildContext& context,
                              const TerrainDecodedCombination& layers, NamePool& names,
                              MaterialInstance& instance) noexcept {
-    if (layers.maskHoles) {
+    const bool isPolyte = layers.kind == TerrainCombinationKind::Polyte;
+    if (layers.kind == TerrainCombinationKind::HeightmapHoles) {
         if (auto masked = MaskOpaqueParent(context, instance.traitOverrides); !masked) {
             return masked;
         }
@@ -51,7 +53,18 @@ Result<void> FillCombination(const DerivedAssetBuildContext& context,
         }
     }
 
-    return UseOnlyVertexInput(names, material::TerrainVertexInputName, instance.traitOverrides);
+    // 메시의 weightmap 좌표는 component 안의 정규 좌표라 배치를 파라미터로 준다(16.4·16.5절).
+    if (isPolyte) {
+        if (auto enabled =
+                EnableGeneratedSwitch(material::WeightmapUvScaleBiasParameterName, instance);
+            !enabled) {
+            return enabled;
+        }
+    }
+
+    return UseOnlyVertexInput(
+        names, isPolyte ? material::PolyteVertexInputName : material::TerrainVertexInputName,
+        instance.traitOverrides);
 }
 
 } // namespace

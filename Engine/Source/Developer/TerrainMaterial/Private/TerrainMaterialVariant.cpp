@@ -103,7 +103,20 @@ Result<void> UseOnlyVertexInput(NamePool& names, StringView used,
         }
     }
 
+    for (const StringView particle : material::PlumeVertexInputNames) {
+        if (auto removed = remove(particle); !removed) {
+            return removed;
+        }
+    }
+
     return remove(material::TerrainVertexInputName);
+}
+
+Result<void> EnableGeneratedSwitch(StringView name, MaterialInstance& instance) noexcept {
+    material::StaticSwitchOverride enabled(instance.staticSwitchOverrides.GetAllocator());
+    material::MakeGeneratedParameterKey(name, enabled.key);
+    enabled.value = true;
+    return instance.staticSwitchOverrides.TryPushBack(Move(enabled));
 }
 
 Result<void> SyncTerrainVariant(const DerivedAssetBuildContext& context) noexcept {

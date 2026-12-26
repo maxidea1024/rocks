@@ -352,6 +352,32 @@ TEST(MaterialCook_PolyteProfileAddsTheVertexInput) {
     CHECK(inputs == declared + 1);
 }
 
+// 이름을 직접 선언한 머티리얼(지형의 Polyte 조합)도 Polyte를 끈 대상에서는 그 입력이 없다. 남는
+// 입력이 없어도 오류가 아니다(지형 16.5절).
+TEST(MaterialCook_PolyteProfileRemovesTheDeclaredInput) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            value.usage.vertexInputs.Clear();
+            auto name = scene.env.source->Names()->TryIntern(material::PolyteVertexInputName);
+            return name && material::AddVertexInput(value.usage, name.Value()).IsOk();
+        }));
+    for (const bool enabled : {true, false}) {
+        scene.profile.polyte = enabled;
+        MaterialShaderBundleTable table(scene.env.allocator);
+        CookOut out(scene.env.allocator);
+        REQUIRE(scene.Cook(out, nullptr, false, &table));
+        const MaterialShaderBundleRecord* record = table.Find(
+            asset_test::FixedId(MaterialIdValue), ContentHasher::Hash(Span<const uint8>()));
+        REQUIRE(record != nullptr);
+        CHECK(record->sets.Size() == 1);
+        REQUIRE(record->vertexInputTypes.Size() == (enabled ? 1u : 0u));
+        CHECK(!enabled || record->vertexInputTypes[0] ==
+                              shader::ShaderTypeNameHash(material::PolyteVertexInputName));
+    }
+}
+
 // static 변형 인스턴스는 루트 그래프를 자기 static 값으로 번역해 staticPermutation·자기 Record를
 // 쓴다(12.9절 MS6b2). 변형이 아닌 자식은 빈 Record, 루트 기본값으로 되돌린 자식·루트 그래프에 없는
 // static 키·StaticEnum만인 변형은 자기 집합이 루트와 같은 집합 id다. trait·사용 대상 변형은

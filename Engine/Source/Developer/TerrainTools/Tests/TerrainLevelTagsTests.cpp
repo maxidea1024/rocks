@@ -326,6 +326,42 @@ TEST(TerrainLevelTags_SaveTagsCombinations) {
     REQUIRE(scene.world->Shutdown());
 }
 
+// Polyte를 켠 proxy의 component는 heightmap의 조합에 더해 Polyte의 조합도 낸다. 끄면 낸 태그가
+// 없어진다(16.5절).
+TEST(TerrainLevelTags_SaveTagsPolyteCombinations) {
+    LevelTagsScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.SetMaterials({BaseId, DerivedId, VillainId, 0}));
+    const StringView layers[] = {"Rock", "Grass"};
+    REQUIRE(scene.Paint(scene.ownerComponent, layers, true));
+    REQUIRE(scene.Paint(scene.component, Span<const StringView>(layers, 1), false));
+    const auto enable = [&](bool enabled) noexcept {
+        return scene.world
+            ->With<TerrainProxy>(scene.owner,
+                                 [&](TerrainProxy& proxy) noexcept {
+                                     proxy.enablePolyte = enabled;
+                                     return Result<void>::Success();
+                                 })
+            .IsOk();
+    };
+    REQUIRE(scene.Save());
+    const usize heightmapTags = scene.TagCount();
+    CHECK(scene.TaggedAndHard(BaseId, "holes,0:grass,0:hole,0:rock"));
+    CHECK(scene.TaggedAndHard(DerivedId, "holes,0:grass,0:hole,0:rock"));
+    CHECK(scene.TaggedAndHard(VillainId, "0:rock"));
+
+    // LOD 0의 원본 하나뿐이고 구멍이 없다. 여기서는 주인의 값만 바꾸고 region으로 퍼뜨리지 않으므로
+    // region의 component는 내지 않는다.
+    REQUIRE(enable(true) && scene.Save());
+    CHECK(scene.TagCount() == heightmapTags + 1);
+    CHECK(scene.TaggedAndHard(BaseId, "polyte,0:grass,0:rock"));
+    CHECK(scene.TaggedAndHard(BaseId, "holes,0:grass,0:hole,0:rock"));
+    REQUIRE(enable(false) && scene.Save());
+    CHECK(scene.TagCount() == heightmapTags);
+    CHECK(!scene.TaggedAndHard(BaseId, "polyte,0:grass,0:rock"));
+    REQUIRE(scene.world->Shutdown());
+}
+
 // 쿠킹처럼 World가 없는 Registry의 component도 같은 조합을 낸다. 지형 밖의 component는 내지 않는다.
 TEST(TerrainLevelTags_ReadsWithoutAWorld) {
     AssetEnv env;

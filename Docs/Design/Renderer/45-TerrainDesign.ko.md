@@ -304,7 +304,7 @@
 
 - **고르기.** `ChooseMaterial`은 투명·물·Volume 머티리얼을 더는 거부하지 않는다. `TerrainMaterialPick`을 받은 쪽이 traits로 나눈다. 메시의 항목 만들기(`RenderScene`)와 같은 테이블이다.
 - **`Terrain` 셰이더가 없는 머티리얼.** 고르기 단계에서 엔진 기본 머티리얼로 바꾼다(UE도 proxy를 만들 때 사용 대상을 보고 기본 머티리얼 전체로 바꾼다). 엔진 기본은 불투명이므로 depth·base 항목이 생긴다. 지금처럼 그리기 단계에서 셰이더만 바꾸면 투명·물 pass에는 엔진 기본의 셰이더가 없어 아무것도 그려지지 않는다. 판정은 머티리얼 문맥의 묶음 상태 hook에 `Terrain` 정점 입력을 더해 읽는다. Warning은 고르기의 "엔진 기본으로 그린다" 하나로 모으고, `TerrainPassesOf`의 대체는 엔진 기본에도 셰이더가 없을 때의 Error만 남긴다.
-- **`Terrain` 셰이더만 있는 머티리얼(개정 659).** 지형 조합 머티리얼(지형 14.6절)은 메시 정점 입력을 빼고 쿠킹한다. 그래서 머티리얼 판정은 `StaticMesh`(`meshReady`)와 `Terrain`(`terrainReady`)을 따로 보고, 하나라도 완결이면 그릴 수 있다. 쓰는 쪽이 자기 정점 입력을 확인한다: 지형은 위 규칙이고, 메시 section은 `meshReady`가 거짓이면 엔진 기본으로 바꾸고 이유 `NoMeshShaders`로 Warning을 한 번 낸다. `RendererGpu`는 `meshReady`일 때만 정적 메시 pass를 연다. 엔진 기본 머티리얼은 메시의 대체라 `StaticMesh`가 있어야 한다. 스켈레탈 메시 셰이더만 있는 머티리얼은 지금처럼 불완전이다.
+- **`Terrain` 셰이더만 있는 머티리얼(개정 659).** 지형 조합 머티리얼(지형 14.6절)은 메시 정점 입력을 빼고 쿠킹한다. 그래서 머티리얼 판정은 `StaticMesh`(`meshReady`)와 `Terrain`(`terrainReady`)을 따로 보고, 하나라도 완결이면 그릴 수 있다. 쓰는 쪽이 자기 정점 입력을 확인한다: 지형은 위 규칙이고, 메시 section은 `meshReady`가 거짓이면 엔진 기본으로 바꾸고 이유 `NoMeshShaders`로 Warning을 한 번 낸다. `RendererGpu`는 `meshReady`일 때만 정적 메시 pass를 연다. 엔진 기본 머티리얼은 메시의 대체라 `StaticMesh`가 있어야 한다. 스켈레탈 메시 셰이더만 있는 머티리얼은 지금처럼 불완전이다. `Polyte` 셰이더만 있는 머티리얼(지형 16.5절, 개정 756)도 그릴 수 있다. `RenderInstancePolyteOnly` 행만 그것으로 그리고, 셰이더가 없으면 이유는 `NoPolyteShaders`다.
 
 | 머티리얼 | view 항목 | 그림자 항목 |
 |---|---|---|
