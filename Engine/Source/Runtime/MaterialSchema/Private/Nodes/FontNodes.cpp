@@ -45,11 +45,13 @@ constexpr MaterialNodeDefinition FontDefinitions[] = {
         .Menu("Font Signed Distance", "Font", "Constants", "Font Signed Distance.")
         .Features(ToMask(MaterialContextFeature::UserInterface)),
     MaterialNode("Material.FontSample")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .Properties(&GeneratedType<FontSampleProperties>::Schema)
         .Pins(FontSamplePins)
         .Menu("Font Sample", "Font", "Font Texture", "Font Sample.")
         .Missing(MaterialPrerequisite::Font),
     MaterialNode("Material.FontSampleParameter")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .ParameterValue(&FontParameterValue)
         .Properties(&GeneratedType<FontSampleParameterProperties>::Schema,
                     FontSampleParameterNonSemantic)

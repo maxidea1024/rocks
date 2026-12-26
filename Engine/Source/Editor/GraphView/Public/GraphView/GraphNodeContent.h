@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Math/Color.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Memory/Allocator.h>
 #include <GraphView/GraphNodePinValue.h>
 #include <Localization/Text.h>
@@ -76,6 +77,15 @@ struct GraphNodeContent {
     // 고급 화살표 줄을 둘지와 펼침 상태다.
     bool advancedArrow = false;
     bool showAdvanced = false;
+    // 도메인 본문이다(11.4.17절 — GraphNodeBodySource). bodyArrow면 제목에 접는 화살표가 있고,
+    // bodyShown이면 펼쳐서 bodySize만큼 자리를 둔다.
+    bool bodyArrow = false;
+    // 본문 화살표 옆에 눈 단추가 있다(GD-V144).
+    bool previewButton = false;
+    bool bodyShown = false;
+    // 본문을 그래프가 바뀔 때마다 다시 만들지다(NodeLayout::bodyLive — 본문이 없는 노드는 거짓).
+    bool bodyLive = false;
+    Vec2 bodySize{};
     // 말풍선이다(NodeLayout::bubble·bubbleVisible).
     Text bubble;
     bool bubbleVisible = false;
