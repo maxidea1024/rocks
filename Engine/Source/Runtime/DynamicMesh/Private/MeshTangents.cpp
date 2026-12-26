@@ -18,7 +18,7 @@ enum class Handedness : uint8 {
     None
 };
 
-// UV에서 구한 삼각형의 두 방향이다. UV가 눌려 정할 수 없으면 hasDirection이 false다.
+// UV에서 구한 삼각형의 두 방향이다. 삼각형이나 UV가 눌려 정할 수 없으면 hasDirection이 false다.
 struct FaceTangent {
     Vec3d tangent;
     Vec3d bitangent;
@@ -45,9 +45,9 @@ FaceTangent MakeFaceTangent(const Vec3d (&positions)[3], const Vec2 (&uvs)[3]) n
     const double v1 = double{uvs[1].y} - uvs[0].y;
     const double u2 = double{uvs[2].x} - uvs[0].x;
     const double v2 = double{uvs[2].y} - uvs[0].y;
-    const double determinant = u1 * v2 - v1 * u2;
+    const double determinant = detail::UvDeterminant(uvs);
     FaceTangent face;
-    if (determinant == 0.0) {
+    if (determinant == 0.0 || !detail::FaceShape(positions).HasDirection()) {
         return face;
     }
 
@@ -200,7 +200,8 @@ private:
         const FaceTangent face = TangentOf(static_cast<uint32>(item.corner / 3), positions);
         const Vec3d flat = math::VectorPlaneProject(face.tangent, normal).NormalizedOr(Vec3d());
         if (flat != Vec3d()) {
-            sum.Add(flat, detail::CornerAngle(positions, static_cast<uint32>(item.corner % 3)));
+            sum.Add(flat, detail::CornerAngle(positions, static_cast<uint32>(item.corner % 3)),
+                    static_cast<uint32>(item.corner / 3));
         }
     }
 

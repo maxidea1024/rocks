@@ -4,7 +4,7 @@
 
 namespace rocks::detail {
 
-// 검사(DynamicMeshCheck.cpp)와 그 시험이 메시의 저장소를 직접 본다.
+// 검사(DynamicMeshCheck.cpp)와 법선 계산(MeshNormals.cpp), 시험이 메시의 저장소를 직접 본다.
 struct DynamicMeshAccess {
     static auto& Vertices(DynamicMesh& mesh) noexcept {
         return mesh.vertices_;

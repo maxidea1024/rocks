@@ -1,4 +1,5 @@
 // 법선 계산이다(Docs/Design/DynamicMesh 5.6절).
+#include "DynamicMeshAccess.h"
 #include "MeshFaceMath.h"
 
 #include <Core/Containers/Array.h>
@@ -13,29 +14,37 @@ namespace {
 class FaceNormal {
 public:
     FaceNormal(const DynamicMesh& mesh, uint32 triangle, const MeshNormalWeights& weights) noexcept
-        : weights_(weights) {
+        : weights_(weights), triangle_(triangle) {
         mesh.TrianglePositions(triangle, positions_);
-        const Vec3d scaled = Cross(positions_[2] - positions_[0], positions_[1] - positions_[0]);
-        length_ = scaled.Length();
-        normal_ = length_ > 0.0 ? scaled / length_ : Vec3d();
+        shape_ = detail::FaceShape(positions_);
     }
 
     void AddTo(detail::DirectionSum& sum, uint32 corner) const noexcept {
-        if (length_ > 0.0) {
-            const double area = weights_.byArea ? length_ * 0.5 : 1.0;
+        if (shape_.HasDirection()) {
+            const double area = weights_.byArea ? shape_.area : 1.0;
             const double angle = weights_.byAngle ? detail::CornerAngle(positions_, corner) : 1.0;
-            sum.Add(normal_, area * angle);
+            sum.Add(shape_.normal, area * angle, triangle_);
         }
     }
 
 private:
     MeshNormalWeights weights_;
     Vec3d positions_[3];
-    Vec3d normal_;
-    double length_ = 0.0;
+    detail::FaceShape shape_{positions_};
+    uint32 triangle_;
 };
 
 const Vec3d NormalFallback(0, 0, 1);
+
+// 같은 평면이거나 완전히 접힌 두 면의 내적은 반올림 때문에 1이나 -1에서 조금 어긋난다.
+double SnapCosine(double cosine) noexcept {
+    constexpr double Rounding = 1.0e-12;
+    if (cosine > 1.0 - Rounding) {
+        return 1.0;
+    }
+
+    return cosine < Rounding - 1.0 ? -1.0 : cosine;
+}
 
 // sums는 원소 번호로 찾는다. 이미 원소의 끝 번호만큼 있고 비어 있다.
 void WriteNormals(DynamicMesh& mesh, const MeshNormalWeights& weights,
@@ -55,19 +64,20 @@ void WriteNormals(DynamicMesh& mesh, const MeshNormalWeights& weights,
 
     for (const uint32 element : normals.Elements()) {
         if (normals.ElementUseCount(element) != 0) {
-            // 유한한 값이라 거부되지 않는다.
+            // 언제나 단위 길이라 거부되지 않는다.
             (void)normals.SetValue(element, Vec3(sums[element].Resolve(NormalFallback)));
         }
     }
 }
 
-// build(normals)로 원소를 다시 만들고 값을 채운다. 실패하면 층의 내용은 그대로다.
+// build(normals)로 원소를 다시 만들고 값을 채운다. 실패하면 층의 내용은 그대로다. 원소는
+// elementLimit개를 넘지 않는다.
 template <typename Build>
-Result<void> BuildNormals(DynamicMesh& mesh, const MeshNormalWeights& weights,
+Result<void> BuildNormals(DynamicMesh& mesh, const MeshNormalWeights& weights, usize elementLimit,
                           const Build& build) noexcept {
     // 원소를 다시 만든 뒤에는 실패할 수 없으므로 가장 많을 때의 자리를 먼저 잡는다.
     Array<detail::DirectionSum> sums(mesh.GetAllocator());
-    if (auto resized = sums.TryResize(usize{mesh.TriangleCount()} * 3); !resized) {
+    if (auto resized = sums.TryResize(elementLimit); !resized) {
         return resized;
     }
 
@@ -92,7 +102,7 @@ Result<void> BuildNormals(DynamicMesh& mesh, const MeshNormalWeights& weights,
 } // namespace
 
 Result<void> ComputeVertexNormals(DynamicMesh& mesh, const MeshNormalWeights& weights) noexcept {
-    return BuildNormals(mesh, weights, [](MeshNormalOverlay& normals) noexcept {
+    return BuildNormals(mesh, weights, mesh.VertexCount(), [](MeshNormalOverlay& normals) noexcept {
         return normals.CreatePerVertex();
     });
 }
@@ -110,15 +120,16 @@ Result<void> ComputeNormalsByAngle(DynamicMesh& mesh, double degrees,
     }
 
     for (const uint32 triangle : mesh.Triangles()) {
-        faces[triangle] = mesh.TriangleNormal(triangle);
+        Vec3d positions[3];
+        mesh.TrianglePositions(triangle, positions);
+        faces[triangle] = detail::FaceShape(positions).normal;
     }
 
     const double limit = math::Cos(degrees * (math::Pi<double> / 180.0));
-    return BuildNormals(mesh, weights, [&](MeshNormalOverlay& normals) noexcept {
+    const usize corners = usize{mesh.TriangleCount()} * 3;
+    return BuildNormals(mesh, weights, corners, [&](MeshNormalOverlay& normals) noexcept {
         return normals.CreateFromPredicate([&](uint32, uint32 first, uint32 second) noexcept {
-            // 같은 평면의 두 법선은 반올림 때문에 1을 조금 넘을 수 있다.
-            const double cosine = Dot(faces[first], faces[second]);
-            return (cosine < 1.0 ? cosine : 1.0) > limit;
+            return SnapCosine(Dot(faces[first], faces[second])) > limit;
         });
     });
 }
@@ -130,7 +141,8 @@ Result<void> ComputeNormalsByGroup(DynamicMesh& mesh, uint32 groupLayer,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return BuildNormals(mesh, weights, [&](MeshNormalOverlay& normals) noexcept {
+    const usize corners = usize{mesh.TriangleCount()} * 3;
+    return BuildNormals(mesh, weights, corners, [&](MeshNormalOverlay& normals) noexcept {
         return normals.CreateFromPredicate([&](uint32, uint32 first, uint32 second) noexcept {
             return groups->Get(first) == groups->Get(second);
         });
@@ -159,12 +171,22 @@ Result<void> RecomputeNormalsOf(DynamicMesh& mesh, Span<const uint32> triangles,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    const auto isUsable = [&](uint32 triangle) noexcept {
+        return mesh.IsTriangle(triangle) && normals->IsTriangleSet(triangle);
+    };
+    // 이미 센 원소에는 표시를 남긴다. 한 정점의 삼각형을 모두 주어도 그 원소를 한 번만 센다.
+    auto& marks = detail::DynamicMeshAccess::Elements(*normals);
     for (const uint32 triangle : triangles) {
-        if (!mesh.IsTriangle(triangle) || !normals->IsTriangleSet(triangle)) {
+        if (!isUsable(triangle)) {
             continue;
         }
 
         for (const uint32 element : normals->TriangleElements(triangle).ids) {
+            if (marks[element].link == element) {
+                continue;
+            }
+
+            marks[element].link = element;
             detail::DirectionSum sum;
             for (const uint32 user : mesh.VertexTriangles(normals->ElementVertex(element))) {
                 const uint32 corner = normals->TriangleElements(user).IndexOf(element);
@@ -174,6 +196,14 @@ Result<void> RecomputeNormalsOf(DynamicMesh& mesh, Span<const uint32> triangles,
             }
 
             (void)normals->SetValue(element, Vec3(sum.Resolve(NormalFallback)));
+        }
+    }
+
+    for (const uint32 triangle : triangles) {
+        if (isUsable(triangle)) {
+            for (const uint32 element : normals->TriangleElements(triangle).ids) {
+                marks[element].link = InvalidMeshId;
+            }
         }
     }
 

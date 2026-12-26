@@ -117,6 +117,28 @@ TEST(MeshTangents_UndefinedDirectionsUseDefaults) {
     CHECK(computed.normals[0] == Vec3(0.0f, 0.0f, 1.0f));
 }
 
+TEST(MeshTangents_SliversDoNotTurnTheTangent) {
+    SystemAllocator allocator;
+    // T자 이음을 메운 삼각형 [0, 1, 2]의 세 점은 한 직선 위이지만, UV는 반올림 때문에 조금
+    // 벌어졌다.
+    const Vec3 positions[] = {Vec3(0.0f, 0.0f, 0.0f), Vec3(30.0f, 10.0f, 0.0f),
+                              Vec3(21.0f, 7.0f, 0.0f), Vec3(31.0f, -23.0f, 0.0f)};
+    Vec2 uvs[4];
+    for (usize vertex = 0; vertex < 4; ++vertex) {
+        uvs[vertex] = Vec2(static_cast<float>(positions[vertex].x * 0.01),
+                           static_cast<float>(positions[vertex].y * 0.01));
+    }
+
+    const uint32 indices[] = {0u, 1u, 2u, 0u, 2u, 3u, 2u, 1u, 3u};
+    Array<Vec3> normals(allocator);
+    Array<ProceduralMeshTangent> tangents(allocator);
+    REQUIRE(CalculateMeshTangents(Span<const Vec3>(positions), Span<const uint32>(indices),
+                                  Span<const Vec2>(uvs), normals, tangents));
+    for (const ProceduralMeshTangent& tangent : tangents) {
+        CHECK(tangent.direction.Equals(Vec3(1.0f, 0.0f, 0.0f), 1.0e-4f));
+    }
+}
+
 TEST(MeshTangents_SliversDoNotTurnTheNormal) {
     SystemAllocator allocator;
     // 위를 보는 삼각형 곁에 옆을 보는 아주 가는 삼각형이 정점을 나눠 쓴다(두 변의 외적 길이 5e-5).

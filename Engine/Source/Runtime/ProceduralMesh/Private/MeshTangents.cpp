@@ -19,6 +19,9 @@ constexpr double SamePositionTolerance = 1.0e-4;
 constexpr double MinimumTriangleVector = 1.0e-4;
 // 단위 벡터를 더한 값이 이보다 짧으면 방향이 없다(서로 지운 뒤의 반올림을 방향으로 쓰지 않는다).
 constexpr double MinimumDirectionSum = 1.0e-4;
+// 삼각형의 높이가 가장 긴 변의 이 비율보다 낮으면 접선을 정하지 않는다(Docs/Design/DynamicMesh
+// 5.6.1절과 같은 기준이다).
+constexpr double MinimumHeightRatio = 1.0e-6;
 
 bool IsSamePosition(const Vec3d& a, const Vec3d& b) noexcept {
     return a.Equals(b, SamePositionTolerance);
@@ -173,6 +176,31 @@ private:
     detail::PointGrid grid_;
 };
 
+double LongestOf(double a, double b, double c) noexcept {
+    return math::Max(math::Max(a, b), c);
+}
+
+// 세 점이 거의 한 직선 위인지다.
+bool IsSliver(const Vec3d& p0, const Vec3d& p1, const Vec3d& p2) noexcept {
+    const double longest = LongestOf((p1 - p0).Length(), (p2 - p0).Length(), (p2 - p1).Length());
+    return Cross(p1 - p0, p2 - p0).Length() <= longest * longest * MinimumHeightRatio;
+}
+
+// UV 삼각형의 두 배 넓이다. 점이나 선으로 눌렸으면 0이다. UV는 float라 비스듬한 선으로 눌러도
+// 정확히 0이 되지 않으므로 좌표의 반올림보다 큰지 본다.
+double UvArea(const Vec2d* uvs) noexcept {
+    // 두 변의 성분마다 좌표 하나의 반올림이 두 번 든다.
+    constexpr double RoundingSteps = 4.0;
+    const Vec2d uv1 = uvs[1] - uvs[0];
+    const Vec2d uv2 = uvs[2] - uvs[0];
+    const double longest = math::Max(uv1.Length(), uv2.Length());
+    const double largest = LongestOf(uvs[0].Length(), uvs[1].Length(), uvs[2].Length());
+    const double rounding = RoundingSteps * double{math::MachineEpsilon<float>} * largest;
+    const double area = Cross(uv1, uv2);
+    return math::Abs(area) > longest * math::Max(rounding, longest * MinimumHeightRatio) ? area
+                                                                                         : 0.0;
+}
+
 // 삼각형 하나의 단위 방향들이다. 정할 수 없으면 0이다.
 struct TriangleBasis {
     Vec3d normal;
@@ -193,8 +221,8 @@ TriangleBasis MakeTriangleBasis(const Vec3d& p0, const Vec3d& p1, const Vec3d& p
     // UV 평면에서 삼각형 평면으로 가는 변환의 U축과 V축이다.
     const Vec2d uv1 = uvs[1] - uvs[0];
     const Vec2d uv2 = uvs[2] - uvs[0];
-    const double determinant = Cross(uv1, uv2);
-    if (determinant == 0.0) {
+    const double determinant = UvArea(uvs);
+    if (determinant == 0.0 || IsSliver(p0, p1, p2)) {
         return basis;
     }
 
