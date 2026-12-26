@@ -23,6 +23,8 @@ const char* StateName(NetRecordState state) noexcept {
         return "Destroying";
     case NetRecordState::Paused:
         return "Paused";
+    case NetRecordState::Binding:
+        return "Binding";
     }
 
     return "None";
@@ -82,6 +84,7 @@ bool NetServerReplication::HasConfirmed(const Connection& connection, uint32 ind
 void NetServerReplication::NoteWhyUnknown(const Slot& slot, uint32 connection,
                                           NetTextNotes& notes) const noexcept {
     notes.AddIf(slot.state != SlotState::Live, "the object has ended");
+    notes.AddIf(slot.level != 0 && slot.state == SlotState::Live, "its level is not open there");
     notes.AddIf(slot.filter == NetObjectFilter::OwnerOnly && slot.owner != connection,
                 "owner only");
     if (!slot.group.IsNull() && !groups_.IsMember(slot.group, connection)) {
@@ -113,6 +116,10 @@ void NetServerReplication::DescribeConnection(uint32 number, uint32 index,
         NetTextNotes notes(out);
         if (record->state == NetRecordState::Destroying) {
             notes.Next().Append(EndName(record->end));
+        }
+
+        if (record->state == NetRecordState::Binding && record->end != NotEnded) {
+            notes.Next().Append("sent as ").Append(EndName(record->end));
         }
 
         notes.AddIf(record->held, "held until old packets are settled");
@@ -249,6 +256,8 @@ Result<void> NetServerReplication::DescribeObject(NetObjectId id,
     out.AppendFormat(" server, pass {}\n", revision_);
     if (slot.state == SlotState::Dying) {
         out.AppendFormat("  ended; {} connections have not confirmed it\n", slot.knownBy);
+    } else if (slot.state == SlotState::Held) {
+        out.Append("  not replicated; its level keeps the number\n");
     } else {
         out.AppendFormat("  filter {}, keep out of scope {}, required {}, owner {}, controller {}, "
                          "group ",

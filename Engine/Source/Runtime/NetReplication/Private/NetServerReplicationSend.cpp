@@ -9,6 +9,7 @@
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetReplication/NetReplicationStats.h>
+#include <NetReplication/NetServerLevels.h>
 #include <NetReplication/NetServerReplication.h>
 #include <NetTransport/NetReliableChannel.h>
 #include <Platform/PlatformMath.h>
@@ -76,6 +77,7 @@ Result<void> NetServerReplication::BeginPass(uint32 serverTick,
     if (context.stats != nullptr) {
         context.stats->Set(StatReplSlotsAwaitingReuse, static_cast<double>(awaitingCount_));
         context.stats->Set(StatReplTokens, static_cast<double>(references_->TokenCount()));
+        levels_->ReportStats(*context.stats);
     }
 
     return captured ? Result<void>::Success() : Result<void>::Failure(captured.Error());
@@ -830,8 +832,12 @@ NetServerReplication::WriteMessage(uint32 number, Connection& connection, uint32
 void NetServerReplication::OnMessageDelivered(uint32 connection, uint32 sequence) noexcept {
     RequireNotSending();
     Connection* target = ConnectionOf(connection);
-    if (target == nullptr || target->messages.IsEmpty() ||
-        target->messages[0].sequence != sequence) {
+    if (target == nullptr) {
+        return;
+    }
+
+    if (target->messages.IsEmpty() || target->messages[0].sequence != sequence) {
+        levels_->OnMessageDelivered(connection, sequence);
         return;
     }
 

@@ -188,6 +188,41 @@ constinit NetStat StatReplClientWrites{
     NetStatScope::Host,       NetStatAlways,
     NetStatUnit::Count,       "Writes by this client to fields the server replicates"};
 
+constinit NetStat StatReplLevelBlocks{
+    "net.repl.level_blocks", NetStatKind::Gauge, NetStatScope::Host,
+    NetStatAlways,           NetStatUnit::Count, "Levels whose placed objects are replicated"};
+
+constinit NetStat StatReplLevelBlockPending{
+    "net.repl.level_block_pending",
+    NetStatKind::Gauge,
+    NetStatScope::Host,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Levels a connection loaded and does not have the object numbers of"};
+
+constinit NetStat StatReplLevelReports{
+    "net.repl.level_reports", NetStatKind::Counter,
+    NetStatScope::Host,       NetStatAlways,
+    NetStatUnit::Count,       "Levels reported as loaded by connections"};
+
+constinit NetStat StatReplLevelLateBinds{
+    "net.repl.level_late_binds", NetStatKind::Counter,
+    NetStatScope::Host,          NetStatAlways,
+    NetStatUnit::Count,          "Numbers sent for placed objects that began to replicate later"};
+
+constinit NetStat StatReplLevelReloads{
+    "net.repl.level_reloads", NetStatKind::Counter,
+    NetStatScope::Host,       NetStatAlways,
+    NetStatUnit::Count,       "Levels a connection was asked to load again"};
+
+constinit NetStat StatReplStaleBlockRecords{
+    "net.repl.stale_block_records",
+    NetStatKind::Counter,
+    NetStatScope::Host,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Received records of objects in a level that is unloaded here"};
+
 Result<void> TryRegisterNetReplicationStats() noexcept {
     NetStat* const stats[] = {&StatQuantizeClamped,
                               &StatQuantizeRejected,
@@ -225,7 +260,13 @@ Result<void> TryRegisterNetReplicationStats() noexcept {
                               &StatReplInitialOverwritten,
                               &StatReplSuppressedNotifications,
                               &StatReplFinishFailed,
-                              &StatReplPreviousLost};
+                              &StatReplPreviousLost,
+                              &StatReplLevelBlocks,
+                              &StatReplLevelBlockPending,
+                              &StatReplLevelReports,
+                              &StatReplLevelLateBinds,
+                              &StatReplLevelReloads,
+                              &StatReplStaleBlockRecords};
     return NetStatRegistry::TryRegister(stats);
 }
 

@@ -14,6 +14,7 @@
 namespace rocks::net {
 
 class NetFieldReports;
+class NetServerLevels;
 class NetServerReferences;
 class NetSumReferences;
 class NetTextNotes;
@@ -109,6 +110,8 @@ enum class NetRecordState : uint8 {
     Present,
     Destroying, // 파괴 레코드가 아직 확정되지 않았다
     Paused,     // 범위에서 나갔지만 받는 쪽 객체는 남아 있다(keepWhenOutOfScope)
+    // 레벨에 놓인 객체의 번호를 보냈지만 도착을 확인하지 못했다. 어떤 레코드도 가지 않는다.
+    Binding,
 };
 
 // schema 하나의 누적 수다.
@@ -235,7 +238,8 @@ public:
 
     // 등록할 때 정한 filter와 keepWhenOutOfScope를 바꾼다. 범위에서 나간 연결의 객체는
     // keepWhenOutOfScope면 멈추고 아니면 없어진다. 멈춰 있던 것도 keepWhenOutOfScope를 끄면
-    // 없어진다. 오류: 옛 번호면 InvalidArgument.
+    // 없어진다. 레벨에 놓인 객체(Levels())는 keepWhenOutOfScope가 언제나 참이다. 오류: 옛 번호면
+    // InvalidArgument.
     ROCKS_NETREPLICATION_API Result<void> SetFilter(NetObjectId id, NetObjectFilter filter,
                                                     bool keepWhenOutOfScope) noexcept;
 
@@ -288,7 +292,8 @@ public:
                                                                Span<const Guid> fields) noexcept;
 
     // child를 받는 연결이 언제나 parent도 받는지다. 지금의 연결이 아니라 필터·소유·그룹 설정으로
-    // 답하므로 연결 수와 무관하다. 어느 한쪽이라도 등록되지 않았으면 거짓이다.
+    // 답하므로 연결 수와 무관하다. 어느 한쪽이라도 등록되지 않았으면 거짓이다. 부모가 어떤 연결은
+    // 올리지 않는 레벨에 놓였으면, 같은 레벨에 놓인 자식만 참이다.
     ROCKS_NETREPLICATION_API bool IsSeenWith(NetObjectId child, NetObjectId parent) const noexcept;
 
     // 이 연결에 객체의 상태를 처음부터 다시 보낸다(받는 쪽이 checksum 불일치를 알렸을 때). 연결이
@@ -336,6 +341,15 @@ public:
 
     ROCKS_NETREPLICATION_API void OnPacketFate(uint32 connection,
                                                const NetPacketFate& fate) noexcept;
+
+    // 레벨에 놓인 객체를 다룬다. TryInitialize가 성공한 뒤에 부른다.
+    NetServerLevels& Levels() noexcept {
+        return *levels_;
+    }
+
+    const NetServerLevels& Levels() const noexcept {
+        return *levels_;
+    }
 
     uint32 Revision() const noexcept {
         return revision_;
@@ -415,11 +429,14 @@ public:
                                                           StringBuilderBase& out) const noexcept;
 
 private:
+    friend class NetServerLevels;
+
     enum class SlotState : uint8 {
         Free,
         Live,
         Dying,    // 풀었지만 아직 아는 연결이 있다
         Stopping, // 받는 쪽 객체를 남기고 끝내는 중이다. 마지막 상태를 쥔다
+        Held,     // 레벨의 번호가 쥐고 있다. 아직 등록하지 않았거나 이미 끝났다
     };
 
     // 필드 그룹 이름 하나를 이 객체에서 어느 그룹으로 보는지다.
@@ -472,6 +489,9 @@ private:
         uint32 structure = 0;
         uint32 nextFree = 0;
         uint32 nextStopped = 0;
+        // 레벨에 놓인 객체면 그 레벨의 번호와 그 안의 자리다(NetServerLevels).
+        uint32 level = 0;
+        uint32 entry = 0;
         uint16 baseParts = 0;
         uint16 lastSerial = 0;
         uint8 generation = 0;
@@ -505,11 +525,14 @@ private:
         bool messageInFlight : 1 = false;
         // 메시지에도 들어가지 않아 보내지 못했다.
         bool blocked : 1 = false;
-        // Destroying일 때 NetRecordEnd다.
+        // Destroying일 때 NetRecordEnd다. Binding일 때는 번호와 함께 알린 끝이고, 없으면
+        // NotEnded다.
         uint8 end : 2 = 0;
     };
 
     static_assert(sizeof(Record) == 16);
+
+    static constexpr uint8 NotEnded = 3; // NetRecordEnd에 없는 값이다
 
     // sender를 부르는 동안 쥔다.
     class Sending {
@@ -589,6 +612,7 @@ private:
         Array<uint64> knownTokens;
         // 이 복제에서 다시 쓰지 않는 번호다(NetTrafficMeter).
         uint32 serial = 0;
+        uint32 number = 0; // AddConnection이 준 것이다
         // 결말을 모르는 레코드의 수다.
         uint32 outstanding = 0;
         uint32 blocked = 0;
@@ -619,8 +643,18 @@ private:
     static Record& RecordOf(Connection& connection, uint32 index) noexcept;
     static const Record* FindRecord(const Connection& connection, uint32 index) noexcept;
     Result<void> TryCover(Connection& connection, uint32 slotCount) noexcept;
+    // 자리가 slotCount개가 될 때까지 slots_에 더하는 일이 실패하지 않게 한다.
+    Result<void> TryCoverSlots(uint32 slotCount) noexcept;
+    // 빈 자리가 있어야 한다.
+    uint32 PopFreeSlot() noexcept;
     Result<uint32> TakeSlot() noexcept;
     void ReleaseSlot(uint32 index) noexcept;
+    bool IsValidDesc(const NetObjectDesc& desc) const noexcept;
+    // 잡아 둔 자리에서 복제를 시작한다. 실패하면 자리는 비어 있다.
+    Result<void> FillSlot(uint32 index, const NetObjectDesc& desc,
+                          const NetValueContext& context) noexcept;
+    // Live인 객체의 등록을 푼다. 아는 연결이 없으면 자리도 놓는다.
+    void EndSlot(uint32 index) noexcept;
     void RetireSlot(uint32 index) noexcept;
     void RetireStopped() noexcept;
     void ClearSlot(uint32 index) noexcept;
@@ -652,6 +686,8 @@ private:
 
     bool UsesGroup(const Slot& slot, NetGroupId group) const noexcept;
     bool HasFieldGroup(const Slot& slot, NetGroupId group) const noexcept;
+    // 설정이 이 연결에 보내라고 하는지다.
+    bool Reaches(const Slot& slot, uint32 connection) const noexcept;
     bool InScope(const Slot& slot, uint32 connection) const noexcept;
     // 범위나 보이는 필드가 바뀌었을 수 있다. revealed면 보이는 필드나 역할이 바뀌었다.
     void Rescope(uint32 connection, uint32 index, bool revealed) noexcept;
@@ -659,6 +695,12 @@ private:
     void Leave(uint32 connection, uint32 index) noexcept;
     void BeginDestroy(Connection& connection, uint32 index, uint8 end) noexcept;
     void Forget(Connection& connection, uint32 index) noexcept;
+    // 기록만 지운다. 자리는 이 연결이 아직 쥐고 있다.
+    static void ClearRecord(Connection& connection, uint32 index) noexcept;
+    // 연결 하나가 자리를 놓는다. 마지막이었으면 끝난 자리를 정리한다.
+    void ReleaseKnown(uint32 index) noexcept;
+    // Binding인 객체의 번호가 도착했다.
+    void OpenBinding(Connection& connection, uint32 index) noexcept;
     static void NextEpoch(Record& record) noexcept;
     bool CanSend(const Record& record, uint32 index) const noexcept;
     void Refresh(Connection& connection, uint32 index) noexcept;
@@ -728,6 +770,7 @@ private:
     // TryInitialize가 만든다.
     UniquePtr<NetTrafficMeter> meter_;
     UniquePtr<NetFieldReports> missingTargets_;
+    UniquePtr<NetServerLevels> levels_;
     // NetServerReplicationDesc::allowedMissing이다.
     Array<Guid> allowedMissing_;
     uint64 targetsSeenNs_ = 0;
