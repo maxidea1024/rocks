@@ -425,6 +425,9 @@ StartStrataTextServices(rocks::Span<const rocks::StringView> arguments, bool una
     // 처음 값도 에디터 설정에서 읽는다(설정 시작 때 EditorFramework의 RegisterSettings가
     // RegionAndLanguageSettings를 등록했다 — 없으면 시작 실패).
     uiDesc.cultureSettingName = rocks::editor::EditorCultureSettingName;
+    uiDesc.formatCultureSettingName = rocks::editor::EditorFormatCultureSettingName;
+    // 에디터는 번역이 없는 지역의 표기도 쓴다(Localization 8.8절 — UE 에디터와 같다).
+    uiDesc.osFormats = rocks::OsFormatCultureUse::Any;
     uiDesc.useOsLanguages = !unattended;
     uiDesc.config = &config;
     // 코드 문구 등록부는 게임 문구 원문까지 있는 게임 미리보기 서비스가 채운다(Localization 7.3절).

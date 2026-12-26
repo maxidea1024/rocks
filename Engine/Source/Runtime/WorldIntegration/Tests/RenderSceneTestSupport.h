@@ -120,6 +120,9 @@ struct FakeResources final : public RenderSceneResources {
         // 텍스처의 새 판을 준비하고 있거나 마지막 새 판이 실패했다.
         bool textureRefreshing = false;
         bool textureRefreshFailed = false;
+        // listedMaterials로 알리는 새 판의 기술이다. 내보내기 전에는 desc가 보인다(캐시와 같다).
+        // null이면 시험이 desc를 이미 바꿔 둔 것이다.
+        const render::RenderMaterialDesc* nextDesc = nullptr;
         // Ready 머티리얼의 첫 SVT 파라미터 값이다(Renderer 47.5g절 6).
         AssetId firstVolume{};
     };
@@ -302,13 +305,20 @@ struct FakeResources final : public RenderSceneResources {
                 continue;
             }
 
+            Entry& entry = *Find(material);
+            if (entry.nextDesc != nullptr) {
+                info.desc = entry.nextDesc;
+            }
+
             lastVerdict = judge(context, material, info);
             if (lastVerdict == MaterialNextVerdict::Publish) {
+                entry.desc = entry.nextDesc != nullptr ? entry.nextDesc : entry.desc;
                 (void)out.materials.TryPushBack(material);
                 ++out.retired.materials;
             }
 
             if (lastVerdict != MaterialNextVerdict::Wait) {
+                entry.nextDesc = nullptr;
                 material = AssetId{};
             }
         }

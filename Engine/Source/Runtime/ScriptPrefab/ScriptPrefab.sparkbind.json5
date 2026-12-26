@@ -1,0 +1,23 @@
+{
+    // C++ 함수 없이 ScriptPrefabBridge가 정의하는 Sparks 선언이다
+    // (Docs/Design/ScriptRuntime/53-EI12.ko.md 53.3절).
+    format: 1,
+    package: "Rocks",
+    module: "ScriptPrefab",
+    hostDefined: true,
+    types: [
+        {
+            extends: "World",
+            functions: [
+                {
+                    name: "Spawn", id: "00000000535050460000005350415701", effects: ["spawn"],
+                    parameters: [
+                        { name: "prefab", type: "PrefabAsset" },
+                        { name: "at", type: "Transform" },
+                    ],
+                    returns: "Result<Actor>",
+                },
+            ],
+        },
+    ],
+}

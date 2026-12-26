@@ -29,6 +29,13 @@ if (args.Length == 1 && args[0] == "--package-microphone")
     return 0;
 }
 
+// 묶음 문구(앱 이름·권한 창 이유의 번역)만 본다(빠른 확인 — 전체 실행에도 들어 있다).
+if (args.Length == 1 && args[0] == "--package-text")
+{
+    await PackageTextTests.RunAsync();
+    return 0;
+}
+
 // Android Java 묶기만 본다(빠른 확인 — 전체 실행에도 들어 있다).
 if (args.Length == 1 && args[0] == "--android-java")
 {
@@ -194,6 +201,7 @@ try
     MetadataOutputTransactionTests.Run();
     MetadataLayoutTests.Run();
     PackageMicrophoneTests.Run();
+    await PackageTextTests.RunAsync();
     await AndroidJavaPackageTests.RunAsync(root);
     SdkInventoryTests.Run();
     await SparksCompileRunnerTests.RunAsync(null);
@@ -487,7 +495,7 @@ try
         sampleId == Hashing.Sha256File(gameBuildInfo), "Game action report does not carry the fingerprint and sha256(SampleGame.BuildInfo.txt)");
     // 게임은 SDK manifest의 엔진 버전을 주입한다(저장소 파일을 읽지 않는다 — 여기서는 같은 저장소에서 내보낸 SDK라 값이 같다).
     var gameSource = File.ReadAllText(Path.Combine(output, "BuildInfo/SampleGameLaunch.BuildInfo.cpp"));
-    Require(gameManifest.StartsWith($"rocks-tool-build-id 2\nexecutable: SampleGameLaunch\nengine-version: {engineVersion}\n", StringComparison.Ordinal) &&
+    Require(gameManifest.StartsWith($"rocks-tool-build-id 3\nexecutable: SampleGameLaunch\nengine-version: {engineVersion}\n", StringComparison.Ordinal) &&
         gameSource.Contains($"    return {{{engineVersion.Major}, {engineVersion.Minor}, {engineVersion.Patch}}};\n", StringComparison.Ordinal),
         "Game BuildInfo does not carry the SDK engine version:\n" + gameSource);
     Pass("game-buildinfo-sdk-keys", timer.Elapsed);

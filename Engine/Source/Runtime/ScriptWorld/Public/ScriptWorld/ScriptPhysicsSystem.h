@@ -36,7 +36,7 @@ class World;
 //
 // 스레드: World의 게임 스레드에서만 접근한다(질의는 물리 step 밖 — 스크립트 단계는 step과 겹치지
 // 않는다).
-ROCKS_CLASS(ScriptType)
+ROCKS_CLASS(ScriptType, Name = "PhysicsSystem")
 class ROCKS_SCRIPTWORLD_API ScriptPhysicsSystem : public Object {
     ROCKS_GENERATED_BODY()
 

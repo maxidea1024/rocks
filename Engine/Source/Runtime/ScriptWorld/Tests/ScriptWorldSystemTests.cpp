@@ -47,8 +47,8 @@ constexpr StringView SchemaText =
   { "name": "RequestFrame", "id": @{ScriptSystemFirst:RequestFrame} } ] },
 { "name": "ScriptSystemSecond", "id": @{ScriptSystemSecond}, "kind": "object", "base": "ScriptWorldSystem", "functions": [
   { "name": "IsBound", "id": @{ScriptSystemSecond:IsBound}, "returns": "bool", "pure": true } ] },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "functions": [
-  { "name": "System", "id": @{ScriptWorldContext:System}, "typeParameters": [ { "name": "T", "constraint": "ScriptWorldSystem" } ], "returns": "T", "pure": true } ] }
+{ "name": "World", "id": @{World}, "kind": "object", "functions": [
+  { "name": "System", "id": @{World:System}, "typeParameters": [ { "name": "T", "constraint": "ScriptWorldSystem" } ], "returns": "T", "pure": true } ] }
 ] })";
 
 constexpr StringView Program = R"(class Visitor : Actor {

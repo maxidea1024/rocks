@@ -12,6 +12,7 @@
 #include <EditorBackend/WorldEditing/ActorLabels.h>
 #include <EditorBackend/WorldEditing/ActorListing.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
+#include <Localization/TextSort.h>
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeLease.h>
@@ -390,12 +391,25 @@ Result<void> OutlinerActions::AttachCandidates(Allocator& allocator, World& worl
         return collected;
     }
 
-    out.Sort(
-        [](const OutlinerAttachCandidate& left, const OutlinerAttachCandidate& right) noexcept {
-            const int order = CompareIgnoringAsciiCase(left.name.View(), right.name.View());
-            return order != 0 ? order < 0 : ObjectHandleLess(left.actor, right.actor);
+    auto sorted = SortByShownText(
+        out.View(), CurrentTextContext(),
+        [](const OutlinerAttachCandidate& candidate, ShownTextKey& key) noexcept {
+            auto added = key.Append(candidate.name.View());
+            if (added) {
+                added = key.AppendNumber(candidate.actor.registry);
+            }
+
+            if (added) {
+                added = key.AppendNumber(candidate.actor.slot);
+            }
+
+            return added ? key.AppendNumber(candidate.actor.generation) : Move(added);
         });
-    return Result<void>::Success();
+    if (!sorted) {
+        out.Clear();
+    }
+
+    return sorted;
 }
 
 namespace {

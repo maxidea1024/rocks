@@ -16,9 +16,17 @@
       "source": "Center Screen",
       "context": "rocks::ui::WidgetInteractionSource::CenterScreen DisplayName"
     },
+    "08e2dde5-28a8-c818-5a54-758d36aa34d1": {
+      "source": "Opaque",
+      "context": "rocks::ui::WidgetBlendMode::Opaque DisplayName"
+    },
     "0a54d01d-7b43-80cc-4c82-8b5d17d299d0": {
       "source": "Action Icon Widget",
       "context": "rocks::ActionIconWidget DisplayName"
+    },
+    "1121ab9d-3d27-4796-d777-b3b083dd5e51": {
+      "source": "How the widget surface blends with the scene.",
+      "context": "rocks::ui::WorldWidgetComponent::blendMode_ Help"
     },
     "127b8be4-5568-4370-2b72-0f662b3985c2": {
       "source": "Draw Size",
@@ -72,6 +80,10 @@
       "source": "Supports Gamepad",
       "context": "rocks::InputIconSettings::supportsGamepad DisplayName"
     },
+    "39d8ad16-5ebd-9d36-d9e3-656e2c8aa6c2": {
+      "source": "Masked",
+      "context": "rocks::ui::WidgetBlendMode::Masked DisplayName"
+    },
     "40796e2c-2965-e183-e43a-3a72487e05cc": {
       "source": "Game Time",
       "context": "rocks::ui::WidgetTimingPolicy::GameTime DisplayName"
@@ -79,6 +91,10 @@
     "414d5532-9f66-e0d3-bc79-d87d5fa01342": {
       "source": "Cylinder Arc Angle",
       "context": "rocks::ui::WorldWidgetComponent::cylinderArcAngle_ DisplayName"
+    },
+    "45274509-eb31-cc8d-70ec-62f26435d670": {
+      "source": "Draw the back of the widget surface too.",
+      "context": "rocks::ui::WorldWidgetComponent::twoSided_ Help"
     },
     "48cc50f5-5b8b-205e-42d6-810afb8647f2": {
       "source": "Custom",
@@ -152,6 +168,10 @@
       "source": "World",
       "context": "rocks::ui::WidgetInteractionSource::World DisplayName"
     },
+    "759f46cb-0298-f0e2-a40e-43b44304363d": {
+      "source": "Tint Color and Opacity",
+      "context": "rocks::ui::WorldWidgetComponent::tintColorAndOpacity_ DisplayName"
+    },
     "783bd89f-1777-f0d9-94f8-1d6c5990c596": {
       "source": "Ignore Duplicate Actions",
       "context": "rocks::BoundActionBarWidget::ignoreDuplicateActions_ DisplayName"
@@ -196,9 +216,17 @@
       "source": "Let players use the widget directly with the mouse, touch and keyboard.",
       "context": "rocks::ui::WorldWidgetComponent::receiveHardwareInput_ Help"
     },
+    "9789e4c2-1d5d-bd74-92f7-76c725c71d22": {
+      "source": "How much of the widget opacity the surface uses; 0 makes the whole surface opaque.",
+      "context": "rocks::ui::WorldWidgetComponent::opacityFromTexture_ Help"
+    },
     "978dc89c-4caf-22c2-17e2-bd858a095013": {
       "source": "Mouse",
       "context": "rocks::ui::WidgetInteractionSource::Mouse DisplayName"
+    },
+    "97a29090-1946-0a17-51b3-65cc5a5f9299": {
+      "source": "Blend Mode",
+      "context": "rocks::ui::WorldWidgetComponent::blendMode_ DisplayName"
     },
     "99d5073d-76f4-0cee-43e9-bfa2f23b926b": {
       "source": "World",
@@ -211,6 +239,10 @@
     "9b33c048-6e32-4e99-3df5-803737b78c1e": {
       "source": "Can Change Gamepad Type",
       "context": "rocks::InputIconSettings::canChangeGamepadType DisplayName"
+    },
+    "9dd7dc4e-1163-0c3b-de3e-913bc73f111d": {
+      "source": "Two Sided",
+      "context": "rocks::ui::WorldWidgetComponent::twoSided_ DisplayName"
     },
     "a80a8676-a713-b3ae-7307-860ef64df70c": {
       "source": "Supports Touch",
@@ -252,9 +284,17 @@
       "source": "Design Time Key",
       "context": "rocks::ActionIconWidget::designTimeKey_ DisplayName"
     },
+    "b639a58a-4b03-8f90-f4d4-c632e910f034": {
+      "source": "Opacity from Texture",
+      "context": "rocks::ui::WorldWidgetComponent::opacityFromTexture_ DisplayName"
+    },
     "ba8e11f1-cfe9-4c02-34c4-dae1ba87104e": {
       "source": "Show Debug",
       "context": "rocks::ui::WorldWidgetInteractionComponent::showDebug_ DisplayName"
+    },
+    "c015c97a-d23b-a483-895b-03e83fcef48c": {
+      "source": "Color and opacity the widget image is multiplied by.",
+      "context": "rocks::ui::WorldWidgetComponent::tintColorAndOpacity_ Help"
     },
     "c2db2ae2-9186-2b0d-e436-15b996d0011e": {
       "source": "Widget Timing Policy",
@@ -280,6 +320,10 @@
       "source": "Local player whose screen draws the widget in screen space.",
       "context": "rocks::ui::WorldWidgetComponent::playerId_ Help"
     },
+    "de65ef6f-15ad-e657-3d0c-60368c7d08b5": {
+      "source": "Color drawn behind the widget. Masked surfaces do not draw it.",
+      "context": "rocks::ui::WorldWidgetComponent::backgroundColor_ Help"
+    },
     "de9cae42-2922-a848-972c-b5a443ed0c66": {
       "source": "Draw at Desired Size",
       "context": "rocks::ui::WorldWidgetComponent::drawAtDesiredSize_ DisplayName"
@@ -291,6 +335,10 @@
     "e2b23f0e-a326-3a0e-fd80-3a15364c4274": {
       "source": "Bound Action Button Widget",
       "context": "rocks::BoundActionButtonWidget DisplayName"
+    },
+    "e3271ec5-9575-e985-2b4d-27a403e73c72": {
+      "source": "Transparent",
+      "context": "rocks::ui::WidgetBlendMode::Transparent DisplayName"
     },
     "e52f84cb-5380-c5fc-1f6a-8fe18bbd524e": {
       "source": "Longest distance at which widgets can be used.",
@@ -304,6 +352,10 @@
       "source": "Geometry Mode",
       "context": "rocks::ui::WorldWidgetComponent::geometryMode_ DisplayName"
     },
+    "e69b9918-0025-bfd7-2504-baeab62c6ca6": {
+      "source": "Widget Blend Mode",
+      "context": "rocks::ui::WidgetBlendMode DisplayName"
+    },
     "e84c208a-e1cc-9645-8a95-c178148da8ff": {
       "source": "Widget Space",
       "context": "rocks::ui::WidgetSpace DisplayName"
@@ -311,6 +363,10 @@
     "ea23f2c0-2b8f-9474-75dd-263f22c7f2dd": {
       "source": "Draw the ray and the hit point.",
       "context": "rocks::ui::WorldWidgetInteractionComponent::showDebug_ Help"
+    },
+    "edb98022-cc31-86ff-ba14-70c9040dae67": {
+      "source": "Background Color",
+      "context": "rocks::ui::WorldWidgetComponent::backgroundColor_ DisplayName"
     },
     "efa73bc8-f4b8-00d3-ae5c-ae547b24aa24": {
       "source": "Controller Data",

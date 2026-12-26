@@ -11,6 +11,7 @@
 #include <EditorBackend/ProjectBuild/SparksProgramFile.h>
 #include <EditorBackend/ProjectBuild/SparksSourceScan.h>
 #include <Localization/Loc.h>
+#include <ScriptDebug/ScriptDebugSubsystem.h>
 #include <ScriptGame/ScriptGameSubsystem.h>
 #include <TestSupport/Test.h>
 
@@ -132,8 +133,9 @@ TEST(ShellTryoutSparks_ProgramReachesBootValueAndSubsystems) {
         CHECK(SparksShellBootValue(settings) == expected.View());
         Array<EngineSubsystemType> subsystems(scene.allocator);
         REQUIRE(subsystems.TryPushBack({}) && sparks.AddEngineSubsystems(subsystems));
-        REQUIRE(subsystems.Size() == 2);
+        REQUIRE(subsystems.Size() == 3);
         CHECK(subsystems[1].key == ScriptGameSubsystem::Type().key);
+        CHECK(subsystems[2].key == ScriptDebugSubsystem::Type().key);
         settings.Release();
     }
 

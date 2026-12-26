@@ -383,6 +383,94 @@ Result<bool> AddFolderCase(Allocator& allocator, const CaseInput& input, SourceS
 
 } // namespace
 
+namespace {
+
+// 사례 하나를 compilation에 넣는다: schema → 패키지(manifest·모듈). 폴더 배치가 틀리면 reason에
+// 이유를 쓰고 false다. mainModule은 파일 사례의 모듈이다.
+Result<bool> AddCaseSources(Allocator& allocator, const CaseInput& input, SourceSet& sources,
+                            DiagnosticList& diagnostics, Compilation& compilation,
+                            uint32& mainModule, StringView& reason) noexcept {
+    for (const CaseFile& schema : input.schemas) {
+        auto id = sources.TryAdd(schema.path, schema.text, diagnostics);
+        if (!id) {
+            return Result<bool>::Failure(id.Error());
+        }
+
+        if (auto added = detail::AddSchemaFile(compilation, id.Value(), schema.path); !added) {
+            return Result<bool>::Failure(added.Error());
+        }
+    }
+
+    mainModule = NoModule;
+    if (input.folder) {
+        return AddFolderCase(allocator, input, sources, diagnostics, compilation, reason);
+    }
+
+    auto manifest = sources.TryAdd(ManifestFileName, detail::FileCaseManifest, diagnostics);
+    if (!manifest) {
+        return Result<bool>::Failure(manifest.Error());
+    }
+
+    auto package = compilation.AddPackage(manifest.Value());
+    if (!package) {
+        return Result<bool>::Failure(package.Error());
+    }
+
+    auto source = sources.TryAdd(input.name, input.source, diagnostics);
+    if (!source) {
+        return Result<bool>::Failure(source.Error());
+    }
+
+    auto module =
+        compilation.AddModule(package.Value(), source.Value(), detail::FileCaseModulePath);
+    if (!module) {
+        return Result<bool>::Failure(module.Error());
+    }
+
+    mainModule = module.Value();
+    return Result<bool>::Success(true);
+}
+
+// `.run` 사례를 지역 변수를 남기는 컴파일(Compilation::SetKeepLocals)로 한 번 더 실행한다. 명령 수
+// 말고는 golden과 같아야 한다(SparksDebugger 3절 DB-D6).
+Result<void> CheckRunWithKeptLocals(Allocator& allocator, const CaseInput& input,
+                                    const Expectation& expectation, Report& report) noexcept {
+    SourceSet sources(allocator);
+    DiagnosticList diagnostics(allocator);
+    Compilation compilation(allocator, sources);
+    uint32 mainModule = NoModule;
+    StringView reason;
+    auto added =
+        AddCaseSources(allocator, input, sources, diagnostics, compilation, mainModule, reason);
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    if (!added.Value()) {
+        return AddCaseFailure(allocator, report, input.name, reason);
+    }
+
+    if (auto staged = compilation.SetLastStage(expectation.Stage()); !staged) {
+        return staged;
+    }
+
+    if (auto stripped = compilation.SetCodeStrip(expectation.Strip()); !stripped) {
+        return stripped;
+    }
+
+    if (auto kept = compilation.SetKeepLocals(true); !kept) {
+        return kept;
+    }
+
+    if (auto checked = compilation.Check(diagnostics); !checked) {
+        return checked;
+    }
+
+    return detail::CheckRunGolden(allocator, input, compilation, mainModule, report);
+}
+
+} // namespace
+
 Result<void> RunCase(Allocator& allocator, const CaseInput& input, Report& report) noexcept {
     report.CountCase();
     const StringView caseName = input.name;
@@ -421,51 +509,16 @@ Result<void> RunCase(Allocator& allocator, const CaseInput& input, Report& repor
     SourceSet sources(allocator);
     DiagnosticList diagnostics(allocator);
     Compilation compilation(allocator, sources);
-    for (const CaseFile& schema : input.schemas) {
-        auto id = sources.TryAdd(schema.path, schema.text, diagnostics);
-        if (!id) {
-            return Result<void>::Failure(id.Error());
-        }
-
-        if (auto added = detail::AddSchemaFile(compilation, id.Value(), schema.path); !added) {
-            return added;
-        }
+    uint32 mainModule = NoModule;
+    StringView reason;
+    auto added =
+        AddCaseSources(allocator, input, sources, diagnostics, compilation, mainModule, reason);
+    if (!added) {
+        return Result<void>::Failure(added.Error());
     }
 
-    uint32 mainModule = NoModule;
-    if (input.folder) {
-        StringView reason;
-        auto added = AddFolderCase(allocator, input, sources, diagnostics, compilation, reason);
-        if (!added) {
-            return Result<void>::Failure(added.Error());
-        }
-
-        if (!added.Value()) {
-            return AddCaseFailure(allocator, report, caseName, reason);
-        }
-    } else {
-        auto manifest = sources.TryAdd(ManifestFileName, detail::FileCaseManifest, diagnostics);
-        if (!manifest) {
-            return Result<void>::Failure(manifest.Error());
-        }
-
-        auto package = compilation.AddPackage(manifest.Value());
-        if (!package) {
-            return Result<void>::Failure(package.Error());
-        }
-
-        auto source = sources.TryAdd(caseName, input.source, diagnostics);
-        if (!source) {
-            return Result<void>::Failure(source.Error());
-        }
-
-        auto module =
-            compilation.AddModule(package.Value(), source.Value(), detail::FileCaseModulePath);
-        if (!module) {
-            return Result<void>::Failure(module.Error());
-        }
-
-        mainModule = module.Value();
+    if (!added.Value()) {
+        return AddCaseFailure(allocator, report, caseName, reason);
     }
 
     if (auto staged = compilation.SetLastStage(expectation.Stage()); !staged) {
@@ -526,10 +579,18 @@ Result<void> RunCase(Allocator& allocator, const CaseInput& input, Report& repor
     }
 
     if (input.hasRun) {
+        const usize failures = report.Failures().Size();
         if (auto checked =
                 detail::CheckRunGolden(allocator, input, compilation, mainModule, report);
             !checked) {
             return checked;
+        }
+
+        if (report.Failures().Size() == failures) {
+            if (auto checked = CheckRunWithKeptLocals(allocator, input, expectation, report);
+                !checked) {
+                return checked;
+            }
         }
     }
 

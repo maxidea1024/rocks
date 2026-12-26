@@ -40,9 +40,9 @@ inline constexpr usize DirectorIdTextBytes = 48;
 inline constexpr StringView DirectorOverrideTitle = "Set Override Director Class";
 
 // 등록된 클래스 중 GameDirector이거나 그 파생이고 Abstract·Deprecated·HiddenInPicker가 아닌 것을
-// out에 채운다(41.6절 1 — UE bShowObjectRootClass라 GameDirector 자신도 든다). 순서는 원문 표시
-// 이름 byte 순, 같으면 TypeId 순이다(Inspector 클래스 후보와 같다). out은 먼저 비운다. 오류는
-// 등록부 것(목록 읽기·형 빌리기·표시 이름)이다.
+// out에 채운다(41.6절 1 — UE bShowObjectRootClass라 GameDirector 자신도 든다). 순서는 보이는
+// 이름의 화면 언어 순, 같으면 TypeId 순이다(Inspector 클래스 후보와 같다). out은 먼저 비운다.
+// 오류는 등록부 것(목록 읽기·형 빌리기·표시 이름)이다.
 //
 // 사용 예:
 //   Array<DirectorClassChoice> choices(allocator);

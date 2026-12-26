@@ -12,6 +12,7 @@
 #include <World/Materials/RenderMaterialScene.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <World/Primitives/PrimitiveComponent.h>
+#include <WorldIntegration/Meshes/SceneMesh.h>
 
 namespace rocks {
 
@@ -90,11 +91,23 @@ public:
     // 에셋이어도 — UE에서 MID 자리에 에셋을 넣는 것과 같다).
     Result<void> SetMaterial(int32 index, const SoftObjectRef<MaterialBase>& material) noexcept;
 
-    // 메시 슬롯 수다(UE GetNumMaterials — 기반은 0, StaticMeshComponent는 로드 정보의 슬롯 수).
-    // override 수는 NumOverrideMaterials다.
-    virtual usize NumMaterials() const noexcept {
-        return 0;
+    // --- 실행 중 만든 메시(Docs/Design/UiToolkit 53.11.7절 UH6e2) ---
+
+    // 이 컴포넌트가 그리는 실행 중 메시다(없으면 null). 파생이 재정의하고, 메시가 바뀌면 render
+    // state를 다시 만들게 표시한다(MarkRenderStateDirtyIfPresent). 앞 메시와 새 메시는 한
+    // packet에서 바뀐다. 머티리얼 슬롯은 section 번호다. 메시 에셋을 그리는 컴포넌트는 null이다.
+    // SkinnedMeshComponent 파생은 쓸 수 없다(늘 메시 에셋을 그린다).
+    //
+    // 파생은 Render 상태도 만든다: WantsSystemState(Render)가 참이고, CreateSystemState(Render)가
+    // CreateRenderPrimitive(메시가 있는가), DestroySystemState(Render)가 DestroyRenderPrimitive를
+    // 부른다. 변환은 이 클래스가 보낸다.
+    virtual SharedPtr<SceneMesh> RuntimeMesh() const noexcept {
+        return nullptr;
     }
+
+    // 메시 슬롯 수다(UE GetNumMaterials — 기반은 실행 중 메시의 section 수, 없으면 0.
+    // StaticMeshComponent는 로드 정보의 슬롯 수). override 수는 NumOverrideMaterials다.
+    virtual usize NumMaterials() const noexcept;
 
     // --- 런타임 머티리얼(Docs/Design/Terrain 14.4.2절 TNR1c2 — UE UMaterialInstanceDynamic) ---
     //
@@ -122,8 +135,10 @@ public:
     // 먼저 그 에셋으로 SetMaterial한다. 이미 런타임 머티리얼이면 그것을 돌려주고, 아니면 지금
     // 머티리얼(override, 메시 슬롯 순)을 부모로 만든다. 사용자는 이 컴포넌트다(더 오래 쓰려면
     // AddRuntimeMaterialUser). 오류: 머티리얼이 없음(메시를 읽기 전 포함) NotFound, 나머지는
-    // SetRuntimeMaterial과 같다. source로 바꾼 override는 그 뒤에 실패해도 남는다(UE와 같다).
-    Result<RuntimeMaterialId> CreateRuntimeMaterial(int32 index, AssetId source = {}) noexcept;
+    // SetRuntimeMaterial과 같다. source로 바꾼 override는 그 뒤에 실패해도 남는다(UE와 같다). 제
+    // 런타임 머티리얼을 만드는 파생(WorldWidgetComponent)은 재정의해 그것을 돌려준다.
+    virtual Result<RuntimeMaterialId> CreateRuntimeMaterial(int32 index,
+                                                            AssetId source = {}) noexcept;
 
     // 이름이 parameter인 파라미터가 있는 모든 슬롯에 값을 넣는다(UE
     // SetScalarParameterValueOnMaterials). 에셋으로 그리던 슬롯은 런타임 머티리얼로 바뀐다. 그
@@ -136,9 +151,9 @@ public:
     Result<void> SetVectorOnMaterials(Name parameter, const LinearColor& value) noexcept;
 
     // 슬롯 slot을 그리는 머티리얼이다(UE GetMaterial): 런타임 머티리얼, 비어 있지 않은 override,
-    // 메시 슬롯 머티리얼 순이고 모두 없으면 null(엔진 기본 머티리얼)이다. 머티리얼을 스스로 만들어
-    // 갖는 컴포넌트(지형의 Polyte 메시)가 재정의한다. 재정의한 값이 바뀌면
-    // MarkRenderStateDirtyIfPresent를 부른다.
+    // 메시 슬롯 머티리얼 순이고 모두 없으면 null(엔진 기본 머티리얼)이다. 렌더 장면이 이 값을
+    // 그린다. 머티리얼을 스스로 만들어 갖는 컴포넌트(지형의 Polyte 메시, 월드 위젯)가 재정의한다.
+    // 재정의한 값이 바뀌면 MarkRenderStateDirtyIfPresent를 부른다.
     virtual SceneMaterialRef RenderMaterial(uint32 slot) const noexcept;
 
     // 렌더 등록이 싣는 Actor 자리다(머티리얼의 Actor Position 노드). 다른 Actor의 표면을 대신
@@ -260,7 +275,7 @@ protected:
     bool WantsSystemState(SystemStateKind kind) const noexcept override;
 
     // Render 상태의 공통 몫이다(Renderer 23.7절 RS0b4b, 38.5d절 RS12d2 — 정적·skinned 메시
-    // 컴포넌트가 CreateSystemState·DestroySystemState(Render)·OnTransformUpdated에서 부른다, UE
+    // 컴포넌트가 CreateSystemState·DestroySystemState(Render)에서 부른다, UE
     // CreateRenderState_Concurrent·SendRenderTransform_Concurrent). hasMesh면 보이거나 숨은 그림자
     // caster일 때 월드 렌더 장면에 프리미티브로 넣는다(UE ShouldComponentAddToScene — 가시성이
     // 바뀌면 Render 상태를 다시 만든다). 오류: 장면 할당 실패.
@@ -275,6 +290,8 @@ protected:
     void MarkRenderPrimitiveTransformDirty() noexcept;
     // 프리미티브가 있으면 곡선을 다시 보내게 한다(RenderSceneSubsystem::MarkSplineMeshDirty).
     void MarkRenderPrimitiveSplineMeshDirty() noexcept;
+    // 프리미티브의 변환을 다음 packet에 보낸다. 재정의하면 이것을 먼저 부른다.
+    void OnTransformUpdated() noexcept override;
     // 프리미티브가 있으면 그릴 LOD를 다시 보게 한다(RenderSceneSubsystem::MarkLodDirty).
     void MarkRenderPrimitiveLodDirty() noexcept;
 

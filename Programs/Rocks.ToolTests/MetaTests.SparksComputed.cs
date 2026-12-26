@@ -60,6 +60,13 @@ internal static partial class MetaTests
                 Verify.That(Strings(Function("SetLevel").GetProperty("flags")).SequenceEqual(["ReturnsResult", "ScriptSetter"]), "setter flags");
             }
 
+            // setter만 공개 전 객체에 바로 부르는 thunk가 있다(선언 subobject의 생성 인자).
+            string generated = Compact(probe.GeneratedText());
+            Verify.That(generated.Contains("RocksInvokeUnpublished_SetLevel(::rocks::Object&self,void*frame)noexcept;", StringComparison.Ordinal),
+                "unpublished setter thunk");
+            Verify.That(!generated.Contains("RocksInvokeUnpublished_GetLevel", StringComparison.Ordinal), "getters have no unpublished thunk");
+            Verify.That(!generated.Contains("RocksInvokeUnpublished_Jump", StringComparison.Ordinal), "other functions have no unpublished thunk");
+
             ProcessResult compiled = await probe.CompileGeneratedAsync();
             Verify.Equal(0, compiled.ExitCode, "generated code compiles: " + compiled.StdOut + compiled.StdErr);
         });

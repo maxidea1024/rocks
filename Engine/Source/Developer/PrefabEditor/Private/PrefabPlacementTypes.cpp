@@ -1,4 +1,5 @@
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <Prefab/PrefabOverride.h>
 #include <Prefab/PrefabPlacement.generated.h>
 #include <Prefab/PrefabRevision.h>
 #include <PrefabEditor/PrefabPlacementTypes.h>
@@ -17,7 +18,18 @@ Result<void> CollectPlacementTypes(const InstancedStruct<>& element, Array<TypeI
     return AppendPrefabAddedTypes(placement->overrides, {}, out);
 }
 
-constexpr LevelPlacementTypesHook PlacementTypesHook{&CollectPlacementTypes};
+Result<void> CollectPlacementClassUses(Allocator& allocator, const InstancedStruct<>& element,
+                                       Array<Guid>& out) noexcept {
+    const PrefabPlacement* placement = element.Get<PrefabPlacement>();
+    if (placement == nullptr) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return CollectPrefabOverrideGuids(allocator, placement->overrides, out);
+}
+
+constexpr LevelPlacementTypesHook PlacementTypesHook{&CollectPlacementTypes,
+                                                     &CollectPlacementClassUses};
 
 } // namespace prefab_placement_types
 

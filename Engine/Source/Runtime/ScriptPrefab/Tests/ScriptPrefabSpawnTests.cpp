@@ -69,7 +69,7 @@ constexpr StringView SchemaText =
 { "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
 { "name": "Error", "id": "53524553000000000000000000000001", "kind": "enum", "cases": [ "NotFound", "InvalidArgument", "LoadFailed", "SpawnFailed", "NotAuthority", "AlreadyTraveling", "ModuleUnloading", "Unsupported", "Busy", "Failed" ] },
 { "name": "PrefabAsset", "id": @{PrefabAsset}, "kind": "asset" },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "functions": [
+{ "name": "World", "id": @{World}, "kind": "object", "functions": [
   { "name": "Spawn", "id": "00000000535050460000005350415701", "parameters": [ { "name": "prefab", "type": "PrefabAsset" }, { "name": "at", "type": "Transform" } ], "returns": "Result<Actor>", "effects": [ "spawn" ] } ] }
 ] })";
 
@@ -79,7 +79,7 @@ constexpr StringView WrongSchemaText =
 { "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
 { "name": "Error", "id": "53524553000000000000000000000001", "kind": "enum", "cases": [ "NotFound", "InvalidArgument", "LoadFailed", "SpawnFailed", "NotAuthority", "AlreadyTraveling", "ModuleUnloading", "Unsupported", "Busy", "Failed" ] },
 { "name": "PrefabAsset", "id": @{PrefabAsset}, "kind": "asset" },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "functions": [
+{ "name": "World", "id": @{World}, "kind": "object", "functions": [
   { "name": "Spawn", "id": "00000000535050460000005350415701", "returns": "Actor?", "effects": [ "spawn" ] } ] }
 ] })";
 

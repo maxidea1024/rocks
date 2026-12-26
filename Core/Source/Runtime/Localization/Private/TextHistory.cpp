@@ -1,4 +1,5 @@
 #include "LocalizationInternal.h"
+#include "TextHistoryTags.h"
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
 #include <Core/Time/DateTime.h>
@@ -10,61 +11,6 @@
 namespace rocks::detail {
 
 namespace {
-
-// 노드 표지다. 파일·네트워크에 남는 값이라 바꾸지 않고 뒤에만 더한다.
-enum class TextHistoryTag : uint8 {
-    Invariant = 1,
-    Localized = 2,
-    CodeLiteral = 3,
-    Format = 4,
-    Integer = 5,
-    SignedNumber = 6,
-    UnsignedNumber = 7,
-    RealNumber = 8,
-    UtcTime = 9,
-    WallTime = 10,
-    Duration = 11,
-    CurrencyAmount = 12,
-    CurrencyUnits = 13
-};
-
-// 노드가 놓인 자리다(자리마다 올 수 있는 표지가 다르다).
-enum class TextHistoryRole : uint8 {
-    Root,
-    Pattern,
-    Argument
-};
-
-bool TagFitsRole(TextHistoryTag tag, TextHistoryRole role) noexcept {
-    switch (tag) {
-    case TextHistoryTag::Invariant:
-    case TextHistoryTag::Localized:
-    case TextHistoryTag::CodeLiteral:
-        return role != TextHistoryRole::Root;
-    case TextHistoryTag::Format:
-    case TextHistoryTag::Integer:
-        return role != TextHistoryRole::Pattern;
-    case TextHistoryTag::SignedNumber:
-    case TextHistoryTag::UnsignedNumber:
-    case TextHistoryTag::RealNumber:
-    case TextHistoryTag::UtcTime:
-    case TextHistoryTag::WallTime:
-    case TextHistoryTag::Duration:
-    case TextHistoryTag::CurrencyAmount:
-    case TextHistoryTag::CurrencyUnits:
-        return role == TextHistoryRole::Argument;
-    }
-
-    return false;
-}
-
-Span<const uint8> TextHistoryBytes(StringView text) noexcept {
-    return Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount());
-}
-
-StringView TextHistoryView(Span<const uint8> bytes) noexcept {
-    return StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
-}
 
 static_assert(MaxTextKeyBytes <= NumericLimits<uint8>::Max(), "Text keys use a u8 length");
 static_assert(MaxTextArgumentNameBytes <= NumericLimits<uint8>::Max(),
@@ -112,6 +58,9 @@ public:
         case TextKind::Currency:
             Currency(node.currency);
             return Status();
+        case TextKind::CaseMap:
+            Tag(node.upperCase ? TextHistoryTag::UpperCase : TextHistoryTag::LowerCase);
+            return Write(*node.pattern, depth + 1);
         }
 
         return Result<void>::Failure(ErrorCode::Unsupported);
@@ -330,7 +279,7 @@ private:
 
         switch (tag) {
         case TextHistoryTag::Invariant:
-            return ReadInvariant(out);
+            return ReadInvariant(role, out);
         case TextHistoryTag::Localized:
             return ReadLocalized(out);
         case TextHistoryTag::CodeLiteral:
@@ -382,6 +331,9 @@ private:
         case TextHistoryTag::CurrencyAmount:
         case TextHistoryTag::CurrencyUnits:
             return ReadCurrency(tag, out);
+        case TextHistoryTag::UpperCase:
+        case TextHistoryTag::LowerCase:
+            return ReadCaseMap(tag == TextHistoryTag::UpperCase, depth, out);
         }
 
         return Corrupt();
@@ -408,16 +360,36 @@ private:
                               : Result<void>::Success();
     }
 
+    // 대소문자를 바꾼 문구다.
+    Result<void> ReadCaseMap(bool upperCase, uint32 depth, Text* out) noexcept {
+        Text source;
+        if (auto read = Read(TextHistoryRole::CaseSource, depth + 1, out ? &source : nullptr);
+            !read || out == nullptr) {
+            return read;
+        }
+
+        return Adopt(NewCaseMapTextNode(*source.node_, upperCase), *out);
+    }
+
     // 원문(길이 u32 + UTF-8)을 읽는다.
     Result<void> ReadSource(StringView& source) noexcept {
         source = TextHistoryView(reader_.Take(reader_.ReadU32LE()));
         return reader_.Failed() || !source.ValidateUtf8() ? Corrupt() : Result<void>::Success();
     }
 
-    Result<void> ReadInvariant(Text* out) noexcept {
+    // 빈 원문의 대소문자는 바꾸지 않으므로(Text::ToUpper가 사본을 준다) 그런 byte는 손상이다.
+    Result<void> ReadInvariant(TextHistoryRole role, Text* out) noexcept {
         StringView source;
-        if (auto read = ReadSource(source); !read || out == nullptr) {
+        if (auto read = ReadSource(source); !read) {
             return read;
+        }
+
+        if (role == TextHistoryRole::CaseSource && source.IsEmpty()) {
+            return Corrupt();
+        }
+
+        if (out == nullptr) {
+            return Result<void>::Success();
         }
 
         return Adopt(NewTextSourceNode(TextKind::Invariant, source), *out);
@@ -575,7 +547,8 @@ bool IsComposedText(const Text& text) noexcept {
     // 게시된 노드는 불변이므로 잠그지 않고 읽는다.
     const detail::TextNode* node = detail::TextHistoryCodec::Node(text);
     return node != nullptr &&
-           (node->kind == detail::TextKind::Format || node->kind == detail::TextKind::Integer);
+           (node->kind == detail::TextKind::Format || node->kind == detail::TextKind::Integer ||
+            node->kind == detail::TextKind::CaseMap);
 }
 
 Result<void> WriteTextHistory(const Text& text, Array<uint8>& out) noexcept {

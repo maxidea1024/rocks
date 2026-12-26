@@ -5,10 +5,10 @@
 #include <Core/Result.h>
 #include <Localization/Text.h>
 
-// 조합 문구(Text::Format·Text::Integer가 만든 이력)를 byte로 싣고 되살린다(Docs/Design/Localization
-// 4.9절 "LZ7 구현 규칙" — UE FText 직렬화가 FTextHistory를 싣는 자리). 푼 글자가 아니라 이력을
-// 실으므로 읽은 쪽이 자기 언어로 다시 푼다: 서버가 보낸 "{Player} joined"를 클라이언트가 한국어로
-// 보이고, 세이브 파일의 문구가 언어를 바꾼 뒤에도 맞게 보인다.
+// 조합 문구(Text::Format·Integer·ToUpper·ToLower가 만든 이력)를 byte로 싣고
+// 되살린다(Docs/Design/Localization 4.9절 "LZ7 구현 규칙" — UE FText 직렬화가 FTextHistory를 싣는
+// 자리). 푼 글자가 아니라 이력을 실으므로 읽은 쪽이 자기 언어로 다시 푼다: 서버가 보낸 "{Player}
+// joined"를 클라이언트가 한국어로 보이고, 세이브 파일의 문구가 언어를 바꾼 뒤에도 맞게 보인다.
 //
 // 잎 문구(빈 Text·Invariant·Localized·코드 문구)는 이 형식이 아니라 Text::TryGetPersistentForm의
 // 형태로 저장한다. 리플렉션 codec(wire Text)이 둘을 갈라 쓰므로, ROCKS_PROPERTY Text를 저장하는
@@ -18,8 +18,9 @@
 // byte 문법(little-endian): 노드 = 표지 u8 + 내용. 1 Invariant(원문), 2 Localized(id high·low u64,
 // revision u64, 원문), 3 CodeLiteral(키 길이 u8 + 키, 저장 당시 원문), 4 Format(pattern 노드, 인자
 // 수 u8, 인자마다 이름 길이 u8 + 이름 + 값 노드), 5 Integer(i64), 6·7·8 숫자 인자(i64·u64·double
-// 비트), 9·10 UTC·벽시계 시각 인자(i64 tick). 원문은 길이 u32 + UTF-8이다. 뿌리는 4·5, pattern은
-// 1·2·3만이고 6–10은 인자 자리에만 온다.
+// 비트), 9·10 UTC·벽시계 시각 인자(i64 tick), 11 기간 인자, 12·13 금액 인자, 14·15 대문자·소문자
+// (원본 노드). 원문은 길이 u32 + UTF-8이다. 뿌리는 4·5·14·15, pattern은 1·2·3만이고 6–13은 인자
+// 자리에만, 14·15의 원본은 1–5·14·15만 온다(원문이 빈 1은 안 된다).
 namespace rocks {
 
 // 이력의 최대 깊이다(뿌리 = 1, pattern과 인자는 한 단계 아래 — ResolveText가 받는 최대 깊이와
@@ -33,8 +34,8 @@ inline constexpr uint32 MaxTextHistoryNodes = 1024;
 // 이력 하나의 최대 byte 수다(TextCreateLimits의 기본 원문 한도와 같다).
 inline constexpr usize MaxTextHistoryBytes = usize{1} << 20;
 
-// text가 조합 문구(Format·Integer 이력)인지 본다. 거짓이면 TryGetPersistentForm의 잎 형태이거나
-// 저장하지 않는 메타데이터 문구다.
+// text가 조합 문구(Format·Integer·대소문자 이력)인지 본다. 거짓이면 TryGetPersistentForm의 잎
+// 형태이거나 저장하지 않는 메타데이터 문구다.
 //
 // 사용 예:
 //   if (IsComposedText(text)) { written = WriteTextHistory(text, bytes); }

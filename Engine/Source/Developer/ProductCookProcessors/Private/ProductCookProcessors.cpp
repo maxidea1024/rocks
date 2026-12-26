@@ -153,6 +153,7 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    table.SetScriptClassCookSource(&processors.scriptClasses);
     if (auto registered = RegisterLevelCookProcessor(&processors.level, table); !registered) {
         return registered;
     }
@@ -271,6 +272,13 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
 
     return table.AddDerivedGenerator(processors.terrainPolyte,
                                      &TerrainPolyteGenerator::IsCookedFor);
+}
+
+void SetProductScriptClassCookSource(ProductCookProcessors& processors,
+                                     const ScriptClassCookSource* source) noexcept {
+    processors.scriptClasses.Set(source);
+    processors.level.SetScriptClassCookSource(source);
+    processors.prefab.SetScriptClassCookSource(source);
 }
 
 } // namespace rocks

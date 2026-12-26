@@ -39,12 +39,14 @@ struct RenderResourceSwap;
 //   null이고 아무도 가리키지 않는다.
 // - 처음에는 정한 텍스처가 모두 읽힐 때까지 WaitingTextures다. 그 뒤에 바꾼 텍스처는 읽힐 때까지
 //   그 칸만 앞 텍스처를 쓰고 다른 값은 기다리지 않는다. 읽기 실패(Warning)·셰이더와 다른
-//   차원(Error)이면 앞 텍스처를 그대로 쓴다.
+//   차원(Error)이면 앞 텍스처를 그대로 쓴다. 앞 텍스처가 삽입 텍스처면 부모 텍스처를 쓴다(주인이
+//   값을 바꾸고 바로 놓을 수 있다).
 // - 부모가 준비될 때 없는 이름·다른 종류의 값은 값마다 Warning 한 번을 남기고 뺀다.
 // - 부모가 Failed면 Failed다.
 // - 부모나 텍스처를 고쳐 저장해 새 판이 오면(NoteRefreshed) 새 판으로 사본을 다시 만든다. 앞 사본은
 //   옛 판의 artifact와 텍스처를 빌리므로, 렌더러가 새 사본을 받을 때까지 HasPendingRefresh가 참이고
-//   연결이 옛 판을 놓지 않는다.
+//   연결이 옛 판을 놓지 않는다. 연결이 새 판의 교체를 미루는 동안(SVT 준비) 바뀐 값은 렌더러에
+//   있는 옛 판의 배치로 만들어 준다(PrepareHeldValues).
 //
 // 사용 예(장면 연결):
 //   cache.AttachStore(world.RuntimeMaterials(), names);
@@ -111,6 +113,20 @@ public:
     bool HasUnsentValues(RuntimeMaterialId id) const noexcept;
     // 지금 사본을 실은 packet(추가나 값 교체)이 받아들여졌다.
     void MarkSent(RuntimeMaterialId id) noexcept;
+    // 통째 교체를 기다리는 동안 보낼 값이다: 렌더러에 있는 판의 배치에 저장소의 지금 값을 넣는다.
+    // 보낼 것이 없으면 null이다. 다음 PrepareHeldValues·Update·MarkSent·Release까지 유효하다.
+    // 할당에 실패하면 Error를 한 번 남기고 null이며 다음에 다시 만든다.
+    //
+    // 사용 예(장면 연결 — 교체를 이번 packet에 싣지 못했을 때):
+    //   if (const render::RenderMaterialDesc* desc = cache.PrepareHeldValues(id)) {
+    //       ... desc의 parameters·textures로 materialUpdates를 채운다 ...
+    //   }
+    //   cache.MarkHeldValuesSent(id);        // 받아들여졌다
+    const render::RenderMaterialDesc* PrepareHeldValues(RuntimeMaterialId id) noexcept;
+    // 마지막 PrepareHeldValues가 준 값이다. 새로 만들지 않으므로, 준비가 성공한 뒤 packet을 채울
+    // 때는 할당에 실패하지 않는다. 보낼 것이 없으면 null이고 수명은 PrepareHeldValues와 같다.
+    const render::RenderMaterialDesc* HeldValues(RuntimeMaterialId id) const noexcept;
+    void MarkHeldValuesSent(RuntimeMaterialId id) noexcept;
     // 마커를 달아야 할 옛 사본이 있는가다.
     bool HasUnmarkedRetired() const noexcept {
         return unmarkedRetired_ != 0;
@@ -155,6 +171,7 @@ public:
 private:
     struct Snapshot;
     struct Cell;
+    struct Layout;
     struct Entry;
 
     struct AttachedStore {
@@ -181,18 +198,31 @@ private:
     void Fail(Entry& entry, ErrorCode error) noexcept;
     // 다시 할 실패를 한 번 알린다.
     void ReportRetry(Entry& entry, ErrorCode error) noexcept;
-    // 앞 부모 판의 칸이 쥔 텍스처를 같은 파라미터의 새 칸으로 옮기고 나머지는 놓는다.
-    void CarryCells(Entry& entry, const MaterialRenderInfo& parent, Array<Cell>& cells) noexcept;
+    // 앞 부모 판의 칸이 보이던 텍스처를 같은 파라미터의 새 칸으로 옮긴다. copies면 앞 칸도 그대로
+    // 두고 사용자를 하나 더 잡는다. 오류: 텍스처 사용자를 잡지 못함.
+    Result<void> CarryCells(Entry& entry, const MaterialRenderInfo& parent, Array<Cell>& cells,
+                            bool copies) noexcept;
     void DropCells(Array<Cell>& cells) noexcept;
+    // 렌더러에 있던 옛 배치와 그것으로 만든 보내지 않은 사본을 놓는다.
+    void DropKept(Entry& entry) noexcept;
     // 보이는 텍스처가 새 판으로 바뀐 칸이다. 셰이더와 다른 차원이면 칸을 비운다(부모 텍스처).
-    void RefreshShown(const Entry& entry, Cell& cell) noexcept;
+    void RefreshShown(const Entry& entry, const Layout& layout, Cell& cell) noexcept;
     // 준비된 부모의 정보다(열린 항목의 것, 없으면 부모 에셋의 것). 아직 모르면 거짓이다.
     bool FindParent(RuntimeMaterialId id, MaterialRenderInfo& out) const noexcept;
+    // 저장소의 새 값과 텍스처의 준비를 배치에 반영한다(record가 null이면 준비만).
+    void SyncLayout(Entry& entry, Layout& layout,
+                    const RuntimeMaterialStore::Record* record) noexcept;
     // 저장소의 텍스처 값을 칸에 옮긴다.
-    void SyncCells(Entry& entry, const RuntimeMaterialStore::Record& record) noexcept;
+    void SyncCells(Layout& layout, const RuntimeMaterialStore::Record& record) noexcept;
     // 칸이 바라는 텍스처를 보이게 할 수 있으면 바꾼다. 아직 읽는 중이면 참이다.
-    bool ResolveCell(Entry& entry, Cell& cell) noexcept;
-    Result<void> BuildSnapshot(Entry& entry, const RuntimeMaterialStore::Record* record) noexcept;
+    bool ResolveCell(const Entry& entry, Layout& layout, Cell& cell) noexcept;
+    // layout에 저장소의 값을 넣은 사본을 만든다.
+    Result<UniquePtr<Snapshot>> MakeSnapshot(Entry& entry, const Layout& layout,
+                                             const RuntimeMaterialStore::Record& record) noexcept;
+    // 지금 배치의 새 사본으로 current를 바꾼다.
+    Result<void> BuildCurrent(Entry& entry, const RuntimeMaterialStore::Record& record) noexcept;
+    // 렌더러가 새 사본을 받았다 — 앞 사본을 놓을 목록에 넣는다.
+    void RetireAccepted(Entry& entry) noexcept;
     void ReportIgnored(Entry& entry, const RuntimeMaterialValue& value, ErrorCode error) noexcept;
     Result<void> Hold(const RuntimeMaterialTexture& texture) noexcept;
     void Drop(const RuntimeMaterialTexture& texture) noexcept;

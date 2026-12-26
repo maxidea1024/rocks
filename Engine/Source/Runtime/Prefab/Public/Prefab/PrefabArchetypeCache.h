@@ -97,8 +97,9 @@ public:
     Result<void> Insert(SharedPtr<const PrefabArchetype> archetype) noexcept;
 
     // (asset, revision)의 실패를 기억한다(같은 AssetId의 옛 항목을 바꾼다). 할당
-    // 실패(OutOfMemory)는 기억하지 않는다(3.11절 — 다시 시도한다). 오류: error None
-    // InvalidArgument, 할당 실패.
+    // 실패(OutOfMemory)와 부른 때의 환경이 원인인 실패(WrongContext·Busy)는 기억하지 않는다(3.11절
+    // — 같은 내용이 다음에는 될 수 있어 다시 시도한다). 오류: error None InvalidArgument, 할당
+    // 실패.
     Result<void> RememberFailure(AssetId asset, const ContentHash& revision, ErrorCode error,
                                  AssetDiagnosticCode code) noexcept;
 

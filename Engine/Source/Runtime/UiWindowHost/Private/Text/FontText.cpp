@@ -552,7 +552,10 @@ Result<bool> FontText::PumpDistanceFields() noexcept {
     }
 
     // 만든 거리장을 칸에 쓴다(페이지 쓰기는 이 스레드만 — Task는 생성만 한다).
-    const uint32 committed = cache_->CommitDistanceFields();
+    if (cache_->CommitDistanceFields() > 0) {
+        distanceFieldsReplaced_ = true;
+    }
+
     if (!task.IsValid() && cache_->PendingDistanceFieldCount() > 0) {
         text::GlyphCache* const cache = cache_.Get();
         uint32* const bodyFinished = &worker_->bodyFinished;
@@ -589,7 +592,10 @@ Result<bool> FontText::PumpDistanceFields() noexcept {
         task = Move(submitted.Value());
     }
 
-    return Result<bool>::Success(committed > 0);
+    // 위에서 실패로 나갔으면 남아 있다가 다음에 성공한 호출이 낸다.
+    const bool replaced = distanceFieldsReplaced_;
+    distanceFieldsReplaced_ = false;
+    return Result<bool>::Success(replaced);
 }
 
 Result<void> FontText::FinishPendingDistanceFields() noexcept {

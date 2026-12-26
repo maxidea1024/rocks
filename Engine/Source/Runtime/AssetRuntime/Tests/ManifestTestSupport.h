@@ -113,6 +113,19 @@ inline CookedManifestArtifact* AddArtifact(CookedManifest& manifest, StringView 
     return ok ? &artifact : nullptr;
 }
 
+// Sparks 프로그램 행을 끝에 더한다(formatId는 뺀 코드의 구분).
+inline bool AddScriptProgram(CookedManifest& manifest, StringView formatId, uint64 bytes,
+                             uint8 digest) noexcept {
+    CookedManifestArtifact* added =
+        AddArtifact(manifest, CookedArtifactProjectName, formatId, bytes, digest);
+    if (added == nullptr) {
+        return false;
+    }
+
+    added->kind = CookArtifactKind::ScriptProgram;
+    return true;
+}
+
 // v9 판 짝 행(source low id, culture, variant low id)을 끝에 더한다(Localization 6.5절 LZ5d2a).
 inline bool AddLocalizedVariant(CookedManifest& manifest, uint64 source, StringView culture,
                                 uint64 variant) noexcept {

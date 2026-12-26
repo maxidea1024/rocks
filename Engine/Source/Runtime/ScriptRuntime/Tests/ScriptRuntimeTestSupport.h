@@ -192,7 +192,8 @@ struct NamedTypeId {
 
 // schema 글자의 `@{...}`를 등록된 ID로 바꿔 out에 쓴다: `@{Type}`은 TypeId(named 표, 아니면 클래스
 // 도구 이름), `@{Type.field}`는 그 클래스 schema의 C++ 필드 이름, `@{Type:Function}`은 도구 이름의
-// 함수다. 못 찾으면 거짓이다(등록 ID로 schema를 만들어 host가 ID로 묶는지 본다).
+// 함수다. 못 찾으면 그 글자를 실패 기록으로 남기고 거짓이다(등록 ID로 schema를 만들어 host가 ID로
+// 묶는지 본다).
 inline bool ExpandSchema(TypeRegistry& types, Span<const NamedTypeId> named, StringView text,
                          StringBuilderBase& out) noexcept {
     usize at = 0;
@@ -227,7 +228,7 @@ inline bool ExpandSchema(TypeRegistry& types, Span<const NamedTypeId> named, Str
             if (type == TypeId{}) {
                 auto lease = types.AcquireByToolName(Span<const char>(typeName.Data(), split));
                 if (!lease) {
-                    return false;
+                    return FailWith("schema token", token);
                 }
 
                 type = lease.Value().Id();
@@ -241,7 +242,7 @@ inline bool ExpandSchema(TypeRegistry& types, Span<const NamedTypeId> named, Str
                 if (token.Data()[split] == ':') {
                     auto function = types.FindFunctionByName(type, member);
                     if (!function) {
-                        return false;
+                        return FailWith("schema token", token);
                     }
 
                     id = function.Value().Schema().id;
@@ -252,7 +253,7 @@ inline bool ExpandSchema(TypeRegistry& types, Span<const NamedTypeId> named, Str
                     }
 
                     if (!lease) {
-                        return false;
+                        return FailWith("schema token", token);
                     }
 
                     for (const FieldSchema& field : lease.Value().Schema().fields) {
@@ -263,7 +264,7 @@ inline bool ExpandSchema(TypeRegistry& types, Span<const NamedTypeId> named, Str
                 }
 
                 if (id == Guid{}) {
-                    return false;
+                    return FailWith("schema token", token);
                 }
 
                 AppendStableId(out, id);

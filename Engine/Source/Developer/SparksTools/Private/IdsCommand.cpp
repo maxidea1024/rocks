@@ -267,8 +267,10 @@ int32 Verify(CommandContext& context, const Array<PackageEdit>& edits,
     DiagnosticList& diagnostics = verified.diagnostics;
     Compilation& compilation = verified.compilation;
     if (!context.workspace.AddTo(sources, compilation, diagnostics, verified.modules,
-                                 verified.packages, overrides.View()) ||
-        !compilation.SetCodeStrip(context.arguments.strip) || !compilation.Check(diagnostics)) {
+                                 verified.packages, overrides.View(), &verified.inputs) ||
+        !compilation.SetCodeStrip(context.arguments.strip) ||
+        !compilation.SetKeepLocals(context.arguments.keepLocals) ||
+        !compilation.Check(diagnostics)) {
         return ExitError;
     }
 

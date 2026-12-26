@@ -111,8 +111,33 @@ private:
         // 선언한 파생 에셋은 Hard 의존과 같다(24.5절). 풀리지 않은 것은 쿠킹 진단이 답한다.
         const CookDerivedEdges declared(*impl_.config.index, impl_.config.processors,
                                         &impl_.profile);
-        return declared.ForEach(entry.id,
-                                [&](AssetId derived) noexcept { return Visit(derived, true); });
+        if (auto visited = declared.ForEach(
+                entry.id, [&](AssetId derived) noexcept { return Visit(derived, true); });
+            !visited) {
+            return visited;
+        }
+
+        return classifier.Value() != nullptr ? FollowAdded(*classifier.Value(), entry)
+                                             : Result<void>::Success();
+    }
+
+    // 처리기가 entry에 더하는 Hard 의존을 따라간다(대상 계산과 같다).
+    Result<void> FollowAdded(const CookProcessor& processor,
+                             const AssetIndexEntry& entry) noexcept {
+        Array<AssetId> added(impl_.allocator);
+        if (auto collected =
+                CollectAddedCookDependencies(*impl_.config.processors, processor, entry, added);
+            !collected) {
+            return collected;
+        }
+
+        for (const AssetId asset : added) {
+            if (auto visited = Visit(asset, true); !visited) {
+                return visited;
+            }
+        }
+
+        return Result<void>::Success();
     }
 
     Result<void> FollowBundles(const AssetIndexEntry& entry) noexcept {

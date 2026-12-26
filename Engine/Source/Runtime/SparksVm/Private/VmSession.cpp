@@ -1,3 +1,4 @@
+#include <SparksVm/VmDebugger.h>
 #include <SparksVm/VmSession.h>
 #include "VmValues.h"
 
@@ -29,11 +30,16 @@ VmSession::VmSession(Allocator& allocator, VmHost* host) noexcept
       resumeWaits_(allocator), requests_(allocator), applying_(allocator), destroys_(allocator),
       inbox_(allocator), nativePending_(allocator), inboxValues_(allocator),
       inboxBuffers_(allocator), deferredRemovals_(allocator), reloadAdds_(allocator),
-      faults_(allocator), ignored_(allocator), retired_(allocator) {
+      faults_(allocator), ignored_(allocator), failedTries_(allocator), retired_(allocator) {
     execution_.session_ = this;
 }
 
 VmSession::~VmSession() noexcept {
+    // 디버거가 더 오래 살 수 있다: 떼고 닫는다.
+    if (execution_.debugger_ != nullptr) {
+        static_cast<void>(execution_.debugger_->Detach());
+    }
+
     // 남은 발행 항목·떼어 낸 실행 요청·Changed 시작 값의 참조를 놓고 instance를 모두 Detach한다
     // (CloseSession).
     static_cast<void>(DropLaunches(NoBytecodeIndex));
@@ -75,6 +81,10 @@ Result<void> VmSession::AddModule(const VmLinkedModule& linked) noexcept {
             added.String(added.path) == other.String(other.path)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
+    }
+
+    if (execution_.debugger_ != nullptr) {
+        execution_.debugger_->ModulesChanged();
     }
 
     return modules_.TryPushBack(&linked);
@@ -959,7 +969,8 @@ void VmSession::ReleaseSyncResult(VmSyncResult& result) noexcept {
 
 Result<VmCallResult> VmSession::CallFunction(const VmLinkedModule& module, uint32 function,
                                              Span<const uint64> scalars, Span<const uint64> refs,
-                                             Span<VmBuffer* const> buffers) noexcept {
+                                             Span<VmBuffer* const> buffers,
+                                             uint64 instructions) noexcept {
     if (closed_ || execution_.running_ || function >= module.Module().functions.Size()) {
         return Result<VmCallResult>::Failure(ErrorCode::InvalidArgument);
     }
@@ -972,13 +983,13 @@ Result<VmCallResult> VmSession::CallFunction(const VmLinkedModule& module, uint3
         return Result<VmCallResult>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return Enter(NoBytecodeIndex, module, function, scalars, refs, buffers);
+    return Enter(NoBytecodeIndex, module, function, scalars, refs, buffers, instructions);
 }
 
 Result<VmCallResult> VmSession::Enter(uint32 instance, const VmLinkedModule& module,
                                       uint32 function, Span<const uint64> scalars,
-                                      Span<const uint64> refs,
-                                      Span<VmBuffer* const> buffers) noexcept {
+                                      Span<const uint64> refs, Span<VmBuffer* const> buffers,
+                                      uint64 instructions) noexcept {
     BeginEntry();
     execution_.keepLogs_ = true;
     struct KeepLogs {
@@ -989,7 +1000,9 @@ Result<VmCallResult> VmSession::Enter(uint32 instance, const VmLinkedModule& mod
     } keepLogs{execution_};
     const uint32 outerInstance = currentInstance_;
     currentInstance_ = instance;
-    auto called = execution_.Call(module, function, scalars, refs, buffers, FragmentLimits(false));
+    VmLimits limits = FragmentLimits(false);
+    limits.instructions = instructions != 0 ? instructions : limits.instructions;
+    auto called = execution_.Call(module, function, scalars, refs, buffers, limits);
     currentInstance_ = outerInstance;
     SettleWaits(called);
     if (!called) {
@@ -1523,6 +1536,7 @@ Result<void> VmSession::CloseSession() noexcept {
     static_cast<void>(ReleaseWorldState()); // 실행 중이 아니라 실패하지 않는다
     faults_.Clear();
     ignored_.Clear();
+    failedTries_.Clear();
     return Result<void>::Success();
 }
 
@@ -1591,6 +1605,10 @@ Result<void> VmSession::ReleaseWorldState() noexcept {
 }
 
 RandomStream& VmSession::CurrentRandom() noexcept {
+    if (probing_) {
+        return probeRandom_;
+    }
+
     const bool owned =
         currentInstance_ < instances_.Size() && instances_[currentInstance_].attached;
     RandomStream& stream = owned ? instances_[currentInstance_].random : random_;
@@ -1678,7 +1696,38 @@ void VmSession::RecordFault(const VmFault& fault, uint32 instance) noexcept {
     record.address = fault.address;
     record.kind = fault.kind;
     record.count = 1;
-    static_cast<void>(faults_.TryPushBack(record)); // 기록 실패는 기록만 버린다
+    // 기록 실패는 기록만 버린다(그때는 알리지 않는다 — 다음 fault가 다시 처음이 된다).
+    if (!faults_.TryPushBack(record)) {
+        return;
+    }
+
+    if (host_ != nullptr) {
+        host_->OnFault(fault, record.instance);
+    }
+}
+
+void VmSession::ForgetCode(const VmLinkedModule& code) noexcept {
+    for (usize at = faults_.Size(); at > 0; --at) {
+        if (faults_[at - 1].module == &code) {
+            static_cast<void>(faults_.TryRemoveAt(at - 1)); // 줄이기는 실패하지 않는다
+        }
+    }
+
+    for (usize at = ignored_.Size(); at > 0; --at) {
+        if (ignored_[at - 1].module == &code) {
+            static_cast<void>(ignored_.TryRemoveAt(at - 1));
+        }
+    }
+
+    for (usize at = failedTries_.Size(); at > 0; --at) {
+        if (failedTries_[at - 1].module == &code) {
+            static_cast<void>(failedTries_.TryRemoveAt(at - 1));
+        }
+    }
+
+    if (execution_.debugger_ != nullptr) {
+        execution_.debugger_->ForgetModule(code);
+    }
 }
 
 void VmSession::RecordIgnored(const VmIgnoredSite& site) noexcept {
@@ -1704,7 +1753,37 @@ void VmSession::RecordIgnored(const VmIgnoredSite& site) noexcept {
     }
 }
 
+void VmSession::RecordFailedTry(const VmFailedTrySite& site) noexcept {
+    if (probing_) {
+        return;
+    }
+
+    for (VmFailedTrySite& record : failedTries_) {
+        if (record.module == site.module && record.generation == site.generation &&
+            record.function == site.function && record.address == site.address) {
+            ++record.count;
+            return;
+        }
+    }
+
+    VmFailedTrySite record = site;
+    record.instance = CurrentViewer();
+    record.count = 1;
+    // 기록 실패는 기록만 버린다(fault 테이블과 같다 — 그때는 알리지 않는다).
+    if (!failedTries_.TryPushBack(record)) {
+        return;
+    }
+
+    if (host_ != nullptr) {
+        host_->OnTryFailed(record);
+    }
+}
+
 void VmSession::NoteFault(uint32 instance, const VmCallResult& result, bool counts) noexcept {
+    if (probing_) {
+        return;
+    }
+
     RecordFault(result.fault, instance);
     if (!counts || instance >= instances_.Size() || !instances_[instance].attached ||
         instances_[instance].isolated) {

@@ -485,9 +485,11 @@ TEST(WorldIntegration_RenderSceneRefreshWaitsForShaders) {
     RefreshProvider provider;
     BundleDesc first(allocator, 1);
     BundleDesc second(allocator, 2);
-    REQUIRE(first.ok && second.ok);
+    BundleDesc third(allocator, 3);
+    REQUIRE(first.ok && second.ok && third.ok);
     RefreshRig rig;
     rig.resources.Ensure(EngineDefaultSurfaceMaterialId).desc = &first.desc;
+    rig.resources.Ensure(MaterialAsset).desc = &first.desc;
     REQUIRE(rig.Show());
     REQUIRE(host.AttachProvider(provider));
     const uint64 bundles[] = {first.bundle, second.bundle};
@@ -496,7 +498,9 @@ TEST(WorldIntegration_RenderSceneRefreshWaitsForShaders) {
     rig.connection->AttachShaderHost(&host);
     CHECK(rig.connection->IsReady());
 
-    rig.resources.Ensure(MaterialAsset).desc = &second.desc;
+    // 지금 판의 묶음은 다 있다. 새 판만 자기 묶음을 기다린다.
+    CHECK(!rig.connection->IsWaitingForMaterialShaders());
+    rig.resources.Ensure(MaterialAsset).nextDesc = &second.desc;
     rig.resources.listedMaterials[0] = MaterialAsset;
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));
@@ -516,9 +520,8 @@ TEST(WorldIntegration_RenderSceneRefreshWaitsForShaders) {
     REQUIRE(Accept(rig));
 
     // 만들지 못한 묶음이다.
-    REQUIRE(host.ProjectBundles().Publish(render::ProjectBundleSource::Provider,
-                                          StringView(TestFormat), Span<const uint64>(bundles, 1)));
     provider.provision = render::MaterialBundleProvision::Failed;
+    rig.resources.Ensure(MaterialAsset).nextDesc = &third.desc;
     rig.resources.listedMaterials[0] = MaterialAsset;
     REQUIRE(rig.Frame(frame));
     CHECK(rig.resources.lastVerdict == MaterialNextVerdict::Drop);

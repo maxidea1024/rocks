@@ -1,4 +1,5 @@
 #include <TestSupport/Test.h>
+#include <Base/InitializerList.h>
 #include <Localization/CultureTag.h>
 
 // 언어 태그(Docs/Design/Localization 8.2절 — LZ3b): 정규화·별칭, 확장형·비교형, 부모 사슬, 폴더
@@ -61,11 +62,16 @@ TEST(CultureTag_ParseRejectsSyntaxOutsideTheSubset) {
                                   "e",
                                   "engl",
                                   "abcdefghi",
-                                  "zh-min-nan",
+                                  "zh-min",
+                                  "zh-abc",
+                                  "ar-arz",
+                                  "i-default",
+                                  "i-mingo",
+                                  "i-unknown",
+                                  "i-klingon-us",
                                   "en-US-u-ca-gregory",
                                   "en-x-private",
                                   "x-private",
-                                  "i-klingon",
                                   "en-Latn-Latn",
                                   "en-US-Latn",
                                   "en-1996-US",
@@ -121,6 +127,99 @@ TEST(CultureTag_ParseAppliesCldrAliases) {
     CHECK(Tag("en-840").View() == StringView("en-US"));
     CHECK(Tag("my-BU").View() == StringView("my-MM"));
     CHECK(Tag("aar").View() == StringView("aa"));
+}
+
+TEST(CultureTag_ParseAppliesMultiSubtagAliases) {
+    struct Case {
+        StringView input;
+        StringView tag;
+    };
+
+    const Case cases[] = {
+        // 옛 등록 태그(regular grandfathered)와 여러 subtag 별칭. 다른 칸은 남는다.
+        {"zh-hakka", "hak"},
+        {"zh-Latn-hakka", "hak-Latn"},
+        {"zh-guoyu", "zh"},
+        {"zh-TW-xiang", "hsn-TW"},
+        {"no-bokmal", "nb"},
+        {"no-NO-nynorsk", "nn-NO"},
+        {"art-lojban", "jbo"},
+        {"hy-AM-arevmda", "hyw-AM"},
+        {"hy-arevela", "hy"},
+        {"sgn-US", "ase"},
+        {"sgn-DD", "gsg"},
+        {"en-hakka", "en"},
+        {"sv-aaland", "sv-AX"},
+        {"sv-FI-aaland", "sv-FI"},
+        // 한 subtag 별칭 뒤에도 여러 subtag 별칭을 본다.
+        {"cmn-guoyu", "zh"},
+        {"cmn-hakka", "hak"},
+        {"nor-bokmal", "nb"},
+        {"sgn-276", "gsg"},
+        // 문법 밖 꼴.
+        {"zh-yue", "yue"},
+        {"zh_YUE_hk", "yue-HK"},
+        {"zh-cmn-Hans-CN", "zh-Hans-CN"},
+        {"zh-cmn", "zh"},
+        {"zh-min-nan", "nan"},
+        {"zh-min-nan-TW", "nan-TW"},
+        {"sgn-BE-FR", "sfb"},
+        {"sgn-ch-de", "sgg"},
+        {"en-GB-oed", "en-GB-oxendict"},
+        {"no-bok", "nb"},
+        {"i-klingon", "tlh"},
+        {"I_LUX", "lb"},
+        // 앞부분은 subtag 단위로 본다.
+        {"zh-yuex", "zh-Yuex"},
+        // 문자 체계와 변이형. 같은 변이형이 되면 하나다.
+        {"und-Qaai", "und-Zinh"},
+        {"el-polytoni", "el-polyton"},
+        {"ja-Latn-hepburn-heploc", "ja-Latn-alalc97"},
+        {"ja-heploc", "ja-alalc97"},
+        {"ja-alalc97-heploc", "ja-alalc97"},
+        {"ja-hepburn-heploc-alalc97", "ja-alalc97"},
+        // 대체가 여럿인 지역은 언어의 대표 지역, 없으면 첫 값이다.
+        {"sr-YU", "sr-RS"},
+        {"sr-Latn-CS", "sr-Latn-RS"},
+        {"sh-YU", "sr-Latn-RS"},
+        {"uk-SU", "uk-UA"},
+        {"hy-SU", "hy-AM"},
+        {"en-SU", "en-RU"},
+        {"cs-200", "cs-CZ"},
+        {"sk-200", "sk-SK"},
+        {"nl-AN", "nl-CW"},
+        {"xx-YU", "xx-RS"},
+    };
+    for (const Case& test : cases) {
+        const CultureTag tag = Tag(test.input);
+        CHECK(tag.View() == test.tag);
+        // 정규화한 태그를 다시 읽어도 같다.
+        CHECK(Tag(tag.View()) == tag);
+    }
+
+    // 입력은 한도 안이지만 대체(oed → oxendict)가 길어져 넘으면 CapacityExceeded다.
+    const StringView growing = "en-GB-oed-0123456-aaaaaaaa-bbbbbbbb-cccccccc-dddddddd-eeeeeeee";
+    REQUIRE(growing.ByteCount() <= MaxCultureTagBytes);
+    CHECK(ParseError(growing) == ErrorCode::CapacityExceeded);
+}
+
+TEST(CultureTag_RightToLeftFollowsTheScript) {
+    for (const StringView culture :
+         {StringView("ar"), StringView("he"), StringView("iw"), StringView("fa-IR"),
+          StringView("ur"), StringView("ur-Aran"), StringView("yi"), StringView("dv"),
+          StringView("az-Arab"), StringView("az-IR"), StringView("pa-PK"), StringView("uz-AF"),
+          StringView("syr-Syrj"), StringView("xx-Arab"), StringView("und-Hebr"),
+          StringView("ar-0123456-aaaaaaaa-bbbbbbbb-cccccccc-dddddddd-eeeeeeee-ffffffff")}) {
+        CHECK(IsRightToLeftCulture(Tag(culture)));
+    }
+
+    for (const StringView culture :
+         {StringView("en"), StringView("ko"), StringView("ja"), StringView("az"), StringView("pa"),
+          StringView("ar-Latn"), StringView("xx"), StringView("pseudo"), StringView("en-XA")}) {
+        CHECK(!IsRightToLeftCulture(Tag(culture)));
+    }
+
+    CHECK(!IsRightToLeftCulture(CultureTag()));
 }
 
 TEST(CultureTag_ExpandFillsLikelySubtags) {

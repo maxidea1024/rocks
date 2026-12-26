@@ -38,4 +38,14 @@ ROCKS_TEXTCATALOG_API Result<String> CultureDisplayName(const CultureTag& cultur
 //   auto native = CultureNativeName(japanese);   // "日本語"
 ROCKS_TEXTCATALOG_API Result<String> CultureNativeName(const CultureTag& culture) noexcept;
 
+// 언어를 고르는 목록의 글자다(UE SCulturePicker — "{이름} [{자기 이름}]"). displayCulture로 쓴
+// 이름과 자기 이름이 같으면 이름 하나다. displayCulture가 pseudo 언어면 원문 언어로 쓴다. 그 밖의
+// 오류는 CultureDisplayName과 같다.
+//
+// 사용 예:
+//   auto option = CultureOptionName(korean, english);   // "Korean [한국어]"
+//   auto same = CultureOptionName(english, english);    // "English"
+ROCKS_TEXTCATALOG_API Result<String> CultureOptionName(const CultureTag& culture,
+                                                       const CultureTag& displayCulture) noexcept;
+
 } // namespace rocks

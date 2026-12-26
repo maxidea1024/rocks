@@ -157,6 +157,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TargetProfile::hardDependencyBudgetKb",
+      "id": "5c0e7d1b93f846a28e61b7d4f20a935e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TargetProfile::highQualityLightmaps",
       "id": "d1875c02925b471b90ea63bed1073826",
       "aliases": [],

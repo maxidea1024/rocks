@@ -1,5 +1,6 @@
 #include <Core/Move.h>
 #include <SparksVm/Opcode.h>
+#include <SparksVm/VmDebugger.h>
 #include <SparksVm/VmSession.h>
 #include "VmReloadConvert.h"
 
@@ -833,6 +834,11 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan, VmReloadGate g
     const usize pairs = plan.entries_.Size();
     if (closed_ || execution_.running_ || pairs == 0) {
         return Outcome::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 디버거의 정지 자리 표는 다음 실행이 새 모듈로 다시 만든다.
+    if (execution_.debugger_ != nullptr) {
+        execution_.debugger_->ModulesChanged();
     }
 
     // 실행 밖에 남은 쓰기 기록(엔진 경로 쓰기 — ScriptRuntime 18절 e2-D5)은 저장소 위치를 바꾸기
