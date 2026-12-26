@@ -337,57 +337,6 @@ TEST(TraceLateOutputStartsWithDefinitionsAndRecordBoundary) {
     }
 }
 
-// 이름으로 한 켜기 요청은 등록 때 적용되고, 등록을 풀었다가 다시 등록해도 남는다. 끄면 없어지고,
-// 세션이 끝나면 다음 세션으로 넘어가지 않는다.
-TEST(TraceChannelRequestAppliesAtRegistration) {
-    SystemAllocator allocator;
-    TraceSession session;
-    TraceSessionSettings settings;
-    settings.allocator = &allocator;
-    settings.writerMode = TraceWriterMode::Manual;
-    CHECK(session.RequestChannel("test.late", true).Error() == ErrorCode::WrongContext);
-    REQUIRE(session.Start(settings));
-
-    TraceChannel late{"test.late", "Requested before registration"};
-    auto request = session.RequestChannel("test.late", true);
-    REQUIRE(request);
-    CHECK(request.Value() == TraceChannelRequest::Pending);
-    CHECK(!late.IsEnabled());
-    REQUIRE(session.RegisterChannel(late));
-    CHECK(late.IsEnabled());
-    REQUIRE(session.UnregisterChannel(late));
-    CHECK(!late.IsEnabled());
-    REQUIRE(session.RegisterChannel(late));
-    CHECK(late.IsEnabled());
-
-    request = session.RequestChannel("test.late", false);
-    REQUIRE(request);
-    CHECK(request.Value() == TraceChannelRequest::Applied);
-    CHECK(!late.IsEnabled());
-    REQUIRE(session.UnregisterChannel(late));
-    REQUIRE(session.RegisterChannel(late));
-    CHECK(!late.IsEnabled());
-
-    // 읽기 전용 채널은 등록 전 요청으로만 켤 수 있다.
-    REQUIRE(session.RequestChannel("test.readonly", true));
-    REQUIRE(session.RegisterChannel(ReadOnlyChannel));
-    CHECK(ReadOnlyChannel.IsEnabled());
-    CHECK(session.RequestChannel("test.readonly", false).Error() == ErrorCode::Unsupported);
-    CHECK(ReadOnlyChannel.IsEnabled());
-
-    CHECK(session.RequestChannel("", true).Error() == ErrorCode::InvalidArgument);
-    CHECK(session.RequestChannel("Not.Valid", true).Error() == ErrorCode::InvalidArgument);
-    CHECK(session.RequestChannel(StringView("test\0late", 9), true).Error() ==
-          ErrorCode::InvalidArgument);
-
-    REQUIRE(session.RequestChannel("test.late", true));
-    session.Stop();
-    REQUIRE(session.Start(settings));
-    REQUIRE(session.RegisterChannel(late));
-    CHECK(!late.IsEnabled());
-    session.Stop();
-}
-
 TEST(TraceRegistrationRejectsInvalidDeclarations) {
     SystemAllocator allocator;
     TraceSession session;

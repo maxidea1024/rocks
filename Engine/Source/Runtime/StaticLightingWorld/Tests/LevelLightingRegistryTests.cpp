@@ -356,6 +356,15 @@ TEST(StaticLightingWorld_RegistryReloadsRebakedData) {
     ChangeRecord changes;
     REQUIRE(registry.AddChangeListener(&ChangeRecord::Record, &changes));
 
+    // 인스턴스 Level이 드나드는 것은 알리지만, 이미 있는 객체의 답은 그대로라 번호는 오르지 않는다.
+    const uint64 revision = registry.ChangeRevision();
+    const ObjectHandle joined = scene.Adopt(body, 0, LitBareInstanceGuid);
+    REQUIRE((!joined.IsNull() && changes.count == 1u));
+    CHECK(changes.Has(0, joined, LevelLightingChange::Registered));
+    REQUIRE((world.DestroyLevel(joined) && changes.count == 2u));
+    CHECK(registry.ChangeRevision() == revision);
+    changes.count = 0;
+
     // 같은 id를 다른 곳도 쥐고 있다.
     AssetLease other;
     REQUIRE(scene.MakeResident(LitAId, other));
@@ -405,6 +414,51 @@ TEST(StaticLightingWorld_RegistryReloadsRebakedData) {
     CHECK(!registry.FindInstance(LitKey(2), 0).IsFound());
     CHECK((registry.Stats().failed == 0u && logs.Unloadable() == 0u));
     REQUIRE(registry.RemoveChangeListener(&ChangeRecord::Record, &changes));
+}
+
+// 같은 자료를 다시 구우면 옛 atlas 텍스처가 모두 내려갈 때까지 기다린다. 텍스처 하나만 다른 곳이
+// 쥐고 있어도 새 자료가 옛 텍스처와 함께 읽히기 때문이다. 새로 올린 자료는 판 번호가 다르다.
+TEST(StaticLightingWorld_RegistryWaitsForStaleTextures) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryScene scene(env);
+    REQUIRE(scene.MakeAuthor());
+    const AuthoredLevel source = scene.Author(true);
+    const LitSpec specs[] = {SpecOf(LitAId, 1)};
+    REQUIRE(scene.Cook(Span<const LitSpec>(specs)));
+    REQUIRE(scene.MakeWorld(true));
+    LevelLightingRegistry& registry = *scene.registry;
+    CHECK(registry.ChangeRevision() == 0u);
+    const ObjectHandle level = scene.Adopt(source, LitAId, {}, true);
+    REQUIRE(scene.rig.Settle());
+    REQUIRE(registry.IsRegistered(level));
+    const uint64 firstSerial = registry.FindInstance(LitKey(1), 0).serial;
+    const uint64 firstRevision = registry.ChangeRevision();
+    CHECK((firstSerial != 0u && firstRevision != 0u));
+    CHECK(registry.FindLight(LitKey(0x101)).serial == firstSerial);
+    usize visited = 0;
+    registry.ForEachRegistered([&](ObjectHandle found, uint64 serial,
+                                   Span<const LightingAtlasTextures> atlases,
+                                   bool isCell) noexcept {
+        ++visited;
+        CHECK((found == level && serial == firstSerial && !isCell));
+        CHECK((atlases.Size() == 1u && atlases[0].staticShadow == FixedId(LitTextureIds[3])));
+    });
+    CHECK(visited == 1u);
+
+    // 렌더 캐시가 그림자 텍스처 하나를 아직 쥐고 있는 것과 같다.
+    AssetLease texture;
+    REQUIRE(scene.MakeResident(LitTextureIds[3], texture));
+    REQUIRE(scene.world->SetLevelLightingData(level, FixedId(LitAId)));
+    CHECK(registry.ChangeRevision() > firstRevision);
+    REQUIRE((scene.rig.Settle() && scene.rig.Settle()));
+    CHECK((registry.IsPending(level) && registry.Stats().draining == 1u));
+    CHECK((scene.rig.manager->IsReplaceable(FixedId(LitAId)).Value()));
+    texture = AssetLease();
+    REQUIRE((scene.rig.Settle() && scene.rig.Settle()));
+    REQUIRE(registry.IsRegistered(level));
+    CHECK(registry.FindInstance(LitKey(1), 0).serial > firstSerial);
+    CHECK((registry.Stats().pending == 0u && registry.Stats().draining == 0u));
 }
 
 // 옛 판이 내려가기를 기다리는 자료를 새로 쓰는 Level은 상주한 옛 판을 올리지 않고 함께 기다린다.
@@ -592,6 +646,8 @@ TEST(StaticLightingWorld_RegistryUsesCellParts) {
     CHECK(changes.Has(0, mainLevel, LevelLightingChange::Registered));
     CHECK((registry.IsRegistered(mainLevel) && registry.Stats().pending == 0u));
 
+    const uint64 mainRevision = registry.ChangeRevision();
+    CHECK((mainRevision != 0u && registry.CellRevision() == 0u));
     constexpr uint32 Rounds = 3;
     usize expected = 1;
     for (uint32 round = 0; round < Rounds; ++round) {
@@ -613,6 +669,19 @@ TEST(StaticLightingWorld_RegistryUsesCellParts) {
         CHECK((own.level == lit && own.atlas->hqCoefficients == CellTexture));
         // 찾기에 쓰는 값으로 고쳐 읽었다.
         CHECK(own.entry->scaleVectors[2].x >= 0.0f);
+        // 몫을 가진 셀만 센다. 렌더러는 쿠킹한 몫의 atlas도 이 방문으로 잡는다.
+        const uint64 cellRevision = registry.CellRevision();
+        CHECK(cellRevision == 2u * round + 1u);
+        uint32 cells = 0;
+        registry.ForEachRegistered([&](ObjectHandle found, uint64 serial,
+                                       Span<const LightingAtlasTextures> atlases,
+                                       bool isCell) noexcept {
+            REQUIRE(atlases.Size() == 1u);
+            cells += isCell ? 1 : 0;
+            CHECK((found == (isCell ? lit : mainLevel) && (serial == own.serial) == isCell &&
+                   atlases[0].hqCoefficients == (isCell ? CellTexture : MainTexture)));
+        });
+        CHECK(cells == 1u);
         const LightmapInstanceFound shared = registry.FindValidInstance(scene.ComponentOf(bare), 0);
         REQUIRE((shared.IsFound() && shared.atlas != nullptr));
         CHECK((shared.level == mainLevel && shared.atlas->hqCoefficients == MainTexture));
@@ -637,6 +706,8 @@ TEST(StaticLightingWorld_RegistryUsesCellParts) {
         REQUIRE(changes.count == ++expected);
         CHECK(changes.Has(2, lit, LevelLightingChange::Unregistering));
         CHECK((!registry.FindInstance(litKey, 0).IsFound() && !registry.IsRegistered(lit)));
+        CHECK((registry.CellRevision() == cellRevision + 1u &&
+               registry.ChangeRevision() == mainRevision));
         REQUIRE(scene.world->DestroyLevel(bare));
         REQUIRE(changes.count == ++expected);
         CHECK(changes.Has(3, bare, LevelLightingChange::Unregistering));

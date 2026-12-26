@@ -4,7 +4,9 @@
 #include "../Actions/AssetAdvancedCopyPlan.h"
 #include "AssetAdvancedCopyReport.h"
 #include "AssetBrowserClipboard.h"
+#include "AssetImportOptionsView.h"
 
+#include <AssetDatabase/AssetImportPreview.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Diagnostics/Log.h>
@@ -68,6 +70,12 @@ constexpr TextLiteral ReferencedSinceText =
 constexpr TextLiteral OccupiedText =
     Loc("AssetBrowser.Failure.Occupied",
         "Could not {Action} ''{Path}'': another asset or folder is already there.");
+constexpr TextLiteral CrossMountReferenceText = Loc(
+    "AssetBrowser.Failure.CrossMountReference",
+    "Could not {Action} ''{Path}'': ''{Referencer}'' uses ''{Target}'', and an asset cannot use "
+    "another one across these content folders after this change."
+    "{More, plural, =0 {} one {\n\n# more reference is affected.} other {\n\n# more "
+    "references are affected.}}");
 constexpr TextLiteral StaleText =
     Loc("AssetBrowser.Failure.Stale",
         "''{Path}'' changed outside the Asset Browser, so this step cannot be undone. It was "
@@ -132,6 +140,12 @@ constexpr TextLiteral LeftInTrashReasonText =
     Loc("AssetBrowser.ImportFailures.LeftInTrash",
         "the import failed and the replaced asset stays in the trash at {Trash}");
 constexpr TextLiteral OkButtonText = ui::CommonText::Ok;
+constexpr TextLiteral ImportOptionsImportText = Loc("AssetBrowser.ImportOptions.Import", "Import");
+constexpr TextLiteral ImportOptionsCancelToolTipText =
+    Loc("AssetBrowser.ImportOptions.CancelToolTip",
+        "Cancels importing this file and the remaining files");
+// 임포트 창의 Import 단추 번호다([Import][Cancel]).
+constexpr usize ImportOptionsImportButton = 0;
 // UE SAdvancedCopyReportDialog 제목·크기다(36장 36.3절 23).
 constexpr TextLiteral AdvancedCopyTitleText =
     Loc("AssetBrowser.AdvancedCopy.Title", "Advanced Copy Asset Report");
@@ -212,6 +226,16 @@ Text FailureText(const AssetBrowserFailure& failure) noexcept {
     case AssetBrowserFailureKind::Occupied:
         return Text::Format(OccupiedText, {{"Action", ActionText(failure.action)},
                                            {"Path", Text::FromValue(failure.path)}});
+    case AssetBrowserFailureKind::CrossMountReference: {
+        // 분류가 이 갈래를 고를 때 conflicts는 비지 않는다(Classify).
+        const AssetMoveConflict& first = failure.conflicts[0];
+        return Text::Format(CrossMountReferenceText,
+                            {{"Action", ActionText(failure.action)},
+                             {"Path", Text::FromValue(failure.path)},
+                             {"Referencer", Text::FromValue(first.referencerPath.View())},
+                             {"Target", Text::FromValue(first.targetPath.View())},
+                             {"More", static_cast<int64>(failure.conflicts.Size() - 1)}});
+    }
     case AssetBrowserFailureKind::Stale:
         return Text::Format(StaleText, {{"Path", Text::FromValue(failure.path)}});
     case AssetBrowserFailureKind::General:
@@ -248,6 +272,10 @@ AssetBrowserDialogPrompter::AssetBrowserDialogPrompter(Allocator& allocator,
 AssetBrowserDialogPrompter::~AssetBrowserDialogPrompter() noexcept {
     // 표지를 먼저 놓아 닫힘 처리가 사라지는 이 객체를 부르지 않게 한다.
     token_.Reset();
+    if (importOptions_) {
+        importOptions_->Detach();
+    }
+
     if (open_) {
         const SharedPtr<ui::CustomDialog> dialog = Move(open_);
         if (auto closed = dialog->Close(); !closed) {
@@ -290,6 +318,11 @@ void AssetBrowserDialogPrompter::CloseOpen() noexcept {
         Log::Warning(LogAssetBrowser, "The Asset Browser dialog could not be closed ({Error})",
                      ErrorCodeName(closed.Error()));
         open_.Reset();
+        // 닫히지 않은 창이 다음 물음의 options를 만지지 않게 한다.
+        if (importOptions_) {
+            importOptions_->Detach();
+            importOptions_.Reset();
+        }
     }
 }
 
@@ -672,6 +705,84 @@ void AssetBrowserDialogPrompter::HandleMessageClosed(bool yes) noexcept {
     open_.Reset();
     ConfirmCallback answer = Move(pendingConfirm_);
     (void)answer.ExecuteIfBound(yes);
+}
+
+void AssetBrowserDialogPrompter::ChooseImportOptions(
+    const AssetBrowserImportOptionsQuestion& question, ImportOptionsCallback&& onAnswer) noexcept {
+    CloseOpen();
+    importOptions_.Reset();
+    auto view = SharedPtr<AssetImportOptionsView>::TryMake(allocator_, allocator_, shaper_);
+    Result<void> shown = !view            ? Result<void>::Failure(view.Error())
+                         : !EnsureToken() ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                                          : Result<void>::Success();
+    if (shown) {
+        shown = view.Value()->Initialize(question);
+    }
+
+    if (shown) {
+        ui::CustomDialogButton buttons[] = {{.text = ImportOptionsImportText,
+                                             .role = ui::CustomDialogButtonRole::Confirm,
+                                             .primary = true,
+                                             .enabled = view.Value()->CanImport()},
+                                            {.text = CancelButtonText,
+                                             .toolTip = ImportOptionsCancelToolTipText,
+                                             .role = ui::CustomDialogButtonRole::Cancel}};
+        pendingImportOptions_ = Move(onAnswer);
+        importOptions_ = view.Value();
+        shown = ShowCustom(
+            {.title = question.options->title.Clone(),
+             .content = view.Value(),
+             .buttons = buttons,
+             .scrollBoxMaxHeight = ImportOptionsMaxHeight},
+            ui::CustomDialog::ClosedCallback::CreateWeakLambda(
+                token_, [this](int32 result) noexcept { HandleImportOptionsClosed(result); }));
+        if (!shown) {
+            onAnswer = Move(pendingImportOptions_);
+            importOptions_.Reset();
+        }
+    }
+
+    if (!shown) {
+        Log::Warning(LogAssetBrowser,
+                     "The Asset Browser could not show the import options ({Error}); the import "
+                     "is canceled",
+                     ErrorCodeName(shown.Error()));
+        (void)onAnswer.ExecuteIfBound(AssetBrowserImportOptionsAnswer{});
+        return;
+    }
+
+    // 고른 데이터가 없으면 Import를 끈다(UE CanImport).
+    view.Value()->SetOnChanged(
+        Delegate<void(bool)>::CreateWeakLambda(token_, [this](bool canImport) noexcept {
+            if (!open_) {
+                return;
+            }
+
+            if (auto enabled = open_->SetButtonEnabled(ImportOptionsImportButton, canImport);
+                !enabled) {
+                Log::Warning(LogAssetBrowser, "The Import button could not be updated ({Error})",
+                             ErrorCodeName(enabled.Error()));
+            }
+        }));
+}
+
+void AssetBrowserDialogPrompter::HandleImportOptionsClosed(int32 result) noexcept {
+    open_.Reset();
+    ImportOptionsCallback answer = Move(pendingImportOptions_);
+    const SharedPtr<AssetImportOptionsView> view = Move(importOptions_);
+    if (!view) {
+        (void)answer.ExecuteIfBound(AssetBrowserImportOptionsAnswer{});
+        return;
+    }
+
+    // 답한 뒤 동작이 options를 놓는다. 닫은 창은 다음 프레임에 빠지므로 내용이 먼저 놓는다.
+    view->Detach();
+    (void)answer.ExecuteIfBound(AssetBrowserImportOptionsAnswer{
+        .proceed = result == int32{ImportOptionsImportButton}, .sequence = view->IsSequence()});
+}
+
+AssetImportOptionsView* AssetBrowserDialogPrompter::OpenImportOptions() const noexcept {
+    return open_ ? importOptions_.Get() : nullptr;
 }
 
 void AssetBrowserDialogPrompter::ReviewAdvancedCopy(const AssetBrowserAdvancedCopyReview& review,

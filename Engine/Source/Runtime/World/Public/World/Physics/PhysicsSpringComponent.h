@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Collision/CollisionTypes.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector3.h>
@@ -71,7 +72,7 @@ public:
     }
 
     void SetSpringChannel(CollisionChannel channel) noexcept {
-        springChannel_ = channel;
+        ChangeField(&PhysicsSpringComponent::AssignSpringChannel, channel);
     }
 
     // 참이면 쓸 때 소유 Actor의 body를 무시한다.
@@ -80,7 +81,7 @@ public:
     }
 
     void SetIgnoreSelf(bool ignore) noexcept {
-        ignoreSelf_ = ignore;
+        ChangeField(&PhysicsSpringComponent::AssignIgnoreSelf, ignore);
     }
 
     // 지금 압축(cm, 닿지 않으면 0)이다.
@@ -100,27 +101,37 @@ public:
 protected:
     void OnTick(const TickContext& context) noexcept override;
 
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
     Vec3d SpringPositionFromLength(double length) const noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "springStiffness", Edit, Category = "Physics",
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "springStiffness", Edit, Category = "Physics",
                    Help = "Spring stiffness per unit mass of the attach parent.")
     float springStiffness_ = DefaultSpringStiffness;
-    ROCKS_PROPERTY(ReadOnly, Name = "springDamping", Edit, Category = "Physics",
+    ROCKS_SETTER(AssignSpringStiffness, springStiffness_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "springDamping", Edit, Category = "Physics",
                    Help = "Spring damping per unit mass of the attach parent.")
     float springDamping_ = DefaultSpringDamping;
-    ROCKS_PROPERTY(ReadOnly, Name = "springLengthAtRest", Edit, Category = "Physics", Min = 0.01,
-                   Units = "Centimeters", Help = "Length of the spring at rest.")
+    ROCKS_SETTER(AssignSpringDamping, springDamping_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "springLengthAtRest", Edit, Category = "Physics",
+                   Min = 0.01, Units = "Centimeters", Help = "Length of the spring at rest.")
     float springLengthAtRest_ = DefaultSpringLengthAtRest;
-    ROCKS_PROPERTY(ReadOnly, Name = "springRadius", Edit, Category = "Physics", Min = 0.01,
+    ROCKS_SETTER(AssignSpringLengthAtRest, springLengthAtRest_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "springRadius", Edit, Category = "Physics", Min = 0.01,
                    Units = "Centimeters", Help = "Radius of the swept sphere.")
     float springRadius_ = DefaultSpringRadius;
-    ROCKS_PROPERTY(ReadOnly, Name = "springChannel", Edit, Category = "Physics",
+    ROCKS_SETTER(AssignSpringRadius, springRadius_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "springChannel", Edit, Category = "Physics",
                    Help = "Trace channel of the spring sweep.")
     CollisionChannel springChannel_ = CollisionChannel::WorldDynamic;
-    ROCKS_PROPERTY(ReadOnly, Name = "ignoreSelf", Edit, Category = "Physics",
+    ROCKS_SETTER(AssignSpringChannel, springChannel_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "ignoreSelf", Edit, Category = "Physics",
                    Help = "Ignore bodies of the owning actor.")
     bool ignoreSelf_ = true;
+    ROCKS_SETTER(AssignIgnoreSelf, ignoreSelf_)
     // 실행 상태(영속하지 않는다 — UE Transient SpringCompression·CurrentEndPoint).
     ROCKS_NATIVE() float springCompression_ = 0.0f;
     ROCKS_NATIVE() Vec3d currentEndPoint_;

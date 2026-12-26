@@ -1,13 +1,17 @@
 using Rocks.Tooling.Common;
 
-if (args.Length != 2 || args[0] != "--executable" || !File.Exists(args[1]))
+// --sparks-cli를 주면 실제 Sparks 컴파일 결과로 외부 모듈의 꾸러미·서명·검증을 끝까지 본다.
+if (args.Length is not (2 or 4) || args[0] != "--executable" || !File.Exists(args[1]) ||
+    (args.Length == 4 && (args[2] != "--sparks-cli" || !File.Exists(args[3]))))
 {
-    Console.Error.WriteLine("Usage: Rocks.Commandlet.Tests --executable <path>");
+    Console.Error.WriteLine("Usage: Rocks.Commandlet.Tests --executable <path> [--sparks-cli <path>]");
     return 2;
 }
 
-// 시험 프로젝트의 최소 기술자다(필수 fileVersion만 — 에셋 명령이 기술자를 읽어 프로젝트가 켠 플러그인을 푼다, UiToolkit 53.7.5절 6항 b).
-const string MinimalProjectDescriptor = "{ \"fileVersion\": 1 }\n";
+string sparksCli = args.Length == 4 ? Path.GetFullPath(args[3]) : "";
+
+// 시험 프로젝트의 최소 기술자다(필수인 fileVersion과 engineVersion만 — 에셋 명령이 기술자를 읽어 프로젝트가 켠 플러그인을 푼다, UiToolkit 53.7.5절 6항 b).
+const string MinimalProjectDescriptor = "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\" }\n";
 
 string executable = Path.GetFullPath(args[1]);
 string workingDirectory = Path.GetDirectoryName(executable)!;
@@ -16,6 +20,10 @@ int failures = 0;
 // Engine/Content의 엔진 기본 머티리얼을 색인·쿠킹하지 않는다 — AssetSystem 10.4절 EC2 세부 5, MaterialSystem 11.3절 EC4b).
 string toolRoot = Path.Combine(Path.GetTempPath(), $"rocks-commandlet-engine-{Environment.ProcessId}");
 string toolExecutable = EngineCookLayout(executable, toolRoot);
+// 실행 파일에 실린 견본 플러그인 하나만 격리한 엔진에 둔다(기술자만 — 모듈은 실행 파일 안에 있다).
+const string SamplePluginFile = "Engine/Plugins/Samples/UiInventorySample/UiInventorySample.rocksplugin";
+Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(toolRoot, SamplePluginFile))!);
+File.Copy(Path.Combine(FindRepositoryRoot(executable).FullName, SamplePluginFile), Path.Combine(toolRoot, SamplePluginFile), true);
 
 async Task Check(string label, string[] arguments, int exit, string stdout, string stderr, string? directory = null)
 {
@@ -31,6 +39,54 @@ async Task Check(string label, string[] arguments, int exit, string stdout, stri
         ++failures;
         Console.Error.WriteLine($"  exit={result.ExitCode}; stdout={result.StdOut}; stderr={result.StdErr}");
     }
+}
+
+// 게임 패키지와 그것을 쓰는 모듈 패키지를 컴파일하고, 모듈만 꾸러미로 만들어 서명·검증한다(SparksRelease.ko.md 7절).
+async Task CheckScriptModuleAsync(string directory)
+{
+    string source = Path.Combine(directory, "ModuleSource");
+    string output = Path.Combine(directory, "ModuleBuild");
+    string list = Path.Combine(output, "Program.sparkprogram.json");
+    string package = Path.Combine(directory, "Racing.sparkmod");
+    string signed = Path.Combine(directory, "Racing.rsmd");
+    string key = Path.Combine(directory, "module.key");
+    string trust = Path.Combine(directory, "module.pub");
+    string password = Path.Combine(directory, "module-password.txt");
+    Directory.CreateDirectory(Path.Combine(source, "Game"));
+    Directory.CreateDirectory(Path.Combine(source, "Racing"));
+    File.WriteAllText(password, "module password\n");
+    File.WriteAllText(Path.Combine(source, "Game", "SparksPackage.json5"), "{ name: \"Game\", sparks: 1, profile: \"core\" }\n");
+    File.WriteAllText(Path.Combine(source, "Game", "Laps.spark"), "fn Laps(count: int) -> int {\n    return count + 1;\n}\n");
+    File.WriteAllText(Path.Combine(source, "Racing", "SparksPackage.json5"),
+        "{ name: \"Racing\", sparks: 1, profile: \"core\", dependencies: [\"Game\"] }\n");
+    File.WriteAllText(Path.Combine(source, "Racing", "Track.spark"),
+        "import Game.Laps;\n\nfn Finish(count: int) -> int {\n    return Laps(count);\n}\n");
+    ProcessResult built = await ProcessRunner.RunAsync(new(sparksCli, ["build", source, "--out", output, "--program", list],
+        directory, Timeout: TimeSpan.FromSeconds(30)));
+    Console.WriteLine($"script-module build: {(built.ExitCode == 0 ? "PASS" : "FAIL")}");
+    if (built.ExitCode != 0)
+    {
+        ++failures;
+        Console.Error.WriteLine($"  exit={built.ExitCode}; stdout={built.StdOut}; stderr={built.StdErr}");
+        return;
+    }
+
+    string[] scope = ["--product", "rocks.game", "--channel", "live"];
+    await Check("script-module pack", ["script-module", "pack", list, package, "--module", "Racing"], 0, "1 modules, 1 game modules",
+        "");
+    await Check("script-module pack absent package", ["script-module", "pack", list, package, "--module", "Rally"], 1, "",
+        "no module of package 'Rally'");
+    await Check("script-module info", ["script-module", "info", package], 0, "module Racing\n  Track\ngame modules 1\n", "");
+    await Check("script-module keygen", ["content-sign", "keygen", key, trust, "--password-file", password], 0, "wrote key", "");
+    await Check("content-sign sign-module", ["content-sign", "sign-module", package, signed, "--key", key, "--password-file",
+        password, "--version", "3", .. scope], 0, "content-sign sign-module: wrote", "");
+    await Check("content-sign verify-module", ["content-sign", "verify-module", signed, "--trust", trust, .. scope, "--module",
+        "Racing", "--minimum-version", "3"], 0, "content-sign verify-module: OK", "");
+    byte[] changed = File.ReadAllBytes(signed);
+    changed[^1] ^= 1;
+    File.WriteAllBytes(signed, changed);
+    await Check("content-sign verify-module tampered", ["content-sign", "verify-module", signed, "--trust", trust, .. scope,
+        "--module", "Racing"], 1, "", "rejected at Signature");
 }
 
 await Check("help", ["--help"], 0, "Usage:", "");
@@ -278,6 +334,51 @@ try
     await Check("content-sign verify signed bad manifest", ["content-sign", "verify", badManifestEnvelope, "--trust",
         goldenTrust, "--product", "rocks.test", "--channel", "main"], 1, "", "holds a bad cooked manifest");
 
+    // 외부 Sparks 모듈 봉투(SparksRelease.ko.md 7.2절): 독립 구현이 C++ ScriptModuleSignature_GoldenEnvelope의 기대 byte를 다시
+    // 만든다. 꾸러미가 아닌 내용은 봉투가 맞아도 거부하고, 콘텐츠 봉투와 서로 통하지 않는다.
+    byte[] moduleScope = System.Security.Cryptography.SHA256.HashData("rocks.test\0main\0Racing"u8.ToArray());
+    byte[] moduleEnvelope = Ed25519phReference.ModuleEnvelope(goldenSeed, goldenKeyId, 7, moduleScope,
+        "sparks-module-golden-bytes-v1"u8.ToArray());
+    bool moduleSame = Convert.ToHexStringLower(moduleEnvelope) == GoldenModuleEnvelopeHex;
+    Console.WriteLine($"content-sign golden module envelope (independent Ed25519ph): {(moduleSame ? "PASS" : "FAIL")}");
+    if (!moduleSame)
+    {
+        ++failures;
+    }
+
+    string badModule = Path.Combine(signDirectory, "bad-module.rsmd");
+    string signedModule = Path.Combine(signDirectory, "signed.rsmd");
+    string[] goldenVerify = ["--trust", goldenTrust, "--product", "rocks.test", "--channel", "main"];
+    File.WriteAllBytes(badModule, moduleEnvelope);
+    await Check("content-sign verify-module signed bad package", ["content-sign", "verify-module", badModule, .. goldenVerify,
+        "--module", "Racing"], 1, "", "holds a bad Sparks module package");
+    await Check("content-sign verify-module other module", ["content-sign", "verify-module", badModule, .. goldenVerify,
+        "--module", "Rally"], 1, "", "rejected at Scope");
+    await Check("content-sign verify-module higher minimum", ["content-sign", "verify-module", badModule, .. goldenVerify,
+        "--module", "Racing", "--minimum-version", "8"], 1, "", "rejected at ContentVersion");
+    await Check("content-sign verify-module content envelope", ["content-sign", "verify-module", badManifestEnvelope,
+        .. goldenVerify, "--module", "Racing"], 1, "", "rejected at Magic");
+    await Check("content-sign verify module envelope", ["content-sign", "verify", badModule, .. goldenVerify], 1, "",
+        "rejected at Magic");
+    await Check("content-sign verify-module missing module", ["content-sign", "verify-module", badModule, .. goldenVerify], 2, "",
+        "usage:");
+    await Check("content-sign verify with module", ["content-sign", "verify", badManifestEnvelope, .. goldenVerify, "--module",
+        "Racing"], 2, "", "usage:");
+    await Check("content-sign sign-module not a package", ["content-sign", "sign-module", notManifest, signedModule, "--key",
+        keyBlob, "--password-file", password, "--version", "1", .. scope], 1, "", "is not a Sparks module package");
+    await Check("content-sign sign-module with module", ["content-sign", "sign-module", notManifest, signedModule, "--key",
+        keyBlob, "--password-file", password, "--version", "1", .. scope, "--module", "Racing"], 2, "", "usage:");
+    await Check("script-module usage", ["script-module"], 2, "", "script-module pack");
+    await Check("script-module help", ["script-module", "--help"], 0, "script-module info", "");
+    await Check("script-module pack missing list", ["script-module", "pack", Path.Combine(signDirectory, "none.json"),
+        Path.Combine(signDirectory, "none.sparkmod"), "--module", "Racing"], 1, "", "program list was not found");
+    await Check("script-module pack missing module", ["script-module", "pack", notManifest, signedModule], 2, "", "usage:");
+    await Check("script-module info not a package", ["script-module", "info", notManifest], 1, "", "module package is not valid");
+    if (sparksCli.Length != 0)
+    {
+        await CheckScriptModuleAsync(signDirectory);
+    }
+
     await Check("content-sign usage", ["content-sign"], 2, "", "content-sign keygen");
     await Check("content-sign help", ["content-sign", "--help"], 0, "content-sign verify", "");
     await Check("content-sign keygen without password", ["content-sign", "keygen", keyBlob, publicLine], 2, "",
@@ -457,11 +558,11 @@ try
     Directory.CreateDirectory(linkedPlugin);
     Directory.CreateDirectory(ghostDirectory);
     File.WriteAllText(Path.Combine(linkedPlugin, "LinkedPlugin.rocksproject"),
-        "{ \"fileVersion\": 1, \"plugins\": [ { \"name\": \"UiInventorySample\", \"enabled\": true } ] }\n");
+        "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"plugins\": [ { \"name\": \"UiInventorySample\", \"enabled\": true } ] }\n");
     File.WriteAllText(Path.Combine(missingPlugin, "MissingPlugin.rocksproject"),
-        "{ \"fileVersion\": 1, \"plugins\": [ { \"name\": \"GhostPlugin\", \"enabled\": true } ] }\n");
+        "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"plugins\": [ { \"name\": \"GhostPlugin\", \"enabled\": true } ] }\n");
     File.WriteAllText(Path.Combine(ghostDirectory, "GhostPlugin.rocksplugin"),
-        "{ \"fileVersion\": 1, \"modules\": [ { \"name\": \"GhostPlugin\", \"type\": \"Runtime\" } ] }\n");
+        "{ \"fileVersion\": 1, \"version\": 1, \"versionName\": \"0.1\", \"friendlyName\": \"Ghost Plugin\", \"modules\": [ { \"name\": \"GhostPlugin\", \"type\": \"Runtime\" } ] }\n");
     Directory.CreateDirectory(noDescriptor);
     Directory.CreateDirectory(outside);
     void WriteContent(string root, string relative, byte[] bytes)
@@ -522,10 +623,10 @@ try
     }
 
     await Check("asset-list empty project", ["asset-list", $"--project={empty}"], 0, "", "");
-    // 켠 플러그인: 실행 파일에 실린 견본 플러그인은 조용히 시작하고, 실리지 않은 모듈은 경고 줄을 쓰고 계속한다
+    // 켠 플러그인(에셋 타입을 등록하는 --type 목록): 실행 파일에 실린 견본 플러그인은 조용히 시작하고, 실리지 않은 모듈은 경고 줄을 쓰고 계속한다
     // (UiToolkit 53.7.5절 6항 b).
-    await Check("asset-list linked plugin", ["asset-list", $"--project={linkedPlugin}"], 0, "", "");
-    await Check("asset-list plugin that is not linked", ["asset-list", $"--project={missingPlugin}"], 0, "",
+    await Check("asset-list linked plugin", ["asset-list", "--type=Skeleton", $"--project={linkedPlugin}"], 0, "", "");
+    await Check("asset-list plugin that is not linked", ["asset-list", "--type=Skeleton", $"--project={missingPlugin}"], 0, "",
         "asset-list: warning: GhostPlugin: plugin module is not linked into this host");
     await Check("asset-list content is a file", ["asset-list", $"--project={fileContent}"], 1, "", "cannot scan");
     await Check("asset-list help", ["asset-list", "--help"], 0, "usage: asset-list", "");
@@ -1209,7 +1310,7 @@ try
 
     // 엔진 표(AssetSystem 4.7절 "EC1b 구현 세부" 3·8): 임시 엔진(--engine-dir)의 Config/AssetAliases.json.
     // 목록은 /Game 표 다음 /Engine 표, remove는 경로의 마운트 표, 기본 prune은 엔진 표를 남기고
-    // --mount=Engine만 정리, 잘못된 --mount 값은 사용법 2, 엔진 표 줄은 {Engine}/Config.
+    // --mount=Engine만 정리, 모르는 --mount 이름은 2와 있는 이름, 엔진 표 줄은 Engine/Config(4.8절 6).
     string engineDirectory = Path.Combine(aliasDirectory, "Engine");
     string engineConfig = Path.Combine(engineDirectory, "Config");
     Directory.CreateDirectory(engineConfig);
@@ -1239,13 +1340,13 @@ try
     ProcessResult enginePrune = await RunAlias("asset-alias-prune", "--mount=Engine", projectOption, engineOption);
     ReportAlias("asset-alias-prune --mount=Engine", enginePrune.ExitCode == 0 &&
         enginePrune.StdOut == "asset-alias-prune: 1 removed, 1 in use, 1 kept\n" &&
-        enginePrune.StdErr.Contains("asset-alias-prune: AliasInUse: {Engine}/Config/Engine.ini:2: warning /Engine/Al/Named is still named",
+        enginePrune.StdErr.Contains("asset-alias-prune: AliasInUse: Engine/Config/Engine.ini:2: warning /Engine/Al/Named is still named",
             StringComparison.Ordinal) &&
         !File.ReadAllText(engineAliasFile).Contains("/Engine/Al/Old", StringComparison.Ordinal) &&
         File.ReadAllText(aliasFile).Contains("/Game/Al/Kept", StringComparison.Ordinal), enginePrune);
     ProcessResult badMount = await RunAlias("asset-alias-prune", "--mount=Plugin", projectOption, engineOption);
     ReportAlias("asset-alias-prune bad --mount", badMount.ExitCode == 2 &&
-        badMount.StdErr.StartsWith("usage: asset-alias-prune", StringComparison.Ordinal), badMount);
+        badMount.StdErr.Contains("--mount=Plugin: no such content mount (mounts: Game, Engine", StringComparison.Ordinal), badMount);
     ProcessResult engineRemoved = await RunAlias("asset-alias-remove", "/Engine/Al/Named", projectOption, engineOption);
     ReportAlias("asset-alias-remove /Engine", engineRemoved.ExitCode == 0 &&
         engineRemoved.StdOut == "asset-alias-remove: removed /Engine/Al/Named\n" &&
@@ -1254,7 +1355,7 @@ try
     File.WriteAllText(engineAliasFile, "{\"version\": 2, \"aliases\": []}");
     ProcessResult engineCorrupt = await RunAlias("asset-alias-list", projectOption, engineOption);
     ReportAlias("asset-alias-list corrupt engine table", engineCorrupt.ExitCode == 1 &&
-        engineCorrupt.StdErr.Contains("CorruptAliasTable: {Engine}/Config/AssetAliases.json: invalid version", StringComparison.Ordinal),
+        engineCorrupt.StdErr.Contains("CorruptAliasTable: Engine/Config/AssetAliases.json: invalid version", StringComparison.Ordinal),
         engineCorrupt);
     File.Delete(engineAliasFile);
     File.Delete(aliasFile);
@@ -2072,6 +2173,53 @@ try
         wired.StdErr.Contains("InvalidSource: /Game/Rock: error", StringComparison.Ordinal) &&
         wired.StdErr.Contains("InvalidSource: /Game/Body: error", StringComparison.Ordinal) &&
         wired.StdErr.Contains("MissingDependency: /Game/Walk: error", StringComparison.Ordinal), wired);
+
+    // 능력 효과(Docs/Design/Abilities 3.6절): 처리기는 쿠킹하는 프로젝트의 태그 사전이 있어야 효과를 쿠킹한다. 태그 원본이 틀리면
+    // 효과만 실패하고, 적용할 수 없는 효과는 InvalidAbilityEffect다.
+    string effects = Path.Combine(cookDirectory, "Effects");
+    string tagFolder = Path.Combine(effects, "Config", "Tags");
+    string tagFile = Path.Combine(tagFolder, "Tags.json5");
+    Directory.CreateDirectory(tagFolder);
+    File.WriteAllText(Path.Combine(effects, "Effects.rocksproject"), MinimalProjectDescriptor);
+    File.WriteAllText(Path.Combine(effects, "Config", "CookSettings.json5"), "{\"alwaysCook\": [\"/Game/\"]}\n");
+    File.WriteAllText(tagFile, "{ tags: [");
+    string effectsOption = $"--project={effects}";
+    ProcessResult burn = await RunCook("asset-new", "AbilityEffect", "/Game/Burn", "durationPolicy=Infinite", effectsOption);
+    ProcessResult plain = await RunCook("asset-new", "Skeleton", "/Game/Plain", effectsOption);
+    ReportCook("asset-new ability effect", burn.ExitCode == 0 && plain.ExitCode == 0, burn.ExitCode != 0 ? burn : plain);
+    ProcessResult brokenTags = await RunCook("asset-cook", "--profile=Windows", effectsOption);
+    ReportCook("asset-cook ability effect without tags", brokenTags.ExitCode == 1 &&
+        brokenTags.StdErr.Contains("/Game/Burn: error", StringComparison.Ordinal) &&
+        !brokenTags.StdErr.Contains("/Game/Plain: error", StringComparison.Ordinal), brokenTags);
+    File.WriteAllText(tagFile, "{ tags: [ { name: \"State.Burning\" } ] }\n");
+    ProcessResult taggedCook = await RunCook("asset-cook", "--profile=Windows", effectsOption);
+    ReportCook("asset-cook ability effect", taggedCook.ExitCode == 0 && taggedCook.StdErr.Length == 0, taggedCook);
+
+    // 기간이 없는 시간 효과다.
+    ProcessResult endless = await RunCook("asset-new", "AbilityEffect", "/Game/Endless", "durationPolicy=Timed", effectsOption);
+    ReportCook("asset-new ability effect without a duration", endless.ExitCode == 0, endless);
+    ProcessResult refused = await RunCook("asset-cook", "--profile=Windows", effectsOption);
+    ReportCook("asset-cook invalid ability effect", refused.ExitCode == 1 &&
+        refused.StdErr.Contains("InvalidAbilityEffect: /Game/Endless: error", StringComparison.Ordinal) &&
+        !refused.StdErr.Contains("/Game/Burn: error", StringComparison.Ordinal), refused);
+
+    // 연출 에셋(Docs/Design/Abilities 8.5절): 이 프로필은 그래픽이 없어 규칙이 가리키는 연출만 쿠킹한다. 태그가 없어 InvalidAbilityCue다.
+    string cues = Path.Combine(cookDirectory, "Cues");
+    Directory.CreateDirectory(cues);
+    File.WriteAllText(Path.Combine(cues, "Cues.rocksproject"), MinimalProjectDescriptor);
+    string cuesOption = $"--project={cues}";
+    ProcessResult spark = await RunCook("asset-new", "AbilityCue", "/Game/Cues/Spark", cuesOption);
+    ProcessResult loose = await RunCook("asset-new", "Skeleton", "/Game/Loose", cuesOption);
+    ReportCook("asset-new ability cue", spark.ExitCode == 0 && loose.ExitCode == 0, spark.ExitCode != 0 ? spark : loose);
+    ProcessResult unlisted = await RunCook("asset-cook", "--profile=Windows", cuesOption);
+    ReportCook("asset-cook ability cue without graphics", unlisted.ExitCode == 0 &&
+        unlisted.StdOut.StartsWith("asset-cook: Windows published targets 0 ", StringComparison.Ordinal), unlisted);
+    Directory.CreateDirectory(Path.Combine(cues, "Config"));
+    File.WriteAllText(Path.Combine(cues, "Config", "CookSettings.json5"), "{\"alwaysCook\": [\"/Game/Cues/\"]}\n");
+    ProcessResult untagged = await RunCook("asset-cook", "--profile=Windows", cuesOption);
+    ReportCook("asset-cook ability cue", untagged.ExitCode == 1 &&
+        untagged.StdErr.Contains("InvalidAbilityCue: /Game/Cues/Spark: error", StringComparison.Ordinal) &&
+        !untagged.StdErr.Contains("/Game/Loose", StringComparison.Ordinal), untagged);
 }
 finally
 {
@@ -2608,4 +2756,14 @@ partial class Program
         "c98b2884f1f8b4f5c6906590e651aaf9fa8c0db558cfaaa938279f4c3365b6a9" +
         "3e59b49b4f5d130f636f6f6b65642d6d616e69666573742d676f6c64656e2d62" +
         "797465732d7631";
+
+    // 외부 Sparks 모듈 봉투의 golden이다(같은 seed·keyId·버전, scope("rocks.test", "main", "Racing"), 내용
+    // "sparks-module-golden-bytes-v1" — C++ ScriptModuleSignatureTests.cpp의 GoldenHex와 같다).
+    private const string GoldenModuleEnvelopeHex =
+        "52534d4401020000404142434445464748494a4b4c4d4e4f0700000000000000" +
+        "284b572b88fe40d76440e1fb9274502b06055d594c4c2270816d4e412bfefb34" +
+        "1d00000000000000ef411f5d2689854de7f2662e2aaa686f761e556f00180d8e" +
+        "6358940deb210fb11dcb377514ab762dc79d674868d9271a9d9364980ef24489" +
+        "9c1d3d7096cb8a01737061726b732d6d6f64756c652d676f6c64656e2d627974" +
+        "65732d7631";
 }

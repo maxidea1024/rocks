@@ -317,4 +317,58 @@ inline bool SameFailure(const AssetDiagnostic& a, const AssetDiagnostic& b) noex
            a.detail == b.detail && a.asset == b.asset;
 }
 
+// 시험 장면 파일의 경로다.
+inline constexpr StringView ScenePath = "Content/Scene.rasset";
+
+// 파일의 BulkIndex·Bulk 섹션 offset·지문이다.
+struct FileBulk {
+    explicit FileBulk(Allocator& allocator) noexcept : entries(allocator) {
+    }
+
+    Array<PackageBulkEntry> entries;
+    uint64 bulkOffset = 0;
+    PackageFingerprint fingerprint{};
+    AssetId asset{};
+};
+
+inline bool ReadFileBulk(Allocator& allocator, Span<const uint8> file, FileBulk& out) noexcept {
+    auto contents = ReadPackage(allocator, file, EditorReadOptions());
+    if (!contents) {
+        return false;
+    }
+
+    for (const PackageSectionEntry& entry : contents.Value().sections) {
+        out.bulkOffset = entry.kind == PackageSectionKind::Bulk ? entry.offset : out.bulkOffset;
+    }
+
+    out.fingerprint = contents.Value().fingerprint;
+    out.asset = contents.Value().header.assetId;
+    return static_cast<bool>(out.entries.TryAppend(contents.Value().bulkEntries.View()));
+}
+
+inline BulkDataRef RefOf(const PackageBulkEntry& entry) noexcept {
+    BulkDataRef ref;
+    ref.bulkId = entry.bulkId;
+    ref.rawBytes = entry.rawBytes;
+    ref.hash = entry.hash;
+    return ref;
+}
+
+// 장면 파일에 이은 저장소다.
+struct AttachedStore {
+    AttachedStore(AssetEnv& env, Span<const uint8> file) noexcept
+        : files(env.allocator), cache(env.allocator, files), store(env.allocator, cache),
+          bulk(env.allocator) {
+        ready = files.Set(ScenePath, file) && ReadFileBulk(env.allocator, file, bulk) &&
+                store.Attach(ScenePath, bulk.fingerprint, bulk.asset, bulk.bulkOffset,
+                             bulk.entries.View());
+    }
+
+    MemoryPackageFiles files;
+    PackageFileCache cache;
+    FilePackageBulkStore store;
+    FileBulk bulk;
+    bool ready = false;
+};
+
 } // namespace rocks::asset_test

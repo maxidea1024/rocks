@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/Vector3.h>
 #include <Meta/Annotations.h>
@@ -27,6 +28,8 @@ public:
         return RenderVisualizerKind::Sphere;
     }
 
+    // 반지름(cm, scale 전)이다. Sparks에는 setter와 함께 계산 속성 SphereRadius로 보인다.
+    ROCKS_FUNCTION(Pure, ScriptGetter = "SphereRadius")
     float UnscaledSphereRadius() const noexcept {
         return sphereRadius_;
     }
@@ -35,6 +38,7 @@ public:
     float ScaledSphereRadius() const noexcept;
 
     // 오류: 음수·비유한.
+    ROCKS_FUNCTION(ScriptSetter = "SphereRadius")
     Result<void> SetSphereRadius(float radius) noexcept;
 
     // 반지름 sphereRadius의 구다(Docs/Design/PhysicsModule 2.4절 — scale은 Physics가 굽는다).
@@ -54,6 +58,10 @@ protected:
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
 private:
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
     // 편집·경로 쓰기는 setter를 지나 효과를 미룬다. 실행 중 API는 SetSphereRadius다.
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnShapeSizeAssigned", Name = "sphereRadius", Edit,
                    Category = "Shape", Min = 0, Units = "Centimeters",

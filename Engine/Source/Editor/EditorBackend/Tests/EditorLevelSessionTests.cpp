@@ -236,7 +236,16 @@ public:
         lastReadOnly = session.IsReadOnly();
     }
 
+    void OnLevelClosing(EditorLevelSession& session) noexcept override {
+        ++closings;
+        // 문서와 World가 아직 있다.
+        closingAlive = session.IsOpen() && session.Document() != nullptr &&
+                       session.GetWorld() != nullptr && session.Generation() == lastGeneration;
+    }
+
     uint32 calls = 0;
+    uint32 closings = 0;
+    bool closingAlive = false;
     uint64 lastGeneration = 0;
     // 알림 때 세션이 읽기 전용이었는지다(패널이 열림 알림에서 읽는 값).
     bool lastReadOnly = false;
@@ -278,16 +287,19 @@ TEST(EditorLevelSession_OpensAndCloses) {
     // 같은 레벨은 그대로다.
     REQUIRE(levels.Open(FixedId(MainLevelId)));
     CHECK(levels.Generation() == 1 && listener.calls == 1);
+    CHECK(listener.closings == 0);
 
     // 다른 레벨: 앞 것을 닫고(세대 하나) 연다(세대 하나).
     REQUIRE(levels.Open(FixedId(OtherLevelId)));
     CHECK(levels.LevelId() == FixedId(OtherLevelId) && levels.Generation() == 3);
     CHECK(listener.calls == 3 && levels.Documents().Count() == 1);
+    CHECK(listener.closings == 1 && listener.closingAlive);
     CHECK(scene.Info(MainLevelId) == nullptr && scene.Info(OtherLevelId) != nullptr);
     CHECK(levels.LevelPath(path) && path.View() == OtherLevelPath);
 
     REQUIRE(levels.Close());
     CHECK(!levels.IsOpen() && levels.Generation() == 4 && listener.calls == 4);
+    CHECK(listener.closings == 2 && listener.closingAlive);
     CHECK(levels.Documents().Count() == 0 && levels.Document() == nullptr);
     CHECK(scene.Info(OtherLevelId) == nullptr);
 

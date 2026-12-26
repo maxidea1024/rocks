@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ScreenTerrainShadowDraws.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
@@ -131,6 +133,9 @@ struct ScreenPacket {
     // 장면 위에 그릴 UI 프레임이다(LaneUiRenderer::RecordWindows — 대상이 없으면 UI 없음). 대상의
     // 창은 window여야 한다.
     ui::UiFramePacket ui;
+    // 장면이 읽는 UI 표면이다(월드 위젯의 보관 타깃 — Docs/Design/UiToolkit 53.11.7절 UH6e4). 창
+    // 대상이 없는 표면만이고, 장면 그래프보다 먼저 자기 그래프로 그린다.
+    ui::UiFramePacket surfaces;
     Span<const ScreenItem> items;
     // 게임 lane 렌더 장면 연결의 packet이다(Docs/Design/Renderer 23.7절 RS0b4d — 월드 순, 사라진
     // 장면은 먼저 적용한다). 비어 있지 않고 장면 색이 나오면 내장 items 대신 Renderer 장면을 tone
@@ -165,6 +170,8 @@ struct ScreenPacket {
     // 스왑체인과 같은 크기)에 복사하고 lane이 captureSlot 자리에 읽어 둔다(self-test).
     render::RenderHandle capture;
     uint32 captureSlot = 0;
+    // 이 프레임의 번호다(ScreenHost::FramesSubmitted — 1부터).
+    uint64 number = 0;
     // 참이면 장면 대신 텍스처 표시를 그린다(SM6·SM7). 층·mip은 게임 lane이 범위 안으로 맞춘다.
     bool inspecting = false;
     InspectorTexture inspector;
@@ -294,9 +301,20 @@ public:
     // 기능 feature를 이 실행에서 쓸 수 있는가다. 정하는 때와 스레드 규칙은 UpscalerSupport와 같다.
     bool Supports(ScreenFeature feature) const noexcept;
 
+    // 머티리얼을 기다리는 지형이나 지형 편집 표시가 없이 장면을 그린 마지막 프레임의 번호다(없으면
+    // 0). lane이 도는 동안에도 게임 lane에서 읽을 수 있다.
+    uint64 LastCompleteTerrainFrame() const noexcept {
+        return lastCompleteTerrainFrame_.Load<platform::MemoryOrder::Relaxed>();
+    }
+
     // capture 자리의 마지막 픽셀(RGBA8, 첫 행이 위)이다(비었으면 그 자리에 capture가 없었다).
     const Array<uint8>& CapturedPixels(uint32 slot = 0) const noexcept {
         return captured_[slot < captured_.Size() ? slot : 0];
+    }
+
+    // 그 자리의 마지막 capture 프레임이 지형을 그림자에 그린 수다(capture가 없었으면 모두 0).
+    const ScreenTerrainShadowDraws& CapturedTerrainShadowDraws(uint32 slot) const noexcept {
+        return capturedTerrainShadows_[slot < MaxCaptureSlots ? slot : 0];
     }
 
     uint32 CaptureWidth() const noexcept {
@@ -413,6 +431,9 @@ private:
     uint32 tonemapTextureSlot_ = graphics::MaxResourceSlots;
     uint32 inspectorTextureSlots_[InspectorKindCount] = {};
     Array<Array<uint8>> captured_;
+    // capture 자리마다의 지형 그림자 그리기 수와, 지금까지 캐시에 그린 수의 합이다.
+    ScreenTerrainShadowDraws capturedTerrainShadows_[MaxCaptureSlots];
+    uint64 terrainShadowCacheDraws_ = 0;
     uint32 captureWidth_ = 0;
     uint32 captureHeight_ = 0;
     platform::File video_;
@@ -430,6 +451,7 @@ private:
     render::RendererLaneScenes scenes_;
     Array<render::RenderHandle> sceneRetired_;
     Array<render::RendererSceneOutput> sceneOutputs_;
+    platform::Atomic<uint64> lastCompleteTerrainFrame_{0};
     bool scenesWarned_ = false;
     bool opened_ = false;
     // UI를 뺀 프레임의 Warning을 이미 남겼다.

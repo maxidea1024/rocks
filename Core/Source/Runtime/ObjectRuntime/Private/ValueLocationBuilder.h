@@ -6,7 +6,7 @@
 
 namespace rocks {
 
-// ValueLocation을 채운다(ResolveValueLocation과 묶음 단계 풀기 ValueLocationBag만 쓴다).
+// ValueLocation을 채운다(ResolveValueLocation만 쓴다).
 struct ValueLocationBuilder {
     // 내부 값(FieldSchema::element)이 있는 컨테이너 종류다.
     static bool HasContainedValue(ValueKind kind) noexcept {
@@ -83,47 +83,22 @@ struct ValueLocationBuilder {
         out.rootFieldFlags_ = rootFlags;
     }
 
-    // 묶음 멤버(또는 배열 멤버의 원소) 끝 값이다. ops는 칸 안에 주소가 있는 값의 연산이고, slot은
-    // 주소가 없는 값의 접근 표다(둘 중 하나만). 묶음 필드에는 용도 플래그가 없다.
-    static void SetBagValue(ValueLocation& out, const ValueType& value, const RuntimeValueOps* ops,
-                            const ValueSlotAccess* slot) noexcept {
-        out.kind_ = value.kind;
-        out.targetType_ = value.type;
-        out.slotAccess_ = slot;
-        out.ops_ = slot != nullptr ? slot->native : ops;
-        out.canCopy_ = out.ops_ != nullptr && out.ops_->copy != nullptr;
-    }
-
-    // 묶음 멤버의 끝 값에 거기까지 온 경로의 플래그를 준다(root가 묶음이면 0이다).
-    static void SetFlags(ValueLocation& out, uint32 flags, uint32 rootFlags) noexcept {
-        out.flags_ = flags;
-        out.rootFieldFlags_ = rootFlags;
-    }
-
-    // 묶음 컨테이너 멤버 통째의 내부 값 정보다(컨테이너가 아니면 아무것도 하지 않는다).
-    static void SetBagContainer(ValueLocation& out, const FieldSchema& field,
-                                ValueElementAddress element, const RuntimeValueOps* elementOps,
-                                const ValueSlotAccess* elementSlot, ValueArrayResize resize,
-                                ValueContainerCopy erasedCopy) noexcept {
-        if (!HasContainedValue(field.value.kind)) {
+    // C++ 형식 주소가 없는 끝 값의 접근 표다(null이면 아무것도 하지 않는다).
+    static void SetSlotAccess(ValueLocation& out, const ValueSlotAccess* slot) noexcept {
+        if (slot == nullptr) {
             return;
         }
 
-        out.elementKind_ = field.element.kind;
-        out.elementTargetType_ = field.element.type;
-        out.erasedCopy_ = erasedCopy;
-        if (field.value.kind == ValueKind::Array) {
-            out.targetType_ = field.element.type;
-            out.elementAddress_ = element;
-            out.elementOps_ = elementOps;
-            out.elementSlotAccess_ = elementSlot;
-            out.arrayResize_ = resize;
-        }
+        out.slotAccess_ = slot;
+        out.ops_ = slot->native;
+        out.canCopy_ = out.ops_ != nullptr && out.ops_->copy != nullptr;
+    }
 
-        if (field.value.kind == ValueKind::Map) {
-            out.keyKind_ = field.key.kind;
-            out.keyTargetType_ = field.key.type;
-        }
+    // 형식 지움 컨테이너 통째의 원소 접근 표와 복사다(그 밖은 둘 다 null).
+    static void SetErasedContainer(ValueLocation& out, const ValueSlotAccess* elementSlot,
+                                   ValueContainerCopy copy) noexcept {
+        out.elementSlotAccess_ = elementSlot;
+        out.erasedCopy_ = copy;
     }
 };
 

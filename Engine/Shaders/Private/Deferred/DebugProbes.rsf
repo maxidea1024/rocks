@@ -25,6 +25,7 @@ bool IlluminanceMeterStampCovers(float4 svPosition) {
 // UE WriteOutMaterial 값이다(법선은 dummy 대상에 가므로 쓰이지 않는다).
 GBufferTargets IlluminanceMeterStampTargets() {
     GBufferData data;
+    data.staticLighting = false;
     data.normal = float3(0.0, 0.0, 1.0);
     data.baseColor = float3(1.0, 1.0, 1.0);
     data.metallic = 0.0;

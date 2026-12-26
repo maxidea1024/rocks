@@ -308,9 +308,10 @@ TEST(ScriptWorld_ShareRegenerationRebasesBothWorlds) {
     REQUIRE(applied);
     CHECK(applied.Value().regenerated == 2);
     CHECK(applied.Value().regenerationLost == 0);
-    // 쓴 필드: 두 Walker Steps, main Gear Value. 소유 component는 두 World에서 짝이다(32.71절).
+    // 쓴 필드: 두 Walker Steps, main Gear Value. 소유 component(Gear와 기본 root)는 두 World에서
+    // 짝이다(32.71절).
     CHECK(applied.Value().regenerationValues.moved == 3);
-    CHECK(applied.Value().regeneratedParts == 2);
+    CHECK(applied.Value().regeneratedParts == 4);
 
     const ObjectHandle mainFresh = mainWorld.FindActorByEntityId(mainEntity);
     const ObjectHandle sideFresh = sideWorld.FindActorByEntityId(sideEntity);

@@ -47,7 +47,8 @@ struct UiFramePass {
     float sigma = 0.0f;
 };
 
-// 그리기 대상 하나다. window가 비었으면 renderTarget(오프스크린)에 그린다.
+// 그리기 대상 하나다. window가 비었으면 renderTarget(오프스크린)에 그린다. surfacesOnly면 둘 다
+// 없고 passes만 그린다(UiDrawBuffer::AddSurfaces).
 struct UiFrameTarget {
     UiWindowSurfaceId window{};
     render::RenderHandle renderTarget{};
@@ -55,6 +56,7 @@ struct UiFrameTarget {
     UiTargetBlendSpace blendSpace = UiTargetBlendSpace::Gamma;
     uint32 width = 0;
     uint32 height = 0;
+    bool surfacesOnly = false;
     LinearColor clear{0, 0, 0, 1};
     UiFrameBatch batch;
     Span<UiFramePass> passes;

@@ -219,7 +219,8 @@ AnimationCompositionPlayer::CopyLinkOverrides(AnimationCompositionHandle handle,
 AnimationCompositionHandle AnimationCompositionPlayer::Active(Name slotGroup) const noexcept {
     AnimationCompositionHandle active;
     for (const UniquePtr<Instance>& instance : instances_) {
-        if (instance->IsActive() && instance->Data().slotGroup == slotGroup) {
+        const bool isWanted = slotGroup.IsNone() || instance->Data().slotGroup == slotGroup;
+        if (isWanted && instance->IsActive()) {
             active = instance->Handle();
         }
     }

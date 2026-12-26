@@ -162,8 +162,8 @@ void VoxelClipmap::ReturnUnusedBrick(Page& page) noexcept {
     }
 }
 
-Result<void> VoxelClipmap::Update(const Vec3d& camera,
-                                  Span<const VoxelOccupant> occupants) noexcept {
+Result<void> VoxelClipmap::Update(const Vec3d& camera, Span<const VoxelOccupant> occupants,
+                                  Span<const uint8> windowPages) noexcept {
     changedLevels_ = 0;
     if (!configured_) {
         return Result<void>::Success();
@@ -174,14 +174,16 @@ Result<void> VoxelClipmap::Update(const Vec3d& camera,
     rowNodes_.Clear();
     for (Page& page : pages_) {
         page.firstRow = NoRow;
+        page.windowPage = false;
     }
 
     const int32 n = static_cast<int32>(settings_.pagesPerAxis);
     const usize total = PageTableTexelCount();
+    const bool hasWindowPages = windowPages.Size() == total;
+    usize windowPage = 0;
     bool outOfMemory = false;
     for (uint32 level = 0; level < settings_.levels; ++level) {
-        const IntVec3 center = VoxelPageOf(settings_, level, camera);
-        const IntVec3 nextOrigin(center.x - n / 2, center.y - n / 2, center.z - n / 2);
+        const IntVec3 nextOrigin = VoxelWindowOriginAt(settings_, level, camera);
         if (origins_[level] != nextOrigin) {
             changedLevels_ |= 1u << level;
             origins_[level] = nextOrigin;
@@ -206,32 +208,41 @@ Result<void> VoxelClipmap::Update(const Vec3d& camera,
                      });
         }
 
-        for (uint32 layer = 0; layer < VoxelLayerCount; ++layer) {
-            EachPage(
-                PageRange{origin, IntVec3(origin.x + n - 1, origin.y + n - 1, origin.z + n - 1)},
-                [&](const IntVec3& world) noexcept {
-                    Page& page = pages_[layer * total + SlotOf(level, world)];
-                    const bool occupied = page.firstRow != NoRow;
-                    if (page.live && page.page == world && page.occupied == occupied) {
-                        return;
-                    }
+        const PageRange window{origin,
+                               IntVec3(origin.x + n - 1, origin.y + n - 1, origin.z + n - 1)};
+        if (hasWindowPages) {
+            const usize base = static_cast<usize>(VoxelLayer::Static) * total;
+            EachPage(window, [&](const IntVec3& world) noexcept {
+                pages_[base + SlotOf(level, world)].windowPage = windowPages[windowPage++] != 0;
+            });
+        }
 
-                    // 창을 떠났거나 점유가 바뀐 칸이다. 새 페이지는 아직 만들지 않았다.
-                    const bool stays = page.live && page.page == world;
-                    const uint32 before = TableValue(page);
-                    ReleaseBrick(page, level);
-                    const uint32 firstRow = page.firstRow;
-                    page = Page{};
-                    page.page = world;
-                    page.firstRow = firstRow;
-                    page.live = true;
-                    page.occupied = occupied;
-                    MarkPage(page);
-                    // 창이 움직여 바뀐 칸은 위에서 단계를 적었다.
-                    if (stays && TableValue(page) != before) {
-                        changedLevels_ |= 1u << level;
-                    }
-                });
+        for (uint32 layer = 0; layer < VoxelLayerCount; ++layer) {
+            EachPage(window, [&](const IntVec3& world) noexcept {
+                Page& page = pages_[layer * total + SlotOf(level, world)];
+                const bool occupied = page.firstRow != NoRow || page.windowPage;
+                if (page.live && page.page == world && page.occupied == occupied) {
+                    return;
+                }
+
+                // 창을 떠났거나 점유가 바뀐 칸이다. 새 페이지는 아직 만들지 않았다.
+                const bool stays = page.live && page.page == world;
+                const uint32 before = TableValue(page);
+                ReleaseBrick(page, level);
+                const uint32 firstRow = page.firstRow;
+                const bool inWindowPages = page.windowPage;
+                page = Page{};
+                page.page = world;
+                page.firstRow = firstRow;
+                page.windowPage = inWindowPages;
+                page.live = true;
+                page.occupied = occupied;
+                MarkPage(page);
+                // 창이 움직여 바뀐 칸은 위에서 단계를 적었다.
+                if (stays && TableValue(page) != before) {
+                    changedLevels_ |= 1u << level;
+                }
+            });
         }
     }
 
@@ -461,6 +472,11 @@ Result<void> VoxelClipmap::TakeUpdates(const VoxelUpdateBudget& budget, VoxelPag
     take(nextUnbuilt, unbuilt, budget.pages, budget.probes);
     return state.outOfMemory ? Result<void>::Failure(ErrorCode::OutOfMemory)
                              : Result<void>::Success();
+}
+
+bool VoxelClipmap::InWindowPages(const VoxelPageUpdate& page) const noexcept {
+    const Page* entry = Find(page.layer, page.level, page.page);
+    return entry != nullptr && entry->windowPage;
 }
 
 IntVec3 VoxelClipmap::WindowOrigin(uint32 level) const noexcept {

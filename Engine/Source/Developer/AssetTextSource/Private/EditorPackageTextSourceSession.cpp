@@ -3,6 +3,7 @@
 #include "AssetTextSourceAllocator.h"
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/ProjectLayout.h>
+#include <AssetDatabase/ProjectPluginMounts.h>
 #include <AssetRuntime/PackageFormat.h>
 #include <AssetTextSource/EditorPackageTextSource.h>
 #include <Core/Build/BuildInfo.h>
@@ -66,7 +67,20 @@ Result<void> SessionInitializeLayout(EditorPackageTextSourceSession::Impl& impl,
         return resolved;
     }
 
-    return impl.layout.Initialize(directory.View(), engineRoot);
+    if (auto made = impl.layout.Initialize(directory.View(), engineRoot); !made) {
+        return made;
+    }
+
+    // 플러그인 콘텐츠의 문구도 모은다(Docs/Design/AssetSystem 4.8절 10).
+    String error(allocator);
+    auto mounted = MountProjectPlugins(impl.layout, error);
+    if (!mounted) {
+        Log::Error(LogPackageTextSession,
+                   "The project plugin content could not be mounted: {Reason} ({Error})",
+                   error.View(), ErrorCodeName(mounted.Error()));
+    }
+
+    return mounted;
 }
 
 Result<void> SessionOpenService(EditorPackageTextSourceSession::Impl& impl) noexcept {
@@ -117,8 +131,8 @@ EditorPackageTextSourceSession::Create(TypeRegistry& types, StringView projectRo
         return Result<Out>::Failure(service.Error());
     }
 
-    auto source = UniquePtr<EditorPackageTextSource>::TryMake(
-        allocator, types, state.names, state.layout, *state.service, nullptr);
+    auto source = UniquePtr<EditorPackageTextSource>::TryMake(allocator, types, state.names,
+                                                              state.layout, *state.service);
     if (!source) {
         return Result<Out>::Failure(source.Error());
     }

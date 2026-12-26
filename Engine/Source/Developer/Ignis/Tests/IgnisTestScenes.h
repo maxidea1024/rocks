@@ -105,6 +105,8 @@ inline constexpr StringView CornellMeshPath = "/Game/Ignis/CornellCube";
 enum class BakeTestUvs : uint8 {
     None,
     CubeFaces,
+    // 정육면체 대신 위도·경도 UV를 가진 구다(지름 1 — 축소 LOD 시험).
+    Sphere,
 };
 
 // MakeBakeTestMesh의 메시 모양이다.
@@ -116,6 +118,8 @@ struct BakeTestMeshSpec {
     uint64 variant = 0;
     uint32 sourceLods = 1;
     uint32 reducedLods = 0;
+    // 원본 없는 LOD가 남기는 삼각형 비율이다.
+    float reducedPercent = 1.0f;
     bool emptySources = false;
     // 참이면 면이 안쪽을 본다(하늘 돔).
     bool inward = false;
@@ -241,9 +245,11 @@ inline Result<void> StoreCube(EditorPackageSet& set, AssetId id, BakeTestUvs uvs
     MeshSource cube(allocator);
     // 점을 원점에 대칭하면 감기 방향은 그대로인데 면이 뒤집힌다.
     const float size = inward ? -1.0f : 1.0f;
-    const bool built = uvs == BakeTestUvs::None ? mesh_tools_test::BuildCubeShape(cube, size)
-                                                : mesh_tools_test::BuildCube(cube, size);
-    if (!built || !MarkEdgesHard(cube)) {
+    const bool sphere = uvs == BakeTestUvs::Sphere;
+    const bool built = sphere ? mesh_tools_test::BuildUvSphere(cube, 0.5f, 48, 24)
+                       : uvs == BakeTestUvs::None ? mesh_tools_test::BuildCubeShape(cube, size)
+                                                  : mesh_tools_test::BuildCube(cube, size);
+    if (!built || (!sphere && !MarkEdgesHard(cube))) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -565,6 +571,10 @@ inline Result<AssetId> MakeBakeTestMesh(EditorPackageSet& set, uint64 guidSeed,
         StaticMeshSourceLod lod(allocator);
         lod.build.generateLightmapUVs = spec.generateLightmapUvs;
         lod.hasSource = !spec.emptySources && index < spec.sourceLods;
+        if (index >= spec.sourceLods) {
+            lod.reduction.percentTriangles = spec.reducedPercent;
+        }
+
         if (lod.hasSource) {
             if (auto stored = detail::StoreCube(set, id, spec.uvs, spec.inward, lod.source);
                 !stored) {

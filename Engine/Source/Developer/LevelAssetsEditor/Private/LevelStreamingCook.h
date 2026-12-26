@@ -48,6 +48,8 @@ struct LevelStreamingCookState final : LevelStreamingSplitState {
     LevelStreamingCookHost cookHost;
     // 압축한 셀 본문이다(쿠킹 패키지를 다 쓸 때까지 bulk가 빌린다).
     Array<Array<uint8>> packed;
+    // 셀 본문의 Sparks 클래스가 쓰는 에셋의 공급이다(없으면 null).
+    const ScriptClassCookSource* scripts = nullptr;
 };
 
 // 인코딩한 셀 본문(parts — 셀 번호 순)을 bulk에 두고 셀 표를 out에 만든다. parts와 state는 쿠킹

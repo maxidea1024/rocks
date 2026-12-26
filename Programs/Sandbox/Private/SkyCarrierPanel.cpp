@@ -1,14 +1,14 @@
 #include "SkyCarrierPanel.h"
 
 #include "SkyCarrierLayout.h"
+#include "SkyCarrierMeshMaterial.h"
 #include "SkyCarrierRig.h"
 
 #include <Core/Math/Color.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/NamePool.h>
+#include <World/Materials/RenderMaterialScene.h>
 #include <World/World.h>
-#include <WorldIntegration/Components/MeshComponent.generated.h>
-#include <WorldIntegration/Components/MeshComponent.h>
 
 namespace sandbox {
 
@@ -63,24 +63,8 @@ rocks::Result<void> SkyCarrierPanel::Create(rocks::World& world, rocks::ObjectHa
         }
     }
 
-    const Screen screens[] = {{glass, SkyCarrierLifterHudSlot}, {body, SkyCarrierLifterScreenSlot}};
-    for (rocks::usize index = 0; index < 2; ++index) {
-        const Screen& screen = screens[index];
-        if (screen.mesh.IsNull()) {
-            continue;
-        }
-
-        rocks::Result<void> created = world.With<rocks::MeshComponent>(
-            screen.mesh, [&screen](rocks::MeshComponent& component) noexcept {
-                return component.CreateDynamicMaterialInstance(screen.slot);
-            });
-        if (!created) {
-            return created;
-        }
-
-        screens_[index] = screen;
-    }
-
+    screens_[0] = {glass, SkyCarrierLifterHudSlot};
+    screens_[1] = {body, SkyCarrierLifterScreenSlot};
     return rocks::Result<void>::Success();
 }
 
@@ -125,20 +109,25 @@ rocks::Result<void> SkyCarrierPanel::Update(rocks::World& world, const SkyCarrie
             continue;
         }
 
-        rocks::Result<void> sent = world.With<rocks::MeshComponent>(
-            screen.mesh, [this, slot = screen.slot, &vectors,
-                          &scalars](rocks::MeshComponent& component) noexcept {
-                rocks::Result<void> result = rocks::Result<void>::Success();
-                for (rocks::usize index = 0; index < VectorCount && result; ++index) {
-                    result = component.SetMaterialVector(slot, vectors_[index], vectors[index]);
-                }
+        const auto material = SkyCarrierMeshMaterial(world, screen.mesh, screen.slot);
+        if (!material) {
+            return rocks::Result<void>::Failure(material.Error());
+        }
 
-                for (rocks::usize index = 0; index < ScalarCount && result; ++index) {
-                    result = component.SetMaterialScalar(slot, scalars_[index], scalars[index]);
-                }
+        if (material.Value().IsNull()) {
+            continue;
+        }
 
-                return result;
-            });
+        rocks::RenderMaterialScene& materials = *world.GetRenderMaterialScene();
+        rocks::Result<void> sent = rocks::Result<void>::Success();
+        for (rocks::usize index = 0; index < VectorCount && sent; ++index) {
+            sent = materials.SetVector(material.Value(), vectors_[index], vectors[index]);
+        }
+
+        for (rocks::usize index = 0; index < ScalarCount && sent; ++index) {
+            sent = materials.SetScalar(material.Value(), scalars_[index], scalars[index]);
+        }
+
         if (!sent) {
             return sent;
         }

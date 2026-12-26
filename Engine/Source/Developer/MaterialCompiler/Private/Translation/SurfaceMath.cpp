@@ -9,6 +9,8 @@ namespace {
 
 // 세 성분 평균의 무게다(UE dot(v, 0.33.xxx) — S:3233, 1/3이 아니라 UE 값 그대로).
 constexpr float SurfaceMathThird = 0.33f;
+// F0이 유전체의 끝에서 금속까지 가는 폭이다(UE F0ToMetallic).
+constexpr float SurfaceMetalF0Range = 0.4f - SurfaceDielectricF0;
 
 } // namespace
 
@@ -214,6 +216,10 @@ IrValueId SurfaceMath::Component(IrValueId value, uint8 index) noexcept {
 
 IrValueId SurfaceMath::Max3(IrValueId value) noexcept {
     return Max(Max(Component(value, 0), Component(value, 1)), Component(value, 2));
+}
+
+IrValueId SurfaceMath::MetallicOfF0(IrValueId f0Max) noexcept {
+    return Saturate(Div(Sub(f0Max, Scalar(SurfaceDielectricF0)), Scalar(SurfaceMetalF0Range)));
 }
 
 IrValueId SurfaceMath::Min3(IrValueId value) noexcept {

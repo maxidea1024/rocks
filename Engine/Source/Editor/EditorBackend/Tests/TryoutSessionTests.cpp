@@ -1,6 +1,7 @@
 #include "EditorAssetSessionTestSupport.h"
 #include "TryoutSessionTestSupport.h"
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Tryout/TryoutSession.h>
 #include <Gameplay/GameInstanceClient.h>
@@ -342,7 +343,7 @@ TEST(TryoutSession_MainLevelOverrideDecidesDirector) {
         // 편집 World의 주 Level이었는지는 복사 표시다(시험 편집 레벨은 CreateLevel이라 주가
         // 아니다).
         const bool encoded = written && SyncLevelsForTryout(*scene.edit) &&
-                             EncodeLevelForTryout(env.allocator, *scene.edit, level, nullptr, body);
+                             EncodeLevelForTryout(env.allocator, *scene.edit, level, body);
         body.main = main;
         return encoded;
     };
@@ -485,6 +486,14 @@ public:
         return type;
     }
 
+    Result<void> Initialize(Engine&) noexcept override {
+        if (stopping != nullptr) {
+            stopping->RequestStop();
+        }
+
+        return Result<void>::Success();
+    }
+
     void OnFrameBegin(Engine&) noexcept override {
         if (session != nullptr) {
             auto found = session->FindEngineSubsystem<TryoutFindProbeSubsystem>();
@@ -495,6 +504,8 @@ public:
 
     // 프레임 안에서 부를 세션과 그 결과다(시험 한 개가 쓴다).
     inline static TryoutSession* session = nullptr;
+    // 시작하는 가운데 끝내기를 요청할 세션이다.
+    inline static TryoutSession* stopping = nullptr;
     inline static ErrorCode inFrame = ErrorCode::None;
     inline static uint32 frames = 0;
 };
@@ -538,6 +549,39 @@ TEST(TryoutSession_FindEngineSubsystem) {
     CHECK(session.State() == TryoutState::Stopped);
     auto late = session.FindEngineSubsystem<TryoutFindProbeSubsystem>();
     CHECK(!late && late.Error() == ErrorCode::WrongContext);
+}
+
+// 시작하는 가운데 온 끝내기 요청은 시작을 마친 뒤 첫 Step이 처리한다. 프레임은 돌지 않는다. 시작
+// 전의 요청은 남지 않는다.
+TEST(TryoutSession_StopRequestedWhileStarting) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditScene scene(env);
+    REQUIRE(scene.ready);
+    EngineGroupHold group;
+    REQUIRE(group.held);
+    const EngineSubsystemType engineSubsystems[] = {TryoutFindProbeSubsystem::Type()};
+    for (const bool during : {false, true}) {
+        TryoutSession session(env.allocator);
+        session.RequestStop();
+        TryoutStartArgs args = SessionArgs(11);
+        args.subsystems = Span<const EngineSubsystemType>(engineSubsystems);
+        TryoutLevelBody body(env.allocator);
+        REQUIRE(scene.Copy(body));
+        TryoutFindProbeSubsystem::stopping = during ? &session : nullptr;
+        const bool started = static_cast<bool>(session.Start(Move(args), Move(body)));
+        TryoutFindProbeSubsystem::stopping = nullptr;
+        REQUIRE(started);
+        CHECK(session.State() == TryoutState::Running);
+        REQUIRE(session.Step());
+        CHECK(session.State() == (during ? TryoutState::Stopped : TryoutState::Running));
+        CHECK(session.Frames() == (during ? 0u : 1u));
+        if (!during) {
+            session.RequestStop();
+            REQUIRE(session.Step());
+            CHECK(session.State() == TryoutState::Stopped);
+        }
+    }
 }
 
 // 설정한 목록을 읽지 못하면 Tryout이 시작하지 않는다(ScriptGameSubsystem Initialize 실패 — e-D6,

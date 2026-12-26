@@ -65,8 +65,8 @@ bool CustomUses(const MaterialTranslation& out, StringView name) noexcept {
 }
 
 bool CustomListed(const MaterialTranslation& out, StringView name) noexcept {
-    for (StringView item : out.customOutputs) {
-        if (item == name) {
+    for (const IrCustomOutput& item : out.module.CustomOutputs()) {
+        if (item.name == name) {
             return true;
         }
     }

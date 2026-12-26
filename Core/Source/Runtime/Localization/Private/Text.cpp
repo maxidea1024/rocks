@@ -191,6 +191,39 @@ Result<TextNode*> NewDateTimeTextNode(int64 ticks, bool wallClock) noexcept {
     return created;
 }
 
+Result<TextNode*> NewDurationTextNode(int64 ticks) noexcept {
+    auto created = NewTextNode(TextKind::Duration);
+    if (created) {
+        created.Value()->signedValue = ticks;
+    }
+
+    return created;
+}
+
+Result<TextNode*> NewCurrencyTextNode(const TextCurrency& amount) noexcept {
+    auto created = NewTextNode(TextKind::Currency);
+    if (created) {
+        created.Value()->currency = amount;
+    }
+
+    return created;
+}
+
+Result<TextNode*> NewCaseMapTextNode(TextNode& source, bool upperCase) noexcept {
+    auto created = NewTextNode(TextKind::CaseMap);
+    if (!created) {
+        return created;
+    }
+
+    if (!RetainText(&source)) {
+        platform::Fatal("Text reference count overflow");
+    }
+
+    created.Value()->pattern = &source;
+    created.Value()->upperCase = upperCase;
+    return created;
+}
+
 } // namespace rocks::detail
 
 namespace rocks {
@@ -214,6 +247,10 @@ TextArgumentValue::TextArgumentValue(const DateTime& utc) noexcept
 
 TextArgumentValue::TextArgumentValue(const TextWallClock& wall) noexcept
     : kind_(Kind::WallTime), signed_(wall.time.Ticks()) {
+}
+
+TextArgumentValue::TextArgumentValue(const TimeSpan& span) noexcept
+    : kind_(Kind::Duration), signed_(span.Ticks()) {
 }
 
 Text::Text(Text&& other) noexcept : node_(other.node_) {
@@ -436,7 +473,8 @@ Text Text::Format(const Text& pattern, Span<const TextArgument> arguments) noexc
         }
     }
 
-    // 인자마다 넘긴 값의 종류다(Text·코드 문구는 Text, 정수·실수는 Number, 시각은 DateTime).
+    // 인자마다 넘긴 값의 종류다(Text·코드 문구는 Text, 정수·실수는 Number, 시각은 DateTime,
+    // 기간은 Duration, 금액은 Currency).
     TextArgumentUse provided[MaxTextArguments];
     for (usize index = 0; index < arguments.Size(); ++index) {
         switch (arguments[index].value.kind_) {
@@ -452,6 +490,12 @@ Text Text::Format(const Text& pattern, Span<const TextArgument> arguments) noexc
         case TextArgumentValue::Kind::UtcTime:
         case TextArgumentValue::Kind::WallTime:
             provided[index] = TextArgumentUse::DateTime;
+            break;
+        case TextArgumentValue::Kind::Duration:
+            provided[index] = TextArgumentUse::Duration;
+            break;
+        case TextArgumentValue::Kind::Currency:
+            provided[index] = TextArgumentUse::Currency;
             break;
         }
     }
@@ -511,6 +555,16 @@ Text Text::Format(const Text& pattern, Span<const TextArgument> arguments) noexc
             }
 
             value = made.Value();
+        } else if (argument.value.kind_ == TextArgumentValue::Kind::Duration ||
+                   argument.value.kind_ == TextArgumentValue::Kind::Currency) {
+            auto made = argument.value.kind_ == TextArgumentValue::Kind::Duration
+                            ? detail::NewDurationTextNode(argument.value.signed_)
+                            : detail::NewCurrencyTextNode(argument.value.currency_);
+            if (!made) {
+                return Text();
+            }
+
+            value = made.Value();
         } else {
             auto made =
                 argument.value.kind_ == TextArgumentValue::Kind::SignedInteger
@@ -529,6 +583,23 @@ Text Text::Format(const Text& pattern, Span<const TextArgument> arguments) noexc
     }
 
     return owned;
+}
+
+Text Text::ToUpper() const noexcept {
+    return MapCase(true);
+}
+
+Text Text::ToLower() const noexcept {
+    return MapCase(false);
+}
+
+Text Text::MapCase(bool upperCase) const noexcept {
+    if (IsEmpty()) {
+        return Clone();
+    }
+
+    auto created = detail::NewCaseMapTextNode(*node_, upperCase);
+    return created ? Text(created.Value()) : Text();
 }
 
 Result<void> Text::TryGetPersistentForm(TextPersistentView& out) const noexcept {
@@ -558,28 +629,48 @@ Result<void> Text::TryGetPersistentForm(TextPersistentView& out) const noexcept 
     case detail::TextKind::Integer:
     case detail::TextKind::Number:
     case detail::TextKind::DateTime:
+    case detail::TextKind::Duration:
+    case detail::TextKind::Currency:
+    case detail::TextKind::CaseMap:
         break;
     }
 
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 
+namespace {
+
+// 대소문자를 바꾼 문구를 벗긴 원본 노드다(빈 Text면 null). 게시된 노드는 불변이므로 잠그지 않고
+// 읽는다.
+const detail::TextNode* UncasedTextNode(const detail::TextNode* node) noexcept {
+    while (node != nullptr && node->kind == detail::TextKind::CaseMap) {
+        node = node->pattern;
+    }
+
+    return node;
+}
+
+} // namespace
+
 StringView Text::SourcePattern() const noexcept {
-    if (!node_) {
+    const detail::TextNode* node = UncasedTextNode(node_);
+    if (!node) {
         return StringView();
     }
 
-    // 게시된 노드는 불변이므로 잠그지 않고 읽는다. Format의 pattern은 원문 문구(Invariant·
-    // Localized)만 받으므로 한 단계만 내려간다.
-    switch (node_->kind) {
+    // Format의 pattern은 원문 문구(Invariant·Localized)만 받으므로 한 단계만 내려간다.
+    switch (node->kind) {
     case detail::TextKind::Invariant:
     case detail::TextKind::Localized:
-        return node_->source.View();
+        return node->source.View();
     case detail::TextKind::Format:
-        return node_->pattern != nullptr ? node_->pattern->source.View() : StringView();
+        return node->pattern != nullptr ? node->pattern->source.View() : StringView();
     case detail::TextKind::Integer:
     case detail::TextKind::Number:
     case detail::TextKind::DateTime:
+    case detail::TextKind::Duration:
+    case detail::TextKind::Currency:
+    case detail::TextKind::CaseMap:
         break;
     }
 
@@ -587,9 +678,9 @@ StringView Text::SourcePattern() const noexcept {
 }
 
 bool Text::IsEmpty() const noexcept {
-    // 게시된 노드는 불변이므로 잠그지 않고 읽는다.
-    return node_ == nullptr ||
-           (node_->kind == detail::TextKind::Invariant && node_->source.View().IsEmpty());
+    const detail::TextNode* node = UncasedTextNode(node_);
+    return node == nullptr ||
+           (node->kind == detail::TextKind::Invariant && node->source.View().IsEmpty());
 }
 
 namespace {
@@ -629,6 +720,13 @@ bool SameNumber(const detail::TextNode& left, const detail::TextNode& right) noe
     return false;
 }
 
+// 두 금액 인자가 같은지 본다(저장 byte와 같은 기준 — 만든 방법·코드·값, 실수는 비트).
+bool SameCurrency(const TextCurrency& left, const TextCurrency& right) noexcept {
+    return left.IsMinorUnits() == right.IsMinorUnits() && left.Code() == right.Code() &&
+           left.UnitDigits() == right.UnitDigits() && left.MinorUnits() == right.MinorUnits() &&
+           platform::BitCast<uint64>(left.Amount()) == platform::BitCast<uint64>(right.Amount());
+}
+
 // 두 노드의 이력 구조가 같은지 본다(Text::IsIdentical). 예산을 넘으면 다르다로 답한다. 깊이는
 // maxDepth(64 이하)로 막히므로 재귀 깊이도 그만큼이다.
 bool SameNode(const detail::TextNode& left, const detail::TextNode& right, uint32 depth,
@@ -655,6 +753,18 @@ bool SameNode(const detail::TextNode& left, const detail::TextNode& right, uint3
 
     if (left.kind == detail::TextKind::DateTime &&
         (left.signedValue != right.signedValue || left.wallClock != right.wallClock)) {
+        return false;
+    }
+
+    if (left.upperCase != right.upperCase) {
+        return false;
+    }
+
+    if (left.kind == detail::TextKind::Duration && left.signedValue != right.signedValue) {
+        return false;
+    }
+
+    if (left.kind == detail::TextKind::Currency && !SameCurrency(left.currency, right.currency)) {
         return false;
     }
 

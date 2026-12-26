@@ -1,4 +1,4 @@
-#include "SoundGraphEditorTestSupport.h"
+#include "SoundGraphInspectorTestSupport.h"
 
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/AssetIndex.h>
@@ -95,6 +95,31 @@ struct CheckScene : WindowScene {
             ui::PointerEvent release{ui::PointerEventType::Up, at};
             release.button = input::MouseButton::Left;
             if (!app.RoutePointer(press) || !app.RoutePointer(release) || !Paint()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+};
+
+// 진짜 Inspector를 세부 내용으로 쓰는 장면이다.
+struct CaptureScene : CheckScene, InspectorDetails {
+    CaptureScene(const char* projectTag, const char* engineTag) noexcept
+        : CheckScene(projectTag, engineTag), InspectorDetails(static_cast<EditorScene&>(*this)) {
+        ready = ready && inspectorReady;
+    }
+
+    // 대리 객체의 타입 등록이 빠지기 전에 창 내용을 놓는다.
+    ~CaptureScene() noexcept {
+        CloseContent();
+    }
+
+    // 셸처럼 밀린 일을 하며 프레임을 돌린다. 이름 편집이 열리고 마커가 붙는다.
+    bool DrawFrames() noexcept {
+        for (uint32 frame = 0; frame < 4; ++frame) {
+            registration.Tick();
+            if (!Paint()) {
                 return false;
             }
         }
@@ -434,27 +459,38 @@ TEST(EditorAudio_SoundGraphDoubleClickOpensPatch) {
     CHECK(scene.NoticeIs(0, "Patch could not be opened", ErrorCodeName(ErrorCode::NotFound)));
 }
 
-// 셸 self-test는 멤버 화면과 오류 마커 화면을 한 번씩 남기고 그래프를 되돌린다.
+// 셸 self-test는 멤버 화면과 오류 마커 화면을 한 번씩, 세부 화면을 두 번 남기고 그래프를 되돌린다.
 TEST(EditorAudio_SoundGraphSelfCheckCapturesErrors) {
-    CheckScene scene("sound-graph-capture", "sound-graph-capture-engine");
-    REQUIRE(scene.ready && scene.Register() && scene.OpenNew("/Game/Sounds/SG_Capture"));
+    CaptureScene scene("sound-graph-capture", "sound-graph-capture-engine");
+    REQUIRE(scene.ready && scene.Register());
+    REQUIRE(scene.OpenNew("/Game/Sounds/SG_Capture"));
     uint32 members = 0;
+    uint32 details = 0;
     uint32 errors = 0;
     usize markers = 0;
     const usize clean = scene.ErrorMarkers();
     editor::PanelSelfCheckContext context;
+    context.drawFrames = editor::PanelSelfCheckDrawFrames::CreateLambda(
+        [&scene]() noexcept { return scene.DrawFrames(); });
     context.capture =
         editor::PanelSelfCheckCapture::CreateLambda([&](StringView fileName) noexcept {
-            // 셸처럼 프레임을 돌려 이름 편집이 열리고 마커가 붙게 한다.
-            for (uint32 frame = 0; frame < 4; ++frame) {
-                scene.registration.Tick();
-                if (!scene.Paint()) {
-                    return false;
-                }
+            if (!scene.DrawFrames()) {
+                return false;
             }
 
             if (fileName == "SoundGraphMembersWindow.ppm") {
                 ++members;
+                return true;
+            }
+
+            if (fileName == "SoundGraphMemberDetails.ppm" ||
+                fileName == "SoundGraphArrayDetails.ppm") {
+                ++details;
+                if (details == 2) {
+                    // 재생 화면은 UI 텍스처가 있어야 그리므로 셸 self-test가 본다.
+                    context.drawFrames = {};
+                }
+
                 return true;
             }
 
@@ -464,7 +500,7 @@ TEST(EditorAudio_SoundGraphSelfCheckCapturesErrors) {
         });
     CHECK(scene.preview.extensions.RunAssetEditorSelfCheck(ObjectTypeIdOf<SoundGraph>(),
                                                            *scene.content.element, context));
-    CHECK(clean == 0 && members == 1 && errors == 1 && markers == 1);
+    CHECK(clean == 0 && members == 1 && details == 2 && errors == 1 && markers == 1);
     REQUIRE(scene.Paint());
     CHECK(scene.Checker().State() == SoundGraphCheckState::Valid && scene.ErrorMarkers() == 0);
 }

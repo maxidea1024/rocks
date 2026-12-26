@@ -311,7 +311,7 @@ Sandbox(실행 파일)에 둔다. 엔진 층에는 SM3 셰이더와 그 타입�
      - Element 층(UiFramework `AnchorCanvas`·`Frame`·`VerticalStack`·`ProgressBar`)으로 만든다. 위젯 층·UiScreens는 UT5 화면 stack이 생기면 그것으로 바꾼다.
      - 모양: 왼쪽 아래 패널 하나에 진행 막대 셋이다. 막대 영역 뒤는 배경 흐림(`BackgroundBlur`, 2 픽셀 — 패널 여백 3보다 작아 장면을 섞지 않는다)이다. UI 흐림 셰이더와 pass 안 배경 복사가 장치마다 돈다. 위에서부터 표시 목록 위치((고른 항목 + 1)/항목 수), mip((mip + 1)/mip 수), 층((층 + 1)/층 수)이다. 장면이면 모두 0이다. 배율은 창 높이 360 픽셀마다 1(정수, 최소 1)이다.
      - 게임 lane: `ScreenOverlay`가 `ui::Application`(루트 `AnchorCanvas`)을 가진다. 프레임마다 막대 값을 넣고 `UpdatePaintCache` → `DrawBatch::Update` → draw buffer `AddWindow(창 id, 크기)` → `LaneUiRenderer::RecordWindows(그 프레임 arena)` 순으로 packet을 만든다. 글자·벡터 이미지가 없어 atlas 업로드는 없다.
-     - 입력: 패널은 입력을 받지 않는다(Application에 입력을 넘기지 않는다 — hit test·초점 없음). 카메라·텍스처 표시 입력은 그대로다. F1이 패널을 켜고 끈다. 기본은 켬(`--engine --window`)이지만 월드 장면을 보는 동안은 그리지 않는다(개정 98 — 막대가 모두 0이라 뜻이 없다). 고른 텍스처를 보는 동안과 월드가 없는 내장 시험 장면에서만 그린다. 텍스처 self-test는 끈 채 돈다.
+     - 입력: 패널은 입력을 받지 않는다(Application에 입력을 넘기지 않는다 — hit test·초점 없음). 카메라·텍스처 표시 입력은 그대로다. F1이 패널을 켜고 끈다. 기본은 켬(`--engine --window`)이지만 월드 장면을 보는 동안은 그리지 않는다(개정 99 — 막대가 모두 0이라 뜻이 없다). 고른 텍스처를 보는 동안과 월드가 없는 내장 시험 장면에서만 그린다. 텍스처 self-test는 끈 채 돈다.
      - 수명: `ScreenOverlay` 소멸이 루트를 떼고 `Application::Shutdown`한다. `LaneUiRenderer`는 lane보다 먼저 부서진다(만든 텍스처가 없다).
    - **모듈.**
      - Sandbox에 `UiCore`·`UiFramework`·`UiRender`를 더한다.

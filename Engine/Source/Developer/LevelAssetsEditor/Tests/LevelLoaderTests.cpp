@@ -185,6 +185,9 @@ struct CookSetup {
     bool sidecar = true;
     // 참이면 Actor 하나가 에셋 Base(Hard)를 가리키고 Base도 쿠킹한다(basePackage).
     bool withHard = false;
+    // withHard와 함께 참이면 Actor는 Base를 가리키지 않고, 레벨이 Base를 파생 에셋으로 선언한
+    // 것처럼 쿠킹한다(Docs/Design/AssetSystem 24.5절).
+    bool declaresHard = false;
     // 참이면 Actor 하나(두 번째)가 색인에 없는 에셋을 가리킨다(쿠킹 경고, 의존 목록 밖).
     bool withMissing = false;
     // 참이면 편집 World에서 EditorOnly Actor 하나와 첫 Actor의 EditorOnly Component를 더한다(쿠킹
@@ -386,7 +389,7 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
                         return value.asset.TryAssign(FixedId(MissingAssetId), "").IsOk();
                     }
 
-                    return !setup.withHard || index != 0 ||
+                    return !setup.withHard || setup.declaresHard || index != 0 ||
                            value.asset.TryAssign(FixedId(BaseId), "").IsOk();
                 })) {
                 return false;
@@ -535,7 +538,9 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
             return false;
         }
 
-        base = representative.Value();
+        if (!setup.declaresHard) {
+            base = representative.Value();
+        }
     }
 
     auto staged = set.StageBulk(FixedId(LevelId), Move(editor.bytes));
@@ -611,6 +616,11 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
     context.failure = &failure;
     context.dependencies = &opener;
     context.warnings = setup.cookWarnings;
+    const AssetId declared[] = {FixedId(BaseId)};
+    if (setup.declaresHard) {
+        context.derivedAssets = declared;
+    }
+
     if (setup.checkNavigation) {
         processor.SetNavigationFingerprints(Array<NavAgentFingerprint>(env.allocator));
     }
@@ -957,15 +967,17 @@ TEST(LevelLoader_PackageBodyAndWorkerValidation) {
     }
 }
 
-// Hard 대상: Actor 하나가 Base를 가리키는 레벨은 assetReferences import로 Base에 Hard 의존하므로
-// 편입 callback이 올 때 Base가 이미 상주한다(3.3절 1단계). 내리고 놓으면 Base도 내려갈 수 있다.
-TEST(LevelLoader_HardTargetsResidentBeforeAdopt) {
+// Hard 대상: assetReferences import로 Base에 Hard 의존하는 레벨은 편입 callback이 올 때 Base가 이미
+// 상주한다(3.3절 1단계). 내리고 놓으면 Base도 내려갈 수 있다. declares면 Base는 본문에 없고 파생
+// 에셋으로 선언한 것이다.
+void CheckHardTargetResident(bool declares) noexcept {
     AssetEnv env;
     REQUIRE(RegisterTypes(env));
     LoadRecord record;
     LevelLoadScene scene(env);
     CookSetup setup{CookBulkCodec::Zstd, true};
     setup.withHard = true;
+    setup.declaresHard = declares;
     REQUIRE(scene.Start(setup));
     REQUIRE(!scene.basePackage.IsEmpty());
     CHECK(!scene.rig.IsLoaded(BaseId));
@@ -1004,6 +1016,16 @@ TEST(LevelLoader_HardTargetsResidentBeforeAdopt) {
     REQUIRE(scene.rig.manager->Registry().Collect(scene.rig.manager->Registry().OwnerAccess()));
     REQUIRE(scene.rig.Settle());
     CHECK(!scene.rig.IsLoaded(LevelId) && !scene.rig.IsLoaded(BaseId));
+}
+
+// Actor 하나가 Base를 가리키는 레벨이다.
+TEST(LevelLoader_HardTargetsResidentBeforeAdopt) {
+    CheckHardTargetResident(false);
+}
+
+// Base를 파생 에셋으로 선언한 레벨도 레벨이 있는 동안 Base가 상주한다.
+TEST(LevelLoader_DeclaredDerivedAssetsStayResident) {
+    CheckHardTargetResident(true);
 }
 
 // 쿠킹 Strip(LP-W6): 편집 World의 EditorOnly Actor·Component는 쿠킹이 빼므로 게임 World에는 보통

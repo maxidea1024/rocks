@@ -1,10 +1,10 @@
-#include "../Private/StateTreeCopyRules.h"
-#include "../Private/StateTreeCopyValues.h"
 #include "StateTreeCompileMessages.h"
 #include "StateTreeNodeTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
+#include <PropertyBinding/PropertyCopyRules.h>
+#include <PropertyBinding/PropertyCopyValues.h>
 #include <StateTree/Conditions/StateTreeCompareEnumCondition.generated.h>
 #include <StateTree/Conditions/StateTreeCompareEnumCondition.h>
 #include <StateTreeTestFixtures/AnyEnumBindingData.generated.h>
@@ -36,7 +36,7 @@ constexpr const char* OtherEnumError =
 template <class T>
 bool Widens(ValueKind kind, T value) noexcept {
     int64 wide = 0;
-    StateTreeCopyValues::Promote(kind, &value, ValueKind::Int64, &wide);
+    PropertyCopyValues::Promote(kind, &value, ValueKind::Int64, &wide);
     return wide == static_cast<int64>(value);
 }
 
@@ -153,7 +153,7 @@ TEST(StateTreeAnyEnum_BindsNodeEnum) {
     const SharedPtr<const StateTreeTemplate> templ = tree.Build();
     REQUIRE(templ.Get() != nullptr && templ->Copies().Size() == 1);
     const StateTreePropertyCopy& copy = templ->Copies()[0];
-    CHECK(copy.kind == StateTreeCopyKind::Promote);
+    CHECK(copy.kind == PropertyCopyKind::Promote);
     CHECK(copy.promoteFrom == ValueKind::UInt8 && copy.promoteTo == ValueKind::Int64);
 }
 
@@ -216,16 +216,16 @@ TEST(StateTreeAnyEnum_NeverIntoEnum) {
     LogInstallScope installed(logs.logs);
     state_tree_test::TreeScene scene;
     REQUIRE(scene.registered);
-    StateTreeCopyRules::EndType any;
+    PropertyCopyRules::EndType any;
     any.kind = ValueKind::Struct;
     any.target = GeneratedType<StateTreeAnyEnum>::Id();
-    StateTreeCopyRules::EndType mode;
+    PropertyCopyRules::EndType mode;
     mode.kind = ValueKind::Enum;
     mode.target = GeneratedType<TestContextEnum>::Id();
     mode.underlying = ValueKind::UInt8;
     TypeRegistry& types = scene.registry.Types();
-    CHECK(!StateTreeCopyRules::Decide(types, any, mode).compatible);
-    CHECK(!StateTreeCopyRules::Decide(types, mode, any).compatible);
+    CHECK(!PropertyCopyRules::Decide(types, any, mode).compatible);
+    CHECK(!PropertyCopyRules::Decide(types, mode, any).compatible);
 
     ExecScene exec(1);
     const ObjectHandle root = exec.Root("Root");

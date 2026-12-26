@@ -83,6 +83,13 @@ ROCKS_RENDERER_API double VoxelPageSizeOfLevel(const VoxelConeTracingSettings& s
 ROCKS_RENDERER_API IntVec3 VoxelPageOf(const VoxelConeTracingSettings& settings, uint32 level,
                                        const Vec3d& position) noexcept;
 
+// 카메라가 position일 때 단계 창(카메라 페이지를 둘러싼 P³ 페이지)의 최소 페이지 좌표(world)다.
+ROCKS_RENDERER_API IntVec3 VoxelWindowOriginAt(const VoxelConeTracingSettings& settings,
+                                               uint32 level, const Vec3d& position) noexcept;
+
+// 모든 단계의 비트다(MarkDirty의 levels — 단계 k가 비트 k).
+inline constexpr uint32 VoxelAllLevels = (1u << VoxelMaxLevels) - 1u;
+
 // 점유 경계(world 축 정렬 상자)다.
 struct VoxelBounds {
     Vec3d min;

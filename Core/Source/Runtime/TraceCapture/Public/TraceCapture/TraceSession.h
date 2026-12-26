@@ -155,14 +155,6 @@ struct TraceOutputId {
 // 가까운 acquire 읽기 하나).
 ROCKS_TRACECAPTURE_API uint64 TraceCurrentSessionSerial() noexcept;
 
-// TraceSession::RequestChannel의 결과다.
-enum class TraceChannelRequest : uint8 {
-    // 등록된 채널의 상태를 바꿨다(이미 그 상태였던 것도 포함).
-    Applied,
-    // 그 이름의 채널이 아직 없다. 켜기 요청은 등록 때 적용된다.
-    Pending,
-};
-
 // 한 실행의 trace 수집 소유자다(UE TraceLog 전역 상태 대응, Docs/Design/TraceSystem.ko.md 3절).
 // 채널 표·이벤트 형 표·블록 풀·정의 버퍼와 저장소·출력·writer를 가진다.
 //
@@ -219,11 +211,10 @@ public:
     Result<void> Pump() noexcept;
 
     // 채널을 이 세션에 등록하고 id를 발급한다. enabled가 켜짐 초기 상태다(읽기 전용 채널은 이
-    // 상태로 고정된다). 이 이름의 켜기 요청(RequestChannel)이 있으면 enabled와 무관하게 켠다.
-    // 이름·설명을 정의 기록(ChannelInfo)으로 남긴다. 실패: 실행 중 아님 WrongContext, 이름 문법
-    // 오류·null 문자열 InvalidArgument, 이미 등록된 객체나 같은 이름 AlreadyExists, 채널 수
-    // 상한(TraceFormat::MaxChannels) 또는 정의 버퍼가 가득 참 CapacityExceeded(다음 펌프 뒤 다시
-    // 시도할 수 있다).
+    // 상태로 고정된다). 이름·설명을 정의 기록(ChannelInfo)으로 남긴다. 실패: 실행 중 아님
+    // WrongContext, 이름 문법 오류·null 문자열 InvalidArgument, 이미 등록된 객체나 같은 이름
+    // AlreadyExists, 채널 수 상한(TraceFormat::MaxChannels) 또는 정의 버퍼가 가득 참
+    // CapacityExceeded(다음 펌프 뒤 다시 시도할 수 있다).
     Result<void> RegisterChannel(TraceChannel& channel, bool enabled = false) noexcept;
 
     // 채널 등록을 푼다(모듈을 내리기 전). 끄고 id를 없앤다. 이 채널을 쓰는 이벤트 형이 등록되어
@@ -232,19 +223,17 @@ public:
     Result<void> UnregisterChannel(TraceChannel& channel) noexcept;
 
     // 켜짐을 바꾸고 정의 기록(ChannelState)을 남긴다. 읽기 전용 채널은 Unsupported, 이 세션에
-    // 등록되지 않은 채널은 NotFound다. 켜기 요청(RequestChannel)은 건드리지 않는다. 이름판은 등록된
-    // 채널 중 이름이 정확히 같은 것을 찾는다.
+    // 등록되지 않은 채널은 NotFound다. 이름판은 등록된 채널 중 이름이 정확히 같은 것을 찾는다.
     Result<void> SetChannelEnabled(TraceChannel& channel, bool enabled) noexcept;
     Result<void> SetChannelEnabled(StringView name, bool enabled) noexcept;
 
-    // 아직 등록되지 않았을 수도 있는 채널을 이름으로 켜거나 끈다(명령줄·콘솔이 쓴다). 켜기 요청은
-    // 세션이 끝나거나 이 함수로 같은 이름을 끌 때까지 기억하고, 그 이름의 채널이 등록될 때마다 켜진
-    // 채로 시작하게 한다(Docs/Design/TraceSystem.ko.md 5절).
-    //   session.RequestChannel("gpu", true);   // 모듈이 "gpu"를 등록하기 전 → Pending
-    // 이미 등록된 채널이면 바로 바꾸고 Applied다. 실패: 실행 중 아님 WrongContext, 이름 문법 오류
-    // InvalidArgument, 이미 등록된 읽기 전용 채널 Unsupported, 요청 수 상한(TraceFormat::
-    // MaxChannels) CapacityExceeded, 메모리 부족 OutOfMemory.
-    Result<TraceChannelRequest> RequestChannel(StringView name, bool enabled) noexcept;
+    // 이름이 name인 채널을 바꾼다. 아직 등록되지 않았으면 기억했다가 RegisterChannel이 등록할 때 그
+    // 상태로 시작시킨다(RegisterChannel의 enabled보다 앞선다). 명령줄처럼 모듈이 채널을 올리기 전에
+    // 정하는 곳이 쓴다. 같은 이름을 다시 부르면 나중 것이 남고, 한 번 쓴 기억은 없어진다. 읽기 전용
+    // 채널에는 쓰지 않는다. 반환: 지금 바꿨으면 true, 등록을 기다리면 false다.
+    // 실패: 실행 중 아님 WrongContext, 이름 문법 오류 InvalidArgument, 이미 등록된 읽기 전용 채널
+    // Unsupported, 메모리 OutOfMemory.
+    Result<bool> SetChannelEnabledWhenRegistered(StringView name, bool enabled) noexcept;
 
     // 이벤트 형을 등록하고 형 id를 발급한다. 이름·필드 표는 스키마로 복사되어 다음 펌프에 스키마
     // 스트림으로 나간다. 형 id는 재사용하지 않는다.

@@ -10,6 +10,7 @@ namespace rocks {
 
 class AiPerceptionComponent;
 class AiPerceptionSystem;
+class GameplayDebuggerReport;
 class World;
 
 // perception 감각 하나의 실행 상태다(UE UAISense — Docs/Design/AiRuntime 9.9절). World 객체가
@@ -125,6 +126,11 @@ public:
 
     // 새 Pawn이 시작했다(wantsNewPawnNotification일 때). 기본은 재정의하지 않았다는 Warning이다.
     virtual void OnNewPawn(ObjectHandle pawn) noexcept;
+
+    // 감각의 상태를 게임플레이 디버거의 보고서에 쓴다(UE DescribeSelfToGameplayDebugger —
+    // Docs/Design/AiRuntime 15.6절). 기본은 감각의 이름 한 줄이다. 재정의하는 쪽은
+    // GameplayDebugger/GameplayDebuggerReport.h를 포함한다.
+    virtual void DescribeTo(GameplayDebuggerReport& out) const noexcept;
 
 protected:
     // 갱신이다(UE Update): 다음 갱신까지 남은 시간(초)을 돌려준다. 기본은 SuspendNextUpdate.

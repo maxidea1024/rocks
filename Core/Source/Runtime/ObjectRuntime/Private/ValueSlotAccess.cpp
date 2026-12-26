@@ -4,6 +4,7 @@
 #include <Object/ClassRef.h>
 #include <Object/ExternalFieldOps.h>
 #include <Object/ObjectRefs.h>
+#include <Object/RuntimeTypeOps.h>
 #include <Object/SoftObjectRef.h>
 #include <Object/ValueCopy.h>
 #include <Platform/Memory.h>
@@ -73,20 +74,59 @@ const ValueSlotAccess& BitsMemberAccess() noexcept {
     return access;
 }
 
-// 형식 지움 배열의 enum 원소(int64) 표다. T는 enum의 underlying이다.
-template <class T>
-const ValueSlotAccess& EnumElementAccess() noexcept {
+// enum의 enumerator 값이 든 칸의 표다. T는 enum의 underlying이고 Cell은 칸 주소에서 그 int64를
+// 찾는다.
+template <class T, class Cell>
+const ValueSlotAccess& EnumCellAccess() noexcept {
     static const ValueSlotAccess access{
         &ValueOpsOf<T>(),
         [](const void* slot, void* nativeValue) noexcept -> Result<void> {
-            *static_cast<T*>(nativeValue) = static_cast<T>(*static_cast<const int64*>(slot));
+            *static_cast<T*>(nativeValue) = static_cast<T>(*Cell::Of(const_cast<void*>(slot)));
             return Result<void>::Success();
         },
         [](void* slot, const void* nativeValue) noexcept -> Result<void> {
-            *static_cast<int64*>(slot) = static_cast<int64>(*static_cast<const T*>(nativeValue));
+            *Cell::Of(slot) = static_cast<int64>(*static_cast<const T*>(nativeValue));
             return Result<void>::Success();
         }};
     return access;
+}
+
+// 형식 지움 배열의 원소 칸이다.
+struct EnumElementCell {
+    static int64* Of(void* slot) noexcept {
+        return static_cast<int64*>(slot);
+    }
+};
+
+// 형식 지움 단일 값 상자의 enumerator 칸이다.
+struct EnumBoxCell {
+    static int64* Of(void* slot) noexcept {
+        return &static_cast<FieldValue*>(slot)->signedInteger;
+    }
+};
+
+template <class Cell>
+const ValueSlotAccess* EnumCellAccessOf(ValueKind enumUnderlying) noexcept {
+    switch (enumUnderlying) {
+    case ValueKind::Int8:
+        return &EnumCellAccess<int8, Cell>();
+    case ValueKind::Int16:
+        return &EnumCellAccess<int16, Cell>();
+    case ValueKind::Int32:
+        return &EnumCellAccess<int32, Cell>();
+    case ValueKind::Int64:
+        return &EnumCellAccess<int64, Cell>();
+    case ValueKind::UInt8:
+        return &EnumCellAccess<uint8, Cell>();
+    case ValueKind::UInt16:
+        return &EnumCellAccess<uint16, Cell>();
+    case ValueKind::UInt32:
+        return &EnumCellAccess<uint32, Cell>();
+    case ValueKind::UInt64:
+        return &EnumCellAccess<uint64, Cell>();
+    default:
+        return nullptr;
+    }
 }
 
 const ValueSlotAccess& WeakMemberAccess() noexcept {
@@ -116,6 +156,20 @@ const ValueSlotAccess& ClassMemberAccess() noexcept {
         [](void* slot, const void* nativeValue) noexcept -> Result<void> {
             static_cast<ErasedSlot*>(slot)->guid =
                 static_cast<const ClassRef<Object>*>(nativeValue)->Id();
+            return Result<void>::Success();
+        }};
+    return access;
+}
+
+const ValueSlotAccess& GuidMemberAccess() noexcept {
+    static const ValueSlotAccess access{
+        &ValueOpsOf<Guid>(),
+        [](const void* slot, void* nativeValue) noexcept -> Result<void> {
+            *static_cast<Guid*>(nativeValue) = static_cast<const ErasedSlot*>(slot)->guid;
+            return Result<void>::Success();
+        },
+        [](void* slot, const void* nativeValue) noexcept -> Result<void> {
+            static_cast<ErasedSlot*>(slot)->guid = *static_cast<const Guid*>(nativeValue);
             return Result<void>::Success();
         }};
     return access;
@@ -190,32 +244,19 @@ const ValueSlotAccess* MemberValueSlotAccess(ValueKind kind, ValueKind enumUnder
         return &SoftMemberAccess();
     case ValueKind::ClassReference:
         return &ClassMemberAccess();
+    case ValueKind::Guid:
+        return &GuidMemberAccess();
     default:
         return IntegerMemberAccessOf(kind);
     }
 }
 
 const ValueSlotAccess* EnumElementSlotAccess(ValueKind enumUnderlying) noexcept {
-    switch (enumUnderlying) {
-    case ValueKind::Int8:
-        return &EnumElementAccess<int8>();
-    case ValueKind::Int16:
-        return &EnumElementAccess<int16>();
-    case ValueKind::Int32:
-        return &EnumElementAccess<int32>();
-    case ValueKind::Int64:
-        return &EnumElementAccess<int64>();
-    case ValueKind::UInt8:
-        return &EnumElementAccess<uint8>();
-    case ValueKind::UInt16:
-        return &EnumElementAccess<uint16>();
-    case ValueKind::UInt32:
-        return &EnumElementAccess<uint32>();
-    case ValueKind::UInt64:
-        return &EnumElementAccess<uint64>();
-    default:
-        return nullptr;
-    }
+    return EnumCellAccessOf<EnumElementCell>(enumUnderlying);
+}
+
+const ValueSlotAccess* EnumBoxSlotAccess(ValueKind enumUnderlying) noexcept {
+    return EnumCellAccessOf<EnumBoxCell>(enumUnderlying);
 }
 
 } // namespace rocks::detail

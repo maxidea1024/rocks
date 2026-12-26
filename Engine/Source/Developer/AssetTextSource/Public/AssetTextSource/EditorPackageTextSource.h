@@ -14,7 +14,7 @@
 // 값만 모으고 편집 World를 펼치지 않는다.
 //
 // 사용 예(Strata 명령 모드 — 세션이 이것을 만든다):
-//   EditorPackageTextSource source(types, names, layout, service, nullptr);
+//   EditorPackageTextSource source(types, names, layout, service);
 //   TextSyncCommandContext context{&types, &source};
 //   auto ran = RunTextSyncCommand(&context, args, output);
 //
@@ -23,8 +23,6 @@
 namespace rocks {
 
 class AssetService;
-class AssetTypeHookTable;
-class LevelScriptRegistryBinder;
 class NamePool;
 class ProjectLayout;
 class TypeRegistry;
@@ -34,21 +32,25 @@ public:
     // types — 에셋·본문 타입 등록부(서비스 집합의 것). names — 서비스 집합의
     // registryOptions.names와 같은 이름 풀(원형·임시 Registry의 이름 풀). layout — 서비스를 만든
     // 배치(공급의 마운트). service — Initialize 끝난 서비스(집합은 hooks 없이 연 것이어야 한다 —
-    // 원본 재구성 hook이 값을 바꾸지 않게). hooks — 레벨 Sparks binder를 찾을 테이블(null 가능 —
-    // 없으면 Sparks 클래스 Actor를 담은 레벨은 모르는 형 NotFound로 그 에셋이 실패한다).
+    // 원본 재구성 hook이 값을 바꾸지 않게). Sparks 클래스가 든 레벨·prefab은 types에 그 클래스가
+    // 등록되고 임시 Registry binder가 걸려 있어야 모은다(없으면 모르는 형 NotFound로 그 에셋이
+    // 실패한다).
     EditorPackageTextSource(TypeRegistry& types, NamePool& names, const ProjectLayout& layout,
-                            AssetService& service, const AssetTypeHookTable* hooks) noexcept;
+                            AssetService& service) noexcept;
     ~EditorPackageTextSource();
 
     EditorPackageTextSource(const EditorPackageTextSource&) = delete;
     EditorPackageTextSource& operator=(const EditorPackageTextSource&) = delete;
 
+    // 배치에 mount(`/Fishing` — 대소문자 무시)가 있는지다. 오류: 할당 실패.
+    Result<bool> HasMount(StringView mount) noexcept override;
+
     // mount의 색인 항목을 out에 둔다(path, id, `<Content 폴더>/<fileName>`). 실패면 out은 빈다.
-    // 오류: mount가 범위 밖 InvalidArgument, 배치에 그 마운트가 없거나 그 Content 폴더가
+    // 오류: 배치에 그 마운트가 없거나 그 Content 폴더가
     // contentFolder와 다름 WrongContext, 색인에 그 마운트(진단 상대 포함)의 읽지 못한
     // 패키지(Warning 아닌 진단)나 같은 id·같은 경로 항목이 있음 CorruptData(그 진단마다 Error 로그
     // — 빠진 에셋의 번역을 지우지 않게), 열거·할당 실패는 그 오류.
-    Result<void> ListAssets(TextSyncAssetMount mount, StringView contentFolder,
+    Result<void> ListAssets(StringView mount, StringView contentFolder,
                             Array<TextSyncAssetEntry>& out) noexcept override;
 
     // entry를 열어 모은다(out을 비우고 채운다 — 실패면 out은 빈다). 성공·실패 모두 이 호출에서 연
@@ -74,7 +76,6 @@ private:
     NamePool* names_ = nullptr;
     const ProjectLayout* layout_ = nullptr;
     AssetService* service_ = nullptr;
-    const LevelScriptRegistryBinder* binder_ = nullptr;
     PrefabArchetypeCache cache_;
     PrefabEditorArchetypes archetypes_;
 };

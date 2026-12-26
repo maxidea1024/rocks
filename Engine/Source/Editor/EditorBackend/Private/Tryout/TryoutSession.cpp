@@ -7,7 +7,7 @@
 #include <Gameplay/GameInstanceClient.h>
 #include <Platform/Fatal.h>
 #include <LevelAssetsEditor/TryoutLevelCells.h>
-#include <ScriptLevelHooks/ScriptWorldRegistryBinder.h>
+#include <ScriptGame/ScriptGameSubsystem.h>
 #include <WorldStreaming/WorldStreamingSubsystem.h>
 
 #include "TryoutCellSource.h"
@@ -131,6 +131,7 @@ Result<void> TryoutSession::Start(TryoutStartArgs&& args, TryoutLevelBody&& body
     EngineConfig config;
     config.context = {TryoutEngineContextTag, sessionId_};
     config.subsystems = args.subsystems;
+    config.moduleSubsystems = args.game.moduleSubsystems;
     config.client = client_.Get();
     config.modules = args.modules;
     config.registerModuleTypes = args.registerModuleTypes;
@@ -146,7 +147,10 @@ Result<void> TryoutSession::Start(TryoutStartArgs&& args, TryoutLevelBody&& body
     config.editor = true;
     diagnostic_ = AssetDiagnosticCode::None;
     // 기본 맵 열기(편입 포함)는 Initialize 안 OnEngineReady에서 한다.
-    if (auto initialized = engine_->Initialize(config); !initialized) {
+    starting_ = true;
+    auto initialized = engine_->Initialize(config);
+    starting_ = false;
+    if (!initialized) {
         if (engine_->State() == EngineState::Stopping) {
             // 실패 정리가 Busy로 끝나지 않았다 — Engine을 두고 다음 Step이 마저 정리한다(Engine
             // 계약: 호출자가 다시 Shutdown).
@@ -179,16 +183,30 @@ Result<void> TryoutSession::Start(TryoutStartArgs&& args, TryoutLevelBody&& body
     return Result<void>::Success();
 }
 
+void TryoutSession::HoldLevelAssets() noexcept {
+    ScriptGameSubsystem* scripts = engine_->GetSubsystem<ScriptGameSubsystem>();
+    if (scripts == nullptr || engine_->GetSubsystem<EngineAssetsSubsystem>() == nullptr) {
+        return;
+    }
+
+    // 올리지 못한 에셋은 하나씩 로그에 남았고, 그것을 쓰는 스크립트가 다시 알린다. 레벨은 연다.
+    if (auto held = scripts->HoldClassAssets(body_.classTypes.View()); !held) {
+        Log::Warning(LogEditorBackend,
+                     "Tryout session {Id} opened its level without some assets its Sparks classes "
+                     "use ({Error})",
+                     sessionId_, ErrorCodeName(held.Error()));
+    }
+}
+
 Result<PreparedLevel> TryoutSession::PrepareTryoutWorld(World& world, void* context) noexcept {
     auto* session = static_cast<TryoutSession*>(context);
-    // Tryout 쪽 binder는 이 World 바깥 창의 Sparks host로 합류 host를 열어 임시 Registry를 묶는다
-    // (LevelPackage 3.7절 LP8b, Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D8). host가
-    // 없으면 Get()이 null이고 Sparks 클래스 노드는 WrongContext로 편입 실패다. 다시 쓰기는 이 호출
-    // 안에서 묶고 풀므로 binder는 지역 수명이다.
-    ScriptWorldRegistryBinder binder(session->allocator_, world);
+    session->HoldLevelAssets();
+    // 다시 쓰기의 임시 Registry는 Tryout Engine의 ScriptGameSubsystem이 TypeRegistry에 건 binder가
+    // 묶는다(Docs/Design/ScriptRuntime/54-EI11.ko.md 54.3절). 이 World는 이미 그 session에
+    // 묶였다(World::Initialize). Sparks가 없으면 Sparks 클래스 노드는 WrongContext로 실패한다.
     if (!session->body_.streaming.enabled) {
-        return PrepareTryoutLevel(session->allocator_, world, session->body_, binder.Get(),
-                                  session->adoption_, &session->diagnostic_);
+        return PrepareTryoutLevel(session->allocator_, world, session->body_, session->adoption_,
+                                  &session->diagnostic_);
     }
 
     auto* streaming = world.GetSubsystem<WorldStreamingSubsystem>();
@@ -197,14 +215,13 @@ Result<PreparedLevel> TryoutSession::PrepareTryoutWorld(World& world, void* cont
                      "Tryout session {Id} has no world streaming subsystem; the whole level is "
                      "loaded at once",
                      session->sessionId_);
-        return PrepareTryoutLevel(session->allocator_, world, session->body_, binder.Get(),
-                                  session->adoption_, &session->diagnostic_);
+        return PrepareTryoutLevel(session->allocator_, world, session->body_, session->adoption_,
+                                  &session->diagnostic_);
     }
 
     TryoutLevelCells cells(session->allocator_);
-    auto prepared =
-        PrepareTryoutStreamingLevel(session->allocator_, world, session->body_, binder.Get(), cells,
-                                    session->adoption_, &session->diagnostic_);
+    auto prepared = PrepareTryoutStreamingLevel(session->allocator_, world, session->body_, cells,
+                                                session->adoption_, &session->diagnostic_);
     if (!prepared) {
         return prepared;
     }
@@ -229,10 +246,9 @@ Result<void> TryoutSession::PopulateTryoutWorld(World& world, PreparedLevel* pre
         return AdoptPreparedTryoutLevel(world, Move(*prepared), session->adoption_);
     }
 
-    // binder는 PrepareTryoutWorld와 같다(편입 호출 안에서 묶고 푸는 지역 수명).
-    ScriptWorldRegistryBinder binder(session->allocator_, world);
-    auto adopted = AdoptTryoutLevel(session->allocator_, world, session->body_, binder.Get(),
-                                    &session->diagnostic_);
+    session->HoldLevelAssets();
+    auto adopted =
+        AdoptTryoutLevel(session->allocator_, world, session->body_, &session->diagnostic_);
     if (!adopted) {
         return Result<void>::Failure(adopted.Error());
     }
@@ -242,7 +258,7 @@ Result<void> TryoutSession::PopulateTryoutWorld(World& world, PreparedLevel* pre
 }
 
 void TryoutSession::RequestStop() noexcept {
-    if (state_ == TryoutState::Running) {
+    if (state_ == TryoutState::Running || starting_) {
         stopRequested_ = true;
     }
 }

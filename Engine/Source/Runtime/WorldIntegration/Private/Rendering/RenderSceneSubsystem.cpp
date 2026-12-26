@@ -1,5 +1,6 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Math/MathUtility.h>
@@ -12,6 +13,10 @@
 #include <World/Component.h>
 #include <World/Lights/LightComponentBase.generated.h>
 #include <World/Lights/LightComponentBase.h>
+#include <World/Lights/DirectionalLightComponent.generated.h>
+#include <World/Lights/DirectionalLightComponent.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/PrimitiveComponent.h>
 #include <WorldIntegration/Textures/TextureRenderInfo.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <AnimationRuntime/SkinningMatrix.h>
@@ -23,6 +28,7 @@
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
+#include <WorldIntegration/Meshes/SceneMesh.h>
 #include <WorldIntegration/Rendering/RenderClothUpdateBuild.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
@@ -69,9 +75,10 @@ Result<Span<const T>> CopyToArena(FrameArena& arena, Span<const T> source) noexc
 } // namespace
 
 RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
-    : allocator_(allocator), postProcessAssets_(allocator), primitives_(allocator),
-      clothScratch_(allocator), freePrimitives_(allocator), heldInstances_(allocator),
-      releasedMeshes_(allocator), releasedMaterials_(allocator), instanceGenerations_(allocator),
+    : allocator_(allocator), runtimeMaterials_(allocator), postProcessAssets_(allocator),
+      staticLighting_(allocator), primitives_(allocator), clothScratch_(allocator),
+      freePrimitives_(allocator), heldInstances_(allocator), releasedMeshes_(allocator),
+      releasedMaterials_(allocator), instanceGenerations_(allocator),
       instancePrimitives_(allocator), freeInstances_(allocator), removes_(allocator),
       sparseVolumeTextureRequests_(allocator), streamingViews_(allocator), lights_(allocator),
       freeLights_(allocator), lightIdGenerations_(allocator), freeLightIds_(allocator),
@@ -80,8 +87,9 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       visualizerLines_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
       visualizerShapeLines_(allocator), visualizerPickFrames_(allocator),
       visualizerBuiltComponents_(allocator), editorSelections_(allocator),
-      terrainTextures_(allocator), terrainTextureRetires_(allocator), terrains_(allocator),
-      freeTerrains_(allocator), terrainRemoves_(allocator), decalRemoves_(allocator) {
+      editorOutlines_(allocator), terrainTextures_(allocator), terrainTextureRetires_(allocator),
+      terrains_(allocator), freeTerrains_(allocator), terrainRemoves_(allocator),
+      terrainEditorDisplays_(allocator), decalRemoves_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -113,26 +121,26 @@ Result<void> RenderSceneSubsystem::Initialize(World& world) noexcept {
 
     // 시각화 컴포넌트의 접점이다(39.5e절 RS13d2c — 연결이 없으면 AddVisualizer가 null handle).
     if (auto set = world.SetRenderVisualizerScene(this); !set) {
-        (void)world.SetRenderLightScene(nullptr);
-        world_ = nullptr;
+        ClearWorldScenes(world);
         return set;
     }
 
     // 지형의 접점이다(Renderer 45.2.1절 TNR1 — 연결이 없으면 추가가 null handle).
     if (auto set = world.SetRenderTerrainScene(this); !set) {
-        (void)world.SetRenderLightScene(nullptr);
-        (void)world.SetRenderVisualizerScene(nullptr);
-        world_ = nullptr;
+        ClearWorldScenes(world);
+        return set;
+    }
+
+    // 런타임 머티리얼의 접점이다(지형 14.4.2절 TNR1c2 — 연결이 없어도 값을 받는다).
+    if (auto set = world.SetRenderMaterialScene(&runtimeMaterialScene_); !set) {
+        ClearWorldScenes(world);
         return set;
     }
 
     // 엔진 연결은 Initialize에서만 찾을 수 있다(조회 창 — Deinitialize에서는 닫혀 있다).
     if (auto* engine = GetEngineSubsystem<RenderSceneEngineSubsystem>(world)) {
         if (auto attached = AttachConnection(engine->Connection()); !attached) {
-            (void)world.SetRenderLightScene(nullptr);
-            (void)world.SetRenderVisualizerScene(nullptr);
-            (void)world.SetRenderTerrainScene(nullptr);
-            world_ = nullptr;
+            ClearWorldScenes(world);
             return attached;
         }
     }
@@ -142,10 +150,33 @@ Result<void> RenderSceneSubsystem::Initialize(World& world) noexcept {
 
 void RenderSceneSubsystem::Deinitialize(World& world) noexcept {
     (void)AttachConnection(nullptr);
-    (void)world.SetRenderLightScene(nullptr);
-    (void)world.SetRenderVisualizerScene(nullptr);
-    (void)world.SetRenderTerrainScene(nullptr);
+    ClearWorldScenes(world);
+}
+
+void RenderSceneSubsystem::ClearWorldScenes(World& world) noexcept {
+    // 다른 쪽이 꽂은 접점은 떼지 않는다(꽂기에 실패한 Initialize가 부를 수 있다).
+    if (world.GetRenderLightScene() == static_cast<RenderLightScene*>(this)) {
+        (void)world.SetRenderLightScene(nullptr);
+    }
+
+    if (world.GetRenderVisualizerScene() == static_cast<RenderVisualizerScene*>(this)) {
+        (void)world.SetRenderVisualizerScene(nullptr);
+    }
+
+    if (world.GetRenderTerrainScene() == static_cast<RenderTerrainScene*>(this)) {
+        (void)world.SetRenderTerrainScene(nullptr);
+    }
+
+    if (world.GetRenderMaterialScene() == &runtimeMaterialScene_) {
+        (void)world.SetRenderMaterialScene(nullptr);
+    }
+
     world_ = nullptr;
+}
+
+AssetId RenderSceneSubsystem::LoggedMaterialAsset(const SceneMaterialRef& material) const noexcept {
+    return material.IsRuntime() ? runtimeMaterialScene_.RuntimeMaterialParent(material.runtime)
+                                : material.asset;
 }
 
 Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* connection) noexcept {
@@ -173,12 +204,26 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
             postProcessAssets_.Clear(*world_, *connection_);
         }
 
+        staticLighting_.Clear(*connection_);
+
         connection_->RemoveWorld(*this);
         connection_ = nullptr;
+        // 삽입 텍스처가 모두 사라졌다 — 그것을 가리키던 값도 지운다(지형 14.4.2절).
+        runtimeMaterials_.DropLaneTextures();
     }
 
     if (connection == nullptr) {
         return Result<void>::Success();
+    }
+
+    // 다시 표시할 컴포넌트는 붙이기 전에 모은다(할당에 실패하면 붙지 않은 채로 끝난다).
+    Array<ObjectHandle> components(allocator_);
+    if (auto collected = CollectWorldComponents(components); !collected) {
+        Log::Error(LogRenderScene,
+                   "The render connection was not attached: the registered components could not be "
+                   "listed ({Error})",
+                   ErrorCodeName(collected.Error()));
+        return collected;
     }
 
     auto added = connection->AddWorld(*this);
@@ -187,38 +232,61 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
     }
 
     connection_ = connection;
+    ++connectionSerial_;
     scene_ = added.Value();
     defaultSent_ = false;
     defaultInFlight_ = false;
     // 월드가 연결보다 먼저 생겼으면(호스트가 lane을 엔진 초기화 뒤에 연다) 이미 등록된 컴포넌트는
     // 장면 없이 Render 상태를 가졌다(정적 메시·광원·안개·대기 — 모든 Render 상태 컴포넌트) — 다시
     // 만들게 표시한다(다음 PreRender, Render 상태가 없는 컴포넌트는 표시가 무동작이다).
-    if (world_ != nullptr) {
-        world_->ForEachActor([this](ObjectHandle actor) noexcept {
-            ObjectHandle components[RenderSceneRescanComponents];
-            auto count = world_->GetComponents(actor, Span<ObjectHandle>(components));
-            const usize visible =
-                count ? (count.Value() < RenderSceneRescanComponents ? count.Value()
-                                                                     : RenderSceneRescanComponents)
-                      : 0;
-            if (count && count.Value() > RenderSceneRescanComponents) {
-                Log::Warning(LogRenderScene,
-                             "Actor has {Count} components; only the first {Limit} are added to "
-                             "the render scene on a late connection",
-                             static_cast<uint64>(count.Value()),
-                             static_cast<uint64>(RenderSceneRescanComponents));
-            }
-
-            for (usize index = 0; index < visible; ++index) {
-                (void)world_->With<Component>(components[index], [](Component& component) noexcept {
-                    (void)component.MarkSystemStateDirty(SystemStateKind::Render);
-                    (void)component.MarkSystemStateDirty(SystemStateKind::EditorSprite);
-                });
-            }
+    for (const ObjectHandle handle : components) {
+        auto marked = world_->With<Component>(handle, [](Component& component) noexcept {
+            Result<void> render = component.MarkSystemStateDirty(SystemStateKind::Render);
+            Result<void> sprite = component.MarkSystemStateDirty(SystemStateKind::EditorSprite);
+            return render ? Move(sprite) : Move(render);
         });
+        // 이미 사라진 컴포넌트는 다시 만들 것이 없다. 표시 목록 할당 실패만 알린다.
+        if (!marked && marked.Error() == ErrorCode::OutOfMemory) {
+            Log::Error(LogRenderScene,
+                       "Component (slot {Slot}) could not be marked for the new render connection "
+                       "({Error})",
+                       handle.slot, ErrorCodeName(marked.Error()));
+        }
     }
 
     return Result<void>::Success();
+}
+
+Result<void> RenderSceneSubsystem::CollectWorldComponents(Array<ObjectHandle>& out) noexcept {
+    out.Clear();
+    if (world_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 끌어 놓기의 미리보기도 그리는 대상이다(RocksStrata 42.10절 6).
+    Result<void> collected = Result<void>::Success();
+    world_->ForEachActorWithPreviews([&](ObjectHandle actor) noexcept {
+        if (!collected) {
+            return;
+        }
+
+        // 파괴된 Actor는 컴포넌트가 없다(순회 중 레코드만 남을 수 있다).
+        const auto count = world_->GetComponents(actor, Span<ObjectHandle>());
+        if (!count || count.Value() == 0) {
+            return;
+        }
+
+        const usize first = out.Size();
+        const usize total = first + count.Value();
+        if (auto reserved = out.TryEnsureCapacity(total); !reserved) {
+            collected = Move(reserved);
+            return;
+        }
+
+        (void)out.TryResize(total);
+        (void)world_->GetComponents(actor, Span<ObjectHandle>(out.Data() + first, count.Value()));
+    });
+    return collected;
 }
 
 Result<RenderPrimitiveId> RenderSceneSubsystem::AddPrimitive(ObjectHandle component) noexcept {
@@ -289,7 +357,8 @@ void RenderSceneSubsystem::FreeInstance(Primitive& primitive) noexcept {
 }
 
 void RenderSceneSubsystem::DropInstance(uint32 index) noexcept {
-    if (!removes_.TryPushBack(primitives_[index].instance)) {
+    // 구운 조명이 바뀌어 새 id를 받고 아직 보내지 않았으면 렌더러에 없다.
+    if (primitives_[index].addSent && !removes_.TryPushBack(primitives_[index].instance)) {
         // 제거를 잃으면 렌더러에 인스턴스가 남는다 — 계약을 지킬 수 없다.
         Log::Fatal(LogRenderScene, "Render scene could not queue an instance removal");
     }
@@ -356,7 +425,7 @@ void RenderSceneSubsystem::RemovePrimitive(RenderPrimitiveId id) noexcept {
         Log::Fatal(LogRenderScene, "A render primitive was removed between BuildFrame and Commit");
     }
 
-    if (primitive->state == PrimitiveState::Live && primitive->addSent) {
+    if (primitive->state == PrimitiveState::Live && primitive->IsDrawn()) {
         primitive->superseded = true;
         HoldInstance(id.slot.index);
         return;
@@ -374,30 +443,68 @@ void RenderSceneSubsystem::RemovePrimitive(RenderPrimitiveId id) noexcept {
     }
 }
 
+bool RenderSceneSubsystem::UsesRuntimeMaterial(RuntimeMaterialId material) const noexcept {
+    return connection_ != nullptr && !connection_->MaterialIdOf(material).IsNull();
+}
+
 void RenderSceneSubsystem::SetEditorSelection(ObjectHandle component,
                                               EditorSelectionMark mark) noexcept {
     if (component.IsNull()) {
         return;
     }
 
-    const EditorSelectionMark* found = editorSelections_.Find(component);
-    const EditorSelectionMark current = found != nullptr ? *found : EditorSelectionMark::None;
-    if (current == mark) {
+    const EditorSelection* found = editorSelections_.Find(component);
+    const EditorSelection current = found != nullptr ? *found : EditorSelection{};
+    if (current.mark == mark) {
         return;
     }
 
     if (mark == EditorSelectionMark::None) {
+        editorOutlines_.RemoveUser(current.group);
         (void)editorSelections_.Erase(component);
-    } else if (auto stored = editorSelections_.InsertOrAssign(component, mark); !stored) {
+        ++selectionSerial_;
+        return;
+    }
+
+    // 외곽선 묶음은 소유 Actor이고, 직접 고른 컴포넌트만 자기 자신이다(UE GetStencilValue).
+    // 프리미티브가 아니면(소리·광원 등) 외곽선이 없으므로 몇 개뿐인 번호를 쓰지 않는다: 묶음을 비워
+    // 둔다.
+    const bool outlined =
+        world_ == nullptr ||
+        world_->With<PrimitiveComponent>(component, [](PrimitiveComponent&) noexcept {}).IsOk();
+    EditorSelection next;
+    next.mark = mark;
+    next.group = outlined ? component : ObjectHandle{};
+    if (outlined && mark != EditorSelectionMark::SelectedComponent && world_ != nullptr) {
+        if (const ObjectHandle actor = world_->GetOwningActor(component); !actor.IsNull()) {
+            next.group = actor;
+        }
+    }
+
+    // 번호는 여기서 정하지 않는다. 선택이 한꺼번에 바뀌는 도중에는 곧 빌 번호를
+    // 모른다(BuildChanges).
+    Result<void> stored = outlined ? editorOutlines_.AddUser(next.group) : Result<void>::Success();
+    if (stored) {
+        if (auto inserted = editorSelections_.InsertOrAssign(component, next); !inserted) {
+            editorOutlines_.RemoveUser(next.group);
+            stored = Result<void>::Failure(inserted.Error());
+        }
+    }
+
+    if (!stored) {
         if (!selectionAllocationReported_) {
             selectionAllocationReported_ = true;
             Log::Error(LogRenderScene,
                        "Render scene could not store an editor selection mark: {Error}; the "
-                       "component is not outlined",
+                       "component keeps its previous outline",
                        ErrorCodeName(stored.Error()));
         }
 
         return;
+    }
+
+    if (current.mark != EditorSelectionMark::None) {
+        editorOutlines_.RemoveUser(current.group);
     }
 
     ++selectionSerial_;
@@ -413,8 +520,22 @@ EditorSelectionMark RenderSceneSubsystem::EditorSelectionOf(ObjectHandle compone
         return EditorSelectionMark::None;
     }
 
-    const EditorSelectionMark* found = editorSelections_.Find(component);
-    return found != nullptr ? *found : EditorSelectionMark::None;
+    const EditorSelection* found = editorSelections_.Find(component);
+    return found != nullptr ? found->mark : EditorSelectionMark::None;
+}
+
+uint32 RenderSceneSubsystem::EditorSelectionFlagsOf(ObjectHandle component) const noexcept {
+    const EditorSelection* found =
+        editorSelections_.IsEmpty() ? nullptr : editorSelections_.Find(component);
+    if (found == nullptr) {
+        return 0;
+    }
+
+    // 하위 선택은 선택과 함께 켠다(49.5절 SP-RN2b).
+    return render::RenderInstanceEditorSelected |
+           (found->mark == EditorSelectionMark::Subdued ? render::RenderInstanceEditorSubdued
+                                                        : 0u) |
+           (editorOutlines_.OutlineOf(found->group) << render::RenderInstanceEditorOutlineShift);
 }
 
 Optional<ObjectHandle>
@@ -474,13 +595,8 @@ void RenderSceneSubsystem::ReleaseUses(Primitive& primitive) noexcept {
         return;
     }
 
-    for (const DynamicMaterialUse& use : primitive.dynamicMaterials) {
-        connection_->UnuseDynamicMaterial(use.id);
-    }
-
-    primitive.dynamicMaterials.Clear();
     if (primitive.materialsUsed) {
-        for (const AssetId material : primitive.materials) {
+        for (const SceneMaterialRef& material : primitive.materials) {
             if (!releasedMaterials_.TryPushBack(material)) {
                 connection_->UnuseMaterial(material);
             }
@@ -498,121 +614,15 @@ void RenderSceneSubsystem::ReleaseUses(Primitive& primitive) noexcept {
 
         primitive.meshUsed = false;
     }
-}
 
-render::RenderMaterialId
-RenderSceneSubsystem::ResolveDynamicMaterial(Primitive& primitive, const MeshComponent& component,
-                                             uint32 slot, AssetId parent,
-                                             render::RenderMaterialId shared) noexcept {
-    if (component.DynamicMaterial(slot) == nullptr || parent.IsNull()) {
-        return shared;
+    if (primitive.sceneMesh) {
+        connection_->UnuseSceneMesh(*primitive.sceneMesh);
+        primitive.sceneMesh.Reset();
     }
-
-    for (const DynamicMaterialUse& use : primitive.dynamicMaterials) {
-        if (use.slot == slot) {
-            return use.id;
-        }
-    }
-
-    auto used = connection_->UseDynamicMaterial(parent);
-    DynamicMaterialUse use;
-    use.slot = slot;
-    use.id = used ? used.Value() : render::RenderMaterialId{};
-    Result<void> kept =
-        used ? primitive.dynamicMaterials.TryPushBack(use) : Result<void>::Failure(used.Error());
-    if (kept) {
-        return use.id;
-    }
-
-    if (used) {
-        connection_->UnuseDynamicMaterial(use.id);
-    }
-
-    Log::Warning(LogRenderScene,
-                 "A dynamic instance of material {Asset} could not be created ({Error}); the "
-                 "section is drawn with the shared material",
-                 parent, ErrorCodeName(kept.Error()));
-    return shared;
-}
-
-void RenderSceneSubsystem::UseSharedMaterial(Primitive& primitive,
-                                             render::RenderMaterialId instance) noexcept {
-    // section이 부모의 사용자를 이미 잡고 있다.
-    for (usize section = 0; section < primitive.materials.Size(); ++section) {
-        if (primitive.materialIds[section] == instance) {
-            primitive.materialIds[section] =
-                connection_->MaterialIdOf(primitive.materials[section]);
-        }
-    }
-
-    DropDynamicMaterial(primitive, instance);
-}
-
-bool RenderSceneSubsystem::IsDynamicMaterial(const Primitive& primitive,
-                                             render::RenderMaterialId material) noexcept {
-    for (const DynamicMaterialUse& use : primitive.dynamicMaterials) {
-        if (use.id == material) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-void RenderSceneSubsystem::DropDynamicMaterial(Primitive& primitive,
-                                               render::RenderMaterialId instance) noexcept {
-    for (usize index = 0; index < primitive.dynamicMaterials.Size(); ++index) {
-        if (primitive.dynamicMaterials[index].id == instance) {
-            connection_->UnuseDynamicMaterial(instance);
-            (void)primitive.dynamicMaterials.TryRemoveAt(index);
-            return;
-        }
-    }
-}
-
-bool RenderSceneSubsystem::ApplyDynamicMaterials(Primitive& primitive,
-                                                 const MeshComponent& component) noexcept {
-    bool ready = true;
-    for (usize index = 0; index < primitive.dynamicMaterials.Size(); ++index) {
-        DynamicMaterialUse& use = primitive.dynamicMaterials[index];
-        const DynamicMaterialValues* values = component.DynamicMaterial(use.slot);
-        if (values == nullptr || (use.applied && !use.stale && use.version == values->Version())) {
-            continue;
-        }
-
-        const uint64 version = values->Version();
-        auto applied = connection_->ApplyDynamicMaterial(use.id, *values);
-        if (applied && applied.Value()) {
-            use.applied = true;
-            use.stale = false;
-            use.version = version;
-        } else if (!applied) {
-            if (!use.failureReported) {
-                use.failureReported = true;
-                Log::Warning(LogRenderScene,
-                             "Material values of slot {Slot} could not be applied ({Error}); the "
-                             "mesh is drawn with {Kept}",
-                             use.slot, ErrorCodeName(applied.Error()),
-                             use.applied ? "the values it had" : "the shared material");
-            }
-
-            if (!use.applied) {
-                // 만들지 못한 인스턴스를 기다리면 메시가 끝내 보이지 않는다 — 공유 머티리얼로
-                // 그린다.
-                UseSharedMaterial(primitive, use.id);
-                --index;
-                continue;
-            }
-        }
-
-        ready = ready && use.applied;
-    }
-
-    return ready;
 }
 
 void RenderSceneSubsystem::FlushReleasedUses() noexcept {
-    for (const AssetId material : releasedMaterials_) {
+    for (const SceneMaterialRef& material : releasedMaterials_) {
         connection_->UnuseMaterial(material);
     }
 
@@ -633,13 +643,13 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
     uint32 predecessor = primitives_[index].predecessor;
     // 아직 보내지 않은 것을 다시 시작하면 옛 인스턴스가 앞 모습이라는 사실은 앞 판정을 따른다.
     const bool lodOnly = reason == RestartReason::LodChanged &&
-                         (primitives_[index].addSent || primitives_[index].canRestorePredecessor);
+                         (primitives_[index].IsDrawn() || primitives_[index].canRestorePredecessor);
     const bool clothReported = primitives_[index].clothInvalidReported;
     const uint32 generation = primitives_[index].generation;
     const ObjectHandle component = primitives_[index].component;
     const RenderMeshKind kind = primitives_[index].kind;
-    if (primitives_[index].addSent) {
-        // 렌더러에 있는 인스턴스를 다른 칸으로 옮긴다(컴포넌트가 쥔 id는 이 칸이다).
+    if (primitives_[index].IsDrawn()) {
+        // 화면에 있는 인스턴스를 다른 칸으로 옮긴다(컴포넌트가 쥔 id는 이 칸이다).
         if (auto moved = AllocatePrimitive(component, kind)) {
             predecessor = moved.Value();
             Primitive& drawn = primitives_[predecessor];
@@ -650,7 +660,7 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
             instancePrimitives_[drawn.instance.slot.index] = predecessor;
         } else {
             // 칸이 없으면 먼저 뺀다(잠깐 비어 보일 뿐이다).
-            if (!removes_.TryPushBack(primitives_[index].instance)) {
+            if (primitives_[index].addSent && !removes_.TryPushBack(primitives_[index].instance)) {
                 // 제거를 잃으면 렌더러에 인스턴스가 남는다 — 계약을 지킬 수 없다.
                 Log::Fatal(LogRenderScene, "Render scene could not queue an instance removal");
             }
@@ -739,14 +749,11 @@ bool RenderSceneSubsystem::IsSendable(const Primitive& primitive) const noexcept
         return true;
     }
 
-    bool sendable = connection_->IsMeshSendable(primitive.mesh);
+    bool sendable = primitive.sceneMesh ? connection_->IsSceneMeshSendable(*primitive.sceneMesh)
+                                        : connection_->IsMeshSendable(primitive.mesh);
     for (usize section = 0; sendable && section < primitive.materials.Size(); ++section) {
         sendable = primitive.materialIds[section].IsNull() ||
                    connection_->IsMaterialSendable(primitive.materials[section]);
-    }
-
-    for (const DynamicMaterialUse& use : primitive.dynamicMaterials) {
-        sendable = sendable && connection_->IsDynamicMaterialSendable(use.id);
     }
 
     return sendable;
@@ -759,8 +766,10 @@ bool RenderSceneSubsystem::HasRecoveredSection(const Primitive& primitive,
             continue;
         }
 
+        // 런타임 머티리얼은 부모가 살아나면 함께 살아난다.
+        const AssetId asset = LoggedMaterialAsset(primitive.materials[section]);
         for (const AssetId changed : swap.materials) {
-            if (changed == primitive.materials[section]) {
+            if (changed == asset) {
                 return true;
             }
         }
@@ -802,14 +811,30 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     }
 
     // 사라진 컴포넌트의 선택 표시를 지운다(49.5절 SP-RN2b — handle generation이 달라 새 객체와
-    // 섞이지 않지만 표가 자라지 않게).
+    // 섞이지 않지만 테이블이 자라지 않게).
     if (!editorSelections_.IsEmpty()) {
         World& world = *world_;
-        (void)editorSelections_.EraseIf(
-            [&world](const ObjectHandle& component, const EditorSelectionMark&) noexcept {
-                return !world.With<Component>(component, [](Component&) noexcept {});
-            });
+        (void)editorSelections_.EraseIf([this, &world](const ObjectHandle& component,
+                                                       const EditorSelection& selection) noexcept {
+            const bool gone = !world.With<Component>(component, [](Component&) noexcept {});
+            if (gone) {
+                editorOutlines_.RemoveUser(selection.group);
+                ++selectionSerial_;
+            }
+
+            return gone;
+        });
     }
+
+    // 구운 조명(Renderer 30.6.11절 RS7e1)이다. 프리미티브와 광원이 그 답을 쓰므로 먼저 본다.
+    const RenderSceneLightingChange lighting = staticLighting_.Prepare(*world_, *connection_);
+    if (lighting.usedLevels) {
+        // sky light도 답이 바뀌고, 장면을 찍는 것은 다시 찍는다.
+        RefreshReflectionCaptures();
+        ++skyCaptureRevision_;
+    }
+
+    skyDirty_ = skyDirty_ || lighting.usedLevels || lighting.sky;
 
     // 놓은 뒤 다시 들어오지 않은 인스턴스를 뺀다.
     heldInstances_.ForEach(
@@ -832,14 +857,17 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
 
         if (primitives_[index].state == PrimitiveState::Pending) {
             PreparePrimitive(primitives_[index]);
-        } else if (primitives_[index].state == PrimitiveState::Live &&
-                   !primitives_[index].dynamicMaterials.IsEmpty()) {
-            // 실행 중 바뀐 머티리얼 값이다(MaterialSystem 9.6절 — 바뀐 것만 렌더러에 간다).
-            Primitive& live = primitives_[index];
-            (void)world_->With<MeshComponent>(live.component,
-                                              [&](MeshComponent& component) noexcept {
-                                                  (void)ApplyDynamicMaterials(live, component);
-                                              });
+        }
+    }
+
+    // 구운 조명의 답이 달라졌거나 컴포넌트가 움직였으면(에디터에서 옮긴 물체는 라이트맵을 잃는다)
+    // 다시 묻는다. LOD를 먼저 봐야 옛 LOD로 남은 인스턴스도 이번에 함께 바뀐다.
+    for (uint32 index = 0; index < static_cast<uint32>(primitives_.Size()); ++index) {
+        const Primitive& primitive = primitives_[index];
+        if (primitive.state == PrimitiveState::Live &&
+            (lighting.answers || primitive.transformDirty ||
+             (lighting.cells && IsInReadyCell(primitive)))) {
+            UpdateLighting(index);
         }
     }
 
@@ -852,9 +880,20 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
         }
     }
 
+    terrainEditorDisplays_.Prepare(*connection_, runtimeMaterialScene_);
+
     // 지정 cube 텍스처 사용자를 잡는다(BuildFrame 전 — Use·Unuse는 build 창 밖에서만, 30.3절
     // RS7b5a).
     ResolveLights();
+    for (Light& light : lights_) {
+        const bool isAsked =
+            !light.bakedKnown || ((lighting.answers || light.transformDirty || light.valuesDirty) &&
+                                  !IsInLeavingLevel(light.component));
+        if (light.live && light.role == static_cast<uint8>(RenderLightRole::Light) && isAsked) {
+            UpdateLightBaked(light);
+        }
+    }
+
     PrepareLightTextures();
     PrepareSparseVolumes();
     postProcessAssets_.Prepare(*world_, *connection_);
@@ -874,10 +913,6 @@ void RenderSceneSubsystem::NoteResourcesRefreshed(const RenderResourceSwap& swap
     // 실패해 기본 머티리얼로 그리던 section의 머티리얼이 살아났으면 인스턴스를 다시 만든다.
     const uint32 count = static_cast<uint32>(primitives_.Size());
     for (uint32 index = 0; index < count; ++index) {
-        for (DynamicMaterialUse& use : primitives_[index].dynamicMaterials) {
-            use.stale = true;
-        }
-
         const Primitive& primitive = primitives_[index];
         if (primitive.state == PrimitiveState::Live && !primitive.superseded &&
             HasRecoveredSection(primitive, swap)) {
@@ -927,6 +962,112 @@ void RenderSceneSubsystem::PostProcessCurveReady(const ComponentAssetReady& read
     postProcessAssets_.CurveReady(ready);
 }
 
+void RenderSceneSubsystem::DropPredecessor(Primitive& primitive) noexcept {
+    if (primitive.predecessor != NoPrimitive) {
+        DropInstance(primitive.predecessor);
+        primitive.predecessor = NoPrimitive;
+    }
+}
+
+bool RenderSceneSubsystem::PrepareRuntimeMesh(MeshComponent& component,
+                                              const SharedPtr<SceneMesh>& mesh,
+                                              Primitive& primitive) noexcept {
+    if (!primitive.sceneMesh) {
+        auto used = connection_->UseSceneMesh(mesh);
+        if (!used) {
+            if (!primitive.sceneMeshFailureReported) {
+                primitive.sceneMeshFailureReported = true;
+                Log::Warning(LogRenderScene,
+                             "The runtime mesh of component #{Slot} ({Bytes} bytes) could not be "
+                             "uploaded ({Error}); it is retried every frame",
+                             primitive.component.slot,
+                             static_cast<uint64>(mesh->BufferBytes().Size()),
+                             ErrorCodeName(used.Error()));
+            }
+
+            return false;
+        }
+
+        primitive.sceneMesh = mesh;
+        primitive.meshId = used.Value();
+    }
+
+    // section 번호가 머티리얼 슬롯이다.
+    return PrepareSectionMaterials(component, primitive.sceneMesh->SectionCount(), {}, primitive);
+}
+
+bool RenderSceneSubsystem::PrepareSectionMaterials(MeshComponent& component, usize sections,
+                                                   Span<const uint32> slots,
+                                                   Primitive& primitive) noexcept {
+    // section 머티리얼(override 또는 메시 슬롯 — UE GetMaterial 순서)을 정한다.
+    if (!primitive.materialsUsed) {
+        if (!primitive.materials.TryResize(sections) ||
+            !primitive.materialIds.TryResize(sections)) {
+            return false;
+        }
+
+        for (usize section = 0; section < sections; ++section) {
+            const SceneMaterialRef material = component.RenderMaterial(
+                slots.IsEmpty() ? static_cast<uint32>(section) : slots[section]);
+            auto used = connection_->UseMaterial(material);
+            if (!used) {
+                Log::Warning(LogRenderScene,
+                             "Material {Asset} could not be requested for rendering "
+                             "({Error}); the section is drawn with the engine default "
+                             "material",
+                             LoggedMaterialAsset(material), ErrorCodeName(used.Error()));
+            }
+
+            primitive.materials[section] = used ? material : SceneMaterialRef{};
+            primitive.materialIds[section] = used ? used.Value() : render::RenderMaterialId{};
+        }
+
+        primitive.materialsUsed = true;
+    }
+
+    for (usize section = 0; section < primitive.materials.Size(); ++section) {
+        const SceneMaterialRef material = primitive.materials[section];
+        if (material.IsNull()) {
+            continue;
+        }
+
+        MaterialRenderInfo materialInfo;
+        if (!connection_->FindMaterial(material, materialInfo)) {
+            return false;
+        }
+
+        if (materialInfo.state == MaterialRenderState::Failed) {
+            // 실패한 머티리얼은 id를 비운다(렌더러가 기본 머티리얼로 그린다). 사용자는 쥐고 있어
+            // 고쳐 저장하면 NoteResourcesRefreshed가 다시 그린다.
+            if (!primitive.materialIds[section].IsNull()) {
+                Log::Warning(LogRenderScene,
+                             "Material {Asset} could not be used for rendering; the section "
+                             "is drawn with the engine default material",
+                             LoggedMaterialAsset(material));
+                primitive.materialIds[section] = render::RenderMaterialId{};
+            }
+
+            continue;
+        }
+
+        if (materialInfo.state != MaterialRenderState::Ready) {
+            return false;
+        }
+
+        // 옛 그림이 있으면 새 머티리얼의 셰이더까지 기다린다. 먼저 바꾸면 컴파일하는 동안 기본
+        // 머티리얼이 보인다(Docs/Design/RocksStrata 49.5절 3항). 만들지 못한 셰이더는 기다리지
+        // 않는다.
+        if (primitive.predecessor != NoPrimitive &&
+            connection_->ShaderReadinessOf(material) == RenderSceneShaderReadiness::Waiting) {
+            return false;
+        }
+
+        primitive.materialIds[section] = connection_->MaterialIdOf(material);
+    }
+
+    return true;
+}
+
 void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
     ++primitive.waitFrames;
     primitive.stalled = false;
@@ -941,9 +1082,8 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
         // 없음) 컴포넌트에 메시가 없는 것이므로 옛 그림도 남기지 않는다.
         if (mesh.IsNull() || !loaded) {
             primitive.stalled = mesh.IsNull() || !AwaitsMeshLoad(primitive.component);
-            if (primitive.stalled && primitive.predecessor != NoPrimitive) {
-                DropInstance(primitive.predecessor);
-                primitive.predecessor = NoPrimitive;
+            if (primitive.stalled) {
+                DropPredecessor(primitive);
             }
 
             return;
@@ -979,8 +1119,7 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
             const RenderMeshKey& drawn = primitives_[primitive.predecessor].mesh;
             if (drawn.asset == mesh.asset && drawn.version == mesh.version &&
                 drawn.lod != mesh.lod) {
-                DropInstance(primitive.predecessor);
-                primitive.predecessor = NoPrimitive;
+                DropPredecessor(primitive);
             }
         }
 
@@ -998,87 +1137,8 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
             return;
         }
 
-        // section 머티리얼(override 또는 메시 슬롯 — UE GetMaterial 순서)을 정한다.
-        if (!primitive.materialsUsed) {
-            const usize sections = info.sectionMaterialIndices.Size();
-            if (!primitive.materials.TryResize(sections) ||
-                !primitive.materialIds.TryResize(sections)) {
-                return;
-            }
-
-            for (usize section = 0; section < sections; ++section) {
-                const uint32 slot = info.sectionMaterialIndices[section];
-                const AssetId material = component.RenderMaterialAsset(slot);
-                auto used = connection_->UseMaterial(material);
-                if (!used) {
-                    Log::Warning(LogRenderScene,
-                                 "Material {Asset} could not be requested for rendering "
-                                 "({Error}); the section is drawn with the engine default "
-                                 "material",
-                                 material, ErrorCodeName(used.Error()));
-                }
-
-                primitive.materials[section] = used ? material : AssetId{};
-                primitive.materialIds[section] =
-                    used
-                        ? ResolveDynamicMaterial(primitive, component, slot, material, used.Value())
-                        : render::RenderMaterialId{};
-            }
-
-            primitive.materialsUsed = true;
-        }
-
-        for (usize section = 0; section < primitive.materials.Size(); ++section) {
-            const AssetId material = primitive.materials[section];
-            if (material.IsNull()) {
-                continue;
-            }
-
-            MaterialRenderInfo materialInfo;
-            if (!connection_->FindMaterial(material, materialInfo)) {
-                return;
-            }
-
-            if (materialInfo.state == MaterialRenderState::Failed) {
-                // 실패한 머티리얼은 id를 비운다(렌더러가 기본 머티리얼로 그린다). 사용자는 쥐고
-                // 있어 고쳐 저장하면 NoteResourcesRefreshed가 다시 그린다.
-                if (!primitive.materialIds[section].IsNull()) {
-                    Log::Warning(LogRenderScene,
-                                 "Material {Asset} could not be used for rendering; the section "
-                                 "is drawn with the engine default material",
-                                 material);
-                    DropDynamicMaterial(primitive, primitive.materialIds[section]);
-                    primitive.materialIds[section] = render::RenderMaterialId{};
-                }
-
-                continue;
-            }
-
-            if (materialInfo.state != MaterialRenderState::Ready) {
-                return;
-            }
-
-            // 옛 그림이 있으면 새 머티리얼의 셰이더까지 기다린다. 먼저 바꾸면 컴파일하는 동안 기본
-            // 머티리얼이 보인다(Docs/Design/RocksStrata 49.5절 3항). 만들지 못한 셰이더는 기다리지
-            // 않는다.
-            if (primitive.predecessor != NoPrimitive &&
-                connection_->ShaderReadinessOf(material) == RenderSceneShaderReadiness::Waiting) {
-                return;
-            }
-
-            // 기다리는 사이에 살아난 머티리얼은 동적 인스턴스도 다시 만든다.
-            const render::RenderMaterialId current = primitive.materialIds[section];
-            if (!IsDynamicMaterial(primitive, current)) {
-                const render::RenderMaterialId shared = connection_->MaterialIdOf(material);
-                primitive.materialIds[section] =
-                    current.IsNull() ? ResolveDynamicMaterial(primitive, component,
-                                                              info.sectionMaterialIndices[section],
-                                                              material, shared)
-                                     : shared;
-            }
-        }
-
-        ready = ApplyDynamicMaterials(primitive, component);
+        ready = PrepareSectionMaterials(component, info.sectionMaterialIndices.Size(),
+                                        info.sectionMaterialIndices, primitive);
     };
     if (primitive.kind == RenderMeshKind::Skinned) {
         (void)world_->With<SkinnedMeshComponent>(
@@ -1090,14 +1150,28 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
                         component.LoadedSkinnedMesh() != nullptr);
             });
     } else {
-        (void)world_->With<StaticMeshComponent>(
-            primitive.component, [&](StaticMeshComponent& component) noexcept {
-                prepare(component,
-                        RenderMeshKey{component.GetStaticMesh().asset,
-                                      static_cast<uint32>(component.RenderLod()),
-                                      RenderMeshKind::Static, version},
-                        component.HasLoadedMeshInfo());
+        // 실행 중 만든 메시가 먼저다(기다릴 자원이 없다).
+        bool runtime = false;
+        (void)world_->With<MeshComponent>(
+            primitive.component, [&](MeshComponent& component) noexcept {
+                const SharedPtr<SceneMesh> mesh = component.RuntimeMesh();
+                runtime = static_cast<bool>(mesh);
+                ready = runtime && PrepareRuntimeMesh(component, mesh, primitive);
             });
+        const bool hasAsset =
+            !runtime && world_->With<StaticMeshComponent>(
+                            primitive.component, [&](StaticMeshComponent& component) noexcept {
+                                prepare(component,
+                                        RenderMeshKey{component.GetStaticMesh().asset,
+                                                      static_cast<uint32>(component.RenderLod()),
+                                                      RenderMeshKind::Static, version},
+                                        component.HasLoadedMeshInfo());
+                            });
+        if (!runtime && !hasAsset) {
+            // 그릴 메시가 없어진 컴포넌트다 — 옛 그림도 남기지 않는다.
+            primitive.stalled = true;
+            DropPredecessor(primitive);
+        }
     }
 
     if (restore) {
@@ -1109,27 +1183,115 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
         if (primitive.waitFrames > RenderSceneLongWaitFrames && !primitive.waitReported) {
             primitive.waitReported = true;
             Log::Info(LogRenderScene,
-                      "A mesh primitive has waited {Frames} frames for its mesh or "
-                      "materials (mesh {Asset} LOD {Lod})",
-                      static_cast<uint64>(primitive.waitFrames), primitive.mesh.asset,
-                      primitive.mesh.lod);
+                      "The mesh primitive of component #{Slot} has waited {Frames} frames for its "
+                      "mesh or materials (mesh {Asset} LOD {Lod}; a runtime mesh has no asset)",
+                      primitive.component.slot, static_cast<uint64>(primitive.waitFrames),
+                      primitive.mesh.asset, primitive.mesh.lod);
         }
 
         return;
     }
 
+    (void)AssignInstance(primitive);
+}
+
+bool RenderSceneSubsystem::AssignInstance(Primitive& primitive) noexcept {
     auto instance = AllocateInstance();
     if (!instance) {
-        return;
+        return false;
     }
 
     primitive.instance = instance.Value();
     instancePrimitives_[instance.Value().slot.index] =
         static_cast<uint32>(&primitive - primitives_.Data());
+    primitive.lighting = FindLighting(primitive);
     primitive.state = PrimitiveState::Live;
     primitive.addSent = false;
     primitive.transformDirty = false;
     primitive.velocityReset = false;
+    return true;
+}
+
+bool RenderSceneSubsystem::IsInLeavingLevel(ObjectHandle component) const noexcept {
+    const auto level = world_->GetActorLevel(world_->GetOwningActor(component));
+    const auto leaving =
+        level ? world_->IsLevelPendingDestroy(level.Value()) : Result<bool>::Failure(level.Error());
+    return leaving && leaving.Value();
+}
+
+bool RenderSceneSubsystem::IsInReadyCell(const Primitive& primitive) const noexcept {
+    if (primitive.kind != RenderMeshKind::Static) {
+        return false;
+    }
+
+    const auto level = world_->GetActorLevel(world_->GetOwningActor(primitive.component));
+    return level && staticLighting_.IsReadyCell(level.Value());
+}
+
+RenderSceneInstanceLighting
+RenderSceneSubsystem::FindLighting(const Primitive& primitive) const noexcept {
+    if (primitive.kind != RenderMeshKind::Static) {
+        return RenderSceneInstanceLighting{};
+    }
+
+    bool movable = true;
+    (void)world_->With<MeshComponent>(
+        primitive.component, [&movable](MeshComponent& component) noexcept {
+            movable = component.Mobility() == ComponentMobility::Movable;
+        });
+    MeshRenderInfo info;
+    // 라이트맵 UV 채널이 없는 메시는 렌더러가 인스턴스를 거부하므로 굽지 않은 것으로 그린다.
+    if (movable || !connection_->FindMesh(primitive.mesh, info) || info.desc == nullptr ||
+        info.lightmapTexCoordIndex >= info.desc->texCoordCount) {
+        return RenderSceneInstanceLighting{};
+    }
+
+    return staticLighting_.FindInstance(*world_, primitive.component, info.lightmapLod,
+                                        info.lightmapTexCoordIndex);
+}
+
+void RenderSceneSubsystem::UpdateLighting(uint32 index) noexcept {
+    Primitive& primitive = primitives_[index];
+    // 파괴 대기 Level의 물체는 사라질 때까지 지금 라이트맵을 지킨다(RenderSceneStaticLighting이
+    // atlas를 쥐고 있다). 다시 물으면 그 한 프레임 동안 굽지 않은 모습이 된다.
+    if (IsInLeavingLevel(primitive.component) ||
+        FindLighting(primitive).IsSame(primitive.lighting)) {
+        return;
+    }
+
+    const render::RenderInstanceId old = primitive.instance;
+    const bool sent = primitive.addSent;
+    // 새 id를 먼저 얻어 옛 index와 겹치지 않는다.
+    const bool assigned = AssignInstance(primitive);
+    if (sent && !removes_.TryPushBack(old)) {
+        // 제거를 잃으면 렌더러에 인스턴스가 남는다 — 계약을 지킬 수 없다.
+        Log::Fatal(LogRenderScene, "Render scene could not queue an instance removal");
+    }
+
+    (void)freeInstances_.TryPushBack(old.slot.index);
+    if (assigned) {
+        primitive.relit = primitive.relit || sent;
+        return;
+    }
+
+    // 새 id가 없으면 옛 인스턴스를 거둔다(놓인 atlas를 가리킬 수 없다). 컴포넌트의 것이면 다음
+    // Prepare가 다시 보내고, 대신할 것을 기다리던 옛것이면 끝낸다.
+    primitive.instance = render::RenderInstanceId{};
+    primitive.addSent = false;
+    primitive.relit = false;
+    if (!primitive.superseded) {
+        primitive.state = PrimitiveState::Pending;
+        return;
+    }
+
+    for (Primitive& owner : primitives_) {
+        if (owner.predecessor == index) {
+            owner.predecessor = NoPrimitive;
+            owner.canRestorePredecessor = false;
+        }
+    }
+
+    FreePrimitive(index);
 }
 
 Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
@@ -1175,6 +1337,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     const bool selectionScan = selectionSerial_ != selectionSerialSent_;
     usize flagCapacity = 0;
     if (selectionScan) {
+        // 지형(BuildTerrainChanges)도 여기서 정한 외곽선 번호를 쓴다.
+        editorOutlines_.Assign();
         for (const Primitive& primitive : primitives_) {
             flagCapacity += primitive.state == PrimitiveState::Live && primitive.addSent ? 1u : 0u;
         }
@@ -1214,10 +1378,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         // 메시·머티리얼 추가가 렌더러에 갔거나 이번 packet에 실린 인스턴스만 추가한다(방어 — 리뷰).
         const bool needsAdd = !primitive.addSent && IsSendable(primitive);
         const bool needsMove = primitive.addSent && primitive.transformDirty;
-        const EditorSelectionMark mark = needsAdd || (selectionScan && primitive.addSent)
-                                             ? EditorSelectionOf(primitive.component)
-                                             : primitive.markSent;
-        const bool needsFlags = primitive.addSent && mark != primitive.markSent;
+        const uint32 selection = needsAdd || (selectionScan && primitive.addSent)
+                                     ? EditorSelectionFlagsOf(primitive.component)
+                                     : primitive.selectionSent;
+        const bool needsFlags = primitive.addSent && selection != primitive.selectionSent;
         // skinned pose(38.5d절 RS12d2): 추가가 갔거나 이번에 실리는 인스턴스에 새 skinning frame만
         // 싣는다(pose 목록은 PathTracing 누적을 지운다 — 38.5b절).
         if (primitive.kind == RenderMeshKind::Skinned && (primitive.addSent || needsAdd)) {
@@ -1365,16 +1529,17 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     flags |= render::RenderInstancePolyteForceMasked;
                 }
             });
-        // 편집 선택(Renderer 49.5절 SP-RN2b): 하위 선택은 선택과 함께 켠다.
-        if (mark != EditorSelectionMark::None) {
-            flags |= render::RenderInstanceEditorSelected;
-        }
+        flags |= selection;
 
-        if (mark == EditorSelectionMark::Subdued) {
-            flags |= render::RenderInstanceEditorSubdued;
+#if ROCKS_WITH_EDITOR_DATA
+        // 끌어 놓기의 미리보기는 picking에 걸리지 않는다(RocksStrata 42.10절 6 — 걸리면 자기 위로
+        // 거듭 올라온다).
+        if (world_->IsEditorPreviewActor(world_->GetOwningActor(primitive.component))) {
+            flags |= render::RenderInstanceEditorUnpickable;
         }
+#endif
 
-        primitive.markInFlight = mark;
+        primitive.selectionInFlight = selection;
         if (needsAdd) {
             auto materials =
                 CopyToArena<render::RenderMaterialId>(arena, primitive.materialIds.View());
@@ -1402,6 +1567,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 distances.worldPositionOffsetWritesVelocity;
             entry.desc.distanceFieldSelfShadowBias = distances.distanceFieldSelfShadowBias;
             entry.desc.sectionMaterials = materials.Value();
+            entry.desc.staticLighting = primitive.lighting.desc;
             primitive.addInFlight = true;
             primitive.transformDirty = false;
             // 새 인스턴스는 이전 변환이 없다.
@@ -1423,7 +1589,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 render::RenderInstanceFlagsUpdate& entry = flagUpdates.Value()[flagCount++];
                 entry.id = primitive.instance;
                 entry.flags = flags;
-                primitive.markUpdateInFlight = true;
+                primitive.selectionUpdateInFlight = true;
             }
         }
     }
@@ -1439,7 +1605,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     }
 
     for (const Primitive& primitive : primitives_) {
-        if (primitive.removeInFlight) {
+        // 구운 조명이 바뀌어 새 id를 받은 옛 인스턴스는 렌더러에 없다.
+        if (primitive.removeInFlight && primitive.addSent) {
             removes.Value()[remove++] = primitive.instance;
         }
     }
@@ -1474,7 +1641,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         Span<const render::RenderSparseVolumeTextureRequest>(requests.Value().Data(), request);
     // 아직 보내지 않은 인스턴스 수(30.3절 RS7b4 — 렌더러가 적재 중 반사 capture를 미룬다)다.
     // 적재 중 지정 cube 수는 BuildLightChanges가 더한다(RS7b5a).
-    out.pendingLoads = PendingPrimitives();
+    // 올라오는 구운 조명 자료와 라이트맵 atlas도 센다(30.6.11절 RS7e1).
+    out.pendingLoads = PendingPrimitives() + staticLighting_.PendingLoads();
     // 지형 component(Renderer 45.2.1절 TNR1 — 머티리얼을 기다리는 것은 pendingLoads에 더한다)다.
     if (auto built = BuildTerrainChanges(arena, out); !built) {
         return built;
@@ -1595,6 +1763,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
     for (Primitive& primitive : primitives_) {
         if (accepted && primitive.addInFlight) {
             primitive.addSent = true;
+            primitive.relit = false;
             primitive.predecessor = NoPrimitive;
         }
 
@@ -1622,11 +1791,11 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
             primitive.clothTeleportPending = false;
         }
 
-        if (accepted && (primitive.addInFlight || primitive.markUpdateInFlight)) {
-            primitive.markSent = primitive.markInFlight;
+        if (accepted && (primitive.addInFlight || primitive.selectionUpdateInFlight)) {
+            primitive.selectionSent = primitive.selectionInFlight;
         }
 
-        primitive.markUpdateInFlight = false;
+        primitive.selectionUpdateInFlight = false;
         primitive.addInFlight = false;
         primitive.transformInFlight = false;
         primitive.velocityResetInFlight = false;
@@ -1907,6 +2076,93 @@ void RenderSceneSubsystem::ResolveLights() noexcept {
                      "World has {Count} volumetric clouds; the most recently added one is used",
                      static_cast<uint64>(clouds));
     }
+}
+
+void RenderSceneSubsystem::UpdateLightBaked(Light& light) noexcept {
+    ComponentMobility mobility = ComponentMobility::Movable;
+    (void)world_->With<SceneComponent>(
+        light.component,
+        [&mobility](SceneComponent& value) noexcept { mobility = value.Mobility(); });
+    RenderSceneLightLighting lighting;
+    if (mobility != ComponentMobility::Movable) {
+        lighting = staticLighting_.FindLight(*world_, light.component);
+    }
+
+    const bool isBaked =
+        mobility == ComponentMobility::Static && lighting.isValid && lighting.hasStaticLighting;
+    const bool isDirectional = world_
+                                   ->With<DirectionalLightComponent>(
+                                       light.component, [](DirectionalLightComponent&) noexcept {})
+                                   .IsOk();
+    // directional은 하늘이 읽으므로 거두지 않고 값만 다시 보낸다.
+    if (lighting != light.lighting) {
+        light.lighting = lighting;
+        light.valuesDirty = true;
+    }
+
+    const bool baked = isBaked && !isDirectional;
+    if (baked && light.addSent) {
+        // 새 id를 먼저 얻는다. 얻지 못하면 이번에는 그대로 그리고 다음 프레임에 다시 본다.
+        auto id = AllocateLightId();
+        if (!id) {
+            light.bakedKnown = false;
+            return;
+        }
+
+        if (!lightRemoves_.TryPushBack(light.id)) {
+            // 제거를 잃으면 렌더러에 광원이 남는다 — 계약을 지킬 수 없다.
+            Log::Fatal(LogRenderScene, "Render scene could not queue a light removal");
+        }
+
+        ReleaseLightTextures(light);
+        (void)freeLightIds_.TryPushBack(light.id.slot.index);
+        light.id = id.Value();
+        light.addSent = false;
+    }
+
+    light.baked = baked;
+    light.bakedKnown = true;
+    if (baked) {
+        // 다시 보낼 때 전체 값을 싣는다.
+        light.valuesDirty = false;
+        light.transformDirty = false;
+    }
+}
+
+void RenderSceneSubsystem::FillLightBaked(const Light& light,
+                                          render::RenderLightDesc& desc) const noexcept {
+    // 정적 조명을 쓰지 않는 프로젝트의 Stationary 광원은 Movable과 같다(UE
+    // LightSceneProxy.cpp:112).
+    if (desc.mobility == render::RenderLightMobility::Stationary && connection_ != nullptr &&
+        !connection_->UsesStaticLighting()) {
+        desc.mobility = render::RenderLightMobility::Movable;
+    }
+
+    desc.precomputedValid = light.lighting.isValid;
+    desc.shadowMapChannel = light.lighting.shadowMapChannel;
+    desc.directLightingBaked = desc.mobility == render::RenderLightMobility::Static &&
+                               light.lighting.isValid && light.lighting.hasStaticLighting;
+    desc.inGameScene = world_->Kind() == WorldKind::Game || world_->Kind() == WorldKind::Tryout;
+}
+
+render::RenderSkyLightDiffuse
+RenderSceneSubsystem::FindSkyDiffuse(ObjectHandle component) const noexcept {
+    ComponentMobility mobility = ComponentMobility::Movable;
+    (void)world_->With<SceneComponent>(
+        component, [&mobility](SceneComponent& value) noexcept { mobility = value.Mobility(); });
+    if (mobility == ComponentMobility::Movable || connection_ == nullptr ||
+        !staticLighting_.HasUsedLevels()) {
+        return render::RenderSkyLightDiffuse::Dynamic;
+    }
+
+    if (mobility == ComponentMobility::Static) {
+        return render::RenderSkyLightDiffuse::Baked;
+    }
+
+    // 저품질 라이트맵만 Stationary sky light를 담는다.
+    return staticLighting_.UsesLowQualityLightmaps()
+               ? render::RenderSkyLightDiffuse::BakedInLightmap
+               : render::RenderSkyLightDiffuse::Dynamic;
 }
 
 void RenderSceneSubsystem::ReportUnsupported(const RenderLightRead& read) noexcept {
@@ -2496,7 +2752,7 @@ RenderSceneSubsystem::BuildHeterogeneousVolumeChanges(FrameArena& arena,
             continue;
         }
 
-        // 머티리얼이 올라오는 중이면 값을 아직 보내지 않는다(광원 함수 머티리얼과 같다 — 표지를
+        // 머티리얼이 올라오는 중이면 값을 아직 보내지 않는다(광원 함수 머티리얼과 같다 — 마커를
         // 그대로 둔다).
         render::RenderHeterogeneousVolumeDesc desc = read.heterogeneousVolume;
         const LightTextureState material = ResolveLightMaterial(light, read, desc.material);
@@ -2541,7 +2797,7 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
     usize updateCount = 0;
     usize transformCount = 0;
     for (const Light& light : lights_) {
-        if (!light.live || light.role != LightRole) {
+        if (!light.live || light.role != LightRole || light.baked) {
             continue;
         }
 
@@ -2563,7 +2819,7 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
     usize update = 0;
     usize transform = 0;
     for (Light& light : lights_) {
-        if (!light.live || light.role != LightRole) {
+        if (!light.live || light.role != LightRole || light.baked) {
             continue;
         }
 
@@ -2591,6 +2847,7 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
         // 그대로 둔다). IES profile(32.14.6절 RS9e3)도 같다. 변환만 보낼 때는 texture를 다시 풀지
         // 않는다.
         render::RenderLightDesc desc = read.light;
+        FillLightBaked(light, desc);
         if (needsAdd || needsUpdate) {
             TextureRenderInfo info;
             const LightTextureState texture =
@@ -2701,6 +2958,8 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
             const RenderLightRead read = ReadRenderLight(*world_, active->component);
             if (read.role == RenderLightRole::Sky) {
                 sky = read.sky;
+                sky.diffuse = FindSkyDiffuse(active->component);
+                sky.captureRevision = skyCaptureRevision_;
                 cubemap = ResolveLightTexture(*active, LightTextureSlot::Primary, read, sky.cubemap,
                                               sky.cubemapMips);
             }

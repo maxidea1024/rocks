@@ -60,9 +60,9 @@ constexpr StringView SchemaText =
 { "name": "ScriptableComponent", "id": @{ScriptableComponent}, "kind": "object", "base": "Component", "scriptExtensible": true },
 { "name": "InputContext", "id": @{InputContext}, "kind": "asset" },
 { "name": "InputContextHold", "id": "0000000053494e50000000484f4c4401", "kind": "object", "held": true },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "events": [
-  { "name": "GameStarted", "id": @{ScriptWorldContext.gameStarted} } ] },
-{ "name": "InputSystem", "id": @{ScriptInputSystem}, "kind": "object", "functions": [
+{ "name": "World", "id": @{World}, "kind": "object", "events": [
+  { "name": "GameStarted", "id": @{World.gameStarted} } ] },
+{ "name": "InputSystem", "id": @{InputSystem}, "kind": "object", "functions": [
   { "name": "StartContext", "id": "0000000053494e500000005354435801", "parameters": [ { "name": "context", "type": "InputContext" }, { "name": "priority", "type": "int" } ], "returns": "InputContextHold?", "effects": [ "acquire" ] } ] }
 ] })";
 
@@ -215,7 +215,7 @@ struct Scene {
         assetBridge = Move(assets.Value());
         inputBridge = Move(input.Value());
         const NamedTypeId named[] = {{"InputContext", TypeIdOf<input::InputContext>()},
-                                     {"ScriptInputSystem", TypeIdOf<ScriptInputSystem>()}};
+                                     {"InputSystem", TypeIdOf<ScriptInputSystem>()}};
         if (!ExpandSchema(env.types, Span<const NamedTypeId>(named, 2), SchemaText, schema)) {
             return FailWith("schema", schema.View());
         }

@@ -171,9 +171,9 @@ uint32 NameBinder::ResolveSimpleName(const BodyContext& context, uint32 node, St
                 explanation.Append("Context names exist in the functions and handlers of a class "
                                    "whose base type provides them: World, Session, Input and "
                                    "Time for components, actors and widget controllers, and "
-                                   "World, Session and Time for world services. Struct "
-                                   "functions, top-level functions and initial values have "
-                                   "none.");
+                                   "World, Session and Time for world services and other "
+                                   "script objects that live in a World. Struct functions, "
+                                   "top-level functions and initial values have none.");
                 fix.Append("Move the code into a function of a class that has this context name, "
                            "or pass the value in.");
             }
@@ -723,9 +723,17 @@ void NameBinder::BindBodies(uint32 module) noexcept {
         case SyntaxKind::Const:
             BindExpression(moduleContext, tree.Child(node, 4));
             break;
-        case SyntaxKind::Function:
-            BindFunctionBody(moduleContext, node);
+        case SyntaxKind::Function: {
+            BodyContext functionContext = moduleContext;
+            if (module == c.snippetModule_) {
+                // 실행 중에 보낸 문장이다(SetSnippet). 도는 World가 있어 객체의 메서드처럼 쓴다.
+                functionContext.contextNames = ContextBits::World | ContextBits::Session |
+                                               ContextBits::Input | ContextBits::Time;
+            }
+
+            BindFunctionBody(functionContext, node);
             break;
+        }
         case SyntaxKind::Class:
         case SyntaxKind::Struct: {
             const bool isClass = entry.kind == SyntaxKind::Class;

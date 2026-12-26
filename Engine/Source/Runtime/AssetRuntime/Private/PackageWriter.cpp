@@ -914,13 +914,14 @@ Result<void> WriteSidecar(Allocator& allocator, PackageSink* sink, SidecarKind k
         return written;
     }
 
+    Array<uint8> scratch(allocator);
     for (usize position = 0; position < drafts.Size(); ++position) {
         if (placements[position] != placement) {
             continue;
         }
 
         const BulkDraft& draft = drafts[position];
-        auto raw = options.bulkSource->ReadBulk(draft.original);
+        auto raw = options.bulkSource->ReadTransientBulk(draft.original, scratch);
         if (!raw) {
             return Result<void>::Failure(raw.Error());
         }
@@ -1039,6 +1040,8 @@ Result<void> WriteBulk(Allocator& allocator, SectionWriter& out, const PackageWr
 
     Array<uint8> payload(allocator);
     Array<uint8> container(allocator);
+    // bulk를 하나씩만 메모리에 둔다(7.1절 28).
+    Array<uint8> scratch(allocator);
     for (usize position = 0; position < drafts.Size(); ++position) {
         if (placements[position] != 0) {
             continue;
@@ -1093,7 +1096,7 @@ Result<void> WriteBulk(Allocator& allocator, SectionWriter& out, const PackageWr
             continue;
         }
 
-        auto raw = options.bulkSource->ReadBulk(draft.original);
+        auto raw = options.bulkSource->ReadTransientBulk(draft.original, scratch);
         if (!raw) {
             return Result<void>::Failure(raw.Error());
         }
@@ -1282,9 +1285,23 @@ Result<void> ValidateOptions(Allocator& scratch, const PackageWriteOptions& opti
     }
 
     for (const PackageDependencyEntry& extra : options.extraDependencies) {
-        if (extra.asset.IsNull() || extra.expectedType != TypeId{} ||
+        if (extra.asset.IsNull() || extra.expectedType != TypeId{} || extra.resident ||
             (extra.kind != PackageDependencyKind::Build &&
              extra.kind != PackageDependencyKind::ImportOwner)) {
+            return InvalidOption<void>();
+        }
+    }
+
+    if (editor && !options.residentDependencies.IsEmpty()) {
+        return InvalidOption<void>();
+    }
+
+    for (usize index = 0; index < options.residentDependencies.Size(); ++index) {
+        const PackageDependencyEntry& resident = options.residentDependencies[index];
+        if (resident.asset.IsNull() || resident.kind != PackageDependencyKind::Hard ||
+            resident.expectedType == TypeId{} || resident.required ||
+            (index != 0 && !GuidLess(options.residentDependencies[index - 1].asset.value,
+                                     resident.asset.value))) {
             return InvalidOption<void>();
         }
     }
@@ -1769,9 +1786,36 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
     }
 
     if (auto reserved =
-            dependencies.TryReserve(dependencies.Size() + options.extraDependencies.Size());
+            dependencies.TryReserve(dependencies.Size() + options.extraDependencies.Size() +
+                                    options.residentDependencies.Size());
         !reserved) {
         return Result<Out>::Failure(reserved.Error());
+    }
+
+    // 값이 이미 Hard로 가리키는 것은 그 항목이 그대로 맡는다. 둘 다 에셋 순이라 함께 훑는다.
+    const usize valueDependencies = dependencies.Size();
+    usize seen = 0;
+    for (const PackageDependencyEntry& resident : options.residentDependencies) {
+        if (resident.asset == selfId) {
+            return InvalidOption<Out>();
+        }
+
+        while (seen < valueDependencies &&
+               GuidLess(dependencies[seen].asset.value, resident.asset.value)) {
+            ++seen;
+        }
+
+        bool known = false;
+        for (usize at = seen; at < valueDependencies && dependencies[at].asset == resident.asset;
+             ++at) {
+            known = known || dependencies[at].kind == PackageDependencyKind::Hard;
+        }
+
+        if (!known) {
+            PackageDependencyEntry added = resident;
+            added.resident = true;
+            (void)dependencies.TryPushBack(added);
+        }
     }
 
     for (const PackageDependencyEntry& extra : options.extraDependencies) {
@@ -1845,7 +1889,8 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
             }
 
             if (written) {
-                written = dependencyBytes.WriteU32(entry.required ? DependencyRequiredFlag : 0);
+                written = dependencyBytes.WriteU32((entry.required ? DependencyRequiredFlag : 0) |
+                                                   (entry.resident ? DependencyResidentFlag : 0));
             }
         }
     }

@@ -142,37 +142,57 @@ protected:
 private:
     // fade 한쪽의 시작 시각을 지금으로 두고 값만 다시 보낸다(Render 상태가 없으면 만들 때 정한다).
     void RestartFade(double& spawnTime) noexcept;
+    void RestartFadeOut() noexcept;
+    void RestartFadeIn() noexcept;
+    void OnDecalSizeAssigned() noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "sortOrder", Edit, Category = "Decal",
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "sortOrder",
+                   Edit, Category = "Decal",
                    Help = "Draw order among overlapping decals. Higher values draw on top.")
     int32 sortOrder_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "fadeScreenSize", Edit, Category = "Decal",
+    ROCKS_SETTER(AssignSortOrder, sortOrder_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "fadeScreenSize", Edit, Category = "Decal",
                    Help = "Screen size below which the decal fades out. Zero never fades.")
     float fadeScreenSize_ = DefaultFadeScreenSize;
-    ROCKS_PROPERTY(ReadOnly, Name = "fadeStartDelay", Edit, Category = "Decal", Units = "Seconds",
+    ROCKS_SETTER(AssignFadeScreenSize, fadeScreenSize_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "RestartFadeOut", Name = "fadeStartDelay", Edit,
+                   Category = "Decal", Units = "Seconds",
                    Help = "Time before the decal starts fading out.")
     float fadeStartDelay_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "fadeDuration", Edit, Category = "Decal", Units = "Seconds",
+    ROCKS_SETTER(AssignFadeStartDelay, fadeStartDelay_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "RestartFadeOut", Name = "fadeDuration", Edit,
+                   Category = "Decal", Units = "Seconds",
                    Help = "Time the decal takes to fade out. Zero never fades out.")
     float fadeDuration_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "fadeInStartDelay", Edit, Category = "Decal", Units = "Seconds",
+    ROCKS_SETTER(AssignFadeDuration, fadeDuration_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "RestartFadeIn", Name = "fadeInStartDelay", Edit,
+                   Category = "Decal", Units = "Seconds",
                    Help = "Time before the decal starts fading in.")
     float fadeInStartDelay_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "fadeInDuration", Edit, Category = "Decal", Units = "Seconds",
-                   Help = "Time the decal takes to fade in.")
+    ROCKS_SETTER(AssignFadeInStartDelay, fadeInStartDelay_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "RestartFadeIn", Name = "fadeInDuration", Edit,
+                   Category = "Decal", Units = "Seconds", Help = "Time the decal takes to fade in.")
     float fadeInDuration_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "destroyOwnerAfterFade", Edit, Category = "Decal",
+    ROCKS_SETTER(AssignFadeInDuration, fadeInDuration_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "destroyOwnerAfterFade", Edit, Category = "Decal",
                    Help = "Destroy the owning actor when the fade out finishes.")
     bool destroyOwnerAfterFade_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "decalSize", Edit, Category = "Decal", Units = "Centimeters",
+    ROCKS_SETTER(AssignDestroyOwnerAfterFade, destroyOwnerAfterFade_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnDecalSizeAssigned", Name = "decalSize", Edit,
+                   Category = "Decal", Units = "Centimeters",
                    Help = "Half extent of the decal box.")
     Vec3d decalSize_ = Vec3d(DefaultSizeX, DefaultSizeYZ, DefaultSizeYZ);
-    ROCKS_PROPERTY(ReadOnly, Name = "decalColor", Edit, Category = "Decal",
-                   Help = "Color multiplied with the decal material.")
+    ROCKS_SETTER(AssignDecalSize, decalSize_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "decalColor",
+                   Edit, Category = "Decal", Help = "Color multiplied with the decal material.")
     LinearColor decalColor_ = LinearColor::White();
-    ROCKS_PROPERTY(ReadOnly, Name = "material", Edit, Category = "Decal",
+    ROCKS_SETTER(AssignDecalColor, decalColor_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "material",
+                   Edit, Category = "Decal",
                    Help = "Deferred decal material projected onto surfaces inside the box.")
     SoftObjectRef<Object> material_;
+    ROCKS_SETTER(AssignMaterial, material_)
     ROCKS_NATIVE() double remainingLife_ = 0.0;
     ROCKS_NATIVE() double fadeOutSpawnTime_ = 0.0;
     ROCKS_NATIVE() double fadeInSpawnTime_ = 0.0;

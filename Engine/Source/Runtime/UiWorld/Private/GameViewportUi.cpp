@@ -31,6 +31,11 @@ constexpr int32 DebugTextLayersZOrder = -200;
 // viewport 가운데의 비율이다(포인터 위치를 모를 때의 상대 이동 기준점).
 constexpr float GameViewportCenterFraction = 0.5f;
 
+// 플레이어 층의 표시 상태다. 층 자신은 보일 때도 포인터를 받지 않는다.
+ui::Visibility LayerVisibility(bool isHidden) noexcept {
+    return isHidden ? ui::Visibility::Hidden : ui::Visibility::SelfHitTestInvisible;
+}
+
 // 창 사건이다(UI에 알리고 게임에도 준다).
 bool IsWindowEvent(input::InputEventType type) noexcept {
     switch (type) {
@@ -242,6 +247,7 @@ Result<void> GameViewportUi::RemovePlayerLayer(ObjectHandle player) noexcept {
             worldInput_->ReleasePlayers();
         }
 
+        SyncFullScreenVisibility();
         (void)players_->RemoveChild(*removed.layer);
         if (removed.worldWidgets) {
             (void)players_->RemoveChild(*removed.worldWidgets);
@@ -288,7 +294,7 @@ Result<SharedPtr<ui::AnchorCanvas>> GameViewportUi::EnsureWorldWidgetLayer(uint3
             return made;
         }
 
-        made.Value()->SetVisibility(ui::Visibility::SelfHitTestInvisible);
+        made.Value()->SetVisibility(LayerVisibility(entries_[index].isUiHidden));
         if (auto added = players_->TryAddSlot(made.Value(), WorldWidgetLayersZOrder); !added) {
             return Result<SharedPtr<ui::AnchorCanvas>>::Failure(added.Error());
         }
@@ -930,6 +936,36 @@ Result<void> GameViewportUi::SetPlayerCursor(ObjectHandle player, bool hasContro
     entry->showCursor = showCursor;
     SyncWindow();
     return Result<void>::Success();
+}
+
+Result<void> GameViewportUi::SetPlayerUiHidden(ObjectHandle player, bool isHidden) noexcept {
+    PlayerEntry* const entry = FindPlayerForWrite(player);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (entry->isUiHidden != isHidden) {
+        entry->isUiHidden = isHidden;
+        entry->layer->SetVisibility(LayerVisibility(isHidden));
+        if (entry->worldWidgets) {
+            entry->worldWidgets->SetVisibility(LayerVisibility(isHidden));
+        }
+
+        SyncFullScreenVisibility();
+    }
+
+    return Result<void>::Success();
+}
+
+void GameViewportUi::SyncFullScreenVisibility() noexcept {
+    bool isHidden = false;
+    for (const PlayerEntry& entry : entries_) {
+        isHidden = isHidden || entry.isUiHidden;
+    }
+
+    if (fullScreen_) {
+        fullScreen_->SetVisibility(LayerVisibility(isHidden));
+    }
 }
 
 void GameViewportUi::FocusViewport() noexcept {

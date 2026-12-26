@@ -335,10 +335,12 @@ TEST(PlumeCook_InitializeParticleMeshIndex) {
     }
 }
 
-// Mesh Renderer Info를 쓰는 두 분기(Direct Set + Wrap 참, Random)는 PU8 전에 막힌다: 메시지는 포트
-// 함수 GetNumMeshes 하나다. 입구 평가는 데이터 포트 변수를 건너뛰고, MapGet 출력은 메시지 없는 막힌
-// 포트 마커이며 포트 호출만 그것을 받는다(06.12.19절 PUD112 — Random의 MapGet_22는 Random Seed와
-// 함께 낮아져도 메시지를 더하지 않는다). 고르지 않은 분기 메시지는 없다.
+// Mesh Renderer Info를 쓰는 두 분기(Direct Set + Wrap 참, Random)는 렌더러 정보 포트(PU8f) 전에
+// 막힌다: 메시지는 포트 호출 GetNumMeshes의 UnsupportedFeature 하나(subject 함수 이름 —
+// 09.11.12절, 원본 portType은 대응 없는 DI의 dataPort다 — 09.8.5절 검사 2). 입구 평가는 데이터 포트
+// 변수를 건너뛰고, MapGet 출력은 메시지 없는 막힌 포트 마커이며 포트 호출만 그것을
+// 받는다(06.12.19절 PUD112 — Random의 MapGet_22는 Random Seed와 함께 낮아져도 메시지를 더하지
+// 않는다). 고르지 않은 분기 메시지는 없다.
 TEST(PlumeCook_InitializeParticleMeshBlocked) {
     ModuleBench scripts;
     REQUIRE(scripts.ready);
@@ -350,6 +352,12 @@ TEST(PlumeCook_InitializeParticleMeshBlocked) {
         IpBuild(function, Span<const IpCase>(&test, 1));
         BenchFunctionCompile compiled(function, true);
         CHECK(!compiled.compiled.succeeded);
+        if (compiled.compiled.messages.Size() != 1 ||
+            compiled.compiled.messages[0] != PlumeCompileMessageCode::UnsupportedFeature ||
+            compiled.compiled.subjects[0].View() != "GetNumMeshes") {
+            compiled.compiled.PrintMessages();
+        }
+
         REQUIRE(compiled.compiled.messages.Size() == 1);
         CHECK(compiled.compiled.messages[0] == PlumeCompileMessageCode::UnsupportedFeature);
         CHECK(compiled.compiled.subjects[0].View() == "GetNumMeshes");

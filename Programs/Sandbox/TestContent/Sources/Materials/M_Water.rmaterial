@@ -1,9 +1,9 @@
-// Renderer RS9d3a self-test material (Docs/Design/Renderer 32.13): SingleLayerWater, opaque, base color (0.1, 0.2, 0.3), roughness 0.1, opacity (coverage over water) 0.2, scattering (0.002, 0.004, 0.005), absorption (0.005, 0.002, 0.001), phase g 0.3, color scale behind water (0.8, 0.9, 1.0).
+// Renderer RS9d3a self-test material (Docs/Design/Renderer 32.13): SingleLayerWater, opaque, base color (0.1, 0.2, 0.3), roughness 0.1, opacity (coverage over water) 0.2, scattering (0.002, 0.004, 0.005), absorption (0.005, 0.002, 0.001), phase g 0.3, color scale behind water (0.8, 0.9, 1.0). Terrain usage for the terrain blend scene (Docs/Design/Renderer 45.2.12).
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
   "properties": {
-    "usage.vertexInputs": "StaticMesh"
+    "usage.vertexInputs": "StaticMesh,Terrain"
   },
   "graph": {
     "format": "rocks.graph-document",

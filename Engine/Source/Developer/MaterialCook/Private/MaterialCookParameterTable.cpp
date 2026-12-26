@@ -6,10 +6,11 @@
 #include <Core/Text/StringView.h>
 #include <MaterialCompiler/MaterialParameterDefaults.h>
 #include <MaterialSchema/MaterialReferenceIndex.h>
+#include <MaterialSchema/StaticLayerWeightParameters.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <Platform/Memory.h>
 
-// 쿠킹 파라미터 표다(Docs/Design/MaterialSystem 12.8절 MS3d3 7단계·리뷰 반영).
+// 쿠킹 파라미터 테이블이다(Docs/Design/MaterialSystem 12.8절 MS3d3 7단계·리뷰 반영).
 namespace rocks::detail {
 
 namespace {
@@ -271,6 +272,24 @@ Result<bool> ParameterTable::Merge(
 Result<bool> ParameterTable::AddOrigin(const ParameterTableInputs& inputs,
                                        const material::IrParameterOrigin& origin) noexcept {
     const AssetId owner = OwnerAsset(inputs, origin.owner);
+    if (origin.generated) {
+        // 노드가 없으므로 출처가 종류와 기본값을 준다.
+        NodeValue value(*allocator_);
+        value.parameterId = origin.parameterId;
+        value.type = origin.type;
+        value.texture = origin.texture;
+        for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
+            value.defaults[index] = origin.defaults[index];
+        }
+
+        if (auto assigned = value.name.TryAssign(origin.name.View()); !assigned) {
+            return Result<bool>::Failure(assigned.Error());
+        }
+
+        return Merge(inputs, value, owner, origin.scope, origin.layer, origin.callPath.View(),
+                     nullptr);
+    }
+
     const nodegraph::GraphDocument* document = OwnerDocument(inputs, origin.owner);
     if (document == nullptr) {
         Log::Error(LogMaterialCook,
@@ -298,7 +317,7 @@ Result<bool> ParameterTable::AddOrigin(const ParameterTableInputs& inputs,
         }
     }
 
-    // 함수 인스턴스 override 출처면 그 snapshot 표에서 값을 다시 읽는다(12.9절 MS6c 3항).
+    // 함수 인스턴스 override 출처면 그 snapshot 테이블에서 값을 다시 읽는다(12.9절 MS6c 3항).
     const material::MaterialGraphSnapshot* overrides = nullptr;
     if (!(origin.overrideFunction == Guid{})) {
         overrides = inputs.sources->FindFunction(origin.overrideFunction);
@@ -362,8 +381,8 @@ Result<bool> ParameterTable::AddOrigin(const ParameterTableInputs& inputs,
 
 Result<bool> ParameterTable::AddPrimitiveData(const ParameterTableInputs& inputs) noexcept {
     bool conflict = false;
-    // 함수 인스턴스 snapshot은 자기 표의 빈 callPath 항목을 적용한다(12.9절 MS6c 3항 — UE는 최상위
-    // 함수 override가 든 cached 값).
+    // 함수 인스턴스 snapshot은 자기 테이블의 빈 callPath 항목을 적용한다(12.9절 MS6c 3항 — UE는
+    // 최상위 함수 override가 든 cached 값).
     const auto add = [&](const nodegraph::GraphDocument& document, AssetId owner,
                          Span<const material::MaterialFunctionParameterOverride> table) noexcept {
         auto scanned = Scan(inputs, document, owner);
@@ -407,6 +426,30 @@ Result<bool> ParameterTable::AddPrimitiveData(const ParameterTableInputs& inputs
     }
 
     return Result<bool>::Success(conflict);
+}
+
+bool ParameterTable::HasReservedName(const ParameterTableInputs& inputs) const noexcept {
+    bool found = false;
+    for (const Entry& made : entries_) {
+        if (!(made.key.ownerAssetId == material::GeneratedMaterialParameterOwner)) {
+            continue;
+        }
+
+        for (const Entry& other : entries_) {
+            if (other.key.ownerAssetId == material::GeneratedMaterialParameterOwner ||
+                !NameTextEquals(made.name.View(), other.name.View())) {
+                continue;
+            }
+
+            found = true;
+            Log::Error(LogMaterialCook,
+                       "Material {Asset}: parameter {Name} owned by {Owner} uses a name that is "
+                       "reserved for terrain layer weights; rename the parameter",
+                       inputs.rootAsset, other.name.View(), other.key.ownerAssetId);
+        }
+    }
+
+    return found;
 }
 
 Result<void> ParameterTable::KeepChangedStatics(
@@ -486,8 +529,8 @@ Result<void> ParameterTable::KeepChangedStatics(
         }
     }
 
-    // 모은 함수 인스턴스 override 표에 있는 static은 노드 기본값과 같아도 남긴다(12.9절 MS6c 7항 —
-    // 빼면 함수 인스턴스 override가 머티리얼 인스턴스가 명시한 값을 이긴다).
+    // 모은 함수 인스턴스 override 테이블에 있는 static은 노드 기본값과 같아도 남긴다(12.9절 MS6c
+    // 7항 — 빼면 함수 인스턴스 override가 머티리얼 인스턴스가 명시한 값을 이긴다).
     for (usize index = 0; index < statics.Size(); ++index) {
         const material::MaterialParameterType type =
             statics[index].kind == material::MaterialStaticParameterKind::ComponentMask

@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Build/BuildInfo.h>
 #include <TestSupport/Test.h>
 
@@ -48,6 +49,15 @@ TEST(BuildInfo_CurrentTargetTypeIsProgram) {
     CHECK(ROCKS_WITH_SERVER_CODE == 1 && ROCKS_WITH_CLIENT_CODE == 1);
     CHECK(ROCKS_WITH_EDITOR == ROCKS_TEST_EDITOR_RUNNER);
     CHECK(ROCKS_WITH_EDITOR == 0 || ROCKS_WITH_EDITOR_DATA == 1);
+}
+
+// 시험 실행 파일의 타깃 규칙은 Sparks 정책을 바꾸지 않는다: 기본은 Release가 아닌 구성에만
+// 있다(Docs/Design/SparksRelease.ko.md 6절).
+TEST(BuildInfo_ScriptPolicyIsTheDefault) {
+    const build::ScriptPolicy policy = build::CurrentScriptPolicy();
+    CHECK(policy.eval == !IsReleaseBuild);
+    CHECK(policy.externalModules == (IsReleaseBuild ? build::ExternalScriptAccess::None
+                                                    : build::ExternalScriptAccess::Unsigned));
 }
 
 // 주입한 엔진 버전의 불변식이다. 기대 값(Build/Build.version과 같음)은 빌드 도구 시험이 생성 TU와

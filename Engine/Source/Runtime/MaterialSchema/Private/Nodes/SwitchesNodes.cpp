@@ -218,6 +218,7 @@ constexpr MaterialNodeDefinition SwitchesDefinitions[] = {
         .Pins(StageSwitchPins)
         .Menu("Stage Switch", "Switches", "Utility ShaderStageSwitch", "Stage Switch."),
     MaterialNode("Material.FormatFactSwitch")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .Properties(&GeneratedType<FormatFactSwitchProperties>::Schema)
         .Pins(FormatFactSwitchPins)
         .Menu("Format Fact Switch", "Switches", "Utility DataDrivenShaderPlatformInfoSwitch",

@@ -535,7 +535,7 @@ def m_haze(g):
     inner = ring(0.5)
     behind = g.mul(g.min_(clear(g.op("Material.SceneDepth", "SceneDepthProperties", {})), inner), g.add_(g.mul(ring(1.0), 0.5), 0.5))
     g.out(Refraction=g.append(g.mul(push, g.mul(g.mul(amount, behind), reach)), 0.0))
-    return "heat haze behind a jet nozzle", {"traits.blendMode": "Translucent", "traits.twoSided": True, "traits.usesDistortion": True, "traits.refractionMethod": "Offset2D",
+    return "heat haze behind a jet nozzle", {"traits.blendMode": "Translucent", "traits.twoSided": True, "traits.refractionMethod": "Offset2D",
             "traits.refractionDepthBias": 80.0}  # a pixel is never pushed onto something nearer than 80 * 80 / 2 cm behind the air
 
 
@@ -564,7 +564,7 @@ def m_wave(g):
     # The picture moves outwards when a pixel reads what lies further in.
     offset = g.mul(g.mul(g.div(g.sub((0.0, 0.0), at), radius), g.mul(push, g.mul(behind, inside))), g.div(g.mul(g.scalar_param("Shift", 1.0), unit), metres))
     g.out(Refraction=g.append(offset, 0.0))
-    return "pressure wave of the leap", {"traits.translucency.lightingMode": "VolumetricNonDirectional", "traits.blendMode": "Translucent", "traits.twoSided": True, "traits.usesDistortion": True, "traits.refractionMethod": "Offset2D",
+    return "pressure wave of the leap", {"traits.translucency.lightingMode": "VolumetricNonDirectional", "traits.blendMode": "Translucent", "traits.twoSided": True, "traits.refractionMethod": "Offset2D",
             "traits.refractionDepthBias": 80.0}
 
 

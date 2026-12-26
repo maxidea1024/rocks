@@ -46,4 +46,15 @@ ROCKS_NAVIGATION_API Result<void> RegisterNavDebugConfig(config::ConfigContext& 
 // world에서 지금 쓰는 값이다. 설정 문맥이 없는 World는 꺼져 있다.
 NavDebugConfig ReadNavDebugConfig(World& world) noexcept;
 
+// 게임플레이 디버거의 Navmesh 항목이 쓰는 값이다(Docs/Design/GameplayDebugger 4.5절).
+struct NavDebuggerConfig {
+    // 가운데 tile에서 바깥으로 보이는 겹의 수다. 1이면 3 × 3이다.
+    int32 rings = 1;
+    // 기본 filter가 지나지 못하는 다각형과 link를 검게 그린다.
+    bool forbidden = false;
+};
+
+// 설정 문맥이 없는 World는 기본값이다.
+NavDebuggerConfig ReadNavDebuggerConfig(World& world) noexcept;
+
 } // namespace rocks::navigation

@@ -5,7 +5,7 @@
 
 // VoxelConeTracing clipmap 페이지 상태와 갱신 순서 시험이다(Docs/Design/Renderer 36.2절 VC1·36.6c절
 // BW5c·36.7.3절 VC8c): 점유와 scroll, 먼 단계부터 채우기, 기다린 시간 순서, 비어 있는 페이지,
-// 비용과 재는 페이지 수 상한, brick 빼앗기, 두 층, 페이지 표, 페이지마다의 행 목록이다.
+// 비용과 재는 페이지 수 상한, brick 빼앗기, 두 층, 페이지 표, 페이지마다의 행 목록, 창 페이지다.
 using namespace rocks;
 
 namespace voxel_clipmap_tests_file {
@@ -69,6 +69,44 @@ bool Is(const render::VoxelPageUpdate& update, uint32 level, const IntVec3& page
 
 constexpr render::VoxelLayer Static = render::VoxelLayer::Static;
 constexpr render::VoxelLayer Dynamic = render::VoxelLayer::Dynamic;
+
+// 창 페이지(지형 — 45.2.12절)는 상자 없이 정적 층만 점유하고 행 목록은 비어 있다. scroll해도 world
+// 페이지를 따라가고, 빼면 점유와 brick이 사라진다. 크기가 다르면 없는 것으로 본다.
+TEST(VoxelClipmap_WindowPagesOccupyStaticLayer) {
+    SystemAllocator allocator;
+    render::VoxelClipmap clipmap(allocator);
+    REQUIRE(clipmap.Configure(SmallSettings()));
+    // 단계 0 창은 페이지 −2부터라 (0, 0, 0)의 자리는 (2 × 4 + 2) × 4 + 2다.
+    uint8 pages[128] = {};
+    pages[42] = 1;
+    REQUIRE(clipmap.Update(Vec3d(0.0, 0.0, 0.0), {}, pages));
+    CHECK(clipmap.IsOccupied(Static, 0, IntVec3(0, 0, 0)) &&
+          clipmap.IsDirty(Static, 0, IntVec3(0, 0, 0)));
+    CHECK(!clipmap.IsOccupied(Dynamic, 0, IntVec3(0, 0, 0)) &&
+          !clipmap.IsOccupied(Static, 1, IntVec3(0, 0, 0)) &&
+          !clipmap.IsOccupied(Static, 0, IntVec3(1, 0, 0)));
+
+    Array<render::VoxelPageUpdate> updates(allocator);
+    REQUIRE(Take(clipmap, 8, updates));
+    REQUIRE(updates.Size() == 1);
+    CHECK(Is(updates[0], 0, IntVec3(0, 0, 0)) && clipmap.InWindowPages(updates[0]));
+    render::VoxelPageUpdate dynamicPage = updates[0];
+    dynamicPage.layer = Dynamic;
+    CHECK(!clipmap.InWindowPages(dynamicPage));
+    uint32 rows = 0;
+    clipmap.EachRow(updates[0], [&](uint32) noexcept { ++rows; });
+    CHECK(rows == 0);
+
+    // x로 한 페이지 옮긴 창에서는 같은 world 페이지의 자리가 하나 앞이다: 다시 만들지 않는다.
+    pages[42] = 0;
+    pages[41] = 1;
+    REQUIRE(clipmap.Update(Vec3d(170.0, 0.0, 0.0), {}, pages));
+    CHECK(clipmap.IsOccupied(Static, 0, IntVec3(0, 0, 0)) &&
+          !clipmap.IsDirty(Static, 0, IntVec3(0, 0, 0)));
+
+    REQUIRE(clipmap.Update(Vec3d(170.0, 0.0, 0.0), {}, Span<const uint8>(pages, 64)));
+    CHECK(!clipmap.IsOccupied(Static, 0, IntVec3(0, 0, 0)) && clipmap.FreeBrickCount() == 512);
+}
 
 // 점유 상자와 겹친 창 안 페이지만 점유·dirty다. 아직 만들지 않은 페이지는 먼 단계부터, 같은 단계는
 // 가까운 페이지부터 만든다. 만든 페이지는 dirty로 둘 때만 다시 나오고 brick을 이어 쓴다.

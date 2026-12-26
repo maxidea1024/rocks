@@ -1,3 +1,5 @@
+#include <AssetRuntime/Package.generated.h>
+#include <AssetRuntime/Package.h>
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -12,10 +14,21 @@
 #include <Material/MaterialPreviewSettings.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialAssetReference.h>
+#include <MaterialSchema/MaterialNodeDefinition.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
+#include <Meta/EditorMetadata.h>
 #include <Meta/TypeSchema.h>
+#include <PhysicsAssets/PhysicalMaterial.generated.h>
+#include <PhysicsAssets/PhysicalMaterial.h>
 #include <TestSupport/Test.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
@@ -97,10 +110,39 @@ TEST(MaterialReferenceCell_Types) {
     CHECK(typed > references);
     const Optional<TypeId> mesh =
         MaterialReferenceType(FieldId(GeneratedType<MaterialPreviewSettings>::Schema(), "mesh"));
-    CHECK(mesh && mesh.Value() == GeneratedType<StaticMesh>::Id());
+    CHECK(mesh && mesh.Value() == GeneratedType<Asset>::Id());
+    const FieldEditorMeta* filters = editor::MaterialReferenceFilters(
+        FieldId(GeneratedType<MaterialPreviewSettings>::Schema(), "mesh"));
+    REQUIRE(filters != nullptr && filters->allowedTypes.Size() == 2);
+    CHECK(filters->allowedTypes[0] == GeneratedType<StaticMesh>::Id());
+    CHECK(filters->allowedTypes[1] == GeneratedType<SkeletalMesh>::Id());
+    CHECK(editor::MaterialReferenceFilters(Guid{}) == nullptr);
     CHECK(
         !MaterialReferenceType(FieldId(GeneratedType<Material>::Schema(), "physicalMaterialMask")));
     CHECK(!MaterialReferenceType(Guid{}));
+}
+
+// 모듈이 등록한 노드의 참조는 등록한 동안 형식이 있다. 배열 원소의 필드도 선언을 따른다.
+TEST(MaterialReferenceCell_RegisteredNodes) {
+    const Guid blend = FieldId(GeneratedType<material::LayerStackLayer>::Schema(), "blend");
+    REQUIRE(blend != Guid{});
+    CHECK(!MaterialReferenceType(blend));
+    const material::MaterialAssetReferenceField references[] = {
+        {"layers[].blend", material::MaterialAssetReferenceRole::PhysicalMaterial,
+         &GeneratedType<material::LayerStackLayer>::Schema}};
+    const material::MaterialNodeDefinition definitions[] = {
+        material::MaterialNode("Test.ElementReferences")
+            .Properties(&GeneratedType<material::LayerStackDefaults>::Schema)
+            .AssetReferences(references)
+            .Menu("Element References", "Test", "", "A test node.")};
+    const Span<const material::MaterialNodeDefinition> lists[] = {definitions};
+    auto registered = material::MaterialNodeLibrary::Get().Register(
+        material::MaterialNodeGroup{"ElementReferences", lists, {}, nullptr, {}});
+    REQUIRE(registered);
+    const Optional<TypeId> type = MaterialReferenceType(blend);
+    CHECK(type && type.Value() == GeneratedType<PhysicalMaterial>::Id());
+    registered.Value().Reset();
+    CHECK(!MaterialReferenceType(blend));
 }
 
 // 등록하면 MaterialAssetReference 행은 멤버 행이 없는 에셋 칸이다. 두 번은 AlreadyRegistered다.

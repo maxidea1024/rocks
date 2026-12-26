@@ -329,6 +329,14 @@ void ScriptWorldSubsystem::ForgetScriptObject(ObjectHandle object) noexcept {
     }
 }
 
+uint32 ScriptWorldSubsystem::ScriptRevision() const noexcept {
+    return session_->Runtime()->ReloadCount() + 1;
+}
+
+bool ScriptWorldSubsystem::IsScriptObjectIsolated(ObjectHandle object) const noexcept {
+    return session_->Runtime()->RefusesCalls(object);
+}
+
 void ScriptWorldSubsystem::OnSavedValuesRestored(ObjectHandle object) noexcept {
     ScriptRuntime* const runtime = session_ != nullptr ? session_->Runtime() : nullptr;
     if (runtime == nullptr) {
@@ -340,6 +348,106 @@ void ScriptWorldSubsystem::OnSavedValuesRestored(ObjectHandle object) noexcept {
                    "The saved values of object #{Slot} could not be moved into their '@edit' "
                    "ranges ({Error})",
                    object.slot, ErrorCodeName(clamped.Error()));
+    }
+}
+
+bool ScriptWorldSubsystem::MaySaveWithWorld(ObjectHandle object) const noexcept {
+    auto type = world_->Objects().AcquireType(world_->Access(), object);
+    if (!type) {
+        return false;
+    }
+
+    const ScriptRuntime& runtime = *session_->Runtime();
+    const StringView module = runtime.ClassModule(type.Value().Schema().id);
+    return module.IsEmpty() || runtime.ModuleStanding(module) == ScriptModuleStanding::Game;
+}
+
+Result<usize> ScriptWorldSubsystem::EndModuleInstances(Span<const StringView> modules) noexcept {
+    using Out = Result<usize>;
+    const auto collect = [modules](const ScriptRuntime& runtime,
+                                   Array<ObjectHandle>& out) noexcept -> Result<void> {
+        out.Clear();
+        for (const StringView module : modules) {
+            if (auto listed = runtime.ModuleInstances(module, out); !listed) {
+                return listed;
+            }
+        }
+
+        return Result<void>::Success();
+    };
+
+    ScriptRuntime* runtime = session_ != nullptr ? session_->Runtime() : nullptr;
+    if (runtime == nullptr) {
+        return Out::Failure(ErrorCode::NotReady);
+    }
+
+    if (runtime->InEntry()) {
+        return Out::Failure(ErrorCode::Busy);
+    }
+
+    World& world = *world_;
+    // 프레임 사이에 부르므로 World가 연 접근 구간이 없다.
+    ObjectAccessScope scope(world.Access());
+    Array<ObjectHandle> instances(allocator_);
+    if (auto listed = collect(*runtime, instances); !listed) {
+        return Out::Failure(listed.Error());
+    }
+
+    // Actor와 Component의 정리는 World의 다음 정리 지점이다. 그때까지 서비스와 스크립트 객체는 산다
+    // (그 정리 hook이 쓸 수 있다).
+    bool placed = false;
+    for (const ObjectHandle instance : instances) {
+        const ObjectHandle actor = world.GetOwningActor(instance);
+        if (actor.IsNull()) {
+            continue;
+        }
+
+        placed = true;
+        auto requested =
+            actor == instance ? world.DestroyActor(instance) : world.DestroyComponent(instance);
+        if (!requested && !IsGone(requested.Error())) {
+            Log::Warning(LogScriptWorld,
+                         "World {World} could not destroy object #{Slot} of a module that is being "
+                         "unloaded ({Error})",
+                         world.Name(), instance.slot, ErrorCodeName(requested.Error()));
+        }
+    }
+
+    if (placed) {
+        return Out::Success(instances.Size());
+    }
+
+    for (const ObjectHandle instance : instances) {
+        // 추적하지 않는 객체면 할 일이 없다.
+        DestroyScriptObjectNow(world, instance);
+    }
+
+    EndServices(world, instances.View());
+    if (auto listed = collect(*runtime, instances); !listed) {
+        return Out::Failure(listed.Error());
+    }
+
+    return Out::Success(instances.Size());
+}
+
+Result<uint64> ScriptWorldSubsystem::BeginCreation() noexcept {
+    ScriptRuntime* const runtime = session_ != nullptr ? session_->Runtime() : nullptr;
+    return runtime != nullptr ? runtime->BeginEngineSpawn()
+                              : Result<uint64>::Success(ScriptRuntime::NoSpawnScope);
+}
+
+void ScriptWorldSubsystem::EndCreation(uint64 creation) noexcept {
+    ScriptRuntime* const runtime = session_ != nullptr ? session_->Runtime() : nullptr;
+    if (runtime == nullptr || creation == ScriptRuntime::NoSpawnScope) {
+        return;
+    }
+
+    if (auto ended = runtime->EndSpawnScope(creation); !ended) {
+        // 범위는 짝을 맞춰 열고 닫았다: 실패는 runtime 계약 위반이다.
+        Log::Error(LogScriptWorld,
+                   "World {World} could not close the spawn scope of a creation "
+                   "({Error})",
+                   world_->Name(), ErrorCodeName(ended.Error()));
     }
 }
 

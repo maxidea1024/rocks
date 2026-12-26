@@ -220,6 +220,7 @@ Result<void> MovementComponent::SetVelocity(const Vec3d& velocity) noexcept {
         return component_checks::Invalid();
     }
 
+    // 움직이는 동안 매 Tick 바뀌는 값이라 통지하지 않는다.
     velocity_ = velocity;
     return Result<void>::Success();
 }
@@ -230,9 +231,12 @@ void MovementComponent::UpdateComponentVelocity() noexcept {
     }
 
     const Vec3d velocity = velocity_;
-    (void)GetWorld().With<SceneComponent>(
-        updatedComponent_,
-        [velocity](SceneComponent& scene) noexcept { scene.SetComponentVelocity(velocity); });
+    (void)GetWorld().With<SceneComponent>(updatedComponent_,
+                                          [velocity](SceneComponent& scene) noexcept {
+                                              if (!scene.IsMovedByServer()) {
+                                                  scene.SetComponentVelocity(velocity);
+                                              }
+                                          });
 }
 
 void MovementComponent::StopMovementImmediately() noexcept {
@@ -251,8 +255,7 @@ Result<void> MovementComponent::SetPlaneConstraintAxisSetting(PlaneConstraintAxi
         return component_checks::Invalid();
     }
 
-    planeConstraintAxis_ = axis;
-    return Result<void>::Success();
+    return AssignPlaneConstraintAxis(axis);
 }
 
 Vec3d MovementComponent::PlaneConstraintNormal() const noexcept {
@@ -278,9 +281,9 @@ Result<void> MovementComponent::SetPlaneConstraintNormal(const Vec3d& normal) no
         return component_checks::Invalid();
     }
 
-    planeConstraintNormal_ = component_checks::SafeNormal(normal);
-    planeConstraintAxis_ = PlaneConstraintAxis::Custom;
-    return Result<void>::Success();
+    auto assigned = AssignPlaneConstraintNormal(component_checks::SafeNormal(normal));
+    ChangeField(&MovementComponent::AssignPlaneConstraintAxis, PlaneConstraintAxis::Custom);
+    return assigned;
 }
 
 Result<void> MovementComponent::SetPlaneConstraintFromVectors(const Vec3d& forward,
@@ -293,8 +296,7 @@ Result<void> MovementComponent::SetPlaneConstraintOrigin(const Vec3d& origin) no
         return component_checks::Invalid();
     }
 
-    planeConstraintOrigin_ = origin;
-    return Result<void>::Success();
+    return AssignPlaneConstraintOrigin(origin);
 }
 
 Vec3d MovementComponent::ConstrainDirectionToPlane(const Vec3d& direction) const noexcept {
@@ -315,7 +317,8 @@ Vec3d MovementComponent::ConstrainNormalToPlane(const Vec3d& normal) const noexc
 }
 
 Result<void> MovementComponent::SnapUpdatedComponentToPlane() noexcept {
-    if (!constrainToPlane_ || updatedComponent_.IsNull() || !HasWorld()) {
+    if (!constrainToPlane_ || updatedComponent_.IsNull() || !HasWorld() ||
+        IsUpdatedMovedByServer()) {
         return Result<void>::Success();
     }
 
@@ -364,7 +367,8 @@ MovementComponent::UpdatedInWorld(bool checkPosition) noexcept {
         return UpdatedWorldPresence::Gone;
     }
 
-    if (!checkPosition) {
+    // 서버가 살려 둔 Actor는 서버가 없앤다(Actor::CheckStillInWorld와 같다).
+    if (!checkPosition || world.IsActorHeldByServer(owner)) {
         return UpdatedWorldPresence::Inside;
     }
 
@@ -555,6 +559,16 @@ Result<bool> MovementComponent::MoveUpdatedComponentWith(const Vec3d& delta, con
                                                          const MoveOptions& options) noexcept {
     if (updatedComponent_.IsNull() || !HasWorld() || !component_checks::FiniteVector(delta)) {
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (IsUpdatedMovedByServer()) {
+        if (outHit != nullptr) {
+            *outHit = HitResult{};
+            outHit->traceStart = UpdatedLocation();
+            outHit->traceEnd = outHit->traceStart;
+        }
+
+        return Result<bool>::Success(false);
     }
 
     // UE MoveUpdatedComponentImpl: 평면 제약한 delta로 대상의 MoveComponent를 부른다.
@@ -749,6 +763,16 @@ Result<bool> MovementComponent::SafeMoveUpdatedComponent(const Vec3d& delta, con
     return MoveUpdatedComponent(delta, rotation, sweep, &outHit, teleport);
 }
 
+bool MovementComponent::IsUpdatedMovedByServer() const noexcept {
+    if (updatedComponent_.IsNull() || !HasWorld()) {
+        return false;
+    }
+
+    auto held = GetWorld().With<SceneComponent>(
+        updatedComponent_, [](SceneComponent& scene) noexcept { return scene.IsMovedByServer(); });
+    return held && held.Value();
+}
+
 bool MovementComponent::ShouldSkipUpdate() const noexcept {
     if (updatedComponent_.IsNull() || !HasWorld()) {
         return true;
@@ -756,7 +780,7 @@ bool MovementComponent::ShouldSkipUpdate() const noexcept {
 
     auto movable =
         GetWorld().With<SceneComponent>(updatedComponent_, [](SceneComponent& scene) noexcept {
-            return scene.Mobility() == ComponentMobility::Movable;
+            return scene.Mobility() == ComponentMobility::Movable && !scene.IsMovedByServer();
         });
     return !movable || !movable.Value();
 }
@@ -799,5 +823,37 @@ void MovementComponent::RetargetForRegeneration(ObjectHandle fresh) noexcept {
     }
 #endif
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> MovementComponent::AddLinkedFields(Guid field, EditCompanions& out) const noexcept {
+    // 축 설정과 법선은 서로를 바꾼다.
+    using Type = GeneratedType<MovementComponent>;
+    const Guid axis = Type::NotifyId<&MovementComponent::planeConstraintAxis_>();
+    const Guid normal = Type::NotifyId<&MovementComponent::planeConstraintNormal_>();
+    if (field == axis || field == normal) {
+        if (auto added = out.Add(field == axis ? normal : axis); !added) {
+            return added;
+        }
+    }
+
+    return Component::AddLinkedFields(field, out);
+}
+
+Result<void> MovementComponent::SettleEditedField(Guid field) noexcept {
+    // UE UMovementComponent::PostEditChangeProperty(MovementComponent.cpp:251)다.
+    using Type = GeneratedType<MovementComponent>;
+    if (field == Type::NotifyId<&MovementComponent::planeConstraintAxis_>()) {
+        return planeConstraintAxis_ == PlaneConstraintAxis::Custom
+                   ? Result<void>::Success()
+                   : AssignPlaneConstraintNormal(PlaneConstraintNormal());
+    }
+
+    if (field == Type::NotifyId<&MovementComponent::planeConstraintNormal_>()) {
+        return AssignPlaneConstraintAxis(PlaneConstraintAxis::Custom);
+    }
+
+    return Component::SettleEditedField(field);
+}
+#endif
 
 } // namespace rocks

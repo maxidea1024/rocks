@@ -24,8 +24,8 @@ struct SkyCarrierControls;
 class SkyCarrierPanel {
 public:
     // glass(StaticMeshComponent — SM_AssaultLifter_Glass)의 HUD 슬롯과
-    // body(SM_AssaultLifter_Body)의 계기판 슬롯에 동적 머티리얼을 만든다. 빈 컴포넌트는
-    // 건너뛴다(메시가 없는 콘텐츠). 오류: 이름 pool이 없으면 NotReady, 할당 실패.
+    // body(SM_AssaultLifter_Body)의 계기판 슬롯에 그린다. 빈 컴포넌트는 건너뛴다(메시가 없는
+    // 콘텐츠). 오류: 이름 pool이 없으면 NotReady, 할당 실패.
     rocks::Result<void> Create(rocks::World& world, rocks::ObjectHandle glass,
                                rocks::ObjectHandle body) noexcept;
 

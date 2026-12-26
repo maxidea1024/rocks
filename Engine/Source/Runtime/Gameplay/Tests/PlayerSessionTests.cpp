@@ -121,10 +121,12 @@ public:
     }
 
     bool KeepInactivePlayerState(ObjectHandle controller) noexcept override {
-        // Logout 다음이고 PlayerController는 아직 PlayerState를 안다.
+        // Logout 다음이고 PlayerController는 아직 PlayerState를 안다. Player는 나가는 쪽이 먼저
+        // 끊으므로, PlayerController를 직접 파괴했을 때만 아직 이어져 있다.
         auto known =
             GetWorld().With<PlayerController>(controller, [](PlayerController& value) noexcept {
-                return !value.PlayerStateHandle().IsNull() && value.PlayerHandle().IsNull();
+                return !value.PlayerStateHandle().IsNull() &&
+                       value.PlayerHandle().IsNull() != destroyedDirectly;
             });
         CHECK(known && known.Value());
         Record("keep?");
@@ -139,6 +141,7 @@ public:
     // World를 시작한 뒤 실패를 돌려준다.
     static inline bool failStart = false;
     static inline bool keep = true;
+    static inline bool destroyedDirectly = false;
 };
 
 // World hook을 남기는 Subsystem 둘이다(같은 코드, 이름만 다르다).
@@ -188,6 +191,23 @@ public:
         }
     }
 
+    void OnPlayerJoined(GameInstance& game, World& world,
+                        ObjectHandle controller) noexcept override {
+        Record(Index == 0 ? "a.joined" : "b.joined");
+        CHECK(game.CurrentWorld() == &world);
+        // 이을 것은 모두 이어졌고 Pawn은 아직 없다.
+        auto linked =
+            world.With<PlayerController>(controller, [](PlayerController& value) noexcept {
+                return !value.PlayerHandle().IsNull() && !value.PlayerStateHandle().IsNull() &&
+                       value.PawnHandle().IsNull();
+            });
+        CHECK(linked && linked.Value());
+        if (leaveOnJoin) {
+            leaveOnJoin = false;
+            REQUIRE(world.DestroyActor(controller));
+        }
+    }
+
     void OnInstanceTick(GameInstance& game) noexcept override {
         ++ticks;
         if (openOnTick) {
@@ -206,6 +226,7 @@ public:
     static inline bool failOpen = false;
     static inline bool openOnTick = false;
     static inline bool switchOnClose = false;
+    static inline bool leaveOnJoin = false;
     static inline uint32 ticks = 0;
 };
 
@@ -351,6 +372,8 @@ struct Fixture {
         HookB::failOpen = false;
         HookA::openOnTick = false;
         HookA::switchOnClose = false;
+        HookA::leaveOnJoin = false;
+        SessionDirector::destroyedDirectly = false;
         SessionDirector::onInit = nullptr;
         SessionDirector::onPostLogin = nullptr;
         StartActor::reopen = false;
@@ -1052,8 +1075,8 @@ TEST(PlayerSession_FailedStartAfterPlayingClosesInOrder) {
     SessionDirector::failStart = true;
     eventCount = 0;
     CHECK(fixture.Open("Broken").Error() == ErrorCode::DependencyFailed);
-    const char* const failed[] = {"a.open", "b.open", "init",    "postlogin", "b.end",
-                                  "a.end",  "logout", "b.close", "a.close"};
+    const char* const failed[] = {"a.open", "b.open", "init",   "a.joined", "b.joined", "postlogin",
+                                  "b.end",  "a.end",  "logout", "b.close",  "a.close"};
     CHECK(TookEvents(failed));
     CHECK(fixture.Current() == nullptr);
     SessionDirector::failStart = false;
@@ -1082,6 +1105,44 @@ TEST(PlayerSession_WorldSubsystemsInitializeWithTheMode) {
         CHECK(ModeProbeSubsystem::streaming == entry.streaming);
         CHECK(fixture.Current()->HasAuthority() == entry.authority);
     }
+}
+
+// OnPlayerJoined는 Player를 이은 뒤 PostLogin 앞에 초기화 순서로 부르고, 거절당한 로그인에는
+// 부르지 않는다. hook이 PlayerController를 없애도 견딘다.
+TEST(PlayerSession_JoinHookRunsBeforePostLogin) {
+    Fixture fixture;
+    fixture.game.subsystems = hookSubsystems;
+    REQUIRE(fixture.Start());
+    const ObjectHandle player = fixture.Join("acct-1", "Mina");
+    REQUIRE(!player.IsNull());
+    eventCount = 0;
+    REQUIRE(fixture.Login(player));
+    const char* const joined[] = {"init", "a.joined", "b.joined", "postlogin:named"};
+    CHECK(TookEvents(joined));
+
+    const ObjectHandle refused = fixture.Join("acct-2", "Joon");
+    REQUIRE(!refused.IsNull());
+    SessionDirector::failInit = true;
+    CHECK(!fixture.Login(refused));
+    const char* const failed[] = {"init"};
+    CHECK(TookEvents(failed));
+    SessionDirector::failInit = false;
+
+    // 앞의 hook이 내보낸 플레이어는 뒤의 Subsystem에 오지 않는다.
+    const ObjectHandle leaving = fixture.Join("acct-3", "Sora");
+    REQUIRE(!leaving.IsNull());
+    eventCount = 0;
+    HookA::leaveOnJoin = true;
+    SessionDirector::destroyedDirectly = true;
+    (void)fixture.Login(leaving);
+    CHECK(eventCount >= 2 && strcmp(events[1], "a.joined") == 0);
+    for (uint32 index = 0; index < eventCount; ++index) {
+        CHECK(strcmp(events[index], "b.joined") != 0);
+    }
+
+    REQUIRE(fixture.engine->RunFrame());
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(fixture.ActiveCount() == 1);
 }
 
 // OnInstanceTick은 World가 없어도 돌고, 그 안의 OpenWorld는 미루지 않는다.

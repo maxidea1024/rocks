@@ -18,7 +18,7 @@ class SkyCarrierBoost {
 public:
     static constexpr rocks::usize Waves = 4;
 
-    // jet의 화염에 동적 머티리얼을 만든다. 오류: 이름 pool이 없으면 NotReady, 할당 실패.
+    // 밝기를 바꿀 화염의 기체다. 오류: 이름 pool이 없으면 NotReady, 할당 실패.
     rocks::Result<void> SetJet(rocks::World& world, const SkyCarrierRig& jet) noexcept;
 
     // 파동 고리(StaticMeshComponent — SM_ShockWave_Boost) 하나를 더한다. 오류: 넷이 넘으면

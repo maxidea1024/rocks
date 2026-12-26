@@ -1152,4 +1152,11 @@ Vec3d BounceVoxelRadianceReference(const VoxelOpacitySource& source,
                     static_cast<double>(settings.injectionMultiplier);
 }
 
+IntVec3 VoxelWindowOriginAt(const VoxelConeTracingSettings& settings, uint32 level,
+                            const Vec3d& position) noexcept {
+    const IntVec3 center = VoxelPageOf(settings, level, position);
+    const int32 half = static_cast<int32>(settings.pagesPerAxis) / 2;
+    return IntVec3(center.x - half, center.y - half, center.z - half);
+}
+
 } // namespace rocks::render

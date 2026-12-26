@@ -2,6 +2,7 @@
 
 #include <Ai/Eqs/EnvQueryTypes.h>
 #include <Base/Types.h>
+#include <Core/Optional.h>
 
 namespace rocks {
 
@@ -80,6 +81,8 @@ private:
     bool passed_ = true;
     bool forced_ = false;
     bool filtering_ = false;
+    // 이 item에서 처음 떨어진 값이다(디버거의 기록에 남는다).
+    Optional<float> failedValue_;
 };
 
 } // namespace rocks

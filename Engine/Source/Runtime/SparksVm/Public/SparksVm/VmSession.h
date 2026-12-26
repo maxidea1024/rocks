@@ -506,6 +506,16 @@ public:
     // 붙인 instance는 그대로 남는다.
     Result<void> EndSpawn(uint64 scope) noexcept;
 
+    // 가장 안쪽 spawn 범위가 지금 도는 조각의 것인지다(29.18절 b-D9). 범위를 연 뒤 스크립트에 다시
+    // 들어갔으면(생성 hook 안) 그 안에서 열지 않은 범위라 거짓이다. 열린 범위가 없어도 거짓이다.
+    bool InFreshSpawn() const noexcept;
+
+    // 다른 범위(또는 실행 밖)에서 붙인 instance를 가장 안쪽 spawn 범위로 옮긴다(29.18절 b-D9).
+    // 만들기와 깨우기를 나눈 생성(World::SpawnActorDeferred 뒤 FinishSpawning)의 깨우기가 부른다.
+    // 아직 깨우지 않은 instance에만 쓴다. 이미 열린 범위의 것이면 할 일이 없다. 오류: 열린 범위가
+    // 없거나 붙어 있지 않은 instance면 InvalidArgument.
+    Result<void> JoinSpawn(uint32 instance) noexcept;
+
     // instance를 this로 module의 function을 부른다(refs는 this 뒤 Ref 인자).
     Result<VmCallResult> Call(uint32 instance, const VmLinkedModule& module, uint32 function,
                               Span<const uint64> scalars, Span<const uint64> refs,
@@ -546,9 +556,12 @@ public:
     //   }
     // 실패: session이 닫혔거나 실행 중이거나 function이 범위 밖·메서드(이름 `Owner.Name`)이거나
     // 인자 모양(bank별 slot 수)이 함수 테이블과 다르면 InvalidArgument, 할당 실패는 OutOfMemory.
+    // instructions는 이 호출의 명령 상한이다(0이면 fragmentInstructions). 이 호출이 낸 이벤트의
+    // 전달과 뒤의 재개는 제 예산으로 돈다.
     Result<VmCallResult> CallFunction(const VmLinkedModule& module, uint32 function,
                                       Span<const uint64> scalars, Span<const uint64> refs,
-                                      Span<VmBuffer* const> buffers) noexcept;
+                                      Span<VmBuffer* const> buffers,
+                                      uint64 instructions = 0) noexcept;
 
     // 필드 버퍼와 저장소를 놓고 instance를 테이블에서 뺀다(번호는 뒤의 CreateInstance가 다시 쓸 수
     // 있다). 연결·정지 실행·조각의 쓰기 기록·확보한 Changed 자리도 지운다. 실패: 실행 중이면
@@ -811,6 +824,9 @@ public:
 
     InstanceState StateOf(uint32 instance) const noexcept;
 
+    // 이 instance의 함수를 더 부르지 않는지다. 격리됐거나, 도는 실행이 끝나면 격리한다.
+    bool RefusesCalls(uint32 instance) const noexcept;
+
     // Tick 중지나 격리가 처음 선, 또는 Tick 중지가 풀린 instance 기록을 out에 옮기고 비운다
     // (ScriptRuntime 12장 15절 b2-D5·28장 32.4절 a-D7). 기록은 Tick 계열 hook fault의 Tick 중지와
     // 격리(재활성화 Enable·Start fault, 격리 창의 세 번째 fault), ApplyReload의 Tick 중지 해제마다
@@ -852,6 +868,12 @@ public:
     // CloseSession이 비운다).
     Span<const VmIgnoredSite> IgnoredSites() const noexcept {
         return ignored_.View();
+    }
+
+    // 실행을 끝낸 `try` 실패의 위치별 기록이다(ScriptRuntime 48장 35.4절 lg-D7 — CloseSession이
+    // 비운다).
+    Span<const VmFailedTrySite> FailedTrySites() const noexcept {
+        return failedTries_.View();
     }
 
     // ---- 예산(SparksRuntime 2.6절 — LC6d4) ----
@@ -1010,6 +1032,10 @@ public:
     // 된다. 부를 때 더는 필요 없는 이전 revision 기록을 정리한다(놓기 전에 반드시 묻는다).
     bool References(const VmLinkedModule& linked) noexcept;
 
+    // 모듈 목록에 넣지 않고 돌린 code를 host가 놓는다: 그 fault·무시한 요청 기록과 디버거의 정지
+    // 자리 표를 버린다. References(code)가 false일 때, 실행 중이 아닐 때 부른다.
+    void ForgetCode(const VmLinkedModule& code) noexcept;
+
     // ---- 모듈 목록 변경(Docs/Design/SparksReload.ko.md 6절 LC7d — ScriptRuntime 29장 32.26절)
     // ----
 
@@ -1119,6 +1145,7 @@ public:
                 Span<const VmReloadModule> pending = Span<const VmReloadModule>()) const noexcept;
 
 private:
+    friend class VmDebugger;
     friend class VmExecution;
     friend class VmHostCall; // 관찰 문맥(Viewer)
     friend class detail::VmLibrary;
@@ -1166,6 +1193,7 @@ private:
         uint64 order = 0;
         uint64 childWait = 0;   // 하위 실행이면 부모 묶음 안의 하위 대기 handle
         uint32 depthOffset = 0; // 바깥 frame 수(재개 때 누적 호출 깊이 — LC6c2 리뷰 B1)
+        uint64 debugId = 0;     // 디버거가 매긴 실행 번호(0이면 아직 — SparksDebugger 4.3절)
         // 이벤트 handler로 시작된 실행이면 그 발행자·handler(재진입 판정 — SD11).
         uint64 publisher = 0;
         const VmLinkedModule* handlerModule = nullptr;
@@ -1442,9 +1470,10 @@ private:
     // 진입 하나(RunHook·Call·Emit·OpenPhase)의 앞뒤: 기록 모음·전달.
     void BeginEntry() noexcept;
     // Call·CallFunction의 공통 진입이다(인자 모양은 호출자가 본다 — refs는 this 포함).
+    // instructions가 0이면 명령 상한은 fragmentInstructions다.
     Result<VmCallResult> Enter(uint32 instance, const VmLinkedModule& module, uint32 function,
                                Span<const uint64> scalars, Span<const uint64> refs,
-                               Span<VmBuffer* const> buffers) noexcept;
+                               Span<VmBuffer* const> buffers, uint64 instructions = 0) noexcept;
 
     // 지금 실행의 Random stream이다: 실행을 시작한 instance의 것이고, 없으면(최상위 함수) session의
     // 것이다. 다른 객체의 함수를 불러도 시작한 instance의 stream을 쓴다. 다음 instance 생성까지
@@ -1506,11 +1535,15 @@ private:
     // instance의 유지 자원 필드를 선언 역순(파생 → 기반)으로 멈추고 null로 둔다(Disable 뒤·Detach —
     // SparksRuntime 2.6절).
     void ReleaseHeldFields(uint32 instance) noexcept;
+    // 하위 대기 childWait를 기다리는 실행의 디버거 번호다(기다리는 실행이 없으면 0).
+    uint64 WaitingDebugId(uint64 childWait) noexcept;
 
     Allocator* allocator_;
     VmHost* host_;
     VmExecution execution_;
     Array<const VmLinkedModule*> modules_;
+    // 디버거가 매긴 마지막 실행 번호다(디버거를 바꿔 붙여도 겹치지 않는다).
+    uint64 debugExecutions_ = 0;
     Array<Instance> instances_;
     HashMap<uint64, uint32> byHandle_;
     // 발행·전달(LC6b).
@@ -1566,6 +1599,10 @@ private:
     // 시작한다.
     RandomStream random_{0};
     bool randomSeeded_ = false;
+    // 디버거의 식을 계산하는 중이다(VmDebugger::Evaluate). 식이 native를 거쳐 다른 instance의
+    // 스크립트로 들어가도 Random은 probeRandom_에서 뽑고, fault는 어느 instance에도 적지 않는다.
+    bool probing_ = false;
+    RandomStream probeRandom_{0};
     uint32 pendingInstances_ = 0; // VM 마커로 파괴 대기인 붙은 instance 수(HiddenPending 빠른 길)
     // 실행 중인 handler 조각의 발행자·handler(정지 실행에 남긴다).
     uint64 currentPublisher_ = 0;
@@ -1578,6 +1615,8 @@ private:
     uint64 nextSerial_ = 1;
     // 열린 spawn 범위 번호(바깥부터)와 깊이, 다음 번호다(29.18절 b-D3).
     uint64 spawnScopes_[VmMaxSpawnNesting] = {};
+    // 범위를 열 때의 중첩 진입 깊이다(InFreshSpawn — b-D9).
+    uint32 spawnEntryDepths_[VmMaxSpawnNesting] = {};
     uint32 spawnDepth_ = 0;
     uint64 nextSpawnScope_ = 1;
     // Gate G4 주입.
@@ -1634,6 +1673,7 @@ private:
     // fault 처리(LC6d3).
     Array<FaultRecord> faults_;
     Array<VmIgnoredSite> ignored_;
+    Array<VmFailedTrySite> failedTries_;
     uint64 activeFrame_ = 0; // 일시 정지가 아닌 프레임 수(격리 창의 기준)
     // fault를 위치별로 기록하고, counts면 instance의 격리 창에 센다(세 번째면 격리 — 실행 중이면
     // 격리를 표시만 하고 맨 바깥 실행이 끝난 뒤 SettlePendingIsolations가 한다, e10c-D6).
@@ -1645,6 +1685,9 @@ private:
     // 무시한 요청 위치를 기록한다(같은 위치는 수만 — 처음이면 host OnIgnored, ls3-D1). instance는
     // 지금 실행 조각의 것이다.
     void RecordIgnored(const VmIgnoredSite& site) noexcept;
+    // `try` 실패가 실행을 끝낸 위치를 기록한다(같은 위치는 수만 — 처음이면 host OnTryFailed,
+    // lg-D7). 디버거의 식 평가 중에는 기록하지 않는다. instance는 지금 실행 조각의 것이다.
+    void RecordFailedTry(const VmFailedTrySite& site) noexcept;
     // trace 관찰(g3-D1): 실행 조각의 시작·끝(VmExecution이 부른다)과 건너뜀이다.
     void TraceSegmentBegin(const VmLinkedModule& module, uint32 function) noexcept;
     void TraceSegmentEnd(const Result<VmCallResult>& result) noexcept;

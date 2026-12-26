@@ -1,3 +1,5 @@
+#include "CookTagDictionary.h"
+
 #include <ProductCookProcessors/ProductCookProcessors.h>
 
 #include <Core/Module/ModuleEntry.h>
@@ -37,6 +39,12 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
     }
 
     if (auto registered = RegisterTextureCookProcessors(&processors.texture, table); !registered) {
+        return registered;
+    }
+
+    if (auto registered =
+            RegisterSparseVolumeTextureCookProcessor(&processors.sparseVolumeTexture, table);
+        !registered) {
         return registered;
     }
 
@@ -107,6 +115,7 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    table.SetScriptClassCookSource(&processors.scriptClasses);
     if (auto registered = RegisterLevelCookProcessor(&processors.level, table); !registered) {
         return registered;
     }
@@ -121,13 +130,68 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    if (auto registered = RegisterGameFeatureDataCookProcessor(&processors.gameFeatureData, table);
+        !registered) {
+        return registered;
+    }
+
+    // 배치가 없는 호스트에서는 능력, 능력 효과, 태그 효과 테이블, 능력 입력 표, 연출을 쿠킹하려 할
+    // 때 처리기가 이유를 남긴다.
+    if (processors.layout != nullptr) {
+        auto built = BuildCookTagDictionary(processors.formats.GetAllocator(), *processors.layout,
+                                            processors.tags);
+        if (!built) {
+            return Result<void>::Failure(built.Error());
+        }
+
+        const tags::TagDictionary* const dictionary = built.Value() ? &processors.tags : nullptr;
+        processors.abilityEffect.SetTags(dictionary);
+        processors.tagEffectTable.SetTags(dictionary);
+        processors.abilityDefinition.SetTags(dictionary);
+        processors.abilityInputMap.SetTags(dictionary);
+        processors.abilityKit.SetTags(dictionary);
+        processors.abilityCue.SetTags(dictionary);
+    }
+
+    if (auto registered = RegisterAbilityEffectCookProcessor(&processors.abilityEffect, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterTagEffectTableCookProcessor(&processors.tagEffectTable, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered =
+            RegisterAbilityDefinitionCookProcessor(&processors.abilityDefinition, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterAbilityInputMapCookProcessor(&processors.abilityInputMap, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterAbilityKitCookProcessor(&processors.abilityKit, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterAbilityCueCookProcessor(&processors.abilityCue, table);
+        !registered) {
+        return registered;
+    }
+
     // 레벨 쿠킹이 prefab 배치 기록을 쿠킹 prefab에 맞춘다(처리기 상태 — 등록이 한 번뿐이라 한 번
     // 건다).
     if (auto linked = RegisterPrefabPlacementCooker(processors.level, processors.prefab); !linked) {
         return linked;
     }
 
-    // 머티리얼: 형식 정의 사실(처리기는 프로필 형식을 이 표에서 고른다)과 실행 안 셰이더 묶음 표다.
+    // 머티리얼: 형식 정의 사실(처리기는 프로필 형식을 이 테이블에서 고른다)과 실행 안 셰이더 묶음
+    // 테이블이다.
     if (auto loaded =
             LoadMaterialCookFormats(processors.formats.GetAllocator(), processors.formats);
         !loaded) {
@@ -140,7 +204,20 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
-    return RegisterMaterialInstanceCookProcessor(&processors.materialInstance, table);
+    if (auto registered =
+            RegisterMaterialInstanceCookProcessor(&processors.materialInstance, table);
+        !registered) {
+        return registered;
+    }
+
+    return table.AddDerivedGenerator(processors.terrainCombination);
+}
+
+void SetProductScriptClassCookSource(ProductCookProcessors& processors,
+                                     const ScriptClassCookSource* source) noexcept {
+    processors.scriptClasses.Set(source);
+    processors.level.SetScriptClassCookSource(source);
+    processors.prefab.SetScriptClassCookSource(source);
 }
 
 } // namespace rocks

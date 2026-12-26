@@ -1,5 +1,6 @@
 // 물리·영역 시험 노드다(UE UEnvQueryTest_Trace·_Overlap·_Volume — Docs/Design/AiRuntime 12.6절).
 #include "../AiLog.h"
+#include "EnvQueryDescription.h"
 #include "EnvQueryTraceHelpers.h"
 
 #include <Ai/AiTypes.h>
@@ -116,6 +117,28 @@ public:
         }
     }
 
+    void DescribeTo(const EnvQueryDescribeContext& describe,
+                    StringBuilderBase& out) const noexcept override {
+        out.AppendFormat("{}: ", NodeName());
+        eqs_text::AppendFromOrTo(describe, traceFromContext, context, out);
+        out.Append(" on ");
+        // 채널이나 profile이 아닌 방식은 WorldStatic으로 돈다(RunTest).
+        if (trace.mode == EnvQueryTrace::GeometryByChannel ||
+            trace.mode == EnvQueryTrace::GeometryByProfile) {
+            eqs_text::AppendTraceTarget(describe, trace, out);
+        } else {
+            out.Append(
+                describe.world.CollisionProfiles().ChannelName(CollisionChannel::WorldStatic));
+        }
+    }
+
+    void DescribeDetailsTo(const EnvQueryDescribeContext& describe,
+                           StringBuilderBase& out) const noexcept override {
+        eqs_text::AppendShape(trace.shape, Vec3d(trace.extentX, trace.extentY, trace.extentZ), out);
+        out.Append(trace.traceComplex ? ", complex, " : ", ");
+        AppendRules(describe, "hit", out);
+    }
+
     eqs_trace::EnvTraceRuntime trace;
     AiDataProviderBoolValue traceFromContext;
     AiDataProviderFloatValue itemHeightOffset;
@@ -174,7 +197,36 @@ public:
         }
     }
 
+    void DescribeTo(const EnvQueryDescribeContext& context,
+                    StringBuilderBase& out) const noexcept override {
+        out.AppendFormat("{}: ", NodeName());
+        eqs_text::AppendShape(TraceShape(), Vec3d(data.extentX, data.extentY, data.extentZ), out);
+        out.AppendFormat(" on {}",
+                         context.world.CollisionProfiles().ChannelName(data.overlapChannel));
+    }
+
+    void DescribeDetailsTo(const EnvQueryDescribeContext& context,
+                           StringBuilderBase& out) const noexcept override {
+        out.Append(data.onlyBlockingHits ? "blocking only, " : "");
+        out.Append(data.overlapComplex ? "complex, " : "");
+        AppendRules(context, "overlap", out);
+    }
+
     EnvOverlapData data;
+
+private:
+    EnvTraceShape TraceShape() const noexcept {
+        switch (data.overlapShape) {
+        case EnvOverlapShape::Box:
+            return EnvTraceShape::Box;
+        case EnvOverlapShape::Sphere:
+            return EnvTraceShape::Sphere;
+        case EnvOverlapShape::Capsule:
+            break;
+        }
+
+        return EnvTraceShape::Capsule;
+    }
 };
 
 // --- Volume ---
@@ -256,6 +308,19 @@ public:
 
             it.SetScore(Purpose(), FilterType(), inside, wantsInside);
         }
+    }
+
+    void DescribeTo(const EnvQueryDescribeContext& context,
+                    StringBuilderBase& out) const noexcept override {
+        out.AppendFormat("{}: ", NodeName());
+        eqs_text::AppendContext(context, volumeContext != Guid{} ? volumeContext : volumeClass,
+                                out);
+    }
+
+    void DescribeDetailsTo(const EnvQueryDescribeContext& context,
+                           StringBuilderBase& out) const noexcept override {
+        out.Append(doComplexVolumeTest ? "complex shape, " : "bounds only, ");
+        AppendRules(context, "inside", out);
     }
 
     Guid volumeContext;

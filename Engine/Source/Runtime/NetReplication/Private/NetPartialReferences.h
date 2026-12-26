@@ -5,7 +5,7 @@
 namespace rocks::net {
 
 // 한 방향이나 한 용도로만 쓰는 codec의 바탕이다. 쓰지 않는 함수가 불리면 Fatal이다.
-class NetPartialReferences : public NetReferenceCodec {
+class ROCKS_NETREPLICATION_API NetPartialReferences : public NetReferenceCodec {
 public:
     NetObjectReference FindObject(ObjectHandle object) noexcept override;
     Result<ObjectHandle> ObjectOf(const NetObjectReference& reference,

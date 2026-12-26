@@ -29,8 +29,8 @@ AssetManager::Impl::Impl(AssetManager& owner, const AssetManagerConfig& config) 
 }
 
 AssetManager::Impl::~Impl() {
-    // 티켓·보류 명령의 Function과 표를 먼저 비운 뒤 로더(공개 패키지 RootRef) → Registry → 관찰자
-    // 순으로 놓는다(Registry가 관찰자보다 먼저 사라져야 한다).
+    // 티켓·보류 명령의 Function과 테이블을 먼저 비운 뒤 로더(공개 패키지 RootRef) → Registry →
+    // 관찰자 순으로 놓는다(Registry가 관찰자보다 먼저 사라져야 한다).
     tickets.Clear();
     deferred.Clear();
     primaries.Clear();
@@ -202,7 +202,7 @@ Result<AssetId> AssetManager::FindByPath(StringView path) const noexcept {
         return Result<AssetId>::Failure(ErrorCode::ShuttingDown);
     }
 
-    // 원천 모드에서는 색인이 권위다(지운 에셋·옮긴 경로가 로더 표의 낡은 항목보다 먼저다).
+    // 소스 모드에서는 색인이 권위다(지운 에셋·옮긴 경로가 로더 테이블의 낡은 항목보다 먼저다).
     return impl.preparer != nullptr ? impl.preparer->FindByPath(path)
                                     : impl.loader->FindByPath(path);
 }
@@ -244,6 +244,14 @@ Result<TypeId> AssetManager::AssetType(AssetId asset) const noexcept {
 
     return impl.preparer != nullptr ? impl.preparer->AssetType(asset)
                                     : impl.loader->AssetType(asset);
+}
+
+DerivedAssetRecipes* AssetManager::DerivedRecipes() noexcept {
+    if (impl_ == nullptr || impl_->shutDown || impl_->preparer == nullptr) {
+        return nullptr;
+    }
+
+    return impl_->preparer->DerivedRecipes();
 }
 
 Result<AssetScope> AssetManager::CreateScope() noexcept {
@@ -456,18 +464,7 @@ Result<AssetLease> AssetManager::LoadBlocking(const AssetRequest& request, const
     }
 
     const uint32 index = started.Value();
-    if (impl.tickets[index].preparing) {
-        impl.WaitForPrepared(index);
-    }
-
-    if (!impl.tickets[index].done) {
-        auto waited = impl.loader->WaitFor(impl.tickets[index].loaderHandle, site);
-        if (!waited) {
-            impl.EndTicket(index, waited.Error());
-        } else {
-            impl.FinishTicketResult(index, waited.Value());
-        }
-    }
+    impl.WaitForTicket(index, site);
 
     ManagerTicket& ticket = impl.tickets[index];
     Result<AssetLease> result = Result<AssetLease>::Failure(ticket.error);
@@ -515,7 +512,7 @@ Result<DeferredCommand> AssetManager::RunWhenReady(AssetId asset, NotReadyPolicy
     impl.RequireEntryTableInSync();
     // 언어별 판으로 바꾼다(LZ5d3b — StartTicket도 바꾸지만 판은 다시 바뀌지 않는다).
     asset = impl.redirects.Resolve(asset);
-    // 준비자가 있으면 로더 표에 아직 없는 id도 받는다(색인에 없으면 NotFound — AS 22.4절 2).
+    // 준비자가 있으면 로더 테이블에 아직 없는 id도 받는다(색인에 없으면 NotFound — AS 22.4절 2).
     const uint32 entryIndex = impl.loader->FindEntryIndex(asset);
     if (entryIndex == AssetLoaderNoEntry) {
         if (impl.preparer == nullptr) {
@@ -825,6 +822,11 @@ Result<AssetId> AssetManager::ResolveLocalizedAsset(AssetId asset) const noexcep
 }
 
 Result<void> AssetManager::SetAssetCulture(const CultureTag& culture) noexcept {
+    return SetAssetCulture(culture, {});
+}
+
+Result<void> AssetManager::SetAssetCulture(const CultureTag& culture,
+                                           Span<const AssetTypeCulture> typeCultures) noexcept {
     if (impl_ == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -842,12 +844,15 @@ Result<void> AssetManager::SetAssetCulture(const CultureTag& culture) noexcept {
         return Result<void>::Failure(ErrorCode::ShuttingDown);
     }
 
-    // 에디터 원천 모드는 판 짝을 모르고(LZ5d5), 항목 표를 바꾼 뒤에는 짝 테이블이 표와 어긋난다.
+    // 에디터 소스 모드는 판 짝을 모르고(LZ5d5), 항목 테이블을 바꾼 뒤에는 짝 테이블이 테이블과
+    // 어긋난다.
     if (impl.preparer != nullptr || impl.entriesChanged) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    return impl.redirects.Build(config_.loader.manifest->localizedVariants.View(), culture);
+    const CookedManifest& manifest = *config_.loader.manifest;
+    return impl.redirects.Build(manifest.localizedVariants.View(), culture, typeCultures,
+                                manifest.entries.View());
 }
 
 Result<void> AssetManager::Shutdown() noexcept {
@@ -1063,6 +1068,37 @@ Result<AssetLease> AssetManager::AcquireResidentLease(AssetId asset) noexcept {
     }
 
     return impl.MakeLease(package, ManagerNoIndex);
+}
+
+Result<ObjectHandle> AssetManager::FindLoadedObject(AssetId asset,
+                                                    StringView objectPath) const noexcept {
+    using Found = Result<ObjectHandle>;
+    if (impl_ == nullptr) {
+        return Found::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Found::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.shutDown) {
+        return Found::Failure(ErrorCode::ShuttingDown);
+    }
+
+    impl.RequireEntryTableInSync();
+    // 언어별 판으로 바꾼다(AcquireResidentLease와 같다).
+    const uint32 index = impl.loader->FindEntryIndex(impl.redirects.Resolve(asset));
+    if (index == AssetLoaderNoEntry) {
+        return Found::Failure(ErrorCode::NotFound);
+    }
+
+    const uint32 slot = impl.entryPackage[index];
+    if (slot == ManagerNoIndex) {
+        return Found::Failure(ErrorCode::NotReady);
+    }
+
+    return impl.registry->FindObject(impl.access, impl.packages[slot].handle, objectPath);
 }
 
 Result<void> AssetManager::AppendLoadedHardDependencies(const AssetLease& lease,

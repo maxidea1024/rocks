@@ -31,6 +31,35 @@ namespace rocks::config {
 ROCKS_CONFIG_API Result<void> LoadConfigFiles(ConfigContext& context,
                                               platform::FileSystem& files) noexcept;
 
+// 폴더 하나의 설정 파일을 한 층의 묶음 하나로 넣는다. 켜고 끄는 콘텐츠(게임 기능)가 제 설정을
+// 들고 오고, 떠날 때 `Unset(layer, tag)` 한 번으로 모두 빼려고 쓴다
+// (Docs/Design/ModularGameplay 7.1절).
+//
+// 등록된 branch마다 `<directory>/Config/<Branch>.json5`와 플랫폼 폴더의 파일을
+// LoadConfigFiles와 같은 순서로 읽는다. 모두 layer와 tag로 넣으므로 플랫폼 파일이 공용 파일을
+// 이긴다. 출처 이름은 파일 경로다. 값은 다음 Sync에 바뀐다.
+//
+// 반환: 넣은 파일 수다. 0이면 바뀔 값이 없으니 Sync하지 않아도 된다.
+// 오류: 진단을 남긴 파일이 있으면 InvalidArgument(나머지 파일도 끝까지 읽어 진단을 모은다),
+// 초기화 전·빈 tag나 directory·CodeDefault와 Quality 층·User 층(제 파일 규칙이 따로 있다)
+// InvalidArgument, 다른 스레드 WrongThread, 파일 읽기 실패는 그 FileStatus의 ErrorCode, 할당 실패.
+// 읽다가 실패하면 그 (layer, tag)의 입력을 모두 뺀다. 전에 같은 태그로 넣은 것도 빠지므로 태그는
+// 부르는 쪽마다 다르게 쓴다.
+//
+// 사용 예:
+//   auto added = LoadTaggedConfigFiles(context, platform::PhysicalFileSystem(),
+//                                      ConfigLayer::Feature, "Fishing", pluginDirectory);
+//   if (added && added.Value() != 0) {
+//       context.Sync();
+//   }
+//   ...
+//   context.Unset(ConfigLayer::Feature, "Fishing");
+//   context.Sync();
+ROCKS_CONFIG_API Result<uint32> LoadTaggedConfigFiles(ConfigContext& context,
+                                                      platform::FileSystem& files,
+                                                      ConfigLayer layer, StringView tag,
+                                                      StringView directory) noexcept;
+
 // 명령줄 대입 인자의 접두사다(`--set=<target>=<value>`).
 inline constexpr StringView SetArgumentPrefix = "--set=";
 

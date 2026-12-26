@@ -51,7 +51,11 @@ void CharacterMovementComponent::SetAvoidanceEnabled(bool enabled) noexcept {
         return;
     }
 
-    settings_.useRvoAvoidance = enabled;
+    ChangeSetting(&CharacterMovementSettings::useRvoAvoidance, enabled);
+    ApplyAvoidanceEnabled();
+}
+
+void CharacterMovementComponent::ApplyAvoidanceEnabled() noexcept {
     const int32 oldUid = avoidanceUid_;
     const bool wasRegistered = avoidanceRegistered_;
     avoidanceUid_ = 0;
@@ -60,7 +64,7 @@ void CharacterMovementComponent::SetAvoidanceEnabled(bool enabled) noexcept {
         return;
     }
 
-    if (enabled) {
+    if (settings_.useRvoAvoidance) {
         // 갱신 대상이 없으면 Tick이 등록한다.
         (void)RegisteredAvoidance();
         return;

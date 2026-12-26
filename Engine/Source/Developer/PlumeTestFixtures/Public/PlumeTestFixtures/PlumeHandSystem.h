@@ -128,7 +128,7 @@ enum class ScriptFault : uint8 {
 enum class ParticleFault : uint8 {
     None,
     SpawnReadsInput,   // 생성이 입력 행을 읽는다(Create CorruptData)
-    UpdateExternal,    // 갱신에 외부 함수 선언(Create Unsupported)
+    UpdateExternal,    // 갱신에 externals에 없는 외부 함수 선언(Create CorruptData)
     UpdateParameters,  // 갱신에 매개변수 데이터셋(Create CorruptData)
     UpdateBadInputs,   // 갱신 입력 열 수가 layout과 다르다(Create CorruptData)
     UpdateBadId,       // 갱신 update_id가 ID 표 밖 ID를 쓴다(persistentIds — 실행 CorruptData)
@@ -149,7 +149,7 @@ struct HandOptions {
     int32 emitterStateColumn = EmitterStateVariable;
     bool spawnInfoOnInt = false; // 생성 정보로 int 열 하나를 가리킨다
     bool dropAgeParameter = false;
-    bool spawnExternal = false;                       // 시스템 생성에 외부 함수 선언
+    bool spawnExternal = false; // 시스템 생성에 externals에 없는 외부 함수 선언
     int32 secondEmitterColumn = PlumeNoControlColumn; // 이미터 B의 실행 상태 열
     bool spawnInfo = false;         // 이미터 A 생성 정보 열(User.SpawnCount·User.SpawnGroup)
     bool mirroredSpawnInfo = false; // spawnInfo 뒤 둘째 생성 정보(count = −User.SpawnCount)

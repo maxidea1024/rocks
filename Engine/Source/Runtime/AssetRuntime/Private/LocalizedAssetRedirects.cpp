@@ -13,6 +13,43 @@ bool RedirectBefore(const LocalizedAssetRedirect& redirect, AssetId source) noex
     return GuidLess(redirect.source.value, source.value);
 }
 
+bool RedirectEntryBefore(const CookedManifestEntry& entry, AssetId source) noexcept {
+    return GuidLess(entry.asset.value, source.value);
+}
+
+// 요청 언어를 확인한다. pseudo 언어는 CLDR 표에 없어 사슬을 짓지 않는다(원본 에셋을 보인다).
+Result<void> CheckRedirectCulture(const CultureTag& culture) noexcept {
+    if (IsPseudoCulture(culture)) {
+        return Result<void>::Success();
+    }
+
+    auto chain = BuildCultureChain(culture);
+    return chain ? Result<void>::Success() : Result<void>::Failure(chain.Error());
+}
+
+// source가 쓸 언어다: 대표 타입이 typeCultures에 있으면 그 언어, 아니면 requested다. source가
+// entries에 없으면 CorruptData다. 반환 포인터는 인자 안을 가리킨다.
+Result<const CultureTag*> RedirectCultureOf(AssetId source, const CultureTag& requested,
+                                            Span<const AssetTypeCulture> typeCultures,
+                                            Span<const CookedManifestEntry> entries) noexcept {
+    if (typeCultures.IsEmpty()) {
+        return Result<const CultureTag*>::Success(&requested);
+    }
+
+    const usize at = algo::LowerBound(entries, source, RedirectEntryBefore);
+    if (at == entries.Size() || !(entries[at].asset == source)) {
+        return Result<const CultureTag*>::Failure(ErrorCode::CorruptData);
+    }
+
+    for (const AssetTypeCulture& row : typeCultures) {
+        if (row.type == entries[at].type) {
+            return Result<const CultureTag*>::Success(&row.culture);
+        }
+    }
+
+    return Result<const CultureTag*>::Success(&requested);
+}
+
 } // namespace
 
 LocalizedAssetRedirects::LocalizedAssetRedirects(Allocator& allocator) noexcept
@@ -21,16 +58,34 @@ LocalizedAssetRedirects::LocalizedAssetRedirects(Allocator& allocator) noexcept
 
 Result<void> LocalizedAssetRedirects::Build(Span<const CookedManifestLocalizedVariant> pairs,
                                             const CultureTag& requested) noexcept {
-    Array<LocalizedAssetRedirect> built(*allocator_);
-    // pseudo 언어는 CLDR 표에 없어 사슬을 짓지 않는다 — 원본 에셋을 보인다.
-    if (IsPseudoCulture(requested)) {
-        entries_ = Move(built);
-        return Result<void>::Success();
+    return Build(pairs, requested, {}, {});
+}
+
+Result<void> LocalizedAssetRedirects::Build(Span<const CookedManifestLocalizedVariant> pairs,
+                                            const CultureTag& requested,
+                                            Span<const AssetTypeCulture> typeCultures,
+                                            Span<const CookedManifestEntry> entries) noexcept {
+    // 요청을 먼저 확인한다(짝이 없어도 같은 오류 — 결과가 pairs에 따라 달라지지 않게).
+    if (auto checked = CheckRedirectCulture(requested); !checked) {
+        return checked;
     }
 
-    // 요청을 먼저 확인한다(짝이 없어도 같은 오류 — 결과가 pairs에 따라 달라지지 않게).
-    if (auto chain = BuildCultureChain(requested); !chain) {
-        return Result<void>::Failure(chain.Error());
+    for (usize index = 0; index < typeCultures.Size(); ++index) {
+        if (auto checked = CheckRedirectCulture(typeCultures[index].culture); !checked) {
+            return checked;
+        }
+
+        for (usize earlier = 0; earlier < index; ++earlier) {
+            if (typeCultures[earlier].type == typeCultures[index].type) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+    }
+
+    Array<LocalizedAssetRedirect> built(*allocator_);
+    if (IsPseudoCulture(requested) && typeCultures.IsEmpty()) {
+        entries_ = Move(built);
+        return Result<void>::Success();
     }
 
     Array<CultureTag> folders(*allocator_);
@@ -61,9 +116,19 @@ Result<void> LocalizedAssetRedirects::Build(Span<const CookedManifestLocalizedVa
             }
         }
 
+        auto culture = RedirectCultureOf(source, requested, typeCultures, entries);
+        if (!culture) {
+            return Result<void>::Failure(culture.Error());
+        }
+
+        if (IsPseudoCulture(*culture.Value())) {
+            first = end;
+            continue;
+        }
+
         // 요청과 행 언어를 이미 확인했으므로 남는 오류는 고른 폴더 상한(CapacityExceeded)과 긴 폴더
         // 태그의 확장 상한이다.
-        auto order = SelectCultureFolders(requested, folders.View());
+        auto order = SelectCultureFolders(*culture.Value(), folders.View());
         if (!order) {
             return Result<void>::Failure(order.Error());
         }

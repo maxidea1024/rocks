@@ -257,7 +257,7 @@ void AudioComponent::DestroyFinished() noexcept {
         return;
     }
 
-    if (auto destroyed = Destroy(); !destroyed) {
+    if (auto destroyed = GetWorld().DestroyFinishedComponent(Handle()); !destroyed) {
         Log::Warning(LogEngineAudio, "Audio component #{Slot} could not auto destroy ({Error})",
                      Handle().slot, ErrorCodeName(destroyed.Error()));
     }

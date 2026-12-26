@@ -286,17 +286,28 @@ public:
 
     // lane을 시작한다(5.5절 시작 순서). Thread 모드는 스레드를 만들고 장치 소유권을 넘긴 뒤,
     // lane에서 소유권 획득 → processor.OnLaneStart → 제출 fence 대기 → 준비 완료 게시를 실행한다.
-    // 이 함수는 그 완료를 기다리지 않는다(첫 BeginFrame이 기다린다). 실패: 이미 시작 Busy, 잘못된
-    // 설정 InvalidArgument, 호출 스레드가 장치 소유자가 아니면 WrongThread, lane 시작 실패는 그
-    // 오류다. 실패하면 아무것도 바꾸지 않는다.
+    // 이 함수는 그 완료를 기다리지 않는다(WaitReady나 첫 BeginFrame이 기다린다). 실패: 이미 시작
+    // Busy, 잘못된 설정 InvalidArgument, 호출 스레드가 장치 소유자가 아니면 WrongThread, lane 시작
+    // 실패는 그 오류다. 실패하면 아무것도 바꾸지 않는다.
     Result<void> Start(const RenderLaneConfig& config) noexcept;
+
+    // 시작 작업이 끝날 때까지 기다린다(펌프하며, 게임 lane 전용). 시작 작업은 엔진 셰이더를
+    // 컴파일할 수 있으므로 대기 진단 상한(hangTimeoutMs)을 넘겨도 Warning만 남긴다. 시작한 뒤
+    // 처리기가 열렸는지 확인하고 첫 화면을 만드는 호스트가 부른다. 이미 끝났으면 바로 돌아온다.
+    // 실패: 시작 전·종료 뒤 ShuttingDown, 시작(OnLaneStart) 실패·장치 손실(Destroyed)·lane 실패는
+    // 그 오류, 다른 스레드 WrongThread.
+    //
+    //   lane.Start(config);
+    //   if (auto ready = lane.WaitReady(); !ready) { ... } // 처리기가 원인을 로그에 남겼다
+    Result<void> WaitReady() noexcept;
 
     // --- 프레임(게임 lane) ---
 
     // 다음 프레임 slot을 확보한다. 빈 slot이 없으면 가장 오래된 slot의 GPU 완료를 기다린다(펌프
     // hook이 있으면 메시지를 펌프하며). 확보한 slot의 프레임 arena는 비워져 있다. 실패: 시작
     // 전·종료 단계 ShuttingDown, 이전 ticket을 아직 넘기지 않음 Busy, 시작(OnLaneStart) 실패·장치
-    // 손실 (Destroyed)·lane 실패는 그 오류, 대기 진단 상한 초과 DependencyFailed.
+    // 손실 (Destroyed)·lane 실패는 그 오류, 대기 진단 상한 초과 DependencyFailed(첫 프레임이 시작
+    // 작업을 기다리는 시간은 세지 않는다).
     Result<FrameTicket> BeginFrame() noexcept;
 
     // ticket slot의 프레임 arena다. 프레임 packet의 가변 길이 목록을 여기에 둔다. 렌더 lane이 그
@@ -532,7 +543,9 @@ private:
     bool IsGameThread() const noexcept;
     void RecordFailure(ErrorCode error) noexcept;
     // 펌프하며 ready()(gate_ 안에서 부른다)가 참이 될 때까지 기다린다. Inline 모드면 기다리는 동안
-    // fence 완료 통지를 lane 작업으로 처리한다. 게임 lane 전용이다.
+    // fence 완료 통지를 lane 작업으로 처리한다. hangTimeoutMs를 넘으면 시작 작업이 끝나기
+    // 전에는 Warning을 남기고 다시 재고, 끝난 뒤에는 hang 계수를 올리고 DependencyFailed다.
+    // 게임 lane 전용이다.
     template <class Ready>
     Result<void> WaitUntil(Ready&& ready) noexcept;
     // 쌓인 fence 완료 통지를 처리한다: 장치 회수 → 렌더 통지 게시. 장치를 가진 실행 흐름에서만

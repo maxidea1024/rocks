@@ -1,11 +1,16 @@
+#include "CldrCurrencies.generated.h"
 #include "CldrDates.generated.h"
 #include "CldrRules.generated.h"
 #include "LocalizationInternal.h"
 
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
+#include <Core/Algorithms.h>
 #include <Core/Text/StringBuilder.h>
+#include <Core/Time/TimeSpan.h>
 #include <Localization/CultureRules.h>
 #include <Localization/CultureTag.h>
+#include <Localization/TextCurrency.h>
 #include <Platform/Fatal.h>
 
 // 언어 규칙(Docs/Design/Localization 5.5절 "LZ4a 구현 규칙"). 숫자를 표시 직전의 십진 조각으로
@@ -24,7 +29,14 @@ constexpr usize CultureRulesModuloDigits = 18;
 constexpr uint64 CultureRulesDecimalBase = 10;
 // 비율을 백분율로 바꾸는 배수다.
 constexpr int64 CultureRulesPercentScale = 100;
-// 생성 표의 root 색인이다(숫자·날짜 profile·기수·서수 모두 0).
+constexpr uint64 CultureRulesSecondsPerMinute = 60;
+constexpr uint64 CultureRulesSecondsPerHour = 3600;
+// 통화 앞뒤 글자에서 기호 자리를 나타내는 ¤(U+00A4)와 부호 자리다.
+constexpr StringView CultureRulesCurrencyMark = "\xC2\xA4";
+constexpr char CultureRulesMinusMark = '-';
+// 글자로 끝나는 통화 기호와 숫자 사이의 비분리 공백(U+00A0)이다(CLDR currencySpacing).
+constexpr StringView CultureRulesCurrencySpace = "\xC2\xA0";
+// 생성 표의 root 색인이다(profile·기수·서수 모두 0).
 constexpr uint16 CultureRulesRootIndex = 0;
 
 // 숫자를 표시 직전의 조각으로 나눈 것이다(부호 없는 정수부 숫자열, 소수부 숫자열, 부호).
@@ -261,6 +273,111 @@ void CultureRulesAppendMagnitude(String& out, const CultureRulesDigits& parts,
     }
 }
 
+// 10^digits다(digits ≤ MaxTextNumberFractionDigits).
+uint64 CultureRulesPowerOfTen(uint8 digits) noexcept {
+    uint64 power = 1;
+    for (uint8 index = 0; index < digits; ++index) {
+        power *= CultureRulesDecimalBase;
+    }
+
+    return power;
+}
+
+// 가장 작은 단위의 정수 금액(통화 1이 10^unitDigits)을 소수 shownDigits자리 조각으로 나눈다. 남는
+// 자리는 가장 가까운 짝수로 반올림한다(실수 쪽 고정 소수점 서식과 같다).
+void CultureRulesSplitUnits(int64 units, uint8 unitDigits, uint8 shownDigits,
+                            CultureRulesDigits& parts) noexcept {
+    parts.negative = units < 0;
+    uint64 magnitude =
+        parts.negative ? uint64{0} - static_cast<uint64>(units) : static_cast<uint64>(units);
+    uint8 scale = unitDigits;
+    if (scale > shownDigits) {
+        const uint64 dropped = CultureRulesPowerOfTen(static_cast<uint8>(scale - shownDigits));
+        const uint64 rest = magnitude % dropped;
+        magnitude /= dropped;
+        if (rest > dropped / 2 || (rest == dropped / 2 && magnitude % 2 != 0)) {
+            ++magnitude;
+        }
+
+        scale = shownDigits;
+    }
+
+    const uint64 one = CultureRulesPowerOfTen(scale);
+    FixedStringBuilder text{Span<char>(parts.storage)};
+    bool formatted = text.TryAppendFormat("{}", magnitude / one).IsOk();
+    const usize integerBytes = text.View().ByteCount();
+    for (uint64 place = one / CultureRulesDecimalBase; place != 0;
+         place /= CultureRulesDecimalBase) {
+        formatted = formatted &&
+                    text.TryAppendFormat("{}", magnitude / place % CultureRulesDecimalBase).IsOk();
+    }
+
+    formatted =
+        formatted &&
+        text.TryAppend(StringView(CultureRulesZeros.Data(), usize{shownDigits} - scale)).IsOk();
+    if (!formatted) {
+        platform::Fatal("Text currency amount could not be formatted");
+    }
+
+    const StringView view = text.View();
+    parts.integer = StringView(view.Data(), integerBytes);
+    parts.fraction = StringView(view.Data() + integerBytes, view.ByteCount() - integerBytes);
+}
+
+// code 순으로 정렬한 통화 표에서 code의 항목을 찾는다. 없으면 null이다.
+template <typename Entry>
+const Entry* CultureRulesFindCurrency(Span<const Entry> table, StringView code) noexcept {
+    usize low = 0;
+    usize high = table.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        const int order =
+            StringView::CompareBytes(StringView(table[middle].code, TextCurrency::CodeBytes), code);
+        if (order == 0) {
+            return &table[middle];
+        }
+
+        if (order < 0) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return nullptr;
+}
+
+// 통화 앞뒤 글자를 붙인다: ¤는 symbol, -는 minus로 바꾸고 나머지는 그대로다.
+void CultureRulesAppendAffix(String& out, StringView affix, StringView symbol,
+                             StringView minus) noexcept {
+    usize index = 0;
+    while (index < affix.ByteCount()) {
+        const StringView rest = affix.SliceBytes(index, affix.ByteCount() - index);
+        if (rest.StartsWith(CultureRulesCurrencyMark)) {
+            CultureRulesAppend(out, symbol);
+            index += CultureRulesCurrencyMark.ByteCount();
+            continue;
+        }
+
+        const StringView next = rest.SliceBytes(0, 1);
+        if (next.Data()[0] == CultureRulesMinusMark) {
+            CultureRulesAppend(out, minus);
+            ++index;
+            continue;
+        }
+
+        // 여러 byte 글자를 나누지 않게 다음 표지까지 한 번에 붙인다.
+        usize end = 1;
+        while (end < rest.ByteCount() && rest.Data()[end] != CultureRulesMinusMark &&
+               !rest.SliceBytes(end, rest.ByteCount() - end).StartsWith(CultureRulesCurrencyMark)) {
+            ++end;
+        }
+
+        CultureRulesAppend(out, rest.SliceBytes(0, end));
+        index += end;
+    }
+}
+
 // 비율에 100을 곱한 숫자다(소수 0자리). 정수는 넘치지 않으면 정수로 곱해 정확하다.
 TextNumber CultureRulesPercent(const TextNumber& ratio) noexcept {
     TextNumber percent;
@@ -331,10 +448,65 @@ uint16 CultureRulesPluralIndex(Span<const detail::cldr::LocaleIndex> table,
 
 } // namespace
 
-// 숫자·날짜 profile과 culture의 기수·서수 묶음으로 된 규칙이다. 복수 규칙은 subtag 떼기로
+namespace {
+
+// 비교형 키의 태그다. 문자 체계를 빼도 같은 비교형이면 뺀다(ko-Kore → ko, zh-Hant는 그대로). 키는
+// 생성기가 만든 값이라 읽지 못하면 Fatal이다.
+CultureTag CultureRulesShortTag(StringView key) noexcept {
+    auto full = CultureTag::Parse(key);
+    if (!full) {
+        platform::Fatal("A CLDR number locale key is not a culture tag");
+    }
+
+    char text[MaxCultureTagBytes] = {};
+    usize length = 0;
+    const CultureTag& tag = full.Value();
+    for (const StringView part : {tag.Language(), tag.Region(), tag.Variants()}) {
+        if (part.IsEmpty()) {
+            continue;
+        }
+
+        if (length != 0) {
+            text[length++] = '-';
+        }
+
+        for (usize index = 0; index < part.ByteCount(); ++index) {
+            text[length++] = part.Data()[index];
+        }
+    }
+
+    auto shorter = CultureTag::Parse(StringView(text, length));
+    if (!shorter) {
+        return tag;
+    }
+
+    auto form = CultureMatchForm(shorter.Value());
+    return form && form.Value() == tag ? shorter.Value() : tag;
+}
+
+// 대소문자 규칙이 따로 있는 언어다(5.10절 — ICU ucase_getCaseLocale과 같다).
+CaseMappingLanguage CultureRulesCaseLanguage(StringView language) noexcept {
+    if (language == "tr" || language == "az") {
+        return CaseMappingLanguage::Turkic;
+    }
+
+    if (language == "lt") {
+        return CaseMappingLanguage::Lithuanian;
+    }
+
+    if (language == "el") {
+        return CaseMappingLanguage::Greek;
+    }
+
+    return language == "hy" ? CaseMappingLanguage::Armenian : CaseMappingLanguage::Root;
+}
+
+} // namespace
+
+// 표기 profile과 culture의 기수·서수 묶음, 대소문자 규칙으로 된 규칙이다. 복수 규칙은 subtag 떼기로
 // 찾는다(parentLocales 없음 — ICU PluralRules와 같다).
-Result<CultureRules> CultureRules::WithPlurals(const CultureTag& culture, uint16 numbers,
-                                               uint16 dates) noexcept {
+Result<CultureRules> CultureRules::WithPlurals(const CultureTag& culture,
+                                               const Formats& formats) noexcept {
     auto expanded = ExpandCultureTag(culture);
     if (!expanded) {
         return Result<CultureRules>::Failure(expanded.Error());
@@ -354,7 +526,8 @@ Result<CultureRules> CultureRules::WithPlurals(const CultureTag& culture, uint16
                                                     languageForm.Value());
     const uint16 ordinal = CultureRulesPluralIndex(detail::cldr::OrdinalLocales, expanded.Value(),
                                                    languageForm.Value());
-    return Result<CultureRules>::Success(CultureRules(numbers, dates, cardinal, ordinal));
+    return Result<CultureRules>::Success(
+        CultureRules(formats, cardinal, ordinal, CultureRulesCaseLanguage(culture.Language())));
 }
 
 Result<CultureRules> CultureRules::Find(const CultureTag& culture) noexcept {
@@ -362,7 +535,7 @@ Result<CultureRules> CultureRules::Find(const CultureTag& culture) noexcept {
         return Result<CultureRules>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 숫자·날짜 profile은 부모 사슬(parentLocales 포함 — main 데이터 상속)로 찾는다.
+    // 숫자·날짜·통화 profile은 부모 사슬(parentLocales 포함 — main 데이터 상속)로 찾는다.
     auto chain = BuildCultureChain(culture);
     if (!chain) {
         return Result<CultureRules>::Failure(chain.Error());
@@ -374,11 +547,20 @@ Result<CultureRules> CultureRules::Find(const CultureTag& culture) noexcept {
         return Result<CultureRules>::Failure(ErrorCode::NotFound);
     }
 
-    // 생성기가 숫자와 날짜를 같은 locale로 만든다. 그래도 없으면 root 표기다.
-    const detail::cldr::LocaleIndex* dates =
-        CultureRulesFindInChain(detail::cldr::DateLocales, chain.Value());
-    return WithPlurals(culture, numbers->index,
-                       dates != nullptr ? dates->index : CultureRulesRootIndex);
+    // 생성기가 세 표를 같은 locale로 만든다. 그래도 없으면 root 표기다.
+    Formats formats;
+    formats.numbers = numbers->index;
+    if (const detail::cldr::LocaleIndex* dates =
+            CultureRulesFindInChain(detail::cldr::DateLocales, chain.Value())) {
+        formats.dates = dates->index;
+    }
+
+    if (const detail::cldr::LocaleIndex* currencies =
+            CultureRulesFindInChain(detail::cldr::CurrencyLocales, chain.Value())) {
+        formats.currencies = currencies->index;
+    }
+
+    return WithPlurals(culture, formats);
 }
 
 Result<CultureRules> CultureRules::FindWithRootNumbers(const CultureTag& culture) noexcept {
@@ -386,7 +568,7 @@ Result<CultureRules> CultureRules::FindWithRootNumbers(const CultureTag& culture
         return Result<CultureRules>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return WithPlurals(culture, CultureRulesRootIndex, CultureRulesRootIndex);
+    return WithPlurals(culture, Formats{});
 }
 
 Result<CultureRules> CultureRules::FindForText(const CultureTag& culture,
@@ -415,8 +597,51 @@ Result<CultureRules> CultureRules::FindForText(const CultureTag& culture,
 }
 
 CultureRules CultureRules::Root() noexcept {
-    return CultureRules(CultureRulesRootIndex, CultureRulesRootIndex, CultureRulesRootIndex,
-                        CultureRulesRootIndex);
+    return CultureRules(Formats{}, CultureRulesRootIndex, CultureRulesRootIndex,
+                        CaseMappingLanguage::Root);
+}
+
+Result<void> CultureRules::ListCultures(Array<CultureTag>& out) noexcept {
+    out.Clear();
+    if (auto reserved = out.TryReserve(detail::cldr::NumberLocalesCount); !reserved) {
+        return reserved;
+    }
+
+    for (const detail::cldr::LocaleIndex& locale : detail::cldr::NumberLocales) {
+        // 표의 키는 비교형(language-Script[-Region][-variant])이다.
+        const CultureTag culture = CultureRulesShortTag(StringView(locale.key));
+        if (auto pushed = out.TryPushBack(culture); !pushed) {
+            out.Clear();
+            return pushed;
+        }
+    }
+
+    algo::Sort(out.View(), [](const CultureTag& left, const CultureTag& right) noexcept {
+        return StringView::CompareBytes(left.View(), right.View()) < 0;
+    });
+    return Result<void>::Success();
+}
+
+CultureRules CultureRules::WithFormatsOf(const CultureRules& formats) const noexcept {
+    return CultureRules(formats.formats_, cardinal_, ordinal_, casing_);
+}
+
+Result<void> CultureRules::TryToUpper(StringView text, String& out) const noexcept {
+    StringBuilder<256> shown(out.GetAllocator());
+    if (auto mapped = rocks::TryToUpper(text, casing_, shown); !mapped) {
+        return mapped;
+    }
+
+    return out.TryAppend(shown.View());
+}
+
+Result<void> CultureRules::TryToLower(StringView text, String& out) const noexcept {
+    StringBuilder<256> shown(out.GetAllocator());
+    if (auto mapped = rocks::TryToLower(text, casing_, shown); !mapped) {
+        return mapped;
+    }
+
+    return out.TryAppend(shown.View());
 }
 
 PluralCategory CultureRules::Cardinal(const TextNumber& value) const noexcept {
@@ -441,7 +666,7 @@ PluralCategory CultureRules::Ordinal(const TextNumber& value) const noexcept {
 
 void CultureRules::FormatNumber(const TextNumber& value, bool grouping,
                                 String& out) const noexcept {
-    const detail::cldr::NumberProfile& profile = detail::cldr::NumberProfiles[numbers_];
+    const detail::cldr::NumberProfile& profile = detail::cldr::NumberProfiles[formats_.numbers];
     CultureRulesDigits parts;
     CultureRulesSplit(value, parts);
     if (parts.negative) {
@@ -455,7 +680,7 @@ void CultureRules::FormatNumber(const TextNumber& value, bool grouping,
 }
 
 void CultureRules::FormatPercent(const TextNumber& ratio, String& out) const noexcept {
-    const detail::cldr::NumberProfile& profile = detail::cldr::NumberProfiles[numbers_];
+    const detail::cldr::NumberProfile& profile = detail::cldr::NumberProfiles[formats_.numbers];
     CultureRulesDigits parts;
     CultureRulesSplit(CultureRulesPercent(ratio), parts);
     if (parts.negative) {
@@ -467,6 +692,92 @@ void CultureRules::FormatPercent(const TextNumber& ratio, String& out) const noe
         out, parts, profile,
         CultureRulesGrouping{profile.percentPrimaryGrouping, profile.percentSecondaryGrouping});
     CultureRulesAppend(out, StringView(profile.percentSuffix));
+}
+
+void CultureRules::FormatCurrency(const TextCurrency& amount, String& out) const noexcept {
+    const StringView code = amount.Code();
+    const detail::cldr::CurrencyProfile& profile =
+        detail::cldr::CurrencyProfiles[formats_.currencies];
+    const detail::cldr::CurrencyEntry* entry = CultureRulesFindCurrency(
+        Span<const detail::cldr::CurrencyEntry>(detail::cldr::CurrencyEntries + profile.entryBegin,
+                                                profile.entryCount),
+        code);
+    // 표에 없는 통화는 코드가 기호이고(글자라 숫자와 띄운다) 이 언어의 표기를 쓴다.
+    StringView symbol = code;
+    bool spaceAfter = true;
+    bool spaceBefore = true;
+    uint16 formatIndex = profile.format;
+    if (entry != nullptr) {
+        const detail::cldr::CurrencySymbolText& shown =
+            detail::cldr::CurrencySymbolTexts[entry->text];
+        symbol = StringView(shown.text);
+        spaceAfter = shown.spaceAfter;
+        spaceBefore = shown.spaceBefore;
+        formatIndex = entry->format;
+    }
+
+    const detail::cldr::CurrencyFormat& format = detail::cldr::CurrencyFormats[formatIndex];
+    uint8 digits = detail::cldr::DefaultCurrencyDigits;
+    if (const detail::cldr::CurrencyDigits* own = CultureRulesFindCurrency(
+            Span<const detail::cldr::CurrencyDigits>(detail::cldr::CurrencyDigitsTable), code)) {
+        digits = own->digits;
+    }
+
+    CultureRulesDigits parts;
+    if (amount.IsMinorUnits()) {
+        CultureRulesSplitUnits(amount.MinorUnits(), amount.UnitDigits(), digits, parts);
+    } else {
+        TextNumber number = TextNumber::Real(amount.Amount());
+        number.minFractionDigits = digits;
+        number.maxFractionDigits = digits;
+        CultureRulesSplit(number, parts);
+    }
+
+    detail::cldr::NumberProfile numbers = detail::cldr::NumberProfiles[formats_.numbers];
+    numbers.decimal = format.decimal;
+    numbers.group = format.group;
+    const StringView minus(numbers.minus);
+    const StringView prefix(parts.negative ? format.negativePrefix : format.prefix);
+    const StringView suffix(parts.negative ? format.negativeSuffix : format.suffix);
+    CultureRulesAppendAffix(out, prefix, symbol, minus);
+    if (spaceAfter && prefix.EndsWith(CultureRulesCurrencyMark)) {
+        CultureRulesAppend(out, CultureRulesCurrencySpace);
+    }
+
+    CultureRulesAppendMagnitude(
+        out, parts, numbers,
+        CultureRulesGrouping{format.primaryGrouping, format.secondaryGrouping});
+    if (spaceBefore && suffix.StartsWith(CultureRulesCurrencyMark)) {
+        CultureRulesAppend(out, CultureRulesCurrencySpace);
+    }
+
+    CultureRulesAppendAffix(out, suffix, symbol, minus);
+}
+
+void CultureRules::FormatDuration(TimeSpan span, String& out) const noexcept {
+    const detail::cldr::NumberProfile& profile = detail::cldr::NumberProfiles[formats_.numbers];
+    const int64 total = span.Ticks() / TimeSpan::TicksPerSecond;
+    if (total < 0) {
+        CultureRulesAppend(out, StringView(profile.minus));
+    }
+
+    const uint64 seconds = static_cast<uint64>(total < 0 ? -total : total);
+    const uint64 hours = seconds / CultureRulesSecondsPerHour;
+    const uint64 minutes = seconds % CultureRulesSecondsPerHour / CultureRulesSecondsPerMinute;
+    // 맨 앞 칸 뒤의 칸은 구분자와 두 자리다.
+    auto appendPart = [&](uint64 value) noexcept {
+        const char digits[] = {static_cast<char>('0' + value / CultureRulesDecimalBase),
+                               static_cast<char>('0' + value % CultureRulesDecimalBase)};
+        CultureRulesAppend(out, StringView(profile.timeSeparator));
+        CultureRulesAppendDigits(out, StringView(digits, sizeof(digits)), profile,
+                                 CultureRulesGrouping{});
+    };
+    FormatNumber(TextNumber::Unsigned(hours != 0 ? hours : minutes), true, out);
+    if (hours != 0) {
+        appendPart(minutes);
+    }
+
+    appendPart(seconds % CultureRulesSecondsPerMinute);
 }
 
 Span<const PluralCategory> CultureRules::CardinalCategories() const noexcept {

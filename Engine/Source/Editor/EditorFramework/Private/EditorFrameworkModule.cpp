@@ -49,6 +49,7 @@
 #include "Shell/ShellFolderSaving.h"
 #include "Shell/ShellSaveContent.h"
 #include "Shell/ShellSelfTestProject.h"
+#include "Shell/ShellSparksDebug.h"
 #include "Shell/ShellSparksDictionary.h"
 #include "Shell/ShellSparksCommands.h"
 #include "Shell/ShellSparksMessageLog.h"
@@ -59,10 +60,12 @@
 #include "Shell/ShellTags.h"
 #include "Shell/ShellToolBar.h"
 #include "Shell/ShellTranslationNotices.h"
+#include "Shell/ShellTextPicker.h"
 #include "Shell/ShellTryout.h"
 #include "Shell/ShellUnbuiltLighting.h"
 #include "Shell/ShellUnsavedEdits.h"
 #include "Shell/ShellUnsavedEditsView.h"
+#include "Shell/ShellUnsavedWork.h"
 #include "Thumbnails/ShellThumbnails.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -78,6 +81,7 @@
 #include <EditorFramework/Shell/StartupProject.h>
 #include <EditorFramework/Style/StrataStyle.h>
 
+#include <AssetDatabase/ToolPlugins.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Core/ScopeExit.h>
@@ -93,6 +97,7 @@
 #include <EditorBackend/Documents/EditorStartupSettings.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.generated.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.h>
+#include <EditorBackend/ProjectBuild/SparksProgramFile.h>
 #include <EditorBackend/Tryout/TryoutPlaySettings.generated.h>
 #include <EditorBackend/Tryout/TryoutPlaySettings.h>
 #include <EditorBackend/SourceCode/SourceCodeAccessSettings.generated.h>
@@ -108,6 +113,7 @@
 #include <Platform/Clock.h>
 #include <Platform/File.h>
 #include <PlatformWindow/Window.h>
+#include <Projects/ProjectPluginSet.h>
 #include <RenderBase/ProjectShaderSettings.h>
 #include <RenderBase/RenderLane.h>
 #include <Renderer/RendererSystemSettings.h>
@@ -268,6 +274,26 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::ProjectOpenFailed);
     }
 
+    // 프로젝트가 켠 플러그인이다(Docs/Design/ModularGameplay 6.1절): 태그·액션 원천, 편집 Sparks,
+    // Tryout과 모듈들이 이 목록 하나를 본다. 기술자가 깨졌으면 에셋을 열 때 이미 거절됐다.
+    ProjectPluginSet plugins;
+    if (auto resolved = ResolveToolPlugins(assets.Session().Layout(), plugins); !resolved) {
+        Log::Error(LogEditorFramework, "The plugins of the project could not be resolved: {Reason}",
+                   plugins.ErrorText());
+        return ExitCode(ShellExit::ProjectOpenFailed);
+    }
+
+    HostServices& hostServices = args.modules->Services();
+    if (auto registered = hostServices.Register(plugins); !registered) {
+        Log::Error(LogEditorFramework, "The plugin list could not be offered to modules ({Error})",
+                   ErrorCodeName(registered.Error()));
+        return ExitCode(ShellExit::ProjectOpenFailed);
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        (void)hostServices.Unregister(plugins);
+    };
+
     // 에디터 에셋 소스다(39.3절 4 ES4a): 에셋 재료 바로 뒤, 레벨 재료(편집 World)·Tryout보다 먼저
     // 만들어 그 둘보다 나중에 부순다. 시작은 셸 알림 서비스가 붙은 뒤다(실패 알림이 보이게).
     ShellAssetSource assetSource(allocator, *args.modules, assets.Session(), assets.Types(),
@@ -282,7 +308,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 먼저 만들어 나중에 부순다. 실패는 원인 Error 뒤 사전 없이 계속하고, 알림은 알림 목록이 창에
     // 붙은 뒤 띄운다.
     ShellTags shellTags(allocator);
-    (void)shellTags.Start(assets.Session().Layout());
+    (void)shellTags.Start(assets.Session().Layout(), plugins);
 
     // 패널 글자 셰이퍼다(셸 글꼴 — Output Log·확장 패널이 함께 쓴다).
     auto shaper = SharedPtr<ui::FontTextShaper>::TryMake(allocator, allocator, font);
@@ -355,8 +381,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             : ShellTryoutScripts{.projectDirectory = projectDirectory,
                                  .projectName = args.projectName,
                                  .configuration = args.buildConfiguration};
+    // Sparks 디버거 채널이다(SparksDebugger 5.3절 — Tryout 세션이 묶이므로 먼저 만들어 나중에
+    // 부순다). 사람 없는 실행은 열지 않는다.
+    ShellSparksDebug sparksDebug(allocator, notifications, args.settings);
+    if (!headless && !tryoutScripts.projectDirectory.IsEmpty()) {
+        sparksDebug.Open(tryoutScripts.projectName);
+    }
+
     ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings,
-                       assets.Session().Layout(), &assetSource,
+                       assets.Session().Layout(), plugins, &assetSource,
                        {args.bootTryoutSettings, args.bootTryoutState}, extensions, tryoutScripts,
                        args.previewTextService);
     // 기능 모듈이 도는 세션에 닿는 길이다. 확장을 놓으면 이것으로 세션을 먼저 끝낸다.
@@ -364,6 +397,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         extensions.AttachTryout(nullptr);
     };
+    tryout.SetSparksDebug(&sparksDebug);
     if (auto initialized = tryout.Initialize(shellCommands.PlayWorld(), commands.Bindings());
         !initialized) {
         Log::Error(LogEditorFramework, "The Tryout commands could not be made ({Error})",
@@ -482,6 +516,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ShellExitPrompts exits(levels, assetEditing.IsStarted() ? &saveContent : nullptr);
     exits.SetLeaveBlocker(Delegate<bool()>::CreateLambda(
         [shellLightBake]() noexcept { return shellLightBake->WarnIfBuilding(); }));
+    // 확장의 저장하지 않은 일(번역 등 — Docs/Design/Localization 7.10절)은 에셋 창 다음에 묻는다.
+    ShellUnsavedWork unsavedWork(allocator, extensions, shaper.Value());
+    exits.SetUnsavedWork(&unsavedWork);
     // 폴더 Save All 서비스다(36장 36.3절 13 — 패널 등록부보다 먼저 만들어 나중에 부순다).
     ShellFolderSaving folderSaving(allocator, assetEditing.IsStarted() ? &saveContent : nullptr,
                                    levels.Session(),
@@ -603,7 +640,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .scenes = &scenes,
                                        .startupProject = &startup,
                                        .levelKeys = &levelKeys,
-                                       .thumbnails = &thumbnails.Service()});
+                                       .thumbnails = &thumbnails.Service(),
+                                       .renderer = &renderer});
     // 에셋 편집기 host다(33장 STD150·MaterialEditor 5.7절 — 여는 함수가 없는 종류의 대체 여는 쪽,
     // 등록 편집기 또는 기본 공장). 에셋 편집 세션 뒤에 만들어 먼저 부순다. 창 집합에는 주 창을 만든
     // 뒤 붙고 집합보다 먼저 뗀다.
@@ -695,7 +733,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // Sparks 리터럴 사전이다(34장 STD172 — 기능 모듈이 모두 올라온 뒤라 CVar가 다 있다). 사람 없는
     // 실행은 파일을 쓰지 않는다(STD174 — self-test는 메모리 글자를 본다). 프레임 갱신이 가리키므로
     // 창 집합보다 먼저 만든다.
-    ShellSparksDictionary sparksDictionary(allocator, assets.Session().Layout(), args.settings);
+    ShellSparksDictionary sparksDictionary(allocator, assets.Session().Layout(), plugins,
+                                           args.settings);
     if (auto started = sparksDictionary.Start(headless ? SparksDictionaryOutput::Text
                                                        : SparksDictionaryOutput::WatchedFile);
         !started) {
@@ -891,6 +930,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     BackgroundTargets* background = &backgroundTargets;
     ui::UiWindowSet windows(allocator, renderer, {}, icons,
                             MakeLabelFactory(allocator, labelShaper));
+    // 스크립트가 멈춰 있는 동안의 창이다. 창이 Tryout보다 먼저 사라진다.
+    sparksDebug.SetWindows(&windows);
+    ROCKS_ON_SCOPE_EXIT {
+        sparksDebug.SetWindows(nullptr);
+    };
     // 사람 없는 실행은 패널 창·대화상자도 화면에 띄우지 않는다(16.6절).
     windows.SetWindowsHidden(headless);
     // 끌기와 열린 메뉴를 보고 썸네일 만들기를 미룬다(52장 STD343).
@@ -919,6 +963,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                        ErrorCodeName(attached.Error()));
             return ExitCode(ShellExit::WindowFailed);
         }
+
+        // 문구 위의 Ctrl+Alt+Shift+K는 그 화면과 함께 번역 패널로 간다(Localization 7.10절).
+        ConnectTextPicker(allocator, windows, extensions);
     }
 
     // 셸 창은 에디터 UI 서비스를 직접 가리킨다(Localization 8.4절 LZ3f3 — Tryout 프레임 동안 기본
@@ -991,6 +1038,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ui::UiWindowSet* windows;
         ShellSparksDictionary* sparks;
         ShellSparksSave* sparksSave;
+        ShellSparksDebug* sparksDebug;
         ShellSparksEditScripts* sparksEdit;
         ShellLevels* levels;
         ShellSparksCommands* sparksCommands;
@@ -1019,6 +1067,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                               .windows = &windows,
                               .sparks = &sparksDictionary,
                               .sparksSave = &sparksSave,
+                              .sparksDebug = &sparksDebug,
                               .sparksEdit = &sparksEditScripts,
                               .levels = &levels,
                               .sparksCommands = &sparksCommands,
@@ -1053,6 +1102,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         // b-D7).
         frame->sparks->Tick(seconds);
         frame->sparksSave->Tick(seconds);
+        // Tryout이 없을 때도 붙은 디버거에 답한다.
+        frame->sparksDebug->Tick();
         // 끝난 저장 compile의 편집 World reload와 적용 구간이다(32.128절 b-D5·b-D6 — 저장 compile
         // 바로 뒤, 같은 프레임에 반영한다).
         frame->sparksEdit->Tick(&frame->levels->Session(), frame->sparksSave);
@@ -1298,6 +1349,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     levels.AttachWindow(windows, *primary.Value(), content.Value().root);
     saveContent.AttachWindow(content.Value().root);
+    unsavedWork.AttachWindow(content.Value().root);
     sparksRetire.AttachWindow(content.Value().root);
     ROCKS_ON_SCOPE_EXIT {
         sparksRetire.DetachWindow();
@@ -1309,6 +1361,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     exits.AttachWindow(*primary.Value());
     ROCKS_ON_SCOPE_EXIT {
         exits.DetachWindow();
+        unsavedWork.DetachWindow();
         saveContent.DetachWindow();
     };
     projectSwitch.AttachWindow(*primary.Value());
@@ -1421,7 +1474,22 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     // 에디터 에셋 소스를 시작한다(39.3절 4 ES4a — 알림 서비스가 붙은 뒤, 루프 전. Tryout Play는
     // 루프 안에서만 일어나 소스가 먼저 선다). 실패해도 셸은 계속 뜬다(STD215 — 알림과 Error 로그).
-    assetSource.Start(args.settings, args.graphicsBackend);
+    // Sparks 클래스가 든 레벨과 prefab은 Tryout과 같은 프로그램으로 쿠킹한다(ScriptRuntime 54.6절).
+    StringBuilder<TryoutProgramFileBytes> sourceProgram(allocator);
+    if (!tryoutScripts.projectDirectory.IsEmpty()) {
+        if (auto named =
+                SparksProgramFile(tryoutScripts.projectDirectory, tryoutScripts.projectName,
+                                  tryoutScripts.configuration, sourceProgram);
+            !named) {
+            Log::Error(LogEditorFramework,
+                       "The Sparks program path for the editor asset source could not be made "
+                       "({Error}); assets with Sparks classes do not cook in the editor",
+                       ErrorCodeName(named.Error()));
+            sourceProgram.Clear();
+        }
+    }
+
+    assetSource.Start(args.settings, args.graphicsBackend, plugins, sourceProgram.View());
     // viewport 장면 재료는 소스 바로 뒤, 레벨이 열리기 전에 선다(37.13절 1 — 시작·복구 레벨은
     // 루프 안에서 열린다).
     sceneConnection.Start(assetSource, levels.Session());
@@ -1442,14 +1510,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     // 편집 World의 Sparks 프로그램은 Tryout과 같은 목록이다(32.128절 b-D1). viewport AssetManager가
     // 선 뒤이고 첫 레벨이 열리기 전이다(시작 레벨·자동 저장 복구는 프레임 루프). 알림 서비스가 붙은
-    // 뒤라 프로그램 읽기 실패도 알림으로 보인다(51장 ea-D5). 레벨 사본의 임시 Registry는 셸 hook
-    // 테이블의 binder가 같은 프로그램으로 묶는다(32.129절 c-D2 — 셸 타입·태그 사전·설정 문맥).
-    sparksEditScripts.Start(tryoutScripts, assets.Session().Layout(),
-                            {.manager = sceneConnection.Manager(), .lookup = &sparksAssetLookup},
-                            {.hooks = &assets.Hooks(),
-                             .types = &assets.Types(),
-                             .tags = shellTags.Dictionary(),
-                             .settings = args.settings});
+    // 뒤라 프로그램 읽기 실패도 알림으로 보인다(51장 ea-D5). 레벨·prefab 사본의 임시
+    // Registry는 셸 TypeRegistry에 거는 binder가 같은 프로그램으로 묶는다(ScriptRuntime 54.3절 —
+    // 셸 타입·태그 사전·설정 문맥).
+    sparksEditScripts.Start(
+        tryoutScripts, assets.Session().Layout(), plugins,
+        {.manager = sceneConnection.Manager(), .lookup = &sparksAssetLookup},
+        {.types = &assets.Types(), .tags = shellTags.Dictionary(), .settings = args.settings});
     shellTags.NotifyIfFailed(notifications);
     assets.WorldSettingsClass().NotifyIfFailed(notifications);
 
@@ -1530,6 +1597,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                           .assets = &assets.Session(),
                           .browsing = &assetBrowsing,
                           .kinds = &kinds});
+    // 스크립트가 멈춰 있는 동안 누를 수 있는 Resume·Stop이 이 툴바에 있다.
+    sparksDebug.SetToolBar(&toolBar);
+    ROCKS_ON_SCOPE_EXIT {
+        sparksDebug.SetToolBar(nullptr);
+    };
     Result<void> toolBarReady = toolBar.Register();
     if (toolBarReady) {
         toolBarReady = toolBar.Build(primary.Value()->App(), content.Value().toolBar);
@@ -1563,6 +1635,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 기능 모듈의 확장 패널을 올리고 기본 배치 자리에 연다(셸 패널 뒤 — 22.4절 3). 확장 서랍은
     // 상태 표시줄에 단다. 등록부·서랍보다 먼저 끊는다.
     extensions.Attach(panels, &drawers);
+    extensions.AttachWindowCommands(primary.Value()->App());
     // 편집기 모듈이 Shutdown에서 자기 그래프 세션을 닫을 기반이다(MaterialEditor 5.8절 ME1c 세부 8
     // — 확장 Detach가 비운다, 셸 그래프 편집 기반이 부서지기 전).
     extensions.AttachGraphEditing(assetEditing.Graphs());
@@ -1593,6 +1666,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // Save Layout이 열린 채 저장한 transient 패널(편집 모드)은 처음 상태로 닫는다(51장 51.7절).
+    extensions.CloseTransientPanels();
     panels.SetWindowHost(&panelWindows);
 
     if (headless && !args.startupLevel.IsEmpty()) {
@@ -1664,6 +1739,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // Run 끝에 떠 있는 창의 탭이 주 창으로 돌아왔다 — 주 독 영역이 모든 패널을 가진다(20.1절). 저장
     // 실패 원인은 LayoutFile이 남긴다. 읽지 못한 파일로 막힌 저장은 건너뛴다(덮어쓰지 않는 것이
     // 의도다 — 원인은 복원 때 Error로 남았다).
+    extensions.CloseTransientPanels();
     if (layout.CanSave()) {
         if (auto saved = layout.Save(); !saved) {
             return ExitCode(ShellExit::LayoutSaveFailed);
@@ -1850,17 +1926,9 @@ int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
     // Thread lane의 Start는 OnLaneStart를 기다리지 않는다. lane 작업은 차례대로 돌므로 마커 하나를
     // 기다리면 시작 작업이 끝나 있다 — 처리기(UI·장면 렌더러)가 열리지 않았으면 지금 끝낸다(37.10절
     // 1 — 장면 없이 UI만으로 열지 않는다, 원인은 처리기가 Error로 남겼다).
-    // 셰이더 캐시가 빈 첫 실행은 엔진 셰이더를 모두 컴파일하느라 lane 대기 진단 상한을 넘길 수
-    // 있다. 상한을 넘긴 대기는 실패로 보지 않고 시작 작업이 끝날 때까지 다시 기다린다(37.10절 1).
-    uint64 hangReports = lane.Stats().hangReports;
-    Result<void> flushed = renderer.Flush();
-    while (!flushed && lane.Stats().hangReports != hangReports) {
-        hangReports = lane.Stats().hangReports;
-        Log::Warning(LogEditorFramework,
-                     "The render lane is still starting (engine shaders may be compiling for the "
-                     "first time); waiting for it to finish");
-        flushed = renderer.Flush();
-    }
+    // 셰이더 캐시가 빈 첫 실행은 엔진 셰이더를 모두 컴파일하느라 오래 걸린다. lane은 시작 작업이
+    // 끝나기 전의 대기를 실패로 보지 않는다(Docs/Design/RenderBase 5.2절).
+    const Result<void> flushed = renderer.Flush();
 
     EnterStartupStage(args, ShellStartupStage::FirstFrame);
     if (!flushed || !lane.IsReady()) {
@@ -1873,6 +1941,15 @@ int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
     // 셸 장면 렌더 서비스다(37장 STD201): 패널·레벨·Tryout(RunWindows 안)보다 먼저 만들어 나중에,
     // lane Shutdown 전에 부순다.
     ShellSceneRendering scenes(allocator, lane, device, processor.Scenes(), renderer);
+    if (args.settings != nullptr) {
+        if (auto followed = scenes.Views().FollowSettings(*args.settings); !followed) {
+            Log::Warning(LogEditorFramework,
+                         "Viewports that are not real time will not redraw when a setting changes "
+                         "({Error})",
+                         ErrorCodeName(followed.Error()));
+        }
+    }
+
     // 텍스처 편집기의 그리기 서비스다(TextureEditor 7.2절).
     ShellTexturePreview textures(allocator, scenes, processor.TexturePreview());
     // ICU 데이터(fonts)는 글꼴 backend(font 안)보다 오래 살아야 하므로 먼저 만든다. 구성은 도구

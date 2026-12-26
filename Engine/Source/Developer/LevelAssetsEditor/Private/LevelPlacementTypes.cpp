@@ -1,6 +1,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <WorldBodyEditor/WorldBodyClassUses.h>
 
 // 레벨 배치 원소가 더하는 노드 타입 수집이다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B5).
 namespace rocks {
@@ -74,19 +75,7 @@ Result<void> CollectLevelPlacementTypes(Allocator& allocator, const AssetTypeHoo
         }
     }
 
-    // TypeId 순·중복 없음으로 맞춘다.
-    algo::Sort(out.View(), [](const TypeId& left, const TypeId& right) noexcept {
-        return GuidLess(left, right);
-    });
-    usize kept = 0;
-    for (usize index = 0; index < out.Size(); ++index) {
-        if (kept == 0 || !(out[kept - 1] == out[index])) {
-            out[kept++] = out[index];
-        }
-    }
-
-    // 축소는 실패하지 않는다.
-    (void)out.TryResize(kept);
+    SortLevelTypes(out);
 
     // hook이 없으면 그 원소가 더하는 타입이 쿠킹 키에서 빠질 수 있다(조용히 넘기지 않는다).
     for (const level_placement_types::MissingTypesHook& entry : missing) {
@@ -97,6 +86,51 @@ Result<void> CollectLevelPlacementTypes(Allocator& allocator, const AssetTypeHoo
     }
 
     return Result<void>::Success();
+}
+
+void SortLevelTypes(Array<TypeId>& types) noexcept {
+    algo::Sort(types.View(), [](const TypeId& left, const TypeId& right) noexcept {
+        return GuidLess(left, right);
+    });
+    usize kept = 0;
+    for (usize index = 0; index < types.Size(); ++index) {
+        if (kept == 0 || !(types[kept - 1] == types[index])) {
+            types[kept++] = types[index];
+        }
+    }
+
+    // 축소는 실패하지 않는다.
+    (void)types.TryResize(kept);
+}
+
+Result<void> CollectLevelPlacementClassUses(Allocator& allocator, const AssetTypeHookTable* table,
+                                            TypeRegistry& types,
+                                            Span<const InstancedStruct<>> placements,
+                                            Array<TypeId>& out) noexcept {
+    Array<Guid> values(allocator);
+    for (const InstancedStruct<>& element : placements) {
+        if (element.IsEmpty()) {
+            continue;
+        }
+
+        const TypeId type = element.Type().Id();
+        const auto* hook = table != nullptr
+                               ? static_cast<const LevelPlacementTypesHook*>(
+                                     table->FindExtension(type, LevelPlacementTypesExtension))
+                               : nullptr;
+        if (hook == nullptr || hook->collectClassUses == nullptr) {
+            continue;
+        }
+
+        if (auto collected = hook->collectClassUses(allocator, element, values); !collected) {
+            Log::Error(level_placement_types::LogLevelPlacementTypes,
+                       "Level placement class use hook for type {Type} failed: {Error}", type,
+                       ErrorCodeName(collected.Error()));
+            return collected;
+        }
+    }
+
+    return AddRegisteredClasses(types, values, out);
 }
 
 } // namespace rocks

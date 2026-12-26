@@ -37,7 +37,8 @@ using detail::ValidateFieldList;
 constexpr uint32 KnownClassFlags =
     static_cast<uint32>(TypeFlags::Abstract) | static_cast<uint32>(TypeFlags::WorldOnly) |
     static_cast<uint32>(TypeFlags::Transient) | static_cast<uint32>(TypeFlags::Deprecated) |
-    static_cast<uint32>(TypeFlags::EditorOnly);
+    static_cast<uint32>(TypeFlags::EditorOnly) | static_cast<uint32>(TypeFlags::Script) |
+    static_cast<uint32>(TypeFlags::NoDefaultRoot);
 
 constexpr uint32 KnownFieldFlags =
     static_cast<uint32>(FieldFlags::Transient) | static_cast<uint32>(FieldFlags::ReadOnly) |
@@ -50,7 +51,7 @@ constexpr uint32 KnownFieldFlags =
     static_cast<uint32>(FieldFlags::Notify) | static_cast<uint32>(FieldFlags::ScriptReadOnly) |
     static_cast<uint32>(FieldFlags::ScriptWritable) |
     static_cast<uint32>(FieldFlags::ScriptAssignable) | BindingUsageFieldFlags |
-    static_cast<uint32>(FieldFlags::BindOptional);
+    static_cast<uint32>(FieldFlags::BindOptional) | static_cast<uint32>(FieldFlags::LooseReference);
 
 // Sparks 노출 표지 셋이다(하나까지 — Docs/Design/ScriptRuntime/10-EI2g.ko.md g-D1).
 constexpr uint32 ScriptFieldExposureFlags = static_cast<uint32>(FieldFlags::ScriptReadOnly) |
@@ -243,6 +244,13 @@ Result<void> ValidateFieldList(Span<const FieldSchema> fields, bool structMember
         // 않는다(Docs/Design/StateTree/07-PropertyBinding.ko.md 7.3절 — MetaCompiler와 같은 규칙,
         // MetaCompiler를 거치지 않는 런타임 struct 등록도 같은 불변식).
         if (!ValidBindingFieldFlags(field.flags)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 느슨한 참조는 weak 참조(배열이면 원소)의 것이다.
+        if (HasFlag(field.flags, FieldFlags::LooseReference) &&
+            (field.value.kind == ValueKind::Array ? field.element.kind : field.value.kind) !=
+                ValueKind::WeakObjectReference) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 

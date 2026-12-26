@@ -108,6 +108,23 @@ class PackageBulkSource {
 public:
     virtual Result<Span<const uint8>> ReadBulk(const BulkDataRef& ref) noexcept = 0;
 
+    // ReadBulk와 같지만 원본이 그 byte를 메모리에 남기지 않아도 된다(7.1절 28 — 큰 bulk를 하나씩
+    // 다루는 writer·쿠킹 처리기용). 원본은 필요하면 scratch에 풀어 그 범위를 준다. 반환 span은 원본의
+    // 다음 호출이나 scratch를 바꿀 때까지 유효하다. 기본은 ReadBulk다. 다른 원본을 감싸는 원본은
+    // 뒤로 넘겨야 한다(넘기지 않으면 뒤의 원본이 모두 메모리에 남긴다). 오류는 ReadBulk와 같다.
+    //
+    // 사용 예:
+    //   Array<uint8> scratch(allocator);
+    //   for (const BulkDataRef& ref : refs) {
+    //       auto bytes = source.ReadTransientBulk(ref, scratch);   // 한 번에 하나만 메모리에 있다
+    //       ...
+    //   }
+    virtual Result<Span<const uint8>> ReadTransientBulk(const BulkDataRef& ref,
+                                                        Array<uint8>& scratch) noexcept {
+        (void)scratch;
+        return ReadBulk(ref);
+    }
+
     // ref가 이전 패키지 파일의 entry면 그 저장 byte와 표 값을 준다(12.12절). writer는 codec이 쓰기
     // codec과 같고 rawBytes·hash이 ref와 같으면 crc32를 확인하고(다르면 CorruptPackage — 원래
     // CRC를 옮기므로 손상이 세탁되지 않는다) 그대로 복사한다. 그 밖(codec이 다르거나 이 함수가
@@ -183,6 +200,16 @@ struct PackageWriteOptions {
     // 저장 결과로 만들 수 없는 Dependencies(Build·ImportOwner — 에디터 패키지만)다. 다른 종류나
     // 쿠킹 패키지에서 주면 InvalidArgument다.
     Span<const PackageDependencyEntry> extraDependencies{};
+    // 저장한 값에 나타나지 않는 Hard 의존이다(쿠킹 패키지만 — 에셋이 고른 Sparks 클래스가 함수에서
+    // 쓰는 에셋, Docs/Design/ScriptRuntime/54-EI11.ko.md 54.8절). 로더가 이 에셋을 값이 가리키는
+    // Hard와 같게 먼저 올리고 함께 쥔다. AssetId 오름차순·중복 없음이고 kind는 Hard, expectedType은
+    // 대상 대표 에셋의 타입이다. 값이 이미 Hard로 가리키는 에셋은 합친다. 에디터 패키지에서 주거나
+    // 규칙을 어기거나 자기 id면 InvalidArgument다. 쓰는 동안 살아 있어야 한다.
+    //
+    // 사용 예:
+    //   const PackageDependencyEntry resident[] = {{sound, PackageDependencyKind::Hard,
+    //   soundType}}; options.residentDependencies = resident;
+    Span<const PackageDependencyEntry> residentDependencies{};
     // 에디터 패키지의 ImportRecord·Tags Record byte다(비면 섹션 생략). 쿠킹 패키지에서 주면
     // InvalidArgument다.
     Span<const uint8> importRecord{};

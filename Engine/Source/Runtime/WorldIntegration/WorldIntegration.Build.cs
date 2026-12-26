@@ -25,10 +25,11 @@ public sealed class WorldIntegration : EngineModuleRules
     // (Docs/Design/PhysicsModule section 7.1.31, PH7a2). Animation and AnimationRuntime: the skeleton, the PoseSkeleton binding and the
     // skinning outputs of the skinned mesh components (Docs/Design/EngineRuntime chapter 38). Cloth: the cloth collision data the skinned
     // mesh load copy carries (Docs/Design/ClothSimulation section 13.3.14) and the runtime settings and solver iteration types the
-    // public cloth interactors expose (section 13.6). MaterialRuntime: the parameter table of the dynamic material instances of mesh
-    // components (Docs/Design/MaterialSystem section 9.6), and the shared material artifact selection that finds the engine default
-    // material bundle while the project shaders come from the provider (section 11.6, MDS-3c).
-    protected override string[] PublicDependencies => ["World", "Mesh", "Material", "Texture", "RenderBase", "RenderData", "CurveAssets", "EngineAssets", "PhysicsAssets", "Animation", "AnimationRuntime", "Cloth", "MaterialRuntime"];
+    // public cloth interactors expose (section 13.6).
+    protected override string[] PublicDependencies => ["World", "Mesh", "Material", "Texture", "RenderBase", "RenderData", "CurveAssets", "EngineAssets", "PhysicsAssets", "Animation", "AnimationRuntime", "Cloth"];
 
-    protected override string[] PrivateDependencies => ["Task"];
+    // MaterialRuntime: the shared material artifact selection the render scene connection uses to find the engine default material bundle
+    // while the project shaders come from the provider (Docs/Design/MaterialSystem section 11.6, MDS-3c). Not used by the public headers.
+    // StaticLightingWorld: the per-World baked lighting registry the render scene reads its lightmaps from (Docs/Design/Renderer section 30.6.11).
+    protected override string[] PrivateDependencies => ["MaterialRuntime", "StaticLightingWorld", "Task"];
 }

@@ -2498,9 +2498,13 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
     return Result<void>::Success();
 }
 
+NavAgentSelection
+NavigationWorldSubsystem::FindAgent(const NavAgentProperties& properties) const noexcept {
+    return SelectNavAgent(agents_.View(), properties, skipHeightCheck_);
+}
+
 usize NavigationWorldSubsystem::SelectAgent(const NavAgentProperties& properties) noexcept {
-    const NavAgentSelection selection = SelectNavAgent(
-        Span<const NavAgentConfig>(agents_.Data(), agents_.Size()), properties, skipHeightCheck_);
+    const NavAgentSelection selection = FindAgent(properties);
     if (selection.unknownName && !warnedUnknownName_) {
         warnedUnknownName_ = true;
         Log::Warning(navigation::LogNavigation,
@@ -2558,6 +2562,16 @@ NavRaycastResult NavigationWorldSubsystem::Raycast(const Vec3d& start, const Vec
 
 bool NavigationWorldSubsystem::HasNavMesh(const NavAgentProperties& agent) noexcept {
     return Selected(agent).IsValid();
+}
+
+Result<float> NavigationWorldSubsystem::AgentStepHeight(const NavAgentProperties& agent) noexcept {
+    if (navMeshes_.IsEmpty()) {
+        return Result<float>::Failure(ErrorCode::NotReady);
+    }
+
+    const usize index = SelectAgent(agent);
+    return navMeshes_[index].IsValid() ? Result<float>::Success(agents_[index].agent.maxStepHeight)
+                                       : Result<float>::Failure(ErrorCode::NotReady);
 }
 
 Result<void> NavigationWorldSubsystem::BatchProjectPoints(Span<NavProjectionWork> work,
@@ -2629,6 +2643,43 @@ Result<Vec3d> NavigationWorldSubsystem::ClosestPointOnPoly(uint32 agentIndex, Na
     }
 
     return navMesh->ClosestPointOnPoly(poly, point);
+}
+
+Name NavigationWorldSubsystem::AgentNameFor(const NavAgentProperties& agent) noexcept {
+    NamePool* const names = world_ != nullptr ? world_->Objects().Names() : nullptr;
+    const Name name = navMeshes_.IsEmpty() ? Name() : agents_[SelectAgent(agent)].name;
+    if (names == nullptr || name.IsNone()) {
+        return {};
+    }
+
+    // 설정의 이름은 설정 문맥의 pool에 있다. 부른 쪽은 World의 이름을 읽는다.
+    Name found;
+    (void)navigation::WithAgentName(*world_, name, [&](StringView text) noexcept {
+        if (const auto interned = names->TryIntern(text)) {
+            found = interned.Value();
+        }
+    });
+    return found;
+}
+
+Result<Color> NavigationWorldSubsystem::PolyOutline(uint32 agentIndex, NavPolyRef poly,
+                                                    Array<Vec3d>& vertices) noexcept {
+    vertices.Clear();
+    NavMesh* navMesh = CrowdQueryNavMesh(agentIndex);
+    if (navMesh == nullptr) {
+        return Result<Color>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const auto area = navMesh->PolyArea(poly);
+    if (!area) {
+        return Result<Color>::Failure(area.Error());
+    }
+
+    if (auto read = navMesh->PolyVertices(poly, vertices); !read) {
+        return Result<Color>::Failure(read.Error());
+    }
+
+    return Result<Color>::Success(navMesh->Areas().DrawColor(area.Value()));
 }
 
 void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& primitive,

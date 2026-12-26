@@ -1,6 +1,7 @@
 #include <LocalizationTools/TextImportCommandlet.h>
 
 #include "TextCsvReader.h"
+#include "TextEntryWriting.h"
 #include "TextExportRecord.h"
 #include "TextFileWriting.h"
 #include "TextPoFormat.h"
@@ -49,7 +50,6 @@ constexpr StringView ImportXlfExtension = ".xlf";
 constexpr StringView ImportXliffExtension = ".xliff";
 constexpr StringView ImportPathSeparatorText = "/";
 constexpr StringView ImportWindowsSeparatorText = "\\";
-constexpr char ImportPathSeparator = '/';
 constexpr char ImportPoLanguageSeparator = '_';
 constexpr char ImportCultureSeparator = '-';
 constexpr StringView ImportCharsetKey = "charset=";
@@ -75,13 +75,6 @@ constexpr usize ImportRecordEntryFields = 2;
 
 // 원문 하나에 언어 항목이 둘 이상이다(entryOf_의 표지 — 언어 파일 사이 중복).
 constexpr usize ImportSeveralEntries = IndexNone - 1;
-
-// 가져올 때 바꾸는 필드 수(text·translatedFrom·state·accepted), 지울 때 바꾸는 필드 수(state)와
-// 빼는 필드다.
-constexpr usize ImportOverrideCount = 4;
-constexpr usize ImportClearOverrideCount = 1;
-constexpr StringView ImportClearedFields[] = {TextFileTextField, TextFileTranslatedFromField,
-                                              TextFileAcceptedField};
 
 // 조립 버퍼의 처음 크기다(넘치면 allocator로 자란다).
 constexpr usize ImportLineBytes = 256;
@@ -175,26 +168,6 @@ struct ImportTarget {
     bool listed = false;
     TextCatalogScope scope = TextCatalogScope::Code;
 };
-
-// path(`/`로 나눈다)의 마지막 `/` 앞이다(없으면 빈 값).
-StringView ImportFolderOf(StringView path) noexcept {
-    usize slash = path.ByteCount();
-    while (slash > 0 && path.Data()[slash - 1] != ImportPathSeparator) {
-        --slash;
-    }
-
-    return path.SliceBytes(0, slash == 0 ? 0 : slash - 1);
-}
-
-// path(`/`로 나눈다)의 마지막 `/` 뒤다(없으면 path 전체).
-StringView ImportNameOf(StringView path) noexcept {
-    usize slash = path.ByteCount();
-    while (slash > 0 && path.Data()[slash - 1] != ImportPathSeparator) {
-        --slash;
-    }
-
-    return path.SliceBytes(slash, path.ByteCount() - slash);
-}
 
 // normalized(줄 끝이 LF)가 source의 CRLF·CR을 LF로 바꾼 값과 같은지다.
 bool ImportSameAfterLineEnds(StringView normalized, StringView source) noexcept {
@@ -446,20 +419,7 @@ private:
         }
 
         inspection_ = Move(inspected.Value());
-        // 통째로 거부된 언어 파일은 범위별로 본다(Meta 파일은 메타데이터만, Assets 파일은 에셋
-        // 문구만, 언어 폴더 파일은 코드 문구만 담는다).
-        for (const usize file : inspection_.rejectedFiles) {
-            const StringView folder = ImportFolderOf(inspection_.files[file].View());
-            const bool inCulture = ImportNameOf(ImportFolderOf(folder)) == culture_.View();
-            if (ImportNameOf(folder) == culture_.View()) {
-                cultureFileRejected_ = true;
-            } else if (ImportNameOf(folder) == TextCatalogMetadataFolder && inCulture) {
-                metadataFileRejected_ = true;
-            } else if (ImportNameOf(folder) == TextCatalogAssetsFolder && inCulture) {
-                assetFileRejected_ = true;
-            }
-        }
-
+        rejectedScopes_ = FindRejectedTextScopes(inspection_, culture_);
         if (auto reported = ReportDiagnostics(); !reported) {
             return Result<int32>::Failure(reported.Error());
         }
@@ -1050,14 +1010,7 @@ private:
         // 통째로 거부된 언어 파일에 그 항목이 있을 수 있다(새로 쓰면 고친 뒤 언어 파일 사이
         // 중복이 된다).
         const TextCatalogScope scope = inspection_.sources[source].scope;
-        bool rejectedInScope = cultureFileRejected_;
-        if (scope == TextCatalogScope::Metadata) {
-            rejectedInScope = metadataFileRejected_;
-        } else if (scope == TextCatalogScope::Assets) {
-            rejectedInScope = assetFileRejected_;
-        }
-
-        if (repo == IndexNone && rejectedInScope) {
+        if (repo == IndexNone && rejectedScopes_.Contains(scope)) {
             return Refuse(entry,
                           "text '{}' has no {} entry, but a {} translation file is rejected and "
                           "may have it; fix it with text-check first",
@@ -1297,46 +1250,17 @@ private:
     Result<void> AddItem(usize index, usize source, usize repo, ImportVerdict verdict) noexcept {
         const TextImportEntry& entry = import_.entries[index];
         const TextCatalogScope scope = inspection_.sources[source].scope;
-        const StringView subfolder = TextCatalogScopeFolder(scope);
         StringBuilder<ImportLineBytes> path(tool_.TextMemory());
-        if (repo != IndexNone) {
-            path.Append(inspection_.files[inspection_.entries[repo].file].View());
-        } else {
-            // `<Localization 폴더>/en/<domain>.json5`(메타데이터·에셋은 `<Localization 폴더>/en/
-            // Meta|Assets/<이름>.json5`)에서 Localization 폴더를 찾는다.
-            const StringView sourcePath =
-                inspection_.files[inspection_.sources[source].file].View();
-            const StringView sourceFolder = subfolder.IsEmpty()
-                                                ? ImportFolderOf(sourcePath)
-                                                : ImportFolderOf(ImportFolderOf(sourcePath));
-            const StringView folder = ImportFolderOf(sourceFolder);
-            usize root = 0;
-            while (root < folders_.Size() && folders_[root] != folder) {
-                ++root;
-            }
-
-            if (root == folders_.Size()) {
-                platform::Fatal("A source language file is outside every Localization folder");
-            }
-
-            if (!cultureFolders_[root]) {
-                return Refuse(entry, "text '{}' has no {} entry and {} has no {} folder",
-                              import_.View(entry.key), culture_.View(), tool_.Shown(folder),
-                              culture_.View());
-            }
-
-            path.Append(folder).Append(ImportPathSeparatorText).Append(culture_.View());
-            if (!subfolder.IsEmpty()) {
-                path.Append(ImportPathSeparatorText).Append(subfolder);
-            }
-
-            path.Append(ImportPathSeparatorText)
-                .Append(TextFileStem(sourcePath))
-                .Append(TextCatalogFileExtension);
+        auto missing = AppendTextEntryPath(inspection_, source, repo, folders_.View(),
+                                           cultureFolders_.View(), culture_, path);
+        if (!missing) {
+            return Result<void>::Failure(missing.Error());
         }
 
-        if (auto built = path.Status(); !built) {
-            return built;
+        if (!missing.Value().IsEmpty()) {
+            return Refuse(entry, "text '{}' has no {} entry and {} has no {} folder",
+                          import_.View(entry.key), culture_.View(), tool_.Shown(missing.Value()),
+                          culture_.View());
         }
 
         usize target = 0;
@@ -1350,10 +1274,7 @@ private:
                 return assigned;
             }
 
-            for (const String& file : inspection_.files) {
-                added.listed = added.listed || file.View() == path.View();
-            }
-
+            added.listed = IsInspectedTextFile(inspection_, path.View());
             added.scope = scope;
 
             if (auto pushed = targets_.TryPushBack(Move(added)); !pushed) {
@@ -1424,12 +1345,14 @@ private:
                 return RefuseUnwritable(path, begin, kept);
             }
 
-            // 새 Meta·Assets 파일이면 그 폴더 한 단계만 만든다(text-sync와 같다). 언어 폴더는 검사
-            // 때 있었다(AddItem) — 그사이 사라졌으면 다시 만들지 않고 IO 오류다(가져오기는 언어를
-            // 더하지 않는다).
-            if (target.scope != TextCatalogScope::Code && !target.listed) {
-                if (auto made = MakeSubfolder(path); !made) {
-                    return made;
+            // 새 파일이면 폴더를 갖춘다(Meta·Assets는 그 폴더 한 단계만 만든다 — text-sync와 같다).
+            // 언어 폴더는 검사 때 있었다(AddItem) — 그사이 사라졌으면 다시 만들지 않고 IO 오류다
+            // (가져오기는 언어를 더하지 않는다).
+            if (!target.listed) {
+                if (const platform::FileStatus made =
+                        PrepareTextFolder(tool_.Files(), path, target.scope);
+                    !made) {
+                    return tool_.FailedAt(TextPathFolder(path), FileErrorCode(made));
                 }
             }
 
@@ -1458,19 +1381,6 @@ private:
         return Result<void>::Success();
     }
 
-    // path(`<언어>/Meta/<모듈>.json5`·`<언어>/Assets/<폴더>.json5`)의 하위 폴더를 만든다(이미
-    // 있으면 그대로). 부모(언어 폴더)가 없으면 IO 오류다.
-    Result<void> MakeSubfolder(StringView path) noexcept {
-        const StringView folder = ImportFolderOf(path);
-        const platform::FileStatus made =
-            tool_.Files().MakeDirectory(folder.Data(), folder.ByteCount());
-        if (made || made.code == platform::FileCode::AlreadyExists) {
-            return Result<void>::Success();
-        }
-
-        return tool_.FailedAt(folder, FileErrorCode(made));
-    }
-
     // 파일을 다시 읽어 검사 때와 같은 항목만 [begin, 결과)로 남긴다(나머지는 거부).
     // 다시 읽기의 domain은 파일 이름과 같다(머리 규칙).
     Result<usize> ReadBack(const ImportTarget& target, usize begin, usize end,
@@ -1493,16 +1403,9 @@ private:
         for (usize index = begin; index < end; ++index) {
             const ImportItem& item = items_[index];
             const StringView key = import_.View(import_.entries[item.entry].key);
-            const JsonValue value = texts.IsValid() ? texts.Find(key) : JsonValue();
-            bool same = usable;
-            if (item.repo == IndexNone) {
-                same = same && !value.IsValid();
-            } else {
-                const TextEntryInspection& repo = inspection_.entries[item.repo];
-                same = same && value.IsObject() && SameAsChecked(value, repo);
-            }
-
-            if (same) {
+            const TextEntryInspection* repo =
+                item.repo == IndexNone ? nullptr : &inspection_.entries[item.repo];
+            if (usable && IsSameTextEntry(texts, key, repo)) {
                 items_[kept] = item;
                 ++kept;
                 continue;
@@ -1518,23 +1421,6 @@ private:
         }
 
         return Result<usize>::Success(kept);
-    }
-
-    // 다시 읽은 항목(객체)이 검사 때의 text·translatedFrom·state와 같은지다(없음은 빈 값 —
-    // translatedFrom은 text가 있을 때만 읽었다).
-    static bool SameAsChecked(JsonValue value, const TextEntryInspection& repo) noexcept {
-        const JsonValue text = value.Find(TextFileTextField);
-        if (repo.hasText ? !text.IsString() || text.GetString() != repo.text : text.IsValid()) {
-            return false;
-        }
-
-        const JsonValue from = value.Find(TextFileTranslatedFromField);
-        const JsonValue state = value.Find(TextFileStateField);
-        const StringView fromValue = from.IsString() ? from.GetString() : StringView();
-        const StringView stateValue = state.IsString() ? state.GetString() : StringView();
-        return (!repo.hasText ||
-                (from.IsValid() == from.IsString() && fromValue == repo.translatedFrom)) &&
-               state.IsValid() == state.IsString() && stateValue == repo.state;
     }
 
     // 쓸 수 없는 값(NaN·Infinity·너무 깊은 중첩)이 있는 파일의 항목을 거부한다(파일은 그대로).
@@ -1564,48 +1450,28 @@ private:
     // items_[begin, end)를 바꾼 파일 내용을 out에 만든다.
     Result<void> BuildFile(StringView domain, JsonValue texts, usize begin, usize end,
                            StringBuilderBase& out) noexcept {
-        const usize count = end - begin;
-        Array<TextAcceptance> hashes(tool_.TextMemory());
-        Array<TextFieldOverride> fields(tool_.TextMemory());
-        Array<TextEntryEdit> edits(tool_.TextMemory());
-        if (auto sized = hashes.TryResize(count); !sized) {
-            return sized;
+        Array<TextEntryWrite> writes(tool_.TextMemory());
+        if (auto reserved = writes.TryReserve(end - begin); !reserved) {
+            return reserved;
         }
 
-        if (auto sized = fields.TryResize(count * ImportOverrideCount); !sized) {
-            return sized;
-        }
-
-        if (auto sized = edits.TryResize(count); !sized) {
-            return sized;
-        }
-
-        for (usize index = 0; index < count; ++index) {
-            const ImportItem& item = items_[begin + index];
+        for (usize index = begin; index < end; ++index) {
+            const ImportItem& item = items_[index];
             const TextImportEntry& entry = import_.entries[item.entry];
-            TextFieldOverride* changed = &fields[index * ImportOverrideCount];
-            if (item.verdict == ImportVerdict::Clear) {
-                changed[0] = {TextFileStateField, TextCatalogStateNew};
-                edits[index] = {import_.View(entry.key),
-                                Span<const TextFieldOverride>(changed, ImportClearOverrideCount),
-                                Span<const StringView>(ImportClearedFields)};
-                continue;
+            TextEntryWrite write;
+            write.key = import_.View(entry.key);
+            write.source = inspection_.sources[item.source].source;
+            write.text = import_.View(entry.text);
+            write.state = TextCatalogStateTranslated;
+            write.clear = item.verdict == ImportVerdict::Clear;
+            if (auto pushed = writes.TryPushBack(write); !pushed) {
+                return pushed;
             }
-
-            const StringView text = import_.View(entry.text);
-            hashes[index] = TextAcceptanceHash(text);
-            changed[0] = {TextFileTextField, text};
-            changed[1] = {TextFileTranslatedFromField, inspection_.sources[item.source].source};
-            changed[2] = {TextFileStateField, TextCatalogStateTranslated};
-            changed[3] = {TextFileAcceptedField, hashes[index].View()};
-            edits[index] = {import_.View(entry.key),
-                            Span<const TextFieldOverride>(changed, ImportOverrideCount),
-                            Span<const StringView>()};
         }
 
-        return BuildTextFile(culture_.View(), domain, texts,
-                             Span<const TextEntryEdit>(edits.Data(), edits.Size()), out,
-                             tool_.TextMemory());
+        return BuildTextEntryFile(culture_.View(), domain, texts,
+                                  Span<const TextEntryWrite>(writes.Data(), writes.Size()), out,
+                                  tool_.TextMemory());
     }
 
     TextToolCommand tool_;
@@ -1615,11 +1481,8 @@ private:
     // 파일 형식이다(확장자 — 메시지 표 messages[format_]의 차례가 값 차례다).
     ImportFormat format_ = ImportFormat::Po;
     bool trustUnbased_ = false;
-    // 통째로 거부된 언어 파일이 있는지다(판정 6 — cultureFileRejected_는 언어 폴더,
-    // metadataFileRejected_는 그 Meta 폴더, assetFileRejected_는 그 Assets 폴더).
-    bool cultureFileRejected_ = false;
-    bool metadataFileRejected_ = false;
-    bool assetFileRejected_ = false;
+    // 통째로 거부된 언어 파일이 있는 범위다(판정 6).
+    RejectedTextScopes rejectedScopes_;
     bool allowClear_ = false;
     Array<uint8> bytes_;
     TextImportFile import_;

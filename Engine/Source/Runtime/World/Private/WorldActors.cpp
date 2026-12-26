@@ -12,6 +12,7 @@
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/ScriptCreationScope.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
 #include <World/WorldSaveSource.h>
@@ -41,6 +42,12 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
             state_ == WorldState::Created ? ErrorCode::InvalidArgument : ErrorCode::ShuttingDown);
     }
 
+    // 스크립트 안에서 부른 생성이면 새 객체의 생성 hook이 그 조각 안에서 돈다(17.11절).
+    const ScriptCreationScope creation(*this);
+    if (creation.Refusal() != ErrorCode::None) {
+        return Result<ObjectHandle>::Failure(creation.Refusal());
+    }
+
     const ObjectHandle level = params.level.IsNull() ? persistentLevel_ : params.level;
     LevelRecord* levelRecord = FindLevelRecord(level);
     if (levelRecord == nullptr) {
@@ -56,6 +63,16 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     if (params.hasTransform && !params.transform.IsValid()) {
         return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    if (params.editorPreview && Kind() != WorldKind::Editor) {
+        return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const bool editorPreview = params.editorPreview;
+#else
+    constexpr bool editorPreview = false;
+#endif
 
     for (const ObjectHandle target : {params.owner, params.instigator}) {
         if (target.IsNull()) {
@@ -106,10 +123,10 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     // 게임 실행 중 생성은 Runtime 출처이고(선언 subobject는 ClassSubobject 그대로) Level의 실행 중
     // 생성 목록(spawnedActors — Transient, 레벨 저장 밖)에 넣는다(Docs/Design/Prefab 14.4절·D15).
     // 재생성은 옛 Actor의 목록·출처를 잇는다(placement — ScriptRuntime 32장 32.75절 c6a-D1).
-    const bool runtime =
-        placement != nullptr
-            ? placement->spawnedList
-            : CreatesRuntimeObjects() || (params.spawnedDuringPlay && RunsGameplayHooks());
+    const bool runtime = placement != nullptr
+                             ? placement->spawnedList
+                             : editorPreview || CreatesRuntimeObjects() ||
+                                   (params.spawnedDuringPlay && RunsGameplayHooks());
     const ObjectOrigin origin = placement != nullptr ? placement->origin
                                 : runtime            ? ObjectOrigin::Runtime
                                                      : ObjectOrigin::Default;
@@ -183,10 +200,11 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
 
     // 클래스 Tick 기본값(EI3b1d)은 공개 직후, 호출자와 hook 앞에 쓴다 — 지연 Spawn 중 호출자 변경과
     // OnAwake가 이긴다.
-    auto attached = With<Actor>(handle, [this, level, entityGuid, handle](Actor& actor) noexcept {
+    auto attached = With<Actor>(handle, [&](Actor& actor) noexcept {
         actor.world_ = this;
         actor.level_ = level;
         actor.entityGuid_ = entityGuid;
+        actor.editorPreview_ = editorPreview;
         ApplyExternalTickDefaults(actor, handle, actor.tickSettings_);
     });
     if (!attached) {
@@ -256,6 +274,9 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     record.clustered = clustered;
     record.levelPosition = levelPosition;
     record.spawnedList = runtime;
+#if ROCKS_WITH_EDITOR_DATA
+    record.editorPreview = editorPreview;
+#endif
     record.hasSpawnTransform = params.hasTransform;
     record.spawnTransform = params.transform;
     record.spawnReplacesRoot = params.replacesRootTransform;
@@ -313,6 +334,22 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     return Result<ObjectHandle>::Success(handle);
 }
 
+namespace {
+
+// root 상대 × spawn이다(UE RootRelative * UserSpawnTransform). 0인 크기가 있으면 곱한 행렬에서
+// 회전을 되찾을 수 없으므로 성분별로 곱한다.
+Result<Transform> PlaceRoot(const Transform& relative, const Transform& spawn) noexcept {
+    const Vec3d scale = relative.scale * spawn.scale;
+    if (scale.x != 0.0 && scale.y != 0.0 && scale.z != 0.0) {
+        return Transform::TryMultiply(relative, spawn);
+    }
+
+    return Result<Transform>::Success(Transform(spawn.rotation * relative.rotation,
+                                                spawn.TransformPoint(relative.translation), scale));
+}
+
+} // namespace
+
 Result<Transform> World::GetPendingRootWorld(ObjectHandle actor) noexcept {
     const ActorRecord* record = FindActorRecord(actor);
     if (record == nullptr || !record->hasSpawnTransform) {
@@ -328,10 +365,9 @@ Result<Transform> World::GetPendingRootWorld(ObjectHandle actor) noexcept {
         return Result<Transform>::Success(record->spawnTransform);
     }
 
-    // world = root 상대 × spawn(UE RootRelative * UserSpawnTransform).
     auto relative = With<SceneComponent>(
         root.Value(), [](SceneComponent& scene) noexcept { return scene.RelativeTransform(); });
-    return relative ? Transform::TryMultiply(relative.Value(), record->spawnTransform)
+    return relative ? PlaceRoot(relative.Value(), record->spawnTransform)
                     : Result<Transform>::Failure(relative.Error());
 }
 
@@ -521,8 +557,9 @@ Result<void> World::ArmActorLifeSpan(ObjectHandle actor, double seconds) noexcep
     }
 
     // 0 이하는 해제이고, 시작 전이면 시작이 initialLifeSpan으로 건다(힙의 옛 항목은 번호가 달라
-    // 무시된다).
-    if (seconds <= 0.0 || record->state != ActorState::Playing) {
+    // 무시된다). 서버가 정하는 Actor의 수명은 이쪽에서 세지 않는다(UE SetLifeSpan의 권한 검사).
+    // 서버가 놓을 때 건다(ReleaseReceivedActor).
+    if (seconds <= 0.0 || IsActorHeldByServer(actor) || record->state != ActorState::Playing) {
         record->lifeSpanSequence = 0;
         return Result<void>::Success();
     }
@@ -602,6 +639,12 @@ void World::ExpireLifeSpans() noexcept {
 }
 
 Result<ObjectHandle> World::SpawnActor(TypeId type, const SpawnParams& params) noexcept {
+    // 스크립트 안에서 부른 생성이면 새 객체의 생성 hook이 그 조각 안에서 돈다(17.11절).
+    const ScriptCreationScope creation(*this);
+    if (creation.Refusal() != ErrorCode::None) {
+        return Result<ObjectHandle>::Failure(creation.Refusal());
+    }
+
     auto spawned = SpawnActorDeferred(type, params);
     if (!spawned) {
         return spawned;
@@ -616,6 +659,13 @@ Result<ObjectHandle> World::SpawnActor(TypeId type, const SpawnParams& params) n
 }
 
 Result<void> World::FinishSpawning(ObjectHandle actor) noexcept {
+    const ScriptCreationScope creation(*this);
+    if (creation.Refusal() != ErrorCode::None) {
+        // 깨우기 실패와 같이 만들던 Actor를 없앤다.
+        (void)DestroyActor(actor);
+        return Result<void>::Failure(creation.Refusal());
+    }
+
     // 깨우기·켜기가 한 활성 전환 범위다(hook이 낸 지연 변경은 Spawn이 끝난 뒤 적용 — b2d).
     ActivationScope activation(*this);
     auto awoke = AwakenActor(actor);
@@ -628,6 +678,22 @@ Result<void> World::FinishSpawning(ObjectHandle actor) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+void World::FailActor(ObjectHandle actor) noexcept {
+    ActorRecord* record = FindActorRecord(actor);
+    // hook 안에서 게임이 먼저 없앴으면 실패로 치지 않는다.
+    if (record == nullptr || record->state == ActorState::PendingDestroy) {
+        return;
+    }
+
+    record->failed = true;
+    (void)DestroyActorFor(actor, EndPlayReason::Destroyed);
+}
+
+bool World::DidActorFail(ObjectHandle actor) const noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    return record != nullptr && record->failed;
 }
 
 Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
@@ -677,8 +743,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         }
 
         if (!placed) {
-            auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
-            (void)destroyed;
+            FailActor(actor);
         }
 
         return placed;
@@ -700,7 +765,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         }
 
         const ObjectHandle component = slot.component;
-        if (component.IsNull()) {
+        if (component.IsNull() || IsComponentStartHeld(component)) {
             continue;
         }
 
@@ -712,8 +777,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         }
 
         if (!RegisterComponentNow(component)) {
-            auto destroyed = MarkComponentDestroy(component);
-            (void)destroyed;
+            FailComponent(component);
         }
     }
 
@@ -770,8 +834,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         auto editorSettings =
             With<Actor>(actor, [](Actor& value) noexcept { return value.tickSettings_; });
         if (!editorSettings || !IsValidTickSettings(editorSettings.Value())) {
-            auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
-            (void)destroyed;
+            FailActor(actor);
             return finish(Result<bool>::Failure(ErrorCode::InvalidArgument));
         }
 
@@ -784,8 +847,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         }
 
         if (!constructed) {
-            auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
-            (void)destroyed;
+            FailActor(actor);
             return finish(Result<bool>::Failure(ErrorCode::DependencyFailed));
         }
 
@@ -836,8 +898,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
 
     if (!awoke) {
         // OnDestroy 없이 정리한다(awake = false). 등록된 Component는 OnUnregister를 받는다.
-        auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
-        (void)destroyed;
+        FailActor(actor);
         return finish(Result<bool>::Failure(awoke.Error()));
     }
 
@@ -873,8 +934,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         }
 
         if (outcome == ExternalLifecycleOutcome::Faulted) {
-            auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
-            (void)destroyed;
+            FailActor(actor);
             return finish(Result<bool>::Failure(ErrorCode::DependencyFailed));
         }
 
@@ -886,8 +946,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
 
     auto settings = With<Actor>(actor, [](Actor& value) noexcept { return value.tickSettings_; });
     if (!settings || !IsValidTickSettings(settings.Value())) {
-        auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
-        (void)destroyed;
+        FailActor(actor);
         return finish(Result<bool>::Failure(ErrorCode::InvalidArgument));
     }
 
@@ -904,8 +963,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
 
     record = FindActorRecord(actor);
     if (record != nullptr && componentFault && InSpawnBundle(*record)) {
-        auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
-        (void)destroyed;
+        FailActor(actor);
         return finish(Result<bool>::Failure(ErrorCode::DependencyFailed));
     }
 
@@ -923,8 +981,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
     }
 
     if (!posted) {
-        auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
-        (void)destroyed;
+        FailActor(actor);
         return finish(Result<bool>::Failure(posted.Error()));
     }
 
@@ -962,9 +1019,8 @@ Result<void> World::ActivateActor(ObjectHandle actor) noexcept {
         // 바뀌면 그 경로가 알린다).
         const bool teardown = levelActorTeardown_;
         levelActorTeardown_ = true;
-        auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
+        FailActor(actor);
         levelActorTeardown_ = teardown;
-        (void)destroyed;
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
@@ -1344,7 +1400,7 @@ void World::FlushAllEditEffects() noexcept {
 }
 
 void World::FlushEditEffects(ObjectHandle object) noexcept {
-    uint8 bits = 0;
+    uint16 bits = 0;
     const bool actor = FindActorRecord(object) != nullptr;
     auto take = [&](auto& value) noexcept {
         bits = value.pendingEditEffects_;
@@ -1356,12 +1412,13 @@ void World::FlushEditEffects(ObjectHandle object) noexcept {
         return;
     }
 
-    constexpr uint8 SceneEffects =
+    constexpr uint16 ComponentEffects =
         EditEffectBit(EditEffect::Transform) | EditEffectBit(EditEffect::AbsoluteFlags) |
-        EditEffectBit(EditEffect::Visibility) | EditEffectBit(EditEffect::Geometry);
-    if ((bits & SceneEffects) != 0) {
-        (void)With<SceneComponent>(
-            object, [bits](SceneComponent& value) noexcept { value.ApplyEditEffects(bits); });
+        EditEffectBit(EditEffect::Visibility) | EditEffectBit(EditEffect::Rebuild) |
+        EditEffectBit(EditEffect::Navigation) | EditEffectBit(EditEffect::Geometry);
+    if (!actor && (bits & ComponentEffects) != 0) {
+        (void)With<Component>(object,
+                              [bits](Component& value) noexcept { value.ApplyEditEffects(bits); });
     }
 
     if ((bits & EditEffectBit(EditEffect::Enabled)) != 0) {
@@ -1385,8 +1442,8 @@ void World::FlushEditEffects(ObjectHandle object) noexcept {
         RefreshTicks(object);
     }
 
-    // Actor의 숨김·충돌 표지 편집이다(Docs/Design/WorldSettings 3.4.1절 — 위 SceneComponent 분기는
-    // Actor handle에서 아무것도 하지 않는다).
+    // Actor의 숨김·충돌 표지 편집이다(Docs/Design/WorldSettings 3.4.1절 — 위 컴포넌트 분기는
+    // Actor handle을 받지 않는다).
     if (actor && (bits & EditEffectBit(EditEffect::Visibility)) != 0) {
         ApplyActorVisibility(object);
     }
@@ -1405,6 +1462,11 @@ bool World::IsActorHiddenInGame(ObjectHandle actor) const noexcept {
 bool World::IsActorTemporarilyHiddenInEditor(ObjectHandle actor) const noexcept {
     const ActorRecord* record = FindActorRecord(actor);
     return record != nullptr && record->temporarilyHiddenInEditor;
+}
+
+bool World::IsEditorPreviewActor(ObjectHandle actor) const noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    return record != nullptr && record->editorPreview;
 }
 #endif
 
@@ -1532,6 +1594,7 @@ Result<void> World::DestroyActorFor(ObjectHandle actor, EndPlayReason reason) no
     CutLevelScriptEdge(actor);
 
     ObjectAccessScope scope(Access());
+    JudgeEntityLinksTo(record->entityId);
     record->state = ActorState::PendingDestroy;
     record->endReason = reason;
     // 파괴는 프레임 끝까지 미뤄지지만 Entity 색인에서는 요청 때 뺀다 — 같은 값으로 다시 만들기(삭제

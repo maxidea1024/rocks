@@ -10,8 +10,8 @@
 // 레코드 값(PropertyRecord)과 JSON 사이 변환이다(Docs/Design/NodeGraph 9.4절 "레코드 값"):
 // 리플렉션 텍스트는 독립 struct Record(Docs/Design/ReflectionExtensions.ko.md 26절)로 값을 만든 뒤
 // ExportJson·ImportJson을 거친다. 텍스트로 쓰기 전에 그 텍스트를 다시 읽어 같은 바이트가 되는지
-// 확인하고, 해석할 수 없거나 왕복이 다르면(ReadOnly·출력 제외 필드, 표기 없는 종류 등) base64
-// 바이트로 쓴다. 할당 실패만 쓰기 전체를 실패시킨다.
+// 확인하고, 해석할 수 없거나 왕복이 다르거나 너무 깊으면(ReadOnly·출력 제외 필드, 표기 없는 종류
+// 등) base64 바이트로 쓴다. 할당 실패만 쓰기 전체를 실패시킨다.
 namespace rocks::nodegraph::text_detail {
 namespace {
 
@@ -22,6 +22,11 @@ constexpr uint32 RecordValueTag = 0x4e475256u;
 
 // Guid 표기를 받을 고정 버퍼 크기다(36자 + NUL).
 constexpr usize GuidBufferBytes = GuidTextBytes + 1;
+
+// 레코드 텍스트를 담는 바깥 문서가 쓰는 JSON 깊이의 몫이다(지금 가장 깊은 자리는
+// 문서·graphs·그래프·nodes·노드·retainedPins·핀·값 여덟 단). 레코드 텍스트는 이만큼 얕아야 한다 —
+// 아니면 바깥 문서의 깊이 한도를 넘겨 쓰기 전체가 실패한다.
+constexpr uint32 RecordTextOuterDepth = 16;
 
 // base64 4글자가 담는 바이트 수다(RFC 4648).
 constexpr usize Base64GroupChars = 4;
@@ -194,6 +199,7 @@ Result<bool> ExportRecordText(GraphTextContext& context, const PropertyRecord& r
     StringBuilder<> text(context.allocator);
     JsonWriterOptions writerOptions;
     writerOptions.compact = true;
+    writerOptions.maxDepth -= RecordTextOuterDepth;
     JsonWriter json(text, writerOptions);
     reflection_text::TextCodecOptions options;
     options.use = use;

@@ -2,11 +2,11 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/StringBuilder.h>
-#include <Platform/Path.h>
 #include <SparksCompiler/Diagnostic.h>
 #include <SparksCompiler/Formatter.h>
 #include <SparksTools/LanguageServer.h>
 #include "LspFraming.h"
+#include "LspOut.h"
 #include "LspServer.h"
 #include "LspText.h"
 #include "Workspace.h"
@@ -35,7 +35,6 @@ constexpr int32 LspExitError = 3;
 constexpr usize LspJsonInlineBytes = 1024;
 constexpr usize LspLogInlineBytes = 256;
 constexpr uint32 MaxLspDocuments = 4096;
-constexpr usize LspPathBytes = 4096; // 작업 디렉터리 경로 버퍼
 constexpr int64 LspSyncFull = 1;
 constexpr int64 LspSeverityError = 1;
 constexpr StringView LspServerName = "sparks-lsp";
@@ -49,75 +48,6 @@ constexpr StringView LspRangeMessage = "the request needs 'textDocument.uri' and
 constexpr StringView LspQuickFixKind = "quickfix";
 constexpr StringView LspUsage = "usage: sparks-lsp [--stdio] [--schema <folder>]...\n";
 constexpr char LspSortDigitBase = '0';
-
-// JsonWriter 호출의 결과를 버리는 감싸개다 — writer는 첫 오류를 기억하고 Finish가 돌려준다.
-class LspOut final {
-public:
-    explicit LspOut(JsonWriter& writer) noexcept : writer_(writer) {
-    }
-
-    LspOut& Object() noexcept {
-        static_cast<void>(writer_.BeginObject());
-        return *this;
-    }
-
-    LspOut& End() noexcept {
-        static_cast<void>(writer_.EndObject());
-        return *this;
-    }
-
-    LspOut& Array() noexcept {
-        static_cast<void>(writer_.BeginArray());
-        return *this;
-    }
-
-    LspOut& EndArray() noexcept {
-        static_cast<void>(writer_.EndArray());
-        return *this;
-    }
-
-    LspOut& Key(StringView key) noexcept {
-        static_cast<void>(writer_.Key(key));
-        return *this;
-    }
-
-    LspOut& Text(StringView value) noexcept {
-        static_cast<void>(writer_.String(value));
-        return *this;
-    }
-
-    LspOut& Number(int64 value) noexcept {
-        static_cast<void>(writer_.Int64(value));
-        return *this;
-    }
-
-    LspOut& Flag(bool value) noexcept {
-        static_cast<void>(writer_.Bool(value));
-        return *this;
-    }
-
-    LspOut& Null() noexcept {
-        static_cast<void>(writer_.Null());
-        return *this;
-    }
-
-    LspOut& Value(JsonValue value) noexcept {
-        static_cast<void>(writer_.Value(value));
-        return *this;
-    }
-
-    LspOut& Position(LspPosition position) noexcept {
-        return Object()
-            .Key("line")
-            .Number(position.line)
-            .Key("character")
-            .Number(position.character)
-            .End();
-    }
-
-private:
-    JsonWriter& writer_;
-};
 
 // 열린 문서 하나다.
 struct LspDocument {
@@ -314,26 +244,9 @@ Result<void> LspServer::AddRoot(StringView uri) noexcept {
 }
 
 Result<void> LspServer::AddSchema(StringView folder, StringView base) noexcept {
-    const bool absolute = folder.StartsWith("/") || folder.StartsWith("\\") ||
-                          (folder.ByteCount() >= 2 && folder.Data()[1] == ':');
     String full(allocator_);
-    if (!absolute) {
-        // 기준이 없으면 작업 디렉터리다. 그것도 못 얻으면 상대 경로 그대로(발행 URI는 틀린다).
-        char working[LspPathBytes];
-        usize bytes = 0;
-        StringView prefix = base;
-        if (prefix.IsEmpty() && platform::GetStandardDirectory(platform::StandardDirectory::Working,
-                                                               working, LspPathBytes, bytes)) {
-            prefix = StringView(working, bytes);
-        }
-
-        if (!prefix.IsEmpty() && (!full.TryAssign(prefix) || !full.TryAppend("/"))) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-    }
-
-    if (!full.TryAppend(folder)) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    if (auto made = LspFullPath(folder, base, full); !made) {
+        return made;
     }
 
     return schemas_.TryPushBack(Move(full));

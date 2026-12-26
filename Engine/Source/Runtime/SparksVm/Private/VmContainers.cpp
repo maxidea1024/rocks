@@ -151,8 +151,8 @@ void VmIndexInsert(VmBuffer* buffer, uint32 element) noexcept {
     table[position] = element + 1;
 }
 
-// 레지스터 묶음 하나(bank의 at부터 slots개)를 원소 자리에 복사한다(Buf는 참조 +1).
-void VmStore(uint64* target, const VmBankView& banks, uint32 bank, uint32 at,
+// 레지스터 묶음 하나(bank의 at부터 slots개)를 owner의 원소 자리 target에 복사한다(Buf는 참조 +1).
+void VmStore(VmBuffer* owner, uint64* target, const VmBankView& banks, uint32 bank, uint32 at,
              uint32 slots) noexcept {
     for (uint32 slot = 0; slot < slots; ++slot) {
         if (bank == VmBufBank) {
@@ -161,6 +161,7 @@ void VmStore(uint64* target, const VmBankView& banks, uint32 bank, uint32 at,
                 ++child->references;
             }
 
+            VmHoldChild(owner, child);
             target[slot] = VmChildBits(child);
         } else {
             target[slot] = bank == VmScalarBank ? banks.s[at + slot] : banks.r[at + slot];
@@ -251,6 +252,7 @@ VmFaultKind VmExecution::Reserve(VmBuffer*& slot, uint64 needed, uint32 marker, 
     grown->capacity = static_cast<uint32>(capacity);
     grown->indexCapacity = static_cast<uint32>(indexCapacity);
     grown->count = current->count;
+    grown->depth = current->depth;
     const uint64 used = uint64(current->count) * stride;
     if (used != 0) {
         platform::MemoryCopy(VmSlots(grown), VmSlots(current), used * sizeof(uint64));
@@ -314,6 +316,14 @@ Result<VmBuffer*> VmExecution::NewContainer(VmBufferKind kind, uint32 marker,
         return Result<VmBuffer*>::Failure(ErrorCode::InvalidArgument);
     }
 
+    for (usize at = 0; at < elements.Size(); ++at) {
+        const bool key = keyed && at % stride < layout.keySlots;
+        if ((key ? layout.keyBank : layout.valueBank) == VmBufBank &&
+            !VmMayHoldChild(VmChild(elements[at]))) {
+            return Result<VmBuffer*>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     const uint64 count = elements.Size() / stride;
     Allocation empty = AllocateBytes(kind, 0, 0);
     if (empty.error != ErrorCode::None) {
@@ -344,6 +354,7 @@ Result<VmBuffer*> VmExecution::NewContainer(VmBufferKind kind, uint32 marker,
             target[slot] = source[slot];
             if ((key ? buffer->keyBank : buffer->valueBank) == VmBufBank) {
                 Retain(VmChild(source[slot]));
+                VmHoldChild(buffer, VmChild(source[slot]));
             }
         }
 
@@ -370,6 +381,12 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
              DraftAmong(banks.r + valueAt, layout.valueSlots)) ||
             (op != Opcode::Append && layout.keyBank == VmContainerRefBank &&
              DraftAmong(banks.r + bb, layout.keySlots))) {
+            return VmFaultKind::ContractViolation;
+        }
+
+        // Ref·Buf 묶음은 1 slot이다(verifier). 자기 자신을 넣는 명령도 verifier가 거부한다.
+        if ((layout.valueBank == VmBufBank && !VmMayHoldChild(banks.b[valueAt])) ||
+            (op != Opcode::Append && layout.keyBank == VmBufBank && !VmMayHoldChild(banks.b[bb]))) {
             return VmFaultKind::ContractViolation;
         }
     }
@@ -422,7 +439,7 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
             previous[slot] = target[slot];
         }
 
-        VmStore(target, banks, bank, at, slots);
+        VmStore(buffer, target, banks, bank, at, slots);
         for (uint32 slot = 0; slot < slots && bank == VmBufBank; ++slot) {
             Release(VmChild(previous[slot]));
         }
@@ -445,8 +462,8 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
         }
 
         uint64* target = VmSlots(slot) + uint64(slot->count) * VmStride(slot);
-        VmStore(target, banks, layout.keyBank, keyAt, layout.keySlots);
-        VmStore(target + slot->keySlots, banks, layout.valueBank, valueAt, layout.valueSlots);
+        VmStore(slot, target, banks, layout.keyBank, keyAt, layout.keySlots);
+        VmStore(slot, target + slot->keySlots, banks, layout.valueBank, valueAt, layout.valueSlots);
         ++slot->count;
         VmIndexInsert(slot, slot->count - 1);
         return VmFaultKind::None;
@@ -500,8 +517,8 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
                 return fault;
             }
 
-            VmStore(VmSlots(slot) + uint64(slot->count) * VmStride(slot), banks, layout.valueBank,
-                    bb, layout.valueSlots);
+            VmStore(slot, VmSlots(slot) + uint64(slot->count) * VmStride(slot), banks,
+                    layout.valueBank, bb, layout.valueSlots);
             ++slot->count;
             VmIndexInsert(slot, slot->count - 1);
             return VmFaultKind::None;
@@ -516,8 +533,8 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
             return fault;
         }
 
-        VmStore(VmSlots(slot) + uint64(slot->count) * VmStride(slot), banks, layout.valueBank, bb,
-                layout.valueSlots);
+        VmStore(slot, VmSlots(slot) + uint64(slot->count) * VmStride(slot), banks, layout.valueBank,
+                bb, layout.valueSlots);
         ++slot->count;
         return VmFaultKind::None;
     }

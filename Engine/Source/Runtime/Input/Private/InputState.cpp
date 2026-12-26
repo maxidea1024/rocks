@@ -31,6 +31,28 @@ void ApplyStickDeadZone(float& x, float& y, float deadZone) noexcept {
     y *= scale;
 }
 
+// 눌림 비트 묶음이다. down, pressed, released는 프레임이 끝났을 때의 값이므로 프레임이 시작될 때
+// 누르고 있었는지는 셋에서 되짚는다.
+template <class Word>
+void ReleaseHeldBits(Word& down, Word& pressed, Word& released) noexcept {
+    // 누름 없이 눌려 있거나 떼였으면 앞 프레임부터 누르고 있었다. 뗐다가 다시 눌러 눌려 있는
+    // 것도 그렇게 본다. 눌렀다가 뗀 것은 이번 프레임에 처음 누른 것이다. 누르고 있던 것을 한 프레임
+    // 안에 뗐다가 다시 눌렀다 뗀 것과는 구별할 수 없고, 그때는 뗌이 남지 않는다.
+    released = (released & ~pressed) | (down & (~pressed | released));
+    down = 0;
+    pressed = 0;
+}
+
+template <class Word>
+void HideHeldBits(Word& held, Word& down, Word pressed, Word& released) noexcept {
+    const Word stillHeld = held & down & ~pressed;
+    // 뗀 뒤 다시 눌렀다 뗐으면 남은 뗌은 새로 누른 것의 짝이다.
+    const Word tappedAgain = pressed & ~down;
+    released &= ~held | tappedAgain;
+    down &= ~stillHeld;
+    held = stillHeld;
+}
+
 float ApplyTriggerDeadZone(float value, float deadZone) noexcept {
     if (!math::IsFinite(value) || value <= deadZone || deadZone >= 1.0f) {
         return 0.0f;
@@ -508,6 +530,103 @@ bool InputState::WasPressed(Key key) const noexcept {
 
 bool InputState::WasReleased(Key key) const noexcept {
     return ToIndex(key) < KeyCount && keysReleased_.Get(ToIndex(key));
+}
+
+void InputState::Hide(Key key) noexcept {
+    const uint32 index = ToIndex(key);
+    if (index < KeyCount) {
+        keysDown_.Set(index, false);
+        keysPressed_.Set(index, false);
+        keysReleased_.Set(index, false);
+    }
+}
+
+void InputState::ClearMotion() noexcept {
+    mouseDeltaX_ = 0.0f;
+    mouseDeltaY_ = 0.0f;
+    wheel_ = 0.0f;
+    textCount_ = 0;
+    for (Gamepad& gamepad : gamepads_) {
+        for (uint32 axis = 0; axis < GamepadAxisCount; ++axis) {
+            gamepad.axes[axis] = 0.0f;
+            gamepad.rawAxes[axis] = 0.0f;
+        }
+    }
+}
+
+void InputState::ReleaseHeld() noexcept {
+    ClearMotion();
+    for (uint32 word = 0; word < KeyWords; ++word) {
+        ReleaseHeldBits(keysDown_.words[word], keysPressed_.words[word], keysReleased_.words[word]);
+    }
+
+    ReleaseHeldBits(mouseDown_, mousePressed_, mouseReleased_);
+    for (Gamepad& gamepad : gamepads_) {
+        ReleaseHeldBits(gamepad.buttons, gamepad.pressed, gamepad.released);
+    }
+
+    for (Touch& touch : touches_) {
+        const bool wasHeld = touch.began ? touch.down && touch.ended : touch.down || touch.ended;
+        if (!wasHeld) {
+            touch = {};
+            continue;
+        }
+
+        touch.cancelled = touch.cancelled || touch.down;
+        touch.down = false;
+        touch.began = false;
+        touch.ended = true;
+    }
+}
+
+void InputState::HideAll() noexcept {
+    ClearMotion();
+    keysDown_ = {};
+    keysPressed_ = {};
+    keysReleased_ = {};
+    mouseDown_ = 0;
+    mousePressed_ = 0;
+    mouseReleased_ = 0;
+    for (Gamepad& gamepad : gamepads_) {
+        gamepad.buttons = 0;
+        gamepad.pressed = 0;
+        gamepad.released = 0;
+    }
+
+    for (Touch& touch : touches_) {
+        touch = {};
+    }
+}
+
+void InputState::HideHeld(InputState& held) noexcept {
+    for (uint32 word = 0; word < KeyWords; ++word) {
+        HideHeldBits(held.keysDown_.words[word], keysDown_.words[word], keysPressed_.words[word],
+                     keysReleased_.words[word]);
+    }
+
+    HideHeldBits(held.mouseDown_, mouseDown_, mousePressed_, mouseReleased_);
+    for (uint32 index = 0; index < MaxGamepads; ++index) {
+        Gamepad& gamepad = gamepads_[index];
+        HideHeldBits(held.gamepads_[index].buttons, gamepad.buttons, gamepad.pressed,
+                     gamepad.released);
+    }
+
+    for (uint32 index = 0; index < MaxTouches; ++index) {
+        Touch& touch = touches_[index];
+        bool& isHeld = held.touches_[index].down;
+        if (!isHeld) {
+            continue;
+        }
+
+        isHeld = touch.down && !touch.began;
+        if (!touch.began) {
+            touch = {};
+        } else if (touch.down) {
+            // 앞 손가락의 끝만 숨긴다. 새로 닿은 것은 게임의 것이다.
+            touch.ended = false;
+            touch.cancelled = false;
+        }
+    }
 }
 
 bool InputState::IsDown(MouseButton button) const noexcept {

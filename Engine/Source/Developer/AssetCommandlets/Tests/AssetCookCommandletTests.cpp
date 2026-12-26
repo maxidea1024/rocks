@@ -680,6 +680,7 @@ struct PresetProbe {
     config::ConfigContext* context = nullptr;
     usize atRegistration = 0;
     usize registrations = 0;
+    usize releases = 0;
 };
 
 // Sparks 쿠킹 준비 호출 기록이다(처리기 등록과 begin의 순서·인자, end 수).
@@ -694,6 +695,10 @@ struct ScriptSetupProbe {
     char programText[512] = {};
     usize programBytes = 0;
     bool sessionOpen = false;
+    // 마지막 begin이 받은 목록 수와, begin이 줄 묶음이다.
+    usize programs = 0;
+    Span<const CookScriptProgramFile> offered{};
+    Span<const AssetId> assets{};
 
     StringView Program() const noexcept {
         return StringView(programText, programBytes);
@@ -707,13 +712,22 @@ Result<void> RecordScriptRegistration(void* state, CookProcessorTable& table) no
     return Result<void>::Success();
 }
 
-Result<void> RecordScriptBegin(void* state, EditSession& session, StringView programFile,
-                               config::ConfigContext* settings) noexcept {
+Result<void> RecordScriptBegin(void* state, EditSession& session,
+                               Span<const StringView> programFiles, config::ConfigContext* settings,
+                               AssetCookScriptOutput& cooked, StringBuilderBase& reason) noexcept {
     (void)settings;
     ScriptSetupProbe& probe = *static_cast<ScriptSetupProbe*>(state);
     probe.begunAt = probe.step++;
     ++probe.begins;
     probe.sessionOpen = session.service != nullptr;
+    probe.programs = programFiles.Size();
+    cooked.programs = probe.offered;
+    cooked.assets = probe.assets;
+    if (probe.beginError != ErrorCode::None) {
+        reason.Append("the probe refused");
+    }
+
+    const StringView programFile = programFiles[programFiles.Size() - 1];
     probe.programBytes = programFile.ByteCount() < sizeof(probe.programText)
                              ? programFile.ByteCount()
                              : sizeof(probe.programText);
@@ -726,6 +740,36 @@ void RecordScriptEnd(void* state) noexcept {
     ++static_cast<ScriptSetupProbe*>(state)->ends;
 }
 
+// 준비와 등록의 차례, 준비가 본 세션이다.
+struct PrepareProbe {
+    explicit PrepareProbe(Allocator& allocator) noexcept : root(allocator) {
+    }
+
+    int32 prepared = 0;
+    int32 registered = 0;
+    bool sessionOpen = false;
+    String root;
+    // 준비가 돌려줄 오류다(None이면 성공).
+    ErrorCode error = ErrorCode::None;
+};
+
+Result<void> RecordPrepare(void* state, const EditSession& session) noexcept {
+    PrepareProbe& probe = *static_cast<PrepareProbe*>(state);
+    ++probe.prepared;
+    probe.sessionOpen = session.service != nullptr;
+    CHECK(probe.root.TryAssign(session.layout.Root()));
+    return probe.error == ErrorCode::None ? Result<void>::Success()
+                                          : Result<void>::Failure(probe.error);
+}
+
+Result<void> RecordPreparedRegistration(void* state, CookProcessorTable& table) noexcept {
+    (void)table;
+    PrepareProbe& probe = *static_cast<PrepareProbe*>(state);
+    ++probe.registered;
+    CHECK(probe.registered == probe.prepared);
+    return Result<void>::Success();
+}
+
 Result<void> RecordPresetsAtRegistration(void* state, CookProcessorTable& table) noexcept {
     (void)table;
     PresetProbe& probe = *static_cast<PresetProbe*>(state);
@@ -733,6 +777,10 @@ Result<void> RecordPresetsAtRegistration(void* state, CookProcessorTable& table)
         probe.context->Get<trace_control::TracePresetSettings>().defaultChannels.Size();
     ++probe.registrations;
     return Result<void>::Success();
+}
+
+void RecordTypeRelease(void* state) noexcept {
+    ++static_cast<PresetProbe*>(state)->releases;
 }
 
 } // namespace
@@ -762,8 +810,10 @@ TEST(AssetCookCommand_ProjectEngineSettings) {
     cook.run.context.settings = &context;
     PresetProbe probe;
     probe.context = &context;
-    cook.run.context.cookProcessors = {&RecordPresetsAtRegistration, &probe};
+    cook.run.context.cookProcessors = {&RecordPresetsAtRegistration, &probe, nullptr,
+                                       &RecordTypeRelease};
     CHECK(cook.Cook() == 0);
+    CHECK(probe.releases == 1);
     CHECK(presets().IsEmpty() && probe.registrations == 1 && probe.atRegistration == 0);
 
     REQUIRE(cook.scene.WriteFile("Config/Engine.json5",
@@ -1218,6 +1268,30 @@ TEST(AssetCookCommand_Usage) {
     CHECK(run.Error("asset-cook: ") && run.captured.out.IsEmpty());
 }
 
+// 처리기의 준비(Docs/Design/Abilities 3.6절): 명령마다 등록 바로 앞에 열린 세션으로 한 번 불린다.
+// 실패하면 등록하지 않고 명령이 실패한다.
+TEST(AssetCookCommand_PreparesProcessors) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CookScene cook(env.allocator, "cook-command-prepare");
+    REQUIRE(cook.ready);
+    PrepareProbe probe(env.allocator);
+    cook.run.context.cookProcessors = {&RecordPreparedRegistration, &probe, &RecordPrepare};
+    CHECK(cook.Cook() == 0);
+    CHECK(probe.prepared == 1 && probe.registered == 1 && probe.sessionOpen);
+    CHECK(!probe.root.IsEmpty() &&
+          probe.root.View().EndsWith(cook.scene.root.Root(), StringComparison::CaseSensitive));
+
+    probe.error = ErrorCode::InvalidArgument;
+    CHECK(cook.Cook() == 1);
+    CHECK(cook.run.Error("asset-cook: InvalidArgument: cannot prepare cook processors"));
+    CHECK(probe.prepared == 2 && probe.registered == 1);
+
+    probe.error = ErrorCode::OutOfMemory;
+    CHECK(cook.Cook() == -1);
+    CHECK(probe.registered == 1);
+}
+
 // Sparks 쿠킹 준비(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D10): 빈 값·중복·
 // `--engine`과 함께는 사용법 오류, begin이 없는 호스트는 옵션을 받지 않는다(사용법 오류 2). begin은
 // 처리기 등록 뒤 한 번 절대 경로(작업 디렉터리 기준)와 쿠킹 세션으로 불리고 end는 명령 끝에 한
@@ -1236,6 +1310,8 @@ TEST(AssetCookCommand_SparksProgram) {
 
         CHECK(usage({"--profile=Windows", "--sparks-program="}));
         CHECK(usage({"--profile=Windows", "--sparks-program=A", "--sparks-program=A"}));
+        CHECK(usage({"--profile=Windows", "--sparks-program=A", "--sparks-program=B",
+                     "--sparks-program=C", "--sparks-program=D"}));
         CHECK(usage({"--engine", "--profile=Windows", "--sparks-program=A"}));
         const StringView noHost[] = {"--profile=Windows", "--sparks-program=A"};
         CHECK(run.Cook(noHost) == 2);
@@ -1260,11 +1336,41 @@ TEST(AssetCookCommand_SparksProgram) {
     CHECK(cook.Cook() == 0);
     CHECK(probe.begins == 1 && probe.ends == 1);
 
+    // 여러 목록은 받은 순서로 넘기고, begin이 준 묶음은 쿠킹 결과에 실린다.
+    const uint8 clientPack[] = {1, 2, 3};
+    const uint8 serverPack[] = {4, 5};
+    const CookScriptProgramFile offered[] = {
+        {CookedScriptProgramNoServer, Span<const uint8>(clientPack, 3)},
+        {CookedScriptProgramNoClient, Span<const uint8>(serverPack, 2)}};
+    probe.offered = offered;
+    CHECK(cook.Cook({"--sparks-program=Client.json", "--sparks-program=Server.json", "--json"}) ==
+          0);
+    CHECK(probe.programs == 2);
+    CHECK(probe.Program().EndsWith("Server.json", StringComparison::CaseSensitive));
+    CHECK(cook.run.captured.out.View().Contains("ScriptProgram"));
+    CHECK(cook.run.captured.out.View().Contains("NO_SERVER"));
+    CHECK(cook.run.captured.out.View().Contains("NO_CLIENT"));
+    CHECK(probe.begins == 2 && probe.ends == 2);
+
+    // 묶음이 가리키는 에셋은 뿌리로 넘어간다: 없는 에셋이면 쿠킹이 실패한다.
+    const AssetId absent[] = {asset_test::FixedId(0xFFFFFFFFull)};
+    probe.assets = absent;
+    CHECK(cook.Cook({"--sparks-program=Client.json"}) != 0);
+    CHECK(probe.begins == 3 && probe.ends == 3);
+    probe.assets = {};
+
+    // 쓰지 못한 묶음은 그 구분을 말하고 실패한다.
+    const CookScriptProgramFile empty[] = {{CookedScriptProgramAll, Span<const uint8>()}};
+    probe.offered = empty;
+    CHECK(cook.Cook({"--sparks-program=All.json"}) == 1);
+    CHECK(cook.run.Error("could not write the Sparks program 'ALL'"));
+    CHECK(probe.begins == 4 && probe.ends == 4);
+
     probe.beginError = ErrorCode::InvalidArgument;
     CHECK(cook.Cook({"--sparks-program=Sparks/Program.sparkprogram.json"}) == 1);
     CHECK(cook.run.Error("asset-cook: InvalidArgument: ") &&
-          cook.run.Error("cannot prepare the Sparks program for cooking"));
-    CHECK(probe.begins == 2 && probe.ends == 1);
+          cook.run.Error("cannot prepare the Sparks program for cooking: the probe refused"));
+    CHECK(probe.begins == 5 && probe.ends == 4);
 }
 
 // 출력 실패: 요약·JSON·진단 줄·경고 줄·설정 실패 줄의 쓰기 실패는 명령 오류다.

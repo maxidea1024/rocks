@@ -200,7 +200,7 @@ public:
         : nodeInfo(allocator), bodyTypes(allocator), bodySubobjects(allocator),
           assetReferences(allocator),
 #if ROCKS_WITH_EDITOR_DATA
-          editorAssetReferences(allocator),
+          editorAssetReferences(allocator), classTypes(allocator),
 #endif
           softReferences(allocator), base(allocator), overrides(allocator), nested(allocator),
           crossReferences(allocator), aliases(allocator), pathAliases(allocator),
@@ -225,6 +225,11 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
     // EditorOnly 쓰임만 있는 대상(EditorOnly 의존)이다.
     ROCKS_PROPERTY(ReadOnly, EditorOnly) ObjectRefArray<Object> editorAssetReferences;
+    // 본문·override 값이 고른 클래스다(TypeId 순·중복 없음 — 저장이 채운다). 실행 중에 만들 수
+    // 있는 타입이라 색인 태그 Prefab.BodyType으로 함께 낸다 — 쿠킹이 그 클래스의 기본값과 Sparks
+    // 코드, 하드 에셋을 본다(Docs/Design/ScriptRuntime/54-EI11.ko.md 54.4절). 비어 있어도 본문
+    // 해석에는 영향이 없다.
+    ROCKS_PROPERTY(ReadOnly, EditorOnly) Array<Guid> classTypes;
 #endif
     // 함께 읽지 않는 대상(LazyLoad 필드 값 — Soft 의존)이다.
     ROCKS_PROPERTY(ReadOnly) Array<SoftObjectRef<>> softReferences;

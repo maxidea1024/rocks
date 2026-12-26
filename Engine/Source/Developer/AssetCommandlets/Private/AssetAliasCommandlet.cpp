@@ -6,7 +6,10 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetIndexCache.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Time/DateTime.h>
 #include <Platform/File.h>
@@ -24,8 +27,8 @@ constexpr StringView AliasPruneName = "asset-alias-prune";
 
 constexpr StringView AliasListUsage =
     "usage: asset-alias-list [--project=<dir>] [--wait=<seconds>]\n"
-    "  Print the path aliases of Config/AssetAliases.json (/Game) and then of the engine's\n"
-    "  Config/AssetAliases.json (/Engine) in path key order, one line each:\n"
+    "  Print the path aliases of Config/AssetAliases.json of every mount (/Game, /Engine and\n"
+    "  then the enabled plugins) in path key order, one line each:\n"
     "  '<old path> <AssetId> <created> <expires>[ expired][ shadowed] -> <current path>'.\n"
     "  The current path is 'missing' when the asset is not in the index and 'ambiguous' when\n"
     "  two packages share its id. 'shadowed' marks an alias whose old path names a package\n"
@@ -34,15 +37,18 @@ constexpr StringView AliasListUsage =
 constexpr StringView AliasRemoveUsage =
     "usage: asset-alias-remove <old path> [--project=<dir>] [--wait=<seconds>]\n"
     "  Take the project write lock and remove the alias of <old path> from the alias table of\n"
-    "  its mount (/Engine paths: the engine's Config/AssetAliases.json, under the engine write\n"
-    "  lock). Text that still names the old path stops resolving.\n";
+    "  its mount (/Engine paths: the engine's Config/AssetAliases.json, plugin paths: the\n"
+    "  plugin's; engine tables are written under the engine write lock). Text that still names\n"
+    "  the old path stops resolving.\n";
 
 constexpr StringView AliasPruneUsage =
-    "usage: asset-alias-prune [--mount=Game|Engine] [--project=<dir>] [--wait=<seconds>]\n"
+    "usage: asset-alias-prune [--mount=<Game|Engine|plugin>] [--project=<dir>]\n"
+    "                         [--wait=<seconds>]\n"
     "  Take the project write lock and remove the expired aliases (created + days has passed)\n"
-    "  that no file under Config/ still names. The default is the project table (/Game);\n"
-    "  --mount=Engine prunes the engine table and searches only the engine's Config/ (other\n"
-    "  projects that name the alias are not seen). Expired aliases that are still named stay and\n"
+    "  that no Config/ file still names. The default is the project table (/Game). The search\n"
+    "  covers the Config/ of the mounts with the same owner: the project and its plugins, or\n"
+    "  the engine and its plugins (other projects that name an engine alias are not seen).\n"
+    "  Expired aliases that are still named stay and\n"
     "  are reported as 'AliasInUse' warnings with the file and line; remove them with\n"
     "  asset-alias-remove after fixing the text.\n";
 
@@ -50,8 +56,8 @@ constexpr StringView AliasPruneUsage =
 struct AliasOptions {
     StringView project;
     StringView wait;
-    // asset-alias-prune의 마운트("Game"·"Engine", 대소문자 무시 — Docs/Design/AssetSystem 4.7절
-    // 5)다.
+    // asset-alias-prune의 마운트 이름이다(비면 Game — 있는지는 프로젝트를 연 뒤 FindMountOption이
+    // 본다, Docs/Design/AssetSystem 4.8절 6).
     StringView mount;
     StringView positional[1];
     usize positionals = 0;
@@ -94,13 +100,7 @@ struct AliasOptions {
         }
 
         uint32 milliseconds = 0;
-        return positionals == expected && ParseWaitMilliseconds(wait, milliseconds) &&
-               (mount.IsEmpty() || EqualsIgnoringAsciiCase(mount, "Game") ||
-                EqualsIgnoringAsciiCase(mount, "Engine"));
-    }
-
-    AssetMount Mount() const noexcept {
-        return EqualsIgnoringAsciiCase(mount, "Engine") ? AssetMount::Engine : AssetMount::Game;
+        return positionals == expected && ParseWaitMilliseconds(wait, milliseconds);
     }
 
     uint32 WaitMilliseconds() const noexcept {
@@ -110,15 +110,17 @@ struct AliasOptions {
     }
 };
 
-// 엔진 표 출력 줄의 엔진 디렉터리 표기다(원본 루트 기록 `{Engine}/...`과 같다 — 4.7절 "EC1b
-// 구현 세부" 8).
-constexpr StringView EngineDirectoryLabel = "{Engine}/";
-constexpr StringView EngineConfigLabel = "{Engine}/Config";
-constexpr StringView GameConfigLabel = "Config";
+// 출력 줄의 표 디렉터리 이름이다(4.8절 6 — 마운트의 표시 폴더 뒤의 `Config`): `/Game` 표는
+// `Config`,
+// `/Engine` 표는 `Engine/Config`, 플러그인 표는 `Plugins/Fishing/Config`다. 오류: 할당 실패.
+Result<String> TableConfigLabel(Allocator& allocator, const ProjectLayout& layout,
+                                AssetMount mount) noexcept {
+    String label(allocator);
+    if (!label.TryAppend(layout.MountLabel(mount)) || !label.TryAppend("Config")) {
+        return Result<String>::Failure(ErrorCode::OutOfMemory);
+    }
 
-// 출력 줄의 표 디렉터리 이름이다: `/Game` 표는 `Config`, `/Engine` 표는 `{Engine}/Config`.
-StringView TableConfigLabel(AssetMount mount) noexcept {
-    return mount == AssetMount::Engine ? EngineConfigLabel : GameConfigLabel;
+    return Result<String>::Success(Move(label));
 }
 
 // 별칭 표 칸 이름이다(CorruptAliasTable 진단 줄 — AssetAliasField 순서, 모르는 값은 "unknown").
@@ -134,7 +136,8 @@ const char* FieldName(uint32 field) noexcept {
 
 // 별칭 표를 읽는다. 실패하면 진단 줄을 쓰고 failure에 종료 코드를 둔다.
 bool LoadAliases(CommandletOutput& output, Allocator& allocator, StringView command,
-                 AssetAliasTable& aliases, Result<int32>& failure) noexcept {
+                 const ProjectLayout& layout, AssetAliasTable& aliases,
+                 Result<int32>& failure) noexcept {
     AssetDiagnostic diagnostic;
     auto loaded = aliases.Load(platform::PhysicalFileSystem(), &diagnostic);
     if (loaded) {
@@ -146,7 +149,13 @@ bool LoadAliases(CommandletOutput& output, Allocator& allocator, StringView comm
         return false;
     }
 
-    const StringView config = TableConfigLabel(aliases.Mount());
+    auto label = TableConfigLabel(allocator, layout, aliases.Mount());
+    if (!label) {
+        failure = Result<int32>::Failure(label.Error());
+        return false;
+    }
+
+    const StringView config = label.Value().View();
     if (diagnostic.code != AssetDiagnosticCode::CorruptAliasTable) {
         failure = Fail(output, allocator, command, 1, "{}: {}/{}: cannot read the alias table",
                        ErrorCodeName(loaded.Error()), config, AssetAliasFileName);
@@ -188,7 +197,8 @@ bool LockProject(CommandletOutput& output, Allocator& allocator, StringView comm
     return false;
 }
 
-// `/Engine` 표를 쓰기 전에 엔진 쓰기 잠금을 잡는다(4.7절 5 "EC1b 구현 세부" 1 — 프로젝트 잠금 뒤).
+// 엔진 소유 마운트의 표를 쓰기 전에 엔진 쓰기 잠금을 잡는다(4.7절 5 "EC1b 구현 세부" 1 — 프로젝트
+// 잠금 뒤).
 bool LockEngine(CommandletOutput& output, Allocator& allocator, StringView command,
                 const ProjectLayout& layout, AssetDatabaseLock& lock,
                 Result<int32>& failure) noexcept {
@@ -204,20 +214,30 @@ bool LockEngine(CommandletOutput& output, Allocator& allocator, StringView comma
 
 // 쓰기 실패 줄이다.
 Result<int32> WriteFailed(CommandletOutput& output, Allocator& allocator, StringView command,
-                          AssetMount mount, ErrorCode error) noexcept {
+                          const ProjectLayout& layout, AssetMount mount, ErrorCode error) noexcept {
     if (error == ErrorCode::OutOfMemory) {
         return Result<int32>::Failure(error);
     }
 
+    auto label = TableConfigLabel(allocator, layout, mount);
+    if (!label) {
+        return Result<int32>::Failure(label.Error());
+    }
+
     return Fail(output, allocator, command, 1, "{}: {}/{}: cannot write the alias table",
-                ErrorCodeName(error), TableConfigLabel(mount), AssetAliasFileName);
+                ErrorCodeName(error), label.Value().View(), AssetAliasFileName);
 }
 
 // 쓰기가 영속하지 않았다는 경고 줄이다(종료 코드 0).
 Result<int32> WarnNotDurable(CommandletOutput& output, Allocator& allocator, StringView command,
-                             AssetMount mount) noexcept {
+                             const ProjectLayout& layout, AssetMount mount) noexcept {
+    auto label = TableConfigLabel(allocator, layout, mount);
+    if (!label) {
+        return Result<int32>::Failure(label.Error());
+    }
+
     return Fail(output, allocator, command, 0, "NotDurable: {}/{}: warning NotDurable",
-                TableConfigLabel(mount), AssetAliasFileName);
+                label.Value().View(), AssetAliasFileName);
 }
 
 } // namespace
@@ -241,12 +261,27 @@ Result<int32> RunAssetAliasListCommand(void* context, Span<const StringView> arg
         return failure;
     }
 
-    // 두 마운트의 표다(4.7절 5 — `/Game` 다음 `/Engine`).
-    AssetAliasTable gameAliases(allocator, layout);
-    AssetAliasTable engineAliases(allocator, layout, MaxAssetAliases, AssetMount::Engine);
-    if (!LoadAliases(output, allocator, AliasListName, gameAliases, failure) ||
-        !LoadAliases(output, allocator, AliasListName, engineAliases, failure)) {
-        return failure;
+    // 마운트마다의 표다(4.7절 5·4.8절 7 — 번호 순서: `/Game`, `/Engine`, 플러그인).
+    Array<UniquePtr<AssetAliasTable>> tables(allocator);
+    for (usize index = 0; index < layout.MountCount(); ++index) {
+        const AssetMount mount = AssetMountAt(index);
+        if (!layout.HasMount(mount)) {
+            continue;
+        }
+
+        auto made = UniquePtr<AssetAliasTable>::TryMake(allocator, allocator, layout,
+                                                        MaxAssetAliases, mount);
+        if (!made) {
+            return Result<int32>::Failure(made.Error());
+        }
+
+        if (!LoadAliases(output, allocator, AliasListName, layout, *made.Value(), failure)) {
+            return failure;
+        }
+
+        if (auto pushed = tables.TryPushBack(Move(made.Value())); !pushed) {
+            return Result<int32>::Failure(pushed.Error());
+        }
     }
 
     // 지금 경로는 색인(캐시를 읽는다 — 목록과 같은 길)에서 찾는다.
@@ -272,8 +307,7 @@ Result<int32> RunAssetAliasListCommand(void* context, Span<const StringView> arg
 
     SystemAssetClock clock;
     const int64 now = clock.NowTicks();
-    const AssetAliasTable* const tables[] = {&gameAliases, &engineAliases};
-    for (const AssetAliasTable* table : tables) {
+    for (const UniquePtr<AssetAliasTable>& table : tables) {
         const AssetAliasTable& aliases = *table;
         for (usize at = 0; at < aliases.Count(); ++at) {
             const AssetAlias& alias = aliases.At(at);
@@ -334,7 +368,7 @@ Result<int32> RunAssetAliasRemoveCommand(void* context, Span<const StringView> a
     }
 
     const StringView target = options.positional[0];
-    auto path = ParseLogicalPath(allocator, target);
+    auto path = layout.ParsePath(target);
     if (!path) {
         return path.Error() == ErrorCode::OutOfMemory
                    ? Result<int32>::Failure(path.Error())
@@ -342,17 +376,17 @@ Result<int32> RunAssetAliasRemoveCommand(void* context, Span<const StringView> a
                           "InvalidPath: {}: not a logical path", target);
     }
 
-    // 경로 마운트의 표다(`/Engine`은 엔진 쓰기 잠금 아래 — 4.7절 5).
-    const AssetMount mount = path.Value().GetMount();
+    // 경로 마운트의 표다(엔진 소유면 엔진 쓰기 잠금 아래 — 4.7절 5, 4.8절 4).
+    const AssetMount mount = layout.MountOf(path.Value());
     AssetDatabaseLock engineLock;
-    if (mount == AssetMount::Engine &&
+    if (layout.IsEngineOwned(mount) &&
         !LockEngine(output, allocator, AliasRemoveName, layout, engineLock, failure)) {
         return failure;
     }
 
     AssetAliasTable aliases(allocator, layout, MaxAssetAliases, mount);
     aliases.SetEngineLock(&engineLock);
-    if (!LoadAliases(output, allocator, AliasRemoveName, aliases, failure)) {
+    if (!LoadAliases(output, allocator, AliasRemoveName, layout, aliases, failure)) {
         return failure;
     }
 
@@ -365,11 +399,12 @@ Result<int32> RunAssetAliasRemoveCommand(void* context, Span<const StringView> a
     if (auto written =
             aliases.Write(platform::PhysicalFileSystem(), lock, keys, {}, notDurable, nullptr);
         !written) {
-        return WriteFailed(output, allocator, AliasRemoveName, mount, written.Error());
+        return WriteFailed(output, allocator, AliasRemoveName, layout, mount, written.Error());
     }
 
     if (notDurable) {
-        if (auto warned = WarnNotDurable(output, allocator, AliasRemoveName, mount); !warned) {
+        if (auto warned = WarnNotDurable(output, allocator, AliasRemoveName, layout, mount);
+            !warned) {
             return warned;
         }
     }
@@ -402,24 +437,28 @@ Result<int32> RunAssetAliasPruneCommand(void* context, Span<const StringView> ar
         return failure;
     }
 
+    // 기본은 프로젝트 표다(다른 프로젝트의 쓰임을 모르는 엔진 표는 마운트를 밝힐 때만 — 4.7절 5).
+    AssetMount mount = AssetMount::Game;
+    if (!options.mount.IsEmpty() && !FindMountOption(output, allocator, AliasPruneName, layout,
+                                                     options.mount, mount, failure)) {
+        return failure;
+    }
+
     AssetDatabaseLock lock;
     if (!LockProject(output, allocator, AliasPruneName, layout, options.WaitMilliseconds(), lock,
                      failure)) {
         return failure;
     }
 
-    // 기본은 프로젝트 표다(다른 프로젝트의 쓰임을 모르는 엔진 표는 --mount=Engine일 때만 — 4.7절
-    // 5).
-    const AssetMount mount = options.Mount();
     AssetDatabaseLock engineLock;
-    if (mount == AssetMount::Engine &&
+    if (layout.IsEngineOwned(mount) &&
         !LockEngine(output, allocator, AliasPruneName, layout, engineLock, failure)) {
         return failure;
     }
 
     AssetAliasTable aliases(allocator, layout, MaxAssetAliases, mount);
     aliases.SetEngineLock(&engineLock);
-    if (!LoadAliases(output, allocator, AliasPruneName, aliases, failure)) {
+    if (!LoadAliases(output, allocator, AliasPruneName, layout, aliases, failure)) {
         return failure;
     }
 
@@ -437,12 +476,11 @@ Result<int32> RunAssetAliasPruneCommand(void* context, Span<const StringView> ar
                     ErrorCodeName(pruned.Error()), aliases.ConfigDirectory(), AssetAliasFileName);
     }
 
-    // 쓰임 파일은 표 Config의 부모 기준 상대(`Config/...`)다 — 엔진 표는 `{Engine}/`를 붙인다.
-    const StringView usePrefix = mount == AssetMount::Engine ? EngineDirectoryLabel : StringView();
+    // 쓰임 파일은 그 마운트의 표시 폴더부터 적혀 있다(`Config/...`·`Engine/Config/...`).
     for (const AssetAliasUse& use : report.uses) {
         if (auto warned = Fail(output, allocator, AliasPruneName, 0,
-                               "AliasInUse: {}{}:{}: warning {} is still named", usePrefix,
-                               use.file.View(), use.line, use.alias.View());
+                               "AliasInUse: {}:{}: warning {} is still named", use.file.View(),
+                               use.line, use.alias.View());
             !warned) {
             return warned;
         }
@@ -459,7 +497,8 @@ Result<int32> RunAssetAliasPruneCommand(void* context, Span<const StringView> ar
     }
 
     if (report.notDurable) {
-        if (auto warned = WarnNotDurable(output, allocator, AliasPruneName, mount); !warned) {
+        if (auto warned = WarnNotDurable(output, allocator, AliasPruneName, layout, mount);
+            !warned) {
             return warned;
         }
     }

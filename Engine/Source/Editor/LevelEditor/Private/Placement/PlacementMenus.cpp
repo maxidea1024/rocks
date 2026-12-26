@@ -48,6 +48,9 @@ struct PlacementMenuCategory {
     TextLiteral label;
 };
 
+// 기본 도형을 쓸 루트 필드다(StaticMeshActor의 StaticMeshComponent).
+constexpr StringView PlacementStaticMeshField = "staticMesh";
+
 constexpr PlacementMenuCategory PlacementMenuCategories[] = {
     {PlacementCategory::Basic, Loc("LevelEditor.Placement.Basic", "Basic")},
     {PlacementCategory::Lights, Loc("LevelEditor.Placement.Lights", "Lights")},
@@ -214,7 +217,7 @@ CommandResult PlacementMenus::PlaceNamed(Allocator& allocator,
 CommandResult PlacementMenus::PlaceAsset(Allocator& allocator,
                                          const LevelEditorMenuContext& context, TypeId type,
                                          StringView assetPath, const Vec3d& location) noexcept {
-    AssetId mesh{};
+    AssetId asset{};
     if (context.assets == nullptr || !context.assets->IsOpen()) {
         Log::Warning(LogLevelEditor,
                      "Placing '{Path}' needs the open asset session; nothing is placed", assetPath);
@@ -228,13 +231,16 @@ CommandResult PlacementMenus::PlaceAsset(Allocator& allocator,
                      "The asset '{Path}' is not in the asset index ({Error}); nothing is placed",
                      assetPath, ErrorCodeName(entry.Error()));
     } else {
-        mesh = entry.Value()->id;
+        asset = entry.Value()->id;
     }
 
     const PlacementEditTarget edit = MakePlacementEditTarget(allocator, context);
-    return OutlinerActions::PlaceMeshActor(edit.target, edit.revision, type,
-                                           PlacementAssetName(assetPath), mesh, location,
-                                           edit.tryout);
+    const OutlinerAssetPlacement items[] = {{.actor = type,
+                                             .rootField = PlacementStaticMeshField,
+                                             .labelBase = PlacementAssetName(assetPath),
+                                             .asset = asset}};
+    return OutlinerActions::PlaceAssetActors(edit.target, edit.revision, items, location,
+                                             edit.tryout);
 }
 
 Result<void> PlacementMenus::FillPlaceActors(ui::MenuBuilder& menu,

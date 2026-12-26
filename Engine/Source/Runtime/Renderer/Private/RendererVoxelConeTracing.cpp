@@ -16,6 +16,11 @@
 #include <Renderer/RenderScene.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/RenderTerrainTable.h>
+#include <Renderer/TerrainFrame.h>
+#include <Renderer/TerrainVoxels.h>
+#include <Renderer/TerrainVoxelsGpu.h>
+#include <Renderer/TerrainVoxelTracker.h>
 #include <Renderer/VoxelClusters.h>
 #include <Renderer/VoxelConeTracingGpu.h>
 #include <Renderer/VoxelLightChanges.h>
@@ -33,10 +38,29 @@ bool RequestsVoxelConeTracing(const RenderViewResult& view,
            DynamicGiMethod::VoxelConeTracing;
 }
 
+// 이번 프레임에 radiance를 추적해 화면 확산 irradiance를 쓰는가다(모드 ≥ 1 — 36.4b절 VC4c).
+bool TracesVoxelRadiance(const VoxelConeTracingViewState& state) noexcept {
+    return state.settings.integrationMode >= 1 && !state.frameRadiance.IsNull();
+}
+
 // 행의 층(RenderInstanceMovable이면 동적 — 36.6c절 BW5c)이다.
 VoxelLayer VoxelRowLayer(const RenderScene& scene, uint32 row) noexcept {
     return (scene.Flags(row) & RenderInstanceMovable) != 0 ? VoxelLayer::Dynamic
                                                            : VoxelLayer::Static;
+}
+
+// 지형 행을 페이지 update에 voxel로 넣는가다(45.2.12절 TNR1d3c).
+bool VoxelizesTerrainRow(const TerrainVoxelRow& row, const VoxelConeTracingSettings& settings,
+                         const VoxelPageUpdate& update) noexcept {
+    const double size = VoxelPageSizeOfLevel(settings, update.level);
+    const Vec3d min = Vec3d(static_cast<double>(update.page.x), static_cast<double>(update.page.y),
+                            static_cast<double>(update.page.z)) *
+                      size;
+    const Vec3d max = min + Vec3d(size, size, size);
+    const VoxelBounds& bounds = row.bounds;
+    return update.layer == VoxelLayer::Static && (row.levels & (1u << update.level)) != 0 &&
+           bounds.min.x <= max.x && min.x <= bounds.max.x && bounds.min.y <= max.y &&
+           min.y <= bounds.max.y && bounds.min.z <= max.z && min.z <= bounds.max.z;
 }
 
 // voxel화하는 depth pass 항목(불투명·마스크 section)인가다.
@@ -99,13 +123,53 @@ struct VoxelMeasureContext {
     const RenderMeshTable& meshes;
     const VoxelConeTracingSettings& settings;
     const VoxelClipmap& clipmap;
+    Span<const TerrainVoxelRow> terrain;
     Array<VoxelClusterHit>& hits;
+    Array<TerrainVoxelPatch>& patches;
 };
+
+// 지형 행이 페이지 update에 넣는 조각을 out 뒤에 붙인다(45.2.12절 TNR1d3c). 그 단계에 들지 않는
+// 행은 붙이지 않는다. origin은 brick의 atlas 원점이다. 오류: 할당 실패.
+Result<void> AppendTerrainPagePatches(const RenderTerrainTable& terrains,
+                                      Span<const TerrainVoxelRow> rows, uint32 row,
+                                      const VoxelConeTracingSettings& settings,
+                                      const VoxelPageUpdate& update, const IntVec3& origin,
+                                      Array<TerrainVoxelPatch>& out) noexcept {
+    if (row >= rows.Size() || !VoxelizesTerrainRow(rows[row], settings, update)) {
+        return Result<void>::Success();
+    }
+
+    return AppendTerrainVoxelPatches(terrains.Desc(row), rows[row].lods[update.level], settings,
+                                     update.level, update.page, origin, out);
+}
+
+// 지형이 페이지에 그리는 비용이다. 지형은 slice마다 component 전체를 그리지만, 페이지끼리 비교할
+// 값이라 겹친 칸의 삼각형만 센다. 할당에 실패하면 표면이 있다고 본다.
+uint64 MeasureTerrainPage(VoxelMeasureContext& context, const VoxelPageUpdate& page) noexcept {
+    if (!context.clipmap.InWindowPages(page)) {
+        return 0;
+    }
+
+    context.patches.Clear();
+    for (uint32 row = 0; row < context.terrain.Size(); ++row) {
+        if (!AppendTerrainPagePatches(context.scene.Terrains(), context.terrain, row,
+                                      context.settings, page, IntVec3(0, 0, 0), context.patches)) {
+            return VoxelWholeMeshSlices;
+        }
+    }
+
+    uint64 quads = 0;
+    for (const TerrainVoxelPatch& patch : context.patches) {
+        quads += static_cast<uint64>(patch.quadCount.x) * static_cast<uint64>(patch.quadCount.y);
+    }
+
+    return quads * 2u * VoxelWholeMeshSlices;
+}
 
 // 페이지를 만드는 비용(재질 slice에 그리는 삼각형 수)이다. 겹치는 묶음이 없으면 0이다.
 uint64 MeasureVoxelPage(void* user, const VoxelPageUpdate& page) noexcept {
     VoxelMeasureContext& context = *static_cast<VoxelMeasureContext*>(user);
-    uint64 cost = 0;
+    uint64 cost = MeasureTerrainPage(context, page);
     context.clipmap.EachRow(page, [&](uint32 row) noexcept {
         const RenderMesh* mesh = context.meshes.Find(context.scene.Mesh(row));
         if (mesh == nullptr) {
@@ -247,6 +311,7 @@ Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
                                                     RenderGraph& graph, PipelineCache& cache,
                                                     SceneBuffers& buffers, const RenderScene& scene,
                                                     Array<ImportedBuffer>& imported,
+                                                    Array<ImportedTexture>& importedTextures,
                                                     Array<RenderHandle>& retired) noexcept {
     const Span<const RenderViewResult> views = renderer_->Views();
     const IndirectLightingCaps& caps = renderer_->GetIndirectLightingCaps();
@@ -334,6 +399,16 @@ Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
         return Result<void>::Success();
     }
 
+    // 메시와 지형의 셰이더는 함께 쿠킹된다. 지형 것만 없으면(옛 쿠킹) 지형을 통째로 빼서 재질이나
+    // 그림자만 들어가지 않게 한다.
+    if (!voxelizeTerrainOpen_ && scene.Terrains().LiveCount() != 0 &&
+        !voxelizeTerrainMissingReported_) {
+        voxelizeTerrainMissingReported_ = true;
+        Log::Error(LogRenderer, "Voxel cone tracing is requested but the engine shader set has no "
+                                "terrain voxelization shader (an old cook); terrain is left out of "
+                                "voxel cone tracing");
+    }
+
     for (const RenderViewResult& view : views) {
         if (!RequestsVoxelConeTracing(view, caps)) {
             continue;
@@ -367,8 +442,9 @@ Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
                 ? device.Caps().limits.textureSize2D /
                       (VoxelSliceTileSize * VoxelSliceRowsPerUpdate)
                 : 0u;
-        if (auto added = AddVoxelViewPasses(handles, graph, cache, scene, view.view.cameraLocation,
-                                            materialUpdateLimit, *state, imported, retired);
+        if (auto added = AddVoxelViewPasses(device, handles, graph, cache, scene,
+                                            view.view.cameraLocation, materialUpdateLimit, *state,
+                                            imported, importedTextures, retired);
             !added) {
             return added;
         }
@@ -377,12 +453,11 @@ Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
     return Result<void>::Success();
 }
 
-Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, RenderGraph& graph,
-                                             PipelineCache& cache, const RenderScene& scene,
-                                             const Vec3d& camera, uint32 materialUpdateLimit,
-                                             VoxelConeTracingViewState& state,
-                                             Array<ImportedBuffer>& imported,
-                                             Array<RenderHandle>& retired) noexcept {
+Result<void> RendererGpu::AddVoxelViewPasses(
+    graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
+    PipelineCache& cache, const RenderScene& scene, const Vec3d& camera, uint32 materialUpdateLimit,
+    VoxelConeTracingViewState& state, Array<ImportedBuffer>& imported,
+    Array<ImportedTexture>& importedTextures, Array<RenderHandle>& retired) noexcept {
     const VoxelConeTracingSettings& settings = desc_.voxelConeTracing;
     const bool materialVoxels = materialUpdateLimit > 0;
     state.camera = camera;
@@ -423,6 +498,7 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
 
         state.rows.Reset();
         state.motion.Reset();
+        state.terrain.Clear();
     }
 
     // 주입 결과를 이어 쓸 수 있는가(43.5a절 BW1 — 주입 셰이더가 읽는 설정이 같을 때)다. 전파 수가
@@ -488,7 +564,36 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
         }
     }
 
-    if (auto updated = state.clipmap.Update(camera, state.occupants.View()); !updated) {
+    // 지형은 표면이 지나는 페이지만 점유한다(45.2.12절 TNR1d3b — 늘 정적 층). 레코드가 없거나
+    // heightmap이 준비되지 않은 행은 뺀다. 준비되면 새로 들어온 행과 같이 dirty가 된다.
+    const RenderTerrainTable& terrains = scene.Terrains();
+    const TerrainFrame& terrainFrame = renderer_->Terrain();
+    if (auto sized = state.terrainReady.TryResize(terrainFrame.recordOfRow.Size()); !sized) {
+        return sized;
+    }
+
+    for (usize row = 0; row < state.terrainReady.Size(); ++row) {
+        bool ready = voxelizeTerrainOpen_ && terrainFrame.recordOfRow[row] != NoTerrainRecord;
+        if (ready) {
+            const auto status =
+                handles.State(RenderHandle{terrains.Desc(static_cast<uint32>(row)).heightmap.slot});
+            ready = status && status.Value() == RenderResourceState::Ready;
+        }
+
+        const uint8 value = ready ? 1 : 0;
+        state.terrainShadowChanged = state.terrainShadowChanged || state.terrainReady[row] != value;
+        state.terrainReady[row] = value;
+    }
+
+    if (auto updated =
+            state.terrain.Update(terrains, renderer_->Materials(), settings,
+                                 renderer_->TerrainVoxelLods(), state.terrainReady.View(), camera);
+        !updated) {
+        return updated;
+    }
+
+    if (auto updated = state.clipmap.Update(camera, state.occupants.View(), state.terrain.Pages());
+        !updated) {
         return updated;
     }
 
@@ -533,10 +638,29 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
         }
     }
 
+    for (const TerrainVoxelChange& change : state.terrain.Changes()) {
+        // 머티리얼 값만 바뀐 페이지도 dirty로 둔다. 프레임마다 바뀌어도 아직 만들지 않은 페이지가
+        // 예산의 절반을 먼저 쓰고, 나머지는 기다린 시간 순이라 굶는 페이지가 없다(36.7.3절).
+        for (uint32 level = 0; level < settings.levels; ++level) {
+            if (((change.dirtyLevels | change.staleLevels) & (1u << level)) != 0) {
+                state.clipmap.MarkDirty(VoxelLayer::Static, level, change.bounds.min,
+                                        change.bounds.max);
+            }
+        }
+
+        state.terrainShadowChanged = state.terrainShadowChanged || change.dirtyLevels != 0;
+    }
+
     state.seenSceneFrame = scene.LastFrame();
     VoxelUpdateBudget budget;
     budget.pages = pagesPerFrame;
-    VoxelMeasureContext measure{scene, meshes, settings, state.clipmap, state.clusterHits};
+    VoxelMeasureContext measure{scene,
+                                meshes,
+                                settings,
+                                state.clipmap,
+                                state.terrain.Rows(),
+                                state.clusterHits,
+                                state.terrainPatches};
     if (auto taken = state.clipmap.TakeUpdates(budget, &MeasureVoxelPage, &measure, state.updates);
         !taken) {
         return taken;
@@ -609,9 +733,10 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
         }
     }
 
-    // 갱신 페이지마다 brick clear와 겹친 행의 voxel화 section이다.
+    // 갱신 페이지마다 brick clear와 겹친 행의 voxel화 section, 겹친 지형의 조각이다.
     state.sections.Clear();
     state.origins.Clear();
+    state.terrainDraws.Clear();
     for (const VoxelPageUpdate& update : state.updates) {
         const IntVec3 origin = VoxelBrickOrigin(settings, update.brick);
         if (auto pushed = state.origins.TryPushBack(origin); !pushed) {
@@ -626,6 +751,38 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
         });
         if (!listed) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        // 지형은 늘 정적 층이다(45.2.12절 TNR1d3c).
+        for (usize row = 0;
+             state.clipmap.InWindowPages(update) && row < state.terrain.Rows().Size(); ++row) {
+            state.terrainPatches.Clear();
+            const TerrainVoxelRow& terrainRow = state.terrain.Rows()[row];
+            if (auto appended = AppendTerrainPagePatches(terrains, state.terrain.Rows(),
+                                                         static_cast<uint32>(row), settings, update,
+                                                         origin, state.terrainPatches);
+                !appended) {
+                return appended;
+            }
+
+            if (state.terrainPatches.IsEmpty()) {
+                continue;
+            }
+
+            // Rows에는 heightmap이 Ready인 행만 있다.
+            auto heightmap = ImportTextureOnce(device, handles, graph, importedTextures,
+                                               RenderHandle{terrainRow.heightmap.slot});
+            if (!heightmap) {
+                return Result<void>::Failure(heightmap.Error());
+            }
+
+            for (const TerrainVoxelPatch& patch : state.terrainPatches) {
+                if (auto pushed =
+                        state.terrainDraws.TryPushBack(TerrainVoxelDraw{patch, heightmap.Value()});
+                    !pushed) {
+                    return pushed;
+                }
+            }
         }
 
         bool pending = false;
@@ -719,6 +876,14 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
         }
     }
 
+    if (!state.terrainDraws.IsEmpty()) {
+        if (auto added = AddVoxelizeTerrainPass(graph, cache, *shaders_, voxelizeTerrain_, atlas,
+                                                state.terrainDraws.View(), failures.Value());
+            !added) {
+            return added;
+        }
+    }
+
     if (!state.sections.IsEmpty()) {
         if (auto added = AddVoxelizeOpacityPass(graph, cache, *shaders_, voxelize_, atlas,
                                                 state.sections.View(), failures.Value());
@@ -787,24 +952,41 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
     return Result<void>::Success();
 }
 
+VoxelConeTracingViewState* RendererGpu::FindVoxelView(SceneBuffers& buffers,
+                                                      const RenderViewResult& view) const noexcept {
+    if (!RequestsVoxelConeTracing(view, renderer_->GetIndirectLightingCaps())) {
+        return nullptr;
+    }
+
+    for (UniquePtr<VoxelConeTracingViewState>& entry : buffers.voxelViews) {
+        if (entry->view == view.view.id && !entry->framePageTable.IsNull()) {
+            return entry.Get();
+        }
+    }
+
+    return nullptr;
+}
+
+bool RendererGpu::DrawsVoxelDiffuse(SceneBuffers& buffers, const RenderViewResult& view,
+                                    bool deferred, bool prepass) const noexcept {
+    if (view.reflectionCapture || view.skyLightCapture || !voxelAmbientOcclusionOpen_ ||
+        (!deferred && !prepass)) {
+        return false;
+    }
+
+    const VoxelConeTracingViewState* state = FindVoxelView(buffers, view);
+    return state != nullptr && TracesVoxelRadiance(*state);
+}
+
 Result<void> RendererGpu::AddVoxelAmbientOcclusion(
     RenderGraph& graph, PipelineCache& cache, SceneBuffers& buffers, const RenderViewResult& view,
     bool deferred, bool prepass, const SharedConstantBindings& bindings, GraphTexture depth,
     GraphTexture gbufferA, GraphTexture gbufferB, GraphTexture velocity, GraphTexture white,
     GraphTexture& screen, GraphTexture& irradiance, GraphTexture& specular,
     GraphTexture& translucencyVolume, Array<RenderHandle>& retired) noexcept {
-    if (!RequestsVoxelConeTracing(view, renderer_->GetIndirectLightingCaps())) {
-        return Result<void>::Success();
-    }
-
-    VoxelConeTracingViewState* state = nullptr;
-    for (UniquePtr<VoxelConeTracingViewState>& entry : buffers.voxelViews) {
-        if (entry->view == view.view.id && !entry->framePageTable.IsNull()) {
-            state = entry.Get();
-        }
-    }
-
-    // voxel 자원이 없으면(장치 능력·셰이더·설정 — 그쪽이 이미 알렸다) 화면 AO를 그대로 둔다.
+    // voxel 자원이 없으면(요청하지 않음, 또는 장치 능력·셰이더·설정 — 그쪽이 이미 알렸다) 화면 AO를
+    // 그대로 둔다.
+    VoxelConeTracingViewState* state = FindVoxelView(buffers, view);
     if (state == nullptr) {
         return Result<void>::Success();
     }
@@ -840,7 +1022,7 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
     inputs.pageTable = state->framePageTable;
     // 모드 ≥ 1이면 radiance를 추적해 화면 irradiance를 쓴다(36.4b절 VC4c).
     inputs.radiance = state->frameRadiance;
-    inputs.traceRadiance = state->settings.integrationMode >= 1 && !state->frameRadiance.IsNull();
+    inputs.traceRadiance = TracesVoxelRadiance(*state);
     // 반사 cone(36.4d절 VC6)은 모드 2 Deferred만이다(Forward+는 VC7 — base pass 안 추적).
     constexpr uint32 SpecularIntegrationMode = 2;
     inputs.traceSpecular = deferred && state->settings.integrationMode >= SpecularIntegrationMode;
@@ -892,6 +1074,16 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
         voxelForwardSpecularReported_ = true;
         Log::Info(LogRenderer, "Voxel cone tracing reflections (integration mode 2) are drawn in "
                                "Deferred views only for now; Forward+ views use mode 1");
+    }
+
+    // 텍스처가 16장인 형식의 라이트맵 셰이더는 동적 확산 GI를 읽지 않는다(30.6.5절).
+    if (!deferred && inputs.traceRadiance && !voxelBakedLightingReported_ &&
+        renderer_->LightmapAtlases().LiveCount() > 0 && project_ != nullptr &&
+        project_->Library().Facts().backend == shader::ShaderBackend::OpenGL) {
+        voxelBakedLightingReported_ = true;
+        Log::Info(LogRenderer, "Lightmapped objects keep their baked indirect lighting in "
+                               "Forward+ views on OpenGL ES; voxel cone tracing lights the "
+                               "other objects");
     }
 
     inputs.clipmap = &state->clipmap;
@@ -1006,7 +1198,9 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
     Array<uint32> lightRows(*allocator_);
     const RenderLightTable& table = scene.Lights();
     for (uint32 row = 0; row < table.RowCount(); ++row) {
-        if (!table.IsRowAlive(row)) {
+        // 직접광을 구운 광원은 voxel에도 넣지 않는다(30.6.6절 RS7e1 — UE Lumen도 Static 광원을 받지
+        // 않는다). 그래서 라이트맵을 끄는 view에서는 그 광원의 반사광도 없다(30.6.5절).
+        if (!table.IsRowAlive(row) || table.Desc(row).directLightingBaked) {
             continue;
         }
 
@@ -1047,11 +1241,13 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
     }
 
     // 태양 맵이 바뀐 단계와 그보다 세밀한 단계를 바뀐 단계로 둔다(36.6e절 BW5e — 켬·끔이 바뀌거나
-    // 장면이 바뀌면 전 단계, 아니면 단계별 투영·해상도). 시간 분할 재조명이면 대기 표로 간다.
+    // 장면·그릴 수 있는 지형이 바뀌면 전 단계, 아니면 단계별 투영·해상도). 시간 분할 재조명이면
+    // 대기 테이블로 간다.
     const bool sunActive = sunViews && sunFound;
     const uint64 invalidation = renderer_->PathTracingInvalidation();
     uint32 sunChanged = 0;
-    if (sunActive != state.sunActive || (sunActive && invalidation != state.sunInvalidation)) {
+    if (sunActive != state.sunActive || (sunActive && invalidation != state.sunInvalidation) ||
+        (sunActive && state.terrainShadowChanged)) {
         sunChanged = allLevels;
     } else if (sunActive) {
         for (uint32 level = 0; level < settings.levels; ++level) {
@@ -1064,6 +1260,7 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
 
     state.sunActive = sunActive;
     state.sunInvalidation = invalidation;
+    state.terrainShadowChanged = false;
     for (uint32 level = 0; level < VoxelMaxLevels; ++level) {
         state.sunWorld[level] = sunWorld[level];
     }
@@ -1403,7 +1600,30 @@ Result<void> RendererGpu::BuildVoxelMaterialBatches(
                          appended.Value());
         }
 
-        if (!ranges.TryPushBack(begin) ||
+        // 지형 묶음은 메시 뒤에 붙인다(45.2.12절 TNR1d3c — 정적 층만, 그 단계의 voxel LOD 블록).
+        const uint32 firstTerrain = static_cast<uint32>(batches.Size());
+        const Span<const TerrainVoxelRow> terrainRows = state.terrain.Rows();
+        for (usize row = 0; state.clipmap.InWindowPages(update) && row < terrainRows.Size();
+             ++row) {
+            const TerrainVoxelRow& terrainRow = terrainRows[row];
+            if (!VoxelizesTerrainRow(terrainRow, state.settings, update)) {
+                continue;
+            }
+
+            InstanceBatch batch;
+            batch.pass = MeshPass::BasePass;
+            batch.cull = graphics::CullMode::None;
+            batch.material = terrainRow.materials[update.level];
+            batch.count = 1;
+            batch.terrainRow = static_cast<uint32>(row);
+            batch.terrainLod = terrainRow.lods[update.level];
+            batch.terrainLodBlock = renderer_->TerrainVoxelLodBlock(update.level);
+            if (auto pushed = batches.TryPushBack(batch); !pushed) {
+                return pushed;
+            }
+        }
+
+        if (!ranges.TryPushBack(begin) || !ranges.TryPushBack(firstTerrain) ||
             !ranges.TryPushBack(static_cast<uint32>(batches.Size()))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }

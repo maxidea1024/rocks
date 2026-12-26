@@ -17,7 +17,7 @@
 // 사용 예(프레임마다):
 //   render::VoxelClipmap clipmap(allocator);
 //   clipmap.Configure(settings);                          // 처음과 배치가 바뀔 때
-//   clipmap.Update(cameraLocation, occupants);            // 창 이동·점유·페이지마다 행 목록
+//   clipmap.Update(cameraLocation, occupants, terrainPages); // 창 이동·점유·페이지마다 행 목록
 //   clipmap.MarkDirty(layer, level, changedMin, changedMax);
 //   clipmap.TakeUpdates(budget, &MeasurePage, &context, updates);
 //   for (const render::VoxelPageUpdate& update : updates) {
@@ -58,7 +58,13 @@ public:
     // 단계마다 창을 카메라 페이지 중심으로 옮기고, 창을 떠나거나 점유가 풀린 페이지의 brick을
     // 돌려받고, 새로 점유된 페이지를 "아직 만들지 않음"으로 둔다. 페이지마다 겹친 행 목록도 다시
     // 만든다. 오류: 할당 실패(행 목록이 일부 빠진다 — 그 프레임 voxel화를 멈춘다).
-    Result<void> Update(const Vec3d& camera, Span<const VoxelOccupant> occupants) noexcept;
+    //
+    // windowPages는 상자로 나타낼 수 없는 정적 층 점유다(지형 — 45.2.12절 TNR1d3b): 단계마다 창 안
+    // 페이지 하나에 한 byte(0이 아니면 점유)이고 자리는 단계 × P³ + (z × P + y) × P + x다. x·y·z는
+    // VoxelWindowOriginAt(settings, 단계, camera)에서 센다. 크기가 단계 × P³이 아니면 비운 것으로
+    // 본다.
+    Result<void> Update(const Vec3d& camera, Span<const VoxelOccupant> occupants,
+                        Span<const uint8> windowPages = {}) noexcept;
 
     // 상자와 겹친 단계 level 창 안 점유 페이지를 dirty로 둔다(행 추가·삭제·이동 — 옛·새 상자 둘
     // 다). 이미 dirty인 페이지가 기다린 시간은 그대로다.
@@ -94,6 +100,9 @@ public:
         }
     }
 
+    // 마지막 Update의 windowPages가 이 페이지를 점유했는가다(동적 층은 늘 거짓).
+    bool InWindowPages(const VoxelPageUpdate& page) const noexcept;
+
     // 단계의 창 최소 페이지 좌표(world)다.
     IntVec3 WindowOrigin(uint32 level) const noexcept;
     // world 페이지의 brick(없으면 VoxelNoBrick)과 상태다(창 밖이면 없음). 만들었는데 brick이 없으면
@@ -128,6 +137,8 @@ private:
         uint32 firstRow = NoRow;
         bool live = false;
         bool occupied = false;
+        // windowPages가 점유했다.
+        bool windowPage = false;
         // 내용을 아는가다(brick이 없으면 비어 있다).
         bool built = false;
         bool dirty = false;

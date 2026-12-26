@@ -65,7 +65,7 @@ struct LiveScene : WindowScene {
     bool OpenRampGraph() noexcept {
         SoundScene& sounds = preview.sounds;
         soundgraph::SoundPinValue clip(sounds.ObjectAllocator());
-        clip.clipAsset = FixedId(RampId).value;
+        clip.clipAsset = FixedId(RampId);
         asset = FixedId(GraphId);
         const bool made =
             MakeRamp() &&
@@ -119,7 +119,7 @@ struct LiveScene : WindowScene {
     bool SetClip(uint64 id) noexcept {
         nodegraph::GraphCommandList list(allocator);
         soundgraph::SoundPinValue value(preview.sounds.ObjectAllocator());
-        value.clipAsset = FixedId(id).value;
+        value.clipAsset = FixedId(id);
         return SetValue(list, PlayerNode, "Clip", value) && Edit(list);
     }
 

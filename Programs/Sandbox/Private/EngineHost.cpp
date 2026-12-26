@@ -7,8 +7,11 @@
 #include "MaterialShowcaseLayout.h"
 #include "MaterialShowcaseTour.h"
 #include "MaterialShowcaseTrack.h"
+#include "PngFile.h"
 #include "SandboxFonts.h"
+#include "SandboxWorldPanel.h"
 #include "SandboxGame.h"
+#include "SandboxLevelMap.h"
 #include "SandboxShaders.h"
 #include "SandboxGameHud.h"
 #include "SkyCarrierViewport.h"
@@ -18,7 +21,6 @@
 
 #include <Platform/File.h>
 #include <RasterCodec/RasterDecode.h>
-#include <RasterCodec/RasterEncode.h>
 #include <World/Camera/CameraComponent.h>
 #include <WorldIntegration/Rendering/RenderSceneCaches.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
@@ -67,6 +69,7 @@
 #include <Platform/CrashReporting.h>
 #include <LogHost/LogHost.h>
 #include <ModuleLoader/HostServices.h>
+#include <Object/ObjectAccessContext.h>
 #include <Platform/File.h>
 #include <Platform/Process.h>
 #include <Progress/ProgressHub.h>
@@ -85,6 +88,7 @@
 #if SANDBOX_EDITOR_SOURCE
 #include "MaterialShowcaseSupply.h"
 #include "SandboxEditorSource.h"
+#include "SourceShowcases.h"
 
 #include <GraphicsTypes/GraphicsBackend.h>
 #endif
@@ -177,6 +181,10 @@ Result<void> RegisterSandboxEngineHostTypes(TypeRegistry& types) noexcept {
         return game;
     }
 
+    if (auto panel = RegisterSandboxWorldPanel(types); !panel) {
+        return panel;
+    }
+
     return RegisterSandboxMenuScreens(types);
 }
 
@@ -200,9 +208,9 @@ constexpr uint32 WindowFramesPerSecond = 60;
 // 낸 다음 스플래시를 숨긴다.
 constexpr uint64 ShowWindowAfterFrames = 1;
 
-// 창 크기다(client 영역 픽셀).
-constexpr uint32 WindowWidth = 1280;
-constexpr uint32 WindowHeight = 720;
+// 창 수명 시험의 창 크기다(client 영역 픽셀).
+constexpr uint32 TestWindowWidth = 1280;
+constexpr uint32 TestWindowHeight = 720;
 // `--resize-at-frame`의 시험 크기다(16:9가 아니고 8의 배수가 아닌 비율 결과를 낸다).
 constexpr uint32 ResizeTestWidth = 1000;
 constexpr uint32 ResizeTestHeight = 600;
@@ -340,6 +348,11 @@ public:
         uint64 sceneReadyDeadline = 0;
         // 준비 프레임에 대화 견본을 여는지다(SandboxGameHud::OpenConversation).
         bool conversationWhenReady = false;
+        // 월드 패널 견본의 컴포넌트다(`--world-panel` — null이면 없음). 맵을 채울 때 정해진다.
+        // hook보다 오래 산다. 있으면 준비가 이 패널도 기다린다.
+        const ObjectHandle* worldPanel = nullptr;
+        // 준비 프레임 R 뒤에 마우스로 패널의 단추를 누르는지다.
+        bool pressWorldPanel = false;
         // 준비 프레임 R 기준 패드 주입이다(UG6a 3항 — 앞 padInjectionCount개).
         EnginePadInjection padInjections[MaxEnginePadInjections] = {};
         usize padInjectionCount = 0;
@@ -389,6 +402,12 @@ public:
         sceneCaches_ = caches;
     }
 
+    // 게임 월드 렌더 장면 연결이다. 월드가 사라진 뒤 종료 hook이 lane을 닫기 전에 자원을 놓게 한다.
+    // connection은 엔진 Shutdown 뒤까지 산다.
+    void AttachSceneConnection(RenderSceneConnection* connection) noexcept {
+        sceneConnection_ = connection;
+    }
+
     void AttachTextures(CookedTextureLibrary* textures) noexcept {
         textures_ = textures;
     }
@@ -411,6 +430,13 @@ public:
 
     uint64 HudReadyFrame() const noexcept {
         return hudReadyFrame_;
+    }
+
+    // 고정 프레임 시간 실행(`--fixed-frame-delta`)에서 HUD가 볼 시각(초)이다. 월드처럼 펌프한
+    // 프레임 수로만 흐르므로, 기계가 느려도 프레임 번호로 넣는 패드 입력과 대사·화면 전환이
+    // 어긋나지 않는다.
+    double FixedFrameSeconds() const noexcept {
+        return static_cast<double>(pumped_) * HeadlessFrameSeconds;
     }
 
     // 장면 준비 캡처가 계획한 프레임(R + K + 1)에 종료를 요청했는가와 준비된 프레임 R이다.
@@ -443,6 +469,14 @@ public:
                               const RenderSceneConnection* connection) noexcept {
         supply_ = supply;
         supplyConnection_ = connection;
+    }
+
+    // 소스 쇼케이스를 붙인다(Docs/Design/Terrain 14.7.4절). 장면 연결이 열린 뒤 부르고, 그 뒤
+    // EndFrame마다 화면 SubmitFrame 앞에서 부른다. showcase·connection은 hook보다 오래 산다.
+    void AttachSourceShowcase(SourceShowcase* showcase,
+                              const RenderSceneConnection* connection) noexcept {
+        sourceShowcase_ = showcase;
+        sourceConnection_ = connection;
     }
 
     // 공급 판정 캡처가 계획한 프레임(S + K + 1)에 종료를 요청했는가다. 거짓이면 상한·창 닫기·종료
@@ -561,6 +595,7 @@ public:
         }
 
         InjectPadButtons();
+        InjectWorldPanelPress();
 
         // 이번 프레임 이벤트를 모으는 동안 큐가 버렸으면 손실 복구를
         // 한다(Docs/Design/TouchInput.ko.md 3.3절).
@@ -625,6 +660,9 @@ public:
                 }
             }
 
+#if SANDBOX_EDITOR_SOURCE
+            UpdateSourceShowcase(engine);
+#endif
             screen_->SubmitFrame(options_.client);
         }
 
@@ -724,7 +762,12 @@ public:
     }
 
     Result<void> CompleteInFlightWork(Engine&) noexcept override {
-        return screen_ != nullptr ? screen_->WaitFramesIdle() : Result<void>::Success();
+        auto idle = screen_ != nullptr ? screen_->WaitFramesIdle() : Result<void>::Success();
+        if (sceneConnection_ != nullptr) {
+            sceneConnection_->Shutdown();
+        }
+
+        return idle;
     }
 
     Result<uint64> DrainShutdownCleanup(Engine&) noexcept override {
@@ -767,6 +810,48 @@ private:
         }
     }
 
+    // 준비 프레임 R 뒤에 패널의 단추를 누른다: R+1에 커서를 옮기고 R+2에 누르고 R+3에 놓는다. 창
+    // 입력과 같은 큐로 들어가 같은 길을 지난다.
+    void InjectWorldPanelPress() noexcept {
+        if (!options_.pressWorldPanel || hudReadyFrame_ == 0 || pumped_ <= hudReadyFrame_) {
+            return;
+        }
+
+        const Vec2 at = worldPanel_.button;
+        const uint64 step = pumped_ - hudReadyFrame_;
+        const input::InputEvent events[] = {
+            input::InputEvent::MouseMove(at.x, at.y),
+            input::InputEvent::MouseDown(input::MouseButton::Left, at.x, at.y),
+            input::InputEvent::MouseUp(input::MouseButton::Left, at.x, at.y)};
+        if (step > sizeof(events) / sizeof(events[0])) {
+            return;
+        }
+
+        if (auto pushed = queue_.Push(events[step - 1]); !pushed) {
+            Log::Error(LogSandboxHost, "The test mouse input could not be queued at frame {Frame}",
+                       pumped_);
+        }
+    }
+
+    // 월드 패널이 없거나 장면에 보일 준비가 끝났는지다. 끝났으면 worldPanel_에 자리를 적는다.
+    bool IsWorldPanelReady() noexcept {
+        if (options_.worldPanel == nullptr) {
+            return true;
+        }
+
+        bool ready = false;
+        if (options_.client != nullptr) {
+            (void)options_.client->WithInstance([&](GameInstance& instance) noexcept {
+                World* const world = instance.CurrentWorld();
+                ready = world != nullptr &&
+                        ReadSandboxWorldPanel(*world, *options_.worldPanel, worldPanel_);
+                return true;
+            });
+        }
+
+        return ready;
+    }
+
     // HUD 표시줄 준비를 판정한다(UG3c4c 명시 gate). 처음 준비된 프레임 R에 Info를 쓰고 capture
     // 프레임을 R + K, 종료 프레임을 R + K + 1로 정한다. 준비는 entry 수가 기대 수이고, CVar
     // `ui.input.show_keys`가 참이면 모든 아이콘이 보이고 해석기가 읽는 키가 없으며 한 번 이상
@@ -784,7 +869,8 @@ private:
                                brushes_ != nullptr && !brushesLoading_ && brushes_->Revision() != 0;
             const bool hidden = state && state.Value().entries == state.Value().expected &&
                                 state.Value().iconsShown == 0 && state.Value().pendingIconSets == 0;
-            if (state && (state.Value().showKeys ? shown : hidden)) {
+            const bool panel = IsWorldPanelReady();
+            if (state && (state.Value().showKeys ? shown : hidden) && panel) {
                 hudReadyFrame_ = pumped_;
                 options_.captureAtFrame = pumped_ + options_.captureAfterHudReady;
                 hudReadyExitFrame_ = options_.captureAtFrame + 1;
@@ -793,6 +879,16 @@ private:
                     "The HUD action bar is ready at frame {Frame}: {Entries} entries, {Icons} "
                     "icons shown",
                     pumped_, state.Value().entries, state.Value().iconsShown);
+                if (options_.worldPanel != nullptr) {
+                    Log::Info(LogSandboxHost,
+                              "The world panel is ready: button at {ButtonX} {ButtonY}, lamp at "
+                              "{LampX} {LampY}",
+                              static_cast<uint32>(worldPanel_.button.x),
+                              static_cast<uint32>(worldPanel_.button.y),
+                              static_cast<uint32>(worldPanel_.lamp.x),
+                              static_cast<uint32>(worldPanel_.lamp.y));
+                }
+
                 if (options_.conversationWhenReady && !hud_->OpenConversation()) {
                     // 원인은 OpenConversation이 Error로 남긴다. 견본 없는 화면을 찍지 않고 끝낸다.
                     conversationFailed_ = true;
@@ -804,10 +900,11 @@ private:
                 hudReadyWarned_ = true;
                 Log::Error(LogSandboxHost,
                            "The HUD action bar was not ready by frame {Frame} ({Entries} entries, "
-                           "{Icons} icons shown, show keys {Show}, resolver loading {Loading})",
+                           "{Icons} icons shown, show keys {Show}, resolver loading {Loading}, "
+                           "world panel ready {Panel})",
                            pumped_, state ? state.Value().entries : 0,
                            state ? state.Value().iconsShown : 0,
-                           state ? state.Value().showKeys : false, brushesLoading_);
+                           state ? state.Value().showKeys : false, brushesLoading_, panel);
             }
         }
 
@@ -989,6 +1086,38 @@ private:
     }
 
 #endif
+#if SANDBOX_EDITOR_SOURCE
+    // 소스 쇼케이스의 프레임 끝 일을 부른다. World가 없으면(맵 여는 중) 건너뛴다.
+    void UpdateSourceShowcase(Engine& engine) noexcept {
+        if (sourceShowcase_ == nullptr || sourceConnection_ == nullptr) {
+            return;
+        }
+
+        ++sourceShowcaseFrames_;
+        (void)options_.client->WithInstance([&](GameInstance& instance) noexcept {
+            World* world = instance.CurrentWorld();
+            if (world == nullptr) {
+                return;
+            }
+
+            const bool busy =
+                options_.editorSource != nullptr && options_.editorSource->HasPendingWork();
+            ObjectHandle player;
+            (void)instance.WithLocalPlayer(instance.LocalPlayerAt(0),
+                                           [&player](LocalPlayer& local) noexcept {
+                                               player = local.PlayerControllerHandle();
+                                           });
+            const SourceShowcaseFrame frame{
+                *world, *sourceConnection_,   shaders::Host(), *screen_, player,
+                busy,   sourceShowcaseFrames_};
+            ObjectAccessScope scope(world->Access());
+            if (sourceShowcase_->Update(frame)) {
+                engine.RequestExit();
+            }
+        });
+    }
+
+#endif
     // --- AppLifecyclePump::Host ---
 
     void PumpWindow() noexcept override {
@@ -1039,6 +1168,7 @@ private:
     screen::ScreenHost* screen_ = nullptr;
     CookedTextureLibrary* textures_ = nullptr;
     RenderSceneCaches* sceneCaches_ = nullptr;
+    RenderSceneConnection* sceneConnection_ = nullptr;
     // 게임 viewport UI 에셋 해석기(선택)와 지난 Update가 읽는 키를 남겼는지다.
     ui::UiAssetBrushes* brushes_ = nullptr;
     bool brushesLoading_ = false;
@@ -1048,6 +1178,8 @@ private:
     bool hudReadyExitRequested_ = false;
     bool conversationFailed_ = false;
     bool hudReadyWarned_ = false;
+    // 준비 프레임에 읽은 월드 패널의 자리다.
+    SandboxWorldPanelState worldPanel_;
     // 장면 준비 캡처의 준비 프레임(R)이다. 0이면 아직 아니다.
     uint64 sceneReadyFrame_ = 0;
     bool sceneReadyExitRequested_ = false;
@@ -1074,17 +1206,21 @@ private:
     // 공급 판정 캡처의 종료 프레임(S + K + 1)이다. 0이면 아직 가라앉지 않았다.
     uint64 supplyExitFrame_ = 0;
     bool supplyExitRequested_ = false;
+    // 소스 쇼케이스와 그 장면 연결, 붙인 뒤의 프레임 수다. 붙이지 않았으면 null이다.
+    SourceShowcase* sourceShowcase_ = nullptr;
+    const RenderSceneConnection* sourceConnection_ = nullptr;
+    uint64 sourceShowcaseFrames_ = 0;
 #endif
 };
 
 // 창 모드의 창을 만든다. 스플래시가 떠 있으면 숨긴 채 만든다(첫 프레임 뒤 보인다 — HostLoopBridge).
 // 실패는 Error를 남기고 그대로 돌려준다(호스트는 실패 코드로 끝난다).
-Result<UniquePtr<platform::Window>>
-CreateSandboxWindow(Allocator& allocator, const EngineHostOptions& options, bool visible) noexcept {
+Result<UniquePtr<platform::Window>> CreateSandboxWindow(Allocator& allocator, uint32 width,
+                                                        uint32 height, bool visible) noexcept {
     platform::WindowDesc desc;
     desc.title = "Rocks Sandbox";
-    desc.width = options.windowWidth;
-    desc.height = options.windowHeight;
+    desc.width = width;
+    desc.height = height;
     desc.visible = visible;
     platform::WindowCreateReport report;
     auto window = platform::Window::Create(allocator, desc, &report);
@@ -1374,29 +1510,13 @@ bool WriteScreenCapture(Allocator& allocator, const screen::ScreenHost* screen,
         return false;
     }
 
-    raster::RasterImage image(allocator);
-    image.format = raster::PixelFormat::RGBA8;
-    image.width = renderer.CaptureWidth();
-    image.height = renderer.CaptureHeight();
-    Array<uint8> png(allocator);
-    platform::File file;
-    if (!image.pixels.TryAppend(pixels.View()) || !raster::EncodePng(image, allocator, png) ||
-        !file.Open(path, platform::FileOpenMode::CreateAlways)) {
-        Log::Error(LogSandboxHost, "The screen capture could not be encoded or opened: {Path}",
-                   StringView(path));
-        return false;
-    }
-
-    const platform::FileTransfer written = file.WriteAll(png.Data(), png.Size());
-    const bool closed = static_cast<bool>(file.Close());
-    if (!written.status || written.bytes != png.Size() || !closed) {
-        Log::Error(LogSandboxHost, "The screen capture could not be written: {Path}",
-                   StringView(path));
+    if (!WritePngFile(allocator, path, pixels.View(), renderer.CaptureWidth(),
+                      renderer.CaptureHeight())) {
         return false;
     }
 
     Log::Info(LogSandboxHost, "Screen capture written: {Path} ({Width}x{Height})", StringView(path),
-              image.width, image.height);
+              renderer.CaptureWidth(), renderer.CaptureHeight());
     return true;
 }
 
@@ -1491,8 +1611,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     UniquePtr<ui::UiAssetBrushes> uiBrushes;
     UniquePtr<RenderSceneConnection> sceneConnection;
     if (options.window) {
-        auto created =
-            CreateSandboxWindow(allocator, options, splash == nullptr && !options.hiddenWindow);
+        auto created = CreateSandboxWindow(allocator, options.windowWidth, options.windowHeight,
+                                           splash == nullptr && !options.hiddenWindow);
         if (!created) {
             return 1;
         }
@@ -1521,7 +1641,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                      options.showcaseTour, options.sky, options.showcaseFocus,
                      static_cast<double>(options.showcaseTourStart));
     game.showcaseWaitStart = options.showcaseWaitStart;
+    game.showcaseRecolor = options.showcaseRecolor;
     game.debugText = options.debugText;
+    // 월드 패널 견본의 컴포넌트다. 맵을 채울 때 정해지고 bridge가 읽는다.
+    ObjectHandle worldPanel;
+    game.worldPanel = options.worldPanel ? &worldPanel : nullptr;
 #if SANDBOX_EDITOR_SOURCE
     // 공급 판정 캡처(MDS-4)면 쇼케이스가 스폰한 머티리얼 목록을 받는다(월드는 엔진 Initialize
     // 안에서 채워진다). 판정 객체는 bridge보다 오래 산다.
@@ -1531,10 +1655,16 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     if (supplyCapture) {
         game.showcaseMaterials = &showcaseMaterials;
     }
-
 #endif
     // 플레이어 화면 layer(51.5절 — GameViewportUiSubsystem과 함께 넣는다).
     game.config.localPlayerSubsystems = Span<const LocalPlayerSubsystemType>(playerSubsystems);
+    // `--map`이면 기본 맵 대신 쿠킹한 레벨을 연다.
+    SandboxLevelMap levelMap(allocator, options.mapPath != nullptr ? StringView(options.mapPath)
+                                                                   : StringView());
+    if (options.mapPath != nullptr) {
+        levelMap.Apply(game.config);
+    }
+
     GameInstanceClient client(allocator, game.config);
     HostLoopBridge::Options hookOptions;
     hookOptions.requestTerminationAtFrame = options.requestTerminationAtFrame;
@@ -1546,6 +1676,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     hookOptions.window = window.Get();
     hookOptions.gamepads = gamepads.Get();
     hookOptions.client = &client;
+    hookOptions.worldPanel = game.worldPanel;
+    hookOptions.pressWorldPanel = options.pressWorldPanel;
     hookOptions.splash = window ? splash : nullptr;
     hookOptions.startup = window && splash != nullptr ? startup : nullptr;
     // 창 렌더 경로를 열면 Shaders 단계에 들어간다(SandboxStartupSteps와 같은 조건 — 8.1절).
@@ -1606,6 +1738,23 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         }
 
         hookOptions.editorSource = &editorSource;
+    }
+
+    // 소스 쇼케이스(지형 장면들 — Docs/Design/Terrain 14.7절)다. 소스를 빌리므로 그 뒤에 만들고,
+    // World(엔진)보다 먼저 선언해 오래 산다. capture를 스스로 요청한다.
+    UniquePtr<SourceShowcase> sourceShowcase;
+    if (IsSourceShowcase(options.showcase)) {
+        auto made =
+            CreateSourceShowcase(allocator, options.showcase, editorSource, options.capturePath);
+        if (!made) {
+            Log::Error(LogSandboxHost, "The showcase could not be created: {Error}",
+                       ErrorCodeName(made.Error()));
+            return 1;
+        }
+
+        sourceShowcase = Move(made.Value());
+        game.sourceShowcase = sourceShowcase.Get();
+        hookOptions.captureAtFrame = 0;
     }
 #endif
 
@@ -1773,10 +1922,12 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                     if (connection && connection.Value()->Start()) {
                         sceneCaches = Move(caches.Value());
                         sceneConnection = Move(connection.Value());
+                        sceneConnection->SetStaticLighting(startup.project.allowStaticLighting);
                         // 소스 실행이면 기본 머티리얼 셰이더 묶음 게시를 기다린다(MDS-3c).
                         sceneConnection->AttachShaderHost(
                             modules.Services().Find<render::EngineShaderHost>());
                         bridge.AttachSceneCaches(sceneCaches.Get());
+                        bridge.AttachSceneConnection(sceneConnection.Get());
                         // HUD만 그리는 시험(UG6b 2항)은 장면 연결을 화면·월드에 붙이지 않는다
                         // (캐시는 HUD 에셋 해석기가 쓴다).
                         screenHost->AttachRenderScenes(
@@ -1860,6 +2011,17 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         bridge.AttachShowcaseSupply(&showcaseSupply, sceneConnection.Get());
     }
 
+    if (sourceShowcase) {
+        if (!sceneConnection) {
+            Log::Error(LogSandboxHost, "This showcase needs the window render path and its render "
+                                       "scene connection");
+            (void)engine.Shutdown();
+            return 1;
+        }
+
+        bridge.AttachSourceShowcase(sourceShowcase.Get(), sceneConnection.Get());
+    }
+
 #endif
     // 렌더 경로가 열리지 않았으면 첫 프레임을 기다리지 않고 Shaders 단계를 닫는다.
     if (shaderStepDeclared && !screenHost) {
@@ -1892,6 +2054,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     UniquePtr<SkyCarrierViewport> carrierViewport;
     // HUD와 글꼴을 놓는다(HUD의 Element가 셰이퍼를 쓰므로 HUD가 먼저다).
     const auto releaseHud = [&]() noexcept {
+        // 월드 위젯의 Element도 셰이퍼를 쓴다.
+        if (screenHost) {
+            screenHost->ReleaseWorldWidgets(client);
+        }
+
         if (hud) {
             hud->Hide();
             hud.Reset();
@@ -1971,6 +2138,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
         if (shown.Value()) {
             hud = Move(made.Value());
+            // UE Slate.UseFixedDeltaTime에 해당한다. bridge는 HUD보다 오래 산다.
+            if (options.fixedFrameDelta) {
+                hud->Viewport()->App().SetClock(
+                    Delegate<double()>::CreateRaw(&bridge, &HostLoopBridge::FixedFrameSeconds));
+            }
         }
     }
 
@@ -2064,6 +2236,18 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         }
     }
 
+    // 커서가 보여야 패널의 단추를 누를 수 있다.
+    if (options.worldPanel) {
+        auto shared = hud ? hud->SetGameAndUiInput() : Result<void>::Failure(ErrorCode::NotFound);
+        if (!shared) {
+            Log::Error(LogSandboxHost, "--world-panel could not set the input mode: {Error}",
+                       ErrorCodeName(shared.Error()));
+            releaseHud();
+            (void)engine.Shutdown();
+            return 1;
+        }
+    }
+
     if (hud) {
         bridge.AttachGameHud(hud.Get());
     }
@@ -2087,6 +2271,12 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         }
     }
 
+#if SANDBOX_EDITOR_SOURCE
+    if (sourceShowcase) {
+        sourceShowcase->LeaveWorld();
+    }
+
+#endif
     releaseHud();
     if (!engine.Shutdown()) {
         exitCode = 1;
@@ -2168,6 +2358,10 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                        counts.failed);
             exitCode = 1;
         }
+    }
+
+    if (sourceShowcase && !sourceShowcase->Finish(screenHost->Renderer())) {
+        exitCode = 1;
     }
 
 #endif
@@ -2404,6 +2598,46 @@ bool CheckTerminationRequestBridge() noexcept {
     return passed;
 }
 
+// 레벨 맵: `--map`이 쿠킹한 레벨을 주 Level로 열고 그 레벨의 PlayerStart에서 플레이어를 시작한다.
+// TestContent 쿠킹이 없으면 NOT RUN(2)이다. 통과 0, 실패 1이다.
+int CheckLevelMap(Allocator& allocator) noexcept {
+    String root(allocator);
+    if (!FindTestContentCook(root)) {
+        return 2;
+    }
+
+    String assignment(allocator);
+    if (!assignment.TryAppend("--set=asset.cooked_root=") || !assignment.TryAppend(root.View())) {
+        return 1;
+    }
+
+    constexpr StringView LevelPath = "/Game/Maps/CornellBox";
+    const platform::ProcessArgument arguments[] = {
+        {"--engine", 8},
+        {"--frames", 8},
+        {"3", 1},
+        {"--map", 5},
+        {LevelPath.Data(), LevelPath.ByteCount()},
+        {assignment.CStr(), assignment.View().ByteCount()}};
+    static char errorText[SelfTestOutputBytes];
+    const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));
+    const char* const expected[] = {"[Info][Sandbox.Map] Opened level /Game/Maps/CornellBox",
+                                    "[Info][Gameplay] Opened world /Game/Maps/CornellBox",
+                                    "[Info][Sandbox.Game] Pawn possessed by the local player"};
+    bool passed = child.exited && child.code == 0;
+    for (const char* line : expected) {
+        passed =
+            passed && child.stderrText.Contains(StringView(line), StringComparison::CaseSensitive);
+    }
+
+    if (!passed) {
+        printf("    exit %u, stderr:\n%.*s\n", child.code,
+               static_cast<int>(child.stderrText.ByteCount()), child.stderrText.Data());
+    }
+
+    return passed ? 0 : 1;
+}
+
 // 입력 경로: 자식을 4 프레임 돌리며 2번째 PumpEvents에서 큐에 KeyDown(W)를 넣게 한다. 큐 →
 // InputState → LocalPlayer 입력 소스 → PlayerController 스냅숏 → SandboxPawn 로그로 이어져야 한다
 // (창 펌프가 넣는 이벤트와 같은 자리, 순서는 프레임 번호로 정해진다).
@@ -2431,8 +2665,8 @@ int CheckWindowLifecycle(Allocator& allocator) noexcept {
     platform::WindowDesc desc;
     desc.title = "Rocks Sandbox self-test";
     desc.visible = false;
-    desc.width = WindowWidth;
-    desc.height = WindowHeight;
+    desc.width = TestWindowWidth;
+    desc.height = TestWindowHeight;
     auto window = platform::Window::Create(allocator, desc);
     if (!window) {
         return window.Error() == ErrorCode::Unsupported ||
@@ -2539,6 +2773,7 @@ Result<UniquePtr<TextService>> StartSandboxTextService(Allocator& allocator, Log
     desc.engineDir = engineDirectory;
     desc.arguments = options.arguments;
     desc.cultureSettingName = CultureSettingName;
+    desc.formatCultureSettingName = FormatCultureSettingName;
     desc.useOsLanguages = options.window && options.frames == 0 && options.capturePath == nullptr &&
                           !options.ignoreInput;
     desc.config = &config;
@@ -3465,7 +3700,8 @@ constexpr uint32 ShowcaseFrames = 300;
 // 가운데), 구체 중심 ShowcaseProbeDrop 아래(하이라이트를 피한다)를 바로 보기 카메라로 투영한 자리의
 // 정사각형 평균에서 high 채널이 low 채널의 ratio배 이상이고 high가 minHigh 이상이어야 한다. 같은
 // 부모 M_ShowcaseStandard의 인스턴스가 빨강·파랑·금색으로 갈리면 인스턴스 override가 그려진
-// 것이다(엔진 기본 머티리얼은 회색이다). 문턱은 HDRI 하늘 300프레임에서 잰 값의 약 80%다.
+// 것이다(엔진 기본 머티리얼은 회색이다). 빨강 인스턴스를 부모로 한 런타임 머티리얼은 BaseColor만
+// 초록으로 바꾼다(지형 14.4.2절 TNR1c2). 문턱은 HDRI 하늘 300프레임에서 잰 값의 약 80%다.
 struct ShowcaseProbe {
     const char* name;
     const char* focus;
@@ -3473,10 +3709,13 @@ struct ShowcaseProbe {
     uint32 low;
     double ratio;
     uint32 minHigh;
+    // 구체를 런타임 머티리얼로 초록으로 칠한다(`--showcase-focus-recolor`).
+    bool recolor = false;
 };
 
 constexpr ShowcaseProbe ShowcaseProbes[] = {
     {"MI_GlossyPlastic (red instance)", "MI_GlossyPlastic", 0, 1, 2.3, 37},
+    {"MI_GlossyPlastic (runtime material, green)", "MI_GlossyPlastic", 1, 0, 1.8, 37, true},
     {"MI_RoughPlastic (blue instance)", "MI_RoughPlastic", 2, 0, 6.0, 66},
     {"MI_Gold (metal instance)", "MI_Gold", 0, 2, 1.35, 75},
     {"M_CarPaint (clear coat)", "M_CarPaint", 0, 1, 1.8, 37},
@@ -3504,12 +3743,13 @@ double ShowcaseProbeY(uint32 width, uint32 height) noexcept {
     return 0.5 + (ShowcaseProbeDrop / distance) / halfVertical * 0.5;
 }
 
-// 쇼케이스를 frames 프레임 자식 실행해 capture를 읽는다(focus가 있으면 그 전시물 바로 보기, tour면
-// 역 정차부터 탑승). Error 줄이 없어야 하고, 자식 로그는 log에 복사한다(잘리면 앞부분). 통과 0,
-// 실패 1(원인을 출력한다), 자식 프로세스를 띄울 수 없으면 2다.
+// 쇼케이스를 frames 프레임 자식 실행해 capture를 읽는다(focus가 있으면 그 전시물 바로 보기,
+// recolor면 그 구체를 다시 칠하기, tour면 역 정차부터 탑승). Error 줄이 없어야 하고, 자식 로그는
+// log에 복사한다(잘리면 앞부분). 통과 0, 실패 1(원인을 출력한다), 자식 프로세스를 띄울 수 없으면
+// 2다.
 uint32 CaptureShowcase(Allocator& allocator, StringView root, StringView captureName,
-                       const char* focus, bool tour, uint32 frames, raster::DecodeResult& decoded,
-                       String& log) noexcept {
+                       const char* focus, bool recolor, bool tour, uint32 frames,
+                       raster::DecodeResult& decoded, String& log) noexcept {
     String capture(allocator);
     if (!capture.TryAppend(root) || !capture.TryAppend("/../../") ||
         !capture.TryAppend(captureName)) {
@@ -3536,6 +3776,10 @@ uint32 CaptureShowcase(Allocator& allocator, StringView root, StringView capture
     if (focus != nullptr) {
         arguments[count++] = {"--showcase-focus", 16};
         arguments[count++] = {focus, StringView(focus).ByteCount()};
+    }
+
+    if (recolor) {
+        arguments[count++] = {"--showcase-focus-recolor", 24};
     }
 
     if (tour) {
@@ -3606,10 +3850,11 @@ uint32 CheckMaterialShowcase() noexcept {
     for (const ShowcaseProbe& probe : ShowcaseProbes) {
         char nameBuffer[96];
         FixedStringBuilder name{Span<char>(nameBuffer)};
-        (void)name.TryAppendFormat("MaterialShowcase_{}.png", probe.focus);
+        (void)name.TryAppendFormat("MaterialShowcase_{}{}.png", probe.focus,
+                                   probe.recolor ? "_Runtime" : "");
         raster::DecodeResult decoded(allocator);
-        const uint32 run = CaptureShowcase(allocator, root.View(), name.View(), probe.focus, false,
-                                           ShowcaseFrames, decoded, log);
+        const uint32 run = CaptureShowcase(allocator, root.View(), name.View(), probe.focus,
+                                           probe.recolor, false, ShowcaseFrames, decoded, log);
         if (run == 2) {
             printf("  [NOT RUN] engine host: material showcase (this platform cannot start "
                    "processes)\n");
@@ -3751,9 +3996,9 @@ uint32 CheckMaterialShowcaseTunnelExposure() noexcept {
     String log(allocator);
     const uint32 runs[] = {
         CaptureShowcase(allocator, root.View(), StringView("MaterialShowcaseStation.png"), nullptr,
-                        true, TunnelInsideFrames, inside, log),
+                        false, true, TunnelInsideFrames, inside, log),
         CaptureShowcase(allocator, root.View(), StringView("MaterialShowcaseStationExit.png"),
-                        nullptr, true, TunnelExitFrames, atExit, log)};
+                        nullptr, false, true, TunnelExitFrames, atExit, log)};
     for (const uint32 run : runs) {
         if (run == 2) {
             printf("  [NOT RUN] engine host: material showcase tunnel exposure (this platform "
@@ -4867,6 +5112,173 @@ uint32 CheckSandboxHudPixels() noexcept {
     return passed ? 0u : 1u;
 }
 
+// 월드 패널 검사(Docs/Design/UiToolkit 53.11.7절 UH6e4)의 상한 프레임과, 준비 뒤 캡처까지의 프레임
+// 수다(누름은 R+3에 끝나고, 나머지는 램프 색이 시간 누적 안티앨리어싱에 자리 잡을 시간이다).
+constexpr uint32 WorldPanelFrames = 480;
+constexpr const char WorldPanelCaptureAfter[] = "16";
+constexpr int32 WorldPanelLampRadius = 6;
+constexpr StringView WorldPanelReadyLine = "The world panel is ready: button at ";
+constexpr StringView WorldPanelLampMarker = "lamp at ";
+constexpr StringView WorldPanelPressedLine =
+    "[Info][Sandbox.WorldPanel] The world panel button was pressed (count 1)";
+
+// 준비 줄에서 램프의 화면 자리를 읽는다. 줄이 없거나 숫자가 아니면 거짓이다.
+bool ReadWorldPanelLamp(StringView log, int32& x, int32& y) noexcept {
+    const usize line = log.Find(WorldPanelReadyLine, StringComparison::CaseSensitive);
+    if (line == StringView::NotFound) {
+        return false;
+    }
+
+    const usize at = log.Find(WorldPanelLampMarker, StringComparison::CaseSensitive,
+                              StringSearchDirection::FromStart, line);
+    if (at == StringView::NotFound) {
+        return false;
+    }
+
+    const usize first = at + WorldPanelLampMarker.ByteCount();
+    const auto digitsFrom = [&](usize begin) noexcept {
+        usize end = begin;
+        while (end < log.ByteCount() && log.Data()[end] >= '0' && log.Data()[end] <= '9') {
+            ++end;
+        }
+
+        return log.SliceBytes(begin, end - begin);
+    };
+    const StringView left = digitsFrom(first);
+    const usize second = first + left.ByteCount() + 1;
+    const StringView right = second < log.ByteCount() ? digitsFrom(second) : StringView{};
+    const auto parsedX = TryParseUInt64(left);
+    const auto parsedY = TryParseUInt64(right);
+    if (!parsedX || !parsedY) {
+        return false;
+    }
+
+    x = static_cast<int32>(parsedX.Value());
+    y = static_cast<int32>(parsedY.Value());
+    return true;
+}
+
+// 월드 패널 검사다(UH6e4): 게임 맵에 뜬 패널을 찍어 램프가 빨강인지, 마우스로 패널의 단추를 누른
+// 실행은 누름 로그가 한 번이고 램프가 초록인지 본다. 누름은 창 입력과 같은 길을 지나고, 캡처는
+// 누른 뒤 여러 프레임이 지난 그림이다. 장치와 렌더 경로마다 돈다. 캡처는
+// `<TestContent>/Saved/SandboxWorldPanel-<이름>.png`로 남긴다. 쿠킹이 없으면 NOT RUN(2), 실패가
+// 있으면 1이다.
+uint32 CheckSandboxWorldPanel() noexcept {
+    struct Run {
+        const char* name;
+        const char* graphics;
+        // 더하는 설정이다(없으면 null).
+        const char* setting;
+        bool press;
+        // 장치가 없는 기계에서는 건너뛴다.
+        bool optional;
+    };
+    const Run runs[] = {{"d3d12-off", "--graphics=d3d12", nullptr, false, false},
+                        {"d3d12", "--graphics=d3d12", nullptr, true, false},
+                        {"d3d12-deferred", "--graphics=d3d12", "--set=render.path=1", true, false},
+                        {"d3d11", "--graphics=d3d11", nullptr, true, false},
+                        {"vulkan", "--graphics=vulkan", nullptr, true, true}};
+    SystemAllocator allocator;
+    String root(allocator);
+    if (!FindTestContentCook(root)) {
+        printf("  [NOT RUN] engine host: sandbox world panel (no TestContent cook)\n");
+        return 2;
+    }
+
+    String assignment(allocator);
+    if (!assignment.TryAppend("--set=asset.cooked_root=") || !assignment.TryAppend(root.View())) {
+        printf("  [FAIL] engine host: sandbox world panel (could not build the arguments)\n");
+        return 1;
+    }
+
+    char frames[24];
+    FixedStringBuilder framesText{Span<char>(frames)};
+    (void)framesText.TryAppendFormat("{}", WorldPanelFrames);
+    static char errorText[SelfTestOutputBytes];
+    bool failed = false;
+    for (const Run& run : runs) {
+        String capture(allocator);
+        if (!capture.TryAppend(root.View()) || !capture.TryAppend("/../../SandboxWorldPanel-") ||
+            !capture.TryAppend(run.name) || !capture.TryAppend(".png")) {
+            printf("  [FAIL] engine host: sandbox world panel (could not build the arguments)\n");
+            return 1;
+        }
+
+        platform::ProcessArgument arguments[17] = {
+            {"--engine", 8},
+            {"--window", 8},
+            {"--no-splash", 11},
+            {"--frames", 8},
+            {frames, framesText.ByteCount()},
+            {run.graphics, StringView(run.graphics).ByteCount()},
+            {"--ignore-input", 14},
+            {"--fixed-frame-delta", 19},
+            {"--world-panel", 13},
+            {"--capture", 9},
+            {capture.CStr(), capture.View().ByteCount()},
+            {"--capture-after-hud-ready", 25},
+            {WorldPanelCaptureAfter, sizeof(WorldPanelCaptureAfter) - 1},
+            {assignment.CStr(), assignment.View().ByteCount()}};
+        usize count = 14;
+        if (run.setting != nullptr) {
+            arguments[count++] = {run.setting, StringView(run.setting).ByteCount()};
+        }
+
+        if (run.press) {
+            arguments[count++] = {"--press-world-panel", 19};
+        }
+
+        const ChildRun child = RunChild(Span<const platform::ProcessArgument>(arguments, count),
+                                        errorText, sizeof(errorText));
+        if (child.unsupported) {
+            printf("  [NOT RUN] engine host: sandbox world panel (this platform cannot start "
+                   "processes)\n");
+            return 2;
+        }
+
+        int32 lampX = 0;
+        int32 lampY = 0;
+        const bool ready = ReadWorldPanelLamp(child.stderrText, lampX, lampY);
+        // 화면을 시작했다는 줄조차 없으면 이 장치를 열지 못한 것이다. 시작한 뒤의 실패는 결함이다.
+        const bool started = child.stderrText.Contains(StringView("Screen rendering started"),
+                                                       StringComparison::CaseSensitive);
+        if (run.optional && !started && child.exited && child.code != 0) {
+            printf("  [NOT RUN] engine host: sandbox world panel %s (exit %u — the backend may be "
+                   "missing on this machine)\n",
+                   run.name, child.code);
+            continue;
+        }
+
+        raster::DecodeResult decoded(allocator);
+        const bool captured =
+            child.exited && child.code == 0 && LoadPng(allocator, capture.CStr(), decoded);
+        const bool clean =
+            !child.stderrText.Contains(StringView("[Error]"), StringComparison::CaseSensitive);
+        const bool pressed =
+            CountSandboxHudLines(child.stderrText, WorldPanelPressedLine) == (run.press ? 1u : 0u);
+        double lamp[3] = {};
+        if (ready && captured) {
+            SandboxHudChannels(decoded.image, lampX, lampY, WorldPanelLampRadius, lamp);
+        }
+
+        const bool colored = SandboxHudChannelLeads(lamp, run.press ? 1 : 0);
+        const bool passed = ready && captured && clean && pressed && colored;
+        printf("  [%s] engine host: sandbox world panel %s shows a %s lamp (%.0f %.0f %.0f at "
+               "%d,%d)%s\n",
+               passed ? "PASS" : "FAIL", run.name, run.press ? "green" : "red", lamp[0], lamp[1],
+               lamp[2], lampX, lampY, run.press ? " after its button is clicked in the scene" : "");
+        if (!passed) {
+            printf("    exit %u, ready %d, captured %d, no error lines %d, press log %d, "
+                   "stderr:\n%.*s\n",
+                   child.code, ready ? 1 : 0, captured ? 1 : 0, clean ? 1 : 0, pressed ? 1 : 0,
+                   static_cast<int>(child.stderrText.ByteCount()), child.stderrText.Data());
+            failed = true;
+        }
+    }
+
+    return failed ? 1u : 0u;
+}
+
 uint32 RunGameHudSelfTest() noexcept {
     const uint32 hud = CheckSandboxHud();
     const uint32 input = CheckHudUiOnlyInput();
@@ -4874,8 +5286,9 @@ uint32 RunGameHudSelfTest() noexcept {
     const uint32 inventory = CheckSandboxInventory();
     const uint32 conversations = CheckSandboxConversations();
     const uint32 pixels = CheckSandboxHudPixels();
+    const uint32 panel = CheckSandboxWorldPanel();
     return hud == 1 || input == 1 || menu == 1 || inventory == 1 || conversations == 1 ||
-                   pixels == 1
+                   pixels == 1 || panel == 1
                ? 1u
                : hud;
 }
@@ -4937,6 +5350,15 @@ uint32 RunEngineHostSelfTest() noexcept {
     const bool terminated = CheckTerminationRequestBridge();
     printf("  [%s] engine host: a termination request ends the engine run normally\n",
            terminated ? "PASS" : "FAIL");
+    const int levelMap = CheckLevelMap(allocator);
+    if (levelMap == 2) {
+        printf("  [NOT RUN] engine host: --map (no TestContent cook — asset-cook "
+               "--profile=Windows --project=Programs/Sandbox/TestContent)\n");
+    } else {
+        printf("  [%s] engine host: --map opens a cooked level as the main level\n",
+               levelMap == 0 ? "PASS" : "FAIL");
+    }
+
     const int windowLifecycle = CheckWindowLifecycle(allocator);
     if (windowLifecycle == 2) {
         printf(
@@ -4965,7 +5387,8 @@ uint32 RunEngineHostSelfTest() noexcept {
            (tunnel == 1 ? 1u : 0u) + (hdri == 1 ? 1u : 0u) + (passed ? 0u : 1u) +
            (configured ? 0u : 1u) + (traced ? 0u : 1u) + (traits ? 0u : 1u) +
            (terminated ? 0u : 1u) + (input ? 0u : 1u) + (shaderStep == 1 ? 1u : 0u) +
-           (worldScreen == 1 ? 1u : 0u) + (windowLifecycle == 1 ? 1u : 0u);
+           (worldScreen == 1 ? 1u : 0u) + (windowLifecycle == 1 ? 1u : 0u) +
+           (levelMap == 1 ? 1u : 0u);
 }
 
 } // namespace sandbox

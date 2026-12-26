@@ -29,6 +29,10 @@ struct ROCKS_AI_API AiSenseConfigSight : public AiSenseConfig {
         detectionByAffiliation.detectEnemies = true;
     }
 
+    // 두 거리와 시야각을 글과 도형으로 쓴다.
+    void DescribeTo(StringView sense, const AiPerceptionComponent& perception,
+                    GameplayDebuggerReport& out) const noexcept;
+
     // 처음 알아챌 거리(cm)다(UE SightRadius).
     ROCKS_PROPERTY(Edit, Category = "Sense", Units = "Centimeters",
                    Help = "Maximum distance to notice a target.")

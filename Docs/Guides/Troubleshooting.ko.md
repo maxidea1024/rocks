@@ -319,7 +319,7 @@
 ### 5.2 실행 중에 바꾼 머티리얼 값이 되돌아간다
 
 - **원인:** `RenderMaterialUpdate`의 필드를 손으로 옮겨 적다가 새로 생긴 필드가 빠졌다. 렌더러가 갱신을 버리거나 빠진 값을 초기값으로 되돌린다.
-- **고침 [데모 브랜치]:** 이미 채운 desc로 갱신을 만들 때는 `MakeRenderMaterialUpdate(id, desc)`를 쓴다. 갱신에 필드를 더하면 이 함수에도 더한다.
+- **고침:** 월드 메시의 값은 런타임 머티리얼(`MeshComponent::CreateRuntimeMaterial`)로 바꾼다. `RenderMaterialUpdate`에 필드를 더하면 갱신을 채우는 `RenderSceneConnection`에도 더한다.
 
 ### 5.3 Vulkan 제출이 `Busy`로 실패한다
 

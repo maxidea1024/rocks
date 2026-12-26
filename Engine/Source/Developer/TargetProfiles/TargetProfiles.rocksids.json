@@ -80,6 +80,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ShaderSettings::allowStaticLighting",
+      "id": "9ddea223d6d940818057fefcdf6051af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ShaderSettings::clearCoatBottomNormal",
       "id": "cb3de94e276f4ad6b1e12576b6536b40",
       "aliases": [],
@@ -145,6 +152,13 @@
       "kind": "field",
       "name": "rocks::TargetProfile::graphicsBackends",
       "id": "0bc70649c69c43fdb9546944e6cfd7cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::hardDependencyBudgetKb",
+      "id": "5c0e7d1b93f846a28e61b7d4f20a935e",
       "aliases": [],
       "retired": false
     },

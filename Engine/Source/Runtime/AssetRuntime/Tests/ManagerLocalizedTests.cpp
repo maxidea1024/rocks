@@ -109,6 +109,10 @@ TEST(AssetManagerLocalized_RequestAndDependencies) {
     auto resident = rig.manager->AcquireResidentLease(FixedId(2));
     REQUIRE(resident);
     CHECK(resident.Value().Asset() == FixedId(3));
+    // 상주 객체 찾기도 판을 본다.
+    auto loaded = rig.manager->FindLoadedObject(FixedId(2), StringView());
+    REQUIRE(loaded);
+    CHECK(loaded.Value() == rig.AssetObject(3));
     // 판이 없는 에셋·매니페스트에 없는 에셋은 그대로다.
     auto icon = rig.manager->AcquireResidentLease(FixedId(5));
     REQUIRE(icon);
@@ -125,6 +129,31 @@ TEST(AssetManagerLocalized_RequestAndDependencies) {
     auto variant = rig.manager->FindByPath(rig.scene.EntryOf(3).pathHint.View());
     REQUIRE(source && variant);
     CHECK(source.Value() == FixedId(2) && variant.Value() == FixedId(3));
+}
+
+// 타입별 언어(LZ11): 화면 ja여도 그 타입은 ko 판이고 Hard 의존도 같은 규칙이다. 다시 한 인자로
+// 부르면 타입별 언어가 없어진다.
+TEST(AssetManagerLocalized_TypeCultures) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ManagerRig rig(env);
+    REQUIRE(CookLocalizedScene(rig));
+    REQUIRE(rig.Start());
+    const AssetTypeCulture korean[] = {{rig.scene.EntryOf(2).type, Culture("ko")}};
+    REQUIRE(rig.manager->SetAssetCulture(Culture("ja"), Span<const AssetTypeCulture>(korean)));
+    CHECK(ResolvedAs(rig, 2, 3) && ResolvedAs(rig, 7, 8));
+    ReadyRecord holder(env.allocator);
+    CHECK(LoadResident(rig, 1, holder) == FixedId(1));
+    const uint64 targets[] = {3, 5};
+    CHECK(PointsTo(rig, 1, targets));
+
+    // 실패하면 앞 표 그대로다.
+    const AssetTypeCulture unknown[] = {{rig.scene.EntryOf(2).type, Culture("qaa")}};
+    CHECK(rig.manager->SetAssetCulture(Culture("ja"), Span<const AssetTypeCulture>(unknown))
+              .Error() == ErrorCode::Unsupported);
+    CHECK(ResolvedAs(rig, 2, 3));
+    REQUIRE(rig.manager->SetAssetCulture(Culture("ja")));
+    CHECK(ResolvedAs(rig, 2, 4) && ResolvedAs(rig, 7, 7));
 }
 
 // 언어 바꾸기(LZ5d3b): 상주한 ko 판은 그대로이고 ja에서 AcquireResidentLease(2)는 판 4가 상주가

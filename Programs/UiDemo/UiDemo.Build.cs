@@ -1,5 +1,6 @@
 using Rocks.Build;
 using Rocks.Build.Rules;
+using static Rocks.Build.PackageText;
 
 // Standalone example that wires input, the UI runtime and Graphics into a window (Docs/Design/UiToolkit section 9.1). The UI shaders are engine
 // shader types (UiRender UiShaderTypes); outside Release the demo carries the development shader provider (Developer DevelopmentShaderProvider)
@@ -30,7 +31,7 @@ public sealed class UiDemoProgram : ModuleRules
                     "Engine/Source/ThirdParty/TestFontDroidSansFallback",
                     "Engine/Source/ThirdParty/TestFontGenerated", "Engine/Source/ThirdParty/TestFontNanumGothic",
                     "Engine/Source/ThirdParty/TestFontNotoNaskhArabic", "Programs/UiDemo/Content"
-                ])
+                ], DisplayName: Loc("UiDemo.AppName", "Rocks UI Demo", note: "Application name under the home screen icon."))
                 : null,
             Sources = context.Sources("Programs/UiDemo/Private"),
             PublicDependencies = ["Launch", "Localization", "TextCatalog", "PlatformWindow", "D3D11Graphics", "D3D12Graphics", "VulkanGraphics", "MetalGraphics", "GraphicsTypes", "UiFramework", "ToolElements", "ToolFontSet", "UiWindowHost", "UiRender", "UiWidget", "RenderBase", "ShaderCore", "ModuleLoader",

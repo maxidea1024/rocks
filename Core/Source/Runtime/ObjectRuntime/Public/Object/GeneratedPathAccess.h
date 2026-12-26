@@ -1101,9 +1101,19 @@ template <class Owner, ValueKind Target, class MemberOwner, class Member>
 Result<void> PathClassField(PathCursor& cursor, Member MemberOwner::* member) noexcept {
     static_assert(IsBaseOfV<MemberOwner, Owner>);
     static_assert(IsBaseOfV<Object, Owner>);
+    const bool locates = cursor.Operation() == PathOperation::Locate;
+    if (locates && !cursor.DescribeMember(ClassMemberValueOps<Member>())) {
+        return Result<void>::Success();
+    }
+
     auto owner = cursor.Owner(NativeTypeKey<Owner>());
     if (!owner) {
         return Result<void>::Failure(owner.Error());
+    }
+
+    if (locates) {
+        cursor.SetMemberAddress(&(static_cast<const Owner*>(owner.Value())->*member));
+        return Result<void>::Success();
     }
 
     return PathMember<Target>(cursor, static_cast<Owner*>(owner.Value())->*member);

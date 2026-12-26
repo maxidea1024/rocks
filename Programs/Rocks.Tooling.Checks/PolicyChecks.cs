@@ -38,6 +38,7 @@ public static partial class PolicyChecks
         // 그래프 조립 도움 함수는 핀·값 목록을 중괄호 목록 인자로 받는다(Tests 폴더에 있던 시험 도움을 옮긴 것).
         ["Engine/Source/Developer/PlumeTestFixtures/Public/PlumeTestFixtures/PlumeScriptCallTestEnv.h"] = Pattern("\\bstd\\s*::\\s*initializer_list(?![A-Za-z0-9_])"),
         ["Engine/Source/Developer/PlumeTestFixtures/Public/PlumeTestFixtures/PlumeScriptOpTestEnv.h"] = Pattern("\\bstd\\s*::\\s*initializer_list(?![A-Za-z0-9_])"),
+        ["Engine/Source/Developer/PlumeTestFixtures/Public/PlumeTestFixtures/PlumeScriptPortTestEnv.h"] = Pattern("\\bstd\\s*::\\s*initializer_list(?![A-Za-z0-9_])"),
         ["Engine/Source/Developer/PlumeTestFixtures/Public/PlumeTestFixtures/PlumeScriptStageTestEnv.h"] = Pattern("\\bstd\\s*::\\s*initializer_list(?![A-Za-z0-9_])"),
         ["Engine/Source/Developer/PlumeTestFixtures/Public/PlumeTestFixtures/PlumeScriptTestEnv.h"] = Pattern("\\bstd\\s*::\\s*initializer_list(?![A-Za-z0-9_])"),
         ["Engine/Source/Developer/PlumeTestFixtures/Public/PlumeTestFixtures/PlumeSystemBindTestEnv.h"] = Pattern("\\bstd\\s*::\\s*initializer_list(?![A-Za-z0-9_])"),

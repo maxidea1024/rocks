@@ -73,7 +73,7 @@ Result<void> NetSessionServer::TryInitialize(NetSessionServerDesc desc,
                                              NetSessionServerHandler& handler) noexcept {
     if (desc.endpoint.serverKey.IsEmpty() || desc.auth == nullptr || desc.limits.maxPlayers == 0 ||
         desc.limits.maxPending == 0 || desc.tickRate == 0 || desc.sendInterval == 0 ||
-        desc.queryLimits.perSecond == 0 ||
+        (desc.stateChecks & ~NetStateCheckMask) != 0 || desc.queryLimits.perSecond == 0 ||
         !IsNetSessionText(desc.serverName, NetMaxServerNameBytes) ||
         !IsNetSessionText(desc.buildId, NetMaxBuildIdBytes)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -118,6 +118,7 @@ Result<void> NetSessionServer::TryInitialize(NetSessionServerDesc desc,
     contentHash_ = desc.contentHash;
     tickRate_ = desc.tickRate;
     sendInterval_ = desc.sendInterval;
+    stateChecks_ = desc.stateChecks;
     describeMismatch_ = desc.describeMismatch;
     queryLimits_ = desc.queryLimits;
     if (desc.answersStatusQueries) {
@@ -474,6 +475,7 @@ void NetSessionServer::AcceptPlayer(NetSessionPlayer& player) noexcept {
     accepted.tickRate = tickRate_;
     accepted.serverTick = tick_.ToWire();
     accepted.sendInterval = sendInterval_;
+    accepted.stateChecks = stateChecks_;
     accepted.rate = connection.MaxSendRate();
     accepted.worldNumber = worldNumber_;
     accepted.worldName = worldName_.View();

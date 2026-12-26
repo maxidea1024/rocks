@@ -25,5 +25,11 @@ public sealed class TerrainTools : EngineModuleRules
 
     // Terrain: the height codec and the size rules the merge follows. ObjectRuntime: the edit entry point (EditObjects) and the
     // borrows of the World edit bundle. World: the World whose terrain index the World edit bundle and merge processing read.
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "Terrain", "World"];
+    // AssetRuntime: the type hook table that takes the level tag hooks (TerrainLevelTags — section 3.10.4).
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "Terrain", "World"];
+
+    // AssetDatabase: TerrainPackageLayers opens the paint layer assets as editor packages (section 14.7.5).
+    // LevelAssetsEditor: the level node tag hook the terrain registers. RenderData: the height block layout of the terrain render values
+    // (Docs/Design/Renderer section 45.2.12).
+    protected override string[] PrivateDependencies => ["AssetDatabase", "LevelAssetsEditor", "RenderData"];
 }

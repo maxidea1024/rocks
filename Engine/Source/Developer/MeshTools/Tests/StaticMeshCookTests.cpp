@@ -20,6 +20,7 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
+#include <MeshTools/StaticMeshBakeLods.h>
 #include <MeshTools/StaticMeshCook.h>
 #include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsShapeCook.h>
@@ -265,6 +266,12 @@ TEST(StaticMeshCook_LodInputs) {
     // 자동 화면 크기: 2.0, 0.75, 0.5625.
     CHECK(mesh->renderData.lods[1].screenSize == 0.75f &&
           mesh->renderData.lods[2].screenSize == 0.5625f);
+    // 원본을 가진 LOD가 있어 조명을 나눠 쓰지 않으므로 LOD마다 자기 라이트맵을 찾는다(Renderer
+    // 30.6.11절).
+    for (uint32 lod = 0; lod < 3; ++lod) {
+        CHECK(mesh->renderData.lods[lod].lightmapLod == lod);
+    }
+
     CHECK(scene.EditorUntouched(2, 5));
 
     // LOD 0에 원본이 없으면 LOD 0과 그것을 줄일 LOD 1을 뺀다. 원본 LOD 2가 쿠킹 LOD 0이다.
@@ -282,6 +289,14 @@ TEST(StaticMeshCook_LodInputs) {
     const StaticMesh* droppedMesh = CookAndLoad(dropped, processor, droppedOut, droppedLoaded);
     REQUIRE(droppedMesh != nullptr);
     CHECK(droppedMesh->renderData.lods.Size() == 1 && droppedMesh->minLod.defaultValue == 0);
+    // 굽기도 같은 LOD를 빼므로 라이트맵은 당긴 번호로 찾는다.
+    CHECK(droppedMesh->renderData.lods[0].lightmapLod == 0);
+    Array<StaticMeshBuildResult> droppedBakes(dropped.allocator);
+    REQUIRE(dropped.Edit([&](StaticMesh& value) noexcept {
+        return BuildStaticMeshBakeLods(value, dropped.sourceBulk, dropped.names, droppedBakes)
+            .IsOk();
+    }));
+    CHECK(droppedBakes.Size() == 1);
     CHECK(CountWarnings(droppedOut, AssetDiagnosticCode::UnsupportedSetting) == 2);
 
     // baked: 생성 LOD에 baked가 있으면 그것을 쓴다(크기 1 — 원본 buildScale을 무시).

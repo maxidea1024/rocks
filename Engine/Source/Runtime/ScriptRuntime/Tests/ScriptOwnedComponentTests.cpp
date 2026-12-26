@@ -47,7 +47,8 @@ constexpr StringView SchemaText =
   { "name": "Label", "id": @{SubobjectLabeledPart.label}, "type": "string", "access": "readWrite" },
   { "name": "Weight", "id": @{SubobjectLabeledPart.weight}, "type": "float32", "access": "readWrite" },
   { "name": "Next", "id": @{SubobjectLabeledPart.next}, "type": "SubobjectPart?", "access": "readWrite" },
-  { "name": "Range", "id": @{SubobjectLabeledPart.range}, "type": "ValidRange", "access": "readWrite" } ] },
+  { "name": "Range", "id": @{SubobjectLabeledPart.range}, "type": "ValidRange", "access": "readWrite" },
+  { "name": "Load", "computed": true, "getter": @{SubobjectLabeledPart:GetLoad}, "setter": @{SubobjectLabeledPart:SetLoad}, "type": "int32", "access": "readWrite" } ] },
 { "name": "ValidRange", "id": @{ValidRange}, "kind": "struct", "fields": [
   { "name": "Low", "id": @{ValidRange.low}, "type": "int32", "access": "readWrite" },
   { "name": "High", "id": @{ValidRange.high}, "type": "int32", "access": "readWrite" } ] },
@@ -57,7 +58,7 @@ constexpr StringView SchemaText =
 constexpr StringView Program = R"(open class Rig : SubobjectOwner {
     let Gear = SubobjectScenePart(Count: 7);
     let Badge = SubobjectLabeledPart(Label: "tag", Weight: 1.5, Next: null,
-                                      Range: ValidRange(Low: 1, High: 5));
+                                      Range: ValidRange(Low: 1, High: 5), Load: 30);
     @save var Score: int32 = 2;
 
     fn Copy() {
@@ -74,7 +75,7 @@ class RigChild : Rig {
 constexpr StringView ProgramGrown = R"(open class Rig : SubobjectOwner {
     let Gear = SubobjectScenePart(Count: 7);
     let Badge = SubobjectLabeledPart(Label: "tag", Weight: 1.5, Next: null,
-                                      Range: ValidRange(Low: 1, High: 5));
+                                      Range: ValidRange(Low: 1, High: 5), Load: 30);
     let Lamp = SubobjectScenePart(Count: 3);
     @save var Score: int32 = 2;
 
@@ -280,6 +281,9 @@ TEST(ScriptOwnedComponent_CreatesAndReplays) {
             // 검증 hook struct 인자(상자에 쓴 뒤 검증하며 붙인다).
             CHECK(tagNode.Value().Get().Value()->range.low == 1);
             CHECK(tagNode.Value().Get().Value()->range.high == 5);
+            // 계산 속성 인자는 공개 전 부품에 setter를 한 번 부른다.
+            CHECK(tagNode.Value().Get().Value()->load == 30);
+            CHECK(tagNode.Value().Get().Value()->loadCalls == 1);
         }
 
         for (const ObjectHandle part : {gear, tag}) {
@@ -381,18 +385,16 @@ TEST(ScriptOwnedComponent_CreatesAndReplays) {
     REQUIRE(scene.types.Shutdown());
 }
 
-// 생성 인자 값이 검증 hook에 거부되면(기본값은 계약 — f9-D5) 원인 로그 뒤 생성 전체가 실패하고
-// 트랜잭션이 되돌려진다(소유 객체·subobject·VM instance 모두 남지 않는다).
-TEST(ScriptOwnedComponent_RejectedArgumentFailsCreation) {
+namespace {
+
+// source의 `Strict`는 만들 수 없다(생성 인자 하나가 거부된다).
+void ExpectRejectedCreation(StringView source) noexcept {
     SystemAllocator allocator;
     Scene scene(allocator);
     REQUIRE(scene.Prepare());
     Compiled strict(allocator);
     const sparks::BytecodeModule* module =
-        strict.Build(scene.schema.View(),
-                     "class Strict : SubobjectOwner {\n    let Part = SubobjectLabeledPart(Range: "
-                     "ValidRange(Low: 5, High: 1));\n}\n",
-                     "Strict.spark", R"json({ "schema": 1, "entries": [
+        strict.Build(scene.schema.View(), source, "Strict.spark", R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Strict.Strict", "id": "00000000000000000000000000000501", "aliases": [], "retired": false },
 { "kind": "subobject", "name": "Game/Strict.Strict.Part", "id": "00000000000000000000000000000502", "aliases": [], "retired": false }
 ] })json");
@@ -433,6 +435,17 @@ TEST(ScriptOwnedComponent_RejectedArgumentFailsCreation) {
 
     REQUIRE(scene.registration.Unregister());
     REQUIRE(scene.types.Shutdown());
+}
+
+} // namespace
+
+// 생성 인자 값이 검증 hook이나 계산 속성의 setter에 거부되면(기본값은 계약 — f9-D5) 원인 로그 뒤
+// 생성 전체가 실패하고 트랜잭션이 되돌려진다(소유 객체·subobject·VM instance 모두 남지 않는다).
+TEST(ScriptOwnedComponent_RejectedArgumentFailsCreation) {
+    ExpectRejectedCreation("class Strict : SubobjectOwner {\n    let Part = "
+                           "SubobjectLabeledPart(Range: ValidRange(Low: 5, High: 1));\n}\n");
+    ExpectRejectedCreation("class Strict : SubobjectOwner {\n    let Part = "
+                           "SubobjectLabeledPart(Load: -1);\n}\n");
 }
 
 // Sparks component 클래스(f9-D8·D9): 뒤에 선언한 component 클래스가 먼저 등록되고, 생성 인자 중
