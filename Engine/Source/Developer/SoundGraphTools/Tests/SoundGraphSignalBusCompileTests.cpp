@@ -21,7 +21,7 @@ constexpr int32 MonoChannels = 1;
 
 Array<uint8> Bus(SoundToolsEnv& env, Guid asset) noexcept {
     SoundSignalBusProperties properties;
-    properties.busAsset = asset;
+    properties.busAsset = AssetId{asset};
     return env.Save(properties);
 }
 

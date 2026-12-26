@@ -3,6 +3,7 @@
 #include <Inspector/InspectorAssetContext.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <Localization/Text.h>
@@ -12,6 +13,12 @@
 #include <Object/AssetId.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeLease.h>
+
+namespace rocks::ui {
+
+class Element;
+
+} // namespace rocks::ui
 
 namespace rocks::editor {
 
@@ -388,6 +395,17 @@ public:
     //   if (auto read = handle.ReadEach(values); !read) { return read; }
     Result<void> ReadEach(Array<FieldValue>& out) const noexcept;
 
+    // 이 행의 대상 객체에서 path(도구 이름 경로) 값을 읽는다. 행으로 보이지 않는 필드도 된다. 값
+    // 칸의 모양이 객체의 다른 필드에 달렸을 때 쓴다. out과 결과는 Read와 같다. 오류: 없는 행이나
+    // 대상 가운데 하나라도 그 경로가 없음 NotFound, 그 밖은 경로 풀기와 읽기의 오류(실패하면 out은
+    // 그대로다).
+    //
+    // 사용 예(노드 종류가 쓰는 멤버의 칸을 고르기):
+    //   FieldValue type(args.allocator);
+    //   auto read = args.handle.ReadTarget("nodeType", type);
+    //   if (read && read.Value() == InspectorValueState::Single) { ... type.name ... }
+    Result<InspectorValueState> ReadTarget(StringView path, FieldValue& out) const noexcept;
+
     // Text 행을 편집 명령 SetText로 쓴다(Docs/Design/Localization 6.4절 "LZ5c1 구현 규칙" — 원문
     // 확정·Localize·코드 문구 고르기·Unlink가 모두 이것이다). requests는 하나(모든 대상)거나 대상
     // 순서로 하나씩이다(호출 동안 산다). 지금 값과 같은 대상은 명령이 쓰지 않고, 모두 같으면 기록이
@@ -463,6 +481,11 @@ public:
     // struct 행의 멤버 행 handle이다(member는 멤버 필드 도구 이름 — 예: "x"). 없는 행·struct가
     // 아닌 행·없는 멤버면 IsValid가 거짓인 handle이다(29장 ST6b3a 세부 2).
     FieldHandle Child(StringView member) const noexcept;
+
+    // 이 행의 값 칸을 만든다(격자가 행에 넣는 것과 같은 칸이고, 값이 바뀌면 원본이 다시 보인다).
+    // 다른 행의 칸 안에 넣을 때 쓴다(MakeMemberCell). 오류: 없는 행 NotFound, 범주처럼 값 칸이
+    // 없는 행 Unsupported, 등록부가 없음 NotReady, 공장 오류.
+    Result<SharedPtr<ui::Element>> MakeCell(Allocator& allocator) const noexcept;
 
     // struct 행 하나의 여러 멤버를 Transaction 하나("Edit {Name}" — 이 행 이름)로 쓴다(ST6b3a 세부
     // 3). 모든 대상이 이미 그 값인 멤버는 건너뛰고, 모두 같으면 명령 없이 성공이다. 멤버 쓰기가

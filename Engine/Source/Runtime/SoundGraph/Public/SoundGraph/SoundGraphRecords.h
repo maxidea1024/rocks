@@ -1,11 +1,11 @@
 #pragma once
 
 #include <Base/Types.h>
-#include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 
 // SoundGraph 문서(노드 그래프 domain `Sound`)의 속성·핀 값 Record struct다(Docs/Design/AudioSystem
 // 3.57.4절 — 노드 그래프 GD23). 노드 속성과 입력 기본값은 이 struct의 독립 Record 바이트로 문서에
@@ -20,13 +20,18 @@ struct SoundArrayElementValue {
     explicit SoundArrayElementValue(Allocator& allocator) noexcept : stringValue(allocator) {
     }
 
-    ROCKS_PROPERTY() float floatValue = 0.0f;
-    ROCKS_PROPERTY() int32 intValue = 0;
-    ROCKS_PROPERTY() bool boolValue = false;
-    ROCKS_PROPERTY() double timeValue = 0.0;
-    ROCKS_PROPERTY() Guid clipAsset;
-    ROCKS_PROPERTY() Guid waveTableBankAsset;
-    ROCKS_PROPERTY() String stringValue;
+    ROCKS_PROPERTY(Edit, Category = "Value", DisplayName = "Value") float floatValue = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Value", DisplayName = "Value") int32 intValue = 0;
+    ROCKS_PROPERTY(Edit, Category = "Value", DisplayName = "Value") bool boolValue = false;
+    ROCKS_PROPERTY(Edit, Category = "Value", DisplayName = "Value", Units = "Seconds")
+    double timeValue = 0.0;
+    ROCKS_PROPERTY(Edit, Category = "Value", DisplayName = "Value",
+                   AllowedTypes = "rocks::SoundClip")
+    AssetId clipAsset{};
+    ROCKS_PROPERTY(Edit, Category = "Value", DisplayName = "Value",
+                   AllowedTypes = "rocks::WaveTableBank")
+    AssetId waveTableBankAsset{};
+    ROCKS_PROPERTY(Edit, Category = "Value", DisplayName = "Value") String stringValue;
 };
 
 // 입력 핀 하나의 값이다(핀 타입이 쓰는 칸만 의미 — Clip은 SoundClip 에셋 id, WaveTableBank는
@@ -43,8 +48,8 @@ struct SoundPinValue {
     ROCKS_PROPERTY() int32 intValue = 0;
     ROCKS_PROPERTY() bool boolValue = false;
     ROCKS_PROPERTY() double timeValue = 0.0;
-    ROCKS_PROPERTY() Guid clipAsset;
-    ROCKS_PROPERTY() Guid waveTableBankAsset;
+    ROCKS_PROPERTY() AssetId clipAsset {};
+    ROCKS_PROPERTY() AssetId waveTableBankAsset {};
     ROCKS_PROPERTY() String stringValue;
     ROCKS_PROPERTY() Array<SoundArrayElementValue> arrayValue;
 };
@@ -59,14 +64,20 @@ struct SoundConstantProperties {
         : stringValue(allocator), arrayValue(allocator) {
     }
 
-    ROCKS_PROPERTY() float floatValue = 0.0f;
-    ROCKS_PROPERTY() int32 intValue = 0;
-    ROCKS_PROPERTY() bool boolValue = false;
-    ROCKS_PROPERTY() double timeValue = 0.0;
-    ROCKS_PROPERTY() Guid clipAsset;
-    ROCKS_PROPERTY() Guid waveTableBankAsset;
-    ROCKS_PROPERTY() String stringValue;
-    ROCKS_PROPERTY() Array<SoundArrayElementValue> arrayValue;
+    ROCKS_PROPERTY(Edit, Category = "Constant", DisplayName = "Value") float floatValue = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Constant", DisplayName = "Value") int32 intValue = 0;
+    ROCKS_PROPERTY(Edit, Category = "Constant", DisplayName = "Value") bool boolValue = false;
+    ROCKS_PROPERTY(Edit, Category = "Constant", DisplayName = "Value", Units = "Seconds")
+    double timeValue = 0.0;
+    ROCKS_PROPERTY(Edit, Category = "Constant", DisplayName = "Value",
+                   AllowedTypes = "rocks::SoundClip")
+    AssetId clipAsset{};
+    ROCKS_PROPERTY(Edit, Category = "Constant", DisplayName = "Value",
+                   AllowedTypes = "rocks::WaveTableBank")
+    AssetId waveTableBankAsset{};
+    ROCKS_PROPERTY(Edit, Category = "Constant", DisplayName = "Value") String stringValue;
+    ROCKS_PROPERTY(Edit, Category = "Constant", DisplayName = "Value")
+    Array<SoundArrayElementValue> arrayValue;
 };
 
 // Send·Receive 노드(Sound.Send.*·Sound.Receive.*)의 속성이다(주소 이름 — 형식과 함께 주소다,
@@ -90,7 +101,7 @@ struct SoundGraphOutputProperties {
     explicit SoundGraphOutputProperties(Allocator& allocator) noexcept : name(allocator) {
     }
 
-    ROCKS_PROPERTY(Edit, Category = "Output") String name;
+    ROCKS_PROPERTY(Edit, Category = "General") String name;
 };
 
 // 그래프 입력 노드(Sound.Input.*)의 속성이다(파라미터 이름과 기본값 — 3.57.6절).
@@ -102,15 +113,26 @@ struct SoundGraphInputProperties {
         : name(allocator), stringValue(allocator), arrayValue(allocator) {
     }
 
-    ROCKS_PROPERTY(Edit, Category = "Input") String name;
-    ROCKS_PROPERTY() float floatValue = 0.0f;
-    ROCKS_PROPERTY() int32 intValue = 0;
-    ROCKS_PROPERTY() bool boolValue = false;
-    ROCKS_PROPERTY() double timeValue = 0.0;
-    ROCKS_PROPERTY() Guid clipAsset;
-    ROCKS_PROPERTY() Guid waveTableBankAsset;
-    ROCKS_PROPERTY() String stringValue;
-    ROCKS_PROPERTY() Array<SoundArrayElementValue> arrayValue;
+    ROCKS_PROPERTY(Edit, Category = "General") String name;
+    ROCKS_PROPERTY(Edit, Category = "Default Value", DisplayName = "Default Value")
+    float floatValue = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Default Value", DisplayName = "Default Value")
+    int32 intValue = 0;
+    ROCKS_PROPERTY(Edit, Category = "Default Value", DisplayName = "Default Value")
+    bool boolValue = false;
+    ROCKS_PROPERTY(Edit, Category = "Default Value", DisplayName = "Default Value",
+                   Units = "Seconds")
+    double timeValue = 0.0;
+    ROCKS_PROPERTY(Edit, Category = "Default Value", DisplayName = "Default Value",
+                   AllowedTypes = "rocks::SoundClip")
+    AssetId clipAsset{};
+    ROCKS_PROPERTY(Edit, Category = "Default Value", DisplayName = "Default Value",
+                   AllowedTypes = "rocks::WaveTableBank")
+    AssetId waveTableBankAsset{};
+    ROCKS_PROPERTY(Edit, Category = "Default Value", DisplayName = "Default Value")
+    String stringValue;
+    ROCKS_PROPERTY(Edit, Category = "Default Value", DisplayName = "Default Value")
+    Array<SoundArrayElementValue> arrayValue;
 };
 
 // 변수 노드(Sound.VariableGet·VariableSet·VariableGetDelayed.*)의 속성이다(3.57.28절 — UE 그래프
@@ -124,15 +146,26 @@ struct SoundVariableProperties {
         : name(allocator), stringValue(allocator), arrayValue(allocator) {
     }
 
-    ROCKS_PROPERTY(Edit, Category = "Variable") String name;
-    ROCKS_PROPERTY() float floatValue = 0.0f;
-    ROCKS_PROPERTY() int32 intValue = 0;
-    ROCKS_PROPERTY() bool boolValue = false;
-    ROCKS_PROPERTY() double timeValue = 0.0;
-    ROCKS_PROPERTY() Guid clipAsset;
-    ROCKS_PROPERTY() Guid waveTableBankAsset;
-    ROCKS_PROPERTY() String stringValue;
-    ROCKS_PROPERTY() Array<SoundArrayElementValue> arrayValue;
+    ROCKS_PROPERTY(Edit, Category = "General") String name;
+    ROCKS_PROPERTY(Edit, Category = "Default Value", DisplayName = "Default Value")
+    float floatValue = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Default Value", DisplayName = "Default Value")
+    int32 intValue = 0;
+    ROCKS_PROPERTY(Edit, Category = "Default Value", DisplayName = "Default Value")
+    bool boolValue = false;
+    ROCKS_PROPERTY(Edit, Category = "Default Value", DisplayName = "Default Value",
+                   Units = "Seconds")
+    double timeValue = 0.0;
+    ROCKS_PROPERTY(Edit, Category = "Default Value", DisplayName = "Default Value",
+                   AllowedTypes = "rocks::SoundClip")
+    AssetId clipAsset{};
+    ROCKS_PROPERTY(Edit, Category = "Default Value", DisplayName = "Default Value",
+                   AllowedTypes = "rocks::WaveTableBank")
+    AssetId waveTableBankAsset{};
+    ROCKS_PROPERTY(Edit, Category = "Default Value", DisplayName = "Default Value")
+    String stringValue;
+    ROCKS_PROPERTY(Edit, Category = "Default Value", DisplayName = "Default Value")
+    Array<SoundArrayElementValue> arrayValue;
 };
 
 // Random Get 노드(Sound.ArrayRandomGet.*)의 속성이다(공유 범위 — 0 SameNode, 1
@@ -196,7 +229,9 @@ ROCKS_STRUCT()
 struct SoundModulatorProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() Guid modulatorAsset;
+    ROCKS_PROPERTY(Edit, Category = "Modulator", DisplayName = "Modulator",
+                   AllowedTypes = "rocks::ControlModulator")
+    AssetId modulatorAsset{};
 };
 
 // Mix Modulators 노드(Sound.MixModulators)의 속성이다(두 ControlModulator와 섞기 ControlParameter
@@ -205,9 +240,16 @@ ROCKS_STRUCT()
 struct SoundMixModulatorsProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() Guid firstAsset;
-    ROCKS_PROPERTY() Guid secondAsset;
-    ROCKS_PROPERTY() Guid parameterAsset;
+    ROCKS_PROPERTY(Edit, Category = "Mix Modulators", DisplayName = "First Modulator",
+                   AllowedTypes = "rocks::ControlModulator")
+    AssetId firstAsset{};
+    ROCKS_PROPERTY(Edit, Category = "Mix Modulators", DisplayName = "Second Modulator",
+                   AllowedTypes = "rocks::ControlModulator")
+    AssetId secondAsset{};
+    ROCKS_PROPERTY(Edit, Category = "Mix Modulators", DisplayName = "Mix Parameter",
+                   AllowedTypes = "rocks::ControlParameter",
+                   Help = "How the two modulators are combined. Empty multiplies them.")
+    AssetId parameterAsset{};
 };
 
 // BeatClock 노드(Sound.BeatClock)의 속성이다(재생 scene의 시계 이름 — 비면 없음, 출력 0,
@@ -230,7 +272,9 @@ ROCKS_STRUCT()
 struct SoundSignalBusProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() Guid busAsset;
+    ROCKS_PROPERTY(Edit, Category = "Signal Bus", DisplayName = "Signal Bus",
+                   AllowedTypes = "rocks::SignalBus")
+    AssetId busAsset{};
 };
 
 // Patch 호출 노드(Sound.Patch)가 저장한 interface 핀 사본 하나다(3.57.46절). name이 핀 키이고
@@ -261,7 +305,8 @@ struct SoundPatchProperties {
         : inputs(allocator), outputs(allocator) {
     }
 
-    ROCKS_PROPERTY() Guid patch;
+    ROCKS_PROPERTY(Edit, Category = "Patch", AllowedTypes = "rocks::SoundGraphPatch")
+    AssetId patch{};
     ROCKS_PROPERTY() Array<SoundPatchPin> inputs;
     ROCKS_PROPERTY() Array<SoundPatchPin> outputs;
 };

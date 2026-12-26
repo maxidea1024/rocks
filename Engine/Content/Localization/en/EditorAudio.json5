@@ -893,9 +893,6 @@
     "SoundGraphEditor.AssetDrop.PinValue": {
       "source": "Set to {Name}"
     },
-    "SoundGraphEditor.AssetDrop.Recursive": {
-      "source": "A patch cannot call itself"
-    },
     "SoundGraphEditor.AssetDrop.TooMany": {
       "source": "Too many assets for one array"
     },
@@ -998,6 +995,27 @@
     "SoundGraphEditor.Commands.TogglePlaybackToolTip": {
       "source": "Plays or stops the sound graph."
     },
+    "SoundGraphEditor.Details.Constant": {
+      "source": "Constant"
+    },
+    "SoundGraphEditor.Details.DefaultValue": {
+      "source": "Default Value"
+    },
+    "SoundGraphEditor.Details.General": {
+      "source": "General"
+    },
+    "SoundGraphEditor.Details.IsArray": {
+      "source": "Is Array"
+    },
+    "SoundGraphEditor.Details.Type": {
+      "source": "Type"
+    },
+    "SoundGraphEditor.Details.TypeToolTip": {
+      "source": "The type of the value. Changing it disconnects the nodes of this member and resets its default value."
+    },
+    "SoundGraphEditor.Details.UnreadablePatch": {
+      "source": "The patch could not be read; see the log"
+    },
     "SoundGraphEditor.ExtraSetter": {
       "source": "A variable can have only one Set node. The extra Set nodes were not pasted."
     },
@@ -1042,6 +1060,9 @@
     },
     "SoundGraphEditor.Members.Edit.Add": {
       "source": "Add Member"
+    },
+    "SoundGraphEditor.Members.Edit.ChangeType": {
+      "source": "Change Member Type"
     },
     "SoundGraphEditor.Members.Edit.Cut": {
       "source": "Cut Member"
@@ -1228,6 +1249,9 @@
     },
     "SoundGraphEditor.Promote.VariableToolTip": {
       "source": "Makes a graph variable and connects a node that reads or writes it."
+    },
+    "SoundGraphEditor.RecursivePatch": {
+      "source": "A patch cannot call itself"
     },
     "SoundGraphEditor.RefreshPatchNodes": {
       "source": "Refresh Patch Nodes"
