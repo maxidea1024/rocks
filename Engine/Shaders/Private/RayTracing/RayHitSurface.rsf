@@ -1,0 +1,190 @@
+// 묶음 하나의 히트에서 머티리얼의 표면을 구하는 CS다(머티리얼 셰이더 타입 RayHitSurfaceCompute — Docs/Design/RayScene
+// 8.3.3절). 스레드 하나가 히트 하나를 평가해 광선 번호의 자리에 쓴다. 간접 dispatch의 인자는 RayHitGather.rsf가 쓴다.
+//
+// 래스터와 같은 정점 함수와 머티리얼 함수를 쓴다. 카메라 벡터는 광선의 반대 방향이고, 텍스처의 기울기는 광선이 퍼진 폭만큼
+// 나란히 옮긴 두 광선이 삼각형의 면에 닿는 자리에서 구한다.
+//
+// rayDeformRecords는 Shared/RaySceneLayout.h의 히트 평가 레코드이고, 번호는 MeshDraw.drawFlags다. MeshDraw의 나머지는
+// 그리기와 같다.
+#define MATERIAL_PASS_LAYERED_SURFACE 1
+#include "/Engine/Private/RayTracing/RayMaterialCommon.rsh"
+#include "/Engine/Private/RayTracing/RayHitRecord.rsh"
+#include "/Engine/Private/RayTracing/RaySurface.rsh"
+#include "/Engine/Private/Shading/SurfaceShading.rsh"
+#if defined(MATERIAL_LAYERED_CLOSURES)
+#include "/Engine/Private/Layered/LayeredClosurePlacement.rsh"
+#include "/Engine/Private/Layered/LayeredClosureSurface.rsh"
+#endif
+
+// 광선 번호마다의 표면이다.
+RWByteAddressBuffer raySurfacesOutput;
+
+// 비스듬히 닿는 이웃은 면과 광선 사이 각의 사인을 이 값에서 자른다. 폭의 20배다.
+static const float RayConeMinimumSine = 0.05;
+
+uint4 LoadRayMeshRecord(uint number) {
+    return rayDeformRecords[MeshDraw.drawFlags * RayHitSurfaceRecordUint4Count + number];
+}
+
+#define RAY_MESH_FIRST_STREAM RayHitSurfaceStreamsUint4
+#include "/Engine/Private/RayTracing/RayMeshStreams.rsh"
+
+// 맞은 삼각형의 두 변과 그 외적이다(translated world).
+struct RayHitPlane {
+    float3 edge1;
+    float3 edge2;
+    float3 area;
+    float areaSquared;
+};
+
+RayHitPlane MakeRayHitPlane(VertexInputVaryings corners[3]) {
+    RayHitPlane plane;
+    plane.edge1 = corners[1].translatedWorldPosition.xyz - corners[0].translatedWorldPosition.xyz;
+    plane.edge2 = corners[2].translatedWorldPosition.xyz - corners[0].translatedWorldPosition.xyz;
+    plane.area = cross(plane.edge1, plane.edge2);
+    plane.areaSquared = dot(plane.area, plane.area);
+    return plane;
+}
+
+// 광선이 온 쪽을 보는 면 법선이다. 넓이가 없는 삼각형은 광선의 반대 방향이다.
+float3 RayHitGeometryNormal(RayHitPlane plane, float3 direction) {
+    float3 normal = -direction;
+    if (plane.areaSquared > 0.0) {
+        const float3 unit = plane.area / sqrt(plane.areaSquared);
+        normal = dot(unit, direction) > 0.0 ? -unit : unit;
+    }
+
+    return normal;
+}
+
+// 광선을 across만큼 나란히 옮겼을 때 면에 닿는 자리의 무게가 달라지는 양이다. normal은 광선이 온 쪽을 본다.
+float2 RayConeNeighbor(RayHitPlane plane, float3 normal, float3 direction, float3 across) {
+    float2 moved = float2(0.0, 0.0);
+    if (plane.areaSquared > 0.0) {
+        const float facing = min(dot(normal, direction), -RayConeMinimumSine);
+        const float3 offset = across - direction * (dot(normal, across) / facing);
+        moved = float2(dot(cross(offset, plane.edge2), plane.area), dot(cross(plane.edge1, offset), plane.area)) /
+                plane.areaSquared;
+    }
+
+    return moved;
+}
+
+MaterialInputs RayHitInputs(VertexInputVaryings varyings, uint corner, RayHitRecord hit) {
+    MaterialInputs inputs = RayMaterialInputs(varyings, corner, hit.frontFace);
+    inputs.cameraVector = -hit.direction;
+    return inputs;
+}
+
+#if defined(MATERIAL_LAYERED_CLOSURES)
+// closure의 무게 합이다. 무게는 광선 방향에서 본 것이다.
+void EvaluateRayHitMaterial(MaterialInputs inputs, inout RaySurface surface) {
+    LayeredMaterialClosures closures = (LayeredMaterialClosures)0;
+    closures.ambientOcclusion = 1.0;
+    EvaluateMaterialLayeredClosures(inputs, closures);
+    LayeredClosureFrame frame;
+    frame.cameraVector = inputs.cameraVector;
+#if MATERIAL_TANGENT_SPACE_NORMAL
+    frame.normalSign = inputs.twoSidedSign;
+#else
+    frame.normalSign = 1.0;
+#endif
+    frame.mirror = false;
+    const PlacedLayeredClosures placed = PlaceLayeredClosures(closures, frame);
+    float3 normal = float3(0.0, 0.0, 0.0);
+    float roughness = 0.0;
+    float total = 0.0;
+    surface.shadingModel = ShadingModelDefaultLit;
+    [unroll]
+    for (uint index = 0u; index < MATERIAL_LAYERED_CLOSURES; ++index) {
+        const LayeredSlab slab = placed.slabs[index];
+        const float weight = Luminance(slab.weight);
+        const SurfaceAttributes model = LayeredClosureModel(slab);
+        surface.diffuse += slab.weight * slab.diffuseAlbedo;
+        surface.f0 += slab.weight * slab.f0 * LayeredGlintMean(slab);
+        surface.emissive += slab.weight * max(closures.items[index].emissive, 0.0);
+        if (HasLayeredState(slab.state, LayeredStateFuzz)) {
+            surface.diffuse += slab.weight * slab.fuzzColor * slab.fuzzAmount;
+        }
+
+        if (model.shadingModel == ShadingModelSubsurface || model.shadingModel == ShadingModelTwoSidedFoliage) {
+            surface.subsurface += slab.weight * model.subsurfaceColor;
+            surface.shadingModel = model.shadingModel;
+            surface.opacity = model.opacity;
+        }
+
+        normal += placed.bases.normals[LayeredClosureBasis(index)] * weight;
+        roughness += slab.roughness * weight;
+        total += weight;
+    }
+
+    surface.roughness = total > 0.0 ? roughness / total : 1.0;
+    surface.normal = dot(normal, normal) > 1.0e-8 ? normalize(normal) : inputs.pixelNormal;
+}
+#else
+void EvaluateRayHitMaterial(MaterialInputs inputs, inout RaySurface surface) {
+    const SurfaceAttributes attributes = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
+    const ShadingParameters shading = MakeShadingParameters(attributes);
+    const bool transmits = attributes.shadingModel == ShadingModelSubsurface ||
+                           attributes.shadingModel == ShadingModelTwoSidedFoliage ||
+                           attributes.shadingModel == ShadingModelCloth;
+    surface.shadingModel = attributes.shadingModel;
+    surface.diffuse = shading.diffuseColor;
+    surface.f0 = shading.f0;
+    surface.roughness = saturate(attributes.roughness);
+    surface.subsurface = attributes.subsurfaceColor * (transmits ? 1.0 : 0.0);
+    surface.emissive = max(attributes.emissive, float3(0.0, 0.0, 0.0));
+    surface.opacity = transmits ? saturate(attributes.opacity) : 1.0;
+    surface.normal = inputs.pixelNormal;
+}
+#endif
+
+RaySurface EvaluateRayHit(uint4 source, RayHitRecord hit, uint slot) {
+#if VERTEX_INPUT_TERRAIN
+    RayTerrainLodBias = LoadRayMeshTerrainLodBias();
+#endif
+    VertexInputVaryings corners[3];
+    [unroll]
+    for (uint corner = 0u; corner < 3u; ++corner) {
+        const uint vertex = LoadRayMeshIndex(source.x, source.y, hit.primitive * 3u + corner);
+        corners[corner] = MeshPassMaterialVertex(LoadRayMeshAttributes(vertex), hit.sceneRow);
+    }
+
+    const RayHitPlane plane = MakeRayHitPlane(corners);
+    const float3 geometryNormal = RayHitGeometryNormal(plane, hit.direction);
+    const float3 helper = abs(hit.direction.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
+    const float3 right = normalize(cross(helper, hit.direction));
+    const float3 up = cross(hit.direction, right);
+    const float2 center = hit.barycentrics;
+    const float2 stepX = RayConeNeighbor(plane, geometryNormal, hit.direction, right * hit.coneWidth);
+    const float2 stepY = RayConeNeighbor(plane, geometryNormal, hit.direction, up * hit.coneWidth);
+    // 화면 자리는 광선 번호에서 만든다. 자리로 흩뿌리는 노드가 광선마다 다른 값을 받는다.
+    const float2 place = float2(float(slot & 1023u), float(slot >> 10u));
+    MaterialNeighborX = RayHitInputs(RayMaterialVaryings(corners, center + stepX, place + float2(1.0, 0.0)), 1u, hit);
+    MaterialNeighborY = RayHitInputs(RayMaterialVaryings(corners, center + stepY, place + float2(0.0, 1.0)), 2u, hit);
+    MaterialInputs inputs = RayHitInputs(RayMaterialVaryings(corners, center, place), 0u, hit);
+    FinishRayMaterialInputs(inputs);
+
+    RaySurface surface = (RaySurface)0;
+    surface.found = true;
+    surface.opacity = 1.0;
+    EvaluateRayHitMaterial(inputs, surface);
+    surface.normal = all(MaterialIsFinite(surface.normal)) ? surface.normal : geometryNormal;
+    surface.geometryNormal = geometryNormal;
+    surface.emissive *= preExposure;
+    return surface;
+}
+
+[numthreads(64, 1, 1)]
+void RayHitSurfaceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint4 source = LoadRayMeshRecord(0u);
+    // (수, 시작)이다.
+    const uint2 range = rayHitLists.Load2(source.z * RayHitBinBytes);
+    const uint number = UnwrapDispatchThreadId(groupId, groupIndex, RayHitGroupSize);
+    if (number >= range.x) {
+        return;
+    }
+
+    const uint slot = rayHitLists.Load((source.w + 1u) * RayHitBinBytes + (range.y + number) * 4u);
+    StoreRaySurface(raySurfacesOutput, slot, EvaluateRayHit(source, LoadRayHitRecord(rayHits, slot), slot));
+}

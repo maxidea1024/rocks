@@ -11,7 +11,8 @@
 // 광선 추적 장면을 만들고 읽는 pass의 상수와 자원이다(Docs/Design/RayScene 4장). 빌드가
 // RaySceneShaderParameters.shaderparams.h(생성 표)와
 // /Engine/Generated/RendererShaders/<구조체 이름>.rsh(생성 HLSL)를 만든다. 채우는 쪽은
-// Renderer/RaySceneGpu, Renderer/RaySceneVisualizeGpu, Renderer/RayShadowGpu다.
+// Renderer/RaySceneGpu, Renderer/RaySceneVisualizeGpu, Renderer/RayHitGatherGpu,
+// Renderer/RayShadowGpu다.
 namespace rocks::render {
 
 // 삼각형 테이블을 쓰는 CS의 자원이다(엔진 타입 RayTriangleBuildCompute). 셋 다 raw 버퍼다.
@@ -82,6 +83,41 @@ struct alignas(16) RaySceneVisualizeParameters {
 ROCKS_SHADER_PARAMETERS(Name = "RaySceneVisualizeRoot", RootConstants)
 struct alignas(16) RaySceneVisualizeConstants {
     shader::ShaderUint4 visualizeControl;
+};
+
+// 히트의 표면을 그리는 CS 둘의 자원이다(엔진 타입 RayHitTraceViewCompute,
+// RaySurfaceVisualizeCompute — 8.3.5절, View 공유 상수도 읽는다). 상수는
+// RaySceneVisualizeConstants다. 앞의 CS는 장면 셋을 읽고 rayHitsOutput을 쓰고, 뒤의 CS는 rayHits와
+// raySurfaces를 읽고 그림을 쓴다.
+ROCKS_SHADER_PARAMETERS(Name = "RaySurfaceVisualize")
+struct alignas(16) RaySurfaceVisualizeParameters {
+    GraphBufferSrvParameter<shader::ShaderAccelerationStructure> rayScene;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> rayGeometries;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayTriangles;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHits;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> raySurfaces;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitsOutput;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        raySceneVisualizeOutput;
+};
+
+// 히트를 머티리얼 묶음마다 모으는 CS 셋의 자원이다(엔진 타입 RayHitCountCompute,
+// RayHitPlaceCompute, RayHitListCompute — 8.3.2절). 셋이 저마다 쓰는 것만 읽는다. rayGeometries
+// 말고는 raw 버퍼다.
+ROCKS_SHADER_PARAMETERS(Name = "RayHitGather")
+struct alignas(16) RayHitGatherParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> rayGeometries;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHits;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitListsOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> raySurfacesOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitArgumentsOutput;
+};
+
+// 그 dispatch별 상수다(16 byte): gatherControl = (광선 수, 묶음 수, 0, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "RayHitGatherRoot", RootConstants)
+struct alignas(16) RayHitGatherConstants {
+    shader::ShaderUint4 gatherControl;
 };
 
 // 광선 추적 그림자 CS의 자원이다(엔진 타입 RayShadowTraceCompute — 7장, View 공유 상수도 읽는다).

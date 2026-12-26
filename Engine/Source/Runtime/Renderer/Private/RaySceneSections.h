@@ -21,6 +21,9 @@ struct RenderMaterial;
 // RayGeometryHidden이다.
 uint32 RayGeometryFlagsOf(const RenderMaterial* material) noexcept;
 
+// 구획의 둘째 값이다: flags와 히트를 평가할 묶음의 번호(NoRayHitBin이면 없음 — 8.3.1절).
+uint32 RayGeometryValueOf(uint32 flags, uint32 hitBin) noexcept;
+
 // 구획 하나를 인스턴스의 마스크와 flag에 더한다. rowFlags는 RenderInstanceFlags의 조합이고,
 // firstFlags는 첫 구획의 flag를 기억하는 자리다.
 void AddRaySection(uint32 sectionFlags, uint32 rowFlags, bool first, uint32& firstFlags,

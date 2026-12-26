@@ -40,7 +40,7 @@ bool HasView(Span<const ViewId> views, ViewId wanted) noexcept {
 
 RendererRayScenes::RendererRayScenes(Allocator& allocator) noexcept
     : allocator_(&allocator), geometries_(allocator), opacity_(allocator, geometries_),
-      scenes_(allocator), views_(allocator) {
+      hitBins_(allocator), scenes_(allocator), views_(allocator) {
     SetSettings(settings_);
 }
 
@@ -58,6 +58,10 @@ bool RendererRayScenes::ViewTracesRays(const ViewDesc& view) const noexcept {
                           ViewTracesRadiaRays(view, indirectLightingCaps_, radia_));
 }
 
+bool RendererRayScenes::ViewShadesRayHits(const ViewDesc& view) const noexcept {
+    return CanTrace() && caps_.hitMaterials && ShowsRaySurface(view.raySceneVisualization);
+}
+
 Result<void> RendererRayScenes::Update(const RenderScene& scene, const GpuScene& gpuScene,
                                        const RenderMeshTable& meshes,
                                        const RenderMaterialTable& materials,
@@ -65,13 +69,24 @@ Result<void> RendererRayScenes::Update(const RenderScene& scene, const GpuScene&
                                        Span<const RayTerrainViewLods> terrainLods, uint64 frame,
                                        Span<const ViewId> shadowViews) noexcept {
     views_.Clear();
+    bool shadesHits = false;
     for (const ViewDesc& view : views) {
+        shadesHits = shadesHits || ViewShadesRayHits(view);
         if (view.raySceneVisualization != RaySceneVisualization::None && !caps_.supported &&
             !unsupportedReported_) {
             unsupportedReported_ = true;
             Log::Warning(LogRenderer,
                          "Ray scene visualization needs a device with ray queries and shaders "
                          "cooked for them; the view shows the scene unchanged (reported once)");
+        }
+
+        if (ShowsRaySurface(view.raySceneVisualization) && CanTrace() && !caps_.hitMaterials &&
+            !hitMaterialsReported_) {
+            hitMaterialsReported_ = true;
+            Log::Warning(LogRenderer,
+                         "Shading materials at ray hits needs the project shaders cooked with "
+                         "shaderSettings.rayHitMaterials in the target profile; the view shows "
+                         "the scene unchanged (reported once)");
         }
 
         if (ViewTracesRays(view) || (CanTrace() && HasView(shadowViews, view.id))) {
@@ -110,8 +125,10 @@ Result<void> RendererRayScenes::Update(const RenderScene& scene, const GpuScene&
 
     geometries_.BeginRequests(frame);
     opacity_.BeginRequests(frame);
+    hitBins_.BeginRequests(frame);
     return instances.Value()->Update(scene, gpuScene, meshes, materials, geometries_, opacity_,
-                                     views_.View(), settings_, frame);
+                                     views_.View(), settings_, frame,
+                                     shadesHits ? &hitBins_ : nullptr);
 }
 
 void RendererRayScenes::RemoveScene(RenderSceneId scene) noexcept {
@@ -136,6 +153,7 @@ RaySceneInstances* RendererRayScenes::FindScene(RenderSceneId scene) noexcept {
 void RendererRayScenes::Release() noexcept {
     scenes_.Clear();
     opacity_.Clear();
+    hitBins_.Clear();
     geometries_.Clear();
     active_ = false;
 }

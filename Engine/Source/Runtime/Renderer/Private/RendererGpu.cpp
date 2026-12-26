@@ -326,17 +326,6 @@ void ExecuteClothDeform(GraphPassContext& pass, const ClothDeformDispatch& dispa
     commands.Dispatch(dispatch.groups.x, dispatch.groups.y, dispatch.groups.z);
 }
 
-// mesh의 section번 섹션이 천 섹션인가다(38.5e절 RS12e — clothSections는 section 엄격 증가).
-bool IsRenderClothSection(const RenderMesh& mesh, uint32 section) noexcept {
-    for (const RenderMeshClothSection& cloth : mesh.clothSections) {
-        if (cloth.section == section) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 // 천 결과 buffer의 0 대체(천 변형 pass가 없는 프레임 — 그래프는 쓰지 않은 buffer 읽기를
 // 거부한다)다. 천 결과가 없는 섹션(헤더 w = -1)도 VS가 quad 0–2를 읽고 0을 곱하므로 정점 하나의
 // 현재 quad만큼 둔다(범위 밖 읽기 없음 — robust access가 없는 GLES·Vulkan).
@@ -432,7 +421,8 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
 
         // 지형 그리기는 머티리얼 다음에 heightmap 텍스처·샘플러를 묶는다(45.2.10절 TNR1b3b2).
         if (draw.terrainSlots != nullptr &&
-            !BindTerrainHeightmap(pass, *draw.terrainSlots, draw.terrainHeightmap, false)) {
+            !BindTerrainHeightmap(pass, *draw.terrainSlots, draw.terrainHeightmap,
+                                  TerrainHeightmapUse::Draw)) {
             if (platform::AtomicFetchAdd(&record.failures->bindFailures, 1u) == 0) {
                 Log::Error(LogRenderer,
                            "Renderer {Pass} could not bind a terrain heightmap sampler; the "
@@ -4627,7 +4617,7 @@ uint32 RendererGpu::SkinRecordOf(uint32 row) const noexcept {
 
 uint32 RendererGpu::SkinRecordOf(uint32 row, const RenderMesh* mesh,
                                  uint32 section) const noexcept {
-    if (row == NoSkinRow || mesh == nullptr || !IsRenderClothSection(*mesh, section)) {
+    if (row == NoSkinRow || mesh == nullptr || FindRenderClothSection(*mesh, section) == nullptr) {
         return SkinRecordOf(row);
     }
 
@@ -5572,7 +5562,16 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
 
         // 광선 추적 장면의 마스크(Docs/Design/RayScene 8.2.3절)다. 정적 메시 입력에만 있다.
         if (!meshless && meshInput == StaticMeshVertexInputName.hash && RayOpacityNeeded(traits)) {
-            return PrepareRayOpacityPass(*found, textureCount, *target);
+            if (const char* reason = PrepareRayOpacityPass(*found, textureCount, *target)) {
+                return reason;
+            }
+        }
+
+        // 광선 추적 장면의 히트에서 구하는 표면(Docs/Design/RayScene 8.3절)이다. 쿠킹하지 않은
+        // 프로젝트에는 없다.
+        if (!meshless && RayHitSurfaceNeeded(traits) &&
+            project_->Library().Facts().rayHitMaterials) {
+            return PrepareRayHitSurfacePass(*found, meshInput, textureCount, *target);
         }
 
         return nullptr;
@@ -7548,7 +7547,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 // 천 섹션은 SkinnedMeshCloth(38.5e절 RS12e — morph 없음), morph 메시는
                 // SkinnedMeshMorph 위치 전용 셰이더다(38.5c절 RS12c).
                 const bool clothSection =
-                    mesh != nullptr && IsRenderClothSection(*mesh, batch.section);
+                    mesh != nullptr && FindRenderClothSection(*mesh, batch.section) != nullptr;
                 const bool morphMesh =
                     !clothSection && mesh != nullptr && mesh->morphTargetCount != 0;
                 // Wireframe(42.5c절 RN6c)는 자기 엔진 셰이더가 열렸는가다.
@@ -7926,7 +7925,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 // 천 섹션은 SkinnedMeshCloth pass(38.5e절 RS12e — morph 없음), morph 메시는
                 // SkinnedMeshMorph pass다(38.5c절 RS12c — 같은 대체 규칙).
                 const bool clothSection =
-                    mesh != nullptr && IsRenderClothSection(*mesh, batch.section);
+                    mesh != nullptr && FindRenderClothSection(*mesh, batch.section) != nullptr;
                 const bool morphMesh =
                     !clothSection && mesh != nullptr && mesh->morphTargetCount != 0;
                 const auto inputPasses = [clothSection,
@@ -17250,7 +17249,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             RaySceneVisualizeInputs visualize;
             visualize.bindings = &bindings;
             visualize.sceneColor = output.sceneColor;
-            if (auto added = AddRaySceneVisualization(sceneFrame, scene, view.view, visualize);
+            const RayHitContext context{*renderScene, buffers,          *parameters,
+                                        imported,     importedTextures, viewIndex};
+            if (auto added =
+                    AddRaySceneVisualization(sceneFrame, scene, view.view, context, visualize);
                 !added) {
                 return added;
             }

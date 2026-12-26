@@ -17,6 +17,9 @@ inline constexpr char TriangleBuildSource[] = "/Engine/Private/RayTracing/RayTri
 inline constexpr char InstanceFillSource[] = "/Engine/Private/RayTracing/RayInstanceFill.rsf";
 inline constexpr char TraceSampleSource[] = "/Engine/Private/RayTracing/RaySceneTraceSample.rsf";
 inline constexpr char VisualizeSource[] = "/Engine/Private/RayTracing/RaySceneVisualize.rsf";
+inline constexpr char HitGatherSource[] = "/Engine/Private/RayTracing/RayHitGather.rsf";
+inline constexpr char SurfaceVisualizeSource[] =
+    "/Engine/Private/RayTracing/RaySurfaceVisualize.rsf";
 inline constexpr char ShadowTraceSource[] = "/Engine/Private/RayTracing/RayShadowTrace.rsf";
 inline constexpr char ShadowSurfaceSource[] = "/Engine/Private/RayTracing/RayShadowSurface.rsf";
 inline constexpr char ShadowPrepareSource[] = "/Engine/Private/RayTracing/RayShadowPrepare.rsf";
@@ -36,6 +39,13 @@ inline constexpr shader::ShaderParameterLayout TraceSampleLayouts[] = {
 inline constexpr shader::ShaderParameterLayout VisualizeLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<RaySceneVisualizeParameters>(),
+    shader::ShaderParameterLayoutOf<RaySceneVisualizeConstants>()};
+inline constexpr shader::ShaderParameterLayout HitGatherLayouts[] = {
+    shader::ShaderParameterLayoutOf<RayHitGatherParameters>(),
+    shader::ShaderParameterLayoutOf<RayHitGatherConstants>()};
+inline constexpr shader::ShaderParameterLayout SurfaceVisualizeLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<RaySurfaceVisualizeParameters>(),
     shader::ShaderParameterLayoutOf<RaySceneVisualizeConstants>()};
 inline constexpr shader::ShaderParameterLayout ShadowTraceLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -67,8 +77,8 @@ MakeType(shader::ShaderTypeName name, StringView source,
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
         name, source, name.name, shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
     desc.parameterLayouts = layouts;
-    // 장면을 만드는 CS와 그림자의 잡음을 없애는 CS는 광선을 쏘지 않지만, 장면을 읽을 수 있는
-    // 형식에만 있으면 된다.
+    // 장면을 만드는 CS, 히트를 모으는 CS, 그림자의 잡음을 없애는 CS는 광선을 쏘지 않지만, 장면을
+    // 읽을 수 있는 형식에만 있으면 된다.
     desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureRayQuery;
     return desc;
 }
@@ -81,6 +91,16 @@ inline constexpr shader::ShaderTypeDesc TraceSampleComputeDesc =
     MakeType(RaySceneTraceSampleComputeType, TraceSampleSource, TraceSampleLayouts);
 inline constexpr shader::ShaderTypeDesc VisualizeComputeDesc =
     MakeType(RaySceneVisualizeComputeType, VisualizeSource, VisualizeLayouts);
+inline constexpr shader::ShaderTypeDesc HitCountComputeDesc =
+    MakeType(RayHitCountComputeType, HitGatherSource, HitGatherLayouts);
+inline constexpr shader::ShaderTypeDesc HitPlaceComputeDesc =
+    MakeType(RayHitPlaceComputeType, HitGatherSource, HitGatherLayouts);
+inline constexpr shader::ShaderTypeDesc HitListComputeDesc =
+    MakeType(RayHitListComputeType, HitGatherSource, HitGatherLayouts);
+inline constexpr shader::ShaderTypeDesc HitTraceViewComputeDesc =
+    MakeType(RayHitTraceViewComputeType, SurfaceVisualizeSource, SurfaceVisualizeLayouts);
+inline constexpr shader::ShaderTypeDesc SurfaceVisualizeComputeDesc =
+    MakeType(RaySurfaceVisualizeComputeType, SurfaceVisualizeSource, SurfaceVisualizeLayouts);
 inline constexpr shader::ShaderTypeDesc ShadowTraceComputeDesc =
     MakeType(RayShadowTraceComputeType, ShadowTraceSource, ShadowTraceLayouts);
 inline constexpr shader::ShaderTypeDesc ShadowSurfaceComputeDesc =

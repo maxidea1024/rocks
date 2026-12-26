@@ -55,6 +55,9 @@ struct RaySceneSettings {
 // 장치와 셰이더 집합이 광선 추적 장면을 만들 수 있는가다(RaySceneCapsOf).
 struct RaySceneCaps {
     bool supported = false;
+    // 프로젝트의 셰이더 집합이 히트에서 머티리얼을 평가하는 셰이더를 쿠킹했다(대상 프로필의
+    // shaderSettings.rayHitMaterials — 8.3.4절).
+    bool hitMaterials = false;
 };
 
 } // namespace rocks::render

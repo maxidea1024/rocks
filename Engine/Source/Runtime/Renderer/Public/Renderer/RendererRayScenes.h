@@ -11,6 +11,7 @@
 #include <Renderer/IndirectLighting.h>
 #include <Renderer/RadiaRayTracingSettings.h>
 #include <Renderer/RayGeometryCache.h>
+#include <Renderer/RayHitBins.h>
 #include <Renderer/RayOpacityCache.h>
 #include <Renderer/RaySceneInstances.h>
 #include <Renderer/RaySceneSettings.h>
@@ -26,8 +27,8 @@ ROCKS_RENDERER_API bool ViewTracesRadiaRays(const ViewDesc& view, const Indirect
 inline constexpr uint64 RaySceneKeepFrames = 300;
 
 // 광선 추적 장면의 CPU 쪽이다(Docs/Design/RayScene 4장, RYD17): 메시마다의 BLAS 캐시와 마스크의
-// 불투명도 테이블 캐시 하나씩과 장면마다의 인스턴스를 갖고, 쓰는 view가 있을 때만 켠다. Renderer가
-// 하나를 갖는다.
+// 불투명도 테이블 캐시, 히트를 평가하는 묶음 하나씩과 장면마다의 인스턴스를 갖고, 쓰는 view가 있을
+// 때만 켠다. Renderer가 하나를 갖는다.
 //
 // 사용 예(Renderer::ApplyFrame):
 //   rayScenes.Update(scene, gpuScene, meshes, materials, packet.views, terrainLods, frame);
@@ -64,8 +65,16 @@ public:
         return settings_.enabled && caps_.supported;
     }
 
+    // 히트에서 머티리얼을 평가할 수 있는가다(8.3.4절).
+    bool HasHitMaterials() const noexcept {
+        return caps_.hitMaterials;
+    }
+
     // view의 Radia나 시각화가 하드웨어 광선을 쏘는가다. 거짓이면 Radia는 거리장을 추적한다.
     bool ViewTracesRays(const ViewDesc& view) const noexcept;
+
+    // view가 광선이 맞은 자리에서 머티리얼을 평가하는가다(8.3절).
+    bool ViewShadesRayHits(const ViewDesc& view) const noexcept;
 
     // 장면 적용 하나를 반영한다(GpuScene::Update와 지형 프레임 자료 뒤). terrainLods에 없는 view는
     // 지형을 넣지 않는다. shadowViews는 광선 추적 그림자를 쓰는 view다. 그 view도 장면을 갖는다.
@@ -78,6 +87,7 @@ public:
     void RemoveMesh(RenderMeshId id) noexcept {
         geometries_.RemoveMesh(id);
         opacity_.RemoveMesh(id);
+        hitBins_.RemoveMesh(id);
     }
 
     void RemoveScene(RenderSceneId scene) noexcept;
@@ -101,6 +111,11 @@ public:
 
     const RayOpacityCache& Opacity() const noexcept {
         return opacity_;
+    }
+
+    // 이번 적용에 히트를 평가하는 view가 없었으면 요청받은 묶음이 없다.
+    const RayHitBins& HitBins() const noexcept {
+        return hitBins_;
     }
 
     // 장면의 인스턴스다(켜져 있지 않거나 모르는 장면이면 null).
@@ -127,11 +142,13 @@ private:
     RayGeometryCache geometries_;
     // geometries_의 자리를 빌린다.
     RayOpacityCache opacity_;
+    RayHitBins hitBins_;
     Array<UniquePtr<SceneEntry>> scenes_;
     Array<RaySceneViewDesc> views_;
     uint64 lastRequestFrame_ = 0;
     bool active_ = false;
     bool unsupportedReported_ = false;
+    bool hitMaterialsReported_ = false;
 };
 
 } // namespace rocks::render

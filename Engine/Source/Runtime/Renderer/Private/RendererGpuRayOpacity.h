@@ -4,6 +4,7 @@
 #include <Renderer/RayVertexDeformer.h>
 #include <Renderer/RendererGpu.h>
 
+#include "RayMeshSources.h"
 #include "RendererMaterialDraw.h"
 #include "RendererMeshDraw.h"
 
@@ -36,15 +37,6 @@ private:
         const MaterialDraw* draw = nullptr;
     };
 
-    // 메시 하나의 정점과 index를 읽는 파라미터와 레코드의 stream 칸이다.
-    struct MeshSource {
-        const RenderMesh* mesh = nullptr;
-        const MeshPassParameters* parameters = nullptr;
-        GraphBuffer vertices;
-        GraphBuffer indices;
-        shader::ShaderUint4 streams[RayDeformStreamUint4Count] = {};
-    };
-
     struct Dispatch {
         RayOpacityJob job;
         uint32 evaluator = 0;
@@ -52,18 +44,14 @@ private:
     };
 
     Result<uint32> EvaluatorOf(const SceneGpuFrame& frame, RenderMaterialId id) noexcept;
-    Result<uint32> SourceOf(const SceneGpuFrame& frame, RenderMeshId id, const RenderMesh& mesh,
-                            Array<ImportedBuffer>& imported) noexcept;
     Result<GraphBufferView> UploadRecords(const SceneGpuFrame& frame) noexcept;
-    Result<void> FillParameters(const SceneGpuFrame& frame, GraphBufferView records,
-                                GraphPassAccesses& accesses) noexcept;
 
     RendererGpu& gpu_;
     SceneBuffers& buffers_;
     const MeshPassParameters& parameters_;
     Array<ImportedTexture>& importedTextures_;
     Array<Evaluator> evaluators_;
-    Array<MeshSource> sources_;
+    RayMeshSources sources_;
     Array<Dispatch> dispatches_;
 };
 

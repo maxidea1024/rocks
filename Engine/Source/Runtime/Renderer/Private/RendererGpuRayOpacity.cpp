@@ -91,56 +91,6 @@ Result<uint32> RendererGpu::RayOpacityPasses::EvaluatorOf(const SceneGpuFrame& f
     return Out::Success(static_cast<uint32>(evaluators_.Size() - 1));
 }
 
-// 메시의 버퍼 번호다. 쓸 수 없으면 NotReady다.
-Result<uint32> RendererGpu::RayOpacityPasses::SourceOf(const SceneGpuFrame& frame, RenderMeshId id,
-                                                       const RenderMesh& mesh,
-                                                       Array<ImportedBuffer>& imported) noexcept {
-    using Out = Result<uint32>;
-    for (uint32 index = 0; index < sources_.Size(); ++index) {
-        if (sources_[index].mesh == &mesh) {
-            return Out::Success(index);
-        }
-    }
-
-    MeshSource source;
-    source.mesh = &mesh;
-    if (mesh.streams.IsEmpty() || !EncodeRayDeformStreams(mesh, source.streams)) {
-        MeshState* const state = gpu_.MeshStateOf(id);
-        if (state != nullptr && !state->rayOpacityReported) {
-            state->rayOpacityReported = true;
-            Log::Warning(LogRenderer,
-                         "Mesh {Mesh} has vertex streams that ray tracing cannot read; rays see "
-                         "its masked surfaces without holes",
-                         id.slot.index);
-        }
-
-        return Out::Success(NotReady);
-    }
-
-    const RenderHandle vertexHandle{mesh.streams[0].buffer.slot};
-    const RenderHandle indexHandle{mesh.indices.buffer.slot};
-    auto vertexState = frame.handles.State(vertexHandle);
-    auto indexState = frame.handles.State(indexHandle);
-    if (!vertexState || vertexState.Value() != RenderResourceState::Ready || !indexState ||
-        indexState.Value() != RenderResourceState::Ready) {
-        return Out::Success(NotReady);
-    }
-
-    auto vertices = ImportBufferOnce(frame.graph, imported, vertexHandle, "RayMeshVertices");
-    auto indices = ImportBufferOnce(frame.graph, imported, indexHandle, "RayMeshIndices");
-    if (!vertices || !indices) {
-        return Out::Failure(!vertices ? vertices.Error() : indices.Error());
-    }
-
-    source.vertices = vertices.Value();
-    source.indices = indices.Value();
-    if (auto pushed = sources_.TryPushBack(source); !pushed) {
-        return Out::Failure(pushed.Error());
-    }
-
-    return Out::Success(static_cast<uint32>(sources_.Size() - 1));
-}
-
 Result<bool> RendererGpu::RayOpacityPasses::PlanOpacity(const SceneGpuFrame& frame,
                                                         const RayOpacityJob& job,
                                                         const RenderMesh& mesh,
@@ -151,9 +101,26 @@ Result<bool> RendererGpu::RayOpacityPasses::PlanOpacity(const SceneGpuFrame& fra
         return evaluator ? Out::Success(false) : Out::Failure(evaluator.Error());
     }
 
-    auto source = SourceOf(frame, job.key.mesh, mesh, imported);
-    if (!source || source.Value() == NotReady) {
-        return source ? Out::Success(false) : Out::Failure(source.Error());
+    auto source = sources_.Find(frame, mesh, imported);
+    if (!source) {
+        return Out::Failure(source.Error());
+    }
+
+    if (source.Value() == RayMeshSources::Unreadable) {
+        MeshState* const state = gpu_.MeshStateOf(job.key.mesh);
+        if (state != nullptr && !state->rayOpacityReported) {
+            state->rayOpacityReported = true;
+            Log::Warning(LogRenderer,
+                         "Mesh {Mesh} has vertex streams that ray tracing cannot read; rays see "
+                         "its masked surfaces without holes",
+                         job.key.mesh.slot.index);
+        }
+
+        return Out::Success(false);
+    }
+
+    if (source.Value() == RayMeshSources::NotReady) {
+        return Out::Success(false);
     }
 
     if (auto pushed = dispatches_.TryPushBack(Dispatch{job, evaluator.Value(), source.Value()});
@@ -174,7 +141,7 @@ RendererGpu::RayOpacityPasses::UploadRecords(const SceneGpuFrame& frame) noexcep
 
     for (usize index = 0; index < dispatches_.Size(); ++index) {
         const RayOpacityJob& job = dispatches_[index].job;
-        const MeshSource& source = sources_[dispatches_[index].source];
+        const RayMeshSource& source = sources_[dispatches_[index].source];
         const RenderMesh& mesh = *source.mesh;
         const uint32 indexBytes =
             static_cast<uint32>(graphics::IndexFormatSize(mesh.indices.format));
@@ -207,41 +174,12 @@ RendererGpu::RayOpacityPasses::UploadRecords(const SceneGpuFrame& frame) noexcep
     return frame.graph.CreateBufferView(buffer.Value(), view);
 }
 
-// 메시마다 장면 파라미터를 복사하고 정점과 index, 레코드를 더한다.
-Result<void> RendererGpu::RayOpacityPasses::FillParameters(const SceneGpuFrame& frame,
-                                                           GraphBufferView records,
-                                                           GraphPassAccesses& accesses) noexcept {
-    constexpr graphics::ResourceAccess Read = graphics::ResourceAccess::SrvCompute;
-    accesses.BufferView(records, Read);
-    for (MeshSource& source : sources_) {
-        graphics::BufferViewDesc raw;
-        raw.kind = graphics::BufferViewKind::Raw;
-        auto vertices = frame.graph.CreateBufferView(source.vertices, raw);
-        auto indices = frame.graph.CreateBufferView(source.indices, raw);
-        auto* const parameters = frame.graph.AllocateParameters<MeshPassParameters>();
-        if (!vertices || !indices || parameters == nullptr) {
-            return Result<void>::Failure(!vertices  ? vertices.Error()
-                                         : !indices ? indices.Error()
-                                                    : ErrorCode::OutOfMemory);
-        }
-
-        *parameters = parameters_;
-        parameters->rayDeformVertices.view = vertices.Value();
-        parameters->rayDeformIndices.view = indices.Value();
-        parameters->rayDeformRecords.view = records;
-        source.parameters = parameters;
-        accesses.BufferView(vertices.Value(), Read).BufferView(indices.Value(), Read);
-    }
-
-    return Result<void>::Success();
-}
-
 Result<void> RendererGpu::RayOpacityPasses::AddOpacityPass(const SceneGpuFrame& frame,
                                                            GraphBufferView output,
                                                            uint32& completed) noexcept {
     RenderGraph& graph = frame.graph;
     auto records = UploadRecords(frame);
-    auto bindings = gpu_.RayMaterialConstants(buffers_);
+    auto bindings = gpu_.RayMaterialConstants(buffers_, 0);
     if (!records || !bindings) {
         return Result<void>::Failure(!records ? records.Error() : bindings.Error());
     }
@@ -249,8 +187,11 @@ Result<void> RendererGpu::RayOpacityPasses::AddOpacityPass(const SceneGpuFrame& 
     GraphPassAccesses accesses(graph);
     DeclareRayMaterialResources(parameters_, accesses);
     accesses.BufferView(output, graphics::ResourceAccess::UavCompute);
-    if (auto filled = FillParameters(frame, records.Value(), accesses); !filled) {
-        return filled;
+    accesses.BufferView(records.Value(), graphics::ResourceAccess::SrvCompute);
+    MeshPassParameters base = parameters_;
+    base.rayDeformRecords.view = records.Value();
+    if (auto created = sources_.CreateParameters(graph, base, accesses); !created) {
+        return created;
     }
 
     Array<GraphTexture> declared(*gpu_.allocator_);
@@ -273,7 +214,7 @@ Result<void> RendererGpu::RayOpacityPasses::AddOpacityPass(const SceneGpuFrame& 
     for (usize index = 0; index < dispatches_.Size(); ++index) {
         const Dispatch& dispatch = dispatches_[index];
         const Evaluator& evaluator = evaluators_[dispatch.evaluator];
-        const MeshSource& source = sources_[dispatch.source];
+        const RayMeshSource& source = sources_[dispatch.source];
         RayOpacityRecord& record = list.Value()[index];
         record.material.pipeline = evaluator.pipeline;
         record.material.material = evaluator.draw;

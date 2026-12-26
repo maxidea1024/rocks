@@ -884,6 +884,25 @@ constexpr shader::ShaderTypeDesc MakeRayOpacity() noexcept {
 
 constexpr shader::ShaderTypeDesc RayOpacityComputeDesc = MakeRayOpacity();
 
+// 히트에서 표면을 구하는 CS(Docs/Design/RayScene 8.3.3절)의 거르기다. 프로젝트가 켠 쿠킹에만 있다.
+bool RayHitSurfaceShouldCompile(Span<const uint8> traitsBytes,
+                                shader::VertexInputTypeId vertexInputType, uint32 permutationId,
+                                const shader::ShaderFormatFacts& format) noexcept {
+    return format.rayHitMaterials && IsRayDeformVertexInput(vertexInputType) &&
+           MaterialPassShouldCompile<&RayHitSurfaceNeeded>(traitsBytes, vertexInputType,
+                                                           permutationId, format);
+}
+
+constexpr shader::ShaderTypeDesc MakeRayHitSurface() noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(
+        RayHitSurfaceComputeType, "/Engine/Private/RayTracing/RayHitSurface.rsf",
+        "RayHitSurfaceCompute", shader::ShaderStageCompute, &RayHitSurfaceShouldCompile, 0);
+    desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureRayQuery;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc RayHitSurfaceComputeDesc = MakeRayHitSurface();
+
 constexpr char RadiaCardCaptureSource[] = "/Engine/Private/Radia/RadiaCardCapture.rsf";
 constexpr shader::ShaderTypeDesc RadiaCardCaptureVertexDesc =
     MakeMaterialPass(RadiaCardCaptureVertexType, RadiaCardCaptureSource, "RadiaCardCaptureVertex",
@@ -3732,12 +3751,18 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &distance_field_trace::VisualizeGlobalComputeDesc,
     &distance_field_trace::VisualizeMeshComputeDesc,
     &distance_field_trace::VisualizeApplyPixelDesc,
-    // 광선 추적 장면을 만들고 대조하고 그리는 CS 다섯과 그림자의 CS 여섯이다(Docs/Design/RayScene
-    // 4·7장).
+    // 광선 추적 장면을 만들고 대조하고 그리는 CS, 히트의 표면 CS, 그림자의
+    // CS다(Docs/Design/RayScene 4·7·8장).
     &ray_scene::TriangleBuildComputeDesc,
     &ray_scene::InstanceFillComputeDesc,
     &RayVertexDeformComputeDesc,
     &RayOpacityComputeDesc,
+    &RayHitSurfaceComputeDesc,
+    &ray_scene::HitCountComputeDesc,
+    &ray_scene::HitPlaceComputeDesc,
+    &ray_scene::HitListComputeDesc,
+    &ray_scene::HitTraceViewComputeDesc,
+    &ray_scene::SurfaceVisualizeComputeDesc,
     &ray_scene::TraceSampleComputeDesc,
     &ray_scene::VisualizeComputeDesc,
     &ray_scene::ShadowTraceComputeDesc,
@@ -4105,6 +4130,10 @@ bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32
         return IsRayDeformVertexInput(Input);
     }
 
+    if (type.nameHash == RayHitSurfaceComputeType.hash) {
+        return format.rayHitMaterials && IsRayDeformVertexInput(Input);
+    }
+
     if (type.nameHash == RayOpacityComputeType.hash) {
         return Input == StaticMeshVertexInputName.hash;
     }
@@ -4355,6 +4384,11 @@ bool RayVertexDeformNeeded(const material::MaterialShaderTraitsFixed& traits) no
 
 bool RayOpacityNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return traits.domain == MaterialDomain::Surface && traits.usesOpacityMask;
+}
+
+bool RayHitSurfaceNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Surface && !TranslucentPassNeeded(traits) &&
+           !SingleLayerWaterPassNeeded(traits) && !SkyPassNeeded(traits);
 }
 
 bool HitProxyMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {

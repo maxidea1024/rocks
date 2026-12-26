@@ -164,6 +164,26 @@ constexpr EditorViewportVisualizationItem RaySceneItems[] = {
      Loc("EditorViewport.Visualization.RaySceneMasksToolTip",
          "Shows opaque sections in gray, masked in green and translucent in blue, with back faces "
          "tinted red")},
+    {EditorViewportVisualization::Of(render::RaySceneVisualization::SurfaceDiffuse),
+     Loc("EditorViewport.Visualization.RaySceneSurfaceDiffuse", "Diffuse Color at Hits"),
+     Loc("EditorViewport.Visualization.RaySceneSurfaceDiffuseToolTip",
+         "Shows the diffuse color of the materials where the camera rays hit")},
+    {EditorViewportVisualization::Of(render::RaySceneVisualization::SurfaceSpecular),
+     Loc("EditorViewport.Visualization.RaySceneSurfaceSpecular", "Specular Color at Hits"),
+     Loc("EditorViewport.Visualization.RaySceneSurfaceSpecularToolTip",
+         "Shows the specular color of the materials where the camera rays hit")},
+    {EditorViewportVisualization::Of(render::RaySceneVisualization::SurfaceRoughness),
+     Loc("EditorViewport.Visualization.RaySceneSurfaceRoughness", "Roughness at Hits"),
+     Loc("EditorViewport.Visualization.RaySceneSurfaceRoughnessToolTip",
+         "Shows the roughness of the materials where the camera rays hit")},
+    {EditorViewportVisualization::Of(render::RaySceneVisualization::SurfaceNormal),
+     Loc("EditorViewport.Visualization.RaySceneSurfaceNormal", "Material Normals at Hits"),
+     Loc("EditorViewport.Visualization.RaySceneSurfaceNormalToolTip",
+         "Shows the normals the materials give where the camera rays hit")},
+    {EditorViewportVisualization::Of(render::RaySceneVisualization::SurfaceEmissive),
+     Loc("EditorViewport.Visualization.RaySceneSurfaceEmissive", "Emissive Color at Hits"),
+     Loc("EditorViewport.Visualization.RaySceneSurfaceEmissiveToolTip",
+         "Shows the light the materials give off where the camera rays hit")},
 };
 
 constexpr EditorViewportVisualizationMenu Menus[] = {

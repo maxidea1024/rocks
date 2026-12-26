@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <Renderer/ElementRangeAllocator.h>
 #include <Renderer/RayGeometryCache.h>
+#include <Renderer/RayHitBins.h>
 #include <Renderer/RaySceneTypes.h>
 #include <Renderer/TerrainMaterialPick.h>
 #include <ShaderCore/ShaderParameterTypes.h>
@@ -42,11 +43,14 @@ class ROCKS_RENDERER_API RaySceneTerrain {
 public:
     // AddView가 읽고 채우는 장면의 테이블들이다.
     struct Input {
+        RenderSceneId scene;
         const RenderTerrainTable& table;
         const RenderMaterialTable& materials;
         RayGeometryCache& geometries;
         RaySceneRecords& records;
         const RaySceneSettings& settings;
+        // 있으면 component마다 히트에서 평가할 묶음을 받는다.
+        RayHitBins* hitBins = nullptr;
         uint64 frame = 0;
     };
 
@@ -67,6 +71,7 @@ private:
     struct Row {
         RayDeformedGeometryRef geometry;
         ElementRange record;
+        RayHitBinRef hitBin;
         // 마지막으로 쓴 기록이다.
         shader::ShaderUint4 value{};
     };

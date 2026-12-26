@@ -117,9 +117,23 @@ enum class RaySceneVisualization : uint8 {
     Triangles = 3,
     Distance = 4,
     // 구획의 종류다: 불투명 회색, 마스크 초록, 반투명 파랑. 뒷면은 빨강을 섞는다.
-    Masks = 5
+    Masks = 5,
+    // 맞은 자리에서 머티리얼을 평가한 표면이다: 확산색, 정면 반사색, 거칠기, 셰이딩 법선, 자체발광.
+    // 표면을 구하지 못한 자리는 자홍색이다. 대상 프로필의 shaderSettings.rayHitMaterials로 쿠킹한
+    // 셰이더가 필요하다.
+    SurfaceDiffuse = 6,
+    SurfaceSpecular = 7,
+    SurfaceRoughness = 8,
+    SurfaceNormal = 9,
+    SurfaceEmissive = 10
 };
-inline constexpr uint8 LastRaySceneVisualization = static_cast<uint8>(RaySceneVisualization::Masks);
+inline constexpr uint8 LastRaySceneVisualization =
+    static_cast<uint8>(RaySceneVisualization::SurfaceEmissive);
+
+// 맞은 자리에서 머티리얼을 평가해야 그릴 수 있는 종류인가다.
+constexpr bool ShowsRaySurface(RaySceneVisualization mode) noexcept {
+    return mode >= RaySceneVisualization::SurfaceDiffuse;
+}
 
 // Radia 시각화다(Renderer 37.5f절 4.3·37.5j절 5 — UE r.Lumen.Visualize). CardPlacement는 메시마다
 // 놓은 surface cache 카드의 상자를 장면 위에 그린다. 나머지는 카메라 광선이 거리장에서 맞은 자리를

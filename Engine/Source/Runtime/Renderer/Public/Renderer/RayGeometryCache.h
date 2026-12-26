@@ -54,6 +54,8 @@ struct RayTerrainGeometry {
     constexpr bool IsTerrain() const noexcept {
         return sideVertices != 0;
     }
+
+    bool operator==(const RayTerrainGeometry&) const noexcept = default;
 };
 
 // BLAS 하나의 상태다. 메시마다 하나이거나, 움직이는 표면이면 인스턴스마다 하나다(4.7절).

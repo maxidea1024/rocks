@@ -10,6 +10,8 @@
 //   if (hit.found) { ... hit.normal, hit.sceneRow ... }
 #pragma once
 
+#define RAY_SCENE_COMMON 1
+
 #include "/Engine/Private/Math/UnitVectorEncoding.rsh"
 #include "/Engine/Private/RayTracing/RayOpacityTable.rsh"
 #include "/Engine/Private/RayTracing/RayQueryCommon.rsh"
@@ -28,6 +30,9 @@ struct RaySceneHit {
     uint flags;
     // 삼각형 테이블의 자리다.
     uint triangleNumber;
+    // 구획 테이블의 자리와 구획 안의 삼각형이다.
+    uint geometry;
+    uint primitive;
     float2 barycentrics;
     // 앞면 쪽을 보는 world 면 법선이다. 광선 쪽으로 돌리지 않는다.
     float3 normal;
@@ -85,13 +90,15 @@ RaySceneHit TraceRayScene(RayDesc ray, uint rayFlags, uint mask) {
     hit.section = 0u;
     hit.flags = 0u;
     hit.triangleNumber = 0u;
+    hit.geometry = committed.geometry;
+    hit.primitive = committed.primitive;
     hit.barycentrics = committed.barycentrics;
     hit.normal = float3(0.0, 0.0, 0.0);
     hit.frontFace = committed.frontFace;
     hit.localPosition = float3(0.0, 0.0, 0.0);
     if (committed.hit) {
         const uint4 geometry = rayGeometries[committed.geometry];
-        hit.flags = geometry.y;
+        hit.flags = geometry.y & RayGeometryFlagMask;
         hit.section = geometry.z;
         hit.triangleNumber = geometry.x + committed.primitive;
         const uint encoded = rayTriangles.Load(hit.triangleNumber * RayTriangleBytes);

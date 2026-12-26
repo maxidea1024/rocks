@@ -1103,6 +1103,7 @@ ShaderFormatFacts MakeShaderFormatFacts(const ShaderFormatDefinition& definition
     facts.renderPaths = definition.renderPaths;
     facts.dualSourceBlending = definition.dualSourceBlending;
     facts.staticLighting = definition.staticLighting;
+    facts.rayHitMaterials = definition.rayHitMaterials;
     return facts;
 }
 

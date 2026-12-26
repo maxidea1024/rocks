@@ -1,6 +1,7 @@
 #include "RaySceneSections.h"
 
 #include <RenderData/SceneChangeList.h>
+#include <Renderer/RayHitBins.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Shared/RaySceneLayout.h>
@@ -29,6 +30,11 @@ uint32 RayGeometryFlagsOf(const RenderMaterial* material) noexcept {
     }
 
     return flags;
+}
+
+uint32 RayGeometryValueOf(uint32 flags, uint32 hitBin) noexcept {
+    const uint32 number = hitBin == NoRayHitBin ? 0u : hitBin + 1u;
+    return (flags & RayGeometryFlagMask) | number << RayGeometryBinShift;
 }
 
 void AddRaySection(uint32 sectionFlags, uint32 rowFlags, bool first, uint32& firstFlags,

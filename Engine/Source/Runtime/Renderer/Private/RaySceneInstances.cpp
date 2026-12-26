@@ -18,18 +18,22 @@ namespace rocks::render {
 
 namespace {
 
+// 구획이 그리는 머티리얼이다. 그리지 않는 구획은 빈 id다.
+RenderMaterialId SectionMaterialOf(const RenderScene& scene, const RenderMaterialTable& materials,
+                                   uint32 row, uint32 section) noexcept {
+    const SectionMaterialChoice choice = scene.SectionStates(row)[section].choice;
+    if (choice == SectionMaterialChoice::Own) {
+        return scene.SectionMaterials(row)[section];
+    }
+
+    return choice == SectionMaterialChoice::EngineDefault ? materials.EngineDefault()
+                                                          : RenderMaterialId{};
+}
+
 // 구획의 flag다. 그리지 않는 구획은 RayGeometryHidden이다.
 uint32 SectionFlagsOf(const RenderScene& scene, const RenderMaterialTable& materials, uint32 row,
                       uint32 section) noexcept {
-    const SectionMaterialChoice choice = scene.SectionStates(row)[section].choice;
-    const RenderMaterial* material = nullptr;
-    if (choice == SectionMaterialChoice::Own) {
-        material = materials.Find(scene.SectionMaterials(row)[section]);
-    } else if (choice == SectionMaterialChoice::EngineDefault) {
-        material = materials.FindEngineDefault();
-    }
-
-    return RayGeometryFlagsOf(material);
+    return RayGeometryFlagsOf(materials.Find(SectionMaterialOf(scene, materials, row, section)));
 }
 
 } // namespace
@@ -66,7 +70,7 @@ RaySurfaceKind RaySurfaceOf(const RenderScene& scene, uint32 row,
 
 RaySceneInstances::RaySceneInstances(Allocator& allocator) noexcept
     : rows_(allocator), views_(allocator), candidates_(allocator), records_(allocator),
-      opacityRefs_(allocator), maskedRecords_(allocator), terrain_(allocator) {
+      opacityRefs_(allocator), hitRefs_(allocator), maskedRecords_(allocator), terrain_(allocator) {
 }
 
 Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene& gpuScene,
@@ -74,7 +78,8 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
                                        const RenderMaterialTable& materials,
                                        RayGeometryCache& geometries, RayOpacityCache& opacity,
                                        Span<const RaySceneViewDesc> views,
-                                       const RaySceneSettings& settings, uint64 frame) noexcept {
+                                       const RaySceneSettings& settings, uint64 frame,
+                                       RayHitBins* hitBins) noexcept {
     ++update_;
     maskedRecords_.Clear();
     views_.Clear();
@@ -94,8 +99,8 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
     }
 
     terrain_.BeginUpdate(scene.Terrains(), views, records_);
-    const RaySceneTerrain::Input terrain{scene.Terrains(), materials, geometries,
-                                         records_,         settings,  frame};
+    const RaySceneTerrain::Input terrain{scene.Id(), scene.Terrains(), materials, geometries,
+                                         records_,   settings,         hitBins,   frame};
     for (const RaySceneViewDesc& view : views) {
         RaySceneViewInstances out;
         out.view = view.view;
@@ -166,6 +171,12 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
                 }
             }
 
+            if (hitBins != nullptr && entry.hitUpdate != update_) {
+                if (auto requested = RequestHits(scene, materials, *hitBins, row); !requested) {
+                    return requested;
+                }
+            }
+
             graphics::RayInstance instance;
             instance.SetId(gpuRow, static_cast<uint8>(entry.traits.mask));
             instance.SetHitGroup(entry.records.first, RayInstanceFlagsOf(entry.traits));
@@ -226,8 +237,9 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
     }
 
     if (opacityRefs_.Size() < records_.Values().Size()) {
-        if (auto sized = opacityRefs_.TryResize(records_.Values().Size()); !sized) {
-            return sized;
+        const usize size = records_.Values().Size();
+        if (!hitRefs_.TryResize(size) || !opacityRefs_.TryResize(size)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
 
@@ -247,6 +259,7 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
         AddRaySection(sectionFlags, flags, record == entry.records.first, firstFlags, traits);
         records_.Set(record, shader::ShaderUint4{triangle, sectionFlags, section, 0});
         opacityRefs_[record] = RayOpacityRef{};
+        hitRefs_[record] = RayHitBinRef{};
         masked = masked || (sectionFlags & RayGeometryMasked) != 0;
         triangle += triangles;
         ++record;
@@ -302,6 +315,48 @@ Result<void> RaySceneInstances::RequestOpacity(const RenderScene& scene,
     }
 
     entry.opacityUpdate = update_;
+    return Result<void>::Success();
+}
+
+// 구획마다 히트에서 평가할 묶음을 요청하고 번호를 기록에 적는다.
+Result<void> RaySceneInstances::RequestHits(const RenderScene& scene,
+                                            const RenderMaterialTable& materials,
+                                            RayHitBins& hitBins, uint32 row) noexcept {
+    Row& entry = rows_[row];
+    if (auto reserved = records_.Reserve(entry.records.count); !reserved) {
+        return reserved;
+    }
+
+    RayHitBinKey key;
+    key.mesh = scene.Mesh(row);
+    if (scene.Kind(row) == RenderInstanceKind::SkinnedMesh) {
+        key.scene = scene.Id();
+        key.row = row;
+    }
+
+    for (uint32 index = 0; index < entry.records.count; ++index) {
+        const uint32 record = entry.records.first + index;
+        shader::ShaderUint4 value = records_.Values()[record];
+        key.section = value.z;
+        key.material = SectionMaterialOf(scene, materials, row, key.section);
+        const RenderMaterial* const material = materials.Find(key.material);
+        uint32 bin = NoRayHitBin;
+        if (material != nullptr && RayHitSurfaceNeeded(material->traits)) {
+            if (auto requested = hitBins.Request(hitRefs_[record], key); !requested) {
+                return requested;
+            }
+
+            bin = hitBins.NumberOf(hitRefs_[record]);
+        }
+
+        const uint32 second = RayGeometryValueOf(value.y, bin);
+        if (value.y != second) {
+            value.y = second;
+            records_.Set(record, value);
+        }
+    }
+
+    entry.hitUpdate = update_;
     return Result<void>::Success();
 }
 

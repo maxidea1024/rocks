@@ -12,6 +12,7 @@
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderTerrainTable.h>
 #include <Renderer/TerrainLod.h>
+#include <RendererShaders/RendererShaderTypes.h>
 
 #include "RaySceneSections.h"
 
@@ -186,8 +187,22 @@ Result<void> RaySceneTerrain::AddView(const Input& input, const RaySceneViewDesc
             continue;
         }
 
+        uint32 hitBin = NoRayHitBin;
+        if (input.hitBins != nullptr && RayHitSurfaceNeeded(pick.material->traits)) {
+            RayHitBinKey key;
+            key.material = pick.id;
+            key.scene = input.scene;
+            key.row = row;
+            key.view = view.view;
+            if (auto requested = input.hitBins->Request(entry.hitBin, key, shape); !requested) {
+                return requested;
+            }
+
+            hitBin = input.hitBins->NumberOf(entry.hitBin);
+        }
+
         const shader::ShaderUint4 value{input.geometries.Slot(slot.Value()).firstTriangle,
-                                        sectionFlags, 0u, 0u};
+                                        RayGeometryValueOf(sectionFlags, hitBin), 0u, 0u};
         const bool fresh = entry.record.count == 0;
         auto held = input.records.Resize(entry.record, 1);
         if (!held) {

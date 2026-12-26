@@ -34,7 +34,7 @@ constexpr uint32 SeenMask = RayMaskOpaque | RayMaskOpaqueReflection;
 //   REQUIRE(bench.Apply());
 struct Bench {
     Bench() noexcept
-        : geometries(draw.allocator), opacity(draw.allocator, geometries),
+        : geometries(draw.allocator), opacity(draw.allocator, geometries), hits(draw.allocator),
           instances(draw.allocator), ready(draw.ready) {
     }
 
@@ -57,6 +57,7 @@ struct Bench {
         draw.gpu.MarkUploaded();
         geometries.BeginRequests(draw.frame);
         opacity.BeginRequests(draw.frame);
+        hits.BeginRequests(draw.frame);
         RaySceneViewDesc views[2];
         for (uint32 view = 0; view < 2; ++view) {
             views[view].view = view == 0 ? FirstView : SecondView;
@@ -68,7 +69,7 @@ struct Bench {
                instances
                    .Update(draw.scene, draw.gpu, draw.meshes, draw.materials.table, geometries,
                            opacity, Span<const RaySceneViewDesc>(views, viewCount), settings,
-                           draw.frame)
+                           draw.frame, shadesHits ? &hits : nullptr)
                    .IsOk();
     }
 
@@ -117,10 +118,12 @@ struct Bench {
     RenderMaterialId material = renderer_test::DrawMaterialId;
     RayGeometryCache geometries;
     RayOpacityCache opacity;
+    RayHitBins hits;
     RaySceneInstances instances;
     RaySceneSettings settings;
     float lods[2][2] = {};
     uint32 viewCount = 1;
+    bool shadesHits = false;
     bool ready = false;
 };
 
@@ -274,6 +277,38 @@ TEST(RaySceneTerrain_ViewsOwnTheirGeometry) {
     REQUIRE(bench.Apply());
     CHECK(bench.instances.Candidates().Size() == 4);
     CHECK(bench.instances.Records().Size() == records);
+}
+
+// 히트의 묶음은 view와 component마다 따로이고, 요청할 때마다 그 LOD의 격자를 갖는다.
+TEST(RaySceneTerrain_HitBinsBelongToTheView) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.viewCount = 2;
+    bench.shadesHits = true;
+    bench.lods[1][0] = 2.0f;
+    REQUIRE(bench.AddPair());
+    REQUIRE(bench.instances.Candidates().Size() == 4);
+    CHECK(bench.hits.Count() == 4);
+    for (usize index = 0; index < 4; ++index) {
+        const uint32 second = bench.instances.Records()[bench.RecordOf(index)].y;
+        CHECK((second & RayGeometryFlagMask) == RayGeometryCastShadow);
+        const uint32 number = (second >> RayGeometryBinShift) - 1;
+        REQUIRE(number < bench.hits.Count() && bench.hits.IsRequested(number));
+        const RayHitBin& bin = bench.hits.Bin(number);
+        CHECK(bin.key.view == (index < 2 ? FirstView : SecondView));
+        CHECK(bin.key.row == index % 2 && bin.key.mesh.IsNull());
+        CHECK(bin.key.material == renderer_test::DrawMaterialId);
+        CHECK(bin.key.scene == bench.draw.scene.Id());
+        CHECK(bin.terrain == bench.geometries.Slot(bench.SlotOf(index)).terrain);
+    }
+
+    const uint32 number =
+        (bench.instances.Records()[bench.RecordOf(2)].y >> RayGeometryBinShift) - 1;
+    CHECK(bench.hits.Bin(number).terrain.sideVertices == 16);
+    bench.lods[1][0] = 1.0f;
+    REQUIRE(bench.Apply());
+    CHECK((bench.instances.Records()[bench.RecordOf(2)].y >> RayGeometryBinShift) - 1 == number);
+    CHECK(bench.hits.Bin(number).terrain.sideVertices == 32);
 }
 
 // 숨긴 component와 그림자 설정이 마스크를 정하고, 끈 설정과 LOD가 없는 view에는 지형이 없다.

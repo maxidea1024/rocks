@@ -25,7 +25,8 @@ ROCKS_RAY_SCENE_CONSTANT RayMaskTranslucentShadow = 8u;
 ROCKS_RAY_SCENE_CONSTANT RayMaskOpaqueReflection = 16u;
 
 // ---- 구획 테이블: (인스턴스, 삼각형이 있는 구획)마다 uint4 하나 ----
-// x = 삼각형 테이블의 첫 삼각형, y = 아래 flag, z = 메시의 구획 번호, w = 불투명도 테이블의 자리다(8.2.1절).
+// x = 삼각형 테이블의 첫 삼각형, y = 아래 flag | (히트를 평가할 묶음의 번호 + 1) << RayGeometryBinShift(8.3.1절, 0은 묶음
+// 없음), z = 메시의 구획 번호, w = 불투명도 테이블의 자리다(8.2.1절).
 ROCKS_RAY_SCENE_CONSTANT RayGeometryUint4Count = 1u;
 ROCKS_RAY_SCENE_CONSTANT RayGeometryMasked = 1u;
 ROCKS_RAY_SCENE_CONSTANT RayGeometryTwoSided = 2u;
@@ -33,6 +34,8 @@ ROCKS_RAY_SCENE_CONSTANT RayGeometryCastShadow = 4u;
 ROCKS_RAY_SCENE_CONSTANT RayGeometryTranslucent = 8u;
 // 장면에 없는 구획이다(기다리는 머티리얼, 하늘, 물). 셰이더가 후보를 받지 않는다.
 ROCKS_RAY_SCENE_CONSTANT RayGeometryHidden = 16u;
+ROCKS_RAY_SCENE_CONSTANT RayGeometryFlagMask = 255u;
+ROCKS_RAY_SCENE_CONSTANT RayGeometryBinShift = 8u;
 
 // ---- 삼각형 테이블: 삼각형마다 4 byte(local 면 법선의 8면체 16 + 16 bit) ----
 ROCKS_RAY_SCENE_CONSTANT RayTriangleBytes = 4u;
@@ -52,6 +55,27 @@ ROCKS_RAY_SCENE_CONSTANT RayOpacityRecordUint4Count = 8u;
 ROCKS_RAY_SCENE_CONSTANT RayOpacityStreamsUint4 = 2u;
 ROCKS_RAY_SCENE_CONSTANT RayOpacityGroupSize = 64u;
 
+// ---- 히트의 표면(8.3절): 광선 번호마다 히트 기록 하나와 표면 하나 ----
+// 히트 기록(RayTracing/RayHitRecord.rsh): 구획 테이블의 자리 | 앞면(맞지 않았으면 RayHitNone), GPU Scene 행, 삼각형,
+// 무게 둘, 방향, 거리, 광선의 폭이다.
+ROCKS_RAY_SCENE_CONSTANT RayHitRecordBytes = 32u;
+ROCKS_RAY_SCENE_CONSTANT RayHitNone = 4294967295u;
+ROCKS_RAY_SCENE_CONSTANT RayHitFrontFace = 2147483648u;
+// 표면(RayTracing/RaySurface.rsh)의 첫 word는 거칠기(16 bit) | 셰이딩 모델 | 있음이다.
+ROCKS_RAY_SCENE_CONSTANT RaySurfaceBytes = 32u;
+ROCKS_RAY_SCENE_CONSTANT RaySurfaceFound = 2147483648u;
+ROCKS_RAY_SCENE_CONSTANT RaySurfaceModelShift = 16u;
+ROCKS_RAY_SCENE_CONSTANT RaySurfaceModelMask = 15u;
+// 묶음 목록의 칸(수, 시작)과 간접 dispatch 인자의 byte다. 목록은 묶음 수 + 1칸 뒤에 온다.
+ROCKS_RAY_SCENE_CONSTANT RayHitBinBytes = 8u;
+ROCKS_RAY_SCENE_CONSTANT RayHitArgumentBytes = 12u;
+ROCKS_RAY_SCENE_CONSTANT RayHitGroupSize = 64u;
+// 평가 레코드(CPU → RayHitSurface.rsf): 묶음마다 uint4 일곱이다.
+// 0 = (구획의 첫 index의 byte, index 하나의 byte, 묶음 번호, 묶음 수), 그 뒤 여섯은 움직이는 표면의 레코드와 같은
+// stream 칸이다.
+ROCKS_RAY_SCENE_CONSTANT RayHitSurfaceRecordUint4Count = 7u;
+ROCKS_RAY_SCENE_CONSTANT RayHitSurfaceStreamsUint4 = 1u;
+
 // ---- 인스턴스 서술자(CPU → RayInstanceFill.rsf): 인스턴스마다 uint4 하나 ----
 // RayInstance의 뒤 네 word와 같다: 행 | 마스크 << 24, 첫 구획 | flag << 24, BLAS 주소의 아래·위 32 bit.
 ROCKS_RAY_SCENE_CONSTANT RayInstanceRowMask = 16777215u;
@@ -63,8 +87,7 @@ ROCKS_RAY_SCENE_CONSTANT RayInstanceBytes = 64u;
 // (첫 byte, stride | 형식 << 16)이다. 형식 0은 stream이 없는 location이다.
 ROCKS_RAY_SCENE_CONSTANT RayDeformRecordUint4Count = 7u;
 ROCKS_RAY_SCENE_CONSTANT RayDeformStreamsUint4 = 1u;
-// 지형은 첫 stream 칸이 (subsection 한 변의 정점 수, 한 변의 subsection 수, LOD bias, 0)이다(4.8절).
-ROCKS_RAY_SCENE_CONSTANT RayDeformTerrainUint4 = 1u;
+// 지형은 정점 버퍼가 없고, 첫 stream 칸이 (subsection 한 변의 정점 수, 한 변의 subsection 수, LOD bias, 0)이다(4.8절).
 ROCKS_RAY_SCENE_CONSTANT RayDeformLocationCount = 12u;
 ROCKS_RAY_SCENE_CONSTANT RayDeformStrideMask = 65535u;
 // 쓴 정점 하나의 byte다(local 위치 float3).
@@ -89,6 +112,12 @@ ROCKS_RAY_SCENE_CONSTANT RaySceneVisualizeInstances = 2u;
 ROCKS_RAY_SCENE_CONSTANT RaySceneVisualizeTriangles = 3u;
 ROCKS_RAY_SCENE_CONSTANT RaySceneVisualizeDistance = 4u;
 ROCKS_RAY_SCENE_CONSTANT RaySceneVisualizeMasks = 5u;
+// 히트에서 머티리얼을 평가한 표면이다(8.3.5절).
+ROCKS_RAY_SCENE_CONSTANT RaySceneVisualizeSurfaceDiffuse = 6u;
+ROCKS_RAY_SCENE_CONSTANT RaySceneVisualizeSurfaceSpecular = 7u;
+ROCKS_RAY_SCENE_CONSTANT RaySceneVisualizeSurfaceRoughness = 8u;
+ROCKS_RAY_SCENE_CONSTANT RaySceneVisualizeSurfaceNormal = 9u;
+ROCKS_RAY_SCENE_CONSTANT RaySceneVisualizeSurfaceEmissive = 10u;
 
 // ---- 광선 추적 그림자의 flag(RayShadowTrace.rsf의 rayShadowControl.w) ----
 // 광원이 투과를 켰다.
@@ -130,6 +159,10 @@ ROCKS_SHADER_STATIC_ASSERT(RayOpacityPlaceMask == (1u << RayOpacityLevelShift) -
                            "the opacity table place fills the bits below the level");
 ROCKS_SHADER_STATIC_ASSERT(RayOpacityRecordUint4Count == RayOpacityStreamsUint4 + RayDeformLocationCount / 2u,
                            "an opacity record holds two locations per uint4");
+ROCKS_SHADER_STATIC_ASSERT(RayGeometryFlagMask == (1u << RayGeometryBinShift) - 1u,
+                           "the bin of a section fills the bits above its flags");
+ROCKS_SHADER_STATIC_ASSERT(RayHitSurfaceRecordUint4Count == RayHitSurfaceStreamsUint4 + RayDeformLocationCount / 2u,
+                           "a hit surface record holds two locations per uint4");
 ROCKS_SHADER_STATIC_ASSERT(RayDeformRecordUint4Count == RayDeformStreamsUint4 + RayDeformLocationCount / 2u,
                            "a deform record holds two locations per uint4");
 

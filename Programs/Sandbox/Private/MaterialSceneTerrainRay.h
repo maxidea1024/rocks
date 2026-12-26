@@ -6,9 +6,10 @@
 #include <Core/Memory/Allocator.h>
 
 // 장면 RT(광선 추적 장면의 지형 — Docs/Design/RayScene 4.8절)다. 장면 TR과 같은 절차 지형 2×2
-// component를 법선 시각화 view 하나로 프레임 다섯 그린다: (1) heightmap은 예약만 했다, (2) 텍스처를
-// 이었고 강제 LOD 1, (3) 그대로, (4) 강제 LOD 0, (5) 강제 LOD 0에 광선 추적의 LOD bias 1. 장치에
-// ray query가 없으면 그리지 않는다.
+// component를 법선 시각화 view 하나로 그린다: (1) heightmap은 예약만 했다, (2) 텍스처를
+// 이었고 강제 LOD 1, (3) 그대로, (4) 강제 LOD 0, (5) 강제 LOD 0에 광선 추적의 LOD bias 1. 그 뒤 두
+// 프레임은 강제 LOD 0의 GBuffer와, 히트에서 평가한 셰이딩 법선이다. 장치에 ray query가 없으면
+// 그리지 않는다.
 namespace sandbox {
 
 enum : rocks::uint32 {
@@ -17,7 +18,9 @@ enum : rocks::uint32 {
     TerrainRaySceneUnchanged = 2,
     TerrainRaySceneFiner = 3,
     TerrainRaySceneBiased = 4,
-    TerrainRaySceneFrames = 5
+    TerrainRaySceneRaster = 5,
+    TerrainRaySceneSurface = 6,
+    TerrainRaySceneFrames = 7
 };
 
 struct TerrainRaySceneReadback {
@@ -33,15 +36,19 @@ struct TerrainRaySceneReadback {
         rocks::uint32 updated = 0;
     };
 
-    explicit TerrainRaySceneReadback(rocks::Allocator& allocator) noexcept : frames(allocator) {
+    explicit TerrainRaySceneReadback(rocks::Allocator& allocator) noexcept
+        : gbufferA(allocator), frames(allocator) {
     }
 
-    // 장치가 광선을 추적하는가와, 프레임을 모두 그렸는가다.
+    // 장치가 광선을 추적하는가, 쿠킹에 히트의 셰이더가 있는가, 프레임을 모두 그렸는가다.
     bool traces = false;
+    bool shadesHits = false;
     bool present = false;
     // 정사각형 화면의 한 변과 카메라 자리다(화각 90도, +X를 본다).
     rocks::int32 size = 0;
     rocks::Vec3d camera;
+    // TerrainRaySceneRaster 프레임의 GBuffer A(RGB10A2Unorm)다.
+    rocks::Array<rocks::uint8> gbufferA;
     rocks::Array<Frame> frames;
 };
 
@@ -49,6 +56,7 @@ using TerrainRaySceneCheck = void (*)(bool, const char*) noexcept;
 
 // (a) heightmap을 기다리는 동안 지형은 광선에 없다. (b) 바뀐 것이 없는 프레임은 BLAS를 빌드하지도
 // 고치지도 않는다. (c) 픽셀마다 법선이 heightmap의 그 LOD로 편 삼각형을 CPU가 추적한 값과 같다.
+// (d) 히트에서 평가한 셰이딩 법선이 GBuffer와 같다.
 void CheckTerrainRayScene(const TerrainRaySceneReadback& run, TerrainRaySceneCheck check) noexcept;
 
 } // namespace sandbox

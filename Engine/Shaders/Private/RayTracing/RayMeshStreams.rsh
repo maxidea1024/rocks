@@ -1,5 +1,6 @@
 // 메시의 정점 stream을 raw 버퍼에서 읽어 입력 조립이 주는 것과 같은 정점 속성을 만든다(Docs/Design/RayScene 4.7절).
-// 머티리얼 compute 셰이더(RayVertexDeform.rsf, RayOpacity.rsf)가 함께 쓴다.
+// 머티리얼 compute 셰이더(RayVertexDeform.rsf, RayOpacity.rsf, RayHitSurface.rsf)가 함께 쓴다. 지형(4.8절)은 정점 버퍼가
+// 없고 정점 번호에서 격자 좌표를 구한다.
 //
 // include하기 전에 정점 입력을 include하고 다음을 정의한다:
 //   uint4 LoadRayMeshRecord(uint number)  이 dispatch의 레코드다.
@@ -11,6 +12,24 @@
 #pragma once
 
 #include "/Engine/Shared/RaySceneLayout.h"
+
+#if VERTEX_INPUT_TERRAIN
+// 격자의 정점은 subY → subX → y → x 순서다(BuildTerrainRayGrid).
+VertexInputAttributes LoadRayMeshAttributes(uint vertex) {
+    const uint4 grid = LoadRayMeshRecord(RAY_MESH_FIRST_STREAM);
+    const uint side = grid.x;
+    const uint subsection = vertex / (side * side);
+    const uint inside = vertex - subsection * side * side;
+    VertexInputAttributes input = (VertexInputAttributes)0;
+    input.position = uint4(inside % side, inside / side, subsection % grid.y, subsection / grid.y);
+    return input;
+}
+
+// 격자가 화면의 지형 LOD보다 거친 정도다.
+float LoadRayMeshTerrainLodBias() {
+    return float(LoadRayMeshRecord(RAY_MESH_FIRST_STREAM).z);
+}
+#else
 
 // location의 (첫 byte, stride | 형식 << 16)이다.
 uint2 LoadRayMeshStream(uint location) {
@@ -113,3 +132,4 @@ VertexInputAttributes LoadRayMeshAttributes(uint vertex) {
 #endif
     return input;
 }
+#endif

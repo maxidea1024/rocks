@@ -16,7 +16,8 @@
 #include <Renderer/RaySceneGpu.h>
 
 // 광선 추적 장면의 시각화다(Docs/Design/RayScene 4.6절). 픽셀마다 카메라 광선을 TLAS에 쏘고 맞은
-// 자리의 값으로 장면 색을 덮는다. 렌더 lane에서만 부른다.
+// 자리의 값으로 장면 색을 덮는다. 머티리얼의 표면을 보는 종류(8.3.5절)는 추적과 그리기가 나뉘고, 그
+// 사이에 RendererGpu가 히트의 표면을 구한다. 렌더 lane에서만 부른다.
 //
 // 사용 예(반투명을 다 합성한 뒤, 후처리 앞):
 //   RaySceneVisualizeInputs inputs;
@@ -25,12 +26,22 @@
 //   ... // View 상수, 장면 색, 그리는 사각형
 //   (void)AddRaySceneVisualizePasses(graph, cache, shaders, opened, distanceFieldVisualize,
 //   inputs);
+//   // ShowsRaySurface(inputs.mode)이면 대신
+//   auto hits = AddRayHitTraceViewPass(graph, cache, shaders, opened, inputs);
+//   ... // 히트에서 표면을 구한다
+//   (void)AddRaySurfaceVisualizePasses(graph, cache, shaders, opened, distanceFieldVisualize,
+//   inputs, hits.Value(), surfaces);
 namespace rocks::render {
 
-// 열린 추적 CS다. 엔진 집합에 없거나 장치가 받지 않으면 IsOpen이 거짓이다.
+// 열린 CS들이다. 엔진 집합에 없거나 장치가 받지 않으면 IsOpen이 거짓이다.
 struct RaySceneVisualizeShaders {
     PostShaderPass trace;
     SharedConstantSlotMap traceSlots;
+    // 히트의 표면을 보는 종류가 쓰는 추적과 그리기다.
+    PostShaderPass hitTrace;
+    SharedConstantSlotMap hitTraceSlots;
+    PostShaderPass surface;
+    SharedConstantSlotMap surfaceSlots;
 
     bool IsOpen() const noexcept {
         return trace.map != nullptr;
@@ -63,5 +74,18 @@ AddRaySceneVisualizePasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& 
                            const RaySceneVisualizeShaders& opened,
                            const DistanceFieldVisualizeShaders& applyShaders,
                            const RaySceneVisualizeInputs& inputs) noexcept;
+
+// 픽셀마다(왼쪽 위에서 행 순서로) 카메라 광선의 히트 기록 하나를 쓴다. 돌려주는 값은 raw 읽기
+// view다. 오류는 위와 같다.
+ROCKS_RENDERER_API Result<GraphBufferView>
+AddRayHitTraceViewPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                       const RaySceneVisualizeShaders& opened,
+                       const RaySceneVisualizeInputs& inputs) noexcept;
+
+// 그 히트에서 구한 표면(RayTracing/RaySurface.rsh)을 그린다. 오류는 위와 같다.
+ROCKS_RENDERER_API Result<void> AddRaySurfaceVisualizePasses(
+    RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+    const RaySceneVisualizeShaders& opened, const DistanceFieldVisualizeShaders& applyShaders,
+    const RaySceneVisualizeInputs& inputs, GraphBufferView hits, GraphBufferView surfaces) noexcept;
 
 } // namespace rocks::render

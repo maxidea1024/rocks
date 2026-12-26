@@ -75,6 +75,9 @@ struct ShaderLibraryReloaderDesc {
     uint32 renderPaths = ShaderRenderPathForwardPlus;
     // 구운 조명을 읽는 퍼뮤테이션을 담는가(ShaderFormatFacts::staticLighting)다.
     bool staticLighting = false;
+    // 광선이 맞은 자리에서 머티리얼을 평가하는 셰이더를
+    // 담는가(ShaderFormatFacts::rayHitMaterials)다.
+    bool rayHitMaterials = false;
     // Start된 관리자다(이 객체보다 오래 산다).
     ShaderCompileManager* manager = nullptr;
     // 형식 정의 디렉터리(<engine>/Config/ShaderFormats)다. 복사한다.

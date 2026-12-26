@@ -2,6 +2,7 @@
 
 #include "MaterialSceneTerrainContent.h"
 #include "RaySceneReference.h"
+#include "RaySurfaceComparison.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -153,9 +154,16 @@ void CheckTerrainRayScene(const TerrainRaySceneReadback& run, TerrainRaySceneChe
         {TerrainRayComponents, TerrainRayComponents},
         {0, TerrainRayComponents},
         {TerrainRayComponents, TerrainRayComponents},
+        {TerrainRayComponents, TerrainRayComponents},
+        {0, 0},
         {TerrainRayComponents, TerrainRayComponents}};
     bool counts = true;
     for (uint32 frame = 0; frame < TerrainRaySceneFrames; ++frame) {
+        // 광선을 쏘지 않는 프레임이다.
+        if (frame == TerrainRaySceneRaster) {
+            continue;
+        }
+
         const TerrainRaySceneReadback::Frame& drawn = run.frames[frame];
         const bool same = drawn.built == Expected[frame][0] &&
                           drawn.instances == Expected[frame][1] && drawn.updated == 0;
@@ -174,6 +182,18 @@ void CheckTerrainRayScene(const TerrainRaySceneReadback& run, TerrainRaySceneChe
     check(SameTerrainRayNormals(run, TerrainRaySceneFiner, 0), "scene RT rays follow a finer LOD");
     check(SameTerrainRayNormals(run, TerrainRaySceneBiased, 1),
           "scene RT rays use the ray scene LOD bias");
+    if (!run.shadesHits) {
+        return;
+    }
+
+    RaySurfaceImages images;
+    images.width = run.size;
+    images.height = run.size;
+    images.gbufferA = run.gbufferA.View();
+    images.rays = run.frames[TerrainRaySceneSurface].color.View();
+    const RaySurfaceDifference difference = CompareRaySurface(images, RaySurfaceKind::Normal);
+    check(ReportRaySurface("scene RT normal", images, difference, TerrainRayMinimumPixels),
+          "scene RT ray hits find the shading normal of the raster");
 }
 
 } // namespace sandbox

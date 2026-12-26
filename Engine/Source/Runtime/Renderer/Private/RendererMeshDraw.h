@@ -113,11 +113,21 @@ inline graphics::RasterState RasterFor(graphics::CullMode cull) noexcept {
     return raster;
 }
 
-// 지형 그리기의 heightmap 텍스처·샘플러를 단계마다 묶는다(45.2.10절 TNR1b3b2 — 정점 point·clamp,
-// 픽셀 bilinear·clamp, UE LandscapeRender.cpp:2350–2352). compute면 자리 0이 compute 단계이고
-// 정점과 같은 샘플러를 쓴다. 샘플러 묶기가 실패하면 거짓이다(그 그리기는 건너뛴다).
+// 지형의 heightmap을 읽는 쪽이다.
+enum class TerrainHeightmapUse : uint8 {
+    // 정점 단계는 point, 픽셀 단계는 bilinear로 읽는다.
+    Draw,
+    // 정점만 읽는 CS다(point).
+    VertexCompute,
+    // 픽셀처럼 법선을 읽는 CS다(bilinear). 정점은 texel의 가운데를 읽으므로 값이 같다.
+    SurfaceCompute
+};
+
+// 지형 그리기의 heightmap 텍스처·샘플러를 단계마다 묶는다(45.2.10절 TNR1b3b2 — UE
+// LandscapeRender.cpp:2350–2352, 모두 clamp). CS는 자리 0이 compute 단계다. 샘플러 묶기가 실패하면
+// 거짓이다(그 그리기는 건너뛴다).
 bool BindTerrainHeightmap(GraphPassContext& pass, const TerrainBindingSlots& slots,
-                          GraphTexture heightmap, bool compute) noexcept;
+                          GraphTexture heightmap, TerrainHeightmapUse use) noexcept;
 
 // 지형 그리기 뒤 heightmap 텍스처·샘플러 자리를 기록 시작 상태로 푼다(다음 머티리얼 그리기의 같은
 // 자리 자기 샘플러가 지형 point·clamp를 쓰지 않게 — 45.2.10절).

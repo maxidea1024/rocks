@@ -12,7 +12,7 @@
 ## 4.2 삼각형 테이블과 지오메트리 테이블
 
 - `RayTriangles`: 삼각형마다 uint32 하나. local 공간 면 법선(반시계 앞면의 바깥 방향)을 8면체로 16 + 16 bit에 담는다. 넓이가 0인 삼각형은 +Z다. BLAS를 빌드하는 pass 앞에서 compute 셰이더 `RayTriangleBuild.rsf`가 정점·index 버퍼로 채운다. 모든 메시가 버퍼 하나를 나눠 쓰고, 모자라면 두 배로 늘리며 옛 내용을 복사한다.
-- `RayGeometries`: 장면마다 하나이고 (인스턴스, 삼각형이 있는 구획)마다 `RayGeometryRecord`(16 byte)다: 첫 삼각형, 구획 flag(마스크 1, 양면 2, 그림자 4, 반투명 8, 뺀 구획 16), 구획 번호, 불투명도 테이블의 자리(8.2절). 인스턴스의 기록은 이어져 있다.
+- `RayGeometries`: 장면마다 하나이고 (인스턴스, 삼각형이 있는 구획)마다 `RayGeometryRecord`(16 byte)다: 첫 삼각형, 구획 flag(마스크 1, 양면 2, 그림자 4, 반투명 8, 뺀 구획 16)와 위 24 bit의 묶음 번호 + 1(8.3.1절, 0은 묶음 없음), 구획 번호, 불투명도 테이블의 자리(8.2절). 인스턴스의 기록은 이어져 있다.
 - 셰이더는 히트의 `InstanceContributionToHitGroupIndex`와 `GeometryIndex`를 더해 `RayGeometries`를 읽고, 그 첫 삼각형에 `PrimitiveIndex`를 더해 `RayTriangles`를 읽는다. GPU Scene 행은 `InstanceID`다.
 - 기록 자리가 24 bit를 넘으면 그 인스턴스는 장면에 넣지 않고 경고를 한 번 남긴다. GPU Scene 행의 상한은 24 bit보다 작다.
 
@@ -62,6 +62,7 @@ GPU Scene 갱신 → morph와 천 → 움직이는 정점과 지형 → 삼각�
 | 3 | `Triangles` | 삼각형마다의 색 |
 | 4 | `Distance` | 거리 ÷ (거리 + 1000 cm)의 회색 |
 | 5 | `Masks` | 구획의 종류: 불투명 회색, 마스크 초록, 반투명 파랑. 뒷면은 빨강을 섞는다 |
+| 6–10 | `SurfaceDiffuse`, `SurfaceSpecular`, `SurfaceRoughness`, `SurfaceNormal`, `SurfaceEmissive` | 히트에서 평가한 표면의 값(8.3.5절). 표면이 없으면 자홍색이다 |
 
 못 맞은 자리는 검정이다. 장면 색은 pre-exposure를 곱한 값이므로 색을 그대로 적으면 노출과 상관없이 같은 밝기로 보인다(37.5j절의 조명이 아닌 종류와 같다). 이 그림은 `RayGeometries`와 `RayTriangles`도 함께 읽으므로 장면 테이블의 시험을 겸한다.
 

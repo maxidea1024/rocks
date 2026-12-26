@@ -9,6 +9,7 @@
 #include <RenderData/RenderIds.h>
 #include <Renderer/ElementRangeAllocator.h>
 #include <Renderer/RayGeometryCache.h>
+#include <Renderer/RayHitBins.h>
 #include <Renderer/RayOpacityCache.h>
 #include <Renderer/RaySceneRecords.h>
 #include <Renderer/RaySceneTerrain.h>
@@ -54,7 +55,7 @@ struct RaySceneViewInstances {
 //
 // 사용 예(장면 적용, GPU Scene 갱신 뒤):
 //   instances.Update(scene, gpuScene, meshes, materials, geometries, opacity, views, settings,
-//                    frame);
+//                    frame, &hitBins);
 //   for (const RaySceneViewInstances& view : instances.Views()) { ... }
 //   instances.ApplyOpacity(opacity);                               // GPU 쪽: 평가를 넣은 뒤
 //   table.Update(instances.Records(), instances.DirtyRecords());   // GPU 쪽
@@ -66,12 +67,14 @@ public:
     explicit RaySceneInstances(Allocator& allocator) noexcept;
 
     // view마다 인스턴스를 고르고 고른 것의 BLAS를 요청하고 구획 기록을 맞춘다. 부르기 전에
-    // geometries와 opacity의 BeginRequests를 부른다. 오류: 할당 실패(다음 Update가 다시 맞춘다).
+    // geometries와 opacity, hitBins의 BeginRequests를 부른다. hitBins가 있으면 고른 구획마다
+    // 히트에서 평가할 묶음을 받아 기록에 적는다(null이면 적지 않는다). 오류: 할당 실패(다음
+    // Update가 다시 맞춘다).
     Result<void> Update(const RenderScene& scene, const GpuScene& gpuScene,
                         const RenderMeshTable& meshes, const RenderMaterialTable& materials,
                         RayGeometryCache& geometries, RayOpacityCache& opacity,
                         Span<const RaySceneViewDesc> views, const RaySceneSettings& settings,
-                        uint64 frame) noexcept;
+                        uint64 frame, RayHitBins* hitBins = nullptr) noexcept;
 
     // 이번 Update가 고른 마스크 구획의 기록에 불투명도 테이블의 자리를 적는다. 오류: 할당
     // 실패(기록은 그대로다).
@@ -115,6 +118,8 @@ private:
         bool masked = false;
         // 불투명도 테이블을 마지막으로 요청한 Update의 번호다.
         uint64 opacityUpdate = 0;
+        // 묶음을 마지막으로 요청한 Update의 번호다.
+        uint64 hitUpdate = 0;
     };
 
     Result<void> RefreshRow(const RenderScene& scene, const RenderMeshTable& meshes,
@@ -128,6 +133,8 @@ private:
                                 const RenderMaterialTable& materials,
                                 const RaySceneSettings& settings, RayOpacityCache& opacity,
                                 uint32 row, uint32 gpuRow) noexcept;
+    Result<void> RequestHits(const RenderScene& scene, const RenderMaterialTable& materials,
+                             RayHitBins& hitBins, uint32 row) noexcept;
     void FreeRecords(Row& row) noexcept;
 
     Array<Row> rows_;
@@ -136,6 +143,8 @@ private:
     RaySceneRecords records_;
     // 기록마다 그 구획이 받은 불투명도 테이블이다(테이블이 없으면 빈 값).
     Array<RayOpacityRef> opacityRefs_;
+    // 기록마다 그 구획이 받은 묶음이다.
+    Array<RayHitBinRef> hitRefs_;
     // 이번 Update가 고른 마스크 구획의 기록 번호다.
     Array<uint32> maskedRecords_;
     uint64 update_ = 0;

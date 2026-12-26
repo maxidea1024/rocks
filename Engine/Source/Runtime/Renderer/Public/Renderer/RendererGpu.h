@@ -67,6 +67,7 @@
 #include <Renderer/RadiaSceneGpu.h>
 #include <Renderer/RadiaSurfaceGpu.h>
 #include <Renderer/RadiaVisualizeGpu.h>
+#include <Renderer/RayHitGatherGpu.h>
 #include <Renderer/RaySceneGpu.h>
 #include <Renderer/RaySceneSettings.h>
 #include <Renderer/RaySceneVisualizeGpu.h>
@@ -1217,6 +1218,8 @@ public:
     RaySceneCaps RaySceneCapsFor(const graphics::Device& device) const noexcept {
         RaySceneCaps caps;
         caps.supported = device.Caps().features.rayQuery && rayScenes_.IsOpen();
+        caps.hitMaterials = caps.supported && rayHitGather_.IsOpen() && project_ != nullptr &&
+                            project_->Library().Facts().rayHitMaterials;
         return caps;
     }
 
@@ -2233,6 +2236,8 @@ private:
         bool rayDeformReported = false;
         // 정점을 읽지 못해 마스크를 광선 추적에 쓸 수 없다고 알렸는가(RayScene 8.2절)다.
         bool rayOpacityReported = false;
+        // 정점을 읽지 못해 히트의 표면을 구할 수 없다고 알렸는가(RayScene 8.3절)다.
+        bool rayHitReported = false;
     };
 
     // 머티리얼 pass 하나(base 또는 머티리얼 depth)의 셰이더 항목·지도·머티리얼 자원 자리다. 자리
@@ -2309,7 +2314,7 @@ private:
               velocity(allocator), shadow(allocator), wireframe(allocator), hitProxy(allocator),
               editorSelection(allocator), polyteCustomDepth(allocator), voxel(allocator),
               radia(allocator), frontLayer(allocator), rayDeform(allocator), rayOpacity(allocator),
-              translucent(allocator), translucentVolume(allocator),
+              rayHitSurface(allocator), translucent(allocator), translucentVolume(allocator),
               translucencyVolumeMark(allocator), translucentShadowDepth(allocator),
               distortion(allocator), water(allocator), waterGBuffer(allocator),
               decalGBuffer(allocator), decalDBuffer(allocator), decalEmissive(allocator),
@@ -2395,6 +2400,11 @@ private:
         MaterialPassShaders rayOpacity;
         bool hasRayOpacity = false;
         bool rayOpacityMissingReported = false;
+        // 광선 추적 장면의 히트에서 표면을 구하는 CS(Docs/Design/RayScene 8.3절 — 불투명·마스크,
+        // 쿠킹 설정을 켠 프로젝트에만 있다)와, 셰이더가 없음을 알렸는가다.
+        MaterialPassShaders rayHitSurface;
+        bool hasRayHitSurface = false;
+        bool rayHitMissingReported = false;
         // 투명 pass(28.3절 — 투명 블렌드 머티리얼은 이것만 있다)다.
         MaterialPassShaders translucent;
         bool hasTranslucent = false;
@@ -2566,6 +2576,26 @@ private:
     const char* PrepareRayOpacityPass(const RenderMaterial& material, uint32 textureCount,
                                       MaterialGpu& target) noexcept;
 
+    // 광선 추적 장면의 히트에서 표면을 구하는 CS를 연다. 실패 원인 또는 nullptr이다.
+    const char* PrepareRayHitSurfacePass(const RenderMaterial& material, uint64 meshInput,
+                                         uint32 textureCount, MaterialGpu& target) noexcept;
+
+    // 광선 추적 장면의 머티리얼 CS가 읽는 메시의 정점 입력이다.
+    enum class RayMeshInput : uint8 {
+        Static,
+        Skinned,
+        Morph,
+        Cloth,
+        Terrain
+    };
+
+    static uint64 RayMeshInputHash(RayMeshInput input) noexcept;
+    // 메시의 구획이 읽는 정점 입력이다. skinned는 행이 skinned 메시인가다.
+    static RayMeshInput RayMeshInputOf(const RenderMesh& mesh, uint32 section,
+                                       bool skinned) noexcept;
+    // 그 정점 입력의 pass들이다. owner가 null이거나 그 입력의 pass가 없으면 null이다.
+    static MaterialGpu* RayMeshPassesOf(MaterialGpu* owner, RayMeshInput input) noexcept;
+
     // 광선 추적 장면이 쓰는 머티리얼 CS 하나를 연다. 묶음에 없거나 RayMaterialConstants에 없는
     // 공유 상수를 읽으면 ready는 거짓 그대로이고, 쓸 때 알린다. 실패 원인 또는 nullptr이다.
     const char* PrepareRayMaterialPass(const RenderMaterial& material, uint64 shaderType,
@@ -2574,9 +2604,10 @@ private:
                                        uint32 textureCount, MaterialPassShaders& shaders,
                                        bool& ready) noexcept;
 
-    // 광선 추적 장면의 머티리얼 CS가 묶는 공유 상수(첫 view의 View와 Scene, SkyLight)다. 값은
-    // 그래프를 실행하기 전에 view 기록이 채운다.
-    Result<SharedConstantBindings> RayMaterialConstants(SceneBuffers& buffers) noexcept;
+    // 광선 추적 장면의 머티리얼 CS가 묶는 공유 상수(viewIndex번째 view의 View와 Scene, SkyLight)다.
+    // 값은 그래프를 실행하기 전에 view 기록이 채운다.
+    Result<SharedConstantBindings> RayMaterialConstants(SceneBuffers& buffers,
+                                                        usize viewIndex) noexcept;
 
     // 머티리얼 CS가 읽는 장면 자원과 시스템 텍스처의 접근을 선언한다.
     static void DeclareRayMaterialResources(const MeshPassParameters& parameters,
@@ -2868,6 +2899,12 @@ private:
     void ReportTerrainHeightmapState(SceneBuffers& buffers, uint32 row, RenderHandle heightmap,
                                      RenderResourceState state) noexcept;
     Result<GraphTexture> TerrainFallbackHeightmap(TerrainDrawFrame& frame) noexcept;
+    // 광선 추적 장면이 읽을 지형 행의 heightmap이다. 아직 올라오지 않았으면 빈 값이고, 쓸 수
+    // 없으면 래스터와 같은 검정이다(fallback이 갖는다). 오류: 그래프 실패.
+    Result<GraphTexture> RayTerrainHeightmap(const SceneGpuFrame& frame,
+                                             const RenderTerrainTable& table, uint32 row,
+                                             Array<ImportedTexture>& importedTextures,
+                                             TerrainDrawFrame& fallback) noexcept;
     // 행의 기록 실패를 Error로 알린다(행·단계마다 이어지는 실패에서 한 번 —
     // TerrainRecordFailure). detail은 단계의 영어 설명, device는 장치 오류 글(없으면 빈 글)이다.
     void ReportTerrainRecordFailure(SceneBuffers& buffers, uint32 row, TerrainRecordStep step,
@@ -3436,10 +3473,22 @@ private:
                                  const MeshPassParameters& parameters,
                                  Array<ImportedBuffer>& imported,
                                  Array<ImportedTexture>& importedTextures) noexcept;
+    // 히트의 표면을 구할 때 읽는 장면의 것이다(Docs/Design/RayScene 8.3절). parameters는 장면
+    // 자원과 시스템 텍스처를 모두 채운 것이고, viewIndex는 추적한 view의 번호다.
+    struct RayHitContext {
+        const RenderScene& renderScene;
+        SceneBuffers& buffers;
+        const MeshPassParameters& parameters;
+        Array<ImportedBuffer>& imported;
+        Array<ImportedTexture>& importedTextures;
+        usize viewIndex = 0;
+    };
+
+    class RayHitPasses;
     // 광선 추적 장면(Docs/Design/RayScene 4.6절)으로 장면 색을 덮는다. inputs에는 공유 상수와 장면
     // 색을 채워 넘긴다. 그리지 못하면 한 번 알리고 넘긴다.
     Result<void> AddRaySceneVisualization(const SceneGpuFrame& frame, RenderSceneId scene,
-                                          const RenderView& view,
+                                          const RenderView& view, const RayHitContext& context,
                                           RaySceneVisualizeInputs& inputs) noexcept;
     // 광선 추적 그림자의 마스크다(7장). inputs에는 공유 상수와 GBuffer, velocity, 광원 데이터를
     // 채워 넘긴다. 광선을 쓰는 광원이 없거나 장면이나 셰이더가 준비되지 않았으면 빈 마스크를
@@ -3835,6 +3884,7 @@ private:
     // 광선 추적 장면의 시각화 셰이더와, 켰는데 그리지 못함을 알렸는가(한 번)다. 덮는 셰이더는 위와
     // 같다.
     RaySceneVisualizeShaders raySceneVisualize_;
+    RayHitGatherShaders rayHitGather_;
     bool raySceneVisualizeReported_ = false;
     // 광선 추적 그림자의 셰이더다(Docs/Design/RayScene 7장).
     RayShadowShaders rayShadow_;

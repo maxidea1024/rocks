@@ -7,6 +7,7 @@
 #include <Graphics/AccelerationStructure.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/RayGeometryCache.h>
+#include <Renderer/RayHitBins.h>
 #include <Renderer/RayOpacityCache.h>
 #include <Renderer/RaySceneInstances.h>
 #include <Renderer/RaySceneSettings.h>
@@ -115,7 +116,7 @@ struct Bench {
           additive(allocator, OptionsOf(AdditiveMaterial)), sky(allocator, OptionsOf(SkyMaterial)),
           waving(allocator, OptionsOf(WavingMaterial)), scene(allocator, Scene),
           gpu(allocator, GpuSceneDesc{64, 2}), geometries(allocator),
-          opacity(allocator, geometries), instances(allocator) {
+          opacity(allocator, geometries), hits(allocator), instances(allocator) {
         split.desc.sections = splitSections;
         geometries.SetTriangleBudget(settings.buildTrianglesPerFrame);
         opacity.SetLimits(uint64{settings.opacityMemoryMegabytes} << 20,
@@ -146,10 +147,12 @@ struct Bench {
         gpu.MarkUploaded();
         geometries.BeginRequests(frame);
         opacity.BeginRequests(frame);
+        hits.BeginRequests(frame);
         const RaySceneViewDesc view = ViewAt(origin);
         return instances
             .Update(scene, gpu, meshes, materials, geometries, opacity,
-                    Span<const RaySceneViewDesc>(&view, traced ? 1u : 0u), settings, frame)
+                    Span<const RaySceneViewDesc>(&view, traced ? 1u : 0u), settings, frame,
+                    shadesHits ? &hits : nullptr)
             .IsOk();
     }
 
@@ -197,11 +200,14 @@ struct Bench {
     GpuScene gpu;
     RayGeometryCache geometries;
     RayOpacityCache opacity;
+    RayHitBins hits;
     RaySceneInstances instances;
     RaySceneSettings settings;
     Vec3d origin{-500.0, 0.0, 0.0};
     uint64 frame = 0;
     bool traced = true;
+    // 히트에서 머티리얼을 평가하는 view가 있다.
+    bool shadesHits = false;
     bool ready = false;
 };
 

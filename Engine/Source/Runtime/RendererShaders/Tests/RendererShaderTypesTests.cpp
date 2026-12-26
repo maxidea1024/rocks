@@ -169,7 +169,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // Radia의 하드웨어 광선 추적 CS 둘(RayScene 5.3절 RT4)과 움직이는 표면의 정점 CS(RayScene
     // 4.7절 RT5a), 광선 추적 그림자 CS(RayScene 7장 RT6a)와 그 잡음을 없애는 CS 다섯(7.5절
     // RT6b), 마스크의 불투명도 CS(8.2절 RT7a)가 더해졌다.
-    REQUIRE(types.Size() == 471);
+    REQUIRE(types.Size() == 477);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -1186,6 +1186,58 @@ TEST(RendererShaders_RayOpacityCompilesForMaskedMaterials) {
         };
         CHECK(compiles(masked) == (input.id == render::StaticMeshVertexInputName.hash));
         CHECK(!compiles(solid) && !compiles(decal));
+    }
+}
+
+// 히트의 표면 CS는 프로젝트가 켠 쿠킹의 불투명·마스크 Surface 머티리얼만, 메시와 지형 정점
+// 입력마다, 광선 추적을 쓰는 형식에서만 컴파일한다(Docs/Design/RayScene 8.3.4절).
+TEST(RendererShaders_RayHitSurfaceCompilesWhenTheProjectAsks) {
+    const shader::ShaderTypeDesc* type = FindType(render::RayHitSurfaceComputeType.name);
+    REQUIRE(type != nullptr);
+    CHECK(type->stage == shader::ShaderStageCompute);
+    MaterialShaderTraits solid(manager_test::TestAllocator());
+    solid.shadingModels = Bit(ShadingModel::DefaultLit);
+    MaterialShaderTraits masked(manager_test::TestAllocator());
+    masked.shadingModels = Bit(ShadingModel::DefaultLit);
+    masked.blendMode = BlendMode::Masked;
+    masked.usesOpacityMask = true;
+    MaterialShaderTraits translucent(manager_test::TestAllocator());
+    translucent.shadingModels = Bit(ShadingModel::DefaultLit);
+    translucent.blendMode = BlendMode::TranslucentColoredTransmittance;
+    MaterialShaderTraits fallback(manager_test::TestAllocator());
+    fallback.shadingModels = Bit(ShadingModel::DefaultLit);
+    fallback.engineDefaultMaterial = true;
+    for (const StringView format : {StringView("D3D12_SM6"), StringView("VULKAN_SM5"),
+                                    StringView("D3D11_SM5"), StringView("GLES31_PC")}) {
+        const shader::ShaderFormatFacts facts = FormatFacts(format);
+        CHECK(shader::ShaderTypeAvailableInFormat(*type, facts) ==
+              ((facts.features & shader::ShaderFeatureRayQuery) != 0));
+    }
+
+    for (const bool asked : {false, true}) {
+        shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
+        CHECK(!facts.rayHitMaterials);
+        facts.rayHitMaterials = asked;
+        usize inputs = 0;
+        for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
+            const bool mesh = input.id == render::StaticMeshVertexInputName.hash ||
+                              input.id == render::SkinnedMeshVertexInputName.hash ||
+                              input.id == render::SkinnedMeshMorphVertexInputName.hash ||
+                              input.id == render::SkinnedMeshClothVertexInputName.hash ||
+                              input.id == render::TerrainVertexInputName.hash;
+            const auto compiles = [&](const MaterialShaderTraits& traits) noexcept {
+                const Array<uint8> bytes = TraitsBytes(traits);
+                return (input.shouldCompile == nullptr || input.shouldCompile(*type, 0, facts)) &&
+                       type->materialShouldCompile(bytes.View(), input.id, 0, facts);
+            };
+            inputs += mesh ? 1u : 0u;
+            CHECK(compiles(solid) == (asked && mesh));
+            CHECK(compiles(masked) == (asked && mesh));
+            CHECK(compiles(fallback) == (asked && mesh));
+            CHECK(!compiles(translucent));
+        }
+
+        CHECK(inputs == 5);
     }
 }
 
@@ -2211,6 +2263,8 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
             shader::ShaderRenderPathsForFormat(shader::AllShaderRenderPaths, facts.features);
         // 프로젝트가 정적 조명을 쓰는 쿠킹이다(정책 퍼뮤테이션까지 컴파일한다).
         facts.staticLighting = true;
+        // 히트의 표면 CS도 컴파일한다(RayScene 8.3.4절).
+        facts.rayHitMaterials = true;
         for (const shader::ShaderTypeDesc* type : render::RendererShaderTypes()) {
             // 쿠킹과 같이 형식에 없는 기능을 요구하는 타입은 job을 만들지 않는다(typed UAV load —
             // 구름 추적·이종 볼륨 CS는 D3D12만).

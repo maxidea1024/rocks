@@ -26,25 +26,8 @@ uint4 LoadRayMeshRecord(uint number) {
     return rayDeformRecords[MeshDraw.drawFlags * RayDeformRecordUint4Count + number];
 }
 
-#if VERTEX_INPUT_TERRAIN
-// 격자의 정점은 subY → subX → y → x 순서다(BuildTerrainRayGrid).
-VertexInputAttributes LoadDeformAttributes(uint vertex) {
-    const uint4 grid = LoadRayMeshRecord(RayDeformTerrainUint4);
-    const uint side = grid.x;
-    const uint subsection = vertex / (side * side);
-    const uint inside = vertex - subsection * side * side;
-    VertexInputAttributes input = (VertexInputAttributes)0;
-    input.position = uint4(inside % side, inside / side, subsection % grid.y, subsection / grid.y);
-    return input;
-}
-#else
 #define RAY_MESH_FIRST_STREAM RayDeformStreamsUint4
 #include "/Engine/Private/RayTracing/RayMeshStreams.rsh"
-
-VertexInputAttributes LoadDeformAttributes(uint vertex) {
-    return LoadRayMeshAttributes(vertex);
-}
-#endif
 
 [numthreads(64, 1, 1)]
 void RayVertexDeformCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
@@ -56,9 +39,9 @@ void RayVertexDeformCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Gro
     }
 
 #if VERTEX_INPUT_TERRAIN
-    RayDeformTerrainLodBias = float(LoadRayMeshRecord(RayDeformTerrainUint4).z);
+    RayDeformTerrainLodBias = LoadRayMeshTerrainLodBias();
 #endif
-    const VertexInputAttributes input = LoadDeformAttributes(range.y + number);
+    const VertexInputAttributes input = LoadRayMeshAttributes(range.y + number);
     const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, range.x);
 #if VERTEX_INPUT_TERRAIN
     float3 position = intermediates.vertex.localPosition;

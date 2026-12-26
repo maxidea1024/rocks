@@ -1,5 +1,7 @@
 #include "MaterialSceneSkinned.h"
 
+#include "RaySurfaceComparison.h"
+
 #include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
@@ -480,6 +482,17 @@ void CheckSkinnedRays(const char* label, const SkinnedSceneReadback& gpu,
           "scene W rays see the same surfaces as the CPU deformed meshes");
     check(gpu.updatedGeometries == SkinnedSceneRayUpdates && cpu.updatedGeometries == 0,
           "scene W updates one ray geometry per deforming instance");
+    if (!gpu.raySurface.IsEmpty()) {
+        // 히트의 표면은 스키닝한 정점의 셰이딩 법선이라 같은 run의 GBuffer와 같다.
+        RaySurfaceImages images;
+        images.width = gpu.size.x;
+        images.height = gpu.size.y;
+        images.gbufferA = gpu.gbufferA.View();
+        images.rays = gpu.raySurface.View();
+        const RaySurfaceDifference difference = CompareRaySurface(images, RaySurfaceKind::Normal);
+        check(ReportRaySurface(label, images, difference, SkinnedSceneMinCovered),
+              "scene W ray hits find the shading normal of the raster");
+    }
 }
 
 } // namespace

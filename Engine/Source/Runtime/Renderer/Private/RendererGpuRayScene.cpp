@@ -7,8 +7,10 @@
 #include <Renderer/RendererLog.h>
 #include <Renderer/RendererRayScenes.h>
 #include <Renderer/SceneGpuFrame.h>
+#include <Shared/RaySceneLayout.h>
 
 #include "OwnedBuffer.h"
+#include "RendererGpuRayHit.h"
 
 // 하드웨어 광선 추적 장면을 렌더러의 view에 잇는 자리다(Docs/Design/RayScene 4장).
 namespace rocks::render {
@@ -75,6 +77,9 @@ void RendererGpu::OpenRayScene(ShaderSet& shaders, const SharedConstantSlotTable
                        "ray scene visualization");
     raySceneVisualize_ = Move(visualize);
     raySceneVisualizeReported_ = false;
+    RayHitGatherShaders gather;
+    ReportRaySceneOpen(OpenRayHitGather(*allocator_, shaders, gather), "ray hit");
+    rayHitGather_ = Move(gather);
     RayShadowShaders shadow;
     ReportRaySceneOpen(OpenRayShadow(*allocator_, shaders, slots, shadow), "ray shadow");
     rayShadow_ = Move(shadow);
@@ -82,6 +87,7 @@ void RendererGpu::OpenRayScene(ShaderSet& shaders, const SharedConstantSlotTable
 
 Result<void> RendererGpu::AddRaySceneVisualization(const SceneGpuFrame& frame, RenderSceneId scene,
                                                    const RenderView& view,
+                                                   const RayHitContext& context,
                                                    RaySceneVisualizeInputs& inputs) noexcept {
     const RaySceneBinding* binding = rayScenes_.FindBinding(scene, view.id);
     if (binding == nullptr || !raySceneVisualize_.IsOpen() || !distanceFieldVisualize_.IsOpen()) {
@@ -103,8 +109,46 @@ Result<void> RendererGpu::AddRaySceneVisualization(const SceneGpuFrame& frame, R
     inputs.mode = view.raySceneVisualization;
     inputs.viewRectMin = view.viewRectMin;
     inputs.renderSize = view.renderSize;
-    return AddRaySceneVisualizePasses(frame.graph, frame.cache, frame.shaders, raySceneVisualize_,
-                                      distanceFieldVisualize_, inputs);
+    if (!ShowsRaySurface(inputs.mode)) {
+        return AddRaySceneVisualizePasses(frame.graph, frame.cache, frame.shaders,
+                                          raySceneVisualize_, distanceFieldVisualize_, inputs);
+    }
+
+    // 쿠킹하지 않은 프로젝트의 까닭은 RendererRayScenes가 알린다.
+    if (!renderer_->RayScenes().HasHitMaterials()) {
+        return Result<void>::Success();
+    }
+
+    const uint64 rays =
+        static_cast<uint64>(view.renderSize.x) * static_cast<uint64>(view.renderSize.y);
+    if (rays * RayHitRecordBytes > frame.device.Caps().limits.storageBufferBytes) {
+        if (!raySceneVisualizeReported_) {
+            raySceneVisualizeReported_ = true;
+            Log::Warning(LogRenderer,
+                         "Renderer cannot draw the materials at ray hits: the view needs a larger "
+                         "buffer than the device allows; the scene is drawn as usual (reported "
+                         "once)");
+        }
+
+        return Result<void>::Success();
+    }
+
+    auto hits =
+        AddRayHitTraceViewPass(frame.graph, frame.cache, frame.shaders, raySceneVisualize_, inputs);
+    if (!hits) {
+        return Result<void>::Failure(hits.Error());
+    }
+
+    RayHitPasses passes(*this, scene, context);
+    auto surfaces =
+        passes.AddSurfaces(frame, view.id, *binding, hits.Value(), static_cast<uint32>(rays));
+    if (!surfaces) {
+        return Result<void>::Failure(surfaces.Error());
+    }
+
+    return AddRaySurfaceVisualizePasses(frame.graph, frame.cache, frame.shaders, raySceneVisualize_,
+                                        distanceFieldVisualize_, inputs, hits.Value(),
+                                        surfaces.Value());
 }
 
 Result<GraphTexture> RendererGpu::AddRayShadows(const SceneGpuFrame& frame, SceneBuffers& buffers,

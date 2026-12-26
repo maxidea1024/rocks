@@ -1,6 +1,5 @@
 #include <Renderer/RendererGpu.h>
 
-#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
@@ -51,16 +50,6 @@ graphics::PipelineBindingNames RayDeformBindingNames() noexcept {
     return names;
 }
 
-const RenderMeshClothSection* ClothSectionOf(const RenderMesh& mesh, uint32 section) noexcept {
-    for (const RenderMeshClothSection& cloth : mesh.clothSections) {
-        if (cloth.section == section) {
-            return &cloth;
-        }
-    }
-
-    return nullptr;
-}
-
 // dispatch 하나를 실행할 값이다(그래프 arena).
 struct RayDeformRecord {
     RayMaterialDispatch material;
@@ -77,7 +66,8 @@ void ExecuteRayDeforms(GraphPassContext& pass, Span<const RayDeformRecord> recor
     for (const RayDeformRecord& record : records) {
         const char* failed = BindRayMaterial(pass, bindings, record.material);
         if (failed == nullptr && record.terrainSlots != nullptr &&
-            !BindTerrainHeightmap(pass, *record.terrainSlots, record.heightmap, true)) {
+            !BindTerrainHeightmap(pass, *record.terrainSlots, record.heightmap,
+                                  TerrainHeightmapUse::VertexCompute)) {
             failed = "terrain heightmap";
         }
 
@@ -120,15 +110,6 @@ public:
                                uint32& failures) noexcept override;
 
 private:
-    // 메시가 읽는 정점 입력이다.
-    enum class MeshInput : uint8 {
-        Static,
-        Skinned,
-        Morph,
-        Cloth,
-        Terrain
-    };
-
     static constexpr uint32 NoEvaluator = 0xFFFF'FFFFu;
 
     // 정점을 평가하는 머티리얼 셰이더 하나다. 상수와 텍스처는 owner의 것이다.
@@ -167,13 +148,10 @@ private:
         uint64 offset = 0;
     };
 
-    static uint64 InputHashOf(MeshInput input) noexcept;
-    static MaterialGpu* PassesOf(MaterialGpu* owner, MeshInput input) noexcept;
     MaterialGpu* OwnEvaluator(const SceneGpuFrame& frame, RenderMaterialId id,
-                              MeshInput input) noexcept;
+                              RayMeshInput input) noexcept;
     Result<uint32> EvaluatorOf(const SceneGpuFrame& frame, RenderMaterialId id,
-                               MeshInput input) noexcept;
-    Result<GraphTexture> HeightmapOf(const SceneGpuFrame& frame, uint32 row) noexcept;
+                               RayMeshInput input) noexcept;
     Result<bool> PlanTerrain(const SceneGpuFrame& frame, RayVertexDeformJob& job) noexcept;
     Result<uint32> SourceOf(const SceneGpuFrame& frame, const RayVertexDeformJob& job,
                             Array<ImportedBuffer>& imported) noexcept;
@@ -196,58 +174,19 @@ private:
     TerrainDrawFrame terrainFrame_;
 };
 
-uint64 RendererGpu::RayDeformPasses::InputHashOf(MeshInput input) noexcept {
-    switch (input) {
-    case MeshInput::Skinned:
-        return SkinnedMeshVertexInputName.hash;
-    case MeshInput::Morph:
-        return SkinnedMeshMorphVertexInputName.hash;
-    case MeshInput::Cloth:
-        return SkinnedMeshClothVertexInputName.hash;
-    case MeshInput::Terrain:
-        return TerrainVertexInputName.hash;
-    case MeshInput::Static:
-        break;
-    }
-
-    return StaticMeshVertexInputName.hash;
-}
-
-RendererGpu::MaterialGpu* RendererGpu::RayDeformPasses::PassesOf(MaterialGpu* owner,
-                                                                 MeshInput input) noexcept {
-    if (owner == nullptr) {
-        return nullptr;
-    }
-
-    switch (input) {
-    case MeshInput::Skinned:
-        return owner->skinned.Get();
-    case MeshInput::Morph:
-        return owner->morph.Get();
-    case MeshInput::Cloth:
-        return owner->cloth.Get();
-    case MeshInput::Terrain:
-        return owner->terrain.Get();
-    case MeshInput::Static:
-        break;
-    }
-
-    return owner;
-}
-
 // 구획의 머티리얼이 정점을 옮기면 그 머티리얼이다. 셰이더가 없으면 null이고 한 번 알린다. 정점
 // 입력의 pass가 아예 없는 머티리얼은 래스터도 엔진 기본으로 그리고 알린다.
 RendererGpu::MaterialGpu* RendererGpu::RayDeformPasses::OwnEvaluator(const SceneGpuFrame& frame,
                                                                      RenderMaterialId id,
-                                                                     MeshInput input) noexcept {
+                                                                     RayMeshInput input) noexcept {
     const RenderMaterial* const material = gpu_.renderer_->Materials().Find(id);
     if (material == nullptr || !RayVertexDeformNeeded(MaterialTraitsForVertexInput(
-                                   material->traits, InputHashOf(input)))) {
+                                   material->traits, RayMeshInputHash(input)))) {
         return nullptr;
     }
 
     MaterialGpu* const owner = gpu_.PrepareMaterial(frame.device, id);
-    const MaterialGpu* const passes = PassesOf(owner, input);
+    const MaterialGpu* const passes = RayMeshPassesOf(owner, input);
     if (passes == nullptr || passes->hasRayDeform) {
         return passes != nullptr ? owner : nullptr;
     }
@@ -266,14 +205,14 @@ RendererGpu::MaterialGpu* RendererGpu::RayDeformPasses::OwnEvaluator(const Scene
 // 머티리얼(null이면 엔진 기본)의 정점을 평가할 셰이더의 번호다. 아직 쓸 수 없으면 NoEvaluator다.
 Result<uint32> RendererGpu::RayDeformPasses::EvaluatorOf(const SceneGpuFrame& frame,
                                                          RenderMaterialId material,
-                                                         MeshInput input) noexcept {
+                                                         RayMeshInput input) noexcept {
     using Out = Result<uint32>;
     MaterialGpu* owner = OwnEvaluator(frame, material, input);
 
     if (owner == nullptr) {
         const RenderMaterialId id = gpu_.renderer_->Materials().EngineDefault();
         owner = gpu_.PrepareMaterial(frame.device, id);
-        const MaterialGpu* const passes = PassesOf(owner, input);
+        const MaterialGpu* const passes = RayMeshPassesOf(owner, input);
         if (passes == nullptr || !passes->hasRayDeform) {
             if (owner != nullptr && !owner->rayDeformMissingReported) {
                 owner->rayDeformMissingReported = true;
@@ -287,7 +226,7 @@ Result<uint32> RendererGpu::RayDeformPasses::EvaluatorOf(const SceneGpuFrame& fr
         }
     }
 
-    const MaterialGpu* const passes = PassesOf(owner, input);
+    const MaterialGpu* const passes = RayMeshPassesOf(owner, input);
     for (uint32 index = 0; index < evaluators_.Size(); ++index) {
         if (evaluators_[index].passes == passes) {
             return Out::Success(index);
@@ -382,12 +321,9 @@ Result<bool> RendererGpu::RayDeformPasses::PlanSections(const SceneGpuFrame& fra
         }
 
         const RenderMeshClothSection* const cloth =
-            skinned ? ClothSectionOf(mesh, section) : nullptr;
+            skinned ? FindRenderClothSection(mesh, section) : nullptr;
         const uint32 skinRecord = skinned ? gpu_.SkinRecordOf(job.row, &mesh, section) : 0u;
-        const MeshInput input = !skinned                     ? MeshInput::Static
-                                : cloth != nullptr           ? MeshInput::Cloth
-                                : mesh.morphTargetCount != 0 ? MeshInput::Morph
-                                                             : MeshInput::Skinned;
+        const RayMeshInput input = RayMeshInputOf(mesh, section, skinned);
         const bool own =
             scene_.SectionStates(job.row)[section].choice == SectionMaterialChoice::Own;
         const RenderMaterialId material =
@@ -448,24 +384,6 @@ Result<bool> RendererGpu::RayDeformPasses::PlanSections(const SceneGpuFrame& fra
     return Out::Success(written != 0);
 }
 
-// 지형 행의 heightmap이다. 아직 올라오지 않았으면 빈 값이고, 쓸 수 없으면 래스터와 같은 검정이다.
-Result<GraphTexture> RendererGpu::RayDeformPasses::HeightmapOf(const SceneGpuFrame& frame,
-                                                               uint32 row) noexcept {
-    const RenderHandle handle{scene_.Terrains().Desc(row).heightmap.slot};
-    auto state = frame.handles.State(handle);
-    if (state && state.Value() == RenderResourceState::Pending) {
-        return Result<GraphTexture>::Success(GraphTexture{});
-    }
-
-    if (state && state.Value() == RenderResourceState::Ready) {
-        return ImportTextureOnce(frame.device, frame.handles, frame.graph, importedTextures_,
-                                 handle);
-    }
-
-    terrainFrame_.graph = &frame.graph;
-    return gpu_.TerrainFallbackHeightmap(terrainFrame_);
-}
-
 // 지형 component 하나다(4.8절). 정점 버퍼 대신 격자의 크기를 stream 칸으로 준다.
 Result<bool> RendererGpu::RayDeformPasses::PlanTerrain(const SceneGpuFrame& frame,
                                                        RayVertexDeformJob& job) noexcept {
@@ -476,7 +394,8 @@ Result<bool> RendererGpu::RayDeformPasses::PlanTerrain(const SceneGpuFrame& fram
         return Out::Success(false);
     }
 
-    auto heightmap = HeightmapOf(frame, job.row);
+    auto heightmap = gpu_.RayTerrainHeightmap(frame, scene_.Terrains(), job.row, importedTextures_,
+                                              terrainFrame_);
     if (!heightmap || heightmap.Value().IsNull()) {
         return heightmap ? Out::Success(false) : Out::Failure(heightmap.Error());
     }
@@ -488,7 +407,7 @@ Result<bool> RendererGpu::RayDeformPasses::PlanTerrain(const SceneGpuFrame& fram
         return Out::Success(false);
     }
 
-    auto evaluator = EvaluatorOf(frame, job.terrain.material, MeshInput::Terrain);
+    auto evaluator = EvaluatorOf(frame, job.terrain.material, RayMeshInput::Terrain);
     if (!evaluator || evaluator.Value() == NoEvaluator) {
         return evaluator ? Out::Success(false) : Out::Failure(evaluator.Error());
     }
@@ -501,8 +420,8 @@ Result<bool> RendererGpu::RayDeformPasses::PlanTerrain(const SceneGpuFrame& fram
     if (source == sources_.Size()) {
         MeshSource made;
         made.mesh = grid.Value();
-        made.streams[RayDeformTerrainUint4 - RayDeformStreamsUint4] = shader::ShaderUint4{
-            job.terrain.sideVertices, job.terrain.subsections, job.terrain.lodBias, 0u};
+        made.streams[0] = shader::ShaderUint4{job.terrain.sideVertices, job.terrain.subsections,
+                                              job.terrain.lodBias, 0u};
         if (auto pushed = sources_.TryPushBack(made); !pushed) {
             return Out::Failure(pushed.Error());
         }
@@ -673,7 +592,7 @@ Result<void> RendererGpu::RayDeformPasses::AddDeformPass(const SceneGpuFrame& fr
     }
 
     auto records = UploadRecords(frame, jobs);
-    auto bindings = gpu_.RayMaterialConstants(buffers_);
+    auto bindings = gpu_.RayMaterialConstants(buffers_, 0);
     if (!records || !bindings) {
         return Result<void>::Failure(!records ? records.Error() : bindings.Error());
     }
@@ -769,72 +688,6 @@ const char* RendererGpu::PrepareRayDeformPass(const RenderMaterial& material, ui
     return PrepareRayMaterialPass(material, RayVertexDeformComputeType.hash, meshInput,
                                   RayDeformBindingNames(), textureCount, target.rayDeform,
                                   target.hasRayDeform);
-}
-
-const char* RendererGpu::PrepareRayMaterialPass(const RenderMaterial& material, uint64 shaderType,
-                                                uint64 meshInput,
-                                                const graphics::PipelineBindingNames& names,
-                                                uint32 textureCount, MaterialPassShaders& shaders,
-                                                bool& ready) noexcept {
-    auto entry = project_->FindMaterialEntry(material.bundleId, shaderType, meshInput);
-    if (!entry || !project_->EntryFeaturesSupported(entry.Value())) {
-        return nullptr;
-    }
-
-    if (!OpenMaterialComputePass(*project_, entry.Value(), names, textureCount, shaders)) {
-        return "ray tracing material binding maps could not be built";
-    }
-
-    for (const SharedConstantSlotUse& use : shaders.slotMap.Uses()) {
-        bool known = false;
-        for (const char* name : {"View", "Scene", "SkyLight"}) {
-            auto slot = slots_->FindByName(name);
-            known = known || (slot && slot.Value() == use.slot);
-        }
-
-        if (!known) {
-            return nullptr;
-        }
-    }
-
-    ready = true;
-    return nullptr;
-}
-
-Result<SharedConstantBindings> RendererGpu::RayMaterialConstants(SceneBuffers& buffers) noexcept {
-    using Out = Result<SharedConstantBindings>;
-    auto view = ViewConstantBlock(buffers, 0);
-    auto skyLight = SkyLightConstantBlock(buffers);
-    if (!view || !skyLight) {
-        return Out::Failure(!view ? view.Error() : skyLight.Error());
-    }
-
-    SharedConstantBindings bindings(*slots_);
-    if (!bindings.Bind("View", view.Value()) ||
-        !bindings.Bind("Scene", buffers.sceneConstants.Get()) ||
-        !bindings.Bind("SkyLight", skyLight.Value())) {
-        return Out::Failure(ErrorCode::InvalidArgument);
-    }
-
-    return Out::Success(bindings);
-}
-
-void RendererGpu::DeclareRayMaterialResources(const MeshPassParameters& parameters,
-                                              GraphPassAccesses& accesses) noexcept {
-    constexpr graphics::ResourceAccess Read = graphics::ResourceAccess::SrvCompute;
-    const SceneResources& scene = parameters.sceneResources;
-    accesses.BufferView(scene.instanceData.view, Read)
-        .BufferView(scene.instanceIndices.view, Read)
-        .BufferView(scene.skinData.view, Read)
-        .BufferView(scene.morphDeltas.view, Read)
-        .BufferView(scene.clothVertices.view, Read)
-        .BufferView(scene.terrainData.view, Read)
-        .BufferView(scene.particleData.view, Read);
-    const SystemTextureResources& system = parameters.systemTextures;
-    if (!system.perlinNoiseGradient.texture.IsNull()) {
-        accesses.Texture(system.perlinNoiseGradient.texture, Read)
-            .Texture(system.perlinNoise3D.texture, Read);
-    }
 }
 
 Result<void> RendererGpu::PrepareRayScene(const SceneGpuFrame& frame, RenderSceneId scene,
