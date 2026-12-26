@@ -51,6 +51,8 @@ namespace {
 constexpr uint64 PortPackageId = 0x91F2;
 constexpr uint32 Axes = 3;
 constexpr int32 VmTrue = -1;
+// 서술 기본값의 bool 참이다(저장 값 표현 — VM 참은 컴파일러가 만든다, 9.7.2절).
+constexpr int32 StoredTrue = 1;
 constexpr int32 VmFalse = 0;
 constexpr uint32 LocalSpaceOutputs = 1;
 constexpr uint32 BoundsOutputs = 7;
@@ -395,9 +397,9 @@ TEST(PlumeEmitterPropertiesPort_Description) {
     }
 
     REQUIRE(set->inputs[0].defaultInts.Size() == 1);
-    CHECK(set->inputs[0].defaultInts[0] == VmTrue);
+    CHECK(set->inputs[0].defaultInts[0] == StoredTrue);
     REQUIRE(set->inputs[1].defaultInts.Size() == 1);
-    CHECK(set->inputs[1].defaultInts[0] == VmTrue);
+    CHECK(set->inputs[1].defaultInts[0] == StoredTrue);
     CHECK(set->version == 0);
     CHECK(set->targets == PlumePortTargets::Cpu);
     CHECK(set->inputs[2].name == "Local Min");
