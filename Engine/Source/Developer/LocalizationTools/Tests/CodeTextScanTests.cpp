@@ -235,6 +235,22 @@ TEST(CodeTextScan_ReadsBuildRules) {
         CHECK(result.texts[2].maxChars == 5);
     }
 
+    // 식 본문·switch 식·람다의 `=>` 뒤와 한정한 이름이다. 다른 타입의 Loc은 아니다.
+    const CodeTextScanResult arrows =
+        Scan("static PackageText AppName => Loc(\"B.Arrow\", \"Arrow\");\n"
+             "name = platform switch { NativePlatform.IOS => Loc(\"B.Switch\", \"Switch\") };\n"
+             "PackageText a = PackageText.Loc(\"B.Type\", \"Type\");\n"
+             "PackageText b = Rocks.Build.PackageText.Loc(\"B.Full\", \"Full\");\n"
+             "Other.Loc(\"B.No\", \"No\");\n");
+    CHECK(arrows.errors.IsEmpty());
+    CHECK(arrows.texts.Size() == 4);
+    if (arrows.texts.Size() == 4) {
+        CHECK(arrows.texts[0].key.View() == "B.Arrow");
+        CHECK(arrows.texts[1].key.View() == "B.Switch");
+        CHECK(arrows.texts[2].key.View() == "B.Type");
+        CHECK(arrows.texts[3].key.View() == "B.Full");
+    }
+
     CheckSingleError("Loc(\"A.B\", \"S\", note: \"a\", note: \"b\");", 1, 28,
                      "LocInfo field note appears twice");
     CheckSingleError("Loc(\"A.B\", \"S\", note: text);", 1, 23,

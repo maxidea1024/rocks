@@ -62,10 +62,12 @@ internal static class PackageTextTests
 
     private static void WriteTranslations(string localization)
     {
-        Write(localization, "en", "Game", Entry("Game.AppName", "ignored", Quoted));
+        Write(localization, "en", "Game", Source("Game.AppName", Quoted), Source("Game.Microphone", "Voice chat & <loopback>"));
         Write(localization, "ko", "Game", Entry("Game.AppName", "락스''s \"최고\"", Quoted), Entry("Game.Microphone", "음성 채팅\\n둘째 줄", "Voice chat & <loopback>"));
         Write(localization, "zh-Hant", "Other", Entry("Game.AppName", "岩石", Quoted));
         Write(localization, "he", "Game", Entry("Game.AppName", "סלע", Quoted));
+        Write(localization, "no", "Game", Entry("Game.AppName", "100 % Stein 50 % rabatt", Quoted));
+        Write(localization, "nn", "Game", Entry("Game.AppName", "Steinen", Quoted));
         // 쓰지 않는 것: 낡은 번역, 확정 전 번역, 새 문구, 도구 파일.
         Write(localization, "fr", "Game", Entry("Game.AppName", "Vieux", "Old name"));
         Write(localization, "de", "Game", Entry("Game.AppName", "Unbestätigt", Quoted, accepted: false));
@@ -76,7 +78,7 @@ internal static class PackageTextTests
     private static void Translations(string localization, PackageText name)
     {
         SortedDictionary<string, string> read = PackageTextTranslations.Read(localization, name);
-        Require(read.Keys.SequenceEqual(["he", "ko", "zh-Hant"]) && read["ko"] == "락스's \"최고\"" && read["zh-Hant"] == "岩石",
+        Require(read.Keys.SequenceEqual(["he", "ko", "nn", "no", "zh-Hant"]) && read["ko"] == "락스's \"최고\"" && read["zh-Hant"] == "岩石",
             "unexpected translations: " + string.Join(", ", read.Select(pair => pair.Key + "=" + pair.Value)));
     }
 
@@ -84,12 +86,16 @@ internal static class PackageTextTests
     {
         PackageTextFiles.WriteAndroid(resources, localization, name);
         string?[] folders = [.. Directory.GetDirectories(resources).Select(Path.GetFileName).Order(StringComparer.Ordinal)];
-        Require(folders.SequenceEqual(["values", "values-b+en", "values-b+he", "values-b+iw", "values-b+ko", "values-b+zh+Hant"]),
+        Require(folders.SequenceEqual(["values", "values-b+en", "values-b+he", "values-b+iw", "values-b+ko", "values-b+nb", "values-b+nn",
+            "values-b+no", "values-b+zh+Hant"]),
             "unexpected resource folders: " + string.Join(' ', folders));
         string source = XDocument.Load(Path.Combine(resources, "values", "strings.xml")).Root!.Element("string")!.Value;
         Require(source == "\"Rock\\'s \\\"Best\\\" \\\\ <Game> & @Co\"", "unexpected Android string: " + source);
         Require(File.ReadAllText(Path.Combine(resources, "values-b+iw", "strings.xml")) == File.ReadAllText(Path.Combine(resources, "values-b+he", "strings.xml")),
             "the legacy language code has another text");
+        Require(File.ReadAllText(Path.Combine(resources, "values-b+nb", "strings.xml")) == File.ReadAllText(Path.Combine(resources, "values-b+no", "strings.xml")) &&
+            File.ReadAllText(Path.Combine(resources, "values-b+nn", "strings.xml")).Contains("Steinen", StringComparison.Ordinal),
+            "Norwegian devices must see the 'no' translation unless they have their own");
     }
 
     private static void Ios(string bundle, string localization, PackageText name, PackageText usage)
@@ -98,7 +104,7 @@ internal static class PackageTextTests
         PackageTextFiles.WriteIos(bundle, localization, IosPackager.LocalizedTexts(
             new IosPackage("com.rocks.fixture", MicrophoneUsageDescription: usage, DisplayName: name)));
         string?[] folders = [.. Directory.GetDirectories(bundle).Select(Path.GetFileName).Order(StringComparer.Ordinal)];
-        Require(folders.SequenceEqual(["en.lproj", "he.lproj", "ko.lproj", "zh-Hant.lproj"]), "unexpected lproj folders: " + string.Join(' ', folders));
+        Require(folders.SequenceEqual(["en.lproj", "he.lproj", "ko.lproj", "nn.lproj", "no.lproj", "zh-Hant.lproj"]), "unexpected lproj folders: " + string.Join(' ', folders));
         string korean = File.ReadAllText(Path.Combine(bundle, "ko.lproj", "InfoPlist.strings"));
         Require(korean == "CFBundleDisplayName = \"락스's \\\"최고\\\"\";\nNSMicrophoneUsageDescription = \"음성 채팅\\n둘째 줄\";\n",
             "unexpected InfoPlist.strings: " + korean);
@@ -107,24 +113,54 @@ internal static class PackageTextTests
             "unexpected source InfoPlist.strings: " + english);
     }
 
-    // 깨진 파일, 두 파일의 같은 키, 서식 인자가 든 번역은 묶기를 멈춘다.
+    // 깨진 파일과 catalog가 버리는 항목은 묶기를 멈춘다. 원문 언어 파일에 없는 문구도 멈춘다.
     private static void BadFiles(string work, PackageText name)
     {
-        string broken = Path.Combine(work, "broken");
-        Directory.CreateDirectory(Path.Combine(broken, "ko"));
-        File.WriteAllText(Path.Combine(broken, "ko", "Game.json5"), "{ texts: ");
-        ExpectFailure(broken, name, "Game.json5");
-        File.WriteAllText(Path.Combine(broken, "ko", "Game.json5"), "{ format: 1 }");
-        ExpectFailure(broken, name, "Game.json5");
+        int count = 0;
+        string Fresh()
+        {
+            string localization = Path.Combine(work, $"bad{count++}");
+            Write(localization, "en", "Game", Source("Game.AppName", Quoted));
+            return localization;
+        }
 
-        string twice = Path.Combine(work, "twice");
+        string broken = Fresh();
+        Directory.CreateDirectory(Path.Combine(broken, "ko"));
+        foreach (string contents in new[] { "{ texts: ", "{ format: 1 }", "{ format: 2, culture: \"ko\", domain: \"Game\", texts: {} }",
+            "{ format: 1, culture: \"ja\", domain: \"Game\", texts: {} }", "{ format: 1, culture: \"ko\", domain: \"Other\", texts: {} }" })
+        {
+            File.WriteAllText(Path.Combine(broken, "ko", "Game.json5"), contents);
+            ExpectFailure(broken, name, "Game.json5");
+        }
+
+        // 두 파일의 같은 키는 한쪽만 쓸 수 있는 번역이어도 오류다.
+        string twice = Fresh();
         Write(twice, "ko", "A", Entry("Game.AppName", "하나", Quoted));
-        Write(twice, "ko", "B", Entry("Game.AppName", "둘", Quoted));
+        Write(twice, "ko", "B", "\"Game.AppName\": { state: \"new\" }");
         ExpectFailure(twice, name, "in two files");
 
-        string pattern = Path.Combine(work, "pattern");
-        Write(pattern, "ko", "Game", Entry("Game.AppName", "{Name}", Quoted));
-        ExpectFailure(pattern, name, "package text");
+        void Bad(string entry, string expected)
+        {
+            string localization = Fresh();
+            Write(localization, "ko", "Game", entry);
+            ExpectFailure(localization, name, expected);
+        }
+
+        Bad(Entry("Game.AppName", "{Name}", Quoted), "package text");
+        Bad(Entry("Game.AppName", new string('가', 41), Quoted), "41 characters, over the limit of 40");
+        Bad("\"Game.AppName\": { state: \"new\", text: \"새\" }", "state: new");
+        Bad("\"Game.AppName\": { txt: \"새\" }", "unknown field 'txt'");
+
+        foreach (string culture in new[] { "ko_KR", "KO", "ko-kr", "iw", "en-XA", "pseudo" })
+        {
+            string localization = Fresh();
+            Directory.CreateDirectory(Path.Combine(localization, culture));
+            ExpectFailure(localization, name, "not a normalized language tag");
+        }
+
+        // text-sync가 모으지 않은 문구와 그 뒤에 고친 원문.
+        ExpectFailure(Fresh(), new PackageText("Game.Unknown", "My Game"), "text-sync");
+        ExpectFailure(Fresh(), name with { Source = "Renamed" }, "text-sync");
     }
 
     private static void ExpectFailure(string localization, PackageText text, string expected)
@@ -160,7 +196,7 @@ internal static class PackageTextTests
         ProcessResult dump = await ProcessRunner.RunAsync(new ProcessSpec(Path.Combine(tools.BuildTools, OperatingSystem.IsWindows() ? "aapt2.exe" : "aapt2"),
             ["dump", "resources", apk], output, null, Timeout: TimeSpan.FromMinutes(1)), CancellationToken.None);
         Require(dump.ExitCode == 0, "aapt2 dump failed: " + dump.StdErr);
-        foreach (string expected in new[] { "() \"" + QuotedValue + "\"", "(en) ", "(he) ", "(iw) ", "(ko) ", "(b+zh+Hant) " })
+        foreach (string expected in new[] { "() \"" + QuotedValue + "\"", "(en) ", "(he) ", "(iw) ", "(ko) ", "(nb) ", "(no) ", "(b+zh+Hant) " })
         {
             Require(dump.StdOut.Contains(expected, StringComparison.Ordinal), $"the APK resources lack '{expected}':\n{dump.StdOut}");
         }
@@ -174,6 +210,10 @@ internal static class PackageTextTests
         File.WriteAllText(Path.Combine(folder, domain + ".json5"),
             $"// fixture\n{{ format: 1, culture: \"{culture}\", domain: \"{domain}\", texts: {{\n{string.Join(",\n", entries)}\n}} }}\n");
     }
+
+    // 원문 언어 파일의 항목이다.
+    private static string Source(string key, string source) =>
+        $"\"{key}\": {{ source: {System.Text.Json.JsonSerializer.Serialize(source)} }}";
 
     // text와 source는 JSON5 문자열 안의 글자다(`\n`은 줄바꿈).
     private static string Entry(string key, string text, string source, bool accepted = true)

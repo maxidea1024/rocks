@@ -13,8 +13,9 @@ internal static class PackageTextFiles
     /// <summary>앱 이름의 Android 문자열 자원 이름이다(UE <c>@string/app_name</c>과 같다).</summary>
     public const string AndroidDisplayName = "app_name";
 
-    // 새 태그와 Android가 안에서 쓰는 옛 언어 코드다(java.util.Locale의 he → iw 등). 옛 기기는 옛 코드의 폴더만 찾는다.
-    private static readonly (string Tag, string Legacy)[] AndroidLegacyLanguages = [("he", "iw"), ("id", "in"), ("yi", "ji")];
+    // 번역의 언어와 Android가 자원을 찾는 다른 언어 코드다. Android는 자원을 고를 때 he·id·yi를 옛 코드로 바꿔 찾고(ResourcesImpl
+    // adjustLanguageTag — 지금 버전도 같다), 노르웨이어 기기의 nb·nn은 no 폴더를 찾지 않는다.
+    private static readonly (string Tag, string Other)[] AndroidLanguageAliases = [("he", "iw"), ("id", "in"), ("yi", "ji"), ("no", "nb"), ("no", "nn")];
 
     /// <summary>
     /// <paramref name="directory"/>(자원 폴더 <c>res</c>)에 앱 이름을 쓴다. 폴더는 비어 있어야 한다. 폴더 이름의 언어는 BCP 47 꼴
@@ -27,7 +28,7 @@ internal static class PackageTextFiles
             string folder = Directory.CreateDirectory(Path.Combine(directory, "values" + qualifier)).FullName;
             File.WriteAllText(Path.Combine(folder, "strings.xml"),
                 "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n" +
-                $"    <string name=\"{AndroidDisplayName}\">{AndroidValue(value)}</string>\n</resources>\n", new UTF8Encoding(false));
+                $"    <string name=\"{AndroidDisplayName}\" formatted=\"false\">{AndroidValue(value)}</string>\n</resources>\n", new UTF8Encoding(false));
         }
 
         string source = SourceValue(displayName);
@@ -43,9 +44,13 @@ internal static class PackageTextFiles
         {
             string[] subtags = culture.Split('-');
             Write("-b+" + string.Join('+', subtags), value);
-            if (AndroidLegacyLanguages.FirstOrDefault(pair => pair.Tag == subtags[0]).Legacy is { } legacy)
+            foreach ((_, string other) in AndroidLanguageAliases.Where(pair => pair.Tag == subtags[0]))
             {
-                Write("-b+" + string.Join('+', [legacy, .. subtags[1..]]), value);
+                // 그 언어의 번역이 따로 있으면 그것을 쓴다.
+                if (!translations.ContainsKey(string.Join('-', [other, .. subtags[1..]])))
+                {
+                    Write("-b+" + string.Join('+', [other, .. subtags[1..]]), value);
+                }
             }
         }
     }
@@ -96,7 +101,7 @@ internal static class PackageTextFiles
     public static string SourceValue(PackageText text) => PackageTextTranslations.Literal(text.Source)
         ?? throw new ArgumentException($"Package text {text.Key} has a format argument: {text.Source}");
 
-    // 문자열 자원의 글자다: XML 이스케이프에 더해 `\`·따옴표를 `\`로 적고, 빈칸을 지키려고 큰따옴표로 감싼다. 감싸면 처음의 `@`·`?`도 글자다.
+    // 문자열 자원의 글자다(`formatted="false"` — `%`는 서식이 아니라 글자다): XML 이스케이프에 더해 `\`·따옴표를 `\`로 적고, 빈칸을 지키려고 큰따옴표로 감싼다. 감싸면 처음의 `@`·`?`도 글자다.
     private static string AndroidValue(string value) => "\"" + SecurityElement.Escape(
         value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal).Replace("'", "\\'", StringComparison.Ordinal)
             .Replace("\n", "\\n", StringComparison.Ordinal)) + "\"";

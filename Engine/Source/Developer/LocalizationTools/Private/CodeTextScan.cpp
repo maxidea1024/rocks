@@ -204,7 +204,12 @@ private:
 
     // 앞 토큰으로 호출인지 가른다(7.3절 — 멤버·다른 namespace·선언은 아니다).
     bool IsCallSite(const ScanToken& previous, const ScanToken& beforePrevious) const noexcept {
-        if (IsPunct(previous, ".") || IsPunct(previous, "->") || IsPunct(previous, ">")) {
+        // 빌드 규칙(C#)은 `using static` 없이 PackageText.Loc로도 부른다(6.6절).
+        if (IsPunct(previous, ".")) {
+            return IsIdentifier(beforePrevious, "PackageText");
+        }
+
+        if (IsPunct(previous, "->") || IsPunct(previous, ">")) {
             return false;
         }
 
@@ -462,8 +467,9 @@ private:
             LexQuoted(token, '\'');
         } else {
             token.kind = ScanTokenKind::Punct;
-            const bool pair =
-                (c == ':' && At(pos_ + 1) == ':') || (c == '-' && At(pos_ + 1) == '>');
+            // `=>`는 C#(빌드 규칙)의 식 본문·switch 식·람다다. 템플릿 인자의 `>`와 가른다.
+            const bool pair = (c == ':' && At(pos_ + 1) == ':') ||
+                              ((c == '-' || c == '=') && At(pos_ + 1) == '>');
             pos_ += pair ? 2 : 1;
         }
 

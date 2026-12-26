@@ -10,7 +10,8 @@
 // raw 문자열·전처리 줄을 건너뛰고, 다른 이름(`obj.Loc(`·`other::Loc(`)과 선언(`TextLiteral Loc(`)을
 // 가른다. 인자가 리터럴이 아니거나 `#define` 본문에 `Loc`이 있으면 오류다(수집 도구가 읽을 수 없는
 // 꼴). 값은 컴파일 때 검사와 같은 규칙으로 다시 본다(lexer는 `#if`의 모든 갈래를 읽으므로 이
-// 플랫폼에서 컴파일되지 않은 코드도 본다).
+// 플랫폼에서 컴파일되지 않은 코드도 본다). 빌드 규칙(`.Build.cs`)의 묶음 문구도 같은 lexer로 읽는다
+// (6.6절): `PackageText.Loc(`도 호출이고, 메모·글자 수 한도는 이름 붙은 인자 `note:`·`maxChars:`다.
 //
 // 사용 예:
 //   CodeTextScanResult scan;
@@ -36,9 +37,9 @@ struct ScannedCodeText {
     // Invariant이면 비어 있다.
     String key;
     String source;
-    // `LocInfo::note`다(없으면 비어 있다).
+    // `LocInfo::note`(빌드 규칙은 `note:`)다(없으면 비어 있다).
     String note;
-    // `LocInfo::maxChars`다(없으면 0).
+    // `LocInfo::maxChars`(빌드 규칙은 `maxChars:`)다(없으면 0).
     uint32 maxChars = 0;
     uint32 line = 0;
     uint32 column = 0;

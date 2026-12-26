@@ -416,7 +416,7 @@ service.SetFormatCulture("");     // 다시 화면 언어를 따른다
   - **에디터는 어느 지역이든 쓴다**(UE도 에디터는 이 검사를 건너뛴다 — TLMC 468–469행). 에디터 언어 설정은 UE의 Language라 4번으로 막지 않는다. `StartupCultureRequest::osFormats`(`Translated`·`Any`)로 고르고 Strata UI만 `Any`다.
 - **설정 따르기(LZ10c).** `FollowCultureSettings`(이름을 바꿈)가 서식 언어 설정의 이름도 받는다. 언어 설정이 바뀌면 둘을 함께 다시 고르되, 이미 고른 서식 언어(명령줄·설정·직접)는 지킨다. 서식 언어 설정만 바뀌면 화면 언어는 건드리지 않고 `SetFormatCulture`만 부른다(게임이 직접 고른 언어를 되돌리지 않는다). 값을 비우면 3번 뒤부터 다시 고른다 — 서비스가 지금 언어의 출처를 기억한다(직접 부른 `SetCulture`는 설정이 정한 것과 같게 본다). 고르기에 실패해 적용하지 못한 서식 언어 설정은 다음에 무엇이든 바뀐 Sync에서 다시 고른다.
 - **OS 지역 서식(LZ10b).** PlatformBase `platform::GetPreferredFormatLanguage(out)`(`Platform/UiLanguages.h`). 태그 하나이고 확장과 Windows 정렬 꼬리(`de-DE_phoneb`)를 뗀다.
-  - Windows `GetUserDefaultLocaleName`, macOS·iOS `CFLocaleCopyCurrent`의 identifier, Android `Locale.getDefault(Locale.Category.FORMAT)`를 Launch가 등록한 값(등록 전 NotFound).
+  - Windows `GetUserDefaultLocaleName`, macOS·iOS `CFLocaleCopyCurrent`의 identifier, Android는 `LocaleList.getDefault()`의 첫 언어를 Launch가 등록한 값(등록 전 NotFound)이다. `Locale.getDefault`는 쓰지 않는다: 앱에 언어 자원이 있으면(6.6절 앱 이름) Android가 자원에 있는 언어 가운데서 고르므로 화면 언어와 어긋난다.
   - OS의 세부 사용자 설정(소수점 글자, 날짜 순서 직접 지정)은 읽지 않는다. UE와 같다.
 - **Strata(LZ10d).** `RegionAndLanguageSettings::editorFormatCulture`("Editor Region Format", 콘솔 이름 `internationalization.editor_format_culture`, 빈 값 = OS 지역 서식). UE Editor Locale 자리다. 후보는 표기 데이터가 있는 모든 언어이고 글자는 언어 표시 이름(LZ5e5b)이다. 게임 미리보기는 미리보기 언어를 따른다(UE도 미리보기 서식 언어를 두지 않는다).
 - **서버.** 서버는 문구를 풀지 않으므로 서식 언어도 고르지 않는다(8.6절).

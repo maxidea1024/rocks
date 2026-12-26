@@ -168,22 +168,28 @@ bool ReadCacheDirectory(JNIEnv* env, jobject activity, char* buffer, usize capac
     return ClearException(env) && CopyString(env, path, buffer, capacity);
 }
 
-// LocaleList.getDefault().toLanguageTags()다(API 24 — 쉼표로 이은 BCP 47 태그, 앱별 언어가 있으면
-// 그 값이 앞). Docs/Design/Localization 8.2절 "OS 언어 목록".
+// LocaleList.getDefault()다(API 24 — 사용자가 고른 언어 순서, 앱별 언어가 있으면 그 값이 앞).
+jobject DefaultLocales(JNIEnv* env, jclass localeList) noexcept {
+    jmethodID getDefault =
+        env->GetStaticMethodID(localeList, "getDefault", "()Landroid/os/LocaleList;");
+    if (!ClearException(env) || getDefault == nullptr) {
+        return nullptr;
+    }
+
+    jobject locales = env->CallStaticObjectMethod(localeList, getDefault);
+    return ClearException(env) ? locales : nullptr;
+}
+
+// LocaleList.getDefault().toLanguageTags()다(쉼표로 이은 BCP 47 태그). Docs/Design/Localization
+// 8.2절 "OS 언어 목록".
 bool ReadPreferredUiLanguages(JNIEnv* env, char* buffer, usize capacity) noexcept {
     jclass localeList = env->FindClass("android/os/LocaleList");
     if (!ClearException(env) || localeList == nullptr) {
         return false;
     }
 
-    jmethodID getDefault =
-        env->GetStaticMethodID(localeList, "getDefault", "()Landroid/os/LocaleList;");
-    if (!ClearException(env) || getDefault == nullptr) {
-        return false;
-    }
-
-    jobject locales = env->CallStaticObjectMethod(localeList, getDefault);
-    if (!ClearException(env) || locales == nullptr) {
+    jobject locales = DefaultLocales(env, localeList);
+    if (locales == nullptr) {
         return false;
     }
 
@@ -197,36 +203,33 @@ bool ReadPreferredUiLanguages(JNIEnv* env, char* buffer, usize capacity) noexcep
     return ClearException(env) && CopyString(env, tags, buffer, capacity);
 }
 
-// Locale.getDefault(Locale.Category.FORMAT).toLanguageTag()다(API 24 — 숫자·날짜 표기로 고른 언어와
-// 나라). Docs/Design/Localization 8.8절.
+// 숫자·날짜 표기로 고른 언어와 나라다: LocaleList.getDefault().get(0).toLanguageTag()
+// (Docs/Design/Localization 8.8절). Locale.getDefault()는 쓰지 않는다 — Android가 앱에 언어 자원이
+// 있으면(앱 이름의 번역 — 6.6절) 자원에 있는 언어 가운데서 골라 두므로, 이름만 번역한 언어의 표기가
+// 화면 언어와 섞인다.
 bool ReadPreferredFormatLanguage(JNIEnv* env, char* buffer, usize capacity) noexcept {
-    jclass category = env->FindClass("java/util/Locale$Category");
-    if (!ClearException(env) || category == nullptr) {
+    jclass localeList = env->FindClass("android/os/LocaleList");
+    if (!ClearException(env) || localeList == nullptr) {
         return false;
     }
 
-    jfieldID formatField = env->GetStaticFieldID(category, "FORMAT", "Ljava/util/Locale$Category;");
-    if (!ClearException(env) || formatField == nullptr) {
+    jobject locales = DefaultLocales(env, localeList);
+    if (locales == nullptr) {
         return false;
     }
 
-    jobject format = env->GetStaticObjectField(category, formatField);
-    jclass localeClass = env->FindClass("java/util/Locale");
-    if (!ClearException(env) || format == nullptr || localeClass == nullptr) {
+    jmethodID get = env->GetMethodID(localeList, "get", "(I)Ljava/util/Locale;");
+    if (!ClearException(env) || get == nullptr) {
         return false;
     }
 
-    jmethodID getDefault = env->GetStaticMethodID(
-        localeClass, "getDefault", "(Ljava/util/Locale$Category;)Ljava/util/Locale;");
-    if (!ClearException(env) || getDefault == nullptr) {
-        return false;
-    }
-
-    jobject locale = env->CallStaticObjectMethod(localeClass, getDefault, format);
+    // 빈 목록이면 null이다.
+    jobject locale = env->CallObjectMethod(locales, get, jint{0});
     if (!ClearException(env) || locale == nullptr) {
         return false;
     }
 
+    jclass localeClass = env->GetObjectClass(locale);
     jmethodID toLanguageTag =
         env->GetMethodID(localeClass, "toLanguageTag", "()Ljava/lang/String;");
     if (!ClearException(env) || toLanguageTag == nullptr) {
@@ -584,7 +587,7 @@ extern "C" ROCKS_DLLEXPORT void ANativeActivity_onCreate(ANativeActivity* activi
     char format[platform::MaxUiLanguageListBytes + 1];
     if (!ReadPreferredFormatLanguage(env, format, sizeof(format))) {
         Log::Warning(LogAndroidActivity,
-                     "The preferred format language could not be read from Locale");
+                     "The preferred format language could not be read from LocaleList");
     } else if (const platform::FileStatus registered =
                    platform::RegisterPreferredFormatLanguage(format);
                !registered) {
