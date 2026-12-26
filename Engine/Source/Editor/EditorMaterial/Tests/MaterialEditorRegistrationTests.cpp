@@ -22,6 +22,8 @@
 #include <Material/Material.h>
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
+#include <Material/MaterialFunctionInstance.generated.h>
+#include <Material/MaterialFunctionInstance.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Object/NativeClass.h>
@@ -432,6 +434,45 @@ TEST(MaterialEditor_RegistersFunctions) {
     registration.Release();
     CHECK(kinds.FindExact(function) == nullptr && kinds.Creations().IsEmpty());
     CHECK(extensions.AssetEditorName(function).IsEmpty());
+}
+
+// 인스턴스 둘은 한 편집기로 연다(UE FMaterialInstanceEditor). 함수 인스턴스의 만들기는 한
+// 줄이고, 쓰임은 부모가 정한다.
+TEST(MaterialEditor_RegistersInstances) {
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    AssetKindRegistry kinds(allocator, nullptr);
+    EditorCommands commands(allocator);
+    MenuRegistry menus(allocator);
+    MaterialEditorRegistration registration(allocator);
+    REQUIRE(registration.Register(
+        {.extensions = extensions, .kinds = kinds, .commands = commands, .menus = menus}, {}));
+    const struct {
+        TypeId type;
+        StringView name;
+        StringView menu;
+    } expected[] = {{ObjectTypeIdOf<MaterialInstance>(), "Material Instance",
+                     "AssetBrowser.AssetContextMenu.MaterialInstance"},
+                    {ObjectTypeIdOf<MaterialFunctionInstance>(), "Material Function Instance",
+                     "AssetBrowser.AssetContextMenu.MaterialFunctionInstance"}};
+    for (const auto& item : expected) {
+        const editor::AssetKindDesc* kind = kinds.FindExact(item.type);
+        REQUIRE(kind != nullptr);
+        CHECK(kind->displayName.SourcePattern() == item.name);
+        CHECK(kinds.CanCreate(item.type));
+        CHECK(extensions.AssetEditorName(item.type) == "MaterialInstanceEditor");
+        Array<MenuOutlineItem> outline(allocator);
+        CHECK(menus.Outline(item.menu, outline) && !outline.IsEmpty());
+    }
+
+    // 함수 인스턴스에는 저장할 때 맞출 참조 표가 없다.
+    CHECK(extensions.AssetPreSave().Find(expected[0].type) != nullptr);
+    CHECK(extensions.AssetPreSave().Find(expected[1].type) == nullptr);
+    registration.Release();
+    for (const auto& item : expected) {
+        CHECK(kinds.FindExact(item.type) == nullptr);
+        CHECK(extensions.AssetEditorName(item.type).IsEmpty());
+    }
 }
 
 } // namespace material_editor_registration_tests_file

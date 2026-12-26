@@ -5,6 +5,9 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Apply/MaterialApplyFlow.h"
+#include "../Private/Functions/MaterialFunctionCreate.h"
+#include "../Private/Functions/MaterialFunctionInstanceStandIn.h"
 #include "../Private/Instances/MaterialInstanceEditing.h"
 #include "../Private/Instances/MaterialInstanceErrors.h"
 #include "../Private/Instances/MaterialInstanceWindow.h"
@@ -85,7 +88,9 @@ struct WindowBench {
                               Text::FromValue("Show Inactive"), Text::FromValue("Show Inactive")) ||
             !set.Value()->Add(editor::MaterialInstanceEditorPlatformStatsCommand,
                               Text::FromValue("Platform Stats"),
-                              Text::FromValue("Platform Stats"))) {
+                              Text::FromValue("Platform Stats")) ||
+            !set.Value()->Add(editor::MaterialInstanceEditorApplyCommand, Text::FromValue("Apply"),
+                              Text::FromValue("Apply"))) {
             return false;
         }
 
@@ -250,6 +255,46 @@ TEST(MaterialInstanceWindow_OpensWithoutAParent) {
     REQUIRE(!orphan.IsNull() && bench.Open(orphan));
     bench.window->Update();
     CHECK(bench.window->Editing()->ListError() != ErrorCode::None);
+}
+
+// 함수 인스턴스의 창에는 적용이 있고 Platform Stats가 없다. Save Child는 이 인스턴스가 부모인 함수
+// 인스턴스를 만든다.
+TEST(MaterialInstanceWindow_OpensFunctionInstances) {
+    WindowBench bench;
+    REQUIRE(bench.ok);
+    InstanceAssetBench& assets = bench.assets;
+    const AssetId function = assets.MakeAsset<MaterialFunction>("/Game/Rocks/MF_Rock");
+    REQUIRE(assets.With<MaterialFunction>(function, [&](MaterialFunction& value) noexcept {
+        return editor::FillNewMaterialFunctionGraph(bench.catalog,
+                                                    material::MaterialFunctionUsage::General,
+                                                    value.graph, value.layout)
+            .IsOk();
+    }));
+    const AssetId instance = assets.MakeInstance("/Game/Rocks/MFI_Rock", function);
+    REQUIRE(!instance.IsNull() && bench.Open(instance));
+    CHECK(bench.window->IsFunctionInstance() && bench.window->Applying());
+    CHECK(bench.window->PlatformStats() == nullptr);
+    CHECK(!bench.window->Docks()->IsOpen(editor::MaterialInstanceEditorPlatformStatsTab));
+    CHECK(bench.window->Editing()->ListError() == ErrorCode::None);
+    CHECK(bench.window->Editing()->StandIn()->FunctionAsset() == function);
+    // 고친 것이 없어 적용할 것도 없다.
+    CHECK(!bench.window->Commands()->IsEnabled(editor::MaterialInstanceEditorApplyCommand));
+    bench.window->Update();
+
+    const Result<AssetId> child = bench.window->SaveChildTo("/Game/Rocks/MFI_Child");
+    REQUIRE(child);
+    CHECK(assets.HasType("/Game/Rocks/MFI_Child", ObjectTypeIdOf<MaterialFunctionInstance>()));
+    CHECK(assets.FunctionParentOf(child.Value()) == instance);
+    const Result<AssetId> sibling = bench.window->SaveSiblingTo("/Game/Rocks/MFI_Sibling");
+    REQUIRE(sibling);
+    CHECK(assets.FunctionParentOf(sibling.Value()) == function);
+    bench.window->Release();
+    CHECK(!bench.window->Applying());
+
+    // 머티리얼 인스턴스의 창에는 적용이 없다.
+    REQUIRE(bench.Open(bench.instance));
+    CHECK(!bench.window->IsFunctionInstance() && !bench.window->Applying());
+    CHECK(!bench.window->Commands()->IsEnabled(editor::MaterialInstanceEditorApplyCommand));
 }
 
 // Show Inactive는 명령으로 켜고 끄며, 다음에 여는 창의 처음 값이 된다.

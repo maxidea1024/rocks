@@ -4,7 +4,7 @@
 #include "../Private/Instances/MaterialInstanceRowLabel.h"
 #include "../Private/MaterialMaskCell.h"
 #include "../Private/MaterialReferenceCell.h"
-#include "MaterialInstanceTestBench.h"
+#include "MaterialFunctionInstanceTestBench.h"
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
@@ -368,6 +368,18 @@ TEST(MaterialInstanceDetails_OrderAndInactive) {
     CHECK(DetailsPanel::Shows(gloss.toolTip, "Found in: /Game/Instances/M_Base"));
     REQUIRE(gloss.editConditionToggle.HasValue());
     CHECK(gloss.editConditionToggle.Value() == ui::CheckState::Unchecked);
+}
+
+// 함수 인스턴스에는 머티리얼 속성이 없다. General에는 부모만 있다. 레이어면 그것도 없다(UE).
+TEST(MaterialInstanceDetails_FunctionInstance) {
+    FunctionInstanceBench bench;
+    REQUIRE(bench.ok && bench.Start(ChildFunctionInstanceId));
+    DetailsPanel panel(bench);
+    REQUIRE(panel.ready);
+    panel.details->SetFilter({.showInactive = true});
+    CHECK(panel.Lists(0, {ParameterRoot, "General", "Previewing"}));
+    CHECK(panel.Lists(panel.Find({"General"}), {"Parent"}));
+    CHECK(panel.Lists(panel.Find({ParameterRoot, ScalarGroup}), {"Gloss"}));
 }
 
 // 덮은 것만 보일 때는 값을 켜고 끄는 대로 줄과 묶음이 생기고 없어진다.

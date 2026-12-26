@@ -77,6 +77,43 @@ TEST(MaterialInstanceAssets_CreatesWithParentAndParameters) {
     CHECK(bench.scene.Entry("/Game/Rocks/MI_Lost") == nullptr);
 }
 
+// 부모가 함수면 함수 인스턴스를 만든다. 덮은 파라미터도 옮긴다. 부모가 없으면 준 타입이다.
+TEST(MaterialInstanceAssets_CreatesFunctionInstances) {
+    InstanceAssetBench bench;
+    REQUIRE(bench.ok);
+    constexpr StringView FirstPath = "/Game/Rocks/MFI_First";
+    const TypeId type = ObjectTypeIdOf<MaterialFunctionInstance>();
+    const AssetId function = bench.MakeAsset<MaterialFunction>("/Game/Rocks/MF_Rock");
+    const AssetId first = bench.MakeInstance(FirstPath, function);
+    REQUIRE(!function.IsNull() && !first.IsNull());
+    CHECK(bench.HasType(FirstPath, type) && bench.FunctionParentOf(first) == function);
+    REQUIRE(
+        bench.With<MaterialFunctionInstance>(first, [&](MaterialFunctionInstance& value) noexcept {
+            material::ScalarParameterOverride item(bench.Packages().Registry().ObjectAllocator());
+            item.key.ownerAssetId = function;
+            item.key.parameterId = MossParameter;
+            item.value = MossValue;
+            return value.scalarOverrides.TryPushBack(Move(item)).IsOk();
+        }));
+
+    const AssetId child = bench.MakeInstance("/Game/Rocks/MFI_Child", first, first);
+    REQUIRE(!child.IsNull());
+    CHECK(bench.FunctionParentOf(child) == first);
+    CHECK(
+        bench.With<MaterialFunctionInstance>(child, [&](MaterialFunctionInstance& value) noexcept {
+            return value.scalarOverrides.Size() == 1 &&
+                   value.scalarOverrides[0].key.ownerAssetId == function &&
+                   value.scalarOverrides[0].key.parameterId == MossParameter &&
+                   value.scalarOverrides[0].value == MossValue;
+        }));
+
+    const Result<AssetId> orphan = editor::CreateMaterialInstance(
+        bench.Session(), {.path = "/Game/Rocks/MFI_Orphan", .type = type}, bench.report);
+    REQUIRE(orphan);
+    CHECK(bench.HasType("/Game/Rocks/MFI_Orphan", type));
+    CHECK(bench.FunctionParentOf(orphan.Value()).IsNull());
+}
+
 // 만들기는 되돌리기 하나다.
 TEST(MaterialInstanceAssets_CreateIsOneUndo) {
     InstanceAssetBench bench;

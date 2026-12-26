@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
+#include "../Private/Functions/MaterialFunctionInstanceSettings.h"
 #include "../Private/Instances/MaterialInstanceAssets.h"
 #include "../Private/Instances/MaterialInstanceCreation.h"
 #include "../Private/Instances/MaterialInstancePreview.h"
@@ -16,6 +17,11 @@
 #include <Material/Material.h>
 #include <Material/MaterialAssetHooks.h>
 #include <Material/MaterialBase.generated.h>
+#include <Material/MaterialFunction.generated.h>
+#include <Material/MaterialFunction.h>
+#include <Material/MaterialFunctionBase.generated.h>
+#include <Material/MaterialFunctionInstance.generated.h>
+#include <Material/MaterialFunctionInstance.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialModule.h>
@@ -92,6 +98,18 @@ struct InstanceAssetBench {
         const Result<ObjectHandle> object = editor::OpenMaterialAsset(Packages(), asset);
         return object &&
                WithBorrow<T>(Packages().Registry(), object.Value(), static_cast<Body&&>(body));
+    }
+
+    // 함수 인스턴스의 부모다.
+    AssetId FunctionParentOf(AssetId asset) noexcept {
+        const Result<AssetId> parent = editor::ReadFunctionInstanceParent(Packages(), Open(asset));
+        return parent ? parent.Value() : AssetId{};
+    }
+
+    // 색인이 아는 asset의 타입이다.
+    bool HasType(StringView path, TypeId type) noexcept {
+        const AssetIndexEntry* entry = scene.Entry(path);
+        return entry != nullptr && entry->type == type;
     }
 
     ObjectHandle Open(AssetId asset) noexcept {

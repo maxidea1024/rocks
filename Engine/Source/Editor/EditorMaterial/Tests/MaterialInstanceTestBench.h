@@ -213,9 +213,9 @@ struct MaterialInstanceBench {
             });
     }
 
-    // 이어지지 않은 노드 하나를 더한다.
-    template <class Body>
-    bool AddNode(Material& material, StringView type, Guid id, Body&& write) noexcept {
+    // 이어지지 않은 노드 하나를 더한다. Owner는 Material이나 MaterialFunction이다.
+    template <class Owner, class Body>
+    bool AddNode(Owner& material, StringView type, Guid id, Body&& write) noexcept {
         const material::MaterialNodeDefinition* definition = catalog.Catalog().Find(Intern(type));
         if (definition == nullptr || material.graph.graphs.IsEmpty()) {
             return false;
@@ -235,8 +235,8 @@ struct MaterialInstanceBench {
                material.graph.graphs[0].nodes.TryPushBack(Move(node));
     }
 
-    template <class Body>
-    bool AddParameter(Material& material, StringView type, StringView name, Guid id,
+    template <class Owner, class Body>
+    bool AddParameter(Owner& material, StringView type, StringView name, Guid id,
                       Body&& write) noexcept {
         return AddNode(material, type, id, [&](NodePropertyWriter& out) noexcept {
             return out.WriteText("parameterName", name) && out.WriteGuid("parameterId", id) &&
@@ -244,7 +244,8 @@ struct MaterialInstanceBench {
         });
     }
 
-    bool AddScalar(Material& material, StringView name, Guid id, float value) noexcept {
+    template <class Owner>
+    bool AddScalar(Owner& material, StringView name, Guid id, float value) noexcept {
         return AddParameter(material, "Material.ScalarParameter", name, id,
                             [&](NodePropertyWriter& out) noexcept {
                                 return out.WriteFloat("defaultValue", value).IsOk();

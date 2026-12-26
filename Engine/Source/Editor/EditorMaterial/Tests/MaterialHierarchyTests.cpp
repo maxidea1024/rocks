@@ -204,6 +204,37 @@ TEST(MaterialHierarchy_FindsClosedInstancesWithTheirOwnShaders) {
     CHECK(rig.bench.Packages().Find(rig.inner) == nullptr);
 }
 
+// 함수도 그렇다: 함수에는 바로 아래 함수 인스턴스가, 함수 인스턴스에는 위의 사슬도 있다. 닫힌 것은
+// 태그로 읽는다.
+TEST(MaterialHierarchy_ListsFunctionInstances) {
+    InstanceAssetBench bench;
+    REQUIRE(bench.ok);
+    const AssetId function = bench.MakeAsset<MaterialFunction>("/Game/Rocks/MF_Rock");
+    const AssetId first = bench.MakeInstance("/Game/Rocks/MFI_Alpha", function);
+    const AssetId inner = bench.MakeInstance("/Game/Rocks/MFI_Inner", first);
+    REQUIRE(!function.IsNull() && !first.IsNull() && !inner.IsNull());
+    MaterialHierarchy found(bench.env.allocator);
+    const auto read = [&](AssetId asset) noexcept {
+        return editor::ReadMaterialHierarchy(bench.Packages(), bench.Session().Service().Index(),
+                                             asset, found)
+            .IsOk();
+    };
+    REQUIRE(read(function));
+    CHECK(found.parents.IsEmpty() && HierarchyRig::Holds(found.instances, {first}));
+    REQUIRE(read(first));
+    CHECK(HierarchyRig::Holds(found.parents, {function}));
+    CHECK(HierarchyRig::Holds(found.instances, {inner}));
+
+    REQUIRE(bench.Packages().Close(inner) && bench.Packages().Close(first));
+    REQUIRE(read(function));
+    REQUIRE(HierarchyRig::Holds(found.instances, {first}));
+    CHECK(found.instances[0].type == ObjectTypeIdOf<MaterialFunctionInstance>());
+    REQUIRE(read(inner));
+    REQUIRE(HierarchyRig::Holds(found.parents, {function, first}));
+    CHECK(found.parents[0].type == ObjectTypeIdOf<MaterialFunction>());
+    CHECK(bench.Packages().Find(first) == nullptr && bench.Packages().Find(inner) == nullptr);
+}
+
 // 색인에 없는 에셋이면 비었다. 앞에 담긴 것은 지운다.
 TEST(MaterialHierarchy_UnknownAssetIsEmpty) {
     HierarchyRig rig;

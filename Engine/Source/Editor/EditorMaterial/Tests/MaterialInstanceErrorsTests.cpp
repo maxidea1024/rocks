@@ -1,8 +1,13 @@
+#include "../Private/Functions/MaterialFunctionInstanceStandIn.h"
 #include "../Private/Instances/MaterialInstanceErrors.h"
 #include "MaterialDiagnosisTestBench.h"
 
 #include <Base/Compiler.h>
 #include <Material/MaterialBase.generated.h>
+#include <Material/MaterialFunction.generated.h>
+#include <Material/MaterialFunction.h>
+#include <Material/MaterialFunctionInstance.generated.h>
+#include <Material/MaterialFunctionInstance.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Object/NativeClass.h>
@@ -155,6 +160,47 @@ TEST(MaterialInstanceErrors_GraphErrorsAndNoParent) {
                 .IsOk();
         }));
     REQUIRE(rig.bench.nodes.set->MarkDirty(FixedId(ChildInstanceId)));
+    CHECK(errors.Update(2));
+    CHECK(errors.Count() == 0 && errors.Owner().IsNull());
+}
+
+// 함수 인스턴스의 오류는 임시 객체로 보고 주인은 진짜 에셋이다. 함수를 읽지 못하면 오류로 보지
+// 않는다.
+TEST(MaterialInstanceErrors_FunctionInstance) {
+    DiagnosisBench bench;
+    REQUIRE(bench.ok && bench.AddFunctionCustom(SecondFunctionId, BrokenCode, SecondExtra) &&
+            bench.WireFunction(SecondFunctionId, DiagnosedCustom, SecondResult));
+    EditorPackageSet& set = *bench.nodes.set;
+    Allocator& allocator = bench.nodes.env.allocator;
+    const ObjectHandle instance = RepresentativeOf(set, FunctionInstanceId);
+    editor::MaterialFunctionInstanceStandIn standIn(
+        allocator, {.packages = set, .instance = instance, .asset = FixedId(FunctionInstanceId)});
+    REQUIRE(standIn.Refresh());
+    const MaterialDiagnosis::Sources sources{.packages = set,
+                                             .catalog = bench.nodes.catalog,
+                                             .material = instance,
+                                             .shaders = &bench.shaders.table,
+                                             .titles = bench.titles.Get(),
+                                             .edited = FixedId(FunctionInstanceId),
+                                             .standIn = &standIn};
+    MaterialInstanceErrors errors(allocator, sources, &standIn);
+    CHECK(!errors.Update(1) && errors.Count() == 0);
+    const auto compile = [&](StringView brokenLine) noexcept {
+        MaterialDiagnosis diagnosis(allocator, sources);
+        return diagnosis.Update() && bench.shaders.Compile(diagnosis.ShaderSource(), brokenLine);
+    };
+    REQUIRE(compile(BrokenCode));
+    CHECK(errors.Update(1) && errors.Count() != 0);
+    CHECK(errors.Owner() == FixedId(SecondFunctionId));
+    CHECK(errors.OwnerType() == ObjectTypeIdOf<MaterialFunction>());
+
+    ObjectRegistry& objects = set.Registry();
+    REQUIRE(WithBorrow<MaterialFunctionInstance>(
+        objects, instance, [&](MaterialFunctionInstance& value) noexcept {
+            return objects.SetReference(set.Access(), instance, value.parent, ObjectHandle{})
+                .IsOk();
+        }));
+    REQUIRE(set.MarkDirty(FixedId(FunctionInstanceId)));
     CHECK(errors.Update(2));
     CHECK(errors.Count() == 0 && errors.Owner().IsNull());
 }
