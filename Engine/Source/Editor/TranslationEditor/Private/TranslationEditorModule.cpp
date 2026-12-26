@@ -4,10 +4,10 @@
 #include "TranslationPanelIds.h"
 
 #include <Base/InitializerList.h>
-#include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Menus/MenuOwnerToken.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Panels/PanelContext.h>
@@ -216,13 +216,16 @@ private:
             return Made::Failure(panel.Error());
         }
 
+        // 셸이 연 프로젝트다(설정 문맥은 셸이 프로젝트를 열기 전에 만들어져 비어 있을 수 있다).
+        const EditorAssetSession* assets = context.assets;
+        const StringView project =
+            assets != nullptr && !assets->IsEngineOnly() ? assets->Layout().Root() : StringView();
         const TextContextSnapshot shown = CurrentTextContext();
-        const auto ready = panel.Value()->Initialize(
-            {.engineDirectory = StringView(engine, found.Value()),
-             .projectDirectory =
-                 context.settings != nullptr ? context.settings->ProjectDirectory() : StringView(),
-             .preferredCulture = shown.Culture(),
-             .renderer = context.renderer});
+        const auto ready =
+            panel.Value()->Initialize({.engineDirectory = StringView(engine, found.Value()),
+                                       .projectDirectory = project,
+                                       .preferredCulture = shown.Culture(),
+                                       .renderer = context.renderer});
         if (!ready) {
             Log::Error(LogTranslationEditor, "The Translations panel could not be built ({Error})",
                        ErrorCodeName(ready.Error()));

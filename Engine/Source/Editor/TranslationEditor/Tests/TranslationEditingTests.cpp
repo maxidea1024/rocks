@@ -43,6 +43,63 @@ TEST(TranslationEditing_ChoosesTheFirstLanguage) {
     CHECK(none.CompletedPercent() == 100);
 }
 
+namespace {
+
+// 저장소의 언어 폴더 둘을 지운다(원문 폴더는 남는다).
+bool RemoveCultureFolders(const EditingScene& scene) {
+    for (const StringView culture : {StringView("Engine/Content/Localization/ko"),
+                                     StringView("Engine/Content/Localization/fr")}) {
+        const String folder = scene.scratch.Path(culture);
+        if (!platform::DeleteDirectoryTree(platform::PhysicalFileSystem(), folder.View().Data(),
+                                           folder.View().ByteCount())) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace
+
+// 언어 폴더가 모두 없어진 뒤 다시 시작하면 앞 행과 고름이 빈다. 초안은 남아 폴더가 돌아오면
+// 이어진다.
+TEST(TranslationEditing_ClosesTheLanguageWhenEveryFolderIsGone) {
+    EditingScene scene;
+    REQUIRE(scene.Start());
+    const usize apple = scene.Row("Beta.Apple");
+    REQUIRE(scene.editing.Select(apple));
+    REQUIRE(scene.editing.SetDraft(apple, "사과"));
+    REQUIRE(RemoveCultureFolders(scene));
+    REQUIRE(scene.Start());
+    CHECK(scene.editing.Workspace().Cultures().IsEmpty());
+    CHECK(scene.editing.Workspace().Culture().IsEmpty());
+    CHECK(scene.editing.Shown().IsEmpty() && scene.Row("Beta.Apple") == IndexNone);
+    CHECK(scene.editing.SelectedRow() == IndexNone);
+    CHECK(scene.editing.TabCount(TranslationTab::All) == 0);
+    CHECK(scene.editing.DraftCount() == 1 && scene.editing.OpenDraftCount() == 0);
+
+    // 폴더가 돌아오면 초안을 이어서 저장한다.
+    scene.scratch.MakeFolder("Engine/Content/Localization/ko");
+    REQUIRE(scene.Start());
+    CHECK(scene.editing.EditedText(scene.Row("Beta.Apple")) == "사과");
+    auto saved = scene.editing.SaveAllDrafts();
+    CHECK(saved && saved.Value().saved == 1 && saved.Value().left == 0);
+}
+
+// 닫힌 동안 Save All은 초안의 언어를 열어 저장하고, 돌아갈 언어가 없으므로 그 언어에 머문다.
+TEST(TranslationEditing_SavesDraftsWhileNoLanguageIsOpen) {
+    EditingScene scene;
+    REQUIRE(scene.Start());
+    REQUIRE(scene.editing.SetDraft(scene.Row("Beta.Apple"), "사과"));
+    REQUIRE(RemoveCultureFolders(scene));
+    REQUIRE(scene.Start());
+    scene.scratch.MakeFolder("Engine/Content/Localization/ko");
+    auto saved = scene.editing.SaveAllDrafts();
+    CHECK(saved && saved.Value().saved == 1 && saved.Value().left == 0);
+    CHECK(scene.editing.Workspace().Culture().View() == "ko");
+    CHECK(scene.editing.SavedText(scene.Row("Beta.Apple")) == "사과");
+}
+
 // 탭의 수는 거르기와 무관하고, 탭·영역·찾기는 함께 걸린다. 틀린 식은 앞 결과를 그대로 둔다.
 TEST(TranslationEditing_FiltersRows) {
     EditingScene scene;

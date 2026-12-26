@@ -5,10 +5,12 @@
 #include "TextSourceStates.h"
 #include "TextToolCommand.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Algorithms.h>
 #include <Core/AtomicFileWrite.h>
 #include <Core/FileError.h>
 #include <Core/Text/Json.h>
+#include <Core/Text/Path.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/TextKey.h>
 #include <Localization/TextMemory.h>
@@ -149,6 +151,11 @@ Result<void> TranslationWorkspace::Reload() noexcept {
     }
 
     return Load(contents_.culture);
+}
+
+void TranslationWorkspace::Close() noexcept {
+    contents_ = Contents();
+    checked_ = false;
 }
 
 Result<void> TranslationWorkspace::Load(const CultureTag& culture) noexcept {
@@ -603,6 +610,24 @@ Result<TranslationWriteResult> TranslationWorkspace::Write(usize row, StringView
 
 StringView TranslationWorkspace::Problem() const noexcept {
     return problem_.View();
+}
+
+StringView TranslationWorkspace::ShortPath(StringView path) const noexcept {
+    for (const StringView directory : {engineDirectory_.View(), projectDirectory_.View()}) {
+        const auto parent = Path::Parent(directory);
+        const usize bytes = parent ? parent.Value().ByteCount() : 0;
+        if (bytes == 0 || path.ByteCount() <= bytes + 1 ||
+            path.SliceBytes(0, bytes) != parent.Value()) {
+            continue;
+        }
+
+        const char separator = path.Data()[bytes];
+        if (separator == '/' || separator == '\\') {
+            return path.SliceBytes(bytes + 1, path.ByteCount() - bytes - 1);
+        }
+    }
+
+    return path;
 }
 
 void TranslationWorkspace::Describe(StringView path, StringView message) noexcept {

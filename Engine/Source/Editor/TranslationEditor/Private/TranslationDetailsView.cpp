@@ -248,11 +248,12 @@ Result<SharedPtr<ui::Element>> TranslationDetailsView::MakeEditors() noexcept {
 
     // 상자의 폭에서 줄을 바꾼다.
     if (built) {
-        built = source_->Editor().Label().SetWrapping(0, text::TextAlignment::Left);
+        built = source_->Editor().Label().SetLayoutOptions(0, text::TextAlignment::Left, AutoWrap);
     }
 
     if (built) {
-        built = translation_->Editor().Label().SetWrapping(0, text::TextAlignment::Left);
+        built =
+            translation_->Editor().Label().SetLayoutOptions(0, text::TextAlignment::Left, AutoWrap);
     }
 
     if (!built) {
@@ -503,7 +504,7 @@ Result<void> TranslationDetailsView::AddMessage(const Text& text, ui::ThemeSlot 
     }
 
     label.Value()->SetColor(ui::ColorRef::FromTheme(color));
-    auto wrapped = label.Value()->SetWrapping(0, text::TextAlignment::Left);
+    auto wrapped = label.Value()->SetLayoutOptions(0, text::TextAlignment::Left, AutoWrap);
     return wrapped ? messages_->TryAddSlot(label.Value(), {}) : Move(wrapped);
 }
 
@@ -562,7 +563,8 @@ Result<void> TranslationDetailsView::ShowFacts(usize row) noexcept {
 
     if (added) {
         StringBuilder<256> place(allocator_);
-        place.Append(inspection.files[source.file].View()).Append(":");
+        place.Append(editing_.Workspace().ShortPath(inspection.files[source.file].View()))
+            .Append(":");
         added = place.TryAppendFormat("{}", source.line);
         if (added) {
             added = AddFact(Loc("TranslationEditor.Fact.File", "Source file"),
@@ -661,7 +663,7 @@ Result<void> TranslationDetailsView::AddFact(TextLiteral name, const Text& value
     }
 
     caption.Value()->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
-    auto added = label.Value()->SetWrapping(0, text::TextAlignment::Left);
+    auto added = label.Value()->SetLayoutOptions(0, text::TextAlignment::Left, AutoWrap);
     if (added) {
         added = facts_->TryAddSlot(caption.Value(), {});
     }
@@ -734,6 +736,10 @@ usize TranslationDetailsView::FactCount() const noexcept {
 
 StringView TranslationDetailsView::FactText(usize index) const noexcept {
     return LabelTextAt(*facts_, index);
+}
+
+float TranslationDetailsView::FactHeight(usize index) const noexcept {
+    return facts_->ChildAt(index)->GetDesiredSize().y;
 }
 
 Vec2 TranslationDetailsView::ComputeDesiredSize(float) const noexcept {

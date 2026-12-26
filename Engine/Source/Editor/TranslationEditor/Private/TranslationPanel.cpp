@@ -410,7 +410,7 @@ Result<SharedPtr<ui::Element>> TranslationPanel::MakeBody() noexcept {
     }
 
     if (built) {
-        built = notice_->SetWrapping(0, text::TextAlignment::Left);
+        built = notice_->SetLayoutOptions(0, text::TextAlignment::Left, AutoWrap);
     }
 
     if (built) {

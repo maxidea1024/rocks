@@ -97,6 +97,10 @@ public:
     // 연 언어를 디스크에서 다시 읽는다. 연 언어가 없으면 NotReady, 그 밖의 오류는 Open과 같다.
     Result<void> Reload() noexcept;
 
+    // 연 언어를 닫는다: Culture()·Rows()·Areas()·Findings()가 빈다. 언어 목록과 Problem()은
+    // 그대로이고 파일은 건드리지 않는다. 연 언어가 없어도 된다.
+    void Close() noexcept;
+
     // 연 언어다(없으면 빈 태그).
     const CultureTag& Culture() const noexcept;
 
@@ -148,6 +152,13 @@ public:
     // 마지막으로 실패한 까닭이나 알릴 것이다(영어, 여러 줄일 수 있다 — 없으면 빈 값). 다음 읽기·
     // 쓰기까지 유효하다.
     StringView Problem() const noexcept;
+
+    // 화면에 보일 짧은 경로다: path가 엔진이나 프로젝트 디렉터리의 부모 아래면 그 부모를 뗀 뒷부분,
+    // 아니면 path 그대로다(byte로 견준다 — Inspection().files의 경로는 SetDirectories에 준 표기로
+    // 시작한다). 파일을 열 때는 원래 경로를 쓴다. path를 빌린다.
+    //   "C:/work/rocks/Engine/Content/Localization/en/Alpha.json5"
+    //     → "Engine/Content/Localization/en/Alpha.json5"
+    StringView ShortPath(StringView path) const noexcept;
 
 private:
     // 한 번 읽은 내용이다(다 읽은 뒤 통째로 바꿔 넣는다).

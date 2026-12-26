@@ -41,7 +41,8 @@ public:
 
     // 디렉터리를 정하고 언어 하나를 연다. 이미 연 언어가 아직 있으면 그 언어를 다시 읽고, 아니면
     // preferredCulture로 볼 때 먼저 찾는 언어(ko-KR이면 ko), 없으면 목록의 첫 언어를 연다. 언어가
-    // 하나도 없으면 열지 않고 성공이다(Workspace().Cultures()가 빈다). 오류는
+    // 하나도 없으면 앞서 연 언어를 닫고 성공이다(Workspace().Cultures()와 행이 비고 초안은 남아,
+    // 폴더가 돌아온 뒤 다시 부르면 이어진다). 오류는
     // TranslationWorkspace의 SetDirectories·RefreshCultures·Open과 같다.
     Result<void> Start(StringView engineDirectory, StringView projectDirectory,
                        StringView preferredCulture) noexcept;
