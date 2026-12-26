@@ -92,7 +92,8 @@ Result<AssetId> SkyCarrierViewport::FindLetters(GameInstanceClient& client) noex
 }
 
 Result<void> SkyCarrierViewport::AddGraphics(Engine& engine, GameInstanceClient& client,
-                                             bool remember) noexcept {
+                                             bool remember,
+                                             const SkyCarrierGraphicsStart& start) noexcept {
     if (screen_ == nullptr || !viewport_.FullScreenLayer()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -103,7 +104,7 @@ Result<void> SkyCarrierViewport::AddGraphics(Engine& engine, GameInstanceClient&
     }
 
     auto graphics = UniquePtr<SkyCarrierGraphics>::TryMake(allocator_, allocator_, engine, client,
-                                                           window_, *screen_);
+                                                           window_, *screen_, start);
     if (!graphics) {
         return Result<void>::Failure(graphics.Error());
     }

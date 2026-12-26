@@ -1975,12 +1975,12 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 
     // 데모 화면 글자는 덤이 아니라 데모의 일부다: capture에도 보이고, 못 만들면 실패다.
-    if (screenHost && !hud && options.showcase == SandboxShowcase::SkyCarrier) {
+    if (screenHost && !hud && IsDemoShowcase(options.showcase)) {
         auto made = UniquePtr<SkyCarrierViewport>::TryMake(allocator, allocator, *window);
         auto shown = made ? made.Value()->Show(engine, *screenHost, uiBrushes.Get())
                           : Result<void>::Failure(made.Error());
         if (!shown) {
-            Log::Error(LogSandboxHost, "The sky carrier viewport could not be made: {Error}",
+            Log::Error(LogSandboxHost, "The demo viewport could not be made: {Error}",
                        ErrorCodeName(shown.Error()));
             if (made) {
                 made.Value().Reset();
@@ -1997,7 +1997,12 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                            options.graphicsChoiceCount != 0;
         if (asked || (!capturing && options.captureAudioPath == nullptr)) {
             const bool remember = !asked && options.frames == 0 && options.showcaseTourStart == 0;
-            auto added = carrierViewport->AddGraphics(engine, client, remember);
+            // 방은 Radia로 시작한다(LightingRoomShowcase.cpp의 후처리).
+            const SkyCarrierGraphicsStart start =
+                options.showcase == SandboxShowcase::LightingRoom
+                    ? SkyCarrierGraphicsStart{"LightingRoomGraphics.json", 2.0f, 2.0f}
+                    : SkyCarrierGraphicsStart{};
+            auto added = carrierViewport->AddGraphics(engine, client, remember, start);
             for (usize index = 0; added && index < options.graphicsChoiceCount; ++index) {
                 added = carrierViewport->ChooseGraphics(options.graphicsChoices[index]);
             }

@@ -3,6 +3,10 @@
 /Textures/
 /Materials/
 /*.blend*
+# The same of the lighting room.
+/LightingRoom/Export/
+/LightingRoom/Textures/
+/LightingRoom/Materials/
 # Downloaded, not rebuilt; make_carrier_content.py names the source.
 /Music/
 # Rebuilt by make_radio.py.

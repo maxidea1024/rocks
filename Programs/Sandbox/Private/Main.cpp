@@ -205,7 +205,7 @@ int Usage() noexcept {
             "[--capture-video <path> [--capture-frame N]] [--fullscreen] [--window-size <W>x<H>] "
             "[--export-sparks-dictionary <path>] "
             "[--camera-path rotate|fast|cut|cut-reference] "
-            "[--showcase materials|sky-carrier [--showcase-tour "
+            "[--showcase materials|sky-carrier|lighting-room [--showcase-tour "
             "[--showcase-tour-start <seconds>] [--showcase-wait-start] | --showcase-focus <name>] "
             "[--graphics-menu <1-9>] [--graphics-options-check] "
             "[--graphics-choice <option>=<value>]...] "
@@ -225,7 +225,7 @@ struct DefaultSetting {
     StringView setting;
 };
 
-constexpr DefaultSetting SkyCarrierSettings[] = {
+constexpr DefaultSetting DemoSettings[] = {
     // 이 데모의 쿠킹은 Deferred 셰이더만 담는다(SkyCarrierContent/Config/CookSettings.json5).
     {"--set=render.path=", "--set=render.path=1"},
     // 반투명 위 구름 거리(km)다. 기체가 카메라에서 수백 m 안이라 기본 0.5 km로는 하늘을 등진 불꽃과
@@ -569,6 +569,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                 options.showcase = sandbox::SandboxShowcase::Materials;
             } else if (Is(showcase, "sky-carrier")) {
                 options.showcase = sandbox::SandboxShowcase::SkyCarrier;
+            } else if (Is(showcase, "lighting-room")) {
+                options.showcase = sandbox::SandboxShowcase::LightingRoom;
             } else {
                 return Usage();
             }
@@ -792,29 +794,32 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
 
     // 공중 항모 데모는 자기 하늘(대기·볼륨 구름)을 둔다(Docs/Design/SkyCarrierDemo.ko.md).
     const bool skyCarrier = options.showcase == sandbox::SandboxShowcase::SkyCarrier;
-    if (!skyCarrier && (options.graphicsMenu != 0 || options.graphicsOptionsCheck ||
-                        options.graphicsChoiceCount != 0 || options.showcaseWaitStart)) {
+    // 조명 확인용 방도 그 쿠킹과 옵션창을 쓴다(Docs/Design/LightingRoom.ko.md). 하늘은 없다.
+    const bool demo = sandbox::IsDemoShowcase(options.showcase);
+    if (!demo && (options.graphicsMenu != 0 || options.graphicsOptionsCheck ||
+                  options.graphicsChoiceCount != 0)) {
         return Usage();
     }
 
-    if (skyCarrier && skyGiven) {
+    if ((!skyCarrier && options.showcaseWaitStart) || (demo && skyGiven)) {
         return Usage();
     }
 
     // 머티리얼 쇼케이스는 --sky를 주지 않으면 HDRI 하늘이다(MaterialSystem 20.20절 — 사용자 요청).
     const bool showcaseMap = options.showcase != sandbox::SandboxShowcase::None;
-    if (showcaseMap && !skyCarrier && !skyGiven) {
+    if (showcaseMap && !demo && !skyGiven) {
         options.sky = sandbox::SandboxSky::Hdri;
     }
 
     // HDRI 하늘도 TestContent 쿠킹 에셋을 쓴다(Renderer 28.10.2절 — 쇼케이스와 같은 규칙).
     const bool hdriSky = options.sky == sandbox::SandboxSky::Hdri;
     const char* const contentUser = skyCarrier    ? "--showcase sky-carrier"
+                                    : demo        ? "--showcase lighting-room"
                                     : showcaseMap ? "--showcase materials"
                                                   : "--sky hdri";
-    const char* const contentProject = skyCarrier ? "SkyCarrierContent" : "TestContent";
-    if (skyCarrier) {
-        for (const DefaultSetting& added : SkyCarrierSettings) {
+    const char* const contentProject = demo ? "SkyCarrierContent" : "TestContent";
+    if (demo) {
+        for (const DefaultSetting& added : DemoSettings) {
             bool given = false;
             for (rocks::usize index = 0; index < settingCount; ++index) {
                 given |= settingArguments[index].StartsWith(added.prefix,
@@ -846,7 +851,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             return Usage();
         }
 
-        if (skyCarrier && !sandbox::TrustSkyCarrierContent()) {
+        if (demo && !sandbox::TrustSkyCarrierContent()) {
             fprintf(stderr, "error: the content signing trust could not be set up\n");
             return 1;
         }
@@ -860,8 +865,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         // 소스 모드는 TestContent 쿠킹을 찾지 않는다(소스가 프로젝트에서 쿠킹한다 — 39.3절 3).
         if (!rootGiven && options.editorSourceProject == nullptr) {
             rocks::String root(showcaseAllocator);
-            if (!(skyCarrier ? sandbox::FindSkyCarrierCook(root)
-                             : sandbox::FindTestContentCook(root))) {
+            if (!(demo ? sandbox::FindSkyCarrierCook(root) : sandbox::FindTestContentCook(root))) {
                 fprintf(stderr,
                         "error: %s needs the %s cook (run "
                         "asset-cook --profile=Windows --project=Programs/Sandbox/%s) "
@@ -890,7 +894,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     options.arguments = Span<const StringView>(settingArguments, settingCount);
     // 이 데모는 모니터의 해상도를 고른다. 화면 배율이 100 %가 아닌 모니터에서도 OS가 늘린 그림이
     // 아니라 픽셀 그대로 그린다.
-    if (skyCarrier && options.window) {
+    if (demo && options.window) {
         (void)rocks::platform::EnableHighDpiAwareness();
     }
 

@@ -51,7 +51,6 @@ constexpr StringView GiName = "post.gi";
 constexpr StringView ReflectionsName = "post.reflections";
 constexpr StringView PolyteName = "render.polyte.enabled";
 constexpr StringView SaveFolder = "RocksSandbox";
-constexpr StringView SaveFile = "SkyCarrierGraphics.json";
 constexpr uint64 MaxSaveBytes = 64 * 1024;
 
 // 후처리 값의 이름과 아무것도 고르지 않았을 때의 값이다(PostProcessSettings의 기본값과 데모의
@@ -172,10 +171,12 @@ Result<void> SaveDirectory(String& out) noexcept {
 
 SkyCarrierGraphics::SkyCarrierGraphics(Allocator& allocator, Engine& engine,
                                        GameInstanceClient& client, platform::Window& window,
-                                       screen::ScreenHost& screen) noexcept
+                                       screen::ScreenHost& screen,
+                                       const SkyCarrierGraphicsStart& start) noexcept
     : allocator_(allocator), engine_(engine), client_(client), window_(window), screen_(screen),
-      startMode_(window.GetWindowMode()), startMonitor_(window.MonitorIndex()),
-      startWidth_(window.Width()), startHeight_(window.Height()), frameLimit_(StartFrameLimit) {
+      saveFile_(start.saveFile), startMode_(window.GetWindowMode()),
+      startMonitor_(window.MonitorIndex()), startWidth_(window.Width()),
+      startHeight_(window.Height()), frameLimit_(StartFrameLimit) {
     static_assert(PostValueCount == PostCount);
     for (usize option = 0; option < SkyCarrierGraphicsOptionCount; ++option) {
         chosen_[option] = Custom;
@@ -183,7 +184,13 @@ SkyCarrierGraphics::SkyCarrierGraphics(Allocator& allocator, Engine& engine,
     }
 
     for (usize index = 0; index < PostValueCount; ++index) {
-        post_[index] = PostStart[index];
+        postStart_[index] = PostStart[index];
+    }
+
+    postStart_[PostGi] = start.globalIllumination;
+    postStart_[PostReflections] = start.reflections;
+    for (usize index = 0; index < PostValueCount; ++index) {
+        post_[index] = postStart_[index];
     }
 
     if (const auto radia = screen_.DebugView().radia; radia != render::RadiaVisualization::None) {
@@ -493,7 +500,7 @@ void SkyCarrierGraphics::Apply() noexcept {
     }
 
     for (usize index = 0; index < PostValueCount; ++index) {
-        post_[index] = PostStart[index];
+        post_[index] = postStart_[index];
         postChosen_[index] = false;
     }
 
@@ -1088,7 +1095,7 @@ void SkyCarrierGraphics::Load() noexcept {
     }
 
     if (read) {
-        read = path.TryAppend(SaveFile);
+        read = path.TryAppend(StringView(saveFile_));
     }
 
     if (read) {
@@ -1183,7 +1190,7 @@ void SkyCarrierGraphics::Save() const noexcept {
         const Span<const uint8> bytes(reinterpret_cast<const uint8*>(text.View().Data()),
                                       text.View().ByteCount());
         const auto saved = WriteFileAtomically(platform::PhysicalFileSystem(), allocator_,
-                                               folder.View(), SaveFile, bytes);
+                                               folder.View(), StringView(saveFile_), bytes);
         written = saved ? Result<void>::Success() : Result<void>::Failure(saved.Error());
     }
 

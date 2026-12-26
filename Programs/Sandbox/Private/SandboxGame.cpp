@@ -1,4 +1,5 @@
 #include "SandboxGame.h"
+#include "LightingRoomShowcase.h"
 #include "MaterialShowcase.h"
 #include "MaterialShowcaseTourCamera.h"
 #include "SandboxPadSettings.h"
@@ -467,6 +468,11 @@ Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept 
                                   game.showcaseFocus, game.showcaseWaitStart);
     }
 
+    if (game.showcase == SandboxShowcase::LightingRoom) {
+        return PopulateLightingRoom(world, game.showcaseTour, game.showcaseTourStart,
+                                    game.showcaseFocus);
+    }
+
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
     if (!start) {
         return Result<void>::Failure(start.Error());
@@ -619,6 +625,12 @@ Result<void> RegisterSandboxTypes(TypeRegistry& types) noexcept {
     auto carrierTunnel = RegisterNativeClass<SkyCarrierTunnel>(types);
     if (!carrierTunnel) {
         return Result<void>::Failure(carrierTunnel.Error());
+    }
+
+    // 조명 확인용 방(Docs/Design/LightingRoom.ko.md)의 투어 카메라다.
+    auto roomTour = RegisterNativeClass<LightingRoomTourCamera>(types);
+    if (!roomTour) {
+        return Result<void>::Failure(roomTour.Error());
     }
 
     auto carrierTour = RegisterNativeClass<SkyCarrierTourCamera>(types);

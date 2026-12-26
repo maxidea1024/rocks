@@ -52,6 +52,15 @@ struct SkyCarrierDebug {
     rocks::uint32 values[ItemCount] = {0, 1, 3, 1, 1};
 };
 
+// 장면이 스스로 정한 후처리 값과 고른 값을 저장할 파일이다. 옵션창이 아무것도 고르지 않은 동안
+// 무엇이 켜져 있는지 안다.
+struct SkyCarrierGraphicsStart {
+    const char* saveFile = "SkyCarrierGraphics.json";
+    // post.gi(0 끔, 1 SVOTI, 2 Radia)와 post.reflections(0 끔, 1 화면 공간, 2 Radia)다.
+    float globalIllumination = 0.0f;
+    float reflections = 1.0f;
+};
+
 // 그래픽스 옵션의 값을 읽고 바꾼다(Docs/Design/SkyCarrierDemo.ko.md "그래픽스 옵션"). 화면은
 // SkyCarrierGraphicsMenu다. 고른 값은 초안에 모으고 Commit이 한꺼번에 적용한다: 값 하나마다 화면을
 // 다시 만들지 않는다. 고른 줄만 기억하고, 적용할 때 고른 줄 전부를 표의 순서대로 다시 쓴다: 품질
@@ -73,7 +82,8 @@ public:
 
     SkyCarrierGraphics(rocks::Allocator& allocator, rocks::Engine& engine,
                        rocks::GameInstanceClient& client, rocks::platform::Window& window,
-                       screen::ScreenHost& screen) noexcept;
+                       screen::ScreenHost& screen,
+                       const SkyCarrierGraphicsStart& start = {}) noexcept;
 
     // option(표의 자리)을 choice(그 줄의 자리)로 고른다. Commit 전에는 아무것도 바뀌지 않는다.
     void Stage(rocks::usize option, rocks::usize choice) noexcept;
@@ -112,8 +122,8 @@ public:
     // 이 장치에서 쓸 수 없는 값이면 그 이유, 아니면 null이다.
     const char* Blocked(rocks::usize option, rocks::usize choice) const noexcept;
 
-    // 사용자 폴더의 SkyCarrierGraphics.json에서 고른 값을 읽어 적용한다. 파일이 없으면 아무것도
-    // 하지 않고, 읽지 못하면 Warning을 남긴다.
+    // 사용자 폴더의 파일(SkyCarrierGraphicsStart::saveFile)에서 고른 값을 읽어 적용한다. 파일이
+    // 없으면 아무것도 하지 않고, 읽지 못하면 Warning을 남긴다.
     void Load() noexcept;
     // 고른 값을 쓴다. 실행이 정상으로 끝날 때만 부른다: 멈추게 한 값이 다음 실행에 되살아나지
     // 않는다. 검증용 화면은 쓰지 않는다. 실패는 Warning이다.
@@ -184,6 +194,7 @@ private:
     rocks::GameInstanceClient& client_;
     rocks::platform::Window& window_;
     screen::ScreenHost& screen_;
+    const char* saveFile_;
     // 적용한 줄과 초안이다. 고르지 않은 줄은 Custom이다.
     rocks::int32 chosen_[SkyCarrierGraphicsOptionCount];
     rocks::int32 draft_[SkyCarrierGraphicsOptionCount];
@@ -191,6 +202,7 @@ private:
     rocks::int32 start_[SkyCarrierGraphicsOptionCount];
     // 후처리 값(PostNames 순서)과 옵션이 덮은 것이다.
     float post_[PostValueCount];
+    float postStart_[PostValueCount];
     bool postChosen_[PostValueCount] = {};
     rocks::ObjectHandle postComponent_;
     // 시작할 때의 창이다.

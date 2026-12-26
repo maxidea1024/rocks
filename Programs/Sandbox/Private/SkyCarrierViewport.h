@@ -61,7 +61,8 @@ public:
     // 톱니 단추와 옵션창을 더한다. Show 뒤에 부른다. remember가 참이면 저장한 값을 읽어 적용하고
     // SaveGraphics가 저장한다. 오류: 글자 그림이 없으면 NotFound, 요소 생성 실패.
     rocks::Result<void> AddGraphics(rocks::Engine& engine, rocks::GameInstanceClient& client,
-                                    bool remember) noexcept;
+                                    bool remember,
+                                    const SkyCarrierGraphicsStart& start = {}) noexcept;
     // 시작 화면을 더한다. Show 뒤에 부른다. 시작을 누르면 기다리던 투어를 시작한다. 오류: 글자
     // 그림이 없으면 NotFound, 요소 생성 실패.
     rocks::Result<void> AddStart(rocks::GameInstanceClient& client) noexcept;
