@@ -1,0 +1,631 @@
+#include "TranslationEditing.h"
+
+#include "TranslationEditorLog.h"
+
+#include <Core/Algorithms.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <Localization/TextContext.h>
+#include <Localization/TextSort.h>
+#include <Platform/Fatal.h>
+#include <ToolElements/Filtering/TextFilterCompare.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// 찾기 식의 비교 키다(대소문자를 가리지 않는다).
+constexpr StringView TranslationFilterKey = "Key";
+constexpr StringView TranslationFilterSource = "Source";
+constexpr StringView TranslationFilterTranslation = "Translation";
+constexpr StringView TranslationFilterNote = "Note";
+constexpr StringView TranslationFilterArea = "Area";
+constexpr StringView TranslationFilterState = "State";
+
+constexpr usize TranslationPercentWhole = 100;
+
+TranslationTab TranslationTabOf(TextSourceState state) noexcept {
+    switch (state) {
+    case TextSourceState::New:
+        return TranslationTab::Untranslated;
+    case TextSourceState::NeedsReview:
+    case TextSourceState::Stale:
+    case TextSourceState::Unaccepted:
+    case TextSourceState::Rejected:
+        return TranslationTab::NeedsReview;
+    case TextSourceState::Translated:
+    case TextSourceState::Reviewed:
+        return TranslationTab::Completed;
+    }
+
+    platform::Fatal("TranslationEditing got a state outside TextSourceState");
+}
+
+// 상태 열의 순서다: 할 일이 먼저다.
+uint64 TranslationStateRank(TextSourceState state) noexcept {
+    constexpr TextSourceState Order[] = {TextSourceState::Rejected,   TextSourceState::Stale,
+                                         TextSourceState::Unaccepted, TextSourceState::NeedsReview,
+                                         TextSourceState::New,        TextSourceState::Translated,
+                                         TextSourceState::Reviewed};
+    static_assert(sizeof(Order) / sizeof(Order[0]) == TextSourceStateCount);
+    uint64 rank = 0;
+    while (Order[rank] != state) {
+        ++rank;
+    }
+
+    return rank;
+}
+
+bool IsTranslationStored(const Result<TranslationWriteResult>& written) noexcept {
+    return written && (written.Value() == TranslationWriteResult::Written ||
+                       written.Value() == TranslationWriteResult::Unchanged);
+}
+
+} // namespace
+
+class TranslationEditing::RowTarget final : public ui::TextFilterTarget {
+public:
+    RowTarget(const TranslationEditing& editing, usize row) noexcept
+        : editing_(editing), row_(row), source_(editing.workspace_.Inspection().sources[row]) {
+    }
+
+    bool TestText(StringView value, ui::TextFilterTextMode mode) const noexcept override {
+        return ui::TextFilterCompareText(source_.key, value, mode) ||
+               ui::TextFilterCompareText(source_.source, value, mode) ||
+               ui::TextFilterCompareText(editing_.EditedText(row_), value, mode) ||
+               ui::TextFilterCompareText(source_.note, value, mode);
+    }
+
+    bool TestKey(StringView key, StringView value, ui::TextFilterComparison comparison,
+                 ui::TextFilterTextMode mode) const noexcept override {
+        const TranslationWorkspace& workspace = editing_.workspace_;
+        const TranslationRow& row = workspace.Rows()[row_];
+        const struct {
+            StringView name;
+            StringView field;
+        } fields[] = {
+            {TranslationFilterKey, source_.key},
+            {TranslationFilterSource, source_.source},
+            {TranslationFilterTranslation, editing_.EditedText(row_)},
+            {TranslationFilterNote, source_.note},
+            {TranslationFilterArea, workspace.Areas()[row.area].View()},
+            {TranslationFilterState, TextSourceStateName(row.state)},
+        };
+        for (const auto& field : fields) {
+            if (ui::TextFilterCompareText(field.name, key, ui::TextFilterTextMode::Exact)) {
+                return ui::TextFilterCompareValue(field.field, value, comparison, mode);
+            }
+        }
+
+        return false;
+    }
+
+private:
+    const TranslationEditing& editing_;
+    usize row_;
+    const TextSourceInspection& source_;
+};
+
+TranslationEditing::TranslationEditing(Allocator& allocator, platform::FileSystem& files) noexcept
+    : allocator_(allocator), workspace_(files), drafts_(allocator), area_(allocator),
+      search_(allocator), filter_(allocator), shown_(allocator), selected_(allocator) {
+}
+
+Result<void> TranslationEditing::Start(StringView engineDirectory, StringView projectDirectory,
+                                       StringView preferredCulture) noexcept {
+    if (auto set = workspace_.SetDirectories(engineDirectory, projectDirectory); !set) {
+        return set;
+    }
+
+    if (auto found = workspace_.RefreshCultures(); !found) {
+        return found;
+    }
+
+    const Span<const CultureTag> cultures = workspace_.Cultures();
+    if (cultures.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    CultureTag chosen = cultures[0];
+    bool foundOpen = false;
+    for (const CultureTag& culture : cultures) {
+        if (culture == workspace_.Culture()) {
+            chosen = culture;
+            foundOpen = true;
+        } else if (!foundOpen && culture.View() == preferredCulture) {
+            chosen = culture;
+        }
+    }
+
+    return OpenCulture(chosen);
+}
+
+Result<void> TranslationEditing::OpenCulture(const CultureTag& culture) noexcept {
+    // Cultures()의 원소를 받았을 수 있다. 열면 그 목록이 바뀐다.
+    const CultureTag opened = culture;
+    const bool changed = !(opened == workspace_.Culture());
+    if (auto read = workspace_.Open(opened); !read) {
+        return read;
+    }
+
+    pinned_ = !changed;
+    return AfterRead();
+}
+
+Result<void> TranslationEditing::Reload() noexcept {
+    if (auto read = workspace_.Reload(); !read) {
+        return read;
+    }
+
+    pinned_ = true;
+    return AfterRead();
+}
+
+usize TranslationEditing::TabCount(TranslationTab tab) const noexcept {
+    if (tab == TranslationTab::All) {
+        return workspace_.Rows().Size();
+    }
+
+    usize count = 0;
+    for (usize index = 0; index < TextSourceStateCount; ++index) {
+        const auto state = static_cast<TextSourceState>(index);
+        count += TranslationTabOf(state) == tab ? workspace_.Count(state) : 0;
+    }
+
+    return count;
+}
+
+uint32 TranslationEditing::CompletedPercent() const noexcept {
+    const usize all = workspace_.Rows().Size();
+    return static_cast<uint32>(all == 0 ? TranslationPercentWhole
+                                        : TabCount(TranslationTab::Completed) *
+                                              TranslationPercentWhole / all);
+}
+
+Result<void> TranslationEditing::SetTab(TranslationTab tab) noexcept {
+    tab_ = tab;
+    return Refilter();
+}
+
+Result<void> TranslationEditing::SetArea(StringView area) noexcept {
+    String chosen(allocator_);
+    for (const String& name : workspace_.Areas()) {
+        if (name.View() == area) {
+            if (auto assigned = chosen.TryAssign(area); !assigned) {
+                return assigned;
+            }
+
+            break;
+        }
+    }
+
+    area_ = Move(chosen);
+    return Refilter();
+}
+
+Result<void> TranslationEditing::SetSearch(StringView text) noexcept {
+    String search(allocator_);
+    if (auto assigned = search.TryAssign(text); !assigned) {
+        return assigned;
+    }
+
+    if (auto parsed = filter_.Parse(text); !parsed) {
+        // 앞 식은 이미 해석한 적이 있다. 다시 해석하지 못하면 메모리가 없는 것이다.
+        if (auto restored = filter_.Parse(search_.View()); !restored) {
+            return restored;
+        }
+
+        return parsed;
+    }
+
+    search_ = Move(search);
+    return Refilter();
+}
+
+Result<void> TranslationEditing::SetSortOrder(TranslationSortOrder order) noexcept {
+    order_ = order;
+    return UpdateShown();
+}
+
+Result<void> TranslationEditing::RefreshOrder() noexcept {
+    return UpdateShown();
+}
+
+Result<void> TranslationEditing::Select(usize row) noexcept {
+    const usize previous = SelectedRow();
+    if (row == previous) {
+        return Result<void>::Success();
+    }
+
+    if (row == IndexNone) {
+        selected_.Clear();
+    } else {
+        RequireRow(row);
+        if (auto assigned = selected_.TryAssign(KeyOf(row)); !assigned) {
+            return assigned;
+        }
+    }
+
+    // 저장한 뒤 남겨 둔 행은 고름이 떠나면 목록에서 뺀다.
+    const bool drop = pinned_ && previous != IndexNone && !Matches(previous);
+    pinned_ = false;
+    return drop ? UpdateShown() : Result<void>::Success();
+}
+
+usize TranslationEditing::SelectedRow() const noexcept {
+    return selected_.IsEmpty() ? IndexNone : workspace_.Find(selected_.View());
+}
+
+usize TranslationEditing::NextShown() const noexcept {
+    const usize selected = SelectedRow();
+    for (usize index = 0; index + 1 < shown_.Size(); ++index) {
+        if (shown_[index] == selected) {
+            return shown_[index + 1];
+        }
+    }
+
+    return IndexNone;
+}
+
+void TranslationEditing::RequireRow(usize row) const noexcept {
+    if (row >= workspace_.Rows().Size()) {
+        platform::Fatal("TranslationEditing got a row outside TranslationWorkspace::Rows");
+    }
+}
+
+StringView TranslationEditing::KeyOf(usize row) const noexcept {
+    return workspace_.Inspection().sources[row].key;
+}
+
+usize TranslationEditing::FindDraft(StringView key) const noexcept {
+    for (usize index = 0; index < drafts_.Size(); ++index) {
+        if (drafts_[index].culture == workspace_.Culture() && drafts_[index].key.View() == key) {
+            return index;
+        }
+    }
+
+    return IndexNone;
+}
+
+void TranslationEditing::RemoveDraft(StringView key) noexcept {
+    if (const usize index = FindDraft(key); index != IndexNone) {
+        (void)drafts_.TryRemoveAt(index);
+    }
+}
+
+StringView TranslationEditing::SavedText(usize row) const noexcept {
+    RequireRow(row);
+    const usize entry = workspace_.Rows()[row].entry;
+    return entry == IndexNone ? StringView() : workspace_.Inspection().entries[entry].text;
+}
+
+StringView TranslationEditing::EditedText(usize row) const noexcept {
+    RequireRow(row);
+    const usize draft = FindDraft(KeyOf(row));
+    return draft == IndexNone ? SavedText(row) : drafts_[draft].text.View();
+}
+
+bool TranslationEditing::HasDraft(usize row) const noexcept {
+    RequireRow(row);
+    return FindDraft(KeyOf(row)) != IndexNone;
+}
+
+bool TranslationEditing::IsWritable(usize row) const noexcept {
+    RequireRow(row);
+    const TranslationRow& shown = workspace_.Rows()[row];
+    return !shown.blocked && !shown.noCultureFolder;
+}
+
+Result<void> TranslationEditing::SetDraft(usize row, StringView text) noexcept {
+    if (!IsWritable(row)) {
+        return Result<void>::Failure(ErrorCode::PermissionDenied);
+    }
+
+    const StringView key = KeyOf(row);
+    if (text == SavedText(row)) {
+        RemoveDraft(key);
+        return Result<void>::Success();
+    }
+
+    Draft draft(allocator_);
+    draft.culture = workspace_.Culture();
+    if (auto assigned = draft.key.TryAssign(key); !assigned) {
+        return assigned;
+    }
+
+    if (auto assigned = draft.text.TryAssign(text); !assigned) {
+        return assigned;
+    }
+
+    if (const usize index = FindDraft(key); index != IndexNone) {
+        drafts_[index].text = Move(draft.text);
+        return Result<void>::Success();
+    }
+
+    return drafts_.TryPushBack(Move(draft));
+}
+
+void TranslationEditing::RevertDraft(usize row) noexcept {
+    RequireRow(row);
+    RemoveDraft(KeyOf(row));
+}
+
+usize TranslationEditing::OpenDraftCount() const noexcept {
+    usize count = 0;
+    for (const Draft& draft : drafts_) {
+        count += draft.culture == workspace_.Culture() ? 1 : 0;
+    }
+
+    return count;
+}
+
+Result<void> TranslationEditing::Check(usize row) noexcept {
+    return workspace_.Check(row, EditedText(row), TranslationReview::Translated);
+}
+
+Result<void> TranslationEditing::AfterRead() noexcept {
+    for (usize index = drafts_.Size(); index-- > 0;) {
+        const Draft& draft = drafts_[index];
+        if (!(draft.culture == workspace_.Culture())) {
+            continue;
+        }
+
+        const usize row = workspace_.Find(draft.key.View());
+        if (row == IndexNone) {
+            Log::Warning(LogTranslationEditor,
+                         "The unsaved {Culture} translation of {Key} was dropped because its "
+                         "source text is gone: {Text}",
+                         draft.culture.View(), draft.key.View(), draft.text.View());
+        }
+
+        if (row == IndexNone || draft.text.View() == SavedText(row)) {
+            (void)drafts_.TryRemoveAt(index);
+        }
+    }
+
+    bool areaKnown = false;
+    for (const String& name : workspace_.Areas()) {
+        areaKnown = areaKnown || name.View() == area_.View();
+    }
+
+    if (!areaKnown) {
+        area_.Clear();
+    }
+
+    if (SelectedRow() == IndexNone) {
+        selected_.Clear();
+    }
+
+    return pinned_ ? UpdateShown() : Refilter();
+}
+
+bool TranslationEditing::Matches(usize row) const noexcept {
+    const TranslationRow& shown = workspace_.Rows()[row];
+    if (tab_ != TranslationTab::All && TranslationTabOf(shown.state) != tab_) {
+        return false;
+    }
+
+    if (!area_.IsEmpty() && workspace_.Areas()[shown.area].View() != area_.View()) {
+        return false;
+    }
+
+    return filter_.IsEmpty() || filter_.Matches(RowTarget(*this, row));
+}
+
+Result<void> TranslationEditing::Refilter() noexcept {
+    pinned_ = false;
+    if (const usize selected = SelectedRow(); selected != IndexNone && !Matches(selected)) {
+        selected_.Clear();
+    }
+
+    return UpdateShown();
+}
+
+Result<void> TranslationEditing::UpdateShown() noexcept {
+    Array<usize> shown(allocator_);
+    const usize selected = SelectedRow();
+    for (usize row = 0; row < workspace_.Rows().Size(); ++row) {
+        if ((pinned_ && row == selected) || Matches(row)) {
+            if (auto pushed = shown.TryPushBack(row); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    // 행 번호가 곧 키의 byte 순이라 키 열은 이미 정렬돼 있다.
+    if (order_.column != TranslationColumn::Key) {
+        const TranslationEditing& self = *this;
+        auto sorted = SortByShownText(
+            shown.View(), CurrentTextContext(),
+            [&self](const usize& row, ShownTextKey& key) noexcept {
+                Result<void> added = Result<void>::Success();
+                if (self.order_.column == TranslationColumn::State) {
+                    added =
+                        key.AppendNumber(TranslationStateRank(self.workspace_.Rows()[row].state));
+                } else if (self.order_.column == TranslationColumn::Source) {
+                    added = key.Append(self.workspace_.Inspection().sources[row].source);
+                } else {
+                    added = key.Append(self.EditedText(row));
+                }
+
+                return added ? key.AppendNumber(row) : Move(added);
+            });
+        if (!sorted) {
+            return sorted;
+        }
+    }
+
+    if (order_.descending) {
+        for (usize left = 0, right = shown.Size(); left + 1 < right; ++left) {
+            --right;
+            const usize moved = shown[left];
+            shown[left] = shown[right];
+            shown[right] = moved;
+        }
+    }
+
+    shown_ = Move(shown);
+    return Result<void>::Success();
+}
+
+Result<TranslationWriteResult>
+TranslationEditing::AfterWrite(StringView key, Result<TranslationWriteResult>&& written) noexcept {
+    if (IsTranslationStored(written)) {
+        RemoveDraft(key);
+    } else if (written && written.Value() == TranslationWriteResult::Changed) {
+        // 새 내용을 보여 주고 초안은 그대로 둔다. 다시 저장하면 새 내용 위에 쓴다.
+        if (auto read = workspace_.Reload(); !read) {
+            return Result<TranslationWriteResult>::Failure(read.Error());
+        }
+    }
+
+    return Move(written);
+}
+
+Result<TranslationWriteResult> TranslationEditing::SaveRow(usize row,
+                                                           TranslationReview review) noexcept {
+    String key(allocator_);
+    if (auto assigned = key.TryAssign(KeyOf(row)); !assigned) {
+        return Result<TranslationWriteResult>::Failure(assigned.Error());
+    }
+
+    return AfterWrite(key.View(), workspace_.Save(row, EditedText(row), review));
+}
+
+Result<TranslationWriteResult> TranslationEditing::Save(usize row,
+                                                        TranslationReview review) noexcept {
+    RequireRow(row);
+    auto saved = SaveRow(row, review);
+    if (!saved) {
+        return saved;
+    }
+
+    pinned_ = true;
+    if (auto cleaned = AfterRead(); !cleaned) {
+        return Result<TranslationWriteResult>::Failure(cleaned.Error());
+    }
+
+    return saved;
+}
+
+Result<TranslationWriteResult> TranslationEditing::Clear(usize row) noexcept {
+    RequireRow(row);
+    String key(allocator_);
+    if (auto assigned = key.TryAssign(KeyOf(row)); !assigned) {
+        return Result<TranslationWriteResult>::Failure(assigned.Error());
+    }
+
+    auto cleared = AfterWrite(key.View(), workspace_.Clear(row));
+    if (!cleared) {
+        return cleared;
+    }
+
+    pinned_ = true;
+    if (auto cleaned = AfterRead(); !cleaned) {
+        return Result<TranslationWriteResult>::Failure(cleaned.Error());
+    }
+
+    return cleared;
+}
+
+Result<TranslationSaveSummary> TranslationEditing::SaveDrafts() noexcept {
+    using Outcome = Result<TranslationSaveSummary>;
+    Array<String> keys(allocator_);
+    for (const Draft& draft : drafts_) {
+        if (!(draft.culture == workspace_.Culture())) {
+            continue;
+        }
+
+        String key(allocator_);
+        if (auto assigned = key.TryAssign(draft.key.View()); !assigned) {
+            return Outcome::Failure(assigned.Error());
+        }
+
+        if (auto pushed = keys.TryPushBack(Move(key)); !pushed) {
+            return Outcome::Failure(pushed.Error());
+        }
+    }
+
+    algo::Sort(keys.View(), [](const String& left, const String& right) noexcept {
+        return StringView::CompareBytes(left.View(), right.View()) < 0;
+    });
+    TranslationSaveSummary summary;
+    usize firstLeft = IndexNone;
+    for (usize index = 0; index < keys.Size(); ++index) {
+        // 앞 저장이 파일을 다시 읽어 원문이 사라졌을 수 있다. 그 초안은 AfterRead가 정리한다.
+        const usize row = workspace_.Find(keys[index].View());
+        if (row == IndexNone) {
+            continue;
+        }
+
+        const auto saved = SaveRow(row, TranslationReview::Translated);
+        if (IsTranslationStored(saved)) {
+            ++summary.saved;
+            continue;
+        }
+
+        if (++summary.left == 1) {
+            firstLeft = index;
+            summary.firstLeft =
+                saved ? Optional<TranslationWriteResult>(saved.Value()) : summary.firstLeft;
+        }
+    }
+
+    if (firstLeft != IndexNone) {
+        selected_ = Move(keys[firstLeft]);
+    }
+
+    pinned_ = true;
+    if (auto cleaned = AfterRead(); !cleaned) {
+        return Outcome::Failure(cleaned.Error());
+    }
+
+    return Outcome::Success(summary);
+}
+
+Result<TranslationSaveSummary> TranslationEditing::SaveEveryCulture() noexcept {
+    using Outcome = Result<TranslationSaveSummary>;
+    // 아직 저장하지 못한 언어를 하나씩 연다. 저장하면 초안이 줄고, 남으면 멈추므로 끝난다.
+    const CultureTag original = workspace_.Culture();
+    TranslationSaveSummary total;
+    while (!drafts_.IsEmpty()) {
+        if (OpenDraftCount() == 0) {
+            const CultureTag next = drafts_[0].culture;
+            if (auto opened = OpenCulture(next); !opened) {
+                return Outcome::Failure(opened.Error());
+            }
+        }
+
+        auto saved = SaveDrafts();
+        if (!saved) {
+            return saved;
+        }
+
+        total.saved += saved.Value().saved;
+        if (saved.Value().left != 0) {
+            total.left = saved.Value().left;
+            total.firstLeft = saved.Value().firstLeft;
+            return Outcome::Success(total);
+        }
+    }
+
+    if (!(workspace_.Culture() == original)) {
+        if (auto opened = OpenCulture(original); !opened) {
+            return Outcome::Failure(opened.Error());
+        }
+    }
+
+    return Outcome::Success(total);
+}
+
+Result<TranslationSaveSummary> TranslationEditing::SaveAllDrafts() noexcept {
+    auto saved = SaveEveryCulture();
+    savedAll_.ExecuteIfBound();
+    return saved;
+}
+
+void TranslationEditing::SetOnSavedAll(Delegate<void()>&& callback) noexcept {
+    savedAll_ = Move(callback);
+}
+
+} // namespace rocks::editor
