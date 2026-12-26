@@ -8,6 +8,7 @@
 #include <ProceduralMesh/ProceduralMeshCapOption.generated.h>
 #include <ProceduralMesh/ProceduralMeshCapOption.h>
 #include <ProceduralMesh/ProceduralMeshModule.h>
+#include <ScriptWorld/ScriptWorldModule.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
 #include <ScriptWorld/Tests/ScriptWorldTestSupport.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
@@ -32,8 +33,8 @@ constexpr StringView Schema =
 { "name": "Component", "id": @{Component}, "kind": "object" },
 { "name": "MaterialBase", "id": @{MaterialBase}, "kind": "asset" },
 { "name": "ScriptWorldSystem", "id": @{ScriptWorldSystem}, "kind": "object" },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "functions": [
-  { "name": "System", "id": @{ScriptWorldContext:System}, "typeParameters": [ { "name": "T", "constraint": "ScriptWorldSystem" } ], "returns": "T", "pure": true } ] },
+{ "name": "World", "id": @{World}, "kind": "object", "functions": [
+  { "name": "System", "id": @{World:System}, "typeParameters": [ { "name": "T", "constraint": "ScriptWorldSystem" } ], "returns": "T", "pure": true } ] },
 { "name": "StaticMeshComponent", "id": @{StaticMeshComponent}, "kind": "object", "base": "Component" },
 { "name": "ProceduralMeshCapOption", "id": @{ProceduralMeshCapOption}, "kind": "enum", "cases": [ "NoCap", "CreateNewSection", "UseLastSection" ] },
 { "name": "ProceduralMeshTangent", "id": @{ProceduralMeshTangent}, "kind": "struct", "fields": [
@@ -110,7 +111,8 @@ ScriptedMesh::~ScriptedMesh() {
 }
 
 bool ScriptedMesh::Prepare() noexcept {
-    if (!warnings.ready || !RegisterProceduralMeshTypes(modules)) {
+    if (!warnings.ready || !RegisterScriptWorldTypes(modules) ||
+        !RegisterProceduralMeshTypes(modules)) {
         return FailWith("register", "types");
     }
 

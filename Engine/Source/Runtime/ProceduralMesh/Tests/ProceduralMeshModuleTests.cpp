@@ -18,10 +18,10 @@ TEST(ProceduralMeshModule_RegistersItsTypes) {
     TypeRegistry types(allocator);
     ModuleRegistration registration(types, allocator);
     REQUIRE(RegisterProceduralMeshTypes(registration));
-    CHECK(types.Acquire(TypeIdOf<ProceduralMeshTangent>()));
-    CHECK(types.Acquire(TypeIdOf<ProceduralMeshVertex>()));
-    CHECK(types.Acquire(TypeIdOf<ProceduralMeshSection>()));
-    CHECK(types.Acquire(TypeIdOf<ProceduralCollisionConvex>()));
+    CHECK(types.AcquireValueType(TypeIdOf<ProceduralMeshTangent>(), TypeKind::Struct));
+    CHECK(types.AcquireValueType(TypeIdOf<ProceduralMeshVertex>(), TypeKind::Struct));
+    CHECK(types.AcquireValueType(TypeIdOf<ProceduralMeshSection>(), TypeKind::Struct));
+    CHECK(types.AcquireValueType(TypeIdOf<ProceduralCollisionConvex>(), TypeKind::Struct));
     CHECK(types.Acquire(ObjectTypeIdOf<ProceduralMeshComponent>()));
 }
 
