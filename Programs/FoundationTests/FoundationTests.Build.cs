@@ -346,7 +346,7 @@ public abstract class TestsModule : ModuleRules
         ["MaterialSchema"] = ["ObjectSerialization"],
         // The translator tests build material graphs whose node properties and pin values are written with the reflection codec; the MS2 completion
         // corpus compiles the generated material source with the shader compile manager and its test support (Docs/Design/MaterialSystem section 7.8).
-        ["MaterialCompiler"] = ["ObjectSerialization", "ShaderCompiler"],
+        ["MaterialCompiler"] = ["ObjectSerialization", "RendererShaders", "ShaderCompiler"],
         // The material cook tests build editor packages with the asset test support and write node properties with the reflection codec
         // (Docs/Design/MaterialSystem section 12.8 MS3c), and tag real meshes with the mesh type hooks (section 12.8 MS3g). The development material
         // shader tests drive the development shader provider with cooked material bundles (section 11.6 SP-AS6).
