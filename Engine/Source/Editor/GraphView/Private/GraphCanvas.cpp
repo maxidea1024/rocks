@@ -1239,6 +1239,18 @@ bool GraphCanvas::HitTestNodes(Vec2 panelPoint, GraphHit& hit) const noexcept {
         hit.kind = GraphHitKind::PreviewButton;
     }
 
+    if (layout.hasMenuButton && BoxContains(layout.menuButton, local)) {
+        hit.kind = GraphHitKind::MenuButton;
+    }
+
+    if (layout.addInput.isShown && BoxContains(layout.addInput.box, local)) {
+        hit.kind = GraphHitKind::AddInputButton;
+    }
+
+    if (layout.addOutput.isShown && BoxContains(layout.addOutput.box, local)) {
+        hit.kind = GraphHitKind::AddOutputButton;
+    }
+
     return true;
 }
 
@@ -1948,7 +1960,8 @@ Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
                                       pinPresenter_.Get(),
                                       bodySource_.Get(),
                                       onPreviewNode_.IsBound(),
-                                      IsUnused(node.id)};
+                                      IsUnused(node.id),
+                                      controls_.Get()};
     GraphNodeContent content(allocator_);
     if (auto built = BuildGraphNodeContent(allocator_, input, content); !built) {
         // 부른 쪽(SyncNodes)이 로그를 남기고 다음 배치에서 전부 다시 만든다.

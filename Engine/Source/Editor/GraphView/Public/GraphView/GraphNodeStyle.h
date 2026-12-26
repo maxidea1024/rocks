@@ -103,6 +103,8 @@ struct GraphNodeStyle {
     float titleButtonSize = 20.0f;
     float titleButtonGap = 8.0f;
     float titleButtonMargin = 6.0f;
+    // 핀을 더하는 단추의 그림 크기다(11.4.18절 — UE Icons.PlusCircle). 글자는 핀 이름과 같다.
+    float addPinIconSize = 11.0f;
     // 미리보기로 보고 있는 노드의 제목 바탕(sRGB #1D5C8F)과 글자색이다(11.4.17절 GD-V144). UE
     // PreviewNodeTitleColor는 순수한 파랑(0, 0, 1)이라 어두운 바탕에서 튀므로 옮기지 않았다.
     LinearColor previewedTitleColor{0.0123f, 0.1070f, 0.2747f, 1.0f};

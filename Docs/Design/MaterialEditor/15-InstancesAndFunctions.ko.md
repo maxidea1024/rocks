@@ -425,7 +425,13 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
   - 부르는 함수가 다시 부르는 함수도 본다. 레이어 노드의 함수는 뺀다(Layer Parameters 탭이 보인다). Custom Primitive Data를 쓰는 파라미터도 뺀다.
   - 보일 줄이 없으면 목록을 접는다.
   - 노드가 그 사이 지워졌으면 함수 창만 열고 경고한다(`MaterialNodeOpener::OpenFunctionNode`).
-- **Operator의 Add Pin.** 노드 아래 "Add Pin" 단추와 핀 메뉴의 "Remove Pin"이다. 연산을 입력이 둘인 것으로 바꾸면 이어지지 않은 뒤 핀을 지운다. 이어진 핀은 남기고 오류로 보인다.
+- **Operator와 Convert의 단추.** NodeGraph의 노드 단추(GD-V152)를 쓴다. UE `SGraphNodeMaterialOperator`와 `SGraphNodeMaterialConvert`다. 구현했다(`MaterialNodeControls`, `MaterialOperatorEdit`).
+  - Add와 Multiply의 입력 아래에 "Add Input" 단추가 있다. 누르면 입력이 하나 는다. 핀을 지우는 것은 전부터 있는 핀 메뉴의 "Delete Pin"이다(13장).
+  - Operator의 제목 줄에 연산을 고르는 메뉴 단추가 있다. 모든 연산을 enum 차례로 보이고 지금 것에 표시한다. 지금 것을 고르면 아무 일도 하지 않는다.
+  - Convert의 두 열 아래에 "Add Input"과 "Add Output" 단추가 있다. 누르면 타입을 고르는 메뉴가 열린다(Scalar, Vector2, Vector3, Vector4).
+  - 연산을 바꾸면 입력 수를 새 연산에 맞춘다. 입력을 더 둘 수 있는 연산끼리는 그대로다. 메뉴와 Details가 같은 규칙을 쓴다. 남는 입력의 값은 지킨다.
+  - 사라진 핀에 이어진 연결은 지우지 않는다. 빨간 핀으로 남고 오류로 보인다.
+- **Convert의 성분 잇기.** UE의 Convert 노드는 핀마다 성분(R, G, B, A)의 작은 핀을 보이고, 입력의 성분을 출력의 성분에 노드 안에서 잇는다. 잇지 않은 출력 성분은 기본값을 적는다(`SConvertInnerPin`). 지금은 Details의 목록으로만 고친다.
 - **Shading Model.** 8장의 핀 활성 판정이 부르는 함수 안의 노드도 센다. 15.4절의 걷기를 쓴다.
 - **Layer Stack의 입력.** `layerInputs`를 채운다. UE `UMaterialExpressionLayerStack::ResolveLayerInputs`다. 고를 수 있는 함수 모두의 입력에서 혼합 전용이 아닌 것을 이름과 타입으로 모은다. 있던 것은 남기고, 없어진 것은 빼고, 타입과 이름 순으로 둔다. 두 목록이 바뀔 때와 머티리얼을 열 때 채운다.
 - **Stats의 오류.** 함수 안의 오류를 두 번 누르면 함수 창을 열고 그 노드로 간다. 지금은 부르는 노드로 간다. 한 번 누르면 지금처럼 부르는 노드를 고른다.
@@ -440,7 +446,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | ME9d2 | 출력 노드 보기, 모든 출력의 진단, 이름 겹침, 물음, 도는 호출(두 창), 적용 뒤 핀, 새 함수 셋. self-test는 함수와 레이어를 하나씩 만들어 Home, 출력에 이은 값의 미리보기, 물음의 No와 Yes를 본다 | `MaterialFunctionEditor`, `MaterialLayerEditor`, `MaterialFunctionDeleteQuestion` |
 | ME9e | 사슬 읽기(끊긴 것과 도는 것), 함수 인스턴스의 override 쓰기, 합친 값(None 텍스처, 겹친 키), 사본 둘의 붙들기와 놓기, 끄는 동안의 미리보기, 적용과 되돌리기, 부모 줄. self-test는 파라미터가 있는 함수를 만들어 부모로 고르고 창과 적용을 본다 | `MaterialFunctionInstanceEditor`, `MaterialFunctionInstanceInactive`, `MaterialFunctionInstanceGroupMenu`, `MaterialFunctionInstanceHierarchy`, `MaterialFunctionInstanceWarnings` |
 | ME9f | 스택 복사, 순서, 끊기와 잇기(지운 레이어 포함), 거르기, 배경, 에셋을 바꾼 뒤의 override, Save Child | `MaterialLayerParameters`, `MaterialLayerMenu`, `MaterialLayerDefaults` |
-| ME9g | 항목마다 | `MaterialAssetDrop`, `MaterialParameterGroupOrder`, `MaterialCalledParameters`, `MaterialOperatorPins` |
+| ME9g | 항목마다 | `MaterialAssetDrop`, `MaterialParameterGroupOrder`, `MaterialCalledParameters`, `MaterialOperatorPins`, `MaterialOperatorMenu`, `MaterialConvertTypes` |
 
 ### 15.11 알려진 차이
 
@@ -481,3 +487,4 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | 26 | 2026-12-26 | ME9g: 묶음의 차례(MED115)를 이름 목록으로 정하고 구현. 끌기 손잡이, 두 창이 함께 쓰는 순위 규칙 |
 | 27 | 2026-12-26 | ME9g: Apply가 파생 인스턴스의 오류도 물음(MED117). 여는 파일의 상한과 물음의 글 |
 | 28 | 2026-12-26 | ME9g: Parameters 탭의 Save Child와 부르는 함수 안의 파라미터 목록(15.9절) |
+| 29 | 2026-12-26 | ME9g: Operator와 Convert의 노드 단추, 연산에 맞춘 입력 수(15.9절). Convert의 성분 잇기를 ME9g에 더함 |

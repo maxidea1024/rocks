@@ -196,12 +196,16 @@ void GraphNodeElement::RemoveLabels() noexcept {
         remove(label);
     }
 
+    remove(addInputLabel_);
+    remove(addOutputLabel_);
     remove(bannerLabel_);
     remove(errorLabel_);
     remove(bubbleLabel_);
     titleLabel_ = {};
     titleDetailsLabel_ = {};
     pinLabels_.Clear();
+    addInputLabel_ = {};
+    addOutputLabel_ = {};
     bannerLabel_ = {};
     errorLabel_ = {};
     bubbleLabel_ = {};
@@ -213,9 +217,10 @@ Result<void> GraphNodeElement::SetContent(GraphNodeContent&& content,
     style_ = style;
     ++fillRevision_;
     pinDims_.Clear();
-    arrowState_ = GraphAdvancedArrowState::Normal;
-    bodyArrowState_ = GraphAdvancedArrowState::Normal;
-    previewButtonState_ = GraphAdvancedArrowState::Normal;
+    for (GraphAdvancedArrowState& state : buttonStates_) {
+        state = GraphAdvancedArrowState::Normal;
+    }
+
     rerouteColor_ = content_.reroute ? content_.outputs[0].color : LinearColor{};
     rerouteInactive_ = content_.reroute && content_.outputs[0].inactive;
     RemoveLabels();
@@ -283,6 +288,10 @@ Result<void> GraphNodeElement::SetContent(GraphNodeContent&& content,
     }
 
     if (auto added = addPins(content_.outputs); !added) {
+        return added;
+    }
+
+    if (auto added = MakeAddPinLabels(); !added) {
         return added;
     }
 
@@ -387,58 +396,67 @@ void GraphNodeElement::SetHovered(bool hovered) noexcept {
 }
 
 void GraphNodeElement::SetAdvancedArrowState(GraphAdvancedArrowState state) noexcept {
-    if (state == arrowState_) {
-        return;
-    }
-
-    arrowState_ = state;
-    InvalidatePaint();
-}
-
-void GraphNodeElement::SetBodyArrowState(GraphAdvancedArrowState state) noexcept {
-    if (state == bodyArrowState_) {
-        return;
-    }
-
-    bodyArrowState_ = state;
-    InvalidatePaint();
-}
-
-void GraphNodeElement::SetPreviewButtonState(GraphAdvancedArrowState state) noexcept {
-    if (state == previewButtonState_) {
-        return;
-    }
-
-    previewButtonState_ = state;
-    InvalidatePaint();
+    SetButtonState(GraphNodeButton::AdvancedPins, state);
 }
 
 void GraphNodeElement::SetButtonState(GraphNodeButton button,
                                       GraphAdvancedArrowState state) noexcept {
-    switch (button) {
-    case GraphNodeButton::AdvancedPins:
-        SetAdvancedArrowState(state);
-        break;
-    case GraphNodeButton::Body:
-        SetBodyArrowState(state);
-        break;
-    case GraphNodeButton::Preview:
-        SetPreviewButtonState(state);
-        break;
+    GraphAdvancedArrowState& current = buttonStates_[static_cast<usize>(button)];
+    if (state == current) {
+        return;
     }
+
+    current = state;
+    const SharedPtr<ui::TextLabel>* label = button == GraphNodeButton::AddInput ? &addInputLabel_
+                                            : button == GraphNodeButton::AddOutput
+                                                ? &addOutputLabel_
+                                                : nullptr;
+    if (label != nullptr && *label) {
+        (*label)->SetColor(ui::ColorRef::Specified(AddPinTextColor(button)));
+    }
+
+    InvalidatePaint();
 }
 
 GraphAdvancedArrowState GraphNodeElement::ButtonState(GraphNodeButton button) const noexcept {
-    switch (button) {
-    case GraphNodeButton::AdvancedPins:
-        return arrowState_;
-    case GraphNodeButton::Body:
-        return bodyArrowState_;
-    case GraphNodeButton::Preview:
-        return previewButtonState_;
+    return buttonStates_[static_cast<usize>(button)];
+}
+
+LinearColor GraphNodeElement::AddPinTextColor(GraphNodeButton button) const noexcept {
+    // 바탕이 깔리면 아이콘처럼 흰색이다(PaintButtonIcon).
+    LinearColor color = ButtonState(button) != GraphAdvancedArrowState::Normal
+                            ? style_.advancedArrowActiveIconColor
+                            : style_.pinTextColor;
+    if (content_.disabled) {
+        color.a = style_.disabledPinTextAlpha;
     }
 
-    return GraphAdvancedArrowState::Normal;
+    return color;
+}
+
+Result<void> GraphNodeElement::MakeAddPinLabels() noexcept {
+    const auto make = [this](GraphNodeControl control, GraphNodeButton button, const Text& text,
+                             SharedPtr<ui::TextLabel>& out) noexcept {
+        if (control == GraphNodeControl::None) {
+            return Result<void>::Success();
+        }
+
+        auto made = MakeLabel(text, style_.pinFont, AddPinTextColor(button));
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        out = made.Value();
+        return Result<void>::Success();
+    };
+    if (auto made = make(content_.controls.addInput, GraphNodeButton::AddInput,
+                         Text(Loc("GraphView.Node.AddInput", "Add Input")), addInputLabel_);
+        !made) {
+        return made;
+    }
+
+    return make(content_.controls.addOutput, GraphNodeButton::AddOutput,
+                Text(Loc("GraphView.Node.AddOutput", "Add Output")), addOutputLabel_);
 }
 
 LinearColor GraphNodeElement::TitleTextColor() const noexcept {
@@ -603,6 +621,13 @@ void GraphNodeElement::ApplyDetail() noexcept {
         }
     }
 
+    const SharedPtr<ui::TextLabel>* const addLabels[] = {&addInputLabel_, &addOutputLabel_};
+    for (const SharedPtr<ui::TextLabel>* added : addLabels) {
+        if (const SharedPtr<ui::TextLabel>& label = *added) {
+            label->SetVisibility(pinNames ? shown : hidden);
+        }
+    }
+
     // 띠·오류 글자는 모든 등급에서 그린다(GD-V7 — Lowest는 제목 글자만 막대로 바꾼다). 진단 문구
     // tooltip이 있는 오류 레이블만 적중한다(GD-V19 예외).
     if (bannerLabel_) {
@@ -717,6 +742,9 @@ Vec2 GraphNodeElement::MeasureLayout() const noexcept {
     input.advancedArrow = content_.advancedArrow;
     input.bodyArrow = content_.bodyArrow;
     input.previewButton = content_.previewButton;
+    input.menuButton = content_.controls.title != GraphNodeControl::None;
+    input.addInputSize = LabelSize(addInputLabel_);
+    input.addOutputSize = LabelSize(addOutputLabel_);
     input.bodySize = content_.bodyShown ? content_.bodySize : Vec2{};
     input.reroute = content_.reroute;
     if (auto laid = ComputeGraphNodeLayout(style_, input, layout_); !laid) {
@@ -774,6 +802,14 @@ Result<void> GraphNodeElement::Arrange(const ui::Geometry& geometry) noexcept {
                 return placed;
             }
         }
+    }
+
+    if (auto placed = place(addInputLabel_, layout_.addInput.label.min); !placed) {
+        return placed;
+    }
+
+    if (auto placed = place(addOutputLabel_, layout_.addOutput.label.min); !placed) {
+        return placed;
     }
 
     if (body_ && layout_.hasBody) {
@@ -950,6 +986,36 @@ Result<void> GraphNodeElement::PaintButton(ui::PaintList& list, int32 layer,
                                            const ui::Geometry& geometry, const Box2<float>& box,
                                            const ui::VectorImageKey& icon, bool lit,
                                            GraphAdvancedArrowState state) const noexcept {
+    if (auto painted = PaintButtonFill(list, layer, geometry, box, state); !painted) {
+        return painted;
+    }
+
+    const float iconSize = style_.advancedArrowIconSize;
+    const Vec2 iconMin = box.Center() - Vec2{iconSize, iconSize} * 0.5f;
+    return PaintButtonIcon(list, layer, geometry,
+                           Box2<float>(iconMin, iconMin + Vec2{iconSize, iconSize}), icon, lit,
+                           state);
+}
+
+Result<void> GraphNodeElement::PaintAddPin(ui::PaintList& list, int32 layer,
+                                           const ui::Geometry& geometry,
+                                           const GraphAddPinLayout& button,
+                                           GraphAdvancedArrowState state) const noexcept {
+    // 핀 이름처럼 Low 이하에서는 그리지 않는다(자리는 남는다).
+    if (!button.isShown || detail_ <= GraphDetail::Low) {
+        return Result<void>::Success();
+    }
+
+    if (auto painted = PaintButtonFill(list, layer, geometry, button.box, state); !painted) {
+        return painted;
+    }
+
+    return PaintButtonIcon(list, layer, geometry, button.icon, ui::icons::PlusCircle, false, state);
+}
+
+Result<void> GraphNodeElement::PaintButtonFill(ui::PaintList& list, int32 layer,
+                                               const ui::Geometry& geometry, const Box2<float>& box,
+                                               GraphAdvancedArrowState state) const noexcept {
     // 단추 바탕은 아이콘 아래 층이다(11.4.11절 ME0c — UE RoundedSelection_16x).
     if (state != GraphAdvancedArrowState::Normal) {
         const LinearColor fill = state == GraphAdvancedArrowState::Pressed
@@ -964,18 +1030,23 @@ Result<void> GraphNodeElement::PaintButton(ui::PaintList& list, int32 layer,
         }
     }
 
-    const float iconSize = style_.advancedArrowIconSize;
-    const Vec2 iconMin = box.Center() - Vec2{iconSize, iconSize} * 0.5f;
-    ui::StyleBrush image = ui::StyleBrush::SvgForeground(icon, Vec2{iconSize, iconSize});
+    return Result<void>::Success();
+}
+
+Result<void> GraphNodeElement::PaintButtonIcon(ui::PaintList& list, int32 layer,
+                                               const ui::Geometry& geometry, const Box2<float>& box,
+                                               const ui::VectorImageKey& icon, bool lit,
+                                               GraphAdvancedArrowState state) const noexcept {
+    ui::StyleBrush image = ui::StyleBrush::SvgForeground(icon, box.Size());
     // 바탕이 깔리면(hover·누름) 흰색으로 올린다(11.4.11절 ME0c — 밝은 바탕 위 대비).
     const LinearColor iconColor = lit || state != GraphAdvancedArrowState::Normal
                                       ? style_.advancedArrowActiveIconColor
                                       : style_.pinTextColor;
     image.fill = ui::ColorRef::Specified(
         content_.disabled ? WithAlpha(iconColor, style_.disabledPinTextAlpha) : iconColor);
-    return list.TryAddBrush(
-        BoxGeometry(geometry, Box2<float>(iconMin, iconMin + Vec2{iconSize, iconSize})),
-        image.Resolve(list.Theme(), list.ColorContext()), LinearColor{1, 1, 1, 1}, layer);
+    return list.TryAddBrush(BoxGeometry(geometry, box),
+                            image.Resolve(list.Theme(), list.ColorContext()),
+                            LinearColor{1, 1, 1, 1}, layer);
 }
 
 Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
@@ -1201,8 +1272,9 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
     // 고급 핀 화살표: 접혀 있으면 아래, 펼쳤으면 위 chevron 아이콘이다(UE SGraphNode::
     // GetAdvancedViewArrow — Icons.ChevronDown·ChevronUp, 11.4.10절 ME0b). 줄 가운데에 둔다.
     if (layout_.hasAdvancedArrow) {
-        if (auto painted = PaintArrowButton(list, layer, geometry, layout_.advancedArrow,
-                                            content_.showAdvanced, arrowState_);
+        if (auto painted =
+                PaintArrowButton(list, layer, geometry, layout_.advancedArrow,
+                                 content_.showAdvanced, ButtonState(GraphNodeButton::AdvancedPins));
             !painted) {
             return painted;
         }
@@ -1212,7 +1284,7 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
     // 글자처럼 Lowest에서는 그리지 않는다.
     if (layout_.hasBodyArrow && detail_ != GraphDetail::Lowest) {
         if (auto painted = PaintArrowButton(list, layer, geometry, layout_.bodyArrow,
-                                            content_.bodyShown, bodyArrowState_);
+                                            content_.bodyShown, ButtonState(GraphNodeButton::Body));
             !painted) {
             return painted;
         }
@@ -1220,11 +1292,33 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
 
     // 눈 단추다(GD-V144).
     if (layout_.hasPreviewButton && detail_ != GraphDetail::Lowest) {
-        if (auto painted = PaintButton(list, layer, geometry, layout_.previewButton,
-                                       graph_icons::PreviewNode, previewed_, previewButtonState_);
+        if (auto painted =
+                PaintButton(list, layer, geometry, layout_.previewButton, graph_icons::PreviewNode,
+                            previewed_, ButtonState(GraphNodeButton::Preview));
             !painted) {
             return painted;
         }
+    }
+
+    // 편집기가 둔 단추다(11.4.18절).
+    if (layout_.hasMenuButton && detail_ != GraphDetail::Lowest) {
+        if (auto painted = PaintButton(list, layer, geometry, layout_.menuButton, ui::icons::Menu,
+                                       previewed_, ButtonState(GraphNodeButton::Menu));
+            !painted) {
+            return painted;
+        }
+    }
+
+    if (auto painted = PaintAddPin(list, layer, geometry, layout_.addInput,
+                                   ButtonState(GraphNodeButton::AddInput));
+        !painted) {
+        return painted;
+    }
+
+    if (auto painted = PaintAddPin(list, layer, geometry, layout_.addOutput,
+                                   ButtonState(GraphNodeButton::AddOutput));
+        !painted) {
+        return painted;
     }
 
     return Result<void>::Success();

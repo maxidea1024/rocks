@@ -375,7 +375,7 @@ UE의 `SMaterialCustomPrimitiveDataPanel`이다. 왼쪽 아래 묶음에 닫힌 
 아직 없는 것:
 
 - Parameters 탭의 Save Child 단추, 부르는 함수 안의 파라미터, 묶음의 순서 정하기(UE Group Sorting — 모두 ME9)
-- Operator 노드의 "Add Pin" 단추와, 연산을 바꿀 때 입력 수를 맞추는 일(ME9)
+- Operator 노드의 "Add Input" 단추와, 연산을 바꿀 때 입력 수를 맞추는 일(ME9g에서 함 — 15.9절)
 
 ### 13.9 개정 이력
 

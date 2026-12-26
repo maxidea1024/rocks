@@ -1112,7 +1112,7 @@ ui::PointerReply GraphCanvas::EndLeftGesture(const ui::PointerEvent& event) noex
         const bool over = local && ButtonUnder(*local, node, button);
         ResetLeftGesture();
         if (over) {
-            PressButton(node, button);
+            PressButton(node, button, event.userId);
         }
 
         return reply;

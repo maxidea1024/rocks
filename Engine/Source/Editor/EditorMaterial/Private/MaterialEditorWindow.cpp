@@ -18,6 +18,7 @@
 #include "Functions/MaterialFunctionDeleteQuestion.h"
 #include "Functions/MaterialFunctionStandIn.h"
 #include "GraphTools/MaterialAssetDropTarget.h"
+#include "GraphTools/MaterialNodeControls.h"
 #include "GraphTools/MaterialGraphTools.h"
 #include "GraphTools/MaterialNodeActions.h"
 #include "GraphTools/MaterialNodeOpener.h"
@@ -461,6 +462,13 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
     assets_ = editor.details.assets;
     material_ = editor.details.object;
     canvas.Value()->SetPinPresenter(SharedPtr<GraphPinPresenter>(pins_));
+    auto controls = SharedPtr<MaterialNodeControls>::TryMake(allocator_, allocator_, *nodeCatalog_,
+                                                             WeakPtr<GraphCanvas>(canvas.Value()));
+    if (!controls) {
+        return Result<void>::Failure(controls.Error());
+    }
+
+    canvas.Value()->SetNodeControls(SharedPtr<GraphNodeControls>(controls.Value()));
     model_ = Move(model.Value());
     canvas_ = Move(canvas.Value());
     const Result<void> guarded = BuildCallGuard(args);
@@ -1294,6 +1302,11 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
         passed = false;
     }
 
+    // 노드의 단추(15.9절): 핀을 더하고 연산과 타입의 메뉴를 연다.
+    if (!SelfCheckNodeControls(context)) {
+        passed = false;
+    }
+
     // 파라미터 목록(13.5절): 더한 파라미터가 탭에 모이고 텍스처를 센다.
     if (!SelfCheckParameterTabs(context)) {
         passed = false;
@@ -1371,6 +1384,7 @@ void MaterialEditorWindow::Release() noexcept {
     // 쥐어 더 오래 살 수 있다 — 갤러리 쪽과 같은 순서).
     if (canvas_) {
         canvas_->SetPinPresenter({});
+        canvas_->SetNodeControls({});
         canvas_->SetNodePrepare({});
         canvas_->SetOnPreparePaste({});
         canvas_->SetClipboard({});

@@ -4,6 +4,7 @@
 #include <Core/Math/Color.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Memory/Allocator.h>
+#include <GraphView/GraphNodeControls.h>
 #include <GraphView/GraphNodePinValue.h>
 #include <Localization/Text.h>
 #include <NodeGraph/GraphDiagnostic.h>
@@ -88,6 +89,8 @@ struct GraphNodeContent {
     // 본문 화살표 옆에 눈 단추가 있다(GD-V144).
     bool previewButton = false;
     bool bodyShown = false;
+    // 편집기가 둔 단추다(11.4.18절 — 읽기 전용이면 없다).
+    GraphNodeControlSet controls;
     // 본문을 그래프가 바뀔 때마다 다시 만들지다(NodeLayout::bodyLive — 본문이 없는 노드는 거짓).
     bool bodyLive = false;
     Vec2 bodySize{};

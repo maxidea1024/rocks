@@ -8,6 +8,7 @@
 
 #include "EditorMaterialLog.h"
 #include "Functions/MaterialFunctionPinRename.h"
+#include "GraphTools/MaterialOperatorEdit.h"
 #include "GraphTools/MaterialReroutes.h"
 #include "MaterialNodeAssets.h"
 #include "Parameters/MaterialParameterGroups.h"
@@ -123,6 +124,10 @@ Result<void> MaterialEditorWindow::AdjustNodeEdit(GraphNodePropertyChange& chang
 
     if (auto named = KeepFunctionPinNamesUnique(allocator_, *nodeCatalog_, change); !named) {
         return named;
+    }
+
+    if (auto fitted = FitMaterialOperatorInputs(allocator_, *nodeCatalog_, change); !fitted) {
+        return fitted;
     }
 
     // 이름이 같은 파라미터 노드를 먼저 맞춘다(MED71). 그 노드의 에셋에도 샘플러 종류나 함수 핀이

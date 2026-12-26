@@ -21,6 +21,7 @@
 #include <GraphView/GraphPinValueSink.h>
 #include <GraphView/GraphNodeBodySource.h>
 #include <GraphView/GraphNodeButton.h>
+#include <GraphView/GraphNodeControls.h>
 #include <GraphView/GraphPinPresenter.h>
 #include <GraphView/GraphPinVisibility.h>
 #include <GraphView/GraphPreviewWire.h>
@@ -402,6 +403,12 @@ public:
     // 사용 예:
     //   canvas->SetNodeBodySource(previews);
     void SetNodeBodySource(const SharedPtr<GraphNodeBodySource>& source) noexcept;
+    // 노드에 단추를 두는 편집기 처리기다(11.4.18절 — null이면 단추도 없다). 노드를 전부 다시 만들고
+    // 열린 단추 메뉴를 닫는다. 처리기가 쓰는 재료보다 캔버스가 오래 살면 먼저 뗀다.
+    //
+    // 사용 예:
+    //   canvas->SetNodeControls(controls);
+    void SetNodeControls(const SharedPtr<GraphNodeControls>& controls) noexcept;
     // 눈 단추를 누를 때의 처리기다(11.4.17절 GD-V144 — UE OnTogglePreviewClicked). 처리기가 있으면
     // 본문을 가질 수 있는 노드의 제목에 단추가 생긴다. 무엇을 보일지와 다시 누르면 멈출지는
     // 처리기가 정하고, 결과는 SetPreviewedNode로 알린다. 문서를 바꾸지 않으므로 읽기 전용
@@ -1353,7 +1360,8 @@ private:
     Result<void> AppendCanvasActions() noexcept;
     // 문맥 메뉴를 연다(상태를 두고 anchor를 연다 — 선택 규칙은 부른 쪽).
     Result<void> OpenContextMenuAt(GraphContextMenuKind kind, Guid node, const GraphPinRef& pin,
-                                   Vec2 graphPoint, uint32 user) noexcept;
+                                   Vec2 graphPoint, uint32 user,
+                                   const Optional<GraphNodeButton>& button = {}) noexcept;
     // 보이지 않는 메뉴 자리 anchor를 자식으로 만든다(실패는 Error 로그와 null — what은 그 이름).
     SharedPtr<ui::MenuAnchor> AddMenuAnchor(ui::MenuAnchor::MenuFactory&& factory,
                                             StringView what) noexcept;
@@ -1394,7 +1402,11 @@ private:
     // button을 누를 수 있는지다(화살표는 열린·쓸 수 있는 모델, 눈은 처리기 — 로그 없음).
     bool ButtonUsable(GraphNodeButton button) const noexcept;
     // node의 button을 눌렀다 놓은 일을 한다.
-    void PressButton(Guid node, GraphNodeButton button) noexcept;
+    void PressButton(Guid node, GraphNodeButton button, uint32 user) noexcept;
+    // 편집기가 둔 단추를 누른 일이다(처리기를 부르거나 메뉴를 연다).
+    void PressControl(Guid node, GraphNodeButton button, uint32 user) noexcept;
+    // contextButton_의 메뉴다.
+    Result<SharedPtr<ui::Element>> MakeControlMenu(ui::MenuBuilder& menu) noexcept;
     // 패널 점 local이 node의 button 위인지다.
     bool ButtonUnder(Vec2 local, Guid node, GraphNodeButton button) const noexcept;
     // fold를 펼치거나 접는다(shown이 없으면 문서 배치 값을 뒤집는다 — SetAdvancedPinsShown 규칙).
@@ -1693,6 +1705,7 @@ private:
     Optional<GraphPinRef> hoveredPin_;
     SharedPtr<GraphPinPresenter> pinPresenter_;
     SharedPtr<GraphNodeBodySource> bodySource_;
+    SharedPtr<GraphNodeControls> controls_;
     PreviewNodeHandler onPreviewNode_;
     Guid previewedNode_{};
     // 흐리게 그리는 노드와 주석이다.
@@ -1856,6 +1869,8 @@ private:
     // 사본.
     SharedPtr<ui::MenuAnchor> contextAnchor_;
     GraphContextMenuKind contextKind_ = GraphContextMenuKind::Empty;
+    // 노드의 단추가 연 메뉴면 그 단추다.
+    Optional<GraphNodeButton> contextButton_;
     Guid contextNode_;
     Guid contextComment_;
     GraphPinRef contextPin_;

@@ -6,6 +6,7 @@
 
 #include "MaterialEdgeMove.h"
 #include "MaterialNodeDraft.h"
+#include "MaterialOperatorEdit.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Move.h>
@@ -55,8 +56,6 @@ constexpr StringView PromotedNameField = "parameterName";
 // 새 노드와 핀을 가진 노드의 왼쪽 끝 사이 거리다. UE의 100은 새 노드의 폭보다 좁아 겹친다.
 constexpr float PromotedNodeOffset = 256.0f;
 
-constexpr StringView ConvertNodeType = "Material.Convert";
-constexpr StringView OperatorNodeType = "Material.Operator";
 constexpr StringView OperatorKindField = "operatorKind";
 constexpr StringView ConvertMappingsField = "convertMappings";
 
@@ -141,11 +140,11 @@ struct PinArray {
 };
 
 constexpr PinArray PinArrays[] = {
-    {ConvertNodeType, PinDirection::Input, "convertInputs",
+    {MaterialConvertNodeType, PinDirection::Input, "convertInputs",
      &GeneratedType<material::ConvertInput>::Schema, "inputIndex"},
-    {ConvertNodeType, PinDirection::Output, "convertOutputs",
+    {MaterialConvertNodeType, PinDirection::Output, "convertOutputs",
      &GeneratedType<material::ConvertOutput>::Schema, "outputIndex"},
-    {OperatorNodeType, PinDirection::Input, "dynamicInputs",
+    {MaterialOperatorNodeType, PinDirection::Input, "dynamicInputs",
      &GeneratedType<material::OperatorInput>::Schema},
 };
 
@@ -225,7 +224,7 @@ Result<void> FindPinToDelete(const MaterialGraphEditContext& context, const node
         return Result<void>::Success();
     }
 
-    if (entry->node == OperatorNodeType) {
+    if (entry->node == MaterialOperatorNodeType) {
         auto reader = NodePropertyReader::Open(context.allocator, out.node->properties.bytes.View(),
                                                out.definition->propertiesSchema());
         const Result<int64> kind =

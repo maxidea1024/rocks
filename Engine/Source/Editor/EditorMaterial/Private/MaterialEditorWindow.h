@@ -625,6 +625,8 @@ private:
     ui::Element& WindowRoot() const noexcept;
     // 노드 메뉴와 핀 메뉴의 명령, 두 번 눌러 여는 색 선택기다(MaterialEditorWindowNodeActions.cpp).
     bool SelfCheckNodeActions(const PanelSelfCheckContext& context) noexcept;
+    // Operator와 Convert의 단추로 핀을 더하고 메뉴를 연 뒤 되돌린다(15.9절).
+    bool SelfCheckNodeControls(const PanelSelfCheckContext& context) noexcept;
     // Parameters·Nodes Overview self-check다(MaterialEditor 13.5절 ME7c): 파라미터 노드를 더하면
     // Parameters 탭에 줄이 생기고 Overview가 텍스처를 센다. 묶음 이름 목록까지 캡처하고 undo 하나로
     // 되돌린다. 읽기 전용이거나 프레임을 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.

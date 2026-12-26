@@ -36,6 +36,8 @@ struct GraphNodeContentInput {
     bool previewsNodes = false;
     // 편집기가 쓰이지 않는다고 한 노드다(GraphCanvas::SetUnusedNodes).
     bool unused = false;
+    // 노드에 단추를 두는 편집기 처리기다(없으면 단추도 없다).
+    const GraphNodeControls* controls = nullptr;
 };
 
 // 노드 하나의 그릴 내용을 만든다(Docs/Design/NodeGraph 11.4절 NG5b "보일 핀"). 핀 순서는 서술 핀

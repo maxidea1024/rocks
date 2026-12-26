@@ -89,20 +89,10 @@ public:
     void SetAdvancedArrowState(GraphAdvancedArrowState state) noexcept;
 
     GraphAdvancedArrowState AdvancedArrowState() const noexcept {
-        return arrowState_;
+        return ButtonState(GraphNodeButton::AdvancedPins);
     }
 
-    // 제목의 접는 화살표 바탕이다(11.4.17절 — 규칙은 SetAdvancedArrowState와 같다).
-    void SetBodyArrowState(GraphAdvancedArrowState state) noexcept;
-
-    GraphAdvancedArrowState BodyArrowState() const noexcept {
-        return bodyArrowState_;
-    }
-
-    // 제목의 눈 단추 바탕이다(11.4.17절 GD-V144 — 규칙은 SetAdvancedArrowState와 같다).
-    void SetPreviewButtonState(GraphAdvancedArrowState state) noexcept;
-
-    // button의 바탕이다.
+    // button의 바탕이다(규칙은 SetAdvancedArrowState와 같다).
     void SetButtonState(GraphNodeButton button, GraphAdvancedArrowState state) noexcept;
     GraphAdvancedArrowState ButtonState(GraphNodeButton button) const noexcept;
 
@@ -227,6 +217,18 @@ private:
     Result<void> ReconcileEditors() noexcept;
     void RemoveEditor(GraphPinValueEditor& editor) noexcept;
     void ApplyDetail() noexcept;
+    Result<void> MakeAddPinLabels() noexcept;
+    LinearColor AddPinTextColor(GraphNodeButton button) const noexcept;
+    // 핀을 더하는 단추 하나다(글자는 자식 레이블이다).
+    Result<void> PaintAddPin(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
+                             const GraphAddPinLayout& button,
+                             GraphAdvancedArrowState state) const noexcept;
+    Result<void> PaintButtonFill(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
+                                 const Box2<float>& box,
+                                 GraphAdvancedArrowState state) const noexcept;
+    Result<void> PaintButtonIcon(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
+                                 const Box2<float>& box, const ui::VectorImageKey& icon, bool lit,
+                                 GraphAdvancedArrowState state) const noexcept;
     void ApplyEditorsShown() noexcept;
     // 말풍선이 켜져 있는지다(상세 등급은 보지 않는다).
     bool HasBubble() const noexcept;
@@ -272,9 +274,8 @@ private:
     GraphDetail detail_ = GraphDetail::Default;
     bool selected_ = false;
     bool hovered_ = false;
-    GraphAdvancedArrowState arrowState_ = GraphAdvancedArrowState::Normal;
-    GraphAdvancedArrowState bodyArrowState_ = GraphAdvancedArrowState::Normal;
-    GraphAdvancedArrowState previewButtonState_ = GraphAdvancedArrowState::Normal;
+    // GraphNodeButton 차례다.
+    GraphAdvancedArrowState buttonStates_[GraphNodeButtonCount] = {};
     bool previewed_ = false;
     // 흐린 핀 표다(입력 다음 출력 — 처음 흐릴 때 핀 수만큼 늘린다).
     Array<bool> pinDims_;
@@ -290,6 +291,8 @@ private:
     SharedPtr<ui::TextLabel> titleLabel_;
     SharedPtr<ui::TextLabel> titleDetailsLabel_;
     Array<SharedPtr<ui::TextLabel>> pinLabels_;
+    SharedPtr<ui::TextLabel> addInputLabel_;
+    SharedPtr<ui::TextLabel> addOutputLabel_;
     SharedPtr<ui::TextLabel> bannerLabel_;
     SharedPtr<ui::TextLabel> errorLabel_;
     SharedPtr<ui::TextLabel> bubbleLabel_;

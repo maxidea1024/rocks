@@ -314,6 +314,7 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
     out.bodyShown = false;
     out.bodyLive = false;
     out.bodySize = Vec2{};
+    out.controls = {};
     out.bubbleVisible = false;
     out.bubble = Text();
     out.typeText = Text();
@@ -470,6 +471,10 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
             out.bodyShown = input.layout != nullptr && !input.layout->collapsed;
             out.bodyLive = input.layout != nullptr && input.layout->bodyLive;
             out.bodySize = out.bodyShown ? input.bodies->BodySize() : Vec2{};
+        }
+
+        if (input.controls != nullptr && !out.reroute && !input.readOnly) {
+            out.controls = input.controls->ControlsOf(input.view, node);
         }
     }
 

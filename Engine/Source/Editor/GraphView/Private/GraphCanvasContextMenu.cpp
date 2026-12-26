@@ -285,8 +285,8 @@ Result<void> GraphCanvas::OpenCommentContextMenu(Guid comment, Vec2 graphPoint,
 }
 
 Result<void> GraphCanvas::OpenContextMenuAt(GraphContextMenuKind kind, Guid node,
-                                            const GraphPinRef& pin, Vec2 graphPoint,
-                                            uint32 user) noexcept {
+                                            const GraphPinRef& pin, Vec2 graphPoint, uint32 user,
+                                            const Optional<GraphNodeButton>& button) noexcept {
     if (contextAnchor_.Get() == nullptr || model_.Get() == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -294,6 +294,7 @@ Result<void> GraphCanvas::OpenContextMenuAt(GraphContextMenuKind kind, Guid node
     CloseActionMenu();
     CloseContextMenu();
     contextKind_ = kind;
+    contextButton_ = button;
     contextNode_ = node;
     contextPin_ = pin;
     contextPoint_ = graphPoint;
@@ -358,6 +359,10 @@ Result<SharedPtr<ui::Element>> GraphCanvas::MakeContextMenu() noexcept {
     }
 
     ui::MenuBuilder menu(context.Value(), contextAnchor_.Get());
+    if (contextButton_) {
+        return MakeControlMenu(menu);
+    }
+
     Result<void> built = contextKind_ == GraphContextMenuKind::Pin ? BuildPinContextMenu(menu)
                          : contextKind_ == GraphContextMenuKind::Comment
                              ? BuildCommentContextMenu(menu)
