@@ -8,6 +8,7 @@
 #include "NavDebugInformation.h"
 #include "NavDebugLabels.h"
 #include "NavDynamicState.h"
+#include "NavLinkDefinitionDraw.h"
 #include "NavPhysicsSettings.h"
 #include "NavigationLog.h"
 
@@ -70,6 +71,14 @@ void NavigationWorldSubsystem::DrawDebug(const DebugDrawView& view, LineBatcher&
                 view.location, out);
             !drawn) {
             ReportDebugFailure("navmesh", drawn.Error());
+        }
+    }
+
+    if (config.options.links) {
+        if (Result<void> drawn =
+                navigation::DrawSelectedLinkDefinitions(*world_, areas_, agents_.View(), out);
+            !drawn) {
+            ReportDebugFailure("link definitions", drawn.Error());
         }
     }
 

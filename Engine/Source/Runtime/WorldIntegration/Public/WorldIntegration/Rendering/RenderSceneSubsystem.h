@@ -139,6 +139,21 @@ public:
     void SetEditorSelection(ObjectHandle component, EditorSelectionMark mark) noexcept;
     // component의 선택 표시다(표에 없으면 None).
     EditorSelectionMark GetEditorSelection(ObjectHandle component) const noexcept;
+    // 선택 표시가 있는 컴포넌트마다 visitor(ObjectHandle, EditorSelectionMark)를 부른다. 순서는
+    // 정해지지 않고, 이미 사라진 컴포넌트도 나올 수 있다. visitor는 noexcept이고 선택을 바꾸지
+    // 않는다. 고른 것만 그리는 시스템이 World를 다 훑지 않으려고 쓴다.
+    //
+    // 사용 예:
+    //   scene->ForEachEditorSelection([&](ObjectHandle component, EditorSelectionMark) noexcept {
+    //       (void)world.With<NavLinkSourceComponent>(component, draw);
+    //   });
+    template <class Visitor>
+    void ForEachEditorSelection(Visitor&& visitor) const noexcept {
+        editorSelections_.ForEach(
+            [&](const ObjectHandle& component, const EditorSelectionMark& mark) noexcept {
+                visitor(component, mark);
+            });
+    }
     // 선택 표시가 바뀔 때마다 오르는 번호다. 선택에 맞춰 다시 셈하는 시스템이 앞의 값과 견준다.
     uint64 EditorSelectionSerial() const noexcept {
         return selectionSerial_;

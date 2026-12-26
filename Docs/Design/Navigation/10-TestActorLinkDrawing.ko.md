@@ -25,8 +25,8 @@ NV10이다. 레벨에 놓아 경로 찾기를 시험하는 Actor와, 고른 링�
 | ND83 | 짝 | 필드를 고치지 않는다. 짝은 돌릴 때마다 정한다(10.4절) | 스스로 고친 필드는 편집 기록에 없어 되돌리기가 어긋난다 |
 | ND84 | 탐색 단계 | 보일 단계 하나만 꺼낸다(`NavMesh::InspectSearch`). 단계의 수를 먼저 세고, 그 단계까지 다시 돌린다 | UE는 모든 단계를 저장한다. node가 2,048개면 단계마다 2,048개씩 쌓여 단계 수의 제곱으로 는다 |
 | ND85 | 자료의 준비 | 지었는데 비어 있는 tile은 준비된 것으로 본다(10.3.3절) | UE는 다각형이 없는 tile을 준비되지 않은 것으로 본다. 벽 속의 tile 하나 때문에 늘 붉다 |
-| ND86 | 링크 정의 | `NavigationWorldSubsystem`이 링크 표를 훑어 그린다. `navigation.draw`가 켜졌고 편집 World에서 주인을 골랐을 때다 | 링크를 내는 모든 컴포넌트에 바로 된다. 이미 만든 레벨에 컴포넌트를 더하지 않아도 된다. 켜는 조건은 UE와 같다 |
-| ND87 | 고른 Actor 확인 | `Navigation`이 `WorldIntegration`에 비공개로 의존한다 | 편집기의 선택 표시가 그 모듈에 있다(`IsActorSelectedInEditor`). `WorldIntegration`은 `Navigation`에 의존하지 않으므로 순환이 없다 |
+| ND86 | 링크 정의 | `NavigationWorldSubsystem`이 선택 표시가 있는 컴포넌트를 훑어 그린다. `navigation.draw`가 켜졌고 편집 World에서 주인을 골랐을 때다 | 링크를 내는 모든 컴포넌트에 바로 된다. 이미 만든 레벨에 컴포넌트를 더하지 않아도 된다. 켜는 조건은 UE와 같다 |
+| ND87 | 고른 Actor 확인 | `Navigation`이 `WorldIntegration`에 비공개로 의존한다 | 편집기의 선택 표시가 그 모듈에 있다(`RenderSceneSubsystem`). `WorldIntegration`은 `Navigation`에 의존하지 않으므로 순환이 없다 |
 | ND88 | 모서리 띄우기 | `NavMesh::OffsetPathFromCorners`로 넣는다(NV10d) | 시험용 Actor만이 아니라 게임의 경로에도 쓴다 |
 
 ## 10.3 질의(NV10a)
@@ -180,12 +180,15 @@ UE `HasCompleteDataAroundSegment`와 `HasCompleteDataInRadius`를 하나로 묶�
 
 ## 10.5 링크 정의(NV10c)
 
-`NavigationWorldSubsystem::DrawDebug`가 편집 World에서 링크 표의 컴포넌트를 훑는다. 주인 Actor를 골랐으면(`IsActorSelectedInEditor`) `AppendNavigationLinks`의 값을 컴포넌트의 transform으로 옮겨 그린다. 떨어짐 투영과 snap은 하지 않는다. smart link도 같은 표에 있다.
+`NavigationWorldSubsystem::DrawDebug`가 편집 World에서 선택 표시가 있는 컴포넌트를 훑는다(`RenderSceneSubsystem::ForEachEditorSelection`). 에디터는 고른 Actor의 모든 컴포넌트에 표시를 남긴다. 그 가운데 `NavLinkSourceComponent`가 내는 값(`AppendNavigationLinks`)을 컴포넌트의 transform으로 옮겨 그린다. smart link도 같은 부모를 잇는다. 떨어짐 투영과 snap은 하지 않는다.
 
+링크 표(`NavLinkTable`)는 쓰지 않는다. 편집 World에서 그 표는 navmesh를 지을 때만 채워진다. 표로 그리면 새로 놓은 링크가 다음에 지을 때까지 보이지 않는다.
+
+- 설정의 agent 가운데 링크가 받는 것이 하나도 없으면 그리지 않는다(UE와 같다). 점이 유한하지 않은 링크도 그리지 않는다. 경고는 navmesh를 지을 때 나온다.
 - 호는 9.5절의 `NavLinkArcPoint`를 쓴다. 조각 수는 길이의 1/10에 0.4를 곱한 값과 8 가운데 큰 것이다. 길이 20 m에 80조각이 되므로 64를 넘지 않게 한다. 굵기는 3.5다.
 - 화살촉은 지날 수 있는 끝에 30 cm로 그린다. 두 방향이면 양 끝이다.
 - 색은 area의 색이다. 모르는 area는 기본 area의 색이다.
-- 끝마다 옅은 회색 원기둥((150, 160, 150, 48), 10각)을 그린다. 반경은 `snapRadius`, 높이는 링크가 받는 agent의 `maxStepHeight`다. 높이가 같은 agent는 한 번만 그린다.
+- 끝마다 옅은 회색 원기둥((150, 160, 150, 48), 10각)을 그린다. 반경은 `snapRadius`이고, 링크가 받는 agent의 `maxStepHeight`만큼 끝의 위아래로 뻗는다. 높이가 같은 agent는 한 번만 그린다.
 - `navigation.draw_links`가 꺼져 있으면 그리지 않는다. `navigation.draw_agent`는 보지 않는다. 정의에는 agent가 없다.
 
 상자 장애물(`NavigationLinkObstacle`)은 그리지 않는다. UE도 이 표시에서는 그리지 않는다.
