@@ -13,6 +13,7 @@
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/PackageLoad.h>
 #include <AssetRuntime/PackageWriter.h>
+#include <Core/Assert.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Delegate.h>
@@ -81,6 +82,9 @@ struct EditorPackageSetConfig {
     usize observerMaxKeys = ReferenceObserver::DefaultMaxKeys;
     // bulk 파일 핸들 캐시 용량이다(0이면 InvalidArgument).
     usize fileCacheCapacity = DefaultPackageFileCacheCapacity;
+    // 저장하지 않은 bulk(StageBulk·임포트 출력)를 메모리에 두는 합 상한이다. 넘는 것은
+    // `Intermediate/UnsavedBulk`의 임시 파일에 둔다(7.1절 28 — UnsavedBulkSpill).
+    uint64 unsavedBulkResidentBytes = UnsavedBulkResidentBytes;
     // 엔진 쓰기 잠금 대기다(BeginEngineWrite — 시험은 0으로 줄여 Busy를 바로 본다).
     uint32 engineWriteWaitMilliseconds = EngineWriteLockWaitMilliseconds;
     // 참이면 `/Engine` 패키지를 열거나 만들 때 바로 쓰기 보호한다(EditorPackageInfo::writeProtected
@@ -335,6 +339,8 @@ private:
         Change& operator=(Change&&) noexcept = default;
 
         AssetId id{};
+        // 옮긴 뒤의 마운트다.
+        AssetMount mount = AssetMount::Game;
         String fileName;
         String logicalPath;
     };
@@ -459,12 +465,17 @@ public:
     // 설정(protectEngineContent)으로 새로 정한다. 오류: 열리지 않음 NotFound.
     //
     // 사용 예:
-    //   if (!IsEditableContentMount(info->mount)) { (void)set.MarkWriteProtected(info->id); }
+    //   if (!IsEditableContentMount(set.Layout(), info->mount)) {
+    //       (void)set.MarkWriteProtected(info->id);
+    //   }
     Result<void> MarkWriteProtected(AssetId id) noexcept;
     // 이 집합이 mount의 패키지를 쓰기 보호로 열고 그 마운트에 만들기를 거부하는지다
-    // (protectEngineContent와 `/Engine`). 아직 열지 않은 대상의 저장 가능 여부를 미리 판정할 때
-    // 쓴다(재임포트 주 출력).
+    // (protectEngineContent와 엔진 소유 마운트). 아직 열지 않은 대상의 저장 가능 여부를 미리 판정할
+    // 때 쓴다(재임포트 주 출력).
     bool ProtectsMount(AssetMount mount) const noexcept;
+
+    // 집합의 배치에서 mount가 엔진 소유인지다(ProjectLayout::IsEngineOwned).
+    bool IsEngineOwned(AssetMount mount) const noexcept;
 
     // 열린 패키지 id에 다음 저장이 쓸 bulk를 더하고 그 ref를 준다(raw는 소비된다 — 저장 단계가 만든
     // 값, Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.2절 6: 레벨 본문). 원본 재구성 sink의
@@ -621,27 +632,30 @@ public:
                            AssetDiagnostic* failure = nullptr,
                            AssetDuplicateGroup* group = nullptr) noexcept;
 
-    // fileName(Content 상대 이름 — 색인 항목이 같은 id 둘 이상인 DuplicateAssetId 파일)의 패키지를
-    // newId로 다시 쓴다(7.1절 17 A2e4b — asset-fix-duplicate-id). 그 파일을 이름으로 열고(의존
-    // 닫힘째), 복제 모드 쓰기(writer duplicateId)로 같은 경로에 교체한다. 교체 직전에 그 패키지를
-    // 이번 열기가 연 패키지째 닫는다(의존·Hard 순환 상대도 — 전에 열려 있던 것은 그대로다).
-    // ImportRecord: 소유 기록은
-    // owner와 자기 출력을 newId로 쓰고 형제 출력은 뺀다(형제는 남는 같은 id 파일의 임포트다), 참조
-    // 기록은 그대로다. 쓰기 뒤 색인 판정(AssetIndex::OrphanReason)으로 고친 항목과 형제 항목 가운데
-    // 고아가 된 것마다 경고 OrphanedOutput(related = 그 owner, detail = 사유)이다.
+    // mount의 fileName(Content 상대 이름 — 색인 항목이 같은 id 둘 이상인 DuplicateAssetId 파일)
+    // 패키지를 newId로 다시 쓴다(7.1절 17 A2e4b — asset-fix-duplicate-id). 그 파일을 이름으로
+    // 열고(의존 닫힘째), 복제 모드 쓰기(writer duplicateId)로 같은 경로에 교체한다. 교체 직전에 그
+    // 패키지를 이번 열기가 연 패키지째 닫는다(의존·Hard 순환 상대도 — 전에 열려 있던 것은
+    // 그대로다). ImportRecord: 소유 기록은 owner와 자기 출력을 newId로 쓰고 형제 출력은 뺀다(형제는
+    // 남는 같은 id 파일의 임포트다), 참조 기록은 그대로다. 쓰기 뒤 색인
+    // 판정(AssetIndex::OrphanReason)으로 고친 항목과 형제 항목 가운데 고아가 된 것마다 경고
+    // OrphanedOutput(related = 그 owner, detail = 사유)이다.
     //
     // 사용 예(서비스 — 색인 항목의 파일 이름과 새 id):
     //   auto made = AssetId::TryNew();
-    //   if (made) { auto fixed = set.FixDuplicateId("Copies/Hero2.rasset", made.Value(), lock); }
+    //   if (made) { auto fixed = set.FixDuplicateId(AssetMount::Game, "Copies/Hero2.rasset",
+    //                                             made.Value(), lock); }
     //
     // 오류(failure 진단 — 앞에서 걸리면 아무것도 바꾸지 않는다): Initialize 전·hook 테이블
-    // 없음·잠금 아님·newId null InvalidArgument, Create 초기화 안 Busy, 색인에 그 파일 항목이 없음
-    // NotFound, 같은 id 둘이 아님 InvalidArgument, 그 id가 열려 있음 Busy, 읽기 전용 NewerVersion /
-    // Unsupported, newId가 열려 있거나 색인에 있음 DuplicateAssetId / AlreadyExists, 열기의 오류,
-    // 미해결 import MissingDependency / InvalidArgument, hook·쓰기·IO·재검증의 오류(저장과 같다),
-    // 닫기의 Discard 오류(임시 파일을 지운다), 할당 실패. 열기 뒤 실패면 이번에 연 패키지를 닫는다.
-    // 닫은 뒤 교체가 실패하면 패키지는 닫힌 채 파일·색인 그대로다.
-    Result<void> FixDuplicateId(StringView fileName, AssetId newId, const AssetDatabaseLock& lock,
+    // 없음·잠금 아님·newId null·엔진 소유 mount InvalidArgument, Create 초기화 안 Busy, 색인에 그
+    // 파일 항목이 없음 NotFound, 같은 id 둘이 아님 InvalidArgument, 그 id가 열려 있음 Busy, 읽기
+    // 전용 NewerVersion / Unsupported, newId가 열려 있거나 색인에 있음 DuplicateAssetId /
+    // AlreadyExists, 열기의 오류, 미해결 import MissingDependency / InvalidArgument,
+    // hook·쓰기·IO·재검증의 오류(저장과 같다), 닫기의 Discard 오류(임시 파일을 지운다), 할당 실패.
+    // 열기 뒤 실패면 이번에 연 패키지를 닫는다. 닫은 뒤 교체가 실패하면 패키지는 닫힌 채 파일·색인
+    // 그대로다.
+    Result<void> FixDuplicateId(AssetMount mount, StringView fileName, AssetId newId,
+                                const AssetDatabaseLock& lock,
                                 Array<EditorWarning>* warnings = nullptr,
                                 AssetDiagnostic* failure = nullptr) noexcept;
 
@@ -673,7 +687,7 @@ public:
     // 등 잠금 오류), 저장 판정의 오류(읽기 전용 NewerVersion / Unsupported, 미해결 import
     // MissingDependency / InvalidArgument, 외부 변경 ExternalModification / StaleHandle), hook의
     // 오류(진단 None), 고른 id가 패키지 어디에도 없음 NotFound(진단 None — 파일 그대로, 일부만 없는
-    // 것은 가리지 않는다), WritePackage·IO·재검증의 오류, `/Engine` 패키지가 `/Game`을 참조함
+    // 것은 가리지 않는다), WritePackage·IO·재검증의 오류, 참조 방향을 어김(4.8절 5)
     // CrossMountReference / InvalidArgument, 교체 직전 닫기의 Discard 오류, 할당 실패. 모든 오류는
     // 파일·색인을 그대로 두고 이번에 연 패키지를 닫는다(닫기마저 실패하면 원래 오류를 돌려준다).
     Result<void> ReissueTextIds(AssetId id, Span<const Guid> chosen, const AssetDatabaseLock& lock,
@@ -937,6 +951,13 @@ public:
         return open_[index];
     }
 
+    // 설정의 배치다(마운트 판정·경로 읽기 — Docs/Design/AssetSystem 4.8절). Initialize한 집합에서만
+    // 부른다.
+    const ProjectLayout& Layout() const noexcept {
+        ROCKS_ASSERT(config_.layout != nullptr);
+        return *config_.layout;
+    }
+
     // 설정의 색인이다(없으면 null).
     const AssetIndex* Index() const noexcept {
         return config_.index;
@@ -991,12 +1012,13 @@ private:
         bool unsaved = false;
     };
 
-    // rootFile이 있으면 루트 패키지(id)는 색인 id 조회 대신 그 파일을 연다(ID 수정 — 같은 id 둘).
-    // copy가 있으면 루트는 사본 파일을 읽고 정보는 copy의 원래 파일로 둔다(공개 전에 bulk를 뗀다,
-    // dirty).
+    // rootFile이 있으면 루트 패키지(id)는 색인 id 조회 대신 rootMount의 그 파일을 연다(ID 수정 —
+    // 같은 id 둘). copy가 있으면 루트는 사본 파일을 읽고 정보는 copy의 원래 파일로 둔다(공개 전에
+    // bulk를 뗀다, dirty).
     Result<ObjectHandle> OpenEntry(AssetId id, Array<EditorWarning>* warnings,
                                    AssetDiagnostic* failure, StringView rootFile = {},
-                                   const CopySource* copy = nullptr) noexcept;
+                                   const CopySource* copy = nullptr,
+                                   AssetMount rootMount = AssetMount::Game) noexcept;
     // 열린 저장된 패키지의 캐시 핸들 경로(Content/fileName — 저장하지 않은 새 패키지는 빈
     // 문자열)다.
     Result<void> OpenCachePath(const EditorPackageInfo& info, String& out) const noexcept;
@@ -1078,6 +1100,8 @@ private:
     EditorPackageSetConfig config_;
     UniquePtr<ReferenceObserver> observer_;
     UniquePtr<PackageFileCache> cache_;
+    // 모든 패키지 저장소가 함께 쓰는 저장하지 않은 bulk의 메모리 상한과 임시 파일이다(7.1절 28).
+    UniquePtr<UnsavedBulkSpill> spill_;
     UniquePtr<ObjectRegistry> registry_;
     // 열린 패키지 정보(id 순)와 그 RootRef(같은 순서)다.
     Array<EditorPackageInfo> open_;
@@ -1100,12 +1124,12 @@ private:
     const EditorPackageUndoRetention* undoRetention_ = nullptr;
 };
 
-// `/Engine` 쓰기 구간이다(EditorPackageSet::BeginEngineWrite·EndEngineWrite 짝 — 4.7절 5). Begin이
-// mount가 Engine일 때만 연다. 소멸자가 닫는다.
+// 엔진 소유 마운트의 쓰기 구간이다(EditorPackageSet::BeginEngineWrite·EndEngineWrite 짝 — 4.7절 5).
+// Begin이 mount가 Engine일 때만 연다. 소멸자가 닫는다.
 //
 // 사용 예:
 //   EditorEngineWrite engineWrite(set);
-//   if (auto begun = engineWrite.Begin(path.GetMount()); !begun) { return begun; }
+//   if (auto begun = engineWrite.Begin(layout.MountOf(path)); !begun) { return begun; }
 class EditorEngineWrite final {
 public:
     explicit EditorEngineWrite(EditorPackageSet& set) noexcept : set_(set) {
@@ -1121,7 +1145,7 @@ public:
     }
 
     Result<void> Begin(AssetMount mount) noexcept {
-        if (mount != AssetMount::Engine || begun_) {
+        if (begun_ || !set_.IsEngineOwned(mount)) {
             return Result<void>::Success();
         }
 

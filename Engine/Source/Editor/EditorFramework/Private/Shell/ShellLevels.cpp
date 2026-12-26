@@ -352,7 +352,7 @@ Result<void> ShellLevels::OpenSession(AssetId id, AssetDiagnostic* failure) noex
     }
 
     const AssetMount mount = wasOpen ? set.Find(id)->mount : entry.Value()->mount;
-    if (IsEditableContentMount(mount)) {
+    if (IsEditableContentMount(set.Layout(), mount)) {
         return session_.Open(id, failure);
     }
 

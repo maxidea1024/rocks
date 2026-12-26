@@ -51,8 +51,7 @@ Result<void> CameraShakeSourceComponent::SetInnerAttenuationRadius(double radius
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    innerAttenuationRadius_ = radius;
-    return Result<void>::Success();
+    return AssignInnerAttenuationRadius(radius);
 }
 
 Result<void> CameraShakeSourceComponent::SetOuterAttenuationRadius(double radius) noexcept {
@@ -60,8 +59,7 @@ Result<void> CameraShakeSourceComponent::SetOuterAttenuationRadius(double radius
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    outerAttenuationRadius_ = radius;
-    return Result<void>::Success();
+    return AssignOuterAttenuationRadius(radius);
 }
 
 double CameraShakeSourceComponent::GetAttenuationFactor(const Vec3d& location) const noexcept {

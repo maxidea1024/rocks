@@ -86,6 +86,13 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::ScriptWorldContext::System",
+      "id": "0bbfb290787b491ba557db11cc659434",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::ScriptAudioSystem",
       "id": "a334379b180040208400bc1837c52960",
@@ -110,6 +117,13 @@
       "kind": "type",
       "name": "rocks::ScriptWorldContext",
       "id": "6cae19ba54e14d3f99e3b082ed5e3389",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScriptWorldSystem",
+      "id": "7a648a81ef9e4466807fd702e3379351",
       "aliases": [],
       "retired": false
     },

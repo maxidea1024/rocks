@@ -220,7 +220,8 @@ constexpr ExchangeSettingRow MaterialRows[] = {
     UnsupportedRow("bUsedWithSplineMeshes", "false"),
     UnsupportedRow("bUsedWithInstancedStaticMeshes", "false"),
     UnsupportedRow("bUsedWithGeometryCollections", "false"),
-    Row("bUsesDistortion"),
+    // 굴절 방식에서 정해지는 값이다(UE Material.cpp:5392).
+    Row("bUsesDistortion", Kind::Ignore),
     UnsupportedRow("bUsedWithClothing", "false"),
     UnsupportedRow("bUsedWithWater", "false"),
     UnsupportedRow("bUsedWithHairStrands", "false"),

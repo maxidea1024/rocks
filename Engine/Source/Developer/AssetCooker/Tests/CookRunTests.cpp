@@ -136,6 +136,60 @@ private:
     PackageBulkPlacement placement_;
 };
 
+// 저장소에 남는 읽기를 거부하고 ReadTransientBulk만 next로 넘기는 bulk 원본이다(감싸는 원본이 큰
+// 원본을 메모리에 쌓지 않는지 본다 — AS 7.1절 28 5항).
+class TransientOnlySource final : public PackageBulkSource {
+public:
+    explicit TransientOnlySource(PackageBulkSource& next) noexcept : next_(next) {
+    }
+
+    Result<Span<const uint8>> ReadBulk(const BulkDataRef&) noexcept override {
+        return Result<Span<const uint8>>::Failure(ErrorCode::Unsupported);
+    }
+
+    Result<Span<const uint8>> ReadTransientBulk(const BulkDataRef& ref,
+                                                Array<uint8>& scratch) noexcept override {
+        ++reads;
+        return next_.ReadTransientBulk(ref, scratch);
+    }
+
+    uint32 reads = 0;
+
+private:
+    PackageBulkSource& next_;
+};
+
+// 연쇄 원본으로 쓰는 처리기다. 저장 byte를 주지 않으므로 writer가 raw를 읽는다.
+class TransientProcessor final : public CookProcessor {
+public:
+    NuggetProcessorId Identity() const noexcept override {
+        return NuggetProcessorId{Guid{0x0B71, 1}, Guid{0x0B71, 2}};
+    }
+
+    Result<void> Cook(CookContext& context) const noexcept override {
+        if (context.bulkSource == nullptr) {
+            return CookProcessor::Cook(context);
+        }
+
+        TransientOnlySource source(*context.bulkSource);
+        CookChainedBulkSource chained(*context.allocator, &source);
+        // sidecar 출력이 없으면 배치를 바꾸는 원본이 한 겹 더 감싼다.
+        CookContext write = context;
+        write.bulkSource = &chained;
+        write.sidecar = nullptr;
+        auto cooked = CookProcessor::Cook(write);
+        reads_ += source.reads;
+        return cooked;
+    }
+
+    uint32 Reads() const noexcept {
+        return reads_;
+    }
+
+private:
+    mutable uint32 reads_ = 0;
+};
+
 // 모든 bulk를 선택 sidecar에 두는 처리기다(AS 21.1 6 — 출력을 지우면 실행기 기본 쓰기가 Sidecar·
 // 패키지로 돌린다).
 class OptionalProcessor final : public CookProcessor {
@@ -738,6 +792,22 @@ TEST(CookRun_ChainedBulkPlacement) {
     auto read = chained.ReadBulk(streamed.Value());
     REQUIRE(read);
     CHECK(read.Value().Size() == sizeof(bytes));
+}
+
+// 쿠킹의 감싸는 원본들(연쇄, 배치 바꾸기)은 쥐지 않는 읽기를 그대로 넘긴다.
+TEST(CookRun_WrappedSourcesReadTransiently) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    const TransientProcessor processor;
+    CookRunScene scene(env, false, &processor, false);
+    REQUIRE(scene.ready && scene.Prepare());
+    CookRunOutput output(env.allocator);
+    CookRunResult result(env.allocator);
+    REQUIRE(CookPackages(env.allocator, scene.Request(output), result));
+    CHECK(result.diagnostics.IsEmpty() && processor.Reads() != 0);
+    const CookRunRecord* hero = output.Of(HeroId);
+    REQUIRE(hero != nullptr);
+    CHECK(hero->bulkRawBytes == PixelBytes);
 }
 
 // 할당 실패: 실행 allocator(처리기의 쓰기·검증 읽기·순서·의존 목록)와 집합 allocator(열기)의 모든

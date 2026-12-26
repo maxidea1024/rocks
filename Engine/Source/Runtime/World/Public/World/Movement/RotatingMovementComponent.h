@@ -46,22 +46,27 @@ public:
     }
 
     void SetRotationInLocalSpace(bool local) noexcept {
-        rotationInLocalSpace_ = local;
+        ChangeField(&RotatingMovementComponent::AssignRotationInLocalSpace, local);
     }
 
 protected:
     void OnTick(const TickContext& context) noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "rotationRate", Edit, Category = "Rotating Component",
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "rotationRate", Edit, Category = "Rotating Component",
                    Units = "DegreesPerSecond", Help = "Rotation per second.")
     Rotator<double> rotationRate_ = Rotator<double>(0.0, DefaultYawRate, 0.0);
-    ROCKS_PROPERTY(ReadOnly, Name = "pivotTranslation", Edit, Category = "Rotating Component",
-                   Units = "Centimeters", Help = "Offset of the rotation pivot.")
+    ROCKS_SETTER(AssignRotationRate, rotationRate_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "pivotTranslation", Edit,
+                   Category = "Rotating Component", Units = "Centimeters",
+                   Help = "Offset of the rotation pivot.")
     Vec3d pivotTranslation_;
-    ROCKS_PROPERTY(ReadOnly, Name = "rotationInLocalSpace", Edit, Category = "Rotating Component",
+    ROCKS_SETTER(AssignPivotTranslation, pivotTranslation_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "rotationInLocalSpace", Edit,
+                   Category = "Rotating Component",
                    Help = "Rotate in local space instead of world space.")
     bool rotationInLocalSpace_ = true;
+    ROCKS_SETTER(AssignRotationInLocalSpace, rotationInLocalSpace_)
 };
 
 } // namespace rocks

@@ -7,6 +7,7 @@
 #include <Object/RuntimeTypeOps.h>
 #include <ScriptWorld/ScriptInputSystem.h>
 #include <ScriptWorld/ScriptWorldContext.h>
+#include <ScriptWorld/ScriptWorldSystem.h>
 #include <World/ScriptObjectHost.h>
 #include <World/World.h>
 
@@ -111,6 +112,10 @@ public:
         return inputContext_.Handle();
     }
 
+    // `World.System<T>()`의 객체다(15-EI3f 19.16절). 처음이면 만든다. 묶이지 않았거나 만들지 못하면
+    // null이다(만들기 실패는 Error 로그). World가 끝나 객체를 놓기 시작하면 새로 만들지 않는다.
+    ObjectHandle FindOrCreateSystem(TypeId type) noexcept;
+
     // 묶은 session이다(Initialize 전·Deinitialize 뒤 nullptr).
     ScriptSession* Session() const noexcept {
         return session_;
@@ -132,7 +137,11 @@ public:
                        const ScriptObjectPrepare& prepare) noexcept override;
     void DestroyScriptObject(ObjectHandle object) noexcept override;
     void CancelPendingScriptCalls(ObjectHandle object) noexcept override;
+    uint32 ScriptRevision() const noexcept override;
+    bool IsScriptObjectIsolated(ObjectHandle object) const noexcept override;
     void OnSavedValuesRestored(ObjectHandle object) noexcept override;
+    Result<uint64> BeginCreation() noexcept override;
+    void EndCreation(uint64 creation) noexcept override;
 
     // 이 host가 만들어 아직 끝내지 않은 스크립트 객체 수다(파괴 대기 포함 — 시험·진단).
     usize ScriptObjectCount() const noexcept {
@@ -158,6 +167,16 @@ private:
         bool started = false;
     };
 
+    // `World.System<T>()`로 만든 객체 하나다.
+    struct SystemState {
+        SystemState(TypeId systemType, RootRef<ScriptWorldSystem>&& system) noexcept
+            : type(systemType), object(Move(system)) {
+        }
+
+        TypeId type;
+        RootRef<ScriptWorldSystem> object;
+    };
+
     // host가 만든 스크립트 객체 하나다(so-D7 — 함수표는 캐시하지 않는다). pin은 미룬 파괴 동안의
     // 루트다(queued일 때만).
     struct ScriptObjectState {
@@ -178,6 +197,12 @@ private:
     void ClearStages(World& world) noexcept;
     // runtime 문맥을 비우고 문맥 객체를 놓는다.
     void ReleaseContext() noexcept;
+    // 만든 순으로 ScriptWorldSystem::OnFrame을 부른다(19.16절).
+    void RunSystemFrames(World& world) noexcept;
+    // 묶지 못한 객체를 목록에서 뺀다.
+    void DropSystem(TypeId type) noexcept;
+    // 만든 역순으로 ScriptWorldSystem을 놓는다. 문맥 객체를 놓기 전에 부른다.
+    void ReleaseSystems() noexcept;
     // Initialize 실패를 되돌린다: 만든 service를 끝내고 문맥·관찰자를 비우고 session을
     // 놓는다(묶음은 소유 계층이 EndWorld로 푼다).
     void Unwind(World& world) noexcept;
@@ -255,6 +280,10 @@ private:
     World* world_ = nullptr;
     // 만든 순의 WorldService다(instance 수명은 문맥 `services`가 쥔다).
     Array<ServiceState> services_;
+    // 만든 순의 World 객체다(19.16절).
+    Array<SystemState> systems_;
+    // 놓기 시작했다. 다시 묶일 때까지 새로 만들지 않는다.
+    bool systemsClosed_ = false;
     // host가 만든 스크립트 객체(빼면 끝 원소가 채운다 — so-D6), handle → 표 번호 색인, 미룬 파괴
     // 요청(요청 순 — 용량은 표 용량 이상)이다.
     Array<ScriptObjectState> scriptObjects_;

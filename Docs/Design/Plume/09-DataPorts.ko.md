@@ -15,11 +15,10 @@ UE `UNiagaraDataInterface`(`NI/Classes/NiagaraDataInterface.h:405–858`) 기능
 class PlumeDataPort : public Object
 {
 public:
-    // --- 정의(컴파일러가 쓴다) ---
-    virtual void DescribeFunctions(PlumePortFunctionList& out) const = 0;  // 시그니처 목록
-    virtual PlumeTargetSupport SupportedTargets() const;                  // Cpu·Gpu 비트
-    virtual bool CanRunOnTarget(PlumeSimTarget target) const;
-    virtual void DescribeRequirements(PlumePortRequirements& out) const; // 깊이·거리장·장면 텍스처·현재 프레임 채널 등
+    // --- 정의 ---
+    // 함수 서명·대상·갱신은 객체가 아니라 클래스 서술(PlumePortClassDesc — 9.7.3절, PUD243)이다.
+    virtual bool Equals(const PlumeDataPort& other) const;               // 같은 설정인가(9.7.1절)
+    virtual void DescribeRequirements(PlumePortRequirements& out) const; // 깊이·거리장·장면 텍스처·현재 프레임 채널 등(PU9)
 
     // --- CPU ---
     virtual size_t InstanceDataSize() const;                              // 0이면 인스턴스 데이터 없음
@@ -42,11 +41,10 @@ public:
     // --- 편집기 ---
     virtual void CollectIssues(PlumeIssueList& out) const;                // 설정 오류·고침
     virtual void DrawDebug(PlumePortDebugContext& context) const;         // 디버그 HUD
-    virtual bool UpgradeFunctionCall(PlumePortFunction& function) const;  // 시그니처 버전 갱신
 };
 ```
 
-- **시그니처**(`PlumePortFunction`): 이름, 입력·출력(이름·타입), 멤버 함수 여부, 지원 대상(CPU·GPU), 사용 가능한 단계 역할 집합, 버전, 설명. 시그니처 버전이 오르면 `UpgradeFunctionCall`이 옛 호출을 고친다(UE와 같다).
+- **시그니처**(`PlumePortFunction` — 9.7.2절): 이름, 입력(기본값 포함)·출력, 멤버 함수 여부, 지원 대상(CPU·GPU), 사용 가능한 단계 역할 집합, 버전, 설명. 노드는 함수 판을 저장하고, 서술 판이 오르면 클래스 서술의 갱신 함수(UE `UpgradeFunctionCall`)가 옛 호출을 고친다(9.7.4절, PUD249). CPU 가상 함수 이름·인자는 PU8d 설계가 이 꼴에서 확정한다.
 - **렌더 프록시**(UE `FNiagaraDataInterfaceProxy`): `ResetData`·`PreStage`·`PostStage`·`PostSimulate`·반복 원천 질의(원소 수·차원). 반복 원천이 되는 포트(격자 등)는 `IterationSource` interface를 구현한다.
 - **반복 원천 이름공간 HLSL**: 격자 포트는 단계 안에서 `StackContext.` 속성처럼 셀 값을 읽고 쓰는 HLSL을 생성할 수 있다(UE `GenerateIterationSourceNamespaceReadAttributesHLSL`).
 - **틱 그룹 요구**: 다른 객체 데이터를 읽는 포트(스켈레탈 메시 등)는 그 객체 tick 뒤에 돌도록 선행 tick 그룹을 낸다(UE `CalculateTickGroup`).
@@ -125,3 +123,12 @@ UE 5.8 DI를 모두 대응한다. **등급**은 단계 배치다: A = PU8(첫 �
 ## 9.5 외부 포트 추가
 
 게임·플러그인 모듈이 자기 포트를 등록할 수 있다(UE `ExampleCustomDataInterface` 대응). 등록은 리플렉션 클래스 + 모듈 시작 시 `PlumePortRegistry::Register`다. 포트 함수 이름 충돌은 등록 오류다. 시험 묶음에 예제 포트 하나를 두어 외부 등록 경로를 확인한다(22.2절). 예제 포트는 UE 예제 플러그인과 같은 `MousePositionPort`(마우스 위치를 CPU·GPU 함수로 노출 — UE `ExampleCustomDataInterface/…/NiagaraDataInterfaceMousePosition.h`)이고, 엔진 포트 목록이 아니라 `Engine/Extras` 쪽 예제 모듈에 둔다(메모리 "Engine layer essentials only").
+
+## 세부 절
+
+- [9.6 PU8 세부 단계](09-DataPorts/09.6-Pu8Stages.ko.md)
+- [9.7 PU8a 포트 기반](09-DataPorts/09.7-Pu8aPortFoundation.ko.md)
+- [9.8 PU8b 포트 컴파일](09-DataPorts/09.8-Pu8bPortCompile.ko.md)
+- [9.9 PU8c 포트 근원 풀이·포트 객체 쿠킹](09-DataPorts/09.9-Pu8cPortCook.ko.md)
+- [9.10 PU8d 포트 실행](09-DataPorts/09.10-Pu8dPortRuntime.ko.md)
+- [9.11 PU8e 커브 포트](09-DataPorts/09.11-Pu8eCurvePorts.ko.md)

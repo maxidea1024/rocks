@@ -1,13 +1,12 @@
 #include "GraphSaveInternal.h"
 
-#include <Base/PlacementNew.h>
 #include <ContentHashing/ContentHasher.h>
+#include <Object/ClassDefaultInstance.h>
 #include <Object/ClassRef.h>
 #include <Object/ObjectRefs.h>
 #include <Object/SubobjectDefaultsContext.h>
 #include <Object/TypeRegistry.h>
 #include <ObjectSerialization/ClassDefaults.h>
-#include <Platform/Fatal.h>
 
 // 클래스 기본값 레코드를 만든다(Docs/Design/RuntimeClassMetadata.ko.md '클래스 기본값 구현 명세 —
 // A5a 레코드'). 그래프 저장의 필드 루프(EncodeObjectFields)를 원본 모드 문맥으로 부른다 — 같은
@@ -179,91 +178,6 @@ private:
     const TypeLease& lease_;
 };
 
-// Registry 밖 임시 인스턴스 하나를 memory에 만든다. 저장소는 Registry 생성과 같은 배치다(native
-// 크기 뒤 런타임 참조 칸 — Docs/Design/ExternalFieldStorage.ko.md XF-D33)이고 칸은 null로 채운다
-// (Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.57절 c5b3-D1). 기반 위치는 기록하지 않는다 — 타입
-// 레코드의 첫 기록은 Registry 첫 생성이 GC 참조 위치 표를 다시 정하는 신호다. 이미 기록된 위치와
-// 다르면 함수표 오류다(Registry 생성과 같은 Fatal).
-Result<Object*> ConstructDefaultsInstance(Allocator& allocator, const TypeLease& lease,
-                                          void*& memory) noexcept {
-    const RuntimeTypeOps& ops = lease.Ops();
-    auto allocated =
-        allocator.Allocate(detail::ObjectStorageSize(ops), detail::ObjectStorageAlignment(ops));
-    if (!allocated) {
-        return Result<Object*>::Failure(allocated.Error());
-    }
-
-    memory = allocated.Value();
-    Object* object = ops.construct(memory, allocator);
-    if (!object) {
-        platform::Fatal("A noexcept object constructor must return its object");
-    }
-
-    const uptr base = reinterpret_cast<uptr>(object);
-    const uptr start = reinterpret_cast<uptr>(memory);
-    const usize recorded = lease.ObjectOffset();
-    if (base < start || base - start >= ops.size ||
-        (recorded != TypeLease::NoObjectOffset && recorded != base - start)) {
-        platform::Fatal("Object base offset differs between objects of one type");
-    }
-
-    if (ops.referenceSlotCount != 0) {
-        auto* slots = static_cast<unsigned char*>(memory) + detail::ReferenceSlotStart(ops);
-        for (uint32 slot = 0; slot < ops.referenceSlotCount; ++slot) {
-            ::new (slots + usize(slot) * detail::ReferenceSlotSize) ObjectRef<Object>();
-        }
-    }
-
-    return Result<Object*>::Success(object);
-}
-
-// Registry 밖 임시 인스턴스 하나다(저장소 시작 주소를 기억해 그것을 반환한다 — construct가 준
-// Object*는 vfptr 등으로 저장소 시작과 다를 수 있다).
-class TemporaryInstance {
-public:
-    TemporaryInstance(Allocator& allocator, const TypeLease& lease) noexcept
-        : allocator_(allocator), lease_(lease) {
-    }
-
-    TemporaryInstance(const TemporaryInstance&) = delete;
-    TemporaryInstance& operator=(const TemporaryInstance&) = delete;
-
-    ~TemporaryInstance() {
-        if (object_ != nullptr) {
-            lease_.Ops().destroy(object_);
-        }
-
-        if (memory_ != nullptr && !allocator_.Deallocate(memory_)) {
-            platform::Fatal("Class defaults instance storage ownership mismatch");
-        }
-    }
-
-    Result<void> Create() noexcept {
-        auto object = ConstructDefaultsInstance(allocator_, lease_, memory_);
-        if (!object) {
-            return Result<void>::Failure(object.Error());
-        }
-
-        object_ = object.Value();
-        return Result<void>::Success();
-    }
-
-    const Object& Get() const noexcept {
-        return *object_;
-    }
-
-    // 기록 모드의 기본값 덮기(InitSubobjectDefaults)가 값을 쓴다.
-    Object& GetMutable() noexcept {
-        return *object_;
-    }
-
-private:
-    Allocator& allocator_;
-    const TypeLease& lease_;
-    void* memory_ = nullptr;
-    Object* object_ = nullptr;
-};
-
 // 객체 하나를 policy로 인코딩한 클래스 Record다(그래프 저장 기본 한도 — 객체 하나는 그래프 전체
 // 한도 안에 든다).
 // references가 있으면 레코드의 non-null Soft 참조를 담는다(없으면 non-null Soft는 거부다).
@@ -400,13 +314,13 @@ Result<void> BuildDefaults(void* user, const TypeLease& lease, TypeRegistry& typ
     }
 
     // 두 인스턴스를 동시에 산 채로 둔다(주소에 기대는 값이 저장소 재사용으로 가려지지 않게).
-    TemporaryInstance first(scratch, lease);
-    TemporaryInstance second(scratch, lease);
-    if (auto created = first.Create(); !created) {
+    ClassDefaultInstance first;
+    ClassDefaultInstance second;
+    if (auto created = first.Create(scratch, lease); !created) {
         return created;
     }
 
-    if (auto created = second.Create(); !created) {
+    if (auto created = second.Create(scratch, lease); !created) {
         return created;
     }
 
@@ -464,40 +378,28 @@ struct SubobjectBuildInput {
 // 적용한 한 벌이다(Docs/Design/Prefab 10.6절).
 class TemporarySubobjectSet {
 public:
-    TemporarySubobjectSet(Allocator& allocator, const TypeLease& owner,
-                          Span<const TypeLease> types) noexcept
-        : allocator_(allocator), owner_(allocator, owner), types_(types) {
+    TemporarySubobjectSet(Allocator& allocator, Span<const TypeLease> types) noexcept
+        : allocator_(allocator), types_(types) {
     }
 
     TemporarySubobjectSet(const TemporarySubobjectSet&) = delete;
     TemporarySubobjectSet& operator=(const TemporarySubobjectSet&) = delete;
 
-    ~TemporarySubobjectSet() {
-        for (usize index = 0; index < created_; ++index) {
-            types_[index].Ops().destroy(objects_[index]);
-            if (!allocator_.Deallocate(memory_[index])) {
-                platform::Fatal("Subobject defaults instance storage ownership mismatch");
-            }
-        }
-    }
-
     Result<void> Create(TypeRegistry& types, const TypeLease& ownerType) noexcept {
-        if (auto made = owner_.Create(); !made) {
+        if (auto made = owner_.Create(allocator_, ownerType); !made) {
             return made;
         }
 
         for (usize index = 0; index < types_.Size(); ++index) {
-            auto object = ConstructDefaultsInstance(allocator_, types_[index], memory_[index]);
-            if (!object) {
-                return Result<void>::Failure(object.Error());
+            if (auto made = instances_[index].Create(allocator_, types_[index]); !made) {
+                return made;
             }
 
-            objects_[index] = object.Value();
-            created_ = index + 1;
+            objects_[index] = &instances_[index].GetMutable();
         }
 
         return ApplySubobjectDefaults(types, ownerType, owner_.GetMutable(),
-                                      Span<Object* const>(objects_, created_), nullptr,
+                                      Span<Object* const>(objects_, types_.Size()), nullptr,
                                       Span<const ObjectHandle>(), types_);
     }
 
@@ -507,11 +409,10 @@ public:
 
 private:
     Allocator& allocator_;
-    TemporaryInstance owner_;
+    ClassDefaultInstance owner_;
     Span<const TypeLease> types_;
+    ClassDefaultInstance instances_[MaxClassSubobjects];
     Object* objects_[MaxClassSubobjects]{};
-    void* memory_[MaxClassSubobjects]{};
-    usize created_ = 0;
 };
 
 Result<void> BuildSubobjectDefaults(void* user, const TypeLease& lease, TypeRegistry& types,
@@ -550,8 +451,8 @@ Result<void> BuildSubobjectDefaults(void* user, const TypeLease& lease, TypeRegi
     // 두 벌을 동시에 산 채로 둔다(주소에 기대는 값이 저장소 재사용으로 가려지지 않게 — 클래스
     // 레코드와 같다).
     const Span<const TypeLease> typeSpan(leases, table.Size());
-    TemporarySubobjectSet first(scratch, lease, typeSpan);
-    TemporarySubobjectSet second(scratch, lease, typeSpan);
+    TemporarySubobjectSet first(scratch, typeSpan);
+    TemporarySubobjectSet second(scratch, typeSpan);
     // 기록 모드를 못 쓰는 hook(Unsupported)은 레코드 없는 소유 클래스다(32.57절 c5b3-D4).
     const auto refused = [&](ErrorCode error) noexcept {
         if (error == ErrorCode::Unsupported) {

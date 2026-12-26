@@ -85,6 +85,12 @@ public:
     // PrimaryAsset인데 형식이 틀린 bundle 태그 CorruptData, 판정 오류, 할당 실패.
     Result<void> PrimaryInfo(AssetId asset, AssetPrimaryInfo& out) const noexcept override;
 
+    // 색인에서 type(과 등록된 파생)의 PrimaryAsset을 out에 AssetId 순으로 붙인다. 같은 id의 파일이
+    // 둘인 항목은 넣지 않는다(읽을 수 없다). 쿠킹에서 빼는 에셋(neverCook 폴더, 대상에서 꺼진
+    // 플러그인)은 넣는다. 실패하면 out은 그대로다. 오류: 다른 스레드
+    // WrongThread, type이 0이면 InvalidArgument, 판정 오류, 할당 실패.
+    Result<void> ListPrimaryAssets(TypeId type, Array<AssetId>& out) const noexcept override;
+
     // 지난 판이 될 항목을 listener에게 added로 한 번 더 알린다(AssetSystem 22.9절). 새 판을 넘기면
     // 그 항목이 removed가 되지만 지난 판은 lease가 남은 동안 쓰이므로, 보유를 세는 listener가 그
     // 부속을 놓지 않게 한다. listener가 없으면 아무것도 하지 않는다. 오류: 할당 실패(알리지

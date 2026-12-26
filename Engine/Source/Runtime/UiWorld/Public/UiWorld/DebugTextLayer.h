@@ -52,6 +52,15 @@ public:
         bool operator==(const Item&) const noexcept = default;
     };
 
+    // 글자 아래에 칠하는 사각형 하나다(줄의 바탕과 막대).
+    struct Fill {
+        // 왼쪽 위 자리와 크기다(Element 좌표).
+        Vec2 position{};
+        Vec2 size{};
+        LinearColor color{};
+        bool operator==(const Fill&) const noexcept = default;
+    };
+
     explicit DebugTextLayer(Allocator& allocator) noexcept;
     ~DebugTextLayer() noexcept override;
 
@@ -72,6 +81,11 @@ public:
         return items_.View();
     }
 
+    // 지금 칠하는 사각형이다. 글자보다 먼저 그린다.
+    Span<const Fill> Fills() const noexcept {
+        return fills_.View();
+    }
+
     // 들고 있는 레이블 수다(쓰지 않는 것도 센다).
     usize LabelCount() const noexcept {
         return slots_.Size();
@@ -83,6 +97,7 @@ public:
 
 private:
     static constexpr usize NoSlot = NumericLimits<usize>::Max();
+    static constexpr usize NoLine = NumericLimits<usize>::Max();
 
     struct Slot {
         SharedPtr<TextLabel> label;
@@ -102,13 +117,17 @@ private:
     // 이번 Show가 보일 글자 하나다. text는 Show 동안만 유효하다.
     struct Request {
         StringView text;
-        // 왼쪽 위 자리다(픽셀).
+        // 왼쪽 위 자리다(픽셀). above면 글자 아래쪽 가운데다. 줄의 조각이면 셰이핑한 뒤에 정한다.
         Vec2 position{};
         LinearColor color{};
         float fontSize = 0.0f;
         float shadowOffset = 0.0f;
-        // 화면 줄이다. 자리는 높이를 안 뒤에 정한다.
-        bool line = false;
+        // 자리 위에 가운데 맞춘다.
+        bool above = false;
+        // 조각이 든 줄의 번호다(월드 글자면 NoLine).
+        usize line = NoLine;
+        // 줄 왼쪽에서 잰 조각의 자리다(DebugTextRun::x).
+        float runX = DebugTextRunFollows;
         // 이 글자가 쓰는 칸이다(없으면 NoSlot).
         usize slot = NoSlot;
     };
@@ -117,6 +136,9 @@ private:
     // 화면에 보일 수 있는 글자를 requests_에 모은다.
     Result<void> Gather(const DebugTextView& view, Span<const DebugTextEntry> texts,
                         const DebugTextBatch& batch, ErrorCode& failure) noexcept;
+    // 화면 안에서 시작하는 줄의 조각을 더한다.
+    Result<void> GatherLines(const DebugTextView& view, const DebugTextBatch& batch, float fontSize,
+                             ErrorCode& failure) noexcept;
     // location의 자리에 놓을 글자를 더한다. 보일 수 없으면 더하지 않는다.
     Result<void> GatherLabel(const DebugTextView& view, const Vec3d& location,
                              Request&& request) noexcept;
@@ -125,11 +147,18 @@ private:
     // 찾지 못한 글자에 남는 레이블이나 새 레이블을 준다. 첫 셰이핑 오류를 failure에 남긴다.
     Result<void> FillLabels(ErrorCode& failure) noexcept;
     Result<void> ShapeSlot(Slot& slot, const Request& request) noexcept;
-    // 화면 줄을 쌓는다.
-    void StackLines(const DebugTextView& view) noexcept;
+    // 위에 가운데 맞출 글자의 왼쪽 위를 정한다. 화면 밖이면 뺀다.
+    void PlaceAbove(const DebugTextView& view) noexcept;
+    // 화면 줄을 쌓고 바탕과 막대를 nextFills_에 모은다.
+    Result<void> StackLines(const DebugTextView& view, const DebugTextBatch& batch) noexcept;
+    // first번째부터 line의 조각을 at에서 옆으로 놓고 줄의 높이를 돌려준다. first는 다음 줄의 첫
+    // 조각으로 옮긴다. 보이지 않는 줄이면 칸을 놓는다. 화면 오른쪽 밖의 조각은 뺀다.
+    float PlaceRuns(const DebugTextView& view, usize line, usize& first, Vec2 at,
+                    bool visible) noexcept;
+    Result<void> AddFill(const DebugTextView& view, Vec2 position, Vec2 size, Color color) noexcept;
     // fontSize로 쓴 한 줄의 높이다. 재지 못하면 failure에 남기고 글꼴 크기의 픽셀 수를 쓴다.
     float LineHeightOf(float fontSize, ErrorCode& failure) noexcept;
-    // requests_로 다음 items_를 만들고 바뀌었으면 다시 배치하고 그린다.
+    // requests_와 nextFills_로 다음 items_와 fills_를 만들고 바뀌었으면 다시 배치하고 그린다.
     Result<void> Commit(const DebugTextView& view) noexcept;
     // 쓰지 않는 레이블을 SpareLabels까지만 남긴다.
     void TrimSlots() noexcept;
@@ -141,6 +170,8 @@ private:
     Array<Request> requests_;
     Array<Item> items_;
     Array<Item> next_;
+    Array<Fill> fills_;
+    Array<Fill> nextFills_;
     uint64 generation_ = 0;
     // 마지막으로 잰 한 줄 높이와 그 글꼴 크기다(0이면 아직 재지 않았다).
     float lineFontSize_ = 0.0f;

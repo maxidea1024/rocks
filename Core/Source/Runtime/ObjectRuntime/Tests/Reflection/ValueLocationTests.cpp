@@ -488,11 +488,6 @@ TEST(ValueLocation_ResolveFailures) {
     CHECK(Same(Fails(fixture, fixture.root, PathOf(unknownInner)), ErrorCode::NotFound,
                PropertyPathError::UnknownField, 1));
 
-    // Registry 컨테이너(ObjectRefArray)는 원소 자리 thunk가 없다.
-    const PathStep links[] = {Element(Links(), 0)};
-    CHECK(Same(Fails(fixture, fixture.root, PathOf(links)), ErrorCode::Unsupported,
-               PropertyPathError::NoPathAccess, 0));
-
     const PathStep notArray[] = {Element(Input(), 0)};
     CHECK(Same(Fails(fixture, fixture.root, PathOf(notArray)), ErrorCode::TypeMismatch,
                PropertyPathError::NotArray, 0));
@@ -647,11 +642,17 @@ TEST(ValueLocation_ContainerEndInfo) {
     CHECK(counts.ElementAddress()(&value.counts, 1) == nullptr);
     CHECK(counts.ElementOps() != nullptr && counts.ElementOps()->size == sizeof(int32));
 
-    // Registry 컨테이너 통째는 원소 자리가 없다.
+    // ObjectRefArray의 원소는 읽기만 한다. 값 연산과 길이 함수가 없다.
     ValueLocation links;
     const PathStep linksPath[] = {Member(Links())};
     REQUIRE(ResolveValueLocation(fixture.types, fixture.root, PathOf(linksPath), {}, links));
-    CHECK(links.ElementAddress() == nullptr && links.ArrayResize() == nullptr);
+    CHECK(links.ElementAddress() != nullptr && links.ElementOps() == nullptr);
+    CHECK(links.ArrayResize() == nullptr);
+    ValueLocation link;
+    const PathStep linkPath[] = {Element(Links(), 0)};
+    REQUIRE(ResolveValueLocation(fixture.types, fixture.root, PathOf(linkPath), {}, link));
+    CHECK(link.Kind() == ValueKind::ObjectReference && !link.CanCopy());
+    CHECK(ResolveValueSteps(link.Steps(), &value) == nullptr);
     CHECK(maybe.ElementAddress() == nullptr && maybe.ElementOps() == nullptr);
 
     // 원소 끝 값은 컨테이너 정보가 없다.

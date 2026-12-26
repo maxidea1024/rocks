@@ -9,10 +9,13 @@
 #include <Core/Text/StringView.h>
 
 // Sparks 사전 원천(태그·입력 액션)의 Config 폴더 규칙이다(Docs/Design/RocksStrata 34장 STD170,
-// Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D4): 엔진 Config 다음 프로젝트 Config의
-// `Tags`·`InputActions`다. 셸(태그 사전·리터럴 사전 내보내기·편집 World Sparks bridge)과
-// asset-cook의 Sparks 쿠킹 준비가 같은 원천·같은 순서로 사전을 지어 번호가 같게 한다.
+// Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D4): 엔진, 프로젝트, 켜진 플러그인 순서로
+// 그 Config의 `Tags`·`InputActions`다(플러그인 — Docs/Design/ModularGameplay 6.1절). 셸(태그
+// 사전·리터럴 사전 내보내기·편집 World Sparks bridge)과 asset-cook의 Sparks 쿠킹 준비가 같은
+// 원천·같은 순서로 사전을 지어 번호가 같게 한다.
 namespace rocks {
+
+class ProjectPluginSet;
 
 namespace input {
 class ActionNameDictionary;
@@ -29,13 +32,15 @@ inline constexpr StringView SparksTagSourceDirectoryName = "Tags";
 inline constexpr StringView SparksActionSourceDirectoryName = "InputActions";
 
 // 사전 원천을 읽는 Config 폴더를 out에 더한다: engineDirectory의 `Config` 다음
-// projectConfigDirectory다. 이미 out에 있는 폴더는 다시 넣지 않는다(엔진 전용이면 둘이 같다). 빈
-// 이름은 건너뛴다.
+// projectConfigDirectory, 그 뒤 plugins의 켜진 플러그인마다 `Config`(의존 순서 — 폴더가 없어도
+// 넣는다)다. plugins는 도구 문맥으로 해석한 것이다(ResolveToolPlugins). 이미 out에 있는 폴더는 다시
+// 넣지 않는다(엔진 전용이면 둘이 같다). 빈 이름은 건너뛴다.
 //
 // 사용 예:
 //   Array<String> configs(allocator);
 //   if (auto collected = CollectSparksConfigDirectories(allocator, layout.EngineDirectory(),
-//                                                       layout.ConfigDirectory(), configs);
+//                                                       layout.ConfigDirectory(), plugins,
+//                                                       configs);
 //       !collected) {
 //       return collected;
 //   }
@@ -43,7 +48,8 @@ inline constexpr StringView SparksActionSourceDirectoryName = "InputActions";
 // 오류: 경로 합치기·할당 실패.
 ROCKS_SPARKSDICTIONARYEXPORT_API Result<void>
 CollectSparksConfigDirectories(Allocator& allocator, StringView engineDirectory,
-                               StringView projectConfigDirectory, Array<String>& out) noexcept;
+                               StringView projectConfigDirectory, const ProjectPluginSet& plugins,
+                               Array<String>& out) noexcept;
 
 // 태그 원천을 builder에 더한다: 등록된 C++ 선언(ROCKS_DEFINE_TAG)과 configs 폴더마다 `Tags`(없는
 // 폴더는 건너뛴다). 원천 순서가 같으면 같은 사전(같은 번호)이 나온다. 오류: 할당 실패(폴더 확인·

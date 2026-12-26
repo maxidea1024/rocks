@@ -2704,10 +2704,6 @@
       "source": "Kind",
       "context": "rocks::material::MaterialTextureSlot::kind DisplayName"
     },
-    "7040ab10-2cac-eb19-c578-31c4053bf893": {
-      "source": "Uses Distortion",
-      "context": "rocks::material::MaterialTraitsDesc::usesDistortion DisplayName"
-    },
     "7055ebd5-3f13-98d6-ec63-91c4866777c6": {
       "source": "Shares one value across all call sites of the containing function.",
       "context": "rocks::material::TextureSampleParameterVolumeProperties::shared Help"
@@ -5363,10 +5359,6 @@
     "d6623198-9495-459e-e63e-539c9afdca32": {
       "source": "Coordinates",
       "context": "rocks::material::SceneAttributeInputMode::Coordinates DisplayName"
-    },
-    "d6691105-dac1-39b3-b218-fcce1c01fb2b": {
-      "source": "Reference",
-      "context": "Category Reference"
     },
     "d66c2902-d392-e1fb-c47e-6a7fdad30715": {
       "source": "Channel Mask Parameter",

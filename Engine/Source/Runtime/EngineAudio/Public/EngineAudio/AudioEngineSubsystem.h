@@ -978,6 +978,14 @@ public:
         return allocator_;
     }
 
+    // 초를 지금 믹서의 frame 수로 바꾼다(3.35.8절). Stop의 fade처럼 mix frame을 받는 인자에 쓴다.
+    // 장치가 없으면 기본 rate로 센다. 0보다 크지 않으면(NaN 포함) 0이고, uint32를 넘으면 그
+    // 최댓값이다.
+    //
+    // 사용 예(0.5초에 걸쳐 끈다):
+    //   (void)audio->Stop(playback, audio->MixFramesOf(0.5));
+    uint32 MixFramesOf(double seconds) const noexcept;
+
     // 로딩 동작의 청크 1 후크를 건다(3.46.5·3.46.10절 — LoadCookedClip이 부르고, 쿠킹 데이터를
     // 다른 길로 올린 호스트도 부를 수 있다). categoryLoading은 분류 사슬의 로딩 동작이다(3.12절 —
     // clip이 Inherited일 때 CVar 기본보다 먼저 본다). 실효 로딩 동작이 RetainOnLoad면 청크 1을
@@ -1165,6 +1173,8 @@ private:
                                  const PlayOptions& options) const noexcept;
     // 신호 버스 원본(SignalBusSound)을 mix rate의 길이로 바꾼 사본을 만든다(3.54.4절).
     Result<SoundSourceRef> MakeSignalPlayable(const SoundSourceRef& sound) const noexcept;
+    // 믹서의 rate다. 장치가 없으면 기본 rate다.
+    uint32 MixSampleRate() const noexcept;
     // FailIfNotReady 검사다(시작 수위를 덮는 청크가 모두 캐시에 있는지 — 아니면 NotReady).
     Result<void> CheckStartReady(const SoundSourceRef& sound, uint32 startFrame) const noexcept;
     GameReadyTicket* FindReadyTicket(AudioReadyTicket ticket) noexcept;

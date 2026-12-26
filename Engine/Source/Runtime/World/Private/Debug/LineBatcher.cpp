@@ -23,6 +23,10 @@ constexpr float LineBatcherCapsuleMinHalfAxis = 1.0f;
 constexpr usize LineBatcherSolidBoxVertices = 8;
 constexpr usize LineBatcherSolidBoxIndices = 36;
 constexpr uint32 LineBatcherTriangleCorners = 3;
+// 반지름 1 정이십면체의 꼭짓점이다. (±짧은 쪽, ±긴 쪽, 0)과 그 축을 돌린 것이다.
+constexpr double LineBatcherSphereShort = 0.5257311121191336;
+constexpr double LineBatcherSphereLong = 0.8506508083520399;
+constexpr usize LineBatcherSolidSphereVertices = 12;
 
 // 지울 항목을 빼고 남은 순서를 지킨다.
 template <typename T, typename Predicate>
@@ -317,6 +321,23 @@ void LineBatcher::DrawSphere(const Vec3d& center, float radius, int32 segments, 
         cosY1 = cosY2;
         latitude += step;
     }
+}
+
+void LineBatcher::DrawSolidSphere(const Vec3d& center, float radius, Color color,
+                                  DebugDepthGroup depthGroup, float lifeTime,
+                                  uint32 batchId) noexcept {
+    const double a = LineBatcherSphereShort * radius;
+    const double b = LineBatcherSphereLong * radius;
+    const Vec3d vertices[LineBatcherSolidSphereVertices] = {
+        center + Vec3d(-a, b, 0.0),  center + Vec3d(a, b, 0.0),   center + Vec3d(-a, -b, 0.0),
+        center + Vec3d(a, -b, 0.0),  center + Vec3d(0.0, -a, b),  center + Vec3d(0.0, a, b),
+        center + Vec3d(0.0, -a, -b), center + Vec3d(0.0, a, -b),  center + Vec3d(b, 0.0, -a),
+        center + Vec3d(b, 0.0, a),   center + Vec3d(-b, 0.0, -a), center + Vec3d(-b, 0.0, a)};
+    // UE 시계 방향 index다.
+    const int32 indices[] = {0,  5,  11, 0,  1,  5, 0, 7, 1, 0,  10, 7, 0,  11, 10, 1, 9, 5, 5, 4,
+                             11, 11, 2,  10, 10, 6, 7, 7, 8, 1,  3,  4, 9,  3,  2,  4, 3, 6, 2, 3,
+                             8,  6,  3,  9,  8,  4, 5, 9, 2, 11, 4,  6, 10, 2,  8,  7, 6, 9, 1, 8};
+    DrawMesh(vertices, indices, color, depthGroup, lifeTime, batchId);
 }
 
 void LineBatcher::DrawCylinder(const Vec3d& start, const Vec3d& end, float radius, int32 segments,

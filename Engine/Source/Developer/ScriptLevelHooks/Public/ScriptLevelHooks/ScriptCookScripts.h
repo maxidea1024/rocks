@@ -15,6 +15,7 @@ namespace rocks {
 
 class AssetIndex;
 class ObjectRegistry;
+class ProjectPluginSet;
 class TypeRegistry;
 
 namespace config {
@@ -61,10 +62,11 @@ public:
     // binder는 host 없이 건다 — 그 프로그램의 Sparks 클래스가 든 레벨만 모르는 형으로 쿠킹에
     // 실패한다. 오류(명령 실패): 두 번째 Start WrongContext, 할당 실패, hook 등록 실패 — 그때는
     // 만든 것을 되돌린다.
+    // plugins는 도구 문맥으로 해석한 켜진 플러그인이다(셸의 사전과 같은 소스 — 호출 동안만 쓴다).
     Result<void> Start(StringView programFile, StringView engineDirectory,
-                       StringView projectConfigDirectory, const AssetIndex& index,
-                       TypeRegistry& types, config::ConfigContext* settings,
-                       AssetTypeHookTable& hooks) noexcept;
+                       StringView projectConfigDirectory, const ProjectPluginSet& plugins,
+                       const AssetIndex& index, TypeRegistry& types,
+                       config::ConfigContext* settings, AssetTypeHookTable& hooks) noexcept;
 
     // 클래스 키 공급이다(프로그램이 열리지 않았으면 null).
     const LevelScriptClassKeySource* KeySource() const noexcept;
@@ -81,8 +83,8 @@ public:
 
 private:
     // 사전 둘을 빌드한다(실패는 Error 뒤 그 사전 없음). 오류: 할당 실패.
-    Result<void> BuildDictionaries(StringView engineDirectory,
-                                   StringView projectConfigDirectory) noexcept;
+    Result<void> BuildDictionaries(StringView engineDirectory, StringView projectConfigDirectory,
+                                   const ProjectPluginSet& plugins) noexcept;
     // host를 열고 anchor에 묶는다(실패는 Error 뒤 host 없음). 오류: 할당 실패.
     Result<void> OpenProgram(StringView programFile, TypeRegistry& types,
                              config::ConfigContext* settings) noexcept;

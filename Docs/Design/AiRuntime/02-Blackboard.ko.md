@@ -144,7 +144,7 @@ UE 원본: `AI/Classes/BehaviorTree/BlackboardData.h`·`BlackboardComponent.h`·
 
 ### 2.8 `AiSystem`
 
-`AiSystem`(WorldSubsystem, 이름 "AiSystem" — UE `UAISystem`): Game·Tryout·Preview World에 생긴다(UE는 게임 World에서 `CreateAISystem`). AI1은 동기 blackboard 등록표만 가진다(behavior tree 관리자·perception은 AI2·AI5가 더한다).
+`AiSystem`(WorldSubsystem, 이름 "AiSystem" — UE `UAISystem`): Game·Tryout·Preview World에 생긴다(UE는 게임 World에서 `CreateAISystem`). 개정 80부터 편집 World에도 생긴다(16.1절). AI1은 동기 blackboard 등록표만 가진다(behavior tree 관리자·perception은 AI2·AI5가 더한다).
 
 - `RegisterBlackboardComponent(const BlackboardLayout&, ObjectHandle component) → Result<void>`: 사슬의 모든 에셋 밑에 등록한다(UE는 부모마다 재귀 등록). 할당 실패면 이번에 더한 쌍을 되돌린다. `UnregisterBlackboardComponent(const BlackboardLayout&, ObjectHandle component)`: 사슬의 모든 에셋 밑 등록을 푼다.
 - `ForEachBlackboardComponent(const BlackboardLayout&, fn)`: 사슬 에셋(자식부터) 밑에 등록된 component를 에셋마다 등록 순서로 준다(UE `FBlackboardDataToComponentsIterator`). 같은 component는 처음 한 번만 준다(UE는 자식·부모 밑에 다 등록된 component를 두 번 준다 — 2.9절). 그래서 부모 에셋을 쓰는 component와 자식 에셋을 쓰는 component가 부모 key를 나눈다.

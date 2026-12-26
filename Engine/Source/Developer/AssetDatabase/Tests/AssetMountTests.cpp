@@ -151,15 +151,19 @@ private:
 
 // `/Engine` 논리 경로(4.7절 1): 마운트 철자는 정규("/Engine")가 되고 키는 "engine/…"다. 접근자는
 // 마운트 뒤를 준다. 같은 상대 경로라도 `/Game`과 다른 경로다. 마운트 이름만·모르는 마운트는
-// 거부한다. TryParseAssetMount·AssetMountName·AssetMountKey가 같은 표를 쓴다.
+// 거부한다(모르는 마운트는 배치가 — ParsePath). 배치의 ParseMount·MountName·MountKey가 같은 표를
+// 쓴다.
 TEST(LogicalPath_EngineMount) {
     SystemAllocator allocator;
+    ProjectLayout layout(allocator);
+    REQUIRE(layout.Initialize(ProjectRoot, EngineRoot));
     auto material = ParseLogicalPath(allocator, "/ENGINE/Materials/DefaultSurface");
     REQUIRE(material);
     CHECK(material.Value().Text() == "/Engine/Materials/DefaultSurface");
     CHECK(material.Value().Key() == "engine/materials/defaultsurface");
     CHECK(material.Value().Mount() == "/Engine");
-    CHECK(material.Value().GetMount() == AssetMount::Engine);
+    CHECK(material.Value().MountKey() == EngineMountKey &&
+          layout.MountOf(material.Value()) == AssetMount::Engine);
     CHECK(material.Value().Relative() == "Materials/DefaultSurface");
     CHECK(material.Value().Name() == "DefaultSurface");
     CHECK(material.Value().Directory() == "/Engine/Materials");
@@ -168,11 +172,11 @@ TEST(LogicalPath_EngineMount) {
     CHECK(top.Value().Directory() == "/Engine" && top.Value().Relative() == "Leaf");
     auto clone = material.Value().TryClone();
     REQUIRE(clone);
-    CHECK(clone.Value().GetMount() == AssetMount::Engine && clone.Value() == material.Value());
+    CHECK(clone.Value().MountKey() == EngineMountKey && clone.Value() == material.Value());
 
     auto game = ParseLogicalPath(allocator, "/Game/Materials/DefaultSurface");
     REQUIRE(game);
-    CHECK(game.Value().GetMount() == AssetMount::Game);
+    CHECK(layout.MountOf(game.Value()) == AssetMount::Game);
     CHECK(!(game.Value() == material.Value()));
 
     struct Rejected {
@@ -185,33 +189,30 @@ TEST(LogicalPath_EngineMount) {
                                  {"/Plugin/A", LogicalPathError::UnknownMount}};
     for (const Rejected& item : rejected) {
         LogicalPathFailure failure;
-        auto parsed = ParseLogicalPath(allocator, item.text, &failure);
-        CHECK(!parsed && failure.error == item.error);
+        auto parsed = layout.ParsePath(item.text, &failure);
+        CHECK(!parsed && parsed.Error() == ErrorCode::InvalidArgument &&
+              failure.error == item.error);
     }
 
-    CHECK(AssetMountKey(AssetMount::Engine) == "engine" &&
-          AssetMountKey(AssetMount::Game) == "game");
-    CHECK(material.Value().Key().StartsWith(AssetMountKey(AssetMount::Engine)));
-    CHECK(AssetMountName(AssetMount::Engine) == EngineMount &&
-          AssetMountName(AssetMount::Game) == GameMount);
+    CHECK(layout.MountKey(AssetMount::Engine) == "engine" &&
+          layout.MountKey(AssetMount::Game) == "game");
+    CHECK(material.Value().Key().StartsWith(layout.MountKey(AssetMount::Engine)));
+    CHECK(layout.MountName(AssetMount::Engine) == EngineMount &&
+          layout.MountName(AssetMount::Game) == GameMount);
 
     struct MountText {
         const char* text;
-        bool mount;
-        AssetMount value;
+        AssetMount mount;
     };
-    const MountText mounts[] = {
-        {"/Engine", true, AssetMount::Engine}, {"/eNGINE", true, AssetMount::Engine},
-        {"/Game", true, AssetMount::Game},     {"/game", true, AssetMount::Game},
-        {"Engine", false, AssetMount::Game},   {"/Engine/", false, AssetMount::Game},
-        {"/Other", false, AssetMount::Game},   {"/", false, AssetMount::Game},
-        {"", false, AssetMount::Game}};
+    const MountText mounts[] = {{"/Engine", AssetMount::Engine}, {"/eNGINE", AssetMount::Engine},
+                                {"/Game", AssetMount::Game},     {"/game", AssetMount::Game},
+                                {"Engine", AssetMount::None},    {"/Engine/", AssetMount::None},
+                                {"/Other", AssetMount::None},    {"/", AssetMount::None},
+                                {"", AssetMount::None}};
     for (const MountText& item : mounts) {
-        AssetMount out = AssetMount::Game;
-        auto parsed = TryParseAssetMount(allocator, item.text, out);
+        auto parsed = layout.ParseMount(item.text);
         REQUIRE(parsed);
         CHECK(parsed.Value() == item.mount);
-        CHECK(!item.mount || out == item.value);
     }
 }
 
@@ -367,7 +368,7 @@ TEST(AssetIndex_ScansEngineMount) {
         CHECK(diagnostic.fileName.View() == (engineSide ? "HeroCopy.rasset" : "Hero.rasset"));
         CHECK(diagnostic.relatedMount == (engineSide ? AssetMount::Game : AssetMount::Engine));
         StringBuilder<256> line(env.allocator);
-        REQUIRE(AppendAssetIndexDiagnosticLine(line, diagnostic));
+        REQUIRE(AppendAssetIndexDiagnosticLine(line, scene.layout, diagnostic));
         CHECK(line.View().StartsWith(engineSide ? "DuplicateAssetId: Engine/Content/HeroCopy.rasset"
                                                 : "DuplicateAssetId: Content/Hero.rasset"));
         CHECK(line.View().Contains(engineSide ? "'Content/Hero.rasset'"
@@ -458,7 +459,7 @@ TEST(AssetIndex_EngineRootWatchAndRootLost) {
     const AssetIndexDiagnostic& lost = index.Diagnostics()[0];
     CHECK(lost.code == AssetDiagnosticCode::RootLost && lost.mount == AssetMount::Engine);
     StringBuilder<256> line(env.allocator);
-    REQUIRE(AppendAssetIndexDiagnosticLine(line, lost));
+    REQUIRE(AppendAssetIndexDiagnosticLine(line, scene.layout, lost));
     CHECK(line.View() == "RootLost: Engine/Content/: the content directory disappeared\n");
 
     // 프로젝트 루트 소실은 반대 마운트다.
@@ -600,7 +601,7 @@ TEST(AssetService_EngineMountEditing) {
     CHECK(matches());
 
     // `/Game/Materials` 이동은 열린 `/Engine/Materials/Leaf`를 건드리지 않는다.
-    AssetMoveResult result;
+    AssetMoveResult result(env.allocator);
     Array<EditorWarning> warnings(env.allocator);
     REQUIRE(service.Info("/Game/Materials/Hero", AssetInfoOptions{}, out));
     REQUIRE(service.Move(lock, "/Game/Materials", "/Game/Mats", result, &warnings));

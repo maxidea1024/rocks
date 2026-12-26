@@ -47,9 +47,15 @@ protected:
     void DestroySystemState(SystemStateKind kind) noexcept override;
     void OnTransformUpdated() noexcept override;
 
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "settings", Edit, Category = "Planet", FlattenStruct)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "settings",
+                   Edit, Category = "Planet", FlattenStruct)
     SkyAtmosphereSettings settings_;
+    ROCKS_SETTER(AssignSettings, settings_)
     // 렌더 장면 항목(RenderLightScene — generation 0이면 없음)이다.
     ROCKS_NATIVE() uint32 renderAtmosphereIndex_ = 0;
     ROCKS_NATIVE() uint32 renderAtmosphereGeneration_ = 0;

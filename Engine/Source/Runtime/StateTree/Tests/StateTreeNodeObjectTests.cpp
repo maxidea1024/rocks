@@ -29,8 +29,7 @@ using EqualsNode = StateTreeObjectEqualsCondition;
 using IsChildNode = StateTreeObjectIsChildOfClassCondition;
 using IsChildData = StateTreeObjectIsChildOfClassConditionInstanceData;
 
-constexpr const char* NoAccessError =
-    "State Tree ({Asset}) needs object access to test objects ({Code})";
+constexpr const char* NoAccessError = "State Tree ({Asset}) needs object access ({Code})";
 constexpr const char* DeniedError = "State Tree object access failed ({Code})";
 constexpr const char* UnknownClassError =
     "State Tree ({Asset}) node ({Node}) class ({Id}) is not a registered class";

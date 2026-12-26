@@ -143,6 +143,10 @@ public:
     void SetEditorSelection(ObjectHandle component, EditorSelectionMark mark) noexcept;
     // component의 선택 표시다(표에 없으면 None).
     EditorSelectionMark GetEditorSelection(ObjectHandle component) const noexcept;
+    // 선택 표시가 바뀔 때마다 오르는 번호다. 선택에 맞춰 다시 셈하는 시스템이 앞의 값과 견준다.
+    uint64 EditorSelectionSerial() const noexcept {
+        return selectionSerial_;
+    }
     // 렌더 인스턴스 id(편집 picking 결과 — 49.4절 SP-RN2a)의 컴포넌트다. index·generation이 맞는
     // 살아 있는 인스턴스이고 추가가 렌더러에 받아들여진 것만이다(아니면 비어 있다 — 결과를 받기 전
     // 그 인스턴스가 빠졌거나 다시 만들어졌다).
@@ -562,8 +566,7 @@ private:
     // 볼륨이 쓸 SVT 사용자를 wanted로 바꾼다(null이면 놓기만 한다).
     void UseVolumeTexture(Light& light, AssetId wanted) noexcept;
     // Ready인 SVT의 값을 컴포넌트에 넣고 요청 하나를 더한다.
-    void StreamVolumeTexture(Light& light, const render::RenderSparseVolumeTextureDesc& desc,
-                             Span<const SparseVolumeTextureFramePlacement> placements,
+    void StreamVolumeTexture(Light& light, const SparseVolumeTextureRenderInfo& texture,
                              float mipBias) noexcept;
     // 광원 texture 자리 하나를 푼다. Ready면 out·outMips(GPU mip 수)와 (outInfo가 있으면) 텍스처
     // 정보를 채운다.

@@ -62,6 +62,9 @@ struct SchemaType {
     bool scriptExtensible = false;
     bool constructible = true;
     bool held = false; // 값이 유지 자원이다(LC3c)
+    // 객체가 World 안에만 있다(`object`만). 파생 Sparks class가 문맥 이름 World·Session·Time을
+    // 쓴다(SL 3.9절).
+    bool worldAccess = false;
     // Sparks class가 구현할 수 있는 interface다(`interface`만 — 엔진 NativeOnly interface는 false,
     // Docs/Design/InterfaceReflection.ko.md 10절).
     bool scriptImplementable = true;

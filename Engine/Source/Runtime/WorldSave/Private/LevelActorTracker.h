@@ -1,6 +1,6 @@
 #pragma once
 
-#include "SavedFields.h"
+#include "SavedFieldCapture.h"
 #include "SavedWorld.h"
 
 #include <World/WorldSaveSource.h>
@@ -43,6 +43,8 @@ private:
         String path;
         TypeId type;
         Array<SavedFieldHash> baseline;
+        // 마지막으로 물었을 때 저장할 필드가 있었는지다(SV-D39).
+        bool isUsed = false;
     };
 
     // 저장 필드가 있는 레벨 Actor 하나다.
@@ -65,8 +67,8 @@ private:
                              const Guid& entity, const SavedActor* restored,
                              TrackedActor& out) noexcept;
     Result<void> CaptureActor(World& world, const Guid& entity, TrackedActor& actor) noexcept;
-    Result<bool> CaptureObject(World& world, ObjectHandle actor, const Guid& entity,
-                               const TrackedObject& tracked, SavedActor& out) noexcept;
+    Result<SavedFieldCapture> CaptureObject(World& world, ObjectHandle actor, const Guid& entity,
+                                            TrackedObject& tracked, SavedActor& out) noexcept;
     Result<void> KeepObject(const SavedActor& from, StringView path, TypeId type,
                             SavedActor& out) noexcept;
     // before는 앞서 담은 상태다(없으면 null).

@@ -7,6 +7,7 @@
 namespace rocks {
 class Allocator;
 class ProjectLayout;
+class ProjectPluginSet;
 } // namespace rocks
 
 namespace rocks::tags {
@@ -19,14 +20,14 @@ class EditorNotifications;
 
 // 셸 태그 사전 하나다(Docs/Design/RocksStrata 40.12절 SN1b — UE `UGameplayTagsManager`가 프로세스에
 // 하나인 것과 같은 결과). 셸 시작 때 한 번 Sparks 사전 내보내기와 같은 원천(등록된 C++ 선언, 엔진·
-// 프로젝트 `Config/Tags` — SparksConfigSources)으로 빌드하고 C++ 선언에 결합한다. 모든 레벨 편집
-// World(EditorLevelSessionConfig::tags)와 Tryout Engine(TryoutStartArgs::tags →
+// 프로젝트·켜진 플러그인 `Config/Tags` — SparksConfigSources)으로 빌드하고 C++ 선언에 결합한다.
+// 모든 레벨 편집 World(EditorLevelSessionConfig::tags)와 Tryout Engine(TryoutStartArgs::tags →
 // EngineConfig::sharedTags)이 이것을 빌려 같은 번호를 쓴다(Sparks S2 — `ScriptSession::Rebind`
 // 전제).
 //
 // 사용 예(셸 — 에셋 재료 뒤·레벨 재료 앞):
 //   ShellTags shellTags(allocator);
-//   (void)shellTags.Start(assets.Session().Layout());   // 실패해도 셸은 사전 없이 계속
+//   (void)shellTags.Start(assets.Session().Layout(), plugins);   // 실패해도 셸은 사전 없이 계속
 //   ShellLevels levels(..., shellTags.Dictionary());
 //   ... 알림 목록이 창에 붙은 뒤
 //   shellTags.NotifyIfFailed(notifications);
@@ -45,10 +46,10 @@ public:
     ShellTags(const ShellTags&) = delete;
     ShellTags& operator=(const ShellTags&) = delete;
 
-    // layout의 원천으로 사전을 빌드하고 결합한다. 오류: 두 번 부르면 AlreadyExists(로그 없음 —
-    // 호출 순서 오류), 원천 오류·결합 실패 InvalidArgument(원인 Error 로그), 할당 실패. 실패면
-    // Dictionary()가 nullptr이고 NotifyIfFailed가 알린다.
-    Result<void> Start(const ProjectLayout& layout) noexcept;
+    // layout과 켜진 plugins의 원천으로 사전을 빌드하고 결합한다. 오류: 두 번 부르면
+    // AlreadyExists(로그 없음 — 호출 순서 오류), 원천 오류·결합 실패 InvalidArgument(원인 Error
+    // 로그), 할당 실패. 실패면 Dictionary()가 nullptr이고 NotifyIfFailed가 알린다.
+    Result<void> Start(const ProjectLayout& layout, const ProjectPluginSet& plugins) noexcept;
 
     // 셸 사전이다(Start 전·실패면 nullptr).
     const tags::TagDictionary* Dictionary() const noexcept {
@@ -61,7 +62,8 @@ public:
 
 private:
     // 사전을 빌드·결합한다. 실패 원인을 Error로 남겼으면 causeLogged가 참이다.
-    Result<void> Build(const ProjectLayout& layout, bool& causeLogged) noexcept;
+    Result<void> Build(const ProjectLayout& layout, const ProjectPluginSet& plugins,
+                       bool& causeLogged) noexcept;
 
     Allocator& allocator_;
     UniquePtr<tags::TagDictionary> dictionary_;

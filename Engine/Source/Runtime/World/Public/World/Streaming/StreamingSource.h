@@ -7,6 +7,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
+#include <Object/ObjectHandle.h>
 #include <World/Streaming/StreamingSourcePriority.h>
 #include <World/Streaming/StreamingSourceShape.h>
 #include <World/Streaming/StreamingSourceTargetBehavior.h>
@@ -30,7 +31,7 @@ struct StreamingSource {
         : targetGrids(allocator), shapes(allocator) {
     }
 
-    // 진단에 쓰는 이름이다. 비면 제공자의 주인 객체 이름을 쓴다.
+    // 진단에 쓰는 이름이다. 비어도 된다(진단은 owner도 적는다).
     ROCKS_PROPERTY(Edit, Category = "World Streaming") Name name;
     ROCKS_PROPERTY(Edit, Category = "World Streaming", Units = "Centimeters") Vec3d location {};
     // 부채꼴 모양의 방향과 셀 정렬에 쓴다.
@@ -53,6 +54,8 @@ struct StreamingSource {
     ROCKS_PROPERTY(Edit, Category = "World Streaming") Array<StreamingSourceShape> shapes;
     // 참이면 3D 격자에서도 높이를 보지 않는다.
     ROCKS_PROPERTY(Edit, Category = "World Streaming") bool force2D = false;
+    // 이 소스를 낸 제공자의 주인이다. World가 모을 때 채운다.
+    ROCKS_NATIVE() ObjectHandle owner;
 };
 
 } // namespace rocks

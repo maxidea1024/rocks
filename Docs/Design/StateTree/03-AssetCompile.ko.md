@@ -235,7 +235,7 @@ UE 원본:
 
 ### 3.10 시험(SR1a)
 
-새 파일 `StateTree/Tests/StateTreeCompileTests.cpp`(EngineTests). 시험 노드는 `StateTreeTestFixtures`의 `state_tree_fixture::TestTask`·`TestTaskNoInstance`·`TestCondition`·`TestEvaluator`·`TestEvaluatorNoInstance`(instance data 형식 `TestTaskInstanceData { int32 value; }` 등, 만들기 실패·다른 종류 실행 노드, `liveCounter`로 실행 노드 생존 수)다.
+새 파일 `StateTree/Tests/StateTreeCompileTests.cpp`(EngineTests). 시험 노드는 `StateTreeTestFixtures`의 `state_tree_fixture::TestStateTask`(AI 시험의 `TestTask`와 함께 등록되므로 짧은 이름이 다르다)·`TestTaskNoInstance`·`TestCondition`·`TestEvaluator`·`TestEvaluatorNoInstance`(instance data 형식 `TestTaskInstanceData { int32 value; }` 등, 만들기 실패·다른 종류 실행 노드, `liveCounter`로 실행 노드 생존 수)다.
 
 | 시험 | 내용 |
 |---|---|
@@ -267,7 +267,7 @@ UE 원본:
 
 ### 3.12 SR1a 구현 결정
 
-- **fixture 모듈 소스**: `InstanceDefaults`의 `Of(instance)`가 instance struct의 생성 헤더(`GeneratedType<T>`)를 필요로 하고, 손으로 쓴 공개 헤더는 형식별 생성 헤더를 include하지 않는다. 그래서 노드 본문(`CreateRuntimeNode`·`InstanceDefaults`)은 fixture 모듈 `.cpp`에 두고 모듈 진입점을 둔다(`WorldTestFixtures`와 같다). 시험 노드: `TestTask`·`TestTaskNoInstance`·`TestStrongTask`(강한 참조 instance `TestStrongInstanceData` — 3.8절 Error)·`TestCondition`(`hasInstance`·`stateChangeEvents`)·`TestEvaluator`·`TestEvaluatorNoInstance`. 공통 칸 `failCreate`(InvalidArgument)·`returnNull`(빈 포인터 성공)·`wrongKind`(다른 종류 실행 노드)·`liveCounter`.
+- **fixture 모듈 소스**: `InstanceDefaults`의 `Of(instance)`가 instance struct의 생성 헤더(`GeneratedType<T>`)를 필요로 하고, 손으로 쓴 공개 헤더는 형식별 생성 헤더를 include하지 않는다. 그래서 노드 본문(`CreateRuntimeNode`·`InstanceDefaults`)은 fixture 모듈 `.cpp`에 두고 모듈 진입점을 둔다(`WorldTestFixtures`와 같다). 시험 노드: `TestStateTask`·`TestTaskNoInstance`·`TestStrongTask`(강한 참조 instance `TestStrongInstanceData` — 3.8절 Error)·`TestCondition`(`hasInstance`·`stateChangeEvents`)·`TestEvaluator`·`TestEvaluatorNoInstance`. 공통 칸 `failCreate`(InvalidArgument)·`returnNull`(빈 포인터 성공)·`wrongKind`(다른 종류 실행 노드)·`liveCounter`.
 - **컴파일러 파일**: `StateTreeCompiler`(rocks 이름공간 클래스 — template·실행 노드·빌드 문맥의 friend)를 `Private/StateTreeCompilerInternal.h`에 선언하고 본문을 셋으로 나눈다 — `StateTreeCompiler.cpp`(순서·상태·id 테이블·이름), `StateTreeCompilerNodes.cpp`(evaluator·전역 task·상태 task·노드 하나·완료 mask), `StateTreeCompilerTransitions.cpp`(enter condition·전환·condition 식).
 - **오류 흐름**: 데이터 오류는 로그하고 첫 코드를 기억한 뒤 단계를 이어 가고, 단계 끝에서 실패한다(3.7절). 이어 갈 번호가 없는 상한(상태 0xFFFC·노드 0xFFFF·전환 0xFFFF·기본값 테이블 0xFFFF)과 할당·빌리기 실패는 바로 멈춘다. 상한으로 멈출 때도 반환 오류는 기억한 첫 코드다.
 - **상한 추가**: 기본값 테이블 번호(`StateTreeIndex16`)와 전환 번호(`FindTransition`)가 16 bit라 넘으면 Error `State Tree ({Asset}) has more than {Limit} instance defaults`·`... transitions`와 `CapacityExceeded`다(UE도 같은 16 bit 번호를 쓴다). 목록 상한(3.7절 5 — uint8 칸)은 `State Tree ({Asset}) {Where} has more than {Limit} conditions`·`... transitions`다.

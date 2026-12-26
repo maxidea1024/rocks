@@ -1,5 +1,5 @@
 #include "ActorCapture.h"
-#include "SavedFields.h"
+#include "SavedFieldCapture.h"
 #include "WorldSaveLog.h"
 
 #include <Object/ConstructionContext.h>
@@ -111,20 +111,16 @@ Result<void> CaptureWholeActor(Allocator& allocator, World& world, ObjectHandle 
         }
 
         object.type = type.Value().Schema().id;
-        auto record = EncodeSavedFields(allocator, registry, world.Access(), handle,
-                                        SavedObjectName{entity, object.path.View()});
-        if (!record) {
-            if (record.Error() == ErrorCode::OutOfMemory) {
-                return Result<void>::Failure(record.Error());
-            }
+        const auto captured = CaptureSavedFields(
+            allocator, world, handle, SavedObjectName{entity, object.path.View()}, object.record);
+        if (!captured) {
+            return Result<void>::Failure(captured.Error());
+        }
 
-            Log::Error(LogWorldSave,
-                       "The values of {Object} in actor {Entity} could not be saved: {Error}",
-                       object.path.View(), entity, ErrorCodeName(record.Error()));
+        if (captured.Value() != SavedFieldCapture::Captured) {
             continue;
         }
 
-        object.record = Move(record.Value());
         if (auto pushed = out.objects.TryPushBack(Move(object)); !pushed) {
             return pushed;
         }

@@ -35,6 +35,15 @@ Result<Span<const uint8>> CookChainedBulkSource::ReadBulk(const BulkDataRef& ref
     return next_->ReadBulk(ref);
 }
 
+Result<Span<const uint8>>
+CookChainedBulkSource::ReadTransientBulk(const BulkDataRef& ref, Array<uint8>& scratch) noexcept {
+    if (Find(ref.bulkId) != nullptr || next_ == nullptr) {
+        return ReadBulk(ref);
+    }
+
+    return next_->ReadTransientBulk(ref, scratch);
+}
+
 Result<PackageStoredBulk> CookChainedBulkSource::ReadStoredBulk(const BulkDataRef& ref) noexcept {
     if (Find(ref.bulkId) != nullptr || next_ == nullptr) {
         return Result<PackageStoredBulk>::Failure(ErrorCode::NotFound);

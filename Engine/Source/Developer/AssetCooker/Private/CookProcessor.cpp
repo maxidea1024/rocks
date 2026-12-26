@@ -22,6 +22,11 @@ public:
         return next_.ReadBulk(ref);
     }
 
+    Result<Span<const uint8>> ReadTransientBulk(const BulkDataRef& ref,
+                                                Array<uint8>& scratch) noexcept override {
+        return next_.ReadTransientBulk(ref, scratch);
+    }
+
     Result<PackageStoredBulk> ReadStoredBulk(const BulkDataRef& ref) noexcept override {
         return next_.ReadStoredBulk(ref);
     }
@@ -121,6 +126,21 @@ Result<const CookProcessor*> CookProcessorTable::Find(TypeId type) const noexcep
     }
 
     return Result<Out>::Success(fallback_);
+}
+
+Result<void> CookProcessorTable::AppendAlwaysPrimaryTypes(const TargetProfile& profile,
+                                                          Array<TypeId>& out) const noexcept {
+    for (const Entry& entry : entries_) {
+        if (!entry.processor->AlwaysPrimary(profile)) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(entry.type); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

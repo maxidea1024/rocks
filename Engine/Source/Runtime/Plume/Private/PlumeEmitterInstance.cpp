@@ -46,7 +46,7 @@ PlumeEmitterInstance::PlumeEmitterInstance() noexcept
       eventSets_(detail::PlumeAllocator()), eventCounts_(detail::PlumeAllocator()),
       handlerUniforms_(detail::PlumeAllocator()), handlerUniformStarts_(detail::PlumeAllocator()),
       grabbed_(detail::PlumeAllocator()), eventSpawns_(detail::PlumeAllocator()),
-      bindings_(detail::PlumeAllocator()) {
+      bindings_(detail::PlumeAllocator()), portBindings_(detail::PlumeAllocator()) {
 }
 
 PlumeEmitterInstance::~PlumeEmitterInstance() noexcept {
@@ -404,7 +404,7 @@ void PlumeEmitterInstance::Tick(float deltaTime,
     if (previous > 0) {
         BindWriterEvents(scripts_->UpdateProgram(), false,
                          particles_.MakeVmBinding(0, 0, ParticleBindingInput::Current));
-        auto updated = Execute(scripts_->UpdateProgram(), updateUniforms_.View(), bindings_.View(),
+        auto updated = Execute(PlumeEmitterUpdateScript, updateUniforms_.View(), bindings_.View(),
                                previous, PlumeParticleRunUpdate, options, scheduler, &report);
         auto counted = updated ? CountWriterEvents(false, report, previous)
                                : Result<void>::Failure(updated.Error());
@@ -440,7 +440,7 @@ void PlumeEmitterInstance::Tick(float deltaTime,
             const int32 offset = kept + spawned;
             BindWriterEvents(scripts_->SpawnProgram(), true,
                              particles_.MakeVmBinding(offset, offset, scripts_->SpawnInput()));
-            auto made = Execute(scripts_->SpawnProgram(), spawnUniforms_.View(), bindings_.View(),
+            auto made = Execute(PlumeEmitterSpawnScript, spawnUniforms_.View(), bindings_.View(),
                                 count, PlumeParticleSpawnRun(static_cast<uint32>(index)), options,
                                 scheduler, &report);
             auto counted =
@@ -476,11 +476,10 @@ void PlumeEmitterInstance::Tick(float deltaTime,
         const int32 offset = kept + spawned;
         BindWriterEvents(scripts_->SpawnProgram(), true,
                          particles_.MakeVmBinding(offset, offset, scripts_->SpawnInput()));
-        auto made =
-            Execute(scripts_->SpawnProgram(), spawnUniforms_.View(), bindings_.View(), count,
-                    PlumeParticleEventSpawnRun(static_cast<uint32>(entry.handler),
-                                               static_cast<uint32>(entry.row)),
-                    options, scheduler, &report);
+        auto made = Execute(PlumeEmitterSpawnScript, spawnUniforms_.View(), bindings_.View(), count,
+                            PlumeParticleEventSpawnRun(static_cast<uint32>(entry.handler),
+                                                       static_cast<uint32>(entry.row)),
+                            options, scheduler, &report);
         auto counted =
             made ? CountWriterEvents(true, report, count) : Result<void>::Failure(made.Error());
         if (!counted) {
@@ -596,12 +595,24 @@ void PlumeEmitterInstance::CopySpawnUniformsToPrevious() noexcept {
     }
 }
 
-Result<int32>
-PlumeEmitterInstance::Execute(const PlumeVmProgram& program, Span<const uint32> uniforms,
-                              Span<const PlumeVmDataSetBinding> bindings, int32 rowCount,
-                              uint32 run, const PlumeVmExecuteOptions& options,
-                              WorkerScheduler* scheduler, PlumeVmExecutionReport* report) noexcept {
+Result<int32> PlumeEmitterInstance::Execute(usize script, Span<const uint32> uniforms,
+                                            Span<const PlumeVmDataSetBinding> bindings,
+                                            int32 rowCount, uint32 run,
+                                            const PlumeVmExecuteOptions& options,
+                                            WorkerScheduler* scheduler,
+                                            PlumeVmExecutionReport* report) noexcept {
+    const PlumeVmProgram& program = scripts_->Program(script);
+    // 포트 결합은 외부 함수 선언 수와 같다(묶음이 포트 데이터를 초기화하며 채운다 — 9.10.5절).
+    // 결합 전(포트 데이터 없음)에 외부 함수가 있는 프로그램을 돌리면 묶음 계약 위반이다.
+    const Span<const PlumeVmBoundExternal> externals = script < portBindings_.Size()
+                                                           ? portBindings_[script].View()
+                                                           : Span<const PlumeVmBoundExternal>();
+    if (externals.Size() != program.ExternalCount()) {
+        return Result<int32>::Failure(ErrorCode::NotReady);
+    }
+
     PlumeVmExecuteArgs args;
+    args.externals = externals;
     args.rowCount = rowCount;
     args.uniforms = uniforms;
     args.dataSets = bindings;
