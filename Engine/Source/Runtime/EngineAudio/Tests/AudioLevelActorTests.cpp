@@ -19,6 +19,7 @@
 #include <TestSupport/Test.h>
 #include <World/Editor/EditorSpriteIds.h>
 #include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/RenderVisualizerScene.h>
 #include <World/Primitives/ShapeLineList.h>
 #include <World/World.h>
 #include <World/WorldTypes.h>
@@ -338,6 +339,109 @@ TEST(EngineAudio_SelectionLinesWithoutAudioOutput) {
         REQUIRE(run());
         CHECK(count() == 0);
     }
+}
+
+namespace {
+
+// 다시 그리라는 알림만 세는 가짜 장면이다.
+class RedrawCountScene final : public RenderVisualizerScene {
+public:
+    Result<SlotHandle> AddVisualizer(ObjectHandle, RenderVisualizerKind) noexcept override {
+        return Result<SlotHandle>::Success(SlotHandle{++added, 1});
+    }
+
+    void RemoveVisualizer(SlotHandle) noexcept override {
+    }
+
+    void NotifyVisualizersChanged() noexcept override {
+        ++notices;
+    }
+
+    uint32 added = 0;
+    uint32 notices = 0;
+};
+
+} // namespace
+
+// 선에 쓰는 에셋을 다 읽거나 다시 저장하면 선이 바뀌고, 화면을 다시 그리라고 알린다.
+TEST(EngineAudio_SelectionLinesFollowSavedAttenuation) {
+    using namespace rocks::asset_test;
+    using namespace rocks::engine_audio_test;
+    constexpr uint64 RangeAsset = 1;
+    constexpr uint64 ClipAsset = 2;
+    constexpr usize SphereLines = 16 * 3;
+    constexpr usize BoxLines = 12;
+    // 감쇠와 그것을 쓰는 클립을 쓴다.
+    const auto write = [](CookedAudioScene& scene, SoundAttenuationShape shape) noexcept {
+        if (!scene.PrepareTypes() ||
+            !scene.AddAsset<AttenuationSettings>(RangeAsset, [&](auto& settings) noexcept {
+                settings.shape = shape;
+                settings.shapeExtents = Vec3(10.0f, 10.0f, 10.0f);
+                settings.falloffDistance = 0.0f;
+            })) {
+            return false;
+        }
+
+        ObjectRegistry& source = *scene.env.source;
+        const ObjectAccessContext access = source.OwnerAccess();
+        const auto range = source.FindChild(access, scene.packages[0].Handle(), StringView());
+        const Array<uint8> pcm = ConstantPlatformData(scene.env.allocator, 0.5f, TestRate);
+        bool linked = false;
+        return range &&
+               scene.AddClip(ClipAsset, pcm.View(), TestRate,
+                             [&](SoundClip& clip) noexcept {
+                                 linked = source
+                                              .SetReference(access, clip.Handle(), clip.attenuation,
+                                                            range.Value())
+                                              .IsOk();
+                             }) &&
+               linked;
+    };
+    AssetEnv savedEnv;
+    CookedAudioScene saved(savedEnv, false);
+    REQUIRE(write(saved, SoundAttenuationShape::Box) && saved.Cook(ClipAsset));
+    RedrawCountScene redraw;
+    AssetEnv env;
+    CookedAudioScene scene(env, false);
+    scene.kind = WorldKind::Editor;
+    scene.refreshable = true;
+    REQUIRE(write(scene, SoundAttenuationShape::Sphere) &&
+            scene.StartWorld("SavedSelectionLines", ClipAsset));
+    REQUIRE(scene.world->SetRenderVisualizerScene(&redraw));
+    const auto run = [&]() noexcept {
+        return scene.audio.Frames(1) && scene.rig.Settle() && scene.audio.Frames(1);
+    };
+    // 하나는 소리의 감쇠를, 하나는 컴포넌트의 감쇠를 쓴다.
+    ObjectHandle audio[2];
+    for (ObjectHandle& handle : audio) {
+        auto actor = scene.world->SpawnActor<AmbientSound>();
+        REQUIRE(actor);
+        handle = scene.world->FindComponent<AudioComponent>(actor.Value());
+    }
+
+    const auto count = [&](uint32 index) noexcept {
+        ShapeLineList lines(env.allocator);
+        (void)scene.Ask<AudioComponent>(audio[index], [&](AudioComponent& component) noexcept {
+            component.AppendEditorSelectionLines(lines);
+            return true;
+        });
+        return lines.Lines().Size();
+    };
+    REQUIRE(scene.Ask<AudioComponent>(audio[0], [&](AudioComponent& component) noexcept {
+        return component.SetSoundAsset(scene.Ref<SoundSource>(ClipAsset)).IsOk();
+    }));
+    REQUIRE(scene.Ask<AudioComponent>(audio[1], [&](AudioComponent& component) noexcept {
+        return component.SetAttenuationAsset(scene.Ref<AttenuationSettings>(RangeAsset)).IsOk();
+    }));
+    CHECK(redraw.notices == 0 && count(0) == 0 && count(1) == 0);
+    REQUIRE(run());
+    CHECK(redraw.notices == 2 && count(0) == SphereLines && count(1) == SphereLines);
+
+    REQUIRE(scene.Save(saved, RangeAsset));
+    // 새 판을 읽는 동안에는 옛 선을 그대로 그린다.
+    CHECK(redraw.notices == 2 && count(0) == SphereLines && count(1) == SphereLines);
+    REQUIRE(run());
+    CHECK(redraw.notices == 4 && count(0) == BoxLines && count(1) == BoxLines);
 }
 
 #endif

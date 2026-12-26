@@ -283,6 +283,11 @@ public:
         return static_cast<uint32>(worlds_.Size());
     }
 
+    // 붙은 월드다(index < WorldCount()). 월드가 붙거나 떨어지면 순서가 바뀐다.
+    RenderSceneSubsystem& WorldAt(uint32 index) const noexcept {
+        return *worlds_[index];
+    }
+
     uint32 LiveMeshes() const noexcept {
         return static_cast<uint32>(meshes_.Count());
     }

@@ -433,7 +433,7 @@ TEST(EngineAudio_InspectionEmitterAndListener) {
     const Span<const AudioListenerSnapshot> listeners = fixture.audio->ListenerSnapshots();
     REQUIRE(listeners.Size() == 1);
     CHECK(listeners[0].scene.index == heard.index && listeners[0].scene.epoch == heard.epoch);
-    CHECK(listeners[0].position == listenerPosition);
+    CHECK(listeners[0].place.position == listenerPosition);
     CHECK(listeners[0].reverbZone == 0);
     fixture.audio->UnregisterScene(silent);
     fixture.audio->EndInspection();
