@@ -13,7 +13,7 @@
 | AG6 | 동기 그룹. 클립, 블렌드, 컴포지션(ACM11c) | AG4 |
 | AG7 | 입력 pose, 그래프 부르기, 레이어, 후처리 그래프([19장](19-GraphCallDetail.ko.md)). LOD 상한은 AG5에서 넣었다 | AG4, AG6 |
 | AG8 | Sparks 함수, 진단 글, 디버거 항목([20장](20-ScriptDebugDetail.ko.md)) | AG7. 디버거 항목은 GameplayDebugger |
-| AG9 | Strata 편집기: 그래프 화면, 상태 기계 화면, 미리 보기, 실행 표시 | AG7, 레벨 밖 미리 보기 화면 |
+| AG9 | Strata 편집기: 그래프 화면, 상태 기계 화면, 미리 보기, 실행 표시([21장](21-EditorDetail.ko.md) — AG9a–AG9g) | AG8. AG9b부터는 Strata의 머티리얼 편집기 묶음 |
 
 단계마다 이 문서에 세부를 먼저 쓰고, 구현하고, 리뷰를 거친다. 편집기가 생기기 전에는 시험과 도구가 `GraphDocument`를 코드로 만든다.
 
