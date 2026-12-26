@@ -4,6 +4,7 @@
 
 ## 20. 개정 이력
 
+- 개정 760(2026-12-26): self-test의 화면 비교(engine host: world screen)가 Vulkan 장치 손실을 [NOT RUN]으로 감추던 것을 고쳤다. 자식 로그에 장치를 만든 줄이 있으면 그 뒤의 실패는 [FAIL]이고 자식 로그를 함께 찍는다. 장치를 만들지 못했을 때만 [NOT RUN]이다.
 - 개정 759(2026-12-26): 지형 브랜치의 인스턴스 묶음·스플라인 메시와 라이트맵(RS7e1)을 합쳤다(30.6.3절). 라이트맵 행은 인스턴스 행 바로 다음 행이고, 있다는 것은 인스턴스 표지 `GpuSceneInstanceFlagLightmap`(64)으로 안다. 항목 9번의 w는 묶음과 스플라인의 연결만 담는다. 휘어서 굽는 스플라인 메시도 라이트맵을 가진다(`CanHaveLightmap`, `HasLightmapPolicy`). 인스턴스 묶음은 가지지 않는다.
 - 개정 758(2026-12-26): `SceneChangeList::terrainPolyteUpdates`(지형 component를 대신 그리는 메시만 바꾼다)와 에디터 view의 `editorTerrain`(집기와 선택 외곽선의 지형 행)을 더했다(45.2.13절, 지형 16.6·16.7절).
 - 개정 757(2026-12-26): 지형 묶음을 heightmap과 Polyte 메시 가운데 하나로 그린다(지형 16.6절). `TerrainRenderDesc::polyteInstance`와 `TerrainPolyteChoice`를 더했다. view의 `visibleRows`와 `visibleTerrain`은 이 판정으로 거른 결과다. `RenderInstancePolyteOnly` 행은 거리장, Radia 카드, voxel, 물체별 그림자에 들어가지 않는다. 콘솔 변수 `terrain.render_polyte`를 더했다.
