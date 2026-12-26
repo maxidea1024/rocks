@@ -3,11 +3,13 @@
 #include <Core/Math/MathUtility.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphMutatorModel.h>
+#include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <TestSupport/Test.h>
 #include <UiCore/CursorService.h>
 #include <UiCore/InputMetrics.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Text/TextLabel.h>
 
 // 그래프 캔버스 시험이다(Docs/Design/NodeGraph 11.4절 NG5a): 창 없는 Application으로 첫 배치의 전체
 // 보기, 휠 확대(커서 점 고정·1:1 멈춤·Ctrl로 넘기 — RouteKey), 오른쪽 끌기 pan(capture·놓을 때
@@ -236,6 +238,35 @@ TEST(GraphView_CanvasPanReleasesCursorAtGrabbedPoint) {
     REQUIRE(bench.Pointer(PointerEventType::Up, press, input::MouseButton::Right));
     CHECK(cursor.Value()->unlocks == 2 && Near(cursor.Value()->releasedAt, {0, 100}));
     bench.app.Shutdown();
+}
+
+// 모서리 글: 오른쪽 아래에 놓이고, 글을 바꾸면 하나만 남고, 빈 글은 없앤다.
+TEST(GraphView_CanvasCornerText) {
+    CanvasBench bench;
+    REQUIRE(bench.Make());
+    GraphCanvas& canvas = *bench.canvas;
+    CHECK(canvas.CornerLabel() == nullptr);
+    canvas.SetCornerText(Text(Invariant("MATERIAL")));
+    REQUIRE(bench.Paint());
+    const ui::TextLabel* label = canvas.CornerLabel();
+    REQUIRE(label != nullptr);
+    CHECK(label->GetText() == "MATERIAL");
+    // 오른쪽 아래에 가장자리와 같은 거리로 놓인다.
+    const auto placed = label->GetGeometry().WindowBounds();
+    REQUIRE(placed);
+    const Box2<float>& bounds = placed.Value();
+    CHECK(bounds.max.x < CanvasViewport.x && bounds.max.y < CanvasViewport.y);
+    CHECK(math::Abs((CanvasViewport.x - bounds.max.x) - (CanvasViewport.y - bounds.max.y)) <=
+          Tolerance);
+    CHECK(bounds.min.x > CanvasViewport.x * 0.25f && bounds.min.y > CanvasViewport.y * 0.5f);
+    // 글을 바꾸면 하나만 남고, 빈 글은 없앤다.
+    canvas.SetCornerText(Text(Invariant("LAYER")));
+    REQUIRE(bench.Paint());
+    REQUIRE(canvas.CornerLabel() != nullptr);
+    CHECK(canvas.CornerLabel()->GetText() == "LAYER");
+    canvas.SetCornerText(Text());
+    CHECK(canvas.CornerLabel() == nullptr);
+    CHECK(bench.Paint());
 }
 
 // 보던 그래프가 문서에서 사라지면(더한 그래프의 undo) 다음 배치에서 주 그래프로 돌아간다.

@@ -7,6 +7,8 @@
 #include "../Private/Preview/MaterialEditorPreferences.h"
 
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
+#include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <Localization/TextContext.h>
 
@@ -23,6 +25,8 @@ using editor::MaterialApplyQuestion;
 using editor::MaterialApplyQuestionKind;
 using editor::MaterialEditorPreferences;
 using editor::MaterialPreviewAssetId;
+
+constexpr TextLiteral RefusedText = Invariant("The function calls itself.");
 
 // 물음과 셸의 답을 적는 창 대신이다.
 struct FlowBench {
@@ -66,10 +70,13 @@ struct FlowBench {
         return flow
             ->Start({.edits = hasEdits ? scene.applied.Get() : nullptr,
                      .material = FixedId(HeroEditId),
+                     .isFunction = isFunction,
                      .isEngineFallback = isEngineFallback,
                      .preferences = &preferences,
                      .readErrors = MaterialApplyFlow::ReadErrors::CreateLambda(
                          [this](MaterialApplyErrors& out) noexcept { return ReadErrors(out); }),
+                     .readRefusal = Delegate<Result<Optional<Text>>()>::CreateLambda(
+                         [this]() noexcept { return ReadRefusal(); }),
                      .readName = Delegate<Result<void>(String&)>::CreateLambda(
                          [](String& out) noexcept { return out.TryAssign("M_Hero"); })})
             .IsOk();
@@ -90,6 +97,15 @@ struct FlowBench {
         }
 
         return Result<void>::Success();
+    }
+
+    Result<Optional<Text>> ReadRefusal() noexcept {
+        using Out = Result<Optional<Text>>;
+        if (refusalError != ErrorCode::None) {
+            return Out::Failure(refusalError);
+        }
+
+        return Out::Success(isRefused ? Optional<Text>(Text(RefusedText)) : Optional<Text>());
     }
 
     // 열린 물음에 답한다(없으면 거짓).
@@ -126,6 +142,9 @@ struct FlowBench {
     int32 replies = 0;
     usize errorCount = 0;
     ErrorCode readError = ErrorCode::None;
+    ErrorCode refusalError = ErrorCode::None;
+    bool isRefused = false;
+    bool isFunction = false;
     bool isAccepted = false;
 };
 
@@ -321,6 +340,54 @@ TEST(MaterialApplyFlow_RefusesBrokenFallbackMaterial) {
     bench.errorCount = 0;
     bench.flow->Apply();
     CHECK(!bench.flow->HasUnapplied());
+}
+
+// 받을 수 없는 그래프는 오류보다 먼저 거절하고, 다시 묻지 않기로 했어도 적용하지 않는다.
+TEST(MaterialApplyFlow_RefusesWhatCannotBeApplied) {
+    FlowBench bench;
+    REQUIRE(bench.Prepare());
+    REQUIRE(bench.scene.SetLevel(bench.saved + 1));
+    bench.preferences.SkipErrorQuestion();
+    bench.isRefused = true;
+    bench.errorCount = 1;
+    bench.flow->Apply();
+    CHECK(bench.Asks(MaterialApplyQuestionKind::Refused, "calls itself"));
+    REQUIRE(bench.Answer(ui::AppReturnType::Ok));
+    CHECK(bench.flow->HasUnapplied() && bench.scene.rig.host.useCalls == 0);
+    REQUIRE(bench.flow->AskBeforeSave(bench.Reply()));
+    REQUIRE(bench.Answer(ui::AppReturnType::Ok));
+    CHECK(bench.replies == 1 && !bench.isAccepted);
+
+    // 확인하지 못해도 적용하지 않는다.
+    bench.isRefused = false;
+    bench.refusalError = ErrorCode::NotReady;
+    bench.flow->Apply();
+    if (bench.answer.IsBound()) {
+        REQUIRE(bench.Answer(ui::AppReturnType::Ok));
+    }
+
+    CHECK(bench.flow->HasUnapplied());
+    bench.refusalError = ErrorCode::None;
+    bench.errorCount = 0;
+    bench.flow->Apply();
+    CHECK(!bench.flow->HasUnapplied());
+}
+
+// 함수는 그대로 그릴 수 없으므로 미리보기 에셋이 없으면 보일 것이 없다. 물음도 함수라고 한다.
+TEST(MaterialApplyFlow_Functions) {
+    FlowBench bench;
+    bench.isFunction = true;
+    REQUIRE(bench.Prepare());
+    CHECK(bench.flow->ShownAsset() == MaterialPreviewAssetId(FixedId(HeroEditId)));
+    CHECK(bench.flow->HasPreview() &&
+          bench.flow->WhyNoPreview() == editor::UnshownEditsReason::None);
+    REQUIRE(bench.scene.SetLevel(bench.saved + 1));
+    bench.errorCount = 1;
+    bench.flow->Apply();
+    CHECK(bench.Asks(MaterialApplyQuestionKind::ApplyWithErrors, "This material function has"));
+    REQUIRE(bench.Answer(ui::AppReturnType::Cancel));
+    REQUIRE(bench.Restart(false));
+    CHECK(bench.flow->ShownAsset().IsNull() && !bench.flow->HasPreview());
 }
 
 // Stop 뒤에는 늦은 답을 버리고 아무것도 하지 않는다.

@@ -368,6 +368,8 @@ struct HostEditorLog {
     WeakPtr<ui::CommandList> commands;
     // 참이면 내용이 독 영역이다(탭 A·B 열림, 목록에 없는 탭 하나 — Window 탭 목록·배치 시험).
     bool withDocks = false;
+    // 배치를 따로 저장하는 창의 묶음 이름이다.
+    StringView layoutVariant;
     WeakPtr<ui::DockManager> docks;
     // 참이면 내용 안 요소 목록(elementCommands)을 준다(MaterialEditor 5.8절 ME1c2 세부 4).
     bool withElementCommands = false;
@@ -537,6 +539,7 @@ AssetEditorFactory MakeHostEditorFactory(HostEditorLog& log) noexcept {
             .commands = commands.Value(),
             .elementCommands = Move(elementCommands),
             .docks = docks,
+            .layoutVariant = self->layoutVariant,
             .release = Delegate<void()>::CreateLambda([self]() noexcept {
                 ++self->releases;
                 if (self->reimport != nullptr) {
@@ -2011,6 +2014,49 @@ TEST(AssetEditorHost_Layouts) {
     docks = bench.editorLog.docks.Lock();
     REQUIRE(docks);
     CHECK(docks->IsOpen(HostTabB));
+}
+
+// 묶음 이름을 준 창은 배치를 따로 저장한다. 같은 편집기의 다른 창과 섞이지 않는다.
+TEST(AssetEditorHost_LayoutVariants) {
+    HostBench bench;
+    bench.editorLog.withDocks = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    String directory(bench.env.allocator);
+    String file(bench.env.allocator);
+    REQUIRE(HostLayoutPaths(bench, directory, file));
+    String variant(bench.env.allocator);
+    REQUIRE(variant.TryAssign(directory.View()) &&
+            variant.TryAppend("/AssetEditor-GraphProbe-Function.json"));
+    REQUIRE(host.EnableLayoutFiles(directory.View()));
+
+    // 묶음 창에서 B를 닫는다.
+    bench.editorLog.layoutVariant = "Function";
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    auto docks = bench.editorLog.docks.Lock();
+    REQUIRE(docks && docks->CloseTab(HostTabB));
+    docks.Reset();
+    REQUIRE(host.Close(FixedId(GraphHostId)));
+    REQUIRE(bench.windows.Step());
+    CHECK(HostPathExists(variant.View()) && !HostPathExists(file.View()));
+
+    // 묶음이 없는 창은 기본 배치다.
+    bench.editorLog.layoutVariant = {};
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    docks = bench.editorLog.docks.Lock();
+    REQUIRE(docks);
+    CHECK(docks->IsOpen(HostTabA) && docks->IsOpen(HostTabB));
+    docks.Reset();
+    REQUIRE(host.Close(FixedId(GraphHostId)));
+    REQUIRE(bench.windows.Step());
+    CHECK(HostPathExists(file.View()));
+
+    // 다시 연 묶음 창은 자기 배치다.
+    bench.editorLog.layoutVariant = "Function";
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    docks = bench.editorLog.docks.Lock();
+    REQUIRE(docks);
+    CHECK(docks->IsOpen(HostTabA) && !docks->IsOpen(HostTabB));
 }
 
 // 배치(ME1b3 세부 9): 셸 끝(host Detach)에도 저장한다.

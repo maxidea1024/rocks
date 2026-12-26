@@ -1,3 +1,4 @@
+#include "../Private/Functions/MaterialFunctionPinRename.h"
 #include "../Private/GraphTools/MaterialReroutes.h"
 #include "../Private/Parameters/MaterialNodeTitleColors.h"
 #include "../Private/Reroutes/MaterialRerouteEntries.h"
@@ -191,7 +192,39 @@ struct RerouteEditBench : GraphToolsBench {
                                        .descriptions = descriptions,
                                        .before = before,
                                        .after = after};
-        return editor::KeepRerouteNamesUnique(nodes.env.allocator, change).IsOk();
+        return editor::KeepRerouteNamesUnique(nodes.env.allocator, change).IsOk() &&
+               editor::KeepFunctionPinNamesUnique(nodes.env.allocator, nodes.catalog.Catalog(),
+                                                  change)
+                   .IsOk();
+    }
+
+    // type(함수 입력이나 출력) node의 이름을 name으로 고치는 편집을 더한다.
+    bool AskPinName(Guid node, StringView type, StringView field, StringView name) noexcept {
+        NodePropertyWriter writer(nodes.env.allocator, Schema(type));
+        GraphNodePropertyEdit edit(nodes.env.allocator);
+        edit.place = {NodeAssetsGraph, node};
+        auto bytes = writer.WriteText(field, name) && writer.WriteGuid("id", OldPinId)
+                         ? writer.Finish()
+                         : Result<Array<uint8>>::Failure(ErrorCode::InvalidArgument);
+        if (!bytes) {
+            return false;
+        }
+
+        edit.properties = Move(bytes.Value());
+        return edits.TryPushBack(Move(edit)).IsOk();
+    }
+
+    // 고친 뒤의 이름이 name이고 핀 id는 그대로인지다.
+    bool AskedPinIs(usize index, StringView type, StringView field, StringView name) noexcept {
+        auto reader = NodePropertyReader::Open(nodes.env.allocator, edits[index].properties.View(),
+                                               Schema(type));
+        if (!reader) {
+            return false;
+        }
+
+        const auto text = reader.Value().ReadText(field);
+        const auto id = reader.Value().ReadGuid("id", Guid{});
+        return text && text.Value() == name && id && id.Value() == OldPinId;
     }
 
     // 편집이 쓸 이름이 name인지다.
@@ -430,6 +463,39 @@ TEST(MaterialRerouteEntries_MakesUsages) {
     REQUIRE(node.properties.bytes.TryAppend(properties.View()));
     const auto target = editor::ReadRerouteDeclaration(node, allocator);
     CHECK(target && target.Value() == Mask);
+}
+
+// 함수 입력과 출력의 이름은 저마다 겹치지 않게 된다(15.6절 5): 대소문자만 다른 것도 겹친 것이고,
+// 입력과 출력은 서로 견주지 않는다. 이름을 고치지 않은 편집은 겹쳐 있어도 그대로다.
+TEST(MaterialFunctionPins_RenameKeepsNamesUnique) {
+    constexpr Guid First = ToolNode(40);
+    constexpr Guid Second = ToolNode(41);
+    constexpr Guid Third = ToolNode(42);
+    constexpr Guid Output = ToolNode(43);
+    constexpr StringView InputField = "inputName";
+    constexpr StringView OutputField = "outputName";
+    RerouteEditBench bench;
+    REQUIRE(bench.ok);
+    REQUIRE(bench.AddFunctionPin(First, FunctionInputType, InputField, "Color", 0) &&
+            bench.AddFunctionPin(Second, FunctionInputType, InputField, "Mask", 1) &&
+            bench.AddFunctionPin(Third, FunctionInputType, InputField, "Mask", 2) &&
+            bench.AddFunctionPin(Output, FunctionOutputType, OutputField, "Result", 0) &&
+            bench.Open());
+    // 겹치는 이름, 함께 고친 같은 이름, 입력과 같은 이름의 출력이다.
+    REQUIRE(bench.AskPinName(Second, FunctionInputType, InputField, "Color") &&
+            bench.AskPinName(Third, FunctionInputType, InputField, "color") &&
+            bench.AskPinName(Output, FunctionOutputType, OutputField, "Color") &&
+            bench.KeepUnique());
+    CHECK(bench.AskedPinIs(0, FunctionInputType, InputField, "Color_1"));
+    CHECK(bench.AskedPinIs(1, FunctionInputType, InputField, "color_2"));
+    CHECK(bench.AskedPinIs(2, FunctionOutputType, OutputField, "Color"));
+
+    // 빈 이름은 처음 이름이고, 고치지 않은 이름은 그대로다.
+    bench.edits.Clear();
+    REQUIRE(bench.AskPinName(First, FunctionInputType, InputField, "") &&
+            bench.AskPinName(Second, FunctionInputType, InputField, "Mask") && bench.KeepUnique());
+    CHECK(bench.AskedPinIs(0, FunctionInputType, InputField, "In"));
+    CHECK(bench.AskedPinIs(1, FunctionInputType, InputField, "Mask"));
 }
 
 } // namespace material_reroute_paste_tests_file

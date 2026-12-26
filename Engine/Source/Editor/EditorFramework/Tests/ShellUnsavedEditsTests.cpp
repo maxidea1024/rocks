@@ -463,6 +463,36 @@ TEST(ShellUnsavedEdits_HeldPreviewWriter) {
     CHECK(calls.count == 3 && rig.host.PathOf(PreviewEditId).IsEmpty());
 }
 
+// 쓰기 보호한 에셋은 사본을 만들지 않지만, 따로 쓰는 미리보기는 만든다. 저장할 수 없는 다른
+// 까닭이면 그것도 만들지 않는다.
+TEST(ShellUnsavedEdits_WriterShowsProtectedAssets) {
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    edits.Start();
+    const AssetId hero = FixedId(HeroEditId);
+    const AssetId preview = FixedId(PreviewEditId);
+    REQUIRE(rig.Packages().MarkWriteProtected(hero));
+    REQUIRE(edits.Hold(hero, preview, true));
+    CHECK(!edits.HasPreview(hero));
+    CHECK(edits.WhyNoPreview(hero) == UnshownEditsReason::ReadOnly);
+    edits.Release(hero);
+    CHECK(edits.WhyNoPreview(hero) == UnshownEditsReason::None);
+
+    uint32 count = 0;
+    REQUIRE(edits.Hold(
+        hero, preview, true,
+        editor::AssetPreviewWriter::CreateLambda([&count](EditorPackageSet& packages, AssetId asset,
+                                                          AssetId made, StringView path) noexcept {
+            ++count;
+            return packages.WriteAliasCopy(asset, made, path);
+        })));
+    CHECK(count == 1 && edits.HasPreview(hero));
+    CHECK(edits.WhyNoPreview(hero) == UnshownEditsReason::None);
+    edits.Release(hero);
+}
+
 // 따라가기를 끄면 미리보기는 그대로고, 켜거나 적용하면 지금 상태로 맞는다. 붙잡기를 풀면 적용하지
 // 않은 변경이 다른 에셋처럼 보인다.
 TEST(ShellUnsavedEdits_HeldPreviewCanStop) {

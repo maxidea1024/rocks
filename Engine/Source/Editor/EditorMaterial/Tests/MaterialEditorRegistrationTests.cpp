@@ -20,6 +20,8 @@
 #include <Localization/Loc.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialFunction.generated.h>
+#include <Material/MaterialFunction.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Object/NativeClass.h>
@@ -397,6 +399,38 @@ TEST(MaterialEditor_CreateNeedsAssetSession) {
 
     registration.Release();
     CHECK(!kinds.CanCreate(material));
+}
+
+// 머티리얼 함수(15.6절): 종류 하나에 만드는 방법이 셋이다(함수·레이어·혼합). 창은 머티리얼과 같은
+// 편집기다. 놓으면 모두 빠진다.
+TEST(MaterialEditor_RegistersFunctions) {
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    AssetKindRegistry kinds(allocator, nullptr);
+    EditorCommands commands(allocator);
+    MenuRegistry menus(allocator);
+    const TypeId function = ObjectTypeIdOf<MaterialFunction>();
+    MaterialEditorRegistration registration(allocator);
+    REQUIRE(registration.Register(
+        {.extensions = extensions, .kinds = kinds, .commands = commands, .menus = menus}, {}));
+    const editor::AssetKindDesc* kind = kinds.FindExact(function);
+    REQUIRE(kind != nullptr);
+    CHECK(kind->displayName.SourcePattern() == "Material Function");
+    CHECK(!kind->createSection.IsEmpty() && kinds.CanCreate(function));
+    CHECK(extensions.AssetEditorName(function) == editor::MaterialEditorName);
+    CHECK(extensions.AssetPreSave().Find(function) != nullptr);
+    const Span<const AssetKindRegistry::Creation> creations = kinds.Creations();
+    REQUIRE(creations.Size() == 2);
+    CHECK(creations[0].desc.displayName.SourcePattern() == "Material Layer");
+    CHECK(creations[1].desc.displayName.SourcePattern() == "Material Layer Blend");
+    for (const AssetKindRegistry::Creation& creation : creations) {
+        CHECK(creation.desc.type == function && creation.desc.create.IsBound());
+        CHECK(!creation.desc.createSection.IsEmpty());
+    }
+
+    registration.Release();
+    CHECK(kinds.FindExact(function) == nullptr && kinds.Creations().IsEmpty());
+    CHECK(extensions.AssetEditorName(function).IsEmpty());
 }
 
 } // namespace material_editor_registration_tests_file

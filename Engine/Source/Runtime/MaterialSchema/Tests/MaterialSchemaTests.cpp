@@ -9,6 +9,7 @@
 #include <MaterialSchema/MaterialAttributeTable.h>
 #include <MaterialSchema/MaterialGraphSchema.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
+#include <MaterialSchema/MaterialFunctionPinName.h>
 #include <MaterialSchema/MaterialReroute.h>
 #include <MaterialSchema/MaterialUnrealClassEntry.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
@@ -1462,6 +1463,47 @@ TEST(MaterialNewNodeProperties_DefaultsAndText) {
     CHECK(
         node.env.material.WriteNewNodeProperties(node.view, unknown, &ids, node.env.allocator, out)
             .Error() == ErrorCode::NotFound);
+}
+
+// 새 함수 입력과 출력은 겹치지 않는 이름과 저마다 다른 핀 id를 받는다(MaterialEditor 15.6절 5).
+// 레이어의 출력은 함수 출력과 같은 묶음이다.
+TEST(MaterialNewNodeProperties_FunctionPinNames) {
+    struct Expected {
+        StringView type;
+        StringView name;
+    };
+
+    constexpr Expected Pins[] = {
+        {"Material.FunctionInput", "In"},      {"Material.FunctionInput", "In_1"},
+        {"Material.FunctionOutput", "Result"}, {"Material.FunctionOutput", "Result_1"},
+        {"Material.FunctionInput", "In_2"},
+    };
+    NewNodeEnv node;
+    REQUIRE(node.ready);
+    nodegraph::SeededGraphIdSource ids(0x4e4e5039ull, Guid{0x4e4e50, 9});
+    Array<Guid> given(node.env.allocator);
+    bool written = false;
+    uint64 next = 0;
+    for (const Expected& pin : Pins) {
+        const Array<uint8> bytes = node.Write(node.env.function, pin.type, &ids, written);
+        REQUIRE(written && node.AddNode(Guid{5, ++next}, pin.type, bytes));
+        auto reader = nodegraph::NodePropertyReader::Open(node.env.allocator, bytes.View(),
+                                                          node.PropertiesOf(pin.type));
+        REQUIRE(reader);
+        const auto name = reader.Value().ReadText(MaterialFunctionPinNameField(pin.type));
+        const auto id = reader.Value().ReadGuid("id", Guid{});
+        REQUIRE(name && id);
+        CHECK(name.Value() == pin.name);
+        CHECK(!(id.Value() == Guid{}) && !given.Contains(id.Value()));
+        REQUIRE(given.TryPushBack(Guid(id.Value())));
+    }
+
+    CHECK(MaterialFunctionPinNameField("Material.LayerOutput") == "outputName");
+    CHECK(MaterialFunctionPinNameField("Material.Constant").IsEmpty());
+    StringBuilder<> made(node.env.allocator);
+    CHECK(MakeMaterialFunctionPinName(node.view, node.env.catalog, "Material.Constant", "A", {}, {},
+                                      node.env.allocator, made)
+              .Error() == ErrorCode::InvalidArgument);
 }
 
 // 새 재경유 선언은 겹치지 않는 이름과 id가 정하는 색을 받는다(MaterialEditor 13.6절 MED79). 시험
