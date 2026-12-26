@@ -372,9 +372,8 @@ TEST(EngineAudio_SelectionLinesFollowSavedAttenuation) {
     constexpr usize SphereLines = 16 * 3;
     constexpr usize BoxLines = 12;
     // 감쇠와 그것을 쓰는 클립을 쓴다.
-    const auto write = [](CookedAudioScene& scene, SoundAttenuationShape shape) noexcept {
-        if (!scene.PrepareTypes() ||
-            !scene.AddAsset<AttenuationSettings>(RangeAsset, [&](auto& settings) noexcept {
+    const auto write = [](CookedAudioAssets& scene, SoundAttenuationShape shape) noexcept {
+        if (!scene.AddAsset<AttenuationSettings>(RangeAsset, [&](auto& settings) noexcept {
                 settings.shape = shape;
                 settings.shapeExtents = Vec3(10.0f, 10.0f, 10.0f);
                 settings.falloffDistance = 0.0f;
@@ -398,14 +397,15 @@ TEST(EngineAudio_SelectionLinesFollowSavedAttenuation) {
                linked;
     };
     AssetEnv savedEnv;
-    CookedAudioScene saved(savedEnv, false);
-    REQUIRE(write(saved, SoundAttenuationShape::Box) && saved.Cook(ClipAsset));
+    CookedAudioAssets saved(savedEnv);
+    REQUIRE(saved.PrepareTypes() && write(saved, SoundAttenuationShape::Box) &&
+            saved.Cook(ClipAsset));
     RedrawCountScene redraw;
     AssetEnv env;
     CookedAudioScene scene(env, false);
     scene.kind = WorldKind::Editor;
     scene.refreshable = true;
-    REQUIRE(write(scene, SoundAttenuationShape::Sphere) &&
+    REQUIRE(scene.PrepareTypes() && write(scene, SoundAttenuationShape::Sphere) &&
             scene.StartWorld("SavedSelectionLines", ClipAsset));
     REQUIRE(scene.world->SetRenderVisualizerScene(&redraw));
     const auto run = [&]() noexcept {

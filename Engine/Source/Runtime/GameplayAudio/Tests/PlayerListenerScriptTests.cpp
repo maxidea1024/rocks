@@ -58,21 +58,6 @@ class Fixes : Actor {
     }
 }
 
-class Refuses : Actor {
-    var Passed: int32 = 0;
-
-    on Start() {
-        let listener = World.System<PlayerListenerSystem>();
-        let bad = 1.0e308 * 10.0;
-        if (!listener.SetListenerOverride(null, vec3(bad, 0.0, 0.0), Rotator(Yaw: 0.0))) {
-            Passed = Passed + 1;
-        }
-        if (!listener.SetAttenuationOverride(null, vec3(0.0, bad, 0.0))) {
-            Passed = Passed + 2;
-        }
-    }
-}
-
 class Clears : Actor {
     on Start() {
         let listener = World.System<PlayerListenerSystem>();
@@ -82,8 +67,8 @@ class Clears : Actor {
 }
 )spark";
 
-constexpr StringView ScriptNames[] = {"Follows",      "Follows.Target", "Follows.Passed", "Fixes",
-                                      "Fixes.Passed", "Refuses",        "Refuses.Passed", "Clears"};
+constexpr StringView ScriptNames[] = {"Follows", "Follows.Target", "Follows.Passed",
+                                      "Fixes",   "Fixes.Passed",   "Clears"};
 
 constexpr script_runtime::NamedProgram Program{ScriptText, ScriptNames};
 
@@ -174,13 +159,24 @@ TEST(GameplayAudio_ScriptsSetTheListener) {
     CHECK(logs.Has(0));
 }
 
-// 비유한 값은 거짓이고 Warning이 하나씩 남으며, 전에 정한 것이 그대로다.
-TEST(GameplayAudio_ScriptsSeeRefusedValues) {
+// 거절한 값은 거짓이고 Warning이 하나씩 남으며, 전에 정한 것이 그대로다. Sparks는 비유한 값을 만들
+// 때 fault라 스크립트로는 넘길 수 없으므로 같은 객체를 C++에서 부른다.
+TEST(GameplayAudio_ScriptSystemReportsRefusedValues) {
     ListenerLogs logs;
     ScriptGame script;
     REQUIRE(script.Begin());
     CHECK(script.Passed(script.Run("Fixes"), "Fixes.Passed", 1));
-    CHECK(script.Passed(script.Run("Refuses"), "Refuses.Passed", 3));
+    World& world = script.game.Current();
+    auto* const scripts = world.GetSubsystem<ScriptWorldSubsystem>();
+    REQUIRE(scripts != nullptr);
+    const ObjectHandle system = scripts->FindOrCreateSystem(TypeIdOf<PlayerListenerSystem>());
+    const double bad = platform::PlatformMath::Infinity<double>();
+    const auto refused =
+        world.With<PlayerListenerSystem>(system, [&](const PlayerListenerSystem& value) noexcept {
+            return !value.SetListenerOverride({}, Vec3d(bad, 0.0, 0.0), Rotator<double>()) &&
+                   !value.SetAttenuationOverride({}, Vec3d(0.0, bad, 0.0));
+        });
+    CHECK(refused && refused.Value());
     REQUIRE(script.game.Frames(1));
     CHECK(script.game.Audio().Listener().position == Vec3d(1.0, 2.0, 3.0));
     CHECK(logs.Has(2));
