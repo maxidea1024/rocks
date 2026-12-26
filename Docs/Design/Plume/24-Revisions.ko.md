@@ -246,3 +246,4 @@
 - [24.134 PU8f1 설계 리뷰](24-Revisions/24.134-Pu8f1DesignReview.ko.md)
 - [24.135 PU8f1 구현 리뷰](24-Revisions/24.135-Pu8f1ImplementationReview.ko.md)
 - [24.136 PU8f2 설계 리뷰](24-Revisions/24.136-Pu8f2DesignReview.ko.md)
+- [24.137 PU8f2 구현 리뷰](24-Revisions/24.137-Pu8f2ImplementationReview.ko.md)

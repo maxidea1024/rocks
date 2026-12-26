@@ -110,13 +110,26 @@ struct SystemCookShape {
     // - userPort: User.Px(시험 포트 타입) 선언과 빈 객체 원소를 두고 입자 갱신이 User.Px를 Scale해
     //   Particles.PortUser에 쓴다.
     // - userTickPort: userPort와 함께 — User.Px를 Tick 시험 포트 타입으로 두고 입자 갱신이
-    // InitCount를
-    //   Particles.PortUser에 쓴다(포트 tick 그룹 시험 — 9.10.8절).
+    //   InitCount를 Particles.PortUser에 쓴다(포트 tick 그룹 시험 — 9.10.8절).
+    // - userArrayPort: userPort와 함께 — User.Px를 배열 포트 userArrayType(값 타입
+    // userArrayValue)으로
+    //   두고 입자 갱신이 Get(Index 0)을 Particles.PortUser에, Length를 Particles.PortLength에 쓴다
+    //   (PU8f2 — 9.13.9절). userArrayEmitterAdd면 spawnCount와 함께 이미터 갱신이 프레임마다
+    //   Add(Value 기본값)를 한 번 부른다(스크립트 수정 사본 시험). userArrayUnused면 어느
+    //   스크립트도 읽지 않는 배열 선언 User.Unused를 마지막 객체 선언으로 더한다(User 근원이 아님).
+    // - userCurvePort: User.Cv(CurvePort) 선언을 더하고 입자 갱신이 SampleCurve(X 기본값)를
+    //   Particles.PortCurve에 쓴다(값만 바꾸는 갱신 시험 — 9.13.9절).
     bool systemPort = false;
     bool emitterPort = false;
     bool modulePort = false;
     bool userPort = false;
     bool userTickPort = false;
+    bool userArrayPort = false;
+    StringView userArrayType = "FloatArrayPort";
+    StringView userArrayValue = "float";
+    bool userArrayEmitterAdd = false;
+    bool userArrayUnused = false;
+    bool userCurvePort = false;
     // 둘째 이미터 slot B(id StageEmitterId(1) — 시스템 하위 이미터 B, 판 V1)를 더하는가다(포트
     // 이미터 의존 쿠킹 시험 — 9.10.8절). 이미터 생성·갱신·입자 생성은 통과이고, 입자 갱신은 포트
     // Input EmitterFx(secondPortNode)를 Scale해 Particles.PortA에 쓴다(PortCookScene에서만).
@@ -140,6 +153,19 @@ inline constexpr StringView SystemCookModulePortName = "ModuleFx";
 inline constexpr StringView SystemCookUserPortName = "User.Px";
 inline constexpr StringView SystemCookPortTypeName = "PlumeFixturePort";
 inline constexpr StringView SystemCookTickPortTypeName = "PlumeFixtureTickPort";
+// PU8f2 배열·커브 User 포트 모양의 이름이다(배열은 User.Px 자리, 커브는 따로 User.Cv).
+inline constexpr StringView SystemCookArrayMemberPin = "Array interface";
+inline constexpr StringView SystemCookCurveUserName = "User.Cv";
+inline constexpr StringView SystemCookCurvePortTypeName = "CurvePort";
+inline constexpr StringView SystemCookCurveMemberPin = "Curve";
+inline constexpr StringView SystemCookUnusedArrayName = "User.Unused";
+
+// 등록된 Plume 포트 타입이다(없으면 Fatal — 엔진 포트는 Plume 모듈이 등록한다).
+inline PlumeTypeId SystemCookPortType(StringView name) noexcept {
+    auto found = PlumeTypeRegistry::Find(name);
+    Need(static_cast<bool>(found), "Plume cook test port type is not registered");
+    return found.Value();
+}
 
 // 포트 모양의 Scale 사슬 하나다: from(pin) → Scale → set{target float}을 front 사슬 끝에 잇고
 // front를 set으로 옮긴다.
@@ -391,6 +417,18 @@ struct SystemCookScene {
             Guid front;
             StringView frontPin;
             emitterDoc.Front(emitterDoc.emitterUpdate, front, frontPin);
+            if (shape.userPort && shape.userArrayPort && shape.userArrayEmitterAdd) {
+                const Guid get =
+                    emitterDoc.doc.MapGet({{SystemCookUserPortName, shape.userArrayType}});
+                emitterDoc.doc.Connect(emitterDoc.map, "Output", get, "Source");
+                const Guid add =
+                    PortCall(emitterDoc.doc, SystemCookPortType(shape.userArrayType), "Add");
+                emitterDoc.doc.Connect(get, SystemCookUserPortName, add, SystemCookArrayMemberPin);
+                emitterDoc.doc.Connect(front, frontPin, add, "Source");
+                front = add;
+                frontPin = "Dest";
+            }
+
             const Guid info = emitterDoc.doc.MapSet({{"Emitter.Info", PlumeSpawnInfoTypeName}});
             emitterDoc.doc.SetValue(info, "Emitter.Info",
                                     SystemCookSpawnInfoBytes(shape.spawnCount));
@@ -411,7 +449,7 @@ struct SystemCookScene {
 
         emitterMapNode = emitterDoc.map;
         particleUpdateNode = emitterDoc.particleUpdate;
-        if (shape.emitterPort || shape.userPort) {
+        if (shape.emitterPort || shape.userPort || shape.userCurvePort) {
             Guid front = emitterDoc.map;
             StringView frontPin = "Output";
             if (shape.emitterPort) {
@@ -436,12 +474,46 @@ struct SystemCookScene {
                 emitterDoc.doc.Connect(front, frontPin, set, "Source");
                 front = set;
                 frontPin = "Dest";
+            } else if (shape.userPort && shape.userArrayPort) {
+                const Guid get =
+                    emitterDoc.doc.MapGet({{SystemCookUserPortName, shape.userArrayType}});
+                emitterDoc.doc.Connect(emitterDoc.map, "Output", get, "Source");
+                const PlumeTypeId arrayType = SystemCookPortType(shape.userArrayType);
+                const Guid value = PortCall(emitterDoc.doc, arrayType, "Get");
+                const Guid length = PortCall(emitterDoc.doc, arrayType, "Length");
+                const Guid set =
+                    emitterDoc.doc.MapSet({{"Particles.PortUser", shape.userArrayValue},
+                                           {"Particles.PortLength", "int"}});
+                emitterDoc.doc.Connect(get, SystemCookUserPortName, value,
+                                       SystemCookArrayMemberPin);
+                emitterDoc.doc.Connect(get, SystemCookUserPortName, length,
+                                       SystemCookArrayMemberPin);
+                emitterDoc.doc.Connect(value, "Value", set, "Particles.PortUser");
+                emitterDoc.doc.Connect(length, "Num", set, "Particles.PortLength");
+                emitterDoc.doc.Connect(front, frontPin, set, "Source");
+                front = set;
+                frontPin = "Dest";
             } else if (shape.userPort) {
                 const Guid get =
                     emitterDoc.doc.MapGet({{SystemCookUserPortName, SystemCookPortTypeName}});
                 emitterDoc.doc.Connect(emitterDoc.map, "Output", get, "Source");
                 SystemCookScaleInto(emitterDoc.doc, front, frontPin, get, SystemCookUserPortName,
                                     "Particles.PortUser");
+            }
+
+            if (shape.userCurvePort) {
+                const Guid get =
+                    emitterDoc.doc.MapGet({{SystemCookCurveUserName, SystemCookCurvePortTypeName}});
+                emitterDoc.doc.Connect(emitterDoc.map, "Output", get, "Source");
+                const Guid sample = PortCall(
+                    emitterDoc.doc, SystemCookPortType(SystemCookCurvePortTypeName), "SampleCurve");
+                const Guid set = emitterDoc.doc.MapSet({{"Particles.PortCurve", "float"}});
+                emitterDoc.doc.Connect(get, SystemCookCurveUserName, sample,
+                                       SystemCookCurveMemberPin);
+                emitterDoc.doc.Connect(sample, "Value", set, "Particles.PortCurve");
+                emitterDoc.doc.Connect(front, frontPin, set, "Source");
+                front = set;
+                frontPin = "Dest";
             }
 
             emitterDoc.doc.Connect(front, frontPin, emitterDoc.particleUpdate, "Source");
@@ -506,13 +578,22 @@ struct SystemCookScene {
         }
 
         if (shape.userPort) {
-            AddObjectUser(SystemCookUserPortName, shape.userTickPort
-                                                      ? PlumeEnsureFixturePorts().tick
-                                                      : PlumeEnsureFixturePorts().port);
+            const PlumeTypeId type = shape.userArrayPort  ? SystemCookPortType(shape.userArrayType)
+                                     : shape.userTickPort ? PlumeEnsureFixturePorts().tick
+                                                          : PlumeEnsureFixturePorts().port;
+            AddObjectUser(SystemCookUserPortName, type);
+        }
+
+        if (shape.userCurvePort) {
+            AddObjectUser(SystemCookCurveUserName, SystemCookPortType(SystemCookCurvePortTypeName));
+        }
+
+        if (shape.userArrayUnused) {
+            AddObjectUser(SystemCookUnusedArrayName, SystemCookPortType(shape.userArrayType));
         }
 
         if (shape.systemPort || shape.emitterPort || shape.modulePort || shape.userPort ||
-            shape.secondEmitter) {
+            shape.userCurvePort || shape.secondEmitter) {
             At<PlumeSystem>(system).cookOptions.trimAttributesOnCook = false;
         }
     }

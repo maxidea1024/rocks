@@ -152,9 +152,14 @@ struct OutLane {
     float* floats = nullptr;
 };
 
-// 외부 함수 하나를 rows행으로 부른다(입력은 데이터 세트 열에서 읽고 출력은 행마다 남긴다).
-bool RunCall(const PlumeVmBoundExternal& bound, StringView function, int32 rows,
-             Span<const InLane> inputs, Span<const OutLane> outputs) noexcept {
+// 시험 틀이 VM 프로그램을 만들지 못했다(VM 오류와 구별한다).
+constexpr ErrorCode HarnessFailure = ErrorCode::DependencyFailed;
+
+// 외부 함수 하나를 rows행으로 부른다(입력은 데이터 세트 열에서 읽고 출력은 행마다 남긴다). 결과는
+// VM 실행 결과다(함수가 낸 OutOfMemory 등). 시험 틀 자체가 프로그램을 만들지 못하면
+// HarnessFailure다.
+Result<void> RunCallResult(const PlumeVmBoundExternal& bound, StringView function, int32 rows,
+                           Span<const InLane> inputs, Span<const OutLane> outputs) noexcept {
     uint16 floatIns = 0;
     uint16 intIns = 0;
     for (const InLane& lane : inputs) {
@@ -194,12 +199,12 @@ bool RunCall(const PlumeVmBoundExternal& bound, StringView function, int32 rows,
 
     Array<uint16> words(TestAllocator());
     if (!words.TryPushBack(external)) {
-        return false;
+        return Result<void>::Failure(HarnessFailure);
     }
 
     for (uint16 slot = 0; slot < inputCount + outputCount; ++slot) {
         if (!words.TryPushBack(static_cast<uint16>(first + slot))) {
-            return false;
+            return Result<void>::Failure(HarnessFailure);
         }
     }
 
@@ -221,7 +226,7 @@ bool RunCall(const PlumeVmBoundExternal& bound, StringView function, int32 rows,
     PlumeVmProgram program;
     PlumeVmLoadRejection rejection;
     if (!builder.Finish(bytes) || !PlumeVmProgram::Load(bytes.View(), program, rejection)) {
-        return false;
+        return Result<void>::Failure(HarnessFailure);
     }
 
     Array<const float*> inFloat(TestAllocator());
@@ -231,14 +236,14 @@ bool RunCall(const PlumeVmBoundExternal& bound, StringView function, int32 rows,
     for (const InLane& lane : inputs) {
         if (!(lane.ints != nullptr ? inInt.TryPushBack(lane.ints)
                                    : inFloat.TryPushBack(lane.floats))) {
-            return false;
+            return Result<void>::Failure(HarnessFailure);
         }
     }
 
     for (const OutLane& lane : outputs) {
         if (!(lane.ints != nullptr ? outInt.TryPushBack(lane.ints)
                                    : outFloat.TryPushBack(lane.floats))) {
-            return false;
+            return Result<void>::Failure(HarnessFailure);
         }
     }
 
@@ -253,7 +258,16 @@ bool RunCall(const PlumeVmBoundExternal& bound, StringView function, int32 rows,
     args.rowCount = rows;
     args.dataSets = Span<const PlumeVmDataSetBinding>(&binding, 1);
     args.externals = Span<const PlumeVmBoundExternal>(&bound, 1);
-    return static_cast<bool>(ExecutePlumeVm(program, args));
+    if (auto ran = ExecutePlumeVm(program, args); !ran) {
+        return Result<void>::Failure(ran.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+bool RunCall(const PlumeVmBoundExternal& bound, StringView function, int32 rows,
+             Span<const InLane> inputs, Span<const OutLane> outputs) noexcept {
+    return RunCallResult(bound, function, rows, inputs, outputs).IsOk();
 }
 
 // 원소 타입이 int 성분인가(int32·uint8·bool·id).
@@ -393,9 +407,17 @@ struct ArrayRig {
     }
 
     bool Resize(int32 count) noexcept {
+        return ResizeResult(count).IsOk();
+    }
+
+    Result<void> ResizeResult(int32 count) noexcept {
         auto bound = Bind(names::Resize, 1, 0);
+        if (!bound) {
+            return Result<void>::Failure(bound.Error());
+        }
+
         const InLane inputs[] = {{&count, nullptr}};
-        return bound && RunCall(bound.Value(), names::Resize, OneRow, inputs, {});
+        return RunCallResult(bound.Value(), names::Resize, OneRow, inputs, {});
     }
 
     bool ResizeAndFill(int32 count, bool newOnly, const T& fill) noexcept {
@@ -444,9 +466,8 @@ struct ArrayRig {
         float floats[MatrixComponents][MaxRows] = {};
         int32 ints[2][MaxRows] = {};
         PushValueLanes(value, lanes, floats, ints);
-        return RunCall(bound.Value(), names::Add, static_cast<int32>(skip.Size()), lanes.View(), {})
-                   ? Result<void>::Success()
-                   : Result<void>::Failure(ErrorCode::OutOfMemory);
+        return RunCallResult(bound.Value(), names::Add, static_cast<int32>(skip.Size()),
+                             lanes.View(), {});
     }
 
     // 한 행 RemoveLastElem(skip)의 값 성분과 IsValid다.
@@ -1033,14 +1054,14 @@ TEST(PlumeArrayPort_Rows) {
         Components<float> value;
         value.floats[0] = 1.0f;
         failing.FailFromAttempt(1);
-        CHECK(!rig.AddRows(skip, value));
+        CHECK(rig.AddRows(skip, value).Error() == ErrorCode::OutOfMemory);
         CHECK(!rig.State().modified);
-        CHECK(!rig.Resize(InitialCount + 1));
+        CHECK(rig.ResizeResult(InitialCount + 1).Error() == ErrorCode::OutOfMemory);
         failing.DisableFailure();
         REQUIRE(rig.Clear());
         failing.FailFromAttempt(1);
-        CHECK(!rig.AddRows(skip, value));
-        CHECK(!rig.Resize(InitialCount));
+        CHECK(rig.AddRows(skip, value).Error() == ErrorCode::OutOfMemory);
+        CHECK(rig.ResizeResult(InitialCount).Error() == ErrorCode::OutOfMemory);
         CHECK(rig.Values().IsEmpty());
         failing.DisableFailure();
     }
