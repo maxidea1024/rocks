@@ -19,6 +19,8 @@ struct ActorReplication {                  // Actor::replication. 편집 가능�
     uint8 minInterval = 1;                 // 송신 사이 최소 tick 수(7.7절). UE NetUpdateFrequency 대응
     bool replicateTransform = true;        // UE bReplicateMovement
     bool keepWhenOutOfScope = false;       // 범위를 벗어나도 클라이언트에서 지우지 않는다(레벨 배치 객체는 항상 참)
+    bool createOnClients = true;           // enabled가 꺼져 있을 때만 뜻이 있다. 복제하는 Actor와 한 prefab으로
+                                           // 실행 중에 만들면 클라이언트에도 만든다(6.59절의 딸린 Actor)
 };
 ```
 
