@@ -28,6 +28,18 @@ SoundNameScope SoundNameScopeOf(SoundDocumentRole role) noexcept {
     }
 }
 
+SoundGraphMemberKind SoundMemberKindOf(SoundDocumentRole role) noexcept {
+    return role == SoundDocumentRole::Input         ? SoundGraphMemberKind::Input
+           : role == SoundDocumentRole::ValueOutput ? SoundGraphMemberKind::Output
+                                                    : SoundGraphMemberKind::Variable;
+}
+
+SoundDocumentRole SoundMemberRoleOf(SoundGraphMemberKind kind) noexcept {
+    return kind == SoundGraphMemberKind::Input    ? SoundDocumentRole::Input
+           : kind == SoundGraphMemberKind::Output ? SoundDocumentRole::ValueOutput
+                                                  : SoundDocumentRole::VariableGet;
+}
+
 StringView SoundMemberBaseName(SoundDocumentRole role) noexcept {
     return role == SoundDocumentRole::Input         ? InputBaseName
            : role == SoundDocumentRole::ValueOutput ? OutputBaseName

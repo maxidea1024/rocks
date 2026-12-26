@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -61,7 +62,8 @@ public:
 
 // 태그 시험 World다. names가 null이면 이름 pool 없는 World다.
 struct TagWorld {
-    explicit TagWorld(bool withNames = true, uint64 context = 1) noexcept
+    explicit TagWorld(bool withNames = true, uint64 context = 1,
+                      WorldKind kind = WorldKind::Game) noexcept
         : types(allocator), modules(types, allocator), names(allocator), foreign(allocator) {
         registered = names.Initialize().IsOk() && foreign.Initialize().IsOk() &&
                      RegisterWorldTypes(modules).IsOk() &&
@@ -73,6 +75,7 @@ struct TagWorld {
         desc.context = {TagContextHigh, context};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         desc.objects.names = withNames ? &names : nullptr;
+        desc.kind = kind;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (created) {
             world = Move(created.Value());
@@ -326,6 +329,25 @@ TEST(WorldTags_ComponentAndRejections) {
     REQUIRE(unsupported);
     CHECK(unsupported.Value());
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 편집기가 잠시 보이는 Actor(RocksStrata 42.10절 6)는 tag로 찾지 않는다.
+TEST(WorldTags_FindSkipsEditorPreview) {
+    TagWorld fixture(true, 1, WorldKind::Editor);
+    REQUIRE(fixture.Ready());
+    const Name enemy = fixture.Intern("Enemy");
+    const ObjectHandle placed = fixture.Spawn();
+    SpawnParams params;
+    params.editorPreview = true;
+    auto shown = fixture.world->SpawnActor<TagActor>(params);
+    REQUIRE(!placed.IsNull() && shown);
+    REQUIRE(fixture.TagActorWith(placed, {enemy}));
+    REQUIRE(fixture.TagActorWith(shown.Value(), {enemy}));
+    Array<ObjectHandle> found(fixture.allocator);
+    REQUIRE(fixture.world->FindActorsWithTag(enemy, found));
+    CHECK(found.Size() == 1 && found[0] == placed);
+}
+#endif
 
 // 31.5절: FindActorsWithTag는 파괴 대기를 빼고, None은 빈 결과다. FindComponentsByTag는 타입(파생
 // 포함)· null 타입으로 거르고 components 순서를 지키며 파괴 대기를 뺀다. 이 World의 Actor가 아니면

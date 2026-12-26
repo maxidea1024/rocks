@@ -103,6 +103,23 @@ TEST(PolyteListRows_EditorViewsFollowTheOthers) {
     CHECK(!bench.rows.Has(PolyteListUse::HitProxy) && bench.rows.bins.IsEmpty());
 }
 
+// 고를 수 없는 물체는 집기에서만 빠진다. 보통 메시로 넘기지도 않고, 선택 깊이에는 남는다.
+TEST(PolyteListRows_UnpickableRowsLeaveOnlyTheHitProxy) {
+    ListBench bench;
+    constexpr uint32 Unpickable = PlainInstanceFlags | RenderInstanceEditorUnpickable;
+    REQUIRE(bench.scene.ready && bench.scene.Add(0, DrawMaterialId, Unpickable));
+    REQUIRE(bench.scene.Add(1, DrawMaterialId));
+    REQUIRE(bench.scene.Add(2, DrawMaterialId, Unpickable, 1) && bench.scene.Apply());
+    const uint32 sceneRows[] = {0, 1, 2};
+    REQUIRE(bench.Append(sceneRows, PolyteListUse::HitProxy));
+    CHECK(bench.meshRows.IsEmpty());
+    REQUIRE(bench.rows.candidates.Size() == 1);
+    CHECK(bench.Is(0, 1, 0));
+    REQUIRE(bench.Append(sceneRows, PolyteListUse::EditorSelection));
+    REQUIRE(bench.meshRows.Size() == 1 && bench.meshRows[0] == 2);
+    CHECK(bench.rows.candidates.Size() == 3);
+}
+
 // 변위 한도가 없는 WPO는 상자 밖으로 움직이므로 화면 밖을 시험하지 않는다. custom depth만 켠
 // 물체는 시험한다.
 TEST(PolyteListRows_UnboundedOffsetsStayVisible) {

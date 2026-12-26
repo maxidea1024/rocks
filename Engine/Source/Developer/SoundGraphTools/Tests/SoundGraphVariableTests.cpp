@@ -130,7 +130,7 @@ TEST(SoundGraphTools_VariableAudioDelay) {
     const Guid delayed = document.Add("Sound.VariableGetDelayed.Audio", VariableRecord(env, "sig"));
     const Guid output = document.Add("Sound.Output.Mono");
     SoundPinValue clip(env.objects.ObjectAllocator());
-    clip.clipAsset = ClipAsset;
+    clip.clipAsset = AssetId{ClipAsset};
     document.SetValue(player, "Clip", clip);
     document.Connect(onPlay, "On Play", player, "Play");
     document.Connect(player, "Out 0", set, "Value");

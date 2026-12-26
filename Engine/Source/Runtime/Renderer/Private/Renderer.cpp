@@ -2418,11 +2418,12 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
     }
 
     // 반투명 section은 view가 허용할 때만이다(UE bAllowTranslucentPrimitivesInHitProxy — 49.4절).
-    const auto append = [&](Span<const uint32> rows, MeshPass pass,
-                            Array<InstanceBatch>& out) noexcept -> Result<void> {
-        auto appended = AppendInstanceBatches(
-            scene, gpuScene, rows, pass, maxInstanceIndices_, *allocator_, instanceIndices_, out,
-            false, &instanceCandidates_, InstanceCandidateUnculledGroup, nullptr, 0, &particles_);
+    const auto append = [&](Span<const uint32> rows, MeshPass pass, Array<InstanceBatch>& out,
+                            uint32 hiddenFlags = 0) noexcept -> Result<void> {
+        auto appended = AppendInstanceBatches(scene, gpuScene, rows, pass, maxInstanceIndices_,
+                                              *allocator_, instanceIndices_, out, false,
+                                              &instanceCandidates_, InstanceCandidateUnculledGroup,
+                                              nullptr, hiddenFlags, &particles_);
         if (!appended) {
             return Result<void>::Failure(appended.Error());
         }
@@ -2446,14 +2447,15 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
             return Result<void>::Failure(rows.Error());
         }
 
-        if (auto opaque = append(rows.Value(), MeshPass::HitProxy, result.hitProxyBatches);
+        if (auto opaque = append(rows.Value(), MeshPass::HitProxy, result.hitProxyBatches,
+                                 RenderInstanceEditorUnpickable);
             !opaque) {
             return opaque;
         }
 
         if (result.view.editorAllowSelectTranslucent) {
-            if (auto translucent =
-                    append(rows.Value(), MeshPass::HitProxyTranslucent, result.hitProxyBatches);
+            if (auto translucent = append(rows.Value(), MeshPass::HitProxyTranslucent,
+                                          result.hitProxyBatches, RenderInstanceEditorUnpickable);
                 !translucent) {
                 return translucent;
             }

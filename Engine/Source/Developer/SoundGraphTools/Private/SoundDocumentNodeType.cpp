@@ -1264,6 +1264,16 @@ Span<const SoundDocumentNodeType> SoundDocumentNodeTypes() noexcept {
     return Span<const SoundDocumentNodeType>(DocumentTypes);
 }
 
+const SoundDocumentNodeType* FindSoundDocumentNodeType(StringView type) noexcept {
+    for (const SoundDocumentNodeType& each : SoundDocumentNodeTypes()) {
+        if (each.type == type) {
+            return &each;
+        }
+    }
+
+    return nullptr;
+}
+
 bool IsSoundConvertible(SoundPinType from, SoundPinType to) noexcept {
     // 스칼라끼리와 Float ↔ Audio다(UE 자동 변환 노드).
     const bool audio = (from == SoundPinType::Float && to == SoundPinType::Audio) ||

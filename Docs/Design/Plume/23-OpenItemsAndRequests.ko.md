@@ -65,6 +65,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO25 | 컴파일러 static 쓰기 정리: UE는 static 변수를 데이터셋 속성(`AttributesWritten`)에 넣지 않고 시스템 단위로 스크립트 사이에 전파한다. Plume은 static 쓰기가 데이터셋 이름이면 속성으로도 커밋하고 전파는 한 사슬 안뿐이다 | PU16 기본 콘텐츠 확인 전 컴파일러 세부 | 그 전엔 지금 규칙(입자 갱신이 읽는 static 속성 값이 바뀌는 의미 변경이라 PU7d1에서 바꾸지 않음 — 10.17.2절) |
 | PUO26 | 코드 노드 안 포트 함수 호출(UE Custom HLSL의 DI 함수 호출 — `NiagaraHlslTranslator.cpp:8954–9070`) | 코드 노드로 포트를 쓰는 콘텐츠가 생길 때(PU9 GPU 함수와 함께 검토) | 그 전엔 코드 노드의 포트 타입 핀은 `UnsupportedType`(09.8.2절) |
 | PUO27 | 단독 스크립트 컴파일의 쓰지 않은 포트(UE CDO 자리 표시 — `NiagaraHlslTranslator.cpp:7866–7877`) | 단독 컴파일(PUD84)을 열 때 | 그 전엔 단독 역할이 `UnsupportedRole`이라 닿지 않음(09.8.1절) |
+| PUO28 | 효과 반복·완료 가능 조회(Components 세션 요청 — Ability cue가 효과가 스스로 끝나는지 알아야 함). UE `UNiagaraSystem::IsLooping`은 늘 false를 돌려주는 미완성(`NiagaraSystem.cpp:599–602`)이라 그대로 옮길 것이 없다. 이미터 수명 주기(8장 — 반복 횟수·무한 반복)와 시스템 수명 설정에서 쿠킹 때 계산해 시스템 에셋 조회로 내놓을지 정한다 | PU12(게임플레이 연결) 세부 설계 | 급하지 않음. 그 전엔 조회 없음 |
 
 ## 23.3 미확인 목록
 

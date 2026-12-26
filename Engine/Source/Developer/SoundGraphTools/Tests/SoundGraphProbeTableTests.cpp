@@ -291,7 +291,7 @@ TEST(SoundGraphProbeTable_VariablesAndPatches) {
     SoundDocument document(env);
     document.nextId = 100;
     SoundPatchProperties call(env.objects.ObjectAllocator());
-    call.patch = PatchAssetId;
+    call.patch = AssetId{PatchAssetId};
     SoundPatchPin tone(env.objects.ObjectAllocator());
     tone.type = static_cast<int32>(SoundPinType::Audio);
     REQUIRE(tone.name.TryAssign("Tone") && call.outputs.TryPushBack(Move(tone)));

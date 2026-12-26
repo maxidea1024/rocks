@@ -111,12 +111,7 @@ Result<void> LevelViewportPicking::Push(const LevelViewportPickEntry& entry) noe
 Result<void> LevelViewportPicking::Collect(Array<render::EditorPickRequest>& out) noexcept {
     // 앞 프레임에 실렸지만 받아들여지지 않은 원소는 다시 싣는다(42.9절 3). 이번에 싣지 못하면
     // 대기로 남아야 한다 — 요청 없이 나간 프레임이 보냄으로 적지 않게.
-    for (LevelViewportPickEntry& entry : entries_) {
-        if (entry.state == LevelViewportPickState::Loaded) {
-            entry.state = LevelViewportPickState::Waiting;
-        }
-    }
-
+    ReleaseLoaded();
     const usize before = out.Size();
     for (const LevelViewportPickEntry& entry : entries_) {
         // 보낸 원소는 결과를 기다린다.
@@ -144,6 +139,14 @@ Result<void> LevelViewportPicking::Collect(Array<render::EditorPickRequest>& out
     }
 
     return Result<void>::Success();
+}
+
+void LevelViewportPicking::ReleaseLoaded() noexcept {
+    for (LevelViewportPickEntry& entry : entries_) {
+        if (entry.state == LevelViewportPickState::Loaded) {
+            entry.state = LevelViewportPickState::Waiting;
+        }
+    }
 }
 
 void LevelViewportPicking::NoteDrawn() noexcept {

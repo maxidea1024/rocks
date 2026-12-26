@@ -25,6 +25,10 @@
 #include <Object/NativeClass.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/ThemeColors.h>
+#include <WorldIntegration/Actors/SkeletalMeshActor.generated.h>
+#include <WorldIntegration/Actors/SkeletalMeshActor.h>
+#include <WorldIntegration/Actors/StaticMeshActor.generated.h>
+#include <WorldIntegration/Actors/StaticMeshActor.h>
 
 namespace rocks::editor {
 
@@ -56,18 +60,30 @@ struct MeshEditorKindRow {
     AssetCategory category;
     StringView editorName;
     TextLiteral editorText;
+    // 레벨 viewport에 끌어 놓으면 만드는 Actor다(RocksStrata 42.10절 2).
+    AssetPlacement placement;
 };
 
 MeshEditorKindRow MeshEditorRowOf(MeshEditorKind kind) noexcept {
     if (kind == MeshEditorKind::Skeletal) {
-        return {ObjectTypeIdOf<SkeletalMesh>(), SkeletalMeshKindText,     SkeletalMeshKindIcon,
-                ui::ThemeSlot::AccentPink,      AssetCategory::Animation, SkeletalMeshEditorName,
-                SkeletalMeshEditorDisplayText};
+        return {ObjectTypeIdOf<SkeletalMesh>(),
+                SkeletalMeshKindText,
+                SkeletalMeshKindIcon,
+                ui::ThemeSlot::AccentPink,
+                AssetCategory::Animation,
+                SkeletalMeshEditorName,
+                SkeletalMeshEditorDisplayText,
+                {.actor = ObjectTypeIdOf<SkeletalMeshActor>(), .rootField = "skinnedAsset"}};
     }
 
-    return {ObjectTypeIdOf<StaticMesh>(), StaticMeshKindText,   StaticMeshKindIcon,
-            ui::ThemeSlot::AccentBlue,    AssetCategory::Basic, StaticMeshEditorName,
-            StaticMeshEditorDisplayText};
+    return {ObjectTypeIdOf<StaticMesh>(),
+            StaticMeshKindText,
+            StaticMeshKindIcon,
+            ui::ThemeSlot::AccentBlue,
+            AssetCategory::Basic,
+            StaticMeshEditorName,
+            StaticMeshEditorDisplayText,
+            {.actor = ObjectTypeIdOf<StaticMeshActor>(), .rootField = "staticMesh"}};
 }
 
 } // namespace
@@ -207,6 +223,7 @@ Result<void> MeshEditorRegistration::RegisterKind(const Shell& shell, MeshEditor
                                             .categories = AssetCategoryBit(row.category),
                                             .open = {},
                                             .create = {},
+                                            .placement = row.placement,
                                             .lease = lease});
     if (!registered) {
         Log::Error(LogEditorMesh, "The {Kind} asset kind could not be registered ({Error})",

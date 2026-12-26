@@ -6,6 +6,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <CoreTypeBindings/CoreValueTypes.h>
+#include <UiCore/Element.h>
 
 namespace rocks::editor {
 
@@ -240,6 +241,18 @@ InspectorValueFactory InspectorValueEditors::FindField(const Guid& field) const 
     }
 
     return nullptr;
+}
+
+Result<InspectorValueCell> MakeMemberCell(const InspectorValueArgs& args,
+                                          StringView member) noexcept {
+    auto element = args.handle.Child(member).MakeCell(args.allocator);
+    if (!element) {
+        return Result<InspectorValueCell>::Failure(element.Error());
+    }
+
+    // 다시 보이기는 멤버 행의 칸으로 이미 등록됐다.
+    return Result<InspectorValueCell>::Success(
+        InspectorValueCell{.element = Move(element.Value())});
 }
 
 Result<void> RegisterDefaultValueEditors(InspectorValueEditors& editors) noexcept {

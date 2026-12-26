@@ -134,20 +134,42 @@ OLD_VERSIONS = {
 INTERFACE_ONLY_PINS = {
     ("Functions/Rotation/TransformStack/TransformStack_Rotation", "Rotation Angle Type"),
 }
-# 데이터 인터페이스 Input의 기본값 하위 객체를 PU8로 미룬 자리(06.12.19 PUD114): (스크립트 경로, Input 이름).
-# PU8이 RichCurve 읽기·포트 기본값을 더하고 다시 만든다. 그 밖의 하위 객체는 ConvertError다.
-DEFERRED_DATA_INTERFACE_DEFAULTS = {
-    ("Modules/Spawn/Location/V2/ShapeLocation", "LatheCurve"),
-    # 외형 모듈 커브 모드(06.12.21 PU4f4a).
-    ("Modules/Update/Color/ScaleColor", "ColorCurve"),
-    ("Modules/Update/Size/ScaleSpriteSize", "UniformCurve"),
-    ("Modules/Update/Size/ScaleSpriteSize", "NonUniformCurve"),
-    # SubUV Animation 커브 모드·재생 배율 커브(06.12.22 PU4f4b).
-    ("Modules/Update/SubUV/V2/SubUVAnimation", "DefaultCurve"),
-    ("Modules/Update/SubUV/V2/SubUVAnimation", "DefaultScaleCurve"),
-    # Emitter State 거리별 생성 수 배율 커브(06.12.24 PU4f5c).
-    ("Modules/Emitter/EmitterState", "ScaleSpawnCountCurve"),
+# 커브 DI class → (Rocks 포트 class, [(UE 커브 칸, Rocks 커브 칸)], UE ExposedName 기본값)(09.11.9 PU8e2).
+# 대응이 없는 DI 타입은 dataPort(막힌 포트 마커 — PUD112)이고 그 하위 객체는 ConvertError다.
+CURVE_PORTS = {
+    "NiagaraDataInterfaceCurve": ("CurvePort", [("Curve", "curve")], "Float Curve"),
+    "NiagaraDataInterfaceVector2DCurve": (
+        "Vector2CurvePort", [("XCurve", "xCurve"), ("YCurve", "yCurve")], "Vector2 Curve"),
+    "NiagaraDataInterfaceVectorCurve": (
+        "VectorCurvePort", [("XCurve", "xCurve"), ("YCurve", "yCurve"), ("ZCurve", "zCurve")], "Vector3 Curve"),
+    "NiagaraDataInterfaceVector4Curve": (
+        "Vector4CurvePort", [("XCurve", "xCurve"), ("YCurve", "yCurve"), ("ZCurve", "zCurve"), ("WCurve", "wCurve")],
+        "Vector4 Curve"),
+    "NiagaraDataInterfaceColorCurve": (
+        "ColorCurvePort", [("RedCurve", "redCurve"), ("GreenCurve", "greenCurve"), ("BlueCurve", "blueCurve"),
+                           ("AlphaCurve", "alphaCurve")], "Color Curve"),
 }
+CURVE_PORT_CLASSES = {item[0] for item in CURVE_PORTS.values()}
+# 커브 DI 공통 칸: UE 칸 → (Rocks 칸, 생략된 태그의 UE 기본값 — UNiagaraDataInterfaceCurveBase 생성자).
+CURVE_PORT_FIELDS = {
+    "bUseLUT": ("useLut", True), "bOptimizeLUT": ("optimizeLut", True),
+    "bOverrideOptimizeThreshold": ("overrideOptimizeThreshold", False),
+    "OptimizeThreshold": ("optimizeThreshold", 0.01), "bExposeCurve": ("exposeCurve", False),
+}
+# 저장 LUT 칸(UE 저장 LUT 기록 --ue-luts — 생략된 태그는 CDO 값: SetDefaultLUT·생성자).
+CURVE_LUT_FIELDS = {"LUTMinTime": 0.0, "LUTMaxTime": 1.0, "LUTInvTimeRange": 1.0, "LUTNumSamplesMinusOne": 0.0}
+# 옮기지 않는 칸: MergeId(에디터 병합 식별), ExposedTexture(bExposeCurve에서 다시 만드는 유도 데이터 — PU9).
+CURVE_IGNORED_FIELDS = ("MergeId", "ExposedTexture")
+# UE FRealCurve 기본 DefaultValue(MAX_flt — 기본값 없음)의 float bit다.
+UE_MAX_FLT_BITS = 0x7F7FFFFF
+# UE 키 enum 번호 → Rocks 열거자(번호가 같다 — CurveTypes.h). 빠진 번호는 아래 규칙.
+UE_CURVE_INTERP = {0: "Linear", 1: "Constant", 2: "Cubic"}  # 3 RCIM_None(Hidden)은 ConvertError
+UE_CURVE_TANGENT = {0: "Auto", 1: "User", 2: "Break"}  # 3 RCTM_None(Hidden)은 ConvertError
+UE_CURVE_TANGENT_SMART_AUTO = 4  # RCTM_SmartAuto → User + 경고(평가는 저장된 접선이라 같다)
+UE_CURVE_WEIGHT = {0: "None", 1: "Arrive", 2: "Leave", 3: "Both"}
+UE_CURVE_EXTRAPOLATION = {"RCCE_Cycle": "Cycle", "RCCE_CycleWithOffset": "CycleWithOffset",
+                          "RCCE_Oscillate": "Oscillate", "RCCE_Linear": "Linear", "RCCE_Constant": "Constant",
+                          "RCCE_None": "Cycle"}  # RCCE_None은 동작이 Cycle(CurveData 2절)
 ROCKS_ENUM_SOURCES = ("Runtime/Plume/Private/PlumeLibraryEnums.cpp", "Runtime/Plume/Private/PlumeEngineConstants.cpp")
 # UE 구조체 → Rocks 엔진 구조체(06.12.23 PU4f5a — RegisterPlumeEngineTypes)와 값 byte 수.
 UE_STRUCTS = {"NiagaraSpawnInfo": "PlumeSpawnInfo", "NiagaraRandInfo": "PlumeRandInfo"}
@@ -181,8 +203,10 @@ def rocks_type(ref):
         return UE_ENUMS[name]
     if name in UE_STRUCTS:
         return UE_STRUCTS[name]
+    if name in CURVE_PORTS:
+        return CURVE_PORTS[name][0]
     if name.startswith(DATA_INTERFACE_PREFIX):
-        # 데이터 인터페이스는 포트 class가 PU8에서 정해질 때까지 dataPort다(06.12.17 Mesh 분기 전례).
+        # 대응이 없는 데이터 인터페이스는 그 포트 단계까지 dataPort다(막힌 포트 마커 — PUD112).
         return "dataPort"
     raise ConvertError(f"unknown UE type {ref!r}")
 
@@ -200,6 +224,97 @@ def zero_bytes(type_name):
     if type_name in FLOAT_WIDTH:
         return b"\0" * (4 * FLOAT_WIDTH[type_name])
     return b"\0" * 4
+
+
+def curve_float(value, where):
+    """UE float 칸 값 → 리플렉션 JSON 값. 유한 값은 float32 값을 double로 넓힌 정확한 글이다(double로 읽어
+    float로 줄여도, float로 바로 읽어도 같은 bit — 이중 반올림이 없다). ±Inf는 글이다. NaN은 payload bit를
+    JSON에 담을 수 없어 ConvertError다(값을 바꿔 옮기지 않는다)."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        raise ConvertError(f"{where}: {value!r} is not a float")
+    if value != value:
+        raise ConvertError(f"{where}: NaN cannot be carried")
+    if value in (float("inf"), float("-inf")):
+        return "inf" if value > 0 else "-inf"
+    return struct.unpack("<f", struct.pack("<f", value))[0]
+
+
+def f32_bits(value):
+    return struct.unpack("<I", struct.pack("<f", value))[0]
+
+
+def convert_rich_curve(curve, where, warnings):
+    """UE FRichCurve(태그 속성 struct — uasset_reader) → Rocks TangentCurve 리플렉션 JSON(09.11.9)."""
+    if not isinstance(curve, dict) or curve.get("_struct") != "RichCurve":
+        raise ConvertError(f"{where}: not a RichCurve")
+    unknown = set(curve) - {"_struct", "Keys", "DefaultValue", "PreInfinityExtrap", "PostInfinityExtrap"}
+    if unknown:
+        raise ConvertError(f"{where}: unknown RichCurve fields {sorted(unknown)}")
+    keys = []
+    for index, key in enumerate(curve.get("Keys", [])):
+        at = f"{where}.Keys[{index}]"
+        if not isinstance(key, dict) or "interpMode" not in key:
+            raise ConvertError(f"{at}: key was not read")
+        if key["interpMode"] not in UE_CURVE_INTERP:
+            raise ConvertError(f"{at}: interp mode {key['interpMode']} has no Rocks value")
+        tangent = key["tangentMode"]
+        if tangent == UE_CURVE_TANGENT_SMART_AUTO:
+            warnings.append(f"{at}: SmartAuto tangent mode becomes User (the stored tangents are kept)")
+            tangent = 1
+        if tangent not in UE_CURVE_TANGENT:
+            raise ConvertError(f"{at}: tangent mode {tangent} has no Rocks value")
+        if key["tangentWeightMode"] not in UE_CURVE_WEIGHT:
+            raise ConvertError(f"{at}: tangent weight mode {key['tangentWeightMode']} has no Rocks value")
+        keys.append({
+            "time": curve_float(key["time"], at), "value": curve_float(key["value"], at),
+            "interp": UE_CURVE_INTERP[key["interpMode"]], "tangentMode": UE_CURVE_TANGENT[tangent],
+            "tangentWeight": UE_CURVE_WEIGHT[key["tangentWeightMode"]],
+            "arriveTangent": curve_float(key["arriveTangent"], at),
+            "arriveTangentWeight": curve_float(key["arriveTangentWeight"], at),
+            "leaveTangent": curve_float(key["leaveTangent"], at),
+            "leaveTangentWeight": curve_float(key["leaveTangentWeight"], at)})
+    default = curve.get("DefaultValue")
+    if default is not None and f32_bits(default) == UE_MAX_FLT_BITS:
+        default = None
+    result = {"keys": keys, "defaultValue": None if default is None else curve_float(default, where + ".DefaultValue")}
+    for ue_field, field in (("PreInfinityExtrap", "preExtrapolation"), ("PostInfinityExtrap", "postExtrapolation")):
+        value = str(curve.get(ue_field, "RCCE_Constant")).split("::")[-1]
+        if value not in UE_CURVE_EXTRAPOLATION:
+            raise ConvertError(f"{where}.{ue_field}: {value!r} has no Rocks value")
+        result[field] = UE_CURVE_EXTRAPOLATION[value]
+    return result
+
+
+def convert_curve_port(di_class, props, where, warnings):
+    """커브 DI 하위 객체 → (포트 class, 리플렉션 JSON 속성, UE 저장 LUT 기록)(09.11.9 PU8e2).
+    생략된 태그는 UE 기본값이고, 기본값과 같은 칸도 낸다."""
+    port, curves, exposed_default = CURVE_PORTS[di_class]
+    known = {ue for ue, _ in curves} | set(CURVE_PORT_FIELDS) | set(CURVE_LUT_FIELDS) | set(CURVE_IGNORED_FIELDS)
+    known |= {"ExposedName", "ShaderLUT", "CurveAsset"}
+    unknown = set(props) - known
+    if unknown:
+        raise ConvertError(f"{where}: unknown {di_class} fields {sorted(unknown)}")
+    if (props.get("CurveAsset") or {}).get("ref"):
+        # UE는 SyncCurvesToAsset로 에셋 키를 쓴다(DI 키가 오래됐을 수 있다). 커브 에셋 연결은 PU20이다.
+        raise ConvertError(f"{where}: CurveAsset is set (curve asset links are PU20)")
+    properties = {}
+    for ue_field, (field, default) in CURVE_PORT_FIELDS.items():
+        value = props.get(ue_field, default)
+        properties[field] = curve_float(value, f"{where}.{ue_field}") if isinstance(default, float) else bool(value)
+    exposed = props.get("ExposedName")
+    properties["exposedName"] = exposed_default if exposed is None else str(exposed)
+    for ue_field, field in curves:
+        empty = {"_struct": "RichCurve"}
+        properties[field] = convert_rich_curve(props.get(ue_field, empty), f"{where}.{ue_field}", warnings)
+    lut_values = props.get("ShaderLUT")
+    if lut_values is None:
+        lut_values = [0.0] * len(curves)
+    if not isinstance(lut_values, list):
+        raise ConvertError(f"{where}.ShaderLUT: not a float array")
+    lut = {"values": [f32_bits(value) for value in lut_values]}
+    for ue_field, default in CURVE_LUT_FIELDS.items():
+        lut[ue_field] = f32_bits(props.get(ue_field, default))
+    return port, properties, lut
 
 
 def parse_int_default(text):
@@ -561,6 +676,14 @@ def convert(spec):
     callees = Callees(spec["engine"])
     engine_constants = load_engine_constants(spec["engine"])
     prefix = spec["path"] + "/"
+    exports_by_path = {f"{export['outer']}.{export['name']}" if export.get("outer") else export["name"]: export
+                       for export in exports}
+    # 포트 기본값 표(09.11.8 — Input 노드마다 원소 하나)와 같은 이름 Input의 DI 칸(같아야 한다 — 09.11.9).
+    port_defaults = []
+    port_inputs = {}
+    warnings = spec.get("warnings")
+    if warnings is None:
+        warnings = []
 
     def node_id(name):
         return str(uuid.uuid5(NAMESPACE, prefix + name))
@@ -1009,10 +1132,32 @@ def convert(spec):
             hidden = bool(exposure.get("bHidden", False))
             type_name = rocks_type(value["type"]["ClassStructOrEnum"]["ref"])
             data = bytes.fromhex(value.get("data", ""))
-            if type_name in ("genericNumeric", "parameterMap", "dataPort"):
+            if type_name in ("genericNumeric", "parameterMap", "dataPort") or type_name in CURVE_PORT_CLASSES:
                 data = b""
-            if props.get("DataInterface") and (spec["path"], value["name"]) not in DEFERRED_DATA_INTERFACE_DEFAULTS:
-                raise ConvertError(f"{name}: data interface default of {value['name']!r} has no rule (PUD114)")
+            di_ref = (props.get("DataInterface") or {}).get("ref") or ""
+            if di_ref:
+                # DI 하위 객체(09.11.9): Input 노드의 DataInterface package index → export → 그 class.
+                di = exports_by_path.get(di_ref)
+                if di is None:
+                    raise ConvertError(f"{name}: data interface {di_ref!r} is not an export of the package")
+                if di["class"] not in CURVE_PORTS:
+                    raise ConvertError(f"{name}: data interface default of {value['name']!r} is a {di['class']} "
+                                       "(no port rule)")
+                port, port_properties, lut = convert_curve_port(di["class"], di.get("props", {}),
+                                                                f"{name} {value['name']!r}", warnings)
+                if port != type_name:
+                    raise ConvertError(f"{name}: data interface {di['class']} does not match the input type {type_name}")
+                earlier = port_inputs.setdefault(value["name"], (port, port_properties))
+                if earlier != (port, port_properties):
+                    # UE 노출 입력은 이름마다 하나라 같은 이름 Input 노드의 DI 칸이 같아야 한다.
+                    raise ConvertError(f"{name}: input {value['name']!r} has a different data interface default "
+                                       "than an earlier node of the same name")
+                port_defaults.append({"node": node_id(name), "class": port, "properties": port_properties})
+                if spec.get("ue_luts") is not None:
+                    spec["ue_luts"].append({"script": spec["path"], "node": node_id(name), "input": value["name"],
+                                            "class": port, "lut": lut})
+            elif type_name in CURVE_PORT_CLASSES:
+                raise ConvertError(f"{name}: curve port input {value['name']!r} has no data interface object")
             if not exposed and auto_bind and usage == "Parameter":
                 # 숨은 자동 binding 매개변수 Input은 엔진 상수 읽기다(6.12.15절 SimulationPosition 전례).
                 # 다른 용도(TranslatorConstant·Attribute·SystemConstant)는 UE 값을 그대로 둔다.
@@ -1192,7 +1337,7 @@ def convert(spec):
                         defaults[pin["name"]] = raw
             add(name, "Plume.Call", "PlumeCallNodeProperties", {
                 "name": call_names[name], "script": ZERO_GUID, "scriptVersion": ZERO_GUID,
-                "function": props["Signature"]["Name"], "portType": port_class[len(DATA_INTERFACE_PREFIX):],
+                "function": props["Signature"]["Name"], "portType": rocks_type(port_class),
                 "debugState": "NoDebug", "inputs": [pin_record(pin["name"], pin_type(pin)) for pin in ins],
                 "outputs": [pin_record(pin["name"], pin_type(pin)) for pin in real_pins(export, "out")]}, export,
                 defaults or None)
@@ -1289,6 +1434,9 @@ def convert(spec):
     version = {"id": spec["version_id"], "properties": spec["properties"]}
     if variables:
         version["variables"] = variables
+    if port_defaults:
+        # 키가 없으면 빈 표다(09.11.8 — 키 없는 원본은 전과 출력이 byte로 같다).
+        version["portDefaults"] = port_defaults
     document = {
         "format": "rocks.plume-script-source", "formatVersion": 1, "properties": {"role": spec["role"]},
         "version": version,
