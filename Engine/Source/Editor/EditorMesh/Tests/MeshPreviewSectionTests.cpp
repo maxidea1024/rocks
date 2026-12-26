@@ -10,6 +10,7 @@
 #include "../Private/Preview/MeshSectionBounds.h"
 #include "MeshPreviewSectionTestSupport.h"
 
+#include <EditorMesh/MeshEditorIds.h>
 #include <EditorViewport/EditorViewportCommandIds.h>
 #include <EditorViewport/EditorViewportView.h>
 
@@ -245,6 +246,10 @@ TEST(MeshPreview_ClickNeedsSelectionMode) {
     REQUIRE(renderer.Frame());
     bench.Click();
     CHECK(bench.Viewport().IsPickPending());
+    // 창 제어가 없는 시험에서 자리 없는 Clothing 탭은 viewport를 덮는다. 세부 묶음을 자리로 준다.
+    REQUIRE(bench.window->window->Docks()->SetClosedPlace(editor::SkeletalMeshEditorClothingTab,
+                                                          editor::SkeletalMeshEditorAssetDetailsTab,
+                                                          ui::DockSide::Center));
     bench.window->window->SetClothPaintActive(true);
     REQUIRE(bench.window->window->IsClothPaintActive());
     REQUIRE(bench.Answer(renderer.body, 1));
