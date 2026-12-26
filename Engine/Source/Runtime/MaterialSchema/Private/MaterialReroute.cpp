@@ -1,3 +1,5 @@
+#include "MaterialRerouteFields.h"
+
 #include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -20,8 +22,6 @@ namespace rocks::material {
 namespace {
 
 constexpr StringView RerouteDefaultName = "Name";
-constexpr StringView RerouteNameField = "name";
-constexpr StringView RerouteColorField = "nodeColor";
 constexpr uint64 RerouteHueSteps = 256;
 constexpr float RerouteHueSectors = 6.0f;
 
