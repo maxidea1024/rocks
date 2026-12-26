@@ -56,7 +56,7 @@ AnimationCompositionInstance::AnimationCompositionInstance(
 
 Result<void> AnimationCompositionInstance::Start(const AnimationCompositionPlaySettings& settings,
                                                  double now) noexcept {
-    if (settings.resume && settings.blendIn) {
+    if (settings.resume && (settings.blendIn || settings.autoBlendOut)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -109,6 +109,9 @@ AnimationCompositionInstance::ReadStart(const AnimationCompositionPlaySettings& 
     }
 
     paused_ = settings.resume && settings.resume->paused;
+    const Optional<bool>& autoBlendOut =
+        settings.resume ? settings.resume->autoBlendOut : settings.autoBlendOut;
+    autoBlendOut_ = autoBlendOut ? *autoBlendOut : Data().autoBlendOut;
     start_.section = section;
     start_.position = position;
     return SetSpeed(settings.playRate);
@@ -233,6 +236,7 @@ AnimationCompositionPlayStatus AnimationCompositionInstance::Status(double now) 
     status.playRate = playRate_;
     status.paused = paused_;
     status.reachedEnd = position.reachedEnd;
+    status.autoBlendOut = autoBlendOut_;
     status.weight = WeightAt(now);
     status.phase = phase_;
     status.blendFrom = span_.from;
@@ -498,7 +502,7 @@ void AnimationCompositionInstance::MoveStart(uint32 section, float position, dou
 void AnimationCompositionInstance::UpdateBlendOutTime() noexcept {
     blendOutAt_ = AnimationCompositionNever;
     blendOutTime_ = 0.0;
-    if (ended_ || phase_ != AnimationCompositionBlendPhase::In || !Data().autoBlendOut) {
+    if (ended_ || phase_ != AnimationCompositionBlendPhase::In || !autoBlendOut_) {
         return;
     }
 

@@ -343,6 +343,8 @@ private:
     double lastEnteredAt_ = 0.0;
     float playRate_ = 1.0f;
     bool paused_ = false;
+    // 끝에서 스스로 블렌드 아웃하는지다(재생할 때 덮어쓴 값, 없으면 에셋 값).
+    bool autoBlendOut_ = true;
     // 시작점의 섹션에 들어온 것을 아직 알리지 않았다.
     bool entryPending_ = false;
 

@@ -27,10 +27,6 @@ void SortNamedItems(Span<NamedItem> items) noexcept {
     });
 }
 
-namespace {
-
-} // namespace
-
 bool FindFirstDuplicate(Span<const NamedItem> items, uint32& later, uint32& earlier) noexcept {
     // 같은 이름 묶음 안은 번호 오름차순이라, 묶음의 두 번째 원소가 그 묶음에서 가장 작은 "뒤"
     // 번호이고 바로 앞 원소가 묶음의 첫 번호다(세 번째 이후 원소는 두 번째보다 번호가 커 고를 일이

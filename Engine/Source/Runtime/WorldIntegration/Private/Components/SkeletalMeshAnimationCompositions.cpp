@@ -823,7 +823,8 @@ Result<Optional<AnimationCompositionPlayBlend>> SkeletalMeshAnimationComposition
 Result<AnimationCompositionPlaySettings> SkeletalMeshAnimationCompositions::ResolveSettings(
     SkeletalMeshComponent& owner, const AnimationCompositionPlayOptions& options) noexcept {
     using SettingsResult = Result<AnimationCompositionPlaySettings>;
-    if (!math::IsFinite(options.playRate) || (options.blendIn && options.resume)) {
+    if (!math::IsFinite(options.playRate) ||
+        (options.resume && (options.blendIn || options.autoBlendOut))) {
         return SettingsResult::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -832,6 +833,7 @@ Result<AnimationCompositionPlaySettings> SkeletalMeshAnimationCompositions::Reso
     settings.startSection = options.startSection;
     settings.startPosition = options.startPosition;
     settings.stopOthersInGroup = options.stopOthersInGroup;
+    settings.autoBlendOut = options.autoBlendOut;
     auto blendIn = ResolveBlend(owner, options.blendIn);
     if (!blendIn) {
         return SettingsResult::Failure(blendIn.Error());
@@ -851,6 +853,7 @@ Result<AnimationCompositionPlaySettings> SkeletalMeshAnimationCompositions::Reso
         resume.blendFrom = options.resume->blendFrom;
         resume.blendElapsed = options.resume->blendElapsed;
         resume.linkOverrides = options.resume->linkOverrides;
+        resume.autoBlendOut = options.resume->autoBlendOut;
         settings.resume = Move(resume);
     }
 

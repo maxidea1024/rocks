@@ -431,6 +431,55 @@ TEST(CompositionPlayer_HoldAtEnd) {
     CHECK(!fixture.player.Find(handle));
 }
 
+// 재생 설정이 에셋의 autoBlendOut을 덮는다. 끝에 머문 자세는 에셋이 끄고 있을 때와 같고, 이어받은
+// 재생도 덮은 값을 쓴다.
+TEST(CompositionPlayer_AutoBlendOutOverride) {
+    PlayerFixture fixture;
+    const MutableData blends = fixture.Make("Body");
+    const MutableData holds = fixture.Make("Body");
+    REQUIRE(blends && holds);
+    holds->autoBlendOut = false;
+    AnimationCompositionPlaySettings hold;
+    hold.autoBlendOut = false;
+    AnimationCompositionPlaySettings blend;
+    blend.autoBlendOut = true;
+    const AnimationCompositionHandle held = fixture.Play(blends, hold);
+    REQUIRE(fixture.player.Find(held) && !fixture.player.Find(held)->autoBlendOut);
+    REQUIRE(fixture.Frame(9.0));
+    const auto status = fixture.player.Find(held);
+    REQUIRE(status);
+    CHECK(status->reachedEnd && status->position == 2.0f && status->weight == 1.0f &&
+          status->phase == BlendPhase::In);
+
+    // 끝에 머문 것을 이어받는다. 값을 함께 넘기지 않으면 에셋을 따라 끝난다.
+    AnimationCompositionPlaySettings resumed;
+    resumed.startSection = status->section;
+    resumed.startPosition = status->position;
+    resumed.resume = AnimationCompositionPlayResume{};
+    resumed.resume->blend.time = status->blendTime;
+    resumed.resume->blend.easing = status->blendEasing;
+    resumed.resume->blendElapsed = status->blendElapsed;
+    resumed.resume->autoBlendOut = status->autoBlendOut;
+    AnimationCompositionPlayer copy(fixture.allocator);
+    const AnimationCompositionHandle kept = fixture.Play(blends, resumed, &copy);
+    REQUIRE(copy.Find(kept));
+    CHECK(!copy.Find(kept)->autoBlendOut && copy.Find(kept)->weight == 1.0f);
+    resumed.resume->autoBlendOut.Reset();
+    copy.EndAll();
+    const AnimationCompositionHandle asset = fixture.Play(blends, resumed, &copy);
+    REQUIRE(copy.Find(asset));
+    CHECK(copy.Find(asset)->autoBlendOut);
+
+    // 에셋이 끄고 있어도 켤 수 있다.
+    const AnimationCompositionHandle ended = fixture.Play(holds, blend);
+    REQUIRE(!ended.IsNull() && fixture.Frame(9.0));
+    CHECK(!fixture.player.Find(ended));
+
+    // 이어받을 때의 값은 resume에만 준다.
+    resumed.autoBlendOut = false;
+    CHECK(fixture.Play(blends, resumed).IsNull());
+}
+
 // 처리기가 끝없이 옮기면 한도에서 멈추고 그 프레임의 남은 시간을 버린다. 다음 프레임은 다시 흐른다.
 TEST(CompositionPlayer_MoveLimit) {
     // 한도(8번)를 넘은 아홉째 이동에서 멈춘다.
@@ -521,6 +570,7 @@ TEST(CompositionPlayer_Resume) {
         resume.blend.easing = status->blendEasing;
         resume.blendFrom = status->blendFrom;
         resume.blendElapsed = status->blendElapsed;
+        resume.autoBlendOut = status->autoBlendOut;
         AnimationCompositionPlaySettings settings;
         settings.startSection = status->section;
         settings.startPosition = status->position;
